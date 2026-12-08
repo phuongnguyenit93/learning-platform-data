@@ -1,180 +1,180 @@
-# Giới hạn băng thông bộ nhớ và giới hạn năng lực tính toán
+# Memory Bandwidth Limits and Compute Limits
 
-Một chương trình song song có thể dùng nhiều lõi CPU hoặc GPU nhưng tốc độ vẫn không tăng tương ứng. Nguyên nhân thường là các đơn vị tính toán phải chờ dữ liệu, hoặc bộ nhớ không thể cung cấp dữ liệu đủ nhanh. Ngược lại, một kernel có nhiều phép toán trên mỗi byte dữ liệu có thể đạt giới hạn của năng lực tính toán trước khi bão hòa băng thông bộ nhớ.
+A parallel program may utilize many CPU cores or a GPU without scaling proportionally in speed. The usual reason is that compute units sit waiting for data, or memory cannot supply data fast enough. Conversely, a kernel performing many operations per byte of data may hit the compute ceiling before saturating memory bandwidth.
 
-Hai giới hạn quan trọng là **compute throughput** (năng lực thực hiện phép toán mỗi giây) và **memory bandwidth** (lượng dữ liệu có thể chuyển giữa bộ nhớ và bộ xử lý mỗi giây). Mô hình **Roofline** kết hợp hai đại lượng này với *arithmetic intensity* để dự đoán trần hiệu năng của kernel. Mô hình giúp trả lời nên tối ưu phép toán hay giảm lượng dữ liệu phải di chuyển.
+Two critical limits are **compute throughput** (capacity to execute operations per second) and **memory bandwidth** (volume of data movable between memory and processor per second). The **Roofline** model combines both quantities with *arithmetic intensity* to predict a kernel's performance ceiling. It helps determine whether to optimize arithmetic operations or reduce data movement.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt FLOP/s, memory bandwidth, memory latency và throughput.
-- Ước lượng năng lực tính toán đỉnh từ số lõi, tần số, SIMD và FMA.
-- Ước lượng băng thông lý thuyết từ tốc độ truyền và số kênh bộ nhớ.
-- Giải thích vì sao băng thông đo được thường thấp hơn giới hạn lý thuyết.
-- Tính arithmetic intensity từ số phép toán và lượng byte di chuyển.
-- Dùng Roofline và ridge point để phân loại kernel compute-bound hoặc bandwidth-bound.
-- Phân biệt bandwidth-bound với latency-bound.
-- Giải thích tác động của cache, NUMA, false sharing và memory-level parallelism.
-- Phân tích vì sao tăng số luồng có thể làm hiệu năng dừng tăng khi băng thông bão hòa.
-- Chọn kỹ thuật tối ưu như tiling, blocking, fusion, SIMD và data reuse.
-- Đo hiệu năng bằng benchmark và hardware counters một cách có kiểm soát.
-- Đánh giá giới hạn của Roofline khi có dependency, đồng bộ hoặc chi phí hệ thống khác.
+- Distinguish FLOP/s, memory bandwidth, memory latency, and throughput.
+- Estimate peak compute capability from core count, frequency, SIMD width, and FMA.
+- Estimate theoretical bandwidth from transfer rate and memory channel count.
+- Explain why measured bandwidth is typically lower than theoretical limits.
+- Compute arithmetic intensity from operation count and bytes transferred.
+- Use Roofline and the ridge point to classify kernels as compute-bound or bandwidth-bound.
+- Distinguish bandwidth-bound from latency-bound.
+- Explain the impacts of caches, NUMA, false sharing, and memory-level parallelism.
+- Analyze why scaling threads can stop improving performance once bandwidth saturates.
+- Select optimization techniques such as tiling, blocking, fusion, SIMD, and data reuse.
+- Measure performance using controlled benchmarks and hardware counters.
+- Evaluate Roofline's limitations when dependencies, synchronization, or other system costs apply.
 
-## 1. Hai nguồn giới hạn hiệu năng
+## 1. Two Sources of Performance Limits
 
-Một bộ xử lý chỉ thực hiện được phép toán khi toán hạng đã sẵn sàng. Nếu dữ liệu nằm trong register hoặc cache gần lõi, việc cung cấp dữ liệu có thể rất nhanh. Nếu dữ liệu phải lấy từ DRAM, bộ xử lý có thể phải chờ lâu hơn và tiêu thụ năng lượng đáng kể cho việc di chuyển dữ liệu.
+A processor can execute an operation only once its operands are ready. If data resides in registers or nearby caches, supplying operands is very fast. If data must come from DRAM, the processor may wait far longer and expend substantial energy moving data.
 
-Hai câu hỏi cần đặt ra khi phân tích một kernel:
+Two questions to ask when analyzing a kernel:
 
-- Bộ xử lý có thể thực hiện tối đa bao nhiêu phép toán mỗi giây?
-- Hệ thống bộ nhớ có thể cung cấp tối đa bao nhiêu byte mỗi giây cho kernel?
+- How many operations per second can the processor perform at maximum?
+- How many bytes per second can the memory subsystem supply to the kernel at maximum?
 
-Ví dụ:
+Examples:
 
-- Nhân ma trận được blocking tốt có thể tái sử dụng dữ liệu nhiều lần trong cache; số phép toán trên mỗi byte đọc từ DRAM cao và kernel có thể bị giới hạn bởi năng lực tính toán.
-- Cộng hai vector rồi ghi kết quả đọc nhiều byte nhưng chỉ thực hiện vài phép toán; kernel thường bị giới hạn bởi băng thông bộ nhớ.
-- Duyệt linked list theo pointer phụ thuộc tuần tự có thể chờ từng lần đọc cache miss; băng thông DRAM chưa chắc bão hòa, nhưng độ trễ vẫn giới hạn tốc độ.
+- Well-blocked matrix multiplication reuses data many times in cache; operations per DRAM byte read are high, so the kernel may be compute-bound.
+- Vector addition reads many bytes and stores results while doing just a few arithmetic operations; the kernel is usually memory-bandwidth-bound.
+- Traversing a linked list via pointer chasing has sequential dependencies and waits on each cache miss; DRAM bandwidth may remain unsaturated while latency dictates speed.
 
 ```mermaid
 flowchart TD
-    K[Kernel song song] --> W{Nút thắt chính?}
-    W -->|Nhiều phép toán trên mỗi byte| C[Compute-bound<br/>Giới hạn FLOP/s]
-    W -->|Nhiều byte, ít phép toán| B[Bandwidth-bound<br/>Giới hạn byte/s]
-    W -->|Truy cập phụ thuộc, khó chồng lấp| L[Latency-bound<br/>Giới hạn thời gian chờ]
-    C --> O1[Tối ưu SIMD, FMA, instruction mix]
-    B --> O2[Giảm data movement, tăng reuse]
-    L --> O3[Tăng locality, prefetch, memory-level parallelism]
+    K[Parallel kernel] --> W{Primary bottleneck?}
+    W -->|Many ops per byte| C[Compute-bound<br/>FLOP/s limited]
+    W -->|Many bytes, few ops| B[Bandwidth-bound<br/>byte/s limited]
+    W -->|Dependent accesses, hard to overlap| L[Latency-bound<br/>wait-time limited]
+    C --> O1[Optimize SIMD, FMA, instruction mix]
+    B --> O2[Reduce data movement, increase reuse]
+    L --> O3[Improve locality, prefetch, memory-level parallelism]
 ```
 
-Không nên kết luận kernel là memory-bound chỉ vì nó đọc dữ liệu từ RAM. Cần xác định bộ nhớ có thực sự bão hòa băng thông hay kernel đang bị giới hạn bởi latency, cache miss, dependency hoặc đồng bộ.
+Do not label a kernel memory-bound merely because it reads from RAM. Determine whether memory bandwidth is genuinely saturated or whether latency, cache misses, dependencies, or synchronization are the true limit.
 
-## 2. Các đại lượng hiệu năng cơ bản
+## 2. Fundamental Performance Metrics
 
 ### FLOP/s
 
-FLOP/s (*floating-point operations per second*) đo số phép toán dấu phẩy động mỗi giây. Các đơn vị thường gặp:
+FLOP/s (*floating-point operations per second*) measures floating-point operations executed per second. Common units:
 
 - GFLOP/s = \(10^9\) FLOP/s.
 - TFLOP/s = \(10^{12}\) FLOP/s.
 - PFLOP/s = \(10^{15}\) FLOP/s.
 
-Một phép fused multiply-add (FMA) thực hiện \(a \times b + c\) trong một instruction nhưng thường được tính là **2 FLOP**: một phép nhân và một phép cộng. Cách đếm này quan trọng khi so sánh benchmark với peak FLOP/s.
+A fused multiply-add (FMA) computes \(a \times b + c\) in one instruction, yet is conventionally counted as **2 FLOP**: one multiplication and one addition. This convention matters when comparing benchmarks against peak FLOP/s.
 
-FLOP/s không đo trực tiếp số instruction. Một instruction SIMD có thể thực hiện nhiều phép toán trên nhiều lane dữ liệu; một FMA vector có thể tính nhiều phép nhân-cộng trong một chu kỳ.
+FLOP/s does not directly count instructions. One SIMD instruction performs operations across multiple data lanes; one vector FMA can compute multiple multiply-adds in a single cycle.
 
-### Memory bandwidth
+### Memory Bandwidth
 
-Memory bandwidth là lượng dữ liệu được truyền qua một ranh giới bộ nhớ trong một đơn vị thời gian, thường dùng GB/s hoặc TB/s.
+Memory bandwidth is the amount of data transferred across a memory boundary per unit time, typically reported in GB/s or TB/s.
 
-Theo quy ước SI:
+Under SI conventions:
 
-- 1 GB/s = \(10^9\) byte/s.
-- 1 TB/s = \(10^{12}\) byte/s.
+- 1 GB/s = \(10^9\) bytes/s.
+- 1 TB/s = \(10^{12}\) bytes/s.
 
-Một số công cụ hiển thị GiB/s hoặc TiB/s theo cơ số 2. Khi so sánh số liệu, cần kiểm tra đơn vị để tránh chênh lệch do cách quy đổi.
+Some tools display GiB/s or TiB/s in base 2. When comparing figures, verify units to avoid conversion discrepancies.
 
-### Latency và throughput
+### Latency and Throughput
 
-- **Latency:** thời gian từ khi phát sinh một yêu cầu đến khi có kết quả hoặc dữ liệu.
-- **Throughput:** số yêu cầu hoặc lượng công việc hoàn thành trong một đơn vị thời gian.
-- **Bandwidth:** throughput đo theo lượng dữ liệu truyền mỗi giây.
+- **Latency:** time from issuing a request until data or results arrive.
+- **Throughput:** requests or work units completed per unit time.
+- **Bandwidth:** throughput measured in bytes transferred per second.
 
-Một bộ nhớ có thể có bandwidth cao nhưng latency của một lần truy cập vẫn đáng kể. Khi nhiều request độc lập được xử lý đồng thời, hệ thống có thể đạt throughput lớn dù mỗi request riêng lẻ phải chờ một khoảng thời gian.
+Memory can have high bandwidth while single-access latency remains substantial. When many independent requests are in flight concurrently, the system achieves high throughput even though each individual request still experiences latency.
 
-### Ví dụ về latency và bandwidth
+### Latency vs. Bandwidth Example
 
-Giả sử một kênh có thể truyền 100 GB/s nhưng một lần đọc DRAM có latency 80 ns. Nếu chương trình chỉ phát một yêu cầu đọc rồi chờ kết quả trước khi phát yêu cầu tiếp theo, nó không tận dụng được toàn bộ băng thông. Nếu chương trình có nhiều yêu cầu độc lập đang chờ, memory controller có thể phục vụ chúng xen kẽ và tăng throughput.
+Suppose a channel can transfer 100 GB/s while one DRAM read has 80 ns latency. If a program issues one read and waits before issuing the next, it barely utilizes available bandwidth. If the program keeps many independent reads in flight, the memory controller interleaves them and raises throughput.
 
-## 3. Năng lực tính toán đỉnh của CPU
+## 3. Peak CPU Compute Capacity
 
-Năng lực tính toán đỉnh lý thuyết phụ thuộc vào số lõi, tần số, số lane SIMD, số đơn vị thực thi và số phép toán mỗi instruction.
+Theoretical peak compute depends on core count, clock frequency, SIMD lane count, execution units, and operations per instruction.
 
-Một cách ước lượng đơn giản:
+A simple estimation formula:
 
 \[
 P_{peak}=N_{core}\times f\times N_{unit}\times N_{lane}\times FLOP_{lane/cycle}
 \]
 
-Trong đó:
+Where:
 
-- \(N_{core}\): số lõi có thể thực hiện workload.
-- \(f\): tần số hoạt động, tính bằng chu kỳ/giây.
-- \(N_{unit}\): số đơn vị thực thi phù hợp trên mỗi lõi.
-- \(N_{lane}\): số phần tử dữ liệu trong một vector instruction.
-- \(FLOP_{lane/cycle}\): số phép toán được tính cho mỗi lane trong một chu kỳ.
+- \(N_{core}\): number of cores executing the workload.
+- \(f\): operating frequency in cycles/second.
+- \(N_{unit}\): number of relevant execution units per core.
+- \(N_{lane}\): number of data elements in a vector instruction.
+- \(FLOP_{lane/cycle}\): operations counted per lane per cycle.
 
-Đây là mô hình ước lượng. CPU thực tế có thể bị giới hạn bởi instruction mix, dependency, power limit, thermal throttling, tần số turbo, số lõi đang hoạt động và khả năng phát lệnh của front end.
+This is an estimation model. Real CPUs face limits from instruction mix, dependencies, power limits, thermal throttling, turbo boost behavior, active core counts, and front-end issue capacity.
 
-### Ví dụ: CPU 8 lõi với hai đơn vị FMA vector
+### Example: 8-Core CPU with Two Vector FMA Units
 
-Giả sử một CPU có:
+Suppose a CPU has:
 
-- 8 lõi.
-- Tần số duy trì 2,5 GHz.
-- Mỗi lõi có thể phát 2 lệnh FMA 256-bit mỗi chu kỳ cho workload phù hợp.
-- Vector 256-bit chứa 4 số double 64-bit.
-- Mỗi lane FMA được tính là 2 FLOP.
+- 8 cores.
+- Sustained clock of 2.5 GHz.
+- Each core can issue 2 256-bit FMA instructions per cycle for a matching workload.
+- A 256-bit vector holds 4 64-bit doubles.
+- Each FMA lane counts as 2 FLOP.
 
-Số FLOP mỗi chu kỳ trên một lõi:
+FLOP per cycle per core:
 
 \[
 2\ units\times4\ lanes\times2\ FLOP=16\ FLOP/cycle
 \]
 
-Năng lực đỉnh ước lượng:
+Estimated peak capability:
 
 \[
 8\times2.5\times10^9\times16=320\times10^9\ FLOP/s
 \]
 
-Tức khoảng **320 GFLOP/s FP64** theo các giả định trên. Đây không phải lời hứa rằng mọi chương trình sẽ đạt được con số đó. Kernel phải có đủ phép FMA độc lập, dữ liệu sẵn sàng và không bị giới hạn bởi băng thông hoặc các tài nguyên khác.
+That is roughly **320 GFLOP/s FP64** under these assumptions. This is not a guarantee every program achieves that rate. A kernel needs enough independent FMA operations, ready operands, and no bottlenecks in bandwidth or other resources.
 
-### SIMD và FMA làm thay đổi peak như thế nào?
+### How Do SIMD and FMA Change Peak?
 
-SIMD (*Single Instruction, Multiple Data*) áp dụng cùng một instruction lên nhiều phần tử. Với vector rộng hơn, một instruction có thể xử lý nhiều lane hơn. FMA gộp phép nhân và cộng thành một instruction, thường cho kết quả chính xác hơn so với hai phép làm tròn riêng và tăng throughput phép toán.
+SIMD (*Single Instruction, Multiple Data*) applies one instruction across multiple elements. Wider vectors handle more lanes per instruction. FMA fuses multiplication and addition into one instruction, often improving accuracy compared to two separate roundings while doubling arithmetic throughput.
 
-Peak FLOP/s thường được công bố theo kiểu dữ liệu cụ thể, chẳng hạn FP64, FP32, FP16 hoặc số nguyên. Không thể so sánh trực tiếp peak FP16 với hiệu năng FP64 nếu không xét yêu cầu chính xác của workload.
+Peak FLOP/s is always specified for a concrete data type, such as FP64, FP32, FP16, or integer. Do not compare FP16 peak directly to FP64 workloads without considering precision requirements.
 
-## 4. Ước lượng băng thông bộ nhớ lý thuyết
+## 4. Estimating Theoretical Memory Bandwidth
 
-Với bộ nhớ DDR, dữ liệu được truyền ở cả cạnh lên và cạnh xuống hoặc theo tốc độ transfer đã công bố. Thông số thường dùng là MT/s (*mega-transfers per second*), không phải MHz của clock cơ bản.
+With DDR memory, data transfers on both clock edges or at the advertised transfer rate. Specs typically state MT/s (*mega-transfers per second*), not base clock MHz.
 
-Với một kênh có bus dữ liệu rộng 64 bit (8 byte):
+For one channel with a 64-bit (8-byte) data bus:
 
 \[
 B_{channel}=TransferRate\times8\ bytes
 \]
 
-Nếu DDR có tốc độ 5600 MT/s:
+If DDR runs at 5600 MT/s:
 
 \[
 5600\times10^6\ transfers/s\times8\ bytes=44.8\ GB/s
 \]
 
-Với 4 kênh giống nhau, giới hạn lý thuyết tổng là:
+With 4 identical channels, total theoretical ceiling is:
 
 \[
 B_{peak}=4\times44.8=179.2\ GB/s
 \]
 
-### Băng thông lý thuyết không phải băng thông ứng dụng đạt được
+### Theoretical Bandwidth Is Not Attainable Application Bandwidth
 
-Hệ thống thực tế còn có chi phí và giới hạn:
+Real systems incur additional costs and constraints:
 
-- Refresh DRAM và các chu kỳ activate/precharge.
-- Chuyển hướng giữa đọc và ghi.
-- Hàng đợi và lịch truy cập bank/row.
-- Địa chỉ truy cập không liên tục hoặc không đủ request song song.
-- Cạnh tranh giữa các core, thiết bị và tác nhân DMA.
-- Giới hạn bộ điều khiển, socket, NUMA link hoặc cấu hình BIOS.
-- Giới hạn công suất, nhiệt độ và tần số.
+- DRAM refresh and activate/precharge cycles.
+- Read-to-write bus turnarounds.
+- Bank/row scheduling and queues.
+- Non-contiguous addresses or insufficient concurrent requests.
+- Contention across cores, devices, and DMA agents.
+- Controller, socket, NUMA link, or BIOS configuration limits.
+- Power, thermal, and frequency limits.
 
-Vì vậy, cần đo **sustainable bandwidth** của chính nền tảng và workload thay vì lấy thông số lý thuyết làm số đo thực tế.
+Therefore, measure **sustainable bandwidth** for your specific platform and workload instead of treating theoretical specs as real throughput.
 
-## 5. Phân cấp bộ nhớ và ranh giới băng thông
+## 5. Memory Hierarchy and Bandwidth Boundaries
 
-CPU không chỉ truy cập một loại bộ nhớ. Dữ liệu có thể đi qua nhiều tầng:
+CPUs do not access just one tier of memory. Data passes through multiple levels:
 
 ```mermaid
 flowchart TD
@@ -186,36 +186,36 @@ flowchart TD
     I --> N[Remote NUMA DRAM]
 ```
 
-Thông thường:
+Typically:
 
-- Register có latency thấp nhất và được instruction truy cập trực tiếp.
-- L1 cache rất gần lõi, nhỏ và có bandwidth cao.
-- L2 lớn hơn L1 nhưng thường có latency cao hơn.
-- L3/LLC có thể được chia sẻ giữa nhiều lõi.
-- DRAM có dung lượng lớn hơn nhưng latency cao hơn cache.
-- Trên hệ NUMA, bộ nhớ ở node khác có thể cần đi qua interconnect và có latency/bandwidth khác bộ nhớ local.
+- Registers offer the lowest latency and direct instruction access.
+- L1 cache sits close to the core, small with very high bandwidth.
+- L2 is larger than L1 with somewhat higher latency.
+- L3/LLC may be shared across multiple cores.
+- DRAM has much larger capacity with much higher latency than caches.
+- On NUMA systems, memory on another node crosses an interconnect with different latency and bandwidth than local memory.
 
-Mỗi ranh giới có một bandwidth riêng. Một kernel có thể bị giới hạn bởi băng thông L1 khi dữ liệu nằm trong cache, nhưng bị giới hạn bởi DRAM khi working set lớn hơn LLC. Vì vậy khi nói arithmetic intensity hoặc Roofline, cần nói rõ đang xét dữ liệu di chuyển qua ranh giới nào.
+Each boundary has its own bandwidth. A kernel may be limited by L1 bandwidth when its working set fits in cache, yet limited by DRAM bandwidth when the working set exceeds LLC. Always state which memory boundary is being analyzed when discussing arithmetic intensity or Roofline.
 
-### Cache reuse làm giảm byte đi từ DRAM
+### Cache Reuse Cuts DRAM Bytes
 
-Một giá trị được tải từ DRAM vào cache có thể được dùng nhiều lần mà không phải đọc lại từ DRAM. Nếu thuật toán giữ dữ liệu trong cache đủ lâu, lượng byte qua ranh giới DRAM giảm và arithmetic intensity tính theo DRAM tăng.
+A value loaded from DRAM into cache can be reused many times without re-reading from DRAM. Keeping data in cache long enough drops DRAM byte traffic and raises DRAM-level arithmetic intensity.
 
-Ngược lại, truy cập tuần tự qua một mảng lớn có thể đưa gần như mọi cache line từ DRAM vào cache đúng một lần. Nếu mỗi byte chỉ dùng một lần, cache không tạo được nhiều reuse ở cấp DRAM.
+Conversely, streaming sequentially across a giant array pulls nearly every cache line from DRAM once. If each byte is used only once, caches yield minimal DRAM-level reuse.
 
-## 6. Arithmetic intensity
+## 6. Arithmetic Intensity
 
-**Arithmetic intensity (AI)** là số phép toán thực hiện trên mỗi byte dữ liệu được di chuyển qua một ranh giới bộ nhớ cụ thể:
+**Arithmetic intensity (AI)** is the number of operations performed per byte of data moved across a specific memory boundary:
 
 \[
 AI=\frac{FLOPs}{Bytes\ transferred}
 \]
 
-Đơn vị thường là FLOP/byte.
+Typical unit is FLOP/byte.
 
-AI cao nghĩa là mỗi byte được đưa đến bộ xử lý phục vụ nhiều phép toán. AI thấp nghĩa là hệ thống phải chuyển nhiều dữ liệu cho một lượng phép toán nhỏ.
+High AI means each fetched byte supports many operations. Low AI means the system moves large amounts of data for little arithmetic.
 
-### Ví dụ: cộng hai vector và ghi vector kết quả
+### Example: Vector Addition and Store
 
 Kernel:
 
@@ -225,24 +225,24 @@ for (size_t i = 0; i < n; ++i) {
 }
 ```
 
-Với mảng `double` 8 byte, mỗi phần tử cần:
+With 8-byte `double` arrays, each element involves:
 
-- Đọc `a[i]`: 8 byte.
-- Đọc `b[i]`: 8 byte.
-- Ghi `c[i]`: 8 byte.
-- Thực hiện một phép cộng: 1 FLOP.
+- Reading `a[i]`: 8 bytes.
+- Reading `b[i]`: 8 bytes.
+- Writing `c[i]`: 8 bytes.
+- One addition: 1 FLOP.
 
-Theo lượng dữ liệu logic của thuật toán:
+Based on logical algorithmic data movement:
 
 \[
 AI=\frac{1}{8+8+8}=0.0417\ FLOP/byte
 \]
 
-AI rất thấp; kernel thường bị giới hạn bởi băng thông khi các mảng lớn hơn cache và dữ liệu được stream từ DRAM.
+AI is very low; the kernel is typically bandwidth-bound when arrays exceed cache size and stream from DRAM.
 
-### Ví dụ: STREAM Triad
+### Example: STREAM Triad
 
-Một kernel thường dùng để đo băng thông là:
+A classic bandwidth-measuring kernel is:
 
 ```c
 for (size_t i = 0; i < n; ++i) {
@@ -250,75 +250,75 @@ for (size_t i = 0; i < n; ++i) {
 }
 ```
 
-Mỗi phần tử double có:
+Each double element involves:
 
-- Đọc `b[i]`: 8 byte.
-- Đọc `c[i]`: 8 byte.
-- Ghi `a[i]`: 8 byte.
-- Một phép nhân và một phép cộng: 2 FLOP.
+- Reading `b[i]`: 8 bytes.
+- Reading `c[i]`: 8 bytes.
+- Writing `a[i]`: 8 bytes.
+- One multiply and one add: 2 FLOP.
 
-Theo quy ước byte logic của STREAM, lượng dữ liệu là 24 byte/phần tử:
+Using STREAM's logical byte convention of 24 bytes/element:
 
 \[
 AI=\frac{2}{24}=0.0833\ FLOP/byte
 \]
 
-Lưu ý: traffic DRAM thực tế có thể cao hơn 24 byte do write allocate/read-for-ownership, writeback cache line, write combining hoặc chính sách store. Các benchmark STREAM thường báo băng thông theo quy ước byte của ba mảng; khi so sánh với hardware counters cần hiểu cách tính traffic.
+Note: actual DRAM traffic may exceed 24 bytes due to write allocate/read-for-ownership, cache-line writebacks, write combining, or store policies. STREAM benchmarks report bandwidth using the three-array logical byte convention; keep this distinction in mind when comparing against hardware counters.
 
-### Arithmetic intensity phụ thuộc ranh giới
+### Arithmetic Intensity Depends on the Boundary
 
-Nếu một kernel tải dữ liệu từ DRAM một lần rồi tái sử dụng nhiều lần trong cache, AI theo DRAM có thể cao hơn AI tính theo tổng số load/store trong mã nguồn. Khi phân tích Roofline, hãy xác định bytes được tính là:
+If a kernel loads data from DRAM once and reuses it heavily in cache, DRAM-level AI can far exceed AI counted from raw source-code loads/stores. In Roofline analysis, specify whether bytes count:
 
-- Byte từ DRAM đến LLC.
-- Byte giữa LLC và L2.
-- Byte giữa L2 và L1.
-- Byte qua cache line hoặc interconnect của accelerator.
+- Bytes between DRAM and LLC.
+- Bytes between LLC and L2.
+- Bytes between L2 and L1.
+- Bytes across cache lines or an accelerator interconnect.
 
-Không có một con số AI duy nhất có ý nghĩa nếu chưa nói rõ ranh giới bộ nhớ và cách đếm traffic.
+An AI number is meaningless without specifying the memory boundary and traffic-counting convention.
 
-## 7. Roofline model
+## 7. The Roofline Model
 
-Roofline kết hợp năng lực tính toán đỉnh và băng thông bộ nhớ để xác định trần hiệu năng của kernel.
+Roofline combines peak compute capability and memory bandwidth to bound a kernel's performance ceiling.
 
 \[
 P_{attainable}\leq\min(P_{peak}, B_{memory}\times AI)
 \]
 
-Trong đó:
+Where:
 
-- \(P_{attainable}\): hiệu năng FLOP/s tối đa ước lượng cho kernel.
-- \(P_{peak}\): năng lực tính toán đỉnh của CPU/GPU cho kiểu dữ liệu đang xét.
-- \(B_{memory}\): băng thông bền vững qua ranh giới bộ nhớ đang xét, byte/s.
-- \(AI\): arithmetic intensity, FLOP/byte qua cùng ranh giới.
+- \(P_{attainable}\): estimated upper-bound FLOP/s for the kernel.
+- \(P_{peak}\): CPU/GPU peak compute for the data type analyzed.
+- \(B_{memory}\): sustainable bandwidth across the chosen memory boundary, in bytes/s.
+- \(AI\): arithmetic intensity in FLOP/byte across that same boundary.
 
-Một phía của Roofline là đường xiên do giới hạn bandwidth; phía còn lại là trần ngang do giới hạn compute.
+One side of the Roofline is a sloped line set by bandwidth; the other side is a flat ceiling set by compute.
 
 ```mermaid
 flowchart TD
-    A[Arithmetic intensity thấp] --> B[Trần hiệu năng = B × AI]
-    C[Arithmetic intensity cao] --> D[Trần hiệu năng = Ppeak]
+    A[Low arithmetic intensity] --> B[Performance ceiling = B × AI]
+    C[High arithmetic intensity] --> D[Performance ceiling = Ppeak]
     B --> E[Roofline: min(Ppeak, B × AI)]
     D --> E
 ```
 
-### Ridge point
+### Ridge Point
 
-Điểm giao giữa đường băng thông và trần compute được gọi là **ridge point**:
+The intersection between the bandwidth slope and the compute ceiling is called the **ridge point**:
 
 \[
 AI_{ridge}=\frac{P_{peak}}{B_{memory}}
 \]
 
-- Nếu \(AI < AI_{ridge}\), trần theo băng thông thấp hơn peak compute; kernel có xu hướng bandwidth-bound.
-- Nếu \(AI > AI_{ridge}\), trần compute thấp hơn giới hạn theo băng thông; kernel có xu hướng compute-bound.
+- If \(AI < AI_{ridge}\), the bandwidth ceiling sits below peak compute; the kernel tends to be bandwidth-bound.
+- If \(AI > AI_{ridge}\), the compute ceiling sits below the bandwidth limit; the kernel tends to be compute-bound.
 
-Đây là phân loại theo mô hình. Latency, dependency, instruction throughput, cache conflict và đồng bộ có thể khiến hiệu năng thực thấp hơn cả hai trần.
+This classification is model-based. Latency, dependencies, instruction throughput, cache conflicts, and synchronization can push real performance below both ceilings.
 
-## 8. Ví dụ tính Roofline
+## 8. Roofline Calculation Example
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-- Peak compute FP64: 320 GFLOP/s.
+- Peak FP64 compute: 320 GFLOP/s.
 - Sustainable DRAM bandwidth: 160 GB/s.
 
 Ridge point:
@@ -327,64 +327,64 @@ Ridge point:
 AI_{ridge}=\frac{320\ GFLOP/s}{160\ GB/s}=2\ FLOP/byte
 \]
 
-### Kernel A: AI = 0,25 FLOP/byte
+### Kernel A: AI = 0.25 FLOP/byte
 
-Trần theo băng thông:
+Bandwidth ceiling:
 
 \[
 P_{memory}=160\ GB/s\times0.25\ FLOP/byte=40\ GFLOP/s
 \]
 
-So sánh 40 GFLOP/s với peak 320 GFLOP/s, trần nhỏ hơn là 40 GFLOP/s. Kernel A có xu hướng bandwidth-bound.
+Comparing 40 GFLOP/s against 320 GFLOP/s peak, the lower ceiling is 40 GFLOP/s. Kernel A tends to be bandwidth-bound.
 
 ### Kernel B: AI = 8 FLOP/byte
 
-Trần theo băng thông:
+Bandwidth ceiling:
 
 \[
 P_{memory}=160\times8=1280\ GFLOP/s
 \]
 
-Nhưng peak compute chỉ là 320 GFLOP/s. Trần theo Roofline là 320 GFLOP/s; Kernel B có xu hướng compute-bound.
+Yet peak compute is only 320 GFLOP/s. The Roofline ceiling is 320 GFLOP/s; Kernel B tends to be compute-bound.
 
-| Kernel | AI (FLOP/byte) | Trần bandwidth | Peak compute | Trần Roofline | Phân loại |
+| Kernel | AI (FLOP/byte) | Bandwidth Ceiling | Peak Compute | Roofline Ceiling | Classification |
 |---|---:|---:|---:|---:|---|
-| A | 0,25 | 40 GFLOP/s | 320 GFLOP/s | 40 GFLOP/s | Bandwidth-bound |
-| B | 8 | 1.280 GFLOP/s | 320 GFLOP/s | 320 GFLOP/s | Compute-bound |
+| A | 0.25 | 40 GFLOP/s | 320 GFLOP/s | 40 GFLOP/s | Bandwidth-bound |
+| B | 8 | 1,280 GFLOP/s | 320 GFLOP/s | 320 GFLOP/s | Compute-bound |
 
-Điều quan trọng là tối ưu đúng nút thắt. Tăng số phép toán vector hóa có thể không giúp Kernel A nếu nó đã chờ DRAM. Giảm số phép toán của Kernel B có thể làm tăng tốc, nhưng giảm byte không cần thiết hoặc cải thiện vectorization cũng có thể có ích tùy vị trí kernel so với các ceiling thực tế.
+The key takeaway is optimizing the actual bottleneck. Vectorizing more arithmetic won't accelerate Kernel A if it is waiting on DRAM. Cutting operations in Kernel B can help, though trimming unnecessary bytes or improving vectorization may also matter depending on where the kernel sits relative to practical ceilings.
 
-## 9. Compute-bound, bandwidth-bound và latency-bound
+## 9. Compute-Bound, Bandwidth-Bound, and Latency-Bound
 
-### Compute-bound
+### Compute-Bound
 
-Kernel compute-bound bị giới hạn bởi tốc độ thực thi phép toán hoặc instruction của bộ xử lý. Dấu hiệu có thể gồm:
+Compute-bound kernels are limited by processor arithmetic or instruction execution rates. Indicators include:
 
-- AI cao so với ridge point.
-- Execution units phù hợp hoạt động gần mức bão hòa.
-- Tăng băng thông bộ nhớ không làm kernel nhanh hơn đáng kể.
-- Tối ưu SIMD, FMA, instruction scheduling hoặc giảm phép toán có thể cải thiện hiệu năng.
+- AI well above the ridge point.
+- Relevant execution units operating near saturation.
+- Increasing memory bandwidth barely speeds up the kernel.
+- Optimizing SIMD, FMA, instruction scheduling, or reducing operation counts improves speed.
 
-Ví dụ: một kernel nhân ma trận dense được blocking tốt, tái sử dụng tile trong cache/register và thực hiện nhiều phép toán trên dữ liệu đã nạp.
+Example: well-blocked dense matrix multiplication reusing tiles in cache/registers and performing heavy math per loaded element.
 
-### Bandwidth-bound
+### Bandwidth-Bound
 
-Kernel bandwidth-bound cần chuyển nhiều byte so với số phép toán và đã sử dụng gần hết băng thông khả dụng của tầng bộ nhớ đang xét.
+Bandwidth-bound kernels move many bytes per operation and nearly saturate available bandwidth at the memory tier analyzed.
 
-Dấu hiệu:
+Indicators:
 
-- AI thấp hơn ridge point.
-- Băng thông đo được gần sustainable bandwidth của nền tảng với access pattern tương tự.
-- Tăng số luồng chỉ giúp đến khi băng thông bão hòa.
-- Giảm số byte, tăng reuse hoặc cải thiện layout thường hiệu quả hơn tăng số instruction thực thi.
+- AI below the ridge point.
+- Measured bandwidth approaches the platform's sustainable bandwidth for similar access patterns.
+- Adding threads helps only until bandwidth saturates.
+- Cutting byte transfers, raising reuse, or improving layout outperforms adding arithmetic optimizations.
 
-Ví dụ: streaming vector copy, scale, triad hoặc scan qua mảng lớn.
+Example: streaming vector copy, scale, triad, or large-array scans.
 
-### Latency-bound
+### Latency-Bound
 
-Kernel latency-bound bị giới hạn bởi thời gian chờ của các lần truy cập phụ thuộc nhau. Băng thông tổng có thể thấp dù mỗi lần đọc mất nhiều thời gian.
+Latency-bound kernels are limited by wait times on dependent memory accesses. Total bandwidth may stay low even though each read takes a long time.
 
-Ví dụ:
+Example:
 
 ```c
 node = head;
@@ -394,31 +394,31 @@ while (node != NULL) {
 }
 ```
 
-Địa chỉ node tiếp theo chỉ biết sau khi đọc node hiện tại. CPU khó phát nhiều memory request độc lập trước; một cache miss có thể chặn chuỗi tiếp theo. Tối ưu locality, bố trí dữ liệu liên tục, giảm pointer chasing hoặc tạo nhiều chuỗi độc lập có thể giúp hơn việc tăng băng thông đỉnh.
+The next node's address is unknown until the current node is read. The CPU struggles to issue multiple independent memory requests ahead of time; every cache miss stalls the chain. Improving locality, using contiguous layouts, avoiding pointer chasing, or maintaining multiple independent chains helps far more than higher peak bandwidth.
 
-### Bảng so sánh
+### Comparison Table
 
-| Loại giới hạn | Dấu hiệu | Hướng tối ưu thường gặp |
+| Bound Type | Indicators | Common Optimization Approaches |
 |---|---|---|
-| Compute-bound | Execution units/issue throughput bão hòa | SIMD, FMA, giảm phép toán, tối ưu instruction mix |
-| Bandwidth-bound | Băng thông tầng bộ nhớ gần bão hòa | Giảm byte, reuse, blocking, fusion, data layout |
-| Latency-bound | Nhiều lần chờ phụ thuộc; bandwidth chưa bão hòa | Locality, prefetch, tăng memory-level parallelism, giảm pointer chasing |
+| Compute-bound | Execution units / issue throughput saturated | SIMD, FMA, cut operations, optimize instruction mix |
+| Bandwidth-bound | Memory tier bandwidth near saturation | Cut bytes, reuse, blocking, fusion, data layout |
+| Latency-bound | Many dependent stalls; bandwidth unsaturated | Locality, prefetch, raise memory-level parallelism, cut pointer chasing |
 
-## 10. Tăng số luồng và điểm bão hòa băng thông
+## 10. Scaling Threads and the Bandwidth Saturation Point
 
-Khi một luồng chạy kernel stream, nó có thể chưa đủ request đồng thời để sử dụng hết băng thông DRAM. Thêm luồng giúp tăng số request outstanding và tăng throughput. Nhưng đến một điểm, memory controller và các kênh DRAM đã bão hòa.
+When a single thread runs a streaming kernel, it may not generate enough concurrent requests to saturate DRAM bandwidth. Adding threads raises outstanding requests and throughput. Eventually, however, the memory controller and DRAM channels saturate.
 
 ```mermaid
 flowchart TD
-    T1[1 thread] --> B1[Băng thông tăng]
-    T2[2-4 threads] --> B2[Băng thông tăng tiếp]
-    T3[Nhiều threads] --> B3[Đạt bão hòa DRAM]
-    B3 --> B4[Thêm threads: ít tăng hoặc giảm hiệu năng]
+    T1[1 thread] --> B1[Bandwidth rises]
+    T2[2-4 threads] --> B2[Bandwidth rises further]
+    T3[Many threads] --> B3[DRAM saturation reached]
+    B3 --> B4[Adding threads: minimal gain or slowdown]
 ```
 
-Giả sử băng thông đạt được theo số luồng:
+Suppose measured bandwidth scales with threads as follows:
 
-| Số luồng | Băng thông đo được |
+| Threads | Measured Bandwidth |
 |---:|---:|
 | 1 | 18 GB/s |
 | 2 | 35 GB/s |
@@ -427,59 +427,59 @@ Giả sử băng thông đạt được theo số luồng:
 | 16 | 145 GB/s |
 | 32 | 148 GB/s |
 
-Từ 16 lên 32 luồng, số luồng tăng gấp đôi nhưng băng thông chỉ tăng rất ít. Nếu workload bandwidth-bound, 16 luồng có thể đã gần điểm hiệu quả; dùng 32 luồng còn có thể tăng overhead scheduling và contention.
+From 16 to 32 threads, thread count doubles while bandwidth barely budges. For a bandwidth-bound workload, 16 threads may already be near the sweet spot; 32 threads can just add scheduling overhead and contention.
 
-### Vì sao thêm luồng có thể làm chậm?
+### Why Can Adding Threads Slow Execution Down?
 
-- Băng thông DRAM đã bão hòa.
-- Nhiều luồng tranh chấp cache, memory controller hoặc interconnect.
-- Tăng context switching và synchronization.
-- Cache line bị di chuyển giữa các core do false sharing.
-- Thread placement làm tăng truy cập NUMA remote.
-- Tần số mỗi core giảm khi toàn bộ package chịu tải công suất cao.
+- DRAM bandwidth is already saturated.
+- More threads contend on caches, memory controllers, or interconnects.
+- Context switching and synchronization overhead climb.
+- Cache lines bounce between cores due to false sharing.
+- Thread placement increases remote NUMA accesses.
+- Per-core clock drops as the whole package hits power limits.
 
-## 11. Amdahl’s law và giới hạn bộ nhớ
+## 11. Amdahl's Law and Memory Limits
 
-Amdahl’s law mô tả giới hạn speedup khi một phần chương trình không thể song song hóa:
+Amdahl's law limits speedup when part of a program is non-parallelizable:
 
 \[
 Speedup(N)=\frac{1}{(1-p)+\frac{p}{N}}
 \]
 
-Trong đó \(p\) là phần công việc có thể song song và \(N\) là số worker.
+Where \(p\) is the parallelizable fraction and \(N\) is the number of workers.
 
-Nhưng với kernel memory-bound, có thêm giới hạn băng thông. Dù \(p\) gần 1, tốc độ vẫn có thể dừng tăng khi các worker cùng dùng hết băng thông bộ nhớ.
+For memory-bound kernels, bandwidth adds a second ceiling. Even if \(p\) approaches 1, speedup stalls once workers collectively consume available memory bandwidth.
 
-Một mô hình trực giác cho throughput của kernel:
+An intuitive model for kernel throughput:
 
 \[
 P(N)\leq\min(P_{compute}(N), B_{memory}(N)\times AI)
 \]
 
-Compute capacity có thể tăng theo số core trong một khoảng; memory bandwidth thường tăng chậm hơn và cuối cùng đạt trần của các channel/NUMA link. Vì vậy speedup thực tế có thể thấp hơn dự đoán Amdahl chỉ xét phần serial.
+Compute capacity scales with core count over a range; memory bandwidth scales slower and eventually hits channel/NUMA interconnect ceilings. Thus real speedup can fall below Amdahl predictions based purely on serial work.
 
-### Strong scaling và weak scaling
+### Strong Scaling vs. Weak Scaling
 
-- **Strong scaling:** giữ nguyên kích thước bài toán, tăng số worker. Thời gian lý tưởng giảm khi thêm worker, nhưng bandwidth, synchronization và serial work làm hiệu quả giảm.
-- **Weak scaling:** tăng kích thước bài toán theo số worker để giữ lượng công việc mỗi worker gần như cố định. Tổng dữ liệu tăng có thể làm memory bandwidth, capacity và interconnect trở thành giới hạn.
+- **Strong scaling:** keep problem size fixed, add workers. Ideal runtime drops as workers increase, yet bandwidth, synchronization, and serial work erode efficiency.
+- **Weak scaling:** scale problem size with workers to keep per-worker work nearly fixed. Growing total data can make memory bandwidth, capacity, and interconnects the bottleneck.
 
-Khi benchmark, phải nêu rõ đang đo strong scaling hay weak scaling và working set có vượt cache hay không.
+When benchmarking, specify whether strong scaling or weak scaling is measured and whether the working set exceeds cache size.
 
-## 12. Cache, locality và data reuse
+## 12. Caches, Locality, and Data Reuse
 
-Cache giảm latency và traffic đến tầng bộ nhớ xa hơn bằng cách giữ cache line gần core. Hiệu quả phụ thuộc temporal locality và spatial locality.
+Caches reduce latency and traffic to slower memory tiers by keeping cache lines near the core. Effectiveness hinges on temporal locality and spatial locality.
 
-- **Temporal locality:** dữ liệu vừa dùng có khả năng được dùng lại sớm.
-- **Spatial locality:** dữ liệu gần địa chỉ vừa truy cập có khả năng được dùng tiếp.
-- **Working set:** tập dữ liệu chương trình cần trong một giai đoạn.
+- **Temporal locality:** recently accessed data is likely to be used again soon.
+- **Spatial locality:** data near recently accessed addresses is likely to be used next.
+- **Working set:** the dataset a program actively needs during a phase.
 
-Nếu working set vừa cache, kernel có thể đạt băng thông L1/L2/L3 cao hơn nhiều so với DRAM. Nếu working set lớn hơn LLC và chỉ dùng mỗi byte một lần, traffic DRAM chi phối.
+If the working set fits in cache, a kernel can achieve much higher L1/L2/L3 bandwidth than DRAM. If the working set exceeds LLC and each byte is used once, DRAM traffic dominates.
 
-### Loop tiling/blocking
+### Loop Tiling/Blocking
 
-Tiling chia bài toán thành các khối nhỏ để dữ liệu của khối có thể nằm trong cache hoặc register trong lúc được tái sử dụng. Đoạn mã dưới đây là pseudocode kiểu C; hàm min, kích thước mảng và cách cấp phát tile được lược giản để làm rõ thứ tự vòng lặp.
+Tiling divides a problem into small blocks so each block's data remains in cache or registers while reused. The snippet below is C-style pseudocode; min, array dimensions, and tile allocation are simplified to highlight loop order.
 
-Ví dụ nhân ma trận:
+Matrix multiplication example:
 
 ```c
 for (int ii = 0; ii < N; ii += B) {
@@ -497,26 +497,26 @@ for (int ii = 0; ii < N; ii += B) {
 }
 ```
 
-Các tile của A và B được tái sử dụng cho nhiều phép nhân-cộng trước khi bị đẩy khỏi cache. Chọn kích thước tile cần cân nhắc dung lượng cache, associativity, số register, vector width và số luồng chạy đồng thời.
+Tiles of A and B are reused across many multiply-adds before eviction from cache. Picking tile size must weigh cache capacity, associativity, register count, vector width, and concurrent threads.
 
-### Loop fusion
+### Loop Fusion
 
-Nếu hai vòng lặp liên tiếp đọc/ghi cùng mảng trung gian, có thể hợp nhất chúng để tránh ghi rồi đọc lại dữ liệu:
+If consecutive loops write and re-read an intermediate array, fusing them avoids writing and reloading that array:
 
 ```c
-// Hai lượt: tạo tmp, sau đó đọc tmp để tạo out.
+// Two passes: produce tmp, then read tmp to produce out.
 for (size_t i = 0; i < n; ++i) tmp[i] = f(a[i]);
 for (size_t i = 0; i < n; ++i) out[i] = g(tmp[i]);
 
-// Có thể hợp nhất nếu phụ thuộc và semantics cho phép.
+// Can fuse if dependencies and semantics permit.
 for (size_t i = 0; i < n; ++i) out[i] = g(f(a[i]));
 ```
 
-Fusion giảm traffic cho mảng trung gian, nhưng cần giữ đúng thứ tự phụ thuộc, xử lý aliasing và không làm tăng register pressure quá mức.
+Fusion reduces intermediate array traffic, provided dependencies, aliasing, and register pressure stay manageable.
 
-## 13. Data layout và cache line
+## 13. Data Layout and Cache Lines
 
-Cách bố trí dữ liệu ảnh hưởng đến số cache line cần tải và khả năng vector hóa.
+Data layout dictates how many cache lines get fetched and how easily loops vectorize.
 
 ### Array of Structures (AoS)
 
@@ -528,7 +528,7 @@ struct Particle {
 struct Particle particles[n];
 ```
 
-Nếu kernel chỉ xử lý trường `x`, mỗi cache line còn mang theo `y`, `z`, `mass` mà kernel có thể không dùng.
+If a kernel processes only `x`, each loaded cache line drags along `y`, `z`, and `mass` that the kernel may ignore.
 
 ### Structure of Arrays (SoA)
 
@@ -541,32 +541,32 @@ struct Particles {
 };
 ```
 
-Nếu kernel duyệt `x` của nhiều phần tử liên tiếp, SoA có thể cải thiện locality và vectorization. Tuy nhiên, nếu luôn cần tất cả trường của một particle cùng lúc, AoS có thể thuận lợi hơn. Cần chọn theo access pattern.
+If a kernel scans `x` across consecutive elements, SoA improves locality and vectorization. However, if all fields of one particle are always needed together, AoS can be advantageous. Choose based on access patterns.
 
-### False sharing
+### False Sharing
 
-False sharing xảy ra khi hai luồng cập nhật các biến khác nhau nhưng các biến nằm trên cùng cache line. Cache coherence phải chuyển quyền sở hữu line giữa các core, gây traffic và giảm hiệu năng dù không có data race logic.
+False sharing occurs when two threads update different variables residing on the same cache line. Cache coherence transfers line ownership across cores, generating traffic and hurting performance despite no logical data race.
 
-Padding, phân vùng dữ liệu theo cache line hoặc dùng per-thread accumulator có thể giảm false sharing. Padding làm tăng footprint bộ nhớ nên cũng cần cân nhắc.
+Padding, aligning data to cache lines, or using per-thread accumulators cuts false sharing. Padding enlarges memory footprint, so apply judiciously.
 
-## 14. NUMA và băng thông bộ nhớ đa socket
+## 14. NUMA and Multi-Socket Memory Bandwidth
 
-Trong hệ NUMA, mỗi socket hoặc node có bộ điều khiển và vùng DRAM local. Core truy cập local memory thường có latency thấp hơn và có thể đạt băng thông cao hơn remote memory qua interconnect.
+On NUMA systems, each socket or node has its own memory controller and local DRAM region. Accessing local memory typically yields lower latency and higher bandwidth than remote memory across an interconnect.
 
-Nếu thread chạy trên socket 0 nhưng dữ liệu được first-touch bởi thread trên socket 1, phần lớn truy cập có thể đi qua inter-socket link. Khi nhiều thread cùng đọc remote memory, interconnect có thể trở thành bottleneck trước khi các channel DRAM local bão hòa.
+If a thread runs on socket 0 while its data was first-touched by a thread on socket 1, most accesses cross the inter-socket link. When many threads read remote memory, the interconnect can bottleneck before local DRAM channels saturate.
 
-### First-touch policy
+### First-Touch Policy
 
-Trên nhiều hệ Linux NUMA, trang vật lý thường được đặt gần node của CPU gây ra lần truy cập đầu tiên làm trang được cấp phát (thường là lần ghi với anonymous memory), tùy policy và cấu hình. Nếu một thread khởi tạo toàn bộ mảng rồi nhiều thread ở các socket khác xử lý, placement có thể không cân bằng.
+On many Linux NUMA systems, a physical page is typically placed near the node of the CPU causing the first access that allocates the page (usually the first write for anonymous memory), depending on policy and configuration. If one thread initializes an entire array and threads on other sockets process it later, placement can be badly skewed.
 
-Các biện pháp:
+Mitigations:
 
-- Khởi tạo song song theo đúng phân vùng dữ liệu của các thread.
-- Pin thread vào CPU/node phù hợp với dữ liệu.
-- Dùng memory policy như bind hoặc interleave khi workload cần.
-- Đo local/remote traffic và bandwidth theo NUMA node.
+- Initialize arrays in parallel matching each thread's compute partition.
+- Pin threads to CPUs/nodes holding their data.
+- Use memory policies like bind or interleave when workloads call for it.
+- Measure local vs. remote traffic and per-NUMA-node bandwidth.
 
-Ví dụ công cụ:
+Example commands:
 
 ```bash
 numactl --hardware
@@ -574,62 +574,62 @@ numastat
 numactl --cpunodebind=0 --membind=0 ./program
 ```
 
-Lệnh minh họa trên Linux; lựa chọn policy phải dựa trên topology thực tế. Pin CPU và bind memory sai node có thể làm hiệu năng giảm.
+Illustrative Linux commands; policy choices must match actual hardware topology. Pinning CPUs or binding memory to the wrong node degrades performance.
 
-## 15. Memory-level parallelism và latency hiding
+## 15. Memory-Level Parallelism and Latency Hiding
 
-Memory-level parallelism (MLP) là khả năng duy trì nhiều memory request độc lập đang chờ đồng thời. MLP cao giúp che giấu latency và tận dụng bandwidth.
+Memory-level parallelism (MLP) is the ability to sustain multiple independent memory requests in flight concurrently. High MLP hides latency and utilizes bandwidth.
 
-Các yếu tố ảnh hưởng:
+Influencing factors:
 
-- Số miss status holding registers / miss tracking resources.
-- Số request outstanding của core và memory controller.
-- Mức độ độc lập giữa các load.
-- Prefetcher và access pattern.
-- Số bank/channel có thể phục vụ đồng thời.
-- Dependency giữa địa chỉ load hiện tại và dữ liệu của load trước.
+- Number of miss status holding registers / miss tracking resources.
+- Core and memory controller outstanding request limits.
+- Independence among loads.
+- Prefetchers and access patterns.
+- Number of banks/channels able to serve concurrently.
+- Dependencies between a load's address and data from a prior load.
 
-### Prefetch
+### Prefetching
 
-Hardware/software prefetch có thể đưa dữ liệu vào cache trước khi chương trình cần. Prefetch hiệu quả khi pattern dự đoán được và dữ liệu được dùng sau khi đến cache.
+Hardware/software prefetching brings data into cache before the program uses it. Prefetching works well when patterns are predictable and data arrives in time to be used.
 
-Prefetch quá sớm có thể đẩy dữ liệu hữu ích ra khỏi cache; prefetch quá nhiều làm tăng traffic và cạnh tranh bandwidth. Với pointer chasing phụ thuộc, prefetch thường khó hơn vì địa chỉ tiếp theo chưa biết.
+Prefetching too early can evict useful cached data; excessive prefetching wastes bandwidth. With dependent pointer chasing, prefetching is difficult because the next address is not yet known.
 
-## 16. GPU: nhiều FLOP và băng thông cao vẫn có giới hạn
+## 16. GPUs: Massive FLOPs and High Bandwidth Still Have Limits
 
-GPU thường có số lượng đơn vị tính toán lớn và băng thông bộ nhớ cao, nhưng vẫn phải cân bằng giữa compute throughput và data movement.
+GPUs pack large numbers of compute units and high memory bandwidth, yet still require balancing compute throughput against data movement.
 
-Các khái niệm tương tự CPU:
+Concepts mirror CPUs:
 
-- Peak FLOP/s theo kiểu dữ liệu.
+- Peak FLOP/s per data type.
 - Global memory bandwidth.
 - Arithmetic intensity.
-- Cache/shared memory reuse.
-- Occupancy và số warp có thể chạy để che giấu latency.
+- Cache/shared-memory reuse.
+- Occupancy and active warps to hide latency.
 
-### Coalesced access
+### Coalesced Access
 
-Khi các thread trong warp truy cập các địa chỉ liên tiếp hoặc nằm trong ít segment bộ nhớ, phần cứng có thể gộp truy cập thành ít transaction hơn. Truy cập rời rạc khiến nhiều transaction phải được phát, làm traffic thực lớn hơn lượng byte logic của ứng dụng.
+When threads in a warp access contiguous addresses or fall into few memory segments, hardware merges accesses into fewer transactions. Scattered accesses trigger many extra transactions, inflating real memory traffic far beyond logical bytes.
 
-### Shared memory và tiling
+### Shared Memory and Tiling
 
-Kernel GPU có thể tải tile từ global memory vào shared memory, sau đó nhiều thread tái sử dụng dữ liệu tile. Cách này tăng arithmetic intensity theo ranh giới global memory nhưng cần đồng bộ trong block và quản lý dung lượng shared memory.
+GPU kernels can load tiles from global memory into shared memory so threads in a block reuse tile data. This boosts global-memory arithmetic intensity while requiring block-level synchronization and shared-memory capacity management.
 
-### Occupancy không phải mục tiêu duy nhất
+### Occupancy Is Not the Sole Goal
 
-Occupancy cao giúp che giấu latency trong nhiều workload, nhưng tăng occupancy bằng cách giảm register per thread có thể tạo register spilling ra local/global memory. Kernel có thể chậm hơn dù occupancy tăng. Cần đo cả occupancy, memory throughput, register pressure và compute utilization.
+Higher occupancy hides latency in many workloads, yet raising occupancy by capping registers per thread can induce register spilling to local/global memory. A kernel can slow down even as occupancy rises. Measure occupancy alongside memory throughput, register pressure, and compute utilization.
 
-## 17. STREAM và đo băng thông bền vững
+## 17. STREAM and Measuring Sustainable Bandwidth
 
-STREAM là một họ benchmark dùng các kernel vector đơn giản để đo băng thông bộ nhớ. Các phép toán thường gồm Copy, Scale, Add và Triad.
+STREAM is a benchmark family using simple vector kernels to measure memory bandwidth. Operations typically include Copy, Scale, Add, and Triad.
 
-Ví dụ Triad:
+Triad example:
 
 \[
 A[i]=B[i]+scalar\times C[i]
 \]
 
-Với double, STREAM tính 24 byte logic mỗi phần tử và 2 FLOP. Nếu thời gian chạy là (t), số phần tử là (N):
+For double, STREAM counts 24 logical bytes per element and 2 FLOP. With runtime (t) and element count (N):
 
 \[
 Bandwidth=\frac{24\times N}{t}\ bytes/s
@@ -639,225 +639,225 @@ Bandwidth=\frac{24\times N}{t}\ bytes/s
 Performance=\frac{2\times N}{t}\ FLOP/s
 \]
 
-### Điều kiện benchmark có ý nghĩa
+### Meaningful Benchmark Conditions
 
-- Tổng working set đủ lớn để vượt LLC nếu mục tiêu là đo DRAM bandwidth.
-- Dùng compiler flags phù hợp và xác minh compiler không loại bỏ kernel.
-- Chạy đủ lâu để giảm nhiễu do startup và timer resolution.
-- Ghi số thread, affinity, NUMA policy, memory frequency và loại dữ liệu.
-- Kiểm tra băng thông read/write được tính theo quy ước nào.
-- Lặp nhiều lần và báo median hoặc phân bố, không chỉ một lần tốt nhất.
-- Không chạy đồng thời workload khác gây cạnh tranh memory controller.
+- Total working set large enough to exceed LLC when measuring DRAM bandwidth.
+- Use proper compiler flags and verify the compiler does not optimize the kernel away.
+- Run long enough to drown out startup and timer-resolution noise.
+- Record thread count, affinity, NUMA policy, memory frequency, and data type.
+- Verify which read/write byte convention is used.
+- Repeat multiple trials and report median or distribution, not just a single best run.
+- Do not run competing workloads that contend for the memory controller.
 
-STREAM đo một access pattern cụ thể; kết quả không đại diện cho mọi workload. Kernel random access hoặc nhiều read/write turn-around có thể đạt bandwidth thấp hơn đáng kể.
+STREAM tests one specific access pattern; results do not represent all workloads. Random-access kernels or heavy read/write turnarounds can see far lower bandwidth.
 
-## 18. Đo và phân tích bằng công cụ
+## 18. Measurement and Analysis Tools
 
-### Đo thời gian và throughput
+### Timing and Throughput
 
-Đo thời gian bằng timer có độ phân giải phù hợp, warm-up trước khi lấy mẫu và lặp nhiều lần. Tính throughput từ lượng công việc hoàn thành chia thời gian.
+Measure with high-resolution timers, warm up before sampling, and repeat across trials. Derive throughput from work completed divided by elapsed time.
 
-### Hardware counters trên Linux
+### Hardware Counters on Linux
 
-Một lệnh cơ bản:
+A basic command:
 
 ```bash
 perf stat -d ./program
 ```
 
-Có thể xem danh sách event được hỗ trợ:
+List supported events:
 
 ```bash
 perf list
 ```
 
-Một số event hữu ích tùy CPU/kernel:
+Useful events depending on CPU/kernel:
 
-- cycles, instructions và IPC.
+- cycles, instructions, and IPC.
 - cache references/cache misses.
 - LLC load misses.
-- stalled cycles hoặc backend bound.
+- stalled cycles or backend bound metrics.
 - memory controller read/write bytes.
-- NUMA local/remote access.
+- NUMA local/remote accesses.
 
-Tên event và quyền truy cập khác nhau theo CPU, kernel và cấu hình hệ thống. Không nên copy một event name từ máy khác rồi giả định nó có cùng ý nghĩa.
+Event names and access permissions vary across CPUs, kernels, and configurations. Never copy an event name from another machine assuming identical meaning.
 
-### Roofline workflow
+### Roofline Workflow
 
-1. Xác định kiểu dữ liệu và FLOP count của kernel.
-2. Xác định ranh giới bộ nhớ cần phân tích (DRAM, LLC, L2...).
-3. Đo hoặc ước lượng bytes thực sự di chuyển qua ranh giới đó.
-4. Tính arithmetic intensity.
-5. Đo peak/sustainable compute và bandwidth phù hợp.
-6. Tính ridge point và trần Roofline.
-7. Đặt hiệu năng thực đo lên đồ thị và xem kernel cách ceiling bao xa.
-8. Kiểm tra latency, dependency, synchronization và instruction mix nếu kết quả thấp hơn dự đoán nhiều.
-9. Thay đổi một yếu tố mỗi lần rồi đo lại.
+1. Identify the kernel's data type and FLOP count.
+2. Choose the memory boundary to analyze (DRAM, LLC, L2, etc.).
+3. Measure or estimate actual bytes crossing that boundary.
+4. Compute arithmetic intensity.
+5. Measure appropriate peak/sustainable compute and bandwidth.
+6. Compute the ridge point and Roofline ceilings.
+7. Plot measured performance to see how far it sits from the ceilings.
+8. Inspect latency, dependencies, synchronization, and instruction mix if performance falls well below predictions.
+9. Change one variable at a time and re-measure.
 
-### Ví dụ câu hỏi từ số liệu
+### Example Deduction from Measurements
 
-Nếu kernel đạt 12 GFLOP/s, AI đo được 0,1 FLOP/byte và traffic DRAM 120 GB/s:
+Suppose a kernel achieves 12 GFLOP/s, measured AI is 0.1 FLOP/byte, and DRAM traffic is 120 GB/s:
 
 \[
 12\ GFLOP/s\div0.1\ FLOP/byte=120\ GB/s
 \]
 
-Hiệu năng và bandwidth tương ứng nhau. Nếu sustainable bandwidth của hệ thống khoảng 125 GB/s, kernel đang rất gần trần bandwidth. Tối ưu giảm phép toán có thể không giúp; cần giảm byte hoặc cải thiện reuse.
+Performance and bandwidth align consistently. If system sustainable bandwidth is ~125 GB/s, the kernel sits right near the bandwidth ceiling. Cutting arithmetic operations won't help; focus on cutting bytes or raising reuse.
 
-## 19. Ví dụ tổng hợp: từ vector kernel đến ma trận
+## 19. Synthesis Examples: From Vector Kernels to Matrices
 
-### Vector triad
+### Vector Triad
 
-Kernel triad có AI logic khoảng 0,0833 FLOP/byte. Với DRAM bandwidth bền vững 160 GB/s:
+Triad has logical AI around 0.0833 FLOP/byte. With 160 GB/s sustainable DRAM bandwidth:
 
 \[
 P_{memory}=160\times0.0833\approx13.3\ GFLOP/s
 \]
 
-Ngay cả khi CPU có peak 320 GFLOP/s, kernel chỉ có trần khoảng 13,3 GFLOP/s theo Roofline. Việc tăng peak compute lên 500 GFLOP/s không làm trần này tăng nếu bandwidth và AI không đổi.
+Even on a CPU with 320 GFLOP/s peak, the kernel's Roofline ceiling is ~13.3 GFLOP/s. Raising peak compute to 500 GFLOP/s leaves this ceiling unchanged unless bandwidth or AI changes.
 
-### Nhân ma trận có blocking
+### Blocked Matrix Multiplication
 
-Nhân ma trận dense thực hiện xấp xỉ \(2N^3\) FLOP. Nếu triển khai ngây thơ, dữ liệu A/B có thể được tải lặp lại nhiều lần từ bộ nhớ xa. Blocking giữ tile trong cache/register và tái sử dụng chúng cho nhiều phép nhân-cộng.
+Dense matrix multiplication performs roughly \(2N^3\) FLOP. In a naive implementation, A and B elements get repeatedly reloaded from slow memory. Blocking holds tiles in cache/registers and reuses them across many multiply-adds.
 
-Khi tile lớn hơn theo cách vẫn vừa tài nguyên cache/register, số phép toán trên mỗi byte DRAM có thể tăng mạnh. Kernel dịch dần từ bandwidth-bound sang compute-bound. Tuy nhiên tile quá lớn có thể gây cache conflict, register spilling hoặc giảm số thread hoạt động đồng thời.
+As tiles grow while still fitting cache/register resources, operations per DRAM byte climb sharply. The kernel shifts from bandwidth-bound toward compute-bound. Overly large tiles, however, trigger cache conflicts, register spilling, or fewer concurrent threads.
 
-### So sánh định tính
+### Qualitative Comparison
 
-| Kernel | AI điển hình | Tính chất thường gặp | Hướng tối ưu |
+| Kernel | Typical AI | Typical Behavior | Optimization Focus |
 |---|---|---|---|
-| Vector copy/scale | Thấp | Bandwidth-bound | Tăng streaming efficiency, giảm byte, pin thread phù hợp |
-| Vector triad | Thấp | Bandwidth-bound | Giảm traffic, tránh store overhead không cần thiết |
-| Pointer chasing | Có thể thấp, phụ thuộc | Latency-bound | Tăng locality, thay cấu trúc dữ liệu, tăng độc lập truy cập |
-| Blocked matrix multiply | Cao hơn nhờ reuse | Compute-bound khi blocking tốt | SIMD/FMA, tile tuning, register reuse |
-| GPU stencil | Phụ thuộc halo/reuse | Bandwidth hoặc compute | Coalescing, shared-memory tile, giảm halo traffic |
+| Vector copy/scale | Low | Bandwidth-bound | Streaming efficiency, cut bytes, thread pinning |
+| Vector triad | Low | Bandwidth-bound | Reduce traffic, avoid redundant store overhead |
+| Pointer chasing | Low/dependent | Latency-bound | Locality, better data structures, independent chains |
+| Blocked matrix multiply | High via reuse | Compute-bound when well blocked | SIMD/FMA, tile tuning, register reuse |
+| GPU stencil | Depends on halo/reuse | Bandwidth or compute | Coalescing, shared-memory tiles, cut halo traffic |
 
-## 20. Tối ưu theo đúng nút thắt
+## 20. Optimizing for the Actual Bottleneck
 
-### Nếu compute-bound
+### If Compute-Bound
 
-- Bảo đảm compiler vector hóa vòng lặp phù hợp.
-- Dùng SIMD/FMA khi semantics và độ chính xác cho phép.
-- Giảm instruction không cần thiết và branch khó dự đoán.
-- Tăng instruction-level parallelism bằng nhiều phép toán độc lập.
-- Cải thiện data layout để vector load/store hiệu quả.
-- Kiểm tra tần số, thermal throttling và power limit.
+- Ensure the compiler vectorizes eligible loops.
+- Use SIMD/FMA where semantics and accuracy allow.
+- Cut redundant instructions and unpredictable branches.
+- Raise instruction-level parallelism via independent operations.
+- Improve data layout for efficient vector loads/stores.
+- Monitor clock speeds, thermal throttling, and power limits.
 
-### Nếu bandwidth-bound
+### If Bandwidth-Bound
 
-- Giảm số byte phải đọc/ghi.
-- Tăng temporal/spatial reuse bằng blocking/tiling.
-- Hợp nhất vòng lặp để loại bỏ mảng trung gian.
-- Dùng kiểu dữ liệu nhỏ hơn nếu độ chính xác/ngữ nghĩa cho phép.
-- Tránh load lặp lại và store không cần thiết.
-- Phân vùng dữ liệu để giảm NUMA remote access.
-- Tránh false sharing và traffic coherence.
-- Dùng non-temporal store chỉ khi dữ liệu không cần giữ trong cache và access pattern phù hợp.
+- Reduce bytes read and written.
+- Increase temporal/spatial reuse via blocking/tiling.
+- Fuse loops to eliminate intermediate arrays.
+- Use narrower data types if precision and semantics allow.
+- Avoid redundant loads and unnecessary stores.
+- Partition data to cut remote NUMA accesses.
+- Eliminate false sharing and coherence traffic.
+- Use non-temporal stores only when data need not stay cached and access patterns suit them.
 
-### Nếu latency-bound
+### If Latency-Bound
 
-- Cải thiện locality và giảm pointer chasing.
-- Tạo nhiều request độc lập để tăng memory-level parallelism.
-- Dùng prefetch khi pattern đủ dự đoán.
-- Sắp xếp dữ liệu theo thứ tự truy cập.
-- Tránh dependency chain không cần thiết.
-- Với workload song song, phân phối công việc để mỗi worker có đủ việc độc lập.
+- Improve locality and reduce pointer chasing.
+- Issue multiple independent requests to boost memory-level parallelism.
+- Use prefetching when access patterns are predictable.
+- Lay out data in traversal order.
+- Break unnecessary dependency chains.
+- In parallel workloads, give each worker enough independent work.
 
-### Nếu bị giới hạn bởi đồng bộ hoặc contention
+### If Limited by Synchronization or Contention
 
-- Giảm số lần barrier/lock/atomic.
-- Dùng per-thread accumulation rồi merge theo batch.
-- Tăng kích thước công việc mỗi task để giảm scheduling overhead.
-- Tránh false sharing ở counter và metadata.
-- Đo thời gian chờ lock và thời gian barrier riêng với thời gian tính toán.
+- Reduce barrier, lock, and atomic frequency.
+- Accumulate per thread and merge in batches.
+- Increase task granularity to cut scheduling overhead.
+- Eliminate false sharing on counters and metadata.
+- Measure lock wait and barrier time separately from computation.
 
-## 21. Những đánh đổi cần lưu ý
+## 21. Trade-Offs to Watch
 
-### Non-temporal stores
+### Non-Temporal Stores
 
-Streaming store có thể tránh một phần write-allocate traffic khi ghi vùng dữ liệu lớn không cần cache lại ngay. Nhưng nếu dữ liệu sẽ được đọc sớm, bỏ qua cache có thể làm lần đọc sau chậm hơn. Chỉ dùng khi benchmark xác nhận có lợi.
+Streaming stores can bypass write-allocate traffic when writing large regions not needed in cache soon. If that data will be read shortly afterward, bypassing cache slows subsequent reads. Use only when benchmarks prove a net gain.
 
-### Compression và precision
+### Compression and Precision
 
-Nén dữ liệu hoặc dùng kiểu số nhỏ hơn có thể giảm bytes và tăng AI hiệu dụng, nhưng thêm chi phí giải nén, chuyển đổi và sai số số học. Phải đánh giá cả độ chính xác và throughput tổng thể.
+Compressing data or using narrower types cuts bytes and boosts effective AI, yet adds decompression, conversion, and numerical error costs. Evaluate both accuracy and end-to-end throughput.
 
-### Tăng tile size
+### Enlarging Tile Size
 
-Tile lớn tăng reuse nhưng chiếm nhiều cache/register/shared memory. Khi quá lớn, số tile đồng thời hoặc occupancy giảm; spill và cache eviction có thể làm traffic tăng.
+Larger tiles boost reuse while consuming more cache, registers, or shared memory. Too large reduces concurrent tiles/occupancy; spills and cache evictions increase traffic.
 
-### Tăng số thread
+### Adding Threads
 
-Thêm thread giúp che latency và tăng request outstanding đến một mức. Sau khi bandwidth bão hòa, thêm thread chỉ tăng contention, scheduler overhead hoặc giảm tần số.
+More threads hide latency and raise outstanding requests up to a point. Beyond bandwidth saturation, added threads increase contention, scheduler overhead, or lower frequencies.
 
-## 22. Những nhầm lẫn thường gặp
+## 22. Common Confusions
 
-**Nhầm bandwidth với latency.** Bandwidth là lượng dữ liệu mỗi giây; latency là thời gian cho một lần truy cập. Workload có latency cao vẫn có thể có bandwidth thấp.
+**Confusing bandwidth with latency.** Bandwidth is bytes per second; latency is time for one access. High-latency workloads can exhibit low bandwidth.
 
-**Dùng peak bandwidth thay cho số đo thực tế.** Peak từ tốc độ DRAM và số kênh không tính đầy đủ refresh, access pattern, contention và controller overhead.
+**Using peak bandwidth instead of measured bandwidth.** Theoretical peaks from DRAM speed and channels ignore refresh, access patterns, contention, and controller overhead.
 
-**Tính AI chỉ từ số load/store trong source code.** Cache reuse, write allocate, writeback, vector transaction và prefetch làm traffic thực khác số byte logic.
+**Computing AI solely from source-code loads/stores.** Cache reuse, write allocate, writebacks, vector transactions, and prefetching make real traffic differ from logical bytes.
 
-**Cho rằng kernel memory-bound luôn bão hòa DRAM.** Kernel latency-bound có thể chờ nhiều nhưng không phát đủ request để đạt bandwidth cao.
+**Assuming memory-bound kernels always saturate DRAM.** Latency-bound kernels stall frequently without issuing enough concurrent requests to fill bandwidth.
 
-**Cho rằng tăng thread luôn tăng tốc.** Bandwidth, cache, NUMA và synchronization có thể bão hòa trước số core.
+**Assuming more threads always mean faster execution.** Bandwidth, caches, NUMA, and synchronization can saturate before core count does.
 
-**Cho rằng peak FLOP/s là hiệu năng thực tế.** Peak đòi hỏi instruction mix và dữ liệu phù hợp; nhiều workload không thể đạt ceiling đó.
+**Treating peak FLOP/s as real-world performance.** Peak requires an ideal instruction mix and ready operands; many workloads never reach that ceiling.
 
-**Cho rằng Roofline giải thích mọi nút thắt.** Mô hình cơ bản không trực tiếp mô tả dependency, branch, synchronization, I/O, launch overhead hoặc giới hạn instruction issue.
+**Thinking Roofline explains every bottleneck.** The basic model does not directly model dependencies, branches, synchronization, I/O, launch overhead, or instruction-issue limits.
 
-**Chọn tile lớn nhất có thể.** Tile cần vừa cache/register và cho phép đủ mức song song; lớn hơn không phải luôn tốt hơn.
+**Picking the largest possible tile.** Tiles must fit cache/registers while leaving sufficient parallelism; larger is not always better.
 
-**Đọc số GB/s mà không kiểm tra cách tính.** Một benchmark có thể tính byte logic của ứng dụng, công cụ khác đo traffic thực ở memory controller; hai số không nhất thiết trùng nhau.
+**Reading GB/s without checking how it was counted.** One benchmark counts logical application bytes while another measures physical memory-controller traffic; those two numbers need not match.
 
-## 23. Quy trình phân tích một kernel song song
+## 23. Workflow for Analyzing a Parallel Kernel
 
-1. **Mô tả công việc:** kernel thực hiện phép toán gì, kiểu dữ liệu nào, kích thước input bao nhiêu?
-2. **Đếm FLOP:** tính phép toán thực tế, thống nhất cách tính FMA và phép toán vector.
-3. **Ước lượng byte logic:** xác định dữ liệu đọc/ghi theo thuật toán.
-4. **Xác định ranh giới:** traffic cần xét là DRAM, LLC, L2 hay global memory GPU?
-5. **Ước lượng traffic thực:** xét cache reuse, write allocate, writeback, transaction và NUMA.
-6. **Tính AI:** FLOP chia byte qua ranh giới đã chọn.
-7. **Đo compute và bandwidth:** dùng benchmark và hardware counters phù hợp.
-8. **Tính ridge point:** \(P_{peak}/B_{memory}\).
-9. **Phân loại nút thắt:** compute, bandwidth, latency hay synchronization.
-10. **Đề xuất một thay đổi:** giảm byte, tăng reuse, vector hóa hoặc giảm dependency.
-11. **Đo lại:** giữ nguyên input, affinity, compiler flags và điều kiện hệ thống.
-12. **Kiểm tra correctness:** bảo đảm tối ưu không thay đổi semantics hoặc độ chính xác ngoài giới hạn cho phép.
+1. **Describe the work:** what operations, data types, and input sizes does the kernel use?
+2. **Count FLOP:** tally actual operations, consistently counting FMA and vector ops.
+3. **Estimate logical bytes:** quantify algorithmic reads and writes.
+4. **Define the boundary:** analyze traffic across DRAM, LLC, L2, or GPU global memory?
+5. **Estimate actual traffic:** account for cache reuse, write allocate, writebacks, transactions, and NUMA.
+6. **Compute AI:** FLOP divided by bytes across the chosen boundary.
+7. **Measure compute and bandwidth:** run appropriate benchmarks and hardware counters.
+8. **Compute ridge point:** \(P_{peak}/B_{memory}\).
+9. **Classify bottleneck:** compute, bandwidth, latency, or synchronization.
+10. **Propose one change:** cut bytes, boost reuse, vectorize, or break dependencies.
+11. **Re-measure:** hold inputs, affinity, compiler flags, and system state constant.
+12. **Verify correctness:** ensure optimizations preserve semantics and acceptable accuracy.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Phân biệt FLOP/s, memory bandwidth và memory latency.
-2. Vì sao một lệnh FMA vector có thể được tính thành nhiều FLOP?
-3. Với 4 kênh DDR 5600 MT/s, mỗi kênh rộng 64 bit, băng thông lý thuyết là bao nhiêu?
-4. Một kernel đọc hai mảng double và ghi một mảng double, thực hiện 2 FLOP mỗi phần tử. AI logic là bao nhiêu?
-5. Roofline sử dụng công thức nào để ước lượng trần hiệu năng?
-6. Ridge point là gì và dùng để phân loại kernel ra sao?
-7. Vì sao pointer chasing có thể latency-bound dù băng thông DRAM còn thấp?
-8. Vì sao tăng thread từ 16 lên 32 có thể không tăng hiệu năng?
-9. Loop tiling làm tăng arithmetic intensity bằng cách nào?
-10. False sharing tạo traffic gì dù các thread cập nhật biến khác nhau?
-11. NUMA remote access có thể làm giảm bandwidth như thế nào?
-12. Vì sao STREAM bandwidth và memory-controller bytes có thể khác nhau?
-13. Vì sao occupancy cao hơn trên GPU chưa chắc kernel nhanh hơn?
-14. Nêu một giới hạn của Roofline model cơ bản.
+1. Distinguish FLOP/s, memory bandwidth, and memory latency.
+2. Why can a single vector FMA instruction count as many FLOP?
+3. With 4 channels of DDR 5600 MT/s, each 64 bits wide, what is theoretical bandwidth?
+4. A kernel reads two double arrays and writes one double array, doing 2 FLOP per element. What is logical AI?
+5. What formula does Roofline use to estimate the performance ceiling?
+6. What is the ridge point and how does it classify kernels?
+7. Why can pointer chasing be latency-bound even when DRAM bandwidth is low?
+8. Why might increasing threads from 16 to 32 yield no speedup?
+9. How does loop tiling increase arithmetic intensity?
+10. What traffic does false sharing cause even when threads update distinct variables?
+11. How can remote NUMA accesses reduce bandwidth?
+12. Why can STREAM bandwidth and memory-controller bytes differ?
+13. Why does higher GPU occupancy not guarantee a faster kernel?
+14. State one limitation of the basic Roofline model.
 
-### Gợi ý trả lời
+### Answer Hints
 
-- FLOP/s đo phép toán dấu phẩy động mỗi giây; bandwidth đo byte mỗi giây; latency đo thời gian một truy cập.
-- FMA thực hiện một phép nhân và một phép cộng trên mỗi lane; vector có nhiều lane nên tổng FLOP lớn hơn một instruction scalar.
-- Mỗi kênh: \(5.6\times10^9\times8=44.8\ GB/s\); bốn kênh: 179.2 GB/s.
-- Hai load và một store tạo 24 byte logic; \(AI=2/24=0.0833\ FLOP/byte\).
+- FLOP/s measures floating-point operations per second; bandwidth measures bytes per second; latency measures time for a single access.
+- FMA performs one multiply and one add per lane; vectors contain multiple lanes, so total FLOP exceeds a scalar instruction.
+- Per channel: \(5.6\times10^9\times8=44.8\ GB/s\); four channels: 179.2 GB/s.
+- Two loads and one store total 24 logical bytes; \(AI=2/24=0.0833\ FLOP/byte\).
 - \(P\leq\min(P_{peak},B\times AI)\).
-- Ridge point là \(P_{peak}/B\); AI thấp hơn thường bandwidth-bound, cao hơn thường compute-bound.
-- Mỗi địa chỉ tiếp theo phụ thuộc dữ liệu vừa đọc nên khó phát nhiều request độc lập; CPU phải chờ latency.
-- Băng thông có thể đã bão hòa; thêm thread tăng contention và overhead.
-- Tile giữ dữ liệu trong cache/register để tái sử dụng nhiều lần trước khi tải lại từ DRAM.
-- Cache coherence phải chuyển quyền sở hữu cache line giữa core, gây coherence traffic.
-- Dữ liệu remote đi qua interconnect, có thể có latency cao hơn và chia sẻ băng thông link.
-- STREAM tính byte logic theo quy ước benchmark; memory controller có thể thấy write allocate, writeback và traffic phụ.
-- Occupancy cao có thể tăng register spilling hoặc contention; cần đo toàn bộ kernel.
-- Roofline cơ bản không mô tả trực tiếp dependency chain, branch, synchronization hoặc launch overhead.
+- The ridge point is \(P_{peak}/B\); lower AI tends to be bandwidth-bound, higher tends to be compute-bound.
+- Each next address depends on the loaded data, making it hard to issue many independent requests; the CPU stalls on latency.
+- Bandwidth may already be saturated; more threads increase contention and overhead.
+- Tiles hold data in cache/registers for repeated reuse before reloading from DRAM.
+- Cache coherence must transfer cache-line ownership between cores, creating coherence traffic.
+- Remote data crosses an interconnect with higher latency and shared link bandwidth.
+- STREAM counts logical bytes per benchmark rules; memory controllers observe write allocates, writebacks, and extra traffic.
+- High occupancy can trigger register spilling or contention; measure the whole kernel.
+- Basic Roofline does not directly capture dependency chains, branches, synchronization, or launch overhead.
 
-## Ghi nhớ
+## Takeaways
 
-Hiệu năng song song thường bị giới hạn bởi năng lực tính toán, băng thông bộ nhớ, độ trễ truy cập hoặc đồng bộ. Roofline ước lượng trần bằng \(P\leq\min(P_{peak},B\times AI)\), trong đó arithmetic intensity là số FLOP trên mỗi byte qua một ranh giới bộ nhớ xác định. Kernel AI thấp thường bị giới hạn bởi bandwidth; kernel có nhiều reuse có thể chuyển sang compute-bound; pointer chasing có thể latency-bound dù DRAM chưa bão hòa. Tăng thread chỉ giúp đến khi compute hoặc memory subsystem đạt trần. Tối ưu cần giảm data movement, tăng reuse bằng tiling/fusion, cải thiện locality và NUMA placement, hoặc tăng SIMD/FMA nếu compute-bound. Hãy đo sustainable bandwidth, traffic thực, FLOP count và hardware counters trên đúng nền tảng trước khi chọn cách tối ưu; peak lý thuyết và số byte trong source code không đủ để giải thích hiệu năng thực.
+Parallel performance is typically limited by compute capacity, memory bandwidth, access latency, or synchronization. Roofline estimates ceilings via \(P\leq\min(P_{peak},B\times AI)\), where arithmetic intensity is FLOP per byte crossing a defined memory boundary. Low-AI kernels tend to be bandwidth-bound; high-reuse kernels shift toward compute-bound; pointer chasing can be latency-bound even when DRAM is unsaturated. Adding threads helps only until compute or memory subsystems saturate. Optimizations should cut data movement, raise reuse via tiling/fusion, improve locality and NUMA placement, or boost SIMD/FMA if compute-bound. Measure sustainable bandwidth, actual traffic, FLOP counts, and hardware counters on the target platform before optimizing; theoretical peaks and source-code byte counts alone do not explain real performance.

@@ -1,180 +1,180 @@
-# Tạo kiểm thử phát hiện một lỗi đã xác nhận
+# Writing a Test That Catches a Confirmed Bug
 
-Trong chương **Thực hành** của module **CODE_QUALITY_FUNDAMENTALS**, bài này hướng dẫn cách biến một lỗi đã được xác nhận thành một kiểm thử có thể tái hiện và ngăn lỗi quay lại. Mục tiêu không chỉ là viết thêm một assertion. Người phát triển cần chỉ ra điều kiện gây lỗi, xác định hành vi đúng từ yêu cầu hoặc hợp đồng, tạo đầu vào nhỏ nhất làm lộ sai lệch, rồi giữ lại kiểm thử đó như bằng chứng hồi quy.
+In the **Practice** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, this lesson explains how to turn a confirmed bug into a reproducible test that prevents the defect from returning. The goal is not merely adding one more assertion. A developer must pinpoint the triggering condition, establish the right behavior from requirements or contracts, craft the minimal input that exposes the deviation, and keep that test as regression evidence.
 
-Module **CODE_QUALITY_FUNDAMENTALS** giúp người học hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Một kiểm thử hồi quy tốt hỗ trợ cả ba thuộc tính: nó ghi lại hành vi cần giữ, giúp người khác hiểu một trường hợp nghiệp vụ quan trọng và cho phép thay đổi cấu trúc hoặc logic mà vẫn phát hiện sai lệch.
+The **CODE_QUALITY_FUNDAMENTALS** module helps learners understand the attributes that make source code **reliable, understandable, and changeable**. A solid regression test supports all three: it documents required behavior, clarifies an important business case for readers, and catches deviations when structure or logic changes later.
 
-> **Với một lỗi đã xác nhận, hãy tạo một test tái hiện được lỗi trên phiên bản đang sai, kiểm tra kết quả mong đợi từ hợp đồng độc lập với cách cài đặt, rồi giữ test đó sau khi sửa để bảo vệ hành vi.**
+> **For a confirmed bug, write a test that reproduces the failure against the buggy version, checks expected results using an oracle independent of the implementation, and retain that test after fixing the bug to protect the behavior.**
 
-Bài thực hành dùng ví dụ Java/JUnit 5 về ngưỡng miễn phí vận chuyển. Đặc tả nói rằng đơn hàng được miễn phí khi tổng tiền **từ ngưỡng trở lên**, nhưng code hiện tại chỉ miễn phí khi tổng tiền **lớn hơn** ngưỡng. Đây là một lỗi biên cụ thể, có đầu vào tái hiện nhỏ và kết quả mong đợi xác định.
+This exercise uses a Java/JUnit 5 free-shipping threshold example. The specification states that orders qualify for free shipping when the subtotal is **at or above the threshold**, whereas current code grants free shipping only when the subtotal is **strictly above** the threshold. This is a concrete boundary bug with a tiny reproducing input and an unambiguous expected outcome.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, learners can:
 
-1. Phân biệt lỗi đã xác nhận với nghi ngờ, mùi mã hoặc một cảnh báo chưa được kiểm chứng.
-2. Thu thập bằng chứng về đầu vào, điều kiện, kết quả thực tế và kết quả mong đợi.
-3. Rút gọn một sự cố hoặc báo cáo lỗi thành tình huống tái hiện nhỏ, ổn định.
-4. Chọn tầng kiểm thử phù hợp với nơi lỗi phát sinh và hợp đồng cần bảo vệ.
-5. Viết test có oracle độc lập, tên mô tả hành vi và assertion kiểm tra kết quả quan sát được.
-6. Xác minh test thất bại trên phiên bản có lỗi trước khi sửa và thành công sau khi sửa.
-7. Bổ sung các trường hợp biên liên quan mà không biến một test hồi quy nhỏ thành bộ kiểm thử không có trọng tâm.
-8. Đánh giá test về độ tin cậy, tính cô lập, khả năng đọc và giá trị bảo vệ lâu dài.
+1. Distinguish a confirmed bug from a suspicion, code smell, or unverified warning.
+2. Gather evidence covering inputs, conditions, actual behavior, and expected behavior.
+3. Reduce an incident or bug report to a minimal, deterministic reproduction case.
+4. Choose the test layer matching where the defect occurs and which contract needs protection.
+5. Write tests with independent oracles, behavior-describing names, and assertions on observable outcomes.
+6. Verify the test fails on the buggy version before fixing and passes after fixing.
+7. Add related boundary cases without turning a focused regression test into an unfocused test suite.
+8. Evaluate a test for reliability, isolation, readability, and long-term protective value.
 
-## 2. Khi nào có thể gọi một lỗi là đã xác nhận?
+## 2. When Can a Defect Be Called Confirmed?
 
-Một lỗi được xem là **đã xác nhận** khi có đủ căn cứ cho thấy hành vi hiện tại không đáp ứng một yêu cầu, hợp đồng hoặc bất biến đã được thống nhất. Việc ai đó nói “kết quả có vẻ sai” là tín hiệu cần điều tra, chưa phải bằng chứng hoàn chỉnh.
+A bug is **confirmed** when there is sufficient basis showing current behavior violates an agreed requirement, contract, or invariant. Someone saying "the result looks wrong" is a signal to investigate, not complete proof.
 
-Một xác nhận thường cần bốn thành phần:
+Confirmation typically requires four elements:
 
-- **Điều kiện:** dữ liệu hoặc trạng thái nào làm lỗi xuất hiện?
-- **Hành vi thực tế:** hệ thống đang làm gì?
-- **Hành vi mong đợi:** đặc tả, quy tắc nghiệp vụ hoặc hợp đồng quy định điều gì?
-- **Sai lệch:** thực tế khác mong đợi ở điểm nào?
+- **Condition:** what data or state triggers the bug?
+- **Actual behavior:** what is the system currently doing?
+- **Expected behavior:** what do the specification, business rule, or contract mandate?
+- **Deviation:** where does actual differ from expected?
 
-Ví dụ:
+Example:
 
-| Thành phần | Nội dung |
+| Element | Detail |
 | --- | --- |
-| Điều kiện | Đơn STANDARD có subtotal bằng đúng 500.000 xu. |
-| Hành vi thực tế | Hệ thống tính phí vận chuyển 30.000 xu. |
-| Hành vi mong đợi | Đơn từ 500.000 xu trở lên được miễn phí. |
-| Sai lệch | Trường hợp đúng ngưỡng bị tính phí. |
+| Condition | A STANDARD order has a subtotal of exactly 500,000 cents. |
+| Actual behavior | The system charges a 30,000-cent shipping fee. |
+| Expected behavior | Orders from 500,000 cents and up get free shipping. |
+| Deviation | The exact-threshold case is wrongly charged. |
 
-Điều kiện và kết quả có thể được tái hiện bằng một lời gọi hàm. Hành vi mong đợi đến từ quy tắc “từ ngưỡng trở lên”, không được suy ra bằng cách nhìn code đang chạy.
+Both the condition and result can be reproduced in a single function call. Expected behavior comes from the rule "from the threshold and up," never inferred by reading the buggy code.
 
-### 2.1. Phân biệt bug với nghi ngờ và mùi mã
+### 2.1. Distinguishing Bugs From Suspicions and Code Smells
 
-| Nhận định | Điều đã biết | Bước tiếp theo |
+| Observation | What Is Known | Next Step |
 | --- | --- | --- |
-| “Phương thức có nhiều nhánh.” | Có một dấu hiệu cấu trúc. | Xem luồng điều khiển và chi phí bảo trì. |
-| “Có thể sai ở ngưỡng.” | Có giả thuyết về lỗi biên. | Đối chiếu đặc tả và tái hiện. |
-| “Đơn đúng 500.000 bị tính phí dù đặc tả miễn phí từ 500.000.” | Có sai lệch xác định được. | Viết test hồi quy cho đầu vào này. |
-| “Test thỉnh thoảng timeout.” | Có biểu hiện không ổn định. | Điều tra điều kiện môi trường, đồng thời và phụ thuộc trước khi quy kết bug. |
+| "The method has many branches." | A structural smell exists. | Examine control flow and maintenance cost. |
+| "The threshold might be wrong." | A boundary-bug hypothesis exists. | Check the spec and reproduce it. |
+| "An order of exactly 500,000 is charged even though the spec grants free shipping from 500,000 up." | A concrete deviation is established. | Write a regression test for this input. |
+| "Tests occasionally time out." | Unstable symptom observed. | Investigate environment, concurrency, and dependencies before blaming a product bug. |
 
-Không cần gọi mọi test thất bại là lỗi sản phẩm. Một test có thể sai kỳ vọng, dùng dữ liệu không hợp lệ hoặc phụ thuộc môi trường. **Test phải được đối chiếu với hợp đồng trước khi dùng làm bằng chứng.**
+Do not automatically call every failing test a product bug. A test can have wrong expectations, invalid fixtures, or environmental dependencies. **Verify a test against the contract before treating it as proof.**
 
-## 3. Thu thập bằng chứng trước khi viết test
+## 3. Gathering Evidence Before Writing the Test
 
-Trước khi mở IDE, hãy ghi lại những gì đã biết. Việc này ngăn test được xây trên một cách diễn giải thiếu chính xác.
+Before opening the IDE, write down what is already known. That prevents building tests on flawed interpretations.
 
-### 3.1. Bộ thông tin tối thiểu
+### 3.1. Minimum Information Set
 
-1. **Phiên bản:** commit, build hoặc release nơi lỗi được quan sát.
-2. **Điều kiện đầu vào:** giá trị, trạng thái, vai trò hoặc cấu hình có liên quan.
-3. **Các bước tái hiện:** thao tác theo thứ tự để làm lỗi xuất hiện.
-4. **Kết quả thực tế:** giá trị trả về, trạng thái lưu, exception hoặc tác dụng phụ.
-5. **Kết quả mong đợi:** trích từ yêu cầu hoặc hợp đồng có thẩm quyền.
-6. **Phạm vi:** chỉ xảy ra ở unit, một endpoint, một loại dữ liệu hay nhiều đường đi?
-7. **Tính lặp lại:** lỗi xuất hiện mỗi lần với cùng điều kiện hay chỉ thỉnh thoảng?
-8. **Bằng chứng:** log đã loại bỏ dữ liệu nhạy cảm, trace, test hiện có hoặc báo cáo sự cố.
+1. **Version:** commit, build, or release where the bug was observed.
+2. **Input conditions:** relevant values, states, roles, or configurations.
+3. **Reproduction steps:** ordered actions that trigger the failure.
+4. **Actual outcome:** return value, persisted state, exception, or side effects.
+5. **Expected outcome:** quoted from an authoritative requirement or contract.
+6. **Scope:** occurs only in a unit, one endpoint, one data type, or multiple paths?
+7. **Repeatability:** happens every time under the same conditions or intermittently?
+8. **Evidence:** sanitized logs, stack traces, existing tests, or incident reports.
 
-Không cần sao chép toàn bộ log production vào test. Hãy giữ những giá trị tối thiểu đủ để tái hiện và không đưa token, mật khẩu, thông tin cá nhân hoặc dữ liệu khách hàng thật vào fixture.
+Never copy raw production logs into tests. Keep only the minimal values needed to reproduce, and never place tokens, passwords, personal data, or real customer records into fixtures.
 
-### 3.2. Ghi rõ điều chưa biết
+### 3.2. Document Unknowns Explicitly
 
-Nếu chưa biết lỗi xuất hiện từ phiên bản nào, hoặc chỉ tái hiện được ở một môi trường, hãy ghi điều đó. Đừng biến giả thuyết thành sự thật chỉ để có một test nhanh.
+If you do not know which version introduced the bug, or if it only reproduces in one environment, state that clearly. Never turn a guess into fact just to ship a quick test.
 
-Ví dụ:
+Example:
 
-> “Đã tái hiện lỗi tính phí ở subtotal đúng 500.000 trên build X. Đặc tả hiện hành ghi ‘từ 500.000 trở lên’. Chưa xác minh ảnh hưởng tới các đơn đã lưu trước phiên bản X.”
+> "Reproduced shipping fee error at subtotal exactly 500,000 on build X. Current specification states '500,000 and above.' Impact on orders saved prior to version X has not yet been verified."
 
-Test có thể bảo vệ phép tính mới, nhưng không tự trả lời câu hỏi về dữ liệu lịch sử.
+A test protects the updated calculation going forward, yet cannot answer questions about historical persisted data on its own.
 
-## 4. Tách điều kiện gây lỗi thành một tình huống nhỏ
+## 4. Isolating the Bug Trigger Into a Minimal Scenario
 
-Một báo cáo production có thể chứa nhiều thao tác: tạo tài khoản, nhập dữ liệu, gọi nhiều service, chạy queue và cập nhật database. Để viết test tốt, hãy tìm phần nhỏ nhất vẫn giữ nguyên nguyên nhân gây lỗi.
+A production bug report may span many steps: creating accounts, importing data, calling services, running queues, and updating databases. To write a strong test, find the smallest slice that preserves the root cause.
 
-### 4.1. Thu nhỏ từng bước
+### 4.1. Minimize Step by Step
 
-- Bỏ các thao tác không ảnh hưởng đến điều kiện lỗi.
-- Giữ lại dữ liệu làm thay đổi nhánh quyết định.
-- Thay phụ thuộc bên ngoài bằng fixture hoặc fake nếu lỗi không nằm ở phụ thuộc đó.
-- Giữ đúng đơn vị, timezone, locale và trạng thái cần thiết.
-- Thử bỏ từng giá trị để xem lỗi còn tái hiện không.
-- So sánh kết quả với một trường hợp lân cận đã hoạt động đúng.
+- Strip out actions that do not affect the faulty condition.
+- Keep data that changes the decision branch.
+- Replace external dependencies with fixtures or fakes if the defect is not in those dependencies.
+- Keep exact units, timezones, locales, and required states.
+- Try removing fields one by one to verify whether the defect still reproduces.
+- Compare against an adjacent case that already works correctly.
 
-Ví dụ về ngưỡng phí, một request đầy đủ có thể được rút gọn thành:
+For the fee threshold example, a full request reduces to:
 
 ~~~java
 long actual = policy.fee(500_000L, CustomerTier.STANDARD);
 ~~~
 
-Nếu lời gọi này vẫn cho kết quả sai theo đặc tả, không cần dựng HTTP server, database hay hàng đợi để kiểm tra chính phép tính.
+If this single call reproduces the specification violation, there is no need to spin up an HTTP server, database, or message queue to test the calculation itself.
 
-### 4.2. Giữ nguyên yếu tố thật sự gây lỗi
+### 4.2. Preserve the Actual Root-Cause Factor
 
-Thu nhỏ không có nghĩa thay đổi ngữ cảnh đến mức không còn tái hiện cùng bug. Nếu lỗi chỉ xuất hiện khi hai request chạy đồng thời, một unit test tuần tự không chứng minh được race condition. Nếu lỗi phụ thuộc transaction database, fake repository có thể bỏ mất nguyên nhân.
+Minimizing does not mean changing context until it no longer triggers the same bug. If a bug appears only under two concurrent requests, a sequential unit test cannot prove a race condition. If a bug stems from a database transaction, a fake repository misses the root cause.
 
-Hãy chọn **mức cô lập nhỏ nhất vẫn giữ được điều kiện tạo ra lỗi**.
+Choose the **highest isolation level that still reproduces the bug's actual mechanism**.
 
-## 5. Chọn tầng kiểm thử phù hợp
+## 5. Choosing the Right Test Layer
 
-Một lỗi có thể xuất hiện ở nhiều tầng. Chọn test ở nơi có thể kiểm tra hợp đồng một cách đáng tin và phản hồi nhanh nhất.
+A defect can surface across multiple layers. Write the test where the contract can be checked reliably with the fastest feedback.
 
-| Tầng kiểm thử | Phù hợp khi | Ví dụ |
+| Test Layer | Fits When | Example |
 | --- | --- | --- |
-| **Unit test** | Lỗi nằm trong phép tính hoặc quy tắc cục bộ. | Toán tử sai ở ngưỡng miễn phí. |
-| **Integration test** | Lỗi phụ thuộc vào tương tác với database, broker hoặc thư viện thật. | Migration làm sai dữ liệu tiền. |
-| **Contract test** | Lỗi nằm ở cách producer và consumer diễn giải hợp đồng. | API trả sai mã trạng thái hoặc field. |
-| **End-to-end test** | Lỗi chỉ xuất hiện qua một luồng người dùng xuyên nhiều thành phần. | Checkout hiển thị phí khác với xác nhận đơn. |
-| **Concurrency test** | Lỗi phụ thuộc vào thứ tự hoặc tương tác đồng thời. | Hai request ghi đè trạng thái dùng chung. |
+| **Unit test** | Bug lives in a calculation or local business rule. | Wrong comparison operator at free-shipping threshold. |
+| **Integration test** | Bug depends on real database, broker, or library interaction. | Migration corrupts monetary values. |
+| **Contract test** | Bug stems from producer/consumer contract mismatch. | API returns wrong status code or field. |
+| **End-to-end test** | Bug appears only across a multi-component user flow. | Checkout displays a fee different from order confirmation. |
+| **Concurrency test** | Bug depends on execution order or concurrent contention. | Two requests overwrite shared state. |
 
-Không cần chọn E2E chỉ vì lỗi được báo từ giao diện. Nếu nguyên nhân là một hàm tính toán thuần túy, unit test ở hàm đó thường rõ và ổn định hơn. Ngược lại, nếu lỗi phát sinh từ serialization hoặc transaction, test unit không thể thay thế kiểm tra tích hợp.
+Do not pick E2E just because the symptom was reported via the UI. If the cause is a pure calculation function, a unit test there is clearer and more stable. Conversely, if a bug comes from serialization or transactions, unit tests cannot substitute for integration checks.
 
-### 5.1. Một test nhỏ có thể đi cùng test ở tầng cao hơn
+### 5.1. A Small Test Can Pair With a Higher-Layer Test
 
-Nếu unit test chứng minh phép tính đúng nhưng bug ban đầu còn phụ thuộc cách API truyền dữ liệu, hãy bổ sung integration hoặc contract test cho ranh giới ấy. Không cần lặp lại mọi assertion ở mọi tầng; mỗi test nên chứng minh một điều mà tầng khác không thể bảo đảm.
+If a unit test proves the calculation is right while the original bug also involved how the API passes arguments, add an integration or contract test at that boundary too. Do not repeat every assertion across every layer; each test should prove something lower layers cannot guarantee.
 
-## 6. Xác định oracle: kết quả đúng đến từ đâu?
+## 6. Defining the Oracle: Where Does the Right Answer Come From?
 
-*Test oracle* là căn cứ để quyết định một kết quả có đúng hay không. Với bug đã xác nhận, oracle phải độc lập với cách cài đặt đang sai.
+A *test oracle* is the authoritative reference determining whether an outcome is right. For a confirmed bug, the oracle must be independent of the buggy implementation.
 
-Nguồn oracle có thể là:
+Valid oracle sources include:
 
-- Yêu cầu nghiệp vụ đã được phê duyệt.
-- API contract hoặc schema.
-- Quy định về dữ liệu và bất biến.
-- Kết quả tính toán đã được xác minh độc lập.
-- Hành vi đã được chấp nhận và ghi nhận từ phiên bản trước, nếu đó là hợp đồng cần giữ.
-- Quy định pháp lý hoặc tiêu chuẩn liên quan.
+- Approved business requirements.
+- API contracts or schemas.
+- Data rules and invariants.
+- Independently verified calculations.
+- Accepted behavior recorded from a prior release, when backward compatibility is the contract.
+- Legal regulations or relevant standards.
 
-Không nên viết test kiểu:
+Never write tests like:
 
 ~~~java
 assertEquals(policy.fee(input), policy.fee(input));
 ~~~
 
-Assertion này luôn so sánh kết quả với chính nó. Nó không có oracle.
+That assertion compares a result to itself. It has no oracle.
 
-Cũng không nên sao chép nguyên công thức production vào test rồi dùng cùng công thức để tạo expected. Nếu cả hai cùng chứa sai sót, test vẫn xanh.
+Nor should you copy the production formula into the test to compute expected values. If both share the same mistake, the test still passes.
 
-### 6.1. Oracle cho ví dụ vận chuyển
+### 6.1. Oracle for the Shipping Example
 
-Đặc tả giả định đã xác nhận:
+Confirmed hypothetical specification:
 
-- STANDARD miễn phí khi subtotal từ 500.000 xu trở lên.
-- PREMIUM miễn phí khi subtotal từ 300.000 xu trở lên.
-- Dưới ngưỡng, phí là 30.000 xu.
-- Tổng tiền âm không hợp lệ.
-- Hạng khách hàng null không hợp lệ.
+- STANDARD gets free shipping when subtotal is 500,000 cents or more.
+- PREMIUM gets free shipping when subtotal is 300,000 cents or more.
+- Below the threshold, the fee is 30,000 cents.
+- Negative subtotals are invalid.
+- Null customer tier is invalid.
 
-Từ đó, expected có thể được ghi rõ:
+From this, expected values are clear:
 
-| Hạng | Subtotal | Phí mong đợi | Lý do |
+| Tier | Subtotal | Expected Fee | Rationale |
 | --- | ---: | ---: | --- |
-| STANDARD | 499.999 | 30.000 | Dưới ngưỡng. |
-| STANDARD | 500.000 | 0 | Đúng ngưỡng, thuộc “từ ngưỡng trở lên”. |
-| STANDARD | 500.001 | 0 | Trên ngưỡng. |
-| PREMIUM | 299.999 | 30.000 | Dưới ngưỡng. |
-| PREMIUM | 300.000 | 0 | Đúng ngưỡng. |
-| PREMIUM | 300.001 | 0 | Trên ngưỡng. |
+| STANDARD | 499,999 | 30,000 | Below threshold. |
+| STANDARD | 500,000 | 0 | Exact threshold, covered by "threshold and up." |
+| STANDARD | 500,001 | 0 | Above threshold. |
+| PREMIUM | 299,999 | 30,000 | Below threshold. |
+| PREMIUM | 300,000 | 0 | Exact threshold. |
+| PREMIUM | 300,001 | 0 | Above threshold. |
 
-Bảng này là oracle cho ví dụ. Trong hệ thống thật, hãy xác nhận đơn vị, thời điểm áp dụng ngưỡng và quy tắc chiết khấu trước khi dùng các con số.
+This table is the oracle for the example. In real systems, verify units, when thresholds apply, and discount ordering before locking in numbers.
 
-## 7. Ví dụ lỗi đã xác nhận: sai toán tử ở ngưỡng miễn phí
+## 7. Example Confirmed Bug: Wrong Operator at Free-Shipping Threshold
 
-Giả sử code Java hiện tại:
+Suppose the current Java code is:
 
 ~~~java
 import java.util.Objects;
@@ -194,19 +194,19 @@ final class ShippingFeePolicy {
                 ? 300_000L
                 : 500_000L;
 
-        // BUG: đặc tả yêu cầu miễn phí từ ngưỡng trở lên.
+        // BUG: specification requires free shipping at threshold and above.
         return subtotalCents > threshold ? 0L : 30_000L;
     }
 }
 ~~~
 
-Lỗi nằm ở phép so sánh `>`. Khi subtotal đúng bằng threshold, biểu thức trả về false, nên hàm tính phí 30.000 xu. Đặc tả lại nói “từ ngưỡng trở lên”, bao gồm cả giá trị bằng ngưỡng.
+The defect is the `>` operator. When subtotal equals the threshold, the expression evaluates to false, charging 30,000 cents. Yet the spec says "at or above the threshold," which includes the exact threshold value.
 
-Điểm quan trọng: đây là **bug đã được xác nhận bởi hợp đồng**, không phải suy đoán rằng toán tử lớn hơn “trông đáng ngờ”.
+Crucially, this is a **bug confirmed by the contract**, not a hunch that `>` "looks suspicious."
 
-## 8. Viết test hồi quy đầu tiên cho đúng trường hợp lỗi
+## 8. Writing the First Regression Test for the Exact Failing Case
 
-Với JUnit 5, một test có thể mô tả trực tiếp hành vi bị lỗi:
+In JUnit 5, a test directly expresses the failing behavior:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -224,40 +224,40 @@ class ShippingFeePolicyTest {
 }
 ~~~
 
-Tên test nêu rõ:
+The test name clearly states:
 
-- Hạng khách hàng: STANDARD.
-- Điều kiện: subtotal đúng ngưỡng miễn phí.
-- Kết quả mong đợi: không có phí.
+- Customer tier: STANDARD.
+- Condition: subtotal right at the free-shipping threshold.
+- Expected outcome: zero fee.
 
-Assertion kiểm tra kết quả công khai của hàm, không kiểm tra biến private hoặc cách viết toán tử.
+The assertion checks the method's public return value, not private fields or how the operator is written.
 
-### 8.1. Vì sao test này phải thất bại trước khi sửa?
+### 8.1. Why Must This Test Fail Before the Fix?
 
-Với code đang có:
+With the current code:
 
-- Đầu vào: `subtotalCents = 500_000`.
-- Ngưỡng STANDARD: `500_000`.
-- Điều kiện `500_000 > 500_000` là false.
-- Hàm trả `30_000`.
-- Test mong đợi `0`.
+- Input: `subtotalCents = 500_000`.
+- STANDARD threshold: `500_000`.
+- Condition `500_000 > 500_000` is false.
+- Function returns `30_000`.
+- Test expects `0`.
 
-Vì vậy, trên phiên bản có bug, test phải báo sai lệch **expected 0, actual 30000**. Đây là kết quả suy ra trực tiếp từ ví dụ mã; bài học không tuyên bố đã chạy test trên một repository cụ thể.
+Therefore, against the buggy code, the test must fail with **expected 0, actual 30000**. This output is derived directly from the example code; this lesson does not claim to have executed tests against a specific repository.
 
-### 8.2. Thứ tự thực hành quan trọng
+### 8.2. Why Practice Order Matters
 
-1. Thêm test vào phiên bản có lỗi.
-2. Chạy riêng test đó và xác nhận nó thất bại vì assertion về hành vi.
-3. Kiểm tra rằng test không thất bại do compile, thiếu dependency, môi trường hoặc fixture sai.
-4. Chỉ sau khi đã có bằng chứng RED, sửa code.
-5. Chạy lại test để xác nhận GREEN.
-6. Chạy thêm các test liên quan để phát hiện tác động phụ.
+1. Add the test to the buggy version.
+2. Run that test alone and confirm it fails on the behavior assertion.
+3. Verify it did not fail due to compilation errors, missing dependencies, environment issues, or broken fixtures.
+4. Only after observing RED evidence, fix the code.
+5. Re-run the test to confirm GREEN.
+6. Run related tests to check for side effects.
 
-Nếu sửa code trước rồi mới viết test, test có thể vẫn hữu ích, nhưng ta đã mất bằng chứng trực tiếp rằng nó thực sự phát hiện phiên bản có lỗi.
+If you fix the code before writing the test, the test may still be useful, yet you lose direct proof that it actually catches the buggy version.
 
-## 9. Mở rộng test quanh ranh giới liên quan
+## 9. Expanding Tests Around Related Boundaries
 
-Test đầu tiên bắt đúng bug đã xác nhận. Có thể bổ sung các trường hợp lân cận để bảo vệ hợp đồng và tránh một bản sửa quá rộng.
+The first test catches the exact confirmed bug. Add adjacent boundary cases to protect the contract and prevent an overly broad fix.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -316,13 +316,13 @@ class ShippingFeePolicyTest {
 }
 ~~~
 
-Bộ test mở rộng kiểm tra ba điểm dưới, bằng và trên ngưỡng cho cả hai hạng. Hai test cuối bảo vệ validation đã có trong ví dụ.
+The expanded suite checks three points—below, at, and above the threshold—for both tiers. The last two tests protect existing input validation.
 
-Không phải mọi bug đều cần hàng chục test. Hãy thêm các trường hợp có liên quan tới nguyên nhân, hợp đồng và rủi ro hồi quy. Tránh biến một test cho một lỗi thành một bộ test toàn diện cho mọi chức năng không liên quan.
+Not every bug needs dozens of tests. Add cases tied directly to the root cause, contract, and regression risk. Avoid inflating a bug-fix test into an exhaustive suite for unrelated features.
 
-## 10. Sửa lỗi và xác minh test chuyển từ RED sang GREEN
+## 10. Fixing the Bug and Verifying RED to GREEN
 
-Bản sửa tối thiểu cho ví dụ là đổi phép so sánh thành `>=`:
+The minimal fix for this example changes the comparison to `>=`:
 
 ~~~java
 final class ShippingFeePolicy {
@@ -341,85 +341,85 @@ final class ShippingFeePolicy {
 }
 ~~~
 
-Kết quả cần xác minh:
+Outcomes to verify:
 
-| Giai đoạn | Kết quả | Ý nghĩa |
+| Stage | Outcome | Meaning |
 | --- | --- | --- |
-| Trước sửa | Test đúng ngưỡng thất bại: expected 0, actual 30.000. | Test phát hiện bug đã xác nhận. |
-| Sau sửa | Test đúng ngưỡng thành công. | Bản sửa đáp ứng trường hợp lỗi. |
-| Sau khi thêm ca lân cận | Các test dưới/trên ngưỡng và validation đều thành công. | Bản sửa không làm sai các trường hợp đã mô tả. |
+| Before fix | Exact-threshold test fails: expected 0, actual 30,000. | Test catches the confirmed bug. |
+| After fix | Exact-threshold test passes. | Fix satisfies the failing scenario. |
+| After adding adjacent cases | Below/above-threshold and validation tests all pass. | Fix does not break documented cases. |
 
-Đây là mô tả kết quả mong đợi từ ví dụ. Khi thực hành trên dự án, phải ghi lại output thật của công cụ test, commit và môi trường đã chạy.
+This describes expected results for the example. In a real project, record actual test-runner output, commit hash, and execution environment.
 
-### 10.1. Một test chỉ chuyển xanh chưa chứng minh mọi thứ đúng
+### 10.1. One Test Turning Green Does Not Prove Everything Works
 
-Có thể test cụ thể pass nhưng:
+A specific test may pass while:
 
-- Hạng PREMIUM vẫn dùng ngưỡng sai.
-- Một đường API truyền nhầm đơn vị tiền.
-- Tổng tiền trước/sau chiết khấu bị dùng nhầm.
-- Dữ liệu đã lưu không được xử lý đúng.
-- Một client khác dùng phép tính riêng.
-- Một tác dụng phụ hoặc exception contract đã thay đổi.
+- PREMIUM tier still uses the wrong threshold.
+- An API path passes currency in dollars instead of cents.
+- Pre-discount versus post-discount totals get mixed up.
+- Persisted records are not handled properly.
+- Another client computes fees differently.
+- Side effects or exception contracts changed.
 
-Hãy xem test hồi quy là **một bằng chứng có phạm vi**, rồi chọn các kiểm tra khác theo ranh giới bị ảnh hưởng.
+Treat a regression test as **scoped evidence**, then select additional checks along affected boundaries.
 
-## 11. Kiểm tra rằng test thật sự bắt được lỗi
+## 11. Verifying That the Test Truly Catches the Defect
 
-Một test xanh sau khi sửa có thể vẫn yếu nếu nó không thất bại khi bug quay lại. Có thể kiểm tra chất lượng test bằng một số câu hỏi:
+A test that passes after the fix might still be weak if it fails to catch the bug returning. Check test strength with these questions:
 
-1. Nếu đổi `>=` trở lại `>`, test đúng ngưỡng có thất bại không?
-2. Nếu ngưỡng thay đổi, expected có đến từ hợp đồng hay vô tình theo code?
-3. Nếu test bị xóa, pipeline có còn phát hiện bug không?
-4. Test có chạy trong bộ bắt buộc ở CI không?
-5. Test có phụ thuộc môi trường hoặc dữ liệu không liên quan không?
-6. Assertion có đủ cụ thể để phân biệt đúng và sai không?
+1. If `>=` reverts to `>`, does the exact-threshold test fail?
+2. If the threshold changes, did the expected value come from the contract or accidentally mirror the code?
+3. If this test were deleted, would the pipeline still detect the bug?
+4. Does the test run in mandatory CI gates?
+5. Does the test depend on environment state or unrelated data?
+6. Are assertions specific enough to distinguish right from wrong?
 
-Có thể dùng mutation testing nếu dự án có công cụ phù hợp: cố ý thay đổi một toán tử hoặc nhánh để xem test có phát hiện không. Nhưng không nhất thiết thêm mutation testing cho mọi lỗi; một kiểm tra thủ công có chủ đích có thể đủ cho ví dụ nhỏ.
+Mutation testing tools can help if available—deliberately flipping an operator or branch to confirm tests catch it. You do not need mutation tooling for every bug; an intentional manual check often suffices for small changes.
 
-### 11.1. Tránh test trùng lặp không tạo thêm bằng chứng
+### 11.1. Avoid Redundant Tests That Add Zero Evidence
 
-Ba test chỉ gọi cùng một đầu vào qua ba helper chuyển tiếp rồi kiểm tra cùng một giá trị có thể không tăng độ tin cậy. Thay vào đó, chọn test cho các ranh giới khác nhau: phép tính, endpoint truyền đúng hạng, hoặc integration với dữ liệu đã lưu.
+Three tests calling the same input through three forwarding helpers and asserting the same value do not boost confidence. Pick tests across distinct boundaries instead: calculation logic, endpoint tier mapping, or integration with stored data.
 
-## 12. Chọn fixture tối thiểu và làm test ổn định
+## 12. Choosing Minimal Fixtures and Making Tests Deterministic
 
-Một test hồi quy nên tái hiện bug mà không phụ thuộc vào trạng thái ngẫu nhiên.
+A regression test should reproduce the bug without relying on random state.
 
-### 12.1. Dùng dữ liệu xác định
+### 12.1. Use Deterministic Data
 
-- Giá trị đầu vào cố định.
-- Clock giả hoặc thời gian truyền qua tham số nếu bug liên quan ngày giờ.
-- Locale/timezone được chỉ định khi có ảnh hưởng.
-- ID và dữ liệu test duy nhất, không trùng giữa các test chạy song song.
-- Seed rõ ràng cho dữ liệu ngẫu nhiên nếu cần.
-- Không gọi API production hoặc phụ thuộc mạng thật nếu không phải nguyên nhân.
+- Fixed input values.
+- Fake clocks or explicit time parameters if dates/times matter.
+- Explicit locale/timezone whenever relevant.
+- Unique IDs and test data that do not collide under parallel test runs.
+- Explicit random seeds if randomized generation is needed.
+- No calls to production APIs or real networks unless that boundary is under test.
 
-### 12.2. Không dùng sleep để đoán thời điểm
+### 12.2. Never Use `sleep` to Guess Timing
 
-Nếu bug liên quan async processing, đợi một khoảng thời gian cố định có thể làm test chập chờn. Nên chờ điều kiện có timeout rõ, dùng đồng hồ điều khiển được hoặc cơ chế đồng bộ phù hợp với hệ thống.
+If a bug involves async processing, waiting a fixed duration creates flaky tests. Wait on explicit conditions with clear timeouts, controllable clocks, or synchronization primitives designed for the system.
 
-### 12.3. Dọn trạng thái sau test
+### 12.3. Clean Up State After Tests
 
-Test integration cần cô lập dữ liệu và tài nguyên. Hãy bảo đảm transaction, container, file tạm, queue hoặc thread được dọn ngay cả khi assertion thất bại.
+Integration tests must isolate data and resources. Ensure transactions, containers, temp files, queues, and threads are cleaned up even when assertions fail.
 
-Một test hồi quy không ổn định có thể khiến nhóm mất niềm tin và bị quarantine; khi đó bug có thể quay lại mà không bị phát hiện.
+Flaky regression tests erode team trust and risk being quarantined—allowing the original bug to slip back undetected.
 
-## 13. Khi bug nằm ở database hoặc ranh giới tích hợp
+## 13. When the Bug Lives at the Database or Integration Boundary
 
-Giả sử lỗi không nằm trong hàm tính phí mà ở mapping database: cột tiền dùng kiểu dữ liệu hoặc phép chuyển đổi làm mất phần giá trị biên.
+Suppose the defect is not inside the fee function, but in database mapping: a money column uses a type or conversion that truncates boundary precision.
 
-Trong trường hợp đó, unit test của policy không đủ.
+In that case, a policy unit test is not enough.
 
-Một integration test có thể:
+An integration test can:
 
-1. Khởi tạo database test ở phiên bản tương thích.
-2. Chạy migration liên quan.
-3. Lưu một giá trị đúng ngưỡng.
-4. Đọc lại qua repository.
-5. Gọi logic nghiệp vụ hoặc kiểm tra dữ liệu sau mapping.
-6. Xác nhận giá trị không bị đổi hoặc cắt cụt.
+1. Spin up a compatible test database version.
+2. Run relevant migrations.
+3. Persist an exact-threshold value.
+4. Read it back via the repository.
+5. Invoke business logic or verify mapped values.
+6. Assert the value was neither altered nor truncated.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 @Test
@@ -433,208 +433,207 @@ void repositoryPreservesExactThresholdValue() {
 }
 ~~~
 
-Đây chỉ là minh họa cho ý tưởng; các class, repository và thiết lập database phải theo dự án thực. Nếu bug nằm ở migration hoặc SQL type, test cần chạy trên database thật hoặc engine tương thích trong môi trường kiểm thử, không chỉ mock repository.
+This illustrates the concept only; actual classes, repositories, and DB setup belong to the target project. If a bug lives in migrations or SQL column types, run tests against a real database or compatible engine in the test environment rather than mocking the repository.
 
-## 14. Khi bug nằm ở API hoặc hợp đồng giữa các thành phần
+## 14. When the Bug Lives at an API or Cross-Component Contract
 
-Một unit test có thể chứng minh hàm trả đúng 0, nhưng controller vẫn có thể:
+A unit test may prove the policy returns 0 while a controller still:
 
-- Nhận tiền theo đơn vị đồng thay vì xu.
-- Ánh xạ hạng khách hàng sai.
-- Serialize kết quả thành field hoặc mã lỗi không đúng.
-- Bỏ qua quyền truy cập.
-- Dùng phiên bản policy không phù hợp.
+- Receives VND/dollars instead of cents.
+- Maps customer tiers incorrectly.
+- Serializes results into the wrong field or error code.
+- Skips authorization checks.
+- Applies the wrong policy version.
 
-Với lỗi tại ranh giới API, hãy tạo contract hoặc integration test kiểm tra request, response, mã trạng thái và ý nghĩa dữ liệu. Chỉ dùng E2E khi bug thực sự phụ thuộc vào luồng xuyên nhiều thành phần hoặc không thể cô lập đáng tin ở tầng thấp hơn.
+For API-boundary defects, write contract or integration tests verifying request, response, status code, and data semantics. Reserve E2E tests for defects that genuinely depend on multi-component flows or cannot be reliably isolated lower down.
 
-Một test tầng cao hơn có thể giữ lại làm bằng chứng cho luồng người dùng, trong khi unit test nhỏ hơn giúp định vị chính xác phép tính.
+A higher-level test can stay as user-flow proof while smaller unit tests pinpoint the exact calculation.
 
-## 15. Khi bug chỉ xuất hiện dưới concurrency
+## 15. When the Bug Appears Only Under Concurrency
 
-Một lỗi race condition không thể được xác nhận bằng test tuần tự đơn giản. Cần giữ lại điều kiện đồng thời đã làm lỗi xuất hiện:
+A race condition cannot be confirmed by a simple sequential test. Preserve the concurrent conditions that caused the bug:
 
-- Dùng barrier/latch để điều phối thời điểm hai luồng.
-- Tránh dựa vào sleep để hy vọng hai luồng chạy xen kẽ.
-- Tạo dữ liệu độc lập và trạng thái dùng chung giống production.
-- Xác minh invariant cuối cùng, không chỉ thứ tự gọi method.
-- Chạy lặp nhiều lần khi cần, nhưng không coi “đã chạy 100 lần không lỗi” là chứng minh tuyệt đối.
+- Use barriers/latches to coordinate timing between threads.
+- Avoid `sleep` hoping two threads interleave.
+- Create isolated data and shared state matching production.
+- Verify final invariants, not just method-call ordering.
+- Run repeatedly when useful, without treating "passed 100 times" as absolute proof.
 
-Ví dụ khái niệm: hai request giữ chỗ cùng một đơn vị tồn kho. Hợp đồng là tổng số lượng giữ chỗ không được vượt tồn kho. Test cần điều khiển hai giao dịch cùng đọc trạng thái ban đầu rồi cùng thử cập nhật; nếu chỉ gọi hai hàm tuần tự, nó có thể không tái hiện lỗi.
+Conceptual example: two requests reserve the same single unit of inventory. The contract is that total reserved quantity must never exceed available stock. The test must coordinate two transactions reading initial stock simultaneously and both attempting to update; sequential calls will never trigger the defect.
 
-Với concurrency, integration test trên database hoặc thành phần thực thường cần thiết vì khóa, isolation level và transaction semantics là một phần của nguyên nhân.
+Under concurrency, integration tests against the real database or component are usually necessary because locks, isolation levels, and transaction semantics are part of the root cause.
 
-## 16. Các lỗi thường gặp khi viết test cho bug đã xác nhận
+## 16. Common Mistakes When Writing Tests for Confirmed Bugs
 
-### 16.1. Viết expected theo kết quả đang sai
+### 16.1. Setting Expected Values to Match the Buggy Output
 
-Nếu code hiện trả 30.000 và test cũng đặt expected 30.000 vì “đó là output hiện tại”, test sẽ hợp thức hóa bug. Expected phải đến từ yêu cầu đã xác nhận.
+If code currently returns 30,000 and the test sets expected to 30,000 because "that is the current output," the test cements the bug. Expected values must come from confirmed requirements.
 
-### 16.2. Sửa code trước, rồi mới thử test
+### 16.2. Fixing the Code First, Testing Later
 
-Test sau sửa có thể pass ngay cả khi không bắt được lỗi cũ. Hãy kiểm tra test trên phiên bản có bug nếu có thể, hoặc tái tạo bug trong branch/fixture an toàn để xác nhận test có khả năng phát hiện.
+Tests written after fixing may pass even when they fail to catch the old bug. Run the test against the buggy version whenever possible, or recreate the bug safely in a branch/fixture to prove detection.
 
-### 16.3. Test quá rộng và khó chẩn đoán
+### 16.3. Oversized Tests That Are Hard to Diagnose
 
-Một E2E dài thất bại vì phí vận chuyển sai có thể mất nhiều phút và log phức tạp. Nếu nguyên nhân nằm trong hàm policy, thêm unit test cụ thể giúp phát hiện nhanh và giải thích rõ hơn.
+A slow E2E test failing over a shipping fee takes minutes and produces noisy logs. If the cause sits in a policy function, a targeted unit test fails faster and explains the defect clearly.
 
-### 16.4. Test kiểm tra chi tiết triển khai
+### 16.4. Tests Asserting Implementation Details
 
-Assert rằng một helper private được gọi đúng hai lần có thể thất bại khi cấu trúc được refactor dù hành vi vẫn đúng. Hãy ưu tiên kết quả công khai hoặc hợp đồng của thành phần.
+Asserting that a private helper ran twice breaks whenever internal structure is refactored, even when external behavior stays right. Assert public outcomes or component contracts instead.
 
-### 16.5. Dùng mock để thay thế chính nguyên nhân
+### 16.5. Mocking Away the Actual Cause
 
-Nếu bug đến từ SQL query, mock repository sẽ bỏ qua SQL. Nếu bug do serialization, mock HTTP client có thể không phát hiện schema sai. Mock chỉ hữu ích khi phần bị thay thế không phải đối tượng cần kiểm tra.
+If the bug is in a SQL query, mocking the repository skips SQL. If the bug is in serialization, mocking the HTTP client misses schema mistakes. Mocks help only when replacing components outside what is being verified.
 
-### 16.6. Thêm nhiều ca nhưng không có lý do
+### 16.6. Adding Arbitrary Cases Without Reason
 
-Test nhiều giá trị tùy ý không đảm bảo bao phủ rủi ro. Hãy chọn ca dựa trên nhánh, ranh giới, điều kiện lỗi và các giả định của đặc tả.
+Testing random values does not guarantee risk coverage. Pick cases based on branches, boundaries, error paths, and spec assumptions.
 
-### 16.7. Bỏ qua test vì flaky
+### 16.7. Deleting Tests Because They Flake
 
-Nếu test mới không ổn định, cần điều tra fixture, môi trường, đồng bộ và cleanup. Không nên xóa test hồi quy chỉ vì nó đôi lúc đỏ; nếu phải quarantine tạm, ghi owner, lý do, test bù và thời hạn khắc phục.
+If a new test is unstable, investigate fixtures, environment, synchronization, and cleanup. Never drop a regression test just because it occasionally fails; if temporary quarantine is unavoidable, record owner, reason, compensating test, and fix deadline.
 
-## 17. Đưa test vào pipeline và bảo đảm nó tiếp tục chạy
+## 17. Putting the Test Into the Pipeline and Keeping It Running
 
-Một test chỉ nằm trong máy cá nhân không bảo vệ được thay đổi sau này. Sau khi xác minh, cần bảo đảm test:
+A test sitting only on a developer's machine protects nothing later. After verifying, make sure the test:
 
-- Được lưu trong repository và đúng test suite.
-- Có tên mô tả điều kiện và kết quả.
-- Chạy trong task CI phù hợp.
-- Không bị exclude bởi tag hoặc cấu hình ngoài ý muốn.
-- Có fixture ổn định và thời gian chạy phù hợp.
-- Có log đủ rõ khi thất bại.
-- Được review cùng bản sửa và hợp đồng mong đợi.
+- Is committed to the repository in the proper test suite.
+- Has a name describing condition and expected outcome.
+- Runs in the right CI task.
+- Is not accidentally excluded by tags or filters.
+- Uses stable fixtures with reasonable runtime.
+- Produces clear failure diagnostics.
+- Is reviewed alongside the fix and expected contract.
 
-Nếu test chỉ chạy ở pipeline phát hành nhưng bug có thể được phát hiện trong PR nhanh, cân nhắc đưa test nhỏ vào gate PR. Nếu test cần môi trường tích hợp đắt đỏ, đặt nó ở tầng phù hợp nhưng phải hoàn tất trước mốc release chịu rủi ro.
+If a test runs only in release pipelines while the bug could be caught on PRs, consider moving a lightweight check into PR gates. If the test needs an expensive integration environment, keep it at the proper tier while ensuring it runs before risky releases.
 
-## 18. Ghi bằng chứng trong pull request
+## 18. Recording Evidence in the Pull Request
 
-Một PR sửa bug nên giúp reviewer trả lời:
+A bug-fix PR should help reviewers answer:
 
-- Bug được xác nhận từ yêu cầu hoặc sự cố nào?
-- Test mới tái hiện điều kiện gì?
-- Test có thất bại trên code cũ không?
-- Bản sửa thay đổi hành vi nào?
-- Các trường hợp lân cận nào đã được kiểm tra?
-- Còn rủi ro nào chưa được bao phủ?
+- Which requirement or incident confirmed the bug?
+- Which condition does the new test reproduce?
+- Did the test fail on the old code?
+- Which behavior does the fix change?
+- Which adjacent cases were verified?
+- What risks remain uncovered?
 
-Mẫu mô tả ngắn:
+Short template:
 
 ~~~markdown
-## Lỗi đã xác nhận
-Đơn STANDARD có subtotal đúng 500.000 xu bị tính phí vận chuyển,
-trong khi quy tắc hiện hành miễn phí từ 500.000 xu trở lên.
+## Confirmed Bug
+STANDARD orders with a subtotal of exactly 500,000 cents were charged shipping,
+whereas the active rule grants free shipping at 500,000 cents and above.
 
-## Kiểm thử hồi quy
-- Thêm test cho subtotal đúng ngưỡng.
-- Xác nhận test thất bại trên phiên bản có lỗi.
-- Thêm test dưới và trên ngưỡng cho STANDARD/PREMIUM.
+## Regression Test
+- Added test for exact-threshold subtotal.
+- Confirmed test fails on the buggy revision.
+- Added below- and above-threshold tests for STANDARD/PREMIUM.
 
-## Bản sửa
-Đổi phép so sánh để bao gồm giá trị bằng ngưỡng.
+## Fix
+Changed comparison operator to include the threshold value.
 
-## Xác minh
-- Unit test chính sách vận chuyển.
-- Các test liên quan tới luồng gọi chính sách.
-- Ghi lại kết quả CI và phạm vi chưa kiểm tra.
+## Verification
+- Shipping policy unit tests.
+- Related tests covering policy callers.
+- Recorded CI output and unverified scope.
 ~~~
 
-Đây là mẫu minh họa. Khi dùng trong dự án, thay các chi tiết bằng test, link issue và kết quả chạy thật.
+This is an illustrative template. In real projects, substitute actual tests, issue links, and observed run output.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài tập A: ngưỡng miễn phí vận chuyển
+### Exercise A: Free-Shipping Threshold
 
-Đặc tả ghi: “STANDARD được miễn phí từ 500.000 xu trở lên.” Code dùng phép so sánh lớn hơn nghiêm ngặt.
+Specification: "STANDARD gets free shipping from 500,000 cents and up." Code uses strict greater-than.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết test đúng 500.000 xu.
-2. Giải thích vì sao test phải thất bại trên code cũ.
-3. Sửa toán tử.
-4. Thêm test 499.999 và 500.001.
-5. Nêu phạm vi mà test chưa bao phủ.
+1. Write a test for exactly 500,000 cents.
+2. Explain why it must fail on the old code.
+3. Fix the operator.
+4. Add tests for 499,999 and 500,001.
+5. State what scope the tests still do not cover.
 
-**Kết quả mong đợi:** test đúng ngưỡng thất bại trước sửa và thành công sau sửa; hai ca lân cận bảo vệ hành vi dưới/trên ngưỡng.
+**Expected result:** exact-threshold test fails before the fix and passes afterward; adjacent tests guard below/above boundaries.
 
-### Bài tập B: lỗi làm tròn tiền
+### Exercise B: Monetary Rounding Defect
 
-Một quy tắc đã xác nhận yêu cầu làm tròn tổng thuế một lần ở cấp hóa đơn, nhưng code làm tròn từng dòng rồi cộng. Với hai dòng nhỏ, kết quả lệch một đơn vị tiền nhỏ nhất.
+A confirmed rule requires rounding total tax once at invoice level, yet code rounds each line item and sums them. With two small lines, the total is off by one minor currency unit.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết đầu vào nhỏ nhất tái hiện chênh lệch.
-2. Xác nhận oracle từ quy tắc làm tròn.
-3. Viết test so sánh tổng hóa đơn với kết quả mong đợi độc lập.
-4. Nêu vì sao test chỉ kiểm tra từng dòng không phát hiện lỗi tổng.
-5. Xác định có cần test tích hợp persistence hay không.
+1. Construct the smallest input reproducing the discrepancy.
+2. Confirm the oracle from the rounding specification.
+3. Write a test comparing invoice total against an independent expected value.
+4. Explain why single-line tests miss the invoice-total defect.
+5. Determine whether persistence integration tests are needed.
 
-**Gợi ý:** không tự chọn quy tắc làm tròn từ cách code hiện tại; phải lấy từ đặc tả về độ chính xác và thời điểm làm tròn.
+**Hint:** never infer rounding rules from existing code; take precision and rounding point directly from the spec.
 
-### Bài tập C: lỗi timezone
+### Exercise C: Timezone Defect
 
-Một báo cáo ngày bị thiếu giao dịch ở gần nửa đêm khi chạy tại timezone khác.
+A daily report drops transactions near midnight when run in a different timezone.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Ghi lại timestamp, timezone, ngày nghiệp vụ và kết quả sai.
-2. Dùng clock cố định hoặc đầu vào thời gian tường minh.
-3. Viết test ở hai phía ranh giới ngày.
-4. Xác định timezone thuộc người dùng, cửa hàng hay hệ thống.
-5. Chọn unit hay integration test tùy nguyên nhân nằm ở phép tính hay truy vấn dữ liệu.
+1. Record the timestamp, timezone, business date, and wrong result.
+2. Use a fixed clock or explicit timestamp inputs.
+3. Write tests on both sides of the day boundary.
+4. Determine whether the timezone belongs to the user, store, or system.
+5. Choose unit or integration tests depending on whether the bug lies in calculation or data queries.
 
-### Bài tập D: lỗi phân quyền
+### Exercise D: Authorization Defect
 
-Một user thuộc tenant A có thể đọc tài nguyên tenant B qua endpoint.
+A user in tenant A can read tenant B's resource via an endpoint.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tạo hai tenant và hai danh tính giả lập.
-2. Viết test xác nhận A không đọc được tài nguyên B.
-3. Kiểm tra cả trường hợp hợp lệ của tenant A.
-4. Chọn tầng test tại nơi authorization thực sự được thực thi.
-5. Không dùng dữ liệu người dùng production trong fixture.
+1. Create two tenants and two test identities.
+2. Write a test asserting tenant A cannot read tenant B's resource.
+3. Also test tenant A's valid access case.
+4. Pick the test layer where authorization is actually enforced.
+5. Never place production user data in fixtures.
 
-**Gợi ý:** đây là lỗi bảo mật đã xác nhận; test unit policy có thể hữu ích nhưng cần kiểm tra ranh giới API/service nếu quyền được áp dụng tại đó.
+**Hint:** this is a confirmed security defect; policy unit tests help, yet you must verify the API/service boundary where enforcement occurs.
 
-### Bài tập E: race condition khi giữ chỗ tồn kho
+### Exercise E: Inventory Reservation Race Condition
 
-Hai request cùng giữ đơn vị cuối cùng và cả hai đều nhận thành công.
+Two requests reserve the last remaining unit and both succeed.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết invariant tồn kho.
-2. Tạo test điều khiển hai giao dịch chạy đồng thời.
-3. Xác minh số lượng giữ chỗ sau cùng không vượt tồn kho.
-4. Chọn database/integration test nếu nguyên nhân liên quan transaction hoặc isolation.
-5. Nêu cách tránh test phụ thuộc sleep ngẫu nhiên.
+1. State the inventory invariant.
+2. Write a test coordinating two concurrent transactions.
+3. Assert final reserved count never exceeds available stock.
+4. Pick a database/integration test if the cause involves transactions or isolation.
+5. Explain how to avoid relying on random sleeps.
 
-## 20. Checklist tạo kiểm thử cho lỗi đã xác nhận
+## 20. Checklist for Creating a Test for a Confirmed Bug
 
-- [ ] Lỗi được đối chiếu với yêu cầu, hợp đồng hoặc bất biến có thẩm quyền.
-- [ ] Đã ghi điều kiện, kết quả thực tế và kết quả mong đợi.
-- [ ] Đã xác định phiên bản và phạm vi nơi lỗi xuất hiện.
-- [ ] Dữ liệu tái hiện là nhỏ nhất nhưng vẫn giữ nguyên nguyên nhân.
-- [ ] Không đưa secret hoặc dữ liệu cá nhân thật vào fixture.
-- [ ] Oracle độc lập với code đang sai.
-- [ ] Test nằm ở tầng nhỏ nhất vẫn giữ được nguyên nhân lỗi.
-- [ ] Tên test mô tả điều kiện và hành vi mong đợi.
-- [ ] Assertion kiểm tra kết quả/hợp đồng, không khóa chi tiết triển khai.
-- [ ] Test đã được xác nhận thất bại trên phiên bản có lỗi nếu có thể.
-- [ ] Test chuyển xanh sau khi sửa.
-- [ ] Có các trường hợp lân cận cần thiết: dưới, bằng, trên ngưỡng hoặc các điều kiện biên tương ứng.
-- [ ] Các ngoại lệ, tác dụng phụ và trạng thái liên quan đã được xem xét.
-- [ ] Mock không che khuất thành phần đang gây lỗi.
-- [ ] Test ổn định, cô lập và có thể chạy lại.
-- [ ] Test được đưa vào suite CI phù hợp.
-- [ ] PR ghi rõ bug, test tái hiện, bản sửa và kết quả xác minh.
-- [ ] Những giới hạn chưa kiểm tra được ghi trung thực.
+- [ ] Bug verified against an authoritative requirement, contract, or invariant.
+- [ ] Condition, actual result, and expected result documented.
+- [ ] Version and scope of occurrence identified.
+- [ ] Reproduction data is minimal while preserving the root cause.
+- [ ] No secrets or real personal data in fixtures.
+- [ ] Oracle is independent of the buggy code.
+- [ ] Test sits at the lowest layer preserving the bug's mechanism.
+- [ ] Test name states condition and expected behavior.
+- [ ] Assertions check public outcomes/contracts rather than locking implementation details.
+- [ ] Test confirmed to fail on the buggy revision when feasible.
+- [ ] Test turns green after the fix.
+- [ ] Related boundary cases covered: below, at, above threshold or equivalent edges.
+- [ ] Exceptions, side effects, and relevant states considered.
+- [ ] Mocks do not hide the component causing the defect.
+- [ ] Test is deterministic, isolated, and repeatable.
+- [ ] Test runs in the right CI suite.
+- [ ] PR documents bug, reproduction test, fix, and verification evidence.
+- [ ] Unchecked limitations stated honestly.
 
-## 21. Kết luận
+## 21. Conclusion
 
-**Tạo kiểm thử phát hiện một lỗi đã xác nhận** là quá trình biến một sai lệch cụ thể thành bằng chứng có thể lặp lại. Người viết cần biết lỗi xuất hiện khi nào, hợp đồng đòi hỏi điều gì, test phải quan sát kết quả nào và tại sao test đủ nhỏ để chỉ ra đúng nguyên nhân.
+**Writing a test that catches a confirmed bug** turns a concrete deviation into repeatable evidence. The author needs to know when the bug triggers, what the contract demands, what observable outcome the test asserts, and why the test is focused enough to isolate the root cause.
 
-Trong ví dụ vận chuyển, test ở subtotal đúng ngưỡng thất bại vì code dùng `>` trong khi yêu cầu “từ ngưỡng trở lên” cần `>=`. Sau khi sửa, test hồi quy tiếp tục bảo vệ trường hợp đó cùng các giá trị lân cận. Cùng phương pháp này có thể áp dụng cho lỗi dữ liệu, API, timezone, phân quyền và concurrency, miễn là chọn đúng tầng kiểm thử để giữ nguyên điều kiện gây lỗi.
+In the shipping example, the exact-threshold test fails because code used `>` while "from the threshold and up" requires `>=`. After fixing, the regression test continues guarding that threshold alongside adjacent cases. The same method applies to data, API, timezone, authorization, and concurrency bugs—provided you pick the test layer that preserves the failing condition.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, một test hồi quy có giá trị giúp mã nguồn **đáng tin cậy hơn nhờ bảo vệ hành vi, dễ hiểu hơn nhờ ghi lại hợp đồng và dễ thay đổi hơn nhờ phát hiện sai lệch sớm**. Hãy giữ lại test sau khi bug được sửa, chạy nó trong pipeline phù hợp và xem nó như một phần của tri thức kỹ thuật mà cả nhóm cùng duy trì.
-
+In **CODE_QUALITY_FUNDAMENTALS**, a valuable regression test makes source code **more reliable by guarding behavior, more understandable by documenting contracts, and easier to change by catching drift early**. Keep the test after fixing the bug, run it in the right pipeline, and treat it as shared engineering knowledge maintained by the team.

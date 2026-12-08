@@ -1,21 +1,21 @@
-# Quyền sở hữu EventLoopGroup, resolver và connection pool
+# Ownership of EventLoopGroup, Resolver, and Connection Pool
 
-Trong một ứng dụng Netty, `EventLoopGroup`, nhóm phân giải địa chỉ và connection pool đều là tài nguyên sống lâu hơn một request. Chúng tạo hoặc quản lý thread, resolver và socket; vì vậy cần có chủ sở hữu rõ ràng, phạm vi dùng chung hợp lý và thứ tự đóng tài nguyên nhất quán. Bài học này đặt ba thành phần vào cùng một mô hình vòng đời để tránh tạo tài nguyên lặp lại, đóng nhầm tài nguyên đang được dùng hoặc làm cạn pool khi tải tăng.
+In a Netty application, `EventLoopGroup`, address resolver groups, and connection pools are all resources that outlive a single request. They create or manage threads, resolvers, and sockets; therefore, they need a clear owner, an appropriate sharing scope, and a consistent shutdown order. This lesson places all three components into a unified lifecycle model to avoid redundant resource creation, accidentally closing resources still in use, or exhausting the pool under load.
 
-Phạm vi thuộc module `RUNTIME_NETWORK_ENGINE_NETTY`: xây dựng client/server bất đồng bộ với Netty, tổ chức EventLoop, Channel, pipeline và transport TCP/UDP. Trọng tâm ở đây là quản lý tài nguyên trong suốt thời gian ứng dụng chạy và khi ứng dụng dừng.
+The scope belongs to the `RUNTIME_NETWORK_ENGINE_NETTY` module: building asynchronous clients/servers with Netty, organizing EventLoop, Channel, pipeline, and TCP/UDP transports. The focus here is managing resources throughout the application's runtime and during shutdown.
 
-## 1. Nhìn tài nguyên theo quyền sở hữu
+## 1. Viewing Resources by Ownership
 
-Một cách tổ chức dễ vận hành là để một thành phần cấp ứng dụng hoặc cấp dịch vụ tạo và sở hữu các tài nguyên hạ tầng. Các client, server và pool sử dụng chúng thông qua cấu hình được truyền vào. Thành phần sử dụng tài nguyên không tự ý đóng tài nguyên dùng chung.
+An operationally manageable approach is to have an application-level or service-level component create and own infrastructure resources. Clients, servers, and pools use them via injected configuration. Components that use a resource must not arbitrarily close shared resources.
 
-| Tài nguyên | Vai trò | Chủ sở hữu phù hợp | Phạm vi thường dùng |
+| Resource | Role | Appropriate Owner | Typical Scope |
 |---|---|---|---|
-| `EventLoopGroup` | Tạo và quản lý các `EventLoop`; đăng ký Channel và thực thi tác vụ I/O | Runtime của ứng dụng hoặc dịch vụ | Dùng chung cho nhiều Channel và nhiều Bootstrap có cùng vòng đời |
-| `AddressResolverGroup` | Cung cấp resolver cho các `EventExecutor`/EventLoop và quản lý vòng đời resolver tương ứng | Runtime hoặc client subsystem tạo nhóm resolver | Dùng chung cho các kết nối cần cùng chính sách DNS |
-| `ChannelPool` | Quản lý việc tạo, cho mượn, thu hồi và tái sử dụng Channel kết nối tới một đích | Client subsystem sở hữu kết nối tới endpoint đó | Thường một pool cho mỗi endpoint hoặc nhóm cấu hình tương đương |
-| `Channel` | Một kết nối cụ thể, cùng pipeline và trạng thái giao thức của nó | Pool quản lý Channel được pool tạo; client quản lý Channel độc lập | Một kết nối TCP hoặc một kết nối transport cụ thể |
+| `EventLoopGroup` | Creates and manages `EventLoop`s; registers Channels and executes I/O tasks | Application or service runtime | Shared across multiple Channels and Bootstraps with the same lifecycle |
+| `AddressResolverGroup` | Provides resolvers for `EventExecutor`s/EventLoops and manages the corresponding resolver lifecycle | Runtime or client subsystem that creates the resolver group | Shared across connections requiring the same DNS policy |
+| `ChannelPool` | Manages creating, leasing, reclaiming, and reusing Channels connected to a target | Client subsystem owning connections to that endpoint | Typically one pool per endpoint or equivalent configuration group |
+| `Channel` | A specific connection, along with its pipeline and protocol state | Pool manages pooled Channels; client manages standalone Channels | A single TCP connection or a specific transport connection |
 
-Quyền sở hữu có nghĩa là thành phần đó chịu trách nhiệm tạo, cấu hình, đóng và theo dõi trạng thái tài nguyên. Quyền sử dụng chỉ cho phép gọi các thao tác phù hợp trong thời gian tài nguyên còn hoạt động. Chẳng hạn, một pool có thể dùng `EventLoopGroup` của runtime để tạo Channel, nhưng không được shutdown nhóm đó nếu runtime còn server hoặc client khác đang dùng.
+Ownership means that the component is responsible for creating, configuring, closing, and tracking the resource's state. Usage rights only permit invoking appropriate operations while the resource remains active. For example, a pool may use the runtime's `EventLoopGroup` to create Channels, but it must not shut down that group if the runtime still has other servers or clients using it.
 
 ```mermaid
 flowchart TD
@@ -25,30 +25,30 @@ flowchart TD
     D --> E[Connection Pool]
     E --> F[Channel A]
     E --> G[Channel B]
-    B -. đăng ký và chạy I/O .-> F
-    B -. đăng ký và chạy I/O .-> G
-    C -. phân giải hostname .-> E
+    B -. registers and runs I/O .-> F
+    B -. registers and runs I/O .-> G
+    C -. resolves hostname .-> E
 ```
 
-Sơ đồ thể hiện quan hệ quản lý ở mức kiến trúc. Resolver được Bootstrap sử dụng khi cần phân giải địa chỉ; EventLoopGroup cung cấp EventLoop để đăng ký Channel và xử lý I/O. Pool quản lý các Channel mà nó cho mượn, còn runtime điều phối thời điểm đóng các tài nguyên dùng chung.
+The diagram shows management relationships at the architectural level. The resolver is used by Bootstrap when address resolution is needed; the EventLoopGroup provides EventLoops to register Channels and handle I/O. The pool manages the Channels it leases out, while the runtime coordinates when shared resources are closed.
 
-## 2. EventLoopGroup: tạo một lần, dùng trong suốt vòng đời dịch vụ
+## 2. EventLoopGroup: Create Once, Use Throughout the Service Lifecycle
 
-`EventLoopGroup` là nhóm các `EventLoop`. Mỗi EventLoop vừa là executor xử lý tác vụ, vừa là nơi đăng ký và xử lý I/O cho các Channel. Khi Channel được đăng ký, Netty gán Channel vào một EventLoop; trong vòng đời đăng ký đó, các sự kiện I/O và tác vụ gắn với Channel thường được xử lý tuần tự trên EventLoop đã chọn.
+`EventLoopGroup` is a group of `EventLoop`s. Each EventLoop acts both as an executor processing tasks and as the registration and I/O processing point for Channels. When a Channel is registered, Netty assigns the Channel to an EventLoop; during that registration lifecycle, I/O events and tasks bound to the Channel are typically processed sequentially on the selected EventLoop.
 
-Điều này tạo ra hai hệ quả vận hành:
+This leads to two operational consequences:
 
-- Tạo `NioEventLoopGroup` cho mỗi request hoặc mỗi kết nối làm tăng số thread và chi phí quản lý tài nguyên không cần thiết. Một nhóm có thể phục vụ nhiều Channel.
-- Một handler chặn EventLoop sẽ làm chậm các Channel khác được xử lý trên cùng EventLoop. Không chạy truy vấn đồng bộ chậm, chờ khóa lâu, `sleep`, hoặc xử lý CPU nặng trực tiếp trong luồng I/O.
+- Creating a `NioEventLoopGroup` per request or per connection increases thread count and unnecessary resource management overhead. A single group can serve many Channels.
+- A handler that blocks an EventLoop slows down other Channels handled on the same EventLoop. Do not run slow synchronous queries, long lock waits, `sleep`, or heavy CPU processing directly on the I/O thread.
 
-### 2.1. Phân biệt nhóm cho server và client
+### 2.1. Distinguishing Groups for Server and Client
 
-Với server TCP dùng `ServerBootstrap`, thường cấu hình hai nhóm:
+For a TCP server using `ServerBootstrap`, two groups are typically configured:
 
-- **Boss group** đăng ký server Channel và nhận các kết nối mới.
-- **Worker group** đăng ký các Channel kết nối của client sau khi accept và xử lý I/O của chúng.
+- **Boss group** registers the server Channel and accepts new connections.
+- **Worker group** registers client connection Channels after accept and handles their I/O.
 
-Với client dùng `Bootstrap`, nhóm được cấu hình qua `group(...)`; các Channel client được đăng ký vào nhóm đó. Một `EventLoopGroup` có thể được chia sẻ bởi nhiều Bootstrap và nhiều client nếu chúng thuộc cùng phạm vi quản lý và có chung vòng đời.
+For a client using `Bootstrap`, the group is configured via `group(...)`; client Channels are registered to that group. A single `EventLoopGroup` can be shared by multiple Bootstraps and multiple clients if they belong to the same management scope and share a lifecycle.
 
 ```java
 EventLoopGroup bossGroup = new NioEventLoopGroup(1);
@@ -60,41 +60,41 @@ ServerBootstrap serverBootstrap = new ServerBootstrap()
     .childHandler(new ChannelInitializer<SocketChannel>() {
         @Override
         protected void initChannel(SocketChannel channel) {
-            // Cài đặt decoder, encoder và application handler.
+            // Install decoder, encoder, and application handlers.
         }
     });
 ```
 
-Đây là cấu hình minh họa phần sở hữu group; ứng dụng vẫn cần bind server, theo dõi các Channel con và đóng chúng khi dừng. Số thread của group nên được quyết định dựa trên tải I/O, mức xử lý trong handler và tài nguyên máy. Tăng số thread không tự động giải quyết handler bị chặn hoặc xử lý CPU quá tải.
+This configuration illustrates group ownership; the application still needs to bind the server, track child Channels, and close them upon stopping. The thread count of a group should be decided based on I/O load, processing weight inside handlers, and machine resources. Increasing the thread count does not automatically resolve blocked handlers or overloaded CPU processing.
 
-### 2.2. Không gắn vòng đời group vào Channel
+### 2.2. Do Not Tie Group Lifecycle to a Channel
 
-Channel sử dụng EventLoop do group cấp, nhưng Channel không sở hữu toàn bộ group. Đóng một Channel chỉ kết thúc kết nối đó; nó không có nghĩa các EventLoop dùng chung cần dừng. Ngược lại, shutdown group có thể khiến nhiều Channel đang đăng ký không còn khả năng tiếp tục I/O.
+A Channel uses an EventLoop provided by the group, but the Channel does not own the entire group. Closing a Channel only terminates that connection; it does not mean shared EventLoops need to stop. Conversely, shutting down a group can leave many registered Channels unable to continue I/O.
 
-Vì vậy, tránh các mẫu sau:
+Therefore, avoid patterns like the following:
 
 ```java
-// Không nên: tạo và shutdown group cho từng lần gọi.
+// Avoid: creating and shutting down a group for each call.
 EventLoopGroup group = new NioEventLoopGroup();
 try {
     new Bootstrap().group(group);
-    // Thực hiện một kết nối.
+    // Perform a single connection.
 } finally {
     group.shutdownGracefully();
 }
 ```
 
-Thay vào đó, tạo group trong constructor hoặc giai đoạn khởi động của runtime/client service, truyền nó vào Bootstrap, rồi chỉ shutdown khi chủ sở hữu bước vào giai đoạn dừng. Nếu nhiều thành phần cùng dùng group, cần một chủ sở hữu cấp cao điều phối shutdown; từng thành phần con không được tự đóng group dùng chung.
+Instead, create the group in the constructor or startup phase of the runtime/client service, pass it to Bootstrap, and only shut it down when the owner enters its stop phase. If multiple components share a group, a higher-level owner must coordinate the shutdown; individual child components must not close the shared group on their own.
 
-## 3. Resolver: chính sách phân giải địa chỉ cũng có vòng đời
+## 3. Resolver: Address Resolution Policy Also Has a Lifecycle
 
-Khi kết nối bằng hostname, Netty cần chuyển hostname thành địa chỉ IP trước khi hoàn tất kết nối. `AddressResolverGroup` cung cấp resolver phù hợp với `EventExecutor` và quản lý các resolver được tạo ra cho nhóm executor đó. Có thể cấu hình nhóm resolver vào `Bootstrap` bằng `resolver(...)`.
+When connecting by hostname, Netty needs to translate the hostname into an IP address before completing the connection. `AddressResolverGroup` provides a resolver matching an `EventExecutor` and manages the resolvers created for that executor group. A resolver group can be configured on `Bootstrap` using `resolver(...)`.
 
-Netty có nhiều lựa chọn. `DefaultAddressResolverGroup.INSTANCE` dùng cơ chế phân giải địa chỉ mặc định của JVM. Khi cần kiểm soát DNS ở mức ứng dụng, như TTL, negative cache, name server hoặc loại địa chỉ ưu tiên, có thể dùng `DnsAddressResolverGroup` từ module `netty-resolver-dns`.
+Netty offers multiple options. `DefaultAddressResolverGroup.INSTANCE` uses the JVM's default address resolution mechanism. When application-level DNS control is needed, such as TTL, negative cache, name servers, or preferred address types, `DnsAddressResolverGroup` from the `netty-resolver-dns` module can be used.
 
-Không nên mặc định rằng mọi cách phân giải hostname đều có cùng đặc tính bất đồng bộ. Resolver dựa trên cơ chế JVM có thể chịu độ trễ của name service trên hệ điều hành hoặc môi trường triển khai. Nếu yêu cầu độ trễ DNS có thể dự đoán được, cần kiểm soát cache và name server, hoặc muốn tránh phụ thuộc vào đường phân giải đồng bộ của JVM, hãy cân nhắc DNS resolver của Netty và đo hành vi trong môi trường thực tế.
+Do not assume all hostname resolution approaches share the same asynchronous characteristics. Resolvers based on the JVM mechanism may incur latency from the OS name service or deployment environment. If predictable DNS latency is required, cache and name server control is needed, or you want to avoid relying on the JVM's synchronous resolution path, consider Netty's DNS resolver and measure its behavior in the actual environment.
 
-Ví dụ tạo DNS resolver group:
+Example of creating a DNS resolver group:
 
 ```java
 AddressResolverGroup<InetSocketAddress> resolverGroup =
@@ -107,9 +107,9 @@ AddressResolverGroup<InetSocketAddress> resolverGroup =
             .negativeTtl(5));
 ```
 
-Đoạn mã minh họa chính sách DNS có cache kết quả thành công trong khoảng TTL được cấu hình và cache kết quả âm trong thời gian ngắn. Các giá trị TTL phải phù hợp với chính sách DNS và yêu cầu cập nhật địa chỉ của hệ thống; chúng không phải giá trị tối ưu chung cho mọi môi trường. Khi dùng DNS resolver của Netty, cần có dependency `netty-resolver-dns` tương thích với phiên bản Netty đang dùng.
+This snippet illustrates a DNS policy that caches successful results within the configured TTL range and caches negative results for a short duration. TTL values must align with the system's DNS policy and address update requirements; they are not universal optimal values for every environment. When using Netty's DNS resolver, a `netty-resolver-dns` dependency compatible with the Netty version in use is required.
 
-Gắn resolver group vào Bootstrap:
+Attaching the resolver group to Bootstrap:
 
 ```java
 Bootstrap clientBootstrap = new Bootstrap()
@@ -120,32 +120,32 @@ Bootstrap clientBootstrap = new Bootstrap()
     .handler(new ChannelInitializer<SocketChannel>() {
         @Override
         protected void initChannel(SocketChannel channel) {
-            // Cài đặt pipeline cho kết nối client.
+            // Set up the pipeline for the client connection.
         }
     });
 ```
 
-Khi dùng `connect(host, port)`, Bootstrap có thể sử dụng resolver đã cấu hình để xử lý hostname. Nếu ứng dụng đã có `InetSocketAddress` được phân giải, cần hiểu rõ địa chỉ đó có còn phù hợp với DNS rotation, failover và thời gian sống của bản ghi hay không.
+When using `connect(host, port)`, Bootstrap can use the configured resolver to handle the hostname. If the application already holds a resolved `InetSocketAddress`, you must understand whether that address remains appropriate with respect to DNS rotation, failover, and record time-to-live.
 
-### 3.1. Chọn resolver theo yêu cầu
+### 3.1. Choosing a Resolver Based on Requirements
 
-| Nhu cầu | Hướng lựa chọn | Điều cần kiểm tra |
+| Requirement | Selection Approach | What to Verify |
 |---|---|---|
-| Ứng dụng đơn giản, chấp nhận cơ chế phân giải của JVM | `DefaultAddressResolverGroup.INSTANCE` | Hành vi resolver mặc định và tác động của DNS lookup trong môi trường triển khai |
-| Cần TTL, negative cache hoặc tùy chỉnh DNS | `DnsAddressResolverGroup` | TTL, name server, timeout, số truy vấn và dependency `netty-resolver-dns` |
-| Dùng hostname có nhiều địa chỉ hoặc cần IPv4/IPv6 theo chính sách | Resolver DNS với cấu hình loại địa chỉ phù hợp | Thứ tự địa chỉ, khả năng kết nối và hành vi fallback |
+| Simple application, JVM resolution mechanism is acceptable | `DefaultAddressResolverGroup.INSTANCE` | Default resolver behavior and DNS lookup impact in the deployment environment |
+| Need TTL, negative cache, or custom DNS settings | `DnsAddressResolverGroup` | TTL, name servers, timeout, query count, and `netty-resolver-dns` dependency |
+| Hostname has multiple addresses or IPv4/IPv6 policy needed | DNS resolver with appropriate address type configuration | Address ordering, reachability, and fallback behavior |
 
-Không nên tạo một `AddressResolverGroup` mới cho từng lần `connect`. Hãy tạo group trong phạm vi runtime/client subsystem và tái sử dụng. Nếu dùng singleton mặc định của Netty, coi đó là tài nguyên dùng chung của thư viện; không đóng singleton từ một thành phần con. Với resolver group do ứng dụng tự tạo, chủ sở hữu của group phải gọi `close()` sau khi subsystem đã ngừng tạo kết nối và không còn thao tác phân giải địa chỉ đang diễn ra.
+Do not create a new `AddressResolverGroup` for each `connect` call. Create the group at the runtime/client subsystem scope and reuse it. If using Netty's default singleton, treat it as a shared library resource; do not close the singleton from a child component. For an application-created resolver group, the owner of the group must call `close()` after the subsystem has stopped creating connections and no address resolution operations are still in progress.
 
-Resolver group không thay thế `EventLoopGroup` và cũng không phải connection pool. Nó giải quyết tên địa chỉ và quản lý resolver; pool quản lý Channel kết nối đã được tạo. Đóng resolver group quá sớm có thể làm hỏng các lần phân giải hostname tiếp theo, dù các Channel đã kết nối vẫn đang truyền dữ liệu.
+A resolver group does not replace `EventLoopGroup` and is not a connection pool. It resolves address names and manages resolvers; the pool manages already-created connected Channels. Closing a resolver group too early can break subsequent hostname resolutions, even if already-connected Channels are still transferring data.
 
-## 4. Connection pool: giới hạn và tái sử dụng Channel
+## 4. Connection Pool: Limiting and Reusing Channels
 
-Tạo kết nối TCP có chi phí thiết lập socket, bắt tay giao thức và có thể cả TLS. Với client gửi nhiều request tới cùng endpoint, pool giúp tái sử dụng các Channel đang hoạt động và giới hạn số kết nối đồng thời.
+Creating a TCP connection incurs socket setup, protocol handshake, and potentially TLS overhead. For clients sending many requests to the same endpoint, a pool helps reuse active Channels and limit concurrent connections.
 
-Netty cung cấp `ChannelPool`, `SimpleChannelPool` và `FixedChannelPool` trong `io.netty.channel.pool`. `FixedChannelPool` cho phép giới hạn số Channel được acquire đồng thời và số yêu cầu acquire đang chờ. Cần cấu hình giới hạn này theo năng lực của server, giới hạn file descriptor, độ trễ mục tiêu và mức song song của client.
+Netty provides `ChannelPool`, `SimpleChannelPool`, and `FixedChannelPool` in `io.netty.channel.pool`. `FixedChannelPool` allows limiting the number of concurrently acquired Channels and pending acquire requests. These limits should be configured according to server capacity, file descriptor limits, target latency, and client concurrency.
 
-Một pool thường thuộc về client subsystem kết nối tới một endpoint và một bộ cấu hình nhất quán. Ví dụ, pool tới `orders.internal:8443` có thể dùng TLS, timeout và pipeline riêng; không nên tái sử dụng cùng pool cho một endpoint có chính sách TLS hoặc giao thức khác. Nếu hệ thống kết nối tới nhiều endpoint, quản lý pool bằng khóa định danh rõ ràng như host, port, protocol và cấu hình bảo mật.
+A pool typically belongs to a client subsystem connecting to one endpoint with a consistent set of configurations. For example, a pool to `orders.internal:8443` may use its own TLS, timeout, and pipeline; you should not reuse the same pool for an endpoint with a different TLS or protocol policy. If the system connects to multiple endpoints, manage pools using an explicit identifying key such as host, port, protocol, and security configuration.
 
 ```java
 ChannelPool pool = new FixedChannelPool(
@@ -153,45 +153,45 @@ ChannelPool pool = new FixedChannelPool(
     new ChannelPoolHandler() {
         @Override
         public void channelCreated(Channel channel) {
-            // Ghi nhận metric hoặc trạng thái Channel mới.
-            // Pipeline đã được cấu hình bởi Bootstrap.handler(...).
+            // Record metrics or state for the new Channel.
+            // The pipeline is already configured by Bootstrap.handler(...).
         }
 
         @Override
         public void channelAcquired(Channel channel) {
-            // Ghi nhận lúc Channel được cấp cho một tác vụ.
+            // Record when the Channel is leased to a task.
         }
 
         @Override
         public void channelReleased(Channel channel) {
-            // Ghi nhận lúc Channel được trả lại pool.
+            // Record when the Channel is returned to the pool.
         }
     },
     32);
 ```
 
-Trong ví dụ này, `32` là giới hạn số Channel được pool cấp đồng thời theo constructor đang dùng; con số thực tế phải được đo và cấu hình. Khi đạt giới hạn, yêu cầu acquire có thể phải chờ hoặc thất bại tùy cấu hình timeout và hàng đợi. Cần đặt giới hạn số acquire đang chờ và thời gian chờ để hàng đợi không tăng vô hạn khi server chậm.
+In this example, `32` is the maximum number of Channels concurrently leased by the pool according to the constructor used; the actual number must be measured and configured. When the limit is reached, acquire requests may wait or fail depending on timeout and queue configuration. Set limits on pending acquires and wait timeouts so the queue does not grow unbounded when the server is slow.
 
-### 4.1. Vòng đời một Channel trong pool
+### 4.1. Lifecycle of a Channel in the Pool
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Creating: pool cần kết nối
-    Creating --> Idle: kết nối thành công
-    Creating --> Closed: kết nối thất bại
-    Idle --> Leased: acquire thành công
-    Leased --> Idle: release sau khi hoàn tất trao đổi
-    Leased --> Closed: lỗi hoặc trạng thái giao thức không an toàn
-    Closed --> Creating: pool tạo kết nối thay thế
-    Idle --> Closed: pool đóng hoặc loại bỏ Channel
+    [*] --> Creating: pool needs connection
+    Creating --> Idle: connect succeeded
+    Creating --> Closed: connect failed
+    Idle --> Leased: acquire succeeded
+    Leased --> Idle: release after completing exchange
+    Leased --> Closed: error or unsafe protocol state
+    Closed --> Creating: pool creates replacement connection
+    Idle --> Closed: pool closes or evicts Channel
     Closed --> [*]
 ```
 
-Một lần `acquire()` tạo ra một lease: tác vụ hiện tại chịu trách nhiệm hoàn tất trao đổi giao thức rồi trả Channel về pool đúng một lần. Nếu thao tác lỗi làm Channel không còn an toàn để tái sử dụng, cần đóng hoặc loại Channel theo chính sách pool/health check. Không giữ Channel vô thời hạn sau khi acquire; việc đó làm giảm số kết nối khả dụng và có thể khiến các tác vụ khác chờ mãi.
+Each `acquire()` call creates a lease: the current task is responsible for completing the protocol exchange and returning the Channel to the pool exactly once. If an error leaves the Channel unsafe for reuse, close or evict the Channel according to pool/health-check policy. Do not hold a Channel indefinitely after acquiring it; doing so reduces available connections and can cause other tasks to wait forever.
 
-### 4.2. Acquire và release phải bao trọn request/response
+### 4.2. Acquire and Release Must Span the Entire Request/Response
 
-Các API pool là bất đồng bộ. `pool.acquire()` trả về một Netty `Future<Channel>`; `pool.release(channel)` cũng trả về Future. Tác vụ chỉ được release sau khi toàn bộ trao đổi đã kết thúc, ví dụ response tương ứng đã được nhận và giải mã.
+Pool APIs are asynchronous. `pool.acquire()` returns a Netty `Future<Channel>`; `pool.release(channel)` also returns a Future. A task may only release after the entire exchange has finished—for instance, once the corresponding response has been received and decoded.
 
 ```java
 pool.acquire().addListener((Future<Channel> acquireFuture) -> {
@@ -205,8 +205,8 @@ pool.acquire().addListener((Future<Channel> acquireFuture) -> {
 
     exchange.whenComplete((response, error) -> {
         if (error != null) {
-            // Nếu Channel có thể còn dữ liệu dở dang hoặc trạng thái giao thức
-            // không xác định, hãy loại bỏ nó theo chính sách của ứng dụng.
+            // If the Channel may have leftover data or an unknown protocol
+            // state, discard it according to application policy.
             channel.close().addListener(closeFuture ->
                 pool.release(channel).addListener(releaseFuture ->
                     result.completeExceptionally(error)));
@@ -224,41 +224,41 @@ pool.acquire().addListener((Future<Channel> acquireFuture) -> {
 });
 ```
 
-Đây là khung minh họa luồng bất đồng bộ; `sendAndReceive(...)` và `result` là thành phần do ứng dụng định nghĩa. Trong triển khai thực tế, cần xử lý riêng trường hợp release thất bại sau khi đã có response, bảo đảm hoàn tất `result` đúng một lần, và kiểm tra cách pool đang dùng xử lý Channel đã đóng. Với `FixedChannelPool`, việc trả lại lease là cần thiết để pool cập nhật số lượng Channel đang được mượn và phục vụ yêu cầu đang chờ.
+This is a skeleton illustrating the asynchronous flow; `sendAndReceive(...)` and `result` are application-defined components. In production code, you must handle the case where release fails after a response has already been received, ensure `result` is completed exactly once, and check how the pool implementation handles closed Channels. With `FixedChannelPool`, returning the lease is necessary for the pool to update its count of leased Channels and serve pending requests.
 
-Không được release ngay sau `writeAndFlush()` nếu response vẫn chưa đến. Hoàn tất ghi dữ liệu chỉ chứng minh thao tác ghi đã được xử lý ở tầng transport; nó không chứng minh server đã xử lý request hoặc client đã nhận response. Cũng không nên cho hai request độc lập cùng sử dụng một Channel theo kiểu request/response tuần tự nếu giao thức không hỗ trợ ghép cặp response an toàn. Với giao thức multiplexing như HTTP/2, nhiều stream có thể dùng chung một Channel nhưng cần quản lý stream và giới hạn đồng thời theo cơ chế của giao thức.
+Do not release immediately after `writeAndFlush()` if the response has not arrived yet. Write completion only proves the write operation was processed at the transport layer; it does not prove the server processed the request or the client received the response. Nor should two independent requests share one Channel in sequential request/response style if the protocol does not support safe response correlation. For multiplexing protocols such as HTTP/2, multiple streams can share a Channel, but stream management and concurrency limits must follow protocol mechanisms.
 
-### 4.3. Backpressure và độ khỏe của pool
+### 4.3. Backpressure and Pool Health
 
-Pool chỉ có ích khi giới hạn của nó phản ánh năng lực thực tế. Theo dõi ít nhất:
+A pool is only useful when its limits reflect actual capacity. Monitor at least:
 
-- Số Channel đang được acquire, số Channel idle và số yêu cầu đang chờ.
-- Thời gian chờ acquire, thời gian kết nối và thời gian hoàn tất request.
-- Tỷ lệ acquire timeout, connect failure, Channel bị đóng và release failure.
-- Số lần tạo kết nối mới, số lần tái sử dụng và số Channel bị loại bỏ bởi health check.
+- Number of acquired Channels, idle Channels, and pending acquire requests.
+- Acquire wait time, connect time, and request completion time.
+- Rate of acquire timeouts, connect failures, closed Channels, and release failures.
+- Number of newly created connections, reuses, and Channels evicted by health checks.
 
-Nếu thời gian acquire tăng, hàng đợi chờ tăng liên tục hoặc tỷ lệ timeout cao, có thể pool quá nhỏ, lease bị giữ quá lâu, server phản hồi chậm hoặc lưu lượng vượt năng lực xử lý. Tăng `maxConnections` một cách máy móc có thể chuyển áp lực sang server và làm tình trạng tệ hơn. Hãy kiểm tra thời gian giữ lease và năng lực endpoint trước khi tăng giới hạn.
+If acquire time increases, the wait queue grows continuously, or the timeout rate is high, the pool may be too small, leases may be held too long, the server may be responding slowly, or traffic may exceed processing capacity. Mechanically increasing `maxConnections` can shift pressure onto the server and worsen the situation. Inspect lease hold times and endpoint capacity before raising limits.
 
-Nên đặt timeout cho connect, acquire và request ở các tầng tương ứng. Timeout acquire bảo vệ hàng đợi pool; connect timeout giới hạn thời gian thiết lập kết nối; request timeout giới hạn thời gian chờ phản hồi theo giao thức. Đây là các giới hạn khác nhau và cần được đo riêng. Health check chỉ xác định một số điều kiện sống của Channel; nó không bảo đảm server vẫn có thể xử lý đúng nghiệp vụ.
+Configure timeouts for connect, acquire, and request at their respective layers. Acquire timeout protects the pool queue; connect timeout bounds connection establishment time; request timeout bounds protocol response wait time. These are distinct limits and must be measured separately. Health checks only verify certain liveness conditions of a Channel; they do not guarantee the server can still process business logic correctly.
 
-## 5. Phối hợp vòng đời của ba tài nguyên
+## 5. Coordinating the Lifecycle of All Three Resources
 
-Thứ tự khởi tạo và đóng phải phản ánh quan hệ phụ thuộc:
+Initialization and shutdown order must reflect dependency relationships:
 
-1. Runtime tạo `EventLoopGroup`.
-2. Runtime tạo resolver group nếu ứng dụng sở hữu resolver riêng.
-3. Client subsystem cấu hình `Bootstrap` với group và resolver, sau đó tạo pool.
-4. Pool tạo và quản lý các Channel khi có yêu cầu kết nối.
-5. Khi dừng, ứng dụng ngừng nhận công việc mới và ngừng cấp lease mới.
-6. Chờ các lease đang hoạt động hoàn tất trong thời hạn cho phép; sau đó đóng hoặc loại bỏ các Channel còn lại và đóng pool.
-7. Đóng resolver group do ứng dụng sở hữu.
-8. Cuối cùng shutdown `EventLoopGroup` và chờ Future kết thúc trên luồng điều phối shutdown.
+1. Runtime creates `EventLoopGroup`.
+2. Runtime creates the resolver group if the application owns a dedicated resolver.
+3. Client subsystem configures `Bootstrap` with the group and resolver, then creates the pool.
+4. Pool creates and manages Channels as connection requests arrive.
+5. Upon stopping, the application stops accepting new work and stops granting new leases.
+6. Wait for active leases to complete within an allowed deadline; then close or discard remaining Channels and close the pool.
+7. Close the application-owned resolver group.
+8. Finally shut down `EventLoopGroup` and await completion of the Future on a shutdown-coordinating thread.
 
-Nếu một `EventLoopGroup` được chia sẻ giữa nhiều client subsystem hoặc cả server, chỉ runtime cấp cao nhất mới shutdown group đó sau khi tất cả thành phần phụ thuộc đã dừng. Một pool không được đóng group của client khác chỉ vì pool của nó đã đóng.
+If an `EventLoopGroup` is shared across multiple client subsystems or also with a server, only the top-level runtime shuts down that group after all dependent components have stopped. One pool must not close another client's group just because its own pool has closed.
 
-### 5.1. Ví dụ quản lý group của server
+### 5.1. Example of Managing Server Groups
 
-Server cần theo dõi cả server Channel lẫn các Channel kết nối đã accept. Đóng server Channel dừng việc nhận kết nối mới; các kết nối hiện hữu cần được drain hoặc đóng theo chính sách ứng dụng. `ChannelGroup` là một cách thuận tiện để tập hợp các Channel con.
+A server must track both the server Channel and accepted connection Channels. Closing the server Channel stops accepting new connections; existing connections must be drained or closed according to application policy. `ChannelGroup` is a convenient way to collect child Channels.
 
 ```java
 EventLoopGroup bossGroup = new NioEventLoopGroup(1);
@@ -275,7 +275,7 @@ try {
             @Override
             protected void initChannel(SocketChannel channel) {
                 childChannels.add(channel);
-                // Cài đặt pipeline cho kết nối mới.
+                // Set up the pipeline for the new connection.
             }
         });
 
@@ -293,55 +293,55 @@ try {
 }
 ```
 
-Đoạn mã giả định phần khởi tạo và shutdown chạy trên luồng điều phối của ứng dụng. Không gọi `sync()`, `await()` hoặc chờ shutdown đồng bộ từ chính EventLoop đang xử lý Channel, vì thao tác đó có thể chặn EventLoop và gây deadlock hoặc làm I/O ngừng tiến triển. Với server cần graceful drain, hãy ngừng nhận request mới, chờ request đang xử lý trong một thời hạn, rồi mới đóng các Channel con.
+This snippet assumes initialization and shutdown run on the application's coordinating thread. Do not call `sync()`, `await()`, or synchronously wait for shutdown from the EventLoop handling the Channel itself, as doing so can block the EventLoop and cause deadlock or stall I/O progress. For servers requiring graceful drain, stop accepting new requests, wait for in-flight requests within a deadline, and only then close child Channels.
 
-### 5.2. Trình tự shutdown cho client subsystem
+### 5.2. Shutdown Sequence for a Client Subsystem
 
-Với client dùng pool, có thể tổ chức shutdown theo giao diện cấp dịch vụ như sau:
+For a pooled client, shutdown can be organized at a service-level interface as follows:
 
 ```java
 void stopClientSubsystem() {
-    acceptingRequests.set(false);  // Từ chối công việc mới.
-    stopNewPoolAcquires();         // Không cấp thêm lease.
-    awaitOutstandingLeases();      // Chờ trong thời hạn cấu hình.
+    acceptingRequests.set(false);  // Reject new work.
+    stopNewPoolAcquires();         // Do not grant additional leases.
+    awaitOutstandingLeases();      // Wait within configured deadline.
 
-    pool.close();                  // Đóng pool và Channel idle do pool quản lý.
-    resolverGroup.close();         // Chỉ đóng nếu subsystem sở hữu group này.
+    pool.close();                  // Close the pool and pool-managed idle Channels.
+    resolverGroup.close();         // Close only if the subsystem owns this group.
 
     ioGroup.shutdownGracefully(0, 5, TimeUnit.SECONDS)
-        .syncUninterruptibly();    // Chỉ runtime sở hữu group mới thực hiện.
+        .syncUninterruptibly();    // Performed only by the runtime owning the group.
 }
 ```
 
-Các hàm `stopNewPoolAcquires`, `awaitOutstandingLeases` và `acceptingRequests` là logic điều phối của ứng dụng, không phải API Netty. Cần thiết kế hàng rào ngừng acquire để không xuất hiện lease mới trong lúc drain. Nếu `ioGroup` được chia sẻ, việc shutdown phải chuyển lên runtime; subsystem chỉ đóng pool và resolver group mà nó thực sự sở hữu.
+`stopNewPoolAcquires`, `awaitOutstandingLeases`, and `acceptingRequests` are application coordination logic, not Netty APIs. Design an acquire-stopping barrier so no new leases appear during drain. If `ioGroup` is shared, its shutdown must be delegated up to the runtime; the subsystem only closes the pool and resolver group it actually owns.
 
-`shutdownGracefully(...)` khởi động quá trình dừng có trật tự và trả về Future. Có thể chờ Future từ thread shutdown của ứng dụng để biết group đã kết thúc. Không chờ Future này trong handler hoặc EventLoop. Thời hạn shutdown nên đủ cho các tác vụ đang chạy kết thúc nhưng vẫn có giới hạn để tiến trình không treo vô hạn.
+`shutdownGracefully(...)` initiates an orderly stop and returns a Future. You can await the Future from an application shutdown thread to know when the group has terminated. Do not await this Future inside a handler or EventLoop. The shutdown timeout should be long enough for running tasks to finish yet bounded so the process does not hang indefinitely.
 
-## 6. Các lỗi vòng đời thường gặp
+## 6. Common Lifecycle Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Tạo EventLoopGroup trong mỗi request | Nhiều thread, tăng chi phí và khó kiểm soát shutdown | Tạo group ở cấp runtime/service và tái sử dụng |
-| Pool tự shutdown EventLoopGroup dùng chung | Client hoặc server khác mất khả năng I/O | Tách rõ quyền sở hữu; chỉ runtime sở hữu group mới shutdown |
-| Đóng resolver trước khi ngừng tạo kết nối | Các lần connect cần DNS có thể thất bại | Ngừng request/acquire mới, drain kết nối rồi đóng resolver |
-| Release Channel ngay sau khi ghi request | Response có thể đến khi Channel đã được cấp cho request khác | Chỉ release sau khi trao đổi giao thức hoàn tất |
-| Không release khi xử lý lỗi | Pool cạn lease dù Channel không còn được sử dụng | Dùng một đường hoàn tất bảo đảm release hoặc loại Channel đúng cách |
-| Hàng đợi acquire không có giới hạn | Bộ nhớ và độ trễ tăng khi endpoint quá tải | Giới hạn pending acquire, đặt timeout và trả lỗi có kiểm soát |
-| Dùng chung pool cho endpoint/cấu hình khác nhau | Sai đích kết nối hoặc sai chính sách bảo mật | Định danh pool theo endpoint và cấu hình giao thức/TLS |
-| Chờ đồng bộ trên EventLoop | Chặn I/O, có thể deadlock | Chuyển chờ sang thread điều phối hoặc nối chuỗi Future/CompletionStage |
-| Shutdown group trước khi đóng Channel | Channel bị gián đoạn và tác vụ đóng có thể không hoàn tất như dự kiến | Đóng server/client Channel và pool trước, group sau cùng |
+| Creating an EventLoopGroup per request | Excess threads, higher overhead, and hard-to-control shutdown | Create the group at runtime/service level and reuse it |
+| Pool shutting down a shared EventLoopGroup | Other clients or servers lose I/O capability | Separate ownership clearly; only the runtime owning the group shuts it down |
+| Closing resolver before stopping connection creation | Subsequent connects requiring DNS can fail | Stop new requests/acquires, drain connections, then close resolver |
+| Releasing Channel right after writing request | Response may arrive after Channel is leased to another request | Release only after the protocol exchange completes |
+| Failing to release in error handling | Pool leaks leases even though Channel is no longer used | Use a single completion path ensuring proper release or Channel eviction |
+| Unbounded acquire wait queue | Memory and latency grow when endpoint is overloaded | Bound pending acquires, set timeouts, and fail in a controlled manner |
+| Sharing a pool across different endpoints/configs | Wrong destination or wrong security policy | Key pools by endpoint and protocol/TLS configuration |
+| Synchronous waiting on an EventLoop | Blocks I/O, potential deadlock | Move waiting to a coordinating thread or chain Future/CompletionStage |
+| Shutting down group before closing Channels | Channels are interrupted and close operations may not finish as expected | Close server/client Channels and pools first, group last |
 
-Một dấu hiệu quan trọng là lỗi chỉ xuất hiện khi tải cao hoặc khi deploy/restart: pool có thể đang giữ lease quá lâu, pending acquire không được giới hạn, hoặc shutdown diễn ra khi Channel vẫn có request đang chạy. Hãy đối chiếu metric pool với log vòng đời Channel và trạng thái EventLoop để tìm đúng điểm nghẽn.
+An important sign is errors that appear only under high load or during deploy/restart: the pool may be holding leases too long, pending acquires may be unbounded, or shutdown may happen while Channels still have in-flight requests. Correlate pool metrics with Channel lifecycle logs and EventLoop state to pinpoint the bottleneck.
 
-## 7. Nguyên tắc thiết kế có thể áp dụng
+## 7. Actionable Design Principles
 
-- Ghi rõ ai tạo và ai đóng từng `EventLoopGroup`, `AddressResolverGroup` và `ChannelPool` trong sơ đồ thành phần hoặc tài liệu vận hành.
-- Tạo group và resolver ở cấp phù hợp với vòng đời của dịch vụ; tránh khởi tạo chúng trong handler hoặc đường xử lý request.
-- Chia sẻ EventLoopGroup khi các thành phần có vòng đời tương thích; không chia sẻ tài nguyên chỉ vì tiện nếu chính sách shutdown của chúng khác nhau.
-- Tạo pool theo endpoint và cấu hình kết nối; đặt giới hạn kết nối, pending acquire và timeout có căn cứ.
-- Xem mỗi lần acquire là một lease cần được hoàn tất đúng một lần, kể cả khi request thất bại hoặc Channel bị đóng.
-- Không chặn EventLoop; mọi thao tác chờ shutdown hoặc drain phải được điều phối từ thread bên ngoài EventLoop.
-- Khi shutdown, ngừng công việc mới, drain công việc đang chạy, đóng pool/resolver thuộc sở hữu của subsystem rồi mới đóng EventLoopGroup ở cấp runtime.
-- Đo thời gian acquire, số lease, số Channel idle, connect failure và thời gian shutdown để phát hiện lỗi vận hành sớm.
+- Document explicitly who creates and who closes each `EventLoopGroup`, `AddressResolverGroup`, and `ChannelPool` in component diagrams or operational documentation.
+- Create groups and resolvers at a level matching the service lifecycle; avoid initializing them inside handlers or request processing paths.
+- Share `EventLoopGroup` when components have compatible lifecycles; do not share resources merely for convenience if their shutdown policies differ.
+- Create pools per endpoint and connection configuration; set justified limits on connections, pending acquires, and timeouts.
+- Treat every acquire as a lease that must be completed exactly once, including when the request fails or the Channel is closed.
+- Never block an EventLoop; any waiting for shutdown or drain must be coordinated from a thread outside the EventLoop.
+- On shutdown, stop new work, drain in-flight work, close pools/resolvers owned by the subsystem, and then close the EventLoopGroup at the runtime level.
+- Measure acquire time, lease count, idle Channel count, connect failures, and shutdown duration to detect operational issues early.
 
-Khi áp dụng các nguyên tắc này, vòng đời của thread I/O, phân giải hostname và kết nối được quản lý theo cùng một ranh giới sở hữu. Điều đó giúp client/server Netty dùng lại tài nguyên ổn định, giới hạn áp lực lên endpoint và dừng dịch vụ có kiểm soát.
+When these principles are applied, the lifecycles of I/O threads, hostname resolution, and connections are managed along the same ownership boundaries. That enables Netty clients/servers to reuse resources reliably, bound pressure on endpoints, and stop services in a controlled manner.

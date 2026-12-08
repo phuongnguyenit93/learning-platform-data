@@ -1,14 +1,14 @@
-# Phân biệt kiểm tra sự tồn tại của property với kiểm tra giá trị boolean trong Apache Ant
+# Distinguishing Property Existence Checks from Boolean Value Checks in Apache Ant
 
-Trong Apache Ant, thuộc tính if và unless thường được dùng để quyết định một target có thực hiện hay không. Điểm dễ nhầm là kiểm tra một property **đã được khai báo hay chưa** khác với kiểm tra giá trị của property đó có phải true hay false.
+In Apache Ant, the `if` and `unless` attributes are commonly used to decide whether a target executes. A common point of confusion is that checking whether a property **has been declared** is different from checking whether that property's value is `true` or `false`.
 
-Ví dụ, property có tên feature.enabled được đặt giá trị false vẫn là một property đã tồn tại. Vì vậy, cú pháp if="feature.enabled" có thể cho target chạy dù giá trị của property là false. Muốn kiểm tra giá trị boolean, cần dùng property expansion theo đúng phiên bản Ant, hoặc tính toán điều kiện bằng task condition.
+For example, a property named `feature.enabled` set to the value `false` is still an existing property. Therefore, the syntax `if="feature.enabled"` can still allow the target to run even though the property's value is `false`. To check a boolean value, you need to use property expansion according to the appropriate Ant version, or compute the condition using the `condition` task.
 
-Nắm rõ sự khác biệt này giúp tránh các lỗi như target deploy vẫn chạy dù cấu hình đã đặt deploy.enabled=false, hoặc target kiểm thử bị bỏ qua chỉ vì một property tồn tại.
+Understanding this difference helps avoid bugs such as a `deploy` target still running even though the configuration set `deploy.enabled=false`, or a test target being skipped simply because a property exists.
 
-## 1. Property trong Ant là một cặp tên và giá trị
+## 1. A Property in Ant Is a Name-and-Value Pair
 
-Property của Ant là một cặp key/value được dùng để truyền cấu hình vào buildfile. Ví dụ:
+An Ant property is a key/value pair used to pass configuration into a buildfile. Example:
 
 ~~~xml
 <property name="feature.enabled" value="false" />
@@ -16,28 +16,28 @@ Property của Ant là một cặp key/value được dùng để truyền cấu
 <property name="build.dir" location="build" />
 ~~~
 
-Ba property trên đều đã được thiết lập:
+All three properties above have been set:
 
-- feature.enabled có giá trị văn bản false.
-- app.version có giá trị 2.1.0.
-- build.dir chứa đường dẫn được Ant phân giải từ location.
+- `feature.enabled` has the text value `false`.
+- `app.version` has the value `2.1.0`.
+- `build.dir` holds a path resolved by Ant from `location`.
 
-Ant không tự xem mọi property có giá trị false là property chưa được đặt. Trạng thái “đã tồn tại” và nội dung “giá trị là false” là hai khái niệm riêng.
+Ant does not automatically treat any property with the value `false` as an unset property. The "already exists" state and the "value is false" content are two separate concepts.
 
-Có thể hình dung:
+You can picture it as:
 
-| Tên property | Đã được thiết lập? | Giá trị |
+| Property name | Has been set? | Value |
 |---|---|---|
-| feature.enabled | Có | false |
-| debug.enabled | Có | true |
-| deploy.approved | Có | (chuỗi rỗng) |
-| test.enabled | Không | Không có giá trị |
+| feature.enabled | Yes | false |
+| debug.enabled | Yes | true |
+| deploy.approved | Yes | (empty string) |
+| test.enabled | No | No value |
 
-Property có thể được thiết lập bằng task property, file Properties, tham số -D trên dòng lệnh hoặc task condition. Một khi đã được thiết lập, property thông thường có tính bất biến: các lần khai báo sau không thay thế giá trị cũ.
+A property can be set by the `property` task, a Properties file, the `-D` command-line argument, or the `condition` task. Once set, standard properties are immutable: subsequent declarations do not replace the old value.
 
-## 2. if="property" kiểm tra sự tồn tại, không kiểm tra true/false
+## 2. `if="property"` Checks Existence, Not `true`/`false`
 
-Với cú pháp truyền thống của target, Ant xem nội dung thuộc tính if là tên property cần kiểm tra.
+With traditional target syntax, Ant treats the content of the `if` attribute as the name of the property to check.
 
 ~~~xml
 <project name="if-existence" default="show">
@@ -49,15 +49,15 @@ Với cú pháp truyền thống của target, Ant xem nội dung thuộc tính 
 </project>
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 ant show
 ~~~
 
-Target show vẫn được thực hiện. Lý do là feature.enabled đã tồn tại. Ant không đọc giá trị false để kết luận điều kiện sai trong cú pháp if="feature.enabled".
+The `show` target is still executed. The reason is that `feature.enabled` already exists. Ant does not read the `false` value to conclude the condition is false in the syntax `if="feature.enabled"`.
 
-Tương tự:
+Similarly:
 
 ~~~xml
 <target name="skip-when-defined" unless="feature.enabled">
@@ -65,24 +65,24 @@ Tương tự:
 </target>
 ~~~
 
-Target skip-when-defined không chạy khi feature.enabled đã được thiết lập, kể cả khi giá trị là false, no hoặc chuỗi rỗng.
+The `skip-when-defined` target does not run when `feature.enabled` has been set, even when the value is `false`, `no`, or an empty string.
 
-Có thể tóm tắt cách kiểm tra truyền thống:
+Traditional checks can be summarized as:
 
-| Cú pháp | Điều kiện để target chạy |
+| Syntax | Condition for target to run |
 |---|---|
-| if="feature.enabled" | Property feature.enabled phải tồn tại |
-| unless="feature.enabled" | Property feature.enabled phải chưa tồn tại |
+| `if="feature.enabled"` | Property `feature.enabled` must exist |
+| `unless="feature.enabled"` | Property `feature.enabled` must not exist yet |
 
-Vì vậy, nếu mục tiêu chỉ là kiểm tra xem người dùng có truyền một tùy chọn hay không, cách này rất hữu ích. Ví dụ, chỉ cần biết người gọi có cung cấp -Dverbose hay chưa, không cần quan tâm giá trị cụ thể.
+Therefore, if the goal is merely to check whether the user passed an option, this approach is very useful. For example, you only need to know whether the caller supplied `-Dverbose`, without caring about the specific value.
 
-Nhưng nếu property có thể nhận cả true và false, không nên dùng tên property trực tiếp với kỳ vọng Ant sẽ tự đánh giá nội dung boolean.
+However, if a property can take both `true` and `false`, do not use the property name directly expecting Ant to automatically evaluate the boolean content.
 
-## 3. Property expansion để kiểm tra giá trị boolean từ Ant 1.8.0
+## 3. Property Expansion for Checking Boolean Values Since Ant 1.8.0
 
-Từ Apache Ant 1.8.0, có thể dùng property expansion trong if và unless để Ant đánh giá các giá trị boolean phổ biến.
+Starting with Apache Ant 1.8.0, you can use property expansion in `if` and `unless` so Ant evaluates common boolean values.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="boolean-condition" default="show">
@@ -92,38 +92,38 @@ Ví dụ:
 </project>
 ~~~
 
-Chạy với giá trị true:
+Running with `true`:
 
 ~~~bash
 ant -Dfeature.enabled=true show
 ~~~
 
-Target được thực hiện.
+The target is executed.
 
-Chạy với giá trị false:
+Running with `false`:
 
 ~~~bash
 ant -Dfeature.enabled=false show
 ~~~
 
-Target bị bỏ qua.
+The target is skipped.
 
-Trong cú pháp này, biểu thức ${feature.enabled} được thay thế bằng giá trị property trước khi điều kiện được đánh giá. Ant nhận biết các giá trị true-like và false-like:
+In this syntax, the expression `${feature.enabled}` is replaced by the property's value before the condition is evaluated. Ant recognizes true-like and false-like values:
 
-| Giá trị sau khi thay thế | Kết quả với if="${feature.enabled}" | Kết quả với unless="${feature.enabled}" |
+| Value after substitution | Result with `if="${feature.enabled}"` | Result with `unless="${feature.enabled}"` |
 |---|---|---|
-| true | Cho chạy | Bỏ qua |
-| on | Cho chạy | Bỏ qua |
-| yes | Cho chạy | Bỏ qua |
-| false | Bỏ qua | Cho chạy |
-| off | Bỏ qua | Cho chạy |
-| no | Bỏ qua | Cho chạy |
+| true | Runs | Skipped |
+| on | Runs | Skipped |
+| yes | Runs | Skipped |
+| false | Skipped | Runs |
+| off | Skipped | Runs |
+| no | Skipped | Runs |
 
-Các giá trị này không phân biệt chữ hoa và chữ thường theo cách đánh giá boolean của Ant. Ví dụ TRUE, On hoặc YES cũng có thể biểu diễn trạng thái đúng.
+These values are case-insensitive according to Ant's boolean evaluation. For example, `TRUE`, `On`, or `YES` can also represent the true state.
 
-### 3.1. So sánh hai cú pháp trên cùng một property
+### 3.1. Comparing Both Syntaxes on the Same Property
 
-Ví dụ dưới đây minh họa sự khác biệt rõ ràng:
+The example below illustrates the clear difference:
 
 ~~~xml
 <project name="compare-if" default="run">
@@ -139,22 +139,22 @@ Ví dụ dưới đây minh họa sự khác biệt rõ ràng:
 </project>
 ~~~
 
-Nếu chạy ant run, target chạy vì property feature.enabled tồn tại.
+If you run `ant run`, the target runs because the `feature.enabled` property exists.
 
-Nếu chạy ant run-boolean, Ant thay thế biểu thức bằng false và bỏ qua target.
+If you run `ant run-boolean`, Ant substitutes the expression with `false` and skips the target.
 
-Trong thực tế, hai target thường được đặt tên theo chức năng riêng. Ví dụ:
+In practice, the two targets are usually named according to their distinct roles. For example:
 
-- if="debug.enabled" có thể dùng khi chỉ cần biết tùy chọn debug đã được khai báo.
-- if="${debug.enabled}" dùng khi muốn giá trị debug.enabled phải là true-like.
-- unless="skip.tests" dùng khi muốn bỏ qua test nếu property skip.tests tồn tại.
-- unless="${skip.tests}" dùng khi chỉ bỏ qua test khi skip.tests mang giá trị true-like.
+- `if="debug.enabled"` can be used when you only need to know whether the debug option was declared.
+- `if="${debug.enabled}"` is used when you want `debug.enabled`'s value to be true-like.
+- `unless="skip.tests"` is used when you want to skip tests if the `skip.tests` property exists.
+- `unless="${skip.tests}"` is used when you only skip tests when `skip.tests` holds a true-like value.
 
-### 3.2. Giá trị khác true/false không tự động là boolean
+### 3.2. Values Other Than `true`/`false` Are Not Automatically Booleans
 
-Khi dùng property expansion, Ant nhận biết true, on, yes và false, off, no. Các giá trị khác được xem như tên property cần kiểm tra sự tồn tại.
+When using property expansion, Ant recognizes `true`, `on`, `yes` and `false`, `off`, `no`. Other values are treated as property names whose existence is checked.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="publish" if="${release.channel}">
@@ -162,21 +162,21 @@ Ví dụ:
 </target>
 ~~~
 
-Nếu release.channel=production, Ant không xem production là boolean true. Nó sẽ coi chuỗi production là tên property và kiểm tra property đó có tồn tại hay không.
+If `release.channel=production`, Ant does not treat `production` as boolean `true`. It treats the string `production` as a property name and checks whether that property exists.
 
-Nếu mục tiêu là kiểm tra một giá trị văn bản cụ thể, chẳng hạn release.channel phải bằng production, hãy dùng task condition với equals thay vì dùng if như một phép so sánh chuỗi.
+If the goal is to check a specific text value—for instance, `release.channel` must equal `production`—use the `condition` task with `equals` instead of using `if` as a string comparison.
 
-### 3.3. Property chưa được thiết lập
+### 3.3. Unset Properties
 
-Nếu feature.enabled chưa tồn tại, biểu thức ${feature.enabled} không có giá trị để thay thế và có thể còn nguyên dưới dạng văn bản. Với điều kiện target, chuỗi chưa được thay thế này không phải một giá trị true-like nên target if bị bỏ qua; với unless, target không bị bỏ qua bởi điều kiện đó.
+If `feature.enabled` does not exist yet, the expression `${feature.enabled}` has no value to substitute and may remain literally as text. For target conditions, this unsubstituted string is not a true-like value, so an `if` target is skipped; with `unless`, the target is not skipped by that condition.
 
-Tuy nhiên, để buildfile dễ đọc và ít phụ thuộc vào biểu thức chưa được định nghĩa, nên cung cấp mặc định rõ ràng hoặc dùng task condition để tạo property điều kiện.
+However, to keep the buildfile readable and less dependent on undefined expressions, provide explicit defaults or use the `condition` task to create conditional properties.
 
-## 4. Dùng task condition để tính toán boolean
+## 4. Using the `condition` Task to Compute Booleans
 
-Khi cần kiểm tra một biểu thức thay vì chỉ kiểm tra một property, dùng task condition. Task này đặt property khi điều kiện lồng bên trong đúng. Mặc định, property được đặt thành chuỗi true; nếu điều kiện sai, property không được thiết lập.
+When you need to evaluate an expression instead of checking just one property, use the `condition` task. This task sets a property when the nested condition inside it is true. By default, the property is set to the string `true`; if the condition is false, the property is not set.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="condition-example" default="deploy">
@@ -192,17 +192,17 @@ Ví dụ:
 </project>
 ~~~
 
-Nếu target.environment bằng production, task condition đặt deploy.enabled thành true. Target deploy có if="deploy.enabled" nên được thực hiện.
+If `target.environment` equals `production`, the `condition` task sets `deploy.enabled` to `true`. The `deploy` target has `if="deploy.enabled"`, so it is executed.
 
-Nếu target.environment khác production, condition không đặt property deploy.enabled. Target deploy bị bỏ qua vì property không tồn tại.
+If `target.environment` differs from `production`, `condition` does not set the `deploy.enabled` property. The `deploy` target is skipped because the property does not exist.
 
-Đây là một mẫu rất hữu ích: task condition chịu trách nhiệm đánh giá điều kiện boolean; target if chỉ kiểm tra property kết quả đã được đặt hay chưa.
+This is a very useful pattern: the `condition` task is responsible for evaluating the boolean condition; the `if` target only checks whether the result property has been set.
 
-### 4.1. Kết hợp nhiều điều kiện bằng and, or và not
+### 4.1. Combining Multiple Conditions with `and`, `or`, and `not`
 
-Task condition hỗ trợ các điều kiện lồng nhau để biểu diễn logic phức tạp.
+The `condition` task supports nested conditions to express complex logic.
 
-Ví dụ, chỉ cho phép deploy khi môi trường là production và property release.approved đã tồn tại:
+For example, only allow deployment when the environment is `production` and the `release.approved` property already exists:
 
 ~~~xml
 <condition property="deploy.enabled">
@@ -219,16 +219,16 @@ Ví dụ, chỉ cho phép deploy khi môi trường là production và property 
 </target>
 ~~~
 
-Các điều kiện thường dùng:
+Commonly used conditions:
 
-- and: tất cả điều kiện con phải đúng.
-- or: ít nhất một điều kiện con phải đúng.
-- not: phủ định kết quả của điều kiện con.
-- equals: so sánh hai giá trị.
-- isset: kiểm tra một property có được thiết lập hay không.
-- available: kiểm tra file, resource hoặc class có sẵn hay không, tùy cách cấu hình.
+- `and`: all child conditions must be true.
+- `or`: at least one child condition must be true.
+- `not`: negates the result of the child condition.
+- `equals`: compares two values.
+- `isset`: checks whether a property has been set.
+- `available`: checks whether a file, resource, or class is available, depending on configuration.
 
-Ví dụ dùng or để cho phép build khi đang ở môi trường development hoặc khi có cờ cho phép thử nghiệm:
+Example using `or` to allow building when in the `development` environment or when a flag allowing experimental builds is present:
 
 ~~~xml
 <condition property="build.allowed">
@@ -239,11 +239,11 @@ Ví dụ dùng or để cho phép build khi đang ở môi trường development
 </condition>
 ~~~
 
-Sau đó target có thể dùng if="build.allowed". Vì condition chỉ đặt property khi biểu thức đúng, cú pháp kiểm tra sự tồn tại ở target vẫn phù hợp.
+Then the target can use `if="build.allowed"`. Because `condition` only sets the property when the expression is true, the existence-checking syntax on the target remains appropriate.
 
-### 4.2. Kiểm tra file tồn tại trước khi thực hiện target
+### 4.2. Checking File Existence Before Executing a Target
 
-Có thể dùng available để kiểm tra file đầu vào:
+You can use `available` to check an input file:
 
 ~~~xml
 <condition property="config.present">
@@ -256,24 +256,24 @@ Có thể dùng available để kiểm tra file đầu vào:
 </target>
 ~~~
 
-Nếu file tồn tại, condition đặt config.present và target được chạy. Nếu không tồn tại, target bị bỏ qua.
+If the file exists, `condition` sets `config.present` and the target runs. If it does not exist, the target is skipped.
 
-Lưu ý rằng target có điều kiện vẫn có thể có dependency. Các dependency của nó được xử lý trước khi Ant đánh giá điều kiện thực hiện target. Nếu muốn tránh chạy một bước phụ thuộc khi điều kiện sai, cần đặt điều kiện phù hợp trên các target phụ thuộc hoặc tổ chức lại luồng gọi.
+Note that a conditional target can still have dependencies. Its dependencies are processed before Ant evaluates the target's execution condition. If you want to avoid running a dependent step when the condition is false, place appropriate conditions on the dependent targets or reorganize the call flow.
 
-## 5. Khi nào dùng if="property", khi nào dùng if="${property}"?
+## 5. When to Use `if="property"` vs. `if="${property}"`?
 
-Hãy chọn cú pháp dựa trên ý nghĩa của dữ liệu:
+Choose the syntax based on the meaning of the data:
 
-| Nhu cầu | Cách viết phù hợp | Ý nghĩa |
+| Need | Appropriate Syntax | Meaning |
 |---|---|---|
-| Chỉ cần biết người dùng có khai báo tùy chọn hay không | if="verbose" | Chạy khi property verbose tồn tại, bất kể giá trị |
-| Chỉ chạy khi cờ boolean là true | if="${feature.enabled}" | Chạy khi giá trị là true, on hoặc yes |
-| Chạy khi cờ boolean là false | unless="${feature.enabled}" | Chạy khi giá trị là false, off hoặc no |
-| Bỏ qua khi người dùng đã đặt cờ skip | unless="skip.tests" | Bỏ qua khi property skip.tests tồn tại, kể cả giá trị false |
-| So sánh chuỗi với một giá trị cụ thể | condition kết hợp equals | Kiểm tra chính xác nội dung chuỗi |
-| Kết hợp nhiều điều kiện | condition kết hợp and/or/not | Tính một kết quả boolean trước khi target chạy |
+| Only need to know whether the user declared an option | `if="verbose"` | Runs when the `verbose` property exists, regardless of value |
+| Only run when a boolean flag is `true` | `if="${feature.enabled}"` | Runs when the value is `true`, `on`, or `yes` |
+| Run when a boolean flag is `false` | `unless="${feature.enabled}"` | Runs when the value is `false`, `off`, or `no` |
+| Skip when the user has set a skip flag | `unless="skip.tests"` | Skips when the `skip.tests` property exists, even with value `false` |
+| Compare a string against a specific value | `condition` combined with `equals` | Checks exact string content |
+| Combine multiple conditions | `condition` combined with `and`/`or`/`not` | Computes a boolean result before the target runs |
 
-Ví dụ, hai cách khai báo sau có ý nghĩa khác nhau:
+For example, the following two declarations have different meanings:
 
 ~~~xml
 <target name="run-if-present" if="tests.enabled">
@@ -285,25 +285,25 @@ Ví dụ, hai cách khai báo sau có ý nghĩa khác nhau:
 </target>
 ~~~
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 ant -Dtests.enabled=false run-if-present
 ~~~
 
-Target vẫn chạy vì tests.enabled tồn tại.
+The target still runs because `tests.enabled` exists.
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 ant -Dtests.enabled=false run-if-true
 ~~~
 
-Target bị bỏ qua vì giá trị false được đánh giá là boolean false.
+The target is skipped because the value `false` is evaluated as boolean `false`.
 
-## 6. Dùng giá trị mặc định và tham số dòng lệnh
+## 6. Using Default Values and Command-Line Arguments
 
-Có thể đặt mặc định trong buildfile, sau đó cho phép người gọi thay đổi bằng -D:
+You can set defaults in the buildfile and then allow callers to override them with `-D`:
 
 ~~~xml
 <project name="feature-build" default="build">
@@ -323,29 +323,29 @@ Có thể đặt mặc định trong buildfile, sau đó cho phép người gọ
 </project>
 ~~~
 
-Mặc định, feature.enabled=false nên target feature bị bỏ qua. Khi gọi:
+By default, `feature.enabled=false`, so the `feature` target is skipped. When invoking:
 
 ~~~bash
 ant -Dfeature.enabled=true all
 ~~~
 
-Ant nhận property từ dòng lệnh trước khi xử lý buildfile, nên khai báo mặc định trong buildfile không thay thế giá trị true đã truyền. Target feature được thực hiện.
+Ant receives the property from the command line before processing the buildfile, so the default declaration in the buildfile does not replace the passed `true` value. The `feature` target is executed.
 
-Tương tự, có thể dùng:
+Similarly, you can use:
 
 ~~~bash
 ant -Dfeature.enabled=no all
 ~~~
 
-để tắt tính năng.
+to turn off the feature.
 
-Điều này phù hợp cho các cờ như debug.enabled, tests.enabled, integration.tests hoặc deploy.enabled. Nên quy định một tập giá trị nhất quán (true/false hoặc yes/no) để người gọi không truyền các chuỗi tùy ý khó hiểu.
+This fits flags such as `debug.enabled`, `tests.enabled`, `integration.tests`, or `deploy.enabled`. Define a consistent set of values (`true`/`false` or `yes`/`no`) so callers do not pass confusing arbitrary strings.
 
-## 7. Task-level if/unless namespaces từ Ant 1.9.1
+## 7. Task-Level `if`/`unless` Namespaces Since Ant 1.9.1
 
-Ngoài điều kiện ở cấp target, Ant 1.9.1 bổ sung namespace đặc biệt ant:if và ant:unless để điều khiển việc thực hiện task hoặc nested element.
+In addition to target-level conditions, Ant 1.9.1 added the special namespaces `ant:if` and `ant:unless` to control task or nested element execution.
 
-Khai báo namespace trên project:
+Declare the namespaces on `<project>`:
 
 ~~~xml
 <project name="task-conditions"
@@ -368,20 +368,20 @@ Khai báo namespace trên project:
 </project>
 ~~~
 
-Ba kiểu kiểm tra trong namespace:
+Three check types in the namespaces:
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| if:set="property" | Thực hiện khi property tồn tại |
-| if:true="${property}" | Thực hiện khi giá trị biểu thức là true |
-| if:blank="${property}" | Thực hiện khi giá trị null hoặc rỗng |
-| unless:set="property" | Thực hiện khi property chưa tồn tại |
-| unless:true="${property}" | Thực hiện khi giá trị biểu thức không true |
-| unless:blank="${property}" | Thực hiện khi giá trị không rỗng |
+| `if:set="property"` | Execute when the property exists |
+| `if:true="${property}"` | Execute when the expression value is `true` |
+| `if:blank="${property}"` | Execute when the value is `null` or empty |
+| `unless:set="property"` | Execute when the property does not exist yet |
+| `unless:true="${property}"` | Execute when the expression value is not `true` |
+| `unless:blank="${property}"` | Execute when the value is not empty |
 
-Các namespace này áp dụng cho task và nested element. Chúng hữu ích khi chỉ một task hoặc một tham số cần điều kiện, thay vì phải tách toàn bộ công việc thành nhiều target.
+These namespaces apply to tasks and nested elements. They are useful when only a single task or a single argument needs a condition, instead of splitting the entire work into multiple targets.
 
-Ví dụ, chỉ thêm tham số debug cho một lệnh exec:
+For example, only adding a debug argument to an `exec` command:
 
 ~~~xml
 <project name="conditional-argument"
@@ -400,15 +400,15 @@ Ví dụ, chỉ thêm tham số debug cho một lệnh exec:
 </project>
 ~~~
 
-Khi show.version=true, tham số -version được thêm. Khi giá trị là false, tham số -X được thêm. Ví dụ chỉ minh họa việc thêm tham số theo điều kiện; trong thực tế, hãy chọn tham số phù hợp với chương trình được gọi.
+When `show.version=true`, the `-version` argument is added. When the value is `false`, the `-X` argument is added. This example only illustrates adding arguments conditionally; in practice, choose arguments appropriate for the invoked program.
 
-Không nhầm cú pháp namespace task-level với thuộc tính if="..." truyền thống của target. if:set kiểm tra sự tồn tại; if:true đánh giá giá trị boolean. Cả hai có tên gần giống nhau nhưng phục vụ hai câu hỏi khác nhau.
+Do not confuse task-level namespace syntax with the traditional `if="..."` attribute on targets. `if:set` checks existence; `if:true` evaluates a boolean value. Both have similar names, but they answer two different questions.
 
-## 8. Lưu ý về dependency và target bị bỏ qua
+## 8. Note on Dependencies and Skipped Targets
 
-Điều kiện if/unless của target chỉ quyết định các task bên trong target đó có được thực hiện hay không. Ant vẫn xử lý các target trong depends trước khi đánh giá điều kiện của target hiện tại.
+A target's `if`/`unless` condition only decides whether the tasks inside that target are executed. Ant still processes the targets in `depends` before evaluating the current target's condition.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="prepare">
@@ -422,23 +422,23 @@ Ví dụ:
 </target>
 ~~~
 
-Khi chạy ant optional-build với feature.enabled=false, target prepare vẫn chạy. Target optional-build bị bỏ qua, nhưng dependency đã được xử lý trước đó.
+When running `ant optional-build` with `feature.enabled=false`, the `prepare` target still runs. The `optional-build` target is skipped, but its dependency has already been processed earlier.
 
-Nếu muốn cả bước chuẩn bị cũng chỉ chạy khi feature bật, hãy đặt điều kiện tương ứng trên prepare hoặc tạo một target điều phối chỉ được gọi trong nhánh điều kiện đúng. Không nên giả định điều kiện ở target cha tự động truyền xuống toàn bộ dependency.
+If you want the preparation step itself to run only when the feature is enabled, place the corresponding condition on `prepare` or create a coordinating target that is only called in the true conditional branch. Do not assume a parent target's condition automatically propagates down to all dependencies.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-### 9.1. Dùng if="feature.enabled" để kiểm tra boolean
+### 9.1. Using `if="feature.enabled"` to Check a Boolean
 
-Đây là lỗi phổ biến nhất. Nếu property được đặt thành false, target vẫn chạy vì Ant chỉ kiểm tra sự tồn tại. Dùng if="${feature.enabled}" trên Ant 1.8.0 trở lên hoặc tính điều kiện bằng condition.
+This is the most common mistake. If the property is set to `false`, the target still runs because Ant only checks existence. Use `if="${feature.enabled}"` on Ant 1.8.0 or later, or compute the condition using `condition`.
 
-### 9.2. Dùng if="${mode}" để so sánh chuỗi
+### 9.2. Using `if="${mode}"` to Compare Strings
 
-Nếu mode=production, giá trị production không phải boolean. Ant có thể xem nó như tên property cần kiểm tra. Dùng equals trong condition để so sánh mode với production.
+If `mode=production`, the value `production` is not a boolean. Ant may treat it as a property name to check. Use `equals` inside `condition` to compare `mode` with `production`.
 
-### 9.3. Đặt condition với else="false" rồi dùng if="property"
+### 9.3. Setting `condition` with `else="false"` and Then Using `if="property"`
 
-Ví dụ:
+Example:
 
 ~~~xml
 <condition property="feature.enabled" value="true" else="false">
@@ -450,44 +450,43 @@ Ví dụ:
 </target>
 ~~~
 
-Nếu file feature.flag không tồn tại, condition đặt property feature.enabled thành false. Tuy nhiên, property vẫn tồn tại, nên if="feature.enabled" vẫn cho target chạy. Nếu dùng else="false", hãy kiểm tra boolean bằng if="${feature.enabled}" trên Ant 1.8.0 trở lên.
+If the file `feature.flag` does not exist, `condition` sets the `feature.enabled` property to `false`. However, the property still exists, so `if="feature.enabled"` still lets the target run. If you use `else="false"`, check the boolean using `if="${feature.enabled}"` on Ant 1.8.0 or later.
 
-Một cách khác là bỏ thuộc tính else, để condition chỉ đặt property khi điều kiện đúng; khi sai, property không tồn tại và if="feature.enabled" sẽ bỏ qua target.
+Another approach is to omit the `else` attribute so `condition` only sets the property when the condition is true; when false, the property does not exist and `if="feature.enabled"` skips the target.
 
-### 9.4. Dùng chuỗi rỗng như thể property chưa được đặt
+### 9.4. Treating an Empty String as If the Property Were Unset
 
-Nếu property tồn tại với giá trị rỗng, if="property" vẫn xem nó là đã đặt. Muốn kiểm tra giá trị rỗng, dùng equals hoặc namespace if:blank thay vì kiểm tra sự tồn tại.
+If a property exists with an empty value, `if="property"` still considers it set. To check for empty values, use `equals` or the `if:blank` namespace instead of checking existence.
 
-### 9.5. Quên phiên bản Ant
+### 9.5. Forgetting the Ant Version
 
-Property expansion cho if/unless có từ Ant 1.8.0. Namespace ant:if và ant:unless cho task và nested element có từ Ant 1.9.1. Nếu build cần chạy trên Ant cũ hơn, hãy dùng mẫu condition chỉ đặt property khi điều kiện đúng và target if="property".
+Property expansion for `if`/`unless` was introduced in Ant 1.8.0. The `ant:if` and `ant:unless` namespaces for tasks and nested elements were introduced in Ant 1.9.1. If the build must run on older Ant versions, use the `condition` pattern that sets the property only when the condition is true along with target `if="property"`.
 
-### 9.6. Nghĩ rằng target bị bỏ qua thì dependency cũng bị bỏ qua
+### 9.6. Thinking That Skipping a Target Also Skips Its Dependencies
 
-Các target trong depends chạy trước khi điều kiện target được đánh giá. Nếu một bước dependency không nên chạy khi feature tắt, hãy thiết kế điều kiện cho chính bước đó hoặc thay đổi cách điều phối.
+Targets in `depends` run before the target's condition is evaluated. If a dependency step should not run when a feature is off, design a condition for that step itself or change how execution is coordinated.
 
-## 10. Thực hành tốt
+## 10. Best Practices
 
-- **Đặt tên property thể hiện loại dữ liệu.** Dùng các tên như debug.enabled, tests.skip hoặc deploy.approved để người đọc biết mục đích.
-- **Thống nhất giá trị boolean.** Chọn true/false hoặc yes/no; tránh dùng các chuỗi tùy ý.
-- **Dùng kiểm tra tồn tại cho cờ hiện diện.** Nếu chỉ cần biết người gọi có truyền một property hay không, dùng if="name" hoặc unless="name".
-- **Dùng property expansion cho boolean.** Trên Ant 1.8.0 trở lên, dùng if="${name}" hoặc unless="${name}" để đánh giá true-like/false-like.
-- **Dùng condition cho logic tính toán.** Khi cần so sánh chuỗi, kiểm tra file hoặc kết hợp nhiều điều kiện, tạo property kết quả bằng condition.
-- **Không đặt else="false" rồi kiểm tra sự tồn tại.** Nếu property luôn được đặt, target if="name" không thể phân biệt true với false.
-- **Giữ điều kiện gần nơi cần áp dụng.** Dùng target condition khi toàn bộ target phụ thuộc vào cờ; dùng namespace task-level khi chỉ một task hoặc nested element cần điều kiện.
-- **Kiểm soát dependency.** Nhớ rằng depends được xử lý trước khi điều kiện của target cha được đánh giá.
-- **Ghi rõ phiên bản Ant tối thiểu.** Đặc biệt khi dùng property expansion hoặc namespace ant:if/ant:unless.
+- **Name properties to show data type.** Use names like `debug.enabled`, `tests.skip`, or `deploy.approved` so readers know the intent.
+- **Standardize boolean values.** Pick `true`/`false` or `yes`/`no`; avoid arbitrary strings.
+- **Use existence checks for presence flags.** If you only need to know whether the caller passed a property, use `if="name"` or `unless="name"`.
+- **Use property expansion for booleans.** On Ant 1.8.0 or later, use `if="${name}"` or `unless="${name}"` to evaluate true-like/false-like values.
+- **Use `condition` for computed logic.** When you need to compare strings, check files, or combine multiple conditions, create a result property with `condition`.
+- **Do not set `else="false"` and then check existence.** If the property is always set, `if="name"` targets cannot distinguish `true` from `false`.
+- **Keep conditions close to where they apply.** Use target conditions when the whole target depends on the flag; use task-level namespaces when only a single task or nested element needs a condition.
+- **Control dependencies.** Remember that `depends` are processed before the parent target's condition is evaluated.
+- **Document the minimum Ant version.** Especially when using property expansion or the `ant:if`/`ant:unless` namespaces.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Trong Ant, if="property" và unless="property" theo cách viết truyền thống kiểm tra property có tồn tại hay không; chúng không tự hiểu giá trị false là chưa được thiết lập. Từ Ant 1.8.0, property expansion như if="${feature.enabled}" cho phép đánh giá các giá trị boolean phổ biến true/on/yes và false/off/no. Khi cần so sánh chuỗi hoặc kết hợp nhiều điều kiện, task condition là lựa chọn rõ ràng hơn. Từ Ant 1.9.1, namespace ant:if và ant:unless mở rộng cách áp dụng điều kiện đến task và nested element.
+In Ant, `if="property"` and `unless="property"` in the traditional syntax check whether a property exists; they do not automatically treat the value `false` as unset. Since Ant 1.8.0, property expansion like `if="${feature.enabled}"` lets you evaluate common boolean values `true`/`on`/`yes` and `false`/`off`/`no`. When you need to compare strings or combine multiple conditions, the `condition` task is a clearer choice. Since Ant 1.9.1, the `ant:if` and `ant:unless` namespaces extend conditional checks to tasks and nested elements.
 
-Hãy chọn cách kiểm tra theo đúng câu hỏi: property đã được cung cấp chưa, hay giá trị của nó có thực sự bật tính năng không. Phân biệt hai trường hợp này giúp buildfile hoạt động đúng khi nhận cấu hình từ dòng lệnh, file Properties và môi trường CI.
+Choose the check matching the exact question: has the property been provided, or does its value actually enable the feature? Distinguishing these two cases keeps your buildfile working reliably when receiving configuration from the command line, Properties files, and CI environments.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant Targets](https://ant.apache.org/manual/targets.html)
 - [Apache Ant Properties — If/Unless Attributes](https://ant.apache.org/manual/properties.html)
 - [Apache Ant If and Unless on Tasks and Nested Elements](https://ant.apache.org/manual/ifunless.html)
 - [Apache Ant Condition Task](https://ant.apache.org/manual/Tasks/condition.html)
-

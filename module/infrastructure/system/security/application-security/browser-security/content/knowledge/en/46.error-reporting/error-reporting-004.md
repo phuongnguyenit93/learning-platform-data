@@ -1,10 +1,10 @@
-# Stack trace: đọc dấu vết lỗi và báo cáo an toàn
+# Stack trace: reading error traces and reporting safely
 
-## 1. Stack trace là gì?
+## 1. What is a stack trace?
 
-**Stack trace** (dấu vết ngăn xếp lời gọi) mô tả chuỗi lời gọi hàm dẫn tới một điểm trong chương trình, thường được đính kèm khi một exception hoặc error được tạo ra. Trong ứng dụng web, stack trace giúp xác định lỗi phát sinh ở file nào, dòng/cột nào, qua những hàm nào và có liên quan tới luồng bất đồng bộ nào.
+A **stack trace** (call stack trace) describes the sequence of function calls leading up to a point in a program, typically attached when an exception or error is created. In web applications, stack traces help identify which file, line/column, through which functions, and which asynchronous flows were involved when an error occurred.
 
-Ví dụ, một lỗi khi tải hồ sơ có thể đi qua các hàm:
+For example, an error while loading a profile might pass through these functions:
 
 ```text
 loadDashboard()
@@ -13,42 +13,42 @@ loadDashboard()
           -> throw new Error("Invalid profile response")
 ```
 
-Stack trace cho biết đường đi đến điểm lỗi. Nó giúp developer tái hiện và sửa lỗi nhanh hơn, nhưng không phải bản ghi đầy đủ mọi hành động đã xảy ra. Một số frame có thể bị lược bỏ, tên hàm có thể bị minify, luồng async có thể không được thể hiện đầy đủ và định dạng stack khác nhau giữa browser/engine.
+A stack trace shows the path to the error point. It helps developers reproduce and fix bugs faster, but it is not a complete log of every action that happened. Some frames may be omitted, function names may be minified, async flows may not be fully represented, and stack formats differ across browsers/engines.
 
-Stack trace cũng có thể chứa dữ liệu nhạy cảm như URL có query, đường dẫn nội bộ, tên file, tên hàm, ID tài khoản hoặc chuỗi được đưa vào error message. Gửi nguyên stack tới analytics hoặc hiển thị trực tiếp cho người dùng có thể làm lộ thông tin triển khai.
+Stack traces can also contain sensitive data such as URLs with query strings, internal paths, filenames, function names, account IDs, or strings embedded in error messages. Sending raw stacks to analytics or displaying them directly to users can expose implementation details.
 
-**Nguyên tắc:** dùng stack trace để điều tra lỗi trong môi trường có kiểm soát. Ở production, thu thập theo schema, lọc dữ liệu nhạy cảm, giới hạn kích thước và quyền truy cập; người dùng chỉ nên nhận thông báo an toàn cùng mã tham chiếu lỗi.
+**Principle:** use stack traces to investigate errors in controlled environments. In production, collect according to a schema, scrub sensitive data, limit size and access permissions; users should receive only safe messages along with an error reference code.
 
-Bài viết thuộc chương **Error và report** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Nội dung kết nối stack trace với JavaScript runtime, browser error events, source maps, error reporting, privacy, URL leaks, CSP và quy trình vận hành ứng dụng web.
+This article belongs to the **Error and reporting** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. It connects stack traces with the JavaScript runtime, browser error events, source maps, error reporting, privacy, URL leaks, CSP, and web application operational workflows.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Đọc các thành phần của stack frame và stack trace.
-- Phân biệt error message, error object, stack và cause.
-- Hiểu khác biệt giữa stack đồng bộ và stack bất đồng bộ.
-- Thu thập lỗi qua error và unhandledrejection event.
-- Giải thích vì sao lỗi script cross-origin có thể chỉ hiện Script error.
-- Dùng source map để symbolicate stack của bundle đã minify.
-- Thiết kế error reporting pipeline có lọc dữ liệu.
-- Tránh gửi token, cookie, URL nhạy cảm, DOM và dữ liệu cá nhân.
-- Group, deduplicate và liên kết lỗi với release/request ID.
-- Phân biệt lỗi phía client, lỗi tài nguyên và lỗi server.
-- Thực hành tạo, đọc và lọc stack trace trong lab local.
+- Read the components of a stack frame and stack trace.
+- Distinguish error messages, error objects, stacks, and causes.
+- Understand differences between synchronous and asynchronous stacks.
+- Collect errors via `error` and `unhandledrejection` events.
+- Explain why cross-origin script errors may show only `Script error.`.
+- Use source maps to symbolicate stacks from minified bundles.
+- Design an error reporting pipeline with data scrubbing.
+- Avoid sending tokens, cookies, sensitive URLs, DOM, and personal data.
+- Group, deduplicate, and correlate errors with release/request IDs.
+- Distinguish client-side errors, resource errors, and server errors.
+- Practice generating, reading, and scrubbing stack traces in a local lab.
 
-## 2. Cấu trúc của stack trace
+## 2. Structure of a stack trace
 
 ### 2.1. Stack frame
 
-Một stack frame thường mô tả một vị trí trong chương trình. Tùy runtime và browser, frame có thể chứa:
+A stack frame typically describes a single location in a program. Depending on the runtime and browser, a frame may contain:
 
-- Tên hàm hoặc tên method.
-- Tên file, URL script hoặc module.
-- Số dòng.
-- Số cột.
-- Thông tin async boundary.
-- Loại frame như native, eval hoặc anonymous.
+- Function or method name.
+- Filename, script URL, or module.
+- Line number.
+- Column number.
+- Async boundary information.
+- Frame kind such as native, eval, or anonymous.
 
-Ví dụ minh họa theo định dạng thường thấy trong Chromium/V8:
+Illustrative example in the format commonly seen in Chromium/V8:
 
 ```text
 Error: Invalid profile response
@@ -57,47 +57,47 @@ Error: Invalid profile response
     at async loadDashboard (https://app.example.test/assets/dashboard.js:9:3)
 ```
 
-Cách đọc:
+How to read it:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Error: Invalid profile response | Loại lỗi và thông điệp |
-| parseProfileResponse | Hàm tại frame |
-| profile.js | Script chứa frame |
-| 42 | Dòng |
-| 11 | Cột |
-| async loadDashboard | Frame liên quan luồng bất đồng bộ |
+| `Error: Invalid profile response` | Error type and message |
+| `parseProfileResponse` | Function at the frame |
+| `profile.js` | Script containing the frame |
+| `42` | Line |
+| `11` | Column |
+| `async loadDashboard` | Frame related to an asynchronous flow |
 
-Đây là định dạng minh họa, không phải grammar chuẩn dùng được cho mọi browser. Firefox, Safari, Chromium, Node.js và các runtime khác có thể biểu diễn frame khác nhau.
+This is an illustrative format, not a standard grammar across all browsers. Firefox, Safari, Chromium, Node.js, and other runtimes may represent frames differently.
 
-### 2.2. Stack trace không phải call history đầy đủ
+### 2.2. A stack trace is not a complete call history
 
-Stack trace thường phản ánh chuỗi lời gọi tại thời điểm Error được tạo hoặc ném ra. Nó không nhất thiết chứa mọi thao tác trước đó, mọi callback đã chạy hoặc toàn bộ lịch sử tương tác người dùng.
+A stack trace typically reflects the call chain at the moment an `Error` was created or thrown. It does not necessarily contain every prior operation, every callback that ran, or the entire user interaction history.
 
-Ví dụ, nếu lỗi được bắt rồi chuyển thành một Error mới, stack mới có thể bắt đầu ở vị trí tạo Error mới. Nếu một Promise bị reject bằng string/object thay vì Error, không có stack chuẩn để đọc. Một số frame native, cross-origin hoặc async có thể bị ẩn.
+For instance, if an error is caught and converted into a new `Error`, the new stack may start where the new `Error` was created. If a Promise is rejected with a string/object instead of an `Error`, there is no standard stack to read. Some native, cross-origin, or async frames may be hidden.
 
-Không dùng stack trace như audit log hoặc bằng chứng chắc chắn về hành vi người dùng. Nếu cần điều tra chuỗi sự kiện, ghi breadcrumb có giới hạn và correlation ID riêng.
+Do not use stack traces as audit logs or definitive proof of user behavior. If you need to investigate a sequence of events, record bounded breadcrumbs and separate correlation IDs.
 
-### 2.3. Error message và stack khác nhau
+### 2.3. Error message and stack are different
 
-- name: loại lỗi, ví dụ TypeError.
-- message: mô tả ngắn về lỗi.
-- stack: chuỗi dấu vết thực thi do runtime cung cấp.
-- cause: nguyên nhân gốc được liên kết khi tạo Error.
+- `name`: error type, e.g., `TypeError`.
+- `message`: short description of the error.
+- `stack`: execution trace string provided by the runtime.
+- `cause`: underlying cause linked when creating the `Error`.
 
-Thông điệp có thể do ứng dụng tự tạo, thư viện tạo hoặc chứa giá trị từ input. Không giả định message an toàn để hiển thị hoặc gửi đi.
+Messages may be generated by the application, libraries, or contain values from input. Do not assume `message` is safe to display or transmit.
 
-### 2.4. Error.stack không có định dạng chuẩn thống nhất
+### 2.4. Error.stack has no uniform standard format
 
-Thuộc tính Error.stack được hỗ trợ rộng rãi nhưng định dạng cụ thể phụ thuộc runtime. Không viết parser dựa trên một regex duy nhất rồi giả định mọi browser trả cùng format.
+The `Error.stack` property is widely supported, though exact formatting depends on the runtime. Do not write a parser based on a single regex assuming every browser returns the same format.
 
-Một số runtime cung cấp API bổ sung như Error.captureStackTrace hoặc Error.prepareStackTrace; đây là API riêng của V8/Node.js, không phải tính năng portable của mọi browser. Chỉ dùng khi biết rõ runtime mục tiêu và có fallback.
+Some runtimes provide additional APIs like `Error.captureStackTrace` or `Error.prepareStackTrace`; these are V8/Node.js-specific APIs, not portable features across all browsers. Use them only when the target runtime is known and with fallbacks.
 
-## 3. Tạo và giữ nguyên nguyên nhân lỗi
+## 3. Creating and preserving error causes
 
-### 3.1. Không làm mất stack gốc
+### 3.1. Do not lose the original stack
 
-Khi bắt lỗi, nếu chỉ tạo Error mới từ message:
+When catching an error, if you only create a new `Error` from a message:
 
 ```js
 try {
@@ -107,9 +107,9 @@ try {
 }
 ```
 
-stack của Error mới thường bắt đầu tại nơi tạo Error mới và không tự động giữ đầy đủ stack ban đầu.
+the new `Error`'s stack typically starts where the new `Error` is created and does not automatically preserve the full original stack.
 
-Nếu cần thêm ngữ cảnh, giữ lỗi gốc làm cause:
+If you need to add context, preserve the original error as `cause`:
 
 ```js
 try {
@@ -121,11 +121,11 @@ try {
 }
 ```
 
-Error options với cause được hỗ trợ trong JavaScript hiện đại. Khi gửi báo cáo, serialize cause theo giới hạn độ sâu và schema; không stringify đệ quy tùy tiện vì cause có thể là object không chuẩn, vòng tham chiếu hoặc chứa dữ liệu nhạy cảm.
+`Error` options with `cause` are supported in modern JavaScript. When sending reports, serialize `cause` with depth and schema limits; do not arbitrarily stringify recursively because `cause` could be a non-standard object, contain circular references, or hold sensitive data.
 
-### 3.2. Khi nào rethrow lỗi gốc?
+### 3.2. When to rethrow the original error
 
-Nếu tầng hiện tại không bổ sung ý nghĩa hoặc không xử lý được lỗi, có thể ném lại chính object lỗi:
+If the current layer adds no meaning or cannot handle the error, you can rethrow the exact error object:
 
 ```js
 try {
@@ -136,11 +136,11 @@ try {
 }
 ```
 
-Điều này giữ nguyên Error object và stack gốc. Tránh dùng throw new Error(error.message) chỉ để ném lại, vì cách đó tạo stack mới và có thể làm mất loại lỗi/cause.
+This preserves the original `Error` object and stack. Avoid `throw new Error(error.message)` just to rethrow, as doing so creates a new stack and may lose the error type/`cause`.
 
-### 3.3. Dùng cause để giữ chuỗi nguyên nhân
+### 3.3. Using cause to preserve a causal chain
 
-Ví dụ:
+Example:
 
 ```js
 async function loadDashboard() {
@@ -154,17 +154,17 @@ async function loadDashboard() {
 }
 ```
 
-Khi hiển thị hoặc báo cáo, có thể có nhiều lớp lỗi: lỗi nghiệp vụ ở ngoài và lỗi network/parse ở trong. Giữ chuỗi nguyên nhân giúp điều tra nhưng phải giới hạn số tầng, độ dài message và loại field được phép gửi.
+When displaying or reporting, there may be multiple error layers: a business error on the outside and a network/parse error inside. Preserving the causal chain aids investigation, but you must limit depth, message length, and allowed fields before sending.
 
-### 3.4. Không dùng message để phân quyền hoặc quyết định bảo mật
+### 3.4. Do not use messages for authorization or security decisions
 
-Không kiểm tra chuỗi error.message hoặc stack để quyết định user có quyền truy cập, bỏ qua xác thực hay retry thao tác nhạy cảm. Nội dung Error không phải giao thức authorization. Quyền truy cập phải dựa trên trạng thái xác thực và policy có thẩm quyền.
+Do not inspect `error.message` or `stack` strings to decide whether a user has access, bypass authentication, or retry sensitive operations. `Error` contents are not an authorization protocol. Access control must rely on verified authentication state and authoritative policy.
 
-## 4. Stack đồng bộ và bất đồng bộ
+## 4. Synchronous and asynchronous stacks
 
-### 4.1. Stack đồng bộ
+### 4.1. Synchronous stacks
 
-Trong lời gọi đồng bộ, hàm gọi hàm và lỗi lan ngược lên call stack:
+In synchronous calls, functions call functions and errors unwind back up the call stack:
 
 ```js
 function parseAmount(value) {
@@ -192,13 +192,13 @@ try {
 }
 ```
 
-Stack có thể chỉ ra parseAmount, createInvoice và submitInvoice. Nếu code đã minify, tên hàm có thể bị rút gọn hoặc biến mất.
+The stack can point to `parseAmount`, `createInvoice`, and `submitInvoice`. If code is minified, function names may be shortened or missing.
 
-### 4.2. Stack bất đồng bộ
+### 4.2. Asynchronous stacks
 
-Promise và async/await tạo các ranh giới bất đồng bộ. Browser hiện đại thường bổ sung một phần async call chain vào stack, nhưng mức độ hiển thị phụ thuộc engine và cách code được viết.
+Promises and `async/await` introduce asynchronous boundaries. Modern browsers often stitch part of the async call chain into the stack, though visibility depends on the engine and how code is written.
 
-Ví dụ:
+Example:
 
 ```js
 async function readAccount() {
@@ -221,17 +221,17 @@ renderAccount().catch((error) => {
 });
 ```
 
-Một stack có thể chứa frame async, nhưng không nên giả định nó luôn tái hiện đầy đủ mọi callback hoặc mọi tác vụ đã xếp hàng.
+A stack may include `async` frames, but you should not assume it always reconstructs every callback or queued task.
 
-### 4.3. Callback và event loop
+### 4.3. Callbacks and the event loop
 
-Lỗi xảy ra trong callback chạy sau một event loop turn có thể không giữ lại toàn bộ call site ban đầu. Ví dụ setTimeout, event listener hoặc message event thường tạo một ranh giới giữa lúc đăng ký callback và lúc callback chạy.
+Errors occurring inside a callback executed after an event loop turn may not retain the full original call site. For example, `setTimeout`, event listeners, or `message` events typically create a boundary between registering the callback and running it.
 
-Nếu cần biết callback bắt nguồn từ thao tác nào, ghi breadcrumb có schema như event name, route category và correlation ID. Tránh lưu nguyên event object, DOM hoặc toàn bộ payload.
+If you need to know which operation initiated a callback, record schema-defined breadcrumbs such as event name, route category, and correlation ID. Avoid storing raw event objects, DOM nodes, or entire payloads.
 
-### 4.4. Promise rejection không nhất thiết là Error
+### 4.4. Promise rejections are not necessarily Errors
 
-JavaScript cho phép reject Promise bằng bất kỳ giá trị nào:
+JavaScript allows rejecting a Promise with any value:
 
 ```js
 Promise.reject("network unavailable");
@@ -239,9 +239,9 @@ Promise.reject({ code: "INVALID_STATE" });
 Promise.reject(new Error("Request failed"));
 ```
 
-Chỉ trường hợp cuối có Error stack tiêu chuẩn. Khi xử lý unhandledrejection, kiểm tra kiểu của event.reason; không giả định luôn có name, message và stack.
+Only the last case has a standard `Error` stack. When handling `unhandledrejection`, check the type of `event.reason`; do not assume `name`, `message`, and `stack` are always present.
 
-Nên chuẩn hóa Promise rejection trong code ứng dụng bằng Error object:
+Normalize Promise rejections in application code using `Error` objects:
 
 ```js
 function rejectRequest() {
@@ -249,15 +249,15 @@ function rejectRequest() {
 }
 ```
 
-Khi nhận dữ liệu từ thư viện hoặc code cũ, xử lý non-Error reason an toàn và không serialize object tùy ý.
+When receiving data from libraries or legacy code, handle non-`Error` reasons safely and avoid serializing arbitrary objects.
 
-## 5. Thu thập lỗi trong browser
+## 5. Collecting errors in the browser
 
 ### 5.1. window error event
 
-Browser phát error event khi có JavaScript exception không được xử lý và trong một số trường hợp lỗi tải resource. Hai loại event này có payload khác nhau.
+Browsers fire an `error` event for unhandled JavaScript exceptions and certain resource loading failures. These two event types have different payloads.
 
-Ví dụ listener:
+Example listener:
 
 ```js
 window.addEventListener("error", (event) => {
@@ -268,7 +268,7 @@ window.addEventListener("error", (event) => {
     return;
   }
 
-  // Có thể là lỗi resource như script/image không tải được.
+  // May be a resource error such as a script/image failing to load.
   const target = event.target;
 
   if (target && target !== window) {
@@ -279,13 +279,13 @@ window.addEventListener("error", (event) => {
 }, true);
 ```
 
-Dùng capture phase để quan sát một số resource load errors không bubble như event thông thường. Không gửi nguyên element, HTML, src/href hoặc attribute của nó; các giá trị đó có thể chứa URL/query nhạy cảm.
+Use the capture phase to observe resource load errors that do not bubble like standard events. Do not send the raw element, its HTML, `src`/`href`, or attributes; those values may contain sensitive URLs/queries.
 
-event.error có thể null hoặc không phải Error trong một số trường hợp. event.message, filename, line và column cũng có thể bị giới hạn bởi cross-origin policy.
+`event.error` can be `null` or non-`Error` in some cases. `event.message`, `filename`, line, and column may also be restricted by cross-origin policy.
 
 ### 5.2. unhandledrejection
 
-Event này được phát khi Promise bị reject nhưng không có rejection handler phù hợp tại thời điểm browser kiểm tra:
+This event fires when a Promise is rejected and has no matching rejection handler when the browser checks:
 
 ```js
 window.addEventListener("unhandledrejection", (event) => {
@@ -307,33 +307,33 @@ window.addEventListener("unhandledrejection", (event) => {
 });
 ```
 
-Không tự động gửi event.reason nguyên bản. Nó có thể là object lớn, vòng tham chiếu, chứa request/response hoặc dữ liệu người dùng. Chỉ giữ loại dữ liệu đã allowlist.
+Do not automatically send the raw `event.reason`. It could be a large object, contain circular references, or hold requests/responses or user data. Keep only allowlisted data types.
 
-Không gọi event.preventDefault() chỉ để làm mất thông báo console. Chỉ ngăn default reporting khi ứng dụng thực sự chịu trách nhiệm xử lý và đã có cơ chế quan sát thay thế.
+Do not call `event.preventDefault()` just to hide console messages. Only suppress default reporting when the application genuinely takes responsibility for handling it and already has alternative observability.
 
-### 5.3. Lỗi resource và lỗi JavaScript
+### 5.3. Resource errors and JavaScript errors
 
-Lỗi tải script, image, stylesheet hoặc iframe không giống exception trong code. Browser có thể phát error event trên element nhưng không cung cấp Error object có stack.
+Failures loading scripts, images, stylesheets, or iframes differ from exceptions in code. The browser may fire an `error` event on the element without providing an `Error` object with a stack.
 
-Với resource failure, thu thập loại resource, route category và mã lỗi đã chuẩn hóa. Tránh ghi URL đầy đủ vì query có thể chứa token hoặc identifier.
+For resource failures, collect resource type, route category, and a normalized error code. Avoid logging full URLs since query strings can contain tokens or identifiers.
 
-### 5.4. Tránh báo cáo trùng
+### 5.4. Avoiding duplicate reports
 
-Một lỗi có thể được bắt trong catch, được ghi log thủ công rồi tiếp tục nổi lên thành unhandledrejection hoặc window.error. Nếu mỗi nơi gửi một event, hệ thống sẽ đếm cùng một lỗi nhiều lần.
+An error might be caught in a `catch`, logged manually, and then propagate into `unhandledrejection` or `window.error`. If every site sends an event, the system counts the same error multiple times.
 
-Chọn một điểm capture chính, đánh dấu lỗi đã report khi cần và dùng fingerprint/deduplication ở collector. Không làm mất lỗi chỉ để giảm số event; cần giữ tín hiệu đủ để điều tra.
+Choose one primary capture point, mark errors as reported when needed, and use fingerprinting/deduplication at the collector. Do not drop errors just to reduce event volume; maintain sufficient signal for investigation.
 
-## 6. Lỗi script cross-origin và Script error
+## 6. Cross-origin script errors and Script error
 
-### 6.1. Vì sao stack có thể bị ẩn?
+### 6.1. Why stacks can be hidden
 
-Khi JavaScript từ một origin khác gây lỗi, browser có thể giới hạn thông tin được cung cấp cho trang gọi. Với classic script cross-origin không được tải qua CORS mode phù hợp, handler có thể chỉ nhận thông điệp chung như Script error. mà không có stack, file hoặc dòng chi tiết.
+When JavaScript from another origin throws an error, the browser may restrict information exposed to the calling page. For cross-origin classic scripts not loaded in an appropriate CORS mode, handlers may receive only a generic message like `Script error.` without stack, file, or line details.
 
-Đây là cơ chế bảo vệ thông tin giữa origin. Nó ngăn trang nhúng đọc chi tiết lỗi từ script bên ngoài trong một số cấu hình.
+This is a cross-origin information protection mechanism. It prevents an embedding page from reading error details out of external scripts in certain configurations.
 
-### 6.2. Cấu hình CORS cho script
+### 6.2. Configuring CORS for scripts
 
-Nếu cần nhận thông tin lỗi đầy đủ từ script CDN, script element có thể khai báo:
+If full error details are needed from a CDN script, the `script` element can declare:
 
 ```html
 <script
@@ -341,173 +341,173 @@ Nếu cần nhận thông tin lỗi đầy đủ từ script CDN, script element
   crossorigin="anonymous"></script>
 ```
 
-Server CDN cần trả CORS response header cho origin ứng dụng, ví dụ:
+The CDN server must return a CORS response header for the application's origin, e.g.:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
 ```
 
-Hoặc wildcard trong trường hợp tài nguyên public không dùng credential:
+Or wildcard for public non-credentialed resources:
 
 ```http
 Access-Control-Allow-Origin: *
 ```
 
-Chỉ thêm crossorigin ở HTML mà server không cho phép origin thì chưa đủ. Cấu hình cần phù hợp với cách phục vụ script và credential policy.
+Adding `crossorigin` in HTML alone without server authorization for the origin is insufficient. Configuration must align with how the script is served and its credential policy.
 
-### 6.3. CORS không phải cách bỏ qua isolation
+### 6.3. CORS is not a way to bypass isolation
 
-Không mở CORS rộng chỉ để lấy stack nếu script chứa dữ liệu hoặc response cần được giới hạn. Chỉ cho phép origin cần thiết. Với tài nguyên public, wildcard có thể phù hợp nếu không dùng credentials; với nội dung riêng tư, dùng allowlist chính xác.
+Do not widen CORS just to get stacks if the script contains data or responses that should remain restricted. Allow only necessary origins. For public resources, wildcard may be suitable when no credentials are used; for private content, use an exact allowlist.
 
-## 7. Source maps và symbolication
+## 7. Source maps and symbolication
 
-### 7.1. Vì sao cần source map?
+### 7.1. Why source maps are needed
 
-Production JavaScript thường được bundle, transpile và minify. Stack trace có thể trỏ tới một dòng dài trong file bundle:
+Production JavaScript is usually bundled, transpiled, and minified. A stack trace might point to a single long line in a bundle file:
 
 ```text
 at n (https://app.example.com/assets/app.4f21c.js:1:18340)
 ```
 
-Source map ánh xạ vị trí trong file được phát hành về source file và vị trí ban đầu. Quá trình giải mã stack theo source map thường được gọi là **symbolication**.
+Source maps map positions in the released file back to the original source files and locations. Resolving minified stacks using source maps is commonly called **symbolication**.
 
-Sau symbolication, frame có thể hiển thị tên file/module và dòng code gần với source ban đầu hơn. Điều này giúp developer xác định lỗi mà không phải đọc bundle đã minify.
+After symbolication, frames can display filenames/modules and lines closer to the original source. This helps developers locate errors without reading minified bundles.
 
-### 7.2. Source map phải khớp đúng release
+### 7.2. Source maps must match the exact release
 
-Source map phải tương ứng chính xác với artifact JavaScript mà người dùng đang chạy. Nếu upload map của build khác, vị trí và tên hàm có thể bị giải mã sai.
+A source map must correspond exactly to the JavaScript artifact users are running. Uploading a map from a different build can decode locations and function names incorrectly.
 
-Gắn mỗi event với release/build identifier, ví dụ:
+Tag every event with a release/build identifier, such as:
 
 - Release version.
 - Commit/build ID.
 - Environment.
-- Bundle name hoặc debug ID.
+- Bundle name or debug ID.
 - Browser/runtime version.
 
-Quy trình build nên tạo artifact và source map cùng một lần, sau đó upload map gắn với đúng release.
+The build pipeline should generate artifacts and source maps together, then upload maps tagged with the exact release.
 
-### 7.3. Source map có thể làm lộ source code
+### 7.3. Source maps can expose source code
 
-Source map có thể chứa tên file nội bộ, cấu trúc thư mục, tên module và tùy cấu hình có thể chứa sourcesContent (toàn bộ source gốc). Nếu public map không cần thiết, không deploy nó vào public asset directory.
+Source maps can contain internal filenames, directory structures, module names, and depending on configuration, `sourcesContent` (the full original source). If public maps are unnecessary, do not deploy them to a public asset directory.
 
-Các lựa chọn thường gặp:
+Common options:
 
-- Upload source map trực tiếp tới error reporting service qua build pipeline.
-- Lưu map trong private artifact storage.
-- Tắt public source map trong production.
-- Nếu phải public map, review sourcesContent và nội dung trước khi phát hành.
+- Upload source maps directly to the error reporting service via the build pipeline.
+- Store maps in private artifact storage.
+- Disable public source maps in production.
+- If maps must be public, review `sourcesContent` and contents before release.
 
-Không chứa secret trong source code. Source map không phải nơi lưu khóa hoặc credential.
+Never put secrets in source code. Source maps are not a place to store keys or credentials.
 
-### 7.4. DevTools source map và backend symbolication
+### 7.4. DevTools source maps vs. backend symbolication
 
-Browser DevTools có thể tải source map để hiển thị source dễ đọc cho developer. Error reporting service có thể cần map được upload riêng để symbolicate stack đã gửi về server.
+Browser DevTools can fetch source maps to show readable source to developers. An error reporting service may require separately uploaded maps to symbolicate stacks sent to the server.
 
-Việc DevTools hiển thị source gốc không chứng minh collector đã có source map. Ngược lại, map được upload private cho collector không nhất thiết phải public trên website.
+DevTools displaying original source does not prove the collector has the source map. Conversely, maps uploaded privately to a collector do not need to be publicly accessible on the website.
 
-### 7.5. Không tin source map từ client
+### 7.5. Do not trust source maps from clients
 
-Client có thể gửi filename, line, column hoặc stack string tùy ý. Collector cần giới hạn kích thước và schema, sau đó chỉ symbolicate bằng artifact map mà hệ thống build đã tin cậy. Không tải source map từ URL do client tự gửi.
+Clients can send arbitrary filenames, lines, columns, or stack strings. Collectors must enforce size and schema limits, and only symbolicate using trusted map artifacts from the build system. Never fetch source maps from URLs supplied by the client.
 
 ## 8. Error reporting pipeline
 
-Một pipeline báo cáo lỗi production thường có các bước:
+A production error reporting pipeline typically has the following steps:
 
 ```mermaid
 flowchart TD
-    A["Browser phát sinh lỗi"]
+    A["Browser encounters error"]
     B["Capture: error / unhandledrejection"]
-    C["Normalize Error và cause"]
-    D["Redact và allowlist context"]
+    C["Normalize Error and cause"]
+    D["Redact and allowlist context"]
     E["Sample / deduplicate / queue"]
-    F["HTTPS gửi tới collector"]
-    G["Server validate schema và giới hạn"]
-    H["Symbolicate bằng source map đúng release"]
-    I["Group, alert và điều tra"]
+    F["Send over HTTPS to collector"]
+    G["Server validates schema and limits"]
+    H["Symbolicate with release-matched source map"]
+    I["Group, alert, and investigate"]
 
     A --> B --> C --> D --> E --> F --> G --> H --> I
 ```
 
 ### 8.1. Capture
 
-Chọn nguồn capture phù hợp: code try/catch, window.error, unhandledrejection, framework error boundary hoặc resource error. Tránh cài nhiều SDK cùng capture một event mà không có quy tắc deduplicate.
+Choose appropriate capture sources: `try/catch` code, `window.error`, `unhandledrejection`, framework error boundaries, or resource errors. Avoid installing multiple SDKs that capture the same event without deduplication rules.
 
 ### 8.2. Normalize
 
-Chuyển Error thành record có schema rõ:
+Convert `Error` into a record with a clear schema:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| error_name | Loại lỗi |
-| message | Thông điệp đã lọc và giới hạn |
-| stack | Stack đã lọc, giới hạn số frame/byte |
-| cause | Nguyên nhân lồng nhau có giới hạn |
-| source | Điểm capture |
-| release | Bản phát hành |
-| environment | production/staging/development |
-| route_name | Tên route đã phân loại |
-| request_id | Correlation ID không có quyền truy cập |
+| `error_name` | Error type |
+| `message` | Scrubbed and bounded message |
+| `stack` | Scrubbed stack, limited frames/bytes |
+| `cause` | Bounded nested cause |
+| `source` | Capture point |
+| `release` | Release version |
+| `environment` | production/staging/development |
+| `route_name` | Classified route name |
+| `request_id` | Non-privileged correlation ID |
 
-Không serialize toàn bộ Error object bằng JSON.stringify(error) rồi giả định nó có đủ field. Các thuộc tính Error có thể không enumerable; cần chuẩn hóa có chủ đích.
+Do not serialize the entire `Error` object with `JSON.stringify(error)` assuming it includes all fields. `Error` properties may be non-enumerable; normalize deliberately.
 
-### 8.3. Context có allowlist
+### 8.3. Allowlisted context
 
-Context giúp tái hiện lỗi nhưng có thể làm lộ dữ liệu. Chỉ thêm các field cần thiết như:
+Context helps reproduce errors but can leak data. Add only necessary fields such as:
 
 - Release/build ID.
 - Environment.
-- Browser family và major version.
+- Browser family and major version.
 - Route category.
-- Feature flag đã chuẩn hóa.
+- Normalized feature flags.
 - Request/correlation ID.
-- Breadcrumb event name và timestamp tương đối.
+- Breadcrumb event name and relative timestamp.
 
-Không tự động gửi cookie, authorization header, request body, form input, page HTML, DOM snapshot, localStorage, full URL hoặc mọi object trong application state.
+Do not automatically send cookies, `Authorization` headers, request bodies, form inputs, page HTML, DOM snapshots, `localStorage`, full URLs, or arbitrary objects in application state.
 
-### 8.4. Queue và transport
+### 8.4. Queue and transport
 
-Network có thể mất kết nối hoặc browser đóng tab. SDK có thể queue, retry hoặc batch event. Queue phải giới hạn số event, kích thước và thời gian tồn tại; tránh lưu payload nhạy cảm vào persistent storage.
+Networks can disconnect or users can close tabs. SDKs can queue, retry, or batch events. Queues must limit event count, size, and lifetime; avoid storing sensitive payloads in persistent storage.
 
-Nếu dùng sendBeacon hoặc fetch khi page rời đi, vẫn phải lọc payload trước khi gửi. Chỉ gửi qua HTTPS tới collector đã được allowlist bởi ứng dụng và CSP.
+When using `sendBeacon` or `fetch` on page unload, still scrub payloads before sending. Send only over HTTPS to collectors allowlisted by the application and CSP.
 
-### 8.5. Collector phía server
+### 8.5. Server-side collector
 
-Server nhận error event phải coi request là input không tin cậy. Client có thể giả mạo event, gửi stack rất lớn hoặc flood collector.
+The server receiving error events must treat requests as untrusted input. Clients can spoof events, send huge stacks, or flood the collector.
 
-Collector nên:
+Collectors should:
 
-- Xác thực nguồn/ứng dụng theo thiết kế, không tin một field user_id client tự khai.
-- Validate schema và kiểu dữ liệu.
-- Giới hạn body size, số frame và độ dài string.
-- Rate limit theo app/release/network context.
-- Loại bỏ field không nằm trong allowlist.
-- Escape dữ liệu khi hiển thị trong dashboard.
-- Không render message/stack như HTML.
-- Áp retention và access control.
+- Authenticate the source/application by design, without trusting a self-declared client `user_id` field.
+- Validate schemas and data types.
+- Cap body size, frame count, and string length.
+- Rate-limit by app/release/network context.
+- Drop fields outside the allowlist.
+- Escape data when displaying in dashboards.
+- Never render messages/stacks as HTML.
+- Enforce retention and access controls.
 
-### 8.6. Group và deduplicate
+### 8.6. Group and deduplicate
 
-Một fingerprint có thể dựa trên error type, message đã chuẩn hóa và một số frame đầu sau symbolication. Không group chỉ theo message nếu message chứa ID động; cũng không đưa PII vào fingerprint.
+A fingerprint can be based on error type, normalized message, and top frames after symbolication. Do not group solely by message if messages contain dynamic IDs; likewise, never include PII in fingerprints.
 
-Giữ release, browser và route category để biết lỗi chỉ xuất hiện sau một bản cập nhật hoặc trên một nhóm môi trường.
+Retain release, browser, and route category to tell whether an error appeared only after an update or in a specific environment group.
 
-## 9. Privacy và dữ liệu nhạy cảm trong stack trace
+## 9. Privacy and sensitive data in stack traces
 
-Stack trace và error context có thể chứa:
+Stack traces and error context can contain:
 
-- URL có query hoặc fragment.
-- Email, account ID hoặc customer ID trong message/path.
-- Tên file và đường dẫn hệ thống.
-- Tên function hoặc module nội bộ.
-- API endpoint hoặc hostname nội bộ.
-- Input từ form hoặc dữ liệu server trả về.
-- Token nếu ứng dụng đặt token trong URL hoặc script source URL.
-- Chi tiết triển khai giúp attacker hiểu cấu trúc ứng dụng.
+- URLs with queries or fragments.
+- Emails, account IDs, or customer IDs in messages/paths.
+- Filenames and system paths.
+- Internal function or module names.
+- Internal API endpoints or hostnames.
+- Form inputs or server-returned data.
+- Tokens if the application puts tokens in URLs or script source URLs.
+- Implementation details helping attackers understand application structure.
 
-### 9.1. Không gửi toàn bộ URL mặc định
+### 9.1. Do not send full URLs by default
 
-Thay vì:
+Instead of:
 
 ```js
 reportClientError(error, {
@@ -516,7 +516,7 @@ reportClientError(error, {
 });
 ```
 
-hãy gửi route category:
+send a route category:
 
 ```js
 reportClientError(error, {
@@ -524,55 +524,55 @@ reportClientError(error, {
 });
 ```
 
-Nếu cần biết nguồn navigation, gửi category đã phân loại như internal, external hoặc direct, không gửi referrer đầy đủ nếu metric không cần.
+If navigation source is needed, send a categorized value like `internal`, `external`, or `direct`, not the full referrer if metrics do not require it.
 
-### 9.2. Không gửi cookie, header hoặc request body
+### 9.2. Do not send cookies, headers, or request bodies
 
-Không gắn các giá trị sau vào error event:
+Do not attach the following values to error events:
 
-- Cookie hoặc Set-Cookie.
-- Authorization hoặc bearer token.
-- Password, OTP và form value.
-- Request/response body không được lọc.
-- DOM snapshot hoặc text người dùng nhập.
-- localStorage/sessionStorage dump.
+- `Cookie` or `Set-Cookie`.
+- `Authorization` or bearer tokens.
+- Passwords, OTPs, and form values.
+- Unscrubbed request/response bodies.
+- DOM snapshots or user-entered text.
+- `localStorage`/`sessionStorage` dumps.
 
-Nếu cần debug request, dùng request ID và tra cứu log phía server với quyền phù hợp.
+If request debugging is needed, use the request ID and look up server-side logs with appropriate permissions.
 
-### 9.3. Redaction ở client và server
+### 9.3. Client- and server-side redaction
 
-Redact ở client giúp giảm dữ liệu rời khỏi browser, nhưng không phải ranh giới duy nhất. Collector phải lọc lại vì client có thể cũ, bị sửa hoặc bị giả mạo.
+Client-side redaction reduces data leaving the browser, but is not the sole boundary. The collector must scrub again because clients may be outdated, modified, or spoofed.
 
-Redaction cần áp dụng cho cả message, stack, cause, breadcrumb, URL và custom context. Kiểm thử bằng dữ liệu giả có token/email để xác nhận giá trị nhạy cảm không xuất hiện trong request payload hoặc dashboard.
+Redaction must apply to messages, stacks, causes, breadcrumbs, URLs, and custom context. Test with synthetic data containing mock tokens/emails to confirm sensitive values never appear in request payloads or dashboards.
 
-### 9.4. Không hiển thị stack cho người dùng
+### 9.4. Do not display stacks to users
 
-Production response nên trả thông báo chung và mã tham chiếu:
+Production responses should return a generic message and reference code:
 
 ```text
-Đã xảy ra lỗi khi xử lý yêu cầu.
-Mã tham chiếu: err_7f3a91
+An error occurred while processing your request.
+Reference code: err_7f3a91
 ```
 
-Developer dùng mã đó để tìm event trong hệ thống nội bộ. Không gửi stack, source path, SQL/query, environment variable hoặc internal hostname trong response công khai.
+Developers use that code to find the event in internal systems. Never send stacks, source paths, SQL/queries, environment variables, or internal hostnames in public responses.
 
-## 10. Phân biệt client error, resource error và server error
+## 10. Distinguishing client errors, resource errors, and server errors
 
-| Loại lỗi | Ví dụ | Nguồn điều tra |
+| Error type | Example | Investigation source |
 |---|---|---|
-| JavaScript exception | TypeError khi đọc property | Browser stack trace |
-| Promise rejection | API wrapper reject | unhandledrejection hoặc catch |
-| Resource load failure | Script/image không tải được | Resource error event, Network |
-| Network failure | DNS, timeout, offline | Network telemetry và server logs |
-| HTTP error response | API trả 401/403/500 | Status, request ID, backend logs |
-| Server exception | Backend ném exception | Server-side stack trace |
-| CSP violation | Script hoặc connection bị policy chặn | CSP report/console và policy config |
+| JavaScript exception | `TypeError` reading a property | Browser stack trace |
+| Promise rejection | API wrapper rejects | `unhandledrejection` or `catch` |
+| Resource load failure | Script/image fails to load | Resource `error` event, Network |
+| Network failure | DNS, timeout, offline | Network telemetry and server logs |
+| HTTP error response | API returns 401/403/500 | Status, request ID, backend logs |
+| Server exception | Backend throws exception | Server-side stack trace |
+| CSP violation | Script or connection blocked by policy | CSP report/console and policy config |
 
-HTTP 500 không tự động cho biết nguyên nhân. Browser stack trace cũng không thể thay thế stack trace phía server. Liên kết chúng bằng request ID, trace ID hoặc operation ID không chứa quyền truy cập.
+HTTP 500 does not automatically reveal the root cause. A browser stack trace cannot replace a server-side stack trace either. Link them using a non-privileged request ID, trace ID, or operation ID.
 
-### 10.1. Network error và HTTP error khác nhau
+### 10.1. Network errors and HTTP errors differ
 
-fetch thường resolve Promise ngay cả khi server trả status 404 hoặc 500. Code phải kiểm tra response.ok hoặc status code. Network failure thường reject Promise và có thể không cung cấp status HTTP.
+`fetch` usually resolves the Promise even when the server returns status 404 or 500. Code must check `response.ok` or status codes. Network failures usually reject the Promise and may provide no HTTP status.
 
 ```js
 async function loadSettings() {
@@ -586,31 +586,31 @@ async function loadSettings() {
 }
 ```
 
-Không đưa toàn bộ response body vào error message; response có thể chứa thông tin cá nhân hoặc nội bộ.
+Do not include the entire response body in the error message; responses can contain personal or internal information.
 
 ### 10.2. CSP violation reporting
 
-CSP có thể phát report khi browser chặn resource. Report có thể chứa document URI, blocked URI, directive và disposition. Những field URL này cũng cần được kiểm tra và redact trước khi lưu hoặc chia sẻ.
+CSP can emit reports when the browser blocks a resource. Reports can contain document URI, blocked URI, directive, and disposition. These URL fields also need inspection and redaction before storing or sharing.
 
-CSP report giúp phát hiện policy quá chặt hoặc hành vi đáng ngờ, nhưng không thay thế error reporting của JavaScript. Cấu hình endpoint và retention phù hợp.
+CSP reports help detect overly strict policies or suspicious behavior, but do not replace JavaScript error reporting. Configure appropriate endpoints and retention.
 
-## 11. Hiển thị và lưu stack an toàn
+## 11. Displaying and storing stacks safely
 
-### 11.1. Không đưa stack vào HTML
+### 11.1. Do not insert stacks into HTML
 
-Không render stack hoặc message bằng innerHTML. Dùng text node hoặc cơ chế auto-escaping:
+Do not render stacks or messages with `innerHTML`. Use text nodes or auto-escaping mechanisms:
 
 ```js
 errorPanel.textContent = safeSummary;
 ```
 
-Nếu dashboard hiển thị stack, escape dữ liệu và giới hạn quyền người xem. Stack có thể chứa chuỗi do attacker kiểm soát và tạo stored XSS trong công cụ nội bộ nếu render không an toàn.
+If dashboards display stacks, escape data and restrict viewer permissions. Stacks can contain attacker-controlled strings and cause stored XSS in internal tools if rendered unsafely.
 
 ### 11.2. Structured logging
 
-Lưu record có field riêng thay vì ghép chuỗi log tự do. Giới hạn độ dài, escape control characters và loại bỏ dữ liệu nhạy cảm trước khi ghi.
+Store records with separate fields instead of concatenating free-form log strings. Cap lengths, escape control characters, and scrub sensitive data before writing.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```json
 {
@@ -624,25 +624,25 @@ Ví dụ cấu trúc:
 }
 ```
 
-Ví dụ cố ý không chứa cookie, authorization header, full URL hay page content. Stack có thể được lưu riêng với quyền truy cập hẹp hơn.
+This example intentionally omits cookies, authorization headers, full URLs, and page content. Stacks can be stored separately with narrower access permissions.
 
-### 11.3. Retention và access control
+### 11.3. Retention and access control
 
-Stack trace có thể tiết lộ đường dẫn source và cấu trúc hệ thống. Chỉ cấp quyền cho người cần điều tra, ghi audit truy cập và đặt retention theo mục đích. Không để error dashboard công khai hoặc chia sẻ link không giới hạn.
+Stack traces can reveal source paths and system structure. Grant access only to personnel who need to investigate, log access audits, and set purpose-driven retention. Do not leave error dashboards public or share unrestricted links.
 
-### 11.4. Mã tham chiếu lỗi
+### 11.4. Error reference codes
 
-Tạo một event ID ngẫu nhiên phía collector hoặc server. Trả ID đó về client để support có thể tra cứu. ID chỉ là correlation key; endpoint tra cứu vẫn phải yêu cầu xác thực và authorization.
+Generate a random event ID on the collector or server. Return that ID to the client so support can look it up. The ID is only a correlation key; the lookup endpoint must still require authentication and authorization.
 
-## 12. Lab local: tạo và đọc stack trace
+## 12. Local lab: generating and reading stack traces
 
-Lab dùng một trang HTML chạy trên localhost. Nó tạo lỗi đồng bộ, lỗi async và lỗi có cause, sau đó hiển thị bản tóm tắt bằng textContent. Một ví dụ URL giả có query token để minh họa redaction; không dùng token thật.
+This lab uses an HTML page running on localhost. It generates synchronous errors, async errors, and errors with `cause`, then displays a summary using `textContent`. A mock URL with a query token illustrates redaction; do not use real tokens.
 
-### 12.1. Tạo file index.html
+### 12.1. Create index.html
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -650,13 +650,13 @@ Lab dùng một trang HTML chạy trên localhost. Nó tạo lỗi đồng bộ,
 </head>
 <body>
   <h1>Stack trace lab</h1>
-  <p>Chọn loại lỗi để quan sát Error object và stack.</p>
+  <p>Select an error type to observe the Error object and stack.</p>
 
-  <button id="sync">Tạo lỗi đồng bộ</button>
-  <button id="async">Tạo lỗi bất đồng bộ</button>
-  <button id="cause">Tạo lỗi có cause</button>
+  <button id="sync">Trigger synchronous error</button>
+  <button id="async">Trigger asynchronous error</button>
+  <button id="cause">Trigger error with cause</button>
 
-  <h2>Kết quả</h2>
+  <h2>Result</h2>
   <pre id="output" aria-live="polite"></pre>
 
   <script>
@@ -760,32 +760,32 @@ Lab dùng một trang HTML chạy trên localhost. Nó tạo lỗi đồng bộ,
 </html>
 ```
 
-### 12.2. Chạy lab
+### 12.2. Run the lab
 
-Lưu nội dung thành index.html trong một thư mục local và phục vụ bằng static HTTP server trên loopback, ví dụ:
+Save the content as `index.html` in a local directory and serve it using a static HTTP server on loopback, for example:
 
 ```text
 http://127.0.0.1:8080/
 ```
 
-Không cần deploy hoặc tải thư viện bên ngoài. Nếu môi trường đã có static server, dùng server đó; nếu không, dùng một static server local được team cho phép.
+No deployment or external libraries are needed. If your environment already has a static server, use it; otherwise, use a team-approved local static server.
 
-### 12.3. Quan sát stack
+### 12.3. Observe stacks
 
-1. Mở DevTools → Console.
-2. Bấm **Tạo lỗi đồng bộ**.
-3. Đọc frame từ parseResponse lên loadProfile và loadDashboard.
-4. Bấm **Tạo lỗi bất đồng bộ**.
-5. Quan sát frame async mà browser hiển thị.
-6. Bấm **Tạo lỗi có cause**.
-7. So sánh message và stack của lỗi ngoài với cause bên trong.
-8. Xem query token giả trong Error message đã được thay bằng [REDACTED] trong bản tóm tắt.
-9. Kiểm tra DOM output dùng textContent, không dùng innerHTML.
-10. Thử thay chuỗi lỗi bằng email giả và xác nhận email được lọc.
+1. Open DevTools → Console.
+2. Click **Trigger synchronous error**.
+3. Read frames from `parseResponse` up to `loadProfile` and `loadDashboard`.
+4. Click **Trigger asynchronous error**.
+5. Observe the `async` frames displayed by the browser.
+6. Click **Trigger error with cause**.
+7. Compare the message and stack of the outer error with the inner `cause`.
+8. Check that the mock query token in the `Error` message was replaced with `[REDACTED]` in the summary.
+9. Verify DOM output uses `textContent`, not `innerHTML`.
+10. Try replacing the error string with a mock email and verify the email is scrubbed.
 
-### 12.4. Thử global error events
+### 12.4. Test global error events
 
-Trong bản lab riêng, thêm listener:
+In a separate lab copy, add listeners:
 
 ```js
 window.addEventListener("error", (event) => {
@@ -805,99 +805,99 @@ window.addEventListener("unhandledrejection", (event) => {
 });
 ```
 
-Tạo một lỗi không được catch hoặc một Promise rejection không có handler trong lab. Quan sát event và dọn listener sau khi thử nghiệm.
+Trigger an uncaught error or an unhandled Promise rejection in the lab. Observe the events and clean up listeners after testing.
 
-Không để lỗi unhandled trong ứng dụng production chỉ để thu stack. Ở ứng dụng thật, xử lý lỗi theo flow và gửi report tại một điểm capture có kiểm soát.
+Do not leave errors unhandled in production applications just to collect stacks. In real applications, handle errors along the flow and send reports at a controlled capture point.
 
-### 12.5. Thử source map
+### 12.5. Test source maps
 
-Trong một ứng dụng demo có build/minify, tạo source map cho bundle và bật DevTools JavaScript source maps. So sánh stack khi source map được bật và tắt.
+In a demo application with bundling/minification, generate source maps for the bundle and enable JavaScript source maps in DevTools. Compare stacks with source maps enabled and disabled.
 
-Nếu dùng error reporting service, upload source map gắn với đúng release/build ID vào khu vực private của service. Kiểm tra dashboard symbolicate đúng frame và không yêu cầu public source map.
+If using an error reporting service, upload source maps tagged with the exact release/build ID to the service's private area. Verify the dashboard symbolicates frames properly without requiring public source maps.
 
-### 12.6. Giới hạn của lab
+### 12.6. Lab limitations
 
-Lab chỉ minh họa Error object, stack đồng bộ/bất đồng bộ, cause và redaction cơ bản. Regex redaction trong ví dụ không phải bộ lọc toàn diện; production cần schema allowlist, server-side redaction và kiểm thử với dữ liệu giả. Lab không mô phỏng đầy đủ CORS, CSP reporting, source map service hoặc mọi định dạng stack của browser.
+This lab only illustrates `Error` objects, synchronous/asynchronous stacks, `cause`, and basic redaction. The regex redaction in the example is not a comprehensive filter; production requires schema allowlists, server-side redaction, and testing with synthetic data. The lab does not fully simulate CORS, CSP reporting, source map services, or every browser stack format.
 
-## 13. Checklist triển khai error reporting
+## 13. Error reporting implementation checklist
 
-Trước khi phát hành:
+Before releasing:
 
-1. **Capture:** Có xác định nguồn capture chính và tránh báo cáo trùng không?
-2. **Normalize:** Có chuẩn hóa Error, non-Error rejection và cause không?
-3. **Stack:** Có giới hạn số frame, độ dài và kích thước payload không?
-4. **Source maps:** Map có khớp release/build artifact không?
-5. **Privacy:** Có loại cookie, token, URL query/fragment, email và form data không?
-6. **Context:** Chỉ gửi route category, release, environment và request ID cần thiết?
-7. **Transport:** Có HTTPS, retry/queue giới hạn và CSP connect-src phù hợp không?
-8. **Collector:** Có validate schema, body size, rate limit và escape output không?
-9. **Symbolication:** Chỉ dùng source map từ build pipeline đáng tin cậy?
-10. **Grouping:** Fingerprint có loại bỏ identifier động và PII không?
-11. **Access:** Dashboard có quyền theo vai trò và audit không?
-12. **Retention:** Có thời hạn lưu và quy trình xóa phù hợp không?
-13. **User response:** Client có nhận thông báo chung và error reference thay stack không?
-14. **Cross-origin:** Script CDN có CORS configuration đúng nếu cần detailed error không?
-15. **Testing:** Đã thử lỗi sync, async, resource, rejection và source map chưa?
+1. **Capture:** Is a primary capture source defined and duplicate reporting avoided?
+2. **Normalize:** Are `Error`, non-`Error` rejections, and `cause` normalized?
+3. **Stack:** Are frame counts, lengths, and payload sizes bounded?
+4. **Source maps:** Do maps match release/build artifacts?
+5. **Privacy:** Are cookies, tokens, URL queries/fragments, emails, and form data stripped?
+6. **Context:** Are only necessary route categories, releases, environments, and request IDs sent?
+7. **Transport:** Are HTTPS, bounded retries/queues, and appropriate CSP `connect-src` in place?
+8. **Collector:** Does it validate schemas, body sizes, rate limits, and escape outputs?
+9. **Symbolication:** Are only source maps from trusted build pipelines used?
+10. **Grouping:** Do fingerprints exclude dynamic identifiers and PII?
+11. **Access:** Does the dashboard enforce role-based access and auditing?
+12. **Retention:** Are appropriate retention periods and deletion workflows in place?
+13. **User response:** Do clients receive generic messages and error references instead of stacks?
+14. **Cross-origin:** Do CDN scripts have proper CORS configuration if detailed errors are needed?
+15. **Testing:** Have sync, async, resource, rejection, and source map cases been tested?
 
-## 14. Những hiểu lầm phổ biến
+## 14. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Stack trace là toàn bộ lịch sử chương trình. | Nó chỉ mô tả các frame mà runtime ghi nhận tại thời điểm lỗi; có thể thiếu async boundary hoặc callback trước đó. |
-| Mọi browser có cùng định dạng stack. | Format và mức chi tiết phụ thuộc runtime/browser. |
-| error.message luôn an toàn để gửi. | Message có thể chứa URL, input hoặc dữ liệu cá nhân. |
-| Error.stack luôn tồn tại. | Có thể thiếu hoặc bị giới hạn, nhất là với non-Error rejection và cross-origin script. |
-| Tạo Error mới từ message giữ stack gốc. | Error mới thường có stack bắt đầu tại nơi tạo; dùng cause hoặc rethrow lỗi gốc. |
-| Promise luôn reject bằng Error. | Promise có thể reject bằng bất kỳ giá trị nào. |
-| unhandledrejection chỉ chứa Error. | event.reason có thể là string, object hoặc giá trị khác. |
-| crossorigin attribute tự mở stack cross-origin. | Server cũng phải trả CORS header cho origin phù hợp. |
-| Source map public luôn an toàn. | Map có thể tiết lộ source, tên module và cấu trúc thư mục. |
-| DevTools xem được source gốc nghĩa là collector đã symbolicate. | DevTools và error reporting service có thể dùng hai bản source map khác nhau. |
-| Gửi full URL giúp debug tốt hơn. | Route category và request ID thường đủ; full URL có thể chứa secret. |
-| Client error event là đáng tin. | Client có thể giả mạo hoặc flood event; collector phải validate/rate limit. |
-| Stack trace nên trả về cho người dùng để dễ support. | Trả error reference; giữ stack trong hệ thống nội bộ có kiểm soát. |
-| CSP ngăn mọi dữ liệu error bị gửi. | CSP giới hạn đích kết nối; payload vẫn phải được lọc. |
-| Chỉ cần redact ở browser. | Collector phải lọc lại vì client có thể cũ, bị sửa hoặc giả mạo. |
+| A stack trace is the full program history. | It only describes frames recorded by the runtime when the error occurred; prior async boundaries or callbacks may be missing. |
+| Every browser has the same stack format. | Format and level of detail depend on the runtime/browser. |
+| `error.message` is always safe to send. | Messages can contain URLs, inputs, or personal data. |
+| `Error.stack` always exists. | It may be missing or restricted, especially with non-`Error` rejections and cross-origin scripts. |
+| Creating a new `Error` from a message preserves the original stack. | The new `Error` usually has a stack starting where it was created; use `cause` or rethrow the original error. |
+| Promises always reject with an `Error`. | Promises can reject with any value. |
+| `unhandledrejection` always contains an `Error`. | `event.reason` can be a string, object, or other value. |
+| The `crossorigin` attribute alone unlocks cross-origin stacks. | The server must also return CORS headers for the appropriate origin. |
+| Public source maps are always safe. | Maps can expose source code, module names, and directory structures. |
+| DevTools showing original source means the collector already symbolicated. | DevTools and error reporting services may use two different source map copies. |
+| Sending full URLs improves debugging. | Route category and request ID are usually sufficient; full URLs can contain secrets. |
+| Client error events are trustworthy. | Clients can spoof or flood events; collectors must validate/rate-limit. |
+| Stack traces should be returned to users to help support. | Return an error reference; keep stacks in controlled internal systems. |
+| CSP prevents all error data from being sent. | CSP restricts connection destinations; payloads still must be scrubbed. |
+| Redacting in the browser alone is enough. | Collectors must scrub again because clients may be outdated, modified, or spoofed. |
 
-## 15. Câu hỏi ôn tập
+## 15. Review questions
 
-1. Stack trace là gì và thường gồm những thông tin nào?
-2. Stack frame khác stack trace ở điểm nào?
-3. Vì sao stack trace không phải call history đầy đủ?
-4. Error name, message, stack và cause khác nhau thế nào?
-5. Khi nào nên rethrow Error gốc và khi nào dùng cause?
-6. Vì sao throw Error mới từ message có thể làm mất thông tin?
-7. Stack bất đồng bộ khác stack đồng bộ ra sao?
-8. Promise rejection có thể chứa kiểu dữ liệu nào?
-9. window.error và unhandledrejection dùng để thu thập lỗi gì?
-10. Vì sao resource load error khác JavaScript exception?
-11. Vì sao script cross-origin có thể chỉ trả Script error?
-12. Cần cấu hình gì để nhận detailed cross-origin script error?
-13. Source map dùng để làm gì?
-14. Vì sao source map phải khớp release?
-15. Source map có thể làm lộ thông tin nào?
-16. Error reporting pipeline nên gồm những bước nào?
-17. Vì sao không gửi cookie, authorization header hoặc full URL?
-18. Collector phải kiểm tra client error event ra sao?
-19. Vì sao không trả stack trace cho người dùng production?
-20. Cần kiểm thử những loại lỗi nào trước khi phát hành?
+1. What is a stack trace and what information does it typically include?
+2. How does a stack frame differ from a stack trace?
+3. Why is a stack trace not a complete call history?
+4. How do `Error` `name`, `message`, `stack`, and `cause` differ?
+5. When should you rethrow the original `Error` and when should you use `cause`?
+6. Why can throwing a new `Error` from a message lose information?
+7. How do asynchronous stacks differ from synchronous stacks?
+8. What data types can a Promise rejection contain?
+9. What errors do `window.error` and `unhandledrejection` collect?
+10. Why do resource load errors differ from JavaScript exceptions?
+11. Why can cross-origin scripts return only `Script error.`?
+12. What configuration is required to receive detailed cross-origin script errors?
+13. What are source maps used for?
+14. Why must source maps match the release?
+15. What information can source maps expose?
+16. What steps should an error reporting pipeline include?
+17. Why should cookies, authorization headers, or full URLs not be sent?
+18. How must a collector validate client error events?
+19. Why should stack traces not be returned to production users?
+20. What error types should be tested before release?
 
-**Đáp án định hướng:** (1) Dấu vết lời gọi dẫn tới lỗi, gồm hàm, file/URL, dòng/cột tùy runtime. (2) Frame là một vị trí; trace là chuỗi frame. (3) Runtime có thể bỏ async/callback/native/cross-origin frames. (4) Name là loại, message là mô tả, stack là dấu vết, cause là nguyên nhân lồng nhau. (5) Rethrow khi không đổi ngữ nghĩa; dùng cause khi thêm ngữ cảnh. (6) Nó tạo Error mới và stack mới. (7) Async boundary có thể được runtime thể hiện một phần. (8) Bất kỳ giá trị JavaScript nào. (9) Error event thu uncaught exception/resource error; unhandledrejection thu Promise rejection chưa xử lý. (10) Resource failure không nhất thiết có Error stack. (11) Browser giới hạn thông tin cross-origin theo isolation policy. (12) Thêm crossorigin phù hợp và server trả Access-Control-Allow-Origin. (13) Ánh xạ bundle/minified frame về source gốc. (14) Map khác build sẽ symbolicate sai. (15) Source, path, module và sourcesContent. (16) Capture, normalize, redact, queue, transport, validate, symbolicate, group/triage. (17) Chúng có thể chứa credential và PII không cần cho điều tra. (18) Validate schema, size, rate limit, escape và loại field thừa. (19) Stack tiết lộ cấu trúc triển khai; người dùng chỉ cần error reference. (20) Sync, async, resource, rejection, cross-origin và source map.
+**Guidance answers:** (1) Call trace leading to an error, including functions, files/URLs, and lines/columns depending on runtime. (2) A frame is one location; a trace is a sequence of frames. (3) Runtimes may omit async/callback/native/cross-origin frames. (4) `name` is type, `message` is description, `stack` is trace, `cause` is nested underlying error. (5) Rethrow when not changing semantics; use `cause` when adding context. (6) It creates a new `Error` and new stack. (7) Async boundaries may be partially represented by the runtime. (8) Any JavaScript value. (9) `error` collects uncaught exceptions/resource errors; `unhandledrejection` collects unhandled Promise rejections. (10) Resource failures do not necessarily have an `Error` stack. (11) Browsers restrict cross-origin info per isolation policy. (12) Add appropriate `crossorigin` and server returns `Access-Control-Allow-Origin`. (13) Mapping bundled/minified frames back to original source. (14) Maps from a different build symbolicate inaccurately. (15) Source code, paths, modules, and `sourcesContent`. (16) Capture, normalize, redact, queue, transport, validate, symbolicate, group/triage. (17) They can contain credentials and PII unnecessary for investigation. (18) Validate schema, size, rate limit, escape, and strip extra fields. (19) Stacks reveal implementation structure; users only need an error reference. (20) Sync, async, resource, rejection, cross-origin, and source maps.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [MDN — Error](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error): Error object, stack và cause.
-- [MDN — Error.stack](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/stack): Khác biệt triển khai của stack property.
-- [MDN — ErrorEvent](https://developer.mozilla.org/en-US/docs/Web/API/ErrorEvent): Browser error event và các field.
-- [MDN — unhandledrejection](https://developer.mozilla.org/en-US/docs/Web/API/Window/unhandledrejection_event): Promise rejection không được xử lý.
-- [MDN — Using source maps](https://developer.mozilla.org/en-US/docs/Tools/Debugger/How_to/Use_a_source_map): Ánh xạ bundle về source gốc trong DevTools.
-- [ECMA-262 — Error Objects](https://tc39.es/ecma262/#sec-error-objects): Mô hình Error trong ECMAScript.
-- [WHATWG — HTML scripting](https://html.spec.whatwg.org/multipage/webappapis.html): Runtime script và xử lý exception trong browser.
-- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS): CORS cho tài nguyên cross-origin.
-- [MDN — Script element crossorigin](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/script#crossorigin): CORS mode của script element.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): Giảm dữ liệu nhạy cảm và quản lý log.
-- [OWASP — Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html): Xử lý lỗi và tránh lộ thông tin nội bộ.
-- [Chrome DevTools — JavaScript source maps](https://developer.chrome.com/docs/devtools/javascript/source-maps): Debug source đã bundle/minify.
-- [Sentry — Source Maps](https://docs.sentry.io/platforms/javascript/sourcemaps/): Upload và symbolicate source map cho error reporting.
+- [MDN — Error](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error): `Error` object, stack, and cause.
+- [MDN — Error.stack](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/stack): Implementation differences of the `stack` property.
+- [MDN — ErrorEvent](https://developer.mozilla.org/en-US/docs/Web/API/ErrorEvent): Browser error event and its fields.
+- [MDN — unhandledrejection](https://developer.mozilla.org/en-US/docs/Web/API/Window/unhandledrejection_event): Unhandled Promise rejections.
+- [MDN — Using source maps](https://developer.mozilla.org/en-US/docs/Tools/Debugger/How_to/Use_a_source_map): Mapping bundles back to original source in DevTools.
+- [ECMA-262 — Error Objects](https://tc39.es/ecma262/#sec-error-objects): `Error` model in ECMAScript.
+- [WHATWG — HTML scripting](https://html.spec.whatwg.org/multipage/webappapis.html): Script runtime and exception handling in browsers.
+- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS): CORS for cross-origin resources.
+- [MDN — Script element crossorigin](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/script#crossorigin): CORS mode of the `script` element.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): Minimizing sensitive data and managing logs.
+- [OWASP — Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html): Error handling and avoiding internal information disclosure.
+- [Chrome DevTools — JavaScript source maps](https://developer.chrome.com/docs/devtools/javascript/source-maps): Debugging bundled/minified sources.
+- [Sentry — Source Maps](https://docs.sentry.io/platforms/javascript/sourcemaps/): Uploading and symbolicating source maps for error reporting.
 
-**Kết nối với mô hình bảo mật web:** Stack trace giúp xác định vị trí lỗi nhưng có thể tiết lộ URL, đường dẫn và cấu trúc ứng dụng. Browser có thể giới hạn stack của script cross-origin; source map giúp symbolicate bundle nhưng cũng có thể làm lộ source. Error reporting an toàn cần capture có kiểm soát, giữ cause, lọc dữ liệu ở client và server, giới hạn quyền dashboard, gắn release/request ID và chỉ trả mã tham chiếu cho người dùng. Stack trace là công cụ điều tra, không phải dữ liệu authorization hay audit log hoàn chỉnh.
+**Connection to the web security model:** Stack traces help locate errors but can expose URLs, paths, and application structure. Browsers may restrict stacks from cross-origin scripts; source maps aid bundle symbolication but can also expose source code. Secure error reporting requires controlled capture, preserving `cause`, scrubbing data client- and server-side, restricting dashboard permissions, tagging release/request IDs, and returning only reference codes to users. Stack traces are an investigation tool, not authorization data or a complete audit log.

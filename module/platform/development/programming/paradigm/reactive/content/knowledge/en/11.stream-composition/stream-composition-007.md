@@ -1,31 +1,31 @@
-# zip và combineLatest: ghép theo vị trí hoặc giá trị gần nhất
+# zip and combineLatest: Combining by Position or Latest Value
 
-Khi một pipeline reactive cần dữ liệu từ nhiều nguồn, việc ghép các luồng phải phản ánh đúng quan hệ giữa các giá trị. Có trường hợp phần tử thứ nhất của nguồn A phải đi cùng phần tử thứ nhất của nguồn B, phần tử thứ hai đi cùng phần tử thứ hai. Có trường hợp ứng dụng chỉ cần kết hợp trạng thái mới nhất từ mỗi nguồn mỗi khi một nguồn cập nhật. Reactor cung cấp hai toán tử quan trọng cho hai yêu cầu này: **zip** và **combineLatest**.
+When a reactive pipeline needs data from multiple sources, combining the streams must accurately reflect the relationship between the values. Sometimes the first element of source A must pair with the first element of source B, and the second with the second. Other times an application simply needs to combine the latest state from each source whenever any source updates. Reactor provides two key operators for these two requirements: **zip** and **combineLatest**.
 
-zip ghép các phần tử theo vị trí phát trong từng nguồn: phần tử thứ n của nguồn này được kết hợp với phần tử thứ n của nguồn kia. combineLatest đợi mỗi nguồn phát ít nhất một giá trị, sau đó mỗi lần một nguồn phát giá trị mới thì kết hợp giá trị đó với giá trị gần nhất đã nhận từ các nguồn còn lại. Hai toán tử đều tạo ra một luồng kết quả từ nhiều publisher, nhưng ý nghĩa dữ liệu và hành vi khi nguồn phát không đều rất khác nhau.
+zip pairs elements by emission position within each source: the n-th element of one source is combined with the n-th element of the other. combineLatest waits for every source to emit at least one value, and then each time any source emits a new value, combines that value with the most recent values received from the remaining sources. Both operators produce one result stream from multiple publishers, yet their data semantics and behavior when sources emit unevenly differ greatly.
 
-## 1. Hai cách hiểu về việc ghép luồng
+## 1. Two ways of understanding stream combination
 
-Giả sử có hai nguồn:
+Suppose there are two sources:
 
 ~~~text
-Nguồn A: A1 -> A2 -> A3
-Nguồn B: B1 -> B2 -> B3
+Source A: A1 -> A2 -> A3
+Source B: B1 -> B2 -> B3
 ~~~
 
-Với zip, các phần tử được ghép theo vị trí:
+With zip, elements are paired by position:
 
 ~~~text
 (A1, B1) -> (A2, B2) -> (A3, B3)
 ~~~
 
-Với combineLatest, sau khi cả hai nguồn đã phát giá trị đầu tiên, mỗi giá trị mới tạo một tổ hợp với giá trị gần nhất của nguồn còn lại. Ví dụ theo thứ tự phát sau:
+With combineLatest, once both sources have emitted their first value, each new value forms a combination with the latest value of the other source. For example, given the following emission sequence:
 
 ~~~text
 A1 -> B1 -> A2 -> A3 -> B2
 ~~~
 
-Các tổ hợp được tạo:
+The generated combinations are:
 
 ~~~text
 (A1, B1)
@@ -34,18 +34,18 @@ Các tổ hợp được tạo:
 (A3, B2)
 ~~~
 
-Điểm khác biệt nằm ở câu hỏi nghiệp vụ:
+The difference lies in the business question:
 
-- Dùng zip khi hai giá trị ở cùng vị trí có quan hệ với nhau, ví dụ hai kết quả của cùng một tập chỉ mục hoặc hai luồng đã được đồng bộ theo thứ tự.
-- Dùng combineLatest khi kết quả cần phản ánh trạng thái mới nhất của nhiều nguồn, ví dụ nhiệt độ hiện tại kết hợp với độ ẩm hiện tại để tạo snapshot môi trường.
+- Use zip when two values at the same position are related to each other, such as two results for the same index set or two streams already synchronized in order.
+- Use combineLatest when the result needs to reflect the latest state of multiple sources, such as current temperature combined with current humidity to produce an environmental snapshot.
 
-Không nên chọn toán tử chỉ dựa trên số lượng nguồn. Hãy xác định trước liệu dữ liệu cần ghép theo cặp vị trí hay theo trạng thái mới nhất.
+Do not choose an operator based solely on the number of sources. Determine upfront whether data should be combined by positional pairs or by latest state.
 
-## 2. zip ghép phần tử thứ n với phần tử thứ n
+## 2. zip combines the n-th element with the n-th element
 
-Trong Reactor, Flux.zip kết hợp nhiều publisher bằng cách đợi một phần tử từ mỗi nguồn rồi gọi hàm kết hợp. Mỗi lần tạo được một bộ đầy đủ, toán tử phát ra một phần tử kết quả.
+In Reactor, Flux.zip combines multiple publishers by waiting for one element from each source and then invoking the combinator function. Each time a complete set is formed, the operator emits one result element.
 
-Ví dụ hai luồng có cùng số lượng phần tử:
+Example with two streams having the same number of elements:
 
 ~~~java
 Flux<String> productIds = Flux.just("P-01", "P-02", "P-03");
@@ -58,7 +58,7 @@ Flux<String> lines = Flux.zip(
 );
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 P-01 x 2
@@ -66,11 +66,11 @@ P-02 x 1
 P-03 x 4
 ~~~
 
-Phần tử đầu tiên của productIds được ghép với phần tử đầu tiên của quantities; phần tử thứ hai được ghép với phần tử thứ hai. zip không kiểm tra product ID có tương ứng với quantity theo một khóa nghiệp vụ nào khác. Nó chỉ ghép theo thứ tự phát.
+The first element of productIds is paired with the first element of quantities; the second element is paired with the second element. zip does not check whether a product ID matches a quantity by any business key. It pairs purely by emission order.
 
-### Zip với Tuple
+### Zip with Tuple
 
-Nếu không truyền hàm kết hợp, Reactor có thể phát một Tuple2, Tuple3 hoặc tuple tương ứng với số nguồn:
+If no combinator function is passed, Reactor can emit a Tuple2, Tuple3, or tuple matching the number of sources:
 
 ~~~java
 Flux<Tuple2<String, Integer>> pairs = Flux.zip(
@@ -83,11 +83,11 @@ Flux<String> descriptions = pairs.map(tuple ->
 );
 ~~~
 
-Tuple hữu ích khi cần giữ các giá trị riêng để xử lý ở bước sau. Với pipeline nghiệp vụ, một hàm kết hợp thường giúp thể hiện rõ kiểu kết quả và tránh để tuple lan rộng qua nhiều tầng.
+Tuples are useful when you need to keep individual values for processing in a later step. In business pipelines, a combinator function usually expresses the result type more clearly and prevents tuples from spreading across multiple layers.
 
-### Zip cho Mono
+### Zip for Mono
 
-Mono.zip phù hợp khi mỗi nguồn cung cấp một kết quả đơn lẻ. Ví dụ, một màn hình chi tiết cần thông tin khách hàng và địa chỉ giao hàng:
+Mono.zip is suitable when each source provides a single result. For example, a detail screen needs customer information and shipping address:
 
 ~~~java
 Mono<Customer> customer = customerClient.findById(customerId);
@@ -101,11 +101,11 @@ Mono<DeliveryProfile> profile = Mono.zip(
 );
 ~~~
 
-Kết quả chỉ được tạo khi cả hai Mono đều phát giá trị. Nếu một nguồn lỗi, lỗi được truyền xuống và kết quả kết hợp kết thúc bằng lỗi. Nếu một nguồn hoàn tất rỗng, không có đủ giá trị để tạo cặp nên Mono kết hợp hoàn tất rỗng.
+The result is produced only when both Monos emit a value. If one source fails, the error propagates downstream and the combined result terminates with an error. If one source completes empty, there are not enough values to form a pair, so the combined Mono completes empty.
 
-## 3. zip phụ thuộc vào số phần tử của nguồn ngắn nhất
+## 3. zip depends on the element count of the shortest source
 
-Với Flux.zip, mỗi kết quả cần một phần tử từ mọi nguồn. Vì vậy, số lượng kết quả tối đa bị giới hạn bởi nguồn có ít phần tử nhất.
+With Flux.zip, each result requires one element from every source. Thus, the maximum number of results is bounded by the source with the fewest elements.
 
 ~~~java
 Flux<String> names = Flux.just("An", "Binh", "Chi");
@@ -118,36 +118,36 @@ Flux<String> report = Flux.zip(
 );
 ~~~
 
-Kết quả có hai phần tử:
+The result has two elements:
 
 ~~~text
 An: 8
 Binh: 9
 ~~~
 
-Nguồn scores hoàn tất sau hai phần tử. Không còn phần tử thứ ba để ghép với Chi, nên zip không thể tạo thêm cặp và luồng kết hợp hoàn tất. Các phần tử còn lại của nguồn dài hơn không tạo ra kết quả ghép.
+The scores source completes after two elements. There is no third element left to pair with Chi, so zip cannot form another pair and the combined stream completes. Remaining elements of the longer source do not produce combined results.
 
-Điều này rất quan trọng nếu hai luồng không có cùng số lượng. Nếu nghiệp vụ yêu cầu giữ mọi phần tử của nguồn dài hơn, zip không phù hợp nếu không có bước căn chỉnh hoặc giá trị thay thế. Có thể cần ghép theo khóa bằng lookup, dùng một nguồn chứa đầy đủ cấu trúc dữ liệu, hoặc xử lý từng nguồn riêng rồi kết hợp ở tầng khác.
+This is critical if two streams do not have the same length. If business rules require keeping every element of the longer source, zip is unsuitable without an alignment step or replacement values. You may need key-based matching via lookup, a source containing the full data structure, or separate source processing combined at another layer.
 
-## 4. zip ghép theo vị trí, không ghép theo thời điểm hoặc khóa
+## 4. zip combines by position, not by timestamp or key
 
-Các publisher có thể phát với tốc độ khác nhau. zip vẫn ghép phần tử theo thứ tự, không yêu cầu chúng đến cùng thời điểm.
+Publishers can emit at different rates. zip still pairs elements by order, without requiring them to arrive at the same instant.
 
-| Thứ tự | Nguồn A | Nguồn B | Kết quả |
+| Order | Source A | Source B | Result |
 | ---: | --- | --- | --- |
-| 1 | A1 đến sớm | B1 đến muộn | (A1, B1) khi cả hai đã sẵn sàng |
-| 2 | A2 đến sớm | B2 đến sau | (A2, B2) khi cả hai đã sẵn sàng |
-| 3 | A3 đến | B đã hoàn tất | Không tạo được cặp thứ ba |
+| 1 | A1 arrives early | B1 arrives late | (A1, B1) once both are ready |
+| 2 | A2 arrives early | B2 arrives later | (A2, B2) once both are ready |
+| 3 | A3 arrives | B has already completed | Cannot form third pair |
 
-Nếu A phát nhanh hơn B, các phần tử A có thể phải chờ trong hàng đợi nội bộ cho đến khi B phát phần tử tương ứng. Prefetch và demand ảnh hưởng đến lượng dữ liệu có thể được yêu cầu hoặc giữ trong quá trình ghép. Vì vậy, không nên dùng zip giữa một nguồn rất nhanh và một nguồn chậm mà không hiểu chi phí buffer và giới hạn demand.
+If A emits faster than B, A's elements may have to wait in an internal queue until B emits the corresponding element. Prefetch and demand affect how much data can be requested or held during combination. Therefore, avoid zipping a very fast source with a slow source without understanding buffer costs and demand bounds.
 
-Quan trọng hơn, vị trí chỉ đại diện cho cùng một thực thể nếu hợp đồng nguồn bảo đảm điều đó. Ví dụ, hai truy vấn độc lập có thể trả danh sách theo thứ tự khác nhau; ghép phần tử thứ nhất với phần tử thứ nhất có thể tạo dữ liệu sai dù pipeline không phát sinh lỗi kỹ thuật. Nếu cần ghép theo customerId, orderId hoặc một khóa khác, phải thực hiện matching theo khóa thay vì dựa vào vị trí.
+More importantly, position represents the same entity only if the source contract guarantees it. For instance, two independent queries may return lists in different orders; pairing the first element with the first element can produce wrong data without throwing any technical error. If you need to join by customerId, orderId, or another key, perform key-based matching rather than relying on position.
 
-## 5. combineLatest kết hợp các giá trị gần nhất
+## 5. combineLatest combines the latest values
 
-Flux.combineLatest phù hợp khi mỗi nguồn đại diện cho một phần trạng thái có thể thay đổi độc lập. Toán tử giữ giá trị mới nhất từ mỗi nguồn. Nó chưa phát kết quả cho đến khi tất cả nguồn đã phát ít nhất một giá trị; sau đó mỗi lần một nguồn phát giá trị mới, hàm kết hợp được gọi với giá trị mới nhất của tất cả nguồn.
+Flux.combineLatest fits when each source represents a piece of state that can change independently. The operator retains the latest value from each source. It does not emit until all sources have emitted at least one value; afterward, each time any source emits a new value, the combinator function is called with the latest values of all sources.
 
-Ví dụ, hệ thống giám sát nhận nhiệt độ và độ ẩm:
+For example, a monitoring system receives temperature and humidity readings:
 
 ~~~java
 Flux<Temperature> temperatures = sensor.temperatureReadings();
@@ -161,49 +161,49 @@ Flux<ClimateSnapshot> snapshots = Flux.combineLatest(
 );
 ~~~
 
-Nếu nhiệt độ phát ba lần trong khi độ ẩm chưa đổi, mỗi lần cập nhật nhiệt độ có thể tạo snapshot mới dùng cùng giá trị độ ẩm gần nhất. Khi độ ẩm thay đổi, snapshot tiếp theo dùng nhiệt độ gần nhất đã nhận.
+If temperature emits three times while humidity has not changed, each temperature update can produce a new snapshot reusing the same latest humidity value. When humidity changes, the next snapshot uses the latest temperature received.
 
-### Ví dụ theo timeline
+### Timeline example
 
-Giả sử các tín hiệu đến theo thứ tự:
+Suppose signals arrive in the following order:
 
-| Thời điểm | Nguồn phát | Giá trị mới | Giá trị mới nhất A | Giá trị mới nhất B | Tổ hợp được phát |
+| Step | Emitting source | New value | Latest A | Latest B | Emitted combination |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | A | A1 | A1 | Chưa có | Chưa phát |
+| 1 | A | A1 | A1 | None yet | Not emitted yet |
 | 2 | B | B1 | A1 | B1 | (A1, B1) |
 | 3 | A | A2 | A2 | B1 | (A2, B1) |
 | 4 | A | A3 | A3 | B1 | (A3, B1) |
 | 5 | B | B2 | A3 | B2 | (A3, B2) |
 
-combineLatest không ghép A2 với B2 theo chỉ số. Nó dùng trạng thái gần nhất của mỗi nguồn tại thời điểm một tín hiệu mới đến. Vì vậy, cùng một giá trị B1 có thể xuất hiện trong nhiều tổ hợp khi A thay đổi liên tục.
+combineLatest does not pair A2 with B2 by index. It uses the latest state of each source at the moment a new signal arrives. Consequently, the same B1 value can appear in multiple combinations while A changes repeatedly.
 
-## 6. combineLatest không phát trước khi mọi nguồn có giá trị
+## 6. combineLatest does not emit before every source has a value
 
-Giả sử nguồn A đã phát nhiều giá trị nhưng nguồn B chưa phát lần nào. Chưa thể tạo tổ hợp đầy đủ, vì không có giá trị mới nhất của B. Các giá trị A có thể được cập nhật trong lúc chờ, nhưng downstream chưa nhận được kết quả kết hợp.
+Suppose source A has emitted several values while source B has not emitted once. A complete combination cannot yet be formed because there is no latest value for B. Values of A can be updated while waiting, yet downstream receives no combined results yet.
 
-Khi B phát giá trị đầu tiên, toán tử tạo tổ hợp đầu tiên từ giá trị mới nhất của A và B. Sau đó, mỗi tín hiệu từ A hoặc B đều có thể tạo một kết quả mới.
+When B emits its first value, the operator produces the first combination from the latest value of A and B. Afterward, every signal from A or B can produce a new result.
 
-Điều này quan trọng với nguồn hot hoặc nguồn có độ trễ khởi tạo. Nếu một cảm biến chưa gửi giá trị ban đầu, dashboard kết hợp nhiệt độ và độ ẩm có thể chưa có snapshot. Nếu cần trạng thái ban đầu, có thể cung cấp giá trị mặc định hợp lệ, lấy snapshot ban đầu từ kho dữ liệu hoặc dùng một publisher đảm bảo phát giá trị khởi tạo.
+This matters for hot sources or sources with startup latency. If a sensor has not sent an initial reading, a dashboard combining temperature and humidity may have no snapshot yet. If an initial state is required, you can supply a valid default value, load an initial snapshot from a data store, or use a publisher guaranteed to emit an initial value.
 
-Không nên đưa giá trị mặc định tùy tiện chỉ để làm combineLatest phát sớm. Giá trị mặc định phải có ý nghĩa nghiệp vụ và được phân biệt với dữ liệu đo thật nếu người dùng cần biết trạng thái nào là ước lượng.
+Do not insert arbitrary default values merely to make combineLatest emit early. Default values must be meaningful to the business and distinguishable from real measurements if users need to know which state is estimated.
 
-## 7. Hành vi khi nguồn hoàn tất hoặc lỗi
+## 7. Behavior when sources complete or error
 
-Hai toán tử có cách kết thúc khác nhau vì cách tạo kết quả khác nhau.
+The two operators terminate differently because they construct results differently.
 
-| Tình huống | zip | combineLatest |
+| Situation | zip | combineLatest |
 | --- | --- | --- |
-| Một nguồn phát giá trị | Chờ giá trị tương ứng từ mọi nguồn | Cập nhật giá trị mới nhất; chưa phát nếu còn nguồn chưa có giá trị đầu tiên |
-| Một nguồn hoàn tất sau khi phát một số phần tử | Không thể tạo thêm cặp khi nguồn đó hết; kết quả kết thúc khi không còn bộ đầy đủ tiếp theo | Có thể tiếp tục dùng giá trị cuối của nguồn đã hoàn tất trong khi các nguồn khác tiếp tục phát; kết quả kết thúc khi các nguồn còn lại hoàn tất |
-| Một nguồn hoàn tất mà chưa phát giá trị | Không thể tạo tuple; luồng kết hợp hoàn tất | Không thể có tổ hợp đầu tiên; luồng kết hợp hoàn tất |
-| Một nguồn phát lỗi | Lỗi truyền xuống; các nguồn khác được hủy theo semantics của toán tử | Lỗi truyền xuống; các nguồn khác được hủy theo semantics của toán tử |
-| Downstream hủy | Hủy subscription đến các nguồn upstream | Hủy subscription đến các nguồn upstream |
+| One source emits a value | Waits for corresponding value from all sources | Updates latest value; does not emit if any source still lacks an initial value |
+| One source completes after emitting some elements | Cannot form more pairs once that source ends; result finishes when no complete tuple remains | Can keep reusing the last value of the completed source while other sources keep emitting; result finishes when remaining sources complete |
+| One source completes without emitting any value | Cannot form tuple; combined stream completes | Cannot form initial combination; combined stream completes |
+| One source emits an error | Error propagates downstream; other sources cancelled per operator semantics | Error propagates downstream; other sources cancelled per operator semantics |
+| Downstream cancels | Cancels subscriptions to upstream sources | Cancels subscriptions to upstream sources |
 
-Với zip, khi một nguồn hoàn tất và không còn khả năng tạo phần tử tiếp theo cho một tuple, kết quả kết hợp cũng không thể tiếp tục. Với combineLatest, nếu nguồn đã phát giá trị rồi mới hoàn tất, giá trị cuối của nguồn đó vẫn có thể được dùng trong các tổ hợp mới khi nguồn khác phát tiếp. Nếu một nguồn hoàn tất rỗng, không thể tạo tổ hợp ban đầu.
+With zip, once a source completes and can no longer provide the next element for a tuple, the combined result cannot continue either. With combineLatest, if a source completes after having emitted a value, its last value can still be reused in new combinations as other sources continue emitting. If a source completes empty, no initial combination can be formed.
 
-Theo mặc định, lỗi từ một nguồn kết thúc phép ghép. Nếu muốn phục hồi lỗi ở từng nguồn, hãy đặt chính sách xử lý tại publisher đó trước khi ghép, ví dụ onErrorResume để thay bằng một giá trị hoặc publisher dự phòng. Cần cân nhắc dữ liệu dự phòng có thể bị hiểu nhầm là dữ liệu thật hay không.
+By default, an error from one source terminates the combination. If you want per-source error recovery, place handling logic on that publisher prior to combining, such as onErrorResume to substitute a fallback value or publisher. Consider whether fallback data could be mistaken for real data.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<Configuration> configuration = configClient.load()
@@ -218,24 +218,24 @@ Mono<AppContext> context = Mono.zip(
 );
 ~~~
 
-Ở đây, lỗi tải cấu hình được thay bằng cấu hình mặc định trước khi ghép. Nếu tải flags lỗi hoặc một nguồn hoàn tất rỗng, kết quả vẫn có thể lỗi hoặc rỗng tương ứng. Fallback phải được ghi nhận và quan sát nếu nó ảnh hưởng đến hành vi ứng dụng.
+Here, a configuration loading error is replaced with default configuration before zipping. If loading flags fails or a source completes empty, the result can still error or be empty accordingly. Fallbacks should be logged and observed if they affect application behavior.
 
-## 8. So sánh mục đích và chi phí
+## 8. Comparing purpose and cost
 
-| Tiêu chí | zip | combineLatest |
-| --- | --- | --- |
-| Quy tắc ghép | Phần tử thứ n với phần tử thứ n | Giá trị mới với giá trị gần nhất của các nguồn còn lại |
-| Điều kiện phát đầu tiên | Mỗi nguồn có một phần tử cho cùng vị trí | Mỗi nguồn đã phát ít nhất một giá trị |
-| Số kết quả | Tối đa bằng số phần tử của nguồn ngắn nhất | Có thể phát nhiều lần sau khi các nguồn đã khởi tạo |
-| Phần tử nguồn nhanh | Có thể phải chờ và được giữ để ghép với nguồn chậm | Cập nhật giá trị mới nhất; có thể tạo tổ hợp mới mỗi lần cập nhật |
-| Phù hợp | Dữ liệu đồng bộ theo vị trí, kết quả song song theo cùng danh sách | Snapshot trạng thái, form nhiều trường, cảm biến và cấu hình thay đổi |
-| Rủi ro chính | Ghép sai nếu thứ tự nguồn không cùng ý nghĩa; chờ nguồn chậm; buffer | Phát nhiều tổ hợp; giá trị cũ của nguồn ít cập nhật tiếp tục được dùng |
+| Criterion | zip | combineLatest |
+|---|---|---|
+| Combination rule | n-th element with n-th element | New value with latest values of remaining sources |
+| First emission condition | Every source has one element for the same position | Every source has emitted at least one value |
+| Result count | At most the element count of the shortest source | Can emit repeatedly after all sources have initialized |
+| Fast source elements | May have to wait and be held to pair with slow source | Updates latest value; can produce a new combination on each update |
+| Suitable for | Position-synchronized data, parallel results for the same list | State snapshots, multi-field forms, changing sensors and configs |
+| Main risks | Mis-pairing if source order does not share meaning; waiting on slow source; buffering | Emitting many combinations; stale value of infrequently updated source keeps being reused |
 
-combineLatest không lưu toàn bộ lịch sử của mọi nguồn; về mặt ngữ nghĩa, nó cần giữ giá trị mới nhất của mỗi nguồn. Tuy nhiên, khi downstream chậm, việc điều tiết demand và các hàng đợi nội bộ vẫn cần được xem xét. Không nên suy ra rằng combineLatest không thể tạo áp lực bộ nhớ chỉ vì nó chỉ kết hợp latest values.
+combineLatest does not store the full history of all sources; semantically, it needs to retain the latest value of each source. However, when downstream is slow, demand regulation and internal queues still need attention. Do not infer that combineLatest cannot create memory pressure simply because it only combines latest values.
 
-## 9. Chọn zip cho kết quả độc lập cần ghép thành một bộ
+## 9. Choosing zip for independent results to combine into one object
 
-Một trường hợp điển hình là lấy dữ liệu từ nhiều dịch vụ độc lập để tạo một đối tượng tổng hợp. Ví dụ, một trang tổng quan cần hồ sơ người dùng, số dư ví và hạn mức:
+A typical scenario is fetching data from multiple independent services to build an aggregate object. For instance, an overview page needs user profile, wallet balance, and policy limit:
 
 ~~~java
 Mono<User> user = userClient.findById(userId);
@@ -250,13 +250,13 @@ Mono<AccountOverview> overview = Mono.zip(
 );
 ~~~
 
-Ba publisher cung cấp một kết quả đơn lẻ. Mono.zip đợi cả ba giá trị rồi tạo AccountOverview. Đây là mô hình phù hợp khi trang chỉ có ý nghĩa nếu nhận đủ ba thành phần, hoặc khi có chính sách fallback rõ ràng cho từng nguồn.
+Three publishers provide one single result each. Mono.zip waits for all three values and creates AccountOverview. This pattern fits when the page is meaningful only if all three components arrive, or when explicit fallback policies exist for each source.
 
-Nếu một nguồn chậm, kết quả tổng hợp phải chờ nguồn đó. Cần đặt timeout ở từng nguồn hoặc ở toàn bộ phép ghép theo yêu cầu nghiệp vụ. Timeout toàn bộ giới hạn thời gian chờ của trang; timeout từng nguồn giúp xác định thành phần nào chậm và có thể áp dụng fallback riêng.
+If one source is slow, the aggregate result must wait for it. Place timeouts on individual sources or on the whole combination according to business requirements. An overall timeout bounds the page wait time; per-source timeouts identify which component was slow and allow applying individual fallbacks.
 
-## 10. Chọn combineLatest cho trạng thái thay đổi độc lập
+## 10. Choosing combineLatest for independently changing state
 
-Một form cấu hình có thể có hai trường được cập nhật độc lập: loại gói và khu vực. Khi bất kỳ trường nào thay đổi, ứng dụng cần tính lại mức giá dựa trên giá trị hiện tại của cả hai trường.
+A configuration form may have two independently updated fields: plan type and region. Whenever either field changes, the application needs to recalculate pricing based on the current value of both fields.
 
 ~~~java
 Flux<PricingInput> inputs = Flux.combineLatest(
@@ -266,54 +266,54 @@ Flux<PricingInput> inputs = Flux.combineLatest(
 );
 ~~~
 
-Một thay đổi ở selectedRegion tạo input mới bằng region mới cùng plan gần nhất. Không cần chờ mỗi nguồn phát một phần tử cùng chỉ số.
+A change in selectedRegion produces a new input using the new region along with the latest plan. There is no need to wait for each source to emit an element at the same index.
 
-Nếu việc tính báo giá là đồng bộ và nhẹ, hàm kết hợp có thể trả trực tiếp PriceQuote. Nếu tính giá cần gọi một publisher bất đồng bộ, hãy lưu ý combinator đồng bộ của combineLatest không tự flatten publisher con. Có thể chuyển kết quả thành publisher sau khi ghép rồi dùng một bước compose phù hợp:
+If quote calculation is synchronous and lightweight, the combinator function can return PriceQuote directly. If calculating the price requires calling an asynchronous publisher, note that combineLatest's synchronous combinator does not automatically flatten an inner publisher. You can map the combined input to a publisher afterward using an appropriate composition step:
 
 ~~~java
 Flux<PriceQuote> quotes = inputs
     .flatMap(pricingClient::quote);
 ~~~
 
-Nếu người dùng thay đổi form liên tục, nhiều request báo giá có thể chạy đồng thời. Nếu chỉ kết quả của lựa chọn mới nhất còn cần thiết, có thể cân nhắc switchMap để hủy publisher con cũ khi input mới xuất hiện. Nếu cần giữ mọi báo giá, phải giới hạn concurrency và xác định chính sách hàng đợi.
+If the user changes form fields rapidly, multiple quote requests may run concurrently. If only the result for the latest selection is needed, consider switchMap to cancel the old inner publisher when new input arrives. If all quotes must be preserved, bound concurrency and define a queuing policy.
 
-## 11. Không dùng zip để ghép theo khóa nghiệp vụ
+## 11. Do not use zip to join by business key
 
-Giả sử hai nguồn trả về danh sách:
+Suppose two sources return lists:
 
 ~~~text
-Nguồn A: customer-01, customer-02, customer-03
-Nguồn B: customer-02, customer-01, customer-03
+Source A: customer-01, customer-02, customer-03
+Source B: customer-02, customer-01, customer-03
 ~~~
 
-Nếu dùng zip, kết quả sẽ ghép customer-01 với customer-02, rồi customer-02 với customer-01. Pipeline vẫn đúng theo hợp đồng zip nhưng sai về nghiệp vụ nếu mục tiêu là ghép dữ liệu cùng customer.
+If you use zip, the result will pair customer-01 with customer-02, and customer-02 with customer-01. The pipeline still satisfies the zip contract yet is wrong for business logic if the goal is matching data for the same customer.
 
-Khi cần ghép theo khóa, hãy dùng một cấu trúc thể hiện khóa rõ ràng:
+When you need to join by key, use a structure that expresses the key explicitly:
 
-- Tạo Map từ một nguồn rồi lookup khi xử lý nguồn còn lại.
-- Dùng groupBy nếu cần phân luồng theo khóa và có chính sách quản lý vòng đời group.
-- Thực hiện join tại database nếu hai tập dữ liệu cùng nằm trong hệ quản trị dữ liệu.
-- Dùng một API trả về đối tượng đã kết hợp theo khóa.
-- Dùng stream-processing engine hoặc state store nếu cần join các luồng sự kiện phân tán theo khóa và thời gian.
+- Build a Map from one source and look up while processing the other source.
+- Use groupBy if routing by key is needed and you have a group lifecycle management policy.
+- Perform a join in the database if both datasets live in the same database management system.
+- Use an API that returns objects already joined by key.
+- Use a stream-processing engine or state store if distributed event streams must be joined by key and time window.
 
-zip không phải join theo khóa và combineLatest cũng không phải join theo khóa. combineLatest ghép trạng thái mới nhất của toàn bộ nguồn, không tự tìm phần tử có cùng ID.
+zip is not a key-based join, and combineLatest is not a key-based join either. combineLatest combines the latest state across all sources; it does not search for elements with matching IDs.
 
-## 12. Demand, buffer và tốc độ nguồn
+## 12. Demand, buffering, and source speeds
 
-Cả zip và combineLatest đều phải tuân thủ demand từ downstream. Tuy nhiên, cách ghép tạo ra những áp lực khác nhau:
+Both zip and combineLatest must honor demand from downstream. However, the way they combine creates different pressures:
 
-- Với zip, nguồn nhanh có thể có phần tử chờ trong khi toán tử đợi nguồn chậm phát phần tử tương ứng. Prefetch và demand ảnh hưởng đến lượng dữ liệu được yêu cầu hoặc giữ trong quá trình ghép.
-- Với combineLatest, giá trị mới nhất của từng nguồn được cập nhật khi có tín hiệu. Một nguồn phát nhanh có thể tạo nhiều kết quả kết hợp trong khi nguồn khác giữ nguyên giá trị gần nhất.
-- Nếu downstream chậm, demand được truyền ngược theo semantics của operator, nhưng các nguồn push không hỗ trợ demand vẫn có thể cần adapter buffer hoặc overflow policy.
-- Nếu một nguồn phát quá nhanh, có thể cần sampling, throttling, giới hạn tốc độ hoặc gộp dữ liệu trước/sau điểm kết hợp tùy ý nghĩa.
+- With zip, a fast source may have elements waiting while the operator waits for the slow source to emit the corresponding element. Prefetch and demand affect how much data is requested or held during combination.
+- With combineLatest, each source's latest value is updated on signal arrival. One fast-emitting source can generate many combined results while another source keeps the same latest value.
+- If downstream is slow, demand propagates upstream according to operator semantics, though push sources that do not support demand may still require buffer or overflow policies.
+- If one source emits too quickly, you may need sampling, throttling, rate limiting, or aggregating data before/after the combination point depending on semantics.
 
-Không nên dùng combineLatest như cách giảm dữ liệu một cách mặc định. Nó có thể phát một kết quả cho mỗi cập nhật của bất kỳ nguồn nào sau giai đoạn khởi tạo. Nếu nhiều nguồn cập nhật nhanh, số tổ hợp phát ra có thể rất lớn.
+Do not use combineLatest as a data-reduction mechanism by default. It can emit a result for every update of any source after initialization. If multiple sources update rapidly, the number of emitted combinations can be very large.
 
-## 13. Cold, hot và số lần subscription khi ghép
+## 13. Cold, hot, and subscription counts when combining
 
-Khi subscriber đăng ký vào publisher kết quả, toán tử ghép sẽ đăng ký với các publisher nguồn theo cách triển khai của Reactor. Nếu các nguồn là cold, mỗi lần subscribe vào kết quả thường có thể kích hoạt lại từng nguồn. Nếu nguồn là hot, subscriber có thể chỉ quan sát các tín hiệu phát sau khi đăng ký; dữ liệu trước đó không tự được phát lại.
+When a subscriber subscribes to the combined publisher, the combining operator subscribes to the source publishers according to Reactor's implementation. If sources are cold, each subscription to the result can typically re-trigger each source. If a source is hot, the subscriber may only observe signals emitted after subscribing; prior data is not automatically replayed.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<User> user = userClient.findById(userId);
@@ -322,13 +322,13 @@ Mono<Orders> orders = orderClient.findOrders(userId);
 Mono<Dashboard> dashboard = Mono.zip(user, orders, Dashboard::new);
 ~~~
 
-Nếu dashboard được subscribe hai lần và các nguồn cold, hai lần ghép có thể gọi lại cả hai client. Nếu muốn dùng chung một lần thực thi, cần cân nhắc cache, share hoặc cơ chế chia sẻ phù hợp với thời gian sống và tính mới của dữ liệu. Không chia sẻ cache nếu kết quả phụ thuộc tenant, người dùng hoặc quyền truy cập mà cache key không thể hiện đầy đủ phạm vi.
+If dashboard is subscribed to twice and the sources are cold, two combinations can invoke both clients twice. If you want to share a single execution, consider cache, share, or a sharing mechanism matching data lifetime and freshness. Do not share a cache if results depend on tenant, user, or permissions without capturing full scope in the cache key.
 
-Với hot source, hãy đảm bảo subscriber được đăng ký trước thời điểm dữ liệu quan trọng phát ra hoặc nguồn có cơ chế replay/snapshot phù hợp. zip và combineLatest không tự khôi phục những phần tử hot đã bị bỏ lỡ trước khi subscription bắt đầu nhận.
+With hot sources, ensure the subscriber subscribes before critical data is emitted or the source provides an appropriate replay/snapshot mechanism. zip and combineLatest do not recover hot elements missed before the subscription started receiving.
 
-## 14. Kiểm thử zip với StepVerifier
+## 14. Testing zip with StepVerifier
 
-StepVerifier giúp kiểm tra thứ tự và nội dung các cặp do zip tạo:
+StepVerifier helps verify the order and contents of pairs created by zip:
 
 ~~~java
 Flux<String> zipped = Flux.zip(
@@ -342,11 +342,11 @@ StepVerifier.create(zipped)
     .verifyComplete();
 ~~~
 
-Test xác minh zip chỉ tạo hai cặp vì nguồn thứ hai có hai phần tử. Có thể bổ sung test cho trường hợp một nguồn rỗng, một nguồn lỗi hoặc nguồn phát chậm bằng TestPublisher và virtual time.
+The test verifies that zip produces only two pairs because the second source has two elements. You can add tests for an empty source, an erroring source, or a slow-emitting source using TestPublisher and virtual time.
 
-## 15. Kiểm thử combineLatest bằng TestPublisher
+## 15. Testing combineLatest with TestPublisher
 
-Với combineLatest, điều quan trọng là kiểm soát thứ tự phát để xác minh nó đợi giá trị đầu tiên từ mọi nguồn và sau đó dùng giá trị gần nhất:
+For combineLatest, it is important to control emission order to verify it waits for the first value from all sources and then uses the latest value:
 
 ~~~java
 TestPublisher<Integer> left = TestPublisher.create();
@@ -370,39 +370,39 @@ StepVerifier.create(combined)
     .verify();
 ~~~
 
-Test thể hiện ba điểm:
+The test demonstrates three points:
 
-1. Khi chỉ left phát 1, downstream chưa nhận kết quả vì right chưa có giá trị.
-2. Khi right phát A, tổ hợp đầu tiên là 1:A.
-3. Khi left phát 2, tổ hợp mới là 2:A; khi right phát B, tổ hợp tiếp theo là 2:B.
+1. When only left emits 1, downstream does not yet receive a result because right has no value yet.
+2. When right emits A, the first combination is 1:A.
+3. When left emits 2, the new combination is 2:A; when right emits B, the next combination is 2:B.
 
-Trong test thực tế, hãy hoàn tất hoặc hủy các nguồn theo kịch bản và kiểm tra terminal signal. Nếu nguồn phát trên thread khác, dùng công cụ đồng bộ hoặc scheduler ảo thích hợp thay vì dựa vào timing ngẫu nhiên.
+In real tests, complete or cancel sources according to the scenario and verify terminal signals. If sources emit on different threads, use proper synchronization tools or virtual schedulers rather than relying on random timing.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-- **Dùng zip khi cần ghép theo ID:** zip chỉ ghép theo vị trí phát, không kiểm tra khóa nghiệp vụ.
-- **Dùng combineLatest khi cần cặp dữ liệu cùng chỉ số:** toán tử có thể kết hợp một giá trị mới với giá trị cũ của nguồn khác.
-- **Cho rằng combineLatest phát ngay khi một nguồn có dữ liệu:** nó cần ít nhất một giá trị từ mọi nguồn trước khi tạo tổ hợp đầu tiên.
-- **Cho rằng zip chờ mọi nguồn hoàn tất rồi mới phát:** zip phát từng cặp ngay khi có đủ phần tử tương ứng.
-- **Không xét nguồn ngắn nhất:** zip không thể tạo thêm kết quả khi một nguồn không còn phần tử tương ứng.
-- **Không xét giá trị cũ trong combineLatest:** nguồn ít cập nhật có thể tiếp tục đóng góp giá trị cuối cùng vào nhiều tổ hợp.
-- **Cho rằng combineLatest chỉ phát một kết quả cho mỗi chu kỳ:** mỗi tín hiệu mới từ bất kỳ nguồn nào sau khi khởi tạo đều có thể tạo tổ hợp mới.
-- **Bỏ qua lỗi từ một nguồn:** lỗi mặc định kết thúc phép ghép; cần đặt fallback ở đúng nguồn nếu nghiệp vụ cho phép.
-- **Không kiểm soát số lần subscription:** ghép các nguồn cold rồi subscribe nhiều lần có thể gọi lại mọi nguồn.
-- **Bỏ qua nguồn hot:** subscriber đăng ký muộn có thể bỏ lỡ dữ liệu trước khi toán tử ghép bắt đầu nhận.
-- **Quên áp lực buffer:** nguồn nhanh và downstream chậm có thể tạo hàng đợi hoặc nhiều tổ hợp chờ xử lý.
+- **Using zip when joining by ID is needed:** zip only pairs by emission position; it does not check business keys.
+- **Using combineLatest when same-index pairs are needed:** the operator may combine a new value with an old value from another source.
+- **Assuming combineLatest emits as soon as one source has data:** it needs at least one value from every source before producing the first combination.
+- **Assuming zip waits for all sources to complete before emitting:** zip emits each pair as soon as corresponding elements are available.
+- **Overlooking the shortest source:** zip cannot produce more results once one source runs out of matching elements.
+- **Overlooking stale values in combineLatest:** an infrequently updated source can keep contributing its last value across many combinations.
+- **Assuming combineLatest emits only once per cycle:** every new signal from any source after initialization can produce a new combination.
+- **Ignoring errors from a source:** errors terminate the combination by default; place fallbacks on the right source if business rules permit.
+- **Failing to control subscription counts:** combining cold sources and subscribing multiple times can re-invoke all sources.
+- **Ignoring hot sources:** a late subscriber can miss data emitted before the combining operator started receiving.
+- **Forgetting buffer pressure:** a fast source and a slow downstream can create queued elements or many pending combinations.
 
-## 17. Quy trình chọn toán tử ghép
+## 17. Workflow for choosing a combining operator
 
-Trước khi nối nhiều publisher, hãy trả lời lần lượt:
+Before wiring multiple publishers together, answer these in order:
 
-1. Mỗi phần tử ở nguồn A có quan hệ với phần tử cùng vị trí ở nguồn B không? Nếu có và thứ tự được bảo đảm, cân nhắc zip.
-2. Kết quả cần phản ánh trạng thái mới nhất của mọi nguồn khi bất kỳ nguồn nào thay đổi không? Nếu có, cân nhắc combineLatest.
-3. Một nguồn có thể rỗng hoặc ngắn hơn nguồn khác không? Xác định kết quả mong muốn khi không thể tạo đủ bộ dữ liệu.
-4. Có nguồn nào phát chậm hoặc nhanh hơn đáng kể không? Xem xét demand, prefetch, buffer, sampling và timeout.
-5. Các nguồn là cold hay hot? Xác định số lần subscription, thời điểm đăng ký và nguy cơ bỏ lỡ dữ liệu.
-6. Lỗi từ một nguồn có nên kết thúc toàn bộ kết quả không? Nếu không, đặt fallback có ngữ nghĩa rõ ràng trước khi ghép.
-7. Các giá trị có cần ghép theo khóa thay vì vị trí/trạng thái gần nhất không? Nếu có, dùng chiến lược join theo khóa.
-8. Viết test điều khiển thứ tự phát bằng StepVerifier và TestPublisher để chứng minh semantics đã chọn.
+1. Does each element in source A correspond to the element at the same position in source B? If yes and order is guaranteed, consider zip.
+2. Does the result need to reflect the latest state of all sources whenever any source changes? If yes, consider combineLatest.
+3. Can one source be empty or shorter than another? Define the expected outcome when a full dataset cannot be formed.
+4. Does any source emit significantly slower or faster than the others? Consider demand, prefetch, buffering, sampling, and timeouts.
+5. Are the sources cold or hot? Determine subscription counts, subscription timing, and data-loss risks.
+6. Should an error from one source terminate the entire result? If not, place a fallback with clear semantics before combining.
+7. Do values need to be joined by key rather than position/latest state? If yes, use a key-based join strategy.
+8. Write tests controlling emission timelines with StepVerifier and TestPublisher to prove the chosen semantics.
 
-zip và combineLatest đều ghép nhiều nguồn nhưng phục vụ hai quan hệ dữ liệu khác nhau. zip tạo bộ từ các phần tử cùng vị trí và bị giới hạn bởi nguồn ngắn nhất; combineLatest tạo snapshot từ giá trị gần nhất sau khi mọi nguồn đã có giá trị ban đầu. Hãy chọn theo ý nghĩa của dữ liệu, xét kỹ nguồn rỗng, lỗi, tốc độ phát, subscription và buffer. Khi kiểm thử được timeline của các nguồn bằng StepVerifier, pipeline ghép luồng sẽ dễ dự đoán và tránh những kết quả có vẻ hợp lệ về kỹ thuật nhưng sai về nghiệp vụ.
+zip and combineLatest both combine multiple sources, yet serve two different data relationships. zip builds tuples from positional elements and is bounded by the shortest source; combineLatest builds snapshots from latest values once every source has an initial value. Choose according to data meaning, carefully account for empty sources, errors, emission rates, subscriptions, and buffering. When source timelines are verified with StepVerifier, stream-combining pipelines become predictable and avoid results that look technically valid yet are wrong for business logic.

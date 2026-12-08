@@ -1,96 +1,96 @@
-# Chiến lược phiên bản
+# Versioning Strategy
 
-Một hệ thống sử dụng Domain-Specific Language (DSL) thường có nhiều thành phần cùng tiến hóa: cú pháp và semantics của ngôn ngữ, API contract, schema dữ liệu, definition nghiệp vụ, compiler/runtime, plugin, package và dữ liệu đã lưu. Khi một thành phần thay đổi, producer và consumer có thể đang chạy các phiên bản khác nhau. Nếu không có chiến lược phiên bản, một thay đổi tưởng như nhỏ có thể làm parser từ chối source cũ, làm API client không đọc được response mới, khiến workflow đang chạy đổi semantics hoặc làm dữ liệu lịch sử không thể giải mã.
+A system using a Domain-Specific Language (DSL) typically has multiple components evolving simultaneously: language syntax and semantics, API contracts, data schemas, business definitions, compiler/runtime, plugins, packages, and persisted data. When a component changes, producers and consumers may be running different versions. Without a versioning strategy, a seemingly minor change can cause the parser to reject old source, break API clients reading new responses, alter the semantics of running workflows, or render historical data unreadable.
 
-**Chiến lược phiên bản** (*versioning strategy*) là tập quy tắc xác định cách định danh, phát hành, tương thích, lựa chọn, lưu giữ, nâng cấp và ngừng hỗ trợ các phiên bản của một thành phần. Chiến lược tốt giúp hệ thống biết chính xác đang dùng version nào, thay đổi nào tương thích, khi nào cần migration, consumer nào bị ảnh hưởng và cách rollback hoặc tiếp tục xử lý dữ liệu cũ.
+A **versioning strategy** is a set of rules defining how versions of a component are identified, released, made compatible, selected, retained, upgraded, and retired. A sound strategy helps the system know exactly which version is in use, which changes are compatible, when migration is required, which consumers are affected, and how to roll back or continue processing old data.
 
-Ví dụ một ứng dụng tích hợp workflow DSL có thể có các version độc lập:
+For example, an application integrating a workflow DSL may have independent versions:
 
-| Thành phần | Ví dụ version | Ý nghĩa |
+| Component | Example version | Meaning |
 |---|---|---|
-| DSL language | 2.1 | Cú pháp và semantics được hỗ trợ. |
-| Workflow definition | FulfillOrder@7 | Một định nghĩa nghiệp vụ cụ thể. |
-| Engine runtime | 5.4.2 | Implementation thực thi DSL. |
-| API contract | /v2 | Hợp đồng giao tiếp với client. |
-| Data schema | Order@3 | Cấu trúc dữ liệu đơn hàng. |
-| Plugin API | 4 | Extension contract mà plugin phải tương thích. |
-| Package | commerce-rules 1.8.0 | Tập module và dependency được phát hành. |
+| DSL language | 2.1 | Supported syntax and semantics. |
+| Workflow definition | FulfillOrder@7 | A specific business definition. |
+| Engine runtime | 5.4.2 | Implementation executing the DSL. |
+| API contract | /v2 | Communication contract with clients. |
+| Data schema | Order@3 | Order data structure. |
+| Plugin API | 4 | Extension contract that plugins must be compatible with. |
+| Package | commerce-rules 1.8.0 | Released bundle of modules and dependencies. |
 
-Các version này có liên quan nhưng không nhất thiết tăng cùng nhau. Engine 5.4 có thể hỗ trợ DSL language 1.x và 2.x; workflow definition 7 có thể dùng Order schema 3; API v2 có thể vẫn trả một schema component được chia sẻ bởi nhiều endpoint.
+These versions are related but do not necessarily increment together. Engine 5.4 may support DSL language 1.x and 2.x; workflow definition 7 may use Order schema 3; API v2 may still return a schema component shared across multiple endpoints.
 
-## 1. Vì sao cần chiến lược phiên bản?
+## 1. Why Is a Versioning Strategy Needed?
 
-### Tiến hóa độc lập
+### Independent Evolution
 
-Producer và consumer không phải lúc nào cũng deploy cùng thời điểm. API server có thể đã lên version mới trong khi client SDK cũ vẫn được sử dụng. Schema registry có thể chứa nhiều version để các service nâng cấp theo lịch riêng.
+Producers and consumers are not always deployed at the same time. An API server may already be on a new version while older client SDKs are still in use. A schema registry may store multiple versions so services can upgrade on their own schedules.
 
-### Bảo toàn dữ liệu lịch sử
+### Preserving Historical Data
 
-Event, workflow instance, document hoặc compiled artifact được tạo bởi version cũ có thể cần đọc lại nhiều năm sau. Nếu chỉ lưu tên definition mà không lưu version, runtime có thể diễn giải dữ liệu cũ bằng semantics mới.
+Events, workflow instances, documents, or compiled artifacts created by an old version may need to be read back years later. If only the definition name is stored without the version, the runtime may interpret old data using new semantics.
 
-### Kiểm soát breaking change
+### Controlling Breaking Changes
 
-Đổi field type, bỏ keyword, thay precedence hoặc thay rule conflict policy có thể phá consumer. Versioning giúp xác định thay đổi nào cần major version mới, migration hoặc compatibility layer.
+Changing field types, removing keywords, altering precedence, or changing rule conflict policies can break consumers. Versioning helps determine which changes require a new major version, a migration, or a compatibility layer.
 
 ### Reproducibility
 
-Khi một quyết định nghiệp vụ được tạo ra, tổ chức có thể cần biết engine, language, definition, plugin và schema version nào đã tạo kết quả. Version metadata giúp tái dựng hoặc audit.
+When a business decision is produced, the organization may need to know which engine, language, definition, plugin, and schema versions generated the result. Version metadata enables reproduction or auditing.
 
-### Rollback và incident response
+### Rollback and Incident Response
 
-Nếu version mới gây lỗi, cần biết có thể quay lại version trước không, dữ liệu đã ghi có tương thích không và instance đang chạy sẽ tiếp tục bằng version nào.
+If a new version causes failures, you need to know whether you can revert to the previous version, whether already written data is compatible, and which version in-flight instances will continue running with.
 
-### Deprecation có kế hoạch
+### Planned Deprecation
 
-Versioning cho phép thông báo sớm, đo usage, hướng dẫn consumer chuyển đổi và ngừng hỗ trợ theo lịch thay vì xóa contract đột ngột.
+Versioning allows early announcements, usage measurement, consumer migration guidance, and scheduled retirement instead of abruptly deleting a contract.
 
-## 2. Những loại version trong hệ sinh thái DSL
+## 2. Types of Versions in a DSL Ecosystem
 
-Không nên gom mọi thứ vào một con số version duy nhất.
+You should not collapse everything into a single version number.
 
-### Language version
+### Language Version
 
-Language version xác định cú pháp, grammar, type rules và runtime semantics của DSL. Ví dụ version 2 bổ sung pattern matching hoặc thay đổi precedence của operator.
+The language version defines the syntax, grammar, type rules, and runtime semantics of the DSL. For example, version 2 adds pattern matching or changes operator precedence.
 
-### Definition version
+### Definition Version
 
-Definition version định danh một rule set, workflow, schema declaration hoặc query cụ thể. Hai definition có thể dùng cùng language version nhưng khác nội dung nghiệp vụ.
+The definition version identifies a specific rule set, workflow, schema declaration, or query. Two definitions may use the same language version while having different business logic.
 
-### Engine version
+### Engine Version
 
-Engine version định danh implementation: parser, interpreter, compiler, scheduler, persistence adapter và API runtime. Một engine mới có thể hỗ trợ nhiều language version.
+The engine version identifies the implementation: parser, interpreter, compiler, scheduler, persistence adapter, and API runtime. A new engine may support multiple language versions.
 
-### API version
+### API Version
 
-API version định danh contract giao tiếp qua HTTP/RPC. Nó có thể thay đổi độc lập với internal schema hoặc engine.
+The API version identifies the communication contract over HTTP/RPC. It can change independently of internal schemas or the engine.
 
-### Schema version
+### Schema Version
 
-Schema version mô tả cấu trúc và semantics dữ liệu. Nó có thể được dùng bởi API, event, database, file hoặc message.
+The schema version describes data structure and semantics. It can be used by APIs, events, databases, files, or messages.
 
-### Plugin/extension API version
+### Plugin/Extension API Version
 
-Version này định nghĩa interface và lifecycle hook mà plugin phải tuân thủ. Engine có thể giữ plugin API ổn định qua nhiều engine release.
+This version defines the interfaces and lifecycle hooks that plugins must adhere to. The engine may keep the plugin API stable across multiple engine releases.
 
-### Package/module version
+### Package/Module Version
 
-Package version định danh artifact chứa DSL modules, function libraries, custom types hoặc definitions. Dependency resolution cần biết version chính xác của package.
+The package version identifies an artifact containing DSL modules, function libraries, custom types, or definitions. Dependency resolution needs to know the exact package version.
 
-### Runtime state version
+### Runtime State Version
 
-Persisted execution state có thể có serialization format version riêng. Engine mới cần biết cách đọc, migrate hoặc từ chối state cũ.
+Persisted execution state may have its own serialization format version. A new engine needs to know how to read, migrate, or reject old state.
 
-### Configuration version
+### Configuration Version
 
-Cấu trúc config cũng tiến hóa. Version có thể xác định field, default và interpretation của configuration document.
+Configuration structures also evolve. A version can determine the fields, defaults, and interpretation of a configuration document.
 
-## 3. Version identity và naming
+## 3. Version Identity and Naming
 
-Một version chỉ hữu ích khi identity của nó ổn định và không nhập nhằng.
+A version is only useful when its identity is stable and unambiguous.
 
-### Namespace và name
+### Namespace and Name
 
-Schema hoặc definition nên có namespace/domain để tránh trùng tên. Ví dụ:
+Schemas or definitions should have a namespace/domain to avoid naming collisions. For example:
 
 ~~~text
 com.example.orders.FulfillOrder
@@ -98,9 +98,9 @@ com.example.billing.InvoiceApproval
 com.example.identity.Customer
 ~~~
 
-### Version gắn với identity
+### Version Attached to Identity
 
-Có thể biểu diễn identity như:
+Identity can be represented as:
 
 ~~~text
 com.example.orders.FulfillOrder@7
@@ -108,52 +108,52 @@ com.example.schemas.Order@3
 com.example.dsl.language@2.1
 ~~~
 
-### Immutable identity
+### Immutable Identity
 
-Một version đã publish nên được coi là bất biến. Nếu nội dung thay đổi, tạo version mới. Nếu sửa cùng version, consumer không thể biết artifact đang chạy có phải artifact đã kiểm thử hay không.
+A published version should be treated as immutable. If the content changes, create a new version. If the same version is modified in place, consumers cannot tell whether the running artifact is the tested artifact.
 
-### Content hash
+### Content Hash
 
-Ngoài version number, có thể lưu hash của artifact hoặc canonical content. Hash giúp phát hiện cùng version label nhưng nội dung khác nhau, và hỗ trợ reproducible build.
+In addition to a version number, you can store a hash of the artifact or canonical content. Hashes help detect cases where the same version label has different content and support reproducible builds.
 
-### Version label và artifact identity
+### Version Labels and Artifact Identity
 
-Label như latest, stable hoặc current là alias thay đổi theo thời gian. Không nên dùng alias làm định danh lịch sử. Khi instance bắt đầu, resolve alias thành immutable version cụ thể rồi lưu lại.
+Labels such as `latest`, `stable`, or `current` are aliases that change over time. Do not use aliases as historical identifiers. When an instance starts, resolve the alias to a specific immutable version and persist it.
 
-### Version metadata
+### Version Metadata
 
-Một version record có thể gồm:
-- Stable ID và version string.
+A version record may include:
+- Stable ID and version string.
 - Artifact/content hash.
 - Release timestamp.
-- Owner và release channel.
+- Owner and release channel.
 - Language/runtime compatibility.
 - Dependency versions.
-- Changelog và migration notes.
+- Changelog and migration notes.
 - Lifecycle status.
 - Signature/provenance.
 
 ## 4. Semantic Versioning
 
-Semantic Versioning (SemVer) thường biểu diễn version dạng MAJOR.MINOR.PATCH:
+Semantic Versioning (SemVer) typically represents versions in the form MAJOR.MINOR.PATCH:
 
 ~~~text
 MAJOR.MINOR.PATCH
 2.4.1
 ~~~
 
-Quy ước phổ biến:
-- **MAJOR:** thay đổi không tương thích với contract trước.
-- **MINOR:** bổ sung chức năng tương thích ngược.
-- **PATCH:** sửa lỗi tương thích, không chủ ý đổi contract.
+Common conventions:
+- **MAJOR:** changes incompatible with the previous contract.
+- **MINOR:** backward-compatible feature additions.
+- **PATCH:** compatible bug fixes without intentionally changing the contract.
 
-### Ví dụ
+### Example
 
-Version 2.3.1 có thể được nâng lên 2.3.2 để sửa bug parser nhưng giữ grammar contract; 2.4.0 để thêm keyword hoặc API optional; 3.0.0 để bỏ syntax cũ hoặc thay semantics không tương thích.
+Version 2.3.1 can be bumped to 2.3.2 to fix a parser bug while preserving the grammar contract; to 2.4.0 to add an optional keyword or API; and to 3.0.0 to remove legacy syntax or make incompatible semantic changes.
 
 ### Pre-release
 
-Có thể dùng suffix như alpha, beta hoặc rc:
+Suffixes such as `alpha`, `beta`, or `rc` can be used:
 
 ~~~text
 3.0.0-alpha.1
@@ -161,149 +161,149 @@ Có thể dùng suffix như alpha, beta hoặc rc:
 3.0.0-rc.1
 ~~~
 
-Pre-release báo artifact chưa phải stable release. Dependency resolver cần xử lý rõ việc version range có chấp nhận prerelease hay không.
+Pre-release tags indicate the artifact is not yet a stable release. The dependency resolver must explicitly handle whether a version range accepts prereleases.
 
-### Build metadata
+### Build Metadata
 
-Build metadata có thể dùng để ghi build identifier:
+Build metadata can be used to record a build identifier:
 
 ~~~text
 2.4.1+build.583
 ~~~
 
-Theo SemVer, build metadata không quyết định precedence. Không dùng metadata này để biểu diễn thay đổi semantics.
+According to SemVer, build metadata does not determine version precedence. Do not use this metadata to represent semantic changes.
 
-### SemVer không tự chứng minh compatibility
+### SemVer Does Not Automatically Prove Compatibility
 
-Version 2.4.0 không tự động tương thích chỉ vì số MINOR tăng. Team phải có compatibility policy và kiểm thử. Một thay đổi tưởng là additive có thể phá consumer strict hoặc exhaustive enum switch.
+Version 2.4.0 is not automatically compatible just because the MINOR number increased. Teams must maintain a compatibility policy and test suite. A seemingly additive change can still break strict consumers or exhaustive enum switches.
 
 ### Version 0.x
 
-Trong giai đoạn phát triển ban đầu, một số dự án dùng 0.x để báo API chưa ổn định. Cần công bố rõ policy vì tooling có thể diễn giải version 0 theo cách khác nhau.
+During initial development, some projects use `0.x` to signal an unstable API. The policy must be clearly documented because tooling may interpret `0.x` versions differently.
 
-## 5. Versioning theo từng thành phần
+## 5. Component-Specific Versioning
 
-Mỗi lớp nên có quy tắc riêng dựa trên contract của nó.
+Each layer should have its own rules based on its contract.
 
-| Thành phần | Đơn vị version | Thay đổi cần cân nhắc |
+| Component | Version unit | Changes to consider |
 |---|---|---|
-| Language grammar | Language major/minor | Keyword, production, precedence. |
+| Language grammar | Language major/minor | Keywords, productions, precedence. |
 | Language semantics | Language version | Evaluation order, null, overflow, truthiness. |
-| Definition | Immutable revision | Nội dung rule/workflow cụ thể. |
-| API | API major hoặc operation revision | Path, request, response, error. |
-| Schema | Schema revision | Field, type, constraint, default. |
-| Engine | Runtime release | Bug fix, performance, persistence. |
-| Plugin API | Interface major/minor | Lifecycle hook và extension contract. |
+| Definition | Immutable revision | Specific rule/workflow content. |
+| API | API major or operation revision | Paths, requests, responses, errors. |
+| Schema | Schema revision | Fields, types, constraints, defaults. |
+| Engine | Runtime release | Bug fixes, performance, persistence. |
+| Plugin API | Interface major/minor | Lifecycle hooks and extension contracts. |
 | Persisted state | Serialization version | Field/state representation. |
-| Config | Config schema version | Field, default, meaning. |
+| Config | Config schema version | Fields, defaults, meaning. |
 
-### Language syntax và semantics
+### Language Syntax and Semantics
 
-Thêm một keyword có thể là MINOR nếu keyword mới không làm identifier hợp lệ cũ trở thành reserved. Nếu nó chiếm tên identifier cũ, thay đổi có thể breaking. Đổi precedence có thể thay nghĩa source hiện có dù grammar vẫn parse thành công.
+Adding a keyword can be a MINOR change if the new keyword does not turn a previously valid identifier into a reserved word. If it claims an old identifier name, the change can be breaking. Changing precedence can alter the meaning of existing source even when the grammar still parses successfully.
 
-### Definition revision
+### Definition Revision
 
-Một workflow definition thay đổi nội dung nghiệp vụ nên có revision riêng. Có thể dùng monotonically increasing revision hoặc content-addressed ID. Không nhất thiết áp SemVer cho mọi definition.
+A workflow definition whose business logic changes should have its own revision. You can use monotonically increasing revisions or content-addressed IDs. SemVer does not necessarily apply to every definition.
 
-### Engine release
+### Engine Release
 
-Engine version có thể tăng PATCH khi sửa lỗi runtime. Tuy nhiên, nếu bug fix thay đổi behavior mà người dùng đang dựa vào, release note phải nói rõ và có compatibility consideration.
+An engine version can increment PATCH for runtime bug fixes. However, if a bug fix changes behavior that users rely on, release notes must state this clearly and include compatibility considerations.
 
-## 6. Backward, forward và full compatibility
+## 6. Backward, Forward, and Full Compatibility
 
-Compatibility mô tả khả năng các phiên bản khác nhau làm việc cùng nhau.
+Compatibility describes the ability of different versions to work together.
 
-### Backward compatibility
+### Backward Compatibility
 
-Consumer hoặc runtime mới có thể đọc/tiếp nhận dữ liệu được tạo bởi version cũ.
+A newer consumer or runtime can read/accept data produced by an older version.
 
-Ví dụ engine mới vẫn parse workflow definition v1 và đọc persisted state v2.
+For example, a new engine still parses workflow definition v1 and reads persisted state v2.
 
-### Forward compatibility
+### Forward Compatibility
 
-Consumer cũ có thể đọc dữ liệu do producer mới tạo, thường bằng cách bỏ qua field chưa biết hoặc giữ unknown enum value.
+An older consumer can read data produced by a newer producer, typically by ignoring unknown fields or preserving unknown enum values.
 
-### Full compatibility
+### Full Compatibility
 
-Cả chiều mới đọc cũ và cũ đọc mới đều hoạt động theo policy.
+Both new-reading-old and old-reading-new work according to policy.
 
-### Source compatibility
+### Source Compatibility
 
-Source DSL cũ vẫn parse/type-check được bởi compiler mới.
+Old DSL source still parses and type-checks under the new compiler.
 
-### Binary/wire compatibility
+### Binary/Wire Compatibility
 
-Serialized payload cũ và mới vẫn có thể trao đổi theo protocol contract.
+Old and new serialized payloads can still be exchanged according to the protocol contract.
 
-### Behavioral compatibility
+### Behavioral Compatibility
 
-Cùng một input và definition tạo cùng outcome/observable behavior. Đây là mức khó hơn cấu trúc vì implementation mới có thể giữ schema nhưng đổi evaluation semantics.
+The same input and definition produce the same outcome/observable behavior. This is harder than structural compatibility because a new implementation may keep the schema while changing evaluation semantics.
 
-### Persistence compatibility
+### Persistence Compatibility
 
-Engine mới có thể load state hoặc event được ghi bởi engine cũ.
+A new engine can load state or events written by an older engine.
 
-### Plugin compatibility
+### Plugin Compatibility
 
-Plugin build với một API version có thể load và hoạt động trong runtime version khác.
+A plugin built against one API version can load and operate in a different runtime version.
 
-### Compatibility matrix
+### Compatibility Matrix
 
-Với nhiều version, nên lập matrix rõ:
+With multiple versions, a clear matrix should be established:
 
-| Producer | Consumer | Kỳ vọng |
+| Producer | Consumer | Expectation |
 |---|---|---|
-| API v1 | Client v1 | Được hỗ trợ trong thời gian migration. |
-| API v2 | Client v1 | Chỉ hỗ trợ nếu có compatibility adapter. |
-| Schema v3 | Consumer v2 | Kiểm tra forward compatibility policy. |
-| Engine v5 | State v4 | Cần reader/migration tương thích. |
-| Engine v6 | Plugin API v4 | Chỉ load nếu API range cho phép. |
+| API v1 | Client v1 | Supported during migration period. |
+| API v2 | Client v1 | Supported only if a compatibility adapter exists. |
+| Schema v3 | Consumer v2 | Check forward compatibility policy. |
+| Engine v5 | State v4 | Requires compatible reader/migration. |
+| Engine v6 | Plugin API v4 | Load only if the API range allows it. |
 
-## 7. Đánh giá breaking change
+## 7. Evaluating Breaking Changes
 
-Một thay đổi có thể phá nhiều lớp contract cùng lúc.
+A single change can break multiple contract layers simultaneously.
 
-Các ví dụ thường gặp:
+Common examples:
 
-- Xóa field hoặc keyword đang được sử dụng.
-- Đổi type, nullability hoặc unit của field.
-- Thêm required field không có default tương thích.
-- Đổi enum code hoặc discriminator.
-- Thu hẹp numeric range.
-- Thay precedence hoặc associativity của operator.
-- Đổi evaluation order hoặc short-circuit behavior.
-- Thay đổi default value.
-- Đổi rule priority/conflict resolution.
-- Đổi lifecycle state hoặc terminal semantics.
-- Thay đổi persisted state format không có reader/migration.
-- Xóa plugin hook hoặc đổi method signature.
-- Đổi API status/error shape mà client phụ thuộc.
+- Removing a field or keyword that is in use.
+- Changing a field's type, nullability, or unit.
+- Adding a required field without a compatible default.
+- Changing enum codes or discriminators.
+- Narrowing a numeric range.
+- Changing operator precedence or associativity.
+- Changing evaluation order or short-circuit behavior.
+- Changing a default value.
+- Changing rule priority or conflict resolution.
+- Changing lifecycle states or terminal semantics.
+- Changing persisted state format without a reader or migration.
+- Removing a plugin hook or changing a method signature.
+- Changing API status/error shapes that clients depend on.
 
-### Syntactic breaking change
+### Syntactic Breaking Change
 
-Source cũ không parse được hoặc parse theo cấu trúc khác.
+Old source fails to parse or parses into a different structure.
 
-### Semantic breaking change
+### Semantic Breaking Change
 
-Source vẫn parse nhưng cho kết quả khác. Đây là loại nguy hiểm vì compile có thể thành công nhưng business behavior đổi.
+Source still parses but produces different results. This category is dangerous because compilation may succeed while business behavior silently changes.
 
-### Operational breaking change
+### Operational Breaking Change
 
-Behavior runtime như timeout, retry, queue hoặc transaction boundary đổi khiến hệ thống vận hành khác.
+Runtime behaviors such as timeouts, retries, queues, or transaction boundaries change, causing the system to operate differently.
 
-### Security breaking change
+### Security Breaking Change
 
-Authorization, field visibility hoặc secret handling đổi. Có thể là thay đổi cần thiết nhưng phải được công bố và kiểm tra consumer.
+Authorization, field visibility, or secret handling changes. This may be a necessary change, but it must be announced and checked against consumers.
 
-### Consumer inventory
+### Consumer Inventory
 
-Trước khi phát hành breaking change, cần biết ai đang dùng field, keyword, endpoint hoặc plugin API. Không có usage data thì đánh giá impact chỉ là phỏng đoán.
+Before releasing a breaking change, you need to know who uses the field, keyword, endpoint, or plugin API. Without usage data, impact assessment is just guesswork.
 
-## 8. Versioning cho DSL language
+## 8. Versioning for the DSL Language
 
-Language version nên xác định cả grammar và semantics.
+The language version should determine both grammar and semantics.
 
-Ví dụ một source có thể khai báo:
+For example, a source file may declare:
 
 ~~~text
 languageVersion "2.1";
@@ -313,122 +313,122 @@ workflow FulfillOrder {
 }
 ~~~
 
-Hoặc version được chỉ định trong manifest/project config.
+Or the version is specified in the manifest/project configuration.
 
-### Explicit language version
+### Explicit Language Version
 
-Source hoặc project pin language version giúp parser biết grammar/semantics cần áp dụng. Điều này tăng reproducibility.
+Pinning the language version in source or project metadata tells the parser which grammar and semantics to apply. This improves reproducibility.
 
-### Default language version
+### Default Language Version
 
-Nếu source không khai báo version, compiler có thể dùng version mặc định. Default thay đổi theo compiler release có thể làm cùng source parse khác nhau; cần policy migration rõ.
+If source does not declare a version, the compiler may use a default version. Changing the default across compiler releases can cause the same source to parse differently; a clear migration policy is required.
 
-### Feature flags
+### Feature Flags
 
-Một số ngôn ngữ dùng feature flag để bật syntax mới trước khi tăng major version. Feature flag cần được pin vào compilation context và lưu cùng artifact.
+Some languages use feature flags to enable new syntax before bumping the major version. Feature flags must be pinned in the compilation context and recorded alongside the artifact.
 
 ### Deprecation
 
-Keyword/function cũ có thể tiếp tục hoạt động nhưng phát warning. Warning cần chỉ rõ replacement, version dự kiến removal và cách xử lý.
+Old keywords/functions may continue working while emitting warnings. Warnings should clearly indicate the replacement, planned removal version, and how to migrate.
 
-### Language compatibility mode
+### Language Compatibility Mode
 
-Compiler mới có thể hỗ trợ compatibility mode cho source cũ. Compatibility mode cần được kiểm thử như một language profile, không nên là tập workaround không được quản lý.
+A new compiler may support a compatibility mode for old source. Compatibility mode must be tested as a formal language profile rather than an unmanaged collection of workarounds.
 
-### Syntax và semantics version tách biệt
+### Separating Syntax and Semantics Versions
 
-Có thể grammar version không đổi nhưng built-in function semantics đổi do runtime. Nếu điều đó ảnh hưởng kết quả, cần version semantics hoặc pin runtime/library version.
+Grammar version may remain unchanged while built-in function semantics change due to runtime updates. If that affects results, semantics must be versioned or runtime/library versions pinned.
 
-## 9. Versioning API
+## 9. API Versioning
 
-API versioning giúp server và client phát triển độc lập.
+API versioning allows servers and clients to evolve independently.
 
-### URI path versioning
+### URI Path Versioning
 
-Ví dụ:
+For example:
 
 ~~~text
 GET /api/v1/orders/123
 GET /api/v2/orders/123
 ~~~
 
-Ưu điểm là dễ nhìn và routing rõ. Nhược điểm là version xuất hiện trong resource path và có thể tạo nhiều endpoint song song.
+The advantage is visibility and clear routing. The drawback is that the version appears in the resource path and can create multiple parallel endpoints.
 
-### Header versioning
+### Header Versioning
 
-Client gửi version trong header:
+The client sends the version in a header:
 
 ~~~http
 Accept: application/vnd.example.orders-v2+json
 ~~~
 
-Ưu điểm là URI có thể giữ ổn định. Nhược điểm là khó nhìn trong browser và cache/proxy cần xử lý Vary header phù hợp.
+The advantage is keeping URIs stable. The drawback is lower visibility in browsers, and caches/proxies must handle the `Vary` header properly.
 
-### Query parameter
+### Query Parameter
 
-Ví dụ:
+For example:
 
 ~~~text
 GET /orders/123?api-version=2026-01
 ~~~
 
-Cách này dễ thử nhưng cần cẩn thận với cache key và canonical URL.
+This approach is easy to test, though care is needed with cache keys and canonical URLs.
 
-### Content negotiation
+### Content Negotiation
 
-Server chọn representation theo Accept header hoặc media type. Có thể hỗ trợ nhiều schema representation trên cùng resource.
+The server selects the representation based on the `Accept` header or media type. Multiple schema representations can be supported on the same resource.
 
-### Version per endpoint hay whole API
+### Per-Endpoint vs. Whole-API Versioning
 
-Một số API version toàn bộ contract theo major version; một số version độc lập theo operation/resource. Version per operation linh hoạt hơn nhưng tăng độ phức tạp documentation và client.
+Some APIs version the entire contract by major version; others version independently per operation or resource. Per-operation versioning is more flexible but increases documentation and client complexity.
 
-### Response version metadata
+### Response Version Metadata
 
-Response có thể chứa API version hoặc schema version đã được sử dụng. Điều này giúp client/log xác định contract thực tế.
+Responses can include the API version or schema version used. This helps clients and logs identify the actual contract applied.
 
-### Error contract
+### Error Contracts
 
-Error response cũng cần versioning. Client nên dựa vào stable error code thay vì parse message text.
+Error responses also need versioning. Clients should rely on stable error codes rather than parsing message text.
 
-## 10. Versioning schema dữ liệu
+## 10. Data Schema Versioning
 
-Schema có thể tiến hóa độc lập với API hoặc engine.
+Schemas can evolve independently from APIs or engines.
 
-### Immutable schema revision
+### Immutable Schema Revisions
 
-Khi publish schema revision, nội dung nên bất biến. Schema mới tham chiếu version cũ hoặc tạo dependency snapshot.
+Once a schema revision is published, its content should be immutable. New schemas reference old versions or create dependency snapshots.
 
-### Additive change
+### Additive Changes
 
-Thêm field optional thường dễ tương thích nếu consumer bỏ qua unknown field và producer cũ không cần gửi field đó.
+Adding an optional field is usually easier to keep compatible if consumers ignore unknown fields and old producers do not need to send that field.
 
-### Field rename
+### Field Renames
 
-Rename trực tiếp có thể giống xóa field cũ và thêm field mới đối với consumer. Có thể dùng alias hoặc migration mapping.
+A direct rename can look like removing an old field and adding a new field to consumers. Aliases or migration mappings can be used.
 
-### Field split/merge
+### Field Splits/Merges
 
-Tách fullName thành givenName/familyName hoặc gộp address fields cần transform dữ liệu. Không phải lúc nào cũng có thể chuyển đổi không mất thông tin.
+Splitting `fullName` into `givenName`/`familyName` or merging address fields requires data transformation. Lossless conversion is not always possible.
 
-### Type change
+### Type Changes
 
-Đổi Integer thành Decimal hoặc String thành enum có thể cần adapter và migration. Cần kiểm tra dữ liệu cũ có biểu diễn được trong type mới không.
+Changing `Integer` to `Decimal` or `String` to an enum may require adapters and migrations. You must verify whether old data can be represented in the new type.
 
-### Null/default evolution
+### Null/Default Evolution
 
-Đổi field từ optional sang required hoặc nullable sang non-nullable có thể phá consumer. Default cũng có thể thay đổi semantics của dữ liệu cũ.
+Changing a field from optional to required or nullable to non-nullable can break consumers. Defaults can also alter the semantics of historical data.
 
-### Schema registry
+### Schema Registry
 
-Registry lưu schema ID, version, compatibility mode, references, owner và lifecycle. Producer có thể phải đăng ký schema và vượt qua compatibility check trước publish.
+A registry stores schema IDs, versions, compatibility modes, references, owners, and lifecycles. Producers may be required to register schemas and pass compatibility checks before publishing.
 
-## 11. Versioning event và message
+## 11. Event and Message Versioning
 
-Event thường được lưu lâu và có nhiều consumer. Versioning cần bảo toàn khả năng đọc lịch sử.
+Events are often stored long-term and consumed by many services. Versioning must preserve historical readability.
 
-### Event envelope
+### Event Envelope
 
-Một envelope có thể chứa:
+An envelope may contain:
 
 ~~~json
 {
@@ -443,37 +443,37 @@ Một envelope có thể chứa:
 }
 ~~~
 
-### Event immutable
+### Immutable Events
 
-Không sửa event đã publish. Khi meaning thay đổi, phát event version mới hoặc event mới; historical record vẫn giữ contract lúc phát.
+Never modify already published events. When meaning changes, emit a new event version or a new event type; historical records keep the contract in effect when emitted.
 
 ### Upcasting
 
-Consumer có thể chuyển event cũ sang internal model mới khi đọc. Upcaster cần deterministic và được version hóa.
+Consumers can transform old events into a new internal model when reading. Upcasters must be deterministic and versioned.
 
 ### Downcasting
 
-Nếu cần gửi data về consumer cũ, adapter có thể chuyển representation mới sang cũ. Cần xác định field không thể biểu diễn và policy khi mất dữ liệu.
+If data must be sent to old consumers, an adapter can translate the new representation to the old one. Unrepresentable fields and data-loss policies must be defined.
 
-### Event type versioning
+### Event Type Versioning
 
-Có thể dùng một event type với schema version, hoặc tạo tên event version riêng. Lựa chọn phải nhất quán và hỗ trợ registry/consumer routing.
+You can use a single event type with a schema version, or create distinct versioned event names. The choice must be consistent and supported by registry and consumer routing.
 
 ### Replay
 
-Khi replay event history, cần pin event schema và semantics của projection. Nếu projection code mới thay đổi kết quả, đó là rebuild projection mới chứ không phải event history đã thay đổi.
+When replaying event history, event schemas and projection semantics must be pinned. If new projection code changes the outcome, that constitutes rebuilding a new projection rather than altering event history.
 
-### Unknown fields/enums
+### Unknown Fields/Enums
 
-Consumer cần policy rõ: ignore, preserve hoặc reject. Với event forwarding, preserve unknown field có thể tránh mất dữ liệu.
+Consumers need a clear policy: ignore, preserve, or reject. For event forwarding, preserving unknown fields can prevent data loss.
 
-## 12. Versioning workflow và rule definition
+## 12. Workflow and Rule Definition Versioning
 
-Definition nghiệp vụ có lifecycle riêng và thường cần revision immutable.
+Business definitions have their own lifecycle and typically require immutable revisions.
 
-### Revision number
+### Revision Numbers
 
-Một workflow có thể được lưu như:
+A workflow may be stored as:
 
 ~~~text
 FulfillOrder@5
@@ -481,108 +481,108 @@ FulfillOrder@6
 FulfillOrder@7
 ~~~
 
-Revision 7 có thể là bản mới cho instance bắt đầu sau thời điểm publish. Instance cũ tiếp tục revision đã pin.
+Revision 7 can become the new version for instances started after publication. Old instances continue on their pinned revision.
 
-### Active revision
+### Active Revision
 
-Registry có thể đánh dấu revision active cho execution mới. Alias active/latest phải resolve thành revision cụ thể khi start.
+The registry can mark an active revision for new executions. Aliases such as `active`/`latest` must resolve to a concrete revision at startup.
 
-### Pinning per instance
+### Pinning per Instance
 
-Process instance lưu:
+A process instance stores:
 - Definition ID/revision.
 - Language version.
 - Engine/runtime version.
 - Package/plugin versions.
 - Input schema version.
-- Config/feature profile nếu ảnh hưởng semantics.
+- Config/feature profile if it affects semantics.
 
-### Rule package
+### Rule Packages
 
-Rule set có thể được publish như package có version. Decision request cần lưu package revision đã tạo decision nếu audit/replay quan trọng.
+Rule sets can be published as versioned packages. Decision requests should record the package revision that produced the decision if auditing/replay matters.
 
-### Version dependency
+### Version Dependencies
 
-Workflow có thể gọi subprocess hoặc import rule package. Dependency cần được pin hoặc resolve theo policy rõ. Dùng latest động có thể làm execution không reproducible.
+A workflow may invoke subprocesses or import rule packages. Dependencies must be pinned or resolved according to clear policies. Using `latest` dynamically can make executions non-reproducible.
 
-### In-flight execution
+### In-Flight Executions
 
-Khi definition mới được publish, instance đang chạy có thể tiếp tục version cũ, được migrate hoặc bị drain. Chính sách phải được định nghĩa theo loại workflow.
+When a new definition is published, running instances may continue on the old version, be migrated, or be drained. The policy must be defined per workflow type.
 
-## 13. Versioning engine và runtime
+## 13. Engine and Runtime Versioning
 
-Engine version là version của implementation, không phải version của definition.
+The engine version is the version of the implementation, not the version of the definition.
 
-### Runtime release
+### Runtime Releases
 
-Engine release có thể chứa parser fix, performance optimization, new evaluator, scheduler change hoặc persistence adapter update.
+An engine release may contain parser fixes, performance optimizations, a new evaluator, scheduler changes, or persistence adapter updates.
 
-### Supported language versions
+### Supported Language Versions
 
-Mỗi engine release nên công bố language versions được hỗ trợ và các feature profile tương ứng.
+Each engine release should publish its supported language versions and corresponding feature profiles.
 
-### Runtime compatibility
+### Runtime Compatibility
 
-Một compiled artifact có thể phụ thuộc compiler version/IR version. Runtime cần xác thực artifact compatibility trước khi load.
+A compiled artifact may depend on a compiler version or IR version. The runtime needs to validate artifact compatibility before loading.
 
-### Persisted state reader
+### Persisted State Readers
 
-Engine mới cần đọc state cũ hoặc chạy migration. Nếu không hỗ trợ, phải fail sớm với diagnostic rõ thay vì load một phần rồi crash khi resume.
+A new engine needs to read old state or run migrations. If unsupported, it must fail early with clear diagnostics rather than partially loading and crashing on resume.
 
-### Plugin API compatibility
+### Plugin API Compatibility
 
-Plugin cần khai báo version/range tương thích. Engine startup có thể kiểm tra plugin descriptor trước khi initialize.
+Plugins must declare compatible versions/ranges. Engine startup can verify plugin descriptors before initialization.
 
-### Rolling deployment
+### Rolling Deployments
 
-Trong lúc rollout, hai engine version có thể chạy đồng thời. Queue message, state và schema phải tương thích trong thời gian overlap.
+During a rollout, two engine versions may run concurrently. Queue messages, state, and schemas must be compatible during the overlap window.
 
-### Runtime bug fix
+### Runtime Bug Fixes
 
-Bug fix có thể thay đổi behavior của chương trình từng phụ thuộc vào bug cũ. Release note cần phân biệt intended correction và compatibility impact.
+Bug fixes can change the behavior of programs that previously relied on an old bug. Release notes must distinguish intended corrections from compatibility impacts.
 
-## 14. Dependency versioning và package management
+## 14. Dependency Versioning and Package Management
 
-DSL modules thường import function library, custom type, plugin hoặc schema package.
+DSL modules often import function libraries, custom types, plugins, or schema packages.
 
-### Exact pinning
+### Exact Pinning
 
-Pin chính xác version giúp build và execution tái lập:
+Pinning exact versions makes builds and executions reproducible:
 
 ~~~text
 dependency "commerce-types" version "3.2.1";
 dependency "tax-functions" version "1.7.0";
 ~~~
 
-### Version range
+### Version Ranges
 
-Range như 3.x có thể linh hoạt nhưng kết quả resolution thay đổi theo thời điểm nếu dependency mới được publish. Build cần lockfile hoặc resolved dependency manifest.
+Ranges like `3.x` provide flexibility, but resolution outcomes change over time if new dependencies are published. Builds need a lockfile or resolved dependency manifest.
 
-### Lockfile
+### Lockfiles
 
-Lockfile ghi exact artifact/version/hash đã resolve. Nó giúp môi trường developer, CI và production dùng cùng dependency graph.
+A lockfile records the exact resolved artifact, version, and hash. It ensures developer environments, CI, and production use the same dependency graph.
 
-### Transitive dependency
+### Transitive Dependencies
 
-Package A phụ thuộc B; package B phụ thuộc C. Resolver cần phát hiện conflict nếu A yêu cầu C v1 còn B yêu cầu C v2 và runtime không hỗ trợ cả hai.
+Package A depends on B; package B depends on C. The resolver must detect conflicts if A requires C v1 while B requires C v2 and the runtime does not support both.
 
-### Dependency graph
+### Dependency Graph
 
-Graph cần được resolve deterministically. Cần policy về nearest version, highest compatible version hoặc conflict failure.
+The graph must be resolved deterministically. A clear policy is needed for nearest version, highest compatible version, or conflict failure.
 
-### Reproducible build
+### Reproducible Builds
 
-Build artifact nên ghi compiler, plugin, library, grammar và dependency hashes. Nếu package registry thay đổi nội dung dưới cùng version, hash verification sẽ phát hiện.
+Build artifacts should record compiler, plugin, library, grammar, and dependency hashes. If a package registry alters content under the same version, hash verification will detect it.
 
-### Supply chain
+### Supply Chain
 
-Chỉ resolve artifact từ registry được tin cậy, xác minh signature/provenance khi cần và có quy trình thu hồi dependency có lỗ hổng.
+Resolve artifacts only from trusted registries, verify signatures/provenance where required, and maintain a process to revoke vulnerable dependencies.
 
-## 15. Version range và compatibility policy
+## 15. Version Ranges and Compatibility Policies
 
-Version range mô tả tập version được chấp nhận, nhưng cú pháp và semantics khác nhau giữa package manager.
+Version ranges describe sets of accepted versions, though syntax and semantics vary across package managers.
 
-Ví dụ minh họa:
+Illustrative examples:
 
 ~~~text
 >= 2.3.0 and < 3.0.0
@@ -590,156 +590,156 @@ Ví dụ minh họa:
 ~2.3.0
 ~~~
 
-### Caret range
+### Caret Ranges
 
-Trong nhiều hệ sinh thái, caret cho phép update tương thích theo SemVer. Cần hiểu chính xác behavior với version 0.x và prerelease của package manager đang dùng.
+In many ecosystems, a caret permits compatible updates according to SemVer. You must understand the exact behavior for `0.x` versions and prereleases in the package manager in use.
 
-### Tilde range
+### Tilde Ranges
 
-Thường giới hạn update trong một minor line, nhưng behavior phụ thuộc tool.
+Usually restricts updates within a minor line, though exact behavior depends on the tool.
 
-### Exact version
+### Exact Versions
 
-Exact pin phù hợp cho runtime production hoặc build reproducible, đổi lại cần quy trình update chủ động.
+Exact pins suit production runtimes or reproducible builds, in exchange for requiring an active update workflow.
 
-### Compatibility declaration
+### Compatibility Declarations
 
-Package có thể khai báo:
+A package may declare:
 - Supported engine range.
 - Supported language range.
 - Plugin API range.
 - Schema dependency range.
 - Runtime state format range.
 
-### Resolver behavior
+### Resolver Behavior
 
-Khi không có version thỏa range, resolver nên fail rõ và chỉ ra dependency conflict. Không âm thầm chọn version gần nhất nếu điều đó có thể đổi semantics.
+When no version satisfies a range, the resolver should fail explicitly and pinpoint the dependency conflict. Do not silently select the nearest version if doing so could alter semantics.
 
-### Locking resolved graph
+### Locking the Resolved Graph
 
-Sau resolution, lưu lockfile hoặc deployment manifest để môi trường khác không resolve lại theo registry state mới.
+After resolution, save a lockfile or deployment manifest so other environments do not re-resolve against newer registry state.
 
-## 16. Migration strategy
+## 16. Migration Strategy
 
-Migration chuyển source, schema, persisted state hoặc dependency từ version cũ sang version mới.
+Migration transitions source, schemas, persisted state, or dependencies from an old version to a new version.
 
-### Source migration
+### Source Migration
 
-Có thể đổi keyword, syntax, import path hoặc expression structure. Tool migration nên tạo source mới có thể review và lưu mapping từ vị trí cũ sang vị trí mới.
+May change keywords, syntax, import paths, or expression structures. Migration tools should produce reviewable new source and preserve mappings from old locations to new locations.
 
-### Data migration
+### Data Migration
 
-Chuyển record/schema cũ sang cấu trúc mới. Cần xử lý null, default, invalid historical data và data loss.
+Converts old records/schemas to new structures. Must handle nulls, defaults, invalid historical data, and potential data loss.
 
-### Runtime state migration
+### Runtime State Migration
 
-Chuyển process instance đang chạy sang state format hoặc definition mới. Cần mapping current step, variables, pending timer, task và compensation state.
+Transitions in-flight process instances to a new state format or definition. Requires mapping current steps, variables, pending timers, tasks, and compensation state.
 
-### Dependency migration
+### Dependency Migration
 
-Thay package/plugin version, cập nhật lockfile và kiểm tra transitive compatibility.
+Updates package/plugin versions, refreshes lockfiles, and checks transitive compatibility.
 
-### Expand and contract
+### Expand and Contract
 
-Một chiến lược database/API phổ biến:
-1. Thêm cấu trúc mới trong khi giữ cấu trúc cũ.
-2. Deploy producer có thể ghi cả hai representation hoặc dual-read.
-3. Chuyển consumer sang cấu trúc mới.
-4. Backfill dữ liệu lịch sử.
-5. Ngừng ghi cấu trúc cũ.
-6. Xóa cấu trúc cũ trong release sau.
+A common database/API strategy:
+1. Add the new structure while keeping the old structure.
+2. Deploy producers capable of dual-writing both representations or consumers capable of dual-reading.
+3. Switch consumers to the new structure.
+4. Backfill historical data.
+5. Stop writing the old structure.
+6. Remove the old structure in a later release.
 
-### Migration idempotency
+### Migration Idempotency
 
-Chạy migration hai lần không được làm hỏng dữ liệu hoặc tạo duplicate. Dùng migration ID, checkpoint và transactional batch.
+Running a migration twice must not corrupt data or create duplicates. Use migration IDs, checkpoints, and transactional batches.
 
-### Migration validation
+### Migration Validation
 
-Sau migration, kiểm tra record count, invariant, checksum hoặc sample semantic comparison. Cần có report record lỗi và cách retry.
+After migration, verify record counts, invariants, checksums, or sample semantic comparisons. Provide error reporting for failed records and a retry mechanism.
 
 ### Rollback
 
-Rollback code không nhất thiết rollback dữ liệu. Với migration một chiều, có thể cần forward-fix hoặc compatibility reader thay vì reverse migration.
+Rolling back code does not necessarily roll back data. For one-way migrations, a forward fix or compatibility reader may be needed instead of a reverse migration.
 
-## 17. Versioning và deployment strategy
+## 17. Versioning and Deployment Strategy
 
-Cách deploy quyết định nhiều version có thể cùng tồn tại bao lâu.
+The deployment method determines how long multiple versions can coexist.
 
-### Big-bang upgrade
+### Big-Bang Upgrade
 
-Tất cả producer/consumer được nâng cùng lúc. Dễ hiểu nhưng thường khó trong hệ thống lớn và có downtime risk.
+All producers and consumers are upgraded simultaneously. Easy to conceptualize, but often difficult in large systems and carries downtime risk.
 
-### Rolling upgrade
+### Rolling Upgrade
 
-Thay từng instance dần. Trong thời gian chuyển tiếp, old/new version cùng chạy; contract phải hỗ trợ overlap.
+Replaces instances gradually. During the transition, old and new versions run concurrently; contracts must support overlap.
 
-### Blue-green deployment
+### Blue-Green Deployment
 
-Dựng environment mới, kiểm tra readiness, chuyển traffic rồi drain environment cũ. Cần kiểm soát message ownership và active execution.
+Provisions a new environment, verifies readiness, switches traffic, and drains the old environment. Requires managing message ownership and active executions.
 
-### Canary release
+### Canary Release
 
-Chuyển một tỷ lệ nhỏ traffic hoặc tenant sang version mới. So sánh error rate, latency và business outcome trước khi mở rộng.
+Routes a small percentage of traffic or a subset of tenants to the new version. Compares error rates, latency, and business outcomes before expanding.
 
-### Shadow execution
+### Shadow Execution
 
-Chạy version mới trên bản sao input để so sánh output, không phát side effect thật. Hữu ích với rule engine và decision DSL.
+Runs the new version on a copy of inputs to compare outputs without emitting real side effects. Useful for rule engines and decision DSLs.
 
-### Feature flag
+### Feature Flags
 
-Bật feature mới theo tenant hoặc cohort. Flag cần được version hóa/pin nếu nó ảnh hưởng semantics của execution lâu dài.
+Enables new features per tenant or cohort. Flags must be versioned/pinned if they affect the semantics of long-running executions.
 
-### Rollback window
+### Rollback Window
 
-Giữ artifact, schema và runtime state compatibility đủ lâu để rollback. Không xóa version cũ ngay khi deployment mới thành công.
+Maintain artifact, schema, and runtime state compatibility long enough to roll back. Do not delete old versions immediately after a new deployment succeeds.
 
-## 18. Deprecation và end-of-life
+## 18. Deprecation and End-of-Life
 
-Deprecation là thông báo một feature/version sẽ bị ngừng hỗ trợ trong tương lai.
+Deprecation announces that a feature/version will lose support in the future.
 
-### Deprecation lifecycle
+### Deprecation Lifecycle
 
-Có thể dùng các trạng thái:
+Statuses may include:
 - Active.
 - Deprecated.
 - Sunset scheduled.
 - Read-only/maintenance.
 - Retired.
 
-### Deprecation metadata
+### Deprecation Metadata
 
-Một field/function/keyword có thể ghi:
-- Version được deprecated.
+A field/function/keyword may record:
+- Version in which it was deprecated.
 - Replacement.
 - Planned removal version/date.
 - Migration guide.
 - Owner/contact.
 
-### Warning
+### Warnings
 
-Compiler hoặc validator có thể cảnh báo khi source dùng deprecated syntax. Warning nên có code ổn định để CI có thể cấu hình policy.
+The compiler or validator can warn when source uses deprecated syntax. Warnings should have stable codes so CI can configure policies.
 
-### Usage telemetry
+### Usage Telemetry
 
-Đếm consumer hoặc definition còn dùng feature cũ giúp quyết định thời điểm sunset. Telemetry phải tôn trọng privacy và access policy.
+Counting consumers or definitions still using an old feature helps decide sunset timing. Telemetry must respect privacy and access policies.
 
-### Sunset notice
+### Sunset Notice
 
-Thông báo cần nêu ngày ngừng hỗ trợ, ảnh hưởng, replacement và cách kiểm tra usage.
+Notices should specify the end-of-support date, impact, replacement, and how to check usage.
 
 ### Retention
 
-Một version retired khỏi việc tạo execution mới vẫn có thể cần giữ để đọc historical data hoặc audit.
+A version retired from starting new executions may still need to be retained for reading historical data or auditing.
 
-### Long-lived consumer
+### Long-Lived Consumers
 
-Không giả định mọi consumer nâng cấp ngay. Có thể cần adapter, compatibility endpoint hoặc hỗ trợ extended maintenance cho nhóm có lịch deploy chậm.
+Do not assume every consumer upgrades immediately. Adapters, compatibility endpoints, or extended maintenance support may be needed for teams with slow deployment schedules.
 
-## 19. Reproducibility, audit và provenance
+## 19. Reproducibility, Audit, and Provenance
 
-Versioning có giá trị khi có thể tái dựng chính xác môi trường đã tạo ra kết quả.
+Versioning is valuable when you can accurately reconstruct the environment that produced a result.
 
-Một execution record có thể lưu:
+An execution record may store:
 
 ~~~json
 {
@@ -762,99 +762,99 @@ Một execution record có thể lưu:
 }
 ~~~
 
-### Artifact immutability
+### Artifact Immutability
 
-Lưu artifact hoặc content hash. Version label đơn thuần không đủ nếu registry cho phép overwrite.
+Store the artifact or its content hash. A version label alone is insufficient if the registry allows overwrites.
 
-### Environment fingerprint
+### Environment Fingerprint
 
-Ghi configuration fingerprint, plugin versions, feature flags và relevant runtime options. Không đưa secret vào fingerprint record.
+Record configuration fingerprints, plugin versions, feature flags, and relevant runtime options. Never include secrets in fingerprint records.
 
 ### Replay
 
-Replay cần cùng definition, language semantics, dependency, input và deterministic environment. Nếu có external side effect, replay nên dùng simulation/fake service hoặc read-only mode.
+Replay requires the same definition, language semantics, dependencies, inputs, and a deterministic environment. If external side effects exist, replay should use simulation/mock services or read-only mode.
 
 ### Auditability
 
-Decision log có thể lưu engine/definition/schema version để giải thích vì sao một kết quả được tạo tại thời điểm đó.
+Decision logs can record engine/definition/schema versions to explain why a result was produced at that point in time.
 
 ### Provenance
 
-Ghi source repository, commit, build pipeline, signer và publish actor. Điều này giúp xác định artifact đến từ đâu.
+Record the source repository, commit, build pipeline, signer, and publishing actor. This establishes where an artifact originated.
 
-## 20. Versioning cho database và persisted execution state
+## 20. Versioning for Databases and Persisted Execution State
 
-Database schema và workflow state có yêu cầu riêng.
+Database schemas and workflow states have specific requirements.
 
-### Database migration version
+### Database Migration Version
 
-Migration tool thường lưu migration ID đã áp dụng. Migration phải có thứ tự rõ và được review.
+Migration tools typically record applied migration IDs. Migrations must have an explicit ordering and undergo review.
 
-### State serialization version
+### State Serialization Version
 
-Một workflow instance có thể lưu JSON/bytes của variables, step position và timer. Envelope cần state format version để engine biết cách decode.
+A workflow instance may store JSON/bytes for variables, step positions, and timers. The envelope needs a state format version so the engine knows how to decode it.
 
-### Reader/writer compatibility
+### Reader/Writer Compatibility
 
-Có thể triển khai reader mới trước, sau đó writer mới. Trong rolling upgrade, old reader có thể gặp state mới nếu writer rollout trước; thứ tự deploy phải được thiết kế.
+New readers can be deployed first, followed by new writers. During a rolling upgrade, old readers might encounter new state if writers roll out first; deployment order must be designed intentionally.
 
-### Lazy migration
+### Lazy Migration
 
-Có thể migrate record khi được đọc hoặc resume. Cách này giảm migration batch lớn nhưng làm runtime path phức tạp và cần theo dõi số record còn cũ.
+Records can be migrated when read or resumed. This avoids large batch migrations but complicates the runtime path and requires tracking how many old records remain.
 
-### Eager migration
+### Eager Migration
 
-Migrate toàn bộ dữ liệu trước khi switch runtime. Dễ vận hành sau khi hoàn tất nhưng có thể tốn thời gian và cần downtime/dual-write strategy.
+Migrate all data before switching the runtime. Easier to operate once complete, but can take significant time and require downtime or a dual-write strategy.
 
-### Mixed-version state
+### Mixed-Version State
 
-Nếu nhiều engine version cùng xử lý partition, cần bảo đảm không có writer tạo state mà reader khác không hiểu.
+If multiple engine versions process a partition concurrently, ensure no writer produces state that other readers cannot understand.
 
-### Checkpoint migration
+### Checkpoint Migration
 
-Nếu execution có checkpoint, migration cần cập nhật checkpoint và event sequence nhất quán để recovery không replay sai.
+If an execution uses checkpoints, migrations must update checkpoints and event sequences consistently so recovery does not replay incorrectly.
 
-## 21. Compatibility testing
+## 21. Compatibility Testing
 
-Compatibility không nên chỉ được suy luận từ version number.
+Compatibility should never be inferred solely from version numbers.
 
-### Schema compatibility check
+### Schema Compatibility Checks
 
-So schema mới với schema đã publish theo backward/forward/full policy.
+Compare new schemas against published schemas under backward/forward/full compatibility policies.
 
-### Source compatibility test
+### Source Compatibility Tests
 
-Parse/type-check corpus DSL cũ bằng compiler mới. Lưu AST/semantic snapshot để phát hiện thay đổi ngoài dự kiến.
+Parse and type-check an old DSL corpus using the new compiler. Save AST/semantic snapshots to detect unexpected changes.
 
-### Behavioral regression
+### Behavioral Regression
 
-Chạy definition và input đại diện qua runtime cũ và mới, so outcome/event trace theo policy.
+Run representative definitions and inputs through old and new runtimes, comparing outcomes/event traces according to policy.
 
-### Plugin compatibility
+### Plugin Compatibility
 
-Load plugin cũ trong runtime mới và chạy lifecycle/extension tests.
+Load old plugins in the new runtime and run lifecycle/extension tests.
 
-### Persisted state compatibility
+### Persisted State Compatibility
 
-Tạo state bằng engine cũ, đọc/resume bằng engine mới. Kiểm tra state và side effect không bị mất/lặp.
+Create state with the old engine and read/resume it with the new engine. Verify that state and side effects are neither lost nor duplicated.
 
-### Consumer-driven contract test
+### Consumer-Driven Contract Tests
 
-Consumer mô tả assumptions về API/schema; producer chạy test để xác nhận contract vẫn đáp ứng.
+Consumers describe their assumptions about the API/schema; producers run tests to confirm the contract still holds.
 
-### Compatibility matrix automation
+### Compatibility Matrix Automation
 
-CI có thể kiểm tra các cặp producer/consumer version được hỗ trợ. Matrix cần giới hạn ở các combination thực sự có thể triển khai cùng nhau.
+CI can test supported producer/consumer version pairs. The matrix should be bounded to combinations that can genuinely be deployed together.
 
-### Negative compatibility tests
+### Negative Compatibility Tests
 
-Xác nhận engine từ chối rõ ràng version không hỗ trợ, plugin không tương thích hoặc state không thể migrate; không được parse một phần rồi chạy sai.
+Verify that the engine explicitly rejects unsupported versions, incompatible plugins, or unmigratable state; it must never partially parse and run incorrectly.
 
-## 22. Version resolution trong DSL project
+## 22. Version Resolution in a DSL Project
 
-Một project DSL có thể cần lock language, module và runtime version.
+A DSL project may need to lock language, module, and runtime versions.
 
-Ví dụ manifest minh họa:
+Illustrative manifest example:
 
 ~~~yaml
 project:
@@ -873,67 +873,67 @@ definitions:
       Order: "3"
 ~~~
 
-### Resolution phase
+### Resolution Phase
 
-Resolver đọc manifest, tìm artifact, kiểm tra range, giải dependency graph và tạo lockfile.
+The resolver reads the manifest, locates artifacts, checks ranges, solves the dependency graph, and generates a lockfile.
 
-### Lockfile
+### Lockfiles
 
-Lockfile ghi version chính xác, hash và source registry. Developer và CI dùng cùng lockfile để tránh resolution drift.
+The lockfile records exact versions, hashes, and source registries. Developers and CI use the same lockfile to prevent resolution drift.
 
-### Language/runtime compatibility
+### Language/Runtime Compatibility
 
-Manifest có thể pin language version và engine range. Engine phải kiểm tra combination đó được hỗ trợ trước khi start.
+The manifest can pin the language version and engine range. The engine must verify that the combination is supported before starting.
 
-### Environment override
+### Environment Overrides
 
-Không nên để production tự động dùng latest package nếu project yêu cầu reproducibility. Override phải có explicit release/deployment change.
+Do not let production automatically pull `latest` packages if the project requires reproducibility. Overrides must go through explicit release/deployment changes.
 
-### Multiple environments
+### Multiple Environments
 
-Dev/staging/prod có thể dùng cùng definition revision nhưng config khác nhau. Nếu config ảnh hưởng semantics, cần ghi config version/fingerprint vào execution metadata.
+Dev/staging/prod may run the same definition revision with different configs. If config affects semantics, record the config version/fingerprint in execution metadata.
 
-## 23. Versioning và semantic change trong DSL
+## 23. Versioning and Semantic Changes in DSLs
 
-Không phải mọi thay đổi grammar đều là thay đổi semantics, và ngược lại.
+Not every grammar change is a semantic change, and vice versa.
 
-### Keyword addition
+### Keyword Additions
 
-Thêm keyword mới có thể xung đột identifier cũ. Contextual keyword hoặc language version có thể giảm breaking impact.
+Adding a new keyword can conflict with old identifiers. Contextual keywords or language versions can reduce breaking impact.
 
-### Operator precedence
+### Operator Precedence
 
-Thay precedence làm AST thay đổi dù source vẫn hợp lệ. Có thể yêu cầu language version mới hoặc cảnh báo migration.
+Changing precedence alters the AST even though the source remains valid. This may require a new language version or migration warnings.
 
-### Default behavior
+### Default Behavior
 
-Đổi default timeout, null handling hoặc retry policy có thể đổi behavior của source không khai báo option. Default cần được xem như contract.
+Changing default timeouts, null handling, or retry policies can alter the behavior of source that omits those options. Defaults must be treated as part of the contract.
 
-### Built-in function
+### Built-In Functions
 
-Đổi implementation hoặc return type của built-in function có thể phá source. Library version hoặc language version cần pin.
+Changing the implementation or return type of a built-in function can break source. Library versions or language versions need pinning.
 
-### Numeric semantics
+### Numeric Semantics
 
-Overflow, rounding, division precision và comparison semantics phải ổn định hoặc được version hóa.
+Overflow, rounding, division precision, and comparison semantics must remain stable or be versioned.
 
-### Null/truthiness semantics
+### Null/Truthiness Semantics
 
-Thay cách xử lý null, missing hoặc truthiness có thể ảnh hưởng hàng loạt rule/condition. Đây là semantic breaking change.
+Changing how null, missing values, or truthiness are handled can affect wide swaths of rules/conditions. This is a semantic breaking change.
 
-### Evaluation order
+### Evaluation Order
 
-Thay thứ tự evaluation có thể đổi side effect. Không nên xem đây là optimization vô hại.
+Changing evaluation order can alter side effects. Do not treat this as a harmless optimization.
 
-### Runtime default library
+### Runtime Default Libraries
 
-Engine có thể load built-in library mới theo engine release. Nếu kết quả cần reproducible, dependency version cần pin riêng.
+An engine might load a new built-in library per engine release. If results must be reproducible, dependency versions need independent pinning.
 
-## 24. Versioning API và schema trong quá trình migration
+## 24. API and Schema Versioning During Migration
 
-Một thay đổi thường đi qua nhiều bước.
+A change often proceeds across multiple steps.
 
-Ví dụ đổi response field total từ number sang Money object:
+For example, changing a response field `total` from a number to a `Money` object:
 
 ~~~json
 {
@@ -944,108 +944,108 @@ Ví dụ đổi response field total từ number sang Money object:
 }
 ~~~
 
-Có thể triển khai:
-1. Thêm field mới totalMoney trong response cũ.
-2. Giữ total cũ trong thời gian chuyển tiếp.
-3. Cập nhật client mới để ưu tiên totalMoney.
-4. Theo dõi usage của total cũ.
-5. Công bố sunset.
-6. Tạo API major version mới hoặc bỏ field cũ theo policy.
+This can be rolled out as:
+1. Add a new `totalMoney` field to the existing response.
+2. Keep the old `total` field during the transition period.
+3. Update new clients to prefer `totalMoney`.
+4. Monitor usage of the old `total` field.
+5. Announce the sunset date.
+6. Create a new major API version or drop the old field per policy.
 
-### Dual field
+### Dual Fields
 
-Dual field dễ migrate nhưng có thể gây mismatch. Cần xác định field nào authoritative và có kiểm tra hai field tương đương không.
+Dual fields make migration easier but risk mismatches. Define which field is authoritative and verify whether the two fields remain equivalent.
 
-### Adapter layer
+### Adapter Layer
 
-Server có thể chuyển internal model mới sang response cũ cho client legacy. Adapter cần test và có ngày sunset.
+The server can map the new internal model to the old response for legacy clients. Adapters require tests and a sunset date.
 
-### Consumer migration order
+### Consumer Migration Order
 
-Nếu producer phát field mới trước khi consumer hiểu nó, consumer strict có thể fail. Nếu consumer deploy trước, nó cần fallback khi producer chưa gửi field mới.
+If a producer emits a new field before consumers understand it, strict consumers may fail. If consumers deploy first, they must fall back when the producer has not yet sent the new field.
 
-### Contract ownership
+### Contract Ownership
 
-Producer chịu trách nhiệm phát hành schema/API; consumer chịu trách nhiệm nâng cấp client. Cần thống nhất timeline và xác nhận readiness trước khi remove old contract.
+The producer is responsible for publishing the schema/API; the consumer is responsible for upgrading clients. Agree on a timeline and confirm readiness before removing the old contract.
 
-## 25. Versioning và security
+## 25. Versioning and Security
 
-Versioning cũng ảnh hưởng security posture.
+Versioning also affects security posture.
 
-### Vulnerable dependency
+### Vulnerable Dependencies
 
-Một package version có lỗ hổng cần được thay thế. Version pinning không có nghĩa giữ mãi version cũ; cần security update process.
+A package version with a vulnerability must be replaced. Version pinning does not mean keeping old versions forever; a security update process is essential.
 
 ### Revocation
 
-Registry có thể đánh dấu artifact bị thu hồi do compromised hoặc lỗi nghiêm trọng. Runtime cần policy chặn load version mới hoặc tiếp tục instance đã chạy.
+A registry may mark an artifact as revoked due to compromise or severe defects. The runtime needs a policy on blocking new loads versus continuing already running instances.
 
-### Signature verification
+### Signature Verification
 
-Verify signature/provenance trước khi load plugin hoặc executable artifact. Hash chỉ kiểm tra integrity nếu expected hash đến từ nguồn tin cậy.
+Verify signatures/provenance before loading plugins or executable artifacts. Hashes only verify integrity if the expected hash comes from a trusted source.
 
-### Security policy version
+### Security Policy Versions
 
-Authorization policy hoặc schema redaction policy có thể có version riêng. Audit record cần biết policy nào được áp dụng.
+Authorization policies or schema redaction policies may have their own versions. Audit records need to know which policy was applied.
 
-### Historical replay
+### Historical Replay
 
-Replay không nên tái kích hoạt secret hoặc side effect theo quyền hiện tại một cách vô kiểm soát. Dùng replay mode với capability hạn chế.
+Replays should not uncontrollably re-trigger secrets or side effects under current permissions. Use a replay mode with restricted capabilities.
 
-### End-of-life và patch support
+### End-of-Life and Patch Support
 
-Một version cũ có thể không còn nhận feature nhưng vẫn cần security patch trong maintenance window. Công bố support policy rõ.
+An older version may stop receiving features while still needing security patches during a maintenance window. Publish a clear support policy.
 
-## 26. SemVer và các mô hình version khác
+## 26. SemVer and Other Version Models
 
-SemVer không phải lựa chọn duy nhất.
+SemVer is not the only option.
 
-| Mô hình | Đặc điểm | Phù hợp |
+| Model | Characteristics | Suitable for |
 |---|---|---|
-| Semantic versioning | MAJOR.MINOR.PATCH theo compatibility intent. | Library, runtime và package. |
-| Date-based version | Dựa trên ngày/tháng phát hành. | API hoặc service release theo lịch. |
-| Monotonic revision | Số tăng dần theo definition change. | Workflow/rule revision. |
-| Content-addressed | Identity từ hash nội dung. | Immutable artifact, build cache. |
-| Calendar versioning | Năm/tháng hoặc năm/tháng/ngày. | Product release train. |
-| Schema ID registry | ID do registry cấp, version metadata đi kèm. | Event/schema serialization. |
+| Semantic versioning | MAJOR.MINOR.PATCH indicating compatibility intent. | Libraries, runtimes, and packages. |
+| Date-based version | Based on release date/month. | Scheduled API or service releases. |
+| Monotonic revision | Incrementing number per definition change. | Workflow/rule revisions. |
+| Content-addressed | Identity derived from content hash. | Immutable artifacts, build caches. |
+| Calendar versioning | Year/month or year/month/day. | Product release trains. |
+| Schema ID registry | Registry-issued ID paired with version metadata. | Event/schema serialization. |
 
-### Date-based version
+### Date-Based Versions
 
-Ví dụ 2026-11 hoặc 2026.11.15. Cần quy định timezone/cutoff và không suy ra compatibility chỉ từ ngày mới hơn.
+For example, `2026-11` or `2026.11.15`. Define timezone/cutoff rules and do not infer compatibility merely from a newer date.
 
-### Monotonic revision
+### Monotonic Revisions
 
-Revision 8 lớn hơn revision 7 nhưng không cho biết mức độ tương thích. Cần release notes và compatibility metadata.
+Revision 8 is newer than revision 7, but that does not indicate compatibility level. Release notes and compatibility metadata are needed.
 
-### Content-addressed identity
+### Content-Addressed Identity
 
-Hash xác định nội dung bất biến. Nhưng hash không diễn tả thứ tự, compatibility hay ý nghĩa nghiệp vụ; thường kết hợp version label.
+Hashes identify immutable content. However, hashes do not convey ordering, compatibility, or business meaning; they are commonly paired with version labels.
 
-### Kết hợp mô hình
+### Combining Models
 
-Một definition có thể có revision 7 và content hash; engine có SemVer; API dùng major version; schema registry cấp schema ID. Đây là điều bình thường nếu mỗi loại identity có vai trò rõ.
+A definition may have revision 7 and a content hash; the engine uses SemVer; the API uses major versions; and the schema registry issues schema IDs. This is completely normal when each identity type has a clear role.
 
-## 27. Quy trình phát hành version mới
+## 27. Releasing a New Version
 
-Một release process nên kiểm tra cả artifact và consumer impact.
+A release process should verify both artifact integrity and consumer impact.
 
-1. Xác định thay đổi và loại version bị ảnh hưởng.
-2. Phân loại additive, compatible, breaking, semantic hoặc operational change.
-3. Cập nhật schema/language/API version theo policy.
-4. Tạo migration guide và deprecation notice nếu cần.
-5. Chạy parser/semantic regression corpus.
-6. Chạy schema/API compatibility checks.
-7. Kiểm tra plugin/dependency compatibility.
-8. Tạo immutable artifact và content hash.
-9. Publish lên registry/package repository.
-10. Deploy theo canary/rolling/blue-green policy.
-11. Theo dõi error, latency, business outcome và consumer usage.
-12. Mở rộng rollout hoặc rollback theo điều kiện đã định.
-13. Ghi release metadata và support lifecycle.
+1. Identify the changes and affected version types.
+2. Classify additive, compatible, breaking, semantic, or operational changes.
+3. Update schema/language/API versions per policy.
+4. Create migration guides and deprecation notices if needed.
+5. Run parser/semantic regression corpora.
+6. Run schema/API compatibility checks.
+7. Check plugin/dependency compatibility.
+8. Produce immutable artifacts and content hashes.
+9. Publish to the registry/package repository.
+10. Deploy according to canary/rolling/blue-green policy.
+11. Monitor errors, latency, business outcomes, and consumer usage.
+12. Expand rollout or roll back according to defined criteria.
+13. Record release metadata and support lifecycle.
 
-### Release notes
+### Release Notes
 
-Release note cần nêu:
+Release notes should cover:
 - Added features.
 - Changed behavior.
 - Deprecated features.
@@ -1055,17 +1055,17 @@ Release note cần nêu:
 - Known limitations.
 - Security fixes.
 
-### Release approval
+### Release Approval
 
-Breaking change có thể cần review từ owner, consumer team, security và data governance tùy contract.
+Breaking changes may require review from owners, consumer teams, security, and data governance depending on the contract.
 
-### Release channel
+### Release Channels
 
-Có thể có stable, preview, beta hoặc LTS. Consumer cần biết channel nào được dùng trong production.
+Channels may include stable, preview, beta, or LTS. Consumers must know which channel is approved for production.
 
-## 28. Java: biểu diễn version và compatibility metadata
+## 28. Java: Representing Version and Compatibility Metadata
 
-Một model đơn giản có thể tách version của các thành phần:
+A simple model can separate versions by component:
 
 ~~~java
 public record RuntimeCompatibility(
@@ -1091,15 +1091,15 @@ public record ExecutionMetadata(
 ) {}
 ~~~
 
-Model này giúp lưu version metadata cùng execution. Trong implementation thực tế, nên dùng type chuyên biệt cho version thay vì String tự do để parse, compare và validate range an toàn hơn.
+This model helps persist version metadata alongside executions. In real implementations, use dedicated version types rather than free-form `String`s so parsing, comparison, and range validation are safer.
 
-### Version value object
+### Version Value Object
 
-Một Version value object có thể parse major/minor/patch, prerelease và build metadata. Không nên so sánh version bằng lexical string; ví dụ 2.10.0 lớn hơn 2.9.0 dù string sorting có thể cho kết quả ngược.
+A `Version` value object can parse major/minor/patch, prerelease, and build metadata. Avoid lexical string comparisons; for example, `2.10.0` is greater than `2.9.0`, whereas string sorting yields the opposite result.
 
-### Compatibility service
+### Compatibility Service
 
-Một service có thể kiểm tra runtime hỗ trợ language version, plugin API range và state format version trước khi load.
+A service can verify that the runtime supports the language version, plugin API range, and state format version before loading.
 
 ~~~java
 CompatibilityResult check(
@@ -1110,127 +1110,126 @@ CompatibilityResult check(
 }
 ~~~
 
-### Explicit failure
+### Explicit Failure
 
-Nếu version không tương thích, trả diagnostic gồm component, requested version, supported range và remediation. Không tự động hạ version mà không thông báo.
+If versions are incompatible, return diagnostics listing the component, requested version, supported range, and remediation. Never silently downgrade versions without notification.
 
-## 29. Observability cho version adoption
+## 29. Observability for Version Adoption
 
-Versioning cần dữ liệu để biết consumer đã chuyển đổi đến đâu.
+Versioning requires data to track how far consumers have transitioned.
 
-### Version usage metrics
+### Version Usage Metrics
 
-Theo dõi:
-- Active execution theo definition revision.
-- Request count theo API version.
-- Event consumer theo schema version.
-- Plugin version đang load.
-- Persisted state còn ở format cũ.
-- Deprecated keyword/function usage.
-- Migration success/failure.
+Track:
+- Active executions by definition revision.
+- Request counts by API version.
+- Event consumers by schema version.
+- Loaded plugin versions.
+- Persisted state still in old formats.
+- Usage of deprecated keywords/functions.
+- Migration successes/failures.
 
-### Consumer inventory
+### Consumer Inventory
 
-Catalog ghi service, team, environment và version dependency. Nó giúp xác định ai cần được thông báo trước sunset.
+A catalog records services, teams, environments, and version dependencies. It identifies whom to notify before a sunset.
 
-### Migration progress
+### Migration Progress
 
-Dashboard có thể hiển thị số record đã migrate, số record còn cũ, error count và throughput.
+Dashboards can display migrated record counts, remaining legacy records, error counts, and throughput.
 
-### Sunset readiness
+### Sunset Readiness
 
-Chỉ remove old version khi usage đã về mức cho phép, consumer owner xác nhận và fallback policy sẵn sàng.
+Remove an old version only when usage drops within acceptable bounds, consumer owners confirm, and fallback policies are ready.
 
-### Avoid sensitive labels
+### Avoid Sensitive Labels
 
-Metric label không nên chứa arbitrary tenant ID hoặc user data nếu cardinality cao hoặc có thể tiết lộ thông tin. Dùng aggregation và controlled dimensions.
+Metric labels should not contain arbitrary tenant IDs or user data if cardinality is high or sensitive data could leak. Use aggregation and controlled dimensions.
 
-## 30. Những lỗi thường gặp trong chiến lược phiên bản
+## 30. Common Mistakes in Versioning Strategies
 
-**Dùng một version number cho mọi thứ.** Language, engine, schema và definition có lifecycle khác nhau. Tách version identity.
+**Using one version number for everything.** Language, engine, schemas, and definitions have different lifecycles. Separate version identities.
 
-**Dùng latest cho execution lịch sử.** Kết quả replay có thể đổi theo definition mới. Pin immutable revision lúc execution start.
+**Using `latest` for historical executions.** Replay results can change with new definitions. Pin immutable revisions at execution start.
 
-**Sửa artifact đã publish.** Cùng version label có nội dung khác nhau làm mất reproducibility. Publish version mới và lưu hash.
+**Modifying published artifacts.** Different content under the same version label breaks reproducibility. Publish a new version and store hashes.
 
-**Cho rằng MINOR luôn an toàn.** Consumer strict hoặc semantics hidden có thể bị phá. Chạy compatibility test với behavior thật.
+**Assuming MINOR is always safe.** Strict consumers or hidden semantics can still break. Run compatibility tests against real behavior.
 
-**Chỉ version syntax mà không version semantics.** Source vẫn parse nhưng output đổi. Ghi rõ language/runtime semantics và default behavior.
+**Versioning syntax without versioning semantics.** Source still parses while outputs change. Specify language/runtime semantics and default behaviors.
 
-**Không lưu dependency lock.** Build hôm nay và ngày mai resolve package khác nhau. Lưu lockfile/resolved manifest.
+**Not saving dependency locks.** Today's build and tomorrow's build may resolve different packages. Save lockfiles/resolved manifests.
 
-**Không có migration plan.** Consumer không biết cách chuyển field, state hoặc source. Phát hành migration guide và adapter.
+**Lacking a migration plan.** Consumers do not know how to convert fields, state, or source. Publish migration guides and adapters.
 
-**Rollback binary nhưng không rollback data.** Runtime mới có thể đã ghi state/schema mà version cũ không đọc được. Thiết kế reader/writer compatibility trước deploy.
+**Rolling back binaries without considering data.** The new runtime may have written state/schemas that the old version cannot read. Design reader/writer compatibility before deploying.
 
-**Xóa version cũ quá sớm.** Historical event hoặc long-running workflow vẫn cần artifact cũ. Retain theo dependency và audit policy.
+**Deleting old versions too early.** Historical events or long-running workflows still need old artifacts. Retain according to dependency and audit policies.
 
-**Không theo dõi consumer usage.** Team không biết ai còn dùng contract deprecated. Duy trì inventory và telemetry.
+**Not tracking consumer usage.** Teams do not know who still relies on deprecated contracts. Maintain inventories and telemetry.
 
-**Version range quá rộng.** Resolver có thể chọn dependency chưa được kiểm thử. Pin bằng lockfile và compatibility matrix.
+**Overly broad version ranges.** Resolvers may pick untested dependencies. Pin via lockfiles and compatibility matrices.
 
-**Dùng string comparison cho version.** Thứ tự version có thể sai. Parse thành structured value và compare theo precedence rules.
+**Using string comparison for versions.** Version ordering can go wrong. Parse into structured values and compare using precedence rules.
 
-**Không phân biệt API version và schema version.** Một schema có thể được chia sẻ ở nhiều endpoint. Quản lý contract theo đúng boundary.
+**Conflating API versions and schema versions.** A single schema may be shared across multiple endpoints. Manage contracts along their proper boundaries.
 
-**Không kiểm tra plugin compatibility lúc startup.** Lỗi xuất hiện khi feature được gọi lần đầu. Validate extension graph trước khi engine ready.
+**Skipping plugin compatibility checks at startup.** Errors surface only when a feature is invoked for the first time. Validate the extension graph before the engine becomes ready.
 
-## 31. Quy trình xây dựng chiến lược phiên bản
+## 31. Process for Building a Versioning Strategy
 
-Một quy trình thực tế có thể gồm:
+A practical process may include:
 
-1. **Lập inventory:** liệt kê language, definition, engine, API, schema, plugin, package, config và state format.
-2. **Xác định identity:** namespace, immutable version, content hash và owner.
-3. **Chọn version model:** SemVer, revision, date-based hoặc content-addressed theo từng loại.
-4. **Định nghĩa compatibility:** backward, forward, full, source, behavioral, wire và persistence.
-5. **Phân loại change:** additive, breaking, semantic, operational và security.
-6. **Pin dependency:** exact version hoặc range có lockfile và resolved graph.
-7. **Thiết kế migration:** source, schema, API, workflow instance và persisted state.
-8. **Thiết kế deprecation:** warning, replacement, sunset date và support window.
-9. **Tự động hóa checks:** schema compatibility, parser corpus, plugin matrix và state migration.
-10. **Lập deployment plan:** rolling, canary, blue-green, shadow hoặc coordinated release.
-11. **Ghi provenance:** engine/runtime, artifact hash, dependencies và configuration fingerprint.
-12. **Theo dõi adoption:** consumer inventory, usage metrics và migration dashboard.
-13. **Giữ rollback path:** artifact cũ, data compatibility và recovery plan.
-14. **Retire có kiểm soát:** chỉ ngừng version khi usage và retention policy cho phép.
+1. **Build an inventory:** list language, definitions, engine, APIs, schemas, plugins, packages, configs, and state formats.
+2. **Define identity:** namespaces, immutable versions, content hashes, and owners.
+3. **Choose version models:** SemVer, revisions, date-based, or content-addressed per artifact type.
+4. **Define compatibility:** backward, forward, full, source, behavioral, wire, and persistence.
+5. **Classify changes:** additive, breaking, semantic, operational, and security.
+6. **Pin dependencies:** exact versions or ranges backed by lockfiles and resolved graphs.
+7. **Design migrations:** source, schemas, APIs, workflow instances, and persisted state.
+8. **Design deprecation:** warnings, replacements, sunset dates, and support windows.
+9. **Automate checks:** schema compatibility, parser corpora, plugin matrices, and state migrations.
+10. **Create a deployment plan:** rolling, canary, blue-green, shadow, or coordinated releases.
+11. **Record provenance:** engine/runtime, artifact hashes, dependencies, and configuration fingerprints.
+12. **Track adoption:** consumer inventory, usage metrics, and migration dashboards.
+13. **Preserve a rollback path:** old artifacts, data compatibility, and recovery plans.
+14. **Retire systematically:** decommission versions only when usage and retention policies allow.
 
-## 32. Checklist trước khi phát hành version
+## 32. Pre-Release Checklist
 
-Trước khi publish một language, API, schema, definition hoặc engine version, cần xác nhận:
+Before publishing a language, API, schema, definition, or engine version, confirm:
 
-- Version thuộc đúng component và có identity ổn định không?
-- Artifact đã publish có immutable và có content hash không?
-- Language/engine/schema/plugin compatibility range có được khai báo không?
-- Thay đổi đã được phân loại về source, behavioral, wire và persistence impact chưa?
-- Consumer inventory có đầy đủ không?
-- Compatibility checks đã chạy trên version được hỗ trợ chưa?
-- Definition và execution có pin exact version không?
-- Dependency graph có lockfile/resolved manifest không?
-- Migration có idempotent, checkpoint và validation không?
-- Historical event/state còn đọc được không?
-- API/schema deprecation có replacement và sunset plan không?
-- Release notes có mô tả breaking/semantic change không?
-- Canary/shadow/rollback strategy có rõ không?
-- Security patch và artifact provenance được kiểm tra chưa?
-- Version usage metrics và migration progress có thể quan sát không?
-- Old artifact được giữ đủ lâu cho replay, audit và long-running instance không?
+- Does the version belong to the right component and have a stable identity?
+- Are published artifacts immutable and accompanied by content hashes?
+- Are language/engine/schema/plugin compatibility ranges declared?
+- Have changes been classified for source, behavioral, wire, and persistence impact?
+- Is the consumer inventory complete?
+- Have compatibility checks run across supported versions?
+- Do definitions and executions pin exact versions?
+- Does the dependency graph have a lockfile/resolved manifest?
+- Are migrations idempotent, checkpointed, and validated?
+- Can historical events/state still be read?
+- Do API/schema deprecations include replacements and sunset plans?
+- Do release notes document breaking/semantic changes?
+- Are canary/shadow/rollback strategies clearly defined?
+- Have security patches and artifact provenance been verified?
+- Are version usage metrics and migration progress observable?
+- Are old artifacts retained long enough for replay, audit, and long-running instances?
 
-## 33. Kết quả cần có sau khi thiết kế chiến lược phiên bản
+## 33. Deliverables of a Versioning Strategy
 
-Một chiến lược versioning hoàn chỉnh cho hệ sinh thái DSL thường cung cấp:
+A complete versioning strategy for a DSL ecosystem typically delivers:
 
-- **Version inventory:** language, definition, engine, API, schema, plugin, package, config và state format.
-- **Identity model:** namespace, immutable revision, SemVer/date/revision policy và content hash.
-- **Compatibility policy:** backward, forward, full, source, behavioral, wire và persistence compatibility.
-- **Change classification:** additive, breaking, semantic, operational và security changes.
-- **Dependency resolution:** version ranges, lockfile, registry, transitive dependency và deterministic resolution.
-- **Pinning model:** exact definition/schema/runtime/dependency version cho execution và build.
-- **Migration strategy:** source, API, schema, database, event và in-flight state migration.
-- **Deprecation lifecycle:** warning, replacement, sunset, support window và retirement.
-- **Deployment strategy:** rolling, blue-green, canary, shadow execution và rollback.
-- **Reproducibility/provenance:** artifact hash, engine build, dependency versions và config fingerprint.
-- **Compatibility automation:** schema/API checks, parser regression, plugin matrix và state reader tests.
-- **Adoption observability:** consumer inventory, version usage, migration progress và sunset readiness.
+- **Version inventory:** language, definitions, engine, APIs, schemas, plugins, packages, configs, and state formats.
+- **Identity model:** namespaces, immutable revisions, SemVer/date/revision policies, and content hashes.
+- **Compatibility policy:** backward, forward, full, source, behavioral, wire, and persistence compatibility.
+- **Change classification:** additive, breaking, semantic, operational, and security changes.
+- **Dependency resolution:** version ranges, lockfiles, registries, transitive dependencies, and deterministic resolution.
+- **Pinning model:** exact definition/schema/runtime/dependency versions for execution and builds.
+- **Migration strategy:** source, API, schema, database, event, and in-flight state migration.
+- **Deprecation lifecycle:** warnings, replacements, sunset dates, support windows, and retirement.
+- **Deployment strategy:** rolling, blue-green, canary, shadow execution, and rollback.
+- **Reproducibility/provenance:** artifact hashes, engine builds, dependency versions, and config fingerprints.
+- **Compatibility automation:** schema/API checks, parser regression, plugin matrices, and state reader tests.
+- **Adoption observability:** consumer inventory, version usage, migration progress, and sunset readiness.
 
-Chiến lược phiên bản giúp DSL và ứng dụng tiến hóa mà vẫn giữ được khả năng tương tác và tái lập. Cần tách version của language, definition, engine, API, schema, plugin và persisted state vì mỗi thành phần có contract riêng. Một version đã publish nên bất biến, dependency nên được resolve có lock, execution cần pin revision cụ thể và compatibility phải được kiểm chứng bằng test thay vì suy ra từ số MAJOR/MINOR/PATCH. Khi migration, deprecation, deployment overlap, rollback và retention được thiết kế cùng nhau, hệ thống có thể nâng cấp từng phần, tiếp tục xử lý dữ liệu lịch sử và kiểm soát thay đổi semantics mà không làm consumer bất ngờ.
-
+A versioning strategy enables DSLs and applications to evolve while preserving interoperability and reproducibility. Language, definition, engine, API, schema, plugin, and persisted state versions must be separated because each component has its own contract. Published versions should be immutable, dependencies resolved with locks, executions pinned to specific revisions, and compatibility verified through testing rather than inferred from MAJOR/MINOR/PATCH numbers. When migration, deprecation, deployment overlap, rollback, and retention are designed together, systems can upgrade incrementally, continue processing historical data, and control semantic changes without surprising consumers.

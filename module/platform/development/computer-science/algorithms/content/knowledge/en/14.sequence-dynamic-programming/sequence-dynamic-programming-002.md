@@ -1,141 +1,141 @@
-# Tối ưu dãy con tăng bằng tìm kiếm nhị phân
+# Optimizing Longest Increasing Subsequence with Binary Search
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Dãy con tăng dài nhất** (*Longest Increasing Subsequence*, viết tắt **LIS**) là một bài toán kinh điển của **quy hoạch động trên dãy**. Bản quy hoạch động cơ bản mất `O(n²)` thời gian. Bằng cách duy trì **giá trị kết thúc nhỏ nhất của một dãy con tăng theo từng độ dài** và dùng **tìm kiếm nhị phân**, ta cải thiện thời gian xuống `O(n log(n+1))`.
+The **Longest Increasing Subsequence** (**LIS**) is a classic problem in **sequence dynamic programming**. The basic dynamic programming version takes `O(n²)` time. By maintaining the **smallest ending value of an increasing subsequence for each length** and using **binary search**, we improve the time complexity to `O(n log(n+1))`.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phát biểu LIS chính xác, phân biệt **subsequence** và **subarray/substring**, tăng **nghiêm ngặt** và **không giảm**.
-2. Xây công thức quy hoạch động `O(n²)`, hiểu điểm nghẽn và nhận ra trạng thái có thể nén để tối ưu.
-3. Cài đặt thuật toán `tails + lower_bound` trong `O(n log(n+1))`, chứng minh bất biến và tính đúng.
-4. **Khôi phục một LIS thực sự** bằng mảng chỉ số đuôi và con trỏ phần tử trước, thay vì nhầm mảng `tails` với đáp án.
-5. Xử lý phần tử trùng, số âm, mảng rỗng, các cực trị của `int` và sự khác nhau giữa `lower_bound`/`upper_bound`.
-6. Phân tích những yêu cầu **không thể giải chỉ bằng `tails`**, như đếm số LIS, chọn LIS từ điển nhỏ nhất, LIS có trọng số, dữ liệu động.
-7. Chạy chương trình **Java 17+** hoàn chỉnh với đầu ra xác định và thiết kế kiểm thử đối chiếu.
+1. State the LIS problem precisely, distinguishing **subsequence** from **subarray/substring**, and **strictly increasing** from **non-decreasing**.
+2. Formulate the `O(n²)` dynamic programming recurrence, understand its bottleneck, and recognize compressible states for optimization.
+3. Implement the `tails + lower_bound` algorithm in `O(n log(n+1))`, and prove its invariant and correctness.
+4. **Reconstruct an actual LIS** using a tail index array and predecessor pointers, rather than mistaking the `tails` array for the answer.
+5. Handle duplicate elements, negative numbers, empty arrays, `int` extremes, and the difference between `lower_bound`/`upper_bound`.
+6. Analyze requirements that **cannot be solved by `tails` alone**, such as counting LISs, finding the lexicographically smallest LIS, weighted LIS, and dynamic data.
+7. Run a complete **Java 17+** program with deterministic output and design cross-checking tests.
 
-## 1. Định nghĩa bài toán
+## 1. Problem Definition
 
-Cho mảng số nguyên:
+Given an integer array:
 
 \[
 a=(a_0,a_1,\ldots,a_{n-1}).
 \]
 
-Một **dãy con** (*subsequence*) được tạo bằng cách chọn một số chỉ số:
+A **subsequence** is formed by selecting some indices:
 
 \[
 0\le i_1<i_2<\cdots<i_k<n.
 \]
 
-Các phần tử được chọn **giữ nguyên thứ tự xuất hiện trong mảng gốc**, nhưng không nhất thiết đứng kề nhau.
+The selected elements **preserve their original order of appearance in the array**, though they do not have to be adjacent.
 
-Một dãy con **tăng nghiêm ngặt** (*strictly increasing*) thỏa:
+A **strictly increasing** subsequence satisfies:
 
 \[
 a[i_1]<a[i_2]<\cdots<a[i_k].
 \]
 
-**LIS** là một dãy con tăng nghiêm ngặt có độ dài `k` lớn nhất. Bài toán cơ bản thường chỉ hỏi **độ dài lớn nhất**; một phiên bản khác yêu cầu **trả lại chính dãy con hoặc các chỉ số được chọn**.
+An **LIS** is a strictly increasing subsequence of maximum length `k`. The basic problem usually asks only for the **maximum length**; another variant asks to **return the subsequence itself or the selected indices**.
 
-Ví dụ:
-
-```text
-Chỉ số:    0   1   2  3  4  5    6   7
-Giá trị:  10   9   2  5  3  7  101  18
-```
-
-Một LIS là:
+Example:
 
 ```text
-Giá trị: [2, 3, 7, 18]
-Chỉ số:  [2, 4, 5, 7]
-Độ dài:  4
+Index:     0   1   2  3  4  5    6   7
+Value:    10   9   2  5  3  7  101  18
 ```
 
-Cũng có LIS `[2,3,7,101]` với chỉ số `[2,4,5,6]`. Vì vậy **LIS có thể không duy nhất**, nhưng **độ dài tối đa** vẫn được xác định duy nhất.
+One LIS is:
 
-### 1.1. Dãy con không phải đoạn con
+```text
+Values:  [2, 3, 7, 18]
+Indices: [2, 4, 5, 7]
+Length:  4
+```
 
-- **Subsequence:** có thể bỏ các phần tử ở giữa, nhưng không đổi thứ tự.
-- **Subarray:** phải là một đoạn **liên tiếp** của mảng.
+There is also the LIS `[2,3,7,101]` with indices `[2,4,5,6]`. Thus **an LIS may not be unique**, though the **maximum length** is uniquely determined.
 
-Trong ví dụ trên, `[2,3,7,18]` là subsequence dù các chỉ số `2,4,5,7` không liên tiếp. Không thể giải LIS bằng một thuật toán chỉ tìm **đoạn liên tiếp tăng dài nhất**.
+### 1.1. A subsequence is not a subarray
 
-Ví dụ phản chứng:
+- **Subsequence:** may skip elements in between, without changing order.
+- **Subarray:** must be a **contiguous** segment of the array.
+
+In the example above, `[2,3,7,18]` is a subsequence even though indices `2,4,5,7` are not contiguous. You cannot solve LIS using an algorithm that only finds the **longest contiguous increasing segment**.
+
+Counterexample:
 
 ```text
 a = [1, 9, 2, 8, 3, 7]
 ```
 
-Dãy con `[1,2,3,7]` có độ dài 4, trong khi không có đoạn liên tiếp tăng dài 4. Nếu nhầm hai khái niệm, kết quả sẽ sai.
+The subsequence `[1,2,3,7]` has length 4, whereas no contiguous increasing segment has length 4. Confusing the two concepts leads to wrong answers.
 
-### 1.2. Tăng nghiêm ngặt và không giảm
+### 1.2. Strictly increasing vs. non-decreasing
 
-Với dãy `[1,2,2,3]`:
+For the sequence `[1,2,2,3]`:
 
-- **Tăng nghiêm ngặt:** chỉ chọn một trong hai số 2, độ dài LIS là **3** (ví dụ `[1,2,3]`).
-- **Không giảm** (*non-decreasing*): được chọn cả hai số 2, độ dài dãy con không giảm dài nhất là **4**.
+- **Strictly increasing:** can pick only one of the two 2s, LIS length is **3** (e.g., `[1,2,3]`).
+- **Non-decreasing:** can pick both 2s, longest non-decreasing subsequence length is **4**.
 
-Quy ước trong bài chính là **tăng nghiêm ngặt**, tức dùng dấu `<`. Phần riêng bên dưới sẽ chỉ ra **một thay đổi của điều kiện tìm kiếm nhị phân** để giải biến thể không giảm.
+The convention in the main lesson is **strictly increasing**, using `<`. A separate section below shows **a single change in the binary search condition** to solve the non-decreasing variant.
 
-### 1.3. Các trường hợp biên
+### 1.3. Edge cases
 
-| Mảng | Độ dài LIS nghiêm ngặt | Một dãy con hợp lệ |
+| Array | Strict LIS length | A valid subsequence |
 | --- | ---: | --- |
 | `[]` | 0 | `[]` |
 | `[5]` | 1 | `[5]` |
 | `[1,2,3,4]` | 4 | `[1,2,3,4]` |
-| `[4,3,2,1]` | 1 | Bất kỳ một phần tử |
+| `[4,3,2,1]` | 1 | Any single element |
 | `[2,2,2]` | 1 | `[2]` |
-| `[-3,-1,-2,0]` | 3 | `[-3,-2,0]` hoặc `[-3,-1,0]` |
+| `[-3,-1,-2,0]` | 3 | `[-3,-2,0]` or `[-3,-1,0]` |
 
-Nếu cần trả dãy con và có nhiều đáp án cùng độ dài, đặc tả phải nói rõ có thể chọn **bất kỳ LIS** hay phải chọn theo một quy tắc như từ điển nhỏ nhất, ưu tiên chỉ số xuất hiện sớm, v.v.
+If returning the subsequence is required and multiple answers share the maximum length, the specification must state whether **any LIS** can be chosen or a rule like lexicographically smallest, earliest indices, etc., applies.
 
-## 2. Giải pháp quy hoạch động cơ bản O(n²)
+## 2. Basic O(n²) Dynamic Programming Solution
 
-Ý tưởng tự nhiên nhất là xét **LIS kết thúc tại mỗi vị trí**.
+The most natural idea is to consider the **LIS ending at each position**.
 
-Đặt:
+Let:
 
 \[
-dp[i]=\text{độ dài LIS tăng nghiêm ngặt kết thúc đúng tại }i.
+dp[i]=\text{length of the strictly increasing LIS ending exactly at }i.
 \]
 
-Mọi dãy con tăng kết thúc tại i phải có phần tử áp chót ở một chỉ số `j<i` có `a[j]<a[i]`, hoặc chỉ chứa chính `a[i]`.
+Any increasing subsequence ending at i must have its penultimate element at some index `j<i` with `a[j]<a[i]`, or contain only `a[i]` itself.
 
-Vì thế:
+Therefore:
 
 \[
 dp[i]=1+\max_{\substack{0\le j<i\\a[j]<a[i]}}dp[j],
 \]
 
-với quy ước max của tập rỗng bằng 0. Đáp án:
+with the convention that the max over an empty set is 0. The answer is:
 
 \[
 L=\max_{0\le i<n}dp[i],
 \]
 
-và `L=0` khi `n=0`.
+and `L=0` when `n=0`.
 
-### 2.1. Giả mã
+### 2.1. Pseudocode
 
 ```text
 LIS_QUADRATIC(a):
     n <- length(a)
     if n == 0: return 0
 
-    for i từ 0 đến n-1:
+    for i from 0 to n-1:
         dp[i] <- 1
 
-        for j từ 0 đến i-1:
+        for j from 0 to i-1:
             if a[j] < a[i]:
                 dp[i] <- max(dp[i], dp[j] + 1)
 
     return max(dp[0..n-1])
 ```
 
-Một ví dụ nhỏ:
+A small example:
 
 ```text
 a      = [3, 1, 2, 5, 4]
@@ -143,105 +143,105 @@ dp     = [1, 1, 2, 3, 3]
 answer = 3
 ```
 
-Giải thích:
+Explanation:
 
-- Với `a[0]=3`, chỉ có dãy `[3]`, nên `dp[0]=1`.
-- Với `a[1]=1`, không có giá trị trước đó nhỏ hơn 1, nên `dp[1]=1`.
-- Với `a[2]=2`, nối 2 sau 1 tạo `[1,2]`, nên `dp[2]=2`.
-- Với `a[3]=5`, có thể nối sau `[1,2]` tạo `[1,2,5]`, nên `dp[3]=3`.
-- Với `a[4]=4`, có thể nối sau `[1,2]` tạo `[1,2,4]`, nên `dp[4]=3`.
+- For `a[0]=3`, only `[3]` exists, so `dp[0]=1`.
+- For `a[1]=1`, no earlier value is smaller than 1, so `dp[1]=1`.
+- For `a[2]=2`, append 2 after 1 to get `[1,2]`, so `dp[2]=2`.
+- For `a[3]=5`, can append after `[1,2]` to get `[1,2,5]`, so `dp[3]=3`.
+- For `a[4]=4`, can append after `[1,2]` to get `[1,2,4]`, so `dp[4]=3`.
 
-**Độ phức tạp:** mỗi i xét tối đa i vị trí trước, tổng số cặp là:
+**Complexity:** each i checks at most i previous positions, so the total number of pairs is:
 
 \[
 \sum_{i=0}^{n-1}i=\frac{n(n-1)}2=\Theta(n^2).
 \]
 
-Vì vậy thời gian `O(n²)` và bộ nhớ `O(n)` cho mảng `dp`.
+Hence time is `O(n²)` and memory is `O(n)` for the `dp` array.
 
-Cách này dễ chứng minh và rất hữu ích làm **đối chứng kiểm thử**. Với n nhỏ, nó có thể còn đơn giản hơn bản tối ưu. Tuy nhiên, khi n lớn (chẳng hạn hàng trăm nghìn phần tử), việc xét toàn bộ cặp chỉ số thường quá tốn kém.
+This approach is easy to prove and very useful as a **testing oracle**. For small n, it can even be simpler than the optimized version. However, when n is large (such as hundreds of thousands of elements), checking all index pairs is usually too expensive.
 
-## 3. Từ O(n²) đến O(n log n): nhận ra trạng thái có thể nén
+## 3. From O(n²) to O(n log n): Recognizing Compressible States
 
-Ở bản DP, nhiều dãy con tăng có **cùng độ dài** nhưng **giá trị kết thúc khác nhau**. Để nối thêm phần tử mới `x`, ta không cần giữ mọi cách chọn, mà chỉ cần biết cách chọn nào có **đuôi nhỏ nhất**.
+In the DP version, many increasing subsequences have the **same length** but **different ending values**. To append a new element `x`, we do not need to keep every choice—only the choice with the **smallest tail**.
 
-Ví dụ đã có hai dãy con tăng cùng độ dài 3:
+Suppose we already have two increasing subsequences of length 3:
 
 ```text
 S1 = [1, 4, 9]
 S2 = [1, 3, 6]
 ```
 
-Với phần tử đến sau `x=7`:
+For an incoming element `x=7`:
 
-- `S1` không nối thêm 7 được vì `9<7` sai.
-- `S2` nối được thành `[1,3,6,7]` vì `6<7` đúng.
+- `S1` cannot append 7 because `9<7` is false.
+- `S2` can append 7 to become `[1,3,6,7]` because `6<7` is true.
 
-**Với cùng độ dài, một giá trị kết thúc nhỏ hơn không bao giờ kém lợi thế hơn khi muốn nối thêm các giá trị tương lai.**
+**For the same length, a smaller ending value is never less advantageous when trying to append future values.**
 
-Đây là nguyên tắc **giữ trạng thái trội (state dominance)**: trong bài tìm **độ dài** LIS, ta có thể bỏ những ứng viên có đuôi lớn hơn mà vẫn giữ một đuôi nhỏ nhất cho mỗi độ dài.
+This is the **state dominance** principle: when finding the **length** of the LIS, we can discard candidates with larger tails while keeping one smallest tail per length.
 
-### 3.1. Định nghĩa mảng tails
+### 3.1. Defining the `tails` array
 
-Sau khi đã xử lý một tiền tố của mảng `a`, định nghĩa:
+After processing a prefix of array `a`, define:
 
 \[
 tails[\ell-1]
-=\min\{\text{giá trị cuối của một dãy con tăng dài }\ell\},
+=\min\{\text{last value of an increasing subsequence of length }\ell\},
 \]
 
-với những độ dài `\ell` **đã đạt được**.
+for those lengths `\ell` **already achieved**.
 
-Nói cách khác:
+In other words:
 
-- `tails[0]`: giá trị kết thúc **nhỏ nhất** của một dãy con tăng dài 1.
-- `tails[1]`: giá trị kết thúc **nhỏ nhất** của một dãy con tăng dài 2.
+- `tails[0]`: the **smallest** ending value of an increasing subsequence of length 1.
+- `tails[1]`: the **smallest** ending value of an increasing subsequence of length 2.
 - ...
-- `tails[L-1]`: giá trị kết thúc nhỏ nhất của một dãy con tăng dài L, với L là độ dài LIS hiện tại.
+- `tails[L-1]`: the smallest ending value of an increasing subsequence of length L, where L is the current LIS length.
 
-**Bất biến quan trọng:** trên phần `tails[0..L)` đang dùng, các giá trị **tăng nghiêm ngặt**:
+**Key invariant:** across the active portion `tails[0..L)`, the values are **strictly increasing**:
 
 \[
 tails[0]<tails[1]<\cdots<tails[L-1].
 \]
 
-Lý do: để có một dãy con tăng dài `\ell+1`, bỏ phần tử cuối sẽ được dãy con tăng dài `\ell` với đuôi nhỏ hơn đuôi ban đầu. Đuôi tối thiểu cho độ dài `\ell` vì thế cũng nhỏ hơn đuôi tối thiểu của một dãy con tăng dài `\ell+1`.
+Reason: to have an increasing subsequence of length `\ell+1`, dropping its last element yields an increasing subsequence of length `\ell` with a smaller tail than the original tail. The minimum tail for length `\ell` is therefore strictly smaller than the minimum tail of an increasing subsequence of length `\ell+1`.
 
-Nhờ phần `tails` đang hoạt động **đã được sắp xếp**, ta có thể dùng **tìm kiếm nhị phân** trên `tails`, **mặc dù mảng đầu vào `a` có thể hoàn toàn chưa sắp xếp**.
+Because the active part of `tails` is **sorted**, we can use **binary search** on `tails`, **even though the input array `a` may be completely unsorted**.
 
-Đó là điểm tối ưu cốt lõi: **không tìm kiếm nhị phân trực tiếp trên mảng gốc**, mà tìm biên trên **trạng thái DP đã duy trì theo thứ tự**.
+That is the core optimization: **do not binary search directly on the original array**, but rather find the boundary on the **ordered DP state**.
 
-## 4. Quy tắc cập nhật tails bằng lower_bound
+## 4. Rule for Updating `tails` with `lower_bound`
 
-Với mỗi phần tử mới `x=a[i]`, tìm vị trí:
+For each new element `x=a[i]`, find the index:
 
 \[
 p=\operatorname{lowerBound}(tails[0..L),x),
 \]
 
-tức **chỉ số đầu tiên p có `tails[p]\ge x`**. Nếu không có, `p=L`.
+which is the **first index p such that `tails[p]\ge x`**. If none exists, `p=L`.
 
-Sau đó:
+Then:
 
-1. Đặt `tails[p]=x`.
-2. Nếu `p=L`, tăng `L` lên 1 vì ta vừa tạo ra một dãy con tăng có độ dài mới `L+1`.
-3. Nếu `p<L`, chỉ thay một đuôi cũ bằng `x` nhỏ hơn hoặc bằng nó, giữ nguyên số độ dài đã đạt được.
+1. Set `tails[p]=x`.
+2. If `p=L`, increment `L` by 1 because we have just created an increasing subsequence of new length `L+1`.
+3. If `p<L`, we only replace an old tail with `x` which is smaller than or equal to it, keeping the number of achieved lengths unchanged.
 
-Vì sao đúng?
+Why is this right?
 
-- Nếu `p>0`, theo định nghĩa lower bound, `tails[p-1]<x`, nên có một dãy con tăng độ dài p kết thúc nhỏ hơn x. Nối x tạo dãy con tăng độ dài `p+1`.
-- Nếu `p=0`, bản thân `[x]` là một dãy con tăng độ dài 1.
-- Nếu `p<L`, đuôi ở vị trí p trước đó `>=x`, nên thay bằng x không làm mất lợi thế của trạng thái tối ưu.
-- Nếu `p=L`, x lớn hơn mọi đuôi tối thiểu đang lưu, nên ta vừa tạo được dãy con tăng dài hơn 1 đơn vị.
+- If `p>0`, by definition of lower bound, `tails[p-1]<x`, so there exists an increasing subsequence of length p ending below x. Appending x forms an increasing subsequence of length `p+1`.
+- If `p=0`, `[x]` itself is an increasing subsequence of length 1.
+- If `p<L`, the previous tail at position p was `>=x`, so replacing it with x does not weaken the optimal state.
+- If `p=L`, x is greater than all currently stored minimum tails, so we have just formed an increasing subsequence 1 element longer.
 
-### 4.1. Giả mã
+### 4.1. Pseudocode
 
 ```text
 LIS_LENGTH(a):
-    tails <- mảng dung lượng n
+    tails <- array of capacity n
     length <- 0
 
-    for mỗi x trong a:
+    for each x in a:
         lo <- 0
         hi <- length
 
@@ -253,7 +253,7 @@ LIS_LENGTH(a):
             else:
                 hi <- mid
 
-        p <- lo                     // lower_bound: vị trí đầu tiên >= x
+        p <- lo                     // lower_bound: first position >= x
         tails[p] <- x
 
         if p == length:
@@ -262,38 +262,38 @@ LIS_LENGTH(a):
     return length
 ```
 
-Lưu ý:
+Notes:
 
-- Vùng được tìm kiếm là `[0,length)`, không phải toàn bộ dung lượng mảng `tails`.
-- Nếu `p=length`, ô này là vị trí mới **trong dung lượng đã cấp phát `n`**, vì ta đang xử lý tối đa n phần tử.
-- `lo + (hi-lo)/2` tránh phép cộng trực tiếp `lo+hi` trong khuôn mẫu binary search.
-- **Điều kiện `tails[mid]<x` là dấu nhỏ hơn nghiêm ngặt.** Vì vậy một x bằng đuôi cũ sẽ **thay đuôi**, không tạo chiều dài tăng mới.
+- The searched range is `[0,length)`, not the full allocated capacity of `tails`.
+- If `p=length`, this slot is a new position **within the preallocated capacity `n`**, since we process at most n elements.
+- `lo + (hi-lo)/2` avoids direct `lo+hi` addition in the binary search template.
+- **The condition `tails[mid]<x` is strict inequality.** Thus an x equal to an existing tail **replaces that tail** rather than creating a new length.
 
-### 4.2. Tại sao không cần sắp xếp mảng gốc?
+### 4.2. Why shouldn't we sort the original array?
 
-Nếu gọi `Arrays.sort(a)` rồi lấy toàn bộ mảng đã sắp làm “dãy con tăng”, ta có thể **thay đổi thứ tự xuất hiện** của các phần tử, vi phạm định nghĩa subsequence.
+If we call `Arrays.sort(a)` and take the whole sorted array as an "increasing subsequence", we can **alter the order of appearance** of the elements, violating the subsequence definition.
 
-Ví dụ:
+Example:
 
 ```text
 a = [3, 2, 1]
-Mảng đã sort: [1, 2, 3]
-LIS của a: độ dài 1, không phải 3
+Sorted array: [1, 2, 3]
+LIS of a: length 1, not 3
 ```
 
-LIS phụ thuộc cả **giá trị** lẫn **thứ tự chỉ số**. Thuật toán `tails` duyệt các phần tử theo thứ tự gốc, chỉ dùng tìm kiếm nhị phân trên cấu trúc phụ để chọn trạng thái DP phù hợp.
+LIS depends on both **values** and **index order**. The `tails` algorithm scans elements in their original order, using binary search only on the auxiliary structure to pick the appropriate DP state.
 
-## 5. Mô phỏng từng bước trên ví dụ chuẩn
+## 5. Step-by-Step Trace on a Standard Example
 
-Dữ liệu:
+Input:
 
 ```text
 a = [10, 9, 2, 5, 3, 7, 101, 18]
 ```
 
-Bảng cập nhật:
+Update table:
 
-| Chỉ số i | Giá trị x | Vị trí p = lower_bound | tails sau khi xử lý | L hiện tại |
+| Index i | Value x | Position p = lower_bound | tails after processing | Current L |
 | ---: | ---: | ---: | --- | ---: |
 | 0 | 10 | 0 | `[10]` | 1 |
 | 1 | 9 | 0 | `[9]` | 1 |
@@ -304,58 +304,58 @@ Bảng cập nhật:
 | 6 | 101 | 3 | `[2,3,7,101]` | 4 |
 | 7 | 18 | 3 | `[2,3,7,18]` | 4 |
 
-Kết quả: **LIS có độ dài 4**.
+Result: **LIS has length 4**.
 
-Diễn giải những bước quan trọng:
+Interpretation of key steps:
 
-- `10→9→2`: ba lần cải thiện **đuôi tốt nhất của độ dài 1**.
-- Xử lý `5`: vì `5>2`, tạo được một dãy con tăng độ dài 2, `tails=[2,5]`.
-- Xử lý `3`: thay đuôi 5 bằng 3, khiến trạng thái độ dài 2 **dễ mở rộng hơn**.
-- Xử lý `7`: nối sau đuôi 3, được độ dài 3.
-- Xử lý `101`: tạo độ dài 4.
-- Xử lý `18`: vẫn độ dài 4, nhưng đuôi 18 tốt hơn 101 nếu còn dữ liệu phía sau.
+- `10→9→2`: three improvements to the **best tail of length 1**.
+- Processing `5`: since `5>2`, an increasing subsequence of length 2 is formed, `tails=[2,5]`.
+- Processing `3`: replaces tail 5 with 3, making the length-2 state **easier to extend**.
+- Processing `7`: appends after tail 3, reaching length 3.
+- Processing `101`: creates length 4.
+- Processing `18`: still length 4, but tail 18 is better than 101 if more data follows.
 
-Có ít nhất hai LIS độ dài 4:
+There are at least two LISs of length 4:
 
 ```text
 [2, 3, 7, 101]
 [2, 3, 7, 18]
 ```
 
-Thuật toán `tails` xác định **độ dài**, nhưng phiên bản chỉ lưu các giá trị đuôi không tự cung cấp mọi chỉ số của một subsequence hoàn chỉnh. Phần sau sẽ thêm con trỏ để khôi phục một đáp án hợp lệ.
+The `tails` algorithm determines the **length**, but the version storing only tail values does not directly give all indices of a complete subsequence. The next section adds pointers to recover a valid answer.
 
-## 6. Một cạm bẫy quan trọng: tails không nhất thiết là LIS
+## 6. An Important Pitfall: `tails` Is Not Necessarily an LIS
 
-Một lỗi rất phổ biến là chạy cập nhật `tails` rồi **trả chính mảng `tails` như một LIS của đầu vào**.
+A very common mistake is running `tails` updates and then **returning the `tails` array itself as an LIS of the input**.
 
-Trong nhiều ví dụ, nó tình cờ là một dãy con hợp lệ; nhưng điều đó **không được bảo đảm**.
+In many examples, it happens to be a valid subsequence; however, that is **not guaranteed**.
 
-Phản ví dụ:
+Counterexample:
 
 ```text
 Input = [2, 5, 3, 4, 1]
 
-Sau 2: tails = [2]
-Sau 5: tails = [2, 5]
-Sau 3: tails = [2, 3]
-Sau 4: tails = [2, 3, 4]
-Sau 1: tails = [1, 3, 4]
+After 2: tails = [2]
+After 5: tails = [2, 5]
+After 3: tails = [2, 3]
+After 4: tails = [2, 3, 4]
+After 1: tails = [1, 3, 4]
 ```
 
-Ở cuối, `tails=[1,3,4]` **không phải subsequence** của input, bởi số 1 xuất hiện **sau** 3 và 4. LIS thật có thể là `[2,3,4]`, độ dài 3.
+At the end, `tails=[1,3,4]` **is not a subsequence** of the input, because 1 appears **after** 3 and 4. A real LIS is `[2,3,4]`, of length 3.
 
-Lý do: mỗi `tails[t]` mô tả **một trạng thái tốt nhất cho độ dài t+1**, được cập nhật vào những thời điểm khác nhau. Sau các phép thay thế, các đuôi ở các độ dài khác nhau không nhất thiết nằm trên **cùng một chuỗi con trỏ tổ tiên**.
+Reason: each `tails[t]` describes the **best state for length t+1**, updated at different times. After replacements, tails at different lengths do not necessarily lie on **the same ancestor pointer chain**.
 
-**Quy tắc:** muốn trả **độ dài** thì lưu `tails` là đủ; muốn trả **dãy con/đường chỉ số** thì phải giữ thêm **nguồn gốc của mỗi trạng thái** khi xử lý từng phần tử.
+**Rule:** to return the **length**, storing `tails` is enough; to return a **subsequence/index path**, you must also keep the **origin of each state** as each element is processed.
 
-## 7. Khôi phục một LIS bằng chỉ số và predecessor
+## 7. Reconstructing an LIS with Indices and Predecessors
 
-Ta giữ thêm hai mảng:
+We maintain two additional arrays:
 
-1. `tailIndex[t]`: chỉ số **trong mảng gốc** của phần tử đang đại diện cho đuôi tốt nhất của dãy con tăng dài `t+1`.
-2. `previous[i]`: chỉ số phần tử được chọn đứng **ngay trước `a[i]`** trong một dãy con tăng kết thúc tại i; nếu i mở đầu dãy con, dùng `-1`.
+1. `tailIndex[t]`: the index **in the original array** of the element currently representing the best tail of an increasing subsequence of length `t+1`.
+2. `previous[i]`: the index of the element chosen **immediately before `a[i]`** in an increasing subsequence ending at i; if i starts a subsequence, use `-1`.
 
-Khi xử lý `a[i]=x` và đã tìm được vị trí `p`:
+When processing `a[i]=x` after finding position `p`:
 
 ```text
 if p > 0:
@@ -370,66 +370,66 @@ if p == length:
     length++
 ```
 
-**Thứ tự thao tác rất quan trọng:** phải lấy `previous[i]` từ `tailIndex[p-1]` **trước khi ghi đè chỉ số đuôi tại p**. Vì `tailIndex[p-1]` đến từ một phần tử đã xử lý ở chỉ số nhỏ hơn i và có giá trị nhỏ hơn x, liên kết mới luôn hợp lệ cho một dãy con tăng.
+**Operation order is crucial:** you must read `previous[i]` from `tailIndex[p-1]` **before overwriting the tail index at p**. Because `tailIndex[p-1]` comes from an element processed at an index smaller than i with a value smaller than x, the new link is always valid for an increasing subsequence.
 
-Cuối cùng:
+Finally:
 
-1. Bắt đầu từ `tailIndex[length-1]` — chỉ số của một đuôi tốt nhất cho LIS dài nhất.
-2. Đi ngược các `previous[index]` để lấy chuỗi chỉ số.
-3. Đảo ngược hoặc ghi ngược vào mảng kết quả.
+1. Start from `tailIndex[length-1]` — the index of a best tail for the longest LIS.
+2. Follow `previous[index]` backwards to collect the index chain.
+3. Reverse or write backwards into the result array.
 
-### 7.1. Vết predecessor trên ví dụ
+### 7.1. Predecessor trace on the example
 
-Với `[10,9,2,5,3,7,101,18]`:
+With `[10,9,2,5,3,7,101,18]`:
 
-| i | a[i] | p | previous[i] | Ý nghĩa |
+| i | a[i] | p | previous[i] | Meaning |
 | ---: | ---: | ---: | ---: | --- |
-| 0 | 10 | 0 | -1 | Dãy độ dài 1 |
-| 1 | 9 | 0 | -1 | Thay đuôi độ dài 1 |
-| 2 | 2 | 0 | -1 | Thay đuôi độ dài 1 |
-| 3 | 5 | 1 | 2 | Nối sau số 2 ở i=2 |
-| 4 | 3 | 1 | 2 | Nối sau số 2 ở i=2 |
-| 5 | 7 | 2 | 4 | Nối sau số 3 ở i=4 |
-| 6 | 101 | 3 | 5 | Nối sau số 7 ở i=5 |
-| 7 | 18 | 3 | 5 | Nối sau số 7 ở i=5 |
+| 0 | 10 | 0 | -1 | Sequence of length 1 |
+| 1 | 9 | 0 | -1 | Replace length-1 tail |
+| 2 | 2 | 0 | -1 | Replace length-1 tail |
+| 3 | 5 | 1 | 2 | Append after 2 at i=2 |
+| 4 | 3 | 1 | 2 | Append after 2 at i=2 |
+| 5 | 7 | 2 | 4 | Append after 3 at i=4 |
+| 6 | 101 | 3 | 5 | Append after 7 at i=5 |
+| 7 | 18 | 3 | 5 | Append after 7 at i=5 |
 
-Khi kết thúc, đuôi đại diện cho độ dài 4 là chỉ số 7 (giá trị 18). Chuỗi con trỏ:
+When done, the representative tail for length 4 is index 7 (value 18). Pointer chain:
 
 ```text
 7 -> 5 -> 4 -> 2 -> -1
 ```
 
-Đảo ngược:
+Reversed:
 
 ```text
-Chỉ số: [2,4,5,7]
-Giá trị: [2,3,7,18]
+Indices: [2,4,5,7]
+Values:  [2,3,7,18]
 ```
 
-Đó là **một LIS thực sự**, vì:
+That is **an actual LIS**, because:
 
-- Chỉ số tăng nghiêm ngặt: `2<4<5<7`.
-- Giá trị tăng nghiêm ngặt: `2<3<7<18`.
-- Độ dài 4 bằng độ dài tối ưu.
+- Indices are strictly increasing: `2<4<5<7`.
+- Values are strictly increasing: `2<3<7<18`.
+- Length 4 equals the optimal length.
 
-### 7.2. Vì sao con trỏ không bị hỏng khi tails thay đổi?
+### 7.2. Why aren't pointers broken when `tails` changes?
 
-`tailIndex` chứa các **đại diện hiện tại**, nhưng `previous[i]` được ghi **một lần duy nhất tại thời điểm i được xử lý**. Chỉ số này luôn trỏ về **một phần tử có chỉ số nhỏ hơn i**.
+`tailIndex` holds the **current representatives**, whereas `previous[i]` is written **once at the moment i is processed**. That index always points to **an element with index smaller than i**.
 
-Sau này có thể thay `tailIndex[t]` để nhận một đuôi tốt hơn, nhưng ta **không sửa lại** những liên kết `previous` đã lưu. Chuỗi được chọn ở thời điểm i vẫn là một chuỗi hợp lệ trong tiền tố trước i. Vì vậy khi đi ngược từ đuôi cuối, ta khôi phục được một LIS nhất quán.
+Later, `tailIndex[t]` may be replaced to adopt a better tail, but we **do not modify** previously saved `previous` links. The chain chosen at time i remains a valid chain in the prefix before i. Hence walking backwards from the final tail reconstructs a consistent LIS.
 
-**Độ phức tạp bổ sung:** bộ nhớ `O(n)` cho `tailIndex` và `previous`; khôi phục tối đa L bước, `O(L)`. Tổng thời gian vẫn `O(n log(n+1))`.
+**Extra complexity:** `O(n)` memory for `tailIndex` and `previous`; reconstruction takes at most L steps, `O(L)`. Total time remains `O(n log(n+1))`.
 
-## 8. Tìm kiếm nhị phân chính xác trên tails
+## 8. Exact Binary Search on `tails`
 
-Đối với LIS **tăng nghiêm ngặt**, ta cần:
+For **strictly increasing** LIS, we need:
 
 \[
 \operatorname{lowerBound}(tails,x)
- =\text{chỉ số đầu tiên có }tails[p]\ge x.
+ =\text{the first index with }tails[p]\ge x.
 \]
 
-Giả mã:
+Pseudocode:
 
 ```text
 LOWER_BOUND(tails, length, x):
@@ -447,16 +447,16 @@ LOWER_BOUND(tails, length, x):
     return lo
 ```
 
-Hai miền đơn điệu là:
+The two monotonic regions are:
 
 ```text
 tails[t] < x             | tails[t] >= x
-       false ở vị trí...? 
-Thực chất: điều kiện "< x" đúng ở tiền tố,
-điều kiện ">= x" đúng ở hậu tố.
+       false at index...? 
+In fact: the "< x" condition holds on a prefix,
+the ">= x" condition holds on a suffix.
 ```
 
-Có thể hình dung trực tiếp trên `tails=[2,3,7,18]` và `x=5`:
+You can visualize it directly on `tails=[2,3,7,18]` and `x=5`:
 
 ```text
 tails:   [2, 3, 7, 18]
@@ -465,102 +465,102 @@ tails:   [2, 3, 7, 18]
             lower_bound = 2
 ```
 
-Thay `tails[2]` bằng 5, ta có `[2,3,5,18]`, vẫn tăng nghiêm ngặt.
+Replacing `tails[2]` with 5 gives `[2,3,5,18]`, still strictly increasing.
 
-**Lưu ý về API Java:** `Arrays.binarySearch` trả một vị trí **bằng khóa bất kỳ** nếu có nhiều phần tử bằng nhau và không trực tiếp là một API `lower_bound`/`upper_bound` với hợp đồng chính xác như trên. Trong `tails` nghiêm ngặt đang hoạt động không có giá trị trùng, nhưng viết hàm lower bound rõ ràng vẫn giúp bảo đảm điều kiện và tái sử dụng cho các biến thể.
+**Note on Java API:** `Arrays.binarySearch` returns **any matching key index** when duplicates exist and is not directly a `lower_bound`/`upper_bound` API with the exact contract above. Within active strict `tails` there are no duplicate values, yet writing an explicit `lowerBound` still guarantees the condition and facilitates reuse for variants.
 
-### 8.1. Giữ đúng phạm vi tìm kiếm
+### 8.1. Keep the search range exact
 
-Chỉ tìm trên `tails[0..length)` — các giá trị đuôi **đã xác lập**. Nếu cấp phát mảng `int[n]` nhưng phần chưa dùng mặc định có giá trị 0, việc tìm trên **cả n phần tử** có thể xử lý các số 0 giả làm dữ liệu và khiến kết quả sai.
+Only search within `tails[0..length)` — the **established** tail values. If you allocate an `int[n]` array whose unused slots default to 0, searching over **all n elements** can treat spurious 0s as data and cause wrong results.
 
-Với mảng có số âm, lỗi này đặc biệt dễ nhìn thấy: vùng chưa dùng toàn số 0 không có nghĩa các trạng thái DP với đuôi bằng 0 đã tồn tại.
+With arrays containing negative numbers, this bug is especially obvious: unused slots filled with 0 do not mean DP states with tail 0 exist.
 
-### 8.2. Chỉ số mid và so sánh an toàn
+### 8.2. Safe mid index and comparisons
 
-- Dùng `mid = lo + (hi-lo)/2` để tránh cộng trực tiếp `lo+hi`.
-- Dùng phép so sánh `tails[mid] < x`, **không tính `tails[mid] - x` để quyết định**, vì phép trừ hai giá trị `int` gần cực trị có thể tràn.
-- `hi=length` là cận phải **không bao gồm**; không đọc `tails[length]` trong vòng tìm kiếm.
-- Với mảng rỗng, `length=0`, vòng tìm kiếm không chạy và trả 0.
+- Use `mid = lo + (hi-lo)/2` to avoid directly adding `lo+hi`.
+- Use the comparison `tails[mid] < x`, **not `tails[mid] - x` to decide**, because subtracting two `int` values near extremes can overflow.
+- `hi=length` is an **exclusive** right bound; do not read `tails[length]` inside the search loop.
+- For an empty array, `length=0`, the search loop does not run and returns 0.
 
-## 9. Chứng minh tính đúng của thuật toán O(n log n)
+## 9. Correctness Proof of the O(n log n) Algorithm
 
-Ta cần chứng minh **bất biến**, **khả năng mở rộng**, **độ dài tối ưu** và **tính dừng**.
+We need to prove the **invariant**, **extendability**, **optimal length**, and **termination**.
 
-### 9.1. Bất biến chính
+### 9.1. Main invariant
 
-Sau khi xử lý `a[0..i)`:
+After processing `a[0..i)`:
 
-1. `length=L` bằng độ dài lớn nhất **đã đạt được trong tiền tố đó**.
-2. Với mỗi `0≤t<L`, tồn tại một dãy con tăng có độ dài `t+1` trong tiền tố, kết thúc ở `tails[t]`.
-3. Trong tất cả dãy con tăng độ dài `t+1` của tiền tố, `tails[t]` là **giá trị kết thúc nhỏ nhất**.
-4. Dãy các đuôi `tails[0..L)` tăng nghiêm ngặt.
+1. `length=L` equals the maximum length **achieved in that prefix**.
+2. For each `0≤t<L`, there exists an increasing subsequence of length `t+1` in the prefix ending at `tails[t]`.
+3. Among all increasing subsequences of length `t+1` in the prefix, `tails[t]` is the **smallest ending value**.
+4. The sequence of tails `tails[0..L)` is strictly increasing.
 
-Đối với phiên bản khôi phục, có thêm bất biến: `tailIndex[t]` là một chỉ số kết thúc hợp lệ có giá trị `tails[t]`, và `previous` liên kết đến các phần tử ở chỉ số nhỏ hơn với giá trị nhỏ hơn.
+For the reconstruction version, there is an additional invariant: `tailIndex[t]` is a valid ending index with value `tails[t]`, and `previous` links to elements at smaller indices with smaller values.
 
-### 9.2. Khởi tạo
+### 9.2. Initialization
 
-Trước khi xử lý phần tử nào, `L=0`. Không có dãy con không rỗng, nên tập các trạng thái đang lưu rỗng và bất biến đúng một cách hiển nhiên.
+Before processing any elements, `L=0`. There are no non-empty subsequences, so the set of stored states is empty and the invariant holds trivially.
 
-### 9.3. Duy trì khi thêm x
+### 9.3. Maintenance when adding x
 
-Giả sử bất biến đúng trước phần tử `x=a[i]`. Gọi `p` là chỉ số đầu tiên trong `tails` có đuôi `>=x`; nếu không có thì `p=L`.
+Assume the invariant holds before element `x=a[i]`. Let `p` be the first index in `tails` with tail `>=x`; if none exists, `p=L`.
 
-- Nếu `p=0`, chọn dãy con chỉ gồm x, độ dài 1.
-- Nếu `p>0`, ta biết `tails[p-1]<x`. Theo bất biến, có một dãy con tăng dài p kết thúc tại giá trị `tails[p-1]` ở một vị trí **đã xuất hiện trước i**. Nối thêm x tạo dãy con tăng dài `p+1` kết thúc tại x.
-- Nếu `p<L`, đuôi cũ của độ dài `p+1` có giá trị `>=x`. Thay bằng x làm đuôi tối thiểu của độ dài này tốt hơn hoặc bằng trước đó. Các độ dài khác không cần đổi.
-- Nếu `p=L`, x lớn hơn đuôi tối thiểu của dãy dài L. Vì vậy tạo được dãy dài `L+1` và tăng length thêm 1.
+- If `p=0`, choose the subsequence consisting only of x, length 1.
+- If `p>0`, we know `tails[p-1]<x`. By the invariant, there is an increasing subsequence of length p ending at value `tails[p-1]` at a position **that appeared before i**. Appending x yields an increasing subsequence of length `p+1` ending at x.
+- If `p<L`, the old tail for length `p+1` had value `>=x`. Replacing it with x makes the minimum tail of this length as good or better than before. Other lengths need no changes.
+- If `p=L`, x is greater than the minimum tail of length L. Thus a sequence of length `L+1` is created and `length` is incremented by 1.
 
-Vì `p` là vị trí biên đầu tiên, với `p>0` ta có `tails[p-1]<x`; với `p<L-1`, giá trị kế tiếp cũ `tails[p+1]>tails[p]\ge x`. Do đó sau cập nhật, mảng `tails` vẫn **tăng nghiêm ngặt** trên vùng đang dùng.
+Because `p` is the first boundary position, for `p>0` we have `tails[p-1]<x`; for `p<L-1`, the old next value `tails[p+1]>tails[p]\ge x`. Hence after updating, `tails` remains **strictly increasing** over its active range.
 
-Tất cả trạng thái còn lại vẫn mô tả những dãy con hợp lệ của tiền tố mới. Không có một dãy con kết thúc tại x dài hơn `p+1`, vì điều đó sẽ cần một đuôi của dãy con tiền tố dài hơn p nhỏ hơn x, trái với định nghĩa p là lower bound trên những đuôi tối thiểu.
+All remaining states still describe valid subsequences of the new prefix. No subsequence ending at x can be longer than `p+1`, as that would require a tail of a prefix subsequence longer than p to be smaller than x, contradicting the definition of p as the lower bound on the minimum tails.
 
-### 9.4. Kết thúc và tính tối ưu
+### 9.4. Termination and optimality
 
-Sau khi xử lý tất cả n phần tử, bất biến cho:
+After processing all n elements, the invariant gives:
 
-- Tồn tại dãy con tăng độ dài L.
-- Không tồn tại dãy con tăng có độ dài vượt L, nếu không thuật toán đã phải tạo được trạng thái cho độ dài ấy ở thời điểm phần tử cuối của dãy con đó được xử lý.
+- There exists an increasing subsequence of length L.
+- No increasing subsequence of length exceeding L exists, otherwise the algorithm would have created a state for that length at the time the last element of that subsequence was processed.
 
-Do đó `L` chính là độ dài LIS của toàn bộ đầu vào.
+Therefore, `L` is the exact LIS length of the entire input.
 
-### 9.5. Tính dừng
+### 9.5. Termination
 
-- Vòng ngoài duyệt đúng n phần tử.
-- Trong mỗi lần tìm kiếm nhị phân, độ dài khoảng `hi-lo` giảm nghiêm ngặt khi `lo<hi`.
-- Vòng khôi phục chỉ lần ngược tối đa L con trỏ; mỗi con trỏ trỏ đến chỉ số **nhỏ hơn**, nên không có chu trình.
+- The outer loop traverses exactly n elements.
+- In each binary search, the interval length `hi-lo` strictly decreases while `lo<hi`.
+- The reconstruction loop follows at most L pointers backwards; each pointer points to a **smaller** index, so there are no cycles.
 
-Thuật toán dừng với mọi mảng hữu hạn hợp lệ.
+The algorithm terminates for every valid finite array.
 
-## 10. Độ phức tạp và sự đánh đổi
+## 10. Complexity and Trade-offs
 
-Đặt L là độ dài LIS, `0≤L≤n`.
+Let L be the LIS length, `0≤L≤n`.
 
-| Thuật toán | Thời gian | Bộ nhớ phụ | Có thể khôi phục một LIS? |
+| Algorithm | Time | Auxiliary memory | Can reconstruct an LIS? |
 | --- | --- | --- | --- |
-| DP theo từng vị trí | `O(n²)` | `O(n)` | Có, nếu giữ `parent[i]` |
-| `tails` + binary search, chỉ độ dài | `O(n log(n+1))` | `O(n)` khi cấp phát `int[n]`; chỉ L ô đang dùng | Chưa, nếu chỉ lưu giá trị |
-| `tails` + `tailIndex` + `previous` | `O(n log(n+1))` | `O(n)` | Có, thêm `O(L)` để lần ngược |
-| Chỉ số độ dài và tập giá trị động | `O(n log(n+1))` | `O(L)` trạng thái đuôi, nếu dùng mảng động | Không nếu không giữ con trỏ |
+| Position-ending DP | `O(n²)` | `O(n)` | Yes, if keeping `parent[i]` |
+| `tails` + binary search, length only | `O(n log(n+1))` | `O(n)` when allocating `int[n]`; only L slots active | Not yet, if storing values only |
+| `tails` + `tailIndex` + `previous` | `O(n log(n+1))` | `O(n)` | Yes, plus `O(L)` to trace back |
+| Length tracking and dynamic value set | `O(n log(n+1))` | `O(L)` tail states, if using a dynamic array | No, if not keeping pointers |
 
-Với mỗi phần tử:
+For each element:
 
-- Tìm biên trong tối đa L phần tử của `tails` tốn `O(log(L+1))`.
-- Ghi đuôi và con trỏ tốn `O(1)`.
-- Tổng trên n phần tử tốn `O(n log(n+1))`.
+- Searching the boundary in at most L elements of `tails` takes `O(log(L+1))`.
+- Writing the tail and pointer takes `O(1)`.
+- Across n elements, the total takes `O(n log(n+1))`.
 
-Nếu chỉ có một phần tử hoặc mảng rỗng, thuật toán xử lý trực tiếp mà không cần “log của 0”; ký hiệu `O(n log(n+1))` giúp mô tả chặn thuận tiện cho mọi n.
+If there is only one element or an empty array, the algorithm handles it directly without needing "log of 0"; the `O(n log(n+1))` notation conveniently expresses the bound for all n.
 
-**Kết luận:** tối ưu đến từ việc **nén nhiều trạng thái DP cùng độ dài về đuôi nhỏ nhất** và **tìm vị trí thay thế bằng binary search**, không phải từ việc “bật một hàm tìm kiếm nhị phân” trên bản DP `O(n²)`.
+**Conclusion:** the optimization comes from **compressing multiple DP states of the same length into the smallest tail** and **finding the replacement slot with binary search**, not from merely "turning on a binary search function" inside the `O(n²)` DP.
 
-## 11. Java 17+: chương trình chạy được và khôi phục một LIS
+## 11. Java 17+: Runnable Program and Reconstructing an LIS
 
-Lưu mã dưới tên **`LISBinarySearchDemo.java`**. Chương trình minh họa:
+Save the code as **`LISBinarySearchDemo.java`**. The program demonstrates:
 
-- DP `O(n²)` để đối chiếu.
-- LIS nghiêm ngặt `O(n log(n+1))` có **chỉ số và dãy con khôi phục**.
-- Biến thể **không giảm** dùng upper bound.
-- Các ca phần tử trùng và mảng rỗng.
-- Giữ nguyên mảng đầu vào.
+- `O(n²)` DP for comparison.
+- `O(n log(n+1))` strict LIS with **recovered indices and subsequence**.
+- **Non-decreasing** variant using upper bound.
+- Duplicate-element and empty-array cases.
+- Keeping the input array unmodified.
 
 ```java
 import java.util.Arrays;
@@ -730,14 +730,14 @@ public class LISBinarySearchDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ```bash
 javac LISBinarySearchDemo.java
 java LISBinarySearchDemo
 ```
 
-**Đầu ra chuẩn chính xác:**
+**Exact standard output:**
 
 ```text
 Input: [10, 9, 2, 5, 3, 7, 101, 18]
@@ -753,81 +753,81 @@ Empty LIS length: 0
 Input unchanged: [10, 9, 2, 5, 3, 7, 101, 18]
 ```
 
-### 11.1. Giải thích các chi tiết dễ nhầm trong code
+### 11.1. Explaining easily confused details in the code
 
-- `lowerBound` tìm vị trí đầu tiên có giá trị `>=x`, dùng để tính **LIS tăng nghiêm ngặt**.
-- `upperBound` tìm vị trí đầu tiên có giá trị `>x`, dùng cho **dãy con không giảm** khi cho phép nối phần tử bằng nhau.
-- Mảng `tails` có dung lượng n nhưng chỉ đoạn `[0,length)` hợp lệ là trạng thái DP; không tìm kiếm trên ô chưa dùng.
-- `tailIndex[pos]` lưu **chỉ số của phần tử đuôi trong mảng input**, không phải giá trị x.
-- `previous[i]` lưu cha tại thời điểm xây trạng thái và không được chỉnh sửa lại khi những trạng thái đuôi khác bị thay.
-- Vòng khôi phục ghi ngược từ đuôi tốt nhất vào mảng `indices`, do đó kết quả trả về được sắp **theo thứ tự chỉ số tăng**.
-- `Result` là record Java, có từ JDK 16 và dùng ổn trong **Java 17+**. Nó đóng gói độ dài, dãy chỉ số và dãy giá trị.
-- `lisStrict` không sửa mảng `input`: các phép gán chỉ tác động lên những mảng phụ.
-- `quadraticLength` tính độc lập bằng công thức DP cổ điển, hữu ích để đối chiếu ngẫu nhiên nhiều dữ liệu ngắn.
-- Với `new int[0]`, mảng đuôi và con trỏ đều rỗng, vòng lặp không chạy, kết quả là `0` và hai mảng kết quả rỗng.
-- So sánh dùng `<`, `<=` thay vì trừ hai `int` nên không có lỗi tràn do tính hiệu với `Integer.MIN_VALUE`/`Integer.MAX_VALUE`.
-- Một dãy có thể có nhiều LIS: mã này trả **một** dãy phụ thuộc chính sách cập nhật đuôi. Đề không yêu cầu ưu tiên LIS nào nên đây là kết quả hợp lệ.
+- `lowerBound` finds the first position with value `>=x`, used to compute **strictly increasing LIS**.
+- `upperBound` finds the first position with value `>x`, used for **non-decreasing subsequence** when equal elements may extend.
+- The `tails` array has capacity n, but only `[0,length)` is valid DP state; do not search unused slots.
+- `tailIndex[pos]` stores the **index of the tail element in the input array**, not the value x.
+- `previous[i]` stores the parent at the time the state was built and is not altered later when other tail states are replaced.
+- The reconstruction loop writes backwards from the best tail into `indices`, so the returned result is sorted **in increasing index order**.
+- `Result` is a Java record, available since JDK 16 and standard in **Java 17+**. It bundles length, index array, and value array.
+- `lisStrict` does not modify the `input` array: assignments only affect auxiliary arrays.
+- `quadraticLength` computes independently using the classical DP formula, useful for randomized cross-checking on many short inputs.
+- For `new int[0]`, the tail and pointer arrays are empty, the loop does not execute, and the result is `0` with two empty result arrays.
+- Comparisons use `<`, `<=` instead of subtracting two `int` values, avoiding subtraction overflow with `Integer.MIN_VALUE`/`Integer.MAX_VALUE`.
+- A sequence can have multiple LISs: this code returns **one** subsequence depending on the tail-update policy. Since the problem imposes no preference among LISs, this is a valid result.
 
-### 11.2. Điều gì thay đổi nếu phải trả một LIS không giảm?
+### 11.2. What changes if returning a non-decreasing LIS?
 
-Muốn khôi phục **một dãy con không giảm** chứ không chỉ độ dài, có thể áp dụng cùng cấu trúc `tailIndex`/`previous` nhưng thay vị trí:
+To reconstruct **a non-decreasing subsequence** rather than just its length, you can apply the same `tailIndex`/`previous` structure, changing the position lookup to:
 
 ```java
 int pos = upperBound(tails, length, x);
 ```
 
-Khi `pos>0`, ta có `tails[pos-1] <= x` (cho phép bằng nhau); chuỗi con trỏ vì thế phải thỏa **giá trị không giảm**. Không được áp dụng kiểm tra giá trị tăng nghiêm ngặt cho kết quả của biến thể không giảm.
+When `pos>0`, we have `tails[pos-1] <= x` (equality allowed); the pointer chain must therefore satisfy **non-decreasing values**. Do not apply a strictly increasing value check to the result of the non-decreasing variant.
 
-Trong chương trình chính, hàm `nonDecreasingLength` **chỉ trả độ dài** để nhấn mạnh thay đổi một điều kiện nhị phân; nó không hứa trả chỉ số hoặc dãy khôi phục.
+In the main program, `nonDecreasingLength` **only returns the length** to highlight the single binary search condition change; it does not promise to return indices or a reconstructed sequence.
 
-## 12. Vì sao lower_bound khác upper_bound ở phần tử trùng?
+## 12. Why Does `lower_bound` Differ from `upper_bound` on Duplicate Elements?
 
-Đây là một trong những phần quan trọng nhất khi tối ưu LIS.
+This is one of the most critical parts of optimizing LIS.
 
-| Bài toán | Điều kiện nối | Biên tìm trong tails | Kiểm tra trong binary search |
+| Problem | Extension condition | Boundary searched in `tails` | Check in binary search |
 | --- | --- | --- | --- |
-| LIS **tăng nghiêm ngặt** | `previous < x` | **lower_bound**: đầu tiên `>=x` | `if tails[mid] < x then lo=mid+1` |
-| Dãy con **không giảm** | `previous <= x` | **upper_bound**: đầu tiên `>x` | `if tails[mid] <= x then lo=mid+1` |
+| **Strictly increasing** LIS | `previous < x` | **lower_bound**: first `>=x` | `if tails[mid] < x then lo=mid+1` |
+| **Non-decreasing** subsequence | `previous <= x` | **upper_bound**: first `>x` | `if tails[mid] <= x then lo=mid+1` |
 
-Ví dụ:
+Example:
 
 ```text
 Input: [2, 2, 2]
 ```
 
-**LIS nghiêm ngặt, lower bound:**
+**Strict LIS, lower bound:**
 
 ```text
 x=2 -> tails [2]
-x=2 -> thay tails[0], vẫn [2]
-x=2 -> thay tails[0], vẫn [2]
-Độ dài = 1
+x=2 -> replace tails[0], still [2]
+x=2 -> replace tails[0], still [2]
+Length = 1
 ```
 
-**Không giảm, upper bound:**
+**Non-decreasing, upper bound:**
 
 ```text
 x=2 -> tails [2]
-x=2 -> chèn sau mọi đuôi <=2: [2,2]
-x=2 -> chèn sau mọi đuôi <=2: [2,2,2]
-Độ dài = 3
+x=2 -> insert after all tails <=2: [2,2]
+x=2 -> insert after all tails <=2: [2,2,2]
+Length = 3
 ```
 
-Với biến thể không giảm, `tails` chỉ cần **không giảm**, không còn tăng nghiêm ngặt; vì vậy việc chọn upper bound mới cho phép nhân chiều dài qua các phần tử bằng nhau.
+For the non-decreasing variant, `tails` only needs to be **non-decreasing**, no longer strictly increasing; hence choosing upper bound allows length to multiply across equal elements.
 
-**Sai lầm thường gặp:** đổi chữ “tăng” thành “không giảm” trong mô tả mà quên đổi phép so sánh. Khi có phần tử trùng, độ dài có thể chênh lệch lớn như 1 so với n.
+**Common mistake:** changing the word "increasing" to "non-decreasing" in the specification while forgetting to change the comparison operator. When duplicate elements exist, the length can differ as drastically as 1 versus n.
 
-## 13. Truy vết một ví dụ khác với số âm
+## 13. Tracing Another Example with Negative Numbers
 
-Xét:
+Consider:
 
 ```text
 a = [3, 4, -1, 0, 6, 2, 3]
 ```
 
-Bảng đuôi:
+Tail table:
 
-| Giá trị x | tails sau khi cập nhật | L |
+| Value x | `tails` after update | L |
 | ---: | --- | ---: |
 | 3 | `[3]` | 1 |
 | 4 | `[3,4]` | 2 |
@@ -837,240 +837,240 @@ Bảng đuôi:
 | 2 | `[-1,0,2]` | 3 |
 | 3 | `[-1,0,2,3]` | 4 |
 
-Vậy LIS dài **4**, chẳng hạn `[-1,0,2,3]` tại các chỉ số `2,3,5,6`.
+So the LIS length is **4**, for instance `[-1,0,2,3]` at indices `2,3,5,6`.
 
-Điều này minh họa:
+This illustrates:
 
-1. Không cần mọi phần tử ban đầu dương.
-2. Tìm kiếm nhị phân hoạt động trên `tails` **đã được sắp bởi bất biến**, không cần sắp đầu vào.
-3. Một giá trị âm mới có thể cải thiện đáng kể đuôi của các dãy con ngắn, tạo cơ hội nối thêm phần tử tương lai.
-4. Số nhỏ nhất xuất hiện muộn không tự tạo LIS dài — còn phải tôn trọng thứ tự chỉ số.
+1. Not all initial elements need to be positive.
+2. Binary search operates on `tails` **kept sorted by invariant**, without sorting the input.
+3. A new negative value can greatly improve the tails of short subsequences, creating opportunities to append future elements.
+4. A smallest number appearing late does not automatically produce a long LIS — index order must still be respected.
 
-## 14. Những yêu cầu LIS khác không được giải chỉ bằng độ dài tails
+## 14. Other LIS Requirements Not Solved by `tails` Length Alone
 
-### 14.1. Đếm số lượng LIS
+### 14.1. Counting the number of LISs
 
-Với:
+With:
 
 ```text
 a = [1, 3, 5, 4, 7]
 ```
 
-Có hai LIS độ dài 4:
+There are two LISs of length 4:
 
 ```text
 [1, 3, 5, 7]
 [1, 3, 4, 7]
 ```
 
-Thuật toán `tails` cho **độ dài 4**, nhưng không cho biết có **hai** cách chọn. Vì mỗi độ dài chỉ giữ một đuôi nhỏ nhất nên thông tin về **số cách đạt trạng thái** có thể bị loại bỏ.
+The `tails` algorithm gives **length 4**, but does not tell us there are **two** ways to choose it. Because each length keeps only one smallest tail, information about **the number of ways to reach a state** can be discarded.
 
-Muốn đếm số LIS theo **các bộ chỉ số** (các phần tử bằng giá trị ở vị trí khác nhau vẫn là các lựa chọn khác nhau), có thể dùng DP:
+To count the number of LISs by **index tuples** (equal-valued elements at different positions still count as distinct choices), we can use DP:
 
-- `len[i]`: độ dài LIS kết thúc tại i.
-- `count[i]`: số dãy con tăng có độ dài `len[i]` kết thúc tại i.
-- Khởi tạo `len[i]=1` và `count[i]=1`.
-- Với mỗi `j<i` và `a[j]<a[i]`:
-  - Nếu `len[j]+1>len[i]`, cập nhật `len[i]=len[j]+1`, `count[i]=count[j]`.
-  - Nếu `len[j]+1==len[i]`, cộng `count[j]` vào `count[i]`.
-- Gọi `L=max_i len[i]`, đáp án số cách là `sum_{i:len[i]=L}count[i]`.
+- `len[i]`: length of LIS ending at i.
+- `count[i]`: number of increasing subsequences of length `len[i]` ending at i.
+- Initialize `len[i]=1` and `count[i]=1`.
+- For each `j<i` with `a[j]<a[i]`:
+  - If `len[j]+1>len[i]`, update `len[i]=len[j]+1`, `count[i]=count[j]`.
+  - If `len[j]+1==len[i]`, add `count[j]` to `count[i]`.
+- Let `L=max_i len[i]`; the answer for the number of ways is `sum_{i:len[i]=L}count[i]`.
 
-Cách này `O(n²)` thời gian. Nếu n lớn, có thể dùng **Fenwick tree hoặc segment tree trên miền giá trị đã nén**, lưu cặp `(độ dài tốt nhất, số cách)` với quy tắc kết hợp cẩn thận, thay vì dùng duy nhất `tails`.
+This method takes `O(n²)` time. If n is large, you can use a **Fenwick tree or segment tree over compressed values**, storing `(best length, count)` pairs with a careful combine rule, rather than using `tails` alone.
 
-**Lưu ý:** số cách có thể rất lớn, vượt `long`; bài toán có thể yêu cầu tính modulo, hoặc dùng `BigInteger` nếu cần số nguyên chính xác. Khi n=0, quy ước đếm số LIS rỗng có thể là 0 hoặc 1 tùy đặc tả — phải công bố.
+**Note:** the number of ways can be huge, exceeding `long`; the problem may require computing modulo, or using `BigInteger` if exact integers are needed. When n=0, the convention for counting the empty LIS may be 0 or 1 depending on the specification — this must be stated explicitly.
 
-### 14.2. LIS có trọng số
+### 14.2. Weighted LIS
 
-Nếu mỗi phần tử còn có trọng số lợi ích `w[i]` và mục tiêu là **tổng trọng số lớn nhất** của một dãy con tăng, bài toán không còn chỉ tối ưu **chiều dài**.
+If each element also has a benefit weight `w[i]` and the objective is the **maximum total weight** of an increasing subsequence, the problem is no longer merely optimizing **length**.
 
-Một trạng thái như:
+A state such as:
 
 \[
 best[i]=w[i]+\max_{\substack{j<i\\a[j]<a[i]}}best[j]
 \]
 
-phải xét cả giá trị khóa và lợi ích tích lũy. Nếu cho phép chọn dãy rỗng hoặc có trọng số âm, cần định nghĩa lại giá trị cơ sở cho chính xác. `tails` chỉ lưu đuôi nhỏ nhất theo chiều dài **không chứa đủ thông tin tổng trọng số** để giải biến thể này.
+must consider both the key value and accumulated benefit. If an empty sequence is allowed or weights can be negative, base values must be defined accurately. `tails`, storing only the smallest tail per length, **does not hold enough total-weight information** to solve this variant.
 
-Có thể dùng DP `O(n²)`, hoặc khi phù hợp có thể nén giá trị và dùng Fenwick/segment tree để lấy tối đa của những khóa nhỏ hơn.
+You can use `O(n²)` DP, or when suitable, compress values and use a Fenwick/segment tree to query the maximum over smaller keys.
 
-### 14.3. Yêu cầu LIS từ điển nhỏ nhất hoặc ưu tiên chỉ số
+### 14.3. Lexicographically smallest LIS or index-preference requirements
 
-Phiên bản khôi phục trong mục 7 trả **một** LIS, không chứng minh nó là LIS có giá trị từ điển nhỏ nhất, cũng không nhất thiết ưu tiên chỉ số sớm nhất trong mọi trường hợp hòa.
+The reconstruction version in Section 7 returns **an** LIS, without proving it is the lexicographically smallest LIS, nor necessarily favoring earliest indices in all tie situations.
 
-Nếu đặc tả cần:
+If the specification requires:
 
-- Dãy LIS **từ điển nhỏ nhất**;
-- Dãy chỉ số **từ điển nhỏ nhất**;
-- LIS có thứ tự ổn định theo một tiêu chí phụ;
-- Liệt kê **tất cả** LIS;
+- The **lexicographically smallest** LIS values;
+- The **lexicographically smallest** index sequence;
+- An LIS stably ordered by a secondary criterion;
+- Listing **all** LISs;
 
-thì phải bổ sung trạng thái, quy tắc hòa, truy vết hoặc thuật toán chuyên dụng. Không nên thêm một phép so sánh tùy tiện khi cập nhật `tails` rồi cho rằng đã bảo đảm một quy tắc tối ưu thứ cấp.
+then you must add state, tie-breaking rules, reconstruction logic, or a specialized algorithm. Do not add an ad-hoc comparison when updating `tails` and assume it guarantees a secondary optimality rule.
 
-### 14.4. LIS với nhiều thuộc tính
+### 14.4. Multi-attribute LIS
 
-Ví dụ mỗi bản ghi là một hình chữ nhật `(width,height)` và phải tăng **nghiêm ngặt cả hai chiều**. Một kỹ thuật thường gặp:
+For example, each record is a rectangle `(width,height)` and must be **strictly increasing in both dimensions**. A common technique:
 
-1. Sắp theo `width` tăng.
-2. Nếu bằng width, sắp `height` **giảm**.
-3. Chạy LIS **nghiêm ngặt** trên dãy height đã sắp.
+1. Sort by `width` ascending.
+2. When `width` ties, sort `height` **descending**.
+3. Run **strict** LIS on the sorted `height` sequence.
 
-Thứ tự height giảm trong nhóm width bằng nhau giúp ngăn chọn hai bản ghi có cùng width trong một dãy tăng height nghiêm ngặt. Đây là một phép biến đổi có tiền điều kiện và cách xử lý hòa cụ thể, **không phải** “cứ sắp theo width rồi LIS height” là luôn đúng.
+Descending `height` order within equal-`width` groups prevents picking two records with the same `width` in a strictly increasing `height` sequence. This is a transformation with specific preconditions and tie-handling, **not** a blanket rule that "just sorting by width then taking LIS on height" always works.
 
-### 14.5. Dữ liệu cập nhật/xóa
+### 14.5. Dynamic data updates/deletions
 
-Khi chỉ **thêm phần tử vào cuối** của một luồng, ta có thể cập nhật tails cho mỗi phần tử mới với chi phí `O(log(L+1))` và duy trì **độ dài LIS của tiền tố**.
+When only **appending elements to the end** of a stream, you can update `tails` for each new element in `O(log(L+1))` and maintain the **LIS length of the prefix**.
 
-Nhưng nếu được **xóa**, **thay giá trị**, hoặc **chèn vào giữa** những phần tử đã xử lý, các trạng thái đuôi và các quan hệ thứ tự có thể thay đổi trên diện rộng. Không thể áp dụng nguyên thao tác cập nhật một phần tử vào cuối rồi khẳng định xử lý được mọi truy vấn động với cùng thời gian.
+However, if you allow **deleting**, **changing values**, or **inserting in the middle** of already-processed elements, tail states and order relations can change broadly. You cannot take the append-only single-element update and claim it handles arbitrary dynamic queries in the same time.
 
-## 15. Liên hệ với patience sorting
+## 15. Connection to Patience Sorting
 
-Thuật toán `tails` cũng thường được giải thích qua phép xếp bài **patience sorting**:
+The `tails` algorithm is also often explained via **patience sorting**:
 
-- Đọc từng lá bài theo thứ tự.
-- Tìm một chồng có lá trên cùng **đầu tiên lớn hơn hoặc bằng** giá trị lá mới (trong biến thể LIS nghiêm ngặt theo quy ước này).
-- Đặt lá lên chồng ấy; nếu không có chồng phù hợp, tạo chồng mới.
-- Số chồng khi hoàn tất bằng độ dài LIS nghiêm ngặt.
+- Read each card in order.
+- Find the **first** pile whose top card is **greater than or equal to** the new card's value (in the strict LIS variant under this convention).
+- Place the card onto that pile; if no such pile exists, start a new pile.
+- The number of piles at the end equals the strict LIS length.
 
-Giá trị trên cùng của từng chồng tương ứng với phần tử `tails[t]`. Các đỉnh chồng tạo thành dãy tăng, nên có thể tìm chồng phù hợp bằng nhị phân.
+The top value of each pile corresponds to `tails[t]`. Pile tops form an increasing sequence, so the target pile can be found using binary search.
 
-**Không nhầm lẫn:** số chồng bằng **độ dài** LIS, nhưng chỉ đọc các đỉnh chồng từ trái sang phải **không luôn cho một subsequence hợp lệ**, giống phản ví dụ `[2,5,3,4,1]`. Muốn truy vết một LIS, vẫn cần lưu liên kết giữa các lá bài/chỉ số khi chúng được đặt vào chồng.
+**Do not confuse:** the number of piles equals the **length** of the LIS, but merely reading the pile tops from left to right **does not always yield a valid subsequence**, just like the counterexample `[2,5,3,4,1]`. To reconstruct an LIS, you still need links between cards/indices when placing them onto piles.
 
-Cách nhìn patience sorting giúp hiểu vì sao thuật toán có một mảng các “đuôi tốt nhất” và vì sao mỗi phần tử chỉ cần một lần tìm biên.
+The patience sorting viewpoint helps explain why the algorithm maintains an array of "best tails" and why each element needs only one boundary search.
 
-## 16. Kiểm thử thuật toán và bất biến
+## 16. Testing the Algorithm and Invariants
 
-Đối với việc viết code thật, hãy kiểm thử **không chỉ độ dài** mà cả **tính hợp lệ của dãy khôi phục**.
+For real code, test **not only the length** but also the **validity of the reconstructed sequence**.
 
-### 16.1. Những ca bắt buộc
+### 16.1. Mandatory test cases
 
-| Input | LIS nghiêm ngặt | Không giảm | Một lưu ý |
+| Input | Strict LIS | Non-decreasing | Note |
 | --- | ---: | ---: | --- |
-| `[]` | 0 | 0 | Không truy cập index 0 |
-| `[5]` | 1 | 1 | Mảng một phần tử |
-| `[1,2,3,4]` | 4 | 4 | Tăng sẵn |
-| `[4,3,2,1]` | 1 | 1 | Giảm hoàn toàn |
-| `[2,2,2]` | 1 | 3 | Phân biệt dấu `<`/`<=` |
-| `[1,2,2,3]` | 3 | 4 | Phần tử trùng |
-| `[3,1,2,5,4]` | 3 | 3 | Có nhiều LIS |
-| `[-3,-1,-2,0]` | 3 | 3 | Giá trị âm |
-| `[10,9,2,5,3,7,101,18]` | 4 | 4 | Truy vết minh họa |
-| `[3,4,-1,0,6,2,3]` | 4 | 4 | Cải thiện đuôi nhiều lần |
+| `[]` | 0 | 0 | Do not access index 0 |
+| `[5]` | 1 | 1 | Single-element array |
+| `[1,2,3,4]` | 4 | 4 | Already increasing |
+| `[4,3,2,1]` | 1 | 1 | Fully decreasing |
+| `[2,2,2]` | 1 | 3 | Distinguishes `<`/`<=` |
+| `[1,2,2,3]` | 3 | 4 | Duplicate elements |
+| `[3,1,2,5,4]` | 3 | 3 | Multiple LISs exist |
+| `[-3,-1,-2,0]` | 3 | 3 | Negative values |
+| `[10,9,2,5,3,7,101,18]` | 4 | 4 | Reconstruction illustration |
+| `[3,4,-1,0,6,2,3]` | 4 | 4 | Multiple tail improvements |
 
-Nên thêm ca với `Integer.MIN_VALUE` và `Integer.MAX_VALUE` để tránh dùng phép trừ có thể tràn trong so sánh, và ca có rất nhiều phần tử trùng để kiểm tra không vượt số lượng phần tử.
+You should also add cases with `Integer.MIN_VALUE` and `Integer.MAX_VALUE` to catch subtraction overflow in comparisons, and cases with many duplicate elements to check against exceeding element count.
 
-### 16.2. Kiểm tra thuộc tính kết quả
+### 16.2. Result property checks
 
-Giả sử hàm trả `Result(length,indices,sequence)`. Một kết quả đúng phải thỏa:
+Suppose the function returns `Result(length,indices,sequence)`. A correct result must satisfy:
 
 1. `0≤length≤n`.
-2. `indices.length==length` và `sequence.length==length`.
-3. Với mọi k: `0≤indices[k]<n`, `sequence[k]==a[indices[k]]`.
-4. Các chỉ số tăng nghiêm ngặt: `indices[k-1]<indices[k]`.
-5. Các giá trị tăng nghiêm ngặt: `sequence[k-1]<sequence[k]`.
-6. `length==quadraticLength(a)` nếu dùng bản DP bậc hai làm oracle trên dữ liệu nhỏ.
-7. Input không thay đổi nếu hợp đồng của hàm yêu cầu điều đó.
+2. `indices.length==length` and `sequence.length==length`.
+3. For every k: `0≤indices[k]<n`, `sequence[k]==a[indices[k]]`.
+4. Indices are strictly increasing: `indices[k-1]<indices[k]`.
+5. Values are strictly increasing: `sequence[k-1]<sequence[k]`.
+6. `length==quadraticLength(a)` when using the quadratic DP as an oracle on small data.
+7. The input is unchanged if the function's contract requires it.
 
-Không chỉ kiểm tra rằng `sequence` đã được sắp tăng: một dãy đã sắp tăng nhưng **không xuất hiện theo đúng thứ tự chỉ số đầu vào** chưa chắc là subsequence hợp lệ.
+Do not check only that `sequence` is sorted ascending: an ascending sequence that **does not appear in the input's index order** is not necessarily a valid subsequence.
 
-### 16.3. Kiểm thử đối chiếu ngẫu nhiên
+### 16.3. Randomized cross-check testing
 
-Trên nhiều mảng ngắn (ví dụ độ dài 0 đến 30, giá trị lấy trong khoảng hẹp để xuất hiện nhiều trùng):
+Across many short arrays (e.g. lengths 0 to 30, with values drawn from a narrow range so duplicates occur often):
 
-1. Tính `quadraticLength`.
-2. Tính `lisStrict`.
-3. So sánh độ dài.
-4. Kiểm tra mọi chỉ số và giá trị trong chuỗi được khôi phục.
-5. Kiểm tra input không đổi.
+1. Compute `quadraticLength`.
+2. Compute `lisStrict`.
+3. Compare lengths.
+4. Verify all indices and values in the reconstructed sequence.
+5. Verify the input is unchanged.
 
-Đây là kiểm thử có oracle độc lập, tốt hơn việc chỉ chạy một ví dụ thành công. Với mảng rất ngắn, có thể liệt kê mọi tập con chỉ số để brute-force LIS và dùng làm đối chứng thứ hai, nhưng chi phí tăng theo `2^n` nên không phù hợp n lớn.
+This is testing with an independent oracle, far better than just passing a single example. For very short arrays, you can enumerate every subset of indices for a brute-force LIS as a second oracle, though its `2^n` cost is unsuitable for large n.
 
-### 16.4. Kiểm thử bất biến khi đang chạy
+### 16.4. Runtime invariant checks
 
-Trong một phiên bản debug, sau mỗi phần tử x, có thể khẳng định:
+In a debug build, after each element x, you can assert:
 
 - `0≤length≤i+1`.
-- `tails[0..length)` tăng nghiêm ngặt với LIS nghiêm ngặt.
-- Nếu `length>0`, mỗi `tailIndex[t]` là chỉ số ≤i.
+- `tails[0..length)` is strictly increasing for strict LIS.
+- If `length>0`, each `tailIndex[t]` is an index `≤i`.
 - `input[tailIndex[t]]==tails[t]`.
-- Khi đã có con trỏ, `previous[i]` hoặc bằng -1 hoặc nhỏ hơn i; nếu khác -1 thì `input[previous[i]]<input[i]`.
+- When pointers are stored, `previous[i]` is either -1 or less than i; if not -1, then `input[previous[i]]<input[i]`.
 
-Các khẳng định này không thay thế chứng minh toàn cục “đuôi nhỏ nhất cho từng độ dài”, nhưng rất hữu ích để bắt lỗi chỉ số và lỗi truy vết sớm.
+These assertions do not replace the global proof of "minimum tail per length", but they are very effective at catching off-by-one and reconstruction bugs early.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-1. **Nhầm subsequence với subarray**: chỉ tính đoạn tăng liên tiếp rồi trả đó là LIS.
-2. **Sắp xếp input trước khi tính LIS**: làm mất thứ tự chỉ số gốc.
-3. **Tìm kiếm nhị phân trên input chưa sắp xếp**, thay vì trên vùng `tails` đã được duy trì tăng.
-4. **Dùng `upper_bound` cho LIS nghiêm ngặt**: các phần tử bằng nhau bị nối và làm dài sai.
-5. **Dùng `lower_bound` cho dãy con không giảm**: ngăn nối các phần tử bằng nhau.
-6. **Tìm trên toàn bộ mảng tails đã cấp phát**, gồm các giá trị 0 chưa sử dụng, thay vì `[0,length)`.
-7. **Luôn append vào tails** thay vì **thay đuôi đầu tiên ≥x**: có thể tạo dãy không tăng hoặc đếm dài hơn thực tế.
-8. **Trả tails như một LIS thực sự**: sau các lần thay đuôi, tails có thể không phải subsequence của input.
-9. **Cập nhật tailIndex trước khi ghi previous**, làm mất một chỉ số cha cần dùng nếu cài đặt theo quy ước khác.
-10. **Quên đặt previous[i]=-1** khi phần tử mở đầu một chuỗi.
-11. **Chọn chỉ số cha không nhỏ hơn i**: có thể tạo liên kết sai thứ tự hoặc chu trình.
-12. **Dùng phép trừ để so sánh hai số nguyên cực trị**, gây tràn `int`.
-13. **Không xử lý mảng rỗng** rồi đọc `tailIndex[length-1]` khi `length=0`.
-14. **Cho rằng chỉ có một LIS duy nhất**; trong nhiều dữ liệu có nhiều subsequence cùng độ dài tối ưu.
-15. **Cho rằng tails đếm được số cách tạo LIS**; nó đã gộp bỏ nhiều ứng viên cùng độ dài.
-16. **Nhầm độ phức tạp**: thuật toán có một vòng lặp n và một binary search `O(log n)` bên trong, không phải `O(n²)` vì có hai vòng lặp lồng nhau trong các hàm khác.
-17. **Không giữ input nguyên vẹn theo hợp đồng** khi dùng thuật toán chọn/sắp xếp khác để “hỗ trợ” LIS.
-18. **Quên khác biệt strict/non-decreasing trong phần khôi phục**, khiến dấu so sánh kiểm thử không khớp thuật toán.
+1. **Confusing subsequence with subarray**: computing only the longest contiguous increasing segment and returning it as LIS.
+2. **Sorting the input before computing LIS**: destroys original index order.
+3. **Binary searching on the unsorted input**, rather than on the maintained increasing `tails` range.
+4. **Using `upper_bound` for strict LIS**: equal elements get chained and inflate length wrongly.
+5. **Using `lower_bound` for non-decreasing subsequence**: prevents chaining equal elements.
+6. **Searching the entire allocated `tails` array**, including unused 0 values, rather than `[0,length)`.
+7. **Always appending to `tails`** instead of **replacing the first tail ≥x**: can produce a non-increasing array or overcount length.
+8. **Returning `tails` as an actual LIS**: after tail replacements, `tails` may not be a subsequence of the input.
+9. **Updating `tailIndex` before recording `previous`**, losing a needed parent index depending on convention.
+10. **Forgetting to set `previous[i]=-1`** when an element starts a sequence.
+11. **Choosing a parent index not smaller than i**: can create out-of-order links or cycles.
+12. **Using subtraction to compare two extreme integers**, causing `int` overflow.
+13. **Not handling an empty array** and reading `tailIndex[length-1]` when `length=0`.
+14. **Assuming there is a unique LIS**; on many inputs, multiple subsequences share the optimal length.
+15. **Assuming `tails` counts the number of ways to form an LIS**; it has already merged/discarded many candidates of the same length.
+16. **Misstating complexity**: the algorithm has one loop of n and an `O(log n)` binary search inside, not `O(n²)` due to nested loops in other functions.
+17. **Not preserving the input per contract** when using another selection/sorting step to "assist" LIS.
+18. **Forgetting the strict/non-decreasing distinction in reconstruction checks**, causing test assertions to mismatch the algorithm.
 
-## 18. Quy trình giải bài LIS trong thực tế
+## 18. Practical Workflow for Solving LIS Problems
 
-Khi đọc một đề liên quan đến dãy con tăng, có thể làm theo:
+When reading a problem involving increasing subsequences, follow these steps:
 
-1. **Xác nhận kiểu dãy con:** có cần liên tiếp không? Nếu bắt buộc liên tiếp, không phải LIS tiêu chuẩn.
-2. **Xác nhận quan hệ:** tăng nghiêm ngặt (`<`) hay không giảm (`<=`)?
-3. **Xác nhận đầu ra:** độ dài, một dãy con, số cách, giá trị nhỏ nhất theo từ điển, hay tổng trọng số?
-4. **Xác nhận ràng buộc n:** nếu n nhỏ, DP `O(n²)` dễ hiểu; nếu n lớn và chỉ cần độ dài/một đáp án, dùng tails + binary search.
-5. **Chọn bất biến:** đuôi nhỏ nhất cho từng độ dài; giữ vùng tails đang hoạt động luôn có thứ tự.
-6. **Nếu cần khôi phục:** thêm `tailIndex` và `previous` ngay khi xây, không suy ngược từ mảng tails cuối.
-7. **Kiểm thử:** mảng rỗng, tăng, giảm, trùng, âm, cực trị; đối chiếu với DP bậc hai trên mảng ngắn.
-8. **Chỉ tối ưu thêm khi yêu cầu khác:** đếm, dữ liệu động, LIS có trọng số và ràng buộc nhiều chiều có thể cần cấu trúc/thuật toán bổ sung.
+1. **Confirm the subsequence type:** must it be contiguous? If contiguous is required, it is not standard LIS.
+2. **Confirm the relation:** strictly increasing (`<`) or non-decreasing (`<=`)?
+3. **Confirm the output:** length, one subsequence, count of ways, lexicographically smallest, or total weight?
+4. **Confirm the n constraint:** if n is small, `O(n²)` DP is easy to understand; if n is large and only length/one solution is needed, use `tails` + binary search.
+5. **Choose the invariant:** smallest tail for each length; keep the active `tails` region sorted.
+6. **If reconstruction is needed:** add `tailIndex` and `previous` during construction; do not backtrack directly from the final `tails` array.
+7. **Test:** empty, increasing, decreasing, duplicates, negatives, extremes; cross-check with quadratic DP on short arrays.
+8. **Optimize further only for different requirements:** counting, dynamic data, weighted LIS, and multi-dimensional constraints may need additional structures/algorithms.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-**Bài 1 — Nhận diện định nghĩa.** Cho `a=[1,9,2,8,3,7]`. Hãy nêu một subsequence tăng nghiêm ngặt dài 4. Vì sao không thể lấy một đoạn liên tiếp dài 4 từ dãy này?
+**Exercise 1 — Recognizing the definition.** Given `a=[1,9,2,8,3,7]`. Give a strictly increasing subsequence of length 4. Why can't you take a contiguous segment of length 4 from this array?
 
-**Bài 2 — Quy hoạch động cơ bản.** Với `a=[3,1,2,5,4]`, tính `dp[i]` là độ dài LIS kết thúc tại từng i, rồi suy ra đáp án.
+**Exercise 2 — Basic DP.** For `a=[3,1,2,5,4]`, compute `dp[i]` as the LIS length ending at each i, then deduce the answer.
 
-**Bài 3 — Vết tails.** Với `a=[10,9,2,5,3,7,101,18]`, ghi tails sau mỗi phần tử. Xác định bước nào tạo độ dài mới và bước nào chỉ cải thiện đuôi.
+**Exercise 3 — Tracing `tails`.** For `a=[10,9,2,5,3,7,101,18]`, write `tails` after each element. Identify which steps create a new length and which only improve a tail.
 
-**Bài 4 — Phản ví dụ.** Chạy thuật toán tails với `a=[2,5,3,4,1]`. Giá trị tails cuối là gì? Vì sao không thể kết luận đây là một dãy con tăng của input?
+**Exercise 4 — Counterexample.** Run the `tails` algorithm on `a=[2,5,3,4,1]`. What is the final `tails` array? Why can't you conclude this is an increasing subsequence of the input?
 
-**Bài 5 — Khôi phục.** Trong ví dụ chuẩn, nếu đuôi độ dài 4 ở chỉ số 7 và con trỏ `previous[7]=5`, `previous[5]=4`, `previous[4]=2`, `previous[2]=-1`, hãy khôi phục dãy chỉ số và dãy giá trị.
+**Exercise 5 — Reconstruction.** In the standard example, if the length-4 tail is at index 7 and pointers are `previous[7]=5`, `previous[5]=4`, `previous[4]=2`, `previous[2]=-1`, reconstruct the index sequence and value sequence.
 
-**Bài 6 — Phần tử trùng.** Với `a=[1,2,2,3]`, tính độ dài LIS nghiêm ngặt và độ dài dãy con không giảm. Tại sao hai kết quả khác nhau? Hàm nào cần dùng: lower bound hay upper bound?
+**Exercise 6 — Duplicate elements.** For `a=[1,2,2,3]`, compute the strict LIS length and the non-decreasing subsequence length. Why do the two results differ? Which function should be used: lower bound or upper bound?
 
-**Bài 7 — Số âm.** Với `a=[3,4,-1,0,6,2,3]`, hãy tìm một LIS dài nhất. Độ dài là bao nhiêu?
+**Exercise 7 — Negative numbers.** For `a=[3,4,-1,0,6,2,3]`, find a longest LIS. What is its length?
 
-**Bài 8 — Chứng minh.** Phát biểu bất biến `tails[t]`. Nếu `p` là chỉ số đầu tiên có `tails[p]≥x`, tại sao thay `tails[p]` bằng x là an toàn? Khi nào tăng length?
+**Exercise 8 — Proof.** State the `tails[t]` invariant. If `p` is the first index with `tails[p]≥x`, why is replacing `tails[p]` with x safe? When does `length` increase?
 
-**Bài 9 — Đếm số LIS.** Với `a=[1,3,5,4,7]`, có bao nhiêu LIS theo bộ chỉ số, mỗi dãy dài bao nhiêu? Vì sao một mảng tails chưa đủ để biết số cách?
+**Exercise 9 — Counting LISs.** For `a=[1,3,5,4,7]`, how many LISs exist by index tuple, and how long is each? Why isn't a single `tails` array enough to know the number of ways?
 
-**Bài 10 — Chọn thuật toán.** Một bài có `n=200000`, chỉ cần độ dài LIS nghiêm ngặt. Nên cân nhắc `O(n²)` hay `O(n log n)`? Nếu thêm yêu cầu trả một LIS thực sự thì cần lưu thêm gì?
+**Exercise 10 — Algorithm choice.** A problem has `n=200000` and only asks for the strict LIS length. Should you consider `O(n²)` or `O(n log n)`? If it additionally asks to return an actual LIS, what extra data must be stored?
 
-**Bài 11 — Mảng cực trị.** Với `a=[Integer.MIN_VALUE,0,Integer.MAX_VALUE]`, LIS dài bao nhiêu? Tại sao không nên dùng `tails[mid]-x` để quyết định nhánh binary search?
+**Exercise 11 — Extreme values.** For `a=[Integer.MIN_VALUE,0,Integer.MAX_VALUE]`, what is the LIS length? Why shouldn't you use `tails[mid]-x` to decide the binary search branch?
 
-**Bài 12 — Dữ liệu động.** Vì sao có thể duy trì độ dài LIS khi append thêm một giá trị mới vào cuối dãy bằng một lần tìm nhị phân, nhưng không thể coi thao tác xóa phần tử tùy ý là “cập nhật tails ở một vị trí” tương tự?
+**Exercise 12 — Dynamic data.** Why can you maintain the LIS length when appending a new value to the end of the sequence with one binary search, yet cannot treat deleting an arbitrary element as a simple "update one `tails` slot" operation?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Một LIS là `[1,2,3,7]`. Nó chọn các vị trí `0,2,4,5`, không liên tiếp; các đoạn liên tiếp của input không thể tạo độ dài 4 tăng nghiêm ngặt.
-2. `dp=[1,1,2,3,3]`, đáp án `3`.
-3. Tails lần lượt: `[10]`, `[9]`, `[2]`, `[2,5]`, `[2,3]`, `[2,3,7]`, `[2,3,7,101]`, `[2,3,7,18]`. Tăng length ở các bước có vị trí chèn bằng length cũ.
-4. Tails cuối `[1,3,4]`. Số 1 xuất hiện cuối input, nên không thể đứng trước 3 và 4 trong một subsequence; LIS hợp lệ là `[2,3,4]`.
-5. Lần ngược `7→5→4→2→-1`, đảo được chỉ số `[2,4,5,7]` và giá trị `[2,3,7,18]`.
-6. Tăng nghiêm ngặt có độ dài `3` với lower bound (đầu tiên `>=x`); không giảm có độ dài `4` với upper bound (đầu tiên `>x`).
-7. Độ dài `4`, ví dụ `[-1,0,2,3]` tại chỉ số `[2,3,5,6]`.
-8. `tails[t]` là đuôi nhỏ nhất có thể đạt của dãy con tăng dài `t+1` trong tiền tố đã xử lý. Thay đuôi `>=x` bằng x không làm trạng thái kém đi; nếu `p=length`, tạo được độ dài mới.
-9. Có **2 LIS** độ dài 4: `[1,3,5,7]` và `[1,3,4,7]`. Tails chỉ giữ một giá trị đuôi tối ưu cho mỗi độ dài, không lưu số cách.
-10. Dùng thuật toán tails + binary search `O(n log n)`. Muốn khôi phục một đáp án, dùng `tailIndex` và `previous` để lưu nguồn gốc các trạng thái.
-11. Độ dài `3`. Phép trừ hai `int` có thể tràn, còn phép so sánh quan hệ `<`/`<=` an toàn cho các giá trị cực trị.
-12. Append chỉ thêm một phần tử cuối và có thể cập nhật từ các đuôi đã duy trì. Xóa phần tử cũ có thể làm mất một trạng thái/đường nối quan trọng và thay đổi nhiều lựa chọn tương lai; không có quy tắc thay một ô tails đơn giản cho mọi trường hợp.
+1. One LIS is `[1,2,3,7]`. It picks indices `0,2,4,5`, non-contiguous; no contiguous segment of the input forms a strictly increasing sequence of length 4.
+2. `dp=[1,1,2,3,3]`, answer `3`.
+3. `tails` sequentially: `[10]`, `[9]`, `[2]`, `[2,5]`, `[2,3]`, `[2,3,7]`, `[2,3,7,101]`, `[2,3,7,18]`. Length increases at steps where the insertion index equals the old `length`.
+4. Final `tails` is `[1,3,4]`. The 1 appears at the end of the input, so it cannot precede 3 and 4 in a subsequence; a valid LIS is `[2,3,4]`.
+5. Tracing back `7→5→4→2→-1`, reversing gives indices `[2,4,5,7]` and values `[2,3,7,18]`.
+6. Strictly increasing has length `3` with lower bound (first `>=x`); non-decreasing has length `4` with upper bound (first `>x`).
+7. Length `4`, e.g. `[-1,0,2,3]` at indices `[2,3,5,6]`.
+8. `tails[t]` is the smallest achievable tail of an increasing subsequence of length `t+1` in the processed prefix. Replacing a tail `>=x` with x does not worsen the state; if `p=length`, a new length is achieved.
+9. There are **2 LISs** of length 4: `[1,3,5,7]` and `[1,3,4,7]`. `tails` stores only one optimal tail value per length, not the number of ways.
+10. Use `tails` + binary search `O(n log n)`. To reconstruct an answer, use `tailIndex` and `previous` to store the origin of states.
+11. Length `3`. Subtracting two `int` values can overflow, whereas `<`/`<=` relational comparisons are safe for extreme values.
+12. Appending only adds one element at the end and can update from maintained tails. Deleting an earlier element can remove a critical state/link and alter many future choices; there is no simple single-cell `tails` replacement rule for all cases.
 
-## Ghi nhớ
+## Key Takeaways
 
-LIS là **dãy con tăng nghiêm ngặt dài nhất nhưng không cần liên tiếp**. Công thức DP `O(n²)` xét mọi tiền tố kết thúc tại từng vị trí. Để tối ưu, thay vì giữ mọi dãy con cùng độ dài, ta chỉ giữ **đuôi nhỏ nhất có thể** trong mảng `tails`, luôn tăng nghiêm ngặt trên vùng đang hoạt động. Mỗi phần tử được đặt tại **lower_bound** (đuôi đầu tiên `>=x`), nên một lần xử lý mất `O(log n)` và toàn bài `O(n log n)`. **Tails không nhất thiết là một subsequence hợp lệ**; để trả một LIS thực sự, cần thêm **tailIndex và previous**. Nếu bài yêu cầu **không giảm**, đổi sang **upper_bound** (đầu tiên `>x`). Nếu bài hỏi **đếm số cách, trọng số, quy tắc chọn đáp án phụ hoặc cập nhật động**, phải thiết kế trạng thái/thuật toán bổ sung; không thể áp dụng máy móc bản tails chỉ lưu độ dài.
+LIS is the **longest strictly increasing subsequence, not necessarily contiguous**. The `O(n²)` DP formulation inspects all prefixes ending at each position. To optimize, instead of keeping every subsequence of the same length, we keep only the **smallest possible tail** in `tails`, which stays strictly increasing over its active region. Each element is placed at **`lower_bound`** (first tail `>=x`), taking `O(log n)` per step and `O(n log n)` overall. **`tails` is not necessarily a valid subsequence**; to return an actual LIS, add **`tailIndex` and `previous`**. If the problem asks for **non-decreasing**, switch to **`upper_bound`** (first `>x`). If the problem asks for **counting ways, weights, secondary tie-breaking rules, or dynamic updates**, you must design additional state/algorithms; do not mechanically apply the length-only `tails` version.

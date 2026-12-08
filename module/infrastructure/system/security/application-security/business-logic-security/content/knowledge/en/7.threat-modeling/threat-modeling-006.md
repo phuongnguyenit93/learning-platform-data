@@ -1,591 +1,591 @@
-# Rà soát rủi ro còn lại trong bảo mật logic nghiệp vụ
+# Residual Risk Review in Business Logic Security
 
-## 1. Rủi ro còn lại là gì?
+## 1. What Is Residual Risk?
 
-**Rủi ro còn lại** (*residual risk*) là phần rủi ro vẫn tồn tại sau khi các biện pháp xử lý đã được áp dụng. Với bảo mật logic nghiệp vụ, đó có thể là khả năng hoặc hậu quả vẫn còn của việc sai quyền, bỏ bước, sửa nội dung, chiếm tài nguyên hoặc thực thi một nghiệp vụ nhiều lần.
+**Residual risk** is the portion of risk that remains after treatment measures have been applied. In business logic security, this may be the remaining likelihood or consequence of broken authorization, skipped steps, content tampering, resource exhaustion, or executing a business operation multiple times.
 
-NIST định nghĩa thuật ngữ này theo phần rủi ro còn lại sau biện pháp bảo vệ hoặc sau việc thực hiện phản ứng rủi ro. Xem [NIST CSRC Glossary: Residual risk](https://csrc.nist.gov/glossary/term/residual_risk).
+NIST defines this term as the risk remaining after safeguards or risk responses have been implemented. See [NIST CSRC Glossary: Residual risk](https://csrc.nist.gov/glossary/term/residual_risk).
 
-**Residual risk review** là việc xem lại kịch bản, hiệu lực kiểm soát và bằng chứng để xác định:
+A **residual risk review** re-examines scenarios, control effectiveness, and evidence to determine:
 
-- Điều gì vẫn có thể xảy ra?
-- Trong điều kiện nào, trên tài sản và phạm vi nào?
-- Hậu quả, mức khả năng xảy ra và mức không chắc chắn là gì?
-- Có cần giảm thiểu thêm, tránh hoạt động, chia sẻ một phần hậu quả hoặc chấp nhận trong điều kiện rõ ràng không?
-- Ai chịu trách nhiệm, theo dõi bằng gì và khi nào phải xem lại?
+- What can still happen?
+- Under what conditions, on which assets, and across what scope?
+- What are the consequences, likelihood, and uncertainty?
+- Must we further mitigate, avoid the activity, share part of the consequence, or accept it under explicit conditions?
+- Who is accountable, what signals monitor it, and when must it be reviewed again?
 
-Có rủi ro còn lại không tự có nghĩa là thiết kế thất bại. Nhưng gọi một vấn đề là “residual risk” cũng không biến nó thành được chấp nhận hoặc đã xử lý xong.
+Having residual risk does not automatically mean the design failed. Yet calling an issue "residual risk" does not turn it into an accepted or resolved problem either.
 
-Bài học thuộc chương **Threat Modeling** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. Trọng tâm là đánh giá rủi ro từ quy tắc nghiệp vụ, quyền đối tượng, state machine, transaction, idempotency và bằng chứng kiểm thử tương ứng.
+This lesson belongs to the **Threat Modeling** chapter of the **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY** module. The focus is on evaluating risk across business rules, object-level authorization, state machines, transactions, idempotency, and corresponding test evidence.
 
-## 2. Phân biệt ba thời điểm đánh giá
+## 2. Distinguishing Three Evaluation Points
 
-| Khái niệm | Cách hiểu trong bài | Điều cần tránh |
-|---|---|---|
-| Rủi ro vốn có (*inherent risk*) | Mức rủi ro theo baseline khi chưa tính những kiểm soát đang được đánh giá | Không mô tả baseline đến mức mỗi người hình dung một hệ thống khác |
-| Rủi ro còn lại hiện tại | Đánh giá sau các kiểm soát thực sự đang áp dụng trong phạm vi xác định | Không tính biện pháp mới nằm trong kế hoạch như đã có hiệu lực |
-| Rủi ro mục tiêu/dự kiến | Mức kỳ vọng sau khi hoàn thành phương án xử lý bổ sung | Không trình bày dự báo như kết quả đã được kiểm chứng |
+| Concept | Meaning in This Lesson | What to Avoid |
+| --- | --- | --- |
+| Inherent risk | Baseline risk level before accounting for the controls being evaluated | Leaving the baseline so vague everyone pictures a different system |
+| Current residual risk | Assessment after controls genuinely active in the defined scope | Counting planned future controls as already effective |
+| Target/projected risk | Expected level after completing additional treatment plans | Presenting forecasts as verified results |
 
-Ví dụ:
-
-```text
-Kịch bản: xử lý lại một quyết định hoàn tiền sau timeout.
-
-Hiện tại:
-- Có định danh nội bộ và khóa idempotency.
-- Chưa xác nhận cách xử lý retry sau cửa sổ bảo đảm của nhà cung cấp.
-
-Kế hoạch:
-- Chặn replay mù sau cửa sổ đó.
-- Chuyển sang quy trình làm rõ kết quả.
-
-Kết luận:
-- Phần bảo vệ dự kiến chưa được dùng để hạ rủi ro hiện tại
-  cho đến khi có triển khai và bằng chứng phù hợp.
-```
-
-Các thời điểm phải dùng cùng tài sản, kịch bản và phạm vi đủ tương ứng. Nếu đổi từ “mất tiền toàn hệ thống” sang “một request đơn lẻ”, việc điểm số giảm có thể chỉ do đổi câu hỏi.
-
-## 3. Không nhầm rủi ro với trạng thái công việc
-
-### 3.1. Những khái niệm liên quan nhưng khác nhau
-
-| Thông tin | Ý nghĩa | Có tự chứng minh rủi ro đã giảm không? |
-|---|---|---|
-| Kịch bản đe dọa | Chuỗi có thể dẫn đến hậu quả xấu | Chưa; cần biết điều kiện và kiểm soát |
-| Lỗ hổng đã xác nhận | Một điểm yếu có bằng chứng | Chưa; cần biết tác động và đường khai thác |
-| Pull request đã merge | Mã đã được tích hợp | Chưa chứng minh đã triển khai đúng |
-| Kiểm soát đã triển khai | Cơ chế đang có trong môi trường xét | Cần kiểm chứng phạm vi và hiệu lực |
-| Kiểm thử vượt qua | Bằng chứng cho một tập điều kiện | Không bao phủ mặc nhiên mọi đường và tình huống |
-| Rủi ro được chấp nhận | Quyết định có thẩm quyền trong điều kiện đã ghi | Không làm lỗ hổng biến mất |
-| Vấn đề ngoài phạm vi | Không được phân tích trực tiếp trong mô hình này | Không đồng nghĩa rủi ro đã được chấp nhận |
-
-Rủi ro hiện tại có thể bao gồm một lỗ hổng chưa sửa. Khi đó phải giữ thông tin lỗ hổng và công việc xử lý rõ ràng; không đổi nhãn để tạo ấn tượng kiểm soát đã hoàn tất.
-
-### 3.2. Không kết luận từ số lượng biện pháp
-
-Danh sách “có JWT, transaction, idempotency và audit” còn thiếu câu trả lời:
-
-- JWT được chấp nhận cho đối tượng và hành động nào?
-- Transaction giữ nhất quán những dòng dữ liệu nào?
-- Khóa idempotency có phạm vi và thời hạn gì?
-- Audit giúp ngăn, phát hiện hay chỉ dựng lại sự việc?
-
-Một cơ chế có thể hoạt động đúng theo thiết kế mà vẫn để lại đường lạm dụng. Chẳng hạn, giới hạn 5.000.000 VND mỗi đề nghị không ngăn một người tạo nhiều đề nghị nếu không có giới hạn tổng tương ứng.
-
-## 4. Đầu vào cần có cho một lần rà soát
-
-### 4.1. Chốt baseline và phạm vi
-
-Trước khi đánh giá, cần nhận diện được:
-
-- Quy trình, phiên bản thiết kế và môi trường đang xét.
-- Tài sản và business invariants cần bảo vệ.
-- Tác nhân, quyền có thể sử dụng và các đường vào.
-- Các nhánh hủy, timeout, retry, xử lý nền và can thiệp vận hành.
-- Kiểm soát đang bật, cấu hình có ý nghĩa và phụ thuộc bên ngoài.
-- Những thay đổi kể từ lần đánh giá trước.
-
-Không suy ra môi trường thật đã có kiểm soát chỉ vì một nhánh code thử nghiệm đã có. Nếu nhiều tenant, phiên bản hoặc nhà cung cấp có cấu hình khác nhau, cần ghi rõ kết luận áp dụng cho nhóm nào.
-
-### 4.2. Lập bảng bằng chứng theo kịch bản
-
-| Nhóm bằng chứng | Điều giúp xác nhận | Giới hạn thường gặp |
-|---|---|---|
-| Đặc tả nghiệp vụ | Quy tắc và kết quả được phép | Có thể còn mơ hồ hoặc đã thay đổi |
-| Thiết kế và đường ghi | Nơi đặt kiểm soát, dữ liệu liên quan | Chưa chứng minh môi trường thực tế dùng đúng đường |
-| Cấu hình triển khai | Cơ chế và giới hạn đang bật | Có thể khác giữa tenant hoặc instance |
-| Unit test | Logic policy trong điều kiện đã mô tả | Không mô phỏng đầy đủ transaction hoặc hệ thống ngoài |
-| Integration/concurrency test | Ràng buộc, rollback và cạnh tranh cụ thể | Phải tương ứng cơ sở dữ liệu và đường thực thi |
-| Kiểm thử luồng/lỗi giữa chừng | Retry, sự kiện trùng và kết quả đến muộn | Mô phỏng có thể chưa giống hợp đồng ngoài |
-| Telemetry và đối soát | Hành vi vận hành, chênh lệch và thời gian xử lý | Chỉ quan sát được điều hệ thống có khả năng phát hiện |
-| Diễn tập phục hồi | Khả năng tìm, dừng hoặc làm rõ nghiệp vụ | Kết quả cũ có thể không còn đúng sau thay đổi |
-
-Các nhóm bằng chứng bổ sung cho nhau. Không phải mọi rủi ro cần cùng mức kiểm tra, nhưng bằng chứng phải phù hợp với điều đang được khẳng định.
-
-### 4.3. Gắn mức trưởng thành đúng với kiểm soát
-
-Có thể ghi riêng các trạng thái như:
+Example:
 
 ```text
-Đề xuất → Đã triển khai → Đã kiểm chứng trong điều kiện nêu rõ
-                          → Đang được theo dõi vận hành
+Scenario: replaying a refund decision after a timeout.
+
+Current:
+- Internal identifier and idempotency key exist.
+- Retry handling after provider's guarantee window is unconfirmed.
+
+Planned:
+- Block blind replay after that window.
+- Switch to an outcome-clarification workflow.
+
+Conclusion:
+- Planned protection cannot lower current risk
+  until implementation and proper evidence exist.
 ```
 
-Đây là cách biểu diễn minh họa, không phải thang trạng thái bắt buộc của một tiêu chuẩn.
+All three points must use the same assets, scenarios, and sufficiently aligned scope. Shifting from "system-wide financial loss" to "a single request" may lower a score merely by changing the question.
 
-Một kiểm soát đã triển khai nhưng chưa có đủ bằng chứng vẫn có giá trị thiết kế, song mức tin cậy vào hiệu lực của nó cần được trình bày đúng. Không mặc định “chưa kiểm chứng” là chắc chắn thất bại, cũng không coi là chắc chắn thành công.
+## 3. Do Not Confuse Risk with Work Status
 
-## 5. Đánh giá kiểm soát theo mục tiêu và giới hạn
+### 3.1. Related but Distinct Concepts
 
-### 5.1. Mỗi kiểm soát tác động vào phần nào của kịch bản?
+| Information | Meaning | Automatically Proves Risk Decreased? |
+| --- | --- | --- |
+| Threat scenario | Sequence that can lead to bad consequences | Not yet; need conditions and controls |
+| Confirmed vulnerability | A weakness backed by evidence | Not yet; need impact and exploit paths |
+| Merged pull request | Code has been integrated | Does not prove proper deployment |
+| Deployed control | Mechanism active in target environment | Needs scope and effectiveness verification |
+| Passing tests | Evidence for a set of conditions | Does not implicitly cover all paths and situations |
+| Accepted risk | Authorized decision under recorded conditions | Does not make the weakness disappear |
+| Out-of-scope item | Not directly analyzed in this model | Not equivalent to risk acceptance |
 
-| Kiểm soát | Tác dụng chính có thể có | Phần rủi ro cần xem tiếp |
-|---|---|---|
-| Quyền theo đối tượng | Chặn tác động sai đơn/tenant/khách | Đường bị bỏ sót, scope sai, dữ liệu quyền cũ |
-| State machine và cập nhật có điều kiện | Chặn bỏ bước và chuyển trạng thái cạnh tranh | Mọi đường ghi có thực thi điều kiện không? |
-| Transaction giữ ngân sách | Ngăn chấp nhận vượt lượng trong phạm vi được điều phối | Quy tắc tổng trên nhiều đối tượng hoặc hệ thống ngoài |
-| Idempotency | Hạn chế tác dụng phụ lặp cho cùng thao tác | Khóa mới, thời hạn, phạm vi và hợp đồng nhà cung cấp |
-| Tách trách nhiệm | Giảm khả năng một chủ thể tự hoàn tất hành động nhạy cảm | Nhiều tài khoản cùng người, thông đồng hoặc quyền bị gán sai |
-| Hạn mức | Giới hạn phạm vi hoặc quy mô tổn thất | Cộng dồn theo thời gian, nhiều tài khoản hoặc nhiều kênh |
-| Audit và cảnh báo | Phát hiện, điều tra, truy trách nhiệm | Tác hại có thể đã xảy ra trước khi phát hiện |
-| Đối soát và phục hồi | Làm rõ kết quả, sửa chênh lệch hoặc xử lý hậu quả | Độ trễ, dữ liệu thiếu và khả năng không đảo ngược được |
+Current risk may include an unfixed vulnerability. Keep vulnerability and remediation tracking explicit; never relabel it to create the impression controls are complete.
 
-Bằng chứng phải cho thấy cơ chế bảo vệ đúng bất biến. Ví dụ, một transaction trên dòng đơn chưa tự bảo vệ hạn mức chung của khách trên nhiều đơn.
+### 3.2. Do Not Conclude from Control Count
 
-OWASP tổng hợp các nhóm kiểm soát như kiểm tra server-side, workflow, cạnh tranh và chống xử lý lặp trong [Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html). Khi rà soát, cần nối từng cơ chế với đường lạm dụng cụ thể.
+A list saying "has JWT, transactions, idempotency, and audit" leaves unanswered:
 
-### 5.2. Kiểm tra độ bao phủ
+- For which targets and actions is the JWT accepted?
+- Which rows does the transaction keep consistent?
+- What are the scope and retention of the idempotency key?
+- Does audit prevent, detect, or merely reconstruct events?
 
-Một kiểm soát đúng ở API khách có thể không được dùng ở API hỗ trợ. Một worker chính có thể giữ định danh lệnh đúng nhưng công cụ replay lại tạo định danh khác.
+A mechanism can work exactly as designed while still leaving an abuse path. For instance, a 5,000,000 VND per-request cap does not stop someone from creating multiple requests without a corresponding aggregate cap.
 
-Với mỗi kiểm soát, hãy chỉ ra:
+## 4. Required Inputs for a Review
 
-- Đối tượng, hành động và trạng thái được bảo vệ.
-- Các đường trực tiếp và bất đồng bộ phải đi qua.
-- Khoảng thời gian còn hiệu lực.
-- Điều kiện phụ thuộc như nguồn quyền, đồng hồ hoặc registry.
-- Hành vi khi thành phần lỗi, không tìm được dữ liệu hoặc timeout.
+### 4.1. Lock Down Baseline and Scope
 
-Mặc định cho phép khi thiếu dữ liệu, dùng giá trị client làm phương án thay thế hoặc bỏ qua kiểm tra để “xử lý tiếp” có thể tạo phần rủi ro lớn hơn dự kiến.
+Before evaluating, identify:
 
-### 5.3. Kiểm soát phát hiện không xóa tác hại tức thời
+- Process, design version, and environment under review.
+- Assets and business invariants to protect.
+- Actors, usable privileges, and entry paths.
+- Cancellation, timeout, retry, background-processing, and operational-intervention branches.
+- Enabled controls, meaningful configuration, and external dependencies.
+- Changes since the previous assessment.
 
-Một cảnh báo sau khoản hoàn trùng có thể giúp dừng các khoản tiếp theo. Nó chưa chứng minh khoản đầu đã được ngăn hoặc thu hồi.
+Do not assume production has a control simply because a feature branch has it. If multiple tenants, versions, or providers have differing configurations, state which group conclusions apply to.
 
-Tương tự, hoàn trả được tiền về sau không làm một lần lộ dữ liệu cá nhân chưa từng xảy ra. Khi đánh giá phần còn lại, cần xét cả hậu quả phục hồi được và không phục hồi được.
+### 4.2. Build an Evidence Table per Scenario
 
-Nếu dựa vào đối soát thủ công, phải kiểm tra người phụ trách, quyền truy cập, thời gian phản ứng và việc họ có đủ bằng chứng để làm rõ kết quả. Một runbook chưa được thực hành không tự chứng minh khả năng phục hồi.
+| Evidence Group | What It Helps Confirm | Common Limitations |
+| --- | --- | --- |
+| Business specification | Rules and permitted outcomes | May be ambiguous or outdated |
+| Design and write paths | Where controls sit, related data | Does not prove runtime uses exact path |
+| Deployment config | Enabled mechanisms and limits | May differ across tenants or instances |
+| Unit tests | Policy logic under described conditions | Does not fully simulate transactions or external systems |
+| Integration/concurrency tests | Specific constraints, rollback, and contention | Must match real database and execution paths |
+| Mid-flight flow/error tests | Retries, duplicate events, and late outcomes | Simulation may diverge from external contract |
+| Telemetry and reconciliation | Operational behavior, discrepancies, and handling time | Observes only what system can detect |
+| Recovery drills | Ability to find, halt, or clarify operations | Old results may go stale after changes |
 
-## 6. Ước lượng phần còn lại và thể hiện sự không chắc chắn
+Evidence groups complement one another. Not every risk requires the same level of testing, but evidence must match the claim being made.
 
-### 6.1. Viết lại kịch bản sau kiểm soát
+### 4.3. Assign Maturity Accurately to Controls
 
-Không chỉ ghi “trước cao, sau thấp”. Hãy mô tả điều kiện còn có thể dẫn đến hậu quả:
+You can track states separately such as:
 
 ```text
-Sau kiểm soát C:
-- Tác nhân còn cần quyền hoặc điều kiện gì?
-- Phải đi qua đường nào?
-- Cơ chế nào đã chặn được?
-- Trường hợp nào vẫn chưa được chặn hoặc chưa được xác nhận?
-- Hậu quả còn lan đến đâu và kéo dài bao lâu?
+Proposed → Implemented → Verified in stated conditions
+                       → Operationally monitored
 ```
 
-Ví dụ, sau kiểm tra quyền theo đơn, người ngoài quyền có thể bị chặn. Rủi ro từ một nhân viên có quyền hợp lệ nhưng dùng sai mục đích vẫn cần đánh giá theo hạn mức, tách trách nhiệm và khả năng quan sát.
+This is an illustrative representation, not a mandatory standard state scale.
 
-### 6.2. Khả năng xảy ra và tác động cần có căn cứ
+An implemented control lacking sufficient evidence still holds design value, yet confidence in its effectiveness must be stated honestly. Neither assume "unverified" equals guaranteed failure nor guaranteed success.
 
-Có thể đánh giá định tính hoặc định lượng tùy dữ liệu và chính sách của tổ chức. Khi dùng mức như thấp, trung bình, cao, phải định nghĩa tiêu chí và khoảng thời gian áp dụng.
+## 5. Evaluating Controls by Objective and Bounds
 
-Các câu hỏi thực tế gồm:
+### 5.1. Which Part of the Scenario Does Each Control Affect?
 
-- Đường còn lại có công khai không hay cần quyền đặc biệt?
-- Có cần phối hợp nhiều điều kiện hiếm, hay chỉ cần retry bình thường?
-- Có thể thực hiện nhiều lần với chi phí thấp không?
-- Tác động giới hạn ở một đơn, một tenant hay nhiều khách?
-- Hệ thống có giới hạn cộng dồn thật sự không?
-- Tổn thất được phát hiện và dừng trong khoảng nào?
-- Bằng chứng có đại diện cho môi trường, thời gian và tác nhân đang xét không?
+| Control | Main Potential Effect | Residual Risk Area to Inspect Next |
+| --- | --- | --- |
+| Object-level authorization | Blocks wrong order/tenant/customer actions | Missed paths, wrong scope, stale permission data |
+| State machine and conditional updates | Blocks skipped steps and concurrent transitions | Do all write paths enforce the condition? |
+| Budget-reservation transaction | Prevents over-acceptance within coordinated scope | Cross-object or external-system aggregate rules |
+| Idempotency | Limits duplicate side effects for same operation | New keys, TTL, scope, and provider contract |
+| Separation of duties | Reduces single-principal completion of sensitive actions | One person with multiple accounts, collusion, or misassigned roles |
+| Limits/caps | Bounds scope or loss magnitude | Accumulation over time, multiple accounts, or multiple channels |
+| Audit and alerts | Detection, investigation, accountability | Harm may occur before detection |
+| Reconciliation and recovery | Clarifies outcomes, fixes discrepancies, or handles aftermath | Latency, missing data, and irreversibility |
 
-Mức thành công của một lần thử không đồng nghĩa tần suất tổn thất trong một năm. Một hành vi khó thành công từng lần vẫn có thể đáng quan tâm nếu được lặp với khối lượng lớn.
+Evidence must show the mechanism protects the right invariant. For example, a transaction on an order line item does not automatically protect a customer's aggregate limit across orders.
 
-Nếu kiểm soát chỉ giảm khả năng xảy ra, không tự hạ luôn mức tác động. Ngược lại, một hạn mức tổng được kiểm chứng có thể giảm quy mô tổn thất trong phạm vi cụ thể dù đường lạm dụng vẫn còn.
+OWASP summarizes control categories such as server-side checks, workflow enforcement, concurrency, and anti-replay in the [Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html). During review, link each mechanism to concrete abuse paths.
 
-### 6.3. Không tạo độ chính xác giả
+### 5.2. Checking Coverage
 
-Điểm 1–5 thường là thứ bậc theo quy ước. Tích của hai điểm không tự trở thành xác suất hoặc giá trị tổn thất kỳ vọng. Nếu tổ chức dùng ma trận, cần áp dụng đúng ý nghĩa và quy tắc của ma trận đó.
+A control working on the customer API might be unused on the support API. A primary worker might keep command identifiers stable while a replay tool generates new ones.
 
-Cũng không tự nhân các “xác suất thất bại” của nhiều lớp khi chưa có bằng chứng về tính độc lập và cùng cách đo. Hai lớp cùng phụ thuộc một nguồn quyền hoặc một tài khoản quản trị có thể hỏng cùng lúc.
+For each control, specify:
 
-Nếu chưa đủ dữ liệu, ghi rõ mức chưa chắc chắn, phạm vi giá trị hoặc điều cần xác nhận. Không có dữ liệu về sự cố có thể do không có khả năng quan sát, không chỉ do sự cố chưa từng xảy ra.
+- Protected objects, actions, and statuses.
+- Direct and asynchronous paths it must cover.
+- Validity window.
+- Dependencies such as permission sources, clocks, or registries.
+- Behavior when components fail, data is missing, or timeouts occur.
 
-NIST SP 800-30 thảo luận sự không chắc chắn trong đánh giá và các cách truyền đạt kết quả phù hợp. Xem [Guide for Conducting Risk Assessments](https://csrc.nist.gov/pubs/sp/800/30/r1/final).
+Defaulting to allow on missing data, falling back to client values, or skipping checks to "keep processing" can leave far greater residual risk than anticipated.
 
-### 6.4. Tách mức rủi ro và độ tin cậy của nhận định
+### 5.3. Detective Controls Do Not Erase Immediate Harm
 
-| Nhận định | Cách hiểu |
-|---|---|
-| Tác động lớn, khả năng chưa xác định, độ tin cậy thấp | Cần thêm bằng chứng hoặc giới hạn đường rủi ro trước khi kết luận |
-| Tác động giới hạn, cơ chế giới hạn đã được kiểm chứng | Có căn cứ về phạm vi thiệt hại, chưa có nghĩa xác suất bằng 0 |
-| Đánh giá thấp nhưng dựa vào giả định chưa xác nhận | Kết luận yếu hơn nhãn “thấp” gợi ra |
-| Đánh giá cao với bằng chứng rõ | Có cơ sở để ưu tiên và chọn xử lý phù hợp |
+An alert after a duplicate refund may help stop subsequent ones. It does not prove the first one was prevented or recovered.
 
-Không dùng độ tin cậy thấp như lý do tự giảm mức rủi ro. Với hậu quả nghiêm trọng, thiếu bằng chứng có thể chính là lý do phải thận trọng trong quyết định.
+Likewise, reimbursing money later does not undo a personal data exposure. When assessing what remains, consider both recoverable and irreversible consequences.
 
-## 7. Ví dụ: idempotency có thời hạn và replay khoản hoàn
+If relying on manual reconciliation, verify owners, access privileges, response times, and whether they possess sufficient evidence to clarify outcomes. An unrehearsed runbook does not prove recoverability.
 
-### 7.1. Giả định minh họa
+## 6. Estimating Residual Risk and Expressing Uncertainty
 
-Xét một luồng hoàn tiền có:
+### 6.1. Rewrite the Scenario Post-Controls
 
-- Một quyết định được duyệt hoàn 1.000.000 VND cho giao dịch gốc.
-- Bản ghi thực thi cục bộ và định danh nghiệp vụ ổn định.
-- Khóa idempotency gửi cho nhà cung cấp được giữ nguyên qua retry.
-- Transaction giữ ngân sách hoàn trong database.
-- Webhook và job đối soát.
-- Nhà cung cấp **giả định** chỉ cam kết chống trùng tối thiểu 24 giờ theo hợp đồng.
-- Ứng dụng cho phép tự động hoặc thủ công replay đến 72 giờ.
+Do not merely write "high before, low after." Describe the conditions under which consequences can still occur:
 
-Các con số và khả năng nhà cung cấp trong phần này hoàn toàn giả định để phân tích. Chúng không mô tả chính sách của một dịch vụ thanh toán cụ thể và không phải kết quả kiểm thử của dự án.
+```text
+After control C:
+- Which privileges or conditions does the actor still need?
+- Which path must they take?
+- Which mechanisms now block parts of it?
+- Which cases remain unblocked or unconfirmed?
+- How far can consequences spread and how long can they last?
+```
 
-### 7.2. Chuỗi gây rủi ro còn lại
+For example, after per-order authorization checks, unauthorized outsiders may be blocked. Risk from an authorized employee misusing privileges still requires evaluation across caps, separation of duties, and observability.
+
+### 6.2. Likelihood and Impact Must Be Grounded
+
+Assessment can be qualitative or quantitative depending on organizational data and policy. When using levels like low, medium, high, define criteria and applicable timeframes.
+
+Practical questions include:
+
+- Is the remaining path public or does it require special privileges?
+- Does it require rare aligned conditions, or just ordinary retries?
+- Can it be repeated many times at low cost?
+- Is impact bounded to one order, one tenant, or many customers?
+- Does the system enforce a genuine cumulative limit?
+- Within what timeframe are losses detected and halted?
+- Is evidence representative of the environment, timeframe, and actor under review?
+
+Single-attempt success rate does not equal annual loss frequency. An action unlikely per attempt can still matter if repeated at high volume.
+
+If a control only reduces likelihood, do not automatically lower impact too. Conversely, a verified aggregate cap can reduce loss magnitude within a specific scope even if the abuse path remains.
+
+### 6.3. Avoid False Precision
+
+Scores 1–5 are usually conventional ordinal ranks. Multiplying two scores does not create a probability or expected loss value. If the organization uses a matrix, apply its intended semantics and rules faithfully.
+
+Likewise, do not multiply "failure probabilities" across layers without evidence of independence and compatible measurement. Two layers sharing one permission source or one admin account can fail together.
+
+If data is lacking, state uncertainty, value ranges, or items needing confirmation. Zero incident records may reflect lack of observability, not zero incidents.
+
+NIST SP 800-30 discusses uncertainty in assessments and clear ways to communicate results. See [Guide for Conducting Risk Assessments](https://csrc.nist.gov/pubs/sp/800/30/r1/final).
+
+### 6.4. Separating Risk Level from Assessment Confidence
+
+| Finding | How to Interpret |
+| --- | --- |
+| High impact, unconfirmed likelihood, low confidence | Needs further evidence or risk-path containment before concluding |
+| Bounded impact, verified limiting mechanism | Damage scope is grounded; does not mean probability is zero |
+| Low rating resting on unconfirmed assumptions | Conclusion is weaker than the "low" label implies |
+| High rating with clear evidence | Sound basis to prioritize and select appropriate treatment |
+
+Never use low confidence as a reason to lower risk ratings. For severe consequences, missing evidence is precisely why decisions must remain cautious.
+
+## 7. Example: Time-Bounded Idempotency and Refund Replay
+
+### 7.1. Illustrative Assumptions
+
+Consider a refund flow having:
+
+- An approved decision to refund 1,000,000 VND for the original transaction.
+- Local execution record and stable business identifier.
+- Idempotency key sent to provider preserved across retries.
+- Database transaction reserving refund budget.
+- Webhooks and reconciliation job.
+- Provider **hypothetically** guarantees deduplication for at least 24 hours by contract.
+- Application allows automatic or manual replay up to 72 hours.
+
+Numbers and provider capabilities in this section are purely hypothetical for analysis. They do not describe any specific payment service's policy or project test results.
+
+### 7.2. Sequence Causing Residual Risk
 
 ```text
 T0:
-- Worker gửi lệnh với khóa K.
-- Nhà cung cấp thực hiện khoản hoàn.
-- Response bị mất; dữ liệu cục bộ ở trạng thái UNKNOWN.
+- Worker sends command with key K.
+- Provider executes the refund.
+- Response is lost; local data enters UNKNOWN state.
 
-Sau cửa sổ bảo đảm:
-- Nhà cung cấp có thể không còn lưu căn cứ chống trùng cho K.
-- Worker hoặc người vận hành replay với cùng khóa K.
-- Lệnh có thể được coi là một yêu cầu mới.
+After guarantee window:
+- Provider may no longer retain deduplication records for K.
+- Worker or operator replays with the same key K.
+- Command may be treated as a new request.
 ```
 
-Sau 24 giờ không có nghĩa chắc chắn nhà cung cấp đã xóa khóa. Nhưng từ hợp đồng giả định, chưa có đủ bảo đảm để kết luận replay ở giờ thứ 48 sẽ không hoàn thêm.
+After 24 hours does not mean the provider definitely deleted the key. Yet under the hypothetical contract, there is insufficient assurance that replaying at hour 48 will not refund again.
 
-Giữ khóa lâu hơn ở database của ứng dụng không tự kéo dài thời gian nhà cung cấp nhớ khóa. Bản ghi cục bộ duy nhất cũng không ngăn một lời gọi bên ngoài bị coi là mới khi operation đang chưa rõ kết quả và vẫn được gửi lại.
+Storing the key longer in the application database does not extend how long the provider remembers it. A single local record also does not stop an outbound call from being treated as new when an unresolved operation is resent.
 
-Nếu tổng tiền đơn đủ lớn, hai khoản 1.000.000 VND có thể chưa vượt số tiền đã thu nhưng vẫn vi phạm quy tắc: **một quyết định chỉ được thực thi một lần theo chính sách**.
+If the order total is large enough, two 1,000,000 VND payouts might not exceed captured funds while still violating the rule: **one decision executes at most once per policy**.
 
-### 7.3. Bảng rà soát theo mục tiêu
+### 7.3. Goal-Based Review Table
 
-| Kiểm soát đang được giả định | Phần đã hỗ trợ | Điều còn thiếu |
-|---|---|---|
-| Unique operation nội bộ | Không tạo thêm object thực thi tùy ý | Chưa quyết định khi nào được gửi lại operation UNKNOWN |
-| Khóa K ổn định | Chống trùng trong điều kiện nhà cung cấp cam kết | Không có căn cứ cho toàn bộ cửa sổ replay 72 giờ |
-| Transaction ngân sách | Bảo vệ sổ lượng cục bộ khi thực hiện đúng | Không rollback khoản hoàn bên ngoài |
-| Webhook | Cập nhật khi có sự kiện hợp lệ | Có thể trễ, lặp hoặc chưa đến |
-| Đối soát | Có hướng làm rõ chênh lệch | Cần biết thời gian, dữ liệu, người phụ trách và quyền xử lý |
-| Hạn mức mỗi khoản | Giới hạn một khoản cụ thể | Không tự giới hạn mọi khoản lặp hoặc cộng dồn |
+| Assumed Control | What It Already Supports | What Remains Missing |
+| --- | --- | --- |
+| Internal unique operation | Prevents creating arbitrary extra execution objects | Unresolved when UNKNOWN operations may be resent |
+| Stable key K | Deduplicates within provider's committed conditions | Unsubstantiated across the entire 72-hour replay window |
+| Budget transaction | Protects local ledger quantities when executed properly | Does not roll back external refunds |
+| Webhook | Updates upon valid events | May be delayed, duplicated, or never arrive |
+| Reconciliation | Provides a way to clarify discrepancies | Needs timing, data, owners, and handling privileges |
+| Per-refund cap | Bounds a single specific refund | Does not automatically cap repeated or cumulative payouts |
 
-Một review chỉ kiểm tra rằng “có idempotency key” sẽ bỏ qua sự không khớp giữa các cửa sổ thời gian.
+A review checking only "has idempotency key" misses the mismatch between time windows.
 
-### 7.4. Hướng xử lý cần đánh giá thêm
+### 7.4. Treatment Direction Needing Further Evaluation
 
-Có thể thiết kế để sau khi không còn đủ căn cứ gửi lại an toàn, operation chuyển sang làm rõ kết quả thay vì tiếp tục gửi lệnh hoàn một cách mù quáng.
+You can design the system so that once safe resend grounds expire, the operation transitions to outcome clarification instead of blindly reissuing refund commands.
 
 ```mermaid
 flowchart TD
-    U["Operation có kết quả chưa rõ"] --> Q{"Còn đủ điều kiện gửi lại an toàn theo hợp đồng và policy?"}
-    Q -->|Có| R["Retry cùng định danh và nội dung"]
-    Q -->|Không hoặc chưa rõ| C["Tra cứu, đối soát hoặc xử lý ngoại lệ có kiểm soát"]
-    R --> V["Xác minh kết quả"]
+    U["Operation with unknown outcome"] --> Q{"Still eligible for safe resend per contract and policy?"}
+    Q -->|Yes| R["Retry with same identity and payload"]
+    Q -->|No or unclear| C["Query, reconcile, or controlled exception handling"]
+    R --> V["Verify outcome"]
     C --> V
-    V --> S["Cập nhật trạng thái và ngân sách theo bằng chứng"]
+    V --> S["Update status and budget per evidence"]
 ```
 
-Điều kiện an toàn không chỉ là so sánh giờ hiện tại với một hằng số. Phải hiểu mốc tính thời gian của nhà cung cấp, phạm vi khóa, dữ liệu so sánh, độ trễ, độ lệch đồng hồ và ngữ nghĩa khi request chưa rõ đã được tiếp nhận hay chưa.
+Safety conditions are not merely comparing current hours against a constant. You must understand the provider's clock origin, key scope, comparison fields, latency, clock skew, and semantics when whether a request was accepted is unknown.
 
-Một truy vấn tạm thời báo “không tìm thấy” cũng chưa luôn chứng minh lệnh cũ không thể hoàn thành về sau. Quy trình phải dựa trên trạng thái và hợp đồng có đủ thẩm quyền cho quyết định tiếp theo.
+A temporary "not found" query response does not always prove an old command cannot complete later. Workflows must rely on authoritative states and contracts for the next decision.
 
-Sau thay đổi, vẫn còn các câu hỏi:
+After the change, questions remain:
 
-- Đối soát có phát hiện được đúng giao dịch không?
-- Ai xử lý khoản chờ lâu?
-- Có thể vô tình giải phóng ngân sách khi kết quả chưa rõ không?
-- Việc dừng replay có làm chậm yêu cầu hợp lệ ngoài mức chấp nhận không?
-- Công cụ vận hành có thể bỏ qua hàng rào mới không?
+- Does reconciliation detect the exact transaction?
+- Who handles long-pending items?
+- Could budget accidentally be released while outcomes remain unknown?
+- Does halting replays unacceptably delay valid requests?
+- Can operational tools bypass the new guardrails?
 
-Chỉ hạ đánh giá hiện tại sau khi có bằng chứng về kiểm soát và các giới hạn đó.
+Lower the current assessment only after obtaining evidence of those controls and bounds.
 
-### 7.5. Cách diễn đạt kết luận có ích
+### 7.5. Useful Conclusion Phrasing
 
-Kết luận yếu:
+Weak conclusion:
 
-> Có idempotency và log nên rủi ro thấp.
+> Has idempotency and logs so risk is low.
 
-Kết luận cụ thể hơn:
+More concrete conclusion:
 
-> Trong mô hình này, chống trùng của nhà cung cấp chưa bao phủ toàn bộ thời gian ứng dụng cho phép replay. Khi kết quả còn UNKNOWN sau cửa sổ được bảo đảm, cùng một quyết định có thể bị thực thi thêm. Cần kiểm soát đường replay và xác nhận khả năng làm rõ kết quả; chưa đủ căn cứ dùng biện pháp dự kiến để giảm đánh giá hiện tại.
+> In this model, provider deduplication does not cover the entire window during which the application allows replay. When outcomes remain UNKNOWN beyond the guaranteed window, the same decision may execute again. Replay paths must be constrained and outcome-clarification capability verified; there is insufficient basis to use planned controls to lower the current rating.
 
-Đây là kết luận phân tích ví dụ, không phải phát hiện đã xác nhận về một hệ thống đang triển khai.
+This is an illustrative analytical conclusion, not a confirmed finding about a deployed system.
 
-## 8. Chọn phản ứng và người có thẩm quyền
+## 8. Selecting Responses and Accountable Owners
 
-### 8.1. Những hướng xử lý thường gặp
+### 8.1. Common Treatment Directions
 
-| Hướng | Ý nghĩa | Ví dụ trong luồng hoàn |
-|---|---|---|
-| Giảm thiểu | Bổ sung hoặc cải thiện kiểm soát | Hạn chế replay theo hợp đồng, bảo vệ chuyển trạng thái và kiểm chứng đối soát |
-| Tránh | Loại bỏ hoạt động hoặc điều kiện gây rủi ro | Không cho tự động replay sau khi hết căn cứ an toàn |
-| Chia sẻ/chuyển một phần | Phân bổ một phần hậu quả hoặc nghĩa vụ với bên khác | Hợp đồng và cơ chế cung cấp bảo đảm xử lý rõ hơn |
-| Chấp nhận | Chủ thể có thẩm quyền quyết định giữ phần rủi ro trong ngưỡng và điều kiện đã ghi | Theo dõi một phần chậm trễ còn lại với trách nhiệm và tiêu chí xem lại |
+| Direction | Meaning | Example in Refund Flow |
+| --- | --- | --- |
+| Mitigate | Add or improve controls | Restrict replay per contract, guard transitions, verify reconciliation |
+| Avoid | Eliminate risky activity or condition | Disallow automatic replay once safe grounds expire |
+| Share/transfer partially | Allocate part of consequences or obligations with another party | Contracts and mechanisms providing clearer processing guarantees |
+| Accept | Authorized party decides to retain risk within recorded thresholds and conditions | Monitor remaining latency with clear ownership and review criteria |
 
-Các hướng có thể kết hợp. Chia sẻ một phần tổn thất không xóa mọi hậu quả đối với dữ liệu, uy tín hoặc vận hành. Chấp nhận cần đi kèm theo dõi theo chính sách.
+Directions can be combined. Sharing part of financial loss does not erase consequences to data, reputation, or operations. Acceptance must come with monitoring per policy.
 
-NIST IR 8286B liên hệ lựa chọn phản ứng với mức chấp nhận của tổ chức và hồ sơ rủi ro. Xem [Prioritizing Cybersecurity Risk for Enterprise Risk Management, bản cập nhật 2025](https://csrc.nist.gov/pubs/ir/8286/b/upd1/final).
+NIST IR 8286B links response selection to organizational risk appetite and risk profiles. See [Prioritizing Cybersecurity Risk for Enterprise Risk Management, 2025 update](https://csrc.nist.gov/pubs/ir/8286/b/upd1/final).
 
-### 8.2. Phân biệt trách nhiệm
+### 8.2. Separating Responsibilities
 
-| Vai trò | Trách nhiệm minh họa |
-|---|---|
-| Chủ rủi ro | Chịu trách nhiệm quản lý rủi ro trong phạm vi được giao |
-| Người có quyền quyết định chấp nhận | Quyết định trong giới hạn thẩm quyền và tiêu chí của tổ chức |
-| Người thực hiện xử lý | Triển khai biện pháp và cung cấp bằng chứng |
-| Người đánh giá | Kiểm tra kịch bản, giả định và tính phù hợp của bằng chứng |
-| Người vận hành | Theo dõi tín hiệu, xử lý bất thường và duy trì khả năng phục hồi |
+| Role | Illustrative Responsibility |
+| --- | --- |
+| Risk owner | Accountable for managing risk within assigned scope |
+| Acceptance decision-maker | Decides within organizational authority limits and criteria |
+| Implementer | Builds controls and supplies evidence |
+| Reviewer | Inspects scenarios, assumptions, and suitability of evidence |
+| Operator | Monitors signals, handles anomalies, and maintains recoverability |
 
-Một người có thể giữ nhiều vai trò nếu tổ chức cho phép. Tuy nhiên, không nên mặc định người sửa code có quyền chấp nhận mọi hậu quả nghiệp vụ.
+One person may hold multiple roles if organizational policy permits. However, never assume the developer modifying code holds authority to accept any business consequence.
 
-Nếu rủi ro vượt thẩm quyền hoặc vi phạm một điều kiện bắt buộc, phải chuyển quyết định đến đúng cấp. Một chữ ký của người không có quyền không làm phần rủi ro trở thành hợp lệ.
+If risk exceeds authority or violates a mandatory condition, escalate to the proper level. A sign-off from someone lacking authority does not make the risk valid.
 
-### 8.3. Chấp nhận có điều kiện phải phản ánh trạng thái thật
+### 8.3. Conditional Acceptance Must Reflect Real State
 
-Nếu quyết định phụ thuộc vào kiểm soát C phải được bật trước khi vận hành, thì trước khi điều kiện đó hoàn tất, trạng thái vẫn là chờ xử lý hoặc chờ quyết định theo quy trình.
+If a decision depends on enabling control C before operation, then until that condition completes, the status remains pending treatment or pending decision per process.
 
-Có thể ghi việc chấp nhận phần còn lại cùng một kế hoạch cải thiện tiếp theo, nhưng phải phân biệt:
+You can record acceptance of the remaining portion alongside an improvement plan, provided you distinguish:
 
-- Điều kiện bắt buộc đang phải được thỏa ngay.
-- Nghĩa vụ tiếp tục duy trì trong thời gian chấp nhận.
-- Hành động bổ sung có thời hạn.
-- Mốc hoặc sự kiện làm quyết định phải được xem lại.
+- Mandatory conditions that must already hold now.
+- Ongoing obligations maintained during acceptance.
+- Time-bound follow-up actions.
+- Milestones or events triggering re-review.
 
-Im lặng, hết sprint hoặc không ai phản đối không nên được trình bày thành quyết định chấp nhận có căn cứ.
+Silence, sprint end, or lack of objections must never be presented as a substantiated acceptance decision.
 
-## 9. Mẫu hồ sơ rủi ro còn lại
+## 9. Residual Risk Record Template
 
-Một hồ sơ nên đủ để người chưa tham gia buổi review hiểu quyết định:
+A record should let someone who missed the review understand the decision:
 
-| Trường | Nội dung cần ghi |
-|---|---|
-| ID và liên kết | Kịch bản đe dọa, bất biến, thay đổi hoặc sự cố liên quan |
-| Phạm vi/baseline | Luồng, môi trường, tenant, nhà cung cấp và phiên bản áp dụng |
-| Kịch bản còn lại | Tác nhân, điều kiện, chuỗi hành vi và hậu quả |
-| Kiểm soát hiện tại | Cơ chế, phạm vi và cấu hình có ý nghĩa |
-| Bằng chứng | Nguồn, thời điểm, điều kiện kiểm tra và giới hạn |
-| Đánh giá hiện tại | Khả năng, tác động, khoảng thời gian, mức không chắc chắn |
-| Biện pháp dự kiến | Điều cần làm, người phụ trách và kết quả phải chứng minh |
-| Rủi ro mục tiêu | Dự báo sau phương án, tách khỏi hiện trạng |
-| Quyết định | Phản ứng, người có quyền, căn cứ và điều kiện |
-| Theo dõi | Tín hiệu, giới hạn, người phản ứng và tiêu chí chuyển cấp |
-| Xem lại | Thời hạn hoặc sự kiện kích hoạt, trạng thái và lịch sử thay đổi |
+| Field | Content to Record |
+| --- | --- |
+| ID and links | Related threat scenario, invariant, change, or incident |
+| Scope/baseline | Flow, environment, tenant, provider, and applicable version |
+| Remaining scenario | Actor, preconditions, action sequence, and consequence |
+| Current controls | Mechanisms, scope, and meaningful configuration |
+| Evidence | Source, timestamp, test conditions, and limitations |
+| Current assessment | Likelihood, impact, range, uncertainty level |
+| Planned measures | Work required, owner, and results to prove |
+| Target risk | Forecast post-plan, kept distinct from current state |
+| Decision | Response, authorized approver, rationale, and conditions |
+| Monitoring | Signals, thresholds, responder, and escalation criteria |
+| Review | Expiry or trigger events, status, and change history |
 
-NIST IR 8286A trình bày cách đưa kịch bản, khả năng và tác động vào hồ sơ rủi ro phục vụ quyết định. Xem [Identifying and Estimating Cybersecurity Risk for Enterprise Risk Management, Rev. 1](https://csrc.nist.gov/pubs/ir/8286/a/r1/final).
+NIST IR 8286A describes bringing scenarios, likelihood, and impact into risk registers to support decisions. See [Identifying and Estimating Cybersecurity Risk for Enterprise Risk Management, Rev. 1](https://csrc.nist.gov/pubs/ir/8286/a/r1/final).
 
-Một bản ghi minh họa cho ví dụ:
+An illustrative record for the example:
 
 ```text
 ID: RR-REFUND-02
-Bất biến: một quyết định hoàn không được thực thi thêm khi xử lý lại.
-Phạm vi: operation UNKNOWN, worker và công cụ replay.
+Invariant: one refund decision must not execute again on reprocessing.
+Scope: UNKNOWN operations, workers, and replay tools.
 
-Phần còn lại:
-- Cửa sổ replay 72 giờ dài hơn bảo đảm chống trùng 24 giờ
-  của hợp đồng giả định.
+Residual part:
+- 72-hour replay window exceeds the 24-hour deduplication guarantee
+  of the hypothetical contract.
 
-Hiện trạng bằng chứng:
-- Các cơ chế trong ví dụ là giả định thiết kế.
-- Cần xác nhận hợp đồng và kiểm thử đường hết cửa sổ.
-- Chưa có kết quả kiểm thử thực tế trong bài học này.
+Evidence status:
+- Mechanisms in the example are design assumptions.
+- Must confirm contract and test post-window paths.
+- No real test results exist in this lesson.
 
-Hướng xử lý đề xuất:
-- Hạn chế gửi lại khi không còn đủ căn cứ an toàn.
-- Hoàn thiện và kiểm chứng quy trình làm rõ kết quả.
-- Giữ riêng trạng thái và ngân sách của khoản chưa rõ.
+Proposed treatment:
+- Restrict resends when safe grounds no longer hold.
+- Complete and verify outcome-clarification workflow.
+- Keep status and budget of unknown items isolated.
 
-Trạng thái:
-- Chờ xử lý/đánh giá thêm; chưa phải một quyết định chấp nhận.
+Status:
+- Pending further treatment/evaluation; not yet an acceptance decision.
 
-Chủ trách nhiệm:
-- Cần chỉ định theo quy trình thực tế của tổ chức.
+Accountable owner:
+- Must be assigned per actual organizational process.
 
-Xem lại khi:
-- Có bằng chứng triển khai, thay nhà cung cấp, thay cửa sổ retry,
-  xuất hiện khoản trùng hoặc quá hạn xử lý UNKNOWN.
+Review triggers:
+- Deployment evidence available, provider change, retry-window change,
+  duplicate payouts observed, or UNKNOWN backlog exceeds SLA.
 ```
 
-Không cần một thang điểm rất chi tiết để làm rõ khoảng trống này. Điều cần có là kịch bản, hậu quả, bằng chứng còn thiếu và người chịu trách nhiệm tiếp tục xử lý.
+You do not need an ultra-granular scoring scale to expose this gap. What is needed are the scenario, consequences, missing evidence, and accountable owner to proceed.
 
-## 10. Kiểm chứng những điều đã dùng để giảm đánh giá
+## 10. Verifying Controls Used to Lower the Assessment
 
-### 10.1. Ma trận kiểm chứng theo bất biến
+### 10.1. Invariant-Based Verification Matrix
 
-Các tình huống dưới đây là đề xuất cho một hệ thống cụ thể hóa mô hình; bài học không báo cáo rằng chúng đã được chạy.
+The scenarios below are suggestions for a concrete implementation of the model; this lesson does not report them as already executed.
 
-| Tình huống | Điều cần chứng minh |
-|---|---|
-| Hai đề nghị 800.000 VND tranh phần còn lại 1.000.000 VND | Không chấp nhận cả hai nguyên số tiền nếu chính sách không cho giảm nội dung; không có phần giữ mồ côi |
-| Tạo đề nghị lỗi sau khi giữ ngân sách | Rollback đúng phần dữ liệu cục bộ |
-| Cùng operation và cùng key được retry trong điều kiện hợp đồng cho phép | Một tác dụng nghiệp vụ tương ứng, dù có nhiều lần gọi mạng |
-| Operation UNKNOWN được replay sau cửa sổ bảo đảm | Không gửi lại lệnh một cách mù quáng; đi vào quy trình làm rõ đã thiết kế |
-| Bản ghi idempotency request hết hạn | Ràng buộc nghiệp vụ dài hạn vẫn ngăn chạy lại quyết định đã dùng |
-| Worker dừng sau tác dụng phụ nhưng trước khi lưu kết quả | Có thể tìm và làm rõ operation, không suy ra chưa thực hiện |
-| Công cụ vận hành replay với key mới | Không bỏ ràng buộc theo quyết định/execution |
-| Webhook đúng nguồn nhưng sai đơn, số tiền hoặc tiền tệ | Không chuyển nhầm thành công hoặc cập nhật sổ lượng |
-| Client gửi cờ approved hoặc đổi nội dung sau duyệt | Backend giữ đúng điều kiện và phiên bản được duyệt |
-| Quyền support bị thu hồi trong lúc xử lý | Hành vi đáp ứng cam kết thu hồi tại điểm quyết định đã quy định |
-| Giới hạn tồn tại ở API khách nhưng có thêm đường hỗ trợ | Đường hỗ trợ không vượt phạm vi giới hạn mà mô hình đang dựa vào |
-| Job đối soát chậm hoặc mất dữ liệu đầu vào | Tình trạng được phát hiện và có trách nhiệm xử lý, không giải phóng UNKNOWN tùy tiện |
-| Kích hoạt tạm dừng tác vụ rủi ro | Chặn đúng công việc mới và tiếp tục xử lý nghĩa vụ đang tồn tại theo policy |
+| Scenario | What Must Be Proven |
+| --- | --- |
+| Two 800,000 VND requests compete for 1,000,000 VND left | Do not accept both at full amount if policy forbids auto-reducing payload; no orphaned holds |
+| Request creation fails after reserving budget | Local data rolls back cleanly |
+| Same operation and key retried within allowed contract conditions | One corresponding business effect, despite multiple network calls |
+| UNKNOWN operation replayed past guarantee window | Does not blindly resend command; enters designed clarification workflow |
+| Request-idempotency record expires | Long-lived business constraint still prevents re-running used decision |
+| Worker stops after side effect but before saving outcome | Operation can be found and clarified, not inferred as unexecuted |
+| Ops tool replays using a new key | Does not bypass decision/execution constraints |
+| Webhook from valid source with wrong order, amount, or currency | Does not falsely transition to succeeded or alter ledger quantities |
+| Client sends `approved` flag or alters content post-approval | Backend enforces exact conditions and approved version |
+| Support privileges revoked mid-processing | Behavior meets revocation commitment at defined decision point |
+| Limit exists on customer API while support path is added | Support path does not bypass limits the model relies upon |
+| Reconciliation job delayed or missing input data | Condition is detected and handled responsibly, without arbitrarily releasing UNKNOWN |
+| Pause risky tasks triggered | Blocks new work cleanly while handling existing obligations per policy |
 
-Nếu một kiểm soát là căn cứ chính cho kết luận, kiểm thử cần có khả năng phát hiện khi điều kiện bảo vệ tương ứng bị thiếu hoặc áp dụng sai. Một bài test chỉ gọi đúng luồng thuận lợi thường không đủ cho nhận định về xử lý tấn công logic.
+If a control is the primary basis for a conclusion, tests must be able to detect when the corresponding guard is missing or misapplied. A test calling only the happy path rarely suffices for claims about logic-attack handling.
 
-### 10.2. Phù hợp giữa bằng chứng và môi trường
+### 10.2. Matching Evidence to Environment
 
-Trong ứng dụng Java, policy có thể đúng trong unit test nhưng repository dùng cách ghi không nguyên tử. Một mock nhà cung cấp giữ key vô hạn có thể che mất rủi ro hết cửa sổ ở hệ thống ngoài.
+In a Java application, policy may pass unit tests while the repository uses non-atomic writes. A provider mock retaining keys forever can mask window-expiry risks in the external system.
 
-Cần ghi rõ:
+Document clearly:
 
-- Cơ sở dữ liệu và hành vi transaction được kiểm tra.
-- Những entry point và instance tham gia.
-- Cách tạo sự chồng lấn thực sự cho kiểm thử cạnh tranh.
-- Cách mô phỏng thời gian, timeout, mất response và thông điệp trùng.
-- Hợp đồng nào của nhà cung cấp được mô phỏng, phần nào còn cần xác nhận riêng.
-- Dữ liệu quan sát sau khi tiến trình hoặc thành phần khởi động lại.
+- Database and transaction behavior tested.
+- Participating entry points and instances.
+- How genuine overlap is created for concurrency tests.
+- How timing, timeouts, lost responses, and duplicate messages are simulated.
+- Which provider contract clauses are simulated and which still need separate confirmation.
+- Data observed after process or component restarts.
 
-Thời gian có thể được điều khiển trong test để kiểm tra các mốc trước, đúng và sau hạn. Điều đó không thay thế việc xác nhận mốc hợp đồng ngoài được tính từ đâu.
+Time can be controlled in tests to check before, at, and past deadlines. That does not replace verifying where the external contract starts its clock.
 
-### 10.3. Kiểm tra kết quả, không chỉ mã phản hồi
+### 10.3. Inspect Outcomes, Not Just Response Codes
 
-Một request trả lỗi vẫn có thể đã gây tác dụng phụ trước khi lỗi xuất hiện. Một bảng chỉ có một operation vẫn có thể liên hệ với hai khoản hoàn bên ngoài.
+A request returning an error may still have caused side effects before failing. A table holding one operation may still correlate to two external refunds.
 
-Cần quan sát trạng thái, ngân sách, sự kiện, actual actor và kết quả ở ranh giới liên quan. Với số lần thực thi, phân biệt:
+Inspect state, budget, events, actual actor, and outcomes across relevant boundaries. For execution counts, distinguish:
 
 ```text
-Số request kỹ thuật
-Số quyết định nghiệp vụ
-Số operation đã được chấp nhận
-Số tác dụng phụ bên ngoài thực sự xảy ra
+Number of technical requests
+Number of business decisions
+Number of accepted operations
+Number of external side effects actually occurred
 ```
 
-Chúng không nhất thiết bằng nhau. Bằng chứng phải phù hợp với bất biến mà kết luận đang dựa vào.
+They are not necessarily equal. Evidence must match the invariant the conclusion relies on.
 
-## 11. Theo dõi phần rủi ro đã được giữ lại
+## 11. Monitoring Retained Risk
 
-### 11.1. Chỉ số phải gắn với giả thuyết rủi ro
+### 11.1. Metrics Must Link to Risk Hypotheses
 
-| Phần rủi ro | Tín hiệu cần xem | Phản ứng cần xác định |
-|---|---|---|
-| UNKNOWN tồn tại lâu | Tuổi operation cũ nhất, số lượng và số tiền liên quan | Người làm rõ, ngưỡng chuyển cấp và giới hạn tác vụ mới |
-| Replay ngoài điều kiện an toàn | Lần thử bị chặn, nguồn gọi, định danh liên quan | Điều tra công cụ hoặc đường tự động gây ra |
-| Lệch ledger với nhà cung cấp | Khoản trùng, thiếu hoặc sai số tiền | Đối soát và xử lý theo bằng chứng |
-| Vượt phạm vi grant | Từ chối theo khách/đơn/tenant, hành vi đổi ID | Kiểm tra phân quyền và khả năng tài khoản bị lạm dụng |
-| Chia nhỏ để né hạn mức | Tổng theo chủ thể, tài nguyên và khoảng thời gian | Xem lại giới hạn tổng và căn cứ cấp quyền |
-| Mất khả năng quan sát | Collector ngừng, sự kiện thiếu, truy vấn lỗi | Khôi phục bằng chứng và đánh giá tác động đến quyết định |
-| Kiểm soát bị tắt hoặc cấu hình lệch | Khác biệt giữa môi trường/tenant/instance | Xác nhận phạm vi kết luận còn hiệu lực |
+| Risk Area | Signals to Watch | Response to Define |
+| --- | --- | --- |
+| Long-lived UNKNOWNs | Oldest operation age, count, and involved amount | Clarifying owner, escalation threshold, and cap on new tasks |
+| Replays outside safe conditions | Blocked attempts, call sources, related IDs | Investigate triggering tool or automated path |
+| Ledger mismatch with provider | Duplicates, missing entries, or wrong amounts | Reconcile and act based on evidence |
+| Grant scope violations | Rejections per customer/order/tenant, ID-swapping behavior | Review authorization and potential account abuse |
+| Splitting to evade limits | Aggregates per principal, resource, and window | Re-examine cumulative caps and grant basis |
+| Loss of observability | Collector down, missing events, failing queries | Restore evidence and assess impact on decisions |
+| Disabled controls or config drift | Differences across environments/tenants/instances | Confirm scope where conclusions still hold |
 
-Một biểu đồ đẹp chưa chứng minh có người phản ứng. Cần có quyền truy cập, người phụ trách, đường chuyển cấp và cách xử lý tình huống quá tải.
+A pretty dashboard does not prove anyone responds. You need access permissions, accountable owners, escalation paths, and overload-handling procedures.
 
-### 11.2. Dùng đúng ý nghĩa của các con số
+### 11.2. Using Numbers Accurately
 
-Nếu 95% operation được làm rõ trong 15 phút, điều đó không bảo đảm mọi operation được giải quyết trong 15 phút. Cần xem phần đuôi, khoản cũ nhất và mức tiền có thể tiếp tục tích lũy.
+If 95% of operations clarify within 15 minutes, that does not guarantee every operation resolves within 15 minutes. Inspect the tail, the oldest item, and the amount that can keep accumulating.
 
-Một tỷ lệ lỗi thấp trên lượng giao dịch lớn vẫn có thể tạo hậu quả đáng kể. Ngược lại, vài lỗi kỹ thuật có thể đã được retry an toàn và không trở thành tổn thất nghiệp vụ.
+A low error rate across huge transaction volume can still create major consequences. Conversely, several technical errors may have retried safely without becoming business losses.
 
-Định nghĩa tử số, mẫu số, phạm vi và thời gian đo. Phân biệt chỉ số vận hành tốt với bằng chứng trực tiếp về rủi ro.
+Define numerators, denominators, scope, and measurement periods. Distinguish healthy operational metrics from direct evidence of risk.
 
-### 11.3. Chuẩn bị khả năng hạn chế tác hại
+### 11.3. Preparing Containment Capability
 
-Tùy chính sách, có thể cần cách tạm dừng một đường thực thi, vô hiệu hóa grant, giảm phạm vi tác vụ mới hoặc đưa operation sang xử lý có kiểm soát.
+Depending on policy, you may need ways to pause an execution path, revoke grants, narrow new-task scope, or route operations to controlled handling.
 
-Cần biết cơ chế dừng có hiệu lực ở giai đoạn nào. Một lệnh đã gửi ra ngoài không tự bị thu hồi vì ứng dụng vừa tắt worker.
+Know at which stage stopping takes effect. Commands already sent externally are not automatically recalled just because the app stopped a worker.
 
-Dừng xử lý cũng không được làm mất nghĩa vụ với các khoản đang chờ. Không xóa operation UNKNOWN hoặc trả ngân sách chỉ để danh sách chờ trông sạch hơn.
+Halting processing must also not lose track of pending obligations. Never delete UNKNOWN operations or return budget merely to make pending queues look cleaner.
 
-Kế hoạch này có thể làm giảm khả dụng hoặc tăng chi phí vận hành. Những tác động đó phải được xem cùng mục tiêu bảo vệ tiền và tính đúng của quy trình.
+Such plans can reduce availability or raise operational overhead. Those impacts must be weighed alongside protecting funds and workflow correctness.
 
-### 11.4. Chấp nhận cần điều kiện xem lại
+### 11.4. Acceptance Requires Review Triggers
 
-Các điều kiện phổ biến gồm:
+Common triggers include:
 
-- Đến mốc đánh giá mà tổ chức đã quy định.
-- Kiểm soát bị tắt hoặc bằng chứng quan trọng không còn đại diện.
-- Thay đổi cửa sổ retry, hợp đồng, scope hoặc provider.
-- Thêm API, worker, công cụ hỗ trợ hoặc cách can thiệp mới.
-- Chạm ngưỡng tồn đọng, tổn thất hoặc hành vi lạm dụng.
-- Có sự cố, near miss hoặc kịch bản mới làm sai giả định.
-- Người hoặc nhóm chịu trách nhiệm thay đổi.
+- Reaching the organization's scheduled review date.
+- Controls disabled or key evidence no longer representative.
+- Changes to retry windows, contracts, scope, or providers.
+- Adding new APIs, workers, support tools, or intervention paths.
+- Hitting backlog, loss, or abuse-behavior thresholds.
+- Incidents, near misses, or new scenarios invalidating assumptions.
+- Changes in accountable individuals or teams.
 
-Khi điều kiện chấp nhận không còn đúng, phải đưa rủi ro trở lại luồng quyết định theo quy trình. Không tự động gia hạn kết luận cũ chỉ vì chưa có sự cố mới được báo cáo.
+When acceptance conditions no longer hold, bring the risk back into the decision workflow per process. Never auto-renew old conclusions solely because no new incident was reported.
 
-## 12. Xem cả rủi ro cộng dồn và phụ thuộc chung
+## 12. Considering Cumulative Risk and Shared Dependencies
 
-### 12.1. Hạn mức từng lần không phải cận tổn thất tổng
+### 12.1. Per-Request Caps Are Not Total Loss Bounds
 
-Giả sử một quyền cho phép mỗi đề nghị tối đa 5.000.000 VND. Một trăm đề nghị như vậy có tổng 500.000.000 VND nếu các điều kiện còn lại cho phép.
+Suppose a privilege allows at most 5,000,000 VND per request. One hundred such requests total 500,000,000 VND if remaining conditions allow.
 
-Con số này chỉ minh họa việc cộng dồn, không phải ước lượng tổn thất thực tế. Muốn nêu cận, cần biết số lần được chấp nhận, khoảng thời gian, tổng ngân sách, quyền chủ thể và mọi đường gây tiền ra.
+This figure merely illustrates accumulation, not an actual loss estimate. To state a bound, you need accepted count, timeframe, total budget, principal privileges, and every cash-out path.
 
-Một bộ đếm giới hạn số tiền đề nghị cục bộ cũng chưa tự giới hạn tiền ra bên ngoài nếu replay có thể gây thêm tác dụng phụ mà không tạo thêm đề nghị. Kiểm soát phải bao phủ đại lượng thực sự gây hậu quả.
+A counter capping local request amounts also fails to cap external payouts if replays trigger extra side effects without creating new requests. Controls must cover the quantity that actually produces the consequence.
 
-Giới hạn theo ngày còn cần định nghĩa ngày nghiệp vụ, thời điểm quy thuộc, xử lý khoản chờ và hành vi tại ranh giới kỳ. Không nên dùng nhãn “có cap” để kết luận cho mọi cửa sổ thời gian.
+Daily limits also require defining business day, attribution timestamp, pending-item handling, and period-boundary behavior. Do not use a "has cap" label to conclude across every time window.
 
-### 12.2. Nhiều lớp có thể cùng một điểm hỏng
+### 12.2. Multiple Layers Can Share a Single Point of Failure
 
-Ví dụ:
+Example:
 
-- API khách và API hỗ trợ cùng tin một trường owner do client gửi.
-- Worker và công cụ replay cùng dùng một thư viện tạo key sai.
-- Bản ghi nghiệp vụ và log điều tra đều có thể bị một tài khoản quản trị sửa.
-- Nhiều kiểm soát quyền cùng dựa vào cache không còn đáp ứng cam kết thu hồi.
+- Customer API and support API both trust a client-sent `owner` field.
+- Worker and replay tool both use a buggy key-generation library.
+- Business records and investigation logs can both be edited by one admin account.
+- Multiple auth checks rely on a cache failing to meet revocation SLAs.
 
-Không coi đây là các bảo vệ độc lập chỉ vì chúng xuất hiện ở nhiều lớp. Cần xác định nguồn dữ liệu, quyền quản trị và điều kiện lỗi chung.
+Do not treat these as independent defenses merely because they span multiple layers. Identify shared data sources, admin privileges, and common failure modes.
 
-### 12.3. Các rủi ro riêng lẻ có thể tạo chuỗi
+### 12.3. Separate Risks Can Chain Together
 
-Một độ trễ thu hồi quyền, một chức năng export rộng và một khoảng trống audit có thể kết hợp thành khả năng lấy dữ liệu khó phát hiện.
+A permission-revocation delay, a broad export feature, and an audit gap can combine into hard-to-detect data exfiltration.
 
-Ngược lại, cùng một sự cố có thể được mô tả trong nhiều dòng rủi ro. Khi tổng hợp tác động, cần tránh tính trùng hoặc giả định các kịch bản độc lập mà chưa có căn cứ.
+Conversely, the same incident may appear across multiple risk rows. When aggregating impact, avoid double counting or assuming scenarios are independent without evidence.
 
-Các mức thấp/trung bình/cao không phải các số có thể cộng trực tiếp. Cần tổng hợp theo tài sản, nguồn đe dọa, điều kiện chung và phạm vi hậu quả.
+Low/medium/high labels are not numbers that add directly. Aggregate by asset, threat source, shared conditions, and consequence scope.
 
-## 13. Tổ chức một vòng rà soát có đầu ra rõ ràng
+## 13. Running a Review Cycle with Clear Outputs
 
-Một quy trình gọn có thể thực hiện như sau:
+A streamlined process can work as follows:
 
-1. **Chốt baseline:** xác nhận luồng, môi trường, tài sản và những thay đổi liên quan.
-2. **Chọn kịch bản:** bắt đầu từ bất biến và những đường có thể làm nó sai.
-3. **Đối chiếu kiểm soát:** ghi rõ trạng thái, phạm vi, thời hạn và phụ thuộc.
-4. **Đánh giá bằng chứng:** xác định điều đã biết và điều chưa có căn cứ.
-5. **Viết phần còn lại:** mô tả chuỗi vẫn có thể xảy ra, hậu quả và độ không chắc chắn.
-6. **So với tiêu chí:** dùng ngưỡng và thẩm quyền của tổ chức.
-7. **Quyết định phản ứng:** có người chịu trách nhiệm, điều kiện và thời hạn phù hợp.
-8. **Kiểm chứng và theo dõi:** sau thay đổi, đánh giá lại hiện trạng thay vì chỉ đóng task.
+1. **Lock baseline:** confirm flows, environment, assets, and relevant changes.
+2. **Select scenarios:** start from invariants and paths able to break them.
+3. **Map controls:** record status, scope, expiry, and dependencies.
+4. **Assess evidence:** separate known facts from unsubstantiated claims.
+5. **Write residual risk:** describe still-feasible sequences, consequences, and uncertainty.
+6. **Compare against criteria:** use organizational thresholds and authority.
+7. **Decide response:** assign owners, conditions, and suitable deadlines.
+8. **Verify and monitor:** after changes, re-evaluate posture instead of merely closing tickets.
 
-Sự tham gia của nghiệp vụ, phát triển, kiểm thử, tích hợp và vận hành giúp phát hiện những điều một nhóm riêng lẻ không thấy. OWASP đưa review và validation vào quá trình threat modeling, với việc đánh giá cả biện pháp và mô hình. Xem [OWASP Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html#review-and-validation).
+Participation from business, engineering, QA, integrations, and operations catches gaps a single team misses. OWASP places review and validation inside threat modeling, assessing both controls and the model itself. See [OWASP Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html#review-and-validation).
 
-### Trạng thái hồ sơ phải nói đúng điều đã xảy ra
+### Record Status Must Reflect Reality
 
-Một bộ trạng thái minh họa có thể là:
+An illustrative status set could be:
 
-| Trạng thái | Ý nghĩa |
-|---|---|
-| `NEEDS_EVIDENCE` | Chưa đủ bằng chứng cho quyết định |
-| `TREATMENT_OPEN` | Có phương án xử lý chưa hoàn thành/kiểm chứng |
-| `PENDING_DECISION` | Đánh giá đã được chuẩn bị, chờ đúng chủ thể quyết định |
-| `ACCEPTED_MONITORED` | Có quyết định chấp nhận có hiệu lực và cơ chế theo dõi |
-| `RETIRED` | Kịch bản không còn áp dụng theo bằng chứng, vẫn giữ lịch sử |
+| Status | Meaning |
+| --- | --- |
+| `NEEDS_EVIDENCE` | Insufficient evidence for a decision |
+| `TREATMENT_OPEN` | Remediation plan not yet completed/verified |
+| `PENDING_DECISION` | Assessment prepared, awaiting appropriate decision-maker |
+| `ACCEPTED_MONITORED` | Valid acceptance decision with monitoring in place |
+| `RETIRED` | Scenario no longer applies per evidence, history retained |
 
-Đây là quy ước dạy học. Tổ chức có thể dùng trạng thái khác miễn là phân biệt được sự thật tương ứng.
+This is a teaching convention. Organizations may use different statuses as long as they distinguish the corresponding realities.
 
-Một rủi ro được chấp nhận vẫn cần được theo dõi. Một kịch bản chỉ nên được coi là không còn áp dụng khi tài sản, hoạt động hoặc điều kiện đã thực sự thay đổi, không chỉ vì hết thời hạn task.
+An accepted risk still needs monitoring. A scenario should be retired only when assets, operations, or conditions genuinely changed—not merely because a task deadline passed.
 
-## 14. Những kết luận thường làm review sai lệch
+## 14. Hasty Conclusions That Skew Reviews
 
-| Kết luận vội | Điều cần xem lại |
-|---|---|
-| “Đã thêm transaction nên không còn race.” | Đúng dòng, đúng bất biến, đúng mức cô lập và mọi đường ghi chưa? |
-| “Khóa idempotency giữ một tuần nên provider cũng chống trùng một tuần.” | Hai cơ chế có thể có thời hạn và ngữ nghĩa khác nhau |
-| “Không thấy sự cố nên khả năng thấp.” | Khả năng phát hiện và dữ liệu quan sát có đủ không? |
-| “Có cảnh báo là đã giảm tổn thất xuống gần 0.” | Phát hiện trước hay sau tác hại; ai phản ứng trong bao lâu? |
-| “Có hai người duyệt nên không thể lạm dụng.” | Căn cứ độc lập, gán quyền và khả năng thông đồng ra sao? |
-| “Rủi ro thấp vì chưa có bằng chứng khai thác.” | Thiếu bằng chứng không tự chứng minh khó xảy ra |
-| “Provider chịu trách nhiệm nên ứng dụng không còn rủi ro.” | Tác động dữ liệu, tiền, vận hành và hợp đồng vẫn cần xét |
-| “Task đã đóng nên hồ sơ rủi ro đóng.” | Điều kiện xử lý, kiểm chứng và chấp nhận có thực sự hoàn tất? |
-| “Mỗi khoản nhỏ nên tổng tác động nhỏ.” | Có thể lặp, chia nhỏ, đổi chủ thể hoặc chạy nhiều kênh không? |
-| “Được chấp nhận một lần thì dùng cho mọi bản phát hành.” | Baseline, phạm vi và các điều kiện xem lại có còn đúng? |
+| Hasty Conclusion | What to Re-examine |
+| --- | --- |
+| "Added transactions so no more races." | Right rows, right invariant, right isolation level, and all write paths? |
+| "Idempotency keys kept a week so provider deduplicates a week." | Both mechanisms may have different TTLs and semantics |
+| "No incidents seen so likelihood is low." | Are detection capability and observability data sufficient? |
+| "Alerts cut losses near zero." | Detect before or after harm; who responds and how fast? |
+| "Two approvers means abuse is impossible." | Are independence basis, role assignment, and collusion checked? |
+| "Low risk because no exploit proof exists." | Missing evidence does not prove low likelihood |
+| "Provider is liable so app has zero risk." | Data, money, operational, and contract impacts still need review |
+| "Task closed so risk record closes." | Did treatment, verification, and acceptance actually complete? |
+| "Each amount is small so total impact is small." | Can it repeat, split, swap principals, or run across multiple channels? |
+| "Accepted once means valid for every release." | Are baseline, scope, and review triggers still true? |
 
-Một review có ích không chỉ tạo thêm nhãn mức độ. Nó phải làm rõ điều còn có thể sai, căn cứ để tin vào giới hạn, người chịu trách nhiệm và hành động tiếp theo.
+A useful review does more than add severity labels. It must clarify what can still go wrong, the basis for trusting limits, accountable owners, and next actions.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [NIST CSRC Glossary: Residual risk](https://csrc.nist.gov/glossary/term/residual_risk) — định nghĩa rủi ro còn lại theo các nguồn NIST.
-- [NIST SP 800-30 Rev. 1: Guide for Conducting Risk Assessments](https://csrc.nist.gov/pubs/sp/800/30/r1/final) — đánh giá, sự không chắc chắn và duy trì thông tin rủi ro.
-- [NIST IR 8286A Rev. 1](https://csrc.nist.gov/pubs/ir/8286/a/r1/final) — kịch bản, khả năng, tác động và hồ sơ rủi ro.
-- [NIST IR 8286B-upd1](https://csrc.nist.gov/pubs/ir/8286/b/upd1/final) — ưu tiên, phản ứng và theo dõi rủi ro trong bối cảnh doanh nghiệp.
-- [OWASP Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html) — review và validation trong threat modeling.
-- [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html) — kiểm soát và kiểm thử quy tắc nghiệp vụ.
+- [NIST CSRC Glossary: Residual risk](https://csrc.nist.gov/glossary/term/residual_risk) — definition of residual risk across NIST sources.
+- [NIST SP 800-30 Rev. 1: Guide for Conducting Risk Assessments](https://csrc.nist.gov/pubs/sp/800/30/r1/final) — risk assessment, uncertainty, and maintaining risk information.
+- [NIST IR 8286A Rev. 1](https://csrc.nist.gov/pubs/ir/8286/a/r1/final) — scenarios, likelihood, impact, and risk registers.
+- [NIST IR 8286B-upd1](https://csrc.nist.gov/pubs/ir/8286/b/upd1/final) — prioritizing, responding to, and monitoring risk in an enterprise context.
+- [OWASP Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html) — review and validation in threat modeling.
+- [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html) — business rule controls and testing.
 
-Các tình huống, số tiền, cửa sổ 24/72 giờ và trạng thái hồ sơ trong bài là minh họa. Khi áp dụng, cần dùng hợp đồng, tiêu chí chấp nhận, dữ liệu và thẩm quyền thực tế của tổ chức.
+The scenarios, amounts, 24/72-hour windows, and record statuses in this lesson are illustrative. When applying them, use your organization's actual contracts, acceptance criteria, data, and authority.

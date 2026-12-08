@@ -1,86 +1,86 @@
-# Viết đặc tả phép toán trước khi cài đặt cấu trúc
+# Writing Operation Specifications Before Implementing Data Structures
 
-## 1. Vì sao phải viết đặc tả trước?
+## 1. Why Write Specifications First?
 
-Một cấu trúc dữ liệu có thể chạy đúng với vài ví dụ nhưng vẫn sai ở trường hợp biên: stack rỗng, queue đầy, khóa trùng trong hash map, xóa node có hai con trong BST hoặc resize mảng khi vượt capacity. Nếu chỉ bắt đầu bằng code, người viết thường tự chọn ngầm semantics cho các tình huống này; caller và người kiểm thử có thể hiểu khác nhau.
+A data structure may work correctly on a few examples yet still fail on edge cases: an empty stack, a full queue, duplicate keys in a hash map, deleting a node with two children in a BST, or resizing an array past capacity. If you start straight from code, the author often implicitly chooses semantics for these situations; callers and testers may interpret them differently.
 
-Đặc tả phép toán làm rõ:
+An operation specification clarifies:
 
-- Cấu trúc lưu những loại giá trị nào.
-- Trạng thái nào được xem là hợp lệ.
-- Mỗi thao tác nhận đầu vào gì.
-- Điều kiện nào phải đúng trước thao tác.
-- Trạng thái nào phải đúng sau thao tác.
-- Thao tác có thay đổi cấu trúc hay không.
-- Khi lỗi xảy ra, cấu trúc giữ trạng thái nào.
-- Thời gian và bộ nhớ được cam kết ở mức nào.
+- What kinds of values the structure stores.
+- Which states are considered valid.
+- What inputs each operation accepts.
+- What conditions must hold before the operation.
+- What state must hold after the operation.
+- Whether the operation mutates the structure.
+- What state the structure retains when an error occurs.
+- What time and space guarantees are promised.
 
-Đặc tả không thay thế cài đặt. Nó tạo một hợp đồng có thể dùng để thiết kế, code review, kiểm thử và so sánh nhiều cách triển khai.
+A specification does not replace implementation. It establishes a contract usable for design, code review, testing, and comparing multiple implementations.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Kiểm chứng và thực hành** này tập trung vào việc viết đặc tả phép toán trước khi cài đặt cấu trúc.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build a foundation across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on invariants, operations, and time/space complexity for selecting suitable structures. This lesson in the **Verification and Practice** chapter focuses on writing operation specifications before implementing a structure.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt ADT, interface và implementation.
-2. Viết precondition, postcondition và invariant.
-3. Xác định semantics của thao tác thành công, thất bại và no-op.
-4. Đặc tả stack, queue, dynamic array, hash map và BST.
-5. Ghi rõ complexity, memory, ownership và concurrency assumptions.
-6. Chuyển đặc tả thành unit test, property test và model-based test.
-7. Phát hiện lỗ hổng trong một contract mơ hồ trước khi code.
+1. Distinguish between ADT, interface, and implementation.
+2. Write preconditions, postconditions, and invariants.
+3. Define semantics for successful operations, failed operations, and no-ops.
+4. Specify stacks, queues, dynamic arrays, hash maps, and BSTs.
+5. Explicitly document complexity, memory, ownership, and concurrency assumptions.
+6. Translate specifications into unit tests, property tests, and model-based tests.
+7. Spot gaps in a vague contract before writing code.
 
-## 2. Bắt đầu từ ADT và hành vi quan sát được
+## 2. Start from the ADT and Observable Behavior
 
-Abstract Data Type (ADT) mô tả một kiểu dữ liệu qua tập giá trị và các thao tác hợp lệ, không ràng buộc cách lưu trữ bên trong.
+An Abstract Data Type (ADT) describes a data type via its set of values and valid operations, without constraining internal storage.
 
-Ví dụ, Stack ADT cung cấp:
+For example, the Stack ADT provides:
 
-- push(x): thêm x lên đỉnh.
-- pop(): lấy và loại bỏ phần tử trên đỉnh.
-- peek(): đọc phần tử trên đỉnh mà không loại bỏ.
-- is_empty(): kiểm tra stack rỗng.
+- push(x): adds x to the top.
+- pop(): retrieves and removes the top element.
+- peek(): reads the top element without removing it.
+- is_empty(): checks whether the stack is empty.
 
-Stack có thể được cài bằng dynamic array hoặc linked list. Caller chỉ nên phụ thuộc vào semantics được công bố, không phụ thuộc vào node hay capacity nội bộ.
+A stack can be implemented with a dynamic array or a linked list. Callers should depend only on the published semantics, not on internal nodes or capacity.
 
-### 2.1. ADT, interface và implementation
+### 2.1. ADT, Interface, and Implementation
 
-| Khái niệm | Câu hỏi trả lời |
+| Concept | Question Answered |
 | --- | --- |
-| ADT | Cấu trúc có ý nghĩa gì và hỗ trợ thao tác nào? |
-| Contract | Mỗi thao tác được gọi trong điều kiện nào và bảo đảm kết quả gì? |
-| Interface/API | Caller gọi thao tác bằng tên, tham số và kiểu trả về nào? |
-| Implementation | Mảng, node, hash table hay cây được dùng bên trong? |
+| ADT | What does the structure represent and which operations does it support? |
+| Contract | Under what conditions can each operation be called and what outcome does it guarantee? |
+| Interface/API | By what names, parameters, and return types do callers invoke operations? |
+| Implementation | Are arrays, nodes, hash tables, or trees used internally? |
 
-Đặc tả nên mô tả hành vi quan sát được. Ví dụ caller có thể dựa vào việc pop trả phần tử được thêm gần nhất chưa bị lấy ra, bất kể stack dùng mảng hay linked list.
+Specifications should describe observable behavior. For example, a caller can rely on `pop` returning the most recently added element not yet removed, regardless of whether the stack uses an array or a linked list.
 
-## 3. Thành phần của một đặc tả thao tác
+## 3. Components of an Operation Specification
 
-Một contract đủ rõ thường có các mục:
+A sufficiently clear contract usually contains these items:
 
-1. **Tên và mục đích:** thao tác làm gì?
-2. **Input:** tham số, kiểu, miền giá trị.
-3. **Precondition:** điều kiện caller phải bảo đảm trước khi gọi.
-4. **Postcondition:** điều gì đúng nếu thao tác thành công?
-5. **State transition:** trạng thái thay đổi thế nào?
-6. **Error semantics:** lỗi được báo ra sao và trạng thái sau lỗi là gì?
-7. **Complexity:** thời gian và bộ nhớ theo biến nào?
-8. **Side effects:** có sửa input, ghi file, khóa hay gọi callback?
-9. **Ownership/lifetime:** ai sở hữu dữ liệu trả về và có được sửa không?
-10. **Concurrency:** nhiều caller có thể gọi đồng thời không?
+1. **Name and purpose:** what does the operation do?
+2. **Input:** parameters, types, value domains.
+3. **Precondition:** conditions the caller must ensure before calling.
+4. **Postcondition:** what holds true if the operation succeeds?
+5. **State transition:** how does the state change?
+6. **Error semantics:** how are errors reported and what is the post-error state?
+7. **Complexity:** time and space in terms of which variables?
+8. **Side effects:** does it mutate inputs, write files, acquire locks, or invoke callbacks?
+9. **Ownership/lifetime:** who owns returned data and may it be modified?
+10. **Concurrency:** can multiple callers invoke it concurrently?
 
-Không phải thao tác nào cũng cần mười mục dài dòng. Nhưng các mục ảnh hưởng tới caller hoặc tính đúng đắn phải được nói rõ.
+Not every operation needs ten verbose sections. However, every item affecting callers or correctness must be stated explicitly.
 
-### 3.1. Ký pháp Hoare
+### 3.1. Hoare Notation
 
-Có thể biểu diễn một contract bằng Hoare triple:
+A contract can be expressed using a Hoare triple:
 
 \[
 \{P\}\ C\ \{Q\}
 \]
 
-Trong đó P là precondition, C là command/thao tác, Q là postcondition. Cách viết này nhấn mạnh rằng nếu P đúng và C kết thúc bình thường thì Q phải đúng.
+Where P is the precondition, C is the command/operation, and Q is the postcondition. This notation emphasizes that if P holds and C terminates normally, then Q must hold.
 
-Để diễn đạt trạng thái trước thao tác, dùng ký hiệu old(S); trạng thái sau thao tác là new(S). Ví dụ với append(x):
+To express the pre-operation state, use `old(S)`; the post-operation state is `new(S)`. For example, for `append(x)`:
 
 \[
 new(size)=old(size)+1
@@ -90,19 +90,19 @@ new(size)=old(size)+1
 new(items[old(size)])=x
 \]
 
-Và với mọi index i hợp lệ trước thao tác:
+And for every valid index i before the operation:
 
 \[
 new(items[i])=old(items[i]).
 \]
 
-Ký pháp này giúp mô tả chính xác phần nào được phép đổi và phần nào phải giữ nguyên.
+This notation precisely describes which parts may change and which parts must remain unchanged.
 
-## 4. Precondition và postcondition
+## 4. Preconditions and Postconditions
 
-Precondition là điều kiện phải đúng trước khi thao tác chạy. Postcondition là điều kiện phải đúng sau khi thao tác hoàn tất thành công.
+A precondition is a condition that must hold before an operation runs. A postcondition is a condition that must hold after the operation completes successfully.
 
-Ví dụ phép chia trên số thực:
+Example of division over real numbers:
 
 \[
 Pre: divisor\ne0
@@ -112,67 +112,67 @@ Pre: divisor\ne0
 Post: result\times divisor=dividend
 \]
 
-Với cấu trúc dữ liệu, precondition thường mô tả index hợp lệ, cấu trúc không rỗng, key đúng kiểu hoặc iterator còn hiệu lực.
+For data structures, preconditions typically describe valid indices, non-empty structures, valid key types, or valid iterators.
 
-### 4.1. Đừng dùng precondition để né xử lý lỗi
+### 4.1. Do Not Use Preconditions to Dodge Error Handling
 
-Nếu API công bố pop chỉ được gọi khi stack không rỗng, caller phải kiểm tra is_empty() trước. Nhưng nếu API thực tế cho phép gọi khi rỗng và ném EmptyError, thì trạng thái rỗng là một trường hợp được đặc tả, không phải vi phạm precondition.
+If an API declares `pop` may only be called when the stack is non-empty, callers must check `is_empty()` beforehand. However, if the API actually permits calling it when empty and throws `EmptyError`, then the empty state is a specified case, not a precondition violation.
 
-Hãy chọn một semantics rõ ràng:
+Choose a clear semantics:
 
-- **Caller obligation:** caller phải bảo đảm điều kiện trước.
-- **Checked operation:** cấu trúc tự phát hiện và trả lỗi có quy định.
-- **Total operation:** mọi input trong miền kiểu đều có kết quả, ví dụ try_pop() trả Empty nếu rỗng.
+- **Caller obligation:** the caller must ensure the condition beforehand.
+- **Checked operation:** the structure detects and returns a specified error.
+- **Total operation:** every input in the type domain yields a defined result, e.g., `try_pop()` returns Empty when empty.
 
-Không trộn lẫn các mô hình này trong cùng một API mà không giải thích.
+Do not mix these models in the same API without explanation.
 
-## 5. Invariant của cấu trúc dữ liệu
+## 5. Data Structure Invariants
 
-Invariant là điều kiện phải đúng ở mọi trạng thái quan sát được hợp lệ. Mỗi thao tác phải bảo toàn invariant.
+An invariant is a condition that must hold in every valid observable state. Every operation must preserve the invariant.
 
-Ví dụ:
+Examples:
 
 - Dynamic array: 0 <= size <= capacity.
-- Stack: các phần tử hợp lệ nằm trong vùng từ đáy tới đỉnh.
-- Min-heap: mỗi parent có key không lớn hơn các child.
-- BST: mọi key trong subtree trái nhỏ hơn key node; mọi key trong subtree phải lớn hơn key node theo quy ước duplicate.
-- Hash map: mỗi entry nằm trong bucket/slot có thể tìm lại theo hash và equality.
+- Stack: valid elements reside in the region from bottom to top.
+- Min-heap: every parent has a key no greater than its children.
+- BST: every key in the left subtree is smaller than the node's key; every key in the right subtree is larger than the node's key according to the duplicate convention.
+- Hash map: every entry resides in a bucket/slot reachable via hash and equality.
 
-### 5.1. Invariant không phải implementation detail tùy ý
+### 5.1. An Invariant Is Not an Arbitrary Implementation Detail
 
-Invariant có thể nói về biểu diễn bên trong nếu cần kiểm chứng, nhưng contract công khai nên tập trung vào điều caller được phép dựa vào.
+An invariant can refer to internal representation when needed for verification, yet the public contract should focus on what callers are allowed to rely upon.
 
-Ví dụ caller có thể dựa vào size() trả số phần tử đang lưu. Caller không nên dựa vào capacity nội bộ trừ khi API công bố capacity.
+For instance, callers can rely on `size()` returning the count of stored elements. Callers should not rely on internal capacity unless the API publishes capacity.
 
-### 5.2. Invariant phải đúng tại ranh giới thao tác
+### 5.2. Invariants Must Hold at Operation Boundaries
 
-Một thao tác có thể tạm thời làm invariant nội bộ sai trong lúc đang cập nhật, miễn là trạng thái đó không bị quan sát từ thread khác hoặc callback. Khi thao tác kết thúc hoặc trả lỗi, invariant phải được khôi phục.
+An operation may temporarily break internal invariants while updating, provided that intermediate state cannot be observed by other threads or callbacks. When the operation finishes or returns an error, invariants must be restored.
 
-Nếu cấu trúc được chia sẻ đồng thời, cần xác định trạng thái trung gian có thể bị reader nhìn thấy hay không.
+If the structure is shared concurrently, clarify whether intermediate states can be observed by readers.
 
-## 6. State transition và mô hình tham chiếu
+## 6. State Transitions and Reference Models
 
-Có thể mô tả thao tác bằng trạng thái trước và sau:
+An operation can be described via pre- and post-states:
 
 \[
 S' = Op(S, input)
 \]
 
-Trong đó S là trạng thái ban đầu, S' là trạng thái sau thao tác.
+Where S is the initial state and S' is the state after the operation.
 
-Ví dụ Stack:
+Stack example:
 
 ~~~text
-Trước: [a, b]
+Before: [a, b]
 push(c)
-Sau:   [a, b, c]
+After:  [a, b, c]
 
-Trước: [a, b, c]
+Before: [a, b, c]
 pop() -> c
-Sau:   [a, b]
+After:  [a, b]
 ~~~
 
-Một mô hình tham chiếu đơn giản có thể dùng list Python. Nó không cần tối ưu; mục tiêu là diễn đạt semantics độc lập với implementation.
+A simple reference model can use a Python list. It does not need to be optimal; the goal is expressing semantics independently of the implementation.
 
 ~~~python
 class StackModel:
@@ -193,41 +193,41 @@ class StackModel:
         return True, self.items[-1]
 ~~~
 
-Model dùng tuple (found, value) để phân biệt stack rỗng với phần tử có giá trị None. Đây là một contract rõ hơn việc dùng None làm cả sentinel lẫn giá trị hợp lệ.
+The model uses a `(found, value)` tuple to distinguish an empty stack from an element whose value is `None`. This is a clearer contract than using `None` as both a sentinel and a valid value.
 
-## 7. Đặc tả Stack
+## 7. Specifying a Stack
 
-Chọn Stack ADT với LIFO (Last In, First Out), cho phép lưu mọi object, kể cả None.
+Choose a Stack ADT with LIFO (Last In, First Out), allowing storage of any object, including `None`.
 
-### 7.1. Trạng thái và invariant
+### 7.1. State and Invariants
 
-- Trạng thái logic là dãy items.
-- size = len(items).
-- Phần tử ở cuối dãy là top.
-- size >= 0.
-- Các thao tác không làm thay đổi thứ tự tương đối của những phần tử còn lại.
+- Logical state is the sequence `items`.
+- `size = len(items)`.
+- The element at the end of the sequence is `top`.
+- `size >= 0`.
+- Operations do not alter the relative order of remaining elements.
 
 ### 7.2. Contract
 
-| Thao tác | Precondition | Postcondition |
+| Operation | Precondition | Postcondition |
 | --- | --- | --- |
-| push(x) | Không có | Thêm x lên top; size tăng 1 |
-| pop() | Stack không rỗng | Trả top cũ; loại bỏ top; size giảm 1 |
-| peek() | Stack không rỗng | Trả top; trạng thái không đổi |
-| try_pop() | Không có | Rỗng thì trả (False, None); không rỗng thì trả (True, x) và loại bỏ x |
-| size() | Không có | Trả số phần tử; trạng thái không đổi |
-| is_empty() | Không có | Trả true khi size bằng 0 |
+| push(x) | None | Adds x to top; size increases by 1 |
+| pop() | Stack is non-empty | Returns old top; removes top; size decreases by 1 |
+| peek() | Stack is non-empty | Returns top; state unchanged |
+| try_pop() | None | If empty returns (False, None); if non-empty returns (True, x) and removes x |
+| size() | None | Returns element count; state unchanged |
+| is_empty() | None | Returns true when size equals 0 |
 
-### 7.3. Chọn error semantics
+### 7.3. Choosing Error Semantics
 
-Có hai API hợp lệ nhưng khác contract:
+Two valid APIs have different contracts:
 
-- pop() ném EmptyStackError khi rỗng.
-- try_pop() trả kết quả có phân biệt Empty và Value(x).
+- `pop()` throws `EmptyStackError` when empty.
+- `try_pop()` returns a result distinguishing `Empty` and `Value(x)`.
 
-Không nên dùng None làm tín hiệu rỗng nếu None là giá trị hợp lệ.
+Do not use `None` as an empty signal if `None` is a valid element.
 
-### 7.4. Test từ contract
+### 7.4. Tests from the Contract
 
 ~~~python
 stack = StackModel()
@@ -243,39 +243,39 @@ assert stack.try_pop() == (True, "a")
 assert stack.try_pop() == (False, None)
 ~~~
 
-Test này phân biệt được stack rỗng và phần tử top có giá trị None.
+This test distinguishes an empty stack from a top element with value `None`.
 
-## 8. Đặc tả Queue
+## 8. Specifying a Queue
 
-Queue ADT dùng FIFO (First In, First Out): phần tử được thêm trước sẽ được lấy trước.
+The Queue ADT uses FIFO (First In, First Out): the element added earlier is removed earlier.
 
-### 8.1. Trạng thái và invariant
+### 8.1. State and Invariants
 
-Giả sử mô hình tham chiếu là dãy Q:
+Assume the reference model is a sequence Q:
 
-- Phần tử đầu là front.
-- Phần tử cuối là back.
-- Enqueue thêm vào back.
-- Dequeue lấy và loại front.
-- size = len(Q).
+- The first element is `front`.
+- The last element is `back`.
+- `Enqueue` adds at `back`.
+- `Dequeue` retrieves and removes `front`.
+- `size = len(Q)`.
 
 ### 8.2. Contract
 
-| Thao tác | Precondition | Postcondition |
+| Operation | Precondition | Postcondition |
 | --- | --- | --- |
-| enqueue(x) | Không có | Q' = Q nối thêm x ở cuối |
-| dequeue() | Q không rỗng | Trả Q[0], Q' bỏ phần tử đầu |
-| peek() | Q không rỗng | Trả Q[0], Q không đổi |
-| is_empty() | Không có | Trả true khi Q rỗng |
-| size() | Không có | Trả số phần tử |
+| enqueue(x) | None | Q' = Q with x appended at the back |
+| dequeue() | Q is non-empty | Returns Q[0], Q' drops the first element |
+| peek() | Q is non-empty | Returns Q[0], Q unchanged |
+| is_empty() | None | Returns true when Q is empty |
+| size() | None | Returns element count |
 
-Nếu queue có capacity C:
+If the queue has capacity C:
 
 - 0 <= size <= C.
-- Enqueue khi đầy phải được đặc tả: block, reject, raise hay overwrite phần tử cũ.
-- Không được để implementation tự chọn semantics mà caller không biết.
+- Enqueue when full must be specified: block, reject, raise, or overwrite the oldest element.
+- Do not let the implementation choose semantics silently without informing callers.
 
-### 8.3. Queue tham chiếu
+### 8.3. Reference Queue
 
 ~~~python
 class QueueModel:
@@ -296,261 +296,261 @@ class QueueModel:
         return True, self.items[0]
 ~~~
 
-Mô hình dùng tuple (found, value) để phân biệt queue rỗng với phần tử có giá trị None. pop(0) là O(n) trong Python list; model ưu tiên sự rõ ràng, không phải hiệu năng. Implementation thật có thể dùng ring buffer hoặc linked list.
+The model uses a `(found, value)` tuple to distinguish an empty queue from a `None` element. `pop(0)` is O(n) in a Python list; the model prioritizes clarity, not performance. A real implementation can use a ring buffer or linked list.
 
-## 9. Đặc tả Dynamic Array
+## 9. Specifying a Dynamic Array
 
-Dynamic array cung cấp dãy có index từ 0 tới size − 1 và tự tăng capacity khi cần.
+A dynamic array provides a sequence indexed from 0 to `size - 1` and automatically grows capacity when needed.
 
-### 9.1. Invariant
+### 9.1. Invariants
 
 - 0 <= size <= capacity.
-- Chỉ các vị trí [0, size) chứa phần tử logic hợp lệ.
-- Các vị trí [size, capacity) không thuộc dãy logic.
-- Thứ tự phần tử được giữ nguyên qua resize.
-- Nếu capacity bằng 0 thì size cũng bằng 0.
+- Only positions `[0, size)` hold valid logical elements.
+- Positions `[size, capacity)` do not belong to the logical sequence.
+- Element order is preserved across resizes.
+- If capacity is 0, then size is also 0.
 
 ### 9.2. Contract
 
-| Thao tác | Precondition | Postcondition |
+| Operation | Precondition | Postcondition |
 | --- | --- | --- |
-| get(i) | 0 <= i < size | Trả phần tử tại i; không đổi trạng thái |
-| set(i, x) | 0 <= i < size | Phần tử i thành x; size không đổi |
-| append(x) | Không có | x ở cuối; size tăng 1 |
-| insert(i, x) | 0 <= i <= size | Chèn x tại i; phần sau dịch phải |
-| remove(i) | 0 <= i < size | Trả phần tử cũ; phần sau dịch trái |
-| pop() | size > 0 | Trả phần tử cuối và giảm size |
+| get(i) | 0 <= i < size | Returns element at i; state unchanged |
+| set(i, x) | 0 <= i < size | Element i becomes x; size unchanged |
+| append(x) | None | x at end; size increases by 1 |
+| insert(i, x) | 0 <= i <= size | Inserts x at i; subsequent elements shift right |
+| remove(i) | 0 <= i < size | Returns old element; subsequent elements shift left |
+| pop() | size > 0 | Returns last element and decreases size |
 
-### 9.3. Complexity contract
+### 9.3. Complexity Contract
 
-- get(i): O(1).
-- set(i, x): O(1).
-- append(x): O(1) amortized; O(n) khi resize.
-- insert(i, x): O(n − i) do dịch phần tử.
-- remove(i): O(n − i) do dịch phần tử.
-- Space: O(capacity), với capacity có thể lớn hơn size.
+- `get(i)`: O(1).
+- `set(i, x)`: O(1).
+- `append(x)`: O(1) amortized; O(n) on resize.
+- `insert(i, x)`: O(n − i) due to element shifting.
+- `remove(i)`: O(n − i) due to element shifting.
+- Space: O(capacity), where capacity may exceed size.
 
-Không nên ghi append() là O(1) worst-case nếu implementation có thể resize và copy n phần tử.
+Do not state `append()` is O(1) worst-case if the implementation can resize and copy n elements.
 
-## 10. Đặc tả Hash Map
+## 10. Specifying a Hash Map
 
-Hash map ánh xạ key sang value. Đặc tả phải nói rõ equality, duplicate key, key hợp lệ và xử lý collision ở mức quan sát được.
+A hash map maps keys to values. The specification must clarify equality, duplicate keys, valid keys, and observable collision handling.
 
-### 10.1. Semantics đề xuất
+### 10.1. Recommended Semantics
 
-- Mỗi key có tối đa một value hiện hành.
-- put(k, v) thêm mới hoặc thay value của key k.
-- get(k) trả value nếu có, hoặc NotFound.
-- remove(k) xóa key nếu có và báo kết quả.
-- Key được so sánh theo equality được API công bố.
-- Key phải có hash ổn định trong thời gian được lưu.
+- Each key has at most one active value.
+- `put(k, v)` inserts a new entry or replaces the value of key k.
+- `get(k)` returns the value if present, or NotFound.
+- `remove(k)` removes the key if present and reports the outcome.
+- Keys are compared according to the API-published equality.
+- Keys must have stable hashes while stored.
 
-### 10.2. Invariant
+### 10.2. Invariants
 
-- Mỗi key trong map có đúng một entry logic.
-- Entry có thể tìm lại bằng hash/equality của key.
-- size bằng số key phân biệt đang lưu.
-- Resize/rehash không làm mất hoặc nhân đôi entry.
-- Nếu key mutable, field ảnh hưởng equality/hash không được thay đổi khi key đang ở trong map.
+- Every key in the map has exactly one logical entry.
+- Entries are findable via the key's hash/equality.
+- `size` equals the number of distinct stored keys.
+- Resize/rehash neither drops nor duplicates entries.
+- If a key is mutable, fields affecting equality/hash must not be modified while the key is in the map.
 
 ### 10.3. Contract
 
-| Thao tác | Precondition | Postcondition |
+| Operation | Precondition | Postcondition |
 | --- | --- | --- |
-| put(k, v) | k hashable và hash/equality ổn định | Map[k] = v; size tăng 1 chỉ nếu k chưa có |
-| get(k) | k hợp lệ | Trả Value(v) nếu có, nếu không NotFound; map không đổi |
-| contains(k) | k hợp lệ | Trả true khi key tồn tại |
-| remove(k) | k hợp lệ | Nếu có thì xóa và size giảm 1; nếu không thì no-op |
-| clear() | Không có | Map rỗng, size = 0 |
+| put(k, v) | k is hashable and hash/equality are stable | Map[k] = v; size increases by 1 only if k was absent |
+| get(k) | k is valid | Returns Value(v) if present, else NotFound; map unchanged |
+| contains(k) | k is valid | Returns true when key exists |
+| remove(k) | k is valid | If present, removes and decreases size by 1; else no-op |
+| clear() | None | Map is empty, size = 0 |
 
-### 10.4. Complexity contract
+### 10.4. Complexity Contract
 
-- get, put, remove: O(1) expected với hash phân bố tốt.
-- Worst-case có thể O(n) nếu nhiều key collision hoặc implementation suy giảm.
-- Rehash có thể O(n) trong một thao tác.
-- Không nên hứa O(1) worst-case nếu không dùng cấu trúc có bảo đảm phù hợp.
+- `get`, `put`, `remove`: O(1) expected with well-distributed hashes.
+- Worst-case can be O(n) under heavy key collisions or implementation degradation.
+- Rehash can be O(n) during a single operation.
+- Do not promise O(1) worst-case unless using a structure with matching guarantees.
 
-## 11. Đặc tả Binary Search Tree
+## 11. Specifying a Binary Search Tree
 
-BST lưu key theo thứ tự để hỗ trợ search, insert, delete và traversal.
+A BST stores keys in order to support search, insert, delete, and traversal.
 
-### 11.1. Phải chọn semantics duplicate
+### 11.1. Duplicate Semantics Must Be Chosen
 
-Có nhiều chính sách hợp lệ:
+Several valid policies exist:
 
-- Không cho phép duplicate key; insert key đã có là no-op hoặc update value.
-- Mỗi node lưu một key và multiplicity/count.
-- Cho phép nhiều node cùng key theo quy tắc trái/phải được quy định rõ.
+- Disallow duplicate keys; inserting an existing key is a no-op or updates the value.
+- Each node stores one key and a multiplicity/count.
+- Allow multiple nodes with the same key under a clearly specified left/right rule.
 
-Trong ví dụ này chọn unique keys: insert key đã tồn tại không làm thay đổi số node.
+In this example we choose unique keys: inserting an existing key does not change the node count.
 
-### 11.2. Invariant
+### 11.2. Invariants
 
-Với mỗi node x:
+For every node x:
 
-- Mọi key trong left subtree nhỏ hơn x.key.
-- Mọi key trong right subtree lớn hơn x.key.
-- Không có duplicate key.
-- Mỗi node chỉ có tối đa một parent trong cây.
-- Root rỗng biểu diễn cây không có phần tử.
+- Every key in the left subtree is smaller than `x.key`.
+- Every key in the right subtree is larger than `x.key`.
+- No duplicate keys exist.
+- Every node has at most one parent in the tree.
+- An empty root represents a tree with zero elements.
 
 ### 11.3. Contract
 
-| Thao tác | Precondition | Postcondition |
+| Operation | Precondition | Postcondition |
 | --- | --- | --- |
-| contains(k) | k thuộc miền key | Trả true iff k tồn tại; cây không đổi |
-| insert(k) | k hợp lệ | Nếu chưa có thì thêm k; nếu có thì no-op |
-| delete(k) | k hợp lệ | Nếu có thì xóa k; nếu không thì no-op |
-| min() | Cây không rỗng | Trả key nhỏ nhất; cây không đổi |
-| inorder() | Không có | Trả các key tăng dần |
+| contains(k) | k is in the key domain | Returns true iff k exists; tree unchanged |
+| insert(k) | k is valid | If absent, adds k; if present, no-op |
+| delete(k) | k is valid | If present, deletes k; if absent, no-op |
+| min() | Tree is non-empty | Returns smallest key; tree unchanged |
+| inorder() | None | Returns keys in ascending order |
 
-### 11.4. Complexity contract
+### 11.4. Complexity Contract
 
-Với chiều cao h:
+For height h:
 
 - Search/insert/delete: O(h).
 - Inorder traversal: O(n).
 - Min: O(h).
-- BST thường không cân bằng có worst-case h = O(n).
-- Balanced BST duy trì h = O(log n), đổi lại rotation/rebalancing.
+- An unbalanced BST has worst-case h = O(n).
+- A balanced BST maintains h = O(log n), at the cost of rotations/rebalancing.
 
-Không được ghi search BST luôn O(log n) nếu chưa cam kết invariant cân bằng.
+Do not state BST search is always O(log n) without committing to a balancing invariant.
 
-## 12. Đặc tả Min-Heap và Priority Queue
+## 12. Specifying a Min-Heap and Priority Queue
 
-Priority queue mô tả phần tử có độ ưu tiên cao nhất được lấy ra trước. Min-heap là một cách triển khai phổ biến nếu key nhỏ hơn nghĩa là ưu tiên cao hơn.
+A priority queue specifies that the element with the highest priority is extracted first. A min-heap is a common implementation when smaller keys mean higher priority.
 
-### 12.1. Invariant
+### 12.1. Invariants
 
-- Heap lưu n phần tử trong mảng.
-- Với mọi index i > 0, parent(i) = floor((i - 1) / 2).
-- Key tại parent không lớn hơn key tại child.
-- Phần tử nhỏ nhất nằm ở root nếu dùng min-heap.
+- The heap stores n elements in an array.
+- For every index i > 0, `parent(i) = floor((i - 1) / 2)`.
+- The key at parent is no greater than the keys at its children.
+- The smallest element sits at the root when using a min-heap.
 
 ### 12.2. Contract
 
-| Thao tác | Precondition | Postcondition |
+| Operation | Precondition | Postcondition |
 | --- | --- | --- |
-| push(x) | x có priority hợp lệ | Thêm x và khôi phục heap invariant |
-| peek_min() | Heap không rỗng | Trả phần tử có priority nhỏ nhất; heap không đổi |
-| pop_min() | Heap không rỗng | Trả và loại phần tử nhỏ nhất; heap invariant vẫn đúng |
-| size() | Không có | Trả số phần tử |
+| push(x) | x has valid priority | Adds x and restores heap invariant |
+| peek_min() | Heap is non-empty | Returns element with smallest priority; heap unchanged |
+| pop_min() | Heap is non-empty | Returns and removes smallest element; heap invariant still holds |
+| size() | None | Returns element count |
 
 ### 12.3. Complexity
 
-- peek_min(): O(1).
-- push(): O(log n).
-- pop_min(): O(log n).
-- Build heap từ n phần tử: O(n) với bottom-up heapify.
+- `peek_min()`: O(1).
+- `push()`: O(log n).
+- `pop_min()`: O(log n).
+- Building a heap from n elements: O(n) via bottom-up heapify.
 - Space: O(n).
 
-Nếu nhiều phần tử có cùng priority, contract cần quy định tie-breaking. Nếu caller yêu cầu FIFO trong cùng priority, implementation phải lưu sequence number hoặc cơ chế tương đương.
+If multiple elements share the same priority, the contract should define tie-breaking. If callers require FIFO within equal priority, the implementation must store a sequence number or equivalent mechanism.
 
-## 13. Đặc tả Graph
+## 13. Specifying a Graph
 
-Graph có tập vertex V và edge E. Đặc tả cần chọn directed/undirected, weighted/unweighted, cho phép self-loop và parallel edges hay không.
+A graph has vertex set V and edge set E. The specification must choose directed/undirected, weighted/unweighted, and whether self-loops and parallel edges are allowed.
 
-### 13.1. Ví dụ contract cho directed simple graph
+### 13.1. Example Contract for a Directed Simple Graph
 
-Giả sử graph có hướng, không trọng số, không self-loop và không có cạnh trùng:
+Assume a directed, unweighted graph with no self-loops and no duplicate edges:
 
-- add_vertex(v): thêm vertex nếu chưa có; nếu đã có thì no-op.
-- add_edge(u, v): yêu cầu u và v tồn tại; thêm cạnh u -> v nếu chưa có.
-- remove_edge(u, v): xóa cạnh nếu có; nếu không thì no-op.
-- neighbors(u): trả tập hoặc dãy các đỉnh kề đi ra từ u.
-- has_edge(u, v): kiểm tra cạnh có tồn tại.
+- `add_vertex(v)`: adds vertex if absent; if present, no-op.
+- `add_edge(u, v)`: requires u and v to exist; adds edge `u -> v` if absent.
+- `remove_edge(u, v)`: removes edge if present; if absent, no-op.
+- `neighbors(u)`: returns the set or sequence of outgoing adjacent vertices from u.
+- `has_edge(u, v)`: checks whether the edge exists.
 
-### 13.2. Invariant
+### 13.2. Invariants
 
-- Mỗi edge có cả source và destination thuộc V.
-- Không có self-loop nếu contract cấm.
-- Không có duplicate edge nếu graph là simple graph.
-- Nếu dùng adjacency list, mỗi neighbor trong list phải là vertex hợp lệ.
-- Nếu graph undirected, edge u-v phải xuất hiện nhất quán ở adjacency của cả u và v.
+- Every edge has both source and destination in V.
+- No self-loops if prohibited by contract.
+- No duplicate edges if the graph is a simple graph.
+- If using an adjacency list, every neighbor in a list must be a valid vertex.
+- If the graph is undirected, edge u-v must appear consistently in both u's and v's adjacency lists.
 
-### 13.3. Complexity phụ thuộc representation
+### 13.3. Representation-Dependent Complexity
 
-| Thao tác | Adjacency list | Adjacency matrix |
+| Operation | Adjacency list | Adjacency matrix |
 | --- | --- | --- |
 | Space | O(V + E) | O(V²) |
-| has_edge(u, v) | O(degree(u)) với list; O(1) expected với set | O(1) |
+| has_edge(u, v) | O(degree(u)) with list; O(1) expected with set | O(1) |
 | neighbors(u) | O(degree(u)) | O(V) |
-| Add edge | O(degree(u)) nếu phải dò duplicate trong list; O(1) expected/amortized với set | O(1) |
+| Add edge | O(degree(u)) if checking duplicates in list; O(1) expected/amortized with set | O(1) |
 
-Đặc tả complexity phải nói rõ representation hoặc điều kiện giả định. Không thể gán một complexity duy nhất cho ADT graph nếu implementation chưa được xác định.
+Complexity specifications must state the representation or assumed conditions. You cannot assign a single complexity to the graph ADT if the implementation has not been decided.
 
-## 14. Error semantics và failure atomicity
+## 14. Error Semantics and Failure Atomicity
 
-Một thao tác có thể thất bại vì input không hợp lệ, cấu trúc rỗng/đầy, hết bộ nhớ hoặc lỗi I/O. Đặc tả phải nói trạng thái sau lỗi.
+An operation can fail due to invalid input, empty/full structure, out-of-memory, or I/O errors. The specification must state the post-error state.
 
-### 14.1. Ba mức bảo đảm
+### 14.1. Three Guarantee Levels
 
-- **No guarantee:** trạng thái sau lỗi không được cam kết; chỉ dùng nếu API thật sự yêu cầu như vậy và caller hiểu rủi ro.
-- **Basic guarantee:** invariant vẫn đúng, nhưng một phần thay đổi có thể đã xảy ra.
-- **Strong guarantee:** nếu thao tác thất bại, trạng thái logic không thay đổi so với trước thao tác.
+- **No guarantee:** post-error state is unspecified; use only if the API genuinely requires it and callers accept the risk.
+- **Basic guarantee:** invariants still hold, though partial changes may have occurred.
+- **Strong guarantee:** if the operation fails, logical state remains unchanged from before the operation.
 
-Ví dụ insert vào dynamic array:
+Example of inserting into a dynamic array:
 
-1. Cấp phát buffer mới.
-2. Copy phần tử cũ và chèn phần tử mới vào buffer mới.
-3. Chỉ sau khi mọi bước thành công mới đổi pointer hiện hành.
+1. Allocate a new buffer.
+2. Copy existing elements and insert the new element into the new buffer.
+3. Swap the active pointer only after all steps succeed.
 
-Đây là cách đạt strong guarantee nếu thao tác cấp phát/copy không gây side effect ngoài buffer mới.
+This achieves the strong guarantee provided allocation/copying causes no side effects outside the new buffer.
 
-### 14.2. Exception safety
+### 14.2. Exception Safety
 
-Nếu API dùng exception, cần ghi:
+If the API uses exceptions, document:
 
-- Exception nào có thể được ném.
-- Điều kiện kích hoạt.
-- Trạng thái cấu trúc sau exception.
-- Input/iterator nào còn hợp lệ.
+- Which exceptions may be thrown.
+- Trigger conditions.
+- Structure state after an exception.
+- Which inputs/iterators remain valid.
 
-Không nên để caller đoán liệu một thao tác ném lỗi có thể đã thêm một nửa dữ liệu hay chưa.
+Never leave callers guessing whether a throwing operation inserted half the data.
 
-### 14.3. No-op cũng là semantics
+### 14.3. No-Op Is Also Semantics
 
-Nếu xóa key không tồn tại là no-op, contract cần nói size và nội dung không đổi. Nếu insert duplicate là update value, phải nói rõ. No-op không có nghĩa là implementation không được cấp phát hoặc cập nhật metadata, nhưng trạng thái logic quan sát được phải giữ đúng.
+If deleting a missing key is a no-op, the contract should state that size and contents remain unchanged. If inserting a duplicate updates the value, state that explicitly. A no-op does not forbid the implementation from allocating or updating metadata, but observable logical state must stay accurate.
 
-## 15. Đặc tả iterator và invalidation
+## 15. Specifying Iterators and Invalidation
 
-Iterator cho phép duyệt cấu trúc. Các thao tác cập nhật có thể làm iterator mất hiệu lực.
+Iterators allow traversing a structure. Mutating operations can invalidate iterators.
 
-Ví dụ contract cần nói:
+For example, the contract should state:
 
-- Iterator có duyệt theo thứ tự không?
-- Có được phép sửa cấu trúc trong khi duyệt không?
-- Insert có invalidate iterator không?
-- Resize dynamic array có làm iterator cũ mất hiệu lực?
-- Remove node hiện tại có quy tắc tiếp tục nào?
-- Iterator có phải snapshot hay live view?
+- Does the iterator traverse in a defined order?
+- Is mutating the structure during iteration allowed?
+- Does insert invalidate iterators?
+- Does resizing a dynamic array invalidate old iterators?
+- What continuation rules apply when removing the current node?
+- Is the iterator a snapshot or a live view?
 
-### 15.1. Ví dụ
+### 15.1. Examples
 
-| Cấu trúc | Thay đổi thường có thể invalidate |
+| Structure | Mutations That Commonly Invalidate |
 | --- | --- |
-| Dynamic array | Resize có thể làm mọi pointer/reference tới buffer cũ mất hiệu lực |
-| Linked list | Xóa node có thể invalidate iterator trỏ đúng node đó |
-| Hash map | Rehash có thể invalidate iterator theo bucket order |
-| B+-tree | Split/merge có thể ảnh hưởng cursor nếu không có protocol ổn định |
-| Persistent tree | Iterator gắn với root snapshot có thể tiếp tục ổn định nếu root còn sống |
+| Dynamic array | Resizing can invalidate all pointers/references to the old buffer |
+| Linked list | Deleting a node can invalidate an iterator pointing to that exact node |
+| Hash map | Rehashing can invalidate bucket-order iterators |
+| B+-tree | Splits/merges can affect cursors without a stable protocol |
+| Persistent tree | Iterators bound to a snapshot root remain stable while the root lives |
 
-Đây là hành vi phụ thuộc implementation. Contract phải nêu chính xác thay vì suy từ tên cấu trúc.
+This is implementation-dependent behavior. The contract must state it explicitly rather than inferring it from the structure's name.
 
-## 16. Ownership, aliasing và lifetime
+## 16. Ownership, Aliasing, and Lifetime
 
-Đặc tả cần nói ai sở hữu object được đưa vào hoặc trả ra.
+The specification must clarify who owns objects passed in or returned.
 
-### 16.1. Copy hay giữ tham chiếu?
+### 16.1. Copy or Keep a Reference?
 
-Khi gọi put(key, value), hash map có thể:
+When calling `put(key, value)`, a hash map can:
 
-- Giữ tham chiếu tới value.
-- Copy value nông.
-- Copy sâu.
-- Chuyển ownership sang map theo một API ownership-aware.
+- Keep a reference to `value`.
+- Shallow-copy `value`.
+- Deep-copy `value`.
+- Transfer ownership to the map under an ownership-aware API.
 
-Mỗi lựa chọn tạo semantics khác nhau nếu caller sửa value sau khi put.
+Each choice creates different semantics if the caller mutates `value` after `put`.
 
 ### 16.2. Aliasing
 
@@ -562,125 +562,125 @@ value["tags"].append("large")
 assert mapping["item"]["tags"] == ["red", "large"]
 ~~~
 
-Map vẫn nhìn thấy thay đổi vì value là object mutable được chia sẻ. Nếu contract hứa snapshot độc lập, implementation phải copy hoặc yêu cầu payload immutable.
+The map sees the mutation because `value` is a shared mutable object. If the contract promises an independent snapshot, the implementation must copy or require immutable payloads.
 
-### 16.3. Return value
+### 16.3. Return Values
 
-Nếu get() trả tham chiếu mutable nội bộ, caller có thể sửa dữ liệu mà không đi qua put(). API có thể:
+If `get()` returns an internal mutable reference, callers can modify data without going through `put()`. An API may:
 
-- Trả immutable view.
-- Trả bản sao.
-- Trả mutable reference và công bố rõ caller được sửa.
-- Cung cấp update callback/transaction để kiểm soát mutation.
+- Return an immutable view.
+- Return a copy.
+- Return a mutable reference and explicitly document that callers may mutate it.
+- Provide an update callback/transaction to control mutation.
 
 ### 16.4. Lifetime
 
-Iterator, view hoặc reference có thể phụ thuộc container còn sống. Contract phải nói liệu caller được giữ reference sau khi remove/resize/destroy hay không.
+Iterators, views, or references may depend on the container remaining alive. The contract must specify whether callers may retain references after remove, resize, or destruction.
 
-## 17. Concurrency contract
+## 17. Concurrency Contract
 
-Một cấu trúc dữ liệu không tự động thread-safe chỉ vì các thao tác riêng lẻ có vẻ đơn giản.
+A data structure is not automatically thread-safe just because individual operations look simple.
 
-Các mức semantics thường gặp:
+Common semantic levels:
 
-- **Not thread-safe:** caller tự đồng bộ mọi truy cập đồng thời.
-- **Thread-safe operations:** mỗi thao tác đơn lẻ là nguyên tử theo contract.
-- **Linearizable:** mỗi thao tác đồng thời có thể được xem như xảy ra tại một thời điểm duy nhất giữa invocation và response.
-- **Snapshot iteration:** iterator duyệt snapshot ổn định, không nhìn thấy thay đổi sau khi snapshot được tạo.
-- **Weakly consistent iteration:** iterator có thể thấy một số thay đổi đồng thời theo quy tắc được công bố.
+- **Not thread-safe:** callers synchronize all concurrent accesses themselves.
+- **Thread-safe operations:** each individual operation is atomic per contract.
+- **Linearizable:** each concurrent operation appears to occur at a single point in time between invocation and response.
+- **Snapshot iteration:** iterators traverse a stable snapshot, unseen to changes made after snapshot creation.
+- **Weakly consistent iteration:** iterators may observe some concurrent modifications under published rules.
 
-### 17.1. Atomic operation không đồng nghĩa transaction
+### 17.1. Atomic Operations Are Not Transactions
 
-Nếu map cung cấp get() và put() thread-safe riêng lẻ, chuỗi:
+Even if a map provides individually thread-safe `get()` and `put()`, the sequence:
 
 ~~~text
 if get(key) is absent:
     put(key, value)
 ~~~
 
-vẫn có thể bị hai thread thực hiện đồng thời và cả hai cùng thấy absent. Muốn thao tác check-and-insert nguyên tử, cần API như put_if_absent hoặc transaction/lock bao quanh cả chuỗi.
+can still be executed concurrently by two threads that both observe `absent`. Atomic check-and-insert requires an API like `put_if_absent` or a transaction/lock wrapping the whole sequence.
 
-### 17.2. Đặc tả thứ tự
+### 17.2. Ordering Guarantees
 
-Nếu nhiều thread enqueue đồng thời, queue cần xác định thứ tự nào được bảo đảm. FIFO thường áp dụng theo thứ tự enqueue được linearize, không nhất thiết theo thời điểm caller bắt đầu gọi hàm.
+If multiple threads enqueue concurrently, a queue must define what order is guaranteed. FIFO usually applies to the linearized enqueue order, not necessarily the order in which callers began invoking the function.
 
-## 18. Complexity phải ghi rõ điều kiện
+## 18. Complexity Must State Conditions Explicitly
 
-Complexity contract cần chỉ ra:
+A complexity contract should specify:
 
-- Biến đầu vào: n phần tử, h chiều cao, V vertex, E edge, capacity C?
-- Average, expected, amortized hay worst-case?
-- Có giả định hash phân bố tốt?
-- Có giả định cây cân bằng?
-- Có tính resize/rehash/compaction không?
-- Có tính allocation và I/O không?
-- Space là auxiliary space hay tổng memory?
+- Input variables: n elements, h height, V vertices, E edges, capacity C?
+- Average, expected, amortized, or worst-case?
+- Does it assume well-distributed hashes?
+- Does it assume a balanced tree?
+- Does it include resize/rehash/compaction?
+- Does it include allocation and I/O?
+- Is space auxiliary space or total memory?
 
-### 18.1. Bốn cách ghi khác nhau
+### 18.1. Four Distinct Notations
 
-| Cách ghi | Ý nghĩa |
+| Notation | Meaning |
 | --- | --- |
-| O(1) worst-case | Mọi thao tác trong mô hình đều bị chặn hằng số |
-| O(1) expected | Kỳ vọng theo giả định xác suất |
-| O(1) amortized | Trung bình trên chuỗi thao tác; một thao tác riêng có thể đắt |
-| O(1) average | Trung bình theo phân bố input được giả định; phải nói rõ phân bố |
+| O(1) worst-case | Every operation in the model is bounded by a constant |
+| O(1) expected | Expectation under probabilistic assumptions |
+| O(1) amortized | Average over an operation sequence; an individual operation can be expensive |
+| O(1) average | Average over an assumed input distribution; distribution must be stated |
 
-### 18.2. Ví dụ
+### 18.2. Examples
 
-- Dynamic array append: O(1) amortized, O(n) worst-case khi resize.
-- Hash map lookup: O(1) expected với hash tốt; O(n) worst-case.
-- BST lookup: O(h); O(log n) nếu cân bằng, O(n) nếu lệch.
-- Heap push/pop: O(log n) worst-case với binary heap.
+- Dynamic array append: O(1) amortized, O(n) worst-case on resize.
+- Hash map lookup: O(1) expected with good hash; O(n) worst-case.
+- BST lookup: O(h); O(log n) if balanced, O(n) if skewed.
+- Heap push/pop: O(log n) worst-case for binary heap.
 
-Không dùng từ “nhanh” thay cho complexity contract.
+Never use the word "fast" in place of a complexity contract.
 
-## 19. Từ đặc tả tới test
+## 19. From Specification to Tests
 
-Đặc tả có ích khi từng điều khoản được chuyển thành test có thể chạy. Một cách làm:
+A specification is useful when each clause translates into executable tests. One workflow:
 
-1. Liệt kê thao tác và trường hợp thành công.
-2. Liệt kê trường hợp biên: rỗng, đầy, size 1, duplicate, index đầu/cuối.
-3. Kiểm tra postcondition sau từng thao tác.
-4. Kiểm tra invariant sau mỗi state transition.
-5. Kiểm tra trạng thái không đổi sau thao tác read-only hoặc no-op.
-6. Kiểm tra trạng thái sau exception.
-7. Kiểm tra complexity bằng benchmark riêng, không dùng unit test để chứng minh Big-O.
+1. List operations and success cases.
+2. List edge cases: empty, full, size 1, duplicates, first/last index.
+3. Check postconditions after each operation.
+4. Check invariants after every state transition.
+5. Check state invariance after read-only or no-op operations.
+6. Check state after exceptions.
+7. Verify complexity via separate benchmarks; never use unit tests to prove Big-O.
 
-### 19.1. Unit test theo bảng
+### 19.1. Table-Driven Unit Tests
 
-Với mỗi operation, tạo bảng:
+For each operation, build a table:
 
-| Input/state | Kết quả mong đợi | Trạng thái sau |
+| Input/State | Expected Result | Post-State |
 | --- | --- | --- |
-| pop trên stack rỗng | Empty result hoặc exception theo API | Vẫn rỗng |
-| push một phần tử | Thành công | size = 1, top là phần tử đó |
-| push None rồi pop | Trả Value(None) | Stack rỗng |
-| enqueue A rồi B | Thành công | Front A, back B |
-| dequeue queue rỗng | Empty result hoặc exception | Vẫn rỗng |
+| pop on empty stack | Empty result or exception per API | Remains empty |
+| push one element | Success | size = 1, top is that element |
+| push None then pop | Returns Value(None) | Stack empty |
+| enqueue A then B | Success | Front A, back B |
+| dequeue empty queue | Empty result or exception | Remains empty |
 
-### 19.2. Test invariant
+### 19.2. Testing Invariants
 
-Invariant nên được kiểm tra sau mọi thao tác trong test, không chỉ ở cuối chuỗi. Nếu invariant bị phá ở bước 10 nhưng vô tình được sửa lại ở bước 20, test cuối có thể không phát hiện lỗi trung gian.
+Invariants should be checked after every operation in a test, not only at the end of a sequence. If an invariant breaks at step 10 and is accidentally repaired at step 20, an end-only check might miss the intermediate bug.
 
-## 20. Property-based testing
+## 20. Property-Based Testing
 
-Unit test kiểm tra các ví dụ đã chọn. Property-based testing sinh nhiều input/chuỗi thao tác để tìm trường hợp chưa nghĩ tới.
+Unit tests check chosen examples. Property-based testing generates many inputs or operation sequences to uncover unconsidered cases.
 
-Ví dụ property cho stack:
+Example properties for a stack:
 
-- Sau push(x), size tăng đúng 1.
-- Nếu stack không rỗng, pop trả phần tử được push gần nhất chưa bị pop.
-- peek không thay đổi size hay thứ tự.
-- Pop hết các phần tử trả đúng thứ tự ngược với thứ tự push.
+- After `push(x)`, size increases by exactly 1.
+- If stack is non-empty, `pop` returns the most recently pushed element not yet popped.
+- `peek` changes neither size nor order.
+- Popping all elements returns the exact reverse of the push order.
 
-Ví dụ property cho dynamic array:
+Example properties for a dynamic array:
 
-- get(i) trả cùng giá trị với model list tại i.
-- Sau append(x), size tăng 1 và phần tử cuối là x.
-- Sau insert(i, x), phần tử x ở i và các phần tử cũ giữ thứ tự.
-- Sau remove(i), kết quả bằng model list sau khi xóa i.
+- `get(i)` returns the same value as a model list at i.
+- After `append(x)`, size increases by 1 and the last element is x.
+- After `insert(i, x)`, element x is at i and prior elements keep their order.
+- After `remove(i)`, the result matches the model list after deleting i.
 
-### 20.1. Ví dụ với Hypothesis
+### 20.1. Example with Hypothesis
 
 ~~~python
 from hypothesis import given, strategies as st
@@ -703,277 +703,276 @@ def test_stack_lifo(values):
     assert stack.try_pop() == (False, None)
 ~~~
 
-Property này kiểm tra LIFO trên nhiều dãy khác nhau, gồm cả dãy rỗng. Trong dự án thật, cần cài đặt StackModel hoặc adapter cho implementation đang kiểm thử.
+This property verifies LIFO across varied sequences, including empty lists. In a real project, implement an adapter or `StackModel` for the implementation under test.
 
-### 20.2. Sinh chuỗi thao tác
+### 20.2. Generating Operation Sequences
 
-Với cấu trúc có state, sinh sequence như:
+For stateful structures, generate sequences such as:
 
 ~~~text
 push(4), push(7), peek(), pop(), push(2), pop(), pop()
 ~~~
 
-Sau mỗi thao tác, chạy cùng operation trên implementation và model tham chiếu rồi so sánh kết quả/trạng thái. Cách này gọi là model-based testing.
+After each operation, run the same operation on both the implementation and the reference model, then compare results and states. This approach is called model-based testing.
 
-## 21. Differential testing
+## 21. Differential Testing
 
-Differential testing so sánh hai implementation độc lập hoặc implementation đang kiểm thử với một model đơn giản.
+Differential testing compares two independent implementations or the implementation under test against a simple model.
 
-Ví dụ:
+Examples:
 
-- Dynamic array tùy biến so với Python list.
-- Hash map tùy biến so với dict.
-- BST so với sorted set/list model.
-- Priority queue tùy biến so với heapq.
-- Graph adjacency structure so với set các cạnh.
+- Custom dynamic array vs. Python list.
+- Custom hash map vs. dict.
+- BST vs. sorted set/list model.
+- Custom priority queue vs. heapq.
+- Graph adjacency structure vs. edge set.
 
-Model tham chiếu thường chậm hơn nhưng dễ tin cậy. Không cần dùng model làm production; nó đóng vai trò oracle để xác minh semantics.
+The reference model is usually slower but easy to trust. You do not use the model in production; it acts as an oracle to verify semantics.
 
-### 21.1. Cẩn thận khi hai implementation chia sẻ cùng bug
+### 21.1. Beware of Shared Bugs Between Implementations
 
-Nếu cả implementation và model dùng chung thuật toán phức tạp, chúng có thể cùng sai. Model nên độc lập và đơn giản nhất có thể.
+If both the implementation and the model share the same complex algorithm, they can fail identically. Models should be as independent and simple as possible.
 
-## 22. Mutation testing và coverage
+## 22. Mutation Testing and Coverage
 
-Mutation testing cố ý đưa lỗi nhỏ vào code để xem test có phát hiện không:
+Mutation testing intentionally injects small faults into code to see if tests catch them:
 
-- Đổi điều kiện index nhỏ hơn size thành nhỏ hơn hoặc bằng size.
-- Đổi so sánh min-heap thành max-heap.
-- Bỏ bước cập nhật size khi remove.
-- Dùng điều kiện sai trong quy tắc BST duplicate.
-- Không rehash một entry khi resize hash map.
+- Changing `index < size` to `index <= size`.
+- Flipping min-heap comparisons to max-heap.
+- Omitting the size update on remove.
+- Using the wrong condition in BST duplicate rules.
+- Failing to rehash an entry when resizing a hash map.
 
-Nếu test vẫn pass, có thể contract hoặc test chưa đủ mạnh.
+If tests still pass, the contract or test suite may be too weak.
 
-Coverage đo code đã chạy, không chứng minh hành vi đúng. 100% line coverage vẫn có thể bỏ qua semantics duplicate, exception safety hoặc iterator invalidation.
+Coverage measures executed code, not proven correctness. 100% line coverage can still miss duplicate semantics, exception safety, or iterator invalidation.
 
-## 23. Review đặc tả trước khi code
+## 23. Reviewing Specifications Before Coding
 
-Checklist review:
+Review checklist:
 
-- Tên thao tác có mô tả đúng hành vi?
-- Input và output có kiểu/miền rõ?
-- Duplicate và equality có được định nghĩa?
-- Empty/full/boundary có semantics cụ thể?
-- Precondition và postcondition có kiểm chứng được?
-- Invariant có bao phủ toàn bộ trạng thái hợp lệ?
-- No-op có được mô tả?
-- Exception có bảo đảm trạng thái sau lỗi?
-- Complexity có ghi expected/amortized/worst-case?
-- Space có tính metadata/capacity không?
-- Ownership, aliasing và lifetime có rõ?
-- Iterator invalidation có được công bố?
-- Concurrency semantics có rõ?
-- Có test tương ứng cho từng điều khoản?
+- Do operation names accurately describe behavior?
+- Are input and output types/domains explicit?
+- Are duplicates and equality defined?
+- Do empty/full/boundary cases have concrete semantics?
+- Are preconditions and postconditions verifiable?
+- Do invariants cover all valid states?
+- Are no-ops described?
+- Do exceptions guarantee post-error state?
+- Does complexity specify expected/amortized/worst-case?
+- Does space account for metadata/capacity?
+- Are ownership, aliasing, and lifetime clear?
+- Is iterator invalidation documented?
+- Are concurrency semantics explicit?
+- Does each clause have a corresponding test?
 
-## 24. Mini project: đặc tả và kiểm chứng một bounded queue
+## 24. Mini Project: Specifying and Verifying a Bounded Queue
 
-**Bối cảnh:** Một queue có capacity cố định dùng trong pipeline producer-consumer. Queue không được tự tăng kích thước; khi đầy, enqueue phải báo thất bại mà không ghi đè phần tử cũ.
+**Context:** A fixed-capacity queue used in a producer-consumer pipeline. The queue must not grow automatically; when full, enqueue must report failure without overwriting existing elements.
 
 ### 24.1. Contract
 
 State:
 
-- Buffer có capacity C > 0.
-- head là vị trí đọc tiếp theo.
-- tail là vị trí ghi tiếp theo.
-- size nằm trong [0, C].
+- Buffer of capacity C > 0.
+- `head` is the next read position.
+- `tail` is the next write position.
+- `size` lies in `[0, C]`.
 
-Invariant:
+Invariants:
 
 - 0 <= size <= C.
-- head và tail luôn nằm trong [0, C).
-- Queue rỗng khi size = 0.
-- Queue đầy khi size = C.
-- Các phần tử logic được đọc theo thứ tự FIFO, kể cả khi buffer wrap-around.
+- `head` and `tail` always lie in `[0, C)`.
+- Queue is empty when `size = 0`.
+- Queue is full when `size = C`.
+- Logical elements are read in FIFO order, even across buffer wrap-around.
 
 Operations:
 
-| Thao tác | Precondition | Postcondition |
+| Operation | Precondition | Postcondition |
 | --- | --- | --- |
-| try_enqueue(x) | Không có | Nếu size < C thì thêm x, trả true; nếu đầy trả false và không đổi state |
-| try_dequeue() | Không có | Nếu rỗng trả (false, None); nếu có trả (true, value) và giảm size |
-| peek() | Không có | Trả cặp found/value, không đổi state |
-| size() | Không có | Trả size hiện tại |
-| is_full() | Không có | Trả true iff size = C |
+| try_enqueue(x) | None | If size < C, adds x and returns true; if full, returns false and state unchanged |
+| try_dequeue() | None | If empty returns (false, None); else returns (true, value) and decreases size |
+| peek() | None | Returns found/value pair, state unchanged |
+| size() | None | Returns current size |
+| is_full() | None | Returns true iff size = C |
 
 ### 24.2. Complexity
 
-- try_enqueue: O(1) worst-case.
-- try_dequeue: O(1) worst-case.
-- peek, size, is_full: O(1).
+- `try_enqueue`: O(1) worst-case.
+- `try_dequeue`: O(1) worst-case.
+- `peek`, `size`, `is_full`: O(1).
 - Space: O(C).
 
-### 24.3. Test cases
+### 24.3. Test Cases
 
-1. Queue mới tạo có size 0 và rỗng.
-2. Dequeue khi rỗng trả false và không đổi state.
-3. Enqueue C phần tử thành công.
-4. Enqueue phần tử thứ C+1 trả false và không ghi đè.
-5. Dequeue trả đúng thứ tự FIFO.
-6. Enqueue sau khi dequeue phải hoạt động qua wrap-around.
-7. Payload None vẫn phân biệt được với queue rỗng.
-8. Chạy sequence ngẫu nhiên và so với collections.deque model.
+1. Newly created queue has size 0 and is empty.
+2. Dequeue when empty returns false and leaves state unchanged.
+3. Enqueue C elements succeeds.
+4. Enqueuing element C+1 returns false and does not overwrite.
+5. Dequeue returns elements in exact FIFO order.
+6. Enqueue after dequeue works across wrap-around.
+7. `None` payloads remain distinguishable from an empty queue.
+8. Run random sequences and compare with a `collections.deque` model.
 
-### 24.4. Tiêu chí hoàn thành
+### 24.4. Completion Criteria
 
-Project hoàn tất khi contract được review, mọi invariant có test, sequence ngẫu nhiên không lệch model, queue không overwrite khi đầy và complexity đúng với implementation ring buffer.
+The project is complete when the contract is reviewed, every invariant has tests, random sequences never diverge from the model, the queue never overwrites when full, and complexity matches the ring buffer implementation.
 
-## 25. Bài tập tự luyện và gợi ý
+## 25. Practice Exercises and Hints
 
-### Bài 1 — ADT
+### Exercise 1 — ADT
 
-ADT mô tả điều gì?
+What does an ADT describe?
 
-**Gợi ý:** Hành vi và các thao tác của kiểu dữ liệu, không phụ thuộc implementation.
+**Hint:** The behavior and operations of a data type, independent of implementation.
 
-### Bài 2 — Precondition
+### Exercise 2 — Precondition
 
-Điều kiện index phải nằm trong [0, size) khi gọi get(i) thuộc loại nào?
+What kind of condition is "index must lie in [0, size) when calling get(i)"?
 
-**Gợi ý:** Precondition.
+**Hint:** Precondition.
 
-### Bài 3 — Postcondition
+### Exercise 3 — Postcondition
 
-Sau append(x), size tăng đúng một và phần tử cuối là x thuộc loại nào?
+What kind of condition is "after append(x), size increases by one and the last element is x"?
 
-**Gợi ý:** Postcondition.
+**Hint:** Postcondition.
 
-### Bài 4 — Invariant
+### Exercise 4 — Invariant
 
-Điều kiện 0 <= size <= capacity của dynamic array là gì?
+What is the condition `0 <= size <= capacity` of a dynamic array?
 
-**Gợi ý:** Invariant.
+**Hint:** Invariant.
 
-### Bài 5 — Stack
+### Exercise 5 — Stack
 
-Stack dùng nguyên tắc nào?
+Which principle does a stack use?
 
-**Gợi ý:** LIFO.
+**Hint:** LIFO.
 
-### Bài 6 — Queue
+### Exercise 6 — Queue
 
-Queue dùng nguyên tắc nào?
+Which principle does a queue use?
 
-**Gợi ý:** FIFO.
+**Hint:** FIFO.
 
-### Bài 7 — Empty semantics
+### Exercise 7 — Empty Semantics
 
-Vì sao trả None khi pop stack rỗng có thể mơ hồ?
+Why can returning `None` when popping an empty stack be ambiguous?
 
-**Gợi ý:** None có thể là phần tử hợp lệ.
+**Hint:** `None` could be a valid stored element.
 
-### Bài 8 — Bounded queue
+### Exercise 8 — Bounded Queue
 
-Queue đầy thì contract cần xác định những hành vi nào?
+Which behaviors must the contract specify when a queue is full?
 
-**Gợi ý:** Block, reject, raise hoặc overwrite.
+**Hint:** Block, reject, raise, or overwrite.
 
-### Bài 9 — Dynamic array
+### Exercise 9 — Dynamic Array
 
-Vì sao append là O(1) amortized nhưng có thể O(n) worst-case?
+Why is `append` O(1) amortized yet potentially O(n) worst-case?
 
-**Gợi ý:** Resize phải cấp phát và copy phần tử.
+**Hint:** Resizing requires allocating and copying elements.
 
-### Bài 10 — Hash map
+### Exercise 10 — Hash Map
 
-Vì sao key mutable có thể phá invariant hash map?
+Why can mutable keys break hash map invariants?
 
-**Gợi ý:** Hash/equality thay đổi khiến entry nằm sai bucket so với lookup.
+**Hint:** Changing hash/equality leaves the entry in the wrong bucket relative to lookup.
 
-### Bài 11 — BST
+### Exercise 11 — BST
 
-Nếu không cam kết cân bằng, worst-case search là bao nhiêu?
+Without a balancing guarantee, what is worst-case search complexity?
 
-**Gợi ý:** O(n).
+**Hint:** O(n).
 
-### Bài 12 — Heap
+### Exercise 12 — Heap
 
-Với binary min-heap, phần tử nhỏ nhất nằm ở đâu?
+In a binary min-heap, where is the smallest element located?
 
-**Gợi ý:** Root.
+**Hint:** The root.
 
-### Bài 13 — Graph
+### Exercise 13 — Graph
 
-Đặc tả graph cần quyết định gì về self-loop và parallel edges?
+What must a graph specification decide about self-loops and parallel edges?
 
-**Gợi ý:** Có cho phép hay không.
+**Hint:** Whether they are allowed or not.
 
-### Bài 14 — Exception safety
+### Exercise 14 — Exception Safety
 
-Strong guarantee có nghĩa gì?
+What does the strong guarantee mean?
 
-**Gợi ý:** Nếu thao tác thất bại, trạng thái logic không đổi.
+**Hint:** If the operation fails, logical state remains unchanged.
 
-### Bài 15 — Iterator
+### Exercise 15 — Iterator
 
-Vì sao resize dynamic array có thể invalidate iterator?
+Why can resizing a dynamic array invalidate iterators?
 
-**Gợi ý:** Buffer có thể được cấp phát lại ở địa chỉ khác.
+**Hint:** The buffer may be reallocated at a different memory address.
 
-### Bài 16 — Ownership
+### Exercise 16 — Ownership
 
-Nếu map giữ tham chiếu tới dictionary mutable, caller sửa dictionary đó thì sao?
+If a map stores a reference to a mutable dictionary and the caller modifies that dictionary, what happens?
 
-**Gợi ý:** Map nhìn thấy thay đổi qua alias.
+**Hint:** The map sees the change through the alias.
 
-### Bài 17 — Concurrency
+### Exercise 17 — Concurrency
 
-Hai thao tác get và put thread-safe riêng lẻ có làm check-and-insert nguyên tử không?
+Do individually thread-safe `get` and `put` operations make check-and-insert atomic?
 
-**Gợi ý:** Không; cần một operation atomic hoặc transaction bao cả chuỗi.
+**Hint:** No; an atomic operation or transaction wrapping the entire sequence is required.
 
-### Bài 18 — Complexity
+### Exercise 18 — Complexity
 
-O(1) amortized có nghĩa mọi thao tác riêng lẻ đều O(1) không?
+Does O(1) amortized mean every individual operation is O(1)?
 
-**Gợi ý:** Không; một thao tác có thể tốn O(n).
+**Hint:** No; a single operation can take O(n).
 
-### Bài 19 — Property testing
+### Exercise 19 — Property Testing
 
-Property nào kiểm tra LIFO?
+Which property verifies LIFO?
 
-**Gợi ý:** Pop toàn bộ phần tử phải trả thứ tự ngược với chuỗi push.
+**Hint:** Popping all elements must return the reverse order of the push sequence.
 
-### Bài 20 — Model-based testing
+### Exercise 20 — Model-Based Testing
 
-Vì sao model tham chiếu nên đơn giản và độc lập?
+Why should a reference model be simple and independent?
 
-**Gợi ý:** Giảm khả năng implementation và oracle cùng mắc một lỗi.
+**Hint:** To reduce the chance that both the implementation and the oracle share the same bug.
 
-## 26. Checklist và tổng kết
+## 26. Checklist and Summary
 
-Trước khi cài đặt cấu trúc dữ liệu, hãy kiểm:
+Before implementing a data structure, verify:
 
-1. **ADT:** hành vi công khai và tập operation là gì?
-2. **Input/output:** kiểu và miền giá trị đã rõ?
-3. **Precondition:** caller phải bảo đảm gì?
-4. **Postcondition:** thành công thì điều gì đúng?
-5. **Invariant:** mọi trạng thái hợp lệ phải thỏa điều gì?
-6. **State transition:** thao tác thay đổi state ra sao?
-7. **Boundary:** empty, full, zero, one, duplicate và invalid index?
-8. **Errors:** exception/result và trạng thái sau lỗi?
-9. **No-op:** thao tác trên key vắng mặt/duplicate có ý nghĩa gì?
-10. **Complexity:** expected, amortized hay worst-case?
-11. **Space:** auxiliary, capacity, metadata và retained objects?
-12. **Ownership:** copy hay share input/output?
-13. **Lifetime:** reference/iterator còn hợp lệ khi nào?
-14. **Concurrency:** not thread-safe, atomic hay linearizable?
-15. **Testing:** unit, property, differential và model-based tests?
-16. **Review:** mỗi điều khoản có ít nhất một cách kiểm chứng?
+1. **ADT:** what are the public behavior and set of operations?
+2. **Input/output:** are types and value domains clear?
+3. **Precondition:** what must callers ensure?
+4. **Postcondition:** what holds on success?
+5. **Invariant:** what must every valid state satisfy?
+6. **State transition:** how do operations change state?
+7. **Boundary:** empty, full, zero, one, duplicates, and invalid indices?
+8. **Errors:** exceptions/results and post-error state?
+9. **No-op:** what do operations on missing/duplicate keys mean?
+10. **Complexity:** expected, amortized, or worst-case?
+11. **Space:** auxiliary, capacity, metadata, and retained objects?
+12. **Ownership:** copy or share inputs/outputs?
+13. **Lifetime:** when do references/iterators remain valid?
+14. **Concurrency:** not thread-safe, atomic, or linearizable?
+15. **Testing:** unit, property, differential, and model-based tests?
+16. **Review:** does every clause have at least one verification check?
 
-### Những điểm cần nhớ
+### Key Takeaways
 
-- Viết contract trước khi code giúp phát hiện semantics còn mơ hồ.
-- ADT mô tả hành vi; implementation quyết định cách lưu trữ.
-- Precondition là nghĩa vụ trước thao tác; postcondition là điều bảo đảm sau thao tác.
-- Invariant phải được bảo toàn qua mọi state transition.
-- Empty/full, duplicate, no-op và exception semantics phải được công bố.
-- Complexity phải phân biệt expected, amortized và worst-case.
-- Ownership, aliasing, iterator lifetime và concurrency ảnh hưởng tính đúng đắn.
-- Model tham chiếu giúp kiểm thử implementation độc lập.
-- Property-based và model-based testing tìm được chuỗi thao tác khó dự đoán.
-- Coverage cao không thay thế việc kiểm chứng contract.
+- Writing contracts before coding exposes ambiguous semantics early.
+- ADT describes behavior; implementation decides storage.
+- Preconditions are obligations before the operation; postconditions are guarantees after the operation.
+- Invariants must be preserved across every state transition.
+- Empty/full, duplicate, no-op, and exception semantics must be published.
+- Complexity must distinguish expected, amortized, and worst-case.
+- Ownership, aliasing, iterator lifetime, and concurrency affect correctness.
+- Reference models enable independent verification of implementations.
+- Property-based and model-based testing uncover hard-to-predict operation sequences.
+- High coverage does not replace contract verification.
 
-**Kết luận:** Đặc tả phép toán là hợp đồng giữa cấu trúc dữ liệu và caller. Trước khi chọn mảng, linked list, hash map, heap, tree hay graph representation, hãy xác định trạng thái hợp lệ, precondition, postcondition, invariant, error semantics và complexity. Một contract rõ giúp nhiều implementation có thể thay thế nhau mà vẫn giữ hành vi nhất quán; đồng thời tạo nền tảng cho unit test, property-based testing và review có hệ thống. Viết đặc tả trước không làm chậm việc cài đặt: nó giảm thời gian đoán ý nghĩa và sửa lỗi ở những trường hợp biên.
-
+**Conclusion:** Operation specifications form the contract between a data structure and its callers. Before choosing an array, linked list, hash map, heap, tree, or graph representation, define valid states, preconditions, postconditions, invariants, error semantics, and complexity. A clear contract allows multiple implementations to substitute for one another while keeping consistent behavior, and provides the foundation for unit tests, property-based testing, and systematic reviews. Writing specifications up front does not slow down implementation: it cuts down time spent guessing intent and fixing edge-case bugs.

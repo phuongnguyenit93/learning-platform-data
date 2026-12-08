@@ -1,126 +1,126 @@
-# Bảo vệ hành vi hiện có bằng kiểm thử đặc trưng
+# Protecting Existing Behavior with Characterization Tests
 
-Khi cải tiến một ứng dụng MVC đã chạy lâu, nhóm phát triển thường không có tài liệu đầy đủ về mọi hành vi đang tồn tại. Controller có thể trả một status code đặc biệt, form có thể giữ lại một số trường sau validation lỗi, service có thể làm tròn tiền theo quy tắc cũ, hoặc một thao tác có thể phát email và cập nhật nhiều bảng. Những hành vi này đôi khi không được mô tả trong yêu cầu ban đầu nhưng vẫn đang được người dùng hoặc hệ thống khác phụ thuộc.
+When improving a long-running MVC application, the development team often lacks complete documentation of all existing behaviors. A Controller might return a special status code, a form might preserve certain fields after validation errors, a service might round money according to an old rule, or an operation might send emails and update multiple tables. These behaviors are sometimes undocumented in the original requirements yet are still depended upon by users or other systems.
 
-**Kiểm thử đặc trưng (characterization test)** ghi lại hành vi có thể quan sát được của hệ thống tại một thời điểm. Nhóm dùng các kiểm thử này làm đường cơ sở trước khi refactor, sau đó chạy lại để biết thay đổi cấu trúc có vô tình làm đổi hành vi hay không. Chúng đặc biệt hữu ích với ứng dụng MVC cũ, nơi Controller, Model, View, repository và tích hợp bên ngoài có thể đã đan xen qua nhiều năm.
+A **characterization test** records the observable behavior of the system at a given point in time. The team uses these tests as a baseline before refactoring, then re-runs them to know whether structural changes accidentally altered behavior. They are especially useful for legacy MVC applications where Controllers, Models, Views, repositories, and external integrations may have become intertwined over many years.
 
-Kiểm thử đặc trưng mô tả điều hệ thống đang làm; nó chưa tự chứng minh điều đó đúng về mặt nghiệp vụ. Vì vậy, cần kết hợp quan sát, đánh giá và quyết định rõ hành vi nào phải được giữ, hành vi nào là lỗi cần sửa và hành vi nào chưa đủ thông tin để kết luận.
+Characterization tests describe what the system currently does; they do not by themselves prove that behavior is business-correct. Therefore, they must be combined with observation, evaluation, and clear decisions on which behaviors must be kept, which are bugs to fix, and which lack enough information to conclude.
 
-## 1. Kiểm thử đặc trưng giải quyết vấn đề gì?
+## 1. What Problem Do Characterization Tests Solve?
 
-Một refactor thay đổi cách tổ chức mã nguồn nhưng được kỳ vọng giữ nguyên hành vi. Nếu không có kiểm thử, nhóm khó biết liệu việc tách Controller, chuyển logic vào service, thay ORM hoặc viết lại template có tạo ra khác biệt ngoài ý muốn hay không.
+A refactor changes how source code is organized while being expected to preserve behavior. Without tests, it is difficult for a team to know whether splitting a Controller, moving logic into a service, changing an ORM, or rewriting a template introduces unintended differences.
 
-Ví dụ một trang chi tiết đơn hàng đang có các hành vi:
+For example, an order detail page currently has these behaviors:
 
-- Người dùng đã đăng nhập và có quyền xem nhận HTML với mã đơn, trạng thái và tổng tiền.
-- Người dùng không có quyền nhận 404 để không tiết lộ đơn hàng có tồn tại hay không.
-- Request có ID sai định dạng nhận 400.
-- Đơn đã hủy vẫn hiển thị trong lịch sử nhưng không có nút hủy lần nữa.
-- Tổng tiền được hiển thị theo quy tắc làm tròn hiện tại.
+- An authenticated and authorized user receives HTML with the order number, status, and total amount.
+- An unauthorized user receives 404 so as not to reveal whether the order exists.
+- A request with a malformed ID receives 400.
+- A cancelled order still appears in history, without a cancel button again.
+- The total amount is displayed according to the current rounding rule.
 
-Một bộ characterization test có thể ghi lại các kết quả này trước khi nhóm đổi cấu trúc. Sau refactor, nếu status, dữ liệu hoặc tác dụng phụ thay đổi, test sẽ chỉ ra điểm khác biệt để nhóm xem xét.
+A characterization test suite can record these outcomes before the team changes the structure. After refactoring, if the status, data, or side effects change, the tests will point out the differences for the team to review.
 
-| Kiểm thử | Mục tiêu chính |
+| Test | Primary Goal |
 |---|---|
-| Characterization test | Ghi nhận hành vi hiện tại có thể quan sát được |
-| Acceptance/contract test | Xác nhận hành vi theo yêu cầu hoặc hợp đồng đã thống nhất |
-| Regression test | Ngăn lỗi đã biết tái xuất hiện |
-| Unit test | Kiểm tra một đơn vị logic trong phạm vi cô lập |
-| Integration test | Kiểm tra sự cộng tác giữa các thành phần thật |
-| End-to-end test | Kiểm tra một luồng người dùng xuyên suốt hệ thống |
+| Characterization test | Record current observable behavior |
+| Acceptance/contract test | Verify behavior against agreed requirements or contracts |
+| Regression test | Prevent known bugs from reoccurring |
+| Unit test | Test a unit of logic in isolation |
+| Integration test | Test collaboration between real components |
+| End-to-end test | Test a user flow across the entire system |
 
-Một characterization test sau khi được đánh giá có thể trở thành regression test hoặc một phần của contract suite. Tuy nhiên, hai khái niệm không đồng nhất: hành vi được quan sát hôm nay có thể là hành vi sai và cần thay đổi.
+Once evaluated, a characterization test can become a regression test or part of a contract suite. However, the two concepts are not identical: behavior observed today may be incorrect and in need of change.
 
-## 2. Nguyên tắc: ghi nhận điều quan sát được
+## 2. Principle: Record What Is Observable
 
-Một kiểm thử đặc trưng tốt mô tả đầu vào, điều kiện ban đầu và kết quả bên ngoài mà người dùng hoặc hệ thống khác có thể nhận biết. Nó không nên khóa vào tên phương thức private, thứ tự gọi helper hoặc cấu trúc package hiện tại.
+A good characterization test describes inputs, initial conditions, and external outcomes that users or other systems can perceive. It should not lock onto private method names, helper call ordering, or the current package structure.
 
-Với một request MVC, những điều có thể quan sát gồm:
+For an MVC request, observable aspects include:
 
-- HTTP method, URL, query parameter và header.
-- Status code, redirect, response header và body.
-- View được chọn và các thuộc tính quan trọng được đưa vào View.
-- JSON field, kiểu dữ liệu, mã lỗi và định dạng response.
-- Trạng thái dữ liệu sau thao tác.
-- Sự kiện, thông báo hoặc tác dụng phụ có ý nghĩa được phát ra.
-- Quyền truy cập và hành vi khi đầu vào không hợp lệ.
+- HTTP method, URL, query parameters, and headers.
+- Status code, redirects, response headers, and body.
+- Selected View and important attributes placed into the View.
+- JSON fields, data types, error codes, and response format.
+- Data state after the operation.
+- Meaningful events, notifications, or side effects emitted.
+- Access permissions and behavior on invalid input.
 
-Không cần ghi lại mọi chi tiết. Hãy tập trung vào hành vi có khả năng được người dùng, client, báo cáo hoặc hệ thống tích hợp phụ thuộc.
+You do not need to record every detail. Focus on behavior that users, clients, reports, or integrating systems are likely to depend on.
 
-Ví dụ, nếu Controller hiện gọi ba helper nội bộ trước khi trả View, thứ tự đó không phải hợp đồng trừ khi nó làm thay đổi kết quả hoặc tác dụng phụ. Ngược lại, việc tạo đơn chỉ gửi một email xác nhận là hành vi có ý nghĩa vì gửi trùng email ảnh hưởng người dùng.
+For example, if a Controller currently calls three internal helpers before returning a View, that order is not a contract unless it changes the outcome or side effects. Conversely, creating an order sending only one confirmation email is meaningful behavior because duplicate emails affect users.
 
-## 3. Quy trình tạo characterization test
+## 3. Process for Creating Characterization Tests
 
-Một quy trình có thể áp dụng cho từng use case:
+A workflow applicable to each use case:
 
-1. Chọn một luồng đang hoạt động và có phạm vi đủ nhỏ.
-2. Xác định điểm vào, dữ liệu ban đầu và danh tính người gọi.
-3. Chạy hệ thống với các trường hợp đại diện và quan sát response cùng tác dụng phụ.
-4. Ghi lại kết quả bằng assertion rõ ràng hoặc snapshot có kiểm soát.
-5. Phân loại hành vi: cần giữ, cần sửa, chưa rõ hoặc không ổn định.
-6. Chuyển các hành vi cần giữ thành test có tên mô tả yêu cầu.
-7. Refactor từng bước nhỏ và chạy lại test sau mỗi thay đổi.
-8. Khi hành vi thay đổi có chủ đích, cập nhật test cùng với quyết định và lý do.
+1. Pick a working flow with a sufficiently small scope.
+2. Identify the entry point, initial data, and caller identity.
+3. Run the system with representative cases and observe responses along with side effects.
+4. Record outcomes with clear assertions or controlled snapshots.
+5. Classify behaviors: keep, fix, unclear, or unstable.
+6. Turn behaviors to keep into tests named to describe the requirement.
+7. Refactor in small steps and re-run tests after each change.
+8. When behavior changes intentionally, update the test along with the decision and rationale.
 
 ~~~mermaid
 flowchart TD
-    A[Chọn luồng MVC hiện có] --> B[Chuẩn bị dữ liệu và điều kiện]
-    B --> C[Chạy request và quan sát]
-    C --> D[Ghi status, response, state và side effects]
-    D --> E{Đánh giá hành vi}
-    E -->|Cần giữ| F[Viết characterization test]
-    E -->|Là lỗi cần sửa| G[Ghi nhận defect và test mục tiêu mới]
-    E -->|Chưa rõ| H[Xác minh với nghiệp vụ hoặc chủ sở hữu]
-    F --> I[Refactor từng bước]
-    I --> J[Chạy lại test và review khác biệt]
+    A[Select an existing MVC flow] --> B[Prepare data and preconditions]
+    B --> C[Execute request and observe]
+    C --> D[Record status, response, state, and side effects]
+    D --> E{Evaluate behavior}
+    E -->|Must keep| F[Write characterization test]
+    E -->|Bug to fix| G[Log defect and write new target test]
+    E -->|Unclear| H[Verify with business or owner]
+    F --> I[Refactor step by step]
+    I --> J[Re-run tests and review diffs]
     G --> I
     H --> I
 ~~~
 
-### 3.1. Chọn một luồng có giá trị
+### 3.1. Choosing a Valuable Flow
 
-Không nên bắt đầu bằng việc snapshot toàn bộ ứng dụng. Chọn một use case có người dùng hoặc hệ thống phụ thuộc rõ ràng, ví dụ:
+Do not start by snapshotting the entire application. Pick a use case that users or systems clearly depend on, for example:
 
-- Đăng nhập và chuyển hướng sau đăng nhập.
-- Tạo đơn hàng từ form.
-- Xem lịch sử giao dịch.
-- Cập nhật hồ sơ.
-- Hủy một đơn chưa giao.
-- REST endpoint trả chi tiết sản phẩm.
+- Login and post-login redirect.
+- Creating an order from a form.
+- Viewing transaction history.
+- Updating a profile.
+- Cancelling an undelivered order.
+- A REST endpoint returning product details.
 
-Mỗi luồng có thể được chia thành các trường hợp: thành công, đầu vào sai, không tìm thấy, không đủ quyền, xung đột trạng thái và lỗi tích hợp.
+Each flow can be divided into cases: success, invalid input, not found, insufficient permissions, state conflict, and integration error.
 
-### 3.2. Ghi lại điều kiện ban đầu
+### 3.2. Recording Initial Conditions
 
-Kết quả request phụ thuộc trạng thái trước khi chạy. Hãy ghi rõ:
+Request outcomes depend on state before execution. Explicitly record:
 
-- User, role, tenant và quyền của người gọi.
-- Dữ liệu sản phẩm/đơn hàng/tài khoản liên quan.
-- Trạng thái hiện tại của aggregate.
-- Thời gian hoặc locale nếu chúng ảnh hưởng response.
-- Cấu hình feature flag hoặc chính sách liên quan.
-- Các dịch vụ ngoài đang được giả lập hay chạy thật.
+- Caller's user, role, tenant, and permissions.
+- Related product/order/account data.
+- Current state of the aggregate.
+- Time or locale if they affect the response.
+- Relevant feature flags or policy configuration.
+- Whether external services are mocked or running for real.
 
-Một test chỉ ghi “POST trả 302” mà không nêu dữ liệu và danh tính người gọi thường không đủ để giải thích vì sao hành vi đó đúng.
+A test that only notes "POST returns 302" without stating the data and caller identity is usually insufficient to explain why that behavior is right.
 
-## 4. Đặt characterization test ở đúng ranh giới MVC
+## 4. Placing Characterization Tests at the Right MVC Boundaries
 
-Nên ghi nhận hành vi tại ranh giới có ý nghĩa. Không phải mọi chi tiết đều cần một end-to-end test.
+Record behavior at meaningful boundaries. Not every detail needs an end-to-end test.
 
-| Ranh giới | Điều nên ghi nhận |
+| Boundary | What to Record |
 |---|---|
-| Controller/HTTP | Status, redirect, header, JSON, View name, validation và authorization |
-| Application service/use case | Kết quả nghiệp vụ, trạng thái thay đổi và các port được gọi vì tác dụng phụ |
-| Domain model | Bất biến, tính toán, chuyển trạng thái |
-| Repository/database | Dữ liệu đọc/ghi, mapping, constraint và transaction |
-| View/browser | Nội dung và hành động người dùng nhìn thấy |
-| Tích hợp bên ngoài | Request được gửi, thông điệp được phát và cách xử lý lỗi |
+| Controller/HTTP | Status, redirect, headers, JSON, View name, validation, and authorization |
+| Application service/use case | Business outcome, state changes, and ports called for side effects |
+| Domain model | Invariants, calculations, state transitions |
+| Repository/database | Read/write data, mapping, constraints, and transactions |
+| View/browser | Content and actions visible to the user |
+| External integration | Requests sent, messages published, and error handling |
 
-Một chiến lược cân bằng thường dùng unit test cho quy tắc domain, MVC slice test cho HTTP mapping, integration test cho database và một số end-to-end test cho hành trình quan trọng. Dùng đúng ranh giới giúp test nhanh, dễ hiểu và ít phụ thuộc vào cấu trúc nội bộ.
+A balanced strategy usually uses unit tests for domain rules, MVC slice tests for HTTP mapping, integration tests for the database, and a few end-to-end tests for critical journeys. Using the right boundaries keeps tests fast, understandable, and less coupled to internal structure.
 
-### 4.1. Characterization test cho Controller với MockMvc
+### 4.1. Characterization Test for a Controller with MockMvc
 
-Giả sử một ứng dụng Spring MVC có endpoint xem đơn hàng. Trước khi refactor, ta muốn ghi lại response HTML cho người có quyền:
+Suppose a Spring MVC application has an endpoint to view an order. Before refactoring, we want to record the HTML response for an authorized user:
 
 ~~~java
 @SpringBootTest
@@ -154,13 +154,13 @@ class OrderPageCharacterizationTest {
 }
 ~~~
 
-Đây là ví dụ khung: OrderRepositoryTestSupport và customerAuthentication là fixture riêng của dự án; cần cấu hình authentication đúng kiểu principal mà ứng dụng sử dụng. Nếu Spring Security bật CSRF, các request ghi dữ liệu cần gửi token CSRF trong test. Test này ghi nhận status, View và một nội dung quan trọng. Nó không kiểm tra tên method service hoặc thứ tự gọi mapper.
+This is a skeleton example: `OrderRepositoryTestSupport` and `customerAuthentication` are project-specific fixtures; authentication must be configured with the exact principal type the application uses. If Spring Security has CSRF enabled, write requests need to send a CSRF token in the test. This test records status, View, and key content. It does not check service method names or mapper call order.
 
-Nếu trang có nhiều dữ liệu động, không nên so sánh toàn bộ HTML nguyên văn. Hãy kiểm tra những phần có ý nghĩa như mã đơn, tổng tiền, trạng thái, liên kết và nút thao tác.
+If the page has a lot of dynamic data, avoid comparing the entire HTML verbatim. Check meaningful parts such as order number, total amount, status, links, and action buttons.
 
-### 4.2. Ghi nhận JSON contract
+### 4.2. Recording the JSON Contract
 
-Với REST API, các trường và status có thể là hợp đồng với client:
+For REST APIs, fields and status may be a contract with clients:
 
 ~~~java
 @Test
@@ -185,11 +185,11 @@ void apiReturnsTheCurrentOrderRepresentation() throws Exception {
 }
 ~~~
 
-Các field trong ví dụ đại diện cho response hiện tại. Khi ghi nhận hệ thống thật, cần lấy đúng cấu trúc đã quan sát được, không tự giả định response có nested object hoặc mã trạng thái cụ thể. Nếu thứ tự JSON không thuộc hợp đồng, không so sánh chuỗi JSON nguyên văn.
+The fields in the example represent the current response. When recording a real system, capture the exact observed structure rather than assuming the response has nested objects or specific status codes. If JSON key order is not part of the contract, do not compare raw JSON strings verbatim.
 
-### 4.3. Ghi nhận validation và redirect
+### 4.3. Recording Validation and Redirects
 
-Với form HTML, hành vi có thể bao gồm trả lại trang nhập, giữ lại dữ liệu người dùng đã nhập, hiển thị lỗi và không tạo bản ghi:
+For HTML forms, behavior may include returning the input page, preserving user-entered data, showing errors, and not creating a record:
 
 ~~~java
 @Test
@@ -208,15 +208,15 @@ void invalidQuantityReturnsFormWithErrorsAndDoesNotCreateOrder()
 }
 ~~~
 
-Nếu ứng dụng hiện tại redirect khi lỗi, dùng status và redirect URL đã quan sát được. Characterization test ghi lại hành vi đang chạy; quyết định thay đổi UX là một thay đổi yêu cầu riêng.
+If the current application redirects on error, use the observed status and redirect URL. Characterization tests record running behavior; deciding to change UX is a separate requirement change.
 
-Với thao tác thành công theo Post/Redirect/Get, ghi nhận redirect đích và việc chỉ có một đơn được tạo. Nếu hợp đồng quy định 303, assert chính xác 303; nếu chỉ yêu cầu redirect, có thể kiểm tra nhóm 3xx.
+For successful operations following Post/Redirect/Get, record the redirect target and that only one order is created. If the contract specifies 303, assert 303 specifically; if it only requires a redirect, checking the 3xx group may suffice.
 
-## 5. Ghi nhận quy tắc nghiệp vụ trước khi di chuyển logic
+## 5. Recording Business Rules Before Moving Logic
 
-Khi refactor một Controller lớn, logic nghiệp vụ có thể đang nằm trực tiếp trong action method. Trước khi di chuyển nó vào service hoặc domain model, hãy ghi lại các đầu vào và kết quả đại diện.
+When refactoring a large Controller, business logic may sit directly inside action methods. Before moving it to a service or domain model, record representative inputs and outputs.
 
-Ví dụ một phép tính tổng tiền cũ:
+Example of a legacy total calculation:
 
 ~~~java
 @Test
@@ -233,97 +233,97 @@ void currentOrderCalculationUsesTheObservedRoundingRule() {
 }
 ~~~
 
-Giá trị kỳ vọng trong ví dụ chỉ minh họa một kết quả đã được xác nhận bằng cách chạy implementation cũ. Không lấy số này làm quy tắc phổ quát cho mọi hệ thống tiền tệ. Cần xác định quy tắc làm tròn theo hợp đồng nghiệp vụ, đơn vị tiền, scale và thời điểm làm tròn.
+The expected value in the example only illustrates a result confirmed by running the old implementation. Do not take this number as a universal rule for all monetary systems. Rounding rules must be determined according to business contracts, currency units, scale, and when rounding occurs.
 
-Sau khi có test, nhóm có thể chuyển phép tính vào Order.total() hoặc một policy. Test sẽ cho biết refactor có giữ nguyên kết quả đã ghi nhận hay không.
+Once tests are in place, the team can move the calculation into `Order.total()` or a policy. The tests will indicate whether the refactor preserves the recorded results.
 
-### 5.1. Dùng bảng trường hợp thay vì chỉ một ví dụ
+### 5.1. Using a Case Table Instead of a Single Example
 
-Một phép tính hoặc chuyển trạng thái thường cần nhiều trường hợp:
+A calculation or state transition usually needs multiple cases:
 
-| Đầu vào | Hành vi cần quan sát |
+| Input | Behavior to Observe |
 |---|---|
-| Số lượng 1 | Tổng tiền cơ bản |
-| Số lượng lớn hơn 1 | Nhân số lượng và đơn giá |
-| Giảm giá hợp lệ | Cách áp dụng và làm tròn |
-| Phí vận chuyển bằng 0 | Có cộng phí hay không |
-| Tiền tệ khác nhau | Bị từ chối hay được quy đổi |
-| Giá trị biên | Cách xử lý số 0, số âm hoặc giới hạn |
+| Quantity 1 | Base total amount |
+| Quantity greater than 1 | Multiplying quantity and unit price |
+| Valid discount | How it is applied and rounded |
+| Zero shipping fee | Whether fee is added or not |
+| Different currencies | Rejected or converted |
+| Boundary values | Handling of zero, negative numbers, or limits |
 
-Với state machine, ghi nhận cả chuyển trạng thái hợp lệ và bị từ chối. Đừng chỉ kiểm thử happy path nếu người dùng phụ thuộc vào các trạng thái cũ.
+For state machines, record both valid and rejected transitions. Do not only test the happy path if users rely on legacy states.
 
-## 6. Characterization test và golden master
+## 6. Characterization Tests and Golden Masters
 
-Golden master (còn gọi là approval test hoặc snapshot test trong một số công cụ) lưu một kết quả tham chiếu rồi so sánh lần chạy sau với kết quả đó. Nó hữu ích khi output phức tạp, khó viết assertion thủ công, ví dụ tài liệu, báo cáo hoặc một vùng HTML lớn.
+A golden master (also called approval testing or snapshot testing in some tools) saves a reference output and compares subsequent runs against that result. It is useful when outputs are complex and hard to write manual assertions for, such as documents, reports, or a large HTML block.
 
-Luồng làm việc:
+Workflow:
 
-1. Chạy implementation hiện tại với fixture ổn định.
-2. Lưu output đã được chuẩn hóa thành baseline.
-3. Review baseline để hiểu nội dung nào có ý nghĩa.
-4. Chạy lại sau refactor và xem diff.
-5. Chỉ cập nhật baseline sau khi xác nhận khác biệt là thay đổi được chấp thuận.
+1. Run the current implementation with stable fixtures.
+2. Save the normalized output as a baseline.
+3. Review the baseline to understand which contents are meaningful.
+4. Re-run after refactoring and inspect the diff.
+5. Update the baseline only after confirming the difference is an approved change.
 
 ~~~mermaid
 flowchart LR
-    A[Fixture cố định] --> B[Implementation hiện tại]
-    B --> C[Output quan sát]
-    C --> D[Normalize dữ liệu động]
+    A[Fixed fixture] --> B[Current implementation]
+    B --> C[Observed output]
+    C --> D[Normalize dynamic data]
     D --> E[Golden master]
-    F[Implementation sau refactor] --> G[Output mới]
-    G --> H[Normalize giống baseline]
-    H --> I[So sánh và review diff]
+    F[Refactored implementation] --> G[New output]
+    G --> H[Normalize same as baseline]
+    H --> I[Compare and review diff]
     E --> I
 ~~~
 
-Không nên tự động chấp nhận mọi snapshot mới chỉ vì test đang đỏ. Nếu snapshot thay đổi, cần xác định:
+Do not automatically accept every new snapshot just because a test is red. If a snapshot changes, determine:
 
-- Thay đổi có được yêu cầu không?
-- Có trường nhạy cảm hoặc dữ liệu cá nhân nào xuất hiện không?
-- Thay đổi có đến từ thời gian, random, locale hoặc thứ tự không ổn định không?
-- Có khác biệt về status, field hoặc nội dung người dùng thực sự nhìn thấy không?
-- Có phải lỗi cũ đang được sửa không?
+- Was the change requested?
+- Did any sensitive field or personal data appear?
+- Did the change come from time, randomness, locale, or unstable ordering?
+- Is there a difference in status, fields, or content that users actually see?
+- Is an old bug being fixed?
 
-Golden master là bằng chứng về output tại thời điểm chụp. Nó không phải đặc tả nghiệp vụ hoàn chỉnh.
+A golden master is evidence of output at capture time. It is not a complete business specification.
 
-### 6.1. Chuẩn hóa dữ liệu động trước khi so sánh
+### 6.1. Normalizing Dynamic Data Before Comparison
 
-Output có thể thay đổi giữa các lần chạy dù hành vi nghiệp vụ không đổi:
+Outputs can vary between runs even when business behavior is unchanged:
 
-- Timestamp lấy từ đồng hồ hệ thống.
-- ID tự tăng trong database.
-- UUID hoặc token ngẫu nhiên.
-- CSRF token và session identifier.
-- Thứ tự phần tử không được hợp đồng quy định.
-- Nội dung phụ thuộc locale hoặc timezone.
-- URL tuyệt đối phụ thuộc host và port test.
+- Timestamps read from the system clock.
+- Auto-incrementing database IDs.
+- Random UUIDs or tokens.
+- CSRF tokens and session identifiers.
+- Element ordering not specified by the contract.
+- Locale- or timezone-dependent content.
+- Absolute URLs depending on test host and port.
 
-Hãy tiêm Clock, generator ID hoặc nguồn random khi cần kiểm soát; dùng fixture cố định; chuẩn hóa đúng trường động trước khi tạo snapshot. Không xóa toàn bộ khác biệt một cách tùy tiện vì có thể che lỗi thực.
+Inject a `Clock`, ID generator, or source of randomness when control is needed; use fixed fixtures; normalize dynamic fields properly before creating snapshots. Do not strip out all differences arbitrarily, as that can mask real bugs.
 
-### 6.2. Snapshot HTML cần có phạm vi
+### 6.2. HTML Snapshots Need Narrow Scope
 
-HTML có thể thay đổi vì whitespace, thuộc tính CSS, thứ tự attribute hoặc markup phục vụ accessibility. Thay vì snapshot toàn bộ trang, có thể:
+HTML can change due to whitespace, CSS attributes, attribute order, or accessibility markup. Instead of snapshotting the whole page, you can:
 
-- Parse HTML và assert các phần tử theo role, label hoặc nội dung.
-- Snapshot một component hoặc fragment ổn định.
-- Loại bỏ timestamp, nonce và token động bằng bộ normalize rõ ràng.
-- Giữ assertion riêng cho form action, link đích và nội dung quan trọng.
+- Parse HTML and assert elements by role, label, or content.
+- Snapshot a stable component or fragment.
+- Strip timestamps, nonces, and dynamic tokens using an explicit normalizer.
+- Keep separate assertions for form actions, target links, and key content.
 
-Nếu dùng browser test, ưu tiên locator theo accessible role/name thay vì selector CSS phụ thuộc sâu vào cấu trúc DOM.
+When using browser tests, prefer locators by accessible role/name rather than CSS selectors deeply tied to DOM structure.
 
-## 7. Đưa code cũ vào một seam có thể kiểm thử
+## 7. Putting Legacy Code Behind a Testable Seam
 
-Legacy code thường khó kiểm thử vì khởi tạo dependency trực tiếp, đọc đồng hồ hệ thống, gọi static API hoặc tạo kết nối trong constructor. Một seam là điểm mà nhóm có thể thay thế hoặc quan sát một dependency mà không phải viết lại toàn bộ module.
+Legacy code is often hard to test because it instantiates dependencies directly, reads the system clock, calls static APIs, or creates connections in constructors. A seam is a point where the team can substitute or observe a dependency without rewriting the entire module.
 
-Các seam phổ biến:
+Common seams:
 
-- Constructor injection cho repository, clock hoặc gateway.
-- Interface nhỏ bao quanh API bên ngoài.
-- Adapter bọc static call hoặc thư viện cũ.
-- Factory cho đối tượng khó khởi tạo.
-- HTTP endpoint hoặc application service làm ranh giới tích hợp.
+- Constructor injection for repositories, clocks, or gateways.
+- Small interfaces wrapping external APIs.
+- Adapters wrapping static calls or legacy libraries.
+- Factories for hard-to-construct objects.
+- HTTP endpoints or application services acting as integration boundaries.
 
-Ví dụ thay vì gọi trực tiếp đồng hồ:
+For example, instead of calling the system clock directly:
 
 ~~~java
 public class SubscriptionService {
@@ -339,7 +339,7 @@ public class SubscriptionService {
 }
 ~~~
 
-Test dùng clock cố định:
+Test using a fixed clock:
 
 ~~~java
 @Test
@@ -357,13 +357,13 @@ void subscriptionExpiresAtTheObservedBoundary() {
 }
 ~~~
 
-Đưa Clock vào không làm thay đổi quy tắc nghiệp vụ; nó làm thời gian có thể kiểm soát trong test. Với legacy code, hãy tạo seam nhỏ nhất cần thiết để quan sát hành vi, sau đó mới refactor cấu trúc lớn hơn.
+Injecting `Clock` does not change business rules; it makes time controllable in tests. With legacy code, create the smallest seam needed to observe behavior before doing larger structural refactors.
 
-## 8. Ghi nhận side effects mà không gọi hệ thống thật
+## 8. Recording Side Effects Without Calling Real Systems
 
-Một request MVC có thể gửi email, phát event, gọi cổng thanh toán, đẩy message hoặc ghi file. Characterization test cần biết tác dụng phụ nào xảy ra, nhưng không nên gửi email thật hoặc tạo giao dịch thật.
+An MVC request may send emails, emit events, call a payment gateway, push messages, or write files. Characterization tests need to know which side effects occur, without sending real emails or creating real transactions.
 
-Có thể thay dependency bên ngoài bằng fake hoặc test double có khả năng ghi nhận:
+External dependencies can be replaced with fakes or test doubles capable of recording:
 
 ~~~java
 final class RecordingNotificationGateway implements NotificationGateway {
@@ -380,7 +380,7 @@ final class RecordingNotificationGateway implements NotificationGateway {
 }
 ~~~
 
-Test kiểm tra tác dụng phụ ở mức hợp đồng:
+Test verifying side effects at the contract level:
 
 ~~~java
 @Test
@@ -399,76 +399,76 @@ void successfulOrderSendsOneConfirmation() {
 }
 ~~~
 
-Test không cần xác nhận một helper private tên buildEmail được gọi. Nó xác nhận người nhận tích hợp nhận một thông báo xác nhận.
+The test does not need to assert that a private helper named `buildEmail` was called. It verifies that the integrated recipient receives one confirmation notification.
 
-Đối với thanh toán, không gọi provider production trong test. Dùng fake gateway hoặc sandbox/test environment được kiểm soát, đồng thời bảo đảm test không thể trỏ nhầm đến tài khoản thật. Với message broker, có thể dùng test container hoặc fake publisher tùy mục tiêu kiểm thử.
+For payments, do not call the production provider in tests. Use a fake gateway or a controlled sandbox/test environment, and ensure tests can never accidentally point to real accounts. For message brokers, use testcontainers or fake publishers depending on the test goal.
 
-### 8.1. Phân biệt side effect trong và ngoài transaction
+### 8.1. Distinguishing Side Effects Inside and Outside Transactions
 
-Nếu ứng dụng gửi email trước khi transaction commit rồi transaction rollback, người dùng có thể nhận thông báo về một đơn không tồn tại. Characterization test có thể phát hiện thứ tự hiện tại, nhưng nhóm cần đánh giá đó có phải hành vi mong muốn không.
+If the application sends an email before the transaction commits and the transaction then rolls back, the user may receive a notification about a nonexistent order. Characterization tests can uncover the current ordering, but the team must evaluate whether that is desired behavior.
 
-Với sự kiện cần phát sau commit, có thể dùng transaction event hoặc outbox. Khi refactor, hãy kiểm tra:
+For events that must be emitted after commit, transactional events or an outbox can be used. When refactoring, check:
 
-- Sự kiện có được phát khi transaction commit thành công không?
-- Có bị phát khi rollback không?
-- Retry có thể gửi trùng không?
-- Consumer có idempotent không?
-- Thông điệp có chứa dữ liệu nhạy cảm không?
+- Is the event emitted when the transaction commits successfully?
+- Is it suppressed on rollback?
+- Can retries cause duplicate sends?
+- Are consumers idempotent?
+- Does the message contain sensitive data?
 
-## 9. Phân loại hành vi quan sát được
+## 9. Classifying Observed Behaviors
 
-Đây là bước quan trọng để tránh biến mọi hành vi cũ thành hợp đồng không thể thay đổi.
+This is a critical step to avoid turning every legacy behavior into an unchangeable contract.
 
-| Nhóm | Cách xử lý |
+| Category | How to Handle |
 |---|---|
-| Hành vi đúng và đang được sử dụng | Giữ bằng characterization/regression test |
-| Hành vi chưa rõ nhưng có người phụ thuộc | Ghi nhận, hỏi chủ sở hữu và giữ tạm trong lúc xác minh |
-| Lỗi đã biết | Ghi test mô tả lỗi hoặc tạo test mục tiêu cho cách sửa; không coi lỗi là hợp đồng mong muốn |
-| Hành vi không ổn định | Tìm nguồn nondeterminism và kiểm soát trước khi đóng băng |
-| Hành vi không còn được sử dụng | Xác minh không có client/luồng nào phụ thuộc rồi cân nhắc loại bỏ |
-| Hành vi nguy hiểm về bảo mật | Không bảo tồn chỉ vì nó đang tồn tại; xác định cách sửa và kiểm thử bảo mật |
+| Correct and actively used behavior | Preserve with characterization/regression tests |
+| Unclear behavior with dependents | Record, ask the owner, and keep temporarily while verifying |
+| Known bug | Write a test documenting the bug or create a target test for the fix; do not treat the bug as a desired contract |
+| Unstable behavior | Find the source of nondeterminism and control it before freezing |
+| Unused behavior | Verify no client/flow depends on it, then consider removing |
+| Security-hazardous behavior | Do not preserve just because it exists; determine the fix and write security tests |
 
-Ví dụ: nếu endpoint hiện trả thông tin tài khoản của user khác do thiếu authorization, không nên tạo snapshot coi dữ liệu đó là kết quả chuẩn. Hãy ghi nhận lỗ hổng, tạo test thể hiện quyền truy cập mong muốn và sửa theo quyết định bảo mật.
+For example, if an endpoint currently returns another user's account info due to missing authorization, do not create a snapshot treating that data as the expected output. Document the vulnerability, write a test expressing the desired access control, and fix it according to the security decision.
 
-Nếu response hiện có field legacy mà client bên ngoài đang sử dụng, cần xác minh usage trước khi xóa. Một field không được tài liệu hóa vẫn có thể là hợp đồng thực tế.
+If a response currently has a legacy field used by external clients, verify usage before removing it. An undocumented field can still be a de facto contract.
 
-## 10. Xử lý nondeterminism và flaky behavior
+## 10. Handling Nondeterminism and Flaky Behavior
 
-Một test chỉ hữu ích nếu cùng điều kiện có thể tạo kết quả lặp lại. Ứng dụng MVC cũ có thể phụ thuộc:
+A test is only useful if the same conditions produce repeatable results. Legacy MVC applications may depend on:
 
-- Đồng hồ hệ thống hoặc timezone mặc định.
-- Locale của máy chạy test.
-- Thứ tự record do database trả về khi không có ORDER BY.
-- Dữ liệu chia sẻ giữa test.
-- Random, UUID hoặc ID tự tăng.
-- Cache còn dữ liệu từ lần chạy trước.
-- Job nền hoặc message consumer xử lý không đồng bộ.
-- Race condition trong cập nhật đồng thời.
+- The system clock or default timezone.
+- The locale of the machine running tests.
+- Record ordering returned by the database without `ORDER BY`.
+- Shared data between tests.
+- Randomness, UUIDs, or auto-incrementing IDs.
+- Caches holding leftover data from prior runs.
+- Background jobs or message consumers processing asynchronously.
+- Race conditions in concurrent updates.
 
-Các cách ổn định:
+Ways to stabilize:
 
-1. Dùng Clock.fixed cho logic phụ thuộc thời gian.
-2. Thiết lập locale/timezone trong test nếu thuộc hợp đồng.
-3. Sắp xếp kết quả chỉ khi thứ tự là yêu cầu; nếu không, so sánh tập dữ liệu.
-4. Tạo dữ liệu riêng cho mỗi test và cleanup rõ ràng.
-5. Dùng queue giả hoặc chờ điều kiện có timeout thay cho sleep cố định.
-6. Tắt hoặc kiểm soát scheduler trong test slice.
-7. Cô lập cache và database giữa test.
-8. Với concurrency, dùng barrier/latch để tạo tình huống có thể tái hiện.
+1. Use `Clock.fixed` for time-dependent logic.
+2. Set locale/timezone explicitly in tests if part of the contract.
+3. Assert ordering only when order is required; otherwise compare sets/collections.
+4. Create isolated data per test and clean up explicitly.
+5. Use fake queues or await conditions with timeouts instead of fixed sleeps.
+6. Disable or control schedulers in test slices.
+7. Isolate caches and databases between tests.
+8. For concurrency, use barriers/latches to create reproducible scenarios.
 
-Không dùng retry test như cách che một race condition chưa được hiểu. Nếu test chỉ pass khi chạy lại, hãy tìm nguồn không ổn định trước khi coi baseline là đáng tin.
+Do not use test retries as a way to hide an unexplained race condition. If a test only passes on re-run, find the source of instability before trusting the baseline.
 
-## 11. Characterization test cho dữ liệu và transaction
+## 11. Characterization Tests for Data and Transactions
 
-Khi refactor Model hoặc repository, response HTTP có thể không đổi nhưng dữ liệu được lưu khác đi. Cần ghi nhận các hậu điều kiện quan trọng:
+When refactoring Models or repositories, HTTP responses may stay the same while stored data changes. Important postconditions must be recorded:
 
-- Bản ghi nào được tạo hoặc cập nhật?
-- Trạng thái aggregate sau thao tác là gì?
-- Có bản ghi phụ, audit entry hoặc outbox event nào không?
-- Khi lỗi xảy ra, thay đổi nào được rollback?
-- Ràng buộc unique hoặc quan hệ có tiếp tục được bảo vệ không?
+- Which records are created or updated?
+- What is the aggregate state after the operation?
+- Are there secondary records, audit entries, or outbox events?
+- When an error occurs, which changes are rolled back?
+- Are unique constraints or relationships still protected?
 
-Ví dụ:
+Example:
 
 ~~~java
 @SpringBootTest
@@ -493,25 +493,25 @@ class OrderPersistenceCharacterizationTest {
 }
 ~~~
 
-Test này cần database fixture cô lập và cleanup rõ ràng. Có thể dùng transaction rollback cho một số integration test, nhưng không giả định rollback bao phủ mọi thao tác async, thread khác hoặc hệ thống ngoài. Với test qua HTTP, xác định rõ transaction được mở ở test hay ở request để tránh đọc dữ liệu trước khi commit.
+This test requires isolated database fixtures and explicit cleanup. Transaction rollback can be used for some integration tests, but do not assume rollback covers async operations, other threads, or external systems. For tests over HTTP, be clear whether the transaction is opened in the test or in the request to avoid reading data before commit.
 
-## 12. Tách test đặc trưng khỏi test mục tiêu mới
+## 12. Separating Characterization Tests from New Target Tests
 
-Khi refactor, có thể phát hiện một hành vi hiện tại không còn phù hợp. Không nên âm thầm sửa expected value trong characterization test rồi mất dấu quyết định.
+During refactoring, an existing behavior may turn out to be no longer appropriate. Do not silently edit expected values in a characterization test and lose track of the decision.
 
-Một cách làm rõ ràng:
+A clear approach:
 
-1. Giữ test cũ mô tả hành vi đã quan sát và đánh dấu nó là hành vi cần thay đổi.
-2. Viết test mục tiêu mô tả hành vi mới theo yêu cầu.
-3. Sửa implementation để test mới pass.
-4. Xóa hoặc thay thế characterization test cũ sau khi xác nhận migration hoàn tất.
-5. Cập nhật tài liệu hợp đồng hoặc ghi chú thay đổi nếu client bị ảnh hưởng.
+1. Keep the old test describing the observed behavior and mark it as behavior to change.
+2. Write a target test describing the new required behavior.
+3. Update the implementation so the new test passes.
+4. Remove or replace the old characterization test once migration is confirmed complete.
+5. Update contract documentation or release notes if clients are affected.
 
-Ví dụ endpoint cũ trả 200 với body rỗng khi không tìm thấy tài nguyên, nhưng hợp đồng mới yêu cầu 404. Hãy viết test cho 404 trước khi thay đổi. Sau khi migration hoàn tất, loại bỏ assertion cũ khỏi bộ regression suite; không giữ hai kết quả mâu thuẫn trong cùng một hợp đồng.
+For example, an old endpoint returns 200 with an empty body when a resource is not found, while the new contract requires 404. Write the test for 404 before changing it. Once migration completes, remove the old assertion from the regression suite; do not keep two contradictory outcomes in the same contract.
 
-## 13. Dùng differential testing khi có hai implementation
+## 13. Using Differential Testing When Two Implementations Exist
 
-Nếu đang thay một service cũ bằng implementation mới, có thể chạy cùng một bộ input qua cả hai và so sánh kết quả. Đây là differential testing.
+If replacing an old service with a new implementation, you can run the same set of inputs through both and compare results. This is differential testing.
 
 ~~~java
 @ParameterizedTest
@@ -525,86 +525,86 @@ void newImplementationMatchesApprovedLegacyBehavior(OrderCase input) {
 }
 ~~~
 
-Ví dụ giả định hai implementation có thể chạy độc lập và kết quả đã được chuẩn hóa. Không so sánh trực tiếp object chứa timestamp, ID ngẫu nhiên hoặc field kỹ thuật nếu chúng không thuộc hành vi cần giữ. Với side effect, dùng fake gateway riêng cho từng implementation và so sánh loại/số lượng/tác dụng có ý nghĩa.
+The example assumes the two implementations can run independently and results have been normalized. Do not compare objects containing timestamps, random IDs, or technical fields directly if they are not part of the behavior to preserve. For side effects, use separate fake gateways for each implementation and compare meaningful types/counts/effects.
 
-Differential test rất hữu ích khi thay thuật toán tính toán, query hoặc mapping. Tuy nhiên, implementation cũ không phải oracle tuyệt đối: nếu nó có bug, hai bản cùng trả kết quả sai vẫn làm test pass. Hãy dùng các trường hợp đã được nghiệp vụ xác nhận để bổ sung test độc lập.
+Differential tests are very useful when replacing calculation algorithms, queries, or mappings. However, the old implementation is not an absolute oracle: if it has a bug, both versions returning the wrong result will still pass the test. Use business-confirmed cases to supplement with independent tests.
 
-## 14. Dùng dữ liệu production một cách an toàn
+## 14. Using Production Data Safely
 
-Dữ liệu thực tế có thể giúp phát hiện các trường hợp biên mà fixture tự tạo bỏ sót. Nhưng không nên sao chép dữ liệu cá nhân hoặc bí mật từ production vào test repository.
+Real-world data can help uncover edge cases that synthetic fixtures miss. However, personal data or secrets from production must not be copied into test repositories.
 
-Ưu tiên:
+Prefer:
 
-- Fixture tổng hợp mô phỏng các trạng thái quan trọng.
-- Dữ liệu đã ẩn danh và được phép sử dụng.
-- Chỉ giữ trường cần thiết cho hành vi đang kiểm tra.
-- Loại bỏ token, mật khẩu, email, số điện thoại và định danh nhạy cảm.
-- Không đưa response production nguyên vẹn vào snapshot được commit.
-- Không chạy characterization test có side effect ghi dữ liệu lên production.
+- Synthetic fixtures simulating important states.
+- Anonymized data approved for use.
+- Keeping only fields needed for the behavior under test.
+- Removing tokens, passwords, emails, phone numbers, and sensitive identifiers.
+- Not committing raw production responses into snapshots.
+- Never running characterization tests with write side effects against production.
 
-Nếu cần tái hiện một lỗi production, hãy tạo fixture tối thiểu đã làm sạch, giữ lại cấu trúc và điều kiện gây lỗi nhưng thay dữ liệu nhận dạng.
+If a production bug must be reproduced, create a minimal sanitized fixture that preserves the structure and triggering conditions while replacing identifying data.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Snapshot toàn bộ ứng dụng ngay từ đầu | Baseline lớn, khó review và nhiều khác biệt nhiễu | Bắt đầu theo use case và ranh giới |
-| Coi mọi hành vi cũ là đúng | Đóng băng bug và lỗ hổng | Phân loại trước khi giữ |
-| Assert tên method và thứ tự helper | Test hỏng khi refactor không đổi hành vi | Assert response, state và side effect |
-| Chỉ kiểm tra status code | Có thể bỏ sót dữ liệu sai hoặc side effect trùng | Kiểm tra các field và hậu điều kiện quan trọng |
-| Dùng snapshot không normalize | Test flaky do timestamp, ID hoặc token | Chuẩn hóa trường động có chủ đích |
-| Tự động accept snapshot mới | Che thay đổi ngoài ý muốn | Review diff và lý do |
-| Gọi dịch vụ thật trong test | Gửi email/thanh toán hoặc phụ thuộc mạng | Fake, stub hoặc sandbox được kiểm soát |
-| Chia sẻ database/cache giữa test | Test phụ thuộc thứ tự chạy | Cô lập fixture và cleanup |
-| Dùng production data chưa ẩn danh | Rò rỉ dữ liệu nhạy cảm | Dùng dữ liệu tổng hợp hoặc đã làm sạch |
-| Xóa test cũ ngay khi refactor | Mất bằng chứng hành vi trước đó | Giữ test cho đến khi thay đổi được chấp thuận |
-| Retry test flaky | Che race hoặc nondeterminism | Tìm và loại bỏ nguồn không ổn định |
+| Snapshotting the whole app at the start | Large baseline, hard to review, noisy diffs | Start by use case and boundary |
+| Treating every old behavior as right | Freezes bugs and vulnerabilities | Classify before preserving |
+| Asserting method names and helper order | Tests break during behavior-preserving refactors | Assert responses, state, and side effects |
+| Checking only status codes | Can miss wrong data or duplicate side effects | Check key fields and postconditions |
+| Using unnormalized snapshots | Flaky tests due to timestamps, IDs, or tokens | Normalize dynamic fields deliberately |
+| Auto-accepting new snapshots | Hides unintended changes | Review diffs and rationale |
+| Calling real services in tests | Sends real emails/payments or depends on network | Fakes, stubs, or controlled sandboxes |
+| Sharing database/cache across tests | Tests depend on execution order | Isolate fixtures and clean up |
+| Using un-anonymized production data | Leaks sensitive data | Use synthetic or sanitized data |
+| Deleting old tests immediately on refactor | Loses evidence of prior behavior | Keep tests until the change is approved |
+| Retrying flaky tests | Masks races or nondeterminism | Find and eliminate the source of instability |
 
-## 16. Quy trình áp dụng trong một đợt refactor MVC
+## 16. Applying Characterization Tests in an MVC Refactor
 
-Một kế hoạch thực tế cho một use case:
+A practical plan for one use case:
 
-**Trước refactor**
+**Before refactoring**
 
-- Ghi nhận route, request, principal và dữ liệu ban đầu.
-- Chạy các trường hợp thành công, validation lỗi, không tìm thấy và không đủ quyền.
-- Ghi lại response contract và hậu điều kiện database.
-- Ghi nhận side effect qua fake hoặc sandbox.
-- Phân loại hành vi cần giữ và hành vi cần thay đổi.
+- Record route, request, principal, and initial data.
+- Run success, validation error, not found, and unauthorized cases.
+- Record the response contract and database postconditions.
+- Record side effects via fakes or sandboxes.
+- Classify behaviors to keep versus behaviors to change.
 
-**Trong refactor**
+**During refactoring**
 
-- Thay đổi từng ranh giới nhỏ: Controller, application service, domain model, repository hoặc View.
-- Chạy characterization suite sau mỗi bước.
-- Nếu có diff, xác định nguyên nhân trước khi cập nhật baseline.
-- Giữ test ở mức hợp đồng, tránh sửa test chỉ để phù hợp cấu trúc mới.
+- Change one small boundary at a time: Controller, application service, domain model, repository, or View.
+- Run the characterization suite after each step.
+- If a diff appears, identify the cause before updating the baseline.
+- Keep tests at the contract level; avoid modifying tests solely to fit the new structure.
 
-**Sau refactor**
+**After refactoring**
 
-- Chạy lại toàn bộ test liên quan.
-- Bổ sung test cho hành vi mới hoặc lỗi đã được sửa.
-- Kiểm tra response và side effect với dữ liệu đại diện.
-- Xác nhận các client/tích hợp không bị thay đổi ngoài kế hoạch.
-- Xóa baseline cũ chỉ khi hành vi cũ đã được thay thế có chủ đích.
+- Re-run all relevant tests.
+- Add tests for new behavior or fixed bugs.
+- Verify responses and side effects with representative data.
+- Confirm clients/integrations were not unexpectedly altered.
+- Remove old baselines only when the old behavior has been intentionally replaced.
 
-## 17. Checklist review characterization test
+## 17. Characterization Test Review Checklist
 
-Trước khi dùng test làm đường cơ sở cho refactor, hãy xác nhận:
+Before using tests as a refactoring baseline, verify:
 
-- Test mô tả một hành vi có thể quan sát được không?
-- Đã ghi rõ request, user/tenant, trạng thái và fixture ban đầu chưa?
-- Assertion có bao phủ status, body/View, state hoặc side effect quan trọng không?
-- Test có phụ thuộc private method, tên biến hoặc thứ tự gọi nội bộ không?
-- Có dữ liệu động cần kiểm soát hoặc normalize không?
-- Có side effect nào đang gọi dịch vụ thật không?
-- Test có thể chạy độc lập và lặp lại không?
-- Hành vi đã được phân loại là cần giữ, lỗi cần sửa hay chưa rõ chưa?
-- Snapshot/golden master có phạm vi nhỏ và diff dễ review không?
-- Có test mục tiêu mới cho hành vi cần thay đổi không?
-- Dữ liệu fixture có được làm sạch và không chứa bí mật không?
+- Does the test describe an observable behavior?
+- Are request, user/tenant, state, and initial fixtures clearly specified?
+- Do assertions cover status, body/View, state, or important side effects?
+- Does the test depend on private methods, variable names, or internal call order?
+- Is there dynamic data that needs to be controlled or normalized?
+- Are any side effects calling real services?
+- Can the test run independently and repeatedly?
+- Has the behavior been classified as keep, bug to fix, or unclear?
+- Are snapshots/golden masters small in scope with easy-to-review diffs?
+- Are there new target tests for behaviors that need to change?
+- Is fixture data sanitized and free of secrets?
 
-## 18. Kết luận
+## 18. Conclusion
 
-Kiểm thử đặc trưng tạo một đường cơ sở thực tế cho việc cải tiến ứng dụng MVC. Bằng cách ghi nhận request, response, trạng thái nghiệp vụ, dữ liệu lưu trữ và tác dụng phụ ở những ranh giới có ý nghĩa, nhóm có thể refactor Controller, Model, View hoặc persistence mà vẫn nhận biết được thay đổi ngoài ý muốn.
+Characterization tests establish a practical baseline for improving MVC applications. By recording requests, responses, business states, persisted data, and side effects at meaningful boundaries, a team can refactor Controllers, Models, Views, or persistence while still detecting unintended changes.
 
-Giá trị của characterization test nằm ở việc làm rõ điều hệ thống đang làm trước khi quyết định thay đổi. Hãy giữ những hành vi đã được xác nhận là cần thiết, đánh dấu và sửa lỗi đã biết bằng test mục tiêu, kiểm soát dữ liệu động và review mọi thay đổi baseline. Khi đó, kiểm thử trở thành công cụ giúp hiểu hệ thống cũ và cải tiến nó có kiểm soát, thay vì một bản chụp vô điều kiện của mọi lỗi đang tồn tại.
+The value of characterization tests lies in clarifying what the system currently does before deciding what to change. Keep behaviors confirmed as necessary, mark and fix known bugs with target tests, control dynamic data, and review every baseline change. Then testing becomes a tool for understanding the legacy system and improving it with control, rather than an unconditional capture of every existing bug.

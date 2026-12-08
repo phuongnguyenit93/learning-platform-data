@@ -1,78 +1,78 @@
-# Đối tượng giá trị (Value Object): ý nghĩa được xác định bởi giá trị
+# Value Object: Meaning Defined by Value
 
-Trong Domain-Driven Design (DDD), **Value Object (đối tượng giá trị)** là đối tượng miền được nhận diện bằng giá trị của các thuộc tính cấu thành nó, thay vì bằng một định danh riêng. Hai giá trị `Money` có cùng số tiền và cùng loại tiền tệ thường được xem là tương đương; hai địa chỉ có cùng các thành phần theo quy tắc so sánh của miền cũng có thể là cùng một giá trị.
+In Domain-Driven Design (DDD), a **Value Object** is a domain object identified by the values of its constituent attributes rather than by a separate identifier. Two `Money` values with the same amount and the same currency are typically considered equivalent; two addresses with the same components according to the domain's comparison rules can also be the same value.
 
-Value Object thường bất biến: sau khi tạo, các thuộc tính không bị sửa trực tiếp. Nếu cần thay đổi, ta tạo một giá trị mới. Cách thiết kế này giúp gom dữ liệu có ý nghĩa nghiệp vụ cùng với quy tắc kiểm tra và phép toán liên quan, tránh truyền các kiểu dữ liệu nguyên thủy rời rạc rồi lặp lại logic ở nhiều nơi.
+Value Objects are typically immutable: once created, their attributes are not modified directly. If a change is needed, we create a new value. This design helps group data that carries business meaning together with its validation rules and related operations, avoiding passing around disconnected primitive types and repeating logic in multiple places.
 
-## 1. Value Object là gì?
+## 1. What is a Value Object?
 
-Một Value Object biểu diễn một khái niệm được xác định bởi toàn bộ giá trị cấu thành nó. Nó không cần identity độc lập để nghiệp vụ theo dõi qua thời gian.
+A Value Object represents a concept defined by the entirety of its constituent values. It does not need an independent identity for the business to track over time.
 
-Ví dụ:
+Examples:
 
-- `Money`: số tiền và loại tiền tệ.
-- `Address`: các thành phần địa chỉ theo quy tắc của miền.
-- `DateRange`: thời điểm bắt đầu và kết thúc của một khoảng thời gian.
-- `EmailAddress`: địa chỉ email đã được chuẩn hóa theo quy tắc của ứng dụng.
-- `Quantity`: số lượng kèm đơn vị đo.
-- `Percentage`: tỷ lệ phần trăm có quy tắc về miền giá trị và độ chính xác.
+- `Money`: amount and currency.
+- `Address`: address components according to the domain's rules.
+- `DateRange`: the start and end points of a time period.
+- `EmailAddress`: an email address normalized according to the application's rules.
+- `Quantity`: a quantity accompanied by a unit of measure.
+- `Percentage`: a percentage rate with domain rules for valid range and precision.
 
-Khi hai giá trị `Money` đều là 100.000 VND, chúng có thể được xem là bằng nhau nếu các quy tắc tiền tệ của miền xác định như vậy. Nếu một giá trị là 100.000 VND và giá trị kia là 100.000 USD, chúng không bằng nhau dù phần số giống hệt.
+When two `Money` values are both 100,000 VND, they can be considered equal if the domain's currency rules define them that way. If one value is 100,000 VND and the other is 100,000 USD, they are not equal even though the numeric part is identical.
 
-Value Object có thể chứa nhiều thuộc tính. Điều quan trọng là ý nghĩa của nó đến từ tổ hợp các giá trị đó, không phải từ một mã định danh để phân biệt từng instance.
+A Value Object can contain multiple attributes. What matters is that its meaning comes from the combination of those values, not from an identifier distinguishing individual instances.
 
-## 2. So sánh Value Object với Entity
+## 2. Comparing Value Object and Entity
 
-Entity và Value Object đều là các khối xây dựng của mô hình miền, nhưng cách nhận diện khác nhau:
+Entities and Value Objects are both building blocks of the domain model, but they differ in how they are identified:
 
-| Tiêu chí | Entity | Value Object |
+| Criterion | Entity | Value Object |
 | --- | --- | --- |
-| Cách nhận diện | Identity ổn định | Giá trị của các thuộc tính |
-| So sánh | Cùng định danh trong cùng loại và ngữ cảnh | Cùng giá trị theo quy tắc equality |
-| Thay đổi | Có thể thay đổi qua hành vi trong vòng đời | Thường bất biến; thay bằng giá trị mới |
-| Vòng đời | Có thể được theo dõi độc lập | Thường phụ thuộc vào Entity hoặc Aggregate sở hữu nó |
-| Ví dụ | `Customer`, `Order`, `Invoice` | `Money`, `Address`, `DateRange` |
+| Identification | Stable identity | Values of its attributes |
+| Comparison | Same identifier within the same type and context | Same values according to equality rules |
+| Mutation | Can change through behavior over its lifecycle | Usually immutable; replaced with a new value |
+| Lifecycle | Can be tracked independently | Usually depends on the Entity or Aggregate that owns it |
+| Examples | `Customer`, `Order`, `Invoice` | `Money`, `Address`, `DateRange` |
 
-Hai khách hàng có cùng tên và địa chỉ vẫn là hai Entity khác nhau nếu có `CustomerId` khác nhau. Ngược lại, hai Value Object `Address` có cùng các thành phần và cùng quy tắc chuẩn hóa có thể được xem là tương đương dù được tạo thành hai instance riêng.
+Two customers with the same name and address are still two distinct Entities if they have different `CustomerId`s. Conversely, two `Address` Value Objects with the same components and normalization rules can be considered equivalent even when created as two separate instances.
 
-Một khái niệm có thể là Entity trong ngữ cảnh này nhưng là Value Object trong ngữ cảnh khác. Ví dụ, địa chỉ giao hàng được lưu như một giá trị của đơn hàng có thể là Value Object; một hệ thống quản lý địa chỉ có lịch sử, quyền sở hữu và vòng đời riêng có thể mô hình hóa từng địa chỉ như Entity. Hãy dựa vào nhu cầu nghiệp vụ của bounded context để quyết định.
+A concept can be an Entity in one context and a Value Object in another. For example, a shipping address stored as a value on an order can be a Value Object; an address management system with history, ownership, and its own lifecycle can model each address as an Entity. Base the decision on the business needs of the bounded context.
 
-## 3. Equality: khi nào hai Value Object bằng nhau?
+## 3. Equality: When Are Two Value Objects Equal?
 
-Với Value Object, equality thường dựa trên tất cả thuộc tính có ý nghĩa trong định nghĩa của nó. Nếu hai giá trị có cùng các thành phần theo quy tắc miền, chúng được xem là tương đương.
+For Value Objects, equality is typically based on all attributes that carry meaning in its definition. If two values have the same components according to domain rules, they are considered equivalent.
 
-Ví dụ, với `Money`:
+For example, with `Money`:
 
-| Giá trị A | Giá trị B | Có bằng nhau? | Lý do |
+| Value A | Value B | Equal? | Reason |
 | --- | --- | --- | --- |
-| 100 USD | 100 USD | Có | Cùng số tiền và loại tiền |
-| 100 USD | 100 EUR | Không | Khác loại tiền |
-| 100.0 USD | 100.00 USD | Có, nếu miền chuẩn hóa độ chính xác như nhau | Khác biểu diễn thập phân nhưng cùng giá trị tiền |
-| 100 USD | 101 USD | Không | Khác số tiền |
+| 100 USD | 100 USD | Yes | Same amount and currency |
+| 100 USD | 100 EUR | No | Different currency |
+| 100.0 USD | 100.00 USD | Yes, if the domain normalizes precision the same way | Different decimal representation but same monetary value |
+| 100 USD | 101 USD | No | Different amount |
 
-Quy tắc equality cần được định nghĩa rõ. Với một số kiểu dữ liệu, biểu diễn khác nhau có thể mang cùng ý nghĩa. Ví dụ `BigDecimal("10.0")` và `BigDecimal("10.00")` có cùng giá trị số khi dùng `compareTo`, nhưng `equals` của `BigDecimal` xem scale là một phần của equality. Nếu dùng `BigDecimal` trong record mà không chuẩn hóa, equality tự sinh có thể không khớp ý nghĩa tiền tệ mà miền mong muốn.
+Equality rules must be clearly defined. For some data types, different representations can carry the same meaning. For example, `BigDecimal("10.0")` and `BigDecimal("10.00")` have the same numeric value when using `compareTo`, but `BigDecimal`'s `equals` treats scale as part of equality. If `BigDecimal` is used in a record without normalization, the generated equality may not match the monetary meaning the domain expects.
 
-Không phải mọi thuộc tính đều cần tham gia equality. Chỉ những thuộc tính cấu thành ý nghĩa của Value Object mới nên được dùng. Một trường ghi chú phục vụ hiển thị hoặc metadata kỹ thuật có thể không thuộc giá trị miền.
+Not every attribute needs to participate in equality. Only attributes that constitute the meaning of the Value Object should be used. A note field for display or technical metadata may not belong to the domain value.
 
-## 4. Tính bất biến giúp bảo vệ giá trị
+## 4. Immutability Protects Values
 
-Value Object thường được thiết kế bất biến để người dùng có thể chia sẻ và truyền nó mà không lo một nơi khác âm thầm sửa nội dung.
+Value Objects are typically designed to be immutable so callers can share and pass them around without worrying about another place silently modifying their contents.
 
-Ví dụ, nếu một đơn hàng đang dùng `Money(100, USD)`, việc tính thêm phí nên tạo ra một `Money` mới. Giá trị ban đầu vẫn giữ nguyên. Điều này làm cho các phép tính dễ theo dõi và giảm lỗi do aliasing — nhiều đối tượng cùng giữ tham chiếu đến một object mutable.
+For example, if an order is using `Money(100, USD)`, adding a fee should produce a new `Money`. The original value remains unchanged. This makes calculations easier to trace and reduces aliasing bugs — where multiple objects hold references to the same mutable object.
 
-Một Value Object bất biến thường có các đặc điểm:
+An immutable Value Object typically has the following characteristics:
 
-- Các trường là `private final` hoặc thành phần record.
-- Không cung cấp setter hay phương thức thay đổi nội dung tại chỗ.
-- Kiểm tra bất biến khi khởi tạo.
-- Các phép toán trả về Value Object mới.
-- Nếu chứa collection hoặc object mutable, phải sao chép phòng vệ (defensive copy) và không để lộ tham chiếu có thể sửa.
+- Fields are `private final` or record components.
+- No setters or methods that mutate content in place.
+- Invariants are validated upon instantiation.
+- Operations return a new Value Object.
+- If it contains a mutable collection or object, it must make a defensive copy and never expose a modifiable reference.
 
-Java `record` là lựa chọn thuận tiện cho nhiều Value Object vì cung cấp constructor, accessor, `equals()`, `hashCode()` và `toString()` dựa trên các thành phần. Tuy nhiên, record chỉ bất biến nông: nếu một thành phần là `List` mutable, nội dung danh sách vẫn có thể thay đổi trừ khi được sao chép và bảo vệ.
+Java `record` is a convenient choice for many Value Objects because it provides a constructor, accessors, `equals()`, `hashCode()`, and `toString()` based on its components. However, a record is only shallowly immutable: if a component is a mutable `List`, the list's contents can still be modified unless copied and protected.
 
-## 5. Ví dụ Java: Money
+## 5. Java Example: Money
 
-`Money` là Value Object phổ biến vì số tiền luôn cần đi cùng loại tiền tệ. Dùng `BigDecimal` giúp biểu diễn số thập phân chính xác hơn kiểu `double` cho các phép tính tiền tệ.
+`Money` is a common Value Object because an amount always needs to accompany its currency. Using `BigDecimal` represents decimal numbers more accurately than `double` for monetary calculations.
 
 ```java
 import java.math.BigDecimal;
@@ -84,7 +84,7 @@ public record Money(BigDecimal amount, Currency currency) {
         Objects.requireNonNull(amount, "amount is required");
         Objects.requireNonNull(currency, "currency is required");
 
-        // Chuẩn hóa scale để 10.0 và 10.00 có cùng biểu diễn giá trị.
+        // Normalize scale so 10.0 and 10.00 have the same value representation.
         amount = amount.stripTrailingZeros();
     }
 
@@ -112,25 +112,25 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 Money unitPrice = new Money(new BigDecimal("125.50"), Currency.getInstance("USD"));
 Money shippingFee = new Money(new BigDecimal("8.00"), Currency.getInstance("USD"));
 
 Money total = unitPrice.add(shippingFee);
-// total là 133.5 USD; unitPrice và shippingFee không thay đổi.
+// total is 133.5 USD; unitPrice and shippingFee remain unchanged.
 ```
 
-Đoạn mã minh họa phép cộng, trừ và nhân trong cùng một loại tiền. Nó cố ý không tự động đổi tiền tệ và không tự áp dụng quy tắc làm tròn. Trong nghiệp vụ thực tế, chuyển đổi tỷ giá cần nguồn tỷ giá, thời điểm áp dụng và quy tắc làm tròn rõ ràng; làm tròn theo số chữ số thập phân của tiền tệ cũng phải được quyết định bởi chính sách miền. `stripTrailingZeros()` giải quyết khác biệt scale phổ biến trong equality, nhưng không thay thế quy tắc kế toán hoặc quy tắc lưu trữ.
+This snippet illustrates addition, subtraction, and multiplication within the same currency. It intentionally does not perform automatic currency conversion or apply rounding rules implicitly. In real business domains, exchange rate conversion requires an explicit rate source, effective timestamp, and rounding policy; rounding according to the currency's decimal places must also be determined by domain policy. `stripTrailingZeros()` resolves common scale differences in equality, but it does not replace accounting or persistence rules.
 
-Nếu miền không cho phép số tiền âm đối với một khái niệm như `UnitPrice`, có thể tạo Value Object chuyên biệt hoặc thêm validation ở kiểu đó. Không nên áp đặt quy tắc “mọi Money đều không âm” nếu nghiệp vụ còn có khoản hoàn tiền, điều chỉnh hoặc số dư âm.
+If the domain forbids negative amounts for a concept like `UnitPrice`, you can create a dedicated Value Object or add validation to that type. You should not enforce a rule that "every Money must be non-negative" if the business also handles refunds, adjustments, or negative balances.
 
-## 6. Ví dụ Value Object khác
+## 6. Other Value Object Examples
 
 ### 6.1. Address
 
-`Address` có thể gồm số nhà, đường, thành phố, vùng, mã bưu chính và quốc gia. Các thành phần được xem như một giá trị tổng thể theo quy tắc của miền.
+`Address` can consist of street number, street, city, region, postal code, and country. The components are treated as a single whole value according to the domain's rules.
 
 ```java
 import java.util.Locale;
@@ -159,9 +159,9 @@ public record Address(
 }
 ```
 
-Đây là ví dụ rút gọn. Mã bưu chính không bắt buộc ở mọi quốc gia, cách chuẩn hóa địa chỉ có thể khác nhau và việc kiểm tra địa chỉ giao được có thể cần dịch vụ bên ngoài. Hãy chỉ đưa vào constructor những bất biến mà chính Value Object có thể bảo vệ một cách ổn định.
+This is a simplified example. Postal codes are not mandatory in every country, address normalization rules can differ, and verifying deliverability may require an external service. Only place in the constructor the invariants that the Value Object itself can reliably enforce.
 
-Khi khách hàng đổi địa chỉ, Entity `Customer` có thể nhận một `Address` mới:
+When a customer changes their address, the `Customer` Entity can receive a new `Address`:
 
 ```java
 customer.changeAddress(new Address(
@@ -172,60 +172,60 @@ customer.changeAddress(new Address(
 ));
 ```
 
-Entity giữ nguyên identity; giá trị địa chỉ được thay thế. Nếu cần lịch sử địa chỉ, nghiệp vụ có thể lưu các phiên bản hoặc một khái niệm lịch sử riêng thay vì làm `Address` mutable.
+The Entity retains its identity; the address value is replaced. If address history is needed, the business can store versions or a separate history concept instead of making `Address` mutable.
 
 ### 6.2. DateRange
 
-Một `DateRange` có thể biểu diễn khoảng thời gian với ngày bắt đầu và ngày kết thúc. Constructor có thể bảo vệ bất biến `start` không sau `end`. Các phép toán như `contains(date)`, `overlaps(other)` hoặc `intersection(other)` có thể được đặt trong Value Object vì chúng thuộc ý nghĩa của khoảng thời gian.
+A `DateRange` can represent a time period with a start date and an end date. The constructor can protect the invariant that `start` is not after `end`. Operations such as `contains(date)`, `overlaps(other)`, or `intersection(other)` can live inside the Value Object because they belong to the meaning of a date range.
 
 ### 6.3. Quantity
 
-`Quantity` có thể kết hợp giá trị số với đơn vị đo, ví dụ 5 kg hoặc 3 chiếc. Nếu chỉ lưu `BigDecimal` và một chuỗi unit rời rạc, hệ thống có thể vô tình cộng 5 kg với 3 chiếc. Value Object có thể kiểm tra đơn vị tương thích và cung cấp phép cộng, so sánh hoặc chuyển đổi đơn vị theo quy tắc được hỗ trợ.
+`Quantity` can combine a numeric value with a unit of measure, such as 5 kg or 3 pieces. If only a `BigDecimal` and a separate unit string are stored, the system could accidentally add 5 kg to 3 pieces. The Value Object can verify unit compatibility and provide addition, comparison, or unit conversion according to supported rules.
 
-## 7. Đặt validation và quy tắc ở đúng nơi
+## 7. Placing Validation and Rules in the Right Place
 
-Value Object là nơi phù hợp để bảo vệ các bất biến nội tại của chính giá trị đó. Ví dụ:
+A Value Object is the right place to protect the intrinsic invariants of the value itself. For example:
 
-- `EmailAddress` không được rỗng và phải thỏa định dạng mà miền chấp nhận.
-- `DateRange` phải có thứ tự thời gian hợp lệ.
-- `Money` phải có số tiền và loại tiền tệ; phép cộng phải cùng loại tiền.
-- `Percentage` phải tuân theo miền giá trị mà nghiệp vụ quy định.
-- `Quantity` phải có đơn vị đo hợp lệ và không được âm nếu khái niệm đó yêu cầu.
+- `EmailAddress` must not be empty and must satisfy the format accepted by the domain.
+- `DateRange` must have a valid chronological order.
+- `Money` must have an amount and a currency; addition requires the same currency.
+- `Percentage` must conform to the valid range defined by the business.
+- `Quantity` must have a valid unit of measure and must not be negative if that concept requires it.
 
-Tuy nhiên, không phải mọi quy tắc có liên quan đến Value Object đều nên đặt vào constructor. Ví dụ, địa chỉ có thể đúng cấu trúc nhưng không giao được tới khu vực cụ thể; điều này phụ thuộc dịch vụ vận chuyển, thời điểm và chính sách giao hàng. Quy tắc đó thuộc một domain service hoặc quy trình ứng dụng thích hợp.
+However, not every rule related to a Value Object belongs in its constructor. For instance, an address may be structurally valid yet undeliverable to a specific area; this depends on the shipping service, timing, and delivery policy. Such rules belong in an appropriate domain service or application workflow.
 
-Phân biệt hai loại kiểm tra:
+Distinguish between two kinds of checks:
 
-1. **Bất biến nội tại:** luôn đúng đối với mọi instance hợp lệ của Value Object, có thể kiểm tra ngay khi tạo.
-2. **Quy tắc theo ngữ cảnh:** phụ thuộc vào Entity, hợp đồng, thời gian hoặc dữ liệu bên ngoài; cần được kiểm tra ở nơi có đủ thông tin.
+1. **Intrinsic invariants:** always true for every valid instance of the Value Object, and can be checked upon creation.
+2. **Contextual rules:** depend on an Entity, contract, time, or external data; must be checked where sufficient information is available.
 
-Không nên tạo một `Address` không hợp lệ rồi hy vọng mọi nơi sử dụng sẽ nhớ kiểm tra. Ngược lại, cũng không nên buộc `Address` truy cập cơ sở dữ liệu hoặc gọi API vận chuyển để tự xác nhận khả năng giao hàng.
+You should not create an invalid `Address` and hope every caller remembers to validate it. Conversely, you should not force `Address` to query a database or call a shipping API to verify deliverability itself.
 
-## 8. Tránh Primitive Obsession bằng Value Object
+## 8. Avoiding Primitive Obsession with Value Objects
 
-Primitive Obsession xảy ra khi các khái niệm miền được biểu diễn bằng các kiểu nguyên thủy như `String`, `int`, `long` hoặc `BigDecimal` dù chúng có ý nghĩa và quy tắc riêng.
+Primitive Obsession occurs when domain concepts are represented by primitive types such as `String`, `int`, `long`, or `BigDecimal` even though they have distinct meaning and rules.
 
-Ví dụ một phương thức:
+Consider a method:
 
 ```java
 void createShipment(String orderId, String postalCode, BigDecimal weight);
 ```
 
-Người đọc khó biết `orderId` có thể là mã nào, `postalCode` thuộc quốc gia nào và `weight` dùng đơn vị kg hay lb. Việc truyền nhầm thứ tự các chuỗi cũng có thể không bị trình biên dịch phát hiện.
+A reader cannot easily tell which format `orderId` can take, which country `postalCode` belongs to, or whether `weight` is in kg or lb. Passing strings in the wrong order may also go undetected by the compiler.
 
-Có thể dùng kiểu miền rõ nghĩa:
+Meaningful domain types can be used instead:
 
 ```java
 void createShipment(OrderId orderId, PostalCode postalCode, Weight weight);
 ```
 
-Các kiểu này làm hợp đồng phương thức rõ hơn, đồng thời cung cấp nơi để kiểm tra quy tắc. Không cần tạo Value Object cho mọi biến nguyên thủy; chỉ nên tạo khi khái niệm có ý nghĩa miền, bất biến hoặc hành vi đáng được biểu diễn.
+These types make the method contract clearer while providing a place to enforce rules. You do not need to create a Value Object for every primitive variable; only create one when the concept has domain meaning, invariants, or behavior worth representing.
 
-## 9. Value Object trong Entity và Aggregate
+## 9. Value Objects in Entities and Aggregates
 
-Value Object thường là một phần của Entity hoặc Aggregate. Entity sở hữu giá trị đó và có thể thay thế nó bằng một giá trị mới khi nghiệp vụ cho phép.
+Value Objects are often part of an Entity or Aggregate. The Entity owns the value and can replace it with a new value when the business allows.
 
-Ví dụ:
+Example:
 
 ```java
 public final class Customer {
@@ -243,15 +243,15 @@ public final class Customer {
 }
 ```
 
-`Customer` là Entity vì có identity và vòng đời riêng. `Address` là Value Object vì ý nghĩa của nó đến từ các thành phần địa chỉ. Thay địa chỉ không tạo ra một khách hàng mới.
+`Customer` is an Entity because it has its own identity and lifecycle. `Address` is a Value Object because its meaning comes from its address components. Changing the address does not create a new customer.
 
-Một Aggregate có thể chứa nhiều Value Object để bảo vệ bất biến. Ví dụ, `Order` có thể chứa `Money` cho tổng tiền, `ShippingAddress` cho địa chỉ giao và `Quantity` cho số lượng từng dòng. Aggregate kiểm soát khi nào các giá trị được thay đổi và bảo đảm các quy tắc ở cấp tổng thể.
+An Aggregate can contain multiple Value Objects to protect invariants. For example, `Order` can hold `Money` for the total amount, `ShippingAddress` for the delivery address, and `Quantity` for each line item's quantity. The Aggregate controls when values are changed and ensures aggregate-level rules are upheld.
 
-## 10. Value Object và dữ liệu collection
+## 10. Value Objects and Collection Data
 
-Value Object có thể chứa danh sách hoặc tập hợp nếu tập hợp đó là một phần của ý nghĩa giá trị. Tuy nhiên, collection mutable có thể phá vỡ tính bất biến nếu bị sửa từ bên ngoài.
+A Value Object can contain a list or set if that collection is part of the value's meaning. However, mutable collections can break immutability if modified from outside.
 
-Ví dụ, nếu một `Route` gồm danh sách các điểm dừng, constructor nên sao chép danh sách và accessor không được để lộ collection có thể sửa:
+For example, if a `Route` consists of a list of stops, the constructor should copy the list and the accessor must not expose a modifiable collection:
 
 ```java
 public record Route(List<Stop> stops) {
@@ -264,85 +264,85 @@ public record Route(List<Stop> stops) {
 }
 ```
 
-`List.copyOf` tạo một danh sách không thể sửa và từ chối phần tử `null`. Tuy nhiên, đây là sao chép nông: nếu `Stop` mutable thì nội dung của từng phần tử vẫn có thể thay đổi. Vì vậy, các phần tử của Value Object dạng collection cũng nên bất biến hoặc được sao chép thích hợp.
+`List.copyOf` creates an unmodifiable list and rejects `null` elements. However, this is a shallow copy: if `Stop` is mutable, the contents of individual elements can still change. Therefore, elements inside a collection-based Value Object should also be immutable or copied appropriately.
 
-## 11. Lưu trữ và truyền Value Object
+## 11. Persisting and Transferring Value Objects
 
-Value Object thuộc mô hình miền, không phụ thuộc vào cách lưu trữ. Tùy nhu cầu, nó có thể được ánh xạ thành:
+Value Objects belong to the domain model and do not depend on how they are stored. Depending on needs, they can be mapped as:
 
-- Một hoặc nhiều cột trong cùng bảng với Entity sở hữu nó.
-- Một cột JSON hoặc cấu trúc nhúng.
-- Một kiểu dữ liệu riêng trong cơ sở dữ liệu nếu hệ quản trị hỗ trợ.
-- Một phần của message hoặc API contract sau khi được chuyển sang kiểu giao tiếp phù hợp.
+- One or more columns in the same table as the owning Entity.
+- A JSON column or embedded structure.
+- A custom database data type if the database engine supports it.
+- Part of a message or API contract after being converted to an appropriate transfer type.
 
-Ví dụ, `Money` có thể được lưu thành hai cột `amount` và `currency_code`; `Address` có thể được lưu thành các cột địa chỉ bên trong bản ghi `Customer`. Việc có bảng riêng hay không là quyết định persistence, không quyết định Value Object có identity hay không.
+For example, `Money` can be stored as two columns `amount` and `currency_code`; `Address` can be stored as address columns within the `Customer` record. Whether a separate table exists is a persistence decision, not what determines whether a Value Object has identity.
 
-Khi gửi Value Object qua API hoặc message, cần xác định định dạng, đơn vị, độ chính xác và phiên bản hợp đồng. Không nên serialize trực tiếp object nội bộ nếu điều đó làm lộ chi tiết implementation hoặc khiến bên nhận phụ thuộc vào cấu trúc không ổn định.
+When sending a Value Object over an API or message, you must define the format, unit, precision, and contract version. You should not serialize internal objects directly if doing so exposes implementation details or couples consumers to an unstable structure.
 
-## 12. Khi nào nên dùng Value Object?
+## 12. When Should You Use a Value Object?
 
-Một khái niệm thường phù hợp làm Value Object khi:
+A concept is usually a good fit for a Value Object when:
 
-- Ý nghĩa của nó được xác định bởi các giá trị cấu thành.
-- Nghiệp vụ không cần theo dõi identity riêng của nó.
-- Nó có quy tắc kiểm tra, chuẩn hóa hoặc phép toán liên quan.
-- Nó thường được truyền như một giá trị giữa các Entity hoặc phương thức.
-- Thay đổi nó có thể được diễn đạt bằng cách thay giá trị cũ bằng giá trị mới.
+- Its meaning is defined by its constituent values.
+- The business does not need to track a separate identity for it.
+- It has related validation, normalization, or operational rules.
+- It is frequently passed as a value between Entities or methods.
+- Changing it can be expressed by replacing the old value with a new value.
 
-Ví dụ, `Money`, `Address`, `DateRange`, `Coordinates`, `Quantity`, `Percentage` và `EmailAddress` thường phù hợp, tùy ngữ cảnh.
+For example, `Money`, `Address`, `DateRange`, `Coordinates`, `Quantity`, `Percentage`, and `EmailAddress` are often suitable, depending on context.
 
-Không nên dùng Value Object nếu nghiệp vụ cần theo dõi từng instance qua thời gian, phân biệt các đối tượng có cùng thuộc tính hoặc quản lý vòng đời độc lập. Khi đó, khái niệm có thể phù hợp làm Entity.
+Do not use a Value Object if the business needs to track individual instances over time, distinguish objects with identical attributes, or manage an independent lifecycle. In that case, the concept may be better modeled as an Entity.
 
-## 13. Những lỗi thường gặp khi thiết kế Value Object
+## 13. Common Mistakes When Designing Value Objects
 
-**Tạo Value Object nhưng vẫn mutable.** Setter hoặc collection có thể sửa làm giá trị thay đổi sau khi được chia sẻ. Hãy thiết kế bất biến và sao chép phòng vệ khi cần.
+**Making a Value Object mutable.** Setters or modifiable collections allow the value to change after being shared. Design for immutability and make defensive copies when needed.
 
-**Không định nghĩa equality đúng ý nghĩa miền.** Ví dụ, `Money` có thể bị so sánh sai do scale của `BigDecimal`, hoặc `Address` bị coi là khác nhau chỉ vì khoảng trắng không có ý nghĩa. Hãy quy định chuẩn hóa và equality rõ ràng.
+**Failing to define equality according to domain meaning.** For example, `Money` may be compared incorrectly due to `BigDecimal` scale, or `Address` may be treated as different just because of insignificant whitespace. Specify normalization and equality clearly.
 
-**Dùng một kiểu chung cho các khái niệm khác nhau.** `String` có thể đại diện cho `CustomerId`, `OrderId`, `PostalCode` và `EmailAddress`. Kiểu riêng giúp giảm lỗi truyền nhầm và thể hiện ý nghĩa.
+**Using one generic type for different concepts.** `String` can represent `CustomerId`, `OrderId`, `PostalCode`, and `EmailAddress`. Dedicated types reduce argument-swapping mistakes and express intent.
 
-**Đưa quy tắc phụ thuộc bên ngoài vào Value Object.** Một `Address` không nên tự gọi dịch vụ vận chuyển để kiểm tra khả năng giao hàng. Hãy giữ bất biến nội tại trong Value Object và quy tắc theo ngữ cảnh ở nơi phù hợp.
+**Putting externally dependent rules inside a Value Object.** An `Address` should not call a shipping service itself to check deliverability. Keep intrinsic invariants in the Value Object and contextual rules in the appropriate place.
 
-**Tạo lớp cho mọi primitive.** Việc bọc `int` thành một lớp mà không có ý nghĩa, bất biến hoặc hành vi miền có thể chỉ làm tăng mã nguồn. Chỉ tạo Value Object khi nó giúp mô hình rõ hơn.
+**Creating a class for every primitive.** Wrapping an `int` in a class without domain meaning, invariants, or behavior may only bloat the codebase. Create a Value Object only when it clarifies the model.
 
-**Nhầm Value Object với bảng dữ liệu.** Việc một Value Object được lưu trong cột riêng hoặc bảng riêng không làm nó tự động trở thành Entity. Identity được quyết định bởi nghiệp vụ.
+**Confusing Value Objects with database tables.** Storing a Value Object in separate columns or a separate table does not automatically make it an Entity. Identity is decided by the business domain.
 
-**Chia sẻ Value Object giữa các bounded context mà không kiểm tra ý nghĩa.** `Money`, `Address` hoặc `Quantity` có thể có quy tắc khác nhau giữa các context. Chỉ chia sẻ kiểu hoặc hợp đồng khi định nghĩa thực sự thống nhất.
+**Sharing Value Objects across bounded contexts without checking semantics.** `Money`, `Address`, or `Quantity` may have different rules across contexts. Only share types or contracts when their definitions truly align.
 
-## 14. Quy trình thiết kế Value Object
+## 14. Value Object Design Process
 
-Khi nhận diện một khái niệm có thể là Value Object, hãy thực hiện các bước:
+When you identify a concept that could be a Value Object, follow these steps:
 
-1. **Xác định ý nghĩa nghiệp vụ:** hỏi khái niệm này biểu diễn điều gì và được dùng trong tình huống nào.
-2. **Xác định thành phần cấu thành:** liệt kê thuộc tính nào quyết định giá trị và thuộc tính nào chỉ là metadata.
-3. **Định nghĩa equality:** xác định khi nào hai giá trị được xem là tương đương, bao gồm quy tắc chuẩn hóa.
-4. **Ghi bất biến:** xác định các điều kiện luôn phải đúng đối với một instance hợp lệ.
-5. **Chọn tính bất biến:** dùng final field hoặc record, tránh setter và bảo vệ collection mutable.
-6. **Đặt hành vi liên quan:** đưa phép toán, so sánh hoặc kiểm tra thuộc về chính giá trị vào Value Object.
-7. **Phân biệt quy tắc nội tại và theo ngữ cảnh:** không để Value Object phụ thuộc vào service hoặc repository bên ngoài.
-8. **Tích hợp vào Entity/Aggregate:** xác định ai sở hữu giá trị và khi nào có thể thay thế nó.
-9. **Quyết định ánh xạ lưu trữ và giao tiếp:** chọn cách persistence hoặc serialization mà không làm thay đổi ý nghĩa miền.
-10. **Kiểm thử:** kiểm tra equality, hash code, validation, phép toán và tính bất biến.
+1. **Identify business meaning:** ask what this concept represents and in what situations it is used.
+2. **Identify constituent components:** list which attributes define the value and which are merely metadata.
+3. **Define equality:** determine when two values are considered equivalent, including normalization rules.
+4. **Document invariants:** identify the conditions that must always hold true for a valid instance.
+5. **Choose immutability:** use final fields or records, avoid setters, and protect mutable collections.
+6. **Place related behavior:** put operations, comparisons, or checks belonging to the value itself inside the Value Object.
+7. **Separate intrinsic and contextual rules:** do not let the Value Object depend on external services or repositories.
+8. **Integrate into Entity/Aggregate:** determine who owns the value and when it can be replaced.
+9. **Decide persistence and communication mapping:** choose persistence or serialization approaches without altering domain meaning.
+10. **Test:** verify equality, hash code, validation, operations, and immutability.
 
-## 15. Kiểm thử Value Object
+## 15. Testing Value Objects
 
-Kiểm thử nên tập trung vào giá trị và các quy tắc của nó:
+Testing should focus on the value and its rules:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Hai `Money` cùng amount và currency | Bằng nhau |
-| Hai `Money` cùng amount nhưng khác currency | Không bằng nhau |
-| Cộng hai `Money` cùng currency | Trả về giá trị mới với tổng chính xác |
-| Cộng hai `Money` khác currency | Bị từ chối nếu chưa có quy tắc chuyển đổi |
-| Tạo `DateRange` với ngày bắt đầu sau ngày kết thúc | Bị từ chối |
-| Tạo `Address` thiếu trường bắt buộc | Bị từ chối |
-| Thay đổi collection đầu vào sau khi tạo `Route` | Không làm thay đổi danh sách bên trong `Route` |
-| Thay đổi giá trị trong Entity sở hữu VO | Identity của Entity không đổi |
+| Two `Money` instances with same amount and currency | Equal |
+| Two `Money` instances with same amount but different currency | Not equal |
+| Adding two `Money` instances with same currency | Returns a new value with the exact sum |
+| Adding two `Money` instances with different currencies | Rejected if no conversion rule exists |
+| Creating `DateRange` with start date after end date | Rejected |
+| Creating `Address` missing a required field | Rejected |
+| Mutating the input collection after creating `Route` | Does not alter the internal list of `Route` |
+| Changing a value inside the Entity owning the VO | The Entity's identity does not change |
 
-Ngoài việc kiểm tra kết quả, hãy kiểm tra `equals()` và `hashCode()` nhất quán để Value Object hoạt động đúng trong collection như `HashSet` hoặc làm khóa của `HashMap`.
+In addition to checking results, verify that `equals()` and `hashCode()` are consistent so the Value Object works properly in collections like `HashSet` or as keys in a `HashMap`.
 
-## 16. Nguyên tắc cần ghi nhớ
+## 16. Key Principles to Remember
 
-Value Object biểu diễn một khái niệm mà ý nghĩa được xác định bởi giá trị của các thuộc tính. Nó thường bất biến, có equality theo giá trị và là nơi phù hợp để bảo vệ các bất biến nội tại cũng như cung cấp phép toán thuộc về khái niệm đó.
+A Value Object represents a concept whose meaning is defined by the values of its attributes. It is typically immutable, uses value-based equality, and is the right place to protect intrinsic invariants as well as provide operations belonging to that concept.
 
-Hãy dùng Value Object để thay các nhóm primitive rời rạc bằng kiểu miền rõ nghĩa, phân biệt nó với Entity dựa trên identity, và chỉ chia sẻ giữa các bounded context khi ngữ nghĩa thực sự giống nhau. Khi được thiết kế đúng, Value Object giúp mã nguồn diễn đạt nghiệp vụ chính xác hơn, giảm trạng thái không hợp lệ và làm các phép tính hoặc quy tắc dễ kiểm thử.
+Use Value Objects to replace scattered groups of primitives with meaningful domain types, distinguish them from Entities based on identity, and share them across bounded contexts only when their semantics truly match. When designed properly, Value Objects help code express the business domain more accurately, reduce invalid states, and make calculations or rules easier to test.

@@ -1,157 +1,157 @@
-# Chọn dữ liệu cần đệm và xác định mục tiêu độ trễ với Redis
+# Choosing Data to Cache and Defining Latency Targets with Redis
 
-## 1. Bài toán cần giải quyết
+## 1. The Problem to Solve
 
-Redis là hệ thống dữ liệu khóa–giá trị trong bộ nhớ, hỗ trợ String, Hash, Set, Sorted Set, Streams và TTL. Trong kiến trúc cache, Redis thường lưu **bản sao có thể tạo lại** từ database, API hoặc phép tính tốn kém để giảm thời gian chờ, giảm tải nguồn và ổn định trải nghiệm khi nhiều người dùng truy cập đồng thời.
+Redis is an in-memory key–value data store supporting String, Hash, Set, Sorted Set, Streams, and TTL. In a caching architecture, Redis typically stores a **recreatable copy** from a database, API, or expensive computation to reduce latency, offload the origin, and stabilize user experience under high concurrency.
 
-Nhưng đặt mọi dữ liệu vào Redis không tự động làm hệ thống nhanh hơn. Một tập dữ liệu ít được đọc lại, thay đổi liên tục, chứa thông tin nhạy cảm hoặc rất lớn có thể làm tăng chi phí bộ nhớ, phát sinh lỗi dữ liệu cũ và giảm hiệu quả eviction. Một endpoint nhanh khi cache hit vẫn có thể vượt ngưỡng p99 nếu chỉ vài phần trăm request bị cache miss.
+However, putting all data into Redis does not automatically make a system faster. A dataset that is rarely re-read, changes continuously, contains sensitive data, or is very large can increase memory costs, introduce stale data bugs, and reduce eviction efficiency. An endpoint that is fast on a cache hit can still violate its p99 target if even a few percent of requests suffer a cache miss.
 
-**Đề bài thiết kế:** chọn đúng dữ liệu nên cache, định nghĩa trạng thái nào được phép cũ trong bao lâu, và đo được liệu Redis giúp đáp ứng **mục tiêu độ trễ của người dùng** hay không.
+**Design task:** choose the right data to cache, define which state is allowed to be stale and for how long, and measure whether Redis helps meet **user latency targets**.
 
-Bài học thuộc chương **Thiết kế bộ nhớ đệm**, nằm trong phạm vi Redis làm cache và các cấu trúc dữ liệu đi kèm. Các ví dụ dùng một hệ thống thương mại điện tử với PostgreSQL làm nguồn dữ liệu chính và Java làm tầng dịch vụ. Nguyên tắc tương tự áp dụng cho backend khác.
+This lesson belongs to the **Cache Design** chapter, scoped to Redis as a cache and its supporting data structures. The examples use an e-commerce system with PostgreSQL as the primary data source and Java as the service tier. The same principles apply to other backends.
 
-Kết quả cần đạt:
+Expected outcomes:
 
-1. Lập danh mục ứng viên cache theo endpoint và mẫu truy cập thực.
-2. Đánh giá mức tái sử dụng, chi phí lấy từ nguồn, độ mới bắt buộc, kích thước và phạm vi bảo mật.
-3. Lựa chọn kiểu biểu diễn Redis và chiến lược sống của bản sao phù hợp.
-4. Định nghĩa SLI/SLO độ trễ có percentile, cửa sổ đo và đường kiểm tra cache hit/miss.
-5. Ước lượng hit ratio cần thiết, chi phí bộ nhớ và tải còn lại trên nguồn.
-6. Tổ chức thí nghiệm đối chứng, xác nhận lợi ích và quyết định GO/NO-GO bằng số liệu.
+1. Inventory cache candidates by endpoint and actual access pattern.
+2. Evaluate reuse level, origin retrieval cost, required freshness, size, and security scope.
+3. Choose the appropriate Redis representation and copy lifecycle strategy.
+4. Define latency SLIs/SLOs with percentiles, measurement windows, and cache hit/miss path checks.
+5. Estimate the required hit ratio, memory cost, and remaining load on the origin.
+6. Run controlled experiments, verify benefits, and make a data-driven GO/NO-GO decision.
 
-## 2. Xác định chính xác Redis đang giữ vai trò gì
+## 2. Identifying Exactly What Role Redis Plays
 
-**Cache** lưu bản sao hoặc kết quả trung gian mà hệ thống có cách tái tạo sau khi key hết TTL, bị eviction hoặc Redis tạm thời không khả dụng. Nguồn dữ liệu chính vẫn có trách nhiệm lưu trạng thái có thẩm quyền và đáp ứng yêu cầu nhất quán của nghiệp vụ.
+A **cache** stores copies or intermediate results that the system can recreate after a key expires via TTL, is evicted, or when Redis is temporarily unavailable. The primary data source remains responsible for storing authoritative state and meeting business consistency requirements.
 
-Không phải mọi dữ liệu trong Redis đều là cache. Ví dụ:
+Not all data in Redis is a cache. For example:
 
-- Session lưu **chỉ trong Redis** có thể là trạng thái vận hành chính nếu không thể tái tạo sau khi mất key.
-- Redis Streams có thể giữ công việc/sự kiện cần tiêu thụ có đảm bảo; mất dữ liệu lúc đó là vấn đề durability, không chỉ là cache miss.
-- Khóa phân tán hoặc bộ đếm giới hạn tần suất có yêu cầu nguyên tử, TTL và cách xử lý lỗi riêng.
-- Sorted Set bảng xếp hạng có thể là read model được tái tạo từ sự kiện bền vững, hoặc là nguồn duy nhất tùy thiết kế.
+- Sessions stored **only in Redis** can be primary operational state if they cannot be recreated after losing a key.
+- Redis Streams can hold jobs/events requiring guaranteed consumption; data loss in that case is a durability issue, not merely a cache miss.
+- Distributed locks or rate-limiting counters have their own atomicity, TTL, and failure-handling requirements.
+- Leaderboard Sorted Sets can be a read model rebuilt from durable events, or the sole source of truth depending on the design.
 
-Vì vậy, trước khi gọi một key là cache, phải trả lời: **Nếu xóa toàn bộ Redis ngay lúc này, dữ liệu có thể tái tạo không? Bao lâu? Có mất nghĩa vụ nghiệp vụ không?**
+Therefore, before calling a key a cache, answer: **If all of Redis is wiped right now, can the data be recreated? How long does it take? Are any business obligations lost?**
 
-Đường đọc kiểu cache-aside cơ bản:
+Basic cache-aside read path:
 
 ```mermaid
 flowchart TD
-    U["Request từ client"] --> A["Java API"]
-    A --> B{"Redis có bản hợp lệ?"}
-    B -->|Hit| C["Trả bản cache"]
-    B -->|Miss / lỗi có thể fallback| D["Đọc nguồn dữ liệu"]
-    D --> E{"Dữ liệu hợp lệ để cache?"}
-    E -->|Có| F["Ghi bản sao với TTL"]
-    E -->|Không| G["Không cache hoặc dùng chính sách riêng"]
-    F --> H["Trả response"]
+    U["Client request"] --> A["Java API"]
+    A --> B{"Does Redis have a valid copy?"}
+    B -->|Hit| C["Return cached copy"]
+    B -->|Miss / fallback-eligible error| D["Read data source"]
+    D --> E{"Data valid to cache?"}
+    E -->|Yes| F["Write copy with TTL"]
+    E -->|No| G["Do not cache or apply separate policy"]
+    F --> H["Return response"]
     G --> H
     C --> H
 ```
 
-Một cache miss là **đường hoạt động bình thường**, không mặc định là lỗi hệ thống. Phải thiết kế latency, giới hạn tải và hành vi khi Redis gặp sự cố cho cả hit lẫn miss.
+A cache miss is a **normal operating path**, not a system failure by default. Latency, load limits, and Redis-failure behavior must be designed for both hits and misses.
 
-## 3. Điều tra workload trước khi chọn dữ liệu
+## 3. Investigating Workload Before Selecting Data
 
-### 3.1. Đo ở tầng ứng dụng và nguồn
+### 3.1. Measuring at the Application and Origin Tiers
 
-Thu thập trong khoảng đại diện đủ gồm giờ cao điểm, giờ thấp điểm và các đợt khuyến mãi hoặc batch nếu có. Với mỗi endpoint hoặc nhóm truy vấn, cần các chỉ số:
+Collect data over a representative window covering peak hours, off-peak hours, and promotions or batch jobs if any. For each endpoint or query group, gather these metrics:
 
-| Chỉ số | Ý nghĩa trong quyết định cache |
+| Metric | Relevance to Caching Decision |
 |---|---|
-| Requests/second và phân phối theo thời gian | Độ lớn của lợi ích, đỉnh tải cần chịu |
-| Latency p50, p95, p99 của **endpoint** | Người dùng thực tế chờ bao lâu |
-| Latency, CPU, I/O và QPS của nguồn | Cache có thực sự giảm điểm nghẽn không |
-| Read/write ratio của dữ liệu | Dữ liệu được dùng lại nhiều hơn bị thay đổi hay không |
-| Số key phân biệt và mức tập trung truy cập | Có hot set nhỏ hay hầu hết key chỉ xuất hiện một lần |
-| Kích thước bản biểu diễn và cardinality | Ước lượng dung lượng Redis phải dành |
-| Freshness requirement và tác động nếu stale | Có thể cache an toàn trong bao lâu |
-| Quyền truy cập, tenant và mức nhạy cảm | Cache key và cơ chế cô lập phải theo ai |
-| Rate của lỗi, timeout, retry, fallback | Cache có giảm lỗi hay chỉ chuyển lỗi qua nguồn |
+| Requests/second and distribution over time | Magnitude of benefit, peak load to withstand |
+| **Endpoint** p50, p95, p99 latency | How long real users actually wait |
+| Origin latency, CPU, I/O, and QPS | Whether caching actually relieves the bottleneck |
+| Read/write ratio of the data | Whether data is reused more often than it changes |
+| Distinct key count and access concentration | Whether there is a small hot set or most keys appear once |
+| Representation size and cardinality | Estimated Redis memory capacity to allocate |
+| Freshness requirement and staleness impact | How long data can be safely cached |
+| Access permissions, tenant, and sensitivity | Who the cache key and isolation mechanism must scope to |
+| Error, timeout, retry, and fallback rates | Whether caching reduces errors or merely shifts them to the origin |
 
-Đo số lượng truy cập **theo thực thể**, không chỉ đếm tổng endpoint. Endpoint `GET /products/{id}` có 10.000 request/giây nhưng 9.900 request luôn truy cập sản phẩm khác nhau sẽ ít cơ hội reuse hơn endpoint 2.000 request/giây tập trung vào 100 sản phẩm nổi bật.
+Measure access counts **per entity**, not just total endpoint counts. An endpoint `GET /products/{id}` receiving 10,000 requests/second where 9,900 requests always hit different products offers far less reuse opportunity than an endpoint with 2,000 requests/second concentrated on 100 featured products.
 
-Ví dụ dữ liệu quan sát trong 24 giờ (minh họa):
+Example 24-hour observation data (illustrative):
 
-| Nhóm | Read/s | Write/s | Key phân biệt/ngày | Độ trễ nguồn p95 | Tính chất |
+| Group | Read/s | Write/s | Distinct keys/day | Origin p95 latency | Characteristics |
 |---|---:|---:|---:|---:|---|
-| Danh mục sản phẩm công khai | 2.500 | 8 | 30.000 | 90 ms | Nhiều người cùng xem sản phẩm hot |
-| Tồn kho theo SKU | 4.000 | 1.800 | 80.000 | 45 ms | Thay đổi rất nhanh, cần độ chính xác cao |
-| Trang đề xuất cá nhân | 900 | 60 | 700.000 | 150 ms | Mỗi người ít lặp lại, kết quả tương đối lớn |
-| Tỷ giá hiển thị tham khảo | 1.200 | 1 | 20 | 75 ms | Tái sử dụng mạnh, chấp nhận độ trễ cập nhật được quy định |
-| Số dư tài khoản để quyết định thanh toán | 3.000 | 1.000 | 200.000 | 30 ms | Không được dùng bản cũ để quyết định giao dịch |
+| Public product catalog | 2,500 | 8 | 30,000 | 90 ms | Many users view the same hot products |
+| Inventory by SKU | 4,000 | 1,800 | 80,000 | 45 ms | Changes very rapidly, requires high accuracy |
+| Personalized recommendation page | 900 | 60 | 700,000 | 150 ms | Low per-user repetition, relatively large payload |
+| Reference display exchange rates | 1,200 | 1 | 20 | 75 ms | Heavy reuse, tolerates defined update lag |
+| Account balance for payment decisions | 3,000 | 1,000 | 200,000 | 30 ms | Must not use stale copies for transaction decisions |
 
-Các con số không tự quyết định lựa chọn. Dù tồn kho có read/s cao, việc phục vụ một số lượng cũ ở bước chốt đơn có thể gây bán vượt hàng. Có thể cache **dữ liệu hiển thị tham khảo**, nhưng trước khi đặt hàng vẫn phải kiểm tra/giữ tồn kho trên nguồn có thẩm quyền.
+Numbers alone do not dictate the choice. Even though inventory has high read/s, serving a stale quantity at checkout can cause overselling. You can cache **reference display data**, but before placing an order you must still check/reserve inventory on the authoritative source.
 
-### 3.2. Tìm tập khóa nóng (hot set)
+### 3.2. Finding the Hot Set
 
-Trong nhiều hệ thống, một phần nhỏ key nhận phần lớn request. Hãy tính:
+In many systems, a small fraction of keys accounts for most requests. Calculate:
 
-- Tỷ lệ request do top 100, top 1.000 hoặc top 1% key tạo ra.
-- Độ lặp của cùng key trong khoảng 1 phút, 5 phút, 1 giờ.
-- Tần suất đổi giá trị của những key đang hot.
-- Sự thay đổi của hot set theo ngày, tenant, phân khúc và chiến dịch.
+- Share of requests generated by the top 100, top 1,000, or top 1% of keys.
+- Repetition rate of the same key within 1 minute, 5 minutes, and 1 hour.
+- Mutation frequency of the currently hot keys.
+- Shift of the hot set by time of day, tenant, segment, and campaign.
 
-Ưu tiên dùng telemetry của ứng dụng hoặc truy vết đã **ẩn danh hóa** để tổng hợp tần suất. Không chạy `KEYS *` hay ghi log toàn bộ tên key nhạy cảm trên production. Khi quan sát Redis, `SCAN` giúp duyệt dần keyspace nhưng không thay thế thống kê tần suất truy cập tại ứng dụng.
+Prefer using application telemetry or **anonymized** traces to aggregate access frequencies. Do not run `KEYS *` or log full sensitive key names in production. When inspecting Redis, `SCAN` iterates the keyspace incrementally without blocking, but does not replace application-level access frequency statistics.
 
-Ví dụ: 40.000 key sản phẩm nhưng 500 key hot chiếm 70% lượt xem. Một cache ưu tiên nhóm hot, kích thước vừa phải và TTL hợp lý thường có hiệu quả cao hơn nạp đều cả danh mục.
+Example: 40,000 product keys, yet 500 hot keys generate 70% of views. A cache prioritizing the hot set with moderate sizing and an appropriate TTL is usually more effective than preloading the entire catalog uniformly.
 
-### 3.3. Xác định nguyên nhân chậm
+### 3.3. Pinpointing the Cause of Slowness
 
-Thời gian endpoint có thể đến từ SQL, network, giải mã JSON, kết nối HTTP bên ngoài, tính toán, GC hoặc tranh chấp connection pool. Nếu database trả 5 ms nhưng serialization tốn 80 ms, cache riêng dòng SQL có thể không giải quyết nguyên nhân chính; cache **bản DTO đã tính toán và mã hóa hợp lý** có thể mang lại kết quả khác.
+Endpoint latency can come from SQL, network, JSON deserialization, external HTTP calls, computation, GC, or connection pool contention. If the database responds in 5 ms while serialization takes 80 ms, caching raw SQL rows alone may miss the root cause; caching an **already-computed and efficiently encoded DTO** may yield a very different result.
 
-Cần có trace hoặc đo từng chặng:
+Trace or measure each stage:
 
 ```text
 Request → auth → business logic → SQL / external API
         → transformation → serialize → network response
 ```
 
-Đặt Redis tại chỗ loại bỏ được chi phí đáng kể trên đường nóng mà vẫn giữ được dữ liệu đúng.
+Place Redis where it eliminates substantial cost on the hot path while preserving data correctness.
 
-## 4. Tiêu chí để chọn ứng viên cache
+## 4. Criteria for Selecting Cache Candidates
 
-Có thể sử dụng sáu tiêu chí sau như một khung sàng lọc. Không cần mọi mục đều điểm cao, nhưng **yêu cầu về tính đúng đắn và bảo mật là cổng bắt buộc**.
+Use these six criteria as a screening framework. Not every item needs a high score, but **correctness and security requirements are mandatory gates**.
 
-| Tiêu chí | Tín hiệu phù hợp | Tín hiệu cần thận trọng |
+| Criterion | Positive Signal | Caution Signal |
 |---|---|---|
-| Mức tái sử dụng | Nhiều request hỏi cùng key trong thời gian ngắn | Mỗi key chỉ được đọc một lần |
-| Chi phí nguồn | Truy vấn/join đắt, gọi API chậm, phép tính nặng | Nguồn đã rất nhanh và ít tải |
-| Độ ổn định | Ít thay đổi, có thể chấp nhận TTL | Giá trị thay đổi liên tục, cần đúng tại thời điểm giao dịch |
-| Kích thước | Bản biểu diễn nhỏ/gọn, lượng key có giới hạn | Payload lớn, cardinality tăng không kiểm soát |
-| Cập nhật/invalidation | Biết ai ghi và có đường làm mới rõ ràng | Nhiều nguồn thay đổi không thể theo dõi |
-| Bảo mật/phạm vi | Dữ liệu công khai hoặc phân vùng quyền rõ ràng | Dữ liệu tenant, quyền truy cập thay đổi, secret/token nhạy cảm |
+| Reuse level | Many requests ask for the same key in a short window | Each key is read only once |
+| Origin cost | Expensive queries/joins, slow API calls, heavy computation | Origin is already very fast and lightly loaded |
+| Stability | Changes infrequently, tolerates a TTL | Changes continuously, must be exact at transaction time |
+| Size | Small/compact representation, bounded key count | Large payloads, unbounded cardinality growth |
+| Updates/invalidation | Known writers and clear refresh paths | Multiple untrackable mutation sources |
+| Security/scope | Public data or clear permission partitioning | Tenant data, changing permissions, sensitive secrets/tokens |
 
-**Cổng quyết định:** nếu một bản stale hoặc rò rỉ giữa người dùng/tenant dẫn đến hậu quả không chấp nhận được, không đặt dữ liệu ấy vào cache phục vụ quyết định quan trọng cho đến khi đã có cơ chế đảm bảo phù hợp. Không dùng một điểm số hiệu năng cao để bù rủi ro này.
+**Decision gate:** if a stale copy or cross-user/cross-tenant leak leads to unacceptable consequences, do not place that data in a cache used for critical decisions until appropriate guarantees are in place. Never use a high performance score to offset this risk.
 
-### 4.1. Phân loại ứng viên điển hình
+### 4.1. Typical Candidate Classification
 
-| Dữ liệu | Hướng xử lý | Lý do |
+| Data | Handling Direction | Rationale |
 |---|---|---|
-| Thông tin sản phẩm công khai, mô tả, thuộc tính | **Ứng viên tốt** | Truy cập lặp, tương đối ổn định, nguồn có thể tái tạo |
-| Danh mục ít đổi, cấu hình công khai, dữ liệu tham chiếu | **Ứng viên tốt** | Reuse cao, số key ít, cho phép làm mới khi đổi phiên bản |
-| Kết quả tổng hợp/bảng xếp hạng đọc nhiều | **Ứng viên có điều kiện** | Tính toán đắt; phải xác định độ mới và cách làm mới |
-| Hồ sơ/cài đặt người dùng | **Ứng viên có điều kiện** | Phải gắn tenant/user/phiên bản quyền vào key và kiểm soát dữ liệu nhạy cảm |
-| Giá khuyến mãi, số lượng tồn hiển thị | **Ứng viên có điều kiện** | Có thể hiển thị tạm, nhưng bước giao dịch phải xác nhận nguồn |
-| Search result có hàng triệu bộ lọc khác nhau | **Cần đo lại** | Cardinality lớn, hit ratio có thể thấp |
-| Kết quả API ngoại vi chậm | **Ứng viên tốt nếu điều khoản cho phép** | Giảm network và giới hạn rate; freshness phụ thuộc hợp đồng |
-| Số dư để quyết định chuyển tiền, hạn mức bắt buộc đúng | **Không dùng bản cache stale để quyết định** | Sai lệch có thể gây lỗi nghiệp vụ nghiêm trọng |
-| Mật khẩu, secret, dữ liệu không có đường cô lập hợp lệ | **Không cache theo cách thông thường** | Nguy cơ truy cập trái phép và khó thu hồi |
+| Public product info, descriptions, attributes | **Good candidate** | Repeated access, relatively stable, source can recreate |
+| Rarely changing catalogs, public config, reference data | **Good candidate** | High reuse, small key count, can refresh on version change |
+| Read-heavy aggregations / leaderboards | **Conditional candidate** | Expensive to compute; must define freshness and refresh path |
+| User profiles / settings | **Conditional candidate** | Must bind tenant/user/permission version in key and control sensitive data |
+| Promotional prices, displayed stock counts | **Conditional candidate** | Can be shown temporarily, but transaction step must verify origin |
+| Search results with millions of filter combinations | **Needs re-measurement** | High cardinality, hit ratio may be low |
+| Slow external API responses | **Good candidate if terms allow** | Reduces network calls and rate-limit usage; freshness depends on contract |
+| Account balance for transfer decisions, strict credit limits | **Do not use stale cache for decisions** | Discrepancies can cause severe business errors |
+| Passwords, secrets, data without valid isolation paths | **Do not cache conventionally** | Risk of unauthorized access and hard revocation |
 
-Đây là phân loại theo **use case**, không phải lệnh cấm hoặc khuyến nghị tuyệt đối theo tên bảng. Ví dụ số dư có thể có bản hiển thị để tham khảo nếu người dùng được báo thời điểm cập nhật, nhưng quyết định ghi nhận giao dịch vẫn phải lấy dữ liệu đã được đồng bộ đúng.
+This classification is **by use case**, not a blanket ban or endorsement by table name. For example, an account balance can have a display copy for reference if users are shown the update timestamp, while transaction commitment must still read properly synchronized data.
 
-### 4.2. Chọn đơn vị và biểu diễn cache
+### 4.2. Choosing the Cache Unit and Representation
 
-Phải xác định điều gì được cache: một cột, một bản ghi, một danh sách kết quả, một DTO đã tổng hợp hay toàn bộ response?
+Define what is cached: a column, a record, a result list, an aggregated DTO, or the entire response?
 
-- **String:** phù hợp JSON/MessagePack đã serialize, blob nhỏ hoặc kết quả truy vấn đơn giản; đọc theo một key với `GET`.
-- **Hash:** phù hợp nhóm field của một thực thể khi thực sự cần đọc/cập nhật từng field; cần cân nhắc độ mới và số thao tác.
-- **Set:** phù hợp tập ID không trùng, như nhóm quyền/các tag, với điều kiện phân quyền và invalidation rõ.
-- **Sorted Set:** phù hợp bảng xếp hạng hoặc top-N với điểm số và chu kỳ cập nhật.
-- **Streams:** dùng khi muốn lưu luồng sự kiện/công việc; đây thường là cơ chế messaging hoặc event log, không tự động là cache đọc có thể loại bỏ.
+- **String:** suited for serialized JSON/MessagePack, small blobs, or simple query results; read by a single key with `GET`.
+- **Hash:** suited for grouping fields of an entity when you genuinely need per-field reads/updates; consider freshness and operation count.
+- **Set:** suited for unique ID collections, such as permission groups or tags, provided scoping and invalidation are clear.
+- **Sorted Set:** suited for leaderboards or top-N lists with scores and update cycles.
+- **Streams:** used to store event/job streams; typically a messaging or event-log mechanism, not automatically an evictable read cache.
 
-Tránh tạo một key chứa danh sách vô hạn hoặc JSON cực lớn chỉ để giảm số lượt đọc. Key quá lớn có thể tăng độ trễ serialization, truyền mạng, quản lý bộ nhớ và thao tác cập nhật. Đặt giới hạn kích thước mỗi entry và cân nhắc chia nhỏ theo phân trang hoặc thực thể.
+Avoid creating a single key holding an unbounded list or massive JSON blob just to reduce read calls. Oversized keys increase serialization latency, network transfer, memory management overhead, and update cost. Cap per-entry size and consider splitting by page or entity.
 
-Ví dụ tên key có namespace, phiên bản schema và tenant:
+Example key names with namespace, schema version, and tenant:
 
 ```text
 cache:product:v3:public:12345
@@ -159,93 +159,93 @@ cache:recommendations:v2:tenant-42:user-98:page-1
 cache:ranking:v1:region-south:2026-W48
 ```
 
-Các key ví dụ chỉ dùng ID đã được xác nhận và chuẩn hóa; không đặt email, token hay dữ liệu nhạy cảm vào tên key. **Không bao giờ dùng cùng một key cho hai response có quyền xem khác nhau.** Nếu kết quả phụ thuộc user, tenant, role, locale, currency hoặc feature flag, các yếu tố liên quan phải tham gia cache key hoặc việc kiểm tra quyền phải diễn ra độc lập trước khi trả dữ liệu.
+These example keys use only validated, normalized IDs; never embed emails, tokens, or sensitive data in key names. **Never share the same key across two responses with different visibility permissions.** If the result depends on user, tenant, role, locale, currency, or feature flag, include the relevant dimensions in the cache key or enforce authorization independently before returning data.
 
-## 5. Xác định "độ mới" trước khi chọn TTL
+## 5. Defining "Freshness" Before Choosing a TTL
 
-Hãy mô tả **freshness contract** bằng ngôn ngữ nghiệp vụ: người dùng chấp nhận dữ liệu cũ tối đa bao lâu, thay đổi nào buộc phải thấy ngay và điều gì xảy ra nếu cache miss?
+Describe the **freshness contract** in business terms: how stale may data be for users, which changes must be visible immediately, and what happens on a cache miss?
 
-Ba trường hợp thường gặp:
+Three common cases:
 
-1. **Cho phép dữ liệu cũ ngắn hạn:** ví dụ thông tin mô tả sản phẩm có thể chậm cập nhật một vài phút. Có thể dùng TTL và invalidation khi cập nhật quan trọng.
-2. **Cho phép dữ liệu cũ với dấu thời điểm:** ví dụ tỷ giá tham khảo chỉ dùng để hiển thị, kèm "cập nhật lúc ...". Phải tách khỏi tỷ giá dùng để tính số tiền thanh toán.
-3. **Không cho phép stale trong quyết định:** ví dụ xác nhận giá cuối cùng hoặc duyệt giao dịch. Cache có thể phục vụ preview, nhưng bước commit phải xác minh dữ liệu có thẩm quyền.
+1. **Short-term staleness allowed:** e.g., product descriptions can lag by a few minutes. Use TTL plus invalidation on important updates.
+2. **Staleness allowed with timestamp:** e.g., reference exchange rates for display only, shown with "updated at ...". Must be separated from rates used to calculate payment amounts.
+3. **No staleness allowed in decisions:** e.g., confirming final price or approving a transaction. Cache may serve a preview, but the commit step must verify authoritative data.
 
-TTL là **cận thời gian sống của một bản lưu kể từ lúc ghi/cache refresh**, không phải sự đảm bảo tuyệt đối rằng giá trị luôn mới theo nghiệp vụ. Nếu dữ liệu nguồn đổi ngay sau khi cache set, bản cache có thể stale gần hết TTL. Khi Redis chịu áp lực bộ nhớ, key còn TTL cũng có thể bị eviction; ứng dụng phải chấp nhận miss.
+TTL is an **upper bound on how long a stored entry lives from the time of write/cache refresh**, not an absolute guarantee that the value is business-fresh. If the source changes immediately after cache set, the cached copy can be stale for nearly the full TTL. Under memory pressure, Redis can also evict keys before their TTL expires; the application must handle misses gracefully.
 
-Ví dụ chính sách ứng viên (giá trị để thực hành, cần đo và kiểm chứng):
+Example candidate policies (practical starting values that require measurement and verification):
 
-| Dữ liệu | Freshness mục tiêu | Phương án ban đầu |
+| Data | Target Freshness | Initial Approach |
 |---|---|---|
-| Mô tả sản phẩm | Chậm vài phút được phép | TTL 5 phút + xóa key khi cập nhật |
-| Danh mục quốc gia/tỉnh/thành | Hiếm đổi | TTL dài hoặc versioned key |
-| Gợi ý cá nhân | Thay đổi trong vài chục giây được phép | TTL 30–60 giây, key theo user/tenant |
-| Bảng top sản phẩm theo giờ | Chậm khoảng 1 phút được phép | Làm mới theo lịch, gắn mốc "as-of" |
-| Giá cuối cùng trước thanh toán | Phải đúng theo quy tắc giao dịch | Kiểm tra nguồn chính trong bước commit |
+| Product description | A few minutes lag allowed | 5-minute TTL + delete key on update |
+| Country / province / city lists | Rarely changes | Long TTL or versioned key |
+| Personalized recommendations | Tens of seconds lag allowed | 30–60s TTL, keyed by user/tenant |
+| Hourly top products table | ~1 minute lag allowed | Scheduled refresh, tagged with "as-of" timestamp |
+| Final price before payment | Must strictly match transaction rules | Check primary source during commit step |
 
-Nếu có sự kiện cập nhật tin cậy, có thể làm mất hiệu lực key khi nguồn đổi và dùng TTL làm lớp bảo vệ. Nếu cập nhật theo lô, có thể dùng key gắn **version** hoặc mốc phát hành để chuyển dữ liệu đồng bộ. Một TTL duy nhất cho toàn bộ bảng thường không tối ưu vì tốc độ thay đổi khác nhau giữa các thực thể.
+When reliable update events exist, invalidate keys on origin changes and use TTL as a safety net. For batch updates, use keys tagged with a **version** or release marker to switch data atomically. A single TTL across an entire table is rarely optimal because mutation rates vary by entity.
 
-Tránh để mọi key hot hết hạn cùng một thời điểm. Có thể thêm **TTL jitter** (ví dụ dao động nhỏ xung quanh TTL chuẩn) hoặc chủ động làm mới. Với đám đông cùng miss một key, cân nhắc **single-flight/request coalescing** để chỉ một tác vụ tải nguồn rồi các tác vụ khác dùng lại, kèm giới hạn chờ và cơ chế fallback. Những biện pháp này bảo vệ đường miss, đặc biệt khi cơ sở dữ liệu đang tải cao.
+Avoid letting all hot keys expire simultaneously. Add **TTL jitter** (e.g., small random variance around the nominal TTL) or proactive refresh. When a herd of requests misses the same key simultaneously, consider **single-flight / request coalescing** so only one task loads the origin while others reuse the result, paired with wait limits and fallback behavior. These measures protect the miss path, especially under heavy database load.
 
-## 6. Định nghĩa mục tiêu độ trễ có thể kiểm chứng
+## 6. Defining Verifiable Latency Targets
 
-### 6.1. Phân biệt SLI, SLO và SLA
+### 6.1. Distinguishing SLI, SLO, and SLA
 
-- **SLI (Service Level Indicator):** phép đo, ví dụ latency của `GET /products/{id}` được ghi tại API gateway hoặc backend, gồm cả cache hit và cache miss.
-- **SLO (Service Level Objective):** mục tiêu nội bộ áp vào SLI, ví dụ "trong 7 ngày gần nhất, ít nhất 99% request hợp lệ hoàn thành dưới 120 ms".
-- **SLA (Service Level Agreement):** cam kết với bên sử dụng, có thể gắn trách nhiệm thương mại hoặc chính sách xử lý vi phạm.
+- **SLI (Service Level Indicator):** the measurement, e.g., latency of `GET /products/{id}` recorded at the API gateway or backend, including both cache hits and cache misses.
+- **SLO (Service Level Objective):** internal target applied to the SLI, e.g., "over the last 7 days, at least 99% of valid requests complete under 120 ms."
+- **SLA (Service Level Agreement):** commitment to consumers, potentially tied to commercial obligations or breach remedies.
 
-Ví dụ "Redis `GET` trung bình 1 ms" là phép đo của một thao tác nội bộ. Nó **không chứng minh** endpoint đáp ứng SLO 120 ms vì còn có auth, serialize, network, business logic, miss và request timeout.
+Saying "Redis `GET` averages 1 ms" measures a single internal operation. It **does not prove** the endpoint meets a 120 ms SLO because auth, serialization, network, business logic, misses, and request timeouts still apply.
 
-Một mục tiêu rõ phải trả lời: đo từ đâu đến đâu, nhóm request nào được tính, percentile hoặc tỷ lệ nào, cửa sổ thời gian bao lâu, môi trường nào, cách xử lý lỗi/timeout ra sao và có tách cold start không.
+A clear target must specify: where measurement starts and ends, which requests are included, which percentile or ratio is evaluated, the time window, the environment, how errors/timeouts are counted, and whether cold starts are separated.
 
-Ví dụ ba SLO theo nhu cầu khác nhau:
+Example SLOs for different needs:
 
-| Luồng | SLI | SLO minh họa |
+| Flow | SLI | Illustrative SLO |
 |---|---|---|
-| Đọc chi tiết sản phẩm | Thời gian response ở API cho request hợp lệ | p95 ≤ 80 ms, p99 ≤ 150 ms trong 7 ngày |
-| Tải trang danh mục | Thời gian backend phục vụ danh sách sản phẩm | Ít nhất 99% request ≤ 200 ms trong 7 ngày |
-| Đọc bảng xếp hạng | Thời gian trả top-N khi cache khỏe | p95 ≤ 50 ms và tỉ lệ lỗi ≤ 0,1% trong 24 giờ |
+| Read product detail | API response time for valid requests | p95 ≤ 80 ms, p99 ≤ 150 ms over 7 days |
+| Load category page | Backend time to serve product list | At least 99% of requests ≤ 200 ms over 7 days |
+| Read leaderboard | Top-N response time when cache is healthy | p95 ≤ 50 ms and error rate ≤ 0.1% over 24 hours |
 
-Các số liệu là **mục tiêu giả định để minh họa**, không phải khả năng Redis bảo đảm. Cần đặt dựa trên nhu cầu trải nghiệm, baseline hệ thống và tài nguyên thực tế. Percentile tính trên phân phối request thuộc đúng phạm vi đo; phải xác định các lỗi và timeout có được tính là thất bại SLO riêng hay không để tránh che vấn đề bằng cách loại request chậm.
+These figures are **hypothetical illustrative targets**, not Redis guarantees. Set them based on UX requirements, system baselines, and actual capacity. Percentiles are computed over the distribution of requests in scope; specify whether errors and timeouts count as SLO failures so slow failures are not hidden by filtering them out.
 
-### 6.2. Vì sao chỉ tối ưu latency trung bình là sai
+### 6.2. Why Optimizing Average Latency Alone Is Wrong
 
-Giả sử endpoint chi tiết sản phẩm có:
+Suppose the product detail endpoint has:
 
-- 10.000 requests/giây.
-- Khi **hit**, thời gian hoàn thành endpoint khoảng **25 ms**.
-- Khi **miss**, thời gian hoàn thành khoảng **220 ms**.
-- Hit ratio thực tế **97%**.
+- 10,000 requests/second.
+- On a **hit**, endpoint completion time is around **25 ms**.
+- On a **miss**, endpoint completion time is around **220 ms**.
+- Actual hit ratio is **97%**.
 
-Theo mô hình đơn giản chỉ có hai mức thời gian:
+Under a simplified two-path timing model:
 
 ```text
-Latency trung bình ≈ hit_ratio × latency_hit
-                  + (1 - hit_ratio) × latency_miss
+Average latency ≈ hit_ratio × latency_hit
+                + (1 - hit_ratio) × latency_miss
 
-                  = 0,97 × 25 ms + 0,03 × 220 ms
-                  = 30,85 ms
+                = 0.97 × 25 ms + 0.03 × 220 ms
+                = 30.85 ms
 ```
 
-Trung bình 30,85 ms có vẻ tốt, nhưng có **3% request bị 220 ms**. Nếu SLO yêu cầu **p99 ≤ 120 ms**, dịch vụ **không đạt** vì ở phần đuôi của phân phối vẫn có nhiều request vượt 120 ms. Để đạt mục tiêu này trong mô hình lý tưởng, tỷ lệ request quá ngưỡng phải nhỏ hơn hoặc bằng mức được SLO cho phép; thực tế ngay cả hit cũng có tail latency nên phải đo bằng histogram/traces, không suy ra p99 chỉ từ công thức trung bình.
+A 30.85 ms average looks good, yet **3% of requests take 220 ms**. If the SLO requires **p99 ≤ 120 ms**, the service **fails** because the distribution tail still contains too many requests exceeding 120 ms. To meet this target in the ideal model, the fraction of requests above the threshold must be less than or equal to the SLO allowance; in practice, even hits have tail latency, so always measure via histograms/traces rather than inferring p99 from averages alone.
 
-Tải còn lại trên nguồn, chưa tính refresh, retry và tác vụ khác:
+Remaining load on the origin, excluding refreshes, retries, and other background tasks:
 
 ```text
 source_reads_per_second ≈ total_reads_per_second × (1 - hit_ratio)
 
-                           = 10.000 × (1 - 0,97)
-                           = 300 reads/giây
+                          = 10,000 × (1 - 0.97)
+                          = 300 reads/second
 ```
 
-Nếu hit ratio giảm còn 80% do TTL quá ngắn, evictions hoặc lưu dữ liệu ít được truy cập lại, tải nguồn có thể tăng đến 2.000 reads/giây; đó là biến động phải được chuẩn bị capacity, không chỉ nhìn số liệu bình quân của Redis.
+If the hit ratio drops to 80% due to overly short TTLs, evictions, or caching rarely reused data, origin load jumps to 2,000 reads/second; capacity planning must account for this variance rather than looking only at average Redis metrics.
 
-**Giới hạn của công thức:** giả định request đọc độc lập, phân bố hit/miss đơn giản và mỗi miss chỉ tạo một lần đọc nguồn. Cache stampede, retry, negative caching, request coalescing, các thao tác cập nhật hoặc nhiều lớp cache sẽ làm quan hệ thực tế khác đi.
+**Formula limitations:** assumes independent read requests, a simple hit/miss distribution, and one origin read per miss. Cache stampedes, retries, negative caching, request coalescing, write operations, or multi-layer caches alter the actual relationship.
 
-### 6.3. Đặt ngân sách độ trễ theo đường hit/miss
+### 6.3. Setting a Latency Budget Across Hit and Miss Paths
 
-Một endpoint có nhiều thành phần thời gian:
+An endpoint consists of multiple latency components:
 
 ```text
 L_end_to_end = L_network_in + L_auth + L_business
@@ -254,109 +254,109 @@ L_end_to_end = L_network_in + L_auth + L_business
              + L_queueing / contention
 ```
 
-Ví dụ ngân sách thô của **đường hit** cho endpoint mục tiêu 120 ms:
+Illustrative rough budget for the **hit path** targeting a 120 ms endpoint:
 
-| Chặng | Ngân sách thiết kế minh họa |
+| Stage | Illustrative Design Budget |
 |---|---:|
-| Gateway/network và auth | 20 ms |
-| Business logic và xử lý key | 10 ms |
+| Gateway/network and auth | 20 ms |
+| Business logic and key handling | 10 ms |
 | Redis round trip | 5 ms |
-| Deserialize, response serialization | 15 ms |
-| Đệm cho contention/biến động | 30 ms |
-| **Tổng budget tham chiếu** | **80 ms** |
+| Deserialization, response serialization | 15 ms |
+| Contention / variance buffer | 30 ms |
+| **Total reference budget** | **80 ms** |
 
-Các budget theo chặng là công cụ thiết kế, **không được cộng p99 riêng từng chặng rồi gọi tổng đó là p99 endpoint**. Percentile không cộng tuyến tính theo cách ấy. Phải đo phân phối end-to-end bằng tracing hoặc histogram thật, tách request hit/miss/cold và đối chiếu lại với mục tiêu tổng thể.
+Per-stage budgets are design tools; **never sum individual stage p99s and call that the endpoint p99**. Percentiles do not add linearly. Measure end-to-end distributions with real tracing or histograms, separate hit/miss/cold requests, and validate against the overall target.
 
-Đường miss có thêm database/API, ghi cache và khả năng khóa đồng bộ. Nếu vượt budget, có thể giảm chi phí nguồn, tối ưu query, cải thiện vị trí đặt Redis, chủ động làm nóng key hoặc điều chỉnh mục tiêu đã được thống nhất. Không sửa mục tiêu SLO sau khi đo chỉ để tuyên bố thành công.
+The miss path adds database/API calls, cache writes, and potential synchronization locks. If over budget, reduce origin cost, optimize queries, improve Redis placement, proactively warm hot keys, or renegotiate the agreed target. Never lower the SLO after measuring just to declare success.
 
-## 7. Ước lượng mức tái sử dụng và hit ratio
+## 7. Estimating Reuse and Hit Ratio
 
-**Cache hit ratio** theo tầng cache thường được tính:
+Per-layer **cache hit ratio** is typically calculated as:
 
 ```text
 hit_ratio = cache_hit / (cache_hit + cache_miss)
 ```
 
-Cần định nghĩa nhất quán một **lookup** là gì. Một request có thể đọc ba key, trong đó hai hit và một miss. Hit ratio theo lookup (2/3) không đồng nghĩa 2/3 request đạt đường hit hoàn toàn. Vì vậy nên đo thêm **request-level full-hit ratio** và **endpoint latency theo kết quả hit/miss**.
+Define a **lookup** consistently. A single request might read three keys, getting two hits and one miss. A lookup hit ratio of 2/3 does not mean 2/3 of requests take the pure hit path. Therefore also measure **request-level full-hit ratio** and **endpoint latency split by hit/miss outcome**.
 
-Một cách ước lượng cơ hội tái sử dụng với giả định lượt truy cập mỗi key tuân theo quá trình Poisson có tốc độ `λ` (request/giây):
+One way to estimate reuse opportunity assuming per-key arrivals follow a Poisson process at rate `λ` (requests/second):
 
 ```text
-P(có ít nhất một lượt đọc key trong khoảng T)
+P(at least one key read within interval T)
   = 1 - exp(-λ × T)
 ```
 
-Ví dụ một key có trung bình 1 lượt đọc/phút, với `T = 5 phút`, xác suất có ít nhất một lượt đọc trong 5 phút khoảng `1 - e^-5 ≈ 99,3%`. Đây chỉ cho thấy **khả năng có truy cập lại**, chưa phải hit ratio vì còn lần fill đầu tiên, chu kỳ expiry, thay đổi key, eviction, tải không đều và phụ thuộc giữa request. Dữ liệu production thường có burst, seasonality và phân phối lệch nên cần xác nhận bằng replay hoặc thử nghiệm.
+For example, a key read once per minute on average with `T = 5 minutes` has roughly `1 - e^-5 ≈ 99.3%` probability of at least one read within 5 minutes. This only indicates **re-access likelihood**, not the final hit ratio, because initial fills, expiry cycles, key mutations, evictions, uneven load, and inter-request dependencies still apply. Production traffic has bursts, seasonality, and skewed distributions, so verify via replay or live testing.
 
-Một key có `λ` thấp nhưng `cost_miss` cao vẫn có thể đáng cache nếu nó tái sử dụng đúng trong khoảng chi phí lớn. Ngược lại, key được đọc thường xuyên nhưng nguồn trả quá nhanh và payload quá lớn có thể không có lợi.
+A key with low `λ` but high `cost_miss` can still be worth caching if reused within the high-cost window. Conversely, a frequently read key with a very fast origin and huge payload may offer negative net value.
 
-### 7.1. Các phép đo phân biệt nguyên nhân miss
+### 7.1. Metrics Distinguishing Miss Causes
 
-Không nên gom tất cả miss thành một loại:
+Do not lump all misses into one bucket:
 
-| Loại miss | Ý nghĩa | Hướng điều tra |
+| Miss Type | Meaning | Investigation Path |
 |---|---|---|
-| Cold miss | Key chưa từng được cache | Xem cần warm-up key hot không |
-| TTL miss | Bản lưu đã hết hạn | Đối chiếu TTL với freshness và lượt truy cập |
-| Eviction miss | Key bị đẩy khỏi Redis vì áp lực bộ nhớ | Kiểm tra `evicted_keys`, memory và policy |
-| Invalidation miss | Key bị xóa khi dữ liệu đổi | Xem churn và độ chính xác của sự kiện update |
-| Key mismatch | Key có dimension sai, version thay đổi hoặc cache key phân mảnh | Rà soát thiết kế key và cardinality |
-| Redis error/timeout | Không thể sử dụng cache | Quan sát retry, circuit breaker và nguồn fallback |
+| Cold miss | Key has never been cached | Evaluate whether hot keys need warm-up |
+| TTL miss | Cached entry expired | Compare TTL against freshness and access rate |
+| Eviction miss | Key removed by Redis under memory pressure | Check `evicted_keys`, memory, and policy |
+| Invalidation miss | Key deleted when source changed | Inspect churn and update-event accuracy |
+| Key mismatch | Wrong dimensions, version bump, or fragmented keys | Review key design and cardinality |
+| Redis error/timeout | Cache unreachable | Inspect retries, circuit breakers, and fallback origin |
 
-Redis `INFO stats` có `keyspace_hits` và `keyspace_misses` (số đếm cộng dồn ở cấp server), nhưng không cho biết trực tiếp hit ratio của **một endpoint**; số liệu này cũng có thể chịu tác động của các workload khác. Đo ở Java service theo route/feature, tránh label chứa raw key hoặc user ID gây cardinality nổ.
+Redis `INFO stats` reports `keyspace_hits` and `keyspace_misses` (cumulative server-level counters), which do not directly show a **single endpoint's** hit ratio and are affected by other workloads. Instrument at the Java service layer by route/feature, avoiding labels with raw keys or user IDs that explode cardinality.
 
-## 8. Bài toán dung lượng và ngân sách chi phí
+## 8. Capacity Planning and Cost Budgeting
 
-Redis giữ dữ liệu trong RAM; chi phí thực tế gồm payload, tên key, metadata expiration, cấu trúc dữ liệu, allocator fragmentation, connection/client buffers và khoảng dự phòng cho cao điểm. Sao chép dữ liệu sang replica, persistence và triển khai đa vùng tạo thêm chi phí hạ tầng.
+Redis stores data in RAM; actual footprint includes payloads, key names, expiration metadata, data-structure overhead, allocator fragmentation, connection/client buffers, and peak headroom. Replication to replicas, persistence, and multi-region deployments add further infrastructure cost.
 
-Công thức ước lượng sơ bộ:
+Rough estimation formula:
 
 ```text
-M_payload ≈ Σ (số entry loại i × bytes/key và value loại i)
+M_payload ≈ Σ (entries of type i × bytes per key and value of type i)
 
 M_instance_required ≈ M_payload
-                    + chi phí cấu trúc/metadata
-                    + phân mảnh và bộ đệm
-                    + dung lượng dự phòng
+                    + structure/metadata overhead
+                    + fragmentation and buffers
+                    + headroom
 
-M_fleet ≈ tổng RAM của primary + replicas + các shard
+M_fleet ≈ total RAM of primary + replicas + shards
 ```
 
-Ví dụ có 500.000 bản cache với **giá trị trung bình 2 KiB**: chỉ riêng value đã gần 1 GiB, chưa kể key, overhead và dự phòng. Không thiết kế Redis với `maxmemory = số bytes JSON dự tính` rồi coi là đủ. Đo mẫu bằng `MEMORY USAGE <key>` trên dataset đại diện, `INFO memory` và tải ở mức cần chịu.
+For example, 500,000 cached entries averaging **2 KiB per value** consume nearly 1 GiB for values alone, before keys, overhead, and headroom. Never size Redis with `maxmemory = estimated JSON bytes` and assume it suffices. Sample representative entries with `MEMORY USAGE <key>`, inspect `INFO memory`, and load-test at target scale.
 
-`maxmemory` và `maxmemory-policy` ảnh hưởng hiệu quả cache. Các policy thông dụng gồm:
+`maxmemory` and `maxmemory-policy` directly affect cache efficiency. Common policies include:
 
-- `allkeys-lru`: chọn key để đẩy ra theo ước lượng least-recently-used; phù hợp nhiều cache có local reuse.
-- `allkeys-lfu`: chọn dựa trên ước lượng tần suất truy cập; có thể giúp khi hot set ổn định.
-- `volatile-ttl` hoặc họ `volatile-*`: chỉ xét key có expiration; cần hiểu hệ quả nếu nhiều key không đặt TTL.
-- `noeviction`: khi hết giới hạn, thao tác thêm dữ liệu có thể trả lỗi; thường không thích hợp cho cache có thể loại bỏ tự do.
+- `allkeys-lru`: evicts keys using approximated least-recently-used; suits many caches with temporal locality.
+- `allkeys-lfu`: evicts using approximated access frequency; helps when the hot set is stable.
+- `volatile-ttl` or `volatile-*` variants: consider only keys with expirations; understand the impact if many keys lack a TTL.
+- `noeviction`: rejects writes with errors once full; generally unsuitable for a freely evictable cache.
 
-LRU/LFU của Redis là **thuật toán xấp xỉ**; không suy diễn rằng nó giữ chính xác N key được truy cập gần nhất hoặc nhiều nhất. Chọn eviction policy qua số liệu hit ratio, miss cost và mức biến động traffic, đồng thời tách dữ liệu cache có thể mất khỏi trạng thái Redis quan trọng không được phép eviction.
+Redis LRU/LFU are **approximated algorithms**; do not assume they retain the exact top N most recent or most frequent keys. Choose an eviction policy using hit ratio, miss cost, and traffic volatility metrics, and separate evictable cache data from critical Redis state that must never be evicted.
 
-Tải chèn cache khi cold start có thể tạo pressure lên nguồn, mạng và Redis. Đặt giới hạn số lượng entry, payload, TTL, tốc độ warm-up và timeout fallback. Nếu cache bị lấp bởi những key ít giá trị, việc bổ sung key mới có thể làm mất key hot và phá hỏng hiệu quả ban đầu.
+Cache-fill traffic during cold starts can pressure the origin, network, and Redis. Enforce limits on entry count, payload size, TTL, warm-up rate, and fallback timeouts. If low-value keys flood the cache, admitting new entries can evict hot keys and degrade baseline performance.
 
-## 9. Thiết kế đo lường ở Java và Redis
+## 9. Designing Instrumentation in Java and Redis
 
-### 9.1. Gắn chỉ số với luồng nghiệp vụ
+### 9.1. Tying Metrics to Business Flows
 
-Tối thiểu cần:
+At a minimum, track:
 
-- Latency histogram **end-to-end** cho route, status, cache outcome (`HIT`/`MISS`/`BYPASS`/`ERROR`); báo cáo p50/p95/p99 theo cửa sổ SLO.
-- Cache lookup count, hit/miss ratio theo key family và theo request.
-- Cache access duration, serialization/deserialization duration, DB/source duration.
-- Tải nguồn: queries/sec, connection pool saturation, CPU, IO, error/timeout.
-- Redis: `used_memory`, `maxmemory`, `evicted_keys`, `expired_keys`, `keyspace_hits`, `keyspace_misses`, ops/sec, latency của client và số lỗi kết nối.
-- Freshness violations, số lần invalidation, tỷ lệ dữ liệu stale được phục vụ (nếu có cơ chế stale) và số request fail-closed.
+- **End-to-end** latency histograms by route, status, and cache outcome (`HIT`/`MISS`/`BYPASS`/`ERROR`); report p50/p95/p99 over the SLO window.
+- Cache lookup counts and hit/miss ratios by key family and by request.
+- Cache lookup duration, serialization/deserialization duration, and DB/origin duration.
+- Origin load: queries/sec, connection pool saturation, CPU, I/O, errors/timeouts.
+- Redis: `used_memory`, `maxmemory`, `evicted_keys`, `expired_keys`, `keyspace_hits`, `keyspace_misses`, ops/sec, client latency, and connection errors.
+- Freshness violations, invalidation counts, stale-served rate (if stale serving is enabled), and fail-closed request counts.
 
-**Tránh nhãn metric theo key thô, user ID hay product ID**, vì số chuỗi thời gian có thể tăng không giới hạn và vô tình làm lộ thông tin. Dùng route đã chuẩn hóa và key family như `product_detail`, `category_list`, `ranking_hourly`.
+**Avoid metric labels containing raw keys, user IDs, or product IDs**, as time-series cardinality can grow unboundedly and leak sensitive info. Use normalized routes and key families like `product_detail`, `category_list`, `ranking_hourly`.
 
-### 9.2. Phác thảo cache-aside bằng Java
+### 9.2. Cache-Aside Sketch in Java
 
-Đoạn dưới đây minh họa vị trí đặt cache và tín hiệu cần đo trong một ứng dụng dùng Spring Data Redis. `repository`, `serialize`, `deserialize` và `metrics` là các thành phần thuộc ứng dụng; đây là **phác thảo**, cần triển khai error handling, serialization, permission và tests theo dự án thực tế.
+The snippet below illustrates cache placement and signals to measure in an application using Spring Data Redis. `repository`, `serialize`, `deserialize`, and `metrics` are application components; this is a **sketch**, so implement error handling, serialization, authorization, and tests according to your project.
 
 ```java
 public ProductView getPublicProduct(String productId) {
-    // Chỉ cache bản công khai đã được xác minh, tránh lẫn dữ liệu theo user.
+    // Only cache verified public views to avoid mixing user-specific data.
     String cacheKey = "cache:product:v3:public:" + productId;
     long startedAt = System.nanoTime();
 
@@ -369,20 +369,20 @@ public ProductView getPublicProduct(String productId) {
         metrics.cacheLookup("product_detail", "MISS");
     } catch (RedisConnectionFailureException ex) {
         metrics.cacheLookup("product_detail", "ERROR");
-        // Có thể fallback nếu nguồn đủ năng lực và nghiệp vụ cho phép.
-        // Không lặp vô hạn khi Redis lỗi.
+        // Fallback allowed if origin has capacity and business rules permit.
+        // Do not retry infinitely when Redis fails.
     }
 
     ProductView product = repository.findPublicView(productId);
 
-    // Chỉ đưa vào cache khi dữ liệu an toàn để phục vụ chung.
+    // Only populate cache when data is safe to serve publicly.
     if (product != null && product.isCacheable()) {
         try {
             redisTemplate.opsForValue().set(
                 cacheKey, serialize(product), Duration.ofMinutes(5));
         } catch (RedisConnectionFailureException ex) {
             metrics.cacheWriteFailure("product_detail");
-            // Trả dữ liệu từ nguồn; log/metric lỗi cache tại đây.
+            // Return origin data; log/record cache write failure here.
         }
     }
 
@@ -392,21 +392,21 @@ public ProductView getPublicProduct(String productId) {
 }
 ```
 
-Các điểm phải bổ sung trong code production:
+Items to add in production code:
 
-- Xác thực và phân quyền trước khi dùng response phụ thuộc người dùng; tuyệt đối không lấy key công khai cho dữ liệu cá nhân.
-- Bảo vệ cache stampede: nếu nhiều request miss cùng một key, giới hạn cùng lúc tải nguồn; có thể dùng single-flight hoặc lock có timeout.
-- Bổ sung deadline, circuit breaker và giới hạn fallback; nếu nguồn không chịu nổi, không để sự cố Redis biến thành thác lũ request xuống database.
-- Quy định xử lý dữ liệu không tồn tại (negative caching) với TTL ngắn nếu phù hợp để tránh lặp query 404; phân biệt 404 thật với lỗi nguồn.
-- Ghi histogram latency end-to-end trong interceptor/filter độc lập, để các response hit và miss đều được quan sát.
-- Nếu ghi cache không thành công nhưng đọc nguồn thành công, API có thể vẫn trả kết quả hợp lệ; việc chấp nhận fallback phụ thuộc nghiệp vụ và tải nguồn.
-- Không bao giờ dùng bản cache không rõ độ mới cho quyết định phải nhất quán tuyệt đối.
+- Authenticate and authorize before serving user-dependent responses; never reuse a public key for personal data.
+- Protect against cache stampede: when multiple requests miss the same key simultaneously, limit concurrent origin loads using single-flight or a bounded-timeout lock.
+- Add deadlines, circuit breakers, and fallback concurrency limits; if the origin cannot absorb the load, do not let a Redis outage cascade into a database meltdown.
+- Define handling for missing records (negative caching) with a short TTL where appropriate to avoid repeated 404 queries; distinguish real 404s from origin errors.
+- Record end-to-end latency histograms in an independent interceptor/filter so both hit and miss responses are captured.
+- If cache writes fail while origin reads succeed, the API may still return valid results; whether fallback is acceptable depends on business logic and origin capacity.
+- Never rely on cached copies of unknown freshness for decisions requiring strict consistency.
 
-Redis client Java như Lettuce hoặc Jedis cũng cần cấu hình timeout, pool/concurrency và kết nối phù hợp. Để giảm round trip, có thể cân nhắc `MGET`, pipelining hoặc gom request theo lô khi thực sự độc lập và có lợi; đo cả serialization và queueing ở phía ứng dụng vì server xử lý lệnh nhanh chưa bảo đảm endpoint nhanh.
+Java Redis clients like Lettuce or Jedis also require proper timeout, pooling/concurrency, and connection configuration. To reduce round trips, consider `MGET`, pipelining, or batching when operations are genuinely independent and beneficial; measure serialization and application-side queueing too, since fast server command execution alone does not guarantee fast endpoints.
 
-### 9.3. Công cụ Redis để giải thích độ trễ
+### 9.3. Redis Tools for Explaining Latency
 
-Ví dụ lệnh đọc thông tin (chạy vào đúng môi trường Redis được phép kiểm tra):
+Example inspection commands (run only in authorized Redis environments):
 
 ```bash
 redis-cli INFO stats
@@ -414,145 +414,145 @@ redis-cli INFO memory
 redis-cli INFO commandstats
 redis-cli INFO keyspace
 
-# Khi latency monitor của Redis đã được bật và có mẫu phù hợp:
+# When Redis latency monitor is enabled with relevant samples:
 redis-cli LATENCY LATEST
 redis-cli LATENCY DOCTOR
 
-# Dùng trong sandbox hoặc môi trường kiểm thử được phép:
+# Use in a sandbox or authorized test environment:
 redis-cli MEMORY USAGE 'cache:product:v3:public:12345'
 ```
 
-`INFO stats` và `INFO memory` giúp đánh giá xu hướng, nhưng `keyspace_hits`/`misses` cộng dồn qua nhiều client nên không thay thế instrumentation ứng dụng. `LATENCY DOCTOR` chỉ có ý nghĩa khi Redis latency monitor đã được cấu hình ghi nhận các sự kiện vượt ngưỡng. Redis server-side latency không bao gồm toàn bộ thời gian kết nối, network, queue ở Java, hay xử lý API.
+`INFO stats` and `INFO memory` help track trends, but `keyspace_hits`/`misses` aggregate across clients and do not replace application instrumentation. `LATENCY DOCTOR` is meaningful only when Redis latency monitoring has been configured to record threshold-exceeding events. Redis server-side latency excludes connection setup, network transit, Java client queueing, and API processing time.
 
-Không chạy `MONITOR` liên tục hoặc những lệnh quét tốn kém trên production chỉ để có metric đẹp. Với vấn đề latency, kết hợp tracing của ứng dụng, metric Redis và kiểm tra kết nối mạng; xem cả slow commands và các sự kiện như fork RDB/AOF nếu liên quan.
+Do not run `MONITOR` continuously or expensive scanning commands in production just for dashboards. When diagnosing latency, combine application tracing, Redis metrics, and network checks; also inspect slow commands and events like RDB/AOF forks when relevant.
 
-## 10. Quy trình ra quyết định từ dữ liệu đến triển khai
+## 10. Decision Workflow from Data to Rollout
 
-Một chu trình thực tế nên kết thúc bằng quyết định có điều kiện PASS/FAIL, thay vì dựa vào cảm giác Redis "nhanh".
+A practical cycle should end with a conditional PASS/FAIL gate rather than relying on the intuition that Redis is "fast".
 
-### Bước 1. Chọn endpoint có vấn đề được quan sát
+### Step 1. Pick an Endpoint with an Observed Problem
 
-Ví dụ: `GET /products/{id}` p99 = 240 ms tại giờ cao điểm, CPU PostgreSQL lên cao, 60% request đọc top 200 sản phẩm. Xác định nguồn chậm chính là query + JSON aggregation và có thể cache DTO sản phẩm công khai.
+Example: `GET /products/{id}` has p99 = 240 ms at peak, PostgreSQL CPU spikes, and 60% of requests target the top 200 products. Identify the main bottleneck as SQL query + JSON aggregation, and confirm the public product DTO is cacheable.
 
-### Bước 2. Định nghĩa mục tiêu và giới hạn chính xác
+### Step 2. Define Exact Targets and Constraints
 
-Ví dụ (giả định): trong bảy ngày, ít nhất 99% request hợp lệ dưới 150 ms; không phục vụ dữ liệu vượt 5 phút kể từ cập nhật đã được ghi nhận; tỉ lệ lỗi không được tăng; không dùng cache sai tenant.
+Example (hypothetical): over seven days, at least 99% of valid requests complete under 150 ms; never serve data older than 5 minutes after a committed update; error rate must not rise; never serve cross-tenant cache entries.
 
-### Bước 3. Chọn cache key, TTL và đường miss
+### Step 3. Choose Cache Key, TTL, and Miss Path
 
-Dùng `cache:product:v3:public:<id>`; ban đầu TTL 5 phút, invalidation khi thay đổi thông tin quan trọng, có single-flight cho sản phẩm cực hot. Dữ liệu giá cuối cùng hoặc tồn kho trong giao dịch vẫn được xác minh trên nguồn.
+Use `cache:product:v3:public:<id>`; start with a 5-minute TTL, invalidate on significant updates, and enable single-flight for ultra-hot products. Transactional pricing and inventory remain verified against the origin.
 
-### Bước 4. Ước lượng lợi ích và tài nguyên
+### Step 4. Estimate Gains and Resource Needs
 
-Xác định số key hot, payload, dự phòng và memory ceiling. Từ trace baseline ước lượng hit ratio; dùng hit/miss latency để thấy liệu p99 có thể đạt. Tính tải DB khi hạ tầng cache cold, khi Redis lỗi, và khi chiến dịch làm hot set đổi đột ngột.
+Estimate hot key count, payload size, headroom, and memory ceiling. Estimate hit ratio from baseline traces; combine hit/miss latencies to check whether p99 is achievable. Calculate DB load during cold cache, Redis failure, and sudden campaign-driven hot-set shifts.
 
-### Bước 5. Thử nghiệm có đối chứng
+### Step 5. Run a Controlled Experiment
 
-Chạy một cohort nhỏ hoặc replay workload trên môi trường phù hợp. So sánh với baseline trước khi bật cache, kiểm tra cùng khung giờ và mức tải. Đo riêng warm cache, cold cache, burst và lúc Redis timeout. Ghi nhận cả tính đúng đắn và nguồn fallback.
+Enable for a small cohort or replay production traffic in an appropriate environment. Compare against the pre-cache baseline at the same time of day and load level. Measure warm cache, cold cache, bursts, and Redis timeouts separately. Track both correctness and fallback origin behavior.
 
-### Bước 6. Quyết định và theo dõi sau triển khai
+### Step 6. Decide and Monitor Post-Rollout
 
-Chỉ mở rộng nếu đồng thời đạt SLO, không làm tăng vi phạm freshness/bảo mật, nguồn còn headroom và Redis có dung lượng dự phòng. Nếu hiệu quả không đạt, điều chỉnh đơn vị dữ liệu, TTL, invalidation, cache key hoặc chọn ứng viên khác dựa trên metric. Sau khi triển khai, giám sát liên tục vì traffic và hot set có thể đổi.
+Expand rollout only if SLOs pass, freshness/security violations do not increase, the origin retains headroom, and Redis has spare memory capacity. If targets are missed, adjust the cached unit, TTL, invalidation, or cache key, or pick another candidate based on metrics. After launch, monitor continuously because traffic and hot sets shift over time.
 
 ```mermaid
 flowchart TD
-    A["Chọn endpoint chậm / nguồn quá tải"] --> B["Đo workload theo key, giá trị và tenant"]
-    B --> C{"Dữ liệu có thể tái tạo và cho phép stale?"}
-    C -->|Không| D["Tối ưu nguồn hoặc thiết kế nhất quán khác"]
-    C -->|Có điều kiện| E["Định nghĩa freshness, quyền và key"]
-    E --> F{"Reuse và lợi ích đủ so với RAM/chi phí?"}
-    F -->|Không| D
-    F -->|Có| G["Định nghĩa latency/error SLO"]
-    G --> H["Thử cache, đo hit/miss/cold/fallback"]
-    H --> I{"Đạt SLO và đúng dữ liệu?"}
-    I -->|Không| J["Điều chỉnh / chọn ứng viên khác"]
+    A["Select slow endpoint / overloaded origin"] --> B["Measure workload by key, value, and tenant"]
+    B --> C{"Data recreatable and staleness allowed?"}
+    C -->|No| D["Optimize origin or use another consistency design"]
+    C -->|Conditionally| E["Define freshness, permissions, and key"]
+    E --> F{"Enough reuse and gain vs RAM/cost?"}
+    F -->|No| D
+    F -->|Yes| G["Define latency/error SLO"]
+    G --> H["Test cache, measure hit/miss/cold/fallback"]
+    H --> I{"Meets SLO and data correctness?"}
+    I -->|No| J["Adjust / pick another candidate"]
     J --> E
-    I -->|Có| K["Triển khai từng phần, giám sát"]
+    I -->|Yes| K["Roll out gradually, keep monitoring"]
 ```
 
-## 11. Một mẫu bảng quyết định có thể dùng cho review
+## 11. A Decision Table Template for Design Reviews
 
-Dùng bảng này cho mỗi nhóm dữ liệu, điền số liệu thực thay vì tính từ giả định:
+Fill out this table per dataset using measured numbers instead of assumptions:
 
-| Trường | Ví dụ: chi tiết sản phẩm |
+| Field | Example: Product Detail |
 |---|---|
-| Đường đọc | `GET /products/{id}` |
-| Nguồn có thẩm quyền | PostgreSQL products + publish event |
-| Tính tái tạo | Có, lấy lại được bằng query |
-| Dữ liệu cache | Public ProductView đã tổng hợp |
-| Key và phân vùng | `cache:product:v3:public:<product-id>` |
-| Hot set và tần suất | Top 200 id, 60% read requests |
-| Cỡ payload / số key | Đo theo mẫu, giới hạn per-entry |
-| Mức stale tối đa | 5 phút đối với mô tả; giá/tồn kho giao dịch tách riêng |
-| Cách làm mới | TTL 5 phút, invalidation sau update |
-| Kiểm tra phân quyền | Chỉ trả các thuộc tính công khai |
-| Latency SLO | ≥99% request dưới 150 ms / 7 ngày |
-| Baseline | p99 240 ms, error rate theo quan sát |
-| Kỳ vọng và kiểm chứng | Hit/miss ratio, end-to-end p99, DB QPS, memory |
-| Redis lỗi | Fallback có timeout/rate limit theo capacity |
-| Rollback | Tắt cache bằng feature flag, duy trì đường nguồn |
-| Người phê duyệt | Owner dữ liệu, owner service, vận hành |
+| Read path | `GET /products/{id}` |
+| Authoritative source | PostgreSQL products + publish event |
+| Recreatability | Yes, rebuildable via query |
+| Cached data | Aggregated public `ProductView` |
+| Key and partitioning | `cache:product:v3:public:<product-id>` |
+| Hot set and frequency | Top 200 IDs, 60% of read requests |
+| Payload size / key count | Measured via sampling, per-entry cap enforced |
+| Maximum staleness | 5 minutes for descriptions; transactional price/stock separated |
+| Refresh mechanism | 5-minute TTL, invalidation after update |
+| Authorization check | Returns public attributes only |
+| Latency SLO | ≥99% of requests under 150 ms / 7 days |
+| Baseline | p99 240 ms, observed error rate |
+| Expectations and verification | Hit/miss ratio, end-to-end p99, DB QPS, memory |
+| Redis failure | Fallback with timeout/rate limit sized to capacity |
+| Rollback | Disable cache via feature flag, keep origin path active |
+| Approvers | Data owner, service owner, operations |
 
-Cột **mức stale** cần do người sở hữu dữ liệu/luồng nghiệp vụ chấp nhận. Kỹ sư hạ tầng không nên tự quyết định rằng mọi thay đổi đều chậm 5 phút cũng được.
+The **maximum staleness** row must be signed off by the data/business flow owner. Infrastructure engineers should not unilaterally decide that a 5-minute lag is acceptable for all changes.
 
-## 12. Các sai lầm phổ biến
+## 12. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Cache mọi query chậm | RAM phình, hit ratio thấp, invalidation phức tạp | Xếp hạng theo reuse, miss cost và freshness |
-| Chỉ xem p50 hoặc average | Tail latency của miss làm p99 thất bại | Đo percentile end-to-end và phân tách hit/miss |
-| Dùng hit ratio toàn Redis để đánh giá API | Thành công ảo do workload khác có hit cao | Metric cache outcome ngay trong route ứng dụng |
-| Dùng TTL để thay thế chính sách nhất quán | Stale được phục vụ tại bước nghiệp vụ nhạy cảm | Xác định freshness contract, kiểm tra nguồn khi commit |
-| Cache key thiếu tenant/role/locale | Trả sai nội dung hoặc rò rỉ dữ liệu | Key đầy đủ dimension, kiểm tra quyền trước khi trả |
-| Cache payload quá lớn | Network/serialization chậm, eviction nhiều | Giới hạn entry, chia nhỏ và kiểm tra `MEMORY USAGE` |
-| Không tính cold start và cache failure | Cache miss dồn xuống DB gây sập nguồn | Giới hạn concurrency, timeout, warm-up và fallback |
-| TTL bằng nhau cho hàng loạt key | Hết hạn đồng thời, tải nguồn tăng vọt | TTL jitter, pre-refresh hoặc single-flight |
-| Đánh giá thành công khi RAM Redis đã đầy | Eviction làm giảm hiệu quả sau khi rollout | Theo dõi memory, evicted keys và headroom |
-| Không định nghĩa cách rollback | Sự cố cache ảnh hưởng người dùng kéo dài | Feature flag và đường truy cập nguồn đã kiểm thử |
+| Caching every slow query | Bloated RAM, low hit ratio, complex invalidation | Rank by reuse, miss cost, and freshness |
+| Looking only at p50 or average | Miss tail latency breaks p99 | Measure end-to-end percentiles split by hit/miss |
+| Using global Redis hit ratio to judge an API | False confidence from another high-hit workload | Track cache outcome metrics per application route |
+| Using TTL as a substitute for consistency policy | Stale data served at sensitive business steps | Define freshness contract, verify origin at commit |
+| Cache key missing tenant/role/locale | Wrong content returned or data leak | Include full dimensions in key, check permissions before returning |
+| Caching oversized payloads | Slow network/serialization, heavy eviction | Cap entry size, split data, check `MEMORY USAGE` |
+| Ignoring cold start and cache failure | Miss storm overwhelms and crashes DB | Enforce concurrency limits, timeouts, warm-up, and fallbacks |
+| Identical TTL across bulk-loaded keys | Simultaneous expiration, origin load spike | Add TTL jitter, pre-refresh, or single-flight |
+| Declaring success while Redis RAM is full | Evictions erode gains post-rollout | Monitor memory, evicted keys, and headroom |
+| No defined rollback plan | Cache incidents prolong user impact | Keep feature flag and tested origin path ready |
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-### Bài tập A — Chọn ứng viên từ workload
+### Exercise A — Picking a Candidate from Workload Data
 
-Bạn có ba nhóm dữ liệu trong cùng một ứng dụng:
+You have three datasets in the same application:
 
-| Nhóm | Read/s | Write/s | Số key/ngày | Miss latency | Chấp nhận stale |
+| Group | Read/s | Write/s | Keys/day | Miss latency | Staleness tolerance |
 |---|---:|---:|---:|---:|---|
-| A: danh mục công khai | 1.500 | 2 | 800 | 90 ms | 10 phút |
-| B: kết quả search tự do | 1.800 | 200 | 1.600.000 | 170 ms | 2 phút |
-| C: số dư cho giao dịch | 2.500 | 1.000 | 300.000 | 40 ms | 0 ms |
+| A: public catalog | 1,500 | 2 | 800 | 90 ms | 10 minutes |
+| B: free-text search results | 1,800 | 200 | 1,600,000 | 170 ms | 2 minutes |
+| C: balance for transactions | 2,500 | 1,000 | 300,000 | 40 ms | 0 ms |
 
-Hãy chọn **một nhóm** để làm proof of concept Redis cache trước. Trình bày rõ dữ liệu cần lưu, cách đặt key, TTL/invalidation, yêu cầu phân quyền, target hit ratio, dung lượng cần đo, đường miss và hai lý do không ưu tiên các nhóm còn lại. Không được dùng riêng read/s để đưa ra quyết định.
+Choose **one group** to prototype a Redis cache first. Specify the cached payload, key structure, TTL/invalidation, authorization requirements, target hit ratio, memory to measure, miss path, and two reasons for deprioritizing the other two groups. Do not decide based on read/s alone.
 
-### Bài tập B — Tính latency và tải còn lại
+### Exercise B — Calculating Latency and Remaining Load
 
-Giả sử endpoint có 5.000 read/s, hit path 20 ms, miss path 180 ms và hit ratio 92%:
+Suppose an endpoint handles 5,000 read/s, hit path = 20 ms, miss path = 180 ms, and hit ratio = 92%:
 
-1. Tính latency trung bình theo mô hình hai đường.
-2. Ước lượng nguồn còn phải xử lý bao nhiêu read/s, chưa tính retry/refresh.
-3. Với SLO yêu cầu p99 ≤ 100 ms, giải thích tại sao tỷ lệ hit 92% không đủ trong mô hình này.
-4. Nếu hit ratio tăng lên 99,5% nhưng 1% request hit thỉnh thoảng bị 160 ms do network, bạn cần thêm những phép đo nào trước khi kết luận đạt SLO?
+1. Compute average latency under the two-path model.
+2. Estimate how many read/s still hit the origin, excluding retries/refreshes.
+3. With an SLO of p99 ≤ 100 ms, explain why a 92% hit rate is insufficient in this model.
+4. If hit ratio rises to 99.5% but 1% of hit requests occasionally take 160 ms due to network spikes, what additional measurements do you need before claiming SLO compliance?
 
-**Gợi ý tính kiểm tra:** latency trung bình = `0,92 × 20 + 0,08 × 180 = 32,8 ms`; tải nguồn khoảng `5.000 × 0,08 = 400 read/s`. Hai con số không mô tả đầy đủ p99.
+**Verification hint:** average latency = `0.92 × 20 + 0.08 × 180 = 32.8 ms`; origin load ≈ `5,000 × 0.08 = 400 read/s`. Those two numbers alone do not fully characterize p99.
 
-### Bài tập C — Viết quyết định cache có thể review
+### Exercise C — Writing a Reviewable Cache Decision
 
-Chọn một endpoint trong dự án Java của bạn. Thu thập baseline và điền mẫu tại mục 11; đề xuất cách thực hiện thử nghiệm có đối chứng trong 24–72 giờ. Đặt điều kiện GO/NO-GO gồm latency SLO, error rate, database QPS, lượng key, Redis memory, mức freshness và hành vi khi Redis không khả dụng.
+Pick an endpoint in your Java project. Collect a baseline and fill out the template in Section 11; propose a 24–72 hour controlled experiment. Define GO/NO-GO gates covering latency SLO, error rate, database QPS, key count, Redis memory, freshness bounds, and behavior when Redis is unavailable.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Tại sao một endpoint được gọi nhiều lần vẫn có thể là ứng viên cache kém?
-2. Vì sao "Redis `GET` 1 ms" không đồng nghĩa API đáp ứng p99 100 ms?
-3. Phân biệt hit ratio theo lookup và tỷ lệ request chỉ đi qua đường hit.
-4. Khi nào nên cache DTO tổng hợp thay vì từng hàng database?
-5. Redis key phụ thuộc quyền xem của người dùng cần có điều kiện gì?
-6. Vì sao TTL không thể thay thế kiểm tra dữ liệu có thẩm quyền ở bước commit?
-7. Khi nào dữ liệu Redis là cache có thể bị eviction, khi nào là trạng thái quan trọng cần khả năng lưu bền?
-8. Một cache có hit ratio 95% có thể giúp p50 nhưng không đạt p99 như thế nào?
-9. Vì sao cần thử cold start và lỗi Redis trước khi cho phép rollout rộng?
-10. Làm sao phân biệt key mất vì TTL với key mất vì eviction?
+1. Why can a high-traffic endpoint still be a poor cache candidate?
+2. Why does "Redis `GET` takes 1 ms" not mean the API meets a 100 ms p99?
+3. Distinguish lookup-level hit ratio from the ratio of requests that stay purely on the hit path.
+4. When should you cache an aggregated DTO instead of individual database rows?
+5. What conditions must a Redis key satisfy when data depends on user visibility permissions?
+6. Why cannot TTL replace checking authoritative data at commit time?
+7. When is Redis data an evictable cache versus critical state requiring durability?
+8. How can a cache with a 95% hit ratio improve p50 yet fail p99?
+9. Why must cold starts and Redis failures be tested before wide rollout?
+10. How do you distinguish keys lost to TTL expiration from keys lost to eviction?
 
-## Tài liệu tham khảo
+## References
 
 - Redis documentation, *Key eviction*: https://redis.io/docs/latest/develop/reference/eviction/
 - Redis documentation, *Diagnosing latency issues*: https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/
@@ -561,4 +561,4 @@ Chọn một endpoint trong dự án Java của bạn. Thu thập baseline và �
 - Redis documentation, *INFO*: https://redis.io/docs/latest/commands/info/
 - Redis documentation, *MEMORY USAGE*: https://redis.io/docs/latest/commands/memory-usage/
 
-> **Thông điệp cốt lõi:** Cache dữ liệu được truy cập lại đủ nhiều, có nguồn tái tạo, độ mới có thể quản lý và giá trị giảm chi phí nguồn lớn hơn chi phí bộ nhớ. Đặt SLO theo **toàn bộ request** và kiểm tra cả cache hit, miss, cold start, lỗi Redis; một cache hit nhanh không tự đảm bảo p99 của hệ thống.
+> **Core takeaway:** Cache data that is reused frequently enough, has a recreatable origin, manageable freshness bounds, and delivers origin-cost savings greater than memory cost. Set SLOs on **all requests** and test cache hits, misses, cold starts, and Redis failures; a fast cache hit alone does not guarantee system p99.

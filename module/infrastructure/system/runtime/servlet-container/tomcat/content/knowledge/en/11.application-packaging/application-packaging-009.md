@@ -1,65 +1,65 @@
-# Chọn context path và ứng dụng ROOT
+# Choosing a Context Path and the ROOT Application
 
-Khi triển khai một ứng dụng web lên Apache Tomcat, một quyết định quan trọng là ứng dụng sẽ được truy cập qua URL nào. Tomcat gọi phần đường dẫn dùng để chọn một web application là **context path**. Một ứng dụng có thể được đặt dưới một đường dẫn như `/shop`, hoặc trở thành ứng dụng mặc định của một virtual host thông qua **ROOT context**.
+When deploying a web application to Apache Tomcat, an important decision is the URL under which the application will be accessed. Tomcat calls the path prefix used to select a web application the **context path**. An application can be placed under a path such as `/shop`, or serve as the default application of a virtual host through the **ROOT context**.
 
-Việc chọn đúng context path ảnh hưởng đến URL public, servlet mapping, redirect, cookie session, reverse proxy và cách Tomcat tìm ứng dụng từ WAR hoặc thư mục đã giải nén. Tomcat thường suy ra context path từ tên file triển khai, vì vậy cần hiểu quy tắc đặt tên trước khi đưa WAR vào appBase.
+Choosing the right context path affects public URLs, servlet mappings, redirects, session cookies, reverse proxies, and how Tomcat locates the application from a WAR or exploded directory. Tomcat typically derives the context path from the deployment filename, so you must understand the naming rules before placing a WAR into appBase.
 
-## 1. Context và context path là gì?
+## 1. What Are Context and Context Path?
 
-### 1.1. Context đại diện cho một web application
+### 1.1. A Context Represents a Web Application
 
-Trong kiến trúc Catalina, mỗi web application chạy trong một Context. Context quản lý cấu hình và tài nguyên của ứng dụng như:
+In Catalina's architecture, each web application runs inside a Context. The Context manages the application's configuration and resources, such as:
 
 - Web application class loader.
-- Servlet, Filter và Listener.
+- Servlets, Filters, and Listeners.
 - ServletContext.
 - Session manager.
-- Tài nguyên JNDI và các cấu hình riêng của ứng dụng.
-- Document base chứa nội dung web application.
+- JNDI resources and application-specific configurations.
+- Document base containing the web application's contents.
 
-Context là khái niệm ở phía Tomcat. Một ứng dụng Java web có thể được đóng gói thành WAR hoặc triển khai dưới dạng thư mục đã giải nén.
+Context is a Tomcat-side concept. A Java web application can be packaged as a WAR or deployed as an exploded directory.
 
-### 1.2. Context path xác định ứng dụng từ request URI
+### 1.2. Context Path Identifies the Application from the Request URI
 
-Tomcat chọn Host theo thông tin host của request, sau đó chọn Context phù hợp dựa trên context path. Trong một Host, Tomcat so khớp prefix dài nhất phù hợp với request URI.
+Tomcat selects a Host based on the request's host information, then selects the matching Context based on the context path. Within a Host, Tomcat matches the longest prefix corresponding to the request URI.
 
-Ví dụ có ba ứng dụng:
+For example, suppose there are three applications:
 
-| Ứng dụng | Context path | URL ví dụ |
+| Application | Context Path | Example URL |
 |---|---|---|
-| Cửa hàng | `/shop` | `https://example.com/shop/products` |
-| Quản trị | `/admin` | `https://example.com/admin/users` |
-| Trang mặc định | Chuỗi rỗng | `https://example.com/` |
+| Storefront | `/shop` | `https://example.com/shop/products` |
+| Administration | `/admin` | `https://example.com/admin/users` |
+| Default site | Empty string | `https://example.com/` |
 
-Với request `/shop/products/42`, Tomcat chọn Context `/shop`. Phần đường dẫn còn lại được xử lý bên trong ứng dụng theo servlet mapping, filter mapping và các quy tắc web application.
+For the request `/shop/products/42`, Tomcat selects the `/shop` Context. The remaining path portion is handled inside the application according to servlet mappings, filter mappings, and web application rules.
 
-Nếu có Context `/shop` và `/shop/api`, request `/shop/api/orders` được chọn vào Context `/shop/api` vì đây là prefix cụ thể hơn.
+If both `/shop` and `/shop/api` Contexts exist, a request to `/shop/api/orders` is routed to the `/shop/api` Context because it is a more specific prefix.
 
-### 1.3. Context path khác servlet mapping
+### 1.3. Context Path Differs from Servlet Mapping
 
-Context path chọn web application. Servlet mapping chọn servlet bên trong web application.
+The context path selects the web application. The servlet mapping selects the servlet inside the web application.
 
-Ví dụ:
+For example:
 
 - Context path: `/shop`
 - Servlet mapping: `/orders/*`
-- URL đầy đủ: `/shop/orders/123`
+- Full URL: `/shop/orders/123`
 
-Nếu ứng dụng là ROOT context, context path có giá trị chuỗi rỗng. Cùng servlet mapping `/orders/*` sẽ nhận URL `/orders/123`.
+If the application is the ROOT context, the context path is an empty string. The same servlet mapping `/orders/*` receives the URL `/orders/123`.
 
-Không nhầm context path với:
+Do not confuse the context path with:
 
-- Tên WAR.
-- Tên servlet.
-- Welcome file như index.html.
-- Đường dẫn thư mục chứa source code.
-- Prefix URL mà reverse proxy tự thêm vào.
+- The WAR filename.
+- The servlet name.
+- Welcome files such as index.html.
+- The filesystem directory path containing source code.
+- A URL prefix added externally by a reverse proxy.
 
-### 1.4. ROOT context có nghĩa gì?
+### 1.4. What Does the ROOT Context Mean?
 
-ROOT là tên đặc biệt Tomcat dùng cho web application mặc định của một Host. Context path của ứng dụng này là chuỗi rỗng. Context mặc định nhận các request không khớp context path cụ thể nào khác trong cùng Host.
+ROOT is the special name Tomcat uses for the default web application of a Host. The context path of this application is an empty string. The default context handles requests that do not match any other specific context path within the same Host.
 
-Ví dụ:
+For example:
 
 ~~~text
 https://example.com/          -> ROOT context
@@ -67,27 +67,27 @@ https://example.com/shop      -> /shop context
 https://example.com/admin     -> /admin context
 ~~~
 
-Trong cấu hình và API, context path của ROOT là chuỗi rỗng `""`. Trên URL, người dùng vẫn truy cập bằng dấu `/` ở root của website.
+In configuration and APIs, the context path of ROOT is the empty string `""`. In URLs, users still access it via `/` at the root of the website.
 
-ROOT context chỉ là ứng dụng mặc định của một Host cụ thể. Nếu Tomcat có nhiều virtual host, mỗi Host có thể có ROOT application riêng.
+The ROOT context is only the default application of a particular Host. If Tomcat has multiple virtual hosts, each Host can have its own ROOT application.
 
-## 2. Tomcat ánh xạ tên WAR thành context path
+## 2. How Tomcat Maps WAR Names to Context Paths
 
-### 2.1. Quy tắc đặt tên cơ bản
+### 2.1. Basic Naming Rules
 
-Khi Host triển khai ứng dụng từ appBase bằng deployOnStartup hoặc autoDeploy, Tomcat suy ra context path từ tên file WAR hoặc tên thư mục.
+When a Host deploys applications from appBase via deployOnStartup or autoDeploy, Tomcat derives the context path from the WAR filename or directory name.
 
-| Tên trong appBase | Context path |
+| Name in appBase | Context Path |
 |---|---|
 | `shop.war` | `/shop` |
 | `shop/` | `/shop` |
 | `admin.war` | `/admin` |
-| `ROOT.war` | Chuỗi rỗng |
-| `ROOT/` | Chuỗi rỗng |
+| `ROOT.war` | Empty string |
+| `ROOT/` | Empty string |
 
-Tên `ROOT` phải viết hoa. Tên file WAR không cần chứa context path dưới dạng một thuộc tính riêng.
+The name `ROOT` must be uppercase. The WAR filename does not need to store the context path as a separate attribute.
 
-Ví dụ appBase mặc định:
+Default appBase example:
 
 ~~~text
 $CATALINA_BASE/
@@ -97,19 +97,19 @@ $CATALINA_BASE/
     └── admin.war
 ~~~
 
-Tomcat sẽ triển khai ba ứng dụng tương ứng với ROOT, `/shop` và `/admin`, nếu cấu hình Host cho phép deploy các ứng dụng đó.
+Tomcat will deploy three applications corresponding to ROOT, `/shop`, and `/admin`, provided the Host configuration permits deploying those applications.
 
-### 2.2. Context path nhiều cấp
+### 2.2. Multi-Level Context Paths
 
-Tomcat dùng ký tự `#` trong tên file để biểu diễn dấu `/` bên trong context path.
+Tomcat uses the `#` character in filenames to represent `/` inside a context path.
 
-| Tên file hoặc thư mục | Context path |
+| Filename or Directory Name | Context Path |
 |---|---|
 | `company#portal.war` | `/company/portal` |
 | `api#v1.war` | `/api/v1` |
 | `department#reports.war` | `/department/reports` |
 
-Ví dụ:
+For example:
 
 ~~~text
 webapps/
@@ -117,20 +117,20 @@ webapps/
 └── api#v1.war
 ~~~
 
-Các URL tương ứng:
+Corresponding URLs:
 
 ~~~text
 https://example.com/company/portal/
 https://example.com/api/v1/
 ~~~
 
-Không tạo thư mục lồng nhau `company/portal` trong appBase để biểu diễn context path nhiều cấp. Theo quy tắc triển khai Tomcat, phần `/` bên trong context path được mã hóa thành `#` trong base file name.
+Do not create nested directories `company/portal` inside appBase to represent a multi-level context path. Per Tomcat's deployment naming rules, `/` inside a context path is encoded as `#` in the base filename.
 
-### 2.3. Tên file ROOT là trường hợp đặc biệt
+### 2.3. The ROOT Filename Is a Special Case
 
-Nếu muốn ứng dụng nhận request ở root của Host, hãy dùng tên chính xác `ROOT.war` hoặc thư mục `ROOT`.
+If you want an application to receive requests at the root of a Host, use the exact name `ROOT.war` or directory `ROOT`.
 
-Ví dụ:
+For example:
 
 ~~~text
 webapps/
@@ -139,19 +139,19 @@ webapps/
 └── docs.war
 ~~~
 
-Kết quả:
+Result:
 
-- `ROOT.war` xử lý `/`.
-- `shop.war` xử lý `/shop`.
-- `docs.war` xử lý `/docs`.
+- `ROOT.war` handles `/`.
+- `shop.war` handles `/shop`.
+- `docs.war` handles `/docs`.
 
-Tên `root.war`, `Root.war` hoặc `default.war` không biểu thị ROOT theo quy tắc tên đặc biệt. Chúng có thể được suy ra thành các context path khác tùy tên file.
+Names like `root.war`, `Root.war`, or `default.war` do not denote ROOT under the special naming rule. They will be derived into other context paths based on the filename.
 
-### 2.4. Quy tắc tên có phiên bản
+### 2.4. Versioned Naming Rules
 
-Tomcat hỗ trợ parallel deployment bằng cách thêm dấu phân cách `##` và một version identifier vào tên ứng dụng.
+Tomcat supports parallel deployment by appending the `##` delimiter and a version identifier to the application name.
 
-Ví dụ:
+For example:
 
 ~~~text
 webapps/
@@ -160,36 +160,36 @@ webapps/
 └── catalog##003.war
 ~~~
 
-Cả ba WAR có cùng context path `/catalog` nhưng có context version khác nhau. Tomcat có thể giữ nhiều phiên bản cùng triển khai trong thời gian chuyển đổi, tùy session và cấu hình Host.
+All three WARs share the same `/catalog` context path while having distinct context versions. Tomcat can keep multiple versions deployed simultaneously during transition periods, depending on sessions and Host configuration.
 
-Một số ví dụ khác:
+Additional examples:
 
-| Tên file | Context path | Version |
+| Filename | Context Path | Version |
 |---|---|---|
 | `catalog##001.war` | `/catalog` | `001` |
 | `catalog##002.war` | `/catalog` | `002` |
-| `ROOT##2026-11.war` | Chuỗi rỗng | `2026-11` |
+| `ROOT##2026-11.war` | Empty string | `2026-11` |
 | `api#v1##003.war` | `/api/v1` | `003` |
 
-Version được xử lý như chuỗi ký tự. Nếu dùng version dạng số, nên zero-pad để thứ tự so sánh theo chuỗi phù hợp với thứ tự mong muốn. Ví dụ `002` và `011` rõ ràng hơn `2` và `11` khi sắp xếp theo chuỗi.
+Versions are evaluated as character strings. If using numeric versions, zero-pad them so lexicographical string comparison matches the intended ordering. For example, `002` and `011` sort more predictably than `2` and `11` under string ordering.
 
-Tomcat có thể định tuyến request tới phiên bản ứng dụng phù hợp theo session hiện có; request không có session phù hợp được xử lý theo phiên bản mới nhất theo quy tắc parallel deployment. Thuộc tính Host `undeployOldVersions` có thể được dùng để dọn các phiên bản cũ khi không còn được sử dụng.
+Tomcat can route requests to the matching application version based on an existing session; requests without a matching session are handled by the latest version per parallel deployment rules. The Host attribute `undeployOldVersions` can be used to clean up older versions once they are no longer in use.
 
-Parallel deployment không phải cơ chế thay thế cho quy trình phát hành và rollback. Cần kiểm thử tương thích session, cookie, dữ liệu database và khả năng chạy song song giữa hai phiên bản.
+Parallel deployment is not a substitute for release and rollback procedures. Test session compatibility, cookies, database data, and coexistence between the two versions.
 
-## 3. Triển khai ROOT application
+## 3. Deploying the ROOT Application
 
-### 3.1. Dùng ROOT.war trong appBase
+### 3.1. Using ROOT.war in appBase
 
-Cách đơn giản là đặt WAR tên ROOT.war trong appBase của Host.
+The simplest approach is placing a WAR named ROOT.war in the Host's appBase.
 
-Ví dụ:
+For example:
 
 ~~~text
 $CATALINA_BASE/webapps/ROOT.war
 ~~~
 
-Nếu Host mặc định có appBase là `$CATALINA_BASE/webapps`, Tomcat có thể tự triển khai WAR này khi deployOnStartup hoặc autoDeploy được bật.
+If the default Host has appBase `$CATALINA_BASE/webapps`, Tomcat can automatically deploy this WAR when deployOnStartup or autoDeploy is enabled.
 
 URL:
 
@@ -197,17 +197,17 @@ URL:
 http://localhost:8080/
 ~~~
 
-Nếu ứng dụng có servlet mapping `/home`, URL sẽ là:
+If the application has servlet mapping `/home`, the URL will be:
 
 ~~~text
 http://localhost:8080/home
 ~~~
 
-Context path của ROOT vẫn là chuỗi rỗng. `/home` là đường dẫn bên trong ứng dụng.
+The context path of ROOT remains the empty string. `/home` is a path inside the application.
 
-### 3.2. Dùng thư mục ROOT đã giải nén
+### 3.2. Using an Exploded ROOT Directory
 
-Có thể triển khai trực tiếp thư mục:
+You can deploy a directory directly:
 
 ~~~text
 $CATALINA_BASE/webapps/ROOT/
@@ -220,27 +220,27 @@ $CATALINA_BASE/webapps/ROOT/
 └── META-INF/
 ~~~
 
-Cách này thường hữu ích khi phát triển hoặc khi quy trình triển khai quản lý thư mục đã giải nén.
+This approach is often useful during development or when a deployment workflow manages exploded directories.
 
-Nếu Host bật unpackWARs, Tomcat có thể giải nén ROOT.war thành thư mục ROOT. Tùy cấu hình, ứng dụng có thể chạy trực tiếp từ WAR hoặc từ thư mục đã unpack.
+If the Host enables unpackWARs, Tomcat can unpack ROOT.war into the ROOT directory. Depending on configuration, the application can run directly from the WAR or from the unpacked directory.
 
-Không chỉnh sửa thư mục được Tomcat tự giải nén trong lúc ứng dụng đang chạy như một phương pháp phát hành. Hãy tạo artifact mới, triển khai theo quy trình rõ ràng và để Tomcat quản lý document base.
+Do not edit a directory unpacked by Tomcat while the application is running as a release method. Build a new artifact, deploy through an explicit process, and let Tomcat manage the document base.
 
-### 3.3. Thay ứng dụng ROOT mặc định
+### 3.3. Replacing the Default ROOT Application
 
-Một bản cài Tomcat có thể đã có ứng dụng ROOT mẫu trong webapps. Khi muốn dùng ROOT.war của mình, cần kiểm tra:
+A Tomcat installation may already include a sample ROOT application in webapps. When replacing it with your own ROOT.war, check:
 
-- Có thư mục `webapps/ROOT` cũ không.
-- Có `webapps/ROOT.war` cũ không.
-- Có Context descriptor `conf/Catalina/localhost/ROOT.xml` không.
-- Host có đang dùng appBase khác không.
-- Có deployment nào khác đã chiếm context path rỗng không.
+- Whether an old `webapps/ROOT` directory exists.
+- Whether an old `webapps/ROOT.war` exists.
+- Whether a Context descriptor `conf/Catalina/localhost/ROOT.xml` exists.
+- Whether the Host uses a different appBase.
+- Whether another deployment already occupies the empty context path.
 
-Không nên chép đè hoặc xóa trực tiếp dữ liệu đang chạy mà chưa xác định ứng dụng nào sở hữu Context. Sao lưu và triển khai theo quy trình vận hành của instance.
+Do not overwrite or delete live data directly without confirming which application owns the Context. Back up and deploy according to the instance's operational procedure.
 
-### 3.4. ROOT của từng virtual host là độc lập
+### 3.4. Each Virtual Host's ROOT Is Independent
 
-Một Tomcat có thể cấu hình nhiều Host:
+A single Tomcat instance can configure multiple Hosts:
 
 ~~~xml
 <Engine name="Catalina" defaultHost="www.example.com">
@@ -258,7 +258,7 @@ Một Tomcat có thể cấu hình nhiều Host:
 </Engine>
 ~~~
 
-Mỗi Host có appBase và bộ Context riêng. Có thể triển khai:
+Each Host has its own appBase and set of Contexts. You can deploy:
 
 ~~~text
 webapps/
@@ -268,17 +268,17 @@ webapps/
     └── ROOT.war
 ~~~
 
-Khi request có Host header `www.example.com`, Tomcat chọn Host tương ứng rồi dùng ROOT của Host đó. Request tới `api.example.com` có thể được xử lý bởi ROOT khác.
+When a request arrives with Host header `www.example.com`, Tomcat selects the matching Host and uses that Host's ROOT. Requests to `api.example.com` can be served by the other ROOT.
 
-Nếu request Host header không khớp Host nào, Tomcat sử dụng defaultHost theo cấu hình Engine. Vì vậy, cần kiểm tra defaultHost và DNS/Host header khi thấy ứng dụng ROOT không đúng được hiển thị.
+If the request Host header matches no Host, Tomcat falls back to the Engine's configured defaultHost. Therefore, inspect defaultHost and DNS/Host headers if the wrong ROOT application appears.
 
-## 4. appBase, docBase và vị trí triển khai
+## 4. appBase, docBase, and Deployment Locations
 
-### 4.1. appBase là nơi Host tìm ứng dụng
+### 4.1. appBase Is Where the Host Looks for Applications
 
-Mỗi Host có thuộc tính appBase. Giá trị mặc định thường là `webapps`, được phân giải tương đối với CATALINA_BASE.
+Each Host has an appBase attribute. The default value is typically `webapps`, resolved relative to CATALINA_BASE.
 
-Ví dụ:
+For example:
 
 ~~~xml
 <Host name="www.example.com"
@@ -288,27 +288,27 @@ Ví dụ:
       unpackWARs="true" />
 ~~~
 
-Trong ví dụ, Tomcat tìm WAR và thư mục ứng dụng dưới:
+In this example, Tomcat searches for WARs and application directories under:
 
 ~~~text
 $CATALINA_BASE/webapps/www/
 ~~~
 
-appBase là thư mục triển khai của Host. Không đặt file log, backup, source code không liên quan hoặc file upload của người dùng vào appBase.
+appBase is the Host's deployment directory. Do not put log files, backups, unrelated source code, or user-uploaded files into appBase.
 
-### 4.2. docBase là document base của một Context
+### 4.2. docBase Is the Document Base of a Context
 
-docBase chỉ tới WAR hoặc thư mục chứa web application thực tế. Với ứng dụng triển khai từ appBase, Tomcat có thể suy ra docBase từ file WAR hoặc thư mục.
+docBase points to the WAR or directory holding the actual web application. For applications deployed from appBase, Tomcat derives docBase from the WAR file or directory.
 
-Không cần thêm một Context thủ công chỉ để trỏ tới WAR đã nằm trong appBase và đã được Tomcat tự phát hiện.
+There is no need to manually add a Context just to point to a WAR already sitting in appBase and auto-discovered by Tomcat.
 
-Nếu khai báo docBase trong Context descriptor, cần hiểu quy tắc vị trí và tránh triển khai trùng. Đặc biệt, không đặt docBase của một Context trùng với chính appBase của Host.
+If declaring docBase inside a Context descriptor, understand location rules and avoid duplicate deployments. In particular, never set a Context's docBase equal to the Host's own appBase.
 
-### 4.3. Khi cần context path khác tên file
+### 4.3. When You Need a Context Path Different from the Filename
 
-Thông thường, nên đặt tên WAR theo context path mong muốn. Nếu cần một context path không liên quan đến tên WAR, Tomcat khuyến nghị đặt WAR hoặc thư mục ứng dụng ngoài appBase và dùng Context descriptor bên ngoài có docBase trỏ tới vị trí đó.
+Normally, name the WAR after the desired context path. When you need a context path unrelated to the WAR filename, Tomcat recommends placing the WAR or application directory outside appBase and using an external Context descriptor whose docBase points to that location.
 
-Ví dụ:
+For example:
 
 ~~~text
 $CATALINA_BASE/
@@ -321,68 +321,68 @@ $CATALINA_BASE/
         └── storefront.war
 ~~~
 
-Nội dung `storefront.xml`:
+Contents of `storefront.xml`:
 
 ~~~xml
 <Context docBase="/srv/tomcat/external-apps/release-2026/storefront.war">
 </Context>
 ~~~
 
-Tên descriptor `storefront.xml` quyết định context path `/storefront`. docBase chỉ tới WAR thực tế.
+The descriptor filename `storefront.xml` determines the `/storefront` context path. docBase points to the actual WAR.
 
-Đường dẫn trên là ví dụ Linux. Trên Windows, dùng đường dẫn tuyệt đối hợp lệ theo môi trường và bảo đảm tài khoản chạy Tomcat có quyền đọc.
+The path above is a Linux example. On Windows, use a valid absolute path for the environment and ensure the account running Tomcat has read permissions.
 
-Nếu app nằm trong appBase và được autoDeploy, không tùy tiện dùng tên descriptor khác để ánh xạ lại cùng WAR. Điều này có thể gây double deployment hoặc lỗi context path trùng.
+If an app resides in appBase with autoDeploy active, do not arbitrarily create a descriptor with a different name pointing to the same WAR. Doing so can cause double deployment or duplicate context path errors.
 
-### 4.4. Không lạm dụng Context trong server.xml
+### 4.4. Do Not Overuse Context Elements in server.xml
 
-Có thể khai báo Context trực tiếp trong server.xml, nhưng đây không phải cách khuyến nghị cho cấu hình ứng dụng thông thường. Cấu hình đó gắn ứng dụng với cấu hình khởi động của Server và khiến thay đổi Context thường cần restart Tomcat.
+You can declare Contexts directly in server.xml, but this is not recommended for standard application configuration. Doing so couples the application to Server startup configuration and generally requires restarting Tomcat for Context changes.
 
-Các lựa chọn thường dễ quản lý hơn:
+Easier-to-manage options include:
 
-- WAR hoặc thư mục trong appBase.
-- Context descriptor trong `conf/[engine]/[host]/`.
-- META-INF/context.xml bên trong ứng dụng nếu chính sách Host cho phép.
+- A WAR or directory in appBase.
+- A Context descriptor in `conf/[engine]/[host]/`.
+- META-INF/context.xml inside the application if Host policy permits.
 
-Thuộc tính path của Context chỉ nên được đặt khi khai báo Context tĩnh trong server.xml. Ngay cả khi khai báo tĩnh, không đặt path nếu docBase nằm trong appBase và Host vẫn bật deployOnStartup hoặc autoDeploy, vì có thể gây double deployment. Với Context descriptor bên ngoài hoặc META-INF/context.xml, Tomcat suy ra path từ tên file triển khai hoặc tên descriptor.
+The Context path attribute should only be set when declaring a static Context inside server.xml. Even for static declarations, do not set path if docBase is inside appBase while the Host still has deployOnStartup or autoDeploy enabled, as this can cause double deployment. For external Context descriptors or META-INF/context.xml, Tomcat derives path from the deployment filename or descriptor filename.
 
-## 5. Context descriptor và cách đặt tên
+## 5. Context Descriptors and Naming
 
-### 5.1. Vị trí Context descriptor bên ngoài
+### 5.1. External Context Descriptor Location
 
-Vị trí phổ biến:
+Common location:
 
 ~~~text
 $CATALINA_BASE/conf/[engine-name]/[host-name]/[base-name].xml
 ~~~
 
-Với Engine mặc định Catalina và Host localhost:
+With the default Engine Catalina and Host localhost:
 
 ~~~text
 $CATALINA_BASE/conf/Catalina/localhost/
 ~~~
 
-Ví dụ:
+For example:
 
-| Descriptor | Context path |
+| Descriptor | Context Path |
 |---|---|
 | `shop.xml` | `/shop` |
 | `company#portal.xml` | `/company/portal` |
-| `ROOT.xml` | Chuỗi rỗng |
+| `ROOT.xml` | Empty string |
 | `shop##002.xml` | `/shop`, version `002` |
-| `ROOT##002.xml` | Chuỗi rỗng, version `002` |
+| `ROOT##002.xml` | Empty string, version `002` |
 
-Tên file descriptor xác định context name/path và version theo cùng quy tắc đặt tên của WAR.
+The descriptor filename determines context name/path and version under the same naming rules as WAR files.
 
-### 5.2. META-INF/context.xml bên trong WAR
+### 5.2. META-INF/context.xml Inside a WAR
 
-Ứng dụng có thể chứa descriptor riêng cho Tomcat:
+An application can contain a Tomcat-specific descriptor:
 
 ~~~text
 META-INF/context.xml
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~xml
 <Context>
@@ -390,29 +390,29 @@ Ví dụ:
 </Context>
 ~~~
 
-Descriptor này chứa cấu hình Tomcat-specific của Context, chẳng hạn Manager, Resource hoặc các thuộc tính vận hành phù hợp. Nó không phải nơi đặt context path khi triển khai tự động; context path vẫn được suy ra từ tên WAR/thư mục hoặc descriptor bên ngoài.
+This descriptor contains Tomcat-specific Context configuration, such as Manager, Resource, or relevant operational attributes. It is not the place to set the context path during automatic deployment; the context path is still derived from the WAR/directory name or external descriptor.
 
-Không đưa mật khẩu, token hoặc secret trực tiếp vào WAR nếu artifact được chia sẻ qua registry hoặc môi trường build. Dùng secret management hoặc cấu hình ngoài với quyền truy cập phù hợp.
+Do not embed passwords, tokens, or secrets directly inside the WAR if the artifact is shared across registries or build environments. Use secret management or external configuration with appropriate access controls.
 
-### 5.3. deployXML và chính sách bảo mật
+### 5.3. deployXML and Security Policy
 
-Host có thuộc tính deployXML để kiểm soát việc Tomcat có chấp nhận Context XML descriptor được triển khai từ appBase hay không.
+Host has the deployXML attribute to control whether Tomcat accepts Context XML descriptors deployed from appBase.
 
-Trong môi trường mà người dùng không đáng tin cậy có thể đưa WAR lên server, cần cân nhắc tắt deployXML. Điều này hạn chế khả năng ứng dụng cung cấp Context descriptor tùy ý, đặc biệt các cấu hình có thể trỏ tới tài nguyên ngoài appBase.
+In environments where untrusted users can upload WARs to the server, consider disabling deployXML. This limits an application's ability to supply arbitrary Context descriptors, especially configs that could point to resources outside appBase.
 
-Chính sách triển khai cần xét cả quyền ghi appBase, quyền quản trị Manager và quyền sửa cấu hình dưới CATALINA_BASE/conf. Không cấp quyền ghi các thư mục cấu hình Tomcat cho tài khoản build hoặc người dùng ứng dụng.
+Deployment policy must also account for write permissions on appBase, Manager admin privileges, and permissions to edit configurations under CATALINA_BASE/conf. Do not grant write permissions on Tomcat configuration directories to build accounts or application users.
 
-## 6. autoDeploy, deployOnStartup và unpackWARs
+## 6. autoDeploy, deployOnStartup, and unpackWARs
 
-Ba thuộc tính Host ảnh hưởng cách ứng dụng được triển khai.
+Three Host attributes govern how applications are deployed.
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| deployOnStartup | Quét và triển khai các ứng dụng có trong appBase khi Host khởi động |
-| autoDeploy | Theo dõi appBase và triển khai hoặc cập nhật ứng dụng khi có thay đổi trong lúc Tomcat đang chạy |
-| unpackWARs | Giải nén WAR thành thư mục khi triển khai |
+| deployOnStartup | Scans and deploys applications found in appBase when the Host starts |
+| autoDeploy | Monitors appBase and deploys or updates applications on changes while Tomcat is running |
+| unpackWARs | Unpacks WARs into directories upon deployment |
 
-Ví dụ:
+For example:
 
 ~~~xml
 <Host name="localhost"
@@ -422,41 +422,41 @@ Ví dụ:
       unpackWARs="true" />
 ~~~
 
-Với cấu hình này, Tomcat triển khai các ứng dụng tìm thấy trong appBase khi khởi động, theo dõi thay đổi trong appBase và giải nén WAR.
+With this configuration, Tomcat deploys applications found in appBase at startup, monitors changes in appBase, and unpacks WARs.
 
-### 6.1. autoDeploy có thể tạo ra deployment ngoài dự kiến
+### 6.1. autoDeploy Can Trigger Unexpected Deployments
 
-Khi autoDeploy bật, việc copy một file WAR vào appBase có thể kích hoạt triển khai ngay. Copy file chưa hoàn chỉnh hoặc thay file theo cách không nguyên tử có thể khiến Tomcat đọc artifact ở trạng thái chưa hoàn tất.
+When autoDeploy is enabled, copying a WAR file into appBase can trigger deployment immediately. Partial file copies or non-atomic file replacements can cause Tomcat to read an incomplete artifact.
 
-Trong production, hãy:
+In production, you should:
 
-- Upload artifact tới thư mục staging nằm ngoài appBase.
-- Kiểm tra checksum và quyền file.
-- Chuyển artifact hoàn chỉnh vào appBase bằng thao tác rename nguyên tử khi filesystem hỗ trợ.
-- Theo dõi log deploy và trạng thái Context.
-- Tránh chỉnh sửa WAR hoặc thư mục exploded đang được phục vụ.
+- Upload the artifact to a staging directory outside appBase.
+- Verify checksums and file permissions.
+- Move the complete artifact into appBase via an atomic rename operation when supported by the filesystem.
+- Monitor deploy logs and Context state.
+- Avoid editing a live WAR or exploded directory serving requests.
 
-Nếu quy trình release cần kiểm soát chặt, có thể cân nhắc tắt autoDeploy và thực hiện deploy theo lịch hoặc qua công cụ quản trị đã được bảo vệ.
+If release processes demand strict control, consider disabling autoDeploy and performing scheduled deploys or deploying through secured management tools.
 
-### 6.2. WAR và exploded directory
+### 6.2. WAR vs. Exploded Directory
 
-| Cách triển khai | Đặc điểm |
+| Deployment Method | Characteristics |
 |---|---|
-| WAR trực tiếp | Artifact gọn, dễ checksum và phát hành; Tomcat đọc nội dung từ archive |
-| Exploded directory | Có thể xem và kiểm tra file trực tiếp; phù hợp một số workflow phát triển |
-| WAR với unpackWARs=true | Tomcat tạo thư mục giải nén để chạy ứng dụng theo cấu hình |
+| Direct WAR | Compact artifact, easy to checksum and distribute; Tomcat reads contents from the archive |
+| Exploded directory | Files can be viewed and inspected directly; suits certain development workflows |
+| WAR with unpackWARs=true | Tomcat creates an unpacked directory to run the application per configuration |
 
-Không chỉnh sửa thư mục exploded do Tomcat quản lý trong lúc chạy để phát hành từng class hoặc JSP. Việc cập nhật một phần có thể tạo trạng thái hỗn hợp giữa phiên bản cũ và mới.
+Do not edit Tomcat-managed exploded directories at runtime to release individual classes or JSPs. Partial updates can create a mixed state of old and new versions.
 
-Nếu ứng dụng được triển khai trực tiếp từ WAR mà không unpack, lệnh reload không hỗ trợ thay đổi nội dung WAR theo cách giống ứng dụng exploded; cần undeploy/deploy hoặc quy trình update tương ứng.
+If an application runs directly from a WAR without unpacking, reload commands do not support updating WAR contents the same way as exploded apps; an undeploy/deploy or matching update workflow is required.
 
-## 7. URL, redirect và liên kết trong ứng dụng
+## 7. URLs, Redirects, and Links Inside Applications
 
-### 7.1. Không hard-code context path
+### 7.1. Do Not Hardcode the Context Path
 
-Ứng dụng có thể được triển khai ở `/shop` trong môi trường này và ở ROOT trong môi trường khác. Nếu hard-code URL `/shop/orders`, khi chuyển sang ROOT các liên kết sẽ sai.
+An application may be deployed at `/shop` in one environment and at ROOT in another. Hardcoding `/shop/orders` breaks links when moved to ROOT.
 
-Trong servlet:
+In a servlet:
 
 ~~~java
 String contextPath = request.getContextPath();
@@ -465,28 +465,28 @@ String ordersUrl = contextPath + "/orders";
 response.sendRedirect(response.encodeRedirectURL(ordersUrl));
 ~~~
 
-`request.getContextPath()` trả về context path của ứng dụng hiện tại. Với ROOT context, giá trị là chuỗi rỗng.
+`request.getContextPath()` returns the context path of the current application. For the ROOT context, the value is the empty string.
 
-Trong JSP, dùng cơ chế tạo URL theo context path, ví dụ JSTL c:url:
+In JSP, use context-path-aware URL construction, such as JSTL c:url:
 
 ~~~jsp
 <c:url var="ordersUrl" value="/orders" />
 <a href="<c:url value='/orders' />">Orders</a>
 ~~~
 
-JSTL sẽ tạo URL phù hợp với context hiện tại. Với ứng dụng dùng framework, hãy dùng URL builder hoặc cơ chế link của framework để giữ tính độc lập với context path.
+JSTL generates URLs matching the current context. In framework-based applications, use the framework's URL builder or link helper to maintain context-path independence.
 
-### 7.2. Redirect phải giữ đúng context
+### 7.2. Redirects Must Preserve the Right Context
 
-Một redirect như:
+A redirect such as:
 
 ~~~java
 response.sendRedirect("/login");
 ~~~
 
-sẽ trỏ tới `/login` ở root của Host, không nhất thiết tới `/login` bên trong ứng dụng hiện tại.
+points to `/login` at the Host root, not necessarily to `/login` inside the current application.
 
-Nếu login thuộc chính ứng dụng `/shop`, hãy tạo URL:
+If login belongs to the `/shop` application itself, construct the URL as:
 
 ~~~java
 response.sendRedirect(
@@ -494,11 +494,11 @@ response.sendRedirect(
                 request.getContextPath() + "/login"));
 ~~~
 
-Đối với redirect tới domain khác hoặc URL tuyệt đối, cần kiểm tra scheme, host và port mà Tomcat nhìn thấy phía sau reverse proxy để tránh tạo URL sai.
+For redirects to another domain or absolute URLs, verify the scheme, host, and port Tomcat sees behind any reverse proxy to avoid generating broken URLs.
 
-### 7.3. Welcome file không quyết định ROOT context
+### 7.3. Welcome Files Do Not Define the ROOT Context
 
-Cấu hình welcome-file trong web.xml có thể xác định trang được chọn khi người dùng truy cập thư mục hoặc context root:
+welcome-file configuration in web.xml determines which page is selected when a user accesses a directory or context root:
 
 ~~~xml
 <welcome-file-list>
@@ -507,54 +507,54 @@ Cấu hình welcome-file trong web.xml có thể xác định trang được ch�
 </welcome-file-list>
 ~~~
 
-Welcome file chỉ quyết định tài nguyên mặc định bên trong Context. Nó không biến `/shop` thành ROOT và cũng không thay đổi context path.
+Welcome files only select the default resource inside a Context. They do not turn `/shop` into ROOT and do not change the context path.
 
-## 8. Session cookie và context path
+## 8. Session Cookies and Context Path
 
-### 8.1. Cookie path gắn với ứng dụng
+### 8.1. Cookie Path Is Bound to the Application
 
-Session cookie mặc định của Servlet thường là JSESSIONID. Cookie được gửi theo quy tắc Path của cookie.
+The default Servlet session cookie is typically JSESSIONID. Cookies are sent according to cookie Path rules.
 
-Tomcat mặc định dùng context path làm session cookie path nếu ứng dụng không cấu hình đường dẫn cookie riêng. Với ROOT context, context path là chuỗi rỗng; hãy kiểm tra header Set-Cookie thực tế của phiên bản Tomcat và cấu hình ứng dụng đang chạy thay vì giả định path được phát ra. Với ứng dụng `/shop`, cookie path mặc định thường gắn với `/shop`.
+Tomcat by default uses the context path as the session cookie path if the application does not configure a custom cookie path. For the ROOT context, the context path is an empty string; inspect the actual Set-Cookie header emitted by your Tomcat version and application config rather than assuming the emitted path. For the `/shop` application, the default cookie path typically matches `/shop`.
 
-Khi có nhiều ứng dụng trên một domain, hãy kiểm tra:
+When hosting multiple applications on one domain, verify:
 
-- Tên cookie session.
+- Session cookie name.
 - Cookie Path.
 - Cookie Domain.
-- Secure và HttpOnly.
-- SameSite theo luồng đăng nhập và điều hướng.
-- Chính sách SSO nếu các ứng dụng chia sẻ xác thực.
+- Secure and HttpOnly flags.
+- SameSite behavior across login and navigation flows.
+- SSO policy if applications share authentication.
 
-Không tùy tiện đặt cookie path `/` cho mọi ứng dụng. Việc mở rộng path có thể làm cookie được gửi tới các Context khác và tạo va chạm tên cookie.
+Do not arbitrarily set cookie path `/` for every application. Widening the path can cause cookies to be sent to other Contexts and produce cookie name collisions.
 
-### 8.2. ROOT context và cookie JSESSIONID
+### 8.2. ROOT Context and the JSESSIONID Cookie
 
-Nếu ROOT application dùng JSESSIONID với Path `/`, request tới `/shop` cũng có thể mang cookie này. Ứng dụng `/shop` có thể phát một cookie JSESSIONID khác với Path `/shop`.
+If the ROOT application uses JSESSIONID with Path `/`, requests to `/shop` may also carry this cookie. The `/shop` application might issue another JSESSIONID cookie with Path `/shop`.
 
-Browser có thể lưu nhiều cookie cùng tên nhưng khác Path. Server và proxy cần xử lý đúng header Cookie khi có các giá trị trùng tên. Nếu cấu hình cookie không nhất quán, người vận hành có thể gặp tình trạng session không ổn định hoặc khó debug.
+Browsers can store multiple cookies with the same name but different Paths. Servers and proxies must handle Cookie headers containing duplicate names correctly. Inconsistent cookie settings can lead to unstable sessions or hard-to-debug issues.
 
-Tomcat có thuộc tính Context `sessionCookieName` và `sessionCookiePath` để ghi đè tên và path cookie do ứng dụng đặt. Tránh cấu hình nhiều ứng dụng trên cùng Host cùng dùng `sessionCookiePath="/"` nếu không chủ ý chia sẻ session: Tomcat lưu ý các Context cùng cấu hình path này có thể dùng chung session ID sau khi một ứng dụng tạo session, kể cả khi session bị invalidate rồi tạo mới. Điều đó làm việc bảo vệ session fixation phức tạp hơn.
+Tomcat provides Context attributes `sessionCookieName` and `sessionCookiePath` to override application cookie names and paths. Avoid configuring multiple applications on the same Host to all use `sessionCookiePath="/"` unless intentionally sharing sessions: Tomcat notes that Contexts sharing this path configuration may reuse session IDs once one app creates a session, even if the session is invalidated and recreated. That complicates session fixation protection.
 
-Trong hệ thống nhiều web application trên cùng host, hãy kiểm tra cookie thực tế bằng browser developer tools hoặc curl, thay vì chỉ nhìn cấu hình.
+In multi-application setups on a single host, inspect actual cookies with browser developer tools or curl instead of relying only on configuration files.
 
-### 8.3. Context path và session khi parallel deployment
+### 8.3. Context Path and Sessions During Parallel Deployment
 
-Các phiên bản cùng context path có thể cần giữ session trong thời gian chuyển đổi. Tomcat có cơ chế chọn phiên bản ứng dụng dựa trên thông tin session và version. Không nên giả định mọi phiên bản đều chia sẻ cùng session state hoặc tương thích object trong session.
+Different versions sharing a context path may need to preserve sessions across transitions. Tomcat has mechanisms to select application versions based on session metadata and version IDs. Do not assume all versions share identical session state or compatible objects in the session.
 
-Nếu session chứa Java object được serialize, phiên bản mới có thể không đọc được object cũ khi class thay đổi. Hãy thiết kế session lưu dữ liệu ổn định, dùng shared session store phù hợp hoặc có kế hoạch buộc người dùng đăng nhập lại khi cần.
+If sessions store serialized Java objects, a newer version might fail to deserialize old objects when classes change. Design sessions to store stable data, use an appropriate shared session store, or plan to require re-authentication when necessary.
 
-## 9. Context path sau reverse proxy
+## 9. Context Path Behind a Reverse Proxy
 
-### 9.1. Context path nội bộ và public path có thể khác
+### 9.1. Internal Context Path and Public Path May Differ
 
-Một kiến trúc có thể công bố ứng dụng tại:
+An architecture may publish an application at:
 
 ~~~text
 https://example.com/portal/
 ~~~
 
-nhưng proxy chuyển request tới Tomcat với context path `/app`.
+while the proxy forwards requests to Tomcat with context path `/app`.
 
 ~~~text
 Client
@@ -570,108 +570,108 @@ Tomcat
   Servlet mapping /orders
 ~~~
 
-Trong ví dụ, Tomcat nhìn thấy request `/app/orders`, còn client nhìn thấy `/portal/orders`.
+In this example, Tomcat sees `/app/orders`, whereas the client sees `/portal/orders`.
 
-Nếu proxy rewrite path, cần xử lý cả chiều response:
+If the proxy rewrites paths, you must handle the response direction as well:
 
-- Redirect Location.
-- Cookie Path.
-- URL tuyệt đối trong HTML.
-- OAuth callback URL.
-- Link trong email.
-- WebSocket endpoint.
-- API endpoint và CORS configuration.
+- Redirect Location headers.
+- Cookie Paths.
+- Absolute URLs in HTML.
+- OAuth callback URLs.
+- Links in emails.
+- WebSocket endpoints.
+- API endpoints and CORS configuration.
 
-Không mặc định Tomcat tự biết public prefix mà proxy đã loại bỏ.
+Do not assume Tomcat automatically knows about a public prefix stripped by the proxy.
 
-### 9.2. Proxy headers không tự thay đổi context path
+### 9.2. Proxy Headers Do Not Change Context Path Automatically
 
-Các header như Host, X-Forwarded-Proto hoặc Forwarded có thể cung cấp thông tin public host/scheme khi Tomcat được cấu hình xử lý qua RemoteIpValve hoặc cơ chế tương ứng.
+Headers like Host, X-Forwarded-Proto, or Forwarded can supply public host/scheme information when Tomcat is configured to process them via RemoteIpValve or a comparable mechanism.
 
-Chúng không tự đổi context path của ứng dụng. Nếu proxy thêm hoặc bỏ prefix, phải cấu hình rewrite/forwarding nhất quán ở proxy và ứng dụng.
+They do not automatically alter the application's context path. If a proxy adds or strips prefixes, rewrite/forwarding rules must be configured consistently across both proxy and application.
 
-Không tin forwarded header do client gửi trực tiếp. Chỉ chấp nhận header từ proxy đáng tin cậy đã được giới hạn bằng cấu hình network và Valve phù hợp.
+Do not trust forwarded headers sent directly by clients. Accept such headers only from trusted proxies restricted via network controls and appropriate Valve settings.
 
-### 9.3. Kiểm tra redirect và cookie sau proxy
+### 9.3. Verifying Redirects and Cookies Behind a Proxy
 
-Sau khi triển khai context path phía sau proxy, hãy kiểm tra:
+After deploying a context path behind a proxy, verify:
 
-1. Request public có được rewrite tới đúng Context không?
-2. Redirect có giữ public path không?
-3. Cookie Path có phù hợp với public path không?
-4. Absolute URL có dùng HTTPS và hostname public không?
-5. Link static asset có chứa context path nội bộ không?
-6. Callback của OAuth/SAML có đúng URL đã đăng ký không?
-7. WebSocket hoặc SSE có hoạt động qua proxy không?
+1. Are public requests rewritten to the right Context?
+2. Do redirects preserve the public path?
+3. Do Cookie Paths match the public path?
+4. Do absolute URLs use HTTPS and the public hostname?
+5. Do static asset links leak internal context paths?
+6. Do OAuth/SAML callbacks match registered URLs?
+7. Do WebSockets or SSE work through the proxy?
 
-Đừng sửa context path của WAR chỉ để bù cho một rewrite rule không nhất quán. Xác định rõ public path và internal path ở từng lớp.
+Do not alter a WAR's context path merely to compensate for inconsistent rewrite rules. Define public paths and internal paths clearly at each layer.
 
-## 10. Tránh trùng context path và double deployment
+## 10. Avoiding Context Path Collisions and Double Deployment
 
-### 10.1. Mỗi Host phải có context path duy nhất
+### 10.1. Each Host Must Have Unique Context Paths
 
-Trong cùng một Host, các Context đang hoạt động phải có context path duy nhất, ngoại trừ các phiên bản song song được phân biệt bằng version identifier theo cơ chế Tomcat.
+Within the same Host, active Contexts must have unique context paths, except for parallel deployment versions distinguished by version identifiers per Tomcat rules.
 
-Nếu đã có `shop.war` và `shop` directory, hoặc descriptor khác cùng xác định `/shop`, cần kiểm tra thứ tự deploy và trạng thái artifact để tránh ứng dụng bị triển khai trùng hoặc không như dự kiến.
+If both `shop.war` and a `shop` directory exist, or another descriptor also defines `/shop`, check deployment order and artifact state to prevent duplicate or unexpected deployments.
 
-### 10.2. Context descriptor và WAR phải khớp
+### 10.2. Context Descriptor and WAR Must Match
 
-Khi dùng descriptor bên ngoài trong conf/Catalina/localhost, tên descriptor quyết định context path. Nếu WAR nằm trong appBase, tên WAR cũng phải tuân theo quy tắc mapping tương ứng khi Host autoDeploy/deployOnStartup hoạt động.
+When using external descriptors in conf/Catalina/localhost, the descriptor name determines the context path. If a WAR resides in appBase, the WAR filename must follow the matching mapping rules when Host autoDeploy/deployOnStartup is active.
 
-Nếu cần ánh xạ WAR sang context path tùy ý, hãy đặt WAR ngoài appBase và dùng descriptor có docBase trỏ tới WAR đó. Tránh để cùng một docBase được Host phát hiện thêm lần nữa theo một tên khác.
+When mapping a WAR to an arbitrary context path, place the WAR outside appBase and use a descriptor with docBase pointing to that WAR. Avoid letting the same docBase be discovered again by the Host under another name.
 
-### 10.3. Lỗi context path đã tồn tại
+### 10.3. Context Path Already Exists Error
 
-Khi deploy qua Manager hoặc cơ chế deploy khác, Tomcat có thể từ chối nếu context path đang được sử dụng.
+When deploying via Manager or other deploy mechanisms, Tomcat may reject deployment if the context path is already occupied.
 
-Hướng xử lý:
+Troubleshooting steps:
 
-- Xác định Host đích.
-- Liệt kê các ứng dụng đang chạy và context path của chúng.
-- Tìm WAR, exploded directory và Context descriptor liên quan.
-- Xác định artifact nào là nguồn triển khai có thẩm quyền.
-- Undeploy hoặc dọn artifact cũ theo quy trình đã được phê duyệt.
-- Triển khai lại và kiểm tra log.
+- Identify the target Host.
+- List running applications and their context paths.
+- Locate related WARs, exploded directories, and Context descriptors.
+- Identify which artifact is the authoritative deployment source.
+- Undeploy or clean up stale artifacts following an approved process.
+- Redeploy and inspect logs.
 
-Không xóa ngẫu nhiên file XML hoặc thư mục trong appBase để xử lý lỗi. Một số lệnh undeploy có thể xóa cả WAR, thư mục exploded và Context descriptor tương ứng.
+Do not randomly delete XML files or directories inside appBase to resolve errors. Certain undeploy commands may delete the WAR, exploded directory, and corresponding Context descriptor together.
 
-## 11. Quy trình chọn context path
+## 11. Process for Choosing a Context Path
 
-Có thể chọn theo các bước:
+You can select one using these steps:
 
-1. **Xác định URL public.** Ứng dụng cần chạy ở root domain hay dưới một prefix riêng?
-2. **Xác định Host.** Ứng dụng thuộc localhost, một domain riêng hay một virtual host?
-3. **Chọn context path.** ROOT cho ứng dụng mặc định; tên riêng như `/shop` hoặc `/admin` cho ứng dụng độc lập.
-4. **Đặt tên WAR.** Dùng ROOT.war cho root, hoặc tên WAR tương ứng với context path.
-5. **Chọn appBase.** Bảo đảm WAR nằm dưới appBase của đúng Host nếu dùng auto deployment.
-6. **Chọn Context descriptor.** Chỉ dùng khi cần cấu hình Tomcat-specific hoặc docBase ngoài appBase.
-7. **Kiểm tra trùng lặp.** Xác nhận không có Context khác chiếm cùng path.
-8. **Kiểm tra proxy.** Đồng bộ public prefix, rewrite, redirect và cookie.
-9. **Kiểm tra session.** Xác nhận cookie path và tên cookie phù hợp với các ứng dụng cùng host.
-10. **Triển khai và quan sát.** Kiểm tra log, danh sách Context và URL thực tế.
+1. **Determine the public URL.** Should the app run at the domain root or under a separate prefix?
+2. **Identify the Host.** Does the app belong to localhost, a dedicated domain, or a virtual host?
+3. **Choose the context path.** ROOT for the default app; a dedicated name like `/shop` or `/admin` for standalone apps.
+4. **Name the WAR.** Use ROOT.war for root, or a WAR filename matching the context path.
+5. **Choose appBase.** Ensure the WAR resides under the right Host's appBase if using auto-deployment.
+6. **Choose Context descriptor.** Use only when Tomcat-specific settings or a docBase outside appBase is needed.
+7. **Check for duplicates.** Confirm no other Context claims the same path.
+8. **Check proxy behavior.** Align public prefixes, rewrites, redirects, and cookies.
+9. **Check sessions.** Confirm cookie path and cookie name fit co-hosted applications.
+10. **Deploy and observe.** Inspect logs, Context listings, and live URLs.
 
-### 11.1. Ví dụ chọn ROOT
+### 11.1. Example: Choosing ROOT
 
-Một website chính cần truy cập trực tiếp từ domain:
+A main website needs direct access from the domain:
 
 ~~~text
 https://example.com/
 ~~~
 
-Có thể triển khai:
+You can deploy:
 
 ~~~text
 webapps/ROOT.war
 ~~~
 
-Ứng dụng marketing và API phụ có thể đặt:
+Auxiliary marketing and API apps can be placed as:
 
 ~~~text
 webapps/marketing.war
 webapps/api.war
 ~~~
 
-URL:
+URLs:
 
 ~~~text
 https://example.com/                 -> ROOT
@@ -679,16 +679,16 @@ https://example.com/marketing/       -> /marketing
 https://example.com/api/             -> /api
 ~~~
 
-### 11.2. Ví dụ tách ứng dụng theo prefix
+### 11.2. Example: Separating Applications by Prefix
 
-Một hệ thống nội bộ có các ứng dụng:
+An internal system has the following applications:
 
-- `/portal`: giao diện người dùng.
-- `/admin`: quản trị.
+- `/portal`: user interface.
+- `/admin`: administration.
 - `/api`: API.
-- `/monitoring`: trang giám sát.
+- `/monitoring`: monitoring dashboard.
 
-WAR trong appBase:
+WARs in appBase:
 
 ~~~text
 portal.war
@@ -697,24 +697,24 @@ api.war
 monitoring.war
 ~~~
 
-Không cần dùng ROOT nếu domain root không có ứng dụng mặc định hoặc được dành cho một landing page riêng.
+ROOT is unnecessary if the domain root has no default application or is reserved for a separate landing page.
 
-### 11.3. Ví dụ dùng nhiều virtual host
+### 11.3. Example: Using Multiple Virtual Hosts
 
-Một instance phục vụ hai domain:
+One instance serves two domains:
 
 ~~~text
 www.example.com -> appBase webapps/www -> ROOT.war
 api.example.com -> appBase webapps/api -> ROOT.war
 ~~~
 
-Cùng tên ROOT.war nhưng thuộc hai Host khác nhau nên mỗi domain có ứng dụng mặc định riêng.
+Both share the name ROOT.war yet belong to two different Hosts, so each domain has its own default application.
 
-## 12. Kiểm tra context path sau khi deploy
+## 12. Verifying Context Path After Deployment
 
-### 12.1. Kiểm tra URL bằng curl
+### 12.1. Checking URLs with curl
 
-Sau khi triển khai, kiểm tra status và redirect:
+After deployment, check status codes and redirects:
 
 ~~~bash
 curl -i http://localhost:8080/
@@ -722,19 +722,19 @@ curl -i http://localhost:8080/shop/
 curl -i http://localhost:8080/admin/
 ~~~
 
-Kiểm tra cả URL có và không có dấu slash cuối nếu ứng dụng có redirect chuẩn hóa.
+Test both with and without a trailing slash if the application performs canonical redirects.
 
-Nếu ứng dụng yêu cầu xác thực, dùng endpoint health/readiness không chứa dữ liệu nhạy cảm để kiểm tra deployment.
+If the application requires authentication, use a health/readiness endpoint containing no sensitive data to verify deployment.
 
-### 12.2. Kiểm tra danh sách ứng dụng trong Tomcat Manager
+### 12.2. Checking Application List in Tomcat Manager
 
-Nếu Manager được bật và được bảo vệ đúng cách, danh sách ứng dụng cho biết Context path và trạng thái running/stopped.
+If Manager is enabled and properly secured, the application list displays Context paths and running/stopped states.
 
-Manager là công cụ quản trị nhạy cảm. Không công khai Manager cho Internet nếu không có yêu cầu rõ ràng và biện pháp bảo vệ. Dùng quyền tối thiểu và giới hạn truy cập qua mạng quản trị.
+Manager is a sensitive administrative tool. Never expose Manager to the public Internet without an explicit requirement and strong protections. Apply least privilege and restrict access over a management network.
 
-### 12.3. Kiểm tra ServletContext
+### 12.3. Inspecting ServletContext
 
-Trong servlet hoặc filter, có thể ghi nhận context path:
+Inside a servlet or filter, you can log the context path:
 
 ~~~java
 String contextPath = request.getServletContext().getContextPath();
@@ -746,70 +746,69 @@ LOGGER.info(() -> "contextPath=" + contextPath
         + ", requestURI=" + requestUri);
 ~~~
 
-Với ROOT context, contextPath là chuỗi rỗng. requestURI chứa đường dẫn request mà Tomcat nhận được sau các bước xử lý connector/proxy tương ứng.
+For the ROOT context, contextPath is an empty string. requestURI holds the request path received by Tomcat after applicable connector/proxy processing.
 
-Không ghi query string có token hoặc dữ liệu nhạy cảm vào log.
+Do not log query strings containing tokens or sensitive data.
 
-### 12.4. Kiểm tra descriptor và appBase
+### 12.4. Inspecting Descriptors and appBase
 
-Khi context không xuất hiện:
+When a context does not appear:
 
-- Xác nhận appBase của Host.
-- Kiểm tra tên WAR/thư mục.
-- Kiểm tra quyền đọc của tài khoản Tomcat.
-- Kiểm tra deployOnStartup và autoDeploy.
-- Kiểm tra Context descriptor trong conf.
-- Kiểm tra lỗi parse web.xml hoặc lỗi khởi tạo listener/filter.
-- Kiểm tra context path đã được sử dụng chưa.
-- Đọc catalina log và log ứng dụng đúng thời điểm deploy.
+- Confirm the Host's appBase.
+- Check the WAR/directory filename.
+- Check read permissions for the Tomcat service account.
+- Check deployOnStartup and autoDeploy settings.
+- Check Context descriptors in conf.
+- Check for web.xml parse errors or listener/filter initialization failures.
+- Check whether the context path is already occupied.
+- Read catalina logs and application logs at deployment time.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Truy cập `/` vẫn thấy trang Tomcat mặc định | ROOT.war chưa deploy hoặc ROOT directory cũ vẫn tồn tại | Kiểm tra appBase và ROOT.xml |
-| Truy cập `/shop` trả 404 | WAR được đặt tên khác hoặc Context chưa start | Kiểm tra context path thực tế và log deploy |
-| WAR `company-portal.war` không chạy ở `/company/portal` | Tên file không dùng dấu `#` theo quy tắc Tomcat | Đổi tên thành `company#portal.war` |
-| Context path trùng | Có nhiều artifact hoặc descriptor cùng xác định một path | Kiểm tra WAR, directory và XML descriptor |
-| ROOT hoạt động ở domain này nhưng không ở domain khác | ROOT thuộc Host khác hoặc request vào defaultHost | Kiểm tra Host header, Engine defaultHost và appBase |
-| Redirect bỏ mất prefix public | Proxy rewrite nhưng ứng dụng tạo URL theo context nội bộ | Đồng bộ public prefix và redirect |
-| Session cookie gửi sang ứng dụng khác | Cookie Path quá rộng hoặc tên cookie bị dùng chung | Kiểm tra Set-Cookie và cookie trong browser |
-| Context không nhận META-INF/context.xml | deployXML hoặc chính sách Host không cho phép descriptor | Kiểm tra cấu hình Host và log deploy |
-| Sửa WAR nhưng nội dung không đổi | Tomcat vẫn chạy artifact cũ hoặc deploy không thành công | Kiểm tra timestamp, deployment log và redeploy |
-| Reload WAR trực tiếp không cập nhật | WAR được chạy trực tiếp, không phải exploded deployment | Thực hiện undeploy/deploy hoặc update theo quy trình |
+| Accessing `/` still shows Tomcat's default page | ROOT.war not deployed or old ROOT directory still exists | Check appBase and ROOT.xml |
+| Accessing `/shop` returns 404 | WAR named differently or Context has not started | Check actual context path and deploy logs |
+| WAR `company-portal.war` does not run at `/company/portal` | Filename does not use `#` per Tomcat rules | Rename to `company#portal.war` |
+| Duplicate context path | Multiple artifacts or descriptors define the same path | Check WARs, directories, and XML descriptors |
+| ROOT works on one domain but not another | ROOT belongs to a different Host or request hits defaultHost | Check Host header, Engine defaultHost, and appBase |
+| Redirect drops public prefix | Proxy rewrites path while app builds URLs from internal context | Synchronize public prefix and redirects |
+| Session cookie sent to other applications | Cookie Path too broad or cookie name shared | Inspect Set-Cookie headers and browser cookies |
+| Context ignores META-INF/context.xml | deployXML or Host policy disallows packaged descriptor | Check Host config and deploy logs |
+| Updated WAR but content stays unchanged | Tomcat still runs old artifact or deploy failed | Check timestamps, deployment logs, and redeploy |
+| Reloading WAR directly does not update | Running directly from WAR, not exploded deployment | Perform undeploy/deploy or follow update procedure |
 
-## 14. Checklist production
+## 14. Production Checklist
 
-Trước khi phát hành ứng dụng, hãy kiểm tra:
+Before releasing an application, verify:
 
-1. Context path đã được chốt theo URL public chưa?
-2. ROOT có thực sự cần thiết cho Host này không?
-3. WAR có tên đúng quy tắc, đặc biệt `ROOT` và `#` không?
-4. Ứng dụng được triển khai vào appBase của đúng Host chưa?
-5. Có WAR, exploded directory hoặc Context descriptor cũ chiếm cùng path không?
-6. Có sử dụng docBase ngoài appBase đúng cách không?
-7. Có tránh đặt Context không cần thiết trong server.xml không?
-8. autoDeploy, deployOnStartup và unpackWARs có phù hợp quy trình release không?
-9. deployXML có phù hợp chính sách bảo mật không?
-10. Redirect và link có dùng context path động không?
-11. Session cookie Path, Secure, HttpOnly và SameSite đã được kiểm tra chưa?
-12. Public prefix và internal context path có nhất quán qua reverse proxy không?
-13. ROOT của từng virtual host đã được kiểm tra riêng chưa?
-14. Log deploy, trạng thái Context và health endpoint đều hoạt động không?
-15. Có kế hoạch rollback và khôi phục artifact cũ không?
+1. Is the context path finalized to match the public URL?
+2. Is ROOT genuinely needed for this Host?
+3. Does the WAR follow naming rules, especially `ROOT` and `#`?
+4. Is the application deployed into the right Host's appBase?
+5. Are there old WARs, exploded directories, or Context descriptors occupying the same path?
+6. Is docBase outside appBase used properly if applicable?
+7. Have unnecessary Context definitions in server.xml been avoided?
+8. Do autoDeploy, deployOnStartup, and unpackWARs fit the release workflow?
+9. Does deployXML align with security policy?
+10. Do redirects and links construct context paths dynamically?
+11. Have session cookie Path, Secure, HttpOnly, and SameSite been verified?
+12. Are public prefixes and internal context paths consistent through any reverse proxy?
+13. Has each virtual host's ROOT been verified individually?
+14. Are deploy logs, Context status, and health endpoints all working?
+15. Is a rollback and previous-artifact recovery plan ready?
 
-## 15. Kết luận
+## 15. Conclusion
 
-Context path là prefix Tomcat dùng để chọn web application trong một Host. ROOT context có context path là chuỗi rỗng và xử lý request tại root của Host. Trong triển khai tự động, Tomcat suy ra context path từ tên WAR, thư mục hoặc Context descriptor; tên `ROOT` dành riêng cho ứng dụng mặc định và ký tự `#` biểu diễn dấu `/` trong context path nhiều cấp.
+Context path is the prefix Tomcat uses to select a web application within a Host. The ROOT context has an empty string context path and serves requests at the Host's root. In automatic deployment, Tomcat derives the context path from the WAR, directory, or Context descriptor name; the name `ROOT` is reserved for the default application and `#` represents `/` in multi-level context paths.
 
-Hãy chọn context path dựa trên URL public, đặt tên WAR theo quy tắc Tomcat và quản lý appBase theo từng Host. Dùng Context descriptor khi cần cấu hình Tomcat-specific hoặc docBase ngoài appBase, đồng thời tránh double deployment. Sau triển khai, kiểm tra redirect, session cookie và proxy rewrite vì những phần này có thể phụ thuộc context path.
+Choose context paths based on public URLs, name WARs according to Tomcat rules, and manage appBase per Host. Use Context descriptors when Tomcat-specific config or a docBase outside appBase is required, while avoiding double deployment. After deployment, test redirects, session cookies, and proxy rewrites because these components can depend on the context path.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 11 – Context Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/context.html): quy tắc đặt tên, context path, context version, docBase và Context descriptor.
-- [Apache Tomcat 11 – Application Deployment](https://tomcat.apache.org/tomcat-11.0-doc/deployer-howto.html): appBase, deployOnStartup, Context descriptor và triển khai WAR/thư mục.
-- [Apache Tomcat 11 – Virtual Hosting](https://tomcat.apache.org/tomcat-11.0-doc/virtual-hosting-howto.html): Host, appBase và ROOT context theo từng virtual host.
-- [Apache Tomcat 11 – Manager App](https://tomcat.apache.org/tomcat-11.0-doc/manager-howto.html): triển khai, undeploy và kiểm tra ứng dụng qua Manager.
-- [Apache Tomcat 11 – Application Developer's Guide: Deployment](https://tomcat.apache.org/tomcat-11.0-doc/appdev/deployment.html): document root và cách context path ảnh hưởng URL của ứng dụng.
-- [Jakarta Servlet 6.1 – Request Path Elements](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html): quan hệ giữa context path, servlet path và path info.
-
+- [Apache Tomcat 11 – Context Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/context.html): naming rules, context path, context version, docBase, and Context descriptors.
+- [Apache Tomcat 11 – Application Deployment](https://tomcat.apache.org/tomcat-11.0-doc/deployer-howto.html): appBase, deployOnStartup, Context descriptors, and WAR/directory deployment.
+- [Apache Tomcat 11 – Virtual Hosting](https://tomcat.apache.org/tomcat-11.0-doc/virtual-hosting-howto.html): Hosts, appBase, and per-virtual-host ROOT contexts.
+- [Apache Tomcat 11 – Manager App](https://tomcat.apache.org/tomcat-11.0-doc/manager-howto.html): deploying, undeploying, and inspecting applications via Manager.
+- [Apache Tomcat 11 – Application Developer's Guide: Deployment](https://tomcat.apache.org/tomcat-11.0-doc/appdev/deployment.html): document root and how context paths affect application URLs.
+- [Jakarta Servlet 6.1 – Request Path Elements](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html): relationship between context path, servlet path, and path info.

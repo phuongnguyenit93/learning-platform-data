@@ -1,54 +1,54 @@
-# Đọc và thay đổi cấu hình Redis bằng CONFIG GET và CONFIG SET
+# Reading and Changing Redis Configuration with CONFIG GET and CONFIG SET
 
-Redis là hệ thống dữ liệu khóa–giá trị chủ yếu hoạt động trong RAM, cung cấp String, Hash, Set, Sorted Set, Streams, TTL và các cơ chế lưu bền. Khi triển khai cache, session, giao dịch, replication, clustering hoặc sử dụng Redis từ ứng dụng Java, những thiết lập như `maxmemory`, `maxmemory-policy`, `save` và `appendfsync` ảnh hưởng trực tiếp đến hiệu năng và hành vi sau sự cố.
+Redis is a key–value data store operating primarily in RAM, providing Strings, Hashes, Sets, Sorted Sets, Streams, TTL, and persistence mechanisms. When deploying caches, sessions, transactions, replication, clustering, or using Redis from a Java application, settings such as `maxmemory`, `maxmemory-policy`, `save`, and `appendfsync` directly affect performance and post-crash behavior.
 
-Trong phần **Cài đặt và cấu hình** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`, hai lệnh cần nắm là:
+In the **Installation and Configuration** section of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, two essential commands to master are:
 
-- **`CONFIG GET`:** đọc giá trị cấu hình mà tiến trình Redis hiện đang sử dụng.
-- **`CONFIG SET`:** yêu cầu Redis thay đổi một tham số hỗ trợ chỉnh sửa trong lúc chạy.
+- **`CONFIG GET`:** reads the configuration value currently used by the running Redis process.
+- **`CONFIG SET`:** asks Redis to change a parameter that supports runtime modification.
 
-Điểm quan trọng nhất: **thay đổi cấu hình đang chạy không tự đồng nghĩa đã lưu thay đổi để dùng lại sau khi Redis khởi động**. Để vận hành an toàn, cần biết các lớp cấu hình, cách xác minh giá trị mới, cách rollback và khi nào dùng `CONFIG REWRITE`.
+The most important point: **changing the running configuration does not automatically mean the change is saved for reuse after Redis restarts**. To operate safely, you need to understand configuration layers, how to verify the new value, how to roll back, and when to use `CONFIG REWRITE`.
 
-## 1. Redis nạp và sử dụng cấu hình như thế nào?
+## 1. How Does Redis Load and Use Configuration?
 
-Khi khởi động, Redis xác định giá trị các tham số từ mặc định tích hợp, tệp cấu hình (nếu dùng), các tham số dòng lệnh hoặc cơ chế cấu hình của môi trường triển khai. Trong quá trình chạy, một số tham số có thể thay đổi bằng `CONFIG SET`.
+At startup, Redis determines parameter values from built-in defaults, a configuration file (if used), command-line arguments, or the deployment environment's configuration mechanism. While running, certain parameters can be modified using `CONFIG SET`.
 
 ```mermaid
 flowchart TD
-    Default["Giá trị mặc định của Redis"] --> Launch["Khởi động tiến trình Redis"]
-    File["redis.conf / tùy chọn khi khởi động"] --> Launch
-    Launch --> Runtime["Cấu hình hiệu lực trong Redis đang chạy"]
-    Read["CONFIG GET"] -->|Đọc| Runtime
-    Set["CONFIG SET"] -->|Đổi tham số cho phép chỉnh runtime| Runtime
-    Runtime -->|Nếu có thể ghi lại cấu hình| Rewrite["CONFIG REWRITE"]
+    Default["Redis built-in defaults"] --> Launch["Start Redis process"]
+    File["redis.conf / startup options"] --> Launch
+    Launch --> Runtime["Effective config in running Redis"]
+    Read["CONFIG GET"] -->|Read| Runtime
+    Set["CONFIG SET"] -->|Change runtime-editable param| Runtime
+    Runtime -->|If config can be rewritten| Rewrite["CONFIG REWRITE"]
     Rewrite --> File
-    Runtime --> Operate["Ảnh hưởng đến lệnh, bộ nhớ, logging, persistence..."]
-    Restart["Restart / tạo lại instance"] --> Launch
+    Runtime --> Operate["Affects commands, memory, logging, persistence..."]
+    Restart["Restart / recreate instance"] --> Launch
 ```
 
-Sơ đồ thể hiện đường đi khái quát. Trong container, Kubernetes hoặc dịch vụ Redis được quản lý, cấu hình có thể được tạo từ template, ConfigMap, chart hoặc một control plane. Ở những môi trường đó, **nguồn cấu hình thực sự cần quản lý** có thể nằm ngoài tệp `redis.conf` bên trong tiến trình.
+The diagram illustrates the general path. In containers, Kubernetes, or managed Redis services, configuration may be generated from templates, ConfigMaps, charts, or a control plane. In those environments, **the actual configuration source to manage** may live outside the `redis.conf` file inside the process.
 
-Ba trạng thái cần phân biệt:
+Three states to distinguish:
 
-| Trạng thái | Ý nghĩa | Cách xác minh |
+| State | Meaning | How to Verify |
 | --- | --- | --- |
-| **Giá trị trong nguồn cấu hình** | Giá trị mà một lần khởi động hoặc triển khai mới dự kiến sử dụng | Kiểm tra file, deployment manifest hoặc trang cấu hình của dịch vụ |
-| **Giá trị runtime** | Giá trị Redis đang sử dụng ngay tại thời điểm truy vấn | `CONFIG GET` |
-| **Trạng thái vận hành thực tế** | Redis đang dùng bao nhiêu RAM, có eviction, có AOF và snapshot thành công hay không | `INFO`, `SLOWLOG` và metrics từ OS/monitoring |
+| **Value in configuration source** | Value expected to be used by a fresh startup or deployment | Check the file, deployment manifest, or service config page |
+| **Runtime value** | Value Redis is using at the moment of the query | `CONFIG GET` |
+| **Actual operational state** | How much RAM Redis is using, whether evictions occur, whether AOF and snapshots succeed | `INFO`, `SLOWLOG`, and OS/monitoring metrics |
 
-Ví dụ, nguồn cấu hình đặt `maxmemory 1gb`. Người vận hành đổi runtime thành `2gb` bằng `CONFIG SET`. `CONFIG GET maxmemory` sẽ phản ánh giá trị mới; nhưng nếu Redis khởi động lại bằng file cũ và không lưu thay đổi, tiến trình có thể quay về `1gb`.
+For example, the configuration source sets `maxmemory 1gb`. An operator changes runtime to `2gb` via `CONFIG SET`. `CONFIG GET maxmemory` will reflect the new value; however, if Redis restarts with the old file without saving the change, the process may revert to `1gb`.
 
-## 2. Cú pháp và cách đọc `CONFIG GET`
+## 2. Syntax and Reading with `CONFIG GET`
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```text
 CONFIG GET parameter
 ```
 
-`parameter` là tên cấu hình Redis, ví dụ `maxmemory`, `maxmemory-policy`, `appendonly` hoặc `timeout`. Có thể truyền mẫu tên chứa dấu `*` để tìm các tham số khớp mẫu. Một số phiên bản Redis mới hỗ trợ nhiều tên/mẫu trong một lệnh; để tương thích rộng và dễ đọc, ví dụ dưới đây chủ yếu dùng một tên mỗi lần.
+`parameter` is the Redis setting name, such as `maxmemory`, `maxmemory-policy`, `appendonly`, or `timeout`. You can pass a pattern containing `*` to find matching parameters. Newer Redis versions support multiple names/patterns in a single command; for broad compatibility and readability, the examples below mostly query one name at a time.
 
-Giả sử Redis chạy ở máy thực hành trên `127.0.0.1:6379`:
+Assuming Redis runs in the lab at `127.0.0.1:6379`:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379 CONFIG GET maxmemory
@@ -56,22 +56,22 @@ redis-cli -h 127.0.0.1 -p 6379 CONFIG GET maxmemory-policy
 redis-cli -h 127.0.0.1 -p 6379 CONFIG GET timeout
 ```
 
-Redis trả về cặp **tên tham số – giá trị hiện hành**. Định dạng trình bày phụ thuộc `redis-cli` và phiên bản giao thức RESP (ví dụ hiển thị mảng hoặc map). Với tùy chọn `--raw`, kết quả có thể hiển thị thành các dòng gọn hơn:
+Redis returns **parameter name – current value** pairs. Display formatting depends on `redis-cli` and the RESP protocol version (e.g., array or map output). With `--raw`, output may print in cleaner lines:
 
 ```bash
 redis-cli --raw CONFIG GET maxmemory
 ```
 
-Đầu ra minh họa nếu giới hạn bộ nhớ được đặt là 512 MiB:
+Illustrative output if the memory limit is set to 512 MiB:
 
 ```text
 maxmemory
 536870912
 ```
 
-**Đơn vị cần chú ý:** `maxmemory` thường được Redis báo về dưới dạng **byte**. Một giá trị dạng cấu hình như `512mb` tương ứng `512 × 1024 × 1024 = 536870912` byte, không phải chuỗi “512mb” trong kết quả trả về.
+**Unit to watch out for:** `maxmemory` is typically reported by Redis in **bytes**. A configured value like `512mb` corresponds to `512 × 1024 × 1024 = 536870912` bytes, not the string `"512mb"` in the returned result.
 
-### 2.1. Tìm các tham số có cùng tiền tố
+### 2.1. Finding Parameters with a Common Prefix
 
 ```bash
 redis-cli CONFIG GET "maxmemory*"
@@ -79,93 +79,93 @@ redis-cli CONFIG GET "slowlog-*"
 redis-cli CONFIG GET "aof-*"
 ```
 
-Mẫu `maxmemory*` có thể trả về `maxmemory`, `maxmemory-policy`, `maxmemory-samples` và những tham số khác tùy phiên bản. Dấu ngoặc kép quanh mẫu giúp shell không xử lý ký tự `*` trước khi lệnh được gửi đến Redis.
+The pattern `maxmemory*` can return `maxmemory`, `maxmemory-policy`, `maxmemory-samples`, and others depending on version. Double quotes around the pattern prevent the shell from expanding `*` before sending the command to Redis.
 
-Về mặt cú pháp, có thể truy vấn `CONFIG GET "*"` để xem các tham số mà server cho phép hiển thị. Nhưng **không nên đưa toàn bộ đầu ra vào log công khai hoặc hệ thống hỗ trợ bên ngoài**, vì một số cấu hình có thể là thông tin nhạy cảm, và việc Redis che giá trị nào còn phụ thuộc phiên bản cũng như cơ chế bảo mật.
+Syntactically, you can query `CONFIG GET "*"` to view parameters the server exposes. However, **never paste the entire output into public logs or external support systems**, as some settings can be sensitive, and which values Redis masks depends on version and security controls.
 
-### 2.2. Tham số nào có ý nghĩa gì?
+### 2.2. What Do Key Parameters Mean?
 
-| Tham số | Nội dung | Điều cần chú ý |
+| Parameter | Description | What to Watch |
 | --- | --- | --- |
-| `maxmemory` | Ngưỡng Redis dùng cho chính sách kiểm soát bộ nhớ | Không tương đương giới hạn RAM cứng của toàn tiến trình/container |
-| `maxmemory-policy` | Chính sách khi Redis đạt ngưỡng bộ nhớ | Cache và dữ liệu nghiệp vụ cần những chính sách khác nhau |
-| `timeout` | Thời gian chờ trước khi đóng một số kết nối client nhàn rỗi | Đơn vị giây; `0` thường biểu thị không đóng theo timeout này |
-| `tcp-keepalive` | Khoảng thời gian liên quan TCP keepalive | Có tác động tới việc nhận diện kết nối chết, không thay thế application timeout |
-| `save` | Điều kiện tạo snapshot RDB | Có thể chứa nhiều cặp thời gian/số thay đổi |
-| `appendonly` | Có bật AOF hay không | Bật/tắt có tác động đến cơ chế persistence |
-| `appendfsync` | Chính sách yêu cầu đồng bộ AOF | `always`, `everysec` hoặc `no` có đánh đổi về I/O và rủi ro |
-| `slowlog-log-slower-than` | Ngưỡng ghi nhận lệnh vào slow log | Đơn vị **microsecond**; `10000` tương ứng 10 ms |
-| `slowlog-max-len` | Số mục lịch sử slow log được giữ tối đa | Giữ nhiều mục hơn cần thêm bộ nhớ |
-| `loglevel` | Mức độ thông báo của Redis | Đổi mức log có thể làm tăng lượng log ghi ra |
+| `maxmemory` | Threshold Redis uses for memory control policies | Not equivalent to a hard RAM limit for the entire process/container |
+| `maxmemory-policy` | Policy when Redis reaches the memory threshold | Caches and business data require different policies |
+| `timeout` | Wait time before closing idle standard client connections | Unit is seconds; `0` typically means do not close due to this idle timeout |
+| `tcp-keepalive` | Interval related to TCP keepalive | Helps detect dead connections; does not replace application timeouts |
+| `save` | Conditions for creating RDB snapshots | May contain multiple time/change pairs |
+| `appendonly` | Whether AOF is enabled | Toggling affects the persistence mechanism |
+| `appendfsync` | Policy requesting AOF sync | `always`, `everysec`, or `no` trade off I/O vs. risk |
+| `slowlog-log-slower-than` | Threshold for recording commands in slow log | Unit is **microseconds**; `10000` equals 10 ms |
+| `slowlog-max-len` | Maximum number of slow log history entries retained | Keeping more entries consumes additional memory |
+| `loglevel` | Redis log verbosity level | Changing log level can increase log volume written |
 
-Một số tham số chỉ có thể thiết lập khi khởi động hoặc bị giới hạn theo phiên bản, cấu hình máy chủ hay nhà cung cấp. **`CONFIG GET` đọc được một tham số không có nghĩa `CONFIG SET` được phép sửa tham số đó.**
+Some parameters can only be set at startup or are restricted by version, host setup, or provider. **Being able to read a parameter with `CONFIG GET` does not mean `CONFIG SET` is allowed to modify it.**
 
-## 3. Cú pháp và cách dùng `CONFIG SET`
+## 3. Syntax and Using `CONFIG SET`
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```text
 CONFIG SET parameter value
 ```
 
-Nếu tham số có thể chỉnh động và giá trị hợp lệ, Redis thường trả `OK`. Lệnh áp dụng trên **instance/tiến trình Redis đang nhận lệnh**. Kết quả không có nghĩa là file cấu hình đã được cập nhật và cũng không có nghĩa mọi rủi ro vận hành đã được xử lý.
+If the parameter supports dynamic changes and the value is valid, Redis typically returns `OK`. The command applies to the **Redis instance/process receiving the command**. Returning `OK` does not mean the config file was updated or that all operational risks have been handled.
 
-Ví dụ ít ảnh hưởng tới dữ liệu, phù hợp trên một Redis lab riêng:
+A low-impact data-safe example suitable for a dedicated Redis lab:
 
 ```bash
-# 1. Xem giá trị ban đầu
+# 1. Check initial value
 redis-cli CONFIG GET slowlog-log-slower-than
 
-# 2. Đặt ngưỡng ghi slow log thành 20.000 microsecond = 20 ms
+# 2. Set slow log threshold to 20,000 microseconds = 20 ms
 redis-cli CONFIG SET slowlog-log-slower-than 20000
 
-# 3. Đọc lại để xác minh
+# 3. Read back to verify
 redis-cli CONFIG GET slowlog-log-slower-than
 
-# 4. Xem slow log hiện có
+# 4. View current slow log
 redis-cli SLOWLOG GET 10
 ```
 
-Ví dụ này cho thấy một quy trình đầy đủ: **đọc → thay đổi → đọc lại → quan sát kết quả**. Trước khi đổi, cần ghi nhận giá trị ban đầu. Chẳng hạn nếu trước đó là `10000`, hoàn tác bằng:
+This example demonstrates a complete workflow: **read → change → read back → observe results**. Before changing anything, record the initial value. For example, if it was previously `10000`, revert with:
 
 ```bash
 redis-cli CONFIG SET slowlog-log-slower-than 10000
 redis-cli CONFIG GET slowlog-log-slower-than
 ```
 
-Giá trị `10000` trong bước hoàn tác chỉ là ví dụ; môi trường thực tế phải dùng **giá trị đã ghi nhận trước khi đổi**, không giả định đó là mặc định.
+The `10000` in the revert step is just an example; in real environments always use the **value recorded before the change**, never assuming it was the default.
 
-### 3.1. Dấu ngoặc kép và tham số có nhiều giá trị
+### 3.1. Quotes and Multi-Value Parameters
 
-Một số tham số biểu diễn nhiều thành phần trong một giá trị chuỗi, ví dụ `save` định nghĩa các cặp `giây số_lần_thay_đổi`. Khi nhập từ command line, cần giữ những thành phần đó trong cùng một đối số:
+Some parameters represent multiple components in a single string value—for example, `save` defines pairs of `seconds changes`. When entering from the command line, keep those components within one argument:
 
 ```bash
-# Chỉ minh họa cú pháp; không áp dụng vào instance production khi chưa đánh giá.
+# Syntax illustration only; do not apply to a production instance without evaluation.
 redis-cli CONFIG GET save
 redis-cli CONFIG SET save "300 10 60 10000"
 redis-cli CONFIG GET save
 ```
 
-Ví dụ này đặt điều kiện RDB snapshot khi có ít nhất 10 thay đổi trong 300 giây **hoặc** 10.000 thay đổi trong 60 giây. Việc chỉnh `save` thay đổi chính sách tạo snapshot, nên cần cân nhắc mức dữ liệu có thể mất, thời gian chụp và overhead copy-on-write.
+This example sets RDB snapshot conditions for at least 10 changes in 300 seconds **or** 10,000 changes in 60 seconds. Modifying `save` changes the snapshot policy, so evaluate potential data loss windows, snapshot duration, and copy-on-write overhead.
 
-### 3.2. Những thông báo lỗi có thể gặp
+### 3.2. Errors You May Encounter
 
-| Tình huống | Biểu hiện thường gặp | Cách xử lý |
+| Scenario | Typical Symptom | How to Handle |
 | --- | --- | --- |
-| Tên tham số không tồn tại | Redis báo tham số không hợp lệ/không được nhận diện | Kiểm tra tên, phiên bản và tài liệu cấu hình |
-| Giá trị sai định dạng | Lệnh trả lỗi, giá trị không được áp dụng | Kiểm tra đơn vị, phạm vi và tập giá trị được phép |
-| Tham số không hỗ trợ thay đổi runtime | Server từ chối `CONFIG SET` | Sửa nguồn cấu hình và dùng quy trình restart/rollout |
-| Client thiếu quyền | Lỗi ACL hoặc bị chặn nhóm lệnh quản trị | Dùng tài khoản quản trị có quyền thích hợp |
-| Dịch vụ managed Redis hạn chế `CONFIG` | Lệnh có thể bị chặn hoặc có hành vi phụ thuộc nhà cung cấp | Dùng parameter group, console/API hoặc cơ chế cấu hình của nền tảng |
-| Thay đổi gây áp lực tài nguyên | Lệnh thành công nhưng sau đó xuất hiện lỗi ghi, eviction, I/O hoặc latency | Theo dõi metric và rollback nếu vượt ngưỡng an toàn |
+| Parameter name does not exist | Redis reports invalid/unrecognized parameter | Check parameter name, version, and config docs |
+| Malformed value | Command returns error; value not applied | Check units, range, and allowed values |
+| Parameter does not support runtime change | Server rejects `CONFIG SET` | Edit config source and follow restart/rollout workflow |
+| Client lacks permission | ACL error or admin command group blocked | Use an admin account with appropriate permissions |
+| Managed Redis restricts `CONFIG` | Command may be blocked or behave per provider rules | Use parameter groups, console/API, or platform config tools |
+| Change causes resource pressure | Command succeeds, followed by write errors, eviction, I/O, or latency | Monitor metrics and roll back if safety thresholds are exceeded |
 
-Không nên thử lại `CONFIG SET` liên tục khi server báo lỗi. Hãy phân loại nguyên nhân: sai giá trị, thiếu quyền, bất tương thích phiên bản hay tham số cần thay khi restart.
+Do not blindly retry `CONFIG SET` when the server returns an error. Classify the cause: invalid value, missing permission, version incompatibility, or parameter requiring restart.
 
-## 4. Thực hành `maxmemory` và `maxmemory-policy`
+## 4. Practicing `maxmemory` and `maxmemory-policy`
 
-Đây là hai tham số thường được thay đổi khi Redis dùng để cache.
+These are two parameters frequently adjusted when Redis is used for caching.
 
-### 4.1. Đọc cấu hình trước khi sửa
+### 4.1. Read Configuration Before Editing
 
 ```bash
 redis-cli CONFIG GET maxmemory
@@ -174,45 +174,45 @@ redis-cli INFO memory
 redis-cli INFO stats
 ```
 
-`maxmemory` xác định mức sử dụng bộ nhớ mà Redis căn cứ vào để kích hoạt chính sách eviction hoặc từ chối một số thao tác ghi; đây **không phải** giới hạn cứng cho tổng RSS. Bộ đệm của client, replication, overhead allocator và các tác vụ nền có thể khiến RAM thực tế vượt ngưỡng đó.
+`maxmemory` defines the memory threshold Redis uses to trigger eviction policies or reject certain writes; it is **not** a hard cap on total RSS. Client buffers, replication buffers, allocator overhead, and background tasks can push actual RAM above that threshold.
 
-### 4.2. Thay đổi trong Redis lab chuyên dùng cho cache
+### 4.2. Changing Settings in a Cache-Only Redis Lab
 
 ```bash
-# Áp dụng trên instance test riêng, không chứa dữ liệu nguồn không thể tái tạo
+# Apply on a dedicated test instance holding no non-rebuildable primary data
 redis-cli CONFIG SET maxmemory 512mb
 redis-cli CONFIG SET maxmemory-policy allkeys-lru
 
-# Xác minh kết quả
+# Verify results
 redis-cli CONFIG GET maxmemory
 redis-cli CONFIG GET maxmemory-policy
 redis-cli INFO memory
 redis-cli INFO stats
 ```
 
-`allkeys-lru` cho phép Redis lựa chọn loại bỏ key khi cần, dựa trên ước lượng mức độ sử dụng gần đây. Nó phù hợp với **cache có thể tạo lại từ cơ sở dữ liệu gốc**. Nếu trong Redis còn có session hoặc dữ liệu nghiệp vụ không được phép mất, đổi chính sách trên cùng instance có thể dẫn đến mất key ngoài mong muốn.
+`allkeys-lru` allows Redis to select keys to evict when needed based on approximated recent usage. It fits **caches that can be rebuilt from a primary database**. If Redis also holds sessions or business data that must not be lost, changing the policy on the same instance can cause unintended key loss.
 
-**Không hạ `maxmemory` xuống dưới mức dữ liệu đang dùng trên production để thử nghiệm.** Redis có thể bắt đầu eviction, hoặc từ chối ghi nếu chính sách là `noeviction`. Cần tính trước dung lượng thực tế và dự phòng RAM khi tiến trình chụp RDB, rewrite AOF hoặc có nhiều client.
+**Never lower `maxmemory` below currently used data in production to experiment.** Redis may start evicting keys or rejecting writes if the policy is `noeviction`. Account for actual data size and leave RAM headroom for RDB snapshots, AOF rewrites, and multiple clients.
 
-### 4.3. Kiểm chứng bằng dữ liệu và metrics
+### 4.3. Verifying with Data and Metrics
 
 ```bash
-# Tạo các key thử nghiệm nhỏ; không ép Redis đầy bộ nhớ
+# Create small test keys; do not force Redis out of memory
 redis-cli SET lab:config:product:1 "Ban lam viec" EX 60
 redis-cli SET lab:config:product:2 "Ghe cong thai hoc" EX 60
 redis-cli GET lab:config:product:1
 redis-cli TTL lab:config:product:1
 
-# Giám sát trạng thái, không chỉ tin vào phản hồi OK
+# Monitor state rather than trusting OK alone
 redis-cli INFO memory
 redis-cli INFO stats
 ```
 
-Các trường `evicted_keys`, `keyspace_hits`, `keyspace_misses` từ `INFO stats` giúp quan sát hiệu ứng cache; tuy nhiên, tỉ lệ hit/miss phải được hiểu trong ngữ cảnh workload và các phép đo ở ứng dụng. `CONFIG GET` xác nhận **đã đặt gì**, còn `INFO` cho biết **Redis đang hoạt động ra sao**.
+Fields `evicted_keys`, `keyspace_hits`, and `keyspace_misses` from `INFO stats` help observe cache behavior; however, hit/miss ratios must be interpreted in the context of the workload and application-side measurements. `CONFIG GET` confirms **what was set**, whereas `INFO` tells you **how Redis is behaving**.
 
-## 5. Đọc cấu hình lưu bền RDB và AOF
+## 5. Reading RDB and AOF Persistence Configuration
 
-Redis phục vụ keyspace chủ yếu từ RAM. RDB và AOF cung cấp dữ liệu phục hồi sau khi tiến trình/máy chủ gặp sự cố, nhưng có đánh đổi riêng.
+Redis serves its keyspace primarily from RAM. RDB and AOF provide data for recovery after a process/host crash, each with its own trade-offs.
 
 ```bash
 redis-cli CONFIG GET save
@@ -221,17 +221,17 @@ redis-cli CONFIG GET appendfsync
 redis-cli INFO persistence
 ```
 
-| Cấu hình | Ý nghĩa | Rủi ro khi đổi sai |
+| Configuration | Meaning | Risk When Misconfigured |
 | --- | --- | --- |
-| `save` | Điều kiện chụp snapshot RDB | Snapshot thưa hoặc tắt snapshot làm thay đổi cửa sổ mất dữ liệu |
-| `appendonly` | Bật/tắt AOF | Thay đổi phương án khôi phục sau sự cố, tác động I/O |
-| `appendfsync always` | Đồng bộ AOF rất thường xuyên | Thêm I/O và có thể tăng độ trễ ghi |
-| `appendfsync everysec` | Đồng bộ thường khoảng mỗi giây | Các ghi sát thời điểm crash vẫn có thể mất |
-| `appendfsync no` | Để OS quyết định thời điểm đồng bộ | Thời gian dữ liệu chưa được đồng bộ khó dự đoán hơn |
+| `save` | Conditions for taking RDB snapshots | Infrequent or disabled snapshots alter the data-loss window |
+| `appendonly` | Enable/disable AOF | Changes crash-recovery strategy and I/O impact |
+| `appendfsync always` | Sync AOF very frequently | Adds I/O and can increase write latency |
+| `appendfsync everysec` | Sync typically about every second | Writes right before a crash can still be lost |
+| `appendfsync no` | Let OS decide when to flush | Unsynced data window is harder to predict |
 
-**Không dùng `CONFIG SET appendonly no` hoặc xóa điều kiện `save` như một thao tác tối ưu hiệu năng tùy tiện.** Những thay đổi này phải dựa trên yêu cầu RPO, backup/restore và khả năng tái tạo dữ liệu.
+**Do not run `CONFIG SET appendonly no` or clear `save` rules as an arbitrary performance tweak.** Such changes must align with RPO requirements, backup/restore strategy, and data rebuildability.
 
-Ví dụ cú pháp thay đổi chính sách `appendfsync` trong môi trường kiểm thử đã bật AOF:
+Syntax example for changing `appendfsync` in a test environment with AOF enabled:
 
 ```bash
 redis-cli CONFIG GET appendonly
@@ -241,201 +241,201 @@ redis-cli CONFIG GET appendfsync
 redis-cli INFO persistence
 ```
 
-Nếu AOF đang tắt, `appendfsync` không tạo ra độ bền dữ liệu tương ứng cho đến khi AOF được kích hoạt và hoạt động phù hợp. Giá trị runtime mới không phải bằng chứng backup đã thành công; cần quan sát `aof_enabled`, các trạng thái ghi/rewrite và khôi phục thực tế.
+If AOF is disabled, `appendfsync` does not provide corresponding durability until AOF is enabled and functioning properly. A new runtime value is not proof that backups succeed; inspect `aof_enabled`, write/rewrite status, and perform actual recovery tests.
 
-## 6. Phân biệt `CONFIG SET`, `CONFIG REWRITE` và sửa `redis.conf`
+## 6. Distinguishing `CONFIG SET`, `CONFIG REWRITE`, and Editing `redis.conf`
 
-Đây là điểm dễ nhầm khi cấu hình Redis.
+This is a common source of confusion when configuring Redis.
 
-| Hành động | Tác động chính | Có đảm bảo sau restart không? |
+| Action | Primary Effect | Guaranteed to Survive Restart? |
 | --- | --- | --- |
-| `CONFIG GET key` | Đọc cấu hình đang chạy | Không thay đổi gì |
-| `CONFIG SET key value` | Đổi một tham số hỗ trợ chỉnh runtime | **Chưa chắc**; phụ thuộc cấu hình khởi động lần sau |
-| `CONFIG REWRITE` | Yêu cầu Redis ghi các giá trị runtime phù hợp vào file cấu hình khi có thể | Có thể giữ lại sau restart **nếu** Redis tiếp tục dùng file đã được rewrite |
-| Sửa `redis.conf` trên đĩa | Thay đổi nguồn cấu hình cho lần khởi động | Thường có hiệu lực ở lần khởi động/rollout tiếp theo; không tự tác động runtime |
-| Sửa cấu hình ở container/orchestrator/managed service | Thay đổi nguồn khai báo của nền tảng | Phụ thuộc rollout và cơ chế áp dụng của nền tảng |
+| `CONFIG GET key` | Reads running configuration | Changes nothing |
+| `CONFIG SET key value` | Changes a runtime-editable parameter | **Not guaranteed**; depends on startup config next time |
+| `CONFIG REWRITE` | Asks Redis to write applicable runtime values back to the config file when possible | Can persist across restarts **if** Redis continues using the rewritten file |
+| Editing `redis.conf` on disk | Updates config source for startup | Usually takes effect on next startup/rollout; does not automatically affect runtime |
+| Editing config in container/orchestrator/managed service | Updates platform declaration source | Depends on rollout and platform apply mechanism |
 
-Ví dụ quy trình khi dùng **Redis self-managed** được khởi động từ file cấu hình có thể ghi:
+Example workflow when using **self-managed Redis** started from a writable config file:
 
 ```bash
-# 1. Ghi nhận giá trị ban đầu
+# 1. Record initial value
 redis-cli CONFIG GET slowlog-log-slower-than
 
-# 2. Thử thay đổi và đọc lại
+# 2. Test change and read back
 redis-cli CONFIG SET slowlog-log-slower-than 20000
 redis-cli CONFIG GET slowlog-log-slower-than
 
-# 3. Chỉ thực hiện nếu đã quyết định giữ thay đổi qua restart,
-#    biết file nguồn đang được sử dụng và có quyền ghi file.
+# 3. Execute only if decided to persist across restarts,
+#    the active source file is known, and write permissions exist.
 redis-cli CONFIG REWRITE
 ```
 
-`CONFIG REWRITE` cố gắng ghi lại cấu hình runtime trong file cấu hình mà Redis đã dùng khi khởi động. Nó có thể cập nhật các directive hiện có và bổ sung tham số cần thiết; không nên coi tệp sau rewrite là byte-for-byte giống trước ngoại trừ một dòng.
+`CONFIG REWRITE` attempts to rewrite runtime settings into the configuration file Redis used at startup. It may update existing directives and add required parameters; do not expect the rewritten file to remain byte-for-byte identical aside from a single line.
 
-Các tình huống cần kiểm tra:
+Cases to check:
 
-1. Nếu Redis khởi động **không có file cấu hình**, `CONFIG REWRITE` có thể thất bại vì không có tệp đích.
-2. Nếu file hoặc thư mục **không có quyền ghi**, Redis không thể rewrite thành công.
-3. Nếu Redis sử dụng `include`, template hoặc nhiều nguồn cấu hình, cần hiểu file nào sẽ được rewrite và thứ tự áp dụng các giá trị khi khởi động.
-4. Nếu Redis chạy trong **Docker/Kubernetes** với nguồn cấu hình được mount read-only hoặc tái tạo khi deploy, việc rewrite trong container có thể bị từ chối hoặc không giữ được qua lần tạo container tiếp theo.
-5. Với **managed Redis**, nhà cung cấp thường có API/parameter group và có thể chặn `CONFIG SET`, `CONFIG REWRITE` hoặc tự đồng bộ cấu hình theo cách riêng.
+1. If Redis started **without a configuration file**, `CONFIG REWRITE` may fail because there is no target file.
+2. If the file or directory **is not writable**, Redis cannot rewrite successfully.
+3. If Redis uses `include`, templates, or multiple config sources, understand which file gets rewritten and the startup evaluation order.
+4. If Redis runs in **Docker/Kubernetes** with a read-only mounted config or regenerated manifests on deploy, rewriting inside the container may be rejected or lost on the next container recreation.
+5. With **managed Redis**, providers typically expose APIs/parameter groups and may block `CONFIG SET`, `CONFIG REWRITE`, or sync configuration in their own way.
 
-Đặc biệt, `CONFIG REWRITE` **không phải lệnh sao lưu keyspace**. Nó ghi cấu hình, không tạo backup dữ liệu RDB/AOF và không thay thế diễn tập khôi phục.
+Specifically, **`CONFIG REWRITE` is not a keyspace backup command**. It writes configuration; it does not create RDB/AOF data backups and does not replace restore drills.
 
-### Ví dụ thay đổi được giữ khi restart
+### Example of Persisting a Change Across Restarts
 
-Giả sử file nguồn có:
+Suppose the source file contains:
 
 ```conf
 slowlog-log-slower-than 10000
 ```
 
-Nếu chỉ gọi `CONFIG SET slowlog-log-slower-than 20000`, Redis đang chạy có ngưỡng 20 ms; nhưng restart từ file vẫn ghi 10 ms có thể đưa cấu hình trở lại 10 ms. Để giữ thay đổi, có thể cập nhật file nguồn bằng quy trình triển khai của tổ chức hoặc dùng `CONFIG REWRITE` khi tự vận hành và kiểm soát được file.
+If you only run `CONFIG SET slowlog-log-slower-than 20000`, the running Redis uses a 20 ms threshold; however, restarting from the file still declaring 10 ms can revert it back to 10 ms. To keep the change, update the source file via your organization's deployment workflow or use `CONFIG REWRITE` when self-managing and controlling the file.
 
-Nếu đã rewrite và muốn rollback bền vững, cần **khôi phục giá trị runtime cũ và đồng bộ lại nguồn cấu hình**, không chỉ đổi tạm bằng một lệnh `CONFIG SET`.
+If you have already rewritten and want a durable rollback, **restore the old runtime value and re-synchronize the config source**, rather than only issuing a temporary `CONFIG SET`.
 
-## 7. Cấu hình trong Docker, Kubernetes và dịch vụ managed
+## 7. Configuration in Docker, Kubernetes, and Managed Services
 
-Trên môi trường hiện đại, thay đổi runtime bằng `CONFIG SET` có thể làm hệ thống rơi vào trạng thái **configuration drift**: Redis đang chạy có một giá trị, trong khi cấu hình khai báo ở Git/chart/template lại có giá trị khác.
+In modern environments, runtime modifications via `CONFIG SET` can put the system into **configuration drift**: the running Redis holds one value, while the declarative config in Git/charts/templates holds another.
 
-Ví dụ đơn giản:
+Simple illustration:
 
 ```mermaid
 flowchart LR
-    Git["Nguồn khai báo: config / manifests"] --> Deploy["Deploy / restart Redis"]
-    Deploy --> Redis["Redis đang chạy"]
+    Git["Declarative source: config / manifests"] --> Deploy["Deploy / restart Redis"]
+    Deploy --> Redis["Running Redis"]
     Admin["CONFIG SET maxmemory ..."] --> Redis
-    Redis --> Runtime["CONFIG GET = giá trị runtime"]
-    Git -->|"Lần rollout kế tiếp"| Deploy
+    Redis --> Runtime["CONFIG GET = runtime value"]
+    Git -->|"Next rollout"| Deploy
 ```
 
-Sau một rollout, giá trị được khai báo có thể áp dụng lại và ghi đè thay đổi tạm thời. Vì vậy:
+After a rollout, declared values may reapply and overwrite temporary changes. Therefore:
 
-- Trong **lab hoặc ứng phó sự cố**, `CONFIG SET` phù hợp để thử thay đổi có kiểm soát, xác minh ngay rồi hoàn tác hoặc cập nhật nguồn cấu hình.
-- Trong **hệ thống quản lý bằng GitOps/IaC**, hãy đưa thay đổi đã xác nhận vào file cấu hình/manifest đúng nguồn và triển khai qua pipeline.
-- Trong **dịch vụ Redis managed**, dùng giao diện cấu hình do nhà cung cấp hỗ trợ; tính năng và quyền thay đổi có thể khác Redis tự quản lý.
+- In **labs or incident response**, `CONFIG SET` works well to test a controlled change, verify immediately, and then revert or update the configuration source.
+- In **GitOps/IaC-managed systems**, commit verified changes into the right config file/manifest source and roll out through the pipeline.
+- In **managed Redis services**, use the provider's supported configuration interface; supported features and modification permissions may differ from self-managed Redis.
 
-Không nên phụ thuộc việc một lệnh `CONFIG SET` đã trả `OK` để khẳng định một pod mới, replica mới hay toàn bộ cluster sẽ có cùng giá trị.
+Do not rely on a single `CONFIG SET` returning `OK` to assume new pods, new replicas, or the entire cluster will share the same value.
 
-## 8. Cấu hình Redis Cluster và replication cần kiểm tra theo từng node
+## 8. Redis Cluster and Replication Configs Must Be Checked Per Node
 
-`CONFIG SET` được gửi đến **node mà client đang kết nối**; không nên mặc định lệnh thay đổi đồng thời cấu hình của tất cả node trong Redis Cluster hoặc các replica.
+`CONFIG SET` is sent to **the node the client is currently connected to**; do not assume the command simultaneously changes the configuration of every node in a Redis Cluster or across replicas.
 
-Trong một topology có nhiều node, những tham số như giới hạn bộ nhớ, slowlog, chính sách persistence hoặc một số timeout có thể khác nhau giữa các máy. Redis Cluster còn có những tham số liên quan slot, failover và cluster networking mà không nhất thiết đều hỗ trợ thay đổi runtime.
+In a multi-node topology, parameters such as memory limits, slowlog, persistence policies, or certain timeouts may differ across machines. Redis Cluster also has parameters governing slots, failover, and cluster networking that do not necessarily support runtime changes.
 
-Quy trình hợp lý:
+Sensible workflow:
 
-1. Xác định **những node** nằm trong phạm vi thay đổi (primary, replica, môi trường/cụm).
-2. Đọc giá trị hiện hành **trên từng node** bằng kết nối trực tiếp có quyền phù hợp.
-3. Áp dụng cấu hình trên các node liên quan theo kế hoạch triển khai, theo dõi metric và tình trạng replication/failover.
-4. Đồng bộ thay đổi vào nguồn khai báo của **từng node hoặc nhóm node**; xác minh lại sau rollout.
+1. Identify **which nodes** are in scope for the change (primaries, replicas, environment/cluster).
+2. Read the current value **on each node** via direct connections with appropriate permissions.
+3. Apply configuration on relevant nodes according to the rollout plan, watching metrics and replication/failover health.
+4. Sync the changes into the declarative config source of **each node or node group**; re-verify after rollout.
 
-Ví dụ cách truy vấn một node theo hostname/port đã biết:
+Example querying specific nodes by known hostname/port:
 
 ```bash
 redis-cli -h redis-node-a.example.internal -p 6379 CONFIG GET maxmemory
 redis-cli -h redis-node-b.example.internal -p 6379 CONFIG GET maxmemory
 ```
 
-Địa chỉ trong ví dụ chỉ là minh họa. Nếu dùng Sentinel, Redis Cluster hoặc nền tảng managed, phải theo đúng cách xác định node và quyền kết nối trong hạ tầng thực tế. Không đổi `maxmemory` ồ ạt trên cả cluster khi chưa đánh giá dung lượng, skew dữ liệu và khả năng failover.
+These hostnames are illustrative only. With Sentinel, Redis Cluster, or managed platforms, follow the actual infrastructure's node-discovery and access controls. Never change `maxmemory` en masse across a cluster without evaluating capacity, data skew, and failover headroom.
 
-## 9. Quyền truy cập, ACL và an toàn khi cấu hình
+## 9. Access Permissions, ACLs, and Configuration Safety
 
-`CONFIG GET` có thể lộ thông tin triển khai; `CONFIG SET`, `CONFIG REWRITE` có thể ảnh hưởng bộ nhớ, persistence, logging và bảo mật. Đây là các lệnh **quản trị máy chủ**, nên chỉ cho phép tài khoản/vai trò vận hành phù hợp.
+`CONFIG GET` can reveal deployment details; `CONFIG SET` and `CONFIG REWRITE` can affect memory, persistence, logging, and security. These are **server administration commands** and should only be allowed for appropriate operational accounts/roles.
 
-Nguyên tắc vận hành:
+Operational principles:
 
-- Không cấp quyền thay đổi cấu hình cho tài khoản Redis mà API nghiệp vụ thông thường sử dụng.
-- Dùng Redis ACL để giới hạn những lệnh được phép gọi, theo phiên bản và chính sách của hệ thống. Kiểm soát cả quyền đọc những tham số có thể nhạy cảm.
-- Tránh đưa credential hoặc toàn bộ đầu ra cấu hình vào shell history, ticket và log chia sẻ công khai.
-- Không đổi tham số mạng, xác thực, TLS hoặc chế độ bảo vệ trong production mà không có kế hoạch kiểm tra đường kết nối và phương án khôi phục.
-- Nếu Redis được truy cập qua mạng, sử dụng cơ chế phân quyền, phân đoạn mạng và mã hóa đường truyền phù hợp; không mở Redis cho Internet công khai.
+- Do not grant config-modification rights to the Redis account used by normal business APIs.
+- Use Redis ACLs to restrict callable commands according to version and system policy. Control read access to potentially sensitive settings too.
+- Avoid leaking credentials or full config dumps into shell history, tickets, and public logs.
+- Never alter network, authentication, TLS, or protected-mode settings in production without a connectivity verification plan and rollback strategy.
+- If Redis is accessed over a network, enforce proper authorization, network segmentation, and transit encryption; never expose Redis to the public Internet.
 
-Ứng dụng Java dùng Lettuce/Jedis hoặc Spring Data Redis có thể gọi các lệnh quản trị nếu tài khoản được cấp quyền. Nhưng **không đặt `CONFIG SET` trong đường xử lý mỗi request**, không tự động đổi cấu hình để xử lý một cache miss và không dùng tài khoản ứng dụng có toàn quyền quản trị.
+Java applications using Lettuce/Jedis or Spring Data Redis can invoke admin commands if their account is authorized. However, **never put `CONFIG SET` on the request-handling path**, never auto-tune settings to handle a cache miss, and never run applications with full admin privileges.
 
-### Phân biệt cấu hình với chỉ số quan sát
+### Distinguishing Configuration from Observation Metrics
 
 ```bash
-# Giá trị đã cấu hình
+# Configured values
 redis-cli CONFIG GET maxmemory
 redis-cli CONFIG GET maxmemory-policy
 
-# Trạng thái thực tế
+# Actual runtime state
 redis-cli INFO memory
 redis-cli INFO stats
 redis-cli INFO persistence
 
-# Thời gian xử lý lệnh theo slow log của Redis
+# Command execution time via Redis slow log
 redis-cli SLOWLOG GET 10
 ```
 
-`CONFIG GET` không thay `INFO`. Ví dụ `maxmemory-policy allkeys-lru` cho biết chính sách, nhưng chỉ `INFO stats` và metric ứng dụng mới giúp xác định liệu đang có nhiều eviction hay cache hit thấp.
+`CONFIG GET` does not replace `INFO`. For example, `maxmemory-policy allkeys-lru` states the policy, but only `INFO stats` and application metrics reveal whether heavy evictions or low cache hit rates are occurring.
 
-## 10. Quy trình thay đổi cấu hình an toàn, có thể hoàn tác
+## 10. Safe, Reversible Configuration Change Workflow
 
-Ví dụ một đội muốn tăng ngưỡng slow log từ **10 ms** lên **20 ms** trong lúc điều tra hiệu năng:
+Suppose a team wants to raise the slow log threshold from **10 ms** to **20 ms** during a performance investigation:
 
-| Bước | Thao tác | Kết quả cần xác nhận |
+| Step | Action | Result to Confirm |
 | --- | --- | --- |
-| 1. Đặt mục tiêu | Chỉ thay `slowlog-log-slower-than`, không đổi cache/persistence | Phạm vi rõ ràng |
-| 2. Ghi giá trị ban đầu | `CONFIG GET slowlog-log-slower-than` | Ví dụ 10000 microsecond |
-| 3. Chụp số liệu | `SLOWLOG GET`, metrics latency ở ứng dụng | Có mốc so sánh |
-| 4. Thay đổi | `CONFIG SET slowlog-log-slower-than 20000` | Nhận `OK` |
-| 5. Đọc lại | `CONFIG GET slowlog-log-slower-than` | Nhận giá trị 20000 |
-| 6. Theo dõi | Slowlog, p95/p99 và các thay đổi quan sát được | Hiểu hiệu ứng; biết khi nào cần rollback |
-| 7. Quyết định giữ lâu dài | Sửa nguồn khai báo hoặc `CONFIG REWRITE` nếu phù hợp | Cấu hình nhất quán sau restart |
-| 8. Hoàn tác nếu cần | `CONFIG SET` về giá trị đã lưu và đồng bộ nguồn cấu hình | Xác minh lại runtime và nguồn |
+| 1. Define scope | Change only `slowlog-log-slower-than`, leaving cache/persistence untouched | Clear scope |
+| 2. Record initial value | `CONFIG GET slowlog-log-slower-than` | E.g., 10000 microseconds |
+| 3. Capture baseline | `SLOWLOG GET`, app latency metrics | Baseline for comparison |
+| 4. Apply change | `CONFIG SET slowlog-log-slower-than 20000` | Receives `OK` |
+| 5. Read back | `CONFIG GET slowlog-log-slower-than` | Returns 20000 |
+| 6. Observe | Slowlog, p95/p99, and observed effects | Understand impact; know when to roll back |
+| 7. Decide permanence | Update declarative source or `CONFIG REWRITE` if appropriate | Consistent config across restarts |
+| 8. Revert if needed | `CONFIG SET` back to recorded value and sync config source | Re-verify runtime and source |
 
-Khi thay đổi các tham số nhạy cảm hơn như `maxmemory-policy`, `appendonly` hoặc `appendfsync`, kế hoạch cần bổ sung khả năng phục hồi, báo động, đường dữ liệu bị ảnh hưởng, kiểm tra client error và mức tải thực tế.
+When changing more sensitive settings such as `maxmemory-policy`, `appendonly`, or `appendfsync`, the plan must also cover recovery readiness, alerting, affected data paths, client error checks, and real load levels.
 
-### Một đoạn lệnh thực hành có kiểm chứng
+### Verifiable Practice Snippet
 
 ```bash
-# Chạy trên Redis lab, quyền quản trị được cấp sẵn.
-# Ghi lại đầu ra của lệnh đầu tiên để có giá trị rollback.
+# Run on a Redis lab with admin privileges already granted.
+# Record the output of the first command for the rollback value.
 redis-cli CONFIG GET slowlog-log-slower-than
 
-# Đặt ngưỡng slow log 20 ms.
+# Set slow log threshold to 20 ms.
 redis-cli CONFIG SET slowlog-log-slower-than 20000
 
-# Bảo đảm Redis đang áp dụng giá trị vừa đặt.
+# Ensure Redis is applying the new value.
 redis-cli CONFIG GET slowlog-log-slower-than
 
-# Theo dõi lệnh chậm trong thời gian kiểm tra.
+# Monitor slow commands during the test window.
 redis-cli SLOWLOG GET 5
 redis-cli INFO commandstats
 
-# Nếu giá trị ban đầu là 10000, hoàn tác:
+# If the initial value was 10000, revert:
 redis-cli CONFIG SET slowlog-log-slower-than 10000
 redis-cli CONFIG GET slowlog-log-slower-than
 ```
 
-Sau bài thực hành, cân nhắc: nếu không gọi `CONFIG REWRITE` và không cập nhật file nguồn, ngưỡng nào sẽ được sử dụng sau restart? Hãy trả lời dựa trên **nguồn cấu hình khởi động**, không suy từ việc `CONFIG SET` đã trả `OK`.
+After the exercise, consider: if you neither ran `CONFIG REWRITE` nor updated the source file, which threshold will be used after a restart? Answer based on the **startup configuration source**, not by assuming `CONFIG SET` returning `OK` made it permanent.
 
-## 11. Một số lỗi hiểu sai thường gặp
+## 11. Common Misconceptions
 
-| Nhận định sai | Điều đúng cần nhớ |
+| Misconception | Truth to Remember |
 | --- | --- |
-| “`CONFIG GET` đọc nội dung redis.conf nguyên văn.” | Lệnh đọc **giá trị cấu hình hiệu lực** mà tiến trình Redis đang biết, không đơn thuần in một file |
-| “`CONFIG SET` luôn ghi thẳng vào redis.conf.” | Lệnh tác động đến runtime; việc giữ sau restart cần xử lý riêng |
-| “`CONFIG REWRITE` sao lưu dữ liệu Redis.” | Nó ghi cấu hình, không tạo bản backup dữ liệu |
-| “Nếu `CONFIG GET` hiển thị tham số thì `CONFIG SET` chắc chắn sửa được.” | Không phải tham số nào cũng thay đổi được khi đang chạy |
-| “`maxmemory` hạn chế chính xác RSS của tiến trình.” | RAM thực tế còn chịu overhead, buffer, allocator và copy-on-write |
-| “Dùng `allkeys-lru` chỉ xóa key có TTL.” | `allkeys-*` có thể chọn **bất kỳ key** phù hợp chính sách, kể cả key không có TTL |
-| “Đổi `appendfsync` là đủ đảm bảo tuyệt đối không mất dữ liệu.” | Độ bền còn phụ thuộc AOF bật/tắt, thiết bị lưu trữ, crash và backup |
-| “Đổi cấu hình trên một node Cluster sẽ đồng bộ đến mọi node.” | Phải xác minh cấu hình trên từng node liên quan |
-| “Kết quả `CONFIG GET` cho biết Redis đang gặp vấn đề hiệu năng gì.” | Cần đối chiếu `INFO`, slowlog, client latency và metric hệ điều hành |
+| "`CONFIG GET` reads `redis.conf` verbatim." | It reads the **effective configuration values** known to the running Redis process, not simply printing a file |
+| "`CONFIG SET` always writes straight to `redis.conf`." | It affects runtime state; persisting across restarts requires separate handling |
+| "`CONFIG REWRITE` backs up Redis data." | It writes configuration, not a data backup |
+| "If `CONFIG GET` shows a parameter, `CONFIG SET` can definitely change it." | Not every parameter can be modified while running |
+| "`maxmemory` caps the exact process RSS." | Actual RAM also includes overhead, buffers, allocator behavior, and copy-on-write |
+| "`allkeys-lru` only evicts keys with a TTL." | `allkeys-*` can evict **any key** matching the policy, even keys without a TTL |
+| "Changing `appendfsync` alone guarantees zero data loss." | Durability also depends on whether AOF is enabled, storage hardware, crash type, and backups |
+| "Changing config on one Cluster node syncs to every node." | You must verify settings on every relevant node |
+| "`CONFIG GET` output tells you what performance problem Redis has." | You must cross-check `INFO`, slowlog, client latency, and OS metrics |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài tập 1 — Đọc trạng thái.** Một Redis lab trả kết quả `CONFIG GET maxmemory` là `1073741824`. Hãy đổi sang MiB, giải thích giá trị này có phải giới hạn RAM tuyệt đối của tiến trình hay không và nêu ít nhất hai nguồn overhead RAM.
+**Exercise 1 — Reading state.** A Redis lab returns `1073741824` for `CONFIG GET maxmemory`. Convert this to MiB, explain whether this is the absolute RAM limit of the process, and list at least two sources of RAM overhead.
 
-**Bài tập 2 — Thay đổi có hoàn tác.** Viết chuỗi lệnh dùng `CONFIG GET` và `CONFIG SET` để đổi ngưỡng slow log sang 15 ms, xác minh lại và hoàn tác về giá trị đã ghi nhận trước đó. Giải thích vì sao phải lưu giá trị cũ trước khi thực hiện.
+**Exercise 2 — Reversible change.** Write the command sequence using `CONFIG GET` and `CONFIG SET` to change the slow log threshold to 15 ms, verify it, and revert to the previously recorded value. Explain why you must save the old value before making changes.
 
-**Bài tập 3 — Cấu hình bị mất sau restart.** Một admin chạy `CONFIG SET maxmemory 2gb`, thấy `OK`, nhưng sau khi Kubernetes tạo lại pod thì `CONFIG GET maxmemory` lại trả về 1 GiB. Hãy nêu ít nhất hai nguyên nhân có thể và nơi cần sửa để cấu hình bền vững.
+**Exercise 3 — Configuration lost after restart.** An admin runs `CONFIG SET maxmemory 2gb` and sees `OK`, yet after Kubernetes recreates the pod, `CONFIG GET maxmemory` returns 1 GiB again. State at least two possible causes and where to fix it so the configuration persists.
 
-**Bài tập 4 — Quyết định lưu bền.** Một đội muốn đổi `appendfsync always` sang `everysec` để giảm độ trễ ghi. Hãy nêu những câu hỏi cần làm rõ về RPO, I/O, AOF, backup, khả năng mất ghi khi crash và kế hoạch rollback.
+**Exercise 4 — Persistence decision.** A team wants to switch `appendfsync always` to `everysec` to reduce write latency. List the questions that must be clarified regarding RPO, I/O, AOF, backups, potential write loss on crash, and the rollback plan.
 
-**Bài tập 5 — Cluster.** Một cụm Redis có ba primary và ba replica. Người vận hành chỉ gọi `CONFIG SET slowlog-log-slower-than 10000` trên một primary. Những node nào chắc chắn đã áp dụng thay đổi? Bạn cần kiểm tra và quản lý cấu hình tập trung ra sao?
+**Exercise 5 — Cluster.** A Redis cluster has three primaries and three replicas. An operator runs `CONFIG SET slowlog-log-slower-than 10000` on only one primary. Which nodes are guaranteed to have applied the change? How should you inspect and manage configuration centrally?
 
-**Điểm cần ghi nhớ:** dùng `CONFIG GET` để **đọc trạng thái cấu hình runtime**, dùng `CONFIG SET` để **đổi tham số hỗ trợ chỉnh động**, dùng `CONFIG REWRITE` hoặc cập nhật nguồn cấu hình triển khai khi muốn giữ giá trị sau restart. Mỗi thay đổi nên có giá trị ban đầu, mục tiêu, bước xác minh, metric theo dõi và cách hoàn tác; với Redis, một cấu hình đúng còn phải phù hợp vai trò cache, dữ liệu lưu bền, giới hạn RAM và topology nhiều node.
+**Key takeaways:** use `CONFIG GET` to **read runtime configuration state**, use `CONFIG SET` to **modify dynamically editable parameters**, and use `CONFIG REWRITE` or update the deployment configuration source when you want values preserved across restarts. Every change should have a recorded baseline, a clear target, a verification step, monitored metrics, and a rollback path; with Redis, a sound configuration must also match its role (cache vs. durable store), RAM limits, and multi-node topology.

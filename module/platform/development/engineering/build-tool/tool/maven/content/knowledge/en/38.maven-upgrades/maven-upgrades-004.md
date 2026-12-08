@@ -1,32 +1,32 @@
-# Phân biệt chuyển runtime Maven với chuyển mô hình POM
+# Distinguishing Maven Runtime Upgrades from POM Model Upgrades
 
-## 1. Hai loại nâng cấp khác nhau, không nên làm đồng thời theo phản xạ
+## 1. Two Different Upgrades That Should Not Be Done Simultaneously by Reflex
 
-Khi một nhóm nói “nâng cấp từ Maven 3 lên Maven 4”, câu đó có thể chỉ **hai công việc khác nhau**:
+When a team says "upgrade from Maven 3 to Maven 4", that sentence can refer to **two distinct pieces of work**:
 
-1. **Chuyển runtime Maven**: thay Maven executable/distribution từ Maven 3 sang Maven 4. Maven 4 sẽ đọc POM, dựng effective model, resolve artifacts và gọi plugins. Trong giai đoạn này file `pom.xml` **vẫn có thể giữ `modelVersion=4.0.0`**.
-2. **Chuyển mô hình POM**: sửa Build POM trong repository từ **model 4.0.0 sang model 4.1.0** để dùng ngôn ngữ khai báo mới: `root="true"`, `<subprojects>`, parent/subproject inference, `bom` packaging và một số tính năng Maven 4-only. **Maven 3 không build được một source POM model 4.1.0**.
+1. **Upgrading the Maven runtime**: replacing the Maven executable/distribution from Maven 3 to Maven 4. Maven 4 reads the POM, constructs the effective model, resolves artifacts, and invokes plugins. During this stage, `pom.xml` **can still keep `modelVersion=4.0.0`**.
+2. **Upgrading the POM model**: changing the Build POM in the repository from **model 4.0.0 to model 4.1.0** to use new declarative syntax: `root="true"`, `<subprojects>`, parent/subproject inference, `bom` packaging, and Maven 4-only features. **Maven 3 cannot build a source POM with model 4.1.0**.
 
-Đổi runtime và đổi POM model không phải cùng một phép biến đổi. Chúng có lịch kiểm tra, tiêu chí tương thích, rủi ro và cách rollback khác nhau. Apache Maven đề xuất tiến trình ba bước: chuẩn bị dự án trên Maven 3 mới; chạy song song Maven 3 và Maven 4 với ít thay đổi nhất; chỉ sau khi từ bỏ Maven 3 build mới áp dụng các tính năng POM riêng của Maven 4.
+Changing the runtime and changing the POM model are not the same transformation. They have different verification schedules, compatibility criteria, risks, and rollback paths. Apache Maven recommends a three-step progression: prepare the project on recent Maven 3; run Maven 3 and Maven 4 in parallel with minimal changes; only after dropping Maven 3 builds should you adopt Maven 4-specific POM features.
 
-**Nguyên tắc xuyên suốt:** đừng đổi `<modelVersion>4.0.0</modelVersion>` thành `4.1.0` chỉ vì `mvn --version` đã hiện Maven 4. Và đừng kỳ vọng đổi `modelVersion` trong Git sẽ tự cài Maven 4 cho laptop, IDE và CI.
+**Core principle:** do not change `<modelVersion>4.0.0</modelVersion>` to `4.1.0` just because `mvn --version` now shows Maven 4. And do not expect changing `modelVersion` in Git to automatically install Maven 4 on laptops, IDEs, and CI.
 
-Bài thuộc nhóm **Nâng cấp Maven** của Build Tool Maven; mục tiêu là hiểu ranh giới giữa Maven executable, Maven model, Java JDK, plugins và POM của artifact được phát hành, sau đó biết cách tổ chức migration có bằng chứng.
+This lesson belongs to **Maven Upgrades** in Build Tool Maven; the goal is to understand the boundary between the Maven executable, Maven model, Java JDK, plugins, and the published artifact POM, and then organize an evidence-backed migration.
 
-## 2. Sáu trục version cần phân biệt
+## 2. Six Version Axes to Distinguish
 
-| Trục | Nguồn sự thật | Ví dụ | Ý nghĩa |
+| Axis | Source of Truth | Example | Meaning |
 | --- | --- | --- | --- |
-| Maven runtime | `mvn --version` hoặc Maven Wrapper distribution | Maven 3.x / Maven 4.x | Engine chạy lifecycle, Resolver, plugins, model validator |
-| Maven POM model | `<modelVersion>` trong `pom.xml` | `4.0.0` / `4.1.0` | Cấu trúc và ngữ nghĩa Build POM |
-| Maven project version | `<version>` của project/parent | `1.0.0` / `1.1.0` | Version trong GAV artifact |
-| JVM chạy Maven | Java được `mvn --version` báo | JDK 17 / JDK 21 | JVM chạy Maven core và plugin code |
-| Java target của sản phẩm | `maven.compiler.release` hoặc `<release>` | 8, 11, 17, 21 | Java language/API/classfile compatibility |
+| Maven runtime | `mvn --version` or Maven Wrapper distribution | Maven 3.x / Maven 4.x | Engine running lifecycle, Resolver, plugins, model validator |
+| Maven POM model | `<modelVersion>` in `pom.xml` | `4.0.0` / `4.1.0` | Structure and semantics of the Build POM |
+| Maven project version | `<version>` of project/parent | `1.0.0` / `1.1.0` | Version in artifact GAV |
+| JVM running Maven | Java reported by `mvn --version` | JDK 17 / JDK 21 | JVM executing Maven core and plugin code |
+| Product Java target | `maven.compiler.release` or `<release>` | 8, 11, 17, 21 | Java language/API/classfile compatibility |
 | Plugin version | `<build><plugins>` / `pluginManagement` | Compiler Plugin 3.14.0 | Plugin implementation/API/runtime requirements |
 
-Một dự án có thể chạy **Maven 4 trên JDK 17**, có **POM model 4.0.0**, phát hành **artifact version 1.0.0** và compile mã **target Java 11**. Bốn con số đó không mâu thuẫn.
+A project can run **Maven 4 on JDK 17**, have **POM model 4.0.0**, publish **artifact version 1.0.0**, and compile code **targeting Java 11**. Those four numbers do not contradict each other.
 
-### Ví dụ đọc đúng POM
+### Example of Reading a POM Correctly
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -42,45 +42,45 @@ Một dự án có thể chạy **Maven 4 trên JDK 17**, có **POM model 4.0.0*
 </project>
 ~~~
 
-- `modelVersion=4.0.0`: POM model, **không phải** Maven runtime 4.
-- `version=1.0.0`: GAV, không phải JDK version.
-- `maven.compiler.release=17`: Java target, không yêu cầu POM model 17.
-- `mvn --version`: Maven executable/JDK đang được dùng, **không thể suy ra hoàn toàn từ đoạn POM**.
+- `modelVersion=4.0.0`: POM model, **not** Maven runtime 4.
+- `version=1.0.0`: GAV, not JDK version.
+- `maven.compiler.release=17`: Java target, does not require POM model 17.
+- `mvn --version`: the Maven executable/JDK actually in use, **which cannot be fully inferred from this POM snippet**.
 
-## 3. Ma trận tương thích cơ bản
+## 3. Basic Compatibility Matrix
 
-| Maven executable | Source Build POM model | Build từ source được hỗ trợ? |
+| Maven Executable | Source Build POM Model | Building from Source Supported? |
 | --- | --- | --- |
-| Maven 3 | 4.0.0 | Có, với plugin/JDK đáp ứng yêu cầu |
-| Maven 4 | 4.0.0 | **Có**, đây là hướng chuyển runtime trước |
-| Maven 4 | 4.1.0 | Có, dùng tính năng riêng của Maven 4 |
-| Maven 3 | 4.1.0 | **Không**, Maven 3 không hỗ trợ mô hình mới |
+| Maven 3 | 4.0.0 | Yes, with plugins/JDK meeting requirements |
+| Maven 4 | 4.0.0 | **Yes**, this is the runtime-first path |
+| Maven 4 | 4.1.0 | Yes, using Maven 4-specific features |
+| Maven 3 | 4.1.0 | **No**, Maven 3 does not support the new model |
 
-“Được hỗ trợ về POM model” không bảo đảm build luôn PASS. Maven 4 có thể thay validation, plugin behavior, lifecycle/Resolver và minimum Java runtime. Một project model 4.0.0 từng PASS ở Maven 3 vẫn cần **verify đầy đủ trên Maven 4**.
+"Supported by POM model" does not guarantee the build will always PASS. Maven 4 can change validation, plugin behavior, lifecycle/Resolver, and minimum Java runtime. A model 4.0.0 project that previously PASSED on Maven 3 still needs **full verification on Maven 4**.
 
-Nếu tổ chức còn CI Maven 3 hoặc plugin/tool cần Maven 3 làm build engine, hãy giữ model 4.0.0 cho tới khi các hệ thống đó được chuyển. Chỉ chuyển model 4.1.0 sau khi có quyết định **ngừng hỗ trợ Maven 3 build từ source**.
+If the organization still has Maven 3 CI or plugins/tools requiring Maven 3 as the build engine, keep model 4.0.0 until those systems migrate. Switch to model 4.1.0 only after deciding to **stop supporting Maven 3 builds from source**.
 
-## 4. Chuyển runtime Maven thực sự thay những gì?
+## 4. What Does Upgrading the Maven Runtime Actually Change?
 
-Maven runtime là chương trình `mvn` hoặc Maven distribution được Wrapper gọi. Thay runtime có thể ảnh hưởng:
+The Maven runtime is the `mvn` program or Maven distribution invoked by Wrapper. Changing the runtime can affect:
 
-- POM parsing, interpolation, inheritance, profile activation và validation severity.
-- Dependency, parent, BOM và plugin resolution qua Maven Resolver.
-- CLI options, logs, root directory detection và reactor ordering.
-- Lifecycle phases, custom goal executions và hành vi build đa dự án.
-- Plugin API compatibility; một plugin cũ có thể dùng Maven 2/3 internals không còn được hỗ trợ.
-- Maven core extensions, class realms, plugin/extension dependency boundaries.
-- Default behavior của plugin hoặc lifecycle ở một số trường hợp.
-- Java chạy Maven: **Maven 4 yêu cầu Java 17+** theo tài liệu chính thức.
+- POM parsing, interpolation, inheritance, profile activation, and validation severity.
+- Dependency, parent, BOM, and plugin resolution via Maven Resolver.
+- CLI options, logs, root directory detection, and reactor ordering.
+- Lifecycle phases, custom goal executions, and multi-project build behavior.
+- Plugin API compatibility; an old plugin may rely on unsupported Maven 2/3 internals.
+- Maven core extensions, class realms, and plugin/extension dependency boundaries.
+- Default behavior of plugins or lifecycle in certain cases.
+- Java running Maven: **Maven 4 requires Java 17+** per official documentation.
 
-Chuyển runtime **không tự thay**:
-- Project `<version>` hoặc GAV.
-- `maven.compiler.release` của sản phẩm.
-- Java source code sang JPMS.
-- POM schema lên 4.1.0.
-- Dependency versions/Plugin versions đã được pin, trừ khi còn dùng defaults/inheritance hoặc build behavior khác.
+Upgrading the runtime **does not automatically change**:
+- Project `<version>` or GAV.
+- Product `maven.compiler.release`.
+- Java source code to JPMS.
+- POM schema to 4.1.0.
+- Pinned dependency/plugin versions, unless still relying on defaults/inheritance or changed build behavior.
 
-### Kiểm tra runtime thay vì đoán
+### Check Runtime Instead of Guessing
 
 ~~~bash
 mvn --version
@@ -88,25 +88,25 @@ java -version
 javac -version
 ~~~
 
-`mvn --version` quan trọng nhất vì nó cho biết Maven và JVM của **Maven process**. `java -version` hay Project SDK trong IDE có thể khác khi `JAVA_HOME`, PATH, Maven Runner JDK hoặc Toolchains khác nhau.
+`mvn --version` is most important because it reports Maven and the **Maven process's** JVM. `java -version` or Project SDK in an IDE can differ when `JAVA_HOME`, PATH, Maven Runner JDK, or Toolchains differ.
 
-## 5. Chuyển mô hình POM thay đổi cú pháp và ràng buộc của source
+## 5. Changing the POM Model Changes Source Syntax and Constraints
 
-Maven 3 hỗ trợ model 4.0.0. Maven 4 vẫn hỗ trợ 4.0.0 và thêm model 4.1.0 dành cho Build POM.
+Maven 3 supports model 4.0.0. Maven 4 continues supporting 4.0.0 and adds model 4.1.0 for Build POMs.
 
-Những tính năng đáng cân nhắc trong model 4.1.0:
+Notable features in model 4.1.0:
 
-1. Thuộc tính `root="true"` đánh dấu root project.
-2. `<subprojects>` và `<subproject>` thay cho `<modules>` và `<module>`.
-3. Tự suy parent groupId/artifactId/version dựa trên quan hệ parent/project.
-4. Suy version của dependency vào sibling subproject khi điều kiện được đáp ứng.
-5. Packaging mới `bom` phân biệt Bill of Materials với parent `pom`.
-6. Các phần mở rộng model và profiles theo Maven 4.
-7. Một số cách khai báo source directory và build layout mới.
+1. `root="true"` attribute marking the root project.
+2. `<subprojects>` and `<subproject>` replacing `<modules>` and `<module>`.
+3. Automatic inference of parent `groupId`/`artifactId`/`version` from parent/project relationships.
+4. Inference of dependency versions onto sibling subprojects when conditions are met.
+5. New `bom` packaging distinguishing a Bill of Materials from a parent `pom`.
+6. Maven 4 model and profile extensions.
+7. New source directory declarations and build layout options.
 
-**Không phải mọi tính năng Maven 4 runtime đều cần model 4.1.0.** Apache Maven nói rõ Maven 4.0.x có thể dùng model 4.0.0 nếu không cần model-specific features.
+**Not every Maven 4 runtime feature requires model 4.1.0.** Apache Maven explicitly notes that Maven 4.0.x can use model 4.0.0 when model-specific features are not needed.
 
-Một root POM model 4.1.0 minh họa:
+Illustrative model 4.1.0 root POM:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.1.0"
@@ -125,24 +125,24 @@ Một root POM model 4.1.0 minh họa:
 </project>
 ~~~
 
-Đây là **ví dụ cấu trúc Maven 4-only**, giả định `api/pom.xml` và `service/pom.xml` tồn tại. Không dùng nguyên xi làm project Java runnable một module ở phần sau.
+This is a **Maven 4-only structural example**, assuming `api/pom.xml` and `service/pom.xml` exist. Do not use it verbatim as the single-module runnable Java project later in this lesson.
 
-### Không sửa bằng find/replace toàn bộ
+### Do Not Edit with Global Find/Replace
 
-Một PR đơn giản đổi mọi chữ `4.0.0` thành `4.1.0` có thể:
-- Vô tình thay artifact/plugin versions hoặc URLs không liên quan.
-- Làm namespace/schemaLocation thiếu nhất quán.
-- Mất Maven 3 build compatibility không có nhu cầu thực.
-- Che các lỗi plugin/JDK chưa được giải quyết.
-- Không kiểm chứng các Maven 4-specific features thực sự sử dụng.
+A naive PR replacing every `4.0.0` string with `4.1.0` can:
+- Accidentally alter unrelated artifact/plugin versions or URLs.
+- Make namespace/`schemaLocation` inconsistent.
+- Lose Maven 3 build compatibility unnecessarily.
+- Mask unresolved plugin/JDK errors.
+- Fail to verify the Maven 4-specific features actually used.
 
-Chỉ đổi model sau khi đã xác minh runtime migration, xác định tính năng cần dùng và có test matrix/rollback.
+Change the model only after verifying the runtime migration, identifying needed features, and having a test matrix/rollback plan.
 
-## 6. Maven 4 cần JDK 17 để chạy, không ép ứng dụng phải target Java 17
+## 6. Maven 4 Needs JDK 17 to Run, Not to Force Apps to Target Java 17
 
-Theo tài liệu Maven 4, **Java 17 là minimum runtime để chạy Maven 4**. Điều đó **khác** mức Java mà Compiler Plugin nhắm tới.
+Per Maven 4 documentation, **Java 17 is the minimum runtime to run Maven 4**. That is **different** from the Java level targeted by Compiler Plugin.
 
-Ví dụ bạn dùng Maven 4 với JDK 17, nhưng project có:
+For example, you run Maven 4 with JDK 17, while the project has:
 
 ~~~xml
 <properties>
@@ -150,45 +150,45 @@ Ví dụ bạn dùng Maven 4 với JDK 17, nhưng project có:
 </properties>
 ~~~
 
-Khi dùng compiler/JDK phù hợp, Java sources được compile theo language/API platform Java 11. Maven 4 runtime vẫn chạy trên JDK 17.
+With an appropriate compiler/JDK, Java sources compile to the Java 11 language/API platform. The Maven 4 runtime still executes on JDK 17.
 
-Đừng nhầm:
-- **Maven JVM JDK 17**: công cụ build chạy bằng Java 17.
-- **Compiler `--release 11`**: sản phẩm nhắm APIs/bytecode Java 11.
-- **Runtime test trên Java 11**: bước riêng cần có nếu ứng dụng phải chạy trên Java 11.
+Do not confuse:
+- **Maven JVM JDK 17**: the build tool executes on Java 17.
+- **Compiler `--release 11`**: the artifact targets Java 11 APIs/bytecode.
+- **Runtime test on Java 11**: a separate required step if the app must run on Java 11.
 
-`--release 11` không tự đảm bảo dependencies đều có bytecode tương thích Java 11. Dùng Toolchains và integration tests trên runtime đích khi cần.
+`--release 11` does not automatically guarantee dependencies all contain Java 11-compatible bytecode. Use Toolchains and integration tests on the target runtime when needed.
 
-**Không ghi `<modelVersion>17</modelVersion>`** để target Java 17. `modelVersion` không có ý nghĩa Java language level.
+**Never write `<modelVersion>17</modelVersion>`** to target Java 17. `modelVersion` has no Java language level meaning.
 
-## 7. Quy trình nâng cấp ba giai đoạn
+## 7. Three-Stage Upgrade Process
 
 ~~~text
-A. PREPARE — Maven 3 và model 4.0.0
-   Baseline PASS, pin plugin versions, loại warnings
+A. PREPARE — Maven 3 and model 4.0.0
+   Baseline PASS, pin plugin versions, eliminate warnings
                  |
                  v
-B. RUNTIME TRIAL — Maven 4 và model vẫn 4.0.0
-   Cùng Git commit, POM, JDK, goals, kiểm tra song song
+B. RUNTIME TRIAL — Maven 4 and model still 4.0.0
+   Same Git commit, POM, JDK, goals; test in parallel
                  |
                  v
-C. POM MODEL MIGRATION — model 4.1.0 (tùy chọn)
-   Chỉ sau khi chấp nhận bỏ Maven 3 làm builder
-   Đổi POM features, review consumer compatibility
+C. POM MODEL MIGRATION — model 4.1.0 (optional)
+   Only after agreeing to drop Maven 3 as builder
+   Update POM features, review consumer compatibility
 ~~~
 
-Ba bước này được hướng dẫn chính thức trong **Starting with Maven 4**. Đặc biệt không cần làm C ngay khi B hoàn tất.
+These three steps are officially guided in **Starting with Maven 4**. Specifically, you do not have to do C immediately after B completes.
 
-Lợi ích của việc tách:
-- Biết lỗi do **runtime Maven 4** hay do **model 4.1.0**.
-- Dễ rollback một thay đổi ở một thời điểm.
-- Dễ review plugin/JDK updates.
-- Giữ Maven 3 CI hoạt động trong giai đoạn quá độ.
-- Kiểm tra Maven 3 consumers độc lập với Maven 3 build ability.
+Benefits of separation:
+- Know whether a failure comes from **Maven 4 runtime** or **model 4.1.0**.
+- Easy to roll back one change at a time.
+- Easy to review plugin/JDK updates.
+- Keeps Maven 3 CI working during the transition.
+- Verifies Maven 3 consumers independently of Maven 3 build capability.
 
-## 8. Giai đoạn A: baseline Maven 3 và kiểm kê
+## 8. Stage A: Maven 3 Baseline and Inventory
 
-Trên checkout đã được duyệt:
+On an approved checkout:
 
 ~~~bash
 git rev-parse --verify HEAD
@@ -197,83 +197,83 @@ mvn --version
 mvn -B -ntp clean verify
 ~~~
 
-Ghi lại:
+Record:
 - Git SHA, working directory, dirty/untracked state.
-- Maven executable và JVM của Maven 3.
-- POM root, child modules, parents, imported BOMs, profiles/settings.
-- Plugins và extensions; plugin versions/requirements.
-- Số tests được Surefire/Failsafe chạy thật, skipped/failed counts.
-- Maven command chính thức của CI và những quality gates đã được bind.
-- JAR/WAR output, runtime smoke test và artifact checksum khi cần.
-- Maven Wrapper version/config và IDE Maven Runner JDK.
+- Maven 3 executable and JVM.
+- Root POM, child modules, parents, imported BOMs, profiles/settings.
+- Plugins and extensions; plugin versions/requirements.
+- Actual test count run by Surefire/Failsafe, skipped/failed counts.
+- Official CI Maven command and bound quality gates.
+- JAR/WAR output, runtime smoke test, and artifact checksum when needed.
+- Maven Wrapper version/config and IDE Maven Runner JDK.
 
-Có thể xuất effective model và active profiles:
+You can export the effective model and active profiles:
 
 ~~~bash
 mvn -B -ntp help:effective-pom -Doutput=target/effective-pom.xml
 mvn -B -ntp help:active-profiles
 ~~~
 
-Nếu parent POM không resolve, `help:effective-pom` cũng có thể fail; khi đó xử lý parent/mirror trước.
+If the parent POM fails to resolve, `help:effective-pom` can also fail; resolve parent/mirror issues first.
 
-### Vì sao cần dọn warnings khi còn ở Maven 3?
+### Why Clean Up Warnings While Still on Maven 3?
 
-Maven 4 có **stricter model validation** và một số cấu hình trước đây chỉ được cảnh báo nay có thể bị từ chối. Ví dụ:
-- Duplicate plugin declarations trong `<build><plugins>`.
-- POM/plugin configuration không hợp lệ.
-- Tham chiếu property nội bộ cũ.
-- Custom lifecycle phase binding không còn được hỗ trợ giống trước.
+Maven 4 has **stricter model validation**, and configurations that previously only warned may now be rejected. Examples:
+- Duplicate plugin declarations in `<build><plugins>`.
+- Invalid POM/plugin configuration.
+- Legacy internal property references.
+- Custom lifecycle phase bindings no longer supported the same way.
 
-Cần sửa cấu hình đúng, không tắt validation để làm build xanh. Các sửa tương thích Maven 3 nên được thực hiện trước khi thay runtime để giảm nhiễu.
+Fix the configuration properly rather than disabling validation to get a green build. Maven 3-compatible fixes should be completed before switching runtimes to reduce noise.
 
-## 9. Giai đoạn B: chạy Maven 3 và Maven 4 với POM 4.0.0
+## 9. Stage B: Running Maven 3 and Maven 4 with POM 4.0.0
 
-Mục tiêu là thay **chỉ Maven executable** trong điều kiện có thể.
+The goal is to change **only the Maven executable** where feasible.
 
-Bản chạy A (terminal/workspace đã chọn Maven 3):
-
-~~~bash
-mvn --version
-mvn -B -ntp clean verify
-~~~
-
-Bản chạy B (terminal/workspace khác đã chọn Maven 4):
+Run A (terminal/workspace configured for Maven 3):
 
 ~~~bash
 mvn --version
 mvn -B -ntp clean verify
 ~~~
 
-**Hai dòng `mvn` trông giống nhau không chứng minh hai runtimes khác nhau.** Phải kiểm tra output `mvn --version` của từng môi trường. Nếu dùng đường dẫn tuyệt đối, macOS/Linux thường có `bin/mvn`, Windows thường có `bin/mvn.cmd`; dùng paths thực tế thay vì dựa vào alias giả định.
+Run B (separate terminal/workspace configured for Maven 4):
 
-Giữ cố định:
-- Git commit và POM file content.
-- JDK major/vendor khi khả thi.
+~~~bash
+mvn --version
+mvn -B -ntp clean verify
+~~~
+
+**Two identical-looking `mvn` commands do not prove two different runtimes.** Verify `mvn --version` output in each environment. If using absolute paths, macOS/Linux typically uses `bin/mvn` and Windows uses `bin/mvn.cmd`; use real paths rather than assumed aliases.
+
+Hold constant:
+- Git commit and POM file content.
+- JDK major/vendor when feasible.
 - Active profiles, settings/mirrors, repositories.
-- Maven goals, module selection (`-pl`, `-am`) và skip flags.
-- Test environments và network policies.
+- Maven goals, module selection (`-pl`, `-am`), and skip flags.
+- Test environments and network policies.
 
-Nên dùng **workspace riêng cho mỗi Maven run** để tránh `target/`/generated outputs đè nhau. Có thể dùng local Maven repositories riêng để cô lập cache nếu ngân sách disk/network và policy cho phép, nhưng phải ghi rõ đó là biến khác và đánh giá ảnh hưởng.
+Use a **separate workspace per Maven run** to prevent `target/`/generated outputs from overwriting each other. Separate local Maven repositories can isolate caches if disk/network budgets and policy allow, but record that clearly as an additional variable and evaluate its impact.
 
-### Đối chiếu bằng chứng
+### Cross-Checking Evidence
 
-| Chỉ số | Maven 3 | Maven 4 | Diễn giải |
+| Metric | Maven 3 | Maven 4 | Interpretation |
 | --- | --- | --- | --- |
-| `mvn --version` | Maven 3 thật | Maven 4 thật | Runtime đã thay đúng |
-| Git SHA + POM SHA | Giá trị gốc | Giá trị gốc | Source và model giống nhau |
-| `clean verify` | Exit code/log | Exit code/log | So lifecycle result |
-| Surefire/Failsafe | Tests/skips/fails | Tests/skips/fails | Tránh pass nhờ skip |
-| Plugins | Goals/version | Goals/version | Tìm compatibility khác |
-| JAR/WAR | Manifest/runtime | Manifest/runtime | Hành vi artifact cuối |
-| Dependency graph | Resolved versions | Resolved versions | Kiểm tra upstream divergence |
-| SHA-256 | Digest | Digest | Không mặc định phải bằng nhau |
-| CI reports | Archived | Archived | Bằng chứng review/rollback |
+| `mvn --version` | Actual Maven 3 | Actual Maven 4 | Runtime properly swapped |
+| Git SHA + POM SHA | Original value | Original value | Identical source and model |
+| `clean verify` | Exit code/log | Exit code/log | Compare lifecycle result |
+| Surefire/Failsafe | Tests/skips/fails | Tests/skips/fails | Prevent passing via skip |
+| Plugins | Goals/version | Goals/version | Spot compatibility differences |
+| JAR/WAR | Manifest/runtime | Manifest/runtime | Final artifact behavior |
+| Dependency graph | Resolved versions | Resolved versions | Check upstream divergence |
+| SHA-256 | Digest | Digest | Not required to match by default |
+| CI reports | Archived | Archived | Review/rollback evidence |
 
-**JAR hash không tự phải giống nhau** nếu build chưa được cấu hình reproducible hoặc Maven/plugins ghi timestamps/order/metadata khác. Cần so contents/API/runtime tests và chỉ yêu cầu exact digest equality khi đã thiết kế reproducible build.
+**JAR hashes do not automatically match** if the build is not configured for reproducibility or if Maven/plugins emit different timestamps, ordering, or metadata. Compare contents/API/runtime tests, and require exact digest equality only when reproducible builds are explicitly designed.
 
-## 10. Maven Wrapper: runtime version còn nằm trong CI và IDE
+## 10. Maven Wrapper: Runtime Version Also Lives in CI and IDE
 
-Nếu project có Maven Wrapper, thường có:
+If the project has Maven Wrapper, it typically contains:
 
 ~~~text
 mvnw
@@ -281,7 +281,7 @@ mvnw.cmd
 .mvn/wrapper/maven-wrapper.properties
 ~~~
 
-`distributionUrl` trong wrapper properties quyết định Maven distribution được tải/chạy. Thay URL đó là **runtime cutover**, không phải đổi `modelVersion`.
+`distributionUrl` in wrapper properties determines which Maven distribution is downloaded/run. Changing that URL is a **runtime cutover**, not changing `modelVersion`.
 
 Linux/macOS:
 
@@ -297,23 +297,23 @@ Windows PowerShell:
 .\mvnw.cmd -B -ntp clean verify
 ~~~
 
-Các lệnh chỉ áp dụng khi project **đã có Wrapper hợp lệ**. Khi nâng:
-- Pin Maven distribution theo release/policy được duyệt.
-- Kiểm tra Wrapper scripts/config integrity.
-- CI phải dùng đúng Wrapper, không vô tình gọi Maven installed binary.
-- IDE Maven Runner có thể dùng bundled/external Maven khác, cần kiểm tra.
-- Java JDK cho Maven 4 phải là 17+.
-- Parent/BOM/plugin versions và repositories vẫn là các đầu vào riêng.
+These commands apply only when the project **already has a valid Wrapper**. When upgrading:
+- Pin the Maven distribution per approved release/policy.
+- Verify Wrapper scripts/config integrity.
+- CI must invoke the Wrapper, not accidentally call a preinstalled `mvn` binary.
+- IDE Maven Runner may use a bundled/external Maven; check it.
+- Java JDK for Maven 4 must be 17+.
+- Parent/BOM/plugin versions and repositories remain separate inputs.
 
-**Maven Wrapper không tự pin JDK**. Nếu chỉ đổi Maven Wrapper mà CI image còn Java 11, Maven 4 sẽ không chạy; đổi model 4.1.0 cũng không sửa được.
+**Maven Wrapper does not automatically pin the JDK.** Changing only Maven Wrapper while the CI image still has Java 11 will prevent Maven 4 from starting; changing to model 4.1.0 will not fix that either.
 
-## 11. Plugin migration là vấn đề độc lập với POM model
+## 11. Plugin Migration Is Independent of the POM Model
 
-Một POM có thể giữ model `4.0.0` nhưng vẫn gặp lỗi khi Maven 4 chạy vì plugin không tương thích Maven core/API.
+A POM can remain model `4.0.0` yet still fail under Maven 4 because a plugin is incompatible with Maven core/API.
 
-Apache Maven Compiler Plugin có dòng **3.x tương thích Maven 3**, đồng thời có **4.x beta** cần các Maven 4 runtime cụ thể. Chẳng hạn Compiler Plugin 3.14.0 là một bản 3.x dùng được trong giai đoạn thử Maven 3/Maven 4; không nên đổi thẳng sang Compiler Plugin 4.x beta nếu project còn phải chạy Maven 3.
+Apache Maven Compiler Plugin has a **3.x line compatible with Maven 3**, along with **4.x beta** requiring specific Maven 4 runtimes. For instance, Compiler Plugin 3.14.0 is a 3.x release usable during the Maven 3/Maven 4 trial stage; do not jump straight to Compiler Plugin 4.x beta while the project still needs Maven 3.
 
-Ví dụ plugin fragment:
+Example plugin fragment:
 
 ~~~xml
 <plugin>
@@ -323,36 +323,36 @@ Ví dụ plugin fragment:
 </plugin>
 ~~~
 
-Đoạn này phải được đặt dưới `<build><plugins>` trong POM đầy đủ. Những plugin versions khác cũng có minimum Maven/JDK requirements riêng, xem **Plugin Details → System Requirements** và changelog.
+This snippet must be placed under `<build><plugins>` in a full POM. Other plugin versions have their own minimum Maven/JDK requirements; check **Plugin Details → System Requirements** and changelogs.
 
-Phân biệt:
-- **Plugin version upgrade**: thay cách thực thi compiler/tests/packaging.
-- **Maven runtime upgrade**: thay Maven core/execution engine.
-- **POM model upgrade**: thay schema của Build POM.
-- **Java target upgrade**: thay language/API/classfile target.
+Distinguish:
+- **Plugin version upgrade**: changes how compiler/tests/packaging execute.
+- **Maven runtime upgrade**: changes Maven core/execution engine.
+- **POM model upgrade**: changes the Build POM schema.
+- **Java target upgrade**: changes language/API/classfile target.
 
-Một plugin error không thể được “chữa” chỉ bằng đổi modelVersion. Và đổi Compiler Plugin sang 4.x không tự cài Maven 4 binary.
+A plugin error cannot be "cured" merely by changing `modelVersion`. And changing Compiler Plugin to 4.x does not install a Maven 4 binary.
 
-## 12. Những khác biệt Maven 4 có thể ảnh hưởng dù POM vẫn 4.0.0
+## 12. Maven 4 Differences That Can Affect Builds Even with POM 4.0.0
 
-| Đầu mục | Điều cần kiểm tra |
+| Item | What to Check |
 | --- | --- |
-| Duplicate plugin declarations | Maven 4 có thể fail khi Maven 3 trước đây chỉ warn |
-| Plugin API/internals | Plugin hoặc core extension cũ có thể không chạy |
-| Root directory detection | Maven 4 khuyến khích `.mvn` root marker hoặc model root attribute |
-| Lifecycle phase bindings | `pre-integration-test`/`post-integration-test` có thay đổi về model thực thi |
-| Reactor multi-project | Dependency order, failure recovery, custom build goals |
-| Maven Resolver | Mirror, repository metadata, negative cache/validation |
-| Install/Deploy Plugin | Thay đổi default `installAtEnd`/`deployAtEnd` trong Maven 4 |
-| Maven properties | Một số property nội bộ cũ deprecated/removed |
+| Duplicate plugin declarations | Maven 4 may fail where Maven 3 previously warned |
+| Plugin API/internals | Old plugins or core extensions may fail to run |
+| Root directory detection | Maven 4 encourages `.mvn` root marker or model root attribute |
+| Lifecycle phase bindings | `pre-integration-test`/`post-integration-test` have execution-model changes |
+| Multi-project reactor | Dependency order, failure recovery, custom build goals |
+| Maven Resolver | Mirrors, repository metadata, negative cache/validation |
+| Install/Deploy Plugin | Default `installAtEnd`/`deployAtEnd` changes in Maven 4 |
+| Maven properties | Certain legacy internal properties deprecated/removed |
 
-Theo migration guide, các phase cũ `pre-integration-test`/`post-integration-test` được thay bằng **`before:integration-test`** và **`after:integration-test`** trong Maven 4. Nếu project còn build bằng Maven 3, **không máy móc ghi cú pháp mới vào mọi POM 4.0.0** trước cutover; phải kiểm tra phiên bản runtime hiểu được phase/goal nào.
+Per the migration guide, the old `pre-integration-test`/`post-integration-test` phases are replaced by **`before:integration-test`** and **`after:integration-test`** in Maven 4. If the project still builds with Maven 3, **do not mechanically write the new syntax into every 4.0.0 POM** before cutover; verify which phases/goals each runtime version understands.
 
-Tài liệu Maven 4 cũng nêu mặc định `installAtEnd=true` và `deployAtEnd=true` thay cho hành vi trước ở một số Maven Install/Deploy Plugin versions. **Điều này không khiến `mvn verify` tự install/deploy**. Nó chỉ liên quan khi thực sự chạy phases/goals ghi artifacts local/remote. Không thử `deploy` trên kho production khi chưa được cấp phép.
+Maven 4 documentation also notes defaults `installAtEnd=true` and `deployAtEnd=true` instead of prior behavior in some Maven Install/Deploy Plugin versions. **This does not make `mvn verify` automatically install/deploy.** It matters only when running phases/goals that write artifacts locally/remotely. Do not test `deploy` against a production repository without authorization.
 
-## 13. Ví dụ Java 17: giữ một POM `4.0.0` dùng cho hai runtime
+## 13. Java 17 Example: Keeping One `4.0.0` POM for Both Runtimes
 
-Dựng một project đơn module để tránh nhầm lẫn với POM 4.1.0:
+Build a single-module project to avoid confusion with POM 4.1.0:
 
 ~~~text
 maven-runtime-compat-demo/
@@ -362,9 +362,9 @@ maven-runtime-compat-demo/
     └── test/java/vn/example/maven/RuntimeModelDemoTest.java
 ~~~
 
-Yêu cầu: JDK 17+, một Maven 3.9+ environment, một Maven 4 environment được phép dùng, Maven repositories resolve được plugin/JUnit dependencies. Không dùng Docker, database hay deploy repository.
+Requirements: JDK 17+, one Maven 3.9+ environment, one authorized Maven 4 environment, Maven repositories resolving plugin/JUnit dependencies. No Docker, database, or deploy repository.
 
-### 13.1. File `pom.xml` đầy đủ
+### 13.1. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -432,20 +432,20 @@ Yêu cầu: JDK 17+, một Maven 3.9+ environment, một Maven 4 environment đ�
 </project>
 ~~~
 
-Điểm quan trọng:
-- XML namespace và `modelVersion` đều là **4.0.0**, không sử dụng Maven 4-specific schema.
-- Project GAV là `vn.example.maven:maven-runtime-compat-demo:1.0.0`.
-- `maven.compiler.release=17` là Java target.
-- JUnit Jupiter chỉ dùng ở test scope.
-- Compiler/Surefire/Jar/Clean Plugin versions được pin làm baseline.
-- Jar Plugin tạo `Main-Class`, giúp `java -jar` chạy.
-- Không có `<distributionManagement>` và không cần `mvn deploy`.
+Key points:
+- XML namespace and `modelVersion` are both **4.0.0**, using no Maven 4-specific schema.
+- Project GAV is `vn.example.maven:maven-runtime-compat-demo:1.0.0`.
+- `maven.compiler.release=17` is the Java target.
+- JUnit Jupiter is used only in test scope.
+- Compiler/Surefire/Jar/Clean Plugin versions are pinned as a baseline.
+- Jar Plugin sets `Main-Class` so `java -jar` runs.
+- No `<distributionManagement>` and no `mvn deploy` needed.
 
-Đây là POM dành cho bài học, **không khẳng định versions là latest**. Nếu Maven 4 RC/plugin combination trên môi trường thử có incompatibility, đọc log và chọn bản plugin tương thích được tài liệu xác nhận. Không đổi modelVersion để né plugin failure.
+This is a lesson POM; **it does not claim the versions are the latest**. If a Maven 4 RC/plugin combination in your test environment has an incompatibility, read the logs and pick a documented compatible plugin version. Do not change `modelVersion` to dodge a plugin failure.
 
 ### 13.2. `RuntimeModelDemo.java`
 
-Tạo `src/main/java/vn/example/maven/RuntimeModelDemo.java`:
+Create `src/main/java/vn/example/maven/RuntimeModelDemo.java`:
 
 ~~~java
 package vn.example.maven;
@@ -469,11 +469,11 @@ public final class RuntimeModelDemo {
 }
 ~~~
 
-Banner là một **string constant minh họa**, không đo runtime Maven đang chạy. Để biết runtime Maven 3/4 phải xem `mvn --version`.
+The banner is an **illustrative string constant**, not a measurement of the running Maven runtime. To know whether Maven 3 or 4 ran, check `mvn --version`.
 
 ### 13.3. `RuntimeModelDemoTest.java`
 
-Tạo `src/test/java/vn/example/maven/RuntimeModelDemoTest.java`:
+Create `src/test/java/vn/example/maven/RuntimeModelDemoTest.java`:
 
 ~~~java
 package vn.example.maven;
@@ -505,11 +505,11 @@ class RuntimeModelDemoTest {
 }
 ~~~
 
-Đây là **ba test methods**: message, phép cộng và overflow. `Math.addExact` ném `ArithmeticException` khi int overflow. Surefire được cấu hình để tìm test tên `*Test`; dependency `junit-jupiter` có Jupiter engine phù hợp.
+These are **three test methods**: banner message, addition, and overflow. `Math.addExact` throws `ArithmeticException` on int overflow. Surefire is configured to discover `*Test` classes; the `junit-jupiter` dependency provides the matching Jupiter engine.
 
-### 13.4. Chạy baseline
+### 13.4. Running the Baseline
 
-Trong Maven 3 terminal:
+In the Maven 3 terminal:
 
 ~~~bash
 mvn --version
@@ -517,99 +517,99 @@ mvn -B -ntp clean verify
 java -jar target/maven-runtime-compat-demo-1.0.0.jar
 ~~~
 
-**Stdout chính xác của riêng lệnh `java -jar`**:
+**Exact stdout of the `java -jar` command alone:**
 
 ~~~text
 MODEL=4.0.0; TARGET_JAVA=17; RESULT=OK
 SUM=12
 ~~~
 
-Khi dependencies/plugin versions resolve được, Maven `clean verify` sẽ compile Java 17, chạy ba unit tests rồi tạo JAR. `verify` **không tự install/deploy**.
+When dependencies/plugin versions resolve, Maven `clean verify` compiles Java 17, runs three unit tests, and packages the JAR. `verify` **does not automatically install/deploy**.
 
-Tại Maven 4 terminal/workspace **khác** với cùng source/POM, chạy lại **ba lệnh y hệt**, lưu `mvn --version` và các kết quả. Lý tưởng cả hai đều có 3 unit tests, cùng runtime stdout. **Không yêu cầu console Maven giống nhau từng dòng hoặc SHA-256 của JAR giống nhau nếu chưa chốt reproducible-build settings.**
+In a **separate** Maven 4 terminal/workspace with the exact same source/POM, rerun the **exact same three commands**, recording `mvn --version` and results. Ideally both report 3 unit tests and identical runtime stdout. **Do not require identical line-by-line Maven console output or identical JAR SHA-256 hashes unless reproducible-build settings have been finalized.**
 
-## 14. Kiểm tra artifact và Java runtime sau build
+## 14. Verifying the Artifact and Java Runtime After Build
 
-Với demo:
+For the demo:
 
 ~~~bash
 jar tf target/maven-runtime-compat-demo-1.0.0.jar
 java -jar target/maven-runtime-compat-demo-1.0.0.jar
 ~~~
 
-Tìm các entry:
+Look for entries:
 
 ~~~text
 META-INF/MANIFEST.MF
 vn/example/maven/RuntimeModelDemo.class
 ~~~
 
-JAR có thể chạy bằng Java 17+ tương thích nhờ main class và bytecode target 17. **Java runtime test** này độc lập với parser POM version: sau khi JAR được tạo, `java -jar` không đọc source `pom.xml` của project.
+The JAR can run on a compatible Java 17+ runtime thanks to the main class and bytecode target 17. This **Java runtime test** is independent of the POM parser version: once the JAR is built, `java -jar` does not read the project's source `pom.xml`.
 
-Không nhầm **resolve một dependency** với **thực thi bytecode**. Maven 3 consumer có thể resolve một JAR được Maven 4 phát hành nhưng chạy fail nếu JAR được compile cho Java cao hơn runtime consumer.
+Do not confuse **resolving a dependency** with **executing bytecode**. A Maven 3 consumer can resolve a JAR published by Maven 4 yet fail at runtime if the JAR was compiled for a higher Java version than the consumer runtime.
 
-### So checksum khi cần truy vết
+### Comparing Checksums When Tracing Is Needed
 
-Linux/macOS có `sha256sum` hoặc `shasum -a 256` tùy OS:
+Linux/macOS has `sha256sum` or `shasum -a 256` depending on OS:
 
 ~~~bash
 sha256sum target/maven-runtime-compat-demo-1.0.0.jar
 ~~~
 
-Checksum phải được tính từ artifact thực, không có hash cố định trong tài liệu. Hash khác giữa Maven 3 và Maven 4 **không tự chỉ ra lỗi** nếu timestamp, archive order, manifest hoặc plugin metadata khác. Khi cần binary reproducibility, cấu hình và kiểm tra độc lập mục tiêu đó.
+Checksums must be computed from real artifacts; there is no fixed hash in the documentation. Differing hashes between Maven 3 and Maven 4 **do not automatically indicate an error** if timestamps, archive order, manifest, or plugin metadata differ. When binary reproducibility is needed, configure and test that objective independently.
 
-## 15. Build POM và Consumer POM là hai vai trò khác nhau
+## 15. Build POM and Consumer POM Serve Two Different Roles
 
-Đây là khái niệm cần hiểu trước khi chuyển model 4.1.0.
+This is essential before migrating to model 4.1.0.
 
-**Build POM** trong Git chứa:
+**Build POM** in Git contains:
 - Build plugins, executions, source directories.
 - Parent, properties/profiles, dependencies.
-- Project-specific configuration cần cho Maven xây dựng artifact.
+- Project-specific configuration needed for Maven to build the artifact.
 
-**Consumer POM** được publish/install để downstream tools resolve:
-- GAV, dependencies và dependency management liên quan.
-- Parent/BOM metadata cần thiết theo chính sách xuất bản.
-- Các phần model consumer cần, không nhất thiết mọi chi tiết build.
+**Consumer POM** is published/installed for downstream tools to resolve:
+- GAV, dependencies, and relevant dependency management.
+- Parent/BOM metadata required by publishing policy.
+- Model parts needed by consumers, not necessarily all build details.
 
-Maven 4 có cơ chế tạo consumer POM. Vì thế **Build POM model 4.1.0** có thể dùng Maven 4-only syntax, còn **metadata cho Maven 3 consumers** được chuyển về model 4.0.0 khi tính năng phù hợp.
+Maven 4 includes a mechanism to generate a consumer POM. Thus a **model 4.1.0 Build POM** can use Maven 4-only syntax, while **metadata for Maven 3 consumers** is converted back to model 4.0.0 when features allow.
 
-### Phân biệt hai câu
+### Distinguish Two Statements
 
-- “Maven 3 project có thể dùng dependency JAR do Maven 4 build.” → **Có thể**, nếu artifact POM/bytecode/dependency graph tương thích.
-- “Maven 3 checkout chính source có model 4.1.0 rồi build project ấy.” → **Không**, Maven 3 không hiểu Build POM model 4.1.0.
+- "A Maven 3 project can consume a dependency JAR built by Maven 4." → **Possible**, if artifact POM/bytecode/dependency graph are compatible.
+- "Maven 3 checks out the source containing model 4.1.0 and builds that project." → **No**, Maven 3 does not understand model 4.1.0 Build POMs.
 
-Đây là khác biệt giữa **consumer compatibility** và **builder compatibility**.
+This is the difference between **consumer compatibility** and **builder compatibility**.
 
-### Consumer POM không mặc định luôn fully flattened
+### Consumer POM Is Not Always Fully Flattened by Default
 
-Theo tài liệu Maven 4, POM mà consumers thấy không nhất thiết bị flatten hoàn toàn theo mọi version và packaging. Flattening là một policy/cấu hình riêng; ví dụ user property:
+Per Maven 4 documentation, the POM seen by consumers is not necessarily fully flattened across all versions and packagings. Flattening is a separate policy/option; for example, the user property:
 
 ~~~text
 -Dmaven.consumer.pom.flatten=true
 ~~~
 
-Khi bật flatten, parent/build-only metadata có thể được xử lý/loại theo cách khác, nhưng behavior thực tế còn phụ thuộc Maven version, scopes và packaging. Với một số model-specific profiles, Maven có thể cảnh báo nếu không thể chuyển xuống consumer model 4.0.0 an toàn.
+When flatten is enabled, parent/build-only metadata may be processed/removed differently, though actual behavior still depends on Maven version, scopes, and packaging. For certain model-specific profiles, Maven may warn if it cannot safely convert down to consumer model 4.0.0.
 
-**Không khẳng định Maven 3 consumer chắc chắn chạy được chỉ vì build Maven 4 PASS**. Kiểm tra POM artifact publish thực tế và thử consumer Maven 3 độc lập.
+**Do not claim Maven 3 consumers will definitely work just because a Maven 4 build PASSED.** Inspect the published artifact POM and test an independent Maven 3 consumer.
 
-## 16. Root detection: `.mvn` tương thích rộng hơn `root="true"`
+## 16. Root Detection: `.mvn` Is More Compatible Than `root="true"`
 
-Maven 4 cần xác định project root/top directory để hỗ trợ multi-project behavior và một số properties.
+Maven 4 needs to locate the project root/top directory to support multi-project behavior and certain properties.
 
-Hai hướng chính:
-- Đặt thư mục **`.mvn`** tại root repository. Cách này đã được Maven 3 hỗ trợ.
-- Đặt **`root="true"`** trên `<project>` model 4.1.0. Đây là Maven 4-only model feature.
+Two main approaches:
+- Place a **`.mvn`** directory at the repository root. This is already supported by Maven 3.
+- Add **`root="true"`** on a model 4.1.0 `<project>`. This is a Maven 4-only model feature.
 
-Trong giai đoạn B đang giữ compatibility, dùng `.mvn` marker nếu phù hợp thay vì đổi model 4.1.0 chỉ để tắt cảnh báo root directory.
+During Stage B while maintaining compatibility, use the `.mvn` marker where appropriate instead of switching to model 4.1.0 just to silence a root directory warning.
 
-Thư mục `.mvn` có thể chứa Maven-specific config như `maven.config`, `jvm.config` hoặc Wrapper files; **không commit secrets**. Nếu team dùng directory property mới như `${project.rootDirectory}` hoặc `${session.rootDirectory}`, phải đánh giá khả năng chạy lại bằng Maven 3.
+The `.mvn` directory can contain Maven-specific config such as `maven.config`, `jvm.config`, or Wrapper files; **do not commit secrets**. If the team uses new directory properties like `${project.rootDirectory}` or `${session.rootDirectory}`, evaluate whether the project still needs to run under Maven 3.
 
-Một số property nội bộ cũ như `${executionRootDirectory}` và `${multiModuleProjectDirectory}` được tài liệu Maven 4 nêu là deprecated/removed; kiểm tra POM/plugins dùng chúng trước khi cutover.
+Some legacy internal properties like `${executionRootDirectory}` and `${multiModuleProjectDirectory}` are listed in Maven 4 docs as deprecated/removed; check POMs/plugins using them before cutover.
 
-## 17. `<modules>` và `<subprojects>` không phải Java JPMS
+## 17. `<modules>` and `<subprojects>` Are Not Java JPMS
 
-Maven 3 thường dùng:
+Maven 3 typically uses:
 
 ~~~xml
 <modules>
@@ -618,7 +618,7 @@ Maven 3 thường dùng:
 </modules>
 ~~~
 
-Maven 4 model 4.1.0 có:
+Maven 4 model 4.1.0 has:
 
 ~~~xml
 <subprojects>
@@ -627,15 +627,15 @@ Maven 4 model 4.1.0 có:
 </subprojects>
 ~~~
 
-Cả hai là **POM fragments**, phải đặt trong root `<project>` đúng model. Maven 4 vẫn hỗ trợ `<modules>` vì tương thích; `<subprojects>` là cấu trúc mới và `<modules>` được deprecated trong model 4.1.0.
+Both are **POM fragments** and must be placed inside a root `<project>` of the matching model. Maven 4 still supports `<modules>` for compatibility; `<subprojects>` is the new construct and `<modules>` is deprecated in model 4.1.0.
 
-**Đừng nhầm Maven subproject với Java 9 `module-info.java`/JPMS.** Đổi tag Maven không tự biến ứng dụng thành named Java module, không tự đổi classpath sang module path.
+**Do not confuse a Maven subproject with Java 9 `module-info.java`/JPMS.** Changing the Maven XML tag does not turn an application into a named Java module or switch the classpath to the module path.
 
-Maven 4 còn có auto-discovery subprojects trong một số điều kiện, ví dụ parent packaging `pom`, không khai báo danh sách modules/subprojects và các thư mục con trực tiếp chứa POM. Không mặc định mọi folder có POM đều tham gia reactor; xác minh bằng Maven output và effective project graph.
+Maven 4 also supports subproject auto-discovery under certain conditions, such as parent `pom` packaging with no declared modules/subprojects list and direct subdirectories containing POMs. Do not assume every directory with a POM joins the reactor; verify via Maven output and the effective project graph.
 
-## 18. Parent inference và sibling dependency version
+## 18. Parent Inference and Sibling Dependency Versions
 
-Trong model 4.0.0 dùng Maven 3, child parent thường được khai báo:
+In model 4.0.0 with Maven 3, a child parent is typically declared as:
 
 ~~~xml
 <parent>
@@ -647,9 +647,9 @@ Trong model 4.0.0 dùng Maven 3, child parent thường được khai báo:
 <artifactId>service</artifactId>
 ~~~
 
-Đây là **fragment trong child POM**, không phải POM độc lập. Với sibling dependency `api`, Maven 3 thường cần version từ dependencyManagement hoặc `<version>` hợp lệ.
+This is a **fragment inside a child POM**, not a standalone POM. For a sibling dependency `api`, Maven 3 generally needs a version from `dependencyManagement` or an explicit `<version>`.
 
-Trong Maven 4 model 4.1.0, các chi tiết parent có thể được suy từ project structure, ví dụ:
+In Maven 4 model 4.1.0, parent details can be inferred from the project structure, for example:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.1.0">
@@ -665,15 +665,15 @@ Trong Maven 4 model 4.1.0, các chi tiết parent có thể được suy từ pr
 </project>
 ~~~
 
-**Đây là ví dụ Maven 4-only trong một multi-project build phù hợp**, không phải standalone runnable POM. `api` phải là sibling project được Maven 4 nhận diện để suy version.
+**This is a Maven 4-only example inside an appropriate multi-project build**, not a standalone runnable POM. `api` must be a sibling project recognized by Maven 4 so its version can be inferred.
 
-Không copy `<parent/>` và dependency thiếu version từ model 4.1.0 vào model 4.0.0 khi CI vẫn chạy Maven 3. Ngay cả khi Maven 4 chấp nhận một số forms với model 4.0.0 trong các release candidate, **Maven 3 compatibility vẫn là tiêu chí cần kiểm tra độc lập**.
+Do not copy `<parent/>` and versionless dependencies from model 4.1.0 into model 4.0.0 while CI still runs Maven 3. Even if Maven 4 release candidates accept some shorthand forms in model 4.0.0, **Maven 3 compatibility remains an independent verification criterion**.
 
-## 19. BOM packaging: trường hợp model 4.1.0 có ích thật
+## 19. BOM Packaging: Where Model 4.1.0 Provides Real Value
 
-Maven 3 thường phát hành BOM là artifact POM có `<packaging>pom</packaging>` và `<dependencyManagement>`. Maven 4 model 4.1.0 có packaging riêng **`bom`**.
+Maven 3 normally publishes a BOM as a POM artifact with `<packaging>pom</packaging>` and `<dependencyManagement>`. Maven 4 model 4.1.0 provides dedicated **`bom`** packaging.
 
-Ví dụ BOM Build POM Maven 4:
+Example Maven 4 BOM Build POM:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.1.0"
@@ -697,46 +697,46 @@ Ví dụ BOM Build POM Maven 4:
 </project>
 ~~~
 
-Đây là **ví dụ Maven 4-only**, không chạy bằng Maven 3. Maven 4 có thể tạo consumer POM tương thích Maven 3 khi install/deploy BOM theo cơ chế POM chuyển đổi.
+This is a **Maven 4-only example** and will not build under Maven 3. Maven 4 can generate a Maven 3-compatible consumer POM when installing/deploying the BOM via its POM conversion mechanism.
 
-Lưu ý:
-- `packaging=bom` chỉ dành cho Build POM model 4.1.0 trở lên.
-- Maven 3 consumer thường import BOM qua dependency `type=pom`, `scope=import` trong `<dependencyManagement>`.
-- `dependencyManagement` **không tự thêm** dependency vào classpath project.
-- Nếu BOM import trong cùng reactor gây cảnh báo hoặc không resolve như mong muốn, đọc Maven 4 docs về external BOM resolution.
-- Chỉ gọi bước publish vào repository staging/test nếu quyền và policy cho phép; không deploy production từ bài tập.
+Notes:
+- `packaging=bom` applies only to Build POM model 4.1.0 and later.
+- Maven 3 consumers normally import a BOM via a dependency with `type=pom`, `scope=import` in `<dependencyManagement>`.
+- `dependencyManagement` **does not automatically add** dependencies to the project classpath.
+- If importing a BOM within the same reactor emits warnings or fails to resolve as expected, read Maven 4 docs on external BOM resolution.
+- Only run publish steps to a staging/test repository if permissions and policy allow; never deploy to production from an exercise.
 
-## 20. Dùng Maven Upgrade Tool để xem đề xuất trước khi sửa
+## 20. Using the Maven Upgrade Tool to Preview Recommendations Before Editing
 
-Maven 4 release candidates có công cụ **`mvnup`** (từ dòng RC có tích hợp), hỗ trợ `check` và `apply`. Đây là công cụ **Maven 4**, không phải một lệnh có sẵn trong Maven 3.
+Maven 4 release candidates include **`mvnup`** (bundled starting in RC builds), supporting `check` and `apply`. This is a **Maven 4** tool, not a command available in Maven 3.
 
-Khi đã xác nhận installation có công cụ:
+Once you confirm your installation includes the tool:
 
 ~~~bash
 mvnup --help
 mvnup check --model-version 4.0.0
 ~~~
 
-Target 4.0.0 giúp đánh giá migration mà vẫn hướng tới Maven 3-compatible model.
+Target `4.0.0` assesses migration while staying on a Maven 3-compatible model.
 
-Chỉ sau khi team quyết định dùng Maven 4-only features, kiểm tra đề xuất:
+Only after the team decides to adopt Maven 4-only features, inspect proposals:
 
 ~~~bash
 mvnup check --model-version 4.1.0 --all
 ~~~
 
-Và **chỉ trong branch/worktree có quyền thay files**:
+And **only in a branch/worktree authorized for file edits**:
 
 ~~~bash
 mvnup apply --model-version 4.1.0 --all
 git diff -- pom.xml
 ~~~
 
-`apply` **có thể sửa nhiều POMs** trong reactor. Phải review toàn bộ diff, giữ backup/version control, không chạy bừa trên workspace chung. `check` không thay `mvn clean verify`; nó là công cụ migration analysis, không xác minh mọi plugin/test behavior.
+`apply` **can edit multiple POMs** across the reactor. Review the entire diff, preserve backup/version control, and do not run blindly on a shared workspace. `check` does not replace `mvn clean verify`; it is a migration analysis tool and does not verify plugin/test behavior.
 
-**Maven Upgrade Tool không tự cài Maven runtime cho developer/CI**, cũng không tự chứng minh consumer POM đã tương thích Maven 3. Đó là hai bước xác minh riêng.
+**Maven Upgrade Tool does not install the Maven runtime for developers/CI**, nor does it prove consumer POMs are Maven 3-compatible. Those are two separate verifications.
 
-## 21. CI matrix chuẩn cho giai đoạn dual support
+## 21. Standard CI Matrix for Dual-Support Phase
 
 ~~~text
 Reviewed Git SHA + POM model 4.0.0
@@ -766,155 +766,155 @@ After Maven 3 retirement:
   Separate POM 4.1.0 PR + consumer tests
 ~~~
 
-Mỗi matrix job cần:
-- Workspace tách biệt, không cùng clean một `target/`.
-- Maven/JDK thực tế được log.
-- Same Git SHA/POM trong giai đoạn so runtime.
-- Same profiles/settings/goals hoặc ghi chênh lệch có giải thích.
-- Có Surefire/Failsafe reports, số tests chạy và skips.
-- Packaged artifacts và smoke tests trên đúng file cuối.
-- Không dùng `-DskipTests`/`-DskipITs` để pass release gate.
-- Không deploy lên production repository trong job thử nghiệm.
+Each matrix job needs:
+- Separate workspace, never cleaning the same `target/` concurrently.
+- Real Maven/JDK logged.
+- Same Git SHA/POM during the runtime comparison phase.
+- Same profiles/settings/goals, or any difference documented and explained.
+- Surefire/Failsafe reports, test counts executed, and skips.
+- Packaged artifacts and smoke tests on the exact final artifact.
+- No `-DskipTests`/`-DskipITs` used to pass a release gate.
+- No deployment to production repositories in trial jobs.
 
-**`mvn validate` pass chưa đủ để tuyên bố Maven 4-compatible**: mã phải compile, tests chạy, resources/package đúng và integrations cần thiết hoàn tất.
+**A passing `mvn validate` is not enough to claim Maven 4 compatibility**: code must compile, tests must run, resources/packaging must be valid, and required integrations must complete.
 
-## 22. Khi Maven 4 fail với POM 4.0.0: đọc đúng nguyên nhân
+## 22. When Maven 4 Fails with POM 4.0.0: Read the True Cause
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Không nên làm |
+| Symptom | Cause Worth Checking | Do Not Do |
 | --- | --- | --- |
-| Maven 4 không khởi động | JDK chưa đủ Java 17 | Thay `modelVersion` tùy tiện |
-| Duplicate plugin declaration fail | POM cấu trúc trùng | Bỏ validation |
-| Plugin goal không load | Plugin/API/version incompatibility | Nâng mọi plugin major cùng lúc |
-| Lifecycle phase không khớp | Bindings pre/post phase cũ | Đổi schema ngay mà chưa phân tích |
-| Parent/BOM không resolve | GAV/relativePath/repository/mirror | Xóa toàn `.m2` |
-| Compiler `release` không được hỗ trợ | JDK/Compiler Plugin | Bỏ qua unit tests |
-| Surefire fails | Test assertions/fixture/JDK | `-DskipTests` rồi gọi PASS |
-| Failsafe integration fails | Runtime service, packaged artifact | `-DskipITs` trong release |
-| Maven 3 fail khi POM 4.1.0 | Maven 3 không hiểu model mới | Gọi là cache hỏng |
-| Consumer Maven 3 fail | Published POM metadata, parent/BOM, bytecode | Kết luận mọi JAR Maven 4 đều không dùng được |
+| Maven 4 does not start | JDK below Java 17 | Arbitrarily change `modelVersion` |
+| Duplicate plugin declaration fails | Duplicate POM structure | Disable validation |
+| Plugin goal fails to load | Plugin/API/version incompatibility | Upgrade every plugin major at once |
+| Lifecycle phase mismatch | Old pre/post phase bindings | Switch schema immediately without analysis |
+| Parent/BOM fails to resolve | GAV/`relativePath`/repository/mirror | Delete all of `.m2` |
+| Compiler `release` unsupported | JDK/Compiler Plugin | Skip unit tests |
+| Surefire fails | Test assertions/fixtures/JDK | `-DskipTests` and call it PASS |
+| Failsafe integration fails | Runtime service, packaged artifact | `-DskipITs` in release |
+| Maven 3 fails on POM 4.1.0 | Maven 3 does not understand new model | Blame corrupted cache |
+| Maven 3 consumer fails | Published POM metadata, parent/BOM, bytecode | Conclude no Maven 4 JAR can ever be consumed |
 
-Mỗi failure phải có Maven goal, logs, effective POM, test reports hoặc GAV liên quan. Không suy lỗi cache chỉ vì đổi runtime xong thấy khác behavior.
+Every failure must reference the Maven goal, logs, effective POM, test reports, or related GAVs. Do not blame cache corruption simply because changing runtimes changed behavior.
 
-## 23. Builder compatibility khác consumer compatibility
+## 23. Builder Compatibility Differs from Consumer Compatibility
 
-Một dự án Maven 4 producer có thể build bằng model 4.1.0 và tạo **Consumer POM model 4.0.0** cho downstream. Điều đó không làm Maven 3 đọc được chính source Build POM 4.1.0 của producer.
+A Maven 4 producer project can build with model 4.1.0 and emit a **model 4.0.0 Consumer POM** for downstream users. That does not allow Maven 3 to build the producer's own source Build POM 4.1.0.
 
-Cách kiểm chứng consumer compatibility:
-1. Maven 4 build producer từ source model 4.1.0.
-2. Install/publish vào **test local repository hoặc staging repository được phép**.
-3. Đọc POM metadata thực sự consumer nhận, không chỉ source `pom.xml`.
-4. Tạo Maven 3 consumer với dependency đúng GAV; chạy `mvn clean verify`.
-5. So dependency graph, parent/BOM resolution, scopes và runtime tests.
-6. Kiểm tra Java bytecode target và JDK của consumer.
-7. Ghi rõ Consumer POM có flattening hay không, theo Maven version/policy.
+How to verify consumer compatibility:
+1. Maven 4 builds the producer from source model 4.1.0.
+2. Install/publish to an **authorized test local repository or staging repository**.
+3. Inspect the actual POM metadata received by consumers, not just source `pom.xml`.
+4. Create a Maven 3 consumer depending on the exact GAV; run `mvn clean verify`.
+5. Compare dependency graph, parent/BOM resolution, scopes, and runtime tests.
+6. Verify Java bytecode target against the consumer's JDK.
+7. Document whether the Consumer POM uses flattening, per Maven version/policy.
 
-**Maven 3 resolve được dependency không đồng nghĩa runtime Java 8 chạy được class target Java 17.** POM/build compatibility và Java binary compatibility là những ràng buộc độc lập.
+**Maven 3 resolving a dependency does not mean a Java 8 runtime can execute classes targeted for Java 17.** POM/build compatibility and Java binary compatibility are independent constraints.
 
-## 24. Rollback: khác nhau khi chỉ đổi runtime và khi đã đổi model
+## 24. Rollback: Different When Only Changing Runtime vs Already Changing Model
 
-### Nếu mới đổi runtime
+### If Only the Runtime Changed
 
-Khi POM vẫn model 4.0.0:
-- Khôi phục Maven Wrapper/CI distribution được duyệt.
-- Giữ XML model 4.0.0.
-- Khôi phục plugin changes không tương thích Maven 3 nếu có.
-- Re-run Maven 3 `clean verify` và so baseline.
+While the POM remains model 4.0.0:
+- Restore the approved Maven Wrapper/CI distribution.
+- Keep XML model 4.0.0.
+- Revert any Maven 3-incompatible plugin changes if present.
+- Rerun Maven 3 `clean verify` and compare against baseline.
 
-Đây là rollback engine, thường có phạm vi nhỏ hơn schema migration.
+This is an engine rollback and typically has a smaller blast radius than a schema migration.
 
-### Nếu đã đổi model 4.1.0
+### If Model 4.1.0 Was Already Adopted
 
-Không thể chỉ đổi con số `4.1.0` thành `4.0.0` nếu POM đã dùng:
+You cannot simply change the number `4.1.0` back to `4.0.0` if the POM uses:
 - `root="true"`.
 - `<subprojects>`.
-- `<parent/>` và sibling version inference.
+- `<parent/>` and sibling version inference.
 - `bom` packaging.
 - Maven 4-only phase syntax/properties.
 
-Muốn quay về Maven 3 cần **chuyển cấu trúc/tái bổ sung coordinates và versions**, xem lại parent/subprojects và chạy Maven 3 tests. Dùng branch/commit rollback có review, không global replace trong workspace chung.
+Returning to Maven 3 requires **restructuring/restoring explicit coordinates and versions**, reviewing parent/subprojects, and running Maven 3 tests. Use reviewed branch/commit rollback rather than global find/replace in a shared workspace.
 
-## 25. Những sai lầm cần tránh
+## 25. Pitfalls to Avoid
 
-1. **Maven 4 executable yêu cầu modelVersion 4.1.0.** Sai: model 4.0.0 vẫn được hỗ trợ.
-2. **Đổi modelVersion tự cài Maven 4.** Sai: phải chỉnh binary/Wrapper/CI.
-3. **`modelVersion` là Java version.** Sai: Java target dùng `release`.
-4. **Maven 4 cần JDK 17 nên tất cả thư viện phải target Java 17.** Sai.
-5. **Maven 4 đọc model 4.0.0 nên mọi plugin cũ đều chạy.** Không được đảm bảo.
-6. **Nâng Compiler Plugin 4.x giúp Maven 3 trở thành Maven 4.** Sai, còn gây incompatibility.
-7. **POM 4.1.0 vẫn build được bằng Maven 3.** Sai.
-8. **Consumer POM luôn fully flattened.** Không, phụ thuộc policy/version.
-9. **Maven 3 không bao giờ dùng được artifact do Maven 4 tạo.** Sai, kiểm tra consumer metadata và Java target.
-10. **Chạy `mvn install`/`deploy` là phép thử vô hại.** Chúng có side effects local/remote.
-11. **Chỉ nhìn `mvn clean verify` text, không cần `mvn --version`.** Không biết runtime thật.
-12. **Có JAR file nghĩa là tests đều chạy.** Không, xem Surefire/Failsafe reports.
-13. **Đổi parent, plugin, JDK, runtime và model trong một PR để nhanh.** Làm giảm khả năng chẩn đoán.
-14. **Đổi `<modules>` thành `<subprojects>` đồng nghĩa Java JPMS migration.** Không.
-15. **Cùng SHA-256 là điều kiện bắt buộc cho mọi runtime comparison.** Chỉ đúng khi build được thiết kế byte-for-byte reproducible.
-16. **Maven 4 source POM 4.1.0 tự tương thích mọi consumer.** Phải test published POM thực.
+1. **Maven 4 executable requires `modelVersion` 4.1.0.** False: model 4.0.0 remains supported.
+2. **Changing `modelVersion` installs Maven 4.** False: you must update the binary/Wrapper/CI.
+3. **`modelVersion` is the Java version.** False: Java target uses `release`.
+4. **Maven 4 requires JDK 17 so all libraries must target Java 17.** False.
+5. **Maven 4 reads model 4.0.0 so all old plugins will run.** Not guaranteed.
+6. **Upgrading Compiler Plugin 4.x turns Maven 3 into Maven 4.** False, and causes incompatibility.
+7. **POM 4.1.0 still builds with Maven 3.** False.
+8. **Consumer POM is always fully flattened.** No, depends on policy/version.
+9. **Maven 3 can never consume artifacts built by Maven 4.** False; check consumer metadata and Java target.
+10. **Running `mvn install`/`deploy` is a harmless test.** They have local/remote side effects.
+11. **Checking only `mvn clean verify` text without `mvn --version`.** You don't know the real runtime.
+12. **Having a JAR file means all tests ran.** No, inspect Surefire/Failsafe reports.
+13. **Changing parent, plugins, JDK, runtime, and model in one PR to save time.** Makes diagnosis much harder.
+14. **Changing `<modules>` to `<subprojects>` means Java JPMS migration.** No.
+15. **Identical SHA-256 is mandatory for every runtime comparison.** Only true when builds are designed to be byte-for-byte reproducible.
+16. **Maven 4 source POM 4.1.0 is automatically compatible with every consumer.** Test the real published POM.
 
-## 26. Bài tập tự luyện
+## 26. Self-Practice Exercises
 
-**Bài 1:** Từ POM mẫu, chỉ ra `modelVersion`, GAV, Java target, Compiler Plugin version và Maven executable version. Vì sao chỉ câu cuối cần `mvn --version`?
+**Exercise 1:** From the sample POM, identify `modelVersion`, GAV, Java target, Compiler Plugin version, and Maven executable version. Why does only the last item require `mvn --version`?
 
-**Bài 2:** Dựng project Java17/JUnit5 ở mục 13. Chạy Maven 3 `clean verify`, ghi ba test methods và stdout chính xác của `java -jar`.
+**Exercise 2:** Build the Java 17/JUnit 5 project in Section 13. Run Maven 3 `clean verify`, record the three test methods and exact `java -jar` stdout.
 
-**Bài 3:** Dùng cùng POM model4.0.0 trên Maven4 runtime, so output. Vì sao không đổi `modelVersion` trong bài thử này?
+**Exercise 3:** Run the same model 4.0.0 POM on a Maven 4 runtime and compare outputs. Why was `modelVersion` not changed in this experiment?
 
-**Bài 4:** So Maven JVM JDK17 với Compiler `release=11`. Phải chạy integration tests trên Java11 hay không nếu sản phẩm cam kết tương thích Java11?
+**Exercise 4:** Compare Maven JVM JDK 17 with Compiler `release=11`. Must integration tests run on Java 11 if the product guarantees Java 11 compatibility?
 
-**Bài 5:** Viết fragment Maven3 `<modules>` và Maven4 `<subprojects>`; giải thích tại sao câu chuyện này không đụng Java `module-info.java`.
+**Exercise 5:** Write a Maven 3 `<modules>` fragment and a Maven 4 `<subprojects>` fragment; explain why this does not touch Java `module-info.java`.
 
-**Bài 6:** Khi Maven4 báo duplicate plugin declaration, giải thích vì sao sửa plugin declaration tốt hơn đổi POM schema 4.1.0.
+**Exercise 6:** When Maven 4 reports a duplicate plugin declaration, explain why fixing the plugin declaration is better than switching to POM schema 4.1.0.
 
-**Bài 7:** Dựng parent/child fragment ở model4.1 với `<parent/>`; những thông tin nào Maven3 cần khai báo lại nếu rollback?
+**Exercise 7:** Construct a model 4.1 parent/child fragment using `<parent/>`; what fields must Maven 3 declare explicitly if rolling back?
 
-**Bài 8:** Phân biệt BOM packaging `pom` và `bom`. Consumer Maven3 cần POM artifact dạng nào để import BOM?
+**Exercise 8:** Distinguish BOM packaging `pom` vs `bom`. Which POM artifact shape does a Maven 3 consumer need to import a BOM?
 
-**Bài 9:** Dùng `mvnup check --model-version 4.1.0 --all` trong checkout thử. Tại sao chỉ sau review mới cân nhắc `apply`?
+**Exercise 9:** Run `mvnup check --model-version 4.1.0 --all` in a test checkout. Why should `apply` only be considered after review?
 
-**Bài 10:** Lập CI matrix Maven3/4 giữ cùng SHA/JDK/POM, lưu test reports, plugin versions, artifact digest và lỗi đầu tiên.
+**Exercise 10:** Design a Maven 3/4 CI matrix holding SHA/JDK/POM constant, storing test reports, plugin versions, artifact digests, and the first error.
 
-**Bài 11:** Maven3 consumer resolve JAR do Maven4 build nhưng runtime Java11 fail. Có thể là lỗi modelVersion hay bytecode target?
+**Exercise 11:** A Maven 3 consumer resolves a JAR built by Maven 4, yet Java 11 runtime fails. Could this be a `modelVersion` error or a bytecode target mismatch?
 
-**Bài 12:** Thiết kế rollback khác nhau cho tình huống (A) chỉ đổi Maven Wrapper, (B) đã sử dụng model4.1 subprojects/inference.
+**Exercise 12:** Design different rollbacks for (A) changing only Maven Wrapper, and (B) having already adopted model 4.1 subprojects/inference.
 
-## 27. Checklist ra quyết định nâng cấp
+## 27. Upgrade Decision Checklist
 
-1. Phân biệt Maven executable, POM model, project version, JDK và plugin versions.
-2. Đã ghi `mvn --version` thật từ từng environment.
-3. Maven 3 baseline `clean verify` pass trên Git SHA cụ thể.
-4. Có plugin/core-extension inventory và compatibility assessment.
-5. JDK chạy Maven 4 đáp ứng Java17+.
-6. Java target và runtime sản phẩm được giữ như hợp đồng.
-7. POM model4.0.0 được giữ khi thử Maven4 runtime lần đầu.
-8. Maven3/Maven4 runs có cùng POM/source/goals/profiles.
-9. Test counts, failures/skips và artifact behavior được đối chiếu.
-10. Duplicate plugin/warnings/old properties được đánh giá.
-11. Custom lifecycle bindings được kiểm tra qua logs.
-12. Maven Wrapper, CI image, IDE Maven Runner đã đồng bộ.
-13. Không vô tình dùng `-DskipTests` để làm xanh build.
-14. Không `install`/`deploy` vào kho không được phép.
-15. Có plan rollback runtime khi chỉ mới nâng Maven executable.
-16. Team đã quyết định bỏ Maven3 builder trước khi chuyển model4.1.0.
-17. Model4.1 XML namespace và schema được khai báo nhất quán.
-18. Root/subproject/parent inference được review theo structure thực.
-19. BOM packaging chỉ dùng với consumer POM compatibility test.
-20. `mvnup check` đi trước `apply`; source diff được review.
-21. Published Consumer POM được kiểm tra trên downstream Maven3 nếu cần.
-22. Java classfile/API compatibility của artifact được test độc lập.
-23. CI giữ logs, Git SHA, report counts và provenance/digest khi cần.
-24. Release status Maven4 RC/GA được kiểm tra qua Apache Maven release history khi triển khai, không suy từ ví dụ.
-25. Mục tiêu migration được ghi rõ: **runtime cutover**, **POM model features**, hay cả hai ở các giai đoạn khác nhau.
+1. Distinguish Maven executable, POM model, project version, JDK, and plugin versions.
+2. Record real `mvn --version` from each environment.
+3. Maven 3 baseline `clean verify` passes on a specific Git SHA.
+4. Plugin/core-extension inventory and compatibility assessment exist.
+5. JDK running Maven 4 meets Java 17+.
+6. Product Java target and runtime preserved per contract.
+7. POM model 4.0.0 retained on the initial Maven 4 runtime trial.
+8. Maven 3/Maven 4 runs use identical POM/source/goals/profiles.
+9. Test counts, failures/skips, and artifact behavior cross-checked.
+10. Duplicate plugins/warnings/legacy properties evaluated.
+11. Custom lifecycle bindings inspected via logs.
+12. Maven Wrapper, CI image, and IDE Maven Runner aligned.
+13. `-DskipTests` not inadvertently used to turn the build green.
+14. No `install`/`deploy` to unauthorized repositories.
+15. Runtime rollback plan ready when only upgrading the Maven executable.
+16. Team formally decides to drop the Maven 3 builder before switching to model 4.1.0.
+17. Model 4.1 XML namespace and schema declared consistently.
+18. Root/subproject/parent inference reviewed against real layout.
+19. BOM packaging used only with consumer POM compatibility tests.
+20. `mvnup check` precedes `apply`; source diff reviewed.
+21. Published Consumer POM tested on downstream Maven 3 if needed.
+22. Artifact Java classfile/API compatibility tested independently.
+23. CI preserves logs, Git SHA, report counts, and provenance/digests when needed.
+24. Maven 4 RC/GA release status checked via Apache Maven release history at deployment time, not inferred from examples.
+25. Migration goal explicitly stated: **runtime cutover**, **POM model features**, or both in separate phases.
 
-### Tổng kết
+### Summary
 
-**Chuyển runtime Maven là đổi engine chạy build; chuyển mô hình POM là đổi cú pháp và khả năng biểu đạt của Build POM.** Maven 4 tiếp tục đọc model 4.0.0, vì vậy có thể nâng runtime và kiểm tra compatibility trước khi dùng model 4.1.0. Chỉ khi cần Maven 4-only model features và sẵn sàng ngừng Maven 3 builder mới nên đổi Build POM schema.
+**Upgrading the Maven runtime swaps the build engine; upgrading the POM model changes the syntax and expressiveness of the Build POM.** Maven 4 continues reading model 4.0.0, so you can upgrade the runtime and verify compatibility before adopting model 4.1.0. Change the Build POM schema only when Maven 4-only model features are needed and you are ready to retire the Maven 3 builder.
 
-Một khía cạnh thứ ba là **Consumer POM**: Maven 4 có thể phát hành metadata để Maven 3 dùng dependencies, nhưng điều đó không làm Maven 3 build được source POM 4.1.0. Kiểm chứng cả consumer metadata, dependency graph và Java runtime behavior trên downstream thực tế.
+A third dimension is the **Consumer POM**: Maven 4 can publish metadata so Maven 3 can consume dependencies, yet that does not allow Maven 3 to build a 4.1.0 source Build POM. Verify consumer metadata, dependency graphs, and Java runtime behavior against real downstream projects.
 
-Lộ trình đáng tin: **Maven 3 baseline → Maven 4 chạy POM4.0.0 → xử lý runtime/plugin differences → cutover → tùy chọn POM4.1.0 → downstream consumer tests**. Giữ môi trường kiểm soát, báo đúng tests đã chạy và có phương án rollback. Không dùng find/replace modelVersion hoặc skip tests làm phương pháp nâng cấp.
+Reliable roadmap: **Maven 3 baseline → Maven 4 running POM 4.0.0 → resolve runtime/plugin differences → cutover → optional POM 4.1.0 → downstream consumer tests**. Keep environments controlled, report exact tests run, and maintain a rollback path. Never use `modelVersion` find/replace or skipped tests as an upgrade method.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Apache Maven — Starting with Maven 4](https://maven.apache.org/guides/mini/guide-migration-to-mvn4.html)
 - [Apache Maven — What's New in Maven 4?](https://maven.apache.org/whatsnewinmaven4.html)

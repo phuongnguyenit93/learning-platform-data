@@ -1,35 +1,35 @@
-# Phân biệt dữ liệu, thông tin, ý nghĩa và ngữ cảnh diễn giải
+# Distinguishing Data, Information, Meaning, and Interpretive Context
 
-Một chương trình nhận được con số `350`. Con số này đang biểu diễn điều gì? Nó có thể là 350 mili giây phản hồi của máy chủ, 350 sản phẩm trong kho, 350 đồng, hoặc một mã định danh. Nếu chương trình chỉ lưu các chữ số, nó chưa có đủ cơ sở để trả lời «350 là tốt hay xấu?», «có cần cảnh báo không?» hay thậm chí «350 thuộc đơn vị nào?».
+A program receives the number `350`. What does this number represent? It could be 350 milliseconds of server response time, 350 products in stock, 350 currency units, or an identifier. If the program only stores the digits, it does not yet have enough basis to answer "is 350 good or bad?", "should an alert be raised?", or even "what unit does 350 belong to?".
 
-Trong khoa học máy tính, máy tính lưu trữ và xử lý **biểu diễn của dữ liệu**: bit, byte, chuỗi, số, bản ghi, bảng và nhiều cấu trúc khác. Muốn biến các biểu diễn đó thành kết luận hữu ích, người thiết kế hệ thống phải xác định **dữ liệu nói về điều gì**, **các quy tắc diễn giải** và **bối cảnh sử dụng**. Phân biệt rõ **dữ liệu**, **thông tin**, **ý nghĩa** và **ngữ cảnh** giúp tránh sai lầm ngay từ bước biểu diễn thông tin, xây dựng thuật toán, thiết kế API và truy vấn cơ sở dữ liệu.
+In computer science, computers store and process **representations of data**: bits, bytes, strings, numbers, records, tables, and many other structures. To turn those representations into useful conclusions, system designers must specify **what the data is about**, **the rules of interpretation**, and **the usage context**. Clearly distinguishing **data**, **information**, **meaning**, and **context** helps avoid mistakes right from the steps of information representation, algorithm construction, API design, and database querying.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt bốn khái niệm bằng định nghĩa thực dụng và một ví dụ xuyên suốt.
-2. Giải thích vì sao cùng một dãy bit hoặc chuỗi ký tự có thể được diễn giải thành những giá trị và kết luận khác nhau.
-3. Xác định những thông tin ngữ cảnh tối thiểu: kiểu, đơn vị, nguồn, thời điểm, quy tắc nghiệp vụ và phạm vi áp dụng.
-4. Phân tích một bản ghi từ hệ thống thực tế thành dữ liệu gốc, kết quả xử lý, ý nghĩa và giới hạn của kết luận.
-5. Thiết kế hợp đồng dữ liệu và kiểm tra các lỗi như thiếu dữ liệu, sai đơn vị, nhầm mã trạng thái hoặc suy luận quá mức từ một quan sát.
+1. Distinguish the four concepts using pragmatic definitions and a running example.
+2. Explain why the same bit sequence or character string can be interpreted into different values and conclusions.
+3. Identify the minimum contextual information: type, unit, source, timestamp, business rules, and scope of applicability.
+4. Break down a record from a real-world system into raw data, processing results, meaning, and limitations of conclusions.
+5. Design a data contract and check for errors such as missing data, wrong units, confused status codes, or over-inference from a single observation.
 
-## 1. Bốn khái niệm khác nhau ở đâu?
+## 1. Where Do the Four Concepts Differ?
 
-Trong phạm vi thiết kế hệ thống thông tin, có thể sử dụng các định nghĩa làm việc sau:
+Within the scope of information system design, the following working definitions can be used:
 
-| Khái niệm | Câu hỏi cốt lõi | Ví dụ |
+| Concept | Core Question | Example |
 | --- | --- | --- |
-| **Dữ liệu** (*data*) | Những giá trị hoặc biểu diễn nào được ghi nhận, truyền hoặc lưu trữ? | `350`, `200`, `"2026-11-29T09:00:00Z"` |
-| **Thông tin** (*information*) | Dữ liệu, sau khi được đặt vào cấu trúc và xử lý, cho biết điều gì về một đối tượng hoặc sự kiện? | Một yêu cầu API trả HTTP 200 và mất 350 ms |
-| **Ý nghĩa** (*meaning/semantics*) | Giá trị, nhãn hoặc kết quả đó **được hiểu là gì** theo quy ước và quy tắc của miền bài toán? | HTTP 200 biểu thị yêu cầu được xử lý thành công ở cấp giao thức; 350 ms là độ trễ quan sát được |
-| **Ngữ cảnh diễn giải** (*context*) | Những điều kiện nào xác định hoặc giới hạn cách hiểu và kết luận? | Đơn vị là ms; đây là một lượt gọi tới dịch vụ cụ thể; ngưỡng cảnh báo là 300 ms; thời điểm đo và phạm vi của chỉ số |
+| **Data** | What values or representations are recorded, transmitted, or stored? | `350`, `200`, `"2026-11-29T09:00:00Z"` |
+| **Information** | After being placed into structure and processed, what does the data tell us about an object or event? | An API request returned HTTP 200 and took 350 ms |
+| **Meaning / Semantics** | What is that value, label, or result **understood to mean** according to the conventions and rules of the problem domain? | HTTP 200 indicates the request was processed successfully at the protocol level; 350 ms is the observed latency |
+| **Interpretive Context** | What conditions determine or constrain how it is understood and what conclusions are drawn? | The unit is ms; this is a single call to a specific service; the alert threshold is 300 ms; measurement timestamp and scope of the metric |
 
-Trong cách dùng hằng ngày, «dữ liệu» và «thông tin» đôi khi được dùng gần như đồng nghĩa. Ở đây ta **phân biệt theo vai trò trong quá trình xử lý** để thiết kế chương trình rõ ràng hơn. Không có quy tắc phổ quát rằng dữ liệu luôn «chưa có ý nghĩa»: một bản ghi có tên trường và đơn vị đã chứa nhiều thông tin ngữ nghĩa. Ngược lại, một kết quả tính toán vẫn có thể vô ích nếu thiếu nguồn gốc hoặc bị diễn giải sai.
+In everyday usage, "data" and "information" are sometimes used almost synonymously. Here we **distinguish them by their role in processing** to design programs more clearly. There is no universal rule that data is always "meaningless": a record with field names and units already contains considerable semantic information. Conversely, a computed result can still be useless if it lacks provenance or is misinterpreted.
 
-### Ví dụ đọc cùng một giá trị qua bốn lớp
+### Example: Reading the Same Value Across Four Layers
 
-Giả sử hệ thống giám sát ghi một sự kiện:
+Suppose a monitoring system logs an event:
 
 ```json
 {
@@ -41,63 +41,63 @@ Giả sử hệ thống giám sát ghi một sự kiện:
 }
 ```
 
-- **Dữ liệu:** đối tượng JSON có năm cặp khóa–giá trị, trong đó `latency_ms` có giá trị số `350`.
-- **Thông tin rút ra:** một yêu cầu được ghi nhận tại thời điểm nêu trên, phản hồi với mã HTTP 200 và độ trễ 350 ms.
-- **Ý nghĩa theo quy ước:** `http_status: 200` có ý nghĩa «OK» theo mã trạng thái HTTP; `latency_ms` là thời gian theo mili giây, khác với số lượng bản ghi hoặc dung lượng dữ liệu.
-- **Ngữ cảnh để đánh giá:** với **quy tắc minh họa** «quá 300 ms thì đánh dấu chậm», yêu cầu này bị đánh dấu chậm; nếu ngưỡng là 500 ms thì nó không bị đánh dấu chậm. Một yêu cầu đơn lẻ không đủ để khẳng định *toàn bộ dịch vụ* đang chậm.
+- **Data:** a JSON object with five key–value pairs, in which `latency_ms` has the numeric value `350`.
+- **Extracted information:** a request was recorded at the stated timestamp, responding with HTTP status 200 and a latency of 350 ms.
+- **Conventional meaning:** `http_status: 200` means "OK" according to HTTP status codes; `latency_ms` is duration in milliseconds, distinct from record count or data size.
+- **Context for evaluation:** under the **illustrative rule** "flag as slow if over 300 ms", this request is flagged as slow; if the threshold is 500 ms, it is not flagged as slow. A single request is not sufficient to claim that *the entire service* is slow.
 
-Như vậy, cùng một giá trị 350 có thể góp phần tạo ra những **kết luận khác nhau** khi mục đích đánh giá thay đổi. Ngữ cảnh không phải «phần trang trí» bổ sung sau khi tính xong; nó thường là điều kiện để hiểu đúng dữ liệu ngay từ đầu.
+Thus, the same value 350 can contribute to **different conclusions** when the evaluation purpose changes. Context is not a "decorative add-on" appended after computation; it is often a prerequisite for understanding the data correctly from the start.
 
-## 2. Từ bit đến thông tin: những tầng biểu diễn
+## 2. From Bits to Information: Layers of Representation
 
-Máy tính hoạt động với các trạng thái nhị phân và biểu diễn dữ liệu thành bit. **Bit** mang giá trị 0 hoặc 1; **byte** thường gồm 8 bit. Bản thân một dãy bit không chỉ định duy nhất nó đang là chữ, số, ảnh, âm thanh hay một phần của cấu trúc phức tạp hơn.
+Computers operate with binary states and represent data as bits. A **bit** takes the value 0 or 1; a **byte** typically consists of 8 bits. By itself, a sequence of bits does not uniquely specify whether it is text, a number, an image, audio, or part of a more complex structure.
 
 ```mermaid
 flowchart TD
-    A["Bit/byte được lưu hoặc truyền"] --> B["Quy ước mã hóa và kiểu dữ liệu"]
-    B --> C["Giá trị có cấu trúc: số, chuỗi, bản ghi"]
-    C --> D["Lược đồ, đơn vị và quy tắc miền"]
-    D --> E["Thông tin về đối tượng hoặc sự kiện"]
-    E --> F["Diễn giải theo mục tiêu và bối cảnh"]
-    F --> G["Kết luận hoặc quyết định có giới hạn"]
+    A["Stored or transmitted bits/bytes"] --> B["Encoding conventions and data types"]
+    B --> C["Structured values: numbers, strings, records"]
+    C --> D["Schema, units, and domain rules"]
+    D --> E["Information about an object or event"]
+    E --> F["Interpretation by goal and context"]
+    F --> G["Bounded conclusion or decision"]
 ```
 
-Sơ đồ thể hiện **một luồng diễn giải phổ biến**, không phải việc mỗi tầng tự động biến dữ liệu thành sự thật. Thực tế, các giả định tại mỗi bước đều có thể sai: đọc nhầm kiểu dữ liệu, giải mã sai văn bản, dùng nhầm đơn vị, hoặc gán mã trạng thái sai ý nghĩa.
+The diagram illustrates **a common flow of interpretation**, not that each layer automatically turns data into truth. In practice, assumptions at every step can be wrong: misreading a data type, decoding text incorrectly, using the wrong unit, or assigning the wrong meaning to a status code.
 
-### 2.1. Cùng một byte, nhiều cách hiểu
+### 2.1. Same Byte, Multiple Interpretations
 
-Dãy bit `01000001` có giá trị số **65** khi xem là một số nguyên nhị phân không dấu 8 bit. Nếu diễn giải theo mã ASCII, byte đó biểu diễn ký tự **`A`**:
+The bit sequence `01000001` has the numeric value **65** when viewed as an 8-bit unsigned binary integer. If interpreted according to ASCII, that byte represents the character **`A`**:
 
-| Biểu diễn | Quy ước áp dụng | Giá trị được diễn giải |
+| Representation | Applied Convention | Interpreted Value |
 | --- | --- | --- |
-| `01000001` | Số nguyên nhị phân không dấu 8 bit | 65 |
-| `0x41` | Cách viết byte ở hệ thập lục phân | 65, cũng là cùng byte trên |
-| Byte `0x41` | Bảng mã ASCII | Ký tự `A` |
-| Chuỗi văn bản `"65"` | Ký tự chữ số trong một tệp | Hai ký tự `6` và `5`, chưa phải kiểu số nguyên |
+| `01000001` | 8-bit unsigned binary integer | 65 |
+| `0x41` | Hexadecimal notation for the byte | 65, the exact same byte above |
+| Byte `0x41` | ASCII character table | Character `A` |
+| Text string `"65"` | Digit characters in a file | Two characters `6` and `5`, not yet an integer type |
 
-Giá trị số 65 và chữ `A` **không phải cùng một kiểu thông tin** dù có thể xuất phát từ cùng byte. Chương trình cần một **quy ước giải mã**, rồi mới xử lý đúng.
+The numeric value 65 and the letter `A` **are not the same type of information** even though they can originate from the same byte. A program needs a **decoding convention** before it can process them correctly.
 
-Ví dụ, trong UTF-8, ký tự `A` được mã hóa bằng byte `0x41`; ký tự `á` (U+00E1, dạng dựng sẵn) được mã hóa bằng hai byte `C3 A1`. Đếm số byte không luôn tương đương đếm số ký tự người dùng nhìn thấy. Cùng một ký tự hiển thị cũng có thể được biểu diễn bằng các chuỗi mã Unicode khác nhau, vì vậy xử lý văn bản, độ dài và so khớp có thể cần quy tắc chuẩn hóa phù hợp.
+For example, in UTF-8, the character `A` is encoded with the byte `0x41`; the character `á` (U+00E1, precomposed form) is encoded with two bytes `C3 A1`. Counting bytes is not always equivalent to counting characters visible to the user. The same displayed character can also be represented by different sequences of Unicode code points, so text processing, length calculation, and matching may require appropriate normalization rules.
 
-### 2.2. Kiểu dữ liệu cũng là một phần ngữ cảnh
+### 2.2. Data Type Is Also Part of Context
 
-So sánh các giá trị sau:
+Compare the following values:
 
 ```text
-42       số nguyên
-42.0     số thực theo cách biểu diễn thường gặp
-"42"     chuỗi gồm hai ký tự
-true     giá trị logic
-"true"   chuỗi gồm bốn ký tự
+42       integer
+42.0     floating-point number in common notation
+"42"     string of two characters
+true     boolean value
+"true"   string of four characters
 ```
 
-Đổi kiểu có thể đổi **các phép toán hợp lệ** và **ý nghĩa xử lý**. Chẳng hạn `"4" + "2"` trong nhiều ngôn ngữ là nối chuỗi thành `"42"`, còn `4 + 2` là phép cộng số học thành `6`. Vì vậy, ngoài giá trị nhìn thấy, đặc tả phải nói rõ hệ thống kỳ vọng **kiểu nào**.
+Changing the type can change the **valid operations** and **processing semantics**. For example, `"4" + "2"` in many languages is string concatenation yielding `"42"`, whereas `4 + 2` is arithmetic addition yielding `6`. Therefore, beyond the visible value, a specification must state **which type** the system expects.
 
-Một số giá trị trông giống số nhưng thực chất là **định danh**: mã bưu chính `"00123"`, mã lớp `"007"` hoặc số điện thoại. Ép chúng thành số nguyên có thể làm mất các số 0 ở đầu hoặc khiến chương trình áp dụng phép toán không có ý nghĩa. Với mã định danh, kiểu chuỗi thường phù hợp hơn.
+Some values look like numbers but are actually **identifiers**: postal code `"00123"`, class code `"007"`, or phone numbers. Casting them to integers can strip leading zeros or cause the program to apply meaningless arithmetic operations. For identifiers, a string type is usually more appropriate.
 
-### 2.3. Cấu trúc dữ liệu bổ sung mối quan hệ
+### 2.3. Data Structures Add Relationships
 
-Hai giá trị rời rạc `200` và `350` không cho biết chúng liên quan gì. Khi đặt vào bản ghi:
+Two isolated values `200` and `350` do not show how they relate to each other. When placed into a record:
 
 ```json
 {
@@ -106,33 +106,33 @@ Hai giá trị rời rạc `200` và `350` không cho biết chúng liên quan g
 }
 ```
 
-Tên trường và cấu trúc đã thêm thông tin: một giá trị là mã HTTP, giá trị còn lại là độ trễ. Nếu các bản ghi được gắn với từng `request_id`, ta còn biết những giá trị nào thuộc **cùng một yêu cầu**. Nếu có bảng quan hệ giữa yêu cầu, người dùng và dịch vụ, cấu trúc dữ liệu lại mô tả thêm các mối liên hệ; nhưng việc thiết kế quan hệ không tự bảo đảm nội dung ghi nhận là đúng thực tế.
+Field names and structure add information: one value is an HTTP code, and the other is latency. If records are attached to each `request_id`, we also know which values belong to **the same request**. If there are relational tables linking requests, users, and services, data structures describe additional relationships; however, designing relationships does not by itself guarantee that the recorded content reflects reality.
 
-## 3. Ý nghĩa hình thành từ quy ước, miền bài toán và mục đích
+## 3. Meaning Emerges from Conventions, Problem Domain, and Purpose
 
-Một hệ thống có thể đọc đúng byte, phân tích đúng JSON mà vẫn **hiểu sai nghiệp vụ**. Nguyên nhân là giá trị cần được ánh xạ vào một miền ý nghĩa đã thống nhất.
+A system can read the bytes correctly and parse the JSON accurately yet still **misunderstand the business domain**. The reason is that values must be mapped into an agreed-upon semantic domain.
 
-### 3.1. Cùng nhãn, nghĩa khác nhau
+### 3.1. Same Label, Different Meanings
 
-| Dữ liệu quan sát | Cách hiểu thứ nhất | Cách hiểu thứ hai | Điều cần nêu thêm |
+| Observed Data | First Interpretation | Second Interpretation | What Else Needs to Be Stated |
 | --- | --- | --- | --- |
-| `"M"` | Cỡ áo M | Mã phân loại trong một danh mục | Tên trường, bảng mã, miền sử dụng |
-| `7.5` | Điểm trên thang 10 | Điểm trên thang 100 | Thang điểm, quy chế đánh giá |
-| `30` | 30 °C | 30 °F | Đơn vị nhiệt độ |
-| `0` | Số lượng bằng không | Mã trạng thái 0 quy ước là «bình thường» | Kiểu trường và bảng ý nghĩa các mã |
-| `200` | Mã phản hồi HTTP thành công | Một ngưỡng thời gian 200 ms | Loại sự kiện và tên trường |
+| `"M"` | Shirt size M | Classification code in a catalog | Field name, code table, domain of use |
+| `7.5` | Score on a 10-point scale | Score on a 100-point scale | Grading scale, evaluation policy |
+| `30` | 30 °C | 30 °F | Temperature unit |
+| `0` | Quantity equal to zero | Status code 0 defined as "normal" | Field type and code meaning table |
+| `200` | HTTP success response code | A 200 ms time threshold | Event type and field name |
 
-Với nhiệt độ, **30 °C** và **30 °F** là hai trạng thái vật lý khác nhau; 30 °F tương đương khoảng **−1,11 °C**. Nếu chương trình chỉ giữ `30` mà bỏ đơn vị, không thể khôi phục chắc chắn giá trị nhiệt độ thực từ con số đã lưu.
+For temperature, **30 °C** and **30 °F** are two different physical states; 30 °F corresponds to approximately **−1.11 °C**. If a program keeps only `30` and discards the unit, the true temperature value cannot be reliably recovered from the stored number.
 
-### 3.2. Cú pháp, ngữ nghĩa và cách sử dụng
+### 3.2. Syntax, Semantics, and Pragmatics
 
-Có thể phân biệt ba câu hỏi liên quan:
+Three related questions can be distinguished:
 
-- **Cú pháp (syntax):** biểu diễn có tuân thủ cấu trúc mong đợi không? Ví dụ một chuỗi có phải JSON hợp lệ?
-- **Ngữ nghĩa (semantics):** các trường và giá trị có ý nghĩa gì? Ví dụ `latency_ms` là độ trễ mili giây và `http_status` là mã trạng thái HTTP.
-- **Cách dùng trong ngữ cảnh (pragmatics):** với mục tiêu và chính sách cụ thể, nên rút ra kết luận hoặc hành động nào? Ví dụ cảnh báo khi độ trễ vượt ngưỡng của một dịch vụ.
+- **Syntax:** does the representation conform to the expected structure? For example, is a string valid JSON?
+- **Semantics:** what do the fields and values mean? For example, `latency_ms` is latency in milliseconds and `http_status` is an HTTP status code.
+- **Pragmatics (context-dependent use):** given a specific goal and policy, what conclusion or action should be taken? For example, alerting when latency exceeds a service's threshold.
 
-Một chuỗi JSON có thể **hợp lệ về cú pháp** nhưng **không hợp lệ về ngữ nghĩa**:
+A JSON string can be **syntactically valid** yet **semantically invalid**:
 
 ```json
 {
@@ -141,130 +141,130 @@ Một chuỗi JSON có thể **hợp lệ về cú pháp** nhưng **không hợp
 }
 ```
 
-JSON ở trên phân tích được, nhưng độ trễ âm không phù hợp với định nghĩa thời gian phản hồi thông thường, còn 999 nằm ngoài phạm vi mã trạng thái HTTP chuẩn (100–599). Vì vậy hệ thống phải kiểm tra **giới hạn giá trị** chứ không chỉ kiểm tra cú pháp.
+The JSON above can be parsed, but negative latency does not match the standard definition of response time, and 999 lies outside the standard HTTP status code range (100–599). Therefore, the system must validate **value bounds**, not just syntax.
 
-### 3.3. «Đúng giá trị» chưa có nghĩa «đúng kết luận»
+### 3.3. "Correct Value" Does Not Yet Mean "Correct Conclusion"
 
-Giả sử một lượt gọi API nhận HTTP 200. Ta có thể kết luận **máy chủ trả mã 200**. Nhưng chỉ từ dữ liệu đó chưa đủ để kết luận:
+Suppose an API call receives HTTP 200. We can conclude **the server returned status 200**. However, from that data alone, we cannot conclude:
 
-- Người dùng đã nhận được kết quả đúng theo nhu cầu.
-- Mọi thành phần phụ thuộc đều khỏe mạnh.
-- Hệ thống có độ trễ thấp trong cả ngày.
-- Không có lỗi nghiệp vụ ẩn trong nội dung phản hồi.
+- The user received the result they needed.
+- All downstream dependencies are healthy.
+- The system had low latency all day.
+- There are no business errors hidden in the response body.
 
-Ý nghĩa của một mã phải được giới hạn theo **điều nó thực sự xác nhận**. Dữ liệu có thể đúng nhưng một kết luận vượt phạm vi vẫn sai.
+The meaning of a code must be bounded by **what it actually verifies**. Data can be accurate while a conclusion that goes beyond its scope is still wrong.
 
-## 4. Ngữ cảnh diễn giải gồm những gì?
+## 4. What Does Interpretive Context Include?
 
-Ngữ cảnh là tập điều kiện cho biết **ai** ghi nhận, **khi nào**, **ở đâu**, **bằng quy tắc nào** và **cho mục đích nào**. Không phải hệ thống nào cũng cần lưu mọi yếu tố; điều cần thiết phụ thuộc câu hỏi phải trả lời.
+Context is the set of conditions indicating **who** recorded the data, **when**, **where**, **by what rules**, and **for what purpose**. Not every system needs to store every factor; what is necessary depends on the question that must be answered.
 
-| Thành phần ngữ cảnh | Câu hỏi cần làm rõ | Sai sót nếu thiếu |
+| Context Component | Question to Clarify | Error If Missing |
 | --- | --- | --- |
-| **Đơn vị và thang đo** | ms hay s, °C hay °F, điểm /10 hay /100? | So sánh sai cỡ đại lượng hoặc ngưỡng |
-| **Kiểu và lược đồ (schema)** | Trường thuộc kiểu gì, có bắt buộc không, quan hệ với trường khác ra sao? | Đọc nhầm chuỗi thành số hoặc gắn nhầm giá trị |
-| **Nguồn và cách thu thập** | Dữ liệu từ cảm biến, người nhập, tệp, API hay phép tính? | Tin nhầm dữ liệu chưa kiểm chứng hoặc đo theo phương pháp khác |
-| **Thời điểm và múi giờ** | Dữ liệu phản ánh thời điểm nào, còn mới không? | Kết luận từ trạng thái cũ, lệch hạn chót |
-| **Định nghĩa mã và phiên bản** | Mã 1/0 hay các trạng thái có nghĩa gì trong phiên bản quy tắc nào? | Đổi quy ước nhưng vẫn dùng logic cũ |
-| **Phạm vi và độ chi tiết** | Một sự kiện, một người dùng, một giờ hay cả hệ thống? | Khái quát hóa từ một quan sát đơn lẻ |
-| **Mục tiêu và ngưỡng đánh giá** | Đang xét tính hợp lệ, tốc độ hay khả dụng? Ngưỡng là bao nhiêu? | «Đạt»/«không đạt» tùy tiện |
-| **Quyền truy cập và bảo mật** | Ai có quyền xem hoặc sử dụng giá trị? | Diễn giải đúng nhưng đưa dữ liệu tới người không có quyền |
+| **Units and scales** | ms or s, °C or °F, score out of 10 or 100? | Comparing wrong orders of magnitude or thresholds |
+| **Type and schema** | What type is the field, is it required, how does it relate to other fields? | Misreading strings as numbers or misassigning values |
+| **Source and collection method** | Is the data from a sensor, manual input, file, API, or computation? | Trusting unverified data or data measured by a different method |
+| **Timestamp and time zone** | What point in time does the data reflect, and is it still fresh? | Drawing conclusions from stale state, missing deadlines |
+| **Code definitions and version** | What do codes 1/0 or statuses mean under which rule version? | Rules changed while old logic is still applied |
+| **Scope and granularity** | One event, one user, one hour, or the whole system? | Overgeneralizing from a single observation |
+| **Evaluation goal and threshold** | Are we checking validity, speed, or availability? What is the threshold? | Arbitrary "pass"/"fail" judgments |
+| **Access rights and security** | Who is permitted to view or use the value? | Correct interpretation, but exposing data to unauthorized parties |
 
-### 4.1. Thời gian: cùng thời điểm, hai cách hiển thị
+### 4.1. Time: Same Instant, Two Displays
 
 ```text
 2026-11-29T09:00:00Z
 2026-11-29T16:00:00+07:00
 ```
 
-Hai chuỗi trên chỉ **cùng một thời điểm**. Ký hiệu `Z` biểu thị UTC, còn `+07:00` là chênh lệch bảy giờ so với UTC. Nếu chỉ lưu `"09:00"` mà không có ngày và múi giờ, chương trình không thể xác định duy nhất thời điểm thực tế. Với hạn nộp bài, thời điểm kích hoạt sự kiện, lịch sử giao dịch hay log hệ thống, sự thiếu hụt đó có thể làm kết quả sai.
+The two strings above refer to **the exact same instant in time**. The `Z` notation denotes UTC, while `+07:00` is an offset of seven hours ahead of UTC. If only `"09:00"` is stored without a date and time zone, a program cannot uniquely determine the actual point in time. For submission deadlines, event trigger times, transaction histories, or system logs, that omission can produce wrong results.
 
-### 4.2. Định dạng số tùy quy ước địa phương
+### 4.2. Number Formats Depend on Locale Conventions
 
-Chuỗi `"1,234"` có thể được hiểu là **một nghìn hai trăm ba mươi bốn** ở nơi dấu phẩy ngăn nhóm hàng nghìn, hoặc **một phẩy hai ba bốn** ở nơi dấu phẩy là dấu thập phân. Bởi vậy, đầu vào từ tệp CSV, biểu mẫu hay hệ thống nước ngoài cần **quy tắc phân tích định dạng** rõ ràng. Không nên đoán giá trị chỉ bằng cách loại bỏ mọi dấu chấm hoặc dấu phẩy.
+The string `"1,234"` can be understood as **one thousand two hundred thirty-four** where commas separate thousands, or **one point two three four** where a comma is the decimal separator. Consequently, input from CSV files, forms, or foreign systems needs explicit **format parsing rules**. One should not guess values simply by stripping all dots or commas.
 
-Đối với tiền tệ, cả **đơn vị tiền** và **cách làm tròn** đều có thể thay đổi kết quả. Bài toán thanh toán không nên gộp các giá trị `100 USD` và `100 VND` thành cùng một số `100`.
+For currency, both the **currency unit** and the **rounding method** can change the outcome. Payment logic should not merge values like `100 USD` and `100 VND` into the same bare number `100`.
 
-### 4.3. Dữ liệu thiếu khác dữ liệu bằng không
+### 4.3. Missing Data Is Different from Zero
 
-Ví dụ bảng số lượng sản phẩm:
+Consider a product quantity table:
 
-| Giá trị ghi nhận | Cách hiểu có thể có |
+| Recorded Value | Possible Interpretation |
 | --- | --- |
-| `0` | Đã đo và xác nhận số lượng bằng 0 |
-| `null` | Không có giá trị tại trường này theo biểu diễn JSON; chưa đủ để biết vì sao |
-| Trường hoàn toàn vắng mặt | Nguồn không gửi trường đó; có thể do phiên bản schema hoặc lỗi |
-| `""` | Chuỗi rỗng; với trường số lượng thường không hợp lệ nếu chưa có quy tắc chuyển đổi |
-| `"N/A"` | Quy ước ký hiệu «không áp dụng» nếu được định nghĩa; nếu không thì chỉ là chuỗi |
+| `0` | Measured and confirmed quantity is 0 |
+| `null` | No value for this field in JSON representation; insufficient to know why |
+| Field completely absent | The source did not send the field; possibly due to schema version or an error |
+| `""` | Empty string; usually invalid for a quantity field without a conversion rule |
+| `"N/A"` | Convention denoting "not applicable" if defined; otherwise just a string |
 
-**Thiếu**, **không áp dụng**, **chưa đo** và **bằng 0** là các trạng thái khác nhau. Việc tự thay mọi giá trị thiếu bằng 0 có thể khiến báo cáo tồn kho, doanh thu hoặc chỉ số vận hành sai lệch.
+**Missing**, **not applicable**, **unmeasured**, and **equal to 0** are distinct states. Automatically replacing every missing value with 0 can distort inventory, revenue, or operational metrics.
 
-## 5. Ví dụ xuyên suốt: biến bản ghi API thành kết luận có điều kiện
+## 5. Running Example: Turning an API Record into a Conditional Conclusion
 
-Ta phân tích bài toán: **«Một lượt gọi dịch vụ có vượt ngưỡng độ trễ cho phép hay không?»**
+Let us analyze the problem: **"Did a service call exceed the allowed latency threshold?"**
 
-Đặc tả minh họa:
+Illustrative specification:
 
-- Mỗi bản ghi thuộc **một** yêu cầu tới dịch vụ; bao gồm tên dịch vụ, đường dẫn, độ trễ, mã HTTP và thời điểm.
-- `latency_ms` là số nguyên không âm, tính bằng mili giây.
-- `http_status` là số nguyên từ 100 đến 599. Mã trong khoảng 200–299 được xếp vào nhóm **2xx**.
-- `observed_at` phải là thời gian ISO 8601 có thông tin múi giờ.
-- Ngưỡng độ trễ do **người gọi cung cấp**, tính bằng ms; **vượt ngưỡng** nghĩa là `latency_ms > nguong_ms`, còn **bằng ngưỡng** chưa vượt.
+- Each record belongs to **one** request to a service; it includes service name, route, latency, HTTP status, and timestamp.
+- `latency_ms` is a non-negative integer, measured in milliseconds.
+- `http_status` is an integer from 100 to 599. Codes in the range 200–299 are classified as **2xx**.
+- `observed_at` must be an ISO 8601 timestamp with time zone information.
+- The latency threshold is **supplied by the caller**, in ms; **exceeding the threshold** means `latency_ms > nguong_ms`, while **equal to the threshold** has not exceeded it.
 
-Ta cố ý giữ ngưỡng thành tham số thay vì chôn nó trong hàm: nếu dịch vụ có chính sách khác, phần phân tích vẫn sử dụng được. Đây là điểm khác biệt giữa **dữ liệu quan sát**, **quy tắc diễn giải** và **kết quả đánh giá**.
+We intentionally keep the threshold as a parameter instead of hardcoding it inside the function: if a service has a different policy, the analysis logic remains reusable. This illustrates the distinction between **observed data**, **interpretation rules**, and **evaluation results**.
 
-### 5.1. Tách đầu vào, quy tắc và kết quả
+### 5.1. Separating Inputs, Rules, and Outputs
 
-| Thành phần | Nội dung |
+| Component | Content |
 | --- | --- |
-| **Input từ bản ghi** | `service`, `route`, `latency_ms`, `http_status`, `observed_at` |
-| **Input ngữ cảnh** | `nguong_ms` và định nghĩa «vượt ngưỡng» |
-| **Kiểm tra hợp lệ** | Đúng kiểu, độ trễ không âm, mã HTTP trong phạm vi, thời gian có múi giờ |
-| **Quy tắc xử lý** | `thuoc_nhom_2xx = 200 <= http_status < 300`; `cham = latency_ms > nguong_ms` |
-| **Output** | Thông tin dịch vụ, thời điểm chuẩn hóa và hai đánh giá riêng: nhóm 2xx, độ trễ vượt ngưỡng |
+| **Input from record** | `service`, `route`, `latency_ms`, `http_status`, `observed_at` |
+| **Contextual input** | `nguong_ms` and the definition of "exceeding the threshold" |
+| **Validation** | Correct types, non-negative latency, HTTP code within range, timestamp with time zone |
+| **Processing rules** | `thuoc_nhom_2xx = 200 <= http_status < 300`; `cham = latency_ms > nguong_ms` |
+| **Output** | Service info, normalized timestamp, and two separate evaluations: 2xx group, latency threshold exceeded |
 
-### 5.2. Cài đặt tham khảo bằng Python
+### 5.2. Reference Implementation in Python
 
 ```python
 from datetime import datetime, timezone
 
 
 def phan_tich_yc(ban_ghi: dict, nguong_ms: int) -> dict:
-    """Diễn giải một bản ghi HTTP theo ngưỡng được cung cấp."""
+    """Interpret an HTTP record against the supplied threshold."""
     if type(nguong_ms) is not int or nguong_ms < 0:
-        raise ValueError("nguong_ms phải là số nguyên không âm")
+        raise ValueError("nguong_ms must be a non-negative integer")
     if not isinstance(ban_ghi, dict):
-        raise TypeError("ban_ghi phải là dict")
+        raise TypeError("ban_ghi must be a dict")
 
     for truong in (
         "service", "route", "latency_ms",
         "http_status", "observed_at",
     ):
         if truong not in ban_ghi:
-            raise ValueError(f"Thiếu trường bắt buộc: {truong}")
+            raise ValueError(f"Missing required field: {truong}")
 
     for truong in ("service", "route"):
         gia_tri = ban_ghi[truong]
         if not isinstance(gia_tri, str) or not gia_tri.strip():
-            raise ValueError(f"{truong} phải là chuỗi không rỗng")
+            raise ValueError(f"{truong} must be a non-empty string")
 
     do_tre = ban_ghi["latency_ms"]
     ma_http = ban_ghi["http_status"]
     if type(do_tre) is not int or do_tre < 0:
-        raise ValueError("latency_ms phải là số nguyên không âm")
+        raise ValueError("latency_ms must be a non-negative integer")
     if type(ma_http) is not int or not 100 <= ma_http <= 599:
-        raise ValueError("http_status phải là số nguyên 100–599")
+        raise ValueError("http_status must be an integer 100–599")
 
     chuoi_gio = ban_ghi["observed_at"]
     if not isinstance(chuoi_gio, str):
-        raise ValueError("observed_at phải là chuỗi ISO 8601")
+        raise ValueError("observed_at must be an ISO 8601 string")
     try:
         thoi_diem = datetime.fromisoformat(
             chuoi_gio.replace("Z", "+00:00")
         )
     except ValueError as exc:
-        raise ValueError("observed_at sai định dạng") from exc
+        raise ValueError("Invalid observed_at format") from exc
     if thoi_diem.tzinfo is None or thoi_diem.utcoffset() is None:
-        raise ValueError("observed_at phải có múi giờ")
+        raise ValueError("observed_at must include a time zone")
 
     return {
         "service": ban_ghi["service"],
@@ -295,185 +295,185 @@ ket_qua_khac = phan_tich_yc(su_kien, nguong_ms=500)
 print(ket_qua_khac["vuot_nguong_do_tre"])  # False
 ```
 
-Hàm mô tả rõ **đầu vào nào do phép đo cung cấp**, **đầu vào nào là quy tắc đánh giá**, và **kết quả nào được suy ra**. Với cùng bản ghi, chỉ cần đổi `nguong_ms` từ 300 sang 500 là kết luận «vượt ngưỡng» đổi từ đúng sang sai. Điều đó không có nghĩa phép đo 350 ms đã thay đổi.
+The function clearly expresses **which inputs come from measurement**, **which input is the evaluation rule**, and **which results are derived**. With the same record, changing `nguong_ms` from 300 to 500 flips the "exceeded threshold" conclusion from true to false. That does not mean the 350 ms measurement changed.
 
-Kiểm tra `type(x) is int` nhằm từ chối cả `True` và `False` ở những trường đòi hỏi số nguyên; trong Python, `bool` là kiểu con của `int`. Hàm cũng phân biệt bản ghi không hợp lệ với trường hợp hợp lệ nhưng chậm. Để phù hợp sản phẩm thực tế, lớp nhận HTTP/JSON có thể thêm bước chuẩn hóa trước khi gọi hàm, ví dụ đổi thời gian từ giây sang mili giây bằng quy tắc chính xác đã thống nhất.
+Checking `type(x) is int` rejects both `True` and `False` for fields requiring integers; in Python, `bool` is a subclass of `int`. The function also distinguishes invalid records from valid-but-slow ones. For real production use, an HTTP/JSON ingestion layer may add a normalization step before calling this function, such as converting duration from seconds to milliseconds using an agreed exact rule.
 
-**Giới hạn cần nhớ:** `thuoc_nhom_http_2xx = True` chỉ nói mã phản hồi thuộc nhóm 2xx; điều đó không tự chứng minh nghiệp vụ người dùng thành công. `vuot_nguong_do_tre = True` chỉ nói **một quan sát** vượt **một ngưỡng**; không chứng minh cả dịch vụ mất khả dụng.
+**Limits to keep in mind:** `thuoc_nhom_http_2xx = True` only states that the response code belongs to the 2xx class; it does not by itself prove that the user's business operation succeeded. `vuot_nguong_do_tre = True` only states that **one observation** exceeded **one threshold**; it does not prove that the entire service is unavailable.
 
-### 5.3. Tại sao không kết luận sức khỏe hệ thống chỉ từ một bản ghi?
+### 5.3. Why Not Conclude System Health from a Single Record?
 
-Giả sử nhóm vận hành định nghĩa: «Cảnh báo khi **phân vị thứ 95 của độ trễ (p95)** trong cửa sổ năm phút vượt 300 ms, với số mẫu tối thiểu theo chính sách giám sát». Bài toán này khác hoàn toàn việc xét độ trễ của **một yêu cầu**.
+Suppose the operations team defines: "Alert when the **95th percentile latency (p95)** over a five-minute window exceeds 300 ms, with a minimum sample count per monitoring policy." This problem is completely different from checking the latency of **one request**.
 
-Để tính p95 theo chính sách, cần thu thập **tập bản ghi đủ điều kiện**, xác định khoảng thời gian, xử lý bản ghi lỗi/thiếu và lựa chọn cách tính phân vị. Khi đó, **đơn vị phân tích** chuyển từ một sự kiện sang một nhóm sự kiện. Một yêu cầu chậm có thể tồn tại trong hệ thống mà p95 vẫn thấp; ngược lại, nhiều yêu cầu chậm có thể khiến p95 vượt ngưỡng.
+To compute p95 according to policy, one must collect an **eligible set of records**, define the time window, handle error/missing records, and choose a percentile computation method. Then the **unit of analysis** shifts from a single event to a group of events. One slow request can exist in a system while p95 remains low; conversely, many slow requests can push p95 above the threshold.
 
-Các kết luận phải đi cùng **phạm vi dữ liệu**. Đây là lý do cần phân biệt **sự kiện quan sát** với **chỉ số tổng hợp** và **đánh giá theo chính sách**.
+Conclusions must be accompanied by **data scope**. This is why we must separate an **observed event** from an **aggregated metric** and a **policy-based evaluation**.
 
-## 6. Chất lượng dữ liệu và độ tin cậy của thông tin
+## 6. Data Quality and Reliability of Information
 
-Một giá trị được giải mã chính xác chưa chắc phản ánh đúng thực tế. Dữ liệu đo có thể sai do cảm biến, đồng hồ không đồng bộ, lỗi ghi log, nhập thủ công, mất bản ghi hoặc phương pháp thu thập không phù hợp.
+A accurately decoded value does not necessarily reflect reality. Measured data can be wrong due to sensors, unsynchronized clocks, logging errors, manual entry, lost records, or inappropriate collection methods.
 
-### Các khía cạnh cần kiểm tra
+### Aspects to Check
 
-| Khía cạnh | Câu hỏi kiểm tra | Ví dụ |
+| Aspect | Verification Question | Example |
 | --- | --- | --- |
-| **Độ chính xác** (*accuracy*) | Giá trị có phản ánh đúng đối tượng/sự kiện không? | Bộ đo có tính cả thời gian chờ như định nghĩa «latency» không? |
-| **Tính đầy đủ** (*completeness*) | Những trường và bản ghi cần thiết đã có đủ chưa? | Có mất log khi máy chủ quá tải không? |
-| **Tính nhất quán** (*consistency*) | Các nguồn và trường có mâu thuẫn không? | Một nguồn ghi ms, nguồn khác ghi s nhưng không chuyển đổi |
-| **Tính kịp thời** (*timeliness*) | Dữ liệu có còn phù hợp với thời điểm ra quyết định không? | Tồn kho sáng nay có thể không còn đúng chiều nay |
-| **Nguồn gốc** (*provenance*) | Ai/điều gì tạo ra dữ liệu, khi nào, bằng phương pháp nào? | Log do proxy ghi khác với thời gian đo từ trình duyệt |
-| **Tính đại diện** (*representativeness*) | Mẫu đo có phản ánh nhóm mà ta muốn suy luận không? | Chỉ đo một vùng mạng nhưng kết luận toàn cầu |
+| **Accuracy** | Does the value accurately reflect the object/event? | Does the timer include queue wait time as defined by "latency"? |
+| **Completeness** | Are all necessary fields and records present? | Are logs dropped when the server is overloaded? |
+| **Consistency** | Do sources and fields contradict one another? | One source records ms while another records s without conversion |
+| **Timeliness** | Is the data still relevant at decision time? | This morning's inventory count may no longer be accurate this afternoon |
+| **Provenance** | Who/what generated the data, when, and by what method? | Logs recorded by a proxy differ from timings measured in the browser |
+| **Representativeness** | Does the measured sample reflect the population we want to reason about? | Measuring only one network region yet drawing global conclusions |
 
-Đôi khi dữ liệu «đã qua xử lý» vẫn thiếu đáng tin cậy hơn dữ liệu thô ban đầu, ví dụ một bảng tổng hợp bị mất điều kiện lọc hoặc áp dụng sai múi giờ. **Xử lý không tự biến dữ liệu thành chân lý.**
+Sometimes "processed" data is even less reliable than the original raw data, for instance a summary table that lost a filter condition or applied the wrong time zone. **Processing does not automatically turn data into truth.**
 
-### 6.1. Phân biệt sự kiện, suy luận và quyết định
+### 6.1. Distinguishing Events, Inferences, and Decisions
 
-Một quy trình có thể chia thành ba lớp:
+A workflow can be divided into three layers:
 
-1. **Ghi nhận:** «Yêu cầu R mất 350 ms».
-2. **Suy luận có điều kiện:** «350 ms vượt ngưỡng 300 ms của cấu hình A».
-3. **Quyết định:** «Đánh dấu lượt gọi này để theo dõi» hoặc «mở cảnh báo khi thêm các điều kiện tổng hợp được đáp ứng».
+1. **Observation:** "Request R took 350 ms."
+2. **Conditional inference:** "350 ms exceeds the 300 ms threshold of configuration A."
+3. **Decision:** "Flag this call for investigation" or "open an alert when additional aggregate conditions are met."
 
-Từ bước 1 đến bước 2 cần có **quy tắc**. Từ bước 2 đến bước 3 cần có **chính sách hành động**. Không nên gộp cả ba thành phát biểu «dịch vụ hỏng» nếu các điều kiện chứng minh chưa đủ.
+Moving from step 1 to step 2 requires **rules**. Moving from step 2 to step 3 requires an **action policy**. One should not collapse all three into a statement like "the service is broken" if the supporting conditions are not met.
 
-### 6.2. Thiếu dữ liệu không phải bằng chứng cho một trạng thái
+### 6.2. Missing Data Is Not Proof of a State
 
-Ví dụ, nếu hệ thống không nhận được bản ghi giám sát nào trong một phút, điều đó có thể do:
+For example, if the system receives no monitoring records for one minute, it could be because:
 
-- Dịch vụ thực sự không có yêu cầu.
-- Bộ ghi log bị lỗi hoặc không kết nối.
-- Đường truyền đẩy log bị chậm.
-- Bộ lọc làm mất một phần dữ liệu.
+- The service genuinely had no requests.
+- The logger crashed or lost connectivity.
+- The log-shipping pipeline is delayed.
+- A filter dropped part of the data.
 
-Không thể từ «không thấy log» suy ra chắc chắn «không có lỗi». Khi thiếu dữ liệu ảnh hưởng quyết định, đầu ra nên có trạng thái như **«chưa đủ dữ liệu»** hoặc **«không xác định»**, thay vì tự gán giá trị thành công.
+One cannot reliably infer "no errors" from "no logs seen." When missing data affects decisions, the output should include states such as **"insufficient data"** or **"unknown"**, rather than silently assigning a success value.
 
-## 7. Từ dữ liệu đến chương trình: schema, API và cơ sở dữ liệu
+## 7. From Data to Programs: Schemas, APIs, and Databases
 
-Một **hợp đồng dữ liệu** (*data contract*) cho biết bên tạo dữ liệu và bên sử dụng dữ liệu thống nhất điều gì. Nó thường bao gồm:
+A **data contract** specifies what the data producer and data consumer agree upon. It typically includes:
 
-- Tên trường, kiểu, tính bắt buộc, đơn vị và tập giá trị hợp lệ.
-- Ý nghĩa của mã và quy tắc xử lý `null`, chuỗi rỗng hoặc trường vắng mặt.
-- Múi giờ, định dạng ngày giờ và độ chính xác khi đo.
-- Nguồn gốc, phiên bản schema và các giả định khi kết hợp nhiều nguồn.
-- Quy tắc lỗi và cách phản hồi khi dữ liệu không thỏa hợp đồng.
+- Field names, types, requiredness, units, and valid value sets.
+- Meanings of codes and rules for handling `null`, empty strings, or absent fields.
+- Time zones, date/time formats, and measurement precision.
+- Provenance, schema version, and assumptions when combining multiple sources.
+- Error rules and how to respond when data violates the contract.
 
-### 7.1. Ví dụ hợp đồng của một sự kiện đo API
+### 7.1. Example Contract for an API Telemetry Event
 
-| Trường | Kiểu ví dụ | Ý nghĩa | Điều kiện tối thiểu |
+| Field | Example Type | Meaning | Minimum Constraints |
 | --- | --- | --- | --- |
-| `service` | String | Dịch vụ phát sinh sự kiện | Không rỗng |
-| `route` | String | Đường dẫn được ghi nhận | Không rỗng |
-| `latency_ms` | Integer | Độ trễ của yêu cầu theo mili giây | Từ 0 trở lên |
-| `http_status` | Integer | Mã phản hồi HTTP | Từ 100 đến 599 |
-| `observed_at` | String ISO 8601 | Thời điểm quan sát, có múi giờ | Phân tích được thành thời điểm xác định |
+| `service` | String | Service generating the event | Non-empty |
+| `route` | String | Recorded route path | Non-empty |
+| `latency_ms` | Integer | Request latency in milliseconds | 0 or greater |
+| `http_status` | Integer | HTTP response code | From 100 to 599 |
+| `observed_at` | String ISO 8601 | Observation timestamp, with time zone | Parseable into a definite instant |
 
-Hợp đồng trên **chưa xác định mọi chi tiết** của phép đo độ trễ. Khi hai dịch vụ cùng dùng một trường `latency_ms`, vẫn cần làm rõ nó đo từ phía máy khách, proxy hay máy chủ; có bao gồm thời gian thiết lập kết nối hay không. Nếu định nghĩa khác nhau, so sánh trực tiếp các giá trị có thể gây hiểu lầm.
+The contract above **does not yet specify every detail** of the latency measurement. When two services share a `latency_ms` field, it must still be clarified whether it is measured at the client, proxy, or server, and whether connection setup time is included. If definitions differ, comparing values directly can be misleading.
 
-### 7.2. Chương trình vận hành qua nhiều tầng
+### 7.2. Programs Operate Across Multiple Layers
 
 ```mermaid
 flowchart LR
-    A["Hệ điều hành / mạng\nnhận byte"] --> B["Giải mã JSON\nvà kiểm tra schema"]
-    B --> C["Chuẩn hóa đơn vị\nvà thời điểm"]
-    C --> D["Thuật toán, logic\nvà quy tắc nghiệp vụ"]
-    D --> E["Thông tin và\nkết quả có điều kiện"]
-    E --> F["API / giao diện /\ncơ sở dữ liệu"]
+    A["OS / network\nreceives bytes"] --> B["Decode JSON\nand validate schema"]
+    B --> C["Normalize units\nand timestamps"]
+    C --> D["Algorithms, logic\nand business rules"]
+    D --> E["Information and\nconditional results"]
+    E --> F["API / UI /\ndatabase"]
 ```
 
-Mỗi tầng có thể xảy ra loại lỗi khác nhau:
+Different types of errors can occur at each layer:
 
-- **Mạng/hệ điều hành:** byte bị thiếu, luồng bị ngắt, tệp không thể đọc.
-- **Biểu diễn:** chuỗi không phải JSON hợp lệ hoặc encoding không khớp.
-- **Schema:** trường sai kiểu, thiếu, giá trị nằm ngoài miền.
-- **Ngữ nghĩa:** đơn vị sai hoặc tên trường được hiểu theo một định nghĩa khác.
-- **Thuật toán:** công thức hoặc điều kiện logic sai.
-- **Nghiệp vụ:** ngưỡng đánh giá không còn phù hợp với quy định mới.
+- **Network/OS:** missing bytes, interrupted stream, unreadable file.
+- **Representation:** string is not valid JSON or encoding mismatches.
+- **Schema:** field has wrong type, is missing, or value is out of domain.
+- **Semantics:** wrong unit or field name understood under a different definition.
+- **Algorithm:** wrong formula or logical condition.
+- **Business logic:** evaluation threshold no longer matches new policies.
 
-Vì vậy, «chương trình chạy không lỗi» chưa đủ chứng minh kết luận đúng. Tính đúng đắn đòi hỏi **đúng byte, đúng cấu trúc, đúng ý nghĩa và đúng quy tắc trong ngữ cảnh**.
+Therefore, "the program ran without crashing" does not prove the conclusion is right. Correctness requires **correct bytes, correct structure, correct meaning, and correct rules in context**.
 
-### 7.3. Cơ sở dữ liệu lưu giá trị, nhưng ý nghĩa nằm trong thiết kế
+### 7.3. Databases Store Values, but Meaning Lives in the Design
 
-Trong cơ sở dữ liệu, đặt tên cột `latency_ms` đã tốt hơn `value` vì gợi rõ đại lượng và đơn vị. Tuy nhiên, **tên cột không thay thế được tài liệu định nghĩa phép đo**, ràng buộc kiểu/miền giá trị và chính sách truy cập.
+In a database, naming a column `latency_ms` is already better than `value` because it clearly indicates the quantity and unit. However, **column names do not replace measurement documentation**, type/domain constraints, and access policies.
 
-Khi thêm chỉ số tổng hợp, tránh dùng một trường `avg` mơ hồ. Một trường như `average_latency_ms_5m` giúp người đọc nhận ra đơn vị và cửa sổ thời gian; vẫn cần mô tả cách tính, nguồn và điều kiện chọn mẫu.
+When adding aggregate metrics, avoid an ambiguous `avg` field. A field like `average_latency_ms_5m` helps readers recognize the unit and time window; one still needs to document the calculation method, source, and sampling conditions.
 
-Nếu bảng được lưu để đối chiếu về sau, cần chú ý **phiên bản quy tắc**: một sự kiện 350 ms ở thời điểm trước có thể được xếp «chậm» theo ngưỡng 300 ms ngày hôm đó, dù ngưỡng hiện tại đã đổi sang 500 ms. Truy vết kết luận cần biết ngưỡng đã áp dụng khi đánh giá.
+If a table is stored for later auditing, pay attention to **rule versioning**: an earlier 350 ms event might have been classified as "slow" under that day's 300 ms threshold, even though the current threshold has changed to 500 ms. Tracing conclusions requires knowing the threshold applied at evaluation time.
 
-## 8. Thông tin không đồng nhất với lượng bit hay độ dài dữ liệu
+## 8. Information Is Not Identical to Bit Count or Data Length
 
-Trong **lý thuyết thông tin**, các khái niệm như entropy tập trung vào mức độ bất định của nguồn dữ liệu và khả năng mã hóa/truyền tải. Chúng **không tự đo ý nghĩa nghiệp vụ** của một thông điệp.
+In **information theory**, concepts like entropy focus on the uncertainty of a data source and its encoding/transmission capacity. They **do not automatically measure the business meaning** of a message.
 
-Ví dụ, một bit duy nhất `0` hoặc `1` có thể biểu thị trạng thái «mở/đóng» của một công tắc; trong bối cảnh hệ thống an toàn, giá trị đó có thể có hậu quả rất lớn. Một tệp log hàng triệu byte có thể ít hữu ích nếu thiếu thời điểm, thiếu định nghĩa trường hoặc chứa dữ liệu sai.
+For example, a single bit `0` or `1` can represent the "open/closed" state of a switch; in a safety-critical system, that value can have enormous consequences. A multi-megabyte log file can be of little use if it lacks timestamps, lacks field definitions, or contains erroneous data.
 
-Do đó:
+Therefore:
 
-- **Kích thước biểu diễn** cho biết lượng tài nguyên lưu/truyền cần dùng.
-- **Tính thông tin theo xác suất** liên quan đến mức độ bất định và quy luật phát sinh ký hiệu.
-- **Ý nghĩa và giá trị sử dụng** phụ thuộc quy ước, miền bài toán, độ tin cậy và mục tiêu.
+- **Representation size** indicates the storage/transmission resources required.
+- **Probabilistic information content** relates to uncertainty and symbol generation patterns.
+- **Meaning and practical value** depend on conventions, problem domain, reliability, and goals.
 
-Không nên suy ra «nhiều byte hơn» đồng nghĩa «hiểu đúng hơn» hoặc «ra quyết định tốt hơn».
+One should not assume "more bytes" means "better understanding" or "better decision-making."
 
-## 9. Các nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-| Nhầm lẫn | Tại sao không chính xác | Cách xử lý |
+| Misconception | Why It Is Incorrect | How to Handle It |
 | --- | --- | --- |
-| «Có số là đã có thông tin đầy đủ» | Số thiếu đơn vị, đối tượng hoặc phạm vi | Kèm schema, đơn vị và nguồn |
-| «JSON hợp lệ thì dữ liệu đúng» | JSON chỉ xác nhận cú pháp, không xác nhận ngữ nghĩa hay thực tế | Kiểm tra kiểu, miền và quy tắc |
-| «HTTP 200 nghĩa là nghiệp vụ luôn thành công» | Mã 2xx mô tả kết quả HTTP; hợp đồng nghiệp vụ cần đánh giá riêng | Kiểm tra cả nội dung, quy tắc và kết quả chức năng |
-| «Không có giá trị nghĩa là bằng 0» | Vắng mặt có thể là chưa đo hoặc lỗi thu thập | Phân biệt thiếu, `null`, 0 và không áp dụng |
-| «Cùng tên cột thì cùng ý nghĩa» | Các hệ thống có thể đo ở vị trí, đơn vị và thời điểm khác nhau | Thống nhất định nghĩa dữ liệu |
-| «Một bản ghi chậm chứng minh toàn hệ thống chậm» | Một mẫu không đại diện cho toàn bộ phân bố | Xác định cửa sổ đo, số lượng mẫu và chỉ số tổng hợp |
-| «Kết quả đúng hôm nay luôn đúng ngày mai» | Ngưỡng, cấu hình và trạng thái có thể thay đổi | Lưu thời điểm, phiên bản chính sách và giả định |
+| "Having a number means having complete information" | A number lacks unit, subject, or scope | Attach schema, unit, and source |
+| "Valid JSON means valid data" | JSON only verifies syntax, not semantics or reality | Validate types, domains, and rules |
+| "HTTP 200 always means business success" | 2xx codes describe HTTP outcomes; business contracts need separate evaluation | Check body content, rules, and functional outcomes |
+| "No value means equal to 0" | Absence can mean unmeasured or collection failure | Distinguish missing, `null`, 0, and not applicable |
+| "Same column name means same meaning" | Systems may measure at different points, units, and times | Standardize data definitions |
+| "One slow record proves the whole system is slow" | A single sample does not represent the entire distribution | Define measurement window, sample size, and aggregate metrics |
+| "A result true today is always true tomorrow" | Thresholds, configs, and states can change | Store timestamps, policy versions, and assumptions |
 
-## 10. Bài tập tự luyện có gợi ý
+## 10. Guided Practice Exercises
 
-### Bài 1 — Một giá trị, bốn lớp
+### Exercise 1 — One Value, Four Layers
 
-Một hệ thống điểm danh ghi `{"student_id":"S12","status":1}`. Hãy chỉ ra **dữ liệu**, **thông tin**, **ý nghĩa** và **ngữ cảnh** cần có để biết học viên S12 có mặt hay vắng mặt.
+An attendance system records `{"student_id":"S12","status":1}`. Identify the **data**, **information**, **meaning**, and **context** needed to know whether student S12 is present or absent.
 
-**Gợi ý:** chưa thể kết luận chắc chắn nếu thiếu bảng mã của `status`. Cần biết 1 có nghĩa «có mặt», «vắng mặt» hay «chưa xác nhận»; sự kiện thuộc buổi học nào và thời điểm nào.
+**Hint:** no firm conclusion can be drawn without the code table for `status`. You need to know whether 1 means "present", "absent", or "unconfirmed", as well as which class session and timestamp the event belongs to.
 
-### Bài 2 — Hai cách hiểu của cùng một chuỗi
+### Exercise 2 — Two Interpretations of the Same String
 
-Hệ thống A gửi `"1,234"` và hệ thống B nhận dữ liệu dưới dạng giá trị số. Hãy mô tả ít nhất hai cách phân tích chuỗi, lỗi có thể xảy ra và cách thiết kế hợp đồng dữ liệu để tránh lỗi.
+System A sends `"1,234"` and System B receives the data as a numeric value. Describe at least two ways to parse the string, potential errors, and how to design the data contract to avoid errors.
 
-**Gợi ý:** thống nhất ký hiệu ngăn cách phần nghìn và phần thập phân. Khi trao đổi giữa các hệ thống, có thể dùng số JSON hợp lệ với dấu thập phân dấu chấm và không dùng dấu phân nhóm, đồng thời ghi rõ đơn vị nếu là tiền hoặc đại lượng đo.
+**Hint:** standardize the thousands and decimal separators. When exchanging between systems, you can use valid JSON numbers with a dot decimal separator and no grouping separators, while explicitly stating the unit if it is money or a measured quantity.
 
-### Bài 3 — Đủ dữ liệu để so sánh chưa?
+### Exercise 3 — Enough Data to Compare?
 
-Hai dịch vụ báo độ trễ `350` và `0.2`. Có thể kết luận dịch vụ nào nhanh hơn không? Nếu biết giá trị thứ nhất là 350 ms, thứ hai là 0.2 giây thì sao?
+Two services report latencies `350` and `0.2`. Can you conclude which service is faster? What if you know the first value is 350 ms and the second is 0.2 seconds?
 
-**Gợi ý:** sau khi chuẩn hóa, `0.2` giây bằng **200 ms**, nhỏ hơn 350 ms. Tuy nhiên, muốn kết luận «dịch vụ B nhanh hơn nói chung» còn phải biết hai số được đo cùng cách, cùng phạm vi và có đại diện cho nhiều lượt gọi hay không.
+**Hint:** after normalization, `0.2` seconds equals **200 ms**, which is less than 350 ms. However, to conclude "service B is faster in general", you must also know whether the two numbers were measured the same way, over the same scope, and represent multiple calls.
 
-### Bài 4 — Phát hiện suy luận vượt phạm vi
+### Exercise 4 — Spotting Over-Inference
 
-Một báo cáo viết: «Hôm nay có một yêu cầu HTTP 500, vậy toàn bộ hệ thống đã ngừng hoạt động». Phát biểu này sai ở chỗ nào? Hãy viết lại kết luận phù hợp với bằng chứng.
+A report states: "Today there was an HTTP 500 request, so the entire system went down." What is wrong with this statement? Rewrite the conclusion to match the evidence.
 
-**Gợi ý:** có thể xác nhận **một yêu cầu** nhận phản hồi HTTP 500, biểu thị lỗi phía máy chủ trong trường hợp đó. Muốn kết luận ngừng hoạt động toàn bộ, cần thêm số liệu về phạm vi, thời gian, tỷ lệ lỗi và khả năng truy cập dịch vụ.
+**Hint:** you can confirm that **one request** received an HTTP 500 response, indicating a server-side error in that case. To conclude a full outage, you need additional metrics on scope, duration, error rate, and service reachability.
 
-### Bài 5 — Thay đổi ngưỡng nhưng giữ nguyên dữ liệu
+### Exercise 5 — Changing Threshold While Keeping Data Constant
 
-Dựa trên sự kiện ở phần 5, đánh giá với ba ngưỡng **200 ms, 350 ms và 500 ms**. Chỉ ra kết quả `vuot_nguong_do_tre` theo quy tắc `latency_ms > nguong_ms`.
+Based on the event in Section 5, evaluate with three thresholds: **200 ms, 350 ms, and 500 ms**. State the `vuot_nguong_do_tre` result under the rule `latency_ms > nguong_ms`.
 
-**Đáp án đối chiếu:** với 350 ms quan sát được, kết quả lần lượt là **True, False, False**. Trường hợp **bằng ngưỡng** không vượt, vì toán tử được đặc tả là `>` chứ không phải `>=`.
+**Reference answer:** with 350 ms observed, the results are **True, False, False** respectively. The **equal to threshold** case does not exceed it, because the specified operator is `>` rather than `>=`.
 
-### Bài 6 — Thiết kế lược đồ cho tồn kho
+### Exercise 6 — Designing a Schema for Inventory
 
-Một hệ thống cần cho biết «sản phẩm X còn hàng không?». Đề xuất những trường tối thiểu và giải thích vì sao `so_luong = 0` khác với `so_luong = null`. Sau đó bổ sung yêu cầu «hàng đã được đặt giữ chỗ thì không được bán» và chỉ ra ngữ cảnh mới cần đưa vào.
+A system needs to answer "is product X in stock?". Propose the minimum required fields and explain why `so_luong = 0` differs from `so_luong = null`. Then add the requirement "reserved stock cannot be sold" and identify the new context needed.
 
-**Gợi ý:** ít nhất cần mã sản phẩm, số lượng khả dụng và thời điểm phản ánh tồn kho. Khi có giữ chỗ, có thể cần số lượng đã giữ, trạng thái đặt giữ và quy tắc cập nhật đồng thời; tổng lượng trong kho chưa đủ để suy ra lượng có thể bán.
+**Hint:** at minimum you need product ID, available quantity, and inventory snapshot timestamp. When reservations exist, you may need reserved quantity, reservation status, and concurrency update rules; total warehouse stock alone is insufficient to determine sellable quantity.
 
-## 11. Bảng kiểm khi thiết kế dữ liệu và diễn giải kết quả
+## 11. Checklist for Designing Data and Interpreting Results
 
-Trước khi viết thuật toán hoặc kết luận từ một nguồn dữ liệu, hãy tự hỏi:
+Before writing algorithms or drawing conclusions from a data source, ask yourself:
 
-1. **Biểu diễn:** đây là byte, chuỗi, số hay mã định danh? Quy ước mã hóa là gì?
-2. **Cấu trúc:** tên trường, kiểu, quan hệ và miền giá trị đã được định nghĩa chưa?
-3. **Ngữ nghĩa:** giá trị diễn tả đại lượng hoặc trạng thái nào, theo đơn vị và bảng mã nào?
-4. **Ngữ cảnh:** ai ghi nhận, đo vào thời điểm nào, bằng cách nào, trong phạm vi nào?
-5. **Chất lượng:** dữ liệu có thiếu, sai, cũ, thiên lệch hoặc không đại diện không?
-6. **Quy tắc diễn giải:** thuật toán, ngưỡng, chính sách và phiên bản nào đang được áp dụng?
-7. **Giới hạn kết luận:** thông tin cho phép khẳng định điều gì và chưa đủ để khẳng định điều gì?
-8. **Khả năng kiểm chứng:** có thể lần từ một kết luận về bản ghi gốc và quy tắc đã sử dụng không?
+1. **Representation:** is this bytes, a string, a number, or an identifier? What is the encoding convention?
+2. **Structure:** have field names, types, relationships, and value domains been defined?
+3. **Semantics:** what quantity or state does the value express, under which unit and code table?
+4. **Context:** who recorded it, when was it measured, by what method, and within what scope?
+5. **Quality:** is the data missing, wrong, stale, biased, or unrepresentative?
+6. **Interpretation rules:** which algorithm, threshold, policy, and version are being applied?
+7. **Limits of conclusions:** what does the information allow us to assert, and what is it insufficient to assert?
+8. **Verifiability:** can a conclusion be traced back to the original record and the rules used?
 
-**Ghi nhớ:** dữ liệu là biểu diễn của giá trị hoặc sự kiện; thông tin là điều có thể biết được từ dữ liệu khi đặt vào cấu trúc và phép xử lý; ý nghĩa cho biết các giá trị và kết quả được hiểu ra sao; còn ngữ cảnh xác định cách hiểu nào phù hợp và giới hạn kết luận. Trong khoa học máy tính, một kết quả đáng tin cần **đúng cách biểu diễn, đúng ngữ nghĩa, đủ ngữ cảnh và đúng quy tắc xử lý**.
+**Key takeaway:** data is the representation of values or events; information is what can be learned from data when placed into structure and processing; meaning tells us how values and results are understood; and context determines which interpretation fits and bounds the conclusions. In computer science, a trustworthy result requires **correct representation, correct semantics, sufficient context, and correct processing rules**.

@@ -1,114 +1,114 @@
-# SecurityContext actor identity — Xác định chủ thể thực hiện hành động nghiệp vụ
+# SecurityContext actor identity
 
-## 1. Mục tiêu và tình huống cần bảo vệ
+## 1. Objective and scenarios to protect
 
-Trong chương **Spring Security Integration**, việc lấy đúng danh tính actor là nền tảng để kiểm tra quyền theo đối tượng, chống tự phê duyệt, ghi audit và xử lý lệnh lặp. Nếu ứng dụng lấy người thực hiện từ request body hoặc một header không được xác thực, các kiểm tra nghiệp vụ có thể đúng về hình thức nhưng được áp dụng cho sai người.
+In the **Spring Security Integration** chapter, obtaining the right actor identity is the foundation for object-level authorization, preventing self-approval, recording audits, and handling duplicate commands. If an application takes the performer from the request body or an unauthenticated header, business checks may look structurally right while being applied to the wrong person.
 
-Ví dụ, Alice tạo yêu cầu mua hàng và chỉ Carol được quyền duyệt yêu cầu đó. Alice gửi thêm `approverId=Carol` hoặc header `X-Actor-Id` để ứng dụng ghi nhận Carol là người duyệt. Nếu server tin dữ liệu này, quy tắc không tự duyệt có thể bị vượt qua mà không cần chiếm phiên của Carol.
+For example, Alice creates a purchase request and only Carol is allowed to approve it. Alice adds `approverId=Carol` or an `X-Actor-Id` header so the application records Carol as the approver. If the server trusts this data, the non-self-approval rule can be bypassed without compromising Carol's session.
 
-Bài học tập trung vào cách:
+This lesson focuses on how to:
 
-- Đọc danh tính đã được thiết lập trong `SecurityContext`.
-- Phân biệt authenticated principal, actor nghiệp vụ, tenant và quyền trên đối tượng.
-- Xây adapter chuyển principal sang actor có định danh ổn định.
-- Từ chối anonymous, principal không đúng hợp đồng và trường hợp thiếu context.
-- Đưa actor vào quyết định phê duyệt cùng ranh giới transaction.
-- Xử lý chuyển thread, tác vụ nền, audit và kiểm thử giả mạo danh tính.
+- Read the identity established in `SecurityContext`.
+- Distinguish authenticated principal, business actor, tenant, and object-level permissions.
+- Build an adapter that converts the principal into an actor with a stable identifier.
+- Reject anonymous tokens, non-conforming principals, and missing contexts.
+- Bring the actor into approval decisions together with transaction boundaries.
+- Handle thread switches, background tasks, audits, and identity-spoofing tests.
 
-Các ví dụ dùng Java 17+ với mô hình Servlet/Spring MVC và API được đối chiếu theo tài liệu Spring Security 7.0. Đây là các thành phần minh họa, không phải một project hoàn chỉnh hoặc hướng dẫn thay dependency của ứng dụng hiện có. Ứng dụng cần dùng bộ phiên bản tương thích và cấu hình authentication phù hợp với project của mình.
+The examples use Java 17+ with the Servlet/Spring MVC model, and the APIs are aligned with Spring Security 7.0 documentation. These are illustrative components, not a complete project or instructions to change your existing application's dependencies. Applications must use compatible versions and authentication configurations appropriate to their project.
 
-## 2. Những khái niệm cần tách rõ
+## 2. Concepts that must be separated
 
-### 2.1. Từ context tới quyết định nghiệp vụ
+### 2.1. From context to business decision
 
 ```text
-Credential/session/token được xác minh
--> Authentication trong SecurityContext
--> Principal theo hợp đồng của cơ chế authentication
--> Ánh xạ sang account/actor nội bộ
--> Xác định tenant và quyền hiện tại
--> Kiểm tra đối tượng, revision, workflow và bất biến
--> Thực hiện lệnh trong ranh giới nhất quán
+Verified credential/session/token
+-> Authentication in SecurityContext
+-> Principal per the authentication mechanism contract
+-> Mapping to internal account/actor
+-> Resolving current tenant and permissions
+-> Checking object, revision, workflow, and invariants
+-> Executing command within a consistent boundary
 ```
 
-`SecurityContextHolder` cung cấp context chứa `Authentication`. Với cấu hình Servlet mặc định, thông tin này gắn với thread xử lý. `Authentication` có principal và authorities; kiểu principal phụ thuộc cơ chế xác thực. [Spring Security 7.0 — Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/7.0/servlet/authentication/architecture.html).
+`SecurityContextHolder` provides the context containing `Authentication`. In the default Servlet configuration, this information is bound to the processing thread. `Authentication` holds the principal and authorities; the principal type depends on the authentication mechanism. [Spring Security 7.0 — Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/7.0/servlet/authentication/architecture.html).
 
-Danh tính trả lời “ai đang hành động”. Authorization trả lời “chủ thể này được làm gì với đối tượng nào”. State machine và các bất biến còn quyết định “hành động có hợp lệ ở trạng thái và dữ liệu hiện tại không”.
+Identity answers "who is acting." Authorization answers "what may this subject do with which object." The state machine and invariants further decide "is this action valid given the current state and data."
 
-### 2.2. Actor không đồng nghĩa mọi ID liên quan trong request
+### 2.2. Actor is not synonymous with every ID in a request
 
-| Giá trị | Ý nghĩa | Nguồn phù hợp |
+| Value | Meaning | Appropriate source |
 | --- | --- | --- |
-| Actor/account ID | Chủ thể thực hiện hành động | Authentication đã xác minh và ánh xạ nội bộ |
-| Requester ID | Người tạo yêu cầu | Dữ liệu đối tượng đã lưu |
-| Target user ID | Đối tượng người dùng bị thao tác | Input cần kiểm tra quyền, không phải actor |
-| Approver ID | Người thực sự ra quyết định duyệt | Actor tại lúc duyệt, không lấy tùy ý từ body |
-| Tenant ID | Phạm vi dữ liệu được lựa chọn và cho phép | Ngữ cảnh tenant đã xác minh, membership và đối tượng |
-| Correlation ID | Liên kết quan sát các bước xử lý | Cơ chế tracing đã kiểm soát, không phải bằng chứng danh tính |
+| Actor/account ID | Subject performing the action | Verified authentication and internal mapping |
+| Requester ID | Person who created the request | Stored object data |
+| Target user ID | User object being acted upon | Input requiring authorization check, not the actor |
+| Approver ID | Person actually making the approval decision | Actor at approval time, never taken arbitrarily from the body |
+| Tenant ID | Selected and authorized data scope | Verified tenant context, membership, and object |
+| Correlation ID | Trace linkage across processing steps | Controlled tracing mechanism, not proof of identity |
 
-Endpoint “quản lý tài khoản của Bob” vẫn có actor là người đang quản lý, không tự biến thành Bob. Việc thao tác thay mặt người khác cần một mô hình ủy quyền rõ, không thay actor ID rồi xóa dấu vết người thực sự khởi tạo.
+An "manage Bob's account" endpoint still has the manager as the actor, not automatically Bob. Acting on behalf of someone else requires an explicit delegation model, not swapping the actor ID and erasing the trace of who actually initiated it.
 
-## 3. SecurityContext là nguồn danh tính trong một ranh giới tin cậy
+## 3. SecurityContext is the source of identity within a trust boundary
 
-### 3.1. Đọc context không thay cho xác thực
+### 3.1. Reading context does not replace authentication
 
-Trong luồng Servlet được cấu hình đúng, authentication filter/provider xác minh credential hoặc token trước khi đưa kết quả vào context. Application service đọc kết quả đó; nó không cần tự giải mã một header actor để quyết định ai đang gọi.
+In a properly configured Servlet flow, authentication filters/providers verify credentials or tokens before placing the result into the context. The application service reads that result; it does not parse an actor header itself to decide who is calling.
 
-Tuy nhiên, context không phải một chứng thư bất khả giả mạo đối với code chạy trong cùng JVM. Một custom filter hoặc đoạn code có quyền gọi `setContext` có thể gán authentication sai. Vì vậy, cần kiểm soát những thành phần được phép thiết lập danh tính và không xây filter tin trực tiếp actor ID từ input.
+However, the context is not an unforgeable certificate against code running in the same JVM. A custom filter or code allowed to call `setContext` can install a wrong authentication. Therefore, control which components are allowed to establish identity and never build filters that trust raw actor IDs from input.
 
-Các header danh tính do reverse proxy/gateway cung cấp chỉ có ý nghĩa khi có thiết kế pre-authentication đầy đủ: ranh giới mạng, xác thực bên gửi, loại bỏ header giả từ client và quy tắc ánh xạ. Tên header nghe “internal” không tạo ra bảo đảm đó.
+Identity headers supplied by a reverse proxy/gateway are meaningful only with a complete pre-authentication design: network boundaries, sender authentication, stripping forged client headers, and mapping rules. A header name sounding "internal" does not create that guarantee.
 
-### 3.2. Không fallback sang system actor
+### 3.2. Never fall back to a system actor
 
-Khi context thiếu hoặc principal không hỗ trợ, hành động nghiệp vụ cần được bảo vệ phải từ chối theo hợp đồng. Những cách fallback nguy hiểm gồm:
+When the context is missing or the principal is unsupported, a protected business action must fail closed per contract. Dangerous fallbacks include:
 
-- Không có user thì dùng tài khoản admin/system.
-- Principal sai kiểu thì parse `getName()` như account ID bất kỳ.
-- Worker không có context thì lấy requester ID trong payload và coi đó là người đã được xác thực.
-- Không tìm thấy membership thì tin tenant trong request để tiếp tục.
+- Missing user falls back to an admin/system account.
+- Wrong principal type parses `getName()` as an arbitrary account ID.
+- Worker missing context grabs requester ID from the payload and treats it as authenticated.
+- Missing membership trusts the tenant in the request to proceed.
 
-Một system actor hợp lệ phải được thiết kế và xác thực theo đường riêng với quyền giới hạn. Nó không phải phương án dự phòng cho lỗi lấy danh tính.
+A valid system actor must be designed and authenticated via its own path with limited privileges. It is not a fallback for identity-resolution failures.
 
-### 3.3. Danh tính ổn định hơn tên hiển thị
+### 3.3. Stable identities over display names
 
-Không dùng email, display name hoặc username có thể thay đổi làm khóa duy nhất cho quyết định tài chính, tự duyệt hoặc audit lâu dài nếu hệ thống không bảo đảm tính ổn định tương ứng.
+Do not use mutable emails, display names, or usernames as unique keys for financial decisions, self-approval checks, or long-term audits unless the system guarantees corresponding immutability.
 
-Actor nên dùng account ID nội bộ bất biến theo hợp đồng. Với danh tính liên kết, cần lưu nguồn định danh và quan hệ ánh xạ; cùng chuỗi tên ở hai nguồn khác nhau không tự là cùng một người.
+Actors should use an immutable internal account ID per contract. For federated identities, store the identity source and mapping relationship; identical name strings from two different sources do not automatically represent the same person.
 
-## 4. Anonymous và mức xác thực
+## 4. Anonymous users and authentication assurance levels
 
-### 4.1. Có Authentication không có nghĩa đã đăng nhập
+### 4.1. Having an Authentication does not mean logged in
 
-Spring Security có thể đặt `AnonymousAuthenticationToken` vào context cho một request chưa đăng nhập. Việc context có authentication vì thế không đủ để kết luận có actor đã xác thực. [Spring Security 7.0 — Anonymous Authentication](https://docs.spring.io/spring-security/reference/7.0/servlet/authentication/anonymous.html).
+Spring Security may place an `AnonymousAuthenticationToken` in the context for an unauthenticated request. Therefore, having a non-null authentication in the context is not enough to conclude an authenticated actor exists. [Spring Security 7.0 — Anonymous Authentication](https://docs.spring.io/spring-security/reference/7.0/servlet/authentication/anonymous.html).
 
-Không dùng riêng:
+Do not rely solely on:
 
 ```java
 Authentication authentication =
     SecurityContextHolder.getContext().getAuthentication();
 
 if (authentication != null && authentication.isAuthenticated()) {
-    // Chưa đủ để kết luận có người dùng đã đăng nhập.
+    // Not enough to conclude a logged-in user exists.
 }
 ```
 
-Anonymous token có thể mang cờ authenticated trong mô hình của nó. Cần phân biệt loại/trust của authentication, không so principal với một chuỗi như `"anonymousUser"` rồi coi mọi trường hợp còn lại là an toàn.
+An anonymous token can carry the authenticated flag in its model. You must distinguish the type/trust level of the authentication rather than comparing the principal to a string like `"anonymousUser"` and assuming everything else is safe.
 
 ### 4.2. AuthenticationTrustResolver
 
-`AuthenticationTrustResolver` cung cấp cách phân biệt anonymous và remember-me. Trong API 7.0, `isAuthenticated(authentication)` kiểm tra authentication không null, có trạng thái authenticated và không phải anonymous; `isFullyAuthenticated` còn loại remember-me. [Spring Security 7.0 — AuthenticationTrustResolver](https://docs.spring.io/spring-security/reference/7.0/api/java/org/springframework/security/authentication/AuthenticationTrustResolver.html).
+`AuthenticationTrustResolver` provides a way to distinguish anonymous and remember-me authentications. In the 7.0 API, `isAuthenticated(authentication)` checks that authentication is non-null, authenticated, and not anonymous; `isFullyAuthenticated` also excludes remember-me. [Spring Security 7.0 — AuthenticationTrustResolver](https://docs.spring.io/spring-security/reference/7.0/api/java/org/springframework/security/authentication/AuthenticationTrustResolver.html).
 
-“Fully authenticated” theo cách phân loại này không tự chứng minh MFA, xác thực gần đây hoặc đã ký đúng nội dung giao dịch. Nếu hành động cần step-up, ứng dụng phải kiểm tra thêm bằng chứng và thời hạn theo policy.
+"Fully authenticated" under this classification does not by itself prove MFA, recent authentication, or signing of the exact transaction content. If an action requires step-up authentication, the application must verify additional evidence and recency per policy.
 
-Trong ví dụ, adapter cho biết có actor đăng nhập; service phê duyệt yêu cầu thêm authentication không thuộc remember-me. Hai điều kiện được đặt rõ, không gộp identity với mọi yêu cầu assurance.
+In the example, the adapter establishes whether an authenticated actor exists; the approval service additionally requires non-remember-me authentication. Both conditions are stated explicitly rather than conflating identity with all assurance requirements.
 
-## 5. Thiết kế principal và actor nội bộ
+## 5. Designing principals and internal actors
 
-### 5.1. Hợp đồng principal của ví dụ
+### 5.1. Principal contract in the example
 
-Ví dụ chọn `AppPrincipal` là principal do tầng authentication tin cậy tạo. Nó chứa account ID nội bộ và tenant đang được chọn qua một quy trình hợp lệ.
+The example designates `AppPrincipal` as the principal constructed by the trusted authentication layer. It holds the internal account ID and the active tenant selected through a valid process.
 
-Các kiểu sau nằm trong các file Java riêng theo quy tắc public type của Java:
+The following types belong in separate Java files per Java's public type rules:
 
 ```java
 import java.security.Principal;
@@ -143,27 +143,27 @@ public record Actor(UUID accountId, UUID tenantId) {
 }
 ```
 
-`AppPrincipal` không tự được tạo ra chỉ vì ứng dụng dùng form login. Với cơ chế mặc định, principal có thể là `UserDetails`; JWT resource server có thể dùng principal khác. Cần adapter/provider/converter đã được kiểm chứng để tạo đúng hợp đồng, hoặc viết resolver tương ứng với kiểu principal thực tế.
+`AppPrincipal` is not created automatically just because the application uses form login. With default mechanisms, the principal may be `UserDetails`; a JWT resource server may use a different principal. You need a verified adapter/provider/converter that constructs the right contract, or a resolver tailored to the actual principal type.
 
-Không tạo một authenticated token từ DTO chứa `accountId`, tenant và role do client gửi. Record có dữ liệu hợp lệ về kiểu vẫn không chứng minh nguồn danh tính đáng tin.
+Never build an authenticated token directly from a client-submitted DTO containing `accountId`, tenant, and roles. A record with type-valid fields does not prove a trusted identity source.
 
-### 5.2. Tenant trong principal là lựa chọn đã kiểm soát, chưa phải quyền vĩnh viễn
+### 5.2. Tenant in a principal is a controlled choice, not a permanent grant
 
-Tenant selection có thể bắt đầu từ input, nhưng server cần xác minh actor được phép hoạt động trong tenant đó. Khi membership bị thu hồi, một principal cũ không được tự giữ quyền mãi.
+Tenant selection can start from user input, but the server must verify the actor is permitted to operate in that tenant. When membership is revoked, an old principal must not retain permissions indefinitely.
 
-Trong mô hình bài học, mỗi lệnh nhạy cảm kiểm tra lại account còn hoạt động và membership hiện tại. Nếu policy cần hiệu lực thu hồi nguyên tử với giao dịch, cơ chế dữ liệu/điều phối phải hỗ trợ cam kết đó; đọc lại một row mà không điều phối chưa tự chống được race.
+In the lesson's model, every sensitive command re-checks that the account is active and the membership is current. If policy requires revocation to take effect atomically with transactions, data/coordination mechanisms must support that guarantee; re-reading a single row without coordination does not prevent races.
 
-Không sửa principal hoặc context dùng chung để đổi tenant giữa chừng cho một lệnh đã bắt đầu. Lệnh cần một snapshot actor/tenant nhất quán, còn quyết định quyền vẫn được kiểm tra theo policy.
+Do not mutate a shared principal or context mid-flight to switch tenants for an already-started command. A command needs a consistent actor/tenant snapshot, while authorization decisions remain checked against policy.
 
-### 5.3. Actor record không phải capability tự cấp
+### 5.3. Actor record is not a self-issued capability
 
-Domain có thể nhận `Actor` qua tham số để dễ kiểm thử và giảm phụ thuộc Spring. Nhưng inbound application adapter phải là nơi lấy nó từ nguồn tin cậy.
+The domain can accept `Actor` as a parameter for testability and to reduce Spring coupling. However, inbound application adapters must be the ones obtaining it from a trusted source.
 
-Không cho client gọi một endpoint nhận nguyên actor record rồi chuyển vào domain như đã xác minh. Tên kiểu `Actor` không biến một input thành bằng chứng authentication.
+Do not let clients call an endpoint accepting a raw actor record and pass it to the domain as verified. Naming a type `Actor` does not turn an input into proof of authentication.
 
-## 6. Xây CurrentActor adapter có hành vi từ chối rõ
+## 6. Building a CurrentActor adapter with explicit rejection behavior
 
-### 6.1. Port cho application service
+### 6.1. Port for the application service
 
 ```java
 public interface CurrentActor {
@@ -171,7 +171,7 @@ public interface CurrentActor {
 }
 ```
 
-Một directory minh họa:
+An illustrative directory:
 
 ```java
 import java.util.UUID;
@@ -181,9 +181,9 @@ public interface ActorDirectory {
 }
 ```
 
-Hợp đồng của `requireActiveMembership`: xác định account/tenant từ dữ liệu có thẩm quyền, từ chối account không hoạt động hoặc membership không hợp lệ, và trả đúng cặp ID đã yêu cầu khi đạt điều kiện. Nó không tự cấp mọi quyền trên các đối tượng trong tenant.
+Contract of `requireActiveMembership`: resolve account/tenant from authoritative data, reject inactive accounts or invalid memberships, and return the requested ID pair when satisfied. It does not automatically grant all permissions on objects within that tenant.
 
-### 6.2. Adapter đọc SecurityContext
+### 6.2. Adapter reading SecurityContext
 
 ```java
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
@@ -230,17 +230,17 @@ public class SecurityContextCurrentActor implements CurrentActor {
 }
 ```
 
-Adapter không đọc body, query hoặc `X-Actor-Id`. Nó không fallback khi principal sai kiểu. Việc sai hợp đồng principal cần được quan sát như lỗi cấu hình/tích hợp và từ chối an toàn, không công khai chi tiết nội bộ cho client.
+The adapter does not read the body, query string, or `X-Actor-Id`. It does not fall back when the principal is the wrong type. A principal contract mismatch should be observed as a configuration/integration error and fail safely without disclosing internal details to the client.
 
-Loại exception và cách ánh xạ response phải được kiểm chứng trong filter chain/error handling của ứng dụng. API có thể dùng entry point/handler trả 401 hoặc 403 theo tình huống; web form có thể chuyển hướng đăng nhập. Không suy ra response cuối chỉ từ một exception trong unit test.
+Exception types and response mappings must be verified in the application's filter chain/error handling. APIs may use an entry point/handler returning 401 or 403 depending on the scenario; web forms may redirect to login. Do not infer the final response solely from an exception in a unit test.
 
-Adapter này chỉ hỗ trợ hợp đồng `AppPrincipal`. Nếu ứng dụng dùng nhiều cơ chế authentication, cần resolver tường minh cho từng cơ chế và quy tắc chọn có kiểm soát; không thử cast thất bại rồi tin `getName()` như phương án chung.
+This adapter supports only the `AppPrincipal` contract. If the application uses multiple authentication mechanisms, provide explicit resolvers per mechanism and controlled selection rules; never fail a cast and trust `getName()` as a generic fallback.
 
-## 7. Dùng actor tại application service và transaction
+## 7. Using the actor in application services and transactions
 
-### 7.1. Endpoint không nhận người duyệt tùy ý
+### 7.1. Endpoints do not accept arbitrary approvers
 
-Một request duyệt có thể gồm:
+An approval request may contain:
 
 ```json
 {
@@ -249,13 +249,13 @@ Một request duyệt có thể gồm:
 }
 ```
 
-Không cần `approverId` để xác định người đang duyệt. Actor được service lấy từ `CurrentActor`; requester và dữ liệu được duyệt lấy từ đối tượng đã lưu.
+No `approverId` is needed to identify who is approving. The actor is obtained by the service from `CurrentActor`; the requester and the data being approved come from the persisted object.
 
-Trường không biết trong JSON có thể bị từ chối hoặc bỏ qua theo cấu hình API. Điều bắt buộc là chúng không thay đổi actor thực tế hoặc các dữ liệu nghiệp vụ không được phép sửa.
+Unknown fields in JSON may be rejected or ignored per API configuration. What is mandatory is that they cannot alter the actual actor or protected business data.
 
-### 7.2. Service minh họa
+### 7.2. Illustrative service
 
-Các dependency dưới đây là port nghiệp vụ giả định, cần triển khai trong dự án:
+The dependencies below are hypothetical business ports that must be implemented in a project:
 
 ```java
 import java.util.UUID;
@@ -314,28 +314,28 @@ public class PurchaseApprovalApplicationService {
 }
 ```
 
-Hợp đồng các port:
+Port contracts:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `findForUpdate(tenantId, requestId)` | Đọc/khóa đúng đối tượng trong tenant, không tải ngoài tenant rồi quên kiểm tra |
-| `requireCanApprove(actor, request)` | Kiểm tra quyền hiện tại trên đối tượng và quan hệ được duyệt |
-| `approveOnce(...)` | Kiểm tra revision, state, idempotency; ghi approval và chuyển trạng thái nhất quán |
-| Transaction local | Bao phủ các thay đổi bắt buộc và audit/outbox theo thiết kế |
+| `findForUpdate(tenantId, requestId)` | Read/lock the right object within the tenant, rather than loading cross-tenant and forgetting to check |
+| `requireCanApprove(actor, request)` | Check current permission on the object and approval relationship |
+| `approveOnce(...)` | Verify revision, state, and idempotency; record approval and transition state consistently |
+| Local transaction | Cover required changes and audit/outbox according to design |
 
-Authority trong authentication là điều kiện thô. `requireCanApprove` vẫn cần bảo vệ membership, phạm vi và quyền hiện tại theo policy; authority đã được cấp từ lâu có thể không phản ánh mọi thay đổi dữ liệu.
+Authorities in authentication are coarse-grained conditions. `requireCanApprove` must still protect membership, scope, and current permissions per policy; authorities granted earlier may not reflect all subsequent data changes.
 
-### 7.3. Danh tính đúng vẫn cần bất biến đúng
+### 7.3. The right identity still needs the right invariants
 
-Carol là actor đúng chưa đủ để duyệt một yêu cầu đã bị hủy hoặc một revision khác với nội dung Carol xem. `expectedRevisionId` giúp gắn ý định duyệt với nội dung cụ thể; service cần từ chối nếu không khớp.
+Carol being the right actor is not enough to approve a cancelled request or a revision different from the content Carol reviewed. `expectedRevisionId` binds approval intent to specific content; the service must reject on mismatch.
 
-Cùng lệnh được gửi lại không được tạo approval thứ hai hoặc làm tăng version nghiệp vụ ngoài hợp đồng. Idempotency phải có scope phù hợp và kiểm tra nội dung; nó không cho phép Alice dùng key của Carol để lấy dữ liệu hoặc ra quyết định thay Carol.
+Resubmitting the same command must not create a second approval or increment business versions outside the contract. Idempotency must have an appropriate scope and verify content; it must not allow Alice to use Carol's key to retrieve data or make decisions on Carol's behalf.
 
-Actor và tenant cần được ghi cùng approval thực sự đã commit. Không ghi Carol vào audit chỉ vì body nói Carol là approver hoặc vì request đang thao tác trên đối tượng của Carol.
+Actor and tenant must be recorded alongside the actual committed approval. Never write Carol into the audit log merely because the body claimed Carol was the approver or because the request operated on Carol's object.
 
-## 8. Bật method security và hiểu giới hạn proxy
+## 8. Enable method security and understand proxy limits
 
-### 8.1. Annotation cần được kích hoạt
+### 8.1. Annotations must be activated
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -347,25 +347,25 @@ public class MethodSecurityConfiguration {
 }
 ```
 
-Spring Security hỗ trợ `@PreAuthorize` tại service khi bật method security; chỉ thêm starter không tự làm mọi annotation method-level có hiệu lực. [Spring Security 7.0 — Method Security](https://docs.spring.io/spring-security/reference/7.0/servlet/authorization/method-security.html).
+Spring Security supports `@PreAuthorize` on services when method security is enabled; adding the starter alone does not activate method-level annotations. [Spring Security 7.0 — Method Security](https://docs.spring.io/spring-security/reference/7.0/servlet/authorization/method-security.html).
 
-Cấu hình HTTP authentication/authorization vẫn cần tồn tại và được kiểm thử. Bài không đưa một `SecurityFilterChain` chung vì form/session, bearer token và pre-authentication có hợp đồng khác nhau.
+HTTP authentication/authorization configuration must still exist and be tested. This lesson does not present a single `SecurityFilterChain` because form/session, bearer tokens, and pre-authentication have different contracts.
 
-### 8.2. Đừng để test bỏ qua đường thực thi thật
+### 8.2. Do not let tests bypass the real execution path
 
-Với cách dùng proxy AOP thông thường, gọi qua Spring-managed bean là điều kiện cần cho interceptor tương ứng. Một lời gọi nội bộ trực tiếp trong cùng instance có thể bỏ qua proxy; tạo service bằng `new` trong test cũng không chứng minh `@PreAuthorize` đã chạy.
+With standard AOP proxying, invoking via a Spring-managed bean is necessary for the corresponding interceptors to run. A direct internal call within the same instance can bypass the proxy; instantiating the service with `new` in tests also does not prove `@PreAuthorize` executed.
 
-Domain guard trong service là hàng rào cần thiết, nhưng không phải lý do bỏ kiểm thử proxy. Test tích hợp phải gọi bean thật qua đường mà ứng dụng sử dụng.
+Domain guards in the service are necessary barriers, not an excuse to skip proxy testing. Integration tests must invoke the real bean through the path the application uses.
 
-Không mặc định biểu thức authorization đọc database sẽ chạy trong đúng transaction/khóa của body chỉ vì method có thêm `@Transactional`. Thứ tự advisor và thiết kế consistency cần được hiểu; các điều kiện nghiệp vụ thay đổi được vẫn cần kiểm tra ở ranh giới phù hợp.
+Do not assume an authorization expression querying the database runs inside the body's transaction/lock merely because the method also has `@Transactional`. Advisor ordering and consistency design must be understood; mutable business conditions still need checking at the appropriate boundary.
 
-## 9. @AuthenticationPrincipal và cơ chế JWT
+## 9. @AuthenticationPrincipal and JWT mechanisms
 
-### 9.1. Lấy principal tại controller khi cần
+### 9.1. Resolving the principal in controllers when needed
 
-Spring MVC có `@AuthenticationPrincipal` để resolve `Authentication.getPrincipal()` vào tham số controller. Annotation này lấy principal theo cơ chế authentication hiện có, không tự chuyển nó thành actor nghiệp vụ. [Spring Security 7.0 — Spring MVC Integration](https://docs.spring.io/spring-security/reference/7.0/servlet/integrations/mvc.html).
+Spring MVC provides `@AuthenticationPrincipal` to resolve `Authentication.getPrincipal()` into a controller parameter. This annotation retrieves the principal under the existing authentication mechanism; it does not automatically convert it into a business actor. [Spring Security 7.0 — Spring MVC Integration](https://docs.spring.io/spring-security/reference/7.0/servlet/integrations/mvc.html).
 
-Ví dụ một endpoint chỉ phục vụ thông tin profile có thể dùng:
+For example, a profile-only endpoint might use:
 
 ```java
 @GetMapping("/me")
@@ -375,40 +375,40 @@ public ProfileView me(
 }
 ```
 
-Ví dụ giả định endpoint được bảo vệ và hợp đồng principal đã cấu hình đúng. Cần xử lý trường hợp null/sai kiểu theo policy; không fallback sang một profile mặc định có quyền cao.
+This example assumes the endpoint is protected and the principal contract is properly configured. Null or mismatched types must be handled per policy; never fall back to a high-privilege default profile.
 
-Với lệnh nhạy cảm, application service trong bài tự gọi `CurrentActor`, để controller, job adapter hoặc caller khác không thể truyền một actor tùy ý rồi được coi là đã xác minh.
+For sensitive commands, the application service in this lesson calls `CurrentActor` itself so controllers, job adapters, or other callers cannot pass an arbitrary actor and have it treated as verified.
 
-### 9.2. JWT không mặc định có principal AppPrincipal
+### 9.2. JWT does not default to an AppPrincipal
 
-Trong cấu hình JWT resource server thông thường, principal là `Jwt`, còn authentication có thể là `JwtAuthenticationToken`. Ứng dụng cần ánh xạ theo cấu hình thực tế, không dùng cùng cast như với principal custom.
+In standard JWT resource server configurations, the principal is `Jwt`, and authentication may be `JwtAuthenticationToken`. Applications must map according to their actual configuration rather than using the same cast as a custom principal.
 
-Tài liệu Spring mô tả việc resource server xác minh JWT và ánh xạ principal/authorities. Những kiểm tra bổ sung như audience cần cấu hình theo hợp đồng API; không coi việc đọc được claims là xác minh token. [Spring Security 7.0 — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/7.0/servlet/oauth2/resource-server/jwt.html).
+Spring documentation describes how resource servers verify JWTs and map principals/authorities. Additional checks such as audience must be configured per the API contract; merely being able to read claims does not constitute token verification. [Spring Security 7.0 — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/7.0/servlet/oauth2/resource-server/jwt.html).
 
-Một luồng ánh xạ nghiệp vụ có thể là:
+A business mapping flow can look like:
 
 ```text
-JWT đã qua decoder/validators đúng cấu hình
--> issuer được tin cậy + subject theo hợp đồng định danh
--> account nội bộ trong namespace của issuer
--> tenant selection đã được phép
--> membership/account hiện tại
--> Actor dùng cho quyết định nghiệp vụ
+JWT verified by properly configured decoder/validators
+-> trusted issuer + subject per identity contract
+-> internal account within the issuer's namespace
+-> permitted tenant selection
+-> current membership/account
+-> Actor used for business decisions
 ```
 
-Không lấy JWT thô từ body rồi base64-decode để tạo actor. Không dùng một `sub` thiếu namespace nguồn nếu hệ thống có nhiều issuer; cũng không tự thay identity bằng email hoặc `getName()` mà không kiểm tra converter đang định nghĩa chúng thế nào.
+Do not take a raw JWT from the body and base64-decode it to build an actor. Do not use an un-namespaced `sub` if the system supports multiple issuers; nor substitute email or `getName()` for identity without checking how the converter defines them.
 
-Claim tenant đã có chữ ký vẫn cần phù hợp với trust contract của issuer và quyền trong ứng dụng. Nó không tự cho phép truy cập mọi đối tượng có cùng tenant ID, và membership có thể thay đổi trong thời gian token còn hạn.
+Even a signed tenant claim must match the issuer's trust contract and application permissions. It does not automatically grant access to every object sharing that tenant ID, and membership may change while the token remains valid.
 
-## 10. ThreadLocal, tác vụ bất đồng bộ và nguy cơ lẫn actor
+## 10. ThreadLocal, asynchronous tasks, and actor bleed risks
 
-### 10.1. Chuyển thread cần cơ chế rõ
+### 10.1. Thread switches require explicit propagation
 
-Không mặc định một executor tùy ý hoặc `CompletableFuture` có cùng context với request hiện tại. Thiếu context có thể làm job thất bại; rò context có thể làm job chạy dưới danh tính request trước.
+Do not assume an arbitrary executor or `CompletableFuture` shares the current request's context. Missing context can fail jobs; leaked context can run a job under the previous request's identity.
 
-Spring cung cấp các wrapper như `DelegatingSecurityContextRunnable` và `DelegatingSecurityContextExecutor` để thiết lập context khi task chạy và dọn context sau đó. [Spring Security 7.0 — Concurrency Support](https://docs.spring.io/spring-security/reference/7.0/servlet/integrations/concurrency.html).
+Spring provides wrappers such as `DelegatingSecurityContextRunnable` and `DelegatingSecurityContextExecutor` to install the context when a task runs and clear it afterward. [Spring Security 7.0 — Concurrency Support](https://docs.spring.io/spring-security/reference/7.0/servlet/integrations/concurrency.html).
 
-Ví dụ với executor đã được quản lý vòng đời:
+Example with a lifecycle-managed executor:
 
 ```java
 import java.util.concurrent.Executor;
@@ -428,97 +428,97 @@ public final class RequestTaskDispatcher {
 }
 ```
 
-Constructor một tham số của wrapper lấy context theo lần submit. Nó khác cách truyền một context cố định vào wrapper rồi dùng cùng danh tính đó cho mọi task.
+The single-argument constructor of the wrapper captures the context at submission time. It differs from passing a fixed context into the wrapper and reusing that same identity for every task.
 
-Ví dụ chỉ minh họa truyền context trong một tiến trình. Cần tích hợp đúng executor mà ứng dụng thực sự dùng, bao gồm đường `@Async` nếu có; thêm một bean không được sử dụng không thay đổi hành vi task.
+The example only illustrates in-process propagation. You must integrate the actual executor the application uses, including the `@Async` path if applicable; registering an unused bean does not alter task behavior.
 
-### 10.2. Context được truyền không phải deep copy hoặc giấy phép vĩnh viễn
+### 10.2. Propagated context is neither a deep copy nor a permanent license
 
-Không sửa `Authentication`, principal mutable hoặc context đang được chia sẻ để đổi user/tenant cho một task khác. Truyền context không bảo đảm dữ liệu quyền còn mới, cũng không chụp một snapshot đầy đủ của transaction nghiệp vụ.
+Do not mutate `Authentication`, mutable principals, or a shared context to change user/tenant for another task. Propagating context does not guarantee permissions remain fresh, nor does it capture a full snapshot of the business transaction.
 
-Task chậm vẫn cần kiểm tra lại điều kiện cần còn hiệu lực lúc thực thi. Authentication được phân loại full không chứng minh token/session hoặc approval của một giao dịch còn hợp lệ sau thời gian chờ dài.
+Slow tasks must still re-verify required conditions at execution time. An authentication classified as full does not prove a token/session or transaction approval remains valid after a long delay.
 
-Không dùng `MODE_GLOBAL` trong ứng dụng web nhiều người dùng để “giải quyết mất context”. Không coi `MODE_INHERITABLETHREADLOCAL` là giải pháp chung cho thread pool: việc kế thừa khi tạo thread không tương đương truyền đúng actor theo từng task submit.
+Do not use `MODE_GLOBAL` in a multi-user web application to "fix lost context." Do not treat `MODE_INHERITABLETHREADLOCAL` as a general solution for thread pools: inheriting at thread creation time is not equivalent to passing the right actor per submitted task.
 
-### 10.3. Dọn context là điều kiện chống rò danh tính
+### 10.3. Context cleanup prevents identity leaks
 
-Trong luồng web được Spring Security quản lý, framework có cơ chế cleanup context. Với thread/task custom hoặc code test tự gán context, cần bảo đảm cleanup trên cả đường exception.
+In Spring Security-managed web flows, the framework handles context cleanup. With custom threads/tasks or test code that manually sets the context, ensure cleanup runs even on exception paths.
 
-Không sửa một static field để lưu “current user”, cũng không cache actor của request đầu tiên trong singleton service. Singleton có thể giữ adapter lấy actor theo lần gọi; nó không được giữ actor mutable dùng chung cho mọi request.
+Never store the "current user" in a static field, nor cache the first request's actor in a singleton service. A singleton can hold an adapter that resolves the actor per invocation; it must not hold a mutable actor shared across requests.
 
-Bài chỉ dùng mô hình Servlet. Ứng dụng reactive cần cơ chế context tương ứng; không bê nguyên giả định ThreadLocal sang một luồng xử lý khác mô hình.
+This lesson uses the Servlet model only. Reactive applications need corresponding context mechanisms; do not blindly port ThreadLocal assumptions to a different execution model.
 
-## 11. Job bền vững, service actor và ủy quyền
+## 11. Durable jobs, service actors, and delegation
 
-### 11.1. Không serialize SecurityContext vào queue
+### 11.1. Do not serialize SecurityContext into queues
 
-Job có thể chạy sau khi request kết thúc, sau restart hoặc dưới một service khác. Không lưu nguyên Authentication, credential hay bearer token để giữ quyền người dùng vô thời hạn.
+Jobs may run after the request finishes, across restarts, or inside another service. Do not store full `Authentication` objects, credentials, or bearer tokens to retain user permissions indefinitely.
 
-Có thể lưu dữ liệu truy vết:
+You can store traceability metadata:
 
 ```text
 businessCommandId, tenantId, objectId, objectRevision
 initiatedByAccountId, acceptedAt, policyVersion
-authorizationReference nếu có
+authorizationReference if applicable
 jobId, correlationId
 ```
 
-Các field này mô tả lệnh đã được tiếp nhận và nguồn khởi tạo. Chúng không tự là bằng chứng người gửi queue có quyền tạo lệnh; queue producer và consumer cần được xác thực, phân quyền và kiểm tra dữ liệu theo hợp đồng.
+These fields describe an accepted command and its origin. They are not by themselves proof that the queue sender had permission to create the command; queue producers and consumers must be authenticated, authorized, and validated per contract.
 
-### 11.2. Chọn mô hình thực thi rõ
+### 11.2. Choose an explicit execution model
 
-| Mô hình | Điều cần kiểm tra |
+| Model | What must be verified |
 | --- | --- |
-| Worker thực hiện quyết định đã được chấp thuận | Có lệnh/approval bền vững, scope và điều kiện tiếp tục hợp lệ |
-| Worker thực hiện thay người dùng | Quyền ủy quyền, thời hạn, phạm vi và quyền hiện tại theo policy |
-| Service thực hiện nhiệm vụ của chính nó | Service identity có quyền giới hạn trên đối tượng/hành động |
-| Operator replay | Operator có quyền replay, lệnh còn hợp lệ và không tạo tác dụng lặp |
+| Worker executes an already-approved decision | Durable command/approval exists, scope and continuation conditions remain valid |
+| Worker acts on behalf of a user | Delegation authority, expiry, scope, and current permissions per policy |
+| Service performs its own responsibility | Service identity has scoped permissions on the target objects/actions |
+| Operator replay | Operator has replay permission, command remains valid, and no duplicate effects occur |
 
-Không gán requester vào context rồi coi worker là requester đã đăng nhập. Nếu worker cần gọi một service dùng method security, phải có inbound adapter/service identity được thiết kế phù hợp; không tạo một admin authentication tổng quát chỉ để annotation cho qua.
+Do not stuff the requester into the context and pretend the worker is the logged-in requester. If a worker must invoke a service guarded by method security, provide an appropriately designed inbound adapter/service identity; never fabricate a blanket admin authentication just to satisfy annotations.
 
-### 11.3. Tách người khởi tạo và người thực thi
+### 11.3. Separate initiator and executor
 
-Audit có thể cần `initiatedBy`, `executedBy` và `onBehalfOf` riêng. Worker thực hiện dưới service account không được ghi như Carol vừa đăng nhập duyệt lại.
+Audits may need separate `initiatedBy`, `executedBy`, and `onBehalfOf` fields. A worker running under a service account must not be recorded as if Carol just logged in and approved again.
 
-Ủy quyền không làm mất actor thực sự. Cần giữ chuỗi người/service, phạm vi được ủy quyền, đối tượng và bằng chứng để kiểm tra trách nhiệm khi có sự cố.
+Delegation does not erase the real actor. Keep the chain of person/service, delegated scope, object, and evidence so accountability can be traced during incident investigation.
 
-## 12. Audit và kết quả lỗi
+## 12. Audits and error outcomes
 
-### 12.1. Ghi actor từ nguồn server tại điểm hành động
+### 12.1. Record the actor from a server source at the point of action
 
-Một approval/audit có thể chứa:
+An approval/audit record may contain:
 
 ```text
 actorAccountId, actorKind, tenantId
 targetObjectId, objectRevisionId
 action, decision, reasonCode
 policyVersion, businessCommandId
-initiatedBy/executedBy nếu có
+initiatedBy/executedBy if applicable
 correlationId, recordedAt
 ```
 
-Không lấy actor cho audit từ trường cùng tên trong DTO. Không log toàn bộ principal, session hoặc token để “chứng minh ai gọi”; dùng định danh và tham chiếu đủ cho mục đích điều tra.
+Do not take the audit actor from a similarly named field in the DTO. Do not log full principals, sessions, or tokens to "prove who called"; use identifiers and references sufficient for investigation.
 
-Với hành động thành công, audit nghiệp vụ phải phản ánh kết quả đã commit theo thiết kế. Với lần từ chối, giữ bằng chứng phù hợp nhưng tránh lộ sự tồn tại hoặc nội dung của đối tượng ngoài quyền.
+For successful actions, business audits must reflect committed results per design. For denials, retain appropriate evidence while avoiding exposing the existence or contents of unauthorized objects.
 
-### 12.2. Phân biệt thiếu identity, thiếu quyền và vi phạm workflow
+### 12.2. Distinguish missing identity, missing permission, and workflow violations
 
-| Tình huống | Cách xử lý cần định nghĩa |
+| Situation | Handling to define |
 | --- | --- |
-| Không có authentication hoặc anonymous | Yêu cầu authentication theo cơ chế API/web |
-| Principal sai hợp đồng | Từ chối, quan sát lỗi tích hợp, không fallback |
-| Account/membership không hợp lệ | Từ chối theo policy, không tin claim cũ thay thế |
-| Actor đúng nhưng không có quyền đối tượng | Không tạo tác dụng; response không lộ dữ liệu ngoài quyền |
-| Actor được phép nhưng request/revision không hợp lệ | Từ chối chuyển trạng thái theo hợp đồng nghiệp vụ |
-| Cùng command đã hoàn tất | Trả/tra cứu kết quả cũ sau kiểm tra quyền, không thực thi lại |
+| Missing or anonymous authentication | Require authentication per API/web mechanism |
+| Principal contract mismatch | Reject, observe integration error, do not fall back |
+| Invalid account/membership | Reject per policy, do not trust stale claims instead |
+| Valid actor lacking object permission | Create no effects; response must not disclose unauthorized data |
+| Authorized actor but invalid request/revision | Reject state transition per business contract |
+| Same command already completed | Return/look up previous result after permission check, do not re-execute |
 
-401, 403, 404 hoặc mã lỗi nghiệp vụ phải phù hợp với giao thức và chính sách không tiết lộ của ứng dụng. Bằng chứng cuối cùng cần có là không xuất hiện approval, ledger hoặc tác dụng ngoài ý muốn, không chỉ một status code.
+401, 403, 404, or business error codes must align with the application's protocol and non-disclosure policy. The ultimate proof required is the absence of unintended approvals, ledger entries, or side effects—not merely a status code.
 
-## 13. Kiểm thử danh tính và các đường lạm dụng
+## 13. Testing identity and abuse paths
 
-### 13.1. Test adapter từ chối anonymous
+### 13.1. Test that the adapter rejects anonymous tokens
 
-Ví dụ unit test dùng adapter thật và một directory giả lập. Context chỉ được gán để tạo fixture của test, không phải cách authentication production:
+Unit test example using the real adapter and a mock directory. The context is set only to construct the test fixture, not as a production authentication method:
 
 ```java
 @Test
@@ -547,11 +547,11 @@ void anonymousTokenDoesNotBecomeABusinessActor() {
 }
 ```
 
-Test chứng minh một trường hợp dễ bị bỏ sót khi chỉ dùng `isAuthenticated()`. Thêm ca không có authentication, token chưa authenticated, principal sai kiểu và membership bị thu hồi.
+This test demonstrates a case easily missed when relying solely on `isAuthenticated()`. Add cases for missing authentication, unauthenticated tokens, wrong principal types, and revoked memberships.
 
-### 13.2. Test principal hợp lệ được ánh xạ đúng account và tenant
+### 13.2. Test that a valid principal maps to the right account and tenant
 
-Ca thành công cần chứng minh adapter dùng chính account/tenant của principal đã được thiết lập trong context để hỏi directory. Test dưới đây dùng JUnit Jupiter và Mockito, cùng các kiểu `AppPrincipal`, `Actor`, `ActorDirectory`, `CurrentActor` và `SecurityContextCurrentActor` đã định nghĩa ở trên:
+The success case must prove the adapter queries the directory using the exact account/tenant from the principal placed in the context. The test below uses JUnit Jupiter and Mockito, along with the `AppPrincipal`, `Actor`, `ActorDirectory`, `CurrentActor`, and `SecurityContextCurrentActor` types defined earlier:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -598,13 +598,13 @@ class SecurityContextCurrentActorTest {
 }
 ```
 
-Đây là fixture unit test tự quản lý context trên thread test, không dùng cơ chế tự khôi phục context của một test harness khác. Tạo context mới rồi dọn trong `finally` giúp fixture không sửa context đang được chia sẻ hoặc để lại actor cho test tiếp theo. Spring cũng hướng dẫn tạo một `SecurityContext` mới thay vì sửa trực tiếp context hiện tại khi thiết lập authentication bằng code. [Spring Security 7.0 — Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/7.0/servlet/authentication/architecture.html).
+This is a unit test fixture managing context on the test thread manually, without relying on another test harness's auto-restoration mechanism. Creating a fresh context and clearing it in `finally` prevents the fixture from mutating a shared context or leaking the actor into the next test. Spring also recommends creating a new `SecurityContext` rather than modifying the existing context in place when setting authentication programmatically. [Spring Security 7.0 — Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/7.0/servlet/authentication/architecture.html).
 
-Test này chỉ kiểm tra hợp đồng lấy danh tính và gọi directory với đúng ID; directory là mock nên chưa chứng minh membership thật được kiểm tra trong database. Nó cũng chưa kiểm tra credential, quyền phê duyệt, workflow hoặc transaction. Những điều kiện đó thuộc các test tương ứng của authentication, directory và application service.
+This test verifies only the identity-resolution contract and directory call with the right IDs; because the directory is mocked, it does not prove real membership checks in the database. Nor does it verify credentials, approval permissions, workflows, or transactions. Those belong to the corresponding authentication, directory, and application service tests.
 
-### 13.3. Test HTTP không tin header actor giả
+### 13.3. Test that HTTP ignores spoofed actor headers
 
-Harness dưới đây giả định MockMvc có Spring Security filter chain, method security và service thật; fixture đã commit, API duyệt ánh xạ `AccessDeniedException` thành 403, và có CSRF token hợp lệ để đi tới kiểm tra nghiệp vụ.
+The harness below assumes MockMvc includes the Spring Security filter chain, method security, and the real service; the fixture is committed, the approval API maps `AccessDeniedException` to 403, and a valid CSRF token is included to reach business checks.
 
 ```java
 @Test
@@ -637,46 +637,46 @@ void actorHeaderCannotTurnSelfApprovalIntoCarolApproval() throws Exception {
 }
 ```
 
-Alice trong fixture có authority thô và membership hợp lệ để test thực sự đi tới quy tắc không tự duyệt. Nếu CSRF, authentication hoặc một fixture thiếu quyền chặn trước, test 403 có thể đạt nhưng không chứng minh điều đang muốn kiểm tra.
+Alice in the fixture has the coarse-grained authority and valid membership so the test actually reaches the non-self-approval rule. If CSRF, authentication, or a fixture lacking permission blocks earlier, a 403 may pass without proving what is being tested.
 
-Spring Security Test hỗ trợ request postprocessor cho custom authentication. Cần gắn đúng Spring Security vào MockMvc; một standalone controller test không tự có đầy đủ filter/context integration. [Spring Security 7.0 — Running a Test as a User in Spring MVC Test](https://docs.spring.io/spring-security/reference/7.0/servlet/test/mockmvc/authentication.html).
+Spring Security Test supports request post-processors for custom authentications. Spring Security must be wired into MockMvc; a standalone controller test does not automatically provide full filter/context integration. [Spring Security 7.0 — Running a Test as a User in Spring MVC Test](https://docs.spring.io/spring-security/reference/7.0/servlet/test/mockmvc/authentication.html).
 
-Postprocessor đưa authentication vào test, vì vậy không chứng minh credential/JWT thật được xác minh đúng. Với JWT cần các test decoder/validator hoặc luồng HTTP dùng token phù hợp để kiểm tra chữ ký, issuer, audience và thời hạn theo cấu hình.
+Because the post-processor injects authentication into the test, it does not prove real credentials/JWTs are verified properly. For JWTs, write decoder/validator tests or HTTP flows using real test tokens to verify signature, issuer, audience, and expiration per configuration.
 
-### 13.4. Ma trận kiểm thử cần thiết
+### 13.4. Required test matrix
 
-| Nhóm | Ca cần kiểm chứng |
+| Category | Cases to verify |
 | --- | --- |
-| Nguồn danh tính | Body/header/query không thay actor đã xác thực |
-| Anonymous | Context có anonymous token vẫn không cấp actor nghiệp vụ |
-| Principal | Sai kiểu hoặc thiếu mapping bị từ chối, không parse tên để fallback |
-| Tenant | Principal T1 không duyệt đối tượng T2; tenant input không mở rộng membership |
-| Quyền | Authority thô có nhưng quyền đối tượng không có; quyền bị thu hồi |
-| Approval | Tự duyệt, revision thay đổi, yêu cầu đã hủy hoặc đã có quyết định |
-| Idempotency | Cùng lệnh không tạo approval mới; actor khác không dùng key để lấy dữ liệu ngoài quyền |
-| Proxy | Gọi Spring bean thật áp dụng method security; đường self-invocation được kiểm soát |
-| Async | Hai task khác actor chạy trên cùng pool không lẫn identity |
-| Cleanup | Exception trong task không để context sang task kế tiếp |
-| JWT | Token hợp lệ nhưng account/membership không hợp lệ bị chặn |
-| Worker | Thiếu context không fallback system; initiatedBy và executedBy được tách |
-| Audit | Actor từ server, đúng tenant/revision; không ghi token/credential |
-| Assurance | Remember-me hoặc thiếu step-up không đạt policy của hành động nhạy cảm |
+| Identity source | Body/header/query cannot change the authenticated actor |
+| Anonymous | Context holding an anonymous token still yields no business actor |
+| Principal | Wrong type or missing mapping is rejected; no falling back to parsing name |
+| Tenant | Principal T1 cannot approve T2 objects; tenant input cannot expand membership |
+| Permissions | Coarse-grained authority present but object permission missing; revoked permission |
+| Approval | Self-approval, changed revision, cancelled or already-decided request |
+| Idempotency | Same command creates no new approval; another actor cannot use key to read unauthorized data |
+| Proxy | Calling real Spring bean enforces method security; self-invocation paths controlled |
+| Async | Two tasks with different actors sharing the same pool do not mix identities |
+| Cleanup | Exception in one task does not leak context into the next task |
+| JWT | Valid token with invalid account/membership is blocked |
+| Worker | Missing context does not fall back to system; `initiatedBy` and `executedBy` are separated |
+| Audit | Server-derived actor, accurate tenant/revision; no tokens/credentials logged |
+| Assurance | Remember-me or missing step-up fails sensitive action policy |
 
-Với kiểm thử thread pool, dùng pool nhỏ có thể tái sử dụng cùng thread, barrier/timeout hữu hạn và kiểm tra cả task có context lẫn task không được phép kế thừa. Không chỉ kiểm tra một task của một user rồi kết luận không có rò danh tính.
+For thread-pool testing, use a small pool capable of reusing the same threads, bounded barriers/timeouts, and verify both tasks with contexts and tasks that must not inherit one. Do not test a single task for a single user and conclude there is no identity leakage.
 
-## 14. Bài tập áp dụng
+## 14. Applied exercise
 
-Một ứng dụng Spring MVC cho phép phê duyệt mua hàng. Controller hiện nhận `approverId` trong body. Service kiểm tra role APPROVER nhưng không kiểm tra tenant của đối tượng. Một task dùng `CompletableFuture` đọc context để ghi audit; khi không tìm thấy actor, code chuyển sang tài khoản system.
+A Spring MVC application handles purchase approvals. The controller currently accepts `approverId` in the body. The service checks the `APPROVER` role but does not check the object's tenant. A task using `CompletableFuture` reads the context to write audit logs; when no actor is found, the code switches to a system account.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Vẽ luồng danh tính từ authentication tới quyết định phê duyệt và chỉ ra dữ liệu nào không được tin từ client.
-2. Thiết kế principal/actor mapping với account ID ổn định, tenant và kiểm tra membership.
-3. Sửa inbound contract để không nhận người duyệt như nguồn actor.
-4. Đặt kiểm tra quyền đối tượng, không tự duyệt, revision và idempotency tại ranh giới phù hợp.
-5. Xác định hành vi khi anonymous, principal sai kiểu, context thiếu hoặc quyền bị thu hồi.
-6. Chọn cơ chế async cho task ngắn và mô hình service/delegation cho job bền vững.
-7. Viết test giả header/body actor, cross-tenant, anonymous và context cleanup trên thread pool.
-8. Xác định actor, initiatedBy, executedBy và revision cần lưu trong audit.
+1. Diagram the identity flow from authentication to the approval decision and point out which data must not be trusted from the client.
+2. Design principal/actor mapping with a stable account ID, tenant, and membership verification.
+3. Fix the inbound contract so it no longer accepts the approver as the actor source.
+4. Place object permission, non-self-approval, revision, and idempotency checks at the appropriate boundaries.
+5. Define behavior for anonymous requests, wrong principal types, missing context, or revoked permissions.
+6. Choose an async mechanism for short tasks and a service/delegation model for durable jobs.
+7. Write tests for spoofed actor header/body, cross-tenant access, anonymous access, and context cleanup across a thread pool.
+8. Specify `actor`, `initiatedBy`, `executedBy`, and `revision` to be recorded in audits.
 
-Bài làm đạt phải chứng minh danh tính được lấy từ ranh giới authentication tin cậy, được ánh xạ đúng vào nghiệp vụ và không bị input hoặc thread reuse thay thế. Danh tính đúng sau đó phải đi cùng quyền, trạng thái, revision và chống lặp để bảo vệ hành động thực tế.
+A passing solution must prove identity comes from a trusted authentication boundary, maps cleanly into business logic, and cannot be replaced via input or thread reuse. Correct identity must then pair with permissions, state, revisions, and deduplication to protect the actual action.

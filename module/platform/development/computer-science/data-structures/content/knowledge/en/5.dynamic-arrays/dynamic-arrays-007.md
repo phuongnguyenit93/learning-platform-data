@@ -1,95 +1,95 @@
-# Chèn, xóa tại vị trí bất kỳ và dịch chuyển vùng dữ liệu
+# Inserting, Deleting at Arbitrary Positions, and Shifting Data Regions
 
-## 1. Vấn đề: tại sao thêm hoặc xóa giữa mảng động không đơn giản?
+## 1. Problem: why is adding or removing in the middle of a dynamic array non-trivial?
 
-**Mảng động** (*dynamic array*) lưu các phần tử theo thứ tự vị trí và có thể mở rộng vùng chứa khi số phần tử tăng. Các cấu trúc quen thuộc như `list` của Python, `std::vector` của C++ và `ArrayList` của Java thể hiện ý tưởng này, dù chi tiết bố trí bộ nhớ và chính sách tăng dung lượng khác nhau.
+A **dynamic array** stores elements in positional order and can expand its container when the element count grows. Familiar structures like Python's `list`, C++'s `std::vector`, and Java's `ArrayList` embody this idea, though memory layout details and capacity growth policies differ.
 
-Với mảng:
+Given an array:
 
 ```text
-Chỉ số:       0    1    2    3    4
-Giá trị:    [10,  20,  30,  40,  50]
+Index:       0    1    2    3    4
+Values:    [10,  20,  30,  40,  50]
 ```
 
-Nếu cần **chèn `25` vào chỉ số `2`**, kết quả đúng phải là:
+If we need to **insert `25` at index `2`**, the correct result must be:
 
 ```text
 [10, 20, 25, 30, 40, 50]
 ```
 
-Ta không thể chỉ ghi `a[2] = 25` vì sẽ làm mất `30`. Tương tự, nếu **xóa giá trị tại chỉ số `1`**, kết quả cần là `[10, 30, 40, 50]`, không để một “lỗ” giữa các phần tử. Để giữ tính liên tục và thứ tự, các phần tử phía sau vị trí thao tác phải **dịch sang phải khi chèn** hoặc **dịch sang trái khi xóa**.
+We cannot just write `a[2] = 25` because that would overwrite `30`. Likewise, if **deleting the value at index `1`**, the result must be `[10, 30, 40, 50]`, without leaving a "hole" among elements. To preserve contiguity and order, elements after the operation position must **shift right on insertion** or **shift left on deletion**.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, thao tác này giúp hiểu sâu hơn về **bất biến, chi phí thời gian và bộ nhớ**, đồng thời so sánh mảng động với danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị khi chọn cấu trúc phù hợp.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this operation deepens understanding of **invariants, time and memory costs**, while comparing dynamic arrays with linked lists, stacks, queues, hash tables, trees, heaps, and graphs when choosing a suitable structure.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `size` (số phần tử hợp lệ) và `capacity` (số ô đã cấp phát).
-2. Thực hiện chèn/xóa tại chỉ số bất kỳ mà giữ nguyên thứ tự các phần tử còn lại.
-3. Giải thích **hướng duyệt bắt buộc** khi dịch chuyển các phần tử trong cùng một vùng nhớ.
-4. Phân tích chính xác số phần tử phải dịch và tác động của việc tăng dung lượng.
-5. Nhận diện các lỗi vượt chỉ số, mất tham chiếu, ghi đè và các trường hợp nên chọn cấu trúc khác.
+1. Distinguish `size` (number of valid elements) and `capacity` (number of allocated slots).
+2. Perform insertion/deletion at any index while preserving the order of remaining elements.
+3. Explain the **required traversal direction** when shifting elements within the same memory region.
+4. Accurately analyze the number of shifted elements and the impact of capacity growth.
+5. Recognize out-of-bounds, reference-loss, overwrite bugs, and scenarios where a different structure should be chosen.
 
-## 2. Mô hình của mảng động và các bất biến
+## 2. Dynamic array model and invariants
 
-Giả sử một mảng động được cài đặt bằng vùng chứa `buffer` với:
+Suppose a dynamic array is implemented using a container `buffer` with:
 
-- `size = n`: số phần tử **đang thuộc mảng**.
-- `capacity = c`: số vị trí trong vùng chứa đã cấp phát.
-- Các phần tử hợp lệ nằm trong đoạn **nửa mở** `[0, n)`, tức các vị trí `0, 1, ..., n - 1`.
-- `n <= c`; các ô trong `[n, c)` là vùng dự phòng, không thuộc dãy giá trị logic.
+- `size = n`: number of elements **currently belonging to the array**.
+- `capacity = c`: number of positions allocated in the container.
+- Valid elements lie in the **half-open** interval `[0, n)`, i.e., positions `0, 1, ..., n - 1`.
+- `n <= c`; slots in `[n, c)` are the spare region, not part of the logical sequence of values.
 
-Ví dụ:
+Example:
 
 ```text
-             Các phần tử hợp lệ         Vùng dự phòng
+             Valid elements            Spare region
              ┌───────────────────┐      ┌────────────┐
-Chỉ số       0    1    2    3           4    5    6
+Index        0    1    2    3           4    5    6
 buffer     [10,  20,  30,  40,          ·,   ·,   ·]
              └───────────────────┘      └────────────┘
-                 size = 4                 capacity = 7
+                 size = 4                capacity = 7
 ```
 
-**Bất biến trung tâm:** mọi thao tác phải để mảng ở trạng thái `0 <= size <= capacity`, với các phần tử logic nằm liên tiếp từ chỉ số `0` đến `size - 1` và giữ thứ tự được yêu cầu.
+**Core invariant:** every operation must leave the array in a state where `0 <= size <= capacity`, with logical elements lying contiguously from index `0` to `size - 1` and preserving the required order.
 
-Mảng động không nhất thiết được cấp phát theo đúng `size`. Các ô dư cho phép thêm phần tử khi còn chỗ mà không cần tạo vùng chứa mới. Tuy nhiên, **capacity còn dư chỉ tránh cấp phát lại; nó không loại bỏ việc phải dịch chuyển các phần tử khi chèn ở giữa**.
+A dynamic array does not necessarily allocate strictly equal to `size`. Spare slots allow adding elements when room remains without creating a new container. However, **remaining spare `capacity` only avoids reallocation; it does not eliminate shifting elements when inserting in the middle**.
 
-### Chỉ số nào được chấp nhận?
+### Which indices are accepted?
 
-| Thao tác | Chỉ số hợp lệ khi `size = n` | Lý do |
+| Operation | Valid indices when `size = n` | Reason |
 | --- | --- | --- |
-| Đọc hoặc sửa phần tử đã tồn tại | `0 <= i < n` | Phần tử ở `n` chưa tồn tại |
-| Chèn phần tử mới | `0 <= i <= n` | Cho phép chèn **trước** phần tử `i`, hoặc chèn cuối khi `i = n` |
-| Xóa phần tử | `0 <= i < n` | Không thể xóa vị trí ngoài dãy hiện có |
+| Read or modify existing element | `0 <= i < n` | Element at `n` does not exist yet |
+| Insert new element | `0 <= i <= n` | Allows inserting **before** element `i`, or appending at end when `i = n` |
+| Delete element | `0 <= i < n` | Cannot delete a position outside the existing sequence |
 
-Trong các thuật toán phía dưới, chỉ số âm được xem là **không hợp lệ** để đơn giản hóa đặc tả. Một số ngôn ngữ/thư viện (chẳng hạn Python) có quy ước riêng cho chỉ số âm; cần phân biệt quy ước API với thuật toán nền tảng.
+In the algorithms below, negative indices are treated as **invalid** to simplify the specification. Some languages/libraries (such as Python) have their own conventions for negative indices; distinguish API conventions from the underlying algorithm.
 
-## 3. Chèn tại vị trí bất kỳ: dịch từ phải sang trái
+## 3. Inserting at an arbitrary position: shift from right to left
 
-Giả sử có `n = 4` phần tử và `capacity = 7`. Chèn `25` vào vị trí `i = 2`:
+Suppose there are `n = 4` elements and `capacity = 7`. Insert `25` at position `i = 2`:
 
 ```text
-Trước khi chèn:
-Chỉ số:      0    1    2    3    4    5    6
+Before insertion:
+Index:       0    1    2    3    4    5    6
            [10,  20,  30,  40,   ·,   ·,   ·]    size = 4
 
-Bước 1:    chuyển 40 từ vị trí 3 sang 4
+Step 1:    move 40 from position 3 to 4
            [10,  20,  30,  40,  40,   ·,   ·]
 
-Bước 2:    chuyển 30 từ vị trí 2 sang 3
+Step 2:    move 30 from position 2 to 3
            [10,  20,  30,  30,  40,   ·,   ·]
 
-Bước 3:    ghi 25 vào vị trí 2
+Step 3:    write 25 into position 2
            [10,  20,  25,  30,  40,   ·,   ·]    size = 5
 ```
 
-Mỗi phần tử từ vị trí `i` đến `n - 1` phải dịch sang phải **một ô**. Vì vùng đích nằm chồng lên vùng nguồn, phải bắt đầu từ **cuối dãy** để không phá hủy dữ liệu chưa chuyển.
+Every element from position `i` to `n - 1` must shift right by **one slot**. Because the destination region overlaps the source region, we must start from the **end of the sequence** so as not to destroy unmoved data.
 
-### 3.1. Thuật toán với vùng chứa đã đủ chỗ
+### 3.1. Algorithm when container already has room
 
 ```text
 INSERT_AT(buffer, size, capacity, i, value):
-    yêu cầu 0 <= i <= size
-    yêu cầu size < capacity
+    require 0 <= i <= size
+    require size < capacity
 
     for j = size downto i + 1:
         buffer[j] = buffer[j - 1]
@@ -99,18 +99,18 @@ INSERT_AT(buffer, size, capacity, i, value):
     return size
 ```
 
-Ý nghĩa của vòng lặp: với `j = n, n - 1, ..., i + 1`, sao chép giá trị cũ ở ô `j - 1` sang ô `j`. Ô `j - 1` vẫn chưa bị ghi đè trước thời điểm đọc, bởi ta tiến từ phải sang trái.
+Meaning of the loop: for `j = n, n - 1, ..., i + 1`, copy the old value at slot `j - 1` into slot `j`. Slot `j - 1` has not yet been overwritten before being read, because we advance from right to left.
 
-Phiên bản Python mô phỏng **vùng chứa cố định** và trả về `size` mới:
+Python version simulating a **fixed container** and returning the new `size`:
 
 ```python
 def insert_at(buffer, size, index, value):
     if not 0 <= index <= size:
-        raise IndexError("Chỉ số chèn không hợp lệ")
+        raise IndexError("Invalid insertion index")
     if size >= len(buffer):
-        raise OverflowError("Không còn ô dự phòng")
+        raise OverflowError("No spare slots remaining")
 
-    # Phải dịch từ phải sang trái.
+    # Must shift from right to left.
     for j in range(size, index, -1):
         buffer[j] = buffer[j - 1]
 
@@ -125,85 +125,85 @@ print(buffer[:size])     # [10, 20, 25, 30, 40]
 print(size)              # 5
 ```
 
-`None` trong ví dụ chỉ là ký hiệu cho ô dự phòng; trong một mảng động thực tế, ô không thuộc vùng `[0, size)` không cần mang giá trị đặc biệt. Khi dùng bộ đệm số nguyên hay vùng nhớ thấp cấp, cách truy cập các ô chưa khởi tạo còn phụ thuộc ngôn ngữ.
+`None` in the example is merely a marker for a spare slot; in a real dynamic array, slots outside `[0, size)` need not hold any special value. When using an integer buffer or low-level memory region, how uninitialized slots are accessed also depends on the language.
 
-### 3.2. Ba trường hợp biên
+### 3.2. Three boundary cases
 
-| Trường hợp | Trước | Sau khi chèn `x` | Số phần tử phải dịch |
+| Case | Before | After inserting `x` | Elements to shift |
 | --- | --- | --- | --- |
-| Chèn đầu, `i = 0` | `[A, B, C]` | `[x, A, B, C]` | `n = 3` |
-| Chèn giữa, `i = 1` | `[A, B, C]` | `[A, x, B, C]` | `n - i = 2` |
-| Chèn cuối, `i = n` | `[A, B, C]` | `[A, B, C, x]` | `0` |
+| Insert at front, `i = 0` | `[A, B, C]` | `[x, A, B, C]` | `n = 3` |
+| Insert in middle, `i = 1` | `[A, B, C]` | `[A, x, B, C]` | `n - i = 2` |
+| Insert at end, `i = n` | `[A, B, C]` | `[A, B, C, x]` | `0` |
 
-Mảng rỗng có `size = 0`: vị trí chèn duy nhất hợp lệ là `i = 0`. Nếu đã có ít nhất một ô dự phòng, thuật toán ghi trực tiếp phần tử mà không chạy vòng dịch chuyển.
+Empty array with `size = 0`: the only valid insertion position is `i = 0`. If at least one spare slot exists, the algorithm writes the element directly without running the shift loop.
 
-### 3.3. Vì sao dịch từ trái sang phải là sai?
+### 3.3. Why is shifting from left to right wrong?
 
-Giả sử viết vòng lặp như sau:
+Suppose the loop is written as:
 
 ```python
-# SAI: ghi đè dữ liệu sẽ còn được dùng.
+# WRONG: overwrites data still needed later.
 for j in range(index, size):
     buffer[j + 1] = buffer[j]
 ```
 
-Với `[A, B, C, D, ·]` và `index = 1`, bước đầu tạo `[A, B, B, D, ·]`; bước kế tiếp lấy **B vừa ghi** ở vị trí 2 thay cho C ban đầu, khiến B bị nhân lên. Lỗi không nằm ở thiếu capacity mà ở **thứ tự xử lý vùng nguồn và vùng đích chồng lấn**.
+With `[A, B, C, D, ·]` and `index = 1`, the first step yields `[A, B, B, D, ·]`; the next step reads the **newly written B** at position 2 instead of the original C, duplicating B. The bug is not a lack of capacity, but **the processing order of overlapping source and destination regions**.
 
-## 4. Xóa tại vị trí bất kỳ: dịch từ trái sang phải
+## 4. Deleting at an arbitrary position: shift from left to right
 
-Để xóa phần tử tại vị trí `i`, ta phải giữ nguyên thứ tự các phần tử phía sau bằng cách đưa chúng sang trái một ô.
+To delete the element at position `i`, we must preserve the order of trailing elements by moving them left by one slot.
 
-Ví dụ xóa phần tử ở `i = 1` khỏi mảng có `n = 5`:
+Example deleting element at `i = 1` from an array with `n = 5`:
 
 ```text
-Trước khi xóa:
-Chỉ số:      0    1    2    3    4    5
+Before deletion:
+Index:       0    1    2    3    4    5
            [10,  20,  30,  40,  50,   ·]    size = 5
 
-Ghi 30 vào ô 1:
+Write 30 into slot 1:
            [10,  30,  30,  40,  50,   ·]
 
-Ghi 40 vào ô 2:
+Write 40 into slot 2:
            [10,  30,  40,  40,  50,   ·]
 
-Ghi 50 vào ô 3:
+Write 50 into slot 3:
            [10,  30,  40,  50,  50,   ·]
 
-Giảm size từ 5 xuống 4:
+Decrement size from 5 to 4:
            [10,  30,  40,  50]         size = 4
-                                      (ô 4 không còn thuộc mảng logic)
+                                      (slot 4 no longer belongs to logical array)
 ```
 
-Lần này phải dịch **từ trái sang phải**. Nếu đọc các ô từ phải sang trái, giá trị ở cuối có thể bị ghi đè lặp lại và mất dãy cần giữ.
+This time we must shift **from left to right**. Reading slots from right to left would repeatedly overwrite values and lose the sequence we need to keep.
 
-### 4.1. Thuật toán xóa và trả về phần tử vừa xóa
+### 4.1. Algorithm to delete and return the deleted element
 
 ```text
 REMOVE_AT(buffer, size, i):
-    yêu cầu 0 <= i < size
+    require 0 <= i < size
 
     removed = buffer[i]
     for j = i to size - 2:
         buffer[j] = buffer[j + 1]
 
     size = size - 1
-    giải phóng/xóa tham chiếu dư tại buffer[size] nếu cần
+    free/clear leftover reference at buffer[size] if needed
     return removed, size
 ```
 
-Ví dụ Python:
+Python example:
 
 ```python
 def remove_at(buffer, size, index):
     if not 0 <= index < size:
-        raise IndexError("Chỉ số xóa không hợp lệ")
+        raise IndexError("Invalid deletion index")
 
     removed = buffer[index]
     for j in range(index, size - 1):
         buffer[j] = buffer[j + 1]
 
     size -= 1
-    buffer[size] = None   # Bỏ tham chiếu dư trong ví dụ dùng list
+    buffer[size] = None   # Clear leftover reference in list-based example
     return removed, size
 
 buffer = [10, 20, 30, 40, 50, None]
@@ -215,21 +215,21 @@ print(buffer[:size])      # [10, 30, 40, 50]
 print(size)               # 4
 ```
 
-Việc gán `buffer[size] = None` không tham gia vào thứ tự logic của mảng, nhưng **quan trọng khi mô phỏng bằng một list chứa tham chiếu**: nếu không xóa ô dư, list nền vẫn giữ một tham chiếu đến đối tượng bị bỏ khỏi dãy hợp lệ. Với kiểu giá trị nguyên thủy, không nhất thiết phải ghi một giá trị rỗng vào ô đó; vấn đề hủy đối tượng, giải phóng tài nguyên hoặc xóa thông tin nhạy cảm phụ thuộc ngôn ngữ và đặc tả container.
+Assigning `buffer[size] = None` does not affect the logical order of the array, yet is **important when simulating with a reference-holding list**: without clearing the leftover slot, the backing list still holds a reference to an object removed from the valid sequence. For primitive value types, writing a null value to that slot is not strictly required; object destruction, resource deallocation, or wiping sensitive information depends on the language and container specification.
 
-### 4.2. Các trường hợp biên
+### 4.2. Boundary cases
 
-- **Xóa đầu, `i = 0`:** phải dịch `n - 1` phần tử. Đây là nguyên nhân thao tác lấy phần tử đầu của mảng động thông thường có chi phí `O(n)`.
-- **Xóa giữa:** dịch `n - i - 1` phần tử.
-- **Xóa cuối, `i = n - 1`:** không phải dịch phần tử nào, chỉ điều chỉnh số phần tử hợp lệ và xử lý phần tử bị loại bỏ.
-- **Mảng rỗng:** mọi yêu cầu xóa theo chỉ số đều không hợp lệ; cần báo lỗi hoặc trả trạng thái thất bại có chủ đích.
+- **Delete at front, `i = 0`:** must shift `n - 1` elements. This is why popping the first element of a regular dynamic array costs `O(n)`.
+- **Delete in middle:** shifts `n - i - 1` elements.
+- **Delete at end, `i = n - 1`:** shifts no elements; only adjusts valid element count and handles the removed element.
+- **Empty array:** any indexed deletion request is invalid; must raise an error or return an intentional failure status.
 
-Nếu yêu cầu **không cần bảo toàn thứ tự**, có lựa chọn khác: ghi phần tử cuối đè lên phần tử tại `i` rồi giảm `size`. Thao tác này `O(1)` khi đã biết chỉ số, nhưng **đổi thứ tự** của mảng:
+If **order preservation is not required**, another option exists: overwrite the element at `i` with the last element and decrement `size`. This operation is `O(1)` when the index is known, yet **changes the order** of the array:
 
 ```python
 def remove_unordered(items, index):
     if not 0 <= index < len(items):
-        raise IndexError("Chỉ số không hợp lệ")
+        raise IndexError("Invalid index")
     removed = items[index]
     items[index] = items[-1]
     items.pop()
@@ -240,56 +240,56 @@ remove_unordered(data, 1)
 print(data)               # [10, 50, 30, 40]
 ```
 
-Ở đây `items.pop()` lấy phần tử **cuối** của list Python, nên không phải dời phần tử phía sau; chi phí xóa thường `O(1)` khi đã biết `index`. Cần kiểm tra yêu cầu nghiệp vụ trước khi dùng vì kết quả không còn giữ thứ tự ban đầu.
+Here `items.pop()` removes the **last** element of the Python list, so trailing elements need not shift; deletion cost is typically `O(1)` once `index` is known. Check business requirements before using it, as the result no longer keeps the original order.
 
-## 5. Phân tích chính xác chi phí dịch chuyển
+## 5. Exact analysis of shifting cost
 
-Với `n` phần tử và chỉ số `i` hợp lệ, giả sử đã có đủ dung lượng:
+With `n` elements and valid index `i`, assuming sufficient capacity already exists:
 
-| Thao tác | Số phần tử phải dịch | Thời gian | Bộ nhớ tạm cho thao tác |
+| Operation | Elements shifted | Time | Temporary memory for operation |
 | --- | --- | --- | --- |
-| Chèn tại `i` | `n - i` | `O(n - i + 1)` | `O(1)` |
-| Xóa tại `i`, giữ thứ tự | `n - i - 1` | `O(n - i)` | `O(1)` |
-| Xóa tại `i`, không giữ thứ tự | `0` | `O(1)` | `O(1)` |
-| Chèn tại cuối `i = n` | `0` | `O(1)` nếu còn capacity | `O(1)` |
-| Xóa phần tử cuối `i = n - 1` | `0` | `O(1)` | `O(1)` |
+| Insert at `i` | `n - i` | `O(n - i + 1)` | `O(1)` |
+| Delete at `i`, keep order | `n - i - 1` | `O(n - i)` | `O(1)` |
+| Delete at `i`, unordered | `0` | `O(1)` | `O(1)` |
+| Insert at end `i = n` | `0` | `O(1)` if capacity remains | `O(1)` |
+| Delete last element `i = n - 1` | `0` | `O(1)` | `O(1)` |
 
-Trong bảng, `O(n - i + 1)` và `O(n - i)` tính cả công việc cố định để cập nhật `size`, ghi/chụp phần tử; không có ý rằng thao tác xóa cuối tốn `O(0)`. Nhìn trên mọi chỉ số có thể xảy ra, cả chèn và xóa **bảo toàn thứ tự tại vị trí bất kỳ** đều có thời gian xấu nhất `O(n)`.
+In the table, `O(n - i + 1)` and `O(n - i)` include the constant work to update `size` and write/read elements; deleting the last element does not cost `O(0)`. Across all possible indices, both **order-preserving insertion and deletion at an arbitrary position** take `O(n)` worst-case time.
 
-**Phân biệt với truy cập theo chỉ số:** mảng động có thể đọc `a[i]` trong `O(1)`, nhưng một thao tác chèn trước `a[i]` vẫn cần dịch nhiều ô. Một cấu trúc có truy cập nhanh không mặc nhiên có cập nhật ở mọi vị trí nhanh.
+**Distinguish from indexed access:** a dynamic array can read `a[i]` in `O(1)`, yet inserting before `a[i]` still needs to shift many slots. A structure with fast access does not automatically have fast updates at every position.
 
-### Phần tử được dịch chuyển là gì?
+### What is actually shifted?
 
-Trong một `list` Python, việc dịch vị trí thường chuyển các **tham chiếu** tới đối tượng, không tự deep-copy mọi đối tượng phần tử. Trong mảng số nguyên liên tục, việc chuyển một phần tử thường là chuyển các byte của giá trị. Với đối tượng có tài nguyên, hàm tạo/hàm gán/hủy trong C++ hoặc cơ chế quản lý bộ nhớ khác có thể làm chi phí mỗi phần tử lớn hơn một phép ghi máy đơn giản.
+In a Python `list`, shifting positions usually moves **references** to objects rather than deep-copying every element object. In a contiguous integer array, moving one element typically moves the bytes of the value. For objects owning resources, constructors/assignment operators/destructors in C++ or other memory management mechanisms can make per-element cost higher than a simple machine write.
 
-Vì vậy, `O(k)` cho dịch chuyển `k` phần tử là mô hình khi chi phí di chuyển một phần tử được xem là hằng số hoặc theo đặc tả container. Nếu mỗi phần tử phải sao chép một payload có kích thước thay đổi, cần cộng chi phí sao chép payload đó.
+Therefore, `O(k)` for shifting `k` elements is the model when moving one element is treated as constant cost or per the container spec. If each element must copy a variable-sized payload, that payload copy cost must be added.
 
-## 6. Khi hết capacity: phải mở rộng trước khi dịch chuyển
+## 6. When out of capacity: expand before shifting
 
-Giả sử `size = capacity = 4`, mảng đang là `[10, 20, 30, 40]`. Trước khi chèn `25` tại `i = 2`, **không tồn tại ô số 4 để đẩy `40` sang**. Một mảng động điển hình sẽ:
+Suppose `size = capacity = 4`, and the array is `[10, 20, 30, 40]`. Before inserting `25` at `i = 2`, **slot 4 does not exist to push `40` into**. A typical dynamic array will:
 
-1. Xác định capacity mới đủ chứa `n + 1` phần tử.
-2. Cấp phát hoặc mở rộng vùng chứa.
-3. Sao chép/di chuyển dữ liệu cần thiết sang vùng đủ lớn.
-4. Dịch đoạn sau vị trí chèn (hoặc kết hợp việc chuyển và chèn trong một lần).
-5. Ghi phần tử mới và cập nhật `size`.
+1. Determine a new capacity enough for `n + 1` elements.
+2. Allocate or expand the container.
+3. Copy/move necessary data to the sufficiently large region.
+4. Shift the slice after the insertion position (or combine moving and inserting in a single pass).
+5. Write the new element and update `size`.
 
 ```mermaid
 flowchart TD
-    A[Chèn value tại index] --> B{index hợp lệ?}
-    B -->|Không| X[Báo lỗi]
-    B -->|Có| C{size nhỏ hơn capacity?}
-    C -->|Không| D[Mở rộng vùng chứa]
-    C -->|Có| E[Dịch đoạn từ index đến cuối sang phải]
+    A[Insert value at index] --> B{Is index valid?}
+    B -->|No| X[Raise error]
+    B -->|Yes| C{Is size less than capacity?}
+    C -->|No| D[Expand container]
+    C -->|Yes| E[Shift slice from index to end right]
     D --> E
-    E --> F[Ghi value và tăng size]
+    E --> F[Write value and increment size]
 ```
 
-Trong nhiều triển khai, `capacity` tăng theo **một hệ số lớn hơn 1** để tránh cấp phát lại mỗi khi thêm một phần tử. Ví dụ, nhân đôi capacity từ 4 lên 8 chỉ là **mô hình minh họa**; `list` Python, `ArrayList` Java và `std::vector` C++ không bắt buộc cùng một hệ số tăng.
+In many implementations, `capacity` grows by **a factor greater than 1** to avoid reallocating every time one element is added. For example, doubling capacity from 4 to 8 is merely an **illustrative model**; Python `list`, Java `ArrayList`, and C++ `std::vector` do not necessarily share the same growth factor.
 
-### 6.1. Ví dụ tự xây dựng mảng động đơn giản trong Python
+### 6.1. Simple custom dynamic array example in Python
 
-Đoạn mã sau dùng một list Python làm bộ đệm và một biến `_size` để thể hiện **ranh giới logic**. Đây là mô hình giáo dục; bản thân list Python đã là mảng động và có cơ chế cấp phát riêng.
+The code below uses a Python list as a buffer and a `_size` variable to show the **logical boundary**. This is an educational model; a Python list itself is already a dynamic array with its own allocation mechanism.
 
 ```python
 class DynamicArray:
@@ -316,7 +316,7 @@ class DynamicArray:
 
     def insert(self, index, value):
         if not 0 <= index <= self._size:
-            raise IndexError("Chỉ số chèn không hợp lệ")
+            raise IndexError("Invalid insertion index")
         if self._size == self.capacity:
             self._grow()
 
@@ -328,7 +328,7 @@ class DynamicArray:
 
     def remove_at(self, index):
         if not 0 <= index < self._size:
-            raise IndexError("Chỉ số xóa không hợp lệ")
+            raise IndexError("Invalid deletion index")
 
         removed = self._buf[index]
         for j in range(index, self._size - 1):
@@ -353,37 +353,37 @@ print(arr.remove_at(1))    # 20
 print(arr.values())        # [10, 25, 30, 40]
 ```
 
-**Bất biến sau mỗi thao tác:** `0 <= _size <= capacity` và `_buf[:_size]` chứa chính xác các phần tử theo thứ tự mong đợi. Sau khi xóa, ví dụ giữ nguyên capacity để tránh cấp phát thường xuyên nếu phần tử lại được thêm.
+**Invariants after each operation:** `0 <= _size <= capacity` and `_buf[:_size]` contains the exact elements in expected order. After deletion, the example keeps capacity unchanged to avoid frequent allocations if elements are added again.
 
-### 6.2. Amortized `O(1)` cho chèn cuối không áp dụng cho mọi vị trí
+### 6.2. Amortized `O(1)` for appending at end does not apply to every position
 
-Nếu capacity tăng theo hệ số cố định lớn hơn 1, chuỗi các lần **chèn cuối** từ mảng rỗng có tổng số phần tử phải sao chép do resize là `O(m)` sau `m` lần thêm. Vì thế thời gian **amortized** cho mỗi lần chèn cuối là `O(1)`, dù có lần resize riêng lẻ phải chuyển `O(n)` phần tử.
+If capacity grows by a fixed factor greater than 1, a sequence of **end insertions** from an empty array has total elements copied due to resizing equal to `O(m)` after `m` appends. Thus **amortized** time per end insertion is `O(1)`, even though individual resizes must move `O(n)` elements.
 
-Ngược lại, nếu luôn chèn vào **đầu**, mỗi lần cần dịch toàn bộ `n` phần tử đang có, dù không phải resize. Với `m` lần chèn đầu:
+Conversely, if always inserting at the **front**, every call must shift all `n` existing elements, even without resizing. Over `m` front insertions:
 
 \[
 0+1+2+\cdots+(m-1)=\frac{m(m-1)}{2}=\Theta(m^2)
 \]
 
-Tăng capacity giúp giảm **số lần cấp phát**, không thể xóa chi phí dịch chuyển do yêu cầu **giữ thứ tự**.
+Growing capacity reduces **allocation count**, and cannot eliminate shifting costs imposed by **order preservation**.
 
-### 6.3. Bộ nhớ khi resize và xóa
+### 6.3. Memory on resize and deletion
 
-Nếu phải cấp phát một vùng mới có `c_{\text{new}}` ô trong khi vùng cũ `c_{\text{old}}` vẫn còn tồn tại, **bộ nhớ đỉnh của hai vùng chứa** có thể xấp xỉ:
+If a new region of `c_{\text{new}}` slots must be allocated while the old region `c_{\text{old}}` still exists, **peak memory of the two containers** can be roughly:
 
 \[
 M_{\text{peak, buffer}}\approx(c_{\text{old}}+c_{\text{new}})\times s
 \]
 
-với `s` là số byte mỗi ô. Biểu thức chưa tính header, padding, đối tượng được trỏ tới và tài nguyên khác. Một số allocator có thể mở rộng tại chỗ và không cần đồng thời cả hai khối.
+where `s` is bytes per slot. This expression omits headers, padding, pointed-to objects, and other resources. Some allocators can expand in place without needing both blocks simultaneously.
 
-Xóa một phần tử **không nhất thiết làm capacity giảm**. Việc giữ vùng chứa đã cấp phát thường giúp thêm lại phần tử nhanh hơn; muốn trả RAM về hệ thống có thể cần chính sách thu hẹp riêng, điều này cũng có chi phí cấp phát/sao chép và dễ gây lặp đi lặp lại nếu dữ liệu dao động sát ngưỡng.
+Deleting an element **does not necessarily shrink capacity**. Keeping the allocated container often makes re-adding elements faster; returning RAM to the system may require a separate shrinking policy, which also has allocation/copy costs and can thrash if data oscillates near a threshold.
 
-## 7. Triển khai thực tế: Python, C++ và thao tác vùng nhớ chồng lấn
+## 7. Real-world implementations: Python, C++, and overlapping memory operations
 
-### 7.1. Python `list`: thao tác sẵn có
+### 7.1. Python `list`: built-in operations
 
-Trong Python không cần tự viết vòng dịch phần tử cho list thông thường:
+In Python, you do not need to write element-shifting loops manually for regular lists:
 
 ```python
 items = ["A", "B", "C", "D"]
@@ -394,17 +394,17 @@ removed = items.pop(1)
 print(removed)             # B
 print(items)               # ['A', 'X', 'C', 'D']
 
-del items[1:3]             # Xóa một đoạn liên tiếp
+del items[1:3]             # Delete a contiguous slice
 print(items)               # ['A', 'D']
 ```
 
-`list.insert(i, value)` chèn trước chỉ số `i` và `list.pop(i)` xóa/trả phần tử ở vị trí `i`. API Python hỗ trợ **chỉ số âm** và điều chỉnh chỉ số chèn ngoài biên theo quy ước riêng; mã mô phỏng ở các phần trước cố ý kiểm tra nghiêm ngặt `0 <= i <= size`.
+`list.insert(i, value)` inserts before index `i` and `list.pop(i)` deletes/returns the element at position `i`. Python's API supports **negative indices** and clamps out-of-bounds insertion indices per its own rules; the simulation code earlier deliberately checked `0 <= i <= size` strictly.
 
-Thao tác `insert`, `pop(i)` và `del` ở đầu/giữa list vẫn có thể mất `O(n)` do dời tham chiếu. Việc Python cung cấp sẵn phương thức không làm thay đổi bản chất độ phức tạp.
+`insert`, `pop(i)`, and `del` at the front/middle of a list can still take `O(n)` due to shifting references. Python providing built-in methods does not change the underlying complexity.
 
-### 7.2. C++ `std::vector`: lưu ý iterator và địa chỉ
+### 7.2. C++ `std::vector`: iterator and address notes
 
-`std::vector` lưu các phần tử liên tiếp về mặt bố cục và hỗ trợ `insert`, `erase`:
+`std::vector` stores elements contiguously in layout and supports `insert` and `erase`:
 
 ```cpp
 #include <iostream>
@@ -423,13 +423,13 @@ int main() {
 }
 ```
 
-Khi `insert` khiến vector phải cấp phát lại, **toàn bộ** iterator, con trỏ và tham chiếu vào các phần tử cũ có thể mất hiệu lực. Nếu không cấp phát lại, `insert` vẫn làm mất hiệu lực các iterator/tham chiếu tại hoặc sau vị trí chèn. Với `erase`, các iterator/tham chiếu tại hoặc sau vị trí xóa (kể cả iterator `end()` cũ) cũng không còn hợp lệ theo quy tắc của vector. Vì thế không nên giữ địa chỉ phần tử rồi tiếp tục dùng sau khi chèn/xóa mà không kiểm tra điều kiện hiệu lực.
+When `insert` forces the vector to reallocate, **all** iterators, pointers, and references to old elements may become invalid. If it does not reallocate, `insert` still invalidates iterators/references at or after the insertion point. With `erase`, iterators/references at or after the erasure point (including the old `end()` iterator) also become invalid per vector rules. Thus one should not hold element addresses and continue using them after inserting/erasing without checking validity conditions.
 
-Một container lưu **đối tượng trực tiếp** có thể phải thực hiện move/copy assignment khi dịch phần tử; đây không nhất thiết tương đương với sao chép byte thô.
+A container storing **objects directly** may have to perform move/copy assignment when shifting elements; this is not necessarily equivalent to raw byte copying.
 
-### 7.3. C: dùng `memmove` cho vùng byte chồng lấn
+### 7.3. C: using `memmove` for overlapping byte regions
 
-Với mảng các giá trị `int` thuần túy đã có đủ chỗ, có thể dịch cả khối bằng `memmove`. Hàm này được thiết kế để xử lý **vùng nguồn và đích chồng lấn**; `memcpy` không bảo đảm điều đó.
+For an array of plain `int` values already having sufficient space, a whole block can be shifted using `memmove`. This function is designed to handle **overlapping source and destination regions**; `memcpy` does not guarantee that.
 
 ```c
 #include <stdbool.h>
@@ -459,46 +459,46 @@ bool erase_int(int *a, size_t *size, size_t pos) {
 }
 ```
 
-Đoạn này minh họa dịch mảng `int`, **không tự cấp phát lại** và giả định con trỏ đến vùng chứa hợp lệ với `capacity` đã cho. Cần áp dụng thêm kiểm tra hợp lệ của `a`/`size` và tránh tràn số kích thước trong mã thư viện sản xuất. Sau `erase_int`, ô ở vị trí bằng `*size` cũ vẫn có thể giữ dữ liệu byte cũ nhưng không còn thuộc dãy logic.
+This snippet illustrates shifting an `int` array, **does not reallocate automatically**, and assumes a valid pointer to a container with the given `capacity`. Additional validation for `a`/`size` and size-overflow checks are needed in production library code. After `erase_int`, the slot at the old `*size` index may still retain old byte data, yet no longer belongs to the logical sequence.
 
-**Không dùng `memmove` một cách máy móc cho đối tượng C++ có constructor, destructor hoặc phép move/copy đặc biệt.** Với kiểu C++ đó, hãy dùng thao tác của container hoặc thuật toán phù hợp với quy tắc di chuyển đối tượng. Thực hiện byte-copy tùy tiện có thể vi phạm vòng đời và bất biến của đối tượng.
+**Do not mechanically use `memmove` on C++ objects with constructors, destructors, or custom move/copy semantics.** For such C++ types, use container operations or algorithms respecting object-relocation rules. Arbitrary byte-copying can violate object lifetimes and invariants.
 
-## 8. Chèn hoặc xóa nhiều phần tử cùng lúc
+## 8. Inserting or deleting multiple elements at once
 
-Khi cần chèn cả một đoạn gồm `k` phần tử ở vị trí `i`, cách hiệu quả thường là:
+When needing to insert an entire slice of `k` elements at position `i`, an efficient approach is typically:
 
-1. Bảo đảm capacity đủ cho `n + k` phần tử.
-2. Dịch một lần toàn bộ đoạn đuôi `[i, n)` sang phải `k` ô, theo hướng phù hợp.
-3. Ghi `k` phần tử mới vào `[i, i+k)`.
+1. Ensure capacity is enough for `n + k` elements.
+2. Shift the entire tail slice `[i, n)` right by `k` slots in one pass, in the proper direction.
+3. Write the `k` new elements into `[i, i+k)`.
 
-Nếu có đủ capacity và sao chép từng phần tử tốn `O(1)`, chi phí chuyển đoạn là `O(n-i)` và ghi đoạn mới là `O(k)`, tổng `O(n-i+k)`. Chèn từng phần tử bằng `insert` lặp lại có thể khiến **cùng một đoạn đuôi bị dời nhiều lần**, với chi phí lớn hơn nhiều.
+If capacity suffices and copying each element takes `O(1)`, shifting the slice costs `O(n-i)` and writing the new slice costs `O(k)`, totaling `O(n-i+k)`. Inserting one by one with repeated `insert` calls can cause **the same tail slice to be shifted repeatedly**, at much higher cost.
 
-Ví dụ dùng phép gán lát cắt của Python:
+Example using Python slice assignment:
 
 ```python
 data = [10, 20, 60, 70]
 data[2:2] = [30, 40, 50]
 print(data)  # [10, 20, 30, 40, 50, 60, 70]
 
-del data[1:4]  # Xóa [20, 30, 40] trong một thao tác
+del data[1:4]  # Delete [20, 30, 40] in one operation
 print(data)    # [10, 50, 60, 70]
 ```
 
-Trong trường hợp xóa một đoạn `[i, j)`, ta chỉ cần dịch đoạn đuôi bắt đầu từ `j` sang vị trí `i` rồi giảm `size` đi `j-i`. Khi việc dọn các ô còn dư cần thiết, phải dọn đúng những ô sau `size` mới.
+When deleting a range `[i, j)`, we only need to shift the tail starting at `j` over to position `i` and decrement `size` by `j-i`. When clearing spare slots is required, clear all slots after the new `size`.
 
-**Cảnh báo với dữ liệu nguồn tự tham chiếu:** nếu các phần tử cần chèn được lấy từ chính vùng mảng đang bị sửa, việc dời và ghi có thể làm thay đổi nguồn trong khi đọc. Hãy xét kỹ ngữ nghĩa của thư viện hoặc tạo snapshot tạm của đoạn nguồn khi cần, đặc biệt trong triển khai thủ công.
+**Warning on self-referential source data:** if the elements to insert are drawn from the very array being modified, shifting and writing can alter the source while reading. Check library semantics carefully or take a temporary snapshot of the source slice when needed, especially in manual implementations.
 
-## 9. Ví dụ tình huống: chọn đúng thao tác và cấu trúc
+## 9. Scenario examples: choosing the right operation and structure
 
-### 9.1. Danh sách bản ghi đang hiển thị
+### 9.1. Displayed list of records
 
-Một giao diện hiển thị `10.000` kết quả theo thứ tự. Người dùng thêm một mục vào vị trí đầu: nếu lưu bằng mảng động và giữ thứ tự, thao tác thường phải dịch gần `10.000` tham chiếu. Nếu người dùng **chủ yếu đọc theo chỉ số và thêm ở cuối**, mảng động vẫn có lợi vì truy cập ngẫu nhiên nhanh, duyệt liên tục và overhead tương đối thấp.
+A UI displays `10,000` results in order. The user adds an item at the first position: if stored in a dynamic array preserving order, the operation usually has to shift nearly `10,000` references. If the user **mostly reads by index and appends at the end**, a dynamic array remains advantageous for fast random access, contiguous traversal, and relatively low overhead.
 
-Nếu **thường xuyên chèn gần cùng một vị trí con trỏ chỉnh sửa**, cấu trúc như *gap buffer* có thể giảm số phần tử phải dời khi chỉnh sửa gần con trỏ. Nhưng việc di chuyển con trỏ chỉnh sửa đến xa vị trí hiện tại vẫn có thể phải dời dữ liệu.
+If **frequently inserting near the same editing cursor position**, a structure like a *gap buffer* can reduce elements shifted during edits near the cursor. However, moving the cursor far from its current location may still have to shift data.
 
-### 9.2. Hàng đợi công việc
+### 9.2. Job queue
 
-Nếu liên tục **thêm cuối và lấy đầu**, dùng `list.pop(0)` trong Python sẽ phải dời các phần tử còn lại và tốn `O(n)` cho mỗi lần lấy đầu. Một `deque` hoặc queue vòng cho phép thao tác đầu/cuối phù hợp trong `O(1)` điển hình, vì không phải dời cả dãy sau mỗi lần lấy.
+If continuously **appending at the back and popping from the front**, using `list.pop(0)` in Python must shift remaining elements and costs `O(n)` per front pop. A `deque` or circular queue allows appropriate front/back operations in typical `O(1)`, because it does not shift the whole sequence after every pop.
 
 ```python
 from collections import deque
@@ -509,68 +509,68 @@ first = jobs.popleft()
 print(first, list(jobs))   # A ['B', 'C', 'D']
 ```
 
-Lựa chọn này liên hệ tới **queue**, không phải vì mảng động “kém” nói chung mà vì **mẫu thao tác** yêu cầu lấy đầu thường xuyên.
+This choice relates to **queues**, not because dynamic arrays are "bad" in general, but because the **access pattern** demands frequent front removals.
 
-### 9.3. Cấu trúc cần duy trì thứ tự khóa
+### 9.3. Structure needing to maintain key order
 
-Nếu một mảng luôn được **sắp xếp**, có thể tìm vị trí chèn bằng tìm kiếm nhị phân `O(log n)`. Tuy nhiên, sau khi tìm xong vẫn phải dời các phần tử để chèn, nên **tổng chi phí chèn vẫn là `O(n)` trong trường hợp xấu nhất**.
+If an array is always kept **sorted**, the insertion position can be found via binary search in `O(log n)`. However, after finding it, elements must still be shifted to insert, so **total insertion cost remains `O(n)` in the worst case**.
 
-Nếu có nhiều truy vấn theo khóa và cập nhật liên tục, một **cây tìm kiếm cân bằng** có thể giúp thao tác theo khóa ở `O(log n)`, đổi lại là con trỏ, metadata và việc duy trì cân bằng. Nếu chỉ cần kiểm tra khóa tồn tại mà không cần thứ tự, **bảng băm** có thể phù hợp hơn về thời gian tra cứu kỳ vọng, với chi phí bộ nhớ và quản lý va chạm.
+If there are many key queries and continuous updates, a **balanced search tree** can support key operations in `O(log n)`, in exchange for pointers, metadata, and balance maintenance. If only checking key existence without needing order, a **hash table** may fit better for expected lookup time, with memory and collision-management costs.
 
-### 9.4. Thêm/xóa đỉnh hoặc cạnh trong đồ thị
+### 9.4. Adding/removing vertices or edges in a graph
 
-Danh sách kề của đồ thị thường dùng mảng động cho các hàng xóm. Thêm một cạnh vào cuối danh sách kề có thể `O(1)` amortized; **xóa cạnh ở giữa mà phải giữ thứ tự** sẽ cần dời phần tử trong hàng đó, tốn `O(\deg(u))` trong trường hợp xấu nhất. Nếu thứ tự hàng xóm không quan trọng và đã biết vị trí cạnh, có thể xóa kiểu “đổi bằng phần tử cuối” để giảm thời gian dời; nhưng phải cập nhật chỉ mục phụ nếu ứng dụng có ánh xạ cạnh → vị trí.
+Graph adjacency lists commonly use dynamic arrays for neighbors. Adding an edge at the end of an adjacency list can be `O(1)` amortized; **deleting an edge in the middle while keeping order** will need to shift elements in that row, costing `O(\deg(u))` in the worst case. If neighbor order does not matter and the edge position is known, "swap-with-last" deletion can reduce shifting time; however, auxiliary indices must be updated if the application maps edge → position.
 
-## 10. Những lỗi thường gặp
+## 10. Common bugs
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Bug | Consequence | Prevention |
 | --- | --- | --- |
-| Dịch sang phải từ trái sang phải | Ghi đè phần tử chưa di chuyển, tạo bản sao lặp | Chèn: duyệt từ `size - 1` về `index` |
-| Dịch sang trái từ phải sang trái | Làm mất giá trị còn cần dịch | Xóa: duyệt từ `index + 1` về cuối theo chiều tăng |
-| Chèn khi `size == capacity` mà chưa mở rộng | Ghi ngoài vùng chứa hợp lệ | Cấp phát/mở rộng trước khi dịch |
-| Không phân biệt `size` với `capacity` | Đọc ô dự phòng như dữ liệu thật | Duy trì bất biến `0 <= size <= capacity` |
-| Quên giảm/tăng `size` | Dãy logic thiếu hoặc thừa phần tử | Cập nhật `size` đúng một lần sau thao tác thành công |
-| Xóa xong vẫn giữ tham chiếu ở ô dư | Đối tượng có thể bị giữ sống ngoài ý muốn | Giải phóng/đặt ô dư theo cơ chế của ngôn ngữ |
-| Giữ con trỏ/iterator cũ sau chèn/xóa | Truy cập sai vị trí hoặc tham chiếu không hợp lệ | Tuân thủ quy tắc hiệu lực của container |
-| Lặp duyệt mảng rồi chèn/xóa tùy ý ngay trong vòng | Bỏ sót hoặc xử lý lặp phần tử | Thiết kế lại vòng lặp, dùng chỉ số và cập nhật có kiểm soát |
-| Nhầm “đã tìm được vị trí nhanh” với “chèn nhanh” | Đánh giá sai độ phức tạp tổng thể | Tính cả phần tử cần dịch, không chỉ tìm chỉ số |
-| Dùng xóa không giữ thứ tự trong dữ liệu cần thứ tự | Sai yêu cầu nghiệp vụ | Chỉ dùng swap-with-last khi thứ tự không quan trọng |
+| Shifting right from left to right | Overwrites unmoved elements, creates repeated duplicates | Insertion: iterate from `size - 1` down to `index` |
+| Shifting left from right to left | Loses values still needing to be shifted | Deletion: iterate from `index + 1` to end in increasing order |
+| Inserting when `size == capacity` without expanding | Writes outside valid container | Allocate/expand before shifting |
+| Failing to distinguish `size` and `capacity` | Reads spare slots as real data | Maintain invariant `0 <= size <= capacity` |
+| Forgetting to decrement/increment `size` | Logical sequence lacks or has extra elements | Update `size` exactly once after successful operation |
+| Keeping references in spare slots after deletion | Objects may stay alive unintentionally | Free/clear spare slots per language mechanism |
+| Holding old pointers/iterators after insert/delete | Accesses wrong location or invalid reference | Obey container validity rules |
+| Iterating over array while arbitrarily inserting/deleting in-loop | Skips or double-processes elements | Redesign loop, use indices and controlled updates |
+| Confusing "found position quickly" with "inserted quickly" | Misestimates overall complexity | Count elements to shift, not just index lookup |
+| Using unordered delete on order-sensitive data | Violates business requirements | Only use swap-with-last when order does not matter |
 
-### Thử nghiệm các trường hợp biên
+### Testing boundary cases
 
-Một triển khai chèn/xóa đáng tin cần được kiểm tra ít nhất với: mảng rỗng; một phần tử; chèn đầu/giữa/cuối; xóa đầu/giữa/cuối; hết capacity; phần tử trùng nhau; phần tử `None` được phép trong dữ liệu; chèn/xóa liên tiếp; và các chỉ số `-1`, `size`, `size + 1` theo quy tắc API đã chọn.
+A reliable insert/delete implementation should be tested at least with: empty array; single element; insert front/middle/end; delete front/middle/end; full capacity; duplicate elements; `None` elements allowed as data; consecutive inserts/deletes; and indices `-1`, `size`, `size + 1` per the chosen API rules.
 
-Trong ví dụ cấp thấp, nên kiểm tra thêm không truy cập trước/sau vùng nhớ, không rò rỉ tài nguyên khi resize thất bại và không để trạng thái `size` thay đổi nếu thao tác chèn bị từ chối.
+In low-level examples, also check that memory before/after the region is not accessed, no resources leak if resize fails, and `size` remains unchanged if an insertion is rejected.
 
-## 11. Quy trình phân tích bài toán
+## 11. Problem analysis process
 
-Khi gặp yêu cầu chèn hoặc xóa phần tử trong dãy:
+When encountering a requirement to insert or delete elements in a sequence:
 
-1. **Chốt yêu cầu thứ tự.** Nếu thứ tự không quan trọng, cân nhắc xóa bằng phần tử cuối.
-2. **Xác định vị trí và tần suất.** Chèn/xóa cuối, đầu hay giữa? Bao nhiêu lần trên mỗi lượt xử lý?
-3. **Tách thời gian tìm vị trí và thời gian cập nhật.** Tìm bằng chỉ số, tìm giá trị, hay tìm nhị phân có độ phức tạp riêng; dịch chuyển là chi phí bổ sung.
-4. **Tính số phần tử phải dịch.** Chèn: `n - i`; xóa giữ thứ tự: `n - i - 1`.
-5. **Xem capacity và bộ nhớ đỉnh.** Thao tác có gây resize, tạo bản sao hay giải phóng nhiều tham chiếu không?
-6. **Đảm bảo bất biến.** Chỉ số hợp lệ, hướng dịch đúng, `size` cập nhật đúng, và mọi phần tử còn lại giữ thứ tự mong đợi.
-7. **Chọn cấu trúc theo mẫu thao tác.** Mảng động cho truy cập chỉ số và thêm cuối; deque cho đầu/cuối; danh sách liên kết khi đã có nút/iterator thích hợp; cây/bảng băm khi cần thao tác theo khóa.
+1. **Lock down ordering requirements.** If order does not matter, consider deleting via the last element.
+2. **Identify positions and frequencies.** Insert/delete at end, front, or middle? How often per processing pass?
+3. **Separate position-finding time from update time.** Indexed lookup, value search, or binary search has its own complexity; shifting is additional cost.
+4. **Count elements to shift.** Insertion: `n - i`; order-preserving deletion: `n - i - 1`.
+5. **Check capacity and peak memory.** Does the operation trigger resize, create copies, or release many references?
+6. **Ensure invariants.** Valid index, right shift direction, accurate `size` update, and all remaining elements preserve expected order.
+7. **Choose structure by access pattern.** Dynamic array for indexed access and end appends; deque for both ends; linked list when appropriate nodes/iterators are already held; tree/hash table when key-based operations are needed.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercises
 
-1. Mảng động có `size = 6`, `capacity = 10`. Nếu chèn `99` tại `index = 2`, phải dịch bao nhiêu phần tử? Mô tả thứ tự các ô được ghi.
-2. Với mảng `[5, 10, 15, 20, 25]`, hãy mô phỏng xóa chỉ số `1`. Sau khi xóa, `size` là bao nhiêu? Cần dịch mấy phần tử?
-3. Giải thích tại sao vòng lặp dịch sang phải **bắt đầu từ `index`** làm hỏng dữ liệu trong vùng nguồn và đích chồng lấn. Cho một ví dụ cụ thể.
-4. Chèn vào **cuối** mảng đang đầy capacity có còn `O(1)` ở lần thao tác đó không? Vì sao độ phức tạp **amortized** cho một chuỗi thêm cuối có thể vẫn là `O(1)`?
-5. Một ứng dụng xóa phần tử đầu mảng động `m` lần liên tiếp trên dữ liệu ban đầu có `m` phần tử. Hãy ước lượng số lần dịch tổng cộng và giải thích khi nào `deque` thích hợp hơn.
-6. Tự viết hàm `insert_many(buffer, size, index, values)` để chèn `k` phần tử bằng **một lần dịch đoạn đuôi**, khi đã đủ capacity. Phân tích thời gian theo `n`, `i` và `k`.
-7. Một tập phần tử không cần giữ thứ tự; ứng dụng biết chính xác vị trí cần xóa. Hãy viết thao tác xóa nhanh bằng cách thay bằng phần tử cuối. Bất biến nào được giữ và tính chất nào bị từ bỏ?
-8. Một mảng sắp xếp có thể tìm vị trí chèn bằng `O(log n)`. Vì sao đây **không** phải thuật toán chèn `O(log n)` đối với mảng động thông thường?
+1. A dynamic array has `size = 6`, `capacity = 10`. If inserting `99` at `index = 2`, how many elements must shift? Describe the order in which slots are written.
+2. For array `[5, 10, 15, 20, 25]`, trace deleting index `1`. After deletion, what is `size`? How many elements must shift?
+3. Explain why a right-shift loop **starting from `index`** corrupts data in overlapping source and destination regions. Give a concrete example.
+4. Is inserting at the **end** of an array at full capacity still `O(1)` for that individual call? Why can the **amortized** complexity for a sequence of end appends still be `O(1)`?
+5. An application deletes the front element of a dynamic array `m` times consecutively on initial data of `m` elements. Estimate total shifts and explain when `deque` is more appropriate.
+6. Write a function `insert_many(buffer, size, index, values)` to insert `k` elements with **a single shift of the tail slice**, assuming sufficient capacity. Analyze time in terms of `n`, `i`, and `k`.
+7. A collection of elements need not keep order; the application knows the exact position to delete. Write a fast delete operation by swapping with the last element. Which invariants are preserved and which property is sacrificed?
+8. A sorted array can find the insertion position in `O(log n)`. Why is this **not** an `O(log n)` insertion algorithm for a standard dynamic array?
 
-### Gợi ý đáp án ngắn cho ba câu đầu
+### Brief answer hints for the first three questions
 
-- **Câu 1:** `n - i = 6 - 2 = 4` phần tử; dịch lần lượt từ ô 5 → 6, 4 → 5, 3 → 4, 2 → 3, rồi ghi `99` vào ô 2.
-- **Câu 2:** `size` giảm từ 5 còn 4; phải dịch `5 - 1 - 1 = 3` phần tử, kết quả là `[5, 15, 20, 25]`.
-- **Câu 3:** Khi ghi từ trái sang phải, ô nguồn kế tiếp có thể đã bị thay bởi giá trị vừa sao chép, nên nhiều ô lặp cùng một giá trị và mất giá trị ban đầu.
+- **Question 1:** `n - i = 6 - 2 = 4` elements; shift successively from slot 5 → 6, 4 → 5, 3 → 4, 2 → 3, then write `99` into slot 2.
+- **Question 2:** `size` drops from 5 to 4; `5 - 1 - 1 = 3` elements must shift, yielding `[5, 15, 20, 25]`.
+- **Question 3:** When writing left to right, the next source slot may already have been replaced by the just-copied value, causing multiple slots to repeat one value and losing original values.
 
-## 13. Ghi nhớ
+## 13. Summary
 
-Chèn vào mảng động tại `index = i` phải **dịch `n - i` phần tử sang phải theo chiều từ cuối về đầu**. Xóa ở `i` mà vẫn giữ thứ tự phải **dịch `n - i - 1` phần tử sang trái theo chiều từ đầu về cuối**. Nếu đủ capacity, cả hai thao tác dùng `O(1)` bộ nhớ tạm và có thời gian xấu nhất `O(n)`. Capacity dự phòng và chiến lược mở rộng giúp thao tác **thêm cuối** đạt `O(1)` amortized, nhưng không loại bỏ chi phí dịch chuyển ở giữa. Hãy lựa chọn cấu trúc dựa trên **bất biến cần giữ**, tần suất thao tác và giới hạn thời gian/bộ nhớ của bài toán.
+Inserting into a dynamic array at `index = i` must **shift `n - i` elements right from back to front**. Deleting at `i` while preserving order must **shift `n - i - 1` elements left from front to back**. Given enough capacity, both operations use `O(1)` temporary memory and have `O(n)` worst-case time. Spare capacity and expansion strategies enable **appending at the end** to achieve `O(1)` amortized, yet do not eliminate middle shifting costs. Choose a structure based on **invariants to preserve**, operation frequencies, and time/memory constraints of the problem.

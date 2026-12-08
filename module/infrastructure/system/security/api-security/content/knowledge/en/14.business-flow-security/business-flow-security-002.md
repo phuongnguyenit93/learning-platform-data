@@ -1,113 +1,113 @@
-# Xác định workflow tạo tác động tài chính hoặc danh tiếng
+# Identifying Workflows with Financial or Reputational Impact
 
-Không phải mọi endpoint đều có mức rủi ro như nhau. Một API đọc danh sách sản phẩm thường có tác động khác với API hoàn tiền, chuyển tiền, thay đổi giá, phát hành thông báo hàng loạt hoặc công khai nội dung dưới tên một tổ chức. Để thiết kế bảo mật API theo đúng mức độ rủi ro, nhóm cần nhận diện những workflow có thể gây tổn thất tài chính, làm suy giảm uy tín, ảnh hưởng quyền lợi khách hàng hoặc tạo ra hậu quả khó đảo ngược.
+Not all endpoints carry the same level of risk. An API that reads a product catalog typically has a different impact than an API that issues refunds, transfers money, modifies prices, broadcasts bulk notifications, or publishes content under an organization's name. To design API security commensurate with risk, the team must identify workflows that can cause financial loss, damage reputation, affect customer rights, or create hard-to-reverse consequences.
 
-Workflow là chuỗi bước nghiệp vụ dẫn từ một sự kiện khởi đầu đến kết quả cuối cùng. Chuỗi này có thể đi qua nhiều endpoint, service, message queue, tác vụ nền và hệ thống bên thứ ba. Vì vậy, việc chỉ nhìn từng controller hoặc HTTP route riêng lẻ thường không cho thấy đầy đủ tác động. Một request tưởng như chỉ cập nhật trạng thái có thể kích hoạt thanh toán, gửi email, cấp quyền, phát hành nội dung hoặc đồng bộ dữ liệu sang hệ thống khác.
+A workflow is a sequence of business steps leading from an initiating event to a final outcome. This sequence may traverse multiple endpoints, services, message queues, background tasks, and third-party systems. Therefore, looking at individual controllers or HTTP routes in isolation often fails to reveal the full impact. A request that appears to merely update a status might trigger a payment, send an email, grant permissions, publish content, or sync data to another system.
 
-Mục tiêu của bước nhận diện là biết workflow nào cần kiểm soát chặt hơn, ai có thể khởi tạo và phê duyệt, dữ liệu nào quyết định kết quả, side effect nào xảy ra, và cách phát hiện hoặc khôi phục khi có hành vi sai trái.
+The goal of identification is to know which workflows require tighter controls, who can initiate and approve them, which data determines the outcome, what side effects occur, and how to detect or recover when malicious behavior happens.
 
-## 1. Hiểu thế nào là tác động tài chính và tác động danh tiếng
+## 1. Understanding financial impact and reputational impact
 
-Tác động tài chính là hậu quả làm thay đổi tiền, nghĩa vụ thanh toán, giá trị tài sản, doanh thu, chi phí hoặc quyền lợi kinh tế. Tác động danh tiếng là hậu quả làm suy giảm niềm tin của khách hàng, đối tác, cơ quan quản lý hoặc công chúng đối với cá nhân hay tổ chức.
+Financial impact is a consequence that alters money, payment obligations, asset values, revenue, costs, or economic benefits. Reputational impact is a consequence that erodes the trust of customers, partners, regulators, or the public toward an individual or organization.
 
-Hai loại tác động có thể xuất hiện cùng lúc. Một lần hoàn tiền trái phép vừa gây mất tiền vừa làm khách hàng nghi ngờ khả năng bảo vệ tài khoản. Một thông báo sai về sự cố dữ liệu có thể gây tổn hại uy tín, phát sinh chi phí hỗ trợ và tạo nghĩa vụ pháp lý.
+Both types of impact can occur simultaneously. An unauthorized refund both causes monetary loss and makes customers doubt account protection capabilities. An inaccurate notice about a data incident can damage reputation, incur support costs, and create legal liabilities.
 
-| Nhóm tác động | Ví dụ | Hậu quả có thể xảy ra |
+| Impact category | Examples | Possible consequences |
 |---|---|---|
-| Tiền và tài sản | Thanh toán, hoàn tiền, chuyển tiền, rút tiền, điều chỉnh số dư | Mất tiền, sai lệch sổ cái, tranh chấp hoặc gian lận |
-| Giá và thương mại | Sửa giá, tạo coupon, áp dụng chiết khấu, thay đổi hạn mức tín dụng | Thất thu, bán dưới giá, lạm dụng ưu đãi |
-| Nghĩa vụ và quyền lợi | Phát hành hóa đơn, ghi nhận công nợ, cấp quyền lợi hoặc gói dịch vụ | Sai nghĩa vụ, cấp quyền lợi trái phép, vi phạm hợp đồng |
-| Nội dung công khai | Đăng bài, công bố thông báo, sửa trang sản phẩm hoặc chính sách | Thông tin sai lệch, mất niềm tin, ảnh hưởng thương hiệu |
-| Giao tiếp với khách hàng | Gửi email/SMS/push hàng loạt, thông báo sự cố, xác nhận giao dịch | Gây hoang mang, spam, tiết lộ thông tin hoặc làm giảm uy tín |
-| Danh tính và tài khoản | Khôi phục tài khoản, thay email/điện thoại, đổi chủ sở hữu, khóa tài khoản | Chiếm đoạt tài khoản, mất quyền truy cập hoặc mất niềm tin |
-| Dữ liệu và riêng tư | Export dữ liệu, chia sẻ hồ sơ, cấp link tải hoặc thay đổi quyền truy cập | Rò rỉ dữ liệu, khiếu nại, chế tài và tổn hại danh tiếng |
-| Kiểm duyệt và đánh giá | Gỡ nội dung, ẩn đánh giá, khóa người dùng hoặc thay đổi kết quả xếp hạng | Quyết định thiếu công bằng, phản ứng công khai, tranh chấp |
+| Money and assets | Payments, refunds, transfers, withdrawals, balance adjustments | Monetary loss, ledger discrepancies, disputes, or fraud |
+| Pricing and commerce | Editing prices, creating coupons, applying discounts, changing credit limits | Revenue leakage, selling below cost, promotion abuse |
+| Obligations and entitlements | Issuing invoices, recording receivables, granting perks or service tiers | Incorrect obligations, unauthorized entitlements, contract breaches |
+| Public content | Publishing posts, issuing announcements, editing product pages or policies | Misinformation, loss of trust, brand damage |
+| Customer communications | Sending bulk email/SMS/push, incident notices, transaction confirmations | Causing panic, spam, information disclosure, or reputational harm |
+| Identity and accounts | Account recovery, changing email/phone, changing owner, locking accounts | Account takeover, loss of access, or loss of trust |
+| Data and privacy | Exporting data, sharing records, issuing download links, or changing access rights | Data leaks, complaints, penalties, and reputational damage |
+| Moderation and ratings | Removing content, hiding reviews, banning users, or altering ranking results | Unfair decisions, public backlash, disputes |
 
-Khi đánh giá, không chỉ xem số tiền hoặc số người bị ảnh hưởng trực tiếp. Một lỗi ở workflow cấp quyền có thể mở đường cho tổn thất tài chính về sau; một thao tác sửa dữ liệu nội bộ có thể làm sai báo cáo, hóa đơn hoặc thông tin công khai.
+When assessing, do not look only at the monetary amount or the number of people directly affected. A flaw in a permission-granting workflow can pave the way for future financial loss; an internal data edit can corrupt reports, invoices, or public information.
 
-## 2. Nhận diện workflow từ toàn bộ bề mặt hệ thống
+## 2. Identifying workflows across the entire system surface
 
-Không nên bắt đầu bằng danh sách endpoint đơn thuần. Hãy kết hợp tài liệu API với luồng giao diện, service, event và tác vụ vận hành để tìm các workflow thực tế.
+Do not start with just a list of endpoints. Combine API documentation with UI flows, services, events, and operational tasks to find actual workflows.
 
-Các nguồn cần rà soát:
+Sources to review:
 
-- API contract/OpenAPI: method, path, request/response, action và endpoint quản trị.
-- Giao diện web/mobile: thao tác người dùng, bước xác nhận, chức năng bulk và quyền hiển thị.
-- Service/domain: nơi thay đổi trạng thái, số dư, giá, owner, permission hoặc dữ liệu công khai.
-- Event và message: event phát sinh sau thanh toán, duyệt, xuất bản, khóa tài khoản hoặc thay đổi hợp đồng.
-- Background job: export, import, settlement, retry, reconciliation, gửi thông báo và đồng bộ.
-- Webhook/callback: thông báo từ cổng thanh toán, đối tác vận chuyển, nhà cung cấp định danh hoặc nền tảng khác.
-- Công cụ nội bộ: admin portal, support console, batch script và thao tác vận hành có thể tác động dữ liệu thật.
+- API contracts/OpenAPI: methods, paths, requests/responses, actions, and admin endpoints.
+- Web/mobile UI: user actions, confirmation steps, bulk features, and display permissions.
+- Services/domains: places that change state, balance, price, owner, permissions, or public data.
+- Events and messages: events emitted after payment, approval, publishing, account locking, or contract changes.
+- Background jobs: exports, imports, settlements, retries, reconciliation, sending notifications, and syncing.
+- Webhooks/callbacks: notifications from payment gateways, shipping partners, identity providers, or other platforms.
+- Internal tools: admin portals, support consoles, batch scripts, and operational actions that can affect production data.
 
-Một endpoint không nhất thiết là điểm cuối của workflow. Ví dụ POST /orders có thể tạo đơn, giữ tồn kho, tạo payment intent, phát event và gửi email. Một webhook payment có thể cập nhật trạng thái, ghi ledger, kích hoạt giao hàng và thông báo cho khách hàng. Phải theo dõi cả chuỗi side effect sau request ban đầu.
+An endpoint is not necessarily the end of a workflow. For example, POST /orders may create an order, reserve inventory, create a payment intent, emit an event, and send an email. A payment webhook may update status, write to the ledger, trigger shipping, and notify the customer. You must trace the entire chain of side effects after the initial request.
 
-### 2.1. Lập danh mục workflow
+### 2.1. Building a workflow inventory
 
-Mỗi workflow nên có một bản ghi ngắn với các thông tin:
+Each workflow should have a short record with the following information:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to answer |
 |---|---|
-| Tên workflow | Người dùng hoặc nghiệp vụ gọi luồng này là gì? |
-| Trigger | Ai hoặc hệ thống nào khởi tạo? Qua endpoint, event, lịch chạy hay callback? |
-| Actor | Customer, nhân viên, quản lý, service account hay đối tác? |
-| Object/data | Đơn hàng, payment, account, nội dung, hồ sơ hay dữ liệu nào bị tác động? |
-| Action | Tạo, sửa, duyệt, chuyển, xóa, công khai, hoàn tiền hay cấp quyền? |
-| Side effect | Có thay đổi ledger, gọi nhà cung cấp, gửi thông báo hoặc enqueue job không? |
-| Approval | Có cần người thứ hai, hạn mức hoặc phê duyệt theo cấp không? |
-| Failure/compensation | Nếu một bước lỗi hoặc bị gửi lặp thì khôi phục thế nào? |
-| Evidence | Log, audit event, trace và dữ liệu đối soát nào chứng minh kết quả? |
-| Owner | Nhóm nghiệp vụ và nhóm kỹ thuật nào chịu trách nhiệm? |
+| Workflow name | What do users or the business call this flow? |
+| Trigger | Who or what system initiates it? Via endpoint, event, schedule, or callback? |
+| Actor | Customer, employee, manager, service account, or partner? |
+| Object/data | Which order, payment, account, content, profile, or data is affected? |
+| Action | Create, edit, approve, transfer, delete, publish, refund, or grant permissions? |
+| Side effect | Does it modify the ledger, call providers, send notifications, or enqueue jobs? |
+| Approval | Does it require a second person, thresholds, or tiered approval? |
+| Failure/compensation | If a step fails or is sent repeatedly, how is it recovered? |
+| Evidence | Which logs, audit events, traces, and reconciliation data prove the outcome? |
+| Owner | Which business team and engineering team are responsible? |
 
-Danh mục này cần được cập nhật khi thêm endpoint, event, trạng thái hoặc tích hợp mới. Nếu một workflow chưa có owner hoặc chưa xác định được side effect, đó là dấu hiệu cần làm rõ trước khi phát hành.
+This inventory must be updated when adding new endpoints, events, states, or integrations. If a workflow lacks an owner or has undefined side effects, that is a sign requiring clarification before release.
 
-### 2.2. Theo dõi cả đường đồng bộ và bất đồng bộ
+### 2.2. Tracing both synchronous and asynchronous paths
 
-Một workflow có thể tiếp tục sau khi API trả response. Ví dụ API trả 202 Accepted khi tạo yêu cầu hoàn tiền; worker xử lý sau đó mới gọi cổng thanh toán. Nếu chỉ kiểm tra controller, nhóm có thể bỏ qua quyền của worker, retry, trạng thái trung gian và cách xử lý callback.
+A workflow can continue after an API returns a response. For example, an API returns 202 Accepted when creating a refund request; a worker processes it later and calls the payment gateway. If you only inspect the controller, the team might overlook worker permissions, retries, intermediate states, and callback handling.
 
-Với từng workflow, hãy tìm:
+For each workflow, identify:
 
-- Những request nào tạo hoặc thay đổi trạng thái.
-- Event nào được phát ra và consumer nào nhận event đó.
-- Những tác vụ retry hoặc scheduler có thể chạy lại.
-- Hệ thống bên ngoài nào có thể xác nhận hoặc từ chối kết quả.
-- Điểm nào ghi nhận kết quả cuối cùng và điểm nào có thể phát sinh side effect lần nữa.
+- Which requests create or change state.
+- Which events are emitted and which consumers receive them.
+- Which retry tasks or schedulers may re-run.
+- Which external systems can confirm or reject the outcome.
+- Where the final outcome is recorded and where side effects could occur again.
 
-## 3. Xác định các workflow thường có tác động cao
+## 3. Identifying commonly high-impact workflows
 
-Các ví dụ sau là điểm bắt đầu để rà soát. Mức rủi ro thực tế phụ thuộc vào dữ liệu, quy mô, quyền truy cập, khả năng đảo ngược và quy trình của từng sản phẩm.
+The following examples are a starting point for review. Actual risk depends on data, scale, access permissions, reversibility, and each product's processes.
 
-| Workflow | Tác động chính | Điểm cần chú ý |
+| Workflow | Primary impact | Key points to watch |
 |---|---|---|
-| Tạo đơn và thanh toán | Tài chính, tồn kho, quyền lợi khách hàng | Giá, số lượng, người trả tiền, payment intent và trạng thái |
-| Hoàn tiền hoặc chargeback | Tài chính, uy tín và tranh chấp | Số tiền, lý do, payment gốc, hạn mức và idempotency |
-| Chuyển tiền hoặc thay đổi số dư | Tài chính trực tiếp | Tài khoản nguồn/đích, tính nguyên tử và đối soát |
-| Tạo coupon hoặc điều chỉnh giá | Doanh thu và tính công bằng | Thời hạn, đối tượng áp dụng, số lần dùng và stacking |
-| Phát hành hóa đơn hoặc ghi nhận công nợ | Tài chính, kế toán và nghĩa vụ | Số tiền, thuế, định danh khách hàng và tính duy nhất |
-| Cấp hoặc thu hồi gói dịch vụ | Quyền lợi và doanh thu | Entitlement, thời hạn, gia hạn và đồng bộ hệ thống |
-| Xuất bản nội dung/chính sách | Danh tiếng và nghĩa vụ thông tin | Người duyệt, phiên bản, thời điểm công bố và phạm vi hiển thị |
-| Gửi thông báo hàng loạt | Danh tiếng, riêng tư và chi phí | Audience, nội dung, consent, tốc độ và khả năng dừng |
-| Khôi phục tài khoản/đổi thông tin xác thực | Danh tính, tài sản và niềm tin | Xác minh chủ thể, session cũ, MFA và kênh khôi phục |
-| Khóa tài khoản hoặc gỡ nội dung | Quyền truy cập và danh tiếng | Căn cứ, người quyết định, khiếu nại và khả năng khôi phục |
-| Export hoặc chia sẻ dữ liệu | Riêng tư, pháp lý và uy tín | Phạm vi dữ liệu, người nhận, link tải và thời hạn |
-| Duyệt nhà cung cấp hoặc thay đổi tài khoản nhận tiền | Tài chính và gian lận | Xác minh đối tác, thay đổi thông tin ngân hàng và dual control |
+| Order creation and payment | Financial, inventory, customer entitlements | Price, quantity, payer, payment intent, and status |
+| Refunds or chargebacks | Financial, reputation, and disputes | Amount, reason, original payment, limits, and idempotency |
+| Money transfer or balance adjustment | Direct financial | Source/destination accounts, atomicity, and reconciliation |
+| Coupon creation or price adjustment | Revenue and fairness | Validity period, eligibility, usage count, and stacking |
+| Issuing invoices or recording receivables | Financial, accounting, and obligations | Amount, tax, customer identity, and uniqueness |
+| Granting or revoking service tiers | Entitlements and revenue | Entitlements, duration, renewal, and system sync |
+| Publishing content/policies | Reputation and information obligations | Approver, version, publication timing, and visibility scope |
+| Sending bulk notifications | Reputation, privacy, and cost | Audience, content, consent, rate, and ability to halt |
+| Account recovery/changing auth info | Identity, assets, and trust | Subject verification, old sessions, MFA, and recovery channels |
+| Locking accounts or removing content | Access rights and reputation | Basis, decision-maker, appeals, and restorability |
+| Exporting or sharing data | Privacy, legal, and reputation | Data scope, recipients, download links, and expiration |
+| Approving suppliers or changing payout accounts | Financial and fraud | Partner verification, bank detail changes, and dual control |
 
-### 3.1. Tác động trực tiếp và tác động dây chuyền
+### 3.1. Direct impact and cascading impact
 
-Tác động trực tiếp xảy ra ngay trong bước đang thực hiện, chẳng hạn một lệnh refund làm giảm số tiền thu được. Tác động dây chuyền xảy ra khi trạng thái hoặc dữ liệu thay đổi kích hoạt các hệ thống khác.
+Direct impact occurs immediately in the current step, such as a refund command reducing collected revenue. Cascading impact occurs when state or data changes trigger other systems.
 
-Ví dụ thay đổi địa chỉ giao hàng có thể dẫn đến:
+For example, changing a shipping address can lead to:
 
-1. Cập nhật địa chỉ trong đơn.
-2. Gửi yêu cầu thay đổi cho đối tác vận chuyển.
-3. Tính lại phí giao hàng hoặc thuế.
-4. Gửi thông báo xác nhận cho khách hàng.
-5. Cập nhật lịch giao và báo cáo vận hành.
+1. Updating the address on the order.
+2. Sending a modification request to the shipping partner.
+3. Recalculating shipping fees or taxes.
+4. Sending a confirmation notification to the customer.
+5. Updating delivery schedules and operational reports.
 
-Nếu kẻ tấn công thay đổi địa chỉ của đơn thuộc người khác, hậu quả không dừng ở một field trong database. Hàng hóa có thể bị chuyển hướng, phát sinh chi phí và gây tranh chấp. Khi lập bản đồ workflow, hãy ghi cả tác động dây chuyền và hệ thống phụ thuộc.
+If an attacker changes the address of someone else's order, the consequences do not stop at a single database field. Goods can be diverted, costs incurred, and disputes triggered. When mapping a workflow, document both cascading impacts and dependent systems.
 
-## 4. Vẽ workflow từ trigger đến kết quả cuối
+## 4. Diagramming workflows from trigger to final outcome
 
-Một sơ đồ workflow cần thể hiện actor, ranh giới tin cậy, các quyết định bảo mật, thay đổi trạng thái và side effect. Ví dụ luồng thanh toán:
+A workflow diagram should show actors, trust boundaries, security decisions, state changes, and side effects. Example payment flow:
 
 ~~~mermaid
 flowchart TD
@@ -123,392 +123,392 @@ flowchart TD
     J --> K[Notify customer and record audit]
 ~~~
 
-Ở mỗi bước, cần xác định dữ liệu đến từ đâu và ai có thể thay đổi nó. Giá do client gửi không phải nguồn đáng tin cậy để tính tiền. Callback từ nhà cung cấp phải được xác minh chữ ký hoặc cơ chế xác thực tương ứng. Event không nên được xử lý như một lệnh hợp lệ chỉ vì nó xuất hiện trong queue.
+At each step, determine where data comes from and who can modify it. Client-sent prices are not a trusted source for billing. Callbacks from providers must have their signatures or equivalent authentication mechanisms verified. Events should not be processed as valid commands merely because they appear in a queue.
 
-### 4.1. Đánh dấu trust boundary
+### 4.1. Marking trust boundaries
 
-Các ranh giới thường gặp:
+Common boundaries:
 
-- Client hoặc trình duyệt sang API gateway.
-- API gateway sang service nội bộ.
-- Service sang database hoặc cache.
-- Service sang message broker và worker.
-- Hệ thống nội bộ sang payment provider, email provider hoặc đối tác.
-- Admin/support console sang API nghiệp vụ.
+- Client or browser to API gateway.
+- API gateway to internal services.
+- Service to database or cache.
+- Service to message broker and workers.
+- Internal system to payment provider, email provider, or partner.
+- Admin/support console to business APIs.
 
-Với mỗi ranh giới, ghi rõ cách xác thực, dữ liệu được tin cậy ở mức nào, quyền nào được chuyển tiếp và cách xác minh message/callback. Không để một header hoặc field do client kiểm soát được xem như bằng chứng về actor, tenant, giá tiền hay kết quả giao dịch.
+For each boundary, document the authentication method, to what extent data is trusted, which permissions are propagated, and how messages/callbacks are verified. Do not let a client-controlled header or field serve as proof of actor, tenant, price, or transaction result.
 
-### 4.2. Ghi lại state transition
+### 4.2. Documenting state transitions
 
-Workflow có tác động cao thường có nhiều trạng thái. Ví dụ payment có thể là CREATED, REQUIRES_ACTION, AUTHORIZED, CAPTURED, REFUND_PENDING, REFUNDED hoặc FAILED. Không nên cho client tự gửi trạng thái mới tùy ý.
+High-impact workflows typically have multiple states. For example, a payment may be CREATED, REQUIRES_ACTION, AUTHORIZED, CAPTURED, REFUND_PENDING, REFUNDED, or FAILED. Clients should not be allowed to arbitrarily submit a new state.
 
-Với mỗi transition, hãy ghi:
+For each transition, document:
 
-- Trạng thái nguồn được phép.
-- Action khởi tạo transition.
-- Principal hoặc service identity được phép.
-- Điều kiện dữ liệu và hạn mức.
-- Trạng thái đích.
-- Side effect được phát ra.
-- Cách xử lý lỗi, retry và trạng thái không xác định.
+- Allowed source states.
+- Action initiating the transition.
+- Allowed principal or service identity.
+- Data conditions and limits.
+- Target state.
+- Emitted side effects.
+- Handling of errors, retries, and indeterminate states.
 
-State machine giúp phát hiện những bước không hợp lệ, chẳng hạn refund trước capture, approve một yêu cầu đã bị hủy hoặc publish một bản nháp chưa được duyệt.
+A state machine helps detect invalid steps, such as refunding before capture, approving a canceled request, or publishing an unapproved draft.
 
-## 5. Đánh giá mức độ tác động và ưu tiên
+## 5. Assessing impact level and priority
 
-Không phải workflow có tiền hoặc nội dung công khai đều cần cùng một mức kiểm soát. Cần đánh giá nhiều chiều thay vì chỉ dựa vào tên endpoint hoặc một điểm severity.
+Not every workflow involving money or public content needs the same level of control. Evaluate across multiple dimensions rather than relying solely on an endpoint name or a single severity score.
 
-| Chiều đánh giá | Câu hỏi gợi ý |
+| Evaluation dimension | Guiding questions |
 |---|---|
-| Giá trị tài chính | Một lần thực hiện có thể gây mất bao nhiêu tiền hoặc tạo nghĩa vụ gì? |
-| Quy mô | Một actor có thể tác động một object hay hàng nghìn object? |
-| Tầm ảnh hưởng | Chỉ một user, một tenant, nhiều tenant hay toàn bộ công chúng bị ảnh hưởng? |
-| Danh tiếng | Thông tin có công khai, gắn với thương hiệu hoặc khó đính chính không? |
-| Khả năng đảo ngược | Có thể hoàn tác hoàn toàn hay chỉ bồi thường/đính chính một phần? |
-| Khả năng lạm dụng | Có thể tự động hóa, replay, thao túng input hoặc kết hợp nhiều endpoint không? |
-| Độ tin cậy của nguồn | Trigger đến từ user, nhân viên, đối tác, webhook hay service account? |
-| Khả năng phát hiện | Có audit, đối soát và cảnh báo đủ sớm không? |
-| Nghĩa vụ pháp lý | Có dữ liệu cá nhân, kế toán, hợp đồng hoặc nghĩa vụ thông báo không? |
+| Financial value | How much money can a single execution lose or what obligation can it create? |
+| Scale | Can an actor affect one object or thousands of objects? |
+| Blast radius | Is only one user, one tenant, multiple tenants, or the entire public affected? |
+| Reputation | Is the information public, brand-associated, or hard to retract? |
+| Reversibility | Can it be fully undone, or only partially compensated/corrected? |
+| Abusability | Can it be automated, replayed, input-manipulated, or chained across endpoints? |
+| Source trust | Does the trigger come from a user, employee, partner, webhook, or service account? |
+| Detectability | Are auditing, reconciliation, and alerting timely enough? |
+| Legal obligations | Are personal data, accounting, contracts, or breach notification duties involved? |
 
-### 5.1. Phân loại mức ưu tiên
+### 5.1. Prioritization tiers
 
-Có thể dùng ba mức để bắt đầu:
+Three tiers can be used as a starting point:
 
-| Mức | Dấu hiệu | Kiểm soát tối thiểu nên xem xét |
+| Tier | Indicators | Minimum controls to consider |
 |---|---|---|
-| Cao | Có thể chuyển tiền, thay đổi số dư/quyền lợi, thay đổi tài khoản nhận tiền, công khai thông tin quan trọng hoặc ảnh hưởng nhiều tenant | Function và object authorization, kiểm tra trạng thái, xác nhận/dual control khi phù hợp, idempotency, audit và cảnh báo |
-| Trung bình | Có thể thay đổi thông tin thương mại, nội dung hướng tới khách hàng, trạng thái đơn hoặc dữ liệu quan trọng trong phạm vi giới hạn | Permission rõ ràng, validation, object scope, giới hạn tốc độ, audit theo mức độ |
-| Thấp | Tác động nhỏ, dễ đảo ngược, không làm lộ dữ liệu nhạy cảm và khó tạo hiệu ứng dây chuyền | Xác thực, authorization cơ bản, validation và log vận hành phù hợp |
+| High | Can transfer money, change balances/entitlements, alter payout accounts, publish critical information, or affect multiple tenants | Function and object authorization, state validation, confirmation/dual control where appropriate, idempotency, auditing, and alerting |
+| Medium | Can alter commercial info, customer-facing content, order states, or important data within a limited scope | Clear permissions, validation, object scope, rate limiting, and proportional auditing |
+| Low | Minor impact, easily reversible, does not expose sensitive data, and unlikely to cause cascading effects | Authentication, basic authorization, validation, and appropriate operational logging |
 
-Đây là cách phân loại ban đầu, không phải quy tắc cứng. Một endpoint đọc có thể có rủi ro cao nếu trả dữ liệu nhạy cảm hoặc cho phép export hàng loạt. Một endpoint cập nhật nội bộ có thể có tác động lớn nếu dữ liệu đó quyết định giá, quyền lợi hoặc thông tin công khai.
+This is an initial classification, not a rigid rule. A read endpoint can be high risk if it returns sensitive data or allows bulk export. An internal update endpoint can have major impact if that data determines pricing, entitlements, or public information.
 
-### 5.2. Xem xét khả năng lặp và phạm vi hàng loạt
+### 5.2. Considering repeatability and bulk scope
 
-Một thao tác đơn lẻ có thể có tác động nhỏ nhưng trở nên nghiêm trọng khi lặp tự động hoặc thực hiện hàng loạt. Hãy hỏi:
+A single operation may have minor impact, yet become severe when repeated automatically or executed in bulk. Ask:
 
-- Có thể gọi action bao nhiêu lần trong một khoảng thời gian?
-- Có thể gửi danh sách object hoặc batch lớn không?
-- Một user có thể tạo nhiều API key hoặc service account để chia tải không?
-- Retry hoặc callback lặp có tạo side effect nhiều lần không?
-- Có thể thao túng số tiền, số lượng, tỷ lệ chiết khấu hoặc audience không?
+- How many times can the action be called within a given period?
+- Can a large list of objects or batch be submitted?
+- Can a user create multiple API keys or service accounts to split the load?
+- Do retries or duplicate callbacks create multiple side effects?
+- Can amounts, quantities, discount rates, or audiences be manipulated?
 
-Phạm vi hàng loạt, tốc độ và tính lặp cần được ghi vào đánh giá rủi ro. Đây là lý do workflow có tác động tài chính thường cần idempotency, quota, rate limit và concurrency limit.
+Bulk scope, speed, and repeatability must be captured in the risk assessment. This is why workflows with financial impact often require idempotency, quotas, rate limits, and concurrency limits.
 
-## 6. Nhận diện điểm kiểm soát trong workflow tài chính
+## 6. Identifying control points in financial workflows
 
-Với workflow tạo hoặc thay đổi tiền, cần xác định điểm nào quyết định giá trị, điểm nào xác nhận giao dịch và điểm nào ghi nhận kết quả.
+For workflows that create or modify money, identify where values are determined, where transactions are confirmed, and where outcomes are recorded.
 
-### 6.1. Tính giá trị ở phía server
+### 6.1. Calculating values server-side
 
-Không tin các giá trị tài chính do client gửi như:
+Do not trust financial values sent by the client such as:
 
-- Unit price, discount, tax, shipping fee hoặc total amount.
-- Currency hoặc exchange rate.
-- Account owner, beneficiary hoặc merchant.
-- Refund amount, fee hoặc balance.
-- Trạng thái payment, invoice hoặc settlement.
+- Unit price, discount, tax, shipping fee, or total amount.
+- Currency or exchange rate.
+- Account owner, beneficiary, or merchant.
+- Refund amount, fee, or balance.
+- Payment, invoice, or settlement status.
 
-Server cần tính hoặc lấy các giá trị này từ nguồn tin cậy và kiểm tra lại tại thời điểm thực hiện. Nếu nghiệp vụ cho phép client đề xuất số tiền, server vẫn phải kiểm tra hạn mức, quyền và quy tắc làm tròn.
+The server must compute or fetch these values from trusted sources and re-verify them at execution time. If the business allows the client to propose an amount, the server must still validate limits, permissions, and rounding rules.
 
-### 6.2. Tách yêu cầu khỏi xác nhận giao dịch
+### 6.2. Separating request from transaction confirmation
 
-Tạo payment intent không có nghĩa tiền đã được thu. Gửi yêu cầu refund không có nghĩa nhà cung cấp đã hoàn tiền. Cần phân biệt trạng thái yêu cầu, trạng thái xử lý bên ngoài và trạng thái được ghi nhận trong hệ thống.
+Creating a payment intent does not mean money has been collected. Submitting a refund request does not mean the provider has refunded the money. Distinguish between request state, external processing state, and the state recorded internally.
 
-Một luồng an toàn thường:
+A secure flow typically:
 
-1. Xác thực caller và quyền trên order/payment.
-2. Kiểm tra amount, currency, trạng thái và hạn mức.
-3. Tạo operation có ID duy nhất và idempotency key.
-4. Gọi provider bằng credential của server.
-5. Xác minh callback hoặc truy vấn trạng thái provider.
-6. Cập nhật trạng thái và ledger theo quy tắc nhất quán.
-7. Phát event sau khi thay đổi nội bộ đã được commit.
-8. Đối soát khi kết quả provider và hệ thống nội bộ không khớp.
+1. Authenticates the caller and checks permissions on the order/payment.
+2. Validates amount, currency, status, and limits.
+3. Creates an operation with a unique ID and idempotency key.
+4. Calls the provider using server credentials.
+5. Verifies the callback or queries provider status.
+6. Updates state and ledger according to consistency rules.
+7. Emits events after internal changes are committed.
+8. Reconciles when provider results and internal state mismatch.
 
-Không dựa vào response redirect từ trình duyệt hoặc tham số query do client quay lại để kết luận thanh toán thành công.
+Do not rely on browser redirect responses or client-returned query parameters to conclude that a payment succeeded.
 
-### 6.3. Idempotency và chống replay
+### 6.3. Idempotency and anti-replay
 
-Một request có thể được gửi lại do timeout, mạng chập chờn, client retry hoặc webhook được gửi nhiều lần. Với thao tác có side effect tài chính, cần idempotency key hoặc mã operation duy nhất gắn với actor, tenant và loại nghiệp vụ.
+A request may be resent due to timeouts, flaky networks, client retries, or webhooks delivered multiple times. For operations with financial side effects, an idempotency key or unique operation code bound to the actor, tenant, and business type is needed.
 
-Hệ thống cần:
+The system must:
 
-- Lưu kết quả của operation đã xử lý.
-- Kiểm tra cùng key không được dùng lại với payload khác.
-- Bảo đảm thao tác ghi trạng thái và ghi nhận idempotency nhất quán.
-- Đặt thời hạn lưu key phù hợp với chu kỳ retry và đối soát.
-- Xử lý callback trùng mà không tạo giao dịch hoặc ledger entry thứ hai.
+- Store the result of the processed operation.
+- Check that the same key is not reused with a different payload.
+- Ensure state updates and idempotency recording are consistent.
+- Set key retention aligned with retry and reconciliation cycles.
+- Handle duplicate callbacks without creating a second transaction or ledger entry.
 
-Idempotency không thay thế authorization. Người gọi vẫn phải có quyền thực hiện operation; key chỉ giúp kiểm soát việc thực hiện lặp.
+Idempotency does not replace authorization. The caller must still be authorized to perform the operation; the key only controls duplicate execution.
 
-### 6.4. Ledger, transaction và đối soát
+### 6.4. Ledger, transactions, and reconciliation
 
-Với hệ thống có sổ cái, việc ghi nhận debit/credit cần tuân theo nguyên tắc nghiệp vụ và tính nhất quán. Không chỉ cập nhật một field balance nếu nghiệp vụ yêu cầu lịch sử giao dịch và đối soát.
+For systems with a ledger, recording debits/credits must adhere to business principles and consistency. Do not merely update a single balance field if the business requires transaction history and reconciliation.
 
-Hãy xác định:
+Determine:
 
-- Bút toán nào được tạo cho từng transition.
-- Mỗi operation có mã tham chiếu duy nhất nào.
-- Cách xử lý giao dịch một phần hoặc kết quả không xác định.
-- Cách đối soát với provider, ngân hàng hoặc hệ thống kế toán.
-- Quy trình điều chỉnh và phê duyệt khi dữ liệu lệch.
+- Which accounting entries are created for each transition.
+- Which unique reference code each operation has.
+- How partial transactions or indeterminate results are handled.
+- How to reconcile with providers, banks, or accounting systems.
+- Adjustment and approval procedures when data diverges.
 
-Không cố giả định một transaction database có thể bao trùm cả dịch vụ bên ngoài. Với side effect phân tán, cần thiết kế state machine, outbox/inbox, retry có kiểm soát và bước reconciliation.
+Do not assume a single database transaction can span external services. For distributed side effects, design a state machine, outbox/inbox, controlled retries, and a reconciliation step.
 
-### 6.5. Dual control và separation of duties
+### 6.5. Dual control and separation of duties
 
-Một số thao tác có tác động lớn nên yêu cầu hai người hoặc hai vai trò độc lập. Ví dụ người tạo yêu cầu chuyển tiền không được tự phê duyệt; người cập nhật tài khoản nhận tiền không được tự xác nhận thay đổi đó.
+Some high-impact operations should require two independent people or roles. For example, the person creating a transfer request must not self-approve it; the person updating a payout account must not self-confirm that change.
 
-Dual control cần bảo đảm:
+Dual control must ensure:
 
-- Người tạo và người duyệt là principal độc lập theo policy.
-- Người duyệt xem đúng dữ liệu đã được cố định trong yêu cầu.
-- Thay đổi payload sau phê duyệt làm mất hiệu lực approval hoặc yêu cầu duyệt lại.
-- Approval có thời hạn và được gắn với phiên bản dữ liệu.
-- Mọi quyết định và thay đổi được audit.
+- Creator and approver are independent principals per policy.
+- The approver views the exact data locked in the request.
+- Changing the payload after approval invalidates the approval or requires re-approval.
+- Approvals have an expiration and are bound to a data version.
+- Every decision and change is audited.
 
-Không nên dùng một cờ isApproved do client gửi để thay thế quy trình phê duyệt phía server.
+Do not use a client-sent `isApproved` flag in place of a server-side approval process.
 
-## 7. Nhận diện workflow gây tác động danh tiếng
+## 7. Identifying workflows with reputational impact
 
-Tác động danh tiếng thường khó định lượng và khó đảo ngược hơn thay đổi dữ liệu nội bộ. Một thông tin sai có thể được sao chép hoặc chia sẻ trước khi tổ chức kịp đính chính.
+Reputational impact is often harder to quantify and harder to reverse than internal data changes. False information can be copied or shared before the organization can issue a correction.
 
-### 7.1. Nội dung công khai và thông tin chính thức
+### 7.1. Public content and official information
 
-Các workflow cần rà soát:
+Workflows to review:
 
-- Publish bài viết, thông báo, chính sách, bảng giá hoặc nội dung sản phẩm.
-- Sửa nội dung đã công khai hoặc thay đổi lịch phát hành.
-- Gửi thông báo khẩn cấp hoặc thông báo sự cố.
-- Thay đổi nội dung trên trang hỗ trợ, trạng thái dịch vụ hoặc trang trạng thái.
-- Phát hành tài liệu, báo cáo hoặc thông tin gắn với tổ chức.
+- Publishing articles, announcements, policies, pricing tables, or product content.
+- Editing already-public content or changing publication schedules.
+- Sending emergency notices or incident notifications.
+- Modifying content on support pages, service status, or status pages.
+- Releasing documents, reports, or information tied to the organization.
 
-Kiểm soát nên xem xét:
+Controls to consider:
 
-- Permission riêng cho draft, review, approve và publish.
-- Preview và kiểm tra phiên bản trước khi công khai.
-- Approval độc lập cho nội dung có tác động cao.
-- Lưu bản trước/sau và thời điểm phát hành.
-- Cơ chế unpublish hoặc đính chính nhanh.
-- Giới hạn audience, kênh và thời gian gửi.
+- Separate permissions for draft, review, approve, and publish.
+- Previewing and version verification before going public.
+- Independent approval for high-impact content.
+- Storing before/after versions and publication timestamps.
+- Rapid unpublish or correction mechanisms.
+- Limits on audience, channels, and send timing.
 
-### 7.2. Email, SMS và thông báo hàng loạt
+### 7.2. Email, SMS, and bulk notifications
 
-Endpoint gửi thông báo có thể gây thiệt hại danh tiếng, chi phí và rủi ro riêng tư nếu gửi sai người hoặc sai nội dung. Cần kiểm tra:
+Notification endpoints can cause reputational harm, costs, and privacy risks if sent to the wrong people or with wrong content. Check:
 
-- Audience được xác định từ nguồn dữ liệu nào.
-- Người gửi có quyền liên hệ nhóm người nhận đó không.
-- Consent, unsubscribe và preference có được áp dụng không.
-- Nội dung có chứa dữ liệu của tenant hoặc người dùng khác không.
-- Có preview, test recipient, approval và giới hạn số lượng không.
-- Có thể pause hoặc cancel chiến dịch khi phát hiện sai sót không.
+- From which data source the audience is resolved.
+- Whether the sender is permitted to contact that group of recipients.
+- Whether consent, unsubscribe, and preferences are enforced.
+- Whether the content contains data belonging to another tenant or user.
+- Whether previews, test recipients, approvals, and volume limits exist.
+- Whether a campaign can be paused or canceled if an error is detected.
 
-Không để client gửi danh sách email tùy ý rồi dùng quyền của một tenant để gửi thay mặt toàn hệ thống. Cần giới hạn tenant, sender identity, template và phạm vi người nhận.
+Do not let a client send an arbitrary email list and use one tenant's permissions to send on behalf of the entire system. Restrict tenant, sender identity, templates, and recipient scope.
 
-### 7.3. Danh tính, khôi phục tài khoản và thay đổi quyền truy cập
+### 7.3. Identity, account recovery, and access changes
 
-Account recovery, đổi email, đổi số điện thoại, reset MFA, thay đổi thiết bị tin cậy và chuyển quyền sở hữu có thể tạo ra rủi ro chiếm đoạt tài khoản. Hậu quả không chỉ là mất quyền truy cập mà còn có thể dẫn đến thanh toán trái phép, rò rỉ dữ liệu và mất niềm tin.
+Account recovery, changing email, changing phone number, resetting MFA, changing trusted devices, and transferring ownership can create account takeover risks. Consequences are not limited to loss of access, but can also lead to unauthorized payments, data leaks, and loss of trust.
 
-Workflow cần xác minh chủ thể bằng yếu tố phù hợp với mức rủi ro, thông báo qua kênh độc lập, thu hồi session/token cũ khi cần và có cơ chế hỗ trợ khi người dùng bị khóa nhầm. Không để một endpoint chỉ yêu cầu đăng nhập bằng session hiện tại có thể tự thay đổi mọi yếu tố khôi phục mà không có kiểm tra bổ sung.
+Workflows must verify the subject using factors commensurate with risk, notify via an independent channel, revoke old sessions/tokens when necessary, and provide a support mechanism when users are falsely locked out. Do not allow an endpoint authenticated solely by the current session to alter all recovery factors without additional checks.
 
-### 7.4. Kiểm duyệt, khóa tài khoản và xử lý khiếu nại
+### 7.4. Moderation, account locking, and handling appeals
 
-Gỡ nội dung, ẩn đánh giá, khóa tài khoản hoặc đình chỉ tổ chức có thể ảnh hưởng trực tiếp đến quyền lợi và uy tín. Hãy xác định:
+Removing content, hiding reviews, locking accounts, or suspending organizations can directly affect rights and reputation. Determine:
 
-- Ai có quyền đưa ra quyết định?
-- Tiêu chí hoặc căn cứ nào được áp dụng?
-- Có cần review thứ hai hoặc escalation không?
-- Người bị ảnh hưởng có nhận thông báo và kênh khiếu nại không?
-- Có thể khôi phục trạng thái khi quyết định sai không?
-- Có audit lý do và người thực hiện không?
+- Who has the authority to make the decision?
+- What criteria or evidence are applied?
+- Is a second review or escalation required?
+- Does the affected person receive notification and an appeals channel?
+- Can the state be restored if a decision was wrong?
+- Are reasons and actors audited?
 
-Các thao tác moderation cần tách quyền xem xét, phê duyệt và thực thi khi mức tác động yêu cầu. Tránh để một endpoint chung cho phép bất kỳ nhân viên nào xóa nội dung hoặc khóa tài khoản mà không có lý do và audit.
+Moderation operations must separate review, approval, and execution permissions when impact requires it. Avoid having a single generic endpoint that lets any employee delete content or lock accounts without a reason and audit trail.
 
-## 8. Xác định các điểm dễ bị lạm dụng trong workflow
+## 8. Identifying abuse-prone points in workflows
 
-Sau khi vẽ luồng, hãy tìm các điểm mà dữ liệu không tin cậy có thể thay đổi kết quả hoặc vượt qua một quyết định.
+After diagramming the flow, look for points where untrusted data can alter the outcome or bypass a decision.
 
-| Điểm rủi ro | Câu hỏi kiểm tra | Ví dụ kiểm soát |
+| Risk point | Verification question | Control example |
 |---|---|---|
-| Input quyết định giá trị | Client có thể tự đặt amount, discount, owner hoặc recipient không? | Tính phía server, allowlist field và validation |
-| Authorization | Mỗi bước có kiểm tra function và object scope không? | Policy theo principal, action, object và tenant |
-| Approval | Người tạo có tự duyệt được không? Approval có gắn với đúng payload không? | Dual control và version-bound approval |
-| State transition | Có thể bỏ qua bước hoặc gọi action sai thứ tự không? | State machine và transition guard |
-| Replay/retry | Gửi lại request hoặc callback có tạo side effect lặp không? | Idempotency và deduplication |
-| Race condition | Hai request đồng thời có vượt hạn mức hoặc duyệt hai lần không? | Transaction, lock hoặc optimistic version |
-| Batch/bulk | Một request có thể tác động hàng nghìn object không? | Per-item authorization, quota và giới hạn batch |
-| External callback | Hệ thống có tin callback chưa xác minh không? | Signature verification, correlation và replay protection |
-| Async processing | Worker có giữ đúng tenant, actor và permission context không? | Trusted job metadata và service identity |
-| Notification | Có gửi sai audience hoặc lộ dữ liệu qua template không? | Recipient scope, preview, approval và send limit |
-| Recovery | Có thể khôi phục hoặc đính chính khi sai không? | Compensation, rollback hoặc manual recovery |
+| Value-determining inputs | Can the client set amount, discount, owner, or recipient? | Server-side calculation, field allowlist, and validation |
+| Authorization | Does each step check function and object scope? | Policy by principal, action, object, and tenant |
+| Approval | Can the creator self-approve? Is approval bound to the exact payload? | Dual control and version-bound approval |
+| State transition | Can steps be skipped or actions called out of order? | State machine and transition guards |
+| Replay/retry | Does resending a request or callback create repeated side effects? | Idempotency and deduplication |
+| Race condition | Can two concurrent requests exceed limits or double-approve? | Transactions, locks, or optimistic versioning |
+| Batch/bulk | Can one request affect thousands of objects? | Per-item authorization, quotas, and batch limits |
+| External callback | Does the system trust unverified callbacks? | Signature verification, correlation, and replay protection |
+| Async processing | Do workers preserve the right tenant, actor, and permission context? | Trusted job metadata and service identity |
+| Notification | Can it send to the wrong audience or leak data via templates? | Recipient scope, preview, approval, and send limits |
+| Recovery | Can it be restored or corrected when wrong? | Compensation, rollback, or manual recovery |
 
-Một workflow có thể có nhiều điểm yếu kết hợp. Ví dụ attacker sửa amount, gửi request lặp và khai thác race condition để tạo nhiều refund. Vì vậy, không nên chỉ kiểm tra từng endpoint một cách độc lập; hãy mô phỏng toàn bộ chuỗi thao tác.
+A workflow may have multiple combined weaknesses. For instance, an attacker modifies the amount, resends requests, and exploits a race condition to create multiple refunds. Therefore, do not test endpoints only in isolation; simulate the entire sequence of operations.
 
-## 9. Gắn kiểm soát bảo mật với mức tác động
+## 9. Aligning security controls with impact level
 
-Sau khi phân loại workflow, chọn kiểm soát tương ứng. Không phải mọi luồng đều cần dual control, nhưng mọi luồng có tác động cao cần có authorization, validation, kiểm soát trạng thái và bằng chứng vận hành phù hợp.
+After classifying workflows, select corresponding controls. Not every flow needs dual control, but every high-impact flow needs appropriate authorization, validation, state control, and operational evidence.
 
-| Kiểm soát | Khi nào cần đặc biệt chú ý |
+| Control | When to pay special attention |
 |---|---|
-| Function authorization | Action quản trị, tài chính, publish, export hoặc thay đổi quyền |
-| Object/tenant authorization | Mọi workflow thao tác trên dữ liệu thuộc user, tổ chức hoặc merchant |
-| Field allowlist | Update giá, số dư, owner, role, trạng thái hoặc thông tin nhận tiền |
-| State machine | Thanh toán, refund, phê duyệt, xuất bản, khóa/mở tài khoản |
-| Idempotency | Payment, refund, transfer, webhook, job và action có thể retry |
-| Dual control | Chuyển tiền lớn, thay đổi tài khoản nhận tiền, publish thông tin quan trọng |
-| Rate limit/quota | Gửi thông báo, export, batch, thử thanh toán hoặc action có thể tự động hóa |
-| Audit | Mọi thay đổi tài chính, quyền truy cập và quyết định có tác động cao |
-| Reconciliation | Giao dịch với provider hoặc hệ thống kế toán bên ngoài |
-| Alert/kill switch | Dấu hiệu gian lận, gửi nhầm hàng loạt hoặc sai lệch trạng thái |
+| Function authorization | Admin, financial, publish, export, or permission-changing actions |
+| Object/tenant authorization | Any workflow operating on data owned by a user, organization, or merchant |
+| Field allowlist | Updating prices, balances, owners, roles, states, or payout details |
+| State machine | Payments, refunds, approvals, publishing, locking/unlocking accounts |
+| Idempotency | Payments, refunds, transfers, webhooks, jobs, and retryable actions |
+| Dual control | Large transfers, changing payout accounts, publishing critical information |
+| Rate limit/quota | Sending notifications, exports, batches, payment attempts, or automatable actions |
+| Audit | All financial changes, access rights, and high-impact decisions |
+| Reconciliation | Transactions with external providers or accounting systems |
+| Alert/kill switch | Fraud indicators, accidental bulk sends, or state discrepancies |
 
-### 9.1. Xác minh dữ liệu ở từng bước
+### 9.1. Verifying data at every step
 
-Validation ở đầu workflow không đảm bảo dữ liệu vẫn hợp lệ khi thực thi. Giá, quyền, hạn mức, trạng thái hoặc quan hệ object có thể thay đổi trong lúc chờ phê duyệt hoặc xử lý bất đồng bộ.
+Validation at the start of a workflow does not guarantee data remains valid at execution time. Prices, permissions, limits, states, or object relationships can change while awaiting approval or during asynchronous processing.
 
-Với action nhạy cảm, cần kiểm tra lại những điều kiện quan trọng ngay trước side effect. Nếu payload đã được duyệt thay đổi, yêu cầu có thể phải quay lại bước review. Nếu quyền bị thu hồi trong thời gian chờ, worker cần tuân theo chính sách hiệu lực đã định nghĩa.
+For sensitive actions, re-verify critical conditions right before side effects. If an approved payload changed, the request may need to return to review. If permissions were revoked while waiting, the worker must follow the defined validity policy.
 
-### 9.2. Phân quyền service-to-service
+### 9.2. Service-to-service authorization
 
-Workflow thường chuyển từ request của user sang service account hoặc worker. Cần giữ được thông tin ai khởi tạo và service nào thực hiện:
+Workflows often transition from a user request to a service account or worker. Preserve information on who initiated and which service executes:
 
-- User hoặc actor ban đầu được ghi trong audit metadata.
-- Service identity chỉ có permission cần cho nhiệm vụ.
-- Tenant context được truyền qua kênh tin cậy.
-- Consumer xác minh event đến từ producer hợp lệ.
-- Không dùng credential quản trị toàn hệ thống cho mọi worker.
+- Original user or actor is recorded in audit metadata.
+- Service identity only holds permissions needed for its task.
+- Tenant context is passed over a trusted channel.
+- Consumers verify events originate from a valid producer.
+- Do not use system-wide admin credentials for every worker.
 
-Nếu worker thực hiện action thay mặt user, cần xác định policy được đánh giá tại thời điểm enqueue, thời điểm thực thi hay cả hai. Đối với action tài chính hoặc quyền lợi quan trọng, thường cần kiểm tra lại các điều kiện có thể thay đổi trước khi thực hiện side effect.
+If a worker performs an action on behalf of a user, define whether policy is evaluated at enqueue time, execution time, or both. For financial or high-entitlement actions, conditions that can change typically need re-checking before performing side effects.
 
-## 10. Thiết kế xử lý lỗi và khôi phục
+## 10. Designing error handling and recovery
 
-Workflow có tác động cao cần định nghĩa rõ trạng thái khi một bước thành công nhưng bước kế tiếp thất bại. Không thể giả định toàn bộ chuỗi nhiều service cùng commit hoặc rollback như một database transaction.
+High-impact workflows need clearly defined states when one step succeeds but the next fails. You cannot assume an entire multi-service chain commits or rolls back like a single database transaction.
 
-Các chiến lược thường dùng:
+Common strategies:
 
-- **Database transaction:** giữ các thay đổi nội bộ liên quan trong cùng transaction.
-- **Transactional outbox:** ghi event cần phát trong cùng transaction với thay đổi dữ liệu, sau đó publisher gửi event.
-- **Inbox/deduplication:** ghi nhận event đã xử lý để chống callback hoặc message trùng.
-- **Saga/compensation:** xác định hành động bù khi một bước phân tán thất bại.
-- **Reconciliation:** so sánh trạng thái nội bộ với provider hoặc hệ thống kế toán để phát hiện lệch.
-- **Manual review:** chuyển sang trạng thái chờ người xử lý khi kết quả không xác định hoặc vượt ngưỡng rủi ro.
+- **Database transaction:** keep related internal changes in the same transaction.
+- **Transactional outbox:** write events to emit in the same transaction as data changes, then a publisher dispatches events.
+- **Inbox/deduplication:** record processed events to prevent duplicate callbacks or messages.
+- **Saga/compensation:** define compensating actions when a distributed step fails.
+- **Reconciliation:** compare internal state with providers or accounting systems to detect discrepancies.
+- **Manual review:** transition to a pending human-handling state when the outcome is indeterminate or exceeds risk thresholds.
 
-Ví dụ payment provider đã capture tiền nhưng service nội bộ timeout trước khi ghi nhận. Không nên tự động tạo payment mới hoặc báo khách hàng thanh toán thất bại ngay. Hệ thống cần tra cứu operation theo mã tham chiếu, đối soát trạng thái và hoàn tất hoặc bù trừ theo quy trình.
+For example, a payment provider captured funds, but the internal service timed out before recording it. Do not automatically create a new payment or immediately tell the customer the payment failed. The system must look up the operation by reference code, reconcile state, and complete or compensate per procedure.
 
-Với workflow công khai nội dung hoặc gửi thông báo, khả năng rollback có giới hạn. Có thể unpublish, gửi đính chính hoặc thông báo thu hồi, nhưng không thể bảo đảm mọi người đã xem nội dung cũ sẽ quên nó. Vì vậy, bước review trước khi công bố và khả năng dừng sớm đặc biệt quan trọng.
+For content publishing or notification workflows, rollback capability is limited. You can unpublish, issue corrections, or send retractions, but you cannot guarantee everyone who saw the old content will forget it. Therefore, pre-publication review steps and early-stop capabilities are especially critical.
 
-## 11. Kiểm thử workflow có tác động cao
+## 11. Testing high-impact workflows
 
-Kiểm thử cần đi theo chuỗi nghiệp vụ và các biến thể lỗi, không chỉ kiểm tra status code của endpoint đầu tiên.
+Testing must follow business sequences and failure variants, not just check the status code of the first endpoint.
 
-### 11.1. Kiểm thử luồng hợp lệ và luồng bị từ chối
+### 11.1. Testing valid and rejected flows
 
-Với mỗi workflow, cần có:
+For each workflow, include:
 
-- Actor đúng quyền, object đúng phạm vi và trạng thái hợp lệ.
-- Actor thiếu function permission.
-- Actor có function permission nhưng không có quyền trên object.
-- Tenant khác hoặc object lồng nhau ngoài phạm vi.
-- Field nhạy cảm bị gửi thêm hoặc giá trị tài chính bị thay đổi.
-- State transition sai thứ tự.
-- Approval bởi chính người tạo khi policy cấm.
-- Callback không có chữ ký hợp lệ hoặc sai correlation.
+- Actor with proper permissions, proper object scope, and valid state.
+- Actor lacking function permission.
+- Actor with function permission but lacking permission on the object.
+- Different tenant or out-of-scope nested objects.
+- Added sensitive fields or altered financial values.
+- Out-of-order state transitions.
+- Self-approval by the creator when policy prohibits it.
+- Callbacks without valid signatures or with mismatched correlation.
 
-### 11.2. Kiểm thử retry, concurrency và failure
+### 11.2. Testing retries, concurrency, and failures
 
-Thử:
+Test:
 
-- Gửi cùng request nhiều lần với cùng idempotency key.
-- Dùng cùng key nhưng payload khác.
-- Gửi callback hoặc message trùng.
-- Gửi hai request đồng thời khi hạn mức gần cạn.
-- Timeout sau khi provider đã thực hiện side effect.
-- Worker crash sau khi ghi dữ liệu nhưng trước khi acknowledge message.
-- Dependency không khả dụng hoặc trả kết quả không xác định.
-- Hủy hoặc thay đổi quyền trong khi job đang chờ.
+- Sending the same request multiple times with the same idempotency key.
+- Using the same key with a different payload.
+- Sending duplicate callbacks or messages.
+- Sending two concurrent requests when a limit is nearly exhausted.
+- Timeout after the provider has executed the side effect.
+- Worker crashing after writing data but before acknowledging the message.
+- Dependency unavailable or returning an indeterminate result.
+- Revoking or changing permissions while a job is queued.
 
-Kết quả phải bảo đảm không có thanh toán/refund lặp, không vượt hạn mức, không bỏ qua approval và không để dữ liệu nội bộ lệch mà không có cơ chế phát hiện.
+Results must ensure no duplicate payments/refunds, no exceeded limits, no bypassed approvals, and no undetected internal data discrepancies.
 
-### 11.3. Kiểm thử tác động danh tiếng
+### 11.3. Testing reputational impact
 
-Với workflow publish hoặc gửi thông báo, cần thử:
+For publishing or notification workflows, test:
 
-- User không có quyền publish nhưng có quyền soạn draft.
-- Nội dung thay đổi sau khi được duyệt.
-- Audience chứa người nhận ngoài tenant.
-- Template render dữ liệu nhạy cảm hoặc sai người nhận.
-- Gửi hàng loạt bị pause giữa chừng.
-- Nội dung đã công khai cần unpublish hoặc đính chính.
-- Một nhân viên tự duyệt nội dung do chính mình tạo khi policy yêu cầu người duyệt độc lập.
+- User without publish permission but with draft permission.
+- Content modified after approval.
+- Audience containing recipients outside the tenant.
+- Templates rendering sensitive data or wrong recipients.
+- Bulk send paused mid-way.
+- Published content needing unpublishing or correction.
+- An employee self-approving content they created when policy requires an independent approver.
 
-### 11.4. Test end-to-end và bằng chứng
+### 11.4. End-to-end testing and evidence
 
-Test end-to-end nên kiểm tra cả trạng thái cuối, ledger/audit event, notification, job và dữ liệu ở hệ thống phụ thuộc. Chỉ thấy API trả 200 hoặc 202 không chứng minh workflow hoàn tất đúng.
+End-to-end tests should verify final state, ledger/audit events, notifications, jobs, and data in dependent systems. Seeing an API return 200 or 202 alone does not prove the workflow completed correctly.
 
-Lưu lại request ID, operation ID, trace ID, trạng thái trước/sau và audit event trong môi trường test. Dữ liệu kiểm thử không nên dùng credential hoặc thông tin cá nhân thật.
+Retain request IDs, operation IDs, trace IDs, before/after states, and audit events in test environments. Test data should not use real credentials or real personal information.
 
-## 12. Giám sát và cảnh báo theo workflow
+## 12. Workflow-level monitoring and alerting
 
-Log theo endpoint hữu ích nhưng chưa đủ để hiểu một nghiệp vụ kéo dài qua nhiều service. Nên gắn operation ID hoặc workflow ID xuyên suốt request, event, job và callback.
+Endpoint-level logs are useful, but insufficient to understand a business process spanning multiple services. Attach an operation ID or workflow ID across requests, events, jobs, and callbacks.
 
-Các tín hiệu nên theo dõi:
+Signals to monitor:
 
-- Số lượng payment, refund, transfer hoặc adjustment theo tenant và thời gian.
-- Tỷ lệ action bị từ chối, vượt hạn mức hoặc chuyển sang manual review.
-- Số lần callback trùng, signature invalid hoặc correlation mismatch.
-- Tỷ lệ payment/refund không khớp khi đối soát.
-- Số lần thay đổi tài khoản nhận tiền, role hoặc thông tin khôi phục.
-- Số lượng nội dung được publish, unpublish hoặc chỉnh sửa sau publish.
-- Số người nhận, tốc độ gửi và tỷ lệ lỗi của notification campaign.
-- Job chạy quá lâu, retry nhiều lần hoặc stuck ở trạng thái trung gian.
+- Volume of payments, refunds, transfers, or adjustments by tenant and time.
+- Rate of rejected actions, limit breaches, or escalations to manual review.
+- Count of duplicate callbacks, invalid signatures, or correlation mismatches.
+- Rate of mismatched payments/refunds during reconciliation.
+- Frequency of changes to payout accounts, roles, or recovery details.
+- Volume of published, unpublished, or post-publish edited content.
+- Recipient count, send rate, and error rate of notification campaigns.
+- Jobs running too long, retrying repeatedly, or stuck in intermediate states.
 
-Audit cần ghi actor, action, object, tenant, thời điểm, kết quả và lý do theo chính sách dữ liệu. Không ghi token, secret, thông tin thẻ đầy đủ hoặc toàn bộ payload nhạy cảm. Metric label nên dùng endpoint template, action và nhóm rủi ro thay vì ID tùy ý có cardinality cao.
+Audits must record actor, action, object, tenant, timestamp, outcome, and reason per data policy. Do not log tokens, secrets, full card details, or entire sensitive payloads. Metric labels should use endpoint templates, actions, and risk categories rather than arbitrary high-cardinality IDs.
 
-Với workflow quan trọng, cần cảnh báo theo bất thường so với baseline và ngưỡng nghiệp vụ. Ví dụ số refund tăng đột biến, nhiều lần thay đổi tài khoản nhận tiền, số lượng thông báo vượt mức dự kiến hoặc một service account bắt đầu gọi chức năng ngoài phạm vi bình thường.
+For critical workflows, alert on anomalies relative to baselines and business thresholds. For example, a sudden spike in refunds, multiple payout account changes, notification volume exceeding expectations, or a service account calling functions outside its normal scope.
 
-## 13. Ví dụ: lập bản đồ workflow thay đổi tài khoản nhận tiền
+## 13. Example: mapping a payout account change workflow
 
-Giả sử một tổ chức cho phép merchant thay đổi tài khoản ngân hàng nhận settlement. Đây là workflow có tác động tài chính trực tiếp và có thể bị khai thác để chuyển tiền sang tài khoản của kẻ tấn công.
+Suppose an organization allows merchants to change the bank account receiving settlements. This workflow has direct financial impact and can be exploited to divert funds to an attacker's account.
 
-| Bước | Hành động | Kiểm soát cần có |
+| Step | Action | Required controls |
 |---|---|---|
-| 1 | Merchant yêu cầu thay đổi tài khoản | Xác thực mạnh, function permission và tenant/object scope |
-| 2 | Nhập thông tin tài khoản mới | Validation, chuẩn hóa và kiểm tra định dạng |
-| 3 | Xác minh quyền kiểm soát tài khoản | Quy trình xác minh độc lập với dữ liệu do client gửi |
-| 4 | Gửi yêu cầu phê duyệt | Tách người tạo và người duyệt khi chính sách yêu cầu |
-| 5 | Người có thẩm quyền duyệt | Approval gắn với payload/version cụ thể |
-| 6 | Cập nhật thông tin settlement | Transaction, audit và kiểm soát concurrency |
-| 7 | Đồng bộ với provider | Service identity tối thiểu, idempotency và correlation ID |
-| 8 | Thông báo và theo dõi | Gửi cảnh báo qua kênh đã đăng ký, giám sát thay đổi bất thường |
+| 1 | Merchant requests account change | Strong authentication, function permission, and tenant/object scope |
+| 2 | Enter new account details | Validation, normalization, and format checks |
+| 3 | Verify account control | Verification process independent of client-sent data |
+| 4 | Submit approval request | Separation between creator and approver when policy requires |
+| 5 | Authorized person approves | Approval bound to specific payload/version |
+| 6 | Update settlement details | Transaction, audit, and concurrency control |
+| 7 | Sync with provider | Least-privilege service identity, idempotency, and correlation ID |
+| 8 | Notify and monitor | Send alerts via registered channels, monitor abnormal changes |
 
-Các test quan trọng:
+Key tests:
 
-- User không thuộc merchant không thể khởi tạo thay đổi.
-- Nhân viên không có permission không thể duyệt.
-- Người tạo không thể tự duyệt nếu policy cấm.
-- Thay đổi payload sau khi duyệt làm approval mất hiệu lực.
-- Retry không cập nhật provider nhiều lần.
-- Callback giả hoặc callback của merchant khác bị từ chối.
-- Nếu provider cập nhật thành công nhưng hệ thống nội bộ lỗi, reconciliation có thể khôi phục trạng thái.
+- Users not belonging to the merchant cannot initiate changes.
+- Employees without permission cannot approve.
+- Creators cannot self-approve if policy prohibits it.
+- Changing the payload after approval invalidates the approval.
+- Retries do not update the provider multiple times.
+- Forged callbacks or another merchant's callbacks are rejected.
+- If the provider updates successfully but the internal system fails, reconciliation can restore state.
 
-Ví dụ này cho thấy một workflow quan trọng thường cần nhiều lớp bảo vệ. Chỉ kiểm tra đăng nhập hoặc chỉ xác minh định dạng số tài khoản không đủ để bảo đảm tiền được chuyển đúng người nhận.
+This example shows that a critical workflow often needs multiple layers of defense. Merely checking login or validating bank account number format is not enough to ensure money reaches the right recipient.
 
-## 14. Checklist nhận diện workflow trước khi phát hành
+## 14. Pre-release workflow identification checklist
 
-- [ ] Đã lập danh sách workflow từ endpoint, event, job, webhook và công cụ nội bộ.
-- [ ] Mỗi workflow có owner nghiệp vụ và owner kỹ thuật.
-- [ ] Đã xác định trigger, actor, tenant, object, dữ liệu và side effect.
-- [ ] Đã phân loại tác động tài chính, danh tiếng, quyền lợi, riêng tư và nghĩa vụ pháp lý.
-- [ ] Đã đánh giá quy mô, khả năng lặp, phạm vi ảnh hưởng và khả năng đảo ngược.
-- [ ] Đã vẽ luồng từ request đến event, worker, provider và kết quả cuối.
-- [ ] Trust boundary và nguồn dữ liệu tin cậy được đánh dấu rõ.
-- [ ] State transition và điều kiện cho phép từng action được định nghĩa.
-- [ ] Giá trị tài chính và quyền lợi được tính/kiểm tra phía server.
-- [ ] Function, object, tenant và field authorization được áp dụng ở đúng bước.
-- [ ] Workflow có side effect hỗ trợ idempotency, retry an toàn và deduplication.
-- [ ] Thao tác rủi ro cao có approval, dual control hoặc hạn mức phù hợp.
-- [ ] Có phương án compensation, reconciliation hoặc manual review khi thất bại.
-- [ ] Audit, operation ID, metric và cảnh báo theo workflow đã được xác định.
-- [ ] Có test end-to-end cho luồng hợp lệ, thiếu quyền, replay, concurrency và lỗi dependency.
-- [ ] Workflow công khai hoặc gửi thông báo có preview, approval, giới hạn audience và khả năng dừng/đính chính.
+- [ ] Inventoried workflows from endpoints, events, jobs, webhooks, and internal tools.
+- [ ] Each workflow has a business owner and technical owner.
+- [ ] Identified triggers, actors, tenants, objects, data, and side effects.
+- [ ] Classified financial, reputational, entitlement, privacy, and legal impacts.
+- [ ] Assessed scale, repeatability, blast radius, and reversibility.
+- [ ] Diagrammed the flow from request to events, workers, providers, and final outcome.
+- [ ] Trust boundaries and trusted data sources are clearly marked.
+- [ ] State transitions and allowed conditions per action are defined.
+- [ ] Financial values and entitlements are calculated/verified server-side.
+- [ ] Function, object, tenant, and field authorization are enforced at the right steps.
+- [ ] Workflows with side effects support idempotency, safe retries, and deduplication.
+- [ ] High-risk operations have appropriate approvals, dual control, or thresholds.
+- [ ] Compensation, reconciliation, or manual review plans exist for failures.
+- [ ] Workflow-level auditing, operation IDs, metrics, and alerts are defined.
+- [ ] End-to-end tests cover valid flows, missing permissions, replay, concurrency, and dependency failures.
+- [ ] Public or notification workflows have previews, approvals, audience limits, and stop/correction capabilities.
 
-Nhận diện workflow có tác động tài chính hoặc danh tiếng là bước nền tảng để phân bổ kiểm soát bảo mật đúng chỗ. Khi nhóm nhìn được toàn bộ chuỗi từ trigger đến side effect và hậu quả cuối cùng, họ có thể ưu tiên authorization, approval, idempotency, audit, đối soát và khả năng khôi phục theo rủi ro nghiệp vụ thực tế.
+Identifying workflows with financial or reputational impact is the foundational step to placing security controls in the right spots. When a team sees the entire chain from trigger to side effects and final consequences, they can prioritize authorization, approvals, idempotency, auditing, reconciliation, and recovery capabilities according to real business risk.

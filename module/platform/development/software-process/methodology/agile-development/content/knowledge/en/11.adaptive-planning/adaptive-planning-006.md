@@ -1,664 +1,664 @@
-# Xác định mục tiêu ngắn hạn cùng phần giá trị có thể bàn giao
+# Defining Short-Term Goals and Deliverable Slices of Value
 
-## 1. Vì sao kế hoạch Agile bắt đầu từ mục tiêu và giá trị?
+## 1. Why Does Agile Planning Start with Goals and Value?
 
-Trong phát triển phần mềm, kế hoạch dài hạn thường chứa nhiều giả định về nhu cầu, công nghệ, năng lực và sự phụ thuộc giữa các nhóm. Một số giả định chỉ được kiểm chứng khi người dùng thực sự thao tác với sản phẩm. Vì vậy, Agile khuyến khích **lập kế hoạch theo các khoảng thời gian gần, giao phần sản phẩm dùng được, nhận phản hồi và điều chỉnh bước tiếp theo**.
+In software development, long-term plans often contain many assumptions about demand, technology, capacity, and cross-team dependencies. Some assumptions can only be validated when users actually interact with the product. Therefore, Agile encourages **planning over near-term horizons, delivering usable product increments, gathering feedback, and adjusting next steps**.
 
-Điều này không có nghĩa là làm việc không có kế hoạch. Nhóm vẫn cần biết đang hướng tới đâu, điều gì đáng ưu tiên, công việc nào có thể hoàn tất và đâu là các ràng buộc về chất lượng. Khác biệt nằm ở việc **mục tiêu định hướng cách lựa chọn công việc**, còn kế hoạch thực hiện được cập nhật theo thông tin mới.
+This does not mean working without a plan. A team still needs to know where it is heading, what is worth prioritizing, what work can finish, and which quality constraints apply. The difference is that **goals guide work selection**, while execution plans update with new information.
 
-Ví dụ, một nhóm đang xây nền tảng học trực tuyến có thể nhận một danh sách yêu cầu:
+For example, a team building an online learning platform might receive a list of requests:
 
-- Thiết kế lại trang khóa học.
-- Thêm API đăng ký.
-- Tạo bảng lưu đăng ký.
-- Gửi email xác nhận.
-- Làm dashboard cho quản trị viên.
+- Redesign the course page.
+- Add an enrollment API.
+- Create an enrollment database table.
+- Send confirmation emails.
+- Build an admin dashboard.
 
-Danh sách trên mô tả **công việc**. Nó chưa trả lời câu hỏi người dùng sẽ nhận được điều gì sau giai đoạn sắp tới. Nếu nhóm hoàn tất ba trong năm việc nhưng học viên vẫn không thể đăng ký một khóa học, rất khó chứng minh sản phẩm đã tiến gần hơn tới kết quả mong muốn.
+That list describes **tasks**. It does not answer what users will gain after the coming cycle. If the team finishes three of the five tasks yet learners still cannot enroll in a course, it is hard to prove the product moved closer to its desired outcome.
 
-Một mục tiêu ngắn hạn hữu ích hơn có thể là:
+A more useful short-term goal would be:
 
-> Trong hai tuần tới, tạo được luồng đăng ký khóa học miễn phí từ đầu đến cuối cho nhóm học viên thử nghiệm, để họ có thể chọn khóa còn chỗ, đăng ký và nhận xác nhận đáng tin cậy.
+> Over the next two weeks, build an end-to-end free-course enrollment flow for a trial learner group so they can pick an open course, enroll, and receive reliable confirmation.
 
-Mục tiêu này giúp nhóm chọn **lát cắt giá trị** phù hợp, thay vì đánh giá tiến độ chỉ bằng số việc đã hoàn thành.
+This goal helps the team choose an appropriate **value slice**, rather than measuring progress purely by task count.
 
-Trong module **AGILE_DEVELOPMENT**, năng lực xác định mục tiêu ngắn hạn kết nối trực tiếp với user story, Product Backlog, Scrum, Kanban, các thực hành kỹ thuật của XP và đo lường luồng công việc. Mọi phương pháp đều cần một cách hiểu rõ ràng về **giá trị sẽ được tạo ra và bằng chứng xác nhận giá trị đó**.
+In the **AGILE_DEVELOPMENT** module, defining short-term goals connects directly to user stories, the Product Backlog, Scrum, Kanban, XP technical practices, and workflow measurement. Every approach relies on a clear shared view of **the value to create and the evidence confirming that value**.
 
-## 2. Phân biệt mục tiêu, kết quả, đầu ra và công việc
+## 2. Distinguishing Goals, Outcomes, Outputs, and Tasks
 
-Bốn khái niệm này liên quan nhưng không thể thay thế nhau:
+These four concepts are related but not interchangeable:
 
-| Khái niệm | Câu hỏi | Ví dụ với đăng ký khóa học |
+| Concept | Question | Example in Course Enrollment |
 | --- | --- | --- |
-| **Mục tiêu (goal)** | Nhóm muốn thay đổi điều gì trong một khoảng thời gian? | Giúp học viên thử nghiệm tự đăng ký được khóa học miễn phí. |
-| **Kết quả (outcome)** | Khi dùng sản phẩm, hành vi/lợi ích thực tế thay đổi ra sao? | Học viên hoàn tất đăng ký mà không cần nhờ nhân viên. |
-| **Đầu ra/phần bàn giao (output/increment)** | Sản phẩm có thêm khả năng hoạt động nào? | Luồng xem chỗ trống → đăng ký → lưu kết quả → xác nhận. |
-| **Công việc (activity/task)** | Nhóm phải thực hiện những gì? | Viết API, cập nhật giao diện, xử lý giao dịch dữ liệu, viết test. |
+| **Goal** | What change does the team want to achieve in a given timeframe? | Enable trial learners to self-enroll in free courses. |
+| **Outcome** | When using the product, how do real user behaviors/benefits change? | Learners finish enrollment without asking staff for help. |
+| **Output / increment** | What new working capability does the product gain? | Flow to view open seats → enroll → persist result → confirm. |
+| **Activity / task** | What work must the team perform? | Write API, update UI, handle DB transactions, write tests. |
 
-**Mục tiêu không phải danh sách tác vụ.** Câu “hoàn thành 8 ticket” không cho biết 8 ticket ấy có góp phần giải quyết vấn đề người dùng hay không. Câu “tăng 20% số học viên đăng ký thành công” là một mục tiêu kết quả có thể đo, nhưng nhóm cần có số liệu nền, khoảng thời gian, phạm vi thử nghiệm và khả năng tác động thực tế trước khi xem đó là một cam kết hợp lý.
+**A goal is not a task list.** Saying "finish 8 tickets" does not indicate whether those 8 tickets help solve a user problem. Saying "increase successful learner enrollments by 20%" is a measurable outcome target, yet the team needs baseline data, a timeframe, trial scope, and realistic influence before treating it as a fair commitment.
 
-Một cách biểu đạt đầy đủ gồm:
+A complete framing includes:
 
-1. **Mục đích:** vấn đề và đối tượng cụ thể.
-2. **Kết quả kỳ vọng:** điều người dùng có thể làm tốt hơn.
-3. **Phần có thể bàn giao:** hành vi sản phẩm đủ hoàn chỉnh để dùng hoặc kiểm chứng.
-4. **Bằng chứng:** tiêu chí chấp nhận, test và tín hiệu sử dụng.
-5. **Giới hạn:** thời gian, phạm vi người dùng, chất lượng và phụ thuộc.
+1. **Purpose:** specific problem and audience.
+2. **Expected outcome:** what users can do better.
+3. **Deliverable part:** product behavior complete enough to use or validate.
+4. **Evidence:** acceptance criteria, tests, and usage signals.
+5. **Boundaries:** timeframe, user scope, quality, and dependencies.
 
-Không phải mọi kết quả sử dụng đều xuất hiện ngay khi phần mềm được hoàn tất. Nhóm có thể **cam kết chất lượng và phần sản phẩm nằm trong quyền kiểm soát**, đồng thời xem những chỉ số hành vi người dùng là **giả thuyết cần đo**, tránh hứa một kết quả chịu ảnh hưởng lớn từ tiếp thị, mùa vụ hoặc yếu tố ngoài sản phẩm.
+Not all usage outcomes appear the instant software finishes. Teams can **commit to quality and product scope within their control**, while treating user behavioral metrics as **hypotheses to measure**—avoiding promises heavily shaped by marketing, seasonality, or external factors.
 
-### 2.1. Mục tiêu tốt định hướng lựa chọn, không khóa cứng giải pháp
+### 2.1. Good Goals Guide Choices Without Locking Solutions
 
-So sánh:
+Compare:
 
-> “Hoàn thành trang đăng ký mới bằng framework X, xây ba API và chuyển dữ liệu sang bảng Y.”
+> "Finish new enrollment page with framework X, build three APIs, and migrate data to table Y."
 
-với:
+versus:
 
-> “Học viên thử nghiệm có thể hoàn tất đăng ký khóa còn chỗ trên web và biết chắc kết quả đã được ghi nhận.”
+> "Trial learners can complete enrollment for an open course on the web and know for certain their result was saved."
 
-Ví dụ thứ nhất cố định cách triển khai. Ví dụ thứ hai cho phép nhóm cùng Product Owner tìm ra cách tạo giá trị trong các ràng buộc đã biết. Nếu kiến trúc hiện tại đã có API phù hợp, nhóm có thể dùng lại thay vì xây một API mới chỉ để đúng kế hoạch ban đầu.
+The first locks down implementation details. The second lets the team work with the Product Owner to find ways to deliver value within known constraints. If existing architecture already offers a suitable API, the team can reuse it rather than building a new API just to match an initial plan.
 
-Mục tiêu vẫn phải nêu rõ **giới hạn bắt buộc**. Ví dụ, không được tạo đăng ký trùng, không lộ dữ liệu học viên, không bỏ qua kiểm thử tích hợp cần thiết hoặc thay đổi hợp đồng API chung mà không phối hợp với chủ sở hữu.
+The goal must still state **mandatory boundaries**. For example: no duplicate enrollments, no leaking learner data, no skipping essential integration tests, and no breaking shared API contracts without coordinating with owners.
 
-### 2.2. Mục tiêu là định hướng; tiêu chí hoàn tất là cơ chế kiểm chứng
+### 2.2. Goals Provide Direction; Completion Criteria Provide Verification
 
-Hai câu hỏi khác nhau:
+Two distinct questions:
 
-- **Đã đạt mục tiêu chưa?** Học viên trong phạm vi thử nghiệm có thể tự đăng ký hợp lệ không?
-- **Increment đã Done chưa?** Những phần sản phẩm được tuyên bố hoàn tất đã đáp ứng Definition of Done chưa?
+- **Was the goal achieved?** Can learners in the trial scope self-enroll validly?
+- **Is the Increment Done?** Do product parts declared finished satisfy the Definition of Done?
 
-Nhóm có thể tạo một Increment đáp ứng DoD nhưng giả thuyết sản phẩm chưa được xác nhận vì chưa đủ người dùng thử. Điều này không biến Increment thành “chưa hoàn tất kỹ thuật”, nhưng nhắc nhóm rằng **việc giao sản phẩm và việc chứng minh kết quả sử dụng là hai bước khác nhau**.
+A team can produce an Increment meeting DoD while the product hypothesis remains unconfirmed because too few users tried it. This does not make the Increment "technically unfinished," yet reminds the team that **delivering software and proving usage outcomes are two separate steps**.
 
-## 3. Chọn khung thời gian gần mà vẫn giữ định hướng dài hạn
+## 3. Choosing a Near-Term Timeframe While Keeping Long-Term Direction
 
-Kế hoạch thích ứng thường có nhiều tầng, mỗi tầng mang độ chi tiết và mức chắc chắn khác nhau:
+Adaptive planning usually spans multiple levels, each with different detail and certainty:
 
-| Tầm nhìn kế hoạch | Nội dung nên làm rõ | Mức độ chi tiết phù hợp |
+| Planning Horizon | What to Clarify | Appropriate Detail Level |
 | --- | --- | --- |
-| **Tầm nhìn/chiến lược** | Sản phẩm phục vụ ai, giải quyết vấn đề gì và có giá trị dài hạn nào? | Định hướng rộng; xem lại khi bối cảnh thay đổi. |
-| **Mục tiêu sản phẩm** | Năng lực/kết quả trung hạn cần đạt để tiến đến tầm nhìn? | Mục tiêu rõ; nhiều lựa chọn giải pháp còn mở. |
-| **Mục tiêu ngắn hạn** | Trong vòng làm việc gần, phần thay đổi có ích nào cần hoàn tất hoặc kiểm chứng? | Cụ thể đủ để chọn backlog và đo kết quả. |
-| **Kế hoạch thực hiện gần** | Hạng mục nào, thứ tự nào, ai phối hợp và phụ thuộc gì? | Chi tiết hơn, được cập nhật khi học thêm. |
-| **Điều chỉnh hằng ngày/liên tục** | Đang mắc ở đâu, điều gì cần làm tiếp để đạt mục tiêu? | Dựa trên tình trạng thực tế và dòng công việc. |
+| **Vision / strategy** | Who does the product serve, what problem does it solve, and what long-term value? | Broad direction; revisited when context shifts. |
+| **Product goal** | Medium-term capability/outcome needed to move toward the vision? | Clear target; multiple solution paths stay open. |
+| **Short-term goal** | Within the near work cycle, what useful change should be finished or validated? | Concrete enough to select backlog items and measure results. |
+| **Near-term execution plan** | Which items, in what order, who coordinates, and what dependencies? | More detailed, updated as learning grows. |
+| **Daily / continuous adjustment** | Where are things stuck, and what next step achieves the goal? | Based on current reality and workflow. |
 
-Trong Scrum, **Product Goal** là cam kết gắn với Product Backlog, còn **Sprint Goal** là cam kết gắn với Sprint Backlog. Trong Kanban, nhóm có thể sử dụng mục tiêu dịch vụ/sản phẩm ngắn hạn cùng chính sách nhận việc và nhịp xem xét, mà không cần một Sprint cố định.
+In Scrum, the **Product Goal** is the commitment tied to the Product Backlog, and the **Sprint Goal** is the commitment tied to the Sprint Backlog. In Kanban, teams can use short-term service/product goals paired with intake policies and review cadences without requiring a fixed Sprint.
 
-**Không có một độ dài đúng cho mọi mục tiêu ngắn hạn.** Hai tuần có thể phù hợp cho một nhóm với khả năng tích hợp và nhận phản hồi thường xuyên; nhóm khác có thể chọn nhịp một tuần hoặc một vài ngày cho thử nghiệm. Nếu dùng Scrum, Sprint có độ dài cố định **tối đa một tháng**. Một vòng lặp ngắn có ích khi nhóm có năng lực hoàn tất và kiểm chứng được điều gì đó, thay vì chỉ tăng số cuộc họp.
+**There is no single right length for every short-term goal.** Two weeks may suit a team able to integrate and gather feedback regularly; another team may choose one week or a few days for an experiment. If using Scrum, a Sprint has a fixed length of **one month or less**. Short cycles help when a team can complete and validate something, rather than simply multiplying meetings.
 
-### 3.1. Rolling-wave planning: lập kế hoạch gần chi tiết hơn xa
+### 3.1. Rolling-Wave Planning: More Detail Near, Less Detail Far
 
-Thay vì dự đoán mọi hạng mục trong sáu tháng tới ở cùng độ chi tiết, nhóm có thể:
+Instead of predicting every item over the next six months at equal granularity, a team can:
 
-1. Giữ mục tiêu sản phẩm và các cột mốc bắt buộc ở mức rõ ràng.
-2. Làm rõ các hạng mục có khả năng được thực hiện sớm.
-3. Chia nhỏ phần lớn hoặc nhiều rủi ro trước khi bắt đầu.
-4. Dựa vào kết quả mỗi lần giao để điều chỉnh thứ tự và mức chi tiết của các hạng mục tiếp theo.
+1. Keep the product goal and mandatory milestones clear.
+2. Clarify items likely to be executed soon.
+3. Break down large or risky parts before starting.
+4. Use results from each delivery to adjust the order and detail of upcoming items.
 
-Cách này đôi khi gọi là **rolling-wave planning**. Điểm cốt lõi là mức chi tiết tăng lên khi thời điểm quyết định đến gần và thông tin đáng tin cậy hơn.
+This is often called **rolling-wave planning**. The core idea is increasing detail as decision time nears and information grows more reliable.
 
-## 4. Cách viết mục tiêu ngắn hạn có thể hành động
+## 4. How to Write Actionable Short-Term Goals
 
-Một mẫu đơn giản:
+A simple template:
 
-> Trong **[khoảng thời gian/nhịp làm việc]**, nhóm hướng tới **[kết quả có ích cho đối tượng cụ thể]** bằng cách bàn giao hoặc kiểm chứng **[khả năng sản phẩm cụ thể]**, với **[bằng chứng thành công]** và **[ràng buộc không thể bỏ qua]**.
+> Within **[timeframe/work cadence]**, the team aims for **[useful outcome for a specific audience]** by delivering or validating **[concrete product capability]**, with **[success evidence]** and **[non-negotiable constraints]**.
 
-**Ví dụ:**
+**Example:**
 
-> Trong vòng làm việc hai tuần, giúp học viên thử nghiệm tự đăng ký một khóa học miễn phí còn chỗ và nhận xác nhận. Nhóm dự kiến giao lát cắt từ giao diện đến dữ liệu, kiểm thử đăng ký lặp và tranh chấp chỗ cuối; đo tỷ lệ hoàn tất cùng phản hồi về sự dễ hiểu của trạng thái đăng ký.
+> Within a two-week work cycle, enable trial learners to self-enroll in an open free course and receive confirmation. The team expects to deliver an end-to-end UI-to-data slice, test duplicate enrollments and last-seat contention, and measure completion rate alongside feedback on enrollment-status clarity.
 
-Mẫu không bắt buộc mọi mục tiêu phải có một con số. Một mục tiêu như **“cho phép nhân viên hỗ trợ tra cứu tình trạng đăng ký đúng quyền, không cần truy cập trực tiếp cơ sở dữ liệu”** vẫn có thể được kiểm chứng bằng tình huống sử dụng rõ ràng.
+The template does not force every goal to contain a numeric metric. A goal like **"let support staff look up enrollment status with proper permissions without direct database access"** can still be verified through clear usage scenarios.
 
-### 4.1. Năm phép thử cho mục tiêu
+### 4.1. Five Tests for a Goal
 
-| Phép thử | Câu hỏi | Dấu hiệu cần sửa |
+| Test | Question | Sign It Needs Revision |
 | --- | --- | --- |
-| **Gắn với giá trị** | Ai sẽ được lợi và vì sao? | Mục tiêu chỉ liệt kê công việc kỹ thuật. |
-| **Có trọng tâm** | Nhóm có thể giải thích một kết quả chung không? | Gộp nhiều chủ đề không liên hệ vào một mục tiêu. |
-| **Có thể kiểm chứng** | Quan sát điều gì để biết nhóm đã tiến gần hoặc đạt mục tiêu? | “Cải thiện trải nghiệm” nhưng không có hành vi cụ thể. |
-| **Khả thi trong khung gần** | Có phần đủ nhỏ và cơ hội tích hợp/kiểm thử không? | Chỉ hoàn tất các tầng kỹ thuật rời rạc, chưa dùng được. |
-| **Có ràng buộc rõ** | Chất lượng, bảo mật, người dùng và phụ thuộc đã được nêu chưa? | Nhóm phải tự đoán chính sách hoặc hạ chuẩn để kịp hạn. |
+| **Value-linked** | Who benefits and why? | Goal only lists technical tasks. |
+| **Focused** | Can the team explain one shared outcome? | Bundles unrelated themes into a single goal. |
+| **Verifiable** | What do we observe to know we moved closer to or achieved the goal? | "Improve experience" without concrete behavior. |
+| **Feasible near-term** | Is there a small enough part with integration/test opportunity? | Finishes isolated technical layers, still unusable. |
+| **Explicit constraints** | Are quality, security, audience, and dependencies stated? | Team must guess policies or lower bars to hit dates. |
 
-Mục tiêu không nên biến thành công thức đo số lượng máy móc. Chỉ tiêu **“100% ticket đóng đúng thứ Sáu”** dễ thúc đẩy chia ticket giả tạo hoặc đánh dấu Done sớm. Hãy định nghĩa kết quả từ góc nhìn người dùng và chất lượng sản phẩm.
+Goals should not turn into mechanical volume quotas. A target like **"100% of tickets closed by Friday"** incentivizes artificial ticket splitting or premature Done marking. Define outcomes from the user's and product quality's perspective.
 
-### 4.2. Một mục tiêu, nhiều cách đạt mục tiêu
+### 4.2. One Goal, Many Ways to Reach It
 
-Mục tiêu ngắn hạn nên chừa chỗ cho nhóm lựa chọn giải pháp:
+A short-term goal should leave room for the team to choose solutions:
 
-- Tái sử dụng thành phần sẵn có nếu đáp ứng đúng yêu cầu.
-- Chọn lát cắt nhỏ để kiểm tra giả định quan trọng nhất.
-- Thay đổi thứ tự chi tiết khi phát hiện phụ thuộc mới.
-- Bỏ một tính năng phụ ít giá trị để giữ kết quả chính.
-- Tham vấn người có thẩm quyền khi ràng buộc nghiệp vụ chưa rõ.
+- Reuse existing components if they satisfy requirements.
+- Pick a small slice to test the most critical assumption.
+- Reorder details when new dependencies emerge.
+- Drop a low-value secondary feature to protect the core outcome.
+- Consult accountable decision-makers when business rules are unclear.
 
-Nhóm cần minh bạch với Product Owner và bên liên quan khi những điều chỉnh này ảnh hưởng dự báo hoặc phạm vi.
+The team must stay transparent with the Product Owner and stakeholders when these adjustments affect forecasts or scope.
 
-## 5. Xác định “phần giá trị có thể bàn giao” là gì?
+## 5. Defining What a "Deliverable Slice of Value" Is
 
-### 5.1. Increment không phải một phần việc đang dở
+### 5.1. An Increment Is Not Half-Finished Work
 
-**Increment** là phần sản phẩm tăng thêm, tích hợp với những phần đã hoàn tất trước đó và có thể sử dụng trong phạm vi dự định. Trong Scrum, Increment phải đáp ứng **Definition of Done (DoD)**; một Sprint có thể có nhiều Increment và có thể phát hành chúng trước khi Sprint kết thúc.
+An **Increment** is an additive step toward the product, integrated with previously finished parts and usable within the intended scope. In Scrum, an Increment must meet the **Definition of Done (DoD)**; a Sprint can have multiple Increments, which may be released before the Sprint finishes.
 
-Một API riêng lẻ chưa tích hợp, một giao diện chỉ dùng dữ liệu giả hoặc cơ sở dữ liệu đã tạo xong chưa tự động là phần giá trị bàn giao cho học viên. Những kết quả này có thể là tiến độ kỹ thuật cần thiết, nhưng **không nên mô tả là luồng người dùng hoàn tất**.
+An isolated API not yet integrated, a UI running solely on mock data, or a created database table is not automatically deliverable value to learners. Those may be necessary technical progress, yet **should not be described as a completed user flow**.
 
-Phân biệt ba mức:
+Distinguish three levels:
 
-| Mức | Ví dụ | Có thể khẳng định điều gì? |
+| Level | Example | What Can Be Claimed? |
 | --- | --- | --- |
-| **Task hoàn tất** | Viết logic xử lý số chỗ và test đơn vị. | Một công việc kỹ thuật hoàn tất theo tiêu chí của nó. |
-| **Increment hoàn tất** | Học viên đăng ký được trên luồng tích hợp, hệ thống lưu chính xác, đáp ứng DoD. | Có thêm khả năng sản phẩm dùng được trong phạm vi xác định. |
-| **Kết quả sử dụng được chứng minh** | Người dùng thử thật hoàn tất đăng ký nhanh hơn và không gặp lỗi nghiêm trọng. | Có bằng chứng về giả thuyết giá trị, trong giới hạn dữ liệu và thử nghiệm. |
+| **Task complete** | Wrote seat-count logic and unit tests. | One technical task finished per its criteria. |
+| **Increment complete** | Learner enrolls end-to-end on integrated flow, system persists accurately, DoD met. | Product gained usable capability in the defined scope. |
+| **Usage outcome proven** | Real trial users finish enrollment faster without serious bugs. | Evidence on value hypothesis, within data and trial limits. |
 
-**Done không nhất thiết đồng nghĩa với “đã phát hành rộng rãi”**. Một Increment có thể được kiểm chứng và sẵn sàng sử dụng nhưng tổ chức lựa chọn thời điểm release riêng theo chính sách vận hành, an toàn hoặc mục tiêu sản phẩm.
+**Done does not necessarily mean "broadly released."** An Increment can be verified and ready for use while the organization picks release timing separately per operational, safety, or product goals.
 
-### 5.2. Chọn lát cắt dọc (vertical slice)
+### 5.2. Choosing a Vertical Slice
 
-Lát cắt dọc là một phần hành vi sử dụng hoàn chỉnh, đi qua **những lớp kỹ thuật cần thiết** để người dùng thực hiện tác vụ có ý nghĩa.
+A vertical slice is a complete piece of user behavior cutting across **all necessary technical layers** so users can perform a meaningful task.
 
-Ví dụ với đăng ký khóa học:
+Example for course enrollment:
 
 ~~~mermaid
 flowchart LR
-    A["Học viên xem chỗ trống"] --> B["Chọn và gửi đăng ký"]
-    B --> C["Kiểm tra quy tắc và quyền"]
-    C --> D["Lưu đăng ký nhất quán"]
-    D --> E["Hiển thị kết quả"]
-    E --> F["Đo phản hồi / điều chỉnh"]
+    A["Learner views open seats"] --> B["Selects and submits enrollment"]
+    B --> C["Checks rules and permissions"]
+    C --> D["Persists enrollment consistently"]
+    D --> E["Displays result"]
+    E --> F["Measures feedback / adapts"]
 ~~~
 
-Không phải lát cắt nào cũng cần mọi thành phần trong sơ đồ. Phạm vi phụ thuộc kiến trúc và nhu cầu thực tế, nhưng một lát cắt bàn giao phải tạo **hành vi có thể kiểm chứng từ đầu đến cuối**.
+Not every slice needs every block in the diagram. Scope depends on architecture and real needs, yet a deliverable slice must create **end-to-end verifiable behavior**.
 
-### 5.3. Những cách chia lát cắt thường hữu ích
+### 5.3. Useful Ways to Split Slices
 
-| Cách chia | Lát cắt sớm | Phần để sau |
+| Splitting Dimension | Early Slice | Deferred Part |
 | --- | --- | --- |
-| **Theo hành trình người dùng** | Đăng ký một khóa còn chỗ. | Đổi, hủy, đăng ký hộ. |
-| **Theo nhóm đối tượng** | Học viên cá nhân đã đăng nhập. | Quản trị viên đăng ký cho nhiều người. |
-| **Theo quy tắc nghiệp vụ** | Đăng ký miễn phí với sức chứa xác định. | Đăng ký cần thanh toán hoặc danh sách chờ. |
-| **Theo trường hợp sử dụng** | Đường đi thành công và lỗi bắt buộc để hệ thống đúng. | Những biến thể nâng cao độc lập. |
-| **Theo kênh** | Trải nghiệm web được hỗ trợ. | Ứng dụng di động riêng hoặc thông báo đa kênh. |
-| **Theo mức độ tự động hóa** | Quy trình cho một nhóm thử nghiệm nhỏ nhưng vận hành an toàn. | Tự động hóa quy mô lớn khi nhu cầu đã được chứng minh. |
-| **Theo độ phức tạp tích hợp** | Một tích hợp cần thiết với hợp đồng rõ. | Các tích hợp bổ sung không phục vụ giá trị đầu tiên. |
+| **By user journey** | Enroll in an open course. | Reschedule, cancel, enroll on behalf of others. |
+| **By user group** | Logged-in individual learners. | Admins enrolling groups at once. |
+| **By business rule** | Free enrollment with fixed capacity. | Paid enrollment or waitlists. |
+| **By scenario** | Happy path and essential error cases for correctness. | Independent advanced variants. |
+| **By channel** | Supported web experience. | Native mobile app or multi-channel notifications. |
+| **By automation level** | Process for a small trial group operating safely. | Large-scale automation once demand is proven. |
+| **By integration complexity** | One required integration with clear contract. | Extra integrations not serving initial value. |
 
-**Không được chia nhỏ bằng cách bỏ tính đúng đắn, bảo mật, xử lý lỗi cốt lõi hoặc Definition of Done.** Chỉ nên hoãn những khả năng độc lập hoặc trường hợp chưa cần thiết trong phạm vi sử dụng đã công bố. Ví dụ, không thể gọi “đăng ký khóa học” là hoàn tất nếu hai học viên cùng chọn chỗ cuối làm vượt sức chứa.
+**Never split by dropping correctness, security, core error handling, or the Definition of Done.** Only defer independent capabilities or cases unnecessary in the stated usage scope. For instance, "course enrollment" cannot be called complete if two learners picking the last seat exceed capacity.
 
-### 5.4. Kiểm tra điều kiện bàn giao của một lát cắt
+### 5.4. Checking Delivery Readiness of a Slice
 
-Một lát cắt tốt cần:
+A good slice needs:
 
-1. Có người dùng hoặc người kiểm chứng phù hợp.
-2. Giải quyết một hành vi/kết quả rõ ràng.
-3. Có ranh giới dữ liệu, quyền truy cập và các trường hợp lỗi quan trọng.
-4. Tích hợp với sản phẩm hiện tại thay vì chỉ chạy trong môi trường tách biệt.
-5. Đáp ứng DoD và tiêu chí chấp nhận.
-6. Cho phép nhận phản hồi hoặc xác nhận rủi ro/giả định quan trọng.
+1. Appropriate users or validators.
+2. A clear behavior/outcome solved.
+3. Data boundaries, access permissions, and critical error cases handled.
+4. Integration into the existing product rather than running only in isolation.
+5. Compliance with DoD and acceptance criteria.
+6. Ability to gather feedback or validate key risks/assumptions.
 
-Nếu chưa thể tạo lát cắt đủ nhỏ trong khung thời gian, nhóm có thể ưu tiên **khám phá kỹ thuật có timebox** để giảm bất định và cập nhật kế hoạch. Nhưng một spike chỉ đưa ra kiến thức/khuyến nghị **không được mặc nhiên gọi là Increment chức năng của sản phẩm**.
+If a small enough slice cannot fit inside the timeframe, the team can prioritize a **timeboxed technical exploration** to cut uncertainty and update the plan. However, a spike producing only knowledge/recommendations **must not automatically be called a functional product Increment**.
 
-## 6. Tình huống thực tế: lên kế hoạch ngắn hạn cho đăng ký khóa học
+## 6. Real-World Scenario: Short-Term Planning for Course Enrollment
 
-### 6.1. Bối cảnh và số liệu giả định
+### 6.1. Context and Hypothetical Numbers
 
-Một nền tảng học trực tuyến cho phép học viên xem danh mục khóa học nhưng đang phải gửi yêu cầu qua nhân viên để đăng ký. Nhóm muốn thử nghiệm tính năng tự đăng ký.
+An online learning platform lets learners browse a course catalog, yet they currently submit requests through staff to enroll. The team wants to pilot self-enrollment.
 
-Thông tin ban đầu **chỉ là giả định minh họa**:
+Initial info is **strictly illustrative assumptions**:
 
-- Khoảng 80 yêu cầu đăng ký mỗi tuần đi qua nhân viên.
-- Quy trình hiện tại làm học viên chờ phản hồi trong giờ làm việc.
-- Chưa rõ học viên có tự hoàn tất tốt nếu cung cấp giao diện trực tuyến.
-- Nhóm có khả năng phát triển giao diện, backend, kiểm thử và phối hợp với nghiệp vụ trong hai tuần gần.
+- About 80 enrollment requests per week go through staff.
+- Current process makes learners wait during business hours.
+- It is unclear if learners complete self-service smoothly via an online UI.
+- The team has UI, backend, testing, and business coordination capacity over the next two weeks.
 
-Mục tiêu sản phẩm ở cấp rộng hơn là **giảm thao tác thủ công trong quá trình học viên tham gia khóa học**. Nhóm cần chọn bước đủ nhỏ để học sớm.
+The broader product goal is **reducing manual effort in the learner onboarding journey**. The team must pick a small enough step to learn early.
 
-### 6.2. Viết mục tiêu ngắn hạn
+### 6.2. Writing the Short-Term Goal
 
-**Mục tiêu gợi ý:**
+**Suggested goal:**
 
-> Trong vòng làm việc hai tuần, nhóm đưa vào thử nghiệm một luồng đăng ký khóa học miễn phí cho học viên đã đăng nhập, giúp họ tự chọn khóa còn chỗ, đăng ký và nhận kết quả đáng tin cậy. Dùng phản hồi thử nghiệm để quyết định bước cải tiến tiếp theo.
+> Over a two-week work cycle, pilot a free-course enrollment flow for logged-in learners so they can pick open courses, enroll themselves, and get reliable confirmation. Use trial feedback to decide the next improvement step.
 
-**Ranh giới đã thống nhất:**
+**Agreed boundaries:**
 
-- Chỉ hỗ trợ khóa học miễn phí và học viên cá nhân đã đăng nhập.
-- Xem số chỗ còn, đăng ký, lưu đúng một đăng ký hợp lệ và hiển thị xác nhận.
-- Hết chỗ và đăng ký lặp phải được xử lý đúng.
-- Bảo vệ thông tin cá nhân và quyền truy cập theo chính sách.
-- Chưa có thanh toán, đăng ký hộ, danh sách chờ và SMS nhắc học.
+- Support only free courses and individual logged-in learners.
+- View remaining seats, enroll, persist exactly one valid enrollment, and show confirmation.
+- Full capacity and duplicate enrollments must be handled properly.
+- Protect personal data and access permissions per policy.
+- No payments, proxy enrollment, waitlists, or SMS reminders yet.
 
-Mục tiêu đủ cụ thể để hướng dẫn thứ tự công việc, nhưng không khóa vào lựa chọn công nghệ hay một bảng task cố định.
+The goal is specific enough to guide work order without locking technology choices or a rigid task table.
 
-### 6.3. Xác định phần bàn giao và các hạng mục ứng viên
+### 6.3. Identifying Deliverable Parts and Candidate Items
 
-| Ứng viên | Giá trị kỳ vọng | Có cần cho lát cắt đầu tiên? | Quyết định minh họa |
+| Candidate | Expected Value | Needed for First Slice? | Illustrative Decision |
 | --- | --- | --- | --- |
-| Xem khóa học còn chỗ | Học viên tìm được lựa chọn hợp lệ. | Có | Bao gồm. |
-| Gửi và lưu đăng ký an toàn | Học viên hoàn tất thao tác. | Có | Bao gồm. |
-| Xử lý đăng ký trùng và tranh chấp chỗ cuối | Bảo vệ tính chính xác. | Có | Bao gồm trong chuẩn chấp nhận/chất lượng. |
-| Hiển thị kết quả và lỗi dễ hiểu | Học viên biết đăng ký đã thành công hay chưa. | Có | Bao gồm. |
-| Tìm kiếm nâng cao theo nhiều tiêu chí | Giảm thời gian tìm khóa phù hợp. | Không bắt buộc cho thử nghiệm nhỏ. | Hoãn hoặc tách riêng. |
-| Thanh toán trực tuyến | Thêm luồng cho khóa trả phí. | Không; ngoài phạm vi lần này. | Backlog tương lai. |
-| Nhắc học qua SMS | Giảm khả năng quên lịch. | Không | Backlog, cần khám phá nhu cầu. |
+| View courses with open seats | Learners find valid options. | Yes | Include. |
+| Submit and save enrollment safely | Learners complete the action. | Yes | Include. |
+| Handle duplicate requests and last-seat contention | Protects accuracy. | Yes | Include in acceptance/quality standards. |
+| Show clear results and errors | Learners know if enrollment succeeded. | Yes | Include. |
+| Advanced multi-criteria search | Speeds finding suitable courses. | Not mandatory for small trial. | Defer or split out. |
+| Online payment | Adds paid-course flow. | No; out of scope this cycle. | Future backlog. |
+| SMS study reminders | Reduces missed schedules. | No | Backlog, needs demand discovery. |
 
-Đây là **lựa chọn phạm vi theo mục tiêu**, không phải đánh giá các khả năng bị hoãn là không quan trọng. Nếu kết quả thử nghiệm cho thấy vấn đề lớn nhất là học viên không tìm thấy khóa phù hợp, thứ tự backlog có thể thay đổi.
+This is **goal-driven scope selection**, not judging deferred items as unimportant. If trial results show the biggest issue is learners failing to find courses, backlog order can change.
 
-### 6.4. User story và ví dụ kiểm chứng
+### 6.4. User Story and Verification Examples
 
 **User story:**
 
-> Là học viên đã đăng nhập, tôi muốn đăng ký một khóa học miễn phí còn chỗ để tham gia học mà không phải nhờ nhân viên hỗ trợ.
+> As a logged-in learner, I want to enroll in an open free course so I can start studying without asking support staff.
 
-Một vài ví dụ có thể dùng để làm rõ tiêu chí chấp nhận:
+A few examples can clarify acceptance criteria:
 
 ~~~gherkin
-Feature: Học viên tự đăng ký khóa học miễn phí
+Feature: Learner self-enrolls in a free course
 
-  Scenario: Đăng ký thành công khi còn chỗ
-    Given học viên A đã đăng nhập và chưa đăng ký khóa học X
-    And khóa học X còn ít nhất một chỗ
-    When A xác nhận đăng ký khóa học X
-    Then hệ thống lưu đúng một đăng ký hiệu lực cho A
-    And A thấy thông báo xác nhận thành công
+  Scenario: Successful enrollment when seats remain
+    Given learner A is logged in and not enrolled in course X
+    And course X has at least one open seat
+    When A confirms enrollment in course X
+    Then the system saves exactly one active enrollment for A
+    And A sees a success confirmation message
 
-  Scenario: Đăng ký lặp lại không tạo bản ghi trùng
-    Given học viên A đã có đăng ký hiệu lực ở khóa X
-    When A gửi lại yêu cầu đăng ký cùng khóa X
-    Then hệ thống không tạo đăng ký hiệu lực thứ hai
-    And A nhận được trạng thái đăng ký hiện tại
+  Scenario: Repeated enrollment creates no duplicate record
+    Given learner A already has an active enrollment in course X
+    When A submits another enrollment request for course X
+    Then the system does not create a second active enrollment
+    And A receives the current enrollment status
 
-  Scenario: Hai học viên chọn chỗ cuối
-    Given khóa học X chỉ còn một chỗ
-    When hai học viên đủ điều kiện đồng thời xác nhận đăng ký
-    Then tối đa một đăng ký mới được xác nhận
-    And số đăng ký không vượt sức chứa của X
+  Scenario: Two learners pick the last seat
+    Given course X has only one seat remaining
+    When two eligible learners concurrently confirm enrollment
+    Then at most one new enrollment is confirmed
+    And total enrollments do not exceed X's capacity
 
-  Scenario: Học viên không có quyền truy cập
-    Given một người dùng không có quyền đăng ký cho học viên A
-    When người đó cố thay đổi đăng ký của A
-    Then hệ thống từ chối thay đổi
+  Scenario: Unauthorized learner access
+    Given a user lacks permission to enroll on behalf of learner A
+    When that user attempts to modify A's enrollment
+    Then the system denies the modification
 ~~~
 
-Đây là **mô tả hành vi bằng ví dụ**. Nó chỉ là kiểm thử tự động sau khi được nối với mã và thực thi trên các tầng kiểm thử phù hợp. Nhóm vẫn phải làm rõ chính sách nghiệp vụ với người có thẩm quyền và kiểm chứng các yêu cầu chất lượng liên quan.
+This is **behavior specification by example**. It becomes automated tests only when wired to code and executed at appropriate test layers. The team still must confirm business policies with accountable authorities and verify related quality requirements.
 
-### 6.5. Tạo kế hoạch thực hiện, không cố định mọi việc ngay từ đầu
+### 6.5. Creating an Execution Plan Without Locking Everything Upfront
 
-Một kế hoạch gần có thể là:
+A near-term plan might look like:
 
-| Hoạt động | Mục đích | Tín hiệu hoàn thành |
+| Activity | Purpose | Completion Signal |
 | --- | --- | --- |
-| Làm rõ quy tắc đăng ký và trường hợp đồng thời | Giảm hiểu sai và rủi ro dữ liệu. | Người phụ trách sản phẩm thống nhất ví dụ hành vi. |
-| Tạo lát cắt từ giao diện đến dữ liệu | Có một hành vi đầu cuối để kiểm chứng. | Đăng ký thành công qua phiên bản tích hợp. |
-| Bổ sung kiểm thử lỗi, quyền truy cập và cạnh tranh | Bảo vệ tính đúng đắn. | Các kiểm thử bắt buộc đáp ứng DoD. |
-| Cho nhóm học viên đại diện dùng thử | Kiểm tra giả thuyết giá trị. | Có dữ liệu thao tác, phản hồi và vấn đề còn mở. |
-| Xem lại kết quả và backlog | Quyết định đầu tư tiếp vào đâu. | Ưu tiên mới có lý do và bằng chứng. |
+| Clarify enrollment rules and concurrency cases | Cut misunderstandings and data risks. | Product lead agrees on behavioral examples. |
+| Build UI-to-data slice | Have one end-to-end behavior to verify. | Enrollment succeeds on integrated build. |
+| Add error, permission, and contention tests | Protect correctness. | Mandatory tests satisfy DoD. |
+| Trial with representative learner group | Test value hypothesis. | Interaction data, feedback, and open issues captured. |
+| Review results and backlog | Decide where to invest next. | New priorities backed by reasons and evidence. |
 
-Các hoạt động có thể diễn ra xen kẽ; không cần đợi một “giai đoạn phân tích” hoàn toàn kết thúc rồi mới bắt đầu kiểm thử. Ví dụ, nhóm có thể làm rõ quy tắc đồng thời trong lúc triển khai một lát cắt nhỏ, miễn các quyết định quan trọng được xác nhận trước khi phát hành.
+Activities can overlap; there is no need to finish an entire "analysis phase" before starting testing. For example, the team can clarify concurrency rules while implementing a small slice, provided critical decisions are confirmed before release.
 
-### 6.6. Định nghĩa thành công bằng hai lớp bằng chứng
+### 6.6. Defining Success with Two Layers of Evidence
 
-**Lớp A — Bằng chứng bàn giao nằm trong quyền kiểm soát nhóm:**
+**Layer A — Delivery evidence within team control:**
 
-- Luồng đăng ký đầu cuối hoạt động trong phạm vi thử nghiệm.
-- Các tiêu chí chấp nhận và Definition of Done được đáp ứng.
-- Không vượt sức chứa, không đăng ký trùng, quyền truy cập được bảo vệ.
-- Kết quả được tích hợp, có thể trình diễn và kiểm tra trên môi trường thích hợp.
+- End-to-end enrollment flow works within trial scope.
+- Acceptance criteria and Definition of Done are satisfied.
+- No overbooking, no duplicate enrollments, permissions protected.
+- Results integrated, demonstrable, and verifiable in a suitable environment.
 
-**Lớp B — Bằng chứng giá trị cần học từ người dùng:**
+**Layer B — Value evidence learned from users:**
 
-- Bao nhiêu người dùng thử hoàn tất mà không cần trợ giúp?
-- Bước nào gây hiểu nhầm hoặc khiến người dùng bỏ dở?
-- Học viên có hiểu tình trạng đăng ký và số chỗ không?
-- Nhân viên hỗ trợ có thực sự giảm thao tác trong phạm vi thử nghiệm không?
+- How many trial users finish without assistance?
+- Which steps confuse users or cause drop-offs?
+- Do learners understand enrollment status and remaining seats?
+- Does staff manual effort actually drop in the trial scope?
 
-Nếu chưa có đủ người dùng thử, không nên kết luận mục tiêu kinh doanh đã đạt. Nhóm có thể báo **Increment hoàn tất; giả thuyết giảm thao tác hỗ trợ đang chờ đủ dữ liệu**.
+If not enough users have tried it yet, do not claim the business goal succeeded. The team can report **Increment complete; hypothesis on reducing support work awaits sufficient data**.
 
-## 7. Gắn mục tiêu ngắn hạn với Scrum
+## 7. Linking Short-Term Goals to Scrum
 
-### 7.1. Product Goal, Sprint Goal và Increment
+### 7.1. Product Goal, Sprint Goal, and Increment
 
-Trong Scrum Guide 2020, có ba cam kết gắn với ba artifact:
+In the 2020 Scrum Guide, three commitments correspond to three artifacts:
 
-| Artifact | Cam kết | Ý nghĩa |
+| Artifact | Commitment | Meaning |
 | --- | --- | --- |
-| **Product Backlog** | **Product Goal** | Mô tả trạng thái tương lai mà Scrum Team hướng tới khi cải thiện sản phẩm. |
-| **Sprint Backlog** | **Sprint Goal** | Một mục tiêu chung cho Sprint; tạo trọng tâm, sự gắn kết và linh hoạt lựa chọn công việc. |
-| **Increment** | **Definition of Done** | Mô tả trạng thái chất lượng cần đáp ứng để phần sản phẩm hoàn tất. |
+| **Product Backlog** | **Product Goal** | Describes a future state of the product the Scrum Team aims toward while improving it. |
+| **Sprint Backlog** | **Sprint Goal** | Single objective for the Sprint; creates focus, coherence, and flexibility in choosing work. |
+| **Increment** | **Definition of Done** | Describes the quality state required for product work to be complete. |
 
-**Sprint Goal** do Scrum Team cùng tạo trong Sprint Planning. Developers cùng Product Owner xác định các Product Backlog Items có thể hướng tới mục tiêu đó; Developers lập kế hoạch cách thực hiện.
+The **Sprint Goal** is crafted by the Scrum Team during Sprint Planning. Developers and the Product Owner identify Product Backlog Items supporting that goal; Developers plan how to build them.
 
-Một Sprint Goal tốt **không chỉ là viết lại danh sách Product Backlog Items**. Nó giải thích lý do nhóm cùng thực hiện những mục đã chọn.
+A good Sprint Goal **is not simply restating a list of Product Backlog Items**. It explains why the team is building the selected items together.
 
-**Ví dụ yếu:**
+**Weak example:**
 
-> “Hoàn thành API đăng ký, giao diện đăng ký, bảng dữ liệu và trang email.”
+> "Finish enrollment API, enrollment UI, database table, and email page."
 
-**Ví dụ có trọng tâm:**
+**Focused example:**
 
-> “Học viên thử nghiệm có thể tự đăng ký khóa học miễn phí còn chỗ và nhận được xác nhận đáng tin cậy.”
+> "Trial learners can self-enroll in an open free course and receive reliable confirmation."
 
-Nếu phát hiện email tự động không cần cho lần thử nhưng giao diện xác nhận bắt buộc, nhóm có cơ sở thương lượng phạm vi mà vẫn giữ mục tiêu chính.
+If it turns out automated emails are unnecessary for the trial while confirmation UI is essential, the team has grounds to negotiate scope while keeping the core goal.
 
-### 7.2. Trong Sprint, mục tiêu giúp điều chỉnh kế hoạch
+### 7.2. Inside a Sprint, the Goal Guides Plan Adjustments
 
-Scrum dựa trên kiểm tra và thích ứng. Trong Sprint:
+Scrum relies on inspection and adaptation. During a Sprint:
 
-- Không thực hiện thay đổi làm **đe dọa Sprint Goal**.
-- Chất lượng **không được giảm**.
-- Product Backlog được làm rõ khi cần.
-- Phạm vi có thể được làm rõ và thương lượng lại với Product Owner khi nhóm học thêm.
+- No changes are made that would **endanger the Sprint Goal**.
+- Quality **does not decrease**.
+- The Product Backlog is refined as needed.
+- Scope may be clarified and renegotiated with the Product Owner as more is learned.
 
-Nếu thấy xử lý đăng ký trùng phức tạp hơn dự kiến, Developers cần đánh giá giải pháp và công việc còn lại; cùng Product Owner trao đổi về việc hoãn phần lọc nâng cao hoặc một khả năng không thiết yếu. Không được bỏ kiểm thử đồng thời hoặc tuyên bố Done khi dữ liệu vẫn có thể sai chỉ để kịp ngày kết thúc Sprint.
+If duplicate-enrollment handling proves harder than expected, Developers evaluate solutions and remaining work, discussing with the Product Owner deferring advanced filtering or a non-essential capability. Never skip concurrency tests or mark Done while data could still corrupt just to meet Sprint end.
 
-Nếu Sprint Goal trở nên lỗi thời vì bối cảnh thay đổi, **Product Owner có thẩm quyền hủy Sprint** theo Scrum. Đây là trường hợp đặc biệt, không phải lựa chọn mặc định mỗi khi phát sinh yêu cầu.
+If the Sprint Goal becomes obsolete because context shifted, **the Product Owner has the authority to cancel the Sprint** per Scrum. That is an exception, not the default option whenever a new request arrives.
 
-### 7.3. Sprint Review và Retrospective phục vụ hai việc khác nhau
+### 7.3. Sprint Review and Retrospective Serve Two Purposes
 
-- **Sprint Review:** Scrum Team và stakeholder kiểm tra kết quả Sprint, những thay đổi trong môi trường và các cơ hội tiếp theo; Product Backlog có thể được điều chỉnh. Nên trình diễn Increment hoạt động được và thảo luận giá trị, không chỉ báo tỷ lệ task.
-- **Sprint Retrospective:** nhóm xem xét chất lượng, hiệu quả và cách cộng tác; chọn cải tiến cho lần làm việc tiếp theo, chẳng hạn giảm thời gian chờ test hoặc cải thiện cách chia user story.
+- **Sprint Review:** The Scrum Team and stakeholders inspect Sprint outcomes, environmental changes, and next opportunities; the Product Backlog may be adjusted. Demonstrate working Increments and discuss value, rather than reporting task ratios.
+- **Sprint Retrospective:** The team inspects quality, effectiveness, and collaboration; selects improvements for the next cycle, such as shortening test wait times or improving user story splitting.
 
-Sprint Review không thay thế việc nhận phản hồi trong Sprint. Nhóm có thể trao đổi với người dùng và kiểm thử ngay khi có phần sản phẩm phù hợp.
+Sprint Review does not replace receiving feedback during the Sprint. Teams can talk with users and test as soon as suitable product slices exist.
 
-### 7.4. Phân biệt kế hoạch Sprint với cam kết bất biến về từng hạng mục
+### 7.4. Distinguishing Sprint Plan from Fixed Item Commitments
 
-Sprint Goal là cam kết định hướng, còn Sprint Backlog là **kế hoạch được Developers cập nhật trong Sprint**. Product Backlog Item có thể được làm rõ, chia nhỏ hoặc thương lượng về phạm vi theo hiểu biết mới.
+The Sprint Goal is the directional commitment, whereas the Sprint Backlog is **the plan updated by Developers during the Sprint**. Product Backlog Items can be clarified, split, or renegotiated in scope as new insights emerge.
 
-Nếu xem mọi ticket đã chọn là cam kết bất biến, nhóm dễ đánh đổi tính đúng đắn hoặc bỏ qua thông tin mới để đóng task. Nếu bỏ mục tiêu chung và chỉ đổi việc theo yêu cầu mới nhất, nhóm dễ mất tập trung. Sprint Goal giúp cân bằng hai nhu cầu này.
+Treating every selected ticket as an unchangeable commitment pressures teams into sacrificing correctness or ignoring new data just to close tasks. Abandoning a shared goal and chasing every newest request destroys focus. The Sprint Goal balances both needs.
 
-## 8. Gắn mục tiêu ngắn hạn với Kanban và luồng liên tục
+## 8. Linking Short-Term Goals to Kanban and Continuous Flow
 
-Kanban thường sử dụng **dòng công việc liên tục** cùng chính sách nhận việc, giới hạn WIP và nhịp xem xét, thay vì bắt buộc mọi công việc phải nằm trong Sprint.
+Kanban typically uses **continuous workflow** with intake policies, WIP limits, and review cadences, rather than forcing all work into Sprints.
 
-Nhóm vẫn cần mục tiêu gần, ví dụ:
+Teams still need near-term goals, for example:
 
-> “Trong vài tuần tới, giảm thời gian học viên chờ xác nhận đăng ký bằng cách đưa luồng tự đăng ký đầu tiên vào dùng thử, đồng thời giữ số lỗi đăng ký trùng ở mức chấp nhận được theo tiêu chuẩn đã thống nhất.”
+> "Over the next few weeks, cut learner wait time for enrollment confirmation by bringing the first self-enrollment flow into trial, while keeping duplicate-enrollment defects within agreed standards."
 
-Để biến mục tiêu thành dòng công việc, nhóm có thể:
+To turn goals into workflow, a team can:
 
-1. Xếp backlog theo giá trị, rủi ro, phụ thuộc và tính cấp thiết.
-2. Làm rõ chính sách **Ready** cho hạng mục có thể bắt đầu.
-3. Chia công việc thành lát cắt đủ nhỏ để hoàn tất.
-4. Duy trì **WIP limit** để tránh mở quá nhiều việc.
-5. Dùng cơ chế **pull**: nhận việc khi có năng lực, ưu tiên hoàn tất việc đang làm.
-6. Theo dõi cycle time, work item age, throughput và phản hồi sản phẩm.
-7. Rà soát thứ tự ưu tiên và mục tiêu khi dữ liệu cho thấy cần điều chỉnh.
+1. Order the backlog by value, risk, dependencies, and urgency.
+2. Clarify **Ready** policies for items eligible to start.
+3. Split work into slices small enough to complete.
+4. Maintain **WIP limits** to prevent starting too much work.
+5. Use **pull**: accept work when capacity opens, prioritizing finishing active items.
+6. Monitor cycle time, work item age, throughput, and product feedback.
+7. Revisit priority order and goals when data signals adjustments are needed.
 
-Ví dụ workflow:
+Example workflow:
 
 ~~~mermaid
 flowchart LR
-    A["Ý tưởng / Backlog"] --> B["Đủ rõ để làm"]
-    B --> C["Đang phát triển"]
-    C --> D["Kiểm thử / Review"]
-    D --> E["Done theo chính sách"]
+    A["Ideas / Backlog"] --> B["Clear enough to work"]
+    B --> C["In development"]
+    C --> D["Testing / Review"]
+    D --> E["Done per policy"]
     D --> C
-    E --> F["Phản hồi và đo kết quả"]
-    F -. "Điều chỉnh ưu tiên" .-> A
+    E --> F["Feedback and outcome measurement"]
+    F -. "Adjust priorities" .-> A
 ~~~
 
-Các trạng thái chỉ là minh họa. Nhóm cần quy định điểm bắt đầu/kết thúc, cách thể hiện việc bị chặn, điều kiện chuyển trạng thái và khi nào được coi là Done. Một item chờ kiểm thử **vẫn là công việc chưa hoàn tất**, dù mã đã được viết xong.
+States are illustrative. The team must define start/end points, how blocked items are shown, transition criteria, and what qualifies as Done. An item waiting in testing **remains unfinished work**, even if code is already written.
 
-### 8.1. Không biến mục tiêu ngắn hạn thành danh sách “phải kéo hết”
+### 8.1. Do Not Turn Short-Term Goals into a "Pull Everything" List
 
-Trong Kanban, backlog có thể chứa nhiều mục giá trị, nhưng hệ thống làm việc bị giới hạn bởi năng lực và WIP. Nếu có ba hạng mục đang chờ tích hợp, mở thêm năm hạng mục mới chỉ để mọi thành viên bận rộn có thể kéo dài thời gian bàn giao.
+In Kanban, the backlog may hold many valuable items, yet the work system is constrained by capacity and WIP. If three items await integration, starting five new items just to keep everyone busy can lengthen delivery time.
 
-Nhóm nên xem lại **việc nào gần hoàn tất, trở ngại nào đang chặn giá trị và đâu là lát cắt nhỏ nhất còn thiếu** để có kết quả có thể kiểm chứng.
+Teams should check **what is closest to finishing, what impediment blocks value, and what smallest missing slice remains** to achieve a verifiable outcome.
 
-## 9. Vai trò của thực hành kỹ thuật XP và Definition of Done
+## 9. Role of XP Technical Practices and Definition of Done
 
-Một mục tiêu ngắn hạn chỉ hữu ích nếu nhóm có khả năng tạo Increment đáng tin cậy. Những thực hành thường gắn với **Extreme Programming (XP)** giúp giảm thời gian phản hồi kỹ thuật:
+A short-term goal helps only if the team can produce reliable Increments. Practices commonly tied to **Extreme Programming (XP)** shorten technical feedback loops:
 
-- **Tích hợp liên tục:** thay đổi được tích hợp và kiểm tra thường xuyên, hạn chế phát hiện lỗi tích hợp muộn.
-- **Kiểm thử tự động:** phản hồi về hành vi cốt lõi và hồi quy; lựa chọn mức test phù hợp với rủi ro.
-- **Test-driven development (TDD) khi phù hợp:** làm rõ hành vi qua chu kỳ test–code–refactor, nhưng không thay thế kiểm thử tích hợp và đánh giá nghiệp vụ.
-- **Pair programming và review mã:** chia sẻ hiểu biết, kiểm tra giải pháp và phát hiện rủi ro sớm.
-- **Refactoring có kiểm thử bảo vệ:** giữ thiết kế dễ thay đổi khi yêu cầu tiến hóa.
-- **Cộng tác gần với người hiểu nghiệp vụ:** làm rõ quy tắc và trường hợp biên trước khi sai lệch lan rộng.
+- **Continuous integration:** changes are integrated and checked frequently, avoiding late integration defects.
+- **Automated testing:** feedback on core behaviors and regressions; match test depth to risk.
+- **Test-driven development (TDD) where suitable:** clarifies behavior via test–code–refactor cycles, without replacing integration tests and business validation.
+- **Pair programming and code review:** share knowledge, validate solutions, and spot risks early.
+- **Test-protected refactoring:** keeps design easy to change as rules evolve.
+- **Close collaboration with domain experts:** clarifies rules and edge cases before drift spreads.
 
-**Definition of Done** nên phản ánh các tiêu chuẩn cần thiết cho sản phẩm: hành vi được kiểm chứng, mã được tích hợp, yêu cầu bảo mật/quyền truy cập phù hợp, tài liệu chịu tác động được cập nhật và không còn lỗi nghiêm trọng vi phạm chính sách hoàn tất.
+The **Definition of Done** should reflect standards required for the product: behavior verified, code integrated, security/permissions checked, impacted docs updated, and no critical defects violating completion policies.
 
-### 9.1. Ví dụ DoD cho luồng đăng ký
+### 9.1. Example DoD for the Enrollment Flow
 
-Đây là một ví dụ để nhóm thảo luận, không phải bộ tiêu chuẩn áp dụng cho mọi dự án:
+This is an example for team discussion, not a universal checklist for every project:
 
-- [ ] Tiêu chí chấp nhận quan trọng được xác nhận với Product Owner/người có thẩm quyền.
-- [ ] Luồng giao diện → API → dữ liệu hoạt động trong môi trường tích hợp phù hợp.
-- [ ] Không phát sinh đăng ký trùng, không vượt sức chứa khi yêu cầu cạnh tranh.
-- [ ] Các kiểm thử bắt buộc chạy đạt; lỗi nghiêm trọng được xử lý theo chính sách.
-- [ ] Quyền truy cập và thông tin cá nhân được kiểm tra phù hợp rủi ro.
-- [ ] Hướng dẫn, hợp đồng API hoặc tài liệu vận hành chịu tác động đã cập nhật.
-- [ ] Increment tích hợp với phiên bản trước và có thể sử dụng trong phạm vi đã công bố.
+- [ ] Key acceptance criteria confirmed with Product Owner/accountable authority.
+- [ ] UI → API → data flow works in an appropriate integrated environment.
+- [ ] No duplicate enrollments, no capacity overruns under concurrent requests.
+- [ ] Mandatory tests pass; critical defects resolved per policy.
+- [ ] Access permissions and personal data checked appropriately for risk.
+- [ ] Impacted guides, API contracts, or operational docs updated.
+- [ ] Increment integrates with prior versions and is usable within stated scope.
 
-Nếu phần mềm chưa đáp ứng DoD, cần công khai rằng phần việc **chưa Done** và điều chỉnh kế hoạch phù hợp. Không nên tự ý giảm chất lượng để báo đã đạt mục tiêu ngắn hạn.
+If software does not meet DoD, make transparent that the work is **not Done** and adjust the plan accordingly. Never quietly lower quality to claim a short-term goal was reached.
 
-## 10. Dự báo năng lực và quản lý bất định
+## 10. Forecasting Capacity and Managing Uncertainty
 
-### 10.1. Forecast không phải lời bảo đảm mọi việc đều xong
+### 10.1. A Forecast Does Not Guarantee Everything Finishes
 
-Khi lập kế hoạch ngắn hạn, nhóm cần dự báo xem công việc nào **có khả năng hoàn tất** với năng lực hiện tại. Dự báo nên dựa vào dữ liệu gần đây, độ phức tạp, số thành viên sẵn sàng, phụ thuộc, kiểm thử và mức độ bất định.
+When planning short-term work, teams must forecast what **can likely finish** with current capacity. Forecasts should consider recent data, complexity, available members, dependencies, testing, and uncertainty.
 
-Ví dụ minh họa: trong vài chu kỳ gần đây, nhóm thường hoàn tất **3–5 hạng mục có kích thước tương đương** mỗi hai tuần, với những điều kiện phối hợp tương tự. Một kế hoạch gồm 12 hạng mục cùng lúc có thể cần được chia nhỏ, đổi thứ tự hoặc xem xét lại. Con số 3–5 là **quan sát giả định trong ví dụ**, không phải mức năng suất chuẩn.
+Illustrative example: over recent cycles, the team typically finished **3–5 similarly sized items** every two weeks under similar collaboration conditions. A plan stuffing 12 items at once likely needs splitting, reordering, or reconsideration. The range 3–5 is a **hypothetical observation in the example**, not a standard productivity benchmark.
 
-Không nên biến số item, story point hoặc giờ công thành công thức chắc chắn. Hai item cùng tên “user story” có thể khác nhau đáng kể về rủi ro và độ phức tạp. Lượng thời gian làm việc cũng không đồng nghĩa với thời gian có thể hoàn tất nếu phải chờ phê duyệt và tích hợp.
+Do not turn item counts, story points, or hours into guaranteed formulas. Two items both called "user story" can differ widely in risk and complexity. Hours worked do not equal delivery duration when approvals and integration waits intervene.
 
-### 10.2. Dự báo nên kèm giả định và giới hạn
+### 10.2. Forecasts Should Include Assumptions and Limits
 
-Một dự báo hữu ích có thể ghi:
+A useful forecast can record:
 
-| Nội dung | Ví dụ |
+| Item | Example |
 | --- | --- |
-| **Mục tiêu** | Đưa luồng tự đăng ký khóa miễn phí vào dùng thử. |
-| **Phần bàn giao dự kiến** | Xem chỗ, đăng ký, chống trùng, xác nhận và kiểm thử bắt buộc. |
-| **Điều kiện** | Có tài khoản sandbox, Product Owner xác nhận quy tắc đăng ký. |
-| **Rủi ro chính** | Cơ chế cạnh tranh chỗ cuối phức tạp hơn dự kiến. |
-| **Cách giảm rủi ro** | Thử nghiệm giao dịch đồng thời và kiểm tra hợp đồng API sớm. |
-| **Điều có thể hoãn** | Bộ lọc nâng cao, SMS nhắc học và dashboard. |
-| **Bằng chứng hoàn tất** | Increment đáp ứng DoD, được nhóm thử nghiệm kiểm chứng. |
-| **Điểm kiểm tra** | Khi kết quả thử nghiệm kỹ thuật hoặc phản hồi người dùng đầu tiên có sẵn. |
+| **Goal** | Bring free-course self-enrollment flow into trial. |
+| **Planned deliverable** | View seats, enroll, prevent duplicates, confirm, and required tests. |
+| **Conditions** | Sandbox accounts ready; Product Owner confirms enrollment rules. |
+| **Main risk** | Last-seat concurrency turns out more complex than expected. |
+| **Risk mitigation** | Test concurrent transactions and verify API contract early. |
+| **Deferrable** | Advanced filters, SMS reminders, and dashboard. |
+| **Completion evidence** | Increment meets DoD, verified by trial group. |
+| **Checkpoint** | When technical test results or initial user feedback arrive. |
 
-Điều kiện và giả định nên hiển thị với người liên quan. Nếu một phụ thuộc quan trọng không được đáp ứng, nhóm cần cập nhật dự báo sớm, tránh giữ một ngày giao không còn căn cứ.
+Conditions and assumptions should be visible to stakeholders. If a key dependency goes unmet, update the forecast early instead of clinging to an unfounded delivery date.
 
-### 10.3. Kiểm soát phạm vi thay đổi khi đang thực hiện
+### 10.3. Controlling Scope Changes During Execution
 
-Giữa vòng làm việc, có thể xuất hiện yêu cầu mới như thanh toán trực tuyến hoặc nhắc học qua SMS. Cần phân biệt:
+Mid-cycle, new requests may arrive like online payments or SMS study reminders. Distinguish:
 
-- **Làm rõ hành vi đã thống nhất:** như xác định đúng cách xử lý bấm đăng ký nhiều lần.
-- **Khắc phục lỗi/đáp ứng DoD:** như sửa dữ liệu lưu trùng hoặc lỗ hổng quyền truy cập.
-- **Mở rộng khả năng sản phẩm:** như thêm đăng ký hộ hoặc thanh toán.
-- **Thay đổi giải pháp kỹ thuật:** như sửa cơ chế giao dịch để đúng hành vi cũ.
+- **Clarifying agreed behavior:** e.g., defining exact handling of repeated enrollment clicks.
+- **Fixing defects / meeting DoD:** e.g., fixing duplicate persistence or permission flaws.
+- **Expanding product capabilities:** e.g., adding proxy enrollment or payments.
+- **Changing technical approach:** e.g., revising transaction mechanism to preserve agreed behavior.
 
-Một yêu cầu mở rộng có thể rất có giá trị, nhưng nên được **đánh giá và sắp xếp ưu tiên minh bạch**. Nếu chọn làm ngay, nhóm cần thương lượng xem điều gì được hoãn hoặc thay thế, cùng tác động lên mục tiêu, chất lượng và phụ thuộc.
+An expansion request may carry high value, yet should be **evaluated and prioritized transparently**. If pulled in immediately, negotiate what gets deferred or replaced, along with impacts on goals, quality, and dependencies.
 
-## 11. Đo lường tiến độ theo giá trị và luồng giao hàng
+## 11. Measuring Progress by Value and Delivery Flow
 
-Không nên đánh giá tiến độ chỉ bằng phần trăm ticket hoàn tất hoặc số dòng mã được viết. Nhóm cần biết **đã có phần giá trị nào dùng được, quá trình giao có ổn định không và người dùng có đạt kết quả tốt hơn không**.
+Do not judge progress solely by percentage of tickets closed or lines of code written. Teams must know **what usable value exists, whether delivery flow is stable, and whether users achieve better outcomes**.
 
-| Nhóm tín hiệu | Câu hỏi | Ví dụ | Giới hạn diễn giải |
+| Signal Group | Question | Example | Interpretation Limit |
 | --- | --- | --- | --- |
-| **Khả năng đã hoàn tất** | Sản phẩm đã làm được thêm gì? | Luồng đăng ký đầu cuối đáp ứng DoD. | Chưa tự chứng minh lợi ích thực tế nếu chưa được sử dụng. |
-| **Kết quả người dùng** | Người dùng làm tốt hơn điều gì? | Tỷ lệ học viên tự đăng ký thành công. | Cần đủ dữ liệu và xem xét yếu tố ngoài sản phẩm. |
-| **Thời gian phản hồi** | Mất bao lâu từ ý tưởng đến lúc kiểm chứng giả thuyết? | Thời gian từ chọn lát cắt đến thử với học viên. | Nhanh nhưng dữ liệu sai đối tượng không giúp học đúng. |
-| **Cycle time** | Một hạng mục mất bao lâu từ lúc bắt đầu xử lý đến khi hoàn tất? | Thời gian làm của từng lát cắt. | Mốc bắt đầu/kết thúc phải được định nghĩa nhất quán. |
-| **Lead time** | Từ điểm yêu cầu/tiếp nhận đã thống nhất đến giao/hoàn tất mất bao lâu? | Thời gian học viên hoặc Product Owner chờ hạng mục. | Có thể gồm nhiều khoảng chờ trước khi bắt đầu làm. |
-| **WIP / work item age** | Có quá nhiều việc dở dang hoặc việc mắc kẹt không? | Ba item ở cột kiểm thử nhiều ngày. | Hỏi nguyên nhân trước khi thay đổi WIP limit. |
-| **Throughput** | Có bao nhiêu hạng mục Done trong khoảng thời gian? | Số lát cắt hoàn tất mỗi tuần. | Không đo trực tiếp giá trị; phụ thuộc cách chia việc. |
-| **Chất lượng** | Increment có đáng tin cậy không? | Lỗi sau phát hành, thất bại triển khai, sự cố dữ liệu. | Không đánh đổi lỗi nghiêm trọng để tăng tốc độ. |
+| **Completed capability** | What new thing can the product do? | End-to-end enrollment flow meeting DoD. | Does not prove real benefit until actually used. |
+| **User outcomes** | What do users do better? | Learner self-enrollment success rate. | Needs sufficient data and accounting for external factors. |
+| **Feedback latency** | How long from idea to validating hypothesis? | Time from picking slice to learner trial. | Fast data from the wrong audience misleads learning. |
+| **Cycle time** | How long does an item take from start to finish? | Execution duration per slice. | Start/end boundaries must be defined consistently. |
+| **Lead time** | From agreed request/intake point to delivery/completion? | Time learner or Product Owner waits for item. | May include long pre-start queues. |
+| **WIP / work item age** | Is too much work in flight or stuck? | Three items sitting in testing for days. | Ask why before changing WIP limits. |
+| **Throughput** | How many items reach Done per period? | Slices finished per week. | Does not directly measure value; depends on slicing. |
+| **Quality** | Is the Increment reliable? | Post-release defects, deploy failures, data incidents. | Never trade severe bugs for speed. |
 
-### 11.1. Ví dụ đo kết quả mà không hứa quá mức
+### 11.1. Example: Measuring Results Without Overpromising
 
-Giả sử trước thử nghiệm, toàn bộ đăng ký do nhân viên thực hiện. Sau khi mở luồng mới cho một nhóm nhỏ, **30 người** đủ điều kiện được mời dùng thử và **21 người** tự hoàn tất đăng ký không cần trợ giúp.
+Suppose before the trial, staff handled 100% of enrollments. After opening the new flow to a small group, **30 eligible users** are invited and **21** complete enrollment unaided.
 
 \[
-\text{Tỷ lệ hoàn tất trong nhóm thử}=\frac{21}{30}\times 100\%=70\%.
+\text{Trial completion rate}=\frac{21}{30}\times 100\%=70\%.
 \]
 
-Kết quả 70% là **số liệu minh họa**, chỉ mô tả nhóm 30 người trong ví dụ. Nó chưa chứng minh hệ thống sẽ có 70% hoàn tất ở mọi nhóm người dùng hoặc rằng tính năng mới là nguyên nhân duy nhất của thay đổi. Nhóm cần xem những người chưa hoàn tất gặp trở ngại gì và xác định cải tiến có giá trị nhất.
+The 70% figure is **illustrative data**, describing only the 30 users in the example. It does not prove every user group will hit 70% or that the new feature alone caused the change. The team must inspect what blocked those who did not finish and identify the highest-value fix.
 
-Một mục tiêu ngắn hạn tốt giúp nhóm **có cơ hội nhận được dữ liệu này sớm**, thay vì chờ làm xong nhiều tính năng phụ trợ mới bắt đầu thử nghiệm.
+A good short-term goal gives the team **the chance to get this data early**, instead of waiting to build numerous auxiliary features before testing.
 
-### 11.2. Báo cáo trạng thái nên nêu bằng chứng và điều chưa biết
+### 11.2. Status Reports Should State Evidence and Unknowns
 
-Thay vì:
+Instead of:
 
-> “Sprint hoàn thành 75%, đã đóng 15 task.”
+> "Sprint 75% done, 15 tasks closed."
 
-Có thể nêu:
+State:
 
-> “Luồng đăng ký từ giao diện đến dữ liệu đã chạy và đáp ứng các kiểm thử chính. Kiểm thử hai yêu cầu tranh chỗ cuối còn đang chờ môi trường tích hợp, nên Increment chưa đáp ứng đầy đủ DoD. Nhóm đang phối hợp mở quyền sandbox; phần lọc nâng cao được hoãn để giữ mục tiêu đăng ký đáng tin cậy.”
+> "The UI-to-data enrollment flow runs and passes main tests. Testing two concurrent requests for the last seat is waiting on the integration environment, so the Increment does not yet fully meet DoD. The team is coordinating sandbox access; advanced filters are deferred to keep the enrollment goal reliable."
 
-Cách báo cáo này cho người liên quan biết **giá trị đã có, giới hạn hiện tại và quyết định tiếp theo**. Nó giúp điều chỉnh kế hoạch dựa trên thực tế.
+This style tells stakeholders **existing value, current limits, and next decisions**. It enables adjusting plans based on reality.
 
-## 12. Khi kế hoạch ngắn hạn không đi như dự kiến
+## 12. When Short-Term Plans Do Not Go as Expected
 
-Lập kế hoạch thích ứng không có nghĩa là “muốn đổi thế nào cũng được”. Khi gặp dữ liệu trái dự đoán, nhóm nên phân loại để xử lý có trách nhiệm:
+Adaptive planning does not mean "change anything however you want." When data contradicts predictions, categorize and handle responsibly:
 
-| Tình huống | Câu hỏi kiểm tra | Hành động tham khảo |
+| Situation | Verification Question | Reference Action |
 | --- | --- | --- |
-| **Phát hiện yêu cầu khó hơn dự kiến** | Có thể chia nhỏ mà vẫn giữ hành vi đúng và chất lượng? | Thử phương án kỹ thuật nhỏ, thương lượng hoãn khả năng phụ. |
-| **Phụ thuộc ngoài nhóm bị chậm** | Có thể tạo hợp đồng, test double, hoặc xử lý việc độc lập trong giới hạn WIP? | Phối hợp người có thẩm quyền, cập nhật dự báo sớm. |
-| **Phản hồi cho thấy giả thuyết sai** | Giá trị nào không được chứng minh? | Điều chỉnh mục tiêu/ưu tiên giai đoạn tiếp theo, cân nhắc dừng đầu tư. |
-| **Phát hiện vấn đề an toàn hoặc dữ liệu** | Có chính sách ứng cứu, kiểm soát bắt buộc nào? | Ưu tiên xử lý theo mức nghiêm trọng, không bỏ qua để kịp Sprint. |
-| **Mục tiêu gồm quá nhiều khả năng** | Kết quả cốt lõi là gì, lát cắt nhỏ nhất tạo giá trị? | Tách tính năng độc lập, sắp xếp lại backlog. |
-| **Nhóm hoàn tất việc nhưng chưa có phản hồi** | Cần người dùng, môi trường hoặc cách đo nào? | Lập bước kiểm chứng giá trị tiếp theo, tránh suy đoán thành công. |
+| **Requirement harder than expected** | Can we split smaller while keeping correct behavior and quality? | Try a smaller technical option, negotiate deferring secondary capability. |
+| **External dependency delayed** | Can we draft a contract, test double, or work on independent items within WIP? | Coordinate accountable owners, update forecast early. |
+| **Feedback disproves hypothesis** | Which value was not proven? | Adjust next-phase goal/priorities, consider stopping investment. |
+| **Safety or data issue discovered** | Which incident response or mandatory controls apply? | Prioritize per severity, never skip to hit Sprint end. |
+| **Goal packs too many capabilities** | What is the core outcome and smallest valuable slice? | Split independent features, reorder backlog. |
+| **Work finished without feedback** | Which users, environment, or telemetry are needed? | Set next value-validation step, avoid guessing success. |
 
-Trong Scrum, những thay đổi trong Sprint phải bảo vệ Sprint Goal và không hạ chất lượng; phạm vi được làm rõ/thương lượng theo quy định. Trong Kanban, nhóm điều chỉnh thứ tự nhận việc, chính sách luồng và WIP dựa trên bằng chứng. Với cả hai, **kế hoạch nên công khai sự bất định và lý do thay đổi**, thay vì âm thầm đổi cam kết.
+In Scrum, mid-Sprint changes must protect the Sprint Goal and never reduce quality; scope is clarified/negotiated per rules. In Kanban, teams adjust intake order, flow policies, and WIP based on evidence. In both, **plans should openly state uncertainty and reasons for change**, rather than quietly altering commitments.
 
-### 12.1. Khi chưa thể có tính năng bàn giao ngay
+### 12.1. When a Deliverable User Feature Isn't Immediately Possible
 
-Có những giai đoạn bắt buộc tập trung vào hạ tầng, nâng cấp tương thích hoặc khám phá rủi ro. Nhóm có thể đặt **mục tiêu học hỏi ngắn hạn có kiểm chứng**:
+Sometimes work must focus on infrastructure, compatibility upgrades, or risk discovery. Teams can set a **verifiable short-term learning goal**:
 
-> “Trong tuần này, xác minh cơ chế đăng ký đồng thời có thể giữ số chỗ nhất quán ở mức tải dự kiến và chọn phương án triển khai dựa trên kết quả.”
+> "This week, verify whether the concurrent enrollment mechanism preserves seat counts under expected load and pick an implementation approach based on results."
 
-Sản phẩm của hoạt động có thể là **kết quả thử nghiệm, quyết định kiến trúc và kiểm thử tái hiện được**. Cần báo cáo đúng bản chất của nó: bước khám phá hỗ trợ quyết định tiếp theo, **không tự nhận đó là Increment chức năng đã có giá trị sử dụng trực tiếp**.
+The output can be **test results, architectural decisions, and reproducible tests**. Report its true nature: an exploration step supporting the next decision, **not claiming it is a functional Increment with direct end-user value**.
 
-Ngay sau khi giảm được bất định, nhóm nên tìm cách quay lại các lát cắt có thể bàn giao, tránh kéo dài nghiên cứu mà không gắn với mục tiêu sản phẩm.
+Once uncertainty drops, return promptly to deliverable slices, avoiding prolonged research disconnected from product goals.
 
-## 13. Những phản mẫu làm kế hoạch thiếu thích ứng
+## 13. Anti-Patterns That Undermine Adaptive Planning
 
-| Phản mẫu | Hậu quả | Điều chỉnh |
+| Anti-Pattern | Consequence | Correction |
 | --- | --- | --- |
-| **Mục tiêu là danh sách task** | Không biết các phần đã đóng có tạo giá trị chung không. | Mô tả kết quả và hành vi người dùng trước khi chọn việc. |
-| **Cam kết kết quả người dùng như một điều nhóm hoàn toàn kiểm soát** | Dễ diễn giải sai khi dữ liệu thực tế khác dự đoán. | Tách cam kết về Increment/DoD khỏi giả thuyết outcome cần đo. |
-| **Làm xong từng lớp kỹ thuật nhưng không có luồng dùng được** | Phản hồi đến muộn, rủi ro tích hợp lớn. | Chia lát cắt dọc và tích hợp thường xuyên. |
-| **Thêm mọi yêu cầu mới vào cùng Sprint/hạng mục** | Scope creep, WIP tăng, ít việc Done. | Thương lượng thứ tự/đánh đổi; tách khả năng độc lập vào backlog. |
-| **Hạ tiêu chuẩn kiểm thử để kịp ngày giao** | Đánh dấu hoàn tất sai và gây lỗi về sau. | Bảo vệ DoD, giảm phạm vi tùy chọn hoặc cập nhật dự báo. |
-| **Lấy story point/ticket làm thước đo giá trị** | Tập trung sản xuất số liệu thay vì kết quả. | Theo dõi Increment, outcome và chất lượng. |
-| **Chọn mục tiêu quá lớn trong khoảng ngắn** | Không thể bàn giao gì có ích, dự báo kém. | Tìm hành vi nhỏ nhất có giá trị và có thể kiểm chứng. |
-| **Kế hoạch cố định dù phản hồi đã thay đổi** | Tiếp tục làm những điều ít giá trị. | Rà soát backlog và mục tiêu ở nhịp phù hợp. |
-| **Bắt đầu quá nhiều việc để ai cũng bận** | Chuyển ngữ cảnh, tắc nghẽn, thời gian hoàn tất dài. | Giới hạn WIP, ưu tiên hoàn tất lát cắt. |
-| **Chỉ demo giao diện hoặc mock rồi tuyên bố Done** | Bên liên quan hiểu nhầm khả năng thực tế. | Phân biệt prototype với Increment tích hợp đáp ứng DoD. |
-| **Không nêu phụ thuộc và giả định dự báo** | Bất ngờ khi không thể tích hợp hoặc lấy phản hồi. | Công bố điều kiện, rủi ro và mốc kiểm tra. |
+| **Goal is just a task list** | Unclear whether closed parts create shared value. | Describe user outcomes and behaviors before picking tasks. |
+| **Committing to user outcomes as fully within team control** | Misinterpretation when real data differs from predictions. | Separate commitments on Increment/DoD from outcome hypotheses to measure. |
+| **Finishing technical layers without a usable flow** | Feedback arrives late; high integration risk. | Split vertical slices and integrate often. |
+| **Cramming every new request into current Sprint/scope** | Scope creep, rising WIP, fewer Done items. | Negotiate order/trade-offs; place independent capabilities in backlog. |
+| **Lowering test standards to hit delivery date** | False Done status and future defects. | Protect DoD, trim optional scope, or update forecast. |
+| **Using story points/tickets as value metrics** | Focuses on producing numbers rather than outcomes. | Track Increments, outcomes, and quality. |
+| **Picking goals too large for a short window** | Nothing useful deliverable; poor predictability. | Find smallest valuable, verifiable behavior. |
+| **Keeping plans fixed despite changed feedback** | Continuing to build low-value items. | Review backlog and goals at suitable cadences. |
+| **Starting too much work to keep everyone busy** | Context switching, bottlenecks, long cycle times. | Limit WIP, prioritize finishing slices. |
+| **Demoing only UI or mocks and declaring Done** | Stakeholders misunderstand real capability. | Distinguish prototypes from integrated Increments meeting DoD. |
+| **Omitting dependencies and forecast assumptions** | Surprises when integration or feedback stalls. | Publish conditions, risks, and checkpoints. |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài tập 1 — Viết lại mục tiêu theo giá trị
+### Exercise 1 — Rewriting a Goal Around Value
 
-Một nhóm nhận danh sách:
+A team receives a list:
 
-- Tạo API đăng ký.
-- Thiết kế form.
-- Thêm bảng dữ liệu.
-- Gửi email xác nhận.
-- Viết dashboard quản lý.
+- Build enrollment API.
+- Design form.
+- Add database table.
+- Send confirmation email.
+- Write admin dashboard.
 
-**Yêu cầu:** viết một mục tiêu ngắn hạn có trọng tâm cho một vòng hai tuần; chọn phần có thể bàn giao và nêu hai hạng mục có thể hoãn.
+**Task:** write a focused short-term goal for a two-week cycle; pick what is deliverable and name two items that can be deferred.
 
-**Gợi ý:**
+**Hint:**
 
-> “Học viên thử nghiệm có thể tự đăng ký một khóa miễn phí còn chỗ và nhận xác nhận chính xác.”
+> "Trial learners can self-enroll in an open free course and receive accurate confirmation."
 
-Lát cắt cần giao diện, nghiệp vụ, dữ liệu và kiểm thử phù hợp; dashboard quản lý và email tự động có thể được đánh giá, hoãn nếu không bắt buộc cho mục tiêu hoặc các nghĩa vụ hiện tại. Không được bỏ kiểm tra chống trùng hoặc quyền truy cập chỉ để giảm công sức.
+The slice needs UI, logic, data, and appropriate tests; admin dashboard and automated emails can be evaluated and deferred if not required by the goal or current obligations. Never drop duplicate checks or access permissions just to save effort.
 
-### Bài tập 2 — Phân biệt Increment và tiến độ kỹ thuật
+### Exercise 2 — Distinguishing Increments from Technical Progress
 
-Cho ba tình huống:
+Given three scenarios:
 
-1. Backend đã viết xong API tạo đăng ký, test đơn vị đạt, giao diện chưa tích hợp.
-2. Giao diện đang dùng dữ liệu giả để trình diễn luồng đăng ký; chưa lưu được thông tin.
-3. Học viên thực hiện đăng ký đầu cuối trên môi trường tích hợp, dữ liệu đúng, các kiểm thử bắt buộc và DoD đạt.
+1. Backend finished the enrollment creation API with passing unit tests; UI not integrated.
+2. UI uses mock data to demonstrate the enrollment flow; nothing persists.
+3. Learners complete enrollment end-to-end in an integrated environment, data is accurate, mandatory tests and DoD pass.
 
-**Câu hỏi:** tình huống nào chứng minh có Increment chức năng dùng được? Những tình huống còn lại tạo bằng chứng gì và cần gì để tiến tới Done?
+**Question:** which scenario proves a usable functional Increment exists? What evidence do the other scenarios produce and what do they need to reach Done?
 
-**Hướng trả lời:** tình huống 3 phù hợp để coi là Increment trong phạm vi đã nêu. Tình huống 1 chứng minh tiến độ thành phần; tình huống 2 có thể là nguyên mẫu hữu ích để thu phản hồi trải nghiệm. Cả hai chưa chứng minh hành vi sản phẩm tích hợp và đạt DoD.
+**Suggested answer:** scenario 3 qualifies as an Increment within the stated scope. Scenario 1 shows component progress; scenario 2 can be a helpful prototype for UX feedback. Neither proves integrated product behavior meeting DoD.
 
-### Bài tập 3 — Điều chỉnh kế hoạch khi phát hiện phụ thuộc
+### Exercise 3 — Adjusting Plans When Dependencies Surface
 
-**Bối cảnh:** giữa vòng làm việc, nhóm phát hiện API kiểm tra quyền học viên của đội khác chưa sẵn sàng. Đây là điều kiện bắt buộc của luồng tự đăng ký.
+**Context:** mid-cycle, the team finds another team's learner-permission API is unready. It is a mandatory condition for self-enrollment.
 
-Hãy đề xuất:
+Propose:
 
-1. Cách mô tả ảnh hưởng đến mục tiêu, Increment và DoD.
-2. Người/vai trò cần phối hợp để làm rõ hợp đồng và thời điểm.
-3. Phần việc nào có thể làm song song an toàn.
-4. Điều kiện để gọi blocker đã được gỡ.
-5. Khi nào cần trao đổi lại về phạm vi hoặc dự báo.
+1. How to describe the impact on the goal, Increment, and DoD.
+2. Which people/roles to coordinate with to clarify contract and timing.
+3. Which work can proceed safely in parallel.
+4. Conditions to mark the blocker cleared.
+5. When to revisit scope or forecasts.
 
-**Gợi ý:** dùng contract test với hợp đồng được thống nhất và test double cho phần độc lập; không gọi kiểm thử giả lập là bằng chứng tích hợp hoàn tất. Liên hệ chủ sở hữu API sớm, cập nhật tình trạng và thảo luận phạm vi phụ với Product Owner nếu mục tiêu bị ảnh hưởng.
+**Hint:** use contract tests against an agreed contract and test doubles for independent work; never treat mocked tests as proof of full integration. Contact the API owner early, update status, and discuss secondary scope with the Product Owner if the goal is affected.
 
-### Bài tập 4 — Chọn lát cắt đầu tiên cho hệ thống hỗ trợ khách hàng
+### Exercise 4 — Picking the First Slice for Customer Support
 
-Giả sử nhóm muốn giảm thời gian khách theo dõi yêu cầu hỗ trợ. Backlog gồm: tạo ticket, xem trạng thái, upload tệp, chat trực tiếp, báo cáo SLA và tích hợp ba kênh thông báo.
+Suppose a team wants to reduce time customers spend tracking support requests. Backlog includes: create ticket, view status, file upload, live chat, SLA reporting, and three notification channels.
 
-Hãy xác định:
+Identify:
 
-- Một kết quả người dùng ngắn hạn có thể kiểm chứng.
-- Một lát cắt từ đầu đến cuối có thể bàn giao.
-- Những khả năng nên hoãn.
-- Tiêu chí chấp nhận và DoD quan trọng.
-- Chỉ số phản hồi để xem mục tiêu có hữu ích không.
+- One verifiable short-term user outcome.
+- One deliverable end-to-end slice.
+- Capabilities to defer.
+- Key acceptance criteria and DoD.
+- Feedback metrics to evaluate whether the goal helped.
 
-**Gợi ý:** thử “khách tạo yêu cầu và tra cứu trạng thái đã được ghi nhận” trước; giữ quy tắc quyền truy cập và dữ liệu đúng, hoãn các kênh/phân tích nâng cao nếu độc lập. Sau khi bàn giao, đo số lần khách phải liên hệ để hỏi tiến độ.
+**Hint:** try "customer creates a request and looks up recorded status" first; enforce permission rules and accurate data, deferring extra channels/analytics if independent. After delivery, measure how often customers still contact support to ask status.
 
-### Bài tập 5 — Dự báo theo dữ liệu, không đếm hạng mục một cách máy móc
+### Exercise 5 — Forecasting with Data, Not Mechanical Item Counting
 
-Một nhóm có dữ liệu minh họa từ bốn vòng hai tuần gần nhất: **3, 4, 3, 5** hạng mục tương đương được hoàn tất, nhưng Sprint sắp tới có một thành viên nghỉ phép và một API mới chưa được xác nhận.
+A team has illustrative data from the past four two-week cycles: **3, 4, 3, 5** comparable items finished, yet next Sprint one member is on leave and a new API remains unconfirmed.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có nên cam kết chắc chắn hoàn tất sáu hạng mục không?
-2. Thông tin nào cần thu thập trước khi dự báo?
-3. Mục tiêu và lát cắt nào phải bảo vệ?
-4. Nếu muốn tăng tính chắc chắn, cần chia nhỏ hoặc giảm phụ thuộc thế nào?
+1. Should the team firmly commit to finishing six items?
+2. What information must be gathered before forecasting?
+3. Which goal and slice must be protected?
+4. To raise certainty, how should work be split or dependencies reduced?
 
-**Hướng trả lời:** dữ liệu cũ chỉ là đầu vào dự báo; giảm năng lực và rủi ro API làm độ chắc chắn thấp hơn. Nên xem loại hạng mục, work item age, phụ thuộc và khả năng hoàn tất một lát cắt có giá trị trước khi nhận thêm việc.
+**Hint:** past data is only a forecast input; reduced capacity and API risk lower certainty. Inspect item types, work item age, dependencies, and ability to finish one valuable slice before pulling more work.
 
-## 15. Checklist trước khi chốt kế hoạch ngắn hạn
+## 15. Pre-Lock Checklist for Short-Term Plans
 
-- [ ] Mục tiêu gắn với một vấn đề/người dùng/kết quả rõ, không chỉ là danh sách task.
-- [ ] Có một phần giá trị bàn giao hoặc giả thuyết cần kiểm chứng phù hợp khung thời gian.
-- [ ] Phần bàn giao được chia thành lát cắt có thể sử dụng từ đầu đến cuối.
-- [ ] Phạm vi bao gồm các trường hợp lỗi và chất lượng bắt buộc; phần hoãn đã được nêu.
-- [ ] Tiêu chí chấp nhận và Definition of Done được hiểu rõ.
-- [ ] Những rủi ro kỹ thuật, nghiệp vụ, bảo mật và phụ thuộc lớn đã được nhận diện.
-- [ ] Dự báo dựa vào năng lực thực tế và ghi rõ giả định quan trọng.
-- [ ] Đã thống nhất cách xử lý yêu cầu phát sinh và người có quyền ưu tiên.
-- [ ] Workflow/WIP cho phép nhóm tập trung hoàn tất thay vì mở quá nhiều việc.
-- [ ] Có người dùng, môi trường hoặc dữ liệu để thu phản hồi sau khi giao.
-- [ ] Có chỉ số phản ánh cả chất lượng bàn giao lẫn kết quả sử dụng.
-- [ ] Có thời điểm xem lại mục tiêu và cập nhật backlog khi nhận thông tin mới.
+- [ ] Goal ties to a clear problem/user/outcome, not just a task list.
+- [ ] There is a deliverable value piece or testable hypothesis suited to the timeframe.
+- [ ] Deliverable work is split into end-to-end usable slices.
+- [ ] Scope includes error cases and mandatory quality; deferred parts are explicit.
+- [ ] Acceptance criteria and Definition of Done are clearly understood.
+- [ ] Major technical, business, security, and dependency risks are identified.
+- [ ] Forecast relies on real capacity and lists key assumptions.
+- [ ] Handling for emergent requests and prioritization authority are agreed.
+- [ ] Workflow/WIP allows focusing on finishing rather than opening too many items.
+- [ ] Users, environment, or telemetry exist to gather post-delivery feedback.
+- [ ] Metrics reflect both delivery quality and usage outcomes.
+- [ ] Checkpoints exist to revisit goals and update the backlog on new information.
 
-Không cần biến checklist thành thủ tục kéo dài cho mọi thay đổi nhỏ. Nhóm nên chọn mức chi tiết tương xứng với rủi ro và giá trị, giữ trọng tâm ở **khả năng giao sản phẩm đáng tin cậy và học hỏi sớm**.
+Do not turn the checklist into a slow procedure for tiny tweaks. Pick detail proportional to risk and value, keeping focus on **delivering reliable software and learning early**.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Mục tiêu ngắn hạn** trả lời nhóm muốn tạo ra hoặc kiểm chứng thay đổi có ích nào trong khoảng thời gian gần. **Phần giá trị có thể bàn giao** là hành vi sản phẩm đủ nhỏ để hoàn tất, tích hợp, kiểm tra và đưa vào sử dụng trong phạm vi dự định. **Kế hoạch thích ứng** là cách liên tục điều chỉnh thứ tự và cách thực hiện dựa trên rủi ro, năng lực, phụ thuộc và phản hồi.
+A **short-term goal** answers what useful change the team wants to produce or validate in the near term. A **deliverable slice of value** is product behavior small enough to finish, integrate, verify, and put into use within the intended scope. **Adaptive planning** is continuously adjusting order and execution based on risk, capacity, dependencies, and feedback.
 
-Nhóm Agile không cần biết mọi chi tiết từ ngày đầu, nhưng cần nêu rõ **vì sao đang làm, điều gì phải đúng, kết quả nào có thể kiểm chứng và quyết định nào sẽ thay đổi khi học thêm**. Scrum cung cấp Sprint Goal và Increment để kiểm tra–thích ứng theo timebox; Kanban giúp quản lý luồng liên tục và WIP; XP giúp bảo đảm những Increment nhỏ vẫn có chất lượng.
+Agile teams do not need every detail on day one, yet must state clearly **why they are doing it, what must be right, which outcomes can be verified, and what decisions change as they learn**. Scrum provides the Sprint Goal and Increment to inspect and adapt within timeboxes; Kanban helps manage continuous flow and WIP; XP helps keep small Increments high quality.
 
-Một kế hoạch tốt có thể thay đổi chi tiết mà vẫn **giữ mục tiêu có giá trị, minh bạch sự đánh đổi và tránh tuyên bố hoàn tất khi phần mềm chưa đáp ứng chuẩn chất lượng**.
+A good plan can evolve in details while still **keeping valuable goals, making trade-offs transparent, and avoiding declaring completion before software meets quality standards**.
 
-### Thuật ngữ chính
+### Key Terms
 
-| Thuật ngữ | Ý nghĩa ngắn |
+| Term | Short Meaning |
 | --- | --- |
-| **Short-term goal** | Mục tiêu gần, có trọng tâm và có thể kiểm chứng trong một nhịp làm việc. |
-| **Outcome** | Thay đổi ở hành vi hoặc lợi ích của người dùng/tổ chức sau khi sử dụng sản phẩm. |
-| **Output** | Sản phẩm hay đầu ra cụ thể của hoạt động phát triển. |
-| **Increment** | Phần sản phẩm tăng thêm được tích hợp, có thể sử dụng và đáp ứng DoD. |
-| **Vertical slice** | Lát cắt hành vi đi qua những thành phần cần thiết để tạo khả năng sử dụng từ đầu đến cuối. |
-| **Product Goal** | Cam kết về mục tiêu trạng thái tương lai của sản phẩm trong Scrum. |
-| **Sprint Goal** | Cam kết về một mục tiêu chung của Sprint, cho phép linh hoạt cách thực hiện. |
-| **Sprint Backlog** | Sprint Goal, các Product Backlog Items được chọn và kế hoạch thực hiện của Developers. |
-| **Definition of Done (DoD)** | Tiêu chuẩn chất lượng chung để xác định Increment hoàn tất. |
-| **Rolling-wave planning** | Lập kế hoạch gần chi tiết hơn xa, cập nhật theo hiểu biết mới. |
-| **Forecast** | Dự báo những gì có khả năng hoàn thành dựa trên bằng chứng và giả định. |
-| **Work in Progress (WIP)** | Những hạng mục đã bắt đầu nhưng chưa hoàn tất. |
-| **Cycle time / Lead time** | Các cách đo thời gian xử lý và thời gian chờ/giao theo mốc được định nghĩa rõ. |
-| **Spike** | Hoạt động khám phá/kiểm chứng được giới hạn để giảm bất định trước quyết định. |
+| **Short-term goal** | Focused, verifiable near-term goal within a work cadence. |
+| **Outcome** | Change in user or organizational behavior/benefit after using the product. |
+| **Output** | Concrete deliverable or product artifact from development. |
+| **Increment** | Additive product piece integrated, usable, and meeting DoD. |
+| **Vertical slice** | Behavioral slice passing through all needed components to deliver end-to-end usability. |
+| **Product Goal** | Commitment regarding the future state of the product in Scrum. |
+| **Sprint Goal** | Commitment to a single Sprint objective, allowing flexibility in how it is achieved. |
+| **Sprint Backlog** | Sprint Goal, selected Product Backlog Items, and Developers' execution plan. |
+| **Definition of Done (DoD)** | Shared quality standard defining a completed Increment. |
+| **Rolling-wave planning** | Planning near work in more detail than distant work, updating as understanding grows. |
+| **Forecast** | Projection of what can likely finish based on evidence and assumptions. |
+| **Work in Progress (WIP)** | Items started but not yet finished. |
+| **Cycle time / Lead time** | Measures of processing time and wait/delivery time between clearly defined milestones. |
+| **Spike** | Bounded exploration/validation activity to reduce uncertainty before a decision. |

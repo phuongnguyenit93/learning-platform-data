@@ -1,16 +1,16 @@
-# Tài liệu API
+# API Documentation
 
-API (Application Programming Interface) là hợp đồng mà một thành phần công bố để thành phần khác có thể sử dụng chức năng hoặc dữ liệu của nó. **Tài liệu API (API documentation)** giải thích hợp đồng đó: API làm được gì, gọi như thế nào, cần quyền gì, nhận dữ liệu gì, trả về kết quả nào và xử lý lỗi ra sao. Trong một hệ sinh thái DSL (Domain-Specific Language), tài liệu API còn mô tả cú pháp, kiểu dữ liệu, ràng buộc và semantics mà compiler, runtime hoặc dịch vụ được sinh ra cung cấp.
+An API (Application Programming Interface) is a contract published by a component so other components can use its functionality or data. **API documentation** explains that contract: what the API can do, how to call it, what permissions are required, what data it accepts, what results it returns, and how errors are handled. In a DSL (Domain-Specific Language) ecosystem, API documentation also describes the syntax, data types, constraints, and semantics provided by the compiler, runtime, or generated services.
 
-Tài liệu API tốt giúp người dùng tích hợp đúng ngay từ đầu, giảm trao đổi hỏi đáp, phát hiện thay đổi không tương thích và sử dụng API an toàn. Tài liệu cần phục vụ nhiều đối tượng: developer gọi API, người thiết kế hệ thống, người vận hành, người quản trị và cả công cụ tự động như SDK generator hoặc contract validator.
+Good API documentation helps users integrate correctly from the start, reduces back-and-forth questions, highlights incompatible changes, and promotes safe API usage. Documentation must serve diverse audiences: developers calling the API, system architects, operators, administrators, and automated tools such as SDK generators or contract validators.
 
-Khi API được mô tả bằng DSL, có thể dùng cùng một định nghĩa làm nguồn tạo contract, schema, tài liệu, client stub, server stub và test. Cách tiếp cận này giảm nguy cơ tài liệu lệch khỏi implementation, nhưng chỉ hiệu quả khi metadata đủ rõ, ví dụ có thể chạy/kiểm tra và pipeline cập nhật tài liệu cùng release của API.
+When APIs are described with a DSL, the same definition can serve as the source for generating contracts, schemas, documentation, client stubs, server stubs, and tests. This approach reduces the risk of documentation drifting from the implementation, though it works well only when metadata is sufficiently rich, examples can be run or verified, and pipelines update documentation alongside API releases.
 
-## 1. Tài liệu API là gì?
+## 1. What is API Documentation?
 
-Tài liệu API là tập thông tin mô tả cách một consumer tương tác với provider. Tài liệu có thể gồm trang hướng dẫn, reference theo từng operation, schema dữ liệu, ví dụ request/response, mô tả lỗi, chính sách xác thực, giới hạn sử dụng và hướng dẫn nâng cấp.
+API documentation is the collection of information describing how a consumer interacts with a provider. Documentation can include guide pages, per-operation references, data schemas, request/response examples, error descriptions, authentication policies, usage limits, and upgrade guides.
 
-Ví dụ một API quản lý đơn hàng:
+Example of an order management API:
 
 ~~~http
 GET    /orders/{orderId}
@@ -19,53 +19,53 @@ PATCH  /orders/{orderId}
 DELETE /orders/{orderId}
 ~~~
 
-Chỉ liệt kê method và path chưa đủ. Người dùng cần biết orderId có kiểu gì, request body có trường nào, trường nào bắt buộc, response có cấu trúc gì, lỗi nào có thể xảy ra và quyền nào được yêu cầu.
+Listing methods and paths alone is insufficient. Users need to know what type `orderId` has, what fields the request body contains, which fields are required, what structure the response has, which errors can occur, and what permissions are required.
 
-### 1.1. Tài liệu giải thích contract
+### 1.1. Documentation explains the contract
 
-API contract xác định hành vi có thể quan sát được từ phía consumer. Tài liệu phải giải thích contract theo cách người dùng có thể dự đoán kết quả mà không cần đọc implementation.
+The API contract defines behavior observable from the consumer side. Documentation must explain the contract in a way that lets users predict outcomes without reading the implementation.
 
-### 1.2. Tài liệu không chỉ là danh sách endpoint
+### 1.2. Documentation is not just an endpoint list
 
-Một API có thể có nhiều khái niệm dùng chung: authentication, pagination, error envelope, rate limit, version header, idempotency và quy tắc dữ liệu. Những phần này cần được giải thích một lần ở cấp API hoặc service rồi liên kết từ từng operation.
+An API may have many shared concepts: authentication, pagination, error envelopes, rate limits, version headers, idempotency, and data rules. These parts should be explained once at the API or service level and linked from individual operations.
 
-### 1.3. Tài liệu và implementation
+### 1.3. Documentation and implementation
 
-Implementation có thể thay đổi nội bộ miễn là contract công khai được giữ. Nếu hành vi quan sát được thay đổi, tài liệu và version contract cần được cập nhật. Không nên dùng tài liệu để hợp thức hóa hành vi thực tế không đúng contract.
+The implementation can change internally as long as the public contract is preserved. If observable behavior changes, documentation and the contract version must be updated. Documentation should not be used to rationalize actual behavior that violates the contract.
 
-## 2. Ai sử dụng tài liệu API?
+## 2. Who Uses API Documentation?
 
-Các nhóm người đọc có câu hỏi khác nhau:
+Different reader groups have different questions:
 
-| Đối tượng | Điều họ cần biết |
+| Audience | What they need to know |
 |---|---|
-| API consumer/developer | Cách gọi, dữ liệu đầu vào/đầu ra và ví dụ |
-| Solution architect | Khả năng, giới hạn, dependency và cách tích hợp |
-| Frontend/mobile developer | Request/response, error handling, pagination và authentication |
-| Backend developer | Contract, schema, semantics và compatibility |
-| Operator/SRE | Timeout, retry, rate limit, observability và availability |
-| Security engineer | Authentication, authorization, scopes và dữ liệu nhạy cảm |
-| Product owner | Hành vi nghiệp vụ và các giới hạn được hỗ trợ |
-| Tooling/compiler author | Metadata, schema và quy tắc sinh code |
+| API consumer/developer | How to call, input/output data, and examples |
+| Solution architect | Capabilities, limits, dependencies, and integration patterns |
+| Frontend/mobile developer | Requests/responses, error handling, pagination, and authentication |
+| Backend developer | Contracts, schemas, semantics, and compatibility |
+| Operator/SRE | Timeouts, retries, rate limits, observability, and availability |
+| Security engineer | Authentication, authorization, scopes, and sensitive data |
+| Product owner | Business behavior and supported constraints |
+| Tooling/compiler author | Metadata, schemas, and code-generation rules |
 
-### 2.1. Bắt đầu từ nhiệm vụ của người đọc
+### 2.1. Start from the reader's task
 
-Người đọc thường không muốn biết implementation được tổ chức thành class nào. Họ muốn hoàn thành một tác vụ: tạo đơn hàng, lấy danh sách, cập nhật trạng thái hoặc nhận sự kiện. Tài liệu nên tổ chức theo nhiệm vụ và resource, đồng thời vẫn cung cấp reference chi tiết theo operation.
+Readers generally do not want to know which classes organize the implementation. They want to complete a task: create an order, list items, update a status, or receive events. Documentation should be organized by tasks and resources while still providing detailed per-operation references.
 
-### 2.2. Phân biệt tutorial, guide và reference
+### 2.2. Distinguish tutorials, guides, and references
 
-- **Tutorial:** hướng dẫn từng bước để hoàn thành một tác vụ đầu tiên.
-- **How-to guide:** giải quyết một nhu cầu cụ thể, ví dụ lọc danh sách hoặc xử lý webhook.
-- **Reference:** mô tả đầy đủ operation, parameter, request, response, error và schema.
-- **Conceptual guide:** giải thích mô hình, thuật ngữ và quyết định thiết kế.
+- **Tutorial:** step-by-step walkthrough to complete a first task.
+- **How-to guide:** solves a specific need, such as filtering a list or handling webhooks.
+- **Reference:** complete description of operations, parameters, requests, responses, errors, and schemas.
+- **Conceptual guide:** explains models, terminology, and design decisions.
 
-Các dạng nội dung bổ sung cho nhau. Reference chính xác nhưng không thay thế tutorial cho người mới; tutorial dễ theo dõi nhưng không thể chứa mọi trường hợp.
+These content types complement one another. References are precise, yet do not replace tutorials for newcomers; tutorials are easy to follow, yet cannot cover every edge case.
 
-## 3. Contract-first và documentation-first
+## 3. Contract-First and Documentation-First
 
-Với contract-first, nhóm thiết kế API contract trước rồi triển khai provider và consumer dựa trên contract đó. Documentation-first mở rộng cách tiếp cận này bằng việc viết luồng sử dụng, ví dụ và mô tả trước khi implementation hoàn tất.
+With contract-first, teams design the API contract first and then implement providers and consumers against that contract. Documentation-first extends this approach by writing usage flows, examples, and descriptions before implementation is finished.
 
-Quy trình khái quát:
+Conceptual workflow:
 
 ~~~text
 Use cases and domain model
@@ -87,138 +87,138 @@ API contract / DSL definition
         Release API and docs
 ~~~
 
-### 3.1. Lợi ích
+### 3.1. Benefits
 
-- Consumer có thể review API trước khi provider hoàn tất.
-- Các nhóm phát hiện sớm tên field, kiểu dữ liệu hoặc semantics khó dùng.
-- Server stub, client SDK và test có thể được sinh từ cùng contract.
-- Tài liệu và implementation có một nguồn định nghĩa chung.
-- Breaking changes có thể được phát hiện trong review và CI.
+- Consumers can review the API before the provider finishes.
+- Teams catch awkward field names, data types, or semantics early.
+- Server stubs, client SDKs, and tests can be generated from the same contract.
+- Documentation and implementation share a single source of definition.
+- Breaking changes can be caught in reviews and CI.
 
-### 3.2. Những gì contract không thể tự quyết định
+### 3.2. What contracts cannot decide alone
 
-Contract có thể mô tả kiểu và response nhưng vẫn cần quyết định nghiệp vụ như trạng thái nào được phép chuyển, idempotency có hiệu lực bao lâu, dữ liệu có nhất quán ngay hay cuối cùng, hoặc khi nào một thao tác được xem là hoàn tất. Những semantics này phải được viết rõ.
+A contract can describe types and responses, yet business decisions are still needed—such as which state transitions are allowed, how long idempotency remains valid, whether data is strongly or eventually consistent, or when an operation is considered complete. These semantics must be written explicitly.
 
-### 3.3. Contract không phải implementation detail
+### 3.3. Contracts are not implementation details
 
-Không nên công bố tên bảng, class nội bộ hoặc cấu trúc storage nếu consumer không cần phụ thuộc vào chúng. Contract nên giữ mức trừu tượng phù hợp với khả năng được hỗ trợ lâu dài.
+Do not expose table names, internal classes, or storage structures if consumers do not need to depend on them. Contracts should maintain an abstraction level appropriate for long-term supportability.
 
-## 4. Cấu trúc của bộ tài liệu API
+## 4. Structure of an API Documentation Suite
 
-Một bộ tài liệu API có thể được tổ chức thành các phần:
+An API documentation suite can be organized into the following sections:
 
-1. Overview: API giải quyết vấn đề gì và dành cho ai.
-2. Getting started: đăng ký, credentials và request đầu tiên.
-3. Authentication and authorization: cách xác thực và quyền.
-4. Core concepts: resource, identifier, trạng thái và thuật ngữ.
-5. API reference: operation, parameter, request và response.
-6. Data models: schema, field, enum và constraint.
-7. Errors: mã lỗi, cấu trúc và cách khắc phục.
-8. Guides: pagination, filtering, webhooks, upload hoặc workflow.
-9. Limits: rate limits, payload limits, timeout và quotas.
-10. Versioning: compatibility, deprecation và migration.
-11. Changelog: thay đổi theo release.
-12. Support: status page, contact và quy trình báo lỗi.
+1. Overview: what problem the API solves and who it is for.
+2. Getting started: registration, credentials, and the first request.
+3. Authentication and authorization: how to authenticate and permissions.
+4. Core concepts: resources, identifiers, states, and terminology.
+5. API reference: operations, parameters, requests, and responses.
+6. Data models: schemas, fields, enums, and constraints.
+7. Errors: error codes, structures, and remediation.
+8. Guides: pagination, filtering, webhooks, uploads, or workflows.
+9. Limits: rate limits, payload limits, timeouts, and quotas.
+10. Versioning: compatibility, deprecation, and migration.
+11. Changelog: changes by release.
+12. Support: status page, contacts, and issue-reporting process.
 
 ### 4.1. Overview
 
-Overview nên trả lời API phục vụ mục đích gì, có những nhóm chức năng nào, base URL hoặc giao thức nào được dùng, môi trường sandbox có sẵn không và người đọc nên bắt đầu từ đâu.
+The overview should answer what purpose the API serves, what capability groups exist, which base URLs or protocols are used, whether a sandbox environment is available, and where readers should start.
 
 ### 4.2. Getting started
 
-Getting started nên đưa người đọc từ trạng thái chưa có cấu hình đến request thành công đầu tiên. Hướng dẫn cần có prerequisite, cách lấy credentials, cài SDK hoặc gửi HTTP request và cách nhận biết kết quả đúng.
+Getting started should take readers from an unconfigured state to their first successful request. Guides need prerequisites, how to obtain credentials, installing an SDK or sending an HTTP request, and how to recognize a successful result.
 
 ### 4.3. API reference
 
-Reference nên có cấu trúc nhất quán cho mọi operation để người đọc dễ so sánh và máy có thể sinh giao diện.
+References should have a consistent structure across all operations so readers can compare easily and machines can render UIs.
 
-### 4.4. Guides và conceptual docs
+### 4.4. Guides and conceptual docs
 
-Guide giải thích các quy trình xuyên nhiều endpoint. Conceptual docs giải thích những ý tưởng như idempotency, asynchronous operation, resource lifecycle hoặc consistency model.
+Guides explain workflows spanning multiple endpoints. Conceptual docs explain ideas such as idempotency, asynchronous operations, resource lifecycles, or consistency models.
 
-## 5. Mô tả một API operation
+## 5. Describing an API Operation
 
-Mỗi operation nên có một bộ thông tin tối thiểu:
+Each operation should have a minimum set of information:
 
-| Thuộc tính | Nội dung |
+| Attribute | Content |
 |---|---|
-| Operation ID | Định danh duy nhất, ổn định |
-| Tên và summary | Hành động ngắn gọn |
-| Description | Hành vi và semantics chi tiết |
-| Method/route | HTTP method và path, hoặc RPC method |
-| Parameters | Path, query, header, cookie hoặc input arguments |
-| Request body | Schema, media type và requiredness |
-| Responses | Status/result, headers và body schema |
-| Authentication | Cơ chế và quyền cần thiết |
-| Errors | Các lỗi có thể xảy ra |
-| Examples | Request, response và tình huống lỗi |
-| Limits | Timeout, payload size, rate limit hoặc pagination cap |
-| Lifecycle | Stable, beta, deprecated hoặc sunset |
+| Operation ID | Unique, stable identifier |
+| Name and summary | Concise action description |
+| Description | Detailed behavior and semantics |
+| Method/route | HTTP method and path, or RPC method |
+| Parameters | Path, query, header, cookie, or input arguments |
+| Request body | Schema, media type, and requiredness |
+| Responses | Status/result, headers, and body schema |
+| Authentication | Mechanisms and required permissions |
+| Errors | Possible errors |
+| Examples | Request, response, and error scenarios |
+| Limits | Timeouts, payload size, rate limits, or pagination caps |
+| Lifecycle | Stable, beta, deprecated, or sunset |
 
 ### 5.1. Operation ID
 
-Operation ID cần duy nhất trong phạm vi API và ổn định qua các lần build nếu contract không thay đổi. SDK generator có thể dùng nó để tạo method name; test và telemetry có thể dùng nó làm định danh.
+Operation IDs must be unique within the API scope and stable across builds if the contract has not changed. SDK generators can use them to derive method names; tests and telemetry can use them as identifiers.
 
-### 5.2. Summary và description
+### 5.2. Summary and description
 
-Summary nên ngắn, mô tả hành động. Description giải thích tác dụng, điều kiện, side effects, quyền, tính nhất quán và các trường hợp đặc biệt.
+Summaries should be short and describe the action. Descriptions explain effect, conditions, side effects, permissions, consistency, and special cases.
 
-Ví dụ:
+Example:
 
-**Summary:** Tạo đơn hàng mới.
+**Summary:** Create a new order.
 
-**Description:** Tạo một đơn hàng ở trạng thái PENDING. Request cần có ít nhất một dòng hàng. Operation hỗ trợ idempotency key để client retry an toàn trong khoảng thời gian được công bố.
+**Description:** Creates an order in the PENDING state. The request requires at least one line item. The operation supports an idempotency key so clients can retry safely within the published retention window.
 
-### 5.3. Method và route
+### 5.3. Method and route
 
-Với REST, method và route mô tả thao tác trên resource. Tài liệu cần nói rõ resource được định danh bằng path parameter nào và method có tạo, đọc, thay thế hay cập nhật một phần resource.
+For REST, the method and route describe the operation on a resource. Documentation must specify which path parameter identifies the resource and whether the method reads, creates, replaces, or partially updates the resource.
 
 ### 5.4. Side effects
 
-Operation có thể tạo dữ liệu, gửi thông báo, trừ tiền hoặc kích hoạt workflow. Side effects phải được mô tả để consumer không giả định một request chỉ thay đổi response.
+Operations can create data, send notifications, charge money, or trigger workflows. Side effects must be documented so consumers do not assume a request only affects the response.
 
-### 5.5. Đồng bộ và bất đồng bộ
+### 5.5. Synchronous and asynchronous
 
-Một operation có thể hoàn tất ngay hoặc trả về job/resource để xử lý nền. Nếu bất đồng bộ, cần mô tả cách kiểm tra trạng thái, event/webhook hoàn tất và hành vi khi job thất bại.
+An operation can complete immediately or return a job/resource for background processing. If asynchronous, describe how to check status, completion events/webhooks, and behavior when a job fails.
 
-## 6. Mô tả parameters
+## 6. Describing Parameters
 
-Parameters có thể nằm trong path, query, header, cookie hoặc RPC input. Mỗi parameter nên có tên, vị trí, kiểu, requiredness, default, constraints và ý nghĩa.
+Parameters can live in path, query, header, cookie, or RPC inputs. Each parameter should include name, location, type, requiredness, default, constraints, and meaning.
 
-Ví dụ:
+Example:
 
-| Parameter | Vị trí | Kiểu | Bắt buộc | Mô tả |
+| Parameter | Location | Type | Required | Description |
 |---|---|---|---|---|
-| orderId | Path | OrderId | Có | Định danh đơn hàng |
-| expand | Query | String[] | Không | Các quan hệ cần mở rộng |
-| If-Match | Header | ETag | Không | Điều kiện cập nhật theo version |
-| Idempotency-Key | Header | String | Theo policy | Khóa nhận diện thao tác retry |
+| `orderId` | Path | `OrderId` | Yes | Order identifier |
+| `expand` | Query | `String[]` | No | Relations to expand |
+| `If-Match` | Header | `ETag` | No | Version-based conditional update |
+| `Idempotency-Key` | Header | `String` | Per policy | Key identifying retry operations |
 
 ### 6.1. Path parameters
 
-Path parameter thường định danh resource hoặc phần tử con. Cần mô tả format, phạm vi duy nhất, case sensitivity và cách xử lý ID không tồn tại.
+Path parameters typically identify a resource or sub-element. Describe format, uniqueness scope, case sensitivity, and handling of non-existent IDs.
 
 ### 6.2. Query parameters
 
-Query parameters thường điều khiển filter, sort, pagination, projection hoặc expansion. Cần chỉ rõ cú pháp, kiểu, default, giới hạn và cách kết hợp nhiều giá trị.
+Query parameters typically control filtering, sorting, pagination, projection, or expansion. Specify syntax, types, defaults, limits, and how multiple values combine.
 
 ### 6.3. Header parameters
 
-Header có thể điều khiển content negotiation, conditional requests, tracing, idempotency hoặc version. Tài liệu cần phân biệt header do client cung cấp và header do server trả về.
+Headers can control content negotiation, conditional requests, tracing, idempotency, or versioning. Documentation should distinguish client-supplied headers from server-returned headers.
 
-### 6.4. Required, optional và default
+### 6.4. Required, optional, and default
 
-Không nên chỉ ghi “optional”. Cần giải thích khi bỏ qua parameter thì server dùng default nào, không lọc, hay chọn hành vi khác. Nếu default thay đổi giữa các version, đó có thể là breaking change về semantics.
+Do not merely write "optional." Explain whether omitting a parameter causes the server to apply a default, skip filtering, or pick another behavior. If a default changes across versions, that can be a semantic breaking change.
 
-### 6.5. Encoding và format
+### 6.5. Encoding and format
 
-Với date, timestamp, decimal, binary hoặc enum, tài liệu cần nêu format chính xác. Ví dụ timestamp dùng ISO 8601 UTC hay cho phép offset; decimal dùng JSON number hay string để giữ precision.
+For dates, timestamps, decimals, binary data, or enums, documentation must state exact formats—for example, whether timestamps use ISO 8601 UTC or allow offsets, and whether decimals use JSON numbers or strings to preserve precision.
 
-## 7. Request body và data schema
+## 7. Request Bodies and Data Schemas
 
-Request schema mô tả cấu trúc dữ liệu mà consumer gửi. Cần phân biệt object, array, scalar, enum, union và reference đến schema dùng chung.
+Request schemas describe the data structure sent by consumers. Distinguish objects, arrays, scalars, enums, unions, and references to shared schemas.
 
-Ví dụ request tạo đơn hàng:
+Order creation request example:
 
 ~~~json
 {
@@ -235,33 +235,33 @@ Ví dụ request tạo đơn hàng:
 
 ### 7.1. Field descriptions
 
-Mỗi field nên có mô tả ngắn, kiểu, requiredness, constraints, format và ví dụ. Tên field tự nó không đủ để người dùng biết ý nghĩa nghiệp vụ.
+Each field should have a brief description, type, requiredness, constraints, format, and example. Field names alone do not convey business meaning.
 
-### 7.2. Required và optional fields
+### 7.2. Required and optional fields
 
-Required nghĩa là consumer phải gửi field theo contract. Optional nghĩa là có thể bỏ qua. Cần phân biệt optional với nullable: field có thể không xuất hiện, có thể xuất hiện với null, hoặc cả hai tùy schema.
+Required means consumers must send the field per the contract. Optional means it may be omitted. Distinguish optional from nullable: a field may be omitted, may appear as `null`, or both depending on the schema.
 
 ### 7.3. Nullability
 
-Ví dụ middleName có thể không bắt buộc nhưng nếu được gửi thì phải là string; hoặc có thể gửi null để xóa giá trị. Hai semantics khác nhau và cần mô tả rõ.
+For instance, `middleName` may be optional yet required to be a string if sent; or it may accept `null` to clear the value. These two semantics differ and must be documented clearly.
 
 ### 7.4. Constraints
 
-Constraints có thể gồm min/max, length, pattern, format, uniqueness, enum values và quan hệ giữa các field. Nên cung cấp cả quy tắc máy đọc được lẫn mô tả cho con người.
+Constraints can include min/max, length, patterns, formats, uniqueness, enum values, and cross-field relationships. Provide both machine-readable rules and human-readable descriptions.
 
 ### 7.5. Reusable schemas
 
-Các kiểu như Money, Address, Error và Page<T> có thể dùng lại giữa nhiều operation. Tài liệu nên có trang schema riêng và liên kết từ từng request/response để tránh mô tả trùng lặp.
+Types such as `Money`, `Address`, `Error`, and `Page<T>` can be reused across multiple operations. Documentation should provide dedicated schema pages linked from individual requests/responses to avoid duplicating descriptions.
 
 ### 7.6. Composition
 
-Schema có thể kế thừa hoặc kết hợp bằng các cấu trúc như all-of, one-of hoặc discriminated union. Tài liệu phải giải thích cách xác định biến thể cụ thể, đặc biệt khi payload chứa nhiều loại resource.
+Schemas can inherit or compose using constructs like `all-of`, `one-of`, or discriminated unions. Documentation must explain how concrete variants are identified, especially when payloads contain multiple resource kinds.
 
-## 8. Response và status
+## 8. Responses and Statuses
 
-Response documentation cần mô tả các kết quả thành công và thất bại có thể quan sát được.
+Response documentation must describe observable success and failure outcomes.
 
-Ví dụ response tạo đơn hàng:
+Order creation response example:
 
 ~~~json
 {
@@ -278,29 +278,29 @@ Ví dụ response tạo đơn hàng:
 
 ### 8.1. Success responses
 
-Với mỗi response, cần mô tả status code hoặc result type, schema, headers, điều kiện trả về và các field có thể vắng mặt.
+For each response, describe the status code or result type, schema, headers, return conditions, and fields that may be absent.
 
 ### 8.2. Partial responses
 
-Một API có thể trả dữ liệu rút gọn, field được mở rộng tùy chọn hoặc kết quả từng phần. Tài liệu cần giải thích field nào có thể thiếu và cách nhận biết response chưa đầy đủ.
+An API can return abbreviated data, optionally expanded fields, or partial results. Documentation must explain which fields may be omitted and how to recognize an incomplete response.
 
 ### 8.3. Empty responses
 
-Các thao tác như delete hoặc update có thể trả response không có body. Cần nêu rõ status code, headers và việc client có nên đọc body hay không.
+Operations such as delete or update may return responses without a body. State the status code, headers, and whether clients should read a body.
 
 ### 8.4. Asynchronous responses
 
-Nếu operation trả 202 Accepted, tài liệu cần mô tả job ID, URL kiểm tra trạng thái, trạng thái terminal, retry polling và event/webhook nếu có.
+If an operation returns `202 Accepted`, documentation must describe the job ID, status-check URL, terminal states, polling retries, and completion events/webhooks if available.
 
 ### 8.5. Consistency
 
-Sau khi tạo hoặc cập nhật resource, API có thể trả trạng thái đã commit nhưng các read replica hoặc search index chưa cập nhật. Nếu có eventual consistency, cần mô tả thời gian hoặc điều kiện quan sát được dữ liệu mới.
+After creating or updating a resource, the API may return the committed state while read replicas or search indexes have not yet caught up. If eventual consistency applies, describe the expected propagation window or conditions for observing new data.
 
-## 9. Error documentation
+## 9. Error Documentation
 
-Consumer cần biết lỗi có thể xảy ra và cách xử lý. Tài liệu nên phân biệt lỗi request, xác thực, quyền, conflict, giới hạn, lỗi nghiệp vụ và lỗi hệ thống.
+Consumers need to know which errors can occur and how to handle them. Documentation should distinguish request, authentication, permission, conflict, limit, business, and system errors.
 
-Ví dụ error response:
+Error response example:
 
 ~~~json
 {
@@ -315,47 +315,47 @@ Ví dụ error response:
 }
 ~~~
 
-### 9.1. Error code ổn định
+### 9.1. Stable error codes
 
-Client nên dựa vào machine-readable code thay vì phân tích message tự do. Message có thể được cải thiện hoặc dịch mà không làm thay đổi contract.
+Clients should rely on machine-readable codes rather than parsing free-form messages. Messages may be improved or localized without changing the contract.
 
-### 9.2. HTTP status và domain error
+### 9.2. HTTP statuses and domain errors
 
-HTTP status thể hiện nhóm kết quả giao thức; error code mô tả nguyên nhân nghiệp vụ cụ thể. Ví dụ nhiều lỗi domain có thể dùng cùng status 409 Conflict nhưng có code khác nhau.
+HTTP status represents the protocol outcome category; error code describes the specific business cause. For example, multiple domain errors can share status `409 Conflict` while having distinct codes.
 
 ### 9.3. Retryability
 
-Tài liệu nên cho biết lỗi nào có thể retry, lỗi nào cần sửa request và lỗi nào cần chờ hoặc liên hệ support. Không nên khuyên retry mọi lỗi 5xx hoặc mọi timeout mà không có idempotency.
+Documentation should state which errors are retryable, which require fixing the request, and which require waiting or contacting support. Do not advise retrying every `5xx` or timeout without idempotency.
 
 ### 9.4. Validation errors
 
-Validation error nên chỉ rõ field hoặc path không hợp lệ, constraint mong đợi và giá trị nào bị từ chối nếu việc hiển thị giá trị đó an toàn.
+Validation errors should pinpoint the invalid field or path, expected constraint, and rejected value when displaying it is safe.
 
-### 9.5. Request ID
+### 9.5. Request IDs
 
-Request ID giúp support và operator tìm log phía server. Tài liệu cần nói client lấy ID từ response header hay body và cung cấp nó khi báo lỗi.
+Request IDs help support and operators locate server logs. Documentation must state whether clients obtain the ID from a response header or body and instruct them to include it when reporting issues.
 
-## 10. Authentication và authorization
+## 10. Authentication and Authorization
 
-Tài liệu API phải mô tả cách xác thực request và quyền cần thiết cho từng operation.
+API documentation must describe how requests are authenticated and which permissions each operation requires.
 
-Các cơ chế thường gặp:
+Common mechanisms:
 
-- API key.
-- Bearer token/OAuth 2.0.
+- API keys.
+- Bearer tokens/OAuth 2.0.
 - OpenID Connect.
 - Mutual TLS.
-- Service account hoặc workload identity.
+- Service accounts or workload identities.
 
 ### 10.1. Authentication
 
-Authentication xác định client hoặc người dùng là ai. Tài liệu cần chỉ rõ cách lấy credential, nơi truyền credential, thời hạn, cách refresh và cách thu hồi.
+Authentication identifies who the client or user is. Documentation must specify how to obtain credentials, where to pass them, lifetimes, refresh flows, and revocation.
 
 ### 10.2. Authorization
 
-Authorization xác định principal được phép làm gì. Có thể dùng scopes, roles, resource ownership hoặc policy. Một operation nên liệt kê scopes hoặc quyền cần thiết.
+Authorization determines what a principal is permitted to do. Scopes, roles, resource ownership, or policies can be used. Each operation should list required scopes or permissions.
 
-### 10.3. Ví dụ request có bearer token
+### 10.3. Request example with bearer token
 
 ~~~http
 GET /v1/orders/ord-901 HTTP/1.1
@@ -364,99 +364,99 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Placeholder phải được đánh dấu rõ và không dùng token thật trong tài liệu hoặc test fixture.
+Placeholders must be clearly marked, and real tokens must never appear in documentation or test fixtures.
 
 ### 10.4. Credential safety
 
-Không đưa secret thật vào ví dụ, screenshot, log hoặc URL query. Hướng dẫn cần khuyên dùng secret manager hoặc biến môi trường ở client/server theo mô hình phù hợp.
+Do not put real secrets in examples, screenshots, logs, or URL queries. Guides should recommend secret managers or environment variables on clients/servers as appropriate.
 
 ### 10.5. Sandbox credentials
 
-Nếu có sandbox, cần phân biệt credential sandbox với production, base URL, dữ liệu giả lập và giới hạn của môi trường thử nghiệm.
+If a sandbox exists, distinguish sandbox credentials from production credentials, base URLs, synthetic data, and test-environment limits.
 
-## 11. Rate limits, timeout và retry
+## 11. Rate Limits, Timeouts, and Retries
 
-API có thể giới hạn số request, kích thước payload, thời gian xử lý và concurrency.
+APIs may limit request counts, payload sizes, processing times, and concurrency.
 
 ### 11.1. Rate limits
 
-Tài liệu cần mô tả giới hạn theo principal, API key, tenant hoặc endpoint; cửa sổ thời gian; phản hồi khi vượt ngưỡng; và header cung cấp quota còn lại nếu có.
+Documentation must describe limits by principal, API key, tenant, or endpoint; time windows; responses when exceeded; and headers reporting remaining quota if provided.
 
 ### 11.2. Retry policy
 
-Client nên retry với exponential backoff và jitter khi lỗi được xác định là tạm thời. Với thao tác tạo hoặc thanh toán, cần idempotency key để tránh tạo hiệu ứng trùng.
+Clients should retry with exponential backoff and jitter when errors are known to be transient. For creation or payment operations, idempotency keys are required to prevent duplicate effects.
 
-### 11.3. Timeout
+### 11.3. Timeouts
 
-Phân biệt client timeout, server processing timeout và thời hạn của một asynchronous job. Nếu client timeout, server có thể vẫn hoàn tất thao tác; tài liệu cần chỉ cách kiểm tra trạng thái trước khi gửi lại.
+Distinguish client timeouts, server processing timeouts, and asynchronous job deadlines. If a client times out, the server may still complete the operation; documentation must explain how to check status before resending.
 
 ### 11.4. Idempotency
 
-Idempotency key cho phép nhận diện các lần retry của cùng một thao tác. Tài liệu cần mô tả phạm vi key, thời gian lưu, hành vi khi cùng key nhưng payload khác và response trả về khi request được lặp.
+Idempotency keys allow identifying retries of the same operation. Documentation must describe key scope, retention duration, behavior when the same key is sent with a different payload, and the response returned on replay.
 
 ### 11.5. Pagination limits
 
-Với API trả danh sách, cần nêu page size mặc định/tối đa, offset hay cursor, cách tiếp tục trang và ý nghĩa total count. Có thể liên kết đến guide pagination dùng chung.
+For list APIs, state default/maximum page sizes, offset vs. cursor, how to fetch subsequent pages, and the meaning of total counts. Link to a shared pagination guide when helpful.
 
-## 12. Webhooks và event APIs
+## 12. Webhooks and Event APIs
 
-Không phải API nào cũng được consumer gọi trực tiếp. Webhook hoặc event API cho phép provider gửi thông báo khi một sự kiện xảy ra.
+Not all APIs are called directly by consumers. Webhooks or event APIs let providers push notifications when an event occurs.
 
-Tài liệu webhook cần mô tả:
+Webhook documentation must describe:
 
-- Event types và payload schema.
-- Cách đăng ký endpoint nhận event.
-- Cách xác thực chữ ký hoặc nguồn gửi.
-- Retry và thời gian chờ acknowledgement.
-- Thứ tự, duplicate delivery và idempotency.
-- Cách replay hoặc lấy lại event bị bỏ lỡ.
-- Versioning và deprecation của event schema.
+- Event types and payload schemas.
+- How to register an event-receiving endpoint.
+- How to verify signatures or sender identity.
+- Retries and acknowledgement timeouts.
+- Ordering, duplicate delivery, and idempotency.
+- How to replay or retrieve missed events.
+- Event schema versioning and deprecation.
 
-### 12.1. Webhook signature
+### 12.1. Webhook signatures
 
-Provider có thể ký payload bằng secret để consumer xác minh nguồn và tính toàn vẹn. Tài liệu cần chỉ rõ thuật toán, header, canonicalization và cách chống replay.
+Providers can sign payloads with a secret so consumers verify origin and integrity. Documentation must specify the algorithm, headers, canonicalization, and replay protection.
 
 ### 12.2. Duplicate delivery
 
-Webhook thường có thể được gửi lại nếu provider không nhận acknowledgement. Consumer nên deduplicate theo event ID và xử lý idempotent.
+Webhooks are often redelivered if the provider does not receive an acknowledgement. Consumers should deduplicate by event ID and handle deliveries idempotently.
 
 ### 12.3. Acknowledgement
 
-Tài liệu cần nói status code nào được xem là đã nhận thành công, thời gian phản hồi tối đa và liệu provider có retry khi endpoint trả 4xx hoặc 5xx không.
+Documentation must state which status codes count as successful receipt, maximum response time, and whether the provider retries on `4xx` or `5xx` responses.
 
-### 12.4. Event schema
+### 12.4. Event schemas
 
-Event API cần tài liệu riêng cho event type, version, envelope, correlation và causation metadata. Không nên mô tả webhook như một REST callback đơn giản nếu semantics có ordering hoặc delivery guarantee phức tạp.
+Event APIs need dedicated documentation for event types, versions, envelopes, correlation, and causation metadata. Do not document webhooks as simple REST callbacks if semantics involve complex ordering or delivery guarantees.
 
-## 13. API theo phong cách REST, RPC và GraphQL
+## 13. REST, RPC, and GraphQL API Styles
 
-Tài liệu phải phản ánh mô hình giao tiếp thực tế.
+Documentation must reflect the actual communication model.
 
 ### 13.1. REST
 
-REST-style API thường tổ chức quanh resource và HTTP method. Tài liệu cần mô tả resource identity, representation, status code, headers, pagination, filtering và conditional requests.
+REST-style APIs are typically organized around resources and HTTP methods. Documentation needs to describe resource identities, representations, status codes, headers, pagination, filtering, and conditional requests.
 
 ### 13.2. RPC
 
-RPC mô tả operation hoặc method. Tài liệu cần nhấn mạnh input/output type, error model, timeout, streaming và semantics của lời gọi.
+RPC describes operations or methods. Documentation needs to emphasize input/output types, error models, timeouts, streaming, and call semantics.
 
 ### 13.3. GraphQL
 
-GraphQL documentation thường xoay quanh schema types, fields, queries, mutations, subscriptions, arguments và directives. Tài liệu cần giải thích nullability, resolver behavior, pagination convention và authorization ở cấp field nếu có.
+GraphQL documentation typically centers on schema types, fields, queries, mutations, subscriptions, arguments, and directives. Documentation must explain nullability, resolver behavior, pagination conventions, and field-level authorization if applicable.
 
 ### 13.4. Event-driven APIs
 
-Event-driven contract mô tả channel/topic, producer, consumer, event schema, delivery và ordering. Consumer cần biết event có thể đến trễ, trùng hoặc ngoài thứ tự.
+Event-driven contracts describe channels/topics, producers, consumers, event schemas, delivery, and ordering. Consumers must know that events can arrive late, duplicated, or out of order.
 
-### 13.5. Không ép mọi API vào một khuôn
+### 13.5. Do not force every API into one mold
 
-REST, RPC, GraphQL và event API có semantics khác nhau. Có thể dùng cùng nguyên tắc về schema, examples, security và versioning, nhưng cấu trúc reference nên phù hợp với giao thức.
+REST, RPC, GraphQL, and event APIs have different semantics. Shared principles for schemas, examples, security, and versioning can apply, while the reference structure should suit the protocol.
 
-## 14. Tài liệu hóa dữ liệu và domain model
+## 14. Documenting Data and Domain Models
 
-Trong DSL API và dữ liệu, schema thường là phần trung tâm của tài liệu. Kiểu dữ liệu nên được mô tả ở mức người dùng hiểu được, không chỉ là kiểu nền tảng.
+In API and data DSLs, schemas are often the centerpiece of documentation. Data types should be described at a level humans understand, not merely as underlying primitive types.
 
-Ví dụ:
+Example:
 
 ~~~text
 type Money {
@@ -468,39 +468,39 @@ type OrderStatus =
     PENDING | PAID | SHIPPED | CANCELLED
 ~~~
 
-Tài liệu nên giải thích:
+Documentation should explain:
 
-- amount có precision/scale và quy ước làm tròn nào.
-- currency dùng mã ISO hay tập giá trị riêng.
-- OrderStatus có thể chuyển qua lại theo quy tắc nào.
-- Trường nào được client ghi và trường nào chỉ server quản lý.
-- Trường nào có thể null hoặc không xuất hiện.
+- Which precision/scale and rounding convention `amount` uses.
+- Whether `currency` uses ISO codes or a custom value set.
+- Which state transitions `OrderStatus` permits.
+- Which fields are client-writable and which are server-managed only.
+- Which fields may be `null` or absent.
 
-### 14.1. Identifier
+### 14.1. Identifiers
 
-ID nên có format, phạm vi duy nhất và semantics rõ. Không nên giả định ID có thể được tăng tuần tự hoặc chứa thông tin nghiệp vụ nếu contract không cam kết.
+IDs need explicit format, uniqueness scope, and semantics. Do not assume IDs increment sequentially or encode business data unless the contract guarantees it.
 
-### 14.2. Enum
+### 14.2. Enums
 
-Enum cần mô tả ý nghĩa từng giá trị và hành vi khi server bổ sung giá trị mới. Client nên xử lý unknown enum theo cách an toàn nếu API cho phép mở rộng.
+Enums must describe the meaning of each value and behavior when the server adds new values. Clients should handle unknown enums safely if the API permits extension.
 
 ### 14.3. Date/time
 
-Phân biệt date-only, local date-time và instant. Nêu timezone, format, precision và cách xử lý daylight saving nếu có.
+Distinguish date-only, local date-time, and instant. Specify timezone, format, precision, and daylight saving handling if applicable.
 
-### 14.4. Decimal và money
+### 14.4. Decimals and money
 
-Với tiền tệ, mô tả currency, precision, rounding và cách biểu diễn JSON. Nếu dùng string cho decimal, cần giải thích lý do và format.
+For currency, document currency, precision, rounding, and JSON representation. If strings represent decimals, explain why and specify the format.
 
-### 14.5. Binary và file
+### 14.5. Binary and files
 
-Upload/download cần mô tả content type, kích thước tối đa, streaming, checksum, multipart và thời hạn của URL tạm nếu có.
+Uploads/downloads must document content types, maximum sizes, streaming, checksums, multipart structure, and temporary URL expirations if used.
 
-## 15. Ví dụ request/response có thể chạy
+## 15. Runnable Request/Response Examples
 
-Ví dụ là một trong những phần có giá trị nhất của tài liệu API. Ví dụ tốt cho thấy cả cú pháp lẫn hành vi.
+Examples are one of the most valuable parts of API documentation. Good examples show both syntax and behavior.
 
-### 15.1. Request với curl
+### 15.1. Requests with curl
 
 ~~~bash
 curl --request POST \
@@ -517,9 +517,9 @@ curl --request POST \
   }'
 ~~~
 
-Ví dụ cần dùng domain giả lập và placeholder cho credential. Nếu copy/paste được, người đọc nên biết cần thay base URL, token và ID nào.
+Examples should use fake domains and credential placeholders. When copy-pasted, readers should know which base URL, token, and IDs to substitute.
 
-### 15.2. Response thành công
+### 15.2. Success responses
 
 ~~~http
 HTTP/1.1 201 Created
@@ -533,7 +533,7 @@ Location: /v1/orders/ord-901
 }
 ~~~
 
-### 15.3. Response lỗi
+### 15.3. Error responses
 
 ~~~http
 HTTP/1.1 422 Unprocessable Entity
@@ -548,19 +548,19 @@ Content-Type: application/json
 }
 ~~~
 
-### 15.4. Ví dụ tối thiểu và ví dụ đầy đủ
+### 15.4. Minimal and complete examples
 
-Ví dụ tối thiểu giúp người mới bắt đầu nhanh. Ví dụ đầy đủ nên thể hiện optional fields, pagination, error handling hoặc các trường hợp phức tạp. Cả hai cần được gắn nhãn rõ.
+Minimal examples help beginners start quickly. Complete examples should show optional fields, pagination, error handling, or complex cases. Both should be clearly labeled.
 
-### 15.5. Example values và fake data
+### 15.5. Example values and synthetic data
 
-Ví dụ nên dùng dữ liệu giả lập, nhất quán giữa các trang và không chứa dữ liệu cá nhân thật. Nếu có format đặc biệt, ví dụ cần tuân schema để có thể dùng trong contract tests.
+Examples should use synthetic data consistent across pages and contain no real personal data. If formats have special rules, examples must conform to schemas so they can be used in contract tests.
 
-## 16. Tạo tài liệu từ DSL
+## 16. Generating Documentation from a DSL
 
-Khi API contract được khai báo bằng DSL, compiler hoặc documentation generator có thể sinh reference tự động.
+When API contracts are declared in a DSL, compilers or documentation generators can produce references automatically.
 
-Ví dụ cú pháp minh họa:
+Illustrative syntax example:
 
 ~~~text
 @apiGroup("Orders")
@@ -577,233 +577,233 @@ operation createOrder {
 }
 ~~~
 
-Annotation cung cấp metadata cho documentation generator. Grammar và metamodel có thể kiểm tra tên schema, response type, operation ID và các tham chiếu.
+Annotations supply metadata for the documentation generator. The grammar and metamodel can validate schema names, response types, operation IDs, and references.
 
 ### 16.1. Documentation comments
 
-Có thể gắn mô tả vào operation, type hoặc field bằng comment có cấu trúc hoặc annotation. Cần xác định comment nào được giữ trong metamodel và cách nối với generated docs.
+Descriptions can be attached to operations, types, or fields via structured comments or annotations. Define which comments are retained in the metamodel and how they link to generated docs.
 
-### 16.2. Metadata có kiểu
+### 16.2. Typed metadata
 
-Các thuộc tính như deprecated, since, security, rateLimit và example nên có kiểu rõ thay vì chỉ là chuỗi tự do. Compiler có thể validate và generator có thể render thống nhất.
+Attributes such as `deprecated`, `since`, `security`, `rateLimit`, and `example` should be strongly typed rather than free-form strings. Compilers can validate them and generators can render them uniformly.
 
 ### 16.3. Source of truth
 
-Nên xác định rõ contract DSL hay implementation là nguồn sự thật. Nếu contract-first, implementation phải được kiểm tra phù hợp contract. Nếu reverse-generate từ code, cần cơ chế xử lý metadata không thể suy ra từ source.
+Clarify whether the DSL contract or the implementation is the source of truth. If contract-first, implementations must be checked against the contract. If reverse-generated from code, provide mechanisms for metadata that cannot be inferred from source.
 
-### 16.4. Không để annotation thay thế giải thích
+### 16.4. Do not let annotations replace explanations
 
-Metadata máy đọc được có thể sinh bảng và schema, nhưng các semantics dài như eventual consistency, side effects hoặc retry behavior vẫn cần prose và ví dụ.
+Machine-readable metadata can generate tables and schemas, but extended semantics like eventual consistency, side effects, or retry behavior still require prose and examples.
 
-## 17. OpenAPI, AsyncAPI và các định dạng trao đổi
+## 17. OpenAPI, AsyncAPI, and Interchange Formats
 
-Các định dạng mô tả máy đọc được giúp chia sẻ API contract với công cụ khác.
+Machine-readable description formats enable sharing API contracts with external tools.
 
 ### 17.1. OpenAPI
 
-OpenAPI thường được dùng để mô tả HTTP APIs: paths, operations, parameters, request bodies, responses, schemas, security schemes và metadata. Từ một contract DSL, generator có thể tạo OpenAPI document để dùng với documentation UI, client generator và contract tooling.
+OpenAPI is commonly used to describe HTTP APIs: paths, operations, parameters, request bodies, responses, schemas, security schemes, and metadata. From a DSL contract, generators can emit OpenAPI documents for use with documentation UIs, client generators, and contract tooling.
 
 ### 17.2. AsyncAPI
 
-AsyncAPI mô tả API bất đồng bộ như message channels, operations, servers, message schemas và security. Nó phù hợp với event/message-driven contract hơn việc cố biểu diễn mọi thứ thành HTTP endpoint.
+AsyncAPI describes asynchronous APIs such as message channels, operations, servers, message schemas, and security. It fits event/message-driven contracts better than forcing everything into HTTP endpoints.
 
 ### 17.3. Schema formats
 
-JSON Schema hoặc các định dạng schema tương đương có thể biểu diễn object, properties, constraints và composition. Cần xác định subset và semantics khi chuyển từ DSL sang schema format.
+JSON Schema or equivalent schema formats can represent objects, properties, constraints, and composition. Define the supported subset and semantics when translating from the DSL to the schema format.
 
-### 17.4. Mapping không phải lúc nào cũng một-một
+### 17.4. Mappings are not always one-to-one
 
-DSL có thể có kiểu miền hoặc semantics không biểu diễn trực tiếp trong OpenAPI/AsyncAPI. Generator có thể cần extension metadata, description bổ sung hoặc báo giới hạn. Không nên âm thầm bỏ mất constraint quan trọng.
+A DSL may contain domain types or semantics not directly expressible in OpenAPI/AsyncAPI. Generators may need extension metadata, supplemental descriptions, or warnings about limitations. Never silently drop important constraints.
 
-### 17.5. Kiểm tra generated contract
+### 17.5. Validating generated contracts
 
-Generated OpenAPI/AsyncAPI cần được parse và validate bằng tool phù hợp. Có thể so sánh contract mới với contract đã phát hành để phát hiện breaking changes.
+Generated OpenAPI/AsyncAPI documents must be parsed and validated with appropriate tools. New contracts can be compared against previously published contracts to catch breaking changes.
 
-## 18. Tài liệu hóa API trong IDE và developer portal
+## 18. API Documentation in IDEs and Developer Portals
 
-Tài liệu có thể được trình bày qua website, IDE, command line hoặc portal nội bộ.
+Documentation can be surfaced through websites, IDEs, command lines, or internal portals.
 
-### 18.1. Reference site
+### 18.1. Reference sites
 
-Reference site nên hỗ trợ tìm kiếm theo operation, schema, tag và error code. Navigation cần cho phép đi từ endpoint đến schema, từ schema đến operation sử dụng và ngược lại.
+Reference sites should support searching by operation, schema, tag, and error code. Navigation should allow jumping from endpoints to schemas, from schemas to operations using them, and back.
 
 ### 18.2. IDE integration
 
-IDE có thể hiển thị documentation khi hover symbol hoặc gợi ý completion. Nếu DSL là nguồn contract, language server có thể cung cấp description, type, examples và deprecation metadata ngay trong editor.
+IDEs can show documentation on symbol hover or during completion. If the DSL is the contract source, a language server can surface descriptions, types, examples, and deprecation metadata directly in the editor.
 
-### 18.3. Developer portal
+### 18.3. Developer portals
 
-Portal có thể tập hợp API catalog, owner, environment, access request, status, changelog và documentation. Cần phân quyền nội dung nội bộ và nội dung công khai.
+Portals can consolidate API catalogs, owners, environments, access requests, status, changelogs, and documentation. Access controls must separate internal content from public content.
 
 ### 18.4. Try it out
 
-Interactive console cho phép người đọc gửi request mẫu. Nó cần sandbox, dữ liệu giả, credential giới hạn và cảnh báo rõ nếu thao tác có side effect. Không nên mặc định trỏ console vào production.
+Interactive consoles let readers send sample requests. They need sandboxes, fake data, limited credentials, and prominent warnings if operations have side effects. Never point interactive consoles to production by default.
 
-### 18.5. Search và deep links
+### 18.5. Search and deep links
 
-Mỗi operation và schema nên có URL ổn định để chia sẻ trong issue, code review và support ticket. Search cần hiểu tên miền và alias phổ biến.
+Each operation and schema should have a stable URL for sharing in issues, code reviews, and support tickets. Search should recognize domain terms and common aliases.
 
 ## 19. Docs as Code
 
-Docs as Code là cách quản lý tài liệu bằng quy trình tương tự source code: lưu trong version control, review qua pull request, chạy validation trong CI và phát hành theo version.
+Docs as Code manages documentation using workflows similar to source code: stored in version control, reviewed via pull requests, validated in CI, and released by version.
 
-### 19.1. Lợi ích
+### 19.1. Benefits
 
-- Thay đổi tài liệu có lịch sử và reviewer.
-- Tài liệu có thể được version cùng API.
-- Link, example và generated reference có thể được kiểm tra tự động.
-- Có thể review contract và prose trong cùng pull request.
-- Dễ tạo release notes từ thay đổi đã merge.
+- Documentation changes have history and reviewers.
+- Docs can be versioned alongside the API.
+- Links, examples, and generated references can be checked automatically.
+- Contracts and prose can be reviewed in the same pull request.
+- Release notes are easy to derive from merged changes.
 
-### 19.2. Tổ chức repository
+### 19.2. Repository organization
 
-Có thể lưu docs trong cùng repository với DSL/API contract hoặc repository riêng. Cùng repository giúp đồng bộ release; repository riêng có thể phù hợp khi nhiều API chia sẻ một portal.
+Docs can live in the same repository as the DSL/API contract or in a dedicated repository. Co-location keeps releases synchronized; a separate repository can fit when multiple APIs share one portal.
 
-### 19.3. Review documentation changes
+### 19.3. Reviewing documentation changes
 
-Reviewer cần xem nội dung thay đổi có phản ánh đúng behavior không, ví dụ có chạy được không, breaking changes đã nêu chưa và security guidance có đúng không.
+Reviewers should check whether changes reflect actual behavior, whether examples run, whether breaking changes are called out, and whether security guidance is sound.
 
-### 19.4. Generated và handwritten content
+### 19.4. Generated vs. handwritten content
 
-Generated reference nên được đánh dấu để không sửa tay rồi bị ghi đè. Prose hướng dẫn có thể được viết thủ công, nhưng cần liên kết đến operation/schema chính xác.
+Generated references should be marked so manual edits are not overwritten. Conceptual and how-to prose can be handwritten while linking to exact operations/schemas.
 
-## 20. Versioning và compatibility của tài liệu
+## 20. Versioning and Compatibility of Documentation
 
-Tài liệu cần phản ánh version API mà consumer đang sử dụng.
+Documentation must reflect the API version consumers actually use.
 
 ### 20.1. Versioned docs
 
-Có thể cung cấp tài liệu cho các version đang được hỗ trợ, ví dụ /docs/v1 và /docs/v2. Trang mặc định nên chỉ rõ version mới nhất và trạng thái support của version cũ.
+Documentation can be served for supported versions, such as `/docs/v1` and `/docs/v2`. Default pages should indicate the latest version and the support status of older versions.
 
 ### 20.2. Breaking changes
 
-Các thay đổi có thể phá consumer:
+Changes that can break consumers:
 
-- Xóa operation hoặc field.
-- Đổi tên hoặc đổi kiểu field.
-- Làm optional thành required.
-- Thay semantics hoặc side effects.
-- Thay error code hoặc status behavior.
-- Thu hẹp giá trị enum được chấp nhận.
-- Thay default hoặc pagination behavior.
+- Removing an operation or field.
+- Renaming or changing a field's type.
+- Making an optional field required.
+- Changing semantics or side effects.
+- Changing error codes or status behavior.
+- Narrowing accepted enum values.
+- Changing default or pagination behavior.
 
-Không phải mọi thay đổi thêm mới đều an toàn: client có thể không xử lý enum mới hoặc field mới nếu parser/SDK quá nghiêm ngặt.
+Not every additive change is safe: clients may fail on new enum values or new fields if parsers/SDKs are strict.
 
 ### 20.3. Deprecation
 
-Khi một operation hoặc field sắp bị loại bỏ, tài liệu cần nêu trạng thái deprecated, phiên bản bắt đầu deprecate, phương án thay thế và thời điểm sunset nếu đã xác định.
+When an operation or field is scheduled for removal, documentation must state its deprecated status, deprecation start version, replacement option, and sunset date if determined.
 
-### 20.4. Migration guide
+### 20.4. Migration guides
 
-Migration guide nên đưa ví dụ trước/sau, thay đổi code, cách chuyển dữ liệu và các bước triển khai theo thứ tự. Với API nhiều service, cần nói rõ giai đoạn tương thích đồng thời giữa consumer cũ và provider mới.
+Migration guides should include before/after examples, code changes, data migration steps, and ordered rollout instructions. For multi-service APIs, clarify the overlap period between older consumers and newer providers.
 
-### 20.5. Changelog
+### 20.5. Changelogs
 
-Changelog nên phân loại Added, Changed, Deprecated, Removed, Fixed và Security. Mỗi mục cần liên kết đến operation hoặc schema liên quan.
+Changelogs should categorize Added, Changed, Deprecated, Removed, Fixed, and Security items. Each entry should link to the relevant operation or schema.
 
-## 21. Kiểm thử tài liệu API
+## 21. Testing API Documentation
 
-Tài liệu cần được kiểm tra như một phần của sản phẩm.
+Documentation should be tested as part of the product.
 
-Các kiểm tra thường dùng:
+Common checks:
 
-1. Contract DSL parse và validate.
-2. Generated OpenAPI/AsyncAPI/schema hợp lệ.
-3. Operation ID và schema references không trùng hoặc dangling.
-4. Request/response examples khớp schema.
-5. Code samples có thể chạy trong sandbox hoặc test harness.
-6. Link nội bộ và external references hoạt động.
-7. Error codes trong docs khớp implementation contract.
-8. Authentication scopes được mô tả đầy đủ.
-9. Breaking changes được phát hiện so với release trước.
-10. Tài liệu versioned trỏ đúng API version.
-11. Secret hoặc dữ liệu nhạy cảm không xuất hiện trong examples.
-12. Generated docs có thể build lặp lại.
+1. Contract DSL parses and validates.
+2. Generated OpenAPI/AsyncAPI/schemas are valid.
+3. Operation IDs and schema references have no duplicates or dangling links.
+4. Request/response examples match schemas.
+5. Code samples run inside a sandbox or test harness.
+6. Internal links and external references resolve.
+7. Error codes in docs match the implementation contract.
+8. Authentication scopes are completely documented.
+9. Breaking changes are detected relative to the previous release.
+10. Versioned documentation points to the matching API version.
+11. Secrets or sensitive data do not appear in examples.
+12. Generated docs build reproducibly.
 
 ### 21.1. Example validation
 
-Ví dụ JSON có thể được parse và validate với schema. Code sample có thể chạy trong CI bằng test credential giả. Điều này giúp tránh ví dụ cũ hoặc sai cú pháp.
+JSON examples can be parsed and validated against schemas. Code samples can run in CI using fake test credentials. This prevents stale or syntactically broken examples.
 
 ### 21.2. Contract tests
 
-Contract tests xác nhận provider thực hiện response phù hợp với contract và consumer kỳ vọng. Khi API được sinh từ DSL, cùng schema có thể được dùng để tạo test fixture.
+Contract tests confirm providers return responses matching the contract and consumer expectations. When APIs are generated from a DSL, the same schemas can generate test fixtures.
 
 ### 21.3. Link checking
 
-Link nội bộ cần được kiểm tra khi đổi tên operation hoặc version. Deep links ổn định giúp tránh tài liệu tham chiếu bị hỏng.
+Internal links must be verified whenever operations are renamed or versions change. Stable deep links prevent broken cross-references.
 
 ### 21.4. Accessibility
 
-Trang docs nên có heading hierarchy, bảng dễ đọc, code block có ngôn ngữ, link có nhãn mô tả và giao diện dùng được bằng bàn phím/screen reader. Nội dung không nên chỉ truyền đạt thông tin bằng màu sắc.
+Documentation pages need proper heading hierarchies, readable tables, language-tagged code blocks, descriptive link labels, and keyboard/screen-reader usability. Information must not be conveyed solely by color.
 
-## 22. Chất lượng ví dụ và hướng dẫn
+## 22. Quality of Examples and Guides
 
-Ví dụ tốt cần:
+Good examples must:
 
-- Thể hiện một tác vụ thực tế.
-- Dùng dữ liệu giả nhưng hợp lệ.
-- Có đủ headers và parameters cần thiết.
-- Cho thấy response thành công và lỗi quan trọng.
-- Nêu rõ giá trị cần thay thế.
-- Không chứa credential thật.
-- Nhất quán với schema và version.
+- Demonstrate a realistic task.
+- Use fake yet valid data.
+- Include all required headers and parameters.
+- Show both success responses and key errors.
+- Mark values that need replacement.
+- Contain no real credentials.
+- Align with the schema and version.
 
-### 22.1. Từ đơn giản đến đầy đủ
+### 22.1. From simple to complete
 
-Nên bắt đầu với ví dụ tối thiểu để người mới hiểu cấu trúc, sau đó mở rộng với filter, pagination, retry hoặc error handling.
+Start with minimal examples so newcomers grasp structure, then expand to filtering, pagination, retries, or error handling.
 
-### 22.2. Giải thích vì sao
+### 22.2. Explain why
 
-Không chỉ đưa code. Hãy giải thích tại sao cần idempotency key, vì sao một field bắt buộc hoặc khi nào nên dùng cursor thay vì offset.
+Do not just provide code. Explain why an idempotency key is needed, why a field is required, or when to choose cursor pagination over offset pagination.
 
-### 22.3. Nêu rõ placeholder
+### 22.3. Clearly mark placeholders
 
-Placeholder như <access-token>, YOUR_API_KEY hoặc $API_BASE_URL cần được đánh dấu. Tránh ví dụ trông như giá trị thật nhưng không thể sử dụng.
+Placeholders like `<access-token>`, `YOUR_API_KEY`, or `$API_BASE_URL` should stand out. Avoid examples that look like real values yet cannot actually be used.
 
-### 22.4. Ví dụ lỗi
+### 22.4. Error examples
 
-Ví dụ lỗi giúp người dùng thiết kế error handling. Nên có lỗi validation, authentication, authorization, not found, conflict, rate limit và transient failure khi phù hợp.
+Error examples help users design error handling. Include validation, authentication, authorization, not found, conflict, rate limit, and transient failure examples where relevant.
 
-## 23. Governance và ownership
+## 23. Governance and Ownership
 
-Tài liệu API cần có người chịu trách nhiệm. Nếu không, operation cũ có thể không được cập nhật khi implementation đổi.
+API documentation needs designated owners. Without ownership, existing operations go un-updated when implementations evolve.
 
-### 23.1. API owner
+### 23.1. API owners
 
-Mỗi API hoặc domain nên có owner chịu trách nhiệm contract, tài liệu, versioning và deprecation. Owner cần được ghi trong catalog hoặc metadata.
+Each API or domain should have an owner responsible for contracts, documentation, versioning, and deprecation. Owners should be recorded in catalogs or metadata.
 
 ### 23.2. Review policy
 
-Thay đổi public contract cần review từ owner và các consumer liên quan. Thay đổi bảo mật có thể cần security review; thay đổi breaking cần migration plan.
+Changes to public contracts require reviews from owners and impacted consumers. Security changes may require security review; breaking changes require a migration plan.
 
 ### 23.3. Publication policy
 
-Không phải mọi API đều công khai. Portal có thể phân loại public, partner, internal và experimental; mỗi loại có yêu cầu review và access khác nhau.
+Not every API is public. Portals can classify public, partner, internal, and experimental APIs, each with its own review and access requirements.
 
 ### 23.4. Support lifecycle
 
-Tài liệu cần thể hiện API đang experimental, beta, stable, deprecated hay sunset. Mỗi trạng thái nên có ý nghĩa và tiêu chí chuyển trạng thái rõ ràng.
+Documentation should indicate whether an API is experimental, beta, stable, deprecated, or sunset. Each state needs clear meaning and transition criteria.
 
-## 24. Những lỗi thiết kế thường gặp
+## 24. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chỉ liệt kê endpoint | Người dùng không biết schema và semantics | Mô tả request, response, errors và examples |
-| Tài liệu viết sau implementation | Contract và docs dễ lệch nhau | Dùng contract-first hoặc docs-as-code |
-| Mô tả field bằng tên בלבד | Không hiểu ý nghĩa nghiệp vụ | Viết type, constraints, nullability và examples |
-| Không phân biệt optional/null | Consumer gửi hoặc đọc dữ liệu sai | Nêu rõ absent, null và default |
-| Không có error catalog | Client không biết xử lý lỗi | Dùng error code ổn định và retry guidance |
-| Ví dụ không chạy được | Người dùng mất thời gian sửa ví dụ | Validate examples trong CI |
-| Đưa secret thật vào sample | Credential có thể bị lộ | Dùng placeholder và sandbox credentials |
-| Không nói về rate limit/timeout | Client retry sai hoặc gây quá tải | Công bố limits và retry semantics |
-| Không version hóa docs | Người dùng version cũ đọc nhầm contract mới | Duy trì docs theo API version |
-| Generated docs bỏ mất semantics | Tài liệu máy sinh nhưng thiếu thông tin quan trọng | Bổ sung prose và metadata có kiểu |
-| Không có owner | Docs lỗi thời, không ai cập nhật | Gán ownership và review policy |
-| Không kiểm tra breaking changes | Consumer bị hỏng sau release | Contract diff và compatibility gates |
+| Listing endpoints only | Users do not know schemas and semantics | Describe requests, responses, errors, and examples |
+| Writing docs after implementation | Contracts and docs drift apart | Use contract-first or docs-as-code |
+| Describing fields by name only | Business meaning is unclear | Document types, constraints, nullability, and examples |
+| Not distinguishing optional/null | Consumers send or read data incorrectly | Clarify absent, `null`, and defaults |
+| Lacking an error catalog | Clients cannot handle errors reliably | Use stable error codes and retry guidance |
+| Unrunnable examples | Users waste time fixing samples | Validate examples in CI |
+| Putting real secrets in samples | Credentials can be leaked | Use placeholders and sandbox credentials |
+| Omitting rate limits/timeouts | Clients retry improperly or overload servers | Publish limits and retry semantics |
+| Not versioning docs | Users on old versions read new contracts | Maintain docs per API version |
+| Generated docs dropping semantics | Machine-generated docs miss critical rules | Supplement with prose and typed metadata |
+| Lacking owners | Docs go stale with nobody updating them | Assign ownership and review policies |
+| Not checking breaking changes | Consumers break after releases | Contract diffs and compatibility gates |
 
-## 25. Ví dụ tổng hợp: khai báo API và tài liệu bằng DSL
+## 25. Comprehensive Example: Declaring an API and Docs in a DSL
 
-Ví dụ minh họa một API resource:
+Illustrative example of an API resource:
 
 ~~~text
 @api(version = "v1")
@@ -848,63 +848,63 @@ type Order {
 }
 ~~~
 
-Documentation generator có thể tạo trang service, trang từng operation, schema reference, security summary và example skeleton từ metadata. Người viết bổ sung prose về semantics, retry và consistency.
+A documentation generator can produce the service page, per-operation pages, schema references, security summary, and example skeletons from metadata. Authors add prose covering semantics, retries, and consistency.
 
-### 25.1. Trang operation được sinh
+### 25.1. Generated operation page
 
-Trang createOrder có thể hiển thị method/path, scope orders.write, idempotency requirement, request schema, response 201, error codes và ví dụ curl/JSON.
+The `createOrder` page can display method/path, `orders.write` scope, idempotency requirement, request schema, `201` response, error codes, and curl/JSON examples.
 
-### 25.2. Trang schema được sinh
+### 25.2. Generated schema page
 
-Trang CreateOrderRequest giải thích customerId, items, currency, requiredness và minItems(1). Trang Order giải thích ID, status, total và createdAt.
+The `CreateOrderRequest` page explains `customerId`, `items`, `currency`, requiredness, and `minItems(1)`. The `Order` page explains ID, status, total, and `createdAt`.
 
-### 25.3. Kiểm tra contract
+### 25.3. Contract checks
 
-CI có thể parse DSL, sinh OpenAPI, validate schema và examples, sau đó so sánh với contract version trước. Nếu operation bị xóa hoặc field requiredness thay đổi, pipeline yêu cầu review breaking change.
+CI can parse the DSL, generate OpenAPI, validate schemas and examples, and diff against the previous contract version. If an operation is removed or field requiredness changes, the pipeline requires a breaking-change review.
 
-## 26. Checklist nội dung cho một operation
+## 26. Content Checklist for an Operation
 
-Trước khi công bố một operation, tài liệu nên trả lời được:
+Before publishing an operation, documentation should answer:
 
-- Operation giải quyết tác vụ nào?
-- Method/path hoặc RPC name là gì?
-- Parameter nào bắt buộc, kiểu và format ra sao?
-- Request body có schema và example hợp lệ không?
-- Response thành công gồm status, headers và body nào?
-- Có asynchronous behavior hoặc side effects không?
-- Những error code nào có thể xảy ra?
-- Lỗi nào retry được và có cần idempotency key không?
-- Authentication và scope nào được yêu cầu?
-- Rate limit, timeout và payload limit là gì?
-- Pagination/filter/sort semantics có được mô tả không?
-- Version, lifecycle và deprecation status là gì?
-- Có link đến schema, guide và changelog không?
+- What task does the operation solve?
+- What is the method/path or RPC name?
+- Which parameters are required, and what are their types and formats?
+- Does the request body have a valid schema and example?
+- What status, headers, and body does a successful response include?
+- Are there asynchronous behaviors or side effects?
+- Which error codes can occur?
+- Which errors are retryable, and is an idempotency key needed?
+- What authentication and scopes are required?
+- What are the rate limits, timeouts, and payload limits?
+- Are pagination/filtering/sorting semantics described?
+- What are the version, lifecycle, and deprecation status?
+- Are there links to schemas, guides, and the changelog?
 
-Checklist này giúp giữ cấu trúc reference nhất quán; nó không thay thế review semantics và trải nghiệm người đọc.
+This checklist keeps reference structures consistent; it does not replace reviewing semantics and reader experience.
 
-## 27. Nguyên tắc thiết kế tài liệu API
+## 27. API Documentation Design Principles
 
-Khi xây dựng tài liệu cho DSL/API, có thể áp dụng các nguyên tắc sau:
+When building documentation for a DSL/API, apply these principles:
 
-1. **Viết theo nhiệm vụ của người dùng.** Kết hợp tutorial, guide, concept và reference.
-2. **Xem contract là nguồn định nghĩa.** Tài liệu phải khớp hành vi được hỗ trợ.
-3. **Mô tả đầy đủ request và response.** Bao gồm kiểu, format, requiredness, nullability và constraints.
-4. **Giải thích semantics nghiệp vụ.** Nêu side effects, consistency, state transitions và asynchronous behavior.
-5. **Dùng error code ổn định.** Phân biệt lỗi cần sửa, lỗi retry và lỗi quyền.
-6. **Công bố security rõ ràng.** Authentication, scopes, credential handling và dữ liệu nhạy cảm.
-7. **Cung cấp ví dụ có thể kiểm tra.** Request, response, error và code sample phải khớp contract.
-8. **Tự động sinh phần có cấu trúc.** Dùng DSL metadata/schema để tạo reference và machine-readable specs.
-9. **Bổ sung prose cho semantics.** Không trông chờ generator suy ra mọi quy tắc nghiệp vụ.
-10. **Version hóa tài liệu.** Gắn docs với API release và migration guide.
-11. **Kiểm thử docs trong CI.** Validate schema, examples, links và compatibility.
-12. **Gán owner và review.** Mỗi API cần người chịu trách nhiệm duy trì.
-13. **Bảo vệ môi trường thử nghiệm.** Dùng sandbox và credential giả; không chạy ví dụ nguy hiểm trên production.
-14. **Giữ navigation và accessibility tốt.** Search, deep links, heading và code samples phải dễ sử dụng.
+1. **Write for user tasks.** Combine tutorials, guides, concepts, and references.
+2. **Treat the contract as the source definition.** Docs must match supported behavior.
+3. **Document requests and responses completely.** Include types, formats, requiredness, nullability, and constraints.
+4. **Explain business semantics.** Document side effects, consistency, state transitions, and async behavior.
+5. **Use stable error codes.** Distinguish fixable errors, retryable errors, and permission errors.
+6. **Publish security clearly.** Authentication, scopes, credential handling, and sensitive data.
+7. **Provide verifiable examples.** Requests, responses, errors, and code samples must match the contract.
+8. **Auto-generate structured sections.** Use DSL metadata/schemas to produce references and machine-readable specs.
+9. **Add prose for semantics.** Do not expect generators to infer every business rule.
+10. **Version documentation.** Tie docs to API releases and migration guides.
+11. **Test docs in CI.** Validate schemas, examples, links, and compatibility.
+12. **Assign owners and reviews.** Every API needs someone accountable for maintenance.
+13. **Protect test environments.** Use sandboxes and synthetic credentials; never run destructive examples on production.
+14. **Maintain good navigation and accessibility.** Search, deep links, headings, and code samples must be usable.
 
-## 28. Kết luận
+## 28. Conclusion
 
-Tài liệu API giải thích hợp đồng giữa provider và consumer: operation làm gì, nhận dữ liệu nào, trả kết quả nào, yêu cầu quyền gì và xử lý lỗi ra sao. Một bộ tài liệu hữu ích kết hợp overview, getting started, conceptual guides, operation reference, data schemas, examples, security, limits, versioning và changelog.
+API documentation explains the contract between provider and consumer: what operations do, what data they accept, what results they return, what permissions they require, and how errors are handled. A useful documentation suite combines an overview, getting started, conceptual guides, operation references, data schemas, examples, security, limits, versioning, and changelogs.
 
-Trong hệ sinh thái DSL, contract có thể là nguồn tạo tài liệu, schema, SDK và test. Cách làm này giúp giảm sai lệch nhưng không loại bỏ nhu cầu giải thích semantics nghiệp vụ bằng prose và ví dụ. Tài liệu cần được version hóa, review, kiểm thử và phát hành cùng API; generated content phải được kiểm tra và bổ sung khi metadata không biểu đạt hết hành vi.
+In a DSL ecosystem, contracts can serve as the source for generating documentation, schemas, SDKs, and tests. This reduces drift, yet does not eliminate the need to explain business semantics in prose and examples. Documentation must be versioned, reviewed, tested, and released alongside the API; generated content must be verified and supplemented wherever metadata cannot capture full behavior.
 
-Khi tài liệu được xem là một phần của API contract và có owner rõ ràng, consumer có thể tích hợp an toàn hơn, nhóm phát triển phát hiện breaking changes sớm hơn và API có vòng đời dễ quản lý hơn.
+When documentation is treated as part of the API contract with clear ownership, consumers integrate more safely, teams detect breaking changes earlier, and APIs have a far more manageable lifecycle.

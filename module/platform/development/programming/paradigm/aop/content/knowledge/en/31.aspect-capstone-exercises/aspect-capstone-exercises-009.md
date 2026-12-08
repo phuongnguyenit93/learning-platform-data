@@ -1,93 +1,93 @@
-# Bài tập tổng hợp AOP: Thử thay đổi cấu trúc mã để phát hiện pointcut mong manh
+# AOP Capstone Exercise: Refactoring Code Structure to Detect Fragile Pointcuts
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Một pointcut có thể hoạt động đúng hôm nay nhưng **âm thầm đổi tập join point được chọn** khi mã nghiệp vụ được refactor. Đổi tên một phương thức, chuyển lớp sang package khác, bổ sung overload, tách helper hoặc đổi từ lời gọi trực tiếp sang callback có thể làm advice biến mất hoặc xuất hiện tại nơi không mong muốn. Điều nguy hiểm nhất là nhiều thay đổi vẫn biên dịch, test nghiệp vụ vẫn qua, nhưng quy tắc AOP không còn đúng.
+A pointcut that works today can **silently change its matched join point set** when business code is refactored. Renaming a method, moving a class to another package, adding an overload, extracting a helper, or switching from direct calls to callbacks can make advice vanish or appear where unwanted. Worst of all, many changes still compile and pass business tests while AOP rules silently break.
 
-Bài tập này yêu cầu **thay đổi cấu trúc mã có chủ đích**, quan sát tập join point trước/sau rồi xác định một pointcut có **mong manh (fragile)** hay không. Mục tiêu không phải chứng minh một kiểu pointcut luôn tốt hơn; mục tiêu là học cách viết **hợp đồng chọn join point**, kiểm thử các trường hợp dương/âm và biết khi nào việc refactor cần thay đổi aspect.
+This exercise asks you to **make intentional code-structure changes**, observe the join point set before and after, and determine whether a pointcut is **fragile**. The goal is not to prove one pointcut style is always superior; the goal is learning to write **selection contracts**, test positive and negative cases, and know when refactoring requires updating an aspect.
 
-**Hoàn thành bài khi có thể:**
+**Completed when you can:**
 
-1. Giải thích vì sao cùng một pointcut chọn khác đi khi tên, package, method signature, annotation, hierarchy hoặc call graph thay đổi.
-2. Đặt được kỳ vọng **match / không match** trước khi chạy test và so với các join point thực tế.
-3. Tái hiện được ít nhất một lỗi **false negative** (bỏ sót nơi phải chặn) và một lỗi **false positive** (chặn thêm nơi không nên chặn).
-4. Đề xuất pointcut ổn định hơn dựa vào **ngữ nghĩa/hợp đồng**, nếu bài toán cho phép.
-5. Phân biệt lỗi do matcher với lỗi **không có interception/weaving** tại điểm gọi.
-6. Chạy được ví dụ Java 17 mô phỏng AOP dựa trên proxy và hiểu giới hạn so với AOP dệt bytecode.
-7. Lập ma trận regression test và đánh giá tác động nghiệp vụ khi pointcut lệch.
+1. Explain why the same pointcut matches differently when names, packages, method signatures, annotations, hierarchies, or call graphs change.
+2. State **match / no-match** expectations before running tests and compare against actual join points.
+3. Reproduce at least one **false negative** (missing an intended interception) and one **false positive** (intercepting an unintended point).
+4. Propose a more stable pointcut grounded in **semantics/contracts**, where the problem allows.
+5. Distinguish matcher bugs from **missing interception/weaving** at the call path.
+6. Run a Java 17 proxy-based AOP simulation and understand its limits compared to bytecode-weaving AOP.
+7. Build a regression test matrix and assess business impact when a pointcut drifts.
 
-## 2. Pointcut mong manh là gì?
+## 2. What is a fragile pointcut?
 
-Trong Aspect-Oriented Programming, **join point** là một vị trí/sự kiện có thể bị tác động (ví dụ thực thi method, lời gọi method, khởi tạo hoặc truy cập trường tùy engine); **pointcut** mô tả tập sự kiện được chọn; **advice** là hành vi được thực thi khi chọn được join point đó. **Weaving hoặc interception** xác định các nơi có thể tham gia AOP.
+In Aspect-Oriented Programming, a **join point** is an interceptable site or event (such as method execution, method call, construction, or field access depending on engine); a **pointcut** describes the selected event set; **advice** is the behavior executed at selected join points. **Weaving or interception** determines where AOP can participate.
 
-Ví dụ giả định một aspect đo thời gian đang chọn:
+Suppose a timing aspect selects:
 
 ```java
-// Pointcut kiểu AspectJ, chỉ minh họa cú pháp:
+// AspectJ-style pointcut, syntax illustration only:
 execution(* demo.billing.InvoiceService.submit(..))
 ```
 
-Nó phụ thuộc vào **tên type**, **package** và **method**. Nếu phương thức được đổi thành `placeOrder` nhưng hành vi nghiệp vụ vẫn là “gửi đơn”, biểu thức trên có thể không khớp nữa. Compiler Java thông thường không nhất thiết báo lỗi vì pointcut chỉ là một mẫu chọn được kiểm tra trong quá trình AOP.
+It depends on **type name**, **package**, and **method name**. If the method is renamed to `placeOrder` while its business role remains “submit order”, that expression stops matching. A plain Java compiler raises no error because a pointcut is merely a pattern evaluated during AOP processing.
 
-Ngược lại, một pointcut quá rộng:
+Conversely, an overly broad pointcut:
 
 ```java
 execution(* demo.billing..*.*(..))
 ```
 
-có thể bắt cả class mới chứa helper logging hoặc client network vừa được chuyển vào `demo.billing`. Khi advice cũng gọi helper đó, hệ thống có nguy cơ log lặp, tăng overhead hoặc recursion.
+can match a newly added logging helper or network client moved into `demo.billing`. If advice also invokes that helper, the system risks log loops, extra overhead, or infinite recursion.
 
-**Định nghĩa thực dụng:** pointcut mong manh khi một thay đổi mã **không làm đổi yêu cầu cắt ngang** nhưng lại khiến tập join point phù hợp thay đổi ngoài ý muốn. Không phải thay đổi match nào cũng sai: nếu requirement cố tình gắn với tên hoặc package, khi đổi tên/package thì yêu cầu cũng có thể cần cập nhật.
+**Pragmatic definition:** a pointcut is fragile when a code change **that does not change the cross-cutting requirement** causes the matched join point set to change unexpectedly. Not every match change is wrong: if a requirement intentionally binds to a name or package, renaming or moving it may rightly require updating the policy too.
 
-## 3. Thiết lập hợp đồng chọn trước khi refactor
+## 3. Establishing a selection contract before refactoring
 
-Trước khi sửa mã, trả lời bằng văn bản:
+Before editing code, document answers to:
 
-- **Ý nghĩa nghiệp vụ:** cần chặn thao tác nào? Ví dụ “mọi lệnh đặt hàng” hay “mọi method trong package adapters”?
-- **Loại sự kiện:** `call` ở caller, `execution` ở callee, method interception tại proxy, hay loại join point khác?
-- **Đơn vị chọn:** khai báo trên method, annotation, interface, hierarchy, package, signature, hay runtime args?
-- **Độ sâu:** có bắt lời gọi con, self-invocation, recursion, callback, async completion không?
-- **Điều kiện loại trừ:** những helper, serializer, logger, health check nào bắt buộc phải không match?
-- **Rủi ro khi lệch:** mất metric, bỏ kiểm tra quyền, trùng audit, nhân đôi side effect, thay exception hoặc latency tăng?
+- **Business intent:** which operations must be intercepted? E.g., “every order placement” or “every method in the adapters package”?
+- **Event kind:** `call` at caller, `execution` at callee, proxy method interception, or another join point kind?
+- **Selection basis:** method declaration, annotation, interface, hierarchy, package, signature, or runtime arguments?
+- **Depth:** should child calls, self-invocation, recursion, callbacks, or async completions be matched?
+- **Exclusions:** which helpers, serializers, loggers, or health checks must never match?
+- **Drift risk:** lost metrics, skipped authorization, duplicate audits, doubled side effects, altered exceptions, or latency spikes?
 
-Đặt một **oracle** cho mỗi test: method/sự kiện nào **phải** có advice và method/sự kiện nào **không được** có. Không xây oracle bằng cách sao chép y hệt biểu thức pointcut vào test, vì khi sai cùng một giả định, test có thể cũng sai.
+Define an independent **oracle** for each test: which methods/events **must** run advice and which **must not**. Never build an oracle by copying the exact pointcut expression into the test, or a shared flawed assumption makes the test pass falsely.
 
-### 3.1. Hai loại sai lệch
+### 3.1. Two failure modes (and related causes)
 
-| Loại | Định nghĩa | Ví dụ | Tác động |
+| Kind | Definition | Example | Impact |
 | --- | --- | --- | --- |
-| False negative | Join point thuộc yêu cầu nhưng không được chọn | Đổi `submit()` thành `send()`, mẫu vẫn bắt `submit` | Bỏ log/audit/guard cần thiết |
-| False positive | Join point ngoài yêu cầu nhưng bị chọn | Thêm `submitDebug()` vào package và dùng wildcard `submit*` | Chạy advice thừa, overhead, side effect hoặc recursion |
-| Mất interception | Matcher có thể đúng nhưng đường gọi không qua proxy/weaving | Target tự gọi `this.send()` trong delegation proxy | Advice không có cơ hội chạy |
-| Sai event kind | Matcher gắn vào loại join point khác dự kiến | Chỉ weave `call` ở một số caller, còn code chuyển sang caller khác | Một số sự kiện không được quan sát |
-| Match đúng, advice sai | Pointcut chọn đúng nhưng advice không giữ contract | `around` gọi `proceed` hai lần sau refactor retry | Side effect bị nhân đôi |
+| False negative | Join point in requirement is not selected | Renaming `submit()` to `send()` while pattern still matches `submit` | Required logs/audits/guards skipped |
+| False positive | Join point outside requirement gets selected | Adding `submitDebug()` in package under `submit*` wildcard | Extra advice runs, overhead, side effects, or recursion |
+| Lost interception | Matcher is fine yet calls bypass proxy/weaving | Target calls `this.send()` inside delegating proxy | Advice never gets a chance to run |
+| Wrong event kind | Matcher binds to unexpected join point kind | Weaving `call` on some callers while code moves to another caller | Some events go unobserved |
+| Right match, broken advice | Pointcut matches accurately yet advice breaks contract | `around` calls `proceed` twice after retry refactoring | Side effects duplicated |
 
-Bài tập tập trung vào hai hàng đầu, nhưng khi điều tra phải loại trừ ba hàng còn lại để không sửa nhầm nguyên nhân.
+The exercise focuses on the first two rows, yet during investigation you must rule out the bottom three so you fix the actual cause.
 
-## 4. Ma trận thay đổi cấu trúc mã
+## 4. Code-structure change matrix
 
-Đây là tập thí nghiệm nên thực hiện **mỗi lần một thay đổi**, sau đó đối chiếu tập match với bản gốc.
+Execute these experiments **one change at a time**, comparing the matched set against the baseline:
 
-| Thay đổi mã | Pointcut dựa trên tên/package/signature có thể bị gì? | Điều cần quan sát |
+| Code change | What can happen to name/package/signature pointcuts? | What to observe |
 | --- | --- | --- |
-| Đổi `submit` thành `place` | Bỏ sót method cũ hoặc match vào method khác cùng tên | Có còn advice tại lệnh đặt hàng không? |
-| Chuyển `InvoiceService` sang package mới | Mẫu package cũ không khớp | Weaving có xử lý class mới không? |
-| Thêm overload `submit(String,int)` | Wildcard `submit(..)` bắt thêm overload | Overload mới thuộc hay không thuộc contract? |
-| Thay chữ ký tham số/kiểu trả về | Mẫu signature quá chặt bỏ sót | Compile warning, số join point khớp, giá trị trả về |
-| Tách `submit` thành helper hoặc delegate | `execution` bắt thêm tầng, `call` đổi call site | Advice chạy một lần hay nhiều lần? |
-| Đổi class sang interface/implementation khác | Mẫu type hoặc annotation lookup đổi | Method nào thực sự được chọn? |
-| Đổi tên annotation hoặc chuyển nơi khai báo | `@annotation` và metadata lookup có thể bỏ sót | Annotation có nằm trên join point được engine kiểm tra không? |
-| Thêm class/helper vào package đã match rộng | False positive, kể cả logging helper | Có phát sinh advice đệ quy hay metric nhiễu không? |
-| Chuyển caller sang callback/lambda | `call` site có thể đổi hoặc proxy boundary bị bỏ qua | Caller mới đã được weave/chặn chưa? |
-| Đổi method modifier/visibility | Khả năng interception của proxy có thể khác | Method còn đi qua điểm chặn được hỗ trợ không? |
+| Rename `submit` to `place` | Misses renamed method or matches another method of old name | Does order placement still trigger advice? |
+| Move `InvoiceService` to new package | Old package pattern stops matching | Does weaving still process the moved class? |
+| Add overload `submit(String,int)` | Wildcard `submit(..)` catches the overload too | Does the new overload belong in contract or not? |
+| Change parameter/return types | Tight signature pattern drops the match | Compiler warnings, matched join point count, return value |
+| Extract `submit` into helper or delegate | `execution` matches extra layer; `call` shifts site | Does advice run once or multiple times? |
+| Extract interface / swap implementation | Type pattern or annotation lookup changes | Which method actually gets selected? |
+| Rename annotation or move placement | `@annotation` and metadata lookup can miss | Is annotation present where the engine checks? |
+| Add class/helper to broadly matched package | False positive, including logging helpers | Recursive advice or noisy metrics? |
+| Move call into callback/lambda | `call` site shifts or proxy boundary bypassed | Is the new caller woven/intercepted? |
+| Change method modifiers/visibility | Proxy interception capability can change | Does method still pass through supported interception? |
 
-Lưu ý: sự tác động thực tế tùy **cơ chế AOP**. Với weaving tại `execution`, một lời gọi nội bộ vẫn có thể gặp advice nếu method đích đã được weave. Với **proxy ủy quyền**, lời gọi `this.method()` trong target thường không quay lại proxy. Không dùng một bảng refactor để thay thế việc kiểm tra engine đang chạy.
+Note: actual impact depends on **the AOP mechanism**. With `execution` weaving, an internal call can still trigger advice if the target method is woven. With **delegating proxies**, `this.method()` typically stays outside the proxy. Never substitute a generic table for testing your running engine.
 
-## 5. Thí nghiệm với pointcut dựa trên tên
+## 5. Experimenting with name-based pointcuts
 
-### 5.1. Bản gốc
+### 5.1. Baseline
 
-Giả sử mã nghiệp vụ trước khi refactor:
+Suppose business code before refactoring:
 
 ```java
 package demo.orders;
@@ -99,17 +99,17 @@ public class OrderOperations {
 }
 ```
 
-Một pointcut minh họa theo AspectJ:
+An illustrative AspectJ pointcut:
 
 ```java
 execution(String demo.orders.OrderOperations.submit(String))
 ```
 
-Kỳ vọng: chỉ `OrderOperations.submit(String)` được advice. Dấu vết nên cho thấy một match khi gọi đúng phương thức này, không match với `health`, `validate` hay method khác.
+Expectation: only `OrderOperations.submit(String)` receives advice. Traces should show a match when calling it, and no match for `health`, `validate`, or other methods.
 
-### 5.2. Refactor tên nhưng không đổi nghiệp vụ
+### 5.2. Behavior-preserving rename
 
-Đổi `submit` thành `confirmOrder`; cập nhật tất cả caller để chương trình vẫn chạy. Nếu **quên sửa pointcut**, advice sẽ không bám vào method mới dù nghiệp vụ vẫn xử lý đúng.
+Rename `submit` to `confirmOrder`; update all callers so the program still runs. If you **forget to update the pointcut**, advice drops off the new method even though business execution works fine.
 
 ```java
 package demo.orders;
@@ -121,35 +121,35 @@ public class OrderOperations {
 }
 ```
 
-Dấu hiệu kiểm chứng:
+Verification signal:
 
 ```text
 Before: business call=submit        expectedMatch=true  actualMatch=true
 After:  business call=confirmOrder  expectedMatch=true  actualMatch=false
 ```
 
-Đây là **dấu vết kỳ vọng minh họa**, không phải stdout của mã độc lập. Thay đổi đúng nên là cập nhật pointcut theo hợp đồng mới, hoặc chọn một cách đánh dấu ngữ nghĩa đáng tin hơn.
+This is an **illustrative expected trace**, not stdout from a standalone program. The proper fix is updating the pointcut to match the new contract or using a more reliable semantic marker.
 
-### 5.3. Nới wildcard quá rộng
+### 5.3. Over-widening wildcards
 
-Một phản ứng sai thường gặp là đổi thành:
+A common bad reaction is changing to:
 
 ```java
 execution(* demo.orders.OrderOperations.*(..))
 ```
 
-Nó “sửa” trường hợp thiếu match nhưng có thể bắt cả `health()`, `validate()` và những helper tương lai. Vì thế sau mỗi lần mở rộng, phải chạy **negative tests**. Nới wildcard chỉ hợp lý khi requirement thực sự áp dụng cho mọi method trong phạm vi đó.
+That “fixes” the missed match yet silently captures `health()`, `validate()`, and future helpers. Always run **negative tests** after widening. Wildcards make sense only when the requirement truly spans every method in that scope.
 
-## 6. Thí nghiệm Java 17 chạy độc lập: tên phương thức so với hợp đồng đánh dấu
+## 6. Standalone Java 17 experiment: method name vs. contract marker
 
-Chương trình sau sử dụng **JDK dynamic proxy** để mô phỏng một AOP interceptor. Nó so sánh:
+The following program uses a **JDK dynamic proxy** to simulate an AOP interceptor. It compares:
 
-- Một điều kiện **mong manh** dựa vào tên method: `method.getName().equals("submit")`.
-- Một điều kiện **ổn định theo hợp đồng**: interface method có annotation `@Observed`.
+- A **fragile** name-based condition: `method.getName().equals("submit")`.
+- A **contract-stable** condition: interface method carries `@Observed`.
 
-Trong thí nghiệm, `@Observed` được đặt **trên interface method** và `InvocationHandler` của JDK proxy nhận chính đối tượng `Method` đại diện cho interface method đó. Ví dụ này **không khẳng định** mọi công cụ weaving đều nhìn annotation trên interface giống JDK proxy; khi dùng weaving tại implementation execution phải khai báo và kiểm tra annotation tại method mà engine thực sự quan sát.
+In the experiment, `@Observed` sits **on the interface method**, and the JDK proxy `InvocationHandler` receives the `Method` representing that interface method. This example **does not claim** every weaving tool resolves interface annotations the same way; with implementation-execution weaving, declare and test annotations on the method the engine actually inspects.
 
-Lưu mã vào **`FragilePointcutDemo.java`**:
+Save as **`FragilePointcutDemo.java`**:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -225,14 +225,14 @@ public final class FragilePointcutDemo {
 }
 ```
 
-Lệnh chạy với JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ```bash
 javac FragilePointcutDemo.java
 java FragilePointcutDemo
 ```
 
-**Standard output chính xác:**
+**Exact standard output:**
 
 ```text
 pointcut method=submit name=true marker=true
@@ -243,75 +243,75 @@ pointcut method=confirmOrder name=false marker=true
 result=accepted:A3
 ```
 
-Phân tích:
+Analysis:
 
-1. **Bản gốc `submit(String)`:** cả điều kiện tên và annotation đều khớp; đây là positive control.
-2. **Overload `submit(String,int)`:** điều kiện tên trả `true` dù overload không được đánh dấu `@Observed`. Nếu requirement chỉ áp dụng cho method được đánh dấu, đây là **false positive** do biểu thức name-based thiếu chính xác.
-3. **Refactor `confirmOrder(String)`:** điều kiện tên trả `false` dù method được đánh dấu và vẫn thực hiện nghiệp vụ đặt hàng. Đây là **false negative** do đổi tên.
-4. Matcher theo `@Observed` vẫn chọn đúng hai method được khai báo là cần theo dõi trong **mô hình JDK proxy này**; annotation thể hiện rõ ý định nghiệp vụ hơn tên method tình cờ.
-5. Mã này chỉ **in kết quả matcher**, không tự thực thi một advice timing hay audit. Trong một engine AOP hoàn chỉnh, kết quả match sẽ được dùng để quyết định advice nào được chạy; thí nghiệm cố tình tách phép chọn khỏi side effect để dễ chẩn đoán.
+1. **Original `submit(String)`:** both name and annotation match; this is the positive control.
+2. **Overload `submit(String,int)`:** the name check returns `true` even though the overload lacks `@Observed`. When the requirement covers only marked methods, this is a **false positive** from an imprecise name check.
+3. **Refactored `confirmOrder(String)`:** the name check returns `false` even though the method is marked and still performs order submission. This is a **false negative** caused by renaming.
+4. The `@Observed` matcher still selects the exact two declared methods in **this JDK proxy model**; annotations capture business intent better than incidental method names.
+5. This code only **prints matcher decisions** without running timing or audit advice. A complete AOP engine uses match results to dispatch advice; the experiment separates selection from side effects for clean diagnosis.
 
-**Giới hạn bắt buộc nhớ:** JDK dynamic proxy chỉ chặn lời gọi đi qua proxy của các interface tương ứng. Nó không cung cấp mọi loại join point của một bytecode weaver. Nếu annotation tồn tại **chỉ trên implementation method**, `method.isAnnotationPresent` tại `Method` interface trong ví dụ sẽ cho kết quả khác. Do đó việc chuyển từ tên sang annotation không tự động làm mọi pointcut an toàn; **vị trí annotation và semantics lookup** phải được kiểm thử.
+**Essential limit to remember:** JDK dynamic proxies intercept only calls passing through proxies of those interfaces. They do not expose all join point kinds of a bytecode weaver. If an annotation lives **only on the implementation method**, `method.isAnnotationPresent` on the interface `Method` behaves differently. Moving from names to annotations does not automatically make every pointcut safe; **annotation placement and lookup semantics** must be tested.
 
-## 7. Pointcut dựa vào annotation: bền hơn theo điều kiện nào?
+## 7. Annotation-based pointcuts: when are they more durable?
 
-Khi chính sách AOP gắn với một **khả năng/nghiệp vụ có chủ đích**, marker annotation hoặc một interface hợp đồng có thể ít phụ thuộc hơn vào việc đổi tên/package. Ví dụ ký pháp AspectJ sau chọn execution của **method thực sự mang annotation** `@Measured` trên vị trí mà weaver xét:
+When an AOP policy attaches to an **intentional business capability**, a marker annotation or contract interface is often less sensitive to method or package renames. For example, AspectJ syntax selecting executions of **methods carrying `@Measured`** at the site inspected by the weaver:
 
 ```java
-// Mảnh cú pháp pointcut cho engine hỗ trợ @annotation:
+// Pointcut syntax snippet for an engine supporting @annotation:
 execution(* demo..*.*(..)) && @annotation(demo.Measured)
 ```
 
-Đoạn trên chỉ là **mẫu pointcut**, chưa phải một file Java chạy độc lập. Trong triển khai hoàn chỉnh cần khai báo `demo.Measured` với retention/target thích hợp theo engine, biên dịch aspect và bảo đảm các class mục tiêu thuộc vùng được weave.
+This is a **pointcut fragment**, not a standalone runnable Java file. A full setup requires declaring `demo.Measured` with suitable retention/target, compiling the aspect, and ensuring target classes fall inside weaving scope.
 
-Điều cần kiểm chứng khi dùng annotation:
+Verify when using annotations:
 
-- Annotation ở **method declaration của implementation**, interface, inherited method hay class? `@annotation` phụ thuộc sự kiện và metadata mà engine thực sự thấy.
-- Annotation có được giữ ở bytecode/runtime theo nhu cầu matcher không? Java reflection runtime đòi hỏi `RetentionPolicy.RUNTIME`; bytecode weaver có thể có yêu cầu khác.
-- Refactor sang method mới có mang lại annotation hoặc contract tương ứng không? Nếu developer quên sao chép annotation, matcher vẫn bỏ sót.
-- Overload cần chính sách riêng hay tất cả overload đều được chọn? Đánh dấu cụ thể từng method giúp tránh wildcard quá rộng nhưng cần bảo đảm không quên method mới.
-- Có cấm annotation lạm dụng ở helper hoặc method không thuộc nghiệp vụ không? Negative tests vẫn cần thiết.
-- Annotation có được áp dụng đúng module/package và classloader mà weaver/agent xử lý không? Pointcut đúng nhưng không weave cũng không có advice.
+- Does the annotation sit on the **implementation method**, interface method, superclass method, or class? `@annotation` depends on what metadata and event the engine inspects.
+- Is the annotation retained in bytecode/runtime as the matcher requires? Runtime Java reflection requires `RetentionPolicy.RUNTIME`; bytecode weavers may have separate rules.
+- When refactoring into a new method, is the annotation or contract carried along? If developers forget to annotate new methods, matchers still miss them.
+- Do overloads need distinct policies or shared matching? Annotating individual methods avoids overbroad wildcards while still requiring care on new overloads.
+- Are annotations prohibited from sneaking onto helpers or non-business methods? Negative tests remain essential.
+- Are annotated classes inside the module/package/classloader handled by the weaver/agent? A valid pointcut without weaving produces zero advice.
 
-Marker tốt nhất thường là **một phần của hợp đồng nghiệp vụ đã được review**, không phải nhãn trang trí. Với một yêu cầu thật sự định nghĩa theo vị trí kiến trúc (ví dụ mọi method của tầng persistence), pointcut theo type/package có thể phù hợp hơn annotation; chọn cách biểu đạt sát ý nghĩa yêu cầu.
+The best markers are **reviewed parts of the business contract**, not decorative tags. When a requirement genuinely follows architectural placement (e.g., every persistence-layer method), type/package pointcuts may fit better than annotations; express selection in the terms closest to the requirement.
 
-## 8. Đổi package, type và hierarchy
+## 8. Package, type, and hierarchy changes
 
-### 8.1. Đổi package
+### 8.1. Changing packages
 
-Ví dụ pointcut:
+Example pointcut:
 
 ```java
 execution(* demo.orders..*.*(..))
 ```
 
-Sau khi chuyển `demo.orders.OrderService` sang `demo.checkout.OrderService`, pointcut có thể bỏ sót. Mặt khác, chuyển một helper log vào `demo.orders` có thể khiến nó bị chọn ngoài dự kiến.
+Moving `demo.orders.OrderService` to `demo.checkout.OrderService` drops the match. Conversely, moving a logging helper into `demo.orders` can pull it in unexpectedly.
 
-**Thực nghiệm:** tạo một bảng danh sách fully-qualified method signature trước và sau. Kiểm tra cả đường **include** và đường **exclude**: “method quan trọng còn được bắt không?” và “helper mới có bị bắt sai không?”. Nếu phạm vi package là hợp đồng kiến trúc có chủ ý, việc chuyển package cũng phải bao gồm thay đổi policy và test tương ứng.
+**Experiment:** build a table of fully qualified method signatures before and after. Verify both **include** and **exclude** paths: “are critical methods still matched?” and “was the new helper mistakenly matched?”. When package scope represents an intentional architectural boundary, moving packages must include updating policy and tests.
 
-### 8.2. Tách interface/implementation
+### 8.2. Extracting interfaces / swapping implementations
 
-Khi chuyển một method từ class cụ thể sang interface hoặc đổi implementation, biểu thức `execution(* demo.orders.OrderService.submit(..))` có thể không còn đại diện đúng cho method thực thi. Tùy ký pháp matching/subtype pattern và engine, việc chọn theo interface hợp đồng có thể bền hơn. Tuy nhiên **không mặc định** annotation khai báo trên interface được nhìn thấy tại implementation execution; đặc biệt annotation trên method không tự kế thừa theo cùng quy tắc `@Inherited` dành cho loại annotation trên class.
+Moving a method from a concrete class to an interface or swapping implementations can invalidate `execution(* demo.orders.OrderService.submit(..))`. Depending on matching rules, subtype patterns, and engine semantics, targeting the contract interface may be more resilient. Yet **never assume** interface annotations appear automatically at implementation executions; in particular, method annotations are not inherited via `@Inherited` (which applies only to class-level annotations).
 
-**Thực nghiệm:** đặt marker lần lượt trên interface method, implementation method và cả hai; chạy matcher tại join point thực. Ghi kết quả của từng trường hợp, không phán đoán từ Java reflection ở vị trí khác.
+**Experiment:** place the marker on the interface method, on the implementation method, and on both; run the matcher at the real join point. Record actual behavior in every case instead of extrapolating from unrelated reflection calls.
 
-### 8.3. Overload, generic và bridge method
+### 8.3. Overloads, generics, and bridge methods
 
-Giả sử thêm `submit(String,int)`, `submit(Order)` hoặc dùng generic interface với erased signature. Mẫu `submit(..)` có thể bắt thêm overload mới; mẫu `submit(String)` có thể không bắt overload mới; compiler có thể sinh bridge method ở một số cấu trúc kế thừa generics.
+Suppose you add `submit(String,int)`, `submit(Order)`, or a generic interface with erased signatures. `submit(..)` catches the new overload; `submit(String)` skips it; the compiler may also emit synthetic bridge methods under generic inheritance.
 
-**Thực nghiệm:** liệt kê đầy đủ declaring class, method name, parameter descriptor, return type, modifiers và event kind của mỗi match. Một biểu thức match theo tên đơn thuần không đủ xác minh. Nếu engine có tùy chọn bỏ qua synthetic/bridge method, cần kiểm tra tài liệu và phép thử riêng; không áp dụng mặc định từ một engine sang engine khác.
+**Experiment:** log declaring class, method name, parameter descriptors, return type, modifiers, and event kind for every match. Matching by bare method name is insufficient verification. If an engine offers flags to skip synthetic/bridge methods, verify behavior in docs and tests rather than assuming parity across engines.
 
-## 9. Refactor call graph và khác biệt `call` / `execution`
+## 9. Refactoring the call graph and `call` vs. `execution`
 
-### 9.1. Tách phương thức
+### 9.1. Splitting methods
 
-Trước refactor:
+Before refactoring:
 
 ```text
 Caller -> OrderService.submit()
 ```
 
-Sau refactor:
+After refactoring:
 
 ```text
 Caller -> OrderFacade.submit()
@@ -319,71 +319,71 @@ Caller -> OrderFacade.submit()
                  -> Repository.save()
 ```
 
-Nếu pointcut mở rộng bằng wildcard theo tên, việc thêm facade/helper có thể khiến advice chạy ở **hai tầng**. Nếu pointcut cố định vào `OrderService.submit`, lời gọi nghiệp vụ mới có thể không còn match. Cần xác định ý nghĩa mong muốn: đo **đầu vào use case**, một thao tác persistence hay mỗi lần thực thi nội bộ?
+If a pointcut uses broad name wildcards, introducing facades/helpers can trigger advice at **two layers**. If pinned to `OrderService.submit`, the refactored flow can stop matching altogether. Clarify intent: are you measuring **use-case entry**, persistence calls, or every internal execution?
 
-### 9.2. Phân biệt call-site và execution-site
+### 9.2. Distinguishing call-site and execution-site
 
-- `call` quan sát lệnh gọi tại caller (nếu site được weave). Khi refactor chuyển lời gọi sang một class/caller không được weave, join point có thể biến mất khỏi phạm vi giám sát.
-- `execution` quan sát thân method (nếu thân đã weave). Khi caller chuyển nơi gọi nhưng vẫn đi vào cùng thân method, execution join point vẫn có thể được quan sát.
-- Proxy interception thường phụ thuộc **đường gọi đi qua proxy**, không tương đương việc dệt method execution. Ví dụ target gọi `this.process()` trong delegation proxy thường bypass proxy, nhưng woven execution có thể vẫn khớp.
+- `call` observes the call at the caller (when that site is woven). Refactoring the call into an unwoven caller removes it from observation.
+- `execution` observes the method body (when that body is woven). Callers can relocate while still hitting the same woven execution join point.
+- Proxy interception generally depends on **calls passing through the proxy**, which differs from execution weaving. For example, `this.process()` inside a delegating proxy usually bypasses the proxy, whereas woven execution still matches.
 
-**Bài tập:** viết rõ lời gọi đang được đo nằm ở caller hay callee trước khi đổi cấu trúc code; sau đó vẽ trace từng phương án. Đừng kết luận “pointcut sai” khi không có bằng chứng interception/weaver đã chạm join point thực.
+**Exercise:** document whether the observed event sits at caller or callee before restructuring code, then trace each alternative. Never blame “the pointcut is wrong” without checking whether weaving/interception even reached the real join point.
 
-### 9.3. Callback, lambda và bất đồng bộ
+### 9.3. Callbacks, lambdas, and async execution
 
-Khi chuyển từ lời gọi đồng bộ trực tiếp sang callback, executor hoặc một chuỗi future, thời điểm gọi, thread và receiver có thể thay đổi. Một pointcut `execution` trên method nghiệp vụ có thể vẫn match ở thread mới; một `call` pointcut ở caller cũ có thể không match call site mới; proxy reference có thể bị bỏ qua trong callback.
+Switching from synchronous direct calls to callbacks, executors, or future chains alters invocation timing, threads, and receivers. An `execution` pointcut on the business method may still match on the worker thread; an old caller `call` pointcut may miss the new lambda call site; proxy references may be bypassed inside callbacks.
 
-Nếu advice chỉ đo thời gian đến khi method trả một `CompletionStage`, nó chưa đo thời gian hoàn tất tác vụ. Trong bài tập “thay đổi cấu trúc”, phải đo chính xác **join point coverage**, sau đó mới bàn đến semantics latency/outcome.
+If advice measures only up to returning a `CompletionStage`, it does not measure task completion. In refactoring exercises, verify **join point coverage** first before analyzing latency or outcome semantics.
 
-## 10. Quy trình thử thay đổi có kiểm soát
+## 10. Controlled refactoring workflow
 
-### Pha A — chốt trạng thái ban đầu
+### Phase A — lock down baseline
 
-1. Chọn một pointcut hiện hữu và ghi rõ vì sao nó phải chọn những method nào.
-2. Tạo danh sách **positive cases** (phải match) và **negative cases** (không match).
-3. Bật diagnostics của AOP engine hoặc một tracer tạm thời để ghi chính xác method/event được chọn.
-4. Ghi kết quả baseline: số match, tên signature, advice invocation count và các outcome quan trọng.
-5. Giữ artifact/version/config weave cụ thể để tái hiện kết quả.
+1. Pick an existing pointcut and document why it must select its target methods.
+2. List **positive cases** (must match) and **negative cases** (must not match).
+3. Enable AOP engine diagnostics or a temporary tracer to log exact matched methods/events.
+4. Record baseline metrics: match count, signatures, advice invocation counts, and key outcomes.
+5. Pin exact artifacts, tool versions, and weave configs for reproducibility.
 
-### Pha B — mỗi lần một refactor
+### Phase B — one refactoring at a time
 
-1. Đổi **một chiều duy nhất**: tên, package, overload, annotation, hierarchy hoặc call graph.
-2. Kiểm tra chương trình nghiệp vụ vẫn đúng trên input tương đương.
-3. Chạy lại positive/negative tests. So sánh tập match theo **hợp đồng nghiệp vụ**, không chỉ theo số lượng.
-4. Xác định thiếu match hay thừa match; chỉ ra thay đổi cấu trúc nào gây ra.
-5. Quyết định sửa pointcut, sửa annotation/hợp đồng, sửa phạm vi weaving hoặc đổi vị trí chặn.
-6. Lặp lại với một refactor khác sau khi đã lưu kết quả và kết luận.
+1. Vary **a single dimension**: name, package, overload, annotation, hierarchy, or call graph.
+2. Verify business behavior remains identical on equivalent inputs.
+3. Re-run positive/negative tests. Compare matches against the **business contract**, not raw counts alone.
+4. Identify false negatives or false positives and pinpoint the structural cause.
+5. Decide whether to update the pointcut, annotation/contract, weaving scope, or interception boundary.
+6. Save findings before moving on to the next refactoring.
 
-### Pha C — cố tình tạo hai lỗi
+### Phase C — deliberately induce both bugs
 
-**False negative:** đổi `submit` thành `confirmOrder` nhưng giữ matcher `name == "submit"`; kết quả `false` dù use case thuộc tập phải chặn.
+**False negative:** rename `submit` to `confirmOrder` while keeping `name == "submit"`; matcher yields `false` despite belonging to the intercepted use case.
 
-**False positive:** thêm overload `submit(String,int)` không thuộc policy; matcher `name == "submit"` cho `true` và chọn sai method.
+**False positive:** add an out-of-policy overload `submit(String,int)`; `name == "submit"` yields `true` and selects the wrong method.
 
-Chương trình `FragilePointcutDemo` ở trên tạo sẵn hai trường hợp này. Có thể mở rộng để so sánh matcher theo annotation ở interface, implementation hoặc signature cụ thể.
+`FragilePointcutDemo` above provides both scenarios out of the box. Extend it to compare interface annotations, implementation annotations, and exact signatures.
 
-### Pha D — sửa và chứng minh hồi quy
+### Phase D — fix and prove non-regression
 
-Sau khi sửa, chạy lại toàn bộ ma trận; điểm sửa được coi là đạt khi:
+After fixing, re-run the entire matrix; a fix passes when:
 
-- Mọi positive case khớp, kể cả sau các refactor nằm trong phạm vi cần hỗ trợ.
-- Mọi negative case không khớp; helper/health method không bị bắt ngoài ý muốn.
-- Advice chạy đúng một lần theo mỗi invocation hợp lệ, hoặc số lần cụ thể đã được thiết kế.
-- Kết quả và exception của nghiệp vụ không đổi nếu advice là quan sát thuần.
-- Test chạy trên **artifact đã weave/proxy setup đúng** với môi trường triển khai.
+- All positive cases match, including supported refactorings.
+- All negative cases do not match; helpers and health checks remain untouched.
+- Advice runs once per valid invocation, or the exact designed count.
+- Business results and exceptions remain unchanged for observational advice.
+- Tests execute against **woven artifacts / production-like proxy wiring**.
 
-## 11. Cách kiểm tra thực tế trong build và runtime
+## 11. Practical verification in builds and runtime
 
-Một bộ test có hai tầng:
+Build a two-tier test suite:
 
-| Tầng | Điều chứng minh được | Giới hạn |
+| Tier | What it proves | Limitation |
 | --- | --- | --- |
-| Kiểm thử predicate/matcher | Với một signature + annotation + args, matcher chọn đúng theo hợp đồng | Không chứng minh class/call site thực được instrument/weave |
-| Kiểm thử tích hợp AOP | Advice thực sự chạy ở join point trong bản build/launcher đúng | Có thể khó cô lập lỗi matcher khỏi cấu hình weaving nếu thiếu diagnostics |
+| Predicate / matcher tests | Given signature + annotation + args, matcher obeys contract | Does not prove real classes/call sites are instrumented/woven |
+| AOP integration tests | Advice actually runs at join points in proper build/launcher | Harder to isolate matcher bugs from weave config without diagnostics |
 
-Đối với AspectJ/bytecode weaving, bật thông tin weave khi build/launch, đối chiếu class nằm trong source roots, `-inpath`, `-aspectpath` hoặc phạm vi load-time weaving tương ứng. Đối với proxy, kiểm tra receiver thực tại call site và vị trí interceptor. Sau refactor, class mới có thể không còn trong phạm vi build task/agent/classloader, khiến một pointcut đúng vẫn không chạy.
+For AspectJ/bytecode weaving, enable weave info at build/launch and confirm classes lie inside source roots, `-inpath`, `-aspectpath`, or LTW scope. For proxies, inspect actual receivers at call sites and interceptor wiring. After refactoring, moved classes can fall outside build tasks, agents, or class loaders—leaving a valid pointcut unexecuted.
 
-Một dạng trace hữu ích:
+Useful trace format:
 
 ```text
 revision=before event=execution method=demo.orders.OrderService.submit(String) expected=true actual=true
@@ -391,70 +391,70 @@ revision=after event=execution method=demo.checkout.OrderService.confirmOrder(St
 revision=after event=execution method=demo.checkout.DebugHelper.flush() expected=false actual=true
 ```
 
-Đây là **định dạng trace minh họa**. Trước khi báo pointcut mong manh, phải xác nhận `event` và `method` là đúng join point hiện hữu; không so sánh hai tên method khác nhau bằng chuỗi raw đơn giản nếu cả hai đại diện cùng hành vi.
+This is an **illustrative trace format**. Before declaring a pointcut fragile, verify `event` and `method` match real existing join points; never compare renamed methods by raw string equality when both represent the same business action.
 
-Có thể lưu một “coverage manifest” từ build hoặc integration test chứa join point ID + policy ID, rồi so sánh với baseline. Khi một refactor thay đổi chữ ký, cần ánh xạ **ngữ nghĩa** từ method cũ sang mới trước khi báo thiếu/thừa match.
+You can emit a “coverage manifest” from builds or integration tests listing `(joinPointId, policyId)` pairs and diff against baseline. When refactoring changes a signature, map **business semantics** from old to new method before flagging missing or extra matches.
 
-## 12. Tiêu chí đánh giá sự ổn định của pointcut
+## 12. Criteria for evaluating pointcut stability
 
-Một pointcut tốt là pointcut **đúng phạm vi thay đổi mong đợi**, không phải pointcut match được nhiều nhất.
+A good pointcut stays **stable across expected code changes**, not one that matches the widest set of methods.
 
-### 12.1. Dấu hiệu tương đối bền
+### 12.1. Signs of relative stability
 
-- Quy tắc dựa trên ý nghĩa nghiệp vụ được biểu đạt tường minh trong annotation/hợp đồng có người sở hữu.
-- Pointcut có ranh giới đủ hẹp và **negative tests** cho helper, logging, lifecycle method.
-- Các điều kiện type/annotation/args tương ứng với join point kind mà engine thực sự quan sát.
-- Build/CI kiểm tra cả AOP integration sau refactor, không chỉ compile/test business logic.
-- Việc đổi method/package có checklist cập nhật policy, marker và weave scope.
-- Phạm vi include/exclude được kiểm soát bằng review thay vì wildcard tùy tiện.
+- Rules express explicit business intent via owned annotations or contracts.
+- Narrow boundaries paired with **negative tests** for helpers, loggers, and lifecycle methods.
+- Type/annotation/argument conditions align with the join point kind the engine actually observes.
+- Build/CI runs AOP integration checks after refactorings, not only unit tests on business logic.
+- Method/package refactorings follow a checklist updating policies, markers, and weave scopes.
+- Include/exclude scopes are governed by code review rather than ad-hoc wildcards.
 
-### 12.2. Dấu hiệu mong manh
+### 12.2. Signs of fragility
 
-- Bám vào package/tên ngẫu nhiên không phản ánh hợp đồng.
-- Dùng wildcard để “tránh sửa aspect mỗi khi refactor”, nhưng không có test chặn false positive.
-- Matcher dựa vào reflection ở interface còn marker được đặt ở implementation mà không có chính sách lookup rõ ràng.
-- Chỉ test “advice có chạy ở một ca” mà không xác minh nhiều ca và số lần.
-- Thay đổi cấu trúc source nhưng không chạy lại weaving task hoặc không kiểm tra artifact cuối.
-- Trông cậy vào thứ tự/loại method sinh bởi compiler mà không khóa toolchain và không có test.
-- Không phân biệt nested calls, retries, overload và invocation riêng biệt.
+- Anchored to incidental packages or names unrelated to any contract.
+- Using broad wildcards to “avoid touching aspects during refactors” without negative tests blocking false positives.
+- Matcher checks interface reflection while markers sit on implementations without an explicit lookup rule.
+- Testing only “advice ran once” without checking multiple scenarios and counts.
+- Refactoring sources without re-running weaving tasks or testing the final artifact.
+- Relying on compiler-generated method order/types without pinning toolchains and tests.
+- Failing to distinguish nested calls, retries, overloads, and distinct invocations.
 
-**Lưu ý về sự cân bằng:** biểu thức theo annotation cũng có thể mong manh nếu annotation bị quên khi tách method; biểu thức theo package có thể bền nếu package **chính là ranh giới kiến trúc được quản lý**. Tính bền vững phụ thuộc việc rule bám vào yêu cầu thật sự hay tình cờ bám vào hình dạng code hiện tại.
+**Balance note:** annotation-based pointcuts can also be fragile if developers forget annotations on split methods; package-based pointcuts can be durable when packages **are enforced architectural boundaries**. Durability depends on whether the rule binds to the true requirement or merely to today's incidental code shape.
 
-## 13. Bài tập bổ sung có tiêu chí chấm rõ ràng
+## 13. Additional exercises with clear grading criteria
 
-### Bài A — đổi tên nhưng giữ nghĩa
+### Exercise A — rename while preserving semantics
 
-Từ `FragilePointcutDemo`, đổi `confirmOrder` thành `placeOrder` và giữ `@Observed`. Dự đoán từng kết quả trước khi chạy. Chứng minh name-based matcher vẫn false còn marker matcher vẫn true. Sau đó gỡ marker và quan sát lỗi mới.
+In `FragilePointcutDemo`, rename `confirmOrder` to `placeOrder` keeping `@Observed`. Predict every line before running. Show the name matcher stays `false` while the marker matcher stays `true`. Then remove the marker and observe the new failure.
 
-**Đạt:** giải thích được vì sao annotation chỉ bền khi được duy trì như hợp đồng.
+**Pass:** explain why annotations remain durable only when maintained as contracts.
 
-### Bài B — thêm overload
+### Exercise B — add an overload
 
-Thêm vào `LegacyOrders` một method `submit(long orderId)` không có marker và triển khai tương ứng. Kiểm tra matcher tên có thể bắt tất cả overload, trong khi chính sách chỉ chọn method đánh dấu. Nâng predicate name-based lên so đủ parameter types để sửa trường hợp cụ thể, sau đó tự đánh giá predicate còn mong manh trước refactor signature hay không.
+Add an unmarked `submit(long orderId)` method and implementation to `LegacyOrders`. Show the name matcher catches all overloads while policy selects only marked ones. Tighten the name predicate to check full parameter types, then assess whether it remains fragile to signature refactorings.
 
-**Đạt:** có một false positive và một trường hợp được sửa; hiểu sự đánh đổi giữa precision và độ bền.
+**Pass:** demonstrate one false positive and one fix, articulating the trade-off between precision and durability.
 
-### Bài C — đổi package
+### Exercise C — move packages
 
-Tạo hai class có cùng role nhưng thuộc `demo.orders` và `demo.checkout`. Định nghĩa một biểu thức chọn theo package, chạy test trước/sau khi chuyển. Tiếp theo thêm logger helper vào package được chọn để kiểm tra negative case.
+Create two classes sharing a role in `demo.orders` and `demo.checkout`. Define a package-based pointcut and test before/after moving. Then add a logger helper into the matched package as a negative case.
 
-**Đạt:** có bảng expected/actual và chứng minh không vô tình bắt logger helper.
+**Pass:** provide an expected/actual table proving the logger helper is never accidentally matched.
 
-### Bài D — thay đổi call graph
+### Exercise D — change the call graph
 
-Tách phương thức nghiệp vụ thành `Facade.accept()` và `Processor.execute()`. Cho pointcut bắt theo tên `execute`, so advice count với pointcut bắt ở facade. Dùng hai cơ chế quan sát khác nhau nếu công cụ hỗ trợ `call` và `execution`, rồi phân tích chính xác vùng đang đo.
+Split a business method into `Facade.accept()` and `Processor.execute()`. Match by name `execute` and compare advice counts against matching at the facade. If your tool supports both `call` and `execution`, run both and analyze exact observed spans.
 
-**Đạt:** chỉ ra được trường hợp match ở hai tầng và không làm tăng side effect nghiệp vụ.
+**Pass:** pinpoint double-layer matching cases while keeping business side effects single-run.
 
-### Bài E — chuyển annotation
+### Exercise E — relocate annotations
 
-Đặt marker trên interface method, implementation method, cả hai và không bên nào. Chạy thử với proxy reflection và weaving execution (nếu có toolchain). Ghi chính xác event kind và vị trí method metadata được đọc.
+Place the marker on the interface method, implementation method, both, and neither. Test with proxy reflection and execution weaving (if toolchain available). Record exact event kind and where metadata was resolved.
 
-**Đạt:** không đưa kết luận “annotation interface luôn được kế thừa sang implementation”.
+**Pass:** avoid claiming “interface annotations are always inherited by implementations”.
 
-### Bài F — CI guard chống regression
+### Exercise F — CI regression guard
 
-Tạo bảng dữ liệu test nhỏ:
+Create a compact test dataset:
 
 ```text
 case                         expectedMatch
@@ -465,35 +465,35 @@ DebugHelper.flush()          false
 HealthService.ping()         false
 ```
 
-Gắn assertion ở matcher level và integration level. Với refactor mới, test phải fail khi một method bắt buộc biến mất khỏi tập match hoặc khi method ngoài policy bị chọn. Dữ liệu test cần thể hiện **ý nghĩa nghiệp vụ**, không tự sinh expected từ pointcut đang kiểm tra.
+Assert at both matcher and integration levels. On subsequent refactorings, tests must fail whenever a required method disappears or an out-of-policy method matches. Test data must reflect **business intent**, never generated from the pointcut under test.
 
-## 14. Những lỗi suy luận phổ biến
+## 14. Common reasoning errors
 
-1. **“Build thành công thì pointcut đúng.”** Sai: biểu thức có thể không match gì mà quá trình biên dịch vẫn thành công.
-2. **“Advice không chạy tức pointcut sai.”** Có thể caller không đi qua proxy, class/call site chưa weave hoặc advice chain bị tắt.
-3. **“Wildcard càng rộng thì càng tránh bug refactor.”** Nó có thể giảm false negative nhưng tăng false positive nghiêm trọng.
-4. **“Đổi method chỉ là rename nên AOP không ảnh hưởng.”** Pointcut theo signature/tên phụ thuộc trực tiếp vào rename.
-5. **“Có annotation trên interface là weaving ở implementation luôn nhìn thấy.”** Không có quy tắc chung như vậy cho mọi engine/event.
-6. **“Cùng tên method là cùng join point.”** Overload, bridge methods, event kind và declaring class có thể khác.
-7. **“Tăng advice count là chắc chắn có lỗi.”** Tập join point dự kiến có thể lớn hơn do yêu cầu mới; so với hợp đồng, không chỉ với một con số cũ.
-8. **“Chỉ có một positive test là đủ.”** Không bắt được lỗi wildcard chọn nhầm helper hoặc overload.
-9. **“Self-invocation luôn làm advice mất.”** Điều đó phụ thuộc mô hình proxy/weaving; không khái quát.
-10. **“Refactor source và rebuild không làm thay đổi weaving.”** Build graph, classloader, source roots, aspectpath/inpath và output artifact có thể thay đổi.
-11. **“Thêm logger để debug vô hại.”** Một helper mới nằm trong vùng pointcut có thể tạo recursion hoặc metric bùng nổ.
-12. **“Dữ liệu test có thể suy từ pointcut.”** Như vậy sẽ không có oracle độc lập để phát hiện matcher sai.
+1. **“Build succeeded, so the pointcut is right.”** False: a pointcut can match zero join points and still compile cleanly.
+2. **“Advice didn't run, so the pointcut is wrong.”** Callers may have bypassed the proxy, classes/call sites may be unwoven, or advice chains disabled.
+3. **“Wider wildcards avoid refactoring bugs.”** They reduce false negatives at the cost of severe false positives.
+4. **“Renaming a method is harmless to AOP.”** Name- and signature-based pointcuts break directly on renames.
+5. **“Interface annotations are always seen at implementation execution.”** No universal rule guarantees that across engines and join point kinds.
+6. **“Same method name means same join point.”** Overloads, bridge methods, event kinds, and declaring classes can differ.
+7. **“Higher advice count always means a bug.”** Expected join points may grow with new requirements; compare against the contract, not a stale number.
+8. **“One positive test is enough.”** Fails to catch wildcards pulling in helpers or overloads.
+9. **“Self-invocation always drops advice.”** Depends on proxy vs. weaving model; never overgeneralize.
+10. **“Refactoring and rebuilding cannot affect weaving.”** Build graphs, class loaders, source roots, aspectpath/inpath, and packaged artifacts can all shift.
+11. **“Adding a debug logger is harmless.”** A helper added inside pointcut scope can trigger recursion or metric explosions.
+12. **“Test expectations can be derived from the pointcut.”** That removes any independent oracle capable of detecting matcher bugs.
 
-## 15. Checklist nộp bài
+## 15. Submission checklist
 
-- [ ] Mô tả chính xác chức năng nghiệp vụ nào phải chịu AOP và sự kiện nào là join point.
-- [ ] Chụp baseline các positive và negative match trước khi refactor.
-- [ ] Đã refactor ít nhất **tên method**, **overload**, và một trong **package/hierarchy/call graph**.
-- [ ] Có ít nhất một false negative và một false positive được giải thích từ pointcut.
-- [ ] Đã chạy chương trình Java 17 và hiểu vì sao marker annotation trên interface được thấy qua JDK proxy.
-- [ ] Không suy luận mọi bytecode weaver có cùng semantics annotation/interface.
-- [ ] Đã kiểm tra đúng đường proxy/weaving, signature, event kind và artifact thực chạy.
-- [ ] Đã sửa biểu thức/marker theo hợp đồng rõ ràng, không dùng wildcard tùy tiện.
-- [ ] Positive và negative tests đều PASS sau refactor.
-- [ ] Không có advice đệ quy, chạy lặp ngoài thiết kế, đổi return/exception hoặc nhân đôi side effect.
-- [ ] Báo cáo có bảng `before/after` với `expected/actual` và giải thích nguyên nhân.
+- [ ] Clearly described which business actions require AOP and which event acts as the join point.
+- [ ] Captured baseline positive and negative matches prior to refactoring.
+- [ ] Refactored at least **method name**, **overload**, and one of **package/hierarchy/call graph**.
+- [ ] Reproduced and explained at least one false negative and one false positive from the pointcut.
+- [ ] Ran the Java 17 program and explained why interface annotations are visible via JDK proxy.
+- [ ] Avoided assuming all bytecode weavers share identical interface-annotation semantics.
+- [ ] Verified actual proxy/weaving path, signatures, event kinds, and running artifact.
+- [ ] Fixed expressions/markers per explicit contract without reckless wildcards.
+- [ ] Positive and negative tests all PASS after refactoring.
+- [ ] No recursive advice, unintended repeated execution, altered returns/exceptions, or doubled side effects.
+- [ ] Report includes a `before/after` table with `expected/actual` and root-cause explanations.
 
-**Kết luận thực hành:** Khi refactor, đừng chỉ hỏi “mã Java vẫn chạy không?”. Hãy hỏi thêm **“tập join point được chọn có còn phản ánh đúng hợp đồng AOP hay không?”**. Một pointcut tốt phải được chứng minh bằng **cả ca được chọn và ca bị loại**, trên đúng cơ chế weaving/interception đang triển khai.
+**Practical takeaway:** when refactoring, do not ask only “does the Java code still run?”. Also ask **“does the selected join point set still honor the AOP contract?”**. A solid pointcut must be proven with **both included and excluded cases** on the actual weaving/interception mechanism in deployment.

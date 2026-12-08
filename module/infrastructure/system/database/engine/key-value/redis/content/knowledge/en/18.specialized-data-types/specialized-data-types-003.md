@@ -1,14 +1,14 @@
-# TS.ADD, TS.RANGE và truy vấn theo khoảng trong Redis TimeSeries
+# TS.ADD, TS.RANGE, and Range Queries in Redis TimeSeries
 
-> **Chương:** Dữ liệu chuyên biệt  
-> **Phạm vi:** RedisTimeSeries, cách lưu điểm đo theo thời gian bằng `TS.ADD`, đọc theo khoảng với `TS.RANGE`, lọc dữ liệu, aggregation, retention, chính sách timestamp trùng, truy vấn nhiều chuỗi, compaction, Redis Cluster và Java Jedis.  
-> **Bối cảnh module:** `DATABASE_ENGINE_KEY_VALUE_REDIS` — Redis là hệ thống khóa–giá trị hỗ trợ nhiều cấu trúc như String, Hash, Set, Sorted Set và Streams. TimeSeries mở rộng khả năng lưu chuỗi đo theo thời gian, đặc biệt hữu ích khi thiết kế hệ thống giám sát, IoT và phân tích chỉ số vận hành.
+> **Chapter:** Specialized Data Types  
+> **Scope:** RedisTimeSeries, storing time-stamped measurements with `TS.ADD`, range reads with `TS.RANGE`, data filtering, aggregation, retention, duplicate timestamp policies, multi-series queries, compaction, Redis Cluster, and Java Jedis.  
+> **Module context:** `DATABASE_ENGINE_KEY_VALUE_REDIS` — Redis is a key–value system supporting structures such as String, Hash, Set, Sorted Set, and Streams. TimeSeries extends the ability to store time-ordered measurements, especially useful when designing monitoring, IoT, and operational analytics systems.
 
-Một máy chủ gửi nhiệt độ cứ 10 giây, một dịch vụ Java gửi độ trễ xử lý sau mỗi phút, hoặc một hệ thống điện ghi công suất theo từng thời điểm. Khi cần truy vấn “từ 08:00 tới 09:00 nhiệt độ biến động ra sao?”, yêu cầu không còn là đọc một giá trị theo key. Ứng dụng cần **một chuỗi các mẫu có timestamp**, lựa chọn khoảng thời gian và đôi khi tổng hợp theo phút hoặc giờ.
+A server emits its temperature every 10 seconds, a Java service reports processing latency every minute, or a power system logs wattage over time. When you need to ask "how did temperature fluctuate between 08:00 and 09:00?", the requirement is no longer reading a single value by key. The application needs **a sequence of timestamped samples**, time-range selection, and sometimes minute- or hour-level rollups.
 
-RedisTimeSeries cung cấp kiểu dữ liệu chuyên dụng cho nhiệm vụ này. Một series lưu các mẫu dạng **`(timestamp, value)`**, trong đó timestamp tính bằng **mili giây từ Unix epoch**, value thường được biểu diễn bằng số thực. Lệnh `TS.ADD` thêm mẫu, `TS.RANGE` truy vấn mẫu trong khoảng, còn các lệnh khác hỗ trợ đọc giá trị gần nhất, lọc theo labels, tổng hợp và lưu chuỗi đã rút gọn.
+RedisTimeSeries provides a dedicated data type for this task. A series stores samples shaped as **`(timestamp, value)`**, where timestamp is **milliseconds since Unix epoch** and value is typically represented as a floating-point number. `TS.ADD` appends samples, `TS.RANGE` queries samples within a range, and other commands read the latest value, filter by labels, aggregate, and store compacted series.
 
-Ví dụ:
+Example:
 
 ```text
 Key: metrics:server17:cpu
@@ -24,28 +24,28 @@ TS.RANGE key 1500 2500
 → [(1500,24), (2000,30), (2500,32)]
 ```
 
-**Điểm quan trọng:** `TS.ADD` không phải một event log tổng quát như Streams; `TS.RANGE` không phải SQL với mọi toán tử có thể tưởng tượng; và retention của TimeSeries khác TTL thông thường trên Redis key. Bài học sẽ làm rõ các cam kết và giới hạn đó.
+**Key points:** `TS.ADD` is not a general-purpose event log like Streams; `TS.RANGE` is not SQL with every imaginable operator; and TimeSeries retention differs from ordinary TTL on a Redis key. This lesson clarifies those guarantees and limits.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài học, bạn có thể:
+Upon completing this lesson, you can:
 
-- Kiểm tra Redis endpoint có hỗ trợ `TS.ADD`, `TS.RANGE` và các lệnh RedisTimeSeries cần thiết hay không.
-- Giải thích mô hình series, timestamp theo mili giây, đơn vị đo, labels và cách đặt key.
-- Sử dụng `TS.CREATE`/`TS.ADD` để xây chuỗi dữ liệu theo thời gian.
-- Đọc bằng `TS.RANGE` với `fromTimestamp`, `toTimestamp`, ký hiệu `-`/`+` và `COUNT`.
-- Dùng `FILTER_BY_TS` và `FILTER_BY_VALUE` để thu hẹp mẫu.
-- Tính `avg`, `sum`, `min`, `max`, `count` theo bucket, hiểu `ALIGN` và các bucket rỗng.
-- Chọn retention, xử lý duplicate timestamp và mẫu đến không theo thứ tự.
-- Phân biệt `TS.RANGE`, `TS.REVRANGE`, `TS.GET`, `TS.MRANGE` và compaction rule.
-- Viết Java Jedis để ghi và đọc một khoảng, xử lý lỗi và lập chỉ số vận hành.
-- Phân tích chi phí bộ nhớ, Redis Cluster, quyền truy cập và khả năng mất dữ liệu.
+- Check whether a Redis endpoint supports `TS.ADD`, `TS.RANGE`, and the required RedisTimeSeries commands.
+- Explain the series model, millisecond timestamps, measurement units, labels, and key naming.
+- Use `TS.CREATE`/`TS.ADD` to build time-series data.
+- Read with `TS.RANGE` using `fromTimestamp`, `toTimestamp`, `-`/`+` symbols, and `COUNT`.
+- Use `FILTER_BY_TS` and `FILTER_BY_VALUE` to narrow samples.
+- Compute `avg`, `sum`, `min`, `max`, and `count` per bucket, understanding `ALIGN` and empty buckets.
+- Choose retention, handle duplicate timestamps, and handle out-of-order samples.
+- Distinguish `TS.RANGE`, `TS.REVRANGE`, `TS.GET`, `TS.MRANGE`, and compaction rules.
+- Write Java Jedis code to write and read a range, handle errors, and instrument operational metrics.
+- Analyze memory cost, Redis Cluster constraints, access permissions, and data-loss risks.
 
-## 2. Redis TimeSeries có sẵn trên mọi Redis không?
+## 2. Is Redis TimeSeries Available on Every Redis?
 
-Không nên suy ra “kết nối Redis thành công” đồng nghĩa các lệnh `TS.*` được hỗ trợ. Các hệ thống trước Redis 8 có thể cần thành phần **RedisTimeSeries** được phân phối qua Redis Stack, module hoặc sản phẩm được cấp quyền tương ứng. Redis Open Source 8 đã tích hợp khả năng TimeSeries, nhưng endpoint managed service, binary và user ACL thực tế vẫn phải được kiểm tra.
+Do not infer from "Redis connected successfully" that `TS.*` commands are supported. Systems prior to Redis 8 may require the **RedisTimeSeries** component distributed via Redis Stack, a module, or a licensed product. Redis Open Source 8 integrated TimeSeries capabilities, yet managed endpoints, actual binaries, and user ACLs must still be verified.
 
-Trên môi trường được phép:
+In an authorized environment:
 
 ```redis
 PING
@@ -53,11 +53,11 @@ INFO server
 COMMAND INFO TS.ADD TS.RANGE TS.CREATE TS.MRANGE
 ```
 
-Một `PING` trả `PONG` chỉ xác nhận kết nối, không chứng minh TimeSeries sẵn sàng. `COMMAND INFO` có thể giúp xác minh sự hiện diện của lệnh; user ứng dụng vẫn có thể bị từ chối bởi ACL. Tại một số Redis cũ, `MODULE LIST` giúp xác định module được nạp; nhưng **không dùng MODULE LIST là tiêu chí duy nhất** để kết luận tính năng tích hợp ở Redis 8 có hay không.
+A `PING` returning `PONG` only confirms connectivity, not that TimeSeries is ready. `COMMAND INFO` helps verify command presence; the application user can still be denied by ACL. On some older Redis versions, `MODULE LIST` helps identify loaded modules; however, **do not use `MODULE LIST` as the sole criterion** to conclude whether integrated Redis 8 features exist.
 
-### 2.1. Smoke test trên namespace học tập
+### 2.1. Smoke Test in a Learning Namespace
 
-Nếu có RedisTimeSeries và được phép ghi:
+If RedisTimeSeries is available and writes are permitted:
 
 ```redis
 TS.CREATE lab:ts:003:smoke
@@ -66,30 +66,30 @@ TS.RANGE lab:ts:003:smoke - +
 TS.INFO lab:ts:003:smoke
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- `TS.CREATE` trả thành công khi key chưa tồn tại.
-- `TS.ADD` trả timestamp `1000`.
-- `TS.RANGE` trả mẫu `(1000, 10)`.
-- `TS.INFO` cung cấp cấu hình và metadata của series.
+- `TS.CREATE` succeeds when the key does not exist yet.
+- `TS.ADD` returns timestamp `1000`.
+- `TS.RANGE` returns sample `(1000, 10)`.
+- `TS.INFO` provides series configuration and metadata.
 
-Không tạo một Redis key có cùng tên dưới kiểu String/Hash rồi gọi `TS.ADD`, vì lệnh sẽ gặp lỗi kiểu dữ liệu. Nếu lệnh báo `unknown command` hoặc `NOPERM`, dừng bài thử tương ứng và xác minh phiên bản, edition, ACL trước khi sửa code Java.
+Do not create a Redis key with the same name as a String/Hash and then call `TS.ADD`, as it will fail with a type error. If a command reports `unknown command` or `NOPERM`, stop the corresponding exercise and verify version, edition, and ACL before changing Java code.
 
-## 3. TimeSeries so với String, Hash, Sorted Set và Streams
+## 3. TimeSeries vs. String, Hash, Sorted Set, and Streams
 
-| Cấu trúc | Mô hình | Ưu điểm | Giới hạn khi lưu số liệu thời gian |
+| Structure | Model | Strengths | Limitations for time-series metrics |
 | --- | --- | --- | --- |
-| String | Một giá trị trên một key | Đọc nhanh giá trị mới nhất, TTL đơn giản | Không lưu lịch sử điểm đo theo khoảng nếu không tự thiết kế |
-| Hash | Nhiều field → value | Phù hợp snapshot nhiều metric | Không phải index thời gian chuyên dụng |
-| Sorted Set | Member + score | Có thể dùng timestamp làm score, range theo score | Phải tự xử lý payload, timestamp trùng, nén, aggregation |
-| Streams | Entry ID + field–value | Event log, consumer group, ACK, replay | Không mặc định tối ưu cho mẫu số theo thời gian và downsampling |
-| TimeSeries | Mẫu timestamp → numeric value | Range, retention mẫu, compaction, labels | Không thay thế transaction nghiệp vụ hoặc event log đầy đủ |
+| String | One value per key | Fast read of latest value, simple TTL | Does not store range history unless manually designed |
+| Hash | Multiple fields → value | Fits multi-metric snapshots | Not a specialized time index |
+| Sorted Set | Member + score | Can use timestamp as score, range by score | Must manually handle payload, duplicate timestamps, compression, aggregation |
+| Streams | Entry ID + field–value | Event log, consumer groups, ACK, replay | Not optimized by default for numeric time samples and downsampling |
+| TimeSeries | Timestamp → numeric value samples | Ranges, sample retention, compaction, labels | Does not replace business transactions or full event logs |
 
-Một TimeSeries phù hợp với **một phép đo định lượng nhất quán theo thời gian**. Với temperature, CPU, độ ẩm, số request mỗi phút hoặc điểm đo IoT, lệnh `TS.ADD` và `TS.RANGE` thường biểu đạt yêu cầu rõ hơn một tập hợp key tự xây.
+A TimeSeries fits **a consistent quantitative measurement over time**. For temperature, CPU, humidity, requests per minute, or IoT readings, `TS.ADD` and `TS.RANGE` express requirements far more clearly than a custom set of keys.
 
-Nếu cần phân phối sự kiện đơn hàng tới nhiều worker, có retry/ACK/consumer group, **Streams** phù hợp hơn. Nếu cần lưu giao dịch tiền chính xác từng đơn vị và bảo toàn quan hệ với nhiều bảng, hãy cân nhắc database có transaction thay vì dùng số thực TimeSeries làm sổ cái.
+If you need to distribute order events to multiple workers with retries/ACKs/consumer groups, **Streams** are a better fit. If you must store monetary transactions exact to the smallest unit and maintain multi-table relations, consider a transactional database instead of using TimeSeries floating-point numbers as a ledger.
 
-### 3.1. Một mẫu có ý nghĩa gì?
+### 3.1. What Does a Sample Mean?
 
 ```text
 Series: sensors:room17:temperature_c
@@ -98,20 +98,20 @@ Series: sensors:room17:temperature_c
   (time_ms=1700000120000, value=25.1)
 ```
 
-Ứng dụng cần định nghĩa:
+The application must define:
 
-- Timestamp là **thời điểm đo tại thiết bị** hay thời điểm server **nhận mẫu**?
-- Value là °C, °F, %, millisecond hay số lượng?
-- Một timestamp có thể có nhiều lần gửi lại không? Nếu trùng, giá trị nào thắng?
-- Phép đo thiếu mẫu có được coi là 0 hay chưa biết?
-- Trong bao lâu cần giữ raw samples? Có cần lưu aggregate lâu hơn?
-- Khi thiết bị mất kết nối và gửi dữ liệu cũ, chính sách nhận mẫu ra sao?
+- Is timestamp the **measurement time at the device** or the **arrival time at the server**?
+- Is value in °C, °F, %, milliseconds, or count?
+- Can the same timestamp be sent multiple times? On duplicates, which value wins?
+- Is a missing measurement treated as 0 or unknown?
+- How long must raw samples be kept? Should aggregates be kept longer?
+- When a device disconnects and sends old backlog data, what is the acceptance policy?
 
-Chính sách trả lời các câu hỏi này quan trọng không kém việc thuộc lệnh.
+Policy answers to these questions are just as important as memorizing commands.
 
-## 4. Timestamp: mili giây, múi giờ và nguồn thời gian
+## 4. Timestamps: Milliseconds, Time Zones, and Time Sources
 
-Cú pháp `TS.ADD` sử dụng **Unix timestamp tính bằng mili giây**, không phải giây và cũng không phải chuỗi ISO-8601.
+`TS.ADD` uses **Unix timestamps in milliseconds**, not seconds and not ISO-8601 strings.
 
 ```text
 Unix epoch:    1970-01-01T00:00:00Z
@@ -119,7 +119,7 @@ Milliseconds:  1700000000000
 Seconds:       1700000000
 ```
 
-Nếu Java nhận `Instant`, có thể chuyển:
+If Java receives an `Instant`, convert it as:
 
 ```java
 import java.time.Instant;
@@ -127,33 +127,33 @@ import java.time.Instant;
 long timestampMs = Instant.parse("2023-11-14T22:13:20Z").toEpochMilli();
 ```
 
-Không nhân 1000 hai lần, không truyền `System.nanoTime()` vì đó không phải Unix epoch, và không lưu thời điểm hiển thị đã điều chỉnh +07:00 vào trường timestamp mà không hiểu cách chuyển UTC.
+Do not multiply by 1000 twice, do not pass `System.nanoTime()` because it is not Unix epoch, and do not store a +07:00 offset-adjusted display time into the timestamp field without understanding UTC conversion.
 
-### 4.1. Hai cách lấy timestamp
+### 4.1. Two Ways to Obtain Timestamps
 
 ```redis
 TS.ADD lab:ts:003:explicit 1700000000000 25.5
 TS.ADD lab:ts:003:server-time * 25.5
 ```
 
-- Timestamp tường minh: theo thời điểm do producer cung cấp, phù hợp dữ liệu cảm biến có event time.
-- `*`: Redis gán thời gian từ đồng hồ server khi thực thi lệnh, phù hợp một số metric cần ingestion time.
+- Explicit timestamp: follows the time supplied by the producer, suitable for sensor data with event time.
+- `*`: Redis assigns the timestamp from the server clock at command execution time, suitable for certain metrics needing ingestion time.
 
-Kết quả lệnh là **timestamp của mẫu được thêm/cập nhật** theo semantics và policy, không nhất thiết là đồng hồ máy client. Nếu cần kiểm soát event out-of-order, thường phải dùng timestamp/sequence từ nguồn đã xác minh.
+The command's return value is the **timestamp of the added/updated sample** per semantics and policy, not necessarily the client machine's clock. To handle out-of-order events safely, you typically need verified source timestamps/sequences.
 
-### 4.2. Cùng timestamp nhưng nhiều lần gửi
+### 4.2. Same Timestamp Sent Multiple Times
 
-Một series chứa **tối đa một giá trị cho cùng timestamp** theo cấu trúc logic. Nếu producer gửi lại cùng timestamp, kết quả phụ thuộc **duplicate policy**, không phải tự động tạo hai mẫu độc lập như Stream. Có thể chặn, giữ giá trị đầu, ghi đè giá trị cuối hoặc áp phép tổng hợp theo policy.
+Logically, a series holds **at most one value per timestamp**. If a producer resends the same timestamp, the outcome depends on the **duplicate policy**, rather than automatically creating two independent samples like a Stream. You can block, keep the first value, overwrite with the last value, or apply an aggregation per policy.
 
-Nếu thực tế có nhiều phép đo khác nhau ở cùng mili giây, cân nhắc:
-- Tách series theo sensor hoặc loại phép đo.
-- Chọn độ phân giải/timestamp theo đặc tính nguồn.
-- Dùng event log nếu phải lưu **mọi sự kiện kể cả trùng thời điểm**.
-- Xác định rõ cách các phép đo hợp nhất nếu chọn policy `SUM`, `MIN`, `MAX`.
+If multiple distinct measurements genuinely occur in the same millisecond, consider:
+- Splitting series by sensor or measurement type.
+- Choosing timestamp resolution matching the source characteristics.
+- Using an event log if **every event—even with identical timestamps—must be preserved**.
+- Defining clearly how measurements merge if selecting `SUM`, `MIN`, or `MAX` policies.
 
-## 5. TS.CREATE: khai báo series, retention và labels
+## 5. TS.CREATE: Declaring a Series, Retention, and Labels
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```redis
 TS.CREATE key
@@ -164,40 +164,40 @@ TS.CREATE key
   [LABELS label value ...]
 ```
 
-Viết một dòng trong `redis-cli`:
+Written on one line in `redis-cli`:
 
 ```redis
 TS.CREATE lab:ts:003:room17:temp RETENTION 86400000 DUPLICATE_POLICY BLOCK LABELS site lab room 17 metric temperature unit celsius
 ```
 
-Trong đó:
+Where:
 
-- `RETENTION 86400000`: cửa sổ dữ liệu raw theo thời gian **24 giờ tính bằng mili giây**, theo timestamp lớn nhất của series và cơ chế retention của TimeSeries.
-- `DUPLICATE_POLICY BLOCK`: không chấp nhận một phép ghi trùng timestamp đã tồn tại.
-- `LABELS ...`: metadata cho phép lựa chọn series trong truy vấn nhiều series.
-- `ENCODING COMPRESSED`: dữ liệu có thể được nén theo cơ chế của TimeSeries; không đồng nghĩa dữ liệu nghiệp vụ tự nén hoặc mã hóa bảo mật.
+- `RETENTION 86400000`: raw data time window of **24 hours in milliseconds**, relative to the series' largest timestamp and TimeSeries retention mechanics.
+- `DUPLICATE_POLICY BLOCK`: rejects writes matching an already-present timestamp.
+- `LABELS ...`: metadata allowing series selection in multi-series queries.
+- `ENCODING COMPRESSED`: data can be compressed per TimeSeries mechanics; this does not mean business payloads are encrypted or secured.
 
-**Không hiểu RETENTION là TTL của Redis key.** Nó quản lý lịch sử mẫu theo timestamp trong series. TTL của key, nếu được đặt bằng `EXPIRE`, có thể xóa luôn series cùng tất cả mẫu và cấu hình của nó.
+**Do not treat RETENTION as Redis key TTL.** It manages sample history by timestamp inside the series. Key TTL, if set via `EXPIRE`, can delete the entire series along with all its samples and settings.
 
-### 5.1. Vì sao tạo series trước thay vì để TS.ADD tự tạo?
+### 5.1. Why Pre-Create a Series Instead of Letting TS.ADD Auto-Create?
 
-`TS.ADD` có thể tự tạo series khi key chưa tồn tại, nhưng `TS.CREATE` hữu ích khi cần đảm bảo ngay từ đầu:
+`TS.ADD` can auto-create a series when the key does not exist, but `TS.CREATE` helps guarantee from the start:
 
-- Cửa sổ retention chính xác.
-- Chính sách timestamp trùng.
-- Metadata labels.
-- Kích thước chunk/encoding theo workload.
-- Phạm vi quyền sở hữu và quy ước tên key.
+- Exact retention window.
+- Duplicate timestamp policy.
+- Label metadata.
+- Chunk size/encoding tailored to the workload.
+- Ownership scope and key naming conventions.
 
-Đối với production, nên có bước provisioning/schema migration cho series quan trọng thay vì để client đầu tiên tự tạo bằng cấu hình mặc định không kiểm soát.
+For production, establish a provisioning/schema migration step for critical series rather than letting the first client auto-create them with uncontrolled defaults.
 
-### 5.2. TS.ALTER không phải lệnh thêm mẫu
+### 5.2. TS.ALTER Is Not a Sample-Adding Command
 
-`TS.ALTER` chỉnh cấu hình series đã tồn tại (ví dụ retention, labels, duplicate policy). Trong khi đó `TS.ADD` thêm mẫu. Một option `RETENTION`/`LABELS` đi kèm `TS.ADD` **chỉ có tác dụng khi lệnh đang tạo series mới**; khi series đã tồn tại, nó không thay thế cấu hình được đặt trước. Muốn thay đổi retention hoặc labels của series hiện hữu, dùng `TS.ALTER` đúng phạm vi.
+`TS.ALTER` edits an existing series' configuration (e.g., retention, labels, duplicate policy). Meanwhile, `TS.ADD` adds samples. `RETENTION`/`LABELS` options passed to `TS.ADD` **only take effect when creating a new series**; when the series already exists, they do not overwrite previously set configuration. To modify retention or labels of an existing series, use `TS.ALTER` within proper scope.
 
-## 6. TS.ADD: thêm mẫu vào series
+## 6. TS.ADD: Adding Samples to a Series
 
-Cú pháp trọng tâm:
+Core syntax:
 
 ```redis
 TS.ADD key timestamp value
@@ -209,15 +209,15 @@ TS.ADD key timestamp value
   [LABELS label value ...]
 ```
 
-Các tùy chọn phụ thuộc phiên bản còn có `IGNORE` và một số khác; cần xem tài liệu endpoint thực tế. Ba đối số bắt buộc là:
+Version-dependent options also include `IGNORE` and others; check the documentation for your actual endpoint. The three required arguments are:
 
-| Đối số | Ý nghĩa | Ví dụ |
+| Argument | Meaning | Example |
 | --- | --- | --- |
-| `key` | Tên TimeSeries key | `lab:ts:003:cpu` |
-| `timestamp` | Unix milliseconds hoặc `*` | `1000` |
-| `value` | Số thực đại diện mẫu | `23.5` |
+| `key` | TimeSeries key name | `lab:ts:003:cpu` |
+| `timestamp` | Unix milliseconds or `*` | `1000` |
+| `value` | Floating-point number representing the sample | `23.5` |
 
-Ví dụ có kết quả xác định khi chạy trên key mới:
+Example with deterministic output on a new key:
 
 ```redis
 TS.CREATE lab:ts:003:cpu
@@ -229,7 +229,7 @@ TS.ADD lab:ts:003:cpu 3000 28
 TS.ADD lab:ts:003:cpu 3500 26
 ```
 
-Các lần `TS.ADD` trả lần lượt timestamp `1000`, `1500`, `2000`, `2500`, `3000`, `3500`. Tập mẫu:
+The `TS.ADD` calls return timestamps `1000`, `1500`, `2000`, `2500`, `3000`, and `3500` in order. Sample set:
 
 ```text
 t(ms)   v
@@ -241,20 +241,20 @@ t(ms)   v
 3500    26
 ```
 
-Điều quan trọng: Redis cho phép nhiều mẫu ở những timestamp khác nhau, nhưng một series chỉ có một giá trị logic tại **mỗi timestamp**. `TS.ADD` không tự đếm số lần gọi hay lưu tất cả lần retry như message queue.
+Crucially, Redis allows multiple samples at different timestamps, but a series holds only one logical value at **each timestamp**. `TS.ADD` does not count invocations or store all retry attempts like a message queue.
 
-### 6.1. Tự tạo series trong một lệnh
+### 6.1. Auto-Creating a Series in One Command
 
 ```redis
 TS.ADD lab:ts:003:new 1000 25.5 RETENTION 60000 LABELS metric temperature room 18
 TS.INFO lab:ts:003:new
 ```
 
-Nếu `lab:ts:003:new` chưa tồn tại, Redis tạo series rồi thêm mẫu với option đã cho. Nếu series **đã tồn tại**, các option chỉ dành cho lúc tạo như `RETENTION` và `LABELS` không có tác dụng cập nhật cấu hình cũ. Vì vậy không dùng mẫu này như cách “đặt lại retention sau mỗi lần ghi”.
+If `lab:ts:003:new` does not exist yet, Redis creates the series and adds the sample with the given options. If the series **already exists**, creation-only options such as `RETENTION` and `LABELS` do not update the existing settings. Therefore, do not use this pattern as a way to "reset retention on every write."
 
-### 6.2. Ghi dữ liệu đến trễ và thứ tự timestamp
+### 6.2. Writing Late Data and Timestamp Order
 
-TimeSeries cho phép ghi mẫu có timestamp không tăng liên tục trong một số điều kiện. Ví dụ nếu series đang giữ mẫu ở `1000` và `2000`, một mẫu `1500` có thể được chèn vào đúng vị trí thời gian nếu không vi phạm retention hoặc quy tắc khác.
+TimeSeries allows writing samples with non-monotonically increasing timestamps under certain conditions. For example, if a series holds samples at `1000` and `2000`, a sample at `1500` can be inserted into its proper chronological position as long as it does not violate retention or other rules.
 
 ```redis
 TS.CREATE lab:ts:003:late
@@ -264,11 +264,11 @@ TS.ADD lab:ts:003:late 2000 20
 TS.RANGE lab:ts:003:late - +
 ```
 
-`TS.RANGE` hiển thị theo thứ tự timestamp `1000, 2000, 3000`, **không** theo thứ tự lệnh tới Redis. Nếu nghiệp vụ cần biết mẫu nào **được gửi đến Redis trước**, TimeSeries đơn thuần không giữ một event log đầy đủ về thứ tự ingest.
+`TS.RANGE` displays in timestamp order `1000, 2000, 3000`, **not** the order commands arrived at Redis. If the business needs to know which sample **arrived at Redis first**, TimeSeries alone does not retain a full ingest-order event log.
 
-## 7. TS.RANGE: truy vấn khoảng thời gian
+## 7. TS.RANGE: Querying a Time Range
 
-Cú pháp cốt lõi:
+Core syntax:
 
 ```redis
 TS.RANGE key fromTimestamp toTimestamp
@@ -279,182 +279,182 @@ TS.RANGE key fromTimestamp toTimestamp
   [[ALIGN align] AGGREGATION aggregator bucketDuration [BUCKETTIMESTAMP mode] [EMPTY]]
 ```
 
-Trong đó:
+Where:
 
-- `fromTimestamp` và `toTimestamp` là Unix milliseconds.
-- `-` làm mốc đầu tiên có trong series; `+` làm mốc cuối cùng.
-- Khoảng truy vấn **bao gồm cả hai đầu**: `[fromTimestamp, toTimestamp]`.
-- Mặc định sắp kết quả theo **timestamp tăng dần**.
-- Không cần cung cấp một timestamp có mẫu đúng tại ranh giới; Redis trả các mẫu nằm trong khoảng.
+- `fromTimestamp` and `toTimestamp` are Unix milliseconds.
+- `-` denotes the earliest timestamp in the series; `+` denotes the latest.
+- The query range is **inclusive on both ends**: `[fromTimestamp, toTimestamp]`.
+- Results default to **ascending timestamp order**.
+- You do not need to pass a timestamp that has an exact sample on the boundary; Redis returns all samples falling inside the range.
 
-Ví dụ với key `lab:ts:003:cpu` đã có ở mục 6:
+Example on key `lab:ts:003:cpu` from Section 6:
 
 ```redis
 TS.RANGE lab:ts:003:cpu 1500 3000
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 [(1500,24), (2000,30), (2500,32), (3000,28)]
 ```
 
-Thử toàn bộ:
+Read everything:
 
 ```redis
 TS.RANGE lab:ts:003:cpu - +
 ```
 
-Kỳ vọng sáu mẫu có timestamp 1000 tới 3500 theo thứ tự tăng. Các mẫu không nằm trong khoảng sẽ không được trả về.
+Expected: six samples from timestamp 1000 to 3500 in ascending order. Samples outside the range are not returned.
 
-### 7.1. Dấu `-` và `+` không phải dấu âm/dương cho thời gian thực
+### 7.1. `-` and `+` Are Not Real-Time Minus/Plus Signs
 
-Trong cú pháp `TS.RANGE`, `-` và `+` là ký hiệu đặc biệt cho cận bắt đầu/kết thúc trong series. Không truyền chuỗi `"+"` như một timestamp để tính cộng/trừ trong Java.
+In `TS.RANGE` syntax, `-` and `+` are special tokens for the series' start/end bounds. Do not pass `"+"` as a timestamp string for arithmetic in Java.
 
-### 7.2. Không có dữ liệu không giống key sai kiểu
+### 7.2. Empty Data Is Not the Same as a Wrong Key Type
 
-Nếu series tồn tại nhưng vùng truy vấn không có mẫu, kết quả có thể là danh sách rỗng. Nhưng gọi `TS.RANGE` lên một key không tồn tại, hoặc lên key String/Hash thông thường, có thể trả **lỗi**. Client cần phân biệt:
+If the series exists yet the queried range has no samples, the result may be an empty list. Calling `TS.RANGE` on a non-existent key, or on an ordinary String/Hash key, can return an **error**. Clients must distinguish:
 
-1. Kết quả hợp lệ nhưng không có mẫu trong khoảng.
-2. Key TimeSeries không tồn tại.
-3. Sai kiểu key hoặc thiếu lệnh/ACL.
-4. Timeout, mất kết nối hoặc lỗi server.
+1. Valid query with no samples in range.
+2. TimeSeries key does not exist.
+3. Wrong key type or missing command/ACL.
+4. Timeout, connection drop, or server error.
 
-Không tự ghi số `0` vào biểu đồ chỉ vì Redis không trả sample. **Không có mẫu** thường mang ý nghĩa “chưa biết/thiếu dữ liệu”, khác với “giá trị đo bằng 0”.
+Do not substitute `0` into charts merely because Redis returned no samples. **No sample** usually means "unknown/missing data," which differs from "measured value equals 0."
 
-### 7.3. Khi cần đọc giá trị mới nhất
+### 7.3. When Reading the Latest Value
 
-`TS.GET key` đọc mẫu có timestamp lớn nhất đã lưu trong series, còn `TS.RANGE key - +` có thể trả toàn bộ lịch sử. Đừng dùng full-range cho một endpoint chỉ cần nhiệt độ gần nhất:
+`TS.GET key` reads the sample with the largest stored timestamp in the series, whereas `TS.RANGE key - +` can return the entire history. Do not use a full-range query for an endpoint that only needs the latest temperature:
 
 ```redis
 TS.GET lab:ts:003:cpu
 ```
 
-Nếu ứng dụng cần *mẫu mới nhất vừa được đo trong 30 giây*, phải kiểm tra timestamp trả về so với đồng hồ tin cậy; “mới nhất trong Redis” không nhất thiết là “còn mới theo SLO”.
+If the application needs *the latest sample measured within the last 30 seconds*, check the returned timestamp against a trusted clock; "latest in Redis" does not automatically mean "fresh according to SLO."
 
-## 8. TS.REVRANGE và COUNT: chọn vài mẫu gần nhất
+## 8. TS.REVRANGE and COUNT: Picking Recent Samples
 
-`TS.REVRANGE` truy vấn theo timestamp **giảm dần**:
+`TS.REVRANGE` queries in **descending** timestamp order:
 
 ```redis
 TS.REVRANGE lab:ts:003:cpu - + COUNT 2
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 [(3500,26), (3000,28)]
 ```
 
-Trong khi:
+Whereas:
 
 ```redis
 TS.RANGE lab:ts:003:cpu - + COUNT 2
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 [(1000,20), (1500,24)]
 ```
 
-`COUNT 2` giới hạn **số mẫu được báo cáo** trong câu không có aggregation. Do đó thứ tự `RANGE`/`REVRANGE` quyết định mẫu đầu hay cuối được ưu tiên.
+`COUNT 2` limits **the number of reported samples** in non-aggregated queries. Thus, `RANGE`/`REVRANGE` ordering determines whether earliest or latest samples are prioritized.
 
-**Không nhầm `COUNT` là giới hạn tuyệt đối chi phí của mọi truy vấn**. Trong aggregation, `COUNT` giới hạn **số bucket được trả**; server vẫn cần đọc những dữ liệu cần thiết để tính các bucket theo phạm vi. Khi cần phân trang sâu hoặc trả hàng triệu mẫu, phải thiết kế cursor thời gian, giới hạn cửa sổ và số dòng API thay vì `TS.RANGE - +` vô hạn.
+**Do not mistake `COUNT` for an absolute cost cap on every query.** With aggregation, `COUNT` caps **the number of returned buckets**; the server still reads the data necessary to compute buckets across the range. When deep pagination or millions of samples are needed, design time cursors, window caps, and API row limits instead of unbounded `TS.RANGE - +`.
 
-### 8.1. Phân trang theo timestamp
+### 8.1. Timestamp-Based Pagination
 
-Một cách lặp đọc lịch sử:
+One pattern for iterating through history:
 
-1. Gọi `TS.RANGE key start end COUNT batchSize`.
-2. Lấy timestamp của mẫu cuối vừa nhận.
-3. Ở lượt tiếp theo dùng `start = lastTimestamp + 1` để không lặp mẫu đã trả.
-4. Dừng khi hết khoảng hoặc không còn mẫu.
+1. Call `TS.RANGE key start end COUNT batchSize`.
+2. Read the timestamp of the last sample returned.
+3. In the next iteration, use `start = lastTimestamp + 1` so the last returned sample is not repeated.
+4. Stop when the range ends or no samples remain.
 
-Cách này hợp lý nếu dữ liệu timestamp được quản lý bằng số nguyên mili giây và mỗi timestamp có tối đa một mẫu. **Đây không phải snapshot**: nếu writer chèn một mẫu cũ sau khi bạn đã vượt qua mốc đó, vòng phân trang có thể bỏ sót nó. Với hệ thống yêu cầu snapshot ổn định, cần chiến lược checkpoint/reconciliation hoặc lưu dữ liệu ở hệ thống có transaction phù hợp.
+This approach makes sense when timestamps are integer milliseconds and each timestamp has at most one sample. **This is not a snapshot**: if a writer inserts an older sample after you have passed that timestamp, pagination may skip it. For systems needing stable snapshots, design checkpoint/reconciliation strategies or store data in an appropriately transactional system.
 
-## 9. FILTER_BY_TS và FILTER_BY_VALUE
+## 9. FILTER_BY_TS and FILTER_BY_VALUE
 
-Hai option giúp thu hẹp dữ liệu **trong khoảng thời gian đã chọn**.
+These two options narrow results **within the selected time range**.
 
-### 9.1. Chỉ lấy những timestamp cụ thể
+### 9.1. Fetching Only Specific Timestamps
 
 ```redis
 TS.RANGE lab:ts:003:cpu 1000 3500 FILTER_BY_TS 1500 2500 3500
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 [(1500,24), (2500,32), (3500,26)]
 ```
 
-`FILTER_BY_TS` là phép lọc **bằng chính xác timestamp**, không phải “lọc theo bước thời gian 500 ms”. Các timestamp phải có sample và nằm trong `[fromTimestamp, toTimestamp]`.
+`FILTER_BY_TS` filters by **exact timestamps**, not "every 500 ms step." Each timestamp must have a sample and lie within `[fromTimestamp, toTimestamp]`.
 
-Không dùng danh sách timestamp dài vô hạn; nếu chỉ cần lấy đều mỗi phút, aggregation theo bucket thường hợp lý hơn.
+Do not pass unbounded lists of timestamps; if you simply want regular 1-minute intervals, bucket aggregation is usually more appropriate.
 
-### 9.2. Chỉ lấy mẫu có giá trị trong một khoảng
+### 9.2. Fetching Samples Within a Value Range
 
 ```redis
 TS.RANGE lab:ts:003:cpu 1000 3500 FILTER_BY_VALUE 25 32
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 [(2000,30), (2500,32), (3000,28), (3500,26)]
 ```
 
-Filter này giữ các mẫu thỏa điều kiện giá trị trong khoảng yêu cầu. Nó không tạo chỉ mục tìm kiếm số thực trên toàn bộ series một cách tổng quát; Redis vẫn xử lý phạm vi thời gian và lọc những mẫu tương ứng.
+This filter retains samples whose values fall within the requested bounds. It does not build a general-purpose floating-point search index over the entire series; Redis still scans the time range and filters matching samples.
 
-### 9.3. Lọc trước khi aggregation
+### 9.3. Filtering Occurs Before Aggregation
 
-Khi kết hợp `FILTER_BY_VALUE` hoặc `FILTER_BY_TS` với `AGGREGATION`, tài liệu Redis mô tả **lọc mẫu trước, sau đó mới tổng hợp**. Vì vậy:
+When combining `FILTER_BY_VALUE` or `FILTER_BY_TS` with `AGGREGATION`, Redis documentation specifies **filtering samples first, then aggregating**. Thus:
 
 ```redis
 TS.RANGE lab:ts:003:cpu 1000 3500 FILTER_BY_VALUE 25 32 AGGREGATION avg 1000
 ```
 
-không phải “tính trung bình mọi mẫu theo bucket rồi chỉ giữ bucket có average 25..32”. Đây là “loại mẫu ngoài 25..32 trước, rồi tính average các mẫu còn lại trong bucket”. Hai cách cho kết quả có thể khác hẳn.
+does not mean "average every sample per bucket and then keep buckets whose average is 25..32." It means "discard samples outside 25..32 first, then average the remaining samples in each bucket." The two interpretations can yield completely different results.
 
-## 10. Aggregation: biến nhiều mẫu thành điểm theo bucket
+## 10. Aggregation: Turning Many Samples into Bucket Points
 
-Một biểu đồ dashboard thường cần mỗi phút một giá trị, không cần 600 mẫu thô/giây. `TS.RANGE` hỗ trợ aggregation trực tiếp:
+A dashboard chart often needs one value per minute rather than 600 raw samples per second. `TS.RANGE` supports direct aggregation:
 
 ```redis
 TS.RANGE key from to AGGREGATION avg bucketDuration
 ```
 
-`bucketDuration` tính bằng **mili giây**:
+`bucketDuration` is in **milliseconds**:
 
-| Bucket duration | Ý nghĩa |
+| Bucket duration | Meaning |
 | --- | --- |
-| `1000` | 1 giây |
-| `60000` | 1 phút |
-| `300000` | 5 phút |
-| `3600000` | 1 giờ |
-| `86400000` | 24 giờ |
+| `1000` | 1 second |
+| `60000` | 1 minute |
+| `300000` | 5 minutes |
+| `3600000` | 1 hour |
+| `86400000` | 24 hours |
 
-Các aggregator phổ biến:
+Common aggregators:
 
-| Aggregator | Mục đích | Ví dụ nghiệp vụ |
+| Aggregator | Purpose | Business example |
 | --- | --- | --- |
-| `avg` | Trung bình các mẫu trong bucket | Nhiệt độ trung bình |
-| `sum` | Tổng mẫu trong bucket | Tổng lượng request mỗi sampling interval (nếu dữ liệu đầu vào có nghĩa cộng được) |
-| `min` | Giá trị nhỏ nhất | Điện áp thấp nhất |
-| `max` | Giá trị lớn nhất | Peak CPU |
-| `count` | Số mẫu hợp lệ | Mức độ đầy đủ thu thập |
-| `first` | Mẫu có timestamp nhỏ nhất | Giá trị đầu kỳ |
-| `last` | Mẫu có timestamp lớn nhất | Giá trị cuối kỳ |
-| `range` | `max - min` | Biên độ dao động |
-| `std.p`, `std.s` | Độ lệch chuẩn | Độ phân tán |
-| `twa` | Trung bình có trọng số thời gian | Metric lấy mẫu không đều, nếu phiên bản hỗ trợ |
+| `avg` | Average of samples in the bucket | Average temperature |
+| `sum` | Sum of samples in the bucket | Total requests per sampling interval (if input data is additively meaningful) |
+| `min` | Minimum value | Lowest voltage |
+| `max` | Maximum value | Peak CPU |
+| `count` | Number of valid samples | Collection completeness |
+| `first` | Sample with smallest timestamp | Start-of-period value |
+| `last` | Sample with largest timestamp | End-of-period value |
+| `range` | `max - min` | Fluctuation amplitude |
+| `std.p`, `std.s` | Standard deviation (population/sample) | Dispersion |
+| `twa` | Time-weighted average | Irregularly sampled metrics, if version supports |
 
-Các phiên bản Redis mới có thể bổ sung aggregator và cách xử lý NaN; cần kiểm tra tài liệu của endpoint đang chạy.
+Newer Redis versions may add aggregators and NaN handling; check documentation for the running endpoint.
 
-### 10.1. Ví dụ tổng hợp một giây
+### 10.1. One-Second Aggregation Example
 
-Với mẫu:
+Given samples:
 
 ```text
 1000 → 20
@@ -465,13 +465,13 @@ Với mẫu:
 3500 → 26
 ```
 
-Gọi:
+Call:
 
 ```redis
 TS.RANGE lab:ts:003:cpu 1000 3500 AGGREGATION avg 1000
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 (1000, 22)   // (20+24)/2
@@ -479,86 +479,86 @@ Kỳ vọng:
 (3000, 27)   // (28+26)/2
 ```
 
-Các bucket theo mặc định được căn theo mốc 0 của Unix epoch, vì vậy ba bucket tương ứng `[1000,2000)`, `[2000,3000)` và `[3000,4000)`. **Bucket là khoảng nửa mở**, còn phạm vi `TS.RANGE 1000 3500` chọn mẫu với hai cận bao gồm; sau đó các mẫu được đặt vào bucket phù hợp.
+Buckets align to Unix epoch `0` by default, so the three buckets correspond to `[1000,2000)`, `[2000,3000)`, and `[3000,4000)`. **Buckets are half-open intervals**, whereas `TS.RANGE 1000 3500` selects samples inclusively on both ends; selected samples are then placed into the appropriate buckets.
 
-### 10.2. COUNT cùng aggregation
+### 10.2. COUNT with Aggregation
 
 ```redis
 TS.RANGE lab:ts:003:cpu 1000 3500 AGGREGATION max 1000 COUNT 2
 ```
 
-Kỳ vọng hai bucket đầu được báo cáo:
+Expected first two reported buckets:
 
 ```text
 [(1000,24), (2000,32)]
 ```
 
-`COUNT 2` khi có aggregation là **hai bucket**, không phải hai mẫu thô. Nếu endpoint cần biểu đồ 24 giờ với bucket 1 phút, cần giới hạn số bucket dự kiến và trả về định dạng phù hợp UI.
+`COUNT 2` with aggregation means **two buckets**, not two raw samples. If an endpoint renders a 24-hour chart with 1-minute buckets, cap expected bucket counts and return UI-appropriate formats.
 
-### 10.3. Chọn phép tổng hợp dựa trên đơn vị dữ liệu
+### 10.3. Choosing Aggregations Based on Data Units
 
-Một số phép tổng hợp có thể **sai về nghiệp vụ** dù Redis trả số hợp lệ:
+Some aggregations are **semantically wrong** even when Redis returns valid numbers:
 
-- `sum` của **CPU utilization %** trong một phút không phải “% CPU của phút đó”.
-- `avg` của tổng counter tăng dần không phải rate request/second.
-- `sum` của các điểm đo công suất tức thời không trực tiếp là điện năng tiêu thụ nếu khoảng sampling không đều.
-- `avg` của nhiệt độ ghi không đều thời gian khác `twa` trong các trường hợp cần trọng số theo thời gian.
+- `sum` of **CPU utilization %** over one minute is not "% CPU of that minute."
+- `avg` of a monotonically increasing total counter is not requests/second rate.
+- `sum` of instantaneous power readings is not directly energy consumed if sampling intervals are irregular.
+- `avg` of irregularly logged temperatures differs from `twa` in cases needing time weighting.
 
-Định nghĩa metric (gauge, counter, event count, rate), unit và sampling interval trước khi chọn aggregator.
+Define metric semantics (gauge, counter, event count, rate), unit, and sampling interval before choosing an aggregator.
 
-## 11. ALIGN và timestamp đại diện bucket
+## 11. ALIGN and Representative Bucket Timestamps
 
-Mặc định bucket có gốc tại timestamp `0`. Nhưng một dashboard có thể muốn bucket bắt đầu từ thời điểm một ca làm việc, một chu kỳ đo hoặc mốc API yêu cầu. Tùy chọn `ALIGN` điều chỉnh mốc căn bucket:
+By default, buckets originate at timestamp `0`. Yet a dashboard may want buckets aligned to shift starts, measurement cycles, or API anchors. The `ALIGN` option shifts the bucket alignment anchor:
 
 ```redis
 TS.RANGE lab:ts:003:cpu 1000 3500 ALIGN 1000 AGGREGATION avg 2000
 ```
 
-Với 6 mẫu ban đầu, bucket 2000 ms bắt đầu tại `1000` và `3000`:
+With the 6 initial samples, 2000 ms buckets start at `1000` and `3000`:
 
 ```text
-[1000,3000): 20,24,30,32 → avg = 26.5 → timestamp bucket = 1000
-[3000,5000): 28,26       → avg = 27   → timestamp bucket = 3000
+[1000,3000): 20,24,30,32 → avg = 26.5 → bucket timestamp = 1000
+[3000,5000): 28,26       → avg = 27   → bucket timestamp = 3000
 ```
 
-Nếu **không** ALIGN trong ví dụ này:
+**Without** ALIGN in this example:
 
 ```redis
 TS.RANGE lab:ts:003:cpu 1000 3500 AGGREGATION avg 2000
 ```
 
-Bucket mặc định `[0,2000)` có average 22, còn bucket `[2000,4000)` có average 29. Các phép tính đều đúng theo **hai cách chia khoảng khác nhau**.
+The default bucket `[0,2000)` averages 22, while `[2000,4000)` averages 29. Both calculations are correct under **two different bucket partitions**.
 
-### 11.1. ALIGN start và end
+### 11.1. ALIGN start and end
 
-Có thể dùng `ALIGN start` hoặc `ALIGN -` với mốc `fromTimestamp` **cụ thể**, và `ALIGN end` hoặc `ALIGN +` với mốc `toTimestamp` cụ thể. Không thể sử dụng một cận mở `-`/`+` làm mốc căn tương ứng mà không có timestamp thực.
+You can use `ALIGN start` or `ALIGN -` with a **concrete** `fromTimestamp`, and `ALIGN end` or `ALIGN +` with a concrete `toTimestamp`. Open bounds `-`/`+` cannot serve as alignment anchors without an actual timestamp.
 
 ```redis
 TS.RANGE lab:ts:003:cpu 1000 3500 ALIGN start AGGREGATION avg 2000
 ```
 
-Để hiển thị đúng ngày theo múi giờ Việt Nam, đừng chỉ cộng trừ string biểu diễn giờ. Quy tắc bucket theo Unix milliseconds và timezone cần được xác định ở tầng ứng dụng; với múi giờ có daylight saving time, một “ngày địa phương” không nhất thiết luôn là 24 giờ tuyệt đối.
+To display days accurately in Vietnam time, do not merely add or subtract hour strings. Bucket rules for Unix milliseconds and time zones must be defined at the application layer; for time zones with daylight saving time, a "local day" is not always exactly 24 absolute hours.
 
-### 11.2. BUCKETTIMESTAMP và EMPTY
+### 11.2. BUCKETTIMESTAMP and EMPTY
 
-Một số phiên bản RedisTimeSeries hỗ trợ `BUCKETTIMESTAMP` chọn timestamp đại diện cho bucket và `EMPTY` để hiển thị bucket không có mẫu. Giá trị/tùy chọn chi tiết cần được kiểm tra theo version server.
+Some RedisTimeSeries versions support `BUCKETTIMESTAMP` to pick the representative timestamp of a bucket and `EMPTY` to emit buckets with no samples. Exact values/options must be checked against your server version.
 
-`EMPTY` có ích khi UI muốn biết **khoảng không có dữ liệu**, nhưng không nên mặc định điền giá trị 0 để biểu diễn “không có mẫu”. Nếu các khoảng trống phải được nội suy, cần quy tắc nghiệp vụ rõ ràng tại tầng truy vấn/hiển thị hoặc pipeline dữ liệu.
+`EMPTY` is useful when the UI wants to know **intervals with no data**, though you should not default to filling `0` to represent "no sample." If gaps must be interpolated, define clear business rules at the query/display layer or data pipeline.
 
-## 12. Chính sách timestamp trùng: BLOCK, FIRST, LAST, MIN, MAX, SUM
+## 12. Duplicate Timestamp Policies: BLOCK, FIRST, LAST, MIN, MAX, SUM
 
-Một loạt phép đo có thể bị gửi lại khi client timeout. Nếu timestamp trùng với mẫu đã có, Redis áp chính sách `DUPLICATE_POLICY` của series hoặc tùy chọn `ON_DUPLICATE` cho **lần `TS.ADD` cụ thể**.
+Measurements may be resent when a client times out. If a timestamp matches an existing sample, Redis applies the series' `DUPLICATE_POLICY` or the `ON_DUPLICATE` option for that **specific `TS.ADD` call**.
 
-| Policy | Hành vi khi timestamp đã tồn tại | Khi phù hợp |
+| Policy | Behavior when timestamp exists | When suitable |
 | --- | --- | --- |
-| `BLOCK` | Không chấp nhận bản ghi trùng; trả lỗi | Phép đo có timestamp duy nhất, cần phát hiện writer lỗi |
-| `FIRST` | Giữ giá trị đầu, bỏ giá trị gửi sau | Chỉ chấp nhận giá trị đầu tiên |
-| `LAST` | Dùng giá trị mới nhất được gửi cho cùng timestamp | Sensor gửi correction |
-| `MIN` | Giữ giá trị nhỏ nhất | Phép đo minimum theo timestamp |
-| `MAX` | Giữ giá trị lớn nhất | Phép đo maximum theo timestamp |
-| `SUM` | Cộng giá trị mới vào giá trị cũ | Những nguồn định nghĩa phép cộng tại cùng mốc |
+| `BLOCK` | Reject duplicate write; return error | Measurements with unique timestamps; detect faulty writers |
+| `FIRST` | Keep initial value, discard later write | Only the first reported value is accepted |
+| `LAST` | Use most recently sent value for the timestamp | Sensors sending corrections |
+| `MIN` | Keep smaller value | Minimum measurement at a timestamp |
+| `MAX` | Keep larger value | Maximum measurement at a timestamp |
+| `SUM` | Add new value to existing value | Sources with intentional additive contributions at the same timestamp |
 
-### 12.1. Thử trên series riêng
+### 12.1. Experiment on a Separate Series
 
 ```redis
 TS.CREATE lab:ts:003:duplicate DUPLICATE_POLICY BLOCK
@@ -567,39 +567,39 @@ TS.ADD lab:ts:003:duplicate 1000 22
 TS.RANGE lab:ts:003:duplicate - +
 ```
 
-Lần thêm thứ hai cùng timestamp dự kiến báo lỗi do `BLOCK`; mẫu `1000` vẫn có giá trị `21`.
+The second write at the same timestamp is expected to error due to `BLOCK`; sample `1000` remains `21`.
 
-Dùng override riêng lẻ:
+Use a single-call override:
 
 ```redis
 TS.ADD lab:ts:003:duplicate 1000 22 ON_DUPLICATE LAST
 TS.RANGE lab:ts:003:duplicate - +
 ```
 
-Giá trị mẫu trở thành `22`. Lệnh `ON_DUPLICATE LAST` không tự sửa chính sách `DUPLICATE_POLICY` lâu dài của series.
+The sample value becomes `22`. `ON_DUPLICATE LAST` does not permanently change the series' `DUPLICATE_POLICY`.
 
-### 12.2. SUM có thể tạo double count sau retry
+### 12.2. SUM Can Double-Count on Retry
 
-Giả sử producer gửi điểm đếm sự kiện là `5` tại timestamp 1000, nhưng không nhận phản hồi do timeout, nên gửi lại đúng điểm đó:
+Suppose a producer sends an event count of `5` at timestamp 1000, receives no response due to a timeout, and resends that exact point:
 
 ```text
-TS.ADD count 1000 5 → Redis đã nhận
+TS.ADD count 1000 5 → Redis already received
 TS.ADD count 1000 5 → client retry
 ```
 
-Nếu policy `SUM`, giá trị tại timestamp 1000 có thể thành `10`. Việc này **không idempotent**, dù cả hai lệnh riêng lẻ được Redis xử lý nguyên tử.
+With `SUM`, the value at timestamp 1000 becomes `10`. This is **not idempotent**, even though each individual command executes atomically in Redis.
 
-Chọn `SUM` khi thực sự có nhiều đóng góp độc lập cần cộng, và producer có cơ chế idempotency/sequence nếu một đóng góp có thể bị gửi lại. Với billing/sổ cái, nên dùng database giao dịch theo business event ID; đừng chỉ dựa vào timestamp là dấu chống trùng.
+Choose `SUM` only when independent additive contributions genuinely share a timestamp and producers enforce idempotency/sequence tracking if a contribution might be resent. For billing/ledgers, use a transactional database keyed by business event ID; do not rely solely on timestamp as a deduplication key.
 
-### 12.3. Timestamp trùng không đồng nghĩa duplicate business event
+### 12.3. Duplicate Timestamps Are Not Duplicate Business Events
 
-Hai thiết bị khác nhau gửi cùng timestamp là **hai nguồn riêng**, nên cần series hoặc dimension khác nhau. Một thiết bị gửi lại cùng `event_id` nhưng vô tình đổi timestamp thành thời điểm retry có thể tạo **hai mẫu khác timestamp**. TimeSeries không cung cấp duy nhất một field event ID để chống lặp nghiệp vụ như unique constraint của database.
+Two different devices sending the same timestamp are **two separate sources**, so they belong in different series or dimensions. One device resending the same `event_id` while accidentally changing the timestamp to retry time creates **two samples with different timestamps**. TimeSeries does not provide an event-ID uniqueness constraint like a database unique constraint.
 
-## 13. RETENTION: tuổi mẫu theo timestamp lớn nhất, không phải EXPIRE
+## 13. RETENTION: Sample Age by Largest Timestamp, Not EXPIRE
 
-Retention là yếu tố rất dễ hiểu sai.
+Retention is very easy to misunderstand.
 
-Giả sử:
+Suppose:
 
 ```redis
 TS.CREATE lab:ts:003:retained RETENTION 3000
@@ -610,43 +610,43 @@ TS.ADD lab:ts:003:retained 6000 60
 TS.INFO lab:ts:003:retained
 ```
 
-`RETENTION 3000` tương ứng cửa sổ **3000 ms tính theo timestamp cao nhất** trong series. Khi timestamp mới tăng lên, những mẫu quá cũ so với mốc lớn nhất có thể bị loại theo cơ chế quản lý chunk/retention của RedisTimeSeries.
+`RETENTION 3000` corresponds to a **3000 ms window measured from the highest timestamp** in the series. As new timestamps increase, samples too old relative to the highest watermark can be dropped by RedisTimeSeries chunk/retention management.
 
-Nếu giờ đồng hồ thật là nhiều năm sau timestamp mẫu demo, điều đó **không tự khiến toàn bộ mẫu bị xóa chỉ vì một truy vấn đọc**. Retention chủ yếu được thúc đẩy bởi những thao tác ghi/cập nhật mẫu trong series; việc dọn dữ liệu theo chunk có thể ảnh hưởng thời điểm mẫu được loại khỏi bộ nhớ.
+If the wall-clock time is years after demo sample timestamps, that **does not cause all samples to vanish upon a read query**. Retention is primarily driven by sample writes/updates on the series; chunk-based cleanup may affect exactly when old samples are freed from memory.
 
-### 13.1. Không dùng RETENTION như TTL 3 giây từ khi nhận
+### 13.1. Do Not Use RETENTION as a 3-Second Arrival TTL
 
-| Tính chất | `RETENTION 3000` trên series | `EXPIRE key 3` |
+| Property | `RETENTION 3000` on series | `EXPIRE key 3` |
 | --- | --- | --- |
-| Thời gian cơ sở | Timestamp lớn nhất của mẫu | Đồng hồ Redis tại khi đặt TTL |
-| Đơn vị | **Mili giây** | **Giây** |
-| Phạm vi xóa | Các mẫu cũ của một series, series còn tồn tại | Toàn bộ Redis key (và tất cả mẫu/metadata) |
-| Thời điểm tác động | Theo cơ chế retention và hoạt động ghi | Khi key hết hạn theo key expiration |
-| Mục đích | Giới hạn lịch sử mẫu | Vòng đời cả key |
+| Time base | Largest sample timestamp | Redis clock when TTL is set |
+| Unit | **Milliseconds** | **Seconds** |
+| Deletion scope | Old samples in a series; series key stays | Entire Redis key (and all samples/metadata) |
+| Trigger timing | Driven by retention rules and writes | When key expires via key expiration |
+| Purpose | Cap sample history | Key lifecycle |
 
-Không thể dùng `TS.RANGE` làm cơ chế tự gia hạn retention hay key TTL. Nếu một series đo dài hạn cần lưu 30 ngày raw, hãy thiết kế retention 30 ngày theo **mili giây**, kết hợp compaction để giữ báo cáo 1 giờ trong 1 năm nếu cần.
+You cannot use `TS.RANGE` to auto-renew retention or key TTL. If a long-running series must retain 30 days of raw data, design a 30-day retention in **milliseconds**, paired with compaction to keep 1-hour rollups for 1 year if needed.
 
-### 13.2. Chèn dữ liệu cũ hơn retention
+### 13.2. Inserting Data Older Than Retention
 
-Khi thêm mẫu có timestamp nằm ngoài retention so với timestamp lớn nhất hiện tại, `TS.ADD` có thể báo lỗi thay vì nhận mẫu. Vì vậy, thiết bị IoT offline quá lâu rồi gửi backlog cũ không nhất thiết được lưu vào series cấu hình retention ngắn.
+When adding a sample whose timestamp falls outside retention relative to the current largest timestamp, `TS.ADD` may return an error instead of accepting it. Therefore, an IoT device returning online after a long outage with an old backlog will not necessarily be accepted into a short-retention series.
 
-Cách xử lý phải theo chính sách:
-- Chấp nhận dữ liệu cũ trong cửa sổ cho phép.
-- Đưa dữ liệu quá cũ vào kho lưu trữ lịch sử khác (nếu nghiệp vụ cần).
-- Không tự thay timestamp bằng “thời điểm nhận” chỉ để vượt retention nếu cần bảo toàn event time.
-- Ghi metric cho số mẫu bị từ chối, timestamp skew và độ trễ từ nguồn.
+Handle this by policy:
+- Accept old data within an allowed window.
+- Route older backlog data into another historical store (if required by the business).
+- Do not replace timestamps with "ingestion time" merely to bypass retention if preserving event time matters.
+- Record metrics for rejected samples, timestamp skew, and source lag.
 
-### 13.3. RETENTION 0 và tăng trưởng bộ nhớ
+### 13.3. RETENTION 0 and Memory Growth
 
-Theo cấu hình thông dụng, retention bằng `0` nghĩa là **không tự loại mẫu theo giới hạn tuổi**. Một series nhận 1 mẫu/giây có thể tích lũy hàng chục triệu mẫu nếu chạy liên tục. Khi chưa có retention, cần dự trù RAM, persistence, replica và kế hoạch archival.
+In standard configurations, retention `0` means **do not automatically trim samples by age**. A series receiving 1 sample/second can accumulate tens of millions of samples over time. Without retention, budget RAM, persistence, replicas, and archival plans.
 
-Không dùng chính sách eviction của Redis như thay thế an toàn cho retention nếu dữ liệu không được phép mất ngẫu nhiên.
+Do not rely on Redis eviction policies as a safe substitute for retention if data cannot be lost arbitrarily.
 
-## 14. Truy vấn nhiều series bằng labels: TS.MRANGE
+## 14. Querying Multiple Series by Labels: TS.MRANGE
 
-`TS.RANGE` truy vấn **một key series**. Nếu ứng dụng cần các series theo nhóm, ví dụ nhiệt độ của mọi phòng thuộc một site, có thể dùng `TS.MRANGE` và các metadata labels.
+`TS.RANGE` queries **one series key**. If the application needs series across a group, such as temperatures of all rooms at a site, use `TS.MRANGE` and label metadata.
 
-### 14.1. Tạo hai series có labels
+### 14.1. Creating Two Labeled Series
 
 ```redis
 TS.CREATE lab:ts:003:siteA:room1 RETENTION 0 LABELS site labA room 1 metric temperature unit celsius
@@ -658,59 +658,59 @@ TS.ADD lab:ts:003:siteA:room2 1000 24
 TS.ADD lab:ts:003:siteA:room2 2000 26
 ```
 
-Một query:
+A query:
 
 ```redis
 TS.MRANGE 1000 2000 WITHLABELS FILTER site=labA metric=temperature
 ```
 
-Kết quả về mặt logic gồm hai series và mẫu tương ứng; cấu trúc RESP2/RESP3 có thể khác. `FILTER` dùng **labels của series**, không tự lọc theo mỗi sample và không mặc định có mọi field metadata của ứng dụng.
+Logically returns two series and their corresponding samples; RESP2/RESP3 wire structures may differ. `FILTER` uses **series labels**, does not filter per sample, and does not automatically contain every application metadata field.
 
-### 14.2. TS.QUERYINDEX và nhóm label
+### 14.2. TS.QUERYINDEX and Label Grouping
 
 ```redis
 TS.QUERYINDEX site=labA metric=temperature
 ```
 
-Lệnh có thể trả các key TimeSeries phù hợp labels. Không dùng `KEYS *` để tìm các series trong production nếu đã có label index phù hợp.
+This returns TimeSeries keys matching the labels. Never use `KEYS *` to discover series in production when label indexing is available.
 
-Khi muốn tổng hợp nhiều series theo phòng/loại metric, `TS.MRANGE` hỗ trợ `GROUPBY label REDUCE reducer` ở những phiên bản phù hợp:
+To aggregate multiple series by room/metric type, `TS.MRANGE` supports `GROUPBY label REDUCE reducer` in compatible versions:
 
 ```redis
 TS.MRANGE 1000 2000 WITHLABELS FILTER site=labA metric=temperature GROUPBY site REDUCE avg
 ```
 
-Trên nhóm label `site=labA`, kết quả reducer theo timestamp có thể biểu diễn average giữa các phòng, ví dụ ở `1000` là 22 và `2000` là 24. Với timestamp không trùng nhau, phải hiểu rõ cách Redis xử lý mẫu/bucket thiếu dữ liệu; không giả định mọi series đều có cùng sampling interval.
+On group `site=labA`, the per-timestamp reducer outputs the average across rooms, e.g., `22` at `1000` and `24` at `2000`. When timestamps do not align, understand how Redis handles missing samples/buckets; do not assume all series share the same sampling interval.
 
-### 14.3. Khi nào dùng AGGREGATION và GROUPBY?
+### 14.3. When to Use AGGREGATION vs. GROUPBY?
 
-Hai thao tác giải quyết hai chiều khác nhau:
+The two operations address orthogonal dimensions:
 
-- `AGGREGATION avg 60000`: **gộp theo thời gian** trên từng series thành bucket 1 phút.
-- `GROUPBY site REDUCE avg`: **gộp giữa các series** có chung label `site`.
-- Kết hợp được ở những phiên bản hỗ trợ: tổng hợp thời gian trên từng series, rồi reducer trên các series trong group.
+- `AGGREGATION avg 60000`: **collapses along time** within each series into 1-minute buckets.
+- `GROUPBY site REDUCE avg`: **collapses across series** sharing label `site`.
+- Combining them (on supported versions): aggregates over time per series, then reduces across series within each group.
 
-Đặt câu hỏi “trung bình nhiệt độ của mỗi phòng theo phút” khác “trung bình tất cả phòng theo phút”. Phải định nghĩa rõ dimension, sampling và missing data trước khi dùng reducer.
+Asking "each room's average temperature per minute" differs from "the average across all rooms per minute." Define dimensions, sampling, and missing-data rules clearly before applying reducers.
 
-### 14.4. Giới hạn fan-out
+### 14.4. Limiting Fan-Out
 
-Một `TS.MRANGE - + FILTER metric=temperature` trên hàng chục nghìn series có thể trả dữ liệu rất lớn. Labels giúp tìm series nhưng **không tự bảo đảm chi phí thấp** nếu bộ lọc rộng. Giới hạn site/tenant, cửa sổ thời gian, `COUNT`/aggregation và số series được phép truy vấn; đo kết quả trong workload gần production.
+A `TS.MRANGE - + FILTER metric=temperature` across tens of thousands of series can return massive payloads. Labels aid discovery but **do not guarantee low cost** when filters are broad. Bound site/tenant, time window, `COUNT`/aggregation, and max matched series; measure under production-like workloads.
 
-## 15. Compaction: lưu các bucket tổng hợp trong series riêng
+## 15. Compaction: Storing Aggregated Buckets in a Separate Series
 
-Nếu dashboard liên tục yêu cầu dữ liệu raw cả ngày rồi tính `avg 1 minute`, chi phí truy vấn có thể lớn. RedisTimeSeries có **compaction rule** với `TS.CREATERULE` để tự tạo series tổng hợp.
+If dashboards repeatedly request full-day raw data just to compute `avg 1 minute`, query cost can be high. RedisTimeSeries offers **compaction rules** via `TS.CREATERULE` to populate aggregated series automatically.
 
 ```mermaid
 flowchart LR
-    A[Producer mẫu raw] --> B[(TimeSeries raw)]
-    B -->|TS.CREATERULE avg 1000 ms| C[(TimeSeries compacted)]
-    B --> D[TS.RANGE raw để điều tra]
-    C --> E[TS.RANGE để vẽ biểu đồ]
+    A[Raw sample producer] --> B[(Raw TimeSeries)]
+    B -->|TS.CREATERULE avg 1000 ms| C[(Compacted TimeSeries)]
+    B --> D[TS.RANGE raw for investigation]
+    C --> E[TS.RANGE for chart rendering]
 ```
 
-### 15.1. Ví dụ compaction đơn giản
+### 15.1. Simple Compaction Example
 
-Trên Redis test:
+On a test Redis instance:
 
 ```redis
 TS.CREATE lab:ts:003:{temp-lab}:raw
@@ -725,44 +725,44 @@ TS.RANGE lab:ts:003:{temp-lab}:raw - +
 TS.RANGE lab:ts:003:{temp-lab}:avg-1s - +
 ```
 
-Trong trường hợp các mẫu đến như trên, bucket `[1000,2000)` có average 15 và có thể đã được chốt khi mẫu timestamp `2000` mở bucket tiếp theo. Bucket đang mở `[2000,3000)` **chưa nhất thiết xuất hiện** trong series compaction như một bucket hoàn chỉnh.
+With samples arriving as above, bucket `[1000,2000)` averages 15 and may be finalized once sample `2000` opens the next bucket. The open bucket `[2000,3000)` **does not necessarily appear** in the compaction series yet as a completed bucket.
 
-### 15.2. LATEST và bucket chưa đóng
+### 15.2. LATEST and Open Buckets
 
 ```redis
 TS.RANGE lab:ts:003:{temp-lab}:avg-1s - + LATEST
 ```
 
-`LATEST` cho phép báo cáo giá trị của bucket compaction mới nhất **có thể còn một phần** khi bucket đó nằm trong khoảng truy vấn. Nó không làm việc giống một `TS.ADD` mới và không bảo đảm bucket đó sẽ không thay đổi khi raw sample tiếp tục đến.
+`LATEST` allows reporting the value of the newest compaction bucket **that may still be partial** if it falls inside the query range. It does not act like a new `TS.ADD` and does not guarantee that bucket will stop changing as further raw samples arrive.
 
-Với một series raw không phải compaction, `LATEST` không có ý nghĩa đặc biệt tương đương việc “đọc mới nhất của mọi chuỗi”; `TS.GET` là lựa chọn rõ hơn khi chỉ cần mẫu gần nhất.
+On a raw non-compaction series, `LATEST` has no special meaning equivalent to "read latest of every series"; `TS.GET` is clearer when only the newest sample is needed.
 
-### 15.3. Compaction không backfill tự động toàn bộ lịch sử
+### 15.3. Compaction Does Not Automatically Backfill History
 
-Quy tắc `TS.CREATERULE` chỉ tổng hợp **các sample được thêm mới sau khi tạo rule**. Nếu tạo rule sau khi đã nạp hàng triệu điểm raw, đừng cho rằng dữ liệu lịch sử tự được backfill sang destination. Cần quy trình migration/backfill riêng có kiểm soát nếu báo cáo cũ cần đầy đủ.
+`TS.CREATERULE` aggregates only **new samples added after the rule is created**. If you create a rule after already ingesting millions of raw points, do not assume historical data automatically backfills to the destination. You need a dedicated, controlled migration/backfill process if old reports must be complete.
 
-Không ghi thủ công lung tung vào series destination đang được compaction rule quản lý: các update sau đó có thể ghi đè hoặc khiến dữ liệu tổng hợp và raw không nhất quán.
+Do not make ad-hoc manual writes to a destination series managed by a compaction rule: subsequent updates may overwrite them or leave raw and aggregate data inconsistent.
 
-### 15.4. Redis Cluster và hai key compaction
+### 15.4. Redis Cluster and Two Compaction Keys
 
-`TS.CREATERULE` liên quan **sourceKey và destKey**. Trong Redis Cluster cần hash tag để cả hai key cùng **hash slot**:
+`TS.CREATERULE` involves both **sourceKey and destKey**. In Redis Cluster, hash tags are needed so both keys map to the same **hash slot**:
 
 ```text
 metrics:{room17}:raw
 metrics:{room17}:avg-1m
 ```
 
-Nếu đặt chúng trên hai slot khác nhau, compaction có thể thất bại hoặc dữ liệu tổng hợp không được cập nhật như kỳ vọng. Không đưa toàn bộ series của hệ thống vào một hash tag chung vì điều đó có thể tạo hot node.
+If placed in different slots, compaction may fail or silently stop updating aggregates as expected. Do not put every series in the system under one shared hash tag, as that creates a hot node.
 
-## 16. Thiết kế tên series, labels và độ lớn cardinality
+## 16. Designing Series Names, Labels, and Cardinality Scale
 
-Một quy ước:
+One convention:
 
 ```text
 metrics:<tenant>:<service>:<entity>:<metric>:<unit>
 ```
 
-Ví dụ:
+Example:
 
 ```text
 metrics:tenant42:api:node17:latency_ms
@@ -781,28 +781,28 @@ unit=ms
 environment=prod
 ```
 
-**Series cardinality** có thể phình to theo tích số dimension:
+**Series cardinality** grows by the product of dimensions:
 
 ```text
-1.000 devices × 20 metrics × 4 environments × 5 tags
-= có thể trở thành rất nhiều series khác nhau nếu mỗi tổ hợp tạo key riêng
+1,000 devices × 20 metrics × 4 environments × 5 tags
+= can become a very large number of distinct series if each combination creates a key
 ```
 
-Không tạo label với giá trị cực nhiều và liên tục thay đổi như `request_id`, `trace_id`, raw URL hoặc timestamp tự do nếu nó khiến hệ thống sinh series/index theo từng request. Những giá trị high-cardinality thường phù hợp event log/tracing hơn.
+Avoid creating labels with high-cardinality, ever-changing values like `request_id`, `trace_id`, raw URLs, or arbitrary timestamps if doing so generates new series/indexes per request. High-cardinality fields generally suit event logs/tracing better.
 
-### 16.1. Không dùng một series cho nhiều metric khác đơn vị
+### 16.1. Do Not Share One Series Across Different Metrics/Units
 
-Một series không nên lúc thì giữ nhiệt độ °C, lúc giữ độ ẩm %, lúc giữ điện áp V. Dù tất cả đều là số thực, phép `avg`/`max` trên chúng không có ý nghĩa. Mỗi metric và unit cần định nghĩa rõ trong key/label và schema.
+A single series must not sometimes store temperature °C, sometimes humidity %, and sometimes voltage V. Although all are floating-point numbers, `avg`/`max` across them is meaningless. Each metric and unit must be clearly defined in keys/labels and schemas.
 
-### 16.2. Labels là index dữ liệu, không phải authorization
+### 16.2. Labels Are a Data Index, Not Authorization
 
-`TS.MRANGE ... FILTER tenant=tenant42` là một điều kiện truy vấn. Nó **không thay thế** xác thực và phân quyền tenant ở tầng API. Service phải lấy tenant từ session/token đã kiểm tra, không nối thẳng thông số tự khai báo từ user vào `FILTER` để đọc dữ liệu của tenant khác.
+`TS.MRANGE ... FILTER tenant=tenant42` is a query predicate. It **does not replace** tenant authentication and authorization at the API layer. The service must derive the tenant from a verified session/token rather than concatenating user-supplied parameters directly into `FILTER` to read another tenant's data.
 
-Redis ACL bảo vệ quyền command/key của **Redis client**. Nếu một service account được truy cập nhiều series, ứng dụng vẫn phải kiểm tra authorization theo người dùng cuối.
+Redis ACLs protect command/key rights of the **Redis client**. If a service account can access multiple series, the application must still enforce end-user authorization.
 
-## 17. Java Jedis: ghi mẫu và đọc theo khoảng
+## 17. Java Jedis: Writing Samples and Reading Ranges
 
-Các bản Jedis hiện đại có API RedisTimeSeries như `tsAdd`, `tsRange`, `tsGet` và các lớp `TSElement`, `TSRangeParams`. Chữ ký và các option aggregation nâng cao có thể khác theo phiên bản. Ví dụ sau chỉ dùng những API cơ bản đã được mô tả trong tài liệu Jedis.
+Modern Jedis versions provide RedisTimeSeries APIs such as `tsAdd`, `tsRange`, `tsGet`, and classes `TSElement`, `TSRangeParams`. Signatures and advanced aggregation options can vary across versions. The example below uses only basic APIs documented in Jedis.
 
 ```java
 import java.util.List;
@@ -824,8 +824,8 @@ public final class TemperatureService {
             throw new IllegalArgumentException("Invalid sample");
         }
         try (Jedis jedis = pool.getResource()) {
-            // Yêu cầu RedisTimeSeries đã có trên server.
-            // Key có thể được tạo trước bằng TS.CREATE với retention, labels.
+            // Requires RedisTimeSeries enabled on the server.
+            // Key can be pre-created with TS.CREATE for retention and labels.
             return jedis.tsAdd(KEY, timestampMs, temperatureC);
         }
     }
@@ -845,7 +845,7 @@ public final class TemperatureService {
 }
 ```
 
-Ví dụ lớp `TSElement` được nhập từ `redis.clients.jedis.timeseries`; các phương thức thường dùng:
+Example using `TSElement` imported from `redis.clients.jedis.timeseries`; common methods:
 
 ```java
 List<TSElement> samples = service.range(1000L, 3500L);
@@ -858,131 +858,131 @@ for (TSElement sample : samples) {
 }
 ```
 
-**Quan trọng về vận hành:**
+**Operational essentials:**
 
-- `JedisPool` có vòng đời theo application, không tạo `JedisPool` mới cho mọi request HTTP.
-- Try-with-resources trả connection về pool khi dùng xong.
-- Validate timestamp, value, giới hạn thời gian và tối đa số mẫu được trả.
-- Đặt cấu hình ACL/TLS, connect timeout, command timeout và metrics từ môi trường.
-- Lỗi duplicate/retention/WrongType/unknown command khác lỗi timeout/network. Retry không được mù quáng làm thay đổi dữ liệu.
-- Với Redis Cluster dùng client cluster-aware và kiểm tra API TimeSeries của phiên bản Jedis thực tế.
-- Nếu endpoint cần aggregation, xét `TSRangeParams` với aggregation/filter trên server thay vì tải hàng triệu mẫu về Java chỉ để tính trung bình.
+- `JedisPool` follows the application lifecycle; never create a new `JedisPool` per HTTP request.
+- Try-with-resources returns connections to the pool when done.
+- Validate timestamps, values, time-range caps, and maximum returned sample counts.
+- Configure ACL/TLS, connect timeouts, command timeouts, and metrics from environment config.
+- Duplicate/retention/WrongType/unknown command errors differ from timeout/network errors. Retries must not blindly mutate data.
+- For Redis Cluster, use a cluster-aware client and verify TimeSeries APIs in your exact Jedis version.
+- If an endpoint needs aggregation, consider `TSRangeParams` with server-side aggregation/filtering rather than pulling millions of samples into Java just to average them.
 
-### 17.1. Ghi theo thời gian do server cấp
+### 17.1. Writing with Server-Assigned Time
 
-Nếu ứng dụng muốn timestamp của Redis server, có thể dùng lệnh `TS.ADD key * value` qua API hoặc giao diện lệnh tương ứng. Khi dùng typed API Jedis, xem cách client biểu diễn ký hiệu `*` hoặc cung cấp overload thích hợp. Không tự thay bằng `System.currentTimeMillis()` rồi nói rằng đó là cùng đồng hồ Redis nếu độ lệch thời gian giữa JVM và Redis có thể quan trọng.
+If the application wants the Redis server's timestamp, it can invoke `TS.ADD key * value` via the corresponding API or command interface. When using typed Jedis APIs, check how the client represents `*` or provides an appropriate overload. Do not substitute `System.currentTimeMillis()` and claim it matches Redis's clock if clock skew between the JVM and Redis matters.
 
-### 17.2. Cảnh báo về double cho nghiệp vụ tiền
+### 17.2. Floating-Point Warning for Monetary Workloads
 
-Trong TimeSeries, value được diễn giải thành số thực dạng double; số tiền cần đúng từng đơn vị nhỏ nên ưu tiên biểu diễn integer ở nguồn giao dịch và chỉ đưa metric đã tổng hợp phù hợp lên TimeSeries. Không dùng các giá trị float TimeSeries làm sổ cái có yêu cầu đúng tuyệt đối.
+In TimeSeries, values are interpreted as double-precision floating-point numbers; monetary figures requiring exact minor-unit precision should be kept as integers in the transactional source, pushing only appropriate aggregated metrics to TimeSeries. Never use TimeSeries floats as an exact-precision ledger.
 
-## 18. Hiệu năng: giới hạn khoảng truy vấn và chi phí write
+## 18. Performance: Bounding Query Ranges and Write Cost
 
-RedisTimeSeries dùng các chunk để lưu/nén mẫu, hỗ trợ range query theo mốc thời gian.
+RedisTimeSeries uses chunks to store/compress samples and support time-based range queries.
 
-Theo tài liệu Redis:
+Per Redis documentation:
 
-- `TS.ADD` có độ phức tạp mô tả `O(1)` khi không có compaction rule, hoặc `O(M)` với `M` là số rule liên quan.
-- `TS.RANGE` có độ phức tạp mô tả `O(n/m + k)`, trong đó `n` là số điểm dữ liệu, `m` liên quan kích thước chunk và `k` là số điểm thuộc khoảng truy vấn.
+- `TS.ADD` has documented complexity `O(1)` without compaction rules, or `O(M)` where `M` is the number of attached rules.
+- `TS.RANGE` has documented complexity `O(n/m + k)`, where `n` is the number of data points, `m` relates to chunk size, and `k` is the number of points in the queried range.
 
-Đây là mô hình thuật toán; latency thực tế còn phụ thuộc:
-- Số mẫu thực sự trả về.
-- Kích thước khoảng và số chunk phải truy cập.
-- Compression/encoding và CPU.
-- Số compaction rules.
-- Label/filter fan-out của `TS.MRANGE`.
-- Network, RESP encoding, Java serialization và GC.
-- Redis persistence, replication, CPU cạnh tranh và memory pressure.
+This is the algorithmic model; real-world latency also depends on:
+- Number of samples actually returned.
+- Range span and number of chunks accessed.
+- Compression/encoding and CPU.
+- Number of compaction rules.
+- Label/filter fan-out of `TS.MRANGE`.
+- Network, RESP encoding, Java serialization, and GC.
+- Redis persistence, replication, competing CPU load, and memory pressure.
 
-### 18.1. Đừng trả toàn bộ raw samples cho đồ thị 1 ngày
+### 18.1. Do Not Return Full Raw Samples for a 1-Day Graph
 
-Ví dụ một thiết bị gửi 10 mẫu mỗi giây:
+For instance, a device sending 10 samples per second:
 
 ```text
-10 samples/second × 86.400 seconds/day = 864.000 samples/day
+10 samples/second × 86,400 seconds/day = 864,000 samples/day
 ```
 
-Nếu dashboard chỉ có 1.000 pixel ngang, trả gần một triệu điểm sẽ tốn tài nguyên và có thể không cải thiện trải nghiệm. Dùng aggregation phù hợp với độ phân giải hiển thị, ví dụ 1–5 phút hoặc một cấp compaction đã tính trước.
+If a dashboard only has 1,000 horizontal pixels, returning nearly a million points wastes resources and may not improve UX. Use aggregation matching display resolution, such as 1–5 minutes or a precomputed compaction tier.
 
-Một quy tắc giới hạn API:
+An API guard rule:
 
 ```text
 maxWindowMs     = 86_400_000
 maxReturnedRows = 5_000
-minBucketMs     = chọn theo độ dài cửa sổ và SLO
+minBucketMs     = chosen by window length and SLO
 ```
 
-Các giá trị chỉ là ví dụ. Cần đo với tần suất ghi, kích thước dữ liệu và yêu cầu biểu đồ thực.
+These values are only examples. Measure against actual write rates, data sizes, and chart requirements.
 
-### 18.2. Không tối ưu bằng COUNT mà quên aggregation
+### 18.2. Do Not Optimize with COUNT While Forgetting Aggregation
 
-`TS.RANGE key start end COUNT 100` sẽ lấy **100 mẫu đầu trong khoảng**, không phải tự chọn 100 mẫu đại diện cho cả khoảng. Nếu muốn thể hiện xu hướng toàn khoảng, hãy dùng `AGGREGATION avg/max/min bucketDuration` hoặc downsampling có định nghĩa.
+`TS.RANGE key start end COUNT 100` fetches **the first 100 samples in the range**, not 100 evenly representative samples across the whole range. To show trends across the full range, use `AGGREGATION avg/max/min bucketDuration` or defined downsampling.
 
-### 18.3. Compression và chunk size
+### 18.3. Compression and Chunk Size
 
-`ENCODING COMPRESSED` thường tiết kiệm bộ nhớ, đổi lại có thể có chi phí CPU tùy workload. `CHUNK_SIZE` ảnh hưởng phân bổ và hiệu quả khi có các mẫu out-of-order hoặc truy vấn vùng. Không có một kích thước chunk tốt cho mọi series; nên benchmark trên dữ liệu thật, đặc biệt ở nhiều series nhỏ so với ít series dài.
+`ENCODING COMPRESSED` usually saves memory at the expense of some CPU depending on workload. `CHUNK_SIZE` affects allocation and efficiency when out-of-order samples or range queries occur. No single chunk size fits every series; benchmark on real data, especially comparing many small series against fewer long series.
 
-## 19. Redis Cluster và yêu cầu multi-series
+## 19. Redis Cluster and Multi-Series Requirements
 
-Một TimeSeries là **một Redis key**. Trong Redis Cluster, mỗi key thuộc một hash slot tại một thời điểm. Mọi mẫu trong cùng series không tự phân tán qua nhiều node chỉ vì cluster có nhiều node.
+A TimeSeries is **one Redis key**. In Redis Cluster, each key belongs to one hash slot at a time. Samples within the same series are not automatically distributed across multiple nodes simply because the cluster has multiple nodes.
 
 ```text
-metrics:tenant42:node17:cpu -> một key / một slot
-metrics:tenant42:node18:cpu -> có thể ở slot khác
-metrics:tenant43:node19:cpu -> có thể ở slot khác
+metrics:tenant42:node17:cpu -> one key / one slot
+metrics:tenant42:node18:cpu -> may be in another slot
+metrics:tenant43:node19:cpu -> may be in another slot
 ```
 
-Các điểm:
+Key points:
 
-- `TS.ADD`/`TS.RANGE` truy cập một key, client cluster-aware định tuyến tới node sở hữu key đó.
-- `TS.MRANGE`/`TS.QUERYINDEX` dùng label filtering có hành vi khác nhau theo phiên bản và topology cluster; cần kiểm tra tài liệu multi-key và khả năng phân tán thật.
-- `TS.CREATERULE` có source/destination nên cần hash tags **cùng slot**, nếu không compaction có thể lỗi hoặc âm thầm không cập nhật như mong đợi.
-- Một hot series nhận lượng lớn `TS.ADD` trên cùng key có thể tạo hotspot; chia theo tenant/device/partition khi cần.
-- Nếu phải tổng hợp qua nhiều series nằm trên node khác nhau, cần rõ ngữ nghĩa nhất quán, partial failures và chi phí fan-out.
+- `TS.ADD`/`TS.RANGE` access one key; cluster-aware clients route to the node owning that key.
+- `TS.MRANGE`/`TS.QUERYINDEX` use label filtering, whose behavior varies across versions and cluster topologies; check multi-key documentation and actual distributed capabilities.
+- `TS.CREATERULE` involves source/destination keys and therefore needs hash tags **in the same slot**; otherwise compaction may fail or silently fail to update as expected.
+- A hot series receiving heavy `TS.ADD` traffic on one key can become a hotspot; split by tenant/device/partition when necessary.
+- If aggregating across series residing on different nodes, clarify consistency semantics, partial failures, and fan-out cost.
 
-Không đặt hàng nghìn device vào cùng hash tag `{all}` để thuận tiện truy vấn, vì như vậy toàn bộ key vào một slot gây lệch tải.
+Never place thousands of devices under one `{all}` hash tag for query convenience, as all keys will land in one slot and skew load.
 
-## 20. Tính đúng đắn với dữ liệu đo, retry và retention
+## 20. Correctness with Measurements, Retries, and Retention
 
-### 20.1. Dữ liệu lỗi và NaN
+### 20.1. Bad Data and NaN
 
-Các bản RedisTimeSeries truyền thống chấp nhận giá trị số thực hữu hạn và từ chối Infinity. Redis 8.6+ bổ sung cách xử lý **NaN** và những phép tổng hợp đặc thù theo version. Không giả định mọi server chấp nhận NaN hay mọi aggregator xử lý nó giống nhau.
+Traditional RedisTimeSeries releases accept finite floating-point numbers and reject Infinity. Redis 8.6+ added handling for **NaN** and version-specific aggregations. Do not assume every server accepts NaN or every aggregator handles it identically.
 
-Để giảm bất ngờ, ứng dụng Java nên validate `Double.isFinite(value)` trừ khi nghiệp vụ có quy ước rõ về NaN, chất lượng cảm biến và schema cùng version hỗ trợ.
+To reduce surprises, Java applications should validate `Double.isFinite(value)` unless the business has clear conventions for NaN, sensor quality, and matching schema/version support.
 
-### 20.2. Clock skew và dữ liệu đến trễ
+### 20.2. Clock Skew and Late Data
 
-Nếu hai thiết bị có đồng hồ lệch nhau 5 phút, một biểu đồ có thể hiển thị mẫu sai thứ tự dù Redis sắp xếp timestamp “đúng”. Cần timestamp source đáng tin, giám sát chênh lệch clock và xác định có dùng ingestion time làm fallback không.
+If two devices have clocks drifting 5 minutes apart, a chart may display samples out of order even though Redis sorts timestamps "correctly." Use trusted timestamp sources, monitor clock skew, and decide whether to fall back to ingestion time.
 
-### 20.3. Duplicate policy không bảo đảm exactly-once
+### 20.3. Duplicate Policies Do Not Guarantee Exactly-Once
 
-Ngay cả khi một lần `TS.ADD` trên cùng series là nguyên tử, hoạt động “ghi đo vào Redis → ghi database khác → trả HTTP response” không phải một transaction phân tán. Nếu timeout, client có thể không chắc Redis đã thực thi hay chưa. Tái gửi một timestamp khác tạo mẫu mới; policy `SUM` có thể cộng trùng cùng timestamp.
+Even though a single `TS.ADD` on one series is atomic, "write measurement to Redis → write to another database → return HTTP response" is not a distributed transaction. On timeout, the client may be unsure whether Redis executed the write. Resending with a new timestamp creates a new sample; `SUM` can double-add on the same timestamp.
 
-Cần event ID/sequence ngoài TimeSeries nếu nghiệp vụ thực sự cần chống trùng ở cấp message. Với dữ liệu cảm biến gần đúng, một sai số nhỏ có thể chấp nhận; với chỉ số thanh toán hoặc lưu trữ pháp lý, cần độ chính xác và audit cao hơn.
+Use an external event ID/sequence outside TimeSeries if the domain genuinely requires message-level deduplication. For approximate sensor telemetry, minor discrepancy may be acceptable; for billing metrics or regulatory retention, higher accuracy and auditing are required.
 
-### 20.4. Persistence, backup và failover
+### 20.4. Persistence, Backup, and Failover
 
-RedisTimeSeries vẫn nằm trong Redis và chịu ảnh hưởng AOF/RDB, replication, failover và chính sách maxmemory. Một `TS.ADD` trả timestamp không chứng minh mẫu đã đồng bộ tới mọi replica hoặc đã fsync xuống đĩa theo mọi cấu hình. Hãy dựa vào yêu cầu durability, cấu hình thực tế và cách replay từ nguồn khi thiết kế.
+RedisTimeSeries lives inside Redis and is subject to AOF/RDB, replication, failover, and `maxmemory` policies. A `TS.ADD` returning a timestamp does not prove the sample has replicated to every replica or fsynced to disk under all configurations. Design according to durability requirements, actual configuration, and replay capability from source.
 
-Với dữ liệu cần khôi phục đầy đủ, dùng event log/kho dữ liệu có thẩm quyền để dựng lại TimeSeries nếu cần. Một compaction series có thể được tái tạo từ raw **chỉ khi raw còn đủ lịch sử**, vì rule không backfill tự động.
+For data requiring full recovery, use an authoritative event log/data store to rebuild TimeSeries when needed. A compaction series can be reconstructed from raw **only while raw retains enough history**, because rules do not backfill automatically.
 
-## 21. Giám sát và chẩn đoán
+## 21. Monitoring and Diagnostics
 
-| Mục tiêu | Lệnh / metric | Cần quan sát |
+| Goal | Command / metric | What to observe |
 | --- | --- | --- |
-| Series có cấu hình gì? | `TS.INFO key` | Retention, labels, chunk size/type, sample count, rule |
-| Latest sample? | `TS.GET key` | Timestamp mới nhất có trong series |
-| Có dữ liệu ở cửa sổ hiện tại? | `TS.RANGE key start end` | Mẫu thực tế, không biến thiếu mẫu thành 0 |
-| Bao nhiêu series theo label? | `TS.QUERYINDEX ...` | Cardinality theo tenant/metric |
-| Dùng bao nhiêu RAM? | `MEMORY USAGE key`, `INFO memory` | Phân biệt kích thước dữ liệu và overhead |
-| Latency server? | `INFO commandstats`, `SLOWLOG GET` | Không gồm toàn bộ RTT client |
-| Ingest lag? | Metric ứng dụng: `now - eventTimestamp` | Clock skew, backlog, thiết bị offline |
-| Giá trị có bất thường? | Validation/alert theo metric | NaN, Infinity, đột biến |
-| Mất dữ liệu do retention? | Rejected sample/retention metrics | Mẫu quá cũ hoặc cấu hình sai |
-| Label fan-out? | Đếm số series và số mẫu trả về | Query bùng nổ dữ liệu |
-| Compaction có cập nhật? | `TS.INFO` source/dest, `TS.RANGE` dest | Chưa đóng bucket hay rule sai slot |
+| What is the series config? | `TS.INFO key` | Retention, labels, chunk size/type, sample count, rules |
+| Latest sample? | `TS.GET key` | Newest timestamp in the series |
+| Data in current window? | `TS.RANGE key start end` | Actual samples; never turn missing samples into 0 |
+| How many series per label? | `TS.QUERYINDEX ...` | Cardinality per tenant/metric |
+| How much RAM used? | `MEMORY USAGE key`, `INFO memory` | Distinguish payload size and overhead |
+| Server latency? | `INFO commandstats`, `SLOWLOG GET` | Excludes full client RTT |
+| Ingest lag? | App metric: `now - eventTimestamp` | Clock skew, backlog, offline devices |
+| Anomalous values? | Metric validation/alerts | NaN, Infinity, spikes |
+| Data loss via retention? | Rejected sample/retention metrics | Overly old samples or misconfiguration |
+| Label fan-out? | Count matched series and returned samples | Query payload explosion |
+| Is compaction updating? | `TS.INFO` source/dest, `TS.RANGE` dest | Unclosed bucket or cross-slot rule |
 
-Ví dụ trên Redis test:
+Example on test Redis:
 
 ```redis
 TS.INFO lab:ts:003:cpu
@@ -993,30 +993,30 @@ INFO commandstats
 SLOWLOG GET 10
 ```
 
-Không kết luận một `TS.RANGE` có nhiều dữ liệu là Redis “chậm” nếu vấn đề thực tế nằm ở Java tải hàng triệu mẫu và vẽ biểu đồ. Đo p50/p95/p99 của Redis command và latency end-to-end ở API riêng.
+Do not conclude a heavy `TS.RANGE` means Redis is "slow" if the real bottleneck is Java loading millions of samples to render a chart. Measure p50/p95/p99 of Redis commands and end-to-end API latency separately.
 
-### 21.1. Triệu chứng và xử lý
+### 21.1. Symptoms and Remediation
 
-| Triệu chứng | Nguyên nhân | Hướng kiểm tra |
+| Symptom | Cause | Check |
 | --- | --- | --- |
-| `unknown command TS.ADD` | Server/edition chưa có TimeSeries | Server build, module/tích hợp, ACL |
-| `NOPERM` | User không được gọi TimeSeries | ACL/role Redis, identity của service |
-| `TS.ADD` báo duplicate | Timestamp có trước, policy BLOCK | `TS.INFO`, dữ liệu producer, `ON_DUPLICATE` |
-| `TS.ADD` từ chối mẫu cũ | Ngoài retention tính theo max timestamp | Retention, max timestamp, clock skew |
-| `TS.RANGE` rỗng | Không có mẫu trong khoảng | Mốc ms/seconds, namespace, giới hạn thời gian |
-| `TS.RANGE` báo lỗi key | Key thiếu hoặc sai kiểu | `TYPE`, `EXISTS`, provisioning |
-| Bucket cuối thiếu trong compaction | Bucket chưa đóng | `LATEST` và mốc bucket |
-| Aggregation lệch so với dashboard | ALIGN, đơn vị, kiểu metric khác | Kiểm tra mẫu raw, bucket start, timezone |
-| `TS.MRANGE` thiếu series | Labels không khớp, series không được tạo | `TS.INFO`/`TS.QUERYINDEX` |
-| `TS.CREATERULE` không cập nhật trong Cluster | Source/dest khác hash slot | Hash tags, rules, logs và version |
-| RAM tăng mãi | RETENTION 0, cardinality cao | `TS.INFO`/`INFO memory` và labels |
-| Chart có lỗ | Thiết bị mất mẫu hoặc dữ liệu bị trim | Phân biệt missing, zero và retention |
+| `unknown command TS.ADD` | Server/edition lacks TimeSeries | Server build, module/built-in, ACL |
+| `NOPERM` | User not authorized for TimeSeries | Redis ACL/role, service identity |
+| `TS.ADD` reports duplicate | Timestamp exists, policy BLOCK | `TS.INFO`, producer data, `ON_DUPLICATE` |
+| `TS.ADD` rejects old sample | Outside retention relative to max timestamp | Retention, max timestamp, clock skew |
+| `TS.RANGE` empty | No samples in range | ms vs. seconds, namespace, time bounds |
+| `TS.RANGE` key error | Missing key or wrong type | `TYPE`, `EXISTS`, provisioning |
+| Last bucket missing in compaction | Bucket not closed yet | `LATEST` and bucket bounds |
+| Aggregation diverges from dashboard | Different ALIGN, unit, or metric type | Inspect raw samples, bucket start, time zone |
+| `TS.MRANGE` missing series | Label mismatch, series uncreated | `TS.INFO`/`TS.QUERYINDEX` |
+| `TS.CREATERULE` not updating in Cluster | Source/dest in different hash slots | Hash tags, rules, logs, and version |
+| RAM grows indefinitely | RETENTION 0, high cardinality | `TS.INFO`/`INFO memory` and labels |
+| Chart has gaps | Device lost samples or data trimmed | Distinguish missing, zero, and retention |
 
-## 22. Bài thực hành có kết quả đối chiếu
+## 22. Hands-On Lab with Expected Outcomes
 
-**Điều kiện:** Redis test riêng, server có RedisTimeSeries và quyền với lệnh `TS.*`. Chỉ dùng các key `lab:ts:003:...`, không chỉnh Redis production và không chạy `FLUSHDB`/`FLUSHALL`. Nếu đã thực hiện bài này trước đó, dùng môi trường mới hoặc dọn đúng key bài học sau khi xác nhận quyền sở hữu.
+**Prerequisites:** dedicated test Redis, server with RedisTimeSeries and permissions for `TS.*`. Use only `lab:ts:003:...` keys, never touch production Redis, and never run `FLUSHDB`/`FLUSHALL`. If you ran this exercise earlier, use a fresh environment or clean up the lesson's exact keys after confirming ownership.
 
-### 22.1. Tạo raw series và đọc toàn khoảng
+### 22.1. Create Raw Series and Read Full Range
 
 ```redis
 TS.CREATE lab:ts:003:lab-raw DUPLICATE_POLICY BLOCK LABELS purpose lesson metric temperature
@@ -1029,21 +1029,21 @@ TS.ADD lab:ts:003:lab-raw 3500 26
 TS.RANGE lab:ts:003:lab-raw - +
 ```
 
-**Kỳ vọng:** sáu mẫu theo timestamp tăng dần, bắt đầu `(1000,20)` và kết thúc `(3500,26)`.
+**Expected:** six samples in ascending timestamp order, starting at `(1000,20)` and ending at `(3500,26)`.
 
-### 22.2. Phạm vi bao gồm hai cận
+### 22.2. Range Is Inclusive on Both Bounds
 
 ```redis
 TS.RANGE lab:ts:003:lab-raw 1500 3000
 TS.RANGE lab:ts:003:lab-raw 1501 2999
 ```
 
-- Lệnh thứ nhất: `1500,2000,2500,3000`.
-- Lệnh thứ hai: `2000,2500`.
+- First command: `1500,2000,2500,3000`.
+- Second command: `2000,2500`.
 
-Kết quả xác nhận `TS.RANGE` sử dụng **cận đóng** đối với timestamp của mẫu.
+This confirms `TS.RANGE` uses **closed bounds** on sample timestamps.
 
-### 22.3. COUNT và REVRANGE
+### 22.3. COUNT and REVRANGE
 
 ```redis
 TS.RANGE lab:ts:003:lab-raw - + COUNT 2
@@ -1051,23 +1051,23 @@ TS.REVRANGE lab:ts:003:lab-raw - + COUNT 2
 TS.GET lab:ts:003:lab-raw
 ```
 
-Kỳ vọng lần lượt:
-- `RANGE`: hai mẫu sớm nhất.
-- `REVRANGE`: hai mẫu muộn nhất, theo thứ tự giảm.
-- `GET`: mẫu có timestamp lớn nhất, `(3500,26)`.
+Expected respectively:
+- `RANGE`: earliest two samples.
+- `REVRANGE`: latest two samples, in descending order.
+- `GET`: sample with largest timestamp, `(3500,26)`.
 
-### 22.4. Lọc chính xác theo timestamp và giá trị
+### 22.4. Exact Filtering by Timestamp and Value
 
 ```redis
 TS.RANGE lab:ts:003:lab-raw 1000 3500 FILTER_BY_TS 1000 2500 3500
 TS.RANGE lab:ts:003:lab-raw 1000 3500 FILTER_BY_VALUE 26 30
 ```
 
-Kỳ vọng:
+Expected:
 - `FILTER_BY_TS`: `(1000,20)`, `(2500,32)`, `(3500,26)`.
 - `FILTER_BY_VALUE`: `(2000,30)`, `(3000,28)`, `(3500,26)`.
 
-### 22.5. Aggregation và ALIGN
+### 22.5. Aggregation and ALIGN
 
 ```redis
 TS.RANGE lab:ts:003:lab-raw 1000 3500 AGGREGATION avg 1000
@@ -1075,12 +1075,12 @@ TS.RANGE lab:ts:003:lab-raw 1000 3500 AGGREGATION max 1000
 TS.RANGE lab:ts:003:lab-raw 1000 3500 ALIGN 1000 AGGREGATION avg 2000
 ```
 
-Kỳ vọng:
-- Average 1 giây: `(1000,22)`, `(2000,31)`, `(3000,27)`.
-- Max 1 giây: `(1000,24)`, `(2000,32)`, `(3000,28)`.
-- Average 2 giây căn tại 1000: `(1000,26.5)`, `(3000,27)`.
+Expected:
+- 1-second average: `(1000,22)`, `(2000,31)`, `(3000,27)`.
+- 1-second max: `(1000,24)`, `(2000,32)`, `(3000,28)`.
+- 2-second average aligned at 1000: `(1000,26.5)`, `(3000,27)`.
 
-### 22.6. Duplicate policy BLOCK và LAST
+### 22.6. Duplicate Policies BLOCK and LAST
 
 ```redis
 TS.ADD lab:ts:003:lab-raw 1000 99
@@ -1089,9 +1089,9 @@ TS.ADD lab:ts:003:lab-raw 1000 99 ON_DUPLICATE LAST
 TS.RANGE lab:ts:003:lab-raw 1000 1000
 ```
 
-Dự kiến lệnh đầu báo lỗi do `BLOCK`; sau override `LAST`, mẫu timestamp 1000 trở thành 99. Thử lại aggregation sau đó sẽ thấy bucket tương ứng đổi giá trị. Không chạy lại trên dữ liệu real mà không hiểu hậu quả ghi đè.
+The first command is expected to error due to `BLOCK`; after the `LAST` override, the sample at timestamp 1000 becomes 99. Re-running aggregation afterward will show the corresponding bucket changed value. Never run overrides on real data without understanding overwrite consequences.
 
-### 22.7. Thử nhiều series và label filter
+### 22.7. Testing Multiple Series and Label Filters
 
 ```redis
 TS.CREATE lab:ts:003:lab-room1 LABELS site lesson room 1 metric temp
@@ -1103,9 +1103,9 @@ TS.QUERYINDEX site=lesson metric=temp
 TS.MRANGE 1000 1000 WITHLABELS FILTER site=lesson metric=temp
 ```
 
-Kỳ vọng: có cả hai series đã tạo và mẫu tương ứng. Không hứa hẹn thứ tự giữa các series theo labels nếu API/phiên bản không bảo đảm.
+Expected: returns both created series and their samples. Do not assume ordering across label-matched series unless guaranteed by API/version.
 
-### 22.8. Thử compaction với nguồn và đích cùng slot
+### 22.8. Testing Compaction with Source and Destination in the Same Slot
 
 ```redis
 TS.CREATE lab:ts:003:{lab-rule}:raw
@@ -1120,9 +1120,9 @@ TS.RANGE lab:ts:003:{lab-rule}:avg - +
 TS.RANGE lab:ts:003:{lab-rule}:avg - + LATEST
 ```
 
-Quan sát bucket đã đóng ở `1000` và bucket `2000` có thể còn partial. Phân biệt kết quả có/không có `LATEST`. Tài liệu Redis có ghi chú về việc compaction chỉ xử lý các mẫu thêm sau khi rule được tạo.
+Observe the closed bucket at `1000` and that bucket `2000` may still be partial. Distinguish outputs with and without `LATEST`. Redis docs note that compaction processes only samples added after rule creation.
 
-### 22.9. Dọn đúng key của bài
+### 22.9. Clean Up the Lesson's Exact Keys
 
 ```redis
 UNLINK lab:ts:003:smoke lab:ts:003:explicit lab:ts:003:server-time
@@ -1134,88 +1134,88 @@ UNLINK lab:ts:003:lab-raw lab:ts:003:lab-room1 lab:ts:003:lab-room2
 UNLINK lab:ts:003:{lab-rule}:raw lab:ts:003:{lab-rule}:avg
 ```
 
-Dọn key thuộc namespace test của bài và đã kiểm tra mình sở hữu. Không dùng `KEYS *`, xóa wildcard, `FLUSHDB` hay `FLUSHALL` trên Redis dùng chung.
+Clean up keys belonging to the lesson's test namespace after confirming ownership. Never use `KEYS *`, wildcard deletions, `FLUSHDB`, or `FLUSHALL` on a shared Redis instance.
 
-## 23. Các sai lầm thường gặp
+## 23. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đưa timestamp giây vào `TS.ADD` thay vì mili giây | Mẫu lệch xa mốc thời gian thật | Chuyển từ `Instant.toEpochMilli()`, kiểm tra unit |
-| Trộn timestamp server và sensor mà không quy ước | Dữ liệu đến trễ và chart lệch | Xác định event time/ingestion time |
-| Dùng `TS.RANGE - +` cho mọi request dashboard | Tải quá nhiều raw data | Giới hạn khoảng, aggregation/downsampling |
-| Nghĩ `TS.RANGE 1000 2000` loại mẫu đúng 2000 | Sai biên truy vấn | Khoảng bao gồm cả hai đầu |
-| Nghĩ `COUNT 100` rút mẫu đều khắp range | Biểu đồ bỏ qua phần cuối | Dùng aggregation theo bucket |
-| Tính `sum` của CPU% | Tổng không có nghĩa nghiệp vụ | Xác định loại metric, unit và aggregator |
-| Quên `ALIGN` khi so sánh bucket theo ca | Kết quả nhóm sai mốc | Định nghĩa anchor và timezone |
-| Dùng `RETENTION 3600` tưởng là 1 giờ | Thực tế là 3,6 giây | Retention tính bằng milliseconds |
-| Nghĩ retention giống `EXPIRE` | Xóa hoặc giữ mẫu sai vòng đời | Phân biệt per-series sample retention với key TTL |
-| `TS.ADD` với LABELS trên key đã có, tưởng cập nhật labels | Label index cũ giữ nguyên | Dùng `TS.ALTER` khi cần |
-| Dùng `SUM` cho retry cùng mẫu | Double counting | Idempotency và duplicate policy phù hợp |
-| Quên sample out-of-order | Latest/event-time có thể sai giả định | Chọn timestamp và retention theo nguồn |
-| Tạo rule sau khi đã có raw lịch sử | Compaction thiếu dữ liệu cũ | Backfill riêng, tạo rule đúng thời điểm |
-| Source/dest compaction khác slot | Rules lỗi/mất tổng hợp trên Cluster | Hash tag cùng slot |
-| Xem một điểm mới nhất như điểm còn “fresh” | Thiết bị có thể offline | Kiểm tra age theo SLO |
-| Sinh series theo mỗi request ID | Cardinality lớn, RAM tăng | Thiết kế labels/cardinality có giới hạn |
-| Trả lỗi key không tồn tại thành giá trị 0 | Che giấu dữ liệu thiếu | Phân biệt absent/empty/zero |
-| Coi Redis TimeSeries là sổ cái giao dịch | Double/retention không phù hợp | Transaction DB nguồn, audit và idempotency |
+| Passing Unix seconds to `TS.ADD` instead of milliseconds | Samples placed far off real time | Convert via `Instant.toEpochMilli()`, verify units |
+| Mixing server and sensor timestamps without convention | Late data and skewed charts | Define event time vs. ingestion time |
+| Using `TS.RANGE - +` for every dashboard request | Loads excessive raw data | Bound ranges, aggregate/downsample |
+| Assuming `TS.RANGE 1000 2000` excludes timestamp 2000 | Off-by-one range boundary | Range includes both endpoints |
+| Thinking `COUNT 100` samples evenly across the range | Chart omits the tail | Use bucket aggregation |
+| Computing `sum` of CPU% | Meaningless business total | Define metric type, unit, and aggregator |
+| Forgetting `ALIGN` when comparing shift buckets | Groups misaligned | Define alignment anchor and time zone |
+| Using `RETENTION 3600` thinking it means 1 hour | Actually 3.6 seconds | Retention is in milliseconds |
+| Thinking retention equals `EXPIRE` | Wrong deletion or retention lifecycle | Separate per-series sample retention from key TTL |
+| `TS.ADD` with LABELS on an existing key expecting label updates | Old label index unchanged | Use `TS.ALTER` when needed |
+| Using `SUM` on retried identical samples | Double counting | Idempotency and suitable duplicate policy |
+| Ignoring out-of-order samples | Latest/event-time assumptions break | Choose timestamp and retention per source |
+| Creating a rule after raw history already exists | Compaction misses old data | Backfill separately, create rules on time |
+| Compaction source/dest in different slots | Rules fail/miss rollups on Cluster | Hash tag for same slot |
+| Treating the latest point as still "fresh" | Device may be offline | Check age against SLO |
+| Creating a series per request ID | High cardinality, growing RAM | Design bounded labels/cardinality |
+| Returning missing-key errors as value 0 | Masks missing data | Distinguish absent/empty/zero |
+| Treating Redis TimeSeries as a transaction ledger | Double counts/retention unsuitable | Authoritative transaction DB, audit, and idempotency |
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**Câu 1.** Redis server trả `PONG`. Có thể kết luận `TS.ADD`/`TS.RANGE` được hỗ trợ không? Cần kiểm tra gì?
+**Q1.** A Redis server responds `PONG`. Can you conclude `TS.ADD`/`TS.RANGE` are supported? What must you check?
 
-**Câu 2.** `TS.ADD series 1700000000 25` có thể sai gì nếu producer muốn timestamp Unix vào năm 2023? Cách đổi đúng trong Java?
+**Q2.** What could be wrong with `TS.ADD series 1700000000 25` if the producer intended a Unix timestamp in 2023? What is the right conversion in Java?
 
-**Câu 3.** Với mẫu `(1000,20)`, `(1500,24)`, `(2000,30)`, `(2500,32)`, `(3000,28)`, `(3500,26)`, `TS.RANGE key 1500 3000` trả mấy mẫu?
+**Q3.** Given samples `(1000,20)`, `(1500,24)`, `(2000,30)`, `(2500,32)`, `(3000,28)`, `(3500,26)`, how many samples does `TS.RANGE key 1500 3000` return?
 
-**Câu 4.** `TS.RANGE key - + COUNT 2` và `TS.REVRANGE key - + COUNT 2` khác nhau ở đâu?
+**Q4.** How do `TS.RANGE key - + COUNT 2` and `TS.REVRANGE key - + COUNT 2` differ?
 
-**Câu 5.** `FILTER_BY_TS 1500 2500` có nghĩa lấy mẫu mỗi 1000 ms không? Nếu không, nó làm gì?
+**Q5.** Does `FILTER_BY_TS 1500 2500` mean "sample every 1000 ms"? If not, what does it do?
 
-**Câu 6.** `FILTER_BY_VALUE 25 32` kết hợp `AGGREGATION avg 1000` có phải lọc theo giá trị average bucket sau khi tính trung bình không?
+**Q6.** Does `FILTER_BY_VALUE 25 32` combined with `AGGREGATION avg 1000` filter by bucket average after averaging?
 
-**Câu 7.** Với các mẫu ở câu 3, `AGGREGATION avg 1000` trả giá trị bucket timestamp 2000 bằng bao nhiêu?
+**Q7.** With the samples in Q3, what value does `AGGREGATION avg 1000` return for bucket timestamp 2000?
 
-**Câu 8.** `ALIGN 1000 AGGREGATION avg 2000` khác không dùng ALIGN thế nào?
+**Q8.** How does `ALIGN 1000 AGGREGATION avg 2000` differ from omitting ALIGN?
 
-**Câu 9.** `RETENTION 60000` với `EXPIRE key 60` có cùng ý nghĩa không?
+**Q9.** Do `RETENTION 60000` and `EXPIRE key 60` have the same meaning?
 
-**Câu 10.** Một cảm biến offline 2 ngày nhưng series retention 1 giờ. Tại sao một mẫu timestamp rất cũ có thể bị từ chối khi gửi bù?
+**Q10.** A sensor is offline for 2 days, while the series has 1-hour retention. Why might a very old timestamp be rejected when sent as backfill?
 
-**Câu 11.** `DUPLICATE_POLICY BLOCK` và `ON_DUPLICATE LAST` khác nhau thế nào? Tùy chọn nào chỉ ảnh hưởng một lời gọi?
+**Q11.** How do `DUPLICATE_POLICY BLOCK` and `ON_DUPLICATE LAST` differ? Which option affects only a single call?
 
-**Câu 12.** Nếu `TS.ADD` với `SUM` bị retry sau timeout, vì sao counter có thể sai?
+**Q12.** If `TS.ADD` with `SUM` is retried after a timeout, why might the counter become wrong?
 
-**Câu 13.** Khi cần tất cả series có `site=labA`, nên dùng một `TS.RANGE` cho từng key tự tìm bằng `KEYS *`, hay query dựa trên labels?
+**Q13.** When you need all series with `site=labA`, should you issue `TS.RANGE` per key found via `KEYS *`, or query using labels?
 
-**Câu 14.** `TS.CREATERULE` có tự tính toàn bộ raw data **trước** khi rule được tạo không? Bucket mới nhất có luôn được xem là hoàn chỉnh không?
+**Q14.** Does `TS.CREATERULE` automatically compute all raw data **before** the rule was created? Is the newest bucket always considered complete?
 
-**Câu 15.** Tại sao source và dest compaction cần cùng hash slot trên Redis Cluster?
+**Q15.** Why must compaction source and destination belong to the same hash slot on Redis Cluster?
 
-**Câu 16.** TimeSeries có ưu thế gì với dữ liệu sensor số so với Redis Streams? Khi nào Streams thích hợp hơn?
+**Q16.** What advantages does TimeSeries have for numeric sensor data over Redis Streams? When are Streams more suitable?
 
-**Câu 17.** `TS.GET` trả sample mới nhất nhưng timestamp cách hiện tại 2 giờ. Có đủ để hiển thị “device online” không?
+**Q17.** `TS.GET` returns the latest sample, but its timestamp is 2 hours behind current time. Is that enough to display "device online"?
 
-**Câu 18.** `TS.MRANGE` GROUPBY/REDUCE kết hợp AGGREGATION giải quyết những chiều tổng hợp nào?
+**Q18.** What aggregation dimensions does `TS.MRANGE` GROUPBY/REDUCE combined with AGGREGATION solve?
 
-**Gợi ý đáp án:** (1) Không, kiểm tra command, version/module và ACL trên endpoint thực tế. (2) Dùng nhầm giây thành mili giây; `Instant.toEpochMilli()`. (3) Bốn mẫu vì hai cận bao gồm. (4) Đầu và cuối series theo thứ tự tăng/giảm. (5) Không; chỉ lấy đúng các timestamp liệt kê. (6) Không; lọc mẫu trước khi aggregate. (7) `(30+32)/2 = 31`. (8) Dời gốc bucket, thay cách nhóm mẫu. (9) Không; retention theo max timestamp và key TTL theo đồng hồ. (10) Ngoài cửa sổ retention của max timestamp hiện có. (11) Policy của series so với override từng `TS.ADD`. (12) Hai lần đóng góp có thể được cộng, cần idempotency. (13) `TS.MRANGE`/`TS.QUERYINDEX` với labels và kiểm soát phạm vi. (14) Không backfill tự động; bucket cuối có thể partial, `LATEST` tùy nhu cầu. (15) Rule nhiều key cần cùng slot. (16) TimeSeries cho sample/range/aggregation; Streams cho event, consumer group, ACK/replay. (17) Không; cần kiểm tra freshness/health. (18) Theo thời gian trong mỗi series và theo label giữa các series.
+**Answer hints:** (1) No; check commands, version/module, and ACL on the actual endpoint. (2) Seconds confused for milliseconds; `Instant.toEpochMilli()`. (3) Four samples because both bounds are inclusive. (4) Start vs. end of series in ascending/descending order. (5) No; selects only the exact listed timestamps. (6) No; filters samples before aggregating. (7) `(30+32)/2 = 31`. (8) Shifts bucket origin, changing how samples are grouped. (9) No; retention follows max timestamp while key TTL follows the wall clock. (10) Outside retention window of current max timestamp. (11) Series policy vs. single `TS.ADD` override. (12) Two contributions may be summed; idempotency is required. (13) `TS.MRANGE`/`TS.QUERYINDEX` with labels and bounded scope. (14) No automatic backfill; last bucket may be partial, use `LATEST` as needed. (15) Multi-key rules require same slot. (16) TimeSeries for samples/ranges/aggregations; Streams for events, consumer groups, ACK/replay. (17) No; must check freshness/health. (18) Over time within each series and across series by label.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis Time series — tổng quan cấu trúc dữ liệu và mô hình sample](https://redis.io/docs/latest/develop/data-types/timeseries/)
-- [Redis TS.ADD — timestamp, retention, duplicate policy và lỗi](https://redis.io/docs/latest/commands/ts.add/)
-- [Redis TS.CREATE — retention, compression, chunk size và labels](https://redis.io/docs/latest/commands/ts.create/)
-- [Redis TS.ALTER — điều chỉnh cấu hình series](https://redis.io/docs/latest/commands/ts.alter/)
-- [Redis TS.RANGE — truy vấn khoảng, FILTER, COUNT, AGGREGATION, ALIGN, LATEST](https://redis.io/docs/latest/commands/ts.range/)
-- [Redis TS.REVRANGE — truy vấn ngược](https://redis.io/docs/latest/commands/ts.revrange/)
-- [Redis TS.GET — lấy sample gần nhất](https://redis.io/docs/latest/commands/ts.get/)
-- [Redis TS.INFO — cấu hình và trạng thái series](https://redis.io/docs/latest/commands/ts.info/)
-- [Redis TS.MRANGE — truy vấn nhiều series theo labels](https://redis.io/docs/latest/commands/ts.mrange/)
-- [Redis TS.QUERYINDEX — tìm series bằng labels](https://redis.io/docs/latest/commands/ts.queryindex/)
-- [Redis TS.CREATERULE — quy tắc compaction](https://redis.io/docs/latest/commands/ts.createrule/)
-- [Redis TimeSeries configuration — retention và duplicate defaults](https://redis.io/docs/latest/develop/data-types/timeseries/configuration/)
-- [Redis TimeSeries development — compaction, retention và dữ liệu đến trễ](https://redis.io/docs/latest/develop/data-types/timeseries/development/)
-- [Redis Jedis API — RedisTimeSeriesCommands, tsAdd và tsRange](https://javadoc.io/static/redis.clients/jedis/8.0.1/redis/clients/jedis/timeseries/RedisTimeSeriesCommands.html)
-- [Redis Cluster specification — hash slot và multi-key](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
-- [Redis persistence — RDB/AOF và durability](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+- [Redis Time series — data structure overview and sample model](https://redis.io/docs/latest/develop/data-types/timeseries/)
+- [Redis TS.ADD — timestamp, retention, duplicate policy, and errors](https://redis.io/docs/latest/commands/ts.add/)
+- [Redis TS.CREATE — retention, compression, chunk size, and labels](https://redis.io/docs/latest/commands/ts.create/)
+- [Redis TS.ALTER — modifying series configuration](https://redis.io/docs/latest/commands/ts.alter/)
+- [Redis TS.RANGE — range queries, FILTER, COUNT, AGGREGATION, ALIGN, LATEST](https://redis.io/docs/latest/commands/ts.range/)
+- [Redis TS.REVRANGE — reverse range queries](https://redis.io/docs/latest/commands/ts.revrange/)
+- [Redis TS.GET — getting the latest sample](https://redis.io/docs/latest/commands/ts.get/)
+- [Redis TS.INFO — series configuration and state](https://redis.io/docs/latest/commands/ts.info/)
+- [Redis TS.MRANGE — querying multiple series by labels](https://redis.io/docs/latest/commands/ts.mrange/)
+- [Redis TS.QUERYINDEX — finding series by labels](https://redis.io/docs/latest/commands/ts.queryindex/)
+- [Redis TS.CREATERULE — compaction rules](https://redis.io/docs/latest/commands/ts.createrule/)
+- [Redis TimeSeries configuration — retention and duplicate defaults](https://redis.io/docs/latest/develop/data-types/timeseries/configuration/)
+- [Redis TimeSeries development — compaction, retention, and late data](https://redis.io/docs/latest/develop/data-types/timeseries/development/)
+- [Redis Jedis API — RedisTimeSeriesCommands, tsAdd, and tsRange](https://javadoc.io/static/redis.clients/jedis/8.0.1/redis/clients/jedis/timeseries/RedisTimeSeriesCommands.html)
+- [Redis Cluster specification — hash slots and multi-key operations](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
+- [Redis persistence — RDB/AOF and durability](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
 
-**Ghi nhớ:** `TS.ADD` thêm một mẫu số vào một TimeSeries ở timestamp **mili giây**, còn `TS.RANGE` lấy các mẫu trong khoảng **bao gồm hai cận** theo timestamp và có thể lọc/tổng hợp theo bucket. Để sử dụng đúng, phải xác định **ý nghĩa timestamp, đơn vị đo, duplicate policy, retention, giới hạn truy vấn, labels và compaction**; đồng thời bảo vệ tính đúng đắn khi producer retry, dữ liệu đến trễ, cluster/failover và sự khác nhau giữa dữ liệu đo theo thời gian với event log hoặc sổ cái giao dịch.
+**Takeaway:** `TS.ADD` adds a numeric sample to a TimeSeries at a **millisecond** timestamp, while `TS.RANGE` retrieves samples in a **closed-interval** timestamp range with optional filtering/bucket aggregation. To use them correctly, define **timestamp semantics, measurement units, duplicate policies, retention, query limits, labels, and compaction**, while protecting correctness across producer retries, late-arriving data, cluster/failover, and the distinction between time-series measurements and event logs or transaction ledgers.

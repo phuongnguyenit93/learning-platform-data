@@ -1,225 +1,225 @@
-# Tài liệu lỗi trong DSL
+# Error Documentation in a DSL
 
-Một ngôn ngữ đặc tả miền (Domain-Specific Language, DSL) không chỉ cần cú pháp dễ học và runtime đáng tin cậy. Khi người dùng viết source, cấu hình, rule hoặc workflow, họ cũng cần hiểu điều gì đã xảy ra khi chương trình không hợp lệ hoặc không thể thực thi. Một compiler có thể phát hiện lỗi rất chính xác nhưng nếu chỉ trả về một dòng như "parse failed", người dùng vẫn không biết cần sửa ở đâu. Vì vậy, **tài liệu lỗi** là một phần quan trọng của trải nghiệm ngôn ngữ: nó giải thích các lỗi có thể xuất hiện, cách nhận diện, nguyên nhân thường gặp, cách khắc phục và cách tiếp tục làm việc.
+A Domain-Specific Language (DSL) needs more than easy-to-learn syntax and a reliable runtime. When users write source code, configurations, rules, or workflows, they also need to understand what went wrong when a program is invalid or cannot execute. A compiler may detect errors very accurately, yet if it only returns a line such as "parse failed", users still do not know where to fix the issue. Therefore, **error documentation** is a vital part of the language experience: it explains errors that may occur, how to identify them, common causes, how to fix them, and how to continue working.
 
-Tài liệu lỗi (*error documentation*) là tập nội dung có cấu trúc mô tả diagnostics và failure modes của DSL. Nó liên kết mã lỗi ổn định với thông báo, vị trí source, ngữ cảnh, nguyên nhân, hướng sửa, ví dụ và thông tin phiên bản. Tài liệu này có thể được trình bày dưới dạng error reference, troubleshooting guide, hướng dẫn theo giai đoạn compiler/runtime, hoặc nội dung trợ giúp trực tiếp trong editor.
+Error documentation is a structured body of content describing diagnostics and failure modes of a DSL. It connects stable error codes to messages, source locations, context, causes, remediation steps, examples, and version information. This documentation may take the form of an error reference, a troubleshooting guide, stage-by-stage compiler/runtime guides, or contextual help directly inside an editor.
 
-Tài liệu lỗi tốt giúp người dùng tự giải quyết vấn đề, giảm thời gian hỗ trợ và tạo sự nhất quán giữa compiler, runtime, API, CLI và IDE. Nó cũng giúp đội ngũ phát triển thay đổi diagnostics có kiểm soát: mã lỗi và semantics được quản lý như một phần của public contract thay vì chỉ là chuỗi thông báo tùy ý.
+Good error documentation helps users resolve issues themselves, reduces support time, and establishes consistency across the compiler, runtime, API, CLI, and IDE. It also lets the development team evolve diagnostics in a controlled way: error codes and semantics are managed as part of the public contract rather than arbitrary message strings.
 
-## 1. Vai trò của tài liệu lỗi
+## 1. Role of Error Documentation
 
-### 1.1. Giúp người dùng hiểu và sửa lỗi
+### 1.1. Helping Users Understand and Fix Errors
 
-Một lỗi hữu ích cần trả lời các câu hỏi:
-- Điều gì không hợp lệ?
-- Lỗi xuất hiện ở đâu?
-- Vì sao hệ thống phát hiện lỗi?
-- Người dùng có thể làm gì để sửa?
-- Có trường hợp hợp lệ nào trông tương tự không?
-- Nếu không thể sửa ngay, có cách nào tiếp tục hoặc thu thập thêm thông tin?
+A helpful error needs to answer:
+- What is invalid?
+- Where did the error occur?
+- Why did the system detect an error?
+- What can the user do to fix it?
+- Are there similar-looking valid cases?
+- If it cannot be fixed immediately, how can the user proceed or gather more information?
 
-Thông báo ngắn giúp nhận biết vấn đề, còn tài liệu lỗi giải thích sâu hơn và đưa ra hướng xử lý.
+A short message helps identify the problem, while error documentation explains it in depth and provides guidance for resolution.
 
-### 1.2. Giảm thời gian chẩn đoán
+### 1.2. Reducing Diagnosis Time
 
-Nếu mỗi lỗi có code ổn định và trang tài liệu tương ứng, người dùng có thể tìm theo code thay vì đoán từ một thông báo có thể thay đổi theo phiên bản hoặc ngôn ngữ.
+If each error has a stable code and a dedicated documentation page, users can search by code instead of guessing from a message that may change across versions or languages.
 
-### 1.3. Hỗ trợ nhiều công cụ
+### 1.3. Supporting Multiple Tools
 
-Cùng một diagnostic có thể xuất hiện trong:
+The same diagnostic can appear in:
 - CLI.
-- IDE hoặc language server.
-- Build pipeline.
-- API response.
-- Runtime log.
-- Web console.
-- CI report.
+- IDE or language server.
+- Build pipelines.
+- API responses.
+- Runtime logs.
+- Web consoles.
+- CI reports.
 
-Một taxonomy và error code thống nhất giúp các công cụ liên kết đến cùng nội dung.
+A unified taxonomy and error code scheme enables tools to link to the same content.
 
-### 1.4. Giữ hành vi nhất quán
+### 1.4. Maintaining Consistent Behavior
 
-Khi error code, severity và message structure được định nghĩa, compiler và runtime ít có khả năng dùng nhiều cách gọi khác nhau cho cùng một lỗi.
+When error codes, severities, and message structures are defined, the compiler and runtime are less likely to use different names for the same error.
 
-### 1.5. Hỗ trợ người mới học DSL
+### 1.5. Supporting DSL Beginners
 
-Người mới thường chưa biết phân biệt lỗi lexical, syntax, type và runtime. Tài liệu lỗi có thể giải thích giai đoạn phát hiện lỗi, cung cấp ví dụ trước/sau và chỉ ra kiến thức nền cần xem lại.
+Beginners often do not yet know how to distinguish lexical, syntax, type, and runtime errors. Error documentation can explain the detection phase, provide before/after examples, and point to foundational concepts to review.
 
-### 1.6. Hỗ trợ maintainers
+### 1.6. Supporting Maintainers
 
-Tài liệu lỗi cũng là công cụ nội bộ:
-- Làm rõ semantics của validator.
-- Giúp reviewer hiểu lý do phát sinh diagnostic.
-- Hạn chế thay đổi mã lỗi tùy tiện.
-- Làm cơ sở cho regression tests.
-- Hỗ trợ phân tích issue và support ticket.
+Error documentation is also an internal engineering tool:
+- Clarifies validator semantics.
+- Helps reviewers understand why a diagnostic is emitted.
+- Discourages arbitrary error code changes.
+- Serves as a basis for regression tests.
+- Supports issue triage and support ticket analysis.
 
-## 2. Error, exception và diagnostic
+## 2. Errors, Exceptions, and Diagnostics
 
 ### 2.1. Error
 
-Error là trạng thái hoặc điều kiện cho thấy thao tác không thể hoàn tất theo contract. Ví dụ source không đúng grammar, field không tồn tại, caller không có quyền hoặc database không khả dụng.
+An error is a state or condition indicating an operation cannot complete according to contract. Examples include source violating grammar, a missing field, a caller lacking permission, or an unavailable database.
 
 ### 2.2. Exception
 
-Exception là cơ chế kỹ thuật mà implementation dùng để truyền hoặc biểu diễn một tình huống bất thường. Không phải exception nào cũng nên được hiển thị trực tiếp cho người dùng.
+An exception is a technical mechanism used by an implementation to propagate or represent an abnormal situation. Not every exception should be displayed directly to users.
 
-Ví dụ, lỗi kết nối database có thể tạo SQLException nội bộ, nhưng API nên chuyển nó thành diagnostic hoặc error response có code ổn định.
+For example, a database connection failure may raise an internal SQLException, yet the API should translate it into a diagnostic or error response with a stable code.
 
 ### 2.3. Diagnostic
 
-Diagnostic là bản ghi có cấu trúc mô tả một vấn đề hoặc cảnh báo trong source hoặc quá trình xử lý. Nó thường chứa:
+A diagnostic is a structured record describing a problem or warning in source or during processing. It typically contains:
 - Code.
 - Severity.
 - Message.
 - Source span.
-- Related location.
+- Related locations.
 - Context.
 - Suggested fix.
 - Documentation reference.
 
-### 2.4. Warning và error
+### 2.4. Warnings and Errors
 
-Warning cảnh báo về hành vi có thể không mong muốn nhưng không nhất thiết ngăn chương trình chạy. Error thường làm compilation, validation hoặc execution thất bại. Severity cần có semantics rõ.
+A warning alerts about potentially undesirable behavior without necessarily preventing the program from running. An error usually causes compilation, validation, or execution to fail. Severities must have clear semantics.
 
-### 2.5. Diagnostic không phải stack trace
+### 2.5. Diagnostics Are Not Stack Traces
 
-Stack trace phục vụ debugging implementation. Người dùng DSL thường cần message nghiệp vụ, source location và cách sửa. Stack trace có thể được lưu trong log nội bộ nhưng không nên trả thẳng cho client hoặc hiển thị mặc định.
+Stack traces serve implementation debugging. DSL users usually need business-level messages, source locations, and fixes. Stack traces may be recorded in internal logs, but should not be returned directly to clients or shown by default.
 
-### 2.6. Lỗi có thể phục hồi
+### 2.6. Recoverable Errors
 
-Một số lỗi cho phép tiếp tục:
-- Lexer bỏ qua ký tự sai và tiếp tục ở delimiter.
-- Parser đồng bộ lại ở dấu chấm phẩy.
-- Batch validator trả lỗi từng record.
-- Runtime bỏ qua một rule optional theo policy.
+Some errors allow continuation:
+- The lexer skips an invalid character and resumes at a delimiter.
+- The parser resynchronizes at a semicolon.
+- A batch validator returns per-record errors.
+- The runtime skips an optional rule per policy.
 
-Tài liệu cần nói rõ lỗi nào ngăn xử lý và lỗi nào có thể phục hồi.
+Documentation must clearly state which errors halt processing and which are recoverable.
 
-## 3. Phân loại lỗi theo giai đoạn DSL
+## 3. Classifying Errors by DSL Stage
 
-### 3.1. Lỗi encoding và source loading
+### 3.1. Encoding and Source Loading Errors
 
-Xảy ra trước hoặc trong khi đọc source:
-- Encoding không được hỗ trợ.
-- File không tồn tại.
-- Không có quyền đọc.
-- Source quá lớn.
-- Include path không hợp lệ.
-- File bị cắt hoặc không hoàn chỉnh.
+Occur before or while reading source:
+- Unsupported encoding.
+- File not found.
+- Missing read permission.
+- Source too large.
+- Invalid include path.
+- Truncated or incomplete file.
 
-### 3.2. Lỗi lexical
+### 3.2. Lexical Errors
 
-Lexer không thể nhận diện một chuỗi ký tự thành token hợp lệ:
-- Ký tự không được hỗ trợ.
-- String chưa đóng.
-- Escape sequence sai.
-- Numeric literal sai định dạng.
-- Comment chưa kết thúc.
+The lexer cannot recognize a character sequence as a valid token:
+- Unsupported character.
+- Unclosed string.
+- Invalid escape sequence.
+- Malformed numeric literal.
+- Unterminated comment.
 
-### 3.3. Lỗi syntax
+### 3.3. Syntax Errors
 
-Parser nhận token stream nhưng không thể xây dựng cấu trúc theo grammar:
-- Thiếu dấu ngoặc.
-- Thiếu keyword.
-- Sai thứ tự thành phần.
-- Biểu thức không hoàn chỉnh.
-- Dấu phân cách thừa.
+The parser receives a token stream but cannot build a structure matching the grammar:
+- Missing brace/parenthesis.
+- Missing keyword.
+- Wrong component order.
+- Incomplete expression.
+- Extra separator.
 
-### 3.4. Lỗi semantic
+### 3.4. Semantic Errors
 
-Cấu trúc cú pháp hợp lệ nhưng ý nghĩa không hợp lệ:
-- Tham chiếu biến chưa khai báo.
-- Gọi function không tồn tại.
-- Field không có trong type.
-- Hai nhánh trả kiểu không tương thích.
-- Rule có trạng thái không thể đạt tới.
+The syntactic structure is valid, yet the meaning is invalid:
+- Reference to an undeclared variable.
+- Calling a nonexistent function.
+- Field absent from a type.
+- Two branches returning incompatible types.
+- Rule containing an unreachable state.
 
-### 3.5. Lỗi type checking
+### 3.5. Type-Checking Errors
 
-Các biểu thức dùng kiểu không phù hợp:
-- So sánh Boolean với Money.
-- Gán String vào Integer.
-- Truyền sai kiểu argument.
-- Trộn đơn vị không tương thích.
-- Sử dụng nullable value như non-nullable.
+Expressions use incompatible types:
+- Comparing Boolean with Money.
+- Assigning String to Integer.
+- Passing an argument of the wrong type.
+- Mixing incompatible units.
+- Using a nullable value as non-nullable.
 
-### 3.6. Lỗi validation
+### 3.6. Validation Errors
 
-Mô hình hoặc payload không thỏa constraint:
-- Thiếu field bắt buộc.
-- Giá trị ngoài range.
-- Chuỗi vượt độ dài.
-- Enum value không được hỗ trợ.
-- Quan hệ dữ liệu không hợp lệ.
+The model or payload violates constraints:
+- Missing required field.
+- Value out of range.
+- String exceeding max length.
+- Unsupported enum value.
+- Invalid data relationship.
 
-### 3.7. Lỗi compile và code generation
+### 3.7. Compilation and Code Generation Errors
 
-Chương trình có thể qua parse và type-check nhưng không thể tạo artifact:
-- Backend không hỗ trợ node IR.
-- Target platform không tương thích.
-- Dependency không được resolve.
-- Code generation thất bại.
-- Artifact vượt giới hạn.
+A program may pass parsing and type checking yet fail to generate an artifact:
+- Backend does not support an IR node.
+- Incompatible target platform.
+- Unresolved dependency.
+- Code generation failure.
+- Artifact exceeds size limits.
 
-### 3.8. Lỗi runtime
+### 3.8. Runtime Errors
 
-Chỉ xuất hiện khi chương trình chạy:
-- Chia cho zero.
-- Dữ liệu tham chiếu không tồn tại.
+Appear only when the program executes:
+- Division by zero.
+- Referenced data does not exist.
 - Timeout.
-- Resource limit.
+- Resource limit exceeded.
 - External service unavailable.
 - Plugin failure.
-- State transition không hợp lệ.
+- Invalid state transition.
 
-### 3.9. Lỗi authorization và security
+### 3.9. Authorization and Security Errors
 
-Ví dụ:
-- Caller không có quyền gọi function.
-- Resource thuộc tenant khác.
-- Capability chưa được cấp.
-- Plugin signature không hợp lệ.
-- Runtime từ chối operation nguy hiểm.
+Examples:
+- Caller lacks permission to invoke a function.
+- Resource belongs to another tenant.
+- Capability not granted.
+- Invalid plugin signature.
+- Runtime rejects a dangerous operation.
 
-### 3.10. Lỗi deployment và packaging
+### 3.10. Deployment and Packaging Errors
 
-Ví dụ:
-- Package manifest sai.
-- Plugin version không tương thích.
-- Thiếu runtime dependency.
-- Checksum không khớp.
-- Cấu hình môi trường thiếu.
-- Migration không hoàn tất.
+Examples:
+- Invalid package manifest.
+- Incompatible plugin version.
+- Missing runtime dependency.
+- Checksum mismatch.
+- Missing environment configuration.
+- Incomplete migration.
 
-## 4. Thiết kế taxonomy và error code
+## 4. Designing a Taxonomy and Error Codes
 
-### 4.1. Vì sao cần mã lỗi?
+### 4.1. Why Are Error Codes Needed?
 
-Thông báo có thể được viết lại, dịch hoặc điều chỉnh để dễ hiểu. Error code ổn định cho phép:
-- Tìm trang tài liệu.
-- Viết test không phụ thuộc wording.
-- Thống kê theo loại lỗi.
-- Liên kết support ticket.
-- Giữ tương thích giữa CLI và IDE.
+Messages can be rewritten, translated, or adjusted for clarity. Stable error codes enable:
+- Looking up documentation pages.
+- Writing wording-independent tests.
+- Aggregating statistics by error type.
+- Linking support tickets.
+- Maintaining compatibility between CLI and IDE.
 
-### 4.2. Cấu trúc mã
+### 4.2. Code Structure
 
-Một hệ thống có thể dùng prefix theo subsystem và nhóm lỗi:
+A system can use prefixes by subsystem and error group:
 
 ~~~text
-DSL-LEX-001   Ký tự không hợp lệ
-DSL-PARSE-004 Thiếu dấu đóng ngoặc
-DSL-TYPE-012  Kiểu argument không tương thích
-DSL-RUN-003   Vượt thời gian thực thi
-DSL-AUTH-002  Không có quyền truy cập resource
+DSL-LEX-001   Invalid character
+DSL-PARSE-004 Missing closing parenthesis
+DSL-TYPE-012  Incompatible argument type
+DSL-RUN-003   Execution time exceeded
+DSL-AUTH-002  Unauthorized resource access
 ~~~
 
-Định dạng này chỉ là ví dụ. Điều quan trọng là code duy nhất, ổn định và có quy tắc cấp phát.
+This format is only an example. What matters is that codes are unique, stable, and follow allocation rules.
 
-### 4.3. Namespace
+### 4.3. Namespaces
 
-Có thể chia namespace theo:
+Namespaces can be divided by:
 - LEX: lexer.
 - PARSE: parser.
 - NAME: name resolution.
@@ -229,441 +229,441 @@ Có thể chia namespace theo:
 - RUN: runtime.
 - API: API contract.
 - AUTH: authorization.
-- PKG: package/deployment.
+- PKG: packaging/deployment.
 
-Không nên tạo prefix quá chi tiết nếu nó làm taxonomy khó quản lý.
+Do not create overly granular prefixes if they make the taxonomy hard to manage.
 
-### 4.4. Không tái sử dụng code
+### 4.4. Never Reuse Codes
 
-Một code đã được công bố không nên đổi nghĩa để dùng cho lỗi khác. Nếu diagnostic bị loại bỏ, giữ code ở trạng thái retired hoặc reserved để lịch sử và công cụ không diễn giải sai.
+A published code should not have its meaning changed for a different error. If a diagnostic is removed, keep the code in retired or reserved status so history and tools do not misinterpret it.
 
-### 4.5. Mã lỗi và severity
+### 4.5. Error Codes and Severity
 
-Severity thường gồm:
+Severities typically include:
 - Error.
 - Warning.
 - Information.
 - Hint.
 
-Severity có thể khác theo context, nhưng code cần giữ semantics ổn định. Ví dụ một warning trong editor có thể được nâng thành error bởi strict build mode; điều này cần được ghi rõ.
+Severity may vary by context, but the code must retain stable semantics. For example, a warning in the editor might be elevated to an error under strict build mode; this must be documented clearly.
 
-### 4.6. Error code không phải thông điệp
+### 4.6. Error Codes Are Not Messages
 
-Không nhúng toàn bộ nội dung message vào code. Code là định danh; message là cách diễn đạt. Không dùng message text làm API key vì wording có thể thay đổi.
+Do not embed the entire message text into the code. The code is an identifier; the message is a human explanation. Do not use message text as an API key because wording can change.
 
-### 4.7. Registry lỗi
+### 4.7. Error Registry
 
-Duy trì một registry trung tâm gồm code, title, subsystem, severity mặc định, introduced version, deprecated version, owner và documentation URL hoặc slug.
+Maintain a central registry containing code, title, subsystem, default severity, introduced version, deprecated version, owner, and documentation URL or slug.
 
-## 5. Cấu trúc một trang tài liệu lỗi
+## 5. Structure of an Error Documentation Page
 
-Một trang error reference nên có cấu trúc nhất quán.
+An error reference page should follow a consistent layout.
 
-### 5.1. Tiêu đề và code
+### 5.1. Title and Code
 
-Hiển thị code và tên ngắn:
-- DSL-PARSE-004 — Thiếu dấu đóng ngoặc.
+Display the code and short title:
+- DSL-PARSE-004 — Missing closing parenthesis.
 
-### 5.2. Thông báo mẫu
+### 5.2. Sample Message
 
-Đưa ra message thực tế mà người dùng có thể thấy, bao gồm vị trí:
+Show the actual message users see, including location:
 ~~~text
 policy.dsl:12:5: error DSL-PARSE-004:
 Expected ')' to close this expression.
 ~~~
 
-### 5.3. Ý nghĩa
+### 5.3. Meaning
 
-Giải thích lỗi biểu thị điều gì bằng ngôn ngữ rõ ràng, tránh lặp lại nguyên văn message.
+Explain what the error indicates in clear language without merely repeating the message verbatim.
 
-### 5.4. Nguyên nhân thường gặp
+### 5.4. Common Causes
 
-Liệt kê các nguyên nhân có khả năng xảy ra. Phân biệt nguyên nhân chắc chắn với khả năng cần kiểm tra.
+List likely causes. Distinguish certain causes from possibilities that need investigation.
 
-### 5.5. Cách khắc phục
+### 5.5. How to Fix
 
-Đưa ra các bước cụ thể theo thứ tự:
-1. Mở file và đến vị trí báo lỗi.
-2. Kiểm tra construct đang mở.
-3. Thêm delimiter còn thiếu hoặc sửa biểu thức.
-4. Chạy lại validator.
+Provide concrete steps in order:
+1. Open the file and navigate to the reported location.
+2. Inspect the open construct.
+3. Add the missing delimiter or fix the expression.
+4. Re-run the validator.
 
-### 5.6. Ví dụ sai
+### 5.6. Invalid Example
 
 ~~~text
 when (order.total >= 100000
 then fee = 0
 ~~~
 
-### 5.7. Ví dụ đúng
+### 5.7. Valid Example
 
 ~~~text
 when (order.total >= 100000)
 then fee = 0
 ~~~
 
-### 5.8. Ghi chú phiên bản
+### 5.8. Version Notes
 
-Nêu phiên bản bắt đầu có lỗi, thay đổi message hoặc behavior nếu có, và version có thể ảnh hưởng.
+State the version where the error was introduced, any message or behavior changes, and affected versions.
 
-### 5.9. Liên kết liên quan
+### 5.9. Related Links
 
-Liên kết đến:
+Link to:
 - Grammar reference.
-- Tutorial của construct.
+- Construct tutorial.
 - Type system guide.
 - Troubleshooting.
-- Release note hoặc migration guide.
+- Release notes or migration guide.
 
-### 5.10. Khi nào cần báo lỗi
+### 5.10. When to File a Bug
 
-Nếu đã làm theo hướng dẫn nhưng lỗi vẫn xảy ra, yêu cầu người dùng cung cấp error code, DSL version, tool version, source snippet đã loại bỏ dữ liệu nhạy cảm và reproduction steps.
+If the error persists after following the guide, ask users to provide the error code, DSL version, tool version, a source snippet stripped of sensitive data, and reproduction steps.
 
-## 6. Viết thông báo lỗi hữu ích
+## 6. Writing Helpful Error Messages
 
-### 6.1. Mô tả điều hệ thống mong đợi
+### 6.1. Describe What the System Expected
 
-Thông báo nên nói expected token, type hoặc condition:
+Messages should state the expected token, type, or condition:
 ~~~text
 Expected ')' after the condition.
 ~~~
 
-Tốt hơn câu chung chung:
+Better than a generic statement:
 ~~~text
 Invalid syntax.
 ~~~
 
-### 6.2. Nêu vị trí chính xác
+### 6.2. Provide Exact Locations
 
-Ưu tiên underline span liên quan. Nếu lỗi được phát hiện ở vị trí sau đó, thêm related location trỏ về nơi construct bắt đầu.
+Prefer underlining the relevant span. If an error is detected later, add a related location pointing to where the construct started.
 
-### 6.3. Dùng thuật ngữ của DSL
+### 6.3. Use DSL Terminology
 
-Dùng tên keyword, field và type mà người dùng thấy trong source. Tránh expose tên class hoặc method nội bộ.
+Use keyword, field, and type names that users see in source. Avoid exposing internal class or method names.
 
-### 6.4. Không đoán quá chắc
+### 6.4. Do Not Overstate Certainty
 
-Nếu compiler không biết chính xác nguyên nhân, dùng wording như "The expression may be missing..." thay vì khẳng định một nguyên nhân duy nhất.
+If the compiler does not know the exact cause, use phrasing like "The expression may be missing..." instead of asserting a single cause.
 
-### 6.5. Đề xuất sửa có điều kiện
+### 6.5. Conditional Fix Suggestions
 
-Suggested fix chỉ nên xuất hiện khi hệ thống có đủ bằng chứng. Một quick fix sai có thể làm thay đổi semantics.
+Suggested fixes should appear only when the system has sufficient evidence. A wrong quick fix can alter semantics.
 
-### 6.6. Tránh message quá dài
+### 6.6. Avoid Overly Long Messages
 
-Message inline nên ngắn. Giải thích sâu, ví dụ và nhiều nguyên nhân thuộc trang tài liệu liên kết.
+Inline messages should be concise. Deep explanations, examples, and multiple causes belong on the linked documentation page.
 
-### 6.7. Phân biệt expected và actual
+### 6.7. Distinguish Expected and Actual
 
-Ví dụ:
+Example:
 ~~~text
 Expected Integer but found String.
 Field: order.quantity
 ~~~
 
-Thông tin expected/actual giúp người dùng hiểu type mismatch nhanh hơn.
+Expected/actual details help users understand type mismatches faster.
 
-### 6.8. Không đổ lỗi cho người dùng
+### 6.8. Do Not Blame the User
 
-Thông báo nên mô tả vấn đề trong source hoặc context, không dùng giọng phán xét như "You wrote this incorrectly".
+Messages should describe the issue in source or context without judgmental phrasing like "You wrote this incorrectly".
 
-### 6.9. Không hiển thị implementation detail
+### 6.9. Do Not Expose Implementation Details
 
-Không trả SQL query, stack trace, filesystem path nội bộ, secret, connection string hoặc class name nhạy cảm trong message công khai.
+Never return SQL queries, stack traces, internal filesystem paths, secrets, connection strings, or sensitive class names in public messages.
 
-## 7. Source location và diagnostic span
+## 7. Source Locations and Diagnostic Spans
 
-### 7.1. File, line và column
+### 7.1. File, Line, and Column
 
-Tài liệu lỗi cần giải thích quy ước vị trí:
-- Line bắt đầu từ 1 hay 0.
-- Column bắt đầu từ 1 hay 0.
-- Offset tính theo byte, UTF-16 hay code point.
-- Tab được hiển thị theo width nào.
+Error documentation must explain location conventions:
+- Are lines 1-based or 0-based?
+- Are columns 1-based or 0-based?
+- Are offsets counted in bytes, UTF-16 units, or code points?
+- What tab width is used for display?
 
-### 7.2. Primary span
+### 7.2. Primary Span
 
-Primary span chỉ vị trí trực tiếp gây lỗi. Span nên đủ ngắn để người dùng biết cần nhìn vào đâu.
+The primary span points directly to the offending location. It should be tight enough for users to see where to look.
 
-### 7.3. Related span
+### 7.3. Related Spans
 
-Một lỗi có thể liên quan đến hai vị trí. Ví dụ duplicate declaration cần highlight cả khai báo mới và khai báo trước.
+An error may involve two locations. For instance, a duplicate declaration needs to highlight both the new declaration and the prior declaration.
 
-### 7.4. EOF diagnostics
+### 7.4. EOF Diagnostics
 
-Khi thiếu dấu đóng ngoặc ở cuối file, vị trí có thể là EOF zero-width. Tài liệu nên giải thích rằng lỗi được phát hiện tại điểm parser cần token tiếp theo.
+When a closing brace is missing at the end of a file, the location may be a zero-width EOF. Documentation should explain that the error was detected where the parser needed the next token.
 
-### 7.5. Generated source và source map
+### 7.5. Generated Source and Source Maps
 
-Nếu DSL được preprocess hoặc include, diagnostic cần chỉ ra file gốc hoặc cung cấp mapping. Tài liệu cần nói vị trí hiển thị là generated source hay source author viết.
+If the DSL is preprocessed or uses includes, diagnostics must point to the original file or provide mapping. Documentation must state whether displayed positions refer to generated source or author-written source.
 
 ### 7.6. Unicode
 
-Offset của một ký tự Unicode có thể khác giữa UTF-8 byte và UTF-16 code unit. Nếu người dùng báo vị trí lệch, cần biết tool nào đang hiển thị và đơn vị offset.
+The offset of a Unicode character can differ between UTF-8 bytes and UTF-16 code units. If users report shifted positions, identify which tool is rendering the diagnostic and its offset unit.
 
-## 8. Lỗi lexer và cách tài liệu hóa
+## 8. Lexer Errors and How to Document Them
 
-### 8.1. Invalid character
+### 8.1. Invalid Character
 
-Code mẫu: DSL-LEX-001.
+Sample code: DSL-LEX-001.
 
-Giải thích:
-- Ký tự không thuộc character set của token hợp lệ tại vị trí hiện tại.
-- Kiểm tra encoding, ký tự copy từ tài liệu hoặc ký tự Unicode gần giống.
-- Nếu cần dùng ký tự đó, xem grammar của identifier hoặc string.
+Explain:
+- The character is not part of the valid token character set at that position.
+- Check encoding, characters copied from documents, or visually similar Unicode characters.
+- If the character is needed, consult the identifier or string grammar.
 
-### 8.2. Unterminated string
+### 8.2. Unterminated String
 
-Code mẫu: DSL-LEX-002.
+Sample code: DSL-LEX-002.
 
-Nguyên nhân:
-- Thiếu quote kết thúc.
-- Escape làm thay đổi cách lexer nhận delimiter.
-- String multiline không được hỗ trợ.
+Causes:
+- Missing closing quote.
+- An escape altered how the lexer sees the delimiter.
+- Multiline strings are not supported.
 
-Hướng sửa:
-- Đóng string.
-- Dùng escape sequence đúng.
-- Chuyển sang multiline syntax nếu DSL hỗ trợ.
+Fixes:
+- Close the string.
+- Use a valid escape sequence.
+- Switch to multiline syntax if supported by the DSL.
 
-### 8.3. Invalid escape
+### 8.3. Invalid Escape
 
-Code mẫu: DSL-LEX-003.
+Sample code: DSL-LEX-003.
 
-Tài liệu cần liệt kê escape hợp lệ và cho ví dụ trước/sau. Không chỉ nói "invalid escape sequence".
+Documentation must list valid escapes and provide before/after examples, rather than merely saying "invalid escape sequence".
 
-### 8.4. Invalid numeric literal
+### 8.4. Invalid Numeric Literal
 
-Code mẫu: DSL-LEX-004.
+Sample code: DSL-LEX-004.
 
-Nêu format number được hỗ trợ, exponent, underscore, decimal separator và giới hạn. Phân biệt sai lexical format với overflow khi chuyển sang kiểu số.
+State supported number formats, exponents, underscores, decimal separators, and limits. Distinguish lexical format errors from overflow when converting to a numeric type.
 
-### 8.5. Unterminated comment
+### 8.5. Unterminated Comment
 
-Code mẫu: DSL-LEX-005.
+Sample code: DSL-LEX-005.
 
-Chỉ ra vị trí comment bắt đầu, delimiter kết thúc cần có và liệu nested comment có được hỗ trợ không.
+Indicate where the comment started, the required closing delimiter, and whether nested comments are supported.
 
-### 8.6. Unicode identifier error
+### 8.6. Unicode Identifier Errors
 
-Giải thích character class được phép, normalization policy và cách thay ký tự không hợp lệ bằng tên hợp lệ.
+Explain allowed character classes, normalization policy, and how to replace invalid characters with valid names.
 
-## 9. Lỗi parser và cú pháp
+## 9. Parser and Syntax Errors
 
-### 9.1. Unexpected token
+### 9.1. Unexpected Token
 
-Tài liệu cần giải thích token nào xuất hiện, parser đang chờ nhóm token nào và ví dụ cấu trúc hợp lệ.
+Documentation must explain which token appeared, which token group the parser expected, and an example of valid structure.
 
-### 9.2. Missing delimiter
+### 9.2. Missing Delimiter
 
-Ví dụ thiếu ), ], } hoặc dấu phẩy. Nêu nơi construct bắt đầu và nơi parser phát hiện thiếu delimiter.
+For example missing ), ], }, or comma. Indicate where the construct began and where the parser detected the missing delimiter.
 
-### 9.3. Missing keyword
+### 9.3. Missing Keyword
 
-Nếu block cần when hoặc then, giải thích thứ tự thành phần và ví dụ đúng.
+If a block requires when or then, explain component ordering and show a correct example.
 
-### 9.4. Unexpected end of file
+### 9.4. Unexpected End of File
 
-Nguyên nhân thường là block, string hoặc expression chưa hoàn chỉnh. Tài liệu nên liên kết đến trang về construct tương ứng.
+Usually caused by an incomplete block, string, or expression. Documentation should link to the page for the corresponding construct.
 
-### 9.5. Ambiguous syntax
+### 9.5. Ambiguous Syntax
 
-Nếu grammar không xác định được cách parse, giải thích precedence hoặc yêu cầu dấu ngoặc để làm rõ.
+If the grammar cannot determine how to parse an input, explain precedence or require parentheses to disambiguate.
 
-### 9.6. Error recovery
+### 9.6. Error Recovery
 
-Trong editor, parser có thể tiếp tục sau lỗi để hiển thị nhiều diagnostic. Tài liệu nên phân biệt diagnostic đầu tiên với lỗi phát sinh do recovery.
+In an editor, the parser may continue after an error to surface multiple diagnostics. Documentation should distinguish the primary diagnostic from cascading errors caused by recovery.
 
-### 9.7. Quick fix
+### 9.7. Quick Fixes
 
-Nếu có thể tự thêm dấu đóng ngoặc, mô tả cách preview và áp dụng. Không tự động thay đổi source nếu người dùng chưa xác nhận theo policy của editor.
+If a closing delimiter can be inserted automatically, describe how to preview and apply it. Do not silently alter source without user confirmation per editor policy.
 
-## 10. Lỗi name resolution và semantic
+## 10. Name Resolution and Semantic Errors
 
-### 10.1. Unknown identifier
+### 10.1. Unknown Identifier
 
-Code mẫu: DSL-NAME-001.
+Sample code: DSL-NAME-001.
 
-Thông báo cần nêu tên symbol và scope:
+The message should state the symbol name and scope:
 ~~~text
 Unknown field 'totla' on type Order.
 Did you mean 'total'?
 ~~~
 
-Gợi ý gần đúng chỉ nên hiển thị khi độ tin cậy đủ cao.
+Show fuzzy-match suggestions only when confidence is sufficiently high.
 
-### 10.2. Undefined variable
+### 10.2. Undefined Variable
 
-Nêu nơi sử dụng, scope hiện tại và cách khai báo hoặc truyền parameter.
+Indicate where it is used, the current scope, and how to declare it or pass it as a parameter.
 
-### 10.3. Duplicate declaration
+### 10.3. Duplicate Declaration
 
-Highlight khai báo trùng và khai báo gốc. Giải thích quy tắc uniqueness và phạm vi áp dụng.
+Highlight both the duplicate declaration and the original declaration. Explain uniqueness rules and applicable scope.
 
-### 10.4. Unknown function
+### 10.4. Unknown Function
 
-Hiển thị function name, namespace và danh sách overload phù hợp nếu an toàn.
+Display the function name, namespace, and matching overload list if safe to expose.
 
-### 10.5. Invalid member access
+### 10.5. Invalid Member Access
 
-Giải thích type của receiver và member không tồn tại. Ví dụ customer.address.zipCode nếu Address không có field zipCode.
+Explain the receiver type and the missing member. For example customer.address.zipCode if Address has no zipCode field.
 
-### 10.6. Unreachable rule
+### 10.6. Unreachable Rule
 
-Nếu analyzer phát hiện rule không bao giờ được chạy do rule trước bao phủ toàn bộ điều kiện, giải thích điều kiện xung đột và cách sắp xếp hoặc sửa rule.
+If the analyzer detects a rule that can never run because an earlier rule covers all conditions, explain the conflicting conditions and how to reorder or adjust the rules.
 
-### 10.7. Circular dependency
+### 10.7. Circular Dependency
 
-Nêu các symbol hoặc module tạo cycle, cách tìm dependency path và các cách phá vòng lặp.
+Identify the symbols or modules forming the cycle, how to trace the dependency path, and ways to break the cycle.
 
-## 11. Lỗi type checking
+## 11. Type-Checking Errors
 
-### 11.1. Type mismatch
+### 11.1. Type Mismatch
 
-Code mẫu: DSL-TYPE-001.
+Sample code: DSL-TYPE-001.
 
 ~~~text
 Expected Integer but found String.
 Expression: order.quantity
 ~~~
 
-Tài liệu nên chỉ ra:
-- Kiểu được mong đợi.
-- Kiểu thực tế.
-- Vị trí.
-- Conversion được hỗ trợ nếu có.
-- Vì sao không tự chuyển đổi.
+Documentation should indicate:
+- Expected type.
+- Actual type.
+- Location.
+- Supported conversions if any.
+- Why implicit conversion did not occur.
 
-### 11.2. Argument count mismatch
+### 11.2. Argument Count Mismatch
 
-Hiển thị function signature, số argument mong đợi và số thực tế. Với overload, chỉ ra candidate gần phù hợp.
+Show the function signature, expected argument count, and actual count. With overloads, point to close candidates.
 
-### 11.3. Nullability violation
+### 11.3. Nullability Violation
 
-Giải thích vì sao giá trị có thể null được dùng ở vị trí yêu cầu non-null. Đề xuất null check hoặc default có semantics rõ.
+Explain why a potentially null value was used where non-null is required. Suggest a null check or a default with clear semantics.
 
-### 11.4. Unit mismatch
+### 11.4. Unit Mismatch
 
-Ví dụ cộng Money VND với Money USD hoặc so sánh meter với kilogram. Nêu đơn vị mong đợi và conversion hợp lệ nếu có.
+For example adding Money VND with Money USD or comparing meters with kilograms. State expected units and valid conversions if any.
 
-### 11.5. Generic type mismatch
+### 11.5. Generic Type Mismatch
 
-Giải thích type parameter được suy luận và constraint không thỏa. Tránh chỉ hiển thị tên type nội bộ khó hiểu.
+Explain the inferred type parameter and the unsatisfied constraint. Avoid displaying only cryptic internal type names.
 
-### 11.6. Ambiguous overload
+### 11.6. Ambiguous Overload
 
-Nêu các overload phù hợp và yêu cầu người dùng chỉ rõ kiểu hoặc chuyển đổi. Không chọn ngẫu nhiên một overload.
+List matching overloads and ask the user to specify the type or conversion explicitly. Never pick an overload arbitrarily.
 
-### 11.7. Conversion failure
+### 11.7. Conversion Failure
 
-Phân biệt conversion được cho phép nhưng giá trị cụ thể không chuyển được với conversion vốn không hợp lệ theo type system.
+Distinguish conversions that are allowed by type rules yet fail on a specific runtime value from conversions that are invalid in the type system itself.
 
-## 12. Lỗi validation và payload
+## 12. Validation and Payload Errors
 
-### 12.1. Required field missing
+### 12.1. Required Field Missing
 
-Nêu field path, schema và cách cung cấp field. Phân biệt missing với null nếu API có semantics riêng.
+State the field path, schema, and how to supply the field. Distinguish missing from null if the API gives them separate semantics.
 
-### 12.2. Value out of range
+### 12.2. Value Out of Range
 
-Hiển thị constraint và actual value khi không nhạy cảm:
+Display the constraint and actual value when non-sensitive:
 ~~~text
 Field 'quantity' must be between 1 and 1000.
 Received: 0.
 ~~~
 
-### 12.3. Invalid enum
+### 12.3. Invalid Enum
 
-Liệt kê các giá trị được hỗ trợ nếu danh sách không nhạy cảm và có kích thước hợp lý.
+List supported values if the list is non-sensitive and reasonably sized.
 
-### 12.4. Invalid format
+### 12.4. Invalid Format
 
-Nêu format kỳ vọng, ví dụ date theo ISO format, identifier hoặc currency code.
+State the expected format, such as ISO date format, identifier syntax, or currency code.
 
-### 12.5. Cross-field validation
+### 12.5. Cross-Field Validation
 
-Nếu startDate phải trước endDate, nêu cả hai field và mối quan hệ vi phạm, không chỉ highlight field thứ hai.
+If startDate must precede endDate, identify both fields and the violated relationship rather than highlighting only the second field.
 
-### 12.6. Unknown field
+### 12.6. Unknown Field
 
-Giải thích schema strict hay lenient. Nếu có field gần giống, đề xuất spelling phù hợp.
+Explain whether the schema is strict or lenient. If a similarly named field exists, suggest the proper spelling.
 
-### 12.7. Schema version mismatch
+### 12.7. Schema Version Mismatch
 
-Nêu schema version được yêu cầu, version được cung cấp và hướng migration.
+State the required schema version, supplied version, and migration path.
 
-## 13. Lỗi runtime và external dependency
+## 13. Runtime and External Dependency Errors
 
-### 13.1. Runtime failure
+### 13.1. Runtime Failures
 
-Tài liệu cần phân biệt lỗi do source, dữ liệu runtime, resource hoặc dependency ngoài. Cùng một source có thể chạy thành công với input khác.
+Documentation must distinguish errors caused by source, runtime data, resources, or external dependencies. The same source may succeed with different inputs.
 
-### 13.2. Division by zero
+### 13.2. Division by Zero
 
-Nêu expression, vị trí và điều kiện dữ liệu gây chia cho zero. Hướng sửa có thể là guard hoặc xử lý zero theo nghiệp vụ.
+State the expression, location, and data condition causing division by zero. Fixes may include a guard or business-specific zero handling.
 
-### 13.3. Missing runtime data
+### 13.3. Missing Runtime Data
 
-Nếu field hoặc record không có trong context, nêu data key, nguồn dự kiến và cách cung cấp. Không hiển thị dữ liệu nhạy cảm.
+If a field or record is absent from context, state the data key, expected source, and how to provide it. Do not expose sensitive data.
 
-### 13.4. Timeout
+### 13.4. Timeouts
 
-Nêu operation bị timeout, limit hiện tại và cách kiểm tra query hoặc expression. Không khuyến khích tăng timeout vô hạn.
+State the timed-out operation, current limit, and how to inspect the query or expression. Do not encourage raising timeouts indefinitely.
 
-### 13.5. Resource limit
+### 13.5. Resource Limits
 
-Giải thích limit CPU, memory, recursion, query rows hoặc output size. Đưa cách giảm complexity hoặc chia workload.
+Explain CPU, memory, recursion, query row, or output size limits. Provide ways to reduce complexity or split workloads.
 
-### 13.6. External service unavailable
+### 13.6. External Service Unavailable
 
-Nêu dependency logic, request/correlation ID và retry policy. Phân biệt lỗi transient với lỗi cấu hình hoặc authorization.
+State the logical dependency, request/correlation ID, and retry policy. Distinguish transient failures from configuration or authorization errors.
 
-### 13.7. Plugin failure
+### 13.7. Plugin Failures
 
-Nêu plugin ID và version, extension point, lifecycle phase và cách kiểm tra compatibility. Không hiển thị secret hoặc internal stack trace mặc định.
+State plugin ID and version, extension point, lifecycle phase, and how to check compatibility. Do not show secrets or internal stack traces by default.
 
-### 13.8. Non-deterministic failure
+### 13.8. Non-Deterministic Failures
 
-Nếu kết quả phụ thuộc thời gian, concurrency hoặc external state, hướng dẫn thu thập timestamp, policy version và correlation ID để tái hiện.
+If outcomes depend on time, concurrency, or external state, instruct users to collect timestamps, policy versions, and correlation IDs for reproduction.
 
-## 14. Lỗi authorization và security
+## 14. Authorization and Security Errors
 
-### 14.1. Permission denied
+### 14.1. Permission Denied
 
-Giải thích action và resource bị từ chối, nhưng không tiết lộ thông tin mà caller không được quyền biết.
+Explain the denied action and resource without leaking information the caller is unauthorized to see.
 
-### 14.2. Tenant boundary
+### 14.2. Tenant Boundaries
 
-Không tiết lộ resource có tồn tại trong tenant khác. Message có thể dùng wording chung và correlation ID để support điều tra.
+Do not disclose whether a resource exists in another tenant. Messages can use generic wording and a correlation ID for support investigation.
 
-### 14.3. Capability unavailable
+### 14.3. Capability Unavailable
 
-Nêu capability cần thiết và cách admin cấp quyền theo policy. Không đề xuất vô hiệu hóa kiểm soát bảo mật để tránh lỗi.
+State the required capability and how administrators grant it per policy. Never suggest disabling security controls to bypass errors.
 
-### 14.4. Injection rejected
+### 14.4. Injection Rejected
 
-Nếu runtime từ chối expression hoặc query có cấu trúc không an toàn, giải thích input nào không được chấp nhận và cách dùng parameter hoặc API được hỗ trợ.
+If the runtime rejects an unsafe expression or query structure, explain which input is disallowed and how to use parameters or supported APIs.
 
-### 14.5. Signature hoặc package trust failure
+### 14.5. Signature or Package Trust Failures
 
-Nêu package identity, version và loại xác minh thất bại. Không hướng dẫn bỏ qua signature validation trong môi trường production.
+State the package identity, version, and verification type that failed. Never instruct users to bypass signature validation in production.
 
-### 14.6. Security-sensitive diagnostics
+### 14.6. Security-Sensitive Diagnostics
 
-Message công khai không nên tiết lộ:
-- Stack trace.
-- SQL hoặc command đầy đủ.
-- Secret/token.
-- Internal path.
-- Hostname nội bộ.
-- Dữ liệu cá nhân.
-- Quy tắc bảo vệ có thể giúp vượt qua kiểm soát.
+Public messages must not reveal:
+- Stack traces.
+- Full SQL or commands.
+- Secrets/tokens.
+- Internal paths.
+- Internal hostnames.
+- Personal data.
+- Guard details that could help bypass controls.
 
-## 15. Lỗi API và CLI
+## 15. API and CLI Errors
 
-### 15.1. Error response schema
+### 15.1. Error Response Schema
 
-API nên có cấu trúc nhất quán:
+APIs should use a consistent structure:
 ~~~json
 {
   "type": "https://docs.example.invalid/errors/validation",
@@ -682,95 +682,95 @@ API nên có cấu trúc nhất quán:
 }
 ~~~
 
-### 15.2. HTTP status và DSL error code
+### 15.2. HTTP Status and DSL Error Codes
 
-HTTP status mô tả lớp lỗi giao thức. DSL error code mô tả vấn đề cụ thể. Không nên dùng HTTP status như mã lỗi duy nhất.
+HTTP status describes the protocol error class. The DSL error code describes the specific problem. Do not rely on HTTP status as the sole error code.
 
-### 15.3. CLI exit code
+### 15.3. CLI Exit Codes
 
-CLI có thể phân biệt:
-- Source/compile error.
-- Runtime error.
-- Configuration error.
-- Authentication/authorization error.
-- Internal failure.
+A CLI can distinguish:
+- Source/compile errors.
+- Runtime errors.
+- Configuration errors.
+- Authentication/authorization errors.
+- Internal failures.
 
-Tài liệu cần liệt kê exit code ổn định và cách dùng trong CI.
+Documentation must list stable exit codes and how to use them in CI.
 
-### 15.4. Machine-readable output
+### 15.4. Machine-Readable Output
 
-JSON diagnostic output giúp IDE và CI tích hợp. Schema output cần version và có ví dụ.
+JSON diagnostic output helps IDE and CI integration. The output schema must be versioned and include examples.
 
-### 15.5. Correlation ID
+### 15.5. Correlation IDs
 
-Khi lỗi liên quan server, trả correlation ID để người dùng gửi support. ID không được chứa thông tin nhạy cảm.
+When an error involves a server, return a correlation ID so users can share it with support. IDs must not contain sensitive information.
 
-### 15.6. Retry guidance
+### 15.6. Retry Guidance
 
-Chỉ gợi ý retry với lỗi transient. Validation, type mismatch hoặc permission denied thường không được giải quyết bằng retry.
+Recommend retries only for transient errors. Validation, type mismatches, or permission denied errors are generally not solved by retrying.
 
-## 16. Troubleshooting guide
+## 16. Troubleshooting Guides
 
-### 16.1. Sắp xếp theo triệu chứng
+### 16.1. Organizing by Symptoms
 
-Người dùng thường tìm theo điều họ thấy:
-- Không parse được file.
-- Không tìm thấy field.
+Users often search by what they observe:
+- File fails to parse.
+- Field not found.
 - Type mismatch.
-- Rule không chạy.
+- Rule does not fire.
 - Runtime timeout.
-- Plugin không load.
-- API trả 400 hoặc 403.
+- Plugin fails to load.
+- API returns 400 or 403.
 
-Trang troubleshooting có thể liên kết đến nhiều error code liên quan.
+Troubleshooting pages can link to multiple related error codes.
 
-### 16.2. Cây quyết định
+### 16.2. Decision Trees
 
-Ví dụ khi rule không tạo kết quả:
-1. Source có compile thành công không?
-2. Có diagnostic hoặc warning không?
-3. Rule có được kích hoạt không?
-4. Input có đủ field không?
-5. Condition có đúng không?
-6. Có conflict resolver không?
-7. Runtime có lỗi dependency hoặc permission không?
+Example when a rule produces no result:
+1. Did the source compile successfully?
+2. Are there diagnostics or warnings?
+3. Was the rule activated?
+4. Does the input contain all required fields?
+5. Is the condition correct?
+6. Is there a conflict resolver?
+7. Did the runtime hit a dependency or permission error?
 
-### 16.3. Phân biệt lỗi và kết quả hợp lệ
+### 16.3. Distinguishing Errors from Valid Outcomes
 
-Không có rule nào khớp có thể là kết quả hợp lệ nếu policy định nghĩa no-match. Không nên hiển thị nó như runtime error nếu đó là behavior dự kiến.
+No rule matching can be a valid outcome if the policy defines no-match. Do not present it as a runtime error if it is expected behavior.
 
-### 16.4. Thu thập reproduction
+### 16.4. Collecting a Reproduction
 
-Hướng dẫn tạo reproduction tối thiểu:
-- DSL snippet nhỏ.
-- Input đã ẩn danh.
+Guide users to create a minimal reproduction:
+- Small DSL snippet.
+- Anonymized input.
 - DSL/compiler/runtime version.
-- Command hoặc API request.
-- Expected và actual result.
-- Correlation ID nếu có.
+- Command or API request.
+- Expected and actual results.
+- Correlation ID if available.
 
-### 16.5. Không yêu cầu dữ liệu bí mật
+### 16.5. Never Request Secret Data
 
-Không yêu cầu người dùng gửi token, password, production data hoặc file chứa thông tin cá nhân. Hướng dẫn redact trước khi chia sẻ.
+Do not ask users to send tokens, passwords, production data, or files containing personal data. Explain how to redact before sharing.
 
-## 17. Tổ chức website hoặc help center
+## 17. Website or Help Center Organization
 
-### 17.1. Error reference index
+### 17.1. Error Reference Index
 
-Trang index có thể nhóm theo subsystem và hỗ trợ tìm theo code.
+The index page can group errors by subsystem and support searching by code.
 
-### 17.2. Trang theo code
+### 17.2. Per-Code Pages
 
-Mỗi code có URL ổn định, ví dụ:
+Each code should have a stable URL, for example:
 ~~~text
 /docs/errors/DSL-TYPE-001
 ~~~
 
-Nếu URL thay đổi, cần redirect hoặc giữ alias.
+If a URL changes, add a redirect or retain an alias.
 
-### 17.3. Trang theo giai đoạn
+### 17.3. Stage-Based Pages
 
-Người học có thể đi theo:
+Learners can follow stages:
 - Source loading.
 - Lexing.
 - Parsing.
@@ -782,159 +782,159 @@ Người học có thể đi theo:
 
 ### 17.4. Search
 
-Search nên tìm theo code, message fragment, keyword, subsystem và version. Error code cần được index chính xác.
+Search should match codes, message fragments, keywords, subsystems, and versions. Error codes must be indexed accurately.
 
 ### 17.5. Navigation
 
-Từ error message trong IDE hoặc CLI có thể mở trang tương ứng. Trang tài liệu nên có breadcrumb về chủ đề và bài học liên quan.
+Error messages in the IDE or CLI can open the corresponding page. Documentation pages should include breadcrumbs to related topics and lessons.
 
-### 17.6. Version selector
+### 17.6. Version Selector
 
-Tài liệu lỗi phải khớp DSL version. Người dùng phiên bản cũ không nên bị đưa đến hướng dẫn chỉ đúng cho version mới.
+Error documentation must match the DSL version. Users on older versions must not be directed to fixes that only apply to newer releases.
 
-### 17.7. Offline documentation
+### 17.7. Offline Documentation
 
-Với môi trường air-gapped, có thể đóng gói error reference cùng toolchain hoặc cung cấp bản HTML/Markdown offline.
+For air-gapped environments, error references can be bundled with the toolchain or provided as offline HTML/Markdown.
 
-## 18. Localization và ngôn ngữ thông báo
+## 18. Localization and Message Language
 
-### 18.1. Stable code, localized message
+### 18.1. Stable Codes, Localized Messages
 
-Code giữ ổn định; message và tài liệu có thể được dịch. Test nên dựa vào code và structured fields thay vì một chuỗi đã dịch.
+Codes stay stable; messages and documentation can be translated. Tests should assert on codes and structured fields rather than translated strings.
 
-### 18.2. Translation key
+### 18.2. Translation Keys
 
-Có thể dùng key như DSL.TYPE.MISMATCH để quản lý message catalog. Key nội bộ không nhất thiết là public error code.
+Keys such as DSL.TYPE.MISMATCH can manage message catalogs. Internal keys do not need to be public error codes.
 
-### 18.3. Terminology glossary
+### 18.3. Terminology Glossary
 
-Duy trì glossary cho các từ như token, expression, scope, type, runtime và capability để bản dịch nhất quán.
+Maintain a glossary for terms such as token, expression, scope, type, runtime, and capability so translations stay consistent.
 
-### 18.4. Message interpolation
+### 18.4. Message Interpolation
 
-Placeholder cần có type và format rõ. Ví dụ expectedType và actualType không nên được ghép tùy tiện vào chuỗi làm hỏng ngữ pháp ở ngôn ngữ khác.
+Placeholders need clear types and formats. For instance, expectedType and actualType should not be concatenated blindly into sentences in ways that break grammar in other languages.
 
-### 18.5. Fallback locale
+### 18.5. Fallback Locale
 
-Nếu không có bản dịch, dùng locale mặc định đã công bố. Không để thiếu translation làm mất diagnostic hoặc gây crash.
+If a translation is missing, fall back to the published default locale. Never let a missing translation drop a diagnostic or cause a crash.
 
-### 18.6. Documentation translation
+### 18.6. Documentation Translation
 
-Bản dịch cần theo version và trạng thái cập nhật. Có thể hiển thị ngày đồng bộ hoặc cảnh báo khi nội dung bản dịch cũ hơn bản gốc.
+Translations must track versions and update status. Display sync dates or warnings when a translation lags behind the original.
 
-## 19. Versioning và lifecycle của error documentation
+## 19. Versioning and Lifecycle of Error Documentation
 
-### 19.1. Error code registry version
+### 19.1. Error Code Registry Versions
 
-Registry cần được version cùng sản phẩm hoặc đặc tả. Ghi nhận code mới, code deprecated và code retired.
+The registry should be versioned alongside the product or specification. Track newly added, deprecated, and retired codes.
 
-### 19.2. Thay đổi message
+### 19.2. Changing Messages
 
-Có thể cải thiện wording mà không đổi code nếu semantics không đổi. Tuy nhiên, message là một phần UX và có thể được test snapshot; cần release note khi thay đổi ảnh hưởng lớn.
+Wording can be improved without changing the code if semantics remain unchanged. However, messages are part of UX and may be snapshot-tested; note major wording changes in release notes.
 
-### 19.3. Thay đổi semantics
+### 19.3. Changing Semantics
 
-Nếu cùng code bắt đầu mô tả một điều kiện khác, nên cấp code mới hoặc có migration rõ. Không âm thầm đổi nghĩa.
+If a code begins describing a different condition, allocate a new code or provide clear migration guidance. Never silently change meaning.
 
 ### 19.4. Deprecation
 
-Nếu diagnostic không còn được phát, đánh dấu retired trong registry và giữ trang cũ để người dùng version cũ vẫn tra được.
+If a diagnostic is no longer emitted, mark it retired in the registry and retain its old page so users on older versions can still look it up.
 
-### 19.5. Version-specific docs
+### 19.5. Version-Specific Docs
 
-Mỗi release cần liên kết đến error reference phù hợp. Có thể dùng /latest và /version/4.x, nhưng /latest không nên là link duy nhất trong diagnostic của artifact cũ.
+Each release must link to the matching error reference. You can provide /latest and /version/4.x, but /latest should not be the only link emitted in diagnostics from older artifacts.
 
-### 19.6. Release notes
+### 19.6. Release Notes
 
-Nêu:
-- Error code mới.
-- Diagnostic được sửa.
-- Severity thay đổi.
-- Quick fix mới.
-- Error behavior bị loại bỏ.
-- Migration action.
+List:
+- New error codes.
+- Fixed diagnostics.
+- Severity changes.
+- New quick fixes.
+- Removed error behaviors.
+- Migration actions.
 
-## 20. Quy trình tạo và duy trì tài liệu lỗi
+## 20. Process for Creating and Maintaining Error Documentation
 
-### 20.1. Từ diagnostic registry
+### 20.1. From the Diagnostic Registry
 
-Tạo trang lỗi từ registry có schema chuẩn để tránh thiếu code hoặc owner. Có thể sinh index và reference table tự động.
+Generate error pages from a standardized registry schema to avoid missing codes or owners. Indexes and reference tables can be generated automatically.
 
-### 20.2. Documentation template
+### 20.2. Documentation Template
 
-Mỗi trang nên dùng template thống nhất:
-- Code và title.
+Every page should use a uniform template:
+- Code and title.
 - Severity.
 - Affected versions.
-- Message sample.
+- Sample message.
 - Meaning.
 - Causes.
 - Resolution.
 - Valid/invalid examples.
 - Related diagnostics.
-- Report issue instructions.
+- Issue reporting instructions.
 
-### 20.3. Đồng bộ với implementation
+### 20.3. Syncing with Implementation
 
-Khi thêm diagnostic trong code, pull request nên cập nhật:
+When adding a diagnostic in code, pull requests should update:
 - Registry.
 - Message catalog.
 - Tests.
 - Documentation.
-- Release note nếu cần.
+- Release notes if needed.
 
-### 20.4. Documentation tests
+### 20.4. Documentation Tests
 
-Có thể kiểm tra:
-- Mỗi public code có trang.
-- Mỗi trang tham chiếu code tồn tại.
-- URL không bị hỏng.
-- Code sample parse hoặc fail theo expected result.
-- Version metadata đầy đủ.
+Verify:
+- Every public code has a page.
+- Every page references an existing code.
+- No broken URLs.
+- Code samples parse or fail as expected.
+- Complete version metadata.
 
-### 20.5. Owner
+### 20.5. Ownership
 
-Mỗi nhóm diagnostic cần owner hoặc team chịu trách nhiệm cập nhật khi semantics thay đổi.
+Each diagnostic group needs an owner or team responsible for updates when semantics change.
 
 ### 20.6. Review
 
-Review nội dung cần có developer hiểu diagnostic và technical writer hoặc người có khả năng diễn giải cho người dùng. Với lỗi domain, cần domain expert.
+Content review needs a developer who understands the diagnostic and a technical writer or someone skilled at explaining issues to users. Domain errors also require domain experts.
 
-### 20.7. Feedback loop
+### 20.7. Feedback Loop
 
-Theo dõi search không có kết quả, support ticket lặp lại và diagnostic có tỷ lệ bị hiểu nhầm cao. Cập nhật tài liệu theo vấn đề thực tế.
+Track zero-result searches, recurring support tickets, and frequently misunderstood diagnostics. Update documentation based on real issues.
 
-## 21. Chỉ số đánh giá chất lượng tài liệu lỗi
+## 21. Metrics for Evaluating Error Documentation Quality
 
-### 21.1. Time to resolution
+### 21.1. Time to Resolution
 
-Thời gian từ lúc người dùng gặp lỗi đến lúc sửa được. Có thể đo qua support workflow hoặc user study.
+Time from when a user encounters an error until they resolve it. Can be measured via support workflows or user studies.
 
-### 21.2. Self-service resolution
+### 21.2. Self-Service Resolution
 
-Tỷ lệ vấn đề được giải quyết bằng tài liệu mà không cần support. Cần đo cẩn thận để không đánh đồng việc người dùng bỏ cuộc với tự giải quyết.
+Proportion of issues solved via documentation without support. Measure carefully so user abandonment is not mistaken for self-service resolution.
 
-### 21.3. Search success
+### 21.3. Search Success
 
-Tỷ lệ tìm được trang phù hợp theo error code hoặc message fragment.
+Rate of finding the right page by error code or message fragment.
 
-### 21.4. Documentation coverage
+### 21.4. Documentation Coverage
 
-Tỷ lệ public diagnostic có trang reference, example và resolution steps.
+Percentage of public diagnostics with reference pages, examples, and resolution steps.
 
-### 21.5. Diagnostic quality
+### 21.5. Diagnostic Quality
 
-Có thể khảo sát mức rõ ràng, độ chính xác vị trí và tính hữu ích của suggested fix.
+Survey clarity, location accuracy, and usefulness of suggested fixes.
 
 ### 21.6. Staleness
 
-Theo dõi trang không được cập nhật sau nhiều release hoặc code sample không còn chạy.
+Track pages untouched across multiple releases or code samples that no longer run.
 
-### 21.7. Metrics cần được diễn giải
+### 21.7. Metrics Require Interpretation
 
-Số lượng lỗi giảm không nhất thiết chứng minh tài liệu tốt hơn; có thể do người dùng ít dùng tính năng. Kết hợp telemetry, feedback và review định tính.
+A drop in error counts does not necessarily prove better documentation; users might simply be using a feature less. Combine telemetry, feedback, and qualitative reviews.
 
-## 22. Ví dụ end-to-end: tài liệu cho type mismatch
+## 22. End-to-End Example: Documentation for Type Mismatch
 
 ### 22.1. Diagnostic
 
@@ -944,48 +944,48 @@ Expected Money but found Integer.
 Expression: order.total + 100
 ~~~
 
-### 22.2. Ý nghĩa
+### 22.2. Meaning
 
-Biểu thức đang cộng một giá trị Money với Integer. DSL không tự suy ra đơn vị tiền tệ cho số nguyên.
+The expression is adding a Money value and an Integer. The DSL does not automatically infer a currency unit for an integer.
 
-### 22.3. Nguyên nhân
+### 22.3. Causes
 
-- Literal thiếu currency.
-- Field có kiểu không như người viết nghĩ.
-- Dữ liệu đầu vào được khai báo sai schema.
-- Một conversion đã bị bỏ khỏi expression.
+- Literal is missing a currency unit.
+- Field has a different type than the author expected.
+- Input data was declared with an incorrect schema.
+- A conversion was omitted from the expression.
 
-### 22.4. Cách sửa
+### 22.4. How to Fix
 
-Nếu số 100 là tiền VND, hãy tạo Money value rõ đơn vị:
-
-~~~text
-order.total + 100 VND
-~~~
-
-Nếu 100 là quantity hoặc một giá trị khác, không cộng trực tiếp với Money; hãy dùng phép toán phù hợp với domain model.
-
-### 22.5. Ví dụ hợp lệ
+If 100 represents VND currency, create a Money value with an explicit unit:
 
 ~~~text
 order.total + 100 VND
 ~~~
 
-### 22.6. Ví dụ không hợp lệ
+If 100 is a quantity or another value, do not add it directly to Money; use an operation suited to the domain model.
+
+### 22.5. Valid Example
+
+~~~text
+order.total + 100 VND
+~~~
+
+### 22.6. Invalid Example
 
 ~~~text
 order.total + 100
 ~~~
 
-### 22.7. Test
+### 22.7. Tests
 
 - Expected type Money, actual Integer.
 - Diagnostic code DSL-TYPE-001.
-- Span trỏ vào literal 100 hoặc toàn biểu thức theo contract.
-- Message không phụ thuộc locale.
-- Link tài liệu mở đúng trang code.
+- Span points to literal 100 or the full expression per contract.
+- Message is locale-independent.
+- Documentation link opens the exact code page.
 
-## 23. Ví dụ end-to-end: lỗi runtime
+## 23. End-to-End Example: Runtime Error
 
 ### 23.1. Diagnostic
 
@@ -995,105 +995,105 @@ Evaluation exceeded the configured time limit.
 Correlation ID: eval-701
 ~~~
 
-### 23.2. Ý nghĩa
+### 23.2. Meaning
 
-Evaluation chưa hoàn tất trong giới hạn thời gian đã cấu hình. Đây có thể là expression phức tạp, query tốn kém hoặc dependency phản hồi chậm.
+Evaluation did not complete within the configured time limit. This may result from a complex expression, an expensive query, or a slow external dependency.
 
-### 23.3. Nguyên nhân có thể
+### 23.3. Possible Causes
 
-- Rule có nhiều phép lặp hoặc recursion.
-- Query không có filter đủ chọn lọc.
-- Plugin gọi service ngoài chậm.
-- Runtime quota thấp hơn workload cần thiết.
+- Rule contains many iterations or recursion.
+- Query lacks a selective filter.
+- Plugin calls a slow external service.
+- Runtime quota is lower than the workload requires.
 
-### 23.4. Cách điều tra
+### 23.4. How to Investigate
 
-1. Tìm evaluation bằng correlation ID.
-2. Xác định phase và function đang chạy.
-3. Xem query plan hoặc execution trace nếu có quyền.
-4. Kiểm tra input size và rule revision.
-5. Đối chiếu timeout policy.
-6. Tối ưu expression hoặc dependency.
+1. Look up the evaluation using the correlation ID.
+2. Identify the active phase and function.
+3. Inspect the query plan or execution trace if permitted.
+4. Check input size and rule revision.
+5. Compare against timeout policies.
+6. Optimize the expression or dependency.
 
-### 23.5. Không nên làm
+### 23.5. What Not to Do
 
-Không tăng timeout vô hạn hoặc tắt resource limit như cách xử lý mặc định. Nếu workload cần thời gian dài, hãy đánh giá quota và kiến trúc phù hợp.
+Do not increase timeouts indefinitely or disable resource limits as a default fix. If a workload genuinely requires more time, evaluate appropriate quotas and architecture.
 
-## 24. Những lỗi thường gặp khi viết tài liệu lỗi
+## 24. Common Mistakes When Writing Error Documentation
 
-### 24.1. Chỉ lặp lại message
+### 24.1. Repeating the Message Only
 
-Trang chỉ viết lại "Invalid syntax" không giúp người dùng hiểu hoặc sửa. Cần nguyên nhân, ví dụ và resolution.
+A page that merely repeats "Invalid syntax" does not help users understand or fix the issue. Causes, examples, and resolution steps are needed.
 
-### 24.2. Không có error code
+### 24.2. No Error Codes
 
-Nếu chỉ có message text, người dùng khó tìm kiếm và test dễ bị phụ thuộc wording.
+With only message text, users struggle to search and tests become fragile to wording changes.
 
-### 24.3. Code thay đổi tùy tiện
+### 24.3. Changing Codes Arbitrarily
 
-Tái sử dụng hoặc đổi nghĩa code làm hỏng link, dashboard và automation.
+Reusing or redefining codes breaks links, dashboards, and automation.
 
-### 24.4. Hướng dẫn quá chung
+### 24.4. Overly Generic Guidance
 
-"Check your configuration" không đủ. Nêu tên key, format, expected value và cách xác minh.
+"Check your configuration" is not enough. Specify key names, formats, expected values, and how to verify.
 
-### 24.5. Không có ví dụ
+### 24.5. No Examples
 
-Ví dụ sai và đúng giúp người học nhận ra khác biệt nhanh hơn mô tả trừu tượng.
+Invalid and valid examples help learners spot differences faster than abstract descriptions.
 
-### 24.6. Đề xuất sửa sai
+### 24.6. Wrong Fix Suggestions
 
-Quick fix không nên được đưa ra nếu có thể thay đổi semantics. Nêu giả định hoặc yêu cầu người dùng xác nhận.
+Quick fixes must not be offered if they could alter semantics. State assumptions or ask the user to confirm.
 
-### 24.7. Trộn lỗi người dùng và lỗi hệ thống
+### 24.7. Mixing User Errors and System Errors
 
-Syntax error khác internal failure. Phân loại rõ giúp người dùng biết có thể sửa source hay cần báo support.
+Syntax errors differ from internal failures. Clear classification lets users know whether to edit source or contact support.
 
-### 24.8. Tiết lộ thông tin nhạy cảm
+### 24.8. Exposing Sensitive Information
 
-Không đưa stack trace, secret, query hoặc internal path vào tài liệu hay message công khai.
+Do not put stack traces, secrets, queries, or internal paths into public documentation or messages.
 
-### 24.9. Tài liệu không theo version
+### 24.9. Unversioned Documentation
 
-Người dùng phiên bản cũ có thể áp dụng cách sửa không tồn tại trong toolchain của họ. Luôn nêu affected version.
+Users on older versions may attempt fixes that do not exist in their toolchain. Always state affected versions.
 
-### 24.10. Không kiểm thử ví dụ
+### 24.10. Untested Examples
 
-Code sample có thể sai cú pháp hoặc không còn chạy. Tự động hóa example validation khi khả thi.
+Code samples may have syntax errors or stop running. Automate example validation whenever feasible.
 
-## 25. Quy trình xây dựng error documentation
+## 25. Process for Building Error Documentation
 
-Một quy trình thực tế có thể gồm:
-1. **Thu thập diagnostic:** inventory code từ lexer, parser, semantic analyzer, runtime, API và packaging.
-2. **Chuẩn hóa taxonomy:** nhóm theo subsystem, severity và giai đoạn.
-3. **Thiết kế registry:** code, title, meaning, owner, version và documentation slug.
-4. **Định nghĩa diagnostic schema:** message, span, related location, context và suggested fix.
-5. **Viết trang theo template:** meaning, causes, resolution, examples và related links.
-6. **Liên kết từ công cụ:** CLI, IDE, API và build report mở đúng trang.
-7. **Kiểm tra security:** redact secret và tránh lộ implementation detail.
-8. **Kiểm tra version:** nội dung phù hợp DSL/compiler/runtime version.
-9. **Tự động kiểm tra:** link, code sample, registry coverage và schema.
-10. **Review với người dùng:** technical writer, developer và domain expert.
-11. **Theo dõi hiệu quả:** search success, support ticket và time to resolution.
-12. **Cập nhật theo release:** thêm, sửa, deprecate hoặc retire code có kiểm soát.
+A practical process:
+1. **Collect diagnostics:** inventory codes from lexer, parser, semantic analyzer, runtime, API, and packaging.
+2. **Standardize taxonomy:** group by subsystem, severity, and stage.
+3. **Design registry:** code, title, meaning, owner, version, and documentation slug.
+4. **Define diagnostic schema:** message, span, related locations, context, and suggested fix.
+5. **Write pages using template:** meaning, causes, resolution, examples, and related links.
+6. **Link from tools:** CLI, IDE, API, and build reports open the right page.
+7. **Check security:** redact secrets and avoid exposing implementation details.
+8. **Check versions:** content matches DSL/compiler/runtime versions.
+9. **Automate checks:** links, code samples, registry coverage, and schema.
+10. **Review with users:** technical writer, developer, and domain expert.
+11. **Track effectiveness:** search success, support tickets, and time to resolution.
+12. **Update per release:** add, update, deprecate, or retire codes in a controlled manner.
 
-## 26. Câu hỏi tự đánh giá
+## 26. Self-Assessment Questions
 
-1. Error, exception và diagnostic khác nhau như thế nào?
-2. Vì sao error code nên ổn định trong khi message có thể thay đổi?
-3. Những giai đoạn nào trong DSL pipeline có thể phát diagnostic?
-4. Một trang tài liệu lỗi cần có những phần nào?
-5. Primary span và related span khác nhau ra sao?
-6. Làm thế nào viết message ngắn nhưng hữu ích?
-7. Vì sao không nên hiển thị stack trace cho người dùng DSL?
-8. HTTP status và DSL error code có vai trò khác nhau thế nào?
-9. Tài liệu lỗi cần xử lý localization và versioning ra sao?
-10. Làm thế nào giữ registry, implementation, tests và docs đồng bộ?
-11. Những chỉ số nào giúp đánh giá khả năng tự giải quyết vấn đề?
-12. Vì sao code sample trong error reference cần được kiểm tra tự động?
+1. How do error, exception, and diagnostic differ?
+2. Why should error codes remain stable while messages may change?
+3. Which stages in the DSL pipeline can emit diagnostics?
+4. What sections should an error documentation page contain?
+5. How do primary spans and related spans differ?
+6. How do you write concise yet helpful messages?
+7. Why should stack traces not be shown to DSL users?
+8. What distinct roles do HTTP status codes and DSL error codes play?
+9. How should error documentation handle localization and versioning?
+10. How do you keep the registry, implementation, tests, and docs synchronized?
+11. Which metrics help evaluate self-service issue resolution?
+12. Why should code samples in an error reference be validated automatically?
 
-## Kết luận
+## Conclusion
 
-Tài liệu lỗi là một phần của contract và trải nghiệm người dùng DSL. Nó cần giải thích diagnostics theo giai đoạn xử lý, cung cấp error code ổn định, message rõ ràng, source location chính xác, nguyên nhân có thể xảy ra, hướng sửa và ví dụ trước/sau. Các lỗi lexer, parser, semantic, type, validation, runtime, authorization, API và deployment cần được phân loại nhất quán.
+Error documentation is part of a DSL's contract and user experience. It must explain diagnostics by processing stage, provide stable error codes, clear messages, accurate source locations, likely causes, remediation steps, and before/after examples. Errors across lexing, parsing, semantics, types, validation, runtime, authorization, APIs, and deployment need consistent classification.
 
-Một error registry, template tài liệu, version policy và quy trình cập nhật theo release giúp compiler, runtime, CLI, IDE và help center dùng chung cách diễn giải. Tài liệu cần tránh tiết lộ dữ liệu nhạy cảm, phân biệt lỗi người dùng với lỗi hệ thống và cung cấp reproduction guidance an toàn. Khi diagnostics được thiết kế có cấu trúc và tài liệu được kiểm tra cùng implementation, người dùng có thể tìm nguyên nhân nhanh hơn, tự sửa nhiều vấn đề hơn và học DSL qua chính những lỗi họ gặp.
+An error registry, documentation template, version policy, and release-aligned update process allow the compiler, runtime, CLI, IDE, and help center to share a common interpretation. Documentation must avoid exposing sensitive data, separate user errors from system errors, and provide safe reproduction guidance. When diagnostics are structured and documentation is verified alongside implementation, users pinpoint causes faster, resolve more issues independently, and learn the DSL through the very errors they encounter.

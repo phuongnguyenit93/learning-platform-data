@@ -1,36 +1,36 @@
-# Ứng dụng tích chập vào đếm cặp và phân bố tổng
+# Applying Convolution to Pair Counting and Sum Distributions
 
-## 1. Động cơ: từ hai dãy đến mọi tổng có thể có
+## 1. Motivation: From Two Sequences to All Possible Sums
 
-Cho hai dãy số nguyên A và B. Với mỗi số nguyên s, cần đếm số cặp **chỉ số** (i,j), i thuộc A và j thuộc B, thỏa A[i]+B[j]=s. Hai phần tử có cùng giá trị nhưng khác chỉ số vẫn là các lựa chọn khác nhau. Nếu |A|=n và |B|=m, ta có tổng cộng n*m cặp.
+Given two integer arrays A and B, for every integer `s`, count the number of **index pairs** `(i,j)` with `i` in A and `j` in B such that `A[i]+B[j]=s`. Two elements sharing the same value at different indices count as distinct choices. If `|A|=n` and `|B|=m`, there are `n*m` total pairs.
 
-Ví dụ: A=[-1,0,0,2] và B=[0,1,1]. Tổng các hệ số theo s là:
+Example: `A=[-1,0,0,2]` and `B=[0,1,1]`. The counts by sum `s` are:
 
 | s | -1 | 0 | 1 | 2 | 3 |
 |---:|---:|---:|---:|---:|---:|
-| Số cặp | 1 | 4 | 4 | 1 | 2 |
+| Pair count | 1 | 4 | 4 | 1 | 2 |
 
-Kiểm tra 1+4+4+1+2=12=4*3. Giá trị s=0 có 4 cặp: từ -1+1 có 2 cặp và từ 0+0 có 2 cặp. Tích chập giúp xây **toàn bộ phân bố tổng** thay vì tính riêng từng s.
+Check: `1+4+4+1+2=12=4*3`. Sum `s=0` has 4 pairs: 2 pairs from `-1+1` and 2 pairs from `0+0`. Convolution builds the **entire sum distribution** at once instead of computing each `s` separately.
 
-## 2. Histogram, đa thức sinh và công thức tích chập
+## 2. Histograms, Generating Polynomials, and the Convolution Formula
 
-Đặt fA[x] là số lần giá trị x xuất hiện trong A; fB[y] tương tự. Số cặp có tổng s là:
+Let `fA[x]` be the frequency of value `x` in A, and similarly `fB[y]` in B. The number of pairs summing to `s` is:
 
-**C[s] = tổng theo mọi x của fA[x] * fB[s-x].**
+**C[s] = sum over all x of fA[x] * fB[s-x].**
 
-Bởi một cặp có tổng s và phần tử đầu bằng x thì phần tử thứ hai phải bằng s-x; có fA[x] cách chọn chỉ số đầu và fB[s-x] cách chọn chỉ số sau. Các nhóm theo x rời nhau, nên cộng lại cho đúng tổng số cặp.
+For a pair summing to `s` whose first element equals `x`, the second must equal `s-x`; there are `fA[x]` ways to pick the first index and `fB[s-x]` ways to pick the second. Groups for different `x` are disjoint, so summing gives the exact pair count.
 
-Nếu các giá trị không âm, viết đa thức sinh F_A(z)=sum fA[x]*z^x và F_B(z)=sum fB[y]*z^y. Hệ số của z^s trong tích F_A(z)*F_B(z) chính là C[s].
+When values are non-negative, write generating polynomials `F_A(z)=sum fA[x]*z^x` and `F_B(z)=sum fB[y]*z^y`. The coefficient of `z^s` in `F_A(z)*F_B(z)` is precisely `C[s]`.
 
-Trong thuật toán mảng, nếu a dài p, b dài q, tích chập tuyến tính c dài p+q-1:
+In array algorithms, if `a` has length p and `b` has length q, their linear convolution `c` has length `p+q-1`:
 
-**c[k] = sum a[i]*b[j] với i+j=k.**
+**c[k] = sum a[i]*b[j] with i+j=k.**
 
-Đây là phép nhân đa thức, **không phải nhân từng cặp phần tử cùng chỉ số**.
+This is polynomial multiplication, **not element-wise multiplication at matching indices**.
 
-### 2.1. Ví dụ nhân từng hệ số
+### 2.1. Coefficient-by-Coefficient Multiplication Example
 
-Histogram theo offset của A là [1,2,0,1], ứng với giá trị -1,0,1,2. Histogram của B là [1,2], ứng với 0,1. Nhân:
+The shifted histogram of A is `[1,2,0,1]` for values `-1,0,1,2`. The histogram of B is `[1,2]` for values `0,1`. Multiplying:
 
 ```text
 a=[1,2,0,1], b=[1,2]
@@ -43,133 +43,132 @@ c[3]=0*2+1*1=1
 c[4]=1*2=2
 ```
 
-Chỉ số kết quả k tương ứng tổng s = min(A)+min(B)+k. Ở ví dụ này offset bằng -1 nên c[1] ứng với tổng 0.
+Result index `k` corresponds to sum `s = min(A)+min(B)+k`. Here the offset is `-1`, so `c[1]` corresponds to sum `0`.
 
-### 2.2. Số âm và dịch gốc
+### 2.2. Negative Numbers and Origin Shifting
 
-Với minA=min(A), maxA=max(A), ta tạo mảng a[i] lưu tần suất của giá trị minA+i, i từ 0 tới maxA-minA. B tương tự. Kết quả c[k] ứng với tổng **minA+minB+k**. Tính offset/tổng bằng long để tránh tràn khi hai phần tử int có trị tuyệt đối lớn.
+With `minA=min(A)` and `maxA=max(A)`, create `a[i]` holding the frequency of `minA+i` for `i` from 0 to `maxA-minA`, and similarly for B. Result `c[k]` corresponds to sum **`minA+minB+k`**. Compute offsets and sums in `long` to avoid overflow when `int` elements have large magnitudes.
 
-Nhờ dịch gốc, không có chỉ số âm trong mảng. Nhưng nếu min=-10^9 và max=10^9, histogram đặc sẽ cực lớn dù chỉ có vài phần tử. Khi miền giá trị rộng và thưa nên dùng Map sparse; không cố cấp phát mảng hàng tỷ ô.
+Shifting avoids negative array indices. However, if `min=-10^9` and `max=10^9`, a dense histogram would be enormous despite having only a few elements. When the value span is huge and sparse, use a sparse `Map`; never allocate billion-element arrays.
 
-## 3. Ba kiểu đếm cặp không được đánh đồng
+## 3. Three Pair-Counting Variants You Must Not Conflate
 
-### 3.1. Cặp giữa hai dãy khác nhau
+### 3.1. Pairs Across Two Distinct Arrays
 
-Cross(A,B): (i,j) với i trong A, j trong B. Tích chập fA*fB là đáp án; tổng c[s]=|A|*|B|. Nếu A hoặc B rỗng, phân bố rỗng và tổng cặp bằng 0.
+`Cross(A,B)`: `(i,j)` with `i` in A and `j` in B. The convolution `fA*fB` is the direct answer; `sum c[s] = |A|*|B|`. If A or B is empty, the distribution is empty and the total pair count is 0.
 
-### 3.2. Cặp có thứ tự trong cùng một dãy
+### 3.2. Ordered Pairs Within a Single Array
 
-Với dãy X dài n, C=f*f đếm **tất cả cặp (i,j)**, bao gồm i=j và hai thứ tự (i,j), (j,i). Tổng mọi hệ số là n^2, không phải n(n-1)/2.
+For array X of length n, `C=f*f` counts **all pairs `(i,j)`**, including `i=j` and both orderings `(i,j)` and `(j,i)`. The sum of all coefficients is `n^2`, not `n(n-1)/2`.
 
-### 3.3. Cặp hai chỉ số phân biệt i<j
+### 3.3. Unordered Pairs of Distinct Indices `i<j`
 
-Đường chéo i=j đóng góp một lần tại tổng 2*X[i]. Gọi D[s] là số chỉ số i có 2*X[i]=s. Khi một giá trị v xuất hiện f[v] lần, **D[2*v]+=f[v]**, không phải cộng một lần duy nhất.
+The diagonal `i=j` contributes once at sum `2*X[i]`. Let `D[s]` be the count of indices `i` with `2*X[i]=s`. Whenever a value `v` appears `f[v]` times, **`D[2*v]+=f[v]`**, not just adding 1 once.
 
-Sau khi trừ D khỏi C, mỗi cặp hai chỉ số phân biệt vẫn xuất hiện theo hai thứ tự, nên:
+After subtracting D from C, every pair of distinct indices still appears twice (in both orders), so:
 
 **U[s] = (C[s] - D[s]) / 2**.
 
-U[s] đếm cặp i<j, và tổng U[s]=n(n-1)/2. Từng C[s]-D[s] **phải chẵn**, là bất biến hữu ích để phát hiện lỗi.
+`U[s]` counts pairs `i<j`, with total `sum U[s] = n(n-1)/2`. Every `C[s]-D[s]` **must be even**, providing a handy invariant to catch bugs.
 
-### 3.4. Ví dụ với phần tử trùng nhau
+### 3.4. Example with Duplicate Elements
 
-X=[1,1,2,3], histogram f=[2,1,1] ở các giá trị 1,2,3.
+`X=[1,1,2,3]`, histogram `f=[2,1,1]` at values `1,2,3`.
 
 ```text
-Tổng s                      2  3  4  5  6
-C=f*f (gồm i=j)            4  4  5  2  1
-D (chỉ các i=j)            2  0  1  0  1
+Sum s                       2  3  4  5  6
+C=f*f (includes i=j)        4  4  5  2  1
+D (only i=j)                2  0  1  0  1
 C-D                         2  4  4  2  0
-U=(C-D)/2                  1  2  2  1  0
+U=(C-D)/2                   1  2  2  1  0
 ```
 
-Phân bố i<j là {2=1, 3=2, 4=2, 5=1}, có đúng 6 cặp. Hai số 1 ở **hai chỉ số khác nhau** vẫn tạo cặp tổng 2. Đề yêu cầu **hai giá trị phân biệt** là bài toán khác với yêu cầu **hai chỉ số phân biệt**.
+The `i<j` distribution is `{2=1, 3=2, 4=2, 5=1}`, totaling 6 pairs. Two `1`s at **different indices** still form a valid pair summing to 2. Asking for **distinct values** is a different problem from asking for **distinct indices**.
 
-## 4. Phân bố tổng xác suất
+## 4. Sum Distributions of Random Variables
 
-Nếu hai biến ngẫu nhiên X,Y **độc lập** và nhận giá trị nguyên, với PMF pX[k]=P(X=k), pY[k]=P(Y=k), ta có:
+If two random variables X and Y are **independent** and integer-valued, with PMFs `pX[k]=P(X=k)` and `pY[k]=P(Y=k)`, then:
 
-P(X+Y=s)=sum pX[k]*pY[s-k].
+`P(X+Y=s)=sum pX[k]*pY[s-k].`
 
-Đây vẫn là tích chập, nhưng hệ số là xác suất thực, tổng toàn bộ hệ số phải bằng 1 nếu hai PMF hợp lệ. Ví dụ X có xác suất (0.5,0.5) cho 0,1; Y có xác suất (0.25,0.75):
+This is still convolution, except coefficients are real probabilities whose sum equals 1 for valid PMFs. For example, if X has probabilities `(0.5,0.5)` on `0,1` and Y has `(0.25,0.75)`:
 
 ```text
 P(X+Y=0)=0.125
 P(X+Y=1)=0.500
 P(X+Y=2)=0.375
-Tổng=1.000
+Total=1.000
 ```
 
-**Độc lập là điều kiện cần trong công thức này khi chỉ biết hai phân phối biên.** Nếu phụ thuộc, cần phân phối chung P(X=x,Y=y). NTT nguyên modulo số nguyên tố không trực tiếp tính xác suất thực; có thể dùng tích chập trực tiếp số thực hoặc FFT với kiểm soát sai số.
+**Independence is essential in this formula when only marginal distributions are known.** If X and Y are dependent, you need the joint distribution `P(X=x,Y=y)`. Modular integer NTT cannot directly compute real probabilities; use direct real convolution or error-bounded FFT instead.
 
-## 5. Tích chập trực tiếp O(p*q)
+## 5. Direct O(p*q) Convolution
 
 ```text
-c = mảng zero dài p+q-1
+c = zero array of length p+q-1
 for i=0..p-1:
     for j=0..q-1:
         c[i+j] += a[i]*b[j]
 ```
 
-Độ phức tạp thời gian O(p*q), bộ nhớ O(p+q) cho kết quả. Đây là thuật toán dễ chứng minh, không có sai số floating-point, phù hợp dữ liệu nhỏ và làm oracle cho biến đổi nhanh. Khi dùng long trong Java, Math.multiplyExact/Math.addExact giúp phát hiện tràn thay vì trả giá trị sai.
+Time complexity is `O(p*q)`, and output memory is `O(p+q)`. This algorithm is trivial to prove, has zero floating-point error, fits small inputs well, and serves as an oracle for fast transforms. Using `Math.multiplyExact`/`Math.addExact` on `long` in Java catches overflow instead of silently corrupting counts.
 
-Với nhiều truy vấn tổng s, xây sẵn c rồi trả lời mỗi truy vấn O(1). Nếu chỉ hỏi **một** tổng s, có thể dùng HashMap tần suất B và duyệt A, cộng freqB[s-A[i]] trong O(n+m) kỳ vọng, thường đơn giản hơn dựng toàn bộ tích chập.
+For many sum queries `s`, precomputing `c` answers each query in O(1). If only **one** target sum `s` is needed, a frequency `HashMap` over B plus one pass over A summing `freqB[s-A[i]]` runs in expected O(n+m), usually simpler than building the full convolution.
 
-## 6. NTT: tăng tốc nhưng phải chứng minh tính exact
+## 6. NTT: Accelerating Convolution While Proving Exactness
 
-**NTT** (Number Theoretic Transform) thực hiện biến đổi như FFT trong trường modulo một số nguyên tố. Sau biến đổi, nhân hệ số từng vị trí rồi biến đổi nghịch thu được tích chập **theo modulo P**.
+**NTT** (Number Theoretic Transform) performs an FFT-like transform in the finite field modulo a prime. Transforming, multiplying pointwise, and inverting produces the convolution **modulo P**.
 
-Mã chọn **P=998244353**, căn nguyên thủy 3, hỗ trợ độ dài biến đổi N lũy thừa 2 với N<=2^23. Để tính **linear convolution** từ hai mảng dài p và q, phải zero-pad đến N>=p+q-1; nếu thiếu padding sẽ tính cyclic convolution và trộn nhầm các tổng.
+The code picks **`P=998244353`**, primitive root 3, supporting power-of-2 transform lengths `N<=2^23`. To compute **linear convolution** of arrays of lengths `p` and `q`, zero-pad to `N>=p+q-1`; insufficient padding computes cyclic convolution and mixes unrelated sums.
 
-Các bước: (1) sao chép/pad a,b; (2) NTT thuận; (3) nhân từng hệ số modulo P; (4) NTT nghịch và chuẩn hóa bằng nghịch đảo N modulo P; (5) lấy p+q-1 hệ số đầu.
+Steps: (1) copy/pad `a,b`; (2) forward NTT; (3) pointwise multiply modulo P; (4) inverse NTT and scale by `N^{-1} mod P`; (5) slice the first `p+q-1` coefficients.
 
-### 6.1. Một môđun không mặc định cho số đếm nguyên chính xác
+### 6.1. One Modulus Does Not Automatically Yield Exact Counts
 
-Nếu hệ số đúng bằng P+7, NTT một môđun chỉ trả 7. Vì vậy **không** được dùng số dư như số đếm thật khi chưa có cận.
+If a true count equals `P+7`, single-modulus NTT returns `7`. Therefore **never** treat residues as exact counts without a bound.
 
-Với hai histogram không âm, mọi hệ số đều <= totalA*totalB = |A|*|B|. Điều kiện đủ **|A|*|B| < P** chứng minh mọi hệ số trong [0,P-1] và do đó khôi phục exact bằng một môđun. Điều kiện này bảo thủ nhưng đơn giản và an toàn.
+For two non-negative histograms, every count is `<= totalA*totalB = |A|*|B|`. The sufficient condition **`|A|*|B| < P`** guarantees every coefficient lies in `[0,P-1]` and is thus recovered exactly by a single modulus. This bound is conservative, simple, and safe.
 
-Trong mã, convolveNTTExact từ chối trường hợp thiếu cận hoặc độ dài N không hợp lệ. convolveExact dùng NTT chỉ khi an toàn; nếu không, fallback tích chập trực tiếp với long chính xác (có thể chậm). Muốn cả tốc độ và exact với hệ số rất lớn, có thể dùng **nhiều NTT primes + CRT** khi tích môđun lớn hơn cận hệ số, hoặc cách tính nguyên lớn thích hợp.
+In the code, `convolveNTTExact` rejects inputs lacking this bound or exceeding valid N. `convolveExact` uses NTT only when certified safe, falling back to exact `long` direct convolution otherwise (which can be slower). To combine speed and exactness for huge counts, use **multiple NTT primes + CRT** with a modulus product exceeding the bound, or suitable arbitrary-precision arithmetic.
 
-### 6.2. Phép nhân modulo và kiểu long
+### 6.2. Modular Multiplication and `long`
 
-Hai số dư <998244353 nên tích của chúng <10^18, nhỏ hơn Long.MAX_VALUE (~9.22*10^18); tính long rồi % P an toàn. Điều này chỉ chứng minh **không tràn phép nhân số dư**, không chứng minh mọi hệ số thật nhỏ hơn P.
+Both residues are `<998244353`, so their product is `<10^18 < Long.MAX_VALUE (~9.22*10^18)`; `long` multiplication before `% P` is safe. Note this proves only that **residue products do not overflow**, not that true counts stay below P.
 
-### 6.3. Độ phức tạp
+### 6.3. Complexity
 
-Với histograms dài p, q và N là lũy thừa hai ít nhất p+q-1: NTT O(N log N) thời gian, O(N) bộ nhớ; schoolbook O(p*q) thời gian, O(p+q) bộ nhớ. Thời gian dựng histogram O(|A|+|B|+p+q). Nếu cần fallback schoolbook khi totalPairs>=P, không được quảng cáo toàn bộ thuật toán này là O(N log N) trong mọi trường hợp.
+For histograms of lengths `p, q` and power-of-2 `N>=p+q-1`: NTT takes `O(N log N)` time and `O(N)` memory; schoolbook takes `O(p*q)` time and `O(p+q)` memory. Building histograms takes `O(|A|+|B|+p+q)`. If falling back to schoolbook when `totalPairs>=P`, do not claim the overall method runs in `O(N log N)` for all inputs.
 
-## 7. Chọn thuật toán theo miền giá trị
+## 7. Choosing an Algorithm Based on Value Domain
 
-**Dense histogram:** phù hợp với dải giá trị hẹp, kể cả có số âm; nhanh cho nhiều truy vấn tổng.
+**Dense histogram:** suitable for narrow value ranges, even with negatives; fast for many sum queries.
 
-**Sparse Map:** khi có ít giá trị phân biệt nhưng khoảng cách rất xa, dùng Map<Long,Long> tần suất, nhân trên các cặp khóa phân biệt O(uA*uB) rồi cộng vào Map tổng. Không cần cấp phát đến max-min+1.
+**Sparse Map:** when distinct values are few yet spread far apart, store frequencies in `Map<Long,Long>` and multiply distinct key pairs in `O(uA*uB)` into an output map, avoiding allocation of `max-min+1`.
 
-**HashMap hai-sum:** phù hợp khi chỉ hỏi một tổng đích, không cần toàn bộ phân bố.
+**Two-sum HashMap:** best when querying a single target sum instead of the full distribution.
 
-**FFT thực:** hỗ trợ hệ số thực nhưng có sai số floating-point; nếu cần đếm chính xác số nguyên lớn, cân nhắc NTT+CRT hoặc schoolbook/BigInteger.
+**Real FFT:** handles floating-point weights with roundoff error; for large exact integer counts, prefer NTT+CRT or schoolbook/`BigInteger`.
 
-**NTT modulo:** tuyệt đối phân biệt **đếm modulo P** với **đếm exact**. Với phép tính trên tần suất không âm, cận tổng số cặp là cách dễ kiểm tra exact.
+**Modular NTT:** strictly distinguish **modulo-P counts** from **exact counts**. For non-negative frequency arrays, bounding total pairs makes exactness easy to verify.
 
-## 8. Hợp đồng của chương trình
+## 8. Program Contract
 
-Chương trình Java 17 bên dưới nhận các dãy int, lưu các tổng dưới dạng long và các tần suất/số cặp dạng long. Histogram đặc giới hạn **dải max-min+1<=100000** để tránh hết bộ nhớ. Nếu dữ liệu thưa quá rộng, ném IllegalArgumentException với hướng dẫn dùng sparse counting; đây là chính sách demo, không phải hạn chế của tích chập về mặt toán học.
+The Java 17 program below accepts `int[]` arrays, stores sums as `long`, and stores frequencies/pair counts as `long`. Dense histograms cap span at **`max-min+1<=100000`** to prevent out-of-memory errors. Wider sparse spans throw `IllegalArgumentException` advising sparse counting; this is a demo policy, not a mathematical limit of convolution.
 
 API:
 
-- cross(A,B) đếm cặp chỉ số giữa hai dãy;
-- orderedAll(X) đếm tất cả (i,j), kể cả self i=j;
-- unorderedDistinct(X) trả đếm i<j bằng trừ diagonal rồi chia hai;
-- Distribution.get(sum) truy vấn một tổng theo offset;
-- convolveNaive và convolveNTTExact hỗ trợ kiểm thử độc lập về nhân hệ số;
-- Oracle TreeMap duyệt trực tiếp các cặp **chỉ số gốc**, không dùng histogram.
+- `cross(A,B)` counts index pairs across two arrays;
+- `orderedAll(X)` counts all `(i,j)`, including self-pairs `i=j`;
+- `unorderedDistinct(X)` returns `i<j` counts by subtracting the diagonal and halving;
+- `Distribution.get(sum)` queries a single sum using the offset;
+- `convolveNaive` and `convolveNTTExact` enable independent verification of coefficient multiplication;
+- `TreeMap` oracle loops directly over **original array indices**, independent of histograms.
 
-Để kiểm thử độ chính xác NTT, bản demo sinh các histogram độ dài 128 có hệ số 0..3, tích số lần xuất hiện nhỏ hơn MOD; đối chiếu 180 lần NTT với schoolbook.
+To verify NTT accuracy, the demo generates length-128 histograms with entries in `0..3` whose frequency product stays below `MOD`, comparing 180 NTT runs against schoolbook.
 
+## 9. Complete Java 17+ — `PairSumConvolutionDemo`
 
-## 9. Java 17+ đầy đủ — PairSumConvolutionDemo
-
-Tạo tệp `PairSumConvolutionDemo.java`. Chương trình chạy trên JDK 17 trở lên, không cần thư viện ngoài.
+Create `PairSumConvolutionDemo.java`. Runs on JDK 17 or later with no external libraries.
 
 ```java
 import java.util.Arrays;
@@ -557,14 +556,14 @@ public final class PairSumConvolutionDemo {
 }
 ```
 
-Biên dịch và chạy trong JDK 17+:
+Compile and run on JDK 17+:
 
 ```bash
 javac -encoding UTF-8 PairSumConvolutionDemo.java
 java PairSumConvolutionDemo
 ```
 
-**Đầu ra chuẩn:**
+**Expected stdout:**
 
 ```text
 Cross A x B: {-1=1, 0=4, 1=4, 2=1, 3=2}
@@ -580,124 +579,123 @@ Brute random unordered: 2500 PASS
 NTT exact vs naive: 180 PASS
 ```
 
+## 10. Proof of Correctness
 
-## 10. Chứng minh tính đúng
+**Cross:** Every index pair `(i,j)` generates one value pair `x=A[i], y=B[j]` with `x+y=s`, contributing 1 to `fA[x]*fB[y]`. Conversely, `fA[x]*fB[y]` counts all ways to pick indices holding those values. Summing over `x+y=s` neither misses nor double-counts pairs. Hence the convolution coefficient equals the pair count.
 
-**Cross:** mỗi cặp chỉ số (i,j) tạo đúng một cặp giá trị x=A[i],y=B[j] với x+y=s; nó đóng góp đúng một trong fA[x]*fB[y]. Ngược lại, fA[x]*fB[y] liệt kê mọi cách chọn chỉ số có hai giá trị đó. Cộng theo x+y=s không bỏ sót và không đếm trùng. Vì vậy hệ số tích chập là số cặp.
+**Unordered `i<j`:** `f*f` counts all `n²` ordered pairs including self-pairs. The diagonal has `f[v]` pairs at each sum `2v`. Removing the diagonal leaves `n(n-1)` ordered pairs `i!=j`. Both `(i,j)` and `(j,i)` correspond to the same unordered pair with identical sum; halving gives exactly `n(n-1)/2` pairs `i<j`. Evenness of every coefficient after diagonal subtraction is a forced invariant.
 
-**Unordered i<j:** tích f*f đếm đủ n² cặp có thứ tự kể cả self. Đường chéo có đúng f[v] cặp tại mỗi tổng 2v. Loại đường chéo còn n(n-1) cặp ordered i!=j. Hai thứ tự (i,j),(j,i) tương ứng một tập hai chỉ số, cùng tổng; chia hai cho chính xác n(n-1)/2 cặp i<j. Tính chẵn của từng hệ số sau trừ diagonal là hệ quả bắt buộc.
+**Exact NTT:** NTT computes coefficients modulo `MOD`. Every histogram coefficient is non-negative and at most `totalA*totalB`. Whenever this bound is strictly below `MOD`, the modular residue equals the true integer count. When uncertified, the code refuses to treat residues as exact integers and falls back to overflow-checked direct multiplication.
 
-**NTT exact:** NTT tính hệ số theo modulo MOD. Mọi hệ số histogram đều không âm và không vượt totalA*totalB. Nếu bound này nhỏ hơn MOD, số dư modulo trùng hệ số nguyên thật. Nếu không chứng minh được, chương trình không dùng số dư làm đáp án nguyên; fallback sang phép nhân trực tiếp với kiểm tra tràn.
+## 11. Testing and Edge Cases
 
-## 11. Kiểm thử và các tình huống biên
+The `TreeMap<Long,Long>` oracle counts **original index pairs directly**, completely independent of histograms, convolution, and NTT. The program tests 2,500 random cross-array pairs and 2,500 random self-paired arrays covering negatives, zeros, duplicates, and empty arrays. NTT is separately cross-checked 180 times on 128-element histograms against schoolbook.
 
-Oracle TreeMap<Long,Long> đếm **trực tiếp các cặp chỉ số gốc**, độc lập với histogram, convolution và NTT. Chương trình kiểm 2.500 cặp dãy ngẫu nhiên và 2.500 dãy tự ghép, có số âm, số 0, giá trị trùng và mảng rỗng. NTT được thử riêng 180 lần trên hai histogram 128 hệ số, so exact với schoolbook.
-
-Những kiểm tra nên có:
+Cases to include:
 
 ```text
 A=[-1,0,0,2], B=[0,1,1] => {-1:1,0:4,1:4,2:1,3:2}
 X=[1,1,2,3], i<j        => {2:1,3:2,4:2,5:1}
 X=[1,1,2,3], all ordered => {2:4,3:4,4:5,5:2,6:1}
-A=[] hoặc B=[]          => không có cặp
-X=[] hoặc X=[7], i<j    => không có cặp
+A=[] or B=[]            => no pairs
+X=[] or X=[7], i<j      => no pairs
 A=[Integer.MAX_VALUE], B=[Integer.MAX_VALUE]
-  => tổng=4294967294 (long), có 1 cặp
+  => sum=4294967294 (long), 1 pair
 ```
 
-Độ dài mảng trả về là p+q-1 với hai histogram không rỗng. Khi một dãy rỗng, bản demo trả phân bố rỗng. Không đánh đồng kiểm thử với chứng minh: chứng minh ở mục 2,3,10 mới bảo đảm mọi đầu vào trong hợp đồng.
+Returned array length is `p+q-1` for two non-empty histograms. When an array is empty, the demo returns an empty distribution. Never equate testing with proof: the proofs in Sections 2, 3, and 10 guarantee correctness for all inputs under the contract.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ tính giá trị phân biệt, bỏ tần suất | Thiếu cặp khi trùng | Nhân số lần xuất hiện |
-| Nhân a[i]*b[i] thay vì mọi i+j=k | Sai tích chập | Cộng đúng các hệ số |
-| Quên offset âm | Sai tổng tương ứng c[k] | minA+minB+k |
-| Cộng hai int rồi mới cast long | Tràn tổng | Cast trước khi cộng |
-| Dùng f*f trực tiếp cho i<j | Đếm i=j và hai thứ tự | Trừ diagonal, chia 2 |
-| Trừ 1 tại 2v khi v trùng nhiều lần | Loại thiếu self-pairs | Trừ f[v] |
-| Chia C[s] cho 2 trước khi trừ diagonal | Làm sai cặp tự ghép | (C-D)/2 |
-| Nhầm cặp chỉ số và cặp giá trị khác nhau | Sai yêu cầu | Đọc rõ i<j hay x!=y |
-| Histogram đặc trên miền rất thưa | Hết RAM | Sparse Map |
-| NTT không padding đủ | Tích chập vòng | N>=p+q-1 |
-| NTT một prime rồi xem kết quả modulo là exact | Sai khi hệ số >=MOD | Chứng minh bound hoặc CRT |
-| Dùng floating FFT và làm tròn không kiểm soát | Sai đếm nguyên lớn | NTT exact/CRT hoặc schoolbook |
-| Không kiểm tra tổng hệ số | Dễ bỏ qua lỗi tần suất | Cross=n*m; i<j=n(n-1)/2 |
-| Convolution xác suất khi X,Y phụ thuộc | PMF tổng sai | Dùng phân phối chung |
-| Chỉ test dãy dương không có duplicates | Bỏ sót lỗi diagonal/offset | Brute random theo chỉ số |
+| Counting only distinct values, ignoring frequencies | Misses pairs on duplicates | Multiply occurrence counts |
+| Multiplying `a[i]*b[i]` instead of `i+j=k` | Wrong convolution | Sum over `i+j=k` |
+| Forgetting negative offset | `c[k]` maps to wrong sum | `minA+minB+k` |
+| Adding two `int`s before casting to `long` | Sum overflow | Cast before adding |
+| Using `f*f` directly for `i<j` | Counts `i=j` and both orders | Subtract diagonal, divide by 2 |
+| Subtracting 1 at `2v` when `v` repeats | Under-subtracts self-pairs | Subtract `f[v]` |
+| Dividing `C[s]` by 2 before subtracting diagonal | Corrupts self-pair subtraction | `(C-D)/2` |
+| Confusing index pairs with distinct-value pairs | Violates problem requirement | Check `i<j` vs. `x!=y` |
+| Dense histogram over huge sparse range | Out of memory | Sparse `Map` |
+| Insufficient NTT padding | Circular convolution | `N>=p+q-1` |
+| Treating single-prime NTT residue as exact | Fails when counts `>=MOD` | Prove bound or use CRT |
+| Using floating-point FFT and uncontrolled rounding | Corrupts large integer counts | Exact NTT/CRT or schoolbook |
+| Skipping total-count invariant check | Hides frequency bugs | `Cross=n*m`; `i<j=n(n-1)/2` |
+| Convolving marginal PMFs when X,Y are dependent | Wrong sum PMF | Use joint distribution |
+| Testing only positive arrays without duplicates | Misses diagonal/offset bugs | Brute-force random index checks |
 
-## 13. Bài tập có đáp án
+## 13. Exercises with Answers
 
-**Bài 1.** A=[0,0], B=[1,1,1], có bao nhiêu cặp tổng 1? *Đáp án:* 6.
+**Exercise 1.** `A=[0,0]`, `B=[1,1,1]`, how many pairs sum to 1? *Answer:* 6.
 
-**Bài 2.** A=[-1,0,0,2], B=[0,1,1]. Phân bố tổng? *Đáp án:* {-1:1,0:4,1:4,2:1,3:2}.
+**Exercise 2.** `A=[-1,0,0,2]`, `B=[0,1,1]`. Sum distribution? *Answer:* `{-1:1,0:4,1:4,2:1,3:2}`.
 
-**Bài 3.** Vì sao c[k]=sum a[i]*b[k-i]? *Đáp án:* mỗi cặp chỉ số có tổng k có đúng một giá trị đầu i và giá trị sau k-i.
+**Exercise 3.** Why is `c[k]=sum a[i]*b[k-i]`? *Answer:* Every index pair summing to `k` is uniquely determined by first index `i` and second index `k-i`.
 
-**Bài 4.** Mảng tích chập tuyến tính độ dài bao nhiêu? *Đáp án:* p+q-1 khi p,q dương.
+**Exercise 4.** How long is the linear convolution array? *Answer:* `p+q-1` when `p,q` are positive.
 
-**Bài 5.** Cross hai dãy 5 phần tử có tổng số cặp bao nhiêu? *Đáp án:* 25.
+**Exercise 5.** Crossing two 5-element arrays gives how many total pairs? *Answer:* 25.
 
-**Bài 6.** Với X=[1,1,2,3], f*f tại tổng 4? *Đáp án:* 5 cặp ordered gồm self (2,2).
+**Exercise 6.** For `X=[1,1,2,3]`, what is `f*f` at sum 4? *Answer:* 5 ordered pairs including self-pair `(2,2)`.
 
-**Bài 7.** Với X ấy, số cặp i<j tổng 4? *Đáp án:* 2.
+**Exercise 7.** For the same `X`, how many `i<j` pairs sum to 4? *Answer:* 2.
 
-**Bài 8.** Vì sao trừ f[v] tại tổng 2v? *Đáp án:* vì có f[v] chỉ số tự ghép (i,i).
+**Exercise 8.** Why subtract `f[v]` at sum `2v`? *Answer:* Because there are `f[v]` self-pairs `(i,i)`.
 
-**Bài 9.** Công thức i<j? *Đáp án:* U[s]=(C[s]-D[s])/2.
+**Exercise 9.** Formula for `i<j`? *Answer:* `U[s]=(C[s]-D[s])/2`.
 
-**Bài 10.** Tổng số cặp i<j của n=10? *Đáp án:* 45.
+**Exercise 10.** Total `i<j` pairs for `n=10`? *Answer:* 45.
 
-**Bài 11.** Với X=[7] thì i<j có cặp nào? *Đáp án:* không.
+**Exercise 11.** For `X=[7]`, how many `i<j` pairs exist? *Answer:* None (0).
 
-**Bài 12.** Với A=[-3], B=[-4], tổng và offset? *Đáp án:* -7 và hệ số c[0]=1.
+**Exercise 12.** For `A=[-3]`, `B=[-4]`, what are the sum and offset? *Answer:* `-7` and coefficient `c[0]=1`.
 
-**Bài 13.** Vì sao tính tổng hai int bằng long? *Đáp án:* để không tràn ở phép cộng.
+**Exercise 13.** Why compute the sum of two `int`s as `long`? *Answer:* To avoid overflow during addition.
 
-**Bài 14.** Vì sao phải zero-pad NTT? *Đáp án:* để nhận linear convolution, không phải cyclic.
+**Exercise 14.** Why zero-pad for NTT? *Answer:* To get linear convolution instead of circular convolution.
 
-**Bài 15.** P=998244353 có vai trò gì? *Đáp án:* là prime thân thiện với NTT lũy thừa 2 đến 2^23, primitive root 3.
+**Exercise 15.** What role does `P=998244353` play? *Answer:* It is an NTT-friendly prime supporting power-of-2 lengths up to `2^23` with primitive root 3.
 
-**Bài 16.** Nếu số cặp tối đa là 1000, một NTT prime có exact không? *Đáp án:* có vì mọi hệ số <=1000<MOD.
+**Exercise 16.** If the maximum pair count is 1,000, is one NTT prime exact? *Answer:* Yes, since every count `<=1000<MOD`.
 
-**Bài 17.** Hệ số thật MOD+7, đầu ra NTT một prime? *Đáp án:* 7, không phải số nguyên exact.
+**Exercise 17.** If the true count is `MOD+7`, what does single-prime NTT output? *Answer:* `7`, not the exact integer.
 
-**Bài 18.** Làm gì nếu bound vượt MOD? *Đáp án:* nhiều prime+CRT có bound, hoặc tích chập nguyên exact.
+**Exercise 18.** What to do if the bound exceeds `MOD`? *Answer:* Multi-prime + CRT with bound, or exact integer convolution.
 
-**Bài 19.** Dữ liệu [-10^9,10^9], histogram đặc có phù hợp? *Đáp án:* không, dùng Map sparse.
+**Exercise 19.** For data in `[-10^9,10^9]`, is a dense histogram appropriate? *Answer:* No; use a sparse `Map`.
 
-**Bài 20.** Nếu chỉ hỏi một tổng, thuật toán thay thế? *Đáp án:* HashMap tần suất và lượt duyệt dãy.
+**Exercise 20.** If only one target sum is queried, what is an alternative algorithm? *Answer:* Frequency `HashMap` plus a single array scan.
 
-**Bài 21.** X,Y phụ thuộc, có tích chập PMF biên được không? *Đáp án:* không, cần joint PMF.
+**Exercise 21.** If X and Y are dependent, can you convolve their marginal PMFs? *Answer:* No; you need their joint PMF.
 
-**Bài 22.** Hai PMF [0.5,0.5] và [0.25,0.75], xác suất tổng 1? *Đáp án:* 0.5.
+**Exercise 22.** Two PMFs `[0.5,0.5]` and `[0.25,0.75]`: what is the probability of sum 1? *Answer:* `0.5`.
 
-**Bài 23.** Vì sao C-D chẵn từng hệ số? *Đáp án:* (i,j) và (j,i) là hai thứ tự của cùng tập chỉ số phân biệt.
+**Exercise 23.** Why is `C-D` even for every coefficient? *Answer:* `(i,j)` and `(j,i)` are the two orderings of the same distinct index set.
 
-**Bài 24.** Vì sao brute theo chỉ số làm oracle tốt? *Đáp án:* độc lập với histogram, offset, NTT và sửa đường chéo.
+**Exercise 24.** Why is index-level brute force a good oracle? *Answer:* It is independent of histograms, offsets, NTT, and diagonal subtraction.
 
-## 14. Checklist trước khi nộp
+## 14. Pre-Submission Checklist
 
-1. Đề hỏi cặp **chỉ số** hay **giá trị**, có thứ tự hay i<j?
-2. Có tính self-pair i=j không, và có phần tử trùng?
-3. Histogram đã nhân đúng tần suất các bản sao?
-4. Có dịch offset khi giá trị âm, và tổng được tính bằng long?
-5. Đã chọn dense histogram hay sparse Map theo span dữ liệu?
-6. Kết quả linear convolution có p+q-1 ô và NTT đủ padding?
-7. NTT được xem là modulo hay exact? Nếu exact, đã chứng minh bound?
-8. Khi i<j có trừ đúng diagonal f[v] tại 2v rồi chia 2?
-9. Đã kiểm tra tổng hệ số cross=n*m và i<j=n(n-1)/2?
-10. Có test mảng rỗng, một phần tử, âm, trùng và giới hạn int?
-11. Có đối chiếu với oracle duyệt chỉ số thay vì một bản NTT khác?
-12. Với xác suất, hai biến có độc lập và tổng PMF bằng 1?
+1. Does the problem ask for **index** pairs or **value** pairs, ordered or `i<j`?
+2. Are self-pairs `i=j` included, and can elements repeat?
+3. Does the histogram count duplicate occurrences accurately?
+4. Are negative values shifted by an offset, with sums computed in `long`?
+5. Did you pick dense histogram vs. sparse `Map` based on value span?
+6. Does linear convolution have `p+q-1` slots and sufficient NTT padding?
+7. Is NTT treated as modular or exact? If exact, is the bound proven?
+8. For `i<j`, did you subtract `f[v]` at `2v` before dividing by 2?
+9. Did you check total-pair invariants (`cross=n*m`, `i<j=n(n-1)/2`)?
+10. Have you tested empty arrays, singletons, negatives, duplicates, and `int` limits?
+11. Did you verify against an index-level brute-force oracle rather than another NTT?
+12. For probabilities, are the two variables independent and do PMFs sum to 1?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Cross:** C[s] = tổng theo x của fA[x]*fB[s-x].
+**Cross:** `C[s] = sum over x of fA[x]*fB[s-x]`.
 
-**Một dãy i<j:** U[s] = (C[s] - D[s])/2, C=f*f, D[2v]=f[v].
+**Single-array `i<j`:** `U[s] = (C[s] - D[s])/2`, `C=f*f`, `D[2v]=f[v]`.
 
-**NTT:** tăng tốc tích chập dày nhưng mặc định tính **modulo P**. Muốn đếm số nguyên chính xác phải chứng minh bound hoặc dùng CRT/phép nhân exact khác.
+**NTT:** accelerates dense convolution, yet computes **modulo P** by default. Obtaining exact integer counts requires proving a bound or using CRT/another exact multiplier.
 
-Chứng minh đúng từ các cặp chỉ số, không nhầm thứ tự, tự ghép hay số lần xuất hiện; sau đó lựa chọn thuật toán thích hợp theo **miền giá trị và số truy vấn**.
+Always derive correctness from index pairs without confusing order, self-pairs, or duplicate counts; then choose the algorithm suited to the **value domain and query pattern**.

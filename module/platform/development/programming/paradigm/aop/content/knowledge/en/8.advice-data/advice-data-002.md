@@ -1,47 +1,47 @@
-# Nhận tham số, đối tượng đích và đối tượng thực thi trong advice AOP
+# Receiving Arguments, Target Objects, and Executing Objects in AOP Advice
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), advice thường cần biết **lần thực thi nào đang diễn ra** và **những dữ liệu nào liên quan tới lần thực thi đó**. Ghi log, kiểm tra quyền, đo thời gian, theo dõi truy vết hay kiểm toán đều có thể cần đọc tham số của lời gọi, đối tượng nhận lời gọi và đối tượng đang thực thi mã ở vị trí được can thiệp.
+In **Aspect-Oriented Programming (AOP)**, advice often needs to know **which execution is taking place** and **what data is associated with that execution**. Logging, authorization checks, timing, distributed tracing, or auditing may all require reading the call's arguments, the object receiving the call, and the object executing the code at the intercepted location.
 
-Ba nguồn ngữ cảnh dễ nhầm nhất là:
+The three most easily confused sources of context are:
 
-1. **Arguments / args – tham số thực tế:** những giá trị được truyền vào một lời gọi, theo vị trí và kiểu tương ứng.
-2. **Target – đối tượng đích:** đối tượng mà thao tác hướng tới hoặc được gọi, nếu loại join point ấy có target.
-3. **This / executing object – đối tượng đang thực thi:** đối tượng của ngữ cảnh `this` tại vị trí chương trình đang chạy; ở một **method call join point** có thể là đối tượng phía bên gọi, không phải target.
+1. **Arguments / `args` – actual arguments:** the values passed into an invocation, in their corresponding positions and types.
+2. **Target – target object:** the object toward which the operation is directed or on which it is invoked, if that join point kind has a target.
+3. **This / executing object:** the object of the `this` context at the currently running program location; at a **method call join point**, this can be the object on the calling side rather than the target.
 
-**Đây không phải ba tên cho cùng một đối tượng.** Đặc biệt, ở điểm gọi `a.call(b)`, đối tượng `a` có thể là *receiver/target* của phương thức `call`, trong khi `b` chỉ là **tham số**; còn `this` trong mã phát sinh lời gọi có thể là một đối tượng thứ ba. Ở điểm **method execution** trong phương thức instance của đích, `this` thông thường gắn với chính đối tượng nhận việc thực thi.
+**These are not three names for the same object.** Specifically, at the call site `a.call(b)`, object `a` can be the *receiver/target* of the `call` method, while `b` is merely an **argument**; meanwhile, `this` inside the code issuing the call may be a third object. At a **method execution** point inside an instance method of the target, `this` normally refers to the object receiving the execution itself.
 
-Bài này trình bày cách nhận và ràng buộc ba loại dữ liệu trong advice, giải thích sự khác biệt theo **loại join point**, cách sử dụng khi chọn pointcut và những giới hạn của cơ chế AOP. Tên biểu thức cụ thể như `this`, `target`, `args` được dùng theo nghĩa khái niệm thường thấy trong các mô hình AOP có khả năng expose ngữ cảnh; **không phải mọi công cụ đều hỗ trợ cùng cú pháp hoặc cùng tập join point**.
+This lesson explains how to receive and bind these three kinds of data in advice, clarifies how they differ by **join point kind**, shows how they are used when selecting pointcuts, and outlines the limitations of AOP mechanisms. Specific expression names such as `this`, `target`, and `args` are used in the conceptual sense common to AOP models capable of exposing context; **not every tool supports the same syntax or the same set of join points**.
 
-## 1. Ngữ cảnh của join point: tại sao advice cần dữ liệu?
+## 1. Join Point Context: Why Does Advice Need Data?
 
-**Join point (điểm nối)** là một điểm xác định trong luồng thực thi mà mô hình AOP có thể can thiệp. **Pointcut** xác định điểm nào được chọn. **Advice** là hành vi thực thi tại điểm được chọn. **Context binding/exposure** cung cấp dữ liệu của một lần xuất hiện join point cho advice.
+A **join point** is a defined point in the execution flow where an AOP model can intercept. A **pointcut** determines which points are selected. An **advice** is the behavior executed at the selected points. **Context binding/exposure** supplies the data of a join point occurrence to the advice.
 
-Ví dụ nghiệp vụ:
+Business example:
 
 ~~~java
 receiptService.create("ORDER-7", 3);
 ~~~
 
-Đây là **một mảnh lời gọi**, giả định đã có đối tượng `receiptService` và phương thức `create`. Nếu advice ghi lại lần tạo biên nhận, nó có thể cần:
+This is **a call snippet**, assuming a `receiptService` object and a `create` method already exist. If an advice records receipt creation, it may need:
 
-- **Chữ ký/mô tả:** tên phương thức `create`, kiểu tham số được khai báo.
-- **Giá trị args:** `"ORDER-7"` và `3` ở chính lần gọi này.
-- **Target:** đối tượng thực sự nhận thao tác tạo biên nhận.
-- **Executing object / this:** đối tượng mà mã đang được thực thi tại điểm nối thuộc về nó, **nếu điểm đó có ngữ cảnh this**.
-- **Dữ liệu sau thực thi:** giá trị trả về hoặc ngoại lệ, chỉ khả dụng ở những thời điểm/loại advice phù hợp.
-- **Dữ liệu bổ sung:** correlation ID, identity đã xác thực hoặc transaction context nếu chương trình cung cấp qua một nguồn hợp lệ.
+- **Signature/description:** method name `create`, declared parameter types.
+- **Args values:** `"ORDER-7"` and `3` for this specific call.
+- **Target:** the object actually receiving the receipt-creation operation.
+- **Executing object / `this`:** the object to which the code executing at the join point belongs, **if that point has a `this` context**.
+- **Post-execution data:** return value or exception, available only at appropriate advice timing/kinds.
+- **Additional data:** correlation ID, authenticated identity, or transaction context if supplied by the program through a valid source.
 
-Advice không nên tự coi một đối số tên `userId` là danh tính đã xác thực. **Binding truyền dữ liệu, không tự xác minh độ tin cậy của dữ liệu.**
+An advice should not automatically treat an argument named `userId` as an authenticated identity. **Binding passes data; it does not automatically verify the trustworthiness of that data.**
 
-## 2. Bảng phân biệt: args, target và this
+## 2. Comparison Table: `args`, `target`, and `this`
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ ở một lời gọi method call | Lưu ý |
+| Component | Question to Answer | Example at a Method Call | Notes |
 | --- | --- | --- | --- |
-| **Arguments** | Lần này truyền những giá trị gì? | `"ORDER-7"`, `3` | Có thể rỗng, null, primitive được biểu diễn boxing |
-| **Target** | Đối tượng nào là đích nhận lời gọi? | `receiptService` | Có thể không tồn tại ở điểm tĩnh, constructor hoặc loại join point khác |
-| **This / executing object** | Đối tượng nào đang thực thi mã tại điểm nối? | `this` của phương thức bên gọi phát sinh `receiptService.create(...)` | Có thể khác target; ở static context không có instance this |
+| **Arguments** | What values are passed this time? | `"ORDER-7"`, `3` | Can be empty, null, or boxed primitives |
+| **Target** | Which object is the target receiving the call? | `receiptService` | May not exist at static points, constructors, or other join point kinds |
+| **This / executing object** | Which object is executing the code at the join point? | `this` of the caller method issuing `receiptService.create(...)` | Can differ from target; in static context there is no `this` instance |
 
-Nếu code là:
+If the code is:
 
 ~~~java
 class OrderController {
@@ -53,46 +53,46 @@ class OrderController {
 }
 ~~~
 
-Đây là **đoạn minh họa trong ngữ cảnh lớp**. Tại **method call join point** của `receiptService.create` phát sinh trong `confirm()`:
+This is an **illustrative snippet within a class context**. At the **method call join point** of `receiptService.create` issued inside `confirm()`:
 
-- **This** của mã bên gọi có thể là instance `OrderController`.
-- **Target** là instance nhận lời gọi `ReceiptService.create`.
-- **Args** là mã đơn `"ORDER-7"` và số lượng `3`.
+- **`this`** of the calling code can be the `OrderController` instance.
+- **`target`** is the instance receiving the `ReceiptService.create` call.
+- **`args`** are order code `"ORDER-7"` and quantity `3`.
 
-Nhưng tại **method execution join point** ở phần thân `ReceiptService.create`, nếu đó là phương thức instance thông thường, **this** đang chạy thân phương thức thường là đối tượng service đó; tức có thể trùng với đối tượng đích của execution. Sự phân biệt phải gắn với **loại join point**, không chỉ tên phương thức.
+However, at the **method execution join point** in the body of `ReceiptService.create`, if it is a normal instance method, **`this`** running the method body is normally that service object itself; that is, it can coincide with the execution's target object. The distinction must be tied to the **join point kind**, not just the method name.
 
-### 2.1 Đây là dữ liệu runtime chứ không chỉ chữ ký tĩnh
+### 2.1. This Is Runtime Data, Not Only a Static Signature
 
-Kiểu khai báo trong phương thức có thể là:
+The declared types in the method may be:
 
 ~~~java
 void create(CharSequence orderId, int copies);
 ~~~
 
-Hai lần gọi `create("A", 1)` và `create("B", 5)` có **cùng chữ ký tĩnh** nhưng giá trị args khác nhau. Nếu `ReceiptService` là interface, một biến khai báo kiểu interface có thể trỏ tới nhiều triển khai runtime khác nhau.
+Two calls `create("A", 1)` and `create("B", 5)` have the **same static signature** but different `args` values. If `ReceiptService` is an interface, a variable declared with the interface type can point to different runtime implementations.
 
-Vì vậy cần phân biệt:
+Therefore, distinguish between:
 
 - **Declared parameter types:** `CharSequence`, `int`.
-- **Actual argument values:** `"A"`, `1` hoặc `"B"`, `5`.
-- **Actual argument runtime classes:** ví dụ đối số chuỗi có thể là `String`; đối số null không có runtime class.
-- **Declared target type:** kiểu được dùng ở chữ ký hoặc tại call site.
-- **Target runtime type:** lớp đối tượng thật tại lần thực thi, nếu có target.
+- **Actual argument values:** `"A"`, `1` or `"B"`, `5`.
+- **Actual argument runtime classes:** for example, the string argument may be `String`; a null argument has no runtime class.
+- **Declared target type:** the type used in the signature or at the call site.
+- **Target runtime type:** the actual object class at execution time, if there is a target.
 
-Pointcut chọn theo chữ ký không đồng nghĩa pointcut chọn theo giá trị hay kiểu runtime của đối tượng.
+A pointcut selecting by signature does not equal a pointcut selecting by runtime value or runtime object type.
 
-## 3. Nhận tham số trong advice
+## 3. Receiving Arguments in Advice
 
-### 3.1 Các cách tiếp cận khái niệm
+### 3.1. Conceptual Approaches
 
-Một hệ thống AOP có thể cho advice nhận:
+An AOP system may allow advice to receive:
 
-1. **Toàn bộ danh sách đối số** dưới dạng mảng/sequence.
-2. **Một số đối số được bind theo vị trí, tên hoặc kiểu**, tùy cơ chế.
-3. **Thông tin chữ ký** như tên phương thức và kiểu được khai báo.
-4. **Ngữ cảnh kết quả/ngoại lệ** ở loại advice sau thực thi phù hợp.
+1. **The entire argument list** as an array/sequence.
+2. **Specific arguments bound by position, name, or type**, depending on the mechanism.
+3. **Signature information** such as method name and declared types.
+4. **Result/exception context** in appropriate post-execution advice kinds.
 
-Giả mã không gắn với một ngôn ngữ AOP cụ thể:
+Pseudocode not tied to a specific AOP language:
 
 ~~~text
 pointcut: execution of ReceiptService.create(...)
@@ -103,35 +103,35 @@ before advice:
     record("create", orderId, copies)
 ~~~
 
-Bộ chọn ở đây mô tả nơi chạy advice. Việc ràng buộc `args[0]` và `args[1]` giúp advice biết **giá trị của lần gọi đang xử lý**, không phải những giá trị cố định lúc khai báo pointcut.
+The selector here describes where the advice runs. Binding `args[0]` and `args[1]` lets the advice know the **values of the current invocation**, not fixed values from when the pointcut was declared.
 
-Nếu một mô hình AOP hỗ trợ mẫu kiểu động trên tham số, pointcut còn có thể dùng **kiểu runtime của args** để quyết định có khớp. Điều đó khác với binding dữ liệu cho advice: **đọc một đối số không tự động có nghĩa đã lọc theo đối số đó**.
+If an AOP model supports dynamic type patterns on parameters, the pointcut can also use **runtime types of `args`** to decide whether to match. That differs from binding data for advice: **reading an argument does not automatically mean filtering by that argument**.
 
-### 3.2 Không giả định args luôn có độ dài và thứ tự mong muốn
+### 3.2. Do Not Assume `args` Always Has the Expected Length and Order
 
-Nếu pointcut rộng chọn các overload khác nhau:
+If a broad pointcut selects different overloads:
 
 ~~~java
 void process(String id);
 void process(String id, int priority);
 ~~~
 
-Đây là mảnh khai báo. Với overload đầu, `args[1]` không tồn tại. Advice đọc chỉ số 1 mà không kiểm tra chữ ký/độ dài có thể ném lỗi. Phải chọn đúng signature hoặc kiểm tra đối số an toàn.
+These are declarative snippets. For the first overload, `args[1]` does not exist. An advice reading index 1 without checking the signature or length can throw an error. You must select the exact signature or inspect arguments safely.
 
-Ngoài ra:
+In addition:
 
-- Phương thức không tham số có danh sách args rỗng.
-- Tham số kiểu tham chiếu có thể là `null`.
-- Tham số primitive có thể hiện dưới dạng wrapper (`int` thành `Integer`) ở một API reflection/proxy.
-- Với varargs Java, phần `String...` thường là **một tham số mảng** ở chữ ký bytecode; đừng mặc định một phần tử vararg tương đương một mục độc lập trong mảng args của advice.
-- Generic bị **type erasure** có thể làm kiểu trong descriptor khác kiểu tổng quát nhìn từ nguồn.
-- Một số cơ chế cung cấp bản sao mảng đối số; thay đổi mảng ấy có được truyền sang lời gọi thật hay không **phụ thuộc hợp đồng của continuation/binding**.
+- Zero-parameter methods have an empty `args` list.
+- Reference-type parameters can be `null`.
+- Primitive parameters may appear in wrapper form (`int` as `Integer`) in reflection/proxy APIs.
+- With Java varargs, `String...` is typically **a single array parameter** in the bytecode signature; do not assume each vararg element corresponds to an independent slot in the advice's `args` array.
+- Generics undergoing **type erasure** can make descriptor types differ from source-level generic types.
+- Some mechanisms pass a copy of the argument array; whether mutating that array propagates to the real call **depends on the continuation/binding contract**.
 
-### 3.3 Đọc khác với sửa tham số
+### 3.3. Reading Differs from Modifying Arguments
 
-Một advice chỉ quan sát thường nên đọc args mà không chỉnh sửa. Để thay tham số trước khi tiếp tục, cần khả năng **around advice + proceed với đối số thay thế** nếu mô hình hỗ trợ, và phải bảo toàn hợp đồng về kiểu, thứ tự, tính hợp lệ và tác dụng phụ.
+An observation-only advice should generally read `args` without modifying them. To replace parameters before continuing, you need **around advice + proceed with replacement arguments** if supported by the model, and you must preserve contracts for types, order, validity, and side effects.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 around(context, proceed):
@@ -142,77 +142,77 @@ around(context, proceed):
     return proceed(original)
 ~~~
 
-**Không mặc định** việc sửa một `Object[]` trong handler hoặc context khiến lời gọi thật nhận đối số đã sửa. Cũng không mặc định mọi AOP runtime cho phép thay đối số hoặc gọi `proceed` nhiều lần. Đây là các tính năng cần xác minh.
+**Do not assume** modifying an `Object[]` inside a handler or context causes the real call to receive the modified arguments. Nor should you assume every AOP runtime allows replacing arguments or calling `proceed` multiple times. These are capabilities that must be verified.
 
-### 3.4 Tránh làm rò rỉ dữ liệu
+### 3.4. Avoid Data Leakage
 
-Truyền args cho advice logging là một ranh giới dữ liệu mới. Không tự in tất cả tham số hoặc `toString()` của đối tượng:
+Passing `args` to logging advice introduces a new data boundary. Do not blindly print all parameters or call `toString()` on objects:
 
-- Password, token, secret, thông tin thanh toán và dữ liệu cá nhân có thể bị lộ.
-- `toString()` có thể có tác dụng phụ, ném lỗi hoặc vô tình truy cập cấu trúc lớn/vòng lặp.
-- Các đối tượng mutable có thể thay đổi giữa thời điểm advice ghi nhận và thời điểm xử lý bất đồng bộ.
-- Nếu lưu tham chiếu tới args lâu hơn vòng đời lời gọi, cần cân nhắc quyền sở hữu, snapshot và dọn dẹp để tránh rò dữ liệu.
+- Passwords, tokens, secrets, payment details, and personal data can be exposed.
+- `toString()` may have side effects, throw exceptions, or inadvertently traverse large/cyclic structures.
+- Mutable objects may change between the time advice records them and when asynchronous processing runs.
+- If retaining references to `args` longer than the call's lifetime, consider ownership, snapshots, and cleanup to avoid data leaks.
 
-Một cách an toàn hơn là **chọn đúng các trường cần quan sát, che dữ liệu nhạy cảm, ghi mã tương quan và trạng thái**, thay vì ghi toàn bộ payload.
+A safer approach is to **pick only the fields needed for observation, redact sensitive data, and log correlation IDs and statuses**, rather than logging the entire payload.
 
-## 4. Target: đối tượng đích là ai?
+## 4. Target: Who Is the Target Object?
 
-**Target** của một method-call join point instance thường là đối tượng mà lời gọi hướng tới. Nhưng một chương trình có thể chứa nhiều đối tượng:
+The **target** of an instance method-call join point is typically the object toward which the call is directed. However, a program can involve multiple objects:
 
 ~~~java
 controller.submit(service, order);
 ~~~
 
-Ở lời gọi `submit`:
+At the `submit` call:
 
-- Target của **`submit`** là `controller`.
-- `service` và `order` là **arguments** của lời gọi `submit`, không phải target của `submit`.
-- Nếu bên trong `submit` có `service.save(order)`, thì ở lời gọi **`save`** target lại là `service`, args gồm `order`.
+- The target of **`submit`** is `controller`.
+- `service` and `order` are **arguments** of the `submit` call, not the target of `submit`.
+- If `submit` internally invokes `service.save(order)`, then at the **`save`** call the target is `service`, and `args` contains `order`.
 
-Việc một object xuất hiện trong danh sách tham số **không** biến nó thành target của cùng join point.
+An object appearing in the parameter list does **not** make it the target of that same join point.
 
-### 4.1 Target type tĩnh và type thực tế
+### 4.1. Static Target Type vs. Actual Type
 
 ~~~java
 Service service = new SpecialService();
 service.execute("A");
 ~~~
 
-Nếu `Service` là interface và `SpecialService` là một triển khai, **kiểu khai báo** của biến service là `Service`, nhưng **runtime class** của target là `SpecialService`.
+If `Service` is an interface and `SpecialService` is an implementation, the **declared type** of the `service` variable is `Service`, while the **runtime class** of the target is `SpecialService`.
 
-Một pointcut dựa trên kiểu khai báo của chữ ký có thể so khớp khác một pointcut kiểm tra target runtime. Nếu muốn chọn tất cả triển khai của interface, mẫu quan hệ subtype/instance (khi được hỗ trợ) có ý nghĩa khác điều kiện **đúng bằng một lớp**.
+A pointcut based on the signature's declared type may match differently from a pointcut checking the runtime target. If you want to select all implementations of an interface, a subtype/instance relation pattern (when supported) has a different meaning from an **exact class equality** condition.
 
-### 4.2 Proxy và decorator: “đối tượng nào là target?”
+### 4.2. Proxies and Decorators: "Which Object Is the Target?"
 
-Trong hệ thống có **proxy**, bên gọi có thể nắm một proxy, proxy chuyển tiếp tới object nghiệp vụ gốc. Lúc này cần phân biệt:
+In a system with **proxies**, the caller may hold a proxy that forwards to the original business object. At that point, distinguish between:
 
-- **Proxy/receiver tại biên:** object bên gọi thực sự gọi.
-- **Underlying target:** object nghiệp vụ mà lớp bọc chuyển tiếp tới.
-- **Method signature được handler nhận:** có thể được khai báo bởi interface.
-- **Đối tượng đang chạy thân phương thức nghiệp vụ:** instance cụ thể của lớp triển khai.
+- **Proxy/receiver at the boundary:** the object the caller actually invokes.
+- **Underlying target:** the business object to which the wrapper forwards.
+- **Method signature received by the handler:** may be declared by an interface.
+- **Object executing the business method body:** the concrete instance of the implementation class.
 
-Ở một **proxy invocation handler**, tham số `proxy` không nhất thiết là `target` gốc. Nếu advice muốn kiểm tra annotation hoặc kiểu của lớp nghiệp vụ, đọc `proxy.getClass()` có thể cho kết quả khác `target.getClass()`.
+In a **proxy invocation handler**, the `proxy` parameter is not necessarily the original `target`. If advice wants to inspect annotations or the class of the business implementation, reading `proxy.getClass()` can yield a different result from `target.getClass()`.
 
-Quan trọng hơn, **không có một quy tắc phổ quát** bắt mọi công cụ AOP gán từ “target” cho cùng đối tượng khi có nhiều lớp bọc. Phải đọc định nghĩa ngữ cảnh của loại join point và kỹ thuật weaving đang sử dụng.
+More importantly, **there is no universal rule** forcing every AOP tool to assign the word "target" to the same object when multiple wrappers exist. You must read the context definition for the specific join point kind and weaving technique in use.
 
-### 4.3 Target không phải lúc nào cũng tồn tại
+### 4.3. Target Does Not Always Exist
 
-Có thể có join point không gắn với một đối tượng instance cụ thể:
+A join point may not be tied to a specific instance object:
 
-- Phương thức `static`: không có receiver instance theo nghĩa lời gọi instance.
-- Một số điểm khởi tạo đối tượng: đối tượng có thể chưa tồn tại ở giai đoạn trước khi được tạo.
-- Một số sự kiện xử lý ngoại lệ hoặc truy cập tĩnh: ngữ cảnh target phụ thuộc mô hình.
-- Một số kỹ thuật weaving chỉ expose chữ ký và tham số, không có object target khả dụng.
+- `static` methods: there is no receiver instance in the instance-call sense.
+- Certain object initialization points: the object might not yet exist in phases prior to creation.
+- Certain exception-handling events or static accesses: target context depends on the model.
+- Some weaving techniques expose only signatures and parameters, with no target object available.
 
-Không được gọi `target.getClass()` khi target có thể là `null`. Việc `null` được diễn giải ra sao trong biểu thức pointcut còn phụ thuộc ngôn ngữ AOP cụ thể.
+Never call `target.getClass()` when `target` could be `null`. How `null` is interpreted in pointcut expressions also depends on the specific AOP language.
 
-## 5. This: đối tượng đang thực thi và sự khác nhau giữa call/execution
+## 5. `this`: The Executing Object and the Difference Between `call` and `execution`
 
-Trong Java, từ khóa `this` trong thân **phương thức instance** tham chiếu đối tượng đang thực thi phương thức ấy. Nhưng khi dùng ký hiệu `this` trong pointcut AOP, cần hỏi **điểm nối là call hay execution**.
+In Java, the `this` keyword inside an **instance method** body refers to the object executing that method. However, when using `this` in an AOP pointcut, you must ask **whether the join point is `call` or `execution`**.
 
-### 5.1 Tại method-call join point
+### 5.1. At a Method-Call Join Point
 
-Ví dụ:
+Example:
 
 ~~~java
 class Controller {
@@ -228,19 +228,19 @@ class Controller {
 }
 ~~~
 
-Đây là mã minh họa, giả sử `Service` được khai báo ở nơi khác.
+This is illustrative code, assuming `Service` is declared elsewhere.
 
-Tại vị trí gọi `service.execute("A")` **nằm trong** `Controller.submit()`:
+At the call site `service.execute("A")` **inside** `Controller.submit()`:
 
-- **This của mã đang thực thi tại chỗ gọi** là instance `Controller`.
-- **Target của lời gọi `execute`** là instance mà `service` tham chiếu.
-- **Args** chứa `"A"`.
+- **`this` of the code executing at the call site** is the `Controller` instance.
+- **`target` of the `execute` call** is the instance referenced by `service`.
+- **`args`** contains `"A"`.
 
-Nếu một mô hình AOP expose cả this và target tại method-call join point, hai giá trị này thường là **hai đối tượng khác nhau**. Đây là lý do tên “đối tượng thực thi” không được tự động đồng nhất với đối tượng “bị gọi”.
+If an AOP model exposes both `this` and `target` at a method-call join point, those two values are often **two different objects**. That is why the term "executing object" must not be automatically equated with the "called" object.
 
-### 5.2 Tại method-execution join point
+### 5.2. At a Method-Execution Join Point
 
-Khi phần thân `ServiceImpl.execute` chạy:
+When the body of `ServiceImpl.execute` runs:
 
 ~~~java
 class ServiceImpl implements Service {
@@ -251,40 +251,40 @@ class ServiceImpl implements Service {
 }
 ~~~
 
-Đây là mã minh họa, giả sử giao diện `Service` tồn tại.
+This is illustrative code, assuming the `Service` interface exists.
 
-Ở **execution của phương thức instance**, `this` của thân phương thức là đối tượng `ServiceImpl` đang thực thi. Target của execution, nếu mô hình hỗ trợ khái niệm ấy, thông thường cũng là đối tượng đang chạy thân phương thức. Trong trường hợp gọi qua proxy hoặc công cụ tạo mã, cách mô hình hóa `this` và `target` phải xem hợp đồng cụ thể; không suy từ một biến `proxy` trong handler ra mọi execution join point.
+At the **execution of an instance method**, `this` of the method body is the `ServiceImpl` object currently executing. The execution's target, if the model supports that concept, is normally also the object running the method body. When invoked through a proxy or code-generation tool, how `this` and `target` are modeled must be checked against the specific contract; do not extrapolate from a `proxy` variable in a handler to all execution join points.
 
-### 5.3 Tại static method và static context
+### 5.3. At Static Methods and Static Contexts
 
 ~~~java
 static void refreshAll() {
-    // Không có this của một instance ở thân phương thức static.
+    // There is no instance `this` in a static method body.
 }
 ~~~
 
-Vì không có `this` instance, điều kiện pointcut đòi một object executing-this có thể không khớp hoặc không hợp lệ cho điểm này, tùy mô hình. Đừng thay một `Class` object vào vị trí instance target mà không có định nghĩa rõ.
+Because there is no instance `this`, a pointcut condition requiring an executing-`this` object may fail to match or be invalid for this point, depending on the model. Do not substitute a `Class` object in place of an instance target without an explicit definition.
 
-### 5.4 Bảng đối chiếu
+### 5.4. Comparison Table
 
-| Loại điểm | This / executing object | Target | Args |
+| Point Kind | `this` / Executing Object | Target | Args |
 | --- | --- | --- | --- |
-| Gọi instance method từ thân instance method khác | Instance bên gọi tại vị trí phát sinh call | Instance nhận lời gọi | Đối số truyền cho lời gọi |
-| Thực thi thân instance method | Instance đang chạy thân phương thức | Thông thường chính instance đó, nếu được expose | Tham số của phần thực thi |
-| Gọi instance method từ static context | Không có caller-instance `this` | Instance nhận lời gọi | Đối số |
-| Gọi static method | Không có receiver instance theo nghĩa instance target | Tùy mô hình, thường không có instance target | Đối số của static method |
-| Proxy invocation handler | Không suy máy móc từ `proxy` | Object nghiệp vụ do handler giữ có thể khác proxy | Các đối số handler nhận |
+| Calling an instance method from another instance method body | Caller instance at the site issuing the call | Instance receiving the call | Arguments passed to the call |
+| Executing an instance method body | Instance running the method body | Normally the same instance, if exposed | Parameters of the execution |
+| Calling an instance method from a static context | No caller-instance `this` | Instance receiving the call | Arguments |
+| Calling a static method | No receiver instance in the instance-target sense | Model-dependent, usually no instance target | Arguments of the static method |
+| Proxy invocation handler | Do not mechanically infer from `proxy` | Business object held by the handler may differ from the proxy | Arguments received by the handler |
 
-Bảng mô tả **ngữ nghĩa khái niệm**. Không phải mọi nền tảng đều định nghĩa mỗi hàng thành một loại join point có thể weave advice.
+The table describes **conceptual semantics**. Not every platform defines every row as a join point kind that can have advice woven onto it.
 
-## 6. Context binding vào advice và quan hệ với pointcut
+## 6. Context Binding into Advice and Its Relationship to Pointcuts
 
-Có hai trách nhiệm độc lập:
+There are two independent responsibilities:
 
-1. **Pointcut selection:** quyết định **điểm/lần gọi nào** khớp.
-2. **Context binding:** quyết định **những giá trị nào** được truyền vào advice sau khi khớp.
+1. **Pointcut selection:** deciding **which point/call** matches.
+2. **Context binding:** deciding **which values** are passed into the advice after matching.
 
-Một số mô hình pointcut có thể vừa lọc theo kiểu runtime vừa bind dữ liệu. Giả mã:
+Some pointcut models can both filter by runtime type and bind data. Pseudocode:
 
 ~~~text
 structuralCondition = method execution of process(...)
@@ -298,23 +298,23 @@ pointcut = structuralCondition
 advice receives (target, amount, invocationInfo)
 ~~~
 
-Đây không phải cú pháp một thư viện; phần chọn xác định tập điểm chịu tác động, phần binding cung cấp thông tin cụ thể của mỗi lần thực thi.
+This is not a specific library syntax; the selection part determines the affected set of points, while the binding part supplies concrete information for each execution.
 
-Ví dụ một advice đo thời gian **không cần lọc theo giá trị** nhưng vẫn có thể bind tên phương thức để đặt tên metric. Ngược lại, một pointcut chỉ khớp tham số có kiểu runtime đặc biệt cần đánh giá điều kiện động nhưng không bắt buộc advice phải ghi nội dung của tham số đó.
+For example, a timing advice **does not need to filter by value**, yet can still bind the method name to name a metric. Conversely, a pointcut that only matches arguments of a particular runtime type needs to evaluate a dynamic condition without forcing the advice to log the contents of that argument.
 
-### 6.1 Khi nào nên chọn theo target, this hay args?
+### 6.1. When Should You Select by `target`, `this`, or `args`?
 
-- Muốn theo dõi **mọi thao tác trên một nhóm lớp đích**: nghĩ đến target và phạm vi cấu trúc tương ứng.
-- Muốn theo dõi **các điểm phát sinh từ một nhóm caller**: cân nhắc this ở loại **call** phù hợp; phải xác minh những call join point thực sự được hỗ trợ.
-- Muốn đo hoặc kiểm toán **theo dữ liệu yêu cầu**: dùng args hoặc context được bind, nhưng lọc/chuyển đổi an toàn.
-- Muốn áp dụng hành vi tại **phương thức được khai báo** ở interface hoặc lớp cụ thể: ưu tiên khái niệm chữ ký/declaring type; đừng thay bằng runtime type khi yêu cầu là tĩnh.
-- Muốn **kiểm soát quyền**: chọn tất cả điểm cần bảo vệ rồi kiểm tra danh tính đã được xác thực và tài nguyên trong policy; không chỉ chọn các lần đã có quyền khiến những lần không đủ quyền bỏ qua kiểm tra.
+- To observe **all operations on a group of target classes**: think of `target` and the corresponding structural scope.
+- To observe **points originating from a group of callers**: consider `this` at an appropriate **`call`** kind; verify which call join points are actually supported.
+- To measure or audit **by request data**: use `args` or bound context, while filtering/transforming safely.
+- To apply behavior at a **declared method** on a specific interface or class: prefer signature/declaring-type concepts; do not replace them with runtime types when the requirement is static.
+- For **authorization checks**: select all points needing protection, then check the authenticated identity and resource in policy; do not match only calls that are already authorized, which would let unauthorized calls skip the check.
 
-## 7. Ví dụ Java 17 chạy độc lập: proxy, target, caller và args
+## 7. Standalone Java 17 Example: Proxy, Target, Caller, and Args
 
-Để thấy rõ ranh giới, ví dụ dưới sử dụng **Java dynamic proxy**. Nó thể hiện cách một lớp chặn lời gọi **qua interface** nhận `Method`, target và args. Đây **không phải hệ thống AOP chung**: lớp proxy không tự expose `this` của caller, và các dòng quan sát caller được in trực tiếp trong phương thức bên gọi để làm rõ đối tượng đang thực thi ở call site.
+To make boundaries clear, the example below uses a **Java dynamic proxy**. It shows how an interception layer **via an interface** receives `Method`, target, and args. This **is not a general AOP system**: the proxy layer does not automatically expose the caller's `this`, and caller observation lines are printed directly inside the caller method to clarify the executing object at the call site.
 
-Lưu file `AdviceContextDemo.java`:
+Save the file `AdviceContextDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -391,14 +391,14 @@ public class AdviceContextDemo {
 }
 ~~~
 
-Chạy trên JDK 17+:
+Run on JDK 17+:
 
 ~~~bash
 javac AdviceContextDemo.java
 java AdviceContextDemo
 ~~~
 
-Stdout xác định của chương trình:
+Deterministic stdout of the program:
 
 ~~~text
 CALLER this=Caller
@@ -412,163 +412,163 @@ BODY this=TaskImpl id=beta attempts=1
 RESULT beta:1
 ~~~
 
-### 7.1 Đọc từng dòng
+### 7.1. Reading Line by Line
 
-**`CALLER this=Caller`**: trong thân `Caller.invoke`, `this` là instance của `Caller`. Đây là cách chương trình Java **tự in this tại call site**; dynamic proxy không tự nhận được object Caller qua một tham số `this` của handler.
+**`CALLER this=Caller`**: inside the body of `Caller.invoke`, `this` is the `Caller` instance. This is how the Java program **explicitly prints `this` at the call site**; a dynamic proxy does not automatically receive the `Caller` object via a `this` parameter of the handler.
 
-**`ADVICE methodDeclared=Task`**: handler nhận `Method` được khai báo tại interface `Task`. `Method.getDeclaringClass()` chỉ nói về khai báo của `Method`, không phải lớp runtime của target.
+**`ADVICE methodDeclared=Task`**: the handler receives the `Method` declared on the `Task` interface. `Method.getDeclaringClass()` only tells you about the declaration of `Method`, not the runtime class of the target.
 
-**`ADVICE target=TaskImpl proxyIsTarget=false`**: handler đang giữ object nghiệp vụ `TaskImpl`; biến `proxy` là object đại diện khác. Trong ví dụ này, `target` được xác định **tường minh bởi closure của handler**, không phải suy ra từ tên lớp proxy.
+**`ADVICE target=TaskImpl proxyIsTarget=false`**: the handler holds the business object `TaskImpl`; the `proxy` variable is a different representative object. In this example, `target` is identified **explicitly by the handler's closure**, not inferred from the proxy class name.
 
-**`ADVICE args=alpha,2`**: tham số đúng của lần gọi qua proxy gồm chuỗi `alpha` và số nguyên `2`. Vì Reflection/Proxy biểu diễn primitive qua wrapper trong `Object[]`, giá trị 2 tương ứng `Integer` tại đây.
+**`ADVICE args=alpha,2`**: the exact arguments of the proxy call consist of the string `"alpha"` and integer `2`. Because Reflection/Proxy represents primitives via wrappers inside `Object[]`, the value 2 corresponds to an `Integer` here.
 
-**`BODY this=TaskImpl...`**: khi `TaskImpl.run` thực thi, `this` của thân phương thức chính là object `TaskImpl`.
+**`BODY this=TaskImpl...`**: when `TaskImpl.run` executes, `this` of the method body is the `TaskImpl` object itself.
 
-**Nhánh `DIRECT`**: lời gọi trực tiếp `original.run` không đi qua proxy, nên không có dòng `ADVICE`; điều đó minh họa **độ bao phủ của cơ chế can thiệp**, không nói rằng lời gọi trực tiếp không có arguments hoặc target.
+**`DIRECT` branch**: the direct call `original.run` does not pass through the proxy, so there are no `ADVICE` lines; that illustrates the **coverage of the interception mechanism**, not that direct calls lack arguments or a target.
 
-Ví dụ này không xác định syntax cho các pointcut `this`/`target`/`args` của mọi mô hình AOP. Nó chỉ minh họa ba dạng thông tin bằng chương trình Java chạy được.
+This example does not define syntax for `this`/`target`/`args` pointcuts across all AOP models. It simply illustrates the three forms of information using a runnable Java program.
 
-### 7.2 Điều gì thay đổi khi có nhiều proxy?
+### 7.2. What Changes When There Are Multiple Proxies?
 
-Nếu một proxy bao ngoài proxy khác, “object nhận lời gọi” ở mỗi biên có thể là một proxy khác nhau. Một advice bên ngoài có thể biết loại runtime của proxy kế tiếp; một advice ở gần nghiệp vụ hơn có thể biết target gốc. **Không có một object target phổ quát độc lập với vị trí can thiệp**.
+If one proxy wraps another proxy, the "object receiving the call" at each boundary can be a different proxy. An outer advice may see the runtime type of the next proxy; an advice closer to the business logic may see the original target. **There is no single universal target object independent of interception position.**
 
-Vì thế khi test, cần ghi rõ:
+Therefore, when testing, specify clearly:
 
-- Điểm gọi nào đã được instrument?
-- `this` thuộc đoạn mã nào?
-- `target` trong hợp đồng công cụ chỉ đối tượng nhận ở biên nào?
-- `args` là tham số trước hay sau khi một advice bên ngoài đã biến đổi chúng?
-- Khi chuyển tiếp, giá trị trả về và ngoại lệ có được giữ đúng hợp đồng hay không?
+- Which call point was instrumented?
+- Which code block does `this` belong to?
+- Which boundary's receiver does `target` refer to in the tool's contract?
+- Are `args` the parameters before or after an outer advice transformed them?
+- When forwarding, are return values and exceptions preserved according to contract?
 
-## 8. Nhận ngữ cảnh ở before, after và around advice
+## 8. Receiving Context in Before, After, and Around Advice
 
-Không phải mọi dữ liệu có thể đọc tại mọi thời điểm.
+Not all data can be read at every moment.
 
-| Dạng advice | Dữ liệu có thể cần | Dữ liệu/chức năng cần lưu ý |
+| Advice Form | Data That May Be Needed | Data/Capabilities to Watch Out For |
 | --- | --- | --- |
-| Before | Method signature, target/this, args trước thực thi | Chưa có kết quả của lần thực thi |
-| After returning | Dữ liệu join point và kết quả thành công nếu cơ chế expose | Không chạy trên nhánh lỗi theo nghĩa after-success |
-| After throwing | Dữ liệu join point và ngoại lệ nếu được expose | Không có kết quả thành công; phải truyền tiếp lỗi khi cần |
-| After / finally | Dữ liệu chung và trạng thái hoàn thành phù hợp | Có thể chạy khi thành công hoặc lỗi; cleanup phải an toàn |
-| Around | Context, args, tiếp tục `proceed`, kết quả hoặc ngoại lệ | Có thể chặn, biến đổi, gọi tiếp nhiều lần nếu được hỗ trợ |
+| Before | Method signature, `target`/`this`, `args` before execution | Return result of the execution does not exist yet |
+| After returning | Join point data and success result if exposed by the mechanism | Does not run on the error branch in the after-success sense |
+| After throwing | Join point data and exception if exposed | No success result; must propagate the error when required |
+| After / finally | Common data and appropriate completion status | Can run on both success and failure; cleanup must be safe |
+| Around | Context, `args`, `proceed` continuation, result or exception | May block, transform, or re-invoke multiple times if supported |
 
-**Around advice** thường có quyền tác động mạnh hơn: nó có thể chọn **không gọi tiếp** rồi trả giá trị cache hoặc ném lỗi. Khi đó một advice nằm bên trong có thể không được thực thi, và kết quả trả về có thể không xuất phát từ thân nghiệp vụ. Ngược lại, lời gọi `proceed()` có thể kích hoạt thêm các advice bên trong trước khi tới phương thức đích thật.
+**Around advice** generally has stronger influence: it can choose **not to proceed** and return a cached value or throw an error. In that case, an inner advice may never execute, and the returned result might not originate from the business body. Conversely, calling `proceed()` may trigger additional inner advice before reaching the real target method.
 
-Khi phân tích ngữ cảnh, hãy nhớ **object target được cung cấp bởi một API không chứng minh thân phương thức gốc đã chạy**; quanh advice khác có thể đã short-circuit.
+When analyzing context, remember that **a target object provided by an API does not prove the original method body actually ran**; another around advice may have short-circuited.
 
-## 9. Các trường hợp nâng cao dễ nhầm
+## 9. Tricky Edge Cases
 
-### 9.1 `this` trong advice không tự đồng nhất với `this` ở join point
+### 9.1. `this` Inside Advice Is Not Automatically `this` at the Join Point
 
-Bên trong **mã của aspect/advice**, `this` của ngôn ngữ Java (nếu advice là một instance method trong một object aspect) có thể trỏ tới **instance của aspect**. Nó không tự nhiên trở thành `this` của lớp nghiệp vụ.
+Inside **the code of an aspect/advice**, the Java language `this` (if the advice is an instance method on an aspect object) may point to the **aspect instance**. It does not naturally become `this` of the business class.
 
-Nếu ngôn ngữ pointcut có biểu thức expose **this của join point**, đó là **giá trị ngữ cảnh được bind** theo hợp đồng của AOP, khác với từ khóa `this` theo cú pháp bên trong thân Java của advice.
+If a pointcut language has an expression exposing **`this` of the join point**, that is a **bound context value** per the AOP contract, distinct from the syntactic `this` keyword inside the advice's Java body.
 
-### 9.2 Static method và không có receiver
+### 9.2. Static Methods and Having No Receiver
 
-Với `Math.abs(-3)` hoặc một phương thức static tự viết, không có receiver instance làm target giống lời gọi instance. Ngay cả khi có một `Class` object mô tả lớp chứa phương thức, nó **không tự là một target object của lời gọi static** theo cùng ý nghĩa.
+With `Math.abs(-3)` or a custom static method, there is no receiver instance as a target like an instance call. Even if there is a `Class` object describing the class containing the method, it **is not automatically a target object of the static call** in the same sense.
 
-### 9.3 Constructor và object initialization
+### 9.3. Constructors and Object Initialization
 
-Với constructor, câu hỏi “đối tượng đích tồn tại lúc nào” phụ thuộc giai đoạn: **trước khi tạo, đang khởi tạo, sau khởi tạo**. Một số mô hình AOP có join point constructor call/execution/initialization riêng. Không lấy quy tắc của method-execution instance thông thường áp dụng máy móc cho mọi giai đoạn khởi tạo.
+For constructors, the question "when does the target object exist?" depends on the phase: **before creation, during initialization, after initialization**. Some AOP models have separate constructor call/execution/initialization join points. Do not mechanically apply normal instance method-execution rules to every initialization phase.
 
-### 9.4 Generic, overload, bridge và phương thức sinh
+### 9.4. Generics, Overloads, Bridge Methods, and Synthetic Methods
 
-Một pointcut dựa trên chữ ký `process(String)` có thể khác pointcut chọn `process(Object)`. Với Java generics, compiler có thể tạo **bridge method** sau type erasure. Reflection có thể thấy cả bridge và phương thức chuyên biệt, nhưng **không thể suy** một bộ AOP sẽ expose hai execution join point hoặc luôn chạy advice hai lần.
+A pointcut based on the signature `process(String)` can differ from a pointcut selecting `process(Object)`. With Java generics, the compiler may generate a **bridge method** after type erasure. Reflection can see both the bridge and the specialized method, but **you cannot assume** an AOP engine will expose two execution join points or always run advice twice.
 
-Args runtime của `String` vẫn là giá trị chuỗi thực tế; thông tin kiểu generic như `List<String>` thường không tạo một runtime class riêng để match. Cần phân biệt **kiểu trong chữ ký**, **runtime class của đối số** và **danh mục join point của nền tảng**.
+Runtime `args` for `String` remain actual string values; generic type information like `List<String>` typically does not create a distinct runtime class for matching. Distinguish between **types in the signature**, **runtime classes of arguments**, and **the platform's join point catalog**.
 
-### 9.5 Self-invocation và đường gọi bỏ qua proxy
+### 9.5. Self-Invocation and Call Paths Bypassing Proxies
 
-Nếu một phương thức nghiệp vụ gọi một phương thức khác trên `this` bên trong object gốc, lời gọi đó **có thể không đi qua proxy ngoài**. Advice được cài ở proxy vì thế có thể bỏ lỡ lần gọi nội bộ. Nhưng với kỹ thuật weaving ở bytecode, điểm execution tương ứng có thể vẫn được quan sát.
+If a business method calls another method on `this` inside the original object, that call **may not pass through the outer proxy**. Advice installed on the proxy may therefore miss the internal call. With bytecode weaving techniques, however, the corresponding execution point may still be observed.
 
-Điều này nhấn mạnh rằng **ngữ cảnh đúng không thay thế phạm vi can thiệp đúng**. Có thể biết một target phù hợp mà vẫn không có advice nào chạy vì đường gọi không đi qua vị trí đã được instrument.
+This emphasizes that **correct context does not replace correct interception scope**. You may know the right target yet still see no advice run because the call path did not pass through an instrumented location.
 
-### 9.6 Control flow, thread và tác vụ bất đồng bộ
+### 9.6. Control Flow, Threads, and Asynchronous Tasks
 
-Một advice ở điểm đồng bộ có thể đọc target và args khi lời gọi còn sống. Nếu công việc tiếp tục trên thread hoặc task khác, không mặc định rằng các giá trị context gắn với luồng sẽ tự truyền sang đó. Cần quy định cách truyền correlation ID, danh tính và những dữ liệu được phép dùng qua ranh giới bất đồng bộ.
+An advice at a synchronous point can read `target` and `args` while the call is live. If work continues on another thread or task, do not assume thread-bound context values propagate there automatically. You must define how correlation IDs, identity, and permitted data are carried across asynchronous boundaries.
 
-Giữ lại một tham chiếu tới target hoặc args trong hàng đợi log có thể kéo dài vòng đời của object và làm lộ dữ liệu. Đối với hệ thống truy vết, nên chuyển dữ liệu sang một cấu trúc sự kiện tối thiểu, bất biến và được bảo vệ đúng phạm vi.
+Retaining a reference to `target` or `args` in a logging queue can extend object lifetimes and leak data. For tracing systems, convert data into a minimal, immutable, and properly scoped event structure.
 
-## 10. Bảo mật và tính đúng đắn khi dùng ngữ cảnh
+## 10. Security and Correctness When Using Context
 
-### 10.1 Target đúng không tự chứng minh quyền
+### 10.1. Having the Right Target Does Not Prove Authorization
 
-Kiểm tra `target instanceof SensitiveService` chỉ xác định loại đối tượng. Nó **không xác thực người dùng**, không xác định người ấy có quyền truy cập tài nguyên cụ thể và không ngăn đường gọi không nằm trong phạm vi advice.
+Checking `target instanceof SensitiveService` only identifies the object kind. It **does not authenticate the user**, does not determine whether they have permission to access a specific resource, and does not block call paths outside the advice scope.
 
-Đối với chính sách bắt buộc, cần chọn đủ điểm cần bảo vệ, kiểm tra chủ thể đã được xác thực và tài nguyên thực sự, chặn trước tác dụng phụ, đồng thời kiểm chứng mọi đường vào. Không nên đưa điều kiện “người dùng đã có quyền” vào pointcut rồi vô tình để lời gọi không có quyền **bỏ qua advice kiểm tra**.
+For mandatory policies, you must select all points needing protection, verify the authenticated principal and actual resource, block before side effects occur, and verify all entry paths. Do not place "user already has permission" inside the pointcut condition and accidentally allow unauthorized calls to **bypass the checking advice**.
 
-### 10.2 Arguments có thể bị sửa trong khi đang xử lý
+### 10.2. Arguments Can Be Mutated During Processing
 
-Nếu đối tượng tham số mutable được truyền chung qua các lớp, một advice có thể đọc trạng thái trước khi nghiệp vụ thay đổi hoặc sau khi advice khác đã thay đổi. Muốn log trạng thái như lúc yêu cầu đến, phải xác định thời điểm chụp snapshot và chiến lược sao chép phù hợp.
+If a mutable parameter object is passed across layers, one advice may read its state before business logic mutates it, or after another advice has changed it. To log state as it arrived with the request, determine when to take a snapshot and choose an appropriate copying strategy.
 
-`args.clone()` chỉ tạo **bản sao nông của mảng**. Nó không clone các object bên trong, không tự bảo vệ khỏi dữ liệu thay đổi và không giải quyết quyền truy cập.
+`args.clone()` creates only a **shallow copy of the array**. It does not clone objects inside, does not protect against mutating data, and does not solve access control.
 
-### 10.3 Lựa chọn trường dữ liệu an toàn
+### 10.3. Choosing Safe Data Fields
 
-Bản ghi log nên ưu tiên:
+Log records should prefer:
 
-- Tên thao tác hoặc chữ ký cần thiết.
-- Correlation ID/trace ID không nhạy cảm và được quản lý đúng.
-- Mã phân loại trạng thái thành công/lỗi.
-- Những tham số đã được whitelist, chuẩn hóa hoặc che giá trị nhạy cảm.
-- Chỉ danh tính đã xác thực từ nguồn tin cậy, với phạm vi retention phù hợp.
+- Required operation name or signature.
+- Non-sensitive, properly managed correlation ID / trace ID.
+- Success/error status classification codes.
+- Parameters that have been allowlisted, normalized, or masked for sensitive values.
+- Only authenticated identities from trusted sources, with an appropriate retention scope.
 
-Đừng để advice tự gọi `toString()` trên mọi target/args mà không kiểm soát. Đôi khi hành vi này đắt, đệ quy hoặc có tác dụng phụ.
+Do not let advice blindly call `toString()` on every `target`/`args`. Sometimes this behavior is expensive, recursive, or causes side effects.
 
-## 11. Kiểm thử binding và phạm vi pointcut
+## 11. Testing Bindings and Pointcut Scope
 
-Một ma trận kiểm thử tốt phải xác minh đồng thời **điểm được chọn** và **giá trị được bind**.
+A good test matrix must verify both **selected points** and **bound values**.
 
-| Trường hợp | Args | Target | This/executing object | Điều cần kiểm chứng |
+| Case | Args | Target | `this` / Executing Object | What to Verify |
 | --- | --- | --- | --- | --- |
-| Gọi instance method từ một instance khác | Đúng thứ tự và giá trị | Object nhận lời gọi | Object phía caller ở điểm call | Không đánh đồng caller với receiver |
-| Execution của instance method | Tham số của lần chạy | Object đang thực thi theo định nghĩa mô hình | Thường cùng object ở thân instance method | Phân biệt call/execution |
-| Gọi từ static context | Vẫn có args | Đích instance nếu là instance method | Không có caller `this` | Không giả định this khác null |
-| Static method | Args theo chữ ký | Không có instance target thông thường | Không có executing instance | Không gọi `getClass()` trên null |
-| Lời gọi qua proxy | Args do handler nhận | Proxy hay target gốc tùy ranh giới | Caller không tự xuất hiện trong handler | Phân biệt `proxy` và `target` |
-| Lời gọi trực tiếp object gốc | Có args và target | Object thật | Phụ thuộc điểm gọi | Proxy advice có thể không chạy |
-| Args chứa null | Một phần tử null | Target không đổi | Không liên quan | Không cố lấy runtime class của null |
-| Overload/generic | Chữ ký có thể khác | Phụ thuộc lời gọi | Phụ thuộc điểm | Bind đúng mảng args và kiểu |
-| Nhiều advice | Có thể đã bị biến đổi trước khi vào lớp trong | Mỗi lớp nhìn theo ranh giới | Phụ thuộc call/execution | Không mặc định tất cả thấy cùng context |
-| Chuyển sang task khác | Có thể phải truyền tường minh | Có thể chỉ truyền ID thay object | Thread context có thể đổi | Không rò dữ liệu hoặc giữ tham chiếu quá lâu |
+| Calling instance method from another instance | Exact order and values | Object receiving the call | Caller object at call point | Do not equate caller with receiver |
+| Execution of instance method | Parameters of the run | Executing object per model definition | Usually same object inside instance method body | Distinguish call/execution |
+| Calling from static context | Still has args | Target instance if instance method | No caller `this` | Do not assume `this` is non-null |
+| Static method | Args per signature | No normal instance target | No executing instance | Do not call `getClass()` on null |
+| Call via proxy | Args received by handler | Proxy or original target depending on boundary | Caller does not automatically appear in handler | Distinguish `proxy` and `target` |
+| Direct call on original object | Has args and target | Real object | Depends on call site | Proxy advice may not run |
+| Args containing null | One null element | Target unchanged | Unrelated | Do not try to get runtime class of null |
+| Overload/generic | Signature may differ | Depends on call | Depends on point | Bind correct `args` array and types |
+| Multiple advice | May already be transformed before inner layer | Each layer sees its boundary | Depends on call/execution | Do not assume all see identical context |
+| Handoff to another task | May need explicit passing | May pass only ID instead of object | Thread context may change | No data leaks or prolonged references |
 
-Khi dùng framework/công cụ AOP thực tế, nên kiểm tra riêng:
+When using an actual AOP framework/tool, test specifically:
 
-1. Nó hỗ trợ **call join point**, **execution join point** hay chỉ một loại?
-2. Nó định nghĩa `this`, `target`, `args` như thế nào ở mỗi loại?
-3. Chữ ký được bind là từ interface, lớp khai báo hay method thực thi?
-4. Có bind được **giá trị đối số** hay chỉ đọc metadata chữ ký?
-5. Có khả năng **thay đổi args** khi `proceed` không, và nếu có thì cách ánh xạ thế nào?
-6. Có điểm nào không có target hoặc this không?
-7. Proxy, self-invocation, bridge methods và async có làm thay phạm vi không?
-8. Advice có giữ nguyên kết quả, ngoại lệ và các bất biến nghiệp vụ không?
+1. Does it support **call join points**, **execution join points**, or only one kind?
+2. How does it define `this`, `target`, and `args` for each kind?
+3. Is the bound signature taken from the interface, declaring class, or executing method?
+4. Can it bind **argument values**, or only read signature metadata?
+5. Can it **replace `args`** on `proceed`, and if so, how is the mapping handled?
+6. Are there points with no `target` or no `this`?
+7. Do proxies, self-invocation, bridge methods, and async change the scope?
+8. Does advice preserve results, exceptions, and business invariants?
 
-## 12. Những lỗi hiểu sai phổ biến
+## 12. Common Misconceptions
 
-**Lỗi 1: Coi args là kiểu tham số được khai báo.** Args là giá trị thực tế của lần thực thi; chữ ký phương thức mô tả loại tham số tĩnh. Hai lời gọi cùng phương thức có args khác nhau.
+**Mistake 1: Treating `args` as declared parameter types.** `args` are the actual values of an execution; the method signature describes the static parameter types. Two calls to the same method can have different `args`.
 
-**Lỗi 2: Coi target là một tham số bất kỳ.** Một object có thể được truyền vào như tham số `service` nhưng target của lời gọi hiện tại lại là `controller`. Target chỉ xác định theo **join point đang xét**.
+**Mistake 2: Treating `target` as an arbitrary parameter.** An object may be passed in as a `service` parameter while the target of the current call is `controller`. `target` is determined solely by the **join point under consideration**.
 
-**Lỗi 3: Coi this và target luôn giống nhau.** Ở method call từ một instance khác, this có thể là caller và target là receiver. Ở method execution thông thường, chúng có thể trùng. Cần biết loại điểm.
+**Mistake 3: Assuming `this` and `target` are always identical.** At a method call from another instance, `this` may be the caller and `target` the receiver. At normal method execution, they may coincide. You must know the point kind.
 
-**Lỗi 4: Coi `this` trong thân advice là `this` của nghiệp vụ.** Từ khóa Java trong mã advice có thể trỏ tới aspect instance. Ngữ cảnh `this` của join point phải được expose/bind riêng.
+**Mistake 4: Treating `this` in the advice body as the business `this`.** The Java keyword inside advice code may refer to the aspect instance. The join point's `this` context must be exposed/bound explicitly.
 
-**Lỗi 5: Coi proxy chính là object nghiệp vụ.** Runtime class của proxy có thể khác target. Lớp `Method` do proxy cung cấp cũng có thể là interface.
+**Mistake 5: Treating the proxy as the business object itself.** The proxy's runtime class may differ from the target. The `Method` supplied by the proxy may also belong to the interface.
 
-**Lỗi 6: Cho rằng đủ args sẽ tự khớp pointcut.** Binding không đồng nghĩa selection. Pointcut cần điều kiện chọn rõ ràng, và cơ chế weaving phải thực sự quan sát được điểm.
+**Mistake 6: Assuming matching `args` automatically matches the pointcut.** Binding does not equal selection. A pointcut needs explicit selection conditions, and the weaving mechanism must actually observe the point.
 
-**Lỗi 7: Cho rằng static method có target object như instance method.** Lời gọi static không có receiver instance theo nghĩa thông thường.
+**Mistake 7: Assuming a static method has a target object like an instance method.** A static call has no receiver instance in the usual sense.
 
-**Lỗi 8: Cứ sửa mảng args là sửa được lời gọi thật.** Khả năng này phải được nền tảng định nghĩa; thay đổi bản sao mảng không tự thay đổi dữ liệu ở target.
+**Mistake 8: Assuming modifying the `args` array modifies the real invocation.** That capability must be defined by the platform; mutating a copied array does not automatically change data at the target.
 
-**Lỗi 9: In hết target và args để debug.** Có thể gây rò thông tin, log quá lớn, tác dụng phụ `toString()` và rò vòng đời object.
+**Mistake 9: Printing all of `target` and `args` for debugging.** This can cause information leaks, oversized logs, `toString()` side effects, and object lifetime leaks.
 
-**Lỗi 10: Thấy advice chạy qua proxy thì mọi đường gọi khác cũng chịu advice.** Direct call và self-invocation có thể đi ngoài proxy.
+**Mistake 10: Seeing advice run through a proxy and assuming all other call paths also receive advice.** Direct calls and self-invocations can bypass the proxy.
 
-## 13. Tình huống tự luyện
+## 13. Practice Scenarios
 
-Giả sử có:
+Suppose we have:
 
 ~~~java
 class Controller {
@@ -584,43 +584,43 @@ class Controller {
 }
 ~~~
 
-Đây là **mảnh minh họa**, giả định `Service` có phương thức instance `save(String)`.
+This is an **illustrative snippet**, assuming `Service` has an instance method `save(String)`.
 
-**Câu 1.** Tại điểm **call** của `service.save(id)`, this là gì?
+**Question 1.** At the **call** point of `service.save(id)`, what is `this`?
 
-**Đáp:** nếu đây là instance method call join point mà mô hình có expose this, nó là object `Controller` đang chạy `submit`.
+**Answer:** if this is an instance method call join point where the model exposes `this`, it is the `Controller` object running `submit`.
 
-**Câu 2.** Tại điểm **call**, target là gì?
+**Question 2.** At the **call** point, what is `target`?
 
-**Đáp:** object nhận lời gọi `save`, tức đối tượng mà `service` đang tham chiếu (có thể là proxy ở ranh giới bên gọi).
+**Answer:** the object receiving the `save` call, i.e., the object referenced by `service` (which may be a proxy at the caller boundary).
 
-**Câu 3.** Args gồm gì?
+**Question 3.** What does `args` contain?
 
-**Đáp:** giá trị hiện tại của biến `id` được truyền cho `save`, theo chữ ký của lời gọi.
+**Answer:** the current value of variable `id` passed to `save`, matching the call's signature.
 
-**Câu 4.** Tại **execution** của thân `ServiceImpl.save`, this là gì?
+**Question 4.** At the **execution** of the body of `ServiceImpl.save`, what is `this`?
 
-**Đáp:** object `ServiceImpl` đang thực thi thân instance method, nếu cơ chế expose điểm đó.
+**Answer:** the `ServiceImpl` object executing the instance method body, if the mechanism exposes that point.
 
-**Câu 5.** Nếu `id == null`, có lấy `id.getClass()` để match runtime type không?
+**Question 5.** If `id == null`, can we call `id.getClass()` to match the runtime type?
 
-**Đáp:** không; null không có lớp runtime. Có thể vẫn có thông tin declared type `String` trong chữ ký.
+**Answer:** no; `null` has no runtime class. You may still have the declared type information `String` in the signature.
 
-**Câu 6.** Nếu `service` trỏ tới proxy và handler giữ `ServiceImpl`, `proxy.getClass()` có chắc là `ServiceImpl.class` không?
+**Question 6.** If `service` points to a proxy and the handler holds `ServiceImpl`, is `proxy.getClass()` guaranteed to be `ServiceImpl.class`?
 
-**Đáp:** không. Đó là hai object khác nhau trong ví dụ proxy thông thường.
+**Answer:** no. Those are two distinct objects in a typical proxy setup.
 
-**Câu 7.** Nếu `ServiceImpl.save` gọi `this.audit(id)` ở thân phương thức, advice chỉ có ở proxy có chắc thấy lời gọi `audit` này không?
+**Question 7.** If `ServiceImpl.save` calls `this.audit(id)` in its method body, is advice present only on the proxy guaranteed to see this `audit` call?
 
-**Đáp:** không. Lời gọi nội bộ có thể không đi qua proxy. Cần kiểm tra cơ chế can thiệp thực tế.
+**Answer:** no. Internal self-calls may not pass through the proxy. You must inspect the actual interception mechanism.
 
-## 14. Tổng kết
+## 14. Summary
 
-Để nhận đúng dữ liệu trong advice, hãy luôn trả lời **bốn câu hỏi**:
+To receive the right data in advice, always answer **four questions**:
 
-1. **Đang ở loại join point nào?** `call`, `execution` hay một loại khác mà mô hình hỗ trợ?
-2. **Args thuộc lời gọi nào?** Giá trị thực tế, thứ tự, nullability và loại dữ liệu của chính lần thực thi?
-3. **Target là object nào?** Receiver tại ranh giới nào, proxy hay target nghiệp vụ gốc?
-4. **This là object nào?** Đối tượng đang thực thi mã tại điểm nối, có thể là caller ở call join point hoặc object nghiệp vụ ở execution join point?
+1. **Which join point kind am I at?** `call`, `execution`, or another kind supported by the model?
+2. **Which invocation do the `args` belong to?** The actual values, order, nullability, and data types of this specific execution?
+3. **Which object is `target`?** The receiver at which boundary—proxy or original business target?
+4. **Which object is `this`?** The object executing the code at the join point—potentially the caller at a call join point or the business object at an execution join point?
 
-**Kết luận:** `args` trả lời **“truyền những gì?”**; `target` trả lời **“thao tác hướng tới object nào?”**; `this` trả lời **“mã của object nào đang được thực thi ở điểm này?”**. Khi advice phân biệt được ba nguồn ngữ cảnh, việc ghi log, truy vết, chọn pointcut và kiểm soát hành vi sẽ chính xác hơn, không bị nhầm lẫn giữa giao diện, proxy, đối tượng đích và bên gọi.
+**Conclusion:** `args` answers **"what was passed?"**; `target` answers **"which object is the operation directed toward?"**; `this` answers **"whose code is executing at this point?"**. When an advice distinguishes these three context sources, logging, tracing, pointcut selection, and behavioral control become accurate, without confusing interfaces, proxies, target objects, and callers.

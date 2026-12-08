@@ -1,153 +1,153 @@
-# Lỗi có thể dự kiến, ngoại lệ và lựa chọn cách biểu diễn thất bại
+# Expected Failures, Exceptions, and Choosing How to Represent Failure
 
-Một người học đăng ký khóa học nhưng lớp đã hết chỗ. Đó có phải lỗi chương trình? Một dịch vụ gửi yêu cầu qua mạng rồi hết thời gian chờ. Có nên thử lại? Một hàm chia hai số nhận mẫu số bằng 0. Nên trả `None`, trả một đối tượng `Result` hay ném ngoại lệ? Nếu ứng dụng bắt mọi ngoại lệ rồi chỉ in “Có lỗi xảy ra”, liệu vấn đề đã được xử lý?
+A learner tries to enroll in a course, but the class is full. Is that a program bug? A service sends a network request and times out. Should it retry? A function dividing two numbers receives a denominator of 0. Should it return `None`, return a `Result` object, or raise an exception? If an application catches every exception and merely prints "An error occurred," has the problem really been handled?
 
-**Không phải mọi thất bại đều có cùng ý nghĩa.** Hết chỗ là một kết quả nghiệp vụ hoàn toàn có thể xảy ra. Mất kết nối có thể là sự cố tạm thời. Truy cập chỉ số ngoài mảng có thể là lỗi lập trình. Mỗi tình huống yêu cầu một **hợp đồng xử lý** khác nhau: cách biểu diễn, mức nào chịu trách nhiệm khôi phục, thông tin nào cần giữ lại, và khi nào nên dừng.
+**Not every failure carries the same meaning.** A full class is a completely normal business outcome. A dropped connection may be a transient infrastructure fault. An out-of-bounds array index may be a programming bug. Each situation requires a different **handling contract**: how it is represented, which layer is responsible for recovery, what information must be preserved, and when to stop.
 
-Trong chương **Nền tảng lập trình** của mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**, bài học này kết nối luồng điều khiển, kiểu dữ liệu, tính đúng chương trình và độ phức tạp với các tình huống từ **hệ điều hành, mạng, API và cơ sở dữ liệu**. Python 3 được dùng làm ngôn ngữ minh họa, nhưng nguyên tắc thiết kế áp dụng rộng hơn.
+Within the **Programming Foundations** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module, this lesson connects control flow, data types, program correctness, and complexity to scenarios from **operating systems, networking, APIs, and databases**. Python 3 is used as the illustrative language, while the design principles apply more broadly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại **thất bại dự kiến**, vi phạm tiền điều kiện, lỗi lập trình và sự cố môi trường.
-2. Chọn giữa **giá trị trả về**, `None`, sentinel, mã trạng thái, `Result` và **ngoại lệ**.
-3. Dùng `try/except/else/finally` đúng phạm vi, giữ nguyên nhân và tránh nuốt lỗi.
-4. Thiết kế lỗi có cấu trúc, dễ kiểm thử và an toàn khi xuất qua API.
-5. Xác định khi nào **retry**, **rollback**, **báo người dùng**, **ghi log** hoặc **chuyển lỗi lên tầng cao hơn**.
-6. Viết và kiểm thử đường thất bại như một phần của **đặc tả**, không phải phần bổ sung vào phút cuối.
+1. Classify **expected failures**, precondition violations, programming bugs, and environmental incidents.
+2. Choose among **return values**, `None`, sentinels, status codes, `Result`, and **exceptions**.
+3. Use `try/except/else/finally` with narrow scope, preserving causes and avoiding swallowed errors.
+4. Design structured, testable errors that are safe to expose over APIs.
+5. Decide when to **retry**, **roll back**, **inform the user**, **log**, or **propagate upward**.
+6. Specify and test failure paths as part of the **specification**, not as an afterthought.
 
-## 1. Thất bại là một phần của đặc tả chương trình
+## 1. Failure Is Part of a Program's Specification
 
-Một hàm thường được giới thiệu theo đầu vào và giá trị trả về:
+A function is often introduced only by its inputs and return value:
 
 ~~~python
 def average(values: list[float]) -> float:
     return sum(values) / len(values)
 ~~~
 
-Hàm hoạt động với danh sách không rỗng gồm các số thích hợp. Nhưng với `[]`, mẫu số bằng 0 và Python ném `ZeroDivisionError`. Câu hỏi quan trọng là: **hàm đã có hợp đồng đầy đủ chưa?**
+The function works on non-empty lists of appropriate numbers. Yet on `[]`, the denominator is 0 and Python raises `ZeroDivisionError`. The key question is: **does the function have a complete contract yet?**
 
-Một hợp đồng thực tế nên nêu:
+A practical contract should state:
 
-- **Tiền điều kiện:** đầu vào nào được chấp nhận?
-- **Kết quả thành công:** trả kiểu gì, thỏa tính chất nào?
-- **Kết quả thất bại dự kiến:** ví dụ dữ liệu rỗng, không tìm thấy, hết quyền, hết chỗ.
-- **Lỗi bất thường:** trường hợp nào được phép lan truyền như ngoại lệ?
-- **Tác dụng phụ:** dữ liệu đã bị ghi, giao dịch đã commit hay tài nguyên đã được mở?
-- **Hành vi khi hủy/hết hạn:** có dừng, rollback, giải phóng tài nguyên và trả đúng trạng thái không?
+- **Preconditions:** which inputs are accepted?
+- **Success output:** what type is returned, and which properties hold?
+- **Expected failure outcomes:** e.g., empty data, not found, unauthorized, no capacity.
+- **Abnormal errors:** which cases may propagate as exceptions?
+- **Side effects:** was data written, a transaction committed, or a resource opened?
+- **Behavior on cancel/timeout:** does it stop, roll back, release resources, and report the right state?
 
-Ví dụ có thể quy định rõ:
+For example, you could specify explicitly:
 
-> `average(values)` chỉ chấp nhận danh sách không rỗng chứa số hữu hạn; trả trung bình số học. Nếu danh sách rỗng, báo lỗi đầu vào thay vì tự chọn giá trị trung bình bằng 0.
+> `average(values)` accepts only non-empty lists containing finite numbers; returns the arithmetic mean. If the list is empty, report an input error instead of defaulting the average to 0.
 
-Hoặc một API khác có thể định nghĩa: “Không có dữ liệu thì trả một kết quả `NO_DATA`.” Hai cách đều có thể đúng **nếu nhất quán với nhu cầu người gọi**.
+Or another API might define: "With no data, return a `NO_DATA` result." Both can be valid **if consistent with callers' needs**.
 
-### 1.1. “Có lỗi” và “không có kết quả” không đồng nghĩa
+### 1.1. "Error" and "No Result" Are Not the Same
 
-Hãy xem hàm tra cứu bài học:
+Consider a lesson lookup function:
 
 ~~~text
 find_lesson("L-101")
-    -> tìm thấy một bài học
-    -> không tồn tại bài học đó
-    -> không truy cập được cơ sở dữ liệu
-    -> dữ liệu nội bộ có cấu trúc không hợp lệ
+    -> found a lesson
+    -> lesson does not exist
+    -> cannot reach the database
+    -> internal data has invalid structure
 ~~~
 
-Các kết quả này không nên được gộp thành một giá trị rỗng duy nhất nếu người gọi cần phản ứng khác nhau. **Không tìm thấy** có thể là kết quả bình thường; **không truy cập được cơ sở dữ liệu** nghĩa là chưa biết bài học có tồn tại hay không.
+These outcomes should not be collapsed into a single empty value if callers must react differently. **Not found** can be a normal query outcome; **cannot reach database** means we do not yet know whether the lesson exists.
 
-Nếu gộp cả hai thành `None`, ứng dụng có thể báo sai “Bài học không tồn tại” trong khi nguyên nhân là cơ sở dữ liệu đang ngừng hoạt động.
+If both collapse to `None`, the app might wrongly tell users "Lesson does not exist" while the database is actually down.
 
-## 2. Phân loại lỗi theo nguyên nhân và khả năng xử lý
+## 2. Classifying Errors by Cause and Recoverability
 
-Một cách phân loại hữu ích:
+A helpful classification:
 
-| Nhóm | Ví dụ | Ý nghĩa | Hướng xử lý thường gặp |
+| Category | Example | Meaning | Typical handling |
 | --- | --- | --- | --- |
-| **Kết quả nghiệp vụ không thành công** | Lớp hết chỗ, học viên chưa đủ điều kiện | Điều kiện hợp lệ nhưng mục tiêu không đạt | Trả lý do có cấu trúc, cho người dùng lựa chọn. |
-| **Đầu vào không hợp lệ** | Mã sai định dạng, điểm ngoài \([0,100]\) | Vi phạm hợp đồng ở ranh giới đầu vào | Từ chối và trả thông tin sửa đầu vào. |
-| **Không tìm thấy** | ID bài học chưa tồn tại | Có thể là kết quả tra cứu thông thường | `None`, `Option` hoặc lỗi `NOT_FOUND` tùy API. |
-| **Xung đột trạng thái** | Sửa bản ghi dựa trên version cũ | Dữ liệu đã thay đổi giữa hai thao tác | Trả `CONFLICT`, tải lại dữ liệu, có thể thử quy trình lại. |
-| **Sự cố tạm thời của hạ tầng** | Timeout, mất kết nối, service bận | Không nhất thiết do người dùng | Retry có giới hạn nếu an toàn; hoặc báo tạm thời chưa thực hiện được. |
-| **Hết tài nguyên** | Bộ nhớ/đĩa đầy, quá giới hạn file | Không thể tiếp tục với tài nguyên hiện tại | Dọn dẹp hoặc dừng an toàn, cảnh báo vận hành. |
-| **Lỗi lập trình / vi phạm bất biến** | Sai chỉ số, trạng thái “không thể xảy ra”, lỗi kiểu | Giả định nội bộ bị phá vỡ | Giữ dấu vết, sửa mã; tránh che giấu. |
+| **Unsuccessful business outcome** | Class full, prerequisites unmet | Valid conditions, yet business goal not achieved | Return structured reason; let user choose next step. |
+| **Invalid input** | Malformed ID, score outside \([0,100]\) | Contract violated at input boundary | Reject and return actionable details to fix input. |
+| **Not found** | Lesson ID does not exist | May be an ordinary lookup result | `None`, `Option`, or `NOT_FOUND` depending on API. |
+| **State conflict** | Updating record based on stale version | Data changed between two steps | Return `CONFLICT`, reload data, possibly retry workflow. |
+| **Transient infrastructure fault** | Timeout, connection drop, busy service | Not necessarily the user's fault | Bounded retry if safe; or report temporary unavailability. |
+| **Resource exhaustion** | Out of memory/disk, file descriptor limit | Cannot proceed with current resources | Clean up or stop safely, alert operations. |
+| **Programming bug / invariant violation** | Bad index, "impossible" state, type bug | Internal assumption broken | Preserve diagnostics, fix code; avoid hiding it. |
 
-Không tồn tại ranh giới tuyệt đối “lỗi dự kiến luôn trả giá trị, lỗi bất ngờ luôn ném ngoại lệ”. Một quy trình nghiệp vụ có thể dùng ngoại lệ riêng để biểu diễn kết quả dự kiến, và một thư viện có thể trả `Result` cho lỗi I/O. Quan trọng hơn là **hợp đồng phải rõ, người gọi có khả năng xử lý và không làm mất thông tin**.
+There is no absolute wall saying "expected errors always return values, unexpected errors always throw exceptions." A business workflow may use domain exceptions to represent expected outcomes, and a library may return `Result` for I/O errors. What matters is that **the contract is clear, callers can handle it, and information is not lost**.
 
-### 2.1. Đánh giá dự kiến theo vị trí trong hệ thống
+### 2.1. Assessing Expectedness by Layer in the System
 
-Với tầng giao diện người dùng, `InvalidPassword` là tình huống dự kiến cần báo người dùng. Với một hàm nội bộ đã được gọi sau khi xác thực thành công, nhận mật khẩu sai định dạng có thể là **vi phạm hợp đồng nội bộ**.
+For the UI layer, `InvalidPassword` is an expected outcome to display to the user. For an internal function called after authentication succeeded, receiving a malformed password may be an **internal contract violation**.
 
-Với một bộ xử lý tệp, “không có tệp” có thể là kết quả bình thường khi kiểm tra tùy chọn; nhưng lại là lỗi nghiêm trọng khi khởi động một dịch vụ mà tệp cấu hình bắt buộc phải tồn tại.
+For a file loader, "file missing" can be normal when checking optional settings, yet a critical error when starting a service whose config file is mandatory.
 
-Do đó, cần hỏi: **người gọi này có dự kiến và biết cách phản ứng với trạng thái đó không?**
+Therefore ask: **does this caller anticipate and know how to respond to that state?**
 
-### 2.2. Phân biệt nguyên nhân và chính sách
+### 2.2. Separating Cause from Policy
 
-“Mất kết nối mạng” là **nguyên nhân**. “Thử lại sau 2 giây” là **chính sách xử lý**. Không nên nhúng mọi quyết định chính sách vào một ngoại lệ cấp thấp.
+"Network connection lost" is a **cause**. "Retry after 2 seconds" is a **handling policy**. Do not hardcode policy decisions into a low-level exception.
 
-Ví dụ, `TimeoutError` không tự cho biết:
+For instance, `TimeoutError` alone does not tell you:
 
-- Thao tác có an toàn để thực hiện lại không?
-- Yêu cầu đã được server xử lý thành công nhưng phản hồi bị mất chưa?
-- Còn thời gian trước deadline không?
-- Đây là lần thử thứ mấy?
+- Is the operation safe to repeat?
+- Did the server already process the request while the response was lost?
+- Is there time remaining before the deadline?
+- Which retry attempt is this?
 
-Chính sách retry cần thêm ngữ cảnh ngoài **tên lỗi**.
+Retry policies require context beyond the **error name**.
 
-## 3. Thiết kế hợp đồng: thành công và thất bại được nhận biết ra sao?
+## 3. Designing Contracts: How Success and Failure Are Recognized
 
-Xét chức năng đăng ký khóa học. Một hợp đồng có thể biểu diễn:
+Consider course enrollment. A contract can be written as:
 
 ~~~text
 ENROLL(course_id, learner_id)
 
-Thành công:
-  enrollment_id của lần đăng ký đã được tạo.
+Success:
+  enrollment_id of the created enrollment.
 
-Thất bại dự kiến:
+Expected failures:
   COURSE_FULL
   PREREQUISITES_MISSING
   ALREADY_ENROLLED
   COURSE_CLOSED
 
-Thất bại hạ tầng:
+Infrastructure failures:
   DATABASE_UNAVAILABLE
   DEADLINE_EXCEEDED
 
-Vi phạm hợp đồng:
-  course_id/learner_id sai kiểu hoặc dữ liệu nội bộ sai bất biến.
+Contract violations:
+  mistyped course_id/learner_id or corrupted internal invariants.
 ~~~
 
-Thiết kế này giúp người gọi biết:
+This design tells callers:
 
-- Khi nào được hiển thị **“Khóa học đã đầy”**.
-- Khi nào nên **cho thử lại**.
-- Khi nào phải **báo lỗi hệ thống** thay vì giải thích sai thành lỗi người dùng.
+- When to display **"Course is full."**
+- When to **allow retries**.
+- When to **report a system error** instead of misreporting it as user error.
 
-### 3.1. Đảm bảo về tác dụng phụ
+### 3.1. Guarantees About Side Effects
 
-Nếu hàm trả lỗi, cần biết dữ liệu đã bị thay đổi hay chưa:
+When a function reports an error, callers need to know whether data changed:
 
-- **Không có thay đổi:** có thể thử hướng khác mà không cần hoàn tác.
-- **Có thay đổi một phần:** cần hoàn tác, đối soát hoặc tiếp tục bù trừ.
-- **Không rõ trạng thái:** ví dụ timeout sau khi gửi yêu cầu ghi, có thể thao tác ở server đã thành công.
+- **No changes:** safe to try an alternative without undoing anything.
+- **Partial changes:** must roll back, reconcile, or compensate.
+- **Unknown state:** e.g., timeout after sending a write request—the server operation may have succeeded.
 
-Một thiết kế tốt không mặc định **“nhận lỗi” = “không có gì đã xảy ra”**. Điều này đặc biệt quan trọng với giao dịch CSDL, thanh toán, cấp quyền và thông điệp phân tán.
+A sound design never assumes **"got an error" = "nothing happened."** This is vital for DB transactions, payments, permissions, and distributed messages.
 
-### 3.2. Bảo đảm dừng và hậu điều kiện
+### 3.2. Termination and Postconditions
 
-Trong chứng minh tính đúng chương trình, một hàm có thể:
+In correctness reasoning, a function can:
 
-- Trả kết quả thành công.
-- Trả kết quả thất bại được đặc tả.
-- Ném ngoại lệ theo hợp đồng.
-- Không dừng nếu mắc trong vòng lặp chờ không giới hạn.
+- Return a success result.
+- Return a specified failure outcome.
+- Raise an exception per contract.
+- Fail to terminate if stuck waiting indefinitely.
 
-**Chỉ xử lý được ngoại lệ sau khi nó xảy ra** không bảo đảm mọi lời gọi mạng hay vòng lặp sẽ kết thúc. Cần chính sách timeout, hủy hoặc giả thiết tiến triển rõ ràng khi chứng minh tính đúng toàn phần.
+**Merely catching exceptions after they happen** does not guarantee every network call or loop finishes. You need timeouts, cancellation, or explicit progress assumptions for total correctness.
 
-## 4. Cách 1 — Trả một giá trị đặc biệt: `None` hoặc sentinel
+## 4. Approach 1 — Returning a Special Value: `None` or a Sentinel
 
-Đối với việc **không có kết quả** là điều bình thường, trả `None` rất dễ hiểu:
+When **having no result** is normal, returning `None` is straightforward:
 
 ~~~python
 def find_first_even(values: list[int]) -> int | None:
@@ -161,21 +161,21 @@ assert find_first_even([1, 7, 4, 9]) == 4
 assert find_first_even([1, 3, 7]) is None
 ~~~
 
-Người gọi có thể xử lý trực tiếp:
+Callers handle it directly:
 
 ~~~python
 result = find_first_even([1, 3, 7])
 if result is None:
-    print("Không có số chẵn")
+    print("No even number found")
 else:
-    print("Số chẵn:", result)
+    print("Even number:", result)
 ~~~
 
-Điều kiện quan trọng là **`None` không phải một giá trị thành công hợp lệ** của hàm. Nếu giá trị tìm được có thể chính là `None`, trả `None` để báo “không tìm thấy” sẽ tạo nhập nhằng.
+The key condition is that **`None` must not be a valid success value** of the function. If the found item itself could be `None`, returning `None` to signal "not found" becomes ambiguous.
 
-### 4.1. Khi `None` không đủ thông tin
+### 4.1. When `None` Lacks Enough Information
 
-Giả sử:
+Suppose:
 
 ~~~python
 def fetch_course(course_id):
@@ -183,16 +183,16 @@ def fetch_course(course_id):
     return None
 ~~~
 
-Người gọi không thể biết `None` nghĩa là:
+The caller cannot tell whether `None` means:
 
-1. Bài học không tồn tại.
-2. Người dùng không có quyền xem.
-3. Dịch vụ bị timeout.
-4. Dữ liệu bị lỗi.
+1. The course does not exist.
+2. The user lacks permission to view it.
+3. The service timed out.
+4. The data was corrupted.
 
-Nếu các trường hợp đòi cách xử lý khác nhau, phải dùng **mã lỗi / kiểu kết quả phong phú hơn** hoặc để ngoại lệ hạ tầng lan truyền.
+If those cases require different handling, use a **richer error code / result type** or let infrastructure exceptions propagate.
 
-### 4.2. Sentinel riêng khi `None` là dữ liệu hợp lệ
+### 4.2. Dedicated Sentinel When `None` Is Valid Data
 
 ~~~python
 MISSING = object()
@@ -207,24 +207,24 @@ assert read_optional_field(payload, "nickname") is None
 assert read_optional_field(payload, "timezone") is MISSING
 ~~~
 
-Ở đây:
+Here:
 
-- `None` có nghĩa khóa **đã được truyền với giá trị null**.
-- `MISSING` có nghĩa khóa **không được truyền**.
+- `None` means the key **was provided with null**.
+- `MISSING` means the key **was omitted**.
 
-Đây là một ví dụ về việc **biểu diễn đủ số trạng thái dữ liệu**, tránh gộp “thiếu” với “rỗng”.
+This illustrates **representing enough data states**, avoiding conflating "missing" with "empty."
 
-**Hạn chế:** sentinel `object()` chỉ có ý nghĩa danh tính trong tiến trình hiện tại; khi serialize qua JSON, cần biểu diễn trạng thái bằng một schema rõ ràng.
+**Limitation:** an `object()` sentinel only has identity inside the current process; when serializing via JSON, represent states via an explicit schema.
 
-### 4.3. Không dùng giá trị hợp lệ làm mã lỗi
+### 4.3. Do Not Use Valid Values as Error Codes
 
-Hàm tìm vị trí có thể trả `-1` để báo không tìm thấy vì chỉ số hợp lệ là \(0,\ldots,n-1\). Nhưng nếu một API khác chấp nhận chỉ số âm như dữ liệu, dùng `-1` sẽ gây nhập nhằng.
+An array index search can return `-1` for not found because valid indices are \(0,\ldots,n-1\). Yet if another API accepts negative indices as data, using `-1` becomes ambiguous.
 
-Tương tự, đừng trả `0` để báo “tính tổng thất bại” nếu tổng thành công có thể bằng 0.
+Likewise, never return `0` to mean "summation failed" if a valid sum can be 0.
 
-## 5. Cách 2 — Cờ thành công, mã trạng thái và kết quả có tên
+## 5. Approach 2 — Success Flags, Status Codes, and Named Results
 
-Thay vì sentinel, một API có thể trả **cặp trạng thái–dữ liệu**:
+Instead of a sentinel, an API can return a **status–data pair**:
 
 ~~~python
 def safe_divide(a: float, b: float) -> tuple[bool, float | None]:
@@ -240,17 +240,17 @@ ok, value = safe_divide(12, 0)
 assert ok is False and value is None
 ~~~
 
-Ưu điểm là bên gọi nhìn thấy một chỉ báo **thành công hay thất bại**. Tuy nhiên, nếu có nhiều lỗi, `False` không cho biết **lý do**.
+Advantage: callers see an explicit **success/failure** indicator. However, when multiple errors exist, `False` does not tell **why**.
 
-Ta có thể mở rộng:
+We could extend it to:
 
 ~~~text
 (success, value, error_code)
 ~~~
 
-Nhưng cách này tạo ra các tổ hợp không hợp lệ như `success=True` mà `error_code="FAILED"`, hoặc `success=False` nhưng `value` lại chứa một kết quả đáng tin. Phần lớn ngôn ngữ không tự ngăn người lập trình tạo ra các tổ hợp mâu thuẫn nếu dùng một tuple tùy ý.
+Yet that allows invalid combinations like `success=True` with `error_code="FAILED"`, or `success=False` while `value` holds something plausible. Most languages will not stop programmers from constructing contradictory combinations with arbitrary tuples.
 
-### 5.1. Enum cho các trạng thái hữu hạn
+### 5.1. Enums for Finite Statuses
 
 ~~~python
 from enum import Enum
@@ -280,52 +280,52 @@ assert check_enrollment(True, 0, True) is EnrollmentProblem.COURSE_FULL
 assert check_enrollment(True, 3, True) is None
 ~~~
 
-Ở đây hàm **chỉ kiểm tra** điều kiện. `None` được quy định là **không có vấn đề**, còn `EnrollmentProblem` mang một trong ba lý do thất bại. Đặc tả này có thể phù hợp với predicate kiểm tra; với một hàm **thực sự tạo đăng ký**, ta còn cần biểu diễn **ID của kết quả thành công**.
+Here the function **only checks** eligibility. `None` means **no problem**, while `EnrollmentProblem` carries one of three failure reasons. That specification fits a checking predicate; for a function **actually creating an enrollment**, you also need to represent **the ID of the created result**.
 
-## 6. Cách 3 — Ngoại lệ: chuyển luồng điều khiển ra khỏi đường thành công
+## 6. Approach 3 — Exceptions: Diverting Control Flow Off the Happy Path
 
-**Ngoại lệ (exception)** là cơ chế báo một tình huống khiến đường chạy hiện tại không thể tiếp tục như dự kiến. Khi ngoại lệ được ném ra, runtime tìm một **trình xử lý phù hợp** ở phạm vi gọi hiện tại hoặc các phạm vi bên ngoài.
+An **exception** signals a situation where the current execution path cannot proceed as expected. When raised, the runtime searches for a **matching handler** in the current call scope or outer call scopes.
 
 ~~~python
 def reciprocal(x: float) -> float:
     if x == 0:
-        raise ValueError("Không thể tính nghịch đảo của 0")
+        raise ValueError("Cannot take reciprocal of 0")
     return 1 / x
 
 
 try:
     value = reciprocal(0)
 except ValueError as exc:
-    print("Đầu vào không hợp lệ:", exc)
+    print("Invalid input:", exc)
 ~~~
 
-Trong ví dụ, `reciprocal(0)` không trả giá trị thành công. Nó ném `ValueError`; nhánh `except ValueError` bắt và quyết định hành động tiếp theo.
+Here, `reciprocal(0)` does not return a normal value. It raises `ValueError`; the `except ValueError` branch catches it and decides what to do next.
 
-### 6.1. Ngoại lệ không nhất thiết có nghĩa chương trình đã sụp đổ
+### 6.1. An Exception Does Not Automatically Mean the Program Crashed
 
-Ngoại lệ có thể:
+An exception can:
 
-- Được bắt và chuyển thành **một kết quả thất bại**.
-- Được bắt rồi **thử lại** hoặc dùng phương án dự phòng.
-- Được ghi nhận và **ném lại** cho tầng cao hơn.
-- Không được bắt, khiến tác vụ hoặc chương trình kết thúc bất thường, theo cách vận hành của môi trường thực thi.
+- Be caught and turned into **a failure result**.
+- Be caught and trigger a **retry** or fallback.
+- Be logged and **re-raised** to an outer layer.
+- Go uncaught, causing the task or program to terminate abnormally according to the runtime environment.
 
-Vì vậy, một ngoại lệ là **cơ chế truyền tín hiệu và luồng điều khiển**, không tự quyết định chính sách nghiệp vụ.
+Hence an exception is a **signaling and control-flow mechanism**; it does not dictate business policy by itself.
 
-### 6.2. Khi dùng ngoại lệ thường phù hợp
+### 6.2. When Exceptions Are Usually Appropriate
 
-Ngoại lệ hữu ích khi:
+Exceptions work well when:
 
-- Hàm không thể cung cấp giá trị theo **hợp đồng bình thường**.
-- Có lỗi trong thư viện cấp thấp mà tầng gọi cao hơn mới biết cách xử lý.
-- Cần giữ **nguyên nhân, traceback** để chẩn đoán.
-- Một đường thất bại hiếm hoặc bất thường sẽ khiến nhiều tầng lời gọi phải dừng công việc hiện tại.
+- A function cannot deliver a value under its **normal contract**.
+- A low-level library fails and only higher call layers know how to recover.
+- **Root cause and tracebacks** must be preserved for diagnosis.
+- A rare or abnormal failure requires unwinding multiple call levels cleanly.
 
-Tuy nhiên, một phép tra cứu “không tìm thấy” xảy ra thường xuyên có thể dễ đọc hơn nếu trả `None` hoặc `Option` thay vì bắt ngoại lệ mỗi lần, tùy giao diện thư viện và phong cách ứng dụng.
+However, a frequent "not found" lookup may read more cleanly returning `None` or `Option` rather than catching an exception every time, depending on library interface and application style.
 
-## 7. `try`, `except`, `else` và `finally`
+## 7. `try`, `except`, `else`, and `finally`
 
-Python có bốn thành phần quan trọng:
+Python provides four key clauses:
 
 ~~~python
 try:
@@ -338,35 +338,35 @@ finally:
     release_resource()
 ~~~
 
-Đây là sơ đồ khái niệm; `ExpectedError` và các hàm xử lý cần được định nghĩa trong chương trình thật.
+This is a conceptual template; `ExpectedError` and the handler functions must be defined in a real program.
 
-- `try`: vùng chạy có thể phát sinh ngoại lệ.
-- `except`: bắt các loại ngoại lệ được nêu, nếu ngoại lệ phát sinh trong vùng `try`.
-- `else`: chỉ chạy khi khối `try` **hoàn tất bình thường, không ném ngoại lệ và không bị rời sớm**.
-- `finally`: được thực hiện khi rời cấu trúc `try` theo cơ chế ngôn ngữ, dù thành công, ngoại lệ hay có `return`, trừ những tình huống kết thúc tiến trình cưỡng bức hoặc môi trường không thể thực hiện dọn dẹp.
+- `try`: block where exceptions may occur.
+- `except`: catches the listed exception types if raised in `try`.
+- `else`: runs only if `try` **completes normally, with no exception and no early exit**.
+- `finally`: executes whenever leaving the `try` structure via language control flow—on success, exception, or `return`—except when a process is forcefully killed or the environment cannot run cleanup.
 
-### 7.1. `else` giúp giới hạn phạm vi bắt lỗi
+### 7.1. `else` Narrows the Scope of Exception Catching
 
 ~~~python
 def parse_positive_integer(text: str) -> int:
     try:
         value = int(text)
     except ValueError as exc:
-        raise ValueError("Cần một số nguyên hợp lệ") from exc
+        raise ValueError("Requires a valid integer") from exc
     else:
         if value <= 0:
-            raise ValueError("Cần số nguyên dương")
+            raise ValueError("Requires a positive integer")
         return value
 
 
 assert parse_positive_integer("12") == 12
 ~~~
 
-Nếu đưa cả xử lý sau parse vào một vùng `try` quá rộng, một `ValueError` phát sinh ở bước xử lý **khác** cũng có thể bị hiểu nhầm là “chuỗi không phải số nguyên”.
+If post-parse validation sat inside an overly broad `try`, a `ValueError` from **another** step could be mislabeled as "string is not an integer."
 
-Nguyên tắc: **chỉ bắt ngoại lệ quanh thao tác mà ta thực sự muốn xử lý lỗi của nó**.
+Principle: **catch exceptions only around the operation whose errors you actually intend to handle**.
 
-### 7.2. `finally` để dọn dẹp, không để che mất lỗi gốc
+### 7.2. `finally` Is for Cleanup, Not Hiding the Original Error
 
 ~~~python
 resource = acquire_resource()
@@ -376,11 +376,11 @@ finally:
     resource.close()
 ~~~
 
-Mẫu này mô tả mục tiêu bảo đảm tài nguyên được đóng khi rời khối. Tuy nhiên, nếu `resource.close()` **tự ném ngoại lệ**, ngoại lệ khi dọn dẹp có thể làm việc truy vết lỗi gốc phức tạp hơn.
+This pattern ensures the resource closes upon leaving the block. However, if `resource.close()` **itself raises an exception**, the cleanup error can complicate tracing the original failure.
 
-Tránh viết `return` trong `finally`: nó có thể **che khuất kết quả hoặc ngoại lệ đang được truyền**. Dùng cơ chế quản lý tài nguyên phù hợp và để lỗi dọn dẹp được xử lý có chủ đích.
+Avoid writing `return` inside `finally`: it can **suppress a prior return value or propagating exception**. Use appropriate resource-management mechanisms and handle cleanup errors intentionally.
 
-### 7.3. Context manager thuận tiện hơn cho tài nguyên
+### 7.3. Context Managers Are Cleaner for Resources
 
 ~~~python
 def first_line(path: str) -> str | None:
@@ -391,13 +391,13 @@ def first_line(path: str) -> str | None:
     return line.rstrip("\n")
 ~~~
 
-`with` điều phối việc giải phóng tài nguyên theo **hợp đồng context manager**, ngay cả khi thao tác trong khối phát sinh ngoại lệ. Việc mở tệp vẫn có thể thất bại trước khi có tài nguyên để đóng.
+`with` coordinates releasing the resource under the **context manager contract**, even when code inside the block raises an exception. Opening the file can still fail before a resource exists to close.
 
-Ở đây, tệp rỗng được biểu diễn bằng `None`. Trường hợp **tệp không tồn tại** vẫn có thể tạo `FileNotFoundError`, giúp người gọi phân biệt “tệp có nhưng không có dòng” với “không mở được tệp”.
+Here, an empty file is represented by `None`. **File does not exist** still raises `FileNotFoundError`, letting callers distinguish "file exists with no lines" from "cannot open file."
 
-## 8. Bắt đúng loại ngoại lệ, đúng tầng
+## 8. Catching the Right Exception Type at the Right Layer
 
-Một lỗi phổ biến là bắt quá rộng:
+A common mistake is catching too broadly:
 
 ~~~python
 try:
@@ -406,16 +406,16 @@ except Exception:
     return None
 ~~~
 
-Đoạn mã này gộp nhiều nguyên nhân rất khác nhau thành một kết quả `None`:
+This collapses very different causes into one `None` result:
 
-- Không đủ điều kiện.
-- Không kết nối được CSDL.
-- Sai kiểu dữ liệu.
-- Lỗi lập trình `AttributeError` hoặc `KeyError`.
+- Ineligible learner.
+- Unreachable DB.
+- Wrong data type.
+- Programming bug like `AttributeError` or `KeyError`.
 
-Nếu người gọi hiểu `None` là “đăng ký không tồn tại”, chương trình đang **che lỗi và báo sai ngữ nghĩa**.
+If callers interpret `None` as "enrollment does not exist," the program is **swallowing errors and reporting false semantics**.
 
-### 8.1. Bắt hẹp và có hành động cụ thể
+### 8.1. Catch Narrowly with Specific Action
 
 ~~~python
 def load_document(path: str) -> str | None:
@@ -426,24 +426,24 @@ def load_document(path: str) -> str | None:
         return None
 ~~~
 
-Hợp đồng: “Không có tệp” là tình huống dự kiến và được đổi thành `None`; những lỗi khác như **không có quyền đọc**, lỗi I/O hoặc lỗi giải mã không bị tự động gộp thành “không có tệp”.
+Contract: "file missing" is expected and mapped to `None`; other errors such as **permission denied**, I/O errors, or decoding errors are not silently folded into "missing file."
 
-Nếu ứng dụng cần trả một trạng thái cho mọi thất bại đọc tệp, hãy xây **kiểu kết quả rõ**, thay vì bắt mọi lỗi và đoán nguyên nhân.
+If the app needs a status for every file-read failure, design an **explicit result type** instead of catching everything and guessing the cause.
 
-### 8.2. Khi nào `except Exception` chấp nhận được?
+### 8.2. When Is `except Exception` Acceptable?
 
-Ở **ranh giới cuối cùng** của một tác vụ, ví dụ worker xử lý một thông điệp, có thể bắt `Exception` để:
+At the **outermost boundary** of a task, such as a worker processing a message, catching `Exception` can be used to:
 
-1. Ghi nhận lỗi với đầy đủ traceback.
-2. Hoàn tất rollback và giải phóng tài nguyên cần thiết.
-3. Đánh dấu tác vụ thất bại hoặc chuyển sang cơ chế xử lý lỗi của hệ thống.
-4. Không để một bản ghi hỏng làm mất kiểm soát toàn bộ worker, nếu đó là chính sách được thiết kế.
+1. Log the error with full traceback.
+2. Perform needed rollbacks and resource cleanup.
+3. Mark the task failed or route it to the system's error-handling mechanism.
+4. Prevent one bad record from crashing the whole worker, if that is the designed policy.
 
-Nhưng việc bắt rộng vẫn phải **có hành động đáng tin**, không được chỉ bỏ qua.
+Even broad catches must **take reliable action**, never silently ignore.
 
-Trong Python, `except Exception` không bắt mọi đối tượng dẫn xuất từ `BaseException`; ví dụ các tín hiệu như `KeyboardInterrupt` và `SystemExit` thường không nên bị chặn bởi bộ xử lý lỗi nghiệp vụ thông thường.
+In Python, `except Exception` does not catch every `BaseException` subclass; signals like `KeyboardInterrupt` and `SystemExit` should generally not be intercepted by ordinary business error handlers.
 
-### 8.3. Ném lại để giữ nguyên lỗi
+### 8.3. Re-Raising to Preserve the Original Error
 
 ~~~python
 try:
@@ -453,47 +453,47 @@ except DatabaseUnavailable:
     raise
 ~~~
 
-Lệnh `raise` không đối số trong một `except` đang xử lý ngoại lệ sẽ **ném lại ngoại lệ hiện tại**, giữ ngữ cảnh lỗi. Không nên viết `raise exc` một cách máy móc nếu mục tiêu chỉ là chuyển tiếp nguyên nhân mà không thay đổi dấu vết.
+Bare `raise` inside an `except` block **re-raises the active exception**, preserving error context. Avoid mechanically writing `raise exc` when the goal is simply forwarding the cause without altering the traceback.
 
-## 9. Ngoại lệ tự định nghĩa và chuỗi nguyên nhân
+## 9. Custom Exceptions and Exception Chaining
 
-Một ứng dụng có thể định nghĩa loại lỗi mang nghĩa nghiệp vụ:
+An application can define domain-meaningful error types:
 
 ~~~python
 class EnrollmentError(Exception):
-    """Lỗi thuộc miền đăng ký học."""
+    """Error within the course enrollment domain."""
 
 
 class CourseFull(EnrollmentError):
     def __init__(self, course_id: str):
         self.course_id = course_id
-        super().__init__(f"Khóa học {course_id} đã hết chỗ")
+        super().__init__(f"Course {course_id} is full")
 
 
 class PrerequisitesMissing(EnrollmentError):
     def __init__(self, missing_lesson_ids: tuple[str, ...]):
         self.missing_lesson_ids = missing_lesson_ids
-        super().__init__("Chưa hoàn thành các bài tiên quyết")
+        super().__init__("Prerequisites not yet completed")
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Tầng gọi có thể bắt **chính xác loại lỗi**.
-- Lỗi mang dữ liệu có cấu trúc, không phải chỉ một chuỗi mơ hồ.
-- Mọi lỗi thuộc miền có thể được nhận diện bằng lớp cha `EnrollmentError` tại một ranh giới thích hợp.
+- Callers can catch **the exact error type**.
+- Errors carry structured data, not just a vague string.
+- All domain errors can be caught via base class `EnrollmentError` at a suitable boundary.
 
-### 9.1. Không kiểm tra loại lỗi bằng cách tìm chuỗi trong thông báo
+### 9.1. Do Not Branch on Substrings Inside Error Messages
 
-Tránh:
+Avoid:
 
 ~~~python
-if "đã hết chỗ" in str(exc):
+if "is full" in str(exc):
     ...
 ~~~
 
-Thông báo có thể thay đổi theo ngôn ngữ, cách diễn đạt hoặc dữ liệu đính kèm. Hãy dùng **loại ngoại lệ** hoặc trường `code` ổn định để điều khiển chương trình; dùng `message` làm nội dung mô tả.
+Messages change with localization, phrasing, or attached details. Use **exception classes** or a stable `code` field for control flow; keep `message` for descriptive text.
 
-### 9.2. Giữ nguyên nhân bằng `raise ... from ...`
+### 9.2. Preserving Root Causes with `raise ... from ...`
 
 ~~~python
 class CourseStoreUnavailable(Exception):
@@ -505,41 +505,41 @@ def load_course(store, course_id: str):
         return store.read(course_id)
     except ConnectionError as exc:
         raise CourseStoreUnavailable(
-            "Không thể đọc dữ liệu khóa học"
+            "Unable to read course data"
         ) from exc
 ~~~
 
-Tầng lưu trữ biết đó là lỗi kết nối; tầng nghiệp vụ công bố rằng **không thể đọc dữ liệu**. `from exc` giữ **quan hệ nguyên nhân** để chẩn đoán.
+The storage layer knows it was a connection error; the business layer reports **unable to read data**. `from exc` preserves **the causal chain** for diagnostics.
 
-Không nên biến **mọi** lỗi từ `store.read` thành `CourseStoreUnavailable`. Nếu lỗi do dữ liệu nội bộ không hợp lệ hoặc do lập trình viên gọi sai API, đổi thành “dịch vụ không sẵn sàng” sẽ che mất nguyên nhân cần sửa.
+Do not convert **every** error from `store.read` into `CourseStoreUnavailable`. If an error came from invalid internal data or a developer calling the API wrong, turning it into "service unavailable" hides the real bug.
 
-### 9.3. Loại lỗi nên ổn định; thông báo có thể thay đổi
+### 9.3. Error Types Should Be Stable; Messages Can Evolve
 
-Thiết kế lỗi có thể có:
+An error design might carry:
 
 ~~~text
 code: "COURSE_FULL"
-message: "Khóa học đã hết chỗ"
+message: "Course is full"
 context: {"course_id": "CS-101"}
 retryable: false
 ~~~
 
-`code` là định danh máy có thể xử lý. `message` dành cho người đọc. `context` chỉ nên chứa **thông tin cần thiết và được phép tiết lộ**. Thuộc tính `retryable` nếu có phải phản ánh **hợp đồng thao tác**, không chỉ tên loại lỗi.
+`code` is a machine-processable identifier. `message` is for human readers. `context` should contain **only needed and permitted fields**. A `retryable` flag, if included, must reflect the **operation contract**, not merely the error class name.
 
-## 10. Cách 4 — Kiểu kết quả `Result`: thành công hoặc thất bại
+## 10. Approach 4 — The `Result` Type: Success or Failure
 
-Một cách biểu diễn rất rõ là **kiểu tổng (sum type)**: kết quả chỉ thuộc **một trong hai nhánh**:
+A very explicit representation is a **sum type**: a result belongs to **exactly one of two variants**:
 
 \[
 Result(T,E)=Ok(T)\ \vert\ Err(E).
 \]
 
-- `Ok(T)` chứa giá trị thành công kiểu \(T\).
-- `Err(E)` chứa thông tin thất bại kiểu \(E\).
+- `Ok(T)` holds a success value of type \(T\).
+- `Err(E)` holds failure information of type \(E\).
 
-Các ngôn ngữ như Rust có kiểu `Result` trong thư viện chuẩn. Trong Python, ta có thể minh họa bằng hai dataclass.
+Languages like Rust include `Result` in their standard library. In Python, we can illustrate it with two dataclasses.
 
-### 10.1. Ví dụ triển khai tối giản
+### 10.1. Minimal Implementation Example
 
 ~~~python
 from dataclasses import dataclass
@@ -561,9 +561,9 @@ class Err:
 
 
 def divide_integers(a: int, b: int) -> Ok | Err:
-    """Chia nguyên chính xác theo phép chia lấy phần nguyên.
+    """Exact integer division using floor division.
 
-    Tiền điều kiện: a và b là số nguyên theo đặc tả.
+    Preconditions: a and b are integers per specification.
     """
     if b == 0:
         return Err(DivideFailure.ZERO_DENOMINATOR)
@@ -575,93 +575,93 @@ result = divide_integers(17, 5)
 if isinstance(result, Ok):
     assert result.value == 3
 else:
-    print("Không thể chia:", result.error.value)
+    print("Cannot divide:", result.error.value)
 
 assert divide_integers(17, 0) == Err(
     DivideFailure.ZERO_DENOMINATOR
 )
 ~~~
 
-Đoạn ví dụ sử dụng **phép chia nguyên `//`**, không phải phép chia số thực. Với số nguyên âm, Python làm tròn `//` theo hướng **âm vô cùng**; nếu nghiệp vụ muốn làm tròn về 0, phải định nghĩa và triển khai phép chia khác.
+This example uses **floor division `//`**, not floating-point division. For negative integers, Python rounds `//` toward **negative infinity**; if business rules require rounding toward 0, define and implement a different division function.
 
-### 10.2. Vì sao `Result` giúp xử lý lỗi tường minh?
+### 10.2. Why Does `Result` Make Error Handling Explicit?
 
-Nếu hàm trả `Ok | Err`, bên gọi được nhắc rằng **thành công và thất bại là hai hình dạng dữ liệu khác nhau**. Không cần dùng `None` với nhiều ý nghĩa; không cần nhớ một số mã lỗi bí mật như `-1`.
+When a function returns `Ok | Err`, callers are reminded that **success and failure are two distinct data shapes**. No overloaded `None`; no magic error numbers like `-1` to remember.
 
 ~~~python
 result = divide_integers(20, 0)
 
 match result:
     case Ok(value=value):
-        print("Kết quả:", value)
+        print("Result:", value)
     case Err(error=error):
-        print("Lý do thất bại:", error.value)
+        print("Failure reason:", error.value)
 ~~~
 
-Ví dụ `match` yêu cầu Python 3.10 trở lên. `Ok` và `Err` ở đây được định nghĩa rõ bằng dataclass. Trong một chương trình lớn có nhiều loại kết quả, nên dùng **generic type** hoặc thư viện phù hợp để không phải định nghĩa lại cùng một cấu trúc cho từng kiểu giá trị.
+`match` requires Python 3.10+. `Ok` and `Err` here are defined concretely with dataclasses. In a larger program with many result types, use **generic types** or a suitable library so you do not redefine the same wrappers for every value type.
 
-### 10.3. `Result` không bảo đảm mọi lỗi đều biến thành giá trị
+### 10.3. `Result` Does Not Guarantee Every Error Becomes a Value
 
-Trong ví dụ trên, `divide_integers("17", 5)` vi phạm tiền điều kiện và có thể tạo `TypeError`. Bộ nhớ cạn, lỗi runtime hoặc lỗi từ thư viện vẫn có thể gây ngoại lệ.
+In the example above, `divide_integers("17", 5)` violates preconditions and can raise `TypeError`. Out-of-memory conditions, runtime faults, or third-party library bugs can still raise exceptions.
 
-Một kiểu `Result` hữu ích khi nó **mô tả những thất bại nằm trong hợp đồng được biết trước**. Không có yêu cầu rằng tất cả ngoại lệ của môi trường phải bị bắt rồi nhét vào `Err`.
+A `Result` type is useful when it **models failures within an expected contract**. There is no requirement to catch every environmental exception and stuff it into `Err`.
 
-### 10.4. Điểm mạnh và chi phí
+### 10.4. Strengths and Trade-Offs
 
-**Ưu điểm:**
+**Strengths:**
 
-- Luồng thất bại được thể hiện trong **kiểu trả về**.
-- Dễ kiểm tra tất cả nhánh của một bộ lỗi hữu hạn.
-- Dễ truyền `Err` qua nhiều bước xử lý mà không ném ngoại lệ liên tục.
-- Dễ viết kiểm thử cho từng mã lỗi.
+- Failure paths appear directly in the **return type**.
+- Easy to check all branches of a finite failure set.
+- Easy to pass `Err` across steps without repeatedly raising/catching exceptions.
+- Easy to write tests for every error code.
 
-**Đánh đổi:**
+**Trade-offs:**
 
-- Mã có thể dài hơn vì phải phân nhánh ở nơi sử dụng.
-- Có thể tạo thêm đối tượng để chứa `Ok` hoặc `Err`.
-- Nếu người gọi quên kiểm tra, Python không tự bắt buộc xử lý mọi trường hợp như một số ngôn ngữ có hệ thống kiểu chặt hơn.
-- Lạm dụng `Result` ở mọi thao tác nhỏ có thể làm mã khó đọc.
+- Code can become more verbose due to branching at call sites.
+- Allocates extra wrapper objects for `Ok` or `Err`.
+- If a caller forgets to check, Python does not enforce exhaustiveness like stricter static type systems.
+- Overusing `Result` on every tiny helper can hurt readability.
 
-Chọn `Result` khi **thất bại là một nhánh dữ liệu quan trọng của giao diện**, không phải vì nó luôn “tốt hơn ngoại lệ”.
+Choose `Result` when **failure is a primary data branch of the interface**, not out of dogma that it is always "better than exceptions."
 
-## 11. `Option`, `Result` và ngoại lệ: ba ngữ nghĩa khác nhau
+## 11. `Option`, `Result`, and Exceptions: Three Distinct Semantics
 
-| Cách biểu diễn | Hình dạng | Phù hợp khi | Điểm cần chú ý |
+| Representation | Shape | Best when | Watch out for |
 | --- | --- | --- | --- |
-| **`Option[T]` / `T | None`** | Có giá trị hoặc không có | “Không tìm thấy” là kết quả bình thường, không cần lý do khác | Không gộp lỗi mạng vào “không có”. |
-| **`Result[T,E]`** | `Ok(T)` hoặc `Err(E)` | Nhiều thất bại dự kiến cần xử lý rõ ràng | Cần kiểm tra và truyền lỗi có chủ đích. |
-| **Ngoại lệ** | Gián đoạn đường trả thành công | Không thể hoàn tất công việc bình thường, tầng cao hơn chịu trách nhiệm | Bắt hẹp, giữ nguyên nhân, tránh nuốt lỗi. |
-| **Mã lỗi số/chuỗi** | `"NOT_FOUND"`, `404` | Giao tiếp với giao thức hoặc hệ thống sẵn có hợp đồng mã | Tách mã và thông báo; định nghĩa phiên bản, phạm vi. |
-| **Giá trị sentinel** | Một đối tượng đặc biệt | Cần phân biệt “không truyền” với dữ liệu hợp lệ | Không dùng sentinel tiến trình làm ID lâu dài. |
+| **`Option[T]` / `T | None`** | Has a value or lacks one | "Not found" is normal, no further reason needed | Never collapse network errors into "absent." |
+| **`Result[T,E]`** | `Ok(T)` or `Err(E)` | Multiple expected failures need explicit handling | Must inspect and propagate errors intentionally. |
+| **Exceptions** | Interrupts normal return path | Cannot complete normal work; higher layer recovers | Catch narrowly, preserve cause, never swallow. |
+| **Numeric/string error codes** | `"NOT_FOUND"`, `404` | Interfacing with protocols or existing code contracts | Separate codes from messages; version and scope carefully. |
+| **Sentinel values** | A unique special object | Need to tell "omitted" apart from valid values | Never persist process-local sentinels as durable IDs. |
 
-Các cách này **có thể cùng tồn tại** ở những tầng khác nhau:
+These representations **can coexist** at different layers:
 
 ~~~text
-Hàm tra cứu thuần
+Pure lookup function
     -> Optional[Course]
 
-Hàm quyết định đăng ký
+Enrollment decision function
     -> Result[Enrollment, EnrollmentError]
 
-Adapter truy vấn cơ sở dữ liệu
-    -> có thể ném DatabaseUnavailable
+Database query adapter
+    -> may raise DatabaseUnavailable
 
 HTTP controller
-    -> trả HTTP response có status và error code
+    -> returns HTTP response with status and error code
 ~~~
 
-Điều quan trọng là **chuyển đổi ranh giới rõ**, không làm mất thông tin “đã không tìm thấy” hay “đã không truy cập được nguồn dữ liệu”.
+The key is **clean boundary translation**, never losing whether something was "not found" vs. "unreachable data source."
 
-## 12. Ví dụ thiết kế hoàn chỉnh: đăng ký khóa học
+## 12. Complete Design Example: Course Enrollment
 
-Giả sử yêu cầu là: người học chỉ được đăng ký khi khóa học mở, đã hoàn thành tiên quyết, còn chỗ, và chưa đăng ký trước đó.
+Suppose the requirement is: a learner may enroll only when the course is open, prerequisites are met, seats remain, and the learner is not already enrolled.
 
-Ta tách hai việc:
+We separate two responsibilities:
 
-1. **Quyết định trên một snapshot dữ liệu**: trả lý do không hợp lệ hoặc cho phép.
-2. **Ghi đăng ký thực tế**: phải xử lý đồng thời và ràng buộc CSDL.
+1. **Deciding on a data snapshot**: return the rejection reason or acceptance.
+2. **Persisting the actual enrollment**: must handle concurrency and DB constraints.
 
-### 12.1. Mô hình lỗi nghiệp vụ bằng Enum
+### 12.1. Modeling Business Errors with an Enum
 
 ~~~python
 from dataclasses import dataclass
@@ -737,35 +737,35 @@ assert decide_enrollment(full) == EnrollmentRejected(
 )
 ~~~
 
-Các nhánh từ chối **có thứ tự ưu tiên**: nếu khóa học đóng và cũng hết chỗ, hàm trả `COURSE_CLOSED`. Thứ tự này phải phù hợp chính sách đã xác nhận, không phải một quy tắc tự nhiên duy nhất.
+The rejection branches **have a priority order**: if the course is closed and also full, it returns `COURSE_CLOSED`. This order must match confirmed policy, not an arbitrary default.
 
-### 12.2. Vì sao không ném ngoại lệ ở mọi nhánh?
+### 12.2. Why Not Raise Exceptions on Every Branch?
 
-`COURSE_FULL` hoặc `PREREQUISITES_MISSING` là **kết quả dự kiến** của việc đăng ký. Nếu giao diện thường xuyên cần hiển thị lý do và cho người học chọn khóa khác, một `Result` hoặc kiểu có tên giúp luồng xử lý rõ ràng.
+`COURSE_FULL` or `PREREQUISITES_MISSING` are **expected business outcomes** of attempting to enroll. When UIs frequently need to show the reason and let learners choose another course, a `Result` or named outcome type keeps flow clear.
 
-Ngoài ra, việc gọi `decide_enrollment` nhiều lần trên cùng dữ liệu **không nên tạo tác dụng phụ**. Đây là một **pure decision function** để dễ kiểm thử. Nó không tự tạo bản ghi đăng ký trong CSDL.
+Moreover, calling `decide_enrollment` repeatedly on the same facts **causes no side effects**. It is a **pure decision function** for easy testing; it does not itself create an enrollment row in the DB.
 
-### 12.3. Kết quả “được phép” chưa phải “đã đăng ký thành công”
+### 12.3. "Allowed" Is Not Yet "Enrolled Successfully"
 
-Ngay sau bước quyết định, một người khác có thể lấy chỗ cuối cùng. Vì vậy, **bảo đảm không vượt số chỗ** phải được duy trì ở tầng lưu trữ, ví dụ bằng một cập nhật có điều kiện trong giao dịch.
+Right after the decision step, another user could claim the last seat. Thus **preventing over-capacity** must be enforced at the storage layer, e.g., via a conditional update in a transaction.
 
-Không được coi `EnrollmentAccepted` trả từ snapshot là **bằng chứng giao dịch đã commit**. Cần phân biệt:
+Do not treat `EnrollmentAccepted` from a snapshot as **proof the transaction committed**. Distinguish:
 
 ~~~text
-Được phép theo snapshot
+Allowed by snapshot
        ≠
-Đã lưu thành công
+Persisted successfully
        ≠
-Đã gửi thông báo thành công
+Notification sent successfully
 ~~~
 
-Nếu gộp ba kết quả thành một Boolean `True`, rất khó khôi phục đúng khi bước sau bị lỗi.
+Collapsing all three into a single Boolean `True` makes recovery very difficult when a later step fails.
 
-## 13. Kiểm tra đầu vào ở ranh giới: validation và exception
+## 13. Boundary Input Checks: Validation and Exceptions
 
-Dữ liệu từ người dùng, HTTP, tệp và môi trường bên ngoài **không nên được coi là đã đúng kiểu hoặc đúng miền giá trị**.
+Data from users, HTTP, files, and external environments **should never be assumed to have valid types or ranges**.
 
-Giả sử một API nhận `limit` là số nguyên từ 1 đến 100.
+Suppose an API accepts `limit` as an integer from 1 to 100.
 
 ~~~python
 from dataclasses import dataclass
@@ -782,12 +782,12 @@ def parse_limit(raw: object) -> int | FieldError:
     if isinstance(raw, bool) or not isinstance(raw, int):
         return FieldError(
             "limit", "INVALID_TYPE",
-            "limit phải là số nguyên"
+            "limit must be an integer"
         )
     if not 1 <= raw <= 100:
         return FieldError(
             "limit", "OUT_OF_RANGE",
-            "limit phải nằm trong [1, 100]"
+            "limit must lie in [1, 100]"
         )
     return raw
 
@@ -797,11 +797,11 @@ assert parse_limit(True).code == "INVALID_TYPE"
 assert parse_limit(0).code == "OUT_OF_RANGE"
 ~~~
 
-Trong Python, `bool` là lớp con của `int`; vì vậy `isinstance(True, int)` trả `True`. Ta kiểm tra riêng `bool` để không chấp nhận `True` như `limit=1` nếu đặc tả yêu cầu **số nguyên thực sự**.
+In Python, `bool` subclasses `int`, so `isinstance(True, int)` returns `True`. We exclude `bool` explicitly so `True` is not accepted as `limit=1` when the specification demands **actual integers**.
 
-### 13.1. Thu thập nhiều lỗi hay dừng ở lỗi đầu tiên?
+### 13.1. Collect Multiple Errors or Stop at the First?
 
-Nếu biểu mẫu có năm trường, giao diện có thể muốn hiển thị **tất cả lỗi nhập liệu trong một lượt**:
+If a form has five fields, the UI may want to show **all input errors in one round-trip**:
 
 ~~~text
 email: INVALID_FORMAT
@@ -809,64 +809,64 @@ age: OUT_OF_RANGE
 course_id: MISSING
 ~~~
 
-Một thiết kế có thể trả **danh sách lỗi xác thực** thay vì ném ngoại lệ ngay tại lỗi đầu tiên. Điều đó tiết kiệm số lần người dùng sửa và gửi lại.
+A design can return a **list of validation errors** instead of raising an exception at the first error. This saves the user from repeated fix-and-resubmit cycles.
 
-Tuy nhiên, có những bước phải dừng sớm:
+However, some steps must stop early:
 
-- Không thể parse cấu trúc tệp thì chưa thể kiểm tra quy tắc dựa trên cấu trúc đó.
-- Chưa xác thực danh tính thì không được truy vấn dữ liệu riêng tư chỉ để tạo danh sách lỗi chi tiết.
-- Dữ liệu quá lớn có thể cần giới hạn số lỗi thu thập để tránh tiêu tốn tài nguyên.
+- If file structure cannot be parsed, rules depending on that structure cannot run yet.
+- Before authentication succeeds, do not query private data just to build detailed validation errors.
+- Large payloads may need a cap on collected errors to avoid exhausting resources.
 
-### 13.2. Validation khác lỗi lập trình
+### 13.2. Validation Differs from Programming Bugs
 
-Một `FieldError("age", "OUT_OF_RANGE", ...)` đến từ dữ liệu người dùng là thất bại **bình thường của ranh giới**. Nhưng hàm nội bộ `calculate_grade(score: int)` được gọi bằng một chuỗi sau khi đã qua bước kiểm tra kiểu có thể cho thấy **lỗi tích hợp nội bộ**.
+A `FieldError("age", "OUT_OF_RANGE", ...)` from user input is a **normal boundary failure**. Yet an internal function `calculate_grade(score: int)` called with a string after type validation has already passed indicates an **internal integration bug**.
 
-Không nên âm thầm chuyển mọi `TypeError`/`AttributeError` thành “Bạn nhập sai dữ liệu” nếu nguyên nhân thật là lỗi mã.
+Do not silently turn every `TypeError`/`AttributeError` into "Invalid user input" when the real cause is a code defect.
 
-## 14. Biểu diễn thất bại qua API HTTP
+## 14. Representing Failure Over an HTTP API
 
-Một HTTP API cần truyền kết quả qua ranh giới tiến trình. Mã phản hồi và thân JSON có vai trò khác nhau:
+An HTTP API conveys outcomes across process boundaries. Status codes and JSON bodies serve different roles:
 
-- **HTTP status:** cho biết lớp kết quả theo giao thức.
-- **Error code ổn định:** giúp client phân biệt các tình huống ứng dụng.
-- **Thông điệp:** giải thích cho người dùng hoặc nhà phát triển ở mức được phép.
-- **Request / correlation ID:** hỗ trợ đối chiếu log, không phải ID của người dùng.
+- **HTTP status:** communicates the protocol-level outcome class.
+- **Stable error code:** lets clients distinguish application scenarios.
+- **Message:** explains the issue for users or developers within allowed bounds.
+- **Request / correlation ID:** links logs for troubleshooting, distinct from user IDs.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~json
 {
   "code": "COURSE_FULL",
-  "message": "Khóa học đã hết chỗ",
+  "message": "Course is full",
   "request_id": "req-481"
 }
 ~~~
 
-### 14.1. Một bảng ánh xạ thường gặp
+### 14.1. A Common Mapping Table
 
-| Tình huống | HTTP status thường cân nhắc | Lưu ý |
+| Situation | HTTP status often considered | Notes |
 | --- | --- | --- |
-| JSON không hợp lệ, tham số sai cú pháp | `400 Bad Request` | Nêu lỗi sửa được, không lộ dữ liệu nhạy cảm. |
-| Chưa xác thực hợp lệ | `401 Unauthorized` | Thường là vấn đề xác thực, dù tên status dễ gây nhầm. |
-| Đã biết danh tính nhưng không có quyền | `403 Forbidden` | Có hệ thống chọn trả `404` để tránh tiết lộ tài nguyên. |
-| Tài nguyên không tồn tại | `404 Not Found` | Không tự suy ra từ lỗi mất kết nối CSDL. |
-| Xung đột với trạng thái hiện tại | `409 Conflict` | Ví dụ trùng đăng ký hoặc phiên bản lỗi thời, tùy API. |
-| Đầu vào hiểu được nhưng vi phạm quy tắc validation | `422 Unprocessable Content` | Không phải API nào cũng dùng mã này; cần hợp đồng nhất quán. |
-| Vượt giới hạn tần suất | `429 Too Many Requests` | Có thể có hướng dẫn thời gian thử lại. |
-| Lỗi nội bộ không xử lý được | `500 Internal Server Error` | Không trả traceback hoặc chi tiết nội bộ cho client. |
-| Dịch vụ tạm thời không sẵn sàng | `503 Service Unavailable` | Có thể gợi ý thử lại nếu thao tác an toàn. |
+| Invalid JSON, malformed parameters | `400 Bad Request` | Describe fixable error without leaking sensitive data. |
+| Not validly authenticated | `401 Unauthorized` | Typically an authentication issue, despite the confusing name. |
+| Identity known but lacks permission | `403 Forbidden` | Some systems return `404` to hide resource existence. |
+| Resource does not exist | `404 Not Found` | Do not infer this from a DB connection failure. |
+| Conflicts with current state | `409 Conflict` | E.g., duplicate enrollment or stale version, depending on API. |
+| Well-formed input violating validation rules | `422 Unprocessable Content` | Not every API uses this code; keep contracts consistent. |
+| Rate limit exceeded | `429 Too Many Requests` | May include retry-after guidance. |
+| Unhandled internal error | `500 Internal Server Error` | Never return tracebacks or internal details to clients. |
+| Service temporarily unavailable | `503 Service Unavailable` | May suggest retry if the operation is safe. |
 
-Không có bảng ánh xạ duy nhất cho mọi nghiệp vụ. Ví dụ `COURSE_FULL` có thể dùng `409` hoặc một mã lỗi miền trong phản hồi `4xx` khác, tùy hợp đồng API. Điều quan trọng là **thống nhất, tài liệu hóa, kiểm thử và giữ tương thích client**.
+There is no single universal mapping for all domains. For instance, `COURSE_FULL` might use `409` or another `4xx` domain error response depending on API contract. What matters is **consistency, documentation, testing, and client compatibility**.
 
-### 14.2. Không trả `200 OK` cho mọi kết quả mà không có lý do
+### 14.2. Do Not Return `200 OK` for Every Outcome Without Good Reason
 
-Một API đôi khi trả `200` kèm `{"success": false}` cho mọi loại lỗi. Cách này khiến client, proxy, hệ thống giám sát và chính sách retry khó phân biệt thành công giao thức với thất bại nghiệp vụ.
+Some APIs return `200` with `{"success": false}` for all errors. That makes it harder for clients, proxies, monitoring, and retry policies to distinguish protocol success from business failure.
 
-Nếu thực sự chọn biểu diễn thất bại trong `200` vì một **giao thức ứng dụng được đặc tả riêng**, phải mô tả rõ. Đối với HTTP API thông thường, sử dụng status phù hợp giúp hệ sinh thái hiểu kết quả hơn.
+If you genuinely choose to encode failures inside `200` for a **specifically designed application protocol**, document it clearly. For ordinary HTTP APIs, using appropriate status codes integrates better with the ecosystem.
 
-### 14.3. Không lộ lỗi nội bộ
+### 14.3. Never Leak Internal Errors
 
-Tránh đưa trực tiếp vào JSON công khai:
+Avoid putting directly into public JSON:
 
 ~~~text
 DatabaseError: connection to 10.3.5.12 failed
@@ -874,22 +874,22 @@ SQL query: SELECT * FROM ... WHERE token='...'
 Traceback: ...
 ~~~
 
-Phản hồi cho client nên có mã lỗi an toàn và thông tin hướng dẫn phù hợp. Chi tiết nội bộ phục vụ chẩn đoán nên đi vào **log có kiểm soát truy cập**, không xuất công khai.
+Client responses should carry safe error codes and helpful guidance. Diagnostic internals belong in **access-controlled logs**, not public responses.
 
-## 15. Giao dịch cơ sở dữ liệu: xung đột, thất bại và rollback
+## 15. Database Transactions: Conflicts, Failures, and Rollback
 
-Trong hệ quản trị cơ sở dữ liệu, một thao tác nghiệp vụ có thể gồm nhiều bước:
+In a DBMS, one business operation can involve multiple steps:
 
-1. Kiểm tra chỗ còn lại.
-2. Tạo bản ghi đăng ký.
-3. Giảm số chỗ.
-4. Ghi sự kiện thay đổi.
+1. Check remaining seats.
+2. Insert enrollment record.
+3. Decrement seat count.
+4. Write change event.
 
-Nếu bước 3 thất bại sau bước 2, hệ thống có thể xuất hiện đăng ký **không tương ứng với chỗ được cấp** nếu thiếu ranh giới giao dịch thích hợp.
+If step 3 fails after step 2, the system can end up with an enrollment **without an allocated seat** if proper transaction boundaries are missing.
 
-### 15.1. Bảo vệ tính toàn vẹn bằng thao tác có điều kiện
+### 15.1. Protecting Integrity with Conditional Operations
 
-Một ví dụ SQL khái niệm:
+Conceptual SQL example:
 
 ~~~sql
 BEGIN;
@@ -899,130 +899,130 @@ SET remaining_seats = remaining_seats - 1
 WHERE course_id = :course_id
   AND remaining_seats > 0;
 
--- Ứng dụng phải kiểm tra số hàng đã cập nhật = 1.
--- Sau đó INSERT enrollment, với ràng buộc UNIQUE phù hợp.
--- Nếu bất cứ bước nào thất bại, phải ROLLBACK.
+-- Application must verify updated row count = 1.
+-- Then INSERT enrollment, backed by an appropriate UNIQUE constraint.
+-- If any step fails, ROLLBACK.
 
 COMMIT;
 ~~~
 
-Đây là **sơ đồ thao tác**, không phải đoạn SQL có thể chạy độc lập hoàn chỉnh trên mọi hệ quản trị. Cần cách kiểm tra row count, bắt lỗi ràng buộc và phạm vi isolation cụ thể.
+This is an **operation outline**, not standalone complete SQL for every DBMS. It requires checking row counts, catching constraint violations, and setting proper isolation scope.
 
-### 15.2. Dịch lỗi CSDL sang lỗi miền khi thực sự biết nguyên nhân
+### 15.2. Translating DB Errors to Domain Errors Only When Cause Is Known
 
-Nếu một ràng buộc `UNIQUE(course_id, learner_id)` bị vi phạm, tầng nghiệp vụ có thể trả `ALREADY_ENROLLED`.
+If a `UNIQUE(course_id, learner_id)` constraint is violated, the business layer can return `ALREADY_ENROLLED`.
 
-Nhưng nếu CSDL ném lỗi chung `IntegrityError`, **không phải mọi IntegrityError đều là đăng ký trùng**. Nó có thể do khóa ngoại không tồn tại, dữ liệu null ở cột bắt buộc hoặc ràng buộc khác.
+Yet if the DB raises a generic `IntegrityError`, **not every IntegrityError is a duplicate enrollment**. It could be a missing foreign key, a null in a NOT NULL column, or another constraint.
 
-Chỉ chuyển sang `ALREADY_ENROLLED` khi **xác định được chính xác ràng buộc liên quan** theo giao diện của driver/hệ quản trị. Nếu không chắc, giữ một lỗi có cấu trúc phù hợp hoặc chuyển đến tầng có đủ ngữ cảnh.
+Translate to `ALREADY_ENROLLED` only when **the specific violated constraint is identified** via driver/DBMS metadata. When unsure, keep a structured generic error or propagate to a layer with enough context.
 
-### 15.3. Rollback không tự hoàn tác mọi tác dụng phụ
+### 15.3. Rollback Does Not Undo Every Side Effect
 
-Rollback giao dịch CSDL không nhất thiết thu hồi email đã gửi, tin nhắn đã phát hoặc lời gọi API ngoài giao dịch. Nếu cần phối hợp thay đổi dữ liệu với thông điệp, có thể cân nhắc:
+Rolling back a DB transaction does not unsend an email, unpublish a message, or undo an external API call. When coordinating data changes with messages, consider:
 
-- **Transactional outbox**: ghi sự kiện cần phát vào CSDL cùng giao dịch, rồi phát sau.
-- **Idempotent consumer**: xử lý lại thông điệp trùng mà không tạo tác dụng phụ lặp ngoài ý muốn.
-- **Compensating action**: hành động bù trừ khi không có một giao dịch phân tán nguyên tử.
+- **Transactional outbox**: store outgoing events in the DB within the same transaction, then dispatch afterward.
+- **Idempotent consumer**: process duplicate messages without creating duplicate unintended side effects.
+- **Compensating action**: explicit reversal action when no atomic distributed transaction exists.
 
-Đây là những kỹ thuật hệ thống nâng cao. Điểm cần học trước là: **“hàm ném ngoại lệ” không đảm bảo hệ thống tự quay về trạng thái trước đó**.
+These are advanced systems techniques. The foundational lesson is: **"a function raising an exception" does not guarantee the system reverted to its prior state.**
 
-## 16. Retry: khi nào nên thử lại?
+## 16. Retry: When Should You Try Again?
 
-Một thất bại tạm thời không nhất thiết có nghĩa thao tác **không thể thành công**. Ví dụ:
+A transient failure does not necessarily mean the operation **cannot succeed**. For instance:
 
-- Hết thời gian chờ của một yêu cầu GET.
-- Dịch vụ trả tín hiệu quá tải tạm thời.
-- Kết nối bị ngắt trước khi gửi được yêu cầu.
+- Timeout on a GET request.
+- Service signaling temporary overload.
+- Connection dropped before the request was sent.
 
-Nhưng thử lại **không phải** phản ứng hợp lệ cho mọi lỗi.
+Yet retrying is **not** valid for every error.
 
-### 16.1. Phân loại lỗi trước khi retry
+### 16.1. Classify Errors Before Retrying
 
-| Tình huống | Thường nên retry tự động? | Lý do |
+| Situation | Usually auto-retry? | Reason |
 | --- | --- | --- |
-| Dữ liệu sai định dạng | Không | Cùng dữ liệu sẽ lại không hợp lệ. |
-| Khóa học hết chỗ | Thường không | Cần người học chọn phương án khác; không hứa sẽ có chỗ. |
-| Thiếu quyền truy cập | Không | Retry không tự cấp quyền. |
-| Timeout khi đọc dữ liệu | Có thể | Nếu phù hợp deadline và an toàn thao tác. |
-| HTTP `429` hoặc `503` | Có thể | Theo hợp đồng dịch vụ và chỉ dẫn retry. |
-| Timeout sau một yêu cầu ghi | **Cẩn trọng** | Server có thể đã thực thi thao tác; cần idempotency/đối soát. |
-| Lỗi lập trình `TypeError` | Không | Cần sửa mã hoặc dữ liệu hợp đồng. |
+| Malformed input data | No | Same data remains invalid. |
+| Course is full | Usually no | Learner needs another option; seats may not reopen. |
+| Insufficient permissions | No | Retrying does not grant permissions. |
+| Timeout while reading data | Possible | If within deadline and operation is safe. |
+| HTTP `429` or `503` | Possible | Follow service contract and retry hints. |
+| Timeout after a write request | **With caution** | Server may have executed it; needs idempotency/reconciliation. |
+| Programming bug `TypeError` | No | Fix code or contract data. |
 
-### 16.2. Retry phải có giới hạn
+### 16.2. Retries Must Be Bounded
 
-Một chính sách thực tế thường cần:
+A practical retry policy typically needs:
 
-1. **Số lần thử tối đa**.
-2. **Timeout riêng của mỗi lần gọi**.
-3. **Deadline tổng** cho toàn thao tác.
-4. **Backoff** giữa các lần thử; có thể thêm **jitter** để tránh các client cùng thử đồng loạt.
-5. **Phân loại lỗi có thể retry**.
-6. **Bảo đảm an toàn khi lặp lại** thao tác.
+1. **Maximum attempt count**.
+2. **Per-attempt timeout**.
+3. **Overall deadline** for the whole operation.
+4. **Backoff** between attempts; optionally **jitter** to prevent synchronized client storms.
+5. **Classification of retryable errors**.
+6. **Safety guarantees when repeating** the operation.
 
 ~~~text
-Attempt 1: lỗi tạm thời
-     -> chờ theo chính sách backoff
-Attempt 2: lỗi tạm thời
-     -> chờ theo chính sách backoff
-Attempt 3: thành công
-     -> trả kết quả
+Attempt 1: transient failure
+     -> wait per backoff policy
+Attempt 2: transient failure
+     -> wait per backoff policy
+Attempt 3: success
+     -> return result
 
-Nếu hết deadline/số lần thử:
-     -> trả thất bại có cấu trúc; không lặp vô hạn
+If deadline/max attempts exceeded:
+     -> return structured failure; do not loop forever
 ~~~
 
-Không nên dùng `while True` gọi mạng vô hạn rồi hy vọng sự cố sẽ tự hết. Vòng lặp retry không có giới hạn có thể khiến dịch vụ giữ tài nguyên lâu, tạo tải không cần thiết và không đáp ứng yêu cầu độ trễ.
+Never write unbounded `while True` network retries hoping the outage clears. Unbounded retry loops hold resources, amplify load, and violate latency requirements.
 
-### 16.3. Idempotency là điều kiện quan trọng khi retry thao tác ghi
+### 16.3. Idempotency Is Crucial When Retrying Writes
 
-Một phép đọc thường không tạo tài nguyên mới, nhưng một thao tác **tạo đăng ký** hoặc **thu tiền** có tác dụng phụ. Nếu client timeout sau khi server đã commit thành công, retry không kiểm soát có thể tạo hai bản ghi hoặc hai lần thu.
+A read generally creates no new resource, whereas **creating an enrollment** or **charging payment** has side effects. If a client times out after the server already committed, blind retries can create duplicate records or double charges.
 
-Một **idempotency key** được server ghi nhận theo phạm vi được định nghĩa có thể giúp các lần gửi lại **cùng một thao tác logic** nhận cùng kết quả hoặc không tạo hiệu ứng trùng. Tuy nhiên:
+An **idempotency key** tracked by the server within a defined scope helps redeliveries of **the same logical operation** receive the same result without duplicate effects. However:
 
-- Key phải gắn với đúng người gọi, thao tác và payload theo chính sách.
-- Server phải lưu/truy vấn kết quả và chặn xử lý trùng một cách **nhất quán**.
-- Key có thời hạn tồn tại và quy định khi hết hạn.
-- Không được coi việc chỉ gắn một trường `idempotency_key` vào JSON là đã giải quyết xong.
+- The key must be bound to caller, operation, and payload per policy.
+- The server must store/query outcomes and block duplicate processing **consistently**.
+- Keys have retention lifetimes and expiry rules.
+- Simply adding an `idempotency_key` field to JSON does not solve it on its own.
 
-### 16.4. Retry khác fallback
+### 16.4. Retry vs. Fallback
 
-**Retry:** thử lại **cùng mục tiêu** sau một sự cố có khả năng tạm thời.
+**Retry:** try **the same goal** again after a likely transient issue.
 
-**Fallback:** dùng **cách xử lý thay thế**, ví dụ trả dữ liệu cache cũ có đánh dấu thời gian khi nguồn chính tạm không sẵn sàng, nếu hợp đồng cho phép.
+**Fallback:** use an **alternative strategy**, such as serving stale cached data marked with a timestamp when the primary source is temporarily unavailable, if the contract allows it.
 
-Một fallback có thể giúp dịch vụ tiếp tục phản hồi nhưng làm giảm **độ mới hoặc độ đầy đủ** của dữ liệu. Cần nói rõ đây là kết quả dự phòng, tránh báo là dữ liệu chính xác thời gian thực khi không có bảo đảm.
+A fallback keeps a service responsive while trading off **freshness or completeness**. Label fallback results clearly rather than presenting them as guaranteed real-time data.
 
-## 17. Timeout và hủy: dừng không đồng nghĩa thành công
+## 17. Timeouts and Cancellation: Stopping Does Not Mean Success
 
-Khi chờ CSDL, mạng hoặc khóa, chương trình có thể cần một **giới hạn thời gian**. Nếu hết hạn, một thao tác có thể bị hủy hoặc trả lỗi `DEADLINE_EXCEEDED`.
+When waiting on DBs, networks, or locks, programs need **time bounds**. On expiry, an operation can be cancelled or return `DEADLINE_EXCEEDED`.
 
-Điểm quan trọng:
+Key point:
 
-> **Timeout giúp giới hạn thời gian chờ trong phạm vi mà cơ chế timeout thực sự kiểm soát được; nó không chứng minh thao tác từ xa chưa xảy ra.**
+> **A timeout bounds waiting time within the scope the timeout mechanism actually controls; it does not prove the remote operation never happened.**
 
-Ví dụ một lệnh tạo đăng ký có thể đã được ghi thành công ở server, nhưng phản hồi bị mất trên đường về. Client nhận timeout, song trạng thái server đã thay đổi.
+For example, an enrollment command may have succeeded on the server while the response was lost in transit. The client gets a timeout, yet server state already changed.
 
-### 17.1. Phân biệt các trạng thái
+### 17.1. Distinguishing Outcomes
 
 ~~~text
 SUCCESS:
-    Biết thao tác đã hoàn tất thành công theo hợp đồng.
+    Known to have completed successfully per contract.
 
 FAILED:
-    Biết thao tác thất bại, với nguyên nhân và bảo đảm cụ thể.
+    Known to have failed, with specific cause and guarantees.
 
 UNKNOWN:
-    Không biết thao tác đã commit hay chưa, ví dụ timeout khi chờ kết quả.
+    Do not know whether the operation committed, e.g. timeout awaiting response.
 
 CANCELLED:
-    Người gọi yêu cầu hủy; cần xem hủy đã dừng được phần nào.
+    Caller requested cancellation; inspect how far work stopped.
 ~~~
 
-Đối với thao tác ghi quan trọng, trạng thái `UNKNOWN` có thể cần **tra cứu theo request ID/idempotency key** hoặc đối soát thay vì thử lại mù quáng.
+For critical writes, an `UNKNOWN` outcome may require **status lookup by request ID / idempotency key** or reconciliation rather than blind retry.
 
-### 17.2. Cancellation trong chương trình bất đồng bộ
+### 17.2. Cancellation in Asynchronous Programs
 
-Trong các hệ thống async, hủy tác vụ cần được **truyền đúng**, nhất là khi dùng ngoại lệ hoặc tín hiệu hủy của runtime.
+In async systems, task cancellation must **propagate properly**, especially when implemented via runtime exceptions or signals.
 
 ~~~python
 import asyncio
@@ -1032,20 +1032,20 @@ async def run_work():
     try:
         await asyncio.sleep(1)
     finally:
-        print("Dọn dẹp tài nguyên cục bộ")
+        print("Cleaning up local resources")
 ~~~
 
-Đoạn ví dụ minh họa **mẫu giải phóng trong `finally`**; nó không thực hiện I/O thật. Trong `asyncio`, `CancelledError` là tín hiệu điều khiển hủy quan trọng. Không nên bắt rồi nuốt tín hiệu hủy một cách tùy tiện, vì tác vụ cha có thể đang trông chờ tác vụ con **ngừng hoạt động**.
+This snippet illustrates **the cleanup pattern in `finally`**; it performs no real I/O. In `asyncio`, `CancelledError` is an important cancellation control signal. Never catch and swallow cancellation signals indiscriminately, because parent tasks may be waiting for child tasks to **stop**.
 
-Ngay cả với `finally`, nếu bên trong dọn dẹp có thao tác async hoặc I/O có thể bị hủy/treo, cần cơ chế phù hợp để bảo đảm giải phóng tài nguyên ở mức yêu cầu.
+Even inside `finally`, if cleanup involves async operations or I/O that can be cancelled or hang, use appropriate mechanisms to guarantee required resource release.
 
-## 18. Ghi log, đo lường và giữ ngữ cảnh lỗi
+## 18. Logging, Metrics, and Preserving Error Context
 
-Một lỗi có thể được xử lý đúng đối với người dùng nhưng vẫn cần **dấu vết vận hành** để tìm nguyên nhân và theo dõi tỷ lệ thất bại.
+An error handled cleanly for the user still needs **operational traces** to diagnose causes and monitor failure rates.
 
-### 18.1. Thông tin quan sát hữu ích
+### 18.1. Useful Diagnostic Information
 
-Một bản ghi lỗi có cấu trúc có thể chứa:
+A structured error log might contain:
 
 ~~~json
 {
@@ -1058,49 +1058,49 @@ Một bản ghi lỗi có cấu trúc có thể chứa:
 }
 ~~~
 
-Các trường nên được chọn theo nhu cầu vận hành:
+Select fields based on operational needs:
 
-- **Mã lỗi ổn định** để tổng hợp.
-- **Tên thao tác** để xác định vị trí.
-- **Request ID / trace ID** để nối log giữa các tầng.
-- **Số lần retry**, thời gian thực hiện, kết quả cuối.
-- **Nguyên nhân gốc** hoặc traceback ở nơi có quyền truy cập phù hợp.
+- **Stable error code** for aggregation.
+- **Operation name** to locate the step.
+- **Request ID / trace ID** to correlate logs across layers.
+- **Retry count**, duration, final outcome.
+- **Root cause** or traceback in appropriately access-controlled storage.
 
-### 18.2. Không ghi lộ bí mật
+### 18.2. Never Log Secrets
 
-Không đưa trực tiếp vào log:
+Never write directly to logs:
 
-- Mật khẩu, access token, khóa API.
-- Nội dung nhạy cảm của tài liệu riêng tư.
-- Toàn bộ truy vấn kèm dữ liệu người dùng nếu không cần thiết.
-- Thông tin cá nhân không phục vụ chẩn đoán.
+- Passwords, access tokens, API keys.
+- Sensitive contents of private documents.
+- Full queries with unnecessary user data.
+- Personal data irrelevant to diagnosis.
 
-Một lỗi “không tìm thấy khóa học” không nhất thiết cần ghi toàn bộ hồ sơ học viên. **Đủ ngữ cảnh** phải đi cùng **giới hạn thông tin**.
+A "course not found" error does not require logging the learner's entire profile. **Sufficient context** must go hand-in-hand with **data minimization**.
 
-### 18.3. Tránh ghi cùng một lỗi ở mọi tầng
+### 18.3. Avoid Logging the Same Error at Every Layer
 
-Nếu repository ghi một log lỗi, service ghi lại đúng lỗi đó, HTTP controller cũng ghi một log đầy đủ, hệ thống có thể tạo ra ba bản ghi trùng cho cùng một nguyên nhân.
+If repository, service, and HTTP controller all log a full error record for the same root cause, the system creates three redundant log entries.
 
-Một chiến lược thường hữu ích:
+A helpful strategy:
 
-- Ở tầng thấp: **thêm ngữ cảnh có cấu trúc** hoặc chuyển loại lỗi, nếu cần.
-- Ở **ranh giới chịu trách nhiệm xử lý cuối**: ghi log với mức độ phù hợp.
-- Dùng **request ID / trace ID** để nối các sự kiện liên quan.
+- At lower layers: **attach structured context** or translate error types if appropriate.
+- At **the boundary finally handling the error**: log at the appropriate severity.
+- Use **request ID / trace ID** to link related events.
 
-Không có nguyên tắc “chỉ log đúng một lần trong mọi tình huống”; những sự kiện retry, fallback hay rollback có thể xứng đáng được ghi riêng. Cần tránh **bùng nổ log không mang thêm thông tin**.
+There is no rigid rule to "log strictly once in all scenarios"; retries, fallbacks, or rollbacks may deserve dedicated logs. Avoid **noisy duplicate logging that adds no information**.
 
-### 18.4. Lỗi dự kiến không nhất thiết ở mức ERROR
+### 18.4. Expected Failures Do Not Belong at ERROR Level
 
-Người học chưa đủ tiên quyết là một kết quả nghiệp vụ dự kiến, có thể chỉ cần thống kê hoặc trả thông báo. Ngược lại, mất kết nối CSDL kéo dài có thể là lỗi vận hành cần cảnh báo.
+A learner missing prerequisites is an expected business outcome—it may only need metrics or a user message. Conversely, prolonged DB disconnection is an operational failure requiring alerts.
 
-Nếu log mọi lần nhập sai mật khẩu ở mức **lỗi hệ thống nghiêm trọng**, dashboard sẽ nhiều nhiễu. Mức log phải phản ánh **tác động và khả năng xử lý**, không chỉ việc hàm đi qua nhánh “thất bại”.
+If every wrong password logs as a **critical system error**, dashboards drown in noise. Log levels should reflect **impact and actionability**, not merely taking a "failure" branch.
 
-## 19. Xử lý lỗi theo tầng kiến trúc
+## 19. Layered Error Handling in Architecture
 
-Một ứng dụng thường có những tầng trách nhiệm:
+Applications commonly separate layers of responsibility:
 
 ~~~text
-Người dùng / ứng dụng khách
+User / client app
          |
          v
 HTTP controller / API boundary
@@ -1110,64 +1110,64 @@ HTTP controller / API boundary
          |
          v
 Application / domain service
-  - quyết định nghiệp vụ
-  - Result hoặc lỗi miền rõ nghĩa
-  - điều phối thao tác
+  - business decisions
+  - Result or meaningful domain errors
+  - coordinate workflows
          |
          v
 Repository / infrastructure adapter
   - SQL, file, HTTP, queue
-  - lỗi kết nối, timeout, constraint
-  - dịch lỗi hạ tầng khi biết nguyên nhân
+  - connection, timeout, constraint errors
+  - translate infra errors when cause is known
          |
          v
-CSDL / hệ điều hành / mạng
+DB / operating system / network
 ~~~
 
-### 19.1. Tầng biết cách phục hồi nên chịu trách nhiệm xử lý
+### 19.1. The Layer That Knows How to Recover Should Handle It
 
-Một repository không biết người dùng nên xem thông báo “thử lại sau” hay “liên hệ hỗ trợ”. Một HTTP controller không nên phải hiểu chi tiết từng SQLSTATE hoặc mã lỗi driver.
+A repository does not know whether the user should see "try again later" or "contact support." An HTTP controller should not have to decode individual SQLSTATEs or driver error codes.
 
-Thiết kế thông thường:
+Typical layout:
 
-- Tầng thấp **bảo toàn nguyên nhân kỹ thuật**.
-- Tầng nghiệp vụ **quy đổi lỗi đã hiểu thành ngữ nghĩa miền**.
-- Tầng giao tiếp **dịch ngữ nghĩa miền sang hợp đồng phản hồi**.
-- Tầng điều phối **quyết định retry, fallback, dừng hoặc rollback** nếu nó sở hữu đủ ngữ cảnh.
+- Low layers **preserve technical cause**.
+- Domain layer **translates understood errors into domain semantics**.
+- Interface layer **maps domain semantics to response contracts**.
+- Orchestration layer **decides retry, fallback, halt, or rollback** when it holds enough context.
 
-Không cần ép một thứ bậc lớp ngoại lệ duy nhất phủ toàn bộ hệ thống. Dữ liệu có cấu trúc và **ranh giới trách nhiệm rõ** quan trọng hơn số lớp lỗi.
+You do not need one giant exception hierarchy covering the entire system. Structured error data and **clear responsibility boundaries** matter more than class count.
 
-### 19.2. Hợp đồng “không có dữ liệu” cần nhất quán
+### 19.2. Keep the "No Data" Contract Consistent
 
-Nếu repository quy định `None` nghĩa là **không có bản ghi**, service không được tự xem `None` là **CSDL mất kết nối**. Và nếu một tầng CSDL trả lỗi kết nối, không được đổi nó thành `None` chỉ để giao diện code dễ gọi.
+If a repository defines `None` to mean **no record found**, the service must never treat `None` as **DB disconnected**. And if the DB layer hits a connection error, never turn it into `None` just to simplify the signature.
 
-Một lỗi biểu diễn sai có thể lan truyền qua nhiều tầng:
+A misencoded error can cascade across layers:
 
 ~~~text
 DatabaseUnavailable
-    bị đổi thành None
-        -> service hiểu NotFound
-            -> API trả 404
-                -> người dùng nghĩ khóa học đã bị xóa
+    converted into None
+        -> service treats as NotFound
+            -> API returns 404
+                -> user assumes course was deleted
 ~~~
 
-Đây là ví dụ hậu quả của việc **làm mất loại lỗi tại ranh giới**.
+This illustrates the consequences of **erasing error types at boundaries**.
 
-## 20. Kiểm thử đường thành công và đường thất bại
+## 20. Testing Both Success and Failure Paths
 
-Một hàm chỉ được thử với dữ liệu hợp lệ chưa chứng minh **hợp đồng thất bại** của nó đúng. Nên kiểm tra nhiều nhóm:
+Testing a function only on valid inputs does not verify its **failure contract**. Test multiple categories:
 
-1. Thành công thông thường.
-2. Biên hợp lệ.
-3. Đầu vào sai kiểu, sai miền.
-4. Kết quả nghiệp vụ từ chối.
-5. Lỗi hạ tầng, timeout, mất kết nối.
-6. Tài nguyên được giải phóng khi có lỗi.
-7. Retry, hủy và xung đột đồng thời.
+1. Normal success.
+2. Valid boundaries.
+3. Wrong input types and out-of-range inputs.
+4. Expected business rejections.
+5. Infrastructure errors, timeouts, disconnects.
+6. Resource cleanup on error.
+7. Retries, cancellations, and concurrent conflicts.
 
-### 20.1. Kiểm thử một hàm trả `Result`
+### 20.1. Testing a `Result`-Returning Function
 
-Với `divide_integers` ở phần 10:
+For `divide_integers` in Section 10:
 
 ~~~python
 assert divide_integers(9, 3) == Ok(3)
@@ -1177,14 +1177,14 @@ assert divide_integers(9, 0) == Err(
 assert divide_integers(-9, 2) == Ok(-5)
 ~~~
 
-Ca số âm giúp xác nhận **phép chia làm tròn xuống của Python**, tránh lẫn với cách chia làm tròn về 0 của một số ngôn ngữ.
+The negative case confirms **Python's floor division**, avoiding confusion with languages that truncate toward zero.
 
-### 20.2. Kiểm thử ngoại lệ đúng loại
+### 20.2. Testing the Right Exception Type
 
 ~~~python
 def require_positive(n: int) -> int:
     if n <= 0:
-        raise ValueError("n phải dương")
+        raise ValueError("n must be positive")
     return n
 
 
@@ -1193,16 +1193,16 @@ assert require_positive(1) == 1
 try:
     require_positive(0)
 except ValueError as exc:
-    assert "phải dương" in str(exc)
+    assert "must be positive" in str(exc)
 else:
-    raise AssertionError("Phải có ValueError")
+    raise AssertionError("Expected ValueError")
 ~~~
 
-Trong kiểm thử nghiêm ngặt, ngoài **loại lỗi**, có thể kiểm tra **code** hoặc các trường dữ liệu có cấu trúc. Không nên quá phụ thuộc vào toàn bộ câu chữ thông báo vì việc sửa văn bản hoặc bản địa hóa có thể làm bài kiểm thử giòn.
+In stricter tests, besides **exception type**, assert **codes** or structured fields. Avoid brittle tests coupled to exact full message wording, which breaks easily on copy edits or localization.
 
-### 20.3. Kiểm thử lỗi kết nối bằng dependency injection
+### 20.3. Testing Connection Errors via Dependency Injection
 
-Thay vì thật sự ngắt mạng, truyền vào một đối tượng lưu trữ giả:
+Instead of physically unplugging the network, inject a fake storage object:
 
 ~~~python
 class FakeStoreDisconnected:
@@ -1215,64 +1215,64 @@ try:
 except CourseStoreUnavailable as exc:
     assert isinstance(exc.__cause__, ConnectionError)
 else:
-    raise AssertionError("Phải chuyển lỗi kết nối")
+    raise AssertionError("Expected connection error translation")
 ~~~
 
-Đoạn kiểm thử xác nhận:
+This test verifies:
 
-- Tầng hạ tầng tạo `ConnectionError`.
-- Tầng `load_course` chuyển lỗi thành `CourseStoreUnavailable`.
-- `__cause__` giữ nguyên nhân ban đầu.
+- The infra layer raises `ConnectionError`.
+- `load_course` translates it to `CourseStoreUnavailable`.
+- `__cause__` preserves the original cause.
 
-Nó **không** chứng minh hệ thống thật sẽ tự reconnect hoặc giao dịch an toàn khi mất mạng; những tính chất đó cần kiểm thử tích hợp và kiểm thử chịu lỗi phù hợp.
+It **does not** prove the real system reconnects automatically or maintains transaction safety on disconnects; those require integration and fault-tolerance tests.
 
-### 20.4. Bảng các ca nên có cho đăng ký khóa học
+### 20.4. Test Cases for Course Enrollment
 
-| Ca | Dữ kiện | Kết quả mong đợi |
+| Case | Facts | Expected outcome |
 | --- | --- | --- |
-| Thành công | Mở, đủ tiên quyết, chưa đăng ký, còn chỗ | `EnrollmentAccepted` |
-| Khóa đóng | `course_open=False` | `COURSE_CLOSED` |
-| Thiếu tiên quyết | `prerequisites_met=False` | `PREREQUISITES_MISSING` |
-| Trùng đăng ký | `already_enrolled=True` | `ALREADY_ENROLLED` |
-| Hết chỗ | `remaining_seats=0` | `COURSE_FULL` |
-| Nhiều lỗi cùng lúc | Đóng và hết chỗ | Mã theo **ưu tiên** đã đặc tả |
-| Cạnh tranh chỗ cuối | Hai thao tác ghi đồng thời | Không vượt sức chứa, không tạo bản ghi trùng |
-| Mất CSDL | Lỗi hạ tầng | Không đổi thành `COURSE_CLOSED` hoặc `NOT_FOUND` |
+| Success | Open, prereqs met, not enrolled, seats > 0 | `EnrollmentAccepted` |
+| Course closed | `course_open=False` | `COURSE_CLOSED` |
+| Missing prerequisites | `prerequisites_met=False` | `PREREQUISITES_MISSING` |
+| Duplicate enrollment | `already_enrolled=True` | `ALREADY_ENROLLED` |
+| Full | `remaining_seats=0` | `COURSE_FULL` |
+| Multiple errors at once | Closed and full | Code per specified **priority** |
+| Race for last seat | Two concurrent writes | Capacity never exceeded, no duplicate rows |
+| DB down | Infra failure | Never mapped to `COURSE_CLOSED` or `NOT_FOUND` |
 
-Tách kiểm thử **hàm quyết định** khỏi kiểm thử **giao dịch ghi** giúp hiểu lỗi thuộc tầng nào.
+Separating **decision-function** tests from **write-transaction** tests clarifies which layer owns any failure.
 
-### 20.5. Property-based testing và fault injection
+### 20.5. Property-Based Testing and Fault Injection
 
-Một số bất biến có thể kiểm tra trên nhiều đầu vào:
+Some invariants can be checked across many inputs:
 
-- `divide_integers(a, 0)` luôn trả `Err(ZERO_DENOMINATOR)` cho mọi `a` hợp lệ.
-- `decide_enrollment` **không** trả `EnrollmentAccepted` nếu bất kỳ điều kiện bắt buộc nào sai.
-- Một lỗi timeout **không được** làm hệ thống tự sinh hai đăng ký cho cùng thao tác logic, nếu giao diện cam kết idempotency.
-- Tài nguyên đã mở phải được dọn dẹp khi thao tác đọc thất bại, theo cơ chế đã thiết kế.
+- `divide_integers(a, 0)` always returns `Err(ZERO_DENOMINATOR)` for any valid `a`.
+- `decide_enrollment` **never** returns `EnrollmentAccepted` if any required condition is false.
+- A timeout error **must never** cause duplicate enrollments for the same logical operation if the interface promises idempotency.
+- Opened resources must be cleaned up when reads fail, per design.
 
-**Fault injection** cố tình tạo timeout, mất kết nối hoặc lỗi ghi để kiểm tra **đường thất bại thực tế**. Công cụ mô phỏng có giới hạn: một mô phỏng đơn lẻ không chứng minh mọi tình huống hạ tầng sẽ được xử lý đúng.
+**Fault injection** deliberately injects timeouts, disconnects, or write errors to test **real failure paths**. Simulations have limits: one simulation does not prove every real infrastructure failure will be handled right.
 
-## 21. Độ phức tạp và chi phí của biểu diễn thất bại
+## 21. Complexity and Cost of Failure Representations
 
-Lựa chọn giữa ngoại lệ và `Result` chủ yếu là **lựa chọn hợp đồng và cách diễn đạt**. Không nên khẳng định một cách luôn nhanh hơn trong mọi ngôn ngữ và runtime.
+Choosing between exceptions and `Result` is primarily a **contract and expressiveness choice**. Do not claim one is always faster across all languages and runtimes.
 
-### 21.1. Chi phí của đường thành công và thất bại
+### 21.1. Cost of Success vs. Failure Paths
 
-Với một hàm được gọi \(n\) lần, tổng chi phí phụ thuộc vào:
+For a function called \(n\) times, total cost depends on:
 
-- Số lần thành công và số lần thất bại.
-- Chi phí tạo và truyền đối tượng lỗi.
-- Chi phí dựng traceback khi có ngoại lệ.
-- Chi phí kiểm tra nhánh kết quả ở nơi gọi.
-- Chi phí logging, serialize và truyền lỗi qua mạng.
+- Frequency of successes vs. failures.
+- Cost of constructing and passing error objects.
+- Cost of building stack tracebacks when exceptions are raised.
+- Branch-checking cost at call sites.
+- Cost of logging, serializing, and transmitting errors over networks.
 
-Trong Python, ném ngoại lệ thường có overhead đáng kể hơn một số phép kiểm tra nhánh đơn giản, nhưng điều đó **không đủ** để chuyển toàn bộ thiết kế sang sentinel. Khi chi phí I/O hoặc CSDL chi phối, chênh lệch trong biểu diễn lỗi có thể nhỏ so với thời gian chờ mạng.
+In Python, raising an exception typically incurs noticeably more overhead than a simple branch check, yet that **is not reason enough** to turn every design into sentinels. When I/O or DB latency dominates, error-representation overhead can be tiny relative to network wait time.
 
-### 21.2. Độ phức tạp tiệm cận không quyết định tất cả
+### 21.2. Asymptotic Complexity Does Not Tell the Whole Story
 
-Một thuật toán kiểm tra từng phần tử của mảng dài \(n\) thường có thời gian \(\Theta(n)\), dù nó trả `None` hay `Result` khi không tìm thấy. Nhưng nếu gặp lỗi lại tự động thử lại vô hạn, thời gian **không còn bị chặn** bởi cùng một hàm theo \(n\).
+Scanning an \(n\)-element array typically takes \(\Theta(n)\) time whether it returns `None` or `Result` when not found. Yet if failures trigger unbounded automatic retries, runtime **is no longer bounded** by the same function of \(n\).
 
-Muốn phân tích tổng chi phí khi retry cần thêm:
+To analyze total retry cost, include:
 
 \[
 T_{\text{total}}
@@ -1280,54 +1280,54 @@ T_{\text{total}}
 +\sum_{i=1}^{k-1}T_{\text{backoff},i},
 \]
 
-với số lần thử \(k\) được giới hạn hoặc có một mô hình xác suất rõ. Chi phí truyền qua mạng và chờ không được xem như phép toán số học hằng số nếu mục tiêu là độ trễ thực tế.
+with bounded attempts \(k\) or an explicit probabilistic model. Network transfer and waiting cannot be treated as constant-time arithmetic when real latency matters.
 
-### 21.3. Độ dài lỗi và giới hạn bộ nhớ
+### 21.3. Error Size and Memory Limits
 
-Một số lỗi có thể sinh thông báo dài, chứa hàng nghìn lỗi xác thực của một tệp lớn. Nếu không giới hạn số lỗi được gom hoặc kích thước ngữ cảnh, quá trình “báo lỗi đầy đủ” có thể dùng rất nhiều RAM.
+Errors can produce huge payloads, such as thousands of validation errors from a big file. Without bounding collected error count or context size, "helpful error reporting" can consume excessive RAM.
 
-Tùy ứng dụng, cần giới hạn:
+Depending on the app, cap:
 
-- Số lỗi hiển thị trong một yêu cầu.
-- Kích thước thông báo và dữ liệu đính kèm.
-- Số lần retry và số log cho cùng một thao tác.
-- Dung lượng lưu traceback, payload và bản chụp.
+- Number of errors returned per request.
+- Size of error messages and attached context.
+- Retry counts and log entries per operation.
+- Storage size of tracebacks, payloads, and snapshots.
 
-Một bộ xử lý lỗi tốt không được tạo ra **sự cố tài nguyên mới** chỉ vì cố ghi lại mọi chi tiết.
+A good error handler must not create a **new resource outage** just by trying to record every detail.
 
-## 22. Những cách xử lý lỗi dễ gây hậu quả
+## 22. Error-Handling Anti-Patterns
 
-| Cách làm dễ sai | Vấn đề | Cách thay thế |
+| Anti-pattern | Problem | Alternative |
 | --- | --- | --- |
-| `except: pass` ở mọi nơi | Nuốt lỗi, trạng thái có thể sai mà không có dấu vết | Bắt đúng loại, xử lý có mục đích hoặc truyền lên. |
-| Trả `None` cho cả “không tìm thấy” và “CSDL hỏng” | Không phân biệt vắng dữ liệu với không truy cập được dữ liệu | Tách `NotFound` và `Unavailable`. |
-| Dùng `0` hay `-1` làm lỗi dù đó là dữ liệu hợp lệ | Nhập nhằng kết quả | Sentinel riêng hoặc kiểu `Result`. |
-| `except Exception` bọc toàn bộ logic dài rồi trả “Sai đầu vào” | Che cả lỗi lập trình | Giới hạn vùng bắt, dùng validation tường minh. |
-| Retry mọi ngoại lệ | Lặp lại cả lỗi vĩnh viễn và thao tác không an toàn | Chỉ retry lỗi phù hợp, có giới hạn và idempotency. |
-| Dựa vào câu chữ `str(exc)` để rẽ nhánh | Dễ vỡ khi đổi thông báo/ngôn ngữ | Loại ngoại lệ, mã lỗi hoặc trường có cấu trúc. |
-| Đưa traceback/SQL/token vào HTTP response | Lộ chi tiết nội bộ/bí mật | Mã lỗi công khai, log nội bộ có kiểm soát. |
-| Ghi log cùng lỗi ở tất cả tầng | Nhiễu, tăng chi phí và khó chẩn đoán | Định ranh giới ghi log và dùng request ID. |
-| Dùng `finally: return ...` | Có thể che ngoại lệ và kết quả trước đó | Dùng `finally` chủ yếu để dọn dẹp. |
-| Bắt hủy tác vụ rồi bỏ qua | Tác vụ vẫn chạy dù bên gọi yêu cầu dừng | Truyền tín hiệu hủy và dọn dẹp phù hợp. |
-| Tin rằng timeout nghĩa là server chưa ghi | Có thể tạo tác dụng phụ trùng | Đối soát trạng thái, idempotency key. |
-| Đổi mọi lỗi ràng buộc SQL thành một mã miền | Ánh xạ sai nguyên nhân | Xác định ràng buộc thực sự bị vi phạm. |
-| Trả “thành công” khi chỉ mới kiểm tra điều kiện | Dữ liệu có thể đổi trước khi commit | Tách quyết định và xác nhận ghi thành công. |
-| Chọn biểu diễn lỗi chỉ dựa trên tốc độ microbenchmark | Bỏ qua tính đúng và khả năng hiểu | Bắt đầu từ hợp đồng, sau đó đo hiệu năng. |
+| `except: pass` everywhere | Swallows errors, corrupts state silently | Catch specific types, handle purposefully or propagate. |
+| Returning `None` for both "not found" and "DB broken" | Conflates absent data with unreachable data | Separate `NotFound` and `Unavailable`. |
+| Using `0` or `-1` as errors when valid data | Ambiguous results | Dedicated sentinel or `Result` type. |
+| `except Exception` wrapping long logic returning "Invalid input" | Hides programming bugs | Narrow `try` scope, use explicit validation. |
+| Retrying every exception | Repeats permanent errors and unsafe writes | Retry only eligible faults, bounded with idempotency. |
+| Branching on `str(exc)` substrings | Fragile to copy/language changes | Exception classes, stable codes, structured fields. |
+| Putting tracebacks/SQL/tokens in HTTP responses | Leaks internals/secrets | Public error codes, access-controlled internal logs. |
+| Logging the same error at every layer | Noise, cost, harder diagnosis | Log at handling boundary, correlate via request ID. |
+| Using `finally: return ...` | Suppresses prior exceptions and returns | Keep `finally` primarily for cleanup. |
+| Catching and ignoring task cancellation | Task keeps running when caller cancels | Propagate cancellation and clean up properly. |
+| Assuming timeout means server did not write | Can cause duplicate side effects | Reconcile status, use idempotency keys. |
+| Mapping all SQL constraint errors to one domain code | Misidentifies root cause | Inspect which constraint was violated. |
+| Returning "success" after only checking preconditions | Data can change before commit | Separate decision from confirmed persistence. |
+| Choosing error style based solely on microbenchmarks | Sacrifices correctness and clarity | Start from contract, then profile real workloads. |
 
-### 22.1. Lỗi “catch rồi tiếp tục như thể thành công”
+### 22.1. The "Catch and Continue as If Succeeded" Bug
 
 ~~~python
 def broken_save(store, record):
     try:
         store.write(record)
     except OSError:
-        print("Không ghi được")
-    return True               # Sai: chưa chắc đã lưu
+        print("Write failed")
+    return True               # Wrong: not necessarily saved
 ~~~
 
-Nếu `store.write` thất bại, hàm vẫn trả `True`. Điều này vi phạm ý nghĩa “đã lưu thành công”.
+If `store.write` fails, the function still returns `True`. This violates the meaning of "saved successfully."
 
-Một cách sửa theo hợp đồng trả Boolean:
+A fix under a Boolean contract:
 
 ~~~python
 def try_save(store, record) -> bool:
@@ -1338,197 +1338,197 @@ def try_save(store, record) -> bool:
     return True
 ~~~
 
-Đoạn sửa chỉ phù hợp nếu tất cả `OSError` từ `store.write` thật sự thuộc nhóm lỗi mà người gọi chỉ cần biết “không thành công”, và `store.write` có hợp đồng rõ về việc đã ghi **toàn bộ** hay có thể ghi **một phần**. Với tác vụ cần biết nguyên nhân hoặc bảo đảm giao dịch, Boolean đơn giản có thể vẫn **thiếu thông tin**.
+This fix only fits if every `OSError` from `store.write` genuinely belongs to failures where callers only need to know "did not succeed," and `store.write` has a clear contract on **atomic** vs. **partial** writes. When callers need causes or transaction guarantees, a plain Boolean still **lacks sufficient information**.
 
-### 22.2. Không biến lỗi lập trình thành lỗi nghiệp vụ
+### 22.2. Do Not Turn Programming Bugs into Business Errors
 
 ~~~python
 def broken_lookup(course):
     try:
         return course.title
     except AttributeError:
-        return "Không tìm thấy khóa học"
+        return "Course not found"
 ~~~
 
-`AttributeError` có thể có nghĩa đối tượng đầu vào không tuân thủ hợp đồng hoặc mã gọi sai thuộc tính, **không phải** “khóa học không tồn tại”. Nên kiểm tra `course is None` hoặc sử dụng một loại `NotFound` được tầng tra cứu trả về, thay vì đoán từ một lỗi lập trình.
+`AttributeError` may mean the input object violated its contract or the code accessed the wrong attribute, **not** "course does not exist." Check `course is None` or use an explicit `NotFound` returned by lookup instead of guessing from a programming error.
 
-## 23. Quy trình chọn cách biểu diễn thất bại
+## 23. Workflow for Choosing Failure Representations
 
-Khi thiết kế một hàm hoặc API mới, có thể áp dụng thứ tự sau:
+When designing a new function or API, follow this order:
 
-**Bước 1 — Mô tả đường thành công.** Hàm cần trả cái gì, có tác dụng phụ nào, và khi nào coi là hoàn tất?
+**Step 1 — Describe the success path.** What does the function return, what side effects occur, and when is it considered done?
 
-**Bước 2 — Liệt kê thất bại dự kiến.** Các tình huống nào chắc chắn có thể xuất hiện với đầu vào hợp lệ: không tìm thấy, hết chỗ, xung đột, quá hạn?
+**Step 2 — List expected failures.** Which scenarios are guaranteed possible for valid inputs: not found, full, conflict, expired?
 
-**Bước 3 — Phân biệt vắng dữ liệu với lỗi truy cập.** “Không có bản ghi” và “không đọc được CSDL” có cần phản ứng khác không?
+**Step 3 — Separate missing data from access faults.** Do "record absent" and "cannot read DB" require different responses?
 
-**Bước 4 — Kiểm tra miền giá trị.** `None`, `-1`, chuỗi rỗng, `False` có phải giá trị thành công hợp lệ không? Nếu có, không được tùy tiện dùng chúng làm tín hiệu lỗi.
+**Step 4 — Check the value domain.** Are `None`, `-1`, empty string, or `False` valid success values? If so, never repurpose them as error signals.
 
-**Bước 5 — Chọn kiểu kết quả.**
+**Step 5 — Choose the result type.**
 
-- Chỉ “có/không có”: `Option`/`None`.
-- Nhiều thất bại dự kiến cần hiển thị hoặc rẽ nhánh: `Result` với mã lỗi có cấu trúc.
-- Thất bại làm đường chạy hiện tại không thể tiếp tục, tầng trên cần xử lý: ngoại lệ phù hợp.
-- Ranh giới HTTP/SQL/mạng: dùng status, mã lỗi và hợp đồng giao thức tương ứng.
+- Simply "present/absent": `Option`/`None`.
+- Multiple expected failures needing display or branching: `Result` with structured error codes.
+- Failure making normal continuation impossible, requiring outer-layer handling: appropriate exception.
+- HTTP/SQL/network boundaries: protocol statuses, error codes, and transport contracts.
 
-**Bước 6 — Quy định tầng xử lý.** Ai có trách nhiệm retry, ghi log, rollback, báo người dùng, dừng tác vụ hoặc chuyển ngoại lệ?
+**Step 6 — Assign layer responsibilities.** Who handles retries, logging, rollbacks, user messages, cancellation, or exception translation?
 
-**Bước 7 — Bảo toàn nguyên nhân và bối cảnh.** Nếu chuyển lỗi, giữ nguyên nhân kỹ thuật khi cần và không lộ bí mật ra ngoài.
+**Step 7 — Preserve root cause and context.** Keep technical causes internally when translating errors, and never leak secrets externally.
 
-**Bước 8 — Định nghĩa idempotency, timeout và trạng thái commit.** Đặc biệt với thao tác có tác dụng phụ.
+**Step 8 — Define idempotency, timeouts, and commit status.** Especially for operations with side effects.
 
-**Bước 9 — Viết kiểm thử thành công và thất bại.** Bao gồm lỗi validation, lỗi hạ tầng, đồng thời và đường dọn dẹp.
+**Step 9 — Write success and failure tests.** Include validation errors, infrastructure faults, concurrency, and cleanup paths.
 
-**Bước 10 — Đo và tinh chỉnh.** Khi hợp đồng rõ và đúng, mới tối ưu chi phí tạo lỗi, log, retry hoặc cách truyền kết quả.
+**Step 10 — Measure and refine.** Once contracts are clear and right, optimize error allocation, logging, retries, or transport overhead.
 
-### 23.1. Bảng quyết định ngắn
+### 23.1. Quick Decision Table
 
-| Câu hỏi | Trả lời có xu hướng dẫn tới |
+| Question | Tends to favor |
 | --- | --- |
-| “Không tìm thấy” có phải kết quả bình thường, không cần lý do? | `Option` / `None` |
-| Người gọi cần biết **một trong nhiều lỗi nghiệp vụ**? | `Result` / kiểu kết quả có tên |
-| Có một bất biến nội bộ bị phá vỡ? | Ngoại lệ hoặc lỗi lập trình cần sửa, không che giấu |
-| Đây là lỗi I/O mà tầng hiện tại không thể phục hồi? | Truyền ngoại lệ hoặc lỗi cấu trúc lên tầng phù hợp |
-| Cần truyền qua API? | Status giao thức + mã lỗi ổn định + thông tin an toàn |
-| Có nguy cơ thao tác đã thực hiện nhưng phản hồi mất? | Trạng thái chưa xác định, đối soát/idempotency |
-| Có thể thử lại sau sự cố tạm thời? | Retry hữu hạn dựa trên deadline và độ an toàn thao tác |
-| Cần báo nhiều lỗi biểu mẫu cùng lúc? | Tập lỗi validation có cấu trúc |
+| Is "not found" a normal outcome needing no extra reason? | `Option` / `None` |
+| Does the caller need to know **one of several business errors**? | `Result` / named result type |
+| Was an internal invariant violated? | Exception or bug to fix, never hidden |
+| Is this an I/O error the current layer cannot recover from? | Propagate exception or structured error to appropriate layer |
+| Crossing an API boundary? | Protocol status + stable error code + safe message |
+| Risk that action executed yet response was lost? | Unknown status, reconciliation / idempotency |
+| Safe to try again after transient fault? | Bounded retry based on deadline and operation safety |
+| Need to report multiple form errors at once? | Structured list of validation errors |
 
-## 24. Bài tập tự luyện có hướng dẫn giải
+## 24. Practice Exercises with Guided Solutions
 
-### Bài 1 — Không tìm thấy hay lỗi mạng?
+### Exercise 1 — Not Found or Network Error?
 
-**Đề:** Hàm `find_course(id)` trả `None` cả khi không có bản ghi và khi CSDL ngừng hoạt động. Thiết kế có vấn đề gì?
+**Prompt:** `find_course(id)` returns `None` both when no record exists and when the DB is down. What is wrong with this design?
 
-**Gợi ý giải:** hai tình huống đòi cách xử lý khác nhau nhưng bị gộp. Nên để “không tìm thấy” là `None` hoặc `NotFound`; còn “CSDL không truy cập được” phải là lỗi có cấu trúc/ngoại lệ riêng. Tránh khiến client hiểu nhầm sự cố thành dữ liệu không tồn tại.
+**Solution hint:** two situations requiring different reactions are conflated. Keep "not found" as `None` or `NotFound`; make "DB unreachable" a distinct structured error/exception. Prevent clients from mistaking an outage for missing data.
 
-### Bài 2 — Có được dùng `-1` không?
+### Exercise 2 — When Is `-1` Safe?
 
-**Đề:** Một hàm tìm chỉ số trong mảng trả `-1` nếu không tìm thấy. Khi nào an toàn?
+**Prompt:** An array-index search function returns `-1` when not found. When is this safe?
 
-**Gợi ý giải:** khi mọi kết quả thành công là chỉ số không âm và hợp đồng quy định rõ `-1` chỉ là mã “không có”. Với hàm có thể trả số âm như dữ liệu hợp lệ, phải dùng kiểu biểu diễn khác.
+**Solution hint:** when every valid success result is a non-negative index and the contract explicitly defines `-1` solely as "not found." For functions that can return negative numbers as valid data, use another representation.
 
-### Bài 3 — Ngoại lệ hay kết quả nghiệp vụ?
+### Exercise 3 — Exception or Business Result?
 
-**Đề:** Người học đã hoàn thành tiên quyết nhưng khóa học hết chỗ. Có nhất thiết ném ngoại lệ không?
+**Prompt:** A learner meets prerequisites, yet the course is full. Must you raise an exception?
 
-**Gợi ý giải:** không. “Hết chỗ” là thất bại dự kiến của nghiệp vụ; một `EnrollmentRejected(COURSE_FULL)` có thể dễ xử lý hơn. Ngoại lệ miền cũng hợp lệ nếu API đã chọn như vậy và mọi tầng tuân thủ hợp đồng. Không có quy tắc bắt buộc mọi lỗi nghiệp vụ dùng một cơ chế.
+**Solution hint:** no. "Course full" is an expected business outcome; `EnrollmentRejected(COURSE_FULL)` can be cleaner to handle. A domain exception can also work if the API chose that convention and all layers obey the contract. No universal rule forces all business errors into one mechanism.
 
-### Bài 4 — Phân biệt `None` và không truyền
+### Exercise 4 — Distinguishing `None` from Omitted
 
-**Đề:** Trong một HTTP PATCH, không gửi `nickname` nghĩa là giữ nguyên, còn gửi `"nickname": null` nghĩa là xóa biệt danh. Làm sao phân biệt?
+**Prompt:** In an HTTP PATCH, omitting `nickname` keeps it unchanged, whereas `"nickname": null` clears the nickname. How do you tell them apart?
 
-**Gợi ý giải:** dùng kiểm tra khóa tồn tại hoặc sentinel `MISSING` khi đọc payload. Không dùng `payload.get("nickname")` rồi coi cả hai trường hợp như nhau.
+**Solution hint:** check key presence or use a `MISSING` sentinel when reading the payload. Do not call `payload.get("nickname")` and treat both cases identically.
 
-### Bài 5 — Bắt ngoại lệ quá rộng
+### Exercise 5 — Catching Too Broadly
 
-**Đề:** Vì sao `except Exception: return "Invalid input"` quanh toàn bộ thao tác có thể nguy hiểm?
+**Prompt:** Why can `except Exception: return "Invalid input"` around an entire workflow be dangerous?
 
-**Gợi ý giải:** nó có thể bắt lỗi kết nối, lỗi lập trình, lỗi cơ sở dữ liệu rồi báo sai là dữ liệu người dùng không hợp lệ. Chỉ bắt ngoại lệ của bước parse/validation phù hợp; để lỗi khác được xử lý ở tầng có trách nhiệm.
+**Solution hint:** it can catch connection failures, programming bugs, or DB errors and misreport them as invalid user input. Catch only exceptions from the appropriate parse/validation step; let other errors reach responsible layers.
 
-### Bài 6 — Giữ nguyên nhân gốc
+### Exercise 6 — Preserving Root Cause
 
-**Đề:** Tầng repository gặp `ConnectionError`. Tầng domain muốn ném `CourseStoreUnavailable`. Cần làm gì để còn biết nguyên nhân kỹ thuật?
+**Prompt:** The repository hits `ConnectionError`. The domain layer wants to raise `CourseStoreUnavailable`. How do you keep the technical cause available?
 
-**Gợi ý giải:** ném `raise CourseStoreUnavailable(...) from exc` trong `except ConnectionError as exc`. Điều này giữ liên kết nguyên nhân để log/traceback phục vụ chẩn đoán.
+**Solution hint:** raise `CourseStoreUnavailable(...) from exc` inside `except ConnectionError as exc`. This preserves the causal chain in logs/tracebacks for diagnosis.
 
-### Bài 7 — Dọn dẹp tài nguyên
+### Exercise 7 — Resource Cleanup
 
-**Đề:** Một hàm mở tệp rồi xử lý dữ liệu. Nếu xử lý ném ngoại lệ, làm sao bảo đảm đóng tệp?
+**Prompt:** A function opens a file and processes data. If processing raises an exception, how do you ensure the file closes?
 
-**Gợi ý giải:** dùng `with open(...) as file:` hoặc `try/finally` phù hợp. Tránh `return` trong `finally` gây che ngoại lệ. Dọn dẹp có giới hạn nếu tiến trình bị chấm dứt cưỡng bức.
+**Solution hint:** use `with open(...) as file:` or an appropriate `try/finally`. Avoid `return` inside `finally`, which suppresses exceptions. Note cleanup has limits if the process is forcefully killed.
 
-### Bài 8 — Không ghi nhầm thành công
+### Exercise 8 — Never Report Fake Success
 
-**Đề:** Một hàm bắt `OSError` của `store.write`, in lỗi rồi trả `True`. Nó vi phạm điều gì?
+**Prompt:** A function catches `OSError` from `store.write`, prints an error, and returns `True`. What does this violate?
 
-**Gợi ý giải:** trả `True` khi thao tác chưa được xác nhận thành công vi phạm hậu điều kiện của `True`. Nên trả một kết quả thất bại rõ hoặc truyền lỗi để tầng cao hơn quyết định; cần phân biệt ghi thất bại hoàn toàn với ghi một phần.
+**Solution hint:** returning `True` when the operation is unconfirmed violates the postcondition of `True`. Return an explicit failure or propagate the error so higher layers decide; distinguish complete write failure from partial writes.
 
-### Bài 9 — Mã lỗi và thông báo
+### Exercise 9 — Error Codes vs. Messages
 
-**Đề:** Vì sao client không nên quyết định retry bằng cách kiểm tra chuỗi “Hệ thống bận” trong `message`?
+**Prompt:** Why should a client not decide whether to retry by checking for the string "System busy" inside `message`?
 
-**Gợi ý giải:** thông báo có thể được bản địa hóa hoặc đổi câu chữ. Dùng mã lỗi ổn định và chính sách retry được công bố; với thao tác ghi còn phải kiểm tra an toàn/idempotency.
+**Solution hint:** messages can be localized or reworded. Rely on stable error codes and documented retry policies; for writes, also check safety/idempotency.
 
-### Bài 10 — Timeout sau khi ghi
+### Exercise 10 — Timeout After Writing
 
-**Đề:** Client gửi yêu cầu tạo đăng ký, hết thời gian chờ trước khi nhận phản hồi. Có thể kết luận đăng ký chưa được tạo không?
+**Prompt:** A client sends an enrollment request and times out before getting a response. Can it conclude the enrollment was not created?
 
-**Gợi ý giải:** không. Server có thể đã commit nhưng phản hồi bị mất. Cần tra cứu trạng thái theo ID/request ID, hoặc retry theo cơ chế idempotency được server bảo đảm; không được tự tạo thêm đăng ký một cách mù quáng.
+**Solution hint:** no. The server may have committed while the response was lost. Query status by ID/request ID, or retry via server-guaranteed idempotency; never blindly create duplicate enrollments.
 
-### Bài 11 — Retry sai loại lỗi
+### Exercise 11 — Retrying the Wrong Error Type
 
-**Đề:** Một ứng dụng thử lại 20 lần với mã lỗi `INVALID_EMAIL`. Có hợp lý không?
+**Prompt:** An app retries 20 times on error code `INVALID_EMAIL`. Does this make sense?
 
-**Gợi ý giải:** thường không. Cùng đầu vào sai định dạng không tự trở thành hợp lệ. Phải trả thông báo để người dùng sửa. Retry phù hợp hơn với một số lỗi hạ tầng tạm thời, có giới hạn và timeout.
+**Solution hint:** usually no. The same malformed input will not become valid on retry. Return feedback so the user can fix it. Retries fit transient infrastructure faults with bounds and timeouts.
 
-### Bài 12 — Xung đột phiên bản
+### Exercise 12 — Version Conflict
 
-**Đề:** Hai người cùng sửa tài liệu ở version 7. Người A ghi thành version 8, người B vẫn gửi update dựa trên version 7. Hệ thống nên xử lý gì?
+**Prompt:** Two users edit a document at version 7. User A saves version 8; user B submits an update based on version 7. What should the system do?
 
-**Gợi ý giải:** với optimistic concurrency control, thao tác B có thể bị từ chối là `CONFLICT` và yêu cầu tải lại/giải quyết xung đột. Không tự động ghi đè vì sẽ làm mất thay đổi của A.
+**Solution hint:** with optimistic concurrency control, B's operation should be rejected as `CONFLICT`, asking B to reload and resolve conflicts. Never overwrite silently, or A's changes are lost.
 
-### Bài 13 — Constraint CSDL
+### Exercise 13 — DB Constraints
 
-**Đề:** Tầng CSDL ném `IntegrityError` khi tạo đăng ký. Có được luôn trả `ALREADY_ENROLLED` không?
+**Prompt:** The DB layer raises `IntegrityError` while creating an enrollment. Can you always return `ALREADY_ENROLLED`?
 
-**Gợi ý giải:** không. `IntegrityError` có nhiều nguyên nhân: unique, foreign key, not null, check constraint. Chỉ trả `ALREADY_ENROLLED` khi xác định chính xác vi phạm quy tắc đăng ký trùng.
+**Solution hint:** no. `IntegrityError` has multiple causes: unique, foreign key, not null, or check constraints. Return `ALREADY_ENROLLED` only when verifying the duplicate-enrollment constraint specifically failed.
 
-### Bài 14 — Kiểm thử Result
+### Exercise 14 — Testing `Result`
 
-**Đề:** Một hàm `divide_integers(a,b)` trả `Ok(a//b)` hoặc `Err(ZERO_DENOMINATOR)`. Cần ít nhất những ca nào?
+**Prompt:** `divide_integers(a,b)` returns `Ok(a//b)` or `Err(ZERO_DENOMINATOR)`. What are the minimum test cases needed?
 
-**Gợi ý giải:** `(9,3) -> Ok(3)`, `(9,0) -> Err(...)`, và một ca số âm như `(-9,2) -> Ok(-5)` để làm rõ quy tắc chia làm tròn xuống của Python.
+**Solution hint:** `(9,3) -> Ok(3)`, `(9,0) -> Err(...)`, and a negative case such as `(-9,2) -> Ok(-5)` to verify Python's floor division behavior.
 
-### Bài 15 — Tính đúng của một API lỗi
+### Exercise 15 — Correctness of an Error API
 
-**Đề:** API trả `404` mỗi khi hàm repository trả `None`, nhưng repository còn trả `None` khi CSDL timeout. Hậu quả?
+**Prompt:** An API returns `404` whenever the repository returns `None`, yet the repository also returns `None` when the DB times out. What goes wrong?
 
-**Gợi ý giải:** client có thể kết luận tài nguyên không tồn tại dù thực chất dịch vụ không truy cập được dữ liệu. Cần sửa hợp đồng repository để phân biệt `NotFound` với `Unavailable`, rồi ánh xạ HTTP phù hợp.
+**Solution hint:** clients may conclude the resource does not exist when the service merely failed to reach storage. Fix the repository contract to separate `NotFound` from `Unavailable`, and map HTTP statuses accordingly.
 
-### Bài 16 — Tình huống kiểm tra quyền
+### Exercise 16 — Authorization Error Details
 
-**Đề:** Người gọi không có quyền xem khóa học riêng tư. API nên trả chi tiết nội bộ của khóa học trong thông báo “Không đủ quyền” không?
+**Prompt:** A caller lacks permission to view a private course. Should the API return internal course details inside the "Forbidden" message?
 
-**Gợi ý giải:** không. Thông báo lỗi phải tránh tiết lộ dữ liệu không được phép. Một số hệ thống có thể trả `403` hoặc `404` theo chính sách che giấu sự tồn tại; cần xác thực và ủy quyền từ dữ liệu đáng tin.
+**Solution hint:** no. Error messages must never leak unauthorized data. Systems may return `403` or `404` under policies hiding resource existence; authenticate and authorize from trusted data.
 
-### Bài 17 — Ngoại lệ và giá trị trả về
+### Exercise 17 — Exceptions and Return Values
 
-**Đề:** `Result` có làm hệ thống không bao giờ ném ngoại lệ nữa không?
+**Prompt:** Does using `Result` mean the system will never raise exceptions again?
 
-**Gợi ý giải:** không. `Result` mô tả những thất bại nằm trong hợp đồng. Lỗi lập trình, lỗi runtime, lỗi cấp phát, giao tiếp thư viện hoặc thao tác chưa được mô hình hóa vẫn có thể tạo ngoại lệ. Thiết kế tốt tách các loại thất bại và quy định rõ nơi xử lý.
+**Solution hint:** no. `Result` models failures within the contract. Programming bugs, runtime errors, allocation errors, library calls, or unmodeled faults can still raise exceptions. Good design separates failure classes and defines handling boundaries.
 
-### Bài 18 — Thu thập lỗi biểu mẫu
+### Exercise 18 — Collecting Form Errors
 
-**Đề:** Một form có email, số điện thoại, mã khóa học. Nên ném lỗi ngay tại trường đầu tiên hay trả danh sách lỗi?
+**Prompt:** A form has email, phone, and course code. Should you fail on the first invalid field or return a list of errors?
 
-**Gợi ý giải:** nếu các lỗi độc lập và an toàn để kiểm tra, trả **danh sách lỗi xác thực** giúp người dùng sửa trong một lượt. Nếu cấu trúc đầu vào chưa parse được hoặc cần xác thực trước khi xem dữ liệu, phải dừng tại ranh giới thích hợp. Lựa chọn phụ thuộc yêu cầu UX và an toàn.
+**Solution hint:** if errors are independent and safe to validate, returning a **list of validation errors** lets users fix everything at once. If input cannot even be parsed or authentication is required first, stop at the appropriate boundary. Choice balances UX and safety.
 
-## 25. Checklist thiết kế đường thất bại
+## 25. Failure-Path Design Checklist
 
 ~~~text
-[ ] Tôi đã định nghĩa rõ thế nào là thành công.
-[ ] Tôi biết thất bại nào là dự kiến với đầu vào hợp lệ.
-[ ] Tôi phân biệt NotFound, InvalidInput, Conflict, Unavailable.
-[ ] Tôi không dùng một giá trị hợp lệ làm sentinel lỗi.
-[ ] Tôi chọn Option/None, Result hay exception có lý do.
-[ ] Kiểu/mã lỗi đủ ổn định để client xử lý.
-[ ] Tôi chỉ bắt ngoại lệ mà tầng này biết xử lý đúng.
-[ ] Tôi không nuốt lỗi lập trình bằng except quá rộng.
-[ ] Tôi bảo toàn nguyên nhân khi chuyển loại ngoại lệ.
-[ ] Thông báo công khai không lộ bí mật, token, SQL, traceback.
-[ ] Tôi biết thao tác thất bại có thể đã thay đổi dữ liệu chưa.
-[ ] Tôi có rollback/compensation khi nhiều bước có tác dụng phụ.
-[ ] Tôi không retry vô hạn hoặc retry thao tác ghi không an toàn.
-[ ] Tôi phân biệt Timeout, Cancelled, Failed, Unknown.
-[ ] Các tài nguyên có cơ chế giải phóng khi rời khối.
-[ ] Tôi không ghi lặp cùng lỗi ở mọi tầng không cần thiết.
-[ ] Tôi có request ID/trace ID khi cần đối chiếu vận hành.
-[ ] Tôi kiểm thử cả thành công, thất bại, biên, retry và đồng thời.
-[ ] Tôi xem xét chi phí log, retry và đối tượng lỗi.
-[ ] Tôi không coi “đã kiểm tra điều kiện” là “đã commit”.
+[ ] I defined clearly what counts as success.
+[ ] I know which failures are expected for valid inputs.
+[ ] I separated NotFound, InvalidInput, Conflict, and Unavailable.
+[ ] I did not reuse a valid value as an error sentinel.
+[ ] I chose Option/None, Result, or exceptions deliberately.
+[ ] Error types/codes are stable enough for clients to handle.
+[ ] I catch only exceptions this layer knows how to handle properly.
+[ ] I do not swallow programming bugs with overly broad except clauses.
+[ ] I preserve root causes when translating exception types.
+[ ] Public responses never leak secrets, tokens, SQL, or tracebacks.
+[ ] I know whether a failed operation could have modified data.
+[ ] I have rollback/compensation when multi-step operations have side effects.
+[ ] I never retry infinitely or retry unsafe writes blindly.
+[ ] I distinguish Timeout, Cancelled, Failed, and Unknown.
+[ ] Resources have guaranteed cleanup on block exit.
+[ ] I avoid redundant duplicate logging of the same error at every layer.
+[ ] I include request IDs / trace IDs when operational correlation is needed.
+[ ] I test success, failure, boundaries, retries, and concurrency.
+[ ] I accounted for logging, retry, and error-object overhead.
+[ ] I never treat "checked preconditions" as "committed."
 ~~~
 
-**Kết luận:** Một thất bại chỉ được xử lý tốt khi chương trình **giữ đúng ý nghĩa của nó**. “Không tìm thấy” không giống “không đọc được dữ liệu”; “hết chỗ” không giống lỗi lập trình; “timeout” không chứng minh yêu cầu chưa được server thực hiện. `None` và sentinel hữu ích khi thiếu giá trị là một trạng thái đơn giản; `Result` hữu ích khi nhiều kết quả thất bại dự kiến cần được biểu diễn tường minh; ngoại lệ hữu ích để chuyển tình huống không thể tiếp tục bình thường tới tầng biết cách phục hồi hoặc chẩn đoán.
+**Conclusion:** A failure is handled well only when the program **preserves its true meaning**. "Not found" is not "unable to read data"; "course full" is not a programming bug; "timeout" does not prove the server never executed the request. `None` and sentinels work well when absence is a simple state; `Result` shines when multiple expected failure outcomes need explicit representation; exceptions work well for unwinding situations where normal execution cannot proceed toward a layer able to recover or diagnose.
 
-Sự lựa chọn đúng phụ thuộc vào **hợp đồng, khả năng xử lý của người gọi, tác dụng phụ và ranh giới hệ thống**. Khi kết hợp rẽ nhánh rõ ràng, ngoại lệ được bắt đúng phạm vi, dữ liệu lỗi có cấu trúc, rollback, retry hữu hạn, idempotency và kiểm thử đường thất bại, chương trình không chỉ biết làm gì khi mọi thứ thuận lợi mà còn **giữ được tính đúng và khả năng phục hồi khi thực tế không diễn ra như mong đợi**.
+The right choice depends on **contracts, caller capability, side effects, and system boundaries**. Combining clean branching, narrowly scoped exception handling, structured error data, rollbacks, bounded retries, idempotency, and failure-path testing ensures programs know not only what to do when everything goes smoothly, but also how to **stay correct and resilient when reality diverges from the happy path**.

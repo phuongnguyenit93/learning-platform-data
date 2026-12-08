@@ -1,1288 +1,1284 @@
-# Duy trì tài liệu cần thiết cùng khả năng truy vết quyết định
+# Maintaining Essential Documentation Alongside Decision Traceability
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao **Agile ưu tiên phần mềm hoạt động được hơn tài liệu toàn diện** nhưng không đồng nghĩa bỏ tài liệu, kiểm soát thay đổi hoặc trách nhiệm giải trình.
-- Phân biệt **tài liệu hữu ích đang được sử dụng (living documentation)** với tài liệu hình thức, lỗi thời, trùng lặp hoặc chỉ phục vụ một bước phê duyệt.
-- Xác định **mức tài liệu vừa đủ theo rủi ro**, người sử dụng, vòng đời và các ràng buộc thật của sản phẩm.
-- Dựng chuỗi **truy vết hai chiều** giữa mục tiêu/nhu cầu, quyết định, hạng mục backlog, tiêu chí chấp nhận, hiện thực, kiểm thử, phiên bản phát hành và phản hồi.
-- Viết một **Architecture Decision Record (ADR)** hoặc quyết định nghiệp vụ ngắn với bối cảnh, phương án, lý do chọn, tác động, người có thẩm quyền và điều kiện xem lại.
-- Dùng **Git, code review, tài liệu cạnh mã (docs-as-code), kiểm thử, CI, hợp đồng API và bản ghi phát hành** để giảm cập nhật thủ công và giữ tài liệu nhất quán.
-- Phân biệt **decision log** với **audit log**, **truy vết kỹ thuật** với **bằng chứng tuân thủ**; biết cách bảo vệ thông tin riêng tư và quản lý thời hạn lưu giữ.
-- Áp dụng vào ví dụ nền tảng học trực tuyến: **ghi danh, quyền mở bài học, tiến độ học và phát hành thay đổi**.
-- Nhận diện anti-pattern về tài liệu và truy vết, sau đó đề xuất một thử nghiệm cải tiến nhỏ có thể đo được.
+- Explain why **Agile values working software over comprehensive documentation** without implying zero documentation, skipped change control, or missing accountability.
+- Distinguish **useful living documentation** from ceremonial, stale, duplicate documentation or paperwork created solely for one approval step.
+- Determine **just-enough documentation scaled to risk**, audience, lifecycle, and real product constraints.
+- Build a **bidirectional traceability** chain across goals/needs, decisions, backlog items, acceptance criteria, implementation, tests, releases, and feedback.
+- Write a concise **Architecture Decision Record (ADR)** or business decision record covering context, options, rationale, impacts, authority, and review triggers.
+- Leverage **Git, code review, docs-as-code, tests, CI, API contracts, and release records** to cut manual updates and keep documentation consistent.
+- Distinguish **decision logs** from **audit logs**, and **technical traceability** from **compliance evidence**; protect private information and manage retention periods.
+- Apply these practices to an online learning platform example: **enrollment, lesson access rights, learning progress, and releasing changes**.
+- Spot anti-patterns in documentation and traceability, then propose a small, measurable improvement experiment.
 
-## 1. Mở đầu: hệ thống chạy được, nhưng không ai biết vì sao nó hoạt động như vậy
+## 1. Introduction: The System Works, Yet Nobody Knows Why It Behaves That Way
 
-Một đội Agile phát triển nền tảng học trực tuyến. Phiên bản đầu cho phép học viên **ghi danh khóa miễn phí rồi mở bài riêng**. Sau nhiều Sprint, một yêu cầu mới xuất hiện:
+An Agile team builds an online learning platform. Version one lets learners **enroll in free courses and open private lessons**. Several Sprints later, a new requirement arrives:
 
-> “Đối với khóa có thu phí, học viên chỉ được mở bài riêng khi đã có ghi danh hợp lệ và quyền thanh toán đã được xác nhận.”
+> "For paid courses, learners may open private lessons only with valid enrollment and confirmed payment entitlement."
 
-Developers tìm trong mã và thấy ba nơi kiểm tra quyền. Product Owner nhớ rằng từng có ngoại lệ dành cho tài khoản dùng thử. Người kiểm thử phát hiện một kịch bản cũ về hủy ghi danh nhưng không biết **ai đã chấp nhận quy tắc đó**. Nhóm vận hành lo ngại client cũ đang phụ thuộc vào một trường API sắp bị xóa.
+Developers inspect the code and find three separate permission checks. The Product Owner recalls a past trial-account exception. A tester uncovers an old cancellation scenario but nobody knows **who approved that rule**. Operations worries legacy clients depend on an API field slated for deletion.
 
-Không nhất thiết do thiếu hàng trăm trang đặc tả. Đội đang thiếu một vài thông tin trọng yếu:
+The root issue is rarely lacking hundreds of specification pages. The team lacks a few essential facts:
 
-1. **Quy tắc nghiệp vụ hiện hành** và các trường hợp ngoại lệ đã được xác nhận.
-2. **Lý do của quyết định** thiết kế và những phương án đã cân nhắc.
-3. **Các hạng mục hiện thực, kiểm thử và phiên bản** chịu ảnh hưởng.
-4. **Người có thẩm quyền** xác nhận thay đổi về quyền, dữ liệu và hợp đồng.
-5. **Điểm phải xem lại** khi giả định ban đầu không còn đúng.
+1. **Current active business rules** and approved exceptions.
+2. **Design decision rationale** and options previously weighed.
+3. **Affected implementation items, tests, and releases.**
+4. **Authorized decision-makers** confirming changes to access, data, and contracts.
+5. **Review triggers** when original assumptions stop holding.
 
-Nếu đội không truy được các thông tin này, một yêu cầu tưởng nhỏ có thể gây lỗi quyền truy cập, làm lại nhiều lần và tranh luận dựa vào ký ức cá nhân.
+When teams cannot trace these facts, a seemingly tiny change causes access bugs, repeated rework, and debates settled by personal memory.
 
-**Bài học:** tài liệu cần thiết không phải là tập giấy tờ càng dày càng tốt. Nó là **tri thức có thể tìm thấy, đáng tin và có liên kết đủ tốt để đội ra quyết định và thay đổi phần mềm an toàn**.
+**Takeaway:** Essential documentation is not a thick binder for its own sake. It is **discoverable, trustworthy, well-linked knowledge enabling teams to decide and change software safely**.
 
-### 1.1. Hai rủi ro đối lập
+### 1.1. Two Opposing Risks
 
-| Cực đoan | Dấu hiệu | Hậu quả |
+| Extreme | Symptoms | Consequences |
 | --- | --- | --- |
-| **Không lưu tri thức cần thiết** | Quy tắc chỉ nằm trong đầu một người; quyết định được chốt trong chat rồi mất; test và backlog không có liên hệ. | Tranh luận lại, khó sửa an toàn, mất khả năng giải trình. |
-| **Tài liệu quá mức, xa sản phẩm** | Tài liệu lặp nội dung mã, phê duyệt nhiều vòng, hàng trăm trang không ai đọc, bản mô tả khác hệ thống đang chạy. | Tăng thời gian chờ, tạo cảm giác kiểm soát giả, thông tin cũ gây quyết định sai. |
-| **Tài liệu vừa đủ, được duy trì** | Chỉ ghi điều khó suy từ mã, liên kết tới bằng chứng, có owner và mốc cập nhật. | Quyết định dễ hiểu, thay đổi có thể kiểm chứng, ít công sức duy trì hơn. |
+| **Failing to capture vital knowledge** | Rules live in one person's head; decisions settle in chat and vanish; tests and backlog stay unlinked. | Re-debating past choices, risky edits, lost accountability. |
+| **Excessive documentation detached from product** | Docs duplicate code, multi-round approvals, hundreds of unread pages, descriptions diverging from live systems. | Long queues, illusion of control, stale info driving bad decisions. |
+| **Just-enough, maintained documentation** | Records only what code cannot easily convey, links to evidence, has owners and review triggers. | Understandable decisions, verifiable changes, lower upkeep cost. |
 
-Không có một “số trang chuẩn Agile”. Mức đủ phải được quyết định từ **rủi ro, người sử dụng, vòng đời sản phẩm và nghĩa vụ áp dụng**.
+There is no "standard Agile page count." Just enough is determined by **risk, audience, product lifecycle, and applicable obligations**.
 
-## 2. Hiểu đúng giá trị Agile về tài liệu
+## 2. Understanding the Agile Value on Documentation Properly
 
-Tuyên ngôn Agile nêu giá trị **“Working software over comprehensive documentation”**: ưu tiên phần mềm hoạt động được hơn tài liệu toàn diện. Tuyên ngôn cũng nói các yếu tố ở vế sau **vẫn có giá trị**, nhưng vế trước được đánh giá cao hơn.
+The Agile Manifesto values **"Working software over comprehensive documentation."** It also explicitly notes there is value in the items on the right, though the items on the left are valued more.
 
-Điều này **không có nghĩa**:
+This **does not mean**:
 
-- Mã nguồn là tài liệu duy nhất cần có.
-- Không cần ghi quyết định hoặc lý do.
-- Không được có quy trình phê duyệt khi rủi ro hoặc nghĩa vụ đòi hỏi.
-- Không phải giải thích những điều đã đưa vào production.
-- Có thể bỏ các tài liệu bảo mật, dữ liệu, vận hành hoặc tuân thủ bắt buộc.
+- Source code is the only documentation needed.
+- Decisions or rationale never need recording.
+- Approval workflows never apply when risk or duties demand them.
+- Production behavior needs no explanation.
+- Mandatory security, data, operational, or compliance docs can be skipped.
 
-Điều đó nhắc chúng ta **đừng để công việc tạo giấy tờ thay thế bằng chứng rằng sản phẩm hữu dụng và đạt chất lượng**.
+It reminds us **never to mistake producing paperwork for proving the product is useful and meets quality standards**.
 
-### 2.1. Giá trị tài liệu được đo bằng khả năng giúp hành động
+### 2.1. Documentation Value Is Measured by How Well It Enables Action
 
-Một tài liệu tốt có thể giúp:
+Good documentation helps:
 
-- Developer mới biết **quy tắc quyền** và lý do không được bỏ một kiểm tra.
-- Product Owner giải thích **phương án nào đã được chọn**, khi nào cần đổi.
-- Người kiểm thử xác định **trường hợp quan trọng** cần bảo vệ.
-- Người vận hành tìm được **runbook khôi phục** khi release có vấn đề.
-- Người đánh giá nội bộ truy được **quyết định, phê duyệt khi cần và bằng chứng kiểm tra**.
-- Khách hàng hiểu **hành vi và giới hạn** đã được cam kết.
+- A new Developer learn **access rules** and why a check must stay.
+- A Product Owner explain **which option was chosen** and when to revisit it.
+- A tester identify **critical scenarios** to guard.
+- An operator locate a **recovery runbook** during a release issue.
+- An internal reviewer verify **decisions, required sign-offs, and test evidence**.
+- Customers understand **committed behavior and boundaries**.
 
-Nếu một tài liệu không còn người sử dụng hoặc không giúp quyết định nào, cần hỏi có nên **rút gọn, tự động hóa, gộp liên kết hoặc ngừng duy trì** nó hay không.
+If a document has no readers and guides no decisions, ask whether to **trim, automate, consolidate links, or retire it**.
 
-### 2.2. Tài liệu không tự chứng minh chất lượng
+### 2.2. Documentation Does Not Prove Quality on Its Own
 
-Một đặc tả ghi “người chưa ghi danh không được xem bài riêng” **không chứng minh** API thật sự từ chối truy cập. Cần kiểm thử và bằng chứng vận hành phù hợp.
+A spec stating "unenrolled users cannot view private lessons" **does not prove** the API actually blocks access. Verification requires tests and operational checks.
 
-Ngược lại, một test xanh cũng không tự giải thích **vì sao** nhóm chọn chính sách hủy quyền trong một trường hợp đặc biệt. Tài liệu quyết định và kiểm thử **bổ sung nhau**.
+Conversely, a green test does not explain **why** the team chose a specific revocation edge-case policy. Decision records and tests **complement each other**.
 
-### 2.3. Đừng gọi tài liệu là lãng phí chỉ vì không chạy được
+### 2.3. Never Call Documentation Waste Merely Because It Is Non-Executable
 
-Có những tri thức không thể hoặc không nên suy ngược từ mã:
+Some knowledge cannot—and should not—be reverse-engineered from code:
 
-- Ai có quyền **chấp nhận rủi ro** nào?
-- Vì sao chọn đồng bộ tiến độ theo quy tắc này thay vì quy tắc khác?
-- Giả định nào đã dẫn đến lựa chọn một nhà cung cấp?
-- Các dữ liệu nào **không được ghi vào log**?
-- Khôi phục DB tới mốc nào có thể làm mất cập nhật hợp lệ?
-- Quy định, hợp đồng hoặc yêu cầu kiểm toán áp dụng **cho tổ chức này** là gì?
+- Who holds authority to **accept which risks**?
+- Why pick this progress-sync rule over an alternative?
+- Which assumptions drove picking a given vendor?
+- Which fields **must never be logged**?
+- Restoring DB to which point risks losing valid updates?
+- Which laws, contracts, or audit requirements apply **to this organization**?
 
-Nếu những câu hỏi đó quan trọng, **ghi thông tin ngắn, chính xác và dễ tìm** có thể giảm đáng kể chi phí đổi hướng.
+When those answers matter, **concise, accurate, searchable records** sharply reduce the cost of future change.
 
-## 3. Phân loại tài liệu theo người dùng và rủi ro
+## 3. Classifying Documentation by User and Risk
 
-Không cần biến mọi trao đổi thành một ADR hay mọi PBI thành một tài liệu dài. Hãy phân loại theo **quyết định và bằng chứng cần giữ**.
+Not every conversation deserves an ADR, nor every PBI a long specification. Classify by **decisions and evidence that need preservation**.
 
-| Nhóm tài liệu | Người cần dùng | Nội dung tối thiểu thường có | Khi cần cập nhật |
+| Document Group | Primary Readers | Typical Minimum Content | When to Update |
 | --- | --- | --- | --- |
-| **Mục tiêu và ngữ cảnh sản phẩm** | Product Owner, Developers, stakeholders. | Product Goal, nhu cầu, giả thuyết, outcome cần quan sát. | Khi mục tiêu, giả thuyết hoặc bằng chứng đổi. |
-| **Product Backlog / PBI** | Product Owner, Developers. | Hành vi mong muốn, lý do ưu tiên, điều kiện chấp nhận phù hợp. | Khi làm rõ, chia nhỏ hoặc thay đổi yêu cầu. |
-| **Quy tắc miền nghiệp vụ** | PO, Developers, người kiểm thử, hỗ trợ. | Khái niệm, ràng buộc, ví dụ và ngoại lệ quan trọng. | Khi chính sách quyền, ghi danh hoặc tiến độ đổi. |
-| **ADR / decision log** | Developers, người vận hành, bên chịu trách nhiệm thiết kế. | Bối cảnh, lựa chọn, lý do, đánh đổi, liên kết, trạng thái. | Khi có quyết định đáng ghi hoặc bị thay thế. |
-| **Hợp đồng API / sự kiện** | Provider, consumer, kiểm thử, vận hành. | Request/response, ngữ nghĩa, lỗi, tương thích và phiên bản. | Khi giao diện công khai hoặc ý nghĩa dữ liệu đổi. |
-| **DoD và chính sách chất lượng** | Scrum Team, người đánh giá chất lượng. | Tiêu chí chung để nhận biết Increment đạt chất lượng. | Khi chuẩn chung hoặc rủi ro sản phẩm đổi. |
-| **Kiểm thử và bằng chứng CI** | Developers, QA, người đánh giá. | Các quy tắc được kiểm chứng, môi trường và kết quả thực thi. | Cùng với thay đổi mã và rủi ro. |
-| **Runbook, release plan, restore plan** | Người triển khai, vận hành, hỗ trợ. | Điều kiện hành động, cảnh báo, rollback/khôi phục, liên hệ. | Khi hệ thống, công cụ hoặc rủi ro vận hành đổi. |
-| **Chính sách dữ liệu/bảo mật** | Người chịu trách nhiệm an toàn, kỹ thuật, pháp lý khi áp dụng. | Phân quyền, lưu giữ, xử lý dữ liệu, rủi ro và kiểm soát. | Khi dữ liệu, pháp lý/hợp đồng hoặc hệ thống đổi. |
-| **Phản hồi và quyết định cải tiến** | PO, Scrum Team, stakeholders. | Bằng chứng, quyết định ưu tiên hoặc thử nghiệm tiếp theo. | Sau sự cố, release, Review hoặc vòng nghiên cứu. |
+| **Product goals & context** | Product Owner, Developers, stakeholders. | Product Goal, needs, hypotheses, target outcomes. | When goals, hypotheses, or evidence shift. |
+| **Product Backlog / PBIs** | Product Owner, Developers. | Desired behavior, priority rationale, acceptance conditions. | During refinement, slicing, or requirement shifts. |
+| **Domain business rules** | PO, Developers, testers, support. | Terms, constraints, examples, key exceptions. | When access, enrollment, or progress policies change. |
+| **ADRs / decision logs** | Developers, ops, design owners. | Context, options, rationale, trade-offs, links, status. | When a significant decision is made or superseded. |
+| **API / event contracts** | Providers, consumers, testers, ops. | Request/response, semantics, errors, compatibility, versions. | When public interfaces or data meanings change. |
+| **DoD & quality policies** | Scrum Team, quality reviewers. | Shared bar for Increment completion. | When shared standards or product risks shift. |
+| **Tests & CI evidence** | Developers, QA, reviewers. | Verified rules, environments, execution results. | Alongside code and risk changes. |
+| **Runbooks, release & restore plans** | Deployers, operators, support. | Trigger rules, alerts, rollback/recovery, contacts. | When systems, tools, or operational risks change. |
+| **Data / security policies** | Security, engineering, legal where applicable. | Access rules, retention, data handling, risks, controls. | When data, legal/contract duties, or architecture shifts. |
+| **Feedback & improvement notes** | PO, Scrum Team, stakeholders. | Evidence, priority changes, or next experiments. | After incidents, releases, Reviews, or research cycles. |
 
-**Lưu ý:** các tên tài liệu trên là **những cách tổ chức phổ biến**, không phải danh sách hiện vật Scrum bắt buộc hoặc checklist pháp lý phổ quát. Tổ chức phải xác định nghĩa vụ cụ thể từ quy định/hợp đồng thực tế.
+**Note:** These names are **common organizational patterns**, not mandatory Scrum artifacts or universal legal checklists. Organizations must confirm exact duties from actual contracts and regulations.
 
-## 4. “Vừa đủ” là bao nhiêu? Dùng cách nhìn theo rủi ro
+## 4. How Much Is "Just Enough"? Use a Risk Lens
 
-### 4.1. Hai quyết định không cần cùng mức ghi chép
+### 4.1. Two Decisions Do Not Need Equal Paperwork
 
-**Quyết định A:** đổi tên một phương thức nội bộ chưa được consumer ngoài sử dụng.
+**Decision A:** Rename an internal method unused by external consumers.
 
-**Quyết định B:** chuyển từ trạng thái `completed: boolean` sang `progressStatus` cho dữ liệu học viên đã tồn tại, trong lúc client cũ vẫn đang hoạt động.
+**Decision B:** Migrate existing learner progress from `completed: boolean` to `progressStatus` while legacy mobile clients still run.
 
-A có thể chỉ cần **commit có nghĩa, review và kiểm thử liên quan**. B thường cần làm rõ **ngữ nghĩa dữ liệu, kế hoạch tương thích, migration, rollback/roll-forward, tiêu chí đối soát và trách nhiệm quyết định**.
+A likely needs only a **clear commit message, review, and relevant tests**. B typically requires clarifying **data semantics, compatibility plan, migration steps, rollback/roll-forward options, reconciliation criteria, and decision accountability**.
 
-Cùng là “thay đổi mã”, nhưng **mức tác động và chi phí đảo ngược khác nhau**.
+Both are "code changes," yet **impact and reversibility differ sharply**.
 
-### 4.2. Ma trận minh họa để chọn mức tài liệu
+### 4.2. Illustrative Matrix for Documentation Depth
 
-| Tác động nếu sai | Khả năng đảo ngược | Tài liệu/bằng chứng có thể cần |
+| Impact If Wrong | Reversibility | Likely Documentation / Evidence Needed |
 | --- | --- | --- |
-| **Thấp** | **Dễ** | Mô tả thay đổi trong PBI/commit, test và review đủ rõ. |
-| **Trung bình** | **Tương đối dễ** | Acceptance examples, liên kết code/test, ghi quyết định nếu có đánh đổi đáng nhớ. |
-| **Cao** | **Khó** | ADR hoặc hồ sơ quyết định, phân tích phương án, hợp đồng, test và kế hoạch chuyển đổi/khôi phục. |
-| **Rất cao / có yêu cầu kiểm soát** | **Khó** | Bằng chứng theo chính sách và nghĩa vụ thực tế: quyền phê duyệt, kiểm tra, audit trail, phân quyền, lưu giữ. |
+| **Low** | **Easy** | Clear change note in PBI/commit, tests, and peer review. |
+| **Medium** | **Relatively easy** | Acceptance examples, code/test links, short decision note if notable trade-offs exist. |
+| **High** | **Hard** | ADR or decision record, options analysis, contracts, tests, migration/recovery plan. |
+| **Very high / regulated control** | **Hard** | Evidence per real policy/duty: approval rights, verification, audit trail, access control, retention. |
 
-Bảng này là **công cụ suy nghĩ**, không quy định mọi tổ chức phải có bốn cấp duyệt.
+This table is a **thinking aid**, not a mandate that every company institute four approval tiers.
 
-### 4.3. Các câu hỏi xác định mức tài liệu
+### 4.3. Questions to Size Documentation Depth
 
-1. Ai cần hiểu quyết định **khi người đưa ra không có mặt**?
-2. Nếu sai, ảnh hưởng tới **quyền người dùng, tiền, dữ liệu, riêng tư, an toàn hay hợp đồng** ra sao?
-3. Quyết định có ảnh hưởng **bên ngoài đội hoặc một phiên bản** không?
-4. Có khó **đảo ngược** hay khôi phục dữ liệu không?
-5. Có **nghĩa vụ luật/hợp đồng/chính sách** cụ thể phải chứng minh không?
-6. Điều gì đã được thể hiện đáng tin trong **mã, test hoặc công cụ**, điều gì còn thiếu?
-7. Ai chịu trách nhiệm giữ tri thức này **đúng và tìm thấy được**?
-8. Chi phí duy trì có tương xứng với **rủi ro được giảm** không?
+1. Who must understand this decision **when its author is absent**?
+2. If wrong, what happens to **user rights, money, data, privacy, safety, or contracts**?
+3. Does the choice span **beyond one team or one release**?
+4. Is it hard to **reverse** or recover affected data?
+5. Are there **statutory, contractual, or policy obligations** to prove?
+6. What is already reliably captured in **code, tests, or tooling**, and what is missing?
+7. Who owns keeping this knowledge **accurate and findable**?
+8. Does upkeep cost stay proportionate to **risk reduced**?
 
-Không có đủ dữ liệu để xếp loại? Hãy ghi **giả định và người cần xác nhận**, đừng tự bịa một quy định tuân thủ.
+Lacking facts to classify? Record **assumptions and who must confirm**, never fabricate a compliance rule.
 
-## 5. Truy vết quyết định khác theo dõi trạng thái task như thế nào?
+## 5. How Decision Traceability Differs from Task Status Tracking
 
-**Traceability (khả năng truy vết)** là khả năng đi theo các liên hệ có ý nghĩa giữa **nhu cầu, lựa chọn, hiện thực, kiểm chứng và kết quả**.
+**Traceability** is the ability to follow meaningful links across **needs, choices, implementation, verification, and outcomes**.
 
-Một người có thể hỏi theo hai chiều:
+Someone may query in either direction:
 
-- **Từ yêu cầu tới bằng chứng:** “Vì sao phải kiểm tra quyền học trước khi mở bài? Nó được hiện thực và test ở đâu, đã vào release nào?”
-- **Từ thay đổi trở lại lý do:** “Commit vừa sửa chính sách quyền xuất phát từ quyết định/điều kiện nào? Ai cần xem xét khi sửa tiếp?”
+- **Requirement to evidence:** "Why check course access before opening a lesson? Where is it implemented, tested, and in which release?"
+- **Change back to rationale:** "Which decision or requirement drove this permission commit? Who must review further edits?"
 
-Một bảng trạng thái có mỗi cột `Todo → Doing → Done` **không đủ trả lời** hai câu hỏi này.
+A board with only `Todo → Doing → Done` **cannot answer** either question.
 
-### 5.1. Chuỗi truy vết tham khảo
+### 5.1. Reference Traceability Chain
 
 ```mermaid
 flowchart TD
-    G["Mục tiêu sản phẩm / nhu cầu người dùng"] --> R["Quy tắc, giả thuyết và rủi ro"]
+    G["Product goal / user need"] --> R["Rules, hypotheses, and risks"]
     R --> D["Decision record / ADR"]
-    R --> P["PBI và acceptance criteria"]
+    R --> P["PBI and acceptance criteria"]
     D --> P
     P --> C["PR / commit / code / API contract"]
-    C --> T["Test tự động + bằng chứng kiểm chứng"]
-    T --> I["Increment đạt DoD"]
-    I --> L["Release / phiên bản / rollout"]
-    L --> O["Telemetry + hỗ trợ + feedback"]
-    O --> B["Quyết định mới / backlog thích nghi"]
+    C --> T["Automated tests + verification evidence"]
+    T --> I["Increment meeting DoD"]
+    I --> L["Release / version / rollout"]
+    L --> O["Telemetry + support + feedback"]
+    O --> B["New decisions / backlog adaptation"]
     B --> G
 ```
 
-Sơ đồ cho thấy **những mối liên hệ có thể cần**, không bắt mọi PBI phải có riêng một ADR, mỗi commit phải có một phê duyệt hoặc mọi thay đổi cần trải qua chính xác chín bước.
+This diagram shows **potentially useful links**, not a rule forcing every PBI to have its own ADR, every commit its own sign-off, or every tiny fix through nine rigid gates.
 
-### 5.2. Truy vết hai chiều nên giúp trả lời câu hỏi gì?
+### 5.2. Questions Bidirectional Traceability Should Answer
 
-| Điểm xuất phát | Câu hỏi | Liên hệ hữu ích |
+| Starting Point | Question | Useful Links |
 | --- | --- | --- |
-| **Product Goal** | Những lát sản phẩm nào đang phục vụ mục tiêu này? | Backlog items, outcome và release liên quan. |
-| **Quy tắc nghiệp vụ** | Quy tắc này đã được ai làm rõ, test ở đâu? | Decision log, examples, PBI, acceptance tests. |
-| **ADR** | Quyết định đã được áp dụng trong phần nào? | Code, schema, API contract, kế hoạch di trú. |
-| **Pull request/commit** | Vì sao sửa đoạn này? Có rủi ro gì cần giữ? | PBI, quyết định, test và review. |
-| **Test thất bại** | Điều kiện nghiệp vụ/chất lượng nào bị ảnh hưởng? | Acceptance criteria, requirement hoặc risk. |
-| **Phiên bản phát hành** | Thay đổi nào và quyết định nào đã vào bản này? | Artifact, changelog, test evidence, flags. |
-| **Sự cố production** | Quyết định hoặc giả định nào cần xem lại? | Incident record, runbook, ADR, backlog cải tiến. |
+| **Product Goal** | Which slices advance this goal? | Backlog items, outcomes, related releases. |
+| **Business rule** | Who clarified it, and where is it tested? | Decision log, examples, PBI, acceptance tests. |
+| **ADR** | Where was this decision applied? | Code, schema, API contracts, migration plans. |
+| **Pull request / commit** | Why this edit? Which risks must stay guarded? | PBI, decision record, tests, reviews. |
+| **Failed test** | Which business or quality condition broke? | Acceptance criteria, requirement, or risk. |
+| **Release version** | Which changes and decisions shipped here? | Artifact, changelog, test evidence, flags. |
+| **Production incident** | Which decisions or assumptions need revisiting? | Incident record, runbook, ADR, improvement backlog. |
 
-### 5.3. Truy vết không nhất thiết là một ma trận khổng lồ
+### 5.3. Traceability Need Not Be a Giant Spreadsheet
 
-Một hệ thống nhỏ có thể dùng **liên kết URL và mã ổn định** giữa PBI, pull request, ADR và CI. Chỉ cần những người có nhu cầu có thể tìm thấy **nguồn gốc và bằng chứng đáng tin**, không bắt ai copy nội dung dài sang nhiều nơi.
+Small systems can rely on **URLs and stable IDs** connecting PBIs, pull requests, ADRs, and CI. Readers only need to find **trustworthy origins and proof**, without copying long prose across tools.
 
-Một bảng tổng hợp chỉ nên làm khi:
+Build a consolidated table only when:
 
-- Có người cần xem toàn bộ phạm vi và trạng thái liên hệ.
-- Việc tạo/duy trì có thể tự động hóa đáng kể.
-- Bằng chứng liên hệ phục vụ kiểm toán, quản trị rủi ro hoặc quyết định thật.
+- Stakeholders need cross-cutting scope and status visibility.
+- Generation and upkeep can be largely automated.
+- Link evidence serves real audits, risk governance, or decisions.
 
-Đừng tạo **ba bản sao khác nhau của cùng một acceptance criteria** rồi mất công đồng bộ thủ công.
+Never maintain **three separate manual copies of the same acceptance criteria** that drift out of sync.
 
-## 6. Ví dụ chuỗi truy vết cho quyền mở bài trong nền tảng học
+## 6. Example Traceability Chain for Lesson Access Rights
 
-Giả sử nhóm đã xác nhận:
+Suppose the team confirmed:
 
-> **Người học chỉ mở được nội dung riêng của khóa trả phí khi có quyền hợp lệ, dựa trên ghi danh và xác nhận thanh toán từ nguồn đáng tin.**
+> **Learners may open private lessons in paid courses only with valid access rights backed by enrollment and confirmed payment from a trusted source.**
 
-Một chuỗi truy vết đơn giản có thể như sau.
+A concise traceability chain can look like this:
 
-### 6.1. Các mã minh họa
+### 6.1. Illustrative IDs
 
-| Loại | Mã ví dụ | Nội dung |
+| Type | Example ID | Content |
 | --- | --- | --- |
-| **Product Goal / kết quả** | GOAL-01 | Học viên ghi danh và bắt đầu học an toàn. |
-| **Quy tắc** | RULE-04 | Quyền mở bài riêng của khóa có phí theo nguồn dữ liệu đáng tin. |
-| **Quyết định** | ADR-007 | Đưa quyết định quyền vào chính sách ở server, không tin cờ do client gửi. |
-| **PBI** | PBI-026 | Áp dụng quy tắc mở bài riêng cho khóa trả phí. |
-| **Acceptance criteria** | AC-026-1/2/3 | Hợp lệ, chưa xác nhận thanh toán, tài khoản khác. |
-| **Kiểm thử** | TEST-ACCESS-11 | Integration test cho quyền truy cập, kiểm thử sai danh tính và trạng thái. |
-| **Thay đổi mã** | PR-184 | Chuyển kiểm tra quyền về một chính sách chung phù hợp. |
-| **Release** | REL-2.6 | Bản phát hành có thay đổi quyền. |
-| **Phản hồi** | OBS-015 | Không phát hiện quyền sai trong kỳ đo được, có một trường hợp cần làm rõ. |
+| **Product Goal / outcome** | GOAL-01 | Learners enroll and start studying safely. |
+| **Rule** | RULE-04 | Private paid-course lesson access backed by trusted entitlement data. |
+| **Decision** | ADR-007 | Enforce access policy server-side; never trust client-supplied flags. |
+| **PBI** | PBI-026 | Enforce private lesson access rules for paid courses. |
+| **Acceptance criteria** | AC-026-1/2/3 | Valid access, unconfirmed payment, wrong account. |
+| **Verification** | TEST-ACCESS-11 | Access integration tests covering identity spoofing and state. |
+| **Code change** | PR-184 | Consolidate access checks into unified server policy. |
+| **Release** | REL-2.6 | Release carrying access changes. |
+| **Feedback** | OBS-015 | Zero unauthorized opens observed in window; one edge case to clarify. |
 
-**Tất cả mã và dữ liệu ở bảng đều là ví dụ giả định**, không trỏ tới dự án thật. Mối liên hệ phải được xác lập và kiểm chứng khi dùng trên sản phẩm thực.
+**All IDs and data in this table are fictional examples**, pointing to no real project. Real products must establish and verify actual links.
 
-### 6.2. Từ quy tắc đến kiểm thử hành vi
+### 6.2. From Rule to Behavioral Tests
 
 ```gherkin
-Feature: Quyền mở bài riêng của khóa có phí
+Feature: Private lesson access for paid courses
 
-  Scenario: Có ghi danh và xác nhận thanh toán đáng tin
-    Given Lan đã đăng nhập vào tài khoản của Lan
-    And Lan có ghi danh hợp lệ cho khóa "Java nâng cao"
-    And quyền thanh toán của Lan đã được nguồn đáng tin xác nhận
-    When Lan yêu cầu mở bài riêng của khóa
-    Then Lan được xem bài theo chính sách hiện hành
+  Scenario: Valid enrollment and trusted payment confirmation
+    Given Lan is signed in to Lan's account
+    And Lan holds a valid enrollment for "Advanced Java"
+    And Lan's payment entitlement is confirmed by a trusted source
+    When Lan requests a private lesson in the course
+    Then Lan is permitted to view the lesson per current policy
 
-  Scenario: Chưa được xác nhận thanh toán
-    Given Nam đã đăng nhập và có ghi danh hợp lệ cho khóa "Java nâng cao"
-    And quyền thanh toán chưa được xác nhận theo chính sách
-    When Nam yêu cầu mở bài riêng
-    Then hệ thống từ chối truy cập nội dung riêng
+  Scenario: Payment not yet confirmed
+    Given Nam is signed in with a valid enrollment for "Advanced Java"
+    And payment entitlement is not confirmed per policy
+    When Nam requests a private lesson
+    Then the system denies access to private content
 
-  Scenario: Không được dùng quyền của người khác
-    Given Lan có quyền hợp lệ với khóa "Java nâng cao"
-    And Nam đã đăng nhập bằng tài khoản của Nam
-    When Nam thử mở bài riêng bằng đường dẫn cũ của Lan
-    Then hệ thống không cấp quyền cho Nam từ dữ liệu của Lan
+  Scenario: Cannot borrow another user's access
+    Given Lan holds valid entitlement for "Advanced Java"
+    And Nam is signed in to Nam's account
+    When Nam attempts to open a private lesson via Lan's old link
+    Then the system does not grant Nam access based on Lan's entitlement
 ```
 
-Các kịch bản phải được xác nhận với người có thẩm quyền nghiệp vụ. Gherkin **không tự biến thành kiểm thử chạy được** nếu chưa có bước ánh xạ, dữ liệu và môi trường. Quy tắc thực tế về hoàn tiền, quyền dùng thử và hủy ghi danh cần được xử lý khi có yêu cầu xác nhận tương ứng.
+Confirm scenarios with authorized business owners. Gherkin **does not run automatically** without step bindings, test data, and environments. Refunds, trial access, and enrollment cancellation rules also need verification when applicable.
 
-### 6.3. Từ pull request về quyết định
+### 6.3. From Pull Request Back to Decision
 
-Một mô tả PR có thể ngắn:
+A concise PR description:
 
 ```text
-PR-184 — Kiểm tra quyền khóa có phí tại server
+PR-184 — Server-side access check for paid lessons
 
-Lý do: RULE-04, PBI-026, ADR-007
-Thay đổi: kiểm tra quyền trước khi trả nội dung bài riêng
-Bằng chứng: TEST-ACCESS-11 + kết quả kiểm thử tích hợp trong CI
-Rủi ro: không tin trạng thái thanh toán do client tự gửi
-Tương thích: không thay public API trong PR này
-Release dự kiến: REL-2.6 (chỉ xác nhận sau khi thực sự phát hành)
+Rationale: RULE-04, PBI-026, ADR-007
+Change: verify entitlement before serving private lesson content
+Evidence: TEST-ACCESS-11 + CI integration run results
+Risk: never trust client-supplied payment flags
+Compatibility: no public API changes in this PR
+Target release: REL-2.6 (confirm only after actual release)
 ```
 
-Sau release, bản ghi phát hành có thể **liên kết tới PR đã merge và artifact thực tế**, không cần sửa lại lịch sử commit để giả vờ mọi thứ đã hoàn thành đúng như dự kiến.
+Post-release, the release record **links to merged PRs and real built artifacts**, without rewriting commit history to pretend everything went to plan.
 
-### 6.4. Truy vết không tự chứng minh quy tắc đã đúng
+### 6.4. Traceability Alone Does Not Prove Rules Are Right
 
-Dù có đủ liên kết, vẫn phải xác minh:
+Even with complete links, verify:
 
-- PR có thực sự chứa phần kiểm tra đã thỏa thuận không?
-- Test có đang chạy với **dữ liệu đúng và điều kiện phù hợp** không?
-- Artifact được deploy có thực sự chứa commit đó không?
-- Kiểm tra quyền ở production có bị bypass qua endpoint khác không?
-- Có phản hồi hoặc sự cố mới buộc xem lại quyết định không?
+- Does the PR genuinely implement the agreed check?
+- Do tests run with **valid data and realistic conditions**?
+- Does the deployed artifact actually contain that commit?
+- Could production access checks be bypassed via another endpoint?
+- Did new feedback or incidents invalidate the decision?
 
-**Traceability là đường tới bằng chứng; nó không thay chất lượng của bằng chứng.**
+**Traceability points to evidence; it never substitutes for evidence quality.**
 
-## 7. Ghi quyết định bằng ADR: lưu lý do, không chỉ kết luận
+## 7. Recording Decisions with ADRs: Capture Rationale, Not Just Conclusions
 
-**Architecture Decision Record (ADR)** là một tài liệu ngắn ghi lại **một quyết định thiết kế/kiến trúc đáng nhớ**, bối cảnh và hệ quả. Tên gọi có chữ “architecture”, nhưng đội cũng có thể dùng **decision log** tương tự cho lựa chọn quan trọng về dữ liệu, API hoặc cách vận hành.
+An **Architecture Decision Record (ADR)** is a short document capturing a **notable design or architectural decision**, its context, and consequences. Despite "architecture" in the name, teams can use similar **decision logs** for major data, API, or operational choices.
 
-ADR không phải định dạng bắt buộc của Agile hoặc Scrum.
+ADRs are not a mandatory Agile or Scrum format.
 
-### 7.1. Khi nào nên tạo ADR?
+### 7.1. When to Write an ADR
 
-Thường hữu ích khi quyết định:
+Helpful when a decision:
 
-- Ảnh hưởng nhiều nhóm hoặc nhiều module.
-- Có **phương án thay thế hợp lý** và đánh đổi đáng nhớ.
-- Có chi phí đảo ngược cao, ví dụ dữ liệu, API công khai hoặc chọn công nghệ nền tảng.
-- Động chạm quyền, riêng tư, tính toàn vẹn hoặc độ tin cậy.
-- Cần hiểu rõ lý do **nếu đổi quyết định trong tương lai**.
-- Dễ bị tranh luận lại vì bối cảnh không còn trong đầu người quyết định.
+- Spans multiple teams or modules.
+- Involves **viable alternatives** and memorable trade-offs.
+- Is expensive to reverse (data models, public APIs, core tech choices).
+- Touches authorization, privacy, integrity, or reliability.
+- Needs clear rationale **if reconsidered later**.
+- Risks repeated re-litigation once context fades from memory.
 
-Không cần ADR cho mỗi tên biến, mỗi bug nhỏ hoặc cách định dạng CSS.
+Skip ADRs for variable renames, minor bug fixes, or CSS tweaks.
 
-### 7.2. Mẫu ADR nhẹ
+### 7.2. Lightweight ADR Template
 
 ```text
-ADR-[mã] — [Tên quyết định]
+ADR-[id] — [Decision Title]
 
-Trạng thái: Proposed | Accepted | Superseded | Rejected
-Thời điểm: [ngày quyết định]
-Người tham gia / thẩm quyền: [vai trò, người được giao]
-Bối cảnh:
-- Vấn đề phải giải quyết
-- Ràng buộc và bằng chứng đã biết
-- Điều chưa chắc chắn
+Status: Proposed | Accepted | Superseded | Rejected
+Date: [decision date]
+Participants / authority: [roles, delegated owners]
+Context:
+- Problem to solve
+- Known constraints and evidence
+- Open uncertainties
 
-Phương án cân nhắc:
-A. [Ưu/nhược và rủi ro]
-B. [Ưu/nhược và rủi ro]
+Options considered:
+A. [Pros/cons and risks]
+B. [Pros/cons and risks]
 
-Quyết định:
-- Chọn phương án nào, trong phạm vi nào
+Decision:
+- Chosen option and scope
 
-Lý do:
-- Vì sao ưu tiên lựa chọn này so với phương án khác
+Rationale:
+- Why this option beat alternatives
 
-Hệ quả/đánh đổi:
-- Được gì, mất gì, rủi ro nào còn lại
+Consequences / trade-offs:
+- Gains, costs, remaining residual risks
 
-Liên kết:
-- Product Goal / PBI / API / test / PR / runbook phù hợp
+Links:
+- Relevant Product Goal / PBI / API / tests / PR / runbook
 
-Điều kiện xem lại:
-- Bằng chứng hoặc bối cảnh nào khiến quyết định cần đánh giá lại
+Review conditions:
+- Evidence or context shifts requiring reassessment
 ```
 
-Trạng thái ở đây là **quy ước ví dụ**. Đội nên định nghĩa rõ một ADR có được chấp nhận hay không, người nào có thẩm quyền và cách đánh dấu bị thay thế.
+Status labels here are **example conventions**. Define clearly who approves an ADR and how superseding works.
 
-### 7.3. Ví dụ ADR cụ thể
+### 7.3. Concrete ADR Example
 
 ```text
-ADR-007 — Kiểm tra quyền mở bài riêng ở phía server
+ADR-007 — Server-side authorization check for private lessons
 
-Trạng thái: Accepted (ví dụ giảng dạy)
-Bối cảnh:
-- Nền tảng có khóa miễn phí và sắp có khóa trả phí.
-- Client có thể hiển thị nút mở bài nhưng không phải nguồn
-  xác thực danh tính hoặc tình trạng thanh toán đáng tin.
-- Phải ngăn tài khoản khác dùng quyền của người đã ghi danh.
+Status: Accepted (teaching example)
+Context:
+- Platform supports free courses and is adding paid courses.
+- Client can hide/show lesson buttons but cannot serve as a trusted
+  source for identity or payment status.
+- Must prevent other accounts from reusing an enrolled user's link.
 
-Phương án A:
-- Giao diện kiểm tra quyền rồi chỉ ẩn/hiện nút.
-Ưu điểm: nhanh cho giao diện.
-Rủi ro: người dùng có thể gọi trực tiếp API, bypass kiểm tra.
+Option A:
+- UI checks entitlement and toggles button visibility only.
+Pro: fast UI change.
+Risk: users can call APIs directly, bypassing UI checks.
 
-Phương án B:
-- Server xác minh danh tính, ghi danh và quyền tương ứng
-  trước khi trả nội dung riêng; UI phản ánh trạng thái.
-Ưu điểm: kiểm soát ở ranh giới tin cậy.
-Chi phí: cần hợp đồng dữ liệu quyền và kiểm thử tích hợp.
+Option B:
+- Server verifies identity, enrollment, and entitlement before
+  returning private content; UI reflects state.
+Pro: enforces control at the trust boundary.
+Cost: needs entitlement data contract and integration tests.
 
-Quyết định:
-- Chọn B cho mọi endpoint trả nội dung bài riêng.
-- Không tin cờ "paid=true" do client tự cung cấp.
+Decision:
+- Select B across all endpoints serving private lesson content.
+- Never trust client-supplied "paid=true" flags.
 
-Liên kết:
+Links:
 - GOAL-01, RULE-04, PBI-026, TEST-ACCESS-11, PR-184
 
-Điều kiện xem lại:
-- Xuất hiện mô hình cấp quyền mới hoặc thay đổi nguồn sự thật
-  về quyền, khi đó cập nhật quy tắc và kiểm thử.
+Review conditions:
+- New access models or shifts in entitlement source of truth,
+  triggering rule and test updates.
 ```
 
-Đây là **ADR minh họa**. Trong dự án thật, phần “nguồn đáng tin” cần được thiết kế cụ thể; ví dụ không đủ thay một mô hình phân quyền an toàn.
+This is an **illustrative ADR**. Real projects must specify the exact trusted entitlement mechanism; an example never substitutes for real security design.
 
-### 7.4. Không sửa quá khứ để che một quyết định đã thay
+### 7.4. Never Rewrite History to Hide a Changed Decision
 
-Giả sử ADR-007 bị thay bởi ADR-012 sau khi đội hỗ trợ học thử và quyền theo tổ chức. Đừng âm thầm sửa ADR-007 như thể đội luôn biết yêu cầu mới.
+Suppose ADR-007 is later replaced by ADR-012 when trial access and organization licenses arrive. Never edit ADR-007 silently as if the team always knew the new rules.
 
-Một cách bảo toàn lịch sử:
+Preserve history cleanly:
 
-1. Đánh dấu **ADR-007: Superseded by ADR-012**.
-2. ADR-012 nêu **bối cảnh mới, lý do và rủi ro**.
-3. Liên kết thay đổi PR, API, test và release tương ứng.
-4. Xem lại tài liệu “hiện hành” để trỏ tới ADR mới, tránh người đọc áp dụng quyết định đã hết hiệu lực.
+1. Mark **ADR-007: Superseded by ADR-012**.
+2. ADR-012 states **new context, rationale, and risks**.
+3. Link updated PRs, APIs, tests, and releases.
+4. Ensure "current" docs point to the new ADR so readers never follow expired rules.
 
-Lịch sử minh bạch giúp người sau hiểu **thiết kế đã tiến hóa theo bằng chứng**, không nhầm thay đổi là lỗi nhớ hoặc đòi hỏi phải giữ một lựa chọn mãi mãi.
+Transparent history shows **design evolved with evidence**, preventing confusion between changing needs and forgotten context.
 
-## 8. Decision log, audit log và lịch sử Git không đồng nghĩa
+## 8. Decision Logs, Audit Logs, and Git History Are Not the Same Thing
 
-Ba loại thông tin có thể bổ sung nhau nhưng phục vụ câu hỏi khác nhau.
+All three complement each other yet answer different questions.
 
-| Loại | Câu hỏi chính | Ví dụ | Hạn chế |
+| Type | Core Question | Example | Limitation |
 | --- | --- | --- | --- |
-| **Decision log / ADR** | **Vì sao** chọn phương án này? Ai quyết định và chấp nhận đánh đổi? | Quyết định chỉ cấp quyền ở server. | Không tự ghi mọi thao tác thực tế trong runtime. |
-| **Git/PR history** | **Mã hoặc tài liệu đã đổi gì**, ai review và phiên bản nào chứa? | PR thêm `LessonAccessPolicy` và test. | Commit không tự giải thích đầy đủ quy tắc hoặc chính sách nghiệp vụ. |
-| **Audit log / event history** | **Hành động/sự kiện nào thực sự xảy ra** trên hệ thống và theo dấu vết được phép? | Chính sách ghi nhận thời điểm thay đổi quyền theo người thực thi đã xác thực. | Chỉ có giá trị khi đủ tin cậy, toàn vẹn, phân quyền và lưu giữ đúng. |
-| **CI/test evidence** | **Kiểm tra nào được chạy** trên phiên bản/môi trường nào, kết quả ra sao? | Test quyền chạy trên commit và môi trường xác định. | Xanh không có nghĩa các rủi ro ngoài phạm vi test đều đã được kiểm tra. |
-| **Release record** | **Phiên bản nào, khi nào, ở đâu** và dưới điều kiện gì? | Artifact v2.6 đã được triển khai và flag mở cho cohort thử. | Không tự chứng minh outcome khách hàng hoặc khả năng khôi phục dữ liệu. |
+| **Decision log / ADR** | **Why** was this chosen? Who decided and accepted trade-offs? | Decision to enforce entitlement server-side. | Does not record actual runtime events. |
+| **Git / PR history** | **What code or doc changed**, who reviewed, and which version holds it? | PR adding `LessonAccessPolicy` and tests. | Commits rarely explain full business policy rationale. |
+| **Audit log / event history** | **What actions/events actually occurred** on the system under authorized tracking? | Policy log recording role changes by authenticated actor. | Valuable only when trustworthy, intact, protected, and properly retained. |
+| **CI / test evidence** | **Which checks ran** on which version/env, and with what result? | Access tests executed against defined commit and env. | Passing never proves un-tested risks are absent. |
+| **Release record** | **Which version, when, where**, and under what terms? | Artifact v2.6 deployed and flagged on for trial cohort. | Does not prove user outcomes or data recoverability. |
 
-### 8.1. Dấu vết quyết định cần giữ bằng chứng, không chỉ chữ ký
+### 8.1. Decision Trails Need Evidence, Not Just Signatures
 
-Nếu một quyết định tác động lớn cần phê duyệt theo chính sách, việc lưu “Approved” không đủ nếu không rõ:
+When high-impact decisions need policy sign-off, logging "Approved" alone falls short unless it shows:
 
-- Người có **thẩm quyền** chấp nhận quyết định nào.
-- **Phiên bản nội dung** đã được xem xét.
-- Những điều kiện/rủi ro được chấp nhận hay còn mở.
-- Thời điểm áp dụng và **phạm vi** của quyết định.
-- Có sự thay đổi nào sau đó khiến phê duyệt không còn hiệu lực?
+- Which **authorized role** approved which decision.
+- **Exact version** of content reviewed.
+- Conditions or risks accepted vs. still open.
+- Effective date and **scope** of approval.
+- Whether subsequent edits invalidated the prior approval.
 
-Nhưng **không mặc định mọi thay đổi nhỏ cần chữ ký nhiều cấp**. Cơ chế kiểm soát cần phù hợp với quy định thật và rủi ro, tránh tạo hàng đợi phê duyệt vô nghĩa.
+Yet **never force multi-level sign-offs on small low-risk edits**. Match controls to real obligations and risk to avoid pointless queues.
 
-### 8.2. Có log chưa chắc đã có bằng chứng đáng tin
+### 8.2. Having Logs Does Not Guarantee Trustworthy Evidence
 
-Một hệ thống chỉ lưu `approved=true` mà không biết **ai, cho cái gì, từ phiên bản nào** không đủ giải thích quyết định. Ngược lại, một log chứa email, token hoặc toàn bộ dữ liệu người học có thể tạo **rủi ro riêng tư**.
+A record storing only `approved=true` without **who, for what, on which version** explains nothing. Conversely, logs dumping emails, tokens, or full learner records create **privacy hazards**.
 
-Khi cần audit trail thật, phải xem xét **tính toàn vẹn, kiểm soát quyền xem/sửa, chính sách lưu giữ, đồng bộ thời gian và mức độ tối thiểu dữ liệu** theo bối cảnh.
+Real audit trails require **integrity, read/edit access controls, retention policy, time synchronization, and data minimization**.
 
-## 9. Gắn tài liệu với backlog mà không biến refinement thành buổi viết tiểu luận
+## 9. Linking Docs to the Backlog Without Turning Refinement into Essay Writing
 
-### 9.1. PBI nên đủ để người làm có thể hiểu và kiểm chứng
+### 9.1. PBIs Need Just Enough to Understand and Verify
 
-Một PBI ngắn có thể chứa:
+A concise PBI can carry:
 
-- **Vấn đề hoặc kết quả** người dùng cần.
-- Điều kiện/giới hạn quan trọng.
-- Ví dụ chấp nhận và những câu hỏi chưa rõ.
-- Các liên kết đến **quyết định/rủi ro** cần biết.
-- Điểm phụ thuộc và cách phối hợp nếu ảnh hưởng nhóm khác.
+- **User problem or outcome** sought.
+- Crucial bounds and constraints.
+- Acceptance examples and open questions.
+- Links to relevant **decisions and risks**.
+- Dependencies and cross-team coordination points.
 
-Không cần mô tả mọi bước kỹ thuật trong PBI trước khi Developers khám phá. **Product Backlog là một hiện vật đang tiến hóa**, việc chi tiết hóa được thực hiện khi cần.
+Avoid detailing every code step inside a PBI before Developers explore. The **Product Backlog is an emergent artifact**, refined just in time.
 
-### 9.2. Ví dụ PBI có liên kết vừa đủ
+### 9.2. Example PBI with Balanced Links
 
 ```text
-PBI-026 — Học viên đã thanh toán mở được bài riêng
+PBI-026 — Paid learners open private lessons
 
-Giá trị:
-- Học viên có quyền hợp lệ bắt đầu học mà không cần hỗ trợ.
-- Người không có quyền không thể truy cập nội dung riêng.
+Value:
+- Eligible learners start studying without support intervention.
+- Unauthorized users cannot access private content.
 
-Tiêu chí chấp nhận:
-- Đăng nhập + ghi danh hợp lệ + xác nhận quyền đáng tin → cho phép.
-- Không có quyền hoặc dùng tài khoản khác → từ chối.
-- Tình huống retry và trạng thái chưa xác nhận được xử lý theo chính sách.
+Acceptance criteria:
+- Authenticated + valid enrollment + trusted entitlement -> allow.
+- Missing entitlement or wrong account -> deny.
+- Retries and unconfirmed states handled per policy.
 
-Quyết định/ràng buộc:
-- RULE-04, ADR-007; bảo vệ dữ liệu và quyền ở server.
+Decisions / constraints:
+- RULE-04, ADR-007; protect data and enforce access server-side.
 
-Phụ thuộc:
-- Nguồn sự thật xác nhận quyền, hợp đồng API với client.
+Dependencies:
+- Trusted entitlement source, client API contract.
 
-Bằng chứng dự kiến:
-- Unit tests cho quy tắc; integration/security tests theo rủi ro;
-  các kiểm tra DoD liên quan.
+Planned evidence:
+- Unit tests for rules; risk-based integration/security tests;
+  relevant DoD checks.
 
-Điều chưa rõ:
-- Quy tắc hoàn tiền và học thử cần Product Owner xác nhận
-  trước khi mở rộng phạm vi.
+Open unknowns:
+- Refund and trial-access rules need Product Owner confirmation
+  before expanding scope.
 ```
 
-“Điều chưa rõ” không phải lỗi của PBI; việc **hiển thị bất định và người có quyền giải quyết** tốt hơn giả định âm thầm.
+Listing "open unknowns" is not a PBI flaw; **making uncertainty and its resolver visible** beats silent guessing.
 
-### 9.3. Acceptance criteria, DoD và quyết định có vai trò khác nhau
+### 9.3. Acceptance Criteria, DoD, and Decisions Play Distinct Roles
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Element | Question | Example |
 | --- | --- | --- |
-| **Acceptance criteria** | Hạng mục này cần hành vi nào? | Khi chưa đủ quyền, không trả nội dung riêng. |
-| **Definition of Done** | Chất lượng tối thiểu chung để Increment được xem là Done? | Tích hợp, kiểm thử cần thiết, dữ liệu/quyền theo chính sách. |
-| **ADR / decision** | Vì sao cấu trúc/ràng buộc được chọn như vậy? | Kiểm tra quyền ở server thay vì chỉ ẩn nút phía UI. |
-| **Test evidence** | Hệ thống đã được kiểm chứng ra sao ở thời điểm nào? | Kết quả CI, test case và môi trường. |
-| **Release record** | Phần nào đã tới môi trường/người dùng? | Artifact, thay đổi đã deploy, flag/cohort. |
+| **Acceptance criteria** | How must this specific item behave? | Without valid entitlement, never return private content. |
+| **Definition of Done** | Shared minimum quality bar for a Done Increment? | Integrated, required tests pass, data/access policy met. |
+| **ADR / decision** | Why was this structure or rule chosen? | Enforce access server-side rather than UI hiding alone. |
+| **Test evidence** | How and when was the system verified? | CI runs, test cases, target environment. |
+| **Release record** | What reached which environment or users? | Artifact, deployed changes, flag/cohort scope. |
 
-Không đưa toàn bộ DoD vào từng PBI rồi giữ nhiều bản sao dễ lệch. Dùng **liên kết tới nguồn chuẩn** và mô tả riêng những điều chỉ áp dụng cho hạng mục.
+Never paste the entire DoD into every PBI where copies drift. **Link to the canonical DoD** and note item-specific rules only.
 
-## 10. Truy vết trong Scrum: tôn trọng hiện vật và không tự tạo “quy tắc Scrum”
+## 10. Traceability in Scrum: Respect Artifacts Without Inventing "Scrum Rules"
 
-**Scrum Guide 2020** định nghĩa các hiện vật và cam kết:
+**Scrum Guide 2020** defines artifacts and commitments:
 
-| Hiện vật | Cam kết gắn kèm | Giá trị đối với minh bạch |
+| Artifact | Commitment | Value for Transparency |
 | --- | --- | --- |
-| **Product Backlog** | **Product Goal** | Làm rõ trạng thái tương lai mong muốn và thứ tự công việc sản phẩm. |
-| **Sprint Backlog** | **Sprint Goal** | Minh bạch lý do Sprint, các PBI được chọn và kế hoạch Developers điều chỉnh. |
-| **Increment** | **Definition of Done** | Minh bạch chất lượng và trạng thái hoàn thành của phần sản phẩm hữu dụng. |
+| **Product Backlog** | **Product Goal** | Clarifies desired future state and ordered product work. |
+| **Sprint Backlog** | **Sprint Goal** | Shows Sprint rationale, selected PBIs, and Developers' evolving plan. |
+| **Increment** | **Definition of Done** | Makes quality and completion of usable product transparent. |
 
-Scrum cũng cung cấp các sự kiện để thanh tra và thích nghi. Nhưng Scrum Guide **không bắt buộc ADR, user story template, ma trận truy vết, RACI, Confluence, Jira hay thư mục Markdown cụ thể**.
+Scrum provides events for inspection and adaptation. Yet the Scrum Guide **never mandates ADRs, user story templates, traceability matrices, RACI, Confluence, Jira, or specific Markdown folders**.
 
-### 10.1. Nhiều Scrum Team cùng một sản phẩm
+### 10.1. Multiple Scrum Teams on One Product
 
-Nếu nhiều Scrum Team cùng phát triển **một sản phẩm**, Scrum Guide yêu cầu họ chia sẻ **Product Goal, Product Backlog, Product Owner** và cùng xác định, tuân thủ **Definition of Done chung**.
+When multiple Scrum Teams work on **one product**, the Scrum Guide requires sharing **one Product Goal, one Product Backlog, one Product Owner**, and defining/complying with a **shared Definition of Done**.
 
-Tài liệu liên quan tới quyền, API và dữ liệu nên có **nguồn thông tin nhất quán** để các đội không tự dùng những định nghĩa khác nhau. Điều này không có nghĩa mọi đoạn mã phải qua một trung tâm phê duyệt kiến trúc.
+Documentation covering permissions, APIs, and data needs **consistent authoritative sources** so teams don't invent conflicting definitions. That does not mean routing every line of code through a central architecture board.
 
-### 10.2. Ai chịu trách nhiệm làm gì?
+### 10.2. Who Is Accountable for What?
 
-| Accountability / bên liên quan | Góp phần vào tài liệu và truy vết |
+| Accountability / Stakeholder | Contribution to Documentation & Traceability |
 | --- | --- |
-| **Product Owner** | Chịu trách nhiệm hiệu quả của Product Backlog và giá trị; làm rõ quy tắc/ưu tiên, quyết định phạm vi theo quyền trách nhiệm. |
-| **Developers** | Tạo Increment và tuân thủ DoD; bảo trì mã, test, hợp đồng, quyết định kỹ thuật và bằng chứng có liên quan. |
-| **Scrum Master** | Hỗ trợ Scrum Team cải thiện hiệu quả, minh bạch, tháo trở ngại và giảm nghi thức không có giá trị. |
-| **Người có trách nhiệm bảo mật/pháp lý/vận hành** | Đưa yêu cầu kiểm soát hoặc phê duyệt áp dụng theo chính sách và thẩm quyền của tổ chức. |
-| **Stakeholders/người học** | Cung cấp phản hồi để xác nhận giá trị/giả thuyết; không thay bằng chứng kiểm thử kỹ thuật. |
+| **Product Owner** | Accountable for Product Backlog effectiveness and value; clarifies rules/priorities, scopes within authority. |
+| **Developers** | Create Increments and uphold DoD; maintain code, tests, contracts, technical decisions, and linked evidence. |
+| **Scrum Master** | Helps Scrum Team improve effectiveness and transparency, clears impediments, trims non-value ceremonies. |
+| **Security / legal / ops owners** | Supply required controls or approvals under organizational policy and authority. |
+| **Stakeholders / learners** | Supply value and hypothesis feedback; never substitute for technical verification. |
 
-Vai trò tuân thủ/pháp lý có thể khác nhau theo tổ chức. **Không tự suy rằng Product Owner có quyền miễn trừ yêu cầu pháp luật hoặc Developers có thể bỏ một kiểm soát an toàn**.
+Compliance and legal structures vary across companies. **Never assume the Product Owner can waive statutory duties or Developers can drop a safety control.**
 
-### 10.3. Không biến Sprint Review thành lần phê duyệt tài liệu đầu tiên
+### 10.3. Do Not Turn Sprint Review into First-Time Document Sign-Off
 
-Một Increment có thể được phát hành trước Sprint Review nếu đáp ứng DoD và những điều kiện phát hành áp dụng. **Sprint Review không phải cổng phát hành bắt buộc** theo Scrum Guide.
+An Increment can release before Sprint Review once it meets DoD and applicable release gates. **Sprint Review is not a mandatory release gate** in the Scrum Guide.
 
-Tài liệu và bằng chứng cần được cập nhật **trong quá trình tạo Increment**, không đợi cuối Sprint mới ghép các phiếu phê duyệt, test và lý do thay đổi.
+Update docs and evidence **as the Increment is built**, rather than assembling approvals, tests, and rationales at Sprint end.
 
-## 11. Duy trì tài liệu sống cùng mã và kiểm thử
+## 11. Keeping Living Documentation Close to Code and Tests
 
-**Living documentation** là thông tin được tạo, sử dụng và cập nhật khi hệ thống tiến hóa, thay vì “viết xong một lần” rồi tách khỏi công việc.
+**Living documentation** is created, used, and updated as the system evolves—not written once and abandoned.
 
-### 11.1. Docs-as-code là một lựa chọn, không phải điều kiện để gọi là Agile
+### 11.1. Docs-as-Code Is an Option, Not a Requirement for Being Agile
 
-Đội có thể giữ:
+Teams can maintain:
 
-- ADR và hướng dẫn kỹ thuật ở **Markdown trong hệ thống version control**.
-- API contract bằng **OpenAPI hoặc schema** phù hợp.
-- Ví dụ hành vi bằng Gherkin khi có ích.
-- Sơ đồ và hướng dẫn build/run ở gần mã, nếu được kiểm tra cùng thay đổi.
-- Runbook dạng tài liệu có chủ sở hữu và quyền truy cập thích hợp.
+- ADRs and technical guides in **Markdown inside version control**.
+- API contracts via **OpenAPI or schemas**.
+- Behavioral examples in Gherkin when helpful.
+- Architecture diagrams and build/run guides near code, checked with changes.
+- Runbooks with clear owners and proper access controls.
 
-Không có nghĩa mọi tài liệu phải nằm trong Git. Tài liệu về **dữ liệu nhạy cảm, hợp đồng, quyền truy cập hoặc quy định nội bộ** có thể cần kho quản lý riêng với phân quyền và thời hạn lưu giữ phù hợp.
+Not everything belongs in Git. **Sensitive data specs, contracts, access records, or internal policies** may require controlled repositories with strict access and retention rules.
 
-### 11.2. Một luồng cập nhật tài liệu cạnh thay đổi mã
+### 11.2. Workflow Updating Docs Alongside Code
 
 ```mermaid
 flowchart LR
-    A["PBI hoặc bằng chứng mới"] --> B["Xác định tài liệu bị ảnh hưởng"]
-    B --> C["Cập nhật code + test + contract/ADR khi cần"]
-    C --> D["Pull request và review có ngữ cảnh"]
-    D --> E["CI kiểm tra tự động có thể thực hiện"]
-    E --> F{"Đạt điều kiện liên quan?"}
-    F -->|Chưa| C
-    F -->|Có| G["Merge + liên kết evidence"]
-    G --> H["Release record / quan sát sản phẩm"]
-    H --> I["Phản hồi và mốc xem lại"]
+    A["PBI or new evidence"] --> B["Identify affected docs"]
+    B --> C["Update code + tests + contract/ADR as needed"]
+    C --> D["Pull request and contextual review"]
+    D --> E["Automatable CI checks"]
+    E --> F{"Applicable criteria met?"}
+    F -->|Not yet| C
+    F -->|Yes| G["Merge + link evidence"]
+    G --> H["Release record / product telemetry"]
+    H --> I["Feedback and review triggers"]
 ```
 
-Không nên thêm một danh sách tài liệu bắt buộc giống nhau vào mọi PR. **Checklist theo thay đổi/rủi ro** có thể làm rõ phần nào cần cập nhật, với lựa chọn “không áp dụng” có lý do khi thích hợp.
+Never force the exact same documentation checklist onto every PR. A **risk/change-based checklist** clarifies what to update, allowing justified "N/A" entries.
 
-### 11.3. Kiểm tra tự động giúp gì?
+### 11.3. What Can Automated Checks Verify?
 
-Một số kiểm tra có thể tự động hóa:
+Automation can verify:
 
-- Markdown links và cấu trúc tài liệu có hợp lệ không.
-- API schema có thay đổi phá vỡ hợp đồng không, theo các quy tắc đã cấu hình.
-- Ví dụ mã hoặc snippet có được build/test đúng không khi khả thi.
-- Test tự động liên quan có chạy trên **commit được review** không.
-- Artifact phát hành có thể liên hệ với commit và kết quả CI không.
-- File cấu hình/quy tắc bắt buộc có bị bỏ khỏi repository không.
+- Valid Markdown links and document structure.
+- Breaking changes in API schemas against configured rules.
+- Whether code snippets compile or pass tests where feasible.
+- Whether relevant automated tests ran on the **reviewed commit**.
+- Whether release artifacts trace to exact commits and CI runs.
+- Whether mandatory config or policy files remain intact.
 
-Nhưng CI **không tự biết lý do kiến trúc đúng hay chính sách nghiệp vụ hợp lý**. Những phần đó vẫn cần người có kiến thức và thẩm quyền đánh giá.
+Yet CI **cannot judge architectural soundness or business policy validity**. Those still require knowledgeable, authorized human reviewers.
 
-### 11.4. Lời nhắc ở pull request nên ngắn, có điều kiện
+### 11.4. Pull Request Prompts Should Be Short and Conditional
 
-Ví dụ:
+Example:
 
 ```text
-PR checklist — chỉ đánh dấu những mục áp dụng
+PR checklist — check applicable items only
 
-[ ] Hành vi mới có acceptance examples và test phù hợp.
-[ ] Nếu đổi hợp đồng, consumer/versioning đã được xem xét.
-[ ] Nếu đổi quyết định đáng nhớ, ADR/decision link đã cập nhật.
-[ ] Nếu đổi dữ liệu, migration/rollback/đối soát đã được cân nhắc.
-[ ] Nếu ảnh hưởng vận hành, dashboard/runbook đã được cập nhật.
-[ ] Không đưa secrets hoặc dữ liệu cá nhân không cần thiết vào PR/log.
-[ ] Có liên kết đến PBI/rủi ro và bằng chứng test cần thiết.
+[ ] New behavior includes acceptance examples and appropriate tests.
+[ ] If contract changed, consumers and versioning addressed.
+[ ] If a notable decision changed, ADR/decision link updated.
+[ ] If data changed, migration/rollback/reconciliation considered.
+[ ] If ops affected, dashboards/runbooks updated.
+[ ] Zero secrets or unnecessary personal data in PR/logs.
+[ ] Linked to PBI/risk and required test evidence.
 
-Ghi chú "N/A" nếu một mục không áp dụng, kèm lý do khi đáng kể.
+Mark "N/A" if inapplicable, noting rationale when significant.
 ```
 
-Đây là ví dụ **chính sách tùy chọn**, không phải danh sách chính thức của Scrum hoặc tiêu chuẩn tuân thủ quốc tế.
+This is an **optional team policy example**, not an official Scrum checklist or compliance standard.
 
-## 12. Quản lý phiên bản, lịch sử và “nguồn sự thật”
+## 12. Versioning, History, and "Sources of Truth"
 
-### 12.1. Tránh nhiều bản tài liệu mâu thuẫn
+### 12.1. Avoid Conflicting Copies
 
-Một hệ thống có thể có:
+A team might simultaneously have:
 
-- Một bảng Confluence ghi “đã cho phép học thử”.
-- Một file Markdown nói “học thử chưa được hỗ trợ”.
-- Một ticket đã đóng từ năm trước.
-- Mã đang chạy theo một quy tắc thứ ba.
+- A Confluence page saying "trial access enabled."
+- A Markdown file saying "trials not supported yet."
+- A year-old closed ticket.
+- Live code running a third rule entirely.
 
-Nhiều tài liệu **không tự tạo sự minh bạch**. Cần biết **nguồn thông tin nào có thẩm quyền** cho từng loại nội dung.
+More docs **do not automatically create transparency**. Define **which source is authoritative** per information type.
 
-Ví dụ:
+Example:
 
-| Thông tin | Nguồn có thể được chọn | Liên hệ cần giữ |
+| Information | Candidate Authoritative Source | Links to Maintain |
 | --- | --- | --- |
-| Thứ tự công việc sản phẩm | Product Backlog do PO quản lý hiệu quả. | Product Goal, PBI, feedback. |
-| Quy tắc nghiệp vụ hiện hành | Tài liệu miền/decision đã xác nhận và acceptance examples. | PR, test, API, chính sách. |
-| Hợp đồng API hiện hành | Schema được version hóa và kiểm chứng với consumer. | Test contract, release. |
-| Hành vi đã triển khai | Artifact/mã của phiên bản đang chạy và telemetry. | Commit, CI, release record. |
-| Cách khôi phục khi lỗi | Runbook và kế hoạch dữ liệu được kiểm chứng. | Dashboard, quyền vận hành, diễn tập. |
+| Product work order | Product Backlog managed by the PO. | Product Goal, PBIs, feedback. |
+| Active business rules | Confirmed domain/decision docs and acceptance examples. | PRs, tests, APIs, policies. |
+| Active API contracts | Versioned schemas verified against consumers. | Contract tests, releases. |
+| Deployed behavior | Running version artifacts/code and telemetry. | Commits, CI, release records. |
+| Failure recovery steps | Verified runbooks and data recovery plans. | Dashboards, ops access, drills. |
 
-Không có một công cụ nào là “nguồn sự thật duy nhất cho mọi thứ”. Có thể có **nguồn có thẩm quyền theo từng loại thông tin**, kèm liên kết tới nhau.
+No single tool serves as "one source of truth for everything." Maintain **authoritative sources by category**, linked cleanly together.
 
-### 12.2. Phân biệt bản hiện hành và lịch sử
+### 12.2. Separate Current Rules from Historical Records
 
-Một tài liệu tốt cần cho biết:
+Good documentation shows:
 
-- **Trạng thái:** nháp, đang dùng, đã thay thế, hết hiệu lực.
-- **Phạm vi:** áp dụng cho thành phần, phiên bản, khách hàng hoặc nhóm nào.
-- **Người chịu trách nhiệm:** ai được hỏi và khi nào cần xem lại.
-- **Thời điểm có hiệu lực:** nhất là chính sách, API và runbook.
-- **Liên kết thay thế:** nếu một quyết định không còn đúng.
-- **Nguồn bằng chứng:** test, release hoặc dữ liệu liên quan.
+- **Status:** draft, active, superseded, retired.
+- **Scope:** which components, versions, clients, or groups it covers.
+- **Owner:** who answers questions and owns reviews.
+- **Effective date:** crucial for policies, APIs, and runbooks.
+- **Superseding link:** pointing to replacement decisions.
+- **Evidence links:** tests, releases, or data backing it.
 
-Không nên xóa sạch lịch sử để làm tài liệu “đẹp”; cũng không nên bắt người đọc tự đoán giữa hai phiên bản mâu thuẫn.
+Never wipe history to look "clean," and never force readers to guess between contradictory versions.
 
-### 12.3. Chú ý khác biệt thời điểm thực thi
+### 12.3. Watch Timing Differences Across Execution Stages
 
-Một PR có thể merge hôm nay nhưng **được phát hành** sau đó; feature flag có thể bật cho một nhóm nhỏ rồi mới mở rộng. Vì vậy câu “quy tắc đã vào production” cần bằng chứng:
+A PR merged today might **release** next week; a feature flag might turn on for one small cohort before wider rollout. Saying "the rule is in production" requires verifying:
 
-- Artifact/build nào?
-- Môi trường/vùng nào?
-- Feature flag và cohort nào?
-- Thời điểm nào?
-- Sự kiện phát hành và quyền phê duyệt nếu áp dụng?
-- Các kiểm tra xác minh sau triển khai nào đã qua?
+- Which artifact/build?
+- Which environment/region?
+- Which feature flag and cohort?
+- What timestamp?
+- Which release record and required approval?
+- Which post-deploy verification checks passed?
 
-Đó là lý do **truy vết quyết định không được dừng ở commit**.
+That is why **traceability must not stop at the commit**.
 
-## 13. API, schema và dữ liệu: nơi tài liệu cần bảo vệ sự tương thích
+## 13. APIs, Schemas, and Data: Where Docs Protect Compatibility
 
-Những thay đổi nội bộ có thể dễ đảo ngược, nhưng khi đã có dữ liệu thật và consumer ngoài, quyết định trở nên khó hơn.
+Internal code edits are often easy to reverse; once real data and external consumers exist, decisions carry heavier stakes.
 
-### 13.1. Ví dụ: từ boolean sang trạng thái học tập
+### 13.1. Example: From Boolean to Learning Status
 
-Bản cũ lưu:
+Legacy schema:
 
 ```text
 lesson_progress.completed : boolean
 ```
 
-Bản mới cần:
+New requirement:
 
 ```text
 lesson_progress.status : NOT_STARTED | IN_PROGRESS | COMPLETED
 ```
 
-Nếu `completed=false` ở dữ liệu cũ, **không thể tự suy ra** học viên chưa bắt đầu hay đã học dở. Một tài liệu quyết định tốt cần ghi:
+When legacy rows store `completed=false`, you **cannot reliably infer** whether a learner never started or started without finishing. A good decision record captures:
 
-- Nguồn dữ liệu bổ sung có thể dùng hay không.
-- Quy tắc chuyển đổi đã được người có thẩm quyền xác nhận.
-- Cách biểu diễn trạng thái **chưa đủ thông tin** an toàn.
-- Ảnh hưởng đến client, API và quyền đọc/ghi.
-- Kiểm thử di trú và đối soát dữ liệu.
-- Hành vi khi rollback ứng dụng nhưng DB đã thay đổi.
+- Whether secondary data sources can disambiguate.
+- Migration mapping rules confirmed by an authorized owner.
+- Safe representation of **insufficiently known** state.
+- Impact on clients, APIs, and read/write permissions.
+- Migration tests and data reconciliation checks.
+- Behavior if application code rolls back after DB changes.
 
-### 13.2. Expand–migrate–contract có thể giảm rủi ro
+### 13.2. Expand–Migrate–Contract Reduces Risk
 
-Một quy trình chuyển đổi phổ biến:
+Common transition sequence:
 
-1. **Expand:** thêm cấu trúc mới, giữ đường cũ tương thích trong giai đoạn được thỏa thuận.
-2. **Migrate:** chuyển dữ liệu, ghi kết quả đối soát và điều chưa xác định.
-3. **Switch:** chuyển các consumer/producer sang cách đọc và ghi mới, quan sát sai lệch.
-4. **Contract:** chỉ bỏ phần cũ sau khi các consumer đã di trú và khả năng khôi phục được xác nhận.
+1. **Expand:** Add new structure while keeping legacy paths compatible for an agreed window.
+2. **Migrate:** Backfill/transform data; log reconciliation counts and unknowns.
+3. **Switch:** Move consumers/producers to new reads and writes; monitor mismatches.
+4. **Contract:** Drop legacy paths only after consumers migrate and recovery checks pass.
 
 ```mermaid
 flowchart LR
-    A["completed (bản cũ)"] --> B["completed + status (tương thích)"]
-    B --> C["Migrate + đối soát"]
-    C --> D["Đọc/ghi theo quy tắc mới"]
-    D --> E["Loại bỏ cũ khi an toàn"]
-    B -.-> X["ADR và kế hoạch chuyển đổi"]
-    C -.-> Y["Bằng chứng migration/test"]
+    A["completed (legacy)"] --> B["completed + status (compatible)"]
+    B --> C["Migrate + reconcile"]
+    C --> D["Read/write under new rules"]
+    D --> E["Remove legacy safely"]
+    B -.-> X["ADR and transition plan"]
+    C -.-> Y["Migration/test evidence"]
     D -.-> Z["Release + consumer compatibility"]
 ```
 
-Cần tài liệu hóa **điều kiện chuyển bước**, chứ không chỉ mô tả cột mới. Một thủ tục chuyển schema thành công về mặt kỹ thuật vẫn có thể gây **mất dữ liệu hợp lệ**.
+Document **gate criteria between phases**, not merely the new column name. A technically successful schema migration can still cause **valid data loss**.
 
-### 13.3. Rollback mã không có nghĩa rollback dữ liệu
+### 13.3. Code Rollback Does Not Equal Data Rollback
 
-Nếu bản mới đã ghi trạng thái theo dạng cũ không hiểu, quay lại mã cũ có thể khiến hệ thống lỗi hoặc dữ liệu bị giải thích sai.
+Once new code writes states old code cannot parse, reverting code alone can crash the app or misinterpret data.
 
-Decision record và release plan nên ghi:
+Decision records and release plans should cover:
 
-- Bản cũ có đọc được dữ liệu mới không?
-- Phần thay đổi có tác dụng phụ ngoài DB không?
-- Có thể roll-forward hoặc tắt tính năng an toàn không?
-- Nếu cần sửa dữ liệu, nguồn đáng tin để khôi phục là gì?
-- Ai được phép thực thi và kiểm chứng phục hồi?
-- Người dùng cần được thông báo thế nào theo mức tác động?
+- Can legacy code safely read new rows?
+- Are there non-DB side effects?
+- Can we roll forward or toggle off safely?
+- If data repair is needed, what is the trusted recovery source?
+- Who holds authority to execute and verify recovery?
+- How must affected users be notified based on impact?
 
-Không nên dùng từ “rollback” như một câu trả lời tổng quát cho mọi thay đổi không đảo ngược.
+Never treat the word "rollback" as a blanket safety net for irreversible data edits.
 
-## 14. Yêu cầu quản trị, tuân thủ và bằng chứng: làm rõ cái gì thật sự bắt buộc
+## 14. Governance, Compliance, and Evidence: Clarify What Is Truly Mandatory
 
-**Governance (quản trị)** liên quan tới cách tổ chức đặt mục tiêu, phân quyền quyết định, quản lý rủi ro, kiểm soát và minh bạch trách nhiệm.
+**Governance** covers how an organization sets goals, delegates decision rights, manages risk, enforces controls, and maintains accountability.
 
-**Compliance (tuân thủ)** liên quan tới những nghĩa vụ **cụ thể** từ luật, hợp đồng, tiêu chuẩn được tổ chức áp dụng hoặc chính sách nội bộ có hiệu lực.
+**Compliance** covers **specific** obligations from laws, contracts, adopted standards, or active internal policies.
 
-Hai khái niệm có liên hệ nhưng **không nên đồng nhất**. Một lựa chọn tài liệu tốt có thể vượt mức pháp lý tối thiểu để giúp cộng tác; một tài liệu dài có thể không hề đáp ứng nghĩa vụ nếu thiếu bằng chứng phù hợp.
+They intersect yet **must not be conflated**. Good documentation may go beyond legal minimums to aid teamwork; conversely, a massive document still fails compliance if it lacks valid evidence.
 
-### 14.1. Một yêu cầu quản trị nên được truy thành điều kiện kiểm chứng
+### 14.1. Turn Governance Requirements into Verifiable Conditions
 
-Ví dụ giả định tổ chức có chính sách:
+Suppose an organization sets an illustrative policy:
 
-> “Thay đổi liên quan quyền truy cập nội dung riêng phải được review phù hợp và có bằng chứng kiểm thử trước phát hành.”
+> "Changes affecting private content access must undergo appropriate review and hold test evidence before release."
 
-Để thực hiện, cần làm rõ:
+To operationalize, clarify:
 
-| Câu hỏi | Thông tin cần chốt |
+| Dimension | Details to Confirm |
 | --- | --- |
-| **Phạm vi** | Những endpoint, dữ liệu và hành vi nào là “quyền truy cập nội dung riêng”? |
-| **Quyền quyết định** | Vai trò nào phải review hoặc phê duyệt theo chính sách thực? |
-| **Bằng chứng** | PR review, test quyền, kết quả CI và artifact nào? |
-| **Thời điểm** | Trước merge, trước release hay ở một mốc khác? |
-| **Ngoại lệ** | Nếu cấp cứu production cần sửa nhanh, thủ tục khẩn hợp lệ là gì? |
-| **Lưu giữ** | Bằng chứng cần giữ ở đâu, trong bao lâu và ai có quyền xem? |
-| **Xác minh** | Làm sao biết bản phát hành thực sự dùng mã/test được review? |
+| **Scope** | Which endpoints, data, and actions count as "private content access"? |
+| **Decision authority** | Which role must review or approve under real policy? |
+| **Evidence** | Which PR reviews, auth tests, CI runs, and artifacts suffice? |
+| **Timing** | Required before merge, before release, or at another gate? |
+| **Exceptions** | For urgent production fixes, what valid emergency path applies? |
+| **Retention** | Where is evidence stored, for how long, and who may view it? |
+| **Verification** | How do we prove the shipped binary used the reviewed code/tests? |
 
-Không được tự coi ví dụ trên là quy định pháp luật. **Nghĩa vụ thực tế phải được kiểm tra trong bối cảnh tổ chức và khu vực pháp lý áp dụng**.
+Never treat this example as statutory law. **Confirm real obligations within each organization's legal and regulatory context.**
 
-### 14.2. Ma trận yêu cầu kiểm soát và bằng chứng minh họa
+### 14.2. Illustrative Control and Evidence Matrix
 
-| Ràng buộc giả định | Quyết định/hành vi | Bằng chứng có thể dùng | Ai xác nhận theo phân quyền |
+| Illustrative Constraint | Decision / Behavior | Candidate Evidence | Authority Per Delegation |
 | --- | --- | --- | --- |
-| Kiểm tra quyền ở server. | ADR-007, RULE-04, PBI-026. | Test quyền, PR review, artifact release. | Người được phân quyền kỹ thuật/an toàn. |
-| Thay đổi dữ liệu phải bảo toàn. | ADR về migration và bản kế hoạch chuyển đổi. | Migration tests, đối soát, restore test khi cần. | Người chịu trách nhiệm dữ liệu/vận hành. |
-| Không đưa thông tin nhạy cảm vào log. | Chính sách telemetry. | Code review, cấu hình log, kiểm thử mẫu phù hợp. | Người chịu trách nhiệm bảo mật/riêng tư. |
-| Có thể khôi phục khi rollout gây lỗi. | Release plan và runbook. | Diễn tập, kiểm tra tương thích và kết quả hậu triển khai. | Người có thẩm quyền vận hành. |
+| Enforce access server-side. | ADR-007, RULE-04, PBI-026. | Auth tests, PR review, release artifact. | Delegated technical/security owner. |
+| Preserve data integrity on edits. | Migration ADR and transition plan. | Migration tests, reconciliation, restore tests if needed. | Data / operations owner. |
+| Keep sensitive data out of logs. | Telemetry policy. | Code review, log config, sample log checks. | Security / privacy owner. |
+| Recoverable rollouts. | Release plan and runbook. | Drills, compatibility checks, post-deploy checks. | Authorized ops owner. |
 
-**Bằng chứng được chọn phải thực sự chứng minh điều cần kiểm soát.** Ví dụ, một PR có hai approvals không tự chứng minh dữ liệu migration an toàn nếu không ai kiểm tra phép chuyển đổi.
+**Chosen evidence must genuinely prove the control.** Two PR approvals do not prove a migration is safe if neither reviewer checked the transformation logic.
 
-### 14.3. Tránh hai kiểu kiểm soát giả
+### 14.3. Avoid Two Kinds of Fake Controls
 
-**Kiểu 1 — “Có chữ ký là đủ.”** Bản thiết kế được duyệt nhưng mã thay sau phê duyệt, chưa có test hoặc release khác phiên bản.
+**Type 1 — "Signatures are enough."** Design approved, yet code changed afterward, tests never ran, or a different version shipped.
 
-**Kiểu 2 — “Có pipeline là đủ.”** Kiểm tra tự động xanh nhưng chưa có người xác nhận quy tắc hoàn tiền, quyền hoặc tác động pháp lý mà công cụ không thể tự suy ra.
+**Type 2 — "Green pipeline is enough."** Automated checks pass, yet nobody confirmed refund policies, permissions, or legal impacts tools cannot infer.
 
-Giải pháp là **kết hợp điều kiện tự động hóa với quyết định con người tại đúng điểm rủi ro**, không chọn một cực đoan.
+Combine **automated checks with human judgment at key risk points** rather than choosing either extreme.
 
-## 15. Bảo mật, riêng tư và quyền truy cập vào tài liệu
+## 15. Security, Privacy, and Access Control for Documentation
 
-Một hệ thống truy vết càng giàu liên kết có thể càng dễ **tiết lộ thông tin** nếu thiết kế không cẩn thận.
+Richly linked traceability systems can easily **leak sensitive data** if careless.
 
-### 15.1. Không dùng dữ liệu thật chỉ để “có bằng chứng đẹp”
+### 15.1. Never Use Real User Data Just for "Pretty Evidence"
 
-Để minh họa hoặc kiểm thử, ưu tiên **dữ liệu tổng hợp**. Không sao chép bừa:
+Prefer **synthetic data** in examples and tests. Never casually copy:
 
-- Email, số điện thoại hoặc thông tin định danh học viên.
-- Access token, refresh token, mật khẩu, API secret.
-- Dữ liệu thanh toán nhạy cảm.
-- Toàn bộ lịch sử tiến độ cá nhân.
-- Nội dung bài học riêng hoặc tài liệu hợp đồng hạn chế truy cập.
+- Learner emails, phone numbers, or personal identifiers.
+- Access tokens, refresh tokens, passwords, or API secrets.
+- Sensitive payment details.
+- Full personal learning histories.
+- Restricted lesson content or confidential contract texts.
 
-Nếu dữ liệu cá nhân thật cần cho điều tra có căn cứ, phải tuân thủ **quyền truy cập, mục đích sử dụng, bảo vệ và thời hạn lưu giữ** đã được xác định.
+If real personal data is genuinely required for an authorized investigation, enforce **strict access controls, purpose limits, safeguards, and retention expiry**.
 
-### 15.2. Quyền “đọc”, “sửa”, “duyệt” và “xóa” có thể khác nhau
+### 15.2. Read, Edit, Approve, and Delete Rights May Differ
 
-Ví dụ:
+Example:
 
-| Loại tài liệu | Người có thể cần đọc | Quyền sửa/duyệt cần cân nhắc |
+| Document Type | Likely Readers | Edit / Approval Rights to Consider |
 | --- | --- | --- |
-| Hướng dẫn sử dụng công khai. | Người học và hỗ trợ. | Nhóm sản phẩm/nội dung được phân quyền. |
-| API contract nội bộ. | Provider, consumer, kiểm thử. | Review khi có thay đổi ảnh hưởng tương thích. |
-| ADR về quyền truy cập. | Developers và người có trách nhiệm liên quan. | Người được phân quyền chấp nhận quyết định. |
-| Bản ghi sự cố có dữ liệu nhạy cảm. | Người xử lý sự cố có nhu cầu. | Hạn chế truy cập/sửa, bảo vệ bằng chứng theo chính sách. |
-| Báo cáo kiểm toán hoặc hợp đồng. | Vai trò được phép. | Lưu trữ và phê duyệt theo nghĩa vụ thật của tổ chức. |
+| Public user guides | Learners and support. | Authorized product/content editors. |
+| Internal API contracts | Providers, consumers, testers. | Review on compatibility-affecting changes. |
+| Access-control ADRs | Developers and relevant owners. | Delegated decision approvers. |
+| Incident records with sensitive data | Authorized responders on need-to-know basis. | Restricted read/edit; protect evidence per policy. |
+| Audit or contract reports | Permitted roles only. | Retention and sign-off per real obligations. |
 
-**Không công khai tất cả ADR hoặc incident logs** chỉ vì muốn “minh bạch”. Minh bạch nội bộ cần đi cùng **phân quyền và giảm thiểu dữ liệu**.
+**Never make all ADRs or incident logs public internally** just for "transparency." Internal transparency requires **access control and data minimization**.
 
-### 15.3. Đừng giữ dữ liệu vô thời hạn vì “có thể cần truy vết”
+### 15.3. Never Keep Data Forever "Just for Traceability"
 
-Thời hạn lưu giữ phải phù hợp **mục đích, nghĩa vụ và chính sách thực**. Một số dữ liệu cần giữ lâu; một số log có nguy cơ riêng tư hoặc chi phí cao và nên được giới hạn.
+Retention periods must match **purpose, obligations, and real policy**. Some records require long retention; logs carrying privacy risk or high cost need bounded lifetimes.
 
-Cần phân biệt **giữ quyết định và lý do kỹ thuật** với **giữ dữ liệu định danh người dùng** trong log. Có thể cần lịch sử ADR lâu dài mà không cần giữ raw request chứa thông tin cá nhân tương ứng.
+Distinguish **keeping architectural decisions and technical rationale** from **keeping raw user-identifying logs**. Long-lived ADR history does not require keeping raw requests containing personal data.
 
-## 16. Tài liệu phát hành, vận hành và khôi phục
+## 16. Release, Operations, and Recovery Documentation
 
-Một quyết định kỹ thuật tốt không chỉ nằm trong code; nó cần được biết **ở thời điểm triển khai và xử lý sự cố**.
+Good technical decisions cannot stay buried in code; operators need them **at deployment and incident time**.
 
-### 16.1. Release record có ích
+### 16.1. Useful Release Records
 
-Một bản ghi phát hành minh họa:
+Illustrative release record:
 
 ```text
-REL-2.6 — Quyền mở bài trả phí
+REL-2.6 — Paid Lesson Access Rules
 
-Artifact/build: [định danh bản build đã xác minh]
-Nguồn mã: [commit/tag/PR liên quan]
-Phạm vi: khóa trả phí; khách hàng/cohort được mở theo kế hoạch
-Các quyết định: ADR-007 và những quyết định có hiệu lực
-Bằng chứng: integration/security/contract tests áp dụng đã chạy
-Dữ liệu/API: thay đổi nào và tình trạng tương thích với client cũ
-Điều kiện go/pause: các tín hiệu và guardrails đã thống nhất
-Runbook: link phương án giảm tác động, rollback/roll-forward, liên hệ
-Quyền phê duyệt: ghi theo chính sách tổ chức nếu áp dụng
-Kết quả sau phát hành: thời điểm thực tế và tín hiệu quan sát
+Artifact / build: [verified build identifier]
+Code source: [commit / tag / related PRs]
+Scope: paid courses; planned customer/cohort enablement
+Decisions: ADR-007 and active related decisions
+Evidence: applicable integration/security/contract test runs
+Data / API: changes and legacy-client compatibility status
+Go / pause criteria: agreed signals and guardrails
+Runbook: link to mitigation, rollback/roll-forward, contacts
+Approval authority: recorded per org policy if applicable
+Post-release outcome: actual timestamp and observed signals
 ```
 
-Một bản ghi không nên viết sẵn “đã phát hành thành công” **trước khi triển khai**. Tách **kế hoạch dự kiến** khỏi **sự kiện thực tế**.
+Never pre-write "released successfully" **before deployment**. Separate **planned rollout** from **actual observed facts**.
 
-### 16.2. Runbook phải trả lời “khi lỗi thì làm gì?”
+### 16.2. Runbooks Must Answer "What Do We Do When It Breaks?"
 
-Runbook cho lỗi quyền mở bài có thể có:
+A runbook for lesson-access failures should cover:
 
-1. Cách phát hiện truy cập trái phép hoặc từ chối quyền sai.
-2. Dashboard/logs/traces và phân đoạn phiên bản cần kiểm tra.
-3. Người có quyền **dừng rollout** và kênh liên hệ.
-4. Phương án tắt flag, rollback mã hoặc giảm cấp dịch vụ an toàn.
-5. Kiểm tra dữ liệu và tác dụng phụ; có cần khôi phục riêng không?
-6. Cách xác minh **người có quyền vẫn truy cập đúng, người không có quyền bị từ chối**.
-7. Điều kiện ghi nhận và truyền thông sự cố.
-8. Cách liên kết sự cố về **PBI, ADR và test** cần cải thiện.
+1. How to detect unauthorized access or wrongful denials.
+2. Exact dashboards, logs, traces, and version segments to check.
+3. Who holds authority to **halt rollout** and how to reach them.
+4. Safe steps to toggle flags, roll back code, or degrade gracefully.
+5. How to check data and side effects; whether data repair is needed.
+6. How to verify **authorized users succeed and unauthorized users fail**.
+7. Incident logging and communication criteria.
+8. Linking incidents back to **PBIs, ADRs, and tests** needing improvement.
 
-Một runbook chưa từng được dùng hoặc diễn tập có thể chứa lệnh lỗi thời. Cần có **owner và tình huống kích hoạt xem lại**, không chỉ có file.
+An untested, un-drilled runbook quickly goes stale. Assign an **owner and review triggers**, not just a static file.
 
-### 16.3. Postmortem làm phong phú truy vết
+### 16.3. Postmortems Enrich Traceability
 
-Nếu bản phát hành gây lỗi, một bản ghi sự cố có thể chỉ ra:
+When a release causes an incident, the incident record reveals:
 
-- Giả định trong ADR nào đã sai hoặc thiếu?
-- Acceptance criteria nào không phản ánh hành vi thật?
-- Test nào thiếu trường hợp dữ liệu/đồng thời?
-- Release plan có bỏ qua khả năng khôi phục không?
-- Tín hiệu monitoring có đủ phát hiện sớm không?
-- Decision record nào cần **supersede** hoặc cập nhật?
+- Which ADR assumptions proved wrong or incomplete?
+- Which acceptance criteria missed real behavior?
+- Which tests lacked concurrency or data cases?
+- Did the release plan miss recovery paths?
+- Did monitoring detect issues fast enough?
+- Which decision records need **superseding** or updating?
 
-Một hoạt động xem lại không đổ lỗi giúp thu thập **dữ kiện và cải tiến hệ thống**, nhưng không có nghĩa bỏ trách nhiệm xác minh hành động phòng tái phát.
+Blameless reviews gather **facts and systemic fixes**, while keeping accountability for verifying preventive actions.
 
-## 17. Tình huống xuyên suốt: thay đổi quy tắc mở bài trong ba Sprint
+## 17. End-to-End Scenario: Evolving Access Rules Over Three Sprints
 
-Ta theo dõi một ví dụ giả định với ba mốc công việc; nó cho thấy **tài liệu và truy vết được duy trì cùng thay đổi**, không dồn tới cuối dự án.
+Tracking a fictionalized three-Sprint timeline shows how **docs and traceability evolve with each change** rather than piling up at the end.
 
-### 17.1. Sprint S1 — Khóa miễn phí
+### 17.1. Sprint S1 — Free Courses
 
-**Hành vi được thống nhất:**
+**Agreed behavior:**
 
-- Học viên đã xác thực và có ghi danh `ACTIVE` đúng khóa được mở bài riêng.
-- Người chưa ghi danh hoặc dùng quyền người khác bị từ chối.
-- Chưa có hình thức thanh toán trong phạm vi lát đầu.
+- Authenticated learners with `ACTIVE` enrollment open private lessons.
+- Unenrolled users or wrong accounts are denied.
+- No payment checks exist in this initial slice.
 
-**Tài liệu/bằng chứng vừa đủ:**
+**Just-enough docs and evidence:**
 
-| Nội dung | Cách lưu minh họa |
+| Item | Illustrative Storage |
 | --- | --- |
-| Mục tiêu giá trị | GOAL-01 trong Product Backlog. |
-| PBI và acceptance examples | PBI-011, ví dụ hợp lệ/sai danh tính/hủy ghi danh. |
-| Kiểm thử | Unit + integration tests cho quyền. |
-| Mã | Pull request với liên kết PBI-011. |
-| Chất lượng | Bằng chứng PBI đáp ứng DoD; không gọi Done nếu kiểm tra quyền thiếu. |
-| Phát hành | Release record theo phiên bản khi thực sự được deploy/release. |
+| Value goal | GOAL-01 in Product Backlog. |
+| PBI & acceptance examples | PBI-011 with valid, wrong-identity, and canceled examples. |
+| Verification | Unit + integration access tests. |
+| Code | Pull request linked to PBI-011. |
+| Quality | Evidence PBI meets DoD; never Done if access checks lag. |
+| Release | Versioned release record once actually deployed/released. |
 
-Không cần tạo một policy engine tổng quát và tài liệu hàng chục trang cho loại quyền chưa tồn tại.
+No need to build a generic policy engine or 50-page manual for permission tiers that do not exist yet.
 
-### 17.2. Sprint S2 — Khóa có thu phí
+### 17.2. Sprint S2 — Paid Courses
 
-**Thông tin mới:** Product Owner xác nhận khóa trả phí cần kiểm tra một quyền dựa trên thanh toán từ nguồn đáng tin.
+**New information:** Product Owner confirms paid courses require payment entitlement verified from a trusted source.
 
-Đội:
+The team:
 
-1. Làm rõ **quy tắc và ngoại lệ** (không tự suy hoàn tiền/học thử).
-2. Ghi **ADR-007** vì đây là quyết định về ranh giới tin cậy và nhiều thành phần.
-3. Tạo PBI-026 với acceptance criteria và test truy cập trái phép.
-4. Hiện thực thay đổi nhỏ, giữ hồi quy khóa miễn phí.
-5. Cập nhật API docs nếu hợp đồng thay đổi; nếu không đổi, ghi rõ phạm vi ảnh hưởng.
-6. Giữ bằng chứng CI trên commit được tích hợp và liên kết release.
-7. Sau khi mở cho người dùng, xem tín hiệu quyền và lỗi dữ liệu.
+1. Clarifies **rules and exceptions** (never guessing refunds/trials).
+2. Writes **ADR-007** because this sets a cross-component trust boundary.
+3. Creates PBI-026 with acceptance criteria and unauthorized-access tests.
+4. Implements the small change while preserving free-course regressions.
+5. Updates API docs if contracts change; otherwise notes unaffected scope.
+6. Attaches CI evidence to the integrated commit and links the release.
+7. Monitors access signals and data errors post-enablement.
 
-Những tài liệu được cập nhật **cùng bước làm việc**, không phải viết lại sau khi đã giao.
+Documentation updates happen **inside the flow of work**, not rewritten afterward.
 
-### 17.3. Sprint S3 — Học thử và thay đổi chính sách
+### 17.3. Sprint S3 — Trials and Policy Updates
 
-**Thông tin mới:** nhu cầu cấp quyền học thử trong khoảng thời gian được Product Owner xác nhận.
+**New information:** Product Owner confirms timeboxed trial access is needed.
 
-Nhóm phát hiện ADR-007 mô tả hai loại quyền nhưng **không bao quát học thử**. Thay vì tự sửa lịch sử để trông như kế hoạch ban đầu đúng hoàn toàn, nhóm:
+The team spots that ADR-007 covers two tiers and **misses trial logic**. Rather than editing history to look omniscient, they:
 
-- Tạo **quyết định mới** hoặc cập nhật quy tắc theo cách có lịch sử rõ.
-- Nêu việc nào của ADR-007 vẫn đúng: **kiểm tra tại server và không tin client**.
-- Nêu phần nào cần mở rộng: hình thức quyền và thời gian có hiệu lực.
-- Bổ sung kịch bản **hết hạn, đồng hồ và tài khoản không hợp lệ**.
-- Liên kết quyết định, PBI, test và phiên bản.
-- Quan sát khi rollout và đánh giá sự cố/feedback.
+- Create a **new decision** or update rules preserving clear history.
+- Note what stays valid from ADR-007: **server-side checks and never trusting clients**.
+- Detail what expands: entitlement types and expiry windows.
+- Add scenarios for **expiry, clock skew, and invalid accounts**.
+- Link the decision, PBIs, tests, and versions.
+- Monitor rollout and review incidents/feedback.
 
-Không phải mọi thay đổi yêu cầu đều chứng minh quyết định cũ sai. **Thiết kế và tài liệu tiến hóa theo thông tin mới**.
+Changing requirements do not prove old decisions were mistakes. **Design and docs evolve as new facts arrive.**
 
-### 17.4. Bảng truy vết theo thời điểm
+### 17.4. Chronological Traceability Table
 
-| Thời điểm | Bối cảnh/điều mới | Quyết định còn hiệu lực | Mã/test/release cần theo dấu | Điểm xem lại |
+| Milestone | New Context | Active Decisions | Code / Tests / Release to Trace | Review Trigger |
 | --- | --- | --- | --- | --- |
-| **S1** | Chỉ có khóa miễn phí. | Ghi danh hợp lệ để xem bài riêng. | PBI-011, kiểm thử quyền, bản phát hành liên quan. | Khi xuất hiện loại quyền mới. |
-| **S2** | Có khóa trả phí. | ADR-007: quyền ở server, từ nguồn đáng tin. | PBI-026, test tích hợp/bảo mật, PR-184, REL-2.6. | Khi chính sách cấp quyền thay đổi. |
-| **S3** | Bắt đầu học thử. | Giữ nguyên ranh giới tin cậy; mở rộng mô hình quyền theo quyết định mới. | PBI/test/release mới được liên kết. | Hết hạn, thu hồi và quan sát lỗi. |
+| **S1** | Free courses only. | Valid enrollment opens private lessons. | PBI-011, access tests, related release. | When new access tiers emerge. |
+| **S2** | Paid courses added. | ADR-007: server-side checks from trusted source. | PBI-026, integration/security tests, PR-184, REL-2.6. | When entitlement policy shifts. |
+| **S3** | Trial access launched. | Preserve trust boundary; extend entitlement model per new decision. | Linked new PBIs, tests, release. | Expiry, revocation, error monitoring. |
 
-**Bảng chỉ minh họa cấu trúc liên kết**, không thay việc kiểm chứng mã và phiên bản đang chạy.
+**This table illustrates link structure**, never replacing verification of running code and deployed versions.
 
-## 18. Tạo một bộ tài liệu tối thiểu có thể tìm thấy
+## 18. Building a Minimal, Discoverable Documentation Set
 
-Nếu đội hiện **không có tài liệu đáng tin**, đừng khởi động bằng việc yêu cầu mọi người viết lại toàn bộ tài liệu quá khứ trong một Sprint. Có thể bắt đầu với **phạm vi hẹp có giá trị**.
+If a team currently **lacks reliable docs**, never kick off by spending a Sprint rewriting all legacy history. Start with a **narrow, high-value scope**.
 
-### 18.1. Một sơ đồ tổ chức nội dung tham khảo
+### 18.1. Reference Content Organization
 
 ```text
-Tài liệu sản phẩm (nguồn được quản lý):
-- Product Goal và những giả thuyết giá trị hiện hành
-- Quy tắc miền quan trọng, acceptance examples
-- Liên kết tới Product Backlog, phản hồi và outcome
+Product docs (managed source):
+- Product Goal and current value hypotheses
+- Core domain rules, acceptance examples
+- Links to Product Backlog, feedback, and outcomes
 
-Tài liệu kỹ thuật (gần code hoặc nơi được phân quyền):
-- ADR / decision log và trạng thái
-- API/event/schema contracts
-- Hướng dẫn build/test/CI cần dùng
-- Sơ đồ ranh giới và nguồn sự thật dữ liệu
+Technical docs (near code or access-controlled space):
+- ADRs / decision log and statuses
+- API / event / schema contracts
+- Essential build / test / CI guides
+- Boundary and data-source-of-truth diagrams
 
-Tài liệu vận hành:
-- Release records, rollout/rollback/roll-forward
-- Runbook, dashboards, cảnh báo và liên hệ
-- Backup/restore và các điểm cần diễn tập
+Operational docs:
+- Release records, rollout / rollback / roll-forward plans
+- Runbooks, dashboards, alerts, contacts
+- Backup / restore plans and drill notes
 
-Bằng chứng chất lượng/quản trị:
-- Test results, review, các phê duyệt áp dụng
-- Truy vết tới artifact được deploy và release
-- Audit records theo nghĩa vụ và quyền truy cập
+Quality / governance evidence:
+- Test results, reviews, applicable approvals
+- Traceability to deployed and released artifacts
+- Audit records per obligations and access rules
 
-Liên kết:
-- Các mã PBI, ADR, PR, test, release, incident ổn định
+Links:
+- Stable PBI, ADR, PR, test, release, and incident IDs
 ```
 
-Đây **không phải cấu trúc folder được phép tự tạo trong bài học này hoặc bắt buộc cho dự án thật**. Nó cho thấy cách **phân nhóm tri thức**, tránh giữ dữ liệu nhạy cảm lẫn với tài liệu công khai.
+This is **not a rigid folder mandate for this lesson or real projects**. It shows how to **group knowledge cleanly**, keeping sensitive data separate from general docs.
 
-### 18.2. “Mỗi loại chỉ một nguồn chính” không có nghĩa thông tin không được trích dẫn
+### 18.2. "One Authoritative Source Per Topic" Still Allows Cross-Linking
 
-Đội có thể liên kết tới một ADR từ nhiều PBI mà **không chép lại toàn bộ ADR**. Nếu cần bản tóm tắt ở nơi khác, nên nêu **nguồn và trạng thái hiệu lực**, để người dùng biết đâu là thông tin chuẩn.
+Many PBIs can link to one ADR **without duplicating its full text**. If summaries appear elsewhere, cite **the source and active status** so readers know where truth lives.
 
-### 18.3. Tạo lối vào cho người mới
+### 18.3. Create an Entry Point for Newcomers
 
-Một trang bắt đầu có thể trả lời trong vài phút:
+A short onboarding index should answer in minutes:
 
-- Product Goal hiện hành và người phụ trách giá trị?
-- Cách chạy/test và xem DoD?
-- Các hệ thống, API và nguồn sự thật dữ liệu quan trọng?
-- Đâu là danh sách ADR đang có hiệu lực?
-- Khi có lỗi quyền hoặc mất dữ liệu, runbook ở đâu?
-- Làm sao xem một PBI đã vào phiên bản nào?
+- Current Product Goal and value owner?
+- How to run tests and read DoD?
+- Key systems, APIs, and data sources of truth?
+- Where active ADRs live?
+- Where runbooks sit for access bugs or data loss?
+- How to trace which release contains a PBI?
 
-Nếu **người mới phải hỏi cùng câu cho từng thành viên** vì không tìm được câu trả lời, đó là tín hiệu tài liệu đang thiếu khả năng tiếp cận.
+If **newcomers keep interrupting teammates with the same questions**, docs lack discoverability.
 
-## 19. Đo sức khỏe tài liệu và truy vết mà không chạy theo số trang
+## 19. Measuring Documentation and Traceability Health Without Page-Count Games
 
-Mục đích đo lường là xem **đội có ra quyết định và thay đổi an toàn hơn không**, chứ không phải tăng số lượng file Markdown.
+Measure whether **teams decide and change software more safely**, not how many Markdown files exist.
 
-### 19.1. Các tín hiệu hữu ích
+### 19.1. Useful Health Signals
 
-| Góc nhìn | Câu hỏi | Tín hiệu có thể dùng |
+| Lens | Question | Candidate Signal |
 | --- | --- | --- |
-| **Khả năng tìm thấy** | Developer hoặc người trực có tìm đúng quyết định/runbook không? | Thời gian tìm tài liệu cho một tình huống thực. |
-| **Độ đúng và cập nhật** | Tài liệu hiện hành có phản ánh code/API đang chạy không? | Số trường hợp contract/docs sai được phát hiện; ngày/mốc xem lại. |
-| **Khả năng truy vết** | Có đi từ yêu cầu/rủi ro tới test/release và ngược lại được không? | Kiểm tra mẫu các thay đổi có liên kết đủ cho câu hỏi quan trọng. |
-| **Chi phí duy trì** | Việc cập nhật có tạo hàng đợi hoặc làm lại không? | Thời gian chờ review tài liệu, số bản sao mâu thuẫn. |
-| **Chất lượng** | Những rủi ro cần tài liệu có thực sự được bảo vệ? | Lỗi quyền/dữ liệu, lỗi tương thích, sự cố phát hành. |
-| **Khả năng khôi phục** | Runbook/restore plan có dùng được không? | Kết quả diễn tập, thiếu quyền, thời gian phục hồi. |
-| **Giá trị học hỏi** | Quyết định cũ có được xem lại khi bằng chứng thay đổi? | Liên kết incident/feedback tới ADR/PBI mới. |
+| **Discoverability** | Can Developers or responders find right decisions/runbooks? | Time to locate docs during real tasks. |
+| **Accuracy & freshness** | Do current docs match running code and APIs? | Count of doc/contract mismatches found; review trigger dates. |
+| **Traceability** | Can we trace from requirement/risk to test/release and back? | Spot-check sample of changes for complete critical links. |
+| **Upkeep cost** | Do updates create queues or rework? | Doc-review wait time, duplicate conflicting pages. |
+| **Quality** | Are documented risks genuinely protected? | Permission/data bugs, compatibility breaks, release incidents. |
+| **Recoverability** | Do runbooks and restore plans actually work? | Drill outcomes, missing permissions, recovery times. |
+| **Learning value** | Are old decisions revisited when evidence shifts? | Incidents/feedback linked to new ADRs/PBIs. |
 
-### 19.2. Một phép kiểm tra mẫu tiết kiệm
+### 19.2. A Lean Spot-Check Practice
 
-Mỗi kỳ phù hợp, chọn **vài thay đổi có rủi ro đáng kể** và yêu cầu người không trực tiếp làm thử tìm:
+Periodically pick **a few high-risk changes** and ask someone uninvolved to locate:
 
-1. Vì sao thay đổi được chọn?
-2. Ai đã xác nhận quyết định quan trọng?
-3. Quy tắc đang có hiệu lực là gì?
-4. Code, test, artifact và release nào liên quan?
-5. Khi lỗi xảy ra, phải xem dashboard/runbook nào?
-6. Quyết định được xem lại ở thời điểm nào?
+1. Why was the change chosen?
+2. Who confirmed critical decisions?
+3. What rule is active now?
+4. Which code, tests, artifacts, and releases connect?
+5. Which dashboards and runbooks apply on failure?
+6. When is the decision scheduled for review?
 
-Nếu mất nhiều thời gian, cần tìm **điểm thiếu liên kết hoặc thiếu nguồn có thẩm quyền**, thay vì yêu cầu toàn đội viết thêm nhiều trang.
+If locating this takes too long, fix **missing links or authoritative sources** instead of asking everyone to write longer pages.
 
-### 19.3. Cẩn thận với KPI “100% ticket có ADR”
+### 19.3. Beware "100% of Tickets Must Have an ADR" KPIs
 
-ADR không cần thiết cho mọi ticket. Nếu ép 100%, Developers có thể tạo hàng trăm ADR vô nghĩa để đạt KPI, khiến quyết định quan trọng càng khó tìm.
+Not every ticket warrants an ADR. Forcing 100% creates hundreds of trivial ADRs that bury important decisions.
 
-Tương tự, KPI “tài liệu luôn có ngày cập nhật gần nhất” có thể dẫn tới **chạm file không thay nội dung** để làm đẹp số.
+Similarly, tracking "docs touched recently" invites **empty timestamp edits** to game metrics.
 
-**Đo khả năng hỗ trợ quyết định thực**, không tối ưu dấu hiệu hình thức.
+**Measure real decision support**, not cosmetic signals.
 
-## 20. Những ngộ nhận và sai lầm phổ biến
+## 20. Common Misconceptions and Mistakes
 
-### 20.1. “Agile không cần tài liệu”
+### 20.1. "Agile Doesn't Need Documentation"
 
-Sai. Agile ưu tiên phần mềm hoạt động hơn tài liệu toàn diện, **không phủ nhận tài liệu có giá trị**, đặc biệt về quyền, dữ liệu, hợp đồng, vận hành và quyết định khó đảo ngược.
+False. Agile prioritizes working software over comprehensive documentation, **never rejecting valuable documentation**—especially for permissions, data, contracts, operations, and hard-to-reverse decisions.
 
-**Khắc phục:** ghi **những gì người khác cần để làm đúng, kiểm chứng và thay đổi an toàn**.
+**Fix:** Record **what others need to operate, verify, and change safely**.
 
-### 20.2. “Càng nhiều trang và chữ ký càng có kiểm soát”
+### 20.2. "More Pages and Signatures Mean Stronger Control"
 
-Không chắc. Tài liệu dày hoặc chữ ký có thể không gắn với **phiên bản mã, bằng chứng test hoặc kết quả người dùng**.
+Not necessarily. Thick binders and sign-offs can stay completely disconnected from **code versions, test proof, and user outcomes**.
 
-**Khắc phục:** truy vết điều khoản/điều kiện cụ thể tới quyết định và evidence, giảm bản sao.
+**Fix:** Trace concrete obligations to decisions and evidence; eliminate duplicate copies.
 
-### 20.3. “Mã là nguồn sự thật duy nhất cho mọi quyết định”
+### 20.3. "Code Is the Single Source of Truth for Every Decision"
 
-Mã cho biết **hệ thống được hiện thực thế nào**, không tự nói lý do chọn phương án, rủi ro còn lại, quyền phê duyệt hoặc ý nghĩa nghiệp vụ được thống nhất.
+Code shows **how the system runs today**, not why one option beat another, what residual risks were accepted, who approved it, or agreed domain policy.
 
-**Khắc phục:** ADR/decision record cho các lựa chọn đáng nhớ, link tới code/test.
+**Fix:** Write ADRs/decision records for notable choices, linked to code and tests.
 
-### 20.4. “Mỗi thay đổi đều phải có một ADR”
+### 20.4. "Every Change Needs Its Own ADR"
 
-Quá mức. Đổi tên biến nội bộ thường không cần tài liệu quyết định dài.
+Overkill. Renaming local variables rarely warrants a decision doc.
 
-**Khắc phục:** chọn ADR theo **mức tác động, phạm vi và chi phí đảo ngược**.
+**Fix:** Trigger ADRs by **impact, blast radius, and reversal cost**.
 
-### 20.5. “Có bảng traceability là tất cả yêu cầu đã đúng”
+### 20.5. "Having a Traceability Matrix Means All Requirements Are Met"
 
-Không đủ. Liên kết có thể trỏ tới test không chạy, mã không phát hành hoặc quy tắc nghiệp vụ bị hiểu sai.
+Insufficient. Links can point to disabled tests, unshipped code, or misunderstood rules.
 
-**Khắc phục:** xác minh chất lượng **bằng chứng và hành vi thật**, không chỉ số ô có link.
+**Fix:** Verify **evidence quality and real behavior**, not filled spreadsheet cells.
 
-### 20.6. “Đã phê duyệt bản thiết kế thì không được đổi”
+### 20.6. "Approved Designs Cannot Change"
 
-Sai trong bối cảnh học hỏi. Quyết định cần có **trạng thái, điều kiện xem lại và lịch sử thay thế**; thay đổi có căn cứ không đồng nghĩa mất kiểm soát.
+Wrong in adaptive settings. Decisions carry **statuses, review triggers, and superseding history**; evidence-backed updates preserve control.
 
-**Khắc phục:** tạo ADR mới/supersede, giải thích bối cảnh mới và kiểm chứng lại rủi ro.
+**Fix:** Create a new/superseding ADR explaining new context and re-verifying risk.
 
-### 20.7. “Chỉ cần cập nhật tài liệu khi kết thúc release”
+### 20.7. "Just Update Docs at Release End"
 
-Dễ dẫn tới lệch mã, mất ngữ cảnh và đợt viết tài liệu cuối kỳ.
+Causes stale docs, lost context, and painful end-of-cycle writing sprints.
 
-**Khắc phục:** cập nhật tài liệu bị ảnh hưởng **cùng PR/PBI**, tự động hóa chỗ có thể.
+**Fix:** Update impacted docs **alongside the PR/PBI**, automating where helpful.
 
-### 20.8. “CI xanh nghĩa là đã đáp ứng mọi nghĩa vụ quản trị”
+### 20.8. "Green CI Means All Governance Duties Are Met"
 
-CI chỉ kiểm tra **những điều được mô hình hóa và chạy**. Nó không tự hiểu tất cả yêu cầu pháp lý/hợp đồng hoặc đánh đổi nghiệp vụ.
+CI verifies **what was automated and executed**. It cannot infer all legal, contractual, or business trade-offs.
 
-**Khắc phục:** gắn tự động hóa với review/thẩm quyền con người **ở đúng điểm rủi ro**.
+**Fix:** Pair automation with human review and authority **at key risk points**.
 
-### 20.9. “Có mã commit trong ticket là đã truy vết đầy đủ”
+### 20.9. "Putting a Commit Hash in a Ticket Equals Full Traceability"
 
-Commit không tự nêu quyết định, test, release và phản hồi; thậm chí chưa chắc đã được deploy.
+Commits omit rationale, tests, releases, and outcomes—and might not even be deployed.
 
-**Khắc phục:** liên kết có mục đích tới bằng chứng cần tra, tránh dừng tại một mã commit.
+**Fix:** Link purposefully to needed evidence rather than stopping at a commit hash.
 
-### 20.10. “Decision log và audit log là một”
+### 20.10. "Decision Logs and Audit Logs Are Identical"
 
-Sai. Decision log giải thích **vì sao**; audit log có thể ghi **sự kiện/hành động thực tế** theo yêu cầu và chính sách.
+False. Decision logs explain **why**; audit logs record **actual runtime actions/events** per policy.
 
-**Khắc phục:** thiết kế hai loại bằng chứng riêng, có quyền truy cập và lưu giữ phù hợp.
+**Fix:** Maintain both appropriately with proper access and retention rules.
 
-### 20.11. “Muốn truy vết thì ghi càng nhiều dữ liệu học viên càng tốt”
+### 20.11. "Log as Much Learner Data as Possible for Traceability"
 
-Nguy hiểm. Log/ảnh chụp/test có thể làm lộ thông tin riêng tư hoặc secrets.
+Dangerous. Logs, screenshots, and test captures easily leak personal data or secrets.
 
-**Khắc phục:** dùng dữ liệu tổng hợp, định danh tương quan được kiểm soát và chính sách tối thiểu hóa/lưu giữ.
+**Fix:** Use synthetic data, controlled correlation IDs, and data minimization/retention rules.
 
-### 20.12. “Có backup rồi nên không cần runbook hay diễn tập”
+### 20.12. "We Have Backups, So We Don't Need Runbooks or Drills"
 
-Có backup không chứng minh **khôi phục được** hoặc dữ liệu sau restore đúng.
+Backups alone never prove **restorability** or post-restore data integrity.
 
-**Khắc phục:** có runbook, restore test và kiểm tra RTO/RPO theo rủi ro thực.
+**Fix:** Maintain runbooks, run restore tests, and verify RTO/RPO against real risks.
 
-### 20.13. “Tài liệu hiện hành và lịch sử quyết định có thể ghi đè nhau”
+### 20.13. "Current Docs and Decision History Can Overwrite Each Other"
 
-Làm vậy có thể che lý do và thời điểm quyết định cũ được áp dụng.
+Overwriting erases why and when older policies applied.
 
-**Khắc phục:** phân biệt tài liệu **đang có hiệu lực** với bản ghi **đã bị thay thế**, giữ liên kết lịch sử.
+**Fix:** Separate **active authoritative docs** from **superseded records**, keeping history linked.
 
-### 20.14. “Có cùng một công cụ là mọi nhóm sẽ hiểu giống nhau”
+### 20.14. "Using the Same Tool Means Every Team Shares the Same Meaning"
 
-Một trường `status` hoặc `Done` có thể có nghĩa khác nhau dù mọi nhóm dùng cùng công cụ.
+Fields like `status` or `Done` often mean different things across teams in the same tracker.
 
-**Khắc phục:** làm rõ **ngữ nghĩa, DoD, hợp đồng và điểm kiểm chứng chung**.
+**Fix:** Align **definitions, DoD, contracts, and shared verification bars**.
 
-### 20.15. “Cập nhật tài liệu là trách nhiệm riêng của một thư ký”
+### 20.15. "Updating Docs Is Solely One Tech Writer's Job"
 
-Người điều phối có thể giúp duy trì hệ thống tài liệu, nhưng người đưa ra/hiện thực quyết định phải **đảm bảo nội dung đúng**.
+Coordinators can curate doc systems, yet decision-makers and implementers must **ensure technical accuracy**.
 
-**Khắc phục:** gắn cập nhật thông tin với **chính người và công việc tạo ra sự thay đổi**, có review phù hợp.
+**Fix:** Tie doc updates to **the people and PRs creating the change**, backed by review.
 
-### 20.16. “Tài liệu hoàn chỉnh đồng nghĩa đã giao giá trị”
+### 20.16. "Complete Docs Equal Delivered Value"
 
-Không. Tài liệu hỗ trợ phần mềm hoạt động, chất lượng, thay đổi và quản trị; nó **không thay Increment hữu dụng hoặc phản hồi người dùng**.
+No. Docs support working software, quality, changeability, and governance; they **never replace useful Increments or user feedback**.
 
-**Khắc phục:** đặt tài liệu cạnh test, release và outcome, không đánh giá thành công bằng số file.
+**Fix:** Pair docs with tests, releases, and outcomes; never judge success by file counts.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài tập A — Phân loại tài liệu theo rủi ro
+### Exercise A — Classify Documentation by Risk
 
-Một đội có sáu thay đổi:
+A team faces six changes:
 
-1. Đổi tên một hàm nội bộ `getP` thành `getProgress`.
-2. Thêm học thử giới hạn thời gian cho khóa có phí.
-3. Xóa một trường API mà ứng dụng di động cũ đang đọc.
-4. Thay chính sách giữ log có thông tin người dùng.
-5. Sửa lỗi UI khiến nhãn nút bị lệch ở một trang.
-6. Thay phương án phục hồi dữ liệu tiến độ.
+1. Rename internal helper `getP` to `getProgress`.
+2. Add timeboxed trial access to paid courses.
+3. Delete an API field still read by older mobile clients.
+4. Change retention rules for logs holding user details.
+5. Fix a UI CSS misalignment on one button label.
+6. Change the progress-data recovery strategy.
 
-Hãy lập bảng **rủi ro, khả năng đảo ngược, loại tài liệu/bằng chứng cần có, ai cần review và điểm xem lại**.
+Build a table listing **risk, reversibility, needed docs/evidence, required reviewers, and review triggers**.
 
-**Định hướng:** (1), (5) thường có thể được giải thích bằng PR/test phù hợp; (2), (3), (4), (6) có thể cần ghi quyết định và đánh giá tác động dữ liệu/quyền/hợp đồng. Không tự kết luận nghĩa vụ pháp lý khi chưa biết chính sách áp dụng.
+**Guidance:** (1) and (5) generally need only PRs and targeted tests; (2), (3), (4), and (6) likely require decision records and data/permission/contract impact analysis. Never invent legal rules without checking active policy.
 
-### Bài tập B — Vẽ chuỗi truy vết hai chiều
+### Exercise B — Draw a Bidirectional Traceability Chain
 
-Dùng quy tắc:
+Use the rule:
 
-> “Người chưa có quyền không được xem nội dung bài riêng dù biết đường dẫn.”
+> "Unauthorized users must not view private lesson content even if they have the direct URL."
 
-Hãy tạo các nút:
+Create nodes for:
 
 - Product Goal.
-- Quy tắc và ít nhất hai ví dụ nghiệp vụ.
-- PBI và một decision record nếu có quyết định đáng lưu.
-- API hoặc lớp mã kiểm tra quyền.
-- Unit/integration/security tests.
-- Phiên bản release và cách kiểm chứng production.
-- Phản hồi/sự cố khiến đội phải xem lại quyết định.
+- Rule and at least two business examples.
+- PBI and a decision record if warranted.
+- API or code layer enforcing access.
+- Unit, integration, and security tests.
+- Release version and production verification method.
+- Feedback or incident prompting decision review.
 
-Sau đó thử đi **từ yêu cầu tới release** và **từ một bug production về quyết định ban đầu**. Chỉ ra một liên kết không đủ tin cậy và cách cải thiện.
+Then trace **from requirement to release** and **from a production bug back to the original decision**. Identify one weak link and how to harden it.
 
-### Bài tập C — Viết một ADR có đánh đổi
+### Exercise C — Write an ADR with Trade-Offs
 
-Bối cảnh: quyền mở bài có thể được kiểm tra ở frontend hoặc ở server.
+Context: lesson access could be checked in the frontend or on the server.
 
-Hãy viết ADR ngắn với:
+Draft a short ADR with:
 
-1. Tên, trạng thái, bối cảnh và rủi ro.
-2. Ít nhất **hai phương án** và ưu/nhược.
-3. Quyết định và **lý do chọn**.
-4. Hậu quả, giới hạn và kiểm soát còn lại.
-5. Liên kết tới PBI, contract và kiểm thử.
-6. Điều kiện cần xem lại ADR khi thêm quyền học thử hoặc quyền theo tổ chức.
+1. Title, status, context, and risks.
+2. At least **two options** with pros/cons.
+3. Decision and **rationale**.
+4. Consequences, limits, and residual controls.
+5. Links to PBI, contract, and tests.
+6. Review triggers when adding trial or organization access.
 
-**Gợi ý:** không tin điều kiện thanh toán hoặc danh tính chỉ vì client gửi một giá trị; cần kiểm chứng tại ranh giới tin cậy.
+**Hint:** Never trust payment or identity flags sent by the client alone; enforce checks at the trust boundary.
 
-### Bài tập D — Tách decision log, Git và audit log
+### Exercise D — Separate Decision Log, Git, and Audit Log
 
-Bạn nhận được các câu sau:
+You receive these questions:
 
-- “Vì sao đội chọn giữ tương thích API cũ thêm một giai đoạn?”
-- “Pull request nào triển khai `progressStatus`?”
-- “Bản v2.6 được mở cho cohort nào?”
-- “Ai đã thực hiện thay đổi quyền của một tài khoản trong hệ thống thật?”
-- “Kết quả kiểm thử migration đã chạy trên build nào?”
-- “Điều kiện nào khiến ADR về dữ liệu bị thay thế?”
+- "Why did we keep legacy API compatibility for one more phase?"
+- "Which pull request implemented `progressStatus`?"
+- "Which cohort received v2.6?"
+- "Who changed an account's permissions in live production?"
+- "Which build ran the migration test suite?"
+- "What condition triggered superseding the data ADR?"
 
-Hãy xác định nguồn tra cứu phù hợp: **ADR, PR/Git, release record, audit log, CI evidence** hoặc kết hợp. Nêu giới hạn khi chỉ có một nguồn.
+Map each to **ADR, PR/Git, release record, audit log, CI evidence**, or a combination. Note the limit of relying on any single source alone.
 
-### Bài tập E — Dựng ma trận ràng buộc và bằng chứng
+### Exercise E — Build a Constraint and Evidence Matrix
 
-Giả sử chính sách nội bộ *đã được tổ chức xác nhận* yêu cầu những thay đổi về quyền cần review và kiểm thử trước rollout.
+Assume an *organizationally confirmed* internal policy requires access-control changes to pass review and tests prior to rollout.
 
-Hãy xây bảng:
+Build the table:
 
-| Kiểm soát | Phạm vi | Người có thẩm quyền | Bằng chứng | Mốc cần có | Nơi tìm |
+| Control | Scope | Authorized Role | Evidence | When Required | Where Stored |
 | --- | --- | --- | --- | --- | --- |
 | ... | ... | ... | ... | ... | ... |
 
-Sau đó giải thích:
+Then explain:
 
-- Vì sao “Approved” mà không biết phiên bản nội dung là chưa đủ?
-- Vì sao test xanh không tự thay thế quyết định nghiệp vụ?
-- Làm sao không nhân đôi bằng chứng thủ công giữa CI, PR và tài liệu?
-- Khi có hotfix khẩn, **ai được phép quyết định quy trình ngoại lệ**?
+- Why "Approved" without version identification is insufficient?
+- Why green tests do not replace business decisions?
+- How to avoid copying identical test proof manually across CI, PRs, and docs?
+- For an urgent hotfix, **who holds authority to invoke emergency exceptions**?
 
-**Gợi ý:** không tự bịa quy định luật; chỉ áp dụng giả thiết chính sách đã được xác nhận trong bài.
+**Hint:** Never invent statutes; apply only the confirmed policy premise given.
 
-### Bài tập F — Thiết kế migration có truy vết
+### Exercise F — Design a Traceable Migration
 
-Bản cũ lưu `completed: boolean`; bản mới cần `NOT_STARTED`, `IN_PROGRESS`, `COMPLETED`.
+Legacy stores `completed: boolean`; new design needs `NOT_STARTED`, `IN_PROGRESS`, `COMPLETED`.
 
-Hãy:
+1. Explain why `completed=false` **cannot** map cleanly to a single new status.
+2. Write a **data conversion decision** noting open unknowns.
+3. Outline **expand–migrate–contract** steps covering legacy consumers.
+4. Identify key tests and reconciliation checks.
+5. Define step-transition proof and rollback/roll-forward authority.
+6. Link PBI, ADR, PR, migration evidence, and release.
 
-1. Giải thích vì sao `completed=false` **không đủ** để suy ra một trạng thái mới duy nhất.
-2. Ghi một **quyết định chuyển đổi dữ liệu** với điều chưa rõ.
-3. Mô tả các bước **expand–migrate–contract** và consumer cũ.
-4. Xác định test/đối soát quan trọng.
-5. Nêu bằng chứng để chuyển bước và quyền rollback/roll-forward.
-6. Liên kết PBI, ADR, PR, migration evidence và release.
+### Exercise G — Fix Stale Documentation
 
-### Bài tập G — Sửa tài liệu lỗi thời
+A team discovers:
 
-Một đội có:
+- An ADR states the new version **does not support trial access**.
+- The Product Backlog shows a trial PBI marked Done.
+- API docs list `trialAccess` without naming an approver.
+- Production logs show some trial requests denied.
+- Nobody knows which version turned the feature on.
 
-- ADR ghi bản mới **không hỗ trợ quyền học thử**.
-- Product Backlog có PBI học thử đã Done.
-- API docs đã có `trialAccess` nhưng không nêu nguồn xác nhận.
-- Production log cho thấy một số request học thử bị từ chối.
-- Không rõ phiên bản nào đã mở tính năng.
+List **what cannot yet be concluded**, evidence sources to check, steps to determine **which rule is currently active**, docs needing fixes, and how to prevent recurrence.
 
-Hãy liệt kê **những điều chưa thể kết luận**, nguồn bằng chứng cần xem, bước xác định quy tắc **đang có hiệu lực**, tài liệu phải sửa và cách tránh tái diễn.
+**Hint:** Never assume either the ADR or production is wrong solely from doc conflict; inspect versions, cohorts, active decisions, and runtime behavior.
 
-**Gợi ý:** đừng mặc định ADR sai hay production sai chỉ vì tài liệu mâu thuẫn; cần tra version/cohort, quyết định có hiệu lực và kết quả thực tế.
+### Exercise H — Start Just-Enough Docs-as-Code
 
-### Bài tập H — Khởi động docs-as-code vừa đủ
+A team with sparse docs wants to start over two Sprints. Design a small trial:
 
-Nhóm có ít tài liệu, muốn bắt đầu trong hai Sprint. Hãy thiết kế một thử nghiệm nhỏ:
+- Pick **one high-value decision category** for ADRs.
+- Agree on PBI–PR–test ID linking.
+- Pick one automatable CI check.
+- Define owners, review rights, and **doc update triggers**.
+- Measure baseline time to locate decisions/contracts.
+- Track **outcome signals and upkeep cost**.
+- Set a checkpoint to keep, tweak, or stop.
 
-- Chọn **một loại quyết định có giá trị cao** để ghi ADR.
-- Thống nhất liên kết mã PBI–PR–test.
-- Chọn một kiểm tra CI có thể tự động hóa.
-- Định nghĩa owner, quyền review và **trigger cập nhật tài liệu**.
-- Đặt baseline về thời gian tìm quyết định/contract.
-- Nêu tín hiệu **kết quả và chi phí duy trì**.
-- Mốc quyết định giữ, chỉnh hoặc dừng thử nghiệm.
+**Guidance:** Never build a whole new portal when missing only a few critical links.
 
-**Định hướng:** đừng triển khai cả một cổng tài liệu mới nếu đội chỉ đang thiếu một số liên kết quan trọng.
+### Exercise I — Handle Security and Privacy in Traceability
 
-### Bài tập I — Xử lý bảo mật và riêng tư khi cần truy vết
+An incident ticket contains screenshots with learner emails, request access tokens, and real progress records. The team plans to post it in a company-wide public channel.
 
-Một incident ticket có ảnh chụp màn hình chứa email học viên, access token trong request và dữ liệu tiến độ thật. Đội dự kiến gửi ticket này cho toàn bộ nhóm qua kênh công khai nội bộ.
+1. Identify details that **must not be broadly shared**.
+2. Explain how to **redact or mask**, preserving investigative facts without leaking secrets.
+3. Define access controls and trusted data sources.
+4. Separate incident response rationale from actual audit trails.
+5. Outline retention and sharing controls per policy.
+6. List items to verify with security/privacy owners.
 
-Hãy:
+### Exercise J — Write an Honest Status Report for Stakeholders
 
-1. Nhận diện thông tin **không cần/không nên chia sẻ rộng**.
-2. Nêu cách **loại bỏ hoặc che thông tin**, bảo toàn dữ kiện điều tra mà không phát tán secrets.
-3. Xác định quyền truy cập và nguồn dữ liệu đáng tin.
-4. Phân biệt lý do quyết định xử lý sự cố với audit trail thực tế.
-5. Nêu cách quản lý thời hạn lưu giữ và chia sẻ bằng chứng theo chính sách.
-6. Chỉ ra những điều cần xác minh với người có trách nhiệm bảo mật/riêng tư.
+After an access change, the team says:
 
-### Bài tập J — Viết báo cáo tiến độ trung thực cho stakeholders
+> "We have an ADR, two approvals, 25 passing tests, and merged to main; so releasing is guaranteed safe."
 
-Sau một thay đổi quyền, đội nói:
+Rewrite into **6–8 sentences** stating:
 
-> “Có ADR, có hai approvals, có 25 tests xanh và đã merge vào main; vì vậy phát hành chắc chắn an toàn.”
+- Existing evidence.
+- What remains unproven regarding artifact, deployment, and cohort.
+- Required user-behavior and access checks.
+- Monitoring, halt-rollout, or recovery plans.
+- Decisions still pending risk or authority.
+- How post-release feedback will update decisions.
 
-Hãy viết lại thành **6–8 câu** nêu:
+### Exercise K — Assess Ceremonial Documentation
 
-- Bằng chứng gì đã có.
-- Điều gì chưa được chứng minh về artifact/deploy/cohort.
-- Kiểm tra nào cần có cho hành vi người dùng và quyền truy cập.
-- Kế hoạch quan sát, dừng rollout hoặc phục hồi.
-- Quyết định còn phụ thuộc rủi ro hoặc quyền nào.
-- Cách theo dõi phản hồi và cập nhật quyết định sau release.
+A team owns 300 pages of specs. New hires still take a week to find who owns access policies, while most API docs are stale and unlinked to tests.
 
-### Bài tập K — Đánh giá tài liệu hình thức
+Answer:
 
-Đội có 300 trang đặc tả. Người mới vẫn cần một tuần để biết ai quyết định chính sách quyền, trong khi hầu hết API docs đã lỗi thời và không liên kết tới tests.
+1. Does "lots of docs = un-Agile" follow automatically? Why or why not?
+2. Which three doc types should prioritize **establishing current authoritative sources**?
+3. How to **cut duplication** without losing vital evidence?
+4. How should **discoverability, freshness, and upkeep cost** be measured?
+5. Propose a one- or two-Sprint experiment instead of rewriting 300 pages upfront.
 
-Hãy trả lời:
+### Self-Assessment Checklist
 
-1. Có thể kết luận “tài liệu nhiều = thiếu Agile” không? Vì sao?
-2. Ba loại tài liệu nào nên ưu tiên **xác định nguồn hiện hành**?
-3. Có thể **giảm trùng lặp** thế nào mà không mất bằng chứng cần thiết?
-4. Cần đo **khả năng tìm thấy, tính cập nhật và chi phí duy trì** ra sao?
-5. Đề xuất một thử nghiệm trong một hoặc hai Sprint thay vì viết lại 300 trang ngay.
-
-### Checklist tự đánh giá
-
-| Câu hỏi | Dấu hiệu hiểu đúng |
+| Question | Sign of Solid Understanding |
 | --- | --- |
-| Agile có bỏ tài liệu không? | Không; ưu tiên phần mềm hữu dụng nhưng giữ tri thức, kiểm soát và bằng chứng cần thiết. |
-| Tài liệu vừa đủ do điều gì quyết định? | Rủi ro, người sử dụng, vòng đời và nghĩa vụ áp dụng. |
-| Truy vết hai chiều nghĩa là gì? | Đi được từ yêu cầu tới code/test/release và từ thay đổi/sự cố về quyết định/lý do. |
-| ADR khác audit log thế nào? | ADR giải thích vì sao chọn; audit log ghi sự kiện/hành động theo hệ thống kiểm soát. |
-| PR link và CI xanh đã đủ chưa? | Chưa chắc; cần đánh giá hành vi, version, release và các rủi ro ngoài test. |
-| Quyết định cũ hết hiệu lực cần làm gì? | Giữ lịch sử, đánh dấu superseded, liên kết quyết định mới. |
-| DoD và acceptance criteria khác nhau? | Chất lượng chung của Increment và điều kiện riêng PBI. |
-| Docs-as-code có bắt buộc không? | Không; là thực hành tùy chọn, chọn theo khả năng và quyền dữ liệu. |
-| Thay schema sao cho truy vết được? | Ghi lý do, quy tắc di trú, test, đối soát, tương thích và điều kiện chuyển bước. |
-| Tài liệu có được chứa mọi dữ liệu người học không? | Không; tối thiểu hóa, phân quyền và lưu giữ theo chính sách. |
-| Đánh giá tài liệu tốt bằng gì? | Khả năng ra quyết định, tìm thông tin, kiểm chứng và thay đổi an toàn; không đếm trang. |
+| Does Agile discard documentation? | No; prioritizes working software while keeping needed knowledge, controls, and evidence. |
+| What sizes "just-enough" docs? | Risk, audience, lifecycle, and real obligations. |
+| What is bidirectional traceability? | Tracing from needs to code/tests/releases and from changes/incidents back to rationale. |
+| How does an ADR differ from an audit log? | ADRs explain why; audit logs capture controlled runtime events/actions. |
+| Are PR links and green CI always enough? | Not necessarily; check behavior, exact version, release scope, and un-tested risks. |
+| How should obsolete decisions be handled? | Preserve history, mark superseded, link to replacement. |
+| DoD vs. acceptance criteria? | Increment-wide quality bar vs. PBI-specific behavior. |
+| Is docs-as-code mandatory? | No; optional practice chosen per team tools and data access rules. |
+| How to keep schema changes traceable? | Capture rationale, migration rules, tests, reconciliation, compatibility, and step gates. |
+| May docs store all raw learner data? | No; minimize data, enforce access controls, and follow retention policy. |
+| How should docs be evaluated? | Support for safe decisions, discoverability, verification, and change—never page counts. |
 
-## 22. Ghi nhớ cốt lõi
+## 22. Core Takeaways
 
-1. **Tài liệu cần thiết** là tri thức có thể tìm thấy, được sử dụng và đúng với sản phẩm đang tiến hóa, không phải một tập tài liệu càng lớn càng tốt.
-2. **Agile ưu tiên phần mềm hoạt động hơn tài liệu toàn diện**, nhưng không cho phép bỏ ràng buộc quyền, dữ liệu, bảo mật, vận hành hoặc nghĩa vụ thật.
-3. **Mức tài liệu vừa đủ là theo rủi ro**: quyết định nhỏ dễ đảo ngược có thể chỉ cần PR/test; quyết định lớn ảnh hưởng dữ liệu/API/quyền có thể cần ADR, chuyển đổi và bằng chứng riêng.
-4. **Truy vết quyết định** liên kết nhu cầu, quy tắc, lựa chọn, PBI, mã, kiểm thử, Increment, release và phản hồi theo **cả hai chiều**.
-5. **ADR lưu bối cảnh và lý do**, khác với Git/PR history, CI evidence, release record và audit log; chúng bổ sung chứ không thay thế nhau.
-6. **Không sửa quá khứ để che việc thay đổi quyết định**: dùng trạng thái, lịch sử và liên kết supersede để thể hiện tiến hóa có căn cứ.
-7. **Product Goal, Product Backlog, Sprint Backlog, Increment và DoD** giúp minh bạch trong Scrum; Scrum Guide không bắt buộc một mẫu ADR hoặc ma trận truy vết cụ thể.
-8. **Living documentation/docs-as-code** có thể giảm lỗi thời khi liên kết cập nhật với PR, contract tests và CI; tự động hóa không thay phán đoán nghiệp vụ.
-9. **Dữ liệu và API cần kế hoạch tương thích/di trú/khôi phục**, vì rollback mã không tự phục hồi dữ liệu đã thay đổi.
-10. **Quản trị và tuân thủ** cần được dịch thành quyền quyết định, điều kiện kiểm chứng và bằng chứng cụ thể theo nghĩa vụ áp dụng, không tạo phê duyệt giả chỉ để có chữ ký.
-11. **Truy vết phải bảo vệ dữ liệu nhạy cảm**: không phát tán secrets, log định danh không cần thiết hoặc lưu dữ liệu vô hạn.
-12. **Đo tài liệu theo tác dụng**: người mới tìm được thông tin, đội hiểu quyết định, lỗi tương thích giảm và sự cố được xử lý dễ hơn — không phải số trang, số ADR hay tỷ lệ ticket được điền biểu mẫu.
+1. **Essential documentation** is discoverable, actively used knowledge aligned with the evolving product—never bulk pages for their own sake.
+2. **Agile values working software over comprehensive documentation**, yet never waives access, data, security, operational constraints, or real obligations.
+3. **Just-enough docs follow risk**: small reversible edits need only PRs/tests; high-impact data/API/access changes warrant ADRs, transition plans, and dedicated proof.
+4. **Decision traceability** links needs, rules, choices, PBIs, code, tests, Increments, releases, and feedback **bidirectionally**.
+5. **ADRs capture context and rationale**, complementing—not replacing—Git/PR history, CI runs, release records, and audit logs.
+6. **Never rewrite history to hide evolved choices**: use statuses, history, and superseding links to reflect evidence-driven evolution.
+7. **Product Goal, Product Backlog, Sprint Backlog, Increment, and DoD** anchor Scrum transparency; Scrum never mandates one ADR template or matrix.
+8. **Living documentation / docs-as-code** curbs drift by pairing doc updates with PRs, contract tests, and CI; automation never replaces domain judgment.
+9. **Data and APIs need compatibility, migration, and recovery plans**, because code rollback never automatically restores mutated data.
+10. **Governance and compliance** translate into clear decision rights, verifiable conditions, and real evidence—not rubber-stamp approvals.
+11. **Traceability must guard sensitive data**: keep secrets out, avoid unnecessary PII logging, and enforce retention bounds.
+12. **Judge docs by real impact**: newcomers find answers, teams understand decisions, compatibility bugs drop, and incidents resolve faster—not page counts, ADR counts, or form completion rates.
 
-Trước khi đóng một thay đổi quan trọng, hãy hỏi:
+Before closing a major change, ask:
 
-> **“Nếu vài tháng nữa cần sửa hoặc giải trình quyết định này, người khác có tìm được vì sao chúng ta chọn như vậy, hành vi được kiểm chứng ở đâu, phiên bản nào đã áp dụng và điều kiện nào buộc phải xem lại hay không?”**
+> **"Months from now when modifying or accounting for this choice, can someone trace why we picked it, where its behavior was verified, which release shipped it, and what triggers require revisiting it?"**
 
-## Nguồn tham khảo
+## References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — giá trị của phần mềm hoạt động, tài liệu, cộng tác và phản hồi với thay đổi.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Goal, Product Backlog, Sprint Goal, Sprint Backlog, Increment, Definition of Done và trách nhiệm Scrum Team.
-- [ADR GitHub Organization](https://adr.github.io/) — cộng đồng và tài nguyên về Architecture Decision Records và lưu quyết định ngắn.
-- Michael Nygard, [Documenting Architecture Decisions](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions) — gợi ý lưu bối cảnh, quyết định và hệ quả.
-- Martin Fowler, [Evolutionary Database Design](https://martinfowler.com/articles/evodb.html) — thực hành thay đổi schema có kiểm soát và giữ tương thích.
-- Martin Fowler, [Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — tích hợp thay đổi và nhận phản hồi kiểm tra sớm.
-- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) — mô tả hợp đồng API có cấu trúc; việc áp dụng cần gắn với ngữ nghĩa nghiệp vụ và versioning.
-- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/) — mô tả ví dụ nghiệp vụ bằng Given–When–Then.
-- [OWASP Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/) — tham khảo việc xác định và kiểm chứng yêu cầu bảo mật ứng dụng.
-- [NIST Secure Software Development Framework (SSDF)](https://csrc.nist.gov/Projects/ssdf) — tham khảo quản lý rủi ro và thực hành phát triển phần mềm an toàn; không mặc định mọi yêu cầu áp dụng cho mọi sản phẩm.
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — workflow, flow metrics và cải tiến dựa trên bằng chứng.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — value of working software, documentation, collaboration, and responding to change.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Goal, Product Backlog, Sprint Goal, Sprint Backlog, Increment, Definition of Done, and Scrum Team accountabilities.
+- [ADR GitHub Organization](https://adr.github.io/) — community and resources on Architecture Decision Records and concise decision capture.
+- Michael Nygard, [Documenting Architecture Decisions](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions) — capturing context, decision, and consequences.
+- Martin Fowler, [Evolutionary Database Design](https://martinfowler.com/articles/evodb.html) — controlled schema evolution and compatibility practices.
+- Martin Fowler, [Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — frequent integration and early test feedback.
+- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) — structured API contracts; pair with business semantics and versioning.
+- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/) — expressing business examples in Given–When–Then.
+- [OWASP Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/) — reference for defining and verifying application security controls.
+- [NIST Secure Software Development Framework (SSDF)](https://csrc.nist.gov/Projects/ssdf) — reference for risk management and secure development; applicability depends on real scope.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — workflows, flow metrics, and evidence-based improvement.

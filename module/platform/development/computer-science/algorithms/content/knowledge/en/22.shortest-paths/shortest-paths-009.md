@@ -1,31 +1,31 @@
-# Thuật toán Johnson và phép đổi trọng số
+# Johnson's Algorithm and Reweighting
 
-**Thuật toán Johnson** (*Johnson's algorithm*) giải bài toán **đường đi ngắn nhất giữa mọi cặp đỉnh** (*all-pairs shortest paths – APSP*) trên đồ thị có hướng, cho phép cạnh mang **trọng số âm**, miễn là đồ thị **không chứa chu trình có tổng trọng số âm**. Johnson kết hợp:
+**Johnson's algorithm** solves the **all-pairs shortest paths (APSP)** problem on directed graphs, allowing **negative-weight** edges as long as the graph **contains no negative-weight cycles**. Johnson combines:
 
-1. **Bellman–Ford** chạy một lần từ một **siêu nguồn ảo** để tính các **thế năng đỉnh** (*vertex potentials*) \(h[v]\) và phát hiện chu trình âm.
-2. **Phép đổi trọng số** (*reweighting*) \(w'(u,v)=w(u,v)+h[u]-h[v]\) biến mọi cạnh thành **không âm** nhưng vẫn **giữ nguyên tập các đường đi ngắn nhất** giữa mỗi cặp nguồn–đích.
-3. **Dijkstra** chạy từ từng đỉnh trên đồ thị đã đổi trọng số để thu kết quả APSP nhanh trên **đồ thị thưa**.
-4. **Đổi ngược khoảng cách** bằng \(d(s,t)=d'(s,t)-h[s]+h[t]\).
+1. **Bellman–Ford** run once from a **virtual super-source** to compute **vertex potentials** \(h[v]\) and detect negative cycles.
+2. **Reweighting** \(w'(u,v)=w(u,v)+h[u]-h[v]\) turning every edge **nonnegative** while **preserving the set of shortest paths** between every source–target pair.
+3. **Dijkstra** run from each vertex on the reweighted graph to obtain APSP fast on **sparse graphs**.
+4. **Restoring distances** via \(d(s,t)=d'(s,t)-h[s]+h[t]\).
 
-Điểm cốt lõi không phải “xóa dấu âm cho đẹp”. Johnson chọn một phép biến đổi có **chứng minh bất đẳng thức và tính bất biến của đường đi**, nên có thể sử dụng Dijkstra mà không làm thay đổi lời giải tối ưu của bài toán gốc.
+The point is not “erasing minus signs to look pretty.” Johnson chooses a transformation backed by an **inequality proof and path invariance**, allowing Dijkstra to run without altering the optimal solutions of the original problem.
 
-Bài học trình bày cơ chế, chứng minh, mô phỏng số, điều kiện áp dụng, độ phức tạp và một chương trình **Java 17+ chạy độc lập**, hỗ trợ truy vết đường đi, phát hiện chu trình âm, đỉnh không tới được, cạnh song song và self-loop.
+This lesson presents the mechanism, proofs, numerical trace, applicability conditions, complexity, and a **standalone Java 17+ program** supporting path reconstruction, negative-cycle detection, unreachable vertices, parallel edges, and self-loops.
 
-## 1. Bài toán APSP và lý do Johnson cần thiết
+## 1. The APSP Problem and Why Johnson Is Needed
 
-Cho đồ thị có hướng \(G=(V,E)\), mỗi cạnh \(u\to v\) có trọng số \(w(u,v)\), có thể âm, bằng 0 hoặc dương. Trọng số của đường đi là **tổng trọng số trên các cạnh**. Với mọi cặp đỉnh s và t, cần xác định:
+Given a directed graph \(G=(V,E)\), each edge \(u\to v\) has weight \(w(u,v)\), which can be negative, zero, or positive. Path weight is the **sum of weights on its edges**. For every pair `s` and `t`, find:
 
 \[
-d(s,t)=\min_{\text{đường đi }P:s\leadsto t}\ \sum_{e\in P}w(e).
+d(s,t)=\min_{\text{path }P:s\leadsto t}\ \sum_{e\in P}w(e).
 \]
 
-Nếu t không tới được từ s, quy ước \(d(s,t)=+\infty\). Khi s=t, **đường đi rỗng** có tổng bằng 0; nếu không có chu trình âm, giá trị ngắn nhất từ s về s là 0.
+If `t` is unreachable from `s`, by convention \(d(s,t)=+\infty\). When `s=t`, the **empty path** sums to 0; if there is no negative cycle, the shortest value from `s` to `s` is 0.
 
-### Vì sao không chạy Dijkstra trực tiếp khi có cạnh âm?
+### Why Not Run Dijkstra Directly When Negative Edges Exist?
 
-Dijkstra dựa vào việc các đoạn đường đi thêm vào có trọng số **không âm**, nên một đỉnh có khoảng cách nhỏ nhất hiện tại có thể được xác nhận an toàn. Cạnh âm phá lập luận này.
+Dijkstra relies on appended path segments having **nonnegative** weight, so a vertex with the smallest current distance can be safely finalized. Negative edges break that reasoning.
 
-Ví dụ:
+Example:
 
 ~~~text
 s --(2)--> a
@@ -34,157 +34,157 @@ s --(2)--> a
 +--(5)--> b --(-4)--> a
 ~~~
 
-Đường trực tiếp s→a có chi phí 2, nhưng đường s→b→a có chi phí \(5-4=1\). Một triển khai Dijkstra **chốt đỉnh a quá sớm** có thể kết luận sai. Có những biến thể priority queue tiếp tục cập nhật mà vẫn tìm được kết quả trên một số đồ thị có cạnh âm, nhưng đó **không phải** Dijkstra được bảo đảm bởi chứng minh chuẩn; không được dùng tùy ý thay cho thuật toán hỗ trợ cạnh âm.
+The direct path `s→a` costs 2, yet path `s→b→a` costs \(5-4=1\). A Dijkstra implementation **settling `a` too early** can conclude wrongly. Priority-queue variants that keep re-updating may still find the answer on some negative-edge graphs, yet they are **not** Dijkstra backed by the standard proof; do not substitute them arbitrarily for an algorithm that supports negative edges.
 
-**Bellman–Ford** giải bài một nguồn ngay cả khi có cạnh âm (và phát hiện chu trình âm tới được từ nguồn), nhưng chạy riêng Bellman–Ford từ mọi đỉnh có thể rất tốn thời gian.
+**Bellman–Ford** solves single-source even with negative edges (and detects negative cycles reachable from the source), yet running Bellman–Ford separately from every vertex can be very slow.
 
-**Floyd–Warshall** giải APSP trong \(O(V^3)\), phù hợp khi V không quá lớn hoặc đồ thị dày; nó cũng hỗ trợ trọng số âm nếu không có chu trình âm khi muốn khoảng cách hữu hạn.
+**Floyd–Warshall** solves APSP in \(O(V^3)\), suited when `V` is moderate or the graph is dense; it also supports negative weights without negative cycles when finite distances are desired.
 
-**Johnson** đặc biệt hữu ích khi E nhỏ hơn đáng kể so với \(V^2\): trả chi phí Bellman–Ford **một lần**, sau đó tận dụng các lượt Dijkstra trên các cạnh đã trở thành không âm.
+**Johnson** is especially useful when `E` is significantly smaller than \(V^2\): pay Bellman–Ford's cost **once**, then leverage Dijkstra runs on edges that have become nonnegative.
 
-### Chu trình âm khiến bài toán thay đổi thế nào?
+### How Do Negative Cycles Change the Problem?
 
-Một chu trình có tổng trọng số âm cho phép đi vòng lặp nhiều lần để **giảm tổng trọng số không giới hạn**. Với những cặp s,t có thể đi từ s đến chu trình âm rồi từ chu trình đến t, **không có khoảng cách ngắn nhất hữu hạn**; infimum là \(-\infty\).
+A cycle with negative total weight allows looping repeatedly to **decrease total weight without bound**. For pairs `s,t` that can reach the negative cycle and then reach `t`, **no finite shortest distance exists**; the infimum is \(-\infty\).
 
-Johnson theo đặc tả chuẩn **không trả một ma trận khoảng cách bình thường** nếu đồ thị chứa **bất kỳ chu trình âm nào**, kể cả ở thành phần không tới được từ một nguồn mà ta tình cờ chọn. Siêu nguồn ảo kết nối tới **mọi đỉnh**, nên Bellman–Ford sẽ phát hiện chu trình âm ở bất kỳ đâu.
+Standard Johnson **does not return a normal distance matrix** if the graph contains **any negative cycle**, even in a component unreachable from some source we happened to pick. The virtual super-source connects to **every vertex**, so Bellman–Ford detects negative cycles anywhere.
 
-Không nên gán một số lớn âm tùy ý làm “khoảng cách” cho chu trình âm; điều đó không có cùng ý nghĩa toán học với \(-\infty\).
+Never assign an arbitrary large negative number as the “distance” for a negative cycle; it does not have the same mathematical meaning as \(-\infty\).
 
-## 2. Tư duy chính: đổi trọng số mà không đổi đường tối ưu
+## 2. Core Idea: Reweighting Without Changing Optimal Paths
 
-Johnson gán một số \(h[v]\) gọi là **thế năng** (*potential*) cho mỗi đỉnh. Với cạnh \(u\to v\), đặt:
+Johnson assigns a number \(h[v]\), called a **potential**, to each vertex. For edge \(u\to v\), define:
 
 \[
 \boxed{w'(u,v)=w(u,v)+h[u]-h[v].}
 \]
 
-Thoạt nhìn, trọng số thay đổi theo **đầu và cuối cạnh**. Vì sao tổng trọng số của một đường đi vẫn so sánh được với đường khác?
+At first glance, weights change based on **edge endpoints**. Why can the total weight of one path still be compared against another?
 
-Xét một đường đi \(P:s=v_0\to v_1\to\cdots\to v_k=t\). Tổng trọng số mới:
+Consider a path \(P:s=v_0\to v_1\to\cdots\to v_k=t\). Its new total weight is:
 
 \[
 \begin{aligned}
 w'(P)
 &=\sum_{i=0}^{k-1}\left(w(v_i,v_{i+1})+h[v_i]-h[v_{i+1}]\right)\\
-&=w(P)+\underbrace{h[v_0]-h[v_1]+h[v_1]-\cdots-h[v_k]}_{\text{triệt tiêu từng cặp}}\\
+&=w(P)+\underbrace{h[v_0]-h[v_1]+h[v_1]-\cdots-h[v_k]}_{\text{pairwise cancellation}}\\
 &=\boxed{w(P)+h[s]-h[t].}
 \end{aligned}
 \]
 
-Sự triệt tiêu này gọi là **tổng dạng telescoping**. Mọi đường đi từ cùng s đến cùng t đều được cộng **đúng một hằng số \(h[s]-h[t]\)**.
+This cancellation is called a **telescoping sum**. Every path from the same `s` to the same `t` has **the exact same constant \(h[s]-h[t]\)** added.
 
-Vì thế, với hai đường đi P và Q đều từ s tới t:
+Therefore, for any two paths `P` and `Q` both from `s` to `t`:
 
 \[
 w(P)<w(Q)\quad\Longleftrightarrow\quad w'(P)<w'(Q).
 \]
 
-Tương tự, hai đường hòa nhau trước khi đổi trọng số vẫn hòa nhau sau khi đổi. **Thứ tự ưu tiên và tập đường đi ngắn nhất được giữ nguyên**. Đây là tính chất quan trọng nhất của reweighting.
+Likewise, two paths tied before reweighting remain tied afterward. **Relative ordering and the set of shortest paths are preserved**. This is the most important property of reweighting.
 
-### Khoảng cách khôi phục
+### Restoring Distances
 
-Nếu \(d'(s,t)\) là khoảng cách ngắn nhất trên đồ thị đã đổi trọng số, ta có:
+If \(d'(s,t)\) is the shortest distance in the reweighted graph, then:
 
 \[
 d'(s,t)=d(s,t)+h[s]-h[t].
 \]
 
-Chuyển vế:
+Rearranging:
 
 \[
 \boxed{d(s,t)=d'(s,t)-h[s]+h[t].}
 \]
 
-Phải nhớ dấu của hai thế năng:
+Remember the signs of the two potentials:
 
-- Đổi cạnh: **cộng h của đỉnh xuất phát cạnh, trừ h của đỉnh đến**.
-- Khôi phục khoảng cách: **trừ h của nguồn đường đi, cộng h của đích**.
+- Reweighting an edge: **add `h` of the edge's tail, subtract `h` of its head**.
+- Restoring a distance: **subtract `h` of the path's source, add `h` of its target**.
 
-Dùng nhầm \(+h[s]-h[t]\) khi **khôi phục** sẽ chuyển sai khoảng cách dù Dijkstra bên trong hoàn toàn đúng.
+Using \(+h[s]-h[t]\) by mistake during **restoration** transforms distances wrongly even though Dijkstra inside is completely right.
 
-Nếu t **không tới được** từ s, việc đổi trọng số **không thêm/xóa cạnh nào**, nên t vẫn không tới được. Giá trị \(+\infty\) phải được giữ là “không tới được”, không thực hiện phép cộng/trừ các số h hữu hạn với một giá trị sentinel tùy ý.
+If `t` is **unreachable** from `s`, reweighting **neither adds nor removes edges**, so `t` stays unreachable. Keep \(+\infty\) as “unreachable”; never add/subtract finite `h` values with an arbitrary sentinel.
 
-## 3. Chọn thế năng h bằng Bellman–Ford
+## 3. Choosing Potentials `h` with Bellman–Ford
 
-Công thức đổi cạnh chỉ dùng được với Dijkstra nếu tất cả trọng số mới đều **không âm**:
+The reweighting formula works with Dijkstra only if all new weights are **nonnegative**:
 
 \[
 w'(u,v)=w(u,v)+h[u]-h[v]\ge0.
 \]
 
-Chuyển vế:
+Rearranging:
 
 \[
 \boxed{h[v]\le h[u]+w(u,v).}
 \]
 
-Đây chính là **bất đẳng thức tam giác** thỏa bởi khoảng cách ngắn nhất từ cùng một nguồn đến mọi đỉnh của đồ thị **không có chu trình âm**.
+This is precisely the **triangle inequality** satisfied by shortest distances from a single source to every vertex in a graph **without negative cycles**.
 
-Ta tạo một **siêu nguồn ảo** q và thêm cạnh \(q\to v\) trọng số 0 cho **mọi đỉnh v**. Chạy Bellman–Ford từ q, rồi đặt:
+Create a **virtual super-source** `q` and add edge \(q\to v\) of weight 0 for **every vertex `v`**. Run Bellman–Ford from `q`, and set:
 
 \[
 \boxed{h[v]=d_G(q,v).}
 \]
 
-Vì q có cạnh đi tới mọi v, tất cả h[v] là hữu hạn khi không có chu trình âm. Với mọi cạnh cũ \(u\to v\), một đường từ q tới u rồi qua cạnh u→v là một phương án tới v, do đó:
+Because `q` has an edge to every `v`, all `h[v]` are finite when there are no negative cycles. For every original edge \(u\to v\), going from `q` to `u` and then along `u→v` is a candidate path to `v`, hence:
 
 \[
 h[v]\le h[u]+w(u,v).
 \]
 
-Suy ra:
+Therefore:
 
 \[
 w'(u,v)=w(u,v)+h[u]-h[v]\ge0.
 \]
 
-**Vậy hai điều được bảo đảm cùng lúc:**
+**Thus two things are guaranteed simultaneously:**
 
-1. Mọi cạnh của đồ thị mới có trọng số không âm ⇒ Dijkstra áp dụng được.
-2. Mỗi đường s→t chỉ thay tổng trọng số bởi hằng số phụ thuộc s,t ⇒ đường đi tối ưu không đổi.
+1. Every edge of the new graph has nonnegative weight ⇒ Dijkstra applies.
+2. Each `s→t` path shifts total weight only by a constant depending on `s,t` ⇒ optimal paths are unchanged.
 
-### Siêu nguồn là công cụ tính thế năng, không phải nguồn truy vấn
+### Super-Source Is a Potential-Computation Tool, Not a Query Source
 
-Siêu nguồn q chỉ phục vụ **Bellman–Ford tiền xử lý**. Khi chạy APSP, Johnson thực hiện Dijkstra từ **mỗi đỉnh gốc của G**, không cần chạy Dijkstra từ q và không đưa q vào ma trận kết quả V×V.
+Super-source `q` serves only **Bellman–Ford preprocessing**. When computing APSP, Johnson runs Dijkstra from **each original vertex of `G`**; it does not run Dijkstra from `q` and does not include `q` in the `V×V` result matrix.
 
-Không được nhầm việc q “tới được mọi đỉnh” với việc mọi cặp đỉnh trong đồ thị gốc đều tới được nhau. Các cạnh \(q\to v\) chỉ dùng cho tính h và sau đó bị bỏ khỏi đồ thị chạy Dijkstra.
+Do not confuse `q` “reaching every vertex” with all pairs in the original graph reaching each other. Edges \(q\to v\) are used only for computing `h` and are excluded from the graph passed to Dijkstra.
 
-## 4. Tối ưu cài đặt: không nhất thiết tạo đỉnh q thật
+## 4. Implementation Optimization: No Need to Actually Create Vertex `q`
 
-Cách mô tả trong sách thường xây \(G'=(V\cup\{q\}, E\cup\{q\to v: v\in V\})\) rồi Bellman–Ford từ q. Tuy nhiên ta có thể mô phỏng cùng kết quả mà **không tạo một đỉnh hoặc cạnh mới nào**:
+Textbook descriptions often construct \(G'=(V\cup\{q\}, E\cup\{q\to v: v\in V\})\) and run Bellman–Ford from `q`. However, we can simulate the exact same result without **creating any extra vertex or edge**:
 
 ~~~text
-for mỗi đỉnh v:
+for each vertex v:
     h[v] = 0
 
-lặp tối đa V-1 lượt:
-    for mỗi cạnh u -> v trọng số w:
-        nếu h[u] + w < h[v]:
+repeat up to V-1 passes:
+    for each edge u -> v of weight w:
+        if h[u] + w < h[v]:
             h[v] = h[u] + w
 
-for mỗi cạnh u -> v trọng số w:
-    nếu h[u] + w < h[v]:
-        báo có chu trình âm
+for each edge u -> v of weight w:
+    if h[u] + w < h[v]:
+        report negative-weight cycle
 ~~~
 
-**Vì sao tất cả h khởi tạo bằng 0 là đúng?** Với siêu nguồn q, mỗi đỉnh v có một đường q→v chi phí 0. Khởi tạo h[v]=0 tương đương đã relax tất cả các cạnh ảo q→v **ngay lúc đầu**.
+**Why is initializing all `h` to 0 valid?** With super-source `q`, each vertex `v` has a path `q→v` costing 0. Initializing `h[v]=0` is equivalent to having already relaxed all virtual edges `q→v` **right at the start**.
 
-Sau đó chỉ cần xét các cạnh gốc. Khi không có chu trình âm, mỗi đường ngắn nhất đơn giữa hai đỉnh của G có tối đa \(V-1\) cạnh gốc; do đó \(V-1\) lượt relax các cạnh gốc là đủ để thu đúng thế năng. Một lượt kiểm tra nữa phát hiện chu trình âm.
+Afterward only original edges need scanning. Without negative cycles, every simple shortest path between two vertices of `G` has at most \(V-1\) original edges; hence \(V-1\) passes relaxing original edges suffice to obtain exact potentials. One extra check pass detects negative cycles.
 
-**Hai lựa chọn cài đặt đều đúng:**
+**Both implementation choices are valid:**
 
-- Tạo q thật, chạy Bellman–Ford trên \(V+1\) đỉnh và \(E+V\) cạnh.
-- Không tạo q, khởi tạo mọi `h[v]=0` rồi relax các cạnh gốc tối đa \(V-1\) lượt, như mã Java trong bài.
+- Create an actual `q`, running Bellman–Ford on \(V+1\) vertices and \(E+V\) edges.
+- Omit `q`, initialize all `h[v]=0`, and relax original edges up to \(V-1\) passes, as in this lesson's Java code.
 
-Cách thứ hai giảm cấu trúc phụ nhưng **không thay đổi chứng minh** hay điều kiện phát hiện chu trình âm.
+The second approach reduces auxiliary structures without **changing the proof** or negative-cycle detection condition.
 
-### Dừng sớm
+### Early Stopping
 
-Nếu một lượt quét tất cả các cạnh không còn cập nhật h, ta có thể dừng trước \(V-1\) lượt. Dừng sớm không làm thay đổi kết quả, vì mọi bất đẳng thức \(h[v]\le h[u]+w(u,v)\) đã thỏa.
+If a pass scanning all edges makes no further updates to `h`, we can stop before \(V-1\) passes. Early stopping does not change the outcome, because all inequalities \(h[v]\le h[u]+w(u,v)\) already hold.
 
-Tuy nhiên sau khi kết thúc các lượt, **vẫn nên kiểm tra điều kiện chu trình âm** theo hợp đồng thuật toán. Nếu còn cạnh nào làm giảm h, không được tiếp tục sang Dijkstra.
+However, after the passes finish, **still check the negative-cycle condition** per the algorithm's contract. If any edge still lowers `h`, do not proceed to Dijkstra.
 
-## 5. Quy trình Johnson đầy đủ
+## 5. Complete Johnson Procedure
 
 ~~~text
 JOHNSON(graph G with V vertices, directed weighted edges E):
@@ -222,23 +222,23 @@ JOHNSON(graph G with V vertices, directed weighted edges E):
     return dist, predecessors, h
 ~~~
 
-### Các bất biến theo từng giai đoạn
+### Stage-by-Stage Invariants
 
-**Bellman–Ford:** mỗi lượt relax giữ h là giá trị một đường đi từ siêu nguồn ảo; sau đủ lượt và kiểm tra âm, h thỏa bất đẳng thức cho mọi cạnh.
+**Bellman–Ford:** each relaxation pass keeps `h` as the cost of a path from the virtual super-source; after sufficient passes and the negative check, `h` satisfies the inequality for every edge.
 
-**Reweighting:** tất cả cạnh giữ nguyên điểm đầu/điểm cuối, chỉ thay trọng số, nên reachability không đổi. Mọi cạnh mới không âm.
+**Reweighting:** all edges keep identical endpoints, changing only weights, so reachability is unchanged. Every new edge is nonnegative.
 
-**Dijkstra:** trên đồ thị mới, khoảng cách `distPrime` tối ưu theo tổng trọng số mới. Tiền nhiệm (*predecessor*) được lưu khi có một phép thư giãn làm giảm khoảng cách.
+**Dijkstra:** on the new graph, `distPrime` distances are optimal with respect to new total weights. Predecessors are recorded when a relaxation decreases distance.
 
-**Restoration:** công thức `distPrime-h[source]+h[target]` trả lại đúng giá trị tối ưu trên đồ thị gốc.
+**Restoration:** `distPrime-h[source]+h[target]` recovers exact optimal values on the original graph.
 
-Mỗi bước có một hợp đồng riêng. Ví dụ một chương trình có thể chạy Dijkstra đúng trên trọng số mới nhưng trả ma trận sai nếu đảo dấu ở bước restoration.
+Each step has its own contract. For instance, a program could run Dijkstra properly on reweighted edges yet return a wrong matrix by flipping signs during restoration.
 
-## 6. Ví dụ đầy đủ: năm đỉnh, có cạnh âm nhưng không có chu trình âm
+## 6. Full Example: Five Vertices, Negative Edges Without Negative Cycles
 
-Xét các đỉnh `0..4` với các cạnh có hướng:
+Consider vertices `0..4` with directed edges:
 
-| Cạnh u→v | w(u,v) |
+| Edge `u→v` | `w(u,v)` |
 |---|---:|
 | 0 → 1 | 3 |
 | 0 → 2 | 8 |
@@ -250,31 +250,31 @@ Xét các đỉnh `0..4` với các cạnh có hướng:
 | 3 → 2 | -5 |
 | 4 → 3 | 6 |
 
-Có **hai cạnh âm** là `0→4=-4` và `3→2=-5`. Điều này **không tự nói có chu trình âm**: tổng của một chu trình phải được tính trên **toàn bộ** các cạnh của vòng đó. Bellman–Ford với siêu nguồn ảo xác nhận đồ thị này **không chứa chu trình âm**.
+There are **two negative edges**, `0→4=-4` and `3→2=-5`. This **does not automatically mean a negative cycle**: a cycle's sum must be computed over **all** edges in that cycle. Bellman–Ford with the virtual super-source confirms this graph **contains no negative cycles**.
 
-### Bước 1 — Thế năng Bellman–Ford
+### Step 1 — Bellman–Ford Potentials
 
-Kết quả:
+Result:
 
 ~~~text
 Vertex:     0   1   2   3   4
 h[v]:       0  -1  -5   0  -4
 ~~~
 
-Để thấy h hợp lý:
+To see why `h` makes sense:
 
-- `h[4]=-4` có thể đạt từ cạnh ảo q→0 trọng số 0, rồi cạnh 0→4 trọng số -4.
-- `h[2]=-5` có thể đạt từ q→3 (0), rồi 3→2 (-5).
-- `h[1]=-1` có thể đạt từ q→3 (0), 3→2 (-5), 2→1 (+4), tổng -1.
-- `h[0]=0` và `h[3]=0` do cạnh ảo trực tiếp đạt chi phí 0 và không có đường từ q tới các đỉnh này rẻ hơn 0.
+- `h[4]=-4` is reached from virtual edge `q→0` weight 0, then edge `0→4` weight -4.
+- `h[2]=-5` is reached from `q→3` (0), then `3→2` (-5).
+- `h[1]=-1` is reached from `q→3` (0), `3→2` (-5), `2→1` (+4), sum -1.
+- `h[0]=0` and `h[3]=0` because direct virtual edges cost 0 and no path from `q` to these vertices is cheaper than 0.
 
-Khi có nhiều đường từ q tới một đỉnh, h là **giá trị nhỏ nhất** trong tất cả chúng; không phải một h chọn theo cảm tính.
+When multiple paths exist from `q` to a vertex, `h` is the **minimum value** among all of them; not an arbitrarily chosen `h`.
 
-### Bước 2 — Đổi từng trọng số
+### Step 2 — Reweight Every Edge
 
-Áp dụng `w' = w + h[u] - h[v]`:
+Apply `w' = w + h[u] - h[v]`:
 
-| Cạnh | Trọng số gốc w | Thế năng đầu/cuối | Trọng số mới w' |
+| Edge | Original Weight `w` | Tail/Head Potentials | New Weight `w'` |
 |---|---:|---|---:|
 | 0→1 | 3 | 0, -1 | **4** |
 | 0→2 | 8 | 0, -5 | **13** |
@@ -286,35 +286,35 @@ Khi có nhiều đường từ q tới một đỉnh, h là **giá trị nhỏ n
 | 3→2 | -5 | 0, -5 | **0** |
 | 4→3 | 6 | -4, 0 | **2** |
 
-Tất cả trọng số mới **không âm**, kể cả các cạnh vốn âm. Đồ thị vẫn có đúng năm đỉnh và chín cạnh gốc; chỉ trọng số đã biến đổi.
+All new weights are **nonnegative**, including the originally negative edges. The graph still has the exact five vertices and nine original edges; only weights changed.
 
-### Bước 3 — Dijkstra từ đỉnh 0
+### Step 3 — Dijkstra from Vertex 0
 
-Trên đồ thị mới, có đường:
+On the new graph, there is path:
 
 ~~~text
 0 --(0)--> 4 --(2)--> 3 --(0)--> 2
 ~~~
 
-Tổng mới là \(d'(0,2)=0+2+0=2\). Khôi phục:
+The new total is \(d'(0,2)=0+2+0=2\). Restore:
 
 \[
 d(0,2)=d'(0,2)-h[0]+h[2]=2-0-5=\boxed{-3}.
 \]
 
-Trên đồ thị **gốc**, chính đường ấy có tổng:
+On the **original** graph, that same path sums to:
 
 \[
 w(0\to4\to3\to2)=-4+6-5=\boxed{-3}.
 \]
 
-Phép đổi trọng số đã làm các cạnh không âm nhưng **không đổi đường tối ưu**. Dijkstra từ 0 có thể lưu `parent[4]=0`, `parent[3]=4`, `parent[2]=3`; truy vết từ 2 về 0 cho đường `[0,4,3,2]`.
+Reweighting turned edges nonnegative yet **left the optimal path unchanged**. Dijkstra from 0 may record `parent[4]=0`, `parent[3]=4`, `parent[2]=3`; tracing back from 2 to 0 yields `[0,4,3,2]`.
 
-### Bước 4 — Ma trận APSP gốc
+### Step 4 — Original APSP Matrix
 
-Chạy Dijkstra từ cả năm đỉnh, sau đó khôi phục, nhận:
+Running Dijkstra from all five vertices, then restoring, produces:
 
-| Nguồn \ Đích | 0 | 1 | 2 | 3 | 4 |
+| Source \ Target | 0 | 1 | 2 | 3 | 4 |
 |---:|---:|---:|---:|---:|---:|
 | **0** | 0 | 1 | -3 | 2 | -4 |
 | **1** | 3 | 0 | -4 | 1 | -1 |
@@ -322,73 +322,73 @@ Chạy Dijkstra từ cả năm đỉnh, sau đó khôi phục, nhận:
 | **3** | 2 | -1 | -5 | 0 | -2 |
 | **4** | 8 | 5 | 1 | 6 | 0 |
 
-Đây là **ma trận khoảng cách của đồ thị gốc**, nên **có số âm** dù mỗi lượt Dijkstra bên trong đã chạy trên đồ thị **không âm**. Johnson **không biến các khoảng cách cuối cùng thành không âm**, mà chỉ tạo một bài toán tương đương có cạnh không âm cho Dijkstra.
+This is the **original graph's distance matrix**, so it **contains negative numbers** even though each internal Dijkstra ran on a **nonnegative** graph. Johnson **does not make final distances nonnegative**; it only creates an equivalent nonnegative-edge problem for Dijkstra.
 
-Ví dụ `d(1,2)=-4` qua đường 1→3 (+1), 3→2 (-5). Khoảng cách `d(2,0)=7` qua 2→1 (+4), 1→3 (+1), 3→0 (+2).
+For instance `d(1,2)=-4` via `1→3` (+1), `3→2` (-5). Distance `d(2,0)=7` via `2→1` (+4), `1→3` (+1), `3→0` (+2).
 
-## 7. Bất biến và chứng minh tính đúng
+## 7. Invariants and Correctness Proof
 
-Có thể chứng minh Johnson qua ba bổ đề.
+Johnson can be proven via three lemmas.
 
-### Bổ đề 1 — Mọi cạnh đổi trọng số đều không âm
+### Lemma 1 — Every Reweighted Edge Is Nonnegative
 
-Bellman–Ford trả h thỏa:
+Bellman–Ford returns `h` satisfying:
 
 \[
 h[v]\le h[u]+w(u,v)\quad\forall(u,v)\in E
 \]
 
-khi không có chu trình âm.
+when there are no negative cycles.
 
-Do đó:
+Hence:
 
 \[
 w'(u,v)=w(u,v)+h[u]-h[v]\ge0.
 \]
 
-Chứng minh không dựa vào việc phần lớn trọng số dương; nó áp dụng cho **mọi cạnh**, kể cả cạnh gốc âm và cạnh 0.
+The proof does not rely on most weights being positive; it applies to **every edge**, including originally negative and zero edges.
 
-### Bổ đề 2 — Mọi đường đi từ s tới t đổi cùng một hằng số
+### Lemma 2 — Every Path from `s` to `t` Shifts by the Same Constant
 
-Với mọi đường P từ s tới t:
+For every path `P` from `s` to `t`:
 
 \[
 w'(P)=w(P)+h[s]-h[t].
 \]
 
-Với hai đường P,Q có cùng đầu mút, hiệu:
+For two paths `P,Q` with the same endpoints, the difference is:
 
 \[
 w'(P)-w'(Q)=w(P)-w(Q).
 \]
 
-Mọi quan hệ \(\le\), \(<\), \(=\) về tổng trọng số giữa các đường có cùng đầu mút được giữ nguyên. Vì thế đường ngắn nhất của G cũng là đường ngắn nhất của G' đổi trọng số, và ngược lại.
+Every \(\le\), \(<\), \(=\) relation on total weight between paths sharing endpoints is preserved. Thus shortest paths of `G` are also shortest paths of reweighted `G'`, and vice versa.
 
-**Quan trọng:** không được so sánh đường **khác cặp đầu mút** chỉ bằng trọng số mới rồi mặc nhiên suy ra thứ tự như cũ; hằng số bù phụ thuộc s và t.
+**Important:** never compare paths **with different endpoint pairs** using only new weights and assume the same ordering as before; the offset constant depends on `s` and `t`.
 
-### Bổ đề 3 — Dijkstra tìm đúng khoảng cách trên G'
+### Lemma 3 — Dijkstra Finds Exact Distances on `G'`
 
-Sau bổ đề 1, tất cả cạnh của G' có trọng số **không âm**. Khi Dijkstra được cài đúng và không có overflow, thuật toán tìm được \(d'(s,t)\) cho mọi đích t từ nguồn s. Với t không tới được, trả **INF**.
+By Lemma 1, all edges of `G'` have **nonnegative** weights. When Dijkstra is implemented correctly without overflow, it finds \(d'(s,t)\) for every target `t` from source `s`. For unreachable `t`, it returns **INF**.
 
-Nhờ bổ đề 2, \(d(s,t)=d'(s,t)-h[s]+h[t]\) chính là khoảng cách ngắn nhất gốc. Chạy cho mọi s cho toàn bộ ma trận APSP.
+By Lemma 2, \(d(s,t)=d'(s,t)-h[s]+h[t]\) is the exact original shortest distance. Running from all `s` produces the complete APSP matrix.
 
-**Hệ quả về đường đi:** nếu Dijkstra lưu tiền nhiệm `parent_s[t]` của t khi thư giãn tốt hơn, việc truy vết vẫn trả một **đường tối ưu của G**. Không phải chạy lại tìm đường trên đồ thị gốc; danh sách đỉnh/cạnh của lời giải tối ưu được giữ nguyên qua reweighting.
+**Path corollary:** if Dijkstra records predecessor `parent_s[t]` when relaxing to a strictly better distance, backtracking still returns an **optimal path of `G`**. There is no need to re-solve paths on the original graph; optimal solution vertex/edge sequences are preserved under reweighting.
 
-### Vì sao chu trình âm không thể được “chữa” bằng thế năng?
+### Why Can't Negative Cycles Be “Fixed” by Potentials?
 
-Xét một chu trình đóng \(C:v_0\to v_1\to\cdots\to v_0\). Trọng số mới:
+Consider a closed cycle \(C:v_0\to v_1\to\cdots\to v_0\). Its new weight is:
 
 \[
 w'(C)=w(C)+h[v_0]-h[v_0]=w(C).
 \]
 
-**Tổng của mọi chu trình không đổi** dưới phép đổi trọng số. Nếu tồn tại chu trình âm, nó vẫn âm trong mọi phép đổi kiểu `w+h[u]-h[v]`; không thể biến **mọi cạnh** thành không âm bằng một bộ h hữu hạn như yêu cầu Dijkstra. Đây là lý do Bellman–Ford phải kiểm tra và dừng trước khi đổi trọng số.
+**Every cycle's sum is invariant** under reweighting. If a negative cycle exists, it stays negative under any transformation of the form `w+h[u]-h[v]`; one cannot turn **every edge** nonnegative with any finite `h` as Dijkstra requires. That is why Bellman–Ford must check and abort before reweighting.
 
-## 8. Truy vết đường đi trong Johnson
+## 8. Path Reconstruction in Johnson
 
-Nếu bài chỉ yêu cầu **ma trận khoảng cách**, không cần lưu parent cho mọi nguồn. Nhưng nếu đề còn muốn xuất một đường đi cụ thể, có thể giữ mảng `parent[source][vertex]` trong mỗi lượt Dijkstra.
+If the problem only asks for the **distance matrix**, storing `parent` for every source is unnecessary. Yet if concrete paths must also be output, keep `parent[source][vertex]` during each Dijkstra run.
 
-Quy tắc thư giãn ở đồ thị đổi trọng số:
+Relaxation rule on the reweighted graph:
 
 ~~~text
 if dist[u] + newWeight(u,v) < dist[v]:
@@ -396,51 +396,51 @@ if dist[u] + newWeight(u,v) < dist[v]:
     parent[v] = u
 ~~~
 
-Chỉ gán lại parent khi tìm được khoảng cách **tốt hơn thật sự**, không gán tùy tiện cho cạnh có đỉnh đã xử lý. Nếu nhiều đường ngắn nhất hòa nhau, thuật toán có thể trả **một** trong số đó, phụ thuộc thứ tự cạnh và quy tắc tie.
+Reassign `parent` only when a **strictly better** distance is found, never arbitrarily on edges from processed vertices. If multiple shortest paths tie, the algorithm may return **any one** of them depending on edge order and tie rules.
 
-Truy vết từ đích t lên nguồn s:
+Backtracking from target `t` up to source `s`:
 
 ~~~text
-if distOriginal[s][t] là INF:
-    return []                   // không tới được
+if distOriginal[s][t] is INF:
+    return []                   // unreachable
 
 path = []
 v = t
 while v != s:
     path.add(v)
     v = parent[s][v]
-    if v không hợp lệ:
-        báo lỗi cây cha
+    if v invalid:
+        report parent tree error
 
 path.add(s)
 reverse(path)
 return path
 ~~~
 
-Đường nguồn tới chính nó được biểu diễn `[source]` với tổng trọng số 0 nếu không có chu trình âm. Khi không tới được, trả danh sách rỗng `[]`.
+The path from source to itself is represented as `[source]` with total weight 0 when no negative cycle exists. When unreachable, return the empty list `[]`.
 
-### Cây cha được xây trên trọng số mới có dùng được cho đồ thị gốc không?
+### Can the Parent Tree Built on Reweighted Edges Be Used on the Original Graph?
 
-**Có**, vì tập đỉnh/cạnh **không đổi** khi reweighting. Dijkstra chỉ chọn đường khác theo số đã biến đổi; bổ đề 2 nói đường tối ưu **giữa cùng s,t** vẫn tối ưu trên graph gốc.
+**Yes**, because vertex and edge sets **do not change** during reweighting. Dijkstra merely compares paths using transformed numbers; Lemma 2 states that optimal paths **between the same `s,t`** remain optimal on the original graph.
 
-Điều không nên làm: dùng **dist' như là dist gốc** khi in nhãn độ dài, hoặc tính lại `parent` bằng cách so với trọng số gốc trong khi không cập nhật distance theo quy tắc nhất quán.
+What not to do: use **`dist'` as original `dist`** when printing path lengths, or recompute `parent` by comparing original weights without updating distances consistently.
 
-## 9. Java 17+: Johnson APSP, đường đi và lỗi chu trình âm
+## 9. Java 17+: Johnson APSP, Paths, and Negative-Cycle Rejection
 
-Chương trình dưới đây sử dụng **danh sách cạnh** để Bellman–Ford và **danh sách kề** để Dijkstra.
+The program below uses an **edge list** for Bellman–Ford and **adjacency lists** for Dijkstra.
 
-Thiết kế có chủ đích:
+Deliberate design choices:
 
-- Dùng `record Edge(int from,int to,long weight)` để biểu diễn **cung có hướng**; nhiều cạnh cùng cặp đỉnh được phép.
-- Không tạo siêu nguồn thật; khởi tạo `h[v]=0` cho mọi v tương đương cạnh siêu nguồn trọng số 0.
-- Dùng `Math.addExact`/`Math.subtractExact` để **phát hiện tràn số** thay vì để `long` tràn im lặng và làm sai cận/đường đi.
-- Dùng `Long` bằng **null** để biểu thị **không tới được**, không dùng `Long.MAX_VALUE` làm sentinel gây nhầm với một khoảng cách hợp lệ rất lớn.
-- Dijkstra dùng `PriorityQueue`, chấp nhận nhiều bản ghi cho cùng một đỉnh (*lazy decrease-key*) và bỏ bản ghi cũ khi pop.
-- Lưu `predecessor` cho từng nguồn để khôi phục đường đi tối ưu; chỉ update khi có cải thiện nghiêm ngặt.
-- Nếu Bellman–Ford còn cạnh relax được sau các lượt, ném `IllegalArgumentException` với thông báo **`negative-weight cycle`**.
-- Mọi đầu vào cạnh được kiểm tra chỉ số nằm trong `0..V-1`. V=0 cho kết quả ma trận rỗng.
+- Uses `record Edge(int from,int to,long weight)` to represent **directed arcs**; parallel edges between the same vertex pair are allowed.
+- Does not create an actual super-source; initializing `h[v]=0` for all `v` is equivalent to weight-0 edges from a super-source.
+- Uses `Math.addExact`/`Math.subtractExact` to **detect overflow** instead of letting `long` overflow silently and corrupt bounds/paths.
+- Uses `Long` **`null`** to denote **unreachable**, avoiding `Long.MAX_VALUE` as a sentinel that could collide with valid very large distances.
+- Dijkstra uses `PriorityQueue`, allowing multiple records per vertex (*lazy decrease-key*) and skipping stale records on pop.
+- Stores `predecessor` per source to reconstruct optimal paths; updates only on strict improvement.
+- If Bellman–Ford still has a relaxable edge after the passes, throws `IllegalArgumentException` with message **`negative-weight cycle`**.
+- Every input edge is validated for indices in `0..V-1`. `V=0` produces an empty matrix.
 
-Lưu tệp **JohnsonReweightingDemo.java**:
+Save as **JohnsonReweightingDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -671,14 +671,14 @@ public class JohnsonReweightingDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac JohnsonReweightingDemo.java
 java JohnsonReweightingDemo
 ~~~
 
-**Stdout chính xác với dữ liệu mẫu:**
+**Exact stdout for the sample data:**
 
 ~~~text
 Potentials: [0, -1, -5, 0, -4]
@@ -698,149 +698,149 @@ Empty graph vertices: 0
 Negative cycle rejected: negative-weight cycle
 ~~~
 
-### Đọc mã và đối chiếu với công thức
+### Reading the Code and Matching Against the Formulas
 
-**Bellman–Ford ảo.** `new long[vertices]` tạo toàn bộ h=0. Quét mỗi cạnh để relax \(h[v]\) theo \(h[u]+w\), tối đa \(V-1\) lượt; kiểm tra lại một lượt trước khi xây đồ thị mới. Nếu phát hiện chu trình âm, **không Dijkstra**.
+**Virtual Bellman–Ford.** `new long[vertices]` initializes all `h=0`. Scans each edge to relax \(h[v]\) via \(h[u]+w\), up to \(V-1\) passes; checks one more pass before building the new graph. If a negative cycle is detected, **no Dijkstra**.
 
-**Reweighting.** `Math.addExact(w,h[from])` rồi `Math.subtractExact(...,h[to])` chính là \(w+h[u]-h[v]\). Phép kiểm tra `adjusted<0` là một assertion về **tính đúng của Bellman–Ford/potential** khi không có overflow.
+**Reweighting.** `Math.addExact(w,h[from])` followed by `Math.subtractExact(...,h[to])` is literally \(w+h[u]-h[v]\). Checking `adjusted<0` asserts **correctness of Bellman–Ford/potentials** without overflow.
 
-**Priority queue.** `State(vertex,distance)` là một bản ghi tại thời điểm thêm heap. Nếu sau đó tìm được đường tốt hơn, heap vẫn chứa bản ghi cũ, nhưng vòng `if (cur.distance()!=distance[u]) continue` bỏ nó an toàn. Thêm vào heap khi khoảng cách **nhỏ hơn nghiêm ngặt** giúp tránh lặp vô hạn do cạnh 0.
+**Priority queue.** `State(vertex,distance)` records a snapshot at heap insertion time. If a better path is found later, the heap still holds the old record, yet `if (cur.distance()!=distance[u]) continue` skips it safely. Inserting into the heap only on **strictly smaller** distance avoids infinite loops from 0-edges.
 
-**Đường đi.** `parent[v]=u` chỉ được gán khi relax làm giảm khoảng cách. Sau Johnson, cây parent của lượt từ s mô tả các đường đi ngắn nhất về **tổng trọng số gốc**, dù parent được tìm bằng đồ thị mới.
+**Paths.** `parent[v]=u` is assigned only when relaxation lowers distance. After Johnson, the parent tree from `s` describes shortest paths in **original total weight**, even though parents were found on the reweighted graph.
 
-**Không tới được.** `Long` null thể hiện INF. Cách này không nhập nhằng với một khoảng cách hữu hạn bằng `Long.MAX_VALUE`, và không thực hiện phép toán số học với INF.
+**Unreachable.** `Long` `null` represents `INF`. This avoids ambiguity with a finite distance equal to `Long.MAX_VALUE`, and performs no arithmetic on `INF`.
 
-**Tổng lớn.** `Math.addExact` và `Math.subtractExact` có thể ném `ArithmeticException` nếu một **bước trung gian** vượt miền `long`, kể cả khi trong vài phép sắp xếp lại toán học giá trị cuối có thể vừa miền. Đây là **lựa chọn an toàn**: không trả khoảng cách sai do overflow. Với miền số cực lớn cần biểu diễn chính xác bằng `BigInteger` hoặc xác định giới hạn trọng số trước khi dùng thuật toán.
+**Large sums.** `Math.addExact` and `Math.subtractExact` can throw `ArithmeticException` if an **intermediate step** exceeds `long` range, even if under some mathematical rearrangement the final value fits. This is a **safe design choice**: never return wrong distances due to overflow. For huge ranges needing exact representation, use `BigInteger` or define input weight limits before running the algorithm.
 
-**Kết quả record và mảng.** `record Result` không khiến các mảng `Long[][]`, `int[][]` bất biến. Demo đọc dữ liệu sau khi trả; trong thư viện công cộng nên phòng vệ bằng deep copy hoặc phương thức truy vấn chỉ đọc nếu người dùng có thể sửa các mảng.
+**Record results and arrays.** `record Result` does not make `Long[][]` and `int[][]` arrays immutable. The demo reads data after returning; in a public library, defend with deep copies or read-only query methods if callers might mutate arrays.
 
-## 10. Biến thể có cạnh âm: tại sao Dijkstra bên trong vẫn đúng?
+## 10. Negative-Edge Variant: Why Is Dijkstra Inside Still Correct?
 
-Một thắc mắc thường gặp: “Johnson dùng Bellman–Ford chỉ một lần, sao lại giải được đường ngắn nhất từ mọi nguồn khi graph có cạnh âm?”
+A frequent question: “Johnson runs Bellman–Ford only once, so how can it solve shortest paths from every source when the graph has negative edges?”
 
-Lý do là Bellman–Ford **không trực tiếp tính APSP**. Nó tính một **bộ thế năng h toàn cục**, thỏa điều kiện cho **mọi cạnh gốc**, không phụ thuộc nguồn s:
+Because Bellman–Ford **does not compute APSP directly**. It computes a **global potential vector `h`** satisfying the inequality for **every original edge**, independent of source `s`:
 
 \[
 w(u,v)+h[u]-h[v]\ge0\quad\forall(u,v).
 \]
 
-Một khi mọi cạnh mới không âm, Dijkstra có thể chạy **từ bất kỳ s nào** trên **cùng một đồ thị G'**. Mỗi nguồn dùng lại h đã tính; không cần chạy Bellman–Ford lại.
+Once every new edge is nonnegative, Dijkstra can run **from any `s`** on **the same graph `G'`**. Every source reuses the computed `h`; Bellman–Ford need not run again.
 
-Công thức khôi phục **thay đổi theo nguồn và đích**:
+The restoration formula **varies by source and target**:
 
 \[
 d(s,t)=d'(s,t)-h[s]+h[t],
 \]
 
-nhưng **không cần tính h mới**. Đây là chỗ Johnson tiết kiệm công sức trên đồ thị thưa so với chạy Bellman–Ford từ từng nguồn.
+yet **no new `h` needs computing**. This is where Johnson saves work on sparse graphs compared to running Bellman–Ford from each source.
 
-### Nếu h không duy nhất thì sao?
+### What If `h` Is Not Unique?
 
-Có thể tồn tại nhiều bộ thế năng khác nhau làm mọi cạnh \(w'\) không âm. Johnson chọn h từ khoảng cách siêu nguồn vì **dễ xây và chứng minh**.
+Multiple distinct potential assignments can make all \(w'\) nonnegative. Johnson chooses `h` from super-source distances because it is **easy to construct and prove**.
 
-Nếu cộng cùng một hằng số c vào **mọi** h[v], ta có:
+If we add the same constant `c` to **every** `h[v]`, we get:
 
 \[
 w+h[u]+c-(h[v]+c)=w+h[u]-h[v].
 \]
 
-Trọng số mới **không đổi**. Vì thế h tuyệt đối không nhất thiết là một giá trị có ý nghĩa độc lập; **hiệu thế năng giữa hai đầu mút** mới ảnh hưởng phép đổi cạnh.
+New weights are **unchanged**. Thus absolute `h` values need not carry standalone meaning; **potential differences between endpoints** govern reweighting.
 
-### Nếu đồ thị không liên thông thì sao?
+### What If the Graph Is Disconnected?
 
-Siêu nguồn ảo có cạnh 0 tới mọi đỉnh, nên Bellman–Ford vẫn tính h cho tất cả thành phần. Nhưng Johnson **không bổ sung cạnh nối giữa các đỉnh gốc** khi tạo G' để chạy Dijkstra. Do đó:
+The virtual super-source has weight-0 edges to every vertex, so Bellman–Ford still computes `h` across all components. Yet Johnson **adds no edges connecting original vertices** when constructing `G'` for Dijkstra. Hence:
 
-- Đỉnh không tới được từ s trong G vẫn **không tới được trong G'**.
-- Ma trận có thể có nhiều ô INF.
-- Một chu trình âm trong bất kỳ thành phần nào vẫn bị phát hiện trước khi chạy Dijkstra.
+- Vertices unreachable from `s` in `G` remain **unreachable in `G'`**.
+- The matrix can have many `INF` entries.
+- A negative cycle in any component is still caught before Dijkstra runs.
 
-Đồ thị có hướng chỉ có một chiều tới nhau cũng được xử lý đúng; không được tự thêm cạnh ngược.
+One-way directed graphs are handled faithfully; never add reverse arcs automatically.
 
-## 11. Phân tích độ phức tạp thời gian và bộ nhớ
+## 11. Time and Memory Complexity Analysis
 
-Gọi \(V=|V|\), \(E=|E|\). Dùng **danh sách cạnh** để Bellman–Ford và **danh sách kề** cho Dijkstra.
+Let \(V=|V|\), \(E=|E|\). Use an **edge list** for Bellman–Ford and **adjacency lists** for Dijkstra.
 
-### Giai đoạn Bellman–Ford
+### Bellman–Ford Phase
 
-Khởi tạo h mất O(V). Mỗi lượt quét E cạnh; nhiều nhất \(V-1\) lượt, rồi thêm một lượt kiểm tra. Vì vậy:
+Initializing `h` takes `O(V)`. Each pass scans `E` edges; at most \(V-1\) passes, plus one check pass. Thus:
 
 \[
 T_{BF}=O(VE+V).
 \]
 
-Nếu xây siêu nguồn thật với \(V+1\) đỉnh, \(E+V\) cạnh, cận theo dạng tổng quát là \(O(V(E+V))\). Cách khởi tạo h=0 ảo có thể tránh quét V cạnh ảo trong mỗi vòng, nhưng **không thay đổi bản chất** chi phí Bellman–Ford trên các cạnh gốc.
+If constructing a real super-source with \(V+1\) vertices and \(E+V\) edges, the general bound is \(O(V(E+V))\). Virtual `h=0` initialization avoids scanning `V` virtual edges in every pass, yet **does not alter the fundamental** Bellman–Ford cost over original edges.
 
-### Giai đoạn đổi trọng số
+### Reweighting Phase
 
-Mỗi cạnh được đổi trọng số và đưa vào danh sách kề đúng một lần, ngoài O(V) khởi tạo các danh sách:
+Each edge is reweighted and inserted into an adjacency list once, besides `O(V)` to initialize lists:
 
 \[
 T_{\text{reweight}}=O(V+E).
 \]
 
-### Giai đoạn V lần Dijkstra
+### `V` Dijkstra Runs Phase
 
-Một lượt Dijkstra với danh sách kề và binary heap có cận thông dụng:
+One Dijkstra run with adjacency lists and a binary heap has the common bound:
 
 \[
 O((V+E)\log V)
 \]
 
-(với \(V\ge2\), hiểu \(\log V\) theo cách tránh 0 ở trường hợp rất nhỏ). Heap lazy có thể chứa nhiều bản ghi cho một đỉnh, nhưng các lần thư giãn thành công bị giới hạn bởi việc xét các cạnh; cận với log V vẫn áp dụng ở bậc lớn cho đồ thị đơn/thưa, hoặc dùng \(\log(V+E)\) nếu muốn nêu kích thước heap tường minh trong multigraph có nhiều cạnh song song.
+(for \(V\ge2\), interpreting \(\log V\) to avoid 0 on tiny graphs). A lazy heap may hold multiple entries per vertex, yet successful relaxations are bounded by edge inspections; the `\log V` bound still applies asymptotically for simple/sparse graphs, or use \(\log(V+E)\) to reflect heap size explicitly in multigraphs with many parallel edges.
 
-Chạy từ tất cả V đỉnh:
+Running from all `V` vertices:
 
 \[
 T_{\text{Dijkstra all}}=O\big(V(V+E)\log V\big)
 \]
 
-theo cách ghi thông dụng với binary heap.
+in standard binary-heap notation.
 
-Tổng quát:
+Overall:
 
 \[
 \boxed{T_{\text{Johnson}}=
 O\big(VE+V(V+E)\log V\big)}
 \]
 
-(kể chi phí tạo ma trận kết quả \(O(V^2)\) nếu yêu cầu lưu tất cả cặp; nó đã nằm trong phần \(V(V+E)\log V\) đối với V đủ lớn).
+(including `O(V^2)` to construct the output matrix if all pairs are stored; it is already absorbed by \(V(V+E)\log V\) for large enough `V`).
 
-Nếu graph thưa với \(E=O(V)\), thời gian thường được viết gọn thành:
+If the graph is sparse with \(E=O(V)\), time is commonly simplified to:
 
 \[
 O(V^2\log V)
 \]
 
-cho bản heap nhị phân. Nếu dùng cấu trúc heap có thao tác decrease-key tốt hơn theo mô hình lý thuyết, có thể đạt dạng \(O(VE+V^2\log V)\) với Fibonacci heap; nhưng không nên áp con số ấy cho mã `PriorityQueue` của Java vì `PriorityQueue` ở đây **không hỗ trợ decrease-key trực tiếp**.
+for binary heaps. With a heap supporting better theoretical `decrease-key`, one can achieve \(O(VE+V^2\log V)\) using a Fibonacci heap; however, do not quote that figure for Java's `PriorityQueue` because `PriorityQueue` **does not support direct `decrease-key`**.
 
-### Bộ nhớ
+### Memory
 
-- Đồ thị gốc, danh sách cạnh/kề và đồ thị đổi trọng số: **O(V+E)**.
-- h, mảng Dijkstra tạm, heap và tiền nhiệm của **một nguồn**: O(V+E) trong cận thông dụng cho heap lazy.
-- Nếu lưu **mọi khoảng cách**: ma trận **O(V²)**.
-- Nếu lưu **mọi predecessor** để truy vết mọi cặp: thêm ma trận **O(V²)**.
+- Original graph, edge/adjacency lists, and reweighted graph: **O(V+E)**.
+- `h`, temporary Dijkstra arrays, heap, and predecessors for **one source**: `O(V+E)` in the typical lazy-heap bound.
+- Storing **all distances**: **`O(V²)`** matrix.
+- Storing **all predecessors** to reconstruct every pair: an extra **`O(V²)`** matrix.
 
-Vậy bản Java có tổng bộ nhớ **O(V²+V+E)**. Khi chỉ cần tính một nguồn hoặc xuất kết quả theo từng hàng, có thể cân nhắc tránh lưu mọi predecessor, thậm chí stream từng hàng khoảng cách để giảm bộ nhớ; nhưng nếu hợp đồng yêu cầu trả toàn bộ ma trận APSP thì riêng đầu ra đã cần O(V²).
+Thus the Java program uses **`O(V²+V+E)`** total memory. When only one source is needed or rows are streamed out, storing all predecessors can be avoided or distance rows streamed to save memory; yet if the contract requires returning the entire APSP matrix, output alone takes `O(V²)`.
 
-### So với thuật toán khác
+### Comparison with Other Algorithms
 
-| Thuật toán | Cạnh âm? | Chu trình âm | Độ phức tạp thông dụng | Khi nên cân nhắc |
+| Algorithm | Negative Edges? | Negative Cycles | Typical Complexity | When to Consider |
 |---|---|---|---|---|
-| BFS từ từng nguồn | Không dùng trọng số khác nhau | Không thích hợp | O(V(V+E)) | Đồ thị không trọng số |
-| Dijkstra từ từng nguồn | **Không có cạnh âm** | Không áp dụng | O(V(V+E)log V) với heap | Graph không âm |
-| Bellman–Ford từ từng nguồn | Có | Phát hiện chu trình âm **tới được từng nguồn** | O(V²E) cận điển hình | Một số bài hỗ trợ âm / cần chứng cứ |
-| Floyd–Warshall | Có | Có thể phát hiện từ đường chéo âm | **O(V³)**, O(V²) nhớ | V nhỏ, graph dày |
-| Johnson | Có, **không có chu trình âm** | Kiểm tra toàn đồ thị nhờ siêu nguồn | **O(VE+V(V+E)log V)** | APSP trên graph thưa có cạnh âm |
+| BFS from each source | Cannot handle varying weights | Unsuitable | `O(V(V+E))` | Unweighted graphs |
+| Dijkstra from each source | **No negative edges** | Inapplicable | `O(V(V+E)log V)` with heap | Nonnegative graphs |
+| Bellman–Ford from each source | Yes | Detects negative cycles **reachable per source** | `O(V²E)` typical bound | Negative-weight support / witnesses |
+| Floyd–Warshall | Yes | Can detect via negative diagonal | **`O(V³)`**, `O(V²)` memory | Small `V`, dense graphs |
+| Johnson | Yes, **no negative cycles** | Whole-graph check via super-source | **`O(VE+V(V+E)log V)`** | APSP on sparse graphs with negative edges |
 
-Chọn thuật toán theo **mục tiêu, biểu diễn graph, V/E, dấu trọng số và nhu cầu truy vết**, không chỉ theo một nhãn “nhanh nhất” chung.
+Choose an algorithm by **objective, graph representation, `V`/`E`, weight signs, and path-reconstruction needs**, not merely a generic “fastest” label.
 
-## 12. Tính đúng khi có cạnh song song, self-loop và đỉnh cô lập
+## 12. Correctness with Parallel Edges, Self-Loops, and Isolated Vertices
 
-### Cạnh song song
+### Parallel Edges
 
-Nếu hai cạnh cùng đi từ u sang v nhưng có trọng số khác nhau, cả hai đều phải được giữ hoặc loại cạnh thừa bằng một bước tối ưu được chứng minh.
+If two edges both go from `u` to `v` with differing weights, both must be kept or redundant edges removed via a proven optimization step.
 
-Ví dụ:
+Example:
 
 ~~~text
 0 -> 1 (5)
@@ -848,169 +848,169 @@ Ví dụ:
 1 -> 2 (-1)
 ~~~
 
-Đường tốt nhất 0→1→2 dùng **cạnh 0→1 trọng số 2**, nên có tổng \(2-1=1\). Mã Java giữ cả hai cạnh trong danh sách; Dijkstra chọn được cạnh có khoảng cách tốt hơn.
+The best path `0→1→2` uses **edge `0→1` weight 2**, totaling \(2-1=1\). The Java code keeps both edges in the list; Dijkstra picks the edge yielding better distance.
 
-Nếu đã gộp cạnh song song theo **trọng số nhỏ nhất** trước Bellman–Ford, điều đó có thể bảo toàn khoảng cách ngắn nhất giữa các đỉnh với bài toán đường đi trọng số tổng, nhưng nếu ứng dụng cần **ID cạnh**, số lượng tuyến hoặc nhiều đường đi phân biệt thì việc gộp có thể không phù hợp.
+Merging parallel edges by **minimum weight** before Bellman–Ford preserves shortest vertex-to-vertex distances for total-weight paths, yet if the application needs **edge IDs**, route counts, or distinct multi-edge paths, merging may be inappropriate.
 
-### Self-loop
+### Self-Loops
 
-Cạnh \(u\to u\) có trọng số mới:
+An edge \(u\to u\) has new weight:
 
 \[
 w'(u,u)=w(u,u)+h[u]-h[u]=w(u,u).
 \]
 
-- Self-loop **âm** chính là chu trình âm độ dài 1 ⇒ Johnson phải từ chối.
-- Self-loop **0** không tạo lợi ích để giảm khoảng cách; không làm Dijkstra lặp vô hạn nếu chỉ cập nhật khi có khoảng cách **nhỏ hơn nghiêm ngặt**.
-- Self-loop **dương** cũng không giúp tạo đường ngắn nhất từ u về u khi đường rỗng có chi phí 0.
+- A **negative** self-loop is a length-1 negative cycle ⇒ Johnson must reject.
+- A **0** self-loop brings no benefit in lowering distances; it will not loop Dijkstra infinitely if updates occur only on **strictly smaller** distance.
+- A **positive** self-loop likewise helps nothing toward shortest paths from `u` to `u` when the empty path costs 0.
 
-### Đỉnh cô lập
+### Isolated Vertices
 
-Một đỉnh không có cạnh vào/ra vẫn được tính trong V. Bellman–Ford ảo cho h=0 ở đỉnh đó, Dijkstra từ nó chỉ tới chính nó với khoảng cách 0, các cặp khác có thể không tới được. Không được tự coi INF là 0 hoặc dùng đường rỗng cho hai đỉnh khác nhau.
+A vertex with no incoming/outgoing edges is still counted in `V`. Virtual Bellman–Ford gives `h=0` at that vertex, Dijkstra from it reaches only itself at distance 0, and other pairs remain unreachable. Never treat `INF` as 0 or use the empty path between two distinct vertices.
 
-### Chu trình tổng bằng 0
+### Zero-Sum Cycles
 
-Chu trình có tổng 0 **được phép**. Nó không giúp giảm khoảng cách bằng cách quay lặp; Johnson vẫn có thể đổi mọi cạnh về không âm, và Dijkstra xử lý được các cạnh bằng 0. Một chu trình 0 có thể tạo nhiều đường đi cùng tổng trọng số (nếu cho phép walk lặp cạnh), nhưng ta vẫn có thể lưu một **đường đi đơn** tối ưu qua predecessor bằng cách chỉ cập nhật khi khoảng cách giảm thật.
+Cycles summing to 0 **are allowed**. They do not reduce distances by repeating; Johnson can still make all edges nonnegative, and Dijkstra handles 0-edges. A 0-cycle can create multiple paths of equal total weight (if repeated-edge walks are allowed), yet we can still store one optimal **simple path** via predecessors by updating only when distance strictly decreases.
 
-## 13. Độ tin cậy số học và giới hạn của long
+## 13. Arithmetic Reliability and `long` Limits
 
-Trong bài toán đường đi có trọng số, **overflow có thể phá tính đúng** ngay cả khi công thức thuật toán chính xác.
+In weighted path problems, **overflow can break correctness** even when the algorithm's formulas are exact.
 
-Ví dụ phép cộng `h[u]+w` của Bellman–Ford có thể vượt miền `long`. Nếu Java để tràn im lặng, một giá trị dương lớn có thể trở thành âm và gây **báo chu trình âm giả** hoặc tạo trọng số mới âm sai.
+For instance, `h[u]+w` in Bellman–Ford can exceed `long` range. If Java wraps silently, a large positive value can turn negative and cause **false negative-cycle reports** or bogus negative reweighted edges.
 
-Tương tự, `w+h[u]-h[v]` có thể có bước trung gian vượt miền biểu diễn, và `d'-h[s]+h[t]` cũng cần miền đủ rộng.
+Likewise, `w+h[u]-h[v]` can have intermediate steps exceeding range, and `d'-h[s]+h[t]` also needs sufficient range.
 
-Mã minh họa chọn **`Math.addExact` và `Math.subtractExact`**. Nếu phép toán trung gian không biểu diễn được trong `long`, nó ném `ArithmeticException` thay vì lặng lẽ trả dữ liệu sai.
+The sample code uses **`Math.addExact` and `Math.subtractExact`**. If an intermediate arithmetic step cannot be represented in `long`, it throws `ArithmeticException` instead of silently returning wrong data.
 
-Điều này **không có nghĩa Java long luôn đủ**; người thiết kế phải biết giới hạn đầu vào. Nếu trọng số, số đỉnh và tổng đường đi có thể vượt 64-bit, một giải pháp dùng **`BigInteger`** hoặc kiểm soát miền giá trị theo đề bài có thể cần thiết.
+This **does not mean Java `long` is always sufficient**; designers must know input limits. If weights, vertex counts, and path sums can exceed 64 bits, a **`BigInteger`** solution or problem-specific range enforcement may be necessary.
 
-### Không trộn INF với số thật
+### Never Mix `INF` with Real Numbers
 
-Một số cài đặt dùng `INF=Long.MAX_VALUE/4` rồi chặn kết quả ở INF để giảm rủi ro tràn. Cách này dễ code nhưng **có thể làm mất khoảng cách hữu hạn lớn hơn sentinel**, trừ khi có chứng minh giới hạn số lớn nhất của mọi đường đi hợp lệ.
+Some implementations use `INF=Long.MAX_VALUE/4` and clamp results at `INF` to lower overflow risk. That is easy to code yet **can lose valid finite distances exceeding the sentinel**, unless there is a proven bound on the maximum valid path cost.
 
-Trong ví dụ Java, `Long[] distance` dùng **null** cho đỉnh chưa tới được. Đây không phải lựa chọn bắt buộc, nhưng giúp tách rõ khái niệm **không tồn tại đường** với **đường rất dài**. Khi xuất ra bảng, null được hiển thị thành chữ `INF`.
+In the Java example, `Long[] distance` uses **`null`** for unreachable vertices. This is not mandatory, yet clearly separates **no path** from **a very long path**. When printing tables, `null` renders as `INF`.
 
-### Chu trình âm và khoảng cách âm khác nhau
+### Negative Cycles and Negative Distances Differ
 
-- **Cạnh âm:** hoàn toàn có thể có trong graph hợp lệ cho Johnson.
-- **Đường đi ngắn nhất âm:** hoàn toàn bình thường nếu graph không có chu trình âm.
-- **Chu trình âm:** làm một số cặp mất nghiệm ngắn nhất hữu hạn và khiến Johnson chuẩn phải từ chối.
+- **Negative edges:** completely possible in valid Johnson graphs.
+- **Negative shortest distances:** completely normal when the graph has no negative cycles.
+- **Negative cycles:** deprive some pairs of finite shortest solutions and force standard Johnson to reject.
 
-Không được viết điều kiện “nếu `dist<0` thì lỗi”, vì ví dụ chuẩn có khoảng cách -5 và -4 hợp lệ.
+Never write “if `dist<0` then error,” because the standard example validly has distances `-5` and `-4`.
 
-## 14. Những lỗi cài đặt thường gặp
+## 14. Common Implementation Mistakes
 
-1. **Chạy Dijkstra trực tiếp trên trọng số âm**, không có phép đổi trọng số đã chứng minh.
-2. **Chạy Bellman–Ford chỉ từ một đỉnh gốc tùy ý**, khiến chu trình âm ở thành phần khác bị bỏ qua. Johnson cần siêu nguồn tới **mọi đỉnh**.
-3. **Thêm các cạnh siêu nguồn vào graph chạy Dijkstra**, vô tình tạo reachability mới giữa các đỉnh gốc.
-4. **Đổi sai dấu:** dùng `w-h[u]+h[v]` thay vì `w+h[u]-h[v]`.
-5. **Khôi phục sai dấu:** dùng `d'+h[s]-h[t]` thay vì `d'-h[s]+h[t]`.
-6. **Không kiểm tra chu trình âm** sau Bellman–Ford rồi tiếp tục chạy Dijkstra, dù h không thỏa điều kiện.
-7. **Cho rằng Johnson có thể loại bỏ một chu trình âm** bằng đổi trọng số, trong khi tổng chu trình không đổi.
-8. **Giả định mọi d' không âm đồng nghĩa mọi d gốc không âm**, rồi in trực tiếp dist' như kết quả.
-9. **Không đánh dấu INF riêng** và cộng/trừ h vào sentinel, gây overflow hoặc tạo khoảng cách giả.
-10. **Bỏ đỉnh cô lập** vì chỉ tạo danh sách kề cho đỉnh xuất hiện ở cạnh.
-11. **Không giữ hướng cạnh**, vô ý thêm cung ngược.
-12. **Thay đổi thứ tự cạnh hoặc gộp cạnh song song** khi bài cần khôi phục ID cạnh hoặc tất cả đường đi phân biệt.
-13. **Dùng Dijkstra với min-heap nhưng không bỏ entry cũ**, làm tốn công, hoặc dùng sai tiêu chí cập nhật dẫn tới parent không nhất quán.
-14. **Relax khi bằng nhau và luôn thay parent**, có thể tạo chuỗi predecessor khó truy vết trên chu trình trọng số 0.
-15. **Quên xử lý đường source→source**, để parent[source]=-1 rồi coi là unreachable.
-16. **Truy vết parent cho đỉnh không tới được**, đi vào chỉ số -1 hoặc vòng lặp.
-17. **Đổi h theo từng nguồn mà không đồng bộ với graph'**, trong khi Johnson dùng một bộ h toàn cục.
-18. **Không chứng minh mọi w'≥0**, nhất là khi tự viết heuristic potentials khác Bellman–Ford.
-19. **Dùng `double` rồi làm tròn sai** trong một bài mà trọng số nguyên và kết quả cần chính xác.
-20. **Dùng long tràn im lặng** trong Bellman–Ford, reweighting hoặc restoration.
-21. **Gọi Johnson là O(VE) tổng cộng**, quên V lượt Dijkstra.
-22. **Tuyên bố \(O(V^2\log V)\) trên mọi đồ thị**, trong khi đây là dạng đơn giản cho **graph thưa** với E=O(V).
-23. **Không phân biệt chu trình âm với self-loop âm**, khiến V=1 cũng có thể lỗi mà bị bỏ qua.
-24. **Dùng kết quả distance nhưng quên lưu predecessor** khi đặc tả yêu cầu xuất cả tuyến đường.
-25. **Thử so sánh trọng số mới của đường có nguồn/đích khác nhau** rồi suy ra thứ tự như trên graph gốc, quên hằng số dịch khác nhau.
-26. **Cho rằng record Java làm mảng bất biến**, trong khi các accessor trả mảng có thể sửa.
-27. **Không dự trù O(V²) bộ nhớ của ma trận APSP**, ngay cả khi graph gốc rất thưa.
+1. **Running Dijkstra directly on negative weights**, without a proven reweighting transformation.
+2. **Running Bellman–Ford from just one arbitrary original vertex**, missing negative cycles in other components. Johnson needs a super-source to **all vertices**.
+3. **Adding super-source edges into the graph passed to Dijkstra**, accidentally creating new reachability among original vertices.
+4. **Wrong reweighting sign:** using `w-h[u]+h[v]` instead of `w+h[u]-h[v]`.
+5. **Wrong restoration sign:** using `d'+h[s]-h[t]` instead of `d'-h[s]+h[t]`.
+6. **Skipping the negative-cycle check** after Bellman–Ford and continuing into Dijkstra, even though `h` fails the condition.
+7. **Thinking Johnson can eliminate a negative cycle** via reweighting, whereas cycle sums are invariant.
+8. **Assuming nonnegative `d'` implies nonnegative original `d`**, and printing `dist'` directly as the answer.
+9. **Not marking `INF` separately** and adding/subtracting `h` with a sentinel, causing overflow or fake distances.
+10. **Dropping isolated vertices** by building adjacency lists only for vertices appearing in edges.
+11. **Ignoring edge orientation**, accidentally adding reverse arcs.
+12. **Reordering edges or merging parallel edges** when the problem needs edge IDs or all distinct paths.
+13. **Using Dijkstra with a min-heap without skipping stale entries**, wasting work, or using wrong update criteria leading to inconsistent `parent`s.
+14. **Relaxing on equality and always replacing `parent`**, potentially creating hard-to-trace predecessor chains on weight-0 cycles.
+15. **Forgetting `source→source`**, seeing `parent[source]=-1` and treating it as unreachable.
+16. **Backtracking `parent` for unreachable vertices**, indexing `-1` or entering loops.
+17. **Changing `h` per source without matching `graph'`**, whereas Johnson uses one global `h`.
+18. **Not proving all `w'≥0`**, especially when writing heuristic potentials instead of Bellman–Ford.
+19. **Using `double` and losing rounding precision** when integer weights and exact results are required.
+20. **Using silently overflowing `long`** during Bellman–Ford, reweighting, or restoration.
+21. **Calling Johnson `O(VE)` total**, forgetting the `V` Dijkstra runs.
+22. **Claiming \(O(V^2\log V)\) for every graph**, when that is the simplified form for **sparse graphs** with `E=O(V)`.
+23. **Not distinguishing negative cycles from negative self-loops**, letting `V=1` cases fail unnoticed.
+24. **Keeping distance results yet forgetting predecessors** when the specification asks to output routes.
+25. **Comparing new weights of paths with differing sources/targets** and assuming original ordering, forgetting distinct shift constants.
+26. **Assuming Java `record` makes arrays immutable**, whereas accessors return mutable arrays.
+27. **Failing to budget `O(V²)` memory for the APSP matrix**, even when the original graph is very sparse.
 
-## 15. Quy trình giải một bài APSP bằng Johnson
+## 15. Procedure for Solving an APSP Problem with Johnson
 
-1. Xác định **đồ thị có hướng hay vô hướng**, miền đỉnh, E, trọng số, cạnh trùng, self-loop và đỉnh cô lập.
-2. Kiểm tra bài có cần **mọi cặp** hay chỉ một nguồn. Nếu chỉ một nguồn với cạnh âm, Bellman–Ford có thể đủ, không cần Johnson.
-3. Xác định **điều kiện chu trình âm**: Johnson chỉ trả APSP hữu hạn khi không có bất kỳ chu trình âm nào.
-4. Tạo siêu nguồn ảo có cạnh 0 tới mọi đỉnh hoặc **khởi tạo h[v]=0** rồi relax các cạnh gốc.
-5. Chạy Bellman–Ford đúng số lượt và **kiểm tra relax thêm** để phát hiện chu trình âm.
-6. Chỉ sau khi xác nhận hợp lệ, tính \(w'=w+h[u]-h[v]\) cho **từng cạnh đúng hướng**.
-7. Kiểm tra mọi \(w'\ge0\) như một phép xác nhận bất biến.
-8. Xây adjacency list cho G', không thêm q hoặc các cạnh giả nối đỉnh gốc.
-9. Chạy Dijkstra từ mỗi s; dùng priority queue và điều kiện bỏ stale entry.
-10. Nếu cần đường đi cụ thể, giữ `parent[s][t]` từ các lần relax.
-11. Với mọi t tới được, phục hồi `d(s,t)=d'(s,t)-h[s]+h[t]`; với t không tới được, giữ INF.
-12. Nếu cần đường đi, truy vết ngược parent từ target tới source rồi đảo; kiểm tra mọi cạnh có thật.
-13. Kiểm tra không overflow; nếu dữ liệu quá lớn, sử dụng cách biểu diễn số phù hợp.
-14. Với graph nhỏ, **đối chiếu Floyd–Warshall hoặc Bellman–Ford từng nguồn** làm oracle để kiểm chứng ma trận APSP.
-15. Kiểm tra trường hợp cạnh âm không chu trình âm, đồ thị không liên thông, nhiều cạnh song song, self-loop 0/âm, nhiều đường hòa, graph rỗng.
-16. Đo thời gian khi V/E lớn, chú ý E thưa/dày, số lượt Dijkstra và bộ nhớ V².
+1. Identify whether the graph is **directed or undirected**, vertex range, `E`, weights, duplicate edges, self-loops, and isolated vertices.
+2. Check whether the problem needs **all pairs** or just a single source. If single source with negative edges, Bellman–Ford may suffice without Johnson.
+3. Determine **negative-cycle conditions**: Johnson returns finite APSP only when no negative cycle exists anywhere.
+4. Create a virtual super-source with weight-0 edges to every vertex or **initialize `h[v]=0`** and relax original edges.
+5. Run Bellman–Ford for the right number of passes and **check an extra pass** to detect negative cycles.
+6. Only after confirming validity, compute \(w'=w+h[u]-h[v]\) for **each edge in its true direction**.
+7. Verify all \(w'\ge0\) as an invariant assertion.
+8. Build adjacency lists for `G'`, without adding `q` or virtual edges connecting original vertices.
+9. Run Dijkstra from every `s`; use a priority queue and stale-entry skipping.
+10. If concrete paths are needed, maintain `parent[s][t]` during relaxations.
+11. For every reachable `t`, restore `d(s,t)=d'(s,t)-h[s]+h[t]`; for unreachable `t`, keep `INF`.
+12. If paths are needed, trace `parent` backward from `target` to `source` and reverse; confirm every edge exists.
+13. Verify no overflow; if inputs are huge, use appropriate numeric representations.
+14. On small graphs, **cross-check against Floyd–Warshall or per-source Bellman–Ford** as an oracle for the APSP matrix.
+15. Test acyclic negative edges, disconnected graphs, parallel edges, 0/negative self-loops, tied paths, and empty graphs.
+16. Benchmark for large `V/E`, mindful of sparse/dense `E`, Dijkstra iterations, and `V²` memory.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Bài 1 — Công thức.** Một cạnh 2→3 có trọng số -5, thế năng h[2]=-5 và h[3]=0. Trọng số đổi là bao nhiêu?
+**Exercise 1 — Formula.** Edge `2→3` has weight -5, potentials `h[2]=-5` and `h[3]=0`. What is the reweighted edge?
 
-*Đáp án:* \(w'=-5+(-5)-0=-10\) **không hợp lệ** với bộ thế năng ấy. Trong ví dụ chuẩn, cạnh có trọng số -5 là **3→2**, tức `h[3]=0`, `h[2]=-5`, nên \(w'= -5+0-(-5)=0\). Bài này nhấn mạnh **chiều cạnh và thứ tự h[u],h[v] quyết định dấu**; nếu một bộ h tạo cạnh âm, nó không phải thế năng Bellman–Ford hợp lệ cho graph chứa cạnh đó.
+*Answer:* \(w'=-5+(-5)-0=-10\), **invalid** with those potentials. In the standard example, the weight `-5` edge is **`3→2`**, meaning `h[3]=0`, `h[2]=-5`, giving \(w'= -5+0-(-5)=0\). This highlights that **edge direction and the order of `h[u],h[v]` determine signs**; if potentials produce a negative edge, they are not valid Bellman–Ford potentials for that graph.
 
-**Bài 2 — Đổi ngược.** Dijkstra trên graph mới cho `d'(0,2)=2`, h[0]=0, h[2]=-5. Khoảng cách gốc là gì?
+**Exercise 2 — Restoration.** Dijkstra on the new graph gives `d'(0,2)=2`, `h[0]=0`, `h[2]=-5`. What is the original distance?
 
-*Đáp án:* \(2-h[0]+h[2]=2-0-5=\boxed{-3}\).
+*Answer:* \(2-h[0]+h[2]=2-0-5=\boxed{-3}\).
 
-**Bài 3 — Đường đi.** Nếu dãy đỉnh 0→4→3→2 có trọng số gốc -4,+6,-5, tổng gốc là bao nhiêu?
+**Exercise 3 — Path.** If vertex sequence `0→4→3→2` has original weights `-4,+6,-5`, what is the original sum?
 
-*Đáp án:* **-3**. Sau đổi trọng số, các cạnh thành 0,+2,0 có tổng 2, tương ứng cộng h[0]-h[2]=5.
+*Answer:* **-3**. After reweighting, edges become `0,+2,0` summing to 2, corresponding to adding `h[0]-h[2]=5`.
 
-**Bài 4 — Siêu nguồn.** Vì sao Johnson thêm một siêu nguồn q với cạnh trọng số 0 tới mọi đỉnh?
+**Exercise 4 — Super-source.** Why does Johnson add a super-source `q` with weight-0 edges to every vertex?
 
-*Đáp án:* Để mọi đỉnh đều **tới được từ q**, Bellman–Ford tính được h hữu hạn toàn graph và phát hiện **chu trình âm ở mọi thành phần**.
+*Answer:* So every vertex is **reachable from `q`**, letting Bellman–Ford compute finite `h` across the whole graph and detect **negative cycles in every component**.
 
-**Bài 5 — Không tạo q thật.** Nếu khởi tạo tất cả h[v]=0 rồi relax các cạnh gốc, điều đó tương ứng với thao tác nào của graph có q?
+**Exercise 5 — Omitting actual `q`.** Initializing all `h[v]=0` and relaxing original edges corresponds to what operation on the graph with `q`?
 
-*Đáp án:* Tương ứng **relax sẵn toàn bộ cạnh ảo q→v trọng số 0** khi bắt đầu. Khi không có chu trình âm, tiếp tục tối đa V-1 lượt relax cạnh gốc là đủ.
+*Answer:* It corresponds to **pre-relaxing all virtual edges `q→v` of weight 0** at the start. Without negative cycles, up to `V-1` passes relaxing original edges then suffice.
 
-**Bài 6 — Chu trình âm.** Nếu graph có vòng 0→1 trọng số 1, 1→2 trọng số -3, 2→0 trọng số 1, Johnson có trả ma trận hữu hạn không?
+**Exercise 6 — Negative cycle.** If a graph has cycle `0→1` weight 1, `1→2` weight -3, `2→0` weight 1, does Johnson return a finite matrix?
 
-*Đáp án:* **Không**. Tổng chu trình \(1-3+1=-1\), âm; Bellman–Ford từ siêu nguồn phát hiện và thuật toán từ chối.
+*Answer:* **No**. Cycle total is \(1-3+1=-1\), negative; Bellman–Ford from the super-source detects it and the algorithm rejects.
 
-**Bài 7 — Cạnh âm.** Một graph có cạnh -4 nhưng không có chu trình âm có dùng Johnson được không?
+**Exercise 7 — Negative edges.** Can a graph with edge -4 yet no negative cycles use Johnson?
 
-*Đáp án:* **Có**. Cạnh âm là mục đích Johnson xử lý; chỉ **chu trình tổng âm** mới ngăn việc tính toàn bộ APSP hữu hạn theo phương pháp chuẩn.
+*Answer:* **Yes**. Negative edges are what Johnson is built for; only **negative-sum cycles** prevent computing full finite APSP via the standard method.
 
-**Bài 8 — Cạnh song song.** Với hai cạnh 0→1 có trọng số 5 và 2, cùng cạnh 1→2 trọng số -1, đường tốt nhất 0→2 có tổng bao nhiêu?
+**Exercise 8 — Parallel edges.** With two edges `0→1` of weights 5 and 2, plus edge `1→2` of weight -1, what is the best sum `0→2`?
 
-*Đáp án:* **1**, dùng cạnh 0→1 trọng số 2 và cạnh 1→2 trọng số -1.
+*Answer:* **1**, using edge `0→1` weight 2 and edge `1→2` weight -1.
 
-**Bài 9 — INF.** Nếu t không tới được từ s trước reweighting, sau đổi trọng số và chạy Dijkstra có trở nên tới được không?
+**Exercise 9 — `INF`.** If `t` is unreachable from `s` before reweighting, can it become reachable after reweighting and running Dijkstra?
 
-*Đáp án:* **Không**. Phép đổi chỉ thay số trên cạnh, không thêm cạnh mới giữa các đỉnh gốc; kết quả phải giữ **INF**.
+*Answer:* **No**. Reweighting only changes numbers on edges without adding new edges between original vertices; the result must remain **INF**.
 
-**Bài 10 — Giữ đường tối ưu.** Vì sao hai đường P,Q cùng s,t không đổi thứ tự tổng trọng số sau reweighting?
+**Exercise 10 — Preserving optimal paths.** Why do two paths `P,Q` sharing `s,t` keep the same total-weight order after reweighting?
 
-*Đáp án:* Cả hai đều nhận đúng cùng hằng số \(h[s]-h[t]\); hiệu \(w(P)-w(Q)\) không đổi.
+*Answer:* Both receive the exact same constant \(h[s]-h[t]\); the difference \(w(P)-w(Q)\) is unchanged.
 
-**Bài 11 — Chu trình.** Phép đổi trọng số có thay tổng trọng số của một chu trình không?
+**Exercise 11 — Cycles.** Does reweighting change the total weight of a cycle?
 
-*Đáp án:* **Không.** Điểm đầu và cuối chu trình trùng nhau, thế năng triệt tiêu thành h[v]-h[v]=0.
+*Answer:* **No.** The start and end vertices of a cycle coincide, so potentials cancel out as `h[v]-h[v]=0`.
 
-**Bài 12 — Bộ nhớ.** Vì sao graph thưa nhưng trả ma trận APSP đầy đủ vẫn có thể tốn nhiều bộ nhớ?
+**Exercise 12 — Memory.** Why can returning the full APSP matrix still consume substantial memory even on sparse graphs?
 
-*Đáp án:* Vì ma trận V×V có **V² ô**; nếu giữ parent cho mọi cặp, cần thêm một ma trận V×V nữa.
+*Answer:* Because the `V×V` matrix has **`V²` cells**; if keeping `parent` for all pairs, another `V×V` matrix is required.
 
-**Bài 13 — Chọn thuật toán.** Graph có trọng số không âm, chỉ cần đường ngắn nhất từ một nguồn; có bắt buộc chạy Johnson không?
+**Exercise 13 — Algorithm selection.** A graph has nonnegative weights and only single-source shortest paths are needed; must Johnson be run?
 
-*Đáp án:* **Không.** Dijkstra đơn nguồn là lựa chọn trực tiếp hơn. Johnson chủ yếu hữu ích cho **APSP** trên graph thưa có thể có cạnh âm.
+*Answer:* **No.** Single-source Dijkstra is the direct choice. Johnson is primarily useful for **APSP** on sparse graphs that may have negative edges.
 
-**Bài 14 — Độ phức tạp.** Vì sao Johnson dùng heap nhị phân không chỉ mất O(VE)?
+**Exercise 14 — Complexity.** Why doesn't Johnson with binary heaps take only `O(VE)`?
 
-*Đáp án:* O(VE) là phần Bellman–Ford theo cận thông dụng; còn **V lượt Dijkstra**, mỗi lượt có chi phí khoảng O((V+E)log V).
+*Answer:* `O(VE)` is the Bellman–Ford portion in typical bounds; there are also **`V` Dijkstra runs**, each costing around `O((V+E)log V)`.
 
-**Bài 15 — Số học.** Nếu `h[u]+w` vượt miền `long`, có thể tin vào kết quả tràn của Java để tiếp tục không?
+**Exercise 15 — Arithmetic.** If `h[u]+w` exceeds `long` bounds, can we trust Java's overflowed result and proceed?
 
-*Đáp án:* **Không.** Tràn có thể làm sai dấu và phá chứng minh. Mã dùng `Math.addExact` để báo lỗi; với miền quá lớn cần số học chính xác hơn.
+*Answer:* **No.** Overflow can flip signs and break the proof. The code uses `Math.addExact` to error; for huge ranges, wider exact arithmetic is required.
 
-**Bài 16 — Dijkstra và đường hòa.** Nếu có nhiều đường từ s tới t có cùng tổng trọng số tối ưu, Johnson có phải trả tất cả không?
+**Exercise 16 — Dijkstra and tied paths.** If multiple paths from `s` to `t` share the same optimal total weight, must Johnson return all of them?
 
-*Đáp án:* **Không** nếu bài chỉ cần khoảng cách hoặc một đường. Reweighting giữ mọi đường hòa nhau; tiền nhiệm của một lượt Dijkstra thường lưu **một đường** tùy thứ tự relax/tie.
+*Answer:* **No** if only distances or one path is needed. Reweighting preserves all tied paths; predecessors from one Dijkstra run usually store **one path** depending on relaxation/tie order.
 
-**Tổng kết:** Johnson giải **APSP trên đồ thị có hướng, có thể có cạnh âm nhưng không có chu trình âm**. Bellman–Ford từ siêu nguồn ảo tạo thế năng h thỏa \(h[v]\le h[u]+w(u,v)\). Nhờ đó phép đổi \(w'(u,v)=w(u,v)+h[u]-h[v]\) tạo các cạnh **không âm**, trong khi mọi đường s→t chỉ được cộng cùng hằng số \(h[s]-h[t]\), nên **không đổi đường ngắn nhất**. Chạy Dijkstra từ mọi nguồn trên graph mới, rồi khôi phục \(d(s,t)=d'(s,t)-h[s]+h[t]\), giữ INF cho đỉnh không tới được và từ chối graph có chu trình âm.
+**Summary:** Johnson solves **APSP on directed graphs that may contain negative edges yet no negative cycles**. Bellman–Ford from a virtual super-source produces potentials `h` satisfying \(h[v]\le h[u]+w(u,v)\). Thus reweighting \(w'(u,v)=w(u,v)+h[u]-h[v]\) creates **nonnegative** edges, while every `s→t` path shifts by the same constant \(h[s]-h[t]\), leaving **shortest paths unchanged**. Running Dijkstra from every source on the new graph, then restoring \(d(s,t)=d'(s,t)-h[s]+h[t]\), preserves `INF` for unreachable vertices and rejects graphs with negative cycles.

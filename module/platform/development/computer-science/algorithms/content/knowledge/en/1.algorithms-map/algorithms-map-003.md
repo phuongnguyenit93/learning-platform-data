@@ -1,64 +1,64 @@
-# Bài toán quyết định, tìm kiếm, liệt kê, đếm và tối ưu
+# Decision, Search, Enumeration, Counting, and Optimization Problems
 
-Trong bản đồ thuật toán, một vấn đề thực tế có thể được đặt thành nhiều **dạng bài toán** tùy câu hỏi cần trả lời. Cùng một dữ liệu đầu vào, yêu cầu “có tồn tại không?”, “hãy tìm một”, “hãy đưa ra tất cả”, “có bao nhiêu?” và “cái nào tốt nhất?” dẫn đến các loại đầu ra, chiến lược giải và chi phí tính toán khác nhau.
+In the algorithms map, a single real-world problem can be formulated as several **problem forms** depending on the question that needs to be answered. Given the same input data, asking "does one exist?", "find one", "list all of them", "how many?", and "which one is best?" leads to different output types, solution strategies, and computational costs.
 
-## 1. Mô hình chung: thể hiện, nghiệm và ràng buộc
+## 1. General Model: Instances, Solutions, and Constraints
 
-Gọi **x** là một thể hiện (instance) của bài toán, chẳng hạn một tập vật phẩm và một mức tổng mong muốn. Gọi **y** là một phương án ứng viên. Một quan hệ **hợp lệ(x, y)** cho biết phương án y có thỏa yêu cầu của x hay không. Khi đó:
+Let **x** be an instance of a problem, such as a set of items and a desired target sum. Let **y** be a candidate solution. A relation **valid(x, y)** states whether candidate y satisfies the requirements of x. Then:
 
-- **S(x) = { y | hợp lệ(x, y) }** là tập nghiệm của thể hiện x.
-- **S(x) = ∅** nghĩa là thể hiện không có nghiệm.
-- Nếu phải so sánh các nghiệm, bổ sung **hàm mục tiêu f(x, y)** (chi phí, thời gian, lợi nhuận, tổng trọng lượng...) và xác định **tối thiểu hóa** hay **tối đa hóa**.
-- Phải mô tả rõ nghiệm nào được coi là khác nhau. Ví dụ, nếu các vật phẩm ở các vị trí khác nhau dù có cùng giá trị, hai cách chọn theo vị trí vẫn có thể là hai nghiệm khác nhau.
+- **S(x) = { y | valid(x, y) }** is the solution set of instance x.
+- **S(x) = ∅** means the instance has no solution.
+- If solutions must be compared, add an **objective function f(x, y)** (cost, time, profit, total weight, etc.) and specify **minimization** or **maximization**.
+- It must be clearly defined which solutions count as distinct. For instance, if items at different positions share the same value, two selections by position may still be two distinct solutions.
 
-Đây là một khung mô hình hóa tiện dụng; không phải mọi bài toán quyết định đều buộc phải viết theo quan hệ tồn tại nghiệm. Tuy nhiên, với bài toán “có nghiệm thỏa điều kiện hay không?”, khung này thể hiện rất rõ sự liên hệ giữa năm dạng.
+This is a convenient modeling framework; not every decision problem must be written as a solution-existence relation. However, for "does a solution satisfying the condition exist?" problems, this framework clearly shows the relationship among the five forms.
 
-## 2. Năm dạng bài toán khác nhau ở đầu ra
+## 2. Five Problem Forms Differ by Output
 
-| Dạng | Câu hỏi đặc trưng | Kết quả cần trả | Trường hợp không có nghiệm |
+| Form | Characteristic Question | Required Result | When No Solution Exists |
 | --- | --- | --- | --- |
-| **Quyết định (decision)** | Có tồn tại nghiệm hợp lệ không? | Một giá trị **Có/Không**, true/false | false |
-| **Tìm kiếm (search)** | Hãy tìm một nghiệm hợp lệ. | Một nghiệm y thuộc S(x) | Thông báo không có nghiệm |
-| **Liệt kê (enumeration)** | Hãy tìm tất cả nghiệm hợp lệ. | Toàn bộ các nghiệm phân biệt, không bỏ sót và không trùng lặp theo quy ước | Danh sách rỗng |
-| **Đếm (counting)** | Có chính xác bao nhiêu nghiệm? | Số nguyên **|S(x)|** | 0 |
-| **Tối ưu (optimization)** | Nghiệm hợp lệ nào làm f nhỏ nhất/lớn nhất? | Giá trị tối ưu, nghiệm tối ưu hoặc cả hai, tùy đặc tả | Thông báo vô nghiệm nếu miền khả thi rỗng |
+| **Decision** | Does a valid solution exist? | A **Yes/No** or `true`/`false` value | `false` |
+| **Search** | Find one valid solution. | One solution y in S(x) | Report that no solution exists |
+| **Enumeration** | Find all valid solutions. | All distinct solutions, without omissions or duplicates per convention | Empty list |
+| **Counting** | Exactly how many solutions exist? | The integer **\|S(x)\|** | `0` |
+| **Optimization** | Which valid solution minimizes/maximizes f? | Optimal value, optimal solution, or both, depending on specification | Report infeasible if feasible region is empty |
 
-Cần phân biệt **kiểm tra một nghiệm** với **tìm ra nghiệm**. Nếu đã được cho y, việc kiểm tra hợp lệ(x, y) có thể rất nhanh; điều đó chưa có nghĩa là tìm được một y hoặc đếm tất cả y sẽ nhanh.
+Distinguish **verifying a solution** from **finding a solution**. Given y, checking valid(x, y) may be very fast; that does not mean finding a y or counting all y will be fast.
 
-Tương tự, **giá trị tối ưu** và **nghiệm đạt giá trị ấy** là hai loại kết quả. Với bài toán lập lịch, biết thời gian hoàn thành nhỏ nhất là 12 giờ chưa đồng nghĩa với việc đã tạo ra lịch cụ thể.
+Similarly, the **optimal value** and a **solution achieving that value** are two different kinds of results. In a scheduling problem, knowing the minimum completion time is 12 hours does not mean you have constructed the concrete schedule.
 
-## 3. Một ví dụ xuyên suốt: chọn tập con
+## 3. A Running Example: Subset Selection
 
-Có bốn vật phẩm phân biệt theo vị trí với trọng lượng **[2, 3, 5, 7]**. Mỗi vật phẩm được chọn **tối đa một lần** (mô hình 0/1); thứ tự chọn không tạo ra nghiệm mới.
+Suppose there are four positionally distinct items with weights **[2, 3, 5, 7]**. Each item can be chosen **at most once** (0/1 model); selection order does not create a new solution.
 
-Với **mục tiêu T = 10**, nghiệm hợp lệ cho bốn dạng đầu là một tập con có tổng đúng bằng 10.
+With **target T = 10**, a valid solution for the first four forms is a subset whose sum equals 10.
 
-- **Quyết định:** “Có tập con tổng bằng 10 không?” → **Có**.
-- **Tìm kiếm:** Trả một nghiệm, chẳng hạn **[2, 3, 5]**.
-- **Liệt kê:** Có đúng hai nghiệm: **[2, 3, 5]** và **[3, 7]**.
-- **Đếm:** Kết quả là **2**, không cần xuất hai tập con.
+- **Decision:** "Is there a subset summing to 10?" → **Yes**.
+- **Search:** Return one solution, such as **[2, 3, 5]**.
+- **Enumeration:** There are exactly two solutions: **[2, 3, 5]** and **[3, 7]**.
+- **Counting:** The result is **2**, without needing to output the two subsets.
 
-Với **bài toán tối ưu**, ta đặt thêm ràng buộc sức chứa **C = 10** và câu hỏi: “Chọn tập con có tổng **không vượt quá 10** sao cho tổng lớn nhất.” Giá trị tối ưu là **10**; cả **[2, 3, 5]** và **[3, 7]** đều đạt tối ưu. Nếu đề yêu cầu một nghiệm tối ưu, chỉ cần trả một trong hai; nếu đề yêu cầu mọi nghiệm tối ưu, đó lại là một yêu cầu liệt kê.
+For the **optimization problem**, we impose a capacity constraint **C = 10** and ask: "Choose a subset with sum **at most 10** to maximize the sum." The optimal value is **10**; both **[2, 3, 5]** and **[3, 7]** achieve the optimum. If the specification asks for one optimal solution, returning either suffices; if it asks for all optimal solutions, that becomes an enumeration requirement as well.
 
-**Chú ý về mô hình:** Bốn dạng đầu dùng ràng buộc **tổng = 10**. Bài toán tối ưu dùng miền khả thi **tổng ≤ 10** và mục tiêu **tổng lớn nhất**. Muốn so sánh độ khó hoặc chuyển đổi giữa các dạng, phải nói rõ ràng buộc, hàm mục tiêu và kiểu đầu ra; không chỉ dựa vào tên dạng bài toán.
+**Modeling note:** The first four forms use the constraint **sum = 10**. The optimization problem uses the feasible region **sum ≤ 10** and objective **maximum sum**. To compare difficulty or convert between forms, you must explicitly state constraints, the objective function, and the output type—not rely solely on the problem form's name.
 
-Nếu thay T bằng một giá trị không thể tạo ra, quyết định trả false, tìm kiếm báo vô nghiệm, liệt kê trả [], đếm trả 0. Với tập con rỗng được phép chọn, tổng bằng 0 luôn có ít nhất một nghiệm: **tập rỗng**.
+If T is replaced by an unattainable value, decision returns `false`, search reports no solution, enumeration returns `[]`, and counting returns `0`. If the empty subset is allowed, sum 0 always has at least one solution: the **empty set**.
 
-## 4. Cách thuật toán thay đổi theo yêu cầu
+## 4. How the Algorithm Changes with the Requirement
 
-Xét cây lựa chọn nhị phân của n vật phẩm: tại mỗi bước, **chọn** hoặc **bỏ qua** vật phẩm hiện tại. Mọi lá tương ứng với một tập con theo vị trí; có tối đa **2^n** lá.
+Consider the binary choice tree of n items: at each step, either **include** or **skip** the current item. Every leaf corresponds to a subset by position; there are at most **2^n** leaves.
 
-- **Quyết định:** Dừng ngay khi gặp nghiệm đầu tiên và trả true; nếu đã duyệt hết mà không có thì false.
-- **Tìm kiếm:** Dừng khi có nghiệm đầu tiên nhưng đồng thời lưu các lựa chọn để dựng lại nghiệm.
-- **Liệt kê:** Không dừng ở nghiệm đầu tiên; ghi nhận từng nghiệm và tiếp tục cho đến khi duyệt đủ không gian tìm kiếm.
-- **Đếm:** Không cần lưu từng nghiệm; mỗi nhánh trả số nghiệm của nó, sau đó **cộng** hai kết quả. Nếu số nghiệm lớn, sử dụng kiểu số nguyên đủ rộng.
-- **Tối ưu:** Chỉ xét phương án khả thi, so sánh giá trị hàm mục tiêu với kết quả tốt nhất đã biết và cập nhật nghiệm tương ứng.
+- **Decision:** Stop immediately upon encountering the first solution and return `true`; if the entire tree is searched without success, return `false`.
+- **Search:** Stop at the first solution while recording the choices made so the solution can be reconstructed.
+- **Enumeration:** Do not stop at the first solution; record each solution and continue until the entire search space is explored.
+- **Counting:** No need to store individual solutions; each branch returns its solution count, then **sum** the two results. If the count can be large, use a sufficiently wide integer type.
+- **Optimization:** Consider only feasible candidates, compare the objective value against the best known result, and update the corresponding solution.
 
-Các dạng này có thể cùng dùng quay lui (backtracking), quy hoạch động (dynamic programming), chia để trị, nhánh và cận hoặc kỹ thuật chuyên biệt. **Dạng bài toán quy định cần trả gì; kỹ thuật thuật toán quy định giải bằng cách nào.**
+All these forms can share backtracking, dynamic programming, divide and conquer, branch and bound, or specialized techniques. **The problem form dictates what to return; the algorithmic technique dictates how to compute it.**
 
-### Ví dụ Java 17+: năm cách trả lời trên cùng dữ liệu
+### Java 17+ Example: Five Ways to Answer on the Same Data
 
-Chương trình dưới đây dùng quay lui để bộc lộ rõ sự khác biệt về hành vi. Đây là chương trình Java độc lập, không cần thư viện ngoài JDK. Vật phẩm đều không âm; vì vậy ở bài tối ưu, một nhánh có tổng đã vượt sức chứa có thể bị cắt bỏ an toàn.
+The program below uses backtracking to clearly expose the differences in behavior. This is a standalone Java program requiring no libraries outside the JDK. All items are non-negative; therefore, in the optimization problem, any branch whose sum already exceeds capacity can be safely pruned.
 
 ~~~java
 import java.math.BigInteger;
@@ -71,24 +71,24 @@ public class ProblemFormsDemo {
     private static final int CAPACITY = 10;
 
     public static void main(String[] args) {
-        System.out.println("Quyet dinh: " + exists(0, 0));
+        System.out.println("Decision: " + exists(0, 0));
 
         List<Integer> one = new ArrayList<>();
         boolean found = findOne(0, 0, one);
-        System.out.println("Tim kiem: " + (found ? one : "khong co"));
+        System.out.println("Search: " + (found ? one : "none"));
 
         List<List<Integer>> all = new ArrayList<>();
         enumerate(0, 0, new ArrayList<>(), all);
-        System.out.println("Liet ke: " + all);
+        System.out.println("Enumeration: " + all);
 
-        System.out.println("Dem: " + count(0, 0));
+        System.out.println("Counting: " + count(0, 0));
 
         Best best = new Best();
         maximize(0, 0, new ArrayList<>(), best);
-        System.out.println("Toi uu: " + best.sum + " " + best.chosen);
+        System.out.println("Optimization: " + best.sum + " " + best.chosen);
     }
 
-    // Có ít nhất một tập con có tổng đúng TARGET?
+    // Is there at least one subset summing to exactly TARGET?
     private static boolean exists(int index, int sum) {
         if (index == ITEMS.length) {
             return sum == TARGET;
@@ -97,7 +97,7 @@ public class ProblemFormsDemo {
                 || exists(index + 1, sum);
     }
 
-    // Tìm một nghiệm, giữ các vật phẩm đã chọn trong chosen.
+    // Find one solution, keeping selected items in chosen.
     private static boolean findOne(int index, int sum, List<Integer> chosen) {
         if (index == ITEMS.length) {
             return sum == TARGET;
@@ -112,7 +112,7 @@ public class ProblemFormsDemo {
         return findOne(index + 1, sum, chosen);
     }
 
-    // Liệt kê mọi tập con có tổng đúng TARGET.
+    // Enumerate every subset summing to exactly TARGET.
     private static void enumerate(int index, int sum,
                                   List<Integer> chosen,
                                   List<List<Integer>> result) {
@@ -130,7 +130,7 @@ public class ProblemFormsDemo {
         enumerate(index + 1, sum, chosen, result);
     }
 
-    // Đếm nghiệm mà không dựng danh sách nghiệm.
+    // Count solutions without building a list of solutions.
     private static BigInteger count(int index, int sum) {
         if (index == ITEMS.length) {
             return sum == TARGET ? BigInteger.ONE : BigInteger.ZERO;
@@ -145,7 +145,7 @@ public class ProblemFormsDemo {
         List<Integer> chosen = List.of();
     }
 
-    // Tối đa hóa tổng, với điều kiện tổng <= CAPACITY.
+    // Maximize sum subject to sum <= CAPACITY.
     private static void maximize(int index, int sum,
                                  List<Integer> chosen, Best best) {
         if (sum > CAPACITY) {
@@ -169,106 +169,106 @@ public class ProblemFormsDemo {
 }
 ~~~
 
-Lưu thành **ProblemFormsDemo.java**, rồi biên dịch/chạy:
+Save as **ProblemFormsDemo.java**, then compile and run:
 
 ~~~bash
 javac ProblemFormsDemo.java
 java ProblemFormsDemo
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
-Quyet dinh: true
-Tim kiem: [2, 3, 5]
-Liet ke: [[2, 3, 5], [3, 7]]
-Dem: 2
-Toi uu: 10 [2, 3, 5]
+Decision: true
+Search: [2, 3, 5]
+Enumeration: [[2, 3, 5], [3, 7]]
+Counting: 2
+Optimization: 10 [2, 3, 5]
 ~~~
 
-**Giải thích kết quả:** Nhánh “chọn” được thử trước nhánh “bỏ”, nên tìm kiếm gặp [2, 3, 5] đầu tiên và liệt kê theo thứ tự thể hiện. Bài đếm dùng **BigInteger** để tránh giới hạn của int/long đối với số nghiệm rất lớn. Bài tối ưu chỉ cập nhật khi tìm thấy tổng **lớn hơn** giá trị đang giữ, vì vậy khi có nhiều nghiệm cùng tối ưu, nó giữ nghiệm tối ưu đầu tiên gặp được.
+**Output explanation:** The "include" branch is tried before the "skip" branch, so search encounters `[2, 3, 5]` first and enumeration lists solutions in traversal order. Counting uses **BigInteger** to avoid `int`/`long` overflow for very large solution counts. Optimization updates only when it finds a sum **strictly greater** than the current best, so when multiple solutions tie for optimal, it keeps the first optimal solution encountered.
 
-Đây là ví dụ quy mô nhỏ nhằm làm rõ dạng đầu ra. Không nên dùng thuật toán vét cạn này cho n lớn mà không phân tích giới hạn dữ liệu. Với vật phẩm âm, việc cắt nhánh ngay khi tổng tạm thời vượt CAPACITY không còn đúng vì các vật phẩm âm về sau có thể kéo tổng xuống.
+This is a small-scale example meant to highlight output forms. Do not use this brute-force algorithm for large `n` without analyzing data limits. With negative items, pruning immediately when the running sum exceeds `CAPACITY` is no longer valid because later negative items can bring the sum back down.
 
-## 5. Độ phức tạp: không chỉ đếm số phép kiểm tra
+## 5. Complexity: More Than Counting Checks
 
-Với n vật phẩm, thuật toán quay lui cơ bản xét O(2^n) nút/lá trong trường hợp xấu nhất, dùng O(n) ngăn xếp đệ quy. Dạng quyết định và tìm kiếm **có thể dừng sớm**, nhưng trường hợp xấu nhất vẫn phải xét rất nhiều tập con. Bài đếm trong ví dụ cũng duyệt cây, nhưng không cần lưu các nghiệm đã tìm thấy.
+For n items, basic backtracking examines O(2^n) nodes/leaves in the worst case, using O(n) recursion stack space. Decision and search **can stop early**, but in the worst case they still inspect many subsets. The counting example also traverses the tree, though without storing found solutions.
 
-Nếu có **k nghiệm**, riêng việc in/liệt kê k nghiệm có độ dài tối đa n đã có thể tốn **Ω(k·n)** ký hiệu đầu ra. Khi k tăng theo hàm mũ của n, không thể đòi thuật toán in toàn bộ nghiệm chạy trong thời gian đa thức theo n mà bỏ qua kích thước đầu ra. Đối với liệt kê, vì vậy cần quan tâm cả **tổng thời gian**, **thời gian trước nghiệm đầu tiên**, **độ trễ giữa các nghiệm** và **bộ nhớ**.
+If there are **k solutions**, merely printing/enumerating k solutions of length up to n can take **Ω(k·n)** output symbols. When k grows exponentially in n, you cannot expect an algorithm that outputs all solutions to run in polynomial time in n while ignoring output size. For enumeration, you must therefore care about **total time**, **time to first solution**, **delay between solutions**, and **memory**.
 
-Đếm chỉ xuất một con số, nhưng **đầu ra ngắn không đảm bảo cách tính dễ**: xác định tổng số cấu hình có thể khó hơn nhiều so với kiểm tra một cấu hình. Với nhiều quan hệ nghiệm có thể xác minh trong thời gian đa thức, lý thuyết độ phức tạp nghiên cứu bài đếm qua lớp **#P**. Không phải mọi bài đếm đều khó như nhau, và không nên đồng nhất #P với NP chỉ vì cả hai cùng liên quan đến nghiệm.
+Counting outputs only a single number, yet **a short output does not guarantee easy computation**: determining the total number of configurations can be much harder than verifying one configuration. For many solution relations verifiable in polynomial time, complexity theory studies counting via the class **#P**. Not all counting problems are equally hard, and #P should not be conflated with NP just because both involve solutions.
 
-### Khi quy hoạch động thay thế quay lui
+### When Dynamic Programming Replaces Backtracking
 
-Với bài tập con **0/1 có trọng lượng nguyên không âm** và mục tiêu/sức chứa T vừa phải, có thể dùng trạng thái theo tổng:
+For the **0/1 subset problem with non-negative integer weights** and a moderate target/capacity T, we can index states by sum:
 
-- **Quyết định:** reachable[s] cho biết có tạo được tổng s không. Khởi tạo reachable[0] = true; với từng vật phẩm w, cập nhật các s từ T xuống w bằng **reachable[s] = reachable[s] OR reachable[s-w]**. Kết quả là reachable[T].
-- **Tìm kiếm:** Bổ sung thông tin truy vết hoặc giữ bảng theo số vật phẩm và tổng để khôi phục một tập con tạo ra T; một giá trị true đơn lẻ không cho biết chọn vật phẩm nào.
-- **Đếm:** ways[s] là số cách chọn theo vị trí để được tổng s. Khởi tạo ways[0] = 1, các vị trí khác bằng 0; lần lượt xử lý mỗi vật phẩm w theo s giảm dần và cập nhật **ways[s] = ways[s] + ways[s-w]**. Nên dùng BigInteger nếu số cách có thể vượt giới hạn số nguyên.
-- **Tối ưu:** Với sức chứa C, sau khi đánh dấu các tổng khả đạt từ 0 đến C, tìm **s lớn nhất** sao cho reachable[s] là true. Truy vết thêm để lấy tập con; cách này chỉ tương ứng với mục tiêu **tối đa hóa tổng trọng lượng không vượt C**, không tự động giải mọi bài toán tối ưu.
-- **Liệt kê:** Bảng reachable chỉ ghi nhận khả năng tồn tại. Muốn xuất **mọi** nghiệm cần truy ngược qua tất cả lựa chọn hợp lệ hoặc dùng một thuật toán liệt kê khác, chứ không thể chỉ giữ một đường truy vết.
+- **Decision:** `reachable[s]` indicates whether sum s can be formed. Initialize `reachable[0] = true`; for each item w, update s from T down to w with **`reachable[s] = reachable[s] OR reachable[s-w]`**. The answer is `reachable[T]`.
+- **Search:** Add parent/backtracking pointers or keep a table indexed by item count and sum to reconstruct a subset producing T; a standalone `true` value does not tell which items were chosen.
+- **Counting:** `ways[s]` is the number of positional selections yielding sum s. Initialize `ways[0] = 1` and all other entries to `0`; process each item w in decreasing s order and update **`ways[s] = ways[s] + ways[s-w]`**. Use `BigInteger` if the count can exceed integer limits.
+- **Optimization:** With capacity C, after marking all reachable sums from 0 to C, find the **largest s** such that `reachable[s]` is `true`. Backtrack to recover the subset; this specifically matches the objective of **maximizing total weight not exceeding C**, and does not automatically solve arbitrary optimization problems.
+- **Enumeration:** The `reachable` table only records existence. Outputting **all** solutions requires backtracking over all valid choices or using another enumeration algorithm, rather than keeping only a single reconstruction path.
 
-Cập nhật **s giảm dần** là điều kiện quan trọng của DP 0/1 dùng mảng một chiều: nếu duyệt tăng, một vật phẩm có thể vô tình được dùng nhiều lần trong cùng lượt. Với n vật phẩm và các tổng 0..T, DP quyết định có khoảng **O(nT)** phép cập nhật và **O(T)** ô nhớ; DP đếm còn chịu chi phí số học trên các số nguyên lớn. Vì T được mã hóa bằng số bit, O(nT) thường là **giả đa thức (pseudo-polynomial)**, không đồng nghĩa đa thức theo độ dài đầu vào nhị phân.
+Updating **s in decreasing order** is a critical condition in 1D 0/1 DP: iterating upward could accidentally reuse the same item multiple times in one pass. With n items and sums 0..T, decision DP performs roughly **O(nT)** updates using **O(T)** memory; counting DP also incurs big-integer arithmetic costs. Because T is encoded in bits, O(nT) is typically **pseudo-polynomial**, not polynomial in the binary input length.
 
-## 6. Những phép chuyển đổi cần hiểu đúng
+## 6. Reductions to Understand Correctly
 
-### Từ nghiệm sang quyết định
+### From Solution to Decision
 
-Nếu đã có một nghiệm và kiểm tra được tính hợp lệ của nó, ta chứng minh câu trả lời quyết định là **Có**. Thuật toán tìm kiếm trả “không có nghiệm” một cách chính xác cũng giải được bài quyết định. Thuật toán liệt kê đầy đủ trả danh sách rỗng hay không rỗng cũng quyết định được; bộ đếm chính xác trả **0 hay lớn hơn 0** cũng vậy.
+If we already have a solution and can verify its validity, we have proven the decision answer is **Yes**. A search algorithm that accurately reports "no solution" also solves the decision problem. A complete enumeration algorithm returning an empty or non-empty list decides it as well; an exact counter returning **0 vs. greater than 0** does too.
 
-Tuy nhiên, khả năng **kiểm tra** một nghiệm cho trước không tự suy ra khả năng **tìm** nghiệm trong thời gian tương tự. Cũng không nên mặc định một chương trình trả true/false tùy ý đủ để dựng ra chứng cứ: việc chuyển **quyết định → tìm kiếm** cần cấu trúc bổ sung, chẳng hạn khả năng cố định một phần nghiệm rồi hỏi tiếp bài toán quyết định tương ứng (self-reduction).
+However, the ability to **verify** a given solution does not automatically imply the ability to **find** a solution in similar time. Nor should an arbitrary `true`/`false` oracle be assumed sufficient to construct a witness: converting **decision → search** requires extra structure, such as the ability to fix part of a solution and repeatedly query the corresponding decision problem (self-reduction).
 
-### Từ tối ưu sang quyết định và ngược lại
+### From Optimization to Decision and Back
 
-Giả sử mục tiêu cần **tối đa hóa f(x, y)** trên các nghiệm hợp lệ. Với một ngưỡng t, ta đặt bài quyết định:
+Suppose the goal is to **maximize f(x, y)** over valid solutions. Given a threshold t, we pose the decision problem:
 
-**“Có nghiệm hợp lệ y nào mà f(x, y) ≥ t không?”**
+**"Does there exist a valid solution y with f(x, y) ≥ t?"**
 
-Nếu biết giá trị tối ưu f*, câu trả lời là **Có khi và chỉ khi f* ≥ t**, miễn là miền khả thi không rỗng. Ngược lại, nếu hàm mục tiêu là số nguyên trong một khoảng hữu hạn đã biết và giải được chính xác các câu hỏi ngưỡng, ta có thể **tìm giá trị tối ưu bằng tìm kiếm nhị phân trên ngưỡng**; muốn lấy nghiệm tối ưu cụ thể vẫn cần cách dựng/truy vết nghiệm. Với tối thiểu hóa, đổi chiều ngưỡng thành **f(x, y) ≤ t**.
+If the optimal value f* is known, the answer is **Yes if and only if f* ≥ t**, provided the feasible region is non-empty. Conversely, if the objective is an integer within a known finite range and threshold queries can be answered accurately, we can **find the optimal value via binary search on the threshold**; recovering an actual optimal solution still requires reconstruction/backtracking. For minimization, flip the threshold direction to **f(x, y) ≤ t**.
 
-Phải phân biệt câu hỏi ngưỡng **“giá trị ít nhất t”** với câu hỏi chính xác **“giá trị bằng t”**. Điều kiện bằng t **không nhất thiết đơn điệu** theo t; vì vậy không thể tùy tiện tìm kiếm nhị phân trên các câu trả lời “có tổng đúng bằng t hay không”.
+You must distinguish the threshold question **"value at least t"** from the exact question **"value equal to t"**. The equality condition **is not necessarily monotonic** in t; thus you cannot blindly binary search on answers to "is there a sum equal to exactly t?".
 
-### Liệt kê, đếm và tối ưu không hoán đổi máy móc
+### Enumeration, Counting, and Optimization Are Not Mechanically Interchangeable
 
-- Liệt kê đầy đủ cho phép đếm bằng số phần tử và tính tối ưu bằng cách so sánh mục tiêu, nhưng có thể phải tạo lượng đầu ra khổng lồ.
-- Biết **số lượng nghiệm** không cho biết chúng là những nghiệm nào hoặc nghiệm nào tối ưu.
-- Biết **một nghiệm tối ưu** không cho biết có bao nhiêu nghiệm tối ưu hay liệt kê được tất cả chúng.
-- Cùng một đề bài thực tế, thay đổi định nghĩa “nghiệm” hoặc “phương án phân biệt” làm thay đổi kết quả đếm và liệt kê.
+- Full enumeration allows counting by list size and optimization by comparing objectives, but may generate enormous output.
+- Knowing the **number of solutions** does not tell what those solutions are or which is optimal.
+- Knowing **one optimal solution** does not tell how many optimal solutions exist or enumerate all of them.
+- For the same real-world problem statement, changing the definition of a "solution" or "distinct candidates" changes both counting and enumeration results.
 
-Những mối liên hệ này giúp thiết kế thuật toán và phép giảm bài toán, nhưng **không chứng minh rằng năm dạng luôn có cùng độ khó tính toán**.
+These relationships aid algorithm design and problem reductions, but **do not prove that the five forms always share the same computational difficulty**.
 
-## 7. Nhận diện dạng bài và tránh sai lầm
+## 7. Identifying the Problem Form and Avoiding Mistakes
 
-Khi đọc đề, trước tiên xác định **dữ liệu vào**, **điều kiện của nghiệm**, **đầu ra chính xác cần trả**, **cách xử lý vô nghiệm** và **giới hạn n, T, C**. Sau đó mới chọn cấu trúc dữ liệu và thuật toán.
+When reading a problem, first identify the **input data**, **solution constraints**, **exact required output**, **no-solution handling**, and **bounds on n, T, C**. Only then choose data structures and algorithms.
 
-| Dấu hiệu trong đề | Dạng thường gặp | Điều phải làm rõ |
+| Cues in the Problem | Common Form | What Must Be Clarified |
 | --- | --- | --- |
-| “Có thể...?”, “tồn tại...?” | Quyết định | Chỉ cần true/false, có cần chứng minh/chứng cứ không? |
-| “Tìm một cách...”, “đưa ra một đường đi...” | Tìm kiếm | Chấp nhận nghiệm bất kỳ hay có ràng buộc thêm? |
-| “Tìm tất cả...”, “in mọi cấu hình...” | Liệt kê | Nghiệm phân biệt thế nào, có thứ tự xuất không? |
-| “Có bao nhiêu cách...?” | Đếm | Đếm chính xác, lấy modulo hay chỉ ước lượng? |
-| “Ngắn nhất”, “rẻ nhất”, “lớn nhất” | Tối ưu | Hàm mục tiêu, miền khả thi, trả giá trị hay cả phương án? |
+| "Is it possible...?", "does there exist...?" | Decision | Is `true`/`false` alone enough, or is a proof/witness needed? |
+| "Find a way...", "output a path..." | Search | Is any valid solution accepted or are there extra constraints? |
+| "Find all...", "print every configuration..." | Enumeration | How are solutions distinguished, and is output order specified? |
+| "How many ways...?" | Counting | Exact count, modulo a number, or just an estimate? |
+| "Shortest", "cheapest", "largest" | Optimization | Objective function, feasible region, return value only or also the solution? |
 
-Các lỗi phổ biến:
+Common mistakes:
 
-1. **Trả một nghiệm khi đề yêu cầu tất cả.** Tìm được nghiệm đầu tiên không đủ cho liệt kê và đếm.
-2. **Đếm trùng do không xác định đồng nhất nghiệm.** Chọn vật phẩm theo vị trí khác chọn theo giá trị; hoán vị khác tổ hợp. Cần thống nhất cách biểu diễn.
-3. **Nhầm tối ưu với tìm kiếm bất kỳ.** Một phương án hợp lệ chưa chắc tốt nhất; muốn khẳng định tối ưu phải có thuật toán hoặc chứng minh hỗ trợ.
-4. **Quên trường hợp vô nghiệm và tập rỗng.** Với bài tập con, tập rỗng có tổng 0. Tối ưu trên miền rỗng không được tự động gán giá trị 0 nếu đặc tả không cho phép.
-5. **Tràn số khi đếm.** Số nghiệm có thể tới 2^n; nếu đề cần kết quả chính xác, chọn kiểu số phù hợp. Nếu đề yêu cầu modulo m, phải nói rõ kết quả chỉ là số dư.
-6. **Dùng cắt nhánh hoặc DP ngoài điều kiện áp dụng.** Cắt tổng > T chỉ an toàn khi các số tiếp theo không âm; DP theo tổng cần xem xét miền số và giới hạn giá trị.
-7. **Nhầm giả đa thức với đa thức.** Sức chứa cực lớn có thể làm DP O(nC) không khả thi dù n nhỏ.
-8. **Cho rằng bài đếm rẻ vì chỉ xuất một số.** Số ký tự đầu ra và công sức tính toán là hai khái niệm khác nhau.
+1. **Returning one solution when all are requested.** Finding the first solution is insufficient for enumeration and counting.
+2. **Double counting due to undefined solution identity.** Selecting items by position differs from selecting by value; permutations differ from combinations. Agree on the representation.
+3. **Confusing optimization with arbitrary search.** One valid candidate is not necessarily the best; claiming optimality requires a supporting algorithm or proof.
+4. **Forgetting no-solution and empty-set cases.** In subset problems, the empty set has sum 0. Optimization over an empty feasible region must not default to 0 unless the specification permits it.
+5. **Integer overflow when counting.** Solution counts can reach `2^n`; if exact results are required, pick an appropriate integer type. If modulo m is requested, state clearly that the output is only the remainder.
+6. **Applying pruning or DP outside valid conditions.** Pruning when `sum > T` is safe only when subsequent numbers are non-negative; sum-based DP must check value domains and limits.
+7. **Confusing pseudo-polynomial with polynomial.** Huge capacities can make `O(nC)` DP infeasible even when n is small.
+8. **Assuming counting is cheap because it outputs one number.** Output character count and computational effort are two different concepts.
 
-## 8. Tự kiểm tra hiểu bài
+## 8. Self-Check
 
-**Câu 1.** Một đề yêu cầu “hãy cho biết có thể chia tập công việc thành hai nhóm có tổng thời gian bằng nhau hay không”. Đây là dạng gì?  
-**Đáp án:** Quyết định; nếu đề yêu cầu nêu cách chia khi có thể, thêm yêu cầu tìm kiếm.
+**Question 1.** A problem asks "determine whether a set of tasks can be partitioned into two groups with equal total time." Which form is this?  
+**Answer:** Decision; if it also asks to output the partition when possible, a search requirement is added.
 
-**Câu 2.** Một đề yêu cầu “in tất cả đường đi đơn từ đỉnh s đến t”. Có thể dừng ngay khi tìm thấy đường đi đầu tiên không?  
-**Đáp án:** Không. Đây là liệt kê; cần phát sinh đủ các đường đi đơn, và số đường đi có thể rất lớn.
+**Question 2.** A problem asks to "print all simple paths from vertex s to t." Can you stop immediately upon finding the first path?  
+**Answer:** No. This is enumeration; all simple paths must be generated, and the number of paths can be very large.
 
-**Câu 3.** Với [2, 3, 5, 7], nếu chỉ hỏi “có bao nhiêu tập con tổng 10?”, đầu ra là gì?  
-**Đáp án:** Số **2**. In ra hai tập con là giải thêm bài liệt kê, không phải đầu ra bắt buộc của bài đếm.
+**Question 3.** With `[2, 3, 5, 7]`, if asked only "how many subsets sum to 10?", what is the output?  
+**Answer:** The number **2**. Printing the two subsets solves an extra enumeration task, not the required output of the counting problem.
 
-**Ghi nhớ:** Hãy viết rõ một câu về **đầu ra cần có** trước khi lập trình. Câu hỏi đầu ra quyết định bạn đang giải bài quyết định, tìm kiếm, liệt kê, đếm hay tối ưu; sau đó mới đến việc lựa chọn quay lui, quy hoạch động hoặc kỹ thuật khác.
+**Key Takeaway:** Write one clear sentence defining the **required output** before coding. The output question determines whether you are solving a decision, search, enumeration, counting, or optimization problem; only then comes selecting backtracking, dynamic programming, or another technique.

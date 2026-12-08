@@ -1,132 +1,132 @@
-# Các giả định về phương thức idempotent (Idempotent method assumptions)
+# Idempotent method assumptions
 
-Một API dùng PUT hoặc DELETE vẫn có thể hoàn tiền hai lần, cấp quyền lặp hoặc làm mất cập nhật của người khác nếu ứng dụng chỉ dựa vào tên method. Ngược lại, một thao tác dùng POST có thể được thiết kế để nhận retry an toàn khi server nhận diện được đúng một ý định nghiệp vụ.
+An API using PUT or DELETE can still refund twice, grant entitlements repeatedly, or lose another user's update if the application relies solely on the method name. Conversely, an operation using POST can be designed to receive retries safely when the server accurately identifies a single business intent.
 
-Bài học thuộc chương **HTTP Method Semantics** trong bảo mật logic nghiệp vụ. Trọng tâm là phân biệt ngữ nghĩa HTTP với cơ chế thực thi, nhận ra những giả định dễ gây lạm dụng và thiết kế kiểm soát phù hợp cho state machine, transaction, quyền đối tượng và idempotency.
+This lesson belongs to the **HTTP Method Semantics** chapter in business logic security. The focus is distinguishing HTTP semantics from execution mechanisms, recognizing assumptions prone to abuse, and designing appropriate controls for state machines, transactions, object permissions, and idempotency.
 
-Các tình huống, mô hình dữ liệu và mã giả dưới đây là phân tích thiết kế cho ứng dụng minh họa; chúng không phải hành vi tự động mà framework hoặc mạng cung cấp.
+The scenarios, data models, and pseudocode below are design analyses for an illustrative application; they are not automatic behaviors provided by a framework or network.
 
-## 1. Idempotent mô tả điều gì?
+## 1. What does idempotent describe?
 
-Idempotent mô tả tác dụng được yêu cầu giữ nguyên khi lặp. PUT, DELETE và các method safe thuộc nhóm này; response có thể khác. [RFC 9110, mục 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2).
+Idempotent describes that the requested effect remains the same upon repetition. PUT, DELETE, and safe methods belong to this group; responses may differ. [RFC 9110, Section 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2).
 
-Một mô hình tư duy:
+A mental model:
 
 ```text
 apply(apply(S, R), R) ≈ apply(S, R)
 ```
 
-Ở đây, phép tương đương xét phần trạng thái và tác dụng có ý nghĩa đối với yêu cầu R. Mô hình không nói rằng handler chỉ chạy một lần hoặc mọi byte của response phải giống nhau.
+Here, equivalence considers the state and meaningful effects for request R. The model does not say the handler only runs once or that every byte of the response must be identical.
 
-Nó cũng không chứng minh kết quả khi xen thêm một lệnh độc lập khác giữa hai lần R. Thứ tự và dữ liệu cũ là vấn đề cần bảo vệ riêng.
+It also does not prove the outcome when another independent command is interleaved between two invocations of R. Ordering and stale data are issues requiring separate protection.
 
-### 1.1. Một bảng định hướng ngắn
+### 1.1. A brief orientation table
 
-| Method | Safe theo ngữ nghĩa chuẩn? | Idempotent theo ngữ nghĩa chuẩn? |
+| Method | Safe under standard semantics? | Idempotent under standard semantics? |
 |---|---|---|
-| GET, HEAD, OPTIONS | Có | Có |
-| PUT, DELETE | Không | Có |
-| POST | Không | Không có bảo đảm chung |
+| GET, HEAD, OPTIONS | Yes | Yes |
+| PUT, DELETE | No | Yes |
+| POST | No | No general guarantee |
 
-Bảng dựa trên [RFC 9110, các thuộc tính method](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2).
+Table based on [RFC 9110, Method Properties](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2).
 
-PATCH không mặc nhiên safe hoặc idempotent; một request PATCH cụ thể có thể được thiết kế idempotent. [RFC 5789, mục 2](https://www.rfc-editor.org/rfc/rfc5789.html#section-2).
+PATCH is neither inherently safe nor idempotent; a specific PATCH request can be designed to be idempotent. [RFC 5789, Section 2](https://www.rfc-editor.org/rfc/rfc5789.html#section-2).
 
-### 1.2. Tác dụng nghiệp vụ và dấu vết request
+### 1.2. Business effects and request traces
 
-Mỗi request idempotent vẫn có thể có log hoặc revision riêng. [RFC 9110, mục 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2).
+Each idempotent request can still have its own log or revision. [RFC 9110, Section 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2).
 
-Trong thiết kế ứng dụng, cần phân biệt:
+In application design, distinguish:
 
 ```text
-đã nhận request lần 2
-    khác với
-đã hủy lần thứ 2 hoặc đã chấp nhận thêm một khoản hoàn tiền
+received the request a 2nd time
+    differs from
+cancelled a 2nd time or accepted another refund
 ```
 
-Có thể có hai access log cho hai lần truyền. Nhưng nếu yêu cầu chỉ có ý nghĩa hủy một đặt chỗ, ứng dụng cần kiểm soát để retry không trở thành một lần hoàn tiền độc lập khác.
+There can be two access logs for two transmissions. However, if the request only intends to cancel a reservation, the application needs controls so a retry does not become another independent refund.
 
-Một timestamp hoặc bộ đếm cũng cần được phân loại theo ý nghĩa. Nếu nó chỉ phục vụ quan sát, cách xử lý khác với trường làm kéo dài quyền, phát sinh phí hoặc đặt lại hạn phê duyệt.
+A timestamp or counter also needs to be classified by meaning. If it is only for observability, handling differs from a field that extends entitlements, incurs fees, or resets an approval deadline.
 
-## 2. Những giả định dễ gây sai
+## 2. Error-prone assumptions
 
-| Giả định | Vì sao không đủ | Điều phải thiết kế thêm |
+| Assumption | Why it is insufficient | What must be designed in addition |
 |---|---|---|
-| Dùng PUT là server tự khử trùng lặp | Method không tạo kho nhận diện lệnh hoặc ràng buộc dữ liệu | Handler và persistence phải giữ đúng tác dụng |
-| DELETE lặp bao nhiêu cũng không có tác dụng mới | Mã hủy có thể phát hoàn tiền hoặc trả tồn kho mỗi lần | Chỉ tạo tác dụng từ một chuyển trạng thái hợp lệ |
-| Idempotent nghĩa là response giống hệt | Trạng thái, quyền và dữ liệu quan sát có thể thay đổi | Hợp đồng phản hồi và replay rõ ràng |
-| POST luôn không thể retry an toàn | API có thể định nghĩa định danh lệnh và dedup bền vững | Client cần biết đúng hợp đồng |
-| Có Idempotency-Key là đủ | Header không tự lưu kết quả hoặc xử lý cạnh tranh | Scope, fingerprint, transaction và vòng đời key |
-| Cùng body là cùng ý định | Target, tenant, precondition hoặc lần thực thi có thể khác | Liên kết đầy đủ ngữ cảnh nghiệp vụ |
-| Không nhận response nghĩa là chưa chạy | Có thể server đã commit rồi kết nối đứt | Đối soát hoặc replay đúng lệnh |
-| Tính idempotent ngăn ghi đè dữ liệu mới | Retry có thể mang một representation cũ | Version hoặc điều kiện ghi phù hợp |
-| Khử trùng lặp thay cho phân quyền | Key không phải credential | Kiểm tra quyền của lệnh mới và quyền đọc kết quả |
-| Outbox bảo đảm bên ngoài chỉ chạy một lần | Event có thể được giao lại | Định danh execution và khử trùng lặp phía nhận |
+| Using PUT means the server automatically deduplicates | The method does not create a command recognition store or data constraints | Handlers and persistence must preserve the intended effect |
+| Repeating DELETE never has new effects | Cancellation code might issue a refund or return inventory each time | Only produce effects from a single valid state transition |
+| Idempotent means identical responses | State, permissions, and observability data may change | Clear response and replay contract |
+| POST can never be retried safely | An API can define command identity and durable deduplication | Clients must know the exact contract |
+| Having an Idempotency-Key is enough | The header does not automatically store results or handle contention | Key scope, fingerprint, transaction, and lifecycle |
+| Same body means same intent | Target, tenant, precondition, or execution attempt may differ | Bind full business context |
+| No response received means it didn't run | The server may have committed before the connection dropped | Reconcile or replay the right command |
+| Idempotency prevents overwriting newer data | A retry may carry a stale representation | Appropriate versioning or conditional writes |
+| Deduplication replaces authorization | A key is not a credential | Check permissions for new commands and permission to read results |
+| Outbox guarantees external execution runs only once | Events can be redelivered | Execution identity and receiver-side deduplication |
 
-Các cơ chế cần phối hợp theo phạm vi thực tế. Một khóa trong bộ nhớ của một instance không tự bảo vệ những instance khác hoặc kết quả sau restart.
+Mechanisms must coordinate at the actual scope. An in-memory lock on a single instance does not protect other instances or state across restarts.
 
-## 3. Safe, idempotent và quyền nghiệp vụ là các chiều khác nhau
+## 3. Safe, idempotent, and business permissions are different dimensions
 
-Safe nghĩa là client không yêu cầu đổi trạng thái. [RFC 9110, mục 9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1).
+Safe means the client does not request a state change. [RFC 9110, Section 9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1).
 
-Trong API minh họa, các URL sau có vấn đề nếu chúng thực sự thực hiện hành động như tên gọi:
+In the illustrative API, the following URLs are problematic if they actually perform the actions suggested by their names:
 
 ```http
 GET /purchase-requests/PR-410/approve
 GET /reservations/RES-410/cancel
 ```
 
-Một crawler, công cụ xem trước liên kết hoặc cơ chế tải trước có thể truy cập đường dẫn mà không có ý định phê duyệt hoặc hủy của người dùng.
+A crawler, link preview tool, or prefetch mechanism can access the path without the user's intent to approve or cancel.
 
-Nên thể hiện hành động bằng hợp đồng phù hợp và thực thi quyền ở handler. Đổi GET thành POST hoặc DELETE mới chỉ sửa cách biểu đạt; nó chưa tự tạo thẩm quyền, transaction hoặc chống xử lý trùng.
+Actions should be expressed with an appropriate contract and permissions enforced in the handler. Changing GET to POST or DELETE only fixes how it is expressed; it does not automatically provide authority, transactions, or duplicate-processing protection.
 
-### 3.1. Một thao tác có thể thay đổi dữ liệu nhưng lặp không tăng tác dụng
+### 3.1. An operation can modify data while repetition does not amplify the effect
 
-Ví dụ, yêu cầu xóa một liên kết đặt chỗ đang hoạt động có thể làm tài nguyên không còn tồn tại tại URI đó. Đó là thay đổi được yêu cầu, không phải một thao tác đọc.
+For example, a request to delete an active reservation binding can cause the resource to no longer exist at that URI. That is a requested change, not a read operation.
 
-Lặp yêu cầu không nên được dùng làm cơ hội tạo thêm các khoản hoàn tiền cho cùng một lần hủy. Tuy nhiên, server vẫn có thể ghi nhận từng lần gọi để quan sát theo chính sách.
+Repeating the request must not be used as an opportunity to create additional refunds for the same cancellation. However, the server may still record each call for observability per policy.
 
-### 3.2. Hợp đồng sai không được sửa bằng nhãn method
+### 3.2. A wrong contract is not fixed by a method label
 
-Nếu handler dùng PUT nhưng thực tế cộng thêm một khoản tiền vào mỗi lần gọi, cần sửa thiết kế hoặc chọn hợp đồng thể hiện đúng ý định.
+If a handler uses PUT yet actually adds an amount on every call, fix the design or choose a contract that accurately expresses intent.
 
-Ngược lại, nếu body có trạng thái APPROVED do client tự khai, tính lặp của việc ghi cùng trạng thái không chứng minh người gọi được phép phê duyệt.
+Conversely, if the body contains an `APPROVED` state declared by the client, the repeatability of writing the same state does not prove the caller is allowed to approve.
 
-Một hành động trái quyền chỉ chạy một lần vẫn là trái quyền. Mục tiêu là đúng quyền, đúng quy trình và đúng số lần tác dụng, không chỉ một trong ba điều đó.
+An unauthorized action executed only once is still unauthorized. The goal is right permissions, right workflow, and right effect count—not just one of the three.
 
-## 4. PUT, PATCH và cập nhật cũ
+## 4. PUT, PATCH, and stale updates
 
-### 4.1. Đặt giá trị khác với cộng thêm
+### 4.1. Setting a value differs from incrementing
 
-Xét hai ý định trong một API giả định:
-
-```text
-Đặt số lượng của dòng L thành 3
-
-Cộng thêm 3 vào số lượng của dòng L
-```
-
-Lặp ý định thứ nhất có thể giữ giá trị 3. Lặp ý định thứ hai có thể lần lượt tạo 3, 6, 9 nếu không có cơ chế nhận diện lệnh.
-
-Điều cần kiểm tra là handler thực sự làm gì. Không suy từ body có cùng con số hoặc tên endpoint rằng hai ý định này có cùng tính chất.
-
-Với PATCH, định dạng và thao tác quyết định cách thay đổi; các rủi ro va chạm cần được xét theo hợp đồng cụ thể. [RFC 5789, mục 2](https://www.rfc-editor.org/rfc/rfc5789.html#section-2).
-
-### 4.2. Retry cũ có thể ghi đè cập nhật mới
-
-Ví dụ:
+Consider two intents in a hypothetical API:
 
 ```text
-A gửi nội dung "địa chỉ X", server đã lưu nhưng mất phản hồi.
-B cập nhật thành "địa chỉ Y".
-A retry representation cũ "địa chỉ X".
+Set line L's quantity to 3
+
+Add 3 to line L's quantity
 ```
 
-Việc một lệnh đặt giá trị có thể lặp không có nghĩa nó biết rằng Y cần được giữ. Đây là vấn đề xung đột và ý định dựa trên dữ liệu cũ.
+Repeating the first intent can maintain the value 3. Repeating the second intent can successively produce 3, 6, 9 without a command-recognition mechanism.
 
-If-Match kết hợp ETag giúp hạn chế ghi đè representation đã đổi. [RFC 9110, mục 13.1.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1).
+What must be verified is what the handler actually does. Do not infer from bodies having the same number or endpoint names that two intents share the same property.
 
-Ví dụ hợp đồng:
+For PATCH, the format and operations determine how changes apply; collision risks must be evaluated per the specific contract. [RFC 5789, Section 2](https://www.rfc-editor.org/rfc/rfc5789.html#section-2).
+
+### 4.2. A stale retry can overwrite a newer update
+
+Example:
+
+```text
+A sends content "address X", server saves it but response is lost.
+B updates it to "address Y".
+A retries the stale representation "address X".
+```
+
+That a set-value command is repeatable does not mean it knows Y should be preserved. This is a conflict and stale-data intent issue.
+
+`If-Match` combined with an ETag helps limit overwriting a representation that has already changed. [RFC 9110, Section 13.1.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1).
+
+Contract example:
 
 ```http
 PUT /purchase-requests/PR-410/draft-content
@@ -134,181 +134,181 @@ If-Match: "draft-v17"
 Content-Type: application/json
 
 {
-  "purpose": "Thiết bị cho nhóm triển khai",
+  "purpose": "Equipment for deployment team",
   "lines": [
     { "productId": "PRD-10", "quantity": 2 }
   ]
 }
 ```
 
-ETag ở đây là giá trị minh họa được server liên kết với representation thích hợp. Nó không phải role, ownership hoặc bằng chứng được phép sửa.
+The ETag here is an illustrative value associated by the server with the appropriate representation. It is not a role, ownership, or proof of permission to edit.
 
-### 4.3. Precondition không phải idempotency key
+### 4.3. A precondition is not an idempotency key
 
-| Cơ chế | Câu hỏi chính |
+| Mechanism | Primary question |
 |---|---|
-| Điều kiện version hoặc representation | Dữ liệu hiện tại còn khớp nền mà lệnh dựa vào không? |
-| Idempotency của command | Đây có phải bản gửi lại của cùng một ý định đã được xử lý không? |
-| Ràng buộc nghiệp vụ | Kết quả này có được phép xuất hiện thêm lần nữa không? |
+| Version or representation condition | Does the current data still match the baseline the command relied on? |
+| Command idempotency | Is this a retransmission of the same intent already processed? |
+| Business constraint | Is this outcome allowed to occur another time? |
 
-Một retry có thể nhận lỗi điều kiện sau lần đầu đã làm version thay đổi, mà không tạo thêm tác dụng. Điều đó không tự chứng minh endpoint đã mất tính lặp của tác dụng.
+A retry may receive a precondition error after the first attempt changed the version, without creating additional effects. That does not by itself prove the endpoint lost repeatability of effect.
 
-Không tự thay If-Match hoặc expectedVersion bằng giá trị mới nhất rồi gửi lại một quyết định nhạy cảm. Nếu nội dung đã đổi, người dùng có thể cần xem và xác nhận lại.
+Do not automatically replace `If-Match` or `expectedVersion` with the latest value and resubmit a sensitive decision. If the content has changed, the user may need to review and reconfirm.
 
-## 5. DELETE: trạng thái cuối đúng nhưng tác dụng có thể lặp
+## 5. DELETE: right final state but effects may repeat
 
-API minh họa dùng:
+The illustrative API uses:
 
 ```http
 DELETE /reservations/RES-410
 ```
 
-để loại bỏ một đặt chỗ đang hoạt động. Hệ thống vẫn có thể giữ bản ghi lịch sử nội bộ, trạng thái hủy và căn cứ hoàn tiền theo mô hình dữ liệu.
+to remove an active reservation. The system may still retain internal history records, cancellation status, and refund basis according to the data model.
 
-Một cách triển khai nguy hiểm:
+A dangerous implementation:
 
 ```java
-// Mã giả: mỗi lần gọi có thể tạo một khoản hoàn tiền mới.
+// Pseudocode: each call can create a new refund.
 Reservation reservation = repository.find(id);
 reservation.setState(CANCELLED);
 refunds.createNewRefund(reservation.capturedAmount());
 repository.save(reservation);
 ```
 
-Sau hai request, reservation vẫn là CANCELLED nhưng có hai khoản hoàn tiền. Chỉ kiểm tra trạng thái cuối không phát hiện đủ tác dụng nghiệp vụ.
+After two requests, the reservation remains CANCELLED, yet there are two refunds. Checking only the final state fails to detect all business effects.
 
-### 5.1. Gắn hoàn tiền với một chuyển trạng thái
+### 5.1. Bind refunds to a single state transition
 
-Thiết kế cần nhận diện lần chuyển được chấp nhận:
+The design must identify the accepted transition:
 
 ```text
 ACTIVE → CANCELLED
-    → tạo cancellationId
-    → nếu đủ điều kiện, tạo refundExecutionId
-    → ghi ý định hoàn tiền theo execution đó
+    → create cancellationId
+    → if eligible, create refundExecutionId
+    → record refund intent under that execution
 ```
 
-Một request đến sau thấy đã hủy không được tạo cancellation hoặc refundExecution mới cho cùng lần hủy.
+A subsequent request arriving and seeing it is already cancelled must not create a new cancellation or refundExecution for the same cancellation.
 
-Việc hoàn tiền có thể bất đồng bộ. Lệnh hủy được chấp nhận không tự chứng minh tiền đã được hoàn; kết quả thực thi cần được theo dõi riêng.
+Refunding may be asynchronous. A cancellation command being accepted does not prove the money has already been refunded; execution outcome must be tracked separately.
 
-### 5.2. Response có thể khác theo hợp đồng API
+### 5.2. Responses may vary per the API contract
 
-API có thể chọn trả thành công khi đã không còn đặt chỗ hoạt động, hoặc trả trạng thái không tìm thấy ở lần sau. Đây là lựa chọn cần mô tả rõ trong hợp đồng ứng dụng.
+The API may choose to return success when there is no longer an active reservation, or return a not-found status on subsequent calls. This is a choice that needs to be clearly documented in the application contract.
 
-Điều cần kiểm tra là không xuất hiện lần hoàn tiền, trả tồn kho hoặc cấp lợi ích mới chỉ vì request được gửi lại.
+What must be verified is that no new refund, inventory return, or entitlement grant occurs merely because the request was resent.
 
-Nếu response nói cùng một cancellation đã được chấp nhận, nó phải tham chiếu căn cứ phù hợp. Không ghi người gọi lần hai như thể họ là tác nhân đã thực hiện lần chuyển ban đầu.
+If the response says the same cancellation was accepted, it must reference the appropriate basis. Do not record the second caller as if they were the actor who performed the original transition.
 
-### 5.3. Không bỏ phân quyền ở nhánh đã hủy
+### 5.3. Do not skip authorization on the already-cancelled branch
 
-Nhánh xử lý đã đạt trạng thái đích vẫn có thể làm lộ dữ liệu hoặc kết quả.
+The branch handling a resource already in the target state can still leak data or outcomes.
 
-Cần kiểm tra tenant và quyền tương ứng trước khi trả thông tin như cancellationId, số tiền hay trạng thái hoàn tiền. Key hoặc ID khó đoán không thay credential.
+Tenant and corresponding permissions must be checked before returning information such as `cancellationId`, amount, or refund status. Hard-to-guess keys or IDs do not replace credentials.
 
-Nếu bản ghi không còn tồn tại, không chạy truy vấn toàn cục rồi tiết lộ nó từng thuộc tenant nào. Biên nhận hoặc tombstone, nếu được giữ, cũng cần policy đọc riêng.
+If the record no longer exists, do not run a global query and disclose which tenant it previously belonged to. Receipts or tombstones, if retained, also require separate read policies.
 
-## 6. Retry sau timeout: không suy kết quả từ việc thiếu response
+## 6. Retrying after timeout: do not infer outcome from a missing response
 
-Một request có thể rơi vào các tình huống:
+A request can fall into these situations:
 
-| Tình huống | Điều có thể đã xảy ra |
+| Situation | What may have happened |
 |---|---|
-| Bị chặn trước xử lý | Chưa tạo tác dụng nghiệp vụ |
-| Transaction rollback | Thay đổi cục bộ tương ứng không được commit |
-| Commit xong, response bị mất | Lệnh đã được chấp nhận dù client chưa biết |
-| Đã xếp hàng tác dụng ngoài | Có ý định bền vững, kết quả ngoài chưa chắc đã xong |
-| Gọi hệ thống ngoài bị timeout | Tác dụng có thể đã xảy ra nhưng chưa xác nhận được |
-| Lỗi tại mốc commit | Ứng dụng có thể chưa biết transaction đã commit hay chưa |
+| Blocked before processing | No business effect created |
+| Transaction rolled back | Corresponding local changes were not committed |
+| Committed, response lost | The command was accepted even though the client doesn't know |
+| External effects queued | Durable intent exists; external result may not be finished |
+| External system call timed out | Effect may have occurred, not yet confirmed |
+| Failure at commit point | Application may not know whether transaction committed |
 
-Không thể gom mọi dòng thành “chưa thực hiện, gửi lại lệnh mới”.
+One cannot lump every row into "not executed, resend a new command."
 
-Client không nên tự retry method không idempotent nếu chưa biết request có thể lặp an toàn hoặc chưa được áp dụng. [RFC 9110, mục 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2).
+Clients should not automatically retry non-idempotent methods without knowing whether the request can be repeated safely or has not yet been applied. [RFC 9110, Section 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2).
 
-### 6.1. Retry cùng ý định khác với tạo ý định mới
+### 6.1. Retrying the same intent differs from creating a new intent
 
-Nếu API có contract nhận diện lệnh, client cần giữ định danh phù hợp cho lần gửi lại.
+If the API has a command-recognition contract, the client must retain the appropriate identifier for the retransmission.
 
-Tạo key mới sau mỗi timeout có thể khiến server coi đó là lệnh mới, đặc biệt ở endpoint thanh toán hoặc tạo yêu cầu. Ngược lại, dùng mã cũ cho một giao dịch thật sự khác cũng có thể trả nhầm kết quả hoặc bị từ chối.
+Generating a new key after every timeout can cause the server to treat it as a new command, especially on payment or request-creation endpoints. Conversely, reusing an old key for a genuinely different transaction can return the wrong result or be rejected.
 
-Định danh ý định cần ổn định trong phạm vi và thời gian đã định nghĩa. Nó không nhất thiết là requestId của access log.
+An intent identifier needs to be stable within its defined scope and time window. It is not necessarily the `requestId` of an access log.
 
-### 6.2. Không chỉ so body
+### 6.2. Do not compare only the body
 
-Hai lần gửi cùng body có thể khác:
+Two submissions with the same body can differ in:
 
-- Đối tượng ở path.
-- Tenant hoặc chủ thể được đại diện.
-- Precondition và revision.
-- Khoảng nghiệp vụ như kỳ thanh toán.
-- Loại command hoặc nguồn thao tác.
+- Target object in the path.
+- Tenant or represented principal.
+- Preconditions and revision.
+- Business period such as billing cycle.
+- Command type or operation source.
 
-Hai lần gửi khác một số byte cũng có thể là cùng ý định, ví dụ thứ tự key hoặc credential được làm mới, nếu hợp đồng không coi những khác biệt đó là nội dung nghiệp vụ.
+Two submissions differing by some bytes can also be the same intent—for example, key ordering or refreshed credentials—if the contract does not treat those differences as business content.
 
-Fingerprint cần dựa trên ngữ nghĩa được xác định, không bỏ các trường quan trọng hoặc gộp mọi payload trông giống nhau.
+Fingerprints must be based on defined semantics, neither omitting critical fields nor merging payloads that merely look similar.
 
-### 6.3. Trạng thái hiện tại không luôn chứng minh lệnh nào thắng
+### 6.3. Current state does not always prove which command won
 
-Thấy reservation đã hủy có thể đủ để kết luận không còn đặt chỗ hoạt động theo một contract. Nhưng nó chưa chứng minh chính request đang được đối soát là tác nhân hủy.
+Seeing a reservation cancelled may suffice to conclude there is no active reservation under one contract. However, it does not prove that the request currently being reconciled was the agent of cancellation.
 
-Tương tự, thấy đơn APPROVED không chứng minh caller hiện tại đã duyệt hay mọi precondition của lệnh họ gửi đã đạt.
+Similarly, seeing an order APPROVED does not prove the current caller approved it or that all preconditions of their submitted command were met.
 
-Khi cần biên nhận chính xác, dùng commandId, cancellationId, decisionId hoặc executionId có liên kết. Không suy từ một trường trạng thái chung rồi tạo audit hoặc quyền lợi không có căn cứ.
+When an accurate receipt is needed, use linked `commandId`, `cancellationId`, `decisionId`, or `executionId`. Do not infer from a generic status field to fabricate unsubstantiated audits or entitlements.
 
-## 7. Ba lớp kiểm soát ở cấp ứng dụng
+## 7. Three control layers at the application level
 
-| Lớp | Vai trò | Giới hạn |
+| Layer | Role | Limitations |
 |---|---|---|
-| Trạng thái hoặc tài nguyên có tác dụng ổn định | Ví dụ chỉ có một liên kết đặt chỗ hoạt động cần loại bỏ | Không tự giải quyết mọi tác dụng ngoài hoặc ý định khác |
-| Nhật ký command và idempotency key | Nhận diện retry cùng scope và nội dung | Cần transaction, xử lý tranh chấp và vòng đời |
-| Ràng buộc nghiệp vụ bền vững | Ngăn một kết quả trái quy tắc dù request dùng key khác | Phải chọn đúng phạm vi nghiệp vụ |
+| State or resource with stable effect | E.g., only one active reservation binding to remove | Does not automatically handle all external effects or other intents |
+| Command log and idempotency key | Recognize retries with matching scope and content | Requires transactions, contention handling, and lifecycle management |
+| Durable business constraints | Prevent an outcome violating rules even if requests use different keys | Must choose the right business scope |
 
-Không phải mọi endpoint đều cần cùng một schema. Nhưng phải giải thích được lớp nào ngăn lặp ở từng ranh giới.
+Not every endpoint needs the exact same schema. However, it must be explainable which layer prevents duplication at each boundary.
 
-### 7.1. Hợp đồng idempotency key cần đủ rõ
+### 7.1. The idempotency key contract must be sufficiently explicit
 
-Cần quy định:
+Specify:
 
-- Scope của key: tenant, actor hoặc chủ thể phù hợp, loại action.
-- Fingerprint: target, input, precondition và thuộc tính có ý nghĩa.
-- Cùng key nhưng khác fingerprint.
-- Lần đầu còn đang thực hiện.
-- Lưu những kết quả nào và trong bao lâu.
-- Cách bảo vệ quyền đọc kết quả đã lưu.
-- Hành vi sau khi key hết thời gian giữ.
-- Cách đối soát lỗi hoặc commit chưa rõ.
+- Key scope: tenant, actor or appropriate principal, action type.
+- Fingerprint: target, input, precondition, and meaningful attributes.
+- Same key with different fingerprint.
+- First attempt still in flight.
+- Which results are stored and for how long.
+- How permission to read stored results is protected.
+- Behavior after the key retention period expires.
+- How errors or ambiguous commits are reconciled.
 
-Tên header Idempotency-Key trong ví dụ chỉ thể hiện API có một cơ chế nhận diện lệnh. Gửi header không tự kích hoạt chức năng đó nếu server chưa thực hiện contract tương ứng.
+The `Idempotency-Key` header name in examples simply represents that the API has a command-recognition mechanism. Sending the header does not automatically enable that feature if the server has not implemented the corresponding contract.
 
-### 7.2. Tính duy nhất không chỉ dựa trên key
+### 7.2. Uniqueness must not rely solely on the key
 
-Giả sử cùng một cancellation nhưng caller gửi hai key khác nhau. Nếu nghiệp vụ chỉ cho hoàn tiền một lần theo lần hủy, ràng buộc dữ liệu và execution phải bảo vệ điều đó.
+Suppose for the same cancellation, the caller sends two different keys. If business rules only allow one refund per cancellation, data constraints and execution must protect that.
 
-Một phạm vi có thể dựa vào tenant, cancellationId và loại tác dụng. Phạm vi chính xác phụ thuộc việc hoàn một lần, hoàn từng phần hoặc các trường hợp hợp lệ khác của nghiệp vụ.
+A scope may rely on tenant, `cancellationId`, and effect type. Exact scope depends on whether the business permits single refunds, partial refunds, or other valid cases.
 
-Không đặt một quy tắc duy nhất trên paymentId nếu nghiệp vụ cho nhiều lần hoàn từng phần hợp lệ, rồi lại dùng code vòng tránh constraint. Cần mô hình đúng cùng kiểm soát tổng tiền và các execution có ý nghĩa.
+Do not place a uniqueness rule on `paymentId` if the business allows multiple valid partial refunds, and then write code to bypass the constraint. Model it properly with total-amount controls and meaningful executions.
 
-### 7.3. Hết thời gian giữ key không xóa bất biến
+### 7.3. Key expiration does not erase invariants
 
-Sau khi bản ghi key được dọn, một request cũ có thể không còn được nhận diện bằng lớp command log.
+After key records are purged, an old request may no longer be recognized by the command log layer.
 
-Reservation đã hủy, cancellation và ràng buộc execution vẫn cần ngăn tác dụng mới trái quy tắc. Không tự cho hoàn lại vì “key chưa có”.
+The cancelled reservation, cancellation record, and execution constraints must still prevent rule-violating new effects. Do not allow refunding again just because "the key is absent."
 
-Nếu ID hoặc URI được tái sử dụng cho một vòng tài nguyên mới, cần cân nhắc generation, version hoặc định danh vòng đời. Một DELETE rất cũ không nên được vô tình diễn giải thành hủy một đối tượng mới mà caller chưa có ý định xử lý.
+If IDs or URIs are reused for a new resource lifecycle, consider generation, version, or lifecycle identifiers. A very old DELETE should not be inadvertently interpreted as cancelling a new object the caller did not intend to touch.
 
-### 7.4. Không dùng memory lock làm bảo đảm toàn hệ thống
+### 7.4. Do not use in-memory locks as a system-wide guarantee
 
-Hai instance hoặc hai worker có thể cùng xử lý request. Restart cũng làm mất trạng thái trong bộ nhớ.
+Two instances or two workers may process requests concurrently. Restarts also lose in-memory state.
 
-Nếu cần bảo đảm bền vững, dùng trạng thái và phép ghi có điều kiện, ràng buộc duy nhất hoặc giao thức phối hợp tương ứng. Transaction phải bao phủ những thay đổi cục bộ liên quan.
+When durable guarantees are needed, use state and conditional writes, unique constraints, or appropriate coordination protocols. Transactions must cover related local changes.
 
-Một cơ chế chọn người thắng nhưng để hai nhánh đã gọi thanh toán bên ngoài trước đó vẫn không giải quyết được vấn đề.
+A mechanism that picks a winner yet lets two branches call external payments beforehand still fails to solve the problem.
 
-## 8. Ví dụ Java: hủy đặt chỗ mà không tạo hoàn tiền mới khi lặp
+## 8. Java example: cancelling a reservation without creating new refunds on retry
 
-Mã giả dưới đây minh họa một nghiệp vụ trong đó mỗi vòng đặt chỗ chỉ có một lần hủy được chấp nhận. Bản ghi lịch sử có thể được giữ dù tài nguyên đặt chỗ hoạt động đã bị loại bỏ khỏi URI tương ứng.
+The pseudocode below illustrates a domain where each reservation lifecycle has at most one accepted cancellation. Historical records may be kept even after the active reservation resource is removed from its URI.
 
-Đây là mã khung theo cú pháp Java, chưa bao gồm triển khai HTTP condition, repository hoặc tích hợp thanh toán.
+This is skeleton code in Java syntax, excluding implementations of HTTP conditions, repositories, or payment integration.
 
 ```java
 CancellationResult cancel(
@@ -323,8 +323,8 @@ CancellationResult cancel(
         accessPolicy.requireMayAccessCancellationContext(
                 actor, reservation);
 
-        // Dùng trạng thái representation của HTTP target, không giả định
-        // bản ghi lịch sử còn tồn tại nghĩa là tài nguyên vẫn đang hoạt động.
+        // Use the representation state of the HTTP target; do not assume
+        // a remaining history record means the resource is still active.
         httpConditions.requireSatisfied(
                 command.conditions(),
                 targetViews.currentReservation(reservation));
@@ -366,26 +366,26 @@ CancellationResult cancel(
 }
 ```
 
-Các hợp đồng cần có:
+Required contracts:
 
-- Actor, tenant và quan hệ đại diện đến từ nguồn xác thực, phân quyền đã kiểm chứng.
-- `findForUpdate` giới hạn tenant và giữ cơ chế phối hợp với các đường ghi liên quan.
-- HTTP condition, nếu có, được đánh giá trên target phù hợp và không bị nhánh đã hủy âm thầm bỏ qua.
-- Lệnh không có condition vẫn phải qua các kiểm tra quyền và nghiệp vụ.
-- `plan` dùng số tiền, tiền tệ, khoản đã thu và quy tắc hoàn từ nguồn máy chủ; body không tự quyết định tiền được hoàn.
-- `cancelIfActiveAndVersionMatches` kiểm soát trạng thái nguồn và version; đúng một hàng mới giành quyền chuyển.
-- Cancellation, refundExecution, audit thành công và outbox cùng transaction cục bộ trong thiết kế này.
-- `transactions.required` chỉ trả kết quả sau commit. Lỗi phải rollback các thay đổi liên quan.
-- Handler không gọi thanh toán bên ngoài trong đoạn kiểm tra và ghi này.
-- Result accepted thể hiện việc hủy đã được chấp nhận và ý định hoàn tiền, nếu có; không nói tiền đã về tài khoản.
+- Actor, tenant, and delegation relationships come from verified authentication and authorization sources.
+- `findForUpdate` scopes by tenant and holds coordination mechanisms with related write paths.
+- HTTP conditions, if present, are evaluated against the appropriate target and are not silently skipped by the already-cancelled branch.
+- Commands without conditions must still pass permission and business checks.
+- `plan` uses amounts, currency, captured funds, and refund rules from server sources; the body does not decide how much gets refunded.
+- `cancelIfActiveAndVersionMatches` enforces source state and version; exactly one row wins the transition.
+- Cancellation, `refundExecution`, success audit, and outbox share the local transaction in this design.
+- `transactions.required` returns results only after commit. Errors must roll back related changes.
+- The handler does not call external payment services during this check-and-write block.
+- An accepted result represents that the cancellation was accepted and refund intent, if any; it does not claim funds have arrived in the account.
 
-Trong contract minh họa, condition không đạt làm request không được thực hiện. Vì vậy, một retry có condition cũ có thể không nhận cùng kết quả như lần đầu, nhưng vẫn không tạo tác dụng mới.
+In the illustrative contract, an unmet condition prevents the request from executing. Therefore, a retry with a stale condition may not receive the same result as the first attempt, yet still creates no new effect.
 
-Nếu có thêm command log hoặc chính sách nhận diện một lần thành công trước, phải thiết kế tương tác với HTTP condition theo hợp đồng. Không mặc định nhánh cache được quyền bỏ mọi precondition.
+If an additional command log or prior-success recognition policy is added, its interaction with HTTP conditions must be designed per contract. Do not assume the cache branch is allowed to bypass all preconditions.
 
-### 8.1. Cập nhật có điều kiện tại nguồn
+### 8.1. Conditional update at the source
 
-Một phép ghi minh họa:
+An illustrative write:
 
 ```sql
 UPDATE reservation
@@ -399,27 +399,27 @@ WHERE tenant_id = :authorized_tenant_id
   AND state = 'ACTIVE';
 ```
 
-Các placeholder là tham số bind. Những giá trị kỳ vọng phải liên kết với đối tượng và ngữ cảnh đã kiểm tra.
+Placeholders are bound parameters. Expected values must be tied to the verified object and context.
 
-Không hàng nào được cập nhật có thể do version, generation hoặc state không còn khớp. Nó không tự có nghĩa “đã hủy nên cứ hoàn tiền”.
+Zero updated rows may mean version, generation, or state no longer matches. It does not automatically mean "already cancelled, so go ahead and refund."
 
-Nếu cần phân loại lại, đọc trạng thái trong phạm vi được phép và áp dụng đúng policy. Không tạo refundExecution khi lệnh không giành được chuyển trạng thái.
+If reclassification is needed, read state within permitted scope and apply the appropriate policy. Do not create a `refundExecution` when the command did not win the state transition.
 
-### 8.2. Không chỉ kiểm tra tuần tự
+### 8.2. Do not test only sequentially
 
-Hai request có thể cùng đọc ACTIVE nếu không có khóa hoặc cơ chế điều kiện thích hợp.
+Two requests can both read ACTIVE if locking or appropriate conditional mechanisms are absent.
 
-Cả hai nhánh có thể cùng thấy được hủy và cùng chuẩn bị hoàn tiền. Một câu if đúng khi chạy một luồng chưa chứng minh bất biến trước cạnh tranh.
+Both branches can simultaneously see it as cancellable and both prepare refunds. An `if` statement passing in a single-threaded run does not prove the invariant under contention.
 
-Cần kiểm tra người thắng tại persistence và rollback nhánh không thắng. Các ràng buộc cancellation hoặc execution giúp củng cố mô hình, không nên bị bỏ qua như một lỗi có thể bắt rồi tiếp tục gửi hoàn tiền.
+Verify the winner at persistence and roll back losing branches. Cancellation or execution constraints help reinforce the model and must not be caught as an ignorable error while continuing to issue a refund.
 
-## 9. Tác dụng ngoài và giới hạn của transaction
+## 9. External effects and transaction boundaries
 
-Một transaction local không bao phủ hệ thống thanh toán chỉ vì method là DELETE hoặc PUT.
+A local transaction does not cover the payment system merely because the method is DELETE or PUT.
 
-Nếu gọi hoàn tiền trước commit rồi transaction rollback, tiền có thể đã được hoàn nhưng reservation vẫn chưa được ghi nhận hủy. Nếu gọi lại, ứng dụng có thể tạo thêm tác dụng.
+If a refund is called before commit and the transaction rolls back, money may already be refunded while the reservation is still not recorded as cancelled. On retry, the application can produce additional effects.
 
-Một luồng dùng outbox có thể là:
+A flow using an outbox can look like:
 
 ```mermaid
 sequenceDiagram
@@ -430,235 +430,235 @@ sequenceDiagram
     participant P as Payment service
 
     C->>A: DELETE reservation
-    A->>D: Transaction: hủy, tạo execution, audit, outbox
+    A->>D: Transaction: cancel, create execution, audit, outbox
     A->>D: Commit
-    A-->>C: Kết quả chấp nhận hoặc mất phản hồi
-    W->>D: Đọc execution cần thực hiện
-    W->>P: Thực hiện theo định danh thao tác ổn định
-    P-->>W: Kết quả hoặc kết quả chưa rõ
-    W->>D: Ghi nhận, retry hoặc đối soát theo hợp đồng
+    A-->>C: Accepted result or lost response
+    W->>D: Read execution to perform
+    W->>P: Execute with stable operation identifier
+    P-->>W: Result or ambiguous outcome
+    W->>D: Record, retry, or reconcile per contract
 ```
 
-Outbox bảo đảm ý định cục bộ được lưu cùng thay đổi trong thiết kế đó. Nó không tự tạo bảo đảm một lần thực hiện trên toàn hệ thống.
+The outbox ensures local intent is persisted alongside the change in that design. It does not automatically create an exactly-once execution guarantee across the whole system.
 
-### 9.1. Worker nhận lại không tạo ý định mới
+### 9.1. Redelivered worker jobs must not create new intents
 
-Event có thể được giao lại. Worker cần nhận diện cùng executionId và không đổi mỗi lần thành một yêu cầu hoàn tiền độc lập.
+Events can be redelivered. The worker must recognize the same `executionId` and not turn each delivery into an independent refund request.
 
-Nếu hệ thống đích hỗ trợ một contract nhận diện thao tác, cách gọi phải giữ đúng định danh và các điều kiện của contract đó. Nếu không, cần một chiến lược đối soát và kiểm soát phù hợp, thay vì giả định method hoặc header tự giải quyết.
+If the target system supports an operation-identification contract, calls must preserve the identifier and conditions of that contract. Otherwise, an appropriate reconciliation and control strategy is needed instead of assuming methods or headers solve it automatically.
 
-Timeout từ hệ thống ngoài cần trạng thái chưa rõ. Không tự đánh dấu chắc chắn thất bại, bỏ dấu vết rồi tạo một execution mới.
+Timeouts from external systems require an ambiguous state. Do not mark it definitively failed, discard traces, and create a new execution.
 
-### 9.2. Đừng làm lại chuyển trạng thái để retry thông báo
+### 9.2. Do not redo a state transition to retry notifications
 
-Sau khi cancellation đã commit, lỗi email hoặc lỗi phát thông báo cần retry phần công việc đó.
+After cancellation has committed, email or notification delivery failures should retry only that work.
 
-Không chuyển reservation về ACTIVE rồi hủy lại để gửi email. Cách làm này có thể mở lại điều kiện tạo refund, trả tồn kho hoặc cấp lợi ích.
+Do not flip the reservation back to ACTIVE and cancel it again to send an email. Doing so can reopen conditions to create refunds, return inventory, or grant entitlements.
 
-Nếu cần bù trừ, phải mô hình hóa hành động bù trừ cùng quyền, trạng thái và căn cứ của nó.
+If compensation is needed, model the compensating action with its own permissions, state, and basis.
 
-### 9.3. Phạm vi tác dụng phải được kiểm tra đầy đủ
+### 9.3. Effect scope must be checked completely
 
-Một nghiệp vụ hủy có thể tác động tới:
+A cancellation business process can affect:
 
-- Tiền hoàn và ledger liên quan.
-- Số lượng tồn kho được trả.
-- Điểm thưởng hoặc voucher.
-- Quyền sử dụng đã cấp.
-- Thông báo và các workflow theo sau.
+- Refund money and related ledgers.
+- Returned inventory quantities.
+- Loyalty points or vouchers.
+- Granted usage entitlements.
+- Notifications and downstream workflows.
 
-Không chỉ đếm số lần gọi handler hoặc kiểm tra state của reservation. Cần xác định tác dụng nào là kết quả nghiệp vụ duy nhất và tác dụng nào được phép lặp vì mục đích quan sát.
+Do not merely count handler invocations or check reservation state. Determine which effects are single business outcomes and which effects are permitted to repeat for observability.
 
-## 10. Phân quyền, routing và dữ liệu cũ vẫn phải được bảo vệ
+## 10. Authorization, routing, and stale data still must be protected
 
-### 10.1. Method không tạo quyền đối tượng
+### 10.1. Methods do not create object permissions
 
-Một request PUT hoặc DELETE vẫn cần xác thực, tenant scope, quyền trên tài nguyên và các guard phù hợp.
+A PUT or DELETE request still requires authentication, tenant scope, resource permissions, and appropriate guards.
 
-Cùng một path cục bộ có thể xuất hiện trong nhiều tenant. Truy vấn, command log và kết quả lưu phải giữ đúng tenant để không dùng key hoặc kết quả của người khác.
+The same local path can appear across multiple tenants. Queries, command logs, and stored results must preserve tenant isolation so another party's key or result is never used.
 
-Request bị chặn không được trả cancellationId hoặc kết quả thanh toán ngoài quyền chỉ vì server tìm thấy một bản ghi trùng key.
+A blocked request must not return a `cancellationId` or unauthorized payment result simply because the server found a matching key record.
 
-### 10.2. Bảo vệ replay theo action đọc kết quả
+### 10.2. Protect replays with result-reading actions
 
-Người từng có quyền có thể đã bị thu hồi, chuyển nhóm hoặc không còn sở hữu đối tượng.
+Someone who previously had permission may have had it revoked, changed groups, or no longer own the object.
 
-Một bản replay hoàn tất không thực hiện lại chuyển trạng thái, nhưng vẫn trả dữ liệu. Cần kiểm tra quyền truy cập kết quả theo policy hiện tại hoặc grant biên nhận đã được định nghĩa riêng.
+A completed replay does not re-execute the state transition, yet still returns data. Check permission to access the result under current policy or a separately defined receipt grant.
 
-Không dùng idempotency key như một bearer credential không được thiết kế. Scope của key giúp phân vùng nhận diện; nó không thay thế xác thực.
+Do not treat an idempotency key as an unintended bearer credential. Key scope partitions recognition; it does not replace authentication.
 
-### 10.3. Không có đường method khác bỏ qua cùng policy
+### 10.3. No alternative method path bypassing the same policy
 
-Một lỗi có thể xuất hiện khi chỉ POST đi qua kiểm tra phê duyệt, còn PUT hoặc một route cũ gọi cùng logic mà không kiểm tra.
+A bug can occur when only POST goes through approval checks, while PUT or a legacy route invokes the same logic without checking.
 
-Nên xác định action nghiệp vụ ở ranh giới ứng dụng và thực thi policy tương ứng trên mọi adapter. Chỉ nhận các method mà hợp đồng hỗ trợ.
+Define the business action at the application boundary and enforce the corresponding policy across all adapters. Accept only methods supported by the contract.
 
-Nếu kiến trúc có method override, cách xác định method hiệu lực phải nhất quán giữa router và lớp bảo vệ. Một field hoặc header không được dùng để khiến tầng kiểm tra thấy một action còn handler thực hiện action khác.
+If the architecture has method override, determining the effective method must be consistent between the router and security layers. A field or header must not cause the security layer to see one action while the handler executes another.
 
-Không sửa lỗi xử lý trùng bằng cách mở thêm method vào một handler chưa có contract đầy đủ.
+Do not fix duplicate-processing bugs by opening additional methods on a handler lacking a complete contract.
 
-### 10.4. DTO và state machine không được bỏ qua
+### 10.4. DTOs and state machines must not be bypassed
 
-Một PUT gửi representation đầy đủ không có nghĩa được ghi mọi field entity. Owner, tenant, role, giá và các dấu mốc phê duyệt vẫn cần nguồn cùng thẩm quyền riêng.
+A PUT sending a full representation does not mean every entity field can be written. Owner, tenant, role, price, and approval milestones still require separate sources and authority.
 
-Chỉ đặt lại state thành cùng giá trị có thể che việc thiếu các bước bắt buộc. Cần dùng lệnh hoặc policy miền để chứng minh chuyển trạng thái được phép.
+Simply resetting state to the same value can mask missing mandatory steps. Use domain commands or policies to prove a state transition is permitted.
 
-Nếu payload chứa field ngoài hợp đồng, xung đột alias hoặc lỗi binding, xử lý chúng trước khi biến phần còn lại thành một lệnh được chấp nhận.
+If the payload contains out-of-contract fields, alias conflicts, or binding errors, handle them before turning the rest into an accepted command.
 
-### 10.5. Cache response khác với dedup command
+### 10.5. Response caching differs from command deduplication
 
-Một cache lưu representation phục vụ đọc và một kho kết quả command có mục đích khác nhau.
+A cache storing representations for reads and a command result store serve different purposes.
 
-Không dùng một cache chung theo URL hoặc key thô để trả kết quả nhạy cảm giữa các actor hoặc tenant. Quyền, scope và ngữ nghĩa của dữ liệu được trả phải được giữ rõ.
+Do not use a shared cache keyed by URL or raw key to return sensitive results across actors or tenants. Permissions, scope, and semantics of returned data must be kept clear.
 
-Tương tự, cache MISS không chứng minh lệnh chưa từng thực hiện. Cache bị xóa hoặc hết hạn không được trở thành lý do tạo thêm tác dụng mà bất biến nghiệp vụ cấm.
+Similarly, a cache MISS does not prove a command has never executed. Cache eviction or expiration must not become a reason to create additional effects forbidden by business invariants.
 
-## 11. Phản hồi và quan sát đúng số lần
+## 11. Responses and observing exact counts
 
-Một hệ thống cần phân biệt ít nhất:
+A system must distinguish at least:
 
-| Đại lượng | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số request nhận được | Số lần truyền tới API |
-| Số command được chấp nhận | Số ý định nghiệp vụ đã được ghi nhận theo contract |
-| Số chuyển trạng thái | Số lần đối tượng thực sự qua cạnh hợp lệ |
-| Số execution | Số thao tác ngoài có định danh được tạo |
-| Số lần giao hoặc gọi ra ngoài | Có thể bao gồm retry kỹ thuật |
-| Số tác dụng được xác nhận | Kết quả nghiệp vụ thực tế cần đối soát |
+| Requests received | Number of transmissions arriving at the API |
+| Commands accepted | Number of business intents recorded per contract |
+| State transitions | Number of times the object actually crossed a valid edge |
+| Executions | Number of identifiable external operations created |
+| External deliveries or calls | May include technical retries |
+| Confirmed effects | Actual business outcomes requiring reconciliation |
 
-Có nhiều access log không tự chứng minh hủy nhiều lần. Có một response thành công cũng không chứng minh tác dụng ngoài chỉ xảy ra một lần.
+Having multiple access logs does not prove multiple cancellations. Having one successful response also does not prove an external effect happened only once.
 
-### 11.1. Phản hồi phải nói đúng điều đã biết
+### 11.1. Responses must accurately state what is known
 
-Một hợp đồng có thể trả cancellation đã được chấp nhận cùng trạng thái refund đang chờ. Sau đó client theo dõi execution qua đường được phép.
+A contract can return that cancellation was accepted along with a pending refund status. Afterward, the client tracks the execution through a permitted path.
 
-Không dùng một chữ “thành công” để gộp việc nhận request, commit hủy và hoàn tiền đã xác nhận.
+Do not use a single word "success" to conflate request receipt, cancellation commit, and confirmed refund.
 
-Nếu kết quả chưa rõ, giao diện và API cần một cách đối soát. Không hướng người dùng tạo liên tiếp các ý định mới chỉ vì chưa thấy response.
+If the outcome is ambiguous, the UI and API need a reconciliation path. Do not prompt users to create consecutive new intents simply because no response arrived.
 
-Nếu API lưu nguyên kết quả ban đầu cho replay, cần nói rõ đó là biên nhận của command. Nếu API trả trạng thái hiện tại, cũng cần giữ đúng hợp đồng và quyền đọc. Hai lựa chọn có thể cho dữ liệu khác nhau theo thời gian.
+If the API stores the original result for replay, clarify that it is the command receipt. If the API returns current state, maintain the contract and read permissions as well. The two choices may yield different data over time.
 
-### 11.2. Gắn các lần truyền với cùng căn cứ
+### 11.2. Link transmissions to the same basis
 
-Audit và log có thể liên kết tenant, actor, resource, commandId, cancellationId, executionId, request correlation và fingerprint hoặc tham chiếu phù hợp.
+Audits and logs can link tenant, actor, resource, `commandId`, `cancellationId`, `executionId`, request correlation, and an appropriate fingerprint or reference.
 
-Không ghi nguyên credential hoặc dữ liệu nhạy cảm chỉ để nhận diện retry. Một giá trị do client gửi phục vụ correlation không tự là căn cứ quyền.
+Do not log raw credentials or sensitive data merely to recognize retries. A client-supplied correlation value is not by itself a basis for permissions.
 
-Nhánh đã hủy không nên tạo thêm sự kiện nghiệp vụ nói rằng caller mới đã thực hiện lại lần chuyển. Có thể ghi nhận đó là một lần truy cập hoặc một lần lặp theo chính sách quan sát.
+The already-cancelled branch should not create an additional business event claiming the new caller performed the transition again. It may be recorded as an access or duplicate attempt under observability policy.
 
-### 11.3. Retry cần giới hạn và phối hợp giữa các lớp
+### 11.3. Retries require limits and coordination across layers
 
-SDK, gateway, API và worker có thể có các chính sách retry riêng. Khi không phối hợp, số lần truyền hoặc lượng tải có thể tăng mạnh.
+SDKs, gateways, APIs, and workers may have separate retry policies. Without coordination, transmission counts or load can spike sharply.
 
-Cần xác định nơi chịu trách nhiệm, điều kiện lặp, giới hạn, khoảng chờ và cách giữ định danh ổn định. Không giả định mọi công cụ có cùng mặc định chỉ vì cùng thấy tên method.
+Define where responsibility lies, retry conditions, limits, backoff intervals, and how stable identifiers are preserved. Do not assume all tools share the same defaults merely because they see the same method name.
 
-Idempotence không thay thế quota hoặc bảo vệ tài nguyên. Một lệnh không tạo thêm lợi ích vẫn có thể tốn khóa, CPU, dung lượng log hoặc truy vấn.
+Idempotence does not replace quotas or resource protection. A command producing no extra benefit can still consume locks, CPU, log storage, or queries.
 
-Các giới hạn bảo vệ phải lấy tenant và chủ thể có thẩm quyền; không dùng một tham số tùy ý để chuyển chi phí sang phạm vi khác.
+Protective limits must derive from the authorized tenant and principal; do not use an arbitrary parameter to shift cost onto another scope.
 
-## 12. Kiểm thử các giả định idempotent
+## 12. Testing idempotent assumptions
 
-### 12.1. Ma trận tình huống
+### 12.1. Scenario matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to verify |
 |---|---|
-| Lặp cùng lệnh hủy hợp lệ nhiều lần | Chỉ một lần chuyển và tác dụng mới theo mô hình |
-| State luôn CANCELLED nhưng mỗi lần có refund mới | Test phải phát hiện qua execution và ledger |
-| Lần đầu response thành công, lần sau phản hồi khác | Đánh giá tác dụng, không chỉ so status code |
-| POST có contract dedup, mất phản hồi rồi gửi lại | Cùng kết quả lệnh hoặc đường đối soát, không thêm ý định |
-| Gửi Idempotency-Key tới endpoint chưa có contract tương ứng | Không suy ra bảo đảm từ sự hiện diện của header |
-| Hai key khác nhau cho cùng cancellation | Ràng buộc nghiệp vụ vẫn ngăn tác dụng trái quy tắc |
-| Cùng key nhưng khác target, amount hoặc precondition | Không nhận nhầm là cùng command |
-| Cùng key ở tenant hoặc actor khác | Không lẫn kết quả, scope hoặc quyền đọc |
-| Key hết thời gian giữ, request hủy cũ xuất hiện | Không tạo hoàn tiền mới chỉ vì command log không còn |
-| Retry PUT cũ sau cập nhật mới | Cơ chế điều kiện hoặc version giữ đúng hợp đồng chống ghi đè |
-| Condition của retry không còn đạt | Không bỏ qua điều kiện để cố trả cùng response |
-| Một thao tác patch đặt giá trị và một thao tác tăng thêm | Test theo ý nghĩa thực tế của từng contract |
-| Tái sử dụng ID cho vòng tài nguyên mới | Không dùng lệnh hoặc grant cũ ngoài generation được cấp |
-| Retry sau khi người gọi mất quyền | Không lộ kết quả hoặc tạo tác dụng ngoài policy |
-| Event outbox bị giao lại | Giữ execution ổn định và cơ chế xử lý lặp phù hợp |
-| Lỗi gửi thông báo sau commit | Không mở lại rồi hủy nghiệp vụ để retry |
-| Đổi method hoặc dùng route cũ | Không bỏ qua policy của cùng action |
-| Cache bị xóa hoặc restart instance | Bất biến không phụ thuộc riêng vào memory |
-| Log request hoặc revision kỹ thuật tăng | Không kết luận sai nếu đó là thay đổi được phép và không tạo tác dụng trái quy tắc |
+| Repeat the same valid cancel command multiple times | Only one transition and new effect per the model |
+| State stays CANCELLED while each call creates a new refund | Test must detect via executions and ledger |
+| First response succeeds, subsequent responses differ | Evaluate effects, not just status codes |
+| POST with dedup contract, response lost then resent | Same command result or reconciliation path, no extra intent |
+| Send Idempotency-Key to an endpoint without that contract | Do not infer guarantees from header presence |
+| Two different keys for the same cancellation | Business constraints still prevent rule-violating effects |
+| Same key with different target, amount, or precondition | Not misidentified as the same command |
+| Same key in a different tenant or actor | No cross-mixing of results, scope, or read permissions |
+| Key expires, old cancel request arrives | No new refund created merely because command log is gone |
+| Retry stale PUT after a newer update | Conditional or versioning mechanism upholds anti-overwrite contract |
+| Retry condition is no longer met | Do not bypass condition trying to return the same response |
+| One value-setting patch operation and one incrementing operation | Test per the actual semantics of each contract |
+| ID reused for a new resource lifecycle | Old commands or grants not applied outside the issued generation |
+| Retry after caller loses permissions | Do not leak results or create effects outside policy |
+| Outbox event redelivered | Stable execution and appropriate duplicate handling |
+| Notification delivery fails after commit | Do not reopen and re-cancel business state to retry |
+| Switch method or use legacy route | Policy for the same action is not bypassed |
+| Cache cleared or instance restarted | Invariants do not depend solely on memory |
+| Request logs or technical revision increase | Do not misjudge if permitted and no rule-violating effects occur |
 
-### 12.2. Kiểm thử cạnh tranh có đồng bộ
+### 12.2. Synchronized concurrency testing
 
-Chạy hai request hủy trên cùng reservation, có cả trường hợp cùng key và khác key.
+Run two cancel requests on the same reservation, covering both same-key and different-key cases.
 
-Cần buộc chúng tranh chấp thật sự tại ranh giới dữ liệu, rồi kiểm tra:
+Force them to genuinely contend at the data boundary, then verify:
 
-1. Chỉ một lần chuyển ACTIVE sang CANCELLED được chấp nhận cho vòng đang xét.
-2. Chỉ có cancellation hợp lệ tương ứng.
-3. RefundExecution hoặc tác dụng khác có đúng số lượng theo policy.
-4. Nhánh không thắng không tạo tác dụng riêng.
-5. Kết quả và audit không gán sai người thực hiện.
-6. Không có liên kết sai tenant hoặc generation.
+1. Only one transition from ACTIVE to CANCELLED is accepted for the lifecycle under test.
+2. Only the corresponding valid cancellation exists.
+3. `RefundExecution` or other effects match the exact count under policy.
+4. The losing branch creates no separate effects.
+5. Results and audits do not misattribute the actor.
+6. No wrong tenant or generation linkage exists.
 
-Kiểm thử nhiều luồng tuần tự trong một mock không chứng minh được tính đúng của khóa, version hoặc constraint.
+Running multiple threads sequentially against a mock does not prove correctness of locks, versions, or constraints.
 
-Cần đọc lại trạng thái đã commit từ nguồn phù hợp và quan sát các bản ghi liên quan, không chỉ object trong bộ nhớ của handler.
+Re-read committed state from an authoritative source and inspect related records, not just in-memory handler objects.
 
-### 12.3. Chèn lỗi ở ranh giới quan trọng
+### 12.3. Fault injection at critical boundaries
 
-Các điểm đáng kiểm tra:
+Points worth testing:
 
-- Trước khi ghi thay đổi đầu tiên.
-- Sau cập nhật reservation nhưng trước tạo cancellation hoặc refundExecution.
-- Sau ghi outbox nhưng trước commit.
-- Commit thành công nhưng kết nối trả response bị mất.
-- Worker gửi yêu cầu ngoài nhưng mất phản hồi.
-- Hệ thống đích đã thực hiện, worker chưa ghi nhận kết quả.
-- Event được giao lại sau restart.
-- Bản ghi key hết hạn trước khi request cũ được phát lại.
+- Before writing the first change.
+- After updating the reservation but before creating cancellation or `refundExecution`.
+- After writing the outbox but before commit.
+- Commit succeeds but the response connection drops.
+- Worker sends external request but loses response.
+- Target system executed, worker has not yet recorded outcome.
+- Event redelivered after restart.
+- Key record expires before old request is replayed.
 
-Với lỗi trước commit, các thay đổi local liên quan phải rollback. Với lỗi sau commit, retry hoặc đối soát phải nhận diện kết quả đã được chấp nhận. Với tác dụng ngoài chưa rõ, không tự tạo một ý định mới.
+For errors before commit, related local changes must roll back. For errors after commit, retry or reconciliation must recognize the accepted result. For ambiguous external effects, never spontaneously create a new intent.
 
-Số lần gọi ra ngoài có thể nhiều hơn một trong một giao thức cho phép retry. Điều cần chứng minh là định danh và cơ chế xử lý giữ đúng tác dụng nghiệp vụ, không chỉ một con số call count trong test.
+External call counts can exceed one in a protocol allowing retries. What must be proven is that identifiers and handling preserve the business effect, not merely a call-count number in a test.
 
-### 12.4. Định nghĩa tập dữ liệu cần so sánh
+### 12.4. Define the dataset to compare
 
-Với nghiệp vụ hủy trong bài, cần kiểm tra:
+For the cancellation domain in this lesson, inspect:
 
 ```text
-trạng thái và vòng đời reservation
-cancellation được chấp nhận
-refundExecution và kết quả đối soát
-ledger hoặc dữ liệu ghi nhận tiền hoàn
-tồn kho hoặc quyền lợi được trả lại
-sự kiện nghiệp vụ cùng outbox
-audit lần chuyển và log các lần truyền
-scope và quyền đọc kết quả
+reservation state and lifecycle
+accepted cancellation
+refundExecution and reconciliation results
+ledger or refund-recording data
+returned inventory or entitlements
+business events and outbox
+transition audit and transmission logs
+scope and permission to read results
 ```
 
-Không bắt mọi timestamp hoặc revision kỹ thuật phải giống hệt nếu contract cho phép chúng thay đổi. Ngược lại, nếu một timestamp làm gia hạn quyền hoặc thay đổi lợi ích, nó cần nằm trong tập tác dụng nghiệp vụ được kiểm tra.
+Do not require every timestamp or technical revision to match identically if the contract allows them to change. Conversely, if a timestamp extends an entitlement or alters benefits, it must be included in the verified business effects.
 
-### 12.5. Một tính chất kiểm thử cho fixture cố định
+### 12.5. A test property for a fixed fixture
 
-Với một reservation hợp lệ, không xen một ý định độc lập khác và giữ ngữ cảnh phù hợp:
+Given a valid reservation, without interleaving another independent intent and maintaining appropriate context:
 
 ```text
-n >= 1 lần gửi lại cùng ý định hủy
+n >= 1 retransmissions of the same cancel intent
 
-    → nhiều nhất một cancellation được chấp nhận cho vòng đó
-    → không tăng số tác dụng tài chính trái policy
-    → không vượt số tiền hoặc quyền lợi được phép trả
+    → at most one accepted cancellation for that lifecycle
+    → no increase in financial effects violating policy
+    → never exceed permitted refund amount or benefits
 ```
 
-Tính chất này không có nghĩa mọi request trong mọi thời điểm là cùng một ý định. Thay tenant, target, generation hoặc nội dung có thể là thao tác khác và cần hợp đồng riêng.
+This property does not mean all requests at all times represent the same intent. Changing tenant, target, generation, or content can be a different operation requiring its own contract.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Thiết kế API hủy đặt chỗ có thể hoàn tiền bất đồng bộ.
+Design a reservation cancellation API capable of asynchronous refunds.
 
-1. Chọn method và mô tả tác dụng được yêu cầu, không chỉ tên endpoint.
-2. Phân biệt access log, chuyển trạng thái, execution và kết quả hoàn tiền.
-3. Xác định ràng buộc ngăn lặp khi request dùng cùng key và khi dùng key khác.
-4. Thiết kế tương tác giữa condition, version, replay và trạng thái đã hủy.
-5. Chỉ ra transaction local bao phủ những bản ghi nào.
-6. Mô tả cách worker xử lý giao lại và timeout ở hệ thống thanh toán.
-7. Định nghĩa hành vi khi key hết hạn, quyền bị thu hồi hoặc ID được tái sử dụng.
-8. Viết ca retry PUT cũ ghi đè cập nhật mới và ca DELETE tạo refund lặp.
-9. Xác định các dữ liệu phải đọc lại để chứng minh tác dụng đúng sau lỗi commit hoặc mất response.
+1. Choose methods and describe the requested effect, not just endpoint names.
+2. Distinguish access logs, state transitions, executions, and refund results.
+3. Define constraints preventing duplication when requests use the same key and when they use different keys.
+4. Design interactions among conditions, versions, replays, and already-cancelled state.
+5. Indicate which records are covered by the local transaction.
+6. Describe how the worker handles redelivery and timeouts with the payment system.
+7. Define behavior when keys expire, permissions are revoked, or IDs are reused.
+8. Write a stale PUT retry overwriting a newer update case and a DELETE creating duplicate refunds case.
+9. Identify which data must be re-read to prove correct effects after a commit error or lost response.
 
-Một thiết kế đúng phải giải thích được tác dụng nào được giữ ổn định, căn cứ nào nhận diện cùng một ý định và lớp nào bảo vệ từng ranh giới. Tên method giúp biểu đạt hợp đồng HTTP; việc giữ đúng quy tắc nghiệp vụ vẫn cần dữ liệu, quyền, state machine và cơ chế thực thi phù hợp.
+A sound design must explain which effects are kept stable, what basis identifies the same intent, and which layer protects each boundary. Method names express the HTTP contract; upholding business rules still requires appropriate data, permissions, state machines, and execution mechanisms.

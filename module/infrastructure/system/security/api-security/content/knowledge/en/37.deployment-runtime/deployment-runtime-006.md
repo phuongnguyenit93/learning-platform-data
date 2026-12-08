@@ -1,157 +1,157 @@
-# Environment parity và configuration validation
+# Environment Parity and Configuration Validation
 
-Một API có thể hoạt động an toàn trong staging nhưng lại mở endpoint quản trị ở production, chấp nhận issuer JWT khác dự kiến hoặc bỏ qua kiểm tra TLS khi kết nối tới service nội bộ. Nguyên nhân thường không nằm ở code nghiệp vụ mà ở cấu hình, topology hoặc khác biệt giữa các môi trường triển khai. Nếu staging không mô phỏng đủ các ranh giới bảo mật của production, kết quả kiểm thử ở staging không phản ánh đáng tin cậy hành vi thực tế.
+An API may behave safely in staging yet expose an administrative endpoint in production, accept an unexpected JWT issuer, or skip TLS verification when connecting to an internal service. Often the root cause lies not in business code, but in configuration, topology, or differences between deployment environments. If staging fails to replicate production's security boundaries accurately, staging test results cannot reliably predict real-world behavior.
 
-**Environment parity** là mức độ tương đương có chủ đích giữa các môi trường phát triển, kiểm thử, staging và production đối với những thuộc tính có ảnh hưởng tới hành vi ứng dụng. Với API Security, parity cần bao phủ authentication, authorization, TLS, network exposure, secret handling, gateway, rate limit, logging, dependency và cách cấu hình được nạp. Parity không có nghĩa mọi môi trường phải dùng chung dữ liệu, credential, tài khoản hoặc tài nguyên.
+**Environment parity** is the intentional equivalence across development, test, staging, and production environments for attributes that govern application behavior. For API Security, parity must span authentication, authorization, TLS, network exposure, secret handling, gateways, rate limits, logging, dependencies, and how configuration is loaded. Parity does not mean all environments share the same data, credentials, accounts, or resources.
 
-**Configuration validation** là quá trình xác minh cấu hình có đầy đủ, đúng kiểu, nằm trong giới hạn được phép và phù hợp với môi trường trước khi ứng dụng phục vụ request. Cấu hình thiếu issuer, bật debug ở production, cho phép wildcard CORS hoặc tắt certificate validation phải làm deployment thất bại hoặc bị chặn theo policy, thay vì âm thầm dùng giá trị mặc định nguy hiểm.
+**Configuration validation** is the process of verifying that configuration is complete, strongly typed, within permitted bounds, and appropriate for the target environment before serving requests. Missing issuers, production debug flags, wildcard CORS, or disabled certificate validation must fail deployment or be blocked by policy rather than silently falling back to dangerous defaults.
 
-Trong API Security, code chỉ là một phần của security control. Cùng một binary có thể có hành vi rất khác khi profile, environment variable, secret, ingress, gateway policy hoặc service identity thay đổi. Bài học này trình bày cách thiết kế parity, xác thực cấu hình, phát hiện drift và kiểm thử cấu hình runtime để bảo đảm mỗi môi trường có mức bảo vệ phù hợp.
+In API Security, code is only part of a security control. The exact same binary can behave very differently when profiles, environment variables, secrets, ingress, gateway policies, or service identities change. This lesson explains how to design parity, validate configuration, detect drift, and test runtime configurations so every environment maintains appropriate protections.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Phân biệt environment parity với việc sao chép toàn bộ production sang staging.
-- Xác định các security invariant cần được giữ giữa các môi trường.
-- Quản lý khác biệt có chủ đích về dữ liệu, credential, endpoint và quyền truy cập.
-- Thiết kế schema cấu hình có kiểu, giới hạn và validation fail-fast.
-- Kiểm tra Spring Boot configuration, Kubernetes manifests, ingress và secret references.
-- Phát hiện cấu hình nguy hiểm như debug mode, wildcard origin, trust-all TLS và anonymous endpoint ngoài dự kiến.
-- Phát hiện configuration drift giữa khai báo, deployment và runtime.
-- Tích hợp configuration validation vào CI/CD và kiểm thử sau deploy.
+- Distinguish environment parity from blindly cloning production into staging.
+- Identify security invariants that must hold across all environments.
+- Manage intentional differences in data, credentials, endpoints, and access permissions.
+- Design typed configuration schemas with bounds and fail-fast validation.
+- Inspect Spring Boot configuration, Kubernetes manifests, ingress, and secret references.
+- Detect hazardous configurations such as debug mode, wildcard origins, trust-all TLS, and unexpected anonymous endpoints.
+- Detect configuration drift across declarations, deployments, and runtime.
+- Integrate configuration validation into CI/CD and post-deploy testing.
 
-## 1. Environment parity trong API Security là gì?
+## 1. What Is Environment Parity in API Security?
 
-Một ứng dụng thường chạy ở nhiều môi trường:
+An application typically runs across several environments:
 
-- Local development: developer chạy ứng dụng trên máy cá nhân.
-- Development/shared dev: môi trường tích hợp code đang phát triển.
-- Test/QA: môi trường chạy test tự động và kiểm thử chức năng.
-- Staging/pre-production: môi trường diễn tập release với topology gần production.
-- Production: môi trường phục vụ người dùng và dữ liệu thật.
+- Local development: developers running the application on personal machines.
+- Development/shared dev: integration environment for in-progress code.
+- Test/QA: automated testing and functional verification environment.
+- Staging/pre-production: release rehearsal environment closely matching production topology.
+- Production: environment serving real users and live data.
 
-Mỗi môi trường có mục đích khác nhau nên không cần giống nhau ở mọi chi tiết. Tuy nhiên, những khác biệt ảnh hưởng đến quyết định bảo mật phải được nhận diện, kiểm soát và kiểm thử.
+Each environment serves a different purpose and need not be identical in every detail. However, differences that affect security decisions must be identified, controlled, and tested.
 
-Ví dụ, production và staging có thể dùng database khác nhau, domain khác nhau, keypair khác nhau và dữ liệu khác nhau. Nhưng cả hai cần xác minh JWT signature, issuer và audience; kiểm tra object/tenant authorization; áp dụng TLS verification; giới hạn request body; và bảo vệ endpoint quản trị. Nếu staging tắt authorization để thuận tiện test, kết quả test không còn phản ánh policy production.
+For instance, production and staging can use separate databases, domains, keypairs, and datasets. Yet both must verify JWT signatures, issuers, and audiences; enforce object/tenant authorization; enforce TLS verification; bound request bodies; and protect management endpoints. If staging disables authorization for testing convenience, test results no longer reflect production policies.
 
-### 1.1. Parity là tương đương hành vi bảo mật
+### 1.1. Parity means equivalent security behavior
 
-Nên xác định parity theo từng nhóm:
+Define parity by category:
 
-| Nhóm | Điều cần tương đương | Điều có thể khác theo môi trường |
+| Category | Must be equivalent | May differ by environment |
 |---|---|---|
-| Authentication | Cùng cơ chế verify, issuer/audience policy và expiry rules | Test issuer, test key, tenant và client registration riêng |
-| Authorization | Cùng policy function/object/property/tenant | Test users, fixture và dữ liệu khác |
-| TLS | Verification luôn bật; protocol/cipher policy đạt baseline | Certificate, hostname và CA bundle phù hợp từng domain |
-| Network | Trust boundary và nguyên tắc least privilege | CIDR, subnet, firewall rule theo topology |
-| API Gateway | Auth, rate limit, request size và route policy | Hostname, quota test và backend target |
-| CORS | Cùng nguyên tắc allowlist và credential policy | Origin riêng cho local, staging và production |
-| Secrets | Không hard-code; least privilege; rotation | Secret value và secret reference riêng |
-| Logging | Cùng schema, redaction và event semantics | Sink, retention và sampling theo môi trường |
-| Resource limits | Có giới hạn và hành vi khi vượt giới hạn | Ngưỡng được điều chỉnh theo capacity đã đo |
-| Dependencies | Cùng contract và security requirements | Test service/sandbox thay provider production |
+| Authentication | Same verification mechanism, issuer/audience policy, and expiry rules | Separate test issuers, test keys, tenants, and client registrations |
+| Authorization | Same function/object/property/tenant policies | Different test users, fixtures, and datasets |
+| TLS | Verification always enabled; protocol/cipher policies meet baseline | Certificates, hostnames, and CA bundles per domain |
+| Network | Trust boundaries and least-privilege principles | CIDRs, subnets, and firewall rules per topology |
+| API Gateway | Auth, rate limits, request sizes, and route policies | Hostnames, test quotas, and backend targets |
+| CORS | Same allowlist principles and credential policy | Distinct origins for local, staging, and production |
+| Secrets | Never hardcoded; least privilege; rotation | Distinct secret values and secret references |
+| Logging | Same schema, redaction, and event semantics | Sinks, retention, and sampling per environment |
+| Resource limits | Limits enforced with defined overflow behavior | Thresholds scaled to measured capacity |
+| Dependencies | Same contracts and security requirements | Test services/sandboxes instead of production providers |
 
-Parity cần được mô tả bằng các invariant có thể kiểm tra. Ví dụ: mọi endpoint chứa dữ liệu riêng tư đều phải yêu cầu authentication; mọi truy cập object phải kiểm tra tenant; mọi outbound TLS connection phải xác minh certificate; không environment nào được dùng trust-all certificate manager.
+Parity should be expressed as testable invariants. For example: every endpoint holding private data must require authentication; every object access must check tenant scope; every outbound TLS connection must verify certificates; no environment may use a trust-all certificate manager.
 
-### 1.2. Không đồng nhất parity với cùng cấu hình tuyệt đối
+### 1.2. Do not confuse parity with identical absolute configuration
 
-Sao chép nguyên production config sang staging có thể gây rủi ro:
+Copying production config verbatim into staging introduces risks:
 
-- Staging dùng nhầm production database hoặc gửi email/SMS thật.
-- Credential production bị đưa vào CI log hoặc test runner.
-- Staging có quyền truy cập dữ liệu khách hàng thật không cần thiết.
-- Callback hoặc webhook staging gửi sự kiện sang hệ thống production.
-- Autoscaling, quota và resource allocation không phù hợp tải test.
+- Staging accidentally connects to the production database or sends real emails/SMS.
+- Production credentials end up in CI logs or test runners.
+- Staging gains unnecessary access to real customer data.
+- Staging callbacks or webhooks emit events to production systems.
+- Autoscaling, quotas, and resource allocations mismatch test loads.
 
-Mục tiêu là giữ security invariant và mô phỏng hành vi, trong khi tách riêng secret, data, identity, destination và quyền truy cập. Khác biệt nào có thể ảnh hưởng security phải được ghi thành exception có owner, lý do và test bù.
+The goal is preserving security invariants and behavioral fidelity while isolating secrets, data, identities, destinations, and access permissions. Any difference that could affect security must be documented as an exception with an owner, justification, and compensating tests.
 
-## 2. Vì sao khác biệt môi trường tạo ra lỗ hổng?
+## 2. Why Do Environment Differences Create Vulnerabilities?
 
-Một số lỗi thường chỉ xuất hiện sau deploy:
+Several defects only surface after deployment:
 
-### 2.1. Authentication policy khác nhau
+### 2.1. Divergent authentication policies
 
-Staging có thể dùng mock identity provider hoặc chấp nhận token test quá rộng. Production có thể dùng issuer riêng nhưng cấu hình audience bị bỏ trống. Một profile vô tình tắt JWT validator hoặc cho phép anonymous để test UI có thể được đóng gói vào release.
+Staging might use a mock identity provider or accept overly broad test tokens. Production might use a dedicated issuer while leaving the audience field blank. A profile that accidentally disables JWT validation or permits anonymous access for UI testing can slip into a release.
 
-### 2.2. Authorization chỉ được kiểm tra ở một lớp
+### 2.2. Authorization enforced at only one layer
 
-Staging đi qua API Gateway có policy, còn production service có thể được truy cập trực tiếp qua load balancer. Nếu authorization chỉ đặt tại gateway, đường bypass có thể bỏ qua kiểm soát. Ngược lại, một gateway rule khác nhau giữa staging và production có thể khiến test không phát hiện endpoint production bị mở.
+Staging traffic may flow solely through the API Gateway where policies sit, whereas the production service is directly reachable via a load balancer. If authorization resides only at the gateway, bypass paths circumvent enforcement. Conversely, differing gateway rules between staging and production can hide an exposed production endpoint during testing.
 
-### 2.3. TLS bị nới lỏng trong môi trường test
+### 2.3. Relaxed TLS in test environments
 
-Developer có thể thêm trust-all certificate manager để gọi service có certificate tự ký. Nếu code này được dùng ở production, attacker có thể giả mạo downstream service. Cần kiểm tra cả outbound HTTP client và inbound TLS termination.
+Developers may add a trust-all certificate manager to call a service using a self-signed certificate. If that code reaches production, attackers can impersonate downstream services. Inspect both outbound HTTP clients and inbound TLS termination.
 
-### 2.4. CORS và cookie khác nhau
+### 2.4. Divergent CORS and cookies
 
-Staging có thể cho phép mọi origin hoặc bật credential rộng để frontend test thuận tiện. Nếu cấu hình này đi vào production, origin không tin cậy có thể đọc response trong browser theo điều kiện phù hợp. Cookie domain, SameSite và Secure cũng có thể khác khiến hành vi authentication không được test đúng.
+Staging may allow all origins or enable broad credentials for frontend testing convenience. If that configuration reaches production, untrusted origins may read browser responses under matching conditions. Cookie domains, `SameSite`, and `Secure` flags may also differ, skewing authentication behavior under test.
 
-### 2.5. Secret và service identity dùng chung
+### 2.5. Shared secrets and service identities
 
-Chia sẻ API key, database password hoặc signing key giữa staging và production làm tăng phạm vi ảnh hưởng khi một môi trường bị xâm nhập. Test runner hoặc developer workstation có thể trở thành đường truy cập vào production.
+Sharing API keys, database passwords, or signing keys between staging and production widens blast radius if one environment is compromised. A test runner or developer workstation could become an entry point into production.
 
-### 2.6. Gateway, network và resource controls khác nhau
+### 2.6. Divergent gateway, network, and resource controls
 
-Staging có thể không bật WAF, request size limit, rate limit hoặc timeout giống production. Một endpoint upload hoặc export có thể vượt qua test chức năng nhưng làm cạn tài nguyên production. Internal API có thể bị expose do ingress annotation hoặc firewall rule sai.
+Staging may omit WAF rules, request size limits, rate limits, or timeouts matching production. An upload or export endpoint might pass functional tests yet exhaust production resources. Internal APIs can be exposed due to incorrect ingress annotations or firewall rules.
 
-### 2.7. Logging và monitoring không đồng nhất
+### 2.7. Inconsistent logging and monitoring
 
-Staging có thể ghi payload để debug, production redaction khác; hoặc production không phát security event vì logging config không được nạp. Một kiểm thử bảo mật chỉ hữu ích nếu event, alert và audit path thực tế hoạt động.
+Staging might log payloads for debugging while production uses different redaction; or production might omit security events because logging config failed to load. Security testing is only meaningful if event emission, alerting, and audit paths actually work.
 
-## 3. Xây dựng security invariants cho mọi môi trường
+## 3. Establishing Security Invariants Across All Environments
 
-Thay vì chỉ so sánh file cấu hình, hãy định nghĩa các điều kiện bảo mật mà mọi môi trường phải đáp ứng.
+Rather than merely diffing config files, define security conditions every environment must satisfy.
 
-Ví dụ:
+Examples:
 
-| Invariant | Điều kiện kiểm tra |
+| Invariant | Verification condition |
 |---|---|
-| Token verification | Không chấp nhận token thiếu/sai chữ ký, sai issuer hoặc audience |
-| Account state | User disabled/locked không thể xác thực |
-| Object authorization | Không đọc/sửa object ngoài owner/tenant scope |
-| Property filtering | Không cho client ghi field nhạy cảm ngoài allowlist |
-| TLS | Certificate chain và hostname luôn được xác minh |
-| CORS | Chỉ origin đã đăng ký được đọc response; credential không đi với wildcard |
-| Secrets | Không có secret plaintext trong source, image hoặc manifest |
-| Admin exposure | Management endpoint chỉ nằm trong network/identity boundary được phép |
-| Resource controls | Body size, pagination, timeout, concurrency và quota có giới hạn |
-| File handling | File chưa scan không thể download/preview/forward |
-| Webhook | Signature, timestamp và replay protection luôn được kiểm tra |
-| Logging | Token/password/cookie không xuất hiện trong log hoặc trace |
+| Token verification | Never accept tokens with missing/invalid signatures, wrong issuers, or wrong audiences |
+| Account state | Disabled/locked users cannot authenticate |
+| Object authorization | Cannot read/modify objects outside owner/tenant scope |
+| Property filtering | Clients cannot write sensitive fields outside an allowlist |
+| TLS | Certificate chains and hostnames are always verified |
+| CORS | Only registered origins may read responses; credentials never pair with wildcards |
+| Secrets | No plaintext secrets in source, images, or manifests |
+| Admin exposure | Management endpoints reside only within permitted network/identity boundaries |
+| Resource controls | Body size, pagination, timeouts, concurrency, and quotas are bounded |
+| File handling | Unscanned files cannot be downloaded, previewed, or forwarded |
+| Webhooks | Signatures, timestamps, and replay protection are always checked |
+| Logging | Tokens/passwords/cookies never appear in logs or traces |
 
-Mỗi invariant cần có:
+Every invariant needs:
 
-- Owner chịu trách nhiệm.
-- Nguồn cấu hình hoặc code thực thi.
-- Cách kiểm tra tự động.
-- Environment áp dụng.
-- Mức độ nghiêm trọng nếu vi phạm.
-- Exception có thời hạn nếu thực sự cần.
+- An accountable owner.
+- The configuration source or enforcing code.
+- Automated verification methods.
+- Applicable environments.
+- Violation severity.
+- Time-bound exceptions if truly necessary.
 
-### 3.1. Security baseline và environment overlay
+### 3.1. Security baseline and environment overlays
 
-Có thể chia cấu hình thành hai lớp:
+Configuration can be split into two layers:
 
-1. **Security baseline:** các quy tắc không được nới lỏng theo môi trường, ví dụ JWT validation, TLS verification, authorization enforcement và secret redaction.
-2. **Environment overlay:** giá trị riêng cho môi trường, ví dụ hostname, issuer test, database URL, storage bucket, quota và log sink.
+1. **Security baseline:** rules that cannot be relaxed per environment, such as JWT validation, TLS verification, authorization enforcement, and secret redaction.
+2. **Environment overlay:** environment-specific values such as hostnames, test issuers, database URLs, storage buckets, quotas, and log sinks.
 
-Overlay không được phép vô hiệu hóa baseline. Nếu cần một khác biệt như test endpoint không yêu cầu login, phải giới hạn trong test fixture/profile riêng, không nằm trong artifact hoặc profile production.
+Overlays must never disable the baseline. If a difference is needed—such as a test endpoint not requiring login—confine it to an isolated test fixture/profile, never inside production artifacts or profiles.
 
-## 4. Quản lý cấu hình theo schema có kiểu
+## 4. Managing Configuration with Typed Schemas
 
-Configuration validation bắt đầu từ việc xác định cấu hình nào bắt buộc, kiểu dữ liệu gì, giá trị hợp lệ ra sao và phụ thuộc với trường khác như thế nào.
+Configuration validation begins by defining which settings are required, their data types, valid ranges, and cross-field dependencies.
 
-Một schema nên mô tả:
+A schema should specify:
 
-- Required/optional.
-- Data type và format.
-- Allowed values/range.
-- Default có an toàn hay không.
+- Required/optional status.
+- Data type and format.
+- Allowed values/ranges.
+- Whether defaults are safe.
 - Environment scope.
-- Secret hay non-secret.
-- Dependency giữa các field.
-- Validation rule.
-- Owner và version.
+- Secret vs. non-secret classification.
+- Inter-field dependencies.
+- Validation rules.
+- Owner and version.
 
-Ví dụ một phần cấu hình API security:
+Example partial API security configuration:
 
 ~~~yaml
 security:
@@ -172,69 +172,69 @@ security:
     timeout: 5s
 ~~~
 
-Đây là ví dụ cấu trúc, không phải giá trị dùng chung cho mọi ứng dụng. Hostname, audience, body limit và timeout phải được xác định theo service contract. Không đặt secret trực tiếp trong YAML được commit vào repository.
+This is a structural example, not universal values for every application. Hostnames, audiences, body limits, and timeouts must follow the service contract. Never put secrets directly in YAML committed to a repository.
 
-### 4.1. Không dùng default nguy hiểm
+### 4.1. Avoid dangerous defaults
 
-Các default như sau thường tạo ra fail-open:
+Defaults like the following frequently cause fail-open behavior:
 
-- Nếu thiếu issuer thì bỏ qua issuer validation.
-- Nếu không có allowed origins thì cho phép mọi origin.
-- Nếu thiếu TLS setting thì trust mọi certificate.
-- Nếu không có rate limit thì dùng unlimited.
-- Nếu không có authentication config thì cho phép anonymous.
-- Nếu thiếu secret thì dùng một chuỗi mặc định.
+- If `issuer` is missing, skip issuer validation.
+- If `allowedOrigins` is omitted, allow all origins.
+- If TLS settings are absent, trust all certificates.
+- If no rate limit is set, allow unlimited traffic.
+- If authentication config is missing, allow anonymous access.
+- If a secret is missing, fall back to a default string.
 
-Với security-critical configuration, thiếu giá trị phải làm startup/deployment thất bại. Default chỉ nên dùng khi nó an toàn, rõ ràng và phù hợp mọi môi trường liên quan.
+For security-critical configuration, missing values must fail startup/deployment. Defaults should only be used when they are safe, explicit, and valid across every relevant environment.
 
-### 4.2. Phân biệt unset, empty và disabled
+### 4.2. Distinguish unset, empty, and disabled
 
-Không coi ba trạng thái này là một:
+Do not treat these three states identically:
 
-- **Unset:** cấu hình không được cung cấp.
-- **Empty:** có cấu hình nhưng giá trị rỗng.
-- **Disabled:** có chủ đích tắt tính năng.
+- **Unset:** configuration was not provided.
+- **Empty:** configuration is present with an empty value.
+- **Disabled:** feature is intentionally turned off.
 
-Ví dụ allowedOrigins rỗng có thể có nghĩa không cho phép cross-origin, không nhất thiết là cho phép mọi origin. jwt.enabled=false phải là trạng thái explicit và có thể chỉ hợp lệ trong một test profile cô lập. Schema cần định nghĩa ý nghĩa từng trạng thái.
+For example, an empty `allowedOrigins` should mean cross-origin access is disallowed, not that every origin is allowed. `jwt.enabled=false` must be an explicit state, valid only within an isolated test profile. The schema must define the semantics of each state.
 
-## 5. Validation fail-fast và fail-closed
+## 5. Fail-Fast and Fail-Closed Validation
 
-Có hai thời điểm kiểm tra:
+There are two validation stages:
 
-- **Startup/deployment validation:** kiểm tra cấu hình trước khi nhận traffic.
-- **Runtime validation:** kiểm tra input và trạng thái động trong từng request hoặc khi cấu hình được reload.
+- **Startup/deployment validation:** checks configuration before serving traffic.
+- **Runtime validation:** checks dynamic inputs and state per request or during configuration reloads.
 
-Security configuration sai phải được phát hiện sớm. Ví dụ:
+Misconfigured security settings must be caught early. Examples:
 
-- Production thiếu issuer/audience: không khởi động hoặc không pass deployment gate.
-- CORS bật credential với wildcard origin: cấu hình không hợp lệ.
-- TLS verification bị tắt trong production: deployment bị chặn.
-- Management endpoint expose public ngoài policy: manifest validation thất bại.
-- Secret reference không tồn tại hoặc workload không đọc được: readiness không đạt.
+- Production missing issuer/audience: refuse to start or fail deployment gates.
+- CORS enabling credentials alongside wildcard origins: invalid configuration.
+- TLS verification disabled in production: deployment blocked.
+- Management endpoints publicly exposed outside policy: manifest validation fails.
+- Missing secret reference or unreadable by workload: readiness fails.
 
-Fail-fast giúp lỗi cấu hình xuất hiện ở deploy thay vì khi người dùng thực hiện giao dịch. Fail-closed nghĩa là khi không thể xác minh credential, policy hoặc dependency bảo mật, hệ thống không tự cấp quyền.
+Fail-fast surfaces configuration errors at deploy time instead of during live user transactions. Fail-closed means that when credentials, policies, or security dependencies cannot be verified, the system never grants access automatically.
 
-Không nên biến mọi lỗi dependency thành startup failure nếu service có khả năng chạy an toàn ở chế độ degraded. Cần phân loại: nếu thiếu key xác minh JWT thì không thể nhận request protected; nếu telemetry sink tạm thời lỗi, có thể giữ request theo policy nhưng phải có buffer/alert và không làm mất audit bắt buộc. Hành vi degraded phải được định nghĩa trước.
+Do not turn every dependency outage into a startup failure if the service can operate safely in a degraded mode. Classify dependencies: if JWT verification keys are unavailable, protected requests cannot be served; if a telemetry sink is temporarily down, requests might continue per policy with buffering/alerting as long as mandatory audits are not lost. Degraded behavior must be predefined.
 
-### 5.1. Validation cross-field
+### 5.1. Cross-field validation
 
-Một field riêng lẻ có thể hợp lệ nhưng tổ hợp lại nguy hiểm:
+Individual fields may look valid while their combination is hazardous:
 
-- allowCredentials=true cùng wildcard CORS origin.
-- jwt.enabled=true nhưng issuer hoặc audience rỗng.
-- tls.verifyCertificates=false trong production.
-- management.endpoints.web.exposure.include=* trên public interface.
-- debug=true trong production.
-- cookie.secure=false khi cookie session dùng trên HTTPS production.
-- rateLimit.enabled=false cho endpoint export hoặc login.
+- `allowCredentials=true` paired with wildcard CORS origin.
+- `jwt.enabled=true` with empty issuer or audience.
+- `tls.verifyCertificates=false` in production.
+- `management.endpoints.web.exposure.include=*` on a public interface.
+- `debug=true` in production.
+- `cookie.secure=false` when session cookies run over production HTTPS.
+- `rateLimit.enabled=false` on export or login endpoints.
 
-Schema cần hỗ trợ validation quan hệ giữa các field, không chỉ kiểm tra kiểu.
+Schemas must support cross-field relational validation, not just primitive type checks.
 
-## 6. Spring Boot: bind và validate configuration
+## 6. Spring Boot: Binding and Validating Configuration
 
-Spring Boot hỗ trợ bind cấu hình vào object có kiểu và xác thực bằng Jakarta Bean Validation. Điều này giúp tránh đọc chuỗi tùy ý ở nhiều nơi trong code.
+Spring Boot supports binding configuration into typed objects and validating them with Jakarta Bean Validation. This avoids scattering arbitrary string lookups throughout code.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Validated
@@ -254,7 +254,7 @@ public record JwtSecurityProperties(
 }
 ~~~
 
-Đăng ký properties:
+Registering properties:
 
 ~~~java
 @Configuration
@@ -263,60 +263,60 @@ class SecurityConfiguration {
 }
 ~~~
 
-Ứng dụng sẽ báo lỗi binding/validation khi cấu hình thiếu hoặc không hợp lệ, thay vì để service chạy với giá trị không xác định. Cần bảo đảm validation starter và cấu hình properties được bật đúng trong project.
+The application raises binding/validation errors when configuration is missing or invalid rather than running with undefined values. Ensure the validation starter and configuration properties processing are properly enabled in the project.
 
-### 6.1. Validate URL và environment
+### 6.1. Validating URLs and environment constraints
 
-@NotNull URI chỉ bảo đảm field có giá trị parse được; chưa bảo đảm URL an toàn. Cần kiểm tra:
+`@NotNull URI` only guarantees a parseable URI; it does not ensure the URL is safe. Verify:
 
-- Scheme là HTTPS trong production.
-- Host nằm trong danh sách identity provider được phê duyệt.
-- Không chứa userinfo hoặc fragment không cần thiết.
-- Không trỏ tới localhost, link-local hoặc metadata endpoint ngoài policy.
-- DNS/egress policy giới hạn kết nối runtime tới destination được phép.
+- Scheme is HTTPS in production.
+- Host belongs to an approved list of identity providers.
+- No unnecessary userinfo or fragments.
+- Does not point to localhost, link-local, or metadata endpoints outside policy.
+- DNS/egress policies restrict runtime connections to permitted destinations.
 
-Không chỉ kiểm tra hostname lúc startup nếu DNS có thể thay đổi; network egress và outbound client cần bảo vệ thêm. Với endpoint do client cung cấp, áp dụng SSRF defense riêng; không dùng cùng validation đơn giản của config trusted.
+Do not check hostnames only at startup if DNS can change; network egress and outbound clients require additional protection. For client-supplied URLs, apply dedicated SSRF defenses rather than reusing simple checks meant for trusted config.
 
-### 6.2. Conditional validation theo môi trường
+### 6.2. Environment-conditional validation
 
-Một số giá trị chỉ bắt buộc ở production. Có thể dùng validator tùy chỉnh hoặc validation group để biểu đạt rõ:
+Some settings are mandatory only in production. Use custom validators or validation groups to express rules clearly:
 
-- Production bắt buộc issuer thật đã phê duyệt, TLS verification và secure cookie.
-- Local có thể dùng issuer test và HTTP loopback, nhưng chỉ trong profile local.
-- CI test có thể dùng JWKS server giả lập và test key.
-- Staging dùng domain và secret riêng, nhưng giữ cùng validation chain.
+- Production requires an approved real issuer, TLS verification, and secure cookies.
+- Local may use a test issuer and HTTP loopback, restricted strictly to the local profile.
+- CI tests may use a mock JWKS server and test keys.
+- Staging uses dedicated domains and secrets while preserving the same validation chain.
 
-Tránh nhúng điều kiện profile rải rác khắp service. Tập trung policy theo environment và kiểm tra cả cấu hình đã bind lẫn effective configuration.
+Avoid scattering profile conditionals throughout services. Centralize environment policies and inspect both bound configuration and effective configuration.
 
-### 6.3. Không log secret khi validation thất bại
+### 6.3. Never log secrets when validation fails
 
-Configuration binding error có thể in giá trị property. Với secret hoặc URI chứa credential, không đưa value vào exception/log. Log tên property, nguồn cấu hình và reason code; che giá trị. Không đặt token, password hoặc private key trong property name hay command line argument.
+Configuration binding errors can print property values. For secrets or URIs containing credentials, never include values in exceptions or logs. Log the property name, configuration source, and reason code while masking values. Never put tokens, passwords, or private keys in property names or command-line arguments.
 
-## 7. Quản lý profile và precedence cấu hình
+## 7. Managing Profiles and Configuration Precedence
 
-Spring Boot có thể nạp cấu hình từ nhiều nguồn: file mặc định, profile-specific file, environment variable, system property, command line, config tree hoặc external config provider. Giá trị cuối cùng phụ thuộc precedence.
+Spring Boot loads configuration from multiple sources: default files, profile-specific files, environment variables, system properties, command-line arguments, config trees, or external config providers. Final values depend on precedence rules.
 
-Rủi ro xuất hiện khi:
+Risks arise when:
 
-- Một biến môi trường ghi đè giá trị an toàn bằng giá trị yếu.
-- Profile production và staging cùng được kích hoạt ngoài ý muốn.
-- File cấu hình cũ còn nằm trong image và được nạp trước/sau nguồn khác.
-- Config server trả version không đồng bộ giữa các instance.
-- Một property được khai báo ở nhiều nguồn mà không ai biết giá trị effective.
+- An environment variable overrides a secure setting with a weak value.
+- Both production and staging profiles are activated unintentionally.
+- Stale config files remain inside the image and load ahead of or after other sources.
+- A config server serves inconsistent versions across instances.
+- A property is declared in multiple places and nobody knows the effective value.
 
-### 7.1. Profile không phải security boundary
+### 7.1. Profiles are not security boundaries
 
-Profile giúp chọn cấu hình, nhưng không tự bảo đảm môi trường an toàn. Không coi việc profile tên prod là bằng chứng mọi giá trị production đã được áp dụng. Cần kiểm tra:
+Profiles select configurations, but they do not guarantee an environment is secure by themselves. Never treat `prod` being the profile name as proof that all production settings took effect. Verify:
 
-- Profile active thực tế.
-- Property source và precedence.
-- Effective value của security-critical fields.
-- Không có profile test/debug cùng active trong production.
-- Không có endpoint hoặc bean chỉ bị disable bởi một điều kiện cấu hình có thể bị override.
+- Actual active profiles.
+- Property sources and precedence.
+- Effective values of security-critical fields.
+- No test/debug profiles co-active in production.
+- No endpoints or beans disabled only by a config condition that could be overridden.
 
-### 7.2. Không đặt secret trong profile file
+### 7.2. Never store secrets in profile files
 
-File cấu hình có thể chứa reference tới secret store hoặc config tree, nhưng không nên commit secret thật. Ví dụ:
+Config files may reference a secret store or config tree, but should never commit real secrets. Example:
 
 ~~~yaml
 spring:
@@ -324,110 +324,110 @@ spring:
     import: optional:configtree:/run/secrets/
 ~~~
 
-Tên và cách mount secret phụ thuộc deployment. Với secret bắt buộc cho authentication hoặc ký webhook, không dùng optional nếu việc thiếu secret khiến service không thể hoạt động an toàn. Kiểm tra quyền filesystem và secret volume; không expose mount vào container không cần truy cập.
+Names and mount mechanics depend on deployment. For secrets mandatory to authentication or webhook signing, never mark them `optional` if a missing secret prevents the service from operating safely. Check filesystem permissions and secret volumes; never mount them into containers that do not need access.
 
-## 8. Secrets, keys và identity phải tách theo môi trường
+## 8. Secrets, Keys, and Identities Must Be Environment-Isolated
 
-Mỗi môi trường cần credential riêng cho:
+Every environment needs dedicated credentials for:
 
-- JWT signing/verification key nếu service tự phát hành token.
-- API key và client secret.
-- Database user/password.
-- Webhook signing secret.
-- mTLS private key/certificate.
-- Cloud workload identity và storage credentials.
-- Encryption key và key-encryption key.
+- JWT signing/verification keys when the service issues tokens itself.
+- API keys and client secrets.
+- Database usernames/passwords.
+- Webhook signing secrets.
+- mTLS private keys/certificates.
+- Cloud workload identities and storage credentials.
+- Encryption keys and key-encryption keys.
 
-Không dùng chung secret production với staging, local hoặc CI. Nếu staging bị xâm nhập, attacker không được dùng secret staging để xác thực với production hoặc giải mã dữ liệu production.
+Never share production secrets with staging, local, or CI. If staging is compromised, an attacker must not be able to use staging secrets to authenticate to production or decrypt production data.
 
-### 8.1. Phân biệt key ký và key xác minh
+### 8.1. Separating signing keys from verification keys
 
-Resource server thường chỉ cần public key để xác minh JWT asymmetric; không cần giữ private signing key của identity provider. Hạn chế lưu private key ở service không có trách nhiệm ký. Với HMAC, shared secret phải được giới hạn đúng provider/service và có kế hoạch rotation.
+Resource servers usually need only the public key to verify asymmetric JWTs; they do not need the identity provider's private signing key. Avoid storing private keys on services not responsible for signing. With HMAC, shared secrets must be scoped strictly to the specific provider/service with a rotation plan.
 
-### 8.2. Secret reference và rotation
+### 8.2. Secret references and rotation
 
-Configuration nên tham chiếu tới secret manager hoặc mounted secret, không ghi giá trị secret vào manifest. Mỗi secret cần:
+Configuration should reference a secret manager or mounted secret rather than embedding secret values in manifests. Every secret needs:
 
-- Owner và mục đích sử dụng.
-- Scope/environment.
-- Quyền đọc tối thiểu cho workload.
-- Rotation/revocation process.
-- Thời hạn và alert trước expiry nếu áp dụng.
-- Audit access và thay đổi.
+- An owner and purpose.
+- Environment/scope.
+- Least-privilege read access for workloads.
+- Rotation/revocation processes.
+- Expiration and pre-expiry alerts where applicable.
+- Access and change auditing.
 
-Khi rotation, cần xác định overlap hợp lệ, cập nhật verifier/key cache và thu hồi key cũ. Test rotation trong staging bằng keypair riêng trước khi áp dụng production.
+During rotation, define valid overlap windows, refresh verifier/key caches, and revoke old keys. Rehearse rotation in staging with separate keypairs before applying to production.
 
-### 8.3. Không để secret xuất hiện trong build artifact
+### 8.3. Keep secrets out of build artifacts
 
-Không truyền secret production qua Docker build ARG, image layer, source map, test report hoặc CI artifact. Build artifact nên bất biến và không chứa credential theo environment; runtime inject secret từ hệ thống quản lý được bảo vệ.
+Never pass production secrets via Docker build `ARG`s, image layers, source maps, test reports, or CI artifacts. Build artifacts should be immutable and environment-agnostic regarding credentials; inject secrets at runtime from protected management systems.
 
-## 9. Network, ingress và TLS parity
+## 9. Network, Ingress, and TLS Parity
 
-API security phụ thuộc cách traffic đi vào và đi ra service. Cần kiểm tra:
+API security depends on how traffic enters and exits the service. Inspect:
 
-- Public/private ingress và host routing.
-- Gateway authentication, rate limit, body limit và timeout.
-- Network policy, security group và firewall.
-- Service mesh/mTLS identity.
-- Outbound egress và DNS.
-- TLS termination và forwarded header trust.
-- Direct service exposure có bypass gateway hay không.
+- Public/private ingress and host routing.
+- Gateway authentication, rate limits, body limits, and timeouts.
+- Network policies, security groups, and firewalls.
+- Service mesh/mTLS identities.
+- Outbound egress and DNS.
+- TLS termination and forwarded header trust.
+- Whether direct service exposure bypasses the gateway.
 
 ### 9.1. Inbound TLS
 
-Production và staging cần baseline TLS tương đương: HTTPS, certificate chain hợp lệ, hostname verification và protocol/cipher policy theo chuẩn tổ chức. Certificate có thể khác theo hostname/môi trường; hành vi xác minh không được khác.
+Production and staging need equivalent TLS baselines: HTTPS, valid certificate chains, hostname verification, and protocol/cipher policies matching organizational standards. Certificates may differ by hostname/environment; verification behavior must not differ.
 
-Nếu TLS terminate tại load balancer, cần kiểm tra đoạn từ load balancer tới service. Network nội bộ không tự động đáng tin. Dùng mTLS hoặc cơ chế bảo vệ tương ứng khi threat model yêu cầu.
+If TLS terminates at a load balancer, inspect the leg from load balancer to service. Internal networks are not automatically trustworthy. Use mTLS or equivalent protections when required by the threat model.
 
 ### 9.2. Outbound TLS
 
-Không dùng trust-all TrustManager, hostname verifier luôn trả true hoặc tắt certificate validation trong profile test rồi để cấu hình đó lọt vào production. Test client phải dùng test CA/certificate hợp lệ. Nếu cần trust private CA, cài CA cụ thể thay vì trust mọi certificate.
+Never let a trust-all `TrustManager`, always-true hostname verifier, or disabled certificate validation from a test profile slip into production. Test clients should use valid test CAs/certificates. If trusting a private CA is required, install that specific CA rather than trusting all certificates.
 
 ### 9.3. Forwarded headers
 
-Chỉ tin Forwarded, X-Forwarded-For, X-Forwarded-Host và X-Forwarded-Proto từ proxy đã xác thực. Proxy cần xóa giá trị client gửi rồi ghi lại. Khác biệt proxy configuration giữa staging và production có thể làm sai scheme/host, ảnh hưởng redirect, secure cookie, origin checks và canonical signature verification.
+Only trust `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, and `X-Forwarded-Proto` from authenticated proxies. Proxies must strip client-sent values and rewrite them. Proxy configuration differences between staging and production can alter scheme/host interpretation, affecting redirects, secure cookies, origin checks, and canonical signature verification.
 
-## 10. CORS, cookie và browser security theo môi trường
+## 10. CORS, Cookies, and Browser Security Across Environments
 
-Origin frontend thường khác nhau:
+Frontend origins typically vary by environment:
 
-| Environment | Frontend origin mẫu | API host mẫu |
+| Environment | Sample frontend origin | Sample API host |
 |---|---|---|
 | Local | http://localhost:3000 | http://localhost:8080 |
 | Development | https://dev-app.example.test | https://dev-api.example.test |
 | Staging | https://staging-app.example.test | https://staging-api.example.test |
 | Production | https://app.example.com | https://api.example.com |
 
-Các giá trị chỉ là minh họa. Mỗi origin cần được allowlist rõ ràng. Không dùng wildcard production để tránh phải cập nhật origin khi deploy.
+These values are illustrative only. Every origin must be explicitly allowlisted. Never use wildcards in production just to avoid updating origin lists during deployments.
 
-Kiểm tra:
+Verify:
 
-- Production không nhận origin development/staging trừ khi có yêu cầu rõ.
-- allowCredentials=true không đi cùng wildcard origin.
-- Cookie session có Secure, HttpOnly và SameSite phù hợp.
-- Cookie domain không rộng hơn cần thiết.
-- CSRF policy phù hợp authentication model.
-- CORS preflight không bị chặn bởi authentication filter sai thứ tự.
-- Error response và cache có Vary: Origin khi cần.
+- Production rejects development/staging origins unless explicitly required.
+- `allowCredentials=true` is never paired with wildcard origins.
+- Session cookies have appropriate `Secure`, `HttpOnly`, and `SameSite` attributes.
+- Cookie domains are no broader than necessary.
+- CSRF policies align with the authentication model.
+- CORS preflights are not blocked by misordered authentication filters.
+- Error responses and caches include `Vary: Origin` when needed.
 
-Không kiểm thử CORS chỉ bằng curl; dùng browser automation hoặc browser thật vì CORS là chính sách browser thực thi. Tuy vậy, server vẫn phải xác thực và phân quyền actual request.
+Do not test CORS using `curl` alone; use browser automation or a real browser because CORS is browser-enforced. Nevertheless, the server must still authenticate and authorize actual requests.
 
-## 11. Kubernetes và container configuration
+## 11. Kubernetes and Container Configuration
 
-Kubernetes manifest có thể làm thay đổi security posture dù application code không đổi. Cần validate:
+Kubernetes manifests can alter security posture even when application code stays unchanged. Validate:
 
 - Namespace/environment mapping.
-- Service type, Ingress và Gateway route.
-- NetworkPolicy và egress.
-- ServiceAccount và RBAC.
-- Pod security context, non-root và read-only filesystem khi phù hợp.
+- Service types, Ingress, and Gateway routes.
+- `NetworkPolicy` and egress controls.
+- `ServiceAccount` and RBAC.
+- Pod security context, non-root, and read-only root filesystem where applicable.
 - Secret/ConfigMap references.
 - Resource requests/limits.
 - Liveness/readiness/startup probes.
-- Container image digest và provenance.
-- Management port và actuator exposure.
+- Container image digests and provenance.
+- Management ports and actuator exposure.
 
-### 11.1. Ví dụ Deployment an toàn hơn
+### 11.1. Safer Deployment example
 
 ~~~yaml
 apiVersion: apps/v1
@@ -473,87 +473,87 @@ spec:
               memory: 1Gi
 ~~~
 
-Đây là ví dụ minh họa; image digest, secret, port và resource values phải lấy từ release thực tế. Nếu ứng dụng cần ghi file tạm, mount writable volume riêng thay vì mở toàn bộ root filesystem. automountServiceAccountToken=false phù hợp khi workload không cần Kubernetes API; nếu cần, cấp RBAC tối thiểu và kiểm thử.
+This is an illustrative example; image digests, secrets, ports, and resource values must come from the real release. If the application needs to write temporary files, mount a dedicated writable volume instead of opening the entire root filesystem. `automountServiceAccountToken=false` fits workloads not calling the Kubernetes API; if needed, grant minimal RBAC and test it.
 
-### 11.2. ConfigMap và Secret
+### 11.2. ConfigMaps and Secrets
 
-ConfigMap dành cho cấu hình không bí mật; Secret dành cho dữ liệu nhạy cảm nhưng bản thân Kubernetes Secret không tự động bảo đảm mã hóa ở mọi cấu hình cluster. Cần cấu hình encryption at rest, RBAC, audit, secret management và giới hạn mount. Không commit secret thật trong YAML dù file được mã hóa base64.
+ConfigMaps are for non-secret config; Secrets are for sensitive data, though Kubernetes Secrets by themselves do not guarantee encryption in all cluster setups. Configure encryption at rest, RBAC, auditing, secret management, and mount restrictions. Never commit real secrets in YAML even if base64-encoded.
 
-Không mount toàn bộ secret namespace vào mọi pod. Chỉ cung cấp đúng key cần thiết. Tránh đưa secret vào environment nếu process dump/debug có thể làm lộ; chọn cơ chế injection phù hợp threat model và nền tảng.
+Do not mount all namespace secrets into every pod. Provide only the exact needed keys. Avoid injecting secrets as environment variables if process dumps/debugging could expose them; select injection mechanisms matching the threat model and platform.
 
-### 11.3. NetworkPolicy và ingress parity
+### 11.3. NetworkPolicy and ingress parity
 
-Kiểm tra staging có cùng nguyên tắc deny-by-default và chỉ mở các flow cần thiết. Một policy không chọn đúng pod label có thể không áp dụng. Kiểm tra cả ingress và egress; API có SSRF risk cần egress restrictions tới metadata service, loopback, private ranges và destination không được phép theo kiến trúc.
+Confirm staging enforces the same deny-by-default principles and opens only necessary flows. A policy matching the wrong pod label may fail to apply altogether. Check both ingress and egress; APIs with SSRF exposure need egress restrictions blocking metadata services, loopback, private ranges, and disallowed architectural destinations.
 
-## 12. Kiểm tra cấu hình gateway và API management
+## 12. Checking Gateway and API Management Configurations
 
-Gateway thường thực hiện một số control tập trung, nhưng không nên là nơi duy nhất bảo vệ object-level authorization.
+Gateways often enforce centralized controls, yet should not be the sole defense for object-level authorization.
 
-Kiểm tra:
+Inspect:
 
-- Route và method đúng scope.
-- Authentication policy không bị disable ở production.
-- Token issuer/audience được kiểm tra hoặc token được chuyển tới service theo trust contract.
-- Rate limit/quota áp dụng cho login, search, export, upload và endpoint tốn tài nguyên.
-- Body size, header size, timeout và connection limit.
-- CORS allowlist và credential policy.
-- WAF policy và exception có thời hạn.
-- Request/response logging có redaction.
-- Không có route trực tiếp tới backend bỏ qua gateway ngoài dự kiến.
+- Routes and methods match expected scopes.
+- Authentication policies are never disabled in production.
+- Token issuers/audiences are validated or tokens are forwarded under a defined trust contract.
+- Rate limits/quotas apply to login, search, export, upload, and resource-intensive endpoints.
+- Body size, header size, timeouts, and connection limits.
+- CORS allowlists and credential policies.
+- WAF policies and time-bound exceptions.
+- Request/response logging includes redaction.
+- No direct backend routes bypass the gateway unexpectedly.
 
-Nếu gateway và service cùng thực hiện authentication, cần xác định trust model: service tự verify token hay tin identity header từ gateway. Header identity phải được gateway xóa/ghi đè và kết nối downstream phải được xác thực; không nhận header tương tự từ client trực tiếp.
+If both gateway and service authenticate requests, define the trust model: does the service verify the token itself or trust identity headers from the gateway? Identity headers must be stripped/overwritten by the gateway and downstream connections authenticated; never accept similar headers directly from clients.
 
-## 13. Configuration drift: khai báo khác runtime
+## 13. Configuration Drift: Declared vs. Runtime
 
-Configuration drift là sự sai lệch giữa cấu hình mong muốn và trạng thái thực tế. Drift có thể xuất hiện do:
+Configuration drift occurs when desired configuration diverges from actual state. Drift can arise from:
 
-- Hotfix thủ công trên cluster.
-- Environment variable khác giá trị trong deployment manifest.
-- Config server cập nhật một số instance nhưng không phải tất cả.
-- Secret rotation không đồng bộ.
-- Helm/Kustomize overlay hoặc template render sai.
-- Manual ingress/firewall change.
-- Một instance chạy image/config version cũ sau rollout.
-- Default framework ghi đè property do binding hoặc precedence.
+- Manual hotfixes on the cluster.
+- Environment variables differing from deployment manifests.
+- Config servers updating some instances but not all.
+- Out-of-sync secret rotations.
+- Broken Helm/Kustomize overlays or template rendering.
+- Manual ingress/firewall edits.
+- An instance still running an older image/config version after a rollout.
+- Framework defaults overriding properties via binding or precedence.
 
-### 13.1. Ba lớp cần đối chiếu
+### 13.1. Three layers to reconcile
 
-| Lớp | Ví dụ | Câu hỏi |
+| Layer | Example | Question |
 |---|---|---|
-| Desired state | Git manifest, Helm values, policy-as-code | Tổ chức muốn cấu hình nào? |
-| Deployed state | Kubernetes live object, gateway config, secret reference | Hệ thống đã deploy gì? |
-| Effective runtime state | Active profile, bound properties, actual TLS/CORS/auth behavior | Ứng dụng thực sự đang làm gì? |
+| Desired state | Git manifests, Helm values, policy-as-code | What configuration does the organization intend? |
+| Deployed state | Live Kubernetes objects, gateway config, secret references | What was deployed to the system? |
+| Effective runtime state | Active profiles, bound properties, actual TLS/CORS/auth behavior | What is the application actually doing? |
 
-Ba lớp phải được đối chiếu. Manifest đúng không chứng minh pod đang chạy đúng version; pod chạy đúng image không chứng minh environment variable effective đúng; property đúng không chứng minh gateway route không bypass service.
+All three layers must be reconciled. A correct manifest does not prove pods run the right version; pods running the right image do not prove effective environment variables are right; valid properties do not prove gateway routes cannot bypass the service.
 
-### 13.2. Không dump toàn bộ effective configuration
+### 13.2. Do not dump the entire effective configuration
 
-Khi điều tra drift, không xuất toàn bộ environment hoặc actuator config ra log/ticket nếu có secret. Dùng allowlist field không nhạy cảm, fingerprint cấu hình hoặc báo cáo validation chỉ chứa tên property, expected/observed category và nguồn. Secret nên được xác minh bằng metadata/version/reference, không in giá trị.
+When investigating drift, never export the whole environment or actuator config into logs/tickets if secrets are present. Use non-sensitive field allowlists, config fingerprints, or validation reports containing only property names, expected/observed categories, and sources. Verify secrets via metadata/version/reference without printing values.
 
-### 13.3. Phát hiện drift liên tục
+### 13.3. Continuous drift detection
 
-Có thể dùng:
+Use:
 
-- GitOps reconciliation và policy-as-code.
-- Kubernetes admission policy.
-- Cloud configuration/compliance scanner.
-- Config fingerprint/version được phát hành cùng artifact.
-- Runtime health check cho security invariant.
-- Alert khi profile, issuer, audience, CORS origin hoặc TLS mode thay đổi ngoài kế hoạch.
-- Scheduled comparison giữa desired/deployed/runtime state.
+- GitOps reconciliation and policy-as-code.
+- Kubernetes admission policies.
+- Cloud configuration/compliance scanners.
+- Config fingerprints/versions published alongside artifacts.
+- Runtime health checks for security invariants.
+- Alerts when profiles, issuers, audiences, CORS origins, or TLS modes change unexpectedly.
+- Scheduled comparisons across desired/deployed/runtime states.
 
-Không chỉ phát hiện drift khi release. Thay đổi thủ công sau deploy có thể tạo lỗ hổng ngay cả khi pipeline ban đầu đã pass.
+Do not check for drift only at release time. Manual post-deploy edits can introduce vulnerabilities even after the initial pipeline passed.
 
-## 14. Configuration validation trong CI/CD
+## 14. Configuration Validation in CI/CD
 
-Validation nên chạy trước khi artifact được deploy và sau khi runtime sẵn sàng.
+Validation should run before artifacts deploy and again once runtime is ready.
 
-Một pipeline tham khảo:
+Reference pipeline:
 
 ~~~mermaid
 flowchart TD
-    A[Commit code và config] --> B[Schema và syntax validation]
-    B --> C[Secret scanning và policy checks]
+    A[Commit code and config] --> B[Schema and syntax validation]
+    B --> C[Secret scanning and policy checks]
     C --> D[Render environment overlay]
     D --> E[Validate cross-field security invariants]
     E --> F[Build immutable artifact]
@@ -561,111 +561,111 @@ flowchart TD
     G --> H[Runtime smoke/security tests]
     H --> I[Compare desired/deployed/effective config]
     I --> J{All gates pass?}
-    J -->|No| K[Block release và tạo finding]
-    J -->|Yes| L[Approval và progressive production rollout]
-    L --> M[Post-deploy verification và drift monitoring]
+    J -->|No| K[Block release and create finding]
+    J -->|Yes| L[Approval and progressive production rollout]
+    L --> M[Post-deploy verification and drift monitoring]
 ~~~
 
-### 14.1. Kiểm tra tĩnh
+### 14.1. Static checks
 
-Trước deploy:
+Before deploy:
 
-- YAML/JSON syntax và schema hợp lệ.
-- Required property có mặt.
-- URL/scheme/host nằm trong allowlist.
-- Không có wildcard CORS không hợp lệ.
-- Không tắt TLS verification.
-- Không bật debug/actuator exposure ngoài policy.
-- Không có secret plaintext hoặc private key trong repository/image.
-- Kubernetes workload có security context và resource limits theo baseline.
-- Ingress, service và network policy không mở port/route ngoài scope.
+- Valid YAML/JSON syntax and schema.
+- Required properties present.
+- URLs/schemes/hosts within allowlists.
+- No invalid wildcard CORS.
+- TLS verification not disabled.
+- No debug/actuator exposure outside policy.
+- No plaintext secrets or private keys in repositories/images.
+- Kubernetes workloads meet baseline security contexts and resource limits.
+- Ingress, services, and network policies expose no out-of-scope ports/routes.
 
-### 14.2. Kiểm tra sau deploy
+### 14.2. Post-deploy checks
 
-Sau khi ứng dụng chạy:
+Once the application is running:
 
-- Readiness chỉ đạt khi security-critical configuration đã được load.
-- Gửi request không token tới endpoint protected và xác minh bị từ chối.
-- Gửi token test sai issuer/audience/signature và xác minh bị từ chối.
-- Xác minh object cross-tenant bị chặn bằng fixture an toàn.
-- Kiểm tra TLS handshake và hostname verification tới dependency test.
-- Kiểm tra CORS bằng browser automation.
-- Kiểm tra management endpoint không public.
-- Kiểm tra request size/rate limit và security event logging.
-- Xác minh không có pod/instance chạy config version cũ.
+- Readiness succeeds only after security-critical configuration loads.
+- Send unauthenticated requests to protected endpoints and verify rejection.
+- Send test tokens with wrong issuer/audience/signature and verify rejection.
+- Verify cross-tenant object access is blocked using safe fixtures.
+- Test TLS handshakes and hostname verification against test dependencies.
+- Test CORS using browser automation.
+- Verify management endpoints are not public.
+- Verify request size/rate limits and security event logging.
+- Verify no pod/instance runs a stale config version.
 
-Không chỉ gọi health endpoint trả 200 rồi kết luận security configuration hợp lệ. Health check nên tách liveness và readiness; readiness cần phản ánh những điều kiện bắt buộc để phục vụ request an toàn.
+Never simply curl a health endpoint returning `200` and conclude security configuration is valid. Separate liveness and readiness; readiness must reflect prerequisites for serving requests securely.
 
-## 15. Kiểm thử parity giữa các môi trường
+## 15. Testing Parity Across Environments
 
-Nên tạo một ma trận invariant theo môi trường:
+Maintain an environment invariant matrix:
 
 | Security control | Local/dev | Test/QA | Staging | Production |
 |---|---|---|---|---|
-| JWT signature verification | Bật với test key | Bật với test key | Bật với staging issuer/key | Bật với production issuer/key |
-| Issuer/audience validation | Giá trị test cố định | Giá trị test cố định | Giá trị staging | Giá trị production |
-| Object/tenant authorization | Bật, fixture | Bật, fixture | Bật, test tenant | Bật, tenant thật |
-| TLS verification | Bật; local CA được tin cụ thể | Bật | Bật | Bật |
-| CORS | Local origin cụ thể | QA origin | Staging origin | Production origin |
-| Secrets | Local dev secret riêng | CI/test secret | Staging secret riêng | Production secret riêng |
-| Debug/management exposure | Local only theo kiểm soát | Private test network | Restricted | Restricted, không public mặc định |
-| Rate/resource limit | Có giới hạn dev | Có giới hạn test | Gần production | Theo capacity production |
-| Logging redaction | Bật | Bật | Bật | Bật |
+| JWT signature verification | Enabled with test key | Enabled with test key | Enabled with staging issuer/key | Enabled with production issuer/key |
+| Issuer/audience validation | Fixed test values | Fixed test values | Staging values | Production values |
+| Object/tenant authorization | Enabled, fixtures | Enabled, fixtures | Enabled, test tenants | Enabled, live tenants |
+| TLS verification | Enabled; local CA trusted explicitly | Enabled | Enabled | Enabled |
+| CORS | Specific local origin | QA origin | Staging origin | Production origin |
+| Secrets | Separate local dev secret | CI/test secret | Separate staging secret | Separate production secret |
+| Debug/management exposure | Local only under control | Private test network | Restricted | Restricted, non-public by default |
+| Rate/resource limits | Dev limits set | Test limits set | Near-production | Sized to production capacity |
+| Logging redaction | Enabled | Enabled | Enabled | Enabled |
 
-Các giá trị không cần giống nhau; invariant và cách thực thi mới cần tương đương.
+Values do not need to be identical; invariants and enforcement behavior must be equivalent.
 
-### 15.1. Test khác biệt có chủ đích
+### 15.1. Testing intentional differences
 
-Mỗi khác biệt nên được mô tả:
+Document every intentional difference:
 
-- Tên property/control.
-- Environment áp dụng.
-- Giá trị hoặc policy khác biệt ở dạng không chứa secret.
-- Lý do nghiệp vụ/kỹ thuật.
-- Rủi ro phát sinh.
-- Kiểm soát bù.
-- Owner và ngày hết hạn review.
-- Test chứng minh khác biệt không làm yếu security invariant.
+- Property/control name.
+- Applicable environment.
+- Differing value or policy in non-secret form.
+- Business/technical rationale.
+- Resulting risk.
+- Compensating controls.
+- Owner and review expiration date.
+- Test proving the difference does not weaken security invariants.
 
-Ví dụ: staging dùng test issuer riêng. Điều này hợp lệ nếu decoder vẫn xác minh signature, issuer, audience, expiry và key rotation như production; test key không được chấp nhận ở production.
+For example, staging uses a dedicated test issuer. This is valid provided the decoder still validates signatures, issuers, audiences, expirations, and key rotation identically to production, and test keys are never accepted in production.
 
-### 15.2. Parity của dependency
+### 15.2. Dependency parity
 
-Staging có thể dùng sandbox payment provider thay production provider. Tuy nhiên cần kiểm tra:
+Staging may use a sandbox payment provider instead of the production provider. Still verify:
 
-- TLS và certificate validation giống nhau.
-- Authentication method và credential scope tương đương.
-- Error, retry, timeout và webhook signature behavior được mô phỏng.
-- Sandbox không gọi production callback hoặc sử dụng production secret.
-- Contract/version của provider tương thích với production.
+- TLS and certificate validation match.
+- Authentication methods and credential scopes are equivalent.
+- Error, retry, timeout, and webhook signature behaviors are simulated.
+- The sandbox never triggers production callbacks or uses production secrets.
+- Provider contracts/versions are compatible with production.
 
-Một mock quá đơn giản có thể che giấu lỗi timeout, token audience, certificate chain hoặc retry. Dùng contract test và sandbox phù hợp; chỉ mock phần không cần xác minh tích hợp.
+Overly simplistic mocks can hide timeout, token audience, certificate chain, or retry bugs. Use contract tests and realistic sandboxes; mock only parts not requiring integration verification.
 
-## 16. Runtime security validation và readiness
+## 16. Runtime Security Validation and Readiness
 
-Runtime validation xác nhận ứng dụng đang phục vụ với cấu hình bảo mật đã mong đợi. Nên có hai nhóm kiểm tra:
+Runtime validation confirms the running application uses the expected security configuration. Maintain two probe types:
 
-- **Liveness:** process còn hoạt động và có thể tiếp tục chạy.
-- **Readiness:** instance đã nạp cấu hình bắt buộc, kết nối dependency thiết yếu và sẵn sàng phục vụ traffic.
+- **Liveness:** the process is alive and able to continue running.
+- **Readiness:** the instance has loaded required config, reached essential dependencies, and is ready to serve traffic.
 
-Không để readiness expose secret, issuer nội bộ hoặc cấu hình chi tiết. Response chỉ nên cung cấp trạng thái tổng quát và correlation ID; thông tin chi tiết nằm trong log có kiểm soát.
+Never let readiness expose secrets, internal issuers, or detailed configuration. Responses should report only high-level status and correlation IDs; details belong in access-controlled logs.
 
-### 16.1. Kiểm tra cấu hình động
+### 16.1. Validating dynamic configuration
 
-Nếu ứng dụng hỗ trợ reload config mà không restart, cần kiểm thử:
+If the application supports hot config reloading without restarting, test:
 
-- Validation được chạy trước khi config mới có hiệu lực.
-- Config không hợp lệ bị từ chối và config cũ an toàn được giữ lại hoặc instance ngừng nhận traffic theo policy.
-- Không có trạng thái nửa cũ/nửa mới giữa các bean.
-- Key rotation có overlap và revoke rõ ràng.
-- Cache JWKS/authorization policy được refresh theo thời hạn.
-- Audit ghi nhận ai/nguồn nào thay đổi cấu hình.
+- Validation runs before new config takes effect.
+- Invalid config is rejected while retaining the safe previous config or pulling the instance from traffic per policy.
+- No half-old/half-new state across beans.
+- Key rotation maintains clear overlap and revocation.
+- JWKS/authorization policy caches refresh on schedule.
+- Audits record who/what source modified configuration.
 
-Không áp dụng config mới từng phần nếu điều đó có thể tạm thời tắt authentication hoặc mở CORS. Ưu tiên atomic configuration update hoặc rollout instance mới.
+Never apply partial configuration updates if doing so could temporarily disable authentication or open CORS. Prefer atomic config updates or rolling out new instances.
 
-### 16.2. Runtime fingerprint
+### 16.2. Runtime fingerprints
 
-Có thể phát hành một config version/fingerprint không chứa secret để so sánh instance:
+Publish a non-secret configuration version/fingerprint to compare instances:
 
 ~~~json
 {
@@ -679,60 +679,60 @@ Có thể phát hành một config version/fingerprint không chứa secret đ�
 }
 ~~~
 
-Không expose fingerprint này cho public endpoint nếu nó tiết lộ thông tin nội bộ. Dùng internal telemetry/attestation hoặc deployment controller để so sánh các instance. Không đưa secret value vào fingerprint; nếu cần xác minh secret rotation, dùng secret version ID từ secret manager.
+Do not expose this fingerprint on public endpoints if it reveals internal information. Use internal telemetry/attestation or a deployment controller to compare instances. Never include secret values in fingerprints; to confirm secret rotation, use secret version IDs from the secret manager.
 
-## 17. Các cấu hình nguy hiểm cần phát hiện
+## 17. Hazardous Configurations to Detect
 
-| Cấu hình | Rủi ro | Kiểm tra |
+| Configuration | Risk | Check |
 |---|---|---|
-| Debug/verbose errors bật ở production | Lộ stack trace, path, cấu hình | Validate profile và error response |
-| JWT issuer/audience không bắt buộc | Chấp nhận token sai trust domain | Startup validation và negative token test |
-| TLS trust-all | Man-in-the-middle tới downstream | Static scan và TLS integration test |
-| CORS wildcard + credentials | Browser trust boundary sai | Cross-field validation và browser test |
-| Anonymous matcher quá rộng | Endpoint riêng tư bị public | Endpoint inventory + unauthenticated smoke test |
-| Actuator/management public | Lộ metrics/config hoặc thao tác quản trị | Ingress/network policy và route test |
-| Secret default hoặc hard-code | Credential bị biết trước | Secret scan, config validation |
-| Shared secret giữa env | Lateral movement giữa môi trường | Secret inventory và identity test |
-| Network egress mở rộng | SSRF hoặc data exfiltration | Network policy và egress test |
-| Rate limit tắt | Brute force/resource exhaustion | Gateway config và load-safe test |
-| Request size unlimited | Memory/disk exhaustion | Static policy và boundary test |
-| Log payload/token | Rò rỉ credential và PII | Log capture test |
-| Config reload không validate | Runtime policy bị nới lỏng | Negative reload test |
+| Debug/verbose errors enabled in production | Leaks stack traces, paths, configs | Validate profiles and error responses |
+| JWT issuer/audience optional | Accepts tokens from wrong trust domains | Startup validation and negative token tests |
+| TLS trust-all | MITM against downstreams | Static scans and TLS integration tests |
+| CORS wildcard + credentials | Broken browser trust boundary | Cross-field validation and browser tests |
+| Overly broad anonymous matchers | Private endpoints exposed publicly | Endpoint inventory + unauthenticated smoke tests |
+| Public actuator/management endpoints | Exposes metrics/config or admin actions | Ingress/network policies and route tests |
+| Default or hardcoded secrets | Predictable credentials | Secret scans, config validation |
+| Secrets shared across environments | Lateral movement between environments | Secret inventories and identity tests |
+| Broad network egress | SSRF or data exfiltration | Network policies and egress tests |
+| Rate limits disabled | Brute force/resource exhaustion | Gateway config and load-safe tests |
+| Unlimited request size | Memory/disk exhaustion | Static policies and boundary tests |
+| Logging payloads/tokens | Credential and PII leaks | Log capture tests |
+| Unvalidated config reloads | Runtime policies weakened | Negative reload tests |
 
-## 18. Kiểm thử failure mode và rollout
+## 18. Testing Failure Modes and Rollouts
 
-Configuration validation phải được kiểm thử khi cấu hình sai hoặc dependency không sẵn sàng:
+Configuration validation must be tested under invalid configs or unavailable dependencies:
 
-- Thiếu JWT issuer hoặc audience.
-- JWKS endpoint không truy cập được.
-- Certificate hết hạn hoặc hostname không khớp.
-- Secret reference không tồn tại hoặc workload không có quyền đọc.
-- ConfigMap/Secret version không đồng bộ.
-- CORS origin sai format hoặc wildcard/credential conflict.
-- Management exposure không đúng policy.
-- NetworkPolicy chặn dependency thiết yếu.
-- Runtime config reload chứa giá trị không hợp lệ.
-- Một instance còn chạy image/config version cũ.
+- Missing JWT issuer or audience.
+- Unreachable JWKS endpoint.
+- Expired certificate or mismatched hostname.
+- Missing secret reference or workload lacks read permission.
+- Out-of-sync ConfigMap/Secret versions.
+- Malformed CORS origin or wildcard/credential conflict.
+- Non-compliant management endpoint exposure.
+- `NetworkPolicy` blocking an essential dependency.
+- Runtime config reload containing invalid values.
+- One instance still running an older image/config version.
 
-Kết quả mong đợi phải được xác định trước: deployment bị block, pod không ready, request protected bị từ chối hoặc instance được đưa khỏi load balancer. Không được âm thầm chuyển sang anonymous, trust-all hoặc unlimited.
+Expected outcomes must be predefined: deployment blocked, pod not ready, protected requests rejected, or instance removed from the load balancer. Never silently degrade to anonymous access, trust-all, or unlimited behavior.
 
-### 18.1. Progressive rollout và rollback
+### 18.1. Progressive rollout and rollback
 
-Khi thay đổi security configuration:
+When changing security configuration:
 
-1. Validate schema và policy trước deploy.
-2. Deploy canary hoặc một nhóm instance nhỏ.
-3. Chạy smoke test authentication, authorization, TLS và endpoint exposure.
-4. So sánh effective config/version giữa các instance.
-5. Theo dõi 401/403, TLS errors, gateway rejects, readiness và security events.
-6. Mở rộng rollout khi invariant đạt.
-7. Nếu sai, rollback về cấu hình đã biết an toàn; không rollback về bản có lỗ hổng đã được xác định.
+1. Validate schemas and policies before deployment.
+2. Deploy to a canary or small group of instances.
+3. Run smoke tests for authentication, authorization, TLS, and endpoint exposure.
+4. Compare effective configs/versions across instances.
+5. Monitor `401`/`403`s, TLS errors, gateway rejections, readiness, and security events.
+6. Expand rollout once invariants hold.
+7. If incorrect, roll back to a known-safe configuration; never roll back to a version with a known vulnerability.
 
-Rollback secret/key cần đặc biệt cẩn thận: key cũ có thể đã bị revoke hoặc compromise. Không tự khôi phục credential đã thu hồi chỉ để làm service hoạt động lại.
+Secret/key rollbacks require special care: old keys may have been revoked or compromised. Never restore a revoked credential just to get a service working again.
 
-## 19. Ví dụ CI policy checks
+## 19. Example CI Policy Checks
 
-Một policy gate có thể kiểm tra rendered config trước khi deploy. Ví dụ logic minh họa:
+A policy gate can check rendered configuration before deployment. Illustrative logic:
 
 ~~~python
 def validate_security_config(config, environment):
@@ -759,46 +759,46 @@ def validate_security_config(config, environment):
     return errors
 ~~~
 
-Đây là pseudocode để minh họa policy. Trong pipeline thực tế, cần schema validation, xử lý field thiếu/kiểu sai an toàn, kiểm tra mọi origin pattern, kiểm tra endpoint exposure và không in secret. Không dùng script này làm validator duy nhất cho production; policy nên được test và version hóa.
+This is pseudocode illustrating policy checks. Real pipelines need schema validation, safe handling of missing fields or wrong types, checks across all origin patterns, endpoint exposure checks, and zero secret printing. Do not treat this snippet as a complete production validator; policies themselves should be tested and versioned.
 
 ### 19.1. Policy test cases
 
-| Input config | Kết quả mong đợi |
+| Input config | Expected outcome |
 |---|---|
-| Production thiếu issuer | Fail |
-| Production thiếu audience | Fail |
+| Production missing issuer | Fail |
+| Production missing audience | Fail |
 | Production TLS verification false | Fail |
 | Production debug true | Fail |
-| Credentialed CORS với wildcard | Fail |
-| Staging dùng test issuer đã allowlist | Pass |
-| Staging dùng production secret reference | Fail theo separation policy |
-| Secret reference không tồn tại | Fail readiness/deploy |
-| Management route public ngoài scope | Fail |
-| Rate limit không cấu hình cho login/export | Fail hoặc yêu cầu exception được phê duyệt |
+| Credentialed CORS with wildcard | Fail |
+| Staging using allowlisted test issuer | Pass |
+| Staging referencing production secret | Fail per separation policy |
+| Missing secret reference | Fail readiness/deploy |
+| Public management route out of scope | Fail |
+| Missing rate limit for login/export | Fail or require approved exception |
 
-## 20. Checklist trước khi release
+## 20. Pre-Release Checklist
 
-- [ ] Security invariants giữa dev/test/staging/production đã được định nghĩa.
-- [ ] Khác biệt môi trường có owner, lý do, rủi ro và ngày review.
-- [ ] Staging giữ cùng logic authentication, authorization, TLS và logging như production.
-- [ ] Dữ liệu, account, credential, key và destination được tách theo môi trường.
-- [ ] Security-critical configuration có schema, kiểu và required validation.
-- [ ] Thiếu issuer/audience/key hoặc policy bắt buộc làm deploy/readiness thất bại.
-- [ ] Không có default fail-open như anonymous, trust-all, wildcard hoặc unlimited.
-- [ ] Cross-field validation kiểm tra CORS credentials, TLS, debug và management exposure.
-- [ ] Profile active và effective property source được xác minh.
-- [ ] Secret không nằm trong source, image, manifest, command line hoặc CI artifact.
-- [ ] Workload chỉ đọc secret cần thiết; rotation và revocation đã được diễn tập.
-- [ ] Ingress, gateway, network policy và outbound egress được kiểm tra.
-- [ ] Forwarded headers chỉ được tin từ proxy xác thực.
-- [ ] Kubernetes RBAC, ServiceAccount, security context và resource limits đạt baseline.
-- [ ] Desired, deployed và effective runtime configuration được đối chiếu.
-- [ ] CI có static config/policy gates và post-deploy security smoke tests.
-- [ ] Readiness không đạt khi security-critical config chưa hợp lệ.
-- [ ] Có drift monitoring và alert cho thay đổi ngoài kế hoạch.
-- [ ] Progressive rollout/rollback không khôi phục secret/key đã compromise hoặc revoke.
-- [ ] Log, health endpoint và fingerprint không tiết lộ secret hoặc cấu hình nhạy cảm.
+- [ ] Security invariants across dev/test/staging/production are defined.
+- [ ] Environment differences have owners, justifications, risks, and review dates.
+- [ ] Staging preserves the same authentication, authorization, TLS, and logging logic as production.
+- [ ] Data, accounts, credentials, keys, and destinations are isolated per environment.
+- [ ] Security-critical configuration has schema, type, and required validation.
+- [ ] Missing issuer/audience/keys or mandatory policies fail deployment/readiness.
+- [ ] No fail-open defaults such as anonymous, trust-all, wildcard, or unlimited.
+- [ ] Cross-field validation checks CORS credentials, TLS, debug, and management exposure.
+- [ ] Active profiles and effective property sources are verified.
+- [ ] Secrets are absent from source, images, manifests, command lines, and CI artifacts.
+- [ ] Workloads read only needed secrets; rotation and revocation are rehearsed.
+- [ ] Ingress, gateway, network policies, and outbound egress are verified.
+- [ ] Forwarded headers are trusted only from authenticated proxies.
+- [ ] Kubernetes RBAC, `ServiceAccount`, security contexts, and resource limits meet baseline.
+- [ ] Desired, deployed, and effective runtime configurations are reconciled.
+- [ ] CI enforces static config/policy gates and post-deploy security smoke tests.
+- [ ] Readiness fails when security-critical config is invalid.
+- [ ] Drift monitoring and alerts detect unplanned changes.
+- [ ] Progressive rollouts/rollbacks never restore compromised or revoked secrets/keys.
+- [ ] Logs, health endpoints, and fingerprints reveal no secrets or sensitive config.
 
-## Kết luận
+## Conclusion
 
-Environment parity trong API Security là giữ tương đương các security invariant giữa những môi trường, đồng thời tách riêng dữ liệu, credential, identity và destination. Configuration validation phải kiểm tra schema, giá trị, quan hệ giữa các field và effective runtime state; cấu hình thiếu hoặc nguy hiểm cần bị chặn trước khi phục vụ traffic. Hãy kết hợp validation trong CI/CD, kiểm tra sau deploy, đối chiếu desired/deployed/runtime state và theo dõi drift liên tục. Khi staging mô phỏng đúng hành vi bảo mật của production và cấu hình được xác minh tự động, kết quả kiểm thử mới có giá trị dự báo cho lần triển khai thực tế.
+Environment parity in API Security means maintaining equivalent security invariants across environments while keeping data, credentials, identities, and destinations isolated. Configuration validation must check schemas, values, cross-field relationships, and effective runtime state; missing or dangerous configs must be blocked before serving traffic. Combine CI/CD validation, post-deploy checks, reconciliation across desired/deployed/runtime states, and continuous drift monitoring. When staging faithfully models production security behavior and configuration is verified automatically, test results become a reliable predictor for live deployments.

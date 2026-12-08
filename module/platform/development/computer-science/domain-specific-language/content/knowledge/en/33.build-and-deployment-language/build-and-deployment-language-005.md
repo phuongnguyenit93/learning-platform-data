@@ -1,16 +1,16 @@
-# Pipeline phát hành
+# Release Pipeline
 
-Trong một dự án sử dụng DSL (Domain-Specific Language), việc đưa thay đổi từ mã nguồn đến môi trường sử dụng cần một quy trình có thể lặp lại và kiểm soát được. **Pipeline phát hành (release pipeline)** là chuỗi bước tự động hóa việc kiểm tra, đóng gói, tạo phiên bản và chuyển giao artifact của DSL hoặc ứng dụng được sinh từ DSL đến các môi trường triển khai.
+In a project using a DSL (Domain-Specific Language), taking changes from source code to target usage environments requires a repeatable and controllable process. A **release pipeline** is an automated sequence of steps that validates, packages, versions, and delivers artifacts of a DSL or DSL-generated application to deployment environments.
 
-Pipeline phát hành không chỉ chạy lệnh build. Nó xác định đầu vào nào được xem là một bản phát hành, những điều kiện phải đạt trước khi tiếp tục, artifact nào được tạo ra, cách artifact được xác định phiên bản, ai hoặc hệ thống nào được phép phê duyệt, cách triển khai và cách khôi phục khi có sự cố.
+A release pipeline does more than run a build command. It defines what inputs constitute a release, what conditions must pass before proceeding, which artifacts are produced, how artifacts are versioned, who or what systems are authorized to approve, how deployments occur, and how recovery works when incidents happen.
 
-Với dự án DSL, pipeline còn phải quản lý các thành phần đặc thù như grammar, metamodel, compiler, generator, runtime library, generated source, schema cấu hình và các file workflow. Một thay đổi nhỏ trong grammar có thể ảnh hưởng đến parser, dữ liệu DSL hiện có và mã đích được sinh ra. Vì vậy, pipeline cần kiểm soát cả công cụ tạo DSL lẫn sản phẩm được tạo từ DSL.
+For DSL projects, the pipeline must also manage specialized components such as grammars, metamodels, compilers, generators, runtime libraries, generated sources, configuration schemas, and workflow files. A small change in a grammar can affect the parser, existing DSL data, and generated target code. Therefore, the pipeline must govern both the tools that build the DSL and the products generated from the DSL.
 
-## 1. Pipeline phát hành là gì?
+## 1. What Is a Release Pipeline?
 
-Pipeline phát hành là một quy trình gồm các stage và job có quan hệ phụ thuộc. Mỗi stage nhận đầu vào, thực hiện một nhóm công việc, tạo output và chỉ cho phép bước tiếp theo chạy khi điều kiện đã thỏa.
+A release pipeline is a workflow made up of dependent stages and jobs. Each stage takes inputs, performs a group of tasks, produces outputs, and only allows the next step to proceed when conditions are met.
 
-Một pipeline tổng quát:
+A general pipeline:
 
 ```text
 Commit / Tag / Release request
@@ -46,124 +46,124 @@ Commit / Tag / Release request
       Monitor / rollback
 ```
 
-Các stage cụ thể phụ thuộc sản phẩm. Một DSL chỉ được dùng để tạo cấu hình có thể không cần deploy runtime; một DSL sinh ứng dụng có thể cần compile và kiểm thử generated code; một framework DSL cần phát hành parser, editor plugin và runtime library.
+Specific stages depend on the product. A DSL used solely to generate configuration might not need runtime deployment; a DSL generating applications may need to compile and test generated code; a DSL framework needs to release parsers, editor plugins, and runtime libraries.
 
-### 1.1. Build pipeline và release pipeline
+### 1.1. Build Pipeline vs. Release Pipeline
 
-Build pipeline tập trung tạo và xác minh output từ source. Release pipeline bao gồm cả việc xác định phiên bản, đóng gói, ký, lưu trữ, phê duyệt, promote và triển khai artifact. Nhiều tổ chức kết hợp hai quy trình thành một pipeline có stage build và stage release riêng.
+A build pipeline focuses on producing and verifying outputs from source. A release pipeline additionally covers versioning, packaging, signing, storage, approval, promotion, and deployment of artifacts. Many organizations combine both processes into one pipeline with distinct build and release stages.
 
-### 1.2. CI và CD
+### 1.2. CI and CD
 
-Continuous Integration (CI) thường chạy khi có commit hoặc pull request để phát hiện lỗi sớm. Continuous Delivery/Deployment (CD) tiếp tục đưa artifact đã được xác minh đến môi trường đích. Continuous Delivery giữ bước phê duyệt trước production; Continuous Deployment có thể tự động triển khai khi mọi policy đều đạt.
+Continuous Integration (CI) typically runs on commits or pull requests to catch errors early. Continuous Delivery/Deployment (CD) continues by moving verified artifacts to target environments. Continuous Delivery retains an approval step before production; Continuous Deployment can deploy automatically when all policies pass.
 
-### 1.3. Pipeline không thay thế release policy
+### 1.3. Pipelines Do Not Replace Release Policy
 
-Pipeline thực thi các quy tắc đã được định nghĩa. Chính sách phát hành vẫn phải quyết định versioning, mức kiểm tra, phê duyệt, bảo mật, tương thích và tiêu chí rollback. Một pipeline chạy xanh không tự chứng minh sản phẩm phù hợp với mục tiêu nghiệp vụ.
+A pipeline enforces defined rules. Release policies must still govern versioning, testing rigor, approvals, security, compatibility, and rollback criteria. A green pipeline alone does not prove a product meets business objectives.
 
-## 2. Artifact trong dự án DSL
+## 2. Artifacts in a DSL Project
 
-Trước khi thiết kế pipeline, cần xác định chính xác những gì được phát hành. Một dự án DSL có thể tạo nhiều loại artifact:
+Before designing a pipeline, identify exactly what is being released. A DSL project can produce many kinds of artifacts:
 
-| Artifact | Ví dụ |
+| Artifact | Example |
 |---|---|
-| DSL source package | Các file `.dsl`, schema và module definitions |
-| Grammar/tooling | Parser, compiler, validator và language server |
-| Runtime library | Thư viện hỗ trợ thực thi DSL |
-| Generated source | Java, Kotlin, TypeScript hoặc mã target khác |
-| Compiled output | Bytecode, binary hoặc executable package |
-| Configuration bundle | Cấu hình đã resolve và validate |
-| Deployment package | Container image, chart hoặc deployment manifest |
-| Editor extension | Plugin Eclipse, VS Code extension hoặc language tooling |
-| Documentation | Reference, migration guide và release notes |
-| SBOM/provenance | Danh sách thành phần và nguồn gốc build |
+| DSL source package | `.dsl` files, schemas, and module definitions |
+| Grammar/tooling | Parser, compiler, validator, and language server |
+| Runtime library | Libraries supporting DSL execution |
+| Generated source | Java, Kotlin, TypeScript, or other target code |
+| Compiled output | Bytecode, binaries, or executable packages |
+| Configuration bundle | Resolved and validated configuration |
+| Deployment package | Container image, chart, or deployment manifest |
+| Editor extension | Eclipse plugin, VS Code extension, or language tooling |
+| Documentation | Reference docs, migration guides, and release notes |
+| SBOM/provenance | Component inventory and build origin |
 
-### 2.1. Phân biệt source và generated artifacts
+### 2.1. Distinguishing Source and Generated Artifacts
 
-Generated source là output của generator, không nên được coi là source of truth nếu có thể tái tạo từ DSL và toolchain. Pipeline cần lưu rõ source revision, compiler/generator version và cấu hình đã dùng để tạo output.
+Generated source is an output of the generator and should not be treated as the source of truth if it can be regenerated from the DSL and toolchain. The pipeline must clearly record source revision, compiler/generator version, and configuration used to produce outputs.
 
-### 2.2. Một release có thể chứa nhiều artifact
+### 2.2. A Release Can Contain Multiple Artifacts
 
-Parser/compiler và runtime library có thể cần phát hành đồng bộ. Editor plugin có thể phụ thuộc phiên bản language server. Nếu các artifact không tương thích, pipeline phải đóng gói chúng thành một release set hoặc công bố compatibility matrix.
+Parsers/compilers and runtime libraries may need synchronized releases. Editor plugins can depend on language server versions. If artifacts are incompatible, the pipeline must bundle them as a release set or publish a compatibility matrix.
 
-### 2.3. Artifact bất biến
+### 2.3. Immutable Artifacts
 
-Sau khi tạo và xác minh, artifact nên được xem là bất biến. Không nên build lại một gói khác dưới cùng version sau khi đã promote. Nếu cần sửa, tạo build/release mới với định danh mới.
+Once created and verified, artifacts should be treated as immutable. Do not rebuild a different package under the same version after promotion. If fixes are needed, create a new build/release with a new identifier.
 
-## 3. Trigger của pipeline
+## 3. Pipeline Triggers
 
-Pipeline có thể bắt đầu từ nhiều sự kiện:
+Pipelines can start from many events:
 
-- Pull request hoặc merge vào branch chính.
-- Commit vào branch release.
-- Tạo tag phiên bản như `v2.4.0`.
-- Tạo release candidate.
-- Lệnh phát hành thủ công từ người có quyền.
-- Lịch định kỳ cho nightly hoặc snapshot build.
-- Sự kiện dependency/toolchain được cập nhật.
+- Pull requests or merges into the main branch.
+- Commits to a release branch.
+- Creating a version tag such as `v2.4.0`.
+- Creating a release candidate.
+- Manual release commands from authorized users.
+- Scheduled triggers for nightly or snapshot builds.
+- Dependency/toolchain update events.
 
-### 3.1. Pull request pipeline
+### 3.1. Pull Request Pipelines
 
-Pull request pipeline thường chạy kiểm tra nhanh: format, compile, unit tests, parser fixtures, validation tests và kiểm tra tương thích. Nó giúp phát hiện vấn đề trước khi code được merge.
+Pull request pipelines typically run fast checks: formatting, compilation, unit tests, parser fixtures, validation tests, and compatibility checks. They catch issues before code is merged.
 
-### 3.2. Main branch pipeline
+### 3.2. Main Branch Pipelines
 
-Sau khi merge vào branch chính, pipeline có thể tạo snapshot artifact hoặc build candidate. Snapshot không nhất thiết là bản phát hành chính thức cho người dùng.
+After merging to the main branch, pipelines can produce snapshot artifacts or candidate builds. Snapshots are not necessarily official user-facing releases.
 
-### 3.3. Tag-based release
+### 3.3. Tag-Based Releases
 
-Tag được dùng để xác định source revision phát hành. Pipeline cần xác minh tag hợp lệ, version trong tag khớp metadata và commit được tag nằm trong lịch sử branch được phép phát hành.
+Tags identify the release source revision. The pipeline must verify that the tag is valid, the version in the tag matches metadata, and the tagged commit lies in the history of an authorized release branch.
 
-### 3.4. Manual release trigger
+### 3.4. Manual Release Triggers
 
-Phát hành thủ công hữu ích khi cần chọn release candidate hoặc thực hiện maintenance. Tuy nhiên, người kích hoạt không nên được tùy ý thay đổi source, version hoặc artifact đầu vào sau khi pipeline đã bắt đầu.
+Manual triggers are useful when selecting a release candidate or performing maintenance. However, the triggerer should not be allowed to arbitrarily modify source, version, or input artifacts after the pipeline starts.
 
-### 3.5. Tránh trigger vòng lặp
+### 3.5. Avoiding Trigger Loops
 
-Pipeline có thể commit version file hoặc cập nhật release metadata. Cần tránh việc commit do bot tạo lại kích hoạt một pipeline phát hành khác ngoài ý muốn. Có thể dùng commit convention, path filters hoặc trigger rules.
+Pipelines may commit version files or update release metadata. Avoid bot-created commits unintentionally triggering another release pipeline. Use commit conventions, path filters, or trigger rules.
 
-## 4. Các stage cơ bản
+## 4. Core Stages
 
-Pipeline nên được chia thành stage theo mục tiêu và ranh giới kiểm soát.
+Pipelines should be divided into stages along clear goals and control boundaries.
 
-### 4.1. Checkout và xác định revision
+### 4.1. Checkout and Revision Identification
 
-Pipeline lấy source code từ revision cụ thể. Nên ghi nhận commit SHA, tag, branch, submodule revisions và trạng thái working tree nếu có.
+The pipeline fetches source code from a specific revision. Record commit SHA, tag, branch, submodule revisions, and working tree state if any.
 
-### 4.2. Resolve dependencies
+### 4.2. Dependency Resolution
 
-Dependency cần được lấy từ repository đáng tin cậy và theo version đã khóa. Với DSL, dependency có thể gồm Xtext/EMF, parser generator, runtime, plugin, target SDK và thư viện sinh mã.
+Dependencies must be fetched from trusted repositories at locked versions. For DSLs, dependencies can include Xtext/EMF, parser generators, runtimes, plugins, target SDKs, and code generation libraries.
 
-### 4.3. Build toolchain
+### 4.3. Building the Toolchain
 
-Build compiler, parser, generator, runtime và tooling. Nếu grammar hoặc metamodel thay đổi, pipeline có thể chạy workflow generation trước khi compile các module phụ thuộc.
+Build compilers, parsers, generators, runtimes, and tooling. If grammars or metamodels change, the pipeline can run workflow generation before compiling dependent modules.
 
-### 4.4. Validate source DSL
+### 4.4. Validating DSL Sources
 
-Parse và validate các DSL fixtures hoặc project mẫu. Kiểm tra syntax, linking, type constraints, schema và quy tắc miền.
+Parse and validate DSL fixtures or sample projects. Check syntax, linking, type constraints, schemas, and domain rules.
 
-### 4.5. Test generated output
+### 4.5. Testing Generated Output
 
-Nếu DSL sinh code hoặc config, pipeline nên compile, validate hoặc chạy test trên output. Chỉ kiểm tra generator không đủ để chứng minh artifact đích có thể sử dụng.
+If the DSL generates code or config, the pipeline should compile, validate, or run tests against the output. Testing the generator alone is insufficient to prove target artifacts are usable.
 
-### 4.6. Package
+### 4.6. Packaging
 
-Đóng gói các artifact đã xác minh, metadata version, documentation và dependency manifests. Package phải có cấu trúc và naming ổn định.
+Package verified artifacts, version metadata, documentation, and dependency manifests. Packages must have stable structure and naming.
 
-### 4.7. Sign và publish candidate
+### 4.7. Signing and Publishing Candidates
 
-Artifact có thể được ký số và đẩy vào artifact repository ở trạng thái candidate. Quyền truy cập repository cần được giới hạn theo pipeline identity.
+Artifacts can be digitally signed and pushed to an artifact repository in a candidate state. Repository access permissions should be scoped to the pipeline identity.
 
-### 4.8. Deploy và verify
+### 4.8. Deploying and Verifying
 
-Candidate được triển khai vào staging hoặc môi trường kiểm thử. Pipeline chạy smoke tests, health checks và các kiểm tra tương thích trước khi cho phép promote.
+Candidates are deployed to staging or test environments. The pipeline runs smoke tests, health checks, and compatibility checks before permitting promotion.
 
-### 4.9. Promote
+### 4.9. Promotion
 
-Promote chuyển cùng artifact đã được xác minh sang môi trường tiếp theo. Không nên build lại từ source khi promote nếu mục tiêu là đảm bảo artifact production chính là artifact đã kiểm tra ở staging.
+Promotion advances the exact verified artifact to the next environment. Do not rebuild from source during promotion if the goal is to guarantee production artifacts match those tested in staging.
 
-## 5. Pipeline riêng cho DSL và code generation
+## 5. Dedicated Pipelines for DSLs and Code Generation
 
-Pipeline DSL cần kiểm soát chuỗi phụ thuộc giữa language definition, toolchain và output.
+DSL pipelines must control the dependency chain across language definitions, toolchains, and outputs.
 
 ```text
 Grammar / Metamodel / Generator templates
@@ -190,98 +190,98 @@ Grammar / Metamodel / Generator templates
            Package release set
 ```
 
-### 5.1. Grammar generation
+### 5.1. Grammar Generation
 
-Với framework như Xtext, grammar và cấu hình MWE2 có thể tạo parser, metamodel và language infrastructure. Pipeline phải chạy đúng workflow và dùng phiên bản toolchain đã khóa.
+In frameworks like Xtext, grammars and MWE2 configurations generate parsers, metamodels, and language infrastructure. The pipeline must run the right workflow using pinned toolchain versions.
 
-### 5.2. Model compatibility
+### 5.2. Model Compatibility
 
-Thay đổi grammar có thể thay đổi metamodel hoặc semantics. Nếu người dùng có DSL source cũ, pipeline nên kiểm tra fixtures đại diện và các migration cần thiết.
+Grammar changes can alter metamodels or semantics. If users have existing DSL sources, the pipeline should test representative fixtures and required migrations.
 
-### 5.3. Generated code validation
+### 5.3. Validating Generated Code
 
-Generated source cần được compile bằng target compiler phù hợp. Nếu generator sinh SQL, cần validate hoặc chạy trên database test. Nếu sinh deployment config, cần kiểm tra schema của nền tảng triển khai.
+Generated source must be compiled by the appropriate target compiler. If the generator emits SQL, validate or run it against a test database. If it emits deployment configs, validate against the deployment platform's schema.
 
-### 5.4. Reproducible generation
+### 5.4. Reproducible Generation
 
-Cùng source, dependency và cấu hình phải tạo output tương đương. Pipeline có thể kiểm tra diff giữa generated output và output đã lưu hoặc chạy generator hai lần trong điều kiện giống nhau để phát hiện nondeterminism.
+Identical sources, dependencies, and configurations must produce equivalent outputs. Pipelines can diff generated outputs against saved outputs or run generators twice under identical conditions to detect non-determinism.
 
-### 5.5. Không publish artifact khi source validation thất bại
+### 5.5. Do Not Publish Artifacts When Source Validation Fails
 
-Nếu DSL model không parse hoặc validate được, pipeline cần dừng trước khi package artifact có thể được triển khai. Trường hợp warning cần có policy rõ, ví dụ warning nào cho phép release và warning nào phải được xử lý.
+If a DSL model fails parsing or validation, the pipeline must halt before packaging deployable artifacts. Warnings require clear policies specifying which warnings permit release and which must be resolved.
 
-## 6. Test strategy trong release pipeline
+## 6. Testing Strategy in Release Pipelines
 
-Các lớp test nên được sắp xếp theo chi phí và mức độ bao phủ.
+Test layers should be ordered by cost and coverage.
 
-| Lớp kiểm tra | Mục tiêu | Ví dụ |
+| Test layer | Goal | Example |
 |---|---|---|
-| Static checks | Kiểm tra cấu trúc source | Format, lint, dependency policy |
-| Unit tests | Kiểm tra logic nhỏ | Scope resolver, type checker, generator helper |
-| Parser tests | Kiểm tra cú pháp | DSL fixtures hợp lệ và không hợp lệ |
-| Semantic tests | Kiểm tra ngữ nghĩa | Linking, type rules, validation |
-| Generator tests | Kiểm tra output | Golden files, deterministic output |
-| Target compilation | Kiểm tra output có thể build | Compile Java/Kotlin hoặc validate SQL |
-| Integration tests | Kiểm tra các thành phần kết hợp | DSL runtime với database/service giả lập |
-| End-to-end tests | Kiểm tra luồng thực tế | Build package và deploy staging |
-| Compatibility tests | Kiểm tra nâng cấp | DSL source cũ với compiler mới |
-| Security checks | Kiểm tra rủi ro supply chain | Dependency scan, secret scan, SBOM |
+| Static checks | Verify source structure | Formatting, linting, dependency policies |
+| Unit tests | Verify small logic units | Scope resolver, type checker, generator helpers |
+| Parser tests | Verify syntax | Valid and invalid DSL fixtures |
+| Semantic tests | Verify semantics | Linking, type rules, validation |
+| Generator tests | Verify outputs | Golden files, deterministic outputs |
+| Target compilation | Verify outputs build | Compile Java/Kotlin or validate SQL |
+| Integration tests | Verify integrated components | DSL runtime with mock databases/services |
+| End-to-end tests | Verify real flows | Build package and deploy to staging |
+| Compatibility tests | Verify upgrades | Old DSL sources with new compiler |
+| Security checks | Check supply chain risks | Dependency scan, secret scan, SBOM |
 
-### 6.1. Chạy test nhanh trước, test nặng sau
+### 6.1. Run Fast Tests First, Heavy Tests Later
 
-Lint và unit tests có thể chạy sớm. Integration, end-to-end và compatibility matrix có thể chạy ở stage sau hoặc theo trigger phù hợp. Cách tổ chức này giảm thời gian phản hồi nhưng vẫn giữ điều kiện release.
+Linting and unit tests can run early. Integration, end-to-end, and compatibility matrices can run in later stages or under appropriate triggers. This lowers feedback latency while preserving release gates.
 
-### 6.2. Test fixtures của DSL
+### 6.2. DSL Test Fixtures
 
-Fixtures nên đại diện cho cú pháp thực tế: file nhỏ, project nhiều module, import, symbol references, profile, workflow và trường hợp lỗi. Cần lưu fixture cùng expected diagnostics hoặc expected generated output.
+Fixtures should represent realistic syntax: small files, multi-module projects, imports, symbol references, profiles, workflows, and error cases. Store fixtures alongside expected diagnostics or expected generated outputs.
 
-### 6.3. Golden tests
+### 6.3. Golden Tests
 
-Golden tests so sánh generated output với file mong đợi. Khi output thay đổi có chủ đích, reviewer có thể xem diff. Golden tests cần tránh phụ thuộc timestamp, absolute path hoặc thứ tự collection không ổn định.
+Golden tests compare generated outputs against expected files. When outputs change intentionally, reviewers can inspect diffs. Golden tests must avoid timestamps, absolute paths, or unstable collection ordering.
 
-### 6.4. Compatibility matrix
+### 6.4. Compatibility Matrix
 
-Compiler mới có thể cần đọc DSL source được tạo bởi phiên bản cũ. Có thể kiểm tra nhiều phiên bản schema, runtime hoặc target compiler để xác định phạm vi tương thích.
+Newer compilers may need to read DSL sources authored in older versions. Test across multiple schema, runtime, or target compiler versions to define supported compatibility bounds.
 
-### 6.5. Flaky tests
+### 6.5. Flaky Tests
 
-Test phụ thuộc mạng, thời gian, thứ tự chạy hoặc tài nguyên dùng chung có thể thất bại không ổn định. Pipeline nên cô lập dữ liệu, dùng fake clock khi phù hợp và ghi nhận retry test riêng biệt; không nên tự động bỏ qua lỗi để làm release xanh.
+Tests relying on networks, clocks, execution order, or shared resources can fail intermittently. Pipelines should isolate data, use fake clocks where appropriate, and track test retries separately; never silently ignore failures to make a release green.
 
-## 7. Versioning và release candidate
+## 7. Versioning and Release Candidates
 
-Pipeline cần định danh rõ bản build và bản phát hành.
+Pipelines must cleanly identify builds and releases.
 
 ### 7.1. Semantic Versioning
 
-Với artifact có public API, Semantic Versioning thường dùng dạng `MAJOR.MINOR.PATCH`:
+For artifacts with public APIs, Semantic Versioning typically uses `MAJOR.MINOR.PATCH`:
 
-- MAJOR: thay đổi không tương thích.
-- MINOR: thêm chức năng tương thích ngược.
-- PATCH: sửa lỗi tương thích ngược.
+- `MAJOR`: incompatible changes.
+- `MINOR`: backward-compatible feature additions.
+- `PATCH`: backward-compatible bug fixes.
 
-Đối với DSL, public API có thể bao gồm grammar, metamodel, built-in functions, runtime API, generated code contract và event/config schema.
+For a DSL, the public API can encompass grammar, metamodel, built-in functions, runtime APIs, generated code contracts, and event/config schemas.
 
-### 7.2. Pre-release versions
+### 7.2. Pre-Release Versions
 
-Release candidate hoặc beta có thể dùng nhãn như `2.5.0-rc.1`. Pipeline cần phân biệt pre-release với stable release trong repository và deployment policy.
+Release candidates or betas can use labels like `2.5.0-rc.1`. Pipelines must distinguish pre-releases from stable releases in repositories and deployment policies.
 
-### 7.3. Version đồng bộ giữa các artifact
+### 7.3. Synchronized Versioning Across Artifacts
 
-Compiler, runtime và editor plugin có thể dùng cùng version hoặc version độc lập kèm compatibility range. Dù chọn cách nào, release metadata cần cho biết bộ phiên bản nào tương thích.
+Compilers, runtimes, and editor plugins can share a version or use independent versions paired with compatibility ranges. Either way, release metadata must indicate which version sets are compatible.
 
-### 7.4. Build number và commit SHA
+### 7.4. Build Numbers and Commit SHAs
 
-Build number và commit SHA giúp truy xuất source của artifact. Chúng bổ sung cho version người dùng nhìn thấy, không thay thế version contract.
+Build numbers and commit SHAs trace artifacts back to source. They supplement user-facing versions without replacing version contracts.
 
-### 7.5. Không tái sử dụng version đã phát hành
+### 7.5. Never Reuse Published Versions
 
-Artifact repository nên từ chối ghi đè cùng tọa độ/version. Nếu cần sửa artifact, tạo version hoặc build identifier mới để audit và rollback có thể xác định chính xác.
+Artifact repositories should reject overwriting existing coordinates/versions. If an artifact needs fixes, assign a new version or build identifier so audits and rollbacks identify artifacts unambiguously.
 
-## 8. Artifact repository và package layout
+## 8. Artifact Repositories and Package Layout
 
-Artifact repository lưu trữ các gói được pipeline tạo ra. Có thể là Maven repository, container registry, package registry, object storage hoặc hệ thống nội bộ.
+Artifact repositories store packages produced by pipelines. These can be Maven repositories, container registries, package registries, object storage, or internal systems.
 
-Một release set có thể chứa:
+A release set may contain:
 
 ```text
 release-2.5.0/
@@ -296,27 +296,27 @@ release-2.5.0/
 └── checksums.txt
 ```
 
-Đây là ví dụ minh họa; package thực tế phụ thuộc cách phân phối sản phẩm.
+This is an illustrative example; actual packages depend on product distribution.
 
-### 8.1. Snapshot và release repository
+### 8.1. Snapshot vs. Release Repositories
 
-Snapshot repository dùng cho artifact phát triển hoặc build liên tục. Release repository lưu artifact version bất biến được công bố. Không nên promote snapshot trực tiếp thành stable release mà không tạo candidate có version rõ.
+Snapshot repositories hold development or continuous build artifacts. Release repositories store immutable published versions. Never promote a snapshot directly to a stable release without producing an explicitly versioned candidate.
 
 ### 8.2. Checksums
 
-Checksum giúp phát hiện artifact bị thay đổi hoặc hỏng trong quá trình truyền. Pipeline nên tạo checksum cho từng file hoặc package và kiểm tra trước khi deploy.
+Checksums detect corrupted or altered artifacts in transit. Pipelines should generate checksums for each file or package and verify them prior to deployment.
 
-### 8.3. Retention policy
+### 8.3. Retention Policies
 
-Artifact cũ có thể cần giữ theo chính sách lưu trữ, yêu cầu audit và khả năng rollback. Xóa artifact đang được triển khai hoặc cần cho reproducibility có thể làm mất khả năng khôi phục.
+Older artifacts may need retention per storage policies, audit requirements, and rollback needs. Deleting actively deployed artifacts or those needed for reproducibility can eliminate recovery paths.
 
 ### 8.4. Metadata
 
-Mỗi artifact nên có metadata về version, source revision, build ID, dependency set, target platform và pipeline run. Metadata cần được lưu cùng artifact hoặc trong hệ thống provenance có thể truy vấn.
+Every artifact should carry metadata for version, source revision, build ID, dependency set, target platform, and pipeline run. Metadata must be stored with the artifact or in a queryable provenance system.
 
-## 9. Artifact promotion giữa các môi trường
+## 9. Artifact Promotion Across Environments
 
-Promotion là chuyển một artifact đã được tạo và xác minh sang môi trường tiếp theo.
+Promotion moves a created and verified artifact to the next environment.
 
 ```text
 Build candidate
@@ -337,258 +337,258 @@ Approval / policy gate
 Deploy same digest to production
 ```
 
-### 9.1. Build once, promote many
+### 9.1. Build Once, Promote Many
 
-Một nguyên tắc quan trọng là build artifact một lần rồi promote chính artifact đó qua các môi trường. Nếu staging và production dùng hai artifact được build riêng, kết quả staging không còn chứng minh trực tiếp artifact production.
+A vital principle is building an artifact once and promoting that exact artifact across environments. If staging and production use separately built artifacts, staging results no longer directly validate the production artifact.
 
-### 9.2. Digest thay vì tag dễ thay đổi
+### 9.2. Digests Over Mutable Tags
 
-Container image tag như `latest` có thể trỏ đến nội dung khác theo thời gian. Promotion nên dùng immutable digest hoặc version đã được repository bảo vệ.
+Container image tags like `latest` can point to different contents over time. Promotion should use immutable digests or repository-protected versions.
 
-### 9.3. Environment-specific configuration
+### 9.3. Environment-Specific Configuration
 
-Artifact ứng dụng có thể giống nhau nhưng cấu hình runtime khác nhau. Cấu hình môi trường nên được cung cấp qua profile/parameter/secret an toàn và được validate trước khi deploy.
+Application artifacts can be identical while runtime configurations differ. Environment configurations should be supplied via profiles/parameters/secrets securely and validated prior to deployment.
 
-### 9.4. Approval gates
+### 9.4. Approval Gates
 
-Production promotion có thể yêu cầu phê duyệt, kiểm tra change window, xác nhận backup hoặc policy scan. Gate phải được thực thi bởi hệ thống pipeline, không chỉ là ghi chú trong release description.
+Production promotion may require approvals, change window checks, backup confirmations, or policy scans. Gates must be enforced by the pipeline system rather than just written as notes in a release description.
 
-### 9.5. Promotion không rebuild
+### 9.5. Promotion Without Rebuilding
 
-Nếu cần thay cấu hình deployment, pipeline có thể tạo deployment manifest riêng gắn với artifact digest. Không nên âm thầm rebuild binary vì một thay đổi cấu hình không liên quan.
+If deployment configuration changes are needed, the pipeline can emit a separate deployment manifest bound to the artifact digest. Never silently rebuild binaries due to an unrelated configuration change.
 
-## 10. Phê duyệt và release gates
+## 10. Approvals and Release Gates
 
-Release gate là điều kiện phải đạt trước khi pipeline tiếp tục.
+A release gate is a condition that must be met before the pipeline continues.
 
-Các gate có thể gồm:
+Gates may include:
 
-- Tất cả test bắt buộc thành công.
-- Không có vulnerability vượt ngưỡng policy.
-- SBOM và provenance được tạo.
-- Artifact được ký hợp lệ.
-- Staging smoke tests đạt.
-- Migration database đã được review.
-- Release notes và migration guide đã sẵn sàng.
-- Có approval từ người có quyền.
-- Change window và deployment freeze được tuân thủ.
+- All mandatory tests succeed.
+- No vulnerabilities exceed policy thresholds.
+- SBOM and provenance are generated.
+- Artifacts are validly signed.
+- Staging smoke tests pass.
+- Database migrations are reviewed.
+- Release notes and migration guides are ready.
+- Authorization approval is granted.
+- Change windows and deployment freezes are respected.
 
-### 10.1. Automated gates
+### 10.1. Automated Gates
 
-Automated gate kiểm tra dữ liệu máy có thể xác minh như test result, scan report, checksum, signature, policy evaluation và health check.
+Automated gates inspect machine-verifiable data such as test results, scan reports, checksums, signatures, policy evaluations, and health checks.
 
-### 10.2. Manual approval
+### 10.2. Manual Approvals
 
-Manual approval phù hợp với quyết định cần đánh giá con người như thay đổi rủi ro cao, release lớn hoặc triển khai production. Approval cần ghi người phê duyệt, thời điểm, release ID và thông tin đã xem xét.
+Manual approvals fit decisions needing human judgment, such as high-risk changes, major releases, or production deployments. Approvals must log the approver, timestamp, release ID, and reviewed context.
 
-### 10.3. Tách quyền
+### 10.3. Separation of Duties
 
-Người tạo artifact không nhất thiết là người duyệt production. Tách quyền giúp giảm rủi ro một tài khoản hoặc pipeline bị xâm phạm có thể tự tạo và tự triển khai thay đổi.
+The person creating an artifact is not necessarily the person approving production. Separation of duties reduces the risk that a compromised account or pipeline can unilaterally author and deploy changes.
 
-### 10.4. Không bỏ qua gate bằng thao tác thủ công
+### 10.4. Avoid Manual Gate Bypasses
 
-Nếu có emergency bypass, nó cần quyền riêng, lý do, audit và phạm vi giới hạn. Bypass không nên xóa lịch sử hoặc khiến pipeline hiển thị như tất cả kiểm tra đã thành công.
+If an emergency bypass exists, it requires dedicated privileges, justification, auditing, and limited scope. Bypasses must not erase history or make the pipeline appear as though all checks passed.
 
-## 11. Database migration và thay đổi schema
+## 11. Database Migrations and Schema Changes
 
-Ứng dụng được sinh từ DSL có thể cần thay đổi database schema hoặc cấu hình hạ tầng. Migration là một phần quan trọng của release.
+DSL-generated applications may require database schema or infrastructure configuration changes. Migrations are a critical part of a release.
 
-### 11.1. Expand-contract
+### 11.1. Expand-Contract
 
-Một chiến lược an toàn là:
+A safe strategy is:
 
-1. Expand: thêm cột hoặc cấu trúc mới theo cách tương thích.
-2. Deploy: phát hành ứng dụng có thể làm việc với cả schema cũ và mới.
-3. Migrate data: chuyển dữ liệu dần.
-4. Contract: loại bỏ cấu trúc cũ sau khi không còn consumer phụ thuộc.
+1. Expand: add new columns or structures compatibly.
+2. Deploy: release an application that works with both old and new schemas.
+3. Migrate data: backfill data gradually.
+4. Contract: remove old structures once no consumers depend on them.
 
-### 11.2. Migration có thể rollback không?
+### 11.2. Are Migrations Rollback-Safe?
 
-Không phải migration nào cũng đảo ngược an toàn, nhất là khi đã xóa dữ liệu hoặc thay đổi ý nghĩa. Pipeline cần phân loại migration reversible/irreversible và có kế hoạch backup, forward-fix hoặc restore.
+Not every migration reverses safely, particularly when deleting data or changing semantics. Pipelines must classify reversible vs. irreversible migrations and prepare backup, forward-fix, or restore plans.
 
-### 11.3. Kiểm tra migration
+### 11.3. Testing Migrations
 
-Có thể chạy migration trên database tạm chứa schema/data đại diện, kiểm tra thời gian thực thi và xác nhận phiên bản schema sau migration.
+Run migrations against a temporary database containing representative schemas/data, measure execution duration, and verify the post-migration schema version.
 
-### 11.4. Generated migration
+### 11.4. Generated Migrations
 
-Nếu DSL sinh migration, pipeline cần validate SQL, kiểm tra thứ tự phụ thuộc và tránh thực thi migration nguy hiểm chỉ vì generator tạo ra file hợp lệ về cú pháp.
+If the DSL generates migrations, the pipeline must validate SQL, check dependency ordering, and avoid running destructive migrations merely because the generator emitted syntactically valid files.
 
-## 12. Deployment strategy
+## 12. Deployment Strategies
 
-Pipeline có thể hỗ trợ nhiều chiến lược triển khai tùy yêu cầu sẵn sàng và khả năng rollback.
+Pipelines can support multiple deployment strategies depending on availability needs and rollback capability.
 
-| Chiến lược | Cách hoạt động | Điểm cần cân nhắc |
+| Strategy | How it works | Considerations |
 |---|---|---|
-| Recreate | Dừng phiên bản cũ rồi chạy phiên bản mới | Có downtime |
-| Rolling update | Thay instance theo từng nhóm | Cần tương thích giữa phiên bản cũ/mới trong thời gian chuyển tiếp |
-| Blue-green | Duy trì hai môi trường và chuyển traffic | Cần tài nguyên gấp đôi trong giai đoạn chuyển |
-| Canary | Chuyển một phần traffic sang bản mới | Cần metric và tiêu chí dừng rõ |
-| Shadow | Gửi bản sao traffic để quan sát mà không trả response cho người dùng | Cần tránh side effects |
+| Recreate | Stop old version, then start new version | Incurs downtime |
+| Rolling update | Replace instances in batches | Requires old/new compatibility during transition |
+| Blue-green | Maintain two environments and switch traffic | Requires double capacity during transition |
+| Canary | Shift a portion of traffic to the new version | Needs clear metrics and stop criteria |
+| Shadow | Mirror traffic to observe without returning user responses | Must avoid side effects |
 
-### 12.1. Rolling deployment
+### 12.1. Rolling Deployment
 
-Rolling deployment thay instance từng bước. Với DSL runtime hoặc API, phiên bản mới và cũ có thể cùng hoạt động trong một khoảng thời gian. Vì vậy, event schema, database schema và API cần tương thích tạm thời.
+Rolling deployments replace instances step-by-step. For DSL runtimes or APIs, old and new versions run concurrently for a period. Event schemas, database schemas, and APIs must therefore maintain temporary compatibility.
 
-### 12.2. Blue-green deployment
+### 12.2. Blue-Green Deployment
 
-Blue-green tạo môi trường mới song song, kiểm tra health rồi chuyển traffic. Nếu lỗi, có thể chuyển lại môi trường cũ nhanh hơn, miễn là dữ liệu và side effects tương thích.
+Blue-green stands up a parallel environment, verifies health, and flips traffic. If errors occur, traffic can shift back to the old environment faster, provided data and side effects remain compatible.
 
-### 12.3. Canary release
+### 12.3. Canary Release
 
-Canary đưa một tỷ lệ nhỏ traffic đến phiên bản mới. Pipeline hoặc deployment controller theo dõi error rate, latency và business metrics; nếu vượt ngưỡng, dừng hoặc rollback.
+Canary routes a small percentage of traffic to the new version. Pipelines or deployment controllers monitor error rates, latency, and business metrics; if thresholds breach, rollout stops or rolls back.
 
-### 12.4. Feature flags
+### 12.4. Feature Flags
 
-Feature flags cho phép tách thời điểm deploy code khỏi thời điểm bật tính năng. Flag cần có owner, expiry và policy; flag cũ không nên tồn tại vô thời hạn.
+Feature flags separate code deployment timing from feature activation timing. Flags require owners, expiry, and policies; stale flags should not persist indefinitely.
 
-## 13. Rollback và recovery
+## 13. Rollback and Recovery
 
-Rollback đưa hệ thống về phiên bản hoặc cấu hình trước khi có sự cố. Tuy nhiên, rollback không phải lúc nào cũng chỉ là deploy image cũ.
+Rollback restores the system to a prior version or configuration after an incident. However, rollback is not always just redeploying an older image.
 
-### 13.1. Rollback application
+### 13.1. Application Rollback
 
-Nếu artifact mới lỗi nhưng database schema tương thích, có thể triển khai lại artifact trước đó. Artifact cũ cần được giữ lại và xác định bằng version/digest.
+If a new artifact fails while the database schema remains compatible, the previous artifact can be redeployed. Older artifacts must be retained and identified by version/digest.
 
-### 13.2. Rollback configuration
+### 13.2. Configuration Rollback
 
-Nếu lỗi đến từ profile hoặc parameter, có thể khôi phục revision cấu hình trước. Nên version hóa configuration bundle và lưu provenance.
+If an error stems from profiles or parameters, the previous configuration revision can be restored. Version configuration bundles and preserve provenance.
 
-### 13.3. Rollback database
+### 13.3. Database Rollback
 
-Database rollback có thể mất dữ liệu hoặc không khả thi. Một số thay đổi cần forward migration hoặc restore từ backup. Pipeline nên phân biệt rollback code với rollback data.
+Database rollbacks can lose data or be infeasible. Some changes require forward migrations or backup restores. Pipelines should distinguish code rollbacks from data rollbacks.
 
 ### 13.4. Compensation
 
-Với workflow phân tán, không thể luôn đảo transaction đã commit ở dịch vụ khác. Có thể cần compensation như hoàn tiền, hủy reservation hoặc phát thông báo điều chỉnh.
+In distributed workflows, committed transactions in external services cannot always be inverted. Compensating actions such as refunds, cancelling reservations, or issuing adjustment notifications may be required.
 
-### 13.5. Recovery plan
+### 13.5. Recovery Plans
 
-Release plan nên xác định người chịu trách nhiệm, trigger rollback, tiêu chí quyết định, thời gian phục hồi mục tiêu và cách xác nhận hệ thống đã ổn định.
+Release plans should designate owners, rollback triggers, decision criteria, recovery time objectives, and how stability is confirmed.
 
-## 14. Bảo mật pipeline và supply chain
+## 14. Pipeline and Supply Chain Security
 
-Pipeline có quyền đọc source, lấy dependency, ký artifact và triển khai. Vì vậy, nó là mục tiêu quan trọng trong chuỗi cung ứng phần mềm.
+Pipelines hold permissions to read source, fetch dependencies, sign artifacts, and deploy. They are therefore prime targets in the software supply chain.
 
-### 14.1. Least privilege
+### 14.1. Least Privilege
 
-Mỗi job chỉ nên có quyền cần thiết. Job build không cần quyền deploy production; job deploy không cần quyền sửa source repository.
+Each job should only receive required permissions. Build jobs do not need production deploy rights; deploy jobs do not need write access to source repositories.
 
-### 14.2. Secret management
+### 14.2. Secret Management
 
-Token registry, signing key và credential deployment nên lấy từ secret manager hoặc cơ chế cấp credential ngắn hạn. Không ghi secret vào source, pipeline YAML hoặc log.
+Registry tokens, signing keys, and deployment credentials should come from secret managers or short-lived credential issuers. Never write secrets into sources, pipeline YAML, or logs.
 
-### 14.3. Dependency pinning
+### 14.3. Dependency Pinning
 
-Khóa dependency version và kiểm tra nguồn tải. Với toolchain DSL, thay đổi phiên bản parser generator hoặc runtime có thể làm output khác, vì vậy cần kiểm soát dependency rõ ràng.
+Pin dependency versions and verify download sources. In DSL toolchains, changing a parser generator or runtime version can alter outputs, so dependencies must be strictly controlled.
 
 ### 14.4. SBOM
 
-Software Bill of Materials liệt kê thư viện và thành phần có trong artifact. SBOM hỗ trợ vulnerability management, audit và đánh giá ảnh hưởng khi dependency có vấn đề.
+A Software Bill of Materials lists libraries and components inside an artifact. SBOMs support vulnerability management, audits, and impact assessment when dependencies have flaws.
 
-### 14.5. Artifact signing
+### 14.5. Artifact Signing
 
-Ký artifact giúp xác minh nguồn phát hành và phát hiện nội dung bị thay đổi. Khóa ký cần được bảo vệ, rotation và audit; không nên đặt private key lâu dài trong repository.
+Signing artifacts verifies publisher origin and detects tampering. Signing keys must be protected, rotated, and audited; never place long-lived private keys in repositories.
 
-### 14.6. Build provenance
+### 14.6. Build Provenance
 
-Provenance ghi lại source revision, builder identity, build parameters, dependency và artifact digest. Nó giúp chứng minh artifact được tạo từ source và quy trình nào.
+Provenance records source revision, builder identity, build parameters, dependencies, and artifact digests. It proves which source and workflow produced an artifact.
 
-### 14.7. Isolated build environments
+### 14.7. Isolated Build Environments
 
-Build nên chạy trong môi trường sạch, có giới hạn network và quyền filesystem. Điều này giảm ảnh hưởng từ máy developer, dependency không mong muốn hoặc script bị cài cắm.
+Builds should run in clean environments with restricted network and filesystem access. This reduces contamination from developer machines, unwanted dependencies, or injected scripts.
 
-## 15. Reproducible builds
+## 15. Reproducible Builds
 
-Reproducible build nghĩa là cùng đầu vào được kiểm soát sẽ tạo artifact giống nhau hoặc tương đương theo tiêu chí đã định.
+Reproducible builds mean controlled identical inputs produce identical or equivalent artifacts per defined criteria.
 
-Các nguồn gây khác biệt:
+Sources of divergence:
 
-- Dependency không khóa version.
-- Timestamp được nhúng vào archive.
-- Absolute path của workspace.
-- Thứ tự file hoặc map không xác định.
-- Locale, timezone hoặc môi trường hệ điều hành.
-- Compiler/generator version khác nhau.
-- Environment variable không được khai báo.
+- Unpinned dependency versions.
+- Timestamps embedded in archives.
+- Workspace absolute paths.
+- Non-deterministic file or map ordering.
+- OS locale, timezone, or environment differences.
+- Different compiler/generator versions.
+- Undeclared environment variables.
 
-### 15.1. Pin toolchain
+### 15.1. Pin the Toolchain
 
-Ghi rõ Java/JDK, compiler, generator, build plugin, runtime và target SDK. Có thể dùng container image theo digest để cố định môi trường.
+Explicitly specify Java/JDK, compilers, generators, build plugins, runtimes, and target SDKs. Container images pinned by digest can stabilize environments.
 
-### 15.2. Normalize output
+### 15.2. Normalize Output
 
-Generator nên chuẩn hóa line endings, encoding, file ordering và timestamp nếu có thể. Tránh đưa thông tin máy cá nhân vào output.
+Generators should normalize line endings, encoding, file ordering, and timestamps where possible. Avoid embedding personal machine metadata into outputs.
 
-### 15.3. Verify reproducibility
+### 15.3. Verify Reproducibility
 
-Có thể build hai lần trong môi trường sạch và so sánh digest. Nếu khác nhau, pipeline cần giúp xác định thành phần nào tạo nondeterminism.
+Build twice in clean environments and compare digests. If they differ, the pipeline should help pinpoint which component introduces non-determinism.
 
-### 15.4. Reproducibility và provenance
+### 15.4. Reproducibility vs. Provenance
 
-Reproducible build cho biết có thể tái tạo output; provenance cho biết output cụ thể được tạo như thế nào. Hai cơ chế bổ sung nhau.
+Reproducible builds show outputs can be recreated; provenance records how a specific output was produced. Both mechanisms complement each other.
 
-## 16. Release notes và migration documentation
+## 16. Release Notes and Migration Documentation
 
-Artifact không phải phần duy nhất của một release. Người dùng cần biết thay đổi nào ảnh hưởng đến DSL source, API và cách triển khai.
+Artifacts are not the only deliverable of a release. Users need to know which changes impact DSL sources, APIs, and deployments.
 
-Release notes thường gồm:
+Release notes typically include:
 
-- Tính năng mới.
+- New features.
 - Bug fixes.
 - Breaking changes.
-- Grammar hoặc metamodel changes.
-- Thay đổi runtime và generated code.
+- Grammar or metamodel changes.
+- Runtime and generated code changes.
 - Dependency/toolchain requirements.
-- Migration steps và deprecation notices.
-- Known issues và giới hạn.
+- Migration steps and deprecation notices.
+- Known issues and limitations.
 
-### 16.1. DSL migration guide
+### 16.1. DSL Migration Guides
 
-Khi grammar hoặc semantics thay đổi, migration guide nên có ví dụ trước/sau và cách chuyển source DSL. Nếu có migration tool, pipeline có thể đóng gói cùng release.
+When grammars or semantics change, migration guides should include before/after examples and how to convert DSL sources. If migration tools exist, pipelines can bundle them with the release.
 
-### 16.2. Deprecation policy
+### 16.2. Deprecation Policies
 
-API hoặc cú pháp deprecated nên có thời gian chuyển tiếp, warning rõ và phiên bản dự kiến loại bỏ. Việc loại bỏ cần được xem là thay đổi compatibility.
+Deprecated APIs or syntax should have transition periods, clear warnings, and planned removal versions. Removals must be treated as compatibility changes.
 
-### 16.3. Release metadata
+### 16.3. Release Metadata
 
-Có thể gắn release notes, documentation version, source tag và artifact links vào release record để người dùng truy xuất đúng tài liệu tương ứng.
+Attach release notes, documentation versions, source tags, and artifact links to release records so users retrieve matching documentation.
 
-## 17. Observability của pipeline
+## 17. Pipeline Observability
 
-Pipeline cần cung cấp đủ thông tin để biết nó đang ở đâu, thất bại vì sao và artifact nào đã được tạo.
+Pipelines must expose enough data to show current progress, failure causes, and produced artifacts.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Thời gian mỗi stage và toàn pipeline.
-- Tỷ lệ build/test/release thành công.
-- Số lần retry và flaky test.
-- Số vulnerability theo severity.
-- Thời gian chờ approval.
-- Tỷ lệ deploy/rollback thành công.
-- Thời gian từ commit đến production.
-- Artifact digest và release version.
+- Duration of each stage and total pipeline.
+- Build/test/release success rates.
+- Retry counts and flaky tests.
+- Vulnerability counts by severity.
+- Approval wait times.
+- Deploy/rollback success rates.
+- Lead time from commit to production.
+- Artifact digests and release versions.
 
-### 17.1. Structured logs
+### 17.1. Structured Logs
 
-Log nên chứa pipeline run ID, stage, job, commit SHA, artifact ID và environment. Không ghi credential hoặc payload nhạy cảm.
+Logs should include pipeline run ID, stage, job, commit SHA, artifact ID, and environment. Never log credentials or sensitive payloads.
 
-### 17.2. Failure classification
+### 17.2. Failure Classification
 
-Phân biệt lỗi source, lỗi dependency, lỗi hạ tầng, lỗi test, policy rejection và lỗi deploy. Diagnostic cụ thể giúp đội ngũ xử lý đúng nguyên nhân.
+Distinguish source errors, dependency errors, infrastructure errors, test failures, policy rejections, and deployment errors. Specific diagnostics help teams address root causes.
 
-### 17.3. Pipeline dashboard
+### 17.3. Pipeline Dashboards
 
-Danh sách release có thể hiển thị trạng thái build, candidate, staging, approval, production và rollback. Cần tránh chỉ dùng một trạng thái “green” khi một số gate chưa chạy.
+Release dashboards can show build, candidate, staging, approval, production, and rollback statuses. Avoid showing a single "green" status if required gates were skipped.
 
-### 17.4. Audit trail
+### 17.4. Audit Trails
 
-Ghi ai kích hoạt, ai phê duyệt, artifact nào được deploy, thời điểm và kết quả. Audit trail cần bất biến hoặc có kiểm soát truy cập để hỗ trợ điều tra.
+Record who triggered, who approved, which artifact was deployed, when, and the outcome. Audit trails should be immutable or access-controlled to support investigations.
 
-## 18. Ví dụ pipeline khai báo
+## 18. Declarative Pipeline Example
 
-Một DSL triển khai có thể mô tả pipeline ở mức khái niệm:
+A deployment DSL might express a pipeline conceptually:
 
 ```text
 pipeline releaseDsl {
@@ -633,151 +633,151 @@ pipeline releaseDsl {
 }
 ```
 
-Cú pháp chỉ minh họa cách mô tả các thành phần. DSL thực tế cần định nghĩa kiểu stage, dependency, permission, artifact reference, secret handling và điều kiện chạy.
+This syntax merely illustrates how components are described. Real DSLs must define stage types, dependencies, permissions, artifact references, secret handling, and execution conditions.
 
-### 18.1. Dependency giữa stage
+### 18.1. Stage Dependencies
 
-`verify` chỉ chạy sau `build`; `package` chỉ chạy sau `verify`. Dependency graph giúp pipeline chạy các job độc lập song song nhưng vẫn giữ thứ tự bắt buộc.
+`verify` runs only after `build`; `package` runs only after `verify`. Dependency graphs allow pipelines to run independent jobs concurrently while preserving mandatory ordering.
 
-### 18.2. Artifact handoff
+### 18.2. Artifact Handoffs
 
-Output của stage build hoặc verify nên được lưu thành artifact có định danh. Stage package tiêu thụ đúng artifact đó thay vì chạy lại lệnh build với trạng thái workspace khác.
+Outputs from `build` or `verify` should be saved as identifiable artifacts. The `package` stage consumes that exact artifact instead of re-running build commands against a different workspace state.
 
-### 18.3. Approval gate
+### 18.3. Approval Gates
 
-Production stage yêu cầu nhóm release manager phê duyệt. Hệ thống cần lưu quyết định và gắn nó với candidate cụ thể.
+The `production` stage requires approval from the `release-managers` group. The system must record the decision and bind it to the specific candidate.
 
-### 18.4. Post-deploy verification
+### 18.4. Post-Deploy Verification
 
-Sau deploy, pipeline kiểm tra health và metric. Nếu error rate vượt ngưỡng, nó có thể dừng rollout hoặc kích hoạt rollback theo policy đã cấu hình.
+After deployment, the pipeline monitors health and metrics. If the error rate exceeds thresholds, it can halt the rollout or trigger a rollback according to configured policy.
 
-## 19. Quản lý pipeline dưới dạng code
+## 19. Managing Pipelines as Code
 
-Pipeline definition nên được lưu cùng repository hoặc repository cấu hình có kiểm soát phiên bản.
+Pipeline definitions should live alongside source or in version-controlled configuration repositories.
 
-### 19.1. Review pipeline changes
+### 19.1. Reviewing Pipeline Changes
 
-Thay đổi pipeline có thể tăng quyền, bỏ gate hoặc thay cách ký artifact. Vì vậy, pipeline code cần review tương tự code ứng dụng.
+Pipeline edits can escalate permissions, remove gates, or alter artifact signing. Pipeline code therefore requires reviews similar to application code.
 
-### 19.2. Reusable templates
+### 19.2. Reusable Templates
 
-Các nhóm có thể dùng template chung cho build, scan, package và deploy. Template giúp chuẩn hóa policy nhưng cần version và compatibility contract.
+Teams can use shared templates for building, scanning, packaging, and deploying. Templates standardize policies but need versions and compatibility contracts.
 
-### 19.3. Tách policy khỏi implementation
+### 19.3. Separating Policy from Implementation
 
-Có thể đặt policy như required approvals, allowed registries và vulnerability thresholds ở một lớp quản trị trung tâm. Repository pipeline tham chiếu policy thay vì tự định nghĩa lại mỗi nơi.
+Policies such as required approvals, allowed registries, and vulnerability thresholds can sit in a central governance layer. Repository pipelines reference policies rather than redefining them everywhere.
 
-### 19.4. Test pipeline definition
+### 19.4. Testing Pipeline Definitions
 
-Pipeline DSL hoặc YAML có thể được validate cú pháp, schema, dependency graph và permission trước khi thực thi. Có thể dùng dry-run để hiển thị stage graph và artifact flow.
+Pipeline DSLs or YAML can be validated for syntax, schema, dependency graphs, and permissions before execution. Dry runs can visualize stage graphs and artifact flows.
 
-## 20. Phát hành nhiều thành phần có phụ thuộc
+## 20. Releasing Multiple Interdependent Components
 
-Một hệ DSL có thể phát hành compiler, runtime, editor và plugin cùng lúc. Các thành phần này có thể có dependency version khác nhau.
+A DSL system may release compiler, runtime, editor, and plugins simultaneously. These components may carry different dependency versions.
 
-### 20.1. Release train
+### 20.1. Release Trains
 
-Release train gom các thành phần theo lịch hoặc version set. Ví dụ compiler 3.2 yêu cầu runtime 3.2 và language server 3.2.
+Release trains group components on a schedule or version set. For example, compiler 3.2 requires runtime 3.2 and language server 3.2.
 
-### 20.2. Compatibility matrix
+### 20.2. Compatibility Matrices
 
-Có thể công bố bảng:
+A table can be published:
 
-| Compiler | Runtime | Language server | Trạng thái |
+| Compiler | Runtime | Language server | Status |
 |---|---|---|---|
-| 3.2 | 3.2 | 3.2 | Được hỗ trợ |
-| 3.2 | 3.1 | 3.2 | Không hỗ trợ |
-| 3.1 | 3.2 | 3.1 | Chỉ hỗ trợ nếu compatibility contract cho phép |
+| 3.2 | 3.2 | 3.2 | Supported |
+| 3.2 | 3.1 | 3.2 | Unsupported |
+| 3.1 | 3.2 | 3.1 | Supported only if compatibility contract allows |
 
-### 20.3. Atomic release set
+### 20.3. Atomic Release Sets
 
-Nếu các artifact phải được triển khai đồng bộ, pipeline có thể publish một release manifest chứa toàn bộ digest và version. Deployment chỉ được bắt đầu khi tất cả thành phần đã sẵn sàng.
+If artifacts must deploy together, the pipeline can publish a release manifest containing all digests and versions. Deployment starts only once all components are ready.
 
-### 20.4. Independent versioning
+### 20.4. Independent Versioning
 
-Nếu runtime và editor có vòng đời khác nhau, có thể version độc lập. Khi đó cần khai báo compatibility ranges và kiểm thử các tổ hợp được hỗ trợ.
+If the runtime and editor have different lifecycles, they can be versioned independently. Compatibility ranges must be declared and supported combinations tested.
 
-## 21. Release pipeline cho cấu hình và workflow DSL
+## 21. Release Pipelines for Configuration and Workflow DSLs
 
-Không phải DSL nào cũng sinh ứng dụng. Một số DSL sinh cấu hình, workflow hoặc policy được nạp trực tiếp bởi runtime.
+Not all DSLs generate applications. Some DSLs emit configurations, workflows, or policies loaded directly by a runtime.
 
-### 21.1. Validate configuration bundle
+### 21.1. Validating Configuration Bundles
 
-Pipeline parse, resolve profile, kiểm tra schema, secret references và cross-field constraints. Secret value thật có thể chỉ được resolve trong môi trường triển khai, nhưng cấu trúc reference và quyền cần được kiểm tra.
+Pipelines parse, resolve profiles, validate schemas, secret references, and cross-field constraints. Actual secret values may only resolve inside deployment environments, though reference structure and permissions must still be verified.
 
-### 21.2. Workflow definition
+### 21.2. Workflow Definitions
 
-Workflow DSL có thể được compile thành state machine hoặc deployment artifact. Pipeline cần kiểm tra transition, event schema, timeout, retry và compensation trước khi publish.
+Workflow DSLs can compile into state machines or deployment artifacts. Pipelines must validate transitions, event schemas, timeouts, retries, and compensation prior to publishing.
 
-### 21.3. Policy DSL
+### 21.3. Policy DSLs
 
-Policy DSL có thể ảnh hưởng authorization hoặc quyết định nghiệp vụ. Release gate có thể yêu cầu test policy, kiểm tra rule coverage và approval bổ sung.
+Policy DSLs can affect authorization or business decisions. Release gates may require policy tests, rule coverage checks, and additional approvals.
 
-### 21.4. Không thực thi cấu hình tùy tiện trong build
+### 21.4. Do Not Execute Arbitrary Configurations During Build
 
-Nếu DSL cho phép expression hoặc plugin, pipeline cần sandbox và giới hạn quyền. Việc validate một file cấu hình không nên tự động chạy side effects trên môi trường thật.
+If a DSL permits expressions or plugins, pipelines need sandboxing and permission limits. Validating a configuration file must never automatically execute side effects in live environments.
 
-## 22. Disaster recovery và release continuity
+## 22. Disaster Recovery and Release Continuity
 
-Pipeline và artifact repository cũng cần kế hoạch phục hồi.
+Pipelines and artifact repositories also need recovery plans.
 
-### 22.1. Backup artifact
+### 22.1. Artifact Backups
 
-Artifact release, metadata, signature và provenance nên được backup theo retention policy. Không chỉ backup source repository.
+Release artifacts, metadata, signatures, and provenance should be backed up per retention policies. Do not back up only source repositories.
 
-### 22.2. Khả năng khôi phục pipeline
+### 22.2. Pipeline Recoverability
 
-Pipeline definition, reusable templates, runner images và secret references cần có thể tái tạo. Credential không nên backup dưới dạng plaintext.
+Pipeline definitions, reusable templates, runner images, and secret references must be recreatable. Credentials should never be backed up in plaintext.
 
-### 22.3. Artifact repository outage
+### 22.3. Artifact Repository Outages
 
-Nếu registry không khả dụng, pipeline nên dừng promotion và retry theo policy. Không nên deploy từ một artifact tạm không có checksum hoặc provenance.
+If a registry becomes unavailable, pipelines should pause promotion and retry per policy. Never deploy from temporary artifacts lacking checksums or provenance.
 
-### 22.4. Release freeze
+### 22.4. Release Freezes
 
-Khi có sự cố lớn, tổ chức có thể đóng băng release mới trong khi xử lý incident. Pipeline cần có cơ chế freeze được kiểm soát và audit.
+During major incidents, organizations may freeze new releases while resolving the incident. Pipelines need controlled, audited freeze mechanisms.
 
-## 23. Những lỗi thiết kế thường gặp
+## 23. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Build lại khi promote | Artifact production khác artifact đã test | Build once, promote by digest |
-| Không khóa toolchain/dependency | Output thay đổi giữa các lần build | Pin versions và môi trường build |
-| Chỉ test compiler, không test generated output | Mã đích có thể không compile hoặc chạy sai | Thêm target compilation/integration tests |
-| Publish trước validation | Artifact lỗi có thể được triển khai | Gate validation trước package/release |
-| Dùng version có thể ghi đè | Không xác định được artifact đã triển khai | Immutable version và digest |
-| Secret nằm trong pipeline file | Credential có thể bị lộ | Secret manager và short-lived credentials |
-| Một job có toàn quyền | Tăng tác động khi pipeline bị xâm phạm | Least privilege và tách quyền |
-| Không có provenance | Khó truy source và dependency của artifact | Ghi build metadata và attestation |
-| Bỏ qua migration compatibility | Phiên bản cũ/mới không cùng hoạt động được | Expand-contract và compatibility tests |
-| Rollback chỉ đổi image | Database/configuration vẫn ở trạng thái không tương thích | Kế hoạch rollback/forward-fix đầy đủ |
-| Gate chỉ tồn tại trong tài liệu | Pipeline vẫn cho deploy khi điều kiện chưa đạt | Enforce policy trong pipeline |
-| Không có post-deploy verification | Lỗi chỉ được phát hiện sau khi người dùng báo | Health checks, metrics và canary analysis |
+| Rebuilding during promotion | Production artifact differs from tested artifact | Build once, promote by digest |
+| Unpinned toolchain/dependencies | Outputs vary across builds | Pin versions and build environments |
+| Testing compiler only, not generated output | Target code fails to compile or misbehaves | Add target compilation/integration tests |
+| Publishing before validation | Faulty artifacts can be deployed | Gate validation before packaging/release |
+| Using mutable versions | Cannot determine which artifact is deployed | Use immutable versions and digests |
+| Secrets in pipeline files | Credentials may leak | Use secret managers and short-lived credentials |
+| Single job with full privileges | Larger blast radius if pipeline is compromised | Least privilege and separation of duties |
+| Missing provenance | Hard to trace artifact source and dependencies | Record build metadata and attestations |
+| Ignoring migration compatibility | Old/new versions cannot coexist | Expand-contract and compatibility tests |
+| Rollback only swaps image | Database/config remains in incompatible state | Complete rollback/forward-fix plan |
+| Gates exist only in documentation | Pipeline still deploys when criteria fail | Enforce policies in pipeline |
+| No post-deploy verification | Bugs found only after users report them | Health checks, metrics, and canary analysis |
 
-## 24. Nguyên tắc thiết kế pipeline phát hành
+## 24. Release Pipeline Design Principles
 
-Khi thiết kế release pipeline cho DSL, có thể áp dụng các nguyên tắc sau:
+When designing a DSL release pipeline, apply these principles:
 
-1. **Xác định artifact rõ ràng.** Biết chính xác compiler, runtime, generated output và deployment package nào được phát hành.
-2. **Gắn build với source revision.** Ghi commit, dependency, toolchain và cấu hình build.
-3. **Tách build, verify, package và deploy.** Mỗi stage có input/output và điều kiện thành công rõ.
-4. **Kiểm tra cả DSL lẫn generated output.** Parser xanh không có nghĩa output target hợp lệ.
-5. **Dùng artifact bất biến.** Không ghi đè version đã publish.
-6. **Build once, promote many.** Đưa cùng digest qua staging và production.
-7. **Khóa toolchain và dependency.** Hỗ trợ reproducible build.
-8. **Áp dụng release gates.** Test, security scan, signature, approval và health checks phải được thực thi tự động hoặc có audit.
-9. **Tách quyền và bảo vệ secret.** Mỗi job chỉ có quyền cần thiết.
-10. **Version hóa contract.** Grammar, metamodel, runtime API, event/schema và generated code đều có thể là public contract.
-11. **Chuẩn bị rollback và recovery.** Giữ artifact trước, hiểu migration và có tiêu chí phục hồi.
-12. **Theo dõi provenance và SBOM.** Có thể truy nguồn và đánh giá supply chain.
-13. **Quan sát pipeline và deployment.** Log, metric, trace và audit phải liên kết với release ID.
-14. **Kiểm soát thay đổi pipeline.** Pipeline code và template cần review, test và version.
-15. **Tự động hóa nhưng giữ quyết định có trách nhiệm.** Approval cần đúng người, đúng artifact và được ghi nhận.
+1. **Define artifacts explicitly.** Know exactly which compiler, runtime, generated output, and deployment package are released.
+2. **Bind builds to source revisions.** Record commits, dependencies, toolchains, and build configurations.
+3. **Separate build, verify, package, and deploy.** Each stage has clear inputs/outputs and success criteria.
+4. **Test both the DSL and generated outputs.** A green parser does not guarantee valid target outputs.
+5. **Use immutable artifacts.** Never overwrite published versions.
+6. **Build once, promote many.** Carry the same digest through staging and production.
+7. **Pin toolchains and dependencies.** Support reproducible builds.
+8. **Enforce release gates.** Tests, security scans, signatures, approvals, and health checks must be enforced automatically or audited.
+9. **Separate permissions and protect secrets.** Each job gets only required permissions.
+10. **Version contracts.** Grammars, metamodels, runtime APIs, event/schemas, and generated code can all be public contracts.
+11. **Prepare rollback and recovery.** Retain prior artifacts, understand migrations, and establish recovery criteria.
+12. **Track provenance and SBOMs.** Trace origins and assess supply chain exposure.
+13. **Observe pipelines and deployments.** Logs, metrics, traces, and audits must link to release IDs.
+14. **Control pipeline changes.** Pipeline code and templates need review, testing, and versioning.
+15. **Automate while keeping accountable decisions.** Approvals must involve the right people, exact artifacts, and clear records.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Pipeline phát hành là quy trình có kiểm soát đưa source DSL và các artifact liên quan từ trạng thái phát triển đến môi trường sử dụng. Với DSL, pipeline cần xây dựng và kiểm tra cả grammar, metamodel, compiler, runtime, editor tooling lẫn generated code hoặc configuration bundle.
+A release pipeline is a controlled workflow taking DSL sources and related artifacts from development to operational environments. For a DSL, the pipeline must build and verify grammars, metamodels, compilers, runtimes, editor tooling, as well as generated code or configuration bundles.
 
-Một pipeline đáng tin cậy chia công việc thành các stage rõ ràng, khóa dependency và toolchain, kiểm tra semantics của DSL, xác minh output target, đóng gói artifact bất biến, ký và lưu provenance, rồi promote cùng artifact qua các môi trường. Release gates, approval, migration strategy, deployment verification và rollback giúp giảm rủi ro khi đưa thay đổi đến production.
+A reliable pipeline breaks work into clear stages, pins dependencies and toolchains, checks DSL semantics, verifies target outputs, packages immutable artifacts, signs and stores provenance, and promotes the exact same artifact across environments. Release gates, approvals, migration strategies, deployment verification, and rollbacks reduce risk when shipping changes to production.
 
-Khi pipeline được quản lý như code và mọi release có thể truy ngược về source revision, dependency, build identity và artifact digest, nhóm có thể phát hành DSL một cách lặp lại, kiểm toán được và phục hồi có kế hoạch. Đây là nền tảng để DSL phát triển từ công cụ nội bộ thành một thành phần phần mềm có vòng đời phát hành ổn định.
+When pipelines are managed as code and every release traces back to source revision, dependencies, build identity, and artifact digest, teams can release DSLs reproducibly, auditably, and with planned recovery. This is the foundation for a DSL to evolve from an internal tool into a software component with a stable release lifecycle.

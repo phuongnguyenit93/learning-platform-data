@@ -1,52 +1,52 @@
-# Khóa lạc quan bằng phiên bản và xử lý xung đột
+# Version-Based Optimistic Locking and Conflict Handling
 
-Trong một hệ thống quản lý kho, hai nhân viên có thể cùng mở thông tin của một mặt hàng khi số lượng khả dụng đang là 10. Nhân viên thứ nhất giữ 7 đơn vị. Gần như cùng lúc, nhân viên thứ hai cũng yêu cầu giữ 6 đơn vị dựa trên thông tin họ đã đọc trước đó. Nếu cả hai thao tác đều ghi đè số lượng theo dữ liệu cũ, hệ thống có thể ghi nhận những quyết định mâu thuẫn và bán vượt lượng hàng thực có.
+In an inventory management system, two staff members may simultaneously open an item record when the available quantity is 10. The first staff member reserves 7 units. Almost at the same time, the second staff member also requests to reserve 6 units based on the information they read earlier. If both operations overwrite the quantity using stale data, the system can record conflicting commitments and sell beyond actual stock on hand.
 
-Đây là một dạng lỗi cập nhật đồng thời (*concurrent update*), thường được gọi là **lost update** khi một thay đổi bị ghi đè bởi thay đổi khác. Trong Domain-Driven Design (DDD), Aggregate phải bảo vệ các invariant của nó, kể cả khi nhiều request cùng tác động vào trạng thái. Một cách phổ biến để phát hiện xung đột là **optimistic locking** (khóa lạc quan) bằng trường phiên bản (*version*).
+This is a form of concurrent update error, commonly called a **lost update** when one change is overwritten by another. In Domain-Driven Design (DDD), an Aggregate must protect its invariants even when multiple requests act on its state concurrently. A common way to detect conflicts is **optimistic locking** using a *version* field.
 
-Ý tưởng là mỗi lần đọc Aggregate, ứng dụng nhận được trạng thái cùng một version. Khi ghi, ứng dụng chỉ cập nhật nếu version trong database vẫn bằng version mà nó đã đọc. Nếu một giao dịch khác đã cập nhật trước, version không còn khớp và lần ghi hiện tại bị từ chối. Ứng dụng khi đó phải đọc trạng thái mới và quyết định lại theo quy tắc nghiệp vụ.
+The idea is that each time the application reads an Aggregate, it receives the state along with a version. When writing, the application updates only if the version in the database still equals the version it read. If another transaction updated first, the version no longer matches and the current write is rejected. The application must then read the fresh state and re-decide according to business rules.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích lost update và lý do cần kiểm soát cập nhật đồng thời.
-- Mô tả cách optimistic locking dùng version để phát hiện xung đột.
-- Triển khai kiểm tra version bằng SQL và JPA/Hibernate.
-- Phân biệt xung đột kỹ thuật với xung đột nghiệp vụ.
-- Chọn cách xử lý phù hợp: tải lại, thử lại, hợp nhất hoặc yêu cầu người dùng xác nhận.
-- Xác định giới hạn của version locking khi invariant trải qua nhiều Aggregate.
+- Explain lost updates and why concurrent updates must be controlled.
+- Describe how optimistic locking uses a version to detect conflicts.
+- Implement version checks using SQL and JPA/Hibernate.
+- Distinguish technical conflicts from business conflicts.
+- Choose an appropriate resolution strategy: reload, retry, merge, or ask the user to confirm.
+- Identify the limits of version locking when invariants span multiple Aggregates.
 
-## 1. Vấn đề cập nhật đồng thời
+## 1. The Concurrent Update Problem
 
-Một hệ thống có thể nhận nhiều request cùng lúc. Hai request có thể đọc cùng một trạng thái, tính toán riêng và sau đó ghi kết quả. Nếu lần ghi sau không kiểm tra trạng thái đã thay đổi hay chưa, nó có thể ghi đè kết quả của lần ghi trước.
+A system can receive multiple requests simultaneously. Two requests may read the same state, compute independently, and then write their results. If the later write does not check whether the state has changed, it can overwrite the result of the earlier write.
 
-Giả sử một sản phẩm có `availableQuantity = 10`:
+Suppose a product has `availableQuantity = 10`:
 
-| Thời điểm | Nhân viên A | Nhân viên B | Database |
+| Time | Staff A | Staff B | Database |
 |---|---|---|---|
-| T1 | Đọc số lượng 10 | | 10 |
-| T2 | | Đọc số lượng 10 | 10 |
-| T3 | Tính 10 - 7 = 3 | | 10 |
-| T4 | | Tính 10 - 6 = 4 | 10 |
-| T5 | Ghi số lượng 3 | | 3 |
-| T6 | | Ghi số lượng 4 | 4 |
+| T1 | Read quantity 10 | | 10 |
+| T2 | | Read quantity 10 | 10 |
+| T3 | Compute 10 - 7 = 3 | | 10 |
+| T4 | | Compute 10 - 6 = 4 | 10 |
+| T5 | Write quantity 3 | | 3 |
+| T6 | | Write quantity 4 | 4 |
 
-Kết quả cuối cùng là 4. Thay đổi của A bị ghi đè, và hệ thống không phản ánh đúng hai yêu cầu giữ hàng. Nếu nghiệp vụ coi cả hai yêu cầu đã thành công, số lượng đã giữ là 13 dù kho chỉ có 10.
+The final result is 4. A's change was overwritten, and the system does not accurately reflect both reservation requests. If the business treats both requests as successful, 13 units have been reserved even though the warehouse only had 10.
 
-Vấn đề không nằm ở phép trừ. Mỗi request tính toán đúng trên dữ liệu mà nó đọc. Vấn đề là dữ liệu đã cũ tại thời điểm ghi (*stale state*) nhưng ứng dụng vẫn cho phép ghi như thể nó còn mới.
+The problem is not the subtraction itself. Each request computed accurately on the data it read. The problem is that the data was already stale at write time (*stale state*), yet the application allowed the write as if it were still current.
 
-### Lost update ảnh hưởng đến invariant
+### Lost updates compromise invariants
 
-Invariant của Inventory có thể là:
+An Inventory invariant might be:
 
-> Số lượng được giữ không được vượt quá số lượng có thể bán.
+> Reserved quantity must not exceed sellable quantity.
 
-Nếu hai thao tác đồng thời không được kiểm soát, mỗi thao tác riêng lẻ có thể thấy invariant vẫn đúng, nhưng kết quả kết hợp lại vi phạm invariant. Vì vậy, kiểm tra nghiệp vụ trong bộ nhớ sau khi đọc dữ liệu chưa đủ. Việc ghi phải đảm bảo trạng thái được kiểm tra vẫn là trạng thái mà thao tác cập nhật dựa vào.
+If two concurrent operations are uncontrolled, each individual operation may observe the invariant as satisfied while their combined outcome violates it. Therefore, in-memory business validation after reading data is not enough. Writing must ensure that the state validated is still the state upon which the update relies.
 
-## 2. Optimistic locking là gì?
+## 2. What is Optimistic Locking?
 
-Optimistic locking giả định xung đột ghi không xảy ra thường xuyên. Thay vì khóa dữ liệu trong suốt thời gian người dùng đọc và chỉnh sửa, hệ thống cho phép nhiều request làm việc trên bản sao trạng thái. Khi ghi, nó kiểm tra xem bản gốc có bị thay đổi kể từ lúc đọc hay không.
+Optimistic locking assumes write conflicts occur infrequently. Instead of locking data while users read and edit, the system lets multiple requests work on copies of the state. On write, it checks whether the original record changed since it was read.
 
-Một trường `version` được lưu cùng Aggregate. Ví dụ:
+A `version` field is persisted alongside the Aggregate. For example:
 
 ```text
 stock_item
@@ -55,7 +55,7 @@ id          sku       available_quantity version
 101         SKU-01    10                  4
 ```
 
-Khi đọc, ứng dụng nhận `availableQuantity = 10` và `version = 4`. Khi cập nhật, ứng dụng gửi cả ID và version đã đọc. Database chỉ cập nhật hàng nếu version vẫn là 4. Nếu thành công, version tăng lên 5.
+On read, the application receives `availableQuantity = 10` and `version = 4`. On update, the application sends both the ID and the version it read. The database updates the row only if `version` is still 4. If successful, the version increments to 5.
 
 ```sql
 UPDATE stock_item
@@ -65,50 +65,50 @@ WHERE id = 101
   AND version = 4;
 ```
 
-Ứng dụng kiểm tra số hàng được cập nhật:
+The application checks the affected row count:
 
-- `1 row affected`: cập nhật thành công, version đã được tăng.
-- `0 rows affected`: hàng không còn ở version 4 hoặc không tồn tại; cần xác định nguyên nhân và xử lý xung đột.
+- `1 row affected`: update succeeded, version was incremented.
+- `0 rows affected`: row is no longer at version 4 or does not exist; determine the cause and handle the conflict.
 
-Điều kiện `WHERE version = 4` khiến việc kiểm tra và cập nhật diễn ra như một thao tác nguyên tử ở database. Nếu một request khác đã tăng version lên 5, câu lệnh trên không thể ghi đè trạng thái mới.
+The `WHERE version = 4` predicate causes the check and update to execute atomically at the database. If another request already incremented the version to 5, the statement above cannot overwrite the newer state.
 
-### Version là gì?
+### What is a version?
 
-Version là số phiên bản của trạng thái được quản lý đồng thời. Nó thường là số nguyên tăng sau mỗi lần cập nhật thành công. Version không nhất thiết là số lần người dùng chỉnh sửa, số phiên bản sản phẩm hay version của schema. Nó là dấu mốc để phát hiện một bản đọc đã cũ.
+A version is the version number of concurrency-managed state. It is typically an integer incremented after each successful update. The version is not necessarily the user edit count, product revision, or schema version. It is a marker used to detect stale reads.
 
-Version thường có các đặc điểm:
+Versions typically have these characteristics:
 
-- Được lưu cùng dữ liệu của Aggregate hoặc đối tượng cần kiểm soát.
-- Được đọc cùng trạng thái.
-- Được gửi lại khi cập nhật.
-- Chỉ tăng khi thay đổi được commit thành công.
-- Được so sánh trong điều kiện cập nhật để phát hiện xung đột.
+- Persisted alongside the data of the Aggregate or controlled object.
+- Read together with the state.
+- Sent back on update.
+- Incremented only when the change commits successfully.
+- Compared in the update predicate to detect conflicts.
 
-Có thể dùng `long`, `BIGINT` hoặc một token phiên bản khác. Số nguyên tăng dần thường dễ hiểu và ít phụ thuộc đồng hồ hơn timestamp.
+You can use `long`, `BIGINT`, or another version token. Monotonically increasing integers are straightforward and less clock-dependent than timestamps.
 
-## 3. Cách compare-and-swap hoạt động
+## 3. How Compare-and-Swap Works
 
-Optimistic locking thường được triển khai bằng kỹ thuật *compare-and-swap* (CAS): chỉ ghi giá trị mới nếu giá trị/version hiện tại vẫn bằng giá trị mà caller mong đợi.
+Optimistic locking is commonly implemented via *compare-and-swap* (CAS): write the new value only if the current value/version still equals what the caller expects.
 
-Luồng tổng quát:
+General flow:
 
 ```text
-1. Đọc Aggregate và version = v
-2. Kiểm tra command trên trạng thái đã đọc
-3. Tính trạng thái mới
+1. Read Aggregate and version = v
+2. Validate command against read state
+3. Compute new state
 4. UPDATE ... WHERE id = ? AND version = v
-5. Nếu đúng 1 hàng: thành công, version thành v + 1
-6. Nếu 0 hàng: xung đột hoặc bản ghi không tồn tại
+5. If exactly 1 row: success, version becomes v + 1
+6. If 0 rows: conflict or record does not exist
 ```
 
-Điểm quan trọng là bước 4 phải kiểm tra version trong cùng câu lệnh ghi hoặc cơ chế tương đương có tính nguyên tử. Nếu ứng dụng làm hai thao tác riêng:
+Crucially, step 4 must verify the version within the same write statement or an equivalent atomic mechanism. If the application performs two separate operations:
 
-1. `SELECT version` để kiểm tra.
-2. `UPDATE` mà không có điều kiện version.
+1. `SELECT version` to check.
+2. `UPDATE` without a version condition.
 
-thì một request khác vẫn có thể cập nhật ở giữa hai bước. Đó là một race condition và việc kiểm tra không còn bảo vệ được thao tác ghi.
+then another request can still update between the two steps. That is a race condition, and the check no longer protects the write.
 
-### SQL minh họa đầy đủ
+### Complete SQL illustration
 
 ```sql
 UPDATE stock_item
@@ -119,9 +119,9 @@ WHERE id = :id
   AND version = :expected_version;
 ```
 
-Nếu câu lệnh cập nhật 0 hàng, ứng dụng không được coi đó là thành công. Nó có thể truy vấn lại để phân biệt bản ghi đã bị xóa, version đã thay đổi hoặc một điều kiện khác không còn đúng.
+If the statement updates 0 rows, the application must not treat it as success. It can query again to distinguish whether the record was deleted, the version changed, or another condition failed.
 
-Một biến thể có thể thêm điều kiện nghiệp vụ vào cùng câu lệnh:
+A variant can include business predicates in the same statement:
 
 ```sql
 UPDATE stock_item
@@ -133,18 +133,18 @@ WHERE id = :id
   AND available_quantity >= :requested;
 ```
 
-Ở đây cả version và điều kiện đủ hàng đều được kiểm tra tại thời điểm cập nhật. Tuy nhiên, khi câu lệnh trả về 0 hàng, nguyên nhân có thể là version conflict, thiếu hàng hoặc ID không tồn tại. Nếu cần phân biệt để trả thông điệp nghiệp vụ phù hợp, ứng dụng phải đọc lại trạng thái trong một luồng xử lý an toàn.
+Here both version and sufficient stock are checked at update time. However, when the statement returns 0 rows, the cause could be a version conflict, insufficient stock, or a missing ID. If you need to distinguish them to return an appropriate business message, the application must re-read the state in a safe flow.
 
-## 4. Mô phỏng hai request cùng cập nhật
+## 4. Simulating Two Concurrent Update Requests
 
-Ban đầu:
+Initially:
 
 ```text
 available_quantity = 10
 version = 4
 ```
 
-Hai request A và B cùng đọc version 4.
+Two requests A and B both read version 4.
 
 ```text
 Request A                         Request B
@@ -159,17 +159,17 @@ UPDATE ... version=4
                                   Conflict detected
 ```
 
-Request B không được tiếp tục ghi kết quả tính trên số lượng 10. Nó phải đọc lại Aggregate. Sau khi đọc version 5, B thấy chỉ còn 3 đơn vị khả dụng. Quy tắc domain từ chối yêu cầu giữ 6 đơn vị.
+Request B is prevented from writing the outcome computed against quantity 10. It must reload the Aggregate. After reading version 5, B sees only 3 units available. Domain rules reject the request to reserve 6 units.
 
-<badge color="success">Kết quả đúng</badge> Chỉ yêu cầu A được chấp nhận. Invariant “không giữ vượt số lượng khả dụng” vẫn được bảo vệ.
+<badge color="success">Correct outcome</badge> Only request A is accepted. The invariant "do not reserve beyond available quantity" remains protected.
 
-Optimistic locking không tự quyết định B nên được thông báo thế nào hoặc có thể đổi số lượng hay không. Nó chỉ phát hiện rằng giả định ban đầu của B đã lỗi thời. Quyết định tiếp theo thuộc về application flow và domain policy.
+Optimistic locking does not by itself decide how B should be notified or whether the quantity can be adjusted. It merely detects that B's initial assumption is stale. The next decision belongs to the application flow and domain policy.
 
-## 5. Optimistic locking và Aggregate trong DDD
+## 5. Optimistic Locking and Aggregates in DDD
 
-Aggregate là ranh giới nhất quán (*consistency boundary*) bảo vệ một nhóm invariant. Nếu một command làm thay đổi trạng thái Aggregate, việc kiểm soát version thường được đặt ở Aggregate Root.
+An Aggregate is a *consistency boundary* protecting a group of invariants. When a command changes Aggregate state, version control is typically placed on the Aggregate Root.
 
-Ví dụ, `StockItem` là Aggregate Root và quản lý các reservation của SKU tại một kho. Mỗi yêu cầu giữ hàng phải đi qua hành vi của root:
+For example, `StockItem` is the Aggregate Root managing reservations for a SKU at a warehouse. Every reservation request must go through the root's behavior:
 
 ```java
 public class StockItem {
@@ -191,22 +191,22 @@ public class StockItem {
 }
 ```
 
-Phương thức `reserve()` bảo vệ invariant trong bộ nhớ của Aggregate. Repository và persistence mechanism đảm bảo thay đổi chỉ được ghi nếu version vẫn là version đã đọc. Hai phần bổ trợ nhau:
+The `reserve()` method protects the invariant in the Aggregate's memory. The repository and persistence mechanism ensure the change is persisted only if the version still matches what was read. The two parts complement each other:
 
-- Domain model kiểm tra quy tắc nghiệp vụ trên trạng thái đang xử lý.
-- Optimistic locking ngăn trạng thái cũ ghi đè trạng thái mới.
+- The domain model enforces business rules on the state being processed.
+- Optimistic locking prevents stale state from overwriting newer state.
 
-Chỉ có `@Version` mà không có domain validation vẫn có thể cho phép một command sai nghiệp vụ. Chỉ có validation trong bộ nhớ mà không có kiểm soát concurrency vẫn có thể gặp lost update.
+Having `@Version` without domain validation can still allow a domain-invalid command. Having in-memory validation without concurrency control can still suffer lost updates.
 
-### Version thường đặt ở Aggregate Root
+### Version is usually placed on the Aggregate Root
 
-Nếu các Entity con chỉ được sửa thông qua Aggregate Root, version của root có thể đại diện cho phiên bản nhất quán của toàn Aggregate. Mọi thay đổi ảnh hưởng đến invariant của Aggregate cần làm version thay đổi.
+If child Entities are modified only through the Aggregate Root, the root's version can represent the consistent version of the entire Aggregate. Any change affecting Aggregate invariants should cause the version to change.
 
-Không nên để code khác cập nhật trực tiếp bảng con mà bỏ qua root/version. Nếu một cập nhật trực tiếp có thể phá vỡ invariant nhưng không tăng version, cơ chế optimistic locking sẽ không phát hiện được xung đột đó.
+Avoid letting other code update child tables directly while bypassing the root and version. If a direct update can break an invariant without incrementing the version, optimistic locking will fail to detect that conflict.
 
-## 6. Dùng `@Version` với JPA và Hibernate
+## 6. Using `@Version` with JPA and Hibernate
 
-JPA hỗ trợ optimistic locking thông qua annotation `@Version`. Provider quản lý version khi entity được cập nhật. Ví dụ:
+JPA supports optimistic locking through the `@Version` annotation. The provider manages the version when the entity is updated. Example:
 
 ```java
 import jakarta.persistence.Entity;
@@ -241,9 +241,9 @@ public class StockItemEntity {
 }
 ```
 
-Khi entity được nạp, Hibernate giữ version đã đọc. Khi flush thay đổi, provider phát câu lệnh có điều kiện theo ID và version cũ, sau đó tăng version. Nếu không có hàng nào được cập nhật, provider phát hiện optimistic locking conflict và ném exception phù hợp, thường là `OptimisticLockException` hoặc một exception được framework bao bọc.
+When the entity is loaded, Hibernate keeps the version that was read. When changes are flushed, the provider emits a conditional update filtering by ID and the old version, then increments the version. If zero rows are updated, the provider detects an optimistic locking conflict and throws an appropriate exception, usually `OptimisticLockException` or a framework-wrapped exception.
 
-Ví dụ application service:
+Application service example:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -267,24 +267,24 @@ public class ReserveStockService {
         }
 
         stock.reserve(quantity);
-        // Dirty checking và version check được thực hiện khi flush/commit.
+        // Dirty checking and version check occur on flush/commit.
     }
 }
 ```
 
-Đoạn code minh họa cách dùng JPA. Trong một ứng dụng DDD tách domain và persistence model, Entity JPA có thể là persistence adapter riêng, còn Aggregate domain được map qua repository. Không cần đưa annotation JPA vào domain object nếu điều đó làm domain phụ thuộc hạ tầng.
+This code illustrates JPA usage. In a DDD application that separates domain and persistence models, the JPA Entity may live in a persistence adapter while the domain Aggregate is mapped via a repository. You do not need to put JPA annotations on domain objects if doing so couples the domain to infrastructure.
 
-### Xung đột có thể xuất hiện ở flush hoặc commit
+### Conflicts can surface at flush or commit time
 
-Không phải lúc nào exception cũng xuất hiện ngay tại dòng gọi `save()`. Với ORM dùng dirty checking, SQL có thể chỉ được gửi khi flush hoặc commit transaction. Vì vậy, `try/catch` quanh `entityManager.find()` hoặc quanh một lời gọi `save()` chưa chắc bắt được conflict.
+The exception does not always appear right on the `save()` call line. With ORMs using dirty checking, SQL may only be dispatched at transaction flush or commit. Thus, a `try/catch` around `entityManager.find()` or around a `save()` call will not necessarily catch the conflict.
 
-Nếu cần phát hiện trong thân transaction, có thể gọi `flush()` có chủ đích, nhưng transaction vẫn có thể thất bại ở commit vì các ràng buộc khác. Cách xử lý exception phải dựa vào transaction boundary thực tế của framework.
+If you need to detect it within the transaction body, you can call `flush()` explicitly, though the transaction can still fail on commit due to other constraints. Exception handling must align with the framework's actual transaction boundary.
 
-Sau optimistic locking exception, transaction hiện tại thường đã bị đánh dấu rollback-only hoặc không còn an toàn để tiếp tục. Hãy kết thúc transaction đó rồi bắt đầu transaction mới để tải lại và xử lý lại.
+After an optimistic locking exception, the current transaction is usually marked rollback-only or is no longer safe to continue. End that transaction and start a new one to reload and re-process.
 
-## 7. Optimistic locking với repository
+## 7. Optimistic Locking with Repositories
 
-Domain interface không nhất thiết phải để lộ cách lưu version. Repository có thể cung cấp thao tác lưu Aggregate và persistence adapter thực thi version check.
+The domain interface does not necessarily need to expose how the version is stored. The repository can expose Aggregate persistence, and the persistence adapter enforces the version check.
 
 ```java
 public interface StockItemRepository {
@@ -293,20 +293,20 @@ public interface StockItemRepository {
 }
 ```
 
-Trong một số kiến trúc, repository có thể trả về version hoặc một kết quả cập nhật có thông tin conflict. Cách thiết kế phụ thuộc vào việc version là chi tiết kỹ thuật hay một phần của contract application layer.
+In some architectures, the repository may return the version or an update result carrying conflict details. How you design it depends on whether the version is a technical detail or part of the application layer contract.
 
-Điều quan trọng là repository không được âm thầm ghi đè trạng thái mới bằng một Aggregate cũ. Nếu persistence adapter dùng câu lệnh SQL tùy chỉnh, nó phải đưa expected version vào điều kiện cập nhật và kiểm tra số hàng bị tác động.
+What matters is that the repository must never silently overwrite newer state with a stale Aggregate. If the persistence adapter uses custom SQL statements, it must include the expected version in the update predicate and verify the affected row count.
 
-### Cập nhật trực tiếp bằng JPQL hoặc SQL
+### Direct updates with JPQL or SQL
 
-Bulk update JPQL/SQL thường bỏ qua cơ chế dirty checking và có thể không tự áp dụng version theo cách mà bạn kỳ vọng. Nếu dùng bulk update, hãy chủ động:
+Bulk JPQL/SQL updates typically bypass dirty checking and may not apply versioning automatically as expected. When using bulk updates, explicitly:
 
-- kiểm tra expected version trong `WHERE`,
-- tăng version trong cùng câu lệnh,
-- kiểm tra số hàng được cập nhật,
-- đồng bộ hoặc làm mới persistence context nếu cần.
+- check the expected version in the `WHERE` clause,
+- increment the version in the same statement,
+- verify the updated row count,
+- synchronize or clear the persistence context if necessary.
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE stock_item
@@ -316,75 +316,75 @@ WHERE id = :id
   AND version = :expectedVersion;
 ```
 
-Nếu một luồng ghi bỏ qua version, các luồng dùng `@Version` có thể không nhận ra trạng thái đã bị thay đổi. Tất cả đường ghi vào cùng Aggregate phải tuân thủ cùng một quy tắc.
+If one write path bypasses the version, paths relying on `@Version` may fail to detect that the state has changed. Every write path touching the same Aggregate must follow the same rule.
 
-## 8. Phân biệt conflict kỹ thuật và conflict nghiệp vụ
+## 8. Distinguishing Technical Conflicts from Business Conflicts
 
-Một optimistic locking conflict cho biết version đã thay đổi kể từ lần đọc. Nó không tự chứng minh rằng command của người dùng sai.
+An optimistic locking conflict indicates that the version changed since the read. It does not prove by itself that the user's command is invalid.
 
-Ví dụ:
+For example:
 
-- Nhân viên A đổi ghi chú giao hàng.
-- Nhân viên B đổi số lượng hàng.
-- Cả hai cùng đọc version 7.
-- A lưu trước, version thành 8.
-- B lưu sau và gặp conflict.
+- Staff A updates the delivery note.
+- Staff B updates the item quantity.
+- Both read version 7.
+- A saves first, advancing the version to 8.
+- B saves later and hits a conflict.
 
-Hai thay đổi có thể không mâu thuẫn về mặt nghiệp vụ. Tuy nhiên, nếu chúng cùng thuộc một Aggregate và version được quản lý ở root, hệ thống vẫn phát hiện xung đột. Application có thể tải lại trạng thái rồi áp dụng lại thay đổi của B nếu hành vi vẫn hợp lệ.
+The two changes may not conflict semantically. However, because they belong to the same Aggregate and the version is managed at the root, the system still detects a conflict. The application can reload the state and re-apply B's change if the behavior remains valid.
 
-Ngược lại, hai request có thể không gặp version conflict nhưng vẫn tạo ra xung đột nghiệp vụ nếu invariant nằm ngoài phạm vi version được kiểm soát. Ví dụ hai Aggregate khác nhau cùng chiếm một chỗ ngồi duy nhất. Mỗi Aggregate có version riêng nên cả hai cập nhật có thể thành công, nhưng invariant “mỗi chỗ chỉ có một người” bị vi phạm. Khi đó cần một cơ chế khác như unique constraint, Aggregate boundary phù hợp, transaction isolation hoặc một quy trình giữ chỗ.
+Conversely, two requests may encounter no version conflict yet still create a business conflict if the invariant lies outside the versioned scope. For instance, two different Aggregates concurrently claim the last remaining seat. Each Aggregate has its own version so both updates succeed, yet the invariant "one seat per person" is violated. That scenario requires another mechanism such as a unique constraint, an adjusted Aggregate boundary, transaction isolation, or a reservation process.
 
-| Loại vấn đề | Ý nghĩa | Ví dụ | Cách xử lý |
+| Issue type | Meaning | Example | Resolution |
 |---|---|---|---|
-| Version conflict | Trạng thái đã đổi sau lần đọc | Hai request sửa cùng StockItem | Tải lại và đánh giá lại command |
-| Business rule rejection | Trạng thái hiện tại không cho phép hành vi | Sau khi tải lại, hàng không đủ | Trả lỗi nghiệp vụ |
-| Cross-aggregate conflict | Invariant trải qua nhiều Aggregate | Hai đơn cùng đặt ghế cuối | Rà soát boundary, constraint hoặc coordination |
-| Duplicate command | Cùng yêu cầu được gửi nhiều lần | Client retry sau timeout | Idempotency và deduplication |
+| Version conflict | State changed after read | Two requests edit the same `StockItem` | Reload and re-evaluate command |
+| Business rule rejection | Current state disallows the behavior | After reloading, stock is insufficient | Return business error |
+| Cross-aggregate conflict | Invariant spans multiple Aggregates | Two orders book the last seat | Review boundaries, constraints, or coordination |
+| Duplicate command | Same request sent multiple times | Client retries after timeout | Idempotency and deduplication |
 
-Không nên gộp tất cả thành một thông báo “concurrent update”. Cách xử lý đúng phụ thuộc nguyên nhân.
+Do not lump everything under a generic "concurrent update" error message. Proper handling depends on the root cause.
 
-## 9. Các chiến lược xử lý khi gặp xung đột
+## 9. Strategies for Handling Conflicts
 
-Khi version không còn khớp, ứng dụng có một số lựa chọn. Không có một chiến lược phù hợp cho mọi command.
+When the version no longer matches, the application has several options. No single strategy fits every command.
 
-### Tải lại và thử lại
+### Reload and retry
 
-Ứng dụng tải Aggregate mới nhất, thực thi command trên trạng thái mới rồi thử lưu lại. Cách này phù hợp khi ý định của command vẫn rõ và có thể đánh giá lại tự động.
+The application loads the latest Aggregate, executes the command against the fresh state, and attempts to save again. This works when the command's intent remains clear and can be automatically re-evaluated.
 
-Ví dụ, command `IncreaseReservedQuantityBy(2)` có thể được áp dụng lại trên trạng thái mới nếu vẫn còn đủ hàng. Nhưng command `SetAvailableQuantityTo(5)` có ý nghĩa ghi một giá trị tuyệt đối; tự động áp dụng lại có thể ghi đè quyết định của người khác.
+For example, the command `IncreaseReservedQuantityBy(2)` can be re-applied to fresh state if enough stock remains. By contrast, a command `SetAvailableQuantityTo(5)` intends to write an absolute value; re-applying it automatically may overwrite someone else's decision.
 
-### Tải lại và hợp nhất thay đổi
+### Reload and merge changes
 
-Nếu hai thay đổi độc lập, application có thể hợp nhất chúng theo quy tắc rõ ràng. Ví dụ, một người cập nhật ghi chú nội bộ, người khác cập nhật địa chỉ giao hàng. Nếu domain xác nhận hai phần độc lập, có thể áp dụng lại từng thay đổi sau khi đọc trạng thái mới.
+If two changes are independent, the application can merge them according to explicit rules. For example, one user updates an internal note while another updates the shipping address. If the domain confirms the two parts are independent, each change can be re-applied after reading fresh state.
 
-Không nên hợp nhất chỉ vì các field khác nhau. Một field có thể ảnh hưởng đến invariant hoặc chính sách của field khác. Ví dụ, đổi địa chỉ giao hàng có thể làm thay đổi thuế hoặc vùng vận chuyển.
+Do not merge simply because different fields were edited. One field may affect the invariants or policies of another field. For example, changing the shipping address may change tax or shipping zone calculations.
 
-### Yêu cầu người dùng giải quyết
+### Ask the user to resolve
 
-Với các chỉnh sửa có tính quyết định hoặc nội dung người dùng cần xem lại, hệ thống có thể trả thông báo rằng dữ liệu đã thay đổi và yêu cầu tải lại hoặc xác nhận. Đây thường là lựa chọn an toàn cho màn hình biên tập hồ sơ, hợp đồng hoặc cấu hình quan trọng.
+For decisive edits or content the user should review, the system can notify the user that the data changed and prompt them to reload or confirm. This is usually the safest choice for profile editors, contracts, or critical configurations.
 
-### Từ chối theo quy tắc nghiệp vụ
+### Reject based on business rules
 
-Sau khi tải lại, command có thể không còn hợp lệ. Ví dụ, yêu cầu reserve 6 đơn vị bị từ chối vì chỉ còn 3. Đây là kết quả nghiệp vụ, không phải lỗi hạ tầng cần retry mãi.
+After reloading, the command may no longer be valid. For instance, a request to reserve 6 units is rejected because only 3 remain. This is a business outcome, not an infrastructure failure to keep retrying.
 
-## 10. Retry phải thực hiện trong transaction mới
+## 10. Retries Must Execute in a New Transaction
 
-Một quy trình retry an toàn thường gồm:
+A safe retry flow typically consists of:
 
-1. Transaction thứ nhất đọc Aggregate, áp dụng command và cố gắng commit.
-2. Nếu phát hiện optimistic conflict, transaction thứ nhất rollback.
-3. Application bắt đầu transaction mới.
-4. Tải Aggregate mới nhất.
-5. Đánh giá lại command theo trạng thái mới.
-6. Nếu vẫn hợp lệ, lưu và commit; nếu không, trả kết quả nghiệp vụ.
+1. Transaction 1 reads the Aggregate, applies the command, and attempts to commit.
+2. If an optimistic conflict is detected, Transaction 1 rolls back.
+3. The application starts a new transaction.
+4. Loads the latest Aggregate.
+5. Re-evaluates the command against the fresh state.
+6. If still valid, saves and commits; otherwise returns the business outcome.
 
-Không nên giữ Entity cũ rồi gọi `save()` lặp lại. Nó vẫn chứa version cũ và trạng thái cũ. Với JPA, persistence context của transaction thất bại cũng không nên được tái sử dụng để tiếp tục logic.
+Do not retain the old Entity and call `save()` repeatedly. It still holds the old version and stale state. With JPA, the persistence context of a failed transaction must also not be reused to continue logic.
 
-### Giới hạn số lần retry
+### Limit retry attempts
 
-Retry vô hạn có thể tạo vòng lặp khi Aggregate liên tục bị cập nhật. Hãy đặt giới hạn số lần, ghi nhận metric và có cách phản hồi khi hết lượt.
+Unbounded retries can create loops when an Aggregate is under constant updates. Set a retry limit, record metrics, and respond appropriately when attempts are exhausted.
 
-Ví dụ:
+Example:
 
 ```java
 public ReserveResult reserveWithRetry(
@@ -412,28 +412,28 @@ public ReserveResult reserveWithRetry(
 }
 ```
 
-Đây là pseudocode để thể hiện vị trí transaction boundary. `transactionRunner.execute()` phải tạo transaction mới cho mỗi lần gọi và chỉ trả kết quả sau khi commit. Không nên bắt mọi exception rồi retry; chỉ retry loại conflict được xác định là có thể thử lại.
+This is pseudocode illustrating transaction boundary placement. `transactionRunner.execute()` must open a fresh transaction per invocation and return only after commit. Do not catch all exceptions and retry; retry only conflict types designated as retryable.
 
-Khi mức tranh chấp cao, có thể cần backoff ngắn hoặc jitter để tránh các request liên tục va vào nhau. Nhưng retry không làm giảm bản chất tranh chấp. Nếu một Aggregate luôn bị cập nhật dồn dập, cần xem lại cách phân chia dữ liệu, quy trình hoặc cơ chế đồng bộ.
+Under high contention, short backoff or jitter may be needed so requests do not repeatedly collide. However, retrying does not reduce underlying contention. If an Aggregate is constantly hit by bursts of updates, re-examine data partitioning, workflows, or synchronization mechanisms.
 
-## 11. Không retry mù quáng các side effect bên ngoài
+## 11. Do Not Blindly Retry External Side Effects
 
-Giả sử một command vừa cập nhật Order vừa gọi cổng thanh toán. Nếu transaction database thất bại do version conflict sau khi cổng thanh toán đã thu tiền, việc retry toàn bộ command có thể thu tiền lần thứ hai.
+Suppose a command both updates an Order and calls a payment gateway. If the database transaction fails due to a version conflict after the gateway already charged the card, retrying the entire command could charge the card a second time.
 
-Không nên đặt side effect bên ngoài vào vòng retry mà không có cơ chế bảo vệ. Có thể dùng:
+Do not place external side effects inside a retry loop without protection. You can use:
 
-- **Idempotency key:** cùng một yêu cầu thanh toán có cùng khóa để provider nhận diện retry.
-- **Transactional Outbox:** ghi event/command cần gửi cùng transaction với thay đổi domain, sau đó publisher gửi sau commit.
-- **Process Manager/Saga:** điều phối các bước dài qua nhiều context và có hành động bù trừ khi cần.
-- **Reconciliation:** đối soát trạng thái với hệ thống bên ngoài khi kết quả request không xác định.
+- **Idempotency keys:** identical payment requests share the same key so the provider recognizes retries.
+- **Transactional Outbox:** persist outgoing events/commands in the same transaction as domain changes, then have a publisher dispatch them after commit.
+- **Process Manager/Saga:** coordinate long-running steps across contexts with compensating actions when needed.
+- **Reconciliation:** reconcile state with external systems when request outcomes are uncertain.
 
-Optimistic locking bảo vệ cập nhật của Aggregate trong transaction. Nó không tự đảm bảo một thao tác HTTP, email, chuyển khoản hoặc message chỉ xảy ra đúng một lần.
+Optimistic locking protects Aggregate updates within a transaction. It does not by itself guarantee that an HTTP call, email, transfer, or message occurs exactly once.
 
-## 12. Trả conflict cho API và giao diện
+## 12. Returning Conflicts to APIs and User Interfaces
 
-Version cũng có thể được dùng ở ranh giới HTTP. Server trả version hoặc ETag khi client đọc tài nguyên. Khi cập nhật, client gửi lại điều kiện mà nó đã đọc.
+Versions can also be used at the HTTP boundary. The server returns a version or ETag when the client reads a resource. On update, the client sends back the precondition it read.
 
-Ví dụ:
+Example:
 
 ```http
 GET /orders/ORD-2026-00125
@@ -447,7 +447,7 @@ ETag: "order-v7"
 Content-Type: application/json
 ```
 
-Client gửi cập nhật với:
+The client submits an update with:
 
 ```http
 PUT /orders/ORD-2026-00125
@@ -455,93 +455,93 @@ If-Match: "order-v7"
 Content-Type: application/json
 ```
 
-Server chỉ áp dụng thay đổi nếu phiên bản hiện tại vẫn khớp. Với HTTP conditional request, `If-Match` không thỏa điều kiện thường được phản hồi bằng `412 Precondition Failed`. Một API có thể dùng `409 Conflict` cho xung đột nghiệp vụ hoặc quy ước conflict riêng. Hãy chọn status code nhất quán với contract và giải thích cách client khôi phục.
+The server applies the change only if the current version still matches. For HTTP conditional requests, a failed `If-Match` precondition is typically answered with `412 Precondition Failed`. An API may use `409 Conflict` for business conflicts or custom conflict conventions. Choose status codes consistent with the API contract and explain how clients recover.
 
-Response conflict có thể chứa thông tin hữu ích:
+A conflict response can carry helpful details:
 
 ```json
 {
   "code": "VERSION_CONFLICT",
-  "message": "Order đã được cập nhật bởi một thao tác khác.",
+  "message": "The order was updated by another operation.",
   "currentVersion": 8,
   "action": "RELOAD_AND_REVIEW"
 }
 ```
 
-Không nhất thiết phải công khai số version nội bộ. ETag có thể là token opaque. Client chỉ cần gửi lại đúng validator mà server cấp.
+Internal version numbers do not necessarily have to be exposed publicly. An ETag can be an opaque token. The client simply sends back the validator issued by the server.
 
-### Giao diện nên xử lý thế nào?
+### How should the UI handle it?
 
-Với form chỉnh sửa, khi server trả conflict, giao diện có thể:
+For editing forms, when the server returns a conflict, the UI can:
 
-- thông báo dữ liệu đã thay đổi,
-- tải bản mới nhất,
-- hiển thị các trường thay đổi để người dùng so sánh,
-- cho phép áp dụng lại chỉnh sửa nếu không mâu thuẫn,
-- yêu cầu xác nhận trước khi ghi đè một giá trị quan trọng.
+- notify the user that the data changed,
+- load the latest version,
+- highlight changed fields for the user to compare,
+- allow re-applying non-conflicting edits,
+- require confirmation before overwriting a critical value.
 
-Đừng tự động thay version cũ bằng version mới rồi gửi lại nguyên payload nếu payload là một bản ghi đầy đủ. Cách đó có thể biến một cảnh báo conflict thành thao tác ghi đè dữ liệu mới nhất.
+Do not automatically swap the old version for the new version and resend the entire payload if the payload represents a full record. That turns a conflict warning into silently overwriting the latest data.
 
-## 13. Version khác timestamp
+## 13. Version Differs from Timestamp
 
-Một số hệ thống dùng `updated_at` hoặc timestamp để phát hiện dữ liệu đã đổi. Cách này có thể hữu ích cho audit hoặc API, nhưng timestamp không phải lúc nào cũng là token concurrency tốt.
+Some systems use `updated_at` or a timestamp to detect modified data. While useful for auditing or APIs, timestamps are not always reliable concurrency tokens.
 
-Các vấn đề có thể gặp:
+Potential issues:
 
-- Độ phân giải timestamp có thể thấp hơn tần suất cập nhật.
-- Đồng hồ giữa các node có thể lệch.
-- Hai cập nhật có thể tạo timestamp bằng nhau.
-- Timestamp có thể được thay đổi bởi migration hoặc dữ liệu nhập ngoài.
-- So sánh thời gian không thể hiện trực tiếp thứ tự version của một Aggregate.
+- Timestamp resolution may be coarser than update frequency.
+- Clocks across nodes may skew.
+- Two updates may produce identical timestamps.
+- Timestamps may be altered by migrations or external data imports.
+- Time comparisons do not directly reflect the sequential version order of an Aggregate.
 
-Một version số nguyên tăng dần thường đơn giản hơn để kiểm tra thay đổi. Timestamp vẫn có giá trị cho audit, hiển thị và truy vấn thời gian, nhưng không nên mặc định thay thế version.
+An incrementing integer version is usually simpler for change detection. Timestamps remain valuable for audits, display, and time-based queries, but should not replace versions by default.
 
-## 14. Optimistic locking không thay thế mọi cơ chế đồng thời
+## 14. Optimistic Locking Does Not Replace All Concurrency Mechanisms
 
-Optimistic locking phù hợp khi xung đột tương đối hiếm và có thể xử lý khi phát hiện. Nhưng nó không giải quyết mọi loại concurrency anomaly.
+Optimistic locking fits well when conflicts are relatively rare and can be handled upon detection. However, it does not solve every concurrency anomaly.
 
-### Invariant nằm trong một Aggregate
+### Invariants within a single Aggregate
 
-Nếu một Aggregate Root bảo vệ invariant và mọi thay đổi đi qua root với version check, optimistic locking có thể là lựa chọn tốt.
+If an Aggregate Root protects invariants and all changes go through the root with a version check, optimistic locking can be a strong choice.
 
-### Invariant trải qua nhiều Aggregate
+### Invariants spanning multiple Aggregates
 
-Ví dụ, một rạp có một ghế cuối cùng và hai Aggregate Booking khác nhau cùng muốn đặt ghế đó. Mỗi Booking có version riêng. Cả hai có thể được cập nhật thành công vì không cùng sửa một Aggregate.
+For example, a theater has one last seat and two different `Booking` Aggregates concurrently try to reserve it. Each Booking has its own version. Both updates may succeed because they do not modify the same Aggregate.
 
-Các lựa chọn có thể gồm:
+Options include:
 
-- Đưa quyền sở hữu ghế/slot vào một Aggregate có thể bảo vệ invariant.
-- Dùng unique constraint ở database để đảm bảo một ghế chỉ có một reservation đang hiệu lực trong phạm vi thời gian.
-- Dùng transaction isolation phù hợp nếu invariant được kiểm tra trong một transaction database.
-- Dùng cơ chế reservation/lease với thời hạn và trạng thái rõ ràng.
-- Dùng process coordination hoặc Saga khi quy trình trải qua nhiều hệ thống.
+- Moving ownership of the seat/slot into an Aggregate that can enforce the invariant.
+- Using a database unique constraint to ensure a seat has only one active reservation per time slot.
+- Using an appropriate transaction isolation level if the invariant is checked within one database transaction.
+- Using a reservation/lease mechanism with explicit expiration and status.
+- Using process coordination or a Saga when the workflow spans multiple systems.
 
-Không nên tạo một Aggregate khổng lồ chỉ để khóa mọi thứ. Hãy xem xét tần suất thay đổi, ranh giới consistency và chi phí phối hợp.
+Avoid creating a massive Aggregate just to lock everything. Consider change frequency, consistency boundaries, and coordination cost.
 
-### Khi cần pessimistic locking
+### When pessimistic locking is needed
 
-Pessimistic locking khóa bản ghi hoặc tài nguyên trong lúc transaction xử lý, khiến giao dịch khác phải chờ hoặc thất bại tùy cấu hình. Nó có thể phù hợp khi:
+Pessimistic locking locks a record or resource during transaction processing, causing other transactions to wait or fail depending on configuration. It can be appropriate when:
 
-- xung đột rất thường xuyên,
-- chi phí retry cao,
-- thao tác ngắn và có thể giữ khóa trong thời gian giới hạn,
-- domain cần tuần tự hóa một tài nguyên cụ thể.
+- conflicts happen very frequently,
+- retry cost is high,
+- operations are short and locks can be held for bounded durations,
+- the domain needs to serialize access to a specific resource.
 
-Nhược điểm là transaction có thể phải chờ, gây contention, deadlock hoặc giảm throughput. Không nên dùng pessimistic locking cho một quy trình người dùng mở form rồi suy nghĩ vài phút; transaction database không nên giữ khóa trong suốt khoảng thời gian đó.
+The downside is that transactions may wait, causing contention, deadlocks, or reduced throughput. Do not use pessimistic locking for a workflow where a user opens a form and thinks for several minutes; a database transaction must not hold locks across that duration.
 
-| Tiêu chí | Optimistic locking | Pessimistic locking |
+| Criterion | Optimistic locking | Pessimistic locking |
 |---|---|---|
-| Giả định | Xung đột hiếm | Xung đột có khả năng xảy ra thường xuyên |
-| Cách làm | Kiểm tra version khi ghi | Khóa tài nguyên để ngăn cập nhật đồng thời |
-| Khi xung đột | Phát hiện và xử lý/retry | Giao dịch khác thường phải chờ hoặc bị từ chối |
-| Phù hợp | Nhiều lượt đọc, ít va chạm ghi | Tranh chấp cao, transaction ngắn |
-| Rủi ro | Retry và conflict response | Lock contention, deadlock, thời gian chờ |
+| Assumption | Conflicts are rare | Conflicts are likely to occur frequently |
+| Mechanism | Checks version on write | Locks resource to prevent concurrent updates |
+| On conflict | Detects and handles/retries | Other transactions wait or are rejected |
+| Best suited for | Read-heavy workloads, low write collision | High contention, short transactions |
+| Risk | Retries and conflict responses | Lock contention, deadlocks, wait latency |
 
-## 15. Versioning trong Event Sourcing
+## 15. Versioning in Event Sourcing
 
-Với Event Sourcing, Aggregate được dựng từ chuỗi event. Khi lưu event mới, event store thường yêu cầu expected version hoặc expected sequence number.
+In Event Sourcing, an Aggregate is reconstructed from an event stream. When appending new events, the event store typically requires an expected version or expected sequence number.
 
-Ví dụ, Aggregate hiện có version 12. Một command đọc version 12 và quyết định tạo event `StockReserved`. Khi append, event store chỉ chấp nhận nếu version hiện tại vẫn là 12. Nếu một command khác đã append event và nâng version lên 13, lần append cũ bị từ chối.
+For example, the Aggregate is currently at version 12. A command reads version 12 and decides to emit `StockReserved`. On append, the event store accepts the event only if the current stream version is still 12. If another command already appended an event and raised the version to 13, the stale append is rejected.
 
 ```text
 Append events:
@@ -549,72 +549,72 @@ Append events:
   expectedVersion = 12
   events = [StockReserved]
 
-Nếu stream vẫn ở version 12:
-  append thành công -> version 13
+If stream is still at version 12:
+  append succeeds -> version 13
 
-Nếu stream đã ở version 13:
-  concurrency conflict -> tải lại và quyết định lại
+If stream is already at version 13:
+  concurrency conflict -> reload and re-decide
 ```
 
-Đây cũng là optimistic concurrency control. Expected version bảo vệ thứ tự ghi event cho một Aggregate. Nó không tự giải quyết invariant trải qua nhiều stream hoặc nhiều Aggregate.
+This is also optimistic concurrency control. The expected version protects the append order of events for one Aggregate. It does not automatically enforce invariants spanning multiple streams or multiple Aggregates.
 
-## 16. Những lỗi triển khai thường gặp
+## 16. Common Implementation Mistakes
 
-**Đọc version nhưng không kiểm tra lúc ghi.** Việc đọc `version` không có tác dụng nếu câu lệnh `UPDATE` không chứa điều kiện version hoặc provider không quản lý version.
+**Reading the version without checking it on write.** Reading `version` has no effect if the `UPDATE` statement lacks a version predicate or the provider does not manage versioning.
 
-**Kiểm tra version bằng hai câu lệnh riêng.** `SELECT version` rồi `UPDATE` không điều kiện vẫn có race window. Hãy dùng compare-and-swap nguyên tử.
+**Checking the version with two separate statements.** `SELECT version` followed by an unconditional `UPDATE` still leaves a race window. Use atomic compare-and-swap.
 
-**Có đường ghi bỏ qua version.** Bulk SQL, batch job hoặc một service khác cập nhật bảng nhưng không tăng version có thể làm cơ chế phát hiện conflict mất tác dụng.
+**Leaving write paths that bypass version checks.** Bulk SQL, batch jobs, or another service updating the table without incrementing the version can defeat conflict detection.
 
-**Đặt version ở sai ranh giới.** Nếu một thay đổi ảnh hưởng invariant của Aggregate nhưng không làm version root đổi, optimistic locking không bảo vệ invariant đó.
+**Placing the version at the wrong boundary.** If a change affects an Aggregate invariant without changing the root's version, optimistic locking does not protect that invariant.
 
-**Bắt exception rồi tiếp tục cùng transaction.** Sau conflict, transaction/persistence context có thể đã không còn hợp lệ. Hãy rollback và dùng transaction mới.
+**Catching the exception and continuing in the same transaction.** After a conflict, the transaction or persistence context may no longer be valid. Roll back and use a new transaction.
 
-**Retry trên cùng object cũ.** Object cũ vẫn giữ version và trạng thái lỗi thời. Phải tải lại trạng thái mới.
+**Retrying with the same stale object.** The old object still holds a stale version and stale state. You must reload fresh state.
 
-**Retry mọi exception.** Lỗi validation, thiếu dữ liệu, lỗi kết nối hoặc business rejection không nên bị retry vô hạn.
+**Retrying every exception.** Validation errors, missing data, connection failures, or business rejections should not be retried blindly.
 
-**Retry side effect bên ngoài.** Có thể thu tiền hoặc gửi lệnh hai lần. Cần idempotency, outbox hoặc quy trình đối soát.
+**Retrying external side effects.** Doing so can double-charge or send duplicate commands. Use idempotency, an outbox, or reconciliation processes.
 
-**Tự động ghi đè sau conflict.** Thay version trong request rồi gửi lại toàn bộ payload có thể làm mất chỉnh sửa của người khác.
+**Automatically overwriting after a conflict.** Swapping the version in a request and resending the full payload can erase another user's edits.
 
-**Cho rằng version bảo vệ mọi invariant.** Version thường bảo vệ một Aggregate hoặc một hàng; invariant liên Aggregate cần thiết kế riêng.
+**Assuming version protects all invariants.** Version typically protects one Aggregate or row; cross-Aggregate invariants require separate design.
 
-## 17. Quy trình thiết kế xử lý xung đột
+## 17. Workflow for Designing Conflict Handling
 
-Khi thêm optimistic locking cho một Aggregate, hãy thực hiện lần lượt:
+When adding optimistic locking to an Aggregate, follow these steps in order:
 
-**Bước 1: Xác định invariant.** Viết rõ điều kiện nào phải luôn đúng và Aggregate nào sở hữu nó.
+**Step 1: Identify invariants.** Write down clearly which conditions must always hold and which Aggregate owns them.
 
-**Bước 2: Xác định mọi đường ghi.** Bao gồm API, message consumer, batch job, admin tool và SQL trực tiếp. Tất cả đường ghi phải tuân thủ version protocol.
+**Step 2: Map all write paths.** Include APIs, message consumers, batch jobs, admin tools, and direct SQL. All write paths must adhere to the version protocol.
 
-**Bước 3: Chọn version field.** Chọn kiểu dữ liệu đủ dùng, giá trị khởi tạo và nơi lưu. Với ORM, dùng cơ chế version được framework hỗ trợ.
+**Step 3: Choose the version field.** Pick a sufficiently large data type, initial value, and storage location. With an ORM, use the framework's built-in version support.
 
-**Bước 4: Đảm bảo compare-and-swap nguyên tử.** Câu lệnh ghi phải kiểm tra expected version cùng lúc cập nhật và tăng version.
+**Step 4: Ensure atomic compare-and-swap.** The write statement must verify the expected version while updating and incrementing the version simultaneously.
 
-**Bước 5: Xác định hành vi khi conflict.** Command nào có thể tự áp dụng lại? Command nào phải yêu cầu người dùng xem lại? Command nào sau khi tải lại có thể bị từ chối bởi domain?
+**Step 5: Define conflict behavior.** Which commands can be automatically re-applied? Which require user review? Which may be rejected by the domain after reloading?
 
-**Bước 6: Thiết kế transaction boundary.** Retry phải tạo transaction mới và tải lại Aggregate. Không giữ transaction mở trong thời gian người dùng thao tác.
+**Step 6: Design transaction boundaries.** Retries must open a new transaction and reload the Aggregate. Never keep a transaction open while awaiting user input.
 
-**Bước 7: Bảo vệ side effect.** Dùng idempotency key, outbox hoặc coordination phù hợp khi command gửi message hay gọi hệ thống ngoài.
+**Step 7: Protect side effects.** Use idempotency keys, outbox, or appropriate coordination when a command sends messages or calls external systems.
 
-**Bước 8: Xác định contract API.** Quyết định dùng version trong body, ETag/If-Match hoặc cơ chế khác; mô tả status code và hướng khôi phục.
+**Step 8: Define the API contract.** Decide whether to place the version in the payload, use ETag/`If-Match`, or use another mechanism; specify status codes and recovery steps.
 
-**Bước 9: Kiểm thử tranh chấp thực tế.** Tạo hai transaction cùng đọc một version và thử ghi. Xác minh chỉ một lần ghi thành công.
+**Step 9: Test real contention.** Have two transactions read the same version and attempt to write. Verify that only one write succeeds.
 
-## 18. Kiểm thử optimistic locking
+## 18. Testing Optimistic Locking
 
-Một unit test cho `StockItem.reserve()` chỉ kiểm tra invariant trong bộ nhớ. Nó không chứng minh database phát hiện được hai transaction đồng thời. Cần ít nhất một integration test với database hoặc persistence provider thật.
+A unit test for `StockItem.reserve()` only tests the invariant in memory. It does not prove that the database catches two concurrent transactions. At least one integration test against a real database or persistence provider is necessary.
 
-Một kịch bản test:
+A test scenario:
 
-1. Tạo StockItem có `availableQuantity = 10`, `version = 1`.
-2. Transaction A tải entity.
-3. Transaction B tải cùng entity.
-4. A reserve 7 và commit.
-5. B reserve 6 dựa trên bản đã đọc và cố commit.
-6. Xác minh B nhận optimistic conflict.
-7. Tải lại trạng thái và xác minh quantity còn 3; B không được ghi đè thành 4.
+1. Create a `StockItem` with `availableQuantity = 10`, `version = 1`.
+2. Transaction A loads the entity.
+3. Transaction B loads the same entity.
+4. A reserves 7 and commits.
+5. B reserves 6 based on its read snapshot and attempts to commit.
+6. Verify B receives an optimistic conflict.
+7. Reload state and verify quantity is 3; B must not have overwritten it to 4.
 
 Pseudo test:
 
@@ -632,61 +632,61 @@ StockItemEntity latest = repository.findById(stockId).orElseThrow();
 assertEquals(3, latest.getAvailableQuantity());
 ```
 
-Test cần chạy trên các transaction/persistence context riêng. Nếu chỉ dùng một persistence context hoặc một transaction tuần tự, nó không mô phỏng được stale state thực sự. Cũng cần chú ý exception có thể được framework bọc và chỉ xuất hiện ở commit.
+Tests must run across separate transactions and persistence contexts. Using a single persistence context or sequential transactions fails to simulate genuine stale state. Also keep in mind that the exception may be wrapped by the framework and surface only at commit time.
 
-### Các trường hợp cần kiểm tra thêm
+### Additional scenarios to test
 
-- Hai cập nhật khác field nhưng cùng Aggregate.
-- Một request bị conflict rồi tải lại và thành công.
-- Sau khi tải lại, command bị từ chối vì invariant không còn đúng.
-- Bản ghi bị xóa trong lúc request đang xử lý.
-- Bulk update có tăng version đúng không.
-- Hai Aggregate khác nhau cùng tranh chấp một tài nguyên dùng chung.
-- Retry không gửi side effect hai lần.
-- API trả đúng `409` hoặc `412` theo contract.
+- Two updates changing different fields on the same Aggregate.
+- A request hitting a conflict, reloading, and succeeding.
+- After reloading, the command is rejected because the invariant no longer holds.
+- The record is deleted while a request is in flight.
+- Whether bulk updates increment the version properly.
+- Two different Aggregates contending for a shared resource.
+- Retries not triggering side effects twice.
+- API returning `409` or `412` as defined by the contract.
 
-## 19. Checklist trước khi đưa vào sử dụng
+## 19. Production Readiness Checklist
 
-- [ ] Aggregate có invariant được mô tả rõ.
-- [ ] Version nằm ở đúng consistency boundary.
-- [ ] Mỗi lần đọc lấy cả trạng thái và version.
-- [ ] Mỗi lần ghi kiểm tra expected version một cách nguyên tử.
-- [ ] Version tăng sau thay đổi thành công.
-- [ ] Không có đường ghi bỏ qua version protocol.
-- [ ] Conflict được phân biệt với business rejection.
-- [ ] Retry dùng transaction mới và tải Aggregate mới.
-- [ ] Số lần retry có giới hạn.
-- [ ] Command được đánh giá lại theo trạng thái mới.
-- [ ] Side effect bên ngoài có idempotency hoặc cơ chế đáng tin cậy.
-- [ ] Client có hướng xử lý khi version conflict.
-- [ ] Có integration test với hai transaction độc lập.
-- [ ] Invariant liên Aggregate có cơ chế bảo vệ riêng.
+- [ ] The Aggregate has clearly documented invariants.
+- [ ] The version sits at the right consistency boundary.
+- [ ] Every read fetches both state and version.
+- [ ] Every write atomically verifies the expected version.
+- [ ] The version increments on successful updates.
+- [ ] No write path bypasses the version protocol.
+- [ ] Conflicts are distinguished from business rejections.
+- [ ] Retries use a fresh transaction and reload the latest Aggregate.
+- [ ] Retry attempts are bounded.
+- [ ] Commands are re-evaluated against fresh state.
+- [ ] External side effects use idempotency or reliable delivery mechanisms.
+- [ ] Clients have clear guidance for handling version conflicts.
+- [ ] Integration tests exist using two independent transactions.
+- [ ] Cross-Aggregate invariants have dedicated protection mechanisms.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercise
 
-Một hệ thống đặt chỗ có Aggregate `RoomAvailability` với `availableSlots = 1` và `version = 12`. Hai khách A và B cùng yêu cầu đặt slot cuối cùng. Cả hai cùng đọc version 12.
+A booking system has a `RoomAvailability` Aggregate with `availableSlots = 1` and `version = 12`. Two guests A and B simultaneously request to book the last slot. Both read version 12.
 
-Hãy trả lời:
+Answer the following:
 
-1. Câu lệnh cập nhật cần có điều kiện nào để chỉ một request ghi thành công?
-2. Nếu A cập nhật trước và version thành 13, B nên làm gì khi nhận conflict?
-3. Nếu B tải lại và thấy `availableSlots = 0`, đây là version conflict hay business rejection?
-4. Nếu mỗi Booking là một Aggregate riêng và cả hai cùng đặt một phòng, version của Booking có đủ bảo vệ invariant “một slot chỉ có một booking” không?
-5. Có thể dùng unique constraint nào hoặc thay đổi Aggregate boundary ra sao để bảo vệ slot?
-6. Nếu client gửi lại cùng command sau timeout, làm sao tránh tạo hai booking?
-7. Khi nào nên trả `412 Precondition Failed`, khi nào nên trả `409 Conflict`?
+1. Which condition must the update statement include so only one request writes successfully?
+2. If A updates first and the version becomes 13, what should B do upon receiving a conflict?
+3. If B reloads and sees `availableSlots = 0`, is this a version conflict or a business rejection?
+4. If each `Booking` is a separate Aggregate and both book a room, is `Booking`'s version enough to protect the invariant "one slot has at most one booking"?
+5. What unique constraint could be used, or how might the Aggregate boundary change to protect the slot?
+6. If the client resends the same command after a timeout, how do you prevent creating two bookings?
+7. When should `412 Precondition Failed` be returned, and when should `409 Conflict` be returned?
 
-Gợi ý:
+Hints:
 
-- Cập nhật theo `WHERE id = ? AND version = 12`, đồng thời tăng version trong cùng câu lệnh.
-- B tải lại trạng thái mới trong transaction mới và thực thi lại quy tắc domain.
-- Khi slot đã hết, yêu cầu của B bị từ chối vì quy tắc nghiệp vụ; conflict chỉ là tín hiệu khiến B phải đánh giá lại.
-- Version của từng Booking không bảo vệ được một slot dùng chung nếu hai Aggregate khác nhau cùng tạo booking. Cần một Aggregate sở hữu slot, unique constraint hoặc cơ chế reservation/coordination phù hợp.
-- Idempotency key hoặc unique request reference giúp nhận diện command được gửi lại.
-- `412` phù hợp với conditional request như `If-Match` không còn đúng; `409` có thể dùng cho xung đột trạng thái nghiệp vụ theo contract API.
+- Update with `WHERE id = ? AND version = 12`, incrementing version in the same statement.
+- B reloads fresh state in a new transaction and re-executes domain rules.
+- When the slot is gone, B's request is rejected by business rules; the conflict was only the signal prompting B to re-evaluate.
+- Per-Booking versions do not protect a shared slot if two separate Aggregates create bookings concurrently. You need an Aggregate owning the slot, a unique constraint, or an appropriate reservation/coordination mechanism.
+- An idempotency key or unique request reference helps identify redelivered commands.
+- `412` fits conditional requests such as `If-Match` no longer matching; `409` can be used for business state conflicts according to the API contract.
 
-## Kết luận
+## Conclusion
 
-Optimistic locking bằng version giúp phát hiện một thao tác đang ghi dựa trên trạng thái đã cũ. Khi đọc Aggregate, ứng dụng giữ version; khi ghi, database chỉ chấp nhận cập nhật nếu version vẫn khớp và tăng version trong cùng thao tác. Cách này bảo vệ các thay đổi đồng thời trong đúng consistency boundary mà version đại diện.
+Version-based optimistic locking detects when an operation is attempting to write based on stale state. On reading an Aggregate, the application keeps the version; on writing, the database accepts the update only if the version still matches and increments the version in the same operation. This protects concurrent updates within the exact consistency boundary represented by the version.
 
-Phát hiện conflict chỉ là bước đầu. Ứng dụng phải rollback transaction cũ, tải trạng thái mới và quyết định có thể thử lại, hợp nhất, yêu cầu người dùng xác nhận hay từ chối theo nghiệp vụ. Retry cần giới hạn và không được lặp side effect bên ngoài một cách mù quáng. Cuối cùng, hãy nhớ version của một Aggregate không tự bảo vệ invariant trải qua nhiều Aggregate; những trường hợp đó cần ranh giới, constraint hoặc cơ chế phối hợp phù hợp.
+Detecting a conflict is only the first step. The application must roll back the failed transaction, load fresh state, and decide whether to retry, merge, ask the user for confirmation, or reject according to business rules. Retries must be bounded and must never blindly repeat external side effects. Finally, remember that a single Aggregate's version does not automatically protect invariants spanning multiple Aggregates; those cases require appropriate boundaries, constraints, or coordination mechanisms.

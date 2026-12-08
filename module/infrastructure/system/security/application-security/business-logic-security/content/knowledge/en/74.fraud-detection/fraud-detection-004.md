@@ -1,58 +1,58 @@
-# Fraud review queue — Hàng đợi xét duyệt gian lận
+# Fraud review queue
 
-## 1. Hàng đợi xét duyệt giải quyết vấn đề gì?
+## 1. What problem does a review queue solve?
 
-Không phải mọi giao dịch đáng ngờ đều đủ căn cứ để từ chối ngay. Một đơn hàng có nhiều dấu hiệu bất thường có thể đến từ khách hàng hợp lệ; một yêu cầu hoàn tiền trông bình thường lại có thể nằm trong chuỗi lạm dụng có chủ đích. Hệ thống cần nơi tập hợp các trường hợp cần con người đánh giá, theo dõi ai đang xử lý và chuyển kết quả đánh giá thành hành động nghiệp vụ có kiểm soát.
+Not every suspicious transaction has enough basis for immediate rejection. An order with multiple anomalies may come from a legitimate customer; a normal-looking refund request may belong to a deliberate abuse chain. The system needs a place to gather cases requiring human judgment, track who is handling them, and turn review outcomes into controlled business actions.
 
-**Fraud review queue** là hàng đợi hồ sơ cần xét duyệt vì có tín hiệu rủi ro gian lận. Một hồ sơ thường gắn với một ý định nghiệp vụ cụ thể, như thực hiện thanh toán, hoàn tiền hoặc thay đổi thông tin nhận tiền. Nó chứa căn cứ đánh giá, mức ưu tiên, thời hạn, trạng thái xử lý và dấu vết quyết định.
+A **fraud review queue** is a queue of cases awaiting review due to fraud risk signals. A case typically attaches to a specific business intent, such as making a payment, issuing a refund, or changing payout details. It contains assessment evidence, priority, deadlines, processing state, and a decision trail.
 
-Hàng đợi này không đồng nghĩa với message broker. Broker có thể chuyển sự kiện giữa các dịch vụ; hàng đợi xét duyệt còn có quyền truy cập, phân công, bằng chứng, quy trình ra quyết định và trách nhiệm của người duyệt. Việc một message đã được nhận không chứng minh giao dịch đã được xét duyệt hoặc đã hoàn tất.
+This queue is not synonymous with a message broker. A broker moves events between services; a review queue also manages access control, assignment, evidence, decision workflows, and reviewer accountability. Receiving a message does not prove a transaction was reviewed or completed.
 
-Trong bảo vệ logic nghiệp vụ, mục tiêu là làm cho quy trình đánh giá không trở thành đường vòng: không tự cho qua khi quá hạn, không dùng quyết định cũ cho nội dung mới, không để hai người tạo hai hiệu ứng và không cho reviewer tác động ngoài phạm vi được giao.
+In business logic security, the goal is to prevent the review workflow from becoming a bypass: never auto-allowing on timeout, never reusing old decisions for modified payloads, never letting two people trigger two side effects, and never letting reviewers act outside their assigned scope.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tín hiệu rủi ro, hồ sơ xét duyệt, quyết định và lệnh thực thi.
-- Thiết kế state machine và cơ chế nhận hồ sơ có thời hạn.
-- Giữ nhất quán giữa quyết định xét duyệt và trạng thái giao dịch.
-- Xử lý retry, nhận trùng sự kiện, bằng chứng thay đổi và kết quả bên ngoài chưa rõ.
-- Đo tải hàng đợi và chất lượng xét duyệt mà không đồng nhất quyết định nội bộ với sự thật về gian lận.
+- Distinguish risk signals, review cases, decisions, and execution commands.
+- Design a state machine and time-bounded case claiming mechanism.
+- Maintain consistency between review decisions and transaction state.
+- Handle retries, duplicate event deliveries, changing evidence, and indeterminate external outcomes.
+- Measure queue load and review quality without conflating internal decisions with fraud ground truth.
 
-Các tình huống, ngưỡng và con số dưới đây thuộc một hệ thống thương mại giả định. Chúng minh họa nguyên tắc thiết kế, không phải chính sách phát hiện gian lận áp dụng chung.
+The scenarios, thresholds, and numbers below belong to a hypothetical commerce system. They illustrate design principles, not universal fraud detection policies.
 
-## 2. Bắt đầu bằng các bất biến nghiệp vụ
+## 2. Start with business invariants
 
-Giả sử một yêu cầu hoàn tiền cần xét duyệt. Một thiết kế yếu có thể tạo case nhưng vẫn để API hoàn tiền thực thi ngay, hoặc tự đổi trạng thái sang “đã duyệt” khi worker không nhận được kết quả kịp thời. Hàng đợi khi đó chỉ là nơi ghi chú, không thực sự bảo vệ nghiệp vụ.
+Suppose a refund request needs review. A weak design might create a case while still allowing the refund API to execute immediately, or flip the status to "approved" if a worker fails to receive an outcome in time. The queue then becomes mere notes rather than real business protection.
 
-Cần xác định các bất biến trước khi xây màn hình:
+Define invariants before building UI screens:
 
-1. Ý định bị giữ để xét duyệt chưa được thực hiện hành động đang bị chặn khi chưa đủ điều kiện giải phóng.
-2. Hồ sơ chỉ thuộc một tenant và một phạm vi đối tượng xác định; reviewer chỉ được xem và xử lý trong quyền của mình.
-3. Một quyết định chỉ áp dụng cho đúng hành động, đối tượng và phiên bản nội dung đã được đánh giá.
-4. Mỗi revision của hồ sơ chỉ có tối đa một quyết định cuối có hiệu lực theo quy trình; sửa quyết định phải qua một chuyển tiếp riêng có dấu vết.
-5. Một quyết định cho phép không tự bỏ qua business invariants, như tổng tiền hoàn không vượt tiền đã thu.
-6. Retry và xử lý đồng thời không tạo nhiều lệnh nghiệp vụ cho cùng ý định được duyệt.
-7. Hết thời gian giữ quyền xử lý của reviewer không đồng nghĩa giao dịch được duyệt.
-8. Quá SLA, thiếu reviewer hoặc lỗi hạ tầng không tự chuyển thành `ALLOW` nếu chính sách không có một ngoại lệ được định nghĩa riêng.
-9. Kết quả chưa rõ của dịch vụ bên ngoài không được coi là thất bại chắc chắn để chạy lại bằng một định danh mới.
-10. Mọi quyết định và hiệu ứng đều truy ngược được người thao tác, bằng chứng và phiên bản chính sách liên quan.
+1. An intent held for review must not perform the gated action until release conditions are satisfied.
+2. A case belongs to a single tenant and defined object scope; reviewers may view and act only within their authorization.
+3. A decision applies only to the exact action, target object, and content revision evaluated.
+4. Each case revision has at most one effective terminal decision in the workflow; reversing a decision requires a separate audited transition.
+5. An allow decision never bypasses business invariants, such as total refunded amount not exceeding captured funds.
+6. Retries and concurrent processing must not create multiple business commands for the same approved intent.
+7. Expiration of a reviewer's lease never means the transaction is approved.
+8. SLA breach, lack of reviewers, or infrastructure errors never auto-convert to `ALLOW` unless policy explicitly defines a separate exception.
+9. Indeterminate outcomes from external services must not be treated as confirmed failures to retry under a new identifier.
+10. Every decision and side effect is traceable to the actor, evidence, and policy version involved.
 
-Phạm vi giữ cần rõ ràng. Giữ một yêu cầu hoàn tiền không mặc nhiên khóa mọi hoạt động của khách hàng. Nếu cần hạn chế cả tài khoản, đó phải là hành động có căn cứ và quy trình riêng. Ngược lại, một case bị đóng không được vô tình tháo mọi hạn chế khác đang có trên cùng tài khoản.
+Hold scope must be clear. Holding a refund request does not implicitly lock every activity of the customer. If an entire account needs restriction, that must be a justified action with its own workflow. Conversely, closing one case must not accidentally lift unrelated restrictions on the same account.
 
-## 3. Tách tín hiệu, hồ sơ, quyết định và hiệu ứng
+## 3. Separating signals, cases, decisions, and effects
 
-### 3.1. Bốn thực thể có vòng đời khác nhau
+### 3.1. Four entities with distinct lifecycles
 
-| Thực thể | Vai trò | Ví dụ |
+| Entity | Role | Example |
 | --- | --- | --- |
-| Risk assessment | Đánh giá tại một thời điểm từ dữ liệu và chính sách cụ thể | Nhiều lần đổi thông tin nhận tiền trước yêu cầu hoàn |
-| Review case | Đơn vị công việc cần reviewer xử lý | Hồ sơ xét duyệt `case-401` cho yêu cầu `refund-71` |
-| Review decision | Kết luận có phạm vi và căn cứ | Cho phép đúng yêu cầu revision 3 trong thời hạn quy định |
-| Execution command | Lệnh thực thi một hành động đã đủ điều kiện | Lệnh hoàn tiền `command-812` |
+| Risk assessment | Point-in-time evaluation from specific data and policy | Multiple payout detail changes before a refund request |
+| Review case | Unit of work for a reviewer | Review case `case-401` for request `refund-71` |
+| Review decision | Scoped and justified conclusion | Allow exact request revision 3 within validity window |
+| Execution command | Command to execute an eligible action | Refund command `command-812` |
 
-Một risk score không phải quyền thực thi. Một case `DECIDED` không chứng minh command đã hoàn tất. Một kết quả `ALLOW` chỉ cho phép tiếp tục theo những điều kiện đã xác định; nó không tự biến giao dịch thành hợp lệ trong mọi hoàn cảnh về sau.
+A risk score is not execution authority. A `DECIDED` case does not prove the command completed. An `ALLOW` outcome only permits proceeding under defined conditions; it does not make the transaction valid under all future circumstances.
 
-### 3.2. Dữ liệu cốt lõi của hồ sơ
+### 3.2. Core case data
 
 ```text
 ReviewCase
@@ -71,94 +71,94 @@ ReviewCase
   version
 ```
 
-`review_due_at` là mốc cần xử lý theo SLA. `hold_expires_at` là mốc giới hạn việc giữ ý định hoặc tài nguyên theo chính sách nghiệp vụ. `lease_expires_at` là thời hạn reviewer đang có quyền xử lý độc quyền hồ sơ. Ba thời hạn này không thay thế nhau.
+`review_due_at` is the SLA target timestamp. `hold_expires_at` bounds how long the intent or resource may be held under business policy. `lease_expires_at` is how long a reviewer holds exclusive handling rights on the case. These three deadlines do not substitute for one another.
 
-`intent_revision` xác định nội dung nghiệp vụ, chẳng hạn số tiền, đồng tiền và điểm đến của yêu cầu hoàn. `case_revision` xác định nội dung xét duyệt, có thể thay đổi khi thêm bằng chứng quan trọng. Hệ thống cần quy định thay đổi nào làm mất hiệu lực quyết định hoặc yêu cầu xét duyệt lại.
+`intent_revision` identifies business content such as amount, currency, and refund destination. `case_revision` identifies review content, which may change when significant evidence arrives. The system must define which changes invalidate decisions or require re-review.
 
-### 3.3. Bằng chứng cần có nguồn và thời điểm
+### 3.3. Evidence needs provenance and timestamps
 
-Bằng chứng có thể gồm lịch sử sự kiện, trạng thái giao dịch, kết quả xác minh và các tín hiệu liên quan. Cần phân biệt dữ liệu do hệ thống kiểm chứng với thông tin do người dùng hoặc reviewer nhập.
+Evidence can include event history, transaction state, verification outcomes, and relevant signals. Distinguish system-verified data from user- or reviewer-entered text.
 
-Ví dụ, dòng “khách nói tài khoản nhận tiền này là của họ” là một phát biểu trong hồ sơ, không tự là bằng chứng xác minh quyền sở hữu. Tương tự, một IP dùng chung hoặc thay đổi thiết bị là tín hiệu để đánh giá trong ngữ cảnh, không tự chứng minh gian lận.
+For example, "customer stated this payout account is theirs" is a statement in the case, not verified proof of ownership. Likewise, a shared IP or device change is a contextual signal, not proof of fraud.
 
-Nên lưu tham chiếu nguồn, thời điểm ghi nhận và snapshot đủ để giải thích quyết định. Nếu giao diện chỉ hiển thị dữ liệu hiện tại, dữ liệu có thể thay đổi sau khi duyệt khiến không còn biết reviewer đã nhìn thấy gì. Snapshot cần có chính sách truy cập và lưu giữ; không sao chép mật khẩu, token, mã OTP hoặc dữ liệu thanh toán bí mật vào case.
+Store source references, capture timestamps, and snapshots sufficient to explain decisions. If the UI only renders live current data, post-review mutations make it impossible to see what the reviewer saw. Snapshots require access and retention policies; never copy passwords, tokens, OTP codes, or secret payment credentials into cases.
 
-## 4. Đưa hồ sơ vào hàng đợi mà không tạo khoảng trống bảo vệ
+## 4. Enqueueing cases without creating protection gaps
 
-### 4.1. Giữ ý định và tạo case nhất quán
+### 4.1. Holding intent and creating cases consistently
 
-Một luồng tiếp nhận khái niệm:
+A conceptual intake flow:
 
 ```text
-Nhận ý định nghiệp vụ
-  -> kiểm tra quyền và tính hợp lệ cơ bản
-  -> đánh giá rủi ro theo chính sách
-  -> nếu cần review:
-       đặt cổng thực thi của ý định thành PENDING_REVIEW
-       tạo hoặc cập nhật case đúng revision
-       lưu sự kiện bền vững
-  -> trả trạng thái chờ xét duyệt
+Receive business intent
+  -> check authorization and basic validity
+  -> evaluate risk per policy
+  -> if review needed:
+       set intent's execution gate to PENDING_REVIEW
+       create or update case at right revision
+       persist durable event
+  -> return pending-review status
 ```
 
-Khi các bản ghi nằm trong cùng cơ sở dữ liệu, thay đổi cổng thực thi và tạo case nên thuộc cùng transaction. Không để commit ý định có thể thực thi rồi mới cố gửi message tạo case sau đó. Nếu dùng outbox, ghi outbox trong transaction trước khi phát sự kiện ra ngoài.
+When records reside in the same database, updating the execution gate and creating the case should share a transaction. Never commit an executable intent first and try sending a case-creation message afterward. If using an outbox, write the outbox entry inside the transaction before publishing externally.
 
-Trong kiến trúc nhiều dịch vụ, cần một giao thức mà phía thực thi chưa cho phép hành động khi chưa có kết quả đủ điều kiện. Không thể giả định có transaction nguyên tử qua mọi dịch vụ. Phải xác định nơi có thẩm quyền giữ cổng nghiệp vụ và cách khôi phục khi một bước bị gián đoạn.
+In multi-service architectures, use a protocol where the executor will not act without an eligible outcome. Atomic cross-service transactions cannot be assumed. Define the authoritative gatekeeper for business holds and recovery steps when any step is interrupted.
 
-### 4.2. Chống trùng ở hai lớp
+### 4.2. Two-layer deduplication
 
-Sự kiện có thể được chuyển nhiều lần. Có thể dùng receipt với event ID để chống xử lý trùng thông điệp, đồng thời dùng ràng buộc nghiệp vụ theo `(tenant_id, intent_id, action_type, intent_revision)` để không tạo nhiều case hoạt động cho cùng một ý định nếu mô hình quy định như vậy.
+Events may be delivered multiple times. Use receipts with event IDs to deduplicate message handling, alongside business constraints on `(tenant_id, intent_id, action_type, intent_revision)` so duplicate active cases are not created for the same intent if the model forbids it.
 
-Chỉ deduplicate theo customer ID là quá rộng: cùng một khách có thể có nhiều ý định hợp lệ cần đánh giá riêng. Chỉ deduplicate theo event ID lại có thể chưa đủ khi hai sự kiện khác nhau cùng biểu diễn một ý định nghiệp vụ.
+Deduplicating solely by customer ID is too broad: one customer can have multiple legitimate intents needing separate reviews. Deduplicating solely by event ID can be insufficient when two distinct events represent the same business intent.
 
-Việc đếm các lần thử đáng ngờ cũng cần tách khỏi chống lặp hiệu ứng. Nhiều request có thể không tạo thêm command nhưng vẫn là tín hiệu về hành vi gửi yêu cầu. Hệ thống phải định nghĩa đang đo số lần thử, số ý định hay số giao dịch thực tế, tránh làm sai dữ liệu rủi ro.
+Counting suspicious attempts must also remain separate from deduplicating side effects. Multiple requests may create no new commands yet still signal submission behavior. Define clearly whether the metric counts attempts, intents, or actual transactions to avoid corrupting risk data.
 
-### 4.3. Khi có thêm tín hiệu sau khi tạo case
+### 4.3. When new signals arrive after case creation
 
-Nếu có bằng chứng quan trọng mới, tăng revision của case hoặc tạo một lần đánh giá mới theo mô hình đã chọn. Reviewer đang mở trang cũ không được lưu quyết định như thể dữ liệu chưa đổi. Màn hình cần cho biết case đã thay đổi và yêu cầu đánh giá lại phần liên quan.
+If significant new evidence arrives, increment `case_revision` or trigger a fresh evaluation per the chosen model. A reviewer with a stale page open must not save a decision as if nothing changed. The UI must indicate the case updated and require reviewing the relevant changes.
 
-Nếu hành động đã xảy ra, không chuyển giao dịch ngược về `PENDING_REVIEW` để giả vờ chưa thực hiện. Có thể tạo hồ sơ điều tra hoặc lệnh khắc phục riêng. Những hành động như thu hồi quyền, bù trừ hay yêu cầu xác minh bổ sung có vòng đời và quyền riêng.
+If the action already executed, never transition the transaction backward to `PENDING_REVIEW` to pretend it did not happen. Open an investigation case or separate remediation command. Actions like revoking access, offsetting balances, or requesting verification have their own lifecycles and permissions.
 
-## 5. State machine của hàng đợi
+## 5. Queue state machine
 
-### 5.1. Trạng thái hồ sơ minh họa
+### 5.1. Illustrative case states
 
 ```mermaid
 stateDiagram-v2
     [*] --> READY
-    READY --> CLAIMED: Reviewer nhận hồ sơ
-    CLAIMED --> READY: Trả lại hoặc lease hết hạn
-    CLAIMED --> WAITING_INFORMATION: Cần bổ sung thông tin
-    WAITING_INFORMATION --> READY: Có thông tin mới hợp lệ
-    CLAIMED --> ESCALATED: Chuyển cấp xét duyệt
-    ESCALATED --> READY: Vào hàng đợi của nhóm có thẩm quyền
-    CLAIMED --> DECIDED: Ghi quyết định cuối hợp lệ
-    READY --> EXPIRED: Áp dụng chính sách hết thời hạn giữ
-    CLAIMED --> EXPIRED: Áp dụng chính sách hết thời hạn giữ
-    WAITING_INFORMATION --> EXPIRED: Hết thời hạn giữ
-    ESCALATED --> EXPIRED: Hết thời hạn giữ
-    READY --> CANCELLED: Ý định được hủy hợp lệ
-    CLAIMED --> CANCELLED: Ý định được hủy hợp lệ
-    WAITING_INFORMATION --> CANCELLED: Ý định được hủy hợp lệ
-    ESCALATED --> CANCELLED: Ý định được hủy hợp lệ
+    READY --> CLAIMED: Reviewer claims case
+    CLAIMED --> READY: Released or lease expired
+    CLAIMED --> WAITING_INFORMATION: Needs more info
+    WAITING_INFORMATION --> READY: Valid new info received
+    CLAIMED --> ESCALATED: Escalated for review
+    ESCALATED --> READY: Routed to authorized group queue
+    CLAIMED --> DECIDED: Valid terminal decision recorded
+    READY --> EXPIRED: Hold expiration policy applied
+    CLAIMED --> EXPIRED: Hold expiration policy applied
+    WAITING_INFORMATION --> EXPIRED: Hold expired
+    ESCALATED --> EXPIRED: Hold expired
+    READY --> CANCELLED: Intent validly cancelled
+    CLAIMED --> CANCELLED: Intent validly cancelled
+    WAITING_INFORMATION --> CANCELLED: Intent validly cancelled
+    ESCALATED --> CANCELLED: Intent validly cancelled
 ```
 
-Đây là state machine hồ sơ; trạng thái giữ, thanh toán hoặc hoàn tiền vẫn có mô hình riêng. Các chuyển tiếp phải phối hợp để không còn case hoạt động cho một ý định đã bị hủy mà worker vẫn có thể thực thi.
+This is the case state machine; holds, payments, or refunds maintain their own state models. Transitions must coordinate so an active case cannot remain open for a cancelled intent while a worker could still execute it.
 
-`DECIDED` tham chiếu một quyết định như `ALLOW` hoặc `REJECT`. “Cần bổ sung” và “chuyển cấp” là hành động trong quy trình, không phải cho phép tạm thời. `EXPIRED` không mặc định đồng nghĩa `ALLOW` hay `REJECT`; hiệu ứng lên ý định phải theo chính sách hết hạn được định nghĩa rõ.
+`DECIDED` references a verdict such as `ALLOW` or `REJECT`. "Needs info" and "escalated" are workflow actions, not temporary allowances. `EXPIRED` does not implicitly mean `ALLOW` or `REJECT`; its effect on the intent must follow an explicitly defined expiration policy.
 
-### 5.2. Lease hết hạn khác case hết hạn
+### 5.2. Lease expiration differs from case expiration
 
-Nếu reviewer mất kết nối, lease có thể hết và hồ sơ được người khác nhận. Case vẫn cần xét duyệt; thời hạn SLA và thời hạn giữ ban đầu không tự đặt lại.
+If a reviewer disconnects, their lease may expire so someone else can claim the case. The case still needs review; original SLA and hold expiration timestamps must not reset automatically.
 
-Nếu ý định hết thời hạn giữ, cần một hành động nghiệp vụ rõ ràng, như hủy ý định chưa thực hiện và giải phóng phần tài nguyên được phép. Không tự giải phóng tiền hoặc tài nguyên nếu hiệu ứng bên ngoài đang ở trạng thái chưa rõ. Đối soát phải diễn ra trước bước có nguy cơ tạo hai hiệu ứng trái ngược.
+When an intent's hold expires, take an explicit business action such as cancelling the unexecuted intent and releasing permitted resources. Never release funds or resources automatically while external outcomes are indeterminate. Reconciliation must precede any step risking contradictory effects.
 
-Không âm thầm gia hạn `hold_expires_at` mỗi lần đổi reviewer. Gia hạn giữ là một quyết định có giới hạn và căn cứ riêng, có thể cần thẩm quyền cao hơn.
+Do not silently extend `hold_expires_at` whenever reviewers rotate. Extending a hold is a bounded, justified decision that may require higher authority.
 
-## 6. Phân quyền nhận hồ sơ và ra quyết định
+## 6. Authorization for claiming cases and making decisions
 
-### 6.1. Nhận việc không tạo thêm quyền nghiệp vụ
+### 6.1. Claiming work does not grant extra business permissions
 
-Một reviewer có thể được đọc case nhưng chưa được xem toàn bộ dữ liệu gốc hoặc cho phép mọi loại giao dịch. Cần tách các khả năng như:
+A reviewer may have read access to a case without permission to inspect raw evidence or approve all transaction types. Separate capabilities such as:
 
 ```text
 fraud.case.read
@@ -172,30 +172,30 @@ fraud.hold.extend
 fraud.policy.manage
 ```
 
-Permission đi cùng tenant, loại ý định, phân vùng hàng đợi và hạn mức thẩm quyền. Một người có quyền `allow` ở tenant A không được dùng lease của case B để duyệt tenant B. Việc đã là claimant chỉ chứng minh hồ sơ đang được giao cho họ, không thay thế kiểm tra quyền hiện tại.
+Permissions pair with tenant, intent type, queue partition, and authority limits. Someone with `allow` permission in tenant A must not use a lease on case B to approve tenant B. Being the current claimant only proves assignment; it does not replace live authorization checks.
 
-Các endpoint danh sách, tìm kiếm, thống kê, tải bằng chứng và xuất báo cáo phải giới hạn tương tự. Không chỉ bảo vệ endpoint lưu quyết định rồi để API đếm hoặc preview lộ dữ liệu tenant khác.
+Listing, search, statistics, evidence download, and export endpoints must enforce the same boundaries. Do not protect only the decision-save endpoint while letting count or preview APIs leak another tenant's data.
 
-Với thao tác nhạy cảm, có thể cần hai người độc lập. Người tạo hoặc đề nghị ý định không được tự làm người duyệt cuối nếu chính sách yêu cầu phân tách nhiệm vụ. Một người cũng không được tự sửa ngưỡng rủi ro rồi dùng chính thay đổi đó để cho phép hồ sơ của mình.
+Sensitive operations may require dual control. The requester or proposer must not act as final approver when policy demands separation of duties. Nor may someone alter risk thresholds and immediately use that change to approve their own case.
 
-### 6.2. Lease để phối hợp công việc
+### 6.2. Leases for work coordination
 
-Lease là quyền xử lý tạm thời trên một hồ sơ, có thời hạn và phiên bản nhận việc. Ví dụ:
+A lease grants temporary exclusive handling rights on a case, with an expiration and claim epoch. For example:
 
 ```text
 case_id = case-401
 claimant_id = reviewer-17
 claim_epoch = 8
-lease_expires_at = mốc thời gian máy chủ
+lease_expires_at = server timestamp
 ```
 
-Mỗi lần nhận mới, `claim_epoch` tăng. Khi lưu hoặc gia hạn, request phải khớp cả claimant và epoch hiện tại. Epoch là fencing token để phân biệt các lượt nhận việc; nó không phải bí mật xác thực và không tự cấp quyền.
+Each new claim increments `claim_epoch`. When saving or renewing, requests must match both the current claimant and epoch. The epoch acts as a fencing token distinguishing claims; it is not an auth secret and grants no privileges.
 
-Giả sử reviewer A nhận epoch 8 rồi mất mạng. Sau khi lease hết, B nhận epoch 9. A quay lại với trang cũ và bấm cho phép. Máy chủ phải từ chối epoch 8, kể cả khi A vẫn là reviewer hợp lệ. Nếu chỉ kiểm tra vai trò hoặc trạng thái `CLAIMED`, cả hai có thể cùng lưu kết quả.
+Suppose reviewer A claims epoch 8 and loses connectivity. After the lease expires, B claims epoch 9. A comes back on a stale tab and clicks allow. The server must reject epoch 8 even if A remains a valid reviewer. Checking only role or `CLAIMED` state would let both save outcomes.
 
-### 6.3. Nhận hồ sơ bằng cập nhật có điều kiện
+### 6.3. Claiming cases via conditional update
 
-SQL minh họa theo PostgreSQL, dùng tham số bind và phạm vi đã được máy chủ xác định:
+Illustrative PostgreSQL using bound parameters and server-derived scope:
 
 ```sql
 UPDATE fraud_review_case
@@ -215,17 +215,17 @@ WHERE case_id = :case_id
 RETURNING case_id, case_revision, claim_epoch, lease_expires_at;
 ```
 
-Chỉ nhận việc thành công khi đúng một dòng được trả về. `claim_epoch` cần được khởi tạo không null và tăng theo quy tắc có kiểm soát. Mốc thời gian và thời lượng lease lấy từ máy chủ; client không được tự yêu cầu lease vô hạn.
+Claiming succeeds only if exactly one row returns. Initialize `claim_epoch` non-null and increment monotonically under control. Timestamps and lease durations come from the server; clients must never request infinite leases.
 
-Đoạn SQL chỉ minh họa tranh chấp quyền nhận. Dịch vụ vẫn phải kiểm tra permission, phân vùng phù hợp, trạng thái ý định và những điều kiện khác trước khi xác nhận nhận việc. Khi có chờ khóa lâu, cần kiểm tra lại hạn bằng thời gian hiện tại tại điểm chấp nhận, không dùng một giá trị `now` đã cũ để cấp lease cho case không còn được xử lý.
+This SQL only illustrates claim contention. The service must still verify permissions, partition eligibility, intent state, and other preconditions before confirming the claim. After long lock waits, re-check expiration using current time at acceptance rather than an outdated `now` value that could lease an unprocessable case.
 
-Endpoint gia hạn chỉ cập nhật khi lease còn hạn, claimant và epoch khớp, reviewer còn quyền và case vẫn đang cần xử lý. Một heartbeat của tab cũ không được hồi sinh lease đã mất. Gia hạn lease cũng không gia hạn thời hạn giữ của giao dịch.
+Renewal endpoints update only while the lease is still valid, claimant and epoch match, the reviewer still holds authorization, and the case still needs handling. A heartbeat from an old tab must not resurrect a lost lease. Renewing a lease also does not extend the transaction's hold expiration.
 
-Khi xử lý số lượng lớn, có thể chọn ứng viên bằng cơ chế khóa và bỏ qua bản ghi đang được xử lý phù hợp với cơ sở dữ liệu. Tuy vậy, chiến lược chọn vẫn cần chống bỏ đói hồ sơ và không giao việc ngoài phạm vi. Không cho client tự sửa priority để đẩy case của mình lên đầu.
+At scale, candidates may be selected via database locking patterns that skip already-locked rows. Selection strategies must still prevent case starvation and never assign out-of-scope work. Never let clients edit priority to push their own cases to the front.
 
-## 7. Ra quyết định trên nội dung hiện tại
+## 7. Deciding on current content
 
-### 7.1. Hợp đồng API minh họa
+### 7.1. Illustrative API contract
 
 ```http
 POST /fraud-review/cases/case-401/decisions
@@ -239,229 +239,229 @@ Content-Type: application/json
   "verdict": "ALLOW",
   "reasonCode": "VERIFIED_CONTEXT",
   "evidenceReferences": ["evidence-81", "evidence-84"],
-  "reviewerNote": "Đã đối chiếu theo quy trình xác minh hiện hành"
+  "reviewerNote": "Verified per current verification procedure"
 }
 ```
 
-Actor lấy từ phiên đã xác thực. Máy chủ không nhận `approvedBy`, tenant tùy ý, trạng thái thanh toán hoặc số tiền mới từ payload quyết định. Tham chiếu bằng chứng phải thuộc đúng case và được phép dùng; không tin một danh sách ID chỉ vì client gửi lên.
+The actor comes from the authenticated session. The server never accepts `approvedBy`, arbitrary tenants, payment statuses, or new amounts from the decision payload. Evidence references must belong to the exact case and be authorized; never trust an ID list merely because the client submitted it.
 
-Các reason code nên có ý nghĩa rõ và phù hợp loại verdict. Ghi chú tự do giúp giải thích nhưng không thay thế bằng chứng bắt buộc. Không yêu cầu reviewer chép thông tin nhạy cảm vào ghi chú để chứng minh đã xem dữ liệu.
+Reason codes should have clear meanings matching the verdict type. Free-text notes help explain decisions but do not replace required evidence. Never require reviewers to paste sensitive secrets into notes to prove they checked the data.
 
-### 7.2. Transaction lưu quyết định
+### 7.2. Decision persistence transaction
 
-Một thuật toán khái niệm:
+Conceptual algorithm:
 
 ```text
-Xác thực reviewer và kiểm tra schema request
+Authenticate reviewer and validate request schema
 
-Bắt đầu transaction cục bộ
-  kiểm tra quyền và trạng thái an ninh có thẩm quyền
-  chiếm bản ghi idempotency cho ý định lưu quyết định
-  đồng bộ case và cổng nghiệp vụ liên quan
-  kiểm tra claimant, claim_epoch và lease còn hiệu lực
-  kiểm tra case_revision, intent_revision và bằng chứng bắt buộc
-  kiểm tra scope hiện tại, hạn giữ và thẩm quyền verdict
-  kiểm tra đủ phê duyệt độc lập nếu cần
-  ghi quyết định bất biến cho đúng revision
-  chuyển case sang DECIDED và kết thúc lease
-  cập nhật cổng nghiệp vụ theo quyết định hợp lệ
-  tạo command khi quy trình yêu cầu thực thi
-  ghi audit, kết quả idempotency và outbox
+Begin local transaction
+  verify authorization and authoritative security status
+  claim idempotency record for decision-save intent
+  synchronize case and related business gate
+  verify claimant, claim_epoch, and active lease
+  verify case_revision, intent_revision, and required evidence
+  verify current scope, hold deadline, and verdict authority
+  verify independent approval if required
+  write immutable decision for the exact revision
+  transition case to DECIDED and end lease
+  update business gate per valid decision
+  create command when workflow requires execution
+  write audit, idempotency result, and outbox
 Commit
 ```
 
-Case, cổng nghiệp vụ và các bản ghi dùng chung phải có cơ chế đồng bộ phù hợp. Nếu quyền bị thu hồi, ý định bị hủy hoặc có tín hiệu buộc xét lại cùng lúc, hệ thống phải xác định thứ tự hiệu lực và điểm chấp nhận quyết định. Chỉ kiểm tra ở gateway rồi ghi dữ liệu sau đó không bảo vệ các thay đổi cạnh tranh này.
+Cases, business gates, and shared records require proper synchronization. If permissions are revoked, the intent is cancelled, or re-review triggers concurrently, the system must define precedence and the point of decision acceptance. Checking only at the gateway before writing later fails to protect against concurrent mutations.
 
-Ràng buộc duy nhất trên `(case_id, case_revision)` cho quyết định cuối giúp ngăn hai quyết định cùng có hiệu lực ở cùng revision. Ràng buộc theo tenant, intent, revision và loại hành động ở command bảo vệ việc tạo hiệu ứng nghiệp vụ. Cần dùng đúng mô hình dữ liệu; một unique constraint không tự kiểm tra đầy đủ quyền hoặc state machine.
+A unique constraint on `(case_id, case_revision)` for terminal decisions prevents two effective decisions on the same revision. Constraints by tenant, intent, revision, and action type on commands prevent duplicate business effects. Use proper data models; a unique constraint alone does not enforce authorization or state machines.
 
-### 7.3. Khi cần hai người hoặc thay đổi quyết định
+### 7.3. Dual control or changing decisions
 
-Nếu cần hai người, lần đánh giá đầu có thể tạo proposal ràng buộc với snapshot và revision rồi chuyển sang nhóm có thẩm quyền. Người thứ hai xử lý nhiệm vụ được giao theo lease của họ, xác minh đề xuất và điều kiện hiện tại. Chỉ tạo quyết định cuối khi đủ yêu cầu độc lập; không coi proposal đầu là `ALLOW` tạm thời.
+When dual control is needed, the first review can create a proposal bound to the snapshot and revision, then route to an authorized group. The second reviewer handles their assigned task under their own lease, verifying the proposal and current conditions. Persist the terminal decision only when independent requirements are met; never treat the first proposal as a temporary `ALLOW`.
 
-Không sửa đè verdict cũ để che lịch sử. Việc xem xét lại cần một hành động được phép, tham chiếu quyết định trước và xác định hiệu ứng đã xảy ra hay chưa. Nếu chưa thực thi, có thể vô hiệu quyết định hoặc command đang chờ qua chuyển trạng thái được kiểm soát. Nếu đã thực thi, cần quy trình khắc phục riêng thay vì đổi một cột thành `REJECT` rồi coi tiền hoặc quyền đã tự quay về.
+Never overwrite an old verdict to erase history. Reconsideration requires an authorized action referencing the prior decision and checking whether side effects already occurred. If unexecuted, invalidate the pending decision or command through controlled state transitions. If already executed, use a dedicated remediation flow rather than flipping a column to `REJECT` and pretending money or privileges returned automatically.
 
-### 7.4. Tín hiệu mới giữa quyết định và thực thi
+### 7.4. New signals between decision and execution
 
-Quyết định nên gắn với phiên bản đánh giá rủi ro hoặc cổng nghiệp vụ có thẩm quyền. Tại bước chấp nhận thực thi, kiểm tra quyết định còn áp dụng cho intent hiện tại, còn hạn và chưa bị vô hiệu bởi điều kiện mới theo chính sách.
+Decisions should bind to the authoritative risk evaluation version or business gate. At execution acceptance, check that the decision still applies to the current intent, has not expired, and has not been invalidated by new policy conditions.
 
-Ví dụ, reviewer cho phép hoàn về phương thức gốc. Sau đó một request đổi nơi nhận xuất hiện. Quyết định cũ không được dùng cho nội dung mới; cần revision mới và đánh giá tương ứng. Dù quyết định vẫn hợp lệ, dịch vụ hoàn tiền còn phải kiểm tra số tiền còn có thể hoàn, đồng tiền và các giới hạn chung.
+For instance, a reviewer approves refunding to the original method. Then a request arrives changing the destination. The old decision must not apply to the new content; require a new revision and matching evaluation. Even with a valid decision, the refund service must still verify remaining refundable amount, currency, and global limits.
 
-Trong hệ thống phân tán, không thể giữ khóa cơ sở dữ liệu xuyên qua mọi lời gọi bên ngoài. Phải xác định mốc chấp nhận thực thi và chính sách khi tín hiệu đến sau mốc đó. Tín hiệu mới có thể dừng command chưa gửi hoặc tạo một quy trình điều tra, nhưng không tự đảo ngược một hiệu ứng bên ngoài đã xảy ra.
+In distributed systems, database locks cannot span every external call. Define the execution commitment point and policy for signals arriving after it. New signals can stop unsent commands or open an investigation, but cannot automatically undo an external effect that already occurred.
 
-## 8. Retry, outbox và kết quả bên ngoài chưa rõ
+## 8. Retries, outbox, and indeterminate external outcomes
 
-### 8.1. Không để lỗi mạng tạo hai quyết định hoặc hai hiệu ứng
+### 8.1. Do not let network failures create two decisions or two effects
 
-Client có thể mất phản hồi sau khi quyết định đã commit. Cùng khóa idempotency và cùng nội dung phải truy về quyết định cũ theo quyền xem hiện tại. Cùng khóa nhưng khác verdict, revision hoặc bằng chứng phải báo xung đột, không sửa quyết định đã lưu.
+A client may lose the response after a decision commits. The same idempotency key and identical payload must return the prior decision subject to current read permissions. The same key with a different verdict, revision, or evidence must return a conflict without altering the saved decision.
 
-Hai khóa khác nhau vẫn có thể nhắm cùng case revision. Vì vậy cần cả idempotency của request và ràng buộc nghiệp vụ ngăn quyết định cuối trùng. Chỉ một bản ghi trong bộ nhớ của một instance không đủ khi nhiều instance cùng xử lý hoặc sau khởi động lại.
+Two different keys can still target the same case revision. Thus both request idempotency and business constraints against duplicate terminal decisions are needed. An in-memory record on one instance is insufficient across multiple instances or restarts.
 
-Ghi quyết định, cập nhật cổng và outbox trong cùng transaction giúp không mất sự kiện thực thi sau commit. Consumer nhận trùng phải nhận ra command đã tồn tại hoặc đã xử lý. Việc đánh dấu message đã nhận không thay thế lưu kết quả command bền vững.
+Writing the decision, gate update, and outbox in the same transaction prevents losing execution events post-commit. Consumers receiving duplicates must recognize existing or processed commands. Marking a message as received does not replace durable command outcome persistence.
 
-### 8.2. Timeout không chứng minh chưa thực hiện
+### 8.2. Timeout does not prove non-execution
 
-Ví dụ, worker gửi lệnh hoàn tiền đến nhà cung cấp rồi timeout. Nếu nhà cung cấp thực tế đã xử lý, tạo một command mới có thể hoàn lần hai. Cần giữ định danh nghiệp vụ ổn định khi retry, dùng khả năng chống trùng của bên nhận nếu có và đối soát kết quả chưa rõ.
+For example, a worker sends a refund command to a provider and times out. If the provider actually processed it, creating a new command could refund twice. Keep business identifiers stable across retries, use receiver-side idempotency where supported, and reconcile indeterminate outcomes.
 
-Không giải phóng giữ chỗ chỉ vì một lời gọi mạng thất bại. Việc chuyển tiền đang giữ chỗ sang đã hoàn hoặc giải phóng sau thất bại dứt điểm phải nguyên tử và chỉ thực hiện một lần. Trạng thái `DECIDED` của case không thay thế trạng thái xử lý này.
+Never release a hold or reservation simply because a network call failed. Converting reserved funds to refunded or releasing after a confirmed failure must be atomic and happen once. A case's `DECIDED` state does not replace this processing state.
 
-Thông báo cho khách hàng cũng cần gắn với kết quả đúng: đã gửi xét duyệt, đã có quyết định và đã hoàn tất giao dịch là ba sự kiện khác nhau. Retry gửi thông báo không được chạy lại nghiệp vụ.
+Customer notifications must also match verified facts: queued for review, decision reached, and transaction completed are three distinct events. Retrying notifications must never re-run business logic.
 
-## 9. Ưu tiên, SLA và kiểm soát quá tải
+## 9. Priority, SLAs, and overload control
 
-### 9.1. Ưu tiên theo nhiều yếu tố có nguồn rõ ràng
+### 9.1. Multi-factor prioritization with clear provenance
 
-Có thể xét mức tác động, tính cấp bách, độ tuổi hồ sơ và yêu cầu chuyên môn. Không nên chỉ xếp theo risk score hoặc theo số tiền lớn nhất; cách đó có thể khiến hồ sơ cũ và giao dịch nhỏ bị bỏ đói.
+Consider potential impact, urgency, case age, and required expertise. Never rank solely by risk score or highest amount; doing so can starve older cases and smaller transactions.
 
-| Yếu tố | Cách dùng minh họa | Giới hạn cần giữ |
+| Factor | Illustrative usage | Boundary to maintain |
 | --- | --- | --- |
-| Mức tác động tiềm tàng | Đẩy các hành động có hậu quả lớn vào nhóm chuyên trách | Không biến giá trị giao dịch thành kết luận gian lận |
-| Thời gian còn được giữ | Cảnh báo và điều phối trước hạn | Không tự cho phép để giải phóng backlog |
-| Tuổi hồ sơ | Tăng ưu tiên có giới hạn hoặc dành năng lực xử lý | Không làm mất kiểm tra rủi ro và thẩm quyền |
-| Năng lực reviewer | Chuyển đến nhóm đủ khả năng | Không giao ngoài tenant hoặc phạm vi được phép |
-| Bằng chứng đã đủ | Tránh để hồ sơ sẵn sàng nằm chờ không cần thiết | Không khuyến khích chỉ chọn hồ sơ dễ và bỏ hồ sơ khó |
+| Potential impact | Route high-consequence actions to specialized teams | Never equate transaction value with fraud proof |
+| Remaining hold time | Alert and route before expiration | Never auto-allow just to clear backlog |
+| Case age | Bounded priority boost or dedicated capacity | Never drop risk or authority checks |
+| Reviewer capability | Assign to qualified groups | Never assign outside tenant or allowed scope |
+| Evidence readiness | Avoid leaving ready cases idle unnecessarily | Do not incentivize cherry-picking easy cases over hard ones |
 
-Priority và thời hạn do chính sách phía máy chủ quyết định. Khách hàng, nhân viên hỗ trợ hoặc reviewer không được tùy ý sửa mức ưu tiên để bỏ qua quy trình.
+Priority and deadlines are set by server policy. Customers, support staff, or reviewers must not arbitrarily edit priority to bypass workflows.
 
-### 9.2. Backlog là một điều kiện vận hành cần thiết kế
+### 9.2. Backlog is an operational condition to design for
 
-Giả sử có 30 case mới mỗi giờ, bốn reviewer, mỗi người trung bình hoàn tất năm case mỗi giờ. Năng lực trung bình là 20 case mỗi giờ; nếu các điều kiện đó giữ nguyên và chưa có nguồn giảm tải khác, backlog tăng khoảng 10 case mỗi giờ. Đây là phép tính năng lực đơn giản, không mô tả đầy đủ độ biến động hoặc độ khó khác nhau của case.
+Suppose 30 new cases arrive per hour, with four reviewers each completing five cases per hour on average. Average capacity is 20 cases per hour; holding conditions constant without other relief, backlog grows by roughly 10 cases per hour. This is a simplified capacity calculation and does not capture variance or varying case difficulty.
 
-Tăng số lần retry không làm tăng năng lực reviewer; nó có thể còn tạo thêm nhiễu. Các biện pháp phù hợp hơn gồm điều phối sang nhóm đủ quyền, bổ sung năng lực, cải thiện chất lượng bằng chứng đầu vào và điều chỉnh chính sách tiếp nhận qua quy trình được phê duyệt.
+Increasing retry counts does not add reviewer capacity; it may add noise. Better measures include routing to qualified teams, adding staffing, improving input evidence quality, and adjusting intake policy via an approved process.
 
-Khi quá SLA, cần cảnh báo, chuyển cấp và áp dụng chính sách hết thời hạn giữ. Mọi chính sách tự động cho phép một nhóm rủi ro thấp phải là quyết định rủi ro rõ ràng, có điều kiện và được quản lý riêng; không được phát sinh ngầm từ việc hàng đợi đã đầy.
+When SLA is breached, alert, escalate, and apply hold-expiration policies. Any policy auto-allowing a low-risk segment must be an explicit, conditional, separately governed risk decision; never let it emerge implicitly from a full queue.
 
-Cũng cần giới hạn tài nguyên đang giữ: tồn kho, hạn mức hoặc số lượng intent chờ. Giới hạn phải có phạm vi và cách xử lý an toàn khi đạt ngưỡng. Không giữ tài nguyên vô hạn chỉ để duy trì hình ảnh rằng hàng đợi đang hoạt động bình thường.
+Also bound held resources: inventory, limits, or pending intent counts. Limits need clear scopes and safe handling when reached. Never hold resources unboundedly just to maintain the illusion that the queue is healthy.
 
-## 10. Màn hình reviewer phải hỗ trợ quyết định đúng
+## 10. Reviewer UI must support right decisions
 
-Một màn hình xét duyệt nên cho biết đối tượng và hành động đang bị giữ, tenant, revision, thời điểm snapshot, các tín hiệu chính, trạng thái hiện tại và thời gian còn lại. Reviewer cần phân biệt dữ liệu đã kiểm chứng với ghi chú hoặc phát biểu chưa xác minh.
+A review screen should display the held object and action, tenant, revision, snapshot timestamp, key signals, current state, and remaining time. Reviewers must be able to distinguish verified data from unverified notes or statements.
 
-Những chi tiết có ảnh hưởng trực tiếp đến an toàn quy trình gồm:
+Details directly affecting workflow safety include:
 
-- Hiển thị rõ số tiền, đồng tiền và điểm đến có liên quan trước khi quyết định.
-- Thông báo khi case thay đổi, lease mất hiệu lực hoặc người khác đã quyết định.
-- Phân biệt “yêu cầu bổ sung”, “chuyển cấp”, “cho phép” và “từ chối” bằng hành động có ý nghĩa rõ.
-- Chỉ hiện dữ liệu gốc khi thật sự cần và reviewer có quyền; ghi nhận việc truy cập nhạy cảm.
-- Yêu cầu xác nhận phù hợp với tác động, đặc biệt khi dùng phím tắt hoặc xử lý batch.
-- Hiển thị kết quả từ máy chủ sau khi lưu; không tự kết luận thành công chỉ vì đã bấm nút.
+- Clearly display amount, currency, and relevant destination before deciding.
+- Notify when the case changes, lease expires, or someone else already decided.
+- Distinguish "request more info", "escalate", "allow", and "reject" with unambiguous actions.
+- Reveal raw data only when genuinely necessary and authorized; audit sensitive accesses.
+- Require impact-appropriate confirmation, especially with keyboard shortcuts or batch actions.
+- Display the server response after saving; never assume success merely from clicking a button.
 
-Countdown phía client chỉ hỗ trợ nhận biết thời gian, không cấp hoặc thu hồi lease. Máy chủ vẫn kiểm tra tại lúc lưu. Một tab bị treo có thể hiển thị thông tin cũ; vì vậy nội dung request phải mang các revision và epoch cần đối chiếu.
+Client-side countdowns only assist time awareness; they do not grant or revoke leases. The server still checks upon save. A stalled tab can show stale data, so request payloads must carry revisions and epochs to verify.
 
-Ghi chú, tệp và liên kết do người dùng cung cấp là dữ liệu không đáng tin cậy. Xử lý an toàn khi hiển thị, giới hạn tải và tránh để nội dung hồ sơ trở thành nơi chạy mã hoặc đánh cắp phiên reviewer. Không bắt reviewer tải bí mật về máy để hoàn thành quy trình.
+User-submitted notes, files, and links are untrusted data. Render safely, limit uploads, and prevent case contents from executing code or hijacking reviewer sessions. Never require reviewers to download secrets to their machines to finish a workflow.
 
-Đối với quyết định ảnh hưởng khách hàng, thông báo cần theo chính sách sản phẩm và có đường bổ sung thông tin hoặc khiếu nại khi phù hợp. Không tiết lộ toàn bộ chi tiết tín hiệu và ngưỡng phát hiện trong phản hồi công khai; đồng thời không dùng thông báo mơ hồ để thay thế trạng thái nghiệp vụ chính xác ở phía hệ thống.
+For customer-impacting decisions, notifications must follow product policy and offer info-submission or appeal paths where appropriate. Never expose full signal details or detection thresholds in public responses; likewise, never use vague messages to replace precise internal business states.
 
-## 11. Đo hiệu quả mà không đánh đồng quyết định với sự thật
+## 11. Measuring effectiveness without equating decisions with truth
 
-### 11.1. Đo luồng xử lý
+### 11.1. Measuring workflow throughput
 
-Các chỉ số vận hành hữu ích gồm:
+Useful operational metrics include:
 
-| Chỉ số | Câu hỏi trả lời |
+| Metric | Question answered |
 | --- | --- |
-| Case mới, case hoàn tất trong khoảng thời gian | Năng lực có theo kịp nhu cầu không? |
-| Backlog theo tuổi, tenant, loại hành động | Hồ sơ đang tích tụ ở đâu? |
-| Thời gian từ tiếp nhận đến nhận việc | Case chờ reviewer bao lâu? |
-| Thời gian xử lý và thời gian chờ bổ sung | Nút thắt là đánh giá hay thiếu dữ liệu? |
-| Thời gian đến quyết định, như p50 và p95 | Phân bố trải nghiệm chờ có đuôi dài không? |
-| Số case quá SLA hoặc gần hết hạn giữ | Cần điều phối khẩn cấp ở đâu? |
-| Lease hết hạn, nhận lại, xung đột revision | Cơ chế phối hợp hoặc chất lượng công cụ có vấn đề không? |
-| Quyết định đã có nhưng command chưa hoàn tất | Vấn đề nằm ở xét duyệt hay thực thi? |
+| New cases, completed cases per period | Is capacity keeping up with demand? |
+| Backlog by age, tenant, action type | Where are cases accumulating? |
+| Time from intake to claim | How long do cases wait for a reviewer? |
+| Handling time and waiting-for-info time | Is the bottleneck evaluation or missing data? |
+| Time to decision, e.g., p50 and p95 | Does wait experience have a long tail? |
+| Cases past SLA or nearing hold expiration | Where is urgent routing needed? |
+| Lease expirations, re-claims, revision conflicts | Are coordination mechanisms or tooling failing? |
+| Decided cases with incomplete commands | Is the issue in review or execution? |
 
-Đổi reviewer hoặc chuyển cấp không nên làm mất tuổi thật của hồ sơ. Nên giữ mốc tiếp nhận ban đầu và lưu các khoảng chờ riêng. Nếu chỉ tính thời gian từ lần nhận việc gần nhất, dashboard có thể trông tốt trong khi khách đã chờ rất lâu.
+Reassigning reviewers or escalating must not erase a case's true age. Preserve original intake timestamps and store waiting periods separately. Measuring only from the latest claim can make dashboards look healthy while customers wait far too long.
 
-Không chỉ đánh giá reviewer bằng số case đóng. Chỉ tiêu đơn lẻ có thể khuyến khích chọn hồ sơ dễ, từ chối cho nhanh hoặc đóng hồ sơ để giảm backlog mà chưa giải quyết ý định nghiệp vụ.
+Never evaluate reviewers solely on closed-case counts. Single metrics incentivize picking easy cases, rejecting hastily, or closing cases to shrink backlog without resolving the business intent.
 
-### 11.2. Đo chất lượng quyết định
+### 11.2. Measuring decision quality
 
-Tỷ lệ `REJECT` của hàng đợi không phải tỷ lệ gian lận của toàn hệ thống. Case đã được chọn vào queue vốn không đại diện cho toàn bộ giao dịch. Quyết định của reviewer cũng chưa chắc là nhãn sự thật độc lập.
+A queue's `REJECT` rate is not the system-wide fraud rate. Queued cases are pre-selected and do not represent all transactions. Reviewer decisions are not independent ground-truth labels either.
 
-Muốn đánh giá chất lượng cần có định nghĩa và nguồn kết quả phù hợp, có thể đến muộn: điều tra sau đó, kết quả xác minh độc lập, khiếu nại được giải quyết hoặc các bằng chứng nghiệp vụ khác. Cần xác định khoảng thời gian quan sát và xử lý những trường hợp chưa có kết quả.
+Measuring quality requires clear definitions and suitable outcome sources, which may arrive late: subsequent investigations, independent verification results, resolved disputes, or other business evidence. Define observation windows and how unresolved cases are treated.
 
-Ví dụ, một quyết định bị đảo sau khi khách bổ sung thông tin không tự chứng minh reviewer ban đầu làm sai nếu chính sách khi đó yêu cầu chưa được cho phép. Ngược lại, không có khiếu nại cũng không chứng minh giao dịch bị từ chối là gian lận. Việc đánh giá phải xét thông tin có tại thời điểm quyết định.
+For instance, a decision overturned after a customer provides extra info does not prove the original reviewer erred if policy at that time forbade approval. Conversely, lack of complaints does not prove a rejected transaction was fraudulent. Evaluation must consider information available at decision time.
 
-Có thể theo dõi tỷ lệ quyết định được xem lại, mức nhất quán giữa reviewer và ảnh hưởng đến giao dịch hợp lệ theo dữ liệu đã xác minh. Nếu dùng kết quả review để huấn luyện hoặc điều chỉnh chính sách, cần tránh vòng lặp trong đó hệ thống chỉ học lại phán đoán chưa được kiểm chứng của chính mình.
+Track overturn rates, inter-reviewer consistency, and impact on legitimate transactions using verified data. If using review outcomes to train models or tune policies, avoid feedback loops where the system merely learns its own unverified guesses.
 
-## 12. Audit và khả năng khôi phục sau sự cố
+## 12. Audit and post-incident recovery
 
-### 12.1. Lưu đủ để tái dựng chuỗi quyết định
+### 12.1. Retaining enough to reconstruct the decision chain
 
-Một chuỗi audit cần liên kết được:
+An audit chain should link:
 
 ```text
 risk assessment
-  -> case và revision
-  -> các lần nhận, gia hạn, trả lại hoặc chuyển cấp
-  -> bằng chứng được sử dụng
-  -> proposal và phê duyệt độc lập nếu có
-  -> quyết định cuối
-  -> command thực thi
-  -> kết quả nghiệp vụ thực tế
+  -> case and revision
+  -> claims, renewals, releases, or escalations
+  -> evidence used
+  -> proposals and independent approvals if any
+  -> terminal decision
+  -> execution command
+  -> actual business outcome
 ```
 
-Các trường quan trọng gồm actor thật, tenant, case ID, intent ID và revision, claim epoch, verdict, reason code, evidence references, policy version, thời gian và correlation ID. Lưu cả lần bị từ chối quan trọng như sai tenant, dùng lease cũ hoặc cố tự phê duyệt.
+Key fields include real actor, tenant, case ID, intent ID and revision, claim epoch, verdict, reason code, evidence references, policy version, timestamps, and correlation ID. Also record critical rejections such as wrong tenant, stale lease, or self-approval attempts.
 
-Không ghi session token, mã xác thực, dữ liệu thanh toán bí mật hoặc nội dung khách hàng không cần thiết. Tham chiếu session trong audit nên không chứa bí mật có thể dùng để đăng nhập. Người có quyền xử lý case không được sửa hoặc xóa dấu vết quyết định của mình.
+Never log session tokens, verification codes, secret payment credentials, or unnecessary customer content. Session references in audits should contain no secrets usable for login. Staff authorized to handle cases must not be allowed to alter or delete their own decision trails.
 
-Audit cho thay đổi đã commit cần được ghi bền vững cùng transaction hoặc qua outbox bền vững. Các lần từ chối phát sinh khi transaction bị rollback cần đường ghi thích hợp để không biến mất theo rollback. Việc phát log đến hệ thống ngoài bị chậm không được khiến hệ thống tạo một quyết định khác cho cùng revision.
+Audits for committed changes should persist atomically with the transaction or via a durable outbox. Rejections from rolled-back transactions need a dedicated write path so they are not lost on rollback. Slowness in external log shipping must not cause the system to emit a second decision for the same revision.
 
-### 12.2. Khôi phục mà không phá bất biến
+### 12.2. Recovering without breaking invariants
 
-Sau khi worker hoặc ứng dụng khởi động lại, cần tìm được những trạng thái cần tiếp tục: case còn lease đã hết, quyết định chưa phát command, command chưa có kết quả rõ và hold gần quá hạn. Các tác vụ khôi phục phải idempotent và đi qua cùng điều kiện quyền kỹ thuật, state machine và ràng buộc nghiệp vụ liên quan.
+After worker or application restarts, identify states needing continuation: cases with expired leases, decisions without dispatched commands, commands with indeterminate outcomes, and holds nearing expiration. Recovery jobs must be idempotent and enforce the same authorization, state machine, and business constraints.
 
-Một script “cho qua tất cả case cũ” có thể làm giảm backlog nhưng phá cơ chế kiểm soát. Nếu cần thay đổi chính sách hàng loạt, phải chốt phạm vi, phê duyệt, phiên bản chính sách và audit từng tác động. Không sửa trực tiếp trạng thái cuối mà bỏ qua command, giữ chỗ hoặc dữ liệu dẫn xuất.
+A script to "auto-approve all old cases" may shrink backlog while breaking controls. Bulk policy changes require scoped targeting, approval, policy versioning, and per-item auditing. Never patch final states directly while skipping commands, reservations, or derived data.
 
-Trong quá trình điều tra sự cố, phân biệt hồ sơ chưa có quyết định với quyết định đã có nhưng chưa thực thi. Hai nhóm cần cách khôi phục khác nhau; chạy lại toàn bộ từ đầu có thể tạo hiệu ứng trùng.
+During incident investigations, separate undecided cases from decided-but-unexecuted cases. The two groups need different recovery paths; re-running everything from scratch can cause duplicate side effects.
 
-## 13. Kiểm thử tình huống tấn công logic
+## 13. Logic attack testing
 
-Kiểm thử nên khẳng định dữ liệu và tác dụng phụ, không chỉ mã HTTP. Một API trả lỗi nhưng vẫn tạo outbox event thực thi là lỗi bảo vệ nghiệp vụ.
+Tests should assert database state and side effects, not just HTTP status codes. An API returning an error while still emitting an execution outbox event is a business protection failure.
 
-| Tình huống | Cách thử | Kết quả cần bảo đảm |
+| Scenario | Test setup | Outcome to guarantee |
 | --- | --- | --- |
-| Truy cập chéo tenant | Reviewer A đọc hoặc nhận case của B | Không lộ dữ liệu hoặc tạo thay đổi trái phép |
-| Vượt thẩm quyền verdict | Reviewer chỉ có quyền đọc gửi `ALLOW` | Không ghi quyết định cuối |
-| Mass assignment | Thêm `tenantId`, `state`, `approvedBy` vào payload | Không đổi trường do máy chủ quản lý; nên từ chối input ngoài hợp đồng |
-| Hai người nhận cùng case | Cho hai request tranh một case READY | Chỉ một lease có hiệu lực được cấp |
-| Reviewer cũ quay lại | A dùng epoch cũ sau khi B đã nhận | Không lưu hoặc gia hạn bằng lượt nhận cũ |
-| Lease hết đúng ranh giới | Lưu tại `now == lease_expires_at` | Bị từ chối theo quy ước thời gian |
-| Gia hạn sau khi mất quyền | Thu hồi permission rồi gửi heartbeat | Không kéo dài quyền xử lý |
-| Bằng chứng mới xuất hiện | Tăng case revision trước khi lưu trang cũ | Quyết định cũ bị xung đột hoặc yêu cầu đánh giá lại |
-| Ý định thay đổi | Đổi số tiền hoặc nơi nhận sau xét duyệt | Không dùng quyết định cũ cho nội dung mới |
-| Tự phê duyệt | Người đề nghị đồng thời duyệt trong luồng hai người | Không đủ điều kiện tạo quyết định cuối |
-| Hai verdict cạnh tranh | Gửi ALLOW và REJECT cho cùng revision | Chỉ một quyết định cuối có hiệu lực |
-| Retry cùng khóa | Gửi lại cùng nội dung sau mất phản hồi | Trả về quyết định cũ, không tạo command thứ hai |
-| Cùng khóa, khác nội dung | Đổi verdict hoặc revision với khóa cũ | Báo xung đột và không sửa quyết định đã lưu |
-| Khác khóa, cùng ý định | Nhiều request lưu và thực thi cùng revision | Ràng buộc nghiệp vụ ngăn hiệu ứng trùng |
-| Sự kiện đầu vào trùng | Phát lại event hoặc hai event cùng ý định | Không nhân đôi case hoạt động trái mô hình |
-| Cổng review bị bỏ qua | Gọi trực tiếp API thực thi khi PENDING_REVIEW | Không thực hiện hành động đang bị giữ |
-| Quá SLA | Để hồ sơ vượt hạn xét duyệt | Cảnh báo hoặc chuyển cấp theo chính sách, không tự ALLOW |
-| Hết thời hạn giữ | Case còn chờ nhưng hold đã đến hạn | Áp dụng đúng chuyển tiếp, không giải phóng mù khi kết quả ngoài chưa rõ |
-| ALLOW nhưng sai bất biến | Duyệt hoàn vượt số tiền còn có thể hoàn | Dịch vụ nghiệp vụ vẫn chặn |
-| Worker nhận trùng | Phát lại outbox event đã xử lý | Không tạo hiệu ứng mới |
-| Timeout bên ngoài | Bên nhận đã xử lý nhưng phản hồi mất | Giữ định danh cũ và đối soát, không tự chạy lệnh mới |
-| Hủy cạnh tranh với quyết định | Hủy intent cùng lúc reviewer cho phép | Kết quả tuân theo mốc hiệu lực và state machine đã định nghĩa |
-| Lỗi giữa case và outbox | Gây lỗi trước commit | Không có quyết định hoặc cổng được cập nhật dở dang trong transaction cục bộ |
-| Khôi phục sau restart | Dừng worker giữa nhận và hoàn tất | Tiếp tục an toàn từ trạng thái bền vững |
-| Đọc kết quả khi mất quyền | Dùng khóa idempotency sau thu hồi quyền đọc | Không lộ phản hồi nhạy cảm đã lưu |
+| Cross-tenant access | Reviewer A reads or claims B's case | No data leaked or unauthorized mutation |
+| Verdict privilege escalation | Read-only reviewer submits `ALLOW` | No terminal decision recorded |
+| Mass assignment | Add `tenantId`, `state`, `approvedBy` to payload | Server-managed fields unchanged; reject extra-contract inputs |
+| Concurrent claim race | Two requests contend for one READY case | At most one valid lease granted |
+| Stale reviewer returns | A uses old epoch after B claimed | Cannot save or renew with old claim |
+| Lease expires at exact boundary | Save at `now == lease_expires_at` | Rejected per time-interval convention |
+| Renew after permission revoked | Revoke permission then send heartbeat | Does not extend handling rights |
+| New evidence arrives | Increment case revision before stale page saves | Old decision conflicts or requires re-evaluation |
+| Intent modified | Change amount or destination post-review | Old decision cannot apply to new content |
+| Self-approval | Proposer also approves in dual-control flow | Ineligible to produce terminal decision |
+| Competing verdicts | Send ALLOW and REJECT for same revision | At most one terminal decision takes effect |
+| Retry with same key | Resend identical payload after lost response | Returns old decision, creates no second command |
+| Same key, different payload | Change verdict or revision with old key | Reports conflict without altering saved decision |
+| Different keys, same intent | Multiple requests save and execute same revision | Business constraints prevent duplicate effects |
+| Duplicate input events | Replay event or send two events for same intent | Does not duplicate active cases contrary to model |
+| Review gate bypassed | Call execution API directly while PENDING_REVIEW | Does not execute held action |
+| SLA breached | Let case exceed review deadline | Alerts or escalates per policy, never auto-ALLOW |
+| Hold expired | Case still waiting when hold expires | Applies valid transition, never blindly releases while external state unknown |
+| ALLOW violating invariants | Approve refund exceeding remaining refundable amount | Business service still blocks |
+| Duplicate worker delivery | Replay processed outbox event | Produces no new effect |
+| External timeout | Receiver processed request but response lost | Preserves old ID and reconciles; never starts fresh command |
+| Cancel racing with decision | Cancel intent concurrently with reviewer allow | Outcome obeys defined validity point and state machine |
+| Failure between case and outbox | Inject failure before commit | No partial decision or gate update in local transaction |
+| Restart recovery | Stop worker between claim and completion | Resumes safely from durable state |
+| Read result after losing access | Use idempotency key after read permission revoked | Does not leak cached sensitive response |
 
-Dùng thời gian có thể điều khiển để kiểm tra lease, SLA, thời hạn giữ và thời hạn quyết định. Với cạnh tranh, chủ động tạo thời điểm chồng lấn bằng barrier hoặc công cụ đồng bộ của bộ kiểm thử. Hai request chạy tuần tự không chứng minh được tính nguyên tử.
+Use controllable clocks to test leases, SLAs, hold expirations, and decision validity windows. For concurrency, deliberately force overlapping execution using barriers or test synchronization primitives. Two sequential requests do not prove atomicity.
 
-Sau mỗi tình huống, kiểm tra case, quyết định, cổng nghiệp vụ, command, giữ chỗ, outbox, audit và số hiệu ứng tại dịch vụ giả lập. Các phép kiểm tra này giúp phát hiện lỗi mà thông báo trên giao diện không thể hiện được.
+After each scenario, inspect the case, decision, business gate, command, reservation, outbox, audit, and effect count at the mock external service. These checks uncover bugs that UI responses fail to reveal.
 
-## 14. Bài tập thiết kế
+## 14. Design exercise
 
-Một hệ thống nhiều tenant đưa các yêu cầu hoàn tiền có tín hiệu rủi ro vào hàng đợi xét duyệt. Reviewer có phạm vi tenant và hạn mức khác nhau. Một số trường hợp cần hai người; bằng chứng có thể đến muộn và nhà cung cấp thanh toán có thể timeout sau khi đã xử lý.
+A multi-tenant system routes refund requests with risk signals into a review queue. Reviewers have varying tenant scopes and authority limits. Some cases require dual control; evidence can arrive late, and the payment provider can time out after processing.
 
-Hãy thiết kế các đầu ra sau:
+Design the following deliverables:
 
-1. Danh sách bất biến cho review gate, số tiền hoàn, revision và chống trùng hiệu ứng.
-2. Mô hình tách risk assessment, case, evidence snapshot, decision và execution command.
-3. State machine phân biệt chờ xét duyệt, lease của reviewer, quyết định và kết quả thực thi.
-4. Ma trận quyền cho đọc, nhận case, xem dữ liệu gốc, cho phép, từ chối, chuyển cấp và gia hạn hold.
-5. Cơ chế nhận việc có lease và fencing token; cách từ chối reviewer dùng trang cũ.
-6. Transaction lưu quyết định, idempotency, ràng buộc duy nhất và outbox.
-7. Chính sách khi có tín hiệu mới, quá SLA, hết thời hạn giữ và kết quả thanh toán chưa rõ.
-8. Dashboard tối thiểu và ít nhất tám kiểm thử phủ lỗi scope, revision, cạnh tranh, retry và quá tải.
+1. List of invariants for the review gate, refund amount, revisions, and duplicate-effect prevention.
+2. Data model separating risk assessment, case, evidence snapshot, decision, and execution command.
+3. State machine distinguishing pending review, reviewer lease, decision, and execution result.
+4. Authorization matrix for read, claim, reveal raw evidence, allow, reject, escalate, and extend hold.
+5. Claiming mechanism with leases and fencing tokens; how to reject reviewers using stale pages.
+6. Decision persistence transaction, idempotency, unique constraints, and outbox.
+7. Policies for new signals, SLA breaches, hold expirations, and indeterminate payment outcomes.
+8. Minimal dashboard and at least eight tests covering scope, revision, race, retry, and overload failures.
 
-Thiết kế cần giải thích được vì sao một reviewer hợp lệ vẫn không thể duyệt ngoài phạm vi, dùng lease cũ, cho phép nội dung đã đổi hoặc tạo hai lần hoàn tiền. Đồng thời, mọi case phải có đường tiến triển hoặc kết thúc rõ ràng mà không biến áp lực vận hành thành quyền bỏ qua các bất biến nghiệp vụ.
+The design must explain why a valid reviewer still cannot approve out of scope, use an old lease, approve changed content, or trigger two refunds. At the same time, every case must have a clear path to progress or terminate without turning operational pressure into permission to bypass business invariants.

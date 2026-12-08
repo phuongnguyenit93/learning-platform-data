@@ -1,108 +1,108 @@
-# Tìm đường kính cây với giả thiết trọng số phù hợp
+# Finding Tree Diameter with Appropriate Weight Assumptions
 
-## 1. Đặt bài toán cho đúng trước khi chọn thuật toán
+## 1. Frame the Problem Properly Before Choosing an Algorithm
 
-**Đường kính cây (tree diameter)** là độ dài lớn nhất của đường đi giữa hai đỉnh trên một **cây vô hướng**. Cây có n đỉnh, n−1 cạnh, liên thông và không có chu trình; vì vậy giữa mọi cặp đỉnh u,v có **duy nhất một đường đi đơn**.
+**Tree diameter** is the maximum path length between two vertices in an **undirected tree**. A tree has n vertices, n−1 edges, is connected, and is acyclic; therefore between every pair of vertices u,v there is **a unique simple path**.
 
-Có ba loại đề thường gặp nhưng không được đánh đồng:
+Three problem variants appear frequently and must not be conflated:
 
-1. **Cây không trọng số:** độ dài là **số cạnh** trên đường đi; có thể xem tất cả cạnh có trọng số 1. Dùng **BFS/DFS hai lượt** để tìm đường kính trong O(n).
-2. **Cây có trọng số không âm:** độ dài bằng **tổng trọng số** trên đường đi, mọi w≥0. Dùng **hai lượt duyệt cây** (DFS hoặc BFS kiểu xây cha và cộng trọng số), tìm đỉnh có khoảng cách lớn nhất sau mỗi lượt; vẫn đúng trong O(n).
-3. **Cây có cạnh âm:** tổng đường đi có thể âm. Thuật toán **hai lần chọn đỉnh xa nhất không còn bảo đảm đúng**, mặc dù mỗi lần DFS vẫn tính tổng theo đường duy nhất chính xác. Có thể dùng **quy hoạch động trên cây (tree DP)** để tìm đường đi có tổng lớn nhất.
+1. **Unweighted tree:** path length is the **number of edges**; every edge can be treated as weight 1. Use **two-sweep BFS/DFS** to find the diameter in O(n).
+2. **Tree with nonnegative weights:** path length is the **sum of edge weights**, with all w≥0. Use **two tree traversals** (DFS or BFS-style parent-building with weight accumulation), taking a maximum-distance vertex after each sweep; this remains valid in O(n).
+3. **Tree with negative edges:** path sums can be negative. The **two-sweeps farthest-vertex algorithm is no longer guaranteed correct**, even though each DFS still computes unique-path sums accurately. Use **tree dynamic programming (tree DP)** to find the maximum-sum path.
 
-Cần xác định thêm: đường đi tối ưu có được **0 cạnh** hay phải nối **hai đỉnh khác nhau**? Khi có trọng số âm, hai quy ước có thể cho đáp án khác nhau.
+You must also clarify: can the optimal path have **0 edges**, or must it connect **two distinct vertices**? When negative weights exist, those two conventions can yield different answers.
 
-Bài học đi từ định nghĩa và giả thiết, chứng minh hai lượt khi w≥0, chỉ ra phản ví dụ khi w<0, rồi đưa chương trình Java 17 chạy độc lập cho **hai lượt không âm** và **tree DP trọng số có dấu**, kèm kiểm thử và truy vết.
+This lesson moves from definitions and assumptions to proving two sweeps for w≥0, showing a counterexample when w<0, and presenting a standalone Java 17 program implementing both **nonnegative two-sweeps** and **signed-weight tree DP**, complete with tests and path reconstruction.
 
-## 2. Định nghĩa, đơn vị đo và hai quy ước
+## 2. Definitions, Units, and Two Conventions
 
-Cho cây \(T=(V,E)\) có n≥1. Mỗi cạnh vô hướng e mang trọng số nguyên \(w(e)\). Vì chỉ có một đường đi đơn \(P(u,v)\), đặt:
+Given a tree \(T=(V,E)\) with n≥1, each undirected edge e carries an integer weight \(w(e)\). Because there is a unique simple path \(P(u,v)\), define:
 
 \[
 d(u,v)=\sum_{e\in P(u,v)} w(e).
 \]
 
-Cây không trọng số là trường hợp w(e)=1. Nếu mọi w≥0 thì d(u,v) không âm; nếu có w<0 thì d không nhất thiết là “khoảng cách” theo nghĩa metric, dù tổng trọng số vẫn xác định.
+An unweighted tree is the case w(e)=1. If all w≥0 then d(u,v) is nonnegative; if some w<0 then d is not necessarily a “distance” in the metric sense, though the weight sum is still well-defined.
 
-**Quy ước cho phép cùng đầu mút (đường 0 cạnh):**
+**Convention allowing identical endpoints (0-edge paths):**
 
 \[
 D_0=\max_{u,v\in V}d(u,v).
 \]
 
-Đường đi u→u có tổng 0, nên D_0≥0. Với n=1, D_0=0 và đường [0].
+Path u→u has sum 0, so D_0≥0. For n=1, D_0=0 with path `[0]`.
 
-**Quy ước bắt buộc hai đầu khác nhau (đường ít nhất một cạnh):**
+**Convention requiring distinct endpoints (at least one edge):**
 
 \[
 D_1=\max_{\substack{u,v\in V\\u\ne v}}d(u,v).
 \]
 
-Giá trị D_1 chỉ có nghĩa khi **n≥2**. Nó có thể **âm**: trên cây chỉ có cạnh 0--1 trọng số −5, D_1=−5, còn D_0=0.
+D_1 is defined only when **n≥2**. It can be **negative**: in a tree consisting only of edge `0--1` with weight −5, `D_1=−5`, whereas `D_0=0`.
 
-Khi n≥2 và mọi trọng số không âm, D_0 và D_1 có **cùng giá trị**. Chương trình hai lượt chọn **hai đầu khác nhau** nếu n≥2, kể cả khi tất cả trọng số đều 0. Nếu n=1, chương trình trả đường [0] với giá trị 0.
+When n≥2 and all weights are nonnegative, D_0 and D_1 have **the same value**. The two-sweep program chooses **two distinct endpoints** whenever n≥2, even if all weights are 0. When n=1, it returns path `[0]` with value 0.
 
-**Giả thiết cấu trúc:** Đầu vào phải thật sự là cây; một đồ thị có n−1 cạnh **chưa chắc** là cây nếu có chu trình trong một thành phần và đỉnh cô lập ở thành phần khác. Chương trình dùng DSU để kiểm tra cấu trúc và từ chối đồ thị không hợp lệ.
+**Structural assumption:** The input must genuinely be a tree; a graph with n−1 edges is **not guaranteed** to be a tree if one component has a cycle and another vertex is isolated. The program uses DSU to verify structure and reject invalid graphs.
 
-## 3. Điểm then chốt: tính khoảng cách khác chọn đường kính
+## 3. Key Insight: Computing Distances vs. Choosing Diameter
 
-Giả sử chọn một đỉnh gốc s. Do cây không có chu trình, đường từ s tới v là duy nhất. Khi đi DFS hoặc BFS và lưu cha, ta tính được:
+Suppose we pick a root vertex s. Because a tree has no cycles, the path from s to v is unique. Running DFS or BFS while recording parents computes:
 
 \[
 dist[s]=0,\qquad
 dist[v]=dist[parent[v]]+w(parent[v],v).
 \]
 
-Công thức này đúng trên cây **cho cả trọng số âm**, vì không cần tìm giữa nhiều đường khác nhau.
+This formula is valid on a tree **even with negative weights**, because there are never multiple competing paths to choose among.
 
-Nhưng quy tắc:
+However, the rule:
 
-> Lấy một đỉnh xa nhất a từ s, rồi lấy một đỉnh xa nhất b từ a thì a–b là đường kính
+> Pick a farthest vertex a from s, then pick a farthest vertex b from a, and a–b is the diameter
 
-**chỉ có bảo đảm tổng quát khi trọng số không âm**. Tính đúng của một lượt cộng trọng số **không kéo theo** tính đúng của phép chọn hai đầu mút khi có cạnh âm.
+**is only generally guaranteed when weights are nonnegative**. Correctness of one sweep's weight sums **does not imply** correctness of picking endpoints greedily when negative edges exist.
 
-Trong đồ thị tổng quát có chu trình, DFS trên một cây duyệt chỉ tính độ dài theo **các cạnh cây DFS**, không bảo đảm đó là khoảng cách ngắn nhất. Vì vậy không thể bê nguyên thuật toán đường kính cây sang đồ thị tổng quát.
+In a general graph with cycles, DFS over a spanning tree only sums lengths along **DFS tree edges**, which need not be shortest paths. Therefore you cannot port the tree diameter algorithm directly to general graphs.
 
-### Có cần Dijkstra trên cây có trọng số không âm?
+### Do We Need Dijkstra on a Tree with Nonnegative Weights?
 
-**Không.** Dijkstra dùng min-heap để chọn đường ngắn nhất trong đồ thị có thể có nhiều đường thay thế. Trên cây, mỗi cặp đỉnh chỉ có **một** đường đơn; cộng trọng số dọc đường cha–con trong O(n) đã cho chính xác d(s,v), không cần PriorityQueue.
+**No.** Dijkstra uses a min-heap to select shortest paths in graphs with potentially many alternative routes. In a tree, every pair of vertices has **only one** simple path; accumulating weights along parent–child edges in O(n) gives exact `d(s,v)` without a `PriorityQueue`.
 
-Với cây **không trọng số**, có thể dùng BFS và tăng mỗi cạnh thêm 1. Với cây có trọng số, dù dùng hàng đợi FIFO hay stack DFS để duyệt, **không được giả định đỉnh ra hàng đợi cuối cùng có tổng trọng số lớn nhất**; phải quét mọi dist sau khi duyệt.
+For an **unweighted** tree, BFS incrementing by 1 per edge works. For a weighted tree, regardless of whether a FIFO queue or DFS stack is used to traverse, **never assume the last vertex popped from the queue has the largest weight sum**; scan all `dist` values after traversal finishes.
 
-## 4. Hai lượt duyệt cho cây không trọng số
+## 4. Two Traversals for Unweighted Trees
 
-Nếu mỗi cạnh dài đúng 1, làm như sau:
+When every edge has length 1:
 
 ~~~text
 diameterUnweighted(tree):
     start = 0
-    first = BFS(tree, start)           // dist = số cạnh
-    a = một đỉnh xa nhất từ start
+    first = BFS(tree, start)           // dist = edge count
+    a = a farthest vertex from start
 
     second = BFS(tree, a)
-    b = một đỉnh xa nhất từ a
+    b = a farthest vertex from a
 
     return second.dist[b],
-           đường a -> b truy bằng second.parent
+           path a -> b reconstructed from second.parent
 ~~~
 
-Tại sao gọi là hai lượt? Vì lần đầu chỉ dùng để tìm **một đầu mút a**; lần hai tìm đầu còn lại b và xác định chiều dài. Không cần thử mọi cặp đỉnh.
+Why two sweeps? Because the first sweep only finds **one endpoint a**; the second sweep finds the opposite endpoint b and the length. No all-pairs search is needed.
 
-Ví dụ đường:
+Path example:
 
 ~~~text
 0 -- 1 -- 2 -- 3 -- 4 -- 5
 ~~~
 
-BFS từ 0 chọn a=5 (cách 5 cạnh). BFS từ 5 chọn b=0 (cách 5 cạnh). Đường kính theo **số cạnh** bằng 5.
+BFS from 0 picks `a=5` (5 edges away). BFS from 5 picks `b=0` (5 edges away). The diameter in **edge count** is 5.
 
-Nếu đề hỏi số **đỉnh** trên đường kính, trong đường này có **6 đỉnh**, nhưng độ dài theo quy ước số cạnh là 5. Khi in kết quả, phải ghi rõ đơn vị đo.
+If a problem asks for the number of **vertices** on the diameter, this path has **6 vertices**, whereas the edge-count length is 5. Always state the unit clearly when printing results.
 
-**Chú ý:** Hai lượt BFS để lấy đường kính **không đúng trên đồ thị tùy ý có chu trình**. Tính chất đỉnh xa nhất là đầu đường kính được dùng ở đây là định lý riêng của **cây**.
+**Caution:** Two-sweep BFS for diameter **fails on arbitrary graphs with cycles**. The farthest-vertex endpoint property used here is a theorem specific to **trees**.
 
-## 5. Hai lượt duyệt cho cây có trọng số không âm
+## 5. Two Traversals for Nonnegative-Weight Trees
 
-Khi trọng số cạnh không âm, chỉ thay phép cộng 1 bằng trọng số thật:
+When edge weights are nonnegative, simply replace adding 1 with the actual edge weight:
 
 ~~~text
 twoSweepsNonnegative(tree):
@@ -120,53 +120,53 @@ twoSweepsNonnegative(tree):
            path=reconstruct(second.parent, b)
 ~~~
 
-Hàm traverseUniqueTreePaths **không cần PriorityQueue**: mỗi đỉnh chỉ có một đường duy nhất từ gốc, nên một lượt DFS/stack đủ để tính tổng.
+`traverseUniqueTreePaths` **needs no `PriorityQueue`**: every vertex has a unique path from the source, so one DFS/stack traversal computes all sums.
 
-**Chính sách hòa của chương trình:**
-- Khi có nhiều ứng viên với cùng khoảng cách lớn nhất, chọn **ID nhỏ nhất**.
-- Khi n≥2, không chọn chính nguồn của lượt duyệt làm đỉnh xa nhất, để kết quả có **hai đầu khác nhau**.
-- Khi n=1, chỉ có đỉnh 0, cho phép from=to=0 với chiều dài 0.
-- Đầu mút trả về không bắt buộc duy nhất; **độ dài đường kính** vẫn đúng.
+**Tie-breaking policy of the program:**
+- When multiple candidates tie for maximum distance, choose the **smallest vertex ID**.
+- When n≥2, exclude the traversal's own source from being chosen as the farthest vertex so the result has **two distinct endpoints**.
+- When n=1, only vertex 0 exists, so `from=to=0` with length 0 is allowed.
+- Returned endpoints need not be unique; the **diameter length** is still exact.
 
-**Trọng số 0 được phép.** Ví dụ 0--(0)--1--(0)--2 có đường kính bằng 0. Chương trình chọn a=1 từ gốc 0, rồi b=0 từ a=1; đường [1,0] có tổng 0, hợp lệ theo quy ước hai đầu khác nhau.
+**Zero weights are allowed.** For example, `0--(0)--1--(0)--2` has diameter 0. The program picks `a=1` from source 0, then `b=0` from `a=1`; path `[1,0]` has sum 0, valid under the distinct-endpoints convention.
 
-### Tính đúng của mảng parent
+### Correctness of the `parent` Array
 
-Lượt thứ hai xuất phát từ a. Khi phát hiện v từ u qua cạnh (u,v), lưu parent[v]=u. Đi ngược parent từ b tới a rồi đảo danh sách thu được đường a→b, là đường đơn duy nhất trên cây. **Không dùng mảng parent của lượt đầu** để khôi phục đường a→b, vì mảng ấy được xây từ gốc s khác.
+The second sweep starts at a. When discovering v from u across edge `(u,v)`, it sets `parent[v]=u`. Walking backward along `parent` from b to a and reversing gives path `a→b`, the unique simple path in the tree. **Never use the first sweep's `parent` array** to reconstruct `a→b`, because that array was built from a different source s.
 
-## 6. Vì sao hai lượt đúng khi mọi trọng số không âm?
+## 6. Why Two Sweeps Are Correct When All Weights Are Nonnegative
 
-Định lý quen thuộc cho cây trọng số không âm:
+A standard theorem for nonnegative-weight trees:
 
-**Một đỉnh xa nhất a từ một đỉnh s bất kỳ luôn là đầu của ít nhất một đường kính; vì vậy một đỉnh b xa nhất từ a cho d(a,b)=D.**
+**A farthest vertex a from any starting vertex s is always an endpoint of at least one diameter; consequently, a farthest vertex b from a gives `d(a,b)=D`.**
 
-Có thể nhìn bằng cấu trúc đường đi của cây. Chọn một đường kính p–q. Đường từ s tới trục p–q chạm trục tại một vị trí duy nhất. Mọi nhánh rẽ khỏi trục có thể được so sánh với hai hướng về p hoặc q. Nếu nhánh đủ dài để tạo đường dài hơn đường p–q, p–q chưa phải đường kính, mâu thuẫn. Giả thiết **độ dài cạnh không âm** bảo đảm các đoạn đường không làm giảm tổng độ dài khi mở rộng theo các hướng cần so sánh. Từ tính chất này suy ra một đỉnh xa nhất từ s nằm ở đầu của một đường kính nào đó.
+This can be seen from tree path structure. Fix a diameter `p–q`. The path from s to the `p–q` spine meets the spine at a unique vertex. Any branch off the spine can be compared against the two directions toward p or q. If a branch were long enough to form a path longer than `p–q`, `p–q` would not be a diameter, a contradiction. The **nonnegative edge-length** assumption guarantees that extending along path segments never decreases total length during these comparisons. This implies a farthest vertex from s lies at an endpoint of some diameter.
 
-Vì a là đầu của đường kính, tồn tại q với d(a,q)=D. Lượt thứ hai chọn b xa nhất từ a nên:
+Because a is an endpoint of a diameter, there exists q with `d(a,q)=D`. The second sweep chooses b farthest from a, so:
 
 \[
 d(a,b)\ge d(a,q)=D.
 \]
 
-Mặt khác, D là cực đại của tất cả cặp đỉnh, nên d(a,b)≤D. Do đó:
+Conversely, D is the maximum over all pairs, so `d(a,b)≤D`. Therefore:
 
 \[
 \boxed{d(a,b)=D}.
 \]
 
-Đây là chứng minh hai lượt, **không phải** giả thiết rằng “DFS tìm sâu nhất thì tự động tối ưu” với mọi trọng số.
+This is the proof for two sweeps, **not** an assumption that “the deepest DFS vertex is automatically optimal” for arbitrary weights.
 
-### Trọng số 0 và nhiều đường kính
+### Zero Weights and Multiple Diameters
 
-Khi có cạnh 0, có thể có nhiều cặp đỉnh cho cùng tổng D. Định lý vẫn áp dụng vì trọng số **không âm**. Lựa chọn a,b cụ thể tùy đỉnh bắt đầu và cách phá hòa; chỉ cần kiểm tra đường trả có tổng D.
+When zero-weight edges exist, multiple pairs can achieve the same sum D. The theorem still applies because weights are **nonnegative**. The specific `(a,b)` chosen depends on the starting vertex and tie-breaking; simply verify the returned path has sum D.
 
-Nếu yêu cầu **liệt kê tất cả cặp đầu mút đường kính** hoặc chọn cặp theo tiêu chí từ điển toàn cục, thuật toán hai lượt với tie-break cục bộ chỉ trả **một** cặp; cần phương pháp bổ sung để đáp ứng yêu cầu mạnh hơn.
+If a problem asks to **list all diameter endpoint pairs** or pick the globally lexicographically smallest pair, two sweeps with local tie-breaking return only **one** pair; additional methods are needed for stronger selection rules.
 
-## 7. Ví dụ đầy đủ: cây 9 đỉnh với một cạnh trọng số 0
+## 7. Complete Example: 9-Vertex Tree with a Zero-Weight Edge
 
-Các cạnh vô hướng:
+Undirected edges:
 
-| Cạnh | Trọng số |
+| Edge | Weight |
 |---|---:|
 | 0--1 | 3 |
 | 1--2 | 2 |
@@ -177,47 +177,47 @@ Các cạnh vô hướng:
 | 5--7 | 0 |
 | 7--8 | 5 |
 
-Cây có 9 đỉnh, 8 cạnh, không có chu trình. Đường nối từ 0 qua 1,3,5,7 tới 8 có tổng:
+The tree has 9 vertices, 8 edges, and no cycles. The path from 0 through 1,3,5,7 to 8 sums to:
 
 \[
 3+4+6+0+5=\boxed{18}.
 \]
 
-### Lượt đầu từ 0
+### First Sweep from 0
 
-Mảng khoảng cách theo ID 0..8:
+Distance array by ID 0..8:
 
 ~~~text
 [0, 3, 5, 7, 8, 13, 15, 13, 18]
 ~~~
 
-Đỉnh xa nhất là **a=8**, với tổng 18.
+The farthest vertex is **a=8**, with sum 18.
 
-### Lượt thứ hai từ 8
+### Second Sweep from 8
 
-Mảng khoảng cách từ 8:
+Distance array from 8:
 
 ~~~text
 [18, 15, 17, 11, 12, 5, 7, 5, 0]
 ~~~
 
-Đỉnh xa nhất là **b=0**, với tổng 18.
+The farthest vertex is **b=0**, with sum 18.
 
-Đường đường kính trả về:
+Returned diameter path:
 
 ~~~text
 8 -> 7 -> 5 -> 3 -> 1 -> 0
 ~~~
 
-Đường này có **5 cạnh, 6 đỉnh, tổng trọng số 18**. Nếu đề chỉ đếm số cạnh thì kết quả tương ứng là 5, không phải 18.
+This path has **5 edges, 6 vertices, and total weight 18**. If a problem counts only edges, the answer is 5, not 18.
 
-Đường 2→1→3→5→7→8 có tổng 2+4+6+0+5=17; đường 0→1→3→5→6 có tổng 3+4+6+2=15. Chúng nhỏ hơn 18.
+Path `2→1→3→5→7→8` has sum `2+4+6+0+5=17`; path `0→1→3→5→6` has sum `3+4+6+2=15`. Both are smaller than 18.
 
-**Điểm dễ sai:** Đỉnh 7 và 5 có thể có cùng khoảng cách từ một số nguồn vì cạnh 5--7 có trọng số 0. Cần xem trọng số **0** là hợp lệ; không được dùng weight==0 để biểu thị “không có cạnh”.
+**Common pitfall:** Vertices 7 and 5 can have equal distance from some sources because edge `5--7` has weight 0. Treat weight **0** as valid; never use `weight==0` to mean “no edge.”
 
-## 8. Trọng số âm: phản ví dụ phá cả hai cách phá hòa
+## 8. Negative Weights: Counterexample Breaking Both Tie-Breakers
 
-Xét cây 5 đỉnh:
+Consider a 5-vertex tree:
 
 ~~~text
 1 --(-1)-- 0 --(-10)-- 2 --(5)-- 3
@@ -227,132 +227,132 @@ Xét cây 5 đỉnh:
                           4
 ~~~
 
-Đường từ 0 tới các đỉnh 0..4 có tổng:
+Paths from 0 to vertices 0..4 have sums:
 
 ~~~text
 [0, -1, -10, -5, -5]
 ~~~
 
-Nếu cho phép lấy chính nguồn làm đỉnh xa nhất, **0 là đỉnh xa nhất từ 0** (tổng 0); lặp hai lượt từ 0 chẳng tìm được đường tổng 10 ở nhánh khác.
+If we allow picking the source itself as farthest, **0 is the farthest vertex from 0** (sum 0); running two sweeps from 0 never finds the sum-10 path in the other branch.
 
-Ngay cả nếu **loại nguồn khỏi các ứng viên**, đỉnh xa nhất từ 0 là 1 ở tổng −1. Lượt từ 1 chọn 0 ở tổng −1; hai lượt trả đường **1→0 với tổng −1**.
+Even if we **exclude the source from candidates**, the farthest vertex from 0 is 1 at sum −1. A sweep from 1 picks 0 at sum −1; two sweeps return path **1→0 with sum −1**.
 
-Nhưng đường:
+Yet the path:
 
 ~~~text
 3 -> 2 -> 4
 ~~~
 
-có tổng **5+5=10**, lớn hơn −1. Đây mới là đường đi tổng lớn nhất giữa hai đỉnh khác nhau.
+has sum **5+5=10**, larger than −1. That is the true maximum-sum path between two distinct vertices.
 
-Vậy:
-- **DFS/BFS tính các tổng trên cây vẫn đúng**, cả khi có âm.
-- **Chọn đỉnh xa nhất hai lần không đúng** với trọng số âm.
-- Chỉ loại s khỏi argmax hoặc sửa thứ tự tie **không khôi phục bảo đảm**.
+Therefore:
+- **DFS/BFS still computes sums on a tree accurately**, even with negative weights.
+- **Picking the farthest vertex twice is wrong** when weights can be negative.
+- Merely excluding s from `argmax` or changing tie-breaking **does not restore the guarantee**.
 
-Khi bài cho phép âm, không dùng hai lượt như một chứng minh tối ưu. Dùng tree DP ở phần tiếp theo.
+When negative weights are allowed, do not use two sweeps as an optimality method. Use tree DP from the following sections.
 
-## 9. Trường hợp tất cả cạnh âm và đường đi rỗng
+## 9. All-Negative Edges and Empty Paths
 
-Cây hai đỉnh:
+Two-vertex tree:
 
 ~~~text
 0 --(-5)-- 1
 ~~~
 
-Nếu bắt buộc hai đầu khác nhau, đường duy nhất có tổng **−5**. Nếu cho phép đầu trùng nhau, đi từ 0 tới chính 0 có tổng **0**, lớn hơn −5.
+If distinct endpoints are required, the only path has sum **−5**. If identical endpoints are allowed, staying at 0 has sum **0**, larger than −5.
 
-Vì vậy:
-- **D_1=-5** nếu bắt buộc ít nhất một cạnh.
-- **D_0=0** nếu cho phép đường đi không cạnh.
+Hence:
+- **`D_1=-5`** when at least one edge is required.
+- **`D_0=0`** when zero-edge paths are allowed.
 
-Một thuật toán DP khởi tạo đáp án tốt nhất bằng **0** sẽ **sai cho quy ước D_1** khi toàn bộ cạnh đều âm. Phải dùng cờ đã có ứng viên hoặc cách biểu diễn −∞ riêng, không để trường hợp đường rỗng chiếm đáp án.
+A DP algorithm that initializes its best answer to **0** will be **wrong for `D_1`** when all edges are negative. Use a presence flag or explicit `−∞` representation so an empty path does not hijack the answer.
 
-Với cây **một đỉnh**, D_0=0 nhưng D_1 **không tồn tại**. Chương trình Java trả Optional.empty() cho signed DP trong trường hợp một đỉnh, thay vì bịa một đường có cạnh.
+For a **single-vertex** tree, `D_0=0` while `D_1` **does not exist**. The Java program returns `Optional.empty()` for signed DP on one vertex instead of fabricating an edge path.
 
-## 10. Tree DP tìm tổng lớn nhất khi trọng số có dấu
+## 10. Tree DP for Maximum Sum with Signed Weights
 
-Root cây tại 0; hướng các cạnh thành cha→con chỉ phục vụ tính toán, bản chất cây vẫn **vô hướng**. Duyệt tạo danh sách đỉnh và mảng cha, sau đó xử lý thứ tự **ngược của DFS** để bảo đảm mọi con được tính trước cha.
+Root the tree at 0; orienting edges parent→child is only for computation, while the tree remains **undirected**. Traverse to build the vertex order and parent array, then process in **reverse DFS order** so every child is computed before its parent.
 
-### 10.1. Trạng thái gain[u]
+### 10.1. State `gain[u]`
 
-Gọi **gain[u]** là tổng lớn nhất của một đường đi **bắt đầu tại u và đi xuống cây con**, **được phép kết thúc ngay tại u**. Nếu dừng tại u, đường có 0 cạnh và tổng 0:
+Let **`gain[u]`** be the maximum sum of a path **starting at u and going downward into u's subtree**, **allowed to stop immediately at u**. If it stops at u, the path has 0 edges and sum 0:
 
 \[
-\boxed{gain[u]=\max\left(0,\max_{v\text{ là con của }u}\bigl(w(u,v)+gain[v]\bigr)\right).}
+\boxed{gain[u]=\max\left(0,\max_{v\text{ is a child of }u}\bigl(w(u,v)+gain[v]\bigr)\right).}
 \]
 
-Ý nghĩa:
-- Nếu mọi nhánh đi xuống đều âm, gain[u]=0.
-- Nếu tồn tại một nhánh mang giá trị dương, chọn nhánh có tổng lớn nhất.
-- gain[u] chỉ là **tối ưu đường đi xuống từ u**, **không phải** đáp án đường kính của cả cây.
+Meaning:
+- If every downward branch is negative, `gain[u]=0`.
+- If at least one branch yields a positive total, pick the branch with the largest sum.
+- `gain[u]` is only the **best downward path starting at u**, **not** the diameter of the whole tree.
 
-Lưu **gainEnd[u]** là đầu mút cuối cùng của nhánh đem lại gain[u], để có thể truy vết đường tốt.
+Store **`gainEnd[u]`** as the final endpoint of the branch achieving `gain[u]`, enabling path reconstruction.
 
-### 10.2. Mỗi đường tối ưu xuất hiện tại LCA của hai đầu
+### 10.2. Every Optimal Path Appears at the LCA of Its Two Endpoints
 
-Bất kỳ đường đơn nối hai đỉnh x≠y đều có một **tổ tiên chung thấp nhất (LCA) u** theo gốc 0. Có hai dạng:
+Any simple path connecting two distinct vertices `x≠y` has a **Lowest Common Ancestor (LCA) u** under root 0. There are two cases:
 
-1. **Một nhánh:** một đầu chính là u, đầu kia ở một cây con của u. Đường đi từ u xuống con v đóng góp:
+1. **One branch:** one endpoint is u itself, and the other lies in one child subtree of u. The path from u through child v contributes:
 
 \[
 c(u,v)=w(u,v)+gain[v].
 \]
 
-2. **Hai nhánh:** hai đầu thuộc **hai cây con khác nhau** v1 và v2 của u. Đường đi giữa chúng qua u có tổng:
+2. **Two branches:** the two endpoints lie in **two distinct child subtrees** `v1` and `v2` of u. The path through u has sum:
 
 \[
 c(u,v_1)+c(u,v_2).
 \]
 
-Vì thế, ở mỗi u:
-- Xem **mỗi c(u,v)** là một ứng viên cho đường đi chứa **ít nhất một cạnh**.
-- Nếu có từ hai con, chọn **hai contribution lớn nhất từ hai con khác nhau** rồi xem tổng của chúng là một ứng viên.
-- Sau đó cập nhật gain[u] với max(0, contribution lớn nhất) để truyền lên cha.
+Therefore, at each u:
+- Consider **each `c(u,v)`** as a candidate path containing **at least one edge**.
+- If u has at least two children, take the **top two contributions from two distinct children** and consider their sum as a candidate.
+- Afterward, update `gain[u]` to `max(0, largest contribution)` to pass up to u's parent.
 
-Không được ghép hai nhánh thuộc **cùng một con**, vì khi đó hai nửa đường có thể chồng nhau, không còn một đường đơn. Không được bắt buộc cả hai contribution dương: đôi khi toàn bộ cây có giá trị âm, và **ứng viên một cạnh âm vẫn phải được ghi nhận**.
+Never combine two branches from the **same child**, as the two halves would overlap and fail to form a simple path. Never require both contributions to be positive: sometimes the entire tree is negative, and **a single negative-edge candidate must still be recorded**.
 
-### 10.3. Cách khôi phục đường đi của signed DP
+### 10.3. Reconstructing the Path in Signed DP
 
-Khi có một ứng viên tốt hơn, lưu **hai đầu mút** của đường. Không cần sao chép cả đường đi tại từng nút DP. Sau khi tìm được tổng lớn nhất, duyệt từ một đầu a trên cây một lần để tìm mảng parent rồi truy vết đường đơn đến đầu b.
+Whenever a better candidate is found, store its **two endpoints**. There is no need to copy whole path lists at every DP node. Once the maximum sum is found, run one traversal from one endpoint a to build a parent array and trace the simple path to b.
 
-Chương trình chuẩn hóa hai đầu (minID,maxID) để in ổn định. Tie-break trong DP chọn ứng viên đầu mút nhỏ hơn giữa những ứng viên đã được xét; nó **không được thiết kế để bảo đảm cặp từ điển nhỏ nhất trong toàn bộ mọi đường hòa có đoạn gain=0**. Nếu yêu cầu đầu mút theo quy tắc mạnh hơn, cần mở rộng trạng thái hòa và chứng minh riêng.
+The program normalizes the two endpoints `(minID,maxID)` for deterministic printing. Tie-breaking in DP chooses the smaller-endpoint candidate among evaluated candidates; it is **not designed to guarantee the globally lexicographically smallest pair across all tied paths containing `gain=0` segments**. If a stricter endpoint tie-breaker is needed, extend the tie-breaking state and prove it separately.
 
-### 10.4. Hai ví dụ signed DP
+### 10.4. Two Signed DP Examples
 
-**Ví dụ âm ở mục 8:** đỉnh 2 có hai nhánh xuống 3 và 4 cùng contribution +5. Tổng hai nhánh qua 2 là **10**, đường [3,2,4].
+**Negative example from Section 8:** vertex 2 has two downward branches to 3 and 4, each with contribution `+5`. Combining both branches through 2 gives **10**, path `[3,2,4]`.
 
-**Chuỗi trọng số [6,−2,6]:**
+**Weight chain `[6,−2,6]`:**
 
 ~~~text
 0 --(6)-- 1 --(-2)-- 2 --(6)-- 3
 ~~~
 
-Đường từ 0 tới 3 có tổng **6−2+6=10**; lớn hơn mỗi cạnh đơn +6. Vì vậy không được “loại hết cạnh âm” trước khi tìm đường có tổng lớn nhất. Một đường tối ưu **có thể chứa đoạn âm** nếu hai phần dương bù lại đủ.
+The path from 0 to 3 has sum **6−2+6=10**, larger than either `+6` edge alone. Therefore you must never “discard all negative edges” before searching for the maximum-sum path. An optimal path **can include negative segments** when the positive ends compensate enough.
 
-### 10.5. Đáp án theo quy ước có cho phép đường 0 cạnh
+### 10.5. Answer When Zero-Edge Paths Are Allowed
 
-Tree DP ở đây giải D_1 (hai đầu khác nhau). Khi n≥2 và muốn D_0, có thể lấy:
+Tree DP here solves `D_1` (two distinct endpoints). When n≥2 and `D_0` is desired, simply take:
 
 \[
 D_0=\max(0,D_1).
 \]
 
-Nếu D_1<0, đường rỗng tại một đỉnh bất kỳ cho tổng 0 và tối ưu theo D_0. Nếu n=1, D_0=0 còn D_1 không tồn tại.
+If `D_1<0`, the empty path at any single vertex gives sum 0 and is optimal for `D_0`. When n=1, `D_0=0` while `D_1` does not exist.
 
-## 11. Chương trình Java 17 hoàn chỉnh
+## 11. Complete Java 17 Program
 
-Chương trình sau có hai API riêng:
+The program exposes two separate APIs:
 
-**twoSweepsNonnegative(n,edges):** xác thực cây và **từ chối mọi cạnh âm**, sau đó duyệt hai lượt, chọn endpoint xa nhất và trả đường đi.
+**`twoSweepsNonnegative(n,edges)`:** validates the tree and **rejects any negative edge**, then runs two sweeps, chooses the farthest endpoints, and returns the path.
 
-**signedDistinctDiameter(n,edges):** xác thực cây nhưng **cho phép cạnh âm**, dùng tree DP và trả đường đi tổng lớn nhất có **ít nhất một cạnh** dưới dạng Optional<Diameter>.
+**`signedDistinctDiameter(n,edges)`:** validates the tree while **allowing negative edges**, runs tree DP, and returns the maximum-sum path with **at least one edge** as `Optional<Diameter>`.
 
-Mỗi dòng cạnh input có dạng {u,v,w}, lưu dưới dạng long[][] để hỗ trợ trọng số long. Đây là **cạnh vô hướng**, chỉ nhập mỗi cạnh **một lần**; code tự thêm hai chiều vào danh sách kề.
+Each input edge row has the form `{u,v,w}`, stored in `long[][]` to support `long` weights. Edges are **undirected** and listed **once** per edge; the code adds both directions to the adjacency list.
 
-Cả hai thuật toán dùng **stack tường minh**, tránh tràn ngăn xếp gọi hàm khi cây có dạng đường rất dài. Mọi tổng trọng số được tính bằng **Math.addExact**, để báo lỗi overflow thay vì âm thầm cho số sai.
+Both algorithms use an **explicit stack**, preventing call-stack overflow on very long path trees. All weight sums use **`Math.addExact`** to report overflow instead of silently returning wrapped numbers.
 
-Lưu tệp **TreeDiameterWeightAssumptionsDemo.java**:
+Save as **`TreeDiameterWeightAssumptionsDemo.java`**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -463,7 +463,7 @@ public final class TreeDiameterWeightAssumptionsDemo {
         return tree;
     }
 
-    // Tính tổng trọng số trên đường DUY NHẤT từ source.
+    // Compute weight sums along the UNIQUE path from source.
     private static Walk traverse(List<List<Edge>> tree, int source) {
         long[] distance = new long[tree.size()];
         int[] parent = new int[tree.size()];
@@ -528,7 +528,7 @@ public final class TreeDiameterWeightAssumptionsDemo {
                             buildPath(second.parent(), b));
     }
 
-    // Dựng đường a -> b, không cần cộng trọng số lần nữa.
+    // Build path a -> b without re-summing weights.
     private static List<Integer> pathBetween(
             List<List<Edge>> tree, int a, int b) {
         int[] parent = new int[tree.size()];
@@ -575,7 +575,7 @@ public final class TreeDiameterWeightAssumptionsDemo {
         }
     }
 
-    // Đường có ít nhất một cạnh; cho phép trọng số âm.
+    // Path with at least one edge; negative weights allowed.
     public static Optional<Diameter> signedDistinctDiameter(
             int n, long[][] edges) {
         List<List<Edge>> tree = buildTree(n, edges, false);
@@ -628,7 +628,7 @@ public final class TreeDiameterWeightAssumptionsDemo {
                         e.weight(), gain[v]);
                 int end = gain[v] > 0 ? gainEnd[v] : v;
 
-                // Một nhánh u -> con, luôn ít nhất một cạnh.
+                // Single branch u -> child, always at least one edge.
                 best.consider(contribution, u, end);
 
                 if (!hasFirst || contribution > first
@@ -647,13 +647,13 @@ public final class TreeDiameterWeightAssumptionsDemo {
                 }
             }
 
-            // Hai nhánh thuộc hai con DFS khác nhau.
+            // Two branches from two distinct DFS children.
             if (hasSecond) {
                 best.consider(Math.addExact(first, second),
                               firstEnd, secondEnd);
             }
 
-            // Gain được phép không đi cạnh nào, nên >= 0.
+            // Gain is allowed to take zero edges, so >= 0.
             if (hasFirst && first > 0) {
                 gain[u] = first;
                 gainEnd[u] = firstEnd;
@@ -741,14 +741,14 @@ public final class TreeDiameterWeightAssumptionsDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 TreeDiameterWeightAssumptionsDemo.java
 java TreeDiameterWeightAssumptionsDemo
 ~~~
 
-**Stdout mong đợi:**
+**Expected stdout:**
 
 ~~~text
 Weighted main: length=18, endpoints=(8,0), path=[8, 7, 5, 3, 1, 0]
@@ -763,205 +763,205 @@ Cycle rejected: true
 Disconnected rejected: true
 ~~~
 
-### 11.1. Tại sao dùng hai API thay vì một hàm “tự đoán”?
+### 11.1. Why Use Two APIs Instead of One “Guessing” Method?
 
-Nếu input có cạnh âm, phương pháp hai lượt **không còn bảo đảm**. Việc tự bỏ qua cạnh âm hoặc áp dụng hai lượt rồi trả kết quả như chính xác là sai. Hai API tách riêng hợp đồng:
-- twoSweepsNonnegative **từ chối** w<0, bảo đảm định lý áp dụng.
-- signedDistinctDiameter giải mục tiêu khác có quy ước cụ thể là hai đầu khác nhau, xử lý trọng số âm.
+When the input has negative edges, the two-sweep method **is no longer guaranteed**. Silently ignoring negative edges or running two sweeps and returning its result as optimal is wrong. Two APIs separate the contracts:
+- `twoSweepsNonnegative` **rejects** `w<0`, guaranteeing the theorem applies.
+- `signedDistinctDiameter` solves a different objective with the explicit convention of distinct endpoints, handling negative weights.
 
-Chương trình không phân loại âm/dương để lựa chọn thuật toán theo suy đoán; người gọi có thể chọn rõ bài toán và hợp đồng mình cần.
+The program does not inspect edge signs to guess which algorithm to run; callers explicitly select the problem and contract they need.
 
-### 11.2. Kiểm tra cây thật sự
+### 11.2. Validating a Genuine Tree
 
-buildTree yêu cầu n≥1 và **đúng n−1 cạnh**; sau đó DSU từ chối cạnh tạo chu trình, self-loop hoặc cạnh song song. Vì có n−1 cạnh và không chu trình, kết quả là liên thông, tức cây. Code vẫn kiểm tra components==1.
+`buildTree` requires `n≥1` and **exactly n−1 edges**; DSU then rejects any edge creating a cycle, self-loop, or parallel edge. Having n−1 edges and no cycles implies connectivity, hence a tree. The code still checks `components==1`.
 
-Trên cây vô hướng, input chỉ chứa **một hàng cho mỗi cạnh**. Hàm tự thêm hai cung vào adjacency. Nếu truyền cả (u,v,w) và (v,u,w) như hai dòng độc lập, code xem đó là cạnh song song/chu trình và báo lỗi.
+For an undirected tree, the input provides **one row per edge**. The method adds both directed arcs to the adjacency list. Passing both `(u,v,w)` and `(v,u,w)` as separate rows is treated as a parallel edge / cycle and rejected.
 
-Với n=0, không có đỉnh xuất phát hợp lệ theo API. Nếu đề cần “đường kính rừng trống”, phải quy định trường hợp đó riêng; không tự coi n=0 là cây thông thường.
+For `n=0`, there is no valid starting vertex under this API. If a problem needs “diameter of an empty forest,” define that case separately rather than treating `n=0` as a normal tree.
 
-### 11.3. Stack thay vì đệ quy
+### 11.3. Explicit Stack Instead of Recursion
 
-Hai lượt traverse và signed DP đều dùng ArrayDeque<Integer> làm **stack tường minh**. Chúng không phụ thuộc độ sâu ngăn xếp gọi hàm của JVM nên phù hợp hơn cho cây đường dài; bộ nhớ có thể vẫn là O(n) theo số đỉnh.
+Both `traverse` sweeps and signed DP use `ArrayDeque<Integer>` as an **explicit stack**. They do not depend on JVM call-stack depth and thus handle long path trees reliably; memory remains O(n) in vertex count.
 
-### 11.4. Trọng số âm và gain
+### 11.4. Negative Weights and `gain`
 
-gain[u] có thể dừng tại u với tổng 0. Nhưng biến Best được cập nhật bằng **mọi contribution của cạnh thật**, kể cả âm, nên signedDistinctDiameter trả đúng −5 cho cây chỉ có một cạnh −5. Nó không tự biến −5 thành 0.
+`gain[u]` may stop at u with sum 0. However, `Best` considers **every real edge contribution**, even negative ones, so `signedDistinctDiameter` accurately returns −5 for a tree with a single −5 edge instead of turning −5 into 0.
 
-### 11.5. Truy vết và giới hạn tie-break
+### 11.5. Path Reconstruction and Tie-Breaking Limitations
 
-Path của hai lượt lấy từ parent của **lượt thứ hai**. Signed DP lưu hai đầu mút tối ưu rồi đi trên cây một lần để lấy đường duy nhất. Cả hai đều trả đúng một đường tối ưu, không liệt kê tất cả đường hòa.
+Two-sweep path reconstruction reads `parent` from the **second sweep**. Signed DP stores the two optimal endpoints and traverses the tree once to extract the unique path. Both return one optimal path rather than enumerating all tied paths.
 
-Trong signed DP, tie-break theo ID nhỏ giữa các **ứng viên đã xét**, không phải lời hứa cặp đầu mút nhỏ nhất trong mọi cách đi qua các đoạn có contribution 0. Nếu đề yêu cầu thứ tự đầu mút từ điển tuyệt đối, phải thiết kế thêm dữ liệu đại diện các nhánh có tổng 0.
+In signed DP, tie-breaking prefers smaller vertex IDs among **evaluated candidates**, rather than guaranteeing the globally smallest endpoint pair over every way of traversing 0-contribution segments. If a strict lexicographical endpoint rule is required, extend the tie-breaking state with dedicated proofs.
 
-### 11.6. Tràn số
+### 11.6. Overflow
 
-Các tổng đường đi và contribution dùng Math.addExact; nếu vượt miền long, hàm ném ArithmeticException. Hợp đồng chương trình là các tổng cần xét đều biểu diễn được bằng long. Với dữ liệu có trọng số cực lớn, có thể dùng BigInteger hoặc thiết kế miền số phù hợp; tuyệt đối không dùng overflow làm kết quả “xa nhất” giả.
+Path sums and contributions use `Math.addExact`; if `long` overflows, `ArithmeticException` is thrown. The program's contract assumes all relevant sums fit in `long`. For huge weights, use `BigInteger` or design within appropriate numeric bounds; never let wrap-around produce a bogus “farthest” result.
 
-## 12. Chứng minh tính đúng của signed tree DP
+## 12. Proof of Correctness for Signed Tree DP
 
-Có hai phần cần chứng minh.
+There are two parts to prove.
 
-### 12.1. Bất biến gain[u]
+### 12.1. Invariant of `gain[u]`
 
-Sau khi đã xử lý các con của u, gain[u] là tổng lớn nhất của một đường đi bắt đầu ở u, đi xuống cây con u và **cho phép không đi cạnh nào**.
+After all children of u are processed, `gain[u]` is the maximum sum of a path starting at u, descending into u's subtree, and **allowed to traverse zero edges**.
 
-Chứng minh quy nạp:
-- Với lá, không có nhánh đi xuống, cách dừng ở u có tổng 0.
-- Với nút u, một đường đi xuống hoặc kết thúc ở u với tổng 0, hoặc đi qua đúng một cạnh (u,v) tới một con v rồi tiếp tục tối ưu trong cây con v. Theo giả thuyết quy nạp, phần tốt nhất sau cạnh đó là gain[v], nên lấy max của 0 và mọi w(u,v)+gain[v] chính xác.
+Proof by induction:
+- For a leaf, there are no downward branches; stopping at u has sum 0.
+- For an internal node u, a downward path either ends at u with sum 0, or crosses one edge `(u,v)` to a child v and continues optimally inside v's subtree. By the induction hypothesis, the best continuation after that edge is `gain[v]`, so taking the max of 0 and all `w(u,v)+gain[v]` is exact.
 
-### 12.2. Mọi đường hai đầu khác nhau được xét
+### 12.2. Every Path with Distinct Endpoints Is Considered
 
-Với đường đơn từ x tới y, lấy LCA u của x,y theo gốc. Nếu một đầu bằng u, đường là một nhánh từ u xuống con. Nếu hai đầu ở hai cây con khác nhau, đường gồm hai nhánh từ hai con **khác nhau** nối qua u.
+For any simple path from x to y, let u be the LCA of x,y under the root. If one endpoint equals u, the path is a single branch from u down to a child subtree. If the endpoints lie in two distinct child subtrees, the path consists of two branches from two **distinct** children joined at u.
 
-Mỗi nhánh tốt nhất được tính bằng contribution(u,v); nếu có hai nhánh, tổng hai contribution lớn nhất từ hai con khác nhau tối ưu cho các đường có LCA u. Vì ta xét mọi đỉnh u, lời giải lớn nhất toàn cục chắc chắn được xem là ứng viên.
+Each child branch's best total is `contribution(u,v)`; if there are two branches, the sum of the two largest contributions from distinct children optimizes all paths whose LCA is u. Since every vertex u is evaluated, the global maximum is guaranteed to be considered as a candidate.
 
-Code luôn xét đường **có ít nhất một cạnh**, do đó không chọn nhầm đường rỗng khi tất cả trọng số âm. Với n≥2, cây có ít nhất một cạnh, Best sẽ có ứng viên thật và trả tổng đúng.
+The code always considers paths **with at least one edge**, so it never picks an empty path when all weights are negative. For `n≥2`, the tree has at least one edge, so `Best` receives a real candidate and returns the exact maximum sum.
 
-**Kết luận:** tree DP O(n) trả được tổng trọng số lớn nhất trên đường đi giữa hai đỉnh khác nhau, không yêu cầu dấu trọng số.
+**Conclusion:** O(n) tree DP returns the maximum path weight sum between two distinct vertices regardless of edge-weight signs.
 
-## 13. Độ phức tạp và bộ nhớ
+## 13. Time and Space Complexity
 
-Với cây n đỉnh và n−1 cạnh:
-- Tạo danh sách kề: O(n).
-- DSU với path compression và union by size xác thực cây: O(nα(n)) thời gian khấu hao.
-- Một lượt DFS theo stack: O(n).
-- Hai lượt DFS và tìm argmax: O(n).
-- Tạo hậu thứ tự và duyệt ngược để tính gain: O(n).
-- Khôi phục đường cuối: O(n) trong trường hợp xấu nhất.
+For a tree with n vertices and n−1 edges:
+- Building adjacency lists: O(n).
+- DSU with path compression and union by size validating the tree: O(nα(n)) amortized time.
+- One stack-based DFS pass: O(n).
+- Two DFS sweeps and `argmax`: O(n).
+- Producing reverse traversal order and computing `gain`: O(n).
+- Reconstructing the final path: O(n) worst case.
 
-Vì vậy **cốt lõi hai lượt và signed DP đều O(n) thời gian, O(n) bộ nhớ** trên cây đã được xác thực. Nếu tính cả DSU ở bước kiểm tra đầu vào, có thể báo O(nα(n)) thời gian khấu hao.
+Thus **both the two-sweep core and signed DP take O(n) time and O(n) space** on a validated tree. Including DSU input validation gives O(nα(n)) amortized time.
 
-Các mảng distance, parent, order, gain và gainEnd cùng adjacency/stack dùng O(n) bộ nhớ. Không cần min-heap Dijkstra, không cần O(n²) để thử mọi cặp trong lời giải tối ưu.
+The `distance`, `parent`, `order`, `gain`, and `gainEnd` arrays plus adjacency lists and stack take O(n) memory. No Dijkstra min-heap and no O(n²) all-pairs search are needed for the optimal solution.
 
-Tuy nhiên, **oracle kiểm thử** bằng duyệt mọi nguồn trên cây nhỏ cần O(n²) thời gian: đó là cách kiểm tra độc lập, không phải độ phức tạp chương trình chính.
+However, a **testing oracle** running traversals from all sources on small trees takes O(n²) time: that is an independent verifier, not the complexity of the main algorithm.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-1. **Dùng hai lượt chọn xa nhất trên cây có trọng số âm** mà vẫn tuyên bố tối ưu.
-2. **Sửa giả thiết âm bằng cách chỉ loại nguồn khỏi argmax**; phản ví dụ 5 đỉnh vẫn sai.
-3. **Không phân biệt số cạnh với tổng trọng số**, ví dụ đường có 5 cạnh nhưng tổng 18.
-4. **Cứ thấy cây có trọng số thì dùng Dijkstra**, dù chỉ có một đường đơn và DFS O(n) đã đủ.
-5. **Dùng công thức dist[v]=dist[u]+1 khi đề đo tổng trọng số**, làm đổi bài toán.
-6. **Lấy đỉnh pop/dequeue cuối cùng làm xa nhất** trên cây trọng số không đồng nhất.
-7. **Dùng thuật toán đường kính cây cho đồ thị có chu trình** mà không xác thực cấu trúc.
-8. **Chỉ thấy n−1 cạnh thì cho là cây** mà không kiểm tra chu trình và liên thông.
-9. **Không lưu parent của lượt duyệt thứ hai**, dẫn đến không khôi phục được đường từ a tới b.
-10. **Nhầm parent của lượt đầu với lượt hai**, khiến path không tương ứng kết quả cuối.
-11. **Coi trọng số 0 là thiếu cạnh**, làm sai khoảng cách và cấu trúc.
-12. **Không mô tả tie-break**, sau đó unit test ép một bộ endpoint duy nhất dù nhiều nghiệm hòa.
-13. **Cho rằng mọi cặp endpoint tối ưu phải là hai đầu có ID lớn nhất/nhỏ nhất**, điều này không xuất phát từ định nghĩa đường kính.
-14. **Khởi tạo best của signed distinct bằng 0**, trả 0 sai khi tất cả cạnh âm.
-15. **Dùng max gain[u] làm đường kính**, trong khi gain chỉ là đường đi xuống có thể rỗng.
-16. **Không xét ứng viên đường một nhánh âm** ở signed DP, bỏ mất lời giải hợp lệ khi n≥2 toàn âm.
-17. **Ghép hai nhánh thuộc cùng một con DFS**, làm đường đi không đơn.
-18. **Không xét hai nhánh qua LCA**, bỏ mất đường đi dài nhất giữa hai cây con.
-19. **Tự xóa mọi cạnh âm** trước khi tìm đường tốt nhất; ví dụ 6,−2,6 vẫn có đường tổng 10.
-20. **Không tách n=1 theo hai quy ước**; signed distinct không có cặp đầu mút.
-21. **Không xác thực đầu vào có phải cây** khi gặp self-loop, cạnh song song và thành phần cô lập.
-22. **Dùng DFS đệ quy không kiểm soát độ sâu** trên một đường rất dài và bị StackOverflowError.
-23. **Dùng int cho tổng trọng số lớn**, dẫn đến overflow; dùng long và kiểm tra.
-24. **Không xác nhận các tổng không vượt long**, để phép cộng bọc vòng tạo “độ dài” giả.
-25. **Chỉ so độ dài mà không kiểm tra path là đường đơn đúng cạnh thật**, làm lỗi khôi phục không bị phát hiện.
-26. **Xem tập đầu mút thay đổi do tie là lỗi thuật toán**, dù tổng tối ưu vẫn đúng.
+1. **Using two-sweep farthest-vertex on trees with negative weights** and claiming optimality.
+2. **Trying to fix negative weights merely by excluding the source from `argmax`**; the 5-vertex counterexample still fails.
+3. **Confusing edge count with weight sum**, e.g., a 5-edge path with weight sum 18.
+4. **Reaching for Dijkstra whenever a tree has weights**, even though paths are unique and O(n) DFS suffices.
+5. **Using `dist[v]=dist[u]+1` when the problem measures total weight**, solving the wrong problem.
+6. **Assuming the last vertex popped/dequeued is farthest** on a tree with non-uniform weights.
+7. **Running tree diameter algorithms on cyclic graphs** without structural validation.
+8. **Assuming n−1 edges implies a tree** without checking acyclicity and connectivity.
+9. **Forgetting to save `parent` from the second sweep**, making `a→b` path reconstruction impossible.
+10. **Mixing `parent` from the first sweep with the second sweep**, producing a path inconsistent with the endpoints.
+11. **Treating weight 0 as a missing edge**, corrupting distances and structure.
+12. **Not specifying tie-breaking**, causing unit tests to demand one fixed endpoint pair despite multiple optimal diameters.
+13. **Assuming optimal endpoints must be the globally smallest/largest IDs**, which does not follow from diameter definitions.
+14. **Initializing `best` in signed distinct DP to 0**, wrongly returning 0 when all edges are negative.
+15. **Using `max gain[u]` as the diameter**, whereas `gain` is only a downward path that can be empty.
+16. **Failing to consider single-branch negative candidates** in signed DP, missing valid solutions on all-negative n≥2 trees.
+17. **Combining two branches from the same DFS child**, forming a non-simple path.
+18. **Failing to combine two branches through the LCA**, missing the longest path spanning two child subtrees.
+19. **Deleting all negative edges upfront** before searching for the best path; e.g., `[6,−2,6]` still has optimal path sum 10.
+20. **Not separating `n=1` across the two conventions**; signed distinct has no endpoint pair.
+21. **Not validating tree inputs** against self-loops, parallel edges, and isolated components.
+22. **Using unguarded recursive DFS** on a very long path tree and hitting `StackOverflowError`.
+23. **Using `int` for large weight sums**, causing overflow; use `long` with checks.
+24. **Not checking `long` overflow**, letting wrap-around produce fake “farthest” lengths.
+25. **Checking only length without verifying the returned path is a simple path of real edges**, letting reconstruction bugs slip through.
+26. **Treating tie-shifted endpoints as an algorithm bug**, even when the optimal total length is right.
 
-## 15. Cách kiểm thử có oracle độc lập
+## 15. Independent Oracle Testing
 
-Trên cây nhỏ, cách đơn giản nhất để kiểm tra độ dài tối ưu là **duyệt mọi cặp đỉnh**:
-1. Với mỗi nguồn s, duyệt cây một lần để tính tổng trọng số trên các đường đơn duy nhất từ s tới mọi v.
-2. Nếu yêu cầu hai đầu khác nhau, lấy max trên **u<v**. Nếu cho phép hai đầu trùng nhau, lấy max trên **u≤v**.
-3. So độ dài với kết quả **hai lượt** khi w≥0 hoặc **tree DP** khi trọng số có thể âm.
-4. Kiểm tra path trả về đi đúng cạnh thật, không lặp đỉnh, đầu/cuối khớp và tổng trọng số đúng length.
+On small trees, the simplest way to check optimal length is **trying all vertex pairs**:
+1. From each source s, traverse the tree once to compute sums on unique simple paths from s to all v.
+2. If distinct endpoints are required, take max over **`u<v`**. If identical endpoints are allowed, take max over **`u≤v`**.
+3. Compare the length against **two sweeps** when w≥0 or **tree DP** when weights can be negative.
+4. Verify the returned path uses real edges, repeats no vertices, matches endpoints, and sums to `length`.
 
-Oracle tốn O(n²) cho n nguồn, mỗi lần duyệt O(n), nhưng hoàn toàn phù hợp để kiểm tra n nhỏ và **không phụ thuộc cách chọn hai nhánh của DP**.
+The oracle takes O(n²) across n sources of O(n) traversals, which is plenty fast for small n and **independent of DP branch selection**.
 
-Bộ dữ liệu nên có:
-- Cây 9 đỉnh trọng số không âm với một cạnh 0, đường kính **18**.
-- Cây 3 đỉnh mọi trọng số 0, kết quả **0** với hai đầu khác nhau.
-- Một đỉnh, không cạnh: hai lượt=0, signed distinct=none.
-- Phản ví dụ trọng số −1,−10,+5,+5: signed distinct=**10**, hai lượt không dùng.
-- Hai đỉnh với một cạnh −5: signed distinct=**−5**.
-- Chuỗi [6,−2,6]: signed distinct=**10**.
-- Cây sao với các trọng số dương/âm xen kẽ.
-- Cây đường dài để kiểm tra bộ nhớ stack và hiệu năng.
-- Đồ thị có self-loop hoặc chu trình: bị từ chối.
-- Rừng nhiều thành phần hoặc thiếu cạnh: bị từ chối.
-- Tổng quá giới hạn long: phát hiện lỗi số học.
+Test datasets should include:
+- The 9-vertex nonnegative weighted tree with a 0 edge, diameter **18**.
+- A 3-vertex tree with all 0 weights, result **0** with distinct endpoints.
+- Single vertex, no edges: two-sweeps=0, signed distinct=none.
+- Counterexample with weights `−1,−10,+5,+5`: signed distinct=**10**, two-sweeps unused.
+- Two vertices with one edge `−5`: signed distinct=**−5**.
+- Chain `[6,−2,6]`: signed distinct=**10**.
+- Star tree with alternating positive/negative weights.
+- Long path tree to check stack memory and performance.
+- Graphs with self-loops or cycles: rejected.
+- Multi-component forests or missing edges: rejected.
+- Sums exceeding `long` bounds: arithmetic overflow detected.
 
-### Kiểm thử ngẫu nhiên trên cây nhỏ
+### Random Testing on Small Trees
 
-Sinh cây bằng cách cho mỗi đỉnh v>0 chọn một cha p trong [0,v), rồi:
-- Gán w ngẫu nhiên từ 0..k, kiểm tra hai lượt bằng oracle mọi cặp.
-- Gán w ngẫu nhiên từ −k..k, kiểm tra signed DP bằng oracle mọi cặp **u<v**.
+Generate random trees by picking a parent `p` in `[0,v)` for each `v>0`, then:
+- Assign random weights in `0..k`, checking two sweeps against the all-pairs oracle.
+- Assign random weights in `−k..k`, checking signed DP against the all-pairs `u<v` oracle.
 
-Nếu chỉ so đoạn đầu ra path, có thể kết luận nhầm lỗi vì nhiều cặp đạt cùng đường kính. Hãy so **length** trước, rồi kiểm tra tính hợp lệ của path riêng.
+Comparing only the returned path strings can falsely flag ties because multiple pairs achieve the diameter. Compare **length** first, then validate the path independently.
 
-### Bất biến về đường đi
+### Path Invariants
 
-Với Diameter(length,from,to,path):
-- Phần tử đầu của path bằng from, phần tử cuối bằng to.
-- Các đỉnh xuất hiện không lặp trên đường đơn.
-- Mọi cặp liên tiếp là một cạnh của input.
-- Tổng trọng số trên path bằng length.
-- Với hai lượt n≥2, from≠to.
-- Với signedDistinctDiameter thành công, path có **ít nhất hai đỉnh**.
-- Với n=1, twoSweepsNonnegative trả length=0/path=[0], signed distinct trả Optional.empty().
+For `Diameter(length,from,to,path)`:
+- First element of `path` equals `from`, last equals `to`.
+- No vertex repeats along the simple path.
+- Every consecutive pair is an input edge.
+- Sum of edge weights along `path` equals `length`.
+- For two sweeps with n≥2, `from≠to`.
+- When `signedDistinctDiameter` is present, `path` has **at least two vertices**.
+- When n=1, `twoSweepsNonnegative` returns `length=0/path=[0]`, while `signedDistinctDiameter` returns `Optional.empty()`.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Hai lượt tìm đường kính cây đúng dưới giả thiết trọng số nào?
+**Question 1.** Under what weight assumption is two-sweep tree diameter correct?
 
-**Đáp án:** Cây vô hướng hợp lệ, mọi cạnh có trọng số **không âm**. Trường hợp không trọng số là tất cả cạnh dài 1.
+**Answer:** A valid undirected tree with **nonnegative** edge weights. The unweighted case is all edges having length 1.
 
-**Câu 2.** Trên cây có trọng số, vì sao dùng DFS cũng tính được tổng tới mọi đỉnh?
+**Question 2.** On a weighted tree, why does DFS also compute sums to all vertices?
 
-**Đáp án:** Vì giữa hai đỉnh chỉ có **một đường đi đơn**, nên cộng trọng số theo cha–con đủ để tính tổng; không cần tìm giữa nhiều đường.
+**Answer:** Because between any two vertices there is **only one simple path**, so accumulating weights along parent–child edges gives the exact sum without choosing among multiple paths.
 
-**Câu 3.** Nếu đề hỏi số cạnh nhưng input có trọng số, phải làm gì?
+**Question 3.** If a problem asks for edge count while the input gives weights, what should you do?
 
-**Đáp án:** Bỏ trọng số khỏi đại lượng đo, xem mỗi cạnh dài 1. Không dùng tổng w khi đề đo **số cạnh**.
+**Answer:** Ignore weights in the distance metric and treat every edge as length 1. Never use weight sums when the problem measures **edge count**.
 
-**Câu 4.** Vì sao trọng số âm phá định lý đầu mút xa nhất?
+**Question 4.** Why do negative weights break the farthest-endpoint theorem?
 
-**Đáp án:** Một nhánh nối tới vùng có đường tốt có thể bị cạnh âm lớn làm xa nguồn trở thành gần theo tổng, khiến đỉnh xa nhất từ nguồn nằm nơi khác không phải đầu đường kính.
+**Answer:** A branch leading to a high-sum region can be separated from the source by a large negative edge, making its sum small or negative from the source and causing the farthest vertex from the source to lie elsewhere, not at a diameter endpoint.
 
-**Câu 5.** Với phản ví dụ 5 đỉnh, tổng đường 3→2→4 là bao nhiêu?
+**Question 5.** In the 5-vertex counterexample, what is the sum of path `3→2→4`?
 
-**Đáp án:** 5+5=**10**. Hai lượt từ 0 (loại nguồn khi chọn xa nhất) trả −1, nên sai.
+**Answer:** `5+5=10`. Two sweeps from 0 (excluding the source when picking farthest) return `−1`, which is wrong.
 
-**Câu 6.** Cây hai đỉnh với cạnh −5 có đáp án gì?
+**Question 6.** What is the answer for a two-vertex tree with edge weight −5?
 
-**Đáp án:** Với hai đầu khác nhau, −5. Nếu cho phép u=v và đường 0 cạnh, 0.
+**Answer:** With distinct endpoints, `−5`. If `u=v` (0-edge path) is allowed, `0`.
 
-**Câu 7.** Trạng thái gain[u] của signed DP là gì?
+**Question 7.** What is the `gain[u]` state in signed DP?
 
-**Đáp án:** Tổng lớn nhất của một đường đi từ u xuống cây con, được phép dừng tại u: max(0,max_child(w+gain[child])).
+**Answer:** The maximum sum of a path starting at u and going downward into its subtree, allowed to stop at u: `max(0,max_child(w+gain[child]))`.
 
-**Câu 8.** Vì sao gain[u] không thay thế trực tiếp đáp án signed distinct?
+**Question 8.** Why can't `gain[u]` directly replace the signed distinct answer?
 
-**Đáp án:** Gain có thể là đường 0 cạnh/tổng 0, còn đề distinct yêu cầu một cạnh thật và có thể có đáp án âm.
+**Answer:** `gain` can be a 0-edge / sum-0 path, whereas the distinct-endpoint problem requires at least one real edge and can have a negative answer.
 
-**Câu 9.** Một đường tốt qua u có thể dùng bao nhiêu cây con trực tiếp?
+**Question 9.** How many direct child subtrees can an optimal path through u use?
 
-**Đáp án:** Tối đa **hai** cây con khác nhau; một đường đơn có hai nhánh đi qua LCA u, hoặc một nhánh khi một đầu là u.
+**Answer:** At most **two** distinct child subtrees; a simple path has two branches meeting at LCA u, or one branch when one endpoint is u.
 
-**Câu 10.** Trên cây trọng số không âm n=9 của ví dụ, kết quả là 5 hay 18?
+**Question 10.** In the n=9 nonnegative weighted example, is the answer 5 or 18?
 
-**Đáp án:** Nếu đo **số cạnh** trên đường 0–8 thì 5; nếu đo **tổng trọng số** thì 18.
+**Answer:** If measuring **edge count** on path `0–8`, it is 5; if measuring **total weight**, it is 18.
 
-**Câu 11.** Có thể kết luận đồ thị là cây chỉ vì m=n−1 không?
+**Question 11.** Can you conclude a graph is a tree just because `m=n−1`?
 
-**Đáp án:** Chưa. Cần kiểm tra không chu trình và liên thông. Một chu trình ở một phần và đỉnh cô lập ở phần khác vẫn có thể khiến tổng m=n−1.
+**Answer:** Not yet. You must check acyclicity and connectivity. A cycle in one part and an isolated vertex elsewhere can still give `m=n−1`.
 
-**Câu 12.** Độ phức tạp thuật toán hai lượt và signed DP?
+**Question 12.** What is the complexity of the two-sweep and signed DP algorithms?
 
-**Đáp án:** O(n) thời gian, O(n) bộ nhớ trên cây đã có adjacency. Bước xác thực DSU thêm O(nα(n)) khấu hao nếu tính cả kiểm tra.
+**Answer:** O(n) time and O(n) space once the tree adjacency list is built. DSU input validation adds O(nα(n)) amortized time if included.
 
-**Câu 13.** Cạnh trọng số 0 có hợp lệ với hai lượt không?
+**Question 13.** Are zero-weight edges valid for two sweeps?
 
-**Đáp án:** Có. Điều kiện là **w≥0**, không phải w>0. Khi mọi w=0, đường kính có độ dài 0.
+**Answer:** Yes. The condition is **`w≥0`**, not `w>0`. When all `w=0`, the diameter has length 0.
 
-**Câu 14.** Đường đi tối ưu signed có thể chứa cạnh âm không?
+**Question 14.** Can an optimal signed path contain negative edges?
 
-**Đáp án:** Có. Chuỗi 6,−2,6 có đường nối hai đầu tổng 10 lớn hơn một cạnh +6, nên đoạn âm vẫn thuộc đường tối ưu.
+**Answer:** Yes. Chain `6,−2,6` has an end-to-end path of sum 10, beating a single `+6` edge, so the negative segment belongs to the optimal path.
 
-**Ghi nhớ:** Trên **cây không trọng số hoặc cây có trọng số không âm**, đường kính tìm được bằng **hai lượt duyệt O(n)** và truy vết qua parent lượt hai. Với **cạnh âm**, tổng trên đường cây vẫn tính đúng, nhưng chọn xa nhất hai lần không còn chứng minh được tối ưu. Khi cần đường đi có tổng lớn nhất giữa hai đỉnh khác nhau, dùng **tree DP với gain[u] và tối đa hai nhánh khác nhau**, không quên quy ước đường đi 0 cạnh và kiểm tra đầu vào thật sự là cây.
+**Summary:** On **unweighted or nonnegative-weight trees**, diameter is found by **two O(n) traversals** with path reconstruction from the second sweep's `parent`. With **negative edges**, tree path sums are still computed accurately, but picking farthest endpoints twice no longer guarantees optimality. To find the maximum-sum path between two distinct vertices, use **tree DP with `gain[u]` and at most two distinct branches**, keeping the 0-edge convention clear and verifying the input is truly a tree.

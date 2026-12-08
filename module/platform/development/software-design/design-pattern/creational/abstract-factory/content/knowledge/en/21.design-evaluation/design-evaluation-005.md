@@ -1,44 +1,44 @@
-# Đánh giá chất lượng mã Java, kiểm thử và xử lý lỗi trong bài thực hành
+# Evaluating Java Code Quality, Testing, and Error Handling in Practice Exercises
 
-## 1. Mục tiêu của bước đánh giá
+## 1. Objective of the Evaluation Step
 
-Trong bài thực hành **Abstract Factory**, việc chạy được chương trình chưa đủ để kết luận thiết kế tốt. Một lời giải có thể tạo đúng nút bấm và ô chọn nhưng vẫn để mã khách (`client`) tự kiểm tra tên biến thể, gọi `new` cho các lớp cụ thể hoặc bỏ qua lỗi cấu hình. Khi yêu cầu thay đổi, các hạn chế này mới bộc lộ.
+In an **Abstract Factory** practice exercise, having a program that runs is not enough to conclude the design is good. A solution can create the right buttons and checkboxes while still letting client (`client`) code inspect variant names, call `new` on concrete classes, or ignore configuration errors. When requirements change, those limitations show up.
 
-Bài học thuộc chương **Đánh giá thiết kế** hướng dẫn cách xem xét một lời giải Java theo ba góc độ liên kết với nhau:
+This lesson in the **Design Evaluation** chapter guides you through reviewing a Java solution from three interconnected angles:
 
-1. **Chất lượng thiết kế và mã Java:** các vai trò của Abstract Factory có rõ ràng, quan hệ phụ thuộc có đúng chiều, họ sản phẩm có được giữ nhất quán không?
-2. **Chất lượng kiểm thử:** bài kiểm thử có chứng minh được hành vi chung của client với nhiều factory, phát hiện lỗi trộn họ và bao phủ các trường hợp thất bại không?
-3. **Hợp đồng xử lý lỗi:** tham số sai, trạng thái nghiệp vụ không hợp lệ, sản phẩm thiếu hoặc lỗi hạ tầng có được phát hiện và thông báo đúng lúc không?
+1. **Java design and code quality:** are the Abstract Factory roles clear, do dependencies point in the right direction, and is the product family kept consistent?
+2. **Test quality:** do tests prove common client behavior across multiple factories, catch family-mixing bugs, and cover failure cases?
+3. **Error-handling contract:** are invalid arguments, invalid business states, missing products, or infrastructure failures detected and reported at the right time?
 
-Mục tiêu cuối cùng là biết **chỉ ra bằng chứng cụ thể trong mã** để kết luận một thiết kế đáng tin cậy hoặc cần cải thiện, thay vì chỉ kiểm tra xem có các lớp mang tên `AbstractFactory` và `ConcreteFactory` hay không.
+The ultimate goal is knowing how to **point to concrete evidence in code** to conclude whether a design is trustworthy or needs improvement, rather than merely checking for classes named `AbstractFactory` and `ConcreteFactory`.
 
-### Bài toán mẫu
+### Sample Problem
 
-Ứng dụng có hai họ giao diện:
+An application has two UI families:
 
-- **Light:** `LightButton` và `LightCheckbox`.
-- **Dark:** `DarkButton` và `DarkCheckbox`.
+- **Light:** `LightButton` and `LightCheckbox`.
+- **Dark:** `DarkButton` and `DarkCheckbox`.
 
-Lớp `CheckoutScreen` sử dụng một nút xác nhận và một ô đồng ý điều khoản. Quy tắc nghiệp vụ: chỉ cho phép xác nhận khi người dùng đã đồng ý. Một lần chạy dùng **một họ sản phẩm**; thêm họ giao diện mới không được buộc sửa quy tắc nghiệp vụ trong `CheckoutScreen`.
+The `CheckoutScreen` class uses a confirmation button and a terms-agreement checkbox. Business rule: confirmation is allowed only when the user has agreed. Each run uses **one product family**; adding a new UI family must not require editing the business rule inside `CheckoutScreen`.
 
-Để đánh giá, hãy dựa trên các yêu cầu quan sát được:
+To evaluate, rely on observable requirements:
 
-| Yêu cầu | Bằng chứng cần tìm |
+| Requirement | Evidence to Look For |
 | --- | --- |
-| Client không biết lớp sản phẩm cụ thể | `CheckoutScreen` chỉ dùng `Button`, `Checkbox` và `UiFactory` |
-| Mọi sản phẩm cùng biến thể | `LightFactory` tạo cả hai sản phẩm Light; `DarkFactory` tạo cả hai sản phẩm Dark |
-| Cấu hình không hợp lệ bị từ chối | `theme=drak` gây lỗi rõ ràng, không tự chuyển sang Light |
-| Quy tắc đồng ý không phụ thuộc giao diện | Cùng một kiểm thử chạy với cả hai factory |
-| Lỗi không bị che giấu | Không trả về `null` cho sản phẩm bắt buộc, không nuốt ngoại lệ |
-| Bổ sung biến thể ít ảnh hưởng client | Thêm factory và sản phẩm mới mà không sửa `CheckoutScreen` |
+| Client does not know concrete product classes | `CheckoutScreen` uses only `Button`, `Checkbox`, and `UiFactory` |
+| All products belong to the same variant | `LightFactory` creates both Light products; `DarkFactory` creates both Dark products |
+| Invalid configuration is rejected | `theme=drak` triggers a clear error, does not silently fall back to Light |
+| Agreement rule is UI-independent | The same test runs against both factories |
+| Errors are not hidden | No `null` returned for required products, no swallowed exceptions |
+| Adding variants minimally affects client | Add new factory and products without modifying `CheckoutScreen` |
 
-## 2. Đọc mã theo các vai trò của Abstract Factory
+## 2. Reading Code by Abstract Factory Roles
 
-Trước khi chấm chất lượng, hãy nhận diện các thành phần và chiều phụ thuộc.
+Before scoring quality, identify the components and dependency directions.
 
 ```mermaid
 flowchart TD
-    START["Điểm khởi tạo ứng dụng"] --> PICK["Chọn LightFactory hoặc DarkFactory"]
+    START["Application entry point"] --> PICK["Select LightFactory or DarkFactory"]
     PICK --> CLIENT["CheckoutScreen"]
     CLIENT --> AF["UiFactory (interface)"]
     AF --> BUTTON["Button (interface)"]
@@ -49,17 +49,17 @@ flowchart TD
     DARK --> DP["DarkButton + DarkCheckbox"]
 ```
 
-Đọc từ client ra ngoài:
+Reading outward from the client:
 
-- `CheckoutScreen` có thể nhận một `UiFactory` qua constructor, sau đó yêu cầu tạo `Button` và `Checkbox`.
-- `UiFactory` mô tả **các loại sản phẩm cần tạo**, không đọc biến môi trường hay quyết định theme.
-- Mỗi concrete factory biết cách tạo **một họ sản phẩm hoàn chỉnh**.
-- Điểm khởi tạo ứng dụng (*composition root*) chuyển cấu hình thành một concrete factory và đưa nó cho client.
+- `CheckoutScreen` can receive a `UiFactory` through its constructor, then request creation of `Button` and `Checkbox`.
+- `UiFactory` describes **the product types to create**, without reading environment variables or deciding the theme.
+- Each concrete factory knows how to create **one complete product family**.
+- The application startup point (*composition root*) converts configuration into a concrete factory and hands it to the client.
 
-Một dấu hiệu cần sửa:
+A red flag that needs fixing:
 
 ```java
-// Phản ví dụ: client biết và tự chọn từng concrete product.
+// Counter-example: client knows and picks each concrete product itself.
 if ("dark".equals(theme)) {
     button = new DarkButton();
     checkbox = new DarkCheckbox();
@@ -69,50 +69,50 @@ if ("dark".equals(theme)) {
 }
 ```
 
-Đoạn này không sai chỉ vì có `if` hoặc `new`. Nó đáng lo **khi cùng quyết định chọn họ xuất hiện trong nhiều client**, vì việc thêm một biến thể sẽ lan sang nhiều lớp. Một `switch` tập trung tại điểm khởi tạo để chọn factory lại hoàn toàn hợp lý.
+This snippet is not wrong merely because it has `if` or `new`. It becomes concerning **when the same family-selection decision appears across multiple clients**, because adding a variant spreads changes across many classes. A centralized `switch` at the startup point to select the factory is completely reasonable.
 
-## 3. Tiêu chí đánh giá chất lượng mã Java
+## 3. Criteria for Evaluating Java Code Quality
 
-### 3.1. Tách vai trò và phụ thuộc vào abstraction
+### 3.1. Role Separation and Dependency on Abstractions
 
-Cần xác nhận:
+Verify that:
 
-- Concrete factory **implements** đúng interface factory.
-- Concrete product **implements** đúng interface sản phẩm.
-- Client chỉ gọi những phương thức trong interface, không ép kiểu xuống `LightButton` hay `DarkCheckbox`.
-- Constructor injection thể hiện rõ dependency, thay vì client tự đọc cấu hình toàn cục.
-- Mỗi factory tạo **đúng bộ sản phẩm** cần dùng; không tạo sản phẩm của nhà cung cấp/biến thể khác.
+- Concrete factories **implement** the right factory interface.
+- Concrete products **implement** the right product interface.
+- The client calls only methods declared in the interfaces, without downcasting to `LightButton` or `DarkCheckbox`.
+- Constructor injection makes dependencies explicit, instead of having the client read global configuration itself.
+- Each factory creates **the right set of products** needed; it does not create products from another provider/variant.
 
-Ví dụ, nếu `DarkFactory.createCheckbox()` trả `LightCheckbox`, chương trình có thể vẫn biên dịch và chạy, nhưng **bất biến cùng họ** đã bị phá vỡ. Đây là lỗi thiết kế cần phát hiện, kể cả khi hai checkbox cùng triển khai một interface.
+For example, if `DarkFactory.createCheckbox()` returns `LightCheckbox`, the program may still compile and run, yet the **same-family invariant** is broken. This is a design defect that must be caught, even when both checkboxes implement the same interface.
 
-### 3.2. Đặt trách nhiệm ở đúng nơi
+### 3.2. Placing Responsibilities in the Right Place
 
-| Thành phần | Nên làm | Nên tránh |
+| Component | Should Do | Should Avoid |
 | --- | --- | --- |
-| `Theme.parse` | Chuẩn hóa và xác thực lựa chọn `light`/`dark` | Tạo widget hoặc quyết định nghiệp vụ thanh toán |
-| `selectFactory` | Ánh xạ theme hợp lệ sang concrete factory | Lặp quyết định ở nhiều client |
-| `LightFactory` / `DarkFactory` | Tạo các sản phẩm thuộc cùng họ | Đọc CLI hoặc tự chọn họ khác |
-| `CheckoutScreen` | Dùng các sản phẩm và thực hiện quy tắc đồng ý | Biết tên concrete class, gọi SDK hoặc đọc biến môi trường |
-| `Button` / `Checkbox` | Công bố hành vi chung mà client cần | Tiết lộ quá nhiều chi tiết riêng của một biến thể |
+| `Theme.parse` | Normalize and validate `light`/`dark` choices | Creating widgets or deciding checkout business rules |
+| `selectFactory` | Map a valid theme to a concrete factory | Duplicating decisions across multiple clients |
+| `LightFactory` / `DarkFactory` | Create products belonging to the same family | Reading CLI args or choosing another family |
+| `CheckoutScreen` | Use products and enforce the agreement rule | Knowing concrete class names, calling SDKs, or reading env vars |
+| `Button` / `Checkbox` | Expose shared behavior needed by the client | Leaking too many variant-specific details |
 
-Hỏi thêm: một phương thức có đang làm cả **xác thực cấu hình, tạo đối tượng và xử lý nghiệp vụ** không? Nếu có, nên cân nhắc chia lại trách nhiệm.
+Also ask: is a single method doing **config validation, object creation, and business processing** at once? If so, consider splitting responsibilities.
 
-### 3.3. Đánh giá kiểu dữ liệu, khả năng đọc và tính bất biến
+### 3.3. Evaluating Data Types, Readability, and Immutability
 
-Với Java 17, một lời giải có thể tận dụng:
+With Java 17, a solution can take advantage of:
 
-- `enum Theme` để tránh truyền chuỗi tự do khắp hệ thống.
-- `switch expression` khi chọn factory để compiler nhắc bổ sung nhánh nếu enum tăng biến thể và không có `default` che trường hợp.
-- `private final` cho các dependency đã được inject, giúp tránh thay đổi ngoài ý muốn sau khởi tạo.
-- `Objects.requireNonNull` để phát hiện factory/sản phẩm bắt buộc bị thiếu ngay tại ranh giới constructor.
-- Tên phương thức nhất quán như `createButton()` và `createCheckbox()`, không lẫn với các thao tác nghiệp vụ.
-- Tránh tạo abstract interface chỉ để bọc một giá trị nếu nó không giúp thay thế hay kiểm thử.
+- `enum Theme` to avoid passing free-form strings throughout the system.
+- `switch expression` when selecting a factory so the compiler reminds you to add branches if the enum gains variants and no `default` masks missing cases.
+- `private final` for injected dependencies to prevent unintended reassignment after construction.
+- `Objects.requireNonNull` to catch missing required factories/products right at the constructor boundary.
+- Consistent method names such as `createButton()` and `createCheckbox()`, not mixed with business operations.
+- Avoiding abstract interfaces created solely to wrap a value if they do not aid substitutability or testing.
 
-Không nên đánh giá số lượng lớp càng nhiều là càng tốt. Một lời giải đáng tin cần **đủ abstraction để bảo vệ trục thay đổi**, đồng thời tránh lớp trung gian không có trách nhiệm rõ.
+Do not equate more classes with better design. A trustworthy solution needs **enough abstraction to protect the axis of change**, while avoiding intermediary layers without clear responsibility.
 
-## 4. Ví dụ Java 17 làm mốc đánh giá
+## 4. Java 17 Benchmark Example for Evaluation
 
-Lưu mã trong `FactoryReviewDemo.java`. Đây là ví dụ tự chứa để quan sát **thiết kế và hành vi**; các sản phẩm mô phỏng giao diện bằng chuỗi, không thực hiện thanh toán thật.
+Save the code in `FactoryReviewDemo.java`. This is a self-contained example for observing **design and behavior**; products simulate UI with strings and perform no real payment.
 
 ```java
 import java.util.Locale;
@@ -121,7 +121,7 @@ import java.util.Objects;
 public final class FactoryReviewDemo {
     private FactoryReviewDemo() {}
 
-    // Hai abstract products.
+    // Two abstract products.
     interface Button {
         String render();
         String click();
@@ -139,7 +139,7 @@ public final class FactoryReviewDemo {
         Checkbox createCheckbox();
     }
 
-    // Họ Light.
+    // Light family.
     static final class LightButton implements Button {
         @Override
         public String render() {
@@ -183,7 +183,7 @@ public final class FactoryReviewDemo {
         }
     }
 
-    // Họ Dark.
+    // Dark family.
     static final class DarkButton implements Button {
         @Override
         public String render() {
@@ -227,7 +227,7 @@ public final class FactoryReviewDemo {
         }
     }
 
-    // Client không tham chiếu tới LightButton hoặc DarkCheckbox.
+    // Client does not reference LightButton or DarkCheckbox.
     static final class CheckoutScreen {
         private final Button button;
         private final Checkbox terms;
@@ -279,7 +279,7 @@ public final class FactoryReviewDemo {
         }
     }
 
-    // Composition root chọn factory một lần.
+    // Composition root selects the factory once.
     static UiFactory selectFactory(Theme theme) {
         return switch (Objects.requireNonNull(theme, "theme")) {
             case LIGHT -> new LightFactory();
@@ -294,7 +294,7 @@ public final class FactoryReviewDemo {
             );
         }
 
-        // Mặc định chỉ áp dụng khi người chạy không cung cấp tham số.
+        // Default applies only when the caller provides no argument.
         Theme theme = args.length == 0
             ? Theme.LIGHT : Theme.parse(args[0]);
 
@@ -309,38 +309,38 @@ public final class FactoryReviewDemo {
 }
 ```
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 FactoryReviewDemo.java
 java FactoryReviewDemo dark
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 [Dark/Button] | [Dark/Checkbox]
 CONFIRM_REQUESTED
 ```
 
-Nếu gọi `java FactoryReviewDemo drak`, chương trình ném `IllegalArgumentException` với thông báo nêu biến thể không hỗ trợ, thay vì tự đổi về Light. Chương trình mẫu cố ý để ngoại lệ lan ra `main`, nhằm dễ thấy lỗi ở dòng lệnh; dịch vụ hoặc ứng dụng thật nên xử lý tại ranh giới vào phù hợp, ví dụ chuyển thành thông báo CLI hoặc mã lỗi API.
+If invoked with `java FactoryReviewDemo drak`, the program throws `IllegalArgumentException` with a message naming the unsupported variant, rather than silently defaulting to Light. The sample program intentionally lets the exception propagate to `main` so errors are easy to see on the command line; real services or applications should handle them at an appropriate input boundary, such as converting them into a CLI message or an API error code.
 
-### Quan sát code mẫu như một người review
+### Observing the Sample Code as a Reviewer
 
-**Điểm tốt:** client chỉ phụ thuộc ba interface; hai factory tạo đúng hai họ; dữ liệu điều khiển đã có `Theme`; giá trị cấu hình sai được từ chối; dependency quan trọng không thể là `null` khi client đã khởi tạo xong.
+**Good points:** client depends only on three interfaces; two factories create the right two families; control data has `Theme`; invalid config values are rejected; critical dependencies cannot be `null` once the client finishes constructing.
 
-**Giới hạn có chủ ý:** `render()` là chuỗi để giảng dạy, chưa phản ánh UI thật; `confirm()` chỉ trả sự kiện giả lập, chưa tích hợp thanh toán; chưa kiểm tra accessibility, thread safety hay vòng đời tài nguyên vì ví dụ không có yêu cầu tương ứng. Đừng tự suy ra lời giải đã sẵn sàng triển khai thực tế chỉ từ việc mã chạy thành công.
+**Intentional limitations:** `render()` returns strings for teaching purposes and does not reflect real UI; `confirm()` only returns a simulated event without payment integration; accessibility, thread safety, and resource lifecycles are not tested because the example has no corresponding requirements. Do not infer that a solution is production-ready merely from the code running successfully.
 
-## 5. Đánh giá kiểm thử: chứng minh hành vi và bất biến
+## 5. Evaluating Tests: Proving Behavior and Invariants
 
-Một bài thực hành nên có **bằng chứng chạy được** hoặc tối thiểu có test được thiết kế rõ, thay vì lời khẳng định “đã kiểm thử”. Với Abstract Factory, cần tách hai mục tiêu:
+A practice submission should have **runnable evidence** or at least clearly designed tests, rather than claiming "tested." With Abstract Factory, separate two goals:
 
-- **Hành vi chung của client:** thao tác xác nhận bị chặn khi chưa đồng ý, thành công sau khi đồng ý và bị chặn nếu bỏ chọn lại. Những yêu cầu này **không thay đổi** giữa Light và Dark.
-- **Tính nhất quán của họ sản phẩm:** nút và checkbox đều thuộc Light hoặc đều thuộc Dark. Các kỳ vọng này **khác theo factory**.
+- **Common client behavior:** confirmation is blocked when not agreed, succeeds after agreeing, and is blocked again if unchecked. These requirements **do not change** between Light and Dark.
+- **Product-family consistency:** both button and checkbox belong to Light or both belong to Dark. These expectations **vary by factory**.
 
-### 5.1. Một test tham số hóa dùng cho mọi factory
+### 5.1. One Parameterized Test Applied to Every Factory
 
-Ví dụ JUnit Jupiter 5 dưới đây giả định `FactoryReviewDemo.java` và `FactoryReviewDemoTest.java` nằm trong cùng package. Dự án cần dependency kiểm thử `junit-jupiter` và cơ chế chạy JUnit tương thích.
+The JUnit Jupiter 5 example below assumes `FactoryReviewDemo.java` and `FactoryReviewDemoTest.java` reside in the same package. The project requires the `junit-jupiter` test dependency and a compatible JUnit runner.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -409,15 +409,15 @@ class FactoryReviewDemoTest {
 }
 ```
 
-Với hai nguồn factory và hai phương thức, JUnit thực hiện **bốn lượt kiểm thử**. `Supplier<UiFactory>` tạo factory mới cho từng lượt, tránh chia sẻ trạng thái giữa các bài test. Test thứ nhất kiểm tra quy tắc nghiệp vụ; test thứ hai kiểm tra đặc tính quan sát được của họ sản phẩm.
+With two factory sources and two test methods, JUnit runs **four test invocations**. `Supplier<UiFactory>` creates a fresh factory per run, avoiding shared state across tests. The first test verifies business rules; the second verifies observable characteristics of the product family.
 
-Nếu `DarkFactory.createCheckbox()` bị sửa nhầm thành `new LightCheckbox()`, test **hành vi chung** vẫn có thể đạt nhưng test **đúng họ** sẽ thất bại. Điều này giải thích vì sao cần cả hai loại.
+If `DarkFactory.createCheckbox()` is mistakenly changed to `new LightCheckbox()`, the **common behavior** test may still pass, whereas the **right family** test will fail. This explains why both kinds are needed.
 
-Trong ứng dụng thật, chuỗi render chỉ là công cụ minh họa. Nên kiểm tra hợp đồng quan sát được phù hợp (giao diện, cấu trúc DOM, định dạng đầu ra, hành vi API) thay vì chỉ so sánh `getClass().getName()` của concrete product.
+In real applications, render strings are only an illustrative device. Check appropriate observable contracts (UI, DOM structure, output format, API behavior) rather than only comparing `getClass().getName()` of concrete products.
 
-### 5.2. Kiểm thử đầu vào sai và trạng thái sai
+### 5.2. Testing Invalid Input and Invalid State
 
-Những nhánh lỗi cần một nhóm test riêng. Ví dụ bổ sung vào lớp `FactoryReviewDemoTest` ở trên:
+Error branches need a separate group of tests. Illustrative additions to `FactoryReviewDemoTest` above:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -451,153 +451,153 @@ void parsesThemeCaseInsensitively() {
 }
 ```
 
-Đây là **đoạn bổ sung minh họa cho cùng lớp test**: các import phải đặt ở đầu tệp Java, bên cạnh các import hiện có, và các phương thức phải nằm **bên trong** `FactoryReviewDemoTest`. Không dán nguyên khối gồm `import` vào cuối lớp, vì Java yêu cầu import ở cấp tệp.
+This is an **illustrative snippet added to the same test class**: imports must go at the top of the Java file alongside existing imports, and the methods must live **inside** `FactoryReviewDemoTest`. Do not paste the whole block including `import` at the end of the class, because Java requires imports at file scope.
 
-Nếu không có `@NullAndEmptySource` hoặc muốn kiểm tra phân loại lỗi chi tiết hơn, cũng có thể dùng nhiều test độc lập. Mấu chốt là **hợp đồng của từng lỗi được kiểm tra**; không chỉ kiểm tra đường thành công.
+If `@NullAndEmptySource` is unavailable or more granular error classification is desired, separate standalone tests can also be used. The key is that **each error contract is tested**; do not test only the happy path.
 
-### 5.3. Bộ kiểm thử tối thiểu đáng tin cậy
+### 5.3. Minimal Trustworthy Test Suite
 
-| Nhóm | Trường hợp | Lý do |
+| Group | Case | Rationale |
 | --- | --- | --- |
-| Khởi tạo | `LightFactory` tạo Button và Checkbox không null | Phát hiện factory thiếu sản phẩm |
-| Khởi tạo | `DarkFactory` tạo hai sản phẩm cùng họ | Phát hiện factory trộn họ |
-| Hành vi | Chưa đồng ý → `confirm()` ném lỗi | Bảo vệ bất biến nghiệp vụ |
-| Hành vi | Đồng ý → trả `CONFIRM_REQUESTED` | Xác nhận luồng thành công |
-| Hành vi | Bỏ chọn lại → không được xác nhận | Kiểm tra cập nhật trạng thái |
-| Cấu hình | `light`/`dark` hợp lệ, không phân biệt hoa thường | Kiểm tra parse |
-| Cấu hình | Chuỗi rỗng, `null`, tên sai | Không fallback âm thầm |
-| Dependency | `null` factory hoặc trả về sản phẩm null | Lỗi được phát hiện sớm |
-| Mở rộng | Thêm factory mới vào nguồn tham số | Test hành vi cũ chạy lại trên biến thể mới |
+| Creation | `LightFactory` creates non-null Button and Checkbox | Catches missing products in factory |
+| Creation | `DarkFactory` creates both products of the same family | Catches family-mixing factory |
+| Behavior | Not agreed → `confirm()` throws | Protects business invariant |
+| Behavior | Agreed → returns `CONFIRM_REQUESTED` | Verifies happy flow |
+| Behavior | Unchecked again → confirmation blocked | Verifies state updates |
+| Configuration | Valid `light`/`dark`, case-insensitive | Verifies parsing |
+| Configuration | Empty string, `null`, wrong name | No silent fallback |
+| Dependency | `null` factory or returning null product | Catches defects early |
+| Extension | Add new factory to parameter source | Re-runs existing behavior tests on new variant |
 
-Một bài có nhiều test nhưng mọi test đều chỉ gọi `createButton()` không nên được xem là có độ bao phủ tốt. Chọn test từ **hợp đồng và các rủi ro thực tế**, không dựa trên số lượng assertion.
+A submission with many tests that all just call `createButton()` should not be considered well-covered. Choose tests based on **contracts and real risks**, not assertion counts.
 
-## 6. Đánh giá hợp đồng xử lý lỗi
+## 6. Evaluating the Error-Handling Contract
 
-Chất lượng xử lý lỗi thể hiện ở cách chương trình phản ứng **khi không thể thực hiện lời hứa của interface**. Những lỗi khác nhau cần được phân biệt.
+Error-handling quality shows in how the program reacts **when it cannot fulfill an interface's promise**. Different errors must be distinguished.
 
-| Lỗi | Ví dụ | Hành vi đánh giá là phù hợp |
+| Error | Example | Evaluated Suitable Behavior |
 | --- | --- | --- |
-| **Tham số không hợp lệ** | `Theme.parse("drak")` | `IllegalArgumentException` hoặc exception có cấu trúc; nêu giá trị không hợp lệ |
-| **Dependency bắt buộc bị thiếu** | `new CheckoutScreen(null)` | Fail-fast qua `Objects.requireNonNull`; chỉ ra dependency |
-| **Trạng thái nghiệp vụ sai** | Xác nhận khi chưa đồng ý | `IllegalStateException`, hoặc kiểu kết quả nghiệp vụ có trạng thái từ chối rõ |
-| **Factory không hỗ trợ một sản phẩm tùy chọn** | Factory xuất văn bản không cung cấp biểu đồ | Công bố khả năng/tách interface hoặc báo lỗi `UnsupportedProductException` nhất quán |
-| **Lỗi vận hành** | Không thể kết nối dịch vụ ngoài | Bảo toàn nguyên nhân và thông tin an toàn, xử lý retry/cleanup ở lớp phù hợp |
+| **Invalid argument** | `Theme.parse("drak")` | `IllegalArgumentException` or structured exception; names the invalid value |
+| **Missing required dependency** | `new CheckoutScreen(null)` | Fail-fast via `Objects.requireNonNull`; identifies the dependency |
+| **Invalid business state** | Confirming without agreement | `IllegalStateException`, or a business result type with an explicit rejection status |
+| **Factory does not support an optional product** | Text-export factory does not provide charts | Expose capabilities/split interfaces or throw `UnsupportedProductException` consistently |
+| **Operational error** | Cannot connect to external service | Preserve cause and safe details, handle retry/cleanup at the proper layer |
 
-Có hai nguyên tắc cần chú ý trong Abstract Factory:
+Two principles deserve attention in Abstract Factory:
 
-**Thứ nhất, phương thức tạo sản phẩm bắt buộc phải giữ đúng hợp đồng.** Nếu `UiFactory` hứa tạo Button và Checkbox cho mọi họ, `createCheckbox()` không nên trả `null` hay ném `UnsupportedOperationException` ở một concrete factory. Điều đó khiến client không thể tin vào interface. Nếu một loại sản phẩm thật sự tùy chọn, nên xem xét interface tách theo khả năng hoặc một hợp đồng hỗ trợ được mô tả tường minh.
+**First, required product creation methods must honor their contract.** If `UiFactory` promises to create Button and Checkbox for every family, `createCheckbox()` should not return `null` or throw `UnsupportedOperationException` in one concrete factory. That prevents clients from trusting the interface. If a product type is genuinely optional, consider capability-split interfaces or an explicitly documented support contract.
 
-**Thứ hai, một lỗi cấu hình không đồng nghĩa một giá trị mặc định.** Ví dụ `theme` vắng mặt có thể dùng Light nếu đặc tả cho phép; `theme="drak"` là giá trị được cung cấp nhưng sai và phải báo rõ. Tự chuyển sang Light sẽ che lỗi cấu hình và gây khó khăn khi kiểm thử.
+**Second, a configuration error is not equivalent to a default value.** For instance, an absent `theme` may use Light if the specification permits; `theme="drak"` is a provided but invalid value and must be reported clearly. Silently switching to Light hides configuration errors and makes testing harder.
 
-### Fail-fast và xử lý tại đúng ranh giới
+### Fail-Fast and Handling at the Right Boundary
 
-`Objects.requireNonNull` giúp lỗi dependency xuất hiện ngay khi tạo client. `Theme.parse` giúp lỗi cấu hình xuất hiện trước khi chọn concrete factory. Quy tắc đồng ý được kiểm tra ngay trước `confirm()`. Cách này giúp lỗi gần nguồn gốc hơn và giảm tác dụng phụ.
+`Objects.requireNonNull` surfaces dependency errors immediately when creating the client. `Theme.parse` surfaces config errors before choosing a concrete factory. The agreement rule is checked right before `confirm()`. This keeps errors closer to their origin and reduces side effects.
 
-Tuy nhiên, **fail-fast không có nghĩa là dừng toàn bộ ứng dụng với stack trace trong mọi ngữ cảnh**. Một CLI có thể in thông báo và trả mã thoát khác 0; REST API có thể trả thông báo lỗi 4xx; UI có thể hiển thị lời nhắc. Lớp nghiệp vụ nên giữ thông tin lỗi có cấu trúc, còn ranh giới vào quyết định cách trình bày.
+However, **fail-fast does not mean crashing the whole application with a stack trace in every context**. A CLI can print a message and exit non-zero; a REST API can return a 4xx error message; a UI can display a prompt. Business layers should preserve structured error information, while the input boundary decides presentation.
 
-### Phản ví dụ: nuốt lỗi rồi tiếp tục
+### Counter-Example: Swallowing Errors and Continuing
 
 ```java
-// Phản ví dụ: làm mất tín hiệu sai cấu hình.
+// Counter-example: suppresses invalid configuration signals.
 UiFactory choose(String rawTheme) {
     try {
         return selectFactory(Theme.parse(rawTheme));
     } catch (IllegalArgumentException ex) {
-        return new LightFactory(); // Che giấu input sai.
+        return new LightFactory(); // Masks invalid input.
     }
 }
 ```
 
-Đoạn trên mang tính minh họa với `selectFactory` và `Theme` trong cùng phạm vi truy cập. Nếu sản phẩm đòi hỏi tuân thủ cấu hình được khai báo, việc fallback này là lỗi. Chỉ nên fallback khi đặc tả **nêu rõ các trường hợp được phép**, có chiến lược log/quan sát phù hợp và đã kiểm thử.
+The snippet above is illustrative with `selectFactory` and `Theme` in the same scope. If the product requires honoring declared configuration, this fallback is a bug. Only fall back when the specification **explicitly states permitted cases**, with proper logging/observability and tests.
 
-## 7. Cách review một lời giải theo từng bước
+## 7. Step-by-Step Solution Review Process
 
-Một quy trình review hiệu quả đi từ yêu cầu đến mã rồi đến bằng chứng kiểm thử:
+An effective review process moves from requirements to code to test evidence:
 
-1. **Ghi lại các họ và loại sản phẩm.** Ví dụ: hai loại là Button/Checkbox; hai họ là Light/Dark. Đặt câu hỏi: mỗi factory có đủ bộ hay không?
-2. **Theo đường đi của dependency.** Bắt đầu ở `CheckoutScreen`; tìm mọi `new Light...`, `new Dark...`, `instanceof` và `switch(theme)` có nằm trong client hay không. Xác định nơi thực sự cần chọn factory.
-3. **Xem hợp đồng public.** Phương thức tạo có trả abstract product đúng kiểu không? Input và trạng thái không hợp lệ có quy tắc rõ không? Có trả null hay ép kiểu ngoài hợp đồng không?
-4. **Kiểm tra một thay đổi giả định.** Thử thêm họ `HighContrast`. Có phải sửa client không? Phải sửa nơi nào và bao nhiêu lần? Đây là phép thử khả năng bảo trì.
-5. **Đối chiếu test với từng yêu cầu.** Tìm bằng chứng cho hành vi chung, tính nhất quán họ, trường hợp lỗi và ranh giới dependency.
-6. **Đánh giá kết quả kiểm thử.** Đối chiếu output thực tế với tiêu chí; nếu chưa chạy test, nêu rõ đây mới là đánh giá tĩnh.
-7. **Phân loại phát hiện theo tác động.** Lỗi sai họ, bỏ qua hợp đồng, trả null cho sản phẩm bắt buộc là lỗi ưu tiên sửa; chuyện đặt tên hoặc formatting không làm đổi hành vi có thể sửa sau.
+1. **Record families and product types.** For example: two types Button/Checkbox; two families Light/Dark. Ask: does each factory supply a complete set?
+2. **Trace dependency paths.** Start at `CheckoutScreen`; check whether any `new Light...`, `new Dark...`, `instanceof`, or `switch(theme)` resides inside the client. Identify where factory selection actually belongs.
+3. **Inspect public contracts.** Do creation methods return the right abstract product types? Do invalid inputs and states have clear rules? Are there out-of-contract `null` returns or casts?
+4. **Test a hypothetical change.** Try adding a `HighContrast` family. Does the client have to change? Where and how many edits are required? This tests maintainability.
+5. **Map tests to requirements.** Look for evidence of common behavior, family consistency, error cases, and dependency boundaries.
+6. **Evaluate test outcomes.** Compare actual output against criteria; if tests have not been run, note explicitly that this is still a static review.
+7. **Classify findings by impact.** Wrong family, broken contracts, and returning `null` for required products are high-priority fixes; naming or formatting issues that do not alter behavior can wait.
 
-Một bảng review có thể ghi lại:
+A review table can record:
 
-| Phát hiện | Dẫn chứng | Tác động | Đề xuất |
+| Finding | Evidence | Impact | Recommendation |
 | --- | --- | --- | --- |
-| `CheckoutScreen` gọi `new DarkButton()` | Client có nhánh theo theme | Thêm biến thể phải sửa client | Đưa lựa chọn về composition root, inject `UiFactory` |
-| `DarkFactory` trả `LightCheckbox` | Kết quả render của Dark có checkbox Light | Vi phạm tính nhất quán họ | Sửa concrete factory, bổ sung contract test |
-| `parse("drak")` rơi về Light | Cấu hình sai nhưng không có lỗi | Che giấu lỗi vận hành | Từ chối giá trị không hợp lệ |
-| Test chỉ chạy Light | Không có nguồn trường hợp Dark | Hành vi Dark chưa được chứng minh | Tham số hóa test theo danh sách factory |
-| Chưa có test bỏ chọn lại | Chỉ test trạng thái đã đồng ý | Có thể bỏ lọt bug quản lý trạng thái | Thêm trường hợp chuyển trạng thái |
+| `CheckoutScreen` calls `new DarkButton()` | Client branches on theme | Adding variants requires editing client | Move selection to composition root, inject `UiFactory` |
+| `DarkFactory` returns `LightCheckbox` | Dark render output shows Light checkbox | Violates family consistency | Fix concrete factory, add contract tests |
+| `parse("drak")` falls back to Light | Wrong config produces no error | Hides operational errors | Reject invalid values |
+| Tests run only Light | No Dark case source | Dark behavior unproven | Parameterize tests over factory list |
+| Missing uncheck test | Only tests agreed state | Might miss state-management bugs | Add state-transition test case |
 
-## 8. Rubric đánh giá bài thực hành (tham khảo)
+## 8. Practice Exercise Evaluation Rubric (Reference)
 
-Thang **100 điểm minh họa** sau giúp người học hoặc người review đưa ra nhận xét có thể đối chiếu. Đây không phải chuẩn bắt buộc của Abstract Factory; có thể điều chỉnh theo yêu cầu bài thực hành.
+The following **illustrative 100-point** scale helps learners or reviewers give comparable feedback. It is not a mandatory Abstract Factory standard and can be adjusted to exercise requirements.
 
-| Tiêu chí | Điểm tối đa | Đạt tốt khi |
+| Criterion | Max Points | Strong Performance |
 | --- | ---: | --- |
-| **Thiết kế Abstract Factory và tính nhất quán họ** | 30 | Vai trò rõ, client phụ thuộc abstraction, mỗi factory tạo đúng họ |
-| **Chất lượng triển khai Java** | 20 | Đúng kiểu dữ liệu, dependency rõ, logic tập trung, ít trùng lặp |
-| **Kiểm thử** | 25 | Có test hành vi chung với mọi factory, test đúng họ, test nhánh lỗi |
-| **Hợp đồng xử lý lỗi** | 15 | Parse và kiểm tra null đúng, không fallback im lặng, lỗi đúng loại |
-| **Khả năng đọc và mở rộng** | 10 | Tên rõ, ví dụ/README hướng dẫn chạy, thêm họ mới ít chạm client |
-| **Tổng** | **100** | Dựa trên bằng chứng từ mã, test và kết quả chạy |
+| **Abstract Factory design and family consistency** | 30 | Clear roles, client depends on abstractions, each factory creates the right family |
+| **Java implementation quality** | 20 | Proper types, clear dependencies, focused logic, minimal duplication |
+| **Testing** | 25 | Common behavior tests across all factories, right-family tests, error-branch tests |
+| **Error-handling contract** | 15 | Proper parsing and null checks, no silent fallback, appropriate exception types |
+| **Readability and extensibility** | 10 | Clear names, runnable guide/README, adding new families barely touches client |
+| **Total** | **100** | Backed by evidence from code, tests, and run outputs |
 
-### Gợi ý cách đọc điểm
+### Score Interpretation Guide
 
-- **85–100:** có bằng chứng rõ về tính nhất quán, test các biến thể và lỗi; thiết kế dễ mở rộng.
-- **70–84:** phần lớn yêu cầu đạt; còn lỗ hổng nhỏ ở test, hợp đồng lỗi hoặc cấu trúc.
-- **50–69:** chạy được một số luồng nhưng phụ thuộc cụ thể còn nhiều hoặc test thiếu các bất biến trọng tâm.
-- **Dưới 50:** nhiều yêu cầu cốt lõi chưa được thể hiện hoặc hành vi thiếu tin cậy.
+- **85–100:** clear evidence of consistency, variant tests, and error tests; design is easy to extend.
+- **70–84:** most requirements met; minor gaps in tests, error contracts, or structure.
+- **50–69:** some flows run, but substantial concrete dependencies remain or tests omit key invariants.
+- **Under 50:** several core requirements are unaddressed or behavior is unreliable.
 
-**Điều kiện cần sửa trước khi chấp nhận:** dù tổng điểm số cao, một lời giải có factory trộn họ, client phụ thuộc rộng vào concrete products, sản phẩm bắt buộc bị trả null, hoặc cấu hình sai bị âm thầm bỏ qua **chưa đạt mục tiêu thiết kế và an toàn hành vi**. Không nên để các điểm dễ lấy về định dạng mã che mất lỗi chức năng trọng yếu.
+**Must-fix conditions before acceptance:** even with a high total score, a solution with a family-mixing factory, widespread client dependence on concrete products, `null` returned for required products, or silently ignored invalid configuration **has not met design and behavioral safety goals**. Easy points for code formatting must not mask critical functional defects.
 
-### Một ví dụ chấm cụ thể
+### A Concrete Grading Example
 
-Giả sử bài nộp có cấu trúc factory và hai họ đúng nhưng `CheckoutScreen` vẫn chứa một `if (theme)` để chọn checkbox; test chỉ bao phủ đường thành công của Light; cấu hình sai có thông báo hợp lý.
+Suppose a submission has the right factory structure and two families, yet `CheckoutScreen` still contains an `if (theme)` to choose the checkbox; tests cover only the Light happy path; invalid configuration produces a reasonable error message.
 
-Cách nhận xét có thể là: “Các interface và factory đã có, nhưng client vẫn biết cách lựa chọn concrete product, nên khó thêm biến thể và có nguy cơ trộn họ. Hãy truyền factory vào constructor, bỏ nhánh chọn checkbox, bổ sung test chung cho Light/Dark và kiểm tra một trường hợp checkbox sai họ.” Nhận xét này **nêu chính xác hành động tiếp theo**; việc cho một con số điểm chỉ là phụ trợ.
+Feedback could read: "The interfaces and factories are in place, but the client still knows how to choose a concrete product, making variants harder to add and risking family mixing. Pass the factory into the constructor, remove the checkbox selection branch, add shared tests for Light/Dark, and add a check for wrong-family checkboxes." This feedback **states exact next actions**; assigning a numeric score is secondary.
 
-## 9. Đánh giá khả năng mở rộng bằng tình huống thay đổi
+## 9. Evaluating Extensibility Using Change Scenarios
 
-Thử đặt yêu cầu mới: thêm `HighContrastButton`, `HighContrastCheckbox` và `HighContrastFactory`.
+Try posing a new requirement: add `HighContrastButton`, `HighContrastCheckbox`, and `HighContrastFactory`.
 
-Kỳ vọng với thiết kế tốt:
+Expectations for a good design:
 
-- Thêm các concrete product mới và một concrete factory mới.
-- Bổ sung trường hợp `HIGH_CONTRAST` trong enum/cơ chế lựa chọn factory tại điểm khởi tạo.
-- Đưa factory mới vào `@MethodSource` để chạy lại các test hành vi chung.
-- Không sửa quy tắc `confirm()`, `acceptTerms()` hoặc cách client gọi `render()`.
+- Add new concrete products and a new concrete factory.
+- Add `HIGH_CONTRAST` to the enum/factory selection mechanism at startup.
+- Add the new factory to `@MethodSource` to re-run common behavior tests.
+- Do not edit `confirm()`, `acceptTerms()`, or how the client calls `render()`.
 
-Kỳ vọng **không** có nghĩa là mọi thay đổi đều chỉ cần thêm lớp. Nếu thêm **loại sản phẩm mới** như `Slider`, abstract factory phải có hợp đồng tạo Slider và các concrete factory hiện có phải bổ sung triển khai. Đây là đánh đổi quan trọng: Abstract Factory thường dễ thêm **họ sản phẩm**, còn thêm **loại sản phẩm** có thể ảnh hưởng nhiều factory.
+Expectations do **not** mean every change only adds classes. If adding a **new product type** such as `Slider`, the abstract factory must declare a Slider creation contract and existing concrete factories must implement it. This is a key trade-off: Abstract Factory generally makes adding **product families** easy, whereas adding **product types** can affect many factories.
 
-Cần đánh giá thiết kế theo **trục thay đổi có khả năng xảy ra nhất**, không áp dụng mẫu chỉ vì bài toán đang có hai giá trị cấu hình. Nếu chỉ thay màu sắc bằng dữ liệu mà không thay các loại sản phẩm, một `ThemeConfig` có thể phù hợp hơn.
+Evaluate designs along the **most likely axis of change**, rather than applying the pattern merely because a problem currently has two configuration values. If only colors change via data without changing product types, a `ThemeConfig` may fit better.
 
-## 10. Bài tập tự đánh giá
+## 10. Self-Evaluation Exercise
 
-Một ứng dụng báo cáo có `PdfReportFactory` và `HtmlReportFactory`. Cả hai phải tạo `TextRenderer`, `TableRenderer` và `ChartRenderer`. Client `SalesReport` nhận tham số `format`, tự tạo text/table bằng factory nhưng lại dùng `new HtmlChartRenderer()` trong mọi trường hợp.
+A reporting application has `PdfReportFactory` and `HtmlReportFactory`. Both must create `TextRenderer`, `TableRenderer`, and `ChartRenderer`. The `SalesReport` client takes a `format` parameter, creates text/table using the factory, yet uses `new HtmlChartRenderer()` in all cases.
 
-Bài nộp có 5 test: hai test tạo factory, hai test xuất dữ liệu HTML, một test kiểm tra `format="pdf"`. Khi người dùng nhập `format="pdff"`, chương trình tự chọn HTML.
+The submission has 5 tests: two tests create factories, two tests export HTML data, and one test checks `format="pdf"`. When a user inputs `format="pdff"`, the program automatically selects HTML.
 
-Hãy thực hiện:
+Do the following:
 
-1. **Chỉ ra ít nhất ba phát hiện review** từ mã, kiểm thử và xử lý lỗi; ghi mức tác động và cách sửa.
-2. **Vẽ lại quan hệ phụ thuộc** để `SalesReport` không cần biết `HtmlChartRenderer` hoặc `PdfChartRenderer`.
-3. **Đề xuất một bộ test tham số hóa** chạy chung trên PDF và HTML, kèm một test chứng minh không trộn các renderer khác họ.
-4. **Thiết kế hành vi lỗi** khi `format` sai hoặc một factory thiếu `ChartRenderer` bắt buộc.
-5. **Áp dụng rubric 100 điểm** ở trên, giải thích bằng bằng chứng cụ thể thay vì chấm cảm tính.
-6. **Giả lập việc thêm `MarkdownReportFactory`**. Xác định phần nào cần sửa và phần nào phải giữ nguyên; lưu ý Markdown có thể cần cách biểu diễn biểu đồ khác PDF/HTML.
+1. **Identify at least three review findings** from code, testing, and error handling; note their impact and fixes.
+2. **Redraw the dependency relationships** so `SalesReport` does not need to know `HtmlChartRenderer` or `PdfChartRenderer`.
+3. **Propose a parameterized test suite** running across both PDF and HTML, plus a test proving renderers from different families are not mixed.
+4. **Design error behavior** when `format` is invalid or a factory lacks the required `ChartRenderer`.
+5. **Apply the 100-point rubric** above, justifying with concrete evidence rather than subjective impressions.
+6. **Simulate adding `MarkdownReportFactory`**. Identify which parts must change and which must stay intact; note that Markdown may need a chart representation different from PDF/HTML.
 
-### Hướng phân tích
+### Analysis Guide
 
-- Việc dùng `new HtmlChartRenderer()` ngay trong client là một dấu hiệu **vi phạm tính trừu tượng và dễ trộn họ** khi chọn PDF.
-- Test chỉ kiểm tra constructor chưa đủ chứng minh tính tương thích của cả bộ sản phẩm.
-- `format="pdff"` cần được báo là cấu hình không hợp lệ, thay vì tự đổi định dạng.
-- Bộ test tốt phải tách **hành vi chung của `SalesReport`**, **đầu ra đặc trưng của từng định dạng** và **nhánh lỗi**.
-- Khi thêm Markdown, nên bổ sung concrete factory và kiểm tra lại **hợp đồng biểu đồ**, không giả định mọi định dạng hỗ trợ cùng một cách biểu diễn.
+- Using `new HtmlChartRenderer()` directly inside the client is a sign of **abstraction violation and family-mixing risk** when PDF is chosen.
+- Tests that only inspect constructors are insufficient to prove compatibility across the whole product set.
+- `format="pdff"` must be reported as invalid configuration rather than silently switching formats.
+- A good test suite separates **common `SalesReport` behavior**, **format-specific outputs**, and **error branches**.
+- When adding Markdown, add a concrete factory and re-verify the **chart contract**, without assuming every format supports the exact same representation.
 
 ---
 
-**Ghi nhớ:** đánh giá bài thực hành Abstract Factory cần đồng thời xem **đúng cấu trúc**, **đúng hành vi có kiểm thử** và **đúng hợp đồng lỗi**. Một lời giải tốt cho phép client sử dụng các sản phẩm qua abstraction, bảo vệ tính nhất quán của họ và làm cho lỗi cấu hình hay trạng thái sai xuất hiện rõ ràng ở đúng ranh giới.
+**Key takeaway:** evaluating an Abstract Factory practice exercise requires looking simultaneously at **correct structure**, **tested behavior**, and **clear error contracts**. A good solution lets the client use products through abstractions, protects family consistency, and surfaces invalid configuration or state clearly at the right boundary.

@@ -1,194 +1,194 @@
-# Giới hạn của kiểm thử và cách trình bày mức độ tin cậy
+# Limits of Testing and How to Communicate Confidence Levels
 
-Trong chiến lược kiểm thử xác thực (**VALIDATION_TESTING_STRATEGY**), kết quả kiểm thử là bằng chứng cho thấy hệ thống hoạt động đúng trong những điều kiện đã được kiểm tra. Kết quả đó giúp nhóm đánh giá rủi ro và đưa ra quyết định phát hành, nhưng không thể chứng minh rằng phần mềm hoàn toàn không có lỗi.
+In a validation testing strategy (**VALIDATION_TESTING_STRATEGY**), test results serve as evidence that the system works properly under tested conditions. Those results help the team assess risks and make release decisions, yet cannot prove that software is completely free of defects.
 
-Vì vậy, một báo cáo kiểm thử tốt cần làm rõ ba điều: **đã kiểm tra những gì, bằng chứng thu được mạnh đến đâu, và những rủi ro nào vẫn còn tồn tại**. Bài học này trình bày các giới hạn thường gặp và cách diễn đạt mức độ tin cậy sao cho chính xác, có thể kiểm chứng và hữu ích cho người ra quyết định.
+Therefore, a good test report must clarify three things: **what was tested, how strong the collected evidence is, and which risks still remain**. This lesson presents common limitations and how to express confidence levels accurately, verifiably, and usefully for decision-makers.
 
-## 1. Vì sao kiểm thử không thể chứng minh phần mềm không có lỗi?
+## 1. Why Can Testing Not Prove Software Is Defect-Free?
 
-### 1.1. Không thể kiểm tra mọi tổ hợp đầu vào và trạng thái
+### 1.1. Impossibility of Testing Every Input and State Combination
 
-Một chức năng có thể nhận nhiều loại dữ liệu, chịu ảnh hưởng của quyền truy cập, cấu hình, trạng thái trước đó, thời điểm thực thi và tương tác với các dịch vụ khác. Số tổ hợp có thể tăng rất nhanh. Với hệ thống có nhiều thành phần, việc kiểm tra toàn bộ đường đi và trạng thái thường không khả thi.
+A feature can accept many types of data and be influenced by access permissions, configuration, prior state, execution timing, and interactions with other services. The number of combinations can grow very rapidly. For systems with multiple components, checking every path and state is generally infeasible.
 
-Nhóm kiểm thử phải chọn các trường hợp đại diện dựa trên yêu cầu và rủi ro. Một trường hợp đã chạy thành công chỉ chứng minh hành vi tương ứng trong điều kiện đó; nó không tự động đại diện cho mọi đầu vào hoặc mọi trạng thái khác.
+The testing team must pick representative cases based on requirements and risks. A passing case only proves the corresponding behavior under those conditions; it does not automatically represent all other inputs or states.
 
-Ví dụ, kiểm thử chức năng đặt hàng với một sản phẩm còn hàng và một địa chỉ hợp lệ chưa đủ để kết luận luồng đặt hàng an toàn khi sản phẩm vừa hết hàng, địa chỉ không hợp lệ, mã giảm giá hết hạn hoặc hai người dùng cùng mua sản phẩm cuối cùng.
+For example, testing the ordering feature with one in-stock item and one valid address is insufficient to conclude the ordering flow is safe when stock just ran out, an address is invalid, a promo code expired, or two users purchase the last item simultaneously.
 
-### 1.2. Kết quả mong đợi đôi khi không rõ ràng
+### 1.2. Expected Results Are Sometimes Unclear
 
-Một ca kiểm thử cần có kết quả mong đợi để so sánh với kết quả thực tế. Tuy nhiên, yêu cầu có thể mơ hồ, quy tắc nghiệp vụ có thể chưa được thống nhất hoặc tài liệu có thể không phản ánh hành vi mà người dùng thực sự cần.
+A test case needs an expected result to compare against the actual result. However, requirements can be ambiguous, business rules unagreed, or documentation may fail to reflect behavior users actually need.
 
-Nếu kết quả mong đợi được xác định sai, kiểm thử vẫn có thể chạy xanh dù sản phẩm đang làm sai yêu cầu. Đây là lý do việc xác nhận tiêu chí chấp nhận, quy tắc nghiệp vụ và dữ liệu kiểm thử quan trọng không kém việc viết mã kiểm thử.
+If expected results are defined incorrectly, tests can still pass green while the product violates real requirements. That is why validating acceptance criteria, business rules, and test data matters just as much as writing test code.
 
-### 1.3. Môi trường kiểm thử không hoàn toàn giống môi trường thật
+### 1.3. Test Environments Never Match Production Completely
 
-Môi trường kiểm thử có thể khác môi trường sản xuất về phiên bản hệ điều hành, cấu hình, dữ liệu, tải, quyền truy cập, mạng hoặc dịch vụ bên thứ ba. Một tích hợp được thay thế bằng mock cũng không thể phản ánh đầy đủ mọi hành vi của hệ thống thật.
+Test environments can differ from production in OS versions, configurations, data, load, permissions, networking, or third-party services. An integration replaced by a mock also cannot reflect every behavior of the real system.
 
-Do đó, kết quả trên môi trường thử nghiệm chỉ hỗ trợ kết luận trong phạm vi môi trường và cấu hình đã nêu. Với những luồng phụ thuộc vào cơ sở dữ liệu, hàng đợi, cổng thanh toán hoặc dịch vụ bên ngoài, cần ghi rõ phần nào đã được kiểm tra với hệ thống thật và phần nào chỉ được mô phỏng.
+Consequently, results in a test environment only support conclusions within the stated environment and configuration scope. For flows relying on databases, queues, payment gateways, or external services, explicitly state which parts ran against real systems and which were simulated.
 
-### 1.4. Một số lỗi chỉ xuất hiện theo thời điểm hoặc mức tải
+### 1.4. Some Defects Surface Only Under Timing or Load
 
-Lỗi tranh chấp dữ liệu, deadlock, timeout, lỗi mạng chập chờn và lỗi đồng bộ có thể phụ thuộc vào thứ tự thực thi hoặc tải hệ thống. Một lần chạy thành công không đủ để loại trừ những lỗi hiếm gặp này.
+Data race conditions, deadlocks, timeouts, intermittent network failures, and synchronization bugs can depend on execution order or system load. A single passing run is not enough to rule out these rare defects.
 
-Các bài kiểm thử tải, kiểm thử chịu tải, kiểm thử phục hồi và chạy lặp lại giúp tăng bằng chứng cho những thuộc tính đó. Tuy nhiên, chúng vẫn chỉ đại diện cho kịch bản, quy mô và thời lượng đã thực hiện.
+Load tests, stress tests, recovery tests, and repeated runs help strengthen evidence for those attributes. Even so, they still represent only the scenarios, scale, and duration executed.
 
-### 1.5. Bản thân bộ kiểm thử cũng có thể có lỗi
+### 1.5. The Test Suite Itself Can Contain Defects
 
-Ca kiểm thử có thể chứa dữ liệu sai, điều kiện kiểm tra thiếu chặt chẽ hoặc giả lập không phản ánh đúng hành vi thực tế. Một bài kiểm thử flaky (lúc đạt, lúc không đạt trong cùng điều kiện) cũng làm giảm độ tin cậy của kết quả.
+Test cases can contain bad data, loose assertions, or mocks that misrepresent real behavior. Flaky tests (passing sometimes and failing other times under identical conditions) also reduce confidence in results.
 
-Vì vậy, bộ kiểm thử cần được xem như một phần mềm cần bảo trì: có người sở hữu, có tiêu chí đánh giá, có dữ liệu ổn định và có cơ chế điều tra khi kết quả bất thường.
+Thus, a test suite must be treated as software requiring maintenance: with clear owners, evaluation criteria, stable data, and mechanisms to investigate anomalous results.
 
-## 2. Phân biệt kết quả đạt, độ bao phủ và mức độ tin cậy
+## 2. Distinguishing Pass Rate, Coverage, and Confidence Level
 
-Ba khái niệm này liên quan với nhau nhưng trả lời những câu hỏi khác nhau.
+These three concepts relate to one another yet answer different questions.
 
-| Khái niệm | Câu hỏi được trả lời | Giới hạn khi diễn giải |
+| Concept | Question Answered | Interpretation Limitations |
 |---|---|---|
-| Tỷ lệ kiểm thử đạt | Trong số các ca đã thực thi, có bao nhiêu ca đạt? | Không cho biết các rủi ro quan trọng đã được kiểm tra hay chưa. |
-| Độ bao phủ (coverage) | Mã nguồn, nhánh, yêu cầu hoặc luồng nào đã được chạm tới? | Có thực thi một dòng lệnh không đồng nghĩa đã kiểm tra đầy đủ hành vi của dòng lệnh đó. |
-| Mức độ tin cậy | Bằng chứng hiện có hỗ trợ kết luận đến mức nào đối với một phạm vi và rủi ro cụ thể? | Phải nêu phạm vi, giả định, bằng chứng và phần chưa được xác minh. |
+| Test pass rate | Out of executed cases, how many passed? | Does not indicate whether critical risks were tested. |
+| Coverage | Which code, branches, requirements, or flows were touched? | Executing a line of code does not mean its behavior was thoroughly verified. |
+| Confidence level | How strongly does existing evidence support conclusions for a specific scope and risk? | Must state scope, assumptions, evidence, and unverified parts. |
 
-Ví dụ, độ bao phủ dòng lệnh đạt 100% chỉ cho biết các dòng được đo đã được thực thi. Nó không chứng minh mọi giá trị biên, nhánh nghiệp vụ, lỗi tích hợp hoặc tình huống đồng thời đều đã được kiểm tra. Tương tự, tỷ lệ đạt 99% có thể vẫn là tín hiệu đáng lo nếu ca thất bại nằm ở luồng thanh toán quan trọng.
+For instance, 100% line coverage only indicates measured lines were executed. It does not prove every boundary value, business branch, integration error, or concurrency scenario was checked. Similarly, a 99% pass rate can still be alarming if the failing case lies in a critical payment flow.
 
-Không nên dùng riêng một con số để đại diện cho chất lượng hoặc mức độ tin cậy của toàn bộ sản phẩm. Nếu có dùng tỷ lệ, hãy ghi rõ mẫu số, phạm vi và cách tính. Ví dụ: “95/100 ca đã thực thi đạt” rõ ràng hơn “95% chất lượng”.
+Do not use a single number alone to represent quality or confidence for an entire product. When quoting ratios, state the denominator, scope, and calculation method. For example, “95/100 executed cases passed” is clearer than “95% quality.”
 
-## 3. Xây dựng mức độ tin cậy từ bằng chứng
+## 3. Building Confidence from Evidence
 
-Mức độ tin cậy nên được đánh giá theo từng tính năng, luồng nghiệp vụ hoặc thuộc tính chất lượng. Một hệ thống có thể có độ tin cậy cao đối với luồng đăng nhập nhưng chỉ ở mức trung bình đối với xử lý thanh toán hoặc khả năng phục hồi khi mất kết nối.
+Confidence levels should be evaluated per feature, business flow, or quality attribute. A system may have high confidence for its login flow yet only medium confidence for payment processing or recovery after connection loss.
 
-### 3.1. Xác định phạm vi và rủi ro trước khi kiểm thử
+### 3.1. Define Scope and Risks Before Testing
 
-Trước tiên, xác định phiên bản đang đánh giá, yêu cầu liên quan, người dùng bị ảnh hưởng và hậu quả nếu chức năng thất bại. Có thể ưu tiên theo các yếu tố:
+First, identify the version under evaluation, related requirements, affected users, and consequences if the feature fails. Prioritize using factors such as:
 
-- Mức độ nghiêm trọng đối với người dùng hoặc hoạt động kinh doanh.
-- Khả năng xảy ra lỗi và tần suất sử dụng chức năng.
-- Độ phức tạp của thay đổi và số lượng thành phần phụ thuộc.
-- Khả năng phát hiện, khôi phục hoặc giảm thiểu khi lỗi xảy ra.
-- Yêu cầu về bảo mật, quyền riêng tư, dữ liệu và tuân thủ.
+- Severity of impact on users or business operations.
+- Likelihood of defect occurrence and feature usage frequency.
+- Complexity of the change and number of dependent components.
+- Ability to detect, recover, or mitigate when a defect occurs.
+- Security, privacy, data, and compliance requirements.
 
-Các luồng có hậu quả cao cần bằng chứng sâu hơn. Một thay đổi nhỏ trong màn hình ít quan trọng có thể cần phạm vi kiểm thử khác với thay đổi ảnh hưởng đến quyền truy cập hoặc tính toàn vẹn dữ liệu.
+High-consequence flows demand deeper evidence. A minor change on a low-impact screen warrants a different test scope than a change affecting access control or data integrity.
 
-### 3.2. Kết hợp nhiều lớp kiểm thử
+### 3.2. Combine Multiple Test Layers
 
-Mỗi lớp kiểm thử phát hiện một nhóm vấn đề khác nhau:
+Each test layer detects a distinct category of issues:
 
-| Lớp kiểm thử | Bằng chứng chính | Điểm cần lưu ý |
+| Test Layer | Primary Evidence | Points to Note |
 |---|---|---|
-| Unit test | Quy tắc và logic của đơn vị nhỏ hoạt động theo kỳ vọng. | Có thể bỏ sót lỗi do kết nối giữa các thành phần. |
-| Component test | Một thành phần hoạt động với các phụ thuộc được kiểm soát. | Chất lượng phụ thuộc vào mức độ đại diện của môi trường và test double. |
-| Integration test | Các thành phần trao đổi dữ liệu và phối hợp đúng. | Cần kiểm tra giao diện, cấu hình, giao dịch và xử lý lỗi. |
-| Contract test | Hai phía của một giao tiếp tuân thủ hợp đồng đã thống nhất. | Không thay thế hoàn toàn kiểm thử đầu cuối với hệ thống thật. |
-| End-to-end test | Luồng người dùng đi qua nhiều thành phần hoạt động như dự kiến. | Thường chậm, dễ phụ thuộc môi trường và khó xác định nguyên nhân lỗi. |
-| Exploratory test | Người kiểm thử tìm ra hành vi bất ngờ qua việc khám phá có định hướng. | Cần ghi lại mục tiêu, dữ liệu và phát hiện để có thể theo dõi. |
-| Non-functional test | Hiệu năng, khả năng chịu tải, bảo mật, khả năng truy cập hoặc phục hồi đáp ứng mục tiêu. | Phải nêu rõ điều kiện, công cụ và giới hạn phép đo. |
+| Unit test | Small unit's rules and logic behave as expected. | Can miss bugs from component wiring. |
+| Component test | A component works with controlled dependencies. | Quality depends on representativeness of environment and test doubles. |
+| Integration test | Components exchange data and coordinate properly. | Must check interfaces, configs, transactions, and error handling. |
+| Contract test | Both sides of an interface adhere to the agreed contract. | Does not fully replace end-to-end testing against real systems. |
+| End-to-end test | User flow spanning multiple components works as expected. | Often slow, environment-sensitive, and harder to pinpoint root cause. |
+| Exploratory test | Testers uncover unexpected behaviors via guided exploration. | Must record charter, data, and findings for traceability. |
+| Non-functional test | Performance, load capacity, security, accessibility, or recovery meet targets. | Must state conditions, tools, and measurement limits. |
 
-Không cần áp dụng mọi lớp với cùng mức độ cho mọi thay đổi. Hãy chọn lớp kiểm thử theo rủi ro và loại lỗi cần phát hiện, đồng thời giải thích các lớp chưa thực hiện nếu chúng có liên quan đến quyết định phát hành.
+Not every change needs every layer applied to the same degree. Select test layers according to risk and defect types to uncover, and explain unexecuted layers if relevant to release decisions.
 
-### 3.3. Thiết kế trường hợp kiểm thử có chủ đích
+### 3.3. Design Test Cases Purposefully
 
-Một bộ kiểm thử có giá trị cần bao gồm nhiều nhóm tình huống, chẳng hạn:
+A valuable test suite must cover multiple scenario groups, such as:
 
-- Trường hợp thông thường và luồng thành công chính.
-- Giá trị biên, dữ liệu trống, dữ liệu sai định dạng và dữ liệu ngoài miền hợp lệ.
-- Quyền truy cập hợp lệ và không hợp lệ.
-- Trạng thái chuyển tiếp, thao tác lặp lại và yêu cầu trùng lặp.
-- Timeout, mất kết nối, dịch vụ phụ thuộc ngừng hoạt động và thử lại.
-- Dữ liệu lớn, tải cao hoặc nhiều yêu cầu đồng thời khi phù hợp.
-- Khả năng phục hồi và tính nhất quán sau khi xảy ra lỗi.
+- Normal cases and primary happy paths.
+- Boundary values, empty data, malformed data, and out-of-range inputs.
+- Valid and invalid access permissions.
+- State transitions, repeated actions, and duplicate requests.
+- Timeouts, dropped connections, dependent service outages, and retries.
+- Large datasets, high load, or concurrent requests where relevant.
+- Recovery and consistency after failures occur.
 
-Có thể dùng phân vùng tương đương, phân tích giá trị biên, bảng quyết định và kiểm thử chuyển trạng thái để chọn trường hợp đại diện. Việc chọn trường hợp nên có lý do rõ ràng, gắn với yêu cầu hoặc rủi ro cụ thể.
+Equivalence partitioning, boundary value analysis, decision tables, and state transition testing can be used to choose representative cases. Case selection should have clear rationale linked to concrete requirements or risks.
 
-### 3.4. Đánh giá độ ổn định và khả năng tái lập
+### 3.4. Evaluate Stability and Reproducibility
 
-Kết quả chỉ có giá trị khi nhóm có thể tin rằng nó phản ánh hành vi của sản phẩm. Cần theo dõi ca kiểm thử flaky, dữ liệu dùng chung gây ảnh hưởng lẫn nhau, thứ tự chạy, phụ thuộc thời gian và cấu hình môi trường.
+Results are only valuable when the team trusts they reflect product behavior. Monitor flaky tests, shared data causing cross-test interference, execution order, timing dependencies, and environment configurations.
 
-Khi một ca kiểm thử thất bại, cần phân loại nguyên nhân: lỗi sản phẩm, lỗi kiểm thử, lỗi môi trường hay lỗi dịch vụ phụ thuộc. Không nên âm thầm bỏ qua hoặc xóa ca kiểm thử chỉ để làm cho pipeline xanh. Nếu phải tạm vô hiệu hóa một ca, hãy ghi rõ lý do, người phụ trách và kế hoạch khôi phục.
+When a test case fails, classify the root cause: product bug, test bug, environment error, or dependent service failure. Never silently ignore or delete a test case just to turn a pipeline green. If a test must be temporarily disabled, record the reason, owner, and restoration plan.
 
-### 3.5. Kết hợp bằng chứng sau khi triển khai
+### 3.5. Combine Post-Deployment Evidence
 
-Với các rủi ro không thể tái hiện đầy đủ trong môi trường kiểm thử, có thể bổ sung bằng chứng từ triển khai có kiểm soát: theo dõi tỷ lệ lỗi, độ trễ, log, trace, cảnh báo, canary release hoặc cơ chế rollback.
+For risks impossible to reproduce fully in test environments, supplement with evidence from controlled rollouts: monitoring error rates, latency, logs, traces, alerts, canary releases, or rollback mechanisms.
 
-Các tín hiệu sản xuất giúp phát hiện vấn đề thực tế nhưng không thay thế kiểm thử trước phát hành. Cần có ngưỡng theo dõi và người chịu trách nhiệm phản ứng khi tín hiệu vượt ngưỡng.
+Production signals catch real-world issues yet do not replace pre-release testing. Define monitoring thresholds and owners accountable for responding when thresholds are breached.
 
-## 4. Trình bày mức độ tin cậy
+## 4. Communicating Confidence Levels
 
-Có thể dùng ba mức **Cao**, **Trung bình** và **Thấp** để giao tiếp nhất quán. Đây là cách phân loại phục vụ quyết định của dự án, không phải thang đo phổ quát. Nhóm cần thống nhất tiêu chí áp dụng trước khi sử dụng.
+Three levels—**High**, **Medium**, and **Low**—can be used for consistent communication. This is a classification aiding project decisions, not a universal metric. Teams must agree on criteria before applying it.
 
-| Mức độ | Khi nào có thể sử dụng | Cách diễn đạt phù hợp |
+| Level | When Applicable | Appropriate Phrasing |
 |---|---|---|
-| Cao | Các luồng và rủi ro trọng yếu trong phạm vi đã xác định có bằng chứng từ những lớp kiểm thử phù hợp; môi trường đủ đại diện; kết quả ổn định; không còn lỗi nghiêm trọng chưa xử lý trong phạm vi. | “Mức độ tin cậy cao đối với các luồng đã nêu trên phiên bản và môi trường được kiểm tra. Những rủi ro ngoài phạm vi vẫn cần được theo dõi.” |
-| Trung bình | Luồng chính đã được kiểm tra nhưng còn khoảng trống có ý nghĩa, chẳng hạn một số tích hợp chỉ được mô phỏng, kiểm thử phi chức năng chưa đầy đủ hoặc còn lỗi mức trung bình có biện pháp xử lý. | “Mức độ tin cậy trung bình. Các luồng chính đã đạt, nhưng tích hợp với dịch vụ bên ngoài chưa được xác minh đầy đủ.” |
-| Thấp | Thiếu bằng chứng cho luồng trọng yếu; môi trường không đại diện; kết quả không ổn định; còn lỗi nghiêm trọng hoặc nhiều tình huống quan trọng chưa được kiểm tra. | “Mức độ tin cậy thấp do luồng quan trọng chưa được xác minh trên môi trường phù hợp. Chưa đủ bằng chứng để khuyến nghị phát hành.” |
+| High | Critical flows and risks within defined scope have evidence from suitable test layers; environment is sufficiently representative; results are stable; no unresolved severe defects within scope. | “High confidence for the stated flows on the tested version and environment. Out-of-scope risks remain to be monitored.” |
+| Medium | Core flows checked, yet meaningful gaps remain—e.g., some integrations only mocked, non-functional tests incomplete, or medium-severity defects exist with mitigations. | “Medium confidence. Core flows passed, but external service integration has not been fully verified.” |
+| Low | Missing evidence for critical flows; unrepresentative environment; unstable results; severe defects remain or major scenarios untested. | “Low confidence because critical flows are unverified on a suitable environment. Insufficient evidence to recommend release.” |
 
-Khi đánh giá, hãy xét đồng thời mức độ quan trọng của rủi ro và độ mạnh của bằng chứng. Một khoảng trống nhỏ ở chức năng ít quan trọng có thể chấp nhận được, nhưng một khoảng trống tương tự ở chức năng bảo mật hoặc thanh toán có thể làm thay đổi quyết định.
+When evaluating, weigh both risk importance and evidence strength simultaneously. A small gap in a low-importance feature may be acceptable, whereas a similar gap in security or payments can alter the decision.
 
-Không nên gộp các thuộc tính khác nhau thành một mức duy nhất nếu điều đó che khuất rủi ro. Có thể báo cáo riêng mức độ tin cậy về chức năng, hiệu năng, bảo mật và khả năng phục hồi.
+Avoid collapsing distinct attributes into one single rating if doing so hides risks. Report confidence separately for functionality, performance, security, and resilience where helpful.
 
-## 5. Cấu trúc một báo cáo mức độ tin cậy
+## 5. Structure of a Confidence Report
 
-Một báo cáo ngắn vẫn cần đủ thông tin để người đọc hiểu kết luận được đưa ra dựa trên điều gì. Nên bao gồm:
+Even a brief report needs enough detail for readers to understand what conclusions rest upon. Include:
 
-1. **Phạm vi:** tính năng, yêu cầu, luồng người dùng, phiên bản hoặc mã build được đánh giá.
-2. **Rủi ro trọng yếu:** điều gì có thể xảy ra nếu chức năng lỗi và mức ảnh hưởng.
-3. **Bằng chứng:** các lớp kiểm thử đã chạy, số ca đạt/thất bại/bỏ qua và độ bao phủ có liên quan.
-4. **Chất lượng bộ kiểm thử:** ca flaky, lỗi môi trường, dữ liệu hoặc giả lập có thể ảnh hưởng kết quả.
-5. **Lỗi còn mở:** mức độ nghiêm trọng, ảnh hưởng, cách giảm thiểu và người phụ trách.
-6. **Giới hạn:** môi trường, tích hợp, dữ liệu hoặc tình huống chưa được xác minh.
-7. **Đánh giá:** mức độ tin cậy, lý do và khuyến nghị hành động tiếp theo.
+1. **Scope:** features, requirements, user flows, version, or build ID evaluated.
+2. **Key risks:** what could go wrong if the feature fails and its impact level.
+3. **Evidence:** test layers executed, pass/fail/skipped counts, and relevant coverage.
+4. **Test suite quality:** flaky cases, environment failures, data, or mocks that could skew results.
+5. **Open defects:** severity, impact, mitigations, and owners.
+6. **Limitations:** unverified environments, integrations, data, or scenarios.
+7. **Assessment:** confidence level, rationale, and recommended next actions.
 
-### Ví dụ minh họa
+### Illustrative Example
 
-Giả sử nhóm đánh giá luồng thanh toán của một phiên bản mới:
+Suppose a team evaluates the payment flow of a new release:
 
-- Phạm vi: tạo đơn hàng, tính tổng tiền và nhận kết quả thanh toán.
-- Bằng chứng: 64 ca kiểm thử đã được lên lịch; 62 ca đạt, 2 ca bị bỏ qua vì môi trường sandbox của nhà cung cấp không khả dụng.
-- Đã kiểm tra: unit test cho quy tắc tính tiền, integration test với cơ sở dữ liệu và contract test cho định dạng thông điệp.
-- Chưa kiểm tra: luồng đầu cuối với nhà cung cấp thanh toán thật và tình huống callback đến trễ khi có tải cao.
-- Lỗi còn mở: không có lỗi nghiêm trọng đã biết trong phạm vi kiểm tra.
-- Đánh giá: **Mức độ tin cậy trung bình** đối với luồng thanh toán. Bằng chứng cho logic nội bộ khá đầy đủ, nhưng tích hợp thực tế và hành vi callback khi tải cao chưa được xác minh.
+- Scope: order creation, total calculation, and receiving payment outcomes.
+- Evidence: 64 scheduled test cases; 62 passed, 2 skipped because the provider sandbox was unavailable.
+- Tested: unit tests for pricing rules, integration tests with the database, and contract tests for message formats.
+- Not tested: end-to-end flow with the real payment provider and delayed callback scenarios under high load.
+- Open defects: no known severe defects within tested scope.
+- Assessment: **Medium confidence** for the payment flow. Evidence for internal logic is fairly thorough, yet real integration and callback behavior under high load remain unverified.
 
-Cách trình bày này cho phép người đọc hiểu vì sao 62 ca đạt chưa đủ để kết luận mức độ tin cậy cao. Nó cũng chỉ ra bước tiếp theo có giá trị nhất: khôi phục môi trường sandbox, chạy kiểm thử đầu cuối và kiểm tra callback trong điều kiện tải phù hợp.
+This presentation lets readers see why 62 passing cases do not suffice to declare high confidence. It also highlights the highest-value next steps: restore the sandbox environment, run end-to-end tests, and test callbacks under appropriate load.
 
-Có thể dùng mẫu sau cho báo cáo thực tế:
+The following template can be used for practical reporting:
 
 ~~~text
-Phạm vi và phiên bản:
-Rủi ro trọng yếu:
-Môi trường và dữ liệu:
-Các lớp kiểm thử đã thực hiện:
-Kết quả: đạt / thất bại / bỏ qua / flaky
-Độ bao phủ và cách đo:
-Lỗi còn mở:
-Giới hạn và giả định:
-Mức độ tin cậy: Cao / Trung bình / Thấp
-Cơ sở đánh giá:
-Khuyến nghị và hành động tiếp theo:
+Scope and version:
+Key risks:
+Environment and data:
+Test layers executed:
+Results: passed / failed / skipped / flaky
+Coverage and measurement method:
+Open defects:
+Limitations and assumptions:
+Confidence level: High / Medium / Low
+Basis of assessment:
+Recommendations and next actions:
 ~~~
 
-## 6. Những cách diễn đạt cần tránh
+## 6. Phrasing to Avoid
 
-Một số cách báo cáo dễ khiến người đọc hiểu sai bằng chứng:
+Certain reporting phrases easily mislead readers about evidence:
 
-- **“Không còn lỗi.”** Kiểm thử không thể chứng minh mọi lỗi đã được loại bỏ. Nên nói “Không phát hiện lỗi trong phạm vi và điều kiện đã kiểm tra”.
-- **“Coverage 100%, vậy là an toàn.”** Hãy nêu rõ loại coverage, phạm vi đo và các rủi ro chưa được kiểm tra.
-- **“Tất cả test đều pass.”** Cần nói thêm số ca đã chạy, số ca bị bỏ qua, ca flaky và các luồng quan trọng có nằm trong phạm vi hay không.
-- **“Độ tin cậy 99%.”** Chỉ dùng xác suất khi có mô hình, dữ liệu và phương pháp hiệu chuẩn hỗ trợ con số đó. Nếu không, hãy dùng mức định tính kèm lý do.
-- **“Đã kiểm thử đầy đủ.”** Cụm từ này quá rộng. Hãy mô tả yêu cầu, luồng, loại dữ liệu và điều kiện đã kiểm tra.
-- **Bỏ qua giới hạn của môi trường.** Nếu dùng mock, dữ liệu giả hoặc sandbox, hãy nêu rõ để người đọc không hiểu nhầm đó là bằng chứng từ hệ thống thật.
+- **“Zero bugs remaining.”** Testing cannot prove all bugs are gone. Say “No defects found within the tested scope and conditions.”
+- **“100% coverage, so it is safe.”** State the coverage type, measured scope, and untested risks.
+- **“All tests passed.”** Also state how many ran, how many were skipped, flaky cases, and whether critical flows were in scope.
+- **“99% confidence.”** Use probabilities only when backed by calibrated models, data, and methods. Otherwise, use qualitative levels with rationale.
+- **“Fully tested.”** Too broad. Describe the requirements, flows, data types, and conditions checked.
+- **Omitting environment limits.** If mocks, synthetic data, or sandboxes were used, state this clearly so readers do not mistake them for real-system evidence.
 
-Phân biệt rõ **thất bại**, **bỏ qua** và **chưa kiểm tra**. Một ca thất bại là bằng chứng có vấn đề cần điều tra; một ca bị bỏ qua không cung cấp bằng chứng về hành vi; một tình huống chưa kiểm tra là khoảng trống cần được đánh giá theo rủi ro.
+Clearly distinguish **failed**, **skipped**, and **untested**. A failed case is evidence of an issue needing investigation; a skipped case supplies no behavioral evidence; an untested scenario is a gap requiring risk evaluation.
 
-## 7. Danh sách rà soát trước khi công bố kết quả
+## 7. Pre-Publication Checklist
 
-- [ ] Phạm vi, phiên bản và môi trường được ghi rõ.
-- [ ] Các luồng có rủi ro cao được liên kết với yêu cầu và bằng chứng kiểm thử.
-- [ ] Kết quả đạt, thất bại, bỏ qua và flaky được phân biệt.
-- [ ] Loại coverage và cách tính được giải thích.
-- [ ] Các mock, test double và tích hợp chưa xác minh được nêu rõ.
-- [ ] Lỗi còn mở có mức độ ảnh hưởng và phương án xử lý.
-- [ ] Mức độ tin cậy có lý do cụ thể và gắn với phạm vi.
-- [ ] Khuyến nghị tiếp theo giúp giảm khoảng trống rủi ro lớn nhất.
+- [ ] Scope, version, and environment are explicitly recorded.
+- [ ] High-risk flows are linked to requirements and test evidence.
+- [ ] Passed, failed, skipped, and flaky results are distinguished.
+- [ ] Coverage types and calculation methods are explained.
+- [ ] Mocks, test doubles, and unverified integrations are clearly noted.
+- [ ] Open defects list impact severity and handling plans.
+- [ ] Confidence level includes concrete reasons tied to scope.
+- [ ] Next recommendations target reducing the largest risk gap.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử làm giảm sự không chắc chắn bằng cách tạo ra bằng chứng có thể kiểm tra lại. Mức độ tin cậy chỉ có ý nghĩa khi gắn với một phạm vi cụ thể, rủi ro đã xác định, chất lượng bộ kiểm thử và những giới hạn còn tồn tại. Khi báo cáo cả điều đã biết lẫn điều chưa được xác minh, nhóm phát triển, kiểm thử và người ra quyết định có thể lựa chọn bước tiếp theo dựa trên rủi ro thực tế thay vì một con số dễ gây hiểu nhầm.
+Testing reduces uncertainty by producing verifiable evidence. A confidence level only has meaning when tied to a specific scope, identified risks, test suite quality, and remaining limitations. By reporting both what is known and what remains unverified, development, testing, and decision-makers can choose next steps based on real risk rather than misleading numbers.

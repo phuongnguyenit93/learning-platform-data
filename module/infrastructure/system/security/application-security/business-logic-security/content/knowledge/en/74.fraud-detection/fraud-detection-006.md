@@ -1,144 +1,144 @@
-# Giải quyết hồ sơ nghi ngờ gian lận — Fraud case resolution
+# Fraud case resolution
 
-Trong chương **Fraud Detection**, giải quyết hồ sơ là quá trình chuyển một nghi vấn thành kết luận có căn cứ, biện pháp được cấp phép và kết quả đã được đối soát. Công việc có thể bao gồm xác định cảnh báo sai, ngăn yêu cầu hoàn tiền trùng, xử lý lạm dụng khuyến mại, khôi phục quyền cho người dùng hợp lệ hoặc chuyển một phần việc sang nhóm có thẩm quyền.
+In the **Fraud Detection** chapter, case resolution is the process of turning a suspicion into a justified conclusion, authorized measures, and reconciled outcomes. Work may include confirming a false alert, preventing duplicate refund requests, handling promotion abuse, restoring access for legitimate users, or transferring part of the work to an authorized team.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Trọng tâm là giữ các quy tắc nghiệp vụ khi đóng một hồ sơ: không bỏ bước phê duyệt, không thao tác sai đối tượng, không hoàn tiền hai lần và không gỡ hạn chế do hồ sơ khác tạo ra. State machine, quyền theo đối tượng, transaction và idempotency phải tiếp tục có hiệu lực trong công cụ điều tra.
+This lesson belongs to module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. The focus is preserving business rules when closing a case: never skipping approval steps, acting on wrong objects, refunding twice, or lifting restrictions created by another case. State machines, object-level authorization, transactions, and idempotency must remain enforced inside investigation tools.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tín hiệu rủi ro, kết luận điều tra, biện pháp và kết quả thực thi.
-- Viết điều kiện đủ để giải quyết một hồ sơ và điều kiện mở lại.
-- Thiết kế kế hoạch xử lý gắn với bằng chứng, phiên bản và phê duyệt.
-- Xử lý retry, tranh chấp giữa người vận hành, callback đến muộn và kết quả chưa rõ.
-- Xây dựng các tình huống kiểm thử lạm dụng quy trình giải quyết hồ sơ.
+- Distinguish risk signals, investigation conclusions, measures, and execution results.
+- Write sufficient conditions for resolving a case and conditions for reopening.
+- Design a resolution plan bound to evidence, versions, and approvals.
+- Handle retries, operator concurrency, late callbacks, and indeterminate outcomes.
+- Build test cases for abuse of the case resolution workflow.
 
-Các vai trò, mã trạng thái, số tiền và thời hạn trong bài là ví dụ thiết kế. Chúng cần được điều chỉnh theo sản phẩm và chính sách của tổ chức; không phải quy tắc mặc định của mọi hệ thống chống gian lận.
+The roles, status codes, amounts, and deadlines in this lesson are design examples. They must be adapted to each product and organizational policy; they are not default rules for every fraud prevention system.
 
-## 1. Giải quyết hồ sơ cần tạo ra điều gì?
+## 1. What must case resolution produce?
 
-Một cảnh báo “gửi yêu cầu hoàn tiền nhiều lần” chưa cho biết người dùng gian lận. Nguyên nhân có thể là retry sau timeout, lỗi client, một người cố gửi nhiều lệnh khác nhau hoặc sự kiện bị xử lý lặp trong hệ thống phát hiện.
+An alert for "multiple refund requests submitted" does not mean the user committed fraud. The cause could be post-timeout retries, a client bug, someone intentionally issuing distinct commands, or duplicate event processing in the detection system.
 
-Nếu hỗ trợ viên chỉ chọn “đóng hồ sơ”, hệ thống có thể còn các vấn đề:
+If support staff merely click "close case", the system may leave problems unresolved:
 
-- Khoản hoàn tiền vẫn chưa biết đã thực hiện hay chưa.
-- Hạn chế tạm thời của khách hàng chưa được gỡ.
-- Một hồ sơ khác vẫn cần giữ hạn chế nhưng đã bị gỡ nhầm.
-- Quyết định không ghi căn cứ, khiến người điều tra sau không tái dựng được.
-- Nhãn “gian lận” được gửi sang hệ thống phân tích dù chưa đủ bằng chứng.
+- It remains unknown whether the refund actually executed.
+- Temporary customer restrictions were never lifted.
+- Another case still needing a restriction had its hold lifted by mistake.
+- The decision recorded no rationale, preventing later investigators from reconstructing it.
+- A "fraud" label was sent to analytics without sufficient evidence.
 
-Một lần giải quyết hoàn chỉnh nên có bốn đầu ra:
+A complete resolution should produce four outputs:
 
-| Đầu ra | Câu hỏi cần trả lời |
-|---|---|
-| Kết luận có phạm vi | Đã xác định điều gì, cho đối tượng và khoảng sự kiện nào? |
-| Căn cứ quyết định | Nguồn nào đã được kiểm tra, còn điểm chưa chắc chắn nào? |
-| Kế hoạch và kết quả hành động | Hệ thống được phép làm gì và thực tế đã làm đến đâu? |
-| Trách nhiệm sau xử lý | Có phần việc đang chờ, lịch xem lại hoặc quyền khiếu nại nào? |
+| Output | Question to answer |
+| --- | --- |
+| Scoped conclusion | What was determined, for which target objects and event range? |
+| Decision basis | Which sources were checked, and what uncertainties remain? |
+| Action plan and outcomes | What was the system authorized to do, and how far did execution get? |
+| Post-resolution ownership | Are there pending follow-up tasks, review schedules, or appeal rights? |
 
-Trạng thái hồ sơ là trạng thái vận hành. Nó không tự thay thế trạng thái của thanh toán, tài khoản, ưu đãi hoặc yêu cầu hoàn tiền.
+Case status is an operational status. It does not replace the status of payments, accounts, promotions, or refund requests.
 
-## 2. Tách tín hiệu, kết luận, hành động và thiệt hại
+## 2. Separating signals, conclusions, actions, and losses
 
-### 2.1. Bốn lớp dữ liệu khác nhau
+### 2.1. Four distinct data layers
 
-| Lớp | Ví dụ | Cách diễn giải |
-|---|---|---|
-| Tín hiệu phát hiện | Năm request hoàn tiền trong hai phút | Điều kiện cần xem xét, chưa phải kết luận |
-| Kết luận điều tra | Các request là retry cùng thao tác đã đối soát | Nhận định có phạm vi và căn cứ |
-| Biện pháp xử lý | Không tạo khoản hoàn mới; gỡ một hạn chế của hồ sơ | Hành động cần quyền và kiểm tra riêng |
-| Kết quả thực tế | Khoản hoàn gốc thành công; hạn chế của hồ sơ đã gỡ | Dữ kiện xác nhận tác động |
+| Layer | Example | Interpretation |
+| --- | --- | --- |
+| Detection signal | Five refund requests in two minutes | Condition requiring review, not a conclusion |
+| Investigation conclusion | Requests are retries of one reconciled operation | Scoped, evidence-backed judgment |
+| Handling measure | Create no new refund; lift one case hold | Action requiring separate permissions and checks |
+| Actual outcome | Original refund succeeded; case hold lifted | Fact confirming impact |
 
-Điểm rủi ro cao là đầu vào để ưu tiên hoặc áp dụng biện pháp tạm thời theo chính sách. Nếu hệ thống chưa hiệu chuẩn điểm thành xác suất, không được diễn giải một điểm số như “xác suất gian lận 95%”. Kể cả điểm đã được hiệu chuẩn, quyết định với một hồ sơ vẫn cần xem xét chất lượng dữ liệu và điều kiện nghiệp vụ.
+A high risk score is input for prioritizing or applying temporary measures per policy. If the system has not calibrated scores into probabilities, never interpret a score as "95% fraud probability." Even with calibrated scores, resolving a case still requires evaluating data quality and business conditions.
 
-Một người dùng bị chặn giao dịch cũng chưa chứng minh đã gian lận. Biện pháp ngăn ngừa và kết luận về hành vi cần có các trường dữ liệu riêng.
+Having transactions blocked does not prove fraud either. Preventive measures and behavioral conclusions need separate data fields.
 
-### 2.2. Bộ kết luận minh họa
+### 2.2. Illustrative conclusion set
 
-| Kết luận | Ý nghĩa | Điều kiện ghi nhận |
-|---|---|---|
-| `CONFIRMED_FRAUD` | Có đủ căn cứ theo chính sách cho hành vi gian lận cụ thể | Lưu nhận định, bằng chứng và người có thẩm quyền |
-| `FALSE_POSITIVE` | Cảnh báo đang xét đã được giải thích bằng hoạt động hợp lệ hoặc lỗi phát hiện | Nêu rõ cảnh báo nào sai và bằng chứng giải thích |
-| `POLICY_ABUSE` | Có lạm dụng quy tắc sản phẩm nhưng không gán thêm kết luận ngoài căn cứ | Ánh xạ với chính sách và hành động cụ thể |
-| `INCONCLUSIVE` | Chưa đủ căn cứ để xác nhận hoặc bác bỏ | Ghi điểm còn thiếu và hướng xử lý tiếp |
+| Conclusion | Meaning | Recording requirement |
+| --- | --- | --- |
+| `CONFIRMED_FRAUD` | Sufficient evidence per policy for specific fraudulent behavior | Record judgment, evidence, and authorized actor |
+| `FALSE_POSITIVE` | Alert under review explained by legitimate activity or detection bug | Specify which alert was wrong and supporting evidence |
+| `POLICY_ABUSE` | Product-rule abuse without adding unsupported conclusions | Map to specific policy and action |
+| `INCONCLUSIVE` | Insufficient basis to confirm or refute | Record missing items and next handling path |
 
-Đây là taxonomy của ví dụ. Hệ thống thực tế cần định nghĩa ranh giới và quan hệ giữa các nhãn, tránh việc hai điều tra viên dùng cùng từ cho hai ý nghĩa khác nhau.
+This is an example taxonomy. Production systems must define boundaries and relationships among labels so two investigators do not use the same term for different meanings.
 
-`DUPLICATE`, `MERGED` hoặc `TRANSFERRED` nên thể hiện cách xử lý hồ sơ, không tự trở thành nhãn gian lận cho khách hàng. Một hồ sơ được chuyển tuyến vẫn cần người tiếp nhận và trách nhiệm theo dõi rõ ràng.
+`DUPLICATE`, `MERGED`, or `TRANSFERRED` should describe case handling mechanics, never become customer fraud labels. A transferred case still needs a receiving owner and clear tracking responsibility.
 
-### 2.3. Thiệt hại không được đếm từ số cảnh báo
+### 2.3. Losses must not be counted from alert volume
 
-Cần tách giá trị bị đe dọa, thiệt hại đã xác nhận, số đã thu hồi và số còn đang tranh chấp hoặc đối soát. Một khoản tiền có nhiều cảnh báo hoặc nhiều case không được tính lặp vào tổng thiệt hại.
+Separate value at risk, confirmed loss, recovered amounts, and amounts still disputed or under reconciliation. An amount triggering multiple alerts or cases must not be double-counted in total loss.
 
-Không coi một lệnh bị chặn là khoản thiệt hại đã xảy ra rồi được thu hồi. Tương tự, nhà cung cấp chấp nhận yêu cầu thu hồi chưa chứng minh tiền đã được thu hồi thành công.
+Never treat a blocked command as realized loss that was then recovered. Likewise, a provider accepting a recovery request does not prove funds were successfully recovered.
 
-Các con số cần liên kết với bút toán hoặc operation có thẩm quyền và giữ đúng loại tiền. Quy tắc quy đổi để báo cáo tổng phải được định nghĩa riêng với dữ liệu giao dịch gốc.
+Figures must link to authoritative ledger entries or operations and keep exact currencies. Conversion rules for aggregate reporting must be defined separately from raw transaction data.
 
-## 3. Bất biến nghiệp vụ khi giải quyết hồ sơ
+## 3. Business invariants during case resolution
 
-| Bất biến | Cách thể hiện trong hệ thống |
-|---|---|
-| Đúng quyền và đối tượng | Người xử lý có quyền với tenant, hồ sơ và từng hành động được đề xuất |
-| Có căn cứ cho kết luận | Kết luận tham chiếu một tập bằng chứng đã xác minh và có phiên bản |
-| Không coi nghi vấn là sự thật đã chứng minh | Tín hiệu, độ tin cậy và kết luận được lưu riêng |
-| Không tạo giá trị trùng | Hoàn tiền, thu hồi ưu đãi hoặc bồi hoàn phải có định danh nghiệp vụ chống trùng |
-| Không gỡ hạn chế ngoài phạm vi | Chỉ xử lý các hold hoặc restriction thuộc quyết định được cấp phép |
-| Không làm mất lịch sử | Điều chỉnh, mở lại và thu hồi tạo phiên bản hoặc sự kiện mới |
-| Không đóng khi tác động bắt buộc chưa rõ | Operation chưa có kết quả phải được đối soát hoặc chuyển giao theo điều kiện rõ |
-| Không dùng duyệt cũ cho nội dung mới | Kết luận, hành động và tham số trọng yếu gắn với cùng phiên bản |
-| Không xử lý lặp sai khi cạnh tranh | Hai điều tra viên hoặc worker cùng thao tác vẫn giữ được bất biến |
-| Không bỏ quên trách nhiệm theo dõi | Mọi phần việc còn mở có người phụ trách, thời hạn và trạng thái riêng |
+| Invariant | How expressed in the system |
+| --- | --- |
+| Right authorization and object | Handler is authorized for tenant, case, and each proposed action |
+| Evidence-backed conclusion | Conclusion references a verified, versioned evidence set |
+| Never treat suspicion as proven fact | Signals, confidence, and conclusions are stored separately |
+| No duplicate value creation | Refunds, clawbacks, or payouts carry deduplicating business IDs |
+| Never lift out-of-scope restrictions | Act only on holds or restrictions covered by the authorized decision |
+| Never erase history | Revisions, reopenings, and revocations create new versions or events |
+| Never close with unclear mandatory impact | Unresolved operations must be reconciled or handed off under explicit rules |
+| Never apply old approvals to new content | Conclusions, actions, and critical parameters bind to the same version |
+| No erroneous duplicate handling under race | Concurrent investigators or workers still preserve invariants |
+| Never drop follow-up ownership | Every open task has an owner, deadline, and separate status |
 
-OWASP khuyến nghị mô hình hóa workflow ở máy chủ, kiểm tra quyền theo ngữ cảnh đối tượng và bảo vệ các đoạn đọc–kiểm tra–ghi trước cạnh tranh. Các nguyên tắc này áp dụng trực tiếp cho thao tác giải quyết hồ sơ có thể làm thay đổi tiền, quyền hoặc trạng thái. Xem [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+OWASP recommends modeling workflows server-side, checking object-context authorization, and protecting read–check–write sequences against concurrency. These principles apply directly to case resolution operations that modify funds, privileges, or states. See [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-Ví dụ, một khoản hoàn phải tiếp tục tuân theo điều kiện:
+For example, a refund must continue obeying:
 
 ```text
 successfulRefunds + activeRefundReservations + requestedRefund
     <= refundableCapturedAmount
 ```
 
-Các thành phần phải cùng thanh toán, loại tiền và đơn vị, với quy tắc tính tránh trừ cùng một khoản hai lần. Kết luận “đã xác nhận gian lận” không tự cho phép vượt điều kiện này hoặc sửa sổ giao dịch để khớp câu chuyện điều tra.
+All terms must match the same payment, currency, and minor unit, with rules preventing subtracting the same item twice. A "confirmed fraud" conclusion does not authorize violating this condition or editing ledgers to fit an investigation narrative.
 
-## 4. Hồ sơ cần dữ liệu nào để quyết định?
+## 4. What data does a case need to decide?
 
-### 4.1. Tập bằng chứng có cấu trúc
+### 4.1. Structured evidence set
 
-Một hồ sơ nên liên kết được:
+A case should link:
 
-- Các tín hiệu gốc, phiên bản rule hoặc model, thời điểm và dữ liệu đầu vào liên quan.
-- Các đối tượng nghiệp vụ như tài khoản, đơn, thanh toán, ưu đãi và operation.
-- Sự kiện thực tế đã xác nhận cùng nguồn và thời điểm đối soát.
-- Những nhận định đang kiểm tra, bằng chứng hỗ trợ và bằng chứng mâu thuẫn.
-- Biện pháp tạm thời đã áp dụng, chủ sở hữu và điều kiện xem lại.
-- Lịch sử phân công, xác minh, đề xuất, phê duyệt và chuyển trạng thái.
+- Raw signals, rule or model versions, timestamps, and relevant input data.
+- Business objects such as account, order, payment, promotion, and operation.
+- Confirmed actual events with provenance and reconciliation timestamps.
+- Hypotheses under check, supporting evidence, and contradicting evidence.
+- Applied temporary measures, owners, and review conditions.
+- History of assignments, verifications, proposals, approvals, and state transitions.
 
-Đối với mỗi nhận định, cần tách dữ kiện quan sát được khỏi suy luận. Ví dụ “ba request có cùng idempotency key và digest” là dữ kiện; “đây là retry hợp lệ” là kết luận cần đối chiếu thêm người gọi, operation và ngữ cảnh.
+For each assertion, separate observed facts from inferences. For instance, "three requests share the same idempotency key and digest" is a fact; "this is a valid retry" is a conclusion needing verification against caller, operation, and context.
 
-### 4.2. Chất lượng và nguồn gốc
+### 4.2. Quality and provenance
 
-| Nguồn | Vai trò có thể có | Giới hạn cần kiểm tra |
-|---|---|---|
-| Sổ giao dịch và operation nội bộ | Xác định tác động đã được hệ thống ghi nhận | Dữ liệu có thể đang chờ đối soát bên ngoài |
-| Kết quả nhà cung cấp qua kênh xác thực | Xác nhận trạng thái thao tác liên quan | Phải khớp merchant, tenant và mã giao dịch |
-| Audit quản trị | Giải thích ai đã đổi quyền hoặc trạng thái | Cần kiểm tra độ phủ và quyền truy cập |
-| Thông tin do khách hàng cung cấp | Giải thích ngữ cảnh, bổ sung chứng cứ | Có thể nhầm, bị sửa hoặc không thuộc đúng đối tượng |
-| Điểm hoặc rule phát hiện | Ưu tiên kiểm tra và giải thích cảnh báo | Không tự chứng minh chủ thể có lỗi |
+| Source | Potential role | Limitations to check |
+| --- | --- | --- |
+| Ledger and internal operations | Determine system-recorded impact | Data may still await external reconciliation |
+| Provider results via authenticated channel | Confirm related operation state | Must match merchant, tenant, and transaction ID |
+| Admin audit logs | Explain who changed permissions or states | Verify coverage and access controls |
+| Customer-provided info | Clarify context, add evidence | May be mistaken, altered, or belong to wrong object |
+| Detection scores or rules | Prioritize review and explain alerts | Does not prove subject guilt |
 
-Đừng đếm nhiều bản sao của cùng một nguồn thành nhiều xác nhận độc lập. Một email, ảnh chụp email và ghi chú sao chép nội dung email vẫn có thể cùng xuất phát từ một thông tin chưa được xác minh.
+Never count multiple copies of the same source as independent confirmations. An email, screenshot of that email, and a note quoting it may all stem from a single unverified claim.
 
-Giá trị hash giúp đối chiếu tính toàn vẹn so với bản đã ghi nhận, không chứng minh nội dung là thật hoặc ai có quyền sử dụng. Dữ liệu nhập vào cần được hiển thị an toàn; nội dung ghi chú không được trở thành chỉ dẫn có thẩm quyền để công cụ tự bỏ kiểm tra.
+Hashes verify integrity against a recorded copy, not truthfulness or who is authorized to use it. Imported data must be rendered safely; note contents must never become authoritative directives causing tools to skip checks.
 
-### 4.3. Thời gian và dữ liệu đến muộn
+### 4.3. Timing and late-arriving data
 
-Lưu riêng thời điểm sự kiện, thời điểm tiếp nhận và thời điểm xác minh. Một callback đến muộn có thể giải thích request retry trước đó; không suy ra thứ tự nghiệp vụ chỉ từ thứ tự các dòng xuất hiện trên màn hình.
+Store event time, ingestion time, and verification time separately. A late callback can explain an earlier retry request; never infer business order purely from row order on screen.
 
-Khi nguồn mâu thuẫn, cần xác định hệ thống có thẩm quyền cho từng loại dữ kiện và tạo công việc đối soát. Nếu chưa biết khoản hoàn đã thành công, hồ sơ không nên kết luận rằng “không có giao dịch” chỉ vì chưa thấy callback.
+When sources conflict, identify the authoritative system for each data type and create a reconciliation task. If refund completion is unknown, the case must not conclude "no transaction occurred" simply because no callback has arrived yet.
 
-## 5. Kế hoạch giải quyết gắn với phiên bản
+## 5. Version-bound resolution plan
 
-Kết luận không nên được lưu dưới dạng một nút “Fraud/Not fraud” rồi tự áp dụng nhiều hành động ngầm. Hãy tạo một kế hoạch có phiên bản, tách kết luận khỏi danh sách hành động.
+Conclusions should not be saved as a single "Fraud/Not fraud" toggle that implicitly fires multiple actions. Create a versioned plan separating the conclusion from the action list.
 
-Ví dụ hồ sơ cảnh báo hoàn tiền trùng sau timeout:
+Example case for a duplicate refund alert after timeout:
 
 ```json
 {
@@ -171,148 +171,148 @@ Ví dụ hồ sơ cảnh báo hoàn tiền trùng sau timeout:
 }
 ```
 
-Đây là snapshot minh họa do máy chủ quản lý, không phải tập thuộc tính client được tự khẳng định. `financialDecision` ghi rõ không tạo khoản hoàn mới; thao tác tài chính gốc được theo dõi bằng `originalRefundOperationId`.
+This is an illustrative server-managed snapshot, not client-asserted attributes. `financialDecision` explicitly records creating no new refund; the original financial operation is tracked via `originalRefundOperationId`.
 
-Kế hoạch cần ràng buộc với tenant, hồ sơ, đối tượng, bằng chứng, chính sách và thời hạn. Thay đổi kết luận, đích tác động, số tiền, hold hoặc căn cứ trọng yếu phải tạo phiên bản mới và đánh giá lại phê duyệt.
+Plans must bind to tenant, case, objects, evidence, policy, and expiration. Changing the conclusion, target, amount, holds, or key evidence must create a new version and re-evaluate approvals.
 
-Danh tính người lập và người duyệt lấy từ ngữ cảnh được xác thực. Nếu chính sách yêu cầu độc lập, một người dùng hai tài khoản không được tính thành hai người chỉ vì hai `userId` khác nhau.
+Maker and approver identities come from authenticated context. If policy requires independence, one person using two accounts must not count as two people merely because of different `userId`s.
 
-Nếu không cần hành động, kế hoạch vẫn cần ghi lý do `NO_ACTION_REQUIRED` cùng điều kiện đóng. “Không hành động vì không đủ bằng chứng” và “không hành động vì request đã được xử lý đúng” là hai kết quả khác nhau cần phân biệt.
+If no action is needed, the plan must still record `NO_ACTION_REQUIRED` with closing conditions. "No action due to insufficient evidence" and "no action because the request was already handled properly" are distinct outcomes that must stay separate.
 
 
-## 6. Quy trình ra quyết định và phân tách trách nhiệm
+## 6. Decision workflow and separation of duties
 
-### 6.1. Phân loại và giao người chịu trách nhiệm
+### 6.1. Triage and ownership assignment
 
-Khi tiếp nhận hồ sơ, cần xác định phạm vi, mức ưu tiên, tác động đang diễn ra và người phụ trách. Các cảnh báo trùng có thể được gom về cùng hồ sơ, nhưng phải giữ liên kết tới từng tín hiệu nguồn.
+At intake, determine scope, priority, ongoing impact, and owner. Duplicate alerts may merge into one case while preserving links to each source signal.
 
-Cơ chế claim hoặc lease giúp giảm hai người cùng xử lý một việc. Nó không thay thế quyền truy cập, kiểm tra phiên bản hay cơ chế đồng thời tại bước tạo tác động. Một điều tra viên mở màn hình trước chưa có quyền ghi đè quyết định mới hơn.
+Claim or lease mechanisms reduce two people working on the same case simultaneously. They do not replace authorization, version checks, or concurrency controls at execution time. An investigator who opened the screen earlier has no right to overwrite a newer decision.
 
-### 6.2. Điều tra và kiểm tra giả thuyết thay thế
+### 6.2. Investigating and testing alternative hypotheses
 
-Đối với cảnh báo hoàn tiền trùng, có thể xem xét:
+For a duplicate refund alert, consider:
 
-| Giả thuyết | Dữ liệu cần đối chiếu |
-|---|---|
-| Retry hợp lệ | Key, digest, người gọi, operation gốc và thời điểm timeout |
-| Client tự gửi lệnh mới | Key khác nhau, nội dung, luồng client và các operation được tạo |
-| Pipeline phát hiện đếm lặp | Mã sự kiện nguồn, trạng thái consumer và dấu vết xử lý |
-| Yêu cầu tác động sai thanh toán | Quan hệ tenant, người yêu cầu, đơn và payment |
-| Có thao tác quản trị bất thường | Audit về thay đổi quyền, phê duyệt hoặc vượt hạn mức |
+| Hypothesis | Data to cross-check |
+| --- | --- |
+| Valid retry | Key, digest, caller, original operation, and timeout timestamp |
+| Client intentionally issuing new commands | Distinct keys, payloads, client flow, and created operations |
+| Detection pipeline double-counting | Source event IDs, consumer status, and processing logs |
+| Request targeting wrong payment | Tenant relationship, requester, order, and payment |
+| Abnormal administrative action | Audits of permission changes, approvals, or limit overrides |
 
-Việc dùng key khác nhau có thể là lỗi client hoặc hành vi cố ý. Nó là dữ kiện cần giải thích, chưa tự chứng minh động cơ. Kết luận nên giới hạn ở điều đã có căn cứ, chẳng hạn “đã phát hiện yêu cầu vượt hạn mức và đã chặn” thay vì gán thêm nhận định không được chứng minh.
+Using different keys could be a client bug or deliberate behavior. It is a fact needing explanation, not proof of motive. Conclusions should stay bounded to substantiated facts—such as "detected over-limit request and blocked"—rather than adding unproven claims.
 
-### 6.3. Phê duyệt phù hợp tác động
+### 6.3. Impact-appropriate approvals
 
-Chính sách có thể cho điều tra viên tự ghi một số kết luận ít rủi ro, nhưng yêu cầu người duyệt độc lập cho hoàn tiền ngoại lệ, gỡ hạn chế nhạy cảm, thu hồi tài sản hoặc thay đổi quyền lớn.
+Policy may allow investigators to record low-risk conclusions independently, while requiring an independent approver for exception refunds, sensitive hold releases, asset clawbacks, or major privilege changes.
 
-Cần xác định:
+Specify:
 
-- Ai được đề xuất và ai được duyệt từng hành động.
-- Người duyệt có đúng phạm vi tenant và đối tượng không.
-- Có yêu cầu độc lập theo người hoặc nhóm chức năng không.
-- Quyết định có còn hiệu lực khi quyền, bằng chứng hoặc chính sách thay đổi không.
-- Hành động có nằm trong hạn mức và loại ngoại lệ được phép không.
+- Who may propose and who may approve each action.
+- Whether the approver has matching tenant and object scope.
+- Whether person- or role-based independence is required.
+- Whether decisions remain valid when permissions, evidence, or policies change.
+- Whether actions stay within allowed limits and exception types.
 
-OWASP khuyến nghị kiểm tra cấp phép giao dịch tại máy chủ, bảo vệ thứ tự các bước và kiểm tra cuối gắn với thực thi. Nếu dữ liệu giao dịch thay đổi, thông tin cấp phép trước đó cần được xử lý lại phù hợp. Xem [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP recommends server-side transaction authorization, enforcing step order, and tying final checks to execution. If transaction data changes, prior authorization info must be re-handled appropriately. See [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-### 6.4. Thiếu bằng chứng và quá hạn xử lý
+### 6.4. Missing evidence and handling deadlines
 
-Đưa hồ sơ vào trạng thái chờ có chủ sở hữu, nội dung còn thiếu và mốc xem lại. Với biện pháp tạm thời, phải định nghĩa thời hạn, người có quyền gia hạn và điều kiện hết hiệu lực hoặc chuyển tuyến.
+Place cases in a waiting state with an owner, missing items, and review milestone. For temporary measures, define expiration, who may extend them, and expiration or escalation conditions.
 
-Không tự đổi `INCONCLUSIVE` thành `CONFIRMED_FRAUD` chỉ vì khách hàng chưa phản hồi. Việc không phản hồi có thể được chính sách dùng cho một quyết định vận hành nhất định, nhưng không được làm biến mất mức độ chưa chắc chắn của kết luận.
+Never flip `INCONCLUSIVE` to `CONFIRMED_FRAUD` merely because the customer did not reply. Non-response may inform a specific operational policy decision, but must not erase conclusion uncertainty.
 
-Tương tự, quá thời hạn xử lý không tự cho phép đóng mọi phần việc hoặc giữ hạn chế vô thời hạn. Cần tuyến leo thang và quyết định có thẩm quyền cho phần việc chưa xong.
+Similarly, breaching a handling deadline does not auto-close tasks or extend restrictions indefinitely. Require an escalation path and authoritative decision for unfinished work.
 
-## 7. State machine của hồ sơ và hành động
+## 7. Case and action state machines
 
-### 7.1. Vòng đời hồ sơ
+### 7.1. Case lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> NEW
-    NEW --> TRIAGED: Xác định phạm vi và người phụ trách
-    TRIAGED --> UNDER_REVIEW: Bắt đầu điều tra
-    UNDER_REVIEW --> WAITING_FOR_EVIDENCE: Thiếu căn cứ
-    WAITING_FOR_EVIDENCE --> UNDER_REVIEW: Có dữ liệu mới
-    UNDER_REVIEW --> RESOLUTION_PROPOSED: Chốt kết luận và kế hoạch
-    RESOLUTION_PROPOSED --> PENDING_APPROVAL: Cần duyệt độc lập
-    RESOLUTION_PROPOSED --> APPROVED: Chính sách không cần duyệt riêng
-    PENDING_APPROVAL --> APPROVED: Duyệt đúng phiên bản
-    PENDING_APPROVAL --> UNDER_REVIEW: Yêu cầu điều chỉnh
-    APPROVED --> UNDER_REVIEW: Điều kiện hoặc căn cứ thay đổi
-    APPROVED --> RESOLVING: Qua cổng kiểm tra cuối
-    RESOLVING --> OUTCOME_UNKNOWN: Chưa rõ tác động
-    OUTCOME_UNKNOWN --> RESOLVING: Đã đối soát để tiếp tục
-    RESOLVING --> ACTION_FAILED: Xác nhận hành động thất bại
-    ACTION_FAILED --> UNDER_REVIEW: Lập phương án mới
-    RESOLVING --> RESOLVED: Đạt điều kiện hoàn tất
-    RESOLVED --> REOPENED: Có căn cứ mở lại
-    REOPENED --> UNDER_REVIEW: Tạo vòng điều tra mới
+    NEW --> TRIAGED: Scope and owner assigned
+    TRIAGED --> UNDER_REVIEW: Investigation started
+    UNDER_REVIEW --> WAITING_FOR_EVIDENCE: Missing basis
+    WAITING_FOR_EVIDENCE --> UNDER_REVIEW: New data arrived
+    UNDER_REVIEW --> RESOLUTION_PROPOSED: Conclusion and plan finalized
+    RESOLUTION_PROPOSED --> PENDING_APPROVAL: Independent approval needed
+    RESOLUTION_PROPOSED --> APPROVED: Policy needs no separate approval
+    PENDING_APPROVAL --> APPROVED: Exact version approved
+    PENDING_APPROVAL --> UNDER_REVIEW: Revision requested
+    APPROVED --> UNDER_REVIEW: Conditions or basis changed
+    APPROVED --> RESOLVING: Passed final check gate
+    RESOLVING --> OUTCOME_UNKNOWN: Impact unclear
+    OUTCOME_UNKNOWN --> RESOLVING: Reconciled to continue
+    RESOLVING --> ACTION_FAILED: Action failure confirmed
+    ACTION_FAILED --> UNDER_REVIEW: Draft new plan
+    RESOLVING --> RESOLVED: Completion criteria met
+    RESOLVED --> REOPENED: Basis to reopen
+    REOPENED --> UNDER_REVIEW: New investigation round
 ```
 
-Sơ đồ là mô hình minh họa. Các tuyến gộp trùng hoặc chuyển nhóm cần quy tắc riêng và không được dùng làm đường bỏ qua phần việc bắt buộc.
+This diagram is an illustrative model. Duplicate-merging or team-transfer paths need separate rules and must never serve as shortcuts past mandatory work.
 
-`APPROVED` chỉ có nghĩa kế hoạch đủ điều kiện được xem xét thực thi. Quyền hiện tại, dữ liệu đối tượng và các bất biến vẫn phải được kiểm tra tại bước thực thi.
+`APPROVED` only means the plan is eligible to be considered for execution. Current authorization, object data, and invariants must still be checked at execution time.
 
-### 7.2. Vòng đời từng hành động
+### 7.2. Per-action lifecycle
 
-Một hồ sơ có thể chứa nhiều hành động với kết quả khác nhau:
+A case may contain multiple actions with different outcomes:
 
 ```text
 PLANNED -> QUEUED -> RUNNING -> SUCCEEDED
                           -> FAILED_CONFIRMED
                           -> OUTCOME_UNKNOWN
 
-PLANNED hoặc QUEUED -> CANCELLED, nếu chưa vượt điểm cam kết
+PLANNED or QUEUED -> CANCELLED, if before commitment point
 ```
 
-Hành động bên ngoài có thể không hủy được sau khi đã gửi. Quy trình cần định nghĩa điểm cam kết và cách đối soát, thay vì để một nút hủy luôn báo thành công.
+External actions may be uncancellable once sent. Workflows must define the commitment point and reconciliation method rather than letting a cancel button always report success.
 
-Một kế hoạch gồm “gỡ hold, gửi thông báo, thu hồi ưu đãi” phải ghi được kết quả từng mục. Không dùng một cờ `done` chung để che việc một hành động còn chưa rõ.
+A plan containing "lift hold, send notification, claw back promotion" must track each item's outcome. Never use a single `done` flag to mask an action whose outcome remains unknown.
 
-### 7.3. Điều kiện chuyển sang RESOLVED
+### 7.3. Conditions to transition to RESOLVED
 
-Trong chính sách minh họa, điều kiện gồm:
+In this illustrative policy, criteria include:
 
-- Kết luận, căn cứ, phạm vi và phiên bản đã được chốt.
-- Phê duyệt bắt buộc có hiệu lực và gắn đúng nội dung.
-- Các hành động bắt buộc có kết quả xác định hoặc đã được chuyển giao theo một tuyến được cho phép, có người nhận trách nhiệm rõ ràng.
-- Biện pháp tạm thời của hồ sơ đã được xử lý hoặc tiếp tục theo một quyết định có chủ sở hữu và mốc xem lại.
-- Các operation tài chính liên quan đã được đối soát đủ cho kết luận và hành động đang đóng.
-- Audit và các công việc thông báo cần thiết đã được tạo bền vững.
+- Conclusion, rationale, scope, and versions are finalized.
+- Mandatory approvals are valid and bound to exact content.
+- Mandatory actions have confirmed outcomes or were handed off via an authorized path with a clear owner.
+- Case temporary measures were resolved or continued under an owned decision with a review date.
+- Relevant financial operations are reconciled sufficiently for the closing conclusion and actions.
+- Mandatory audits and required notification jobs are durably created.
 
-Nếu hệ thống chọn chỉ cho đóng khi mọi hành động bắt buộc đã hoàn tất, không được lách bằng cách đổi chúng thành tùy chọn. Nếu cho phép chuyển giao, trạng thái của việc được chuyển vẫn phải hiển thị và liên kết được từ hồ sơ gốc.
+If the system chooses to allow closing only when all mandatory actions finish, do not bypass this by flipping them to optional. If handoff is allowed, handed-off work status must remain visible and linked from the original case.
 
-## 8. Thực thi kế hoạch mà vẫn giữ bất biến
+## 8. Executing plans while preserving invariants
 
-### 8.1. Kiểm tra cuối tại điểm tạo tác động
+### 8.1. Final checks at the point of impact
 
-Khi thực thi, máy chủ đọc kế hoạch đã chốt thay vì tin một tập tham số mới từ giao diện. Cần kiểm tra quyền người thực hiện, phiên bản hồ sơ, bằng chứng, quyết định, đối tượng và trạng thái hiện tại.
+At execution, the server reads the finalized plan rather than trusting fresh parameters from the UI. Verify executor authorization, case version, evidence, decision, target objects, and current state.
 
-Ví dụ, đề xuất gỡ `HOLD-FRC-6006` không cho phép gỡ `HOLD-OTHER-88`. Nếu hold đã được thay đổi hoặc chuyển sang một quy trình khác, phải đánh giá lại thay vì tìm một hold gần giống để thao tác.
+For instance, proposing to release `HOLD-FRC-6006` does not permit releasing `HOLD-OTHER-88`. If the hold was modified or transferred to another workflow, re-evaluate instead of searching for a similar hold to mutate.
 
-Quyền điều tra không tự cho phép hoàn tiền hoặc khóa tài khoản. Mỗi hành động nhạy cảm cần quyền và điều kiện riêng, kể cả khi được gọi từ một màn hình có tên “Resolve case”.
+Investigation privileges do not automatically grant refund or account-lock permissions. Each sensitive action needs its own permissions and preconditions, even when invoked from a screen labeled "Resolve case."
 
-### 8.2. Mô hình hạn chế theo nguyên nhân
+### 8.2. Cause-scoped restriction model
 
-Một tài khoản có thể đồng thời chịu nhiều hạn chế:
+An account may carry multiple concurrent restrictions:
 
 ```text
 ACC-101
-  HOLD-FRC-6006: tạo bởi hồ sơ FRC-6006, đang chờ giải thích retry
-  HOLD-OTHER-88: tạo bởi hồ sơ FRC-6088, cần xác minh độc lập
+  HOLD-FRC-6006: created by case FRC-6006, awaiting retry explanation
+  HOLD-OTHER-88: created by case FRC-6088, needs independent verification
 ```
 
-Khi giải quyết `FRC-6006` là cảnh báo sai, chỉ gỡ hold thuộc phạm vi quyết định đó. Hạn chế hiệu lực của tài khoản được tính lại từ những nguyên nhân còn hoạt động. `HOLD-OTHER-88` vẫn có thể giữ tài khoản ở trạng thái hạn chế.
+When resolving `FRC-6006` as a false alert, lift only the hold within that decision's scope. Effective account restrictions are recomputed from remaining active causes. `HOLD-OTHER-88` can still keep the account restricted.
 
-Thiết kế cần lưu chủ sở hữu, loại hạn chế, đối tượng, phạm vi hành động bị chặn và điều kiện hết hiệu lực. Một cờ toàn cục `blocked=false` dễ làm mất các nguyên nhân độc lập.
+The design must store owner, restriction type, object, blocked action scope, and expiration criteria. A global `blocked=false` flag easily wipes out independent causes.
 
-Nếu nhiều dịch vụ cùng quản lý hạn chế, cần quy tắc tổng hợp và nguồn có thẩm quyền. Chỉ khóa bảng case trong một dịch vụ không bảo vệ được việc dịch vụ khác thêm một hạn chế cùng lúc.
+If multiple services manage restrictions, define aggregation rules and authoritative sources. Locking only the case table in one service does not prevent another service from adding a restriction concurrently.
 
-### 8.3. Transaction cục bộ cho trường hợp gỡ hold
+### 8.3. Local transaction for lifting a hold
 
-Đoạn mã giả theo phong cách Java dưới đây minh họa trường hợp dữ liệu hồ sơ, hold, quyết định và kết quả đối soát nằm trong cùng phạm vi transaction. Các phương thức là hợp đồng thiết kế, không phải mã Java có thể sao chép để chạy.
+The Java-style pseudocode below illustrates the case where case data, holds, decisions, and reconciliation results reside within the same transaction scope. Methods represent design contracts, not copy-pasteable runnable Java.
 
 ```java
 ResolutionRef resolveFalsePositive(ResolveCommand cmd, AnalystContext actor) {
@@ -356,155 +356,155 @@ ResolutionRef resolveFalsePositive(ResolveCommand cmd, AnalystContext actor) {
 }
 ```
 
-Các điều kiện cần hiện thực hóa:
+Requirements to realize in implementation:
 
-- Truy vấn tài khoản và hold tiếp tục giới hạn theo tenant và quan hệ với hồ sơ; định danh tài khoản không tự là quyền truy cập.
-- Khóa aggregate hạn chế chỉ hữu ích nếu mọi đường thêm, gỡ và tính hạn chế cùng tuân theo cơ chế đó.
-- Quyền, quyết định và tập bằng chứng có thể thay đổi phải tham gia cơ chế đồng thời phù hợp; nếu nằm ở dịch vụ khác, transaction cục bộ không tự khóa được chúng.
-- Operation có ràng buộc duy nhất được cơ sở dữ liệu thực thi, không chỉ kiểm tra `exists()` trước khi ghi.
-- Phương thức đánh dấu hoàn tất kiểm tra toàn bộ hành động bắt buộc của kế hoạch; ví dụ này chỉ có một hành động cục bộ và không tạo thêm hoàn tiền.
-- Mọi ghi dữ liệu nghiệp vụ, idempotency, audit bắt buộc và outbox trong ví dụ cùng commit hoặc cùng rollback.
-- Các lần từ chối cần được ghi theo cơ chế không mất theo rollback nghiệp vụ, với nội dung tối thiểu phù hợp.
+- Account and hold queries remain scoped by tenant and case relation; an account ID is not access permission.
+- Locking the restriction aggregate works only if all paths adding, lifting, and computing restrictions follow the same protocol.
+- Mutable permissions, decisions, and evidence sets must participate in appropriate concurrency control; if held in external services, a local transaction cannot lock them.
+- Operations have database-enforced unique constraints, not merely `exists()` checks before inserting.
+- The completion marker verifies all mandatory plan actions; this example has only one local action and creates no additional refund.
+- Business writes, idempotency, mandatory audits, and outbox entries in this example commit or roll back atomically.
+- Rejections must be logged via a mechanism surviving business rollbacks, with appropriate minimal details.
 
-Đối với deadlock hoặc xung đột phiên bản, retry phải đọc và kiểm tra lại điều kiện. Không chỉ gửi lại các giá trị đã đọc trước đó rồi giả định kế hoạch vẫn hợp lệ.
+On deadlocks or version conflicts, retries must re-read and re-check preconditions. Never blindly replay stale values assuming the plan stays valid.
 
-### 8.4. Chống trùng ở nhiều lớp
+### 8.4. Multi-layer deduplication
 
-| Lớp | Ràng buộc minh họa | Mục đích |
-|---|---|---|
-| Request API | Key theo tenant, chủ thể và hành động; gắn digest | Trả lại kết quả cũ cho retry cùng nội dung |
-| Hành động giải quyết | Duy nhất theo case, phiên bản kế hoạch và actionId | Key khác không tạo lại cùng hành động |
-| Operation tiền hoặc giá trị | Định danh nghiệp vụ ở dịch vụ thực thi | Nhiều case không tạo trùng cùng khoản tác động |
-| Sự kiện tích hợp | Định danh sự kiện và chuyển trạng thái hợp lệ | Callback hoặc message lặp không cộng tác động lần nữa |
+| Layer | Illustrative constraint | Purpose |
+| --- | --- | --- |
+| API request | Key scoped by tenant, subject, and action; bound to digest | Return old result for identical retries |
+| Resolution action | Unique by case, plan version, and actionId | Different keys do not recreate the same action |
+| Monetary or value operation | Business ID at execution service | Multiple cases do not duplicate the same impact |
+| Integration events | Event ID and valid state transitions | Repeated callbacks or messages do not re-apply effects |
 
-Hai hồ sơ khác nhau có thể cùng liên quan một khoản thanh toán. Tính duy nhất theo case chưa đủ ngăn hoàn hai lần; dịch vụ tiền phải giữ bất biến toàn thanh toán và đối chiếu các operation liên quan.
+Two different cases can involve the same payment. Case-level uniqueness alone does not prevent double refunds; the payment service must enforce payment-wide invariants and reconcile related operations.
 
-Cùng idempotency key nhưng thay kết luận, phiên bản hoặc đối tượng phải báo xung đột. Trước khi trả lại kết quả đã cache, vẫn cần kiểm tra người gọi có quyền xem dữ liệu đó ở thời điểm hiện tại.
+Same idempotency key with changed conclusion, version, or target must raise a conflict. Before returning cached results, verify the caller still has read permission at the current time.
 
-## 9. Hành động bên ngoài, timeout và đối soát
+## 9. External actions, timeouts, and reconciliation
 
-### 9.1. Lưu ý định trước, theo dõi kết quả sau
+### 9.1. Persist intent first, track outcomes afterward
 
-Với hành động gọi nhà cung cấp hoặc dịch vụ khác, một transaction cục bộ có thể lưu operation, tiêu thụ quyết định theo hợp đồng, cập nhật case sang `RESOLVING` và tạo outbox. Worker thực hiện operation sau commit.
+For actions calling providers or external services, a local transaction may persist the operation, consume the decision per contract, transition the case to `RESOLVING`, and write an outbox entry. Workers execute post-commit.
 
-Cần xác định điểm cam kết: quyết định đã cấp phép bền vững cho operation hay worker còn phải kiểm tra lại trước tác động. Quy tắc thu hồi, hết hạn và hủy phải khớp lựa chọn đó. Một trường `approved=true` trong message không đủ để bỏ qua phần kiểm tra cần thiết.
+Define the commitment point: whether the decision durably authorized the operation or the worker must re-verify before acting. Revocation, expiration, and cancellation rules must match that choice. An `approved=true` field in a message is insufficient to skip required checks.
 
-Outbox không tự bảo đảm hệ thống bên ngoài thực hiện đúng một lần. Dùng định danh operation ổn định và cơ chế idempotency của bên nhận nếu có, theo đúng thời hạn và cách so khớp tham số mà tích hợp hỗ trợ.
+An outbox does not guarantee external systems execute once. Use stable operation IDs and receiver-side idempotency where supported, matching the integration's TTL and parameter-matching rules.
 
-### 9.2. Timeout không chứng minh không có tác động
+### 9.2. Timeout does not prove non-impact
 
-Sau khi gửi yêu cầu, có thể xảy ra:
+After sending a request, any of these can occur:
 
-- Bên nhận chưa thực hiện và không phản hồi.
-- Bên nhận đã thực hiện nhưng phản hồi bị mất.
-- Bên nhận đang xử lý và sẽ gửi kết quả sau.
+- Receiver never executed and did not respond.
+- Receiver executed, but the response was lost.
+- Receiver is still processing and will send a result later.
 
-Vì vậy, giữ operation ở `OUTCOME_UNKNOWN` và đối soát theo mã cũ. Không tạo operation mới chỉ để có một phản hồi nhanh hơn. Một action chỉ được xem là thất bại xác định khi có căn cứ phù hợp với giao thức tích hợp, kể cả khả năng kết quả đến muộn.
+Therefore, keep the operation in `OUTCOME_UNKNOWN` and reconcile using the old ID. Never create a new operation just to get a faster response. An action is confirmed failed only with basis matching the integration protocol, accounting for late results.
 
-Nếu có tiền đang giữ chỗ, cần tiếp tục tính đúng trong bất biến cho đến khi có điều kiện giải phóng được định nghĩa. Case không được gỡ giữ chỗ tùy ý chỉ vì điều tra viên đã chọn kết luận.
+If funds are reserved, keep them properly counted in invariants until defined release criteria are met. Cases must never release reservations arbitrarily simply because an investigator chose a conclusion.
 
-### 9.3. Callback trùng hoặc không đúng thứ tự
+### 9.3. Duplicate or out-of-order callbacks
 
-Cần xác minh nguồn callback, quan hệ tenant–đối tượng–operation và tính hợp lệ của chuyển trạng thái. Sự kiện bị phát lại không được ghi thêm một khoản tiền hoặc gỡ hạn chế lần nữa.
+Verify callback provenance, tenant–object–operation relationships, and state transition validity. Replayed events must not credit/debit funds or lift restrictions a second time.
 
-Không mặc định sự kiện đến cuối cùng là trạng thái đúng nhất. Một callback cũ đến trễ không được làm operation đã xác nhận thành công quay về trạng thái đang xử lý. Kết quả mâu thuẫn cần được đối soát và ghi lịch sử, không ghi đè để làm dashboard hết cảnh báo.
+Do not assume the last-arriving event holds the truest state. A stale late callback must not revert a confirmed-succeeded operation back to processing. Conflicting outcomes must be reconciled and logged as history, never overwritten to clear dashboard alerts.
 
-## 10. Điều chỉnh, mở lại và gộp hồ sơ
+## 10. Revisions, reopening, and merging cases
 
-### 10.1. Mở lại khi có căn cứ mới
+### 10.1. Reopening with new basis
 
-Có thể mở lại khi xuất hiện bằng chứng mới đáng kể, kết quả đối soát mâu thuẫn, người có thẩm quyền phát hiện lỗi hoặc người dùng cung cấp thông tin khiến kết luận cần đánh giá lại.
+Reopen when substantial new evidence emerges, reconciliation conflicts arise, authorized staff spot errors, or users submit info warranting re-evaluation.
 
-Lưu lý do mở lại, người thực hiện, kết luận trước và phiên bản mới. Không xóa quyết định cũ. Các operation đã thành công vẫn là sự kiện đã xảy ra; mở lại case không làm chúng tự biến mất hoặc được phép chạy lại.
+Record the reopening reason, actor, prior conclusion, and new version. Never delete old decisions. Already succeeded operations remain historical facts; reopening a case does not erase them or authorize re-running them.
 
-Nếu cần thay đổi bù, tạo hành động mới có căn cứ, trạng thái mong đợi và thẩm quyền riêng. Ví dụ, gỡ nhầm một hạn chế không được khắc phục bằng cách sửa lịch sử như thể chưa từng gỡ.
+If compensating changes are needed, create a new justified action with its own expected state and authority. For example, accidentally lifting a restriction is not fixed by editing history as if it was never lifted.
 
-### 10.2. Gộp trùng cần giữ quan hệ và trách nhiệm
+### 10.2. Merging duplicates must preserve relations and accountability
 
-Một hồ sơ trùng có thể liên kết tới hồ sơ chính thay vì lặp điều tra. Tuy nhiên, cần kiểm tra:
+A duplicate case may link to a primary case instead of duplicating investigations. However, verify:
 
-- Hai hồ sơ thực sự nói về cùng vấn đề nào và phần nào khác nhau.
-- Bằng chứng, người phụ trách và công việc chờ đã được chuyển giao ra sao.
-- Các hold thuộc hồ sơ nào, có cần đổi chủ sở hữu theo quyết định rõ ràng không.
-- Operation tài chính hoặc thu hồi giá trị có bị đếm và thực hiện lặp không.
-- Người dùng của từng phạm vi có được phép xem hồ sơ chính không.
+- Exactly where the two cases overlap and where they differ.
+- How evidence, ownership, and pending tasks transfer.
+- Which case owns holds, and whether ownership transfers explicitly.
+- Whether financial operations or clawbacks could be double-counted or re-executed.
+- Whether users in each scope are authorized to view the primary case.
 
-Gộp không tự xác nhận hai chủ thể là cùng người và không tự gỡ mọi hạn chế của hồ sơ phụ. Hồ sơ liên tenant cần quyền điều tra liên tenant riêng, không mở quyền chỉ vì dữ liệu có liên quan.
+Merging does not automatically confirm two subjects are the same person, nor lift all holds on the secondary case. Cross-tenant cases require dedicated cross-tenant investigation permissions; never open access merely because data is related.
 
-### 10.3. Chuyển tuyến vẫn cần theo dõi
+### 10.3. Transfers still require tracking
 
-Nếu công việc chuyển sang nhóm thanh toán, an ninh tài khoản hoặc người xử lý tranh chấp, ghi đơn vị nhận, mã hồ sơ liên quan, phần việc, thời hạn và tiêu chí phản hồi. “Đã chuyển” không đồng nghĩa biện pháp bên ngoài đã hoàn thành.
+If work moves to payments, account security, or dispute teams, record the receiving unit, linked case ID, work scope, deadline, and feedback criteria. "Transferred" does not mean external measures are complete.
 
-Với `INCONCLUSIVE`, có thể kết thúc vòng điều tra theo chính sách nhưng cần giữ nhãn chưa xác định và quyết định rõ cho biện pháp tạm thời. Không mặc định kéo dài hạn chế hoặc biến người dùng thành đối tượng gian lận đã xác nhận.
+With `INCONCLUSIVE`, an investigation round may close per policy while keeping the indeterminate label and clear decisions for temporary measures. Never default to extending restrictions indefinitely or turning the user into a confirmed fraudster.
 
 
-## 11. Thông báo, xem xét lại và trải nghiệm người dùng hợp lệ
+## 11. Notifications, reconsiderations, and legitimate user experience
 
-### 11.1. Thông báo dựa trên kết quả thực tế
+### 11.1. Notifications grounded in confirmed facts
 
-Thông báo cần phản ánh điều đã xác nhận. Nếu mới tiếp nhận lệnh gỡ hạn chế ở hệ thống khác, chưa thể thông báo tài khoản đã hoàn toàn hoạt động bình thường.
+Notifications must reflect confirmed reality. If a hold-release command was only just queued to another system, do not tell the user their account is already fully restored.
 
-Với ví dụ cảnh báo sai do retry, có thể thông báo rằng yêu cầu đã được kiểm tra, khoản hoàn gốc đã có kết quả và hồ sơ này không tạo thêm khoản hoàn. Nếu tài khoản còn hạn chế do một vấn đề khác, nội dung không được làm người dùng hiểu rằng mọi hạn chế đều đã được gỡ.
+In the retry false-alert example, notify that the request was checked, the original refund has an outcome, and this case created no extra refund. If the account remains restricted for another issue, wording must not imply all restrictions were lifted.
 
-Thông báo nên giải thích phạm vi kết quả, việc còn chờ, mốc phản hồi tiếp theo và cách cung cấp thêm thông tin phù hợp. Không tiết lộ dữ liệu của người khác, bí mật xác thực hoặc chi tiết quy tắc giúp lạm dụng hệ thống phát hiện.
+Notifications should explain outcome scope, pending items, next response milestones, and how to submit more info properly. Never disclose other users' data, auth secrets, or rule details aiding detection evasion.
 
-### 11.2. Yêu cầu xem xét lại
+### 11.2. Reconsideration requests
 
-Một luồng xem xét lại có thể nhận bằng chứng bổ sung, đối chiếu kết luận và chuyển tới người khác theo chính sách. Yêu cầu đó phải liên kết với hồ sơ và quyết định trước, không trở thành một lệnh tự động gỡ hạn chế.
+A reconsideration flow may accept supplemental evidence, check conclusions, and route to another reviewer per policy. Such requests must link to the prior case and decision, never acting as an automatic unblock command.
 
-Cần tránh biến việc gửi nhiều yêu cầu xem xét lại thành cách né hạn mức hoặc tạo thêm bồi hoàn. Các request có thể được gom về cùng quy trình, nhưng vẫn giữ nội dung mới, thời điểm nhận và người chịu trách nhiệm.
+Avoid letting repeated reconsideration requests bypass limits or trigger extra payouts. Requests may group into one workflow while preserving new content, receipt timestamps, and responsible owners.
 
-Nếu yêu cầu bị từ chối xem xét lại, phải ghi lý do theo chính sách. Việc khách hàng không đồng ý không tự là tín hiệu đủ để xác nhận gian lận.
+If reconsideration is denied, log the policy reason. A customer disagreeing is not by itself sufficient signal to confirm fraud.
 
-### 11.3. Biện pháp tương xứng và có thể kiểm tra
+### 11.3. Proportionate and verifiable measures
 
-Một kết luận cảnh báo sai cần dẫn đến việc xem xét các hậu quả do chính cảnh báo tạo ra: hạn chế, điểm trạng thái, hàng đợi chờ và thông báo trước đó. Tuy nhiên, chỉ điều chỉnh những hậu quả nằm trong phạm vi có căn cứ.
+A false-alert finding should trigger reviewing consequences created by that alert: holds, status scores, pending queues, and prior notices. Adjust only consequences within the justified scope.
 
-Đối với hồ sơ chưa rõ, chính sách cần xác định biện pháp tạm thời phù hợp, thời hạn và tuyến xem lại. Không yêu cầu người dùng cung cấp mật khẩu, OTP cho nhân viên hoặc bí mật hệ thống để được bỏ hạn chế; bước xác minh nên diễn ra trên luồng được bảo vệ và trả về kết quả có phạm vi rõ ràng.
+For unclear cases, policy must define appropriate temporary measures, deadlines, and review paths. Never ask users to share passwords, OTPs with staff, or system secrets to lift restrictions; verification must run through protected flows returning scoped outcomes.
 
-## 12. Audit và bảo vệ dữ liệu hồ sơ
+## 12. Auditing and protecting case data
 
-### 12.1. Dấu vết cần tái dựng được quyết định
+### 12.1. Trail required to reconstruct decisions
 
-Một chuỗi audit hữu ích gồm:
+A useful audit chain includes:
 
-| Nhóm | Dữ liệu cần liên kết |
-|---|---|
-| Tín hiệu | Alert, rule hoặc model version, thời điểm và phạm vi |
-| Hồ sơ | Case, tenant, đối tượng và phiên bản |
-| Điều tra | Người phụ trách, nhận định, verification và phiên bản tập bằng chứng |
-| Quyết định | Kết luận, reason code, kế hoạch và policy version |
-| Phê duyệt | Người lập, người duyệt, thời điểm, phạm vi và hiệu lực |
-| Tác động | Action, operation, idempotency record tham chiếu, kết quả trước/sau |
-| Theo dõi | Chuyển tuyến, thông báo, mốc xem lại, mở lại và điều chỉnh |
+| Group | Data to link |
+| --- | --- |
+| Signals | Alert, rule or model version, timestamp, and scope |
+| Case | Case, tenant, objects, and versions |
+| Investigation | Owner, hypotheses, verifications, and evidence-set version |
+| Decision | Conclusion, reason code, plan, and policy version |
+| Approval | Maker, approver, timestamp, scope, and validity |
+| Impact | Action, operation, referenced idempotency record, before/after results |
+| Follow-up | Transfers, notifications, review milestones, reopenings, and revisions |
 
-OWASP khuyến nghị ghi đủ ngữ cảnh thời điểm, chủ thể, hành động và kết quả; các hoạt động nghiệp vụ bất thường cũng cần được quan sát. Dữ liệu từ vùng tin cậy khác cần được xem xét nguồn và độ tin cậy. Xem [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP recommends logging sufficient context—timestamp, subject, action, and outcome—and monitoring unusual business activities. Data from other trust boundaries requires checking provenance and trustworthiness. See [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Audit nên phân biệt đề xuất với thực thi và thành công cục bộ với kết quả bên ngoài. Các sự kiện như `RESOLUTION_PROPOSED`, `RESOLUTION_APPROVED`, `ACTION_REQUESTED`, `ACTION_RECONCILED` và `CASE_RESOLVED` có ý nghĩa khác nhau.
+Audits should distinguish proposals from executions, and local commits from external outcomes. Events like `RESOLUTION_PROPOSED`, `RESOLUTION_APPROVED`, `ACTION_REQUESTED`, `ACTION_RECONCILED`, and `CASE_RESOLVED` have distinct meanings.
 
-### 12.2. Giữ lịch sử và quyền đọc phù hợp
+### 12.2. Preserving history and proper read access
 
-Điều chỉnh kết luận phải giữ phiên bản cũ, lý do, người sửa và liên kết tới thông tin mới. Quyền sửa quyết định, quyền thực thi và quyền xóa dữ liệu audit cần được phân tách phù hợp để tránh một người che mọi dấu vết của mình.
+Conclusion revisions must retain old versions, reasons, editors, and links to new info. Permissions to edit decisions, execute actions, and delete audit data should be separated so no one person can erase all their traces.
 
-Người được xem case chưa chắc được tải mọi tài liệu gốc hoặc xuất toàn bộ hồ sơ. Cần quyền theo tenant, đối tượng và trường dữ liệu, cùng dấu vết truy cập với dữ liệu nhạy cảm.
+Viewing a case does not necessarily allow downloading all raw documents or exporting full case files. Enforce tenant-, object-, and field-level permissions alongside access trails for sensitive data.
 
-Tài liệu gốc nên nằm trong kho được kiểm soát; ghi chú và log lưu tham chiếu hoặc dữ liệu đã che khi phù hợp. Tránh sao chép toàn bộ thông tin định danh, dữ liệu thanh toán hoặc bí mật vào nhiều nơi chỉ để thuận tiện tra cứu.
+Original documents should live in controlled storage; notes and logs store references or masked data where appropriate. Avoid copying full identity records, payment credentials, or secrets across systems merely for lookup convenience.
 
-Thời hạn lưu, xóa và bảo toàn theo nhu cầu điều tra cần được tổ chức định nghĩa. Đóng case không tự đồng nghĩa được xóa mọi chứng cứ; cũng không có nghĩa giữ mọi tài liệu vô thời hạn.
+Retention, deletion, and investigation-hold timelines must be defined by the organization. Closing a case does not mean deleting all evidence; nor does it mean keeping everything forever.
 
-### 12.3. Case đã đóng vẫn cần khả năng đối soát
+### 12.3. Closed cases still require reconciliation
 
-Hệ thống cần tra được operation và quyết định liên quan ngay cả khi case không còn trong hàng đợi làm việc. Callback hoặc thông tin mới đến sau khi đóng phải được gắn vào đúng hồ sơ và kích hoạt tuyến đánh giá lại khi cần.
+The system must remain able to look up related operations and decisions even after a case leaves active queues. Callbacks or new info arriving post-closure must attach to the right case and trigger re-evaluation paths when needed.
 
-Không cập nhật lặng lẽ kết luận cũ để số liệu khớp kết quả mới. Việc điều chỉnh là một sự kiện có trách nhiệm riêng và có thể ảnh hưởng nhãn phản hồi cho hệ thống phát hiện.
+Never quietly mutate old conclusions so metrics match late outcomes. Revisions are separate accountable events that can impact feedback labels for detection systems.
 
-## 13. Phản hồi cho hệ thống phát hiện và đo hiệu quả xử lý
+## 13. Feedback to detection systems and measuring resolution effectiveness
 
-### 13.1. Kết luận vận hành chưa tự là nhãn huấn luyện chuẩn
+### 13.1. Operational conclusions are not automatically standard training labels
 
-Một hồ sơ có thể đóng vì trùng, chuyển nhóm, hết một vòng xử lý hoặc chưa đủ bằng chứng. Những lý do đó không tự là nhãn “không gian lận” hoặc “gian lận”.
+A case may close as duplicate, transferred, timed out of a cycle, or lacking evidence. Those reasons are not "non-fraud" or "fraud" labels.
 
-Nếu gửi kết quả sang rule engine hoặc pipeline phân tích, nên có hợp đồng nhãn gồm:
+When sending outcomes to rule engines or analytics pipelines, define a label contract:
 
 ```text
 case_id, resolution_version
@@ -513,117 +513,117 @@ reason_code, evidence_set_version
 reviewer_or_approver_ref
 policy_version, decided_at
 source_alert_refs, rule_or_model_version
-supersedes_label_ref, nếu đây là điều chỉnh
+supersedes_label_ref, if this is a revision
 ```
 
-`label_scope` cần nêu nhãn áp dụng cho một request, giao dịch, loại hành vi hay khoảng thời gian nào. Kết luận một cảnh báo retry là sai không tự chứng minh mọi hành động của tài khoản đều hợp lệ.
+`label_scope` must specify whether the label applies to a request, transaction, behavior type, or time range. Concluding one retry alert was false does not prove all actions on that account are legitimate.
 
-Hệ thống nhận cần xử lý nhãn bị thu hồi hoặc thay thế. Sự kiện cập nhật lặp không được tạo nhiều phiếu xác nhận cho cùng một quyết định.
+Receiving systems must handle revoked or superseded labels. Duplicate update events must not generate multiple confirmation votes for the same decision.
 
-### 13.2. Tránh vòng lặp tự củng cố
+### 13.2. Avoiding self-reinforcing loops
 
-Nếu model gắn điểm cao, tài khoản bị chặn và trạng thái bị chặn lại được dùng làm bằng chứng xác nhận model đúng, hệ thống tạo vòng lặp thiếu xác minh độc lập.
+If a model assigns a high score, the account is blocked, and that blocked state is fed back as proof the model was right, the system creates an unverified feedback loop.
 
-Tương tự, nếu mọi case `INCONCLUSIVE` đều bị ép thành nhãn gian lận để dễ huấn luyện, dữ liệu phản hồi sẽ không còn phản ánh mức độ chắc chắn thật. Cần giữ trạng thái chưa xác định và tiêu chí chọn nhãn đủ chất lượng riêng.
+Likewise, forcing every `INCONCLUSIVE` case into a fraud label for easier training strips feedback data of real uncertainty. Preserve indeterminate states and separate label-quality selection criteria.
 
-Dữ liệu xem xét thủ công cũng có thiên lệch lựa chọn: thường chỉ các cảnh báo hoặc nhóm rủi ro cao mới được điều tra. Không suy ra trực tiếp chất lượng trên toàn bộ giao dịch từ tập này nếu chưa có thiết kế đánh giá phù hợp.
+Manual review data also suffers selection bias: usually only alerted or high-risk segments get investigated. Never extrapolate quality directly across all transactions from this subset without an appropriate evaluation design.
 
-### 13.3. Chỉ số cần ghi rõ mẫu số
+### 13.3. Metrics must state explicit denominators
 
-| Chỉ số | Ý nghĩa cần định nghĩa |
-|---|---|
-| Thời gian tiếp nhận | Từ lúc phát sinh hoặc nhận alert đến khi có người phụ trách |
-| Thời gian kết luận | Từ đầu vòng điều tra đến khi có kết luận được chốt |
-| Thời gian giải quyết thực tế | Đến khi các điều kiện hoàn tất và đối soát được đáp ứng |
-| Tỷ trọng cảnh báo sai trong tập đã kết luận | Tập case nào được tính, gồm những nhãn nào và có loại chưa xác định không |
-| Tỷ lệ mở lại | Số hồ sơ mở lại trên nhóm hồ sơ đã giải quyết trong kỳ xác định |
-| Hành động chưa rõ kết quả | Số operation và tuổi chờ, theo nguồn và loại tác động |
-| Tác động tới người dùng hợp lệ | Hạn chế hoặc thời gian chờ do cảnh báo sau đó được xác định sai |
-| Thiệt hại và thu hồi xác nhận | Bút toán hoặc operation đã đối soát, có quy tắc chống đếm trùng |
+| Metric | Meaning to define |
+| --- | --- |
+| Intake time | From alert generation/receipt to owner assignment |
+| Conclusion time | From investigation start to finalized conclusion |
+| Actual resolution time | Until completion criteria and reconciliation are satisfied |
+| False-alert share in concluded set | Which cases are included, which labels count, and whether inconclusive cases are excluded |
+| Reopening rate | Reopened cases over cases resolved within a defined period |
+| Actions with unclear outcomes | Count and waiting age of operations, by source and impact type |
+| Impact on legitimate users | Restrictions or wait times from alerts later determined false |
+| Confirmed loss and recovery | Reconciled ledger entries or operations, with deduplication rules |
 
-Trong đánh giá nhị phân có nhãn tham chiếu, false positive rate thường tính bằng `FP / (FP + TN)`, tức trên các trường hợp thực sự không gian lận. Tỷ trọng cảnh báo sai trong những alert đã được xem xét có mẫu số khác và không nên được gọi lẫn là cùng chỉ số. Nếu chỉ có dữ liệu điều tra một phần, cần nói rõ giới hạn trước khi dùng tỷ lệ để thay rule.
+In binary evaluation with reference labels, false positive rate is typically `FP / (FP + TN)`, i.e., over truly non-fraudulent cases. The false-alert share among reviewed alerts has a different denominator and must not be conflated with FPR. If only partial investigation data exists, state limitations before using ratios to modify rules.
 
-Tốc độ đóng case cần được đọc cùng tỷ lệ mở lại, tác động chưa rõ và chất lượng kết luận. Tối ưu số case đóng mỗi ngày bằng cách bỏ đối soát sẽ làm mất ý nghĩa bảo vệ nghiệp vụ.
+Case closure speed must be read alongside reopening rates, unresolved impacts, and conclusion quality. Optimizing daily closed cases by skipping reconciliation defeats business protection.
 
-## 14. Kiểm thử các tình huống lạm dụng quy trình
+## 14. Testing workflow abuse scenarios
 
-Bảng dưới là đặc tả hành vi cần kiểm thử trong môi trường được phép. Quan sát cả trạng thái case, quyết định, hold, operation, sổ giao dịch, audit và outbox.
+The table below specifies behaviors to test in an authorized environment. Inspect case state, decision, hold, operation, ledger, audit, and outbox.
 
-| Tình huống | Thiết lập thử | Kết quả mong đợi |
-|---|---|---|
-| Giải quyết sai tenant | Người xử lý chỉ có quyền A gọi case của B | Không đọc hoặc thay đổi dữ liệu ngoài quyền |
-| Có quyền xem nhưng không có quyền hành động | Gọi hoàn tiền hoặc gỡ hạn chế từ màn hình case | Bị chặn bởi quyền theo hành động và đối tượng |
-| Giả trạng thái trên client | Gửi `approved=true` hoặc trạng thái cuối | Máy chủ dùng trạng thái và quyết định đã lưu |
-| Bỏ bước điều tra hoặc duyệt | Gọi thực thi từ `NEW` hoặc `PENDING_APPROVAL` | Không tạo tác động |
-| Tự phê duyệt khi bị cấm | Người lập dùng tài khoản hoặc vai trò khác để duyệt | Kiểm tra độc lập theo chính sách vẫn có hiệu lực |
-| Sửa kế hoạch sau duyệt | Đổi hold, số tiền hoặc kết luận | Quyết định cũ không được dùng |
-| Bằng chứng bị thu hồi | Thu hồi verification trước thực thi | Chặn hoặc đánh giá lại kế hoạch phụ thuộc |
-| Quyết định hết hạn | Gọi sau `expiresAt` | Không tạo tác động mới bằng quyết định cũ |
-| Quyền bị thu hồi | Thu hẹp phạm vi trước thực thi | Áp dụng quyền hiện tại theo hợp đồng |
-| Hai điều tra viên cùng sửa | Hai quyết định dựa trên cùng case version | Không ghi đè im lặng; một bên phải đánh giá lại |
-| Retry cùng key và nội dung | Phản hồi giải quyết bị mất | Trả lại cùng resolution, không chạy lại hành động |
-| Cùng key khác nội dung | Đổi phiên bản hoặc kết luận khi retry | Báo xung đột |
-| Hai key cùng action | Gửi thực thi đồng thời | Tối đa một tác động của cùng hành động |
-| Hai case cùng khoản hoàn | Hai kế hoạch cùng đề nghị hoàn một giao dịch | Dịch vụ tiền giữ bất biến và chống trùng liên case |
-| Gỡ sai hold | Case này tham chiếu hold của case khác | Bị chặn do không khớp chủ sở hữu và phạm vi |
-| Còn hold độc lập | Gỡ hold của case đã giải quyết | Hold khác còn hiệu lực; trạng thái tổng hợp vẫn đúng |
-| Thêm hold cạnh tranh | Một luồng thêm hạn chế khi luồng khác gỡ | Không ghi đè làm mất nguyên nhân mới |
-| Timeout hành động bên ngoài | Không nhận phản hồi sau khi gửi | `OUTCOME_UNKNOWN`, đối soát operation cũ |
-| Callback lặp | Phát lại cùng sự kiện | Không cộng tiền hoặc cập nhật tác động lần hai |
-| Callback cũ đến sau | Gửi trạng thái cũ sau kết quả cuối | Không đảo ngược chuyển trạng thái sai |
-| Kế hoạch thành công một phần | Một action xong, một action chưa rõ | Case không báo hoàn tất trái điều kiện; giữ kết quả từng mục |
-| Lỗi trước commit | Gây lỗi sau khi gỡ hold nhưng chưa commit | Không tồn tại trạng thái gỡ hold mà case và quyết định chưa khớp |
-| Mở lại hồ sơ | Có bằng chứng mới sau `RESOLVED` | Giữ lịch sử cũ, tạo vòng mới, không replay operation đã thành công |
-| Gộp hồ sơ có hold riêng | Gộp hai case liên quan | Không tự gỡ hoặc chuyển hold nếu chưa có quyết định rõ |
-| Thiếu bằng chứng quá hạn | Người dùng chưa phản hồi | Không tự gán `CONFIRMED_FRAUD`; có tuyến xử lý theo chính sách |
-| Nhãn chưa xác định | Đóng vòng điều tra với `INCONCLUSIVE` | Không ép thành nhãn nhị phân xác nhận gian lận |
-| Nhãn điều chỉnh bị giao lặp | Gửi lại sự kiện thay nhãn | Hệ thống nhận áp dụng đúng phiên bản, không đếm nhiều lần |
-| Truy cập tài liệu trực tiếp | Người ngoài phạm vi dùng evidenceId có thật | Bị chặn và có dấu vết truy cập phù hợp |
-| Thông báo trước đối soát | Worker mới tiếp nhận hành động | Không tuyên bố tác động đã hoàn tất |
+| Scenario | Test setup | Expected outcome |
+| --- | --- | --- |
+| Cross-tenant resolution | Handler with only tenant A access calls tenant B case | Cannot read or mutate unauthorized data |
+| Read-only access attempts action | Invoke refund or hold release from case screen | Blocked by action- and object-level authorization |
+| Client-forged state | Send `approved=true` or terminal state | Server uses persisted state and decisions |
+| Skip investigation or approval | Call execution from `NEW` or `PENDING_APPROVAL` | Produces no side effect |
+| Prohibited self-approval | Maker uses a different account or role to approve | Policy independence check remains enforced |
+| Modify plan post-approval | Change hold, amount, or conclusion | Old decision cannot be used |
+| Revoked evidence | Revoke verification before execution | Dependent plan blocked or re-evaluated |
+| Expired decision | Invoke after `expiresAt` | No new effect created from old decision |
+| Revoked permissions | Narrow scope before execution | Enforces current permissions per contract |
+| Concurrent edits by two analysts | Two decisions based on same case version | No silent overwrite; one must re-evaluate |
+| Retry same key and content | Resolution response lost | Returns same resolution, does not re-run actions |
+| Same key, different content | Change version or conclusion on retry | Reports conflict |
+| Two keys, same action | Send concurrent executions | At most one effect for the same action |
+| Two cases, same refund | Two plans propose refunding one payment | Payment service preserves invariants and cross-case deduplication |
+| Release wrong hold | Case A references case B's hold | Blocked due to mismatched owner and scope |
+| Independent hold remains | Release resolved case's hold | Other hold stays active; aggregate status remains accurate |
+| Concurrent hold addition | One flow adds restriction while another lifts | Does not overwrite and lose the new cause |
+| External action timeout | No response after dispatch | `OUTCOME_UNKNOWN`, reconciles old operation |
+| Duplicate callback | Replay same event | Does not credit/debit funds or apply impact twice |
+| Stale late callback | Send old status after terminal result | Does not reverse valid state transitions |
+| Partial plan success | One action succeeds, one remains unclear | Case does not report full completion prematurely; tracks per-item outcomes |
+| Failure before commit | Inject failure after lifting hold pre-commit | No released-hold state mismatched with case and decision |
+| Reopen case | New evidence arrives after `RESOLVED` | Preserves old history, creates new round, does not replay succeeded operations |
+| Merge cases with separate holds | Merge two related cases | Does not auto-release or reassign holds without explicit decision |
+| Missing evidence deadline expired | User has not responded | Never auto-assigns `CONFIRMED_FRAUD`; follows policy routing |
+| Indeterminate label | Close round with `INCONCLUSIVE` | Never forced into binary confirmed-fraud label |
+| Duplicate label revision | Redeliver label replacement event | Receiver applies exact version without double-counting |
+| Direct document access | Out-of-scope user supplies real evidenceId | Blocked with appropriate access audit |
+| Premature notification | Worker just accepted action | Never claims impact already completed |
 
-Với ca cạnh tranh, cần chủ động đồng bộ các request để chúng tranh cùng phiên bản hoặc dữ liệu. Hai phản hồi thành công có thể cùng trỏ về một kết quả idempotent hợp lệ, nên cần kiểm tra số operation và tác động thực tế.
+For race conditions, actively synchronize requests so they contend for the same version or record. Two successful responses may validly point to one idempotent outcome, so always check operation counts and real side effects.
 
-Ngoài các ca bị chặn, phải có ca hợp lệ: hồ sơ đủ căn cứ, đủ quyền và phê duyệt được xử lý; action hoàn thành đúng một lần; retry trả cùng kết quả; trường hợp chưa rõ được đối soát rồi tiếp tục; người dùng hợp lệ được khôi phục đúng phần hạn chế thuộc hồ sơ.
+Alongside blocked cases, include valid happy-path tests: well-evidenced, authorized, and approved cases resolve; actions complete once; retries return identical outcomes; unclear cases reconcile and resume; legitimate users have only case-scoped restrictions lifted.
 
-## 15. Ví dụ xuyên suốt: giải thích cảnh báo hoàn tiền trùng
+## 15. End-to-end example: explaining a duplicate refund alert
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-`PAY-7001` của `TENANT-A` đã thu 2.000.000 VND. Operation `REF-2001` yêu cầu hoàn toàn bộ khoản này. Client bị timeout và gửi lại cùng idempotency key, cùng nội dung. Dịch vụ hoàn trả về cùng operation, nhưng pipeline cảnh báo đã đếm số request và mở `FRC-6006`.
+`PAY-7001` in `TENANT-A` captured 2,000,000 VND. Operation `REF-2001` requested refunding the full amount. The client timed out and resent the same idempotency key and payload. The refund service returned the same operation, yet the alert pipeline counted HTTP requests and opened `FRC-6006`.
 
-Hồ sơ tạo `HOLD-FRC-6006` để hạn chế một số thao tác trong lúc kiểm tra. Tài khoản còn `HOLD-OTHER-88` do một hồ sơ độc lập quản lý.
+The case created `HOLD-FRC-6006` to restrict certain operations during review. The account also carries `HOLD-OTHER-88` managed by an independent case.
 
-Trong ví dụ, dữ liệu tiền dùng đơn vị nhỏ nhất đã cấu hình cho VND, một đơn vị tương ứng một đồng. Không suy ra quy ước tiền tệ khác từ ví dụ này.
+In this example, monetary data uses the smallest configured minor unit for VND, where one unit equals one dong. Do not infer other currency conventions from this example.
 
-### 15.2. Điều tra và kết luận có phạm vi
+### 15.2. Investigation and scoped conclusion
 
-| Bước | Dữ kiện hoặc quyết định | Hệ quả |
-|---|---|---|
-| 1. Đối chiếu request | Cùng key, digest, người gọi và payment | Có căn cứ xem đây là retry cùng thao tác |
-| 2. Đối soát operation | Nhà cung cấp và sổ giao dịch xác nhận `REF-2001` đã hoàn 2.000.000 VND | Không cần tạo khoản hoàn mới |
-| 3. Kiểm tra pipeline | Cảnh báo đếm request thay vì tác động duy nhất | Giải thích được nguồn cảnh báo sai |
-| 4. Chốt phạm vi | `FALSE_POSITIVE` cho cảnh báo retry của `FRC-6006` | Không kết luận thay hồ sơ độc lập |
-| 5. Lập kế hoạch | `NO_ADDITIONAL_REFUND`; chỉ gỡ `HOLD-FRC-6006` | Giữ các điều kiện nghiệp vụ khác |
-| 6. Duyệt và thực thi | Kiểm tra quyền, phiên bản, căn cứ và hold | Một operation gỡ hold trong transaction |
-| 7. Kiểm tra kết quả | Hold của case đã gỡ, hold độc lập còn hiệu lực | Thông báo đúng phạm vi khôi phục |
-| 8. Hoàn tất | Lưu audit, nhãn phản hồi có phạm vi và công việc sửa rule | Case được giải quyết khi đạt điều kiện |
+| Step | Fact or decision | Consequence |
+| --- | --- | --- |
+| 1. Cross-check requests | Same key, digest, caller, and payment | Grounded to treat as retries of one operation |
+| 2. Reconcile operation | Provider and ledger confirm `REF-2001` refunded 2,000,000 VND | No new refund needed |
+| 3. Inspect pipeline | Alert counted requests instead of unique effects | Explains false-alert source |
+| 4. Finalize scope | `FALSE_POSITIVE` for retry alert of `FRC-6006` | Draws no conclusion for independent case |
+| 5. Build plan | `NO_ADDITIONAL_REFUND`; lift only `HOLD-FRC-6006` | Preserves all other business conditions |
+| 6. Approve and execute | Check permissions, versions, evidence, and hold | Single transactional hold-release operation |
+| 7. Verify result | Case hold lifted, independent hold still active | Notifies user of exact recovery scope |
+| 8. Complete | Persist audit, scoped feedback label, and rule-fix task | Case resolves once criteria are met |
 
-Vì đã hoàn đủ 2.000.000 VND, yêu cầu hoàn thêm tiền phải bị chặn theo bất biến dù người vận hành đang xử lý cảnh báo sai. Nếu kết quả `REF-2001` chưa rõ ở bước 2, giữ công việc đối soát và không mặc định tạo hoàn mới.
+Because all 2,000,000 VND were refunded, any further refund request must be blocked by invariants even while operators resolve the false alert. If `REF-2001`'s outcome were unclear at step 2, keep a reconciliation task and never default to creating a new refund.
 
-### 15.3. Trường hợp phát hiện vấn đề khác
+### 15.3. When a different issue is uncovered
 
-Nếu đối chiếu cho thấy một request tham chiếu payment không thuộc quyền người gọi, đó là dữ kiện khác cần điều tra. Hệ thống vẫn chặn request theo quyền đối tượng ngay lập tức, còn kết luận về hành vi được đưa ra theo căn cứ và chính sách.
+If checks reveal a request referenced a payment outside the caller's authorization, that is a separate fact to investigate. The system blocks the unauthorized request immediately via object-level authorization, while behavioral conclusions follow evidence and policy.
 
-Nếu có hai operation đã thực sự tạo tác động vượt giới hạn, cần điều tra lỗ hổng bất biến, xác nhận số tiền và lập phương án xử lý phù hợp. Việc gán nhãn người dùng không thay thế sửa cơ chế chống trùng hoặc khôi phục dữ liệu đúng cách.
+If two operations genuinely produced over-limit effects, investigate the invariant gap, confirm amounts, and plan remediation. Labeling a user does not replace fixing deduplication or properly restoring data.
 
-### 15.4. Các câu hỏi cần trả lời trước khi giải quyết
+### 15.4. Questions to answer before resolving
 
-- Kết luận đang áp dụng cho cảnh báo, hành động, đối tượng và khoảng thời gian nào?
-- Bằng chứng nào hỗ trợ, bằng chứng nào mâu thuẫn và điều gì còn chưa rõ?
-- Ai có quyền quyết định và thực hiện từng hành động; có cần người duyệt độc lập không?
-- Phiên bản hồ sơ, bằng chứng, kế hoạch và chính sách có còn khớp nhau không?
-- Mỗi action có định danh duy nhất, kết quả xác định và đường đối soát chưa?
-- Các hạn chế hoặc phần việc của hồ sơ khác có được giữ đúng phạm vi không?
-- Việc mở lại, phản hồi nhãn và thông báo có bảo toàn lịch sử cùng mức độ chắc chắn không?
+- To which alerts, actions, objects, and timeframe does the conclusion apply?
+- Which evidence supports, which contradicts, and what remains unclear?
+- Who is authorized to decide and execute each action; is an independent approver needed?
+- Do case, evidence, plan, and policy versions still match?
+- Does each action have a unique ID, confirmed outcome, or reconciliation path?
+- Are restrictions or tasks from other cases preserved in their own scopes?
+- Do reopenings, label feedback, and notifications preserve history with equal rigor?
 
-Một lần giải quyết hồ sơ có chất lượng nối được **tín hiệu → căn cứ đã kiểm tra → kết luận có phạm vi → hành động được cấp phép → kết quả đã đối soát → trách nhiệm theo dõi**. Chuỗi này cần được thể hiện trong dữ liệu và đường thực thi, để công cụ điều tra tiếp tục giữ đúng các quy tắc nghiệp vụ của hệ thống.
+A high-quality case resolution connects **signal → verified evidence → scoped conclusion → authorized action → reconciled outcome → follow-up accountability**. This chain must live in both data models and execution paths so investigation tools continue upholding the system's business rules.

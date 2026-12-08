@@ -1,70 +1,70 @@
-# Độ bao phủ và chất lượng khẳng định trong kiểm thử
+# Test Coverage and Assertion Quality
 
-Một dự án có thể công bố **95% code coverage** mà vẫn bỏ lọt lỗi tính tiền ở đúng ngưỡng miễn phí vận chuyển. Một bộ kiểm thử có thể chạy qua hầu hết các dòng mã nhưng chỉ khẳng định “kết quả không phải `null`”. Ngược lại, vài kiểm thử được chọn cẩn thận có thể phát hiện những lỗi quan trọng mà hàng trăm test hình thức không bắt được.
+A project can announce **95% code coverage** while still letting a billing bug slip through right at the free-shipping threshold. A test suite can execute nearly every line of code while asserting only that "the result is not `null`." Conversely, a few carefully chosen tests can catch critical bugs that hundreds of superficial tests miss.
 
-Trong chương **Chỉ số chất lượng** của **CODE_QUALITY_FUNDAMENTALS**, bài học này giải thích cách đọc **độ bao phủ kiểm thử** (*test coverage*) cùng với **chất lượng khẳng định** (*assertion quality*). Chủ đề phục vụ mục tiêu của module: hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Coverage cho biết phần nào của chương trình đã được thực thi theo một mô hình đo; assertion mới giúp kiểm tra kết quả được quan sát có đúng theo hợp đồng hay không.
+In the **Quality Metrics** chapter of **CODE_QUALITY_FUNDAMENTALS**, this lesson explains how to read **test coverage** alongside **assertion quality**. The topic serves the module's goal: understanding the properties that determine whether source code is **reliable, understandable, and easy to change**. Coverage tells you which parts of the program were executed under a measurement model; assertions verify whether the observed outcome actually matches the contract.
 
-**Luận điểm chính:** *Có chạy qua một dòng mã không đồng nghĩa có kiểm chứng được hành vi của dòng mã ấy.*
+**Core thesis:** *Executing a line of code does not mean verifying the behavior of that line.*
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **line, instruction, branch, condition và path coverage** cùng giới hạn của từng cách đo.
-2. Giải thích vì sao coverage cao chưa chứng minh chất lượng bộ test cao hoặc chương trình đúng.
-3. Viết assertion kiểm chứng **kết quả, ngoại lệ, bất biến, tác dụng phụ** và các trường hợp biên theo hợp đồng.
-4. Nhận diện test có assertion yếu, assertion trùng với implementation hoặc không kiểm tra được lỗi mà tên test tuyên bố.
-5. Hiểu **mutation testing**, cách diễn giải mutation score và những vấn đề như equivalent mutant.
-6. Kết hợp coverage report, kiểm tra rủi ro và chất lượng assertion thành quy trình cải thiện kiểm thử trong dự án Java.
+1. Distinguish **line, instruction, branch, condition, and path coverage** along with each measurement's limits.
+2. Explain why high coverage alone proves neither high test quality nor program correctness.
+3. Write assertions verifying **return values, exceptions, invariants, side effects**, and contract boundaries.
+4. Spot tests with weak assertions, assertions mirroring the implementation, or assertions that miss the failure the test name claims to check.
+5. Understand **mutation testing**, how to interpret a mutation score, and nuances such as equivalent mutants.
+6. Combine coverage reports, risk analysis, and assertion quality into a workflow for improving testing in Java projects.
 
-## 1. Coverage đo điều gì?
+## 1. What Does Coverage Measure?
 
-**Code coverage** là các chỉ số mô tả phần mã đã được thực thi bởi một tập kiểm thử, theo cách công cụ định nghĩa “phần mã”. Một tỷ lệ đơn giản có dạng:
+**Code coverage** comprises metrics describing which portions of code were executed by a test suite, according to how a tool defines a "portion of code." A simple percentage takes the form:
 
 ```text
-coverage = số đơn vị được bao phủ / tổng số đơn vị hợp lệ để đo × 100%
+coverage = number of covered units / total number of eligible units × 100%
 ```
 
-“Đơn vị” ở đây có thể là câu lệnh, dòng mã, instruction của bytecode, nhánh hoặc phần tử khác. Vì vậy **hai báo cáo cùng ghi 90%** nhưng sử dụng các loại coverage khác nhau **không nhất thiết tương đương**.
+A "unit" can be a statement, source line, bytecode instruction, branch, or another element. Therefore, **two reports both showing 90%** using different coverage types **are not necessarily equivalent**.
 
-| Chỉ số | Câu hỏi được trả lời | Không thể suy ra trực tiếp |
+| Metric | Question answered | What cannot be inferred directly |
 | --- | --- | --- |
-| **Line coverage** | Bao nhiêu dòng mã thực thi được đã có lần được chạy? | Mọi đường đi qua dòng đó đã đúng. |
-| **Statement coverage** | Bao nhiêu câu lệnh đã được thực thi? | Mọi quyết định ở các điều kiện đã được thử. |
-| **Instruction coverage** | Bao nhiêu instruction, thường là bytecode, đã được thực thi? | Hợp đồng nghiệp vụ được đáp ứng. |
-| **Branch coverage** | Những nhánh của điểm quyết định đã được đi qua đến đâu? | Tất cả tổ hợp điều kiện và tất cả đường đi. |
-| **Condition coverage** | Mỗi điều kiện con có nhận cả giá trị true và false không, theo mô hình đo? | Mỗi điều kiện con độc lập tác động đến quyết định cuối. |
-| **Path coverage** | Những đường đi thực thi khác nhau đã được thử? | Tất cả đường đi trong chương trình có vòng lặp đều đã được thử. |
-| **Method/function coverage** | Những phương thức nào từng được gọi? | Mọi trường hợp của từng phương thức đã đúng. |
+| **Line coverage** | How many executable source lines ran at least once? | That every execution path through the line is right. |
+| **Statement coverage** | How many statements were executed? | That all decisions inside conditions were exercised. |
+| **Instruction coverage** | How many instructions, typically bytecode, were executed? | That business contracts are satisfied. |
+| **Branch coverage** | Which branches of decision points were traversed? | All condition combinations and all execution paths. |
+| **Condition coverage** | Did each sub-condition take both true and false, per the model? | That each sub-condition independently affected the final decision. |
+| **Path coverage** | Which distinct execution paths were tested? | That all paths in a program with loops were tested. |
+| **Method/function coverage** | Which methods were called at least once? | That every scenario of each method works. |
 
-Các tên trên thường xuất hiện trong tài liệu kiểm thử, nhưng cách tính cụ thể phụ thuộc công cụ. Chẳng hạn **JaCoCo** phân tích bytecode Java và báo instruction, branch, line, method/class cùng các chỉ số khác. JaCoCo không tự biến mỗi tổ hợp điều kiện Boolean thành một chỉ số MC/DC hay path coverage đầy đủ.
+These names appear widely in testing literature, though exact computation depends on the tool. For example, **JaCoCo** analyzes Java bytecode and reports instruction, branch, line, and method/class coverage among others. JaCoCo does not automatically turn every Boolean combination into full MC/DC or complete path coverage.
 
-### Ví dụ hai kiểu kiểm tra rất khác nhau
+### Example of Two Very Different Checks
 
 ```java
 int result = calculator.add(2, 3);
 assertTrue(result >= 0);
 ```
 
-Assertion này sẽ đi qua lời gọi `add(2, 3)`, nhưng **không phát hiện** kết quả sai là `4` hay `100`. So với:
+This assertion executes the call `add(2, 3)`, yet **fails to catch** wrong answers like `4` or `100`. Compare with:
 
 ```java
 assertEquals(5, calculator.add(2, 3));
 ```
 
-Cả hai đều có thể tạo số liệu coverage tương tự cho phương thức `add`. Chỉ assertion thứ hai kiểm chứng kết quả chính xác của ví dụ. Do đó **coverage thuộc về đường chạy; mức mạnh của assertion thuộc về điều kiện mà test thực sự bác bỏ được**.
+Both produce similar coverage figures for `add`. Only the second assertion verifies the exact expected result for this example. Hence, **coverage is about execution paths; assertion strength is about which wrong behaviors a test actually rejects**.
 
-## 2. Ví dụ xuyên suốt: chính sách phí vận chuyển
+## 2. Running Example: Shipping Fee Policy
 
-Giả sử một ứng dụng có quy tắc minh họa như sau:
+Suppose an application has the following illustrative rules:
 
-- Tổng tiền giỏ hàng `basketMinor` phải không âm.
-- Từ **500.000** đơn vị tiền trở lên được miễn phí giao hàng.
-- Dưới ngưỡng đó, phí thông thường là **30.000**.
-- Với giao hàng nhanh `express=true` và dưới ngưỡng, phí là **55.000**.
-- Miễn phí theo ngưỡng áp dụng cho cả đơn hàng thông thường lẫn giao hàng nhanh.
+- Cart subtotal `basketMinor` must be non-negative.
+- From **500,000** currency units upward, shipping is free.
+- Below that threshold, standard shipping fee is **30,000**.
+- With express delivery `express=true` below the threshold, the fee is **55,000**.
+- Free shipping above threshold applies to both standard and express delivery.
 
-Đây là **hợp đồng giả định phục vụ bài học**, không phải biểu phí thật. Tên `Minor` cho biết số tiền lưu theo đơn vị nhỏ nhất đã quy định trong hệ thống; mã ví dụ không giải quyết bài toán nhiều loại tiền tệ hoặc quy đổi.
+This is a **hypothetical contract for the lesson**, not a real fee schedule. The suffix `Minor` indicates amounts stored in the system's smallest currency unit; the sample code does not address multi-currency logic or conversion.
 
 **`ShippingFeePolicy.java`:**
 
@@ -89,9 +89,9 @@ public final class ShippingFeePolicy {
 }
 ```
 
-Hàm này có ba quyết định đáng chú ý: **số âm hay không**, **đạt ngưỡng miễn phí hay không**, và **giao nhanh hay không** khi chưa đạt ngưỡng. Các điều kiện ấy xác định những lớp tình huống cần được kiểm chứng.
+This method has three key decisions: **negative or not**, **meets free threshold or not**, and **express or not** below threshold. Those conditions define the scenario classes that must be verified.
 
-### Chỉ có một test rất dễ gây hiểu nhầm
+### One Very Misleading Test
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -107,36 +107,36 @@ class WeakShippingTest {
 }
 ```
 
-Test gọi được một đường đi thực tế, nên tạo ra một phần line/instruction coverage. Tuy nhiên nó vẫn xanh nếu phí giao thường bị tính thành 1, 50.000 hoặc 100.000. Nó cũng không thử giao nhanh, đơn hàng miễn phí và đầu vào âm.
+This test exercises one real execution path, generating some line/instruction coverage. Yet it stays green even if standard shipping returns 1, 50,000, or 100,000. It also skips express shipping, free-shipping orders, and negative inputs.
 
-Một test tốt hơn cần lấy kỳ vọng từ **bảng quy tắc nghiệp vụ**, không lấy từ kết quả tình cờ trả về trong lần chạy đầu.
+Better tests derive expected values from the **business rule table**, not from whatever happened to return on the first run.
 
-## 3. Đọc line coverage và branch coverage cùng nhau
+## 3. Reading Line Coverage and Branch Coverage Together
 
-Từ mã `ShippingFeePolicy`, một bộ ca kiểm thử tối thiểu nên bao gồm:
+From `ShippingFeePolicy`, a minimal test matrix should cover:
 
-| Trường hợp | `basketMinor` | `express` | Kết quả kỳ vọng | Ý nghĩa |
+| Scenario | `basketMinor` | `express` | Expected outcome | Meaning |
 | --- | ---: | --- | ---: | --- |
-| Đầu vào sai | -1 | false | Ném `IllegalArgumentException` | Nhánh từ chối giá trị âm. |
-| Giao thường | 100.000 | false | 30.000 | Dưới ngưỡng, nhánh thường. |
-| Giao nhanh | 100.000 | true | 55.000 | Dưới ngưỡng, nhánh nhanh. |
-| Đúng ngưỡng | 500.000 | false | 0 | Phân biệt `>=` với `>`. |
-| Trên ngưỡng, giao nhanh | 500.001 | true | 0 | Xác nhận miễn phí được ưu tiên trước lựa chọn giao nhanh. |
-| Số tiền bằng 0 | 0 | false | 30.000 | Trường hợp thấp nhất trong miền hợp lệ. |
+| Invalid input | -1 | false | Throws `IllegalArgumentException` | Rejects negative values. |
+| Standard delivery | 100,000 | false | 30,000 | Below threshold, standard branch. |
+| Express delivery | 100,000 | true | 55,000 | Below threshold, express branch. |
+| Exact threshold | 500,000 | false | 0 | Distinguishes `>=` from `>`. |
+| Above threshold, express | 500,001 | true | 0 | Confirms free shipping overrides express option. |
+| Zero amount | 0 | false | 30,000 | Lowest value in valid domain. |
 
-### Line coverage chưa đủ để thấy logic điều kiện
+### Line Coverage Is Not Enough to See Conditional Logic
 
-Một dòng chứa toán tử ba ngôi có thể được đánh dấu đã chạy khi chỉ một vế được thực thi:
+A line containing a ternary operator can be marked executed even when only one side ran:
 
 ```java
 return express ? EXPRESS_FEE : STANDARD_FEE;
 ```
 
-Nếu chỉ thử `express=false`, dòng trên vẫn có thể được tính là covered theo tiêu chí dòng, nhưng **nhánh `express=true` chưa được kiểm chứng**. Vì vậy cần xem branch coverage bên cạnh line coverage, nhất là ở các phương thức chứa nhiều điều kiện.
+If you only test `express=false`, the line still counts as covered under line metrics, while the **`express=true` branch remains untested**. Check branch coverage alongside line coverage, especially in decision-heavy methods.
 
-### Branch coverage cũng chưa phải mọi tổ hợp
+### Branch Coverage Still Does Not Cover All Combinations
 
-Xét:
+Consider:
 
 ```java
 if (customer.isVip() && order.totalMinor() >= 500_000L) {
@@ -145,28 +145,28 @@ if (customer.isVip() && order.totalMinor() >= 500_000L) {
 return standardShipping();
 ```
 
-Hai kết quả chung của câu `if` là có thể vào nhánh miễn phí hoặc nhánh thường. Nhưng còn các trường hợp:
+The `if` statement's overall outcome can take either the free-shipping branch or standard branch. Yet there are four cases:
 
-| `isVip()` | `totalMinor >= 500000` | Quyết định |
+| `isVip()` | `totalMinor >= 500000` | Decision |
 | --- | --- | --- |
-| false | false | Không miễn phí. |
-| false | true | Không miễn phí. |
-| true | false | Không miễn phí. |
-| true | true | Miễn phí. |
+| false | false | Not free. |
+| false | true | Not free. |
+| true | false | Not free. |
+| true | true | Free. |
 
-Do toán tử `&&` ngắt mạch, vế phải **không nhất thiết được đánh giá** khi vế trái là false. Cần phân biệt **decision outcome**, **condition outcome** và **tổ hợp điều kiện được đánh giá**. Công cụ branch coverage có thể thể hiện các nhánh bytecode liên quan đến ngắt mạch, nhưng chỉ số đó không tự chứng minh đã thử đúng tất cả kết hợp ngữ nghĩa mong muốn.
+Because `&&` short-circuits, the right-hand side **is not evaluated** when the left-hand side is false. Distinguish **decision outcomes**, **condition outcomes**, and **evaluated condition combinations**. Branch coverage tools may reflect short-circuit bytecode branches, yet that metric alone does not prove every desired semantic combination was tested.
 
-**MC/DC (Modified Condition/Decision Coverage)** đặt yêu cầu mạnh hơn trong những bối cảnh cần thiết: thể hiện khả năng từng điều kiện độc lập ảnh hưởng đến kết quả quyết định, theo định nghĩa và ràng buộc áp dụng. Đây không phải điều JaCoCo mặc định bảo đảm khi báo branch coverage.
+**MC/DC (Modified Condition/Decision Coverage)** imposes stricter requirements in domains that need it: demonstrating each condition independently affects the decision outcome under its specific definition and constraints. JaCoCo does not guarantee MC/DC by default when reporting branch coverage.
 
-### Vì sao path coverage nhanh chóng trở nên khó?
+### Why Does Path Coverage Rapidly Become Impractical?
 
-Với nhiều nhánh liên tiếp, số đường đi khả thi có thể tăng rất nhanh. Khi có vòng lặp, số lần lặp khác nhau còn tạo ra số đường đi tiềm năng không bị giới hạn bởi một số hữu hạn nhỏ. Do đó không nên lấy “100% mọi đường đi” làm yêu cầu chung cho mọi ứng dụng Java.
+With sequential branches, possible paths grow rapidly. With loops, varying iteration counts yield an unbounded number of potential paths. Therefore, never demand "100% of all paths" across general Java applications.
 
-Thay vào đó, lựa chọn đường đi **theo rủi ro, điều kiện biên, trạng thái, tương tác và hợp đồng**, rồi dùng coverage để tìm phần mã chưa có bằng chứng.
+Instead, select paths **by risk, boundary conditions, state transitions, interactions, and contracts**, then use coverage to spot unverified code.
 
-## 4. Viết test có assertion đủ mạnh
+## 4. Writing Tests With Sufficiently Strong Assertions
 
-Một bộ test JUnit 5 có thể diễn đạt bảng nghiệp vụ trực tiếp:
+A JUnit 5 suite can express the business table directly:
 
 **`ShippingFeePolicyTest.java`:**
 
@@ -210,54 +210,54 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Điểm khác biệt không đơn thuần là số lượng test tăng. Mỗi test có **một quy tắc có thể giải thích độc lập** và một assertion đủ cụ thể để phát hiện vi phạm quy tắc đó.
+The improvement is not merely having more tests. Each test expresses **one independently explainable rule** with an assertion specific enough to catch violations of that rule.
 
-### Một assertion tốt thường có các đặc điểm
+### Characteristics of a Good Assertion
 
-1. **Đúng nguồn kỳ vọng:** so sánh với hợp đồng hoặc yêu cầu đã được thống nhất, không “sao chép” cùng công thức có thể sai từ implementation.
-2. **Đủ nhạy với lỗi đáng quan tâm:** nếu kết quả sai thành 50.000 thay vì 30.000, assertion phải thất bại.
-3. **Quan sát đúng thứ cần bảo đảm:** giá trị, ngoại lệ, trạng thái, lời gọi đến dependency hoặc tác dụng phụ bên ngoài.
-4. **Có ngữ cảnh biên rõ ràng:** đúng ngưỡng, ngay trước/ngay sau ngưỡng, dữ liệu rỗng hoặc trạng thái bất hợp lệ.
-5. **Không phụ thuộc chi tiết tùy tiện:** test không nên hỏng chỉ vì đổi tên biến nội bộ hoặc refactor giữ nguyên hành vi.
-6. **Có thông điệp dễ điều tra:** tên test và assertion giúp nhận ra quy tắc nào bị phá.
+1. **Right source of expectation:** compares against the agreed contract or requirements, never copying potentially buggy formulas from the implementation.
+2. **Sensitive enough to bugs that matter:** if the fee wrongly returns 50,000 instead of 30,000, the assertion must fail.
+3. **Observes what actually needs guaranteeing:** return values, exceptions, state, dependency calls, or external side effects.
+4. **Clear boundary context:** exact threshold, just below/above threshold, empty inputs, or invalid state.
+5. **Independent of arbitrary internal details:** renaming local variables or behavior-preserving refactors should not break the test.
+6. **Diagnostic clarity:** test names and assertion messages make it clear which rule broke.
 
-Một assertion quá chặt với chi tiết không được cam kết cũng có hại. Ví dụ, so sánh chính xác toàn bộ chuỗi JSON khi thứ tự field không thuộc hợp đồng có thể làm test thất bại vì một thay đổi vô hại. **Mạnh với hành vi cần giữ, linh hoạt với chi tiết không cần giữ** là sự cân bằng quan trọng.
+Assertions overly coupled to uncommitted details are harmful too. Comparing an exact raw JSON string when field order is not part of the contract breaks tests on harmless changes. **Strict on promised behavior, flexible on unpromised details** is the key balance.
 
-## 5. “Test có assertion” vẫn có thể là test yếu
+## 5. "Tests With Assertions" Can Still Be Weak Tests
 
-Hãy so sánh các cặp sau:
+Compare these pairs:
 
-| Assertion yếu hoặc sai mục tiêu | Vấn đề | Assertion có giá trị hơn |
+| Weak or misdirected assertion | Problem | More valuable assertion |
 | --- | --- | --- |
-| `assertTrue(fee >= 0)` | Nhiều mức phí sai vẫn qua. | `assertEquals(30_000L, fee)` khi hợp đồng đòi đúng mức đó. |
-| `assertNotNull(result)` | Đối tượng có thể chứa dữ liệu sai. | Kiểm tra những trường kết quả mà consumer dựa vào và bất biến liên trường. |
-| `assertDoesNotThrow(() -> service.save(order))` | Không bảo đảm dữ liệu đã được lưu đúng. | Kiểm tra trạng thái lưu, bản ghi và tác dụng phụ được cam kết. |
-| Chỉ `verify(repository).save(any())` | Không biết nội dung lưu đúng hay sai. | Kiểm tra giá trị/định danh trong đối tượng được lưu. |
-| `assertEquals(actual, actual)` | Tự so với chính nó nên không bác bỏ lỗi. | Lấy expected từ quy tắc, bảng dữ liệu hay oracle độc lập. |
-| `assertTrue(list.contains(item))` | Danh sách có thể dư, trùng hoặc sai thứ tự. | Kiểm tra tập, số lượng, thứ tự nếu chúng là hợp đồng. |
-| Chỉ xác minh HTTP `200` | Body có thể sai, thiếu dữ liệu hoặc sai nghĩa. | Kiểm tra status, các trường thiết yếu và lỗi theo contract. |
+| `assertTrue(fee >= 0)` | Many wrong fee values pass. | `assertEquals(30_000L, fee)` when the contract requires that exact fee. |
+| `assertNotNull(result)` | Returned object may hold wrong data. | Verify fields consumers rely on and cross-field invariants. |
+| `assertDoesNotThrow(() -> service.save(order))` | Does not guarantee data was saved properly. | Verify persisted state, records, and promised side effects. |
+| Only `verify(repository).save(any())` | Ignores whether saved contents are right or wrong. | Verify values/IDs inside the saved object. |
+| `assertEquals(actual, actual)` | Compares against itself, rejecting no bugs. | Derive expected values from rules, tables, or an independent oracle. |
+| `assertTrue(list.contains(item))` | List may have extras, duplicates, or wrong order. | Verify collection contents, size, and order if part of contract. |
+| Checking only HTTP `200` | Body may be wrong, incomplete, or semantically invalid. | Verify status, essential fields, and error payloads per contract. |
 
-**Không có một loại assertion luôn tốt nhất.** Khi hợp đồng chỉ yêu cầu giá trị không âm, `assertTrue(value >= 0)` có thể đúng. Khi hợp đồng yêu cầu một mức phí chính xác, assertion không âm quá yếu. Chất lượng chỉ được đánh giá khi biết **điều gì cần được bảo đảm**.
+**No single assertion type is always best.** When a contract only requires a non-negative value, `assertTrue(value >= 0)` fits. When the contract mandates a specific fee, checking non-negativity is too weak. Assertion quality can only be judged against **what must be guaranteed**.
 
-### Tránh tautology và oracle có cùng lỗi với implementation
+### Avoid Tautologies and Oracles Sharing the Implementation's Bugs
 
-Ví dụ:
+Example:
 
 ```java
 long actual = policy.feeMinor(500_000L, false);
 long expected = policy.feeMinor(500_000L, false);
-assertEquals(expected, actual); // Không kiểm tra quy tắc độc lập.
+assertEquals(expected, actual); // Does not test an independent rule.
 ```
 
-Đoạn test gọi cùng phương thức hai lần và so sánh kết quả với chính cách tính ấy. Nếu implementation sai ở ngưỡng 500.000, cả hai vế có khả năng cùng sai và test vẫn xanh.
+This test calls the same method twice and compares the output to itself. If the implementation fails at 500,000, both sides agree on the wrong value and the test passes.
 
-Một phép so sánh có ý nghĩa cần có **oracle**: nguồn xác định kết quả đúng. Với ví dụ này, oracle là bảng giá đã chấp thuận, không phải phương thức đang được kiểm tra.
+A meaningful comparison needs an **oracle**: an independent source defining the right result. Here, the oracle is the approved fee schedule, not the method under test.
 
-## 6. Assertions phải bảo vệ cả đường lỗi và tác dụng phụ
+## 6. Assertions Must Protect Error Paths and Side Effects
 
-Chương trình có thể trả đúng kết quả nhưng thực hiện sai hành động. Ví dụ, một yêu cầu bị từ chối đúng là `false` nhưng vẫn gửi email; chỉ kiểm giá trị trả về sẽ không phát hiện.
+A program can return the right value while executing the wrong side effect. For example, a rejected request accurately returns `false` yet still sends an email; checking only the return value misses the bug.
 
-Giả sử nghiệp vụ kích hoạt tài khoản có quy tắc: chỉ yêu cầu đã được duyệt mới được gửi thông báo; email bắt buộc khác rỗng.
+Suppose account activation requires: only approved requests trigger notifications; email must be non-blank.
 
 **`ActivationService.java`:**
 
@@ -288,7 +288,7 @@ final class ActivationService {
 }
 ```
 
-**`ActivationServiceTest.java` — fake tự ghi nhận hành động:**
+**`ActivationServiceTest.java` — recording actions with a fake:**
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -341,50 +341,50 @@ class ActivationServiceTest {
 }
 ```
 
-Ở đây assertion kiểm tra cả **kết quả** lẫn **số lần và dữ liệu của tác dụng phụ**. Fake làm rõ hợp đồng của `ActivationService`; nó chưa chứng minh gateway gửi email ngoài hệ thống thật thành công. Kiểm thử tích hợp cần được dùng ở ranh giới transport nếu hành vi đó quan trọng.
+Here assertions check both **return value** and **side-effect count and payload**. The fake clarifies `ActivationService`'s contract, though it does not prove a real external email gateway succeeds. Integration tests belong at the transport boundary if that matters.
 
-### Assertions cho ngoại lệ cần đúng mức
+### Exception Assertions at the Right Level
 
-`assertThrows(IllegalArgumentException.class, ...)` có giá trị khi **loại ngoại lệ** là phần hợp đồng. Việc khẳng định nguyên văn thông điệp lỗi chỉ nên làm khi thông điệp đó được cam kết ổn định (ví dụ mã lỗi công khai). Thông điệp phục vụ debug có thể đổi khi refactor mà không phá hợp đồng.
+`assertThrows(IllegalArgumentException.class, ...)` is valuable when the **exception type** is part of the contract. Asserting exact error message text should only happen when messages are committed API (such as public error codes). Debug messages may change during refactoring without breaking contracts.
 
-Đừng bắt mọi exception rồi coi đó là thành công:
+Never catch all exceptions and count any throw as success:
 
 ```java
-// Yếu: bất kỳ lỗi không mong muốn nào cũng được chấp nhận.
+// Weak: any unintended error passes too.
 assertThrows(Exception.class,
         () -> policy.feeMinor(-1L, false));
 ```
 
-Kiểm tra đúng loại lỗi và — nếu cần — trạng thái sau lỗi: giao dịch không được ghi một phần, email không bị gửi, đối tượng cũ không bị biến đổi.
+Check the right exception type and—when relevant—post-error state: no partial database writes, no emails sent, existing state uncorrupted.
 
-## 7. Độ bao phủ không phải độ bao phủ yêu cầu
+## 7. Code Coverage Is Not Requirement Coverage
 
-Một chức năng có thể được chia thành các lớp: controller, service, repository và adapter. Coverage của `ShippingFeePolicy` chỉ nói các dòng/nhánh của lớp này được chạy, không chứng minh:
+A feature may span controller, service, repository, and adapter classes. Coverage of `ShippingFeePolicy` only reports lines/branches run in that class, without proving:
 
-- Controller ánh xạ số tiền đúng đơn vị và xử lý đầu vào lỗi.
-- API trả status code/JSON đúng hợp đồng.
-- Database transaction thực hiện nguyên tử.
-- Nhiều request đồng thời không làm sai trạng thái.
-- Retry không lặp tác dụng phụ.
-- Cấu hình production áp dụng đúng ngưỡng.
+- Controller maps money units properly and rejects bad payloads.
+- API returns contract-compliant status codes and JSON.
+- Database transactions execute atomically.
+- Concurrent requests do not corrupt state.
+- Retries do not duplicate side effects.
+- Production configuration sets the right thresholds.
 
-Vì thế cần phân biệt:
+Distinguish these perspectives:
 
-| Góc nhìn | Kiểm tra được gì? | Ví dụ bằng chứng |
+| Perspective | What does it check? | Example evidence |
 | --- | --- | --- |
-| **Code coverage** | Bao nhiêu phần mã đã thực thi trong bộ test. | JaCoCo line/branch report. |
-| **Requirement coverage** | Những yêu cầu hoặc quy tắc nào có ít nhất một test liên kết. | Ma trận yêu cầu → kịch bản → test. |
-| **Behavioral assertion quality** | Test có đủ khả năng phát hiện những vi phạm quan trọng không. | Đánh giá oracle, negative cases, mutation testing. |
-| **Integration coverage** | Các ranh giới thực tế nào được thử cùng nhau. | HTTP, DB, queue, filesystem, provider. |
-| **Failure-scenario coverage** | Những kiểu lỗi/cạnh tranh nào đã được kiểm chứng. | Timeout sau commit, request trùng, dữ liệu sai. |
+| **Code coverage** | How much code ran during tests. | JaCoCo line/branch report. |
+| **Requirement coverage** | Which rules or requirements have linked tests. | Requirement → scenario → test matrix. |
+| **Behavioral assertion quality** | Whether tests catch meaningful violations. | Oracle review, negative cases, mutation testing. |
+| **Integration coverage** | Which real boundaries were exercised together. | HTTP, DB, queue, filesystem, external providers. |
+| **Failure-scenario coverage** | Which failures/concurrency races were verified. | Post-commit timeouts, duplicate requests, malformed data. |
 
-Một test có thể bao phủ rất nhiều dòng production khi khởi tạo ứng dụng, nhưng không có assertion kiểm tra được hành vi chính của những dòng ấy. **Số dòng chạy qua và số yêu cầu được kiểm chứng là hai đại lượng khác nhau**.
+A test can cover huge swaths of production startup code while having zero assertions checking core behavior. **Lines executed and requirements verified are different quantities.**
 
-## 8. Mutation testing: test có phát hiện lỗi được cài có chủ đích?
+## 8. Mutation Testing: Do Tests Catch Deliberately Planted Bugs?
 
-**Mutation testing** cố tình tạo những thay đổi nhỏ trong mã production (*mutants*) như thay toán tử so sánh, thay hằng số, phủ định điều kiện hoặc bỏ lời gọi. Sau đó chạy bộ test để xem nó có phát hiện thay đổi hay không.
+**Mutation testing** introduces small intentional changes into production code (*mutants*)—flipping comparison operators, altering constants, negating conditions, or removing calls—and runs the test suite to see if tests detect them.
 
-Giả sử mã gốc:
+Suppose original code is:
 
 ```java
 if (basketMinor >= FREE_FROM) {
@@ -392,7 +392,7 @@ if (basketMinor >= FREE_FROM) {
 }
 ```
 
-Một mutant đổi `>=` thành `>`:
+A mutant replaces `>=` with `>`:
 
 ```java
 if (basketMinor > FREE_FROM) {
@@ -400,46 +400,46 @@ if (basketMinor > FREE_FROM) {
 }
 ```
 
-Nếu bộ test chỉ thử `basketMinor=600_000` và `basketMinor=100_000`, mutant này có thể **sống sót** (*survived*): mọi test vẫn xanh dù hợp đồng tại đúng ngưỡng 500.000 bị phá. Test `includesExactlyTheFreeShippingThreshold` kiểm tra 500.000 sẽ thất bại khi chạy với mutant này, vì thế mutant bị **kill**.
+If tests only check `basketMinor=600_000` and `basketMinor=100_000`, this mutant **survives**: all tests pass even though the contract at 500,000 is broken. The test `includesExactlyTheFreeShippingThreshold` checking 500,000 fails against the mutant, so the mutant is **killed**.
 
-### Mutation score
+### Mutation Score
 
-Một cách tính thường dùng:
+A common calculation:
 
 ```text
-mutation score = số mutant bị phát hiện /
-                 số mutant hợp lệ được đánh giá × 100%
+mutation score = number of detected mutants /
+                 number of eligible evaluated mutants × 100%
 ```
 
-Tuy nhiên, **định nghĩa mẫu số khác nhau giữa công cụ và cách báo cáo**. Các mutant không thể chạy, không được bao phủ hoặc bị lọc có thể được xử lý khác nhau. Khi báo con số, cần ghi rõ công cụ, cấu hình, operator, phạm vi mã và cách xử lý mutant tương đương.
+However, **denominator definitions vary by tool and reporting style**. Unrunnable, uncovered, or filtered mutants may be handled differently. Whenever reporting a score, state the tool, configuration, operators, code scope, and how equivalent mutants were handled.
 
-Ví dụ minh họa: nếu trong một tập 100 mutant được xem là có ý nghĩa, 82 mutant bị test phát hiện và 18 sống sót, tỷ lệ là 82%. Nhưng **82% không phải xác suất phần mềm đúng 82%**, cũng không chứng minh 18% còn lại là bug thật.
+Illustrative example: out of 100 meaningful mutants, if 82 are killed and 18 survive, the score is 82%. Yet **82% is not an "82% probability the software is bug-free,"** nor does it prove the surviving 18% are real bugs.
 
-### Mutant sống sót có thể nói gì?
+### What Can Surviving Mutants Tell You?
 
-| Tình huống | Ý nghĩa có thể có | Hành động |
+| Situation | Possible meaning | Action |
 | --- | --- | --- |
-| Thay `>=` bằng `>` mà test vẫn xanh. | Thiếu ca đúng ngưỡng. | Thêm test biên theo yêu cầu. |
-| Thay mức phí 30.000 thành 31.000 mà test vẫn xanh. | Assertion chỉ kiểm phí không âm. | Kiểm tra mức phí kỳ vọng chính xác. |
-| Bỏ lời gọi gửi thông báo mà test vẫn xanh. | Thiếu assertion về tác dụng phụ. | Kiểm tra số lần gửi và dữ liệu. |
-| Mutant không thể tạo kết quả quan sát khác. | Có thể là *equivalent mutant*. | Xác minh tương đương, không thêm test vô ích. |
-| Mutant nằm ở mã sinh tự động hoặc không còn được sử dụng. | Có thể cần xem lại phạm vi đo. | Phân loại mã hoặc chính sách loại trừ rõ ràng. |
+| Changing `>=` to `>` still passes tests. | Missing exact-boundary case. | Add boundary test per specification. |
+| Changing fee 30,000 to 31,000 still passes. | Assertion only checks non-negativity. | Assert exact expected fee. |
+| Removing notification call still passes. | Missing side-effect assertion. | Assert send count and payload. |
+| Mutant cannot produce different observable output. | Possibly an *equivalent mutant*. | Verify equivalence; skip pointless tests. |
+| Mutant sits in generated or dead code. | Scope needs review. | Classify code or set explicit exclusion policies. |
 
-**Equivalent mutant** là một thay đổi cú pháp nhưng không làm đổi hành vi quan sát trong miền hợp đồng. Không tồn tại test đúng đắn nào có thể phân biệt được nó nếu thật sự tương đương. Việc nhận diện tương đương hoàn toàn nhìn chung không đơn giản; trong thực tế cần review và cơ chế quản lý ngoại lệ.
+An **equivalent mutant** is a syntactic edit that cannot change observable behavior under the contract. No valid test can distinguish it if truly equivalent. Detecting equivalence automatically is generally hard; in practice it relies on review and exception management.
 
-### Công cụ trong hệ sinh thái Java
+### Tools in the Java Ecosystem
 
-**PIT (PITest)** là một lựa chọn phổ biến cho mutation testing Java. Nó có thể tích hợp vào quy trình build để tạo mutant và chạy những test liên quan. Việc kích hoạt, các toán tử và cách báo cáo phụ thuộc phiên bản/cấu hình của dự án. **Không nên chạy mutation testing nặng trên toàn bộ repository ở mọi lần gõ phím**; có thể phân tầng local, CI theo module và quét sâu định kỳ.
+**PIT (PITest)** is a popular Java mutation testing tool. It integrates into builds to generate mutants and run relevant tests. Activation, mutators, and reporting depend on project version/configuration. **Do not run heavy mutation testing across the whole repository on every keystroke**; tier it across local runs, module-level CI, and periodic deep scans.
 
-Mutation testing vẫn không hiểu toàn bộ nghiệp vụ: một mutant bị kill vì test lỗi do nguyên nhân không liên quan chưa chắc chứng minh assertion đúng mục tiêu. Hãy dùng nó làm **tín hiệu về khả năng phát hiện thay đổi sai**, kết hợp review ca test và oracle.
+Mutation testing still lacks full business understanding: a mutant killed because a test failed for an unrelated reason does not prove the assertion targeted the right rule. Treat it as a **signal about fault-detection sensitivity**, paired with test and oracle review.
 
-## 9. JaCoCo: đọc báo cáo đúng phạm vi
+## 9. JaCoCo: Reading Reports in Scope
 
-Với dự án JVM, **JaCoCo** là công cụ thu thập coverage cho mã Java. Nó đo từ bytecode được instrument và có thể xuất báo cáo HTML/XML để nhóm hoặc CI xem line, instruction, branch cùng các chỉ số khác.
+For JVM projects, **JaCoCo** collects Java coverage by instrumenting bytecode and producing HTML/XML reports showing line, instruction, branch, and other metrics for teams or CI.
 
-### Ví dụ cấu hình Gradle Kotlin DSL
+### Example Gradle Kotlin DSL Configuration
 
-Đoạn dưới đây chỉ minh họa một dự án **Gradle/Kotlin DSL** đã cấu hình JUnit Jupiter; nó không giả định repository hiện tại dùng cấu hình này:
+The snippet below illustrates a **Gradle/Kotlin DSL** project configured for JUnit Jupiter; it does not assume the current repository uses this setup:
 
 ```kotlin
 plugins {
@@ -460,40 +460,40 @@ tasks.jacocoTestReport {
 }
 ```
 
-Khi chạy các task tương ứng, Gradle và JaCoCo tạo dữ liệu coverage theo cấu hình plugin. Cần đối chiếu build script thực tế của dự án để biết báo cáo nằm ở đâu, những test task nào được gắn và module nào được tính vào mẫu số.
+Running the tasks generates coverage data per plugin config. Check your project's actual build scripts to see where reports live, which test tasks are attached, and which modules enter the denominator.
 
-### Coverage report có thể bị hiểu sai vì những lý do nào?
+### Why Can Coverage Reports Be Misread?
 
-1. **Sai phạm vi test:** chỉ chạy unit test nhưng báo cáo được dùng để khẳng định bao phủ toàn bộ luồng tích hợp.
-2. **Sai phạm vi production:** nhiều module, lớp sinh tự động, mã cấu hình hoặc phần loại trừ không nhất quán khiến tỷ lệ đổi dù test không đổi.
-3. **Test thất bại hoặc không chạy:** dữ liệu coverage thiếu/không được tạo; không nên dùng báo cáo cũ như kết quả mới.
-4. **Bytecode không trùng source:** phiên bản build khác hoặc công cụ xử lý bytecode khác nhau có thể khiến mapping dòng/nhánh khó hiểu.
-5. **Code thực thi được sinh ra:** compiler và framework có thể sinh instruction/nhánh không hiển thị trực tiếp như một lệnh source.
-6. **Nhánh exception:** coverage của JaCoCo về nhánh `if`/`switch` không đồng nghĩa đã đo mọi đường ngoại lệ; xử lý exception không được JaCoCo tính thành branch theo cùng cách các câu điều kiện.
+1. **Wrong test scope:** running only unit tests yet presenting the report as proving full integration coverage.
+2. **Wrong production scope:** inconsistent modules, generated classes, configs, or exclusions shift percentages even with unchanged tests.
+3. **Failed or skipped tests:** coverage data is incomplete or stale; never cite old reports as fresh results.
+4. **Bytecode mismatch with source:** different compiler builds or bytecode processors complicate line/branch mapping.
+5. **Compiler-generated executable code:** compilers and frameworks emit instructions/branches not directly visible as source statements.
+6. **Exception paths:** JaCoCo branch coverage on `if`/`switch` does not mean every exception path was measured; exception handling is not counted as branches the same way conditional statements are.
 
-Một test gọi được phương thức nhưng không đi qua nhánh lỗi vẫn có thể khiến một phần lớn dòng mã được đánh dấu xanh. Đừng đọc màu sắc báo cáo thay cho việc xem logic và kịch bản.
+A test calling a method without entering error branches can still turn most lines green. Never read report colors as a substitute for inspecting logic and scenarios.
 
-### Báo cáo một chỉ số đủ ngữ cảnh
+### Reporting a Metric With Enough Context
 
-Thay vì nói “coverage 91%”, một báo cáo có ích hơn là:
+Instead of saying "coverage 91%," a more useful report says:
 
 ```text
-Phạm vi: module billing-core, production classes được quy định
-Build: commit / phiên bản đã kiểm thử
-Nguồn test: JUnit unit test, không tính integration test
-Chỉ số: JaCoCo line 91%; branch 78%
-Loại trừ: lớp sinh tự động theo danh sách đã review
-Vùng rủi ro: logic hoàn tiền và xử lý timeout còn nhánh chưa thử
-Hành động: bổ sung test ngưỡng và lỗi sau khi ghi giao dịch
+Scope: billing-core module, designated production classes
+Build: tested commit / version
+Test source: JUnit unit tests, excluding integration tests
+Metrics: JaCoCo line 91%; branch 78%
+Exclusions: generated classes per reviewed exclusion list
+Risk areas: refund logic and timeout handling still have untested branches
+Action: add threshold tests and post-commit failure tests
 ```
 
-Các tỷ lệ là **ví dụ minh họa**, không phải kết quả đo của module này. Mục tiêu là để người đọc biết một số đo đang đại diện điều gì và **không đại diện điều gì**.
+These percentages are **illustrative examples**, not measurements from this module. The goal is letting readers see what a number represents and **what it does not represent**.
 
-## 10. Số lượng assertion cũng không phải chất lượng assertion
+## 10. Assertion Count Does Not Equal Assertion Quality
 
-Một test chứa 40 assertion không tự động mạnh hơn test có 4 assertion. Có thể cả 40 đều kiểm thuộc tính dễ đúng hoặc trùng nhau, trong khi một lỗi nghiêm trọng không bị kiểm tra.
+A test with 40 assertions is not automatically stronger than one with 4. All 40 may check trivial properties or repeat each other while missing a critical bug.
 
-### Ví dụ nhiều assertion nhưng thiếu quy tắc
+### Example: Many Assertions Missing the Rule
 
 ```java
 long fee = policy.feeMinor(500_000L, false);
@@ -503,198 +503,198 @@ assertNotEquals(-1, fee);
 assertFalse(fee < 0);
 ```
 
-Tất cả đều xanh nếu phí trả về 30.000, dù **đúng ngưỡng phải miễn phí**. Chỉ cần một assertion:
+All four pass if the fee wrongly returns 30,000, even though **exact threshold must be free**. One assertion suffices:
 
 ```java
 assertEquals(0L, policy.feeMinor(500_000L, false));
 ```
 
-Assertion này có sức phát hiện lỗi tốt hơn cho chính hợp đồng miễn phí tại ngưỡng.
+This single assertion detects violations of the threshold free-shipping contract far better.
 
-### Nên kiểm tra điều gì với đối tượng nhiều trường?
+### What to Check on Multi-Field Objects?
 
-Nếu kết quả là `Receipt` gồm ID, số tiền, tiền tệ và trạng thái, hãy chọn:
+If the output is a `Receipt` with ID, amount, currency, and status, verify:
 
-- Những trường **consumer thực sự dựa vào**.
-- Những **bất biến giữa các trường**, như tổng tiền bằng số tiền đã chốt.
-- Trạng thái sau thao tác và **những điều không được xảy ra**.
-- Những trường hợp lỗi có ảnh hưởng đến giao dịch hoặc an toàn.
+- Fields **consumers actually rely on**.
+- **Cross-field invariants**, such as total equaling settled amount.
+- Post-operation state and **what must not occur**.
+- Failure cases affecting transactions or safety.
 
-Không cần so sánh mọi trường nội bộ nếu chúng không thuộc hợp đồng; tránh snapshot quá chặt khiến refactor không đổi hành vi cũng làm test hỏng.
+You do not need to assert every internal field outside the contract; avoid brittle snapshots that fail on harmless behavior-preserving refactors.
 
-## 11. Lựa chọn dữ liệu biên và thuộc tính để tăng sức mạnh test
+## 11. Selecting Boundary Values and Properties to Strengthen Tests
 
-Coverage của một nhánh có thể được đạt với vô số bộ dữ liệu, nhưng **không phải mọi bộ dữ liệu có giá trị kiểm chứng như nhau**.
+Branch coverage can be satisfied by countless datasets, yet **not all datasets offer equal verification value**.
 
-Với ngưỡng 500.000:
+For a 500,000 threshold:
 
 ```text
-499_999  → ngay dưới ngưỡng
-500_000  → đúng ngưỡng
-500_001  → ngay trên ngưỡng
+499_999  → just below threshold
+500_000  → exact threshold
+500_001  → just above threshold
 ```
 
-Ba giá trị này đặc biệt hữu ích vì phân biệt các lỗi `<`, `<=`, `>` và `>=`. Trong khi đó, thử 100.000 và 200.000 có thể đều đi cùng một đường, làm tăng số test nhưng không cung cấp nhiều bằng chứng mới.
+These three values are especially useful because they distinguish `<`, `<=`, `>`, and `>=` bugs. Testing 100,000 and 200,000 exercises the same path twice, adding test count without much new evidence.
 
-### Thuộc tính tổng quát
+### General Properties
 
-Ngoài ví dụ cố định, có thể phát biểu:
+Beyond fixed examples, you can state general properties:
 
 ```text
-Với mọi basketMinor >= 500000:
+For all basketMinor >= 500000:
     feeMinor(basketMinor, false) == 0
     feeMinor(basketMinor, true) == 0
 
-Với mọi 0 <= basketMinor < 500000:
+For all 0 <= basketMinor < 500000:
     feeMinor(basketMinor, false) == 30000
     feeMinor(basketMinor, true) == 55000
 
-Với mọi basketMinor < 0:
-    feeMinor(...) từ chối dữ liệu
+For all basketMinor < 0:
+    feeMinor(...) rejects input
 ```
 
-Property-based testing có thể sinh nhiều đầu vào cho mỗi miền, giúp phát hiện lỗi ngoài những ví dụ người viết nghĩ tới. Nhưng một property được chạy hữu hạn lần vẫn **không chứng minh** điều kiện đúng trên mọi `long`. Hơn nữa, nếu property lấy cùng công thức sai từ mã thì test và implementation vẫn có thể đồng ý với nhau.
+Property-based testing generates many inputs per domain, catching bugs beyond hand-picked examples. Still, running a property finitely many times **does not prove** correctness for all `long` values. Moreover, if the property borrows the same flawed formula from production code, test and implementation agree on the bug.
 
-### Kết hợp nhiều dạng oracle
+### Combining Multiple Oracle Types
 
-| Dạng oracle | Đặt câu hỏi | Ví dụ |
+| Oracle type | Question asked | Example |
 | --- | --- | --- |
-| Kết quả chính xác | Giá trị phải là bao nhiêu? | Phí đúng ngưỡng phải bằng 0. |
-| Bất biến | Điều gì phải luôn đúng? | Phí không âm với input hợp lệ. |
-| Quan hệ/metamorphic | Hai lần thực thi liên quan thế nào? | Khi đã được miễn phí, bật express không làm tăng phí. |
-| Trạng thái và tác dụng phụ | Thao tác nào được/không được xảy ra? | Không gửi thông báo khi kích hoạt bị từ chối. |
-| Lỗi theo hợp đồng | Dữ liệu sai phải bị xử lý thế nào? | Tổng tiền âm bị từ chối trước khi xử lý. |
+| Exact output | What must the exact value be? | Fee at exact threshold must be 0. |
+| Invariant | What must always hold? | Fee is non-negative for valid inputs. |
+| Relational/metamorphic | How should two runs relate? | Once already free, enabling express must not raise the fee. |
+| State and side effects | Which actions must/must not happen? | Send no notification when activation is rejected. |
+| Contracted error | How must bad inputs be handled? | Negative subtotal is rejected before processing. |
 
-Không phải thuộc tính nào cũng đúng cho mọi nghiệp vụ. Ví dụ “phí không bao giờ tăng khi tổng tiền tăng” chỉ hợp lệ nếu bảng quy tắc đã cam kết tính đơn điệu. Khi có khu vực giao hàng, cân nặng hoặc phụ phí khác, quy tắc cần được phát biểu lại theo điều kiện bổ sung.
+Not every property holds in every domain. "Fee never rises as subtotal rises" only holds if the fee table guarantees monotonicity. With shipping zones, weights, or extra surcharges, restate properties with the added conditions.
 
-## 12. Các chỉ số chất lượng kiểm thử cần được dùng cùng nhau
+## 12. Test Quality Metrics Must Be Used Together
 
-Một dashboard có thể kết hợp:
+A dashboard can combine:
 
-| Thông tin | Nó giúp đánh giá | Điều không nên làm |
+| Information | What it helps assess | What not to do |
 | --- | --- | --- |
-| Line coverage | Tìm vùng mã chưa được chạy. | Xem tỷ lệ dòng như xác suất phần mềm đúng. |
-| Branch coverage | Tìm quyết định chưa được thử đủ các nhánh. | Suy rằng tất cả tổ hợp điều kiện đều được thử. |
-| Mutation score | Đánh giá test có phát hiện một tập lỗi nhân tạo không. | Xem mutant sống sót nào cũng là lỗi production. |
-| Mapping yêu cầu–test | Xem quy tắc quan trọng nào có bằng chứng. | Đếm “có test” mà không review assertion. |
-| Thời gian test / flakiness | Biết test có phản hồi ổn định, kịp thời không. | Xóa test quan trọng chỉ vì nó chạy lâu. |
-| Lỗi lọt production | Xem xu hướng và những kịch bản bị bỏ sót. | Kết luận một chỉ số đơn lẻ là nguyên nhân duy nhất. |
-| Dữ liệu test và kịch bản lỗi | Hiểu miền được kiểm chứng. | Chỉ chạy happy path rồi tuyên bố đủ coverage. |
+| Line coverage | Find unexecuted code areas. | Treat line percentage as probability of correctness. |
+| Branch coverage | Find decisions missing branch execution. | Assume all condition combinations were tested. |
+| Mutation score | Assess whether tests catch planted faults. | Assume every surviving mutant is a production bug. |
+| Requirement–test mapping | Check which critical rules have evidence. | Count "has a test" without reviewing assertions. |
+| Test duration / flakiness | Know whether feedback is stable and timely. | Delete vital tests just because they run slowly. |
+| Production defects | Spot trends and escaped scenarios. | Blame a single metric as the sole root cause. |
+| Test data and failure scenarios | Understand the verified domain. | Run only happy paths and declare sufficient coverage. |
 
-Chỉ số cần giúp **ra quyết định kỹ thuật**. Ví dụ, nếu branch coverage ở module thanh toán thấp và mutation testing cho thấy các điều kiện xử lý lỗi chưa được kiểm chứng, hành động nên là viết test cho luồng lỗi thực tế, chứ không phải thêm các assertion vô nghĩa ở phần khác để “đẹp số”.
+Metrics should drive **engineering decisions**. If branch coverage in payments is low and mutation testing shows error-handling conditions lack checks, write tests for real failure paths rather than adding empty assertions elsewhere to polish numbers.
 
-### Coverage threshold có nên dùng không?
+### Should Coverage Thresholds Be Enforced?
 
-Có thể dùng ngưỡng ở CI để phát hiện sự suy giảm bất thường, nhưng:
+CI thresholds help catch sudden regressions, provided you:
 
-- Chọn **phạm vi và loại coverage** rõ ràng.
-- Không để đội ngũ bỏ test hữu ích hoặc viết test giả tạo chỉ để đạt chỉ tiêu.
-- Ưu tiên **mã mới hoặc mã thay đổi** và những vùng có rủi ro cao; đồng thời giữ kế hoạch xử lý nợ cũ.
-- Review loại trừ coverage, tránh tùy tiện bỏ qua các lớp quan trọng khỏi mẫu số.
-- Không dùng một tỷ lệ chung để tự động chứng nhận an toàn cho logic thanh toán, phân quyền hoặc đồng thời.
+- Define clear **scope and coverage type**.
+- Prevent teams from dropping useful tests or writing dummy tests just to hit quotas.
+- Prioritize **new or changed code** and high-risk areas alongside a plan for legacy debt.
+- Review coverage exclusions so critical classes are not quietly dropped from the denominator.
+- Never use one generic percentage to certify safety for payments, authorization, or concurrency logic.
 
-**100% line coverage** có thể là mục tiêu khả thi trong một hàm nhỏ; nó vẫn không phải chứng minh mọi hành vi đúng. **100% branch coverage** cũng có thể bỏ qua lỗi từ sai đặc tả, điều kiện không được mô hình hóa, dữ liệu biên hoặc các interleaving đồng thời.
+**100% line coverage** can be feasible in a small function; it still does not prove every behavior is right. **100% branch coverage** can still miss spec mistakes, unmodeled conditions, boundary values, or concurrency interleavings.
 
-## 13. Quy trình đọc báo cáo và cải thiện test có hệ thống
+## 13. A Systematic Workflow for Reading Reports and Improving Tests
 
-Giả sử sau một đợt thay đổi, báo cáo của một module có **92% line coverage nhưng 66% branch coverage**. Đừng lập tức viết thêm test chỉ để tăng tỷ lệ; hãy thực hiện:
+Suppose after a change cycle, a module reports **92% line coverage but 66% branch coverage**. Do not blindly add tests to push the number up; follow these steps:
 
-1. **Xác nhận tính hợp lệ của báo cáo:** test có thật sự chạy thành công, report có mới, source/build và phạm vi đo có đúng không?
-2. **Xác định vùng chưa được thử:** mở báo cáo theo lớp/method và xem những nhánh nào thiếu, không chỉ đọc tỷ lệ tổng.
-3. **Đối chiếu với hợp đồng:** nhánh đó xử lý đầu vào sai, ngưỡng, lỗi I/O, retry, thiếu quyền hay trường hợp không khả thi?
-4. **Xác định rủi ro:** ảnh hưởng tiền, dữ liệu, quyền, tài nguyên và người dùng như thế nào?
-5. **Viết test với assertion có mục tiêu:** kỳ vọng lấy từ đặc tả, có ví dụ biên/negative và kiểm tra tác dụng phụ khi cần.
-6. **Thử “đột biến” tư duy hoặc công cụ:** nếu sửa một toán tử hoặc bỏ một lời gọi, test có thất bại vì đúng lý do không?
-7. **Không che cảnh báo bằng test hình thức:** tránh test chỉ chạy code nhưng không xác nhận kết quả.
-8. **Giữ test bền vững:** cô lập dữ liệu, loại trừ phụ thuộc thời gian ngẫu nhiên, dùng fake ở đúng tầng và integration test khi cần.
-9. **Đo lại và giải thích thay đổi:** coverage nào tăng, mutant nào bị kill, quy tắc nghiệp vụ nào được bảo vệ thêm?
+1. **Verify report validity:** did tests actually pass, is the report fresh, and are sources/builds/scopes right?
+2. **Locate untested areas:** open class/method views to see which branches are missing, not just top-level totals.
+3. **Check against contracts:** does an uncovered branch handle invalid input, boundaries, I/O errors, retries, missing permissions, or impossible states?
+4. **Assess risk:** what is the impact on money, data, permissions, resources, and users?
+5. **Write tests with targeted assertions:** take expectations from specs, include boundary/negative cases, and verify side effects when needed.
+6. **Run mental or tool-based mutations:** if you flip an operator or drop a call, does a test fail for the right reason?
+7. **Do not mask gaps with dummy tests:** avoid tests that merely execute code without verifying outcomes.
+8. **Keep tests resilient:** isolate data, remove random time dependencies, use fakes at the right layer, and write integration tests when needed.
+9. **Re-measure and explain changes:** which coverage rose, which mutants died, and which business rules gained protection?
 
-Một PR có thể tăng line coverage rất ít nhưng bổ sung kiểm thử đúng ngưỡng thanh toán hoặc xử lý mất kết nối sau commit. **Giá trị bảo vệ của test** khi ấy có thể lớn hơn phần trăm tăng thêm.
+A PR may barely budge line coverage while adding exact payment-threshold tests or post-commit disconnect handling. The **protective value of those tests** can far exceed the percentage gain.
 
-### Khi một nhánh khó hoặc không thể đi tới
+### When a Branch Is Hard or Impossible to Reach
 
-Không phải mọi code chưa phủ đều đáng viết test bằng mọi giá. Một nhánh có thể tồn tại để phòng vệ nhưng gần như không đạt tới dưới bất biến đang được bảo đảm; đôi khi là dead code; hoặc cần test integration thay vì unit test. Hãy:
+Not all uncovered code merits forced tests. A branch may be defensive yet nearly unreachable under upstream invariants, dead code, or suited for integration rather than unit tests. In those cases:
 
-- Chứng minh đường đi không khả thi theo các tiền điều kiện đã kiểm chứng, **nếu thật sự không khả thi**.
-- Loại bỏ dead code nếu không cần thiết.
-- Giữ nhánh phòng vệ và ghi lý do nếu nó bảo vệ một ranh giới quan trọng.
-- Đưa test đến cấp thích hợp, chẳng hạn lỗi filesystem/DB ở integration test.
+- Prove the path unreachable from verified preconditions, **if genuinely impossible**.
+- Remove dead code if unnecessary.
+- Keep defensive branches with documented rationale if protecting a key boundary.
+- Test at the proper level, such as filesystem/DB errors in integration tests.
 
-Không nên tạo đầu vào vi phạm hợp đồng của những tầng thấp chỉ để ép một nhánh chạy, rồi coi tỷ lệ cao hơn là thắng lợi.
+Never feed illegal inputs violating lower-layer contracts just to force a branch green and celebrate a higher percentage.
 
-## 14. Những ngộ nhận phổ biến
+## 14. Common Misconceptions
 
-**“95% coverage nghĩa là 95% trường hợp nghiệp vụ đúng.”** Không. Coverage chỉ mô tả phần mã được thực thi theo mô hình công cụ.
+**"95% coverage means 95% of business cases work."** No. Coverage only reflects code executed under the tool's model.
 
-**“Nếu mọi dòng đều xanh thì không còn lỗi.”** Một dòng chứa hai nhánh hoặc tính sai giá trị vẫn có thể đã được chạy. Assertion có thể quá yếu.
+**"If every line is green, there are no bugs left."** A single line can hold two branches or compute the wrong value while running. Assertions might also be too weak.
 
-**“Test có ít nhất một assertion là đạt chất lượng.”** Một assertion trùng chính kết quả thực tế, chỉ kiểm non-null hoặc kiểm thuộc tính không liên quan chưa bảo vệ hợp đồng.
+**"A test with at least one assertion is high quality."** An assertion comparing actual to itself, checking non-null, or checking an unrelated field does not guard the contract.
 
-**“Thêm nhiều assertion luôn tốt.”** Assertion trùng và gắn chặt vào chi tiết nội bộ làm test giòn mà không tăng khả năng bắt lỗi.
+**"Adding more assertions is always better."** Duplicate assertions or assertions tied to internal details create brittle suites without catching more bugs.
 
-**“Mutation score càng cao càng chứng minh phần mềm đúng.”** Mutation testing chỉ thử một tập thay đổi nhân tạo. Kết quả chịu ảnh hưởng operator, equivalent mutants và scope; nó không chứng minh yêu cầu đúng.
+**"Higher mutation score proves software is correct."** Mutation testing checks only synthetic edits. Scores depend on operators, equivalent mutants, and scope; it never proves requirements right.
 
-**“Chỉ cần unit test là đủ cho service.”** Có những bất biến thuộc DB, mạng, bảo mật và đồng thời không được bảo vệ bằng fake Java đơn thuần.
+**"Unit tests alone suffice for a service."** Invariants across databases, networks, security, and concurrency are not protected by plain Java fakes.
 
-**“Chạy mọi đường lỗi là làm hỏng code.”** Không. Các đường lỗi theo hợp đồng cần test; có thể dùng fake, fault injection có kiểm soát hoặc môi trường integration cô lập.
+**"Exercising error paths breaks code."** No. Contracted failure paths need tests using fakes, controlled fault injection, or isolated integration setups.
 
-**“Chặn PR nếu coverage giảm dù thay đổi không liên quan.”** Ngưỡng có ích khi kèm phạm vi, ngữ cảnh và review; không nên trở thành mục tiêu để tối ưu số đo thay vì chất lượng.
+**"Block PRs whenever coverage drops, regardless of relevance."** Thresholds work when paired with scope, context, and review—never as targets optimized instead of quality.
 
-**“Coverage report của hai môi trường tự nhiên phải giống nhau.”** Khác JDK, phạm vi test, version công cụ, bytecode sinh ra và exclusions có thể làm số liệu khác. Cần ghi rõ điều kiện đo.
+**"Coverage reports from two environments naturally match."** Different JDKs, test scopes, tool versions, generated bytecode, and exclusions alter numbers. Document measurement conditions.
 
-## 15. Checklist dành cho code review
+## 15. Code Review Checklist
 
-Khi review một PR thêm hoặc thay đổi test:
+When reviewing a PR adding or updating tests:
 
-1. **Test đang bảo vệ yêu cầu nào?** Có mô tả và expected result độc lập không?
-2. **Đầu vào đã gồm biên và tình huống bị từ chối chưa?** Những điều kiện `<`, `<=`, `>`, `>=` có được phân biệt không?
-3. **Assertion có đủ mạnh?** Nếu thay kết quả đúng bằng một giá trị sai hợp lý, test có thất bại không?
-4. **Có kiểm tra tác dụng phụ và điều không được xảy ra?** Nhất là gửi thông báo, ghi DB, thanh toán và event.
-5. **Coverage thiếu ở đâu?** Có nhánh lỗi quan trọng bị bỏ sót hay chỉ là mã sinh tự động không liên quan?
-6. **Test có độc lập với implementation và môi trường?** Tránh dùng lại cùng logic làm expected hoặc phụ thuộc thứ tự thực thi.
-7. **Có dấu hiệu test giòn không?** So chuỗi lỗi, log, thứ tự nội bộ hoặc thời điểm không thuộc hợp đồng.
-8. **Báo cáo metric có đủ ngữ cảnh?** Công cụ, phạm vi mã, tập test, commit và exclusions.
-9. **Những lỗi không thể bắt bằng unit test đã có kế hoạch kiểm chứng riêng chưa?** Tích hợp, đồng thời, thời gian thực và nhà cung cấp ngoài.
+1. **Which requirement does the test protect?** Does it state a clear scenario and independent expected result?
+2. **Do inputs cover boundaries and rejected cases?** Are `<`, `<=`, `>`, and `>=` distinguished?
+3. **Are assertions strong enough?** If you swap the right output for a plausible wrong value, does the test fail?
+4. **Are side effects and "must-not-happen" behaviors verified?** Especially notifications, DB writes, payments, and events.
+5. **Where are coverage gaps?** Are critical error branches skipped, or only irrelevant generated code?
+6. **Are tests independent of implementation and environment?** Avoid reusing production logic for expected values or relying on execution order.
+7. **Are there brittle test signs?** Matching exact debug text, logs, internal ordering, or timing outside the contract.
+8. **Does any metric report include full context?** Tool, code scope, test suite, commit, and exclusions.
+9. **Is there a separate verification plan for issues unit tests cannot catch?** Integration, concurrency, real time, and external providers.
 
-Một test tốt không nhất thiết dài. Nó phải **giải thích được vì sao trạng thái này đúng và sai lệch nào khiến nó thất bại**.
+A good test does not have to be long. It must **explain why this state is right and which discrepancy makes it fail**.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Một lớp đạt 100% line coverage nhưng chỉ 70% branch coverage. Có mâu thuẫn không?
+**Question 1.** A class achieves 100% line coverage but only 70% branch coverage. Is that a contradiction?
 
-*Gợi ý:* Không. Một dòng có thể được thực thi mà chưa thử mọi kết quả của điều kiện hoặc toán tử rẽ nhánh nằm trên dòng đó.
+*Hint:* No. A single line can execute without exercising every outcome of a condition or branching operator on that line.
 
-**Câu 2.** Test kiểm `assertTrue(fee >= 0)` cho đơn hàng 500.000. Tại sao test này chưa xác minh miễn phí vận chuyển?
+**Question 2.** A test checks `assertTrue(fee >= 0)` for a 500,000 order. Why hasn't it verified free shipping?
 
-*Gợi ý:* Kết quả 30.000 cũng không âm. Hợp đồng ở đúng ngưỡng yêu cầu phí chính xác bằng 0, nên cần assertion tương ứng.
+*Hint:* A fee of 30,000 is also non-negative. The exact-threshold contract requires 0, so the assertion must check that exact value.
 
-**Câu 3.** Mutant thay `basketMinor >= 500000` bằng `basketMinor > 500000` sống sót. Nên bổ sung test nào?
+**Question 3.** A mutant changing `basketMinor >= 500000` to `basketMinor > 500000` survives. Which test is missing?
 
-*Gợi ý:* Một test có đầu vào **đúng 500.000** và kỳ vọng phí bằng 0. Các giá trị xa ngưỡng không phân biệt được hai toán tử.
+*Hint:* A test with input **exactly 500,000** expecting fee 0. Inputs far from the threshold cannot distinguish those operators.
 
-**Câu 4.** Test chỉ khẳng định `activate(...) == false` khi không duyệt. Nó có bảo đảm email không được gửi không?
+**Question 4.** A test only asserts `activate(...) == false` when unapproved. Does it guarantee no email was sent?
 
-*Gợi ý:* Chưa. Cần fake/mock hoặc kiểm thử tích hợp để kiểm tra số lần gửi bằng 0 ở nhánh bị từ chối.
+*Hint:* No. You need a fake/mock or integration test verifying send count equals 0 on the rejected path.
 
-**Câu 5.** Tại sao một API có branch coverage cao nhưng vẫn có thể trả JSON sai đơn vị tiền?
+**Question 5.** Why can an API have high branch coverage yet return JSON with the wrong currency unit?
 
-*Gợi ý:* Coverage không kiểm tra ngữ nghĩa dữ liệu; test cần khẳng định giá trị và đơn vị tại ranh giới HTTP/serialization.
+*Hint:* Coverage does not inspect data semantics; tests must assert exact values and units at the HTTP/serialization boundary.
 
-**Câu 6.** Một mutant sống sót nhưng theo hợp đồng nó không thể làm thay đổi hành vi quan sát được. Có nên cố thêm test để kill nó?
+**Question 6.** A mutant survives, yet under the contract it cannot alter observable behavior. Should you force a test to kill it?
 
-*Gợi ý:* Không nếu đó thực sự là equivalent mutant. Cần review và ghi nhận trong cách tính/diễn giải, thay vì tạo assertion vào chi tiết không thuộc hợp đồng.
+*Hint:* Not if it is genuinely an equivalent mutant. Review and account for it in your analysis instead of asserting non-contract internals.
 
-**Câu 7.** Hai dự án cùng có line coverage 90%. Có thể kết luận bộ test của chúng có chất lượng tương đương không?
+**Question 7.** Two projects both have 90% line coverage. Can we conclude their test suites have equal quality?
 
-*Gợi ý:* Không. Phạm vi code, độ rủi ro, chất lượng assertion, tỷ lệ nhánh, mutation score và loại lỗi được kiểm tra có thể rất khác nhau.
+*Hint:* No. Code scope, risk level, assertion quality, branch rates, mutation scores, and tested defect classes can differ completely.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Coverage cho biết phần mã được chạy**, không cho biết mọi hành vi của phần đó đã đúng.
-- **Line, branch, condition và path coverage** có ý nghĩa khác nhau; đọc đúng loại chỉ số và cách công cụ tính.
-- **Assertion có giá trị phải có oracle từ hợp đồng**, phát hiện được giá trị sai, bảo vệ biên, lỗi và tác dụng phụ đáng quan tâm.
-- **Mutation testing** giúp phát hiện vùng test không nhạy với thay đổi lỗi, nhưng không phải chứng minh chương trình đúng tuyệt đối.
-- **Đánh giá chất lượng kiểm thử cần nhiều bằng chứng:** coverage, yêu cầu–test, assertion, mutation, test tích hợp và dữ liệu lỗi thực tế.
-- **Đừng tối ưu phần trăm để có số đẹp.** Ưu tiên những test có thể ngăn lỗi nghiệp vụ quan trọng và giúp người bảo trì thay đổi mã một cách tự tin.
+- **Coverage tells which code ran**, not whether every behavior in that code is correct.
+- **Line, branch, condition, and path coverage** carry distinct meanings; read the exact metric type and tool rules.
+- **Valuable assertions need a contract-based oracle**, catch wrong values, and protect boundaries, errors, and key side effects.
+- **Mutation testing** exposes areas insensitive to faulty changes, yet is not absolute proof of correctness.
+- **Assessing test quality requires multiple forms of evidence:** coverage, requirement–test mapping, assertions, mutation, integration tests, and real defect data.
+- **Do not chase percentages for pretty dashboards.** Prioritize tests that stop critical business bugs and let maintainers change code confidently.
 
-**Câu hỏi cốt lõi khi xem một test:** “Nếu implementation vẫn chạy qua các dòng này nhưng trả sai kết quả, sai trạng thái hoặc tạo tác dụng phụ không mong muốn, assertion nào sẽ phát hiện điều đó?”
+**The core question when inspecting any test:** "If the implementation still executes these lines yet returns the wrong value, wrong state, or an unwanted side effect, which assertion will catch it?"

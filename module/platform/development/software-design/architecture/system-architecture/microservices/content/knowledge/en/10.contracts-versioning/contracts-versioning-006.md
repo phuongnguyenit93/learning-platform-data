@@ -1,190 +1,190 @@
-# Quản lý phiên bản API và vòng đời ngừng hỗ trợ
+# API Versioning and Deprecation Lifecycle
 
-## 1. Vì sao API cần chiến lược phiên bản và ngừng hỗ trợ?
+## 1. Why Do APIs Need Versioning and Deprecation Strategies?
 
-Trong hệ thống Microservices, API và event là **hợp đồng giữa các bên có thể triển khai độc lập**. Một producer có thể nâng cấp vào thứ Hai, trong khi một consumer vẫn dùng bản ứng dụng phát hành từ tháng trước, đối tác bên ngoài chỉ triển khai mỗi quý và ứng dụng di động có thể tồn tại nhiều năm trên thiết bị. Vì vậy thay đổi API không đơn thuần là sửa controller, DTO hay đường dẫn; nó ảnh hưởng đến **kỳ vọng về dữ liệu, hành vi, mã lỗi, bảo mật, hiệu năng và quy trình nghiệp vụ** của những hệ thống phụ thuộc.
+In a microservices system, APIs and events are **contracts between independently deployable parties**. A producer may upgrade on Monday while a consumer still runs last month's release, external partners deploy quarterly, and mobile apps can live on user devices for years. Changing an API is therefore not merely editing a controller, DTO, or route; it impacts **expectations around data, behavior, error codes, security, performance, and business workflows** in dependent systems.
 
-Nếu thay đổi không tương thích mà không có kế hoạch, một bản triển khai của service có thể khiến consumer đang chạy gặp lỗi parse dữ liệu, hiểu sai trạng thái, tính tiền sai hoặc không biết phải retry hay dừng. Mặt khác, giữ mọi phiên bản mãi mãi làm tăng chi phí bảo trì, kiểm thử, bảo mật, lưu trữ và vận hành.
+If an incompatible change is made without a plan, a service deployment can cause running consumers to fail data parsing, misinterpret statuses, miscalculate money, or fail to know whether to retry or stop. Conversely, keeping every version forever increases maintenance, testing, security, storage, and operational costs.
 
-**Quản lý phiên bản API** là việc định nghĩa, công bố và kiểm soát sự tiến hóa của hợp đồng để producer và consumer có thể nâng cấp có chủ đích.
+**API versioning** is the practice of defining, publishing, and governing contract evolution so producers and consumers can upgrade intentionally.
 
-**Vòng đời ngừng hỗ trợ** là chuỗi hoạt động từ lúc thông báo một khả năng hoặc phiên bản sẽ không được khuyến khích dùng nữa, qua thời gian chuyển đổi, đến khi ngừng phục vụ hoặc chấm dứt cam kết hỗ trợ theo chính sách rõ ràng.
+**Deprecation lifecycle** is the sequence of activities from announcing that a capability or version is no longer recommended, through a transition window, to shutting it down or ending support under an explicit policy.
 
-Cả hai phục vụ một mục tiêu: **cho phép thay đổi công nghệ và mô hình nghiệp vụ mà không biến mỗi lần phát hành thành sự kiện buộc mọi consumer cập nhật đồng thời**.
+Both serve one goal: **enabling technological and business-model changes without turning every release into an event forcing all consumers to update simultaneously**.
 
-### 1.1. Những câu hỏi cần trả lời
+### 1.1. Questions to Answer
 
-- Phiên bản đang áp dụng cho **hợp đồng**, representation, route hay toàn bộ sản phẩm?
-- Thay đổi nào tương thích với client cũ, thay đổi nào phá vỡ hành vi?
-- Ai chịu trách nhiệm phê duyệt và công bố phiên bản?
-- Consumer được nhận thông báo bằng kênh nào và có thời gian chuyển đổi bao lâu?
-- Làm cách nào xác định những consumer còn sử dụng phiên bản cũ?
-- Khi nào được đánh dấu deprecated, khi nào hết hạn hỗ trợ và khi nào thật sự tắt endpoint?
-- Trong giai đoạn song song, dữ liệu và trạng thái được bảo toàn như thế nào?
-- Phải làm gì nếu một consumer chưa thể nâng cấp trước ngày sunset?
-- Tiêu chí và bằng chứng nào cho phép gỡ code, route, schema hoặc topic cũ?
+- Does the version apply to the **contract**, representation, route, or entire product?
+- Which changes are compatible with old clients, and which break behavior?
+- Who is responsible for approving and publishing versions?
+- Through which channels are consumers notified, and how long is the transition window?
+- How do we identify consumers still using old versions?
+- When is something marked deprecated, when does support expire, and when is the endpoint actually turned off?
+- During parallel operation, how are data and state preserved?
+- What if a consumer cannot upgrade before the sunset date?
+- Which criteria and evidence permit removing old code, routes, schemas, or topics?
 
-### 1.2. Phân biệt các khái niệm
+### 1.2. Distinguishing Key Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Implementation version | Phiên bản build/deployment nội bộ | order-service 3.18.2 |
-| API contract version | Phiên bản giao diện và hành vi mà consumer sử dụng | Order API v1, v2 |
-| Schema version | Phiên bản cấu trúc payload/request/event | OrderCreated schema v3 |
-| Resource version | Phiên bản trạng thái của một tài nguyên, phục vụ concurrency | ETag "order-1001-v7" |
-| Consumer version | Phiên bản ứng dụng đang gọi API | mobile app 6.4 |
-| Deprecation | Tính năng/phiên bản không còn được khuyến nghị cho tích hợp mới | API v1 deprecated |
-| Sunset | Mốc dự kiến API/khả năng có thể không còn sẵn sàng | v1 dự kiến ngừng phục vụ |
-| Retirement | Hoạt động ngừng phục vụ theo quyết định vận hành | Route v1 bị loại bỏ |
-| End of support | Hết cam kết bảo trì/hỗ trợ theo chính sách | Không còn nhận thay đổi thường lệ cho v1 |
+| Implementation version | Internal build/deployment version | `order-service 3.18.2` |
+| API contract version | Interface and behavior version used by consumers | Order API v1, v2 |
+| Schema version | Payload/request/event structural version | `OrderCreated` schema v3 |
+| Resource version | State version of a resource for concurrency control | `ETag "order-1001-v7"` |
+| Consumer version | Application version calling the API | mobile app 6.4 |
+| Deprecation | Feature/version no longer recommended for new integrations | API v1 deprecated |
+| Sunset | Projected milestone when the API/capability may cease availability | v1 scheduled to stop serving |
+| Retirement | Operational act of stopping service | v1 route removed |
+| End of support | Expiration of maintenance/support commitments per policy | No more routine changes for v1 |
 
-**Phiên bản API không nhất thiết bằng phiên bản ứng dụng triển khai.** Order Service có thể phát hành hàng chục lần mà vẫn giữ hợp đồng API v1 tương thích. Ngược lại, một deployment có thể phục vụ v1 và v2 đồng thời.
+**API version does not equal deployed application version.** Order Service can release dozens of times while keeping the v1 API contract compatible. Conversely, a single deployment can serve both v1 and v2 concurrently.
 
-**Deprecation không đồng nghĩa xóa ngay.** Một endpoint có thể bị đánh dấu không dùng cho tích hợp mới nhưng vẫn hoạt động trong một giai đoạn chuyển đổi. **Sunset** là tín hiệu về thời điểm có thể chấm dứt khả năng sử dụng; **retirement** là hành động loại bỏ thực tế.
+**Deprecation does not mean immediate deletion.** An endpoint can be marked discouraged for new integrations while remaining operational during a transition period. **Sunset** signals when availability may end; **retirement** is the actual removal action.
 
-## 2. API contract bao gồm những gì?
+## 2. What Does an API Contract Encompass?
 
-Hợp đồng API không chỉ là OpenAPI schema hoặc file JSON. Nó bao gồm tất cả những điều consumer được phép dựa vào:
+An API contract is not just an OpenAPI schema or JSON file. It includes everything consumers are permitted to rely on:
 
-1. **Cách truy cập:** hostname, URI, HTTP method, header, query parameter, media type và cơ chế xác thực.
-2. **Cấu trúc dữ liệu:** field, kiểu dữ liệu, required/optional, nullability, enum, ID, định dạng tiền và ngày giờ.
-3. **Ngữ nghĩa nghiệp vụ:** ý nghĩa của status, điều kiện chuyển trạng thái, giới hạn số lượng, cách xử lý đồng thời.
-4. **Phản hồi HTTP:** mã trạng thái, response header, error code, pagination, cache validator, idempotency.
-5. **Cam kết giao tiếp:** timeout, rate limit, retry behavior, tính nhất quán và tính sẵn sàng nếu được công bố.
-6. **Quyền truy cập:** scope/permission, tenant boundary, cách ẩn tài nguyên không được phép xem.
-7. **Chính sách vận hành:** phiên bản nào được hỗ trợ, thời gian thông báo, lộ trình deprecation và đầu mối hỗ trợ.
+1. **Access mechanics:** hostname, URI, HTTP method, headers, query parameters, media types, and authentication mechanisms.
+2. **Data structure:** fields, data types, required/optional, nullability, enums, IDs, currency and timestamp formats.
+3. **Business semantics:** status meanings, state transition conditions, quantity limits, concurrency behavior.
+4. **HTTP responses:** status codes, response headers, error codes, pagination, cache validators, idempotency.
+5. **Communication guarantees:** timeouts, rate limits, retry behavior, consistency, and availability where published.
+6. **Access control:** scopes/permissions, tenant boundaries, how unauthorized resources are hidden.
+7. **Operational policies:** supported versions, notice periods, deprecation schedules, and support contacts.
 
-Ví dụ, giữ nguyên endpoint **GET /orders/{id}** và kiểu field **status: string** nhưng đổi ý nghĩa **CONFIRMED** từ “đơn đã được chấp nhận” sang “tiền đã được thu” là thay đổi phá vỡ hợp đồng **về ngữ nghĩa**, dù JSON không hề thay đổi.
+For example, keeping `GET /orders/{id}` and field `status: string` unchanged while shifting the meaning of `CONFIRMED` from "order accepted" to "funds captured" is a **semantic** contract-breaking change even though the JSON did not change at all.
 
-Tương tự, đổi **amount** từ đơn vị VND sang đơn vị nghìn VND mà không đổi tên/contract cũng là thay đổi nguy hiểm dù cùng kiểu number.
+Similarly, changing `amount` from VND to thousands of VND without updating the name/contract is dangerous despite keeping the `number` type.
 
-### 2.1. Hợp đồng phải được xác minh bằng hành vi
+### 2.1. Contracts Must Be Verified by Behavior
 
-Một OpenAPI document có thể mô tả rằng **status** là chuỗi nhưng không đủ chỉ rõ các trạng thái hợp lệ hay quá trình chuyển trạng thái. Với API quan trọng, cần thêm:
+An OpenAPI document can state `status` is a string without sufficiently specifying valid statuses or state transitions. For critical APIs, supplement with:
 
-- Ví dụ nghiệp vụ thành công/thất bại.
-- Ma trận trạng thái và điều kiện cho phép chuyển.
-- Quy tắc idempotency và cách xử lý timeout.
-- Những error code mà client có thể xử lý bằng logic.
-- Contract/integration tests, nhất là các trường hợp phá vỡ dữ liệu hoặc tiền.
+- Business success/failure examples.
+- State matrices and allowed transition conditions.
+- Idempotency rules and timeout handling.
+- Error codes clients can branch on programmatically.
+- Contract/integration tests, especially cases risking data or money corruption.
 
-Nói cách khác, **schema là một phần của contract, không phải toàn bộ contract**.
+In other words, **the schema is part of the contract, not the whole contract**.
 
-## 3. Tương thích ngược, tương thích tiến và tương thích về nghĩa
+## 3. Backward, Forward, and Semantic Compatibility
 
-### 3.1. Backward compatibility
+### 3.1. Backward Compatibility
 
-Một thay đổi **backward compatible** khi các consumer đang hoạt động theo hợp đồng cũ vẫn tiếp tục hoạt động đúng kỳ vọng sau khi producer được nâng cấp, trong phạm vi cam kết đã công bố.
+A change is **backward compatible** when consumers operating against the old contract continue functioning as expected after the provider upgrades, within published commitments.
 
-Ví dụ producer bổ sung một field response **estimatedDeliveryAt** tùy chọn và các client cũ vốn bỏ qua field không biết vẫn đọc đơn như trước. Điều đó có thể tương thích với client cũ.
+For example, a producer adds an optional `estimatedDeliveryAt` response field, and old clients ignoring unknown fields continue reading orders as before. That can be compatible with old clients.
 
-Nhưng nếu client cũ dùng deserializer nghiêm ngặt từ chối mọi field lạ, thay đổi này vẫn có thể gây lỗi. Do đó tương thích cần được xét với **consumer thực tế**, không chỉ dựa trên nguyên tắc lý thuyết.
+However, if old clients use a strict deserializer rejecting any unfamiliar field, this change still causes failures. Compatibility must therefore be evaluated against **real consumers**, not just theoretical rules.
 
-### 3.2. Forward compatibility
+### 3.2. Forward Compatibility
 
-Một consumer được thiết kế **forward compatible** khi có thể xử lý hợp lý dữ liệu từ producer tương lai trong một số thay đổi dự kiến. Ví dụ consumer không crash khi gặp một field không biết, có nhánh xử lý **UNKNOWN** cho enum trạng thái và không giả định tập enum vĩnh viễn đóng.
+A consumer is designed to be **forward compatible** when it reasonably handles data from a future producer across anticipated changes—for example, not crashing on unknown fields, handling `UNKNOWN` enum branches, and not assuming enums stay closed forever.
 
-Không thể bảo đảm mọi thay đổi tương lai đều tương thích. Nếu quy tắc tiền thay đổi nghĩa, một parser linh hoạt không tự bảo vệ được business logic.
+Not every future change can be made compatible. If monetary rules shift meaning, a flexible parser cannot protect business logic on its own.
 
-### 3.3. Tương thích cú pháp và ngữ nghĩa
+### 3.3. Syntactic and Semantic Compatibility
 
-| Thay đổi | Khả năng ảnh hưởng | Điểm cần xác minh |
+| Change | Potential Impact | What to Verify |
 | --- | --- | --- |
-| Thêm field response optional | Thường dễ tương thích | Client có bỏ qua field lạ không? |
-| Bỏ một field response đang dùng | Thường breaking | Consumer nào còn dùng field? |
-| Đổi tên field | Breaking nếu chưa hỗ trợ tên cũ | Có alias/chuyển đổi tạm thời không? |
-| Đổi string thành number | Thường breaking | Parser, ID và độ chính xác |
-| Đổi đơn vị tiền | Breaking về nghĩa | Currency, scale, phép tính |
-| Thêm giá trị enum | Có thể breaking | Client dùng exhaustive switch có nhánh unknown không? |
-| Đổi required input | Thường breaking | Consumer cũ có gửi đủ dữ liệu không? |
-| Thêm optional input | Thường dễ tương thích | Giá trị mặc định có đổi hành vi cũ không? |
-| Đổi HTTP status code | Có thể breaking | Client có logic theo status không? |
-| Đổi error code | Có thể breaking | Retry/hiển thị/alert dựa vào code không? |
-| Đổi pagination default | Có thể breaking về hành vi | Client có giả định thứ tự/số lượng không? |
-| Đổi từ xử lý đồng bộ sang 202 | Có thể breaking | Client có biết poll operation không? |
-| Siết quyền truy cập | Có thể breaking | Client hợp lệ cần scope mới nào? |
-| Giảm rate limit | Có thể breaking về vận hành | Burst và retry hiện tại có còn phù hợp? |
+| Add optional response field | Usually easy to keep compatible | Do clients ignore unknown fields? |
+| Remove an active response field | Usually breaking | Which consumers still use the field? |
+| Rename field | Breaking unless old name is supported | Is there a temporary alias/translation? |
+| Change string to number | Usually breaking | Parsers, IDs, and precision |
+| Change currency unit | Semantically breaking | Currency, scale, arithmetic |
+| Add enum value | Potentially breaking | Do exhaustive switches have an unknown branch? |
+| Make input required | Usually breaking | Do old consumers supply enough data? |
+| Add optional input | Usually easy to keep compatible | Does default preserve old behavior? |
+| Change HTTP status code | Potentially breaking | Do clients branch on status codes? |
+| Change error code | Potentially breaking | Do retries/UI/alerts depend on the code? |
+| Change pagination default | Potentially behavior-breaking | Do clients assume order/count? |
+| Switch synchronous to `202` | Potentially breaking | Do clients know to poll the operation? |
+| Tighten permissions | Potentially breaking | Which new scopes do valid clients need? |
+| Lower rate limit | Potentially operationally breaking | Do current bursts and retries still fit? |
 
-**Tương thích là một thuộc tính của quan hệ producer–consumer trong một khoảng thời gian**, không phải chỉ của một bản diff giữa hai file JSON.
+**Compatibility is a property of the producer–consumer relationship over time**, not just a diff between two JSON files.
 
-### 3.4. Contract và implementation có vòng đời khác nhau
+### 3.4. Contracts and Implementations Have Different Lifecycles
 
-Một refactor từ Spring MVC sang WebFlux, đổi database hay chuyển deployment sang Kubernetes không tự đòi API v2 nếu contract không đổi. Ngược lại, một thay đổi nhỏ trong code có thể tạo breaking change nếu đổi ngữ nghĩa field.
+Refactoring from Spring MVC to WebFlux, swapping databases, or moving deployments to Kubernetes does not by itself require API v2 if the contract holds. Conversely, a tiny code change can break the contract if field semantics shift.
 
-Không dùng số phiên bản deployment để suy ra API compatibility. Client chỉ nên phụ thuộc những điều nằm trong hợp đồng đã công bố.
+Do not use deployment version numbers to infer API compatibility. Clients should depend only on what is in the published contract.
 
-## 4. Thế nào là breaking change?
+## 4. What Constitutes a Breaking Change?
 
-**Breaking change** là thay đổi khiến một consumer hợp lệ theo hợp đồng đang hỗ trợ có nguy cơ lỗi hoặc cho kết quả nghiệp vụ sai nếu không được sửa.
+A **breaking change** is a change risking errors or wrong business outcomes for a valid consumer following the supported contract if that consumer is not modified.
 
-### 4.1. Breaking ở request
+### 4.1. Request Breaking Changes
 
-- Xóa hoặc đổi tên endpoint.
-- Đổi method, ví dụ từ GET sang POST mà không duy trì phương thức cũ.
-- Biến query/body field trước đây optional thành required.
-- Đổi type, format, default value hoặc cách diễn giải field.
-- Giới hạn những giá trị từng hợp lệ.
-- Đổi cơ chế xác thực/authorization mà consumer hiện không đáp ứng.
-- Thay đổi idempotency key format hoặc phạm vi hiệu lực một cách không tương thích.
+- Removing or renaming an endpoint.
+- Changing HTTP method, e.g., `GET` to `POST`, without maintaining the old method.
+- Turning a previously optional query/body field into required.
+- Changing field type, format, default value, or interpretation.
+- Restricting previously valid values.
+- Changing auth/authorization mechanisms that current consumers cannot satisfy.
+- Changing idempotency key format or validity scope incompatibly.
 
-### 4.2. Breaking ở response
+### 4.2. Response Breaking Changes
 
-- Xóa hoặc đổi tên field đang công bố.
-- Đổi field từ bắt buộc thành có thể không xuất hiện mà không có lộ trình.
-- Đổi type, nullability hoặc đơn vị.
-- Đổi mã HTTP hoặc response body theo cách client không dự kiến.
-- Đổi ý nghĩa trạng thái hoặc error code.
-- Đổi thứ tự mặc định của danh sách mà client dựa vào.
-- Thêm trạng thái nghiệp vụ mà client chưa biết xử lý.
-- Giảm tính nhất quán hoặc thời gian chờ vượt mức cam kết.
+- Removing or renaming a published field.
+- Changing a required field into potentially absent without a migration path.
+- Changing type, nullability, or units.
+- Changing HTTP status codes or response bodies unexpectedly.
+- Changing status or error code meanings.
+- Changing default list ordering relied upon by clients.
+- Adding business statuses that clients do not yet handle.
+- Degrading consistency or latencies past committed SLAs.
 
-### 4.3. Breaking ngoài schema
+### 4.3. Non-Schema Breaking Changes
 
-Một thay đổi từ **201 Created** với Location tới **202 Accepted** với operation resource có thể là thay đổi contract lớn: client cũ tưởng đã tạo xong tài nguyên, nhưng thực chất kết quả còn đang chờ.
+Switching from `201 Created` with `Location` to `202 Accepted` with an operation resource can be a major contract change: old clients think creation is complete when work is still pending.
 
-Tương tự, một endpoint thanh toán trước đây trả kết quả cuối trong 3 giây nhưng giờ chỉ trả trạng thái **PENDING** có thể buộc client thay đổi cách hiển thị và đối soát.
+Similarly, a payment endpoint that previously returned final results within 3 seconds but now returns `PENDING` can force clients to rewrite UI and reconciliation flows.
 
-**Không dùng quy tắc “JSON parse được nên không breaking”**. Cần hỏi: *một consumer cũ đang tuân thủ hợp đồng liệu còn thực hiện đúng quyết định nghiệp vụ sau thay đổi này không?*
+**Never rely on "JSON parses so it isn't breaking."** Ask: *can an existing compliant consumer still make the right business decision after this change?*
 
-## 5. Khi nào cần tạo API version mới?
+## 5. When Should a New API Version Be Created?
 
-Không phải mọi thay đổi đều cần thêm v2. Việc tạo version mới tăng thêm bề mặt phải bảo trì, tài liệu, kiểm thử và giám sát.
+Not every change needs v2. Creating a new version increases the surface requiring maintenance, docs, testing, and monitoring.
 
-Một hướng quyết định:
+A decision guide:
 
 ~~~text
-Thay đổi dự kiến
+Proposed change
        |
        v
-Có phá vỡ consumer hợp lệ hiện tại?
+Breaks valid existing consumers?
        |
-       +-- Không --> Triển khai tương thích trên contract hiện có
-       |             + kiểm thử các consumer quan trọng
+       +-- No --> Roll out compatibly on current contract
+       |          + test key consumers
        |
-       +-- Có --> Có thể hỗ trợ cả nghĩa cũ và mới tạm thời?
+       +-- Yes -> Can old and new meanings be temporarily co-supported?
                        |
-                       +-- Có --> Expand -> Migrate -> Contract
+                       +-- Yes -> Expand -> Migrate -> Contract
                        |
-                       +-- Không hoặc ngữ nghĩa tách rõ
+                       +-- No, or semantics diverge clearly
                                   |
                                   v
-                          Đề xuất version mới
-                          + thời gian hỗ trợ song song
+                          Propose new version
+                          + parallel support window
                           + migration guide
                           + deprecation plan
 ~~~
 
-**Tạo version mới phù hợp khi** có thay đổi ngữ nghĩa lớn, mô hình domain được phân tách lại, cấu trúc request/response không thể cùng thỏa hai nhóm consumer hoặc chiến lược bảo mật/hành vi buộc thay đổi có kiểm soát.
+**Creating a new version fits when** major semantic changes occur, domain models are re-split, request/response structures cannot simultaneously satisfy both consumer groups, or security/behavioral shifts require controlled migration.
 
-**Không nhất thiết cần version mới khi** chỉ thêm field optional, bổ sung endpoint mới, sửa hiệu năng mà không đổi contract hoặc sửa bug để API hoạt động đúng như hợp đồng vốn đã mô tả.
+**A new version is not strictly needed when** adding optional fields, adding new endpoints, improving performance without altering the contract, or fixing bugs so the API behaves as the contract already promised.
 
-Tuy nhiên một sửa bug có thể ảnh hưởng consumer đang vô tình phụ thuộc hành vi sai cũ. Khi đó cần cân nhắc rủi ro vận hành và biện pháp chuyển tiếp, dù về mặt đặc tả việc sửa là đúng.
+However, a bug fix can still affect consumers accidentally relying on the old buggy behavior. Assess operational risk and transition steps even when the fix matches the spec.
 
-## 6. Chiến lược đặt phiên bản REST API
+## 6. REST API Versioning Strategies
 
-Không có một cú pháp versioning phù hợp cho mọi sản phẩm. Cần chọn và giữ nhất quán trong phạm vi API family.
+No single versioning syntax fits every product. Choose one and keep it consistent across an API family.
 
-### 6.1. Phiên bản trong URL path
+### 6.1. Versioning in the URL Path
 
 ~~~http
 GET /v1/orders/ORD-1001 HTTP/1.1
@@ -194,30 +194,30 @@ GET /v1/orders/ORD-1001 HTTP/1.1
 GET /v2/orders/ORD-1001 HTTP/1.1
 ~~~
 
-**Ưu điểm:**
+**Pros:**
 
-- Dễ nhận biết, định tuyến và quan sát.
-- Tài liệu, ví dụ và cache routing tương đối rõ.
-- Đối tác có thể khai báo URL v1/v2 độc lập.
+- Easy to recognize, route, and observe.
+- Documentation, examples, and cache routing are relatively straightforward.
+- Partners can configure v1/v2 URLs independently.
 
-**Nhược điểm:**
+**Cons:**
 
-- Nhân số lượng route/hợp đồng cần duy trì.
-- Dễ tạo mã nguồn trùng lặp nếu mỗi version sao chép toàn bộ service.
-- Phiên bản xuất hiện trong URI tài nguyên, cần chính sách liên kết và chuyển hướng thận trọng.
+- Multiplies routes/contracts to maintain.
+- Can cause code duplication if teams copy entire services per version.
+- Places version inside resource URIs, requiring careful linking and redirect policies.
 
-Không tự động nhân bản database hoặc deployment cho mỗi URL version. Hai version có thể là hai adapter representation trên cùng domain model, khi điều đó an toàn.
+Do not automatically duplicate databases or deployments per URL version. Two versions can be two representation adapters over the same domain model when safe.
 
-### 6.2. Versioning qua media type / Accept
+### 6.2. Versioning via Media Type / `Accept`
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~http
 GET /orders/ORD-1001 HTTP/1.1
 Accept: application/vnd.example.order-v2+json
 ~~~
 
-API trả:
+API returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -225,189 +225,189 @@ Content-Type: application/vnd.example.order-v2+json
 Vary: Accept
 ~~~
 
-**Ưu điểm:** cùng URI định danh tài nguyên, version nằm ở representation được yêu cầu.
+**Pros:** keeps a single URI identifying the resource while placing version in the requested representation.
 
-**Đổi lại:** cấu hình client, caching và observability phải xem xét header; tài liệu cần giải thích media type; không phải mọi công cụ/đội đều thấy phương án này dễ sử dụng.
+**Trade-offs:** client config, caching, and observability must account for headers; docs must explain media types; not all tools/teams find this ergonomic.
 
-### 6.3. Versioning qua header riêng
+### 6.3. Versioning via Custom Header
 
-Ví dụ một hợp đồng nội bộ có thể định nghĩa:
+An internal contract might define:
 
 ~~~http
 GET /orders/ORD-1001 HTTP/1.1
 X-Api-Version: 2
 ~~~
 
-Đây là **quy ước riêng do nhà cung cấp API định nghĩa**, không phải ngữ nghĩa HTTP chuẩn cho mọi API. Khi sử dụng, phải thống nhất cache variation, gateway routing, kiểm thử, fallback khi thiếu header và cách xác thực version.
+This is a **provider-defined convention**, not a universal HTTP standard. When used, standardize cache variations, gateway routing, testing, fallback when omitted, and version validation.
 
-### 6.4. Versioning qua query parameter
+### 6.4. Versioning via Query Parameter
 
 ~~~http
 GET /orders/ORD-1001?api-version=2 HTTP/1.1
 ~~~
 
-Dễ thử nghiệm nhưng trộn version selection với query biểu diễn, khiến URI, cache và tài liệu cần kiểm soát chặt. Có thể phù hợp một số hệ thống, nhưng không nên tự ý thêm vào từng endpoint thiếu nhất quán.
+Easy to test, yet mixes version selection into query parameters, requiring tight control over URIs, caches, and docs. May fit some systems, but avoid adding it inconsistently per endpoint.
 
-### 6.5. Phiên bản theo ngày
+### 6.5. Date-Based Versioning
 
-Một số API công bố phiên bản theo ngày hoặc giai đoạn, ví dụ **2026-11-11**, thay vì v1/v2. Mô hình này có thể hữu ích nếu mỗi ngày phiên bản là một điểm chốt behavior/schema, nhưng phải quy định cách chọn và các mốc được hỗ trợ; không suy ra mọi ngày đều hợp lệ.
+Some APIs publish versions by date or release milestone, e.g., `2026-11-11`, instead of v1/v2. This works well when each date anchors a behavior/schema snapshot, provided selection rules and supported dates are specified; do not imply every arbitrary date is valid.
 
-### 6.6. So sánh lựa chọn
+### 6.6. Comparing Options
 
-| Phương án | Dễ thấy trong log/URL | Có thể giữ URI tài nguyên | Điều kiện áp dụng |
+| Option | Visibility in Logs/URLs | Preserves Resource URI | Applicability Conditions |
 | --- | --- | --- | --- |
-| Path /v1, /v2 | Cao | Không hoàn toàn | Public API, công cụ routing đơn giản |
-| Media type Accept | Trung bình | Có | API chú trọng representation và content negotiation |
-| Custom header | Trung bình | Có | Có quản trị gateway/client rõ |
-| Query parameter | Cao trong URL | URI thay đổi theo query | Hệ thống đã có quy ước nhất quán |
-| Version không công bố khi additive | Không có version token mới | Có | Contract tiến hóa tương thích, consumer được thiết kế linh hoạt |
+| Path `/v1`, `/v2` | High | Not strictly | Public APIs, simple routing tools |
+| Media type `Accept` | Medium | Yes | APIs emphasizing representations and content negotiation |
+| Custom header | Medium | Yes | Clear gateway/client governance |
+| Query parameter | High in URL | URI varies by query | Systems with established consistent conventions |
+| Unversioned additive evolution | No new version token | Yes | Compatibly evolving contracts, tolerant consumers |
 
-Điều quan trọng hơn cú pháp là **định nghĩa version, phạm vi hỗ trợ, tương thích, tài liệu và lộ trình chuyển đổi**.
+More important than syntax is **defining versions, support scope, compatibility, documentation, and migration paths**.
 
-## 7. Semantic Versioning có vai trò gì?
+## 7. What Role Does Semantic Versioning Play?
 
-Semantic Versioning (SemVer) thường dùng cấu trúc **MAJOR.MINOR.PATCH**, trong đó major biểu thị thay đổi không tương thích theo public API đã định nghĩa của một phần mềm. Nó hữu ích cho thư viện, SDK hoặc các hợp đồng được tổ chức lựa chọn quản trị bằng quy tắc này.
+Semantic Versioning (SemVer) uses `MAJOR.MINOR.PATCH`, where major indicates incompatible changes to a software component's defined public API. It is helpful for libraries, SDKs, or contracts governed under this convention by the organization.
 
-Tuy nhiên:
+However:
 
-- **Không mặc định REST API bắt buộc sử dụng SemVer.** Một API có thể dùng v1/v2 hoặc phiên bản theo ngày.
-- **Không đồng nhất phiên bản OpenAPI document với phiên bản runtime.** Trường info.version có thể đánh dấu phiên bản tài liệu/hợp đồng theo quy ước của nhóm.
-- **Không coi tăng minor luôn an toàn cho mọi consumer** nếu những consumer đó không xử lý field/enum mới theo hợp đồng.
-- **Không tạo major version mới cho mỗi lần deploy** khi chỉ có thay đổi cài đặt.
+- **Do not assume REST APIs must use SemVer.** APIs may use v1/v2 or date-based versions.
+- **Do not equate OpenAPI document version with runtime version.** `info.version` can mark doc/contract revisions per team convention.
+- **Do not assume minor bumps are always safe for every consumer** if those consumers fail to handle new fields/enums per contract.
+- **Do not create a new major version on every deploy** for internal implementation changes.
 
-Nếu tổ chức dùng SemVer cho contract, nên ghi rõ: thay đổi nào được xếp PATCH/MINOR/MAJOR, trường hợp ngoại lệ ra sao và ai duyệt. Ngữ nghĩa business vẫn phải được xem xét riêng.
+If using SemVer for contracts, specify which changes map to `PATCH`/`MINOR`/`MAJOR`, exceptions, and approvers. Business semantics still require separate review.
 
-## 8. Tương thích giữa phiên bản producer và consumer
+## 8. Compatibility Between Producer and Consumer Versions
 
-Microservices phát hành độc lập nên trong production có thể đồng thời tồn tại producer mới/consumer cũ và producer cũ/consumer mới.
+Because microservices release independently, production can simultaneously host new producer/old consumer and old producer/new consumer pairs.
 
-### 8.1. Ma trận tương thích
+### 8.1. Compatibility Matrix
 
-| Producer | Consumer | Điều cần xác minh |
+| Producer | Consumer | What to Verify |
 | --- | --- | --- |
 | v1 | v1 | Baseline contract |
-| v2 | v1 | Consumer cũ có đọc và hiểu kết quả mới đúng không? |
-| v1 | v2 | Consumer mới có hoạt động khi producer chưa nâng cấp không? |
-| v2 | v2 | Hành vi mới được áp dụng đầy đủ chưa? |
+| v2 | v1 | Do old consumers still read and interpret new results correctly? |
+| v1 | v2 | Do new consumers still work when the producer has not upgraded? |
+| v2 | v2 | Is new behavior applied properly? |
 
-Không phải lúc nào cả bốn tổ hợp đều bắt buộc, nhưng **thứ tự triển khai** phải dựa trên ma trận đã công bố.
+All four pairs are not always mandatory, yet **deployment order** must follow the published matrix.
 
-Một quy tắc thực hành: **mở rộng khả năng của producer trước khi consumer bắt buộc dùng khả năng mới**, sau đó dần chuyển consumer và cuối cùng loại bỏ tương thích cũ. Nếu cần consumer nâng trước, phải đảm bảo nó còn xử lý được dữ liệu/hợp đồng cũ.
+A practical rule: **expand producer capabilities before consumers require new capabilities**, then gradually migrate consumers, and finally drop old compatibility. If consumers must upgrade first, ensure they still handle old data/contracts.
 
-### 8.2. Consumer-driven contract testing
+### 8.2. Consumer-Driven Contract Testing
 
-Mỗi consumer quan trọng có thể công bố những kỳ vọng thực sự cần từ provider, ví dụ:
+Each critical consumer can publish the expectations it genuinely needs from a provider, e.g.:
 
-- GET Order trả ID và trạng thái có ý nghĩa đã định.
-- PaymentCreated có amount/currency đúng đơn vị.
-- API trả 409 cho trạng thái cấm chuyển.
-- Retry cùng idempotency key không tạo giao dịch thứ hai.
+- `GET Order` returns ID and status with defined semantics.
+- `PaymentCreated` carries amount/currency in the right units.
+- API returns `409` on forbidden state transitions.
+- Retries with the same idempotency key do not create a second transaction.
 
-Producer xác minh kỳ vọng đó trong CI/CD trước khi phát hành. Công cụ contract testing có thể hỗ trợ, nhưng **bài kiểm thử và ý nghĩa dữ liệu mới là phần cần tin cậy**.
+The provider verifies those expectations in CI/CD before release. Contract testing tools help, yet **the test cases and data semantics are what deserve trust**.
 
-### 8.3. Unknown fields và unknown enum values
+### 8.3. Unknown Fields and Unknown Enum Values
 
-Một consumer có thể bỏ qua field response không dùng, nhưng không nên bỏ qua giá trị enum không biết nếu điều đó dẫn đến quyết định nguy hiểm.
+A consumer can ignore unused response fields, yet must not ignore unknown enum values if doing so leads to dangerous decisions.
 
-Ví dụ trạng thái thanh toán mới **REQUIRES_REVIEW** không thể được hiểu mặc định như **PAID**. Với logic nghiệp vụ quan trọng, nên có chiến lược **UNKNOWN / NEEDS_RECONCILIATION**, không tự coi giá trị lạ là trạng thái thành công.
+For example, a new payment status `REQUIRES_REVIEW` must never default to `PAID`. For critical business logic, use an `UNKNOWN / NEEDS_RECONCILIATION` strategy rather than treating unfamiliar values as success.
 
-## 9. Phiên bản tài nguyên, dữ liệu và hành vi nghiệp vụ
+## 9. Resource, Data, and Business Behavior Versioning
 
-Versioning chỉ có ý nghĩa khi phạm vi được giải thích.
+Versioning makes sense only when its scope is clear.
 
-### 9.1. URI và resource identity
+### 9.1. URIs and Resource Identity
 
-Một tài nguyên Order với ID **ORD-1001** có thể được biểu diễn bởi API v1 và v2:
+An Order resource with ID `ORD-1001` can be represented by both API v1 and v2:
 
 ~~~text
 GET /v1/orders/ORD-1001
 GET /v2/orders/ORD-1001
 ~~~
 
-Hai URI có thể truy xuất **cùng một thực thể nghiệp vụ** nhưng representation khác nhau. Không nên tự tạo hai đơn hàng vật lý khác nhau chỉ vì người dùng gọi hai version.
+Both URIs can retrieve **the same business entity** with different representations. Never create two separate physical orders simply because users call two API versions.
 
-### 9.2. API version khác ETag/resource version
+### 9.2. API Version Differs from `ETag`/Resource Version
 
-**ETag** hoặc trường **version** của một Order thường dùng để kiểm soát cập nhật cạnh tranh. Nó tăng khi trạng thái tài nguyên thay đổi, **không phải khi API chuyển từ v1 sang v2**.
+An `ETag` or an Order's `version` field controls concurrent updates. It increments when resource state changes, **not when the API moves from v1 to v2**.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v2/orders/ORD-1001
 ETag: "order-1001-state-9"
 ~~~
 
-Một request PATCH với **If-Match** có thể thất bại vì state version thay đổi, dù cả producer và consumer đều đang ở API v2.
+A `PATCH` request with `If-Match` can fail because state version changed, even when both producer and consumer are on API v2.
 
-### 9.3. Dữ liệu được lưu chung có thể phục vụ nhiều contract
+### 9.3. Shared Stored Data Can Serve Multiple Contracts
 
-Service có thể giữ một domain model chính rồi map thành **OrderV1Response** và **OrderV2Response**. Các adapter này nên rõ ràng, có tests cho cách chuyển đổi.
+A service can maintain one primary domain model and map it to `OrderV1Response` and `OrderV2Response`. These adapters should be clean and covered by translation tests.
 
-Không mặc định **v1 = database v1** và **v2 = database v2**. Version hóa database vật lý theo mỗi API route có thể tạo hai nguồn sự thật nếu không có thiết kế chuyển đổi/phối hợp.
+Do not assume **v1 = database v1** and **v2 = database v2**. Physically versioning databases per API route creates dual sources of truth unless careful translation/coordination exists.
 
-## 10. Thiết kế vòng đời API rõ ràng
+## 10. Designing a Clear API Lifecycle
 
-Một chính sách vòng đời nên có các trạng thái riêng:
+A lifecycle policy should define distinct states:
 
-| Trạng thái | Ý nghĩa | Hành động mong đợi |
+| State | Meaning | Expected Action |
 | --- | --- | --- |
-| Proposed / Preview | Đang xem xét, có thể thay đổi | Không áp cam kết production như bản ổn định |
-| Active / Supported | Được khuyến nghị sử dụng và hỗ trợ | Có tài liệu, kiểm thử, SLO phù hợp |
-| Deprecated | Vẫn có thể hoạt động nhưng không nên chọn cho tích hợp mới | Thông báo, công bố phương án thay thế |
-| Sunset Scheduled | Có mốc dự kiến chấm dứt khả dụng | Migration guide, lịch và cảnh báo tới consumer |
-| End of Support | Hết hỗ trợ theo định nghĩa chính sách | Làm rõ lỗi bảo mật/sự cố có còn được xử lý không |
-| Retired / Removed | Không còn được phục vụ | Route/handler cũ đã loại bỏ theo kế hoạch |
+| Proposed / Preview | Under evaluation, subject to change | Do not apply production commitments like stable releases |
+| Active / Supported | Recommended for use and supported | Backed by docs, tests, appropriate SLOs |
+| Deprecated | Still operational, discouraged for new integrations | Announce and publish replacement path |
+| Sunset Scheduled | Projected date to cease availability | Migration guide, schedule, and alerts to consumers |
+| End of Support | Support ended per policy definition | Clarify whether security/incident fixes continue |
+| Retired / Removed | No longer served | Old route/handler removed per plan |
 
-Không nhất thiết mọi tổ chức dùng đúng các trạng thái này; cần thống nhất nghĩa và điều kiện chuyển giữa chúng.
+Organizations need not use these exact names; agree on meanings and transition criteria.
 
-**Deprecation** là chính sách/lời khuyến cáo, **sunset** là mốc thời gian dự kiến và **retirement** là kết quả triển khai thực tế. Có thể công bố deprecation trước khi biết ngày sunset, nhưng nếu còn client quan trọng thì kế hoạch migration cần được xác định trước khi gỡ.
+**Deprecation** is a policy/recommendation, **sunset** is the projected date, and **retirement** is the actual implementation outcome. You can announce deprecation before knowing the sunset date, yet while critical clients remain, a migration plan must be settled before removal.
 
-### 10.1. Ví dụ timeline minh họa
+### 10.1. Illustrative Timeline
 
-Giả sử Order API v2 có những thay đổi không tương thích cần giới thiệu:
+Suppose Order API v2 introduces incompatible changes:
 
-| Mốc ví dụ | Trạng thái v1 | Hoạt động |
+| Example Date | v1 State | Activity |
 | --- | --- | --- |
-| 01/12/2026 | Supported | Công bố v2, tài liệu và SDK |
-| 15/01/2027 | Deprecated | Thông báo không tiếp nhận tích hợp mới vào v1 |
-| 01/03/2027 | Sunset Scheduled | Công bố lịch dự kiến v1 ngừng phục vụ, gửi thông báo trực tiếp |
-| 01/06/2027 | Migration deadline | Consumer cần hoàn thành chuyển đổi hoặc có ngoại lệ được phê duyệt |
-| 01/07/2027 | Retired nếu đủ điều kiện | Loại bỏ route v1 theo kế hoạch đã duyệt |
+| 2026-12-01 | Supported | Publish v2, documentation, and SDK |
+| 2027-01-15 | Deprecated | Announce no new integrations accepted on v1 |
+| 2027-03-01 | Sunset Scheduled | Publish projected v1 shutdown schedule; notify consumers directly |
+| 2027-06-01 | Migration deadline | Consumers complete migration or hold approved exceptions |
+| 2027-07-01 | Retired if eligible | Remove v1 routes per approved plan |
 
-**Các ngày trên chỉ là ví dụ**, không phải thời hạn tiêu chuẩn cho mọi API. Thời gian thông báo cần dựa trên hợp đồng đối tác, tốc độ release của client, app mobile, dữ liệu thực tế và mức rủi ro nghiệp vụ.
+**These dates are examples only**, not universal timelines for every API. Notice periods depend on partner contracts, client release cadence, mobile apps, real usage data, and business risk.
 
-### 10.2. Chính sách không nên chỉ là một ngày trên lịch
+### 10.2. Policies Must Be More Than a Calendar Date
 
-Một ngày ngừng hỗ trợ không đủ nếu chưa có **bằng chứng về consumer** và khả năng hỗ trợ chuyển đổi. Trước retirement, cần nắm:
+An end-of-support date is insufficient without **consumer evidence** and migration support. Before retirement, verify:
 
-- Những client/đối tác nào đang gọi v1.
-- Mức sử dụng trong các chu kỳ nghiệp vụ, kể cả job chạy cuối tháng/cuối quý.
-- Các migration blocker còn mở.
-- Có hay không phần dữ liệu nghiệp vụ chỉ client v1 hiểu.
-- Đã thông báo và xác nhận với consumer theo chính sách chưa.
-- Có rollback hoặc kế hoạch gia hạn có kiểm soát nếu retirement gây ảnh hưởng lớn không.
+- Which clients/partners still call v1.
+- Usage across business cycles, including month-end/quarter-end jobs.
+- Any open migration blockers.
+- Whether business data exists that only v1 clients understand.
+- Whether notifications and confirmations occurred per policy.
+- Whether rollback or controlled extension plans exist if retirement causes major impact.
 
-## 11. Công bố Deprecation và Sunset qua tài liệu và HTTP
+## 11. Publishing Deprecation and Sunset via Docs and HTTP
 
-Việc một phiên bản bị deprecated phải **dễ phát hiện bằng con người và công cụ**, không chỉ nằm trong một cuộc họp nội bộ.
+Deprecation must be **discoverable by both humans and tools**, not buried in an internal meeting.
 
-### 11.1. Nơi cần thông báo
+### 11.1. Where to Announce
 
-- Developer portal và trang API reference.
-- Changelog/release notes.
-- Migration guide giữa hai version.
-- Email/thông báo trực tiếp cho chủ sở hữu tích hợp, nếu có.
-- Dashboard mức sử dụng và trạng thái phiên bản.
-- Response header hoặc metadata thích hợp.
-- SDK documentation, deprecation annotation và lời cảnh báo trong các công cụ hỗ trợ khi phù hợp.
+- Developer portal and API reference pages.
+- Changelogs/release notes.
+- Migration guides between versions.
+- Direct emails/notices to integration owners, if applicable.
+- Version usage and status dashboards.
+- Appropriate response headers or metadata.
+- SDK documentation, deprecation annotations, and tooling warnings where appropriate.
 
-Một thông báo tốt phải nói rõ **cái gì deprecated, vì sao, thay bằng gì, việc cần làm, thời hạn, tác động nếu không làm và kênh nhận hỗ trợ**.
+A good notice clearly states **what is deprecated, why, what replaces it, required actions, deadlines, impact of inaction, and support channels**.
 
-### 11.2. Header Deprecation và Sunset
+### 11.2. `Deprecation` and `Sunset` Headers
 
-Hệ sinh thái HTTP có những tín hiệu được chuẩn hóa để thông báo deprecation/sunset. Cần tuân thủ định dạng theo đặc tả tương ứng và hỗ trợ của gateway/framework.
+The HTTP ecosystem has standardized signals for communicating deprecation/sunset. Follow the relevant specification formats and gateway/framework support.
 
-Ví dụ minh họa response cho một API v1:
+Illustrative response for a v1 API:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -417,98 +417,98 @@ Sunset: Thu, 01 Jul 2027 00:00:00 GMT
 Link: <https://api.example.com/docs/migrate-orders-v2>; rel="deprecation"
 ~~~
 
-Trong ví dụ, giá trị **Deprecation** được thể hiện theo dạng ngày cấu trúc, **Sunset** theo HTTP-date, và **Link** dẫn tới tài liệu chuyển đổi. Các giá trị phải được tạo **đúng mốc thực tế đã công bố**; không sao chép timestamp minh họa này vào production. Các header không thay thế thông báo cho consumer quan trọng.
+In the example, `Deprecation` uses structured date format, `Sunset` uses HTTP-date, and `Link` points to migration documentation. Values must reflect **actual published dates**; never copy illustrative timestamps into production. Headers do not replace direct outreach to key consumers.
 
-Khi áp dụng tại API Gateway, chú ý header chỉ xuất hiện ở route/version thật sự deprecated, không gắn nhầm lên toàn bộ traffic v2. Nếu CDN/proxy cache response, phải xem xét việc header được cập nhật và phân phối đúng mốc.
+When applying at an API Gateway, ensure headers appear only on actually deprecated routes/versions, not accidentally attached to v2 traffic. If CDNs/proxies cache responses, verify headers propagate and update on schedule.
 
-### 11.3. Trước và sau mốc sunset
+### 11.3. Before and After the Sunset Milestone
 
-Trước sunset, v1 vẫn có thể phục vụ đúng contract trong thời gian đã cam kết. Sau retirement, nếu một URI không còn tài nguyên hoặc khả năng phục vụ, server có thể trả **404 Not Found** hoặc **410 Gone** nếu biết tài nguyên/khả năng đó đã bị loại bỏ vĩnh viễn, tùy thiết kế và chính sách API.
+Before sunset, v1 continues serving its contract for the committed window. After retirement, if a URI no longer has a resource or capability, the server may return `404 Not Found` or `410 Gone` (when known to be permanently removed), depending on API design and policy.
 
-**Không mặc định “đến ngày sunset thì mọi request phải trả 410”.** Hành vi thực tế, redirect nếu có, tài liệu và quyền hỗ trợ cần được quyết định trước để không tạo chuyển hướng sai hoặc che giấu lỗi quan trọng.
+**Do not assume "on sunset day every request must return 410."** Actual behavior, redirects if any, docs, and support paths must be decided upfront to avoid broken redirects or masking important errors.
 
-### 11.4. Khi mốc thay đổi
+### 11.4. When Dates Change
 
-Nếu cần gia hạn, cập nhật header, tài liệu, thông báo và kế hoạch vận hành thống nhất. Không để response công bố một ngày, developer portal công bố ngày khác và hệ thống ticket giữ ngày thứ ba.
+If extensions are granted, update headers, docs, announcements, and operational plans consistently. Never let responses advertise one date, the developer portal another, and the ticketing system a third.
 
-## 12. Chọn chính sách hỗ trợ và thời gian chuyển đổi
+## 12. Choosing Support Policies and Transition Windows
 
-Thời gian support không nên chỉ do đội API quyết định theo mong muốn giảm chi phí.
+Support durations should not be decided solely by the API team wanting lower maintenance costs.
 
-### 12.1. Những yếu tố ảnh hưởng
+### 12.1. Influencing Factors
 
-1. **Loại consumer:** microservice nội bộ triển khai liên tục, đối tác B2B triển khai theo quý, mobile app cập nhật không đồng đều.
-2. **Mức độ breaking:** chỉ đổi tên field hay thay đổi hoàn toàn vòng đời thanh toán?
-3. **Tác động nghiệp vụ:** có rủi ro mất đơn, thu tiền nhầm, mất khả năng đối soát hay chỉ thay đổi một màn hình?
-4. **Phụ thuộc pháp lý/hợp đồng:** thời gian thông báo, lưu trữ dữ liệu, kiểm toán và thỏa thuận với đối tác.
-5. **Khả năng song song:** có adapter để v1/v2 cùng chạy mà không tạo hai nguồn sự thật không?
-6. **Chi phí vận hành:** vá lỗi bảo mật, số pipeline, logging, test matrix, quan sát và on-call.
-7. **Chu kỳ dữ liệu:** có job chạy cuối tháng/cuối năm hoặc consumer xử lý theo mùa không?
+1. **Consumer type:** continuously deployed internal microservices, quarterly B2B partners, unevenly updating mobile apps.
+2. **Severity of break:** simple field rename vs. complete payment lifecycle overhaul.
+3. **Business impact:** risk of lost orders, wrong charges, broken reconciliation vs. minor UI tweaks.
+4. **Legal/contractual obligations:** notice periods, data retention, audits, partner SLAs.
+5. **Parallel feasibility:** can adapters run v1/v2 together without creating dual sources of truth?
+6. **Operational cost:** security patches, pipelines, logging, test matrices, observability, on-call.
+7. **Data cycles:** month-end/year-end jobs or seasonal consumer processing.
 
-### 12.2. Quy tắc nội bộ minh họa
+### 12.2. Illustrative Internal Policy Tiers
 
-Một tổ chức có thể chọn các mức:
+An organization might define tiers:
 
-- **Non-breaking update:** phát hành theo quy trình thông thường, changelog rõ.
-- **Breaking change của internal API:** công bố v2, kiểm tra consumer registry và phối hợp trong một số sprint.
-- **Breaking change của public API:** giai đoạn hỗ trợ song song dài hơn, migration guide, thông báo theo hợp đồng và dashboard theo đối tác.
-- **Emergency security retirement:** quy trình ngoại lệ có đánh giá rủi ro và thông báo khẩn, có thể rút thời hạn khi cần bảo vệ hệ thống.
+- **Non-breaking update:** release through normal process with clear changelog.
+- **Internal API breaking change:** publish v2, check consumer registry, coordinate across a few sprints.
+- **Public API breaking change:** longer parallel support, migration guides, contractual notices, per-partner dashboards.
+- **Emergency security retirement:** exception process with risk assessment and urgent notifications, potentially shortening windows when needed to protect the system.
 
-Đây là **mô hình chính sách cần nội bộ phê duyệt**, không phải SLA mặc định áp dụng ở mọi tổ chức.
+This is a **policy model requiring internal approval**, not a default SLA for every organization.
 
-### 12.3. Không duy trì vô hạn mặc định
+### 12.3. Avoid Indefinite Maintenance by Default
 
-Một service có thể tạm phục vụ v1/v2 song song, nhưng mỗi version phải có **owner, chính sách bảo mật, tiêu chí loại bỏ và thời điểm xem lại**. Nếu v1 được giữ vô thời hạn chỉ vì không ai biết ai đang sử dụng, vấn đề gốc là thiếu inventory và telemetry, không phải chính sách versioning.
+A service may temporarily serve v1/v2 together, yet each version must have **an owner, security policy, removal criteria, and review date**. If v1 stays alive forever solely because nobody knows who uses it, the root problem is missing inventory and telemetry, not versioning policy.
 
-## 13. Inventory consumer: biết ai còn dùng phiên bản cũ
+## 13. Consumer Inventory: Knowing Who Still Uses Old Versions
 
-Không thể retirement an toàn nếu chỉ nhìn code của producer. Cần biết các bên tiêu thụ thực tế, bao gồm consumer ít hoạt động nhưng quan trọng.
+You cannot retire safely by inspecting only provider code. You must know real consumers, including infrequent yet critical ones.
 
-### 13.1. Consumer registry
+### 13.1. Consumer Registry
 
-Một bản ghi có thể chứa:
+A record might contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Consumer ID | Định danh ứng dụng hoặc tích hợp |
-| Owner | Nhóm/người chịu trách nhiệm và kênh liên hệ |
-| API family/version | Phiên bản thực sự sử dụng |
+| Consumer ID | Application or integration identifier |
+| Owner | Responsible team/person and contact channel |
+| API family/version | Actually consumed version |
 | Environment | Production, staging, partner sandbox |
-| Authentication identity | Client ID hoặc service identity đã ẩn thông tin nhạy cảm |
-| Endpoint usage | Route/method nào đang dùng |
-| Last seen | Lần gọi thành công gần nhất |
-| Request volume | Lưu lượng và chu kỳ hoạt động |
-| Migration plan | Version đích, blocker, người chịu trách nhiệm |
-| Deadline/status | Mốc đã cam kết và tình trạng thực tế |
-| Exception | Có gia hạn được phê duyệt hay không |
+| Authentication identity | Anonymized/non-sensitive client ID or service identity |
+| Endpoint usage | Which routes/methods are called |
+| Last seen | Most recent successful call |
+| Request volume | Traffic and activity cadence |
+| Migration plan | Target version, blockers, accountable person |
+| Deadline/status | Committed date and current status |
+| Exception | Whether an approved extension exists |
 
-Registry cần kết hợp **khai báo ownership** với **telemetry từ gateway/service**, vì tài liệu tự khai thường lỗi thời.
+Registries must combine **ownership declarations** with **gateway/service telemetry**, because self-reported docs quickly go stale.
 
-### 13.2. Dữ liệu usage cần thu
+### 13.2. Usage Data to Collect
 
-- Requests theo **version + client identity + route + method**.
-- Consumer nào còn gọi endpoint deprecated.
-- Lần cuối sử dụng trong các chu kỳ nghiệp vụ khác nhau.
-- Lỗi 4xx/5xx sau khi chuyển version.
-- Retry và timeout có tăng khi consumer thử v2 không.
-- Bản mobile app/SDK đang gọi một contract cũ.
-- Job batch hoặc luồng đối soát chỉ chạy theo kỳ.
+- Requests by **version + client identity + route + method**.
+- Which consumers still call deprecated endpoints.
+- Last usage across different business cycles.
+- `4xx`/`5xx` errors after version switches.
+- Whether retries and timeouts spike when consumers try v2.
+- Mobile app/SDK versions calling old contracts.
+- Batch jobs or reconciliation flows running periodically.
 
-Cần kiểm soát bảo mật và quyền riêng tư khi logging; không lưu token, secret hoặc payload nhạy cảm chỉ để biết ai gọi v1.
+Control security and privacy when logging; never store tokens, secrets, or sensitive payloads merely to track who calls v1.
 
-### 13.3. Không coi “bảy ngày không thấy traffic” là không có consumer
+### 13.3. Never Treat "Seven Days of Zero Traffic" as Zero Consumers
 
-Một tác vụ xuất báo cáo có thể chạy cuối tháng hoặc một đối tác chỉ gọi khi có khiếu nại. Trước khi tắt, cần cân nhắc mùa vụ, lịch batch, client ít dùng và các chức năng khẩn cấp.
+A reporting job may run at month-end, or a partner may call only during disputes. Before turning off, consider seasonality, batch schedules, low-frequency clients, and emergency functions.
 
-Nếu chưa có đủ telemetry, có thể thêm giai đoạn cảnh báo/chặn thử có kiểm soát trong môi trường phù hợp hoặc liên hệ chủ sở hữu để xác nhận. Không tắt production rồi xem ai báo lỗi làm phương pháp khám phá consumer mặc định.
+If telemetry is insufficient, add controlled warning/test-block phases in appropriate environments or contact owners to confirm. Never shut down production just to see who complains as your consumer-discovery method.
 
-## 14. Quy trình Expand–Migrate–Contract cho REST API
+## 14. Expand–Migrate–Contract Process for REST APIs
 
-**Expand–Migrate–Contract** là cách thay đổi có giai đoạn để producer và consumer không buộc triển khai cùng lúc.
+**Expand–Migrate–Contract** is a phased change process so producers and consumers are not forced to deploy together.
 
-### 14.1. Ví dụ đổi amount sang money object
+### 14.1. Example: Changing `amount` to a Money Object
 
-Giả sử Order API v1 trả:
+Suppose Order API v1 returns:
 
 ~~~json
 {
@@ -518,9 +518,9 @@ Giả sử Order API v1 trả:
 }
 ~~~
 
-Giá trị **totalAmount** được ngầm hiểu là VND, không có currency.
+`totalAmount` is implicitly VND, with no currency field.
 
-API v2 muốn hỗ trợ nhiều đồng tiền:
+API v2 wants multi-currency support:
 
 ~~~json
 {
@@ -533,11 +533,11 @@ API v2 muốn hỗ trợ nhiều đồng tiền:
 }
 ~~~
 
-**Đây là thay đổi breaking** nếu xóa trường **totalAmount** ngay, vì client v1 không biết đọc **total.amount**.
+**This is breaking** if `totalAmount` is removed immediately, because v1 clients cannot read `total.amount`.
 
-### 14.2. Bước Expand
+### 14.2. Expand Step
 
-Producer mở rộng mô hình để có thể phục vụ v1 và v2, hoặc tạm bổ sung trường mới trong representation tương thích theo chính sách:
+The producer extends the model to serve v1 and v2, or temporarily adds the new field in a policy-compatible representation:
 
 ~~~json
 {
@@ -551,48 +551,48 @@ Producer mở rộng mô hình để có thể phục vụ v1 và v2, hoặc t�
 }
 ~~~
 
-Nếu hợp đồng v1 cho phép field mới, response trên có thể là bước chuyển tiếp. Tuy nhiên nếu đơn hàng bắt đầu hỗ trợ nhiều currency, **totalAmount không còn ý nghĩa ngầm VND cho mọi đơn**. Khi đó cần giới hạn phạm vi hoặc cung cấp representation v1 có điều kiện tương thích, tránh tạo giá trị v1 sai về nghiệp vụ.
+If the v1 contract permits new fields, this response acts as a transition step. However, once orders support multiple currencies, `totalAmount` no longer implicitly means VND for every order. At that point, constrain scope or provide a conditionally compatible v1 representation rather than emitting business-wrong v1 values.
 
-### 14.3. Bước Migrate
+### 14.3. Migrate Step
 
-- Cập nhật OpenAPI v2 và migration guide.
-- Consumer mới đọc **total.amount + total.currency**.
-- Consumer cũ tiếp tục đọc **totalAmount** trong phạm vi hợp đồng còn hợp lệ.
-- Chạy consumer-driven contract tests.
-- Theo dõi usage theo version/field nếu có thể.
-- Di chuyển SDK, job batch, dashboard và tích hợp đối tác.
-- Chặn tích hợp mới vào v1 theo chính sách deprecated.
+- Update OpenAPI v2 and migration guide.
+- New consumers read `total.amount + total.currency`.
+- Old consumers keep reading `totalAmount` within valid contract scope.
+- Run consumer-driven contract tests.
+- Monitor usage by version/field where possible.
+- Migrate SDKs, batch jobs, dashboards, and partner integrations.
+- Block new integrations on v1 per deprecation policy.
 
-Nếu muốn chuyển đường dẫn:
+If moving paths:
 
 ~~~text
 GET /v1/orders/ORD-1001
 GET /v2/orders/ORD-1001
 ~~~
 
-Cả hai có thể đọc cùng dữ liệu nguồn sự thật và map representation riêng. Không cần nhân đôi Order trong DB.
+Both can read the same source-of-truth data and map separate representations. No need to duplicate Orders in the DB.
 
-### 14.4. Bước Contract
+### 14.4. Contract Step
 
-Khi consumer cũ đã chuyển, dữ liệu được đối soát và thời hạn hỗ trợ đã kết thúc:
+Once old consumers have migrated, data is reconciled, and support windows expire:
 
-1. Ngừng tiếp nhận contract mới v1.
-2. Đánh dấu deprecated/sunset rõ ràng.
-3. Gỡ tuyến xử lý v1 và adapter chỉ còn phục vụ v1, theo một đợt retirement có giám sát.
-4. Loại bỏ field/schema cũ trong domain hoặc persistence **nếu không còn phụ thuộc khác**.
-5. Cập nhật tài liệu, SDK, dashboard, consumer inventory và ADR.
+1. Stop accepting new v1 contracts.
+2. Mark deprecated/sunset clearly.
+3. Remove v1 handlers and v1-only adapters in a monitored retirement rollout.
+4. Remove old fields/schemas from domain or persistence **only if no other dependencies remain**.
+5. Update documentation, SDKs, dashboards, consumer inventory, and ADRs.
 
-**Không xóa field database chỉ vì API v1 ngừng chạy.** Có thể còn ETL, báo cáo hoặc consumer dữ liệu khác cần migration riêng.
+**Do not drop database columns just because API v1 stopped running.** ETL pipelines, reports, or other data consumers may need separate migration.
 
-## 15. Thay đổi hợp đồng có dữ liệu ghi: tránh dual write nguy hiểm
+## 15. Contract Changes Involving Writes: Avoid Dangerous Dual Writes
 
-Chuyển API request từ v1 sang v2 không chỉ là mapping nếu phiên bản mới thay đổi quyền sở hữu hoặc giao dịch.
+Moving request APIs from v1 to v2 is not just mapping if the new version alters ownership or transactions.
 
-### 15.1. Hai API version cùng cập nhật một thực thể
+### 15.1. Two API Versions Updating the Same Entity
 
-Nếu **PUT /v1/orders/{id}** và **PATCH /v2/orders/{id}** đều sửa Order, cần cùng đi qua các bất biến của Order domain. Không tạo hai luồng business logic độc lập dẫn tới trạng thái khác nhau.
+If `PUT /v1/orders/{id}` and `PATCH /v2/orders/{id}` both edit Order, both must pass through Order domain invariants. Never build two independent business-logic flows leading to divergent states.
 
-Một kiến trúc hợp lý:
+A sound architecture:
 
 ~~~text
 V1 HTTP Adapter ----\
@@ -606,66 +606,66 @@ V2 HTTP Adapter ----/          v
                           Order data store
 ~~~
 
-Các adapter xử lý contract/representation khác nhau. Quyền quyết định nghiệp vụ nằm ở application/domain layer chung khi cùng bounded context.
+Adapters handle differing contracts/representations. Business decision authority stays in the shared application/domain layer within the same bounded context.
 
-### 15.2. Dữ liệu mới không biểu diễn được ở v1
+### 15.2. New Data Unrepresentable in v1
 
-Nếu v2 thêm một trạng thái hoặc loại sản phẩm mà v1 hoàn toàn không hiểu, không cố map giả thành một trạng thái cũ có nghĩa khác. Có thể:
+If v2 adds a status or product type v1 completely cannot represent, do not fake a mapping onto an old status with a different meaning. Instead:
 
-- Giữ API v1 chỉ cho tập nghiệp vụ còn tương thích.
-- Trả một lỗi có hợp đồng rõ khi tài nguyên không thể biểu diễn an toàn ở v1.
-- Cung cấp một trường hợp “UNKNOWN” nếu v1 đã dự liệu.
-- Yêu cầu consumer nâng cấp trước khi dùng khả năng mới.
+- Restrict API v1 to the compatible subset of business cases.
+- Return a clearly contracted error when the resource cannot be safely represented in v1.
+- Return an `UNKNOWN` case if v1 anticipated it.
+- Require consumers to upgrade before using the new capability.
 
-Lựa chọn nào cũng phải được công bố và kiểm thử với các consumer quan trọng.
+Whichever choice is made must be documented and tested with key consumers.
 
-### 15.3. Versioning không thay thế data migration
+### 15.3. Versioning Does Not Replace Data Migration
 
-Khi thay đổi database, nên có trình tự schema **expand → backfill → switch reads/writes → contract** phù hợp. Consumer API v1/v2 không nhất thiết biết bước migration nội bộ này, nhưng thời điểm chuyển phải tránh mất dữ liệu và phá bất biến.
+When changing databases, follow an appropriate **expand → backfill → switch reads/writes → contract** sequence. API v1/v2 consumers need not see internal migration steps, yet cutover timing must avoid data loss and broken invariants.
 
-Nếu thay đổi bao gồm chuyển source of truth sang service khác, cần thêm ownership handoff, idempotency, outbox/inbox và reconciliation. Phiên bản API chỉ là một phần bề mặt của thay đổi.
+If the change shifts source of truth to another service, add ownership handoff, idempotency, outbox/inbox, and reconciliation. API versioning is only one surface of the change.
 
-## 16. Quản lý những thay đổi ngữ nghĩa khó phát hiện
+## 16. Managing Subtle Semantic Changes
 
-Một số thay đổi “cùng shape” nhưng làm consumer sai.
+Some changes keep the "same shape" yet break consumers.
 
-### 16.1. Trạng thái và enum
+### 16.1. Statuses and Enums
 
-**Ví dụ:** v1 có **PENDING**, **CONFIRMED**, **CANCELLED**. V2 thêm **UNDER_REVIEW**.
+**Example:** v1 has `PENDING`, `CONFIRMED`, `CANCELLED`. V2 adds `UNDER_REVIEW`.
 
-Nếu một consumer dùng switch exhaustiveness và gặp giá trị mới, có thể crash. Nguy hiểm hơn, nếu mặc định coi mọi giá trị ngoài CANCELLED là CONFIRMED, ứng dụng có thể giao hàng trước khi duyệt.
+If a consumer uses an exhaustive switch and hits the new value, it can crash. Worse, if it defaults everything other than `CANCELLED` to `CONFIRMED`, the app might ship goods prior to review.
 
-Một quy tắc tốt: **công bố enum có mở rộng được hay không**; client có nhánh unknown an toàn, và business logic quan trọng không suy luận thành công từ giá trị chưa biết.
+Good rule: **declare whether enums are extensible**; clients maintain safe unknown branches, and critical business logic never infers success from unknown values.
 
-### 16.2. Tiền và độ chính xác
+### 16.2. Money and Precision
 
-Đổi **amount: 10000** từ đơn vị VND sang cent hoặc đổi kiểu **number** sang decimal string có thể phá client. Luôn có currency và quy ước scale/range rõ, kiểm thử tổng tiền, giảm giá, hoàn tiền và các tình huống rounding.
+Changing `amount: 10000` from VND to cents or changing `number` to a decimal string can break clients. Always include `currency` and explicit scale/range conventions, testing totals, discounts, refunds, and rounding scenarios.
 
-Không dùng JSON floating point không kiểm soát cho giá trị tài chính cần chính xác; API có thể chọn integer minor units hoặc decimal string với quy tắc công bố rõ.
+Avoid uncontrolled JSON floating-point numbers for financial values requiring precision; APIs can use integer minor units or decimal strings with published rules.
 
-### 16.3. Ngày giờ, timezone và lịch
+### 16.3. Dates, Timezones, and Calendars
 
-Đổi từ ngày kinh doanh theo múi giờ địa phương sang UTC timestamp có thể khiến báo cáo cuối ngày sai lệch dù JSON hợp lệ. Cần phân biệt **instant**, **local date**, **business date** và timezone trong contract.
+Switching from local business dates to UTC timestamps can skew end-of-day reports even though JSON remains valid. Distinguish **instant**, **local date**, **business date**, and timezones in the contract.
 
-### 16.4. Phân trang và sắp xếp
+### 16.4. Pagination and Sorting
 
-Nếu v1 trả 100 phần tử mặc định còn v2 chỉ trả 20, một consumer vốn không xử lý nextCursor có thể mất dữ liệu. Thay đổi pagination defaults, sort stability hoặc filter semantics cũng cần xem xét breaking.
+If v1 returns 100 items by default while v2 returns 20, a consumer that does not handle `nextCursor` will miss data. Changes to pagination defaults, sort stability, or filter semantics must also be treated as potentially breaking.
 
-### 16.5. Kết quả bất đồng bộ
+### 16.5. Asynchronous Results
 
-Chuyển POST từ “trả 201 khi hoàn thành” sang “trả 202 khi đã xếp hàng” thay đổi thời điểm có thể khẳng định business outcome. Client phải biết kiểm tra operation resource, nhận callback hoặc chờ event phù hợp.
+Changing `POST` from "return `201` on completion" to "return `202` when queued" changes when business outcomes can be asserted. Clients must know to poll an operation resource, handle callbacks, or wait for relevant events.
 
-### 16.6. Quyền truy cập
+### 16.6. Permissions
 
-Thay đổi scopes hoặc chính sách tenant có thể khiến consumer hợp lệ bị 403. Có thể cần một giai đoạn thông báo và migration credential; không giảm mức bảo mật bắt buộc chỉ để giữ tương thích vô thời hạn.
+Changing scopes or tenant policies can cause valid consumers to get `403`. A notice window and credential migration may be needed; never lower mandatory security controls just to keep compatibility indefinitely.
 
-## 17. Versioning với event và message contract
+## 17. Versioning for Events and Message Contracts
 
-Trong Microservices, hợp đồng không chỉ là REST. Event như **OrderPlaced**, **PaymentCaptured**, **InventoryReserved** cũng có consumer và vòng đời.
+In microservices, contracts are not solely REST. Events like `OrderPlaced`, `PaymentCaptured`, and `InventoryReserved` also have consumers and lifecycles.
 
-### 17.1. Phiên bản schema cho event
+### 17.1. Event Schema Versioning
 
-Ví dụ event v1:
+Example event v1:
 
 ~~~json
 {
@@ -677,7 +677,7 @@ Ví dụ event v1:
 }
 ~~~
 
-V2 bổ sung currency và thay đổi biểu diễn tiền:
+V2 adds currency and changes money representation:
 
 ~~~json
 {
@@ -692,260 +692,260 @@ V2 bổ sung currency và thay đổi biểu diễn tiền:
 }
 ~~~
 
-Consumer v1 có thể không đọc được v2 nếu trường **amount** biến mất. Hệ thống cần chính sách schema evolution, registry khi phù hợp, contract testing và thời gian consumer song song.
+Consumer v1 may fail to read v2 if `amount` disappears. The system needs schema evolution policies, a registry where appropriate, contract testing, and a parallel consumer window.
 
-### 17.2. Các chiến lược triển khai event version mới
+### 17.2. Strategies for Rolling Out New Event Versions
 
-- **Cùng topic, schema có version:** consumer phân biệt schemaVersion và hỗ trợ một số phiên bản.
-- **Topic mới:** producer và consumer chuyển dần, có thể cần publish song song có kiểm soát.
-- **Upcaster/adapter:** chuyển sự kiện lịch sử hoặc representation cũ sang mô hình hiện tại khi đọc.
-- **Dual publish tạm thời:** cần định danh để không coi hai representation là hai business event độc lập.
+- **Same topic, versioned schemas:** consumers inspect `schemaVersion` and support multiple versions.
+- **New topic:** producer and consumers migrate gradually, possibly with controlled parallel publishing.
+- **Upcasters/adapters:** transform historical events or old representations into the current model on read.
+- **Temporary dual publishing:** requires identity so two representations are not treated as two independent business events.
 
-Nếu dual publish v1/v2 của **cùng một PaymentCaptured**, consumer không được tính tổng tiền hai lần. Giữ business event identity hoặc mapping rõ và kiểm soát subscriber theo từng topic/version.
+If dual-publishing v1/v2 of **the same `PaymentCaptured`**, consumers must not add the total twice. Keep a shared business event identity or clear mapping and control subscribers per topic/version.
 
-### 17.3. Retention và replay
+### 17.3. Retention and Replay
 
-Một consumer có thể replay event cũ sau nhiều tháng. Khi producer đã ngừng phát schema v1, log/archive vẫn có thể chứa record v1. Chính sách retirement của **event producer contract** không có nghĩa xóa khả năng đọc dữ liệu lịch sử ngay nếu còn yêu cầu replay.
+A consumer may replay old events months later. Even after the producer stops emitting schema v1, logs/archives may still contain v1 records. Retiring an **event producer contract** does not permit deleting historical read support while replay requirements remain.
 
-Cần xác định:
+Determine:
 
-- Consumer nào cần đọc event cũ?
-- Có upcaster hoặc schema reader phù hợp?
-- Nếu đổi topic, điểm bắt đầu/offset/checkpoint được quản lý thế nào?
-- Replay có tạo side effect nghiệp vụ trùng không?
-- Retention và archive giữ đủ dữ liệu cho khôi phục không?
+- Which consumers need to read old events?
+- Are upcasters or appropriate schema readers in place?
+- If switching topics, how are starting points/offsets/checkpoints managed?
+- Will replay repeat business side effects?
+- Do retention and archives preserve enough data for recovery?
 
-### 17.4. API và event có vòng đời khác nhau
+### 17.4. APIs and Events Have Separate Lifecycles
 
-Việc tắt REST v1 không tự cho phép xóa event schema v1. Ngược lại, một event schema mới có thể được triển khai trong khi public REST vẫn là v1, nếu hai contract có phạm vi độc lập và được kiểm thử.
+Shutting off REST v1 does not automatically allow deleting event schema v1. Conversely, a new event schema can roll out while public REST stays on v1, provided both contracts have independent scopes and are tested.
 
-## 18. API Gateway, BFF và compatibility adapter
+## 18. API Gateway, BFF, and Compatibility Adapters
 
-Các lớp biên có thể giúp chuyển tiếp nhiều version, nhưng không nên che giấu sự khác biệt ngữ nghĩa quan trọng.
+Edge layers can bridge multiple versions, yet should not mask major semantic differences.
 
-### 18.1. Những việc gateway làm tốt
+### 18.1. What Gateways Do Well
 
-- Route theo path, header hoặc API version đã chọn.
-- Thực thi xác thực/ủy quyền ở biên theo trách nhiệm được giao.
-- Áp rate limiting và logging theo version/client.
-- Thêm header Deprecation/Sunset phù hợp.
-- Quan sát usage, lỗi và mốc migration.
-- Chuyển đổi format đơn giản khi không làm sai domain semantics.
+- Route by path, header, or selected API version.
+- Enforce edge authentication/authorization per assigned responsibility.
+- Apply rate limiting and logging per version/client.
+- Inject appropriate `Deprecation`/`Sunset` headers.
+- Observe usage, errors, and migration milestones.
+- Perform simple format translations without distorting domain semantics.
 
-### 18.2. Những việc gateway không nên tự quyết
+### 18.2. What Gateways Should Not Decide
 
-Gateway không nên tự biến **PENDING_REVIEW** thành **PAID** để client v1 tiếp tục chạy; đó là quyết định business nguy hiểm. Nếu representation không thể dịch an toàn, phải trả một lỗi có nghĩa, giới hạn tính năng hoặc yêu cầu nâng cấp.
+Gateways must not turn `PENDING_REVIEW` into `PAID` so v1 clients keep running; that is a dangerous business decision. If a representation cannot be translated safely, return a meaningful error, restrict the feature, or require an upgrade.
 
-### 18.3. BFF và client mobile
+### 18.3. BFFs and Mobile Clients
 
-Backend-for-Frontend có thể che bớt khác biệt giữa public mobile API và các internal microservices, giúp mobile app ít bị buộc cập nhật hơn. Tuy nhiên BFF cũng là producer có contract, cần lifecycle, telemetry và kế hoạch sunset với mobile version cũ.
+A Backend-for-Frontend can absorb differences between public mobile APIs and internal microservices, reducing forced app updates. Still, a BFF is itself a producer with a contract requiring lifecycles, telemetry, and sunset plans for old mobile versions.
 
-Một client mobile bị ngừng hỗ trợ có thể tiếp tục tồn tại trên thiết bị. Trước retirement, cần xác định trải nghiệm: hiển thị yêu cầu cập nhật, cho truy cập read-only hoặc từ chối có thông báo, tùy chính sách và rủi ro.
+An unsupported mobile client may remain installed on devices. Before retirement, decide the user experience: prompt to upgrade, allow read-only access, or reject with a notice, depending on policy and risk.
 
-## 19. Tài liệu chuyển đổi (migration guide) cần viết gì?
+## 19. What Should a Migration Guide Contain?
 
-Một thông báo “v1 sẽ tắt, hãy dùng v2” không đủ. Migration guide nên cho consumer thấy **trước – sau – cách kiểm chứng**.
+A notice saying "v1 is shutting down, use v2" is not enough. A migration guide should show consumers **before – after – how to verify**.
 
-### 19.1. Cấu trúc gợi ý
+### 19.1. Recommended Structure
 
-1. **Phạm vi:** endpoint/event nào bị ảnh hưởng, version cũ và mới.
-2. **Lý do thay đổi:** bối cảnh nghiệp vụ và hạn chế hợp đồng cũ.
-3. **Những khác biệt breaking:** field, enum, unit, status code, authentication và behavior.
-4. **Mapping:** trường cũ sang trường mới, có hay không mapping một-một.
-5. **Ví dụ request/response:** before/after kèm lỗi phổ biến.
-6. **Thứ tự nâng cấp:** producer/client, SDK và môi trường kiểm thử.
-7. **Các bước thay đổi code:** cách đọc, validate, retry, cache, pagination và idempotency.
-8. **Test cases:** những tình huống cần kiểm tra trước production.
-9. **Timeline:** deprecation, ngày cần chuyển, sunset và phương án hỗ trợ.
-10. **Liên hệ:** owner, kênh hỏi đáp, nơi báo lỗi/migration blocker.
+1. **Scope:** affected endpoints/events, old and new versions.
+2. **Reason for change:** business context and old contract limitations.
+3. **Breaking differences:** fields, enums, units, status codes, authentication, and behavior.
+4. **Mapping:** old fields to new fields, noting whether mappings are one-to-one.
+5. **Request/response examples:** before/after with common errors.
+6. **Upgrade order:** producer/client, SDKs, and test environments.
+7. **Code changes:** reading, validating, retrying, caching, pagination, and idempotency.
+8. **Test cases:** scenarios to verify before production.
+9. **Timeline:** deprecation, target migration date, sunset, and support options.
+10. **Contacts:** owner, Q&A channels, where to report bugs/migration blockers.
 
-### 19.2. Bảng mapping minh họa
+### 19.2. Illustrative Mapping Table
 
-| v1 | v2 | Cách chuyển |
+| v1 | v2 | Migration Approach |
 | --- | --- | --- |
-| totalAmount: number, mặc định VND | total.amount: decimal string | Parse số theo quy tắc tiền; không đổi đơn vị ngầm |
-| Không có currency | total.currency: string | Không được mặc định VND cho mọi giao dịch |
-| status=PROCESSING | status=PAYMENT_PENDING hoặc REVIEW_REQUIRED | Có thể không map một-một; cập nhật state machine |
-| Trang danh sách kiểu offset | Cursor pagination | Đọc nextCursor thay vì tự tăng offset |
-| Error message tự do | Problem Details/code | Điều chỉnh client đọc code ổn định |
+| `totalAmount`: number, implicit VND | `total.amount`: decimal string | Parse per monetary rules; never convert units implicitly |
+| No `currency` | `total.currency`: string | Do not default all transactions to VND |
+| `status=PROCESSING` | `status=PAYMENT_PENDING` or `REVIEW_REQUIRED` | May not map one-to-one; update state machine |
+| Offset pagination | Cursor pagination | Read `nextCursor` instead of incrementing offset |
+| Free-form error message | Problem Details/code | Update client to branch on stable codes |
 
-Nếu mapping không thể chính xác về nghĩa, migration guide phải nói rõ điều đó. Không cung cấp ví dụ “đơn giản hóa” khiến client tính sai tiền hoặc coi yêu cầu chờ là đã hoàn tất.
+If a mapping cannot be semantically exact, the migration guide must state that clearly. Never provide "simplified" examples that cause clients to miscalculate money or treat pending requests as completed.
 
-## 20. CI/CD và kiểm thử để chặn breaking change ngoài ý muốn
+## 20. CI/CD and Testing to Prevent Unintended Breaking Changes
 
-Một thay đổi API cần được kiểm tra tự động ở nhiều tầng.
+API changes need automated checks across multiple layers.
 
-### 20.1. OpenAPI/schema diff
+### 20.1. OpenAPI/Schema Diffs
 
-So sánh contract trước và sau để phát hiện:
+Compare before and after contracts to catch:
 
-- Endpoint/method bị xóa hoặc đổi.
-- Field required/optional thay đổi.
-- Data type, schema, enum và nullability thay đổi.
-- Response status, media type, header và security scheme bị thay đổi.
-- Schema mới không còn đáp ứng những client quan trọng.
+- Removed or altered endpoints/methods.
+- Required/optional field changes.
+- Data type, schema, enum, and nullability changes.
+- Response status, media type, header, and security scheme changes.
+- New schemas failing key client expectations.
 
-Công cụ diff là **bộ phát hiện dấu hiệu**, không thay thế đánh giá semantics.
+Diff tools are **signal detectors**, not substitutes for semantic review.
 
-### 20.2. Consumer contract tests
+### 20.2. Consumer Contract Tests
 
-Producer chạy tests cho kỳ vọng của consumer. Ví dụ Order API phải tiếp tục trả **201 Created** khi tạo Order đã được ghi nhận theo contract, và một lần retry với idempotency key cũ không tạo hai Order.
+Producers run tests covering consumer expectations. For example, Order API continues returning `201 Created` when order creation is persisted per contract, and retrying with the old idempotency key does not create two Orders.
 
-### 20.3. Provider integration tests
+### 20.3. Provider Integration Tests
 
-Kiểm tra các use case thực với database, authorization và downstream quan trọng. Đặc biệt thử:
+Test real use cases with databases, authorization, and key downstreams. Especially test:
 
-- Unknown enum và field mới.
-- Mã lỗi và Problem Details.
-- Pagination boundary và cursor.
-- Concurrency với ETag/If-Match.
-- Retry và timeout gây side effect.
-- Các bản dữ liệu lịch sử có schema cũ.
-- Điều kiện quyền theo tenant và service identity.
+- Unknown enums and new fields.
+- Error codes and Problem Details.
+- Pagination boundaries and cursors.
+- Concurrency with `ETag`/`If-Match`.
+- Side-effecting retries and timeouts.
+- Historical records using old schemas.
+- Tenant and service identity permissions.
 
-### 20.4. Compatibility matrix trong release
+### 20.4. Compatibility Matrix in Releases
 
-Nếu producer v2 dự kiến chạy song song consumer v1, pipeline cần có bằng chứng rằng tổ hợp đó hoạt động. Tùy hệ thống, có thể dùng môi trường test chạy v1 client + v2 producer, schema fixtures, consumer contracts hoặc traffic replay đã loại bỏ dữ liệu nhạy cảm.
+If producer v2 is expected to coexist with consumer v1, the pipeline needs proof that the pair works. Depending on the system, use test environments running v1 client + v2 producer, schema fixtures, consumer contracts, or traffic replay stripped of sensitive data.
 
-**Không chỉ test v2 với v2**, vì failure thường xảy ra ở thời gian chuyển tiếp giữa các phiên bản.
+**Do not test only v2 against v2**, because failures typically strike during version transition windows.
 
-### 20.5. Các mức kiểm soát release
+### 20.5. Release Control Gates
 
-- **Build-time gate:** chặn thay đổi schema breaking không được khai báo.
-- **Review-time gate:** owner đánh giá ngữ nghĩa và consumer impact.
-- **Deployment-time gate:** canary/feature flag, rollback plan và monitoring.
-- **Retirement-time gate:** usage bằng chứng, xác nhận migration và kế hoạch thu hồi.
+- **Build-time gate:** block undeclared breaking schema changes.
+- **Review-time gate:** owner evaluates semantics and consumer impact.
+- **Deployment-time gate:** canary/feature flags, rollback plan, and monitoring.
+- **Retirement-time gate:** usage evidence, migration confirmation, and retirement plan.
 
-Không cần tạo một quy trình quá nặng cho mọi field mới. Nâng mức kiểm soát theo ảnh hưởng của thay đổi.
+Avoid creating heavy bureaucracy for every new field. Scale controls according to change impact.
 
-## 21. Migration rollout có kiểm soát
+## 21. Controlled Migration Rollout
 
-### 21.1. Chuẩn bị
+### 21.1. Preparation
 
-- Công bố contract mới và tài liệu có thể thử nghiệm.
-- Đảm bảo producer phục vụ song song đúng quyền và ngữ nghĩa.
-- Có consumer registry và owner cho từng tích hợp.
-- Định nghĩa metric, SLO và cutover criteria.
-- Chuẩn bị rollback/roll-forward của route, SDK và dữ liệu.
-- Xác định ngày deprecated/sunset thực tế.
+- Publish the new contract and testable documentation.
+- Ensure the producer serves both versions with accurate permissions and semantics.
+- Maintain a consumer registry and owner per integration.
+- Define metrics, SLOs, and cutover criteria.
+- Prepare route, SDK, and data rollback/roll-forward paths.
+- Set realistic deprecation/sunset dates.
 
-### 21.2. Chuyển từng nhóm consumer
+### 21.2. Migrating Consumer Cohorts
 
-Một thứ tự phù hợp có thể là:
+A reasonable sequence can be:
 
-1. Consumer nội bộ dễ kiểm soát và có test đầy đủ.
-2. Client/staging của đối tác.
-3. Một nhóm production traffic có thể quan sát.
-4. Những đối tác lưu lượng cao hoặc nghiệp vụ nhạy cảm.
-5. Batch jobs, hệ thống reporting và consumer ít hoạt động.
-6. Mobile versions hoặc thiết bị cập nhật chậm theo chính sách.
+1. Controllable internal consumers with thorough tests.
+2. Partner staging/sandbox clients.
+3. An observable slice of production traffic.
+4. High-volume or business-critical partners.
+5. Batch jobs, reporting systems, and low-frequency consumers.
+6. Slow-updating mobile versions or devices per policy.
 
-Không nhất thiết áp đúng thứ tự trên; ưu tiên theo **rủi ro, khả năng rollback, mức ảnh hưởng và dependency**.
+Follow **risk, rollback capability, impact, and dependencies** rather than adhering rigidly to one fixed order.
 
-### 21.3. Canary và shadow
+### 21.3. Canary and Shadow
 
-**Canary:** một phần request thật đi qua v2 và được giám sát để xem lỗi, latency, business outcome trước khi mở rộng.
+**Canary:** a fraction of live requests flows through v2 and is monitored for errors, latency, and business outcomes before expanding.
 
-**Shadow:** gửi bản sao read-only traffic hoặc tính toán phụ để so sánh hai representation mà không thực hiện thêm side effect. **Không shadow lệnh thanh toán/đặt hàng tạo giao dịch thật hai lần.** Với thao tác ghi, chỉ so sánh logic trong môi trường an toàn hoặc trên bản ghi đã được khử side effect.
+**Shadow:** send copies of read-only traffic or side-computations to compare representations without causing extra side effects. **Never shadow payment/order write commands that execute real transactions twice.** For write operations, compare logic only in safe environments or on records with side effects disabled.
 
-### 21.4. Rollback không phải khôi phục dữ liệu tự động
+### 21.4. Rollback Is Not Automatic Data Restoration
 
-Nếu v2 đã ghi một trạng thái mới mà v1 không hiểu, rollback route về v1 có thể làm client cũ sai. Kế hoạch release phải chỉ rõ **những gì có thể rollback, những gì phải roll-forward và những trạng thái cần đối soát**.
+If v2 wrote a new state unknown to v1, rolling routes back to v1 can break old clients. Release plans must specify **what can roll back, what must roll forward, and which states need reconciliation**.
 
-Đối với API chỉ đọc, rollback thường dễ hơn. Với API tạo tiền/đơn/hoàn tiền, cần idempotency, nguồn sự thật và cách xử lý các lệnh đã được thực hiện.
+For read-only APIs, rollback is usually straightforward. For APIs creating payments/orders/refunds, you need idempotency, a source of truth, and handling for already-executed commands.
 
-## 22. Đo lường và điều kiện ngừng phiên bản cũ
+## 22. Measuring and Setting Criteria for Old-Version Retirement
 
-Một quyết định retirement nên dựa trên cả **mức sử dụng, kết quả nghiệp vụ và rủi ro vận hành**.
+Retirement decisions should combine **usage levels, business outcomes, and operational risk**.
 
-### 22.1. Dashboard theo version
+### 22.1. Per-Version Dashboards
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Request count by version/client | Có consumer nào còn dùng v1 không? |
-| Unique active consumers | Mức độ phân tán của migration |
-| Last seen by endpoint | Endpoint cụ thể đã hết sử dụng chưa? |
-| Error rate 4xx/5xx by version | Client có lỗi sau khi đổi không? |
-| p95/p99 latency | v2 có gây suy giảm độ trễ không? |
-| Retry/idempotency conflicts | Có request lặp hoặc đổi nghĩa request không? |
-| Business completion/failure rate | Tính năng mới có cho kết quả đúng không? |
-| Deprecated usage trend | Tiến độ giảm phụ thuộc v1 |
-| Contract test pass rate | Các consumer được biết còn tương thích không? |
-| Exception backlog | Bao nhiêu consumer cần gia hạn và vì sao? |
+| Request count by version/client | Are any consumers still using v1? |
+| Unique active consumers | Breadth of migration progress |
+| Last seen by endpoint | Has a specific endpoint gone idle? |
+| Error rate `4xx`/`5xx` by version | Are clients failing after switching? |
+| p95/p99 latency | Did v2 degrade latency? |
+| Retry/idempotency conflicts | Are requests duplicating or shifting semantics? |
+| Business completion/failure rate | Is the new version producing right outcomes? |
+| Deprecated usage trend | Pace of v1 dependency decline |
+| Contract test pass rate | Are known consumers still compatible? |
+| Exception backlog | How many consumers need extensions and why? |
 
-### 22.2. Điều kiện retirement ví dụ
+### 22.2. Example Retirement Criteria
 
-- Phiên bản đích đã ổn định và đáp ứng các SLO cần thiết.
-- Các consumer có owner đã chuyển hoặc có ngoại lệ được phê duyệt.
-- Usage của v1 đã được kiểm chứng trong thời gian đủ bao phủ chu kỳ nghiệp vụ.
-- Đối tác quan trọng đã nhận thông báo theo cam kết.
-- Không còn job/consumer ngầm cần v1.
-- Dữ liệu và trạng thái từ các request v1 vẫn có thể truy cập/đối soát hợp lệ ở hệ mới.
-- Có runbook cho lỗi phát sinh trong đợt tắt.
-- Tài liệu, SDK, gateway và monitoring phản ánh trạng thái thực.
+- Target version is stable and meets required SLOs.
+- Owned consumers have migrated or hold approved exceptions.
+- v1 usage has been observed over a window covering full business cycles.
+- Key partners received notice per contractual terms.
+- No hidden jobs/consumers still depend on v1.
+- Data and state from v1 requests remain accessible/reconcilable in the new system.
+- Runbooks exist for errors surfacing during shutdown.
+- Docs, SDKs, gateways, and monitoring reflect actual state.
 
-Không cần đặt một ngưỡng kiểu “0 request trong 24 giờ” cho mọi API. Quy tắc phải do tổ chức quyết định theo mức rủi ro và loại consumer.
+Do not impose a blanket threshold like "0 requests in 24 hours" across every API. Criteria must fit organizational risk and consumer profiles.
 
-## 23. Vận hành ngày ngừng hỗ trợ
+## 23. Operating Sunset Day
 
-Việc tắt một version cần được quản lý như một **thay đổi production có rủi ro**, không phải xóa nhánh code trong lúc dọn repository.
+Shutting down a version must be managed as a **risky production change**, not deleting a code branch during repo cleanup.
 
-### 23.1. Trước cutover
+### 23.1. Before Cutover
 
-1. Xác nhận danh sách endpoint, schema, SDK và các route bị tác động.
-2. Đối chiếu consumer inventory với gateway telemetry.
-3. Kiểm tra thông báo pháp lý/hợp đồng và ngoại lệ còn mở.
-4. Chốt người quyết định, thời điểm và cửa sổ theo dõi.
-5. Có bản ghi trạng thái, cấu hình route và phương án hồi phục.
-6. Kiểm tra v2 handling cho dữ liệu đã tạo qua v1.
-7. Đảm bảo bảo mật/observability của route mới đã hoạt động.
+1. Confirm the list of affected endpoints, schemas, SDKs, and routes.
+2. Reconcile consumer inventory against gateway telemetry.
+3. Verify legal/contractual notices and open exceptions.
+4. Confirm decision maker, timing, and observation window.
+5. Snapshot current state, route configs, and recovery options.
+6. Verify v2 handles records originally created via v1.
+7. Ensure security/observability on new routes is active.
 
-### 23.2. Trong cutover
+### 23.2. During Cutover
 
-- Tắt hoặc chuyển route v1 theo phương án đã thông báo.
-- Theo dõi các request bất thường, lỗi 4xx/5xx, các consumer chưa chuyển và outcome nghiệp vụ.
-- Không tự động redirect POST sang v2 nếu thay đổi phương thức/payload/semantics có thể làm tăng hoặc lặp side effect.
-- Nếu phát hiện consumer quan trọng bị ảnh hưởng, dùng quyết định đã phê duyệt: gia hạn ngắn, compatibility adapter, rollback routing hoặc roll-forward khẩn.
-- Ghi lại thao tác và người phụ trách.
+- Disable or redirect v1 routes per announced plan.
+- Watch anomalous requests, `4xx`/`5xx` errors, unmigrated consumers, and business outcomes.
+- Never auto-redirect `POST` to v2 if method/payload/semantic differences could amplify or repeat side effects.
+- If a critical consumer breaks, execute pre-approved mitigations: brief extension, compatibility adapter, routing rollback, or urgent roll-forward.
+- Log all actions and accountable operators.
 
-### 23.3. Sau cutover
+### 23.3. After Cutover
 
-- Theo dõi đủ qua chu kỳ hoạt động, không chỉ vài phút.
-- Gỡ code và contract cũ khi không còn phụ thuộc thật.
-- Cập nhật developer portal, changelog, SDK, OpenAPI và ADR.
-- Rà soát permission/secret, route, WAF/rate limit và các dashboards không còn dùng.
-- Lưu bằng chứng retirement và bài học sự cố nếu có.
+- Monitor across a full operational cycle, not just a few minutes.
+- Remove old code and contracts once real dependencies are gone.
+- Update developer portal, changelog, SDKs, OpenAPI, and ADRs.
+- Audit unused permissions/secrets, routes, WAF/rate limits, and stale dashboards.
+- Archive retirement evidence and incident learnings if any.
 
-Đừng xóa dữ liệu lịch sử hoặc audit chỉ vì một endpoint cũ không còn public.
+Do not delete historical or audit data merely because an old public endpoint is gone.
 
-## 24. Vấn đề bảo mật trong API deprecated
+## 24. Security Issues in Deprecated APIs
 
-Phiên bản cũ vẫn hoạt động nghĩa là vẫn có thể bị tấn công. Dù không phát triển tính năng mới, tổ chức phải xác định trách nhiệm vá lỗ hổng, cập nhật dependency và theo dõi lạm dụng trong thời gian hỗ trợ.
+An active old version remains an attack surface. Even without new feature work, organizations must assign responsibility for patching vulnerabilities, updating dependencies, and monitoring abuse throughout the support window.
 
-### 24.1. Những rủi ro thường gặp
+### 24.1. Common Risks
 
-- API v1 sử dụng authorization model cũ chưa kiểm tra tenant đầy đủ.
-- Endpoint cũ không còn được kiểm thử với dependency mới.
-- Client legacy dùng authentication yếu hơn.
-- Một adapter compatibility bỏ qua validation mới.
-- Version routing ở gateway cho phép gọi route nội bộ ngoài ý muốn.
-- Monitoring chỉ tập trung v2, bỏ qua abuse/vulnerabilities của v1.
+- API v1 uses an older authorization model lacking complete tenant checks.
+- Old endpoints stop getting tested against new dependencies.
+- Legacy clients use weaker authentication.
+- A compatibility adapter bypasses new validation.
+- Gateway version routing accidentally exposes internal routes.
+- Monitoring focuses on v2, missing v1 abuse/vulnerabilities.
 
-Một lý do quan trọng để có sunset policy là **giảm thời gian tồn tại của bề mặt tấn công legacy**, nhưng không được tắt thiếu kế hoạch khi còn dữ liệu/giao dịch quan trọng.
+A major reason to maintain a sunset policy is **shrinking the lifespan of legacy attack surfaces**, though never shut down abruptly while critical data/transactions still depend on it.
 
-### 24.2. Emergency deprecation
+### 24.2. Emergency Deprecation
 
-Nếu có lỗ hổng nghiêm trọng, có thể cần rút thời gian hỗ trợ theo quy trình ứng phó sự cố. Phải phối hợp security, API owner và các consumer bị ảnh hưởng, cân nhắc các phương án như rate limit, kiểm soát quyền, chặn chức năng nguy hiểm hoặc tắt một endpoint cụ thể thay vì mọi route.
+If a severe vulnerability surfaces, support windows may need shortening under incident response procedures. Coordinate security, API owners, and affected consumers, considering mitigations like rate limits, tighter permissions, disabling dangerous functionality, or shutting down a specific endpoint rather than all routes.
 
-Trường hợp khẩn cấp là ngoại lệ có căn cứ; không dùng “security” chung chung làm lý do bỏ nghĩa vụ thông báo.
+Emergencies are justified exceptions; never invoke vague "security" to shirk notification duties.
 
-## 25. Ownership và tài liệu quyết định
+## 25. Ownership and Decision Documentation
 
-API versioning cần một người/đội chịu trách nhiệm, không thể chỉ dựa vào pipeline tự động.
+API versioning requires an accountable person/team, not just automated pipelines.
 
-### 25.1. API catalog
+### 25.1. API Catalog
 
-Mỗi API family có thể ghi:
+Each API family can record:
 
 ~~~yaml
 apiId: order-public-api
@@ -963,167 +963,167 @@ supportedVersions:
 contact: api-support
 ~~~
 
-Đoạn YAML chỉ là **ví dụ mô hình quản lý**, không phải cấu hình triển khai bắt buộc. Thời điểm, owner và URL phải được thay bằng dữ liệu của hệ thống thực.
+This YAML is an **illustrative governance model**, not a mandatory deployment config. Dates, owners, and URLs must reflect real system data.
 
-### 25.2. ADR cho breaking version
+### 25.2. ADR for Breaking Versions
 
-Một quyết định đáng ghi ADR gồm:
+An ADR-worthy decision covers:
 
-- Bối cảnh và vấn đề nghiệp vụ.
-- Hợp đồng nào bị phá vỡ, vì sao không thể sửa tương thích.
-- Các lựa chọn đã cân nhắc.
+- Business context and problem.
+- Which contracts break and why compatible evolution is impossible.
+- Options considered.
 - Versioning strategy.
-- Dữ liệu/ownership và ranh giới service có thay đổi không.
+- Whether data/ownership and service boundaries shift.
 - Consumer migration timeline.
-- Security, vận hành và trade-off.
+- Security, operations, and trade-offs.
 - Deprecation/sunset policy.
-- Điều kiện chứng minh hoàn thành và ngày xem xét lại.
+- Completion criteria and review date.
 
-### 25.3. Changelog có ích với consumer
+### 25.3. Consumer-Helpful Changelogs
 
-Changelog cần nêu **điều đổi, mức ảnh hưởng và cách xử lý**, không chỉ ghi “fix Order API”. Ví dụ:
+Changelogs should state **what changed, impact level, and required action**, not just "fix Order API." Example:
 
 ~~~markdown
 ## Order API v2
 
 ### Breaking changes
-- totalAmount duoc thay boi total.amount va total.currency.
-- status PAYMENT_PENDING khac voi CONFIRMED.
+- totalAmount is replaced by total.amount and total.currency.
+- status PAYMENT_PENDING differs from CONFIRMED.
 
 ### Migration
-- Cap nhat SDK v2.
-- Doc price/currency theo hop dong moi.
-- Xu ly enum khong biet bang trang thai an toan.
-- Kiem tra pagination va loi Problem Details.
+- Upgrade to SDK v2.
+- Read price/currency per the new contract.
+- Handle unknown enums with a safe fallback state.
+- Check pagination and Problem Details errors.
 
 ### Deprecation
-- v1 deprecated: [ngay duoc cong bo]
-- sunset du kien: [ngay duoc cong bo]
-- Migration guide: [duong dan]
+- v1 deprecated: [published date]
+- projected sunset: [published date]
+- Migration guide: [link]
 ~~~
 
-Đây là ví dụ cấu trúc, không phải lịch version cụ thể của một API đang chạy.
+This is a structural example, not a live version schedule for an active API.
 
-## 26. Trường hợp đặc biệt: đối tác bên ngoài và mobile app
+## 26. Special Cases: External Partners and Mobile Apps
 
-### 26.1. Đối tác B2B
+### 26.1. B2B Partners
 
-Đối tác có thể chịu quy trình kiểm thử, phê duyệt bảo mật và ngày phát hành không do API provider quyết định. Kế hoạch migration cần tính:
+Partners face testing cycles, security approvals, and release dates outside the API provider's control. Migration plans must account for:
 
-- Thời gian cung cấp sandbox và test data.
-- Các thay đổi credentials và IP allowlist.
-- Hợp đồng hỗ trợ và thông báo chính thức.
-- Môi trường staging giống production về behavior quan trọng.
-- Thỏa thuận xử lý giao dịch tồn trong lúc cutover.
-- Đầu mối xác nhận kết quả và kênh incident.
+- Sandbox and test data lead times.
+- Credential and IP allowlist changes.
+- Contractual support and formal notifications.
+- Staging environments matching production on critical behaviors.
+- Agreements on handling in-flight transactions during cutover.
+- Verification contacts and incident channels.
 
-Không chỉ gửi thông báo email rồi mặc định đối tác đã chuyển.
+Never send an email notice and assume partners have migrated.
 
-### 26.2. Mobile app và SDK
+### 26.2. Mobile Apps and SDKs
 
-Một bản mobile app cũ có thể tiếp tục gọi API nhiều tháng. Khi retire v1, cần theo dõi tỷ lệ client version, xác định điều kiện tối thiểu để truy cập và thông báo nâng cấp có thể hiểu được.
+An old mobile app build may continue calling APIs for months. When retiring v1, track client version shares, define minimum access requirements, and provide understandable upgrade prompts.
 
-Nếu có thể, sử dụng BFF hoặc capability negotiation để giảm mức độ buộc người dùng cập nhật app khi internal service đổi. Nhưng không tạo lớp dịch mà phải đoán sai nghĩa trạng thái hoặc vô hiệu hóa security.
+Where possible, use a BFF or capability negotiation to reduce forced app updates when internal services change. Never build a translation layer that guesses wrong status meanings or bypasses security.
 
-### 26.3. Batch, scheduler và consumer ít xuất hiện
+### 26.3. Batch Jobs, Schedulers, and Infrequent Consumers
 
-Một job đối soát cuối tháng hoặc xử lý cuối năm có thể không tạo traffic trong tuần gần nhất. Consumer registry cần ghi những luồng theo lịch và cách chạy thử trước retirement.
+A month-end reconciliation job or year-end processor may produce zero traffic in the past week. Consumer registries must record scheduled flows and pre-retirement dry-run methods.
 
-## 27. Anti-patterns thường gặp
+## 27. Common Anti-Patterns
 
-### 27.1. Tăng API version cho mọi lần phát hành
+### 27.1. Bumping API Version on Every Release
 
-Số version tăng nhanh làm nổ số hợp đồng hỗ trợ. Nếu behavior tương thích, có thể phát hành mà không tạo API major version mới.
+Proliferating version numbers explodes the number of contracts to support. When behavior stays compatible, release without creating a new API major version.
 
-### 27.2. Không bao giờ version, chỉ sửa trực tiếp v1
+### 27.2. Never Versioning, Editing v1 Directly
 
-Thay đổi breaking âm thầm khiến client cũ sai. Cần đánh giá tương thích, hợp đồng chuyển đổi và thông báo.
+Silent breaking changes corrupt old clients. Assess compatibility, transition contracts, and communicate.
 
-### 27.3. Xem thêm enum là luôn non-breaking
+### 27.3. Treating Enum Additions as Always Non-Breaking
 
-Một consumer có exhaustive switch có thể crash; một nhánh default có thể ra quyết định sai. Phải công bố tính mở của enum và hành vi unknown an toàn.
+Consumers with exhaustive switches can crash; default branches can make wrong decisions. Declare enum extensibility and safe unknown behavior.
 
-### 27.4. Duy trì hai version với hai nguồn dữ liệu khác nhau
+### 27.4. Maintaining Two Versions Against Two Separate Data Sources
 
-Cùng một đơn nhưng v1 ghi database A, v2 ghi database B không có reconciliation có thể tạo sự thật mâu thuẫn. Ưu tiên một nguồn sự thật và adapter representation khi phù hợp.
+Having v1 write to database A and v2 write to database B for the same order without reconciliation creates conflicting truths. Prefer a single source of truth with representation adapters where appropriate.
 
-### 27.5. Tắt v1 chỉ vì dashboard không có request trong vài ngày
+### 27.5. Shutting Off v1 Just Because Dashboards Show Zero Traffic for Days
 
-Job theo kỳ, đối tác hiếm khi sử dụng và phiên bản mobile cũ có thể vẫn phụ thuộc. Phải kiểm tra đúng chu kỳ nghiệp vụ.
+Periodic jobs, infrequent partners, and old mobile versions may still depend on it. Inspect full business cycles.
 
-### 27.6. API Gateway tự dịch ngữ nghĩa bất khả thi
+### 27.6. API Gateway Translating Incompatible Semantics
 
-Chuyển status **REVIEW_REQUIRED** thành **PAID** để “giữ tương thích” làm mất tính đúng đắn nghiệp vụ. Tính nhất quán quan trọng hơn vẻ ngoài hoạt động.
+Translating `REVIEW_REQUIRED` into `PAID` to "preserve compatibility" destroys business correctness. Integrity beats the illusion of working.
 
-### 27.7. Chỉ kiểm thử client mới
+### 27.7. Testing Only New Clients
 
-Producer v2 có thể chạy tốt với consumer v2 nhưng làm consumer v1 lỗi. Phải kiểm tra compatibility matrix thực tế.
+Producer v2 might work seamlessly with consumer v2 while breaking consumer v1. Test the real compatibility matrix.
 
-### 27.8. Deprecation nhưng không có đường thay thế
+### 27.8. Deprecating Without a Replacement Path
 
-Consumer không thể chuyển nếu không có migration guide, SDK, sandbox, ownership và chính sách lỗi. Deprecation là một workflow, không phải một nhãn.
+Consumers cannot migrate without migration guides, SDKs, sandboxes, ownership, and error policies. Deprecation is a workflow, not a label.
 
-### 27.9. Không quản trị những ngoại lệ gia hạn
+### 27.9. Failing to Govern Extension Exceptions
 
-Nếu mọi đối tác đều được gia hạn vô thời hạn, trạng thái deprecated không dẫn tới retirement. Cần owner, lý do, phạm vi, ngày xem lại và chi phí bảo trì ngoại lệ.
+If every partner gets indefinite extensions, deprecation never leads to retirement. Require owners, justification, scope, review dates, and exception maintenance cost tracking.
 
-### 27.10. Lẫn lộn versioning schema và HTTP resource
+### 27.10. Confusing Schema Versioning with HTTP Resource Versioning
 
-Một response ETag có thể đổi sau mỗi cập nhật đơn; nó không phải API major version. Phân biệt state version, contract version và deployment version.
+A response `ETag` may change on every order update; it is not an API major version. Separate state version, contract version, and deployment version.
 
-### 27.11. Xóa dữ liệu lịch sử cùng với endpoint
+### 27.11. Deleting Historical Data Alongside the Endpoint
 
-Ngừng phục vụ route không đồng nghĩa hết nghĩa vụ lưu trữ, đối soát hoặc audit. Data retention là quyết định riêng.
+Stopping route service does not end retention, reconciliation, or audit obligations. Data retention is a separate decision.
 
-### 27.12. Chỉ nêu thời hạn mà không có đo lường
+### 27.12. Setting Deadlines Without Measurement
 
-Một lịch sunset không có usage metrics và consumer owner khiến quyết định tắt là phỏng đoán. Phải có evidence.
+A sunset date lacking usage metrics and consumer owners turns shutdown into guesswork. Back decisions with evidence.
 
-## 28. Checklist trước khi công bố API v2
+## 28. Checklist Before Publishing API v2
 
-**Thiết kế hợp đồng**
+**Contract Design**
 
-- Đã xác định rõ lý do cần breaking version thay vì thay đổi tương thích?
-- Đã liệt kê thay đổi request/response, status, errors, auth, pagination và behavior?
-- Đã xác định API version khác implementation version và resource state version?
-- Đã chọn chiến lược path/header/media/query nhất quán với hệ thống?
-- Đã có OpenAPI và ví dụ các ca quan trọng?
-- Đã bảo vệ business invariant và một nguồn sự thật khi v1/v2 song song?
+- Clear rationale for why a breaking version is needed instead of compatible evolution?
+- Listed changes to requests/responses, statuses, errors, auth, pagination, and behavior?
+- Distinguished API version from implementation version and resource state version?
+- Chosen path/header/media/query strategy consistently across the system?
+- OpenAPI spec and key case examples ready?
+- Protected business invariants and a single source of truth while v1/v2 coexist?
 
-**Kiểm thử và vận hành**
+**Testing and Operations**
 
-- Đã có contract tests cho các consumer quan trọng?
-- Đã kiểm tra producer mới với consumer cũ theo compatibility matrix?
-- Đã có metrics theo version/client và tracing?
-- Đã có phương án canary/rollback/roll-forward cho các request có side effect?
-- Đã kiểm tra security, tenant isolation và rate limiting của cả v1/v2?
+- Contract tests exist for critical consumers?
+- Tested new producer against old consumers per compatibility matrix?
+- Version/client metrics and tracing in place?
+- Canary/rollback/roll-forward plan ready for side-effecting requests?
+- Security, tenant isolation, and rate limiting verified for both v1 and v2?
 
-**Chuyển đổi**
+**Migration**
 
-- Đã có migration guide, SDK/sample code và môi trường thử nghiệm?
-- Đã lập consumer registry và định danh owner?
-- Đã có lịch thông báo/deprecation/sunset được phê duyệt?
-- Đã có đầu mối hỗ trợ, quy trình exception và thời điểm xem lại?
-- Đã tính tới mobile, batch, partner và các consumer có chu kỳ dài?
+- Migration guide, SDK/sample code, and test environment available?
+- Consumer registry and owners identified?
+- Approved notification/deprecation/sunset schedule?
+- Support contact, exception process, and review dates established?
+- Accounted for mobile, batch, partners, and long-cycle consumers?
 
-## 29. Checklist trước khi retire API v1
+## 29. Checklist Before Retiring API v1
 
-- Đã qua mốc thông báo và nghĩa vụ hợp đồng đã được thực hiện?
-- Phiên bản mới đang hoạt động ổn định và đủ chức năng thay thế?
-- Consumer trọng yếu đã chuyển và kiểm chứng outcome nghiệp vụ?
-- Telemetry cho thấy v1 không còn phụ thuộc trong chu kỳ quan sát phù hợp?
-- Các exception còn mở đã được xử lý hoặc có quyết định rõ?
-- Dữ liệu cũ, giao dịch đang xử lý và event lịch sử vẫn được đối soát?
-- Có runbook, owner, cửa sổ cutover và kế hoạch phục hồi?
-- Có cơ chế phát hiện request v1 bất thường sau retirement?
-- Đã cập nhật tài liệu, dashboard và SDK?
-- Việc dọn code/schema cũ không làm hỏng luồng dữ liệu ngoài API?
+- Notice milestones passed and contractual obligations fulfilled?
+- New version stable and functionally complete as replacement?
+- Critical consumers migrated and business outcomes verified?
+- Telemetry confirms no remaining v1 dependencies across an appropriate observation cycle?
+- Open exceptions resolved or explicitly decided?
+- Old data, in-flight transactions, and historical events remain valid and reconcilable in the new system?
+- Runbook, owner, cutover window, and recovery plan ready?
+- Detection in place for unexpected v1 requests post-retirement?
+- Documentation, dashboards, and SDKs updated?
+- Removing old code/schemas does not break non-API data pipelines?
 
-**Retirement chỉ hoàn tất khi đã loại bỏ phụ thuộc thật và xác nhận tác động vận hành**, không phải ngay khi xóa một route trong repository.
+**Retirement is complete only when real dependencies are gone and operational impact is verified**, not the moment a route is deleted from a repository.
 
-## 30. Bài thực hành: chuyển Checkout API từ v1 sang v2
+## 30. Practice Exercise: Migrating Checkout API from v1 to v2
 
-Một nền tảng thương mại điện tử cung cấp:
+An e-commerce platform exposes:
 
 ~~~text
 POST /v1/checkouts
@@ -1140,85 +1140,85 @@ Response v1:
 }
 ~~~
 
-Do mở rộng sang nhiều thị trường, doanh nghiệp cần:
+Expanding into multiple markets, the business needs:
 
-- Tiền có currency, mức chính xác được xác định rõ.
-- Trạng thái phân biệt **ORDER_CREATED**, **PAYMENT_PENDING**, **PAYMENT_CONFIRMED** và **MANUAL_REVIEW**.
-- Một checkout có thể hoàn tất đặt đơn nhưng thanh toán còn pending.
-- Client phải dùng idempotency key khi gửi POST.
-- Mobile app cũ, đối tác B2B và batch job đều đang dùng v1.
+- Money with `currency` and well-defined precision.
+- Statuses distinguishing `ORDER_CREATED`, `PAYMENT_PENDING`, `PAYMENT_CONFIRMED`, and `MANUAL_REVIEW`.
+- A checkout may finish placing the order while payment remains pending.
+- Clients must supply an idempotency key on `POST`.
+- Legacy mobile apps, B2B partners, and batch jobs currently use v1.
 
-### Bài A — Phân loại breaking
+### Part A — Classify Breaking Changes
 
-Phân tích thay đổi field **amount**, **status**, thời điểm trả kết quả POST và yêu cầu idempotency. Điều nào là thay đổi cú pháp, điều nào là thay đổi ngữ nghĩa?
+Analyze changes to `amount`, `status`, `POST` response timing, and idempotency requirements. Which are syntactic changes, and which are semantic changes?
 
-### Bài B — Chọn chiến lược version
+### Part B — Choose Versioning Strategy
 
-Chọn path **/v2/checkouts** hoặc chiến lược khác; nêu ưu điểm, chi phí và quy tắc fallback khi client không chỉ định version.
+Choose path `/v2/checkouts` or another strategy; state pros, costs, and fallback rules when clients omit a version.
 
-### Bài C — Thiết kế hợp đồng v2
+### Part C — Design Contract v2
 
-Viết request và response có **money.amount**, **money.currency**, **checkoutId**, **orderId** và trạng thái đủ rõ. Quy định khi nào trả **201**, **202**, **409** và lỗi có cấu trúc. Nêu cách chống tạo checkout hoặc thu tiền hai lần.
+Write request and response shapes with `money.amount`, `money.currency`, `checkoutId`, `orderId`, and clear statuses. Specify when `201`, `202`, `409`, and structured errors return. Describe how double checkouts or double charges are prevented.
 
-### Bài D — Migration guide
+### Part D — Migration Guide
 
-Lập bảng mapping v1 → v2 và chỉ rõ giá trị **DONE** không thể luôn map một-một sang “đã thanh toán”. Viết danh sách test consumer cần thực hiện.
+Create a v1 → v2 mapping table and explain why `DONE` cannot always map one-to-one to "paid." List consumer test cases to execute.
 
-### Bài E — Lifecycle
+### Part E — Lifecycle
 
-Đề xuất lịch **Active → Deprecated → Sunset Scheduled → Retired** với thời hạn do nhóm tự giả định; ghi lý do chọn thời hạn cho mobile/đối tác/batch.
+Propose an `Active → Deprecated → Sunset Scheduled → Retired` schedule with assumed dates; justify durations for mobile/partners/batch.
 
-### Bài F — Cutover
+### Part F — Cutover
 
-Mô tả cách phục vụ song song v1/v2 mà không tạo hai nguồn dữ liệu, cách đo usage và điều kiện xác nhận không còn consumer quan trọng ở v1. Nêu xử lý khi xuất hiện một job chỉ chạy cuối quý.
+Describe how to serve v1/v2 together without creating dual data sources, how to measure usage, and criteria confirming no critical consumers remain on v1. Explain how to handle a job running only at quarter-end.
 
-Bài thực hành hoàn thành khi có thể chứng minh **client cũ được bảo vệ trong thời gian đã cam kết, client mới nhận đúng ngữ nghĩa, và v1 chỉ bị retire khi việc chuyển đổi đã có bằng chứng**.
+The exercise is complete when you can prove **old clients are protected for the committed window, new clients get accurate semantics, and v1 is retired only once migration is evidenced**.
 
-## 31. Tổng kết
+## 31. Summary
 
-Quản lý phiên bản API là quản lý **hợp đồng giữa các dịch vụ và client có tốc độ nâng cấp khác nhau**. Phiên bản chỉ có giá trị khi nó phản ánh sự khác biệt thực sự về contract và có quy tắc tương thích, tài liệu, kiểm thử và quyền sở hữu.
+API versioning is managing **contracts between services and clients evolving at different speeds**. Versions have value only when they reflect genuine contract differences backed by compatibility rules, documentation, tests, and ownership.
 
-Vòng đời ngừng hỗ trợ nên là một quá trình có kiểm soát:
+The deprecation lifecycle should be a controlled workflow:
 
 ~~~text
-Thay đổi nghiệp vụ / kỹ thuật
+Business / technical change
           |
           v
-Đánh giá tương thích và impact
+Assess compatibility and impact
           |
-          +-- Tương thích --> phát hành trên contract hiện tại
+          +-- Compatible --> release on current contract
           |
-          +-- Breaking ----> thiết kế contract mới
+          +-- Breaking ----> design new contract
                                 |
                                 v
-                          Publish v2 + test
+                          Publish v2 + tests
                                 |
                                 v
-                          Expand khả năng
+                          Expand capabilities
                                 |
                                 v
-                          Di chuyển consumer
+                          Migrate consumers
                                 |
                                 v
-                          Deprecated v1
+                          Deprecate v1
                                 |
                                 v
-                          Công bố sunset
+                          Announce sunset
                                 |
                                 v
-                          Quan sát usage + xử lý ngoại lệ
+                          Monitor usage + handle exceptions
                                 |
                                 v
-                          Retirement có kiểm soát
+                          Controlled retirement
                                 |
                                 v
-                          Gỡ adapter cũ, cập nhật catalog
+                          Remove old adapters, update catalog
 ~~~
 
-**Ba nguyên tắc cốt lõi:**
+**Three core principles:**
 
-1. **Version hợp đồng, không version theo mỗi deployment.** Đánh giá thay đổi dựa trên consumer thực và ý nghĩa nghiệp vụ, không chỉ JSON schema.
-2. **Deprecation là cam kết chuyển đổi, không phải xóa ngay.** Cần migration guide, thời gian thông báo, consumer inventory, owner và bằng chứng sử dụng.
-3. **Retirement là hoạt động production có rủi ro.** Chỉ ngừng API cũ sau khi xác minh consumer, dữ liệu, bảo mật, khả năng khôi phục và kết quả nghiệp vụ phù hợp.
+1. **Version the contract, not every deployment.** Judge changes by real consumers and business meaning, not just JSON schemas.
+2. **Deprecation is a migration commitment, not instant deletion.** It requires migration guides, notice periods, consumer inventories, owners, and usage evidence.
+3. **Retirement is a high-risk production operation.** Shut down old APIs only after verifying consumers, data, security, recovery paths, and accurate business outcomes.
 
-Khi thực hiện đúng, microservices có thể **phát triển độc lập nhưng vẫn giữ được niềm tin của consumer**: hệ thống thay đổi theo thời gian mà không buộc mọi ứng dụng phải triển khai cùng lúc hoặc chịu một thay đổi không được thông báo.
+Done right, microservices can **evolve independently while keeping consumer trust**: systems change over time without forcing every application to deploy together or suffer unannounced breaks.

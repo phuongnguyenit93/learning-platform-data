@@ -1,36 +1,36 @@
-# Phối hợp database migration với phát hành ứng dụng trên Alibaba Cloud
+# Coordinating Database Migrations with Application Releases on Alibaba Cloud
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong mô-đun **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud: tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu, container, serverless, sự kiện, giám sát và chi phí. Ở chương **CI/CD và GitOps**, việc phát hành ứng dụng chỉ an toàn khi **cấu trúc dữ liệu và mã ứng dụng tương thích trong toàn bộ quá trình chuyển phiên bản**. Bài này giải thích cách phối hợp database migration với release trên **ApsaraDB RDS for MySQL**, ứng dụng **Java/Spring Boot** triển khai bằng **ECS** hoặc **Container Service for Kubernetes (ACK)**, có thể kết hợp **ACK One GitOps/Argo CD**, **Data Management (DMS)** và các công cụ versioned migration như **Flyway/Liquibase**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud: accounts, RAM, VPC, ECS, OSS, databases, containers, serverless, events, monitoring, and costs. In the **CI/CD and GitOps** chapter, application releases are safe only when **data structures and application code remain compatible throughout the entire version transition**. This lesson explains how to coordinate database migrations with releases on **ApsaraDB RDS for MySQL** for **Java/Spring Boot** apps deployed on **ECS** or **Container Service for Kubernetes (ACK)**, optionally combining **ACK One GitOps/Argo CD**, **Data Management (DMS)**, and versioned migration tools like **Flyway/Liquibase**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **schema migration**, **data migration/backfill**, **application release** và **database backup/restore**.
-2. Giải thích vì sao rolling deployment, blue/green và GitOps reconciliation làm nhiều phiên bản ứng dụng cùng truy cập một schema.
-3. Thiết kế chuỗi **expand → migrate/backfill → contract** có kiểm soát cho thay đổi cột, index, ràng buộc và dữ liệu.
-4. Triển khai migration có phiên bản bằng Flyway hoặc Liquibase, tránh để mỗi pod tự thay schema khi khởi động.
-5. Tách các bước **preflight**, **database migration**, **application rollout**, **canary**, **postcheck** và **cleanup** trong CI/CD hoặc GitOps.
-6. Đánh giá lock/metadata lock, replication lag, thời gian chạy DDL, backup/PITR, đặc thù MySQL DDL không luôn rollback được và phương án DMS lock-free change.
-7. Xử lý lỗi hoặc rollback ứng dụng mà vẫn bảo vệ dữ liệu do phiên bản mới đã ghi.
+1. Distinguish **schema migration**, **data migration/backfill**, **application release**, and **database backup/restore**.
+2. Explain why rolling deployments, blue/green, and GitOps reconciliation cause multiple app versions to access one schema concurrently.
+3. Design a controlled **expand → migrate/backfill → contract** sequence for column, index, constraint, and data changes.
+4. Execute versioned migrations using Flyway or Liquibase without letting every Pod alter schemas at startup.
+5. Separate **preflight**, **database migration**, **application rollout**, **canary**, **postcheck**, and **cleanup** steps in CI/CD or GitOps.
+6. Assess locks/metadata locks, replication lag, DDL duration, backup/PITR, the fact that MySQL DDL is not always rollbackable, and DMS lock-free change options.
+7. Handle errors or application rollbacks while protecting data already written by the new version.
 
-**Tình huống xuyên suốt:** `order-service` chạy Spring Boot, có nhiều pod trong ACK phía sau ALB, ghi đơn hàng vào RDS MySQL và hóa đơn lên OSS. Nhóm muốn đổi cột `customer_name` thành `recipient_name`. Nếu xóa hoặc đổi tên cột ngay rồi triển khai ứng dụng mới, các pod phiên bản cũ còn nhận request có thể lỗi SQL, trong khi rollback image mới về image cũ cũng không khôi phục schema. Thiết kế đúng cần duy trì các hợp đồng dữ liệu trong thời gian chuyển tiếp.
+**Running scenario:** `order-service` runs Spring Boot across multiple ACK Pods behind an ALB, writing orders to RDS MySQL and invoices to OSS. The team wants to rename `customer_name` to `recipient_name`. Dropping or renaming the column immediately and deploying the new app would break old Pods still serving requests with SQL errors, while rolling back the new image would not restore the schema. A sound design preserves data contracts across the transition window.
 
-## 2. Vì sao database migration khác application deployment?
+## 2. Why Do Database Migrations Differ from Application Deployments?
 
-**Application release** đưa artifact mới (JAR, container image, manifest) vào runtime. **Database migration** thay đổi trạng thái dữ liệu bền vững dùng chung bởi nhiều phiên bản ứng dụng. Deployment có thể đảo về image cũ tương đối nhanh; schema và dữ liệu đã biến đổi có thể khó hoặc không thể đảo về mà không mất những bản ghi mới.
+An **application release** moves a new artifact (JAR, container image, manifest) into runtime. A **database migration** mutates persistent data state shared across multiple application versions. Deployments can revert to an old image relatively quickly; altered schemas and data can be hard or impossible to reverse without losing newly committed records.
 
-| Thành phần | Ví dụ | Có thể revert bằng Git không? | Rủi ro |
+| Component | Example | Can Git Revert It? | Risk |
 | --- | --- | --- | --- |
-| Application code | Spring Boot v2 đọc thêm cột mới | Có thể checkout/roll back image, nhưng phải xét schema hiện tại | Image cũ không hiểu schema đã bị contract |
-| Kubernetes manifests | Deployment tăng replica và image tag | Có thể sync commit trước | Rollback manifests không chạy ngược migration SQL |
-| Schema DDL | `ADD COLUMN`, `DROP COLUMN`, `ALTER TABLE` | Không tự động | Lock, rebuild table, khác biệt phiên bản DB |
-| Data migration | Backfill triệu dòng, chuyển đổi kiểu/định dạng | Thường không đơn giản | Mất thông tin, update trùng, độ lệch bản ghi |
-| Backup/restore | Snapshot/backup RDS và binlog | Phục hồi theo phương pháp riêng, phụ thuộc thời gian/engine | Có thể bỏ mất các giao dịch phát sinh sau điểm khôi phục |
+| Application code | Spring Boot v2 reads an extra new column | Image can be checked out/rolled back, subject to current schema | Old image fails on contracted schemas |
+| Kubernetes manifests | Deployment bumps replicas and image tag | Can sync previous commit | Manifest rollback does not reverse SQL migrations |
+| Schema DDL | `ADD COLUMN`, `DROP COLUMN`, `ALTER TABLE` | Not automatically | Locks, table rebuilds, DB version differences |
+| Data migration | Backfilling millions of rows, type/format conversions | Usually non-trivial | Data loss, duplicate updates, record skew |
+| Backup/restore | RDS snapshots/backups and binlogs | Separate restore workflow depending on time/engine | Can lose transactions committed after the restore point |
 
-Trong **rolling update**, ví dụ có 6 pod v1 và controller thay lần lượt bằng pod v2, **v1 và v2 cùng đọc/ghi RDS** trong vài phút hoặc lâu hơn nếu readiness/progressive rollout bị chặn. Với **blue/green**, hai môi trường có thể cùng đọc/ghi database chung trong lúc cắt traffic. Với **canary**, một phần nhỏ traffic đi vào v2 trong khi đa số vẫn ở v1. Với **GitOps**, Argo CD đồng bộ image và manifests theo Git, nhưng việc revert manifest không suy ra dữ liệu bền vững tự quay về mốc cũ.
+During a **rolling update**, e.g., 6 `v1` Pods replaced gradually by `v2` Pods, **`v1` and `v2` read/write RDS concurrently** for several minutes or longer if readiness/progressive rollouts stall. With **blue/green**, two environments may share one database during cutover. With **canary**, a fraction of traffic hits `v2` while most stays on `v1`. With **GitOps**, Argo CD syncs images and manifests per Git, yet reverting a manifest does not automatically rewind persistent database state.
 
-### 2.1. Sơ đồ mối liên hệ
+### 2.1. Relationship Diagram
 
 ```mermaid
 flowchart LR
@@ -39,91 +39,91 @@ flowchart LR
   CI --> CD["Release approval / GitOps revision"]
   CD --> Migrator["One-off DB migration (schema expand)"]
   Migrator --> RDS[("ApsaraDB RDS MySQL")]
-  Migrator --> Rollout["ECS rollout hoặc ACK/Argo CD sync"]
-  Rollout --> V1["Pod v1 / instance cũ"]
-  Rollout --> V2["Pod v2 / instance mới"]
+  Migrator --> Rollout["ECS rollout or ACK/Argo CD sync"]
+  Rollout --> V1["Pod v1 / old instance"]
+  Rollout --> V2["Pod v2 / new instance"]
   V1 --> RDS
   V2 --> RDS
   Rollout --> Obs["ARMS / CloudMonitor / RDS metrics"]
-  Obs --> Gate{"Error, p95, DB health đạt?"}
-  Gate -->|"Có"| Promote["Promote / complete"]
-  Gate -->|"Không"| Pause["Pause rollout / rollback app / xử lý DB riêng"]
+  Obs --> Gate{"Errors, p95, DB health OK?"}
+  Gate -->|"Yes"| Promote["Promote / complete"]
+  Gate -->|"No"| Pause["Pause rollout / rollback app / handle DB separately"]
 ```
 
-**Nguyên tắc:** migration và deployment có thứ tự, nhưng **cùng hướng tới tính tương thích**. Không chỉ cần chọn đúng thứ tự chạy scripts; schema phải phù hợp với tất cả versions có thể cùng tồn tại, kể cả bản được rollback về.
+**Principle:** migrations and deployments follow an order, yet **both aim for compatibility**. Choosing script execution order alone is insufficient; the schema must stay compatible with every version that may coexist, including any rollback target.
 
-## 3. Từ vựng và phân loại thay đổi
+## 3. Terminology and Change Classification
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **DDL** | Thay đổi cấu trúc database | `ALTER TABLE orders ADD COLUMN recipient_name ...` |
-| **DML** | Thay đổi rows/dữ liệu | `UPDATE orders SET recipient_name = customer_name ...` |
-| **Schema migration** | Một thay đổi DDL có version và lịch sử | Flyway `V20261129_001__add_recipient_name.sql` |
-| **Data migration / backfill** | Chuyển dữ liệu cũ sang cách biểu diễn mới | Copy tên khách từ cột cũ sang cột mới theo batch |
-| **Expand** | Mở rộng schema nhưng giữ cái cũ hoạt động | Thêm cột nullable; thêm index |
-| **Migrate** | Đổi logic đọc/ghi và chuyển dữ liệu | Dual write, backfill, chuyển feature flag |
-| **Contract** | Xóa thành phần không còn dùng | Drop cột cũ sau khi không còn consumer |
-| **Forward fix** | Sửa tiếp bằng một migration/version mới | Sửa lỗi dữ liệu mà không phục hồi toàn DB |
-| **Compensation** | Bước nghiệp vụ bù khi không thể đảo transaction | Chuyển traffic, re-sync dữ liệu, hoàn tiền |
-| **PITR** | Point-in-time recovery | Khôi phục RDS tới một mốc nằm trong backup window |
+| **DDL** | Database structure changes | `ALTER TABLE orders ADD COLUMN recipient_name ...` |
+| **DML** | Row/data changes | `UPDATE orders SET recipient_name = customer_name ...` |
+| **Schema migration** | Versioned, tracked DDL change | Flyway `V20261129_001__add_recipient_name.sql` |
+| **Data migration / backfill** | Transforming legacy data into new representation | Batch copying customer names from old column to new column |
+| **Expand** | Extending schema while keeping legacy structures working | Add nullable column; add index |
+| **Migrate** | Updating read/write logic and migrating data | Dual-write, backfill, feature flag switch |
+| **Contract** | Removing unused structures | Drop legacy column once zero consumers remain |
+| **Forward fix** | Fixing forward via a new migration/version | Repairing data errors without full DB restore |
+| **Compensation** | Business compensating step when transactions cannot undo | Traffic diversion, data re-sync, refunds |
+| **PITR** | Point-in-time recovery | Restoring RDS to a timestamp within the backup window |
 
-**Phân loại mức rủi ro sơ bộ:**
+**Preliminary risk classification:**
 
-- **Additive:** thêm bảng/cột nullable/index; có thể tương thích nhưng vẫn có nguy cơ metadata lock, I/O và chi phí.
-- **Behavioral:** thay đổi validation, dữ liệu ghi, enum hoặc ý nghĩa giá trị; có thể phá version cũ dù không đổi schema.
-- **Transformative:** backfill lớn, đổi kiểu, tách bảng; cần chia batch, kiểm tra và khả năng tiếp tục.
-- **Destructive:** drop column, rename column trực tiếp, xóa dữ liệu, siết `NOT NULL`; khó rollback và chỉ thực hiện sau cửa sổ tương thích.
+- **Additive:** adding tables, nullable columns, or indexes; often compatible yet still carries metadata lock, I/O, and cost risks.
+- **Behavioral:** changing validations, written formats, enums, or value semantics; can break older versions even without schema changes.
+- **Transformative:** large backfills, type changes, table splits; requires batching, verification, and resumability.
+- **Destructive:** dropping columns, renaming columns directly, deleting data, tightening `NOT NULL`; hard to roll back and allowed only after the compatibility window closes.
 
-Không đánh giá rủi ro chỉ từ độ ngắn của câu SQL. `ALTER TABLE ... DROP COLUMN` có thể rất nhanh hoặc tốn tài nguyên tùy MySQL version/engine, nhưng về mặt logic luôn mang tính phá hợp đồng với code còn dùng cột đó.
+Never judge risk by SQL statement length. `ALTER TABLE ... DROP COLUMN` might run fast or consume heavy resources depending on MySQL version/engine, yet logically always breaks contracts with code still referencing that column.
 
-## 4. Ba bất biến khi phối hợp migration với release
+## 4. Three Invariants When Coordinating Migrations with Releases
 
-### 4.1. Tương thích cả chiều trước và chiều sau
+### 4.1. Forward and Backward Compatibility
 
-Giả sử:
+Assume:
 
-- `App N−1`: version đang chạy.
-- `App N`: version chuẩn bị triển khai.
-- `Schema S0`: database hiện tại.
-- `Schema S1`: schema sau bước expand.
-- `Schema S2`: schema sau contract.
+- `App N−1`: currently running version.
+- `App N`: version being deployed.
+- `Schema S0`: current database schema.
+- `Schema S1`: schema after expand step.
+- `Schema S2`: schema after contract step.
 
-Điều kiện rollout thông thường:
+Standard rollout compatibility matrix:
 
-| Kết hợp | Phải chạy được? | Lý do |
+| Combination | Must Work? | Rationale |
 | --- | --- | --- |
-| App N−1 + Schema S0 | Có | Trạng thái trước release |
-| App N−1 + Schema S1 | **Có** | Pod cũ còn sống khi migration đã chạy |
-| App N + Schema S1 | **Có** | Pod mới bắt đầu nhận traffic |
-| App N + Schema S0 | Tùy chiến lược; tốt nhất có preflight hoặc startup gate | Nếu migration chưa hoàn tất không được chuyển traffic vào code cần cột mới |
-| App N−1 + Schema S2 | **Không** nếu S2 xóa cột cũ | Chỉ contract sau khi rollback về N−1 đã hết hiệu lực |
-| App N / N+1 + Schema S2 | Chỉ khi code không tham chiếu cột bị xóa | Contract cần release tương thích đã được triển khai trước |
+| App N−1 + Schema S0 | Yes | Pre-release state |
+| App N−1 + Schema S1 | **Yes** | Old Pods remain alive after migration runs |
+| App N + Schema S1 | **Yes** | New Pods begin serving traffic |
+| App N + Schema S0 | Strategy-dependent; best guarded by preflight or startup gate | Never route traffic to code needing a new column before migration finishes |
+| App N−1 + Schema S2 | **No** if S2 dropped old columns | Contract only after rollback to N−1 is retired |
+| App N / N+1 + Schema S2 | Only when code no longer references dropped columns | Contract requires compatible release already deployed |
 
-**Quy tắc an toàn:** database expand trước khi bản mới phụ thuộc cột mới; database contract chỉ sau khi toàn bộ code còn cần schema cũ đã rời hệ thống **và** rollback plan không còn cần code đó.
+**Safety rule:** expand the database before new code depends on new columns; contract the database only after all code relying on old schemas has left the system **and** rollback plans no longer target that code.
 
-### 4.2. Migration chỉ có một nguồn thực thi
+### 4.2. Single Execution Source for Migrations
 
-Một app có 10 pod không nên để 10 tiến trình cùng cố `ALTER TABLE`. Flyway/Liquibase có cơ chế quản lý lịch sử và khóa migration, nhưng chạy migration ở startup mọi pod vẫn làm startup chậm, tăng coupling với database và gây lỗi hàng loạt khi gặp DDL dài.
+An app with 10 Pods should not have 10 processes racing to run `ALTER TABLE`. Although Flyway/Liquibase track history and hold migration locks, running migrations on every Pod startup slows boot, couples apps tightly to DDL permissions, and causes cascading failures on long-running DDL.
 
-Khuyến nghị cho production:
+Production recommendations:
 
-- Thực thi schema migration bằng **một** runner (CI job hoặc Kubernetes Job) có kiểm soát.
-- Để ứng dụng Spring Boot runtime chạy với quyền DML tối thiểu, **không cấp quyền DDL** thường trực.
-- Disable migration-on-startup trên app pod nếu đã dùng runner riêng.
-- Nếu chọn DMS là nguồn thực thi DDL phức tạp, tránh lại chạy cùng DDL đó qua Flyway; vẫn ghi nhận thay đổi schema/version trong release ledger rõ ràng.
+- Execute schema migrations from **one** controlled runner (CI job or Kubernetes Job).
+- Run Spring Boot apps with least-privilege DML permissions, **never permanent DDL privileges**.
+- Disable migration-on-startup in app Pods when using a dedicated runner.
+- If DMS executes complex DDL, avoid running that same DDL again through Flyway; keep schema/version changes reconciled in a clear release ledger.
 
-### 4.3. Có dấu vết, tiền điều kiện và hậu kiểm
+### 4.3. Traceability, Preconditions, and Post-Checks
 
-Mỗi migration phải trả lời: **mã nào**, áp vào **database nào/region nào**, do **ai/role nào**, lúc nào, ảnh hưởng bao nhiêu rows, có lock hoặc replication lag không, và bằng chứng schema/dữ liệu đã đạt là gì?
+Every migration must answer: **which script**, applied to **which database/region**, by **which identity/role**, at what time, affecting how many rows, with what lock or replication lag impact, and with what verification evidence?
 
-Một release tốt có execution ID, image digest, Git commit, migration version/checksum, change ticket và các biểu đồ trước/sau. Lỗi cần chặn bước sau: migration không đạt thì **không rollout** code phụ thuộc migration.
+A solid release records execution ID, image digest, Git commit, migration version/checksum, change ticket, and before/after metrics. Failures must block downstream steps: if migration fails, **do not roll out** code depending on it.
 
-## 5. Thiết kế expand → migrate → contract
+## 5. Designing Expand → Migrate → Contract
 
-Ví dụ muốn đổi từ `orders.customer_name` sang `orders.recipient_name` trên RDS MySQL. Giả sử:
+Suppose we want to change `orders.customer_name` to `orders.recipient_name` on RDS MySQL:
 
 ```sql
--- Schema trước khi đổi; khóa chính và các cột khác chỉ minh họa.
+-- Pre-change schema; primary key and other columns are illustrative.
 CREATE TABLE orders (
   id BIGINT NOT NULL PRIMARY KEY,
   customer_name VARCHAR(255) NOT NULL,
@@ -132,18 +132,18 @@ CREATE TABLE orders (
 );
 ```
 
-Cách **không an toàn**:
+**Unsafe** approach:
 
 ```sql
--- Không triển khai trực tiếp khi pod cũ còn đọc/ghi customer_name.
+-- Do not deploy directly while old Pods still read/write customer_name.
 ALTER TABLE orders CHANGE COLUMN customer_name recipient_name VARCHAR(255) NOT NULL;
 ```
 
-Nếu v1 chạy `SELECT customer_name FROM orders`, phiên bản này có thể lỗi sau khi rename. Cũng không nên triển khai v2 chỉ hiểu `recipient_name` trước khi DDL chạy.
+If `v1` executes `SELECT customer_name FROM orders`, it fails immediately after renaming. Likewise, never deploy `v2` understanding only `recipient_name` before DDL executes.
 
-### 5.1. Bước A – Expand: thêm cột mới
+### 5.1. Step A — Expand: Add the New Column
 
-Tạo một migration **chỉ thêm**:
+Create an **additive-only** migration:
 
 ```sql
 -- V20261129_001__add_recipient_name.sql
@@ -151,54 +151,54 @@ ALTER TABLE orders
   ADD COLUMN recipient_name VARCHAR(255) NULL;
 ```
 
-Sau bước này:
+After this step:
 
-- App v1 vẫn đọc/ghi `customer_name` bình thường.
-- Cột `recipient_name` tồn tại và cho phép NULL đối với rows cũ.
-- App v2 có thể được triển khai với logic tương thích.
-- Chưa đổi/xóa `customer_name`, chưa thêm ràng buộc `NOT NULL` cho cột mới.
+- `App v1` continues reading/writing `customer_name` normally.
+- `recipient_name` exists and permits NULL on older rows.
+- `App v2` can deploy with compatible logic.
+- `customer_name` is untouched, and no `NOT NULL` constraint is enforced on the new column yet.
 
-Tùy bản MySQL 8.0, thao tác thêm cột có thể hỗ trợ thuật toán `INSTANT`; MySQL 5.7 và một số thay đổi khác cần rebuild/metadata locks. **Không mặc định additive DDL luôn an toàn dưới tải cao**: kiểm tra loại DDL và thuật toán được hỗ trợ trên bản RDS cụ thể.
+Depending on the MySQL 8.0 release, adding a column may support `INSTANT`; MySQL 5.7 and certain alterations require table rebuilds/metadata locks. **Never assume additive DDL is always safe under heavy load**: check DDL algorithms supported on your exact RDS version.
 
-### 5.2. Bước B – Deploy app v2: dual-write, đọc tương thích
+### 5.2. Step B — Deploy App v2: Dual-Write, Compatible Reads
 
-Trong giai đoạn **mixed-version** (v1 + v2), v2 phải viết cả hai trường. Ví dụ câu SQL có tham số:
+During the **mixed-version** phase (`v1` + `v2`), `v2` must write both fields. Parameterized SQL example:
 
 ```sql
--- App v2 khi tạo đơn hàng.
+-- App v2 creating an order.
 INSERT INTO orders (id, customer_name, recipient_name, status, created_at)
 VALUES (:id, :name, :name, :status, CURRENT_TIMESTAMP(6));
 
--- App v2 khi đổi người nhận; thực hiện đồng thời trong cùng transaction.
+-- App v2 updating recipient; performed atomically in one transaction.
 UPDATE orders
 SET customer_name = :name,
     recipient_name = :name
 WHERE id = :id;
 ```
 
-Ở bước rollout ban đầu, **v2 tiếp tục coi cột cũ là nguồn đọc chính** trong khi v1 còn có thể cập nhật cột cũ. Tại sao? Nếu v1 cập nhật `customer_name` mà không biết `recipient_name`, cột mới có thể trở nên stale; đọc ưu tiên cột mới quá sớm là một lỗi logic. App v2 có thể có feature flag `readRecipientName=false` để đọc cột cũ, chỉ bật sau khi toàn bộ v1 ngừng ghi và backfill hoàn tất.
+During initial rollout, **`v2` continues treating the legacy column as its primary read source** while `v1` may still update it. Why? If `v1` updates `customer_name` unaware of `recipient_name`, the new column goes stale; reading the new column too early introduces a logic bug. `App v2` can gate reading via a feature flag `readRecipientName=false`, flipping it on only after all `v1` writers stop and backfill completes.
 
-Ví dụ phương án đọc theo trạng thái release:
+Read logic by release phase:
 
 ```text
-Trong thời gian v1 + v2:
+While v1 + v2 coexist:
   readName(row) = row.customer_name
-  writeName(value) = cập nhật customer_name và recipient_name cùng giao dịch
+  writeName(value) = update both customer_name and recipient_name in one transaction
 
-Sau khi toàn bộ v1 đã dừng và backfill/verify:
+After all v1 stopped and backfill/verified:
   readName(row) = COALESCE(row.recipient_name, row.customer_name)
-  writeName(value) = cập nhật cả hai cột cho đến contract
+  writeName(value) = continue updating both columns until contract
 ```
 
-Đây là **pseudocode**, không phải câu lệnh ứng dụng hoàn chỉnh. Với Spring Boot, có thể điều phối bằng feature flag/config hoặc code release riêng. Tránh bật/tắt flag không đồng bộ giữa các pods nếu điều đó làm dữ liệu mất nhất quán; thiết kế flag theo môi trường, version và giai đoạn migration.
+This is **pseudocode**, not complete application code. In Spring Boot, orchestrate via feature flags/config or staged releases. Avoid toggling flags inconsistently across Pods if that breaks data consistency; scope flags by environment, version, and migration stage.
 
-### 5.3. Bước C – Chờ pod v1 rời hệ thống rồi backfill
+### 5.3. Step C — Wait for v1 Pods to Drain, Then Backfill
 
-Khi tất cả writer cũ đã ngừng (bao gồm worker, batch jobs, scheduled functions, canary cũ, admin script), chạy backfill theo batch:
+Once all old writers have stopped (including workers, batch jobs, scheduled functions, old canaries, and admin scripts), run batched backfills:
 
 ```sql
--- Ví dụ trên một khoảng ID nhỏ trong môi trường lab.
--- Không dùng một UPDATE toàn bảng trên dữ liệu sản xuất lớn.
+-- Example over a small ID range in a lab environment.
+-- Never run a single full-table UPDATE across large production datasets.
 UPDATE orders
 SET recipient_name = customer_name
 WHERE recipient_name IS NULL
@@ -206,19 +206,19 @@ WHERE recipient_name IS NULL
   AND id < :to_id;
 ```
 
-**Thiết kế job backfill production:**
+**Production backfill job design:**
 
-1. Đọc primary-key range; giữ checkpoint `last_processed_id` trong bảng trạng thái hoặc job metadata.
-2. Chạy mỗi batch 1.000–5.000 rows **là giá trị minh họa**; benchmark để chọn kích thước phù hợp.
-3. Commit từng batch; kiểm tra số rows, thời gian, lock wait, IOPS, CPU, replica lag.
-4. Chạy có giới hạn concurrency và backoff; dừng nếu DB chậm hoặc replica lag vượt budget.
-5. Chỉ update rows mà cột mới chưa có dữ liệu (ví dụ `IS NULL`) để tránh ghi đè thay đổi mới từ ứng dụng.
-6. Có thể chạy lại từ checkpoint hoặc chạy lại batch an toàn nếu job gián đoạn.
-7. Khi backfill hoàn tất, kiểm tra dữ liệu theo toàn bảng và các sample ngẫu nhiên; không dựa chỉ vào log “Job succeeded”.
+1. Scan primary-key ranges; persist a `last_processed_id` checkpoint in a state table or job metadata.
+2. Process batches of 1,000–5,000 rows (**illustrative**; benchmark to tune batch size).
+3. Commit per batch; monitor row counts, duration, lock waits, IOPS, CPU, and replica lag.
+4. Bound concurrency and apply backoff; pause if DB latency or replica lag exceeds budget.
+5. Update only rows lacking new-column values (e.g., `IS NULL`) so fresh app writes are not overwritten.
+6. Support safe resumption from checkpoints or idempotent batch retries if interrupted.
+7. After completion, verify data across the table and random samples—never trust a "Job succeeded" log alone.
 
-Nếu có giá trị mới vốn có thể NULL theo nghiệp vụ, **`recipient_name IS NULL` chưa đủ để phân biệt “chưa migrate” với “giá trị hợp lệ là NULL”**. Trong ví dụ này tên người nhận là bắt buộc; với dữ liệu khác cần marker/version hoặc quy tắc rõ ràng.
+If the new field can legitimately be NULL per business rules, **`recipient_name IS NULL` cannot distinguish "unmigrated" from "valid NULL"**. Here recipient name is required; for nullable data, use a marker/version flag or explicit rule.
 
-Truy vấn kiểm tra:
+Verification query:
 
 ```sql
 SELECT
@@ -229,11 +229,11 @@ SELECT
 FROM orders;
 ```
 
-`<=>` là toán tử **null-safe equality** của MySQL. Điều kiện cho phép chuyển đọc sang cột mới là không còn writer cũ, các giá trị cần backfill đã đầy đủ, mismatch không có hoặc được điều tra/giải thích, và metric ứng dụng ổn định. Ở bảng rất lớn, một truy vấn aggregate toàn bảng có thể tốn I/O; có thể xác minh theo shard/range và checkpoint, kèm sampling và kiểm tra độ bao phủ.
+`<=>` is MySQL's **null-safe equality** operator. Criteria to switch reads to the new column: zero old writers remain, all backfill targets are populated, zero unexplained mismatches exist, and app metrics stay stable. On huge tables, a full-table aggregate can stress I/O; verify by shard/range and checkpoints alongside sampling and coverage checks.
 
-### 5.4. Bước D – Chuyển đọc sang cột mới
+### 5.4. Step D — Switch Reads to the New Column
 
-Bật feature flag hoặc release v2.1 ưu tiên `recipient_name` và fallback về `customer_name` trong thời gian chuyển đổi:
+Flip the feature flag or release `v2.1` prioritizing `recipient_name` with fallback to `customer_name` during transition:
 
 ```sql
 SELECT id,
@@ -243,61 +243,61 @@ FROM orders
 WHERE id = :id;
 ```
 
-Quan sát lỗi đọc, request rate, p95 latency, kết quả nghiệp vụ và log mismatch. Tiếp tục **dual-write** trong cửa sổ rollback về v2, vì v2 vẫn cần cột cũ.
+Watch read errors, request rates, p95 latency, business outcomes, and mismatch logs. Keep **dual-writing** throughout the rollback window to `v2`, because `v2` still relies on the old column.
 
-Không đánh đồng `COALESCE` với sửa dữ liệu: nếu cột mới chứa giá trị sai nhưng khác NULL, phép đọc vẫn lấy giá trị sai. Hậu kiểm dữ liệu vẫn bắt buộc.
+Do not confuse `COALESCE` with data repair: if the new column holds a wrong non-NULL value, reads still return the wrong value. Data verification remains mandatory.
 
-### 5.5. Bước E – Chuẩn bị ứng dụng chỉ dùng cột mới
+### 5.5. Step E — Prepare Application to Use Only the New Column
 
-Đối với ví dụ, cột cũ ban đầu có ràng buộc `NOT NULL`. Nếu deploy phiên bản **chỉ ghi cột mới** mà cột cũ vẫn `NOT NULL`, các lệnh INSERT có thể thất bại. Vì vậy cần một bước chuyển tiếp có chủ đích:
+In our example, the old column originally had a `NOT NULL` constraint. Deploying a version **writing only the new column** while the old column remains `NOT NULL` causes INSERTs to fail. Add an intentional transition migration:
 
 ```sql
 -- V20261201_002__relax_legacy_column.sql
--- Cần DBA xem lại thuật toán DDL, lock và phiên bản MySQL.
+-- Requires DBA review of DDL algorithm, locks, and MySQL version.
 ALTER TABLE orders
   MODIFY COLUMN customer_name VARCHAR(255) NULL;
 ```
 
-Sau đó deploy **app v3** chỉ đọc/ghi `recipient_name`. Trong lúc v2 và v3 cùng chạy, v2 vẫn ghi cả hai; v3 ghi cột mới, cột cũ có thể NULL. App v2.1 phải được thiết kế đọc ưu tiên cột mới (và fallback cột cũ nếu cần), nên v2.1 và v3 cùng hoạt động trên schema mở rộng.
+Then deploy **app v3**, reading/writing only `recipient_name`. While `v2` and `v3` coexist, `v2` still writes both; `v3` writes the new column leaving the old column NULL. `App v2.1` reads the new column first (falling back if needed), so `v2.1` and `v3` work seamlessly on the expanded schema.
 
-**Ranh giới rollback:** sau khi v3 tạo bản ghi mới mà `customer_name` là NULL, **không thể giả định rollback về v1 an toàn**. Chỉ cho phép rollback tới một version đã được kiểm tra có khả năng đọc các rows mới này. Đây là thời điểm cần cập nhật release policy/rollback target.
+**Rollback boundary:** once `v3` inserts rows with `customer_name` as NULL, **you cannot assume rolling back to `v1` is safe**. Allow rollbacks only to versions verified to read these new rows. Update release policies and rollback targets accordingly.
 
-### 5.6. Bước F – Contract khi cửa sổ tương thích đã kết thúc
+### 5.6. Step F — Contract After the Compatibility Window Closes
 
-Sau khi mọi pod, async worker, batch job, report, BI query và client đều không dùng `customer_name`, và rollback về v2/earlier không còn nằm trong kế hoạch:
+Once every Pod, async worker, batch job, report, BI query, and client stops referencing `customer_name`, and rollbacks to `v2`/earlier are retired:
 
 ```sql
 -- V20261210_003__drop_legacy_customer_name.sql
--- Bước phá hợp đồng; cần change approval riêng.
+-- Contract-breaking step; requires separate change approval.
 ALTER TABLE orders
   DROP COLUMN customer_name;
 ```
 
-Không đưa migration phá hủy này vào cùng release đầu tiên thêm cột mới. MySQL có thể phải rebuild table và chiếm metadata lock tùy engine/version, nên cần ước lượng thời gian, backup và DMS lock-free nếu phù hợp.
+Never bundle this destructive migration into the initial additive release. MySQL may rebuild the table and acquire metadata locks depending on engine/version, so estimate runtime, ensure backups, and use DMS lock-free DDL where appropriate.
 
-**Trạng thái cuối:** App v3+ chỉ phụ thuộc `recipient_name`. GitOps rollback về image v2 vốn còn ghi `customer_name` sẽ lỗi; phạm vi rollback phải **giới hạn vào các bản tương thích với schema sau contract**.
+**Final state:** `App v3+` depends solely on `recipient_name`. GitOps rollback to `v2` (which still writes `customer_name`) will fail; restrict rollback targets to **versions compatible with the post-contract schema**.
 
-### 5.7. Ma trận phát hành mẫu
+### 5.7. Sample Release Matrix
 
-| Giai đoạn | DB schema | Writer/reader | Điều kiện cho phép |
+| Phase | DB Schema | Writers / Readers | Advancement Criteria |
 | --- | --- | --- | --- |
-| 0. Ban đầu | Chỉ `customer_name NOT NULL` | v1 đọc/ghi cũ | Baseline |
-| 1. Expand | Thêm `recipient_name NULL` | v1, sau đó v2 dual-write/đọc cũ | DDL thành công, old app vẫn healthy |
-| 2. Drain + backfill | Hai cột | Chỉ v2 writer, đọc cũ | Không còn v1 hoặc side-job cũ |
-| 3. Switch read | Hai cột, dữ liệu đã backfill | v2.1 đọc mới, dual-write | Verify consistency + canary |
-| 4. Relax legacy | `customer_name NULL` | v2.1, chuẩn bị v3 | DDL/test INSERT cùng v2.1 đạt |
-| 5. Deploy v3 | Hai cột | v2.1/v3, read mới | Không rollback về v1 |
-| 6. Contract | Chỉ `recipient_name` | v3+ | Không còn consumer cột cũ, approval, backup |
+| 0. Baseline | Only `customer_name NOT NULL` | v1 reads/writes old | Baseline |
+| 1. Expand | Add `recipient_name NULL` | v1, then v2 dual-write/old read | DDL succeeded, old app still healthy |
+| 2. Drain + backfill | Both columns | Only v2 writes, reads old | Zero v1 or legacy side-jobs left |
+| 3. Switch reads | Both columns, data backfilled | v2.1 reads new, dual-writes | Consistency verified + canary |
+| 4. Relax legacy | `customer_name NULL` | v2.1, preparing v3 | DDL/INSERT tests with v2.1 pass |
+| 5. Deploy v3 | Both columns | v2.1/v3, reads new | No rollback to v1 |
+| 6. Contract | Only `recipient_name` | v3+ | Zero legacy consumers, approval, backup |
 
-Bảng này là một **lịch mẫu**, không phải yêu cầu bắt buộc số lượng releases. Một số thay đổi có thể gộp giai đoạn nếu đã chứng minh tương thích; nhưng **contract cần tách khỏi migration mở rộng** khi có rolling deployments và rollback window.
+This table is a **sample schedule**, not a mandatory release count. Certain steps can merge when compatibility is proven; however, **contraction must remain separate from expansion** whenever rolling deployments and rollback windows exist.
 
-## 6. Flyway/Liquibase: quản lý migration có phiên bản
+## 6. Flyway/Liquibase: Versioned Migration Management
 
-### 6.1. Flyway trong ứng dụng Spring Boot
+### 6.1. Flyway in a Spring Boot Application
 
-Flyway lưu lịch sử applied migrations trong bảng như `flyway_schema_history`: version, script, checksum, trạng thái. Các migration có phiên bản nên **immutable** sau khi đã chạy ở một môi trường có dữ liệu thật. Khi cần sửa, tạo migration mới; không sửa script cũ rồi “repair” để ép qua lỗi checksum mà chưa phân tích.
+Flyway records applied migrations in a history table such as `flyway_schema_history`: version, script, checksum, and status. Versioned migrations must be **immutable** once applied to an environment with real data. To fix mistakes, create a new migration—never edit an old script and run `repair` to bypass checksum errors without investigation.
 
-Cấu trúc minh họa:
+Illustrative layout:
 
 ```text
 src/
@@ -310,9 +310,9 @@ src/
           V20261210_003__drop_legacy_customer_name.sql
 ```
 
-Với Spring Boot và MySQL, dùng các dependency Flyway phù hợp **phiên bản Spring Boot/Flyway đang sử dụng** và MySQL driver. Với các phiên bản Flyway hiện hành có thể cần mô-đun hỗ trợ MySQL riêng; tránh chỉ thêm `flyway-core` rồi giả định driver/DB plugin luôn được gói kèm.
+With Spring Boot and MySQL, include Flyway dependencies matching your **exact Spring Boot/Flyway version** and MySQL driver. Current Flyway releases may require a separate MySQL support module; avoid adding only `flyway-core` and assuming database plugins are bundled.
 
-Ví dụ cấu hình ứng dụng **khi migration được chạy từ runner bên ngoài**:
+Example application config **when migrations run from an external runner**:
 
 ```yaml
 spring:
@@ -327,42 +327,42 @@ spring:
       ddl-auto: validate
 ```
 
-- `spring.flyway.enabled=false`: app runtime không tự áp migrations lúc mỗi pod startup.
-- `ddl-auto: validate`: kiểm tra Hibernate mapping và schema theo cấu hình hiện có; không thay đổi schema tự động.
-- `sslMode=VERIFY_IDENTITY`: minh họa xác minh TLS và tên host của MySQL Connector/J; cần đúng certificate/CA/truststore và endpoint của RDS thật.
-- `APP_DB_USER` chỉ có quyền DML theo chức năng của ứng dụng, **không có `ALTER`, `DROP`** trong production.
+- `spring.flyway.enabled=false`: app runtime does not run migrations on every Pod startup.
+- `ddl-auto: validate`: validates Hibernate mappings against the existing schema without mutating it automatically.
+- `sslMode=VERIFY_IDENTITY`: illustrates TLS and hostname verification for MySQL Connector/J; requires proper certificates/CA/truststore and real RDS endpoints.
+- `APP_DB_USER` holds only app-required DML privileges, **never `ALTER` or `DROP`** in production.
 
-**Đừng cùng lúc dùng `hibernate.hbm2ddl.auto=update`, `schema.sql` và Flyway để tự điều chỉnh cùng schema.** Spring Boot khuyến nghị dùng một cơ chế schema initialization/migration chính. <https://docs.spring.io/spring-boot/how-to/data-initialization.html>
+**Never combine `hibernate.hbm2ddl.auto=update`, `schema.sql`, and Flyway to mutate the same schema.** Spring Boot recommends one primary schema initialization/migration tool: <https://docs.spring.io/spring-boot/how-to/data-initialization.html>
 
-### 6.2. Liquibase là lựa chọn khác
+### 6.2. Liquibase as an Alternative
 
-Liquibase dùng changelog XML/YAML/JSON/SQL, bảng `DATABASECHANGELOG` và `DATABASECHANGELOGLOCK`, hỗ trợ preconditions, labels/contexts và cách quản lý changesets. Cách điều phối release vẫn như Flyway: một migration runner, identity có quyền phù hợp, kiểm tra change log, audit, tránh phá schema trong một lần deploy.
+Liquibase uses XML/YAML/JSON/SQL changelogs plus `DATABASECHANGELOG` and `DATABASECHANGELOGLOCK` tables, supporting preconditions, labels/contexts, and changeset management. Release orchestration matches Flyway: single migration runner, scoped credentials, changelog reviews, auditing, and avoiding schema-breaking single-step deploys.
 
-| Tiêu chí | Flyway | Liquibase |
+| Criterion | Flyway | Liquibase |
 | --- | --- | --- |
-| Đơn vị version | Versioned/repeatable migration | Changelog changesets |
-| SQL | Rất phù hợp cho SQL theo engine | Hỗ trợ SQL và định nghĩa thay đổi trừu tượng |
-| Theo dõi | `flyway_schema_history` | `DATABASECHANGELOG` và lock table |
-| Rollback | Có thể viết migration khôi phục riêng; không tự đảo mọi DDL | Có rollback cho một số changeset, nhưng phải kiểm tra theo engine và thao tác |
-| Quy tắc với Git | Không chỉnh migration đã chạy; review checksum | Không sửa changeset đã được ghi nhận tùy cơ chế checksum |
-| Production discipline | Tương thích giữa versions, backup, approval | Giống Flyway |
+| Versioning unit | Versioned/repeatable migrations | Changelog changesets |
+| SQL | Great for engine-specific SQL | Supports SQL and abstract change definitions |
+| Tracking | `flyway_schema_history` | `DATABASECHANGELOG` and lock table |
+| Rollback | Write separate compensating migrations; cannot auto-undo all DDL | Supports rollback on some changesets; verify per engine and operation |
+| Git rules | Never edit applied migrations; review checksums | Avoid editing recorded changesets per checksum rules |
+| Production discipline | Cross-version compatibility, backups, approvals | Same as Flyway |
 
-**Chọn một nguồn quản lý schema chính cho mỗi database**, thay vì đồng thời cho hai công cụ áp changes lên cùng objects mà không có chiến lược phối hợp.
+**Choose one primary schema management tool per database** rather than letting two tools mutate the same objects without coordination.
 
-### 6.3. MySQL DDL và transactional behavior
+### 6.3. MySQL DDL and Transactional Behavior
 
-Flyway giúp ghi nhận thứ tự scripts, nhưng **không biến MySQL DDL thành giao dịch có thể rollback**. MySQL thường thực hiện implicit commit quanh các DDL; atomic DDL ở MySQL 8.0 giúp tính nhất quán khi crash, **không có nghĩa đổi schema xong có thể chạy ROLLBACK để trả về cấu trúc cũ**.
+Flyway tracks script order, yet **does not turn MySQL DDL into rollbackable transactions**. MySQL generally issues implicit commits around DDL; atomic DDL in MySQL 8.0 preserves crash consistency, **not the ability to run ROLLBACK to undo schema edits**.
 
-Nếu một migration gồm nhiều lệnh DDL và lệnh sau thất bại, **một phần thay đổi trước đó có thể đã tồn tại**. Khi retry:
+If a migration contains multiple DDL statements and a later one fails, **earlier changes may already be committed**. On retry:
 
-1. Kiểm tra schema hiện thực và bảng lịch sử Flyway/Liquibase.
-2. Xác định DDL nào đã áp, có dữ liệu phát sinh hay không.
-3. Chọn migration sửa tiếp, khôi phục có chủ đích hoặc kế hoạch DBA.
-4. Không chạy mù `repair`/delete history rồi chạy lại trên production.
+1. Inspect the live schema and Flyway/Liquibase history table.
+2. Determine which DDL succeeded and whether any data changed.
+3. Choose a forward-fixing migration, deliberate recovery, or DBA intervention.
+4. Never blindly run `repair`/delete history rows and rerun in production.
 
-## 7. Điều phối CI/CD: migration runner trước application rollout
+## 7. CI/CD Orchestration: Migration Runner Before Application Rollout
 
-Một pipeline mẫu tách phần **mở rộng schema** và **phát hành ứng dụng**:
+A sample pipeline separating **schema expansion** from **application release**:
 
 ```mermaid
 flowchart TD
@@ -371,63 +371,63 @@ flowchart TD
   CI --> StageDB["Staging RDS: apply expand + test"]
   StageDB --> StageApp["Staging: deploy app + integration tests"]
   StageApp --> Approval{"Production change approved?"}
-  Approval -->|Không| Stop["Stop"]
-  Approval -->|Có| Preflight["Prod: backup/PITR, locks, capacity, privileges"]
+  Approval -->|No| Stop["Stop"]
+  Approval -->|Yes| Preflight["Prod: backup/PITR, locks, capacity, privileges"]
   Preflight --> Expand["Run versioned expand migration once"]
-  Expand --> SchemaGate{"Schema/version/health đạt?"}
-  SchemaGate -->|Không| Hold["Hold application rollout, triage DB"]
-  SchemaGate -->|Có| App["Rollout ECS/ACK app + canary"]
-  App --> AppGate{"Metrics + data invariants đạt?"}
-  AppGate -->|Không| Pause["Pause/rollback compatible image"]
-  AppGate -->|Có| Backfill["Controlled background backfill"]
+  Expand --> SchemaGate{"Schema/version/health OK?"}
+  SchemaGate -->|No| Hold["Hold application rollout, triage DB"]
+  SchemaGate -->|Yes| App["Rollout ECS/ACK app + canary"]
+  App --> AppGate{"Metrics + data invariants OK?"}
+  AppGate -->|No| Pause["Pause/rollback compatible image"]
+  AppGate -->|Yes| Backfill["Controlled background backfill"]
   Backfill --> Verify["Verify data, downstream consumers, replica lag"]
   Verify --> Later["Future releases: contract with separate approval"]
 ```
 
-Mỗi cạnh trong sơ đồ nên có **điều kiện dừng rõ**. Khi migration fail, không deploy version phụ thuộc schema mới. Khi code fail nhưng schema đã expand, thường giữ **schema mở rộng tương thích** và rollback application; không tự chạy `DROP COLUMN` ngay.
+Every branch in the diagram needs **explicit stop conditions**. If migration fails, block deploying code expecting the new schema. If code fails after schema expansion, usually keep the **compatible expanded schema** and roll back the application rather than immediately running `DROP COLUMN`.
 
-### 7.1. Checklist preflight khi chuẩn bị đổi RDS
+### 7.1. Preflight Checklist Before Touching RDS
 
-- **Đúng đích:** account, region, RDS instance ID, database/schema, environment, engine/minor version; tránh nhầm staging với production.
-- **Quyền:** migration role có đúng DDL privilege; app role chỉ có DML. RAM/DB credentials lấy từ secret manager, không dùng root mặc định.
-- **Backup và PITR:** kiểm tra full backup + log backup và **restore test** có thể thực hiện, chọn recovery window phù hợp.
-- **DDL profile:** `EXPLAIN` không áp cho ALTER như DML; phải xác định thuật toán/lock hỗ trợ của câu DDL, dùng thử bản có dữ liệu và engine tương tự.
-- **Khóa:** kiểm tra transaction dài, `metadata lock`, số connection, long-running queries, replica lag và workload giờ cao điểm.
-- **Năng lực:** dung lượng disk, IOPS, CPU, backup storage, binlog, vùng trống cho table-copy/online DDL.
-- **Readiness:** số pod đang chạy, traffic, feature flags và backward-compatible matrix.
-- **Change window:** thời gian giới hạn, đội chịu trách nhiệm, điểm pause và phương án khôi phục.
+- **Right target:** account, region, RDS instance ID, database/schema, environment, engine/minor version; never confuse staging with production.
+- **Permissions:** migration role has scoped DDL privileges; app role has DML only. RAM/DB credentials come from a secret manager, never default root.
+- **Backup and PITR:** verify full + log backups and **test restores** are viable, confirming recovery windows.
+- **DDL profile:** `EXPLAIN` does not work on ALTER like DML; verify supported DDL algorithms/locks and test against staging with realistic data and engine version.
+- **Locks:** check long transactions, `metadata lock`, connection counts, long-running queries, replica lag, and peak-traffic windows.
+- **Capacity:** free disk, IOPS, CPU, backup storage, binlogs, and headroom for table copies/online DDL.
+- **Readiness:** active Pod counts, traffic, feature flags, and backward-compatibility matrix.
+- **Change window:** time bounds, accountable team, pause triggers, and recovery plan.
 
-Alibaba Cloud RDS MySQL có **full backup và log backup**, nhưng chính sách **PITR khả dụng theo engine/instance/region và thời gian giữ backup**. Kiểm tra cấu hình hiện hành trong console trước khi coi PITR là phương án restore. Backup có thể cần thời gian lâu và chi phí lưu trữ; một lần backup “success” chưa đủ thay cho thử khôi phục. <https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/any-point-in-time-recovery-protection>
+Alibaba Cloud RDS MySQL provides **full backups and log backups**, though **PITR availability depends on engine/instance/region and backup retention**. Check current console settings before assuming PITR can restore a system. Restores take time and incur storage costs; a "backup succeeded" status alone cannot substitute for restore drills: <https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/any-point-in-time-recovery-protection>
 
-### 7.2. Gate sau migration
+### 7.2. Post-Migration Gate
 
 ```text
 Gate: DB_EXPAND_COMPLETE
-  - Đúng RDS instance/region/schema
-  - flyway_schema_history: version mong muốn success
-  - INFORMATION_SCHEMA: cột recipient_name tồn tại, nullable
-  - Không có task DDL đang chạy, metadata lock bất thường
-  - RDS CPU/IOPS/connection/replica lag trong ngưỡng
-  - Query kiểm tra dữ liệu cũ thành công
-  - Có execution ID, checksum và log của runner
-=> PASS thì mới cập nhật image/version của order-service
+  - Exact RDS instance/region/schema
+  - flyway_schema_history: expected version succeeded
+  - INFORMATION_SCHEMA: column recipient_name exists, nullable
+  - Zero active DDL tasks or abnormal metadata locks
+  - RDS CPU/IOPS/connections/replica lag within thresholds
+  - Legacy data sanity queries pass
+  - Runner execution ID, checksum, and logs captured
+=> Only if PASS, update order-service image/version
 ```
 
-Với thay đổi chỉ do **DMS** thực hiện, gate thay `flyway_schema_history` bằng **DMS ticket ID + trạng thái completed + kiểm tra INFORMATION_SCHEMA**. Không đánh dấu Flyway version “đã áp” nếu công cụ đó không thực thi hoặc không được đồng bộ lịch sử bằng quy trình được thiết kế.
+For changes executed solely via **DMS**, substitute **DMS ticket ID + completed status + INFORMATION_SCHEMA checks** for `flyway_schema_history`. Never mark a Flyway version "applied" if Flyway did not run it or history was not reconciled via a designed procedure.
 
-## 8. Dùng Kubernetes Job và ACK One GitOps
+## 8. Using Kubernetes Jobs and ACK One GitOps
 
-**ACK One GitOps** tích hợp Argo CD, đồng bộ manifests từ Git tới ACK clusters. Argo CD có **PreSync hook** chạy trước khi các resource chính được sync. Cách này có thể dùng cho *schema expand tương thích* trước khi Deployment chuyển sang image mới.
+**ACK One GitOps** integrates Argo CD, syncing manifests from Git to ACK clusters. Argo CD supports **PreSync hooks** running before primary resources sync. These can run *compatible schema expansions* before the Deployment switches to the new image.
 
-### 8.1. Ví dụ Job chạy Flyway một lần
+### 8.1. One-Off Flyway Job Example
 
-Đầu vào giả định:
+Assumed inputs:
 
-- Namespace `shop-staging` đã tồn tại.
-- Image `registry.example.com/shop/order-db-migrator:2026-11-29-001` đã được build từ source migrations, **chứa Flyway CLI/MySQL driver** và thư mục `/flyway/sql`. Image này là **placeholder**, không thể pull trực tiếp.
-- Secret `order-db-migration` đã được cấp từ cơ chế secret bảo mật; có keys `username` và `password`.
-- Kết nối tới **RDS private endpoint** qua VPC, MySQL TLS/CA trust và network policies hợp lệ.
-- ServiceAccount `order-db-migrator` đã được tạo, chỉ cấp quyền Kubernetes cần thiết. Database migration privileges được xác định độc lập.
+- Namespace `shop-staging` exists.
+- Image `registry.example.com/shop/order-db-migrator:2026-11-29-001` was built from migration sources, **containing Flyway CLI/MySQL driver** and `/flyway/sql`. This image is a **placeholder** and cannot be pulled directly.
+- Secret `order-db-migration` was provisioned securely with keys `username` and `password`.
+- Connectivity to the **RDS private endpoint** over VPC, MySQL TLS/CA trust, and valid network policies.
+- ServiceAccount `order-db-migrator` created with minimal Kubernetes rights; DB privileges are managed independently.
 
 ```yaml
 apiVersion: batch/v1
@@ -468,103 +468,103 @@ spec:
                   key: password
 ```
 
-Đây là **manifest mẫu để học**, cần thay image digest, private endpoint, CA/truststore và secrets trước khi sử dụng. Chưa bao gồm namespace, service account, image pull secret hoặc provisioning RDS. Trong production nên **pin image digest** và kiểm tra image provenance; tag thay đổi được có thể khiến migrations không khớp release.
+This is a **learning sample manifest**; substitute real image digests, private endpoints, CA/truststores, and secrets before use. It omits namespace, ServiceAccount, imagePullSecret, and RDS provisioning. In production, **pin the image digest** and verify provenance; mutable tags can mismatch migrations and releases.
 
-**Giải thích:**
+**Explanation:**
 
-- `PreSync`: Job phải hoàn tất thành công trước khi Argo CD áp manifest Deployment tương ứng.
-- `BeforeHookCreation`: xóa hook resource cũ cùng tên trước lần tạo hook mới; **không** khiến migration SQL chạy ngược hay lặp dữ liệu, vì Flyway lưu version applied.
-- `backoffLimit: 0`: giới hạn retry từ Kubernetes Job để tránh DDL bị phát lại vô tình. Có thể thay theo chính sách sau khi đánh giá idempotency.
-- `activeDeadlineSeconds`: chặn Job chạy vô hạn; nếu bị terminate giữa DDL cần DBA kiểm tra thực tế trước lần chạy lại.
-- Secret tham chiếu bằng `secretKeyRef`; không commit mật khẩu vào Git.
-- Không đặt `ttlSecondsAfterFinished` cho Argo CD hook Job một cách tùy tiện; Argo CD cần đọc trạng thái Job để biết sync thành công hay thất bại.
+- `PreSync`: the Job must succeed before Argo CD applies the corresponding Deployment manifest.
+- `BeforeHookCreation`: deletes prior hook Jobs of the same name before creating a new one; **does not** undo migration SQL or duplicate data because Flyway tracks applied versions.
+- `backoffLimit: 0`: prevents Kubernetes Job retries from re-executing partial DDL unintentionally. Adjust per policy after confirming idempotency.
+- `activeDeadlineSeconds`: bounds Job runtime; if terminated mid-DDL, have a DBA inspect live state before retrying.
+- Secrets referenced via `secretKeyRef`; never commit passwords to Git.
+- Do not set `ttlSecondsAfterFinished` arbitrarily on Argo CD hook Jobs; Argo CD needs to read Job status to determine sync success or failure.
 
-**Cảnh báo:** Hook PreSync có thể được gọi lại ở các lần sync sau. Dùng versioned migration lịch sử và kiểm tra checksum để migration đã applied không bị chạy lại. Nếu cần thay đổi schema phá hủy, dùng **change riêng với approval**, không gộp tất cả expand/backfill/contract vào một PreSync Job.
+**Warning:** PreSync hooks may re-run on subsequent syncs. Use versioned migration history and checksums so applied migrations become no-ops. For destructive schema edits, use a **separate approved change**—never bundle expand, backfill, and contract into one PreSync Job.
 
-Tài liệu Argo CD: <https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/>
+Argo CD documentation: <https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/>
 
-### 8.2. Cách phối hợp GitOps và migration runner
+### 8.2. Coordinating GitOps and Migration Runners
 
-Có hai hướng:
+Two main patterns:
 
-| Cách làm | Điểm mạnh | Điểm phải kiểm soát |
+| Approach | Strength | What Must Be Controlled |
 | --- | --- | --- |
-| **CI/CD chạy migration trước rồi GitOps deploy** | Migration có change window/approval riêng, rõ log và quyền | Cần gate để Argo CD không tự rollout trước khi DB chuẩn bị |
-| **Argo CD PreSync Job** | Order rõ trong cùng sync/revision, kết quả Job chặn Deploy | Hook có thể chạy lại; cần idempotency, quyền DB và chiến lược cleanup |
-| **DMS ticket + GitOps** | DBA review, hỗ trợ lock-free cho DDL lớn | Phối hợp trạng thái DMS ticket với release; không có gate tự động nếu không tích hợp rõ |
+| **CI/CD runs migration first, then GitOps deploys** | Migration has its own change window/approval, clear logs and permissions | Needs a gate stopping Argo CD from rolling out before DB is ready |
+| **Argo CD PreSync Job** | Ordering guaranteed inside one sync/revision; Job failure blocks Deploy | Hook can re-trigger; needs idempotency, DB permissions, and cleanup policy |
+| **DMS ticket + GitOps** | DBA review, lock-free support for huge DDL | Coordinate DMS ticket completion with release; no auto-gate unless explicitly wired |
 
-Khi dùng GitOps auto-sync, phải đảm bảo **commit app phụ thuộc schema mới chỉ được đưa vào desired state sau khi expand pass**, hoặc được gắn PreSync hook phù hợp. Nếu database migration do pipeline chạy bên ngoài, nên dùng **manual sync/approval** trong môi trường có rủi ro để tránh race giữa DB và image.
+When using GitOps auto-sync, ensure **app commits needing new schemas enter desired state only after expand passes**, or use a proper PreSync hook. When database migrations run externally, prefer **manual sync/approvals** in high-risk environments to avoid races between DB and image.
 
-### 8.3. Blue/green và canary không làm mất nguy cơ tương thích
+### 8.3. Blue/Green and Canary Do Not Eliminate Compatibility Risks
 
-- **Rolling update:** các pods v1/v2 chạy đồng thời; expand first, data-compatible reads/writes.
-- **Canary:** v2 xử lý 1% traffic vẫn có thể ghi rows mà v1 không hiểu; cần thử **cả chiều ngược**.
-- **Blue/green:** nếu blue và green chia sẻ RDS, vẫn là mixed-version; chỉ khi green có database hoàn toàn tách biệt mới cần chiến lược đồng bộ/cutover dữ liệu khác.
-- **Rollback Argo CD revision:** chỉ đổi Kubernetes resources về trạng thái Git, **không chạy ngược Flyway/Liquibase** hoặc xóa dữ liệu mới; phải chọn image tương thích với DB hiện tại.
+- **Rolling update:** `v1`/`v2` Pods coexist; expand first, keep reads/writes compatible.
+- **Canary:** `v2` handling 1% traffic can still write rows `v1` cannot parse; test **both forward and backward compatibility**.
+- **Blue/green:** if blue and green share RDS, it remains mixed-version; only an isolated green database requires a separate data sync/cutover strategy.
+- **Argo CD revision rollback:** reverts only Kubernetes resources to Git state, **never reversing Flyway/Liquibase** or deleting new data; pick an image compatible with the live DB.
 
-## 9. Chạy migration ngoài ACK: ECS, CI runner và DMS
+## 9. Running Migrations Outside ACK: ECS, CI Runners, and DMS
 
-### 9.1. ECS deployment
+### 9.1. ECS Deployment
 
-Với Spring Boot JAR chạy trên nhiều ECS:
+For Spring Boot JARs across multiple ECS instances:
 
-1. Build migration artifact/version trong CI.
-2. Trên một **bastion/CI runner riêng** có mạng đến RDS, chạy Flyway/Liquibase bằng DB migration credentials.
-3. Kiểm tra migration history, schema và RDS metrics.
-4. Chỉ sau đó thực hiện rolling update ECS instances/Auto Scaling image hoặc artifact.
-5. Gỡ quyền migration khỏi runtime; hậu kiểm ứng dụng qua ALB health check và ARMS.
+1. Build the migration artifact/version in CI.
+2. From a **dedicated bastion/CI runner** with RDS connectivity, run Flyway/Liquibase using DB migration credentials.
+3. Verify migration history, schema, and RDS metrics.
+4. Only then perform rolling updates across ECS instances/Auto Scaling images or artifacts.
+5. Strip migration rights from runtime; verify the app via ALB health checks and ARMS.
 
-Không chạy SQL DDL từ từng ECS startup script trong Auto Scaling Group: instance bổ sung hoặc restart giữa giờ có thể vô tình đụng DDL production.
+Never run SQL DDL inside ECS startup scripts in an Auto Scaling Group: scale-out instances or midday restarts could hit production DDL unexpectedly.
 
-### 9.2. DMS lock-free schema change cho bảng lớn
+### 9.2. DMS Lock-Free Schema Change for Large Tables
 
-Alibaba Cloud **Data Management (DMS)** hỗ trợ **lock-free schema change** cho MySQL-compatible databases, gồm RDS MySQL, PolarDB MySQL, MyBase và MySQL khác theo điều kiện. DMS tạo một bảng tạm, copy dữ liệu, áp thay đổi từ binlog và hoán đổi bảng nhằm giảm tác động khóa so với nhiều thao tác native DDL.
+Alibaba Cloud **Data Management (DMS)** supports **lock-free schema changes** for MySQL-compatible databases including RDS MySQL, PolarDB MySQL, MyBase, and eligible MySQL instances. DMS creates a shadow table, copies data, replays binlog changes, and swaps tables to minimize locking compared to many native DDL operations.
 
-Tuy nhiên **lock-free** không có nghĩa **0 tác động**:
+However, **lock-free** does not mean **zero impact**:
 
-- Cần engine/instance được hỗ trợ, control mode **Stable Change** hoặc **Security Collaboration**, và bật lock-free schema change.
-- Theo tài liệu DMS 2026, có điều kiện về **primary/unique key**, binlog `ROW`, quyền DDL cần thiết và dung lượng trống **lớn hơn khoảng gấp hai kích thước bảng** để phục vụ copy (xem yêu cầu chính xác ở đúng DMS task).
-- Vẫn có chi phí I/O, copy và đồng bộ; cần theo dõi disk usage, CPU, replication lag, thời gian chờ cutover.
-- Không áp cơ chế này cho **RDS PostgreSQL**; đối với engine khác phải tìm lựa chọn DDL phù hợp.
-- Khi DMS lock-free bị tắt, direct MySQL DDL được thực thi theo hỗ trợ native Online DDL, không hưởng cơ chế DMS.
-- **DMS ticket có workflow phê duyệt**, nhưng không tự đánh dấu Flyway history nếu quá trình SQL được DMS thực hiện độc lập.
+- Requires supported engine/instance, **Stable Change** or **Security Collaboration** control mode, and lock-free schema change enabled.
+- Per 2026 DMS documentation, requires a **primary/unique key**, `ROW` binlog format, necessary DDL privileges, and free storage **exceeding roughly twice the table size** for copying (check exact requirements in your DMS task).
+- Still incurs I/O, copy, and sync overhead; monitor disk usage, CPU, replication lag, and cutover lock wait times.
+- Not applicable to **RDS PostgreSQL**; evaluate engine-appropriate DDL methods for other databases.
+- When DMS lock-free is disabled, direct MySQL DDL uses native Online DDL without DMS's shadow-table mechanism.
+- **DMS tickets provide approval workflows**, yet do not update Flyway history automatically if SQL runs independently in DMS.
 
-Nguồn: [Enable DMS lock-free schema change](https://www.alibabacloud.com/help/en/dms/enable-the-lock-free-schema-change-feature), [Perform lock-free DDL](https://www.alibabacloud.com/help/en/dms/perform-lock-free-ddl-operations).
+Sources: [Enable DMS lock-free schema change](https://www.alibabacloud.com/help/en/dms/enable-the-lock-free-schema-change-feature), [Perform lock-free DDL](https://www.alibabacloud.com/help/en/dms/perform-lock-free-ddl-operations).
 
-### 9.3. Native Online DDL trên RDS MySQL
+### 9.3. Native Online DDL on RDS MySQL
 
-MySQL 5.6+ có **Online DDL** cho nhiều thao tác. Ví dụ thêm index trên bảng phù hợp:
+MySQL 5.6+ supports **Online DDL** for many operations. Example adding an index on a qualifying table:
 
 ```sql
--- Chỉ dùng nếu operation và engine version thực sự hỗ trợ.
--- ALGORITHM=INPLACE, LOCK=NONE nhằm yêu cầu phương thức ít chặn hơn;
--- MySQL có thể trả lỗi nếu không hỗ trợ, nên cần test trước.
+-- Use only if the operation and engine version actually support it.
+-- ALGORITHM=INPLACE, LOCK=NONE requests a minimally blocking algorithm;
+-- MySQL errors out if unsupported, so test beforehand.
 ALTER TABLE orders
   ADD INDEX idx_orders_status_created (status, created_at),
   ALGORITHM=INPLACE,
   LOCK=NONE;
 ```
 
-**Không suy ra “LOCK=NONE” nghĩa không có metadata lock**: DDL vẫn có thể phải chờ khóa metadata ở đầu/cuối; transaction dài gây queue các truy vấn sau. Một số ALTER cần **COPY** hoặc rebuild bảng, làm tăng I/O/disk và gián đoạn. Luôn tra bảng hỗ trợ Online DDL theo **version MySQL RDS thực tế**, phân tích transaction dài và tiến độ replica.
+**Do not assume `LOCK=NONE` means zero metadata locks:** DDL may still wait for metadata locks at start/end; long transactions queue subsequent queries behind it. Some ALTERs require **COPY** or table rebuilds, spiking I/O/disk and disrupting traffic. Always check the Online DDL support matrix for your **exact RDS MySQL version**, active long transactions, and replica lag.
 
-Nguồn: [RDS MySQL Online DDL](https://www.alibabacloud.com/help/en/rds/support/how-do-i-perform-ddl-operations-online-on-apsaradb-rds-for-mysql).
+Source: [RDS MySQL Online DDL](https://www.alibabacloud.com/help/en/rds/support/how-do-i-perform-ddl-operations-online-on-apsaradb-rds-for-mysql).
 
-## 10. Data migration/backfill có kế hoạch riêng
+## 10. Planning Data Migrations and Backfills Separately
 
-Với bảng vài chục triệu rows, một `UPDATE ... SET ...` toàn bảng có thể:
+On tables with tens of millions of rows, a single full-table `UPDATE ... SET ...` can:
 
-- Chiếm nhiều row locks, tăng undo/redo/binlog và disk I/O.
-- Kéo dài transaction, gây replica lag, làm dữ liệu mới chậm xuất hiện ở read replica.
-- Làm hết disk hoặc kéo dài PITR/backup window.
-- Gây timeout với application queries, connection pool cạn.
-- Chưa bảo đảm logic nghiệp vụ nhất quán nếu old writers còn chạy.
+- Acquire massive row locks, inflating undo/redo/binlogs and disk I/O.
+- Create long transactions, causing replica lag and delaying updates on read replicas.
+- Exhaust disk space or lengthen PITR/backup windows.
+- Time out application queries and exhaust connection pools.
+- Break business consistency if legacy writers remain active.
 
-### 10.1. Backfill theo primary key range
+### 10.1. Backfilling by Primary Key Range
 
 ```text
 job_name = backfill_recipient_name
 table = orders
-batch_size = 2000  # giá trị khởi đầu minh họa; phải đo
+batch_size = 2000  # illustrative starting value; must be benchmarked
 checkpoint = last_processed_order_id
 for each id range:
   UPDATE orders SET recipient_name = customer_name
@@ -577,280 +577,279 @@ for each id range:
       pause + notify operator
 ```
 
-**Không lưu checkpoint chỉ trong RAM**. Nếu job restart sau một nửa dữ liệu, nó cần resume mà không bỏ sót/ghi đè. Nếu dữ liệu được ghi trong lúc backfill, cần kết hợp dual write, feature gate và điều kiện `WHERE` không ghi đè giá trị mới.
+**Never store checkpoints only in RAM.** If a job restarts halfway through, it must resume without skipping or overwriting rows. If live traffic writes during backfill, combine dual-writes, feature gates, and `WHERE` guards preventing overwrites of fresh values.
 
-### 10.2. Kiểm chứng đúng hơn đếm rows
+### 10.2. Verifying Beyond Row Counts
 
-Ví dụ đo:
+Example checks:
 
-- `missing_new` = số hàng bắt buộc mà `recipient_name IS NULL`.
-- `mismatched_values` = số hàng không khớp với `customer_name` trước thời điểm chính thức cắt nguồn.
-- `processed_primary_keys` và checkpoint cao nhất, số lần retry.
-- Tỷ lệ cập nhật thất bại và sample checksums theo khoảng ID.
-- Business-level test: đơn đặt hàng sau release vẫn hiển thị đúng tên người nhận, hóa đơn lưu OSS khớp và notification dùng trường mới.
+- `missing_new` = count of mandatory rows where `recipient_name IS NULL`.
+- `mismatched_values` = count of rows differing from `customer_name` prior to official source cutover.
+- `processed_primary_keys`, highest checkpoint, and retry counts.
+- Failed update rate and sample checksums per ID range.
+- Business-level checks: post-release orders display recipient names properly, OSS invoices match, and notifications use the new field.
 
-Nếu dữ liệu là tiền tệ, timezone, enum hoặc dữ liệu đã chuẩn hóa, việc so sánh giá trị cũ/mới cần **hàm chuyển đổi và invariant nghiệp vụ**. Ví dụ đổi tiền USD→VND phải xác định tỷ giá/mốc thời gian và độ chính xác, không chỉ so chuỗi.
+For monetary, timezone, enum, or normalized data, comparing old/new values needs **conversion functions and business invariants**. For instance, USD→VND conversions require explicit exchange rates, timestamps, and precision—not naive string comparisons.
 
-### 10.3. DMS lock-free DML
+### 10.3. DMS Lock-Free DML
 
-DMS có **lock-free data change** với việc chia các UPDATE/DELETE đủ điều kiện thành những batch nhỏ. Đây là lựa chọn cho data change trên MySQL và một số engine khác theo tài liệu, có review/ticket. Không áp bừa cho join phức tạp hay mọi SQL; xác minh giới hạn hỗ trợ và chính sách transaction của DMS.
+DMS offers **lock-free data changes**, splitting eligible UPDATE/DELETE statements into small batches. It works for data changes on MySQL and select engines per documentation, with ticket reviews. Do not apply blindly to complex joins or arbitrary SQL; verify DMS support limits and transaction semantics.
 
-Nguồn: [DMS lock-free DML](https://www.alibabacloud.com/help/en/dms/perform-lock-free-dml-operations).
+Source: [DMS lock-free DML](https://www.alibabacloud.com/help/en/dms/perform-lock-free-dml-operations).
 
-## 11. Kiểm thử trước khi phát hành
+## 11. Pre-Release Testing
 
-### 11.1. Migration tests trên database cùng engine
+### 11.1. Migration Tests on a Matching Database Engine
 
-Dùng RDS staging hoặc database test có **MySQL major/minor tương ứng** với production. Unit test trên H2 không đảm bảo DDL MySQL được hỗ trợ, vì khác grammar, index/charset, locking và behavior giao dịch.
+Use staging RDS or a test database matching **production's MySQL major/minor version**. Unit tests on H2 cannot validate MySQL DDL due to differences in grammar, indexes/charsets, locking, and transactional behavior.
 
-Các lớp test:
+Test layers:
 
-1. **Fresh database:** chạy toàn bộ migration từ đầu; đảm bảo schema cuối khớp ORM và seed data.
-2. **Upgrade database:** restore schema/dữ liệu từ snapshot staging gần production và chạy các migrations mới.
-3. **Repeatability:** migration đã apply chạy lại không làm sai dữ liệu; checksum/history khớp.
-4. **Old app + new schema:** chạy test API v1 trên schema đã expand; đây là điều kiện quan trọng.
-5. **New app + new schema:** chạy integration test v2 trên schema đã expand/backfill.
-6. **Rollback app:** thử rollback về bản được phép sau mỗi mốc; xác minh cả rows mới do version mới tạo.
-7. **Concurrency/load:** chạy traffic/transactions trong lúc DDL/backfill để đo locks, p95/p99, replica lag.
-8. **Failure injection:** ngắt migrator giữa batch, thử resume, lỗi permission, lỗi disk gần đầy ở staging.
+1. **Fresh database:** run all migrations from scratch; confirm final schema matches ORM and seed data.
+2. **Upgrade database:** restore schema/data from a production-like staging snapshot and apply new migrations.
+3. **Repeatability:** re-running applied migrations alters no data; checksums/history align.
+4. **Old app + new schema:** run `v1` API tests against the expanded schema—a critical check.
+5. **New app + new schema:** run `v2` integration tests against expanded/backfilled schemas.
+6. **App rollback:** practice rolling back to allowed versions after each milestone, including rows inserted by the new version.
+7. **Concurrency/load:** drive concurrent traffic/transactions during DDL/backfill to measure locks, p95/p99, and replica lag.
+8. **Failure injection:** kill the migrator mid-batch, test resume, test permission failures, and test near-full disk in staging.
 
-### 11.2. Ma trận test theo giai đoạn
+### 11.2. Per-Phase Test Matrix
 
-| Test | Expand | Mixed rollout | Backfill | Contract |
+| Test | Expand | Mixed Rollout | Backfill | Contract |
 | --- | --- | --- | --- | --- |
-| v1 đọc/ghi được | Có | Có | Không còn v1 writer | Không còn yêu cầu |
-| v2 đọc/ghi được | Sau migration | Có | Có | Chỉ nếu code không còn dùng cột cũ |
-| v3 new-only được | Chưa bắt buộc | Chưa | Sau chuẩn bị constraint | Có |
-| DB schema/checksum | Đúng version | Không thay đổi bất ngờ | Dữ liệu đúng invariant | Không còn cột cũ |
-| Business API | Không tăng 5xx | Canary/rollback test | Dữ liệu hiển thị đúng | New-only test |
-| RDS health | Lock/IO trong budget | Query latency ổn | Replica lag trong budget | DDL và replica ổn |
+| v1 reads/writes | Yes | Yes | Zero v1 writers left | No longer required |
+| v2 reads/writes | Post-migration | Yes | Yes | Only if code dropped legacy column |
+| v3 new-only works | Not required yet | Not yet | After relaxing constraint | Yes |
+| DB schema/checksum | Right version | No unexpected drift | Data meets invariants | Legacy column gone |
+| Business API | No 5xx spike | Canary/rollback test | Data displays accurately | New-only test |
+| RDS health | Locks/IO within budget | Query latency steady | Replica lag within budget | DDL and replicas healthy |
 
-### 11.3. Release gates thực tế
+### 11.3. Practical Release Gates
 
 ```text
 Gate 1: Migrations reviewed
-  PASS nếu script version unique, SQL lint, phù hợp old+new app, capacity estimate.
+  PASS if script version unique, SQL linted, old+new app compatible, capacity estimated.
 
 Gate 2: Schema expand on production
-  PASS nếu schema expected, checksum/history valid, RDS metrics ổn.
+  PASS if schema matches expected, checksum/history valid, RDS metrics stable.
 
 Gate 3: Canary v2
-  PASS nếu HTTP 5xx/p95/DB errors không vượt ngưỡng, business test đạt.
+  PASS if HTTP 5xx/p95/DB errors within limits, business tests pass.
 
 Gate 4: Backfill
-  PASS nếu checkpoint complete, no legacy writer, missing/mismatch đạt mục tiêu.
+  PASS if checkpoint complete, zero legacy writers, missing/mismatch meets target.
 
 Gate 5: Contract approval
-  PASS nếu tất cả consumers đã chuyển, rollback target tương thích, backup/PITR đã thử.
+  PASS if all consumers migrated, rollback target compatible, backup/PITR tested.
 ```
 
-Mỗi gate có owner và threshold đo từ baseline thực tế. Không đặt một ngưỡng chung như “p95 dưới 200 ms” cho mọi ứng dụng.
+Every gate has an owner and baseline-derived thresholds. Never apply a blanket rule like "p95 under 200 ms" to every application.
 
-## 12. Quan sát hệ thống và đánh giá chi phí
+## 12. System Observability and Cost Assessment
 
-### 12.1. Những chỉ số nên theo dõi
+### 12.1. Metrics and Logs to Monitor
 
-| Nguồn | Metrics / logs | Cần trả lời |
+| Source | Metrics / Logs | Question Answered |
 | --- | --- | --- |
-| **ARMS Application Monitoring** | p95/p99 latency, exceptions, JDBC spans, 5xx | Release mới có làm tăng thời gian đáp ứng? |
-| **ALB access log / CloudMonitor** | Requests, backend 5xx, unhealthy targets | Rollout có gây giảm khả dụng? |
-| **RDS CloudMonitor** | CPU, IOPS, connections, free disk, replication delay | DDL/backfill có làm nghẽn DB hoặc replica? |
-| **RDS slow query/SQL diagnostics** | Slow query, lock waits, long transactions | Truy vấn cũ/mới có tạo lock mới? |
-| **Flyway/Liquibase history** | Version, checksum, trạng thái | DB đã ở đúng schema expected? |
-| **DMS change tickets** | Approval, task, affected rows, execution log | Ai cho phép, DDL thực thi như thế nào? |
-| **ACK / Argo CD** | Job status, sync health, pod readiness, image | Migration hook và application có đúng sequence? |
-| **ActionTrail / SLS** | Thao tác thay đổi, logs đã mask | Phục hồi bằng chứng và truy vết sự cố? |
+| **ARMS Application Monitoring** | p95/p99 latency, exceptions, JDBC spans, 5xx | Did the new release increase response times? |
+| **ALB access logs / CloudMonitor** | Requests, backend 5xx, unhealthy targets | Did the rollout degrade availability? |
+| **RDS CloudMonitor** | CPU, IOPS, connections, free disk, replication delay | Did DDL/backfill bottleneck the DB or replicas? |
+| **RDS slow queries/SQL diagnostics** | Slow queries, lock waits, long transactions | Do old/new queries introduce new locks? |
+| **Flyway/Liquibase history** | Version, checksum, status | Is the DB on the expected schema? |
+| **DMS change tickets** | Approval, tasks, affected rows, execution logs | Who approved, and how did DDL run? |
+| **ACK / Argo CD** | Job status, sync health, Pod readiness, images | Did migration hooks and apps sequence properly? |
+| **ActionTrail / SLS** | Change operations, masked logs | Preserve evidence and incident traceability? |
 
-**Tương quan sự kiện:** dùng release ID, Git commit, image digest, migration version, Job UID/DMS ticket ID, RDS instance ID và timestamp cùng timezone. Không log plaintext DB password, access token, dữ liệu đơn hàng hoặc DSN có mật khẩu.
+**Event correlation:** bind release ID, Git commit, image digest, migration version, Job UID/DMS ticket ID, RDS instance ID, and aligned timezone timestamps. Never log plaintext DB passwords, access tokens, order payloads, or DSNs containing passwords.
 
-### 12.2. Chi phí phát sinh
+### 12.2. Incurred Costs
 
-- Thay đổi schema có thể tăng CPU/IOPS/RDS storage, ảnh hưởng đến loại instance và read replicas.
-- Online/lock-free DDL có thể tạo shadow table hoặc dữ liệu copy, cần dung lượng trống lớn.
-- Snapshot/full backup/log backup/PITR có chi phí theo retention và lượng dữ liệu; kiểm tra bảng giá và quota.
-- Backfill tạo binlog, tăng network/replica work, có thể kéo dài thời gian đồng bộ DTS nếu hệ thống dùng replication.
-- Kubernetes migration Job dùng compute, log retention; ACK One GitOps tạo tài nguyên điều phối có chi phí riêng theo gói/cấu hình.
-- Canary chạy song song hai bản ứng dụng sẽ tăng compute trong lúc chuyển đổi.
+- Schema changes increase CPU/IOPS/RDS storage, affecting instance sizing and read replicas.
+- Online/lock-free DDL can create shadow tables or copy data, demanding large free disk headroom.
+- Snapshots/full backups/log backups/PITR incur charges by retention and data volume; check pricing and quotas.
+- Backfills generate binlogs and increase network/replica work, potentially lengthening DTS sync lag if replicating.
+- Kubernetes migration Jobs consume compute and log retention; ACK One GitOps provisions orchestration resources with plan-dependent costs.
+- Canaries running two app versions simultaneously raise temporary compute usage.
 
-Không đánh đổi khả năng phục hồi lấy vài phút tiết kiệm chi phí. Nhưng cũng không giữ forever shadow tables, snapshot tạm, migration job logs và pod canary không còn dùng; có retention policy rõ.
+Never trade recoverability for minor cost savings. Equally, never keep orphaned shadow tables, temporary snapshots, migration job logs, and idle canary Pods forever; enforce clear retention policies.
 
-## 13. Rollback và xử lý sự cố: ứng dụng dễ quay lại hơn dữ liệu
+## 13. Rollback and Incident Handling: Apps Revert Easier Than Data
 
-### 13.1. Có thể rollback những gì?
+### 13.1. What Can Be Rolled Back?
 
-| Sự cố | Hành động ưu tiên | Giới hạn |
+| Incident | Priority Action | Limitation |
 | --- | --- | --- |
-| App v2 lỗi nhưng schema chỉ mới expand | Rollback image/manifests về v1; giữ cột mới | V1 phải được chứng minh tương thích với schema expand |
-| Backfill fail giữa chừng | Dừng job, giữ checkpoint, sửa nguyên nhân rồi resume | Không xóa cột mới; không rollback mù dữ liệu đã ghi |
-| DDL fail giữa nhiều lệnh | Dừng rollout, kiểm tra schema hiện thực và migration history | MySQL DDL có implicit commit, có thể đã đổi một phần |
-| Có long metadata lock | Hủy/điều phối transaction/DDL theo runbook DBA; dừng traffic nếu cần | Không tự kill connection tùy tiện, có thể gián đoạn giao dịch |
-| Contract đã drop cột cũ | Chỉ rollback về version không đọc/ghi cột cũ; hoặc forward fix | Git revert application không khôi phục dữ liệu đã drop |
-| Biến đổi dữ liệu sai | Cô lập thay đổi, xác định phạm vi, xem forward fix hoặc PITR restore test | Restore toàn DB có thể làm mất các giao dịch hợp lệ mới |
+| App v2 fails, schema only expanded | Roll back image/manifests to v1; keep new column | `v1` must be proven compatible with expanded schema |
+| Backfill fails mid-run | Stop job, preserve checkpoint, fix cause, resume | Do not drop new column; never blindly roll back written data |
+| Multi-statement DDL fails mid-way | Halt rollout, inspect live schema and migration history | MySQL DDL implicitly commits; partial changes may exist |
+| Long metadata lock | Kill/coordinate transaction/DDL per DBA runbook; pause traffic if needed | Do not kill arbitrary connections blindly—can abort active transactions |
+| Contract already dropped legacy column | Roll back only to versions not reading/writing old column, or forward fix | Git reverting the app will not restore dropped data |
+| Bad data transformation | Isolate change, scope impact, evaluate forward fix or isolated PITR restore test | Full DB restore can discard newer valid transactions |
 
-### 13.2. Runbook sự cố sau phát hành
+### 13.2. Post-Release Incident Runbook
 
-1. **Đóng băng rollout:** pause Argo CD sync hoặc CI release; giữ pods hiện tại ở trạng thái an toàn, tránh tự động đẩy thêm thay đổi.
-2. **Phân loại lỗi:** app exception, schema mismatch, lock/replica lag, permission, checksum failure, data corruption.
-3. **Lấy bằng chứng:** migration version, task log, RDS metrics, slow queries, binary log/backup status, application traces.
-4. **Xác định last compatible version:** dựa trên ma trận version-schema, không dựa chỉ vào Git tag “previous”.
-5. **Chọn phương án:** app rollback nếu schema vẫn tương thích; pause/resume backfill; forward migration cho DDL; hoặc phục hồi dữ liệu có phê duyệt.
-6. **Kiểm tra tác động dữ liệu:** nhất là rows được app mới ghi sau thời điểm phát hành, external events và hóa đơn OSS.
-7. **Hậu kiểm:** SLO ứng dụng, data invariants, replication lag, trạng thái backups và health.
-8. **Ngăn tái diễn:** sửa migration gates/tests, quyền, alert và playbook.
+1. **Freeze rollout:** pause Argo CD sync or CI releases; keep current Pods safe without auto-pushing more changes.
+2. **Classify failure:** app exception, schema mismatch, lock/replica lag, permissions, checksum failure, data corruption.
+3. **Gather evidence:** migration version, task logs, RDS metrics, slow queries, binlog/backup status, application traces.
+4. **Identify last compatible version:** consult the version-schema compatibility matrix, not merely a "previous" Git tag.
+5. **Choose remediation:** app rollback if schema stays compatible; pause/resume backfill; forward migration for DDL; or approved data recovery.
+6. **Check data impact:** especially rows written by the new app post-release, external events, and OSS invoices.
+7. **Post-check:** app SLOs, data invariants, replication lag, backup status, and health.
+8. **Prevent recurrence:** harden migration gates/tests, permissions, alerts, and playbooks.
 
-### 13.3. Vì sao PITR không phải nút Undo tức thời?
+### 13.3. Why Isn't PITR an Instant Undo Button?
 
-Giả sử 14:00 migration xóa cột; từ 14:00 đến 14:20 khách hàng tạo 2.000 đơn hàng. Restore RDS về 13:59 có thể **làm mất các đơn mới** nếu dùng thẳng DB restore thay DB production. Quy trình có thể cần:
+Suppose a migration drops a column at 14:00; between 14:00 and 14:20 customers place 2,000 orders. Restoring RDS to 13:59 directly over production **loses those 2,000 new orders**. Recovery may require:
 
-- Restore vào **instance mới/cô lập** tới mốc trước sự cố.
-- So sánh và trích xuất dữ liệu cần cứu từ instance khôi phục.
-- Hòa giải những giao dịch mới đã phát sinh ở production, kiểm tra outbox/events và external side effects.
-- Chuyển lưu lượng hoặc copy rows sau khi có kế hoạch chi tiết, đảm bảo không ghi trùng hay mất đơn.
+- Restoring to a **new/isolated instance** at the pre-incident timestamp.
+- Comparing and extracting rescued data from the restored instance.
+- Reconciling new production transactions, outboxes/events, and external side effects.
+- Shifting traffic or copying rows via a detailed plan preventing duplicates or lost orders.
 
-ApsaraDB RDS MySQL có các hình thức full/data backup và log backup cho PITR trong cửa sổ hợp lệ; điều kiện và retention phụ thuộc cấu hình instance. Tham khảo [RDS restore FAQ](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/faq-about-data-restoration). **Không coi `git revert` hoặc `kubectl rollout undo` là phương án khôi phục database.**
+ApsaraDB RDS MySQL provides full/data backups and log backups for PITR within valid windows; eligibility and retention depend on instance configuration. See [RDS restore FAQ](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/faq-about-data-restoration). **Never treat `git revert` or `kubectl rollout undo` as a database recovery plan.**
 
-## 14. Bảo mật và phân quyền cho pipeline migration
+## 14. Security and Access Control for Migration Pipelines
 
-| Identity | Quyền đúng phạm vi | Không nên có |
+| Identity | Scoped Permissions | Should Not Have |
 | --- | --- | --- |
-| App runtime role | DML `SELECT/INSERT/UPDATE/DELETE` trên schema cần thiết | `ALTER`, `DROP`, tạo user DB |
-| Migrator/DBA role | DDL cho schema cụ thể, audit đầy đủ | Quyền account/root rộng ngoài phạm vi |
-| CI builder | Build/test/push image vào Container Registry | Truy cập DB production nếu không cần |
-| Release operator | Duyệt rollout, xem DMS ticket/migration status | Trực tiếp giữ plaintext DB password |
-| GitOps controller | Quản lý manifests cần thiết trong namespaces đã phân quyền | Quyền cluster-admin tràn lan nếu không cần |
-| Auditor | Xem lịch sử release, DMS/ActionTrail/ARMS | Quyền thay đổi schema hoặc secret |
+| App runtime role | DML `SELECT/INSERT/UPDATE/DELETE` on needed schema | `ALTER`, `DROP`, create DB users |
+| Migrator/DBA role | DDL on specific schema, full audit | Broad account/root privileges outside scope |
+| CI builder | Build/test/push images to Container Registry | Production DB access unless required |
+| Release operator | Approve rollouts, inspect DMS tickets/migration status | Direct access to plaintext DB passwords |
+| GitOps controller | Manage required manifests in scoped namespaces | Blanket cluster-admin rights if unneeded |
+| Auditor | View release history, DMS/ActionTrail/ARMS | Schema or secret modification rights |
 
-Triển khai:
+Implementation:
 
-- RDS dùng private endpoint trong VPC. Runner trong ACK/ECS/CI private network phải có đường kết nối hợp lệ; không mở public RDS chỉ để runner “nhìn thấy”.
-- Database credentials trong Kubernetes Secret/secret manager có RBAC/kênh truy cập phù hợp; mã hóa at rest và audit theo chính sách.
-- Sử dụng TLS kết nối database; xác minh CA/certificate/hostname theo MySQL driver. Với MySQL Connector/J có thể dùng `sslMode=VERIFY_IDENTITY` khi endpoint và CA hỗ trợ.
-- Migration scripts trong Git được review như code; SQL cần approval khi chạm production, đặc biệt DDL phá dữ liệu.
-- Khi dùng DMS, giới hạn người submit/approve/execute ticket; không để cùng một principal tự duyệt mọi thay đổi rủi ro nếu quy trình yêu cầu tách nhiệm vụ.
-- Không in đầy đủ DSN/connection string có password hoặc rows chứa PII vào CI logs.
-- Tránh auto-sync không kiểm soát đối với change destructive; có rollback plan và change window.
+- RDS uses private VPC endpoints. Runners in ACK/ECS/CI private networks need valid routing; never expose RDS publicly just for runner visibility.
+- Store DB credentials in Kubernetes Secrets/secret managers with proper RBAC/access paths, encryption at rest, and policy-compliant auditing.
+- Use TLS for DB connections; verify CA/certificates/hostnames per MySQL driver. With MySQL Connector/J, use `sslMode=VERIFY_IDENTITY` when supported by endpoint and CA.
+- Review Git migration scripts like code; require approvals for production SQL, especially destructive DDL.
+- When using DMS, separate ticket submitter/approver/executor roles; never let one principal self-approve high-risk changes when separation of duties applies.
+- Never print full DSNs/connection strings with passwords or PII-bearing rows to CI logs.
+- Avoid un-gated auto-sync for destructive changes; maintain rollback plans and change windows.
 
-## 15. Bài thực hành: thay cột đơn hàng mà không gián đoạn
+## 15. Lab Exercise: Zero-Downtime Order Column Change
 
-### 15.1. Đề bài
+### 15.1. Assignment
 
-Hệ thống test trên Alibaba Cloud có:
+Test environment on Alibaba Cloud includes:
 
-- RDS MySQL 8.0, database `shopdb` và bảng `orders` khoảng 100.000 bản ghi giả lập.
-- Spring Boot `order-service` phiên bản v1 với 3 pods trên ACK hoặc 2 ECS instances.
-- Pipeline CI build image; bản manifest triển khai được ACK One GitOps/Argo CD theo dõi hoặc thay bằng pipeline ECS.
-- Bộ dữ liệu test có nhiều trạng thái đơn và một API cập nhật người nhận.
+- RDS MySQL 8.0, database `shopdb`, and table `orders` with ~100,000 synthetic records.
+- Spring Boot `order-service` v1 running 3 Pods on ACK or 2 ECS instances.
+- CI pipeline building images; deployment manifests watched by ACK One GitOps/Argo CD or an ECS pipeline alternative.
+- Test dataset with varied order statuses and a recipient-update API.
 
-Mục tiêu: đổi từ `customer_name` sang `recipient_name` bằng **ít nhất hai releases** có giữ tương thích, không dùng `DROP` trong release đầu, có backfill và hậu kiểm.
+Goal: transition `customer_name` to `recipient_name` across **at least two compatible releases**, without `DROP` in the first release, including backfill and post-verification.
 
-### 15.2. Các bước thực hiện
+### 15.2. Execution Steps
 
-**Bước 1 – Baseline và sao lưu.** Xác minh engine/region, database, phiên bản app, số pod/instance, backup retention, trạng thái PITR và restore thử ở staging. Ghi baseline request rate, p95 latency, RDS CPU/IOPS.
+**Step 1 — Baseline and backup.** Verify engine/region, database, app version, Pod/instance count, backup retention, PITR status, and run a staging restore test. Record baseline request rate, p95 latency, and RDS CPU/IOPS.
 
-**Bước 2 – Viết migration expand.** Tạo `V20261129_001__add_recipient_name.sql`, review SQL, chạy trên staging. Kiểm tra cột mới nullable bằng `INFORMATION_SCHEMA.COLUMNS` và xác nhận app v1 vẫn đọc/ghi.
+**Step 2 — Write expand migration.** Create `V20261129_001__add_recipient_name.sql`, review SQL, and run in staging. Confirm the new nullable column via `INFORMATION_SCHEMA.COLUMNS` and verify `v1` still reads/writes.
 
-**Bước 3 – Deploy v2 dual-write.** V2 ghi cả hai cột cùng transaction; trong lúc v1/v2 còn chạy, v2 đọc cột cũ. Dùng canary/rolling update, test có cả request tạo mới và cập nhật.
+**Step 3 — Deploy v2 dual-write.** `v2` writes both columns in one transaction; while `v1`/`v2` coexist, `v2` reads the legacy column. Use canary/rolling update and test both create and update requests.
 
-**Bước 4 – Drain v1 và chạy backfill.** Khi chắc chắn mọi writer cũ đã ngừng, backfill theo ID ranges. Dừng batch khi RDS có lock hoặc lag bất thường, checkpoint bền vững và có khả năng resume.
+**Step 4 — Drain v1 and run backfill.** Once all old writers stop, backfill by ID ranges. Pause batches on abnormal RDS locks or lag, persist checkpoints, and confirm resumability.
 
-**Bước 5 – Kiểm chứng dữ liệu.** Chạy kiểm tra null/mismatch theo range hoặc tổng hợp; đối chiếu một số đơn hàng ở API và nội dung hóa đơn test. Chuyển đọc sang `recipient_name` theo feature flag sau khi đủ điều kiện.
+**Step 5 — Verify data.** Run null/mismatch checks by range or aggregate; cross-check sample orders via API and test invoices. Flip the feature flag to read `recipient_name` once criteria pass.
 
-**Bước 6 – Chuẩn bị contract.** Mô tả vì sao cột `customer_name NOT NULL` phải được xử lý trước khi v3 ghi chỉ vào cột mới. Lập migration relax legacy constraint, thử trên staging, rồi deploy v3 compatible.
+**Step 6 — Prepare contraction.** Explain why `customer_name NOT NULL` must be handled before `v3` writes only the new column. Write the constraint-relaxing migration, test in staging, and deploy compatible `v3`.
 
-**Bước 7 – Contract có phê duyệt.** Sau khi không còn consumer/readers cũ và rollback window đã hết, thử `DROP COLUMN customer_name` trên staging, đánh giá Online DDL/DMS, lập migration riêng và phê duyệt theo quy trình production.
+**Step 7 — Approved contraction.** After zero legacy consumers/readers remain and the rollback window closes, test `DROP COLUMN customer_name` in staging, evaluate Online DDL/DMS, create a separate migration, and follow production approvals.
 
-**Bước 8 – Diễn tập sự cố.** Ở staging, cho một batch backfill fail giữa chừng và thử resume. Rollback v2 về version đã xác minh sau bước expand; giải thích tại sao rollback v1 không còn được phép sau v3 đã tạo rows không có cột cũ.
+**Step 8 — Incident drill.** In staging, abort a backfill batch mid-run and test resuming. Roll back `v2` to a verified version post-expand; explain why rolling back to `v1` is prohibited once `v3` creates rows lacking the legacy column.
 
-### 15.3. Output nộp bài
+### 15.3. Deliverables
 
-1. Sơ đồ luồng **CI → migration gate → application rollout → canary → backfill → contract**.
-2. File SQL migration và thông tin version/checksum hoặc DMS ticket ID.
-3. Bảng compatibility matrix **App v1/v2/v3 × Schema S0/S1/S2**.
-4. Chính sách least privilege của migrator vs runtime app.
-5. Số liệu RDS/ARMS trước và sau từng giai đoạn.
-6. Backfill checkpoint, điều kiện pause và kết quả mismatch/null.
-7. Quy trình rollback app và kế hoạch forward fix/PITR nếu contract gây lỗi.
-8. Quy định thời gian contract và người phê duyệt.
+1. Diagram of **CI → migration gate → application rollout → canary → backfill → contract**.
+2. SQL migration files and version/checksum info or DMS ticket IDs.
+3. Compatibility matrix **App v1/v2/v3 × Schema S0/S1/S2**.
+4. Least-privilege policy comparing migrator vs. runtime app roles.
+5. Before/after RDS/ARMS metrics across each stage.
+6. Backfill checkpoints, pause conditions, and mismatch/null results.
+7. App rollback workflow and forward-fix/PITR plan if contraction fails.
+8. Contract timing policy and designated approvers.
 
-### 15.4. Tiêu chí đạt
+### 15.4. Pass Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Expand tương thích | App v1 vẫn chạy khi cột mới được thêm |
-| Mixed version safe | App v1/v2 đồng thời hoạt động mà không ghi dữ liệu mâu thuẫn trong giai đoạn đọc cũ |
-| Backfill an toàn | Chạy batch, có checkpoint, không ghi đè dữ liệu mới |
-| Chuyển đọc hợp lý | Không còn old writer, dữ liệu đã đối chiếu |
-| Contract đúng thời điểm | Không còn old consumer hoặc rollback target không tương thích |
-| DDL risk | Đã phân tích metadata lock, thuật toán online và DMS khi cần |
-| Restore plan | Có backup/PITR kiểm tra và giải thích tác động lên giao dịch mới |
-| GitOps/CI governance | Có một migration runner, secrets, approval và audit |
-| Quan sát | Metrics và lỗi ứng dụng/DB được đối chiếu |
-| Bảo mật/chi phí | Role quyền tối thiểu, đo backup/DB overhead |
+| Compatible expand | App v1 keeps working after new column added |
+| Safe mixed version | App v1/v2 coexist without inconsistent writes while reading legacy |
+| Safe backfill | Batched, checkpointed, never overwrites newer data |
+| Sound read switch | Zero old writers remain, data reconciled |
+| Timed contraction | Zero old consumers or incompatible rollback targets |
+| DDL risk | Analyzed metadata locks, online algorithms, and DMS where needed |
+| Restore plan | Tested backup/PITR and explained impact on recent transactions |
+| GitOps/CI governance | Single migration runner, secrets, approvals, auditing |
+| Observability | App/DB metrics and errors correlated |
+| Security/cost | Least-privilege roles, backup/DB overhead measured |
 
-### 15.5. Câu hỏi tự kiểm tra
+### 15.5. Self-Check Questions
 
-1. Tại sao một app v1 vẫn còn nhận request là lý do phải **expand trước contract**?
-2. Vì sao v2 không nên đọc cột mới làm nguồn chính trong lúc v1 vẫn chỉ ghi cột cũ?
-3. Nếu v1 được rollback sau khi v3 đã ghi các row chỉ có `recipient_name`, có nguy cơ gì?
-4. Tại sao không chạy DDL từ mỗi pod khi Spring Boot startup?
-5. `flyway_schema_history` cho biết điều gì, và vì sao không tùy tiện sửa script đã applied?
-6. Vì sao MySQL DDL không tự hoàn tác khi một migration gồm nhiều câu bị lỗi ở giữa?
-7. `LOCK=NONE` có bảo đảm không bao giờ chờ metadata lock không?
-8. DMS lock-free schema change cần những điều kiện nào về key, binlog, quyền và disk?
-9. Nếu Argo CD PreSync Job chạy lại khi sync, điều gì giúp migration đã applied không chạy lặp?
-10. Vì sao Argo CD revert Git commit không thể khôi phục một cột DB đã drop?
-11. Tại sao PITR về 13:59 có thể làm mất những đơn đặt hàng mới sau 14:00?
-12. Nếu backfill dài làm replica lag tăng, nên áp điều kiện pause và resume thế nào?
-13. Vì sao role runtime không nên giữ quyền `ALTER/DROP`?
-14. Khi migration do DMS thực hiện, làm thế nào tránh Flyway và DMS cùng thay đổi schema lặp lại?
-15. Cần theo dõi chỉ số nào ở ARMS/CloudMonitor/RDS để quyết định tiếp tục canary hay dừng?
-16. Thay đổi enum hoặc giá trị dữ liệu mà không đổi schema có thể phá app cũ theo cách nào?
+1. Why does an active `v1` serving requests mandate **expanding before contracting**?
+2. Why shouldn't `v2` treat the new column as its primary read source while `v1` still writes only the old column?
+3. What risk arises if `v1` is rolled back after `v3` inserts rows containing only `recipient_name`?
+4. Why avoid running DDL from every Pod during Spring Boot startup?
+5. What does `flyway_schema_history` track, and why shouldn't applied scripts be casually edited?
+6. Why doesn't MySQL DDL auto-revert when a multi-statement migration fails halfway through?
+7. Does `LOCK=NONE` guarantee never waiting on metadata locks?
+8. Which prerequisites does DMS lock-free schema change impose on keys, binlogs, permissions, and disk?
+9. If an Argo CD PreSync Job re-runs on a later sync, what stops applied migrations from repeating?
+10. Why can't reverting a Git commit in Argo CD restore a dropped DB column?
+11. Why might PITR to 13:59 lose orders placed after 14:00?
+12. If a long backfill raises replica lag, how should pause and resume conditions be applied?
+13. Why shouldn't the runtime role hold `ALTER/DROP` privileges?
+14. When DMS executes migrations, how do you avoid Flyway and DMS duplicating schema edits?
+15. Which ARMS/CloudMonitor/RDS metrics guide deciding whether to continue or halt a canary?
+16. How can changing enums or data values without changing schemas break older app versions?
 
-## 16. Các sai lầm thường gặp
+## 16. Common Mistakes
 
-**Sai 1 – Rename/drop cột trong cùng release với code mới.** Rolling update còn bản cũ; áp dụng expand/migrate/contract qua nhiều giai đoạn.
+**Mistake 1 — Renaming/dropping columns in the same release as new code.** Rolling updates still run old instances; apply expand/migrate/contract across multiple stages.
 
-**Sai 2 – App mới đọc cột mới ngay khi v1 vẫn ghi cột cũ.** Nếu có writer chưa dual-write, dữ liệu bị stale; giữ đường đọc phù hợp đến khi drain old writers và backfill.
+**Mistake 2 — New app reading the new column while v1 still writes only the old column.** Un-dual-written updates go stale; keep reading old until legacy writers drain and backfill completes.
 
-**Sai 3 – Cho Hibernate `ddl-auto=update` và Flyway cùng tự sửa DB.** Tạo hai nguồn schema mutations; tách migrator và đặt ORM ở `validate`/chính sách rõ.
+**Mistake 3 — Letting Hibernate `ddl-auto=update` and Flyway both mutate the DB.** Creates two competing schema mutation sources; isolate a single migrator and set ORM to `validate`/explicit policy.
 
-**Sai 4 – Chạy một UPDATE toàn bảng cho data migration.** Có thể gây lock, binlog, replica lag và timeout; chia batch, checkpoint và có giới hạn tải.
+**Mistake 4 — Running a full-table UPDATE for data migration.** Causes locks, binlog bloat, replica lag, and timeouts; batch, checkpoint, and throttle load.
 
-**Sai 5 – Tin “online DDL” nghĩa không có lock hay ảnh hưởng.** Native MySQL DDL và DMS lock-free có yêu cầu riêng; metadata lock và chi phí I/O vẫn cần kiểm tra.
+**Mistake 5 — Believing "online DDL" means zero locks or zero impact.** Native MySQL DDL and DMS lock-free have prerequisites; still monitor metadata locks and I/O overhead.
 
-**Sai 6 – Khi lỗi chỉ cần revert Git commit.** GitOps chỉ quay lại manifest và image, không hoàn tác SQL/rows đã thay; phải có compatibility matrix và runbook dữ liệu riêng.
+**Mistake 6 — Assuming reverting a Git commit fixes everything on failure.** GitOps reverts manifests and images, not SQL/mutated rows; maintain compatibility matrices and data runbooks.
 
-**Sai 7 – Backup tồn tại thì khỏi thử restore.** PITR/retention/permissions có giới hạn; test restore vào môi trường cô lập với dữ liệu giả trước khi cần dùng thật.
+**Mistake 7 — Assuming having backups removes the need to test restores.** PITR/retention/permissions have limits; test restores into isolated sandboxes with dummy data beforehand.
 
-**Sai 8 – Dùng root DB trong application vì runner cần DDL.** Tách DDL migrator identity khỏi runtime DML identity.
+**Mistake 8 — Using root DB credentials in the app because the runner needs DDL.** Separate DDL migrator identities from runtime DML identities.
 
-**Sai 9 – Sửa một Flyway migration cũ rồi ép repair.** Có thể che drift; tạo migration mới và kiểm tra schema/history.
+**Mistake 9 — Editing an old Flyway migration and forcing repair.** Hides drift; add a new migration and inspect schema/history.
 
-**Sai 10 – Bỏ qua consumer ngoài HTTP API.** Batch, async worker, ETL/DTS, report, BI và serverless functions có thể vẫn dùng schema cũ sau khi pod API v1 đã dừng.
+**Mistake 10 — Ignoring consumers outside HTTP APIs.** Batch jobs, async workers, ETL/DTS, reports, BI, and serverless functions may still read old schemas after `v1` API Pods stop.
 
-**Sai 11 – Thiết kế contract mà không xét ràng buộc cũ.** App v3 chỉ ghi cột mới không thể INSERT nếu cột cũ vẫn `NOT NULL`; cần bước relax constraint trước.
+**Mistake 11 — Planning contraction without checking old constraints.** `App v3` writing only the new column fails INSERTs if the old column remains `NOT NULL`; add a constraint-relaxing step first.
 
-**Sai 12 – Cho rằng DMS tự cập nhật Flyway history.** Hai hệ thống có trạng thái riêng; chọn nguồn thực thi và thực hiện release reconciliation rõ ràng.
+**Mistake 12 — Assuming DMS updates Flyway history automatically.** Both systems maintain separate states; choose one execution source and perform explicit release reconciliation.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-Các tài liệu sau cần được kiểm tra theo phiên bản engine, region, framework và dịch vụ đang sử dụng:
+Verify the following references against your exact engine versions, regions, frameworks, and services:
 
-1. [Spring Boot – Database Initialization (Flyway/Liquibase)](https://docs.spring.io/spring-boot/how-to/data-initialization.html): migration startup và cấu hình ứng dụng.
-2. [Alibaba Cloud RDS for MySQL – Online DDL](https://www.alibabacloud.com/help/en/rds/support/how-do-i-perform-ddl-operations-online-on-apsaradb-rds-for-mysql): khả năng `ALGORITHM/LOCK`, metadata locks và ví dụ.
-3. [RDS MySQL – Does RDS support Online DDL?](https://www.alibabacloud.com/help/en/rds/support/does-apsaradb-rds-for-mysql-support-online-ddl-operations-how-do-i-perform-online-ddl-operations-on-an-apsaradb-rds-for-mysql-instance): phiên bản MySQL hỗ trợ.
-4. [Data Management – Enable lock-free schema change](https://www.alibabacloud.com/help/en/dms/enable-the-lock-free-schema-change-feature): điều kiện và phương án ưu tiên native/DMS.
-5. [Data Management – Perform lock-free DDL operations](https://www.alibabacloud.com/help/en/dms/perform-lock-free-ddl-operations): primary key, binlog, disk capacity, ticket và phê duyệt.
-6. [Data Management – Lock-free DML](https://www.alibabacloud.com/help/en/dms/perform-lock-free-dml-operations): backfill/update/delete theo batch trong DMS.
-7. [Data Management – Change management quick start](https://www.alibabacloud.com/help/en/dms/getting-started/overview-5): ticket, quyền và quy trình kiểm soát SQL.
+1. [Spring Boot – Database Initialization (Flyway/Liquibase)](https://docs.spring.io/spring-boot/how-to/data-initialization.html): migration startup and application configuration.
+2. [Alibaba Cloud RDS for MySQL – Online DDL](https://www.alibabacloud.com/help/en/rds/support/how-do-i-perform-ddl-operations-online-on-apsaradb-rds-for-mysql): `ALGORITHM/LOCK` options, metadata locks, and examples.
+3. [RDS MySQL – Does RDS support Online DDL?](https://www.alibabacloud.com/help/en/rds/support/does-apsaradb-rds-for-mysql-support-online-ddl-operations-how-do-i-perform-online-ddl-operations-on-an-apsaradb-rds-for-mysql-instance): supported MySQL versions.
+4. [Data Management – Enable lock-free schema change](https://www.alibabacloud.com/help/en/dms/enable-the-lock-free-schema-change-feature): prerequisites and native vs. DMS preferences.
+5. [Data Management – Perform lock-free DDL operations](https://www.alibabacloud.com/help/en/dms/perform-lock-free-ddl-operations): primary keys, binlogs, disk capacity, tickets, and approvals.
+6. [Data Management – Lock-free DML](https://www.alibabacloud.com/help/en/dms/perform-lock-free-dml-operations): batched backfills/updates/deletes in DMS.
+7. [Data Management – Change management quick start](https://www.alibabacloud.com/help/en/dms/getting-started/overview-5): tickets, permissions, and SQL governance workflows.
 8. [RDS MySQL – Backup guide](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/backup-guide): data/log backups.
-9. [RDS MySQL – Configure PITR policy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/any-point-in-time-recovery-protection): recovery window và retention.
-10. [RDS MySQL – Full backup](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/full-backup): backup trước high-risk DDL.
-11. [RDS MySQL – Restoration FAQ](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/faq-about-data-restoration): lựa chọn restore.
-12. [ACK One – GitOps overview](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/gitops-overview): Argo CD reconciliation và multi-cluster.
-13. [ACK One – GitOps best practices](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/best-practice-overview): phối hợp CI/CD, canary và rollout.
-14. [Argo CD – Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/): PreSync hooks, thứ tự và lifecycle.
-15. [ACK One – Build multi-cluster CD pipeline](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/fast-multi-cluster-cd-with-ack-one-gitops): GitOps deployment theo môi trường.
+9. [RDS MySQL – Configure PITR policy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/any-point-in-time-recovery-protection): recovery windows and retention.
+10. [RDS MySQL – Full backup](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/full-backup): backing up before high-risk DDL.
+11. [RDS MySQL – Restoration FAQ](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/faq-about-data-restoration): restore options.
+12. [ACK One – GitOps overview](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/gitops-overview): Argo CD reconciliation and multi-cluster management.
+13. [ACK One – GitOps best practices](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/best-practice-overview): coordinating CI/CD, canaries, and rollouts.
+14. [Argo CD – Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/): PreSync hooks, ordering, and lifecycles.
+15. [ACK One – Build multi-cluster CD pipeline](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/fast-multi-cluster-cd-with-ack-one-gitops): per-environment GitOps deployments.
 
-**Kết quả quan trọng của bài:** migration thành công chỉ khi **đúng thứ tự, đúng quyền, đúng schema, đúng dữ liệu và tương thích với các phiên bản ứng dụng đang hoặc có thể quay lại chạy**. Đối với Alibaba Cloud, cần kết hợp versioned migrations, DMS khi có DDL lớn, backup/PITR của RDS, pipeline/GitOps gates và ARMS/CloudMonitor để mỗi lần phát hành có thể đo lường, kiểm chứng và xử lý sự cố an toàn.
-
+**Key takeaway:** migrations succeed only when executed with **the right order, right permissions, right schema, right data, and compatibility across all active or rollback-eligible application versions**. On Alibaba Cloud, combine versioned migrations, DMS for large DDL, RDS backups/PITR, pipeline/GitOps gates, and ARMS/CloudMonitor so every release is measurable, verifiable, and safe during incidents.

@@ -1,92 +1,92 @@
-# Đánh giá kiến trúc cuối khóa theo bảo mật, độ tin cậy và chi phí
+# Final Capstone Architecture Review Across Security, Reliability, and Cost
 
-## 1. Mục đích và bối cảnh bài capstone
+## 1. Purpose and Context of the Capstone
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học tìm hiểu cách xây dựng và vận hành ứng dụng trên **Alibaba Cloud**, từ tài khoản và phân quyền RAM, VPC, ECS, OSS và cơ sở dữ liệu tới container, serverless, tích hợp sự kiện, giám sát và kiểm soát chi phí. Bài thuộc chương **Dự án thực hành tổng hợp**: **“Đánh giá kiến trúc cuối khóa theo bảo mật, độ tin cậy và chi phí”**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners study how to build and operate applications on **Alibaba Cloud**, covering accounts and RAM permissions, VPC, ECS, OSS, databases, containers, serverless, event integration, monitoring, and cost control. This lesson belongs to the **Capstone Projects** chapter: **"Final Capstone Architecture Review Across Security, Reliability, and Cost"**.
 
-Đây là bài **architecture review** chứ không phải bài “triển khai càng nhiều dịch vụ càng tốt”. Nhóm học viên đóng vai một **Architecture Review Board (ARB)** được giao xem xét hệ thống Java/Spring Boot dự kiến đưa vào production. Nhóm cần xác định kiến trúc đã đủ an toàn và đáng tin cậy với mức chi phí được chấp thuận hay chưa; nếu chưa, phải tạo **danh sách phát hiện (findings), mức rủi ro, biện pháp khắc phục, bằng chứng kiểm thử và kế hoạch triển khai**.
+This is an **architecture review**, not an exercise in "deploying as many services as possible." The learner team acts as an **Architecture Review Board (ARB)** tasked with evaluating a Java/Spring Boot system slated for production. The team must decide whether the architecture is secure and reliable enough at an approved cost; if not, they must produce **findings, risk levels, remediation actions, test evidence, and a rollout roadmap**.
 
-Ba trụ cột không thể được chấm độc lập một cách máy móc:
+The three pillars cannot be scored mechanically in isolation:
 
-- Tắt mọi dịch vụ dự phòng có thể làm hóa đơn thấp nhưng không còn đáp ứng **RTO/SLO**.
-- Bật nhiều bản sao, DR cross-region và logging chi tiết vô hạn có thể cải thiện một số khả năng nhưng gây **chi phí, vận hành và bề mặt tấn công** không cần thiết.
-- Thêm mã hóa, WAF, kiểm soát quyền không bù được một hệ thống **không có backup khôi phục được**; tăng replica cũng không giải quyết việc **xóa nhầm dữ liệu**.
-- Một hệ thống rẻ nhưng không có khả năng xác định **ai đã thay IAM, ai chịu trách nhiệm phí** không được xem là thiết kế tối ưu.
+- Turning off all redundancy can shrink bills yet fail **RTO/SLO** targets.
+- Enabling excessive replicas, cross-region DR, and unbounded verbose logging can improve some metrics while adding needless **cost, operational complexity, and attack surface**.
+- Adding encryption, WAF, and access controls cannot compensate for **unrecoverable backups**, and extra replicas cannot undo **accidental data deletion**.
+- A cheap system unable to show **who changed IAM or who owns the bill** is not an optimal design.
 
-**Năng lực sau bài học:**
+**Capabilities gained from this lesson:**
 
-1. Thu thập yêu cầu nghiệp vụ và **SLO, RTO, RPO, data classification, budget** trước khi chấm kiến trúc.
-2. Vẽ mô hình **account, mạng, luồng dữ liệu, trust boundary, dependency và failure domain** của hệ thống Alibaba Cloud.
-3. Rà soát **IAM/RAM, network, encryption, secret, log/audit, patching, backup** theo bằng chứng.
-4. Đo **availability, latency, recovery, blast radius, alerting** và kiểm chứng giả định HA/DR.
-5. Dự toán **TCO theo billing item và kịch bản tải**, phân tích tag/ownership, rightsizing, chi phí resilience và lựa chọn cam kết.
-6. Phân loại phát hiện thành **Critical/High/Medium/Low**, chấm điểm có điều kiện chặn, không che lấp rủi ro P0 bằng điểm trung bình.
-7. Đề xuất **trade-off** minh bạch và bản kế hoạch khắc phục 30/60/90 ngày có owner, evidence, chi phí và điều kiện nghiệm thu.
+1. Gather business requirements alongside **SLOs, RTO, RPO, data classification, and budgets** before scoring an architecture.
+2. Model **accounts, networks, data flows, trust boundaries, dependencies, and failure domains** on Alibaba Cloud.
+3. Audit **IAM/RAM, networking, encryption, secrets, logs/audits, patching, and backups** using concrete evidence.
+4. Measure **availability, latency, recovery, blast radius, and alerting**, and verify HA/DR assumptions.
+5. Forecast **TCO by billing item and load scenario**, analyze tags/ownership, rightsizing, resilience costs, and commitment options.
+6. Classify findings as **Critical/High/Medium/Low** with blocking gates—never masking P0 risks behind an average score.
+7. Propose transparent **trade-offs** and a 30/60/90-day remediation plan with owners, evidence, costs, and acceptance criteria.
 
-**Giới hạn:** mọi account ID, instance ID, cấu hình, thời gian và đơn giá trong bài đều là giả định học tập. Những bài kiểm thử có thể thay đổi tài nguyên hoặc dữ liệu **chỉ thực hiện trên sandbox được phê duyệt**. Nếu không có tài khoản lab, nhóm được làm assessment từ mô hình, hóa đơn tổng hợp đã ẩn danh và kết quả kiểm thử giả lập; phải ghi rõ **NOT_VERIFIED**, không tự nhận đã chạy thật.
+**Limitations:** all account IDs, instance IDs, configs, timelines, and unit prices here are educational assumptions. Any tests altering resources or data must run **only in an approved sandbox**. Without a lab account, teams may conduct the assessment using models, anonymized billing summaries, and simulated test outputs—explicitly marked **`NOT_VERIFIED`**, never claimed as live cloud execution.
 
-## 2. Đầu bài nghiệp vụ: Java Shop trên Alibaba Cloud
+## 2. Business Scenario: Java Shop on Alibaba Cloud
 
-### 2.1. Phạm vi kiến trúc giả định
+### 2.1. Hypothetical Architecture Scope
 
-Doanh nghiệp giả định **Java Shop** kinh doanh trực tuyến tại Đông Nam Á, có **web/API Spring Boot**, danh mục, giỏ hàng, đơn hàng, hóa đơn PDF và tác vụ gửi thông báo. Hệ thống chuẩn bị chuyển từ lab lên production. Nhóm có thể chọn biến thể **ECS + ALB + RDS** làm kiến trúc gốc; nếu chọn **ACK**, vẫn phải kiểm chứng thêm Pod/PV/Ingress/cluster autoscaling và quyền container.
+The hypothetical company **Java Shop** runs an e-commerce platform in Southeast Asia with a **Spring Boot web/API**, catalog, cart, orders, PDF invoices, and notifications. The system is preparing to move from lab to production. Teams can review the **ECS + ALB + RDS** baseline architecture; if selecting **ACK**, also verify Pods, PVs, Ingress, cluster autoscaling, and container permissions.
 
-**Các thành phần tham chiếu:**
+**Reference components:**
 
-| Thành phần | Dịch vụ Alibaba Cloud có thể dùng | Trách nhiệm |
+| Component | Candidate Alibaba Cloud Services | Responsibility |
 | --- | --- | --- |
-| Account, phân quyền, tổ chức | Resource Directory (nếu đủ điều kiện), RAM, STS/CloudSSO | Cô lập môi trường, quyền và audit actor |
-| Mạng | VPC, vSwitch theo zone, Security Group | Không gian IP, trust boundary, ACL cơ bản |
-| Lối vào | ALB, HTTPS, WAF khi threat model yêu cầu | Cân bằng tải, TLS, lọc request |
-| Compute | ECS + Auto Scaling hoặc ACK | Chạy API/worker, replica, health/readiness |
-| Dữ liệu giao dịch | ApsaraDB RDS MySQL, edition/HA phù hợp | Đơn hàng và transaction |
-| Object | OSS, có thể CDN cho static public assets | Ảnh sản phẩm, hóa đơn PDF với quyền khác nhau |
-| Cache | ApsaraDB for Redis tùy nhu cầu | Tăng tốc read có kiểm soát TTL/staleness |
-| Event async | Message Queue hoặc EventBridge theo trường hợp | Email, analytics, retry/DLQ |
-| Audit/quan sát | ActionTrail, SLS, CloudMonitor, ARMS | Thay đổi tài nguyên, request, lỗi, latency |
-| Khôi phục | RDS native backup/PITR, Cloud Backup theo loại nguồn | Recovery point và diễn tập restore |
-| Chi phí | Expenses and Costs, Budgets, Cost Analysis, Tags | Phân bổ và cảnh báo biến động |
+| Account, permissions, org | Resource Directory (if eligible), RAM, STS/CloudSSO | Environment isolation, permissions, audit actors |
+| Networking | VPC, per-zone vSwitches, Security Groups | IP space, trust boundaries, basic ACLs |
+| Entrypoint | ALB, HTTPS, WAF when threat model requires | Load balancing, TLS, request filtering |
+| Compute | ECS + Auto Scaling or ACK | Running API/workers, replicas, health/readiness |
+| Transactional data | ApsaraDB RDS MySQL, suitable edition/HA | Orders and transactions |
+| Objects | OSS, optionally CDN for public static assets | Product images and PDF invoices with distinct access rules |
+| Cache | ApsaraDB for Redis if needed | Read acceleration with controlled TTL/staleness |
+| Async events | Message Queue or EventBridge as applicable | Email, analytics, retries/DLQ |
+| Audit / observability | ActionTrail, SLS, CloudMonitor, ARMS | Resource changes, requests, errors, latency |
+| Recovery | Native RDS backup/PITR, Cloud Backup per source | Recovery points and restore drills |
+| Cost | Expenses and Costs, Budgets, Cost Analysis, Tags | Allocation and variance alerts |
 
-**Không phải mọi dòng trong bảng đều bắt buộc mua**. Bài đánh giá cần giải thích tại sao một dịch vụ là **required, optional hoặc deferred** theo business requirements. Ví dụ WAF có thể là biện pháp phù hợp cho public API, nhưng không được tuyên bố “bật WAF là hết lỗ hổng ứng dụng”.
+**Not every row must be purchased.** The review should explain why each service is **required, optional, or deferred** based on business requirements. For instance, WAF may fit a public API, yet you must never claim "enabling WAF eliminates application vulnerabilities."
 
-### 2.2. Yêu cầu nghiệp vụ và kỹ thuật
+### 2.2. Business and Technical Requirements
 
-| ID | Yêu cầu giả định | Tiêu chí xác minh |
+| ID | Hypothetical Requirement | Verification Criterion |
 | --- | --- | --- |
-| BR-01 | API đặt hàng không ghi trùng đơn/thanh toán | Idempotency key, transaction log, integration test |
-| BR-02 | Khách chỉ xem hóa đơn của mình | Tenant isolation tests, RAM/OSS policy, signed URL |
-| BR-03 | Tối thiểu 99,9% availability cho luồng xem đơn trong mỗi tháng 30 ngày | Business SLI được giám sát, có định nghĩa mẫu số |
-| BR-04 | p95 latency đọc đơn dưới 500 ms tại tải thiết kế | Load-test report, trace, APM |
-| BR-05 | RTO luồng đặt hàng 60 phút; RPO đơn hàng 15 phút | Restore/failover drill thực tế |
-| BR-06 | RPO file hóa đơn 4 giờ; RTO truy xuất hóa đơn 4 giờ | Backup/restore hoặc version/replication phù hợp |
-| BR-07 | Không lưu secret hoặc thông tin thanh toán thô trong Git/log | Secret scanning, IAM, data retention review |
-| BR-08 | Có owner, lịch kiểm soát và cảnh báo chi phí | Budget configuration, cost allocation và runbook |
-| BR-09 | Chịu được lỗi một ECS hoặc một zone theo scope được duyệt | Failure-domain diagram và test |
-| BR-10 | Chưa bắt buộc chịu mất toàn bộ region | Residual risk/DR gap được chủ hệ thống chấp thuận |
+| BR-01 | Order API never records duplicate orders/payments | Idempotency keys, transaction logs, integration tests |
+| BR-02 | Customers view only their own invoices | Tenant isolation tests, RAM/OSS policies, signed URLs |
+| BR-03 | Minimum 99.9% availability for order lookup per 30-day month | Monitored business SLI with defined denominator |
+| BR-04 | Order read p95 latency under 500 ms at design load | Load-test report, traces, APM |
+| BR-05 | Order flow RTO 60 minutes; order RPO 15 minutes | Live restore/failover drill |
+| BR-06 | Invoice file RPO 4 hours; invoice retrieval RTO 4 hours | Appropriate backup/restore or versioning/replication |
+| BR-07 | Zero secrets or raw payment details in Git or logs | Secret scanning, IAM, data retention review |
+| BR-08 | Designated owner, review cadence, and cost alerts | Budget config, cost allocation, and runbooks |
+| BR-09 | Survives loss of one ECS or one zone per approved scope | Failure-domain diagram and test |
+| BR-10 | Full region loss tolerance not yet required | Residual risk/DR gap accepted by system owner |
 
-**Đây là mục tiêu do nhóm bài tập giả định**, không phải SLA mặc định của Alibaba Cloud. Không suy từ khả năng “Multi-Zone” của một sản phẩm rằng ứng dụng end-to-end đạt availability/RTO yêu cầu. SLO phải tính **toàn bộ luồng nghiệp vụ** và các phụ thuộc thực.
+**These are hypothetical exercise targets**, not default Alibaba Cloud SLAs. Never assume "Multi-Zone" on one product makes the end-to-end application meet availability or RTO targets. SLOs must cover the **entire business flow** and real dependencies.
 
-### 2.3. Stakeholder và quyền chấp thuận rủi ro
+### 2.3. Stakeholders and Risk Acceptance Authority
 
-| Vai trò | Quyết định chính | Tài liệu cần xem |
+| Role | Key Decisions | Artifacts to Inspect |
 | --- | --- | --- |
-| Product/Business Owner | RTO/RPO, SLO, tính năng P0 và ngân sách | Business requirements, risk acceptance |
-| Security Reviewer | IAM, network, data, vulnerability, audit | Threat model, policy, tests |
-| SRE/Platform | HA, autoscale, resilience, backup/restore và alert | Topology, runbooks, drill report |
-| DBA/Data Owner | Transaction consistency và dữ liệu khôi phục | Backup plan, PITR, restore validation |
-| FinOps/Finance | Cost baseline, budget, discount/commitment, forecast | Bill details, estimate, TCO |
-| Architecture Lead | Trade-off, roadmap, phê duyệt release | ADRs, scorecard, blockers |
+| Product/Business Owner | RTO/RPO, SLOs, P0 features, budget | Business requirements, risk acceptance |
+| Security Reviewer | IAM, network, data, vulnerabilities, audits | Threat model, policies, tests |
+| SRE/Platform | HA, autoscaling, resilience, backup/restore, alerts | Topology, runbooks, drill reports |
+| DBA/Data Owner | Transaction consistency and recoverable data | Backup plan, PITR, restore validation |
+| FinOps/Finance | Cost baseline, budget, discounts/commitments, forecasts | Bill details, estimates, TCO |
+| Architecture Lead | Trade-offs, roadmap, release approval | ADRs, scorecard, blockers |
 
-**Không để chính nhóm tạo tài nguyên tự chấm PASS mọi mục mà không có review.** Nếu nguồn lực ít, ít nhất cần peer-review độc lập và hồ sơ ngoại lệ có người chịu trách nhiệm.
+**Never let the team that built the resources mark every item PASS without independent review.** Even in small teams, require independent peer review and signed exception records for accepted risks.
 
-## 3. Vẽ architecture và ranh giới trước khi chấm điểm
+## 3. Diagramming Architecture and Boundaries Before Scoring
 
-### 3.1. Sơ đồ kiến trúc tham chiếu
+### 3.1. Reference Architecture Diagram
 
 ~~~mermaid
 flowchart TB
-  U["Khách hàng Internet"]
-  EDGE["WAF (nếu dùng) + ALB HTTPS"]
+  U["Internet Customers"]
+  EDGE["WAF (if used) + HTTPS ALB"]
   subgraph ACC["Workload account / region A"]
     subgraph VPC["VPC private network"]
       subgraph AZ1["Zone A"]
@@ -95,11 +95,11 @@ flowchart TB
       subgraph AZ2["Zone B"]
         WEB2["ECS Spring Boot API 2"]
       end
-      RDS[("RDS MySQL HA<br/>kiểm tra edition và zone placement")]
+      RDS[("RDS MySQL HA<br/>verify edition and zone placement")]
       WORKER["Async worker / consumer"]
-      CACHE[("Redis tùy chọn")]
+      CACHE[("Optional Redis")]
     end
-    OSS[("OSS Private invoices<br/>+ public static prefix/bucket riêng")]
+    OSS[("Private OSS invoices<br/>+ separate public static prefix/bucket")]
     MQ["Queue/EventBridge"]
   end
   subgraph GOV["Governance / shared services"]
@@ -128,80 +128,80 @@ flowchart TB
   ACC -.-> COST
 ~~~
 
-**Giải thích:** đây là **logical architecture**. Nó không chứng minh ALB, RDS, Redis, OSS hoặc queue đã thực sự chạy HA. Reviewer phải mở **cấu hình deployment/edition, zone, SLA và kết quả test** để kiểm chứng. Ví dụ RDS cần kiểm tra edition hỗ trợ HA/primary-standby và cụ thể vùng đặt primary/standby; không mặc định mọi RDS một endpoint đều là multi-zone.
+**Explanation:** this is a **logical architecture**. It does not prove ALB, RDS, Redis, OSS, or queues actually run in HA mode. Reviewers must inspect **actual deployment/edition configs, zones, SLAs, and test outputs**—for example, checking that RDS runs an HA/primary-standby edition with primary and standby in distinct zones rather than assuming every single-endpoint RDS is multi-zone.
 
-### 3.2. Ba loại sơ đồ phải có trong bài nộp
+### 3.2. Three Diagrams Required in Every Submission
 
-1. **Deployment diagram:** account, region, availability zone, VPC/vSwitch, ECS/ACK/RDS/OSS, ALB, đường ingress/egress.
-2. **Data flow / trust boundary:** TLS ở đâu, dữ liệu PII/đơn hàng/hóa đơn đi qua đâu, principal nào đọc/ghi, nơi giải mã, đường audit.
-3. **Dependency/failure-domain diagram:** thành phần nào là single point of failure, quãng đường mất một node/zone/region, backup source và phương án restore.
+1. **Deployment diagram:** accounts, regions, availability zones, VPC/vSwitches, ECS/ACK/RDS/OSS, ALB, and ingress/egress paths.
+2. **Data flow / trust boundary:** where TLS terminates, how PII/orders/invoices flow, which principals read/write, where decryption occurs, and audit trails.
+3. **Dependency / failure-domain diagram:** single points of failure, blast radius of losing a node/zone/region, backup sources, and restore paths.
 
-Một sơ đồ chỉ có logo dịch vụ và các mũi tên “thành công” **chưa đủ**. Phải thể hiện **direction of access, private/public boundary, các phụ thuộc bắt buộc và quyền**.
+A diagram consisting only of service icons and "happy path" arrows **is insufficient**. It must depict **access direction, public/private boundaries, critical dependencies, and permissions**.
 
-### 3.3. Inventory và scope
+### 3.3. Inventory and Scope
 
-| Trường | Ví dụ | Tác dụng |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| Account ID / resource group | `ACCOUNT_ID_REDACTED` / `shop-prod` | Tránh chấm nhầm account |
-| Region, AZ | `ap-southeast-1`, AZ A/B tương ứng | Đo failure domains |
-| Resource ID, type, edition | ECS ID, ALB server group, RDS HA | Kiểm tra cấu hình thật |
-| Owner / service | `team-checkout` | Có người sửa finding |
-| Data classification | Public, Internal, Confidential | Chọn encryption, access, retention |
-| Dependency | RDS, OSS, external payment | Đánh giá impact khi bị lỗi |
-| Billing method và tags | PAYG/Subscription, `cost-center` | Gắn chi phí |
-| Logging / backup status | Job ID, retention, trail, restore date | Bằng chứng recoverability |
+| Account ID / resource group | `ACCOUNT_ID_REDACTED` / `shop-prod` | Avoid reviewing the wrong account |
+| Region, AZs | `ap-southeast-1`, respective AZ A/B | Map failure domains |
+| Resource ID, type, edition | ECS ID, ALB server group, RDS HA | Verify actual configuration |
+| Owner / service | `team-checkout` | Assign remediation owner |
+| Data classification | Public, Internal, Confidential | Drive encryption, access, retention |
+| Dependencies | RDS, OSS, external payment | Assess failure impact |
+| Billing method and tags | PAYG/Subscription, `cost-center` | Attribute costs |
+| Logging / backup status | Job ID, retention, trails, restore dates | Evidence of recoverability |
 
-Không đưa AccessKey, secret, thông tin thẻ, email hoặc danh sách khách hàng thật vào inventory được chia sẻ.
+Never include AccessKeys, secrets, card data, emails, or real customer lists in shared inventories.
 
-## 4. Khung đánh giá: bằng chứng, phát hiện và ngưỡng chặn
+## 4. Assessment Framework: Evidence, Findings, and Blocking Gates
 
-### 4.1. Không chấm theo cảm nhận
+### 4.1. Never Score by Gut Feel
 
-Mỗi yêu cầu cần được ghi theo chuỗi:
+Track every requirement along the chain:
 
 ~~~text
 Requirement -> Architecture Control -> Evidence -> Test Result
             -> Finding/Residual Risk -> Owner -> Due Date -> Re-test
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~yaml
-# Định dạng ghi nhận của nhóm học tập, KHÔNG phải schema Alibaba Cloud.
+# Study-team tracking format, NOT an Alibaba Cloud schema.
 findingId: SEC-004
 requirementId: BR-02
 component: oss-invoices
 control: "Private access + tenant-scoped download"
-expected: "Tenant A không đọc được hóa đơn Tenant B"
-observed: "Policy private; chưa chạy negative tenant test"
+expected: "Tenant A cannot read Tenant B invoices"
+observed: "Private bucket policy; cross-tenant negative test not run yet"
 evidence:
   - "oss-bucket-policy-review-2026-12-01.md"
 status: NOT_VERIFIED
 severity: HIGH
 owner: security-and-backend
 dueDate: "2026-12-05"
-decision: "Chưa chấp thuận public production"
+decision: "Not yet approved for public production"
 ~~~
 
-**Status hợp lệ:** `PASS` (có bằng chứng đạt), `FAIL` (bằng chứng sai), `NOT_VERIFIED` (thiếu/chưa được phép kiểm tra), `NOT_APPLICABLE` (không áp dụng và có lý do), `ACCEPTED_RISK` (rủi ro đã được người có thẩm quyền chấp nhận). Không chuyển `NOT_VERIFIED` thành `PASS` chỉ vì “console nhìn ổn”.
+**Valid statuses:** `PASS` (verified with evidence), `FAIL` (evidence disproves compliance), `NOT_VERIFIED` (missing or unauthorized to test), `NOT_APPLICABLE` (justified exemption), and `ACCEPTED_RISK` (formally signed off by an authorized approver). Never mark `NOT_VERIFIED` as `PASS` just because "the console looks fine."
 
-### 4.2. Đánh mức rủi ro trước khi tính điểm
+### 4.2. Rating Risk Before Tallying Points
 
-| Mức | Ví dụ | Quy tắc xử lý |
+| Severity | Examples | Handling Rule |
 | --- | --- | --- |
-| **Critical / P0** | Root AccessKey lộ, hóa đơn PII public, SQL/transaction sai tạo thanh toán kép | **No-Go production** cho đến khi khắc phục/loại bỏ; không bù bằng điểm cao |
-| **High / P1** | Không có backup phục hồi được cho DB cốt lõi, một ECS duy nhất trái BR-09 | Khắc phục trước release hoặc có quy trình ngoại lệ rất chặt |
-| **Medium / P2** | Thiếu alert p95, tag chưa đầy đủ, quyền thừa giới hạn | Có deadline, owner, compensating control |
-| **Low / P3** | Thiếu sơ đồ cập nhật, mô tả runbook chưa chi tiết | Đưa vào backlog với thời hạn |
+| **Critical / P0** | Exposed root AccessKey, public PII invoices, SQL/tx bug causing double charges | **No-Go for production** until fixed/removed; high scores elsewhere cannot override |
+| **High / P1** | Unrecoverable core DB backups, single ECS violating BR-09 | Fix before release or require strict formal exception |
+| **Medium / P2** | Missing p95 alert, incomplete tags, moderately broad permissions | Assign deadline, owner, and compensating controls |
+| **Low / P3** | Outdated diagram, sparse runbook details | Track in backlog with target date |
 
-Critical/High/Medium/Low là **quy ước nội bộ bài tập**. Không giả định một checklist của Alibaba Cloud tự phân cấp rủi ro nghiệp vụ. Rủi ro cần xét **Impact, Likelihood, Exposure, Detectability**, phạm vi tài sản và quy định dữ liệu.
+Critical/High/Medium/Low are **internal exercise conventions**. Do not expect an Alibaba Cloud checklist to automatically assign business risk severity. Assess risk across **Impact, Likelihood, Exposure, Detectability**, asset scope, and data regulations.
 
-### 4.3. Ma trận định lượng bổ trợ
+### 4.3. Supporting Quantitative Matrix
 
 ~~~text
-Impact I:     1..5   (từ ít ảnh hưởng đến nghiêm trọng)
-Likelihood L: 1..5   (từ khó xảy ra đến thường xuyên)
-RiskScore = I × L   (1..25, chỉ để ưu tiên review)
+Impact I:     1..5   (negligible to severe)
+Likelihood L: 1..5   (rare to frequent)
+RiskScore = I × L   (1..25, for review prioritization only)
 
 1..4   Low
 5..9   Medium
@@ -209,45 +209,45 @@ RiskScore = I × L   (1..25, chỉ để ưu tiên review)
 17..25 Critical
 ~~~
 
-Ngưỡng **minh họa**, không thay thế đánh giá định tính: một lỗi lộ bí mật có khả năng thấp nhưng hậu quả quá lớn vẫn có thể là P0. Sau remediation, ghi **residual risk** và bằng chứng re-test. Không dùng phép nhân đơn giản để hợp thức hóa quyết định phát hành có lỗ hổng nghiêm trọng.
+Thresholds are **illustrative**, not a substitute for qualitative judgment: a secret leak with low likelihood but catastrophic impact can still be P0. Post-remediation, record **residual risk** and re-test evidence. Never use simple multiplication to justify shipping with a severe vulnerability.
 
-## 5. Trụ cột bảo mật: tài khoản, RAM và quyền thực thi
+## 5. Security Pillar: Accounts, RAM, and Execution Privileges
 
-### 5.1. Các câu hỏi bắt buộc
+### 5.1. Mandatory Questions
 
-- **Account boundary:** production, sandbox, audit có cô lập không? Management account có chạy business workload hay đang dùng hằng ngày?
-- **Human identity:** admin có MFA, sử dụng CloudSSO/federation/RAM role phù hợp, không chia sẻ root AccessKey không?
-- **Machine identity:** ECS dùng instance RAM role, ACK dùng workload identity phù hợp, pipeline ngoài cloud dùng STS/OIDC khi hỗ trợ hay đang để AK trong Git?
-- **Least privilege:** developer có khả năng `ram:AttachPolicy`, `oss:DeleteObject`, `ecs:RunInstances` trên tài khoản không thuộc scope không?
-- **Role trust:** ai được assume role? Có trust cross-account quá rộng hoặc không giới hạn principal được ủy quyền không?
-- **Break-glass:** tài khoản/role khẩn cấp có owner, MFA, time-bound và audit không?
+- **Account boundary:** are production, sandbox, and audit isolated? Is the management account free of daily business workloads?
+- **Human identity:** do admins enforce MFA, use CloudSSO/federation/RAM roles properly, and avoid sharing root AccessKeys?
+- **Machine identity:** does ECS use instance RAM roles, ACK use workload identity, and external CI use STS/OIDC where supported instead of AccessKeys in Git?
+- **Least privilege:** can developers run `ram:AttachPolicy`, `oss:DeleteObject`, or `ecs:RunInstances` outside their approved scope?
+- **Role trust:** who can assume each role? Are there overly broad cross-account trusts or missing principal/condition constraints?
+- **Break-glass:** do emergency accounts/roles have owners, MFA, time limits, and auditing?
 
-Theo [RAM best practices](https://www.alibabacloud.com/help/en/ram/product-overview/best-practices-for-identity-and-access-control), nên tránh dùng account owner cho thao tác thường ngày, không hardcode AccessKey, áp dụng least privilege và giám sát usage. **Deny by default**, **explicit Deny ưu tiên hơn Allow**; nhưng một principal có quyền tự gắn policy có thể mở đường leo thang quyền, nên phải review **cả trust và permission escalation paths**.
+Per [RAM best practices](https://www.alibabacloud.com/help/en/ram/product-overview/best-practices-for-identity-and-access-control), avoid daily account-owner usage, never hardcode AccessKeys, enforce least privilege, and monitor usage. RAM enforces **Deny by default** and **explicit Deny overrides Allow**; however, a principal permitted to attach policies can escalate privileges, so audit **both trust policies and privilege-escalation paths**.
 
-### 5.2. Bằng chứng cần thu
+### 5.2. Evidence to Collect
 
-| Kiểm soát | Bằng chứng hợp lệ | Kết luận chưa đủ |
+| Control | Valid Evidence | Insufficient Claim |
 | --- | --- | --- |
-| Root AK không được dùng | RAM security/governance report, owner xác nhận, audit | “Chưa thấy trong Git” |
-| MFA người quản trị | Policy/login assurance đã kiểm tra | “Đã tạo RAM user” |
-| Role trust chặt | JSON trust policy + ai đã assume trong audit | Chỉ có tên role |
-| Least privilege | Permission JSON + positive/negative test, scope resource | Tên nhóm `ReadOnly` |
-| Cross-account isolation | STS caller identity + access assignment + deny test | Các account nằm trong cùng Resource Directory |
-| Secret rotation | Nơi lưu secret, policy/cadence, test rotate không gián đoạn | Secret đã mã hóa một lần |
+| Root AK unused | RAM security/governance report, owner sign-off, audit | "Not seen in Git" |
+| Admin MFA | Verified policy and login assurance | "RAM user created" |
+| Tight role trust | Trust policy JSON + audit of actual role assumptions | Only showing role name |
+| Least privilege | Permission JSON + positive/negative tests, resource scopes | Group named `ReadOnly` |
+| Cross-account isolation | STS caller identity + access assignments + deny tests | Accounts sit in the same Resource Directory |
+| Secret rotation | Secret store, rotation cadence, zero-downtime rotation test | Encrypted once at creation |
 
-**Kiểm tra negative phải an toàn.** Ưu tiên permission analyzer, sandbox hoặc DryRun nếu API **thực sự hỗ trợ**. Không thử xóa production RDS hoặc audit trail để chứng minh quyền bị từ chối.
+**Keep negative tests safe.** Prefer policy analyzers, sandboxes, or DryRun where **actually supported** by the API. Never attempt deleting production RDS or audit trails just to prove access is denied.
 
-### 5.3. Ví dụ một finding về quyền rộng
+### 5.3. Example Over-Privileged Finding
 
 ~~~yaml
 findingId: SEC-001
-observation: "Deployer role gắn AdministratorAccess"
-impact: "Kẻ có session này có thể thay tài nguyên, RAM và dữ liệu"
+observation: "Deployer role has AdministratorAccess attached"
+impact: "Anyone holding this session can alter all resources, RAM, and data"
 recommendation:
-  - "Tách deploy role theo ECS/ACK/OSS/RDS workflow cần thiết"
-  - "Giới hạn Resource/Condition theo hỗ trợ API"
-  - "Tách IAM admin khỏi app deployer"
-  - "Thử access-denied cho thao tác ngoài scope"
+  - "Split deploy roles to exact ECS/ACK/OSS/RDS workflows needed"
+  - "Restrict Resource/Condition where supported by APIs"
+  - "Separate IAM administration from app deployment"
+  - "Verify access-denied for out-of-scope operations"
 acceptance:
   - "Policy review approved"
   - "Positive deploy test PASS"
@@ -255,281 +255,281 @@ acceptance:
 priority: CRITICAL
 ~~~
 
-Không thay bằng một policy `Action:"*"`, `Resource:"*"` rồi giải thích “chỉ nhân viên tin cậy sử dụng”. Cloud access là ranh giới kỹ thuật, không dựa vào lòng tin.
+Never keep `Action:"*"`, `Resource:"*"` with the excuse "only trusted staff use it." Cloud permissions are technical boundaries, not trust assumptions.
 
-## 6. Trụ cột bảo mật: mạng, public exposure và ứng dụng
+## 6. Security Pillar: Networking, Public Exposure, and Application Layer
 
-### 6.1. Kiểm tra đường truy cập thật
+### 6.1. Verifying Real Access Paths
 
-Một VPC là **ranh giới mạng**, không phải bằng chứng mọi thành phần đều private. Reviewer phải kiểm tra route tables, vSwitch, EIP, NAT, Security Group, ACL, ALB listeners và RDS/Redis endpoints.
+A VPC is a **network boundary**, not proof everything inside is private. Reviewers must inspect route tables, vSwitches, EIPs, NATs, Security Groups, NACLs, ALB listeners, and RDS/Redis endpoints.
 
-| Điểm vào/ra | Cấu hình mong đợi | Evidence / Test |
+| Path | Expected Configuration | Evidence / Test |
 | --- | --- | --- |
-| Internet → ALB | HTTPS/TLS theo policy, chỉ listener hợp lệ | ALB listener, certificate, redirect test |
-| Internet → ECS | Không có SSH/RDP mở `0.0.0.0/0` thường trực; admin đi qua bastion/approved path | SG rules, EIP exposure, port scan trong lab |
-| ECS → RDS | Private endpoint/VPC connectivity, DB user scope, TLS khi cần | Network topology, connection test |
-| ECS → Redis | Private endpoint, auth, network allowlist | Redis configuration, access test |
-| API → OSS hóa đơn | Private bucket, server-side principal, signed URL ngắn hạn nếu dùng | Bucket policy, tenant A/B negative test |
-| Egress → Internet | Chỉ route/host cần thiết, quan sát NAT/egress | Route/NAT policy và network logs |
-| Service-to-service | Timeout, auth, truyền dữ liệu đúng class | Trace, contract, token validation |
+| Internet → ALB | HTTPS/TLS per policy; only approved listeners | ALB listener, cert, redirect test |
+| Internet → ECS | No persistent `0.0.0.0/0` SSH/RDP; admin via bastion/approved channel | SG rules, EIP inventory, lab port scan |
+| ECS → RDS | Private VPC endpoint, scoped DB user, TLS as required | Network topology, connection test |
+| ECS → Redis | Private endpoint, auth, network allowlist | Redis config, access test |
+| API → Invoice OSS | Private bucket, server-side principal, short-lived signed URLs if used | Bucket policy, cross-tenant negative test |
+| Egress → Internet | Restricted to needed routes/hosts; NAT/egress observed | Route/NAT policy and network logs |
+| Service-to-service | Timeouts, auth, data handled per classification | Traces, contracts, token validation |
 
-**Không đánh đồng** CIDR `0.0.0.0/0` với một cấu hình an toàn chỉ vì Security Group có tên `private-sg`. Kiểm tra thực tế instance có EIP, public IP hay expose gián tiếp thông qua ALB/API Gateway.
+**Never mistake `0.0.0.0/0` for safe** just because a Security Group is named `private-sg`. Check whether instances hold EIPs, public IPs, or unintended exposure through ALB/API Gateway.
 
-### 6.2. Threat model rút gọn
+### 6.2. Condensed Threat Model
 
-| Tài sản | Đối thủ/đường tấn công | Kiểm soát ưu tiên | Cách xác minh |
+| Asset | Adversary / Attack Vector | Priority Controls | Verification |
 | --- | --- | --- | --- |
-| Đơn hàng RDS | Credential bị lộ / SQL injection | RAM/DB least privilege, prepared statements, private network | Code review, DB grant check, injection test trong staging |
-| Hóa đơn OSS | IDOR / bucket public | Tenant authz, private bucket, signed URL TTL | Cross-tenant negative test, OSS ACL |
-| API Spring Boot | Request flood / dependency exhaustion | Rate limit/WAF theo nhu cầu, timeout/bulkhead | Load test có điều kiện dừng |
-| Deployer identity | AccessKey trong CI logs | STS/role, secret store, audit | Secret scan, session log |
-| Container image/ECS | OS/package vulnerability | Patch baseline, image scanning, minimal packages | Security Center/ACR scan + patch evidence |
-| Audit logs | Operator xóa hoặc sửa dấu vết | Phân quyền tách biệt, long-term delivery | ActionTrail/SLS/OSS retention + access test |
+| RDS orders | Leaked credentials / SQL injection | RAM/DB least privilege, prepared statements, private network | Code review, DB grant check, staging injection test |
+| OSS invoices | IDOR / public bucket | Tenant authz, private bucket, short signed URL TTLs | Cross-tenant negative test, OSS ACLs |
+| Spring Boot API | Request floods / dependency exhaustion | Rate limits/WAF as needed, timeouts/bulkheads | Bounded load test |
+| Deployer identity | AccessKeys in CI logs | STS/roles, secret store, auditing | Secret scans, session logs |
+| Container image/ECS | OS/package CVEs | Patch baseline, image scanning, minimal packages | Security Center/ACR scan + patch evidence |
+| Audit logs | Operator deletes or tampers with logs | Separated permissions, long-term delivery | ActionTrail/SLS/OSS retention + access test |
 
-Ứng dụng vẫn phải kiểm tra **authorization theo tenant và đối tượng**, dù RAM/bucket policy đã giới hạn resource. WAF **không thay thế input validation**, audit và secure coding.
+Applications must enforce **tenant and object-level authorization** even when RAM/bucket policies scope resources. WAF **never replaces input validation**, auditing, and secure coding.
 
-### 6.3. Xác thực fail-closed cho luồng quan trọng
+### 6.3. Fail-Closed Authorization on Critical Flows
 
-Nếu identity service hoặc nguồn dữ liệu quyền gặp sự cố, không tự chuyển sang `ALLOW_ALL` để giữ HTTP 200. Nếu payment provider timeout, không coi thanh toán thành công; dùng idempotency và reconciliation. Đây là **giao điểm security–reliability**: graceful degradation chỉ được bật ở tính năng phụ như recommendation, không bỏ kiểm tra tiền, tenant hoặc transaction.
+If the identity service or permission store fails, never fail open to `ALLOW_ALL` just to preserve HTTP 200. If the payment provider times out, never treat payment as successful; use idempotency and reconciliation. This is the **security–reliability intersection**: graceful degradation suits secondary features like recommendations, never skipping money, tenant, or transaction checks.
 
-## 7. Trụ cột bảo mật: dữ liệu, mã hóa, secret và vòng đời
+## 7. Security Pillar: Data, Encryption, Secrets, and Lifecycle
 
-### 7.1. Lập bảng dữ liệu theo độ nhạy
+### 7.1. Classifying Data by Sensitivity
 
-| Dữ liệu | Mức minh họa | Nơi lưu | Yêu cầu |
+| Data | Illustrative Class | Storage | Requirements |
 | --- | --- | --- | --- |
-| Catalog public | Public | OSS/CDN hoặc RDS | Cache có version; không chứa secret |
-| Hóa đơn PDF | Confidential | OSS private | Tenant authorization, TLS, encryption, backup, retention |
-| Đơn hàng và địa chỉ | Confidential / PII | RDS | DB user quyền tối thiểu, encryption, backup/PITR, audit |
-| Secret kết nối DB | Secret | Secret manager/KMS theo thiết kế | Không vào Git, log, container image; rotation |
-| Access logs | Internal, có thể chứa PII | SLS | Mask/tokenization, role scope, retention |
-| Tài liệu CI/IaC | Internal | Repo/tài liệu quản trị | Review, no secret, immutable artifacts khi cần |
+| Public catalog | Public | OSS/CDN or RDS | Versioned cache; zero secrets |
+| PDF invoices | Confidential | Private OSS | Tenant authz, TLS, encryption, backups, retention |
+| Orders and addresses | Confidential / PII | RDS | Least-privilege DB user, encryption, backup/PITR, auditing |
+| DB connection secrets | Secret | Secret manager/KMS as designed | Never in Git, logs, or container images; rotation |
+| Access logs | Internal (may contain PII) | SLS | Masking/tokenization, role scope, retention |
+| CI/IaC docs | Internal | Repos/governance docs | Reviews, zero secrets, immutable artifacts where needed |
 
-Data classification do data owner quyết định; nhãn trong bảng không tự thay thế quy định pháp lý và quy tắc lưu giữ của tổ chức.
+Data owners determine official classifications; labels here do not replace legal or organizational retention rules.
 
-### 7.2. Mã hóa đúng lớp
+### 7.2. Layer-Appropriate Encryption
 
-- **In transit:** người dùng → ALB qua HTTPS; service-to-service/DB cần TLS theo threat model và hỗ trợ.
-- **At rest:** OSS SSE-OSS/SSE-KMS, RDS/cloud disk encryption theo edition và yêu cầu. Kiểm tra key policy/rotation/lifecycle; encryption có thể phụ thuộc version và khu vực.
-- **Keys:** KMS key bị disable hoặc xóa có thể khiến dữ liệu backup/ciphertext không phục hồi được; reviewer phải thấy **quyền decrypt của restore role**.
-- **Secrets:** dùng hệ quản lý bí mật và temporary credentials phù hợp; không để `DB_PASSWORD` trong log, manifest public hoặc Terraform state không được bảo vệ.
-- **Access and lifecycle:** object versioning/retention/OSS lifecycle và RDS backup retention cần thống nhất với data owner.
+- **In transit:** user → ALB over HTTPS; service-to-service and DB links use TLS per threat model and product support.
+- **At rest:** OSS SSE-OSS/SSE-KMS and RDS/disk encryption per edition and policy. Inspect key policies, rotation, and lifecycle; availability varies by version and region.
+- **Keys:** disabling or deleting a KMS key can render backups/ciphertext unrecoverable; reviewers must verify **restore roles hold decrypt permissions**.
+- **Secrets:** use a secrets manager and temporary credentials; never leave `DB_PASSWORD` in logs, public manifests, or unprotected Terraform state.
+- **Access and lifecycle:** align OSS versioning/retention/lifecycles and RDS backup retention with data owners.
 
-**Lỗi đánh giá phổ biến:** báo “Encryption: PASS” chỉ vì bật SSE ở OSS nhưng role có `oss:GetObject` quá rộng, signed URL không giới hạn tenant, hoặc KMS key đã bị disable. **Mã hóa không thay thế authorization**.
+**Common review error:** marking "Encryption: PASS" just because OSS SSE is turned on while a role grants overly broad `oss:GetObject`, signed URLs ignore tenant checks, or the KMS key is disabled. **Encryption does not replace authorization.**
 
-## 8. Trụ cột bảo mật: log, detection và compliance
+## 8. Security Pillar: Logging, Detection, and Compliance
 
-### 8.1. ActionTrail, Cloud Config, Security Center khác nhiệm vụ
+### 8.1. Distinct Roles of ActionTrail, Cloud Config, and Security Center
 
-| Dịch vụ / công cụ | Câu hỏi trả lời | Điều không thể mặc định kết luận |
+| Service / Tool | Question Answered | What Cannot Be Assumed by Default |
 | --- | --- | --- |
-| **ActionTrail** | Ai gọi API quản trị nào, lúc nào, trên resource nào? | Không mặc định log tất cả **data events**; mặc định management events tra cứu 90 ngày |
-| **Cloud Config** | Resource configuration có phù hợp rule/compliance pack đã chọn? | Không chứng minh ứng dụng không có business logic vulnerability |
-| **Security Center** | Có dấu hiệu lỗ hổng/vấn đề an toàn host/container theo edition? | Bật agent không có nghĩa mọi CVE đã vá |
-| **SLS** | Ứng dụng/network/security log chứa gì và truy vấn thế nào? | Chưa chắc thu đủ log nếu ingestion/masking/retention sai |
-| **CloudMonitor/ARMS** | Metric/trace/alert về tình trạng và lỗi? | HTTP 200 không tự chứng minh giao dịch đúng |
+| **ActionTrail** | Who called which admin API, when, and on which resource? | Does not log all **data events** by default; default management query window is 90 days |
+| **Cloud Config** | Do resource configs match selected rules/compliance packs? | Does not prove the application lacks business-logic vulnerabilities |
+| **Security Center** | Are there host/container vulnerabilities or alerts per edition? | Running an agent does not mean every CVE is patched |
+| **SLS** | What do app/network/security logs record and how are they queried? | Logs may still be incomplete if ingestion, masking, or retention are misconfigured |
+| **CloudMonitor/ARMS** | What do metrics/traces/alerts say about health and errors? | HTTP 200 does not prove transactions succeeded correctly |
 
-Theo [ActionTrail overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail), management events mặc định được giữ **90 ngày**, còn **data events không thu thập mặc định**; cần trail về OSS/SLS và chọn loại event để giữ dài hơn. Theo [Cloud Config compliance packages](https://www.alibabacloud.com/help/en/cloud-config/latest/compliance-packages-overview), rule đánh giá cấu hình có thể phát hiện SG mở rộng, encryption không bật và quyền OSS rủi ro, nhưng chỉ phản ánh **quy tắc được kích hoạt và thời điểm đánh giá**.
+Per [ActionTrail overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail), management events are queryable for **90 days** by default while **data events are not collected by default**; configure trails to OSS/SLS and select event types for longer retention. Per [Cloud Config compliance packages](https://www.alibabacloud.com/help/en/cloud-config/latest/compliance-packages-overview), configuration rules detect open SGs, disabled encryption, and risky OSS permissions, reflecting only **enabled rules at evaluation time**.
 
-### 8.2. Bằng chứng cần nghiệm thu
+### 8.2. Evidence Required for Acceptance
 
-1. Một ActionTrail event quản trị thật được tra theo timestamp, actor, action, resource ID và request ID.
-2. Có log delivery/retention dài hạn nếu yêu cầu vượt 90 ngày; auditor có quyền đọc nhưng không xóa.
-3. Có ít nhất một Cloud Config compliance evaluation cho resource áp dụng, ghi cả **non-compliant** và **not evaluated**.
-4. Security Center/ACR vulnerability scan có danh sách findings và owners, patch plan phù hợp.
-5. SLS/ARMS trace có request ID và không log plaintext token/PII không cần thiết.
-6. Có người nhận alert và runbook; thử notification bằng cơ chế an toàn được phép, không tạo security incident thật để thử.
+1. A real ActionTrail management event queried with timestamp, actor, action, resource ID, and request ID.
+2. Long-term log delivery/retention if requirements exceed 90 days; auditors can read without deleting.
+3. At least one Cloud Config compliance evaluation covering applicable resources, reporting both **non-compliant** and **not evaluated** items.
+4. Security Center / ACR vulnerability scan findings with owners and remediation patch plans.
+5. SLS/ARMS traces containing request IDs without unnecessarily logging plaintext tokens or PII.
+6. Alert recipients and runbooks verified safely—never trigger a real security incident just to test alerting.
 
-Không gắn nhãn `COMPLIANT` cho mọi resource chỉ vì một compliance pack báo 100% trên số **resource nó kiểm tra**; tài nguyên nằm ngoài phạm vi rule vẫn phải inventory.
+Never label every resource `COMPLIANT` merely because a compliance pack scores 100% on the **subset it checks**; resources outside rule scope still require inventory tracking.
 
-## 9. Trụ cột độ tin cậy: failure domain và HA
+## 9. Reliability Pillar: Failure Domains and High Availability
 
-### 9.1. Kiểm tra từng tầng
+### 9.1. Layer-by-Layer Verification
 
-| Tầng | Điều cần chứng minh | Bằng chứng |
+| Tier | What Must Be Proven | Evidence |
 | --- | --- | --- |
-| Ingress | ALB có backend khỏe ở đủ zone theo thiết kế | Listener, server group, health checks |
-| Compute | Không có single ECS khi yêu cầu chịu lỗi node; ASG thay được instance | Zone distribution, min/max, instance health |
-| Application | Stateless web tier hoặc session được quản lý ngoài node | Restart/replace test, session continuity |
-| Database | RDS edition/HA/zone tương thích RTO, backup/PITR được bật | RDS configuration và restore/failover evidence |
-| Cache | Redis lỗi không làm hỏng đơn hàng, tránh cache stampede | Timeout, fallback và DB load test |
-| Object | OSS access/permission và storage class phù hợp | Bucket config, recovery point, API test |
-| Queue | Consumer idempotent, retry/DLQ và backlog được xử lý | Queue metrics, replay test |
-| Network | VPC/vSwitch, route/NAT/egress có failure-domain phù hợp | Network diagram và failover plan |
+| Ingress | ALB holds healthy backends across designed zones | Listeners, server groups, health checks |
+| Compute | No single-ECS dependency for node fault tolerance; ASG replaces hosts | Zone distribution, min/max, instance health |
+| Application | Stateless web tier or externalized session management | Restart/replacement tests, session continuity |
+| Database | RDS edition/HA/zones match RTO; backup/PITR enabled | RDS config and restore/failover evidence |
+| Cache | Redis outage does not corrupt orders or trigger cache stampedes | Timeouts, fallbacks, DB load tests |
+| Object storage | OSS access/permissions and storage class match goals | Bucket config, recovery points, API tests |
+| Queues | Idempotent consumers, retries/DLQ, backlog handling | Queue metrics, replay tests |
+| Networking | VPC/vSwitches, routes/NAT/egress align with failure domains | Network diagram and failover plan |
 
-Alibaba Cloud phân tách **availability zones** trong một region; đặt ECS khác zone giảm rủi ro một zone lỗi, nhưng không tự bảo vệ **region-wide outage**. RDS, OSS, Redis và ALB có cơ chế HA/replication khác nhau theo edition/vùng; phải xác minh sản phẩm cụ thể.
+Alibaba Cloud separates **availability zones** within a region; placing ECS instances across zones mitigates single-zone outages without protecting against **region-wide outages**. RDS, OSS, Redis, and ALB offer different HA/replication semantics by edition and region; verify each product explicitly.
 
-Theo [ECS multi-zone availability architecture](https://www.alibabacloud.com/help/en/ecs/user-guide/ecs-data-backup-mechanism-and-high-availability-architecture), ALB với nhiều ECS và RDS HA có thể giảm single points of failure; việc chịu mất region cần kiến trúc DR riêng.
+Per [ECS multi-zone availability architecture](https://www.alibabacloud.com/help/en/ecs/user-guide/ecs-data-backup-mechanism-and-high-availability-architecture), combining ALB, multiple ECS instances, and HA RDS reduces single points of failure, while surviving region loss demands a separate DR design.
 
-### 9.2. Điều gì xảy ra khi một thành phần lỗi?
+### 9.2. What Happens When a Component Fails?
 
 ~~~mermaid
 flowchart TD
-  START["Một ECS trong Zone A ngừng phục vụ"]
-  H{"ALB phát hiện unhealthy?"}
-  B["Request được chuyển sang ECS Zone B"]
-  CAP{"Zone B còn capacity đáp ứng SLO?"}
-  GOOD["Người dùng vẫn đặt hàng / đọc đơn đúng"]
-  BAD["Load shedding hoặc 503 có kiểm soát"]
-  R["ASG thay node / on-call điều tra"]
+  START["One ECS in Zone A stops serving"]
+  H{"ALB detects unhealthy?"}
+  B["Requests shift to Zone B ECS"]
+  CAP{"Does Zone B have capacity for SLO?"}
+  GOOD["Users still place / read orders accurately"]
+  BAD["Load shedding or controlled 503"]
+  R["ASG replaces node / on-call investigates"]
   START --> H
-  H -->|"Có"| B --> CAP
-  H -->|"Không/health check sai"| BAD
-  CAP -->|"Có"| GOOD
-  CAP -->|"Không"| BAD
+  H -->|"Yes"| B --> CAP
+  H -->|"No / bad health check"| BAD
+  CAP -->|"Yes"| GOOD
+  CAP -->|"No"| BAD
   GOOD --> R
   BAD --> R
 ~~~
 
-**Không chỉ xem topology là đủ.** Phải đo lần ALB đánh dấu unhealthy, khả năng tiếp nhận tải ở zone B, thời gian ASG thêm node và request bị lỗi trong quá trình chuyển. **ALB có thể có hành vi fail-open khi tất cả backend unhealthy**, do đó health check không thay thế admission control và timeout của ứng dụng.
+**Inspecting topology alone is not enough.** Measure how fast ALB marks targets unhealthy, Zone B's load capacity, ASG provisioning time, and dropped requests during cutover. **ALB can exhibit fail-open behavior when all backends fail health checks**, so health checks never replace application admission control and timeouts.
 
-### 9.3. Phân biệt scale out và HA
+### 9.3. Distinguishing Scale-Out from High Availability
 
-Auto Scaling tăng/giảm số ECS theo quy tắc và quota, không bảo đảm kịp mọi spike. Nếu tất cả replica nằm ở một zone hoặc cùng phụ thuộc một RDS single point of failure, tăng số instance chỉ cải thiện một phần. Một hệ thống có thể **mở rộng** tốt nhưng **không chịu sự cố zone**.
+Auto Scaling adds/removes ECS instances per rules and quotas, without guaranteeing instant coverage for sharp spikes. If all replicas sit in one zone or share a single-AZ RDS SPOF, adding instances helps only partially. A system can **scale out** smoothly yet remain **vulnerable to zone outages**.
 
-## 10. Trụ cột độ tin cậy: SLI, SLO, error budget và alert
+## 10. Reliability Pillar: SLIs, SLOs, Error Budgets, and Alerts
 
-### 10.1. Đo nghiệp vụ, không chỉ HTTP status
+### 10.1. Measuring Business Outcomes, Not Just HTTP Status
 
-**SLI** là phép đo, **SLO** là mức mục tiêu của phép đo, **SLA** là cam kết có điều khoản pháp lý/kinh doanh. Ví dụ với **BR-03**, định nghĩa:
+An **SLI** is the indicator, an **SLO** is its target, and an **SLA** is a legal/business contract. Example definition for **BR-03**:
 
 ~~~text
-eligible_request = request xem đơn hàng hợp lệ, đã xác thực
-good_request = được trả đúng đơn và đúng quyền trong deadline
+eligible_request = valid, authenticated order-read request
+good_request = returns accurate order data for authorized user within deadline
 
 SLI_availability =
-    số good_request / số eligible_request
+    count(good_request) / count(eligible_request)
 
-SLO_availability = 99.9% mỗi tháng 30 ngày
-ErrorBudget = 1 - 0.999 = 0.1% eligible requests
+SLO_availability = 99.9% per 30-day month
+ErrorBudget = 1 - 0.999 = 0.1% of eligible requests
 ~~~
 
-Nếu hệ thống luôn có traffic và lấy cách diễn giải liên tục theo thời gian, **99,9% của tháng 30 ngày** tương đương khoảng **43,2 phút ngoài mục tiêu**, còn **99,95%** tương đương **21,6 phút**. Nhưng khi đánh giá availability **theo request**, error budget tính từ **mẫu số request hợp lệ**; không tự quy đổi sang phút nếu phân phối tải không đều.
+Under continuous steady traffic interpreted over time, **99.9% of a 30-day month** equates to roughly **43.2 minutes**, and **99.95%** to **21.6 minutes**. However, for **request-based** availability, error budgets derive from **eligible request counts**; never convert blindly to minutes when traffic fluctuates heavily.
 
-### 10.2. SLO mẫu
+### 10.2. Sample SLOs
 
-| Luồng | SLI | SLO giả định | Bằng chứng |
+| Flow | SLI | Hypothetical SLO | Evidence |
 | --- | --- | --- | --- |
-| GET order | Correct/authorized responses | 99,9%/30 ngày | ARMS + business logs, negative tenant tests |
-| GET order latency | p95 response time | Dưới 500 ms ở tải thiết kế | Load test/canary traces |
-| POST checkout | Commit đúng và không duplicate | 99,95% kết quả xác định đúng | Transaction + idempotency tests |
-| Invoice download | Authorized read được file đúng | 99,9% theo business windows | OSS/API checks |
-| Async email | Email delivered or correctly queued | Theo SLA sản phẩm | Queue lag/DLQ + worker status |
+| GET order | Correct/authorized responses | 99.9% / 30 days | ARMS + business logs, negative tenant tests |
+| GET order latency | p95 response time | < 500 ms at design load | Load test / canary traces |
+| POST checkout | Accurate commit without duplicates | 99.95% deterministic outcomes | Transaction + idempotency tests |
+| Invoice download | Authorized read of exact file | 99.9% per business window | OSS/API checks |
+| Async email | Delivered or safely queued | Per product SLA | Queue lag/DLQ + worker status |
 
-**Không đo “availability = 200 / total”** nếu API vẫn trả HTTP 200 với đơn hàng sai, dữ liệu stale vượt hợp đồng hoặc cho tenant A xem hóa đơn tenant B. Phải có **business correctness checks**.
+**Never define "availability = 200 / total"** if an API returns HTTP 200 with wrong order data, excessively stale values, or Tenant B's invoice to Tenant A. Enforce **business correctness checks**.
 
-### 10.3. Alert có người xử lý
+### 10.3. Actionable Alerts with Owners
 
-| Alert | Ngưỡng minh họa | Người nhận |
+| Alert | Illustrative Threshold | Recipient |
 | --- | --- | --- |
-| Checkout 5xx / transaction error | Vượt error budget burn rate | SRE + app owner |
-| p95 order latency | Trên 500 ms nhiều cửa sổ đủ mẫu | App owner |
-| ALB healthy backends | Dưới mức tối thiểu theo zone | Platform on-call |
-| RDS connection/replication | Vượt ngưỡng theo edition | DBA |
-| OSS 403/404 tăng | Tăng theo tenant/canary | App + security |
-| Backup recovery point quá cũ | RPO evidence vượt mục tiêu | DBA/storage |
-| Budget forecast vượt | Kênh FinOps (không phải real-time hard stop) | Owner + finance |
+| Checkout 5xx / transaction errors | Exceeds error-budget burn rate | SRE + app owner |
+| Order p95 latency | > 500 ms across multiple valid windows | App owner |
+| Healthy ALB backends | Below per-zone minimum | Platform on-call |
+| RDS connections/replication | Exceeds edition threshold | DBA |
+| Rising OSS 403/404 | Spikes per tenant/canary | App + security |
+| Stale backup recovery point | RPO evidence exceeds target | DBA/storage |
+| Budget forecast overrun | FinOps channel (not a real-time hard stop) | Owner + finance |
 
-[CloudMonitor alert rules](https://www.alibabacloud.com/help/en/cms/cloudmonitor-1-0/user-guide/create-an-alert-rule) hỗ trợ cấu hình ngưỡng metric; **tên metric, chu kỳ và cách đánh giá thực tế** phải kiểm tra trong console. Tỷ lệ lỗi ứng dụng thường cần custom telemetry/ARMS, không mặc định có trong mọi metric ECS.
+[CloudMonitor alert rules](https://www.alibabacloud.com/help/en/cms/cloudmonitor-1-0/user-guide/create-an-alert-rule) support metric thresholds; verify **exact metric names, periods, and evaluation logic** in the console. Application error rates generally require custom telemetry or ARMS rather than appearing out of the box in ECS metrics.
 
-## 11. Trụ cột độ tin cậy: giới hạn lỗi và giảm cấp
+## 11. Reliability Pillar: Fault Isolation and Graceful Degradation
 
-### 11.1. Các cơ chế cần reviewer hỏi
+### 11.1. Mechanisms Reviewers Must Probe
 
-- **Timeout và deadline:** mỗi call tới RDS, Redis, external payment và recommendation có deadline, không chờ vô hạn.
-- **Retry:** dùng backoff+jitter, có tổng deadline và không retry bừa transaction chưa rõ kết quả.
-- **Circuit breaker:** chỉ cắt dependency lỗi khi không ảnh hưởng tính đúng đắn; recommendation có thể bỏ, payment không thể giả thành công.
-- **Bulkhead:** pool cho tác vụ optional/worker không chiếm hết thread/connection phục vụ checkout.
-- **Load shedding:** 429/503 đúng trường hợp khi quá tải; không nhận yêu cầu 202 nếu chưa lưu công việc bền vững.
-- **Queue và DLQ:** event quan trọng có outbox/idempotency/reconciliation; queue backlog có owner và alarm.
-- **Cache:** stale được dùng cho catalog theo TTL; không dùng stale giá/tồn kho/quyền để xác nhận giao dịch.
+- **Timeouts and deadlines:** every call to RDS, Redis, external payments, and recommendations enforces bounded timeouts.
+- **Retries:** exponential backoff + jitter, overall deadlines, never blindly retrying transactions with unknown commit state.
+- **Circuit breakers:** shed failing optional dependencies without sacrificing correctness; recommendations can degrade, payments cannot fake success.
+- **Bulkheads:** thread/connection pools for optional/worker tasks cannot starve core checkout pools.
+- **Load shedding:** return 429/503 appropriately under overload; never return 202 unless work is durably persisted.
+- **Queues and DLQs:** critical events use outbox/idempotency/reconciliation; backlogs have owners and alarms.
+- **Caching:** stale cache entries may serve catalogs per TTL, never stale prices, stock, or permissions to confirm transactions.
 
-### 11.2. Kịch bản kiểm thử bảo vệ core
+### 11.2. Core-Protection Test Scenario
 
 ~~~text
-Scenario: recommendation service lỗi 100% trong 5 phút (staging)
+Scenario: recommendation service fails 100% for 5 minutes (staging)
 Expected:
-  - Request xem đơn vẫn đúng tenant và đúng dữ liệu.
-  - Không gọi recommendation vô hạn sau khi circuit open.
-  - Core p95 và success SLI đạt mục tiêu được duyệt.
-  - Log/trace có fallback reason nhưng không chứa secret.
-  - Khi downstream phục hồi, traffic mở dần, không spike.
+  - Order lookup continues returning accurate tenant-scoped data.
+  - Circuit breaker stops hammering recommendation service once open.
+  - Core p95 and success SLI stay within approved targets.
+  - Logs/traces record fallback reason without leaking secrets.
+  - Traffic recovers gradually when downstream heals without spiking.
 
 No-Go:
-  - Checkout tạo kết quả thanh toán giả.
-  - API trả dữ liệu của tenant khác.
-  - RDS bị cache stampede làm tất cả request lỗi.
+  - Checkout fabricates successful payment results.
+  - API returns another tenant's data.
+  - Cache stampede overloads RDS and fails all requests.
 ~~~
 
-Một bài test circuit breaker thành công không thay thế thử lỗi **RDS/zone/backup restore**. Mỗi ranh giới failure cần kiểm tra riêng theo mức rủi ro.
+Passing a circuit-breaker test does not replace testing **RDS, zone failures, or backup restores**. Every failure boundary requires targeted verification commensurate with risk.
 
-## 12. Trụ cột độ tin cậy: backup, RPO/RTO và diễn tập phục hồi
+## 12. Reliability Pillar: Backups, RPO/RTO, and Recovery Drills
 
-### 12.1. Availability khác recoverability
+### 12.1. Availability Is Not Recoverability
 
-Multi-zone ALB/ECS giúp xử lý một số lỗi hạ tầng; nó **không khôi phục được dữ liệu bị xóa nhầm, ransomware hoặc bug ghi sai**. Vì vậy phải phân biệt:
+Multi-zone ALB/ECS handles hardware/zone outages; it **cannot recover accidentally deleted tables, ransomware, or data-corrupting bugs**. Distinguish clearly:
 
-- **HA / failover:** tiếp tục phục vụ khi một instance/zone bị lỗi.
-- **Backup / versioning / PITR:** khôi phục dữ liệu ở một thời điểm phù hợp.
-- **DR cross-region:** có phương án chịu sự cố region theo target; cần kiểm tra replication lag và môi trường đích.
-- **Restore drill:** bằng chứng bản sao thực sự dùng được, đo thời gian tới khi **nghiệp vụ** hoạt động lại.
+- **HA / failover:** keep serving across instance/zone outages.
+- **Backup / versioning / PITR:** restore data to a chosen clean point in time.
+- **Cross-region DR:** survive regional outages per target, accounting for replication lag and target-region readiness.
+- **Restore drill:** empirical proof backups work and time measured until **business flows** recover.
 
-### 12.2. Bảng recovery plan
+### 12.2. Recovery Plan Table
 
-| Thành phần | RPO mục tiêu | RTO mục tiêu | Nguồn khôi phục | Điều cần chứng minh |
+| Component | Target RPO | Target RTO | Recovery Source | What Must Be Proven |
 | --- | --- | --- | --- | --- |
-| RDS MySQL orders | 15 phút | 60 phút | RDS backup/PITR theo edition và config | Recovery point và transaction consistency |
-| OSS hóa đơn | 4 giờ | 4 giờ | Cloud Backup OSS / versioning theo yêu cầu | SHA-256/metadata/tenant access |
-| ECS stateless | Có thể tái dựng | Theo RTO dịch vụ | Image/IaC + configuration/secret | Tạo ECS mới và kết nối RDS |
-| Queue events | Theo business semantics | Theo backlog SLA | Durable queue/outbox/DLQ | Không mất/nhân đôi business events |
-| KMS/secret | Theo governance | Đủ cho restore | Key lifecycle + secret manager | Restore role giải mã được |
+| RDS MySQL orders | 15 minutes | 60 minutes | RDS backup/PITR per edition/config | Recovery point and transaction consistency |
+| OSS invoices | 4 hours | 4 hours | Cloud Backup for OSS / versioning per need | SHA-256, metadata, tenant access |
+| Stateless ECS | Reconstructible | Within service RTO | Images/IaC + configs/secrets | Provision new ECS and connect to RDS |
+| Queue events | Per business semantics | Per backlog SLA | Durable queue/outbox/DLQ | Zero lost or duplicated business events |
+| KMS/secrets | Per governance | Fast enough for restore | Key lifecycle + secret manager | Restore role can decrypt data |
 
-**RPO “15 phút” không đồng nghĩa chỉ cần lịch backup 15 phút**: job duration, failed runs, log retention và replication lag làm recovery point thật có thể cũ hơn. **RTO** gồm detection, decision, provisioning, restore, validation và traffic switch.
+**"15-minute RPO" does not simply mean scheduling backups every 15 minutes**: job runtime, failed backups, log retention, and replication lag can push actual recovery points further back. **RTO** spans detection, decision, provisioning, restore, validation, and traffic cutover.
 
-### 12.3. Drill ở môi trường cô lập
+### 12.3. Isolated Restore Drill
 
-1. Chọn sự cố giả định và mốc `T0`; ghi recovery point timestamp/source version.
-2. Khôi phục **vào môi trường cô lập**, không ghi đè production trong buổi đánh giá.
-3. Xác minh account/region, IAM role, KMS key, network, quota và storage.
-4. Chạy DB schema/row validation, checksum object, tenant isolation và canary order flow.
-5. Đo **actual data loss window** và **time-to-service**.
-6. Ghi `PASS/FAIL/NOT_VERIFIED`, owner, fix và ngày re-test.
+1. Pick a hypothetical incident and `T0`; record recovery point timestamp and source version.
+2. Restore **into an isolated environment**—never overwrite production during an evaluation drill.
+3. Verify account/region, IAM roles, KMS keys, networking, quotas, and storage.
+4. Validate DB schema/rows, object checksums, tenant isolation, and canary order flows.
+5. Measure **actual data loss window** and **time-to-service**.
+6. Record `PASS/FAIL/NOT_VERIFIED`, owner, fixes, and re-test date.
 
-Theo [Alibaba Cloud Well-Architected disaster recovery](https://www.alibabacloud.com/help/en/well-architected/disaster-tolerance/), lựa chọn backup-and-restore, warm standby hay active-active phải dựa trên **criticality và RPO/RTO**, không mặc định cross-region active-active là lựa chọn tốt nhất cho mọi workload.
+Per [Alibaba Cloud Well-Architected disaster recovery](https://www.alibabacloud.com/help/en/well-architected/disaster-tolerance/), choosing backup-and-restore, warm standby, or active-active depends on **workload criticality and RPO/RTO**—never assume cross-region active-active fits every system.
 
-## 13. Trụ cột chi phí: hiểu hóa đơn trước khi đề xuất tối ưu
+## 13. Cost Pillar: Understanding the Bill Before Recommending Optimizations
 
-### 13.1. Những billing items hay bị bỏ quên
+### 13.1. Commonly Overlooked Billing Items
 
-| Nhóm | Sản phẩm | Lưu ý tính phí |
+| Group | Products | Billing Considerations |
 | --- | --- | --- |
-| Compute | ECS, ECI/ACK nodes | Instance type, giờ chạy, Subscription/PAYG/Spot, image và disk |
-| Database | RDS MySQL | Edition, instance size, storage, backup capacity/traffic theo plan |
-| Ingress/network | ALB, EIP, NAT, Internet traffic | Instance/LCU/capacity unit, băng thông, egress và zone |
-| Storage | OSS, cloud disk, snapshots, backup vault | GiB-month, request count, tier, retrieval, replication |
-| Security | WAF, KMS, Security Center | Edition, requests/key/scan theo bảng giá |
-| Observability | SLS, ARMS, CloudMonitor add-ons | Ingestion, index, storage, retention, traces |
-| DR | Cross-region backup/replication và standby | Storage vùng đích, transfer, capacity ở dự phòng |
-| Operations | Migration, restore drill, support | Nhân lực, runbook, test, event chi phí phát sinh |
+| Compute | ECS, ECI/ACK nodes | Instance types, runtime hours, Subscription/PAYG/Spot, images, disks |
+| Database | RDS MySQL | Edition, instance size, storage, backup space/traffic per plan |
+| Ingress/network | ALB, EIP, NAT, Internet traffic | Instance/LCU/capacity units, bandwidth, egress, cross-zone |
+| Storage | OSS, cloud disks, snapshots, backup vaults | GiB-month, request counts, storage tier, retrieval, replication |
+| Security | WAF, KMS, Security Center | Edition, requests/keys/scans per rate card |
+| Observability | SLS, ARMS, paid CloudMonitor features | Ingestion, indexing, storage, retention, traces |
+| DR | Cross-region backups/replication and standbys | Destination storage, transfer, standby compute |
+| Operations | Migrations, restore drills, support | Engineering effort, runbooks, tests, incident spend |
 
-Theo [Cost Analysis](https://www.alibabacloud.com/help/en/user-center/cost-analysis/), chi phí có thể được lọc theo product, region, billing item, account, tag và thời gian. Dữ liệu **có độ trễ từ hóa đơn** và không phải đồng hồ chi phí tức thời; phải kiểm tra **Bill Details** và thời điểm dữ liệu trước khi kết luận đã giảm tiền.
+Per [Cost Analysis](https://www.alibabacloud.com/help/en/user-center/cost-analysis/), costs filter by product, region, billing item, account, tag, and time. Billing data **lags** and is not a real-time meter; check **Bill Details** and data freshness before concluding a change lowered spend.
 
-### 13.2. Mô hình tháng giả định để so sánh
+### 13.2. Hypothetical Monthly Comparison Model
 
-Giả định một tháng 30 ngày **720 giờ**, hệ thống dùng hai ECS chạy liên tục ở hai zone, RDS HA, ALB, NAT có hoạt động, 100 GiB OSS, 250 GB egress, SLS, backup và KMS. Đơn giá đều **do bài tập giả định**, không phải báo giá Alibaba Cloud; chưa gồm thuế, coupon, discount, currency exchange hay phí theo mức vượt giới hạn.
+Assume a **720-hour** 30-day month running two ECS instances continuously across two zones, HA RDS, ALB, active NAT, 100 GiB OSS, 250 GB egress, SLS, backups, and KMS. All unit prices are **exercise assumptions, not Alibaba Cloud quotes**, excluding taxes, coupons, discounts, FX, and overage tiers.
 
-| Billing item | Công thức giả định | USD/tháng |
+| Billing Item | Hypothetical Formula | USD / Month |
 | --- | --- | ---: |
-| 2 ECS compute | 2 × 720 × 0,12 USD/giờ | **172,80** |
-| RDS HA instance | 720 × 0,25 USD/giờ | **180,00** |
-| ALB (đơn giản hóa) | 720 × 0,08 USD/giờ | **57,60** |
-| NAT Gateway (đơn giản hóa) | 720 × 0,06 USD/giờ | **43,20** |
-| OSS storage | 100 × 0,025 USD/GiB-tháng | **2,50** |
-| Internet egress | 250 × 0,08 USD/GB | **20,00** |
-| SLS & monitoring | Fixed estimate | **18,00** |
-| Backup/snapshots | Fixed estimate | **12,00** |
-| KMS/secrets | Fixed estimate | **5,00** |
-| **Tổng giả định** | | **511,10 USD** |
+| 2 ECS compute | 2 × 720 × 0.12 USD/hour | **172.80** |
+| RDS HA instance | 720 × 0.25 USD/hour | **180.00** |
+| ALB (simplified) | 720 × 0.08 USD/hour | **57.60** |
+| NAT Gateway (simplified) | 720 × 0.06 USD/hour | **43.20** |
+| OSS storage | 100 × 0.025 USD/GiB-month | **2.50** |
+| Internet egress | 250 × 0.08 USD/GB | **20.00** |
+| SLS & monitoring | Fixed estimate | **18.00** |
+| Backups/snapshots | Fixed estimate | **12.00** |
+| KMS/secrets | Fixed estimate | **5.00** |
+| **Hypothetical total** | | **511.10 USD** |
 
 ~~~text
 Base estimate        = 172.80 + 180 + 57.60 + 43.20 +
@@ -540,26 +540,26 @@ Contingency 20%      = 511.10 × 0.20 = 102.22 USD
 Planning envelope    = 511.10 + 102.22 = 613.32 USD/month
 ~~~
 
-Đây là **mô hình kiểm tra khả năng lập ngân sách**. ALB, NAT, RDS và nhiều dịch vụ khác có cấu phần tính phí chi tiết hơn; không thể nhân một giá/giờ giả định để dùng làm dự toán thực khi mua. Với triển khai thực tế, phải lấy **giá theo đúng region/edition/spec và traffic forecast**, tách fixed/variable, xem mức phí tối thiểu và item không đủ điều kiện giảm giá.
+This is a **budget-planning sanity check**. ALB, NAT, RDS, and other services have finer billing components, so you cannot multiply one assumed hourly rate to make real purchasing decisions. Real budgets require **exact region/edition/spec prices and traffic forecasts**, separating fixed vs. variable spend, minimum fees, and discount-ineligible items.
 
-### 13.3. Phân tích nhạy cảm tải
+### 13.3. Load Sensitivity Analysis
 
-Giữ các khoản cố định minh họa ở **318,30 USD** và cho chi phí ECS compute + egress biến thiên theo tỷ lệ:
+Holding illustrative fixed items at **318.30 USD** while scaling ECS compute + egress proportionally:
 
-| Kịch bản | Hệ số phần biến đổi | Công thức | Tổng USD/tháng |
+| Scenario | Variable Factor | Formula | Monthly Total USD |
 | --- | ---: | --- | ---: |
-| Giảm tải | 0,70 | 318,30 + (172,80+20)×0,70 | **453,26** |
-| Nhu cầu chuẩn | 1,00 | 318,30 + (172,80+20)×1,00 | **511,10** |
-| Tăng tải/peak kéo dài | 1,50 | 318,30 + (172,80+20)×1,50 | **607,50** |
+| Lower load | 0.70 | 318.30 + (172.80+20)×0.70 | **453.26** |
+| Baseline demand | 1.00 | 318.30 + (172.80+20)×1.00 | **511.10** |
+| Sustained peak | 1.50 | 318.30 + (172.80+20)×1.50 | **607.50** |
 
-**Giới hạn mô hình:** thành phần cố định có thể thay đổi nếu RDS/ALB tăng size hoặc sử dụng vượt quota; tiền không tăng tuyến tính với mỗi request trong mọi dịch vụ. Kịch bản 0,70 cũng **không bảo đảm đủ năng lực HA** nếu giảm số replica tối thiểu. Do đó, cần phối hợp FinOps với SRE khi giảm tài nguyên.
+**Model limits:** fixed items step up if RDS/ALB scales or exceeds quotas, and costs do not scale linearly with requests across all services. The 0.70 scenario **does not automatically maintain HA** if minimum replicas are cut. Coordinate FinOps optimizations with SRE.
 
-### 13.4. Ai chịu chi phí?
+### 13.4. Who Owns the Costs?
 
-Mỗi resource cần tối thiểu các tag:
+Tag every resource with at least:
 
 ~~~yaml
-# Đề xuất governance, không phải định dạng import chính thức.
+# Governance recommendation, NOT an official import format.
 environment: production
 application: java-shop
 service: checkout
@@ -569,170 +569,170 @@ managed-by: terraform
 data-class: confidential
 ~~~
 
-Tag để quản trị/chargeback phải được **bật thành cost allocation tag** và kiểm tra support theo billing item. [Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label) chỉ bắt đầu tác dụng với **bills tạo sau khi bật**, không phân bổ lại hóa đơn đã chốt theo tag mới. Chi phí chia sẻ như ALB/NAT/SLS có thể cần **cost center/financial unit rules** để tránh bị coi là “unowned”.
+Tags used for governance/chargeback must be **enabled as cost allocation tags** and verified for billing-item support. [Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label) apply only to **bills generated after activation** and do not retroactively re-tag closed bills. Shared resources like ALB/NAT/SLS may require **cost center / financial unit rules** so they do not become "unowned" spend.
 
-## 14. Trụ cột chi phí: cost optimization nhưng giữ SLO
+## 14. Cost Pillar: Optimizing Spend While Keeping SLOs
 
-### 14.1. Ma trận đề xuất theo tác động
+### 14.1. Impact-Based Optimization Matrix
 
-| Ý tưởng tối ưu | Lợi ích | Nguy cơ | Quyết định đánh giá |
+| Optimization Idea | Benefit | Risk | Review Decision |
 | --- | --- | --- | --- |
-| Rightsize ECS dựa trên CPU/RAM/p95 | Giảm chi phí compute | CPU/memory spike và sự cố zone | Chỉ sau benchmark và canary |
-| Auto Scaling cho web stateless | Trả theo tải | Scale-in làm mất session nếu app không stateless | Kiểm tra health, drain, min replicas |
-| Savings Plan cho baseline ổn định | Giảm unit cost eligible usage | Commitment không dùng vẫn phải trả | Mô phỏng theo giờ và roadmap instance family |
-| Spot cho batch có checkpoint | Rẻ cho tác vụ gián đoạn được | Có thể bị thu hồi | Không dùng làm capacity duy nhất của checkout |
-| OSS lifecycle/IA/archive | Giảm storage cost | Retrieval delay/cost có thể vi phạm RTO | Phân loại hot/cold theo data owner |
-| Giảm SLS retention | Giảm phí log | Không đủ forensic/compliance | Chỉ điều chỉnh sau retention review |
-| Bỏ NAT bằng kiến trúc private service access phù hợp | Có thể giảm phí gateway/egress | Reachability, feature constraints | Thiết kế route/endpoint và test |
-| Tắt một AZ để tiết kiệm | Giảm chi phí ngắn hạn | Vi phạm yêu cầu chịu zone failure | **No-Go** nếu BR-09 còn hiệu lực |
+| Rightsize ECS from CPU/RAM/p95 | Lower compute spend | CPU/memory spikes and zone outages | Only after benchmarks and canarying |
+| Auto Scaling for stateless web tier | Pay for load | Scale-in drops sessions if app is stateful | Check health, draining, min replicas |
+| Savings Plan for steady baseline | Lower eligible unit costs | Unused commitments still bill | Model hourly baseline and instance-family roadmap |
+| Spot for checkpointed batch jobs | Cheaper interruptible compute | Preemption | Never use as sole capacity for checkout |
+| OSS lifecycle / IA / archive | Lower storage cost | Retrieval latency/fees can breach RTO | Classify hot/cold per data owner |
+| Shorter SLS retention | Lower log bills | Insufficient forensic/compliance history | Adjust only after retention review |
+| Remove NAT via private service access | Cut gateway/egress fees | Reachability and feature limits | Design routes/endpoints and test |
+| Turn off one AZ to save money | Short-term savings | Violates zone-failure tolerance | **No-Go** while BR-09 stands |
 
-Không dùng **phí thấp nhất** làm thước đo duy nhất; hãy tính **chi phí trên mỗi giao dịch hợp lệ, chi phí giảm rủi ro downtime và chi phí phục hồi**. Savings Plan là cam kết giảm giá, **không tự reserve capacity**; khi có peak vẫn cần quota/Auto Scaling và có thể có phần PAYG vượt cam kết.
+Never optimize solely for **lowest monthly bill**; evaluate **cost per valid transaction, avoided downtime cost, and recovery cost**. A Savings Plan is a discount commitment and **does not reserve capacity**—peaks still need quotas, Auto Scaling, and budget for PAYG overages.
 
-### 14.2. Budget và anomaly detection
+### 14.2. Budgets and Anomaly Detection
 
-Đề xuất:
+Recommended setup:
 
-- **Cost Budget** theo tháng cho workload/account, ngưỡng **50% / 80% / 100%** hoặc theo lịch sử thực.
-- Alert tới owner/Finance/on-call, có runbook phân tích tăng ECS instance-hours, egress, logs, snapshots, backup replication.
-- **Cost Analysis/Bill Details** theo account, product, region, billing item, instance và cost-center.
-- **Anomaly Detection** hoặc rule giám sát theo tính năng phù hợp; không coi budget alert là hard cap.
-- Quota, IaC review, tag policy, TTL cho môi trường test, Auto Scaling max size để hạn chế rủi ro phát sinh.
+- Monthly **Cost Budget** per workload/account with **50% / 80% / 100%** or history-calibrated thresholds.
+- Alerts routed to owner/Finance/on-call backed by a runbook inspecting ECS instance-hours, egress, logs, snapshots, and backup replication.
+- **Cost Analysis / Bill Details** sliced by account, product, region, billing item, instance, and cost-center.
+- **Anomaly Detection** or monitoring rules per supported capability; never treat budget alerts as hard caps.
+- Quotas, IaC reviews, tag policies, test-environment TTLs, and Auto Scaling max caps to bound exposure.
 
-Budget notification và Cost Analysis có **độ trễ dữ liệu**; nếu ai đó tạo hàng loạt ECS trong vài phút, đợi email 100% budget **không** ngăn phí tăng. Reviewer cần xác nhận có guardrail kỹ thuật/operational và người xử lý.
+Budget notifications and Cost Analysis have **data latency**; if someone launches hundreds of ECS instances in minutes, waiting for a 100% budget email will **not** stop the bill. Reviewers must verify technical/operational guardrails and active owners.
 
-## 15. Trade-off ba trụ cột: chọn phương án có thể bảo vệ
+## 15. Three-Pillar Trade-Offs: Picking a Defensible Option
 
-### 15.1. Ba thiết kế cần so
+### 15.1. Comparing Three Designs
 
-| Phương án | Bảo mật | Độ tin cậy | Chi phí | Khi nào phù hợp |
+| Option | Security | Reliability | Cost | When Appropriate |
 | --- | --- | --- | --- | --- |
-| **A — Lab/POC tối giản**: 1 ECS + single-zone DB, không DR | Có thể bảo vệ IAM/network ở mức cơ bản | Single points of failure, không đáp ứng BR-09 | Thấp nhất | Chỉ non-production có chấp thuận rủi ro |
-| **B — Production baseline**: ALB + 2 ECS khác zone + RDS HA + OSS private + backup | Có IAM, TLS, audit, secret hygiene | Chịu lỗi node/zone theo test, còn residual region risk | Trung bình | Phù hợp BR-03/BR-09 nếu drill đạt |
-| **C — DR cross-region**: B + standby/replication khác region | Tăng yêu cầu key/IAM/cross-region data governance | Bổ sung phương án region failure; RTO/RPO phụ thuộc replication/drill | Cao hơn, vận hành phức tạp | Khi business yêu cầu chịu lỗi toàn region |
+| **A — Minimal Lab/POC**: 1 ECS + single-zone DB, no DR | Basic IAM/network achievable | Single points of failure; fails BR-09 | Lowest | Non-production only with signed risk acceptance |
+| **B — Production baseline**: ALB + 2 cross-zone ECS + HA RDS + private OSS + backups | IAM, TLS, audits, secret hygiene | Survives node/zone loss per tests; residual region risk | Moderate | Matches BR-03/BR-09 once drills pass |
+| **C — Cross-region DR**: B + cross-region standby/replication | Extra key/IAM/cross-region governance demands | Adds region-failure path; RTO/RPO depend on lag/drills | Higher, complex ops | Required only when business mandates region resilience |
 
-**Đề xuất cho Java Shop giả định:** chọn **B** làm mục tiêu release vì BR-09 yêu cầu chịu lỗi một zone và BR-10 chưa yêu cầu chịu lỗi region. B không tự PASS: RDS HA edition, capacity failover, restore drill, tenant security và cost estimate vẫn phải được chứng minh. C là phương án **nâng cấp có điều kiện**, không mặc định mua vì “nhiều dịch vụ hơn là tốt hơn”.
+**Recommendation for hypothetical Java Shop:** choose **B** as the release target because BR-09 requires surviving one zone and BR-10 omits region failure. Option B is not an automatic PASS: RDS HA edition, failover capacity, restore drills, tenant security, and cost estimates still must be proven. Option C is a **conditional upgrade**, not something to buy by default on the premise that "more services are better."
 
-### 15.2. Decision Record (ADR) mẫu
+### 15.2. Sample Architecture Decision Record (ADR)
 
 ~~~markdown
-# ADR-007 — Multi-zone baseline cho Java Shop
+# ADR-007 — Multi-zone baseline for Java Shop
 
 Status: PROPOSED
 Context:
-  - BR-03 availability >= 99.9% theo business SLI
-  - BR-05 RTO 60 phút / RPO 15 phút
-  - BR-09 chịu lỗi một ECS/zone
-  - BR-10 chưa yêu cầu mất toàn region
+  - BR-03 availability >= 99.9% per business SLI
+  - BR-05 RTO 60 minutes / RPO 15 minutes
+  - BR-09 tolerate loss of one ECS/zone
+  - BR-10 full region outage out of scope
 
 Options:
   A: Single ECS + single-zone database
-  B: 2 ECS khác zone + ALB + RDS HA + restore plan
+  B: 2 cross-zone ECS + ALB + HA RDS + restore plan
   C: B + cross-region standby
 
-Decision: Chọn B nếu kiểm thử failover/restore và security đạt.
+Decision: Select B pending passing failover/restore and security verification.
 Trade-offs:
-  - Chi phí cao hơn A nhưng giảm single point of failure.
-  - Chưa có region-wide DR; chấp nhận có thời hạn.
-  - C cần thêm KMS/network/replication/drill và chi phí.
+  - Higher cost than A, but eliminates obvious single points of failure.
+  - Lacks region-wide DR; accepted for a bounded period.
+  - C requires added KMS/networking/replication/drills and spend.
 Evidence needed:
   - Tenant isolation PASS
-  - Failure of one ECS/zone test PASS
+  - Single ECS/zone failure test PASS
   - RDS backup restore drill PASS
   - 30-day cost estimate approved
 Owner: architecture-lead
 Approvers: security, SRE, product-owner, finance
 ~~~
 
-Đây là ví dụ **tài liệu ADR** được đưa trong code fence, không phải yêu cầu tạo thêm tệp ngoài bài học. Reviewer phải thay bằng dữ liệu thực trước khi chấp thuận production.
+This is an **ADR document example** presented inside a code fence, not an instruction to create extra files outside this lesson. Reviewers must replace placeholders with real data before production sign-off.
 
-## 16. Scorecard tổng hợp có điều kiện chặn
+## 16. Composite Scorecard with Blocking Gates
 
-### 16.1. Thang điểm 100
+### 16.1. 100-Point Scale
 
-| Trụ cột | Hạng mục | Điểm tối đa |
+| Pillar | Item | Max Points |
 | --- | --- | ---: |
-| **Security** | Identity/RAM/trust và least privilege | 10 |
-| | Network boundary, TLS, tenant authz | 7 |
+| **Security** | Identity/RAM/trust and least privilege | 10 |
+| | Network boundaries, TLS, tenant authz | 7 |
 | | Data encryption, key/secret lifecycle | 8 |
-| | ActionTrail/Cloud Config và audit retention | 5 |
-| | Vulnerability, image/OS patch, secure pipeline | 5 |
-| **Security tổng** | | **35** |
-| **Reliability** | SLI/SLO và load evidence | 7 |
-| | Multi-zone/failure domains/capacity | 8 |
+| | ActionTrail/Cloud Config and audit retention | 5 |
+| | Vulnerabilities, image/OS patching, secure pipeline | 5 |
+| **Security subtotal** | | **35** |
+| **Reliability** | SLIs/SLOs and load evidence | 7 |
+| | Multi-zone / failure domains / capacity | 8 |
 | | Backup/restore/DR & RTO/RPO evidence | 9 |
 | | Timeout/retry/bulkhead/queue correctness | 6 |
-| | Monitoring/alerts/on-call/runbook | 5 |
-| **Reliability tổng** | | **35** |
-| **Cost** | Inventory, bill granularity, tags/owner | 6 |
-| | Rightsizing/elasticity/commitment assessment | 6 |
-| | TCO forecast và best/base/worst scenarios | 5 |
-| | Budget, anomaly response, lifecycle | 3 |
-| **Cost tổng** | | **20** |
-| **Evidence & governance** | Links, timestamp, test results, ADR, owners | **10** |
-| **Tổng** | | **100** |
+| | Monitoring/alerts/on-call/runbooks | 5 |
+| **Reliability subtotal** | | **35** |
+| **Cost** | Inventory, bill granularity, tags/owners | 6 |
+| | Rightsizing/elasticity/commitment evaluation | 6 |
+| | TCO forecast and best/base/worst scenarios | 5 |
+| | Budgets, anomaly response, lifecycle | 3 |
+| **Cost subtotal** | | **20** |
+| **Evidence & governance** | Links, timestamps, test results, ADRs, owners | **10** |
+| **Total** | | **100** |
 
-Chấm từng mục dựa trên **bằng chứng đã kiểm tra**, không phải số tính năng đã được nêu tên trong sơ đồ. Mục `NOT_VERIFIED` **không lấy điểm tối đa**. Nếu một hạng mục chỉ được chứng minh một phần, ghi điểm tương ứng và lý do; reviewer có thể điều chỉnh rubric trước khi bắt đầu bài nhưng không đổi sau để tối ưu kết quả một nhóm.
+Score each line strictly from **verified evidence**, not the number of services drawn on a diagram. `NOT_VERIFIED` items **cannot earn full marks**. Partial proof earns partial credit with reasons documented; reviewers can tailor weights before starting a review, never retroactively to boost a team's score.
 
-### 16.2. Gate cho phép phát hành
+### 16.2. Release Go/No-Go Gate
 
-**Score ≥ 80 không tự động được Go-Live.** Trước production phải thỏa tất cả điều kiện:
+**Score ≥ 80 does not automatically grant Go-Live.** Before production, all gates must hold:
 
-1. Không còn **Critical/P0** unresolved; High/P1 chỉ được xử lý theo chính sách phê duyệt rủi ro đã định.
-2. Tenant authz/isolation, credential hygiene và quyền quản trị đã được kiểm tra.
-3. Business SLO/khả năng chịu lỗi theo yêu cầu có **evidence** hoặc có quyết định giảm scope đã được business owner duyệt.
-4. Recovery point và restore drill với RPO/RTO bắt buộc đạt hoặc rõ trạng thái **No-Go**.
-5. Có estimate/owner/budget, kiểm soát phát sinh chi phí và rollback plan.
-6. Báo cáo **ai ký phê duyệt, khi nào, trên kiến trúc/phiên bản nào**.
+1. Zero unresolved **Critical/P0** findings; High/P1 items follow strict risk-acceptance rules.
+2. Tenant authz/isolation, credential hygiene, and admin privileges verified.
+3. Required business SLOs and fault tolerance backed by **evidence** or formal owner-approved scope reductions.
+4. Recovery points and restore drills meet mandatory RPO/RTO—or trigger **No-Go**.
+5. Cost estimate, owner, budget, spend guardrails, and rollback plan exist.
+6. Explicit record of **who signed off, when, and on which architecture/revision**.
 
-Một nhóm đạt 95/100 nhưng OSS hóa đơn đang **public-read** vẫn phải **No-Go**. Không dùng điểm trung bình để che sự cố dữ liệu nhạy cảm.
+A submission scoring 95/100 with a **`public-read` invoice OSS bucket** is still an automatic **No-Go**. Never average away a sensitive data exposure.
 
-### 16.3. Ví dụ kết quả tổng hợp
+### 16.3. Example Summary Outcome
 
-| Trụ cột | Điểm giả định | Vấn đề lớn nhất |
+| Pillar | Hypothetical Score | Top Gaps |
 | --- | ---: | --- |
-| Security | 27/35 | Deployer role rộng, tenant negative test chưa đủ |
-| Reliability | 23/35 | Chưa có restore drill RDS và test failover zone |
-| Cost | 15/20 | Chưa phân bổ chi phí NAT/SLS và forecast load peak |
-| Evidence | 7/10 | Một số mục chưa có timestamp/source |
-| **Tổng** | **72/100** | **NO-GO** đến khi xử lý blockers |
+| Security | 27/35 | Overly broad deployer role, incomplete tenant negative tests |
+| Reliability | 23/35 | RDS backups exist without restore drill or zone failover test |
+| Cost | 15/20 | Unallocated NAT/SLS costs and missing peak load forecast |
+| Evidence | 7/10 | Several items lack timestamps/sources |
+| **Total** | **72/100** | **NO-GO** until blockers are resolved |
 
-Đây là **kết quả giả định để minh họa cách nhận định**, không phải số đo thật. Reviewer phải công bố **findings, owner, due dates và cổng re-test**, không chỉ ghi “72 điểm — cần cải thiện”.
+These are **hypothetical results illustrating assessment formatting**, not live measurements. Reviewers must publish **findings, owners, due dates, and re-test gates**, never just "72 points — needs improvement."
 
-## 17. Risk register và remediation backlog
+## 17. Risk Register and Remediation Backlog
 
-### 17.1. Mẫu phát hiện có thể hành động
+### 17.1. Sample Actionable Findings
 
-| ID | Mô tả | Mức | Điều phải làm | Owner | Evidence nghiệm thu |
+| ID | Description | Severity | Required Action | Owner | Acceptance Evidence |
 | --- | --- | --- | --- | --- | --- |
-| SEC-001 | Role deployer có quyền RAM quá rộng | Critical | Thay policy theo workflow, sửa trust, negative test | Security | JSON policy + test |
-| SEC-002 | Chưa chứng minh tenant A không đọc invoice B | Critical | Fix object authz, test cross-tenant | Backend/Security | Integration test + logs |
-| REL-001 | RDS backup mới có, chưa restore thử | High | Restore sang môi trường riêng, xác minh transaction | DBA | Job ID, RPO/RTO measured |
-| REL-002 | Chưa chứng minh một zone còn đủ capacity | High | Load/failover test, xem ALB/ASG/RDS | SRE | SLI, timestamps |
-| COST-001 | Shared NAT và SLS chưa phân bổ owner | Medium | Cost center rules/tag review | FinOps | Allocation report |
-| COST-002 | Budget chưa có người nhận xử lý | Medium | Alert recipients + on-call runbook | FinOps | Budget screenshot/record |
-| GOV-001 | Tài liệu diagram lệch với resource thực | Medium | Đồng bộ IaC/inventory và peer review | Architect | Diagram version + diff |
+| SEC-001 | Deployer role has overly broad RAM permissions | Critical | Replace with workflow-scoped policy, tighten trust, run negative tests | Security | Policy JSON + tests |
+| SEC-002 | Cross-tenant isolation of invoices unproven | Critical | Enforce object authz and test cross-tenant access | Backend/Security | Integration test + logs |
+| REL-001 | RDS backups configured, never restore-tested | High | Restore to isolated instance and verify transactions | DBA | Job ID, measured RPO/RTO |
+| REL-002 | Single-zone survival capacity unproven | High | Run load/failover test; inspect ALB/ASG/RDS | SRE | SLIs, timestamps |
+| COST-001 | Shared NAT and SLS lack cost owner | Medium | Define cost-center rules and audit tags | FinOps | Allocation report |
+| COST-002 | Budget lacks active alert recipients | Medium | Add recipients and on-call runbook | FinOps | Budget screenshot/record |
+| GOV-001 | Architecture diagrams diverge from live resources | Medium | Sync IaC/inventory and peer review | Architect | Diagram version + diff |
 
-**Severity trong bảng là minh họa** cho Java Shop theo business requirements; cùng một phát hiện ở workload test có thể khác mức. Đối với production data exposure, luôn theo quy trình incident/security ngay nếu phát hiện đang khai thác, không chỉ ghi backlog.
+**Severities here are illustrative** for Java Shop's business rules; the same issue in a non-sensitive test workload might rank lower. For any active production data exposure, trigger incident response immediately rather than merely logging a backlog item.
 
-### 17.2. Phân loại quick win và structural change
+### 17.2. Separating Quick Wins from Structural Changes
 
-- **Quick wins:** gỡ quyền thừa, bật MFA, sửa Security Group public, bổ sung budget recipients, tag ownership, cấu hình backup alert.
-- **Medium changes:** tách audit role và deploy role, chỉnh ALB health check, tăng số replica, triển khai log delivery và retention, tạo restore runbook.
-- **Structural changes:** chuyển từ single-zone sang multi-zone, data migration, tách account, DR cross-region, hệ thống IaC/governance toàn diện.
+- **Quick wins:** trim excess permissions, enable MFA, lock down public Security Groups, add budget recipients, tag ownership, configure backup alerts.
+- **Medium changes:** separate audit and deploy roles, tune ALB health checks, increase replicas, deploy long-term log delivery/retention, write restore runbooks.
+- **Structural changes:** migrate single-zone to multi-zone, data migrations, account separation, cross-region DR, comprehensive IaC/governance.
 
-Không sắp xếp chỉ theo độ dễ sửa. **Critical exposure** phải ưu tiên hơn tiết kiệm chi phí nhỏ; change lớn cần kế hoạch rollback và kiểm thử đủ sâu.
+Never prioritize solely by ease of fix. **Critical exposures** take precedence over minor cost savings; large structural changes require rollback plans and deep testing.
 
-## 18. Kế hoạch cải thiện 30/60/90 ngày
+## 18. 30/60/90-Day Improvement Roadmap
 
-| Giai đoạn | Mục tiêu | Công việc | Cổng nghiệm thu |
+| Phase | Goal | Activities | Acceptance Gate |
 | --- | --- | --- | --- |
-| **0–30 ngày** | Đóng Critical blockers | RAM least privilege, MFA, tenant isolation, RDS backup/restore PoC, inventory/tags | Security reviewer + DBA ký |
-| **31–60 ngày** | Đạt SLO và observability | Multi-zone failover test, load test, alerts, ActionTrail trail, RDS/OSS drill | SRE xác nhận SLI/RTO/RPO |
-| **61–90 ngày** | Tối ưu chi phí và quản trị | Rightsizing, Savings Plan review nếu baseline ổn định, cost center allocation, cost anomaly runbook | FinOps + business ký chi phí/rủi ro |
+| **0–30 days** | Close Critical blockers | RAM least privilege, MFA, tenant isolation, RDS backup/restore PoC, inventory/tags | Security reviewer + DBA sign-off |
+| **31–60 days** | Achieve SLOs and observability | Multi-zone failover test, load test, alerts, ActionTrail trail, RDS/OSS drills | SRE verifies SLI/RTO/RPO |
+| **61–90 days** | Optimize costs and governance | Rightsizing, Savings Plan review if baseline steady, cost-center allocation, anomaly runbooks | FinOps + business sign off cost/risk |
 
-Lịch 30/60/90 là **khung quản trị ví dụ**. Nếu đang có P0/Critical, việc khắc phục phải xảy ra trước production; **không được đợi 30 ngày** trong khi dữ liệu khách hàng đã public. Owner, due date và dependency cần được điều chỉnh theo mức ảnh hưởng.
+The 30/60/90 schedule is an **illustrative governance framework**. Any open P0/Critical blocker must be fixed **before production**—never wait 30 days while customer data sits exposed. Tune owners, due dates, and dependencies to business impact.
 
-### 18.1. Mỗi remediation phải có test lại
+### 18.1. Every Remediation Requires a Re-Test
 
 ~~~text
 Finding ID: REL-001
@@ -748,102 +748,102 @@ Review: Security + Architecture Board
 Status: OPEN until evidence PASS
 ~~~
 
-Một change ticket đã `CLOSED` không chứng minh control đã đạt; reviewer cần kết quả sau thay đổi và bằng chứng đo lại.
+A `CLOSED` change ticket alone does not prove a control works; reviewers need post-change outputs and re-measured evidence.
 
-## 19. Kế hoạch thực hành có cổng Go/No-Go
+## 19. Gate-Driven Practice Plan (Go/No-Go)
 
-### Gate 0 — Xác nhận phạm vi và an toàn
+### Gate 0 — Confirm Scope and Safety
 
-- Chỉ dùng tài khoản được ủy quyền; xác nhận account ID, region, resource owner và resource group.
-- Được phép **read-only audit** các resource production hay chỉ dùng **sandbox/diagram**? Ghi rõ.
-- Xác định phiên bản architecture, ngày review, mốc SLO/RTO/RPO và budget.
-- Không dùng tài khoản chủ/root AccessKey để “cho tiện”; không copy secrets vào bài nộp.
-- Ghi phạm vi **không được thao tác**: resource thật có khách hàng, xóa account, failover production, tắt backup/audit.
+- Use only authorized accounts; confirm account ID, region, resource owners, and resource groups.
+- Clarify whether **read-only auditing** of live resources is allowed or whether the review uses **sandbox/diagrams** only.
+- Lock architecture version, review date, SLO/RTO/RPO targets, and budget.
+- Never use owner accounts or root AccessKeys for convenience; never include secrets in submissions.
+- List **off-limits actions**: live customer resources, account deletion, production failovers, disabling backups/audits.
 
-### Gate 1 — Thu thập dữ liệu
+### Gate 1 — Data Collection
 
-1. Lập bảng tài nguyên theo account/region/zone/edition.
-2. Vẽ deployment/data flow/failure-domain diagrams.
-3. Thu RAM policy/trust, VPC/SG, OSS bucket policy, RDS config, secret/KMS policy ở mức đã ẩn thông tin nhạy cảm.
-4. Thu ActionTrail/Cloud Config evaluations, monitoring/ARMS metrics và log theo khoảng thời gian đại diện.
-5. Thu cost breakdown theo billing item, tags, existing discounts và budget rules.
-6. Ghi **data freshness**: mỗi evidence có timestamp, source, người thu và giới hạn.
+1. Compile the resource inventory by account/region/zone/edition.
+2. Draw deployment, data-flow, and failure-domain diagrams.
+3. Collect redacted RAM policies/trusts, VPC/SGs, OSS bucket policies, RDS configs, and secret/KMS policies.
+4. Collect ActionTrail/Cloud Config evaluations, monitoring/ARMS metrics, and representative logs.
+5. Collect cost breakdowns by billing item, tags, active discounts, and budget rules.
+6. Record **data freshness**: timestamp, source, collector, and caveats for every artifact.
 
-### Gate 2 — Đánh giá tĩnh
+### Gate 2 — Static Assessment
 
-Đánh tất cả controls thành PASS/FAIL/NOT_VERIFIED/NOT_APPLICABLE kèm severity. Review các **trust boundaries** và dependencies trước. **Không chấm theo tên dịch vụ**: "có RDS" chưa chứng minh HA; "có ActionTrail" chưa chứng minh log retention dài hạn.
+Mark every control `PASS`/`FAIL`/`NOT_VERIFIED`/`NOT_APPLICABLE` with severity. Inspect **trust boundaries** and dependencies first. **Never score by service name**: "has RDS" does not prove HA; "has ActionTrail" does not prove long-term log retention.
 
-### Gate 3 — Kiểm thử động có kiểm soát
+### Gate 3 — Controlled Dynamic Testing
 
-Trong sandbox/staging được phê duyệt, thực hiện:
+In an approved sandbox/staging environment, run:
 
-- Positive/negative RAM permission tests.
-- Cross-tenant authorization test cho invoice.
-- Load test theo mục tiêu SLI/SLO với stop conditions.
-- Thử mất một **instance giả định/staging** và quan sát ALB/ASG.
-- Recommendation dependency failure bằng test double/proxy.
-- Restore dữ liệu từ recovery point sang môi trường cô lập.
-- Budget/alert configuration review; **không tiêu thật tới ngưỡng** để thử email.
+- Positive and negative RAM permission tests.
+- Cross-tenant authorization tests for invoices.
+- Load tests against SLI/SLO targets with stop conditions.
+- Loss of a **simulated/staging instance** while observing ALB/ASG.
+- Recommendation dependency failure via test double/proxy.
+- Isolated restore from a recovery point.
+- Budget/alert config review (**never spend up to thresholds** just to trigger test emails).
 
-Nếu không được phép chạy dynamic tests, ghi `NOT_VERIFIED` và mô tả **bằng chứng cần có trước production**. Không bịa test results.
+If dynamic testing is unauthorized, record `NOT_VERIFIED` and specify **evidence required before production**—never fabricate results.
 
-### Gate 4 — Trade-off và quyết định
+### Gate 4 — Trade-Offs and Decisions
 
-So phương án A/B/C, ước tính base/best/worst-case, nêu 3 lợi ích và 3 rủi ro quan trọng của lựa chọn. Ký ADR, risk acceptance (nếu có), remediation backlog và kế hoạch 30/60/90.
+Compare Options A/B/C with best/base/worst-case estimates, stating 3 key benefits and 3 major risks of the chosen path. Sign the ADR, any risk acceptances, the remediation backlog, and the 30/60/90-day plan.
 
-### Gate 5 — Re-test và nghiệm thu
+### Gate 5 — Re-Test and Acceptance
 
-Chỉ chuyển finding sang **PASS** khi đã có chứng cứ. Kiểm tra:
+Switch a finding to **`PASS`** only with supporting evidence. Confirm:
 
-1. Không còn Critical unresolved.
-2. Security boundaries và business correctness tests đạt.
-3. SLO/failover/restore drill đạt hoặc có quyết định giảm scope chính thức.
-4. Cost report đã xét phí không đủ điều kiện, cost tags và budget.
-5. ADR, runbook, owner và rollback/tái kiểm tra rõ ràng.
+1. Zero unresolved Critical issues.
+2. Security boundaries and business-correctness tests pass.
+3. SLO/failover/restore drills pass or carry formal scope-reduction sign-offs.
+4. Cost report covers ineligible items, cost tags, and budgets.
+5. ADRs, runbooks, owners, and rollback/re-test paths are unambiguous.
 
-## 20. Bộ kiểm thử mẫu để người học thực hiện
+## 20. Sample Test Suite for Learners
 
-| ID | Test | Kỳ vọng | Bằng chứng |
+| ID | Test | Expected | Evidence |
 | --- | --- | --- | --- |
-| T01 | STS identity và permission review | Đúng account/role, không root AK | Caller identity, JSON policy |
-| T02 | Deployer bị chặn hành động IAM ngoài scope | Deny | Policy evaluation hoặc sandbox dry-run |
-| T03 | Tenant A gọi invoice của tenant B | 403 hoặc kết quả từ chối theo contract | Integration log không lộ PII |
-| T04 | OSS invoice bucket anonymous read | Deny | Bucket policy/object ACL và negative test |
-| T05 | API pod/ECS bị lỗi trong staging | Traffic chuyển sang replica còn khỏe | ALB healthy target và SLI |
-| T06 | Downstream recommendation trả 5xx | Core vẫn đúng, fallback ghi metric | Trace/fallback ratio |
-| T07 | RDS restore vào môi trường cô lập | RPO/RTO/data match | Recovery point ID, timestamp, checks |
-| T08 | Xác minh alert của ứng dụng | On-call nhận và biết runbook | CloudMonitor/ARMS alert config |
-| T09 | Cloud Config + ActionTrail evaluation | Có ít nhất một record/event thật | Rule result/trail event |
-| T10 | Tag cost allocation / unowned spend | Owner và exceptions rõ | Cost Analysis/Bill Details |
-| T11 | Budget và forecast | Scope/threshold/recipient chính xác | Budget record, latency note |
-| T12 | Tổng kết review | Điểm, blockers, ADR, owners, re-test | Architecture assessment pack |
+| T01 | STS identity and permission review | Correct account/role, zero root AKs | Caller identity, policy JSON |
+| T02 | Deployer blocked from out-of-scope IAM actions | Deny | Policy evaluation or sandbox dry-run |
+| T03 | Tenant A requests Tenant B's invoice | 403 or contract-defined denial | Integration logs without PII |
+| T04 | Anonymous read on OSS invoice bucket | Deny | Bucket policy/object ACL + negative test |
+| T05 | Staging API pod/ECS fails | Traffic shifts to healthy replica | ALB healthy targets and SLIs |
+| T06 | Downstream recommendation returns 5xx | Core flow remains accurate; fallback metric increments | Traces / fallback ratio |
+| T07 | Isolated RDS restore | RPO/RTO/data verified | Recovery point ID, timestamps, checks |
+| T08 | Verify application alert | On-call receives alert and knows runbook | CloudMonitor/ARMS alert config |
+| T09 | Cloud Config + ActionTrail evaluation | At least one real record/event | Rule evaluation / trail event |
+| T10 | Tag cost allocation / unowned spend | Owners and exceptions documented | Cost Analysis / Bill Details |
+| T11 | Budgets and forecasts | Scope/thresholds/recipients accurate | Budget record, latency notes |
+| T12 | Review summary | Scores, blockers, ADR, owners, re-tests | Complete architecture assessment pack |
 
-**Tất cả số liệu và kết quả trong bài là mẫu**, không phải lời khẳng định các bài kiểm thử T01–T12 đã được chạy trên cloud.
+**All numbers and results in this guide are illustrative samples**, not assertions that T01–T12 were run against live cloud accounts.
 
-### 20.1. Điều kiện dừng thử nghiệm động
+### 20.1. Dynamic Testing Stop Conditions
 
-Không tiếp tục load/failure test nếu: SLO cốt lõi của môi trường dùng chung bắt đầu vi phạm, RDS/queue có nguy cơ mất dữ liệu, billing vượt mức cho phép, traffic chạm production ngoài phạm vi hoặc chưa có owner can thiệp. **Không thử chaos trên production** chỉ vì muốn đủ điểm rubric.
+Abort load/failure tests immediately if shared-environment core SLOs degrade, RDS/queues risk data loss, bills exceed approved caps, traffic touches production out of scope, or no owner is available to intervene. **Never run chaos tests on production** just to score points on a rubric.
 
-## 21. Bộ artifact đánh giá cần nộp
+## 21. Assessment Artifacts to Submit
 
-| Tài liệu đầu ra minh họa | Nội dung |
+| Illustrative Output File | Contents |
 | --- | --- |
-| `architecture-overview.md` | Phạm vi, giả định, deployment và failure domain diagram |
-| `data-flow-threat-model.md` | Trust boundaries, assets, tenant security, threats và controls |
-| `security-review.md` | RAM/STS, network, OSS/RDS/KMS, audit, vulnerability với evidence |
-| `reliability-review.md` | SLI/SLO, failover, timeout/retry, backup/DR drill |
-| `cost-review.md` | Inventory, bill categories, base/best/worst, rightsizing, budget |
-| `architecture-scorecard.md` | Rubric 100 điểm và giải thích theo findings |
-| `risk-register.yml` | Finding IDs, priority, residual risk, owner, due date |
-| `architecture-decision-record.md` | So A/B/C, quyết định và trade-offs |
-| `test-evidence.md` | T01–T12, timestamp, resource scope, PASS/FAIL/NOT_VERIFIED |
-| `remediation-roadmap.md` | Kế hoạch hành động, dependencies và re-test |
-| `operations-runbook.md` | Alert, on-call, recovery và rollback |
-| `architecture-review-summary.md` | One-page executive recommendation Go/Conditional/No-Go |
+| `architecture-overview.md` | Scope, assumptions, deployment and failure-domain diagrams |
+| `data-flow-threat-model.md` | Trust boundaries, assets, tenant security, threats, controls |
+| `security-review.md` | RAM/STS, network, OSS/RDS/KMS, auditing, vulnerabilities with evidence |
+| `reliability-review.md` | SLIs/SLOs, failover, timeouts/retries, backup/DR drills |
+| `cost-review.md` | Inventory, billing categories, base/best/worst, rightsizing, budgets |
+| `architecture-scorecard.md` | 100-point rubric and finding-backed rationale |
+| `risk-register.yml` | Finding IDs, priorities, residual risks, owners, due dates |
+| `architecture-decision-record.md` | A/B/C comparison, decision, trade-offs |
+| `test-evidence.md` | T01–T12, timestamps, resource scopes, `PASS/FAIL/NOT_VERIFIED` |
+| `remediation-roadmap.md` | Action plan, dependencies, re-testing |
+| `operations-runbook.md` | Alerts, on-call, recovery, rollback |
+| `architecture-review-summary.md` | One-page executive Go / Conditional / No-Go recommendation |
 
-**Đây là tên sản phẩm học tập minh họa**, không phải yêu cầu tạo file khác trong thư mục module khi viết bài Markdown hiện tại.
+These filenames are **illustrative learner deliverables**, not requests to create extra files inside the module directory while authoring this Markdown lesson.
 
-### 21.1. Mẫu executive summary
+### 21.1. Sample Executive Summary
 
 ~~~markdown
 # Architecture Review — Java Shop / 2026-12
@@ -858,82 +858,82 @@ Total: 72 / 100
 
 Decision: NO-GO
 Critical blockers:
-  - SEC-001: deploy role quá rộng
-  - SEC-002: invoice cross-tenant authz chưa có bằng chứng
+  - SEC-001: deploy role too broad
+  - SEC-002: invoice cross-tenant authz lacks evidence
 High findings:
-  - REL-001: RDS restore drill chưa đạt
-  - REL-002: zone failure chưa có test evidence
-Financial baseline: 511.10 USD/month (giá giả định)
-Planning envelope: 613.32 USD/month (bao gồm buffer 20%)
+  - REL-001: RDS restore drill incomplete
+  - REL-002: zone failure lacks test evidence
+Financial baseline: 511.10 USD/month (hypothetical rates)
+Planning envelope: 613.32 USD/month (includes 20% buffer)
 Next review: YYYY-MM-DD
 Approvers: Security / SRE / Business / Finance
 ~~~
 
-Số liệu và tên trong bản mẫu **là giả định**. Một báo cáo thật phải cung cấp **link tới evidence** và trạng thái phát hiện cuối cùng tại thời điểm phê duyệt.
+Figures and names in the template **are hypothetical**. A real report must link directly to **evidence** and show the latest finding status at approval time.
 
-## 22. Các sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Hậu quả | Hướng khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chấm “có dịch vụ” thay cho “kiểm soát đã chạy đúng” | HA/audit/backup tưởng có nhưng thực tế không đủ | Test + evidence theo requirement |
-| Chỉ vẽ kiến trúc logical, bỏ account/trust boundary | Bỏ lộ quyền cross-account/tenant | Data flow và RAM role trust review |
-| Kết luận mã hóa đồng nghĩa bảo mật | OSS private/tenant rights hoặc KMS sai | Kiểm tra authorization + key lifecycle |
-| Dùng HTTP 200 làm business SLI | 200 chứa giao dịch sai vẫn tính thành công | Business correctness metrics |
-| Gắn 2 ECS cùng một zone rồi nhận “multi-zone” | Zone outage làm cả hai mất | Xác minh AZ placement và failover test |
-| Có backup nhưng chưa restore lần nào | RTO/RPO không được chứng minh | Drill cô lập và đo recovery |
-| Chỉ dùng CPU trung bình để rightsizing | Thiếu capacity peak/zone failover | p95/p99 + load test + min replicas |
-| Mua Savings Plan theo peak một ngày | Cam kết bỏ phí cả năm | Hourly baseline và roadmap |
-| Tin budget alert sẽ ngăn chi tiêu | Chi phí có thể vượt trước email | Quota/TTL/cost controls và on-call |
-| Cost Analysis có tag nhưng không bật cost allocation tags | Không phân bổ được hóa đơn | Bật tag và kiểm tra thời điểm dữ liệu |
-| Chỉ xem ActionTrail trong console | Dữ liệu cũ hơn 90 ngày có thể hết | Trail to SLS/OSS và retention |
-| Coi `NOT_VERIFIED` là `PASS` | Release thiếu bằng chứng | Giữ status đúng và bắt buộc re-test |
-| Dùng 95/100 che P0 đang mở | Rủi ro dữ liệu/tiền không được xử lý | No-Go gates độc lập với điểm số |
-| Thử phá hệ thống thật để có ảnh minh họa | Gây outage, mất dữ liệu hoặc phí | Sandbox/staging, test doubles, phê duyệt |
-| Roadmap chỉ có “nên cải thiện” | Không ai sửa, không biết khi nào xong | Owner, due date, acceptance test |
+| Scoring "service exists" instead of "control works" | Assumed HA/audits/backups fail in reality | Test + gather evidence per requirement |
+| Drawing only logical boxes, skipping account/trust boundaries | Misses cross-account/tenant leaks | Data-flow and RAM trust reviews |
+| Equating encryption with full security | Private OSS/tenant rights or KMS misconfigured | Verify authorization + key lifecycle |
+| Using HTTP 200 as the business SLI | Wrong data returning 200 masks failures | Add business-correctness metrics |
+| Placing 2 ECS in one zone and calling it "multi-zone" | Single zone outage kills both | Verify AZ placement and failover tests |
+| Having backups without ever running a restore | RTO/RPO remain unproven | Run isolated drills and measure recovery |
+| Rightsizing solely from average CPU | Under-provisioned for peaks and zone failovers | Check p95/p99 + load tests + min replicas |
+| Buying Savings Plans sized to one peak day | Over-committed spend wasted all year | Base on hourly baseline and roadmap |
+| Assuming budget alerts stop runaway spend | Spend accrues before email arrives | Quotas/TTLs/cost controls and on-call |
+| Tagging resources without enabling cost allocation tags | Bills remain unallocated | Enable tags and verify sync timing |
+| Viewing ActionTrail only in the console | History older than 90 days expires | Configure trails to SLS/OSS with retention |
+| Treating `NOT_VERIFIED` as `PASS` | Releases ship unverified | Keep accurate status and enforce re-tests |
+| Using 95/100 to override an open P0 | Severe data/financial risk left exposed | Enforce No-Go gates independent of score |
+| Breaking live prod systems for screenshots | Outages, data loss, or surprise fees | Use sandbox/staging, stubs, and approvals |
+| Writing roadmaps saying only "should improve" | Nothing gets fixed or tracked | Assign owners, due dates, acceptance tests |
 
-## 23. Câu hỏi tự kiểm tra và thảo luận hội đồng
+## 23. Self-Check and Board Discussion Questions
 
-1. Vì sao không thể đánh giá security, reliability và cost bằng ba điểm số độc lập rồi lấy trung bình?
-2. Trong ba phương án A/B/C, vì sao phương án B hợp lý hơn cho yêu cầu chịu lỗi một zone nhưng chưa cần mất toàn region?
-3. Nếu role deployer dùng `AdministratorAccess` nhưng ECS vẫn chạy ổn và bill thấp, quyết định release có thay đổi không?
-4. Sự khác biệt giữa **management events** và **data events** trong ActionTrail là gì?
-5. Tại sao **Cloud Config compliant** chưa chứng minh Spring Boot không có lỗ hổng IDOR?
-6. Vì sao 99,9% availability theo request không tương đương chính xác 43,2 phút khi traffic không đều?
-7. Hai ECS khác zone nhưng cùng một database single-zone có thể coi end-to-end multi-zone HA chưa?
-8. RPO 15 phút và backup mỗi 15 phút khác nhau ở chỗ nào?
-9. Có thể báo `RTO=PASS` chỉ vì restore job báo thành công không? Những mốc thời gian nào cần tính?
-10. Nếu Redis bị lỗi, tại sao fallback về RDS không có giới hạn có thể làm reliability tệ hơn?
-11. Tại sao giữ log dài hạn là vấn đề vừa bảo mật vừa chi phí? Ai phê duyệt retention?
-12. Tại sao “2 ECS × giá/giờ” chưa đủ mô tả tổng TCO của một ứng dụng?
-13. Quy tắc nào giúp chọn Savings Plan trên phần baseline thay vì mua cam kết theo mức peak?
-14. Một hệ thống đạt 92/100 nhưng chưa có test tenant isolation hóa đơn có thể Go-Live không?
-15. Nếu thiếu quyền truy cập production để kiểm thử, viết kết luận và roadmap thế nào cho trung thực?
-16. Phân biệt **accepted risk** với **not verified**. Ai có quyền ký chấp nhận residual risk?
-17. Biện pháp nào chứng minh việc đổi instance type/resize disk không làm hỏng dữ liệu?
-18. Một thay đổi giảm chi phí khiến RTO vượt mục tiêu: hội đồng nên yêu cầu bằng chứng và quyết định gì?
+1. Why can't security, reliability, and cost be evaluated as three independent scores averaged together?
+2. Among Options A/B/C, why does Option B fit tolerating one zone loss without full-region DR?
+3. If the deployer role uses `AdministratorAccess` while ECS runs smoothly and bills stay low, does the release decision change?
+4. What is the difference between **management events** and **data events** in ActionTrail?
+5. Why does **Cloud Config compliant** status not prove Spring Boot lacks an IDOR vulnerability?
+6. Why does 99.9% request-based availability not equal exactly 43.2 minutes of downtime under uneven traffic?
+7. Do two ECS instances in different zones sharing one single-zone database achieve end-to-end multi-zone HA?
+8. How does a 15-minute RPO differ from taking a backup every 15 minutes?
+9. Can you mark `RTO=PASS` solely because a restore job reported success? Which timestamps must be included?
+10. If Redis fails, why can an unbounded fallback directly to RDS worsen reliability?
+11. Why is long-term log retention both a security and a cost question? Who approves retention?
+12. Why is "2 ECS × hourly rate" insufficient to describe an application's TCO?
+13. What principle guides sizing a Savings Plan to the baseline rather than peak traffic?
+14. Can a system scoring 92/100 go live without cross-tenant invoice isolation tests?
+15. When lacking production access for testing, how should conclusions and roadmaps be written honestly?
+16. Distinguish **accepted risk** from **not verified**. Who has authority to sign off residual risk?
+17. What verifies that resizing instances or disks did not corrupt data?
+18. When a cost-cutting change pushes RTO past its target, what evidence and decision should the board demand?
 
-## 24. Tài liệu Alibaba Cloud tham khảo
+## 24. Alibaba Cloud References
 
-Các tài liệu chính thức sau hỗ trợ thẩm định mô hình **bảo mật, HA/DR, quan sát và FinOps**. Tên menu/edition/region và giá có thể thay đổi; luôn kiểm tra lại khi đánh giá một account thật:
+These official sources support evaluating **security, HA/DR, observability, and FinOps** models. Menu names, editions, regions, and prices may change—always re-verify against the target account:
 
-1. [RAM — Best practices for identity and access management](https://www.alibabacloud.com/help/en/ram/product-overview/best-practices-for-identity-and-access-control) — human/machine identities, least privilege và AccessKey.
+1. [RAM — Best practices for identity and access management](https://www.alibabacloud.com/help/en/ram/product-overview/best-practices-for-identity-and-access-control) — human/machine identities, least privilege, AccessKeys.
 2. [RAM — How RAM evaluates policies](https://www.alibabacloud.com/help/en/ram/policy-evaluation-process) — deny-by-default, explicit deny.
-3. [RAM — Authorization scopes](https://www.alibabacloud.com/help/en/ram/policy-models) — account/resource-group scope.
-4. [ECS — Security and compliance best practices](https://www.alibabacloud.com/help/en/ecs/user-guide/safety-governance-guidelines/) — OS, IAM, network, security audit.
-5. [Cloud Config — Compliance packages overview](https://www.alibabacloud.com/help/en/cloud-config/latest/compliance-packages-overview) — tài nguyên và rules có thể kiểm tra.
-6. [Cloud Config — Create a compliance package](https://www.alibabacloud.com/help/en/cloud-config/latest/create-a-compliance-package) — resource results và đánh giá compliance.
-7. [ActionTrail — Product overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail) — management/data events và retention.
-8. [ActionTrail — Trail overview](https://www.alibabacloud.com/help/en/actiontrail/user-guide/trail-overview) — lưu sự kiện lâu dài trong OSS/SLS.
-9. [ECS — Regions and zones](https://www.alibabacloud.com/help/en/ecs/user-guide/regions-and-zones) — AZ isolation và failure domain.
+3. [RAM — Authorization scopes](https://www.alibabacloud.com/help/en/ram/policy-models) — account and resource-group scopes.
+4. [ECS — Security and compliance best practices](https://www.alibabacloud.com/help/en/ecs/user-guide/safety-governance-guidelines/) — OS, IAM, network, security auditing.
+5. [Cloud Config — Compliance packages overview](https://www.alibabacloud.com/help/en/cloud-config/latest/compliance-packages-overview) — evaluable resources and rules.
+6. [Cloud Config — Create a compliance package](https://www.alibabacloud.com/help/en/cloud-config/latest/create-a-compliance-package) — resource results and compliance checks.
+7. [ActionTrail — Product overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail) — management/data events and retention.
+8. [ActionTrail — Trail overview](https://www.alibabacloud.com/help/en/actiontrail/user-guide/trail-overview) — long-term event delivery to OSS/SLS.
+9. [ECS — Regions and zones](https://www.alibabacloud.com/help/en/ecs/user-guide/regions-and-zones) — AZ isolation and failure domains.
 10. [ECS — Backup and high availability architecture](https://www.alibabacloud.com/help/en/ecs/user-guide/ecs-data-backup-mechanism-and-high-availability-architecture) — multi-zone HA, ASG, ALB, RDS.
-11. [Well-Architected Framework — Disaster recovery](https://www.alibabacloud.com/help/en/well-architected/disaster-tolerance/) — RTO/RPO, standby và recovery strategies.
-12. [CloudMonitor — Create an alert rule](https://www.alibabacloud.com/help/en/cms/cloudmonitor-1-0/user-guide/create-an-alert-rule) — metrics, notification, alert.
-13. [ECS — Monitoring and logging](https://www.alibabacloud.com/help/en/ecs/user-guide/monitoring-and-logging) — CloudMonitor, SLS, ActionTrail và disk metrics.
-14. [Expenses and Costs — Cost Analysis](https://www.alibabacloud.com/help/en/user-center/cost-analysis/) — báo cáo cost, filters, forecast và độ trễ dữ liệu.
-15. [Expenses and Costs — Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label) — tag không hồi tố.
-16. [Expenses and Costs — Budget Management](https://www.alibabacloud.com/help/en/user-center/how-to-manage-a-budget) — cost budget, alerts, estimate-to-actual.
-17. [Expenses and Costs — Cost Details](https://www.alibabacloud.com/help/en/user-center/cost-breakdown) — allocated cost và giới hạn version.
-18. [Expenses and Costs — Financial units](https://www.alibabacloud.com/help/en/user-center/cost-center-1) — phân bổ shared costs.
-19. [ECS — High-availability deployment](https://www.alibabacloud.com/help/en/ecs/user-guide/deploy-a-high-availability-architecture) — ví dụ nhiều instance.
+11. [Well-Architected Framework — Disaster recovery](https://www.alibabacloud.com/help/en/well-architected/disaster-tolerance/) — RTO/RPO, standbys, and recovery strategies.
+12. [CloudMonitor — Create an alert rule](https://www.alibabacloud.com/help/en/cms/cloudmonitor-1-0/user-guide/create-an-alert-rule) — metrics, notifications, alerts.
+13. [ECS — Monitoring and logging](https://www.alibabacloud.com/help/en/ecs/user-guide/monitoring-and-logging) — CloudMonitor, SLS, ActionTrail, disk metrics.
+14. [Expenses and Costs — Cost Analysis](https://www.alibabacloud.com/help/en/user-center/cost-analysis/) — cost reports, filters, forecasts, data latency.
+15. [Expenses and Costs — Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label) — non-retroactive tagging.
+16. [Expenses and Costs — Budget Management](https://www.alibabacloud.com/help/en/user-center/how-to-manage-a-budget) — cost budgets, alerts, estimate-to-actual.
+17. [Expenses and Costs — Cost Details](https://www.alibabacloud.com/help/en/user-center/cost-breakdown) — allocated costs and version limits.
+18. [Expenses and Costs — Financial units](https://www.alibabacloud.com/help/en/user-center/cost-center-1) — allocating shared costs.
+19. [ECS — High-availability deployment](https://www.alibabacloud.com/help/en/ecs/user-guide/deploy-a-high-availability-architecture) — multi-instance example.
 
-**Kết luận:** một kiến trúc Alibaba Cloud chỉ nên được hội đồng chấp thuận khi có thể nối được **yêu cầu nghiệp vụ → topology và trust boundary → biện pháp bảo mật → SLI/SLO và failure-domain tests → backup/restore evidence → TCO/budget → risk register và ADR → re-test**. Điểm số giúp nhìn toàn cảnh, nhưng **bằng chứng và điều kiện No-Go** mới bảo vệ dữ liệu khách hàng, tính liên tục của giao dịch và chi phí dài hạn.
+**Conclusion:** an Alibaba Cloud architecture deserves board approval only when it connects **business requirements → topology and trust boundaries → security controls → SLIs/SLOs and failure-domain tests → backup/restore evidence → TCO/budgets → risk register and ADRs → re-testing**. Scores give the big picture, yet **empirical evidence and No-Go gates** are what protect customer data, transaction continuity, and long-term costs.

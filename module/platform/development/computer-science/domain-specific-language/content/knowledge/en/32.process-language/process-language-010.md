@@ -1,12 +1,12 @@
-# Trực quan hóa quy trình
+# Process Visualization
 
-## 1. Trực quan hóa quy trình trong DSL là gì?
+## 1. What is process visualization in a DSL?
 
-Trong DSL quy trình (*process-specific language*), người thiết kế mô tả cách một công việc đi qua các bước, điều kiện, sự kiện, nhánh quyết định và trạng thái. Source DSL có thể rất chính xác nhưng khó hình dung khi quy trình có nhiều nhánh, vòng lặp, tác vụ song song hoặc tương tác giữa nhiều vai trò.
+In a process-specific language (process DSL), designers describe how work flows through steps, conditions, events, decision branches, and states. DSL source code can be very precise yet hard to picture when a process involves many branches, loops, parallel tasks, or interactions across multiple roles.
 
-**Trực quan hóa quy trình (*process visualization*)** là việc chuyển mô hình quy trình thành biểu diễn đồ họa để người dùng hiểu cấu trúc, đường đi, điều kiện và quan hệ giữa các thành phần. Sơ đồ có thể được tạo tự động từ source DSL, chỉnh sửa bằng giao diện trực quan hoặc đồng bộ hai chiều với mô hình nguồn.
+**Process visualization** is transforming a process model into a graphical representation so users understand its structure, paths, conditions, and relationships among components. Diagrams can be generated automatically from DSL source, edited via a visual interface, or synchronized bidirectionally with the source model.
 
-Ví dụ source:
+Example source:
 
 ~~~text
 process "OrderFulfillment" {
@@ -20,7 +20,7 @@ process "OrderFulfillment" {
 }
 ~~~
 
-Có thể biểu diễn thành sơ đồ:
+This can be rendered as a diagram:
 
 ~~~text
           +-------+
@@ -55,52 +55,52 @@ Có thể biểu diễn thành sơ đồ:
               +-----+
 ~~~
 
-Sơ đồ trên chỉ minh họa cấu trúc. Nếu nhánh no kết thúc quy trình ngay thì nó không được nối tiếp đến Ship order; nếu hai nhánh cùng hội tụ thì mô hình phải thể hiện điểm merge rõ ràng. Diagram cần phản ánh đúng semantics của DSL thay vì chỉ làm đẹp source.
+The diagram above illustrates structure only. If the `no` branch terminates the process immediately, it must not connect onward to `Ship order`; if two branches converge, the model must show an explicit merge point. Diagrams must accurately reflect DSL semantics rather than merely prettifying source code.
 
-Trực quan hóa giúp:
-- Nắm nhanh luồng công việc và các điểm quyết định.
-- Nhận biết nhánh, vòng lặp, song song và điểm kết thúc.
-- Trao đổi quy trình với người không đọc DSL.
-- Phát hiện bước bị cô lập hoặc đường đi không thể tới.
-- Điều hướng từ node trên sơ đồ về source.
-- Theo dõi execution đang chạy hoặc bị lỗi.
-- So sánh các phiên bản quy trình.
-- Hỗ trợ tài liệu hóa, review và onboarding.
+Visualization helps:
+- Quickly grasp workflow and decision points.
+- Spot branches, loops, parallelism, and termination points.
+- Discuss processes with stakeholders who do not read DSL code.
+- Detect isolated steps or unreachable paths.
+- Navigate from diagram nodes back to source code.
+- Monitor running or failing executions.
+- Compare process versions.
+- Support documentation, reviews, and onboarding.
 
-## 2. Mô hình quy trình và sơ đồ là hai lớp khác nhau
+## 2. Process models and diagrams are two distinct layers
 
-Một quy trình có semantics độc lập với cách nó được vẽ. Mô hình quy trình mô tả điều gì xảy ra và trong điều kiện nào; sơ đồ mô tả cách trình bày các thành phần đó trên mặt phẳng.
+A process has semantics independent of how it is drawn. The process model describes what happens and under what conditions; the diagram describes how those elements are laid out on a 2D plane.
 
-Ví dụ, hai sơ đồ có thể sắp xếp node khác nhau nhưng biểu diễn cùng một graph. Ngược lại, hai sơ đồ nhìn gần giống nhau có thể có semantics khác nếu một mũi tên biểu diễn sequence flow còn mũi tên kia biểu diễn data dependency.
+For example, two diagrams can arrange nodes differently while representing the exact same graph. Conversely, two visually similar diagrams can have different semantics if one arrow represents sequence flow while another represents data dependency.
 
-Nên phân biệt:
+Distinguish these layers:
 
-| Lớp | Nội dung |
+| Layer | Contents |
 |---|---|
-| Source DSL | Cú pháp người dùng viết |
-| Process model | Task, event, gateway, transition và quan hệ |
-| Semantic graph | Control flow, data flow, dependency và state transitions |
-| Diagram model | Node, edge, label, group, lane và metadata hiển thị |
-| Layout | Tọa độ, kích thước, hướng và cách đi dây |
-| Renderer | Vẽ diagram thành SVG, canvas hoặc giao diện editor |
+| Source DSL | Syntax written by the user |
+| Process model | Tasks, events, gateways, transitions, and relationships |
+| Semantic graph | Control flow, data flow, dependencies, and state transitions |
+| Diagram model | Nodes, edges, labels, groups, lanes, and display metadata |
+| Layout | Coordinates, dimensions, direction, and edge routing |
+| Renderer | Draws the diagram to SVG, canvas, or an editor UI |
 
-Diagram không nên trở thành nguồn duy nhất của semantics nếu DSL source là artifact có thẩm quyền. Tọa độ node có thể được lưu như presentation metadata, nhưng không được nhầm với thứ tự thực thi.
+Diagrams should not become the sole source of semantics if DSL source is the authoritative artifact. Node coordinates can be stored as presentation metadata, but must never be confused with execution order.
 
-## 3. Các loại quy trình có thể trực quan hóa
+## 3. Types of processes that can be visualized
 
-### 3.1. Workflow tuần tự
+### 3.1. Sequential workflows
 
-Workflow tuần tự gồm các task được thực hiện theo thứ tự:
+A sequential workflow consists of tasks executed in order:
 
 ~~~text
 Start -> Validate -> Approve -> Notify -> End
 ~~~
 
-Loại này phù hợp với flowchart đơn giản hoặc activity diagram.
+This suits simple flowcharts or activity diagrams.
 
-### 3.2. Quy trình có điều kiện
+### 3.2. Conditional processes
 
-Một decision node chọn đường đi theo điều kiện:
+A decision node picks a path by condition:
 
 ~~~text
           +-----------+
@@ -117,11 +117,11 @@ Một decision node chọn đường đi theo điều kiện:
           Allow  Deny
 ~~~
 
-Diagram cần thể hiện nhãn trên từng outgoing edge để người đọc hiểu điều kiện nào chọn nhánh.
+Diagrams need labels on each outgoing edge so readers understand which condition selects each branch.
 
-### 3.3. Quy trình có vòng lặp
+### 3.3. Processes with loops
 
-Một workflow có thể lặp cho đến khi điều kiện hoàn tất:
+A workflow can loop until a completion condition holds:
 
 ~~~text
       +---------+
@@ -139,11 +139,11 @@ Một workflow có thể lặp cho đến khi điều kiện hoàn tất:
        +------> Process
 ~~~
 
-Cần phân biệt vòng lặp có điều kiện, retry khi lỗi và vòng lặp qua nhiều phần tử trong collection. Chúng có thể được vẽ giống nhau nhưng có semantics và giới hạn khác nhau.
+Distinguish conditional loops, error retries, and loops over collection elements. They may look alike visually yet carry different semantics and bounds.
 
-### 3.4. Quy trình song song
+### 3.4. Parallel processes
 
-Một bước có thể tách thành nhiều nhánh đồng thời:
+A step can split into multiple concurrent branches:
 
 ~~~text
              +----------+
@@ -171,11 +171,11 @@ Một bước có thể tách thành nhiều nhánh đồng thời:
                 End
 ~~~
 
-Diagram phải thể hiện fork/join semantics. Hai mũi tên đi ra từ một node không tự động có nghĩa là chạy song song; trong DSL, chúng có thể là các lựa chọn thay thế.
+Diagrams must express fork/join semantics. Two arrows leaving a node do not automatically mean parallel execution; in a DSL, they may represent mutually exclusive alternatives.
 
-### 3.5. State machine
+### 3.5. State machines
 
-State machine tập trung vào trạng thái và sự kiện chuyển trạng thái:
+State machines focus on states and state-changing events:
 
 ~~~text
 [DRAFT] --submit--> [PENDING]
@@ -184,75 +184,75 @@ State machine tập trung vào trạng thái và sự kiện chuyển trạng th
 [APPROVED] --ship--> [SHIPPED]
 ~~~
 
-State diagram phù hợp khi đối tượng nghiệp vụ có lifecycle rõ ràng như đơn hàng, ticket, hợp đồng hoặc yêu cầu phê duyệt.
+State diagrams suit business objects with clear lifecycles such as orders, tickets, contracts, or approval requests.
 
-### 3.6. Quy trình tương tác nhiều vai trò
+### 3.6. Multi-role interactive processes
 
-Khi nhiều bộ phận hoặc hệ thống tham gia, swimlane diagram giúp thể hiện ai chịu trách nhiệm cho mỗi task. Các lane có thể đại diện cho:
-- Người dùng.
-- Nhân viên vận hành.
-- Service backend.
-- Hệ thống thanh toán.
-- Hệ thống kho.
-- Hệ thống bên ngoài.
+When multiple departments or systems participate, swimlane diagrams show who owns each task. Lanes can represent:
+- End users.
+- Operations staff.
+- Backend services.
+- Payment systems.
+- Inventory systems.
+- External systems.
 
-## 4. Chọn notation phù hợp
+## 4. Choosing the right notation
 
-Không phải quy trình nào cũng nên dùng cùng một loại diagram.
+Not every process should use the same diagram type.
 
-| Notation | Trọng tâm | Khi phù hợp |
+| Notation | Focus | When appropriate |
 |---|---|---|
-| Flowchart | Bước và nhánh điều khiển | Quy trình nhỏ, giải thích nhanh |
-| BPMN | Event, task, gateway, participant và message flow | Business process có nhiều vai trò |
-| UML Activity Diagram | Activity, control flow, fork/join và partition | Mô tả hoạt động của hệ thống |
-| State Machine Diagram | State, event, guard và transition | Lifecycle của một entity |
-| Sequence Diagram | Message theo thời gian giữa participant | Tương tác service hoặc actor |
-| Data Flow Diagram | Dữ liệu di chuyển và biến đổi | Pipeline hoặc luồng dữ liệu |
-| Petri Net | Place, transition và token | Concurrency, synchronization và resource constraints |
+| Flowchart | Steps and control branches | Small processes, quick explanations |
+| BPMN | Events, tasks, gateways, participants, and message flows | Business processes across multiple roles |
+| UML Activity Diagram | Activities, control flow, fork/join, and partitions | Describing system or algorithmic workflows |
+| State Machine Diagram | States, events, guards, and transitions | Lifecycle of a single entity |
+| Sequence Diagram | Chronological messages across participants | Service or actor interactions |
+| Data Flow Diagram | Data movement and transformation | Pipelines or data flows |
+| Petri Net | Places, transitions, and tokens | Concurrency, synchronization, and resource constraints |
 
-### 4.1. Flowchart
+### 4.1. Flowcharts
 
-Flowchart đơn giản, dễ đọc và thường phù hợp để hiển thị overview. Tuy nhiên, khi có nhiều participant, message event hoặc compensation, flowchart có thể không đủ biểu đạt.
+Flowcharts are simple, readable, and suit high-level overviews. However, with multiple participants, message events, or compensations, flowcharts may lack expressive power.
 
 ### 4.2. BPMN
 
-BPMN (*Business Process Model and Notation*) cung cấp các khái niệm như:
-- Event: start, intermediate và end.
-- Activity: task và subprocess.
-- Gateway: exclusive, inclusive và parallel.
+BPMN (*Business Process Model and Notation*) provides concepts such as:
+- Events: start, intermediate, and end.
+- Activities: tasks and subprocesses.
+- Gateways: exclusive, inclusive, and parallel.
 - Sequence flow.
 - Message flow.
-- Pool và lane.
-- Boundary event.
-- Timer, error và compensation.
+- Pools and lanes.
+- Boundary events.
+- Timers, errors, and compensation.
 
-Nếu DSL dùng semantics gần BPMN, có thể ánh xạ trực tiếp các construct tương ứng. Nếu DSL có semantics riêng, không nên gán tên BPMN cho node chỉ vì hình dạng giống nhau.
+If a DSL uses BPMN-like semantics, corresponding constructs can map directly. If the DSL has distinct semantics, never slap BPMN names onto nodes merely because shapes look similar.
 
-### 4.3. UML Activity Diagram
+### 4.3. UML Activity Diagrams
 
-Activity diagram phù hợp để mô tả control flow, object flow, partition, decision/merge và fork/join. Nó thường được dùng cho quy trình ở cấp hệ thống hoặc thuật toán.
+Activity diagrams suit describing control flow, object flow, partitions, decision/merge nodes, and fork/join. They are often used for system-level or algorithmic processes.
 
-### 4.4. State machine diagram
+### 4.4. State machine diagrams
 
-State machine nhấn mạnh trạng thái của một đối tượng, trigger, guard, transition action và entry/exit action. Nó không thay thế workflow diagram nếu mục tiêu là mô tả thứ tự các công việc giữa nhiều actor.
+State machines emphasize an object's states, triggers, guards, transition actions, and entry/exit actions. They do not replace workflow diagrams when the goal is showing task sequences across multiple actors.
 
-### 4.5. Sequence diagram
+### 4.5. Sequence diagrams
 
-Sequence diagram mô tả thông điệp giữa participant theo trục thời gian. Nó hữu ích khi quy trình DSL gọi nhiều service hoặc API và cần thấy thứ tự request/response.
+Sequence diagrams depict messages among participants along a timeline. They are useful when a DSL process invokes multiple services or APIs and readers need to see request/response ordering.
 
-### 4.6. Data flow diagram
+### 4.6. Data flow diagrams
 
-Data flow diagram nhấn mạnh nguồn dữ liệu, process, store và sink. Một quy trình có thể có control flow hợp lệ nhưng data flow thiếu input hoặc tạo output không được dùng; hai góc nhìn cần được phân biệt.
+Data flow diagrams highlight data sources, processes, stores, and sinks. A process can have valid control flow while its data flow lacks an input or produces an unused output; the two perspectives must remain distinct.
 
-### 4.7. Petri net
+### 4.7. Petri nets
 
-Petri net biểu diễn trạng thái bằng place, hành động bằng transition và token biểu diễn điều kiện hiện có. Nó có thể mô tả concurrency, synchronization, deadlock và resource sharing. Đây là notation chuyên biệt hơn flowchart và cần giải thích cho người dùng chưa quen.
+Petri nets represent states as places, actions as transitions, and tokens as current conditions. They can model concurrency, synchronization, deadlocks, and resource sharing. This notation is more specialized than flowcharts and requires explanation for unfamiliar readers.
 
-## 5. Ánh xạ DSL thành diagram
+## 5. Mapping DSLs to diagrams
 
 ### 5.1. Model-to-view pipeline
 
-Một pipeline thường gồm:
+A typical pipeline consists of:
 
 ~~~text
 DSL Source
@@ -279,21 +279,21 @@ Renderer
 Interactive Diagram
 ~~~
 
-- Parser nhận diện cấu trúc source.
-- Semantic analyzer resolve tên, điều kiện và reference.
-- Process model biểu diễn các phần tử nghiệp vụ.
-- Semantic graph chuẩn hóa quan hệ giữa chúng.
-- Diagram projection chọn notation và chuyển semantic element thành diagram element.
-- Layout engine tính vị trí và đường nối.
-- Renderer hiển thị kết quả.
+- Parser recognizes source syntax.
+- Semantic analyzer resolves names, conditions, and references.
+- Process model represents business elements.
+- Semantic graph normalizes relationships among them.
+- Diagram projection chooses a notation and translates semantic elements into diagram elements.
+- Layout engine computes coordinates and edge routes.
+- Renderer displays the result.
 
-Tách các bước này giúp thay đổi giao diện mà không phải thay đổi semantics của quy trình.
+Separating these stages allows changing the visual presentation without altering process semantics.
 
 ### 5.2. Node mapping
 
-Mỗi node trong process model có thể ánh xạ thành một hoặc nhiều diagram nodes.
+Each node in the process model can map to one or more diagram nodes.
 
-Ví dụ:
+Examples:
 
 | DSL construct | Diagram element |
 |---|---|
@@ -301,50 +301,50 @@ Ví dụ:
 | end | End event |
 | task | Task/activity |
 | decision | Exclusive gateway |
-| parallel | Parallel gateway hoặc fork |
+| parallel | Parallel gateway or fork |
 | wait | Timer/intermediate event |
 | call process | Subprocess/call activity |
 | state | State node |
 | transition | Directed edge |
-| participant | Pool hoặc lane |
+| participant | Pool or lane |
 
-Mapping cần được định nghĩa theo semantics của DSL. Một construct có thể không có hình tương đương trực tiếp trong notation được chọn; khi đó cần custom shape hoặc annotation.
+Mappings must match DSL semantics. A construct might lack a direct shape equivalent in the chosen notation; in that case, use a custom shape or annotation.
 
 ### 5.3. Edge mapping
 
-Các quan hệ thường cần phân biệt:
-- Sequence flow: thứ tự điều khiển.
-- Conditional flow: cạnh có guard.
-- Message flow: trao đổi giữa participant.
-- Data dependency: một bước dùng output của bước khác.
-- State transition: chuyển từ state này sang state khác.
-- Association: liên kết annotation hoặc artifact.
+Common relationships that must be distinguished:
+- Sequence flow: execution control order.
+- Conditional flow: guarded edge.
+- Message flow: exchange between participants.
+- Data dependency: one step consuming another step's output.
+- State transition: moving from one state to another.
+- Association: linking annotations or artifacts.
 
-Không nên vẽ tất cả bằng cùng một loại mũi tên vì người đọc có thể hiểu sai ý nghĩa.
+Do not draw all relationships with identical arrows, as readers can misinterpret their meaning.
 
 ### 5.4. Stable element identity
 
-Node và edge cần ID ổn định để:
-- Liên kết diagram với source.
-- Giữ layout sau khi source đổi.
-- Đồng bộ selection.
-- Gắn runtime state.
-- So sánh phiên bản.
-- Lưu comment hoặc review annotation.
+Nodes and edges need stable IDs to:
+- Link diagrams to source code.
+- Preserve layouts across source edits.
+- Synchronize selections.
+- Attach runtime execution states.
+- Compare versions.
+- Anchor comments or review annotations.
 
-Không nên dùng line number làm ID vì việc chèn dòng sẽ làm identity thay đổi. Có thể dùng explicit ID trong DSL, generated stable ID hoặc identity dựa trên model element có quy tắc migration rõ ràng.
+Never use line numbers as IDs because inserting a line shifts identities. Use explicit IDs in the DSL, generated stable IDs, or model-element identities with clear migration rules.
 
-## 6. Control flow và data flow
+## 6. Control flow and data flow
 
 ### 6.1. Control flow
 
-Control flow cho biết bước nào có thể thực hiện tiếp theo. Ví dụ task A hoàn tất thì task B bắt đầu, hoặc decision chọn một trong hai nhánh.
+Control flow shows which step can execute next—for example, task B starts after task A finishes, or a decision picks one of two branches.
 
-Control flow thường được biểu diễn bằng directed edges.
+Control flow is usually drawn with directed edges.
 
 ### 6.2. Data flow
 
-Data flow cho biết dữ liệu được tạo, đọc, biến đổi và truyền giữa các bước:
+Data flow shows how data is created, read, transformed, and passed between steps:
 
 ~~~text
 [Read Order] --order--> [Validate]
@@ -352,30 +352,30 @@ Data flow cho biết dữ liệu được tạo, đọc, biến đổi và truy�
 [Approve] --approvalResult--> [Notify]
 ~~~
 
-Data flow có thể là một graph riêng hoặc được hiển thị như overlay trên process diagram.
+Data flow can be a separate graph or overlaid onto a process diagram.
 
-### 6.3. Phân biệt control edge và data edge
+### 6.3. Distinguishing control edges from data edges
 
-Một bước có thể gửi dữ liệu đến bước khác nhưng không quyết định thứ tự thực thi; ngược lại, control flow có thể nối hai bước không chia sẻ output trực tiếp.
+One step can pass data to another without dictating execution order; conversely, control flow can connect two steps that do not share direct outputs.
 
-Diagram cần phân biệt bằng kiểu đường, màu, nhãn hoặc layer. Không chỉ dựa vào màu vì người dùng có thể không phân biệt được màu hoặc in đen trắng.
+Diagrams must distinguish them via line styles, colors, labels, or layers. Do not rely on color alone since users may be colorblind or print in grayscale.
 
 ### 6.4. Data mapping
 
-Với task có input/output mapping, có thể hiển thị:
+For tasks with input/output mappings, diagrams can show:
 - Input parameters.
 - Output variables.
-- Data transformation.
-- Data store read/write.
+- Data transformations.
+- Data store reads/writes.
 - Schema/type information.
 
-Ở mức overview, chỉ hiển thị tên dữ liệu chính; chi tiết mapping có thể nằm trong properties panel để tránh làm diagram quá tải.
+At the overview level, display only key data names; put full mapping details inside a properties panel to avoid cluttering the diagram.
 
-## 7. Decision gateway và điều kiện nhánh
+## 7. Decision gateways and branch conditions
 
-Decision node thể hiện nơi quy trình chọn đường đi.
+Decision nodes show where a process selects a path.
 
-Ví dụ:
+Example:
 
 ~~~text
 decision "Payment status"
@@ -384,82 +384,82 @@ decision "Payment status"
     otherwise -> retry
 ~~~
 
-Diagram có thể hiển thị gateway cùng label trên mỗi edge.
+The diagram can render the gateway with labels on each outgoing edge.
 
-### 7.1. Exclusive gateway
+### 7.1. Exclusive gateways
 
-Exclusive gateway chọn đúng một nhánh trong số các nhánh hợp lệ. Cần có:
-- Điều kiện rõ ràng.
-- Quy tắc ưu tiên nếu điều kiện có thể overlap.
-- Default branch hoặc hành vi khi không nhánh nào match.
+Exclusive gateways select exactly one valid branch. They need:
+- Clear conditions.
+- Precedence rules if conditions can overlap.
+- A default branch or behavior when no branch matches.
 
-### 7.2. Inclusive gateway
+### 7.2. Inclusive gateways
 
-Inclusive gateway có thể chọn một hoặc nhiều nhánh. Nó khác exclusive gateway vì nhiều nhánh có thể cùng được thực hiện. Join tương ứng cần chờ đúng tập nhánh đã được kích hoạt theo semantics của process.
+Inclusive gateways can select one or more branches. They differ from exclusive gateways because multiple branches can run together. The corresponding join must wait for the exact set of activated branches under process semantics.
 
-### 7.3. Parallel gateway
+### 7.3. Parallel gateways
 
-Parallel gateway kích hoạt nhiều nhánh đồng thời hoặc đồng bộ các nhánh tại điểm join. Cần biểu diễn fork và join rõ ràng, tránh người đọc hiểu nhầm thành lựa chọn.
+Parallel gateways activate multiple branches simultaneously or synchronize branches at a join point. Render forks and joins clearly so readers do not mistake them for choices.
 
-### 7.4. Default flow
+### 7.4. Default flows
 
-Một cạnh default có thể được dùng khi không điều kiện nào khác thỏa. Diagram nên đánh dấu cạnh default để người đọc biết đây là fallback.
+A default edge is taken when no other condition holds. Diagrams should mark default edges so readers recognize the fallback path.
 
-### 7.5. Guard expression
+### 7.5. Guard expressions
 
-Điều kiện có thể dài hoặc chứa nhiều predicate. Diagram nên hiển thị label rút gọn và cho phép mở expression đầy đủ trong panel hoặc tooltip. Không nên cắt bỏ nội dung mà không có cách xem chi tiết.
+Conditions can be long or contain multiple predicates. Diagrams should display shortened labels and allow opening the full expression in a panel or tooltip. Never truncate content without providing a way to inspect the full condition.
 
-## 8. Event, timer, error và compensation
+## 8. Events, timers, errors, and compensation
 
-Quy trình thực tế thường có sự kiện ngoài task thông thường.
+Real-world processes include events beyond ordinary tasks.
 
-### 8.1. Start và end events
+### 8.1. Start and end events
 
-Start event xác định điểm bắt đầu một instance. End event xác định cách kết thúc. Có thể có nhiều loại kết thúc:
-- Hoàn tất bình thường.
-- Kết thúc lỗi.
-- Hủy.
-- Kết thúc nhánh hoặc subprocess.
+Start events mark where an instance begins. End events mark how it finishes. There can be multiple end types:
+- Normal completion.
+- Error termination.
+- Cancellation.
+- Branch or subprocess termination.
 
-Nếu semantics khác nhau, diagram cần dùng icon/shape và label khác nhau.
+Where semantics differ, diagrams must use distinct icons/shapes and labels.
 
 ### 8.2. Intermediate events
 
-Intermediate event xuất hiện giữa quá trình:
+Intermediate events occur mid-process:
 - Message received.
 - Timer elapsed.
 - Signal received.
 - Condition became true.
 - Error caught.
 
-Chúng giúp thể hiện thời gian chờ và tương tác với hệ thống bên ngoài.
+They express waiting periods and external system interactions.
 
 ### 8.3. Boundary events
 
-Boundary event gắn với một activity, chẳng hạn timeout hoặc error xảy ra trong lúc task đang chạy. Diagram cần cho biết event interrupting task hay non-interrupting.
+Boundary events attach to an activity, such as a timeout or error occurring while a task runs. Diagrams must show whether the event interrupts the task or is non-interrupting.
 
 ### 8.4. Compensation
 
-Compensation mô tả hành động bù trừ khi quy trình đã thực hiện một side effect nhưng sau đó thất bại. Ví dụ đã reserve stock thì khi payment thất bại cần release stock.
+Compensation describes compensating actions when a process already created a side effect before later failing—for example, releasing reserved stock when payment fails.
 
-Compensation không phải rollback database tự động. Nó là một hành động nghiệp vụ riêng và nên được thể hiện bằng quan hệ hoặc ký hiệu khác với sequence flow thông thường.
+Compensation is not automatic database rollback. It is a distinct business action and should be represented with notations or edges distinct from regular sequence flows.
 
-### 8.5. Retry
+### 8.5. Retries
 
-Retry có thể được vẽ như loop, nhưng cần thể hiện:
+Retries can be drawn as loops, yet must show:
 - Retry trigger.
 - Maximum attempts.
 - Delay/backoff.
 - Retryable error categories.
-- Hành động sau khi hết retry.
+- Action when retries are exhausted.
 
-Một loop vô hạn và retry có giới hạn không nên trông giống nhau mà không có annotation.
+An unbounded loop and a bounded retry should not look identical without annotations.
 
-## 9. Swimlane, pool và participant
+## 9. Swimlanes, pools, and participants
 
-Swimlane diagram phân chia quy trình theo trách nhiệm.
+Swimlane diagrams partition a process by responsibility.
 
-Ví dụ:
+Example:
 
 ~~~text
 +----------------------+----------------------+----------------------+
@@ -474,34 +474,34 @@ Ví dụ:
 +----------------------+----------------------+----------------------+
 ~~~
 
-### 9.1. Pool và lane
+### 9.1. Pools and lanes
 
-Pool thường đại diện một participant độc lập như tổ chức hoặc process participant. Lane chia trách nhiệm bên trong participant, ví dụ team hoặc service.
+A pool typically represents an independent participant such as an organization or process participant. Lanes divide responsibilities within a participant, such as teams or services.
 
 ### 9.2. Assignment
 
-Mỗi task có thể được gán cho:
-- Role.
-- User group.
-- Department.
-- Service.
-- External participant.
+Each task can be assigned to:
+- A role.
+- A user group.
+- A department.
+- A service.
+- An external participant.
 
-Diagram cần phân biệt owner, executor và initiator nếu DSL mô hình hóa riêng các vai trò này.
+Diagrams should distinguish owner, executor, and initiator if the DSL models those roles separately.
 
-### 9.3. Message flow
+### 9.3. Message flows
 
-Message flow thể hiện trao đổi giữa participant. Nó không giống sequence flow trong cùng một process. Với BPMN-like notation, cần giữ quy tắc nối giữa pool và lane phù hợp.
+Message flows depict exchanges between participants. They are not the same as sequence flows within a single process. In BPMN-like notations, follow rules connecting pools and lanes properly.
 
-### 9.4. Lane không đồng nghĩa với thread
+### 9.4. Lanes do not equate to threads
 
-Lane biểu diễn trách nhiệm hoặc participant ở mức mô hình. Nó không tự động có nghĩa task chạy trên một thread hoặc process OS riêng. Concurrency phải đến từ semantics của DSL.
+Lanes represent model-level responsibility or participants. They do not automatically mean tasks run on separate OS threads or processes. Concurrency must originate from DSL semantics.
 
-## 10. Subprocess và phân cấp quy trình
+## 10. Subprocesses and process hierarchy
 
-Quy trình lớn có thể được chia thành subprocess hoặc reusable process.
+Large processes can be factored into subprocesses or reusable processes.
 
-Diagram overview có thể hiển thị một collapsed subprocess:
+An overview diagram can show a collapsed subprocess:
 
 ~~~text
 +--------------------------+
@@ -512,88 +512,88 @@ Diagram overview có thể hiển thị một collapsed subprocess:
 +--------------------------+
 ~~~
 
-Khi mở rộng, người dùng thấy các bước bên trong.
+When expanded, users see the internal steps.
 
-### 10.1. Collapsed và expanded view
+### 10.1. Collapsed and expanded views
 
-Collapsed view giúp giữ diagram tổng quan dễ đọc. Expanded view cho phép xem chi tiết. Cần giữ cùng process identity giữa hai chế độ.
+Collapsed views keep overview diagrams readable. Expanded views let users inspect details. Preserve the same process identity across both modes.
 
-### 10.2. Call activity
+### 10.2. Call activities
 
-Một process có thể gọi reusable process khác. Diagram cần phân biệt:
-- Subprocess inline.
-- Call đến process dùng chung.
-- Event subprocess.
-- Embedded workflow.
+A process can invoke another reusable process. Diagrams should distinguish:
+- Inline subprocesses.
+- Calls to shared processes.
+- Event subprocesses.
+- Embedded workflows.
 
-### 10.3. Boundary và scope
+### 10.3. Boundaries and scopes
 
-Subprocess có thể có variable scope, error boundary và transaction boundary riêng. Khi hiển thị chi tiết, cần thể hiện scope để người dùng hiểu dữ liệu và lỗi được xử lý ở đâu.
+Subprocesses can have their own variable scopes, error boundaries, and transaction boundaries. When showing details, display scopes so users understand where data and errors are handled.
 
-## 11. Layout engine và bố cục sơ đồ
+## 11. Layout engines and diagram layout
 
-Sau khi có diagram graph, layout engine tính tọa độ node và đường nối.
+Once a diagram graph exists, the layout engine computes node coordinates and edge paths.
 
-### 11.1. Các kiểu layout
+### 11.1. Layout types
 
-| Layout | Đặc điểm | Phù hợp |
+| Layout | Characteristics | Best suited for |
 |---|---|---|
-| Hierarchical / layered | Sắp node theo tầng | Flow từ trái sang phải hoặc trên xuống |
-| Tree | Một gốc, nhiều nhánh | Decision tree hoặc phân cấp |
-| Force-directed | Node phân tán theo lực | Dependency graph, mạng quan hệ |
-| Orthogonal | Edge đi ngang/dọc, góc vuông | Workflow nghiệp vụ |
-| Circular | Node theo vòng tròn | Quan hệ tuần hoàn hoặc state overview |
-| Manual | Người dùng tự đặt vị trí | Diagram cần bố cục biên tập riêng |
+| Hierarchical / layered | Arranges nodes in tiers | Left-to-right or top-to-bottom flows |
+| Tree | One root, branching descendants | Decision trees or hierarchies |
+| Force-directed | Nodes positioned by simulated forces | Dependency graphs, relationship networks |
+| Orthogonal | Horizontal/vertical edges, right angles | Business workflows |
+| Circular | Nodes arranged on a circle | Cyclic relationships or state overviews |
+| Manual | User places positions explicitly | Diagrams needing curated editorial layouts |
 
-Flowchart thường hợp với hierarchical layout. Dependency graph có thể phù hợp force-directed, nhưng không phải lựa chọn tốt cho mọi workflow vì thứ tự thực thi có thể khó đọc.
+Flowcharts generally suit hierarchical layouts. Dependency graphs can fit force-directed layouts, which are poor choices for most workflows because execution order becomes hard to read.
 
 ### 11.2. Direction
 
-Layout có thể theo:
+Layouts can flow:
 - Left-to-right.
 - Top-to-bottom.
 - Right-to-left.
 - Bottom-to-top.
 
-Direction nên là cấu hình trình bày. Thay đổi hướng không được làm thay đổi control flow.
+Direction should be a presentation setting. Changing direction must never alter control flow.
 
 ### 11.3. Node sizing
 
-Kích thước node có thể phụ thuộc:
-- Loại node.
+Node sizes can depend on:
+- Node type.
 - Label.
-- Nội dung annotation.
-- Số lượng input/output.
+- Annotation content.
+- Number of inputs/outputs.
 - Expanded/collapsed state.
 
-Nên có min/max size để một label rất dài không làm sơ đồ mất cân đối.
+Enforce minimum and maximum sizes so a very long label does not unbalance the diagram.
 
 ### 11.4. Edge routing
 
-Edge có thể dùng:
-- Straight line.
+Edges can use:
+- Straight lines.
 - Orthogonal routing.
 - Curved routing.
-- Self-loop.
-- Bus hoặc shared segment nếu notation hỗ trợ.
+- Self-loops.
+- Buses or shared segments if notation allows.
 
-Edge routing nên hạn chế giao cắt và tránh đi qua node. Tuy nhiên, không nên làm đường đi phức tạp đến mức người đọc khó lần theo hướng mũi tên.
+Edge routing should minimize crossings and avoid passing through nodes. However, do not make paths so convoluted that readers struggle to follow arrow directions.
 
 ### 11.5. Crossing reduction
 
-Khi graph lớn, edge có thể giao nhau. Layout engine có thể sắp xếp node và lane để giảm crossing. Không phải mọi crossing đều có thể loại bỏ; cần ưu tiên giữ semantics và thứ tự quan trọng.
+In large graphs, edges can cross. The layout engine can reorder nodes and lanes to minimize crossings. Not every crossing can be eliminated; prioritize preserving semantics and clear primary ordering.
 
 ### 11.6. Cycles
 
-Workflow có loop nên layout thể hiện rõ cạnh quay lại. Không nên cố ép graph thành DAG nếu chu trình là một phần semantics. Có thể dùng routing riêng cho back-edge hoặc vùng loop.
+Workflows with loops should route backward edges clearly. Never force a graph into a DAG if cycles are part of its semantics. Dedicated routing can highlight back-edges or loop regions.
 
-### 11.7. Deterministic layout
+### 11.7. Deterministic layouts
 
-Cùng process model và cùng layout options nên tạo bố cục ổn định nếu có thể. Layout thay đổi ngẫu nhiên gây diff khó review và làm người dùng mất vị trí node sau mỗi lần reload.
+The same process model and layout options should produce a stable layout whenever possible. Randomly shifting layouts produce noisy diffs and disorient users on every reload.
 
-## 12. Diagram model và metadata trình bày
+## 12. Diagram model and presentation metadata
 
-Một diagram model có thể chứa:
+A diagram model can contain:
 
 ~~~json
 {
@@ -621,391 +621,391 @@ Một diagram model có thể chứa:
 }
 ~~~
 
-Các trường có thể chia thành hai nhóm:
+Fields divide into two groups:
 
 **Semantic metadata**
 - Semantic element ID.
 - Element kind.
-- Source/target reference.
-- Guard hoặc event reference.
+- Source/target references.
+- Guard or event references.
 - Participant/role.
-- Data dependency.
+- Data dependencies.
 
 **Presentation metadata**
-- Bounds và position.
-- Label placement.
-- Color/theme.
+- Bounds and positions.
+- Label placements.
+- Colors/themes.
 - Collapsed state.
 - Routing points.
-- Viewport và zoom.
+- Viewport and zoom.
 
-Presentation metadata có thể lưu riêng với process source để người dùng chỉnh bố cục mà không thay đổi hành vi quy trình.
+Presentation metadata can be stored separately from process source so users can adjust layouts without altering process behavior.
 
-## 13. Tương tác trong DSL editor
+## 13. Interactivity in DSL editors
 
-Trực quan hóa hữu ích nhất khi người dùng có thể tương tác với diagram.
+Visualization is most valuable when users can interact with the diagram.
 
-### 13.1. Selection đồng bộ với source
+### 13.1. Selection synchronized with source
 
-Khi chọn node trên diagram, editor có thể:
-- Mở file DSL tương ứng.
-- Đặt cursor tại source range.
-- Highlight declaration hoặc block.
-- Hiển thị properties của node.
+When selecting a node on the diagram, the editor can:
+- Open the corresponding DSL file.
+- Place the cursor at the source range.
+- Highlight the declaration or block.
+- Display the node's properties.
 
-Khi đặt cursor trong source, diagram có thể highlight node tương ứng.
+When placing the cursor in source code, the diagram can highlight the matching node.
 
 ### 13.2. Source mapping
 
-Mỗi semantic element nên giữ source URI và range. Với element sinh ra từ macro hoặc generated process, cần source map về construct gốc.
+Each semantic element should retain its source URI and range. For elements expanded from macros or generated processes, maintain source maps back to the originating construct.
 
-Một node có thể tương ứng với nhiều source ranges nếu DSL dùng composite construct. Ví dụ một gateway được tạo từ cả declaration và các branch clauses.
+One node may correspond to multiple source ranges if the DSL uses composite constructs—for example, a gateway built from both a declaration and its branch clauses.
 
-### 13.3. Hover và properties panel
+### 13.3. Hover and properties panels
 
-Hover có thể hiển thị:
-- Tên node.
-- Loại task/event/gateway.
-- Guard condition.
+Hovering can display:
+- Node name.
+- Task/event/gateway type.
+- Guard conditions.
 - Input/output variables.
-- Owner hoặc participant.
-- Retry/timeout policy.
+- Owner or participant.
+- Retry/timeout policies.
 - Diagnostics.
 
-Properties panel có thể hiển thị đầy đủ và cho phép chỉnh sửa thuộc tính nếu editor hỗ trợ visual editing.
+A properties panel can display full details and allow editing properties if the editor supports visual editing.
 
 ### 13.4. Navigation
 
-Các thao tác hữu ích:
+Useful actions:
 - Go to source.
 - Go to called subprocess.
 - Find incoming/outgoing flows.
-- Highlight path to selected node.
+- Highlight paths to the selected node.
 - Show dependencies.
-- Open referenced rule hoặc schema.
+- Open referenced rules or schemas.
 
-### 13.5. Zoom, pan và minimap
+### 13.5. Zoom, pan, and minimap
 
-Với diagram lớn, cần:
+For large diagrams, provide:
 - Zoom in/out.
 - Pan.
 - Fit to screen.
 - Zoom to selection.
 - Minimap.
-- Search node.
-- Collapse/expand group.
+- Node search.
+- Collapse/expand groups.
 - Focus mode.
 
-Không nên tự động thay đổi viewport quá mạnh khi người dùng đang chỉnh sửa thủ công.
+Avoid jumping the viewport aggressively while users are manually editing.
 
-## 14. Visual editing và đồng bộ hai chiều
+## 14. Visual editing and bidirectional synchronization
 
-Một số editor chỉ render diagram từ DSL source. Một số khác cho phép người dùng kéo thả node và sửa thuộc tính trực tiếp trên diagram.
+Some editors only render diagrams from DSL source. Others let users drag and drop nodes and edit properties directly on the diagram.
 
 ### 14.1. Text-first
 
-DSL source là nguồn chính. Diagram được tạo từ source và mọi thay đổi semantics phải được thực hiện trong DSL. Cách này dễ bảo đảm tính nhất quán nhưng không phù hợp với người dùng muốn thiết kế bằng kéo thả.
+DSL source is the primary truth. Diagrams are derived from source, and all semantic edits must occur in the DSL. This simplifies consistency, though it does not suit users preferring drag-and-drop design.
 
 ### 14.2. Diagram-first
 
-Diagram model là nguồn chính và DSL có thể được sinh ra. Cần bảo đảm generator tạo source ổn định, có thể round-trip và không làm mất construct mà diagram không biểu diễn.
+The diagram model is primary and DSL code is generated from it. Generators must emit stable source that round-trips cleanly without losing constructs that diagrams do not depict.
 
 ### 14.3. Dual editing
 
-Người dùng có thể sửa cả source và diagram. Khi đó cần quy tắc đồng bộ:
-- Mỗi semantic element có stable identity.
-- Diagram edit tạo source edit hoặc model update.
-- Source edit cập nhật diagram.
-- Xử lý conflict khi hai bên cùng sửa.
-- Giữ layout khi graph không thay đổi đáng kể.
-- Báo rõ khi một construct không thể biểu diễn trực quan.
+Users can edit both source and diagram. Synchronization rules are required:
+- Every semantic element has a stable identity.
+- Diagram edits emit source edits or model updates.
+- Source edits update the diagram.
+- Handle conflicts when both sides edit concurrently.
+- Preserve layouts when graph topology barely changes.
+- Report clearly when a construct cannot be visually represented.
 
 ### 14.4. Round-trip fidelity
 
-Round-trip là khả năng chuyển từ source sang diagram rồi quay lại mà không làm mất semantics.
+Round-trip is the ability to convert from source to diagram and back without losing semantics.
 
-Cần phân biệt:
-- Semantic round-trip: model vẫn giữ cùng meaning.
-- Syntactic round-trip: source có thể thay đổi formatting nhưng parse ra model tương đương.
-- Presentation round-trip: vị trí và layout được giữ.
-- Lossless round-trip: mọi thông tin source và annotation được giữ.
+Distinguish:
+- Semantic round-trip: the model retains identical meaning.
+- Syntactic round-trip: source formatting may change yet parses to an equivalent model.
+- Presentation round-trip: positions and layouts are preserved.
+- Lossless round-trip: all source information and annotations are preserved.
 
-Không phải notation nào cũng biểu diễn đầy đủ mọi construct của DSL. Nếu có construct không được hỗ trợ, editor cần hiển thị opaque/custom node hoặc cảnh báo thay vì bỏ qua.
+Not every notation represents every DSL construct. For unsupported constructs, the editor should display an opaque/custom node or warning rather than dropping them.
 
-### 14.5. Conflict khi chỉnh sửa hai phía
+### 14.5. Bidirectional editing conflicts
 
-Nếu source và diagram thay đổi cùng lúc:
-1. Ghi nhận document/model version.
-2. Xác định semantic element bị sửa.
-3. Tính phần thay đổi độc lập.
-4. Merge nếu không xung đột.
-5. Đánh dấu conflict nếu cùng field hoặc relation bị thay đổi khác nhau.
-6. Cho người dùng chọn hoặc hợp nhất có kiểm soát.
+If source and diagram change simultaneously:
+1. Track document/model versions.
+2. Identify modified semantic elements.
+3. Compute independent deltas.
+4. Merge non-conflicting changes.
+5. Flag conflicts when the same field or relation changed differently.
+6. Let the user choose or perform a controlled merge.
 
-Không nên âm thầm ghi đè thay đổi của một phía.
+Never silently overwrite one side's changes.
 
-## 15. Validation và diagnostics trên diagram
+## 15. Validation and diagnostics on diagrams
 
-Diagram có thể là bề mặt hiển thị diagnostics từ parser và semantic analyzer.
+Diagrams can surface diagnostics from parsers and semantic analyzers.
 
-Một số lỗi có thể biểu diễn trực quan:
-- Node không có incoming flow.
-- Node không thể tới từ start.
-- End event không thể tới được.
-- Gateway thiếu default branch.
-- Branch condition overlap.
-- Join không khớp với fork.
-- Deadlock hoặc state không có transition ra.
-- Subprocess reference không tồn tại.
-- Data input không được tạo.
-- Task output không được dùng.
+Issues that can be visually highlighted:
+- Nodes with no incoming flow.
+- Nodes unreachable from start.
+- Unreachable end events.
+- Gateways missing a default branch.
+- Overlapping branch conditions.
+- Joins mismatched with forks.
+- Deadlocks or states with no outgoing transitions.
+- Non-existent subprocess references.
+- Unproduced data inputs.
+- Unused task outputs.
 
 ### 15.1. Syntax diagnostics
 
-Lỗi cú pháp thường gắn với source range. Diagram có thể đánh dấu node hoặc vùng chứa construct bị lỗi nếu parser recovery tạo được model tạm.
+Syntax errors attach to source ranges. Diagrams can mark the node or region containing a broken construct if parser error recovery produces a partial model.
 
 ### 15.2. Semantic diagnostics
 
-Ví dụ task tham chiếu service không tồn tại, transition đi đến state chưa khai báo hoặc gateway thiếu nhánh mặc định. Diagnostic nên gắn với element và source range.
+For example, a task referencing a missing service, a transition pointing to an undeclared state, or a gateway lacking a default branch. Diagnostics should bind to both elements and source ranges.
 
 ### 15.3. Graph validation
 
-Một số kiểm tra cần toàn graph:
-- Reachability từ start.
-- Dead-end.
-- Unreachable task.
-- Cycle không có exit.
+Some checks require the whole graph:
+- Reachability from start.
+- Dead-ends.
+- Unreachable tasks.
+- Cycles without exits.
 - Gateway degree constraints.
 - Join/fork balance.
 - Missing start/end.
-- Unused node.
-- Data dependency cycle.
+- Unused nodes.
+- Data dependency cycles.
 
-Không phải mọi cycle đều sai; vòng lặp có thể hợp lệ nếu có điều kiện thoát. Validation cần hiểu loại node và semantics.
+Not every cycle is an error; loops are valid if they have exit conditions. Validation must understand node kinds and semantics.
 
 ### 15.4. Diagnostic presentation
 
-Có thể dùng:
-- Error/warning icon trên node.
-- Edge highlight.
-- Marker trong minimap.
+Visual cues can include:
+- Error/warning icons on nodes.
+- Edge highlights.
+- Minimap markers.
 - Problems panel.
-- Tooltip với message và quick navigation.
+- Tooltips with messages and quick navigation.
 
-Màu sắc nên đi kèm icon hoặc label để người dùng không phụ thuộc riêng vào màu.
+Colors should always pair with icons or labels so users do not depend solely on color.
 
-## 16. Trực quan hóa execution tại runtime
+## 16. Runtime execution visualization
 
-Ngoài static diagram, editor có thể hiển thị execution overlay để thấy quy trình đang chạy đến đâu.
+Beyond static diagrams, editors can display an execution overlay showing where a running process currently stands.
 
-Ví dụ:
-- Node đã hoàn tất.
-- Node đang chạy.
-- Node đang chờ.
-- Node bị bỏ qua.
-- Node thất bại.
-- Edge đã được đi qua.
-- Nhánh được chọn.
-- Thời gian thực thi.
-- Retry count.
+Examples:
+- Completed nodes.
+- Running nodes.
+- Waiting nodes.
+- Skipped nodes.
+- Failed nodes.
+- Traversed edges.
+- Chosen branches.
+- Execution durations.
+- Retry counts.
 
 ### 16.1. Runtime event mapping
 
-Runtime event cần chứa process ID, process version, instance ID và semantic node ID. Diagram renderer dùng các ID đó để highlight đúng node.
+Runtime events must carry process ID, process version, instance ID, and semantic node ID. Diagram renderers use those IDs to highlight the exact node.
 
-Nếu chỉ dựa trên node label, hai task cùng tên có thể bị highlight nhầm.
+Matching only by node label would mis-highlight two tasks sharing the same name.
 
-### 16.2. Execution state
+### 16.2. Execution states
 
-Một state model có thể gồm:
+A state model can include:
 
-| State | Hiển thị |
+| State | Display |
 |---|---|
-| Pending | Chưa được kích hoạt |
-| Ready | Đủ điều kiện chạy |
-| Running | Đang thực thi |
-| Completed | Hoàn tất |
-| Failed | Thất bại |
-| Skipped | Bị bỏ qua |
-| Cancelled | Bị hủy |
-| Waiting | Đang chờ event hoặc timer |
-| Compensating | Đang chạy hành động bù |
+| Pending | Not yet activated |
+| Ready | Eligible to run |
+| Running | Currently executing |
+| Completed | Finished |
+| Failed | Failed |
+| Skipped | Bypassed |
+| Cancelled | Canceled |
+| Waiting | Waiting for an event or timer |
+| Compensating | Running compensating action |
 
-State cụ thể phụ thuộc runtime. Không nên ánh xạ mọi trạng thái về chỉ hai màu success/failure vì sẽ mất thông tin quan trọng.
+Exact states depend on the runtime. Do not map every state down to only two colors (success/failure), as doing so discards critical information.
 
 ### 16.3. Path highlighting
 
-Có thể highlight đường đi thực tế qua diagram:
-- Edge đã đi qua.
-- Gateway branch đã chọn.
-- Node đang chờ.
-- Nhánh không được chọn.
+Actual paths through the diagram can be highlighted:
+- Traversed edges.
+- Selected gateway branches.
+- Waiting nodes.
+- Unselected branches.
 
-Với parallel flow, nhiều path có thể hoạt động đồng thời. Renderer cần thể hiện concurrency thay vì ép thành một đường tuần tự.
+For parallel flows, multiple paths are active simultaneously. Renderers must convey concurrency rather than forcing a single sequential path.
 
-### 16.4. Timeline và duration
+### 16.4. Timelines and durations
 
-Kết hợp diagram với timeline giúp thấy:
-- Thời điểm node bắt đầu/kết thúc.
-- Thời gian chờ.
-- Task chạy lâu.
-- Retry.
-- Overlap giữa các nhánh song song.
+Combining diagrams with timelines reveals:
+- Node start/end timestamps.
+- Wait durations.
+- Long-running tasks.
+- Retries.
+- Overlap across parallel branches.
 
-Duration nên phân biệt execution time và waiting time nếu runtime cung cấp cả hai.
+Durations should separate execution time from waiting time if the runtime provides both.
 
-### 16.5. Historical execution
+### 16.5. Historical executions
 
-Khi xem execution cũ, diagram phải dùng đúng process version đã chạy. Nếu source hiện tại đã đổi, không được gắn trace cũ lên graph mới mà không có version mapping.
+When inspecting past executions, diagrams must use the exact process version that ran. If current source changed, never overlay an old trace onto a new graph without version mapping.
 
-## 17. Collaboration, review và version comparison
+## 17. Collaboration, review, and version comparison
 
-Diagram hỗ trợ trao đổi và review quy trình.
+Diagrams support communication and process reviews.
 
-### 17.1. Review annotation
+### 17.1. Review annotations
 
-Người review có thể gắn comment vào:
-- Node.
-- Edge.
-- Gateway condition.
-- Lane.
-- Subprocess.
-- Vùng diagram.
+Reviewers can attach comments to:
+- Nodes.
+- Edges.
+- Gateway conditions.
+- Lanes.
+- Subprocesses.
+- Diagram regions.
 
-Annotation nên gắn với stable semantic ID thay vì chỉ tọa độ màn hình.
+Annotations must anchor to stable semantic IDs rather than raw screen coordinates.
 
-### 17.2. Version diff
+### 17.2. Version diffs
 
-So sánh hai phiên bản có thể highlight:
-- Node được thêm hoặc xóa.
-- Edge được thêm hoặc xóa.
-- Guard condition thay đổi.
-- Task được chuyển lane.
-- Timeout/retry policy đổi.
-- Subprocess reference đổi.
-- Layout chỉ thay đổi.
+Comparing two versions can highlight:
+- Added or removed nodes.
+- Added or removed edges.
+- Changed guard conditions.
+- Tasks moved across lanes.
+- Changed timeout/retry policies.
+- Changed subprocess references.
+- Layout-only changes.
 
-Nên phân biệt semantic diff với layout-only diff. Di chuyển node trên canvas không nhất thiết là thay đổi logic.
+Distinguish semantic diffs from layout-only diffs. Moving a node on the canvas does not alter process logic.
 
 ### 17.3. Concurrent editing
 
-Nếu nhiều người chỉnh sửa cùng diagram, cần versioning hoặc collaboration protocol. Có thể dùng optimistic locking, operation transformation hoặc CRDT tùy mô hình dữ liệu.
+If multiple users edit the same diagram, versioning or collaboration protocols are needed—such as optimistic locking, operational transformation, or CRDTs depending on the data model.
 
-Các operation cần giữ semantics như add node, connect edge, update guard và move node. Không phải mọi thao tác hình học đều có thể merge đơn giản.
+Operations must preserve semantics like adding nodes, connecting edges, updating guards, and moving nodes. Not all geometric operations merge trivially.
 
 ### 17.4. Reviewability
 
-Một diagram diff tốt nên cho biết vì sao thay đổi ảnh hưởng đến đường đi hoặc trạng thái. Ví dụ thêm một branch mới vào gateway cần được thể hiện cùng guard và target, không chỉ một node mới.
+A good diagram diff explains how a change affects execution paths or states. For instance, adding a new branch to a gateway should show its guard and target rather than merely showing a standalone new box.
 
-## 18. Accessibility và khả năng đọc
+## 18. Accessibility and readability
 
-Diagram không nên chỉ truyền thông tin qua màu sắc hoặc vị trí.
+Diagrams must not convey information exclusively through color or position.
 
-Các nguyên tắc:
-- Có text label cho node và edge quan trọng.
-- Dùng icon kèm chữ cho event/state.
-- Tương phản đủ giữa text và background.
-- Hỗ trợ keyboard navigation.
-- Có accessible name cho node và control.
-- Có alternative textual representation.
-- Không dùng màu duy nhất để biểu thị trạng thái.
-- Cho phép zoom và scale text.
-- Đảm bảo thứ tự focus hợp lý.
-- Có chế độ high contrast nếu editor hỗ trợ.
+Principles:
+- Provide text labels for important nodes and edges.
+- Pair icons with text for events/states.
+- Maintain sufficient contrast between text and backgrounds.
+- Support keyboard navigation.
+- Provide accessible names for nodes and controls.
+- Offer alternative textual representations.
+- Never use color alone to denote status.
+- Allow zooming and text scaling.
+- Ensure logical focus ordering.
+- Support high-contrast mode if the editor provides it.
 
-Một process có thể cung cấp outline dạng cây hoặc danh sách bước để người dùng screen reader truy cập nội dung mà không cần đọc canvas trực quan.
+A process can expose a tree outline or step list so screen-reader users can inspect content without reading a visual canvas.
 
-## 19. Security và giới hạn hiển thị
+## 19. Security and display restrictions
 
-Diagram có thể tiết lộ tên service, endpoint, participant, business rule hoặc thông tin vận hành.
+Diagrams can expose service names, endpoints, participants, business rules, or operational details.
 
-Cần:
-- Áp dụng quyền truy cập cho từng process và subprocess.
-- Không render secret raw trong label hoặc tooltip.
-- Redact dữ liệu runtime nhạy cảm.
-- Kiểm soát export và chia sẻ diagram.
-- Kiểm tra quyền khi mở referenced subprocess.
-- Không để source mapping tiết lộ file ngoài workspace.
-- Escape label do người dùng cung cấp.
-- Giới hạn graph size và nested depth khi render dữ liệu không tin cậy.
+Measures required:
+- Enforce access control per process and subprocess.
+- Never render raw secrets in labels or tooltips.
+- Redact sensitive runtime data.
+- Control diagram export and sharing.
+- Check permissions when drilling into referenced subprocesses.
+- Prevent source mappings from leaking files outside the workspace.
+- Escape user-supplied labels.
+- Bound graph sizes and nesting depth when rendering untrusted inputs.
 
-Nếu một user không có quyền xem subprocess, diagram có thể hiển thị node placeholder theo policy thay vì tiết lộ tên và nội dung bên trong.
+If a user lacks permission to view a subprocess, the diagram can render a placeholder node per policy instead of revealing internal names and steps.
 
-## 20. Hiệu năng và diagram lớn
+## 20. Performance and large diagrams
 
-Diagram có hàng nghìn node cần chiến lược hiển thị riêng.
+Diagrams with thousands of nodes need dedicated rendering strategies.
 
-Các kỹ thuật:
-- Virtualization: chỉ render node trong viewport và vùng lân cận.
-- Collapsed subprocess: ẩn chi tiết không cần thiết.
-- Lazy loading: chỉ tải subgraph khi mở rộng.
-- Incremental layout: chỉ bố trí phần graph thay đổi.
-- Caching: cache layout theo model version và options.
-- Search/index: tìm node theo ID, label hoặc type.
-- Edge bundling: gom cạnh khi phù hợp và không làm mất semantics.
-- Level of detail: giảm chi tiết khi zoom out.
-- Cancellation: hủy layout/render job cũ khi model thay đổi.
+Techniques:
+- Virtualization: render only nodes inside and near the viewport.
+- Collapsed subprocesses: hide unnecessary detail.
+- Lazy loading: fetch subgraphs only when expanded.
+- Incremental layout: re-layout only changed portions of the graph.
+- Caching: cache layouts by model version and options.
+- Search/indexing: locate nodes by ID, label, or type.
+- Edge bundling: group edges where suitable without losing semantics.
+- Level of detail: reduce detail when zoomed out.
+- Cancellation: cancel stale layout/render jobs when the model changes.
 
 ### 20.1. Layout latency
 
-Nên đo thời gian:
-- Parse và semantic analysis.
+Measure timings across:
+- Parsing and semantic analysis.
 - Graph projection.
 - Layout computation.
 - SVG/canvas rendering.
-- Runtime overlay update.
+- Runtime overlay updates.
 
-Tách các giai đoạn giúp xác định bottleneck. Một layout algorithm tốt nhưng renderer vẽ quá nhiều DOM node vẫn có thể làm editor chậm.
+Separating stages isolates bottlenecks. Even a fast layout algorithm can leave an editor sluggish if the renderer creates excessive DOM nodes.
 
-### 20.2. Incremental update
+### 20.2. Incremental updates
 
-Khi một task được đổi label, có thể chỉ cần update node bounds và layout cục bộ. Khi một gateway hoặc edge thay đổi topology, có thể cần chạy layout lại trên vùng lớn hơn.
+When a task's label changes, only node bounds and local layout may need updating. When a gateway or edge changes topology, larger regions may require re-layout.
 
-Cần có invalidation policy để cache không giữ diagram cũ.
+Define cache invalidation policies so stale diagrams never linger.
 
 ### 20.3. Graph complexity
 
-Một số graph có nhiều crossing, nested loops hoặc edge dài có thể khiến layout khó. Có thể cho phép người dùng chuyển sang overview, focus subgraph hoặc dùng layout thủ công.
+Graphs with many crossings, nested loops, or long edges challenge automatic layout. Allow users to switch to overviews, focus on subgraphs, or apply manual layout.
 
-## 21. Export và tài liệu hóa
+## 21. Export and documentation
 
-Diagram có thể được xuất để review, chia sẻ hoặc lưu hồ sơ.
+Diagrams can be exported for reviews, sharing, or archival.
 
-Định dạng thường gặp:
-- SVG: vector, phù hợp hiển thị web và phóng to.
-- PNG: ảnh raster dễ nhúng vào tài liệu.
-- PDF: tài liệu in hoặc lưu trữ.
-- BPMN XML: trao đổi với công cụ hỗ trợ BPMN.
-- Graph/JSON model: tích hợp với tool khác.
-- Mermaid hoặc PlantUML text: tài liệu kỹ thuật khi semantics phù hợp.
+Common formats:
+- SVG: vector format suitable for web display and zooming.
+- PNG: raster image easy to embed in documents.
+- PDF: printable or archival documents.
+- BPMN XML: interchange with BPMN tools.
+- Graph/JSON model: integration with other tools.
+- Mermaid or PlantUML text: technical documentation where semantics match.
 
 ### 21.1. Export fidelity
 
-Cần xác định:
-- Export toàn diagram hay viewport.
-- Có bao gồm lane, legend và annotations không.
-- Font có được embed hoặc thay thế không.
-- Link và metadata có được giữ không.
-- Có redaction theo quyền người xuất không.
+Specify:
+- Export full diagram or viewport only?
+- Include lanes, legends, and annotations?
+- Embed or substitute fonts?
+- Preserve links and metadata?
+- Apply redaction based on the exporter's permissions?
 
-### 21.2. Interchange format
+### 21.2. Interchange formats
 
-Không phải mọi DSL đều có thể chuyển lossless sang BPMN hoặc UML. Khi export, cần báo construct nào được ánh xạ trực tiếp, construct nào thành extension/custom element và construct nào không được hỗ trợ.
+Not every DSL converts losslessly to BPMN or UML. On export, report which constructs mapped directly, which became extensions/custom elements, and which are unsupported.
 
 ### 21.3. Print layout
 
-Diagram lớn có thể cần:
-- Chia trang.
+Large diagrams may require:
+- Page tiling.
 - Scale-to-fit.
 - Page orientation.
-- Header/footer.
-- Legend.
-- Process version và timestamp.
-- Chú thích trạng thái.
+- Headers/footers.
+- Legends.
+- Process version and timestamp.
+- Status legend.
 
-## 22. Kiến trúc thành phần trực quan hóa
+## 22. Architecture of process visualization components
 
-Một kiến trúc khái niệm:
+A conceptual architecture:
 
 ~~~text
 DSL Editor
@@ -1039,11 +1039,11 @@ Renderer / Interaction Layer
 
 ### 22.1. Process graph service
 
-Chuyển domain model thành graph chuẩn hóa gồm node, edge, participant, data dependency và metadata. Graph service không nên phụ thuộc vào SVG hoặc canvas.
+Transforms the domain model into a normalized graph of nodes, edges, participants, data dependencies, and metadata. The graph service must have no dependency on SVG or canvas.
 
 ### 22.2. Diagram projection
 
-Chọn phần tử nào hiển thị, loại notation và cách nhóm node. Một semantic model có thể có nhiều projection:
+Selects which elements to show, which notation to use, and how to group nodes. One semantic model can support multiple projections:
 - Overview flowchart.
 - BPMN view.
 - State view.
@@ -1052,134 +1052,133 @@ Chọn phần tử nào hiển thị, loại notation và cách nhóm node. Mộ
 
 ### 22.3. Layout engine
 
-Nhận graph và layout options, trả bounds và edge routes. Engine không được tự thay đổi graph semantics.
+Takes a graph and layout options, returning node bounds and edge routes. The layout engine must never alter graph semantics.
 
 ### 22.4. Renderer
 
-Vẽ diagram và quản lý hit testing, selection, zoom, pan và accessibility. Có thể dùng SVG, canvas hoặc WebGL tùy kích thước và yêu cầu tương tác.
+Draws the diagram and handles hit testing, selection, zoom, pan, and accessibility. Can use SVG, canvas, or WebGL depending on scale and interactivity requirements.
 
 ### 22.5. Runtime adapter
 
-Chuyển runtime events thành trạng thái node/edge dựa trên semantic IDs và process version.
+Translates runtime events into node/edge states using semantic IDs and process versions.
 
-## 23. Kiểm thử trực quan hóa quy trình
+## 23. Testing process visualization
 
 ### 23.1. Semantic mapping tests
 
-Với mỗi DSL construct, xác nhận mapping đúng:
-- Task thành activity.
-- Decision thành gateway.
-- Branch thành edge có guard.
-- Parallel construct thành fork/join phù hợp.
-- State transition thành directed transition.
-- Subprocess thành node có reference đúng.
+For each DSL construct, verify accurate mapping:
+- Tasks to activities.
+- Decisions to gateways.
+- Branches to guarded edges.
+- Parallel constructs to matching forks/joins.
+- State transitions to directed transitions.
+- Subprocesses to properly referenced nodes.
 
 ### 23.2. Graph integrity tests
 
-Kiểm tra:
-- Edge source và target tồn tại.
-- ID không trùng.
-- Không có reference dangling.
-- Start/end semantics hợp lệ.
-- Gateway constraints được thỏa.
-- Source mapping trỏ đúng node.
-- Data dependency không bị nhầm với control flow.
+Check:
+- Edge sources and targets exist.
+- No duplicate IDs.
+- No dangling references.
+- Start/end semantics are valid.
+- Gateway constraints hold.
+- Source mappings point to the right nodes.
+- Data dependencies are not confused with control flows.
 
 ### 23.3. Layout tests
 
-Kiểm tra:
-- Node bounds không bị NaN hoặc âm.
-- Node không chồng lấn ngoài policy.
-- Edge có endpoint đúng.
-- Layout ổn định cho cùng input/options.
-- Cycles vẫn được biểu diễn.
-- Text không bị cắt không có cách xem đầy đủ.
+Check:
+- Node bounds are neither NaN nor negative.
+- Nodes do not overlap outside policy.
+- Edges connect cleanly to endpoints.
+- Layouts are deterministic for identical inputs/options.
+- Cycles remain represented.
+- Text is not truncated without a way to view it completely.
 
-Có thể dùng snapshot tests cho renderer, nhưng cần tránh để test phụ thuộc quá mức vào pixel khi layout engine có thay đổi hợp lệ.
+Snapshot tests can validate rendering, though avoid brittle pixel-exact assertions that break on valid layout engine improvements.
 
 ### 23.4. Interaction tests
 
-Kiểm tra:
-- Chọn node mở đúng source.
-- Cursor trong source highlight đúng node.
-- Hover hiển thị properties đúng.
-- Zoom/pan không làm mất selection.
-- Collapse/expand giữ semantic identity.
-- Search đưa đến node đúng.
-- Keyboard navigation hoạt động.
+Check:
+- Selecting a node opens the right source location.
+- Moving the cursor in source highlights the right node.
+- Hover displays accurate properties.
+- Zoom/pan preserves selection.
+- Collapse/expand preserves semantic identity.
+- Search jumps to the right node.
+- Keyboard navigation works.
 
 ### 23.5. Runtime overlay tests
 
-Kiểm tra event mapping theo:
-- Process version.
-- Instance ID.
-- Node ID.
-- Retry attempt.
+Test event mapping across:
+- Process versions.
+- Instance IDs.
+- Node IDs.
+- Retry attempts.
 - Parallel branches.
 - Failed/cancelled/waiting states.
 
-Execution cũ không được gắn nhầm lên process version mới.
+Old executions must never map onto newer process versions mistakenly.
 
 ### 23.6. Round-trip tests
 
-Nếu hỗ trợ visual editing, kiểm tra:
-1. Parse DSL thành model.
+If visual editing is supported, test:
+1. Parse DSL into model.
 2. Render diagram.
-3. Chỉnh sửa node/edge.
-4. Sinh hoặc cập nhật source.
-5. Parse lại source.
-6. So sánh semantics và stable IDs.
+3. Edit nodes/edges.
+4. Generate or update source.
+5. Re-parse source.
+6. Compare semantics and stable IDs.
 
-### 23.7. Accessibility và security tests
+### 23.7. Accessibility and security tests
 
-Kiểm tra accessible labels, keyboard navigation, contrast policy, redaction và quyền truy cập subprocess. Export cũng phải tuân thủ cùng access policy.
+Verify accessible labels, keyboard navigation, contrast policies, redaction, and subprocess access control. Exports must obey the same access policies.
 
-## 24. Những sai lầm thường gặp
+## 24. Common mistakes
 
-1. **Vẽ trực tiếp từ text bằng regex:** không hiểu semantics và dễ tạo edge sai.
-2. **Đồng nhất diagram với process model:** layout change vô tình làm thay đổi logic.
-3. **Dùng một loại edge cho mọi quan hệ:** nhầm control flow với data/message flow.
-4. **Không có stable IDs:** source mapping và runtime highlighting bị mất sau khi sửa file.
-5. **Bỏ qua branch conditions:** sơ đồ cho thấy nhánh nhưng không giải thích khi nào được chọn.
-6. **Vẽ song song như lựa chọn:** người đọc hiểu sai fork/join.
-7. **Không thể hiện loop exit:** khó biết quy trình có thể kết thúc hay không.
-8. **Dùng notation không đủ semantics:** construct bị mất hoặc bị diễn giải sai.
-9. **Layout không ổn định:** diagram nhảy vị trí sau mỗi lần reload.
-10. **Không hỗ trợ source navigation:** diagram tách rời DSL source.
-11. **Gắn runtime trace theo label:** task trùng tên bị highlight nhầm.
-12. **Coi lane là thread:** nhầm trách nhiệm với concurrency.
-13. **Không phân biệt semantic diff và layout diff:** review bị nhiễu.
-14. **Không xử lý access control khi export:** diagram tiết lộ thông tin nội bộ.
-15. **Không hỗ trợ keyboard/screen reader:** một nhóm người dùng không thể truy cập diagram.
-16. **Render toàn bộ graph lớn:** editor chậm và khó điều hướng.
+1. **Drawing straight from text with regex:** misses semantics and generates wrong edges.
+2. **Equating the diagram with the process model:** layout edits inadvertently change logic.
+3. **Using one edge style for all relationships:** confuses control flow with data/message flow.
+4. **Lacking stable IDs:** source mappings and runtime highlights break after file edits.
+5. **Omitting branch conditions:** diagrams show branches without explaining when they trigger.
+6. **Drawing parallel flows like choices:** readers misread forks/joins.
+7. **Not showing loop exits:** hard to see whether the process can terminate.
+8. **Using under-expressive notation:** constructs get dropped or misrepresented.
+9. **Unstable layouts:** diagrams jump around on every reload.
+10. **Missing source navigation:** diagrams become disconnected from DSL source.
+11. **Attaching runtime traces by label:** identically named tasks get highlighted incorrectly.
+12. **Treating lanes as threads:** confuses ownership with concurrency.
+13. **Not separating semantic diffs from layout diffs:** creates noisy code/diagram reviews.
+14. **Ignoring access control on export:** exported diagrams leak internal details.
+15. **Ignoring keyboard/screen-reader support:** locks out users relying on assistive tech.
+16. **Rendering huge graphs eagerly:** degrades editor responsiveness and navigation.
 
-## 25. Quy trình triển khai trực quan hóa quy trình
+## 25. Process for implementing process visualization
 
-Có thể triển khai theo các bước:
+Implementation can proceed through these steps:
 
-1. **Xác định use case:** overview, thiết kế quy trình, review, debugging hay theo dõi runtime.
-2. **Định nghĩa process metamodel:** task, event, gateway, transition, participant, data và subprocess.
-3. **Xác định semantics của edge:** sequence, conditional, message, data dependency và state transition.
-4. **Xây parser/semantic model:** tạo graph từ DSL source và resolve reference.
-5. **Thiết kế notation mapping:** chọn flowchart, BPMN, activity, state hoặc sequence view.
-6. **Tạo stable identity và source mapping:** liên kết node/edge với source range và runtime ID.
-7. **Xây diagram projection:** chọn phần tử hiển thị và group/lane.
-8. **Tích hợp layout engine:** direction, routing, crossing reduction và deterministic output.
-9. **Xây renderer:** node, edge, labels, zoom, pan, minimap và selection.
-10. **Tích hợp editor:** source navigation, properties, hover và visual editing nếu cần.
-11. **Hiển thị diagnostics:** graph validation, unreachable node, invalid gateway và data dependency.
-12. **Tích hợp runtime overlay:** execution state, path, timing và retry.
-13. **Thiết kế version diff và collaboration:** semantic changes, layout changes và annotation.
-14. **Áp dụng accessibility/security:** keyboard, labels, redaction và access control.
-15. **Hỗ trợ export:** SVG, PNG, PDF và interchange format theo khả năng semantics.
-16. **Kiểm thử:** mapping, graph integrity, layout, interaction, runtime overlay và round-trip.
-17. **Đo hiệu năng:** graph lớn, incremental layout, rendering và memory.
+1. **Identify use cases:** overview, process design, review, debugging, or runtime monitoring.
+2. **Define the process metamodel:** tasks, events, gateways, transitions, participants, data, and subprocesses.
+3. **Define edge semantics:** sequence, conditional, message, data dependency, and state transition.
+4. **Build parser/semantic model:** construct graphs from DSL source and resolve references.
+5. **Design notation mappings:** pick flowchart, BPMN, activity, state, or sequence views.
+6. **Establish stable identities and source mapping:** bind nodes/edges to source ranges and runtime IDs.
+7. **Build diagram projections:** choose visible elements and groups/lanes.
+8. **Integrate layout engine:** direction, routing, crossing reduction, and deterministic output.
+9. **Build renderer:** nodes, edges, labels, zoom, pan, minimap, and selection.
+10. **Integrate editor features:** source navigation, properties, hover, and visual editing if needed.
+11. **Surface diagnostics:** graph validation, unreachable nodes, invalid gateways, and data dependencies.
+12. **Integrate runtime overlays:** execution states, paths, timings, and retries.
+13. **Design version diffs and collaboration:** semantic changes, layout changes, and annotations.
+14. **Apply accessibility/security:** keyboard support, labels, redaction, and access control.
+15. **Support export:** SVG, PNG, PDF, and interchange formats matching semantic capabilities.
+16. **Test:** mapping, graph integrity, layout, interactions, runtime overlays, and round-trips.
+17. **Benchmark performance:** large graphs, incremental layouts, rendering, and memory.
 
-Nên bắt đầu với một notation đơn giản phản ánh đúng construct cốt lõi của DSL, rồi mở rộng khi có nhu cầu cụ thể. Một sơ đồ ít chi tiết nhưng đúng semantics có giá trị hơn một sơ đồ đẹp nhưng làm người dùng hiểu sai quy trình.
+Start with a simple notation that faithfully captures the DSL's core constructs, and expand as concrete needs arise. A simpler diagram with accurate semantics is far more valuable than a polished diagram that misleads users about how the process runs.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Trực quan hóa quy trình chuyển process model của DSL thành sơ đồ giúp người dùng hiểu các task, event, gateway, nhánh, vòng lặp, participant và quan hệ dữ liệu. Chất lượng của diagram phụ thuộc vào việc giữ đúng semantics, phân biệt control flow với data/message flow và chọn notation phù hợp với mục tiêu.
+Process visualization turns a DSL's process model into diagrams that help users understand tasks, events, gateways, branches, loops, participants, and data relationships. Diagram quality depends on preserving accurate semantics, separating control flow from data/message flow, and choosing a notation aligned with the goal.
 
-Một triển khai tốt tách process model khỏi diagram layout, dùng stable IDs và source mapping, hỗ trợ navigation hai chiều, validation, runtime highlighting, version diff, accessibility và access control. Layout cần ổn định và có thể mở rộng cho graph lớn; visual editing cần có quy tắc đồng bộ và round-trip rõ ràng. Khi diagram phản ánh chính xác source và runtime, nó trở thành công cụ thiết kế, giao tiếp và vận hành quy trình thay vì chỉ là hình minh họa.
-
+A solid implementation decouples the process model from diagram layout, uses stable IDs and source mapping, and supports bidirectional navigation, validation, runtime highlighting, version diffs, accessibility, and access control. Layouts must be deterministic and scale to large graphs; visual editing requires clear synchronization and round-trip rules. When diagrams faithfully reflect both source and runtime, they serve as design, communication, and operational tools rather than mere illustrations.

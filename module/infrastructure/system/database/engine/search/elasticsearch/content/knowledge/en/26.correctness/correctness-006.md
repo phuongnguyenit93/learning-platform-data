@@ -1,122 +1,110 @@
-# Tính lũy đẳng của thao tác nạp, cập nhật và xóa
+# Idempotency of Ingest, Update, and Delete Operations
 
-**Chương:** Tính đúng đắn  
+**Chapter:** Correctness  
 **Module:** DATABASE_ENGINE_SEARCH_ELASTICSEARCH  
-**Phạm vi:** Thiết kế thao tác ghi có thể retry an toàn trong Elasticsearch; phân biệt index/create/update/delete; dùng deterministic document ID, idempotency key và external versioning; kiểm soát ghi đồng thời bằng optimistic concurrency control; xử lý Bulk API, update_by_query, delete_by_query và ingest pipeline; xây dựng consumer Java/Spring có khả năng chịu duplicate delivery.
+**Scope:** Designing safely retryable write operations in Elasticsearch; distinguishing index/create/update/delete; using deterministic document IDs, idempotency keys, and external versioning; controlling concurrent writes with optimistic concurrency control; handling Bulk API, `update_by_query`, `delete_by_query`, and ingest pipelines; building Java/Spring consumers resilient to duplicate delivery.
 
-## 1. Vì sao tính lũy đẳng quan trọng?
+## 1. Why Idempotency Matters
 
-Elasticsearch thường nằm sau một message broker, CDC connector, batch importer hoặc service đồng bộ dữ liệu. Những hệ thống này có thể gửi lại một thao tác khi gặp timeout, mất kết nối hoặc không nhận được response.
+Elasticsearch often sits behind a message broker, CDC connector, batch importer, or data-sync service. These systems may resend an operation after a timeout, dropped connection, or missing response.
 
-Một tình huống phổ biến:
+A common scenario:
 
-1. Ứng dụng gửi yêu cầu index một document.
-2. Primary shard ghi document thành công.
-3. Response bị mất trên đường truyền.
-4. Ứng dụng không biết thao tác đã thành công hay chưa.
-5. Ứng dụng retry cùng yêu cầu.
-6. Nếu retry tạo document mới hoặc chạy lại một phép cộng, dữ liệu có thể bị trùng hoặc sai.
+1. An application sends a request to index a document.
+2. The primary shard writes the document successfully.
+3. The response is lost in transit.
+4. The application does not know whether the operation succeeded.
+5. The application retries the same request.
+6. If the retry creates a new document or re-runs an addition, data can become duplicated or corrupted.
 
-Đây là vấn đề của hệ thống phân tán: client không thể luôn phân biệt request chưa tới server với request đã được xử lý nhưng response bị mất.
+This is a classic distributed-systems problem: the client cannot always distinguish a request that never reached the server from one that was processed but whose response was lost.
 
-**Idempotency (tính lũy đẳng)** là thuộc tính cho phép thực hiện cùng một thao tác nhiều lần mà trạng thái cuối cùng vẫn giống như thực hiện một lần.
+**Idempotency** is the property that allows executing the same operation multiple times while producing the same final state as executing it once.
 
-Với trạng thái document `S` và thao tác `f`, tính lũy đẳng có thể biểu diễn:
+Given document state `S` and operation `f`, idempotency can be expressed as:
 
 \[
 f(f(S)) = f(S)
 \]
 
-Trong bài này, `f` là thao tác áp dụng cùng một ý định nghiệp vụ lên document. Nếu gửi lại cùng thao tác mà trạng thái document tiếp tục thay đổi, thao tác đó không lũy đẳng.
+In this lesson, `f` is an operation applying the same business intent to a document. If resending the same operation keeps altering the document state, that operation is not idempotent.
 
-Ví dụ:
+Examples:
 
-- Gán `status = "paid"` nhiều lần: trạng thái cuối vẫn là paid.
-- Tăng `counter = counter + 1` nhiều lần: counter tiếp tục tăng.
-- Ghi đè document có ID ổn định bằng cùng payload: source cuối cùng giống nhau.
-- Gửi document với ID tự sinh nhiều lần: tạo nhiều document khác nhau.
+- Setting `status = "paid"` repeatedly: the final state remains `paid`.
+- Incrementing `counter = counter + 1` repeatedly: the counter keeps increasing.
+- Overwriting a document with a stable ID using the same payload: the final source stays identical.
+- Sending a document with an auto-generated ID repeatedly: creates multiple distinct documents.
 
-Tính lũy đẳng giúp xây dựng consumer theo mô hình at-least-once delivery: message có thể được giao nhiều lần, nhưng consumer vẫn hội tụ về trạng thái đúng.
+Idempotency enables building consumers under at-least-once delivery: messages can be delivered more than once, yet the consumer converges on the correct state.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích idempotency và vì sao retry tạo duplicate hoặc double-apply.
-- Phân biệt idempotent state với việc request không tạo thêm side effect.
-- Chọn document ID ổn định theo entity hoặc event.
-- Phân biệt Index API, Create API, Update API và Delete API.
-- Thiết kế partial update, upsert và scripted update có thể retry.
-- Dùng optimistic concurrency control với `_seq_no` và `_primary_term`.
-- Dùng external versioning khi nguồn dữ liệu có version tăng đơn điệu.
-- Xử lý Bulk API theo từng item và retry có chọn lọc.
-- Kiểm soát update_by_query và delete_by_query khi có version conflict.
-- Nhận diện ingest pipeline hoặc script làm mất tính lũy đẳng.
-- Thiết kế event deduplication, outbox và consumer Java/Spring.
-- Kiểm thử duplicate delivery, timeout, concurrent update và partial failure.
+- Explain idempotency and why retries cause duplicates or double-application.
+- Distinguish idempotent state from operations producing no additional side effects.
+- Choose stable document IDs by entity or by event.
+- Distinguish the Index API, Create API, Update API, and Delete API.
+- Design retryable partial updates, upserts, and scripted updates.
+- Use optimistic concurrency control with `_seq_no` and `_primary_term`.
+- Use external versioning when the data source provides monotonically increasing versions.
+- Process the Bulk API item-by-item and retry selectively.
+- Control `update_by_query` and `delete_by_query` when version conflicts occur.
+- Identify ingest pipelines or scripts that break idempotency.
+- Design event deduplication, outbox patterns, and Java/Spring consumers.
+- Test duplicate delivery, timeouts, concurrent updates, and partial failures.
 
-## 2. Idempotent state khác exactly-once delivery
+## 2. Idempotent State Differs from Exactly-Once Delivery
 
-Idempotency không có nghĩa message chỉ được gửi một lần. Một message broker có thể giao cùng event nhiều lần, và client có thể retry sau timeout. Mục tiêu là mỗi lần nhận lại cùng một ý định không làm sai trạng thái.
+Idempotency does not mean a message is delivered only once. A message broker may deliver the same event multiple times, and clients may retry after timeouts. The goal is that receiving the same intent again does not corrupt state.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| At-most-once delivery | Message có thể mất nhưng không giao lại | Consumer xác nhận trước khi xử lý |
-| At-least-once delivery | Message được giao lại cho tới khi xác nhận | Consumer có thể nhận duplicate |
-| Exactly-once effect | Hiệu ứng nghiệp vụ chỉ được áp dụng một lần | Event ID được deduplicate |
-| Idempotent operation | Gửi lại cùng thao tác không đổi trạng thái cuối | Gán cùng status |
-| Deduplication | Nhận diện event đã xử lý | Lưu event_id đã áp dụng |
+| At-most-once delivery | Messages may be lost but never redelivered | Consumer acks before processing |
+| At-least-once delivery | Messages are redelivered until acknowledged | Consumer may receive duplicates |
+| Exactly-once effect | Business effect is applied only once | Event IDs are deduplicated |
+| Idempotent operation | Resending the operation leaves final state unchanged | Assigning the same status |
+| Deduplication | Recognizing already processed events | Tracking applied `event_id`s |
 
-Không nên tuyên bố hệ thống có exactly-once chỉ vì Elasticsearch có document ID. Cần xác định:
-- Event nào được xem là cùng một event?
-- ID nào đại diện cho event hoặc entity?
-- Event version được tạo ở đâu?
-- Retry có giữ nguyên ID, payload và routing không?
-- Consumer xác nhận message vào thời điểm nào?
-- Nếu Elasticsearch ghi thành công nhưng consumer chết trước khi ACK thì điều gì xảy ra?
+Do not claim a system has exactly-once guarantees simply because Elasticsearch has document IDs. You must define:
+- Which events count as the same event?
+- Which ID represents the event or entity?
+- Where is the event version generated?
+- Do retries preserve the same ID, payload, and routing?
+- At what point does the consumer acknowledge the message?
+- What happens if Elasticsearch succeeds but the consumer crashes before ACKing?
 
-Một consumer thực tế thường dùng at-least-once delivery kết hợp deterministic ID, version check hoặc deduplication để đạt exactly-once effect trong phạm vi projection document.
+A practical consumer typically pairs at-least-once delivery with deterministic IDs, version checks, or deduplication to achieve an exactly-once effect within the scope of projection documents.
 
-### 2.1. Hai lớp idempotency
+### 2.1. Two Layers of Idempotency
 
-**Idempotency của trạng thái:** document sau nhiều lần thực hiện có cùng _source hoặc cùng trạng thái nghiệp vụ.
+**State idempotency:** after multiple executions, the document ends up with the same `_source` or the same business state.
 
-**Idempotency của thao tác:** ngoài trạng thái cuối, thao tác lặp lại không tạo thêm tác động cần tránh, chẳng hạn tăng version, ghi audit event, phát notification hoặc kích hoạt pipeline có timestamp mới.
+**Operation idempotency:** beyond final state, repeating the operation avoids unwanted extra effects such as bumping versions, writing audit events, sending notifications, or triggering pipelines that stamp new timestamps.
 
-Elasticsearch Index API có thể giữ cùng _source khi gửi lại cùng ID và payload, nhưng mỗi lần index vẫn tạo version mới. Vì vậy, đó là idempotent ở mức trạng thái document khi payload xác định, nhưng không phải một no-op hoàn toàn ở mức metadata/chi phí.
+Elasticsearch's Index API keeps the same `_source` when resending the same ID and payload, yet each index call still increments the version. Thus, it is idempotent at the document-state level for deterministic payloads, though not a true no-op in terms of metadata or processing cost.
 
-### 2.2. Phạm vi của một thao tác idempotent
+### 2.2. Scope of an Idempotent Operation
 
-Một thao tác chỉ được xem là lũy đẳng trong phạm vi các đầu vào giữ nguyên:
-- Target index hoặc data stream.
+An operation is idempotent only while its inputs remain unchanged:
+- Target index or data stream.
 - Document ID.
-- Routing value nếu dùng custom routing.
-- Payload và pipeline behavior.
+- Routing value if custom routing is used.
+- Payload and pipeline behavior.
 - Version/event sequence.
-- Điều kiện concurrency.
-- Ý nghĩa nghiệp vụ của event.
+- Concurrency conditions.
+- Business meaning of the event.
 
-Nếu retry cùng payload nhưng đổi index, routing hoặc event ID, thao tác có thể tác động lên document khác.
+If a retry uses the same payload but changes the index, routing, or event ID, the operation may affect a different document.
 
-## 3. Chọn document ID ổn định
+## 3. Choosing Stable Document IDs
 
-Document ID là nền tảng của retry an toàn. Nếu cùng một entity luôn được ghi vào cùng một ID, Index API có thể thay thế source của document đó thay vì tạo document mới.
+Document IDs are the cornerstone of safe retries. If the same entity is always written to the same ID, the Index API replaces that document's source rather than creating a new document.
 
-### 3.1. ID theo entity
+### 3.1. ID by Entity
 
-Ví dụ catalog có product_id:
-
-~~~http
-PUT products/_doc/SKU-1001
-{
-  "product_id": "SKU-1001",
-  "name": "Wireless Keyboard",
-  "price": 1299.5,
-  "status": "active"
-}
-~~~
-
-Gửi lại cùng request:
+For example, a catalog with `product_id`:
 
 ~~~http
 PUT products/_doc/SKU-1001
@@ -128,9 +116,21 @@ PUT products/_doc/SKU-1001
 }
 ~~~
 
-Cả hai lần đều ghi vào document có ID SKU-1001. Source cuối cùng giống nhau, nên retry không tạo duplicate entity.
+Resending the same request:
 
-Nếu dùng ID tự sinh:
+~~~http
+PUT products/_doc/SKU-1001
+{
+  "product_id": "SKU-1001",
+  "name": "Wireless Keyboard",
+  "price": 1299.5,
+  "status": "active"
+}
+~~~
+
+Both writes target document ID `SKU-1001`. The final source is identical, so retrying does not create a duplicate entity.
+
+If using an auto-generated ID:
 
 ~~~http
 POST products/_doc
@@ -141,11 +141,11 @@ POST products/_doc
 }
 ~~~
 
-Mỗi request có thể tạo ID khác nhau. Khi response đầu tiên bị mất và client retry, index có thể chứa hai document cùng product_id.
+Each request can generate a different ID. When the first response is lost and the client retries, the index can end up with two documents sharing the same `product_id`.
 
-### 3.2. ID theo event
+### 3.2. ID by Event
 
-Với event log bất biến, ID nên đại diện cho event chứ không phải entity:
+For an immutable event log, the ID should represent the event rather than the entity:
 
 ~~~http
 PUT order-events/_create/evt-7d5a9f
@@ -157,38 +157,38 @@ PUT order-events/_create/evt-7d5a9f
 }
 ~~~
 
-Nếu event được gửi lại, Create API trả conflict vì ID đã tồn tại. Conflict là tín hiệu để consumer kiểm tra event đã được ghi trước đó hay chưa.
+If the event is resent, the Create API returns a conflict because the ID already exists. The conflict signals the consumer to check whether the event was already written.
 
-Không nên dùng Create conflict như bằng chứng tuyệt đối payload giống nhau. Có thể có lỗi producer tái sử dụng event ID cho payload khác. Nên lưu payload hash hoặc các trường định danh để xác minh khi gặp duplicate.
+Do not treat a Create conflict as absolute proof that the payloads are identical. A producer bug could reuse an event ID for a different payload. Store a payload hash or identifying fields to verify when duplicates occur.
 
-### 3.3. Tạo deterministic ID
+### 3.3. Generating Deterministic IDs
 
-Các cách thường dùng:
+Common approaches:
 
-- Dùng primary key từ database nguồn.
-- Dùng event UUID do producer tạo một lần và lưu bền vững trước khi gửi.
-- Tạo UUIDv5 từ namespace và business key ổn định.
-- Tạo ID tổng hợp từ tenant_id và entity_id nếu ID chỉ duy nhất trong tenant.
+- Use the primary key from the source database.
+- Use an event UUID generated once by the producer and persisted durably before sending.
+- Derive a UUIDv5 from a namespace and a stable business key.
+- Construct a composite ID from `tenant_id` and `entity_id` if IDs are unique only per tenant.
 
-Không tạo UUID ngẫu nhiên mới ở mỗi lần retry. ID phải được tạo một lần cho logical operation và được lưu cùng outbox/event record.
+Do not generate a fresh random UUID on every retry. The ID must be generated once per logical operation and stored alongside the outbox/event record.
 
-### 3.4. Entity ID và event ID có mục đích khác nhau
+### 3.4. Entity IDs and Event IDs Serve Different Purposes
 
-| Mục đích | ID phù hợp | Kết quả |
+| Goal | Suitable ID | Result |
 |---|---|---|
-| Đồng bộ trạng thái sản phẩm | product_id | Một document đại diện trạng thái hiện tại |
-| Lưu lịch sử trạng thái đơn hàng | event_id | Mỗi event có một document |
-| Projection theo khách hàng | customer_id | Một document tổng hợp theo khách hàng |
-| Deduplicate webhook | provider_event_id | Một document cho mỗi webhook event |
-| CDC row projection | primary key nguồn | Một document cho mỗi row hiện tại |
+| Sync product state | `product_id` | One document representing current state |
+| Store order status history | `event_id` | One document per event |
+| Customer projection | `customer_id` | One aggregated document per customer |
+| Deduplicate webhooks | `provider_event_id` | One document per webhook event |
+| CDC row projection | Source primary key | One document per current row |
 
-Không dùng event ID để ghi đè trạng thái entity nếu muốn giữ lịch sử. Ngược lại, không dùng entity ID để index mọi event nếu muốn lưu toàn bộ event log.
+Do not use event IDs to overwrite entity state if you want to keep history. Conversely, do not use entity IDs to index every event if you want to retain the full event log.
 
-## 4. Index API: ghi đè bằng ID cố định
+## 4. Index API: Overwriting with a Fixed ID
 
-Index API tạo document nếu ID chưa tồn tại, hoặc thay thế toàn bộ source nếu ID đã tồn tại.
+The Index API creates a document if the ID does not exist, or replaces the entire `_source` if the ID already exists.
 
-### 4.1. PUT với ID xác định
+### 4.1. PUT with a Deterministic ID
 
 ~~~http
 PUT products/_doc/SKU-1001
@@ -200,25 +200,25 @@ PUT products/_doc/SKU-1001
 }
 ~~~
 
-Đây là full document replacement. Nếu document cũ có field description nhưng payload mới không có, field description sẽ bị loại khỏi source mới.
+This is a full document replacement. If the old document had a `description` field that the new payload omits, `description` is removed from the new source.
 
-Lặp lại cùng request tạo cùng source cuối cùng. Tuy nhiên:
-- _version tăng.
-- _seq_no thay đổi.
-- Replication/indexing work vẫn diễn ra.
-- Ingest pipeline có thể tạo output khác nếu dùng dữ liệu không xác định.
+Repeating the same request yields the same final source. However:
+- `_version` increments.
+- `_seq_no` changes.
+- Replication/indexing work still executes.
+- An ingest pipeline can produce different output if it uses non-deterministic data.
 
-Index API không có detect_noop để so sánh source cũ với source mới. Nếu cần bỏ qua ghi khi source không đổi, cân nhắc Update API với doc và detect_noop.
+The Index API does not have `detect_noop` to compare the old and new sources. If you need to skip writes when the source is unchanged, consider the Update API with `doc` and `detect_noop`.
 
-### 4.2. POST với ID cố định
+### 4.2. POST with a Fixed ID
 
-POST /products/_doc/SKU-1001 cũng có thể ghi vào ID xác định. Khi ID được chỉ rõ, operation mặc định là index, nghĩa là ghi đè nếu document đã tồn tại.
+`POST /products/_doc/SKU-1001` can also write to a specific ID. When an ID is specified, the default operation is `index`, meaning it overwrites if the document exists.
 
-Dùng PUT theo convention cho document ID cố định giúp ý định dễ đọc. Dùng POST không tự biến thao tác thành create-only nếu path đã có ID.
+Using `PUT` by convention for fixed document IDs makes the intent clearer. Using `POST` does not turn the operation into create-only when an ID is present in the path.
 
-### 4.3. Full replacement có thể làm mất field
+### 4.3. Full Replacement Can Drop Fields
 
-Giả sử document cũ:
+Suppose the existing document is:
 
 ~~~json
 {
@@ -230,7 +230,7 @@ Giả sử document cũ:
 }
 ~~~
 
-Client gửi lại source thiếu description:
+The client resends a source missing `description`:
 
 ~~~http
 PUT products/_doc/SKU-1001
@@ -242,19 +242,19 @@ PUT products/_doc/SKU-1001
 }
 ~~~
 
-Sau thao tác, description không còn. Nếu payload của producer là snapshot đầy đủ thì đây là hành vi mong muốn. Nếu producer chỉ gửi thay đổi một phần, dùng Update API.
+After the operation, `description` is gone. If the producer payload is a full snapshot, this is expected. If the producer sends only partial changes, use the Update API.
 
-### 4.4. Khi nào Index API phù hợp?
+### 4.4. When Does the Index API Fit?
 
-- Nguồn gửi snapshot đầy đủ của entity.
-- Có document ID ổn định.
-- Payload có thể tái tạo giống nhau khi retry.
-- Chấp nhận version tăng dù source không đổi.
-- Có chiến lược tránh event cũ ghi đè state mới.
+- The source sends full entity snapshots.
+- A stable document ID exists.
+- The payload can be reproducibly rebuilt identically on retries.
+- Incrementing version when the source is unchanged is acceptable.
+- A strategy exists to prevent older events from overwriting newer state.
 
-## 5. Create API: chỉ tạo nếu ID chưa tồn tại
+## 5. Create API: Create Only If the ID Does Not Exist
 
-Create API chỉ tạo document khi ID chưa được sử dụng. Nếu ID đã tồn tại, Elasticsearch trả version conflict.
+The Create API creates a document only when the ID is unused. If the ID already exists, Elasticsearch returns a version conflict.
 
 ~~~http
 PUT order-events/_create/evt-7d5a9f
@@ -266,7 +266,7 @@ PUT order-events/_create/evt-7d5a9f
 }
 ~~~
 
-Request có thể dùng dạng index với op_type=create:
+The request can also use the index endpoint with `op_type=create`:
 
 ~~~http
 PUT order-events/_doc/evt-7d5a9f?op_type=create
@@ -278,38 +278,38 @@ PUT order-events/_doc/evt-7d5a9f?op_type=create
 }
 ~~~
 
-### 5.1. Retry sau khi Create thành công nhưng response bị mất
+### 5.1. Retrying After Create Succeeded with a Lost Response
 
-Lần đầu:
-- Elasticsearch tạo document.
-- Response bị mất.
-- Client retry cùng ID.
+First attempt:
+- Elasticsearch creates the document.
+- The response is lost.
+- The client retries with the same ID.
 
-Lần hai:
-- Elasticsearch trả 409 conflict.
-- Document vẫn tồn tại.
+Second attempt:
+- Elasticsearch returns 409 conflict.
+- The document still exists.
 
-Client cần phân loại conflict:
-1. GET document theo ID.
-2. So sánh event_id và payload hash/immutable fields.
-3. Nếu cùng logical event và nội dung tương đương, coi retry đã được xử lý.
-4. Nếu cùng ID nhưng payload khác, đưa vào dead-letter hoặc cảnh báo data contract violation.
+The client must classify the conflict:
+1. GET the document by ID.
+2. Compare `event_id` and payload hash/immutable fields.
+3. If it is the same logical event with equivalent content, treat the retry as already processed.
+4. If the same ID holds a different payload, route to a dead-letter queue or raise a data contract violation alert.
 
-Không nên bỏ qua mọi HTTP 409. Conflict cũng có thể do ID collision hoặc dữ liệu sai.
+Do not ignore every HTTP 409. Conflicts can also stem from ID collisions or bad data.
 
-### 5.2. Create không phải upsert
+### 5.2. Create Is Not Upsert
 
-Create không cập nhật document đã tồn tại. Nếu mục tiêu là tạo hoặc cập nhật trạng thái hiện tại, dùng Index API với ID ổn định hoặc Update API có upsert.
+Create does not update an existing document. If the goal is to create or update current state, use the Index API with a stable ID or the Update API with `upsert`.
 
-### 5.3. Data stream và append-only
+### 5.3. Data Streams and Append-Only Semantics
 
-Data stream được thiết kế cho dữ liệu append-only và yêu cầu create operation khi index. Index API không cho ghi đè document đã tồn tại trong data stream như một index thông thường; Update API cũng không dùng để sửa document hiện có trực tiếp qua tên data stream. Nếu nghiệp vụ cần sửa/xóa dữ liệu đã ghi, hãy xác định cách quản lý backing index và các giới hạn của data stream trong phiên bản Elasticsearch đang dùng; với event log, thường nên ghi correction event mới thay vì sửa lịch sử.
+Data streams are designed for append-only data and require `create` operations when indexing. The Index API does not allow overwriting an existing document in a data stream like a regular index, nor is the Update API used to directly modify existing documents via the data stream name. If business rules require updating/deleting already-written data, verify backing-index management and data stream constraints for your Elasticsearch version; for event logs, it is usually better to write a new correction event rather than mutating history.
 
-## 6. Update API: cập nhật một phần document
+## 6. Update API: Updating Part of a Document
 
-Update API đọc source hiện tại, áp dụng partial document hoặc script, rồi index lại document đã sửa. Nó phù hợp khi producer chỉ biết các field cần thay đổi.
+The Update API reads the current source, applies a partial document or script, and reindexes the modified document. It fits cases where the producer knows only the fields that changed.
 
-### 6.1. Partial doc gán giá trị xác định
+### 6.1. Partial `doc` Assigning Deterministic Values
 
 ~~~http
 POST products/_update/SKU-1001
@@ -321,25 +321,25 @@ POST products/_update/SKU-1001
 }
 ~~~
 
-Gửi lại cùng doc nhiều lần sẽ đưa các field đó về cùng giá trị. Đây là thao tác idempotent ở mức source nếu:
-- Payload không đổi.
-- Không có pipeline/script khác tạo side effect.
-- Không có writer khác xen vào với state mới hơn.
-- Field được gán là giá trị tuyệt đối.
+Resending the same `doc` sets those fields to the same values. This is source-idempotent if:
+- The payload is unchanged.
+- No other pipeline or script introduces side effects.
+- No other writer interleaves a newer state.
+- Assigned fields are absolute values.
 
-Update API mặc định có detect_noop true. Nếu partial update không thay đổi source, response có thể trả result=noop và không tạo một document version mới.
+The Update API defaults to `detect_noop: true`. If a partial update does not change the source, the response can return `result=noop` without creating a new document version.
 
-### 6.2. Partial update và full replacement khác nhau
+### 6.2. Partial Update vs. Full Replacement
 
-| API | Cách cập nhật | Field không có trong payload |
+| API | Update mechanism | Fields omitted from payload |
 |---|---|---|
-| Index API | Thay toàn bộ _source | Bị loại khỏi source mới |
-| Update API với doc | Merge partial document vào source hiện tại | Được giữ lại |
-| Update API với script | Script quyết định thay đổi | Được giữ nếu script không xóa |
+| Index API | Replaces entire `_source` | Removed from the new source |
+| Update API with `doc` | Merges partial document into existing source | Preserved |
+| Update API with `script` | Script decides modifications | Preserved unless removed by script |
 
-Nếu cần xóa field, dùng script xóa field hoặc gửi cấu trúc update phù hợp. Không giả định bỏ field khỏi partial doc sẽ xóa field đó.
+To delete a field, use a script that removes it or send an appropriate update structure. Do not assume omitting a field from a partial `doc` deletes it.
 
-### 6.3. detect_noop
+### 6.3. `detect_noop`
 
 ~~~http
 POST products/_update/SKU-1001
@@ -351,13 +351,13 @@ POST products/_update/SKU-1001
 }
 ~~~
 
-detect_noop mặc định là true. Elasticsearch so sánh source sau cập nhật với source hiện tại; nếu không có thay đổi, kết quả là noop.
+`detect_noop` defaults to `true`. Elasticsearch compares the post-update source against the current source; if nothing changed, the result is `noop`.
 
-Đây là tối ưu cho partial update lặp lại cùng giá trị. Nó không biến một script tăng counter hoặc append list thành idempotent.
+This optimizes repeated partial updates with identical values. It does not make counter-incrementing or list-appending scripts idempotent.
 
 ### 6.4. Upsert
 
-Upsert cập nhật document nếu tồn tại, hoặc tạo document từ nội dung upsert nếu chưa tồn tại:
+Upsert updates the document if it exists, or creates it from the `upsert` payload if it does not:
 
 ~~~http
 POST products/_update/SKU-2001
@@ -375,7 +375,7 @@ POST products/_update/SKU-2001
 }
 ~~~
 
-doc_as_upsert cho phép dùng nội dung doc làm upsert:
+`doc_as_upsert` uses the `doc` body as the `upsert` document:
 
 ~~~http
 POST products/_update/SKU-2001
@@ -390,11 +390,11 @@ POST products/_update/SKU-2001
 }
 ~~~
 
-Cùng payload có thể đưa document về cùng state nếu nội dung xác định. Lưu ý: dùng ingest pipeline với doc_as_upsert không được hỗ trợ. Nếu cần pipeline, thiết kế request/index flow phù hợp thay vì dựa vào doc_as_upsert.
+The same payload converges on the same state if the content is deterministic. Note: using ingest pipelines with `doc_as_upsert` is not supported. If a pipeline is needed, design the request/indexing flow accordingly instead of relying on `doc_as_upsert`.
 
-### 6.5. Script update có thể lũy đẳng hoặc không
+### 6.5. Scripted Updates Can Be Idempotent or Non-Idempotent
 
-Script gán giá trị tuyệt đối:
+Script assigning absolute values:
 
 ~~~http
 POST products/_update/SKU-1001
@@ -410,9 +410,9 @@ POST products/_update/SKU-1001
 }
 ~~~
 
-Gửi lại cùng params sẽ đặt status và price về cùng giá trị. Đây là dạng script dễ retry.
+Resending the same params sets `status` and `price` to the same values. This form is easy to retry.
 
-Script tăng counter:
+Script incrementing a counter:
 
 ~~~http
 POST products/_update/SKU-1001
@@ -427,9 +427,9 @@ POST products/_update/SKU-1001
 }
 ~~~
 
-Mỗi lần chạy đều tăng view_count. Nếu client gửi lại request sau khi response bị mất, counter bị tăng hai lần.
+Every execution increments `view_count`. If the client retries after losing the response, the counter increases twice.
 
-Script append phần tử:
+Script appending an element:
 
 ~~~http
 POST products/_update/SKU-1001
@@ -444,11 +444,11 @@ POST products/_update/SKU-1001
 }
 ~~~
 
-Mỗi lần chạy thêm một phần tử, kể cả tag đã có. Đây không phải thao tác idempotent.
+Every execution appends an element, even if the tag already exists. This is not idempotent.
 
-### 6.6. Biến append thành thao tác có điều kiện
+### 6.6. Making Appends Conditional
 
-Nếu tags có semantics là tập hợp và không cần giữ duplicate:
+If `tags` has set semantics and should not contain duplicates:
 
 ~~~http
 POST products/_update/SKU-1001
@@ -463,13 +463,13 @@ POST products/_update/SKU-1001
 }
 ~~~
 
-Script kiểm tra trước khi thêm. Gửi lại cùng tag không tạo phần tử trùng trong cùng document.
+The script checks before adding. Resending the same tag does not create duplicates in the document.
 
-Tuy vậy, nếu hai request đồng thời cùng đọc một source cũ, Elasticsearch có thể phát sinh version conflict. Cần để Update API xử lý conflict hoặc dùng concurrency control phù hợp. Tính lũy đẳng không thay thế xử lý ghi đồng thời.
+However, if two concurrent requests read the same old source, Elasticsearch can encounter a version conflict. Let the Update API handle conflicts or use appropriate concurrency control. Idempotency does not replace concurrent-write control.
 
-## 7. Retry_on_conflict không phải deduplication
+## 7. `retry_on_conflict` Is Not Deduplication
 
-Update API hỗ trợ retry_on_conflict để thử lại thao tác khi có version conflict.
+The Update API supports `retry_on_conflict` to retry an operation upon version conflict.
 
 ~~~http
 POST products/_update/SKU-1001?retry_on_conflict=3
@@ -480,73 +480,73 @@ POST products/_update/SKU-1001?retry_on_conflict=3
 }
 ~~~
 
-Ý nghĩa:
-- Hai writer có thể cùng đọc một version.
-- Một writer cập nhật trước.
-- Writer còn lại gặp conflict.
-- Elasticsearch thử lại update trên version mới theo số lần cho phép.
+How it works:
+- Two writers read the same version.
+- One writer updates first.
+- The other writer hits a conflict.
+- Elasticsearch retries the update against the new version up to the configured limit.
 
-retry_on_conflict giải quyết xung đột nội bộ trong lúc thực hiện update. Nó không nhận diện một request mới là duplicate của request trước.
+`retry_on_conflict` resolves internal conflicts during update execution. It does not recognize a new request as a duplicate of an earlier request.
 
-Ví dụ:
-1. Client gửi script counter += 1.
-2. Elasticsearch cập nhật thành công.
-3. Response bị mất.
-4. Client gửi lại cùng request.
-5. Request mới vẫn có thể tăng counter thêm lần nữa.
+Example:
+1. Client sends script `counter += 1`.
+2. Elasticsearch updates successfully.
+3. The response is lost.
+4. Client resends the same request.
+5. The new request can increment the counter again.
 
-retry_on_conflict không ngăn trường hợp này vì request thứ hai là một logical request mới từ góc nhìn Elasticsearch. Muốn deduplicate, cần event ID, version nguồn hoặc logic kiểm tra đã áp dụng event.
+`retry_on_conflict` does not stop this because from Elasticsearch's perspective, the second request is a brand-new logical request. To deduplicate, use an event ID, source version, or logic checking whether the event was already applied.
 
-## 8. Delete API: xóa theo ID
+## 8. Delete API: Deleting by ID
 
-Delete API xóa document theo ID:
+The Delete API deletes a document by ID:
 
 ~~~http
 DELETE products/_doc/SKU-1001
 ~~~
 
-Lần đầu có thể trả result=deleted. Gửi lại cùng request khi document không còn có thể trả 404/not_found.
+The first call can return `result=deleted`. Resending the same request when the document no longer exists returns 404/`not_found`.
 
-Về trạng thái, cả hai lần đều hướng đến kết quả document không tồn tại. Ứng dụng có thể xem not_found là trạng thái mong muốn nếu nghiệp vụ là “đảm bảo document đã bị xóa”.
+State-wise, both attempts converge on the document not existing. An application can treat `not_found` as the desired state if the intent is "ensure the document is deleted."
 
-### 8.1. Retry delete và document được tạo lại
+### 8.1. Retrying Deletes When Documents Are Recreated
 
-Có một tình huống nguy hiểm:
+There is a dangerous scenario:
 
-1. Delete SKU-1001 thành công.
-2. Một event mới tạo lại SKU-1001.
-3. Client cũ retry delete do response đầu tiên bị mất.
-4. Document mới có thể bị xóa nhầm.
+1. Deleting `SKU-1001` succeeds.
+2. A new event recreates `SKU-1001`.
+3. The old client retries the delete because the first response was lost.
+4. The newly created document can be accidentally deleted.
 
-Do đó, delete theo ID chỉ lũy đẳng nếu ID vẫn đại diện cùng một generation/entity và không có thao tác tạo lại chen giữa. Nếu ID có thể tái sử dụng, cần version/sequence guard hoặc business generation ID.
+Therefore, deleting by ID is idempotent only if the ID still represents the same entity/generation with no recreation in between. If IDs can be reused, use a version/sequence guard or a business generation ID.
 
-### 8.2. Delete với optimistic concurrency
+### 8.2. Delete with Optimistic Concurrency
 
-Có thể dùng if_seq_no và if_primary_term để chỉ xóa version đã đọc:
+You can use `if_seq_no` and `if_primary_term` to delete only the version that was read:
 
 ~~~http
 DELETE products/_doc/SKU-1001?if_seq_no=12&if_primary_term=3
 ~~~
 
-Nếu document đã thay đổi kể từ lúc đọc, thao tác trả version conflict thay vì xóa state mới hơn. Client phải đọc lại và quyết định có còn cần xóa không.
+If the document changed since the read, the operation returns a version conflict instead of deleting newer state. The client must re-read and decide whether deletion is still warranted.
 
-### 8.3. Routing phải nhất quán
+### 8.3. Routing Must Be Consistent
 
-Nếu index sử dụng custom routing, delete phải dùng cùng routing value đã dùng khi index. Thiếu hoặc khác routing có thể khiến Elasticsearch tìm ở shard khác và trả not_found dù document vẫn tồn tại ở shard được route đúng.
+If an index uses custom routing, deletes must supply the same routing value used when indexing. Omitting or changing routing can cause Elasticsearch to look on another shard and return `not_found` even though the document exists on its routed shard.
 
-Routing vì vậy là một phần của định danh thao tác. Lưu routing cùng event hoặc entity metadata để retry chính xác.
+Routing is thus part of the operation's identity. Persist routing alongside event or entity metadata so retries stay accurate.
 
-## 9. Optimistic concurrency control với seq_no và primary_term
+## 9. Optimistic Concurrency Control with `seq_no` and `primary_term`
 
-Elasticsearch gán sequence number cho operation trên primary shard. Primary term thay đổi khi primary shard được promote. Cặp _seq_no và _primary_term giúp client đảm bảo một thao tác chỉ áp dụng nếu document vẫn ở version mà client đã đọc.
+Elasticsearch assigns a sequence number to operations on the primary shard. The primary term changes when a primary shard is promoted. The `_seq_no` and `_primary_term` pair lets clients ensure an operation applies only if the document is still at the version the client read.
 
-### 9.1. Đọc document và lấy metadata
+### 9.1. Reading the Document and Capturing Metadata
 
 ~~~http
 GET products/_doc/SKU-1001
 ~~~
 
-Response có thể chứa:
+Response may include:
 
 ~~~json
 {
@@ -564,9 +564,9 @@ Response có thể chứa:
 }
 ~~~
 
-### 9.2. Conditional update
+### 9.2. Conditional Update
 
-Client dùng đúng cặp metadata vừa đọc:
+The client passes the exact metadata pair just read:
 
 ~~~http
 PUT products/_doc/SKU-1001?if_seq_no=12&if_primary_term=3
@@ -577,45 +577,45 @@ PUT products/_doc/SKU-1001?if_seq_no=12&if_primary_term=3
 }
 ~~~
 
-Nếu không có thao tác nào thay đổi document kể từ lúc đọc, update có thể thành công. Nếu một writer khác đã cập nhật trước, Elasticsearch trả 409 version conflict.
+If no operation changed the document since the read, the update can succeed. If another writer updated it first, Elasticsearch returns a 409 version conflict.
 
-### 9.3. Conditional delete
+### 9.3. Conditional Delete
 
 ~~~http
 DELETE products/_doc/SKU-1001?if_seq_no=12&if_primary_term=3
 ~~~
 
-Chỉ xóa document nếu version hiện tại vẫn khớp.
+Deletes the document only if the current version still matches.
 
-### 9.4. OCC giải quyết điều gì?
+### 9.4. What Does OCC Solve?
 
-OCC ngăn một writer cũ ghi đè thay đổi mới hơn do đọc stale state. Nó không tự nhận diện event duplicate.
+OCC prevents a stale writer from overwriting newer changes after reading old state. It does not automatically detect duplicate events.
 
-| Vấn đề | OCC có giải quyết? | Cơ chế bổ sung |
+| Issue | Does OCC solve it? | Complementary mechanism |
 |---|---|---|
-| Writer ghi đè version mới bằng source cũ | Có, nếu dùng seq_no/primary_term | Đọc lại và merge |
-| Hai request cùng cập nhật một version | Một request có thể conflict | Retry có kiểm soát |
-| Client gửi lại event đã áp dụng | Không tự động | Event ID/version dedup |
-| Script tăng counter chạy lại sau timeout | Không | Event ledger hoặc absolute state |
-| Event cũ đến sau event mới | Không nếu không kiểm tra version nguồn | External versioning |
+| Writer overwrites newer version with stale source | Yes, when using `seq_no`/`primary_term` | Re-read and merge |
+| Two requests update the same version concurrently | One request conflicts | Bounded retry |
+| Client resends an already applied event | Not automatically | Event ID / version deduplication |
+| Incrementing script reruns after timeout | No | Event ledger or absolute state |
+| Older event arrives after newer event | Not unless source version is checked | External versioning |
 
-### 9.5. Xử lý 409 đúng cách
+### 9.5. Handling 409 Properly
 
-Khi nhận 409:
-1. Đọc document mới nhất.
-2. Xác định thay đổi nào đã xảy ra.
-3. Kiểm tra event/version hiện tại.
-4. Tính lại update dựa trên source mới.
-5. Gửi conditional update với seq_no/primary_term mới.
-6. Giới hạn số lần retry và ghi log khi không hội tụ.
+When receiving 409:
+1. Read the latest document.
+2. Identify what changed.
+3. Check the current event/version.
+4. Recompute the update from the new source.
+5. Send the conditional update with the new `seq_no`/`primary_term`.
+6. Cap retry attempts and log failures to converge.
 
-Không retry vô hạn cùng payload stale. Làm vậy có thể tạo vòng lặp conflict và làm tăng tải cluster.
+Do not retry indefinitely with the same stale payload. Doing so can cause conflict loops and increase cluster load.
 
-## 10. External versioning cho đồng bộ từ database nguồn
+## 10. External Versioning for Syncing from a Source Database
 
-Khi database nguồn có version tăng đơn điệu cho từng row, có thể gửi version đó cùng Index API.
+When a source database has a monotonically increasing version per row, you can pass that version with the Index API.
 
-Ví dụ database có product version 42:
+Example where the database has product version 42:
 
 ~~~http
 PUT products/_doc/SKU-1001?version=42&version_type=external
@@ -627,28 +627,28 @@ PUT products/_doc/SKU-1001?version=42&version_type=external
 }
 ~~~
 
-Với version_type=external, Elasticsearch chỉ chấp nhận version gửi lên lớn hơn version đang lưu.
+With `version_type=external`, Elasticsearch accepts the incoming version only if it is strictly greater than the stored version.
 
-### 10.1. Event đến sai thứ tự
+### 10.1. Out-of-Order Events
 
-Giả sử:
-- Version 41 được phát trước nhưng đến Elasticsearch muộn.
-- Version 42 đến trước và được index.
-- Version 41 đến sau.
+Suppose:
+- Version 41 was emitted first but arrives at Elasticsearch late.
+- Version 42 arrives first and is indexed.
+- Version 41 arrives later.
 
-Elasticsearch từ chối version 41 vì version hiện tại đã cao hơn. State không bị quay ngược về dữ liệu cũ.
+Elasticsearch rejects version 41 because the current version is already higher. State does not regress to older data.
 
-### 10.2. Retry cùng version
+### 10.2. Retrying the Same Version
 
-Với version_type=external, gửi lại cùng version sẽ conflict vì version phải lớn hơn version đã lưu. Client có thể:
-- GET document.
-- So sánh source_version và payload hash.
-- Nếu version và payload tương đương, coi thao tác đã hoàn thành.
-- Nếu cùng version nhưng payload khác, báo lỗi nguồn dữ liệu.
+With `version_type=external`, resending the same version conflicts because the version must be strictly greater than the stored version. The client can:
+- GET the document.
+- Compare `source_version` and payload hash.
+- If version and payload are equivalent, treat the operation as completed.
+- If the version matches but the payload differs, report a source-data error.
 
-### 10.3. external_gte
+### 10.3. `external_gte`
 
-version_type=external_gte chấp nhận version mới bằng hoặc lớn hơn version hiện tại.
+`version_type=external_gte` accepts a new version greater than or equal to the current version.
 
 ~~~http
 PUT products/_doc/SKU-1001?version=42&version_type=external_gte
@@ -660,22 +660,22 @@ PUT products/_doc/SKU-1001?version=42&version_type=external_gte
 }
 ~~~
 
-Cách này có thể giúp retry cùng version không conflict. Tuy nhiên, nếu hai payload khác nhau dùng cùng version, payload đến sau có thể ghi đè payload đến trước. Elasticsearch cảnh báo external_gte chỉ nên dùng cho trường hợp được kiểm soát chặt; dùng sai có thể làm mất dữ liệu.
+This can prevent conflicts when retrying the same version. However, if two different payloads share the same version, the later payload can overwrite the earlier one. Elasticsearch warns that `external_gte` should be used only in tightly controlled scenarios; misuse can cause data loss.
 
-Chỉ dùng external_gte khi hợp đồng nguồn bảo đảm cùng một version luôn biểu diễn cùng một state xác định.
+Use `external_gte` only when the source contract guarantees a single version always represents one deterministic state.
 
-### 10.4. External version và OCC khác nhau
+### 10.4. External Version vs. OCC
 
-- External version kiểm soát thứ tự theo version do hệ thống nguồn cung cấp.
-- OCC dùng sequence number và primary term do Elasticsearch cấp.
-- External version phù hợp đồng bộ CDC từ database có row version.
-- OCC phù hợp cập nhật tương tác dựa trên document đã đọc từ Elasticsearch.
+- External versioning enforces ordering using versions supplied by the source system.
+- OCC uses `seq_no` and `primary_term` assigned by Elasticsearch.
+- External versioning fits CDC sync from a database with row versions.
+- OCC fits interactive updates based on documents read from Elasticsearch.
 
-Không dùng version number tự tạo ngẫu nhiên hoặc timestamp không có tính đơn điệu nếu cần bảo vệ thứ tự update.
+Do not use randomly generated version numbers or non-monotonic timestamps when update ordering must be preserved.
 
-## 11. Bulk API: retry theo từng item
+## 11. Bulk API: Per-Item Retries
 
-Bulk API gom nhiều operation trong một request để tăng throughput. Một Bulk request không phải transaction nguyên tử: mỗi item được xử lý độc lập.
+The Bulk API combines multiple operations in one request to increase throughput. A Bulk request is not an atomic transaction: each item is processed independently.
 
 ~~~http
 POST products/_bulk
@@ -688,48 +688,48 @@ POST products/_bulk
 {"delete":{"_id":"SKU-1003"}}
 ~~~
 
-Response có trường errors và kết quả riêng cho từng item. HTTP status tổng thể thành công không có nghĩa tất cả operation đều thành công.
+The response includes an `errors` field and individual results per item. An overall successful HTTP status does not mean every operation succeeded.
 
-### 11.1. Phân loại kết quả
+### 11.1. Classifying Results
 
-| Operation | Kết quả | Cách xử lý |
+| Operation | Result | How to handle |
 |---|---|---|
-| index với ID cố định | created/updated | Có thể retry cùng payload nếu state replacement là ý định |
-| create với ID cố định | created | Retry conflict cần xác minh duplicate |
-| update gán giá trị tuyệt đối | updated/noop | Có thể retry cùng payload khi không có side effect |
-| update script increment | updated | Không retry mù sau timeout |
-| delete | deleted/not_found | Xem not_found là hoàn tất nếu không có generation mới |
-| bất kỳ item nào | 409 conflict | Đọc/reconcile hoặc dùng version policy |
-| bất kỳ item nào | 429/5xx tạm thời | Backoff rồi retry item phù hợp |
+| `index` with fixed ID | `created`/`updated` | Retry with same payload if full state replacement is intended |
+| `create` with fixed ID | `created` | On retry conflict, verify duplicate |
+| `update` assigning absolute values | `updated`/`noop` | Retry with same payload if no side effects exist |
+| `update` incrementing script | `updated` | Do not blindly retry after timeout |
+| `delete` | `deleted`/`not_found` | Treat `not_found` as done if no new generation exists |
+| Any item | 409 conflict | Re-read/reconcile or apply version policy |
+| Any item | 429/5xx transient | Backoff, then retry eligible items |
 
-### 11.2. Không retry toàn bộ batch một cách mù quáng
+### 11.2. Never Blindly Retry the Whole Batch
 
-Giả sử Bulk có 100 items:
-- 92 items thành công.
-- 5 items bị 429.
-- 2 items conflict.
-- 1 item lỗi mapping.
+Suppose a Bulk request has 100 items:
+- 92 items succeeded.
+- 5 items hit 429.
+- 2 items conflicted.
+- 1 item had a mapping error.
 
-Nếu gửi lại toàn bộ 100 items:
-- 92 items thành công có thể bị ghi lại.
-- Script update có thể chạy lần nữa.
-- Create item có thể trả 409.
-- Mapping error vẫn thất bại.
+If you resend all 100 items:
+- The 92 succeeded items get rewritten.
+- Update scripts may execute again.
+- Create items may return 409.
+- The mapping error still fails.
 
-Client nên đọc items trong response, phân loại lỗi và chỉ retry những operation được xác định là retryable. Với operation không idempotent, phải reconcile trước khi gửi lại.
+The client should inspect `items` in the response, classify errors, and retry only operations deemed retryable. For non-idempotent operations, reconcile before resending.
 
-### 11.3. Backoff cho lỗi tạm thời
+### 11.3. Backoff for Transient Errors
 
-Với 429 hoặc lỗi từ chối tạm thời:
-- Dùng exponential backoff.
-- Thêm jitter để các worker không retry đồng loạt.
-- Giới hạn số lần retry.
-- Giảm concurrency hoặc batch size nếu cluster quá tải.
-- Theo dõi retry count và dead-letter items.
+For 429 or transient rejections:
+- Use exponential backoff.
+- Add jitter so workers do not retry simultaneously.
+- Cap the number of retries.
+- Reduce concurrency or batch size if the cluster is overloaded.
+- Track retry counts and dead-letter items.
 
-Không retry ngay liên tục vì có thể làm cluster quá tải nặng hơn.
+Do not retry immediately in a tight loop, which worsens cluster overload.
 
-### 11.4. Ví dụ response cần kiểm tra
+### 11.4. Example Response to Inspect
 
 ~~~json
 {
@@ -765,16 +765,16 @@ Không retry ngay liên tục vì có thể làm cluster quá tải nặng hơn.
 }
 ~~~
 
-Trong ví dụ:
-- SKU-1001 đã được xử lý.
-- evt-1001 có thể là duplicate event; cần xác minh.
-- SKU-1002 bị từ chối tạm thời; có thể retry sau backoff nếu update có semantics an toàn.
+In this example:
+- `SKU-1001` was processed.
+- `evt-1001` may be a duplicate event; verify it.
+- `SKU-1002` was transiently rejected; retry after backoff if the update semantics are safe.
 
-## 12. Update by query và Delete by query
+## 12. Update by Query and Delete by Query
 
-Hai API này thực hiện thao tác trên nhiều document thỏa query. Chúng dùng snapshot ban đầu và internal versioning để phát hiện document thay đổi trong lúc request đang chạy.
+These two APIs operate across multiple documents matching a query. They use an initial snapshot and internal versioning to detect documents that change while the request runs.
 
-### 12.1. Update by query với gán giá trị tuyệt đối
+### 12.1. Update by Query with Absolute Assignment
 
 ~~~http
 POST products/_update_by_query?conflicts=proceed
@@ -794,9 +794,9 @@ POST products/_update_by_query?conflicts=proceed
 }
 ~~~
 
-Script gán cùng catalog_version và review_required. Chạy lại cùng thao tác sẽ đưa document về cùng giá trị nếu không có writer khác thay đổi state.
+The script assigns fixed `catalog_version` and `review_required` values. Re-running the same operation converges documents to the same values if no other writer changes state.
 
-### 12.2. Script increment không an toàn khi chạy lại
+### 12.2. Incrementing Scripts Are Unsafe to Rerun
 
 ~~~http
 POST products/_update_by_query
@@ -813,11 +813,11 @@ POST products/_update_by_query
 }
 ~~~
 
-Nếu request chạy một phần rồi lỗi, gửi lại toàn bộ có thể tăng migration_count lần nữa trên document đã thành công ở batch trước. Update by query không rollback các batch đã hoàn thành.
+If the request runs partially and fails, resending the whole request can increment `migration_count` again on documents that already succeeded in earlier batches. Update by query does not roll back completed batches.
 
-Không dùng increment để đánh dấu một migration có thể được retry toàn cục. Hãy gán migration_version cố định hoặc query chỉ các document chưa được đánh dấu.
+Do not use an increment to track a globally retryable migration. Assign a fixed `migration_version` or query only documents not yet marked.
 
-### 12.3. Query chỉ chọn document chưa xử lý
+### 12.3. Query Only Unprocessed Documents
 
 ~~~http
 POST products/_update_by_query?conflicts=proceed
@@ -850,26 +850,26 @@ POST products/_update_by_query?conflicts=proceed
 }
 ~~~
 
-Query loại document đã có migration_version=3. Nếu chạy lại, các document đã được xử lý không còn nằm trong tập kết quả.
+The query excludes documents that already have `migration_version=3`. On rerun, already processed documents are no longer in the result set.
 
-Tuy nhiên, nếu có writer khác thay đổi migration_version hoặc tạo document mới phù hợp query trong lúc job chạy, vẫn cần đánh giá concurrency và chạy kiểm tra sau migration.
+However, if another writer changes `migration_version` or creates new matching documents while the job runs, you still need to evaluate concurrency and run post-migration verification.
 
-### 12.4. conflicts=proceed không có nghĩa mọi document đều thành công
+### 12.4. `conflicts=proceed` Does Not Mean Every Document Succeeded
 
-Update by query và delete by query mặc định abort khi gặp version conflict. Với conflicts=proceed, request tiếp tục và đếm conflict thay vì dừng ngay.
+Update by query and delete by query default to aborting on version conflicts. With `conflicts=proceed`, the request continues and counts conflicts rather than stopping immediately.
 
-Cần đọc response:
-- total.
-- updated/created/deleted.
-- noops.
-- version_conflicts.
-- failures.
-- retries.
-- timed_out.
+Inspect the response:
+- `total`.
+- `updated`/`created`/`deleted`.
+- `noops`.
+- `version_conflicts`.
+- `failures`.
+- `retries`.
+- `timed_out`.
 
-Nếu có version conflict, document tương ứng có thể chưa được cập nhật/xóa. Không tuyên bố migration hoàn tất chỉ vì request trả response 200.
+If version conflicts exist, the corresponding documents may not have been updated or deleted. Do not declare a migration complete merely because the request returned 200.
 
-### 12.5. Delete by query
+### 12.5. Delete by Query
 
 ~~~http
 POST products/_delete_by_query?conflicts=proceed
@@ -895,11 +895,11 @@ POST products/_delete_by_query?conflicts=proceed
 }
 ~~~
 
-Delete by query có thể retry ở mức trạng thái nếu query xác định và document đã xóa không còn match. Nhưng nếu document được tạo lại hoặc cập nhật để match query, lần chạy tiếp theo có thể xóa document mới. Cần dùng generation/version hoặc điều kiện nghiệp vụ rõ khi ID có thể tái sử dụng.
+Delete by query is state-retryable if the query is deterministic and deleted documents no longer match. But if a document is recreated or updated to match the query, a subsequent run can delete the new document. Use a generation/version or explicit business condition when IDs can be reused.
 
-### 12.6. Chạy bất đồng bộ và theo dõi task
+### 12.6. Running Asynchronously and Monitoring Tasks
 
-Với tập dữ liệu lớn, có thể chạy wait_for_completion=false và nhận task ID:
+For large datasets, run with `wait_for_completion=false` and receive a task ID:
 
 ~~~http
 POST products/_update_by_query?wait_for_completion=false&requests_per_second=500
@@ -915,28 +915,28 @@ POST products/_update_by_query?wait_for_completion=false&requests_per_second=500
 }
 ~~~
 
-Theo dõi task:
+Monitor the task:
 
 ~~~http
 GET _tasks?detailed=true&actions=*byquery
 ~~~
 
-Có thể đọc task cụ thể, throttle hoặc cancel theo Task API. Cancel không rollback các batch đã hoàn thành. Khi resume/retry, phải thiết kế query và script có thể chạy lại an toàn.
+You can inspect a specific task, throttle it, or cancel it via the Task API. Cancellation does not roll back completed batches. On resume/retry, ensure the query and script are safe to re-execute.
 
-## 13. Ingest pipeline có thể phá tính lũy đẳng
+## 13. Ingest Pipelines Can Break Idempotency
 
-Ingest pipeline chạy lại mỗi lần document được gửi qua pipeline. Pipeline chỉ an toàn khi transformation xác định hoặc được thiết kế để xử lý lặp lại.
+An ingest pipeline runs every time a document is sent through it. A pipeline is safe only when transformations are deterministic or designed for repeated execution.
 
-### 13.1. Transformation xác định
+### 13.1. Deterministic Transformations
 
-Các bước thường có thể lặp lại nếu input giống nhau:
-- Convert chuỗi numeric thành số.
-- Chuẩn hóa tên field.
-- Set field về giá trị cố định.
-- Parse timestamp đầu vào có format và timezone xác định.
-- Remove field tạm.
+Steps that are generally repeatable for identical inputs:
+- Converting numeric strings to numbers.
+- Normalizing field names.
+- Setting a field to a fixed value.
+- Parsing an input timestamp with an explicit format and timezone.
+- Removing temporary fields.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -947,11 +947,11 @@ Ví dụ:
 }
 ~~~
 
-Cùng input sẽ tạo cùng output.
+Identical inputs produce identical outputs.
 
-### 13.2. Giá trị không xác định
+### 13.2. Non-Deterministic Values
 
-Ví dụ set timestamp theo thời gian ingest:
+Example setting a timestamp to ingest time:
 
 ~~~json
 {
@@ -962,88 +962,88 @@ Ví dụ set timestamp theo thời gian ingest:
 }
 ~~~
 
-Mỗi lần retry có thể tạo timestamp mới. Nếu ingested_at chỉ là metadata “lần xử lý gần nhất”, điều này có thể chấp nhận. Nếu field được dùng làm thời điểm nghiệp vụ hoặc hash payload, nó phá tính lũy đẳng.
+Each retry can produce a new timestamp. If `ingested_at` is purely "last processed time" metadata, that may be acceptable. If the field is used as a business timestamp or included in a payload hash, it breaks idempotency.
 
-### 13.3. Script và random values
+### 13.3. Scripts and Random Values
 
-Pipeline có script sinh UUID ngẫu nhiên, append vào array hoặc tăng counter sẽ tạo output khác nhau khi chạy lại. Nếu cần ID ổn định, producer nên cung cấp event ID cố định hoặc pipeline phải dùng một đầu vào xác định.
+Pipelines with scripts generating random UUIDs, appending to arrays, or incrementing counters produce different outputs on re-execution. If stable IDs are needed, the producer should supply fixed event IDs or the pipeline must derive them from deterministic inputs.
 
-### 13.4. Rename và remove khi retry
+### 13.4. Rename and Remove on Retry
 
-Rename có thể thất bại nếu field nguồn đã bị di chuyển trong một lần xử lý trước hoặc target đã tồn tại. Remove có thể thất bại nếu field đã bị xóa mà ignore_missing không bật.
+`rename` can fail if the source field was already moved in an earlier pass or the target already exists. `remove` can fail if the field was already removed and `ignore_missing` is off.
 
-Thiết kế pipeline cho retry:
-- Quy định rõ schema đầu vào.
-- Chỉ bật ignore_missing cho field thực sự tùy chọn.
-- Xác định xử lý target collision.
-- Không trộn document raw và normalized mà không có schema version.
-- Test chạy pipeline nhiều lần trên cùng payload và trên output đã chuẩn hóa.
+Designing retry-safe pipelines:
+- Define the input schema clearly.
+- Enable `ignore_missing` only for genuinely optional fields.
+- Define target-collision behavior.
+- Never mix raw and normalized documents without a schema version.
+- Test running the pipeline repeatedly on both raw payloads and normalized outputs.
 
-### 13.5. Deterministic pipeline và event time
+### 13.5. Deterministic Pipelines and Event Time
 
-Nếu event có occurred_at do producer tạo, dùng giá trị đó làm timestamp nghiệp vụ. ingested_at có thể thay đổi theo lần ingest và nên được tách riêng.
+If an event carries `occurred_at` generated by the producer, use that value as the business timestamp. `ingested_at` can change per ingest attempt and should be kept separate.
 
-Không dùng thời gian ingest thay cho thời gian event khi cần deduplication hoặc thứ tự nghiệp vụ.
+Do not substitute ingest time for event time when deduplication or business ordering is needed.
 
-## 14. Mẫu thiết kế idempotency cho các loại workload
+## 14. Idempotency Design Patterns by Workload
 
-### 14.1. Đồng bộ trạng thái entity từ database
+### 14.1. Syncing Entity State from a Database
 
-Nguồn gửi snapshot đầy đủ của một row:
-- _id = primary key nguồn.
-- Dùng Index API.
-- Dùng external versioning theo row_version nếu event có thể đến sai thứ tự.
-- Payload phải biểu diễn toàn bộ state.
-- Retry cùng version/payload phải được reconcile khi conflict.
+The source sends a full row snapshot:
+- `_id` = source primary key.
+- Use the Index API.
+- Use external versioning via `row_version` if events can arrive out of order.
+- Payload must represent the complete state.
+- Retries with the same version/payload must be reconciled on conflict.
 
-Đây là mô hình phù hợp với CDC projection.
+This pattern fits CDC projections.
 
-### 14.2. Event log bất biến
+### 14.2. Immutable Event Log
 
-Nguồn phát event:
-- event_id được tạo và lưu bền vững một lần.
-- _id = event_id.
-- Dùng Create API hoặc op_type=create.
-- Conflict cần kiểm tra duplicate payload.
-- Không cập nhật event cũ; correction được ghi thành event mới.
+The source emits events:
+- `event_id` is generated and persisted durably once.
+- `_id = event_id`.
+- Use the Create API or `op_type=create`.
+- On conflict, verify duplicate payloads.
+- Do not mutate old events; corrections are written as new events.
 
-Mô hình này giữ lịch sử và ngăn event trùng theo ID.
+This pattern preserves history and blocks duplicate events by ID.
 
-### 14.3. Counter hoặc aggregate
+### 14.3. Counters or Aggregates
 
-Counter là phép cộng nên không idempotent nếu chỉ gửi delta:
-- Không retry mù một script increment sau timeout.
-- Lưu event_id đã áp dụng hoặc sequence/version.
-- Hoặc để database nguồn tính aggregate tuyệt đối rồi ghi đè state bằng ID ổn định.
-- Giới hạn kích thước dedup ledger nếu lưu event IDs trong document.
+Counters are additive and therefore not idempotent if only deltas are sent:
+- Never blindly retry an incrementing script after a timeout.
+- Store applied `event_id`s or sequences/versions.
+- Alternatively, let the source database compute the absolute aggregate and overwrite state using a stable ID.
+- Bound the size of any dedup ledger if storing event IDs inside the document.
 
-Với số lượng event lớn, lưu toàn bộ processed_event_ids trong một document có thể làm document tăng vô hạn và trở thành điểm nóng. Cân nhắc event ledger riêng hoặc projection từ event log.
+At high event volumes, storing every `processed_event_ids` entry inside a single document causes unbounded document growth and hot spots. Consider a separate event ledger or projecting from an event log.
 
-### 14.4. Webhook consumer
+### 14.4. Webhook Consumers
 
-- Dùng provider event ID làm document ID hoặc dedup key.
-- Tạo record xử lý bằng Create.
-- Nếu nhận 409, xác minh event đã được lưu.
-- Chỉ ACK webhook sau khi Elasticsearch hoặc durable outbox xác nhận.
-- Có dead-letter path cho event ID trùng nhưng payload khác.
+- Use the provider event ID as the document ID or dedup key.
+- Create the processing record with Create.
+- On 409, verify the event is already saved.
+- ACK the webhook only after Elasticsearch or a durable outbox confirms.
+- Maintain a dead-letter path for matching event IDs with differing payloads.
 
-### 14.5. Search projection
+### 14.5. Search Projections
 
-Nếu Elasticsearch là read model từ database:
-- Database là source of truth.
-- Ghi thay đổi vào database và outbox trong cùng transaction.
-- Outbox publisher gửi event ít nhất một lần.
-- Consumer index với deterministic ID và source version.
-- Reconciliation job so sánh database với Elasticsearch.
+When Elasticsearch is a read model from a database:
+- The database is the source of truth.
+- Write domain changes and the outbox entry in the same transaction.
+- The outbox publisher delivers events at least once.
+- The consumer indexes with deterministic IDs and source versions.
+- A reconciliation job compares the database against Elasticsearch.
 
-Elasticsearch không thay thế transaction phân tán giữa database và broker. Outbox giải quyết khoảng trống giữa commit database và publish event; idempotent consumer xử lý duplicate delivery.
+Elasticsearch does not replace distributed transactions between a database and a broker. The outbox bridges the gap between database commit and event publishing; an idempotent consumer handles duplicate delivery.
 
-## 15. Java và Spring Data Elasticsearch
+## 15. Java and Spring Data Elasticsearch
 
-### 15.1. Java API Client: index với ID ổn định
+### 15.1. Java API Client: Indexing with a Stable ID
 
 ~~~java
-// PSEUDOCODE: kiểm tra builder theo Elasticsearch Java API Client version.
+// PSEUDOCODE: verify builders for your Elasticsearch Java API Client version.
 IndexRequest<ProductDocument> request = IndexRequest.of(i -> i
     .index("products")
     .id(product.getProductId())
@@ -1053,12 +1053,12 @@ IndexRequest<ProductDocument> request = IndexRequest.of(i -> i
 IndexResponse response = client.index(request);
 ~~~
 
-ID được lấy từ business key ổn định. Retry cùng product snapshot không tạo document mới.
+The ID is taken from a stable business key. Retrying the same product snapshot does not create a new document.
 
-### 15.2. Java API Client: create-only event
+### 15.2. Java API Client: Create-Only Events
 
 ~~~java
-// PSEUDOCODE: opType/Create builder tùy phiên bản client.
+// PSEUDOCODE: opType/Create builder depends on client version.
 IndexRequest<OrderEvent> request = IndexRequest.of(i -> i
     .index("order-events")
     .id(event.getEventId())
@@ -1069,12 +1069,12 @@ IndexRequest<OrderEvent> request = IndexRequest.of(i -> i
 IndexResponse response = client.index(request);
 ~~~
 
-Nếu event đã tồn tại, xử lý version conflict như duplicate candidate và xác minh payload.
+If the event already exists, handle the version conflict as a duplicate candidate and verify the payload.
 
-### 15.3. Update có upsert
+### 15.3. Update with Upsert
 
 ~~~java
-// PSEUDOCODE: typed UpdateRequest builder tùy phiên bản client.
+// PSEUDOCODE: typed UpdateRequest builder depends on client version.
 UpdateRequest<ProductDocument, ProductDocument> request =
     UpdateRequest.of(u -> u
         .index("products")
@@ -1086,19 +1086,19 @@ UpdateRequest<ProductDocument, ProductDocument> request =
 client.update(request, ProductDocument.class);
 ~~~
 
-Dùng partial document với giá trị tuyệt đối khi có thể. Đừng dùng script increment nếu request có thể bị gửi lại mà không có event deduplication.
+Use partial documents with absolute values whenever possible. Do not use incrementing scripts if requests can be resent without event deduplication.
 
 ### 15.4. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp repository và ElasticsearchOperations:
-- Entity nên có @Id ánh xạ tới deterministic document ID.
-- save thường có semantics index/replace cho document được xác định ID.
-- UpdateQuery/operations.update phù hợp partial update khi abstraction hỗ trợ.
-- Với OCC, external versioning hoặc request option nâng cao, có thể cần Java API Client trực tiếp.
-- Không để entity ID được tạo ngẫu nhiên mỗi lần consumer deserialize cùng event.
-- Phân biệt save snapshot với update partial; không dùng nhầm một phương thức thay cho phương thức còn lại.
+Spring Data Elasticsearch provides repositories and `ElasticsearchOperations`:
+- Entities should map `@Id` to a deterministic document ID.
+- `save` typically has index/replace semantics for an ID-identified document.
+- `UpdateQuery`/`operations.update` fits partial updates where supported by the abstraction.
+- For OCC, external versioning, or advanced request options, you may need the Java API Client directly.
+- Never allow entity IDs to be randomly generated each time a consumer deserializes the same event.
+- Distinguish snapshot `save` from partial `update`; do not accidentally substitute one for the other.
 
-Pseudocode consumer:
+Consumer pseudocode:
 
 ~~~java
 @Service
@@ -1117,23 +1117,23 @@ public class ProductProjectionConsumer {
 }
 ~~~
 
-Đoạn code minh họa ý tưởng. Kiểm tra cách khai báo @Id, mapping, index coordinates và client version thực tế. Nếu event có source version, bổ sung external versioning/OCC qua API phù hợp thay vì giả định save tự xử lý event ordering.
+This snippet illustrates the concept. Check `@Id` declarations, mappings, index coordinates, and actual client version behavior. If events carry source versions, add external versioning or OCC via the appropriate API instead of assuming `save` handles event ordering automatically.
 
-### 15.5. ACK message sau khi ghi
+### 15.5. ACKing Messages After Writing
 
-Một thứ tự phổ biến:
-1. Nhận event.
-2. Validate event ID và schema.
-3. Ghi hoặc xác minh document trong Elasticsearch.
-4. Xử lý duplicate conflict nếu có.
-5. Chỉ ACK message sau khi đã xác định trạng thái durable theo yêu cầu.
-6. Nếu lỗi tạm thời, không ACK để broker retry hoặc chuyển qua retry topic.
+A common order:
+1. Receive the event.
+2. Validate event ID and schema.
+3. Write or verify the document in Elasticsearch.
+4. Handle duplicate conflicts if any.
+5. ACK the message only after confirming the required durable state.
+6. On transient errors, do not ACK so the broker retries or routes to a retry topic.
 
-Cần quyết định rõ timeout không rõ kết quả: trước khi retry, dùng deterministic ID/version để request tiếp theo hội tụ an toàn.
+Define explicit handling for timeouts with unknown outcomes: use deterministic IDs and versions so subsequent retries converge safely.
 
-## 16. Lab 1 — Chứng minh Index/Create/Update/Delete có semantics khác nhau
+## 16. Lab 1 — Demonstrating Distinct Semantics of Index/Create/Update/Delete
 
-### Bước 1 — Tạo index lab
+### Step 1 — Create a Lab Index
 
 ~~~http
 PUT /idempotency-lab
@@ -1151,7 +1151,7 @@ PUT /idempotency-lab
 }
 ~~~
 
-### Bước 2 — Gửi Index API hai lần
+### Step 2 — Send Index API Twice
 
 ~~~http
 PUT idempotency-lab/_doc/product-1
@@ -1163,14 +1163,14 @@ PUT idempotency-lab/_doc/product-1
 }
 ~~~
 
-Gửi lại cùng request. So sánh:
-- _id và _source giữ nguyên.
-- _version tăng.
-- _seq_no tăng.
+Resend the exact request. Compare:
+- `_id` and `_source` remain the same.
+- `_version` increments.
+- `_seq_no` increments.
 
-Kết luận: state replacement ổn định nhưng mỗi write vẫn là một operation mới.
+Conclusion: state replacement is stable, though every write is still a new operation.
 
-### Bước 3 — Gửi Create API hai lần
+### Step 3 — Send Create API Twice
 
 ~~~http
 PUT idempotency-lab/_create/event-1
@@ -1180,9 +1180,9 @@ PUT idempotency-lab/_create/event-1
 }
 ~~~
 
-Gửi lại cùng request. Lần thứ hai trả 409 vì ID đã tồn tại. GET document và xác minh event_id/payload.
+Resend the same request. The second call returns 409 because the ID already exists. GET the document and verify `event_id`/payload.
 
-### Bước 4 — Gửi partial update hai lần
+### Step 4 — Send Partial Update Twice
 
 ~~~http
 POST idempotency-lab/_update/product-1
@@ -1193,9 +1193,9 @@ POST idempotency-lab/_update/product-1
 }
 ~~~
 
-Gửi lại. Lần sau có thể trả noop vì source không đổi.
+Resend it. The second call can return `noop` because the source did not change.
 
-### Bước 5 — Thử script increment
+### Step 5 — Test Incrementing Script
 
 ~~~http
 POST idempotency-lab/_update/product-1
@@ -1206,28 +1206,28 @@ POST idempotency-lab/_update/product-1
 }
 ~~~
 
-Gửi hai lần và quan sát counter tăng hai lần. Giải thích vì sao retry mù không an toàn.
+Send it twice and observe `counter` incrementing twice. Explain why blind retries are unsafe.
 
-### Bước 6 — Thử Delete API hai lần
+### Step 6 — Test Delete API Twice
 
 ~~~http
 DELETE idempotency-lab/_doc/product-1
 DELETE idempotency-lab/_doc/product-1
 ~~~
 
-Quan sát deleted ở lần đầu và not_found ở lần sau. Xác định vì sao consumer có thể coi document absent là trạng thái hoàn thành nếu ID không được tái sử dụng.
+Observe `deleted` on the first call and `not_found` on the second. Explain why a consumer can treat an absent document as a completed state if IDs are never reused.
 
-## 17. Lab 2 — OCC và external versioning
+## 17. Lab 2 — OCC and External Versioning
 
-### Bước 1 — Đọc document
+### Step 1 — Read the Document
 
 ~~~http
 GET idempotency-lab/_doc/product-2
 ~~~
 
-Nếu chưa có document, tạo trước bằng Index API. Ghi lại _seq_no và _primary_term.
+If the document does not exist yet, create it first with the Index API. Record `_seq_no` and `_primary_term`.
 
-### Bước 2 — Conditional update
+### Step 2 — Conditional Update
 
 ~~~http
 PUT idempotency-lab/_doc/product-2?if_seq_no=0&if_primary_term=1
@@ -1238,13 +1238,13 @@ PUT idempotency-lab/_doc/product-2?if_seq_no=0&if_primary_term=1
 }
 ~~~
 
-Dùng đúng seq_no/primary_term nhận từ response thực tế. Không copy số minh họa nếu document đã thay đổi.
+Use the actual `seq_no` and `primary_term` returned by your cluster. Do not copy illustrative numbers if the document has already changed.
 
-### Bước 3 — Gửi lại metadata cũ
+### Step 3 — Resend Stale Metadata
 
-Gửi lại request với seq_no/primary_term cũ. Kỳ vọng version conflict nếu thao tác đầu đã thay đổi document.
+Resend the request with the old `seq_no`/`primary_term`. Expect a version conflict because the first operation modified the document.
 
-### Bước 4 — Thử external version
+### Step 4 — Test External Version
 
 ~~~http
 PUT idempotency-lab/_doc/product-3?version=10&version_type=external
@@ -1255,11 +1255,11 @@ PUT idempotency-lab/_doc/product-3?version=10&version_type=external
 }
 ~~~
 
-Gửi version 9 sau đó. Kỳ vọng conflict vì version 9 cũ hơn version 10.
+Send version 9 afterward. Expect a conflict because version 9 is older than version 10.
 
-Gửi lại version 10 với external strict sẽ conflict. Đọc document để xác minh state đã được ghi.
+Resending version 10 with strict `external` will conflict. Read the document to verify the stored state.
 
-### Bước 5 — Thử external_gte trong index lab riêng
+### Step 5 — Test `external_gte` in an Isolated Lab Index
 
 ~~~http
 PUT idempotency-lab/_doc/product-4?version=10&version_type=external_gte
@@ -1270,11 +1270,11 @@ PUT idempotency-lab/_doc/product-4?version=10&version_type=external_gte
 }
 ~~~
 
-Gửi lại đúng payload/version. Sau đó thử gửi payload khác nhưng vẫn version 10 và quan sát rủi ro overwrite. Không áp dụng external_gte nếu nguồn không bảo đảm cùng version có cùng payload.
+Resend the exact payload and version. Then try sending a different payload still carrying version 10 and observe the overwrite risk. Do not use `external_gte` unless the source guarantees identical payloads for the same version.
 
-## 18. Lab 3 — Bulk retry và update_by_query
+## 18. Lab 3 — Bulk Retries and `update_by_query`
 
-### Bước 1 — Gửi Bulk nhiều operation
+### Step 1 — Send Multi-Operation Bulk Request
 
 ~~~http
 POST idempotency-lab/_bulk
@@ -1286,15 +1286,15 @@ POST idempotency-lab/_bulk
 {"doc":{"status":"active"}}
 ~~~
 
-### Bước 2 — Đọc response item-level
+### Step 2 — Inspect Item-Level Response
 
-Kiểm tra errors và từng phần tử trong items. Ghi lại item nào thành công, conflict hoặc lỗi tạm thời.
+Check `errors` and every element in `items`. Record which items succeeded, conflicted, or hit transient errors.
 
-### Bước 3 — Retry có chọn lọc
+### Step 3 — Retry Selectively
 
-Chỉ gửi lại operation cần retry. Với create conflict, GET event và so sánh payload. Với update status assignment, có thể gửi lại cùng giá trị. Không replay script increment nếu chưa có deduplication.
+Resend only operations needing retry. For create conflicts, GET the event and compare payloads. For status-assignment updates, resending the same value is safe. Do not replay incrementing scripts without deduplication.
 
-### Bước 4 — Update by query với assignment
+### Step 4 — Update by Query with Assignment
 
 ~~~http
 POST idempotency-lab/_update_by_query?conflicts=proceed
@@ -1313,9 +1313,9 @@ POST idempotency-lab/_update_by_query?conflicts=proceed
 }
 ~~~
 
-Chạy lại và kiểm tra source vẫn ở version 2. Đọc version_conflicts và failures trong response.
+Re-run it and confirm the source stays at version 2. Inspect `version_conflicts` and `failures` in the response.
 
-### Bước 5 — Delete by query
+### Step 5 — Delete by Query
 
 ~~~http
 POST idempotency-lab/_delete_by_query?conflicts=proceed
@@ -1328,175 +1328,175 @@ POST idempotency-lab/_delete_by_query?conflicts=proceed
 }
 ~~~
 
-Chạy lại cùng query. Nếu không có document mới phù hợp được tạo ra, lần sau sẽ không xóa thêm document cũ đã biến mất.
+Re-run the same query. If no new matching documents were created, the second run deletes no previously removed documents.
 
-### Bước 6 — Dọn index lab
+### Step 6 — Clean Up Lab Index
 
 ~~~http
 DELETE /idempotency-lab
 ~~~
 
-Chỉ xóa index do bạn tạo sau khi xác nhận không còn dữ liệu cần giữ.
+Delete only the index you created after confirming no needed data remains.
 
-## 19. Kiểm thử tính lũy đẳng trong hệ thống thực
+## 19. Testing Idempotency in Real Systems
 
-Một test tốt phải mô phỏng failure window, không chỉ gọi API hai lần trong điều kiện bình thường.
+Good tests simulate failure windows rather than merely calling an API twice under normal conditions.
 
-### 19.1. Duplicate delivery
+### 19.1. Duplicate Delivery
 
-- Gửi cùng event ID nhiều lần.
-- Xác minh chỉ có một event document.
-- Nếu Create trả 409, xác minh payload hash.
-- Kiểm tra consumer ACK đúng thời điểm.
+- Send the same event ID multiple times.
+- Verify only one event document exists.
+- If Create returns 409, verify the payload hash.
+- Verify consumer ACK timing.
 
-### 19.2. Lost response
+### 19.2. Lost Response
 
-- Cho Elasticsearch nhận và xử lý request.
-- Làm client timeout hoặc bỏ response.
-- Retry cùng request.
-- Xác minh state cuối và version behavior.
+- Let Elasticsearch receive and process the request.
+- Make the client time out or drop the response.
+- Retry the same request.
+- Verify final state and version behavior.
 
-### 19.3. Concurrent writers
+### 19.3. Concurrent Writers
 
-- Hai worker cùng đọc một seq_no/primary_term.
-- Cả hai gửi conditional update.
-- Xác minh một request conflict.
-- Worker conflict đọc lại và reconcile.
+- Have two workers read the same `seq_no`/`primary_term`.
+- Both send conditional updates.
+- Verify one request conflicts.
+- Conflicted worker re-reads and reconciles.
 
-### 19.4. Event đến sai thứ tự
+### 19.4. Out-of-Order Events
 
-- Gửi version 12 trước version 11.
-- Xác minh version 11 không ghi đè state 12.
-- Thử duplicate version 12 và xử lý conflict/reconcile.
+- Send version 12 before version 11.
+- Verify version 11 does not overwrite state 12.
+- Test duplicate version 12 and handle conflict/reconciliation.
 
-### 19.5. Partial Bulk failure
+### 19.5. Partial Bulk Failure
 
-- Tạo batch có item thành công, 429 và mapping error.
-- Xác minh client không retry toàn bộ batch.
-- Xác minh retry chỉ item retryable.
-- Đưa lỗi vĩnh viễn vào dead-letter queue.
+- Build a batch with a succeeding item, a 429, and a mapping error.
+- Verify the client does not retry the whole batch.
+- Verify only retryable items are retried.
+- Route permanent errors to a dead-letter queue.
 
-### 19.6. Pipeline không xác định
+### 19.6. Non-Deterministic Pipeline
 
-- Chạy cùng input nhiều lần qua pipeline có timestamp hiện tại.
-- So sánh output.
-- Thay bằng event timestamp cố định.
-- Xác minh output ổn định.
+- Run the same input multiple times through a pipeline using current ingest timestamps.
+- Compare outputs.
+- Replace with a fixed event timestamp.
+- Verify outputs remain stable.
 
-### 19.7. Delete và entity recreation
+### 19.7. Delete and Entity Recreation
 
-- Xóa entity.
-- Tạo generation mới cùng business key.
-- Retry delete cũ.
-- Xác minh generation mới không bị xóa nhầm khi thiết kế dùng version/generation guard.
+- Delete an entity.
+- Create a new generation under the same business key.
+- Retry the old delete.
+- Verify the new generation is not accidentally deleted when version/generation guards are used.
 
-## 20. Các lỗi thường gặp
+## 20. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Retry tạo document trùng | POST với ID tự sinh | Dùng deterministic ID |
-| Create retry trả 409 | Event có thể đã được ghi | GET và xác minh event/payload |
-| PUT cùng payload vẫn tăng version | Index API ghi operation mới | Dùng Update API detect_noop nếu cần tránh no-op write |
-| Field cũ biến mất sau retry | Dùng Index API với payload không đầy đủ | Dùng partial Update API |
-| Counter tăng gấp đôi | Script increment được gửi lại | Event dedup/version hoặc absolute state |
-| Array có phần tử trùng | Script append không kiểm tra | Check contains trước khi add hoặc model dạng set |
-| Writer cũ ghi đè writer mới | Không có OCC/version ordering | seq_no/primary_term hoặc external version |
-| 409 bị bỏ qua sai cách | Nhầm conflict với duplicate | GET và xác minh state/payload |
-| retry_on_conflict không ngăn double increment | Client gửi lại request mới sau timeout | Deduplicate logical event |
-| Bulk batch bị chạy lại toàn bộ | Không đọc errors/items | Retry từng item |
-| Bulk HTTP 200 nhưng item lỗi | Không kiểm tra item-level status | Phân loại items |
-| update_by_query chạy lại làm tăng số | Script không idempotent và batch trước đã commit | Gán version cố định, query loại document đã xử lý |
-| delete retry xóa entity mới | Business ID được tái sử dụng | Generation ID hoặc conditional delete |
-| Delete trả not_found | Document đã vắng mặt hoặc routing sai | Xác minh routing và state |
-| Event cũ ghi đè event mới | Không dùng source version | External versioning |
-| external_gte ghi payload sai | Hai payload khác nhau cùng version | Bảo đảm version duy nhất cho state hoặc dùng external strict |
-| Pipeline output đổi sau retry | Dùng ingest timestamp/random/append | Dùng input xác định |
-| Consumer ACK quá sớm | ACK trước khi ghi bền vững | ACK sau khi ghi/xác minh thành công |
-| Dedup ledger tăng vô hạn | Lưu mọi event ID trong một document | Ledger riêng có retention hoặc version checkpoint |
+| Retries create duplicate documents | POST with auto-generated ID | Use deterministic IDs |
+| Create retry returns 409 | Event may already be written | GET and verify event/payload |
+| PUT with same payload still increments version | Index API writes a new operation | Use Update API `detect_noop` if no-op writes must be avoided |
+| Old fields vanish after retry | Using Index API with partial payload | Use partial Update API |
+| Counter doubles | Incrementing script was resent | Event dedup/versioning or absolute state |
+| Array has duplicate elements | Append script lacks check | Check `contains` before adding or model as a set |
+| Stale writer overwrites newer writer | Missing OCC/version ordering | `seq_no`/`primary_term` or external version |
+| 409 ignored improperly | Confusing conflict with duplicate | GET and verify state/payload |
+| `retry_on_conflict` fails to block double increment | Client resent a new request after timeout | Deduplicate the logical event |
+| Entire bulk batch re-run | Ignoring `errors`/`items` | Retry per item |
+| Bulk HTTP 200 yet items missing | Not inspecting item-level statuses | Classify `items` |
+| `update_by_query` rerun increments numbers | Non-idempotent script and prior batches committed | Assign fixed version; query only unprocessed docs |
+| Delete retry deletes new entity | Business ID was reused | Generation ID or conditional delete |
+| Delete returns `not_found` | Document already absent or wrong routing | Verify routing and state |
+| Stale event overwrites newer event | No source version check | External versioning |
+| `external_gte` writes wrong payload | Two different payloads share same version | Guarantee unique state per version or use strict `external` |
+| Pipeline output changes on retry | Using ingest timestamp/random/append | Use deterministic inputs |
+| Consumer ACKs too early | ACKing before durable write | ACK after write/verification succeeds |
+| Dedup ledger grows unboundedly | Storing every event ID in one document | Separate ledger with retention or version checkpoint |
 
-## 21. Checklist production
+## 21. Production Checklist
 
-- [ ] Đã xác định thao tác đại diện entity state hay immutable event.
-- [ ] Document ID ổn định và được tạo một lần cho logical operation.
-- [ ] Producer retry giữ nguyên ID, payload, routing và version.
-- [ ] Index API chỉ dùng khi payload là full snapshot.
-- [ ] Create API dùng cho event cần create-only/dedup theo ID.
-- [ ] Update API dùng partial doc khi chỉ thay một phần source.
-- [ ] detect_noop được hiểu đúng.
-- [ ] Script không dùng increment/append khi chưa có deduplication.
-- [ ] Upsert semantics được kiểm tra.
-- [ ] OCC dùng seq_no/primary_term cho stale-write protection.
-- [ ] External version lấy từ nguồn có tính đơn điệu.
-- [ ] external_gte chỉ dùng khi cùng version bảo đảm cùng payload.
-- [ ] Delete retry xử lý not_found đúng nghiệp vụ.
-- [ ] Delete có generation/version guard nếu ID có thể tái sử dụng.
-- [ ] Bulk client đọc errors và từng item.
-- [ ] Retry có backoff, jitter, retry limit và dead-letter handling.
-- [ ] update_by_query/delete_by_query được kiểm tra conflicts/failures.
-- [ ] Pipeline transformation xác định hoặc được thiết kế cho retry.
-- [ ] Consumer ACK sau khi xác định thao tác durable.
-- [ ] Có test lost response, duplicate delivery, out-of-order và concurrency.
-- [ ] Có reconciliation giữa source of truth và Elasticsearch projection.
+- [ ] Identified whether operations represent entity state or immutable events.
+- [ ] Document IDs are stable and generated once per logical operation.
+- [ ] Producer retries preserve ID, payload, routing, and version.
+- [ ] Index API is used only when payloads are full snapshots.
+- [ ] Create API is used for create-only/ID-deduplicated events.
+- [ ] Update API uses partial `doc` when modifying only part of `_source`.
+- [ ] `detect_noop` behavior is properly understood.
+- [ ] Scripts avoid increments/appends without deduplication.
+- [ ] Upsert semantics have been verified.
+- [ ] OCC uses `seq_no`/`primary_term` for stale-write protection.
+- [ ] External versions come from a monotonically increasing source.
+- [ ] `external_gte` is used only when identical versions guarantee identical payloads.
+- [ ] Delete retries handle `not_found` according to business semantics.
+- [ ] Deletes include generation/version guards if IDs can be reused.
+- [ ] Bulk clients inspect `errors` and each item.
+- [ ] Retries use backoff, jitter, retry limits, and dead-letter handling.
+- [ ] `update_by_query`/`delete_by_query` calls are checked for conflicts/failures.
+- [ ] Pipeline transformations are deterministic or safe for repeated runs.
+- [ ] Consumers ACK only after confirming the operation is durable.
+- [ ] Tests cover lost responses, duplicate delivery, out-of-order events, and concurrency.
+- [ ] Reconciliation exists between source of truth and Elasticsearch projections.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Tính lũy đẳng được biểu diễn bằng công thức nào?
-2. Vì sao idempotency không đồng nghĩa exactly-once delivery?
-3. Idempotent state khác idempotent operation như thế nào?
-4. Vì sao POST với ID tự sinh nguy hiểm khi retry?
-5. Index API với deterministic ID có tạo version mới khi source không đổi không?
-6. Create API xử lý duplicate ID thế nào?
-7. Khi Create trả 409, vì sao cần so sánh payload?
-8. Index API khác Update API về field không có trong payload ra sao?
-9. detect_noop có tác dụng gì?
-10. Vì sao script counter += 1 không lũy đẳng?
-11. retry_on_conflict giải quyết loại lỗi nào?
-12. Vì sao retry_on_conflict không deduplicate request của client?
-13. Delete API retry có thể trả kết quả gì?
-14. Vì sao retry delete có thể xóa nhầm entity được tạo lại?
-15. seq_no và primary_term bảo vệ update như thế nào?
-16. OCC có ngăn duplicate event không?
-17. external versioning xử lý event đến sai thứ tự ra sao?
-18. external_gte có rủi ro gì?
-19. Vì sao Bulk API cần retry từng item?
-20. update_by_query có rollback các batch đã thành công không?
-21. Vì sao conflicts=proceed không đồng nghĩa tất cả document được xử lý?
-22. Ingest timestamp có thể làm pipeline mất idempotency thế nào?
-23. Outbox pattern giải quyết khoảng trống nào?
-24. Consumer nên ACK message ở thời điểm nào?
-25. Cần kiểm thử những failure window nào trước production?
+1. What formula expresses idempotency?
+2. Why does idempotency not equal exactly-once delivery?
+3. How does state idempotency differ from operation idempotency?
+4. Why is POST with an auto-generated ID dangerous on retry?
+5. Does the Index API with a deterministic ID create a new version when `_source` is unchanged?
+6. How does the Create API handle duplicate IDs?
+7. When Create returns 409, why must you compare payloads?
+8. How do Index API and Update API differ regarding fields omitted from the payload?
+9. What does `detect_noop` do?
+10. Why is the script `counter += 1` not idempotent?
+11. What kind of error does `retry_on_conflict` resolve?
+12. Why does `retry_on_conflict` not deduplicate client requests?
+13. What results can a Delete API retry return?
+14. Why can retrying a delete accidentally remove a recreated entity?
+15. How do `seq_no` and `primary_term` protect updates?
+16. Does OCC prevent duplicate events?
+17. How does external versioning handle out-of-order events?
+18. What risk does `external_gte` carry?
+19. Why must Bulk API retries be performed per item?
+20. Does `update_by_query` roll back completed batches?
+21. Why does `conflicts=proceed` not mean all documents were processed?
+22. How can an ingest timestamp break pipeline idempotency?
+23. What gap does the outbox pattern close?
+24. When should a consumer ACK a message?
+25. Which failure windows should be tested before production?
 
-### Bài tập tình huống
+### Case Study Exercise
 
-Một hệ thống thương mại điện tử đồng bộ Product và Order từ PostgreSQL sang Elasticsearch qua Kafka. Producer có thể gửi event ít nhất một lần; event có thể đến sai thứ tự; một Bulk request có thể thành công một phần; client có thể timeout sau khi primary shard đã ghi.
+An e-commerce system syncs `Product` and `Order` from PostgreSQL to Elasticsearch via Kafka. Producers may deliver events at least once; events can arrive out of order; a Bulk request can partially succeed; clients can time out after the primary shard has written.
 
-Hãy thiết kế:
+Design:
 
-1. Document ID cho Product state và Order event.
-2. Quy tắc tạo event_id ổn định và payload hash.
-3. Index API hoặc Create API cho từng loại dữ liệu.
-4. External versioning theo row_version của Product.
-5. Update API và upsert khi cần cập nhật partial state.
-6. OCC cho thao tác người dùng cập nhật document dựa trên state đã đọc.
-7. Cách xử lý 409 create conflict và version conflict.
-8. Bulk retry từng item với exponential backoff.
-9. Deduplication cho event tăng counter hoặc append lịch sử.
-10. Delete semantics khi Product bị xóa và sau đó được tạo lại.
-11. Outbox, ACK timing, retry topic và dead-letter queue.
-12. Reconciliation job để phát hiện projection lệch nguồn.
+1. Document IDs for `Product` state and `Order` events.
+2. Rules for generating stable `event_id`s and payload hashes.
+3. Whether to use Index API or Create API for each data type.
+4. External versioning using `Product`'s `row_version`.
+5. Update API and upserts when partial state updates are needed.
+6. OCC for user edits updating documents based on previously read state.
+7. Handling for 409 create conflicts and version conflicts.
+8. Per-item Bulk retries with exponential backoff.
+9. Deduplication for counter-increment or history-append events.
+10. Delete semantics when a `Product` is deleted and later recreated.
+11. Outbox, ACK timing, retry topics, and dead-letter queues.
+12. A reconciliation job to detect projection drift from the source.
 
-Giải thích vì sao deterministic ID, external versioning và OCC giải quyết ba vấn đề khác nhau; thiết kế test chứng minh cùng event được gửi lại không làm sai trạng thái cuối.
+Explain why deterministic IDs, external versioning, and OCC solve three distinct problems, and design tests proving that resending the same event never corrupts final state.
 
-## 23. Tài liệu tham khảo
+## 23. References
 
-- [Index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-index) — ghi hoặc thay thế document, document ID, op_type và external versioning.
-- [Create API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-create) — create-only và xử lý ID đã tồn tại.
-- [Update API](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/update-document) — partial update, detect_noop, upsert và scripted update.
-- [Delete API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-delete) — xóa document theo ID.
-- [Optimistic concurrency control](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/optimistic-concurrency-control) — seq_no, primary_term và conditional writes.
-- [Bulk API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-bulk) — bulk operations, versioning và item-level response.
-- [Update by query](https://www.elastic.co/docs/api/elasticsearch/operation/operation-update-by-query) — version conflicts, retries, slicing và task execution.
-- [Delete by query](https://www.elastic.co/docs/api/elasticsearch/operation/operation-delete-by-query) — snapshot semantics, conflict handling và partial success.
-- [Update by query examples](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/update-by-query-api) — script update, noop, task monitoring và cancellation.
+- [Index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-index) — writing or replacing documents, document IDs, `op_type`, and external versioning.
+- [Create API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-create) — create-only semantics and handling existing IDs.
+- [Update API](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/update-document) — partial updates, `detect_noop`, upserts, and scripted updates.
+- [Delete API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-delete) — deleting documents by ID.
+- [Optimistic concurrency control](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/optimistic-concurrency-control) — `seq_no`, `primary_term`, and conditional writes.
+- [Bulk API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-bulk) — bulk operations, versioning, and item-level responses.
+- [Update by query](https://www.elastic.co/docs/api/elasticsearch/operation/operation-update-by-query) — version conflicts, retries, slicing, and task execution.
+- [Delete by query](https://www.elastic.co/docs/api/elasticsearch/operation/operation-delete-by-query) — snapshot semantics, conflict handling, and partial success.
+- [Update by query examples](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/update-by-query-api) — scripted updates, noops, task monitoring, and cancellation.
 
-**Tiêu chí hoàn thành:** Người học phân biệt được state idempotency và exactly-once effect; chọn đúng document ID và Index/Create/Update/Delete semantics; thiết kế partial update và script an toàn khi retry; dùng OCC hoặc external versioning để bảo vệ thứ tự ghi; xử lý Bulk API theo từng item; kiểm soát update_by_query/delete_by_query và ingest pipeline; đồng thời xây dựng consumer Java/Spring có deduplication, ACK timing, backoff, dead-letter và reconciliation rõ ràng.
+**Completion criteria:** The learner distinguishes state idempotency from exactly-once effects; chooses proper document IDs and Index/Create/Update/Delete semantics; designs retry-safe partial updates and scripts; uses OCC or external versioning to protect write order; handles Bulk API responses item-by-item; controls `update_by_query`/`delete_by_query` and ingest pipelines; and builds Java/Spring consumers with clear deduplication, ACK timing, backoff, dead-letter handling, and reconciliation.

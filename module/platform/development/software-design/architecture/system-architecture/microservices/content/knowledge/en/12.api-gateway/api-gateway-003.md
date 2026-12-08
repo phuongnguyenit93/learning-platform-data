@@ -1,40 +1,40 @@
-# Backend for Frontend cho các nhóm trải nghiệm khác nhau
+# Backend for Frontend for Diverse Experience Groups
 
-> **Chủ đề:** Software Design Architecture System Architecture Microservices  
-> **Nhánh kiến thức:** Cổng API  
-> **Trọng tâm:** Thiết kế Backend for Frontend (BFF) để phục vụ những hành trình và nhu cầu dữ liệu khác nhau của web, ứng dụng di động, trang quản trị, đối tác và các nhóm giao diện; hiểu ranh giới giữa BFF, API Gateway và các dịch vụ nghiệp vụ; kiểm soát bảo mật, hiệu năng, ownership và chi phí vận hành.
+> **Topic:** Software Design Architecture System Architecture Microservices  
+> **Knowledge Branch:** API Gateway  
+> **Focus:** Designing a Backend for Frontend (BFF) to serve distinct journeys and data needs across web, mobile apps, admin portals, partners, and UI groups; understanding boundaries among BFF, API Gateway, and business services; controlling security, performance, ownership, and operational costs.
 
-## 1. Vấn đề: một API chung có thể không tối ưu cho mọi trải nghiệm
+## 1. Problem: A Single General-Purpose API May Not Be Optimal for Every Experience
 
-Giả sử một nền tảng thương mại điện tử có các dịch vụ **Catalog**, **Pricing**, **Inventory**, **Cart**, **Ordering**, **Payments** và **Notifications**. Nền tảng phục vụ:
+Suppose an e-commerce platform has services for **Catalog**, **Pricing**, **Inventory**, **Cart**, **Ordering**, **Payments**, and **Notifications**. The platform serves:
 
-- **Ứng dụng web cho khách hàng:** cần trang sản phẩm giàu nội dung, nhiều bộ lọc, đánh giá và thông tin gợi ý.
-- **Ứng dụng di động:** cần payload nhỏ, ít round trip, chịu được kết nối thất thường và có thể hiển thị dữ liệu theo từng giai đoạn.
-- **Trang quản trị:** cần bảng dữ liệu, thao tác hàng loạt, quyền quản lý, lịch sử và báo cáo.
-- **Giao diện đối tác:** cần hợp đồng ổn định, giới hạn truy cập và định dạng dữ liệu phù hợp kênh tích hợp.
-- **Màn hình hỗ trợ khách hàng:** cần tìm kiếm đơn, xem tình trạng thanh toán và hành động hỗ trợ có audit.
+- **Customer web app:** needs rich product pages, extensive filters, reviews, and recommendations.
+- **Mobile app:** needs small payloads, fewer round trips, resilience to flaky connections, and progressive data display.
+- **Admin portal:** needs data tables, bulk actions, administrative permissions, histories, and reports.
+- **Partner UI:** needs stable contracts, restricted access, and data formats suited to integration channels.
+- **Customer support console:** needs order search, payment status inspection, and audited support actions.
 
-Nếu tất cả client đều gọi trực tiếp từng microservice, một màn hình có thể tạo hàng chục request, lặp lại logic tổng hợp dữ liệu, gây phụ thuộc vào quá nhiều API nội bộ và khó tiến hóa trải nghiệm. Nếu dồn mọi yêu cầu vào **một backend API chung khổng lồ**, đội phát triển lại phải thương lượng một hợp đồng có nhiều trường tùy chọn, nhiều nhánh theo loại thiết bị và nhịp release khác nhau.
+If every client calls each microservice directly, one screen can generate dozens of requests, duplicate data-aggregation logic, couple tightly to too many internal APIs, and slow down UX evolution. Conversely, cramming all requirements into **one giant general-purpose backend API** forces teams to negotiate a single contract bloated with optional flags, device-specific branches, and conflicting release cadences.
 
-**Backend for Frontend (BFF)** là mẫu kiến trúc đặt một lớp backend chuyên phục vụ **một trải nghiệm frontend hoặc một nhóm trải nghiệm có nhu cầu tương đồng**. BFF điều chỉnh API, dữ liệu, phối hợp lời gọi và những nhu cầu ứng dụng cần thiết cho frontend được giao; các dịch vụ domain bên dưới vẫn sở hữu quy tắc và nguồn dữ liệu nghiệp vụ.
+**Backend for Frontend (BFF)** is an architectural pattern that places a dedicated backend layer serving **one frontend experience or a group of experiences with similar needs**. The BFF tailors APIs, data shapes, call coordination, and application needs for its assigned frontend; underlying domain services continue to own business rules and authoritative data sources.
 
-Mục đích của BFF không phải thêm một microservice cho mỗi màn hình. Mục đích là tạo **ranh giới tối ưu cho trải nghiệm người dùng và quyền thay đổi** mà không trộn lẫn logic nghiệp vụ cốt lõi vào giao diện.
+The goal of a BFF is not to add a microservice per screen. The goal is to create an **optimal boundary for user experience and autonomy of change** without mixing core business logic into the UI.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-1. Giải thích BFF là gì, vì sao tồn tại và khác API Gateway, GraphQL gateway, domain service hay aggregator tổng quát ở điểm nào.
-2. Xác định khi nào nên có BFF riêng cho web/mobile/admin/đối tác, khi nào một BFF chung đủ dùng và khi nào không cần BFF.
-3. Thiết kế endpoint theo hành trình frontend, tổng hợp dữ liệu từ nhiều service và kiểm soát latency, lỗi một phần, caching, pagination.
-4. Phân định quyền sở hữu giữa UI team, BFF team, platform API Gateway và các domain team.
-5. Bảo vệ authentication, authorization, tenant isolation, token handling, dữ liệu nhạy cảm và chống lạm dụng.
-6. Quản lý hợp đồng API, contract test, versioning, rollout, telemetry và vận hành nhiều BFF.
-7. Chuyển dần một frontend gọi nhiều backend sang BFF có kiểm soát, tránh tạo distributed monolith mới.
+1. Explain what a BFF is, why it exists, and how it differs from an API Gateway, GraphQL gateway, domain service, or general-purpose aggregator.
+2. Determine when to use separate BFFs for web/mobile/admin/partners, when a shared BFF suffices, and when no BFF is needed.
+3. Design endpoints tailored to frontend journeys, aggregate data from multiple services, and control latency, partial failures, caching, and pagination.
+4. Allocate ownership among UI teams, BFF teams, platform API Gateways, and domain teams.
+5. Protect authentication, authorization, tenant isolation, token handling, sensitive data, and abuse resistance.
+6. Manage API contracts, contract tests, versioning, rollouts, telemetry, and operations across multiple BFFs.
+7. Incrementally migrate a frontend calling many backends to a BFF safely, avoiding creating a new distributed monolith.
 
-## 2. BFF nằm ở đâu trong kiến trúc?
+## 2. Where Does a BFF Sit in the Architecture?
 
-Một thiết kế tham khảo:
+A reference design:
 
 ~~~text
                            Internet / Internal Network
@@ -58,59 +58,59 @@ Một thiết kế tham khảo:
                    Domain data    Domain data    Domain data
 ~~~
 
-Trên sơ đồ, BFF là **lớp API hướng trải nghiệm**, trong khi các dịch vụ phía dưới là **lớp sở hữu năng lực nghiệp vụ**.
+In the diagram, the BFF is the **experience-oriented API layer**, while underlying services form the **business-capability ownership layer**.
 
-Một request có thể đi như sau:
+A request might flow as follows:
 
-1. Người dùng mở trang sản phẩm trên web.
-2. Trình duyệt gọi **Web BFF** với productId và ngữ cảnh phiên làm việc.
-3. Web BFF gọi Catalog để lấy tên/ảnh/mô tả, Pricing để lấy giá hiển thị và Inventory để lấy tình trạng khả dụng.
-4. BFF biến đổi, tổng hợp, phân quyền dữ liệu theo hợp đồng của trang web.
-5. BFF trả một response tối ưu để frontend render.
+1. A user opens a product page on the web.
+2. The browser calls **Web BFF** with `productId` and session context.
+3. Web BFF calls Catalog for title/images/description, Pricing for display price, and Inventory for availability.
+4. The BFF transforms, aggregates, and filters data by permissions per the web page's contract.
+5. The BFF returns an optimized response for frontend rendering.
 
-Mobile BFF có thể lấy cùng các domain data nhưng trả ít trường hơn, nhóm thông tin khác và có cache policy khác. Admin BFF lại trả trường vận hành, audit hoặc trạng thái kho với quyền mạnh hơn.
+Mobile BFF may fetch the same domain data yet return fewer fields, group information differently, and apply a different caching policy. Admin BFF returns operational fields, audit data, or per-warehouse stock under stricter permissions.
 
-**Điểm quan trọng:** không để BFF trở thành nguồn sự thật của sản phẩm, giá, tồn kho hoặc đơn hàng. BFF phục vụ cách hiển thị và điều phối yêu cầu; domain service quyết định ý nghĩa và tính đúng đắn của dữ liệu.
+**Important point:** Never let a BFF become the source of truth for products, prices, inventory, or orders. The BFF handles presentation shaping and request coordination; domain services determine data meaning and correctness.
 
-## 3. Phân biệt BFF, API Gateway, aggregator và domain service
+## 3. Distinguishing BFF, API Gateway, Aggregator, and Domain Service
 
-Các thành phần này đôi khi cùng thực hiện HTTP routing, nhưng mục tiêu thiết kế khác nhau.
+These components sometimes all perform HTTP routing, yet their design goals differ.
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary Responsibility | Example |
 | --- | --- | --- |
-| **Edge/API Gateway** | Cổng vào chung, TLS, routing, giới hạn lưu lượng, bảo vệ biên, một số chức năng xác thực | Chuyển /mobile/* tới Mobile BFF |
-| **BFF** | API gắn với hành trình của một nhóm frontend; tổng hợp, chuyển đổi và chuẩn bị dữ liệu cho UI | GET /mobile/home tổng hợp sản phẩm, giá, banner |
-| **API Aggregator chung** | Kết hợp kết quả nhiều API cho nhiều consumer theo contract tương đối tổng quát | API dựng catalog view cho nhiều hệ |
-| **Domain service** | Sở hữu quy tắc, mô hình, bất biến và dữ liệu nghiệp vụ | Pricing quyết định báo giá hợp lệ |
-| **GraphQL layer** | Cơ chế/schema truy vấn để client chọn trường và mối quan hệ | GraphQL API cho web hoặc mobile |
-| **Orchestrator/Workflow** | Sở hữu tiến trình nghiệp vụ dài, trạng thái và bù trừ | Saga đặt hàng giữ kho–thanh toán–giao hàng |
+| **Edge/API Gateway** | Shared entry point, TLS, routing, rate limiting, edge defense, partial auth | Routing `/mobile/*` to Mobile BFF |
+| **BFF** | API tied to one frontend group's journeys; composes, transforms, and shapes UI data | `GET /mobile/home` aggregating products, prices, banners |
+| **General API Aggregator** | Combines multiple APIs for many consumers under a relatively general contract | API building a catalog view for multiple systems |
+| **Domain service** | Owns business rules, models, invariants, and data | Pricing determines valid price quotes |
+| **GraphQL layer** | Query mechanism/schema allowing clients to pick fields and relations | GraphQL API for web or mobile |
+| **Orchestrator/Workflow** | Owns long-running business processes, state, and compensation | Order saga coordinating stock reservation–payment–shipping |
 
-Một BFF có thể được triển khai bằng REST, GraphQL hoặc giao thức khác. **GraphQL không tự động là BFF**, vì một schema có thể phục vụ rất nhiều nhóm client; và BFF không buộc dùng GraphQL.
+A BFF can be implemented with REST, GraphQL, or other protocols. **GraphQL is not automatically a BFF**, since one schema can serve many client groups; and a BFF does not require GraphQL.
 
-API Gateway có thể làm một số phép biến đổi nhẹ hoặc routing nâng cao, nhưng không nên chứa hàng loạt quyết định hiển thị từng màn hình. Ngược lại, BFF không nên tự xây một hệ thống WAF, tenant-wide rate limiting, quản lý chứng chỉ hay network policy nếu nền tảng đã cung cấp chức năng ấy.
+An API Gateway may perform light transformations or advanced routing, but it should not hold screen-by-screen display decisions. Conversely, a BFF should not re-implement a WAF, tenant-wide rate limiting, certificate management, or network policies if the platform already provides them.
 
-### 3.1. Ranh giới theo “trải nghiệm”, không theo công nghệ frontend
+### 3.1. Boundaries by "Experience," Not Frontend Technology
 
-Tên “Web BFF” và “Mobile BFF” tiện để minh họa, nhưng một hệ thống không nhất thiết phải có một BFF cho từng nền tảng:
+Names like "Web BFF" and "Mobile BFF" are handy illustrations, but a system does not necessarily need one BFF per platform:
 
-- Web và tablet cùng hành trình, cùng hợp đồng và cùng nhịp phát hành có thể dùng **một BFF**.
-- Hai ứng dụng web của hai sản phẩm nghiệp vụ khác nhau có thể cần **hai BFF**.
-- Ứng dụng iOS và Android có thể dùng chung Mobile BFF nếu nhu cầu đủ giống.
-- Trang admin với quyền và quy trình khác biệt thường là ứng viên cho ranh giới riêng.
-- Đối tác tích hợp qua API ổn định có thể cần **Partner API** chuyên biệt, không nhất thiết gọi nó là BFF nếu không gắn với một trải nghiệm frontend cụ thể.
+- Web and tablet sharing the same journeys, contract, and release cadence can share **one BFF**.
+- Two web apps for two distinct business products may need **two BFFs**.
+- iOS and Android apps can share a Mobile BFF if their needs are sufficiently similar.
+- Admin portals with distinct permissions and workflows are strong candidates for a separate boundary.
+- Partners integrating via stable APIs may need a dedicated **Partner API**, which need not be called a BFF if it is not tied to a specific frontend experience.
 
-Đơn vị thiết kế hữu ích thường là **một nhóm hành trình, tốc độ thay đổi, quyền sở hữu và hợp đồng dữ liệu tương đồng**.
+The useful design unit is **a group of journeys with shared change velocity, ownership, and data contracts**.
 
-## 4. Vì sao một backend duy nhất cho mọi frontend thường khó phát triển?
+## 4. Why Is a Single Backend for All Frontends Often Hard to Evolve?
 
-### 4.1. “One size fits all” gây payload không phù hợp
+### 4.1. "One Size Fits All" Produces Unsuitable Payloads
 
-Ví dụ web cần:
+For example, web needs:
 
 ~~~json
 {
   "productId": "p-101",
-  "title": "Áo khoác",
+  "title": "Jacket",
   "description": "...",
   "gallery": ["..."],
   "relatedProducts": ["..."],
@@ -120,142 +120,142 @@ Ví dụ web cần:
 }
 ~~~
 
-Mobile trên mạng yếu có thể chỉ cần ảnh đại diện, tên ngắn, giá, tình trạng còn hàng và CTA. Admin cần SKU, lịch sử cập nhật giá, tồn theo kho, người chỉnh sửa và cờ kiểm duyệt. Nếu một endpoint cố trả tất cả rồi đặt hàng chục query flag, hợp đồng dễ trở nên khó hiểu và chứa trường không đúng quyền.
+Mobile on weak networks may only need a thumbnail, short name, price, in-stock flag, and CTA. Admin needs SKUs, price-change history, per-warehouse stock, last editor, and moderation flags. If one endpoint tries to return everything gated by dozens of query flags, the contract becomes hard to understand and risks exposing fields beyond a caller's permissions.
 
-### 4.2. Chênh lệch về hành trình
+### 4.2. Differences in Journeys
 
-Web có thể mở trang chi tiết; mobile có thể cần danh sách ngắn tải trước; admin cần bảng có sort/filter mạnh. Cùng một domain data nhưng **shape**, mức chi tiết và cách phân trang khác nhau.
+Web may open a detail page; mobile may preload a short list; admin needs tables with rich sorting/filtering. The same domain data requires different **shapes**, detail levels, and pagination styles.
 
-### 4.3. Chênh lệch về release cadence
+### 4.3. Differences in Release Cadence
 
-Ứng dụng web thường được cập nhật tức thì; ứng dụng mobile có thể tồn tại nhiều phiên bản cũ trong nhiều tuần hoặc tháng. BFF riêng giúp quản lý tương thích và chính sách thay đổi phù hợp mà không ép mọi client cùng tốc độ.
+Web apps are typically updated immediately; old mobile app versions can remain in circulation for weeks or months. A dedicated BFF lets teams manage compatibility and change policies appropriately without forcing every client onto the same release schedule.
 
-### 4.4. Chênh lệch về ownership
+### 4.4. Differences in Ownership
 
-Nếu đội Mobile cần chờ đội API chung sửa một trường hiển thị nhỏ, lead time có thể tăng. Một Mobile BFF do nhóm Mobile sở hữu giúp phát triển API phù hợp hành trình nhanh hơn, nhưng vẫn phải tôn trọng hợp đồng domain và chuẩn an toàn của tổ chức.
+If the Mobile team must wait for a shared API team to tweak a small display field, lead times stretch. A Mobile BFF owned by the Mobile group lets them evolve journey-tailored APIs faster while still respecting domain contracts and organizational security standards.
 
-### 4.5. Chênh lệch về giới hạn tài nguyên và độ trễ
+### 4.5. Differences in Resource Limits and Latency
 
-Mobile có thể tối ưu số round trip và kích thước payload; admin ưu tiên độ đầy đủ của dữ liệu và kiểm soát truy vấn nặng. Gộp hai loại request vào một lớp không giới hạn có thể khiến báo cáo admin chậm làm hỏng latency của giao diện khách hàng.
+Mobile optimizes round trips and payload sizes; admin prioritizes data completeness and heavy queries. Mixing both request profiles into one unisolated layer can let slow admin reports degrade customer UI latency.
 
-## 5. Khi nào nên dùng BFF và khi nào không?
+## 5. When to Use a BFF and When Not To
 
-### Tín hiệu nên cân nhắc
+### Signals to Consider One
 
-- Một màn hình gọi trực tiếp nhiều API nội bộ, logic ghép dữ liệu được lặp ở các client.
-- Web/mobile/admin có những representation khác nhau đáng kể.
-- Frontend cần dữ liệu tổng hợp theo màn hình mà domain service không nên sở hữu.
-- Client mobile bị ảnh hưởng đáng kể bởi network round trip hoặc payload thừa.
-- Đội giao diện cần triển khai/tiến hóa contract theo nhịp riêng.
-- Các thông tin từ nhiều nguồn cần được tổng hợp kèm trạng thái lỗi từng phần.
-- Cần che topology của microservices khỏi frontend và tránh đưa credential nội bộ tới browser/app.
-- Có yêu cầu bảo mật hoặc dữ liệu theo nhóm người dùng khiến contract nên được cô lập.
+- A single screen calls many internal APIs directly, duplicating data-merging logic across clients.
+- Web/mobile/admin require substantially different representations.
+- Frontends need screen-specific aggregated views that domain services should not own.
+- Mobile clients suffer noticeably from network round trips or bloated payloads.
+- UI teams need to deploy/evolve contracts at their own cadence.
+- Information from multiple sources must be composed with partial failure states.
+- Microservices topology must be hidden from frontends, and internal credentials kept out of browsers/apps.
+- Security or user-group data requirements justify isolating contracts.
 
-### Tín hiệu chưa đủ để tạo BFF
+### Signals Insufficient to Justify a BFF
 
-- Chỉ có một frontend đơn giản và một backend phù hợp.
-- Một màn hình cần gọi thêm đúng một endpoint.
-- Dữ liệu và lifecycle của các kênh gần như giống nhau.
-- Vấn đề thực là domain service chậm hoặc API contract sai; thêm BFF chỉ giấu vấn đề.
-- Đội không có khả năng sở hữu, triển khai và on-call lớp backend mới.
-- Gateway hiện tại đã cung cấp mọi định tuyến cần thiết và không có logic tổng hợp đáng kể.
+- Only one simple frontend and one well-suited backend exist.
+- A screen only needs to call one extra endpoint.
+- Channels share virtually identical data and lifecycles.
+- The real problem is slow domain services or bad API contracts; adding a BFF merely hides the issue.
+- The team lacks the capacity to own, deploy, and be on-call for another backend layer.
+- The existing gateway already handles all needed routing with no significant composition logic.
 
-### Một số phương án thay thế
+### Alternative Approaches
 
-| Phương án | Khi phù hợp | Đánh đổi |
+| Option | When Appropriate | Trade-off |
 | --- | --- | --- |
-| Client gọi domain APIs trực tiếp | Ứng dụng nhỏ, hợp đồng ổn định, ít dependency | Nhiều round trip và lộ topology |
-| API Gateway + một API chung | Nhiều client có nhu cầu tương đồng | Hợp đồng có thể dần cồng kềnh |
-| BFF chuyên cho nhóm trải nghiệm | Nhu cầu, nhịp release hoặc ownership khác nhau | Thêm deployable, contract và vận hành |
-| GraphQL API chung | Client cần chọn trường linh hoạt và có governance schema | Chi phí resolver, N+1, giới hạn truy vấn |
-| Domain read model/projection | Nhiều consumer cần cùng một mô hình đọc nghiệp vụ ổn định | Cần quản lý consistency và nguồn dữ liệu |
-| Server-side rendering/full-stack app | Frontend và backend chặt về vòng đời, UI một nền tảng | Có thể khó tách khi nhiều client ra đời |
+| Clients call domain APIs directly | Small apps, stable contracts, few dependencies | More round trips and exposed topology |
+| API Gateway + one shared API | Multiple clients with similar needs | Contract can grow unwieldy over time |
+| Dedicated BFF per experience group | Differing needs, release cadence, or ownership | Extra deployable, contract, and ops overhead |
+| Shared GraphQL API | Clients need flexible field selection and schema governance exists | Resolver cost, N+1 issues, query limits |
+| Domain read model / projection | Many consumers need the same stable business read model | Requires consistency and data-source management |
+| Server-side rendering / full-stack app | Frontend and backend share a tight lifecycle, single-platform UI | Can be harder to split when multiple clients emerge |
 
-BFF là một **tối ưu kiến trúc có giá**. Nên chọn khi lợi ích về trải nghiệm, tốc độ thay đổi và quyền sở hữu vượt chi phí lớp trung gian.
+A BFF is an **architectural optimization with a price**. Choose it when gains in user experience, velocity, and ownership outweigh the cost of an extra intermediary layer.
 
-## 6. Xác định số lượng và ranh giới BFF
+## 6. Determining the Number and Boundaries of BFFs
 
-### 6.1. Phân nhóm theo hành trình và ownership
+### 6.1. Grouping by Journey and Ownership
 
-Hãy lập ma trận:
+Build a matrix:
 
-| Nhóm client | Hành trình chính | Dữ liệu cần | Quyền | Nhịp release |
+| Client Group | Core Journeys | Data Needed | Permissions | Release Cadence |
 | --- | --- | --- | --- | --- |
-| Customer Web | Tìm sản phẩm, giỏ, đặt đơn | Catalog, price, cart | Customer | Nhanh, mỗi ngày |
-| Customer Mobile | Trang chủ, tìm nhanh, đặt đơn | Payload cô đọng, cache | Customer | Version cũ tồn tại lâu |
-| Admin Portal | Quản lý sản phẩm, tồn kho, audit | Bảng, lịch sử, thao tác batch | Operator/Admin | Theo lịch vận hành |
-| Support Console | Tra đơn, hoàn tiền theo quyền | Order, payment, customer history | Support scopes | Có kiểm soát |
-| Partner Client | Đồng bộ đơn, tồn, giá | Contract ổn định, pagination | Partner scopes | Cam kết dài hạn |
+| Customer Web | Browse products, cart, checkout | Catalog, price, cart | Customer | Fast, daily |
+| Customer Mobile | Home, quick search, checkout | Compact payloads, caching | Customer | Old versions persist long |
+| Admin Portal | Manage products, stock, audit | Tables, history, batch ops | Operator/Admin | Operational schedule |
+| Support Console | Look up orders, authorized refunds | Order, payment, customer history | Support scopes | Controlled |
+| Partner Client | Sync orders, stock, prices | Stable contracts, pagination | Partner scopes | Long-term commitments |
 
-Nếu hai hàng gần giống về hành trình, contract, data shape và đội sở hữu, không nhất thiết tách hai BFF. Nếu khác hẳn về quyền, tải, SLO hoặc logic trình bày, tách có thể giảm coupling.
+If two rows closely match in journeys, contracts, data shapes, and owning team, there is no need to split two BFFs. If they diverge sharply in permissions, load, SLOs, or presentation logic, splitting reduces coupling.
 
-### 6.2. BFF per frontend hay per experience?
+### 6.2. BFF per Frontend or per Experience?
 
-“BFF cho mobile” là một khởi điểm dễ hiểu; không nên biến thành quy tắc bất biến. Một app mobile lớn có thể có nhiều **feature teams** với các trải nghiệm và ownership riêng, nhưng tạo một BFF cho mỗi feature cũng có thể gây phân mảnh.
+"BFF for mobile" is an easy starting point, not an immutable law. A large mobile app may have multiple **feature teams** with distinct experiences and ownership, yet creating one BFF per feature can cause fragmentation.
 
-Các lựa chọn:
+Options:
 
-1. Một BFF chung cho web và mobile, các API có field selection/version rõ.
-2. Hai BFF cho Customer Web và Customer Mobile.
-3. Một Customer Experience BFF và một Admin BFF.
-4. BFF theo product/experience domain thay vì hệ điều hành; mỗi frontend gọi một hoặc vài BFF theo capability rõ ràng.
+1. One shared BFF for web and mobile with clear field selection/versioning.
+2. Two BFFs for Customer Web and Customer Mobile.
+3. One Customer Experience BFF and one Admin BFF.
+4. BFFs organized by product/experience domain rather than OS; each frontend calls one or a few capability-clear BFFs.
 
-Chọn phương án làm **đường đi thay đổi** đơn giản nhất mà không tạo nhiều hop hoặc quyền sở hữu chồng chéo.
+Pick the option that keeps the **path of change** simplest without introducing excessive hops or overlapping ownership.
 
-### 6.3. Không phân tách chỉ vì sơ đồ tổ chức hiện tại
+### 6.3. Do Not Split Purely Around the Current Org Chart
 
-Nếu tổ chức vừa đổi tên team, không cần lập tức đổi topology service. Ranh giới BFF nên dựa trên hành trình, contract và độ độc lập thực tế, sau đó thiết lập owner tương ứng. Tạo một BFF cho mỗi squad nhưng squad nào cũng gọi nhau sẽ tái tạo vấn đề microservice phân mảnh.
+If the organization just renamed teams, do not immediately reshape service topology. BFF boundaries should rest on journeys, contracts, and real independence, with owners assigned accordingly. Giving every squad its own BFF where every squad calls the others recreates fragmented microservices.
 
-## 7. BFF nên làm gì và không nên làm gì?
+## 7. What Should a BFF Do and Not Do?
 
-### Trách nhiệm phù hợp
+### Appropriate Responsibilities
 
-- **API composition:** gọi nhiều service, tổng hợp kết quả cho một hành trình.
-- **DTO/view-model mapping:** đổi cấu trúc dữ liệu cho UI, đặt tên trường và format hợp đồng.
-- **Client-specific filtering:** ẩn thông tin không cần trong contract và thực thi truy cập theo quyền.
-- **Request orchestration ngắn:** phối hợp các API đọc/ghi trong một tương tác, không giữ trạng thái workflow dài.
-- **Performance optimization:** parallel calls, batching, cache phù hợp, giảm payload.
-- **Error translation:** đổi lỗi nội bộ thành thông báo ổn định, có lỗi từng phần khi nghiệp vụ cho phép.
-- **Session/token handling:** một số mô hình BFF giữ phiên phía server để giảm token phơi lộ ở browser.
-- **Feature exposure:** ẩn/hiện một số trường theo version client hoặc feature flag hợp lệ.
-- **Observability theo hành trình:** trace end-to-end từ một tương tác frontend tới các backend liên quan.
+- **API composition:** calling multiple services and aggregating results for a journey.
+- **DTO/view-model mapping:** reshaping data for UIs, naming fields, and formatting contracts.
+- **Client-specific filtering:** hiding unneeded fields from the contract and enforcing permission-scoped access.
+- **Short request orchestration:** coordinating read/write calls within a single interaction without holding long-lived workflow state.
+- **Performance optimization:** parallel calls, batching, appropriate caching, payload reduction.
+- **Error translation:** mapping internal errors into stable messages, including partial errors when business rules permit.
+- **Session/token handling:** some BFF patterns hold sessions server-side to minimize token exposure in browsers.
+- **Feature exposure:** showing/hiding fields by client version or valid feature flags.
+- **Journey observability:** end-to-end tracing from a frontend interaction to related backends.
 
-### Trách nhiệm nên đặt ở domain/service khác
+### Responsibilities Better Placed in Domain/Other Services
 
-- Tính giá, áp mã giảm, xác nhận tồn kho, hạch toán và bất biến nghiệp vụ.
-- Source of truth của Order, Payment, Inventory, Customer.
-- Transaction xuyên nhiều bước/giờ; saga hoặc workflow có owner rõ.
-- Quy tắc bảo mật cốt lõi của domain chỉ kiểm tra một lần ở BFF.
-- Truy vấn trực tiếp bảng dữ liệu của các service khác chỉ để giảm số API call.
-- Phát event nghiệp vụ thay cho service sở hữu sự thật.
-- Tạo một kho cache mà mọi service phụ thuộc như database trung tâm mới.
+- Pricing, discount validation, inventory confirmation, accounting, and business invariants.
+- Source of truth for Order, Payment, Inventory, and Customer.
+- Transactions spanning multiple steps/hours; sagas or workflows with clear owners.
+- Core domain security rules enforced only once in the BFF.
+- Querying other services' database tables directly just to reduce API calls.
+- Emitting business events on behalf of the service owning the truth.
+- Building a cache store that every service relies on like a new central database.
 
-**Quy tắc thực dụng:** Nếu logic vẫn cần tồn tại khi thay frontend hoàn toàn, hãy xem nó có thuộc domain/application service thay vì BFF không. Có ngoại lệ đối với hợp đồng tích hợp, nhưng câu hỏi này giúp phát hiện business logic đặt sai chỗ.
+**Pragmatic rule:** If logic would still need to exist if the frontend were completely replaced, check whether it belongs in a domain/application service rather than the BFF. Integration contracts have exceptions, but this question catches misplaced business logic.
 
-## 8. Ví dụ: ba trải nghiệm dùng cùng domain services
+## 8. Example: Three Experiences Using the Same Domain Services
 
-Giả sử hệ thống có Catalog, Pricing, Inventory và Recommendations.
+Assume the system has Catalog, Pricing, Inventory, and Recommendations.
 
-### 8.1. Web BFF — trang chi tiết sản phẩm
+### 8.1. Web BFF — Product Detail Page
 
-Một endpoint hướng giao diện:
+An experience-oriented endpoint:
 
 ~~~http
 GET /web/v1/products/p-101/page
 Authorization: Bearer <session-or-token>
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
   "product": {
     "id": "p-101",
-    "title": "Áo khoác",
-    "description": "Mô tả dành cho trang web",
+    "title": "Jacket",
+    "description": "Description tailored for the web page",
     "gallery": [
-      {"src": "/images/p-101-front.webp", "alt": "Mặt trước"},
-      {"src": "/images/p-101-back.webp", "alt": "Mặt sau"}
+      {"src": "/images/p-101-front.webp", "alt": "Front view"},
+      {"src": "/images/p-101-back.webp", "alt": "Back view"}
     ]
   },
   "purchase": {
@@ -265,7 +265,7 @@ Response minh họa:
     "canAddToCart": true
   },
   "recommendations": [
-    {"productId": "p-203", "label": "Bạn có thể thích"}
+    {"productId": "p-203", "label": "You might also like"}
   ],
   "sections": {
     "reviewsAvailable": true,
@@ -274,9 +274,9 @@ Response minh họa:
 }
 ~~~
 
-Web BFF có thể gọi các dịch vụ song song và điều chỉnh presentation fields. Tuy nhiên, giá cuối cùng để thanh toán phải được backend nghiệp vụ xác nhận lại khi đặt đơn. Trường displayPrice chỉ phục vụ trải nghiệm tại một thời điểm, không phải nguồn giá bất biến.
+Web BFF can call services in parallel and tailor presentation fields. However, the final checkout price must be re-verified by the business backend when placing the order. `displayPrice` only serves presentation at a point in time, not as an immutable price source.
 
-### 8.2. Mobile BFF — thẻ sản phẩm gọn nhẹ
+### 8.2. Mobile BFF — Lightweight Product Card
 
 ~~~http
 GET /mobile/v2/products/p-101/card
@@ -286,7 +286,7 @@ X-App-Version: 5.4.0
 ~~~json
 {
   "id": "p-101",
-  "name": "Áo khoác",
+  "name": "Jacket",
   "thumbnail": "/images/p-101-small.webp",
   "priceText": "350.000 ₫",
   "available": true,
@@ -295,9 +295,9 @@ X-App-Version: 5.4.0
 }
 ~~~
 
-Mobile không cần gallery đầy đủ hoặc reviews để render thẻ sản phẩm. BFF có thể trả payload nhỏ, hỗ trợ version cũ, nhưng không nên tin X-App-Version do client tự khai như nguồn quyền hoặc bảo mật.
+Mobile does not need the full gallery or reviews to render a product card. The BFF can return a small payload and support old versions, while never trusting client-declared `X-App-Version` as a source of permissions or security.
 
-### 8.3. Admin BFF — bảng vận hành
+### 8.3. Admin BFF — Operations Table
 
 ~~~http
 GET /admin/v1/products?status=ACTIVE&page=1&pageSize=20&sort=updatedAt:desc
@@ -309,7 +309,7 @@ GET /admin/v1/products?status=ACTIVE&page=1&pageSize=20&sort=updatedAt:desc
     {
       "productId": "p-101",
       "sku": "JK-001",
-      "title": "Áo khoác",
+      "title": "Jacket",
       "status": "ACTIVE",
       "stockByWarehouse": [
         {"warehouseId": "wh-1", "available": 120},
@@ -325,56 +325,56 @@ GET /admin/v1/products?status=ACTIVE&page=1&pageSize=20&sort=updatedAt:desc
 }
 ~~~
 
-Admin BFF có thể trả thông tin vận hành và hỗ trợ thao tác batch. Nhưng **quyền được xem/sửa sản phẩm** phải được xác thực, phân quyền rõ ở BFF và được domain service kiểm soát ở ranh giới tin cậy của chính nó.
+Admin BFF can return operational details and support batch operations. Yet **permission to view/edit products** must be authenticated, explicitly authorized at the BFF, and enforced by domain services at their own trust boundaries.
 
-### 8.4. Ba response khác nhau không có nghĩa ba bản sao nghiệp vụ
+### 8.4. Three Different Responses Do Not Mean Three Business Copies
 
-BFF chỉ định hình payload. Catalog vẫn quyết định sản phẩm có thể bán không, Pricing quyết định giá, Inventory sở hữu tồn kho. Nếu Web BFF tính một kiểu giảm giá còn Mobile BFF tính một kiểu khác, đó là tín hiệu logic nghiệp vụ đã bị đặt sai tầng.
+The BFF only shapes payloads. Catalog still decides whether a product is sellable, Pricing decides prices, and Inventory owns stock. If Web BFF calculates one discount while Mobile BFF calculates another, business logic has leaked into the wrong layer.
 
-## 9. Thiết kế API theo hành trình thay vì sao chép các microservice
+## 9. Designing APIs Around Journeys Instead of Mirroring Microservices
 
-Một cách phân biệt:
+One way to contrast:
 
 ~~~text
-API theo domain service:
+APIs by domain service:
   GET /catalog/products/{id}
   GET /pricing/prices?productId=...
   GET /inventory/availability?productId=...
   GET /reviews?productId=...
 
-API theo trải nghiệm:
+APIs by experience:
   GET /web/products/{id}/page
   GET /mobile/products/{id}/card
 ~~~
 
-BFF có thể tổng hợp kết quả trong một request, giúp frontend không biết topology nội bộ và giảm số kết nối mạng từ thiết bị tới nhiều dịch vụ.
+A BFF can aggregate results in one request, shielding frontends from internal topology and cutting down network connections from devices to multiple services.
 
-### 9.1. Không nhất thiết một endpoint cho mỗi màn hình
+### 9.1. Not Necessarily One Endpoint per Screen
 
-Tạo endpoint /screen/1, /screen/2 cho mọi màn hình có thể dẫn tới backend chặt với từng layout nhỏ. Một API trải nghiệm tốt nên tập trung vào **use case có ngữ nghĩa**: homepage, product summary, checkout preview, order timeline. Trường hợp nhiều giao diện cùng dùng dữ liệu, có thể cung cấp view-model hoặc fragment API được quản lý rõ.
+Creating `/screen/1`, `/screen/2` for every screen can couple the backend to tiny layout tweaks. A well-designed experience API focuses on **semantic use cases**: homepage, product summary, checkout preview, order timeline. When multiple views share data, provide well-managed view-models or fragment APIs.
 
-### 9.2. Phân biệt read composition và write command
+### 9.2. Distinguishing Read Composition from Write Commands
 
-- **Read composition:** thường dễ tổng hợp, song song hóa và chấp nhận một số phần dữ liệu thiếu nếu UI có degradation policy.
-- **Write command:** cần một owner nghiệp vụ, kiểm tra tính hợp lệ, idempotency và kết quả đúng. BFF nên gọi một application/domain operation phù hợp hơn là tự đóng vai coordinator cho nhiều service mà không có transaction/workflow được thiết kế.
+- **Read composition:** usually straightforward to aggregate, parallelize, and allow partial data omissions if the UI has a degradation policy.
+- **Write commands:** require a business owner, validation, idempotency, and authoritative outcomes. The BFF should invoke an appropriate application/domain operation rather than acting as an ad-hoc coordinator across services without a designed transaction/workflow.
 
-Ví dụ, BFF không nên gọi Pricing để đọc giá, Inventory để trừ kho và Payments để thu tiền trong ba lời gọi riêng lẻ rồi tự kết luận “Đặt hàng thành công”. Đây là luồng nghiệp vụ cần một application/service hoặc workflow owner chịu trách nhiệm trạng thái và bù trừ.
+For example, the BFF should not call Pricing to read a price, Inventory to deduct stock, and Payments to capture funds in three separate calls and declare "Order succeeded." That business flow needs an application/service or workflow owner responsible for state and compensation.
 
-## 10. API composition, fan-out và ngân sách độ trễ
+## 10. API Composition, Fan-Out, and Latency Budgets
 
-### 10.1. Fan-out nối tiếp có thể làm UI chậm
+### 10.1. Sequential Fan-Out Can Slow Down the UI
 
-Giả sử BFF cần Catalog, Pricing, Inventory và Recommendations.
+Suppose a BFF needs Catalog, Pricing, Inventory, and Recommendations.
 
 ~~~text
 Sequential:
   Catalog 60 ms --> Pricing 80 ms --> Inventory 50 ms
        --> Recommendations 100 ms --> mapping 10 ms
 
-Tổng khoảng 300 ms chưa tính overhead.
+Total roughly 300 ms excluding overhead.
 ~~~
 
-Nếu các nguồn không phụ thuộc nhau, BFF có thể gọi song song:
+If sources are independent, the BFF can invoke them in parallel:
 
 ~~~text
 Parallel:
@@ -384,62 +384,62 @@ Parallel:
    +--> Recommendations 100 ms -+
 ~~~
 
-Trong một trường hợp lý tưởng, độ trễ phần downstream có thể xấp xỉ bước chậm nhất cộng overhead, thay vì tổng các bước. Nhưng thực tế bị ảnh hưởng bởi connection pool, tài nguyên, tail latency, giới hạn đồng thời, cache và các dependency không thể chạy song song.
+Ideally, downstream latency approximates the slowest branch plus overhead rather than the sum of steps. In practice, it is affected by connection pools, resource contention, tail latency, concurrency limits, caching, and non-parallelizable dependencies.
 
-**Không cộng đơn giản các p95 service để dự đoán p95 end-to-end**; nên đo trace thực và phân phối latency.
+**Never simply add service p95s to predict end-to-end p95**; measure real traces and latency distributions.
 
-### 10.2. Tính latency budget
+### 10.2. Calculating a Latency Budget
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Phần | Mức dự trù |
+| Part | Budget |
 | --- | ---: |
-| Network từ client tới edge | 100 ms |
+| Network from client to edge | 100 ms |
 | Gateway + auth | 40 ms |
-| BFF xử lý + serialization | 40 ms |
+| BFF processing + serialization | 40 ms |
 | Downstream fan-out | 180 ms |
-| Dự phòng | 40 ms |
-| **Tổng mục tiêu** | **400 ms** |
+| Reserve | 40 ms |
+| **Total target** | **400 ms** |
 
-Mục tiêu chỉ để minh họa. Mỗi lời gọi cần deadline/timeout nằm trong ngân sách còn lại; không dùng timeout 5 giây cho mọi service nếu UX chỉ cho phép chờ 400 ms.
+Targets are illustrative only. Every call needs a deadline/timeout within the remaining budget; do not set a 5-second timeout on every service if UX only permits 400 ms.
 
-### 10.3. Giới hạn concurrency và bulkhead
+### 10.3. Concurrency Limits and Bulkheads
 
-Nếu một request BFF gọi bốn backend, 1.000 request đồng thời có thể tạo hàng nghìn downstream calls. Không nên scale BFF chỉ dựa vào số request đến mà bỏ qua **fan-out factor** và capacity backend.
+If one BFF request triggers four backend calls, 1,000 concurrent requests can generate thousands of downstream calls. Never scale a BFF purely on incoming request volume while ignoring the **fan-out factor** and backend capacity.
 
-Cần cân nhắc:
+Consider:
 
-- Giới hạn concurrent in-flight calls cho từng downstream.
-- Connection pool, keep-alive và HTTP/2 multiplexing phù hợp.
-- Bulkhead riêng cho dependency chậm hoặc tính năng tùy chọn.
-- Admission control/backpressure khi downstream đã bão hòa.
-- Batching khi nhiều item cùng cần truy vấn một capability.
-- Circuit breaker và lỗi ổn định khi dependency mất khả dụng.
-- Cache phù hợp để tránh lặp lại dữ liệu tham chiếu.
+- Per-downstream concurrent in-flight call limits.
+- Appropriate connection pools, keep-alive, and HTTP/2 multiplexing.
+- Separate bulkheads for slow dependencies or optional features.
+- Admission control/backpressure when downstreams saturate.
+- Batching when many items need the same capability queried.
+- Circuit breakers and stable errors when dependencies are unavailable.
+- Appropriate caching to avoid repeated reference-data lookups.
 
-### 10.4. Retry có thể khuếch đại tải
+### 10.4. Retries Can Amplify Load
 
-Nếu client retry một lần, BFF retry hai lần và gateway cũng retry, một thao tác có thể tạo nhiều attempt hơn dự kiến. Đặt retry policy ở lớp phù hợp, giới hạn retry budget toàn đường đi, dùng backoff/jitter khi cần và tránh retry tự động các thao tác có tác dụng phụ khi không có idempotency.
+If the client retries once, the BFF retries twice, and the gateway also retries, one operation can generate far more attempts than expected. Assign retry policies to the right layer, bound end-to-end retry budgets, apply backoff/jitter where needed, and avoid automatically retrying operations with side effects without idempotency.
 
-## 11. Xử lý lỗi một phần và trải nghiệm suy giảm có kiểm soát
+## 11. Partial Failures and Controlled Graceful Degradation
 
-Không phải nguồn dữ liệu nào cũng có mức quan trọng như nhau.
+Not every data source is equally critical.
 
-Ví dụ trang sản phẩm:
+Example for a product page:
 
-- **Catalog** không có dữ liệu: không thể hiển thị sản phẩm, nên trả lỗi hoặc Not Found theo contract.
-- **Pricing** không trả giá: có thể hiển thị thông tin sản phẩm nhưng vô hiệu hóa mua hàng, không tự bịa giá.
-- **Inventory** không phản hồi: có thể hiển thị “Chưa xác định tồn kho” và khóa thao tác giữ hàng theo chính sách.
-- **Recommendations** lỗi: có thể ẩn khối gợi ý mà không làm hỏng trang.
+- **Catalog** fails to return data: cannot display the product, so return an error or Not Found per contract.
+- **Pricing** fails to return a price: may show product info while disabling purchase, never fabricating a price.
+- **Inventory** does not respond: may display "Stock availability unknown" and disable reservation per policy.
+- **Recommendations** fails: may hide the recommendations widget without breaking the page.
 
-Một response có thể biểu diễn trạng thái từng phần:
+A response can represent partial status:
 
 ~~~json
 {
-  "product": {"id": "p-101", "title": "Áo khoác"},
+  "product": {"id": "p-101", "title": "Jacket"},
   "purchase": {
     "status": "UNAVAILABLE",
-    "message": "Chưa thể xác nhận giá hoặc tồn kho."
+    "message": "Unable to confirm price or stock at this time."
   },
   "recommendations": [],
   "meta": {
@@ -449,33 +449,33 @@ Một response có thể biểu diễn trạng thái từng phần:
 }
 ~~~
 
-Nếu chỉ Recommendations lỗi, BFF có thể trả HTTP 200 với dữ liệu cốt lõi còn đúng. Nếu Pricing lỗi khiến thao tác mua không an toàn, phải chuyển UX sang trạng thái phù hợp. HTTP status cho kết quả hỗn hợp tùy hợp đồng; không phải mọi partial failure đều bắt buộc dùng 206 hoặc 207.
+If only Recommendations failed, the BFF can return HTTP 200 with intact core data. If Pricing failed making purchase unsafe, transition the UX to an appropriate state. HTTP status for mixed results depends on contract; partial failures do not require 206 or 207.
 
-**Quy tắc:** degrade chỉ được phép khi không tạo ra lời hứa sai về nghiệp vụ. BFF không được tự đặt “còn hàng” hoặc “thanh toán thành công” chỉ để UI không lỗi.
+**Rule:** degradation is permitted only when it makes no false business promises. The BFF must never invent "in stock" or "payment succeeded" just to keep the UI error-free.
 
-### 11.1. Fallback data
+### 11.1. Fallback Data
 
-Cache dữ liệu cũ có thể hợp lý cho ảnh, mô tả hoặc danh sách gợi ý. Với giá, tồn kho hay hạn mức, cần quy tắc freshness, version và việc hiển thị “chỉ tham khảo” nếu nghiệp vụ cho phép. Một cache stale vô hạn có thể gây hậu quả nghiêm trọng.
+Cached older data can make sense for images, descriptions, or recommendation lists. For prices, stock, or limits, freshness rules, versioning, and "indicative only" disclosures (if business-approved) are needed. Unbounded stale caches can cause severe harm.
 
-### 11.2. Phân biệt lỗi user-facing và lỗi nội bộ
+### 11.2. Separating User-Facing Errors from Internal Errors
 
-Client nên nhận error code ổn định, message dễ hiểu, requestId và hướng xử lý. BFF/trace nội bộ giữ dependency, status, retry count và stack trace. Không trả trực tiếp địa chỉ nội bộ, token hoặc thông tin nhạy cảm từ downstream.
+Clients should receive stable error codes, understandable messages, a `requestId`, and next-step guidance. BFF/internal traces hold dependencies, statuses, retry counts, and stack traces. Never return internal addresses, tokens, or sensitive downstream info directly.
 
-## 12. BFF và bảo mật: không chỉ là “proxy có token”
+## 12. BFF and Security: More Than Just a "Proxy with a Token"
 
-### 12.1. Authentication và authorization là hai trách nhiệm khác nhau
+### 12.1. Authentication and Authorization Are Distinct Responsibilities
 
-- **Authentication:** ai đang gọi? Session/cookie/token có hợp lệ không?
-- **Authorization:** người đó được làm gì trên resource nào?
-- **Tenant isolation:** resource thuộc tenant nào, có thể đọc/ghi bởi chủ thể nào?
+- **Authentication:** Who is calling? Is the session/cookie/token valid?
+- **Authorization:** What can that caller do on which resource?
+- **Tenant isolation:** Which tenant owns the resource, and which principals can read/write it?
 
-Gateway có thể xác minh một số token hoặc chính sách biên. BFF có thể kiểm tra quyền theo trải nghiệm và tránh trả trường nhạy cảm. Nhưng domain service vẫn phải bảo vệ tài nguyên, không mặc định rằng mọi request từ BFF đều đáng tin.
+The gateway may verify certain tokens or edge policies. The BFF can check experience-level permissions and strip sensitive fields. Yet domain services must still protect resources—never assuming every request from a BFF is inherently trusted.
 
-Ví dụ Admin BFF không nên chỉ ẩn nút “Hoàn tiền” trên giao diện; API xử lý refund phải thực thi authorization phía server, và Payments cần bảo vệ command tại ranh giới của mình.
+For instance, Admin BFF should not merely hide the "Refund" button in the UI; the refund API must enforce server-side authorization, and Payments must guard the command at its own boundary.
 
-### 12.2. Browser BFF và session
+### 12.2. Browser BFF and Sessions
 
-Một mẫu kiến trúc với ứng dụng web là BFF giữ access token phía server và trình duyệt chỉ giữ session cookie có thuộc tính phù hợp như Secure, HttpOnly, SameSite tùy use case. Điều này có thể giảm việc lộ OAuth token trực tiếp trong JavaScript.
+One pattern for web applications stores access tokens server-side in the BFF while the browser only holds a session cookie with attributes like `Secure`, `HttpOnly`, and `SameSite` per use case. This reduces direct exposure of OAuth tokens in JavaScript.
 
 ~~~text
 Browser
@@ -489,65 +489,65 @@ Web BFF
 Domain APIs
 ~~~
 
-BFF phải bảo vệ CSRF khi dùng cookie, session fixation, logout, rotation, thời hạn phiên, storage, quy tắc CORS và redirect. Không coi HttpOnly cookie là lời giải cho mọi rủi ro XSS hay CSRF.
+The BFF must protect against CSRF when using cookies, session fixation, logout handling, rotation, session expiry, storage security, CORS rules, and redirects. Do not treat `HttpOnly` cookies as a silver bullet against all XSS or CSRF risks.
 
-### 12.3. Mobile BFF và token-based flows
+### 12.3. Mobile BFF and Token-Based Flows
 
-Ứng dụng mobile thường dùng token lưu trong cơ chế bảo vệ phù hợp thiết bị, gọi API qua TLS và có vòng đời refresh/token rotation theo chuẩn của hệ thống. BFF cần xác thực token, bảo vệ quyền và có thể đổi token/định danh sang dạng phù hợp cho downstream, nhưng không nên lưu long-lived user credential trong message hoặc log.
+Mobile apps typically store tokens in device-appropriate secure storage, call APIs over TLS, and follow system-standard refresh/token rotation lifecycles. The BFF must validate tokens, enforce permissions, and optionally exchange tokens/identities for downstream consumption, without storing long-lived user credentials in messages or logs.
 
-### 12.4. Downstream authorization
+### 12.4. Downstream Authorization
 
-Có vài phương án, tùy trust model:
+Several options exist depending on the trust model:
 
-- BFF chuyển tiếp token người dùng nếu phù hợp audience/scope của dịch vụ đích.
-- BFF dùng token exchange hoặc delegated credential phù hợp.
-- BFF dùng workload identity cùng claims đã được xác thực, downstream kiểm tra quyền theo resource.
-- BFF dùng service credential cho thao tác nội bộ được giới hạn, không thay thế quyền người dùng khi quyết định nhạy cảm.
+- BFF forwards the user token if audience/scope fits the target service.
+- BFF uses token exchange or an appropriate delegated credential.
+- BFF uses workload identity paired with verified claims, while downstream checks resource permissions.
+- BFF uses a service credential for restricted internal ops, never substituting for user permissions on sensitive decisions.
 
-Không truyền nguyên một “isAdmin=true” do client cung cấp rồi để downstream tin ngay. Cần phân biệt danh tính dịch vụ và danh tính người dùng cuối, có trace/audit phù hợp.
+Never pass a client-supplied `"isAdmin=true"` for downstreams to blindly trust. Distinguish service identity from end-user identity with proper tracing/auditing.
 
-### 12.5. Các rủi ro đặc thù của BFF
+### 12.5. BFF-Specific Security Risks
 
-- **Over-fetching dữ liệu nhạy cảm:** lấy toàn bộ Customer object rồi vô tình serialize sang mobile.
-- **Confused deputy:** BFF có quyền rộng thay mặt người dùng không đủ quyền.
-- **SSRF:** BFF nhận URL từ client rồi fetch tới internal network.
-- **Mass assignment:** UI gửi các trường admin mà BFF forward nguyên vẹn sang domain command.
-- **Cache leakage:** cache response cá nhân nhưng key không bao gồm principal/tenant.
-- **Cross-tenant aggregation:** ghép dữ liệu của nhiều nguồn mà bỏ qua tenant filter.
-- **Excessive fan-out:** attacker dùng một request rẻ để tạo hàng trăm downstream calls.
-- **Debug leakage:** log token, cookie hoặc toàn bộ response chứa PII.
+- **Over-fetching sensitive data:** fetching a full Customer object and accidentally serializing it to mobile.
+- **Confused deputy:** a BFF holding broad permissions acting for an under-privileged user.
+- **SSRF:** a BFF accepting a URL from a client and fetching inside the internal network.
+- **Mass assignment:** UI submits admin fields that the BFF blindly forwards to a domain command.
+- **Cache leakage:** caching personalized responses under keys lacking principal/tenant.
+- **Cross-tenant aggregation:** merging data from multiple sources while dropping a tenant filter.
+- **Excessive fan-out:** attackers triggering hundreds of downstream calls via one cheap request.
+- **Debug leakage:** logging tokens, cookies, or full payloads containing PII.
 
-BFF cần input validation, explicit DTO, authorization, rate limiting, response filtering và cache isolation.
+BFFs require input validation, explicit DTOs, authorization, rate limiting, response filtering, and cache isolation.
 
-## 13. Caching, dữ liệu hiển thị và tính nhất quán
+## 13. Caching, Display Data, and Consistency
 
-BFF có thể cache để tối ưu trải nghiệm, nhưng cache phải phù hợp với **ngữ nghĩa dữ liệu**.
+A BFF can cache to optimize UX, but caching must match **data semantics**.
 
-| Dữ liệu | Định hướng cache | Điều cần kiểm soát |
+| Data | Caching Guidance | Controls Needed |
 | --- | --- | --- |
-| Danh mục, ảnh, văn bản tĩnh | CDN/edge cache, TTL tương đối dài | Version, invalidation |
-| Gợi ý sản phẩm không cá nhân hóa | TTL ngắn/trung bình | Freshness, kích thước cache |
-| Giá hiển thị | Cache ngắn khi được domain chấp nhận | Campaign/version, không dùng để thu tiền |
-| Tồn kho | Rất thận trọng hoặc cache ngắn | Race với đặt hàng, trạng thái “tham khảo” |
-| Giỏ hàng cá nhân | Cache theo user/session, khi cần | Không rò giữa các user, write consistency |
-| Thông tin admin/audit | Thường yêu cầu freshness/quyền rõ | Tenant, permission, dữ liệu nhạy cảm |
-| Báo cáo lịch sử | Có thể dùng result store/cache | Dữ liệu tại thời điểm tạo báo cáo |
+| Catalog, images, static copy | CDN/edge cache, relatively long TTL | Versioning, invalidation |
+| Non-personalized product recs | Short/medium TTL | Freshness, cache sizing |
+| Display price | Short cache if domain approves | Campaign/version, never used to charge |
+| Stock availability | Very cautious or very short cache | Race with checkout, "indicative" state |
+| Personal cart | Per-user/session cache if needed | No cross-user leaks, write consistency |
+| Admin/audit info | Usually requires freshness/strict auth | Tenant, permissions, sensitive data |
+| Historical reports | Result store/cache usable | Data anchored to report generation timestamp |
 
-Cache key cần xem xét locale, currency, tenant, user segment, authorization scope và version. Không phải mọi tham số đều nên nhét vào key: phải cân đối rủi ro rò dữ liệu và cardinality.
+Cache keys must account for locale, currency, tenant, user segment, authorization scope, and version. Do not cram every parameter blindly into keys: balance data-leak risks against key cardinality.
 
-### 13.1. Cache ở đâu?
+### 13.1. Where to Cache?
 
-Có thể cache tại CDN, edge, BFF memory, distributed cache hoặc domain/read model. Đặt cache ở BFF khi BFF biết rõ representation và nhu cầu trải nghiệm; đặt ở domain khi cache thuộc sự thật nghiệp vụ hoặc nhiều consumer có thể chia sẻ chính sách.
+You can cache at CDN, edge, BFF memory, distributed caches, or domain/read models. Cache in the BFF when the BFF owns the representation and UX needs; cache in the domain when tied to business truth or shared policies across consumers.
 
-Nếu một dữ liệu quan trọng được cache ở cả gateway, BFF và domain mà không có quy tắc version/invalidation, việc debug dữ liệu cũ rất khó.
+If critical data is cached simultaneously at the gateway, BFF, and domain without aligned versioning/invalidation rules, debugging stale data becomes very hard.
 
-### 13.2. Read-your-writes
+### 13.2. Read-Your-Writes
 
-Người dùng vừa cập nhật địa chỉ, chuyển sang màn hình xem chi tiết và thấy địa chỉ cũ từ projection/cache. BFF cần hiển thị trạng thái đang đồng bộ hoặc đọc từ nguồn có cam kết thích hợp, nếu hành trình cần read-your-writes. Không tự “vá” dữ liệu bằng cách giữ state bí mật trong BFF lâu dài nếu domain owner chưa xác định consistency contract.
+A user updates their address, navigates to the detail screen, and sees the old address from a projection/cache. The BFF should show a syncing indicator or read from a consistency-guaranteed source if the journey requires read-your-writes. Do not "patch" data by secretly holding long-lived state inside the BFF if the domain owner has not defined a consistency contract.
 
-## 14. BFF và GraphQL
+## 14. BFF and GraphQL
 
-Một GraphQL BFF có thể cho frontend chọn trường cụ thể:
+A GraphQL BFF can let frontends select exact fields:
 
 ~~~graphql
 query ProductPage($id: ID!) {
@@ -564,66 +564,66 @@ query ProductPage($id: ID!) {
 }
 ~~~
 
-Resolvers có thể gọi Catalog, Pricing, Inventory và Recommendations. GraphQL giúp client chọn shape, nhưng không tự giảm số request downstream hoặc đảm bảo performance. Nếu mỗi recommendation gọi Pricing riêng, có thể xuất hiện **N+1 requests**.
+Resolvers can call Catalog, Pricing, Inventory, and Recommendations. GraphQL lets clients pick shapes, but it does not automatically cut downstream calls or guarantee performance. If each recommendation triggers a separate Pricing call, **N+1 requests** emerge.
 
-### 14.1. Các điểm cần thiết kế
+### 14.1. Key Design Points
 
-- Batching/DataLoader cho truy vấn lặp.
-- Query depth và complexity limit.
-- Pagination/cursor và giới hạn dữ liệu.
-- Authentication/authorization tới từng field nhạy cảm.
-- Persisted queries và schema governance.
-- Cache và response/error semantics.
-- Federation nếu có nhiều graph owner, nhưng phải quản lý coupling và boundary rõ.
+- Batching/DataLoader for repeated lookups.
+- Query depth and complexity limits.
+- Pagination/cursors and data bounds.
+- Field-level authentication/authorization for sensitive fields.
+- Persisted queries and schema governance.
+- Caching and response/error semantics.
+- Federation if multiple graph owners exist, carefully managing coupling and boundaries.
 
-### 14.2. Khi nào REST BFF đủ tốt?
+### 14.2. When Is a REST BFF Good Enough?
 
-Nếu trải nghiệm có một số use case ổn định như homepage, cart summary, checkout preview, REST endpoint hướng màn hình có thể đơn giản hơn. Chọn GraphQL khi client thật sự cần linh hoạt shape và team có khả năng vận hành resolver/schema; không dùng GraphQL chỉ để gọi hệ thống “hiện đại”.
+If the experience revolves around stable use cases like homepage, cart summary, and checkout preview, screen-oriented REST endpoints can be simpler. Choose GraphQL when clients genuinely need shape flexibility and the team can operate resolvers/schemas—not merely to appear "modern."
 
-## 15. BFF với frontend server-side rendering
+## 15. BFF with Server-Side Rendered Frontends
 
-Các ứng dụng web hiện đại có thể kết hợp routing, server components hoặc server-side rendering (SSR) trong cùng runtime. Logic phục vụ frontend ở server đôi khi đã thực hiện các vai trò tương tự BFF: kiểm tra session, gọi domain APIs và tạo view model.
+Modern web frameworks may combine routing, server components, or server-side rendering (SSR) in the same runtime. Server-side frontend logic sometimes already plays BFF-like roles: checking sessions, calling domain APIs, and constructing view models.
 
-Câu hỏi cần trả lời:
+Questions to answer:
 
-- Đây là **BFF logic** nằm chung deployable với web hay là một service riêng?
-- Có bao nhiêu client cùng cần API này?
-- Chia lifecycle giúp release độc lập hay chỉ tăng network hop?
-- Có nhu cầu version hợp đồng ổn định ngoài SSR app không?
-- Ai sở hữu route, authorization, caching, tracing và deployment?
+- Is this **BFF logic** co-located in the web deployable or a separate service?
+- How many clients share this API?
+- Does splitting lifecycles enable independent releases or just add a network hop?
+- Is there a need to version a stable contract outside the SSR app?
+- Who owns routing, authorization, caching, tracing, and deployment?
 
-Một BFF không nhất thiết phải là microservice riêng. Với một frontend nhỏ, **frontend server + server-side API layer** có thể là đơn vị phù hợp nhất. Với ứng dụng mobile và partner dùng API chung, một BFF độc lập có thể có lợi hơn.
+A BFF does not have to be a standalone microservice. For a small frontend, **frontend server + server-side API layer** can be the best unit. For mobile apps and partners sharing APIs, a standalone BFF can pay off.
 
-## 16. Ownership và cấu trúc nhóm phát triển
+## 16. Ownership and Team Structure
 
-Một mục tiêu quan trọng của BFF là giảm sự phụ thuộc thay đổi giữa frontend và domain.
+A primary goal of a BFF is decoupling change velocity between frontends and domains.
 
-### Mô hình ownership tham khảo
+### Reference Ownership Model
 
-| Thành phần | Owner chính | Trách nhiệm |
+| Component | Primary Owner | Responsibilities |
 | --- | --- | --- |
-| Customer Web UI + Web BFF | Web experience team | UX, view contract, client latency |
-| Mobile UI + Mobile BFF | Mobile experience team | App version compatibility, payload, mobile UX |
+| Customer Web UI + Web BFF | Web experience team | UX, view contracts, client latency |
+| Mobile UI + Mobile BFF | Mobile experience team | App version compatibility, payloads, mobile UX |
 | Admin UI + Admin BFF | Operations product team | Admin workflows, scopes, audit UX |
-| Edge Gateway/platform | Platform/security team | TLS, routing chung, network controls |
-| Catalog/Pricing/Ordering | Domain teams | Domain API, invariant, data ownership |
+| Edge Gateway/platform | Platform/security team | TLS, common routing, network controls |
+| Catalog/Pricing/Ordering | Domain teams | Domain APIs, invariants, data ownership |
 
-BFF và frontend có thể cùng backlog, acceptance criteria và release planning. Nhưng việc gọi domain APIs phải tuân theo hợp đồng công khai, không bypass vì “cùng công ty”.
+The BFF and frontend can share backlogs, acceptance criteria, and release planning. Yet calling domain APIs must adhere to published contracts, never bypassing them because "we're in the same company."
 
-### 16.1. Dấu hiệu ownership chưa ổn
+### 16.1. Signs of Unhealthy Ownership
 
-- Thay đổi một trường giao diện phải chờ nhiều team vì BFF chung quá lớn.
-- Mọi business rule được sao chép vào nhiều BFF.
-- BFF có DB riêng chứa bản sao trạng thái nghiệp vụ nhưng không có data owner rõ.
-- Không biết ai trực incident khi UI lỗi do một upstream chậm.
-- Cùng một đội phải deploy năm BFF mỗi khi có thay đổi contract nhỏ.
-- Không có governance cho phiên bản mobile cũ hoặc consumer ngoài tổ chức.
+- Changing one UI field blocks on multiple teams because a shared BFF grew too large.
+- Business rules are duplicated across multiple BFFs.
+- A BFF owns its own DB holding copies of business state with no clear data owner.
+- Nobody knows who is on-call when the UI breaks due to a slow upstream.
+- One team has to deploy five BFFs for every minor contract change.
+- No governance exists for old mobile versions or external consumers.
 
-Có thể cần hợp nhất BFF, chuyển logic về domain service hoặc xây shared client library nhỏ. **Tái sử dụng logic kỹ thuật** qua thư viện không có nghĩa chia sẻ một “shared-BFF monolith” khổng lồ.
+You may need to merge BFFs, push logic back to domain services, or extract a small shared client library. **Reusing technical logic** via libraries does not mean sharing a giant "shared-BFF monolith."
 
-## 17. Thiết kế domain API để nhiều BFF cùng sử dụng
+## 17. Designing Domain APIs for Multiple BFFs
 
-Nếu Pricing chỉ phục vụ Web BFF, Mobile BFF có thể phải gọi một endpoint quá gắn với web. Domain API nên biểu diễn **khả năng nghiệp vụ**, không phải layout một client.
+If Pricing caters solely to Web BFF, Mobile BFF may end up calling an overly web-coupled endpoint. Domain APIs should express **business capabilities**, not one client's layout.
 
 ~~~text
 Pricing domain capability:
@@ -637,29 +637,29 @@ Mobile BFF:
   GET /mobile/products/{id}/card
 ~~~
 
-Domain contract nên ổn định theo quy tắc business; BFF contract có thể thay đổi theo trải nghiệm với tính tương thích cần thiết.
+Domain contracts should stay stable around business rules; BFF contracts can evolve with experiences while preserving needed compatibility.
 
-### 17.1. Không tạo “BFF gọi BFF” thành chuỗi mặc định
+### 17.1. Avoid Chaining "BFF Calling BFF" by Default
 
 ~~~text
-Không mong muốn:
+Undesirable:
 Mobile --> Mobile BFF --> Web BFF --> Generic BFF
                                --> Pricing
 ~~~
 
-Chuỗi này làm tăng latency, ownership lẫn lộn và release coupling. Hai BFF nên cùng dùng domain APIs hoặc một application service/read model có trách nhiệm rõ nếu logic tổng hợp thực sự tái sử dụng.
+This chain inflates latency, muddies ownership, and couples releases. Two BFFs should call shared domain APIs or a clearly owned application service/read model if composition logic is genuinely reusable.
 
-### 17.2. Phần tổng hợp nào nên chia sẻ?
+### 17.2. Which Compositions Should Be Shared?
 
-Nếu hai BFF đều xây **cùng một khái niệm nghiệp vụ** như “eligible promotion for cart”, cần xem nên đưa vào Pricing/Promotions application API. Nếu chỉ cùng format tiền theo locale, có thể chia sẻ thư viện chuẩn hoặc utility nhỏ. Nếu cả hai cùng cần danh sách sản phẩm đã chuẩn hóa từ nhiều nguồn, cân nhắc read model/aggregator với owner độc lập khi có giá trị thực.
+If two BFFs both compute **the same business concept** like "eligible promotion for cart," evaluate moving it into the Pricing/Promotions application API. If they only format currency by locale, a standard library or small utility works. If both need a normalized product list from multiple sources, consider an independently owned read model/aggregator when justified.
 
-Đừng chuyển mọi thứ thành shared library nặng khiến BFF phải nâng cấp đồng loạt; tái sử dụng cũng có chi phí.
+Do not pack everything into heavy shared libraries forcing lockstep BFF upgrades; reuse carries coupling costs too.
 
-## 18. Ví dụ Java/Spring: Web BFF tổng hợp dữ liệu
+## 18. Java/Spring Example: Web BFF Aggregating Data
 
-Ví dụ dưới đây minh họa kiến trúc và cách tư duy, không phải một dự án production-ready.
+The example below illustrates architecture and thinking, not a production-ready project.
 
-### 18.1. Các interface adapter
+### 18.1. Adapter Interfaces
 
 ~~~java
 public interface CatalogGateway {
@@ -679,9 +679,9 @@ public interface RecommendationGateway {
 }
 ~~~
 
-Cách này tách API BFF khỏi HTTP client cụ thể và giúp test độc lập. Adapter có trách nhiệm authentication, timeout, error mapping, tracing và không truy cập bảng dữ liệu riêng của downstream.
+This decouples BFF APIs from concrete HTTP clients and supports isolated testing. Adapters handle authentication, timeouts, error mapping, and tracing, and never touch downstream private database tables.
 
-### 18.2. Application service tổng hợp read-only
+### 18.2. Read-Only Aggregation Application Service
 
 ~~~java
 public final class ProductPageFacade {
@@ -702,8 +702,8 @@ public final class ProductPageFacade {
     }
 
     public ProductPageView build(String productId, String currency) {
-        // Ví dụ giản lược. Production nên xem xét gọi song song
-        // với deadline, bulkhead và cancellation phù hợp.
+        // Simplified example. Production should consider parallel calls
+        // with appropriate deadlines, bulkheads, and cancellation.
         ProductDetails product = catalog.getProduct(productId);
         ProductPrice price = pricing.getPrice(productId, currency);
         Availability stock = inventory.getAvailability(productId);
@@ -712,7 +712,7 @@ public final class ProductPageFacade {
         try {
             related = recommendations.suggest(productId);
         } catch (RecommendationsUnavailableException ex) {
-            // Cho phép degraded mode vì recommendations là tùy chọn.
+            // Degraded mode allowed because recommendations are optional.
             related = List.of();
         }
 
@@ -721,9 +721,9 @@ public final class ProductPageFacade {
 }
 ~~~
 
-Không bắt mọi lỗi thành “trả danh sách rỗng”; ví dụ chỉ degrade Recommendations đã được xác định là thành phần tùy chọn. Nếu Catalog/Pricing lỗi, phải map sang trạng thái phù hợp. Việc bắt Exception quá rộng hoặc nuốt lỗi sẽ che sự cố thực.
+Do not catch every error as "return an empty list"; degrade only Recommendations, which is designated optional. If Catalog/Pricing fails, map to an appropriate status. Overly broad `Exception` catching or swallowing errors hides real outages.
 
-### 18.3. API controller
+### 18.3. API Controller
 
 ~~~java
 @RestController
@@ -740,21 +740,21 @@ public final class ProductPageController {
 }
 ~~~
 
-Trong một BFF thật, cần có security filter/middleware, request validation, input length limits, localization, rate limit và correlation ID. Chỉ vì endpoint chạy được không có nghĩa nó an toàn.
+A real BFF needs security filters/middleware, request validation, input length limits, localization, rate limiting, and correlation IDs. An endpoint compiling and running does not mean it is secure.
 
-### 18.4. Gọi song song với deadline
+### 18.4. Parallel Calls with Deadlines
 
-Có thể dùng CompletableFuture, reactive client hoặc structured concurrency tùy Java/runtime, nhưng cần bảo đảm:
+Use `CompletableFuture`, reactive clients, or structured concurrency depending on Java/runtime, ensuring:
 
-- Tổng thời gian chờ có deadline.
-- Mỗi downstream call có timeout riêng.
-- Không tạo thread không giới hạn cho mỗi request.
-- Future bị hủy không đồng nghĩa remote request đã dừng.
-- Context tracing/security được truyền đúng.
-- Không dùng một global executor chung cho workload có mức ưu tiên quá khác.
-- Retry không nhân cấp số attempt ở nhiều lớp.
+- Overall wait time has a deadline.
+- Each downstream call has its own timeout.
+- Unbounded threads are never spawned per request.
+- Cancelling a `Future` does not mean the remote request stopped.
+- Tracing/security context propagates properly.
+- A single global executor is not shared across workloads of vastly different priority.
+- Retries do not multiply attempts across layers.
 
-Pseudo-code:
+Pseudocode:
 
 ~~~java
 var productFuture = async(() -> catalog.getProduct(productId));
@@ -765,78 +765,78 @@ awaitAllWithinDeadline(productFuture, priceFuture, stockFuture);
 return mapView(productFuture, priceFuture, stockFuture);
 ~~~
 
-Đây là **pseudo-code** để diễn tả pattern, không phải API Java chuẩn. Trong code thật cần đóng vòng đời task, propagate lỗi có phân loại, cancel đúng cách và đo performance.
+This is **pseudocode** illustrating the pattern, not standard Java API. Production code must manage task lifecycles, propagate classified errors, cancel cleanly, and measure performance.
 
-## 19. Versioning khi web và mobile thay đổi khác nhịp
+## 19. Versioning When Web and Mobile Change at Different Paces
 
-### 19.1. Web BFF có thể tiến hóa nhanh hơn
+### 19.1. Web BFF Can Evolve Faster
 
-Nếu web bundle và Web BFF cùng được triển khai, có thể phối hợp feature release hoặc dùng expand-contract: thêm field mới trước, chuyển UI, sau đó xóa field cũ khi không còn consumer. Kể cả cùng team, CDN cache và browser tab cũ vẫn có thể tồn tại; không nên mặc định “web không cần backward compatibility”.
+When the web bundle and Web BFF deploy together, feature releases can be coordinated or use expand-contract: add new fields first, migrate UI, then remove old fields once unused. Even with one team, CDN caches and open browser tabs persist; never assume "web needs zero backward compatibility."
 
-### 19.2. Mobile cần hỗ trợ client cũ
+### 19.2. Mobile Must Support Older Clients
 
-App đã phát hành có thể tồn tại ngoài cửa hàng ứng dụng lâu hơn backend. Có thể cần:
+Released apps remain on app stores and devices far longer than backend releases. You may need:
 
-- API version theo path/header hoặc contract version được quản lý.
-- Thời hạn hỗ trợ và số phiên bản đang dùng.
-- Feature negotiation và default cho field tùy chọn.
-- Cơ chế buộc cập nhật chỉ khi thật sự cần và có thông điệp rõ.
-- Telemetry phân bổ lưu lượng theo phiên bản để quyết định sunset.
+- Path/header API versions or managed contract versions.
+- Support windows and tracking active version counts.
+- Feature negotiation and defaults for optional fields.
+- Force-update mechanisms only when strictly necessary and with clear messaging.
+- Traffic telemetry by version to plan sunsets.
 
-Không thiết kế BFF có hàng trăm nhánh if theo appVersion mà không có kế hoạch dọn. Chọn version boundary phù hợp, adapter theo compatibility layer và hợp đồng được kiểm thử.
+Do not litter a BFF with hundreds of `if (appVersion)` branches without cleanup plans. Use clean version boundaries, compatibility adapters, and tested contracts.
 
-### 19.3. Domain API version và BFF API version không bắt buộc trùng nhau
+### 19.3. Domain API Versions and BFF API Versions Need Not Match
 
 ~~~text
 Mobile app 5.x --> Mobile BFF v2 --> Pricing API v3
 Web app latest --> Web BFF v1   --> Pricing API v3
 ~~~
 
-BFF có thể che một phần thay đổi nội bộ với client nhưng không nên che những thay đổi ngữ nghĩa nghiệp vụ bằng cách trả dữ liệu sai hoặc ngầm chuyển đơn vị tiền tệ.
+The BFF can shield clients from some internal changes, but should not conceal business semantic shifts by returning wrong data or silently converting currencies.
 
-## 20. Testing: kiểm thử contract và hành trình
+## 20. Testing: Verifying Contracts and Journeys
 
-### 20.1. Các lớp kiểm thử
+### 20.1. Testing Layers
 
-| Lớp | Mục đích | Ví dụ |
+| Layer | Purpose | Example |
 | --- | --- | --- |
-| Unit test | Mapping/branching ở BFF | Pricing unavailable khiến nút mua bị vô hiệu |
-| Contract test (frontend–BFF) | Hợp đồng client mong đợi | Các trường bắt buộc của product card |
-| Contract test (BFF–domain) | Gọi đúng API upstream | Phiên bản quote response |
-| Integration test | Nhiều adapter và security chạy cùng | Request qua gateway/BFF/test doubles |
-| E2E | Hành trình người dùng thực tế | Mở trang sản phẩm → giỏ → checkout |
-| Load/performance | Latency, fan-out và giới hạn tài nguyên | 1.000 requests đồng thời tới product page |
-| Fault injection | Degraded mode và resilience | Recommendations timeout, Pricing 503 |
-| Security test | AuthZ, tenant isolation, cache leakage | User khác không được xem đơn hàng |
-| Compatibility test | Mobile/web version cũ | App 5.2 vẫn đọc response hợp lệ |
+| Unit test | Mapping/branching inside the BFF | Unavailable pricing disables the buy button |
+| Contract test (frontend–BFF) | Contract expected by the client | Required fields on the product card |
+| Contract test (BFF–domain) | Calling upstream APIs accurately | Quote response version/schema |
+| Integration test | Adapters and security working together | Requests across gateway/BFF/test doubles |
+| E2E | Real user journeys | Open product page → cart → checkout |
+| Load/performance | Latency, fan-out, and resource limits | 1,000 concurrent requests to product page |
+| Fault injection | Degraded mode and resilience | Recommendations timeout, Pricing 503 |
+| Security test | AuthZ, tenant isolation, cache leakage | Another user cannot view an order |
+| Compatibility test | Older mobile/web versions | App 5.2 still parses responses cleanly |
 
-Không nên chỉ test API 200 OK. Cần test **business semantics của UI**, ví dụ sản phẩm thiếu giá thì nút mua có trạng thái an toàn.
+Never test only for `200 OK`. Verify **UI business semantics**, such as ensuring missing prices produce a safe disabled buy state.
 
-### 20.2. Consumer-driven contract tests
+### 20.2. Consumer-Driven Contract Tests
 
-Frontend team có thể mô tả các field/mã lỗi cần từ BFF; BFF có contract tương ứng với domain services. Những thay đổi phá hợp đồng phải được phát hiện sớm trong CI. Tuy nhiên, contract test không thay performance test hoặc thử nghiệm với dữ liệu nghiệp vụ thật.
+Frontend teams can specify the fields and error codes needed from the BFF; the BFF maintains matching contracts with domain services. Breaking changes must be caught early in CI. However, contract tests do not replace performance tests or tests with realistic business data.
 
-### 20.3. Mock và test doubles
+### 20.3. Mocks and Test Doubles
 
-Khi test Web BFF, có thể stub downstream Catalog/Pricing. Nhưng nếu mock phản ánh API cũ, test BFF vẫn xanh trong khi production lỗi. Do đó cần contract test với schema thật và một số integration test xuyên ranh giới.
+When testing Web BFF, downstream Catalog/Pricing can be stubbed. If mocks reflect outdated APIs, BFF tests pass green while production breaks. Pair mocks with contract tests against real schemas and selective cross-boundary integration tests.
 
-## 21. Observability theo từng trải nghiệm
+## 21. Per-Experience Observability
 
-Một BFF thêm hop nhưng cũng tạo điểm thuận lợi để đo **hành trình frontend**, miễn không chỉ theo dõi HTTP success.
+A BFF adds a hop, yet creates an ideal vantage point to measure **frontend journeys**, provided you monitor beyond HTTP success codes.
 
-### 21.1. Metrics nên có
+### 21.1. Metrics to Track
 
-- Latency p50/p95/p99 theo BFF route và client version.
-- Tỷ lệ 4xx/5xx, phân biệt invalid input, auth và upstream failure.
-- Tỷ lệ degraded response theo phần dữ liệu.
-- Tần suất call downstream, fan-out count, timeout, retry attempt.
-- Cache hit/miss và stale response rate nếu đo được.
-- Throughput, CPU, memory, connection pool saturation.
-- Payload response size, compression ratio và số round trip từ client.
-- Thời gian trang web/mobile đạt trạng thái tương tác mong muốn.
-- Tỷ lệ API version cũ để phục vụ kế hoạch sunset.
+- Latency p50/p95/p99 by BFF route and client version.
+- 4xx/5xx rates, distinguishing invalid input, auth, and upstream failures.
+- Degraded response rates by data section.
+- Downstream call frequency, fan-out count, timeouts, and retry attempts.
+- Cache hit/miss and stale response rates where measurable.
+- Throughput, CPU, memory, and connection pool saturation.
+- Response payload size, compression ratio, and client round trips.
+- Time for web/mobile screens to reach interactive readiness.
+- Share of traffic on old API versions to guide sunsetting.
 
-### 21.2. Distributed tracing
+### 21.2. Distributed Tracing
 
 ~~~text
 Trace: GET /web/products/p-101/page
@@ -852,88 +852,88 @@ Trace: GET /web/products/p-101/page
    +-- Compose response
 ~~~
 
-Một trace hữu ích phải cho biết route nào tốn thời gian, backend nào lỗi và BFF đã degrade ra sao. Gắn correlation ID từ client tới downstream theo chuẩn telemetry, đồng thời tránh ghi token, cookie và PII trong span attributes.
+A useful trace reveals which route spent time, which backend failed, and how the BFF degraded. Propagate standard correlation IDs from client to downstream while keeping tokens, cookies, and PII out of span attributes.
 
-### 21.3. SLO riêng cho từng BFF
+### 21.3. Dedicated SLOs per BFF
 
-Ví dụ minh họa, không phải mặc định:
+Illustrative examples, not defaults:
 
-- Web Product Page: 95% BFF requests hoàn tất dưới 300 ms.
-- Mobile Home: 99% payload dưới mức dung lượng đã xác định cho thiết bị/mạng mục tiêu.
-- Admin Search: 95% bảng tìm kiếm phản hồi dưới 1,5 giây với query hợp lệ.
-- Tỷ lệ fallback do Recommendations không vượt ngưỡng đã thống nhất.
-- Các route có tác vụ ghi không được tuyên bố thành công khi domain command chưa được xác nhận.
+- Web Product Page: 95% of BFF requests complete under 300 ms.
+- Mobile Home: 99% of payloads stay under the target device/network size budget.
+- Admin Search: 95% of search tables respond under 1.5 seconds for valid queries.
+- Fallback rate from Recommendations stays within an agreed threshold.
+- Write routes never report success until the domain command is confirmed.
 
-Không gộp mọi route vào một SLO duy nhất: một màn hình admin truy vấn báo cáo lớn có đặc tính rất khác card sản phẩm trên mobile.
+Never lump all routes into one SLO: a heavy admin reporting screen has completely different characteristics from a mobile product card.
 
-## 22. Triển khai, mở rộng và fault isolation
+## 22. Deployment, Scaling, and Fault Isolation
 
-### 22.1. Scale BFF theo profile tải
+### 22.1. Scale Each BFF by Load Profile
 
-Web BFF có thể có traffic lớn với nhiều đọc cache; Mobile BFF có payload nhỏ nhưng nhiều phiên bản app; Admin BFF có ít request hơn nhưng truy vấn nặng. Nếu deploy riêng, từng BFF có thể scale và giới hạn tài nguyên theo profile thực.
+Web BFF may see heavy cached read traffic; Mobile BFF sees small payloads across many app versions; Admin BFF sees fewer requests but heavier queries. Deployed independently, each BFF scales and caps resources to match its real profile.
 
-Nhưng càng nhiều BFF thì càng nhiều pipeline, secret, dashboard, on-call, deployment policy và chi phí khởi tạo. Có thể dùng template/platform chung thay vì sao chép cấu hình thủ công.
+However, more BFFs mean more pipelines, secrets, dashboards, on-call rotations, deployment policies, and bootstrap costs. Use shared templates/platform tooling instead of manually copying configs.
 
-### 22.2. Đừng coi BFF là chỗ giữ trạng thái người dùng không giới hạn
+### 22.2. Do Not Treat the BFF as an Unbounded User State Store
 
-Nếu BFF giữ session/token phía server, cần một chiến lược session persistence/replication phù hợp. Business workflow trạng thái dài nên thuộc service có data owner rõ. BFF nên stateless trong chừng mực có thể, hoặc giữ trạng thái session có chủ đích và SLA rõ.
+If a BFF keeps server-side sessions/tokens, establish an appropriate session persistence/replication strategy. Long-lived business workflows belong in services with clear data owners. Keep BFFs stateless where possible, or manage session state deliberately with clear SLAs.
 
-### 22.3. Multi-region và network placement
+### 22.3. Multi-Region and Network Placement
 
-Đặt BFF gần frontend hoặc gần domain services phụ thuộc có thể tạo trade-off khác nhau:
+Placing a BFF closer to frontends vs. closer to domain services creates different trade-offs:
 
-- Gần client giảm RTT ngoài internet, nhưng có thể tăng cross-region calls tới domain.
-- Gần backend giảm latency tổng hợp nhưng client phải đi xa hơn.
-- Edge cache phù hợp cho asset/public data, không thay logic riêng tư cần auth.
-- Data residency/tenant routing có thể giới hạn nơi BFF được xử lý.
-- Multi-region failover cần dữ liệu, identity và capacity, không chỉ DNS.
+- Closer to clients cuts public Internet RTT, yet may increase cross-region calls to domains.
+- Closer to backends speeds up composition, yet clients travel farther.
+- Edge caches suit static assets/public data, not private auth-gated logic.
+- Data residency / tenant routing may restrict where a BFF can run.
+- Multi-region failover requires data, identity, and capacity—not just DNS.
 
-Đo latency end-to-end trước khi quyết định vị trí đặt BFF.
+Measure end-to-end latency before deciding BFF placement.
 
-### 22.4. Chọn một hay nhiều deployable
+### 22.4. Choosing One or Multiple Deployables
 
-Một repo có thể chứa nhiều BFF module; một BFF có thể chạy trong cùng runtime SSR app; một số BFF có thể chia shared infrastructure. Quyết định quan trọng là **đơn vị triển khai và trách nhiệm thay đổi có hữu ích hay không**, chứ không phải số repo.
+One repo can hold multiple BFF modules; a BFF can run inside an SSR app runtime; several BFFs can share infrastructure. What matters is whether **the unit of deployment and change responsibility makes sense**, not the number of repositories.
 
-## 23. Anti-pattern cần tránh
+## 23. Anti-Patterns to Avoid
 
-| Anti-pattern | Vấn đề | Cách tránh |
+| Anti-pattern | Problem | How to Avoid |
 | --- | --- | --- |
-| **God BFF** phục vụ mọi frontend | Contract cồng kềnh, team phụ thuộc | Nhóm theo trải nghiệm và ownership thực |
-| **Một BFF mỗi màn hình** | Bùng nổ deployable và hop | Gom use case cùng vòng đời, tái sử dụng hợp lý |
-| **BFF làm business service** | Quy tắc bị nhân bản, dữ liệu sai | Chuyển invariant/source of truth về domain |
-| **BFF gọi BFF** thành chuỗi | Latency và release coupling | BFF gọi shared domain capability/read model |
-| **Gateway chứa logic UI** | Routing config thành application phức tạp | Tách infrastructure policy khỏi view mapping |
-| **BFF truy cập DB domain trực tiếp** | Phá ownership, khó schema evolution | Dùng domain API/event/read model có contract |
-| **Quá nhiều fan-out không kiểm soát** | Tail latency và cascade failure | Batch, parallel với deadline, cache, bulkhead |
-| **Lạm dụng retry** | Retry storm, side effect trùng | Retry budget, idempotency và telemetry |
-| **BFF trả 200 với dữ liệu sai** | UI hiển thị thành công giả | Chỉ degrade phần tùy chọn; giữ business invariant |
-| **Một cache cho mọi tenant** | Rò dữ liệu và permission bypass | Key isolation, ACL và TTL đúng |
-| **Không quản lý mobile version** | App cũ lỗi sau release BFF | Contract compatibility và sunset policy |
-| **Copy toàn bộ DTO domain sang client** | Lộ dữ liệu và coupling model | Explicit view DTO và field filtering |
-| **Team BFF không on-call** | Sự cố khó quy trách nhiệm | Owner, SLO, runbook và escalation rõ |
-| **Dùng BFF để che API domain kém** | Technical debt tích tụ | Sửa contract/capability ở nơi sở hữu |
-| **Không giới hạn request phức tạp** | Một request tạo nhiều backend calls | Rate limit, query complexity, concurrency caps |
-| **Không có tracing xuyên hop** | Debug không biết lỗi ở đâu | Correlation, distributed tracing và metrics |
+| **God BFF** serving all frontends | Bloated contracts, team coupling | Group by real experience and ownership |
+| **One BFF per screen** | Explosion of deployables and hops | Group same-lifecycle use cases; reuse sensibly |
+| **BFF acting as business service** | Duplicated rules, inconsistent data | Keep invariants/sources of truth in domains |
+| **Chained BFF calling BFF** | Extra latency and release coupling | Have BFFs call shared domain capabilities/read models |
+| **Gateway containing UI logic** | Routing config turns into complex app code | Separate infra policies from view mapping |
+| **BFF accessing domain DB directly** | Breaks ownership, blocks schema evolution | Use contracted domain APIs/events/read models |
+| **Unbounded fan-out** | Tail latency and cascading failures | Batching, deadline-bound parallelism, caching, bulkheads |
+| **Retry abuse** | Retry storms, duplicate side effects | Retry budgets, idempotency, telemetry |
+| **BFF returning 200 with bad data** | UI displays false success | Degrade only optional parts; uphold business invariants |
+| **Single cache across all tenants** | Data leaks and permission bypasses | Key isolation, ACLs, proper TTLs |
+| **Ignoring mobile versions** | Old apps break after BFF releases | Contract compatibility and sunset policies |
+| **Dumping full domain DTOs to clients** | Data leaks and model coupling | Explicit view DTOs and field filtering |
+| **BFF team without on-call** | Incidents lack clear accountability | Assign owners, SLOs, runbooks, escalation |
+| **Using BFF to paper over poor domain APIs** | Accumulates technical debt | Fix contracts/capabilities at the owning service |
+| **No limits on complex requests** | One request triggers massive backend calls | Rate limits, query complexity, concurrency caps |
+| **No cross-hop tracing** | Impossible to pinpoint where failures occur | Correlation, distributed tracing, metrics |
 
-## 24. Kế hoạch migration: từ frontend gọi trực tiếp nhiều service sang BFF
+## 24. Migration Plan: Moving From Direct Multi-Service Calls to a BFF
 
-### Giai đoạn 1 — Đo hiện trạng
+### Phase 1 — Measure the Baseline
 
-Thu thập:
+Collect:
 
-1. Danh sách client, màn hình/hành trình và API đang gọi.
-2. Số request tới backend cho mỗi tương tác và dung lượng payload.
-3. Latency theo mạng, thiết bị, vùng địa lý và client version.
-4. Lỗi phụ thuộc, retry, timeout và trải nghiệm khi một service lỗi.
-5. Các token/secret đang có trong client và rủi ro quyền truy cập.
-6. Owner của từng endpoint và contract, những consumer ngoài phạm vi frontend.
-7. Chi phí vận hành hiện tại và thời gian từ yêu cầu UI tới production.
+1. List of clients, screens/journeys, and currently called APIs.
+2. Backend requests per interaction and payload sizes.
+3. Latency broken down by network, device, geography, and client version.
+4. Dependency errors, retries, timeouts, and UX when a service fails.
+5. Tokens/secrets currently held on clients and access-permission risks.
+6. Owners of every endpoint and contract, including non-frontend consumers.
+7. Current operational cost and lead time from UI change request to production.
 
-Phát biểu vấn đề bằng bằng chứng, ví dụ: “Trang chi tiết mobile cần tám request tuần tự; trên mạng yếu thời gian tải tăng; client phải hiểu ba service nội bộ”.
+Frame problems with evidence, e.g.: "The mobile detail screen makes eight sequential requests; on weak networks load time spikes; the client must understand three internal services."
 
-### Giai đoạn 2 — Chọn ranh giới và contract
+### Phase 2 — Choose Boundaries and Contracts
 
-Vẽ target API theo hành trình, ví dụ:
+Sketch target journey-oriented APIs, e.g.:
 
 ~~~text
 Mobile:
@@ -950,177 +950,177 @@ Admin:
    PATCH /admin/v1/products/{id}/status
 ~~~
 
-Chỉ dùng path làm ví dụ; naming convention phải thống nhất với nền tảng. Ghi schema request/response, mã lỗi, pagination, cache và compatibility.
+Paths are illustrative only; align naming conventions with platform standards. Document request/response schemas, error codes, pagination, caching, and compatibility.
 
-### Giai đoạn 3 — Đặt security và ownership
+### Phase 3 — Establish Security and Ownership
 
-- Định danh người dùng, session/token, scope và tenant.
-- Downstream delegated auth và workload identity.
-- Bảo vệ field nhạy cảm và cache key.
-- API Gateway routing, TLS, WAF/rate limit.
-- Team trực và owner của domain command.
+- User identity, sessions/tokens, scopes, and tenants.
+- Downstream delegated auth and workload identity.
+- Protection for sensitive fields and cache keys.
+- API Gateway routing, TLS, WAF/rate limits.
+- On-call team and domain command owners.
 
-Không nên triển khai BFF như một open proxy có quyền rộng chỉ để nhanh chóng gom call.
+Do not deploy a BFF as an over-privileged open proxy just to bundle calls quickly.
 
-### Giai đoạn 4 — Xây một vertical slice
+### Phase 4 — Build a Vertical Slice
 
-Chọn một màn hình đọc ít rủi ro như product detail. BFF tổng hợp Catalog + Pricing + Inventory với deadline, metric, lỗi từng phần. Frontend có feature flag chuyển qua BFF; đường cũ chưa xóa ngay.
+Pick a low-risk read screen such as product detail. The BFF aggregates Catalog + Pricing + Inventory with deadlines, metrics, and partial failures. Gate the frontend behind a feature flag to route through the BFF without deleting the old path yet.
 
-### Giai đoạn 5 — Đối chiếu hiệu năng và hành vi
+### Phase 5 — Validate Performance and Behavior
 
-- So sánh output đúng dữ liệu/permission.
-- Đo payload, latency client, BFF và downstream.
-- Thử timeout/retry, mất Pricing/Inventory/Recommendations.
-- Test mobile version cũ và vùng mạng chậm.
-- Đảm bảo cache không lộ dữ liệu người dùng.
-- Dùng canary nhỏ và theo dõi SLO.
+- Compare output accuracy and permissions.
+- Measure payload sizes and client, BFF, and downstream latency.
+- Test timeouts/retries and failures of Pricing/Inventory/Recommendations.
+- Test older mobile versions and slow networks.
+- Verify caches do not leak user data.
+- Roll out via small canary and monitor SLOs.
 
-### Giai đoạn 6 — Chuyển traffic và decommission
+### Phase 6 — Shift Traffic and Decommission
 
-Chuyển thêm màn hình theo ưu tiên, không bắt buộc big-bang. Theo dõi client còn gọi API cũ, thống nhất deadline sunset và thông báo tác động. Chỉ gỡ endpoint cũ sau khi xác nhận consumer đã di chuyển, đặc biệt với mobile và partner clients có vòng đời dài.
+Migrate additional screens by priority rather than forcing a big bang. Track clients still hitting legacy APIs, agree on sunset deadlines, and communicate impacts. Remove old endpoints only after confirming consumers have migrated—especially long-lived mobile and partner clients.
 
-### Giai đoạn 7 — Cải tiến sau migration
+### Phase 7 — Post-Migration Refinement
 
-Đánh giá lại ranh giới: có BFF nào trùng quá nhiều logic? API domain nào thiếu một capability dùng chung? Tính năng nào tạo fan-out lớn? Có thực sự cần hai deployable? Kiến trúc nên tiến hóa dựa trên số liệu, không cố giữ mẫu “mỗi frontend một BFF” mãi mãi.
+Re-evaluate boundaries: do BFFs duplicate too much logic? Do domain APIs lack a shared capability? Do features cause excessive fan-out? Are two deployables truly needed? Evolve the architecture based on metrics rather than forcing "one BFF per frontend" forever.
 
-## 25. ADR mẫu cho lựa chọn Web BFF và Mobile BFF
+## 25. Sample ADR for Splitting Web BFF and Mobile BFF
 
 ~~~markdown
-# ADR: Tách Web BFF và Mobile BFF cho Customer Experience
+# ADR: Separating Web BFF and Mobile BFF for Customer Experience
 
-## Bối cảnh
-- Web và mobile cùng dùng Catalog, Pricing, Inventory.
-- Mobile cần payload nhỏ và compatibility với nhiều app version.
-- Web cần nội dung giàu chi tiết và release nhanh.
-- Frontend hiện gọi nhiều API trực tiếp, lặp mapping và auth handling.
+## Context
+- Web and mobile both consume Catalog, Pricing, and Inventory.
+- Mobile requires compact payloads and compatibility across many app versions.
+- Web requires rich details and fast release velocity.
+- Frontends currently call multiple APIs directly, duplicating mapping and auth handling.
 
-## Quyết định
-- Duy trì Customer domain APIs làm nguồn dữ liệu/logic nghiệp vụ.
-- Tạo Web BFF và Mobile BFF theo hai hợp đồng trải nghiệm.
-- API Gateway tiếp tục đảm nhiệm TLS, routing và policy biên.
-- BFF tổng hợp dữ liệu, mapping DTO, session/auth đúng phạm vi.
-- Không chuyển price calculation, stock reservation hay payment sang BFF.
+## Decision
+- Keep Customer domain APIs as the source of business data/logic.
+- Create Web BFF and Mobile BFF around two experience contracts.
+- API Gateway continues handling TLS, routing, and edge policies.
+- BFFs handle data aggregation, DTO mapping, and scoped session/auth handling.
+- Do not move price calculation, stock reservation, or payment into BFFs.
 
-## Phương án cân nhắc
-A. Giữ frontend gọi trực tiếp domain APIs.
-B. Một Customer BFF phục vụ cả hai kênh.
-C. Hai BFF theo trải nghiệm: Web và Mobile.
+## Alternatives Considered
+A. Keep frontends calling domain APIs directly.
+B. A single Customer BFF serving both channels.
+C. Two experience BFFs: Web and Mobile.
 
-## Lợi ích kỳ vọng
-- Giảm round trip và payload cho mobile.
-- Cải thiện độc lập thay đổi, compatibility và ownership.
-- Tránh lộ topology/credential nội bộ cho client.
+## Expected Benefits
+- Fewer round trips and smaller payloads for mobile.
+- Better change autonomy, compatibility management, and ownership.
+- Avoids exposing internal topology/credentials to clients.
 
-## Hệ quả
-- Tăng số deployable, pipeline, dashboard và hợp đồng.
-- Có nguy cơ trùng mapping/logic nếu quản lý kém.
-- Cần per-client observability và retry/timeout discipline.
+## Consequences
+- More deployables, pipelines, dashboards, and contracts.
+- Risk of duplicated mapping/logic if poorly governed.
+- Requires per-client observability and retry/timeout discipline.
 
-## SLO và kiểm chứng
-- Đo latency trên thiết bị và mạng mục tiêu.
-- Theo dõi payload size, fan-out, p95/p99, degraded mode.
-- Không làm thay đổi business invariant của checkout.
-- Contract tests bảo vệ mobile versions đang được hỗ trợ.
+## SLOs and Verification
+- Measure latency on target devices and networks.
+- Track payload sizes, fan-out, p95/p99, and degraded modes.
+- Preserve checkout business invariants unchanged.
+- Contract tests protect supported mobile versions.
 
-## Điều kiện xem lại
-- Hai BFF bắt đầu có hợp đồng và release cadence gần như giống nhau.
-- Chi phí vận hành lớn hơn lợi ích đã đo.
-- Một số composition trở thành domain capability được nhiều consumer cần.
+## Revisit Conditions
+- Both BFFs converge on nearly identical contracts and release cadences.
+- Operational costs exceed measured benefits.
+- Certain compositions become domain capabilities needed by many consumers.
 ~~~
 
-ADR nên ghi rõ giả định và mất mát khi chọn phương án; đây là bằng chứng giúp đội khác hiểu vì sao lớp BFF tồn tại.
+An ADR should document assumptions and trade-offs when selecting an option; it gives other teams clear evidence for why the BFF layer exists.
 
-## 26. Bài tập thực hành: BFF cho ứng dụng ngân hàng số
+## 26. Hands-On Exercise: BFF for a Digital Banking App
 
-**Bối cảnh:** nền tảng ngân hàng có Account, Transaction, Card, Notification và Fraud services. Người dùng có web và mobile; nhân viên có Operations Portal.
+**Context:** A banking platform has Account, Transaction, Card, Notification, and Fraud services. Users have web and mobile apps; staff use an Operations Portal.
 
-Nhu cầu:
+Requirements:
 
-- Mobile Home hiển thị số dư, ba giao dịch gần nhất, trạng thái thẻ và thông báo.
-- Web Statement cần lọc giao dịch theo thời gian, xuất file và tra cứu chi tiết.
-- Operations Portal cần quyền truy vấn/audit nội bộ và thao tác khóa thẻ được phê duyệt.
-- Số dư là dữ liệu cần đúng theo semantics của Account service.
-- Tạo statement PDF lớn có thể mất vài phút.
-- App mobile cũ phải được hỗ trợ trong một khoảng thời gian đã thỏa thuận.
+- Mobile Home displays balance, the three latest transactions, card status, and notifications.
+- Web Statement supports filtering transactions by date, exporting files, and viewing details.
+- Operations Portal needs internal query/audit rights and approved card-freeze actions.
+- Balances must follow Account service accuracy semantics.
+- Generating large PDF statements can take several minutes.
+- Older mobile apps must be supported for an agreed window.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Hãy đề xuất số BFF cần thiết và giải thích bằng sự khác biệt hành trình/ownership, không chỉ dựa vào tên thiết bị.
-2. Vẽ sơ đồ Mobile Home request, các downstream calls và nguồn dữ liệu nào cần được xem là thiết yếu.
-3. Những gì thuộc BFF, những gì vẫn phải thuộc Account/Card/Fraud?
-4. Nếu Notification service timeout, Mobile Home có được trả 200 và ẩn thông báo không? Vì sao?
-5. Nếu Account service timeout, BFF có được dùng cache số dư của hôm qua không?
-6. Thiết kế contract để Operations Portal khóa thẻ mà không chuyển business command trực tiếp tới Card service từ browser.
-7. Nêu cách authorize nhân viên theo role, resource và tenant, đồng thời giữ audit trail.
-8. Tạo một async job để xuất statement; BFF trả trạng thái nào khi job vừa được nhận?
-9. Liệt kê tối thiểu sáu metric đo trải nghiệm mobile và ba metric backend cần theo dõi.
-10. Nếu cùng một mapping currency/locale xuất hiện ở nhiều BFF, nên chia sẻ ở đâu để không tạo vòng phụ thuộc?
+1. Propose how many BFFs are needed and justify by journey/ownership differences, not merely device names.
+2. Draw the Mobile Home request diagram, downstream calls, and which data sources must be considered critical.
+3. What belongs in the BFF vs. Account/Card/Fraud?
+4. If Notification service times out, can Mobile Home return 200 and hide notifications? Why?
+5. If Account service times out, can the BFF serve yesterday's cached balance?
+6. Design a contract for Operations Portal to freeze a card without letting the browser send business commands directly to Card service.
+7. Explain how to authorize staff by role, resource, and tenant while preserving an audit trail.
+8. Design an async job for statement exports; what status does the BFF return when the job is accepted?
+9. List at least six metrics tracking mobile experience and three backend metrics to monitor.
+10. If identical currency/locale mapping appears across BFFs, where should it live without creating circular dependencies?
 
-### Một hướng giải
+### One Possible Solution
 
-Một phương án có thể là Mobile Experience BFF, Web Experience BFF và Operations BFF nếu quyền, contract và lifecycle thực sự khác nhau. Mobile Home có thể gọi Account/Transaction/Card song song, Notifications là phần có thể suy giảm, nhưng dữ liệu số dư và quyền truy cập phải được hiển thị đúng chính sách. Operations BFF không được tự quyết định trạng thái khóa thẻ; nó gửi command được xác thực tới Card application service, nơi thực thi quy tắc và audit. Xuất statement lớn có thể trả 202 Accepted với job ID, cho người dùng theo dõi và tải về khi thành công.
+A reasonable design uses Mobile Experience BFF, Web Experience BFF, and Operations BFF if permissions, contracts, and lifecycles genuinely differ. Mobile Home can call Account/Transaction/Card in parallel while treating Notifications as degradable, whereas balance data and access permissions must strictly obey policy. Operations BFF must not decide card-freeze status itself; it forwards authenticated commands to the Card application service, which enforces rules and auditing. Large statement exports can return `202 Accepted` with a job ID, letting users track progress and download once ready.
 
-Không thể kết luận “mỗi màn hình đều cần BFF riêng”. Cần so sánh phương án một BFF chung với phân tách theo trải nghiệm và chi phí vận hành thực tế.
+Never conclude "every screen needs its own BFF." Compare a shared BFF against experience-based splits using real operational costs.
 
-## 27. Bài tập phân tích ranh giới: BFF hay domain service?
+## 27. Boundary Analysis Exercise: BFF or Domain Service?
 
-Với mỗi trường hợp dưới đây, xác định logic nên thuộc BFF, domain service, API Gateway hay thành phần khác:
+For each scenario below, decide whether the logic belongs in the BFF, domain service, API Gateway, or another component:
 
-| Tình huống | Gợi ý phân tích |
+| Scenario | Analysis Hint |
 | --- | --- |
-| Format ngày theo locale trên thẻ sản phẩm | View mapping/BFF hoặc frontend tùy hợp đồng |
-| Kiểm tra voucher có được áp dụng không | Domain Pricing/Promotions |
-| Giới hạn request từ một IP độc hại | Edge/API Gateway/security controls |
-| Gộp tên sản phẩm, giá hiển thị, thumbnail vào card | BFF |
-| Giữ slot kho trong 10 phút | Inventory/Ordering workflow |
-| Ghi lịch sử thao tác hoàn tiền | Payments + Audit owner |
-| Chọn version app mobile cũ tương thích | Mobile BFF compatibility layer |
-| Gửi thông báo sau khi đơn thành công | Event consumer/Notifications |
-| Lấy 20 bản ghi giao dịch để hiển thị | BFF gọi Transaction API và map view |
-| Chuyển thời gian tạo báo cáo dài thành job | Reporting application service; BFF trình bày job status |
+| Formatting dates by locale on product cards | View mapping/BFF or frontend depending on contract |
+| Checking whether a voucher is eligible | Pricing/Promotions domain |
+| Throttling requests from a malicious IP | Edge/API Gateway/security controls |
+| Combining product title, display price, thumbnail into a card | BFF |
+| Holding a stock slot for 10 minutes | Inventory/Ordering workflow |
+| Recording refund action history | Payments + Audit owner |
+| Supporting compatibility for older mobile app versions | Mobile BFF compatibility layer |
+| Sending notifications after order confirmation | Event consumer/Notifications |
+| Fetching 20 transaction records for display | BFF calls Transaction API and maps view |
+| Turning slow report generation into a job | Reporting application service; BFF presents job status |
 
-Điểm rèn luyện là **phân tách ý nghĩa nghiệp vụ khỏi cách trình bày và tương tác**. Một BFF tốt chỉ cần biết đủ về domain để hiển thị và phối hợp yêu cầu, không được tự tạo một mô hình nghiệp vụ song song không có owner.
+The key skill is **separating business meaning from presentation and interaction**. A good BFF knows just enough about the domain to display and coordinate requests, never building an unowned parallel business model.
 
-## 28. Checklist triển khai BFF trong dự án
+## 28. Project BFF Implementation Checklist
 
-**Xác định nhu cầu**
+**Validating the Need**
 
-- [ ] Có sự khác biệt rõ về hành trình, dữ liệu hoặc nhịp release giữa các nhóm client.
-- [ ] Đã so sánh BFF với API Gateway, API chung, GraphQL và read model.
-- [ ] Số BFF được chọn dựa trên lợi ích độc lập và chi phí vận hành.
-- [ ] BFF không trùng vai trò sở hữu data/invariant với domain services.
+- [ ] Clear differences exist in journeys, data, or release cadence across client groups.
+- [ ] BFF has been compared against API Gateway, shared APIs, GraphQL, and read models.
+- [ ] The number of BFFs balances autonomy gains against operational costs.
+- [ ] BFF does not duplicate domain services' ownership of data/invariants.
 
-**API và hiệu năng**
+**API and Performance**
 
-- [ ] Endpoint/DTO mô tả use case của frontend, không chỉ proxy 1:1 máy móc.
-- [ ] Có timeout/deadline end-to-end, fan-out limit và retry budget.
-- [ ] Parallel/batch downstream call khi có cơ sở; không tạo N+1 mới.
-- [ ] Mỗi dependency có lỗi/fallback policy theo mức quan trọng nghiệp vụ.
-- [ ] Cache TTL, key, invalidation và freshness phù hợp loại dữ liệu.
-- [ ] Có pagination, payload limit và hỗ trợ phiên bản client cần thiết.
+- [ ] Endpoints/DTOs model frontend use cases rather than mechanical 1:1 proxies.
+- [ ] End-to-end timeouts/deadlines, fan-out limits, and retry budgets are defined.
+- [ ] Parallel/batch downstream calls are used where justified without creating N+1 queries.
+- [ ] Every dependency has an error/fallback policy matching its business criticality.
+- [ ] Cache TTLs, keys, invalidation, and freshness fit the data type.
+- [ ] Pagination, payload limits, and needed client-version support are included.
 
-**Bảo mật**
+**Security**
 
-- [ ] AuthN/AuthZ ở đúng ranh giới, domain service không tin mù BFF.
-- [ ] Không lộ token, credential, internal URL hoặc PII không cần.
-- [ ] Tenant isolation và cache key đã được kiểm thử.
-- [ ] Có bảo vệ CSRF/session nếu dùng cookie và giới hạn CORS phù hợp.
-- [ ] Có rate limit, quota và chống fan-out abuse.
-- [ ] Các command nhạy cảm có audit và idempotency.
+- [ ] AuthN/AuthZ sit at proper boundaries; domain services never blindly trust BFFs.
+- [ ] Tokens, credentials, internal URLs, and unnecessary PII are never leaked.
+- [ ] Tenant isolation and cache keys are tested.
+- [ ] CSRF/session protections exist for cookies alongside appropriate CORS limits.
+- [ ] Rate limits, quotas, and anti-fan-out-abuse guards are active.
+- [ ] Sensitive commands maintain audit trails and idempotency.
 
-**Chất lượng vận hành**
+**Operational Quality**
 
-- [ ] Có contract tests giữa UI–BFF và BFF–domain.
-- [ ] Có thử nghiệm hiệu năng trên thiết bị/mạng mục tiêu.
-- [ ] Có metric route, downstream dependency, latency, degraded mode.
-- [ ] Có trace/correlation và runbook cho timeout/fallback.
-- [ ] BFF có team owner, on-call, deploy/rollback procedure.
-- [ ] Có chiến lược mobile compatibility và decommission API cũ.
+- [ ] Contract tests cover UI–BFF and BFF–domain boundaries.
+- [ ] Performance is tested on target devices and networks.
+- [ ] Metrics track routes, downstream dependencies, latency, and degraded modes.
+- [ ] Traces/correlation IDs and runbooks exist for timeouts/fallbacks.
+- [ ] The BFF has an owning team, on-call rotation, and deploy/rollback procedures.
+- [ ] Mobile compatibility and legacy API decommissioning strategies are defined.
 
-## 29. Ghi nhớ
+## 29. Takeaways
 
-**Backend for Frontend** đặt một lớp backend gần nhu cầu của **một nhóm trải nghiệm frontend**, giúp frontend nhận dữ liệu đúng hình dạng, giảm số round trip, che topology nội bộ và tiến hóa contract theo nhịp phù hợp. BFF thường hiệu quả khi web, mobile, admin hoặc các nhóm sản phẩm khác biệt đáng kể về hành trình, quyền, dữ liệu, SLO và ownership.
+**Backend for Frontend** places a backend layer close to the needs of **one frontend experience group**, giving frontends tailored data shapes, fewer round trips, hidden internal topology, and independent contract evolution. BFFs work best when web, mobile, admin, or product lines differ meaningfully in journeys, permissions, data, SLOs, and ownership.
 
-BFF **không** thay API Gateway, domain service hay workflow engine. Nó có thể tổng hợp và điều chỉnh dữ liệu, nhưng không sở hữu nguồn sự thật về giá, đơn hàng, tồn kho hoặc thanh toán. Khi thiết kế, phải bảo vệ hợp đồng, phân quyền, ngân sách độ trễ, cache, lỗi một phần và khả năng quan sát.
+A BFF does **not** replace an API Gateway, domain services, or workflow engines. It aggregates and shapes data, yet never owns the source of truth for prices, orders, inventory, or payments. Good design protects contracts, authorization, latency budgets, caching, partial failures, and observability.
 
-Thước đo thành công không phải “đã có ba BFF” mà là **trải nghiệm tốt hơn, thay đổi nhanh hơn, ít coupling hơn và chi phí vận hành hợp lý hơn**, trong khi tính đúng đắn của nghiệp vụ vẫn được bảo toàn.
+Success is not measured by "having three BFFs," but by **better user experiences, faster change delivery, lower coupling, and sustainable operational costs**, while keeping business correctness intact.

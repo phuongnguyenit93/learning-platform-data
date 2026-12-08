@@ -1,20 +1,20 @@
-# Kích thước cây con, độ sâu và khoảng cách từ gốc
+# Subtree Size, Depth, and Distance from Root
 
-Trong **thuật toán trên cây**, ba đại lượng xuất hiện liên tục là **kích thước cây con** (*subtree size*), **độ sâu** (*depth*) và **khoảng cách từ gốc** (*distance from root*). Chúng thường được tính trong cùng một lượt duyệt DFS/BFS và dùng làm nền tảng cho truy vấn tổ tiên, duyệt cây con, tính tổng trên cây, quy hoạch động trên cây, tìm tổ tiên chung gần nhất (*LCA*), gom truy vấn hoặc đổi gốc (*rerooting*).
+In **tree algorithms**, three quantities appear constantly: **subtree size**, **depth**, and **distance from root**. They are often computed in a single DFS/BFS traversal and serve as the foundation for ancestor queries, subtree traversals, tree sums, tree dynamic programming, lowest common ancestor (*LCA*), query aggregation, or *rerooting*.
 
-Thoạt nhìn ba đại lượng có vẻ đều mô tả “một đỉnh ở đâu trên cây”, nhưng bản chất khác nhau:
+At first glance, all three quantities seem to describe “where a vertex is in the tree,” yet their meanings are distinct:
 
-- **Độ sâu:** Có **bao nhiêu cạnh** trên đường duy nhất từ gốc tới đỉnh?
-- **Khoảng cách từ gốc:** **Tổng trọng số** của các cạnh trên đường duy nhất từ gốc tới đỉnh là bao nhiêu?
-- **Kích thước cây con:** Sau khi chọn gốc và hướng cha–con, có **bao nhiêu đỉnh** nằm trong cây con gốc tại một đỉnh, **tính cả chính đỉnh đó**?
+- **Depth:** How many **edges** are on the unique path from the root to the vertex?
+- **Distance from root:** What is the **total weight** of the edges on the unique path from the root to the vertex?
+- **Subtree size:** After choosing a root and parent–child orientation, how many **vertices** lie in the subtree rooted at a vertex, **including that vertex itself**?
 
-Bài học giải thích định nghĩa, điều kiện input là cây, cách xây quan hệ cha–con từ cạnh vô hướng, hai chiều tính toán **từ gốc xuống lá** và **từ lá lên gốc**, một ví dụ có cạnh trọng số bằng 0 và âm, kỹ thuật dùng thứ tự DFS để lấy đoạn liên tiếp của cây con, chứng minh tính đúng và độ phức tạp, thay gốc, kiểm soát tràn số, mã **Java 17+** đầy đủ và bài tập có đáp án.
+This lesson explains the definitions, the tree input precondition, how to build parent–child relationships from undirected edges, the two computation directions (**top-down from root to leaves** and **bottom-up from leaves to root**), an example with zero and negative edge weights, using DFS order to obtain contiguous subtree segments, proofs of correctness and complexity, rerooting, overflow control, a complete **Java 17+** program, and exercises with answers.
 
-## 1. Cây vô hướng và cây có gốc
+## 1. Undirected Trees and Rooted Trees
 
-**Cây vô hướng** (*undirected tree*) là một đồ thị vô hướng **liên thông** và **không có chu trình**. Với n≥1 đỉnh, nó có chính xác **n−1 cạnh**; ngược lại, nếu một đồ thị vô hướng liên thông có n−1 cạnh thì đó là cây. Mọi cặp đỉnh trong cây có **đúng một đường đi đơn** nối hai đỉnh ấy.
+An **undirected tree** is an undirected graph that is **connected** and **acyclic**. With n≥1 vertices, it has exactly **n−1 edges**; conversely, if a connected undirected graph has n−1 edges, it is a tree. Every pair of vertices in a tree has **exactly one simple path** connecting them.
 
-Ví dụ cây bảy đỉnh:
+Seven-vertex tree example:
 
 ```text
                 0
@@ -26,13 +26,13 @@ Ví dụ cây bảy đỉnh:
                        6
 ```
 
-Các cạnh vô hướng:
+Undirected edges:
 
 ```text
 {0,1}, {0,2}, {1,3}, {1,4}, {2,5}, {5,6}
 ```
 
-Chọn đỉnh **0 làm gốc**. Khi đó các cạnh được nhìn theo hướng từ gốc ra ngoài:
+Choose vertex **0 as the root**. The edges are then viewed as directed outward from the root:
 
 ```text
 0 -> 1, 0 -> 2
@@ -41,57 +41,57 @@ Chọn đỉnh **0 làm gốc**. Khi đó các cạnh được nhìn theo hướ
 5 -> 6
 ```
 
-**Quan trọng:** Việc chọn gốc **không đổi cạnh gốc của đồ thị**; nó chỉ xác định ai là cha, ai là con. Nếu đổi gốc sang 1, ta phải xây lại quan hệ cha–con, depth, root distance và subtree size. Một đỉnh ở cùng cây có thể có cây con rất khác nhau dưới hai gốc.
+**Important:** Choosing a root **does not change the underlying edges of the graph**; it only determines who is the parent and who is the child. If you change the root to 1, you must rebuild parent–child relationships, depth, root distance, and subtree size. A vertex in the same tree can have a very different subtree under two different roots.
 
-### 1.1. Ba quy ước phải ghi rõ
+### 1.1. Three Conventions to State Clearly
 
-Bài này dùng các quy ước:
+This lesson uses the following conventions:
 
-1. `depth[root]=0`: gốc có độ sâu **0 cạnh**, không phải 1.
-2. `distance[root]=0`: chưa đi qua cạnh nào nên tổng trọng số bằng 0.
-3. `size[v]` gồm **cả v**, nên mọi lá đều có `size[leaf]=1`, gốc của cây có n đỉnh luôn có `size[root]=n`.
+1. `depth[root]=0`: the root has depth **0 edges**, not 1.
+2. `distance[root]=0`: no edges have been traversed, so the total weight is 0.
+3. `size[v]` includes **v itself**, so every leaf has `size[leaf]=1`, and the root of an n-vertex tree always has `size[root]=n`.
 
-Nếu một đề dùng “độ sâu theo số đỉnh” hoặc “kích thước cây con không kể đỉnh gốc”, phải điều chỉnh đúng quy ước, không âm thầm áp dụng công thức khác.
+If a problem uses “depth in number of vertices” or “subtree size excluding the root vertex,” you must adjust the formulas accordingly rather than silently applying a different convention.
 
-### 1.2. Cây có thể không có trọng số
+### 1.2. Unweighted Trees
 
-Với cây **không trọng số**, có thể coi mỗi cạnh có trọng số **1**. Khi đó:
+For an **unweighted** tree, each edge can be treated as having weight **1**. Then:
 
 ```text
 distance[v] = depth[v]
 ```
 
-Nhưng nếu có trọng số bất kỳ, **hai mảng không còn giống nhau**. Độ sâu luôn đếm số cạnh; khoảng cách từ gốc là tổng trọng số.
+However, with arbitrary weights, **the two arrays are no longer identical**. Depth always counts edges; distance from root is the sum of weights.
 
-### 1.3. Đầu vào là cạnh vô hướng, không phải cung cha–con
+### 1.3. Input Is Undirected Edges, Not Parent–Child Arcs
 
-Nếu input cung cấp cặp cạnh `(u,v)` của cây vô hướng, ta chưa được kết luận “u là cha của v” chỉ vì u xuất hiện trước. Khi xây danh sách kề, phải thêm **cả hai chiều**:
+If the input provides edge pairs `(u,v)` of an undirected tree, you cannot conclude “u is the parent of v” merely because u appears first. When building the adjacency list, you must add **both directions**:
 
 ```text
 adj[u].add(v)
 adj[v].add(u)
 ```
 
-Sau đó mới chọn gốc r và duyệt để gán `parent[v]`. Hai chiều trong adjacency phục vụ di chuyển trên cây vô hướng; quan hệ cha–con được xác định qua **quá trình duyệt và gốc đã chọn**, không phải thứ tự input.
+Only then do you choose root r and traverse to assign `parent[v]`. Storing both directions in the adjacency list allows moving across the undirected tree; parent–child relationships are determined by the **traversal and the chosen root**, not by the input order.
 
-## 2. Định nghĩa ba đại lượng
+## 2. Definitions of the Three Quantities
 
-Cho cây vô hướng T có n đỉnh, chọn gốc r. Với mỗi đỉnh v, ký hiệu `parent[v]` là đỉnh ngay trước v trên đường đơn từ r tới v. Gốc không có cha, trong mã lưu `parent[r]=-1`.
+Given an undirected tree T with n vertices, choose root r. For each vertex v, denote by `parent[v]` the vertex immediately before v on the simple path from r to v. The root has no parent, stored in code as `parent[r]=-1`.
 
-### 2.1. Độ sâu depth[v]
+### 2.1. Depth `depth[v]`
 
-**Độ sâu** là số cạnh trên đường đơn từ r tới v:
+**Depth** is the number of edges on the simple path from r to v:
 
 ```text
 depth[r] = 0
 
-Với mỗi con v của u:
+For each child v of u:
     depth[v] = depth[u] + 1
 ```
 
-Độ sâu không phụ thuộc trọng số cạnh. Nếu từ gốc đến v cần đi qua ba cạnh thì `depth[v]=3`, dù trọng số của ba cạnh là [100,0,−5].
+Depth does not depend on edge weights. If reaching v from the root requires traversing three edges, then `depth[v]=3`, even if the three edge weights are [100,0,−5].
 
-Ví dụ cây bảy đỉnh ở phần 1, gốc 0:
+Example with the seven-vertex tree from Section 1, root 0:
 
 ```text
 depth[0]=0
@@ -100,63 +100,63 @@ depth[3]=2, depth[4]=2, depth[5]=2
 depth[6]=3
 ```
 
-### 2.2. Khoảng cách từ gốc dist[v]
+### 2.2. Distance from Root `dist[v]`
 
-Mỗi cạnh {u,v} có trọng số `w(u,v)`. **Khoảng cách theo đường duy nhất từ gốc** là tổng trọng số của tất cả cạnh trên đường đơn từ r tới v:
+Each edge `{u,v}` has weight `w(u,v)`. The **unique-path distance from the root** is the sum of weights of all edges on the simple path from r to v:
 
 ```text
 dist[r] = 0
 
-Với mỗi con v của u:
+For each child v of u:
     dist[v] = dist[u] + w(u,v)
 ```
 
-Nếu mỗi cạnh có trọng số 1, công thức trở thành `dist[v]=depth[v]`.
+If every edge has weight 1, the formula reduces to `dist[v]=depth[v]`.
 
-Trong code Java, dùng **long** cho tổng và `Math.addExact` cho phép cộng để phát hiện vượt miền 64 bit, thay vì để phép cộng âm thầm tràn. Nếu tổng có thể thực sự vượt long mà vẫn cần đáp án chính xác, dùng BigInteger hoặc hợp đồng dữ liệu khác.
+In Java code, use **`long`** for sums and `Math.addExact` for addition to detect 64-bit overflow instead of letting addition silently wrap. If sums can genuinely exceed `long` and exact answers are required, use `BigInteger` or a different data contract.
 
-### 2.3. Kích thước cây con size[v]
+### 2.3. Subtree Size `size[v]`
 
-**Cây con gốc tại v** (*rooted subtree of v*) gồm v và tất cả các **hậu duệ** (*descendants*) của v trong cây có gốc. Kích thước là số đỉnh của tập ấy:
+The **rooted subtree of v** consists of v and all **descendants** of v in the rooted tree. Its size is the number of vertices in that set:
 
 ```text
 size[v] = 1 + SUM(size[child])
-                trên tất cả con trực tiếp của v
+                over all direct children of v
 ```
 
-Cơ sở:
+Base case:
 
 ```text
-Nếu v là lá:
+If v is a leaf:
     size[v] = 1
 ```
 
-Dấu **1** là đếm chính v. Vì các cây con của những con khác nhau không giao nhau nên có thể cộng kích thước mà không đếm trùng.
+The **1** counts v itself. Because the subtrees of distinct children are disjoint, their sizes can be summed without double-counting.
 
-Ví dụ gốc 0:
+Example with root 0:
 
 ```text
-Cây con(1) = {1,3,4}       => size[1]=3
-Cây con(2) = {2,5,6}       => size[2]=3
-Cây con(5) = {5,6}         => size[5]=2
-Cây con(6) = {6}           => size[6]=1
-Cây con(0) = {0,1,2,3,4,5,6} => size[0]=7
+Subtree(1) = {1,3,4}         => size[1]=3
+Subtree(2) = {2,5,6}         => size[2]=3
+Subtree(5) = {5,6}           => size[5]=2
+Subtree(6) = {6}             => size[6]=1
+Subtree(0) = {0,1,2,3,4,5,6} => size[0]=7
 ```
 
-### 2.4. Bảng so sánh
+### 2.4. Comparison Table
 
-| Đại lượng | Nghĩa | Gốc | Lá | Chiều tính |
+| Quantity | Meaning | Root | Leaf | Computation Direction |
 | --- | --- | --- | --- | --- |
-| `parent[v]` | Cha của v trên đường từ gốc | −1 | Cha duy nhất | Gốc → con |
-| `depth[v]` | Số cạnh từ gốc tới v | 0 | Tùy vị trí | Gốc → con |
-| `dist[v]` | Tổng trọng số từ gốc tới v | 0 | Tùy trọng số | Gốc → con |
-| `size[v]` | Số đỉnh trong cây con của v, kể cả v | n | 1 | Lá → cha |
+| `parent[v]` | Parent of v on path from root | −1 | Unique parent | Root → child |
+| `depth[v]` | Number of edges from root to v | 0 | Depends on position | Root → child |
+| `dist[v]` | Sum of weights from root to v | 0 | Depends on weights | Root → child |
+| `size[v]` | Number of vertices in v's subtree, including v | n | 1 | Leaf → parent |
 
-Từ bảng, có thể ghi nhớ: **depth và dist lan truyền xuống**, còn **size cộng dồn lên**.
+From the table, a helpful mnemonic is: **depth and dist propagate downward**, whereas **size accumulates upward**.
 
-## 3. Ví dụ có trọng số: depth khác distance
+## 3. Weighted Example: Depth Differs from Distance
 
-Dùng cây bảy đỉnh sau, với trọng số cạnh:
+Use the following seven-vertex tree with edge weights:
 
 ```text
                  0
@@ -167,7 +167,7 @@ Dùng cây bảy đỉnh sau, với trọng số cạnh:
                         \7
                          6
 
-Cạnh:
+Edges:
 0--1:  3
 0--2:  5
 1--3:  4
@@ -176,9 +176,9 @@ Cạnh:
 5--6:  7
 ```
 
-Gốc r=0:
+Root r=0:
 
-| Đỉnh v | parent[v] | depth[v] | dist[v] | size[v] |
+| Vertex v | parent[v] | depth[v] | dist[v] | size[v] |
 | ---: | ---: | ---: | ---: | ---: |
 | 0 | −1 | 0 | 0 | 7 |
 | 1 | 0 | 1 | 3 | 3 |
@@ -188,99 +188,99 @@ Gốc r=0:
 | 5 | 2 | 2 | 5 | 2 |
 | 6 | 5 | 3 | 12 | 1 |
 
-Các điểm cần kiểm tra:
+Points to verify:
 
-- `depth[4]=2` vì đường 0→1→4 có **hai cạnh**; `dist[4]=3+(−2)=1`.
-- `depth[5]=2` còn `dist[5]=5+0=5`.
-- `depth[6]=3` còn `dist[6]=5+0+7=12`.
+- `depth[4]=2` because the path 0→1→4 has **two edges**; `dist[4]=3+(−2)=1`.
+- `depth[5]=2` while `dist[5]=5+0=5`.
+- `depth[6]=3` while `dist[6]=5+0+7=12`.
 - `size[1]=1+size[3]+size[4]=1+1+1=3`.
 - `size[2]=1+size[5]=1+2=3`.
 - `size[5]=1+size[6]=2`.
 - `size[0]=1+size[1]+size[2]=1+3+3=7`.
 
-### Trọng số âm có được phép trong một “cây” không?
+### Are Negative Weights Allowed in a “Tree”?
 
-Có, nếu đề yêu cầu **tổng trọng số trên đường đi đơn duy nhất**. Cây vẫn có một đường đơn duy nhất giữa hai đỉnh, nên tổng là xác định dù một vài trọng số âm.
+Yes, if the problem asks for the **sum of weights on the unique simple path**. A tree still has a unique simple path between any two vertices, so the sum is well-defined even if some weights are negative.
 
-Tuy nhiên, trong lý thuyết metric, từ “khoảng cách” thường hàm ý không âm. Nếu một cạnh có trọng số −2, `dist[4]=1` là **tổng trọng số từ gốc**, chứ không nhất thiết là khoảng cách theo nghĩa metric. Hơn nữa, nếu cho phép **walk** đi qua một cạnh vô hướng trọng số âm qua lại nhiều lần, tổng chi phí có thể giảm vô hạn. Vì vậy **không đồng nhất** tổng đường đơn duy nhất với bài đường đi ngắn nhất cho phép lặp cạnh trong đồ thị vô hướng có trọng số âm.
+However, in metric theory, the word “distance” usually implies nonnegativity. If an edge has weight −2, `dist[4]=1` is the **total weight from the root**, not necessarily a distance in the metric sense. Furthermore, if **walks** are allowed to traverse a negative-weight undirected edge back and forth repeatedly, the total cost can decrease without bound. Therefore **do not equate** the unique-simple-path sum with the shortest-walk problem allowing repeated edges in an undirected graph with negative weights.
 
-Nếu đề bài của bạn yêu cầu khoảng cách vật lý, thời gian di chuyển hoặc khoảng cách không âm, hãy xác thực `weight≥0` và sử dụng đúng ý nghĩa ứng dụng. Mã mẫu dưới đây **cho phép âm** để làm rõ sự khác nhau giữa depth và tổng trọng số.
+If your problem requires physical distance, travel time, or nonnegative distance, validate `weight≥0` and follow the appropriate domain semantics. The sample code below **allows negative weights** to make the distinction between depth and total weight clear.
 
-## 4. Xây cây có gốc từ danh sách cạnh
+## 4. Building a Rooted Tree from an Edge List
 
-Một cây thường được cho bởi n−1 cạnh vô hướng, không có sẵn con/cha. Duyệt bắt đầu từ r để định hướng các cạnh:
+A tree is usually given by n−1 undirected edges, without pre-existing parent/child directions. Traverse starting from r to orient the edges:
 
 ```text
 parent[r] = -1
 depth[r] = 0
 dist[r] = 0
 
-Khi đi từ u sang hàng xóm v chưa thăm:
+When moving from u to an unvisited neighbor v:
     parent[v] = u
     depth[v] = depth[u] + 1
     dist[v] = dist[u] + weight(u,v)
 ```
 
-**Phải tránh quay ngược về cha.** Danh sách kề vô hướng của u chứa cả cạnh về parent[u]. Nếu dùng DFS đệ quy mà không bỏ cha hoặc đánh dấu đã thăm, hàm sẽ đi u→parent→u mãi.
+**You must avoid going back to the parent.** The undirected adjacency list of u contains the edge back to `parent[u]`. If you use recursive DFS without skipping the parent or tracking visited vertices, the function will loop u→parent→u indefinitely.
 
-Bên cạnh kiểm tra đỉnh cha, nên có mảng `seen[]` để phát hiện input **không phải cây**. Nếu gặp một hàng xóm đã được thăm mà không phải cha, đồ thị chứa chu trình hoặc cạnh song song. Với cây đơn, điều này không được xảy ra.
+In addition to checking the parent vertex, maintain a `seen[]` array to detect inputs that are **not a tree**. If you encounter an already visited neighbor that is not the parent, the graph contains a cycle or parallel edge. For a simple tree, this must never happen.
 
-### 4.1. Chỉ kiểm tra n−1 cạnh có đủ không?
+### 4.1. Is Checking Only `n−1` Edges Enough?
 
-**Không.** Một đồ thị có n đỉnh và n−1 cạnh nhưng **không liên thông** vẫn có thể có một chu trình ở một thành phần khác.
+**No.** A graph with n vertices and n−1 edges that is **disconnected** can still contain a cycle in another component.
 
-Ví dụ n=4, có ba cạnh:
+For example, n=4 with three edges:
 
 ```text
 0--1, 1--2, 2--0
-đỉnh 3 cô lập
+vertex 3 isolated
 ```
 
-Tổng cạnh bằng n−1=3, nhưng đồ thị chứa tam giác và không liên thông. Vì vậy cần kiểm tra **liên thông và không chu trình**, hoặc kết hợp điều kiện số cạnh với một trong hai tính chất đủ để suy ra tính chất còn lại:
+The edge count equals n−1=3, yet the graph contains a triangle and is disconnected. Therefore you must check **connectivity and acyclicity**, or combine the edge-count condition with either property that implies the other:
 
-- n−1 cạnh + liên thông ⇒ cây.
-- n−1 cạnh + không chu trình ⇒ cây.
+- n−1 edges + connected ⇒ tree.
+- n−1 edges + acyclic ⇒ tree.
 
-Code dùng **đúng n−1 cạnh** làm điều kiện nhanh, và trong duyệt còn phát hiện chu trình; kiểm tra xử lý đủ n đỉnh. Không giả định mọi input có đủ n−1 cạnh đều là cây.
+The code checks for **exactly n−1 edges** as a fast guard, detects cycles during traversal, and verifies that all n vertices are reached. Never assume every input with n−1 edges is a tree.
 
-### 4.2. Cạnh trùng và self-loop
+### 4.2. Duplicate Edges and Self-Loops
 
-- **Self-loop** `u--u` không thuộc cây vô hướng đơn và bị từ chối.
-- **Cạnh trùng** giữa cùng hai đỉnh cũng không phải dữ liệu của cây đơn. Với n−1 cạnh, cạnh song song thường gây chu trình đa cạnh và/hoặc để đỉnh khác không liên thông.
-- Không tự **gộp** cạnh trùng rồi tiếp tục tính mà không nói rõ, vì điều này thay đổi input. Chương trình mẫu từ chối thông qua kiểm tra chu trình hoặc số cạnh.
-- Chỉ số đỉnh ngoài [0,n−1] là lỗi dữ liệu; không được truy cập mảng rồi hy vọng Java xử lý hộ.
+- A **self-loop** `u--u` does not belong to a simple undirected tree and is rejected.
+- **Duplicate edges** between the same two vertices are also invalid for a simple tree. With n−1 edges, parallel edges generally create a 2-edge cycle and/or leave another vertex disconnected.
+- Do not silently **merge** duplicate edges and continue computing without stating so, because that alters the input. The sample program rejects them via cycle detection or edge-count checks.
+- Vertex indices outside `[0,n−1]` are invalid data; do not index arrays hoping Java will handle it for you.
 
-## 5. Cách tính bằng hai lượt duyệt theo thứ tự
+## 5. Two-Pass Order-Based Computation
 
-Thực tế có thể tính cả ba mảng bằng **một lượt DFS xuống** để tạo thứ tự cha–con và **một lượt ngược** để cộng kích thước.
+In practice, all three arrays can be computed with **one downward DFS pass** to produce a parent-before-child order and **one reverse pass** to accumulate sizes.
 
-**Lượt 1 — từ gốc ra ngoài:**
+**Pass 1 — outward from the root:**
 
-- Duyệt mỗi đỉnh đúng một lần.
-- Ghi `parent[v]`, `depth[v]` và `dist[v]` khi lần đầu tìm thấy v.
-- Ghi đỉnh vào một mảng `order` theo thứ tự duyệt sao cho **cha luôn xuất hiện trước con**.
+- Visit each vertex exactly once.
+- Record `parent[v]`, `depth[v]`, and `dist[v]` when v is first discovered.
+- Record vertices into an `order` array in traversal order so that **every parent always appears before its children**.
 
-**Lượt 2 — từ sau lên trước:**
+**Pass 2 — back to front:**
 
-- Khởi tạo `size[v]=1` cho mọi v.
-- Duyệt `order` **từ cuối về đầu**, bỏ qua gốc.
-- Với mỗi u, cộng `size[u]` vào `size[parent[u]]`.
+- Initialize `size[v]=1` for all v.
+- Iterate `order` **from end to start**, skipping the root.
+- For each u, add `size[u]` to `size[parent[u]]`.
 
-Giả mã:
+Pseudocode:
 
 ```text
 BUILD_ROOTED_TREE(root):
-    DFS/BFS từ root
+    DFS/BFS from root
     parent[root] = -1
     depth[root] = 0
     dist[root] = 0
 
-    Mỗi khi phát hiện con v của u:
+    Whenever child v of u is discovered:
         parent[v] = u
         depth[v] = depth[u] + 1
         dist[v] = dist[u] + w(u,v)
 
-    order = các đỉnh đã duyệt, cha trước con
+    order = visited vertices, parent before child
 
     for v = 0..n-1:
         size[v] = 1
@@ -292,118 +292,118 @@ BUILD_ROOTED_TREE(root):
     return parent, depth, dist, size
 ```
 
-**Vì sao không cần đệ quy tính size?** Nếu thứ tự đã đảm bảo cha trước con, duyệt ngược đảm bảo **mọi con và hậu duệ được xử lý trước cha**. Cộng một lần cho mỗi cạnh cha–con là đủ.
+**Why is recursion unnecessary for computing `size`?** Because the ordering already guarantees parents precede children, traversing in reverse guarantees **every child and descendant is processed before its parent**. Adding once per parent–child edge suffices.
 
-### 5.1. Có thể dùng BFS thay DFS không?
+### 5.1. Can BFS Replace DFS?
 
-**Có** để tính parent, depth, dist và size. Một BFS bắt đầu ở gốc cũng có tính chất cha được đưa vào `order` trước con, nên lượt đi ngược vẫn cộng kích thước đúng.
+**Yes** for computing `parent`, `depth`, `dist`, and `size`. A BFS starting at the root also satisfies the property that parents enter `order` before children, so the reverse pass still accumulates sizes accurately.
 
-Tuy nhiên, **không được dùng trực tiếp thứ tự BFS để khẳng định các đỉnh của một cây con nằm liên tiếp**. Ví dụ cây có hai nhánh lớn, BFS sẽ xen các đỉnh cùng tầng từ nhiều nhánh. Tính chất đoạn liên tiếp của cây con trong phần sau cần **DFS preorder thực sự**.
+However, **you must not directly use BFS order to claim that a subtree's vertices are contiguous**. For instance, in a tree with two large branches, BFS interleaves vertices at the same level from different branches. The contiguous-subtree property in the next section requires genuine **DFS preorder**.
 
-### 5.2. Tại sao nên dùng DFS lặp cho cây rất sâu?
+### 5.2. Why Use Iterative DFS for Very Deep Trees?
 
-Một cây dây (chain) có n đỉnh, ví dụ 0–1–2–...–(n−1), có độ sâu n−1 khi gốc 0. Đệ quy Java có thể vượt giới hạn ngăn xếp và ném `StackOverflowError` trên input lớn.
+A path (chain) tree with n vertices, such as 0–1–2–...–(n−1), has depth n−1 when rooted at 0. Recursive Java DFS can exceed the stack limit and throw `StackOverflowError` on large inputs.
 
-DFS lặp dùng `ArrayDeque<Integer>` làm stack; phần dữ liệu duyệt nằm trên heap, thường dễ kiểm soát hơn, và không phụ thuộc sâu n vào **Java call stack**. Code dùng DFS lặp để chạy trên cây dây dài một cách đáng tin cậy hơn.
+Iterative DFS uses `ArrayDeque<Integer>` as a stack; the traversal state lives on the heap, which is typically easier to manage and avoids tying depth n to the **Java call stack**. The code uses iterative DFS to handle long path trees more reliably.
 
-## 6. Thứ tự DFS preorder và đoạn liên tiếp của cây con
+## 6. DFS Preorder and Contiguous Subtree Intervals
 
-Một lợi ích quan trọng khi dùng DFS là mỗi **cây con có gốc** chiếm **một đoạn liên tiếp** trong thứ tự **DFS preorder**.
+A major benefit of using DFS is that every **rooted subtree** occupies **a contiguous segment** in **DFS preorder**.
 
-Gọi:
+Let:
 
-- `preorder[]`: các đỉnh theo thứ tự được đưa vào kết quả khi bắt đầu xử lý trong DFS.
-- `pos[v]`: vị trí chỉ số 0-based của v trong preorder.
-- `size[v]`: số đỉnh trong cây con của v.
+- `preorder[]`: vertices in the order they are recorded when DFS begins processing them.
+- `pos[v]`: the 0-based index of v in `preorder`.
+- `size[v]`: the number of vertices in the subtree of v.
 
-Khi DFS duyệt trọn vẹn từng nhánh con trước khi chuyển sang anh em tiếp theo, các đỉnh thuộc cây con v là:
+Because DFS completely explores each child branch before moving to the next sibling, the vertices in v's subtree are:
 
 ```text
 preorder[pos[v] .. pos[v] + size[v] - 1]
 ```
 
-Đây là **đoạn nửa mở** nếu biểu diễn theo chỉ số:
+Expressed as index bounds, this is a **half-open interval**:
 
 ```text
 [pos[v], pos[v] + size[v])
 ```
 
-Ví dụ gốc 0, nếu sắp hàng xóm theo chỉ số tăng và duyệt DFS theo thứ tự đó:
+For example, with root 0, if neighbors are sorted by increasing index and DFS visits them in that order:
 
 ```text
 preorder = [0,1,3,4,2,5,6]
 pos     = [0,1,4,2,3,5,6]
-            theo thứ tự đỉnh v=0..6
+            in vertex order v=0..6
 ```
 
-Ta có:
+We have:
 
 ```text
-Cây con(1):
+Subtree(1):
 pos[1]=1, size[1]=3
 preorder[1..3] = [1,3,4]
 
-Cây con(2):
+Subtree(2):
 pos[2]=4, size[2]=3
 preorder[4..6] = [2,5,6]
 
-Cây con(5):
+Subtree(5):
 pos[5]=5, size[5]=2
 preorder[5..6] = [5,6]
 ```
 
-### 6.1. Vì sao cây con chiếm một đoạn?
+### 6.1. Why Does a Subtree Form a Contiguous Segment?
 
-Trong DFS, khi bắt đầu xử lý v, thuật toán **đi sâu hết các nhánh của v trước khi quay về cha của v** để xử lý anh em của v. Vì thế không có đỉnh nằm ngoài cây con v chen giữa các đỉnh thuộc cây con v trong preorder.
+In DFS, once the algorithm begins processing v, it **exhausts all branches of v before returning to v's parent** to visit v's siblings. Therefore no vertex outside v's subtree can appear between vertices of v's subtree in preorder.
 
-Cây con có đúng `size[v]` đỉnh. Phần tử đầu của đoạn là v ở `pos[v]`; vậy toàn bộ cây con nằm đúng trong đoạn dài `size[v]`.
+The subtree has exactly `size[v]` vertices. The first element of the segment is v at `pos[v]`; thus the entire subtree lies in the segment of length `size[v]`.
 
-**Đây là một bất biến phụ thuộc thứ tự duyệt**, không phải đặc điểm của bất kỳ hoán vị đỉnh nào. Đổi sang BFS hoặc sắp các đỉnh tùy ý sẽ phá tính liên tiếp.
+**This is a traversal-order-dependent invariant**, not a property of an arbitrary vertex permutation. Switching to BFS or sorting vertices arbitrarily breaks contiguity.
 
-### 6.2. Truy vấn tổ tiên O(1) sau tiền xử lý
+### 6.2. O(1) Ancestor Queries After Preprocessing
 
-Đỉnh u là **tổ tiên của v, kể cả trường hợp u=v**, khi và chỉ khi:
+Vertex u is an **ancestor of v, including the case u=v**, if and only if:
 
 ```text
 pos[u] <= pos[v] < pos[u] + size[u]
 ```
 
-Đây là phép kiểm tra O(1) sau khi đã có `preorder,pos,size`.
+This is an O(1) check once `preorder,pos,size` have been computed.
 
-Ví dụ gốc 0:
+Example with root 0:
 
 ```text
-ancestor(1,4) = true  vì pos[4]=3 thuộc [1,4)
-ancestor(1,6) = false vì pos[6]=6 không thuộc [1,4)
+ancestor(1,4) = true  because pos[4]=3 is in [1,4)
+ancestor(1,6) = false because pos[6]=6 is not in [1,4)
 ```
 
-**Lưu ý:** Công thức này chỉ đúng khi `pos` được sinh từ **DFS preorder chuẩn**. Nếu `order` là BFS, việc dùng `pos+size` để kiểm tra tổ tiên có thể sai.
+**Note:** This formula is only valid when `pos` is produced by **standard DFS preorder**. If `order` comes from BFS, using `pos+size` for ancestor checks can be wrong.
 
-### 6.3. Liên hệ Euler tour và Fenwick/segment tree
+### 6.3. Connection to Euler Tour and Fenwick/Segment Trees
 
-Nếu mỗi đỉnh v mang giá trị `value[v]`, ta tạo mảng:
+If each vertex v carries a value `value[v]`, construct the array:
 
 ```text
 flat[pos[v]] = value[v]
 ```
 
-Khi đó tổng giá trị trong cây con v chính là tổng đoạn:
+Then the sum of values in v's subtree is the range sum:
 
 ```text
 sum(flat[pos[v] .. pos[v]+size[v]-1])
 ```
 
-Vì thế có thể dùng **prefix sums** cho dữ liệu bất biến, **Fenwick tree (BIT)** hoặc **segment tree** nếu giá trị đỉnh thay đổi và cần nhiều truy vấn cây con.
+Consequently, you can use **prefix sums** for static data, or a **Fenwick tree (BIT)** or **segment tree** if vertex values change and many subtree queries are needed.
 
-Ví dụ nếu `value[v]=1` cho mọi đỉnh, tổng đoạn bằng đúng `size[v]`. Nếu giá trị khác nhau, cách flatten bằng preorder vẫn giúp biến truy vấn cây thành truy vấn đoạn trên mảng.
+For example, if `value[v]=1` for all vertices, the range sum equals `size[v]`. If values differ, preorder flattening still converts tree queries into array range queries.
 
-**Không nhầm với kỹ thuật Euler tour ghi cả lần vào và lần ra đỉnh.** Ở đây chỉ ghi **mỗi đỉnh một lần theo preorder**, nên `preorder.length=n` và khoảng cây con dùng `size[v]`.
+**Do not confuse this with an Euler tour that records both entry and exit events.** Here each vertex is recorded **once in preorder**, so `preorder.length=n` and the subtree interval uses `size[v]`.
 
-## 7. Ví dụ: đổi gốc làm thay đổi tất cả các mảng
+## 7. Example: Rerooting Changes All Arrays
 
-Vẫn cây trọng số ở phần 3 nhưng chọn gốc mới là **1**.
+Consider the same weighted tree from Section 3, now choosing **1** as the new root.
 
-Theo góc nhìn mới:
+From the new perspective:
 
 ```text
                 1
@@ -417,7 +417,7 @@ Theo góc nhìn mới:
                    6
 ```
 
-Mảng theo thứ tự đỉnh 0..6:
+Arrays in vertex order 0..6:
 
 ```text
 parent       = [1,-1,0,1,1,2,5]
@@ -427,67 +427,67 @@ subtreeSize  = [4,7,3,1,1,2,1]
 preorder     = [1,0,2,5,6,3,4]
 ```
 
-Để kiểm tra:
+Checks:
 
-- Từ gốc 1 đi tới 4 qua cạnh 1–4 trọng số −2, nên `dist[4]=−2`.
-- Từ 1 tới 6 đi qua 1–0–2–5–6, tổng `3+5+0+7=15`, số cạnh là 4.
-- Gốc mới 1 có `size[1]=7`, vì cây con của gốc luôn chứa toàn bộ cây.
-- Cây con của 0 dưới gốc 1 gồm {0,2,5,6}, kích thước 4, không còn chứa 1,3,4.
-- Cây con của 2 vẫn là {2,5,6}, kích thước 3.
+- From root 1 to 4 via edge 1–4 of weight −2, `dist[4]=−2`.
+- From 1 to 6 via 1–0–2–5–6, total weight `3+5+0+7=15`, edge count 4.
+- The new root 1 has `size[1]=7`, because the root's subtree always contains the entire tree.
+- The subtree of 0 under root 1 is `{0,2,5,6}`, size 4, no longer containing 1,3,4.
+- The subtree of 2 remains `{2,5,6}`, size 3.
 
-**Đổi gốc không đổi tổng trọng số trên đường đơn giữa một cặp đỉnh cố định.** Ví dụ đường 3→4 qua 3–1–4 có tổng `4+(−2)=2` dưới mọi gốc. Chỉ giá trị dist từ **gốc được chọn** tới các đỉnh thay đổi.
+**Rerooting does not change the total weight on the simple path between any fixed pair of vertices.** For instance, the path 3→4 via 3–1–4 has sum `4+(−2)=2` under every root. Only `dist` values measured from the **chosen root** to the vertices change.
 
-### 7.1. Thay gốc không được chỉ đổi parent[root]
+### 7.1. Rerooting Cannot Simply Change `parent[root]`
 
-Khi đổi root từ 0 sang 1, phải tính lại parent, depth, dist và size theo cấu trúc mới, hoặc dùng một công thức **reroot DP** đã được chứng minh. Chỉ sửa parent[1]=−1 mà giữ mảng size cũ sẽ gây các truy vấn cây con và tổ tiên sai.
+When changing the root from 0 to 1, you must recompute `parent`, `depth`, `dist`, and `size` for the new structure, or use a proven **reroot DP** formula. Only setting `parent[1]=−1` while keeping the old `size` array will break subtree and ancestor queries.
 
-### 7.2. Kích thước cây con ở hai phía của một cạnh
+### 7.2. Subtree Sizes on Both Sides of an Edge
 
-Với gốc r đang xét, cho cạnh cha–con (u,v), trong đó u là cha của v. Cắt cạnh này chia cây thành hai thành phần:
+For the current root r, consider a parent–child edge `(u,v)` where u is the parent of v. Cutting this edge splits the tree into two components:
 
-- Phía chứa v có đúng `size[v]` đỉnh.
-- Phía chứa u có đúng `n−size[v]` đỉnh.
+- The side containing v has exactly `size[v]` vertices.
+- The side containing u has exactly `n−size[v]` vertices.
 
-Đây là tính chất mạnh dùng khi đếm cặp, phân tích tác động xóa cạnh và tính lại tổng khoảng cách khi đổi gốc.
+This is a powerful property used when counting pairs, analyzing edge deletions, and updating total distances during rerooting.
 
-Ví dụ gốc 0, cạnh 0–1:
+Example with root 0, edge 0–1:
 
 ```text
 size[1] = 3
 n-size[1] = 7-3 = 4
 
-Xóa cạnh 0--1:
-Phía 1: {1,3,4}
-Phía 0: {0,2,5,6}
+Remove edge 0--1:
+Side 1: {1,3,4}
+Side 0: {0,2,5,6}
 ```
 
-Số cặp đỉnh không thứ tự bị tách bởi cạnh ấy là:
+The number of unordered vertex pairs separated by that edge is:
 
 ```text
 size[1] * (n-size[1]) = 3 * 4 = 12
 ```
 
-Trong Java, nếu n lớn, phép nhân hai `int` có thể vượt int dù mỗi size nằm trong int; ép sang long **trước khi nhân**:
+In Java, if n is large, multiplying two `int` values can overflow `int` even though each size fits in `int`; cast to `long` **before multiplying**:
 
 ```java
 long separatedPairs =
         (long) size[child] * (n - size[child]);
 ```
 
-## 8. Một mở rộng hữu ích: tổng khoảng cách tới tất cả đỉnh khi đổi gốc
+## 8. A Useful Extension: Total Distance to All Vertices Under Rerooting
 
-Đây là ứng dụng trực tiếp của `subtreeSize`.
+This is a direct application of `subtreeSize`.
 
-Giả sử cần tính:
+Suppose we need to compute:
 
 ```text
 S[r] = SUM(distance_simple_path(r, v))
-       trên mọi đỉnh v của cây
+       over all vertices v of the tree
 ```
 
-Khi đã biết S[r] tại một gốc r, nếu chuyển gốc từ cha u sang con v qua cạnh trọng số w, mọi đỉnh ở cây con v **gần v hơn u đúng w**; các đỉnh ngoài cây con v **xa v hơn u đúng w**.
+Once `S[u]` is known at parent u, moving the root from u to child v across an edge of weight w brings every vertex in v's subtree **closer to v than to u by w**, and pushes every vertex outside v's subtree **farther from v than from u by w**.
 
-Có `size[v]` đỉnh ở phía v và `n−size[v]` đỉnh ở phía u. Suy ra:
+There are `size[v]` vertices on v's side and `n−size[v]` vertices on u's side. Hence:
 
 ```text
 S[v] = S[u]
@@ -497,13 +497,13 @@ S[v] = S[u]
      = S[u] + (n - 2*size[v]) * w
 ```
 
-Đây là công thức **rerooting** nổi tiếng cho tổng khoảng cách trên cây có trọng số, với “khoảng cách” được hiểu là **tổng trọng số đường đơn**, kể cả khi trọng số âm.
+This is the classic **rerooting** formula for the sum of distances in a weighted tree, where “distance” means the **simple-path weight sum**, even when weights are negative.
 
-**Điều kiện số học:** Với n lớn và w lớn, tích `(n−2*size[v])*w` có thể vượt long. Dùng Math.multiplyExact/Math.addExact hoặc BigInteger khi cần. Không để tràn số làm hỏng kết quả.
+**Arithmetic condition:** For large n and large w, the product `(n−2*size[v])*w` can overflow `long`. Use `Math.multiplyExact`/`Math.addExact` or `BigInteger` when needed. Never let integer overflow corrupt the result.
 
-### Ví dụ không trọng số
+### Unweighted Example
 
-Với đường 0–1–2–3, mọi cạnh trọng số 1:
+For the path 0–1–2–3 with all edge weights 1:
 
 ```text
 S[0] = 0+1+2+3 = 6
@@ -512,110 +512,110 @@ size[1] = 3, n = 4
 S[1] = 6 + (4-2*3)*1 = 4
 ```
 
-Kiểm tra trực tiếp từ 1: `1+0+1+2=4`.
+Direct check from 1: `1+0+1+2=4`.
 
-**Đừng nhầm rerooting với việc đổi gốc mà không tính lại đại lượng.** Công thức được chứng minh cho **tổng khoảng cách tới mọi đỉnh**; không thể tự suy ra một công thức cùng dạng cho bài tối ưu khác nếu không kiểm tra cách mỗi giá trị thay đổi khi đi qua cạnh.
+**Do not confuse rerooting with changing the root without recomputing quantities.** The formula is proved for the **sum of distances to all vertices**; you cannot blindly infer a formula of the same form for another optimization problem without checking how each quantity changes across an edge.
 
-## 9. Chứng minh tính đúng
+## 9. Proof of Correctness
 
-### 9.1. Tính đúng của parent, depth và dist
+### 9.1. Correctness of `parent`, `depth`, and `dist`
 
-**Bất biến:** Khi phát hiện một đỉnh v lần đầu từ đỉnh u đã xử lý/đã phát hiện trên cây, ta đặt parent[v]=u và điền depth, dist bằng công thức cha→con.
+**Invariant:** When discovering a vertex v for the first time from an already discovered/processed vertex u in the tree, we set `parent[v]=u` and populate `depth` and `dist` via the parent→child formulas.
 
-Cơ sở: root có parent=−1, depth=0, dist=0 đúng theo định nghĩa.
+Base case: the root has `parent=−1`, `depth=0`, and `dist=0` by definition.
 
-Bước quy nạp: Do đồ thị là **cây**, có đúng một đường đơn từ r tới v. Nếu v được gặp lần đầu qua cạnh u–v, đường duy nhất ấy có đoạn từ r tới u, rồi cạnh u–v. Vì vậy:
+Inductive step: Because the graph is a **tree**, there is a unique simple path from r to v. If v is first encountered via edge `u--v`, that unique path consists of the path from r to u followed by edge `u--v`. Therefore:
 
 ```text
 depth[v] = depth[u] + 1
 dist[v]  = dist[u] + weight(u,v)
 ```
 
-Nếu giá trị ở u đã đúng, các giá trị mới ở v cũng đúng. Mỗi đỉnh được phát hiện đúng một lần nên không có đường ứng viên thay thế gây nhập nhằng.
+If the values at u are correct, the new values at v are also correct. Each vertex is discovered exactly once, so there are no alternative candidate paths causing ambiguity.
 
-### 9.2. Tính đúng của kích thước cây con
+### 9.2. Correctness of Subtree Sizes
 
-Với lá v, không có con, nên size[v]=1 chính xác.
+For a leaf v, there are no children, so `size[v]=1` is exact.
 
-Giả sử các cây con của mọi con trực tiếp c của u đã được tính đúng. Vì các cây con con không giao nhau và hợp cùng u tạo toàn bộ cây con u:
+Assume the subtree sizes of all direct children c of u have been computed correctly. Since the children's subtrees are disjoint and together with u form the entire subtree of u:
 
 ```text
 size[u] = 1 + SUM(size[c])
 ```
 
-Lượt duyệt ngược đảm bảo xử lý mỗi c **trước u**, nên khi cộng size[u] đã có đủ đóng góp từ các con. Quy nạp từ lá lên gốc cho thấy tất cả kích thước đúng.
+The reverse traversal guarantees each c is processed **before u**, so when accumulating `size[u]`, all children's contributions are already complete. Induction from leaves up to the root shows all sizes are correct.
 
-### 9.3. Tính đúng của khoảng DFS preorder
+### 9.3. Correctness of DFS Preorder Intervals
 
-DFS xử lý u trước và **xong toàn bộ các nhánh con của u** trước khi chuyển sang đỉnh ngoài cây con u. Do đó các đỉnh trong cây con u nằm liên tiếp. Vì có đúng size[u] đỉnh và u xuất hiện tại pos[u], đoạn là `[pos[u],pos[u]+size[u])`.
+DFS processes u first and **completes all child branches of u** before moving to any vertex outside u's subtree. Hence the vertices in u's subtree appear contiguously. Because there are exactly `size[u]` vertices and u appears at `pos[u]`, the interval is `[pos[u],pos[u]+size[u])`.
 
-Với u là tổ tiên của v, v thuộc chính đoạn ấy. Với u không phải tổ tiên của v, v nằm ở một nhánh khác và không thuộc đoạn ấy. Điều kiện so sánh vị trí vì vậy đúng.
+When u is an ancestor of v, v lies in that interval. When u is not an ancestor of v, v lies in another branch and falls outside that interval. The position-comparison condition is therefore correct.
 
-### 9.4. Phát hiện input không phải cây
+### 9.4. Detecting Non-Tree Inputs
 
-Code kiểm tra n−1 cạnh (với n≥1), không có self-loop và chỉ số hợp lệ, rồi DFS từ root. Nếu gặp một hàng xóm đã được phát hiện mà không phải parent, input có chu trình/cạnh song song; không thỏa cây đơn. Nếu không thăm đủ n đỉnh, đồ thị không liên thông; cũng không thỏa cây.
+The code checks for n−1 edges (for n≥1), no self-loops, and valid vertex indices, then runs DFS from the root. If it encounters an already discovered neighbor that is not `parent`, the input has a cycle or parallel edge, failing the simple-tree requirement. If fewer than n vertices are visited, the graph is disconnected, also failing the tree requirement.
 
-Khi các phép kiểm tra đều vượt qua, ta có n đỉnh, n−1 cạnh, đã tới đủ n đỉnh và không có chu trình, nên đầu vào là cây và các công thức trên được áp dụng chính xác.
+When all checks pass, we have n vertices, n−1 edges, all n vertices reached, and no cycles, so the input is a tree and all formulas above apply accurately.
 
-### 9.5. Thuật toán kết thúc
+### 9.5. Termination
 
-Mỗi đỉnh chỉ được đưa vào stack một lần vì `seen[v]` được đánh dấu ngay khi phát hiện. Stack có hữu hạn tối đa n đỉnh chờ xử lý, mỗi cạnh được xem trong danh sách kề hữu hạn. Lượt duyệt ngược là vòng lặp n−1 phần tử. Vì vậy thuật toán kết thúc.
+Each vertex is pushed onto the stack at most once because `seen[v]` is set immediately upon discovery. The stack holds at most n pending vertices, and each edge is inspected in finite adjacency lists. The reverse pass is a loop of n−1 steps. Hence the algorithm terminates.
 
-## 10. Độ phức tạp
+## 10. Complexity
 
-Gọi n là số đỉnh, m là số cạnh. Với cây n≥1, `m=n−1`.
+Let n be the number of vertices and m the number of edges. For a tree with n≥1, `m=n−1`.
 
-- Dựng danh sách kề hai chiều: O(n+m) thời gian, O(n+m) bộ nhớ.
-- DFS/BFS duyệt tất cả đỉnh và mỗi cạnh vô hướng hai lần: O(n+m).
-- Duyệt `order` từ sau lên để tính size: O(n).
-- Tính `pos[v]` trong lúc duyệt DFS: O(n).
-- Truy vấn `depth[v]`, `dist[v]`, `size[v]`, `parent[v]` và kiểm tra tổ tiên theo `pos,size`: **O(1)**.
-- Trả về **danh sách tất cả đỉnh trong cây con v** theo đoạn preorder mất O(size[v]) vì phải sao chép/đọc size[v] đỉnh.
+- Building the bidirectional adjacency list: O(n+m) time, O(n+m) space.
+- DFS/BFS visiting all vertices and traversing each undirected edge twice: O(n+m).
+- Reverse traversal of `order` to compute `size`: O(n).
+- Computing `pos[v]` during DFS: O(n).
+- Querying `depth[v]`, `dist[v]`, `size[v]`, `parent[v]`, and checking ancestry via `pos,size`: **O(1)**.
+- Returning **the list of all vertices in v's subtree** from the preorder segment takes O(size[v]) because it must copy/read `size[v]` vertices.
 
-**Nếu không sắp danh sách kề:** Trên cây, toàn bộ tiền xử lý có thời gian và bộ nhớ **O(n)**.
+**Without sorting adjacency lists:** On a tree, the entire preprocessing takes **O(n)** time and **O(n)** space.
 
-**Trong mã Java bên dưới**, mỗi danh sách kề được **sắp theo chỉ số hàng xóm tăng** để preorder/stdout xác định. Bước sắp chi phí:
+**In the Java code below**, each adjacency list is **sorted by increasing neighbor index** so that preorder/stdout is deterministic. Sorting costs:
 
 ```text
 O(SUM_v degree(v) * log(degree(v)+1))
     <= O(n log n)
 ```
 
-Vì vậy thời gian toàn bộ chương trình tiền xử lý có cận trên **O(n log n)**, còn lõi duyệt + tính kích thước vẫn **O(n)**. Bộ nhớ **O(n)** trên cây, gồm adjacency, stack, parent, depth, distance, size, preorder và position.
+Thus total preprocessing time in the program has upper bound **O(n log n)**, while the core traversal + size computation remains **O(n)**. Space is **O(n)** on a tree, covering adjacency lists, stack, parent, depth, distance, size, preorder, and position.
 
-**Không nhầm độ sâu với độ phức tạp:** Cây dây có độ sâu n−1 nhưng DFS lặp vẫn đi qua đúng n đỉnh và n−1 cạnh, nghĩa là O(n) thời gian duyệt; khác biệt là đệ quy có thể tràn call stack, còn DFS lặp dùng stack cấu trúc dữ liệu.
+**Do not confuse depth with complexity:** A path tree has depth n−1, yet iterative DFS still visits exactly n vertices and n−1 edges, which is O(n) traversal time; the difference is that recursion can overflow the call stack whereas iterative DFS uses a data-structure stack.
 
-## 11. Java 17+: chương trình hoàn chỉnh, có kiểm tra đầu vào
+## 11. Java 17+: Complete Program with Input Validation
 
-Chương trình sử dụng **cây vô hướng có trọng số kiểu long**. Mỗi cạnh lưu hai đầu và một trọng số:
+The program uses an **undirected tree with `long` edge weights**. Each edge stores two endpoints and a weight:
 
 ```java
 record Edge(int u, int v, long weight) {}
 ```
 
-Kết quả có các mảng:
+The output report contains the arrays:
 
 ```text
-parent[v]      - cha trong cây có gốc, root có -1
-depth[v]       - số cạnh từ root tới v
-distance[v]    - tổng trọng số trên đường đơn root->v
-subtreeSize[v] - số đỉnh thuộc cây con gốc tại v
-preorder[i]    - đỉnh thứ i của DFS preorder
-position[v]    - chỉ số xuất hiện của v trong preorder
+parent[v]      - parent in the rooted tree, -1 for root
+depth[v]       - number of edges from root to v
+distance[v]    - sum of weights along simple path root->v
+subtreeSize[v] - number of vertices in subtree rooted at v
+preorder[i]    - i-th vertex in DFS preorder
+position[v]    - index where v appears in preorder
 ```
 
-Hai truy vấn bổ sung:
+Two additional queries:
 
-- `isAncestor(u,v)`: dùng đoạn preorder, tính cả u=v.
-- `subtreeVertices(u)`: sao chép đoạn preorder chứa mọi đỉnh cây con của u theo thứ tự DFS.
+- `isAncestor(u,v)`: uses the preorder interval, including u=v.
+- `subtreeVertices(u)`: copies the preorder slice containing all vertices of u's subtree in DFS order.
 
-**Chính sách n=0:** Về mặt toán học, một số tài liệu chỉ gọi cây khi n≥1. Để hàm thuần nhất với tập dữ liệu, code cho phép **cây rỗng theo quy ước API** khi n=0, danh sách cạnh rỗng và `root=-1`; khi đó mọi mảng kết quả đều rỗng. Với n≥1, root phải thuộc 0..n−1.
+**Policy for n=0:** Mathematically, some texts define trees only for n≥1. To keep the API uniform over datasets, the code allows an **empty tree by API convention** when n=0, edges is empty, and `root=-1`; all output arrays are then empty. For n≥1, `root` must lie in `0..n−1`.
 
-**Chính sách trọng số:** Cho phép long âm, 0 hoặc dương; distance là tổng trọng số đường đơn. Mọi phép cộng tích lũy dùng `Math.addExact`; nếu không biểu diễn được thì ném ArithmeticException, không trả kết quả bị tràn. Đối với bài yêu cầu khoảng cách metric, có thể thêm điều kiện weight≥0 trước khi dựng cây.
+**Weight policy:** Negative, zero, and positive `long` weights are allowed; `distance` is the simple-path weight sum. Every cumulative addition uses `Math.addExact`; if a value cannot be represented in `long`, `ArithmeticException` is thrown rather than returning an overflowed result. For problems requiring metric distances, add the check `weight≥0` before constructing the tree.
 
-**Chính sách thứ tự:** Sắp adjacency theo chỉ số đỉnh đích tăng, rồi đẩy các con lên stack theo thứ tự **giảm** để khi lấy LIFO sẽ duyệt chỉ số **tăng**. Điều này đảm bảo output preorder ổn định, đồng thời giữ trọn từng cây con trong một đoạn liên tục.
+**Ordering policy:** Sort adjacency lists by increasing destination vertex index, then push children onto the stack in **decreasing** order so that LIFO popping visits them in **increasing** index order. This ensures deterministic preorder output while keeping every subtree in a contiguous interval.
 
-Lưu thành tệp **`TreeRootMetricsDemo.java`**:
+Save as **`TreeRootMetricsDemo.java`**:
 
 ```java
 import java.util.ArrayDeque;
@@ -645,7 +645,7 @@ public class TreeRootMetricsDemo {
             }
         }
 
-        // "To tien" bao gom truong hop u == v.
+        // "Ancestor" includes the case u == v.
         boolean isAncestor(int u, int v) {
             checkVertex(u);
             checkVertex(v);
@@ -654,7 +654,7 @@ public class TreeRootMetricsDemo {
                                          + subtreeSize[u];
         }
 
-        // Doan lien tiep cua cay con trong DFS preorder.
+        // Contiguous interval of the subtree in DFS preorder.
         int[] subtreeVertices(int vertex) {
             checkVertex(vertex);
             int from = position[vertex];
@@ -721,7 +721,7 @@ public class TreeRootMetricsDemo {
                     new Arc(e.u(), e.weight()));
         }
 
-        // Co dinh thu tu DFS khi co nhieu con.
+        // Fix DFS order when there are multiple children.
         for (List<Arc> neighbors : adj) {
             neighbors.sort(
                     Comparator.comparingInt(Arc::to));
@@ -748,14 +748,14 @@ public class TreeRootMetricsDemo {
 
             List<Arc> neighbors = adj.get(u);
 
-            // Push nguoc: khi pop se xu ly
-            // hang xom co chi so nho truoc.
+            // Reverse push: popping processes smaller-index
+            // neighbors first.
             for (int i = neighbors.size() - 1; i >= 0; i--) {
                 Arc a = neighbors.get(i);
                 int v = a.to();
 
                 if (v == parent[u]) {
-                    continue; // canh nguoc ve cha
+                    continue; // edge back to parent
                 }
                 if (seen[v]) {
                     throw new IllegalArgumentException(
@@ -779,8 +779,8 @@ public class TreeRootMetricsDemo {
         int[] subtreeSize = new int[n];
         Arrays.fill(subtreeSize, 1);
 
-        // Cha luon xuat hien truoc con trong preorder.
-        // Duyet nguoc de don toan bo cay con len cha.
+        // Parent always precedes child in preorder.
+        // Reverse pass aggregates full subtrees into parents.
         for (int i = n - 1; i > 0; i--) {
             int u = preorder[i];
             int p = parent[u];
@@ -913,14 +913,14 @@ public class TreeRootMetricsDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac TreeRootMetricsDemo.java
 java TreeRootMetricsDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Root 0: parent=[-1, 0, 0, 1, 1, 2, 5], depth=[0, 1, 1, 2, 2, 2, 3], distance=[0, 3, 5, 7, 1, 5, 12], subtree=[7, 3, 3, 1, 1, 2, 1], preorder=[0, 1, 3, 4, 2, 5, 6]
@@ -941,90 +941,90 @@ Bad empty root: empty tree must use root -1
 Duplicate edge: cycle detected
 ```
 
-### 11.1. Giải thích các kết quả kiểm thử
+### 11.1. Explanation of Test Results
 
-**Root 0:** parent, depth và distance khớp bảng ở phần 3. Khi duyệt DFS hàng xóm tăng dần, preorder là [0,1,3,4,2,5,6], nên `subtree(1)=[1,3,4]` và `subtree(2)=[2,5,6]` là các đoạn liên tiếp.
+**Root 0:** `parent`, `depth`, and `distance` match the table in Section 3. When DFS visits neighbors in ascending order, `preorder` is `[0,1,3,4,2,5,6]`, so `subtree(1)=[1,3,4]` and `subtree(2)=[2,5,6]` are contiguous segments.
 
-**Root 1:** Thay gốc làm `subtreeSize[0]` giảm từ 7 xuống 4, `subtreeSize[1]` tăng từ 3 lên 7; `distance[4]` thành −2 vì cạnh trực tiếp 1–4 âm. Mọi mảng vẫn tính trên **cùng sáu cạnh ban đầu**.
+**Root 1:** Changing the root reduces `subtreeSize[0]` from 7 to 4 and increases `subtreeSize[1]` from 3 to 7; `distance[4]` becomes −2 because direct edge 1–4 has negative weight. All arrays are still computed on the **same six original edges**.
 
-**Chain:** Đường 0–1–2–3 có độ sâu tăng 0,1,2,3 và kích thước giảm 4,3,2,1. Cạnh 1–2 trọng số 0 nên `dist[1]=dist[2]=2` dù độ sâu tăng thêm 1.
+**Chain:** Path 0–1–2–3 has depths increasing 0,1,2,3 and sizes decreasing 4,3,2,1. Edge 1–2 has weight 0 so `dist[1]=dist[2]=2` even though depth increases by 1.
 
-**Star root 2:** Gốc là tâm 2 có bốn con trực tiếp, mọi con có depth=1 và size=1, trong khi size[2]=5. Khoảng cách từ gốc là trọng số trên từng cạnh.
+**Star root 2:** Center 2 is the root with four direct children; every child has `depth=1` and `size=1`, while `size[2]=5`. Distances from the root are the individual edge weights.
 
-**Single:** Cây một đỉnh có gốc 0, size=1, depth=0 và distance=0.
+**Single:** A single-vertex tree with root 0 has `size=1`, `depth=0`, and `distance=0`.
 
-**Empty:** Theo quy ước API, n=0 dùng root=-1 và không có cạnh; mọi mảng đều rỗng. Không có truy vấn đỉnh hợp lệ trên cây rỗng.
+**Empty:** By API convention, n=0 uses `root=-1` and no edges; all arrays are empty. There are no valid vertex queries on an empty tree.
 
-**Bad count:** n=4 nhưng chỉ hai cạnh, không thể là cây liên thông bốn đỉnh.
+**Bad count:** n=4 with only two edges cannot be a connected four-vertex tree.
 
-**Cycle:** n=4 có ba cạnh tạo tam giác giữa 0,1,2 và đỉnh 3 cô lập. Dù số cạnh bằng n−1, vẫn không phải cây; DFS phát hiện chu trình.
+**Cycle:** n=4 with three edges forming a triangle among 0,1,2 and vertex 3 isolated. Even though the edge count equals n−1, it is still not a tree; DFS detects the cycle.
 
-**Self-loop:** Cạnh 0–0 bị từ chối, vì cây vô hướng đơn không có khuyên.
+**Self-loop:** Edge 0–0 is rejected, because a simple undirected tree has no self-loops.
 
-**Bad endpoint/root:** Kiểm tra chỉ số đỉnh ngoài miền, tránh truy cập mảng sai.
+**Bad endpoint/root:** Checks for out-of-range vertex indices, preventing invalid array accesses.
 
-**Overflow:** Một đường có tổng `Long.MAX_VALUE+1` không vừa kiểu long; Math.addExact ném ArithmeticException thay vì tràn thành số âm. Khi cần tổng lớn hơn long, chuyển sang BigInteger ngay từ thiết kế.
+**Overflow:** A path summing to `Long.MAX_VALUE+1` does not fit in `long`; `Math.addExact` throws `ArithmeticException` instead of overflowing to a negative number. When sums larger than `long` are needed, switch to `BigInteger` from the start of the design.
 
-**Bad empty root:** Không thể chọn gốc 0 nếu n=0; mã chỉ cho phép root=-1 cho input rỗng.
+**Bad empty root:** Root 0 cannot be chosen when n=0; the code only permits `root=-1` for empty input.
 
-**Duplicate edge:** Hai bản sao của cạnh 0–1 được phát hiện là cấu trúc không phải cây đơn, không được đếm thành hai nhánh con độc lập.
+**Duplicate edge:** Two copies of edge 0–1 are detected as a non-simple-tree structure rather than being counted as two separate child branches.
 
-### 11.2. Vì sao sort neighbors không bắt buộc cho kết quả số?
+### 11.2. Why Sorting Neighbors Is Not Required for Numerical Results
 
-Thứ tự các hàng xóm chỉ quyết định **thứ tự DFS preorder**, không quyết định quan hệ cha–con trong một cây với gốc đã cố định: do **đường đơn từ gốc tới mỗi đỉnh là duy nhất**, cha của v vẫn phải là đỉnh ngay trước v trên đường ấy.
+Neighbor ordering only determines the **DFS preorder**, not parent–child relationships in a tree with a fixed root: because the **simple path from the root to each vertex is unique**, v's parent must still be the vertex immediately preceding v on that path.
 
-Vì vậy khi đổi thứ tự adjacency nhưng giữ nguyên cây và gốc:
+Therefore, when changing adjacency ordering while keeping the tree and root unchanged:
 
-- parent, depth, distance, subtree size **không đổi**;
-- preorder và position có thể đổi;
-- tính chất “mỗi cây con là một đoạn preorder” vẫn đúng nếu duyệt DFS đúng;
-- đoạn thực tế ứng với cây con có thể chuyển sang vị trí mới trong preorder.
+- `parent`, `depth`, `distance`, and `subtreeSize` **do not change**;
+- `preorder` and `position` may change;
+- the property “every subtree is a preorder segment” still holds if DFS is implemented properly;
+- the actual interval corresponding to a subtree may shift to a different position in `preorder`.
 
-Mã sort để **stdout và ví dụ có thể đối chiếu chính xác**, không phải để làm công thức toán học đúng.
+The code sorts neighbors so that **stdout and examples match deterministically**, not to make the mathematical formulas hold.
 
-## 12. Các trường hợp biên và yêu cầu an toàn
+## 12. Edge Cases and Safety Requirements
 
-### 12.1. Cây dây rất sâu
+### 12.1. Very Deep Path Trees
 
-Độ sâu của đỉnh cuối có thể là n−1. DFS đệ quy thông thường dễ gặp StackOverflowError ở n lớn. DFS lặp với ArrayDeque tránh sử dụng Java call stack sâu theo n.
+The depth of the deepest vertex can be n−1. Standard recursive DFS easily hits `StackOverflowError` for large n. Iterative DFS with `ArrayDeque` avoids deep Java call-stack usage proportional to n.
 
-Trong cây dây n=100.000, bậc tối đa chỉ 2 và duyệt DFS O(n). Trong cây hình sao n=100.000, gốc có gần n con; stack explicit có thể chứa O(n) đỉnh chờ, nhưng vẫn nằm trong cận bộ nhớ O(n).
+In a path tree of n=100,000, the maximum degree is 2 and DFS runs in O(n). In a star tree of n=100,000, the root has nearly n children; the explicit stack may hold O(n) pending vertices, which still stays within the O(n) memory bound.
 
-### 12.2. Cây có trọng số bằng 0
+### 12.2. Trees with Zero-Weight Edges
 
-Nếu cạnh có w=0, `dist[child]=dist[parent]` nhưng `depth[child]=depth[parent]+1`. Không được dùng điều kiện `dist[child]>dist[parent]` để nhận biết con hoặc dùng khoảng cách để thay thế độ sâu.
+If an edge has w=0, `dist[child]=dist[parent]` while `depth[child]=depth[parent]+1`. Never use `dist[child]>dist[parent]` to identify children or use distance as a substitute for depth.
 
-### 12.3. Cây có trọng số âm
+### 12.3. Trees with Negative-Weight Edges
 
-Tổng đường đơn có thể âm. Nếu ứng dụng yêu cầu “khoảng cách metric” hoặc các thuật toán dựa vào monotonicity của khoảng cách, phải xác thực các trọng số không âm.
+Simple-path sums can be negative. If an application requires a “metric distance” or algorithms relying on distance monotonicity, you must validate nonnegative weights.
 
-Đặc biệt, nếu suy luận “đỉnh sâu hơn thì cách gốc xa hơn” từ `dist`, điều này sai với cạnh âm hoặc cạnh 0; ngay cả khi trọng số dương khác nhau, độ sâu không quyết định thứ tự tổng trọng số.
+In particular, inferring “a deeper vertex is farther from the root” from `dist` is false when edges can be negative or zero; even with distinct positive weights, depth does not dictate total-weight order.
 
-### 12.4. Tràn số nguyên
+### 12.4. Integer Overflow
 
-Độ sâu không vượt n−1 và subtree size không vượt n; với n là kích thước mảng Java kiểu int có thể cấp phát được, hai giá trị này nằm trong int.
+Depth does not exceed n−1 and subtree size does not exceed n; for any n that fits an allocatable Java `int`-indexed array, both values fit in `int`.
 
-Ngược lại, tổng trọng số trên đường có thể vượt int hoặc long. Phải chọn đúng kiểu cho `distance`. Trong mã, dùng Math.addExact cho long để lỗi miền số được phát hiện rõ.
+Conversely, path weight sums can exceed `int` or `long`. You must choose an appropriate type for `distance`. In the code, `Math.addExact` is used for `long` so numeric range errors are caught explicitly.
 
-Phép tính số cặp qua cạnh có dạng `size*(n−size)` nên cần ép long **trước nhân**, dù size vẫn là int. Với n cực lớn hoặc bài đếm nhiều cấu hình, có thể cần BigInteger.
+Counting pairs across an edge has the form `size*(n−size)`, so cast to `long` **before multiplying**, even though `size` is an `int`. For huge n or combinatorics problems, `BigInteger` may be required.
 
-### 12.5. Cây không liên thông: thực ra là rừng
+### 12.5. Disconnected Trees: Actually a Forest
 
-Một **rừng** (*forest*) là đồ thị vô hướng không có chu trình nhưng **có thể nhiều thành phần**. Rừng không có một gốc duy nhất cho tất cả các đỉnh nếu không thêm các cạnh giả.
+A **forest** is an acyclic undirected graph that **may have multiple components**. A forest does not have a single root for all vertices unless dummy edges are added.
 
-Nếu đề đưa một rừng, cần chọn **một gốc cho mỗi thành phần** và chạy thuật toán trên từng thành phần; khi đó mỗi gốc có parent=-1, depth=0, distance=0 và size bằng kích thước thành phần. Không được chạy từ một gốc rồi coi những đỉnh chưa thăm có depth=0 mặc định là đã tính xong.
+If a problem gives a forest, you must choose **one root per component** and run the algorithm on each component; each root then has `parent=-1`, `depth=0`, `distance=0`, and `size` equal to its component's size. Never traverse from a single root and assume unvisited vertices with default `depth=0` have been computed.
 
-**Chương trình hiện tại chỉ chấp nhận một cây** (hoặc cây rỗng theo quy ước), không tự chuyển rừng thành cây. Việc từ chối input không đủ n−1 cạnh là có chủ đích.
+**The current program accepts only a single tree** (or an empty tree by convention) and does not automatically turn a forest into a tree. Rejecting inputs without n−1 edges is intentional.
 
-### 12.6. Nhiều lần đổi gốc
+### 12.6. Multiple Rerooting Queries
 
-Với một truy vấn đổi gốc đơn lẻ, chạy lại analyze mất O(n log n) trong bản sort này, hoàn toàn hợp lý cho n vừa.
+For a single rerooting query, re-running `analyze` takes O(n log n) in this sorted version, which is completely reasonable for moderate n.
 
-Nếu có rất nhiều truy vấn đổi gốc và chỉ cần **một đại lượng cụ thể**, có thể áp dụng công thức reroot DP, LCA và binary lifting hoặc một phép tiền xử lý để trả lời nhanh. Cần xác định rõ loại truy vấn: không có một công thức O(1) duy nhất trả đồng thời parent, depth, distance và subtreeSize của mọi đỉnh dưới mọi gốc mà không lưu thông tin thích hợp.
+If there are many rerooting queries and only **one specific quantity** is needed, you can apply a reroot DP formula, LCA with binary lifting, or tailored preprocessing to answer quickly. You must clearly identify the query type: there is no single O(1) formula that simultaneously returns `parent`, `depth`, `distance`, and `subtreeSize` for every vertex under every root without storing suitable information.
 
-### 12.7. Không lẫn vị trí preorder với tên đỉnh
+### 12.7. Do Not Confuse Preorder Position with Vertex Name
 
-`position[v]` là chỉ số trong mảng `preorder`; **không** phải chỉ số đỉnh và **không** nhất thiết bằng v. Ví dụ với gốc 0:
+`position[v]` is an index into the `preorder` array; it is **not** the vertex ID and does **not** necessarily equal v. For example, with root 0:
 
 ```text
 preorder = [0,1,3,4,2,5,6]
@@ -1032,177 +1032,177 @@ position[2] = 4
 position[3] = 2
 ```
 
-Nếu truy vấn cây con dùng `preorder[v..v+size[v])` thay vì `preorder[position[v]..position[v]+size[v])` thì sai khi thứ tự DFS khác thứ tự số đỉnh.
+Querying a subtree using `preorder[v..v+size[v])` instead of `preorder[position[v]..position[v]+size[v])` fails whenever DFS order differs from vertex ID order.
 
-## 13. Lỗi phổ biến
+## 13. Common Mistakes
 
-1. **Đếm độ sâu từ 1 trong khi bài quy định gốc độ sâu 0.** Phải chốt quy ước.
-2. **Nhầm depth với distance khi có trọng số khác 1.** Depth đếm cạnh, distance cộng trọng số.
-3. **Cho lá size=0.** Nếu size tính cả chính đỉnh, lá phải size=1.
-4. **Quên cộng 1 trong công thức size.** `size[v]=1+Σsize[child]`.
-5. **Cộng size của cha vào con thay vì con vào cha.** Kích thước cần lan từ lá lên gốc.
-6. **Tính size theo thứ tự cha trước con mà không có thông tin từ con.** Phải postorder hoặc reverse parent-before-child order.
-7. **Thêm cạnh vô hướng vào adjacency một chiều.** Không thể duyệt đúng cây từ gốc tùy ý.
-8. **Không bỏ cạnh quay về cha trong DFS.** Gây vòng lặp hoặc phát hiện nhầm.
-9. **Không đánh dấu seen khi gặp con.** Có thể đẩy cùng một đỉnh nhiều lần nếu input sai.
-10. **Cho rằng đủ n−1 cạnh là chắc chắn cây.** Có thể có chu trình ở một thành phần và đỉnh cô lập.
-11. **Không kiểm tra self-loop.** Cây đơn không có cạnh u–u.
-12. **Không xử lý cạnh trùng.** Có thể tạo chu trình đa cạnh hoặc tính sai size nếu đếm hai bản sao như hai con.
-13. **Gọi mọi đồ thị không có chu trình là cây.** Nếu không liên thông thì là rừng, không phải một cây.
-14. **Dùng BFS order để khẳng định mỗi cây con liên tiếp.** Chỉ DFS preorder chuẩn mới bảo đảm đoạn liên tiếp.
-15. **Sử dụng pos[v]=v thay vì vị trí trong preorder.** Sai khi thứ tự DFS không trùng tên đỉnh.
-16. **Lấy size[v] làm số hậu duệ không kể v mà không trừ 1.** Số hậu duệ thực là size[v]−1 nếu không kể v.
-17. **Tưởng kích thước cây con không phụ thuộc gốc.** Đổi gốc làm đổi hướng cha–con và size.
-18. **Chỉ thay root trong kết quả mà không tính lại mảng.** Parent/depth/dist/size trở nên không nhất quán.
-19. **Tin rằng đỉnh sâu hơn luôn có dist lớn hơn.** Cạnh 0 hoặc âm là phản ví dụ.
-20. **Coi tổng đường đơn có cạnh âm là shortest-walk distance hữu hạn.** Đi qua lại cạnh âm trong đồ thị vô hướng có thể giảm tổng vô hạn nếu cho phép lặp.
-21. **Dùng int để cộng trọng số lớn.** Cần long hoặc BigInteger và kiểm soát tràn.
-22. **Để phép cộng long tràn âm thầm.** Dùng Math.addExact hoặc chứng minh cận.
-23. **Dùng int nhân size*(n−size).** Ép long trước nhân.
-24. **Tính đường đi u↔v bằng dist[u]+dist[v] mà quên trừ hai lần dist[lca].** Đường chung từ gốc bị đếm hai lần.
-25. **Dùng công thức LCA nhưng không tính toán overflow trung gian.** Có thể cần Math.addExact/BigInteger.
-26. **Đệ quy trên cây dây dài mà không tính giới hạn Java stack.** Dùng DFS lặp.
-27. **Lấy một nhánh con rồi nghĩ nó chứa toàn bộ các đỉnh dưới cùng độ sâu.** Cây con xác định bởi quan hệ tổ tiên, không phải bằng nhau về depth.
-28. **Nhầm số cạnh trong cây con với số đỉnh.** Cây con có size[v] đỉnh thì có size[v]−1 cạnh.
-29. **Cho rằng thứ tự sort neighbors ảnh hưởng kích thước hoặc khoảng cách của cây đã cố định gốc.** Nó chỉ ảnh hưởng thứ tự DFS.
-30. **Không kiểm tra giới hạn root và endpoint.** Gây truy cập ngoài mảng.
-31. **Quên đếm riêng gốc trong lượt cộng ngược.** Gốc không có cha, nên không thể cộng size[root] vào parent[-1].
-32. **Nhầm đồ thị cây vô hướng với cây tìm kiếm nhị phân.** Cây thuật toán ở đây không yêu cầu mỗi đỉnh có nhiều nhất hai con hay khóa BST.
-33. **Xem khoảng cách từ gốc là khoảng cách mọi cặp.** Muốn giữa u,v, cần đường duy nhất hoặc LCA.
-34. **Dùng một tour Euler ghi đỉnh nhiều lần nhưng vẫn áp công thức size trên preorder một lần mỗi đỉnh.** Hai biểu diễn có chỉ số khác.
-35. **Không chốt cách xử lý n=0.** Code có root=-1 theo quy ước; nhiều đề chỉ nhận n≥1.
-36. **Sao chép ngược các mảng report ra ngoài rồi tùy ý sửa.** Mảng trong record Java là tham chiếu có thể thay đổi; nếu cần API bất biến, phải defensive copy.
-37. **Không kiểm tra output trên nhiều dạng cây.** Cần test dây, sao, một đỉnh, thay gốc, cạnh 0, cạnh âm và input sai.
+1. **Counting depth from 1 when the problem specifies root depth 0.** Lock down the convention.
+2. **Confusing depth with distance when edge weights are not 1.** Depth counts edges; distance sums weights.
+3. **Giving a leaf `size=0`.** When size includes the vertex itself, a leaf must have `size=1`.
+4. **Forgetting the `+1` in the size formula.** `size[v]=1+Σsize[child]`.
+5. **Adding parent's size to child instead of child's size to parent.** Sizes propagate from leaves up to the root.
+6. **Computing size in parent-before-child order without children's values.** Must use postorder or reverse parent-before-child order.
+7. **Adding undirected edges to the adjacency list in only one direction.** You cannot traverse properly from an arbitrary root.
+8. **Failing to skip the edge back to the parent in DFS.** Causes infinite loops or false cycle detection.
+9. **Not marking `seen` when encountering a child.** Can push the same vertex multiple times on invalid input.
+10. **Assuming n−1 edges guarantees a tree.** There could be a cycle in one component and an isolated vertex.
+11. **Failing to check for self-loops.** Simple trees have no `u--u` edges.
+12. **Not handling duplicate edges.** Can create multi-edge cycles or miscount size by treating two copies as two children.
+13. **Calling any acyclic graph a tree.** If disconnected, it is a forest, not a single tree.
+14. **Using BFS order to claim every subtree is contiguous.** Only standard DFS preorder guarantees a contiguous segment.
+15. **Using `pos[v]=v` instead of the index in `preorder`.** Fails when DFS order does not match vertex numbering.
+16. **Taking `size[v]` as the number of descendants excluding v without subtracting 1.** True descendant count excluding v is `size[v]−1`.
+17. **Thinking subtree size is independent of the root.** Rerooting changes parent–child directions and sizes.
+18. **Only changing `root` in the result without recomputing arrays.** `parent/depth/dist/size` become inconsistent.
+19. **Believing a deeper vertex always has a larger `dist`.** Zero or negative edges are counterexamples.
+20. **Treating simple-path sums with negative edges as a finite shortest-walk distance.** Traversing a negative edge back and forth in an undirected graph can lower the sum indefinitely if repetition is allowed.
+21. **Using `int` to sum large weights.** Need `long` or `BigInteger` with overflow checks.
+22. **Allowing `long` addition to overflow silently.** Use `Math.addExact` or prove bounds.
+23. **Multiplying `size*(n−size)` in `int`.** Cast to `long` before multiplying.
+24. **Computing the u↔v path as `dist[u]+dist[v]` while forgetting to subtract twice `dist[lca]`.** The shared path from the root is counted twice.
+25. **Using the LCA formula without checking intermediate overflow.** May need `Math.addExact`/`BigInteger`.
+26. **Recursing on a long path tree without accounting for the Java stack limit.** Use iterative DFS.
+27. **Taking a child branch and assuming it contains all vertices below the same depth.** Subtrees are defined by ancestor relationships, not depth equality.
+28. **Confusing the number of edges in a subtree with the number of vertices.** A subtree of `size[v]` vertices has `size[v]−1` edges.
+29. **Thinking neighbor sorting affects sizes or distances in a tree with a fixed root.** It only affects DFS order.
+30. **Not validating bounds of `root` and endpoints.** Causes out-of-bounds array accesses.
+31. **Forgetting to handle the root specially in the reverse accumulation loop.** The root has no parent, so you cannot add `size[root]` to `parent[-1]`.
+32. **Confusing an undirected algorithmic tree with a binary search tree.** Algorithmic trees here do not restrict vertices to at most two children or BST keys.
+33. **Treating distance from the root as all-pairs distance.** Between u and v, you need the unique path or LCA.
+34. **Using an Euler tour that records vertices multiple times while applying the once-per-vertex preorder size formula.** The two representations have different indices.
+35. **Not deciding how to handle `n=0`.** The code uses `root=-1` by convention; many problems allow only `n≥1`.
+36. **Returning report arrays directly and mutating them externally.** Arrays inside a Java record are mutable references; if an immutable API is required, use defensive copying.
+37. **Not testing outputs on multiple tree shapes.** Must test paths, stars, single-vertex, rerooting, zero weights, negative weights, and invalid inputs.
 
-## 14. Bài tập có đáp án
+## 14. Exercises with Answers
 
-**Bài 1.** Trong cây gốc r, định nghĩa depth[v], distance[v] và subtreeSize[v].
+**Exercise 1.** In a tree rooted at r, define `depth[v]`, `distance[v]`, and `subtreeSize[v]`.
 
-**Đáp án:** Depth là số cạnh r→v; distance là tổng trọng số trên đường đơn r→v; subtreeSize là số đỉnh thuộc cây con gốc tại v, kể cả v.
+**Answer:** `depth` is the number of edges r→v; `distance` is the sum of edge weights along the simple path r→v; `subtreeSize` is the number of vertices in the subtree rooted at v, including v.
 
-**Bài 2.** Với cây không trọng số, mỗi cạnh trọng số 1, quan hệ giữa depth và distance là gì?
+**Exercise 2.** For an unweighted tree where every edge has weight 1, what is the relationship between `depth` and `distance`?
 
-**Đáp án:** `distance[v]=depth[v]` cho mọi đỉnh v, vì số cạnh cũng chính là tổng các trọng số 1.
+**Answer:** `distance[v]=depth[v]` for all vertices v, because the number of edges equals the sum of unit weights 1.
 
-**Bài 3.** Cây gốc 0 có các cạnh 0–1,0–2,1–3,1–4,2–5,5–6. Subtree size của đỉnh 1,2,5 và 0?
+**Exercise 3.** A tree rooted at 0 has edges 0–1, 0–2, 1–3, 1–4, 2–5, 5–6. What are the subtree sizes of vertices 1, 2, 5, and 0?
 
-**Đáp án:** `size[1]=3`, `size[2]=3`, `size[5]=2` và `size[0]=7`.
+**Answer:** `size[1]=3`, `size[2]=3`, `size[5]=2`, and `size[0]=7`.
 
-**Bài 4.** Trên cây trọng số ở phần 3, depth và distance của đỉnh 4 dưới gốc 0 là bao nhiêu?
+**Exercise 4.** In the weighted tree from Section 3, what are the depth and distance of vertex 4 under root 0?
 
-**Đáp án:** Depth=2, distance=3+(−2)=**1**. Hai đại lượng khác nhau.
+**Answer:** `depth=2`, `distance=3+(−2)=1`. The two quantities differ.
 
-**Bài 5.** Dưới gốc 0, depth[6] và distance[6]?
+**Exercise 5.** Under root 0, what are `depth[6]` and `distance[6]`?
 
-**Đáp án:** Depth=3; distance=5+0+7=**12**.
+**Answer:** `depth=3`; `distance=5+0+7=12`.
 
-**Bài 6.** Nếu đổi gốc thành 1, kích thước cây con của đỉnh 0 là bao nhiêu?
+**Exercise 6.** If we reroot at 1, what is the subtree size of vertex 0?
 
-**Đáp án:** Cây con của 0 gồm {0,2,5,6}, nên size[0]=**4**.
+**Answer:** The subtree of 0 consists of `{0,2,5,6}`, so `size[0]=4`.
 
-**Bài 7.** Nếu đổi gốc thành 1, khoảng cách từ gốc tới đỉnh 4 là bao nhiêu?
+**Exercise 7.** If we reroot at 1, what is the distance from the root to vertex 4?
 
-**Đáp án:** **−2**, vì đường đơn 1→4 là cạnh có trọng số −2.
+**Answer:** **−2**, because the simple path 1→4 is the single edge of weight −2.
 
-**Bài 8.** Vì sao phải cộng kích thước từ con lên cha?
+**Exercise 8.** Why must subtree sizes be accumulated from children to parent?
 
-**Đáp án:** Cây con của cha là hợp của chính cha và các cây con của từng con. Phải có size con trước mới dùng `1+Σsize[child]`.
+**Answer:** The subtree of a parent is the union of the parent itself and the subtrees of each child. Children's sizes must be known first to apply `1+Σsize[child]`.
 
-**Bài 9.** Có thể dùng BFS thay DFS để tính size không?
+**Exercise 9.** Can BFS replace DFS to compute `size`?
 
-**Đáp án:** Có. BFS vẫn có cha xuất hiện trước con, nên duyệt ngược BFS order để cộng size được. Nhưng BFS order **không nhất thiết** gom cây con thành một đoạn liên tiếp.
+**Answer:** Yes. BFS still puts parents before children, so traversing BFS order in reverse can accumulate sizes. However, BFS order **does not necessarily** group each subtree into a contiguous segment.
 
-**Bài 10.** Nếu preorder=[0,1,3,4,2,5,6], pos[2]=4 và size[2]=3, các đỉnh thuộc cây con 2 là gì?
+**Exercise 10.** If `preorder=[0,1,3,4,2,5,6]`, `pos[2]=4`, and `size[2]=3`, which vertices belong to subtree 2?
 
-**Đáp án:** Đoạn preorder[4..6]=**[2,5,6]**.
+**Answer:** The slice `preorder[4..6]=[2,5,6]`.
 
-**Bài 11.** Với gốc 0, đỉnh 1 có là tổ tiên của đỉnh 6 không?
+**Exercise 11.** With root 0, is vertex 1 an ancestor of vertex 6?
 
-**Đáp án:** Không. `pos[1]=1,size[1]=3`, nên đoạn cây con 1 là [1,4). `pos[6]=6` nằm ngoài đoạn.
+**Answer:** No. `pos[1]=1,size[1]=3`, so subtree 1's interval is `[1,4)`. `pos[6]=6` lies outside the interval.
 
-**Bài 12.** Theo quy ước trong bài, đỉnh có là tổ tiên của chính nó không?
+**Exercise 12.** By the convention in this lesson, is a vertex an ancestor of itself?
 
-**Đáp án:** **Có**, vì truy vấn isAncestor dùng quan hệ tổ tiên **kể cả chính đỉnh**. Nếu đề đòi tổ tiên thực sự (khác chính nó), thêm điều kiện u!=v.
+**Answer:** **Yes**, because the `isAncestor` query uses the non-strict ancestor relation **including the vertex itself**. If strict ancestry (distinct from itself) is required, add `u!=v`.
 
-**Bài 13.** Cây có n đỉnh. Subtree size của gốc bằng bao nhiêu?
+**Exercise 13.** A tree has n vertices. What is the subtree size of the root?
 
-**Đáp án:** **n**, vì mọi đỉnh đều nằm trong cây con của gốc.
+**Answer:** **n**, because every vertex belongs to the root's subtree.
 
-**Bài 14.** Cây có n đỉnh, cắt cạnh cha u–con v. Hai phía có bao nhiêu đỉnh?
+**Exercise 14.** A tree has n vertices, and we cut a parent u–child v edge. How many vertices are on each side?
 
-**Đáp án:** `size[v]` và `n−size[v]`.
+**Answer:** `size[v]` and `n−size[v]`.
 
-**Bài 15.** Với n=7, size[v]=3, có bao nhiêu cặp không thứ tự nằm hai phía của cạnh cha–con ấy?
+**Exercise 15.** With n=7 and `size[v]=3`, how many unordered pairs lie on opposite sides of that parent–child edge?
 
-**Đáp án:** `3×(7−3)=12` cặp. Trong Java nên ép sang long trước khi nhân.
+**Answer:** `3×(7−3)=12` pairs. In Java, cast to `long` before multiplying.
 
-**Bài 16.** Một cây dây 0–1–2–3 có gốc 0, tính depth và size.
+**Exercise 16.** A path tree 0–1–2–3 is rooted at 0; compute `depth` and `size`.
 
-**Đáp án:** `depth=[0,1,2,3]`, `size=[4,3,2,1]`.
+**Answer:** `depth=[0,1,2,3]`, `size=[4,3,2,1]`.
 
-**Bài 17.** Một cây sao gồm n=5, gốc ở tâm. Depth và size của mỗi lá?
+**Exercise 17.** A star tree has n=5, rooted at its center. What are `depth` and `size` of each leaf?
 
-**Đáp án:** Mọi lá có depth=1, size=1; tâm có depth=0 và size=5.
+**Answer:** Every leaf has `depth=1` and `size=1`; the center has `depth=0` and `size=5`.
 
-**Bài 18.** Có n=4 đỉnh và ba cạnh tạo tam giác trong 0,1,2, còn đỉnh 3 cô lập. Có phải cây không?
+**Exercise 18.** There are n=4 vertices and three edges forming a triangle on 0,1,2, with vertex 3 isolated. Is this a tree?
 
-**Đáp án:** Không. Dù có n−1 cạnh, đồ thị chứa chu trình và không liên thông.
+**Answer:** No. Even though it has n−1 edges, the graph contains a cycle and is disconnected.
 
-**Bài 19.** Với đường 0–1–2–3 và trọng số [2,0,9], distance từ gốc 0 đến 3 là bao nhiêu?
+**Exercise 19.** For path 0–1–2–3 with weights `[2,0,9]`, what is the distance from root 0 to 3?
 
-**Đáp án:** 2+0+9=**11**, còn depth=3.
+**Answer:** `2+0+9=11`, while `depth=3`.
 
-**Bài 20.** Tại sao mảng distance cần long khi trọng số là int lớn?
+**Exercise 20.** Why does the `distance` array need `long` when weights are large `int` values?
 
-**Đáp án:** Tổng nhiều trọng số có thể vượt int. Tuy nhiên long cũng có giới hạn; cần Math.addExact/BigInteger hoặc chứng minh cận của tổng.
+**Answer:** The sum of multiple weights can exceed `int`. However, `long` also has limits; use `Math.addExact`/`BigInteger` or prove an upper bound on the sum.
 
-**Bài 21.** Nếu một cây có cạnh trọng số âm, dist[root→v] có còn là shortest-walk distance không?
+**Exercise 21.** If a tree has negative-weight edges, is `dist[root→v]` still a shortest-walk distance?
 
-**Đáp án:** Không nhất thiết. Đây là tổng của **đường đơn duy nhất**. Một walk có thể lặp cạnh âm hai chiều và giảm chi phí không bị chặn dưới; không nên dùng ý nghĩa shortest walk nếu cho phép lặp cạnh.
+**Answer:** Not necessarily. It is the sum of the **unique simple path**. A walk could repeat a negative edge back and forth and decrease the cost without lower bound; do not interpret it as shortest walk if repeated edges are permitted.
 
-**Bài 22.** Dùng công thức reroot để tính tổng khoảng cách của mọi đỉnh khi đổi gốc từ u sang con v với trọng số w.
+**Exercise 22.** Give the reroot formula for the sum of distances to all vertices when moving the root from u to child v across an edge of weight w.
 
-**Đáp án:** `S[v]=S[u]+(n−2*size[v])*w`, với size[v] được tính theo gốc hiện tại mà u là cha của v. Sử dụng kiểu số đủ miền cho nhân/cộng.
+**Answer:** `S[v]=S[u]+(n−2*size[v])*w`, where `size[v]` is computed under the current root in which u is the parent of v. Use a numeric type wide enough for the multiplication and addition.
 
-**Bài 23.** Trên đường 0–1–2–3 không trọng số, S[0]=6 và size[1]=3. S[1] bằng bao nhiêu?
+**Exercise 23.** On the unweighted path 0–1–2–3, `S[0]=6` and `size[1]=3`. What is `S[1]`?
 
-**Đáp án:** `6+(4−2×3)×1=4`.
+**Answer:** `6+(4−2×3)×1=4`.
 
-**Bài 24.** Tại sao thứ tự DFS dùng để flatten cây con phải đi hết nhánh trước khi chuyển anh em?
+**Exercise 24.** Why must the DFS order used to flatten subtrees finish each branch completely before moving to a sibling?
 
-**Đáp án:** Vì chỉ khi các hậu duệ của mỗi đỉnh xuất hiện liên tiếp mới có thể biểu diễn cây con bằng đoạn `[pos[v],pos[v]+size[v])`. BFS theo tầng có thể xen các nhánh khác.
+**Answer:** Because only when every vertex's descendants appear contiguously can a subtree be represented by the interval `[pos[v],pos[v]+size[v])`. Level-order BFS can interleave other branches.
 
-**Bài 25.** Với một cây rỗng n=0, code dùng root nào và trả gì?
+**Exercise 25.** For an empty tree n=0, what root does the code use and what does it return?
 
-**Đáp án:** Theo quy ước của API, root=−1 và danh sách cạnh rỗng; trả các mảng rỗng. Nhiều định nghĩa toán học chỉ nhận cây n≥1, nên cần xem yêu cầu đề.
+**Answer:** By the API convention, `root=−1` and the edge list is empty; it returns empty arrays. Many mathematical definitions accept only n≥1, so check problem requirements.
 
-**Bài 26.** Nếu cần truy vấn tổng giá trị từng cây con và cập nhật giá trị một đỉnh nhiều lần, làm cách nào?
+**Exercise 26.** If you need to query the sum of vertex values in any subtree and update individual vertex values many times, how do you do it?
 
-**Đáp án:** Dùng preorder DFS để flatten `flat[pos[v]]=value[v]`. Cây con v ứng với đoạn liên tiếp; dùng Fenwick tree hoặc segment tree để cập nhật điểm và lấy tổng đoạn nhanh.
+**Answer:** Use preorder DFS to flatten `flat[pos[v]]=value[v]`. Subtree v corresponds to a contiguous segment; use a Fenwick tree or segment tree for fast point updates and range sums.
 
-## 15. Ghi nhớ nhanh
+## 15. Quick Reference
 
-| Câu hỏi | Công thức hoặc cấu trúc |
+| Question | Formula or Structure |
 | --- | --- |
-| Gốc | `parent[r]=−1, depth[r]=0, dist[r]=0` |
-| Độ sâu | `depth[v]=depth[parent[v]]+1` |
-| Tổng trọng số từ gốc | `dist[v]=dist[parent[v]]+w(parent[v],v)` |
-| Kích thước cây con | `size[v]=1+Σsize[child]` |
-| Lá | `size[leaf]=1` |
-| Kích thước cây con của gốc | `size[root]=n` |
-| Vùng DFS của cây con | `[pos[v],pos[v]+size[v])` trong preorder |
-| Kiểm tra tổ tiên u→v | `pos[u]≤pos[v]<pos[u]+size[u]` |
-| Xóa cạnh cha–con | Hai phía có `size[child]` và `n−size[child]` đỉnh |
-| Số cặp bị tách qua cạnh | `size[child]×(n−size[child])` |
-| Reroot tổng khoảng cách | `S[v]=S[u]+(n−2size[v])×w(u,v)` |
-| Tiền xử lý không sort | O(n) trên cây với danh sách kề |
-| Tiền xử lý có sort neighbors | O(n log n) cận trên, O(n) bộ nhớ |
-| Cây rất sâu | DFS lặp tránh tràn Java call stack |
-| Tổng trọng số có thể lớn | long+Math.addExact hoặc BigInteger |
+| Root | `parent[r]=−1, depth[r]=0, dist[r]=0` |
+| Depth | `depth[v]=depth[parent[v]]+1` |
+| Total weight from root | `dist[v]=dist[parent[v]]+w(parent[v],v)` |
+| Subtree size | `size[v]=1+Σsize[child]` |
+| Leaf | `size[leaf]=1` |
+| Root's subtree size | `size[root]=n` |
+| DFS subtree interval | `[pos[v],pos[v]+size[v])` in preorder |
+| Ancestor check u→v | `pos[u]≤pos[v]<pos[u]+size[u]` |
+| Removing parent–child edge | Two sides have `size[child]` and `n−size[child]` vertices |
+| Pairs separated across edge | `size[child]×(n−size[child])` |
+| Reroot total distance | `S[v]=S[u]+(n−2size[v])×w(u,v)` |
+| Preprocessing without sorting | O(n) on a tree with adjacency lists |
+| Preprocessing with neighbor sorting | O(n log n) upper bound, O(n) space |
+| Very deep trees | Iterative DFS avoids Java call-stack overflow |
+| Potentially large total weight | `long` + `Math.addExact` or `BigInteger` |
 
-## Kết luận
+## Conclusion
 
-Ba đại lượng **kích thước cây con, độ sâu và khoảng cách từ gốc** đều bắt đầu từ việc chọn **một gốc rõ ràng** rồi định hướng các cạnh vô hướng theo cha–con. Khi duyệt từ gốc ra ngoài, đặt:
+The three quantities **subtree size, depth, and distance from root** all begin by choosing **a clear root** and orienting the undirected edges as parent–child. Traversing outward from the root sets:
 
 ```text
 depth[root] = 0
@@ -1212,12 +1212,12 @@ depth[child] = depth[parent] + 1
 distance[child] = distance[parent] + weight
 ```
 
-Khi duyệt ngược từ lá lên cha, đặt:
+Traversing backward from leaves to parents sets:
 
 ```text
 size[v] = 1 + SUM(size[child])
 ```
 
-Sắp xếp các đỉnh theo **DFS preorder** còn cho phép biến mọi cây con thành **một đoạn mảng liên tiếp**, từ đó kiểm tra tổ tiên, truy vấn tổng và áp dụng Fenwick/segment tree hiệu quả. Các công thức hoạt động đúng vì cây có **duy nhất một đường đi đơn giữa hai đỉnh** và các cây con của các con trực tiếp không giao nhau.
+Ordering vertices in **DFS preorder** also turns every subtree into **a contiguous array segment**, enabling efficient ancestor checks, sum queries, and Fenwick/segment tree operations. These formulas hold because a tree has **a unique simple path between any two vertices** and the subtrees of direct children are disjoint.
 
-Trước khi áp dụng, hãy kiểm tra đồ thị thực sự là cây, phân biệt depth với tổng trọng số, nói rõ quy ước kích thước **tính cả đỉnh**, thay gốc thì tính lại hoặc dùng reroot DP đã chứng minh, và kiểm soát tràn số nếu trọng số lớn. Đây là bộ công cụ nền tảng để học sâu các thuật toán trên cây phức tạp hơn.
+Before applying them, verify that the graph is truly a tree, distinguish depth from total weight, state the **inclusive-vertex** size convention explicitly, recompute or use a proved reroot DP when changing roots, and guard against overflow when weights are large. This forms the foundational toolkit for mastering more advanced tree algorithms.

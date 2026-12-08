@@ -1,409 +1,409 @@
-# Tự tổ chức, tự quản và ranh giới quyền quyết định
+# Self-Organization, Self-Management, and Decision Boundaries
 
-Trong một nhóm phát triển phần mềm, ai nên quyết định **cách triển khai một tính năng**, **thứ tự công việc**, **thời điểm phát hành** hoặc **có chấp nhận một rủi ro bảo mật hay không**? Nếu mọi quyết định đều phải chờ quản lý phê duyệt, nhóm khó phản ứng nhanh với thông tin mới. Ngược lại, nếu mỗi cá nhân tự ý quyết định bất kỳ điều gì, sản phẩm có thể mất định hướng, các nhóm phụ thuộc lẫn nhau có thể xung đột và rủi ro vượt khỏi phạm vi được phép.
+In a software development team, who should decide **how to implement a feature**, **the order of work**, **when to release**, or **whether to accept a security risk**? If every decision must wait for managerial approval, the team struggles to respond quickly to new information. Conversely, if each individual unilaterally decides anything, the product can lose direction, dependent teams can collide, and risks can exceed permissible bounds.
 
-Tư duy **Agile** đặt niềm tin vào những người trực tiếp làm công việc, đồng thời yêu cầu cộng tác chặt chẽ, phản hồi sớm và chịu trách nhiệm về kết quả. Để điều đó vận hành, nhóm cần hiểu đúng ba khái niệm: **tự tổ chức**, **tự quản** và **ranh giới quyền quyết định**.
+The **Agile** mindset places trust in the people directly doing the work while requiring close collaboration, early feedback, and accountability for results. To make that work, a team must understand three concepts accurately: **self-organization**, **self-management**, and **decision boundaries**.
 
-Trong module **AGILE_DEVELOPMENT**, bài học này kết nối giá trị và nguyên tắc Agile với việc thực hành user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc. Những công cụ này chỉ phát huy hiệu quả khi nhóm có đủ quyền đưa ra quyết định phù hợp, biết khi nào cần phối hợp với người khác và có cơ chế cải tiến liên tục.
+In the **AGILE_DEVELOPMENT** module, this lesson connects Agile values and principles with practicing user stories, backlogs, Scrum, Kanban, XP, and workflow measurement. These tools only realize their potential when the team has enough authority to make appropriate decisions, knows when to coordinate with others, and has a mechanism for continuous improvement.
 
-## 1. Phân biệt tự tổ chức, tự quản và tự chủ
+## 1. Distinguishing Self-Organization, Self-Management, and Autonomy
 
-Ba thuật ngữ thường được dùng gần nghĩa nhau nhưng nên tách ra để tránh hiểu sai.
+Three terms are often used almost interchangeably, yet should be separated to avoid misunderstandings.
 
-| Khái niệm | Câu hỏi cốt lõi | Biểu hiện trong nhóm phát triển |
+| Concept | Core Question | Manifestation in a Development Team |
 | --- | --- | --- |
-| **Tự tổ chức** (*self-organizing*) | Nhóm tự hình thành cách phối hợp hiệu quả như thế nào? | Thành viên chủ động trao đổi, chia sẻ kiến thức, điều chỉnh cách cộng tác, phân chia việc theo năng lực và tình hình thực tế |
-| **Tự quản** (*self-managing*) | Nhóm có quyền tự quyết định và điều phối công việc hằng ngày trong phạm vi nào? | Nhóm chọn ai làm gì, khi nào và bằng cách nào để đạt mục tiêu đã thống nhất; tự theo dõi và xử lý trở ngại trong quyền hạn |
-| **Tự chủ** (*autonomy*) | Nhóm có không gian hành động độc lập tới mức nào? | Có quyền chọn giải pháp kỹ thuật, tổ chức thực hiện và đề xuất cải tiến mà không cần phê duyệt mọi bước nhỏ |
-| **Trách nhiệm giải trình** (*accountability*) | Ai chịu trách nhiệm cuối cùng về kết quả của quyết định? | Có mục tiêu, vai trò, tiêu chuẩn chất lượng, cách kiểm tra và người nhận trách nhiệm rõ ràng |
+| **Self-organizing** | How does the team organically form effective ways of collaborating? | Members proactively communicate, share knowledge, adapt collaboration, and divide work according to capability and reality |
+| **Self-managing** | Within what scope does the team have authority to decide and coordinate daily work? | The team chooses who does what, when, and how to achieve agreed goals; monitors and handles obstacles within its authority |
+| **Autonomy** | How much independent room to act is the team granted? | Has authority to pick technical solutions, organize execution, and propose improvements without approval for every small step |
+| **Accountability** | Who bears ultimate responsibility for the outcome of a decision? | Clear goals, roles, quality standards, verification methods, and accountable owners |
 
-**Tự tổ chức** nhấn mạnh cách trật tự và hình thức hợp tác xuất hiện từ chính nhóm. **Tự quản** nhấn mạnh quyền điều phối, ra quyết định về công việc. **Tự chủ** là mức quyền hạn được trao để thực hiện những điều đó. Cả ba cần đi kèm trách nhiệm, mục tiêu chung và khả năng học hỏi.
+**Self-organization** emphasizes how order and collaboration forms emerge from the team itself. **Self-management** emphasizes the authority to coordinate and make decisions about work. **Autonomy** is the degree of authority granted to do so. All three must be paired with accountability, shared goals, and learning capacity.
 
-Không nên diễn giải “tự quản” là “không ai lãnh đạo”, “không cần thống nhất” hoặc “mỗi thành viên được làm theo ý mình”. Một nhóm tự quản tốt có thể phối hợp rất chặt, tuân thủ tiêu chuẩn nghiêm ngặt và chủ động xin hỗ trợ khi gặp giới hạn quyền quyết định.
+"Self-management" should not be interpreted as "no leadership," "no alignment needed," or "every member does whatever they feel like." A strong self-managing team can coordinate tightly, follow strict standards, and proactively request support when reaching decision-authority limits.
 
-### 1.1. Liên hệ với Agile Manifesto và Scrum
+### 1.1. Connection to the Agile Manifesto and Scrum
 
-Các [nguyên tắc hỗ trợ Tuyên ngôn Agile](https://agilemanifesto.org/principles.html) đề cao việc xây dựng dự án quanh những người có động lực, cung cấp môi trường và sự hỗ trợ cần thiết, tin tưởng họ hoàn thành công việc; đồng thời đề cập vai trò của các nhóm tự tổ chức trong việc tạo ra kiến trúc, yêu cầu và thiết kế tốt.
+The [principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) emphasize building projects around motivated individuals, giving them the environment and support they need, and trusting them to get the job done; they also highlight the role of self-organizing teams in producing the best architectures, requirements, and designs.
 
-[Scrum Guide 2020](https://scrumguides.org/scrum-guide.html) dùng thuật ngữ **self-managing Scrum Teams**: nhóm Scrum tự quyết định bên trong nhóm **ai làm gì, khi nào và bằng cách nào**. Điều này đi cùng các trách nhiệm cụ thể của Product Owner, Scrum Master và Developers; không có nghĩa toàn bộ quyền quyết định của tổ chức đều chuyển vào Scrum Team.
+The [Scrum Guide 2020](https://scrumguides.org/scrum-guide.html) uses the term **self-managing Scrum Teams**: the Scrum Team internally decides **who does what, when, and how**. This comes alongside specific accountabilities of the Product Owner, Scrum Master, and Developers; it does not mean all organizational decision rights transfer into the Scrum Team.
 
-Kanban không bắt buộc một bộ vai trò riêng, nhưng khuyến khích chính sách vận hành rõ ràng, quản lý dòng công việc và cải thiện dựa trên quan sát. XP nhấn mạnh năng lực kỹ thuật và cộng tác để nhóm có thể thay đổi giải pháp một cách an toàn. Vì thế, **tự quản là năng lực tổ chức công việc**, còn các framework và thực hành cung cấp những cách hỗ trợ năng lực ấy.
+Kanban does not mandate a fixed set of roles, but encourages explicit operating policies, workflow management, and observation-driven improvement. XP emphasizes technical capability and collaboration so the team can change solutions safely. Therefore, **self-management is an ability to organize work**, while frameworks and practices offer ways to support that ability.
 
-## 2. Vì sao nhóm cần quyền tự quyết trong môi trường nhiều biến động?
+## 2. Why Do Teams Need Decision Authority in High-Change Environments?
 
-Trong phát triển phần mềm, thông tin thay đổi liên tục: người dùng phản hồi, một API bên ngoài trả lỗi, nhóm phát hiện nguy cơ mất dữ liệu hoặc một user story hóa ra lớn hơn dự tính. Người trực tiếp xử lý thường nắm chi tiết mới nhất.
+In software development, information changes constantly: users give feedback, an external API returns errors, the team discovers a data-loss risk, or a user story turns out larger than expected. Those directly doing the work usually hold the freshest details.
 
-Khi quyền quyết định quá xa nơi có thông tin, nhóm phải liên tục đưa vấn đề lên một cấp phê duyệt. Điều đó có thể dẫn tới:
+When decision authority sits too far from where information lives, the team must continually escalate issues to an approval tier. This can lead to:
 
-1. **Chờ đợi kéo dài:** Công việc dừng để xin ý kiến cho những điều có thể giải quyết an toàn tại chỗ.
-2. **Mất ngữ cảnh:** Người phê duyệt nhận bản tóm tắt nên dễ bỏ sót chi tiết kỹ thuật hoặc trải nghiệm người dùng.
-3. **Trách nhiệm mờ nhạt:** Thành viên chỉ làm theo chỉ đạo, khó chủ động phát hiện và sửa vấn đề.
-4. **Phản hồi chậm:** Quyết định để thử một giả thuyết hoặc điều chỉnh nhỏ mất nhiều bước.
-5. **Ít cải tiến:** Nhóm quen làm theo quy trình sẵn có, ít đề xuất điều chỉnh cách làm dù dữ liệu cho thấy điểm nghẽn.
+1. **Prolonged waiting:** work pauses to ask permission for things that could be safely resolved locally.
+2. **Loss of context:** approvers receive summaries and easily miss technical or user-experience nuances.
+3. **Blurred ownership:** members merely follow orders, struggling to proactively spot and fix issues.
+4. **Slow feedback:** deciding to test a hypothesis or make a small adjustment takes too many steps.
+5. **Little improvement:** the team grows accustomed to existing procedures and rarely proposes workflow changes even when data shows bottlenecks.
 
-Tuy nhiên, trao quyền rộng mà thiếu ranh giới cũng gây rủi ro: hai nhóm thay đổi cùng một hợp đồng API mà không phối hợp, một kỹ sư tự bỏ kiểm tra bảo mật để kịp hạn, hoặc nhóm tự thêm tính năng chưa được ưu tiên khiến ngân sách bị phân tán.
+However, granting broad authority without boundaries also brings risks: two teams alter the same API contract without coordinating, an engineer skips a security check to hit a deadline, or a team adds unprioritized features that scatter budget.
 
-**Mục tiêu là đưa quyền quyết định tới gần nơi có thông tin và năng lực phù hợp, đồng thời giữ cơ chế bảo vệ những lợi ích và cam kết chung.**
+**The goal is to move decision authority close to where relevant information and capability reside, while maintaining mechanisms to protect shared interests and commitments.**
 
-## 3. Quyền quyết định cần đi cùng phạm vi, trách nhiệm và ràng buộc
+## 3. Decision Authority Must Accompany Scope, Accountability, and Constraints
 
-Một quyết định không chỉ có câu hỏi “ai được quyết?”. Nên xác định đủ năm thành phần:
+A decision is not just the question "who gets to decide?" Five components should be defined:
 
-| Thành phần | Câu hỏi cần làm rõ | Ví dụ |
+| Component | Question to Clarify | Example |
 | --- | --- | --- |
-| **Mục tiêu** | Quyết định nhằm đạt kết quả gì? | Giúp học viên đăng ký workshop nhanh, chính xác |
-| **Người có quyền quyết định** | Ai có quyền chốt cuối cùng cho phạm vi này? | Developers chọn cách triển khai kỹ thuật trong phạm vi tiêu chuẩn đã có |
-| **Người cần tham vấn** | Quyết định ảnh hưởng tới ai, cần chuyên môn nào? | Product Owner về giá trị, nhóm bảo mật về chính sách, nhóm phụ thuộc về API |
-| **Giới hạn/điều kiện** | Điều gì bắt buộc phải được giữ? | Không xác nhận vượt số chỗ, không lộ dữ liệu học viên, không phá hợp đồng API |
-| **Cách kiểm chứng và leo thang** | Làm sao biết quyết định đúng? Nếu vượt quyền thì làm gì? | Kiểm thử, theo dõi dữ liệu, trao đổi với chủ sở hữu chính sách hoặc cấp có thẩm quyền |
+| **Goal** | What outcome is the decision aiming for? | Help learners register for workshops quickly and accurately |
+| **Decision maker** | Who holds final call within this scope? | Developers choose technical implementation within existing standards |
+| **Consulted parties** | Who does the decision affect, and what expertise is needed? | Product Owner for value, security team for policy, dependent team for API |
+| **Boundaries / conditions** | What must strictly be preserved? | Never overbook seats, never expose learner data, never break API contracts |
+| **Verification & escalation** | How do we know the decision worked? What if it exceeds authority? | Testing, data monitoring, discussing with policy owner or authorized role |
 
-**Ranh giới** không chỉ là “điều cấm”, mà còn định rõ vùng **nhóm được tự chủ hoàn toàn**. Khi ranh giới đủ rõ, thành viên không cần xin phép lặp lại cho những lựa chọn đã nằm trong quyền hạn.
+**Boundaries** are not merely "prohibitions"; they also define the zone where **the team has full autonomy**. When boundaries are clear enough, members do not need repeated permission for choices already inside their authority.
 
-### 3.1. Ba vùng quyết định dễ áp dụng
+### 3.1. Three Practical Decision Zones
 
 ```mermaid
 flowchart TD
-    A["Xuất hiện một quyết định"] --> B{"Nằm trong mục tiêu và ranh giới đã thỏa thuận?"}
-    B -->|"Có"| C{"Có ảnh hưởng đáng kể đến nhóm hoặc cam kết khác?"}
-    C -->|"Không"| D["Nhóm tự quyết, thực hiện và kiểm chứng"]
-    C -->|"Có"| E["Tham vấn các bên liên quan, thống nhất giao diện phối hợp"]
-    B -->|"Không hoặc chưa rõ"| F["Làm rõ quyền hạn với người chịu trách nhiệm phù hợp"]
-    E --> G{"Quyền chốt đã rõ và không vượt ràng buộc?"}
-    G -->|"Có"| D
-    G -->|"Chưa"| F
-    F --> H["Quyết định/ủy quyền/điều chỉnh ranh giới"]
+    A["A decision arises"] --> B{"Within agreed goals and boundaries?"}
+    B -->|"Yes"| C{"Significant impact on other teams or commitments?"}
+    C -->|"No"| D["Team decides, executes, and verifies"]
+    C -->|"Yes"| E["Consult stakeholders, align coordination interface"]
+    B -->|"No or unclear"| F["Clarify authority with appropriate accountable role"]
+    E --> G{"Decision owner clear and within constraints?"}
+    G -->|"Yes"| D
+    G -->|"Not yet"| F
+    F --> H["Decide / delegate / adjust boundaries"]
     H --> D
-    D --> I["Quan sát kết quả và học hỏi"]
+    D --> I["Observe outcomes and learn"]
 ```
 
-- **Vùng tự quyết:** Thay đổi cách tổ chức công việc, refactoring trong phạm vi an toàn, chọn công cụ được phép dùng, thiết kế một thành phần nội bộ. Nhóm quyết và tự chịu trách nhiệm.
-- **Vùng tham vấn:** Thay đổi hợp đồng API, ảnh hưởng quy trình hỗ trợ, cách phát hành tác động nhiều nhóm. Nhóm chủ động đề xuất nhưng phải trao đổi trước với bên chịu ảnh hưởng.
-- **Vùng cần thẩm quyền bổ sung:** Chi tiêu vượt ngân sách, thay đổi chính sách dữ liệu, chấp nhận rủi ro vượt chuẩn hoặc thay đổi cam kết sản phẩm ở cấp tổ chức. Người có thẩm quyền xác nhận hoặc phân quyền rõ ràng.
+- **Autonomous zone:** changing how work is organized, refactoring within safe scope, picking approved tools, designing an internal component. The team decides and bears responsibility.
+- **Consultation zone:** changing API contracts, affecting support workflows, release methods impacting multiple teams. The team proactively proposes changes but must confer with affected parties beforehand.
+- **Additional-authority zone:** over-budget spending, changing data policies, accepting risk above standard thresholds, or altering organizational-level product commitments. An authorized role confirms or explicitly delegates.
 
-Ba vùng là **mô hình minh họa**, không phải phân loại bắt buộc của Agile hoặc Scrum. Với mỗi tổ chức, ngưỡng rủi ro và cách phân quyền cụ thể phải được thống nhất công khai.
+These three zones are an **illustrative model**, not a mandatory classification of Agile or Scrum. For each organization, specific risk thresholds and delegation rules must be openly agreed upon.
 
-### 3.2. Quyền quyết định không đồng nghĩa quyền được bỏ ràng buộc
+### 3.2. Decision Authority Does Not Mean Authority to Drop Constraints
 
-Nếu nhóm được tự chọn công nghệ, quyền ấy thường nằm trong tiêu chuẩn bảo mật, kiến trúc và vận hành của tổ chức. Nếu Developers tự lập kế hoạch Sprint, điều đó không cho phép bỏ Definition of Done hay thay đổi Sprint Goal tùy tiện. Nếu Product Owner chịu trách nhiệm thứ tự Product Backlog, điều đó không có nghĩa Product Owner một mình áp đặt ước lượng kỹ thuật hoặc buộc nhóm làm việc thiếu an toàn.
+If a team can choose technologies, that authority typically sits inside organizational security, architecture, and operational standards. If Developers plan the Sprint themselves, that does not allow dropping the Definition of Done or arbitrarily altering the Sprint Goal. If the Product Owner owns Product Backlog ordering, that does not mean the Product Owner unilaterally dictates technical estimates or forces unsafe work.
 
-Ranh giới tốt cho phép **sáng tạo cách thực hiện**, trong khi giữ nguyên **những điều không được thỏa hiệp** như tính đúng đắn của dữ liệu, bảo vệ người dùng, tuân thủ nghĩa vụ và tính minh bạch của cam kết.
+Good boundaries enable **creativity in how work is done**, while preserving **non-negotiables** such as data correctness, user protection, compliance obligations, and transparency of commitments.
 
-## 4. Ai quyết điều gì trong một nhóm làm việc theo Scrum?
+## 4. Who Decides What in a Scrum Team?
 
-Scrum là một ví dụ cụ thể để hiểu sự phân quyền, **không phải mô hình áp dụng nguyên xi cho mọi đội Agile**.
+Scrum provides a concrete example for understanding delegation, **not a template copied verbatim to every Agile team**.
 
-| Loại quyết định | Trách nhiệm chính trong Scrum | Cách phối hợp và giới hạn |
+| Decision Type | Primary Accountability in Scrum | Collaboration and Boundaries |
 | --- | --- | --- |
-| Mục tiêu sản phẩm, tối đa hóa giá trị | **Product Owner** chịu trách nhiệm hiệu quả quản lý Product Backlog và giá trị sản phẩm | Lắng nghe người dùng, doanh nghiệp và Developers; chịu các ràng buộc chiến lược được tổ chức giao |
-| Nội dung và thứ tự Product Backlog | **Product Owner** chịu trách nhiệm, có thể ủy quyền việc thực hiện công việc cụ thể | Việc thay thứ tự được làm minh bạch; nhu cầu cấp bách không tự động trở thành việc mọi Developers phải làm ngay |
-| Sprint Goal | **Toàn Scrum Team** cùng xác định trong Sprint Planning; Product Owner đề xuất mục tiêu và giải thích giá trị | Developers phối hợp lập kế hoạch; thay đổi phạm vi được thương lượng khi cần mà không làm nguy hại Sprint Goal |
-| Mục nào từ Product Backlog đưa vào Sprint | **Developers** lựa chọn qua trao đổi với Product Owner | Dựa trên năng lực, hiểu biết và mục tiêu Sprint, không phải chỉ nhận một danh sách áp xuống |
-| Cách thực hiện, phân chia và điều chỉnh công việc Sprint | **Developers** tự quản Sprint Backlog và kế hoạch triển khai | Thường xuyên thích ứng khi học thêm; duy trì chất lượng và tính minh bạch |
-| Chất lượng Increment | **Developers** có trách nhiệm tạo Increment đáp ứng Definition of Done | Nếu tổ chức có DoD chung thì tuân thủ tối thiểu tiêu chuẩn đó; không tự gọi phần chưa đạt DoD là hoàn thành |
-| Hiệu quả của Scrum, coaching và tháo gỡ trở ngại | **Scrum Master** chịu trách nhiệm thiết lập và giúp Scrum Team, tổ chức hiểu Scrum | Scrum Master là người phục vụ, hỗ trợ năng lực tự quản; không trở thành “trưởng nhóm phân công việc” |
-| Ngân sách, cấu trúc nhân sự, chính sách toàn tổ chức | **Vai trò quản trị tương ứng của tổ chức** | Scrum không định nghĩa mọi quyền quản trị; cần mô tả rõ cơ chế ra quyết định bên ngoài Scrum Team |
+| Product Goal, maximizing value | **Product Owner** is accountable for effective Product Backlog management and product value | Listens to users, business, and Developers; operates within strategic constraints set by the organization |
+| Product Backlog content and ordering | **Product Owner** is accountable, and may delegate specific tasks | Reordering is transparent; urgent demands do not automatically force Developers to drop everything immediately |
+| Sprint Goal | **Entire Scrum Team** crafts it in Sprint Planning; Product Owner proposes goal and explains value | Developers collaborate on planning; scope is negotiated when needed without jeopardizing the Sprint Goal |
+| Which Product Backlog items enter the Sprint | **Developers** select through discussion with the Product Owner | Based on capacity, understanding, and Sprint Goal, not merely accepting a pushed list |
+| How Sprint work is executed, split, and adapted | **Developers** self-manage the Sprint Backlog and execution plan | Continuously adapt as they learn more; maintain quality and transparency |
+| Increment quality | **Developers** are accountable for creating an Increment meeting the Definition of Done | If an organizational DoD exists, meet it as a minimum; never call unfinished work done |
+| Scrum effectiveness, coaching, removing impediments | **Scrum Master** is accountable for establishing Scrum and helping the Scrum Team and organization understand it | Scrum Master acts as a servant-leader enabling self-management; does not become a "task-assigning team lead" |
+| Budget, staffing structure, organization-wide policy | **Corresponding organizational governance roles** | Scrum does not define all governance powers; decision mechanisms outside the Scrum Team must be made explicit |
 
-Trong Scrum Guide, Product Owner, Scrum Master và Developers là **ba nhóm trách nhiệm** bên trong một Scrum Team; Scrum không đặt các tiểu nhóm cấp bậc nội bộ kiểu “đội phân tích” ra lệnh cho “đội lập trình”. Các cá nhân vẫn có năng lực chuyên sâu khác nhau, và tổ chức vẫn có những quyền quản trị ngoài phạm vi Scrum.
+In the Scrum Guide, the Product Owner, Scrum Master, and Developers are **three accountabilities** inside one Scrum Team; Scrum does not establish internal hierarchical subgroups such as an "analysis team" ordering around a "coding team." Individuals still hold distinct deep expertise, and the organization still retains governance authority outside Scrum's scope.
 
-Ví dụ: Product Owner quyết định nên ưu tiên chức năng **hủy đăng ký workshop** vì giảm chi phí hỗ trợ; Developers tự trao đổi cách lưu trạng thái, kiểm soát giao dịch, triển khai và kiểm thử. Nếu phương án kỹ thuật ảnh hưởng API dùng chung, nhóm cần làm việc với nhóm sở hữu hợp đồng tích hợp trước khi đổi.
+For example: the Product Owner decides to prioritize **workshop registration cancellation** because it lowers support costs; Developers jointly decide how to store state, manage transactions, deploy, and test. If the technical approach affects a shared API, the team must work with the contract-owning team before changing it.
 
-### 4.1. Khác biệt giữa quyền quyết định về *giá trị* và *cách triển khai*
+### 4.1. Difference Between Decisions About *Value* and *Implementation*
 
-Một cách phân tách hữu ích:
+A useful separation:
 
-> **“Vì sao và ưu tiên giá trị nào?”** cần trách nhiệm sản phẩm. **“Làm thế nào để đạt kết quả đó an toàn?”** cần chuyên môn của người thực hiện. **“Chúng ta có thể cam kết phạm vi và thời điểm nào?”** cần thương lượng trên dữ liệu thực tế và các ràng buộc liên quan.
+> **"Why and which value has priority?"** requires product accountability. **"How do we achieve that result safely?"** requires implementer expertise. **"What scope and timing can we commit to?"** requires negotiation grounded in actual data and constraints.
 
-Đây không phải đường ranh cứng tách biệt mọi cuộc hội thoại. Product Owner cần hiểu hệ quả kỹ thuật; Developers cần hiểu giá trị người dùng. Cả nhóm nên cùng khám phá giải pháp, nhưng phải biết **ai có quyền chốt từng loại quyết định** để tránh kéo dài hoặc tranh giành trách nhiệm.
+This is not a rigid wall dividing every conversation. The Product Owner needs to understand technical consequences; Developers need to understand user value. The whole team should explore solutions together, while knowing **who holds the final call for each decision type** to prevent stalls or turf wars.
 
-## 5. Tự tổ chức trong thực tế: quyền chủ động đi cùng phối hợp
+## 5. Self-Organization in Practice: Initiative Paired with Coordination
 
-Giả sử nhóm có năm người gồm kỹ sư backend, frontend, kiểm thử và các thành viên đa kỹ năng. Họ xây tính năng hủy đăng ký workshop. Một cách làm thiếu tự quản là quản lý giao mọi đầu việc nhỏ, chỉ định ai bắt đầu vào ngày nào và yêu cầu mọi thay đổi phải xin xác nhận.
+Suppose a five-person team includes backend, frontend, testing, and multi-skilled members building workshop cancellation. A low-autonomy approach has a manager assigning every small task, dictating who starts on which day, and requiring sign-off for every change.
 
-Với một nhóm tự quản, họ có thể cùng xem user story và tiêu chí chấp nhận, nhận diện rủi ro cạnh tranh dữ liệu, chọn lát cắt đầu cuối, tự trao đổi ai làm trước để tránh bị chờ và giúp nhau kiểm thử. Khi kỹ sư backend bị kẹt, người quen phần dữ liệu có thể hỗ trợ mà không chờ quản lý “điều người”.
+In a self-managing team, members can review the user story and acceptance criteria together, spot data race risks, pick an end-to-end slice, negotiate who starts what to prevent waiting, and help each other test. When a backend engineer gets stuck, someone familiar with data can assist without waiting for a manager to "reassign staff."
 
-Một số hành vi cho thấy nhóm thực sự tự tổ chức:
+Behaviors showing a team truly self-organizes:
 
-- Thành viên **chủ động nhìn mục tiêu và trạng thái chung**, thay vì chỉ quan tâm “việc của tôi”.
-- Người biết ít chủ động nhờ hỗ trợ; người biết nhiều chia sẻ kiến thức để giảm điểm phụ thuộc vào một cá nhân.
-- Công việc được kéo theo năng lực và ưu tiên, giới hạn số việc đang làm, xử lý điểm nghẽn trước khi mở thêm việc.
-- Nhóm cùng đưa ra cách kiểm thử và tiêu chí hoàn thành, không mặc nhiên để công việc chất lượng dồn sang người cuối cùng.
-- Khi phản hồi của người dùng mâu thuẫn với giả định cũ, nhóm đưa bằng chứng lên bàn và đề xuất điều chỉnh backlog hoặc cách làm.
-- Người chịu trách nhiệm được thông báo sớm nếu rủi ro vượt phạm vi quyết định của nhóm.
+- Members **proactively watch shared goals and overall status**, rather than caring only about "my task."
+- Those who know less ask for help early; those who know more share knowledge to reduce single-person bottlenecks.
+- Work is pulled based on capacity and priority, limiting work in progress and resolving bottlenecks before opening more work.
+- The team co-designs testing approaches and completion criteria instead of letting quality work pile onto the last person.
+- When user feedback contradicts prior assumptions, the team brings evidence to the table and proposes adjusting the backlog or approach.
+- Accountable owners are informed early when risks exceed the team's decision scope.
 
-Tự tổ chức **không yêu cầu mọi người luôn đồng thuận**. Các quyết định nhỏ có thể giao cho một cá nhân có năng lực và trách nhiệm rõ; quyết định ảnh hưởng toàn nhóm nên được thảo luận đủ mức. Nếu mọi thứ đều phải được tất cả thành viên bỏ phiếu, nhóm có thể chậm hơn mô hình chỉ huy mà chưa chắc hiểu vấn đề tốt hơn.
+Self-organization **does not require constant consensus from everyone**. Small decisions can be entrusted to a capable individual with clear accountability; decisions affecting the whole team warrant sufficient discussion. If everything required a unanimous team vote, the team could move slower than command-and-control without necessarily understanding the problem better.
 
-## 6. Một tình huống xuyên suốt: thay đổi cách hủy đăng ký workshop
+## 6. An End-to-End Scenario: Changing Workshop Cancellation
 
-Nhóm phát triển nền tảng học tập cần thêm chức năng hủy workshop. User story ban đầu:
+A learning platform development team needs to add a workshop cancellation feature. Initial user story:
 
-> **Là** học viên đã đăng ký workshop, **tôi muốn** hủy đăng ký trước thời hạn cho phép, **để** giải phóng chỗ cho người khác và tự quản lý lịch học.
+> **As** a registered workshop learner, **I want** to cancel my registration before the deadline, **so that** I free up the seat for someone else and manage my learning schedule.
 
-Các bên liên quan có những mối quan tâm khác nhau:
+Stakeholders hold different concerns:
 
-| Vai trò/bên liên quan | Điều họ quan tâm |
+| Role / Stakeholder | What They Care About |
 | --- | --- |
-| Học viên | Hủy dễ dàng, biết kết quả, không bị tính phí sai |
-| Product Owner | Giảm xử lý thủ công nhưng không làm tăng hủy sát giờ |
-| Developers | Dữ liệu nhất quán, xử lý yêu cầu đồng thời, dễ bảo trì |
-| Nhóm vận hành/hỗ trợ | Truy vết được ai hủy, khi nào, có trường hợp cần hỗ trợ |
-| Người chịu trách nhiệm chính sách | Không vi phạm điều kiện hủy, hoàn tiền, lưu vết hoặc bảo vệ dữ liệu |
-| Nhóm quản lý chỗ trống | Không cho hai học viên nhận cùng chỗ khi chỗ được mở lại |
+| Learner | Easy cancellation, clear outcome, no erroneous charges |
+| Product Owner | Reduce manual support while avoiding a spike in last-minute cancellations |
+| Developers | Consistent data, concurrent request handling, maintainability |
+| Operations / Support | Traceability of who canceled, when, and any cases needing assistance |
+| Policy owner | Compliance with cancellation, refund, audit-trail, and data-protection rules |
+| Seat inventory team | Preventing two learners from claiming the same reopened seat |
 
-### 6.1. Phân ranh trước khi bắt tay làm
+### 6.1. Drawing Boundaries Before Starting Work
 
-Nhóm cùng xác nhận:
+The team aligns on:
 
-1. **Kết quả mong muốn:** Học viên đủ điều kiện hủy thành công, chỗ được mở chính xác, nhân viên hỗ trợ giảm thao tác thủ công.
-2. **Quy tắc nghiệp vụ đã có:** Chẳng hạn chỉ hủy tự phục vụ trước mốc khóa danh sách; trường hợp ngoại lệ phải xử lý theo chính sách. Con số và điều kiện cụ thể do bên sở hữu nghiệp vụ chốt.
-3. **Quyền của nhóm:** Chọn phương án kỹ thuật, phân chia việc, thứ tự triển khai trong mục tiêu Sprint, cách kiểm thử và triển khai theo quy trình cho phép.
-4. **Điểm cần tham vấn:** Thay đổi API chia sẻ với nhóm đặt chỗ; thay đổi thông báo ảnh hưởng hỗ trợ; thay đổi chính sách hoàn tiền hoặc giữ dữ liệu cần người sở hữu chính sách xác nhận.
-5. **Điều không được bỏ qua:** Không hủy nhầm người, không giải phóng quá số chỗ, không để trạng thái hệ thống mâu thuẫn, đáp ứng yêu cầu kiểm thử và kiểm soát quyền.
+1. **Desired outcome:** Eligible learners cancel successfully, seats reopen accurately, and support staff do less manual processing.
+2. **Existing business rules:** For example, self-service cancellation is allowed only before the roster lock cutoff; exceptions follow policy. Specific numbers and rules are finalized by the business owner.
+3. **Team authority:** Choosing technical design, splitting work, execution order within the Sprint Goal, testing approach, and deploying via permitted processes.
+4. **Consultation points:** Changes to APIs shared with the booking team; notification changes affecting support; refund or data-retention policy changes requiring policy-owner confirmation.
+5. **Non-negotiables:** Never cancel the wrong person, never over-release seats, never leave inconsistent system state, and meet testing and access-control requirements.
 
-### 6.2. Quyết định loại một: chọn giải pháp kỹ thuật
+### 6.2. Decision Type One: Selecting a Technical Solution
 
-Developers so sánh hai phương án: xử lý đồng bộ trong yêu cầu hủy, hoặc ghi một yêu cầu và xử lý qua hàng đợi. Họ cân nhắc tính nhất quán, độ trễ, thông điệp trạng thái và khả năng phục hồi. Đây thường là **quyết định kỹ thuật của nhóm**, trong giới hạn kiến trúc và chuẩn vận hành đã được chấp thuận.
+Developers compare two options: synchronous processing inside the cancel request, or recording a request and processing via a queue. They weigh consistency, latency, status messaging, and recoverability. This is typically a **team technical decision**, within approved architecture and operational standards.
 
-Nhóm có thể thử kỹ thuật với những trường hợp cạnh tranh và lỗi tích hợp trước khi chốt. Nếu việc dùng hàng đợi mới đòi hỏi chi phí hạ tầng vượt ngân sách hoặc thay đổi kiến trúc chung, họ cần tham vấn người chịu trách nhiệm tương ứng.
+The team can run technical spikes on concurrency and integration failures before deciding. If using a new queue incurs infrastructure cost beyond budget or alters shared architecture, they must consult the appropriate owners.
 
-### 6.3. Quyết định loại hai: có cho hủy sau thời hạn khóa hay không?
+### 6.3. Decision Type Two: Allowing Cancellation After the Cutoff?
 
-Đây là thay đổi **chính sách nghiệp vụ**, có thể liên quan doanh thu, cam kết với mentor và quyền lợi học viên. Developers có thể đề xuất kịch bản và dữ liệu hỗ trợ, nhưng không nên tự nới điều kiện chỉ vì triển khai tiện hơn. Product Owner phối hợp bên sở hữu chính sách để đưa ra hoặc xác nhận quyết định hợp lệ, rồi cập nhật backlog và tiêu chí chấp nhận.
+This is a **business policy** change, potentially impacting revenue, mentor commitments, and learner rights. Developers can propose scenarios and supporting data, but should not unilaterally relax conditions merely because implementation is simpler. The Product Owner coordinates with the policy owner to reach or confirm a valid decision, then updates the backlog and acceptance criteria.
 
-### 6.4. Quyết định loại ba: tăng phạm vi ngay trong Sprint?
+### 6.4. Decision Type Three: Expanding Scope Mid-Sprint?
 
-Trong lúc phát triển, nhóm thấy có nhu cầu bổ sung chức năng hoàn tiền tự động. Product Owner đánh giá giá trị và mức cấp bách; Developers cho biết phụ thuộc, khả năng và rủi ro. Nếu chức năng mới làm phân tán trọng tâm, nhóm có thể đưa vào Product Backlog cho lần kế tiếp. Trong Scrum, nội dung Sprint Backlog có thể được làm rõ và thương lượng khi học thêm nhưng không nên làm nguy hại **Sprint Goal**.
+During development, the team spots a desire to add automated refunds. The Product Owner evaluates value and urgency; Developers share dependencies, capacity, and risks. If the new capability dilutes focus, the team can place it in the Product Backlog for a subsequent cycle. In Scrum, Sprint Backlog scope can be clarified and negotiated as more is learned, without endangering the **Sprint Goal**.
 
-### 6.5. Cách nhận diện việc cần leo thang
+### 6.5. Recognizing What Requires Escalation
 
-Một kỹ sư phát hiện trường hợp hủy dẫn tới mất tiền hoặc sai báo cáo thanh toán. Đây là tình huống cần **dừng thao tác gây hại, thông báo ngay, phối hợp người chịu trách nhiệm tài chính/nghiệp vụ**, rồi xử lý theo quy trình sự cố. Việc tự quản không yêu cầu kỹ sư chờ họp Sprint tiếp theo mới được nêu rủi ro, và cũng không cho phép họ tự chấp nhận rủi ro tài chính vượt quyền.
+An engineer discovers a cancellation edge case that causes lost funds or inaccurate payment reporting. This situation requires **halting harmful actions, notifying immediately, coordinating with finance/business owners**, and following incident procedures. Self-management does not require the engineer to wait until the next Sprint meeting to raise risks, nor does it permit them to unilaterally accept financial risk beyond their authority.
 
-## 7. Cơ chế ra quyết định giúp nhóm không mắc kẹt
+## 7. Decision Mechanisms That Keep the Team Unstuck
 
-Một nhóm cần thỏa thuận **cách ra quyết định** phù hợp với mức tác động của từng vấn đề. Không cần áp một quy trình nặng cho mọi lựa chọn.
+A team must agree on **decision methods** matched to each issue's impact. There is no need to impose a heavy process on every choice.
 
-| Cách ra quyết định | Phù hợp khi | Điểm cần lưu ý |
+| Decision Method | Best Used When | Key Consideration |
 | --- | --- | --- |
-| **Một người chịu trách nhiệm quyết, có tham vấn** | Quyết định chuyên môn cụ thể và phạm vi ảnh hưởng rõ | Người quyết phải nghe đủ bên liên quan và ghi lại lý do khi cần |
-| **Trao đổi để tìm đồng thuận** | Quyết định ảnh hưởng lớn tới cách phối hợp của nhóm | Đặt thời hạn; phân biệt “tôi có lo ngại” và “tôi có quyền phủ quyết” |
-| **Thử nghiệm có giới hạn** | Chưa đủ bằng chứng, lựa chọn có thể đảo ngược và rủi ro kiểm soát được | Chọn thước đo, điều kiện dừng và người chịu trách nhiệm |
-| **Tham vấn liên nhóm hoặc chuyên gia** | Thay đổi giao diện tích hợp, dữ liệu, an toàn hoặc vận hành | Xác định rõ ai đưa ý kiến và ai chốt; không biến tham vấn thành vòng phê duyệt vô hạn |
-| **Leo thang theo thẩm quyền** | Xung đột mục tiêu, rủi ro vượt ngưỡng hoặc không thể tự thống nhất | Cung cấp phương án, tác động và quyết định cần xin; không chỉ chuyển một vấn đề mơ hồ |
+| **One accountable owner decides, with consultation** | Specific technical decision with clear impact scope | Decision maker must hear relevant stakeholders and record rationale when needed |
+| **Discuss toward consensus** | Decisions heavily affecting team collaboration | Time-box it; distinguish "I have a concern" from "I hold a veto" |
+| **Bounded experiment** | Evidence is insufficient, option is reversible, and risk is controllable | Pick metrics, stop conditions, and an accountable owner |
+| **Cross-team or specialist consultation** | Changes to integration interfaces, data, safety, or operations | Clarify who advises and who finalizes; avoid turning consultation into an endless approval loop |
+| **Escalate by authority** | Goal conflicts, risks exceeding thresholds, or inability to align locally | Present options, impacts, and the specific decision needed; do not dump a vague problem |
 
-### 7.1. Đặt thời hạn quyết định theo mức độ rủi ro
+### 7.1. Setting Decision Timelines Based on Risk
 
-Quyết định dễ đảo ngược, tác động nhỏ thường có thể chốt sớm rồi kiểm tra kết quả. Quyết định khó đảo ngược, liên quan dữ liệu hoặc nghĩa vụ dài hạn nên đầu tư nhiều hơn vào bằng chứng và tham vấn.
+Reversible, low-impact decisions can usually be finalized early and verified by outcomes. Hard-to-reverse decisions involving data or long-term obligations deserve greater investment in evidence and consultation.
 
-Ví dụ, đổi nhãn nút trong giao diện có thể thử nhanh sau khi bảo đảm trợ năng và không gây hiểu nhầm nghiêm trọng. Đổi mô hình lưu trữ thông tin thanh toán, hệ thống quyền truy cập hoặc hợp đồng API được nhiều nhóm dùng cần thẩm định và kế hoạch chuyển đổi.
+For example, changing a button label in the UI can be tested quickly once accessibility is verified and serious confusion is ruled out. Changing payment storage schemas, access control systems, or API contracts used by many teams requires thorough review and a migration plan.
 
-Mốc thời gian không nhất thiết tính bằng số ngày cố định. Nhóm nên biết **ai phản hồi, trong thời hạn nào, và nếu chưa có phản hồi thì theo cơ chế nào**. Với rủi ro nghiêm trọng, không được mặc nhiên coi im lặng là sự chấp thuận.
+Timelines need not always be a fixed number of days. The team should know **who responds, within what timeframe, and what mechanism applies if no response arrives**. For severe risks, silence must never be assumed to mean approval.
 
-### 7.2. Mẫu ghi quyết định ngắn
+### 7.2. Short Decision Record Template
 
 ```text
-QUYẾT ĐỊNH: Cách xử lý hủy đăng ký workshop
-MỤC TIÊU: Trả kết quả rõ ràng, giữ dữ liệu chỗ ngồi nhất quán
-PHẠM VI: API hủy và cập nhật chỗ trống
-NGƯỜI CHỐT: Nhóm Developers trong giới hạn kiến trúc cho phép
-CẦN THAM VẤN: Product Owner, nhóm đặt chỗ, vận hành
-LỰA CHỌN: Xử lý đồng bộ / xử lý bất đồng bộ qua hàng đợi
-RÀNG BUỘC: Không xác nhận vượt số chỗ; giữ dấu vết thay đổi
-BẰNG CHỨNG: Kiểm thử cạnh tranh, độ trễ, tình huống lỗi
-LÝ DO CHỌN: ...
-HỆ QUẢ / ĐIỀU CẦN THEO DÕI: ...
-ĐIỀU KIỆN XEM XÉT LẠI: ...
+DECISION: Handling workshop registration cancellation
+GOAL: Return clear result, keep seat inventory data consistent
+SCOPE: Cancellation API and seat availability update
+DECISION MAKER: Developers within approved architectural boundaries
+CONSULTED: Product Owner, booking team, operations
+OPTIONS: Synchronous processing / asynchronous processing via queue
+CONSTRAINTS: Never overbook seats; preserve audit trail
+EVIDENCE: Concurrency tests, latency, error scenarios
+RATIONALE: ...
+CONSEQUENCES / WHAT TO MONITOR: ...
+REVISIT CONDITIONS: ...
 ```
 
-Với quyết định kiến trúc ảnh hưởng lâu dài, mẫu này có thể được mở rộng thành *Architecture Decision Record* (ADR). Với việc nhỏ, một ghi chú ngay trong hạng mục công việc hoặc tài liệu nhóm có thể là đủ.
+For long-lived architectural decisions, this template can expand into an *Architecture Decision Record* (ADR). For minor matters, a short note inside the work item or team documentation may suffice.
 
-## 8. Vai trò của lãnh đạo: tạo điều kiện để nhóm tự quản
+## 8. Leadership's Role: Enabling Self-Managing Teams
 
-Một người lãnh đạo hỗ trợ nhóm Agile không biến mất sau khi “trao quyền”. Họ phải **thiết lập bối cảnh, cung cấp nguồn lực, loại bỏ trở ngại và làm rõ trách nhiệm**, để nhóm không bị giao mục tiêu nhưng thiếu phương tiện thực hiện.
+A leader supporting an Agile team does not vanish after "empowering" them. They must **set context, provide resources, remove obstacles, and clarify accountability**, so the team is not handed goals without the means to achieve them.
 
-### 8.1. Từ giao việc chi tiết sang giao mục tiêu và ranh giới
+### 8.1. From Assigning Detailed Tasks to Assigning Goals and Boundaries
 
-So sánh hai cách giao nhiệm vụ:
+Compare two ways of assigning work:
 
-> **Giao việc chi tiết:** “Lan làm API hủy, Minh làm trang hủy, Huy kiểm thử cuối tuần; dùng đúng thiết kế này; mọi thay đổi báo tôi duyệt.”
+> **Detailed task assignment:** "Lan builds the cancel API, Minh builds the cancel page, Huy tests on Friday; follow this exact design; bring every change to me for approval."
 
-> **Giao mục tiêu và ranh giới:** “Trong đợt này, học viên đủ điều kiện phải tự hủy được workshop và thấy trạng thái chính xác. Giữ chính sách hủy hiện hành, dữ liệu chỗ ngồi nhất quán và các tiêu chuẩn bảo mật. Nhóm tự đề xuất lát cắt, phương án triển khai và cách kiểm chứng; trao đổi ngay nếu cần thay chính sách hoặc hợp đồng dùng chung.”
+> **Goal and boundary assignment:** "In this cycle, eligible learners must be able to self-cancel workshops and see accurate status. Preserve current cancellation policy, consistent seat data, and security standards. The team decides how to slice, implement, and verify; reach out immediately if policy or shared contracts need changes."
 
-Cách thứ hai cho nhóm đủ thông tin về **đích đến và giới hạn**, đồng thời dành không gian cho chuyên môn của những người thực hiện. Lãnh đạo vẫn cần bảo đảm có người trả lời câu hỏi nghiệp vụ, môi trường kiểm thử và điều kiện phối hợp liên nhóm.
+The second approach gives the team sufficient clarity on **destination and limits**, while leaving space for implementers' expertise. Leaders still must ensure business questions get answered, test environments exist, and cross-team coordination conditions are in place.
 
-### 8.2. Những hành động lãnh đạo cụ thể
+### 8.2. Concrete Leadership Actions
 
-| Hành động | Tại sao cần thiết |
+| Action | Why It Matters |
 | --- | --- |
-| Diễn giải mục tiêu bằng kết quả người dùng hoặc kết quả nghiệp vụ | Nhóm hiểu lý do ưu tiên và có tiêu chí đánh giá lựa chọn |
-| Công khai những ranh giới không thể tự thay đổi | Tránh trao quyền mơ hồ hoặc rủi ro vượt thẩm quyền |
-| Đảm bảo đủ kỹ năng, công cụ, quyền truy cập và người tham vấn | Trao quyền trên danh nghĩa nhưng thiếu nguồn lực sẽ không tạo tự chủ thật |
-| Bảo vệ thời gian tập trung, giảm phụ thuộc và tháo gỡ điểm nghẽn hệ thống | Nhóm có khả năng hoàn thành công việc thay vì liên tục chờ người ngoài |
-| Lắng nghe phản biện, khuyến khích báo rủi ro sớm | Tạo môi trường mà thông tin xấu không bị che giấu |
-| Yêu cầu minh bạch mục tiêu, chất lượng và kết quả | Tự quản phải đi cùng trách nhiệm giải trình, không chỉ tự do lựa chọn |
-| Cùng nhóm xem lại ranh giới khi năng lực và bối cảnh thay đổi | Quyền tự chủ có thể được mở rộng có căn cứ, thay vì cố định vĩnh viễn |
+| Frame goals in terms of user or business outcomes | The team understands why priorities exist and has criteria to weigh options |
+| Publish non-negotiable boundaries openly | Prevents vague empowerment or accidental overreach |
+| Ensure adequate skills, tools, access rights, and advisors | Empowerment on paper without resources creates no real autonomy |
+| Protect focus time, reduce dependencies, and remove systemic bottlenecks | Enables the team to finish work instead of constantly waiting on outsiders |
+| Listen to dissent and encourage early risk reporting | Creates an environment where bad news is not hidden |
+| Require transparency of goals, quality, and outcomes | Self-management must pair with accountability, not mere freedom of choice |
+| Review boundaries with the team as capability and context evolve | Autonomy can expand on evidence rather than staying fixed forever |
 
-**Lãnh đạo phục vụ** (*servant leadership*) thường được nhắc tới trong Agile: chú trọng hỗ trợ con người và hệ thống để họ làm việc tốt. Tuy nhiên, tinh thần phục vụ không có nghĩa né tránh các quyết định khó; khi ngân sách, an toàn hoặc chiến lược buộc phải có người chốt, lãnh đạo cần làm rõ quyết định và trách nhiệm.
+**Servant leadership** is frequently cited in Agile: focusing on supporting people and systems so they do great work. However, a service mindset does not mean ducking hard calls; when budget, safety, or strategy forces a call, leaders must clarify the decision and accountability.
 
-## 9. Tự quản không có nghĩa mọi người phải có cùng chuyên môn
+## 9. Self-Management Does Not Mean Everyone Shares Identical Expertise
 
-Nhóm liên chức năng (*cross-functional*) cần có hoặc tiếp cận đủ kỹ năng để tạo giá trị, nhưng từng thành viên không nhất thiết giỏi như nhau mọi lĩnh vực. Kỹ sư bảo mật có hiểu biết chuyên sâu; người thiết kế trải nghiệm có góc nhìn về hành trình người dùng; lập trình viên hiểu hệ thống; Product Owner hiểu mục tiêu và thị trường.
+A cross-functional team needs to possess or access enough skills to create value, yet individuals need not excel equally in every domain. Security engineers hold deep knowledge; experience designers bring user-journey perspective; developers understand the system; the Product Owner understands goals and market.
 
-**Phối hợp chuyên môn** khác với việc dựng hàng rào: “Ai thuộc bộ phận nào chỉ được đụng vào việc ấy.” Trong nhóm tự quản, người có chuyên môn dẫn dắt thảo luận thuộc phạm vi của mình; người khác có quyền đặt câu hỏi, học hỏi và đóng góp, miễn không vượt yêu cầu kiểm soát chất lượng.
+**Cross-specialty collaboration** differs from erecting fences: "Everyone stays inside their own department's lane." In a self-managing team, domain experts lead discussions within their area; others can ask questions, learn, and contribute, provided quality controls are respected.
 
-Các thực hành giúp giảm phụ thuộc vào một người:
+Practices that reduce single-person dependency:
 
-- **Pair programming, code review và chia sẻ kiến thức:** Hai hay nhiều thành viên cùng hiểu những phần quan trọng; quyết định kỹ thuật được thảo luận dựa trên bằng chứng.
-- **Kiểm thử tự động và tích hợp liên tục:** Nhóm dám chỉnh sửa mà vẫn kiểm soát rủi ro hồi quy.
-- **Chính sách hoàn thành minh bạch:** Tránh tình trạng mỗi người có một tiêu chuẩn “đã xong” khác nhau.
-- **Trực quan hóa backlog và WIP:** Mọi người thấy tiến độ chung, điểm nghẽn và cơ hội hỗ trợ.
-- **Retrospective và cải tiến từng bước:** Nhóm thử thay đổi cách phối hợp, quan sát hiệu quả rồi giữ hoặc sửa.
+- **Pair programming, code review, and knowledge sharing:** two or more members understand critical parts; technical decisions are discussed with evidence.
+- **Automated testing and continuous integration:** the team can modify code confidently while controlling regression risk.
+- **Transparent completion policies:** avoids each person having a private definition of "done."
+- **Visualizing backlog and WIP:** everyone sees overall progress, bottlenecks, and opportunities to help.
+- **Retrospectives and incremental improvement:** the team tests collaboration changes, observes results, then keeps or adjusts them.
 
-Tự tổ chức không thay thế yêu cầu phân quyền hệ thống: một người chưa được cấp quyền truy cập dữ liệu nhạy cảm không được tự lấy dữ liệu chỉ để “giúp nhóm nhanh hơn”.
+Self-organization does not override system access controls: someone lacking clearance for sensitive data cannot pull it on their own just to "help the team move faster."
 
-## 10. Khi bất đồng xảy ra: phân biệt tranh luận chuyên môn và xung đột thẩm quyền
+## 10. When Disagreements Arise: Technical Debate vs. Authority Conflict
 
-Bất đồng trong nhóm Agile có thể là dấu hiệu tích cực: những góc nhìn khác nhau đang được đưa ra trước khi quyết định. Vấn đề không nằm ở chỗ có bất đồng, mà ở cách nhóm xử lý để đạt kết quả chung.
+Disagreement in an Agile team can be a healthy sign: diverse viewpoints are surfacing before a decision is locked. The issue is not having disagreements, but how the team handles them to achieve shared outcomes.
 
-### 10.1. Tranh luận chuyên môn
+### 10.1. Technical Debate
 
-Hai kỹ sư bất đồng nên dùng xử lý đồng bộ hay hàng đợi. Họ có thể cùng xác định tiêu chí (độ nhất quán, độ trễ, khả năng khôi phục, độ phức tạp), làm bản thử nhỏ, rồi người có trách nhiệm quyết hoặc nhóm chốt theo thỏa thuận. Sau khi chốt, mọi người hỗ trợ thực thi và sẵn sàng xem lại nếu dữ liệu mới xuất hiện.
+Two engineers disagree on whether to use synchronous processing or a queue. They can jointly define criteria (consistency, latency, recoverability, complexity), build a small spike, and then let the accountable owner or agreed process finalize the choice. Once decided, everyone supports execution and stays ready to revisit if new data emerges.
 
-### 10.2. Xung đột ưu tiên
+### 10.2. Priority Conflict
 
-Product Owner muốn thêm một tính năng ngay; Developers thấy công việc bảo đảm an toàn chưa hoàn thành. Cả hai cần diễn giải mục tiêu, chi phí và rủi ro, điều chỉnh phạm vi hoặc thời điểm theo quyền hạn. Không được dùng “tự quản” làm lý do bỏ chất lượng; cũng không được dùng quyền ưu tiên backlog để buộc nhóm tuyên bố hoàn thành phần chưa đạt chuẩn.
+The Product Owner wants to add a feature immediately; Developers see safety work is still unfinished. Both must articulate goals, costs, and risks, adjusting scope or timing within their authority. "Self-management" must not be used to excuse dropping quality; nor should backlog ordering power be used to pressure the team into calling substandard work complete.
 
-### 10.3. Xung đột giữa các nhóm
+### 10.3. Inter-Team Conflict
 
-Nhóm A muốn đổi API để đi nhanh, nhưng nhóm B đang sử dụng hợp đồng cũ. Hai nhóm cần phối hợp về tương thích, phiên bản, lộ trình chuyển đổi và trách nhiệm vận hành. Nếu không thống nhất được vì mục tiêu cấp tổ chức xung đột, cần chuyển quyết định lên cấp có thẩm quyền với **các phương án và tác động rõ ràng**, không chỉ nói “hai đội không hợp tác”.
+Team A wants to change an API to move fast, while Team B still depends on the old contract. Both teams must coordinate on compatibility, versioning, migration timelines, and operational ownership. If they cannot align because organizational goals conflict, escalate to the appropriate authority with **clear options and impacts**, rather than simply saying "the two teams aren't cooperating."
 
-### 10.4. Cách trao đổi ngắn giúp đi tới quyết định
+### 10.4. A Short Dialogue Flow Toward Decision
 
-Một cuộc trao đổi hiệu quả có thể đi theo chuỗi:
+An effective conversation can follow this sequence:
 
-1. **Nêu mục tiêu chung:** “Chúng ta cần hủy thành công và không sai dữ liệu.”
-2. **Đặt dữ kiện cạnh giả định:** “Hiện API chỗ trống có tình huống xử lý đồng thời; chưa rõ tần suất thực tế.”
-3. **Làm rõ ranh giới:** “Chúng ta tự chọn cách xử lý nội bộ nhưng không tự đổi hợp đồng của nhóm khác.”
-4. **Đề xuất phương án và kiểm chứng:** “Thử phương án A với các kịch bản cạnh tranh; nhờ nhóm B xác nhận điều kiện tương thích.”
-5. **Chỉ định người chốt và mốc phản hồi:** “Nhóm kỹ thuật chốt sau khi có kết quả thử và phản hồi API.”
-6. **Ghi quyết định và hành động:** “Bổ sung kiểm thử, cập nhật backlog và thông báo bên liên quan.”
+1. **State the shared goal:** "We need reliable cancellation without corrupting data."
+2. **Separate facts from assumptions:** "The seat-inventory API currently has concurrency edge cases; actual frequency is still unknown."
+3. **Clarify boundaries:** "We choose our internal processing method, but we cannot unilaterally break another team's contract."
+4. **Propose options and verification:** "Test option A against concurrency scenarios; ask Team B to confirm compatibility conditions."
+5. **Identify decision owner and response deadline:** "Engineering finalizes once spike results and API feedback arrive."
+6. **Record decision and actions:** "Add tests, update backlog, and notify stakeholders."
 
-Khi nhóm có môi trường an toàn về tâm lý, thành viên có thể nói **“tôi chưa biết”, “tôi phát hiện lỗi”, “tôi không đồng ý vì lý do kỹ thuật”** mà không sợ bị trừng phạt chỉ vì đưa ra thông tin bất lợi. Điều này giúp quyết định có bằng chứng tốt hơn, dù không loại bỏ hết bất đồng.
+When a team enjoys psychological safety, members can say **"I don't know yet," "I found a bug," or "I disagree for technical reasons"** without fear of punishment simply for delivering inconvenient news. This leads to better-evidenced decisions, even without eliminating all disagreement.
 
-## 11. Làm rõ ranh giới bằng thỏa thuận nhóm
+## 11. Clarifying Boundaries Through a Team Working Agreement
 
-Một **working agreement** ngắn có thể ghi rõ các quy tắc vận hành tự quản. Ví dụ:
+A concise **working agreement** can capture operating rules for self-management. Example:
 
-| Tình huống | Quy tắc nhóm minh họa |
+| Situation | Illustrative Team Rule |
 | --- | --- |
-| Chọn người thực hiện công việc | Thành viên chủ động nhận việc theo ưu tiên và năng lực; phối hợp khi cần; không mở nhiều việc mới khi việc đang làm còn tắc |
-| Thay đổi cách triển khai | Nhóm kỹ thuật tự thảo luận và quyết trong tiêu chuẩn hiện có; ghi lại khi ảnh hưởng lớn |
-| Thay đổi yêu cầu nghiệp vụ | Cùng Product Owner làm rõ giá trị, tiêu chí chấp nhận và ưu tiên; tránh tự đổi chính sách |
-| Quyết định ảnh hưởng nhóm khác | Tham vấn người sở hữu giao diện hoặc vận hành trước khi làm thay đổi không tương thích |
-| Rủi ro bảo mật/dữ liệu | Dừng hành động có thể gây hại, thông báo người chịu trách nhiệm và dùng quy trình xử lý phù hợp |
-| Công việc chưa đạt chất lượng | Không đánh dấu hoàn thành; nêu rõ vấn đề và kế hoạch xử lý |
-| Quyết định bị tắc | Xác định ai có quyền chốt và thời hạn cần phản hồi, sau đó leo thang nếu vượt quyền |
-| Điều chỉnh cách làm | Thử một thay đổi nhỏ, quan sát kết quả ở retrospective rồi cập nhật thỏa thuận |
+| Picking up work | Members pull work by priority and capacity; coordinate when needed; avoid starting many new items while open work is stalled |
+| Changing implementation | Engineering discusses and decides within existing standards; documents decisions with major impact |
+| Changing business rules | Align with Product Owner on value, acceptance criteria, and priority; avoid unilaterally changing policy |
+| Decisions affecting other teams | Consult interface or operations owners before making incompatible changes |
+| Security / data risks | Halt potentially harmful action, notify accountable owners, and follow proper handling procedures |
+| Substandard work | Never mark done; surface issues and plan remediation |
+| Stalled decisions | Identify who has final call and response deadline, then escalate if beyond authority |
+| Adjusting ways of working | Try one small change, observe outcomes at retrospective, then update the agreement |
 
-Thỏa thuận này hữu ích khi **được cùng nhau hiểu và dùng trong công việc thật**. Một tài liệu dài nhưng không ai biết áp dụng ra sao sẽ không giải quyết được tình trạng quyền hạn mơ hồ.
+This agreement works when it is **mutually understood and applied in real work**. A lengthy document no one knows how to apply will not resolve ambiguous authority.
 
-## 12. Đo lường xem tự quản có tạo ra kết quả hay không
+## 12. Measuring Whether Self-Management Delivers Results
 
-Khó đo “tự quản” bằng một con số duy nhất. Có thể quan sát đồng thời **khả năng ra quyết định**, **dòng công việc**, **chất lượng** và **kết quả người dùng**.
+"Self-management" is hard to capture in a single metric. Observe **decision velocity**, **workflow**, **quality**, and **user outcomes** together.
 
-| Nhóm chỉ báo | Cách quan sát | Cảnh báo khi diễn giải |
+| Signal Group | How to Observe | Cautions in Interpretation |
 | --- | --- | --- |
-| Tốc độ ra quyết định | Thời gian chờ phê duyệt hoặc chờ làm rõ quyền quyết định; số quyết định phải chuyển cấp | Chuyển cấp ít không luôn tốt nếu nhóm đang tự nhận rủi ro quá quyền |
-| Dòng công việc | Cycle time, lead time, WIP, throughput; vị trí thường xuyên bị chờ | Các chỉ số chịu ảnh hưởng kích thước công việc, loại việc và phụ thuộc; cần định nghĩa nhất quán |
-| Chất lượng | Lỗi sau phát hành, tỷ lệ làm lại, kiểm thử, sự cố dữ liệu, thời gian khôi phục | Làm nhanh nhưng tăng lỗi không phải dấu hiệu tự quản hiệu quả |
-| Giá trị sản phẩm | Tỷ lệ người dùng hoàn tất tác vụ, giảm việc hỗ trợ, phản hồi định tính | Số chức năng hoàn thành không thay thế kết quả người dùng |
-| Khả năng cộng tác | Mức lệ thuộc vào một người, thời gian hỗ trợ liên nhóm, trở ngại được giải quyết | Không quy trách nhiệm máy móc cho cá nhân khi nguyên nhân là hệ thống |
-| Mức minh bạch và an toàn tâm lý | Khả năng nêu lỗi, thảo luận bất đồng, tham gia cải tiến qua quan sát và trao đổi | Khảo sát cảm nhận cần bảo mật, không dùng làm công cụ trừng phạt |
+| Decision speed | Wait time for approvals or authority clarification; number of escalations | Fewer escalations is not always better if the team is quietly taking on unauthorized risk |
+| Workflow | Cycle time, lead time, WIP, throughput; recurring wait stages | Metrics depend on work item size, type, and dependencies; keep definitions consistent |
+| Quality | Post-release defects, rework rate, test reliability, data incidents, recovery time | Moving fast while increasing defects is not effective self-management |
+| Product value | User task completion rate, reduced support volume, qualitative feedback | Number of features finished does not replace user outcomes |
+| Collaboration | Reliance on single individuals, cross-team support time, obstacles resolved | Avoid mechanically blaming individuals when causes are systemic |
+| Transparency & psychological safety | Willingness to surface defects, debate options, join improvement via observation and dialogue | Perception surveys must stay confidential and never be used punitively |
 
-Ví dụ, nếu nhóm có thể tự xử lý nhiều quyết định kỹ thuật nhỏ, thời gian chờ giảm và số lỗi không tăng, đó là **tín hiệu tích cực**. Nhưng cần quan sát đủ thời gian và xét các yếu tố khác trước khi kết luận phân quyền là nguyên nhân duy nhất. Nếu “tự quản” đi kèm WIP tăng, nhiều việc chưa xong hoặc lỗi thường xuyên, nhóm cần xem lại mục tiêu, kỹ năng, tiêu chuẩn, ranh giới và cách điều phối.
+For example, if a team resolves many small technical choices locally, wait times drop, and defects do not rise, that is a **positive signal**. Yet observation over sufficient time and other factors are needed before attributing it solely to delegation. If "self-management" coincides with rising WIP, half-finished items, or frequent bugs, the team must review goals, skills, standards, boundaries, and coordination.
 
-Không nên xếp hạng cá nhân dựa trên số lần đưa ra quyết định, số việc nhận hoặc story point. Những cách đo đó dễ khiến người ta tối ưu thành tích cá nhân thay vì chủ động giúp **dòng giá trị chung**.
+Do not rank individuals by number of decisions made, tasks pulled, or story points. Such metrics encourage personal score-maximizing rather than helping the **shared value stream**.
 
-## 13. Những hiểu lầm và phản ví dụ thường gặp
+## 13. Common Misconceptions and Anti-Patterns
 
-| Biểu hiện | Vì sao chưa phải tự quản hiệu quả | Cách điều chỉnh |
+| Symptom | Why It Is Not Effective Self-Management | How to Adjust |
 | --- | --- | --- |
-| Quản lý vẫn chỉ định mọi việc nhỏ nhưng gọi nhóm là “tự quản” | Quyền quyết định thực tế chưa được trao | Làm rõ phạm vi nhóm được tự chọn; lãnh đạo tập trung mục tiêu và trở ngại |
-| “Không có sếp nên mỗi người tự làm việc mình thích” | Thiếu mục tiêu, ưu tiên và trách nhiệm chung | Công khai mục tiêu, backlog, WIP và tiêu chuẩn hoàn thành |
-| Mọi quyết định đều phải được toàn nhóm đồng thuận tuyệt đối | Dễ bế tắc với các lựa chọn ít rủi ro | Giao người chịu trách nhiệm quyết; tham vấn tương xứng mức ảnh hưởng |
-| Product Owner chọn luôn giải pháp kỹ thuật và cách phân công | Chuyên môn người thực hiện ít được sử dụng | Phân biệt giá trị/ưu tiên với kế hoạch và cách triển khai, cùng thảo luận tác động |
-| Developers tự thay chính sách hủy để code đơn giản hơn | Vượt phạm vi quyết định nghiệp vụ | Đề xuất phương án, xin xác nhận người có trách nhiệm chính sách |
-| Scrum Master thành người chỉ huy giao việc | Làm suy yếu trách nhiệm tự quản của Developers | Hướng dẫn, hỗ trợ, tháo gỡ trở ngại và giúp nhóm cải thiện cách phối hợp |
-| Nhóm tự bỏ kiểm thử hoặc kiểm soát quyền để phát hành nhanh | Gây rủi ro cho người dùng, dữ liệu và sản phẩm | Giữ Definition of Done, tiêu chuẩn an toàn và cơ chế dừng |
-| “Trao quyền” nhưng không cấp công cụ, thông tin hay người hỗ trợ | Nhóm chịu trách nhiệm nhưng không có năng lực thực thi | Bổ sung nguồn lực, kỹ năng, quyền truy cập và kênh phối hợp |
-| Nhóm chỉ tối ưu mục tiêu của mình, phá luồng làm việc nhóm khác | Không quản lý phụ thuộc và cam kết hệ thống | Xác định giao diện trách nhiệm, tham vấn và mục tiêu liên nhóm |
-| Vấn đề vượt quyền nhưng không ai dám báo | Nhóm hiểu sai tự quản thành tự giải quyết mọi thứ | Khuyến khích nêu rủi ro sớm và thiết lập đường leo thang cụ thể |
+| Manager still assigns every minor task while calling the team "self-managing" | Actual decision authority was never granted | Clarify what the team can self-select; leader focuses on goals and obstacles |
+| "No boss means everyone works on whatever they like" | Lacks shared goals, priorities, and accountability | Make goals, backlog, WIP, and completion standards transparent |
+| Every decision requires 100% unanimous team agreement | Causes gridlock on low-risk choices | Assign accountable decision owners; consult proportionally to impact |
+| Product Owner dictates technical solutions and task assignments | Implementers' expertise goes unused | Separate value/priority from execution plans; discuss trade-offs together |
+| Developers alter cancellation policy just to simplify code | Crosses into business policy decisions | Propose options and obtain confirmation from the policy owner |
+| Scrum Master turns into a task-assigning boss | Undermines Developers' self-management | Coach, support, remove obstacles, and help the team refine collaboration |
+| Team skips testing or access checks to ship fast | Creates risk for users, data, and product | Uphold Definition of Done, safety standards, and stop-the-line mechanisms |
+| "Empowerment" without tools, data, or support | Team carries accountability without execution capability | Provide resources, skills, access rights, and coordination channels |
+| Team optimizes only its own metrics, breaking other teams' workflows | Fails to manage dependencies and system commitments | Define responsibility interfaces, consultation, and cross-team goals |
+| Issues exceed authority, yet no one dares escalate | Team misinterprets self-management as solving everything alone | Encourage early risk reporting and establish concrete escalation paths |
 
-Những phản ví dụ này cho thấy **tự quản không tự xuất hiện chỉ vì đổi chức danh hoặc áp dụng một cuộc họp Agile**. Nó cần quyền hạn thực, năng lực chuyên môn, sự tin tưởng, giới hạn minh bạch và thói quen phản hồi.
+These anti-patterns demonstrate that **self-management does not emerge just from renaming titles or running an Agile meeting**. It requires real authority, technical capability, trust, transparent limits, and feedback habits.
 
-## 14. Bảy bước xây dựng quyền tự quản có trách nhiệm
+## 14. Seven Steps to Build Responsible Autonomy
 
-### Bước 1. Thống nhất mục tiêu và giá trị cần giao
+### Step 1. Align on Goals and Value to Deliver
 
-Diễn giải mục tiêu bằng kết quả có thể quan sát: “Học viên tự hủy workshop hợp lệ và nhận trạng thái chính xác”, thay vì “phải làm đủ năm màn hình”. Người tham gia cần biết **vì sao** mục tiêu quan trọng và khi nào được coi là tạo giá trị.
+Frame goals as observable outcomes: "Eligible learners can cancel workshops and receive accurate status," rather than "build five screens." Participants need to know **why** the goal matters and when it counts as creating value.
 
-### Bước 2. Xác định các quyền quyết định đang gây chờ đợi hoặc xung đột
+### Step 2. Identify Decisions Currently Causing Waits or Conflict
 
-Lấy những tình huống gần đây: ai quyết thứ tự việc, ai chốt phương án triển khai, ai duyệt thay đổi API, ai xử lý lỗi nghiêm trọng? Ghi những điểm mơ hồ khiến nhóm phải hỏi đi hỏi lại.
+Review recent cases: who decides task order, who finalizes implementation approach, who approves API changes, who handles severe bugs? Note ambiguities that force repeated questions.
 
-### Bước 3. Tạo bản đồ quyền quyết định và ranh giới
+### Step 3. Create a Decision Authority and Boundary Map
 
-Với mỗi loại quyết định, nêu **người có quyền chốt, người cần tham vấn, điều kiện bắt buộc và cơ chế xử lý khi vượt quyền**. Bắt đầu với vài tình huống hay gặp thay vì cố vẽ một ma trận cho mọi quyết định tương lai.
+For each decision type, state **who makes the final call, who must be consulted, mandatory conditions, and escalation steps when exceeding authority**. Start with a few frequent cases instead of trying to draw a matrix for every hypothetical future choice.
 
-### Bước 4. Đảm bảo năng lực và điều kiện thực thi
+### Step 4. Ensure Capability and Execution Conditions
 
-Nhóm có cần môi trường kiểm thử, quyền triển khai, thông tin người dùng, khả năng quan sát sự cố hoặc kỹ năng bổ sung không? Lãnh đạo và những bên liên quan phải giải quyết các thiếu hụt khiến quyền tự chủ trên giấy không thành hành động.
+Does the team need test environments, deployment rights, user insights, incident observability, or additional skills? Leaders and stakeholders must close gaps that keep autonomy on paper from becoming action.
 
-### Bước 5. Thử trao thêm quyền ở phạm vi có thể kiểm soát
+### Step 5. Pilot Expanded Authority in a Controlled Scope
 
-Chẳng hạn, để nhóm tự quyết cách chia một user story thành lát cắt và chọn phương án triển khai trong chuẩn đã thống nhất. Theo dõi thời gian chờ, mức độ hoàn tất, chất lượng và các câu hỏi quyền hạn phát sinh.
+For instance, let the team decide how to slice a user story and pick implementation methods within agreed standards. Track wait times, completion rates, quality, and emerging authority questions.
 
-### Bước 6. Minh bạch quyết định và phản hồi
+### Step 6. Make Decisions and Feedback Transparent
 
-Ghi các quyết định quan trọng, hệ quả, điều kiện xem lại. Trong Sprint Review, buổi xem xét dòng công việc hoặc các cuộc trao đổi phù hợp, nhìn vào phần mềm và dữ liệu thực tế để kiểm tra điều nhóm đã chọn có giúp đạt mục tiêu hay không.
+Record key decisions, consequences, and revisit conditions. In Sprint Reviews, workflow reviews, or relevant syncs, inspect working software and real data to check whether the team's choices help reach goals.
 
-### Bước 7. Cải tiến ranh giới theo bằng chứng
+### Step 7. Refine Boundaries Based on Evidence
 
-Nếu nhóm đủ năng lực và kết quả tốt, cân nhắc mở rộng quyền tự chủ. Nếu lặp lại lỗi vượt quyền hoặc phối hợp yếu, điều chỉnh thỏa thuận, kỹ năng hoặc cơ chế tham vấn. **Thay đổi ranh giới là một phần cải tiến liên tục**, không phải lời phán xét cố định về năng lực con người.
+If the team shows capability and strong results, consider expanding autonomy. If overreach or weak coordination recurs, adjust agreements, skills, or consultation mechanisms. **Adjusting boundaries is part of continuous improvement**, not a permanent judgment on people's worth.
 
-## 15. Bài tập thực hành: ai có quyền chốt?
+## 15. Practice Exercise: Who Has the Final Call?
 
-**Tình huống:** Một nhóm xây chức năng nhắc lịch học qua email. Sprint Goal là giúp người học không bỏ lỡ các buổi học đã đăng ký. Giữa Sprint xảy ra bốn việc:
+**Scenario:** A team is building a study reminder email feature. The Sprint Goal is helping learners not miss registered sessions. Mid-Sprint, four things happen:
 
-1. Kỹ sư thấy cách gửi email hiện tại khó kiểm thử và đề xuất đổi thành hệ thống hàng đợi đã được tổ chức cho phép sử dụng.
-2. Người phụ trách sản phẩm muốn bổ sung thông báo SMS vì một khách hàng doanh nghiệp vừa đề nghị.
-3. Nhóm hỗ trợ yêu cầu giữ nội dung email tối thiểu và không đưa thông tin nhạy cảm vào tiêu đề.
-4. Nhà cung cấp dịch vụ email báo vượt ngưỡng chi phí dự kiến; việc nâng gói cần phê duyệt ngân sách.
+1. An engineer finds the current email-sending method hard to test and proposes switching to an organization-approved queue system.
+2. The product lead wants to add SMS notifications because an enterprise client just requested it.
+3. The support team asks to keep email content minimal and omit sensitive details from subject lines.
+4. The email provider warns of exceeding expected cost thresholds; upgrading the tier requires budget approval.
 
-Với mỗi việc, hãy xác định: **người đề xuất**, **người có quyền chốt**, **ai cần tham vấn**, **ranh giới phải giữ** và **bằng chứng để kiểm chứng quyết định**.
+For each case, identify: **the proposer**, **who has final call**, **who needs consultation**, **boundaries to preserve**, and **evidence to verify the decision**.
 
-### Gợi ý hướng giải
+### Suggested Solution Approach
 
-| Tình huống | Cách xử lý có trách nhiệm |
+| Situation | Responsible Handling |
 | --- | --- |
-| Đổi phương án gửi email | Developers có thể chọn cách triển khai phù hợp với chuẩn kỹ thuật; cần kiểm thử, cân nhắc độ trễ, vận hành và tham vấn nhóm liên quan nếu thay đổi hạ tầng dùng chung |
-| Đề nghị SMS | Product Owner đánh giá giá trị và thứ tự Product Backlog; Scrum Team trao đổi tác động tới Sprint Goal và phạm vi thực tế, tránh tự nhồi thêm việc làm mất tập trung |
-| Yêu cầu bảo vệ dữ liệu trong email | Nhóm phải tuân thủ chính sách liên quan; phối hợp người sở hữu quy định để làm rõ yêu cầu; không coi đây là tùy chọn có thể bỏ vì tiến độ |
-| Vượt chi phí | Developers cung cấp phương án tối ưu hoặc số liệu tải; người có thẩm quyền ngân sách quyết mức chi, nhóm cập nhật kế hoạch theo quyết định |
+| Change email-sending method | Developers can choose implementation aligned with engineering standards; must test, consider latency and operations, and consult relevant teams if altering shared infrastructure |
+| SMS request | Product Owner evaluates value and Product Backlog order; Scrum Team discusses impact on Sprint Goal and realistic scope, avoiding cramming in distracting work |
+| Email data-protection request | Team must comply with relevant policies; coordinate with policy owners to clarify rules; never treat this as optional to save schedule |
+| Cost overrun | Developers provide optimization options or load data; budget authority decides spending level, and the team updates plans accordingly |
 
-**Thử tiếp:** Giả sử đề nghị SMS rất cấp bách nhưng khách hàng không đồng ý dời thời hạn, trong khi nhóm không đủ khả năng thực hiện an toàn trong Sprint hiện tại. Hãy viết hai phương án có nêu giá trị, chi phí, rủi ro và tác động Sprint Goal; xác định người chốt và kênh trao đổi. Một câu trả lời tốt **không chỉ nêu “cần xin phép”**, mà làm rõ cần xin ai quyết điều gì để nhóm tiếp tục hành động.
+**Follow-up challenge:** Suppose the SMS request is urgent and the client refuses to move the deadline, yet the team lacks capacity to build it safely inside the current Sprint. Write two options stating value, cost, risk, and Sprint Goal impact; specify the decision maker and communication channel. A strong answer **does not merely say "ask permission,"** but specifies who must be asked to decide what so the team can keep moving.
 
-## 16. Ghi nhớ và tự kiểm tra
+## 16. Summary and Self-Check
 
-**Tự tổ chức** giúp nhóm hình thành cách phối hợp từ thực tế. **Tự quản** trao cho nhóm quyền điều phối công việc và cách thực hiện trong phạm vi được xác định. **Ranh giới quyền quyết định** giữ cho sự chủ động đó phù hợp với mục tiêu sản phẩm, chất lượng, an toàn và các phụ thuộc. Lãnh đạo có trách nhiệm tạo bối cảnh, cung cấp nguồn lực, làm rõ quyền hạn và hỗ trợ nhóm cải tiến; nhóm có trách nhiệm đưa ra quyết định minh bạch, kiểm chứng kết quả và báo sớm điều vượt thẩm quyền.
+**Self-organization** helps teams form effective collaboration from real work. **Self-management** grants teams authority to coordinate work and execution within defined bounds. **Decision boundaries** keep that initiative aligned with product goals, quality, safety, and dependencies. Leaders are responsible for setting context, providing resources, clarifying authority, and helping teams improve; teams are responsible for making transparent decisions, verifying results, and escalating early when crossing boundaries.
 
-Tự kiểm tra:
+Self-check:
 
-1. Vì sao tự tổ chức, tự quản và tự chủ có liên hệ nhưng không hoàn toàn giống nhau?
-2. Trong Scrum, Product Owner, Developers và Scrum Master chịu các trách nhiệm khác nhau như thế nào khi chọn và thực hiện công việc?
-3. Hãy nêu một quyết định nhóm có thể tự chốt, một quyết định cần tham vấn và một quyết định cần thẩm quyền bổ sung.
-4. Vì sao quyền quyết định kỹ thuật không cho phép tự thay đổi chính sách nghiệp vụ hoặc bỏ chuẩn bảo mật?
-5. Khi hai kỹ sư bất đồng về kiến trúc, làm cách nào để tránh chờ đợi hoặc tranh luận vô hạn?
-6. Một nhóm luôn hoàn thành việc đúng thời hạn nhưng có nhiều lỗi sau phát hành có thể được xem là tự quản hiệu quả không? Vì sao?
-7. Người lãnh đạo cần hỗ trợ gì để một nhóm được trao quyền có thể thực sự tự quản?
-8. Khi một quyết định vượt ranh giới, nhóm nên cung cấp thông tin gì để người có thẩm quyền chốt nhanh và đúng?
+1. Why are self-organization, self-management, and autonomy related yet not identical?
+2. In Scrum, how do the Product Owner, Developers, and Scrum Master hold different accountabilities when selecting and executing work?
+3. Name one decision a team can finalize autonomously, one requiring consultation, and one requiring additional authority.
+4. Why does technical decision authority not allow unilaterally changing business policy or dropping security standards?
+5. When two engineers disagree on architecture, how can you avoid stalled waiting or endless debate?
+6. Can a team that always hits deadlines yet suffers frequent post-release defects be considered effectively self-managing? Why or why not?
+7. What support must leaders provide so an empowered team can genuinely self-manage?
+8. When a decision crosses boundaries, what information should the team supply so the authorized person can decide quickly and accurately?
 
-Hãy kết thúc mỗi cuộc trao đổi về phân quyền bằng ba câu hỏi thực dụng: **“Ai chịu trách nhiệm cho kết quả này?”, “Trong giới hạn nào họ được tự quyết?”, “Khi có thông tin mới hoặc vượt ranh giới, chúng ta phối hợp ra sao?”** Trả lời rõ ba câu hỏi ấy giúp nhóm Agile thích ứng nhanh mà vẫn có trách nhiệm với toàn bộ sản phẩm.
+Close every conversation on delegation with three pragmatic questions: **"Who is accountable for this outcome?", "Within what limits do they decide autonomously?", and "When new information arrives or boundaries are crossed, how do we coordinate?"** Clear answers to these three questions help Agile teams adapt quickly while staying accountable for the whole product.

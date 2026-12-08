@@ -1,65 +1,65 @@
-# Nhận diện khi trừu tượng hóa đang làm bài toán khó hiểu hơn
+# Recognizing When Abstraction Makes the Problem Harder to Understand
 
-Trong lập trình, trừu tượng hóa giúp ta làm việc với những khái niệm quan trọng mà không phải nhìn toàn bộ chi tiết triển khai cùng lúc. Nhưng đôi khi một yêu cầu rất đơn giản lại phải đi qua `interface`, factory, registry, adapter và nhiều lớp trung gian mới tìm được quy tắc thực sự. Khi đó, cơ chế được tạo ra để giảm độ phức tạp có thể trở thành chính nguồn gây khó hiểu.
+In programming, abstraction lets us work with important concepts without seeing every implementation detail at once. Yet sometimes a very simple requirement must pass through an `interface`, factory, registry, adapter, and multiple intermediate layers just to find the actual rule. When that happens, the mechanism created to reduce complexity can become the very source of confusion.
 
-Bài học thuộc chương **Độ phức tạp** của module `CODE_QUALITY_FUNDAMENTALS`. Mục tiêu của module là hiểu những thuộc tính giúp mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Một trừu tượng tốt có thể hỗ trợ cả ba mục tiêu; trừu tượng không phù hợp lại khiến người đọc mất nhiều công lần theo mã, dễ sửa nhầm và khó đánh giá tác động khi yêu cầu thay đổi.
+This lesson belongs to the **Complexity** chapter of the `CODE_QUALITY_FUNDAMENTALS` module. The module's goal is to understand the attributes that make source code **reliable, understandable, and modifiable**. A good abstraction supports all three goals; a mismatched abstraction forces readers to spend extra effort tracing code, invites accidental mistakes, and obscures impact when requirements change.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt việc **che giấu chi tiết không quan trọng** với việc **che mất quy tắc nghiệp vụ quan trọng**.
-- Nhận biết các dấu hiệu cho thấy độ gián tiếp, tính tổng quát hoặc số tầng đang làm bài toán khó hiểu hơn.
-- Đánh giá một trừu tượng theo đường đi của thay đổi thực tế, thay vì chỉ đếm số lớp hoặc phương thức.
-- Biết khi nào nên giữ một giải pháp trực tiếp, dùng hàm có tên rõ, tạo kiểu miền, hoặc duy trì một interface có lý do.
-- Refactor cấu trúc thừa trong khi bảo vệ hành vi bằng kiểm thử.
+- Distinguish between **hiding unimportant details** and **obscuring important business rules**.
+- Spot signs that indirection, generality, or layering is making the problem harder to understand.
+- Evaluate an abstraction along the path of real changes rather than merely counting classes or methods.
+- Know when to keep a direct solution, use a clearly named function, create domain types, or keep a justified interface.
+- Refactor redundant structure while protecting behavior with tests.
 
-## 1. Trừu tượng hóa giải quyết vấn đề gì?
+## 1. What Problem Does Abstraction Solve?
 
-**Trừu tượng hóa** là biểu diễn một ý tưởng bằng hợp đồng hoặc khái niệm phù hợp, để người sử dụng không phải xử lý mọi chi tiết bên trong. Ví dụ:
+**Abstraction** represents an idea through an appropriate contract or concept so callers do not have to handle every internal detail. Example:
 
 ```java
 long totalVnd = invoice.calculateTotalVnd();
 ```
 
-Người đọc có thể hiểu ý định “tính tổng hóa đơn” ngay cả khi chưa xem cách cộng các dòng hàng, thuế hay giảm giá. Nếu phương thức có hợp đồng rõ, tên phù hợp và hành vi nhất quán, việc giấu thuật toán là hữu ích.
+Readers grasp the intent “calculate invoice total” without inspecting how line items, taxes, or discounts are summed. When a method has a clear contract, fitting name, and consistent behavior, hiding the algorithm is helpful.
 
-Ngược lại, đoạn:
+By contrast, consider:
 
 ```java
 boolean result = executor.execute("rule-17", context);
 ```
 
-chỉ cho biết chương trình gọi một cơ chế thực thi. Người đọc không biết `rule-17` là gì, `context` chứa gì, kết quả `true` có ý nghĩa nào hoặc quy tắc nằm ở đâu. Trừ khi bài toán thật sự cần định danh và thực thi quy tắc động, cách biểu đạt này **đẩy ý nghĩa nghiệp vụ ra khỏi chỗ sử dụng**.
+This only reveals that the program invokes an execution engine. Readers cannot tell what `rule-17` is, what `context` holds, what `true` means, or where the rule lives. Unless the problem truly demands dynamic rule registration and execution, this expression **pushes business meaning away from the call site**.
 
-Điều quan trọng là phân biệt hai loại phức tạp:
+It is crucial to distinguish two kinds of complexity:
 
-- **Phức tạp vốn có (*essential complexity*):** bắt nguồn từ vấn đề thực tế, chẳng hạn quy tắc giá có nhiều mức, giao dịch phải đảm bảo tính nhất quán, hay hệ thống kết nối nhiều nhà cung cấp khác nhau.
-- **Phức tạp do giải pháp tạo thêm (*accidental complexity*):** đến từ cơ chế, cấu hình, phụ thuộc hoặc quy ước mà chính thiết kế đưa vào, chẳng hạn dùng công cụ quy tắc tổng quát cho đúng một phép so sánh cố định.
+- **Essential complexity:** stems from the real problem—such as multi-tier pricing rules, transactions needing consistency, or integrating multiple distinct providers.
+- **Accidental complexity:** stems from mechanisms, configuration, dependencies, or conventions introduced by the design itself—such as using a general rule engine for a single fixed comparison.
 
-Không thể loại bỏ hết sự phức tạp vốn có bằng cách viết ít dòng hơn. Nhưng có thể hạn chế phần phức tạp do cách tổ chức mã thêm vào mà không đem lại lợi ích tương xứng.
+Essential complexity cannot be erased merely by writing fewer lines. However, you can curb complexity added by code organization that brings no commensurate benefit.
 
-### “Ít dòng mã” chưa chắc là “đơn giản”
+### “Fewer Lines of Code” Does Not Mean “Simpler”
 
-So sánh:
+Compare:
 
 ```java
 return map.get(key).apply(context);
 ```
 
-và:
+with:
 
 ```java
 return order.isVip() || order.subtotalVnd() >= FREE_SHIPPING_THRESHOLD_VND;
 ```
 
-Dòng đầu ngắn hơn nhưng có thể buộc người đọc tìm cách khởi tạo `map`, nguồn của `key`, kiểu của `context`, hàm được đăng ký và quy tắc xử lý thiếu key. Dòng sau dài hơn nhưng trình bày trực tiếp nghiệp vụ: khách VIP hoặc đơn đạt ngưỡng được miễn phí giao hàng.
+The first line is shorter yet can force readers to hunt down how `map` is populated, where `key` comes from, the type of `context`, registered functions, and missing-key handling. The second line is longer yet states the business rule directly: VIP customers or orders reaching the threshold get free shipping.
 
-Chi phí đọc mã không thể suy ra từ số ký tự. Cần xét **số khái niệm phải hiểu, số bước phải lần theo và những giả định không được nói rõ**.
+Code-reading cost cannot be inferred from character count. Weigh **how many concepts must be understood, how many steps must be traced, and what unstated assumptions exist**.
 
-## 2. Ví dụ: một quy tắc nhỏ bị bao quanh bởi cơ chế lớn
+## 2. Example: A Small Rule Surrounded by Heavy Machinery
 
-Giả sử hệ thống bán hàng mới có một quy tắc: khách VIP hoặc đơn từ 500.000 VND được miễn phí giao hàng. Quy tắc chỉ được đánh giá tại một nơi và chưa có nhu cầu chỉnh động lúc chạy.
+Suppose a new e-commerce system has one rule: VIP customers or orders of at least 500,000 VND receive free shipping. The rule is evaluated in one place with no need for runtime dynamic editing.
 
-Một nhóm chọn giải pháp tổng quát để “sẵn sàng cho mọi loại quy tắc”:
+A team chooses a general solution to be “ready for any kind of rule”:
 
 ```java
 import java.util.List;
@@ -88,7 +88,7 @@ final class RuleEngine<T> {
 }
 ```
 
-Để sử dụng, ứng dụng phải đăng ký các quy tắc:
+To use it, the application must register rules:
 
 ```java
 RuleEngine<Order> engine = new RuleEngine<>(Map.of(
@@ -102,20 +102,20 @@ RuleEngine<Order> engine = new RuleEngine<>(Map.of(
 boolean eligible = engine.matchesAny("free-shipping", order);
 ```
 
-Thiết kế này *có thể* hợp lý khi ứng dụng cần đăng ký nhiều bộ quy tắc độc lập, chọn tên bộ quy tắc theo cấu hình và phối hợp các điều kiện ở nhiều nơi. Nhưng trong bối cảnh chỉ có một quy tắc cố định, nó thêm các khái niệm mà người đọc phải hiểu:
+This design *might* make sense if the app needed to register many independent rule sets, select rule names from config, and compose conditions in many places. Yet for one fixed rule, it forces readers to learn additional concepts:
 
-1. `Rule<T>` là hợp đồng gì?
-2. `RuleEngine<T>` kết hợp các quy tắc bằng `anyMatch` hay `allMatch`?
-3. Chuỗi `"free-shipping"` được khai báo và đối chiếu ở đâu?
-4. Các lambda được đăng ký tại điểm khởi tạo nào?
-5. Nếu tên rule bị gõ sai, lỗi xảy ra lúc biên dịch hay khi chạy?
-6. Có trường hợp nào cần thay danh sách quy tắc trong lúc ứng dụng đang hoạt động không?
+1. What contract does `Rule<T>` define?
+2. Does `RuleEngine<T>` combine rules with `anyMatch` or `allMatch`?
+3. Where is the `"free-shipping"` string declared and matched?
+4. At which startup point are the lambdas registered?
+5. If a rule name has a typo, is it caught at compile time or runtime?
+6. Is there any requirement to swap the rule list while the app is running?
 
-Dù bản thân các lớp không quá dài, đường đi để hiểu một điều kiện nghiệp vụ đã trở nên quanh co.
+Even though none of the classes are very long, the path to understand a single business condition became convoluted.
 
-### Giải pháp trực tiếp theo đúng nhu cầu
+### A Direct Solution Matching Actual Needs
 
-Nếu chưa cần cơ chế đăng ký, một lớp có tên nghiệp vụ có thể diễn đạt đầy đủ:
+Without a registration requirement, a domain-named class expresses the rule cleanly:
 
 ```java
 final class FreeShippingPolicy {
@@ -132,21 +132,21 @@ final class FreeShippingPolicy {
 }
 ```
 
-Điểm sử dụng:
+Call site:
 
 ```java
 boolean eligible = freeShippingPolicy.isEligible(order);
 ```
 
-Ở đây, **trừu tượng vẫn tồn tại**: `FreeShippingPolicy` che giấu chi tiết kiểm tra điều kiện và đặt tên cho một khái niệm nghiệp vụ. Nhưng nó không bắt người đọc hiểu registry, tên chuỗi hay cách kết hợp danh sách quy tắc.
+Here **abstraction still exists**: `FreeShippingPolicy` hides condition-checking details and names a business concept. Yet it does not force readers to understand a registry, string keys, or rule-list combination semantics.
 
-Hai cách triển khai không thể đánh giá chỉ bằng một tiêu chí “có dùng interface hay không”. Cần đối chiếu với **những thay đổi hệ thống thật sự cần tiếp nhận**.
+Two implementations cannot be judged solely by “whether an interface is used.” Compare them against **the changes the system actually needs to accommodate**.
 
-## 3. Dấu hiệu trừu tượng đang tăng chi phí hiểu mã
+## 3. Signs That Abstraction Is Raising Comprehension Cost
 
-### 3.1. Muốn hiểu một quyết định nhỏ phải nhảy qua quá nhiều nơi
+### 3.1. Jumping Across Too Many Places to Understand One Small Decision
 
-Ví dụ luồng gọi:
+Example call flow:
 
 ```text
 OrderController
@@ -155,51 +155,51 @@ OrderController
             -> RuleDispatcher
                 -> RuleRegistry
                     -> FreeShippingHandler
-                        -> điều kiện VIP hoặc đạt ngưỡng
+                        -> VIP or threshold condition
 ```
 
-Một tầng trung gian có thể có ý nghĩa nếu nó xử lý điều phối, chuyển đổi mô hình hoặc bảo vệ ranh giới. Nhưng nếu hầu hết phương thức chỉ nhận tham số rồi chuyển nguyên xi sang tầng kế tiếp, chúng tạo thêm đường đi mà không thêm khái niệm hữu ích.
+An intermediate layer has value when it handles orchestration, model conversion, or boundary protection. When most methods merely pass parameters untouched to the next layer, they add traversal paths without adding useful concepts.
 
-**Cách nhận diện:** chọn một yêu cầu như “đổi ngưỡng miễn phí giao hàng” và thử lần từ API tới nơi thực hiện quyết định. Nếu người đọc phải xem nhiều file chỉ để tìm một so sánh, hãy kiểm tra vai trò thật sự của các tầng.
+**How to spot it:** pick a change like “update the free-shipping threshold” and trace from the API down to the decision. If readers must open many files just to find a single comparison, inspect each layer's real role.
 
-Không có ngưỡng cứng như “hơn ba lớp là sai”. Một hệ thống có HTTP layer, domain layer và persistence layer vì yêu cầu phân tách trách nhiệm vẫn có thể rất dễ hiểu. Vấn đề là **mỗi tầng có trách nhiệm riêng có thể giải thích được hay không**.
+There is no rigid cutoff like “more than three layers is wrong.” A system with HTTP, domain, and persistence layers for separation of concerns can remain very readable. What matters is **whether each layer holds an explainable responsibility of its own**.
 
-### 3.2. Tên tổng quát che khuất ý định nghiệp vụ
+### 3.2. Generic Names Obscuring Business Intent
 
-Các tên như `GenericProcessor`, `BaseManager`, `AbstractHandler`, `RuleExecutor`, `PayloadContext` hoặc `execute(Object input)` không nhất thiết sai. Nhưng nếu đây là tất cả những gì lộ ra ở API, người đọc phải tự suy đoán ý nghĩa từ mã thực thi.
+Names like `GenericProcessor`, `BaseManager`, `AbstractHandler`, `RuleExecutor`, `PayloadContext`, or `execute(Object input)` are not automatically wrong. Yet when that is all the API exposes, readers must guess meaning from implementation code.
 
-So sánh:
+Compare:
 
 ```java
 Object execute(String action, Map<String, Object> context);
 ```
 
-với:
+with:
 
 ```java
 ShippingQuote calculateShippingQuote(Order order);
 ```
 
-Chữ ký thứ hai truyền tải nhiệm vụ, đầu vào và đầu ra. Chữ ký thứ nhất đòi hỏi kiến thức ngoài kiểu dữ liệu: khóa `action` hợp lệ, các trường bắt buộc trong `context`, kiểu của kết quả và cách báo lỗi.
+The second signature communicates task, input, and output. The first demands out-of-band knowledge: valid `action` keys, required entries in `context`, result type, and error conventions.
 
-Một abstraction nên **rút gọn số khái niệm người gọi phải biết**. Nếu phải có tài liệu dài mới giải thích được cách gọi đúng một phép tính đơn giản, hợp đồng có thể quá tổng quát.
+An abstraction should **reduce the number of concepts a caller must know**. If calling a simple calculation correctly requires pages of documentation, the contract may be over-generalized.
 
-### 3.3. Mọi thay đổi vẫn phải sửa cả lớp trừu tượng lẫn các triển khai
+### 3.3. Every Change Still Modifies Both the Abstraction and All Implementations
 
-Tạo interface với mục tiêu cô lập các biến thể, nhưng mỗi lần thêm quy tắc lại phải:
+Interfaces are created to isolate variations, yet every new rule forces you to:
 
-- Thêm phương thức vào interface chung.
-- Sửa toàn bộ lớp triển khai, kể cả lớp không dùng phương thức đó.
-- Cập nhật factory và cấu hình.
-- Chỉnh các điểm gọi để truyền thêm cờ hoặc dữ liệu tổng quát.
+- Add a method to the shared interface.
+- Update every implementing class, even those that do not use that method.
+- Update factories and configuration.
+- Adjust call sites to pass extra flags or generic data.
 
-Đây là dấu hiệu hợp đồng chưa xác định đúng **điểm biến thiên**. Một interface tên đẹp không tự làm các thành phần độc lập.
+This signals the contract did not identify the real **axis of variation**. A pretty interface name does not make components independent.
 
-Ví dụ, nếu một `PaymentProvider` vừa tính phí, vừa gửi email, vừa quản lý kho, các nhà cung cấp chỉ làm thanh toán vẫn bị buộc biết tới chức năng không liên quan. Có thể tách hợp đồng theo trách nhiệm hoặc bỏ đi phần trừu tượng không cần thiết.
+For instance, if a `PaymentProvider` computes fees, sends emails, and manages inventory, payment-only providers are forced to know unrelated features. Split contracts by responsibility or drop unnecessary abstraction.
 
-### 3.4. Cấu hình trở thành ngôn ngữ lập trình thứ hai
+### 3.4. Configuration Becomes a Second Programming Language
 
-Một cơ chế cấu hình ban đầu chỉ để chọn chiến lược; sau đó chứa điều kiện, ưu tiên, biểu thức, tên trường, tham số và cơ chế kế thừa:
+A config mechanism that starts out just picking a strategy gradually accumulates conditions, priorities, expressions, field paths, parameters, and inheritance rules:
 
 ```yaml
 rules:
@@ -213,13 +213,13 @@ rules:
         value: 500000
 ```
 
-Khi đó, người bảo trì phải hiểu **hai hệ thống**: Java thực thi công cụ quy tắc và ngôn ngữ cấu hình chứa quy tắc nghiệp vụ. Những lỗi như gõ sai `customer.flags.vip` có thể chỉ lộ ra khi chạy.
+Maintainers now have to understand **two systems**: Java running the rule engine and a config language holding business rules. Typos like `customer.flags.vip` may surface only at runtime.
 
-Cấu hình động là yêu cầu hợp lệ khi đội vận hành cần chỉnh quy tắc mà không phát hành mã, cần audit phiên bản hoặc cần cho nhiều đối tác khai báo chính sách. Nhưng nếu đội lập trình vẫn phải deploy mỗi lần sửa file cấu hình, cơ chế này có thể chỉ di chuyển độ phức tạp từ mã Java sang YAML.
+Dynamic config is legitimate when operations teams must adjust rules without deploying code, need version audits, or let multiple partners declare policies. However, if developers still deploy on every config file edit, this mechanism may simply move complexity from Java into YAML.
 
-### 3.5. Quá nhiều chuyển đổi dữ liệu không mang thêm ý nghĩa
+### 3.5. Too Many Data Conversions Adding No Meaning
 
-Một luồng kiểu:
+A flow like:
 
 ```text
 OrderRequest
@@ -231,105 +231,105 @@ OrderRequest
   -> OrderResponse
 ```
 
-có thể làm người đọc mất dấu dữ liệu nào quan trọng, trường nào có thể rỗng và điều kiện nào đã được kiểm tra.
+can make readers lose track of which fields matter, which can be null, and which checks already ran.
 
-Việc chuyển từ HTTP DTO sang mô hình nghiệp vụ hoặc từ database entity sang dữ liệu trả về thường có lý do rõ ràng. Nhưng nhiều phép chuyển đổi chỉ sao chép cùng trường mà không thêm validation, trách nhiệm hay ranh giới phụ thuộc có thể gây thêm lỗi ánh xạ và chi phí duy trì.
+Converting an HTTP DTO to a domain model or a database entity to a response usually has a clear reason. Yet multiple conversions that merely copy identical fields without adding validation, responsibility, or dependency boundaries add mapping bugs and maintenance cost.
 
-### 3.6. Đa hình được dùng để né một điều kiện đơn giản
+### 3.6. Polymorphism Used to Dodge a Simple Conditional
 
-Nếu hai trường hợp ngắn, ổn định và cùng thay đổi một lúc, `switch` có thể là lựa chọn rõ ràng. Tạo hierarchy gồm `BaseAction`, `ActionFactory` và hàng loạt `ActionImpl` chỉ để tránh một `switch` đôi khi làm tăng số nơi phải xem.
+When two cases are short, stable, and change together, a `switch` can be clear. Creating a hierarchy of `BaseAction`, `ActionFactory`, and multiple `ActionImpl` classes merely to avoid a `switch` sometimes increases places to inspect.
 
-Ngược lại, khi mỗi biến thể có thuật toán lớn, phụ thuộc riêng hoặc lịch phát hành độc lập, đa hình hoặc Strategy có thể làm mã dễ thay đổi hơn. **Số lượng nhánh không đủ để quyết định**; quan trọng là mức độ độc lập và tốc độ thay đổi của chúng.
+Conversely, when each variant holds a sizable algorithm, separate dependencies, or independent release cadence, polymorphism or Strategy can make code easier to change. **Branch count alone does not decide**; independence and rate of change matter more.
 
-### 3.7. Kiểm thử chủ yếu xác nhận các lớp trung gian gọi nhau
+### 3.7. Tests Mainly Verify That Intermediate Layers Call One Another
 
-Nếu unit test cho `Facade` chỉ kiểm tra nó gọi `Service`, test cho `Service` chỉ kiểm tra nó gọi `Registry` và test cho `Registry` chỉ kiểm tra nó gọi `Handler`, hệ thống có thể có rất nhiều test nhưng ít test xác nhận quy tắc nghiệp vụ.
+If unit tests for `Facade` only assert it calls `Service`, tests for `Service` only assert it calls `Registry`, and tests for `Registry` only assert it calls `Handler`, the suite may have lots of tests yet few verifying actual business rules.
 
-Đây là tín hiệu cần kiểm tra: liệu thiết kế đang khiến ta phải bảo vệ những đường nối trung gian, trong khi hành vi “VIP được miễn phí giao hàng” lại khó kiểm thử tại một điểm rõ ràng?
+This is a warning sign: does the design force us to guard intermediate wiring while “VIP gets free shipping” is hard to test in one clear spot?
 
-Mock vẫn hữu ích ở ranh giới với dịch vụ ngoài. Vấn đề không nằm ở công cụ mock mà ở việc **test bám vào cấu trúc nội bộ nhiều hơn hợp đồng hành vi**.
+Mocks remain useful at boundaries with external services. The problem lies not in mocking tools, but in **tests coupling tightly to internal structure rather than behavioral contracts**.
 
-## 4. Đánh giá bằng câu hỏi cụ thể thay vì cảm giác
+## 4. Evaluating with Concrete Questions Rather Than Gut Feel
 
-Khi nghi ngờ một abstraction đang cản trở, hãy thử phân tích một đường đi của yêu cầu thay đổi. Không cần ngay lập tức xóa lớp.
+When suspecting an abstraction is getting in the way, trace the path of a real change request before rushing to delete classes.
 
-| Câu hỏi kiểm tra | Dấu hiệu abstraction hữu ích | Dấu hiệu cần xem lại |
+| Check question | Sign of useful abstraction | Sign needing review |
 | --- | --- | --- |
-| Nó đặt tên cho điều gì? | Một khái niệm miền hoặc một ranh giới kỹ thuật xác định | Một từ tổng quát như “processor” nhưng không rõ xử lý gì |
-| Người gọi cần biết bao nhiêu? | Chỉ biết hợp đồng và dữ liệu cần thiết | Phải biết key, thứ tự đăng ký, kiểu cast, cấu hình ẩn |
-| Nó che chi tiết nào? | Thuật toán hoặc thay đổi không cần cho mục tiêu của người gọi | Che luôn điều kiện nghiệp vụ quan trọng |
-| Khi thêm yêu cầu, sửa ở đâu? | Thay đúng một triển khai hoặc một điểm rõ nghĩa | Phải đồng thời sửa base type, registry và nhiều wrapper |
-| Lỗi có được phát hiện sớm không? | Kiểu dữ liệu và bất biến giúp phát hiện khi biên dịch/khởi tạo | Sai key, sai kiểu và thiếu handler chỉ lộ lúc chạy |
-| Có biến thể thực tế nào? | Có nhiều triển khai với trách nhiệm độc lập hoặc yêu cầu tích hợp đã rõ | Chỉ có một trường hợp và mọi khả năng khác đều là giả định |
-| Nếu bỏ abstraction, chuyện gì xảy ra? | Mất khả năng cô lập, test, thay thế hoặc bảo vệ phụ thuộc quan trọng | Luồng đơn giản hơn và không mất hợp đồng thực sự cần thiết |
+| What does it name? | A domain concept or defined technical boundary | A generic word like “processor” with unclear duties |
+| How much must callers know? | Only the contract and required data | Must know string keys, registration order, casts, hidden config |
+| What details does it hide? | Algorithms or changes irrelevant to caller's goal | Hides critical business conditions |
+| When requirements expand, where do edits go? | One implementation or one clear spot | Must edit base types, registries, and multiple wrappers together |
+| Are errors caught early? | Types and invariants catch errors at compile/startup | Wrong keys, types, or missing handlers fail only at runtime |
+| Are there real variants? | Multiple implementations with distinct duties or evidenced integration needs | Only one case exists and others are purely hypothetical |
+| What happens if removed? | Loses isolation, testability, substitutability, or key dependency protection | Flow simplifies without losing any needed contract |
 
-Đây là bảng **gợi ý điều tra**, không phải bộ tiêu chí chấm điểm tự động. Một interface chỉ có một triển khai vẫn có thể rất hữu ích ở ranh giới với cơ sở dữ liệu, cổng thanh toán hoặc API bên ngoài. Một phương thức ngắn cũng có thể cần trừu tượng hóa nếu nó diễn đạt khái niệm dùng rộng rãi.
+This table is an **investigation guide**, not an automated scoring rubric. An interface with one implementation can still be very valuable at boundaries with databases, payment gateways, or external APIs. Even a short method may warrant abstraction if it expresses a widely reused concept.
 
-### Thử “mô phỏng một thay đổi” (*change simulation*)
+### Try “Change Simulation”
 
-Giả sử sản phẩm yêu cầu: “Khách VIP chỉ được miễn phí khi đơn có ít nhất một mặt hàng đủ điều kiện.”
+Suppose product asks: “VIP customers get free shipping only when the order contains at least one eligible item.”
 
-Hãy đánh giá các cách triển khai bằng cách hỏi:
+Evaluate candidate designs by asking:
 
-1. Có xác định được nơi đặt quy tắc mới trong vài phút đọc không?
-2. Có cần sửa lớp không liên quan chỉ vì giao diện quá tổng quát không?
-3. Có cần thay cấu hình, key chuỗi hoặc tên handler cùng lúc không?
-4. Có test nào đang mô tả hành vi miễn phí giao hàng để bổ sung ca mới không?
-5. Thay đổi có tác động tới quy tắc khác mà khó quan sát không?
+1. Can you locate where the new rule belongs within a few minutes of reading?
+2. Must unrelated classes be modified just because an interface is too generic?
+3. Must configuration, string keys, or handler names be edited simultaneously?
+4. Is there an existing test describing free-shipping behavior where the new case fits naturally?
+5. Might the change affect other rules in hard-to-observe ways?
 
-Nếu thiết kế tổng quát luôn buộc thay đổi nhiều cơ chế hơn phần nghiệp vụ, mức trừu tượng đó có thể chưa phù hợp.
+If a generic design consistently forces more edits to machinery than to business logic, that level of abstraction may not fit.
 
-Không nên kết luận chỉ từ số lượng file thay đổi. Một thay đổi trải qua DTO, domain và persistence là hợp lý nếu mỗi tầng xử lý một mối quan tâm khác nhau. Điều đáng quan sát là **có bao nhiêu chỉnh sửa cơ học hoặc mang tính thủ tục đăng ký mà không bổ sung ý nghĩa**.
+Do not judge solely by number of modified files. A change touching DTO, domain, and persistence layers is natural when each layer owns a distinct concern. What matters is **how many edits are mechanical or registration boilerplate adding no meaning**.
 
-## 5. Phức tạp do trừu tượng hóa khác với phức tạp thật của nghiệp vụ
+## 5. Abstraction Complexity Differs from True Business Complexity
 
-Không phải mọi luồng dài đều có thể rút gọn mà vẫn đúng.
+Not every long flow can be shortened and remain correct.
 
-Ví dụ tính thuế ở nhiều quốc gia có thể phải xử lý địa chỉ tính thuế, ngày hiệu lực, loại sản phẩm, hoàn tiền, miễn trừ và kết quả kiểm toán. Nếu thay toàn bộ bằng một phương thức `calculateTax(int percent)`, mã tuy ngắn nhưng đã loại bỏ các khái niệm cần thiết.
+For example, multi-country tax calculation may have to handle tax addresses, effective dates, product categories, refunds, exemptions, and audit records. Replacing all of that with `calculateTax(int percent)` shortens the code yet strips away essential concepts.
 
-Ngược lại, một tính năng hiển thị nhãn “Còn hàng” từ `stock > 0` không nhất thiết cần engine quy tắc động. Hãy giữ lại sự phức tạp gắn với **quy định nghiệp vụ, độ tin cậy và phụ thuộc thực**, đồng thời giảm những lớp trung gian không đóng góp rõ ràng.
+Conversely, displaying an “In Stock” badge from `stock > 0` rarely needs a dynamic rules engine. Retain complexity tied to **business rules, reliability, and real dependencies**, while trimming intermediate layers that contribute no clear value.
 
-Sơ đồ gợi ý:
+Illustrative diagram:
 
 ```text
-Bài toán có quy tắc thật
+Problem with real rules
           |
           v
-Những trách nhiệm cần diễn đạt
+Responsibilities to express
           |
      +----+--------------------+
      |                         |
-Giấu chi tiết triển khai     Làm lộ hợp đồng
-không quan trọng             và ràng buộc quan trọng
+Hide unimportant           Expose important
+implementation details     contracts & constraints
      |                         |
      +------------+------------+
                   |
                   v
-Mã dễ tìm nơi sửa và dễ kiểm thử
+Code easy to locate edits & test
 ```
 
-Mục tiêu không phải “ít abstraction nhất” mà là **mức abstraction vừa đủ để giải thích được bài toán mà không dựng thêm một bài toán thứ hai về cơ chế**.
+The goal is not “fewest abstractions” but **just enough abstraction to explain the problem without creating a second problem about the machinery**.
 
-## 6. Phân biệt các mức trừu tượng thường gặp
+## 6. Distinguishing Common Levels of Abstraction
 
-### 6.1. Tên phương thức rõ nghĩa
+### 6.1. Meaningful Method Names
 
 ```java
 boolean eligible = order.vip()
         || order.subtotalVnd() >= 500_000L;
 ```
 
-có thể được đưa thành:
+can be extracted into:
 
 ```java
 boolean eligible = freeShippingPolicy.isEligible(order);
 ```
 
-Việc trích phương thức đặt tên cho quy tắc và cho phép kiểm thử tập trung mà không yêu cầu registry. Đây là abstraction nhỏ, thường có lợi khi quy tắc không hoàn toàn hiển nhiên hoặc được sử dụng ở nhiều nơi.
+Extracting a method names the rule and enables focused testing without needing a registry. This is a lightweight abstraction, typically worthwhile when the rule is non-obvious or reused in multiple places.
 
-### 6.2. Kiểu dữ liệu diễn đạt bất biến
+### 6.2. Data Types Expressing Invariants
 
-Một `record MoneyVnd(long amount)` hoặc `enum OrderStatus` có thể làm rõ đơn vị và tập trạng thái hợp lệ. Những kiểu này thêm một khái niệm nhưng giảm việc phải nhớ quy ước ngầm ở nhiều chỗ.
+A `record MoneyVnd(long amount)` or `enum OrderStatus` clarifies units and valid states. These types add a concept while reducing implicit conventions callers have to remember everywhere.
 
 ```java
 record DiscountPercent(int value) {
@@ -341,11 +341,11 @@ record DiscountPercent(int value) {
 }
 ```
 
-Ví dụ chỉ phù hợp nếu nghiệp vụ thật sự giới hạn mức chiết khấu trong khoảng 0–100%. Một mô hình tốt cần phản ánh ràng buộc thật, không tự thêm ràng buộc vô căn cứ.
+This example fits only if the business truly bounds discounts within 0–100%. A good model reflects real constraints rather than inventing arbitrary ones.
 
-### 6.3. Interface ở ranh giới biến thiên hoặc phụ thuộc
+### 6.3. Interfaces at Boundaries of Variation or External Dependencies
 
-Giả sử ứng dụng cần đổi nhà cung cấp thanh toán hoặc giả lập phản hồi dịch vụ ngoài khi kiểm thử:
+Suppose the app needs to swap payment providers or stub external responses during tests:
 
 ```java
 interface PaymentGateway {
@@ -353,92 +353,92 @@ interface PaymentGateway {
 }
 ```
 
-Đây có thể là abstraction hữu ích ngay cả khi hiện tại chỉ có một gateway, bởi nó xác định **ranh giới hệ thống bên ngoài** và kiểm soát việc phụ thuộc vào giao thức hoặc thư viện cụ thể.
+This can be a useful abstraction even with one gateway today, because it defines an **external system boundary** and controls coupling to specific protocols or vendor SDKs.
 
-Điều kiện là `PaymentRequest` và `PaymentResult` phải có nghĩa và hợp đồng nêu rõ chuyện timeout, kết quả không chắc chắn, xử lý trùng yêu cầu. Nếu interface chỉ là `Object call(String operation, Map<String, Object> args)`, mức tổng quát có thể xóa đi những bảo đảm quan trọng mà tầng nghiệp vụ cần.
+Provided `PaymentRequest` and `PaymentResult` carry real semantics and the contract specifies timeouts, uncertain outcomes, and duplicate handling. If the interface were `Object call(String operation, Map<String, Object> args)`, generality would strip away guarantees the business layer relies on.
 
-### 6.4. Framework hoặc engine tổng quát
+### 6.4. General Frameworks or Engines
 
-Một engine có thể đáng giá khi nhiều loại tác vụ thật sự dùng chung cơ chế chọn, thực thi, quan sát và mở rộng; hoặc khi người dùng không phải lập trình viên cần cấu hình hành vi. Nhưng engine là một **sản phẩm nhỏ bên trong hệ thống**, kéo theo API, phiên bản, lỗi cấu hình, tài liệu và test riêng.
+An engine can pay off when many task types genuinely share selection, execution, observability, and extension mechanisms, or when non-developers configure behavior. Yet an engine is a **small internal product**, bringing its own API, versioning, config bugs, documentation, and tests.
 
-Nếu chỉ có một hai phép tính bất biến, engine có thể tạo chi phí lớn hơn giá trị đem lại. Hãy yêu cầu một kịch bản thay đổi thực tế trước khi xây cơ chế có khả năng cấu hình mọi thứ.
+If there are only one or two invariant calculations, an engine can cost more than it yields. Demand a real change scenario before building machinery capable of configuring everything.
 
-## 7. Trừu tượng “rò rỉ”: khi người gọi vẫn phải hiểu chi tiết bị che
+## 7. “Leaky” Abstractions: When Callers Still Must Know Hidden Details
 
-Một abstraction *rò rỉ* (*leaky abstraction*) không thể che trọn những chi tiết mà nó hứa che. Ví dụ một lớp `OrderRepository` cung cấp phương thức `save(order)`, nhưng người gọi vẫn phải biết:
+A *leaky abstraction* fails to fully hide the details it promises to encapsulate. For example, an `OrderRepository` offers `save(order)`, yet callers must still know to:
 
-- Gọi `flush()` theo thứ tự bí mật.
-- Bật transaction ở nơi ngoài hợp đồng.
-- Tự nhận diện và thử lại một loại lỗi do cơ sở dữ liệu cụ thể trả về.
-- Không được sử dụng `save` trong một số trạng thái dù chữ ký không thể hiện điều đó.
+- Call `flush()` in a secret order.
+- Open a transaction outside the contract.
+- Catch and retry a database-specific error code.
+- Never call `save` in certain states even though the signature gives no hint.
 
-Không phải mọi chi tiết này đều có thể che hoàn toàn; transaction và nhất quán là những ràng buộc thật. Nhưng nếu người gọi buộc phải biết nhiều quy ước ngầm, interface hiện tại có thể đã hứa hẹn mức đơn giản sai.
+Not all such details can be hidden completely; transactions and consistency are real constraints. Yet if callers must memorize hidden conventions, the current interface promises misleading simplicity.
 
-**Cách cải thiện:** xác định rõ trách nhiệm của ranh giới, làm lộ điều kiện bắt buộc qua chữ ký, kiểu dữ liệu, kết quả hoặc hợp đồng tài liệu hóa. Trong một số trường hợp, nên bỏ lớp wrapper mỏng để người gọi làm việc trực tiếp với API thư viện đã rõ nghĩa. Trong trường hợp khác, nên nâng trách nhiệm giao dịch lên một dịch vụ nghiệp vụ đủ khả năng bảo vệ bất biến.
+**How to improve:** clarify the boundary's responsibilities and surface mandatory conditions through signatures, types, return results, or documented contracts. In some cases, remove a thin wrapper so callers use the well-defined library API directly. In other cases, raise transaction responsibility to a business service capable of upholding invariants.
 
-Đừng dùng abstraction để “giấu” một rủi ro mà người dùng API vẫn bắt buộc phải quyết định.
+Never use abstraction to “hide” a risk that API callers are still forced to decide.
 
-## 8. Ranh giới giữa tái sử dụng thật và tổng quát hóa sớm
+## 8. Boundary Between Genuine Reuse and Premature Generalization
 
-Hai đoạn mã trông giống nhau không nhất thiết có cùng lý do thay đổi.
+Two similar-looking pieces of code do not necessarily share a reason to change.
 
-Ví dụ hai chức năng đều có ba bước “kiểm tra → tính toán → lưu kết quả”:
+Suppose two features both follow “validate → compute → persist”:
 
 ```text
-Duyệt đơn hàng:  kiểm tra tồn kho -> tính giá -> lưu đơn
-Duyệt hoàn tiền: kiểm tra quyền -> tính khoản hoàn -> ghi yêu cầu
+Order approval:  check stock -> calculate price -> save order
+Refund approval: check role  -> compute refund  -> record request
 ```
 
-Có thể bị cám dỗ tạo `AbstractApprovalWorkflow<T>` với nhiều hook như `beforeCheck`, `resolveCalculator`, `afterSave` và `onFailure`. Nhưng mỗi quy trình có bất biến, cách xử lý lỗi và lịch phát triển riêng; ép vào một template có thể làm mỗi thay đổi kéo theo điều kiện đặc biệt ở lớp nền.
+It can be tempting to create `AbstractApprovalWorkflow<T>` with hooks like `beforeCheck`, `resolveCalculator`, `afterSave`, and `onFailure`. Yet each workflow has distinct invariants, failure handling, and evolution paths; forcing both into one template can make every change add special-case flags to the base class.
 
-Nguyên tắc hữu ích:
+Useful principles:
 
-- **Lặp cùng kiến thức nghiệp vụ** ở nhiều nơi làm tăng nguy cơ các bản sao lệch nhau; thường cần một nguồn sự thật chung.
-- **Lặp cấu trúc bề ngoài** chưa đủ để kết luận phải chung một abstraction; hai phần mã có thể thay đổi vì lý do khác nhau.
-- Nếu abstraction chung ngày càng nhiều cờ như `skipValidation`, `useLegacyMode`, `ignoreFailure` hoặc phương thức hook rỗng, cần đánh giá liệu các biến thể có thực sự cùng một khái niệm không.
+- **Duplicating the same business knowledge** across places risks divergence; usually consolidate into one source of truth.
+- **Superficial structural similarity** does not suffice to merge into one abstraction; the two pieces may change for different reasons.
+- When a shared abstraction accumulates flags like `skipValidation`, `useLegacyMode`, `ignoreFailure`, or empty hook methods, check whether the variants truly belong to one concept.
 
-Một cách đánh giá là hỏi: “Nếu sửa quy tắc của trường hợp A, có lý do nghiệp vụ nào buộc B cũng thay đổi không?” Nếu câu trả lời thường là không, gộp cả hai vào một lớp nền có thể làm tăng liên kết thay vì tái sử dụng có ích.
+A good test question: “If I change the rule for case A, is there a business reason B must change too?” If the answer is usually no, merging them into one base class increases coupling instead of delivering useful reuse.
 
-## 9. Khi nào nên giữ abstraction dù mã trông phức tạp hơn?
+## 9. When to Keep Abstraction Even When Code Looks More Complex
 
-Không nên “làm phẳng” mọi thiết kế chỉ để giảm số file. Có những ranh giới bảo vệ hệ thống:
+Do not “flatten” every design just to cut file count. Some boundaries protect the system:
 
-| Bối cảnh | Vì sao trừu tượng có thể đáng giữ? | Bằng chứng cần có |
+| Context | Why abstraction may be worth keeping | Required evidence |
 | --- | --- | --- |
-| Kết nối dịch vụ thanh toán, vận chuyển hoặc lưu trữ | Cách ly giao thức, lỗi mạng và thư viện bên ngoài khỏi nghiệp vụ | Có ranh giới phụ thuộc thật và hợp đồng cụ thể |
-| Nhiều thuật toán tính giá thay đổi độc lập | Có thể kiểm thử và sửa từng biến thể mà ít ảnh hưởng phần chung | Biến thể và tần suất thay đổi đã quan sát được |
-| Cần bảo vệ bất biến miền | Kiểu/đối tượng chuyên biệt tránh trạng thái không hợp lệ | Ràng buộc cụ thể, được kiểm chứng |
-| Nhiều nhóm bổ sung plugin | Cần hợp đồng mở rộng, quản lý phiên bản và đăng ký | Sản phẩm thật sự cho bên ngoài mở rộng |
-| Phụ thuộc cần thay bằng test double | Tách tương tác với hệ thống chậm, không xác định | Kiểm thử hành vi qua ranh giới thay thế được |
+| Integrating payment, shipping, or storage services | Isolates protocols, network errors, and external SDKs from business logic | Real dependency boundary and concrete contract exist |
+| Multiple pricing algorithms evolving independently | Each variant can be tested and changed with minimal shared impact | Variants and independent change rates observed |
+| Protecting domain invariants | Dedicated types/objects prevent invalid states | Concrete, verified constraints |
+| Multiple teams adding plugins | Needs extension contracts, versioning, and registration | Actual product supports external extensibility |
+| Dependencies requiring test doubles | Isolates slow, non-deterministic external systems | Behavioral tests exercised across the replaceable boundary |
 
-**Chi phí kỹ thuật có thể hợp lý nếu nó làm rõ rủi ro hoặc cô lập thay đổi thực sự.** Một interface cho cổng thanh toán không có cùng vai trò với một interface chỉ chuyển tiếp một phép so sánh số học.
+**Technical cost can be justified when it clarifies risk or isolates real change.** A payment gateway interface plays a very different role from an interface wrapping a single arithmetic comparison.
 
-Một dấu hiệu tích cực là người mới có thể trả lời: “Lớp này tồn tại để bảo vệ điều gì?” bằng một câu cụ thể, liên quan đến nghiệp vụ hoặc ranh giới kỹ thuật.
+A healthy sign is when a newcomer can answer: “What does this class exist to protect?” in one specific sentence tied to business logic or a technical boundary.
 
-## 10. Refactor khi nhận ra abstraction thừa
+## 10. Refactoring When Redundant Abstraction Is Found
 
-Đơn giản hóa một thiết kế có sẵn nên là một thay đổi có kiểm soát. Xóa các lớp ngay lập tức có thể làm mất validation, transaction hoặc hành vi lỗi đang nằm rải rác.
+Simplifying an existing design should be a controlled change. Deleting classes abruptly can strip away scattered validation, transactions, or error handling.
 
-### Bước 1: Chọn một đường đi cụ thể
+### Step 1: Pick One Concrete Path
 
-Ví dụ “kiểm tra có được miễn phí giao hàng hay không”. Lần theo điểm gọi, ghi lại những phương thức thực sự thêm trách nhiệm và những phương thức chỉ chuyển tiếp.
+For example, “check free-shipping eligibility.” Trace call sites, noting which methods add real responsibility and which merely forward.
 
-Tập trung vào một trường hợp đủ nhỏ để chứng minh kết quả. Tránh bắt đầu bằng việc xóa toàn bộ framework dùng ở nhiều tính năng.
+Focus on a slice small enough to prove results. Avoid starting by ripping out a framework shared across many features.
 
-### Bước 2: Viết hoặc củng cố test theo hành vi
+### Step 2: Write or Strengthen Behavior Tests
 
-Với `FreeShippingPolicy`, những tình huống có ý nghĩa gồm:
+For `FreeShippingPolicy`, meaningful scenarios include:
 
-| Khách VIP? | Giá trị đơn (VND) | Kết quả mong đợi |
+| VIP customer? | Order value (VND) | Expected result |
 | --- | ---: | --- |
-| Không | 499.999 | Không miễn phí |
-| Không | 500.000 | Miễn phí |
-| Có | 100.000 | Miễn phí |
-| Có | 500.000 | Miễn phí |
+| No | 499,999 | Not free |
+| No | 500,000 | Free |
+| Yes | 100,000 | Free |
+| Yes | 500,000 | Free |
 
-Đồng thời cần kiểm tra đầu vào không hợp lệ nếu hợp đồng xác định rõ điều đó.
+Also test invalid inputs if the contract defines them.
 
-Ví dụ JUnit 5 cho phiên bản trực tiếp:
+JUnit 5 example for the direct version:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -462,91 +462,90 @@ class FreeShippingPolicyTest {
 }
 ```
 
-Các test mô tả điều người dùng cần, thay vì cấu trúc kiểu “registry gọi handler đúng một lần”. Chúng giúp refactor mà vẫn bảo vệ kết quả.
+Tests describe what users need rather than wiring like “registry invokes handler once.” They let you refactor while protecting outcomes.
 
-### Bước 3: Xác định hợp đồng còn cần thiết
+### Step 3: Identify Contracts Still Needed
 
-Kiểm tra abstraction hiện tại có đang được dùng bởi tính năng khác, có bảo đảm thứ tự xử lý, ghi log, quyền truy cập, transaction hoặc cấu hình theo môi trường không. Nếu có, phải quyết định giữ các trách nhiệm này ở đâu trước khi bỏ lớp.
+Check whether the current abstraction is used by other features, or enforces execution order, logging, authorization, transactions, or environment-specific config. If so, decide where those responsibilities move before deleting any class.
 
-Chỉ loại bỏ cơ chế khi có thể chứng minh phần còn lại vẫn đáp ứng yêu cầu thực tế.
+Only remove a mechanism once you can demonstrate the remainder still satisfies real requirements.
 
-### Bước 4: Chuyển từng điểm gọi sang biểu đạt rõ hơn
+### Step 4: Migrate Call Sites to Clearer Expression
 
-Ví dụ thay:
+For example, replace:
 
 ```java
 boolean eligible = engine.matchesAny("free-shipping", order);
 ```
 
-thành:
+with:
 
 ```java
 boolean eligible = freeShippingPolicy.isEligible(order);
 ```
 
-Tại thời điểm này, có thể giữ adapter tạm thời nếu cần chuyển đổi từng phần, nhưng sau khi đã chuyển hết điểm gọi thì xóa registry/rule không còn dùng. Giữ hai nguồn quy tắc song song dễ khiến hành vi lệch nhau.
+At this stage, temporary adapters can bridge incremental migration, but delete unused registries/rules once all callers have moved. Keeping two parallel rule sources invites behavioral drift.
 
-### Bước 5: Kiểm tra tác động và loại bỏ đường cũ
+### Step 5: Verify Impact and Remove Old Paths
 
-Chạy test nghiệp vụ, test tích hợp ở những ranh giới có thay đổi và kiểm tra việc cấu hình khởi tạo. Đặc biệt rà soát những trường hợp mà cơ chế cũ từng có hành vi ngầm như “key không có”, “danh sách rule rỗng” hoặc “thứ tự đánh giá rule”.
+Run business tests, integration tests at modified boundaries, and startup configuration checks. Pay special attention to implicit behaviors the old mechanism had, such as “missing key,” “empty rule list,” or “rule evaluation order.”
 
-Việc giảm abstraction chỉ thành công nếu người đọc thấy dễ lần theo mã hơn **và** chương trình vẫn giữ đúng hành vi đã cam kết. Một thay đổi nghiệp vụ có chủ đích nên được phân biệt rõ với refactor cấu trúc.
+Reducing abstraction succeeds only if code becomes easier to trace **and** the program preserves committed behavior. Keep intentional business changes distinct from structural refactorings.
 
-## 11. Những ngộ nhận cần tránh
+## 11. Misconceptions to Avoid
 
-**“Mỗi lớp phải có interface.”** Interface hữu ích khi có hợp đồng thay thế, ranh giới phụ thuộc hoặc biến thể rõ ràng. Một lớp miền cụ thể có tên tốt thường đã đủ để diễn đạt ý định.
+**“Every class must have an interface.”** Interfaces help when there are substitutable contracts, dependency boundaries, or clear variants. A concrete domain class with a good name often expresses intent well enough.
 
-**“Dùng design pattern thì mã sẽ sạch.”** Pattern mô tả giải pháp cho một kiểu vấn đề. Nếu vấn đề không tồn tại, áp dụng pattern chỉ thêm cơ chế.
+**“Using design patterns guarantees clean code.”** Patterns describe solutions to specific problems. If the problem is absent, applying a pattern only adds machinery.
 
-**“Không được có `if` hoặc `switch`.”** Điều kiện là cách biểu diễn tự nhiên của nhiều quy tắc. Vấn đề nằm ở điều kiện rải rác, khó thay đổi, thiếu tên hoặc trộn trách nhiệm không liên quan.
+**“Avoid `if` or `switch` completely.”** Conditionals are natural ways to express many rules. The problem is scattered, hard-to-change, unnamed conditionals or mixed unrelated responsibilities.
 
-**“Số dòng càng ít càng dễ đọc.”** Một biểu thức hoặc API tổng quát ngắn có thể tạo nhiều truy xuất gián tiếp hơn một phương thức nghiệp vụ rõ ràng.
+**“Fewer lines always means more readable.”** A short generic API or expression can introduce more indirection than a clear domain method.
 
-**“Có nhiều file là bị trừu tượng hóa quá mức.”** Phân tách các trách nhiệm độc lập có thể làm mã dễ hiểu dù tạo nhiều file. Cần đánh giá luồng làm việc và quan hệ giữa các thành phần.
+**“Many files means over-abstraction.”** Separating independent responsibilities can make code clearer even with more files. Inspect workflows and component relationships.
 
-**“Một interface có một triển khai luôn vô dụng.”** Nó vẫn có thể biểu diễn ranh giới với I/O hoặc hỗ trợ test. Hãy xét trách nhiệm thật và mức phụ thuộc trước khi xóa.
+**“An interface with one implementation is always useless.”** It can still mark an I/O boundary or support testing. Check actual responsibilities and dependencies before deleting.
 
-**“Gộp mọi thứ vào một lớp sẽ đơn giản hơn.”** Dồn logic thanh toán, giao hàng, tồn kho và email vào một nơi chỉ che số lượng lớp, không giảm phức tạp nghiệp vụ; còn làm tăng ảnh hưởng khi sửa.
+**“Putting everything into one class is simpler.”** Cramming payment, shipping, inventory, and email logic into one place hides class count without reducing domain complexity—and widens change impact.
 
-**“Abstraction càng tổng quát thì càng tái sử dụng tốt.”** API nhận `Object`, `Map<String, Object>` và key chuỗi có thể dùng cho mọi thứ nhưng khó phát hiện lỗi và thiếu hợp đồng cụ thể. Mức tổng quát cần phục vụ một nhu cầu được xác định.
+**“The more generic an abstraction, the more reusable it is.”** APIs taking `Object`, `Map<String, Object>`, and string keys fit everything in theory yet hide bugs and lack concrete contracts. Generality must serve a defined need.
 
-## 12. Bài tập tình huống
+## 12. Case Study Exercises
 
-### Tình huống A: bộ xuất báo cáo có một định dạng
+### Scenario A: Single-Format Report Exporter
 
-Hệ thống nội bộ chỉ xuất CSV, nhưng đã có `ReportPluginManager`, `ProviderFactory`, `ExportContext` và ba lớp chuyển tiếp. Để thêm một cột, lập trình viên phải sửa bốn nơi.
+An internal system exports only CSV, yet has `ReportPluginManager`, `ProviderFactory`, `ExportContext`, and three pass-through classes. Adding a single column requires editing four places.
 
-Hãy xác định trách nhiệm nào thật sự cần thiết. Một `CsvReportExporter` có hàm `export(report)` có thể đủ không? Nếu kế hoạch sản phẩm sắp có PDF và Excel với nhóm triển khai độc lập, hợp đồng nào nên tách ngay?
+Identify which responsibilities are actually needed. Would a `CsvReportExporter` with `export(report)` suffice? If product plans soon add PDF and Excel built by independent teams, which contract should be extracted now?
 
-### Tình huống B: hệ thống thanh toán nhiều cổng
+### Scenario B: Multi-Gateway Payment System
 
-Có ba cổng thanh toán khác API, timeout và kết quả đối soát; lớp `PaymentGateway` cùng các adapter giữ logic tích hợp riêng. Mã có nhiều interface và class nhưng mỗi cổng có kiểm thử độc lập.
+Three payment gateways differ in APIs, timeouts, and reconciliation outputs; `PaymentGateway` and adapters isolate each integration's logic. The code has many interfaces and classes, yet each gateway has independent tests.
 
-Hãy giải thích vì sao đây có thể là trừu tượng đáng giá, dù đọc mã phải qua một tầng trung gian. Những điều nào cần bảo đảm ở hợp đồng thanh toán để tránh biến nó thành `execute(Object)`?
+Explain why this abstraction can be worthwhile even though tracing crosses an intermediate layer. What guarantees must the payment contract uphold to avoid collapsing into `execute(Object)`?
 
-### Tình huống C: quy trình giảm giá chung
+### Scenario C: Shared Discount Processor
 
-Một `AbstractDiscountProcessor` có 12 hook, trong đó 9 hook rỗng ở hầu hết các triển khai. Mỗi khi thêm giảm giá theo nhóm khách, nhóm phải thêm cờ `skipBaseValidation` và sửa lớp nền.
+An `AbstractDiscountProcessor` has 12 hooks, 9 of which are empty in most subclasses. Every new customer-group discount forces adding a `skipBaseValidation` flag and editing the base class.
 
-Hãy tìm dấu hiệu các biến thể đang bị ép dùng chung quá nhiều. Bạn sẽ chuyển sang những thành phần nghiệp vụ cụ thể hơn hay giữ phần nào của cơ chế hiện tại? Cần test hành vi nào trước khi refactor?
+Identify signs that variants are over-constrained into sharing too much. Would you move toward concrete domain components, or keep parts of the existing mechanism? Which behaviors must be tested before refactoring?
 
-### Tình huống D: cấu hình quy tắc động
+### Scenario D: Dynamic Rule Configuration
 
-Một trang quản trị cho phép nhân viên kinh doanh thay ngưỡng khuyến mãi theo giờ mà không deploy ứng dụng. Quy tắc được lưu theo phiên bản, có phê duyệt và lịch sử.
+An admin portal lets business staff change promo thresholds hourly without deploying the app. Rules are versioned, approved, and audited.
 
-Trong trường hợp này, quy tắc động có mục đích rõ ràng. Hãy nêu những trách nhiệm thực tế của engine như validation, kiểm tra quyền, lưu phiên bản, rollback và quan sát lỗi. Phần phức tạp nào là cần thiết để bảo đảm nghiệp vụ, phần nào vẫn có thể giữ đơn giản?
+Here dynamic rules serve a clear purpose. List real responsibilities of the engine—validation, authorization checks, versioning, rollback, and error observability. Which complexity is essential for business guarantees, and what can remain simple?
 
-Với mỗi tình huống, thử mô phỏng một thay đổi mới, đánh dấu những lớp phải hiểu và sửa, rồi đề xuất một cách tổ chức khiến **quy tắc quan trọng dễ tìm và đường đi của thay đổi có thể dự đoán được**.
+For each scenario, simulate a new change, mark which classes must be understood and edited, and propose an organization where **critical rules are easy to find and change paths are predictable**.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Trừu tượng hóa hữu ích khi nó **đặt tên cho khái niệm đúng, bảo vệ hợp đồng quan trọng hoặc cô lập một nguyên nhân thay đổi thực tế**. Nó trở thành gánh nặng khi người đọc phải học cách vận hành cơ chế chỉ để hiểu một quy tắc đơn giản.
+Abstraction is helpful when it **names the right concept, protects an important contract, or isolates a real reason to change**. It becomes a burden when readers must learn how machinery works just to understand one simple rule.
 
-- Tìm dấu hiệu qua đường đi của một yêu cầu: số nơi phải lần theo, cấu hình phải biết, dữ liệu phải chuyển đổi và những chỉnh sửa cơ học.
-- Hỏi mỗi tầng che chi tiết gì, mang trách nhiệm nào và giúp giảm rủi ro thay đổi ra sao.
-- Đánh giá theo biến thể thực sự tồn tại và lịch sử thay đổi, không theo khả năng “biết đâu sau này cần”.
-- Giữ kiểu dữ liệu, tên hàm và ranh giới phụ thuộc mang ý nghĩa rõ; bỏ những wrapper hoặc registry không tạo giá trị.
-- Refactor dần, có test bảo vệ hành vi và rà soát cơ chế cũ trước khi loại bỏ.
+- Spot signs along the path of a request: places to trace, config to know, data conversions, and mechanical edits.
+- Ask what details each layer hides, what responsibility it owns, and how it lowers change risk.
+- Judge by actual existing variants and change history, not “just in case we need it later.”
+- Keep meaningful data types, function names, and dependency boundaries; remove wrappers or registries that add no value.
+- Refactor incrementally with behavioral tests and audit old mechanisms before removing them.
 
-Một thiết kế dễ hiểu giúp người bảo trì nhìn thấy **điều hệ thống đang quyết định, lý do quyết định và nơi cần sửa khi yêu cầu đổi**. Trừu tượng hóa tốt làm những điều đó rõ hơn; trừu tượng hóa không phù hợp khiến chúng nằm khuất sau các lớp cơ chế.
-
+Understandable design lets maintainers see **what the system decides, why it decides it, and where to edit when requirements change**. Good abstraction makes those things clearer; mismatched abstraction hides them behind layers of machinery.

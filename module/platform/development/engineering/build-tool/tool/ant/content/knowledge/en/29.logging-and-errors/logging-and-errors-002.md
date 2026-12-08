@@ -1,14 +1,14 @@
-# Ghi nhật ký từng giai đoạn bằng `record` trong Apache Ant
+# Per-Phase Logging with `record` in Apache Ant
 
-Một dự án dùng Apache Ant thường đi qua nhiều giai đoạn: chuẩn bị thư mục, biên dịch mã nguồn, chạy kiểm tra và đóng gói. Khi bản build thất bại, việc đọc một luồng thông báo dài trên terminal có thể khiến ta khó xác định lỗi bắt đầu ở đâu. Task **`<record>`** giúp lưu thông báo của từng giai đoạn vào tệp riêng, nhờ đó dễ tra cứu, so sánh và lưu lại bằng chứng khi xử lý lỗi.
+A project using Apache Ant typically goes through multiple phases: preparing directories, compiling source code, running checks, and packaging. When a build fails, reading a long stream of messages in the terminal can make it hard to tell where the error started. The **`<record>`** task helps save messages from each phase into separate files, making it easier to look up, compare, and preserve evidence when troubleshooting errors.
 
-Bài này hướng dẫn cách bật và dừng ghi log đúng phạm vi, thiết kế các tệp log theo giai đoạn và nhận biết những giới hạn quan trọng của `record`.
+This lesson explains how to start and stop logging within the proper scope, design per-phase log files, and recognize important limitations of `record`.
 
-## 1. `record` hoạt động như thế nào?
+## 1. How Does `record` Work?
 
-`record` là task có sẵn của Ant, đăng ký một **listener** để nhận các thông điệp và sự kiện do Ant phát ra trong quá trình build. Khi recorder được bật, những thông điệp phù hợp với mức log đã chọn được ghi vào một tệp. Khi recorder bị dừng, Ant tiếp tục chạy các task khác nhưng recorder đó ngừng ghi.
+`record` is a built-in Ant task that registers a **listener** to receive messages and events emitted by Ant during a build. When a recorder is active, messages matching the selected log level are written to a file. When the recorder is stopped, Ant continues running other tasks, but that recorder stops writing.
 
-Ví dụ ngắn nhất:
+Minimal example:
 
 ~~~xml
 <target name="compile">
@@ -23,21 +23,21 @@ Ví dụ ngắn nhất:
 </target>
 ~~~
 
-Đoạn này giả định thư mục `build/classes` đã tồn tại. Task `record` đầu tiên bắt đầu ghi vào `compile.log`; task `record` cuối cùng ngừng ghi. Các thông điệp của `javac` nằm giữa hai mốc có thể được lưu ở mức `verbose`, kể cả khi mức hiển thị trên terminal khác.
+This snippet assumes the `build/classes` directory already exists. The first `record` task starts writing to `compile.log`; the last `record` task stops writing. `javac` messages occurring between the two points can be saved at the `verbose` level, even if the terminal display level differs.
 
-**Điểm cần nhớ:** `record` ghi thông điệp mà Ant phát ra thông qua hệ thống log. Nó không tự động thu thập mọi nội dung mà một chương trình bên ngoài ghi trực tiếp ra hệ thống, hoặc nội dung đã bị task chuyển hướng sang tệp khác.
+**Key point to remember:** `record` captures messages that Ant emits through its logging system. It does not automatically collect everything an external program writes directly to the system, or content that a task has already redirected to another file.
 
-### Các thuộc tính thường dùng
+### Commonly Used Attributes
 
-| Thuộc tính | Ý nghĩa | Ghi chú |
+| Attribute | Meaning | Notes |
 |---|---|---|
-| `name` | Đường dẫn tệp nhận log | **Bắt buộc**; đồng thời là khóa định danh recorder. |
-| `action` | `start` để ghi, `stop` để ngừng | Với recorder mới, mặc định là `start`; ở lần gọi sau, nếu bỏ qua `action` thì trạng thái trước đó được giữ. |
-| `loglevel` | `error`, `warn`, `info`, `verbose` hoặc `debug` | Mặc định là `info`; có thể thay đổi trong cùng một build. |
-| `append` | `true` để nối vào tệp cũ, `false` để tạo nội dung mới | Mặc định là `false`; chỉ có hiệu lực khi recorder của tên tệp đó được tạo lần đầu trong build. |
-| `emacsmode` | Bỏ phần tiền tố tên task như `[javac]` khi đặt `true` | Mặc định `false`; thường nên giữ tiền tố để dễ tìm nguồn lỗi. |
+| `name` | Path to the log output file | **Required**; also serves as the identifier key for the recorder. |
+| `action` | `start` to write, `stop` to stop | For a new recorder, defaults to `start`; on subsequent calls, if `action` is omitted, the previous state is preserved. |
+| `loglevel` | `error`, `warn`, `info`, `verbose`, or `debug` | Defaults to `info`; can be changed within the same build. |
+| `append` | `true` to append to an existing file, `false` to create fresh content | Defaults to `false`; only takes effect when the recorder for that filename is first created during the build. |
+| `emacsmode` | Strips task name prefixes like `[javac]` when set to `true` | Defaults to `false`; usually best kept enabled (false) to easily locate the error source. |
 
-Ví dụ ghi nhiều thông tin hơn:
+Example recording more detail:
 
 ~~~xml
 <record name="logs/compile.log"
@@ -46,11 +46,11 @@ Ví dụ ghi nhiều thông tin hơn:
         loglevel="debug"/>
 ~~~
 
-Ở mức `debug`, số dòng log có thể lớn. Hãy chọn `info` để theo dõi tiến trình cơ bản, `verbose` khi phân tích các bước của task và `debug` khi cần xem chi tiết chẩn đoán.
+At the `debug` level, the number of log lines can be large. Choose `info` to track basic progress, `verbose` when analyzing task steps, and `debug` when detailed diagnostics are needed.
 
-## 2. Mô hình tổ chức log theo giai đoạn
+## 2. Per-Phase Log Organization Model
 
-Có thể tách log như sau:
+Logs can be separated as follows:
 
 ~~~text
 du-an/
@@ -58,7 +58,7 @@ du-an/
 ├── src/
 │   └── example/
 │       └── Hello.java
-├── build/                 # Tao ra trong qua trinh build
+├── build/                 # Generated during the build
 │   ├── classes/
 │   └── dist/
 └── logs/
@@ -68,12 +68,12 @@ du-an/
     └── 04-package.log
 ~~~
 
-Mỗi tệp tương ứng với một giai đoạn. Tiền tố số giúp sắp xếp theo thứ tự thực hiện. Đặt `logs/` **ngoài** `build/` để lệnh dọn dẹp `build/` không xóa mất log cần dùng khi điều tra lỗi.
+Each file corresponds to one phase. Numeric prefixes help sort them in execution order. Place `logs/` **outside** `build/` so that cleaning `build/` does not delete logs needed when investigating failures.
 
-Luồng thực hiện:
+Execution flow:
 
 ~~~text
-bootstrap (tao thu muc logs)
+bootstrap (create logs directory)
           |
           v
 prepare  ----> 01-prepare.log
@@ -88,11 +88,11 @@ smoke-test ---> 03-smoke-test.log
 package  ----> 04-package.log
 ~~~
 
-`bootstrap` tạo thư mục chứa log trước khi recorder đầu tiên mở tệp. Mỗi target khác sẽ bật một recorder ở đầu giai đoạn và dừng nó khi công việc hoàn tất.
+`bootstrap` creates the log directory before the first recorder opens a file. Each subsequent target starts a recorder at the beginning of the phase and stops it when the work is complete.
 
-## 3. Ví dụ hoàn chỉnh với `build.xml`
+## 3. Complete Example with `build.xml`
 
-Tạo cấu trúc tối thiểu:
+Create a minimal structure:
 
 ~~~text
 du-an/
@@ -102,7 +102,7 @@ du-an/
         └── Hello.java
 ~~~
 
-Nội dung `src/example/Hello.java`:
+Contents of `src/example/Hello.java`:
 
 ~~~java
 package example;
@@ -114,25 +114,25 @@ public class Hello {
 }
 ~~~
 
-Nội dung `build.xml`:
+Contents of `build.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="phase-record-demo" default="build" basedir=".">
 
-    <!-- Dung location de Ant tao duong dan tuyet doi theo basedir. -->
+    <!-- Use location so Ant creates absolute paths based on basedir. -->
     <property name="src.dir" location="src"/>
     <property name="build.dir" location="build"/>
     <property name="classes.dir" location="${build.dir}/classes"/>
     <property name="dist.dir" location="${build.dir}/dist"/>
     <property name="logs.dir" location="logs"/>
 
-    <!-- Khoi tao thu muc log truoc khi goi record. -->
+    <!-- Initialize the log directory before calling record. -->
     <target name="bootstrap">
         <mkdir dir="${logs.dir}"/>
     </target>
 
-    <!-- Giai doan 1: chuan bi thu muc dau ra. -->
+    <!-- Phase 1: prepare output directories. -->
     <target name="prepare" depends="bootstrap">
         <record name="${logs.dir}/01-prepare.log"
                 action="start" append="false" loglevel="verbose"/>
@@ -145,7 +145,7 @@ Nội dung `build.xml`:
         <record name="${logs.dir}/01-prepare.log" action="stop"/>
     </target>
 
-    <!-- Giai doan 2: bien dich. -->
+    <!-- Phase 2: compile. -->
     <target name="compile" depends="prepare">
         <record name="${logs.dir}/02-compile.log"
                 action="start" append="false" loglevel="verbose"/>
@@ -161,7 +161,7 @@ Nội dung `build.xml`:
         <record name="${logs.dir}/02-compile.log" action="stop"/>
     </target>
 
-    <!-- Giai doan 3: chay ung dung de kiem tra co ban. -->
+    <!-- Phase 3: run the application for basic verification. -->
     <target name="smoke-test" depends="compile">
         <record name="${logs.dir}/03-smoke-test.log"
                 action="start" append="false" loglevel="info"/>
@@ -179,7 +179,7 @@ Nội dung `build.xml`:
         <record name="${logs.dir}/03-smoke-test.log" action="stop"/>
     </target>
 
-    <!-- Giai doan 4: tao JAR. -->
+    <!-- Phase 4: create JAR. -->
     <target name="package" depends="smoke-test">
         <record name="${logs.dir}/04-package.log"
                 action="start" append="false" loglevel="verbose"/>
@@ -196,7 +196,7 @@ Nội dung `build.xml`:
         <echo message="Build hoan tat: ${dist.dir}/app.jar"/>
     </target>
 
-    <!-- Chi xoa san pham build, giu logs de xem lai. -->
+    <!-- Only delete build artifacts, keep logs for review. -->
     <target name="clean">
         <delete dir="${build.dir}"/>
     </target>
@@ -204,27 +204,27 @@ Nội dung `build.xml`:
 </project>
 ~~~
 
-**Vì sao khai báo đường dẫn bằng `location`?** Ant chuyển các giá trị như `src`, `build` và `logs` thành đường dẫn tuyệt đối dựa trên `basedir`. Điều này tránh nhầm lẫn giữa thư mục dự án và thư mục hiện hành của tiến trình khi xác định vị trí tệp log.
+**Why declare paths using `location`?** Ant resolves values like `src`, `build`, and `logs` into absolute paths based on `basedir`. This avoids confusion between the project directory and the process's current working directory when determining log file locations.
 
-**Vì sao mỗi target dùng một tên tệp khác nhau?** Ant nhận diện recorder theo `name`. Nếu dùng cùng một `name` ở nhiều giai đoạn, các lần gọi sẽ điều khiển **cùng một recorder**, nên kết quả có thể là nhiều đoạn được nối tiếp trong một tệp, thay vì các tệp riêng.
+**Why does each target use a different filename?** Ant identifies recorders by `name`. If the same `name` is used across multiple phases, the calls will control **the same recorder**, so the result may be multiple sections concatenated into one file instead of separate files.
 
-**Vì sao có `echo` ở đầu và cuối?** Chúng tạo mốc dễ tìm khi đọc file. Mốc hoàn tất xuất hiện khi các task trong giai đoạn chạy thành công đến cuối; nếu task ném lỗi và dừng build, dòng kết thúc phía sau sẽ không được thực hiện.
+**Why include `echo` at the beginning and end?** They create easy-to-find markers when reading the file. The completion marker appears when all tasks in the phase run successfully to the end; if a task throws an error and stops the build, the trailing line after it will not execute.
 
-## 4. Chạy bản build và tìm log
+## 4. Running the Build and Inspecting Logs
 
-Yêu cầu: đã cài JDK, Apache Ant và có thể gọi lệnh `ant` từ terminal. Tại thư mục chứa `build.xml`, chạy:
+Requirements: JDK and Apache Ant installed, and the `ant` command callable from the terminal. In the directory containing `build.xml`, run:
 
 ~~~bash
 ant clean build
 ~~~
 
-Ant thực hiện `clean` trước, sau đó theo chuỗi phụ thuộc `bootstrap → prepare → compile → smoke-test → package → build`. Kết quả mong đợi:
+Ant executes `clean` first, then follows the dependency chain `bootstrap → prepare → compile → smoke-test → package → build`. Expected outputs:
 
-- `build/classes/example/Hello.class`: mã đã biên dịch.
-- `build/dist/app.jar`: sản phẩm đóng gói.
-- `logs/01-prepare.log` đến `logs/04-package.log`: thông điệp của từng giai đoạn.
+- `build/classes/example/Hello.class`: compiled bytecode.
+- `build/dist/app.jar`: packaged artifact.
+- `logs/01-prepare.log` through `logs/04-package.log`: messages from each phase.
 
-Ví dụ **minh họa** phần nội dung `logs/02-compile.log` (số dòng và thông điệp thực tế tùy phiên bản Ant, JDK và trạng thái mã nguồn):
+**Illustrative** example of `logs/02-compile.log` content (actual line count and messages depend on the Ant version, JDK, and source code state):
 
 ~~~text
 [echo] [COMPILE] Bat dau bien dich Java
@@ -232,7 +232,7 @@ Ví dụ **minh họa** phần nội dung `logs/02-compile.log` (số dòng và 
 [echo] [COMPILE] Hoan tat
 ~~~
 
-Xem log bằng terminal:
+Inspect logs from the terminal:
 
 ~~~bash
 # macOS/Linux
@@ -246,45 +246,45 @@ Get-Content .\logs\02-compile.log
 Select-String -Path .\logs\02-compile.log -Pattern 'error'
 ~~~
 
-Khi cần biên dịch lại để quan sát log `javac`, chạy `ant clean build`. Nếu chạy `ant build` ngay sau một bản build thành công mà mã nguồn không đổi, `javac` có thể nhận thấy class đã cập nhật và không biên dịch lại; log khi đó ít dòng hơn.
+When you need to recompile to observe `javac` logs, run `ant clean build`. If you run `ant build` immediately after a successful build without changing source code, `javac` may see that classes are already up to date and skip recompilation; the log will then have fewer lines.
 
-### Cách đọc log khi xảy ra lỗi
+### How to Read Logs When an Error Occurs
 
-Giả sử mã Java có lỗi cú pháp và `javac` thất bại:
+Suppose the Java code has a syntax error and `javac` fails:
 
-1. Kiểm tra giai đoạn cuối được bắt đầu: `02-compile.log` có marker `[COMPILE] Bat dau`.
-2. Tìm thông báo `error`, tên tệp và số dòng do `javac` cung cấp (nếu đã được Ant phát ra).
-3. Nếu thiếu marker `[COMPILE] Hoan tat`, công việc đã không chạy đến cuối giai đoạn.
-4. Vì `package` phụ thuộc `smoke-test`, còn `smoke-test` phụ thuộc `compile`, lỗi biên dịch chặn các giai đoạn sau. File log từ lần chạy trước có thể vẫn còn, nên không được xem sự tồn tại của `04-package.log` là bằng chứng rằng lần chạy hiện tại đã đóng gói thành công.
+1. Check the last phase that started: `02-compile.log` has the `[COMPILE] Bat dau` marker.
+2. Look for `error` messages, filenames, and line numbers provided by `javac` (if emitted by Ant).
+3. If the `[COMPILE] Hoan tat` marker is missing, the work did not reach the end of the phase.
+4. Since `package` depends on `smoke-test`, and `smoke-test` depends on `compile`, a compilation failure blocks subsequent phases. Log files from a previous run may still exist on disk, so never treat the presence of `04-package.log` as proof that the current run packaged successfully.
 
-Lưu ý cuối cùng đặc biệt quan trọng: `append="false"` làm mới tệp **khi recorder đó được tạo trong lần chạy hiện tại**. Nếu giai đoạn chưa chạy đến, Ant không đụng tới tệp log cũ của giai đoạn ấy. Để đối chiếu một lần build, nên kết hợp timestamp của tệp hoặc tạo thư mục log riêng cho từng lần chạy.
+This last note is especially important: `append="false"` refreshes the file **when that recorder is created during the current run**. If a phase is never reached, Ant does not touch the old log file for that phase. To correlate logs for a single build, combine file timestamps or create a dedicated log directory per run.
 
-## 5. Điều chỉnh mức độ chi tiết và cách ghi tiếp
+## 5. Adjusting Detail Level and Appending Behavior
 
-### Chọn mức log
+### Choosing Log Levels
 
 ~~~xml
-<!-- Chi thong diep loi -->
+<!-- Only error messages -->
 <record name="${logs.dir}/errors.log"
         action="start" loglevel="error"/>
 
-<!-- Ghi ca thong diep chan doan chi tiet -->
+<!-- Record detailed diagnostic messages as well -->
 <record name="${logs.dir}/compile-debug.log"
         action="start" loglevel="debug"/>
 ~~~
 
-Một dự án có thể bật **nhiều recorder cùng lúc**. Ví dụ, recorder `errors.log` và `compile-debug.log` có thể cùng nhận sự kiện ở giai đoạn biên dịch, nhưng lọc theo mức log khác nhau. Khi cần log tách biệt hoàn toàn giữa các giai đoạn, không bật chồng lấn recorder không liên quan.
+A project can enable **multiple recorders simultaneously**. For example, the `errors.log` and `compile-debug.log` recorders can both receive events during the compilation phase while filtering at different log levels. When you need completely isolated logs between phases, avoid overlapping unrelated recorders.
 
-`loglevel` của `record` quy định nội dung của **tệp được ghi**; nó khác với mức hiển thị trên terminal do các tùy chọn như `ant -verbose` và `ant -debug` điều khiển.
+`loglevel` on `record` governs the content of **the written file**; it is separate from the terminal display level controlled by options like `ant -verbose` and `ant -debug`.
 
-### Ghi nối giữa các lần chạy
+### Appending Across Runs
 
 ~~~xml
 <record name="${logs.dir}/history.log"
         action="start" append="true" loglevel="info"/>
 ~~~
 
-Dùng `append="true"` khi muốn giữ lịch sử trong cùng tệp. Nên thêm dòng đánh dấu lần chạy để phân biệt các phiên:
+Use `append="true"` when you want to keep history in the same file. Add a run-delimiter line to distinguish sessions:
 
 ~~~xml
 <tstamp>
@@ -295,75 +295,75 @@ Dùng `append="true"` khi muốn giữ lịch sử trong cùng tệp. Nên thêm
 <echo message="===== BUILD BAT DAU: ${run.started} ====="/>
 ~~~
 
-Với các log theo giai đoạn chỉ dùng để phân tích lần chạy mới nhất, `append="false"` thường dễ đọc hơn. Hãy nhớ: thuộc tính `append` chỉ có tác dụng lúc tạo recorder lần đầu cho một tên tệp trong build; gọi `stop` rồi `start` với cùng tên trong cùng build **không xóa và tạo lại tệp**.
+For per-phase logs used only to analyze the latest run, `append="false"` is usually easier to read. Remember: the `append` attribute only takes effect the first time a recorder for a filename is created in a build; calling `stop` and then `start` with the same name in the same build **does not clear and recreate the file**.
 
-## 6. Phân biệt `record` với các cách ghi log khác
+## 6. Distinguishing `record` from Other Logging Approaches
 
-| Cách làm | Phạm vi | Tình huống phù hợp |
+| Approach | Scope | Best-fit scenario |
 |---|---|---|
-| `<record name="..." action="start/stop"/>` | Khoảng thời gian được bật trong luồng sự kiện Ant | Tạo `compile.log`, `test.log`, `package.log` theo giai đoạn. |
-| `ant -logfile full-build.log build` | Log của cả lệnh Ant, từ góc nhìn logger dòng lệnh | Lưu nhật ký tổng thể, nhất là khi lỗi xảy ra trước khi một recorder được bật. |
-| `<echo file="..." append="true" message="..."/>` | Một thông điệp do người viết build chủ động tạo | Ghi marker hoặc thông tin tóm tắt tùy chỉnh. |
-| `ant -verbose build` hoặc `ant -debug build` | Mức hiển thị của logger trên terminal | Xem thêm chi tiết trong phiên chạy thủ công. |
+| `<record name="..." action="start/stop"/>` | Active window within Ant's event stream | Creating `compile.log`, `test.log`, `package.log` per phase. |
+| `ant -logfile full-build.log build` | Log of the entire Ant command, from the CLI logger's perspective | Saving an overall log, especially when errors happen before a recorder starts. |
+| `<echo file="..." append="true" message="..."/>` | A single message explicitly authored by the build writer | Writing custom markers or summary info. |
+| `ant -verbose build` or `ant -debug build` | Logger display level in the terminal | Viewing extra detail during manual runs. |
 
-`record` và `-logfile` có thể sử dụng cùng nhau. Chẳng hạn:
+`record` and `-logfile` can be used together. For example:
 
 ~~~bash
 ant -f build.xml -logfile full-build.log clean build
 ~~~
 
-Lệnh này tạo log tổng thể `full-build.log`; đồng thời các task `record` trong `build.xml` vẫn tạo các tệp riêng của từng giai đoạn.
+This command creates the overall log `full-build.log`, while the `record` tasks inside `build.xml` still produce separate files for each phase.
 
-## 7. Các lỗi triển khai thường gặp
+## 7. Common Implementation Pitfalls
 
-### 7.1. Không tạo được tệp log
+### 7.1. Cannot Create Log File
 
-**Biểu hiện:** Ant báo lỗi khi thực hiện `record`, hoặc đường dẫn log không đúng dự kiến.
+**Symptom:** Ant reports an error when executing `record`, or the log path is not where expected.
 
-**Nguyên nhân thường gặp:** thư mục cha chưa tồn tại, quyền ghi không đủ hoặc đường dẫn tương đối được hiểu theo thư mục chạy lệnh.
+**Common causes:** parent directory does not exist yet, insufficient write permissions, or relative paths are resolved against the command's working directory.
 
-**Cách xử lý:** tạo `logs.dir` ở target `bootstrap` rồi dùng `<property name="logs.dir" location="logs"/>` và `name="${logs.dir}/..."`.
+**Resolution:** create `logs.dir` in the `bootstrap` target, then use `<property name="logs.dir" location="logs"/>` and `name="${logs.dir}/..."`.
 
-### 7.2. Tệp log không có thông tin mong đợi
+### 7.2. Log File Is Missing Expected Information
 
-Kiểm tra ba yếu tố: recorder đã `start` trước task cần theo dõi chưa, `loglevel` đã đủ chi tiết chưa, và task đó có thực sự phát thông điệp qua hệ thống logging của Ant không. Đối với các lệnh bên ngoài chạy bằng `<exec>` hoặc `<java>`, việc chuyển hướng output riêng có thể làm những dòng ấy không đi vào `record`.
+Check three things: whether the recorder was `start`ed before the task being monitored, whether `loglevel` is detailed enough, and whether that task actually emits messages through Ant's logging system. For external commands run via `<exec>` or `<java>`, separate output redirection may prevent those lines from reaching `record`.
 
-### 7.3. Log của hai giai đoạn bị trộn
+### 7.3. Logs from Two Phases Are Mixed Together
 
-Điều này xảy ra khi cùng một recorder được bật xuyên qua nhiều giai đoạn hoặc các recorder khác nhau có khoảng thời gian hoạt động chồng nhau. Đặt `action="stop"` ngay sau nhóm task muốn ghi và dùng tên tệp riêng cho mỗi giai đoạn.
+This happens when the same recorder remains active across multiple phases or different recorders have overlapping active windows. Place `action="stop"` immediately after the group of tasks you want to capture and use a distinct filename for each phase.
 
-### 7.4. Không thấy dòng kết thúc khi build lỗi
+### 7.4. Missing Closing Marker When Build Fails
 
-Ant thường ngừng thực hiện các task tiếp theo trong target khi một task thất bại. Vì thế, lệnh `<record action="stop"/>` nằm sau task lỗi có thể không chạy. Recorder vẫn thuộc vòng đời build và Ant đóng stream khi build kết thúc, nhưng **không nên coi `stop` như cơ chế `finally` luôn được thực thi**. Cần giữ thêm log tổng thể nếu yêu cầu điều tra lỗi bao gồm cả bước khởi tạo và thông tin lỗi cuối của build.
+Ant usually stops executing subsequent tasks in a target when a task fails. Therefore, a `<record action="stop"/>` command placed after a failing task may not run. The recorder still belongs to the build lifecycle and Ant closes the stream when the build ends, but **do not treat `stop` as a `finally` block that always executes**. Keep an overall log as well if failure investigation requires initialization steps and final build error info.
 
-### 7.5. Log không được làm mới dù đã đặt `append="false"`
+### 7.5. Log Not Refreshed Despite `append="false"`
 
-Nếu tệp chưa được kích hoạt trong lần chạy mới, nội dung cũ vẫn nằm trên đĩa. Đây là lý do không nên lấy sự tồn tại của tệp làm tín hiệu giai đoạn đã chạy. Có thể lưu log trong thư mục mang mã lần chạy do hệ thống CI cấp, hoặc xóa log cũ một cách có chủ đích trước khi build nếu chính sách lưu trữ cho phép.
+If the file was not activated during the new run, old content stays on disk. This is why file existence should not be used as a signal that a phase ran. You can store logs in a directory named after a CI-provided run ID, or intentionally delete old logs before building if the retention policy permits.
 
-### 7.6. Log chứa đường dẫn hoặc dữ liệu nhạy cảm
+### 7.6. Log Contains Sensitive Paths or Data
 
-Ở mức `verbose`/`debug`, một số task có thể in ra tham số lệnh, đường dẫn và cấu hình. Tránh đưa token, mật khẩu hoặc khóa bí mật vào thông điệp `echo` và tham số được log; phân quyền tệp log phù hợp khi đưa chúng vào CI hoặc hệ thống chia sẻ.
+At `verbose`/`debug` levels, some tasks may print command arguments, paths, and configuration values. Avoid putting tokens, passwords, or secret keys in `echo` messages and logged parameters; set appropriate permissions on log files when publishing them to CI or shared systems.
 
-## 8. Quy tắc thiết kế cho dự án thực tế
+## 8. Design Rules for Real-World Projects
 
-Một cấu trúc dễ bảo trì thường áp dụng các nguyên tắc sau:
+A maintainable structure typically applies these principles:
 
-- **Một giai đoạn, một tệp log:** dùng tên mô tả và số thứ tự để xác định nơi xảy ra lỗi.
-- **Mở và dừng có chủ đích:** đặt `start` ngay trước khối task chính; đặt `stop` ngay sau khối đó khi luồng chạy bình thường.
-- **Tạo thư mục trước khi ghi:** target chuẩn bị nơi lưu trữ phải chạy trước `record`.
-- **Chọn độ chi tiết theo nhu cầu:** mặc định `info` hoặc `verbose`; chỉ dùng `debug` khi điều tra chuyên sâu.
-- **Đánh dấu đầu/cuối giai đoạn:** dùng `echo` để phân biệt lần chạy thành công tới cuối target với lần bị gián đoạn.
-- **Quản lý log cũ:** dùng `append` và chính sách giữ log rõ ràng, nhất là trên CI; không suy ra thành công từ sự tồn tại của tệp.
-- **Giữ bản log tổng thể khi cần:** các lỗi trước khi recorder được bật và một số thông báo cuối build cần được theo dõi qua logger toàn cục.
+- **One phase, one log file:** use descriptive names and sequence numbers to pinpoint where errors occur.
+- **Open and stop intentionally:** place `start` right before the main task block; place `stop` right after it in the normal execution path.
+- **Create directories before writing:** the target preparing storage locations must run before `record`.
+- **Choose verbosity by need:** default to `info` or `verbose`; use `debug` only for deep investigation.
+- **Mark phase start/end:** use `echo` to distinguish a run that succeeded through the end of the target from one that was interrupted.
+- **Manage stale logs:** use `append` and a clear retention policy, especially in CI; never infer success from file existence.
+- **Keep an overall log when needed:** errors prior to recorder activation and certain end-of-build messages must be tracked via the global logger.
 
-## 9. Bài thực hành gợi ý
+## 9. Suggested Practice Exercises
 
-Sau khi chạy bản ví dụ, thử ba thay đổi để quan sát cơ chế hoạt động:
+After running the example, try three modifications to observe how the mechanism behaves:
 
-1. Đổi `loglevel` của `02-compile.log` từ `verbose` sang `info`, chạy `ant clean build` rồi quan sát lượng thông tin trong log biên dịch.
-2. Cố ý bỏ dấu chấm phẩy trong `Hello.java`, chạy lại và tìm tên tệp, số dòng lỗi trong `02-compile.log`; kiểm tra xem marker `[COMPILE] Hoan tat` có xuất hiện không.
-3. Sửa lại mã Java, chạy thành công, sau đó đổi `append="false"` thành `append="true"` cho một log và chạy hai lần; so sánh với chế độ tạo mới nội dung.
+1. Change `loglevel` on `02-compile.log` from `verbose` to `info`, run `ant clean build`, and observe the amount of information in the compilation log.
+2. Intentionally remove a semicolon in `Hello.java`, run again, and find the filename and error line number in `02-compile.log`; check whether the `[COMPILE] Hoan tat` marker appears.
+3. Fix the Java code, run successfully, then change `append="false"` to `append="true"` for one log and run twice; compare it with overwrite mode.
 
-Qua bài thực hành, điểm cốt lõi cần nắm là: **`record` tạo vùng quan sát có giới hạn trong thời gian thực thi Ant**. Bằng cách đặt ranh giới `start/stop` đúng chỗ, chọn `loglevel` phù hợp và quản lý vòng đời tệp, ta có thể biến một bản build nhiều bước thành tập nhật ký dễ theo dõi và dễ xử lý lỗi.
+Through this exercise, the core takeaway is: **`record` creates a bounded observation window during Ant execution**. By placing `start/stop` boundaries properly, picking the right `loglevel`, and managing file lifecycles, you can turn a multi-step build into a set of logs that are easy to follow and troubleshoot.
 
-**Tài liệu tham khảo:** [Apache Ant Manual — Record task](https://ant.apache.org/manual/Tasks/recorder.html), [Listeners & Loggers](https://ant.apache.org/manual/listeners.html).
+**References:** [Apache Ant Manual — Record task](https://ant.apache.org/manual/Tasks/recorder.html), [Listeners & Loggers](https://ant.apache.org/manual/listeners.html).

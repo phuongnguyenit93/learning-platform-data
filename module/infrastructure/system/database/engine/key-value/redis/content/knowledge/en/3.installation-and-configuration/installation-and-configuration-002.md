@@ -1,60 +1,60 @@
-# Cài đặt môi trường phát triển và chạy Redis bằng Docker
+# Setting Up the Development Environment and Running Redis with Docker
 
-Trong phần **Cài đặt và cấu hình**, cách nhanh để học Redis là chạy một Redis server trong Docker, kết nối bằng `redis-cli` rồi thử thao tác với key, String, Hash, Set, Sorted Set, Stream và TTL. Cách này giúp dựng lại môi trường nhất quán trên Windows, macOS và Linux mà không phải cài Redis trực tiếp vào hệ điều hành của máy lập trình.
+In **Installation and Configuration**, a quick way to learn Redis is to run a Redis server in Docker, connect using `redis-cli`, and experiment with keys, Strings, Hashes, Sets, Sorted Sets, Streams, and TTL. This approach lets you build a consistent environment across Windows, macOS, and Linux without installing Redis directly onto the developer machine's operating system.
 
-Bài học hướng dẫn hai cách khởi chạy **Redis standalone cho môi trường phát triển**: dùng `docker run` để thử nhanh và dùng **Docker Compose** để có cấu hình lặp lại, volume lưu dữ liệu và khả năng kiểm tra trạng thái. Các ví dụ chủ động giới hạn cổng Redis ở `127.0.0.1` trên máy phát triển. Những phần về giao dịch, lưu bền, replication, Redis Cluster và Java client sẽ có thể sử dụng cùng môi trường này làm nền tảng.
+This lesson walks through two ways to launch **standalone Redis for a development environment**: using `docker run` for quick trials and using **Docker Compose** for a repeatable configuration, persistent data volume, and status checks. The examples intentionally bind the Redis port to `127.0.0.1` on the development machine. Sections on transactions, persistence, replication, Redis Cluster, and Java clients can use this same environment as a foundation.
 
-> **Phạm vi:** Đây là môi trường học tập và phát triển cục bộ, chạy một Redis instance. Docker Compose không tự biến instance này thành một Redis Cluster hoặc hệ thống có failover. Redis dùng giao thức riêng (RESP), không phải HTTP, nên không kiểm tra bằng cách mở `http://localhost:6379` trong trình duyệt.
+> **Scope:** This is a local learning and development environment running a single Redis instance. Docker Compose does not automatically turn this instance into a Redis Cluster or a system with failover. Redis uses its own protocol (RESP), not HTTP, so do not test it by opening `http://localhost:6379` in a browser.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Kiểm tra Docker Engine/Docker Desktop và lệnh Docker Compose đã sẵn sàng.
-2. Kéo một image Redis có tag cụ thể, chạy Redis container và truy cập bằng `redis-cli`.
-3. Hiểu sự khác nhau giữa **image**, **container**, **port mapping**, **volume** và **service Compose**.
-4. Viết `compose.yaml` để chạy Redis với AOF, health check và named volume.
-5. Kết nối ứng dụng trên host và ứng dụng trong cùng Compose network tới Redis bằng đúng host/port.
-6. Dừng, khởi động lại, xem log và xác minh dữ liệu có còn sau khi tạo lại container.
-7. Xử lý các lỗi phổ biến: Docker daemon chưa chạy, trùng cổng, nhầm `localhost`, Redis chưa sẵn sàng và mất dữ liệu do xóa volume.
+1. Verify that Docker Engine/Docker Desktop and the Docker Compose command are ready.
+2. Pull a Redis image with a specific tag, run a Redis container, and access it with `redis-cli`.
+3. Understand the difference between an **image**, **container**, **port mapping**, **volume**, and **Compose service**.
+4. Write a `compose.yaml` file to run Redis with AOF, a health check, and a named volume.
+5. Connect applications on the host and applications on the same Compose network to Redis using the correct host/port.
+6. Stop, restart, inspect logs, and verify that data remains after recreating the container.
+7. Troubleshoot common errors: Docker daemon not running, port conflicts, confusing `localhost`, Redis not ready yet, and data loss caused by deleting volumes.
 
-## 2. Kiến trúc môi trường phát triển
+## 2. Development Environment Architecture
 
 ```mermaid
 flowchart LR
-    Host["Máy phát triển<br/>Windows / macOS / Linux"]
+    Host["Development machine<br/>Windows / macOS / Linux"]
     subgraph Docker["Docker Engine"]
         Redis["Redis container<br/>redis-server :6379"]
         Volume[("Named volume<br/>/data")]
         Redis <--> Volume
     end
-    App["Ứng dụng Java trên host<br/>redis://127.0.0.1:6379"] -->|"Port mapping 127.0.0.1:6379"| Redis
-    CLI["redis-cli qua docker exec"] --> Redis
+    App["Java app on host<br/>redis://127.0.0.1:6379"] -->|"Port mapping 127.0.0.1:6379"| Redis
+    CLI["redis-cli via docker exec"] --> Redis
 ```
 
-Các thuật ngữ trong sơ đồ:
+Terminology in the diagram:
 
-| Thành phần | Ý nghĩa trong bài |
+| Component | Meaning in This Lesson |
 | --- | --- |
-| **Image** | Gói để tạo container, ví dụ `redis:7.4-alpine`. Image có tag xác định dòng phiên bản được chọn. |
-| **Container** | Một bản chạy của image; ở đây chứa tiến trình `redis-server`. |
-| **Host** | Máy hệ điều hành chạy Docker Desktop/Engine và công cụ lập trình của bạn. |
-| **Container port** | Redis lắng nghe ở cổng `6379` bên trong container. |
-| **Published host port** | Docker ánh xạ cổng của host đến cổng Redis trong container; ví dụ `127.0.0.1:6379:6379`. |
-| **Volume** | Khu vực lưu dữ liệu do Docker quản lý; có thể sống tiếp sau khi container bị xóa. |
-| **Compose service** | Khai báo một dịch vụ trong `compose.yaml` để Docker tạo/chạy container, mạng và volume theo cấu hình. |
+| **Image** | Package used to create containers, e.g., `redis:7.4-alpine`. A tagged image identifies the chosen version line. |
+| **Container** | A running instance of an image; here it hosts the `redis-server` process. |
+| **Host** | The OS machine running Docker Desktop/Engine and your development tools. |
+| **Container port** | Redis listens on port `6379` inside the container. |
+| **Published host port** | Docker maps a host port to the Redis port inside the container; e.g., `127.0.0.1:6379:6379`. |
+| **Volume** | Storage area managed by Docker; can survive after the container is removed. |
+| **Compose service** | A service declaration in `compose.yaml` so Docker creates/runs containers, networks, and volumes per configuration. |
 
-Cùng một image có thể tạo nhiều container Redis, nhưng mỗi container cần tên, cổng host và tài nguyên phù hợp. Dữ liệu trong RAM của Redis không tự tồn tại mãi nếu container mất; muốn khôi phục sau khi dừng/tạo lại, cần **cơ chế lưu bền Redis** kết hợp **vị trí lưu tệp nằm trên volume**.
+The same image can create multiple Redis containers, though each container needs an appropriate name, host port, and resources. Data in Redis RAM does not automatically persist forever if the container is lost; to recover after stopping/recreating, you need a **Redis persistence mechanism** combined with a **file storage location backed by a volume**.
 
-## 3. Chuẩn bị Docker và kiểm tra điều kiện
+## 3. Preparing Docker and Checking Prerequisites
 
-Cài đặt một trong các phương án phù hợp hệ điều hành:
+Install an option appropriate for your operating system:
 
-- **Windows/macOS:** Docker Desktop cùng Docker Engine và Docker Compose đi kèm. Trên Windows, dùng chế độ Linux containers; Docker Desktop có thể cần WSL 2 hoặc nền ảo hóa phù hợp.
-- **Linux:** Docker Engine và **Docker Compose plugin**. Tài khoản chạy lệnh phải có quyền sử dụng Docker daemon.
-- **Mọi hệ điều hành:** Terminal như PowerShell, Terminal hoặc shell Linux; cần có kết nối tới registry để tải image lần đầu.
+- **Windows/macOS:** Docker Desktop with bundled Docker Engine and Docker Compose. On Windows, use Linux containers mode; Docker Desktop may require WSL 2 or a suitable virtualization backend.
+- **Linux:** Docker Engine and the **Docker Compose plugin**. The account running commands must have permission to use the Docker daemon.
+- **All operating systems:** A terminal such as PowerShell, Terminal, or a Linux shell; network access to the registry is required to pull the image the first time.
 
-Mở terminal, chạy:
+Open a terminal and run:
 
 ```bash
 docker --version
@@ -62,53 +62,53 @@ docker compose version
 docker info
 ```
 
-Điều kiện đạt:
+Passing criteria:
 
-- `docker --version` cho thấy Docker CLI có mặt.
-- `docker compose version` trả phiên bản Compose plugin (khác lệnh legacy `docker-compose`).
-- `docker info` lấy được thông tin từ **Docker daemon**, không báo lỗi kết nối engine.
+- `docker --version` shows that the Docker CLI is present.
+- `docker compose version` returns the Compose plugin version (distinct from the legacy `docker-compose` command).
+- `docker info` retrieves information from the **Docker daemon** without reporting an engine connection error.
 
-Nếu `docker info` báo `Cannot connect to the Docker daemon`, hãy khởi động Docker Desktop/Engine và xác nhận phiên Docker đang dùng là Linux containers. Khi gặp lỗi quyền trên Linux, kiểm tra quyền truy cập Docker daemon theo hướng dẫn quản trị của môi trường; quyền này tương đương quyền thao tác rất cao trên máy, nên không tùy tiện cấp cho mọi tài khoản.
+If `docker info` reports `Cannot connect to the Docker daemon`, start Docker Desktop/Engine and confirm the Docker context is set to Linux containers. If you encounter permission errors on Linux, check Docker daemon access permissions according to your environment's administration guidelines; this permission is equivalent to very high-level privileges on the host, so do not grant it indiscriminately to every account.
 
-**Tài nguyên khởi đầu:** một Redis nhỏ cho thực hành thường không cần tài nguyên lớn, nhưng máy vẫn phải đủ RAM cho Docker, IDE Java và các dịch vụ khác. Đặt giới hạn bộ nhớ cần căn cứ tải thực tế; không nên lấy số liệu một bài thử nhỏ để suy ra cấu hình production.
+**Initial resources:** A small Redis instance for practice generally does not require heavy resources, but the machine must still have enough RAM for Docker, your Java IDE, and other services. Setting memory limits should be based on actual load; do not extrapolate production settings from a small lab test.
 
-## 4. Chọn image Redis và kiểm tra phiên bản
+## 4. Selecting the Redis Image and Checking the Version
 
-Ví dụ trong bài dùng tag minh họa `redis:7.4-alpine` từ image Redis trên Docker Hub. Dùng cùng một tag trong tất cả lệnh bên dưới để các kết quả nhất quán:
+Examples in this lesson use the illustrative tag `redis:7.4-alpine` from the Redis image on Docker Hub. Use the same tag across all commands below so results stay consistent:
 
 ```bash
 docker pull redis:7.4-alpine
 docker image ls redis
 ```
 
-Tag có phiên bản cụ thể giúp giảm thay đổi ngoài ý muốn so với `redis:latest`. Tuy nhiên, **tag vẫn có thể được cập nhật để phát hành bản vá**; nếu nhóm cần tái lập image chính xác tuyệt đối, hãy cố định **image digest** trong cấu hình đã được kiểm thử. Khi học với một phiên bản Redis khác, cập nhật tag, xác minh image có sẵn và đối chiếu tính năng với phiên bản đó.
+A tag with a specific version reduces unexpected changes compared to `redis:latest`. However, **tags can still be updated to release patches**; if a team needs exact bit-for-bit image reproducibility, pin the **image digest** in tested configurations. When learning with another Redis version, update the tag, verify the image is available, and cross-check features for that version.
 
-Để xem thông tin Redis server được đóng gói trong image mà chưa chạy instance dài hạn:
+To inspect the Redis server information packaged in the image without running a long-lived instance:
 
 ```bash
 docker run --rm redis:7.4-alpine redis-server --version
 ```
 
-Tùy tag, Redis có thể khác nhau về tính năng, tùy chọn cấu hình, license và định dạng persistence. Những lệnh cơ bản `PING`, `GET`, `SET`, `HSET`, `SADD`, `ZADD` và `XADD` được dùng ở bài này thuộc nhóm lệnh nền tảng.
+Depending on the tag, Redis may differ in features, configuration options, licensing, and persistence format. The basic commands `PING`, `GET`, `SET`, `HSET`, `SADD`, `ZADD`, and `XADD` used in this lesson belong to the foundational command set.
 
-## 5. Cách 1 — Chạy Redis nhanh bằng `docker run`
+## 5. Method 1 — Running Redis Quickly with `docker run`
 
-### 5.1. Khởi động container
+### 5.1. Starting the Container
 
 ```bash
 docker run --name redis-dev -d -p 127.0.0.1:6379:6379 redis:7.4-alpine
 ```
 
-Giải thích:
+Explanation:
 
-- `--name redis-dev`: đặt tên container để dễ quản lý.
-- `-d`: chạy container ở chế độ nền.
-- `-p 127.0.0.1:6379:6379`: chỉ công bố cổng **6379 của host trên địa chỉ loopback** và chuyển đến cổng **6379 trong container**.
-- `redis:7.4-alpine`: dùng image đã chọn.
+- `--name redis-dev`: names the container for easier management.
+- `-d`: runs the container in detached (background) mode.
+- `-p 127.0.0.1:6379:6379`: publishes host port **6379 only on the loopback address** and forwards it to port **6379 inside the container**.
+- `redis:7.4-alpine`: uses the selected image.
 
-Không thêm `-p 6379:6379` khi chỉ cần truy cập từ chính máy phát triển: trên một số cấu hình, nó có thể mở cổng trên tất cả địa chỉ mạng của host. Giới hạn host binding là lớp giảm rủi ro đơn giản cho môi trường cục bộ, nhưng không thay thế cơ chế kiểm soát truy cập khi dùng Redis trên mạng nhiều người.
+Do not write `-p 6379:6379` when access is only needed from the development machine itself: on some configurations, that can expose the port on all host network interfaces. Restricting host binding is a simple risk-reduction layer for a local environment, not a replacement for access control when using Redis on a shared network.
 
-Nếu `docker run` trả một container ID và không có lỗi, dùng:
+If `docker run` returns a container ID with no errors, run:
 
 ```bash
 docker ps
@@ -116,23 +116,23 @@ docker logs --tail 30 redis-dev
 docker exec redis-dev redis-cli PING
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PONG
 ```
 
-`PING` ở đây được thực hiện **bên trong container** qua `docker exec`, do đó không yêu cầu cài `redis-cli` trên máy host. `docker ps` hiển thị container đang chạy và cấu hình port mapping, trong khi `docker logs` giúp phát hiện Redis khởi động lỗi.
+Here `PING` is executed **inside the container** via `docker exec`, so `redis-cli` does not need to be installed on the host. `docker ps` displays the running container and port mapping, while `docker logs` helps catch Redis startup errors.
 
-### 5.2. Mở Redis CLI và thao tác trực tiếp
+### 5.2. Opening Redis CLI and Interacting Directly
 
-Để sử dụng giao diện tương tác:
+To use the interactive prompt:
 
 ```bash
 docker exec -it redis-dev redis-cli
 ```
 
-Trong cửa sổ `redis-cli` xuất hiện, thử các lệnh:
+In the `redis-cli` prompt that appears, try these commands:
 
 ```redis
 PING
@@ -152,36 +152,36 @@ TYPE user:42
 DBSIZE
 ```
 
-Giải thích nhanh:
+Quick explanation:
 
-- `SET`/`GET` thao tác giá trị String; `EX 120` đặt TTL **120 giây**, nên `TTL` sẽ thay đổi theo thời gian.
-- `HSET`/`HGET` lưu và lấy field trong một Hash.
-- `SADD` không chèn thành viên trùng lặp; `SCARD` trả số phần tử duy nhất.
-- `ZADD` ghi điểm cho Sorted Set; `ZRANGE ... WITHSCORES` trả thành viên cùng score theo thứ tự tăng dần khi không có `REV`.
-- `XADD` thêm bản ghi vào Stream, `XRANGE` đọc các bản ghi; dấu `*` yêu cầu Redis sinh ID.
-- `TYPE` trả kiểu dữ liệu của khóa, còn `DBSIZE` trả số khóa trong database được chọn.
+- `SET`/`GET` manipulate String values; `EX 120` sets a **120-second** TTL, so `TTL` changes over time.
+- `HSET`/`HGET` store and retrieve fields in a Hash.
+- `SADD` does not insert duplicate members; `SCARD` returns the number of unique elements.
+- `ZADD` records scores for a Sorted Set; `ZRANGE ... WITHSCORES` returns members with scores in ascending order when `REV` is omitted.
+- `XADD` appends an entry to a Stream, `XRANGE` reads entries; `*` asks Redis to generate an ID.
+- `TYPE` returns the key's data type, and `DBSIZE` returns the number of keys in the selected database.
 
-Sau khi thử, nhập `QUIT` để thoát. Trong chế độ tương tác, dấu nháy quanh chuỗi giúp Redis CLI phân biệt tham số có dấu cách; nếu chạy `XADD` trực tiếp từ shell thay vì ở CLI tương tác, hãy đặt dấu `*` trong dấu nháy để shell không xử lý ký tự đặc biệt.
+After testing, enter `QUIT` to exit. In interactive mode, quotes around strings help Redis CLI distinguish arguments containing spaces; if running `XADD` directly from a shell rather than the interactive CLI, put `*` in quotes so the shell does not expand it as a wildcard.
 
-### 5.3. Truy cập Redis từ host
+### 5.3. Accessing Redis from the Host
 
-Nếu host có cài `redis-cli`, thử:
+If the host has `redis-cli` installed, try:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379 PING
 ```
 
-Ứng dụng Java chạy **trên host** cũng dùng địa chỉ `127.0.0.1:6379` hoặc URL `redis://127.0.0.1:6379`. Lệnh `docker exec ... PING` chứng minh Redis hoạt động bên trong container; kiểm tra từ host giúp xác nhận thêm **port mapping** và kết nối mạng.
+A Java application running **on the host** also uses address `127.0.0.1:6379` or URL `redis://127.0.0.1:6379`. Running `docker exec ... PING` proves Redis works inside the container; testing from the host additionally confirms **port mapping** and network connectivity.
 
-Một URL Redis thông thường có dạng:
+A typical Redis URL looks like:
 
 ```text
 redis://<host>:<port>
 ```
 
-Redis dùng TCP/RESP, không có đường dẫn HTTP như `/api/cache`. Các thông tin về username, mật khẩu hoặc TLS chỉ cần cấu hình thêm khi Redis server thực tế có bật các cơ chế tương ứng.
+Redis uses TCP/RESP and does not have HTTP paths such as `/api/cache`. Username, password, or TLS details only need to be configured additionally when the actual Redis server enables those mechanisms.
 
-### 5.4. Dừng, khởi động và dọn container chạy thử
+### 5.4. Stopping, Starting, and Cleaning Up the Test Container
 
 ```bash
 docker stop redis-dev
@@ -189,31 +189,31 @@ docker start redis-dev
 docker exec redis-dev redis-cli PING
 ```
 
-`docker stop` dừng tiến trình Redis một cách có kiểm soát; `docker start` chạy lại **cùng container**. Với cấu hình `docker run` phía trên, Redis sử dụng các thiết lập lưu bền mặc định của image/Redis và ghi tệp vào filesystem của container nếu có. Không nên xem filesystem đó là nơi lưu dữ liệu dài hạn: **xóa và tạo mới container không bảo đảm giữ dữ liệu cũ**.
+`docker stop` stops the Redis process gracefully; `docker start` restarts the **same container**. With the `docker run` configuration above, Redis uses the image/Redis default persistence settings and writes files into the container filesystem if applicable. Do not treat that filesystem as long-term storage: **deleting and recreating the container does not guarantee retaining old data**.
 
-Khi đã hoàn tất Cách 1 và muốn chuyển sang Compose ở Cách 2, giải phóng tên container cùng cổng host bằng:
+When you finish Method 1 and want to switch to Compose in Method 2, free the container name and host port with:
 
 ```bash
 docker stop redis-dev
 docker rm redis-dev
 ```
 
-Hai lệnh này xóa **container thử nhanh** để tránh xung đột cổng `6379`. Nếu đang giữ dữ liệu cần dùng, hãy sao lưu hoặc xuất dữ liệu trước khi xóa; phần Compose bên dưới sẽ tạo một **named volume** dành riêng cho dữ liệu thực hành lâu dài hơn.
+These two commands remove the **quick-test container** to avoid a port `6379` conflict. If you are holding data you need, back it up or export it before deleting; the Compose section below will create a dedicated **named volume** for longer-lived practice data.
 
-## 6. Cách 2 — Chạy bằng Docker Compose và lưu dữ liệu
+## 6. Method 2 — Running with Docker Compose and Persisting Data
 
-Compose phù hợp khi muốn có một cấu hình có thể đưa vào repository học tập hoặc dùng chung trong nhóm. Thay vì phải nhớ một chuỗi tham số `docker run`, bạn khai báo service, network, port, volume và health check trong một tệp.
+Compose is well suited when you want a configuration you can commit to a learning repository or share across a team. Instead of remembering a string of `docker run` flags, you declare the service, network, port, volume, and health check in one file.
 
-### 6.1. Tạo cấu trúc thư mục
+### 6.1. Creating the Directory Structure
 
-Tạo một thư mục cho bài thực hành, ví dụ:
+Create a directory for the lab, for example:
 
 ```text
 redis-lab/
 └── compose.yaml
 ```
 
-Nội dung tệp `compose.yaml`:
+Contents of `compose.yaml`:
 
 ```yaml
 services:
@@ -240,23 +240,23 @@ volumes:
   redis_dev_data:
 ```
 
-Ý nghĩa những cấu hình quan trọng:
+Meaning of key configuration entries:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `services.redis` | Service Redis; Compose dùng tên `redis` để định danh service trong mạng Compose. |
-| `image` | Lấy image Redis theo tag đã chọn. |
-| `ports` | Cho phép ứng dụng trên host kết nối tới Redis qua `127.0.0.1:6379`. |
-| `volumes: redis_dev_data:/data` | Mount named volume tại `/data`, vị trí Redis lưu các tệp persistence theo cấu hình trong ví dụ. |
-| `command` | Chạy `redis-server` và bật AOF với chính sách `appendfsync everysec`. |
-| `healthcheck` | Gọi `redis-cli ping` bên trong container theo chu kỳ để báo Redis có đang phản hồi hay không. |
-| `volumes.redis_dev_data` | Khai báo named volume do Docker quản lý, dùng lại khi Compose tạo lại container. |
+| `services.redis` | The Redis service; Compose uses the name `redis` to identify the service on the Compose network. |
+| `image` | Pulls the Redis image for the selected tag. |
+| `ports` | Allows applications on the host to connect to Redis via `127.0.0.1:6379`. |
+| `volumes: redis_dev_data:/data` | Mounts the named volume at `/data`, where Redis stores persistence files per the example configuration. |
+| `command` | Runs `redis-server` and enables AOF with the `appendfsync everysec` policy. |
+| `healthcheck` | Periodically calls `redis-cli ping` inside the container to report whether Redis is responding. |
+| `volumes.redis_dev_data` | Declares a Docker-managed named volume, reused when Compose recreates the container. |
 
-**AOF (Append Only File)** ghi lại những thay đổi cần thiết để phục hồi dữ liệu. `appendfsync everysec` hướng đến đồng bộ ra ổ đĩa khoảng mỗi giây; đây không phải cam kết dữ liệu của mọi lệnh vừa trả thành công đều đã được fsync. Redis còn có cơ chế RDB snapshot, và các tùy chọn cụ thể phụ thuộc phiên bản/cấu hình. Volume giữ **các tệp lưu bền**, còn AOF/RDB quyết định liệu có gì hữu ích được ghi vào đó để khôi phục.
+**AOF (Append Only File)** logs the changes needed to recover data. `appendfsync everysec` aims to sync to disk roughly once per second; this is not a guarantee that every command that just returned success has already been fsynced. Redis also has RDB snapshots, and exact options depend on version/configuration. The volume preserves **persistence files**, while AOF/RDB determines whether anything useful is written there for recovery.
 
-### 6.2. Khởi động và xác minh
+### 6.2. Starting and Verifying
 
-Mở terminal trong thư mục chứa `compose.yaml` rồi chạy:
+Open a terminal in the directory containing `compose.yaml` and run:
 
 ```bash
 docker compose config
@@ -266,17 +266,17 @@ docker compose logs --tail 30 redis
 docker compose exec redis redis-cli PING
 ```
 
-- `docker compose config` kiểm tra và hiển thị cấu hình Compose đã được xử lý.
-- `docker compose up -d` tạo network, volume và container khi cần, sau đó chạy nền.
-- `docker compose ps` hiển thị trạng thái service, cổng và health.
-- `docker compose logs --tail 30 redis` xem log service Redis.
-- `docker compose exec redis redis-cli PING` gửi `PING` từ container đang chạy.
+- `docker compose config` validates and renders the resolved Compose configuration.
+- `docker compose up -d` creates networks, volumes, and containers as needed, then runs in the background.
+- `docker compose ps` displays service status, ports, and health.
+- `docker compose logs --tail 30 redis` views the Redis service logs.
+- `docker compose exec redis redis-cli PING` sends `PING` from inside the running container.
 
-Nếu health check chưa chuyển `healthy` ngay khi khởi động, kiểm tra log và thử lại sau khi Redis đã khởi động xong. Health check `PING` chỉ xác nhận Redis trả lời lệnh tại thời điểm kiểm tra; nó không bảo đảm hệ thống đã đạt tất cả yêu cầu vận hành, an toàn dữ liệu hay sẵn sàng xử lý mọi nghiệp vụ.
+If the health check does not switch to `healthy` immediately on startup, check the logs and retry after Redis finishes starting. A `PING` health check only confirms Redis answers commands at check time; it does not guarantee the system meets all operational, data-safety, or business-readiness requirements.
 
-### 6.3. Kiểm tra dữ liệu còn sau khi tạo lại container
+### 6.3. Verifying Data Survives Container Recreation
 
-Chạy trong thư mục Compose:
+Run in the Compose directory:
 
 ```bash
 docker compose exec redis redis-cli SET demo:persist "hello" 
@@ -286,23 +286,23 @@ docker compose up -d
 docker compose exec redis redis-cli GET demo:persist
 ```
 
-Kết quả `GET` sau khi chạy lại **dự kiến** là `"hello"` trong trường hợp Redis kết thúc bình thường, dữ liệu đã được ghi bền phù hợp và named volume vẫn tồn tại.
+The `GET` result after restarting is **expected** to be `"hello"` when Redis shuts down cleanly, data has been persisted appropriately, and the named volume still exists.
 
-Hãy hiểu rõ hai lớp khác nhau:
+Keep the two distinct layers clear:
 
-1. **Redis persistence:** Redis ghi dữ liệu ra AOF/RDB theo cấu hình.
-2. **Docker volume:** Docker giữ các tệp đó khi container bị tạo lại.
+1. **Redis persistence:** Redis writes data to AOF/RDB as configured.
+2. **Docker volume:** Docker keeps those files when the container is recreated.
 
-`docker compose down` mặc định xóa container và network của project nhưng **giữ lại named volumes** đã khai báo. Vì vậy lần `up` tiếp theo có thể mount cùng volume để Redis tải lại dữ liệu. Ngược lại, khi dùng:
+`docker compose down` removes the project's containers and networks by default while **preserving declared named volumes**. Therefore, the next `up` can mount the same volume so Redis reloads the data. Conversely, when using:
 
 ```bash
-# Chỉ thực hiện nếu chủ động muốn xóa dữ liệu thực hành.
+# Only run if you intentionally want to wipe lab data.
 docker compose down --volumes
 ```
 
-Compose sẽ xóa cả named volume thuộc project và **mất dữ liệu Redis nằm trong volume đó** nếu chưa có bản sao ở nơi khác. Đây là lệnh đặt lại lab, không phải lệnh dừng thông thường.
+Compose deletes the project's named volumes as well and **loses the Redis data stored in those volumes** if there is no copy elsewhere. This is a lab-reset command, not a normal stop command.
 
-### 6.4. Xem log và theo dõi tài nguyên
+### 6.4. Viewing Logs and Monitoring Resources
 
 ```bash
 docker compose logs -f redis
@@ -312,23 +312,23 @@ docker compose exec redis redis-cli INFO persistence
 docker compose exec redis redis-cli INFO server
 ```
 
-`logs -f` theo dõi log cho tới khi bạn dừng việc xem bằng `Ctrl+C`. `INFO memory` phản ánh bộ nhớ Redis, `INFO persistence` báo trạng thái lưu bền và `INFO server` cho biết phiên bản Redis đang chạy. `docker compose stats` cho thấy mức dùng tài nguyên ở container. Kết hợp hai nguồn số liệu để hiểu mức tải RAM/CPU của instance.
+`logs -f` streams logs until you stop watching with `Ctrl+C`. `INFO memory` reflects Redis memory usage, `INFO persistence` reports persistence status, and `INFO server` shows the running Redis version. `docker compose stats` shows container-level resource usage. Combine both metric sources to understand the instance's RAM/CPU load.
 
-## 7. Kết nối ứng dụng Java: host và container có địa chỉ khác nhau
+## 7. Connecting a Java Application: Host and Container Use Different Addresses
 
-Địa chỉ để kết nối Redis phụ thuộc **ứng dụng Java chạy ở đâu**.
+The address to connect to Redis depends on **where the Java application is running**.
 
-| Ứng dụng Java chạy ở đâu? | Redis host | Cổng Redis | URL thường dùng |
+| Where Is the Java Application Running? | Redis Host | Redis Port | Typical URL |
 | --- | --- | --- | --- |
-| Trực tiếp trên máy phát triển | `127.0.0.1` hoặc `localhost` | `6379` (host port) | `redis://127.0.0.1:6379` |
-| Trong một service khác **cùng mạng Compose** | `redis` | `6379` (container port) | `redis://redis:6379` |
-| Trong một container **khác mạng Compose** | Không thể mặc định dùng `redis` | Phụ thuộc cấu hình mạng | Cần kết nối hai service vào một network phù hợp hoặc cấu hình endpoint chủ đích |
+| Directly on the development machine | `127.0.0.1` or `localhost` | `6379` (host port) | `redis://127.0.0.1:6379` |
+| In another service **on the same Compose network** | `redis` | `6379` (container port) | `redis://redis:6379` |
+| In a container **on a different Compose network** | Cannot default to `redis` | Depends on network configuration | Must attach both services to an appropriate network or configure an explicit endpoint |
 
-**Lỗi phổ biến:** Java chạy trong container và dùng `localhost:6379`. Khi đó `localhost` chỉ **chính container Java**, không phải container Redis. Trong mạng Compose, service Redis được phân giải bằng tên `redis` nhờ DNS nội bộ của Docker.
+**Common mistake:** Java runs inside a container and uses `localhost:6379`. In that case `localhost` refers to the **Java container itself**, not the Redis container. On a Compose network, the Redis service is resolved by the name `redis` via Docker's internal DNS.
 
-### 7.1. Ví dụ client Java với Lettuce
+### 7.1. Java Client Example with Lettuce
 
-Lettuce là một Redis client thường gặp trong hệ sinh thái Java. Khi dự án đã có dependency `lettuce-core` tương thích, có thể dùng ví dụ tối giản sau:
+Lettuce is a common Redis client in the Java ecosystem. Once a project has a compatible `lettuce-core` dependency, you can use the minimal example below:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -353,16 +353,16 @@ public class RedisLocalCheck {
 }
 ```
 
-Chạy Java trên host với URL mặc định hoặc khai báo biến môi trường `REDIS_URL` trước khi khởi động ứng dụng. Nếu Java và Redis đều chạy trong cùng một Compose project, đặt `REDIS_URL=redis://redis:6379` cho service Java. Thư viện cụ thể, quản lý pool/kết nối, retry, serialization và cấu hình Spring Boot sẽ được bàn sâu hơn ở phần Java client; ở bước cài đặt, trước tiên cần xác minh đúng host/port.
+Run Java on the host with the default URL or set the `REDIS_URL` environment variable before starting the application. If both Java and Redis run in the same Compose project, set `REDIS_URL=redis://redis:6379` for the Java service. Specific libraries, connection/pool management, retries, serialization, and Spring Boot configuration are covered in depth in the Java client section; at the installation step, first verify the correct host/port.
 
-### 7.2. Ví dụ hai service trong Compose
+### 7.2. Example of Two Services in Compose
 
-Đoạn sau chỉ minh họa cách một service Java sẽ tham chiếu Redis, **không phải tệp Compose hoàn chỉnh có thể chạy ngay** nếu chưa có image Java của dự án:
+The snippet below only illustrates how a Java service would reference Redis; it is **not a complete runnable Compose file** without your project's Java image:
 
 ```yaml
 services:
   app:
-    # image hoặc build cần trỏ tới ứng dụng Java thực tế
+    # image or build must point to the actual Java application
     environment:
       REDIS_URL: redis://redis:6379
     depends_on:
@@ -370,16 +370,16 @@ services:
         condition: service_healthy
 
   redis:
-    # Khai báo image, ports, volumes và healthcheck như ở phần trước
+    # Declare image, ports, volumes, and healthcheck as in the previous section
 ```
 
-`depends_on: condition: service_healthy` giúp Compose chờ healthcheck của Redis thành công trước khi bắt đầu phụ thuộc theo hỗ trợ của phiên bản Compose. Nó **không bảo đảm** Redis sẽ luôn sẵn sàng trong suốt vòng đời ứng dụng. Client Java vẫn cần quản lý lỗi kết nối, timeout và retry hợp lý.
+`depends_on: condition: service_healthy` instructs Compose to wait for Redis's healthcheck to succeed before starting dependents as supported by your Compose version. It **does not guarantee** Redis will remain available throughout the application's lifecycle. The Java client must still handle connection errors, timeouts, and retries appropriately.
 
-## 8. Cấu hình Redis trong môi trường Docker
+## 8. Configuring Redis in a Docker Environment
 
-### 8.1. Cấu hình thông qua tham số `redis-server`
+### 8.1. Configuring via `redis-server` Arguments
 
-Compose ở phần 6 đã dùng:
+The Compose file in section 6 used:
 
 ```yaml
 command:
@@ -390,7 +390,7 @@ command:
   - everysec
 ```
 
-Bạn có thể khai báo các tùy chọn Redis khác theo yêu cầu lab. Ví dụ, muốn xây dựng bài thực hành eviction với bộ nhớ giới hạn:
+You can declare additional Redis options as required by the lab. For example, to build an eviction lab with limited memory:
 
 ```yaml
 command:
@@ -405,11 +405,11 @@ command:
   - allkeys-lru
 ```
 
-Đây là **ví dụ thay thế phần `command`**, không phải một service mới. `maxmemory 256mb` giới hạn dung lượng Redis dùng cho mục đích chính sách bộ nhớ; `allkeys-lru` cho phép chọn khóa để loại bỏ khi đạt ngưỡng theo thuật toán gần đúng. Cần hiểu Redis có thêm các khoản bộ nhớ ngoài dữ liệu được tính vào eviction và container cũng có chi phí bộ nhớ riêng. Không đặt eviction policy cho dữ liệu nghiệp vụ quan trọng mà không kiểm tra khả năng mất khóa.
+This is an **example replacing the `command` section**, not a new service. `maxmemory 256mb` caps the memory Redis uses for memory-policy accounting; `allkeys-lru` lets Redis pick keys to evict when the threshold is reached using an approximated LRU algorithm. Understand that Redis has additional memory overhead outside data counted toward eviction, and the container itself also has its own memory overhead. Do not set an eviction policy on critical business data without evaluating the risk of key loss.
 
-### 8.2. Cấu hình bằng tệp `redis.conf`
+### 8.2. Configuring with a `redis.conf` File
 
-Khi nhiều tham số hơn, có thể tạo một tệp cấu hình Redis riêng trong thư mục lab. Ví dụ:
+When there are more parameters, you can create a separate Redis configuration file in the lab directory. For example:
 
 ```text
 redis-lab/
@@ -417,7 +417,7 @@ redis-lab/
 └── redis.conf
 ```
 
-`redis.conf` mẫu dành cho lab:
+Sample `redis.conf` for the lab:
 
 ```conf
 port 6379
@@ -426,7 +426,7 @@ appendfsync everysec
 loglevel notice
 ```
 
-Trong service Redis của `compose.yaml`, thay `command` và thêm bind mount tương ứng:
+In the Redis service of `compose.yaml`, replace `command` and add the corresponding bind mount:
 
 ```yaml
 services:
@@ -448,99 +448,99 @@ volumes:
   redis_dev_data:
 ```
 
-`:ro` mount tệp ở chế độ chỉ đọc. Tệp cấu hình **phải tồn tại** tại đường dẫn đã chọn trước khi khởi chạy. Đối với nhiều hệ điều hành, cách dùng đường dẫn tương đối cùng thư mục Compose giúp hạn chế khác biệt cú pháp host path.
+`:ro` mounts the file in read-only mode. The configuration file **must exist** at the chosen path before launching. Across operating systems, using a relative path in the same Compose directory helps minimize host path syntax differences.
 
-Phân biệt:
+Distinguish between:
 
-- `bind` của **Redis** quyết định địa chỉ Redis lắng nghe **bên trong container**.
-- `ports: "127.0.0.1:6379:6379"` của **Docker** quyết định địa chỉ/cổng Redis được **publish trên host**.
+- Redis's `bind`, which determines which address Redis listens on **inside the container**.
+- Docker's `ports: "127.0.0.1:6379:6379"`, which determines which address/port Redis is **published on the host**.
 
-Nếu đặt `bind 127.0.0.1` bên trong `redis.conf` khi muốn kết nối tới Redis thông qua port mapping, Redis có thể chỉ lắng nghe loopback **nội bộ container**, dẫn tới thất bại kết nối từ host hoặc container khác. Hãy xác định ranh giới mạng trước khi thay đổi `bind`.
+If you put `bind 127.0.0.1` inside `redis.conf` when you want to connect to Redis via port mapping, Redis may only listen on the **container's internal** loopback, causing connections from the host or other containers to fail. Determine network boundaries before changing `bind`.
 
-## 9. Nguyên tắc kết nối an toàn khi thực hành
+## 9. Safe Connection Principles During Practice
 
-Redis không phải một HTTP service có màn hình đăng nhập mặc định. Redis không nên được publish không kiểm soát lên mạng công cộng.
+Redis is not an HTTP service with a default login screen. Redis must not be published uncontrolled onto a public network.
 
-Đối với **lab dùng riêng trên một máy**:
+For a **personal lab on a single machine**:
 
-- Dùng `127.0.0.1:6379:6379` thay vì mặc định mở mọi giao diện mạng của host.
-- Không lưu mật khẩu hoặc khóa bí mật trong dữ liệu ví dụ dùng chung; các khóa như `demo:...` chỉ chứa dữ liệu giả.
-- Chỉ kết nối các container cùng network khi có nhu cầu, vì những container trong cùng mạng có thể truy cập service theo quy tắc Docker networking.
-- Không coi port binding là phương án phân quyền cho nhiều người dùng hay các môi trường production.
+- Use `127.0.0.1:6379:6379` instead of exposing all host network interfaces by default.
+- Do not store passwords or secret keys in shared example data; keys like `demo:...` should only contain dummy data.
+- Only attach containers to the same network when needed, because containers on the same network can reach services according to Docker networking rules.
+- Do not treat port binding as an authorization mechanism for multi-user or production environments.
 
-Đối với môi trường dùng chung hoặc triển khai thực tế, phải có kiểm soát mạng phù hợp, xác thực (ACL/credential) và cân nhắc TLS khi truyền qua mạng không tin cậy. Cấu hình credential cần theo cơ chế quản lý bí mật của hệ thống, tránh commit mật khẩu vào `compose.yaml` hoặc lộ trên command line.
+For shared environments or real deployments, enforce proper network controls, authentication (ACL/credentials), and consider TLS when traffic crosses untrusted networks. Credential configuration must follow the system's secret management practices; avoid committing passwords to `compose.yaml` or exposing them on the command line.
 
-Một chi tiết dễ nhầm là **image Redis chính thức không tự động bật mật khẩu chỉ vì bạn đặt biến môi trường `REDIS_PASSWORD`**. Nếu muốn xác thực, phải cấu hình Redis thực sự (ví dụ ACL hoặc thiết lập xác thực thích hợp) và đồng bộ cấu hình client. Không tùy tiện tắt `protected-mode` để chữa lỗi kết nối trước khi xác định nguyên nhân mạng.
+A common misconception is that **the official Redis image automatically enables a password simply because you set a `REDIS_PASSWORD` environment variable**. To enforce authentication, you must configure Redis itself (e.g., ACLs or appropriate auth settings) and align the client configuration. Do not arbitrarily disable `protected-mode` to fix a connection error before identifying the network cause.
 
-## 10. Vòng đời dữ liệu: RAM, AOF, RDB và Docker volume
+## 10. Data Lifecycle: RAM, AOF, RDB, and Docker Volumes
 
-Redis là hệ thống lưu dữ liệu đang hoạt động chủ yếu trong RAM. Khi có sự cố hoặc restart, khả năng khôi phục phụ thuộc cơ chế persistence đang bật:
+Redis keeps active data primarily in RAM. On crashes or restarts, recoverability depends on the enabled persistence mechanism:
 
-| Thành phần | Có tác dụng gì? | Không tự đảm bảo điều gì? |
+| Component | What Does It Do? | What Does It Not Guarantee by Itself? |
 | --- | --- | --- |
-| **RAM của container/host** | Giữ dữ liệu đang hoạt động khi Redis chạy | Dữ liệu vẫn còn sau khi tiến trình dừng đột ngột |
-| **RDB snapshot** | Lưu ảnh chụp dữ liệu vào tệp theo điều kiện/cấu hình | Ghi lại chính xác mọi cập nhật sau snapshot |
-| **AOF** | Ghi các thay đổi để có thể phục hồi theo chính sách ghi/đồng bộ | Mọi thao tác vừa trả `OK` đều đã bền vững trên đĩa |
-| **Docker named volume** | Giữ tệp persistence qua vòng đời của container | Redis tự ghi dữ liệu vào tệp nếu persistence chưa được bật/cấu hình đúng |
-| **Backup ra nơi khác** | Giúp phục hồi khi hỏng/xóa nhầm volume hoặc máy host | Tự khôi phục nếu không kiểm thử quy trình restore |
+| **Container/host RAM** | Holds active data while Redis runs | That data remains after an abrupt process termination |
+| **RDB snapshot** | Saves a point-in-time data snapshot to a file per conditions/config | Capturing every update made after the snapshot |
+| **AOF** | Logs mutations for recovery according to write/sync policy | That every operation returning `OK` is already durable on disk |
+| **Docker named volume** | Preserves persistence files across the container lifecycle | That Redis writes data to files if persistence is not enabled/configured properly |
+| **Off-host backup** | Enables recovery if the volume or host is corrupted or accidentally deleted | Automatic recovery if restore procedures are never tested |
 
-Trong lab Compose ở phần 6, `appendonly yes` cho phép Redis ghi AOF xuống thư mục `/data` trên volume. Sau khi `docker compose down` bình thường và `up` lại, Redis có thể khôi phục dữ liệu từ tệp còn nguyên vẹn. Nếu host/volume bị xóa, Docker volume không còn giúp phục hồi. Đối với hệ thống thật, hãy thiết kế backup riêng và kiểm thử khôi phục.
+In the Compose lab in section 6, `appendonly yes` lets Redis write the AOF to the `/data` directory on the volume. After a normal `docker compose down` and `up`, Redis can recover data from the intact file. If the host or volume is deleted, the Docker volume can no longer help recover. For real systems, design separate backups and test restoration.
 
-`docker compose stop`, `docker compose start`, `docker compose restart` thường quản lý vòng đời container hiện có. `docker compose down` xóa container/network nhưng giữ named volume theo mặc định. `docker compose down --volumes` xóa cả volume do Compose quản lý. **Không dùng `--volumes` nếu cần giữ dữ liệu.**
+`docker compose stop`, `docker compose start`, and `docker compose restart` normally manage the existing container's lifecycle. `docker compose down` removes containers/networks while keeping named volumes by default. `docker compose down --volumes` also deletes Compose-managed volumes. **Do not use `--volumes` if you need to keep data.**
 
-## 11. Chẩn đoán lỗi thường gặp
+## 11. Troubleshooting Common Errors
 
-| Hiện tượng | Nguyên nhân hay gặp | Cách kiểm tra/khắc phục |
+| Symptom | Common Cause | How to Check/Fix |
 | --- | --- | --- |
-| `docker: command not found` | Docker CLI chưa cài hoặc chưa nằm trong PATH | Kiểm tra cài đặt Docker phù hợp hệ điều hành rồi mở terminal mới |
-| `Cannot connect to the Docker daemon` | Docker Engine/Desktop chưa chạy hoặc CLI không truy cập được daemon | Khởi động Engine/Desktop, kiểm tra `docker info` và quyền kết nối |
-| `docker compose` không nhận lệnh | Thiếu Compose plugin, phiên bản Docker quá cũ | Cài/cập nhật Compose plugin, chạy `docker compose version` |
-| Image pull thất bại | Mạng, registry, proxy hoặc tag không tồn tại | Thử `docker pull redis:7.4-alpine`, kiểm tra kết nối và tag |
-| `port is already allocated` / `address already in use` | Port `6379` trên host đã bị chiếm | `docker ps`, kiểm tra service Redis khác hoặc đổi host port thành `6380` |
-| `Connection refused` | Container chưa chạy, Redis chưa sẵn sàng hoặc địa chỉ/cổng sai | `docker compose ps`, `logs`, `docker compose exec redis redis-cli PING`, kiểm tra port mapping |
-| Java trong container không kết nối được qua `localhost` | `localhost` trỏ đến container Java | Dùng hostname service `redis` trong cùng network Compose |
-| `NOAUTH Authentication required` | Redis bật xác thực nhưng client chưa cung cấp credential | Kiểm tra cấu hình Redis và credential của client; không tắt xác thực tùy tiện |
-| `DENIED Redis is running in protected mode` | Redis từ chối truy cập theo protected mode/network | Kiểm tra địa chỉ bind, topology và chính sách truy cập trước khi sửa cấu hình |
-| `MISCONF` hoặc log có lỗi ghi persistence | Redis không ghi được RDB/AOF, thiếu quyền hoặc hết dung lượng | Xem `logs`, `INFO persistence`, dung lượng volume và quyền truy cập |
-| Đã xóa container rồi thấy mất dữ liệu | Chưa cấu hình persistence/volume hoặc xóa luôn volume | Dùng named volume + AOF/RDB và quy trình backup; phân biệt `down` với `down --volumes` |
-| `docker compose up` nhưng healthcheck lỗi | Redis chưa sẵn sàng hoặc lệnh kiểm tra không thành công | Kiểm tra `docker compose ps` và `logs`; chạy `redis-cli PING` trực tiếp trong service |
+| `docker: command not found` | Docker CLI not installed or not in PATH | Verify Docker installation for your OS and open a new terminal |
+| `Cannot connect to the Docker daemon` | Docker Engine/Desktop not running or CLI cannot access daemon | Start Engine/Desktop, check `docker info` and socket/daemon permissions |
+| `docker compose` not recognized | Missing Compose plugin, Docker version too old | Install/update Compose plugin, run `docker compose version` |
+| Image pull fails | Network, registry, proxy, or nonexistent tag | Test `docker pull redis:7.4-alpine`, check connectivity and tag |
+| `port is already allocated` / `address already in use` | Host port `6379` already taken | Run `docker ps`, check other Redis services or change host port to `6380` |
+| `Connection refused` | Container not running, Redis not ready, or wrong host/port | Check `docker compose ps`, `logs`, `docker compose exec redis redis-cli PING`, port mapping |
+| Java in a container cannot connect via `localhost` | `localhost` points to the Java container itself | Use service hostname `redis` on the same Compose network |
+| `NOAUTH Authentication required` | Redis has authentication enabled but client sent no credentials | Check Redis config and client credentials; do not disable auth arbitrarily |
+| `DENIED Redis is running in protected mode` | Redis rejects access due to protected mode/network settings | Check bind address, topology, and access policy before changing config |
+| `MISCONF` or persistence write errors in logs | Redis cannot write RDB/AOF, lacks permissions, or disk full | Inspect `logs`, `INFO persistence`, volume free space, and permissions |
+| Deleted container and lost data | Persistence/volume not configured or volume was deleted | Use named volume + AOF/RDB and backup procedure; distinguish `down` from `down --volumes` |
+| `docker compose up` succeeds but healthcheck fails | Redis not ready yet or check command fails | Inspect `docker compose ps` and `logs`; run `redis-cli PING` directly inside the service |
 
-### 11.1. Nếu cổng 6379 đã có dịch vụ khác
+### 11.1. If Port 6379 Is Already Used by Another Service
 
-Trong `compose.yaml` thay:
+In `compose.yaml`, change:
 
 ```yaml
 ports:
   - "127.0.0.1:6380:6379"
 ```
 
-Redis **vẫn nghe 6379 trong container**, nhưng ứng dụng chạy trên host phải dùng `127.0.0.1:6380`:
+Redis **still listens on 6379 inside the container**, but applications running on the host must use `127.0.0.1:6380`:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6380 PING
 ```
 
-Ứng dụng trong cùng Compose network vẫn dùng `redis:6379`. Đổi host port không thay đổi port nội bộ hoặc định tuyến Docker DNS của service.
+Applications on the same Compose network still use `redis:6379`. Changing the host port does not alter the internal port or Docker DNS routing for the service.
 
-### 11.2. Quy trình kiểm tra theo thứ tự
+### 11.2. Step-by-Step Diagnostic Order
 
-Khi ứng dụng không thể kết nối:
+When an application cannot connect:
 
-1. Xác nhận Docker Engine hoạt động bằng `docker info`.
-2. Xác nhận Redis container đang chạy bằng `docker compose ps` (hoặc `docker ps` ở Cách 1).
-3. Đọc `docker compose logs --tail 50 redis` để phát hiện lỗi startup, tệp cấu hình, volume hoặc persistence.
-4. Thử `docker compose exec redis redis-cli PING` để kiểm tra **bên trong** container.
-5. Kiểm tra địa chỉ nguồn: ứng dụng trên host dùng host port; ứng dụng cùng Compose network dùng `redis:6379`.
-6. Nếu đã bật ACL/TLS, xác minh các thiết lập client tương ứng; sau đó mới tìm nguyên nhân ở firewall, route hoặc network.
-7. Khi vấn đề là độ trễ thay vì lỗi kết nối, xem `INFO clients`, `INFO memory`, `SLOWLOG` và chỉ số container để phân biệt network với lệnh nặng.
+1. Confirm Docker Engine is running with `docker info`.
+2. Confirm the Redis container is running with `docker compose ps` (or `docker ps` for Method 1).
+3. Read `docker compose logs --tail 50 redis` to catch startup, config file, volume, or persistence errors.
+4. Try `docker compose exec redis redis-cli PING` to verify **inside** the container.
+5. Verify the source address: host apps use the host port; apps on the same Compose network use `redis:6379`.
+6. If ACL/TLS is enabled, verify corresponding client settings; only then look for firewall, routing, or network issues.
+7. When the problem is latency rather than connection failure, inspect `INFO clients`, `INFO memory`, `SLOWLOG`, and container stats to distinguish network issues from heavy commands.
 
-Làm theo thứ tự này giúp tránh thay đổi những cấu hình không liên quan khi vấn đề thực chất là service chưa sẵn sàng hoặc dùng sai hostname.
+Following this order avoids changing unrelated settings when the root cause is simply an unready service or wrong hostname.
 
-## 12. Bài thực hành hoàn chỉnh
+## 12. Complete Hands-On Lab
 
-**Bối cảnh:** cần một Redis local để ứng dụng Java lưu cache sản phẩm, hồ sơ người dùng, tập người online và stream sự kiện. Bạn muốn có thể hạ/tạo lại container mà vẫn giữ một số dữ liệu thực hành.
+**Context:** you need a local Redis instance for a Java application to cache products, user profiles, online user sets, and event streams. You want to be able to tear down/recreate the container while preserving some practice data.
 
-**Bước 1.** Tạo `compose.yaml` như ở phần 6 và chạy:
+**Step 1.** Create `compose.yaml` as in section 6 and run:
 
 ```bash
 docker compose config
@@ -548,7 +548,7 @@ docker compose up -d
 docker compose exec redis redis-cli PING
 ```
 
-**Bước 2.** Ghi dữ liệu mẫu:
+**Step 2.** Write sample data:
 
 ```bash
 docker compose exec redis redis-cli SET cache:product:9 keyboard EX 300
@@ -558,7 +558,7 @@ docker compose exec redis redis-cli ZADD leaderboard:weekly 100 user:42 150 user
 docker compose exec redis redis-cli XADD stream:orders '*' order_id o1001 event created
 ```
 
-**Bước 3.** Kiểm tra dữ liệu và TTL:
+**Step 3.** Inspect data and TTL:
 
 ```bash
 docker compose exec redis redis-cli GET cache:product:9
@@ -570,7 +570,7 @@ docker compose exec redis redis-cli TTL cache:product:9
 docker compose exec redis redis-cli INFO persistence
 ```
 
-**Bước 4.** Thử tạo lại container có giữ volume:
+**Step 4.** Test recreating the container while preserving the volume:
 
 ```bash
 docker compose down
@@ -579,58 +579,57 @@ docker compose exec redis redis-cli HGET user:42 name
 docker compose exec redis redis-cli SCARD users:online
 ```
 
-Hai lệnh `HGET` và `SCARD` sử dụng dữ liệu không có TTL trong ví dụ, vì vậy phù hợp để kiểm tra persistence qua thao tác restart; khóa cache có thể hết hạn nếu bạn chờ quá 300 giây. Sau khi xác minh, bạn có thể tiếp tục kết nối Java trên host bằng `redis://127.0.0.1:6379`.
+The `HGET` and `SCARD` commands use keys without TTL in this example, making them suitable for verifying persistence across a restart; the cache key may expire if you wait longer than 300 seconds. Once verified, you can proceed to connect Java on the host using `redis://127.0.0.1:6379`.
 
-**Bước 5.** Khi không cần Redis chạy, dừng mà vẫn giữ dữ liệu:
+**Step 5.** When Redis is no longer needed running, stop it while keeping data:
 
 ```bash
 docker compose stop
 ```
 
-Khởi động lại bằng `docker compose start` hoặc `docker compose up -d`. Trước khi kết thúc lab, hãy phân biệt mục tiêu dừng dịch vụ, xóa container và đặt lại hoàn toàn dữ liệu.
+Restart with `docker compose start` or `docker compose up -d`. Before ending the lab, clearly distinguish stopping the service, removing containers, and completely resetting data.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Image Redis khác gì container Redis?
+**Question 1.** How does a Redis image differ from a Redis container?
 
-**Đáp án:** Image là gói được dùng để tạo các container. Container là một bản chạy riêng, có tiến trình Redis, cấu hình, trạng thái runtime và tài nguyên của nó.
+**Answer:** An image is the package used to create containers. A container is an isolated running instance with its own Redis process, configuration, runtime state, and resources.
 
-**Câu 2.** Vì sao `docker exec redis-dev redis-cli PING` trả `PONG` nhưng Java chạy trên host vẫn không kết nối được?
+**Question 2.** Why might `docker exec redis-dev redis-cli PING` return `PONG` while Java on the host still cannot connect?
 
-**Đáp án:** Lệnh `docker exec` chỉ kiểm tra bên trong container. Cần kiểm tra port mapping, host port, Redis có lắng nghe trên giao diện phù hợp hay không và cấu hình client/firewall.
+**Answer:** `docker exec` only checks from inside the container. You need to verify port mapping, the host port, whether Redis is listening on the appropriate interface, and client/firewall settings.
 
-**Câu 3.** Vì sao Compose nên dùng `ports: "127.0.0.1:6379:6379"` trong lab máy cá nhân?
+**Question 3.** Why should Compose use `ports: "127.0.0.1:6379:6379"` in a personal-machine lab?
 
-**Đáp án:** Để chỉ publish cổng ở loopback của host, giảm khả năng service bị truy cập trực tiếp từ thiết bị khác trong mạng. Với môi trường dùng chung còn cần xác thực và bảo vệ mạng.
+**Answer:** To publish the port only on the host's loopback interface, reducing the chance that the service is accessed directly from other devices on the network. Shared environments additionally require authentication and network protection.
 
-**Câu 4.** Vì sao đặt `REDIS_PASSWORD` trong `environment` của service Redis không đủ để tự bật mật khẩu?
+**Question 4.** Why is setting `REDIS_PASSWORD` in `environment` on the Redis service insufficient to enable a password automatically?
 
-**Đáp án:** Image Redis chính thức không mặc định diễn giải biến này thành thiết lập xác thực; Redis phải được cấu hình ACL hoặc cơ chế authentication thực sự.
+**Answer:** The official Redis image does not interpret this variable as an authentication setting by default; Redis must be configured with ACLs or a real authentication mechanism.
 
-**Câu 5.** `docker compose down` và `docker compose down --volumes` khác nhau thế nào?
+**Question 5.** How do `docker compose down` and `docker compose down --volumes` differ?
 
-**Đáp án:** `down` xóa container/network thuộc project nhưng thường giữ named volumes, còn `down --volumes` xóa thêm các volume mà Compose quản lý và làm mất dữ liệu Redis được lưu trong đó.
+**Answer:** `down` removes the project's containers and networks while generally keeping named volumes, whereas `down --volumes` also removes Compose-managed volumes and loses Redis data stored inside them.
 
-**Câu 6.** Java chạy trong service `app` cùng Compose project có service `redis`. Nên dùng `redis://localhost:6379` hay `redis://redis:6379`?
+**Question 6.** Java runs in service `app` in the same Compose project as service `redis`. Should it use `redis://localhost:6379` or `redis://redis:6379`?
 
-**Đáp án:** Dùng `redis://redis:6379`. `localhost` bên trong container Java trỏ về chính container Java.
+**Answer:** Use `redis://redis:6379`. `localhost` inside the Java container points to the Java container itself.
 
-**Câu 7.** Đã dùng volume nhưng chưa bật AOF hoặc RDB phù hợp. Có thể bảo đảm dữ liệu sau khi xóa và tạo lại container không?
+**Question 7.** A volume is attached, but neither AOF nor RDB is appropriately enabled. Can data be guaranteed after deleting and recreating the container?
 
-**Đáp án:** Không. Volume chỉ giữ tệp; Redis phải thực sự ghi dữ liệu xuống tệp persistence. Cần cấu hình và kiểm tra khả năng khôi phục theo cơ chế đã chọn.
+**Answer:** No. A volume only preserves files; Redis must actually write data to persistence files. You must configure and test recovery according to the chosen mechanism.
 
-**Câu 8.** Redis đang chạy nhưng `INFO memory` cho thấy sử dụng RAM tăng nhiều. Bước tiếp theo hợp lý là gì?
+**Question 8.** Redis is running, but `INFO memory` shows high RAM growth. What is a sensible next step?
 
-**Đáp án:** Kiểm tra số lượng/kích thước khóa, TTL, các cấu trúc dữ liệu tăng trưởng, chính sách `maxmemory` và eviction, đồng thời xem `docker compose stats` để đánh giá tài nguyên container. Không mặc định tăng RAM hoặc restart như cách giải quyết lâu dài.
+**Answer:** Check key counts/sizes, TTLs, growing data structures, `maxmemory`, and eviction policies, and also check `docker compose stats` to evaluate container resources. Do not treat blindly adding RAM or restarting as a long-term solution.
 
-## 14. Ghi nhớ trước khi học phần tiếp theo
+## 14. Key Takeaways Before the Next Lesson
 
-- **`docker run`** thích hợp kiểm tra nhanh Redis; **Docker Compose** phù hợp tạo môi trường phát triển có cấu hình nhất quán.
-- **Đúng địa chỉ kết nối** là điều kiện đầu tiên: host dùng `127.0.0.1` và published port; container trong cùng Compose network dùng tên service và container port.
-- **Port mapping, AOF/RDB và named volume** giải quyết những vấn đề khác nhau: kết nối mạng, lưu bền dữ liệu và vòng đời tệp.
-- **Không mở Redis không có kiểm soát ra mạng công cộng**. Hạn chế port trên loopback cho lab cục bộ và dùng xác thực, ACL, TLS cùng kiểm soát mạng theo yêu cầu khi triển khai thực tế.
-- Sau khi Redis chạy, **`PING`, `INFO`, `TYPE`, `TTL`, `SLOWLOG` và log Docker** là điểm khởi đầu để hiểu kết nối, dữ liệu, bộ nhớ và hiệu năng.
-- Standalone là nền để thực hành cache, giao dịch, các cấu trúc String/Hash/Set/Sorted Set/Stream. Replication và Cluster yêu cầu nhiều instance và cấu hình riêng, không tự xuất hiện từ một container Redis đơn lẻ.
+- **`docker run`** is convenient for quick Redis checks; **Docker Compose** is suited for creating a consistently configured development environment.
+- **The right connection address** is the first requirement: the host uses `127.0.0.1` and the published port; containers on the same Compose network use the service name and container port.
+- **Port mapping, AOF/RDB, and named volumes** solve different problems: network connectivity, data persistence, and file lifecycle.
+- **Do not expose Redis uncontrolled to public networks**. Restrict ports to loopback for local labs and use authentication, ACLs, TLS, and network controls as required in real deployments.
+- Once Redis is running, **`PING`, `INFO`, `TYPE`, `TTL`, `SLOWLOG`, and Docker logs** are the starting points for understanding connectivity, data, memory, and performance.
+- Standalone mode is the baseline for practicing caching, transactions, and String/Hash/Set/Sorted Set/Stream structures. Replication and Cluster require multiple instances and separate configurations; they do not appear automatically from a single Redis container.
 
-Môi trường Redis local đã được thiết lập bằng cách này có thể dùng lại trong các bài thực hành Java client, thiết kế khóa, cache, TTL, lưu bền và chẩn đoán hiệu năng; khi chuyển sang môi trường chia sẻ hoặc production, cần bổ sung các yêu cầu về sẵn sàng, sao lưu, quan sát hệ thống và bảo mật tương ứng.
-
+The local Redis environment set up this way can be reused in upcoming exercises on Java clients, key design, caching, TTL, persistence, and performance diagnostics; when moving to shared or production environments, add the corresponding availability, backup, observability, and security requirements.

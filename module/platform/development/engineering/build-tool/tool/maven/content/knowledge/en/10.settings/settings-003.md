@@ -1,36 +1,36 @@
-# localRepository và cách thay đổi vị trí kho cục bộ trong Maven
+# localRepository and How to Change the Local Repository Location in Maven
 
-## 1. localRepository là gì?
+## 1. What Is localRepository?
 
-Khi chạy Apache Maven, có hai khái niệm rất dễ nhầm:
+When running Apache Maven, there are two concepts that are very easy to confuse:
 
-- **Local repository (kho cục bộ):** vùng lưu trữ trên ổ đĩa của máy chạy Maven. Maven sử dụng nó để lưu các artifact đã tải về từ remote repository và các artifact do chính máy này tạo rồi `install`.
-- **Remote repository (kho từ xa):** máy chủ chứa artifact để Maven tải về hoặc triển khai lên, ví dụ Maven Central hoặc repository manager của tổ chức.
+- **Local repository:** a storage area on the disk of the machine running Maven. Maven uses it to store artifacts downloaded from remote repositories as well as artifacts built locally and installed via `install`.
+- **Remote repository:** a server hosting artifacts for Maven to download from or deploy to, such as Maven Central or an organization's repository manager.
 
-Đường dẫn mặc định của local repository trong Maven thông thường là:
+The default path of the local repository in Maven is typically:
 
 ```text
 ${user.home}/.m2/repository
 ```
 
-Trong đó `${user.home}` là **Java system property chỉ thư mục home của tài khoản chạy Maven**, không phải đường dẫn của dự án. Ví dụ:
+Here `${user.home}` is a **Java system property pointing to the home directory of the account running Maven**, not the project directory. For example:
 
-| Môi trường | Vị trí thường gặp |
+| Environment | Typical location |
 | --- | --- |
 | Linux | `/home/alice/.m2/repository` |
 | macOS | `/Users/alice/.m2/repository` |
 | Windows | `C:\Users\Alice\.m2\repository` |
-| CI/container | Home của tài khoản chạy job/container, có thể khác máy cá nhân |
+| CI/container | Home directory of the job/container user, which may differ from a personal machine |
 
-Các giá trị ví dụ không phải đường dẫn cố định trên mọi máy. Hãy kiểm tra Java user home và cấu hình Maven đang có hiệu lực khi cần xác định chính xác.
+These example values are not fixed paths across all machines. Check Java `user.home` and the effective Maven configuration whenever you need the exact path.
 
-**Vì sao có local repository?** Maven không cần tải lại toàn bộ dependency/plugin ở mỗi lần build nếu artifact phù hợp đã có trong kho cục bộ. Khi gọi `mvn install`, Maven còn ghi artifact của project vào đây để các dự án Maven khác trên cùng môi trường sử dụng được.
+**Why does a local repository exist?** Maven does not need to re-download all dependencies and plugins on every build if the matching artifacts are already in the local repository. When you invoke `mvn install`, Maven also writes your project's artifacts here so other Maven projects in the same environment can consume them.
 
-Local repository không phải `target/`. `target/` là output build trong từng module; local repository là kho dùng khi Maven giải quyết tọa độ artifact (groupId, artifactId, version, loại artifact...) cho nhiều project.
+The local repository is not `target/`. `target/` is the build output directory inside each module; the local repository is the store used when Maven resolves artifact coordinates (`groupId`, `artifactId`, `version`, packaging/classifier, etc.) across projects.
 
-## 2. Kho cục bộ chứa những gì?
+## 2. What Does the Local Repository Contain?
 
-Một local repository thông dụng có đường dẫn lưu artifact theo cấu trúc suy ra từ Maven coordinates. Ví dụ artifact `org.apache.commons:commons-lang3:3.14.0` có thể xuất hiện:
+A typical local repository stores artifacts along paths derived from Maven coordinates. For example, the artifact `org.apache.commons:commons-lang3:3.14.0` may appear at:
 
 ```text
 ~/.m2/repository/
@@ -41,43 +41,43 @@ Một local repository thông dụng có đường dẫn lưu artifact theo cấ
                 └── 3.14.0/
                     ├── commons-lang3-3.14.0.jar
                     ├── commons-lang3-3.14.0.pom
-                    └── ... các tệp metadata/checksum liên quan
+                    └── ... related metadata/checksum files
 ```
 
-Kho cục bộ thường chứa:
+The local repository typically contains:
 
-- Dependency JAR, POM và metadata đi kèm;
-- Maven plugin và các dependency của plugin;
-- Parent POM, BOM và các artifact cần để phân giải build;
-- Artifact do `mvn install` cài vào kho;
-- Một số metadata liên quan trạng thái tải, nguồn remote và cập nhật.
+- Dependency JARs, POMs, and accompanying metadata;
+- Maven plugins and plugin dependencies;
+- Parent POMs, BOMs, and artifacts required for build resolution;
+- Artifacts installed into the store by `mvn install`;
+- Metadata tracking download state, remote origin, and updates.
 
-**Đừng coi đây là thư mục quản lý thủ công.** Maven Resolver có thể sử dụng metadata, locking và cách bố trí repo khác nhau (kể cả cơ chế *split local repository* khi được cấu hình). Không nên tự thả JAR vào các folder hoặc sửa những file metadata để “làm Maven nhận ra dependency”. Muốn cài artifact do dự án tạo, dùng `mvn install`; muốn xử lý artifact bên ngoài theo cách được hỗ trợ, dùng công cụ/plugin tương ứng.
+**Do not treat this as a manually managed directory.** Maven Resolver may use metadata, locking, and different repository layouts (including a *split local repository* when configured). Do not manually drop JARs into folders or edit metadata files to "make Maven recognize a dependency." To install project-built artifacts, use `mvn install`; to handle external artifacts in a supported way, use the appropriate tool or plugin.
 
-Một local repository vừa là **cache tải về**, vừa là **nơi lưu artifact cài cục bộ**. Di chuyển nó tác động đến hai vai trò đó.
+A local repository serves both as a **download cache** and as a **store for locally installed artifacts**. Moving it affects both roles.
 
-## 3. Cấu hình localRepository nằm ở đâu?
+## 3. Where Is localRepository Configured?
 
-Trong Maven 3, nơi cấu hình phổ biến và được Apache Maven khuyến nghị là **`settings.xml`** ở một trong hai cấp:
+In Maven 3, the standard and Apache Maven-recommended place to configure it is **`settings.xml`** at one of two levels:
 
-| Cấp | Đường dẫn | Phạm vi |
+| Level | Path | Scope |
 | --- | --- | --- |
-| User settings | `${user.home}/.m2/settings.xml` | Người dùng chạy Maven |
-| Global/installation settings | `${maven.home}/conf/settings.xml` | Bản cài Maven và người dùng thuộc bản cài đó |
+| User settings | `${user.home}/.m2/settings.xml` | The user running Maven |
+| Global/installation settings | `${maven.home}/conf/settings.xml` | The Maven installation and users using that installation |
 
-Khi cả hai tồn tại, Maven kết hợp cấu hình và **user settings có ưu tiên so với global settings** ở các giá trị xung đột theo quy tắc merge. Nếu không có user `settings.xml`, Maven vẫn dùng mặc định; không cần tạo file này chỉ để build Maven.
+When both exist, Maven combines the configuration and **user settings takes precedence over global settings** for conflicting values according to merge rules. If there is no user `settings.xml`, Maven still uses defaults; you do not need to create this file just to run a Maven build.
 
-Đường dẫn `${maven.home}` thuộc bản cài Maven thực tế, không phải thư mục project; Maven Wrapper có thể sử dụng một bản Maven riêng. Vì vậy kiểm tra `mvn -version` hoặc `./mvnw -version` để biết Maven đang chạy từ đâu.
+`${maven.home}` belongs to the actual Maven installation, not the project directory; Maven Wrapper may use a separate Maven distribution. Therefore, run `mvn -version` or `./mvnw -version` to check which Maven is executing.
 
-**Đặt `<localRepository>` ở cấp trực tiếp dưới phần tử gốc `<settings>`**, không phải trong `pom.xml`, `<profile>` hay `<repositories>`.
+**Place `<localRepository>` directly under the root `<settings>` element**, not inside `pom.xml`, `<profile>`, or `<repositories>`.
 
-Lưu ý với Maven 4: nó cũng có cơ chế *project settings* ở `.mvn/settings.xml`, nhưng các mục dành riêng cho người dùng/máy như `localRepository` bị bỏ qua tại đó. Hãy dùng user/installation settings hoặc cách chỉ định local repo của Maven cho môi trường build, không đặt đường dẫn cache cá nhân vào project settings.
+Note for Maven 4: it also has a *project settings* mechanism at `.mvn/settings.xml`, but user/machine-specific entries such as `localRepository` are ignored there. Use user/installation settings or Maven's supported CLI/environment mechanism for the build environment rather than placing personal cache paths in project settings.
 
-## 4. Cách 1 — Đổi vị trí lâu dài bằng user settings.xml
+## 4. Method 1 — Permanently Change the Location via User settings.xml
 
-Đây là lựa chọn phù hợp khi một người dùng muốn Maven **mặc định** dùng kho khác trong mọi project của mình.
+This option fits when a user wants Maven to **default** to a different repository across all their projects.
 
-Ví dụ Linux/macOS: mong muốn đặt kho ở `/home/alice/maven-cache/repository`. Trong `~/.m2/settings.xml` của chính tài khoản `alice`, đặt:
+Linux/macOS example: suppose you want to store the repository at `/home/alice/maven-cache/repository`. In `~/.m2/settings.xml` for account `alice`, set:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -88,37 +88,37 @@ Ví dụ Linux/macOS: mong muốn đặt kho ở `/home/alice/maven-cache/reposi
 </settings>
 ```
 
-Ví dụ trên là **tệp settings.xml đầy đủ và tối thiểu** cho mục đích đổi local repository. Hãy thay đường dẫn theo tài khoản và ổ đĩa **thực tế** của máy, không chép nguyên tên `alice` vào máy mình.
+The example above is a **complete, minimal `settings.xml` file** for changing the local repository. Replace the path with your machine's **actual** account and drive, rather than copying `alice` verbatim.
 
-Maven Settings Reference cũng hỗ trợ nội suy Java system properties; nếu muốn đặt trong home mà không hard-code tài khoản, có thể thay nội dung phần tử bằng:
+The Maven Settings Reference also supports interpolating Java system properties; to place it under the home directory without hard-coding the username, replace the element value with:
 
 ```xml
 <localRepository>${user.home}/maven-cache/repository</localRepository>
 ```
 
-Dòng trên là **một phần tử để thay thế trong settings.xml**, không phải tệp XML độc lập. Vì `${user.home}` được Maven giải quyết từ Java system property, giá trị cuối cùng là đường dẫn tuyệt đối nếu Java home được xác định bình thường.
+The line above is **a single element to replace inside `settings.xml`**, not a standalone XML file. Because Maven resolves `${user.home}` from the Java system property, the final value is an absolute path when Java home is properly resolved.
 
-### Thao tác trên Linux/macOS
+### Steps on Linux/macOS
 
-Tạo thư mục cấu hình nếu chưa có:
+Create the configuration directory if it does not exist:
 
 ```bash
 mkdir -p "$HOME/.m2"
 ```
 
-Nếu `~/.m2/settings.xml` **đã tồn tại**, mở file đó và thêm/chỉnh **một** phần tử `<localRepository>` trực tiếp dưới `<settings>`. Không ghi đè toàn bộ file đang chứa `mirrors`, `proxies`, `servers` hoặc profile mà bạn cần giữ. Nếu chưa tồn tại, có thể tạo file theo mẫu XML ở trên, sửa đường dẫn trước khi lưu.
+If `~/.m2/settings.xml` **already exists**, open it and add or edit **one** `<localRepository>` element directly under `<settings>`. Do not overwrite an entire file that already holds `mirrors`, `proxies`, `servers`, or profiles you need to keep. If it does not exist, create the file using the XML template above and adjust the path before saving.
 
-Có thể chủ động tạo thư mục kho:
+You can proactively create the repository directory:
 
 ```bash
 mkdir -p "$HOME/maven-cache/repository"
 ```
 
-Maven cũng có thể tạo phần thư mục cần thiết khi nó có quyền ghi, nhưng tạo trước giúp phát hiện vấn đề permission sớm.
+Maven can also create needed directories if it has write permission, but creating it beforehand surfaces permission issues early.
 
-### Thao tác trên Windows
+### Steps on Windows
 
-Vị trí user settings thường là `C:\Users\<TênNgườiDùng>\.m2\settings.xml`. Ví dụ cấu hình đường dẫn tuyệt đối ở ổ `D:`:
+User settings is typically located at `C:\Users\<UserName>\.m2\settings.xml`. Example configuring an absolute path on drive `D:`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -129,51 +129,51 @@ Vị trí user settings thường là `C:\Users\<TênNgườiDùng>\.m2\settings
 </settings>
 ```
 
-Trong XML nên dùng dấu `/` để tránh nhầm việc escape đường dẫn Windows; Java/Maven có thể xử lý đường dẫn Windows hợp lệ. Không dùng ví dụ ổ `D:` nếu máy không có ổ đó.
+In XML, prefer `/` to avoid escaping mistakes with Windows paths; Java/Maven can handle valid Windows paths. Do not use the `D:` example if your machine has no `D:` drive.
 
-Tạo thư mục trên PowerShell:
+Create the directory in PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path 'D:\maven-cache\repository' | Out-Null
 ```
 
-PowerShell cũng có thể mở file theo `$env:USERPROFILE` nhưng Java `user.home` mới là giá trị Maven dựa vào. Trên môi trường có dịch vụ, user khác hoặc container, hai đường dẫn không nhất thiết tương đương với home của tài khoản đang đăng nhập giao diện.
+PowerShell can also locate files via `$env:USERPROFILE`, but Java's `user.home` is what Maven relies on. In environments with services, different users, or containers, those two paths do not necessarily match the home directory of the interactive desktop login.
 
-### Quy tắc quan trọng: luôn dùng đường dẫn tuyệt đối
+### Important Rule: Always Use an Absolute Path
 
-Theo tài liệu cấu hình Apache Maven, `localRepository` cần là **đường dẫn tuyệt đối**. Tránh:
+Per Apache Maven configuration documentation, `localRepository` must be an **absolute path**. Avoid:
 
 ```xml
 <localRepository>../repository</localRepository>
 ```
 
-vì nó là đường dẫn tương đối; đổi working directory có thể khiến việc định vị không nhất quán hoặc không hợp lệ.
+because it is a relative path; changing the working directory can make resolution inconsistent or invalid.
 
-Dùng giá trị tuyệt đối, ví dụ `/opt/maven-cache/repository` hoặc `C:/maven-cache/repository`, hoặc biểu thức `${user.home}/maven-cache/repository` được Maven nội suy đúng.
+Use an absolute value such as `/opt/maven-cache/repository` or `C:/maven-cache/repository`, or an expression like `${user.home}/maven-cache/repository` that Maven interpolates cleanly.
 
-## 5. Cách 2 — Đổi kho chỉ cho một lần chạy bằng -Dmaven.repo.local
+## 5. Method 2 — Change the Repository for a Single Run with -Dmaven.repo.local
 
-Nếu chỉ muốn một build dùng local repository riêng, không cần sửa user settings:
+If you only want one build to use an isolated local repository without editing user settings:
 
 ```bash
 mvn -B -ntp -Dmaven.repo.local=/tmp/maven-repo-isolated clean verify
 ```
 
-Trong Maven 3, `-Dmaven.repo.local=<đường-dẫn>` là **user property** để chỉ định local repo cho tiến trình Maven đang chạy; nó được ưu tiên hơn giá trị `localRepository` có trong `settings.xml` cho việc chọn repo thực tế của phiên chạy đó. Đây là cách quen thuộc cho CI job, container và build thử nghiệm độc lập.
+In Maven 3, `-Dmaven.repo.local=<path>` is a **user property** specifying the local repository for the current Maven process; it takes precedence over `<localRepository>` in `settings.xml` when choosing the active repo for that run. This is the standard approach for CI jobs, containers, and isolated test builds.
 
-Ví dụ dự án có Maven Wrapper:
+Example for a project with Maven Wrapper:
 
 ```bash
 ./mvnw -B -ntp -Dmaven.repo.local=/opt/build-cache/maven-repository clean package
 ```
 
-Trong Bash, khi đường dẫn có khoảng trắng, nên trích dẫn **toàn bộ đối số**:
+In Bash, when a path contains spaces, quote the **entire argument**:
 
 ```bash
 mvn -B -ntp "-Dmaven.repo.local=$HOME/Maven Cache/repository" clean package
 ```
 
-Cách này vẫn truyền một đối số duy nhất `-Dmaven.repo.local=...` cho Maven. Tuy nhiên chọn đường dẫn cache không có khoảng trắng thường giúp script và công cụ phụ trợ dễ xử lý hơn.
+This still passes a single `-Dmaven.repo.local=...` argument to Maven. However, choosing a cache path without spaces generally makes scripts and tooling easier to maintain.
 
 ### Windows PowerShell
 
@@ -185,102 +185,102 @@ $exitCode = $LASTEXITCODE
 Write-Host "Maven exit code: $exitCode"
 ```
 
-Ví dụ cần Maven trong `PATH` và ổ `D:` hợp lệ. Nếu dùng Wrapper, đổi `mvn` thành `.\mvnw.cmd`. Biến `$LASTEXITCODE` phải được đọc ngay sau lệnh native Maven để đánh giá thành công/thất bại, tránh để một chương trình native khác thay đổi nó.
+This example requires `mvn` in `PATH` and a valid `D:` drive. When using Wrapper, change `mvn` to `.\mvnw.cmd`. Read `$LASTEXITCODE` immediately after the native Maven command to check success or failure before another native command overwrites it.
 
-**Khác biệt cốt lõi:**
-- `settings.xml`: thay đổi hành vi mặc định cho tài khoản/bản cài trong các lượt chạy sau.
-- `-Dmaven.repo.local`: áp dụng cho **lượt chạy cụ thể**; không tự sửa `settings.xml`.
-- Khi dùng cả hai, kiểm tra vị trí **Maven thực sự dùng** theo lệnh, không chỉ nhìn file settings.
+**Core differences:**
+- `settings.xml`: changes the default behavior for an account/installation across subsequent runs.
+- `-Dmaven.repo.local`: applies to **a specific run**; does not modify `settings.xml`.
+- When using both, verify the location **Maven actually uses** for that invocation, not just by reading the settings file.
 
-Trong CI, nếu dùng workspace tạm, tên đường dẫn cache có thể cần tách theo phiên bản Java/Maven, runner hoặc nhánh công việc. Quyết định phạm vi cache tùy công cụ CI và cách tổ chức build.
+In CI, when using ephemeral workspaces, cache path names may need to be keyed by Java/Maven version, runner, or branch. Cache scoping depends on your CI platform and build structure.
 
-## 6. Cách 3 — Dùng một settings.xml thay thế với -s
+## 6. Method 3 — Use an Alternative settings.xml with -s
 
-Ngoài việc chỉnh user settings mặc định, Maven hỗ trợ dùng **file user settings riêng**:
+In addition to editing default user settings, Maven supports specifying a **separate user settings file**:
 
 ```bash
 mvn -s /opt/ci/config/maven-settings.xml -B -ntp clean verify
 ```
 
-Tương đương cờ dài `--settings` trong Maven 3. File chỉ định là một **settings.xml** hợp lệ, có thể chứa `localRepository` cùng mirror/proxy/servers cần thiết. Đường dẫn file cũng nên được xác định rõ và có quyền đọc.
+This is equivalent to the long flag `--settings` in Maven 3. The specified file is a valid **`settings.xml`** that may contain `localRepository` along with needed mirrors/proxies/servers. The file path must also be well-defined and readable.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 mvn -s 'D:\ci-config\settings.xml' -B -ntp clean verify
 ```
 
-**Không nhầm hai đường dẫn:**
-- `-s /opt/ci/config/maven-settings.xml` chỉ **vị trí file cấu hình** mà Maven đọc.
-- `<localRepository>/opt/ci/cache/repository</localRepository>` trong file đó chỉ **vị trí kho artifact**.
+**Do not confuse the two paths:**
+- `-s /opt/ci/config/maven-settings.xml` specifies the **location of the configuration file** Maven reads.
+- `<localRepository>/opt/ci/cache/repository</localRepository>` inside that file specifies the **location of the artifact store**.
 
-Nếu dùng `-Dmaven.repo.local=...` cùng với `-s`, local repo thực tế thường theo giá trị user property `maven.repo.local`, không chỉ theo phần tử `localRepository` trong file settings. Khi cần xác minh, xem phần kiểm tra thực tế dưới đây.
+If you pass `-Dmaven.repo.local=...` alongside `-s`, the active local repository normally follows the `maven.repo.local` user property rather than just `<localRepository>` in the settings file. When verifying, follow the actual check steps below.
 
-Có thể dùng `-gs`/`--global-settings` trong Maven 3 để thay global settings; đó là file cấu hình khác, không phải cờ thay local repository trực tiếp. Cú pháp CLI và tổ chức settings có thể thay đổi ở Maven 4, nên kiểm tra tài liệu đúng phiên bản chạy nếu cần portable script nhiều bản Maven.
+`-gs`/`--global-settings` in Maven 3 swaps global settings; that is a different config file, not a direct flag to swap the local repository. CLI syntax and settings layout may differ in Maven 4, so check the documentation for the exact version you run if scripts must be portable across Maven versions.
 
-## 7. Cách xác minh Maven đã chuyển sang kho mới
+## 7. How to Verify Maven Switched to the New Repository
 
-**Đổi file cấu hình không đủ để kết luận.** Cần xác minh lệnh Maven được chạy bằng đúng user, đúng settings và đường dẫn local repository thực sự.
+**Editing a config file is not enough to draw conclusions.** You must verify which user, settings, and actual local repository path the Maven command used.
 
-### Bước 1: xác định Maven và Java đang chạy
+### Step 1: Identify the Running Maven and Java
 
 ```bash
 mvn -version
 ```
 
-Nếu dùng Wrapper:
+If using Wrapper:
 
 ```bash
 ./mvnw -version
 ```
 
-Chú ý `Java home`, Maven version, hệ điều hành và tài khoản thực thi. Trong CI hoặc IDE, Maven có thể dùng bản cài và tài khoản khác terminal của bạn.
+Check `Java home`, Maven version, OS, and execution account. In CI or an IDE, Maven may use a different installation and user account than your terminal.
 
-### Bước 2: xem Effective Settings
+### Step 2: Inspect Effective Settings
 
 ```bash
 mvn help:effective-settings -Doutput=effective-settings.xml
 ```
 
-Maven Help Plugin tạo biểu diễn **effective settings**, giúp thấy giá trị `localRepository` đã được kết hợp từ user/global settings. Mở `effective-settings.xml` và tìm `<localRepository>`.
+Maven Help Plugin generates the **effective settings** representation, letting you see the `localRepository` resolved from user/global settings. Open `effective-settings.xml` and inspect `<localRepository>`.
 
-Có thể chỉ định file settings trong lệnh:
+You can pass a custom settings file to the command:
 
 ```bash
 mvn -s /opt/ci/config/maven-settings.xml help:effective-settings -Doutput=effective-settings.xml
 ```
 
-**Giới hạn:** effective settings là kiểm tra **mô hình settings**; khi còn có override từ CLI/JVM property (như `-Dmaven.repo.local`), không nên suy ra đường dẫn repo thực sự chỉ từ giá trị in trong output effective-settings. Phải đối chiếu lệnh được sử dụng và quan sát phiên build thật.
+**Limitation:** effective settings checks the **settings model**; when a CLI/JVM property override (such as `-Dmaven.repo.local`) is present, do not infer the actual repo path solely from the value printed in `effective-settings` output. Cross-check the exact command invoked and observe an actual build.
 
-**Lưu ý bảo mật:** `help:effective-settings` có thể cho thấy địa chỉ server, mirror, proxy hoặc những cấu hình nhạy cảm khác. Không đăng file này lên issue công khai hoặc commit Git tùy tiện; rà soát và ẩn dữ liệu nhạy cảm trước khi chia sẻ.
+**Security note:** `help:effective-settings` can expose server addresses, mirrors, proxies, or other sensitive settings. Never post this file on public issues or commit it to Git carelessly; review and redact sensitive data before sharing.
 
-### Bước 3: kiểm tra log của phiên build thật
+### Step 3: Check the Log of an Actual Build Run
 
-Chạy một lệnh có repo override và bật debug trong **môi trường kiểm chứng**, ví dụ:
+Run a command with the repo override and debug logging in a **verification environment**, for example:
 
 ```bash
 mvn -X -B -ntp -Dmaven.repo.local=/tmp/maven-repo-isolated validate
 ```
 
-Trong debug log của Maven 3, thường có thông tin tương tự `Using local repository at ...`. Hãy đối chiếu đường dẫn được ghi, kiểm tra nó tương ứng với `-Dmaven.repo.local` hoặc settings đang dùng.
+In Maven 3 debug logs, there is typically an entry similar to `Using local repository at ...`. Compare the logged path against `-Dmaven.repo.local` or the active settings.
 
-Đừng bật `-X` thường xuyên trong CI công khai: debug output rất dài và có thể lộ cấu hình/URL/nội dung nhạy cảm do plugin hoặc môi trường ghi ra. Nếu cần xác minh riêng, lưu log ở nơi an toàn rồi tắt `-X`.
+Do not leave `-X` enabled regularly in public CI: debug output is very verbose and can expose sensitive configuration/URLs/data printed by plugins or the environment. If needed for private verification, store logs securely and turn `-X` off afterward.
 
-### Bước 4: xác minh artifact đã xuất hiện ở kho mới
+### Step 4: Verify Artifacts Appear in the New Repository
 
-Chạy một build có dependency/plugin hoặc dùng `mvn install` với project nhỏ. Nếu kho mới trống, Maven sẽ phải tải về các thành phần chưa có (nếu không ở offline mode và repository truy cập được).
+Run a build with dependencies/plugins or run `mvn install` on a small project. If the new repository is empty, Maven will need to download missing components (unless in offline mode and provided repositories are reachable).
 
-Không nhầm file sinh ở `target/` với artifact trong local repository. Với một project tự build có tọa độ `com.example:repo-location-demo:1.0.0`, sau khi `mvn install` thành công, file được cài thông thường nằm dưới:
+Do not confuse files generated in `target/` with artifacts in the local repository. For a self-built project with coordinates `com.example:repo-location-demo:1.0.0`, after `mvn install` succeeds, installed files typically live under:
 
 ```text
 <localRepo>/com/example/repo-location-demo/1.0.0/
 ```
 
-Cấu trúc này là ví dụ cho bố trí artifact thông thường, không phải API được khuyến nghị để script tự sửa hay tự thả artifact vào.
+This structure illustrates standard artifact layout, not a recommended API for scripts to edit or manually inject artifacts into.
 
-## 8. Bài thực hành độc lập với Java 17 và Maven
+## 8. Standalone Hands-On Lab with Java 17 and Maven
 
-Tạo project nhỏ có hai file sau, để người học **tự xác minh repo bị đổi nhưng output build trong project không đổi**.
+Create a small two-file project so you can **verify yourself that the repository moves while project build output stays unchanged**.
 
 ```text
 repo-location-demo/
@@ -326,7 +326,7 @@ repo-location-demo/
 </project>
 ```
 
-Ví dụ không khai báo dependency ngoài JDK, nhưng lần chạy đầu vẫn có thể phải tải Maven plugins và các thành phần liên quan từ remote repositories. `maven.compiler.release=17` yêu cầu build bằng JDK hỗ trợ release 17.
+The example declares no dependencies outside the JDK, yet the first run may still need to download Maven plugins and related components from remote repositories. `maven.compiler.release=17` requires building with a JDK supporting release 17.
 
 ### `src/main/java/com/example/repo/App.java`
 
@@ -343,11 +343,11 @@ public final class App {
 }
 ```
 
-Tên file, package và public class phù hợp. Đây là chương trình Java độc lập, có thể biên dịch bằng cấu hình Maven ở trên.
+File name, package, and public class match properly. This is a standalone Java program compilable with the Maven configuration above.
 
-### Chạy trên Linux/macOS
+### Running on Linux/macOS
 
-Từ thư mục chứa `pom.xml`:
+From the directory containing `pom.xml`:
 
 ```bash
 mkdir -p "$HOME/maven-cache/repository"
@@ -355,27 +355,27 @@ mvn -B -ntp "-Dmaven.repo.local=$HOME/maven-cache/repository" clean install
 java -cp target/classes com.example.repo.App
 ```
 
-Trong build thành công, Maven sẽ đi qua các phase đến `install`: biên dịch nguồn chính, tạo `target/repo-location-demo-1.0.0.jar` rồi cài artifact vào local repository mới. Thư mục `target/` **vẫn ở project**, không bị chuyển sang `$HOME/maven-cache`.
+In a successful build, Maven executes phases through `install`: compiles main sources, creates `target/repo-location-demo-1.0.0.jar`, and installs the artifact into the new local repository. The `target/` directory **remains in the project**, not moved to `$HOME/maven-cache`.
 
-**Stdout chính xác của lệnh Java cuối cùng:**
+**Exact stdout of the final Java command:**
 
 ```text
 Local repository demo
 ```
 
-Log của lệnh Maven có thông báo INFO riêng; không nhầm chúng với stdout Java.
+The Maven command outputs its own INFO logs; do not confuse them with Java stdout.
 
-Để xem artifact `install` theo bố trí thông thường:
+To inspect the installed artifact under the standard layout:
 
 ```bash
 ls "$HOME/maven-cache/repository/com/example/repo-location-demo/1.0.0"
 ```
 
-Tại đây thường có file JAR và POM cùng các metadata liên quan. Trên hệ thống có cơ chế local repository manager/split repo khác, bố trí nội bộ có thể không giống hoàn toàn, nên hãy ưu tiên kết quả `mvn install` và kiểm tra qua Maven thay vì phụ thuộc đường dẫn vật lý trong automation.
+Here you will typically find the JAR, POM, and related metadata files. On systems using another local repository manager/split repo mechanism, internal layout may differ, so rely on `mvn install` results and Maven verification rather than hard-coding physical paths in automation.
 
-### Chạy trên Windows PowerShell
+### Running on Windows PowerShell
 
-Từ thư mục chứa `pom.xml`:
+From the directory containing `pom.xml`:
 
 ```powershell
 $repoPath = 'D:\maven-cache\repository'
@@ -390,128 +390,128 @@ if ($exitCode -ne 0) {
 java -cp target/classes com.example.repo.App
 ```
 
-Kết quả stdout của Java tương tự Linux/macOS nếu JDK, Maven và POM hợp lệ. Thay đường dẫn `D:` theo ổ đĩa của máy. Đừng xem việc thư mục được tạo là bằng chứng build thành công; hãy kiểm tra mã thoát và artifact.
+Java stdout matches Linux/macOS if JDK, Maven, and POM are valid. Adjust the `D:` path to a drive available on your machine. Do not treat directory creation as proof of a successful build; check the exit code and artifact.
 
-**Nếu muốn kiểm tra cấu hình mặc định qua settings.xml**, hãy bỏ `-Dmaven.repo.local=...` khỏi lệnh ở trên. Như vậy bạn có thể phân biệt hiệu quả của **một cấu hình lâu dài** với **một override theo lượt chạy**.
+**To test the default configuration from `settings.xml`**, omit `-Dmaven.repo.local=...` from the command above. This lets you distinguish a **persistent configuration** from a **per-run override**.
 
-## 9. Chuyển vị trí từ kho cũ sang kho mới: làm gì với cache?
+## 9. Migrating from an Old Repository to a New One: What About the Cache?
 
-Khi thay đường dẫn local repo, Maven **không tự chuyển toàn bộ artifact từ kho cũ sang kho mới** chỉ vì bạn đổi `<localRepository>` hoặc thêm `-Dmaven.repo.local`. Kho mới ban đầu có thể trống; Maven sẽ tải lại dependency/plugin cần thiết khi build, miễn là có kết nối và repository phù hợp.
+When changing the local repo path, Maven **does not automatically move artifacts from the old repository to the new one** just because you changed `<localRepository>` or passed `-Dmaven.repo.local`. The new repository starts empty; Maven will re-download needed dependencies/plugins during builds, provided network connectivity and valid repositories are available.
 
-Có hai lựa chọn vận hành:
+There are two operational options:
 
-**A. Cho Maven tải lại vào kho mới (cách đơn giản, thường an toàn nhất).**
+**A. Let Maven re-populate the new repository (simple and usually safest).**
 
-1. Chọn đường dẫn mới, bảo đảm có đủ dung lượng và quyền đọc/ghi.
-2. Cấu hình bằng user settings hoặc một cờ CLI cho lượt thử.
-3. Chạy build trực tuyến phù hợp, ví dụ `mvn -B -ntp clean verify`.
-4. Xác minh cache hoạt động và build hoàn tất trước khi cân nhắc dọn kho cũ.
-5. Nếu còn những artifact chỉ được `install` trên máy cũ mà không có remote repository, cần xây dựng/cài lại các artifact đó trong kho mới.
+1. Choose the new path and ensure sufficient disk space and read/write permissions.
+2. Configure it via user settings or a CLI flag for a test run.
+3. Run an appropriate online build, such as `mvn -B -ntp clean verify`.
+4. Verify the cache works and builds finish before considering removing the old repo.
+5. If there are artifacts that were only `install`ed on the old machine and do not exist in any remote repository, rebuild/re-install them into the new repository.
 
-**B. Di chuyển/copy cache cũ khi thật sự cần tránh tải lại lớn.**
+**B. Move/copy the old cache when avoiding large re-downloads is genuinely necessary.**
 
-Việc copy cần được đánh giá cẩn thận vì local repo có metadata về nguồn remote, snapshot và trạng thái phân giải. Nếu tổ chức quyết định chuyển cache vật lý, hãy **dừng những tiến trình Maven đang dùng kho**, sao lưu, copy đầy đủ bằng công cụ phù hợp hệ điều hành rồi kiểm tra build; không sửa từng file .jar/.pom hay metadata theo phỏng đoán. Trong môi trường dùng custom repository manager/split repo, nên tuân theo hướng dẫn sản phẩm và không giả định bố cục cổ điển.
+Copying should be evaluated carefully because a local repo holds metadata about remote origins, snapshots, and resolution state. If an organization decides to migrate the physical cache, **stop any Maven processes using the repo**, back it up, copy it completely with an OS-appropriate tool, and verify builds; do not manually edit individual `.jar`/`.pom` or metadata files by guesswork. In environments using custom repository managers/split repos, follow product guidance rather than assuming the classic layout.
 
-**Không xóa kho cũ ngay sau khi đổi cấu hình.** Ngoài cache có thể còn artifact snapshot/phiên bản nội bộ chỉ tồn tại cục bộ, cần kiểm kê trước khi dọn.
+**Do not delete the old repository immediately after changing configuration.** Beyond cached downloads, it may contain locally installed snapshots or internal versions that should be inventoried before cleanup.
 
-## 10. Local repo trong CI/CD, Docker và môi trường nhiều người dùng
+## 10. Local Repo in CI/CD, Docker, and Multi-User Environments
 
 ### CI/CD
 
-Mỗi runner có thể có home và filesystem khác. Nếu dùng workspace tạm, kho mặc định `~/.m2/repository` có thể mất sau job; nếu CI hỗ trợ cache, cần chỉ định rõ thư mục giữ lại. Ví dụ:
+Each runner may have a different home directory and filesystem. When using ephemeral workspaces, the default `~/.m2/repository` can disappear after each job; if CI supports caching, explicitly specify the directory to persist. For example:
 
 ```bash
 mvn -B -ntp "-Dmaven.repo.local=$HOME/.cache/maven-repo" clean verify
 ```
 
-Cấu hình lưu/khôi phục cache tại CI là bước **riêng**. Chỉ đặt `-Dmaven.repo.local` không tự khiến cache tồn tại qua nhiều runner hoặc nhiều job.
+Configuring CI cache save/restore is a **separate** step. Setting `-Dmaven.repo.local` alone does not persist the cache across runners or jobs.
 
-Thiết kế cache nên xem xét quyền ghi, tính tương thích Java/Maven, thay đổi dependencies và chính sách lưu giữ. Nếu runner có nhiều job song song chia sẻ một thư mục local repo, cần chắc chắn cơ chế locking/cách triển khai hỗ trợ dùng đồng thời; tốt hơn là cache riêng khi không có sự bảo đảm này.
+Cache design should consider write permissions, Java/Maven compatibility, dependency changes, and retention policies. If a runner lets parallel jobs share one local repo directory, ensure the locking mechanism/implementation supports concurrent use; dedicated caches are safer without that guarantee.
 
-### Docker/container
+### Docker/Containers
 
-Trong container, `user.home` có thể là `/root` hoặc home của user không phải root. Các lớp image và volume cũng quyết định local repo có được giữ lại sau lần chạy hay không. Có thể dùng cờ repo trỏ đến một volume được mount, nhưng phải bảo đảm user chạy Maven có quyền ghi. Không giả định `~/.m2` trên host và trong container là cùng một thư mục.
+Inside a container, `user.home` may be `/root` or a non-root user's home. Image layers and mounted volumes also determine whether the local repo persists across runs. You can point the repo flag at a mounted volume, provided the user running Maven has write access. Do not assume `~/.m2` on the host and inside the container are the same directory.
 
-### Máy dùng chung
+### Shared Machines
 
-Apache Maven Settings Reference nhắc tới tình huống build server dùng một local repo chung. Tuy nhiên, repo chung phải giải quyết **quyền truy cập, concurrent writers, metadata/locking và isolation**. Đối với nhiều người dùng/runner độc lập, nên cân nhắc repository manager từ xa và cache cục bộ riêng thay vì cho mọi tiến trình chỉnh một thư mục chung không kiểm soát.
+The Apache Maven Settings Reference mentions scenarios where a build server shares a common local repo. However, a shared repo must address **access permissions, concurrent writers, metadata/locking, and isolation**. For multiple independent users or runners, consider a remote repository manager plus separate local caches rather than letting processes mutate a shared folder without coordination.
 
-## 11. So sánh các tùy chọn và các chỗ dễ nhầm
+## 11. Comparing Options and Common Confusions
 
-| Cấu hình/lệnh | Mục đích | Có đổi localRepository không? |
+| Configuration/command | Purpose | Does it change localRepository? |
 | --- | --- | --- |
-| `<localRepository>...` trong user `settings.xml` | Đường dẫn kho mặc định cho người dùng | **Có** |
-| `-Dmaven.repo.local=/abs/path` | Override repo cho lượt chạy Maven | **Có** |
-| `-s /abs/path/settings.xml` | Chọn file user settings khác | **Gián tiếp** nếu file đó định nghĩa localRepository |
-| `-gs /abs/path/settings.xml` (Maven 3) | Chọn global settings khác | **Gián tiếp** theo nội dung và merge |
-| `<repositories>...` trong POM/settings profile | Khai báo địa chỉ **remote** artifact repositories | **Không** |
-| `<distributionManagement>...` trong POM | Định nghĩa đích triển khai artifact từ xa | **Không** |
-| `-o` / `--offline` | Không kết nối remote khi giải quyết artifact | **Không** |
-| `-U` | Buộc cập nhật kiểm tra snapshot/metadata phù hợp | **Không** |
-| `mvn clean` | Dọn output build của project (thường `target/`) | **Không** |
-| `<build><directory>...` trong POM | Đổi thư mục output build của project | **Không** |
-| `<localRepository>...` trong `pom.xml` | Sai vị trí mô hình POM | **Không hợp lệ** |
-| `<localRepository>...` trong project settings Maven 4 | Settings gắn với project | **Bị bỏ qua** ở nơi này |
+| `<localRepository>...` in user `settings.xml` | Default repository path for the user | **Yes** |
+| `-Dmaven.repo.local=/abs/path` | Overrides repo for the Maven run | **Yes** |
+| `-s /abs/path/settings.xml` | Selects a different user settings file | **Indirectly** if that file defines `localRepository` |
+| `-gs /abs/path/settings.xml` (Maven 3) | Selects a different global settings file | **Indirectly** depending on content and merge |
+| `<repositories>...` in POM/settings profile | Declares **remote** artifact repository addresses | **No** |
+| `<distributionManagement>...` in POM | Defines remote artifact deployment targets | **No** |
+| `-o` / `--offline` | Disables remote connections during artifact resolution | **No** |
+| `-U` | Forces update checks for snapshots/metadata as applicable | **No** |
+| `mvn clean` | Cleans project build output (usually `target/`) | **No** |
+| `<build><directory>...` in POM | Changes the project build output directory | **No** |
+| `<localRepository>...` in `pom.xml` | Invalid placement in POM model | **Invalid** |
+| `<localRepository>...` in Maven 4 project settings | Project-attached settings | **Ignored** in this location |
 
-Đặc biệt: `mvn clean` **không dọn local repository**. Nó gọi Clean Plugin để xóa output build, thường `target/`. Xóa cache local repository là một thao tác quản trị dữ liệu khác, có thể gây tải lại lớn và mất artifact chỉ cài cục bộ.
+Specifically: `mvn clean` **does not clean the local repository**. It invokes the Clean Plugin to remove build output, typically `target/`. Deleting the local repository cache is a separate administrative action that can trigger heavy re-downloads and lose locally installed artifacts.
 
-## 12. Lỗi thường gặp khi đổi localRepository
+## 12. Common Errors When Changing localRepository
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Maven vẫn dùng `~/.m2/repository` | Sửa nhầm `settings.xml`, lệnh chạy bằng user khác, settings không được đọc hoặc CLI override | Kiểm tra `mvn -version`, file user/global settings, `-s`, `-Dmaven.repo.local` và debug log |
-| `Non-parseable settings` | XML hỏng: thiếu thẻ đóng, sai namespace/cú pháp, ký tự `&` chưa escape | Sửa XML, giữ phần tử `<localRepository>` ngay dưới `<settings>` |
-| Maven báo đường dẫn không hợp lệ | Dùng path tương đối, ký tự không hợp lệ, drive không tồn tại | Dùng path tuyệt đối và ổ đĩa có thật |
-| Permission denied khi tải artifact | Tài khoản Maven không được tạo/ghi vào kho mới | Cấp quyền phù hợp cho tài khoản chạy, không mặc định chạy root/admin |
-| Sau khi đổi đường dẫn thì tải lại rất nhiều | Repo mới trống hoặc khác repo cũ | Đây là hiện tượng bình thường; kiểm tra network, dung lượng và cache |
-| Offline build thất bại vì thiếu artifact | Bật `-o` trong khi repo mới chưa có đủ dependency/plugin/parent | Tải trước khi offline hoặc dùng repo đủ cache |
-| IDE dùng repo khác terminal | IDE có Maven runtime/settings/VM options riêng | Kiểm tra cấu hình Maven trong IDE và đồng bộ với mục tiêu |
-| CI cache không được tái dùng | Cache workflow lưu sai thư mục hoặc path thay đổi giữa job | Đối chiếu path Maven dùng và path CI cache thực sự lưu |
-| Maven không tải từ Maven Central/proxy | Sai mirror/proxy/server trong settings, lỗi mạng/TLS | Kiểm tra remote settings, credentials và kết nối; đổi local repo không sửa network |
-| Có artifact trong repo cũ nhưng repo mới không thấy | `-Dmaven.repo.local` hoặc user settings đã chọn kho khác | Kiểm tra cấu hình đang hoạt động; nếu cần cài lại artifact qua Maven |
-| Dùng chung repo gây lỗi lạ khi song song | Quá trình ghi/chia sẻ repo không an toàn hoặc metadata bị tranh chấp | Tách cache, cấu hình cơ chế quản lý repo phù hợp, tránh sửa trực tiếp file |
-| Effective settings cho thấy path A nhưng Maven dùng path B | Có thể có override CLI/JVM property | Kiểm tra lệnh và debug log, không chỉ nhìn file effective-settings |
+| Maven still uses `~/.m2/repository` | Wrong `settings.xml` edited, command run as different user, settings not read, or CLI override | Check `mvn -version`, user/global settings files, `-s`, `-Dmaven.repo.local`, and debug logs |
+| `Non-parseable settings` | Broken XML: missing closing tag, wrong namespace/syntax, unescaped `&` | Fix XML; keep `<localRepository>` directly under `<settings>` |
+| Maven reports invalid path | Relative path, invalid characters, non-existent drive | Use an absolute path and an existing drive |
+| Permission denied when downloading artifacts | Maven account lacks create/write access to new repo | Grant proper permissions to the runtime account; do not default to root/admin |
+| Heavy downloading right after changing path | New repo is empty or differs from old repo | Expected behavior; verify network, disk space, and caching |
+| Offline build fails due to missing artifacts | `-o` enabled while new repo lacks dependencies/plugins/parents | Pre-populate online before going offline or use a populated cache |
+| IDE uses a different repo than terminal | IDE has its own Maven runtime/settings/VM options | Check IDE Maven settings and align with target setup |
+| CI cache is not reused | Workflow caches wrong folder or path varies between jobs | Match Maven's active path with the path CI actually caches |
+| Maven fails downloading from Maven Central/proxy | Wrong mirror/proxy/server in settings, network/TLS error | Check remote settings, credentials, and network; moving local repo does not fix network |
+| Artifact exists in old repo but missing in new repo | `-Dmaven.repo.local` or user settings picked another repo | Check active config; re-install artifact via Maven if needed |
+| Sharing a repo causes strange parallel errors | Unsafe concurrent writes/sharing or metadata contention | Isolate caches, configure proper repo management, avoid manual file edits |
+| Effective settings shows path A but Maven uses path B | CLI/JVM property override active | Check exact command and debug log rather than relying solely on effective-settings |
 
-### Quy trình chẩn đoán có thứ tự
+### Ordered Diagnostic Process
 
-1. **Ghi lại câu lệnh thật** đang chạy, bao gồm `-s`, `-gs` (nếu Maven 3), `-Dmaven.repo.local` và Wrapper.
-2. **Kiểm tra Maven/JDK**: `mvn -version` hoặc `./mvnw -version`; xác định user account chạy job.
-3. **Kiểm tra user/global settings**: mở đúng file đã dùng, tìm `<localRepository>`; không sửa `pom.xml` để đổi cache.
-4. **Sinh effective settings** để xem cấu hình settings sau merge; lưu ý file này có thể chứa dữ liệu nhạy cảm và không nhất thiết phản ánh CLI override.
-5. **Chạy build thử có log kiểm chứng** rồi kiểm tra đường dẫn repo thực tế, quyền ghi và artifact mới được cài/tải.
-6. **Xác minh exit code**. Repo đúng vị trí không đồng nghĩa build thành công; khi cần, xem Maven log để phân biệt lỗi dependency, network, test hay quyền truy cập.
+1. **Record the exact command** executed, including `-s`, `-gs` (if Maven 3), `-Dmaven.repo.local`, and Wrapper.
+2. **Check Maven/JDK**: `mvn -version` or `./mvnw -version`; identify the user account running the job.
+3. **Inspect user/global settings**: open the actual file used and check `<localRepository>`; do not edit `pom.xml` to change the cache.
+4. **Generate effective settings** to see merged settings configuration; note this file can contain sensitive data and does not necessarily reflect CLI overrides.
+5. **Run a test build with verification logging**, then verify the actual repo path, write permissions, and newly installed/downloaded artifacts.
+6. **Verify the exit code**. Having the repo in the right place does not guarantee build success; inspect Maven logs to distinguish dependency, network, test, or permission failures.
 
-## 13. Checklist và câu hỏi tự kiểm tra
+## 13. Checklist and Self-Check Questions
 
 **Checklist:**
 
-- Tôi hiểu `localRepository` là kho artifact/cached metadata, **không** phải output build `target/`.
-- Tôi biết mặc định Maven là `${user.home}/.m2/repository` và biết user thực tế đang chạy Maven.
-- Tôi đặt `<localRepository>` trong **user/global settings.xml**, không đặt trong `pom.xml`.
-- Đường dẫn repo cuối cùng là **absolute path**, có ổ đĩa thật và quyền đọc/ghi.
-- Tôi biết dùng `-Dmaven.repo.local` để tạm thời chọn repo riêng cho **một lượt chạy**.
-- Tôi phân biệt `-s` (chọn file cấu hình) với `-Dmaven.repo.local` (chọn repo).
-- Tôi đã kiểm chứng bằng effective settings **và**, khi có override, bằng lệnh/log/artifact thực tế.
-- Tôi không xóa hoặc tự sửa metadata local repo khi chưa hiểu tác động tới Maven Resolver.
-- Nếu dùng CI/container, tôi đã xét cache persistence, user permissions, concurrency và bảo mật.
+- I understand `localRepository` is the artifact/cached metadata store, **not** `target/` build output.
+- I know Maven's default is `${user.home}/.m2/repository` and know which user actually runs Maven.
+- I place `<localRepository>` in **user/global `settings.xml`**, never in `pom.xml`.
+- The final repo path is an **absolute path** on an existing drive with read/write permissions.
+- I know how to use `-Dmaven.repo.local` to temporarily select a separate repo for **one run**.
+- I distinguish `-s` (selecting a config file) from `-Dmaven.repo.local` (selecting the repo).
+- I verified with effective settings **and**, when overrides exist, with the actual command/logs/artifacts.
+- I do not delete or manually edit local repo metadata without understanding its effect on Maven Resolver.
+- For CI/containers, I accounted for cache persistence, user permissions, concurrency, and security.
 
-**Câu hỏi ôn tập:**
+**Review questions:**
 
-1. Tại sao hai project Maven cùng một máy thường tái sử dụng được dependency đã tải?
-2. `target/repo-location-demo-1.0.0.jar` và file JAR được cài bởi `mvn install` khác nhau ở đâu?
-3. Nếu chuyển `<localRepository>` sang một ổ mới trống, lần build đầu có thể diễn ra chuyện gì?
-4. Khi nào nên dùng user `settings.xml`, khi nào nên dùng `-Dmaven.repo.local`?
-5. Có nên đặt đường dẫn `./.m2/repository` vào `<localRepository>` để tạo cache ngay trong project không? Vì sao?
-6. `mvn clean` có xóa local repository không?
-7. Nếu Help Plugin in đường dẫn settings A nhưng Maven đang chạy với `-Dmaven.repo.local=B`, cần xác minh điều gì?
-8. Vì sao không nên đưa settings chứa mật khẩu hoặc file effective settings nội bộ vào Git công khai?
+1. Why can two Maven projects on the same machine normally reuse already-downloaded dependencies?
+2. How do `target/repo-location-demo-1.0.0.jar` and the JAR installed by `mvn install` differ?
+3. If you switch `<localRepository>` to a new empty drive, what can happen on the first build?
+4. When should you use user `settings.xml`, and when should you use `-Dmaven.repo.local`?
+5. Should you put `./.m2/repository` in `<localRepository>` to keep a cache inside the project? Why or why not?
+6. Does `mvn clean` delete the local repository?
+7. If Help Plugin prints settings path A while Maven runs with `-Dmaven.repo.local=B`, what should you verify?
+8. Why should settings containing passwords or internal effective settings files never be committed to public Git?
 
-**Tóm tắt:** `localRepository` chỉ **vị trí lưu cache và artifact Maven trên máy**. Mặc định là `${user.home}/.m2/repository`. Để thay đổi lâu dài, đặt `<localRepository>` trong user/global `settings.xml`; để tách cache cho một lượt build hoặc CI, dùng `-Dmaven.repo.local=/đường/dẫn/tuyệt/đối`. Sau khi thay đổi, cần kiểm tra Maven chạy bằng user/settings nào, đường dẫn thực tế có được sử dụng và build có thành công hay không.
+**Summary:** `localRepository` specifies **where Maven stores its cache and artifacts locally**. The default is `${user.home}/.m2/repository`. For a persistent change, set `<localRepository>` in user/global `settings.xml`; to isolate cache for a single build or CI job, use `-Dmaven.repo.local=/absolute/path`. After changing it, verify which user/settings Maven used, whether the actual path was used, and whether the build succeeded.
 
-## Tài liệu Apache Maven
+## Apache Maven Documentation
 
 - [Settings Reference — localRepository, user/global settings](https://maven.apache.org/settings.html)
 - [Guide: Configuring Maven — Changing Your Local Repository](https://maven.apache.org/guides/mini/guide-configuring-maven.html)
-- [Maven Local Repositories — cache và artifact đã cài](https://maven.apache.org/repositories/local.html)
+- [Maven Local Repositories — cache and installed artifacts](https://maven.apache.org/repositories/local.html)
 - [Maven Help Plugin: help:effective-settings](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html)
 - [Apache Maven — Maven CLI Options](https://maven.apache.org/ref/3.9.16/maven-embedder/cli.html)

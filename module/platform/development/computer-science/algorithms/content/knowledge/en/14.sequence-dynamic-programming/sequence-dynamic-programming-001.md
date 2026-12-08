@@ -1,117 +1,117 @@
-# Dãy con tăng dài nhất và phiên bản không giảm
+# Longest Increasing Subsequence and the Non-Decreasing Variant
 
-**Dãy con tăng dài nhất** (*Longest Increasing Subsequence – LIS*) và **dãy con không giảm dài nhất** (*Longest Non-Decreasing Subsequence – LNDS*) là hai bài toán kinh điển trong **quy hoạch động dãy**. Chúng giống nhau ở cách chọn một **dãy con** bằng cách giữ lại một số phần tử theo **thứ tự chỉ số gốc**; điểm khác biệt quyết định là cách xử lý **hai giá trị bằng nhau**:
+**Longest Increasing Subsequence (LIS)** and **Longest Non-Decreasing Subsequence (LNDS)** are two classic problems in **sequence dynamic programming**. They are alike in how they select a **subsequence** by keeping a subset of elements in their **original index order**; the decisive difference lies in how they handle **two equal values**:
 
-- **LIS – tăng nghiêm ngặt:** mỗi phần tử sau phải **lớn hơn** phần tử trước, `a[i_1] < a[i_2] < ... < a[i_L]`.
-- **LNDS – không giảm:** mỗi phần tử sau có thể **bằng hoặc lớn hơn** phần tử trước, `a[i_1] <= a[i_2] <= ... <= a[i_L]`.
+- **LIS – strictly increasing:** each subsequent element must be **greater than** the previous element, `a[i_1] < a[i_2] < ... < a[i_L]`.
+- **LNDS – non-decreasing:** each subsequent element can be **equal to or greater than** the previous element, `a[i_1] <= a[i_2] <= ... <= a[i_L]`.
 
-Các chỉ số được chọn luôn thỏa `0 <= i_1 < i_2 < ... < i_L < n`. Không cần các chỉ số liên tiếp. Ta thường tìm **độ dài tối đa L**; nhiều bài còn yêu cầu xuất **một dãy con đạt độ dài ấy** hoặc những **chỉ số gốc** của nó.
+The chosen indices always satisfy `0 <= i_1 < i_2 < ... < i_L < n`. The indices do not need to be contiguous. We usually look for the **maximum length L**; many problems also ask to output **a subsequence achieving that length** or its **original indices**.
 
-Bài học xây dựng hai cách giải: quy hoạch động **O(n²)** dễ hiểu và có công thức rõ ràng; kỹ thuật **tails + tìm kiếm nhị phân O(n log n)** khi n lớn. Với cả hai cách, ta có thể lưu **con trỏ phần tử đứng trước** để truy vết một lời giải. Sự khác biệt giữa **lower bound** và **upper bound** là trọng tâm để không nhầm LIS và LNDS.
+This lesson builds two solutions: an easy-to-understand **O(n²)** dynamic programming approach with a clear recurrence; and an **O(n log n) `tails` + binary search** technique when n is large. With both approaches, we can store **predecessor pointers** to reconstruct a solution. The difference between **lower bound** and **upper bound** is the key focus so as not to confuse LIS and LNDS.
 
-## 1. Dãy con khác đoạn con, và “tăng” khác “không giảm”
+## 1. Subsequence vs. Subarray, and "Increasing" vs. "Non-Decreasing"
 
-Một **dãy con** (*subsequence*) được hình thành bằng cách xóa tùy ý một số phần tử nhưng **không đổi thứ tự các phần tử còn lại**. Một **đoạn con** (*subarray/subsegment*) phải gồm các vị trí **liên tiếp**. LIS và LNDS nói về **subsequence**, không phải đoạn liên tục dài nhất.
+A **subsequence** is formed by arbitrarily deleting some elements without **changing the order of the remaining elements**. A **subarray/subsegment** must consist of **contiguous** positions. LIS and LNDS are about **subsequences**, not the longest contiguous segment.
 
-Ví dụ:
+Example:
 
 ```text
 a = [3, 1, 2, 2, 4, 3, 5]
 i =  0  1  2  3  4  5  6
 
-Một LIS:  indices [1, 3, 5, 6] -> values [1, 2, 3, 5], L = 4.
-Một LNDS: indices [1, 2, 3, 5, 6] -> [1, 2, 2, 3, 5], L = 5.
+An LIS:  indices [1, 3, 5, 6] -> values [1, 2, 3, 5], L = 4.
+An LNDS: indices [1, 2, 3, 5, 6] -> [1, 2, 2, 3, 5], L = 5.
 
-LIS không được lấy hai số 2 liên tiếp vì 2 < 2 là sai.
-LNDS được lấy cả hai vì 2 <= 2 là đúng.
+LIS cannot take two consecutive 2s because 2 < 2 is false.
+LNDS can take both because 2 <= 2 is true.
 ```
 
-Có thể có **nhiều** dãy con tối ưu. Chẳng hạn LIS ở ví dụ có thể là `[1,2,4,5]` hoặc `[1,2,3,5]`, cùng độ dài 4. Nếu đề không đưa tiêu chí phụ, việc trả **bất kỳ một** dãy con tối ưu hợp lệ đều đúng.
+There can be **multiple** optimal subsequences. For instance, an LIS in the example could be `[1,2,4,5]` or `[1,2,3,5]`, both of length 4. If the problem does not specify a secondary criterion, returning **any one** valid optimal subsequence is correct.
 
-### Các trường hợp nhỏ cho thấy sự khác nhau
+### Small cases showing the difference
 
-| Dữ liệu | Độ dài LIS | Độ dài LNDS | Giải thích |
+| Input | LIS Length | LNDS Length | Explanation |
 | --- | ---: | ---: | --- |
-| `[]` | 0 | 0 | Không có phần tử |
-| `[7]` | 1 | 1 | Một phần tử |
-| `[2,2,2,2]` | 1 | 4 | LIS không dùng hai bản sao bằng nhau; LNDS dùng được hết |
-| `[1,2,3,4]` | 4 | 4 | Đã tăng nghiêm ngặt |
-| `[4,3,2,1]` | 1 | 1 | Mọi phần tử sau đều nhỏ hơn |
-| `[1,1,2,2]` | 2 | 4 | LIS chỉ lấy một 1 và một 2 |
-| `[-3,-1,0,2]` | 4 | 4 | Số âm được so sánh như bình thường |
+| `[]` | 0 | 0 | No elements |
+| `[7]` | 1 | 1 | Single element |
+| `[2,2,2,2]` | 1 | 4 | LIS cannot use two equal copies; LNDS can use all of them |
+| `[1,2,3,4]` | 4 | 4 | Already strictly increasing |
+| `[4,3,2,1]` | 1 | 1 | Every later element is smaller |
+| `[1,1,2,2]` | 2 | 4 | LIS takes only one 1 and one 2 |
+| `[-3,-1,0,2]` | 4 | 4 | Negative numbers are compared normally |
 
-**Định nghĩa “dài nhất”** ở đây là **nhiều phần tử nhất**, không phải có tổng giá trị lớn nhất. Dãy con có thể chứa số âm và 0; không được giả sử kết quả là một dãy các số dương.
+**The definition of "longest"** here is **the most elements**, not the largest sum of values. A subsequence may contain negative numbers and 0; do not assume the result is a sequence of positive numbers.
 
-## 2. Vì sao đây là bài toán quy hoạch động?
+## 2. Why is this a dynamic programming problem?
 
-Nếu muốn chọn một dãy con kết thúc tại phần tử `a[i]`, phần tử đứng trước nó (nếu có) phải nằm tại một vị trí `j < i` và thỏa quy tắc tăng. Một dãy con dài nhất kết thúc tại i có thể được tạo bằng cách lấy **một dãy con dài nhất kết thúc tại j** rồi thêm `a[i]`.
+If we want to choose a subsequence ending at element `a[i]`, the element before it (if any) must be at some position `j < i` and satisfy the increasing rule. A longest subsequence ending at i can be formed by taking **a longest subsequence ending at j** and appending `a[i]`.
 
-Đây là **cấu trúc con tối ưu**: nếu phần dãy con trước i không dài nhất trong những dãy kết thúc ở j, thay bằng dãy dài hơn ở j vẫn tạo dãy hợp lệ kết thúc ở i và cải thiện kết quả, mâu thuẫn với tính tối ưu.
+This is **optimal substructure**: if the prefix subsequence before i were not the longest among those ending at j, replacing it with a longer one at j would still produce a valid subsequence ending at i and improve the result, contradicting optimality.
 
-Quan hệ phụ thuộc chỉ đi từ chỉ số nhỏ đến chỉ số lớn, nên ta có thể tính giá trị cho i theo thứ tự `0,1,...,n−1`. Cần nhớ rõ:
+The dependency relation only goes from smaller indices to larger indices, so we can compute values for i in the order `0,1,...,n−1`. Keep firmly in mind:
 
-- DP ở đây chọn **các phần tử của mảng** theo thứ tự chỉ số.
-- Nó không sắp lại mảng đầu vào.
-- Việc chọn một phần tử có thể bỏ qua nhiều phần tử nằm giữa.
-- Giá trị DP là **độ dài**, không phải giá trị số của phần tử.
+- DP here chooses **elements of the array** in index order.
+- It does not sort the input array.
+- Selecting an element may skip many elements in between.
+- The DP value is a **length**, not the numerical value of the element.
 
-## 3. Giải pháp O(n²): DP kết thúc tại mỗi vị trí
+## 3. O(n²) Solution: DP ending at each position
 
-Định nghĩa:
-
-```text
-dp[i] = độ dài dãy con tăng (hoặc không giảm)
-        dài nhất mà phần tử cuối là a[i].
-```
-
-Với mọi i, ít nhất có thể chọn riêng `a[i]`, nên `dp[i] >= 1` và khởi tạo `dp[i]=1`.
-
-**LIS nghiêm ngặt:**
+Definition:
 
 ```text
-dp[i] = 1 + max(dp[j]) với mọi j < i và a[j] < a[i]
-dp[i] = 1 nếu không có j nào như vậy.
-Đáp án = max(dp[i]); với n=0, đáp án = 0.
+dp[i] = length of the longest increasing (or non-decreasing)
+        subsequence whose last element is a[i].
 ```
 
-**LNDS không giảm:**
+For every i, we can at least choose `a[i]` alone, so `dp[i] >= 1` and we initialize `dp[i]=1`.
+
+**Strict LIS:**
 
 ```text
-dp[i] = 1 + max(dp[j]) với mọi j < i và a[j] <= a[i]
-dp[i] = 1 nếu không có j nào như vậy.
+dp[i] = 1 + max(dp[j]) for all j < i with a[j] < a[i]
+dp[i] = 1 if no such j exists.
+Answer = max(dp[i]); for n=0, answer = 0.
 ```
 
-Chỉ khác **một dấu so sánh**: LIS dùng `<`, LNDS dùng `<=`. Thay bằng `<=` trong LIS sẽ khiến các phần tử bằng nhau nối tiếp và cho đáp án của **bài toán khác**.
+**Non-decreasing LNDS:**
 
-### Minh họa trên cùng dữ liệu
+```text
+dp[i] = 1 + max(dp[j]) for all j < i with a[j] <= a[i]
+dp[i] = 1 if no such j exists.
+```
 
-Với `a=[3,1,2,2,4,3,5]`:
+They differ by only **one comparison operator**: LIS uses `<`, LNDS uses `<=`. Replacing `<` with `<=` in LIS allows equal elements to follow each other and gives the answer to a **different problem**.
 
-| i | a[i] | LIS `dp[i]` | LNDS `dp[i]` | Lý do ngắn |
+### Illustration on the same data
+
+With `a=[3,1,2,2,4,3,5]`:
+
+| i | a[i] | LIS `dp[i]` | LNDS `dp[i]` | Short reason |
 | ---: | ---: | ---: | ---: | --- |
-| 0 | 3 | 1 | 1 | Bắt đầu dãy |
-| 1 | 1 | 1 | 1 | Không có phần tử trước nhỏ/bằng thích hợp |
-| 2 | 2 | 2 | 2 | Ghép sau 1 |
-| 3 | 2 | 2 | 3 | LNDS nối tiếp 2 bằng nhau; LIS không |
-| 4 | 4 | 3 | 4 | Nối sau dãy kết thúc tại 2 |
-| 5 | 3 | 3 | 4 | Nối sau 2; LNDS có thể dùng hai số 2 |
-| 6 | 5 | 4 | 5 | Nối tiếp dãy con dài nhất trước đó |
+| 0 | 3 | 1 | 1 | Start of sequence |
+| 1 | 1 | 1 | 1 | No suitable smaller/equal earlier element |
+| 2 | 2 | 2 | 2 | Appended after 1 |
+| 3 | 2 | 2 | 3 | LNDS appends equal 2; LIS cannot |
+| 4 | 4 | 3 | 4 | Appended after sequence ending at 2 |
+| 5 | 3 | 3 | 4 | Appended after 2; LNDS can use both 2s |
+| 6 | 5 | 4 | 5 | Appends to the longest earlier subsequence |
 
-Đáp án là **LIS=4** và **LNDS=5**. Không được lấy `dp[n−1]` làm đáp án trong mọi trường hợp: dãy con tối ưu có thể kết thúc ở **bất kỳ vị trí nào**, ví dụ `[1,2,3,0]` có LIS dài 3 kết thúc ở phần tử 3, không phải ở 0 cuối mảng.
+The answers are **LIS=4** and **LNDS=5**. Do not take `dp[n−1]` as the answer in all cases: an optimal subsequence can end at **any position**, for example `[1,2,3,0]` has an LIS of length 3 ending at element 3, not at 0 at the end of the array.
 
-### Lưu đường đi để lấy dãy con
+### Storing the path to reconstruct the subsequence
 
-Dùng thêm `parent[i]` lưu chỉ số j trước i đã tạo nên `dp[i]` tốt nhất; mặc định -1 khi `a[i]` tự đứng một mình. Khi nâng `dp[i]` bằng `dp[j]+1`, đặt `parent[i]=j`.
+Use an extra `parent[i]` storing the index j before i that produced the best `dp[i]`; default to -1 when `a[i]` stands alone. When improving `dp[i]` via `dp[j]+1`, set `parent[i]=j`.
 
-Sau khi tính xong:
+After finishing the computation:
 
-1. Chọn chỉ số `bestEnd` có `dp[bestEnd]` lớn nhất.
-2. Bắt đầu tại `bestEnd`, theo `parent` ngược về -1.
-3. Đảo danh sách chỉ số để có thứ tự xuất hiện từ trái sang phải.
+1. Pick the index `bestEnd` with the largest `dp[bestEnd]`.
+2. Start at `bestEnd` and follow `parent` backwards until -1.
+3. Reverse the list of indices to get the order of appearance from left to right.
 
-**Điều kiện nâng cấp:** Dùng `dp[j]+1 > dp[i]` để chỉ cập nhật khi tìm được lời giải **dài hơn thật sự**. Nếu bằng nhau, giữ lựa chọn trước có thể tạo kết quả ổn định theo thứ tự duyệt, nhưng không bắt buộc là dãy con tối ưu nhỏ nhất theo thứ tự từ điển.
+**Upgrade condition:** Use `dp[j]+1 > dp[i]` to update only when finding a **strictly longer** solution. On a tie, keeping the earlier choice yields a deterministic result for the traversal order, though it is not guaranteed to be the lexicographically smallest optimal subsequence.
 
-### Giả mã DP bậc hai
+### Quadratic DP pseudocode
 
 ```text
 QUADRATIC-MONOTONE-SUBSEQUENCE(a, allowEqual):
@@ -135,84 +135,84 @@ QUADRATIC-MONOTONE-SUBSEQUENCE(a, allowEqual):
     return bestLength and one valid subsequence
 ```
 
-**Chi phí:** Tổng số phép xét cặp là `0+1+...+(n−1)=n(n−1)/2`, tức **Θ(n²)** thời gian trong phiên bản hai vòng lặp, và hai mảng dp/parent dài n tốn **O(n)** bộ nhớ phụ. Truy vết mất O(L) thời gian và O(L) bộ nhớ để chứa lời giải dài L.
+**Cost:** The total number of pair checks is `0+1+...+(n−1)=n(n−1)/2`, which is **Θ(n²)** time in the two-loop version, and the two arrays `dp`/`parent` of length n take **O(n)** auxiliary memory. Reconstruction takes O(L) time and O(L) memory to hold the solution of length L.
 
-## 4. Chứng minh DP bậc hai đúng
+## 4. Proof of correctness of quadratic DP
 
-**Mệnh đề:** Sau khi hoàn thành vòng xử lý i, `dp[i]` là độ dài tối đa của mọi dãy con hợp lệ **kết thúc tại i**.
+**Proposition:** After finishing iteration i, `dp[i]` is the maximum length of all valid subsequences **ending at i**.
 
-**Cơ sở:** Với i=0, chỉ có dãy [a[0]], nên `dp[0]=1`.
+**Base case:** For i=0, there is only the sequence `[a[0]]`, so `dp[0]=1`.
 
-**Bước quy nạp:** Giả sử các `dp[j]` với j<i đúng. Một dãy con hợp lệ kết thúc tại i hoặc chỉ có một phần tử a[i], hoặc có phần tử áp chót tại một chỉ số j<i. Khi đó giá trị a[j] phải <a[i] đối với LIS hoặc ≤a[i] đối với LNDS. Theo giả thiết quy nạp, phần dãy con kết thúc tại j có độ dài không lớn hơn dp[j]. Vì vậy mọi dãy kết thúc ở i có độ dài không vượt quá `1+max dp[j]` trên các j hợp lệ. Ngược lại, nối a[i] vào một dãy tối ưu kết thúc tại j hợp lệ tạo dãy độ dài đúng bằng biểu thức ấy. Do đó công thức đạt **đúng tối ưu**.
+**Inductive step:** Assume `dp[j]` is correct for all j<i. A valid subsequence ending at i either contains only the single element `a[i]`, or has its penultimate element at some index j<i. In that case, the value `a[j]` must be `<a[i]` for LIS or `≤a[i]` for LNDS. By the inductive hypothesis, the prefix subsequence ending at j has length at most `dp[j]`. Hence every sequence ending at i has length at most `1+max dp[j]` over valid j. Conversely, appending `a[i]` to an optimal sequence ending at a valid j creates a sequence of length equal to that expression. Therefore, the formula achieves **exact optimality**.
 
-Lấy max trên mọi i bao quát mọi dãy con không rỗng, vì bất cứ dãy nào cũng có phần tử cuối. Đối với n=0, đáp án 0 theo định nghĩa.
+Taking the max over all i covers every non-empty subsequence, since any subsequence has a last element. For n=0, the answer is 0 by definition.
 
-**Tính đúng truy vết:** Mỗi parent[i] đều <i, thỏa điều kiện quan hệ giá trị, và được lưu khi tăng dp[i]. Theo parent cho chuỗi chỉ số **giảm nghiêm ngặt** khi truy ngược, nên dừng; đảo chuỗi cho dãy con có chỉ số tăng và giá trị đúng quy tắc. Số nút theo parent là dp[bestEnd].
+**Correctness of reconstruction:** Each `parent[i]` is `<i`, satisfies the value comparison condition, and was recorded when increasing `dp[i]`. Following `parent` produces a **strictly decreasing** sequence of indices when going backwards, so it terminates; reversing the sequence yields a subsequence with increasing indices and values obeying the rule. The number of nodes along `parent` is `dp[bestEnd]`.
 
-## 5. Từ O(n²) xuống O(n log n): ý tưởng “đuôi tốt nhất”
+## 5. From O(n²) down to O(n log n): the "best tail" idea
 
-DP bậc hai xét mọi j trước i. Để nhanh hơn, ta không giữ toàn bộ lựa chọn kết thúc trong mỗi mức độ dài, mà giữ một thông tin đại diện:
+Quadratic DP inspects every j before i. To go faster, we do not keep all ending choices for each length level, but instead keep one representative value:
 
 ```text
-tails[L-1] = giá trị kết thúc nhỏ nhất có thể
-             trong các dãy con hợp lệ dài L
-             tạo từ tiền tố đã xử lý.
+tails[L-1] = the smallest possible ending value
+             among valid subsequences of length L
+             formed from the processed prefix.
 ```
 
-Một dãy con cùng độ dài nhưng có **phần tử cuối nhỏ hơn** là lựa chọn **không kém khi mở rộng về sau**:
+A subsequence of the same length with a **smaller last element** is **no worse for future extensions**:
 
-- Với LIS, mọi giá trị x có thể nối sau phần tử kết thúc lớn hơn cũng có thể nối sau phần tử kết thúc nhỏ hơn, nếu cả hai thỏa `tail < x`.
-- Với LNDS, logic tương tự dùng `tail <= x`.
+- For LIS, any value x that can follow a larger ending element can also follow a smaller ending element, since both satisfy `tail < x`.
+- For LNDS, the same logic uses `tail <= x`.
 
-Vì thế ta có thể giữ **một giá trị đuôi nhỏ nhất cho mỗi độ dài**, thay vì giữ mọi dãy có cùng độ dài.
+Thus we can keep **a single smallest tail value for each length**, rather than keeping every subsequence of the same length.
 
-**Lưu ý cực kỳ quan trọng:** Dãy `tails` **không nhất thiết chính là một dãy con thực sự của đầu vào**, vì các phần tử đuôi thuộc những dãy con ứng viên **khác nhau**. Nó là bảng mô tả **giới hạn kết thúc tốt nhất**, không phải đường đi kết quả. Muốn truy vết phải lưu thêm các chỉ số và predecessor.
+**Extremely important note:** The `tails` array is **not necessarily an actual subsequence of the input**, because the tail elements belong to **different** candidate subsequences. It is a table describing the **best ending bounds**, not the result path. To reconstruct a subsequence, we must additionally store indices and predecessors.
 
-### Duy trì tails theo từng phần tử
+### Maintaining tails element by element
 
-Duyệt a từ trái sang phải. Với phần tử hiện tại x:
+Traverse `a` from left to right. For the current element x:
 
-1. Tìm vị trí `pos` thích hợp trong tails bằng tìm kiếm nhị phân.
-2. Nếu `pos` đã nằm trong tails, thay `tails[pos]=x` (x tạo phần tử cuối tốt hơn hoặc tương đương cho độ dài pos+1).
-3. Nếu `pos==length`, thêm x vào cuối tails, tăng độ dài lớn nhất lên 1.
-4. Lặp đến hết.
+1. Find the appropriate position `pos` in `tails` using binary search.
+2. If `pos` is already within `tails`, replace `tails[pos]=x` (x yields a better or equal ending element for length `pos+1`).
+3. If `pos==length`, append x to the end of `tails`, increasing the maximum length by 1.
+4. Repeat until the end.
 
-Ở mỗi thời điểm, **length = số đuôi đang theo dõi = độ dài lớn nhất của dãy con tìm được trong tiền tố**.
+At every point, **`length` = number of tails currently tracked = maximum length of a subsequence found in the prefix**.
 
-Không sắp xếp lại đầu vào; mỗi phần tử chỉ được dùng **một lần theo thứ tự gốc**, và việc thêm x dựa trên một dãy con hợp lệ trong tiền tố đã xét.
+Do not sort the input; each element is used **at most once in original order**, and appending x builds on a valid subsequence in the already-examined prefix.
 
-## 6. Lower bound cho LIS, upper bound cho LNDS
+## 6. Lower bound for LIS, upper bound for LNDS
 
-Cả hai bài dùng cùng bảng tails nhưng **khác tiêu chí tìm vị trí**.
+Both problems use the same `tails` table but **differ in the search criterion for the position**.
 
-### LIS nghiêm ngặt: tìm phần tử đầu tiên ≥ x
+### Strict LIS: find the first element ≥ x
 
-Ta cần dãy con dài L có phần tử cuối **< x** mới nối được x và thành độ dài L+1. Vì tails tăng nghiêm ngặt ở LIS, vị trí cần cập nhật là:
+We need a subsequence of length L whose last element is **< x** so we can append x and reach length L+1. Because `tails` is strictly increasing in LIS, the position to update is:
 
 ```text
 pos = lower_bound(tails, x)
-    = vị trí nhỏ nhất có tails[pos] >= x;
-      nếu không có, pos = length.
+    = smallest index with tails[pos] >= x;
+      if none exists, pos = length.
 ```
 
-Vì vậy khi x **bằng** một giá trị trong tails, x **thay thế** đuôi đó, **không được tăng độ dài**.
+Therefore, when x **equals** a value in `tails`, x **replaces** that tail and **must not increase the length**.
 
-Ví dụ:
+Example:
 
 ```text
 a = [2, 2, 2]
 LIS strict:
 
 x=2 -> tails=[2], length=1
-x=2 -> thay tails[0]=2, length=1
-x=2 -> thay tails[0]=2, length=1
-Đáp án LIS=1.
+x=2 -> replace tails[0]=2, length=1
+x=2 -> replace tails[0]=2, length=1
+Answer LIS=1.
 ```
 
-Trong tìm kiếm nhị phân viết tay, ta giữ điều kiện:
+In a hand-written binary search, we maintain the condition:
 
 ```java
-// Cho LIS: dich trai qua moi tail < x.
+// For LIS: shift left past every tail < x.
 if (tails[mid] < x) {
     left = mid + 1;
 } else {
@@ -220,17 +220,17 @@ if (tails[mid] < x) {
 }
 ```
 
-### LNDS không giảm: tìm phần tử đầu tiên > x
+### Non-decreasing LNDS: find the first element > x
 
-Với LNDS, có thể nối x sau một phần tử cuối **≤ x**, vì các giá trị bằng nhau được phép liền nhau. Vị trí phải cập nhật là:
+For LNDS, x can follow a last element **≤ x**, because equal values are allowed adjacently. The position to update is:
 
 ```text
 pos = upper_bound(tails, x)
-    = vị trí nhỏ nhất có tails[pos] > x;
-      nếu không có, pos = length.
+    = smallest index with tails[pos] > x;
+      if none exists, pos = length.
 ```
 
-Do đó nếu x **bằng** giá trị cuối hiện có, x có thể **mở rộng dãy thêm một phần tử**.
+Thus if x **equals** the current last value, x can **extend the sequence by one element**.
 
 ```text
 a = [2, 2, 2]
@@ -239,13 +239,13 @@ LNDS nondecreasing:
 x=2 -> tails=[2], length=1
 x=2 -> tails=[2,2], length=2
 x=2 -> tails=[2,2,2], length=3
-Đáp án LNDS=3.
+Answer LNDS=3.
 ```
 
-Tìm kiếm nhị phân tương ứng:
+The corresponding binary search:
 
 ```java
-// Cho LNDS: dich trai qua moi tail <= x.
+// For LNDS: shift left past every tail <= x.
 if (tails[mid] <= x) {
     left = mid + 1;
 } else {
@@ -253,18 +253,18 @@ if (tails[mid] <= x) {
 }
 ```
 
-| Bài toán | Quan hệ giữa hai phần tử liên tiếp | Tìm vị trí trong tails | Tính chất của tails |
+| Problem | Relation between consecutive elements | Search position in tails | Property of tails |
 | --- | --- | --- | --- |
-| LIS | Trước **<** sau | **lower_bound:** đầu tiên **≥ x** | Tăng nghiêm ngặt |
-| LNDS | Trước **≤** sau | **upper_bound:** đầu tiên **> x** | Không giảm |
+| LIS | Previous **<** next | **lower_bound:** first **≥ x** | Strictly increasing |
+| LNDS | Previous **≤** next | **upper_bound:** first **> x** | Non-decreasing |
 
-**Tránh mẹo sai:** Không được chỉ viết “hai bài đều dùng binary search giống nhau” mà không kiểm tra dấu. Chỉ một dấu `<` đổi thành `<=` trong vòng tìm kiếm nhị phân làm thay đổi hoàn toàn việc xử lý bản sao bằng nhau.
+**Avoid false shortcuts:** Do not just say "both problems use the same binary search" without checking the comparison operator. Changing a single `<` to `<=` inside the binary search loop completely alters how equal duplicates are handled.
 
-## 7. Theo dõi tails trên ví dụ
+## 7. Tracing tails on an example
 
-Với `a=[3,1,2,2,4,3,5]`:
+With `a=[3,1,2,2,4,3,5]`:
 
-| i | x | tails sau khi xử lý x – LIS | tails sau khi xử lý x – LNDS |
+| i | x | tails after processing x – LIS | tails after processing x – LNDS |
 | ---: | ---: | --- | --- |
 | 0 | 3 | [3] | [3] |
 | 1 | 1 | [1] | [1] |
@@ -274,39 +274,39 @@ Với `a=[3,1,2,2,4,3,5]`:
 | 5 | 3 | [1,2,3] | [1,2,2,3] |
 | 6 | 5 | [1,2,3,5] | [1,2,2,3,5] |
 
-Do đó `length=4` cho LIS và `length=5` cho LNDS.
+Hence `length=4` for LIS and `length=5` for LNDS.
 
-### Tails không phải dãy kết quả
+### Tails is not the result sequence
 
-Ví dụ `a=[1,6,2,3,4,0]` với LIS:
+For example `a=[1,6,2,3,4,0]` with LIS:
 
 ```text
-Sau 1,6,2,3,4: tails=[1,2,3,4]
-Sau 0:         tails=[0,2,3,4]
+After 1,6,2,3,4: tails=[1,2,3,4]
+After 0:         tails=[0,2,3,4]
 ```
 
-Mảng tails cuối `[0,2,3,4]` **không phải dãy con của đầu vào**: số 0 xuất hiện **sau** số 2, 3, 4. Độ dài 4 vẫn đúng vì dãy con `[1,2,3,4]` tồn tại. Để in ra dãy con thật, chỉ lấy `tails` sẽ sai; cần **truy vết chỉ số**.
+The final `tails` array `[0,2,3,4]` **is not a subsequence of the input**: the 0 appears **after** 2, 3, 4. The length 4 is still right because the subsequence `[1,2,3,4]` exists. To print an actual subsequence, taking `tails` directly is wrong; **index reconstruction** is required.
 
-## 8. Truy vết O(n log n): tailsIndex và parent
+## 8. O(n log n) Reconstruction: tailsIndex and parent
 
-Thay vì chỉ lưu giá trị tails[L−1], ta lưu:
+Instead of storing only the value `tails[L−1]`, we store:
 
-- `tailsIndex[L−1]`: chỉ số của phần tử có giá trị đuôi nhỏ nhất cho độ dài L.
-- `parent[i]`: chỉ số phần tử đứng trước i trong **một dãy con hợp lệ** kết thúc tại i với độ dài được gán cho i khi xử lý.
+- `tailsIndex[L−1]`: the index of the element having the smallest tail value for length L.
+- `parent[i]`: the index of the element immediately before i in **a valid subsequence** ending at i with the length assigned to i when processed.
 
-Ở bước xét `a[i]=x`, sau khi tìm `pos` bằng nhị phân:
+At the step processing `a[i]=x`, after finding `pos` via binary search:
 
-1. Nếu `pos>0`, đặt `parent[i] = tailsIndex[pos−1]` (trước khi ghi đè đuôi ở vị trí pos). Nếu pos=0, parent[i]=-1.
-2. Đặt `tailsIndex[pos] = i` để lưu đuôi ứng viên mới.
-3. Nếu pos bằng độ dài hiện tại, tăng length.
+1. If `pos>0`, set `parent[i] = tailsIndex[pos−1]` (before overwriting the tail at position `pos`). If `pos=0`, `parent[i]=-1`.
+2. Set `tailsIndex[pos] = i` to record the new candidate tail.
+3. If `pos` equals the current `length`, increment `length`.
 
-Cuối cùng, lấy chỉ số `tailsIndex[length−1]` và lần theo parent ngược về -1, rồi đảo ngược các chỉ số. Dãy con được khôi phục có **đúng length phần tử**, chỉ số tăng và giá trị thỏa quan hệ yêu cầu.
+Finally, take the index `tailsIndex[length−1]` and trace `parent` backwards until -1, then reverse the indices. The recovered subsequence has **exactly `length` elements**, increasing indices, and values satisfying the required relation.
 
-**Tại sao parent có hiệu lực dù tailsIndex có thể thay đổi về sau?** Khi xử lý i, parent[i] trỏ tới **một chỉ số thuộc tiền tố đã xét** tạo được dãy có độ dài pos. Sau này bảng tailsIndex có thể đổi đầu mút đại diện, nhưng **parent[i] vẫn trỏ tới phần tử lịch sử thực sự**, không trỏ tới vị trí logic trong tails. Vì thế chuỗi parent giữ được một dãy con hợp lệ.
+**Why does `parent` remain valid even if `tailsIndex` changes later?** When processing i, `parent[i]` points to **an index in the already-processed prefix** that formed a sequence of length `pos`. Later the `tailsIndex` table may change its representative endpoint, but **`parent[i]` still points to the actual historical element**, not to a logical slot in `tails`. Therefore, the `parent` chain preserves a valid subsequence.
 
-**Quy tắc hòa:** Khi giá trị bằng nhau ở LIS, triển khai đơn giản có thể thay tailsIndex bằng chỉ số xuất hiện muộn hơn. Điều này vẫn đúng độ dài và lời giải nhưng có thể đổi **chỉ số được chọn**. Nếu đề yêu cầu lời giải nhỏ nhất theo thứ tự từ điển hoặc ưu tiên chỉ số xuất hiện sớm nhất, cần thiết kế riêng chính sách hòa và chứng minh phù hợp. Không nên tự hứa tính chất ấy từ thuật toán chuẩn.
+**Tie-breaking rule:** When values are equal in LIS, the simple implementation may replace `tailsIndex` with a later-occurring index. This still gives the right length and a valid solution, though it may change **which indices are chosen**. If the problem asks for the lexicographically smallest solution or prefers earliest indices, you must design and prove a dedicated tie-breaking policy. Do not assume that property from the standard algorithm.
 
-### Giả mã n log n dùng chung
+### Shared n log n pseudocode
 
 ```text
 FAST-MONOTONE-SUBSEQUENCE(a, allowEqual):
@@ -339,49 +339,49 @@ FAST-MONOTONE-SUBSEQUENCE(a, allowEqual):
     return length and one valid subsequence
 ```
 
-Không truy cập `tailsIndex[length−1]` nếu n=0; khi length=0, trả dãy rỗng ngay.
+Do not access `tailsIndex[length−1]` if n=0; when `length=0`, return an empty sequence immediately.
 
-## 9. Chứng minh thuật toán tails + tìm kiếm nhị phân
+## 9. Proof of the tails + binary search algorithm
 
-Đặt `bestTail[L]` là **giá trị kết thúc nhỏ nhất có thể** của một dãy con hợp lệ độ dài L trong tiền tố đã xử lý. Một cách chứng minh đúng là duy trì bất biến:
+Let `bestTail[L]` be the **smallest possible ending value** of a valid subsequence of length L in the processed prefix. A standard correctness proof maintains the invariant:
 
-1. Với mọi `1<=L<=length`, tồn tại một dãy con hợp lệ độ dài L kết thúc ở `bestTail[L]`.
-2. Không có dãy con hợp lệ độ dài L kết thúc bằng giá trị **nhỏ hơn** `bestTail[L]`.
-3. `length` bằng độ dài lớn nhất trong tiền tố.
-4. Dãy các bestTail được sắp tăng nghiêm ngặt ở LIS; được sắp không giảm ở LNDS.
+1. For every `1<=L<=length`, there exists a valid subsequence of length L ending at `bestTail[L]`.
+2. No valid subsequence of length L ends with a value **smaller than** `bestTail[L]`.
+3. `length` equals the maximum length in the prefix.
+4. The sequence of `bestTail` values is strictly increasing for LIS, and non-decreasing for LNDS.
 
-**Khởi tạo:** Chưa có phần tử, length=0, các điều kiện đúng rỗng.
+**Initialization:** With no elements processed, `length=0`, and all conditions hold vacuously.
 
-**Duy trì khi đọc x:** Tìm vị trí pos là số đuôi cho phép nối x:
+**Maintenance when reading x:** Find `pos`, the number of tails that allow appending x:
 
-- LIS: các đuôi nhỏ hơn x thuộc các vị trí trước lower_bound.
-- LNDS: các đuôi nhỏ hơn hoặc bằng x thuộc các vị trí trước upper_bound.
+- LIS: tails smaller than x are at positions before `lower_bound`.
+- LNDS: tails smaller than or equal to x are at positions before `upper_bound`.
 
-Vì vậy có thể nối x vào dãy có độ dài pos (nếu pos>0), tạo dãy có độ dài pos+1. Đối với độ dài ấy, x **không lớn hơn** đuôi đang lưu tại pos (nếu pos đã tồn tại); thay đuôi bằng x giữ hoặc cải thiện khả năng mở rộng. Nếu pos==length, ta vừa tạo được một dãy có độ dài mới length+1.
+Hence we can append x to a sequence of length `pos` (if `pos>0`), producing a sequence of length `pos+1`. For that length, x is **no larger than** the tail currently stored at `pos` (if `pos` already existed); replacing the tail with x preserves or improves extendability. If `pos==length`, we have just created a sequence of new length `length+1`.
 
-**Vì sao không bỏ sót một dãy dài hơn?** Mọi dãy con hợp lệ kết thúc ở x phải có tiền tố kết thúc bằng giá trị <x hoặc <=x tùy bài. Nếu tồn tại một dãy tiền tố dài hơn pos với giá trị cuối phù hợp, đuôi tối thiểu đã lưu cho độ dài đó cũng sẽ phù hợp, mâu thuẫn với việc pos là vị trí đầu tiên không còn phù hợp. Do đó pos+1 là độ dài lớn nhất có thể gắn với x; cập nhật này đúng cho mọi x.
+**Why is no longer sequence missed?** Every valid subsequence ending at x must have a prefix ending with a value `<x` or `<=x` depending on the problem. If there existed a prefix subsequence longer than `pos` with a valid ending value, the stored minimum tail for that length would also be valid, contradicting that `pos` is the first position that no longer qualifies. Therefore `pos+1` is the largest length attachable to x; this update is valid for every x.
 
-**Kết thúc:** Sau khi duyệt toàn bộ mảng, length là độ dài tối ưu. Các parent được tạo bằng những dãy có chỉ số nhỏ hơn i nên truy vết cho một dãy con thật và đúng chiều thời gian.
+**Termination:** After scanning the entire array, `length` is the optimal length. Each `parent` pointer was created using sequences with indices smaller than i, so reconstruction produces a real subsequence in proper chronological order.
 
-**Chi phí:** Có n lượt xử lý, mỗi lượt tìm vị trí trong mảng tails dài ≤n bằng **O(log n)** so sánh rồi cập nhật O(1). Tổng **O(n log n)** thời gian; ba mảng lưu chỉ số/parent/kết quả tốn **O(n)** bộ nhớ. Nếu chỉ cần độ dài, không cần parent và chỉ cần tails values; vẫn O(n) bộ nhớ trường hợp xấu.
+**Cost:** There are n iterations; each finds the position in `tails` of length ≤n using **O(log n)** comparisons and updates in O(1). Total time is **O(n log n)**; the three arrays storing indices/parents/result take **O(n)** memory. If only the length is needed, `parent` is unnecessary and only tail values are needed; worst-case memory is still O(n).
 
-### Có phải mọi đầu vào đều tốn Θ(n log n)?
+### Does every input take Θ(n log n)?
 
-Thuật toán mã chuẩn thực hiện n vòng và nhị phân trên length hiện có, nên cận trên là O(n log n); với một số dãy, length nhỏ và các lượt tìm kiếm rất ngắn. Trên dãy giá trị giống nhau, LIS có length=1, mỗi lượt tìm gần như O(1); LNDS có length tăng dần và các lượt nhị phân có thể tốn O(log n). Khi nói về thuật toán này, nên dùng **cận trên tổng quát** O(n log n), không suy ra mỗi lượt đều đúng log n phép so sánh.
+The standard code runs n iterations and binary searches over the current `length`, so the upper bound is O(n log n); for some sequences, `length` stays small and searches are very short. On an array of all equal values, LIS has `length=1`, so each search is nearly O(1); LNDS has `length` growing linearly and binary searches can take O(log n). When describing this algorithm, use the **general upper bound** O(n log n), rather than claiming every iteration takes exactly log n comparisons.
 
-## 10. Chương trình Java 17+ hoàn chỉnh
+## 10. Complete Java 17+ Program
 
-Chương trình cung cấp:
+The program provides:
 
-- `quadratic(a, allowEqual)`: DP O(n²), lưu parent, trả một dãy con tối ưu.
-- `fast(a, allowEqual)`: tailsIndex + nhị phân O(n log n), lưu parent để truy vết.
-- `Result(length, indices, values)`: độ dài, chỉ số trong mảng gốc, giá trị tương ứng.
-- `validSubsequence`: kiểm tra chỉ số tăng, giá trị khớp đầu vào, và quan hệ < hoặc <=.
-- `show`: chạy hai thuật toán trên cùng đầu vào, đối chiếu **độ dài** và kiểm tra dãy con đã truy vết. Hai thuật toán **không bắt buộc trả cùng bộ chỉ số**, vì có thể có nhiều lời giải tối ưu.
+- `quadratic(a, allowEqual)`: O(n²) DP, stores `parent`, returns one optimal subsequence.
+- `fast(a, allowEqual)`: O(n log n) `tailsIndex` + binary search, stores `parent` for reconstruction.
+- `Result(length, indices, values)`: length, indices in the original array, and corresponding values.
+- `validSubsequence`: checks increasing indices, values matching the input, and `<` or `<=` relation.
+- `show`: runs both algorithms on the same input, cross-checks **length**, and validates the reconstructed subsequences. The two algorithms **do not have to return the same index set**, as multiple optimal solutions may exist.
 
-Mã chỉ đọc mảng input, **không sắp hoặc sửa input**. Với số nguyên cực trị, dùng phép so sánh trực tiếp, không dùng hiệu hai số có thể tràn.
+The code only reads the input array and **never sorts or modifies the input**. For extreme integers, it uses direct comparisons rather than subtracting two numbers, which could overflow.
 
-Lưu file **`LongestMonotoneSubsequence.java`**:
+Save file **`LongestMonotoneSubsequence.java`**:
 
 ```java
 import java.util.Arrays;
@@ -390,7 +390,7 @@ import java.util.Objects;
 public class LongestMonotoneSubsequence {
     record Result(int length, int[] indices, int[] values) {}
 
-    // Truy vet parent tu phan tu cuoi ve dau.
+    // Trace parent backwards from the last element to the start.
     private static Result restore(
             int[] a, int endIndex, int[] parent, int length) {
         int[] indices = new int[length];
@@ -403,7 +403,7 @@ public class LongestMonotoneSubsequence {
         return new Result(length, indices, values);
     }
 
-    // O(n^2): dp[i] = do dai tot nhat ket thuc tai i.
+    // O(n^2): dp[i] = best length ending at i.
     static Result quadratic(int[] a, boolean allowEqual) {
         Objects.requireNonNull(a, "input must not be null");
         if (a.length == 0) {
@@ -436,8 +436,8 @@ public class LongestMonotoneSubsequence {
         return restore(a, bestEnd, parent, bestLength);
     }
 
-    // O(n log n): tailsIndex[L-1] la chi so
-    // cua duoi nho nhat cua day con do dai L.
+    // O(n log n): tailsIndex[L-1] is the index
+    // of the smallest tail for a subsequence of length L.
     static Result fast(int[] a, boolean allowEqual) {
         Objects.requireNonNull(a, "input must not be null");
         int n = a.length;
@@ -553,14 +553,14 @@ public class LongestMonotoneSubsequence {
 }
 ```
 
-Lệnh biên dịch/chạy với JDK 17 trở lên:
+Compile/run commands with JDK 17 or later:
 
 ```bash
 javac LongestMonotoneSubsequence.java
 java LongestMonotoneSubsequence
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Example LIS: length=4, indices=[1, 3, 5, 6], values=[1, 2, 3, 5]
@@ -583,22 +583,22 @@ Mixed LIS: length=2, indices=[3, 4], values=[0, 1]
 Mixed LNDS: length=4, indices=[0, 1, 3, 4], values=[0, 0, 0, 1]
 ```
 
-**Phân tích output:**
+**Output analysis:**
 
-- `Example`: khác nhau duy nhất ở việc LNDS được phép lấy cả hai số 2. Hai dãy được truy vết theo thứ tự chỉ số gốc.
-- `Duplicates`: LIS có độ dài 1; code tails khi gặp số 2 bằng nhau có thể dùng **chỉ số cuối** vì mỗi lần ghi đè đuôi. LNDS giữ cả bốn bản sao, dài 4.
-- `Decreasing`: không có hai phần tử theo thứ tự chỉ số thỏa tăng hoặc không giảm, nên độ dài 1. Mã chọn phần tử cuối theo cách cập nhật đuôi, vẫn đúng.
-- `Increasing`: mọi phần tử của input nằm trong dãy con tối ưu cho cả hai biến thể.
-- `Extremes`: mã dùng so sánh số nguyên trực tiếp, nên xử lý an toàn cả `Integer.MIN_VALUE` và `Integer.MAX_VALUE`.
-- `Negatives`: số âm có thể nằm trong dãy con và được so sánh bình thường.
-- `Empty`: hai hàm trả `Result(0, [], [])`; không được truy cập tailsIndex[-1] khi n=0.
-- `Mixed`: LNDS có thể dùng ba số 0 trước số 1, trong khi LIS không được chọn quá một số 0.
+- `Example`: differs solely in that LNDS is allowed to take both 2s. Both sequences are reconstructed in original index order.
+- `Duplicates`: LIS has length 1; the `tails` code upon seeing equal 2s may use the **last index** because it overwrites the tail each time. LNDS keeps all four copies, length 4.
+- `Decreasing`: no two elements in index order satisfy increasing or non-decreasing, so length is 1. The code selects the last element via tail updates, which is still valid.
+- `Increasing`: every element of the input lies in the optimal subsequence for both variants.
+- `Extremes`: the code uses direct integer comparison, safely handling both `Integer.MIN_VALUE` and `Integer.MAX_VALUE`.
+- `Negatives`: negative numbers can appear in the subsequence and are compared normally.
+- `Empty`: both functions return `Result(0, [], [])`; do not access `tailsIndex[-1]` when n=0.
+- `Mixed`: LNDS can use three 0s before 1, whereas LIS cannot pick more than one 0.
 
-**Kiểm tra chéo trong chương trình:** Hàm `show` gọi cả DP O(n²) lẫn tails O(n log n), xác minh **cùng độ dài tối ưu** và kiểm tra dãy con theo các chỉ số gốc. Hai cách có thể chọn những dãy con khác nhau nhưng cùng tối ưu; chương trình chỉ so độ dài, không đòi mảng chỉ số giống nhau.
+**Cross-check inside the program:** The `show` method invokes both O(n²) DP and O(n log n) `tails`, verifies the **same optimal length**, and checks the subsequence against the original indices. The two methods may pick different subsequences that are equally optimal; the program only compares lengths, not requiring identical index arrays.
 
-### Vì sao parent được gán trước khi ghi đè tailsIndex[pos]?
+### Why is `parent` assigned before overwriting `tailsIndex[pos]`?
 
-Trong code:
+In the code:
 
 ```java
 if (pos > 0) {
@@ -607,135 +607,135 @@ if (pos > 0) {
 tailsIndex[pos] = i;
 ```
 
-Bước đầu phải đọc đầu mút của dãy độ dài pos **đã có trong tiền tố**, rồi mới cập nhật đại diện dãy độ dài pos+1. Nếu ghi đè sai vị trí trước khi tính predecessor, có nguy cơ tự trỏ đến i hoặc dùng một đại diện không thuộc quá khứ. Hai dòng đúng thứ tự đảm bảo `parent[i] < i` và cho chuỗi truy vết hợp lệ.
+First we must read the endpoint of the length-`pos` sequence **already existing in the prefix**, and only then update the representative of length `pos+1`. Overwriting the wrong slot before computing the predecessor risks self-pointing to i or using a representative not from the past. Having the two lines in the right order guarantees `parent[i] < i` and yields a valid reconstruction chain.
 
-## 11. Những trường hợp biên quan trọng
+## 11. Important Edge Cases
 
-| Trường hợp | Cách xử lý đúng |
+| Case | Correct handling |
 | --- | --- |
-| Mảng rỗng | LIS=LNDS=0, kết quả là dãy rỗng |
-| Một phần tử | Độ dài 1 |
-| Tất cả phần tử bằng nhau | LIS=1, LNDS=n nếu n>0 |
-| Dãy tăng nghiêm ngặt | LIS=LNDS=n |
-| Dãy giảm nghiêm ngặt | LIS=LNDS=1 nếu n>0 |
-| Số âm và 0 | Không có quy tắc đặc biệt; so sánh trực tiếp |
-| `Integer.MIN_VALUE`, `Integer.MAX_VALUE` | Không so sánh bằng phép trừ dễ tràn |
-| Nhiều LIS/LNDS tối ưu | Trả bất kỳ một dãy hợp lệ nếu không có tiêu chí phụ |
-| Chỉ cần độ dài | Không nhất thiết phải lưu parent |
-| Muốn số lượng LIS | Bài toán khác: cần thêm cách đếm, không lấy trực tiếp từ tails |
-| Muốn tổng lớn nhất trên dãy con tăng | Bài toán khác: độ dài và tổng là hai mục tiêu khác nhau |
-| Muốn đoạn con liên tục tăng dài nhất | Bài toán khác: thường quét một lần O(n) |
+| Empty array | LIS=LNDS=0, result is an empty sequence |
+| Single element | Length 1 |
+| All elements equal | LIS=1, LNDS=n if n>0 |
+| Strictly increasing array | LIS=LNDS=n |
+| Strictly decreasing array | LIS=LNDS=1 if n>0 |
+| Negative numbers and 0 | No special rule; compare directly |
+| `Integer.MIN_VALUE`, `Integer.MAX_VALUE` | Do not compare via subtraction that can overflow |
+| Multiple optimal LIS/LNDS | Return any valid one if there is no secondary criterion |
+| Only length needed | Storing `parent` is not strictly necessary |
+| Want number of LISs | Different problem: needs additional counting logic, not directly from `tails` |
+| Want maximum sum over an increasing subsequence | Different problem: length and sum are different objectives |
+| Want longest contiguous increasing subarray | Different problem: usually a single O(n) pass |
 
-### LIS không giống LCS
+### LIS is not the same as LCS
 
-**LIS** trên một mảng số chọn dãy con theo quan hệ tăng của **giá trị**. **LCS** (*longest common subsequence*) giữa **hai** dãy chọn dãy con có **cùng giá trị theo cùng thứ tự** ở hai đầu vào. Hai bài có DP khác nhau. Có thể giảm một số trường hợp của LIS về LCS với dãy đã sắp và loại trùng thích hợp, nhưng không nên xem đó là cách mặc định hoặc nhầm các định nghĩa khi có phần tử lặp.
+**LIS** on a numeric array chooses a subsequence by the increasing relation of **values**. **LCS** (*longest common subsequence*) between **two** sequences chooses a subsequence having the **same values in the same order** in both inputs. The two problems have different DP formulations. One can reduce certain cases of LIS to LCS with a suitably sorted and deduplicated sequence, but that should not be treated as the default method or lead to confusing the definitions when duplicate elements exist.
 
-## 12. Tùy chọn mở rộng và lựa chọn thuật toán
+## 12. Extensions and Algorithm Selection
 
-### Khi n nhỏ
+### When n is small
 
-Nếu n chỉ vài trăm đến vài nghìn và thời gian cho phép, DP O(n²) thường dễ trình bày, dễ kiểm chứng, dễ thay đổi điều kiện chuyển. Nó đặc biệt hữu ích khi bài có thêm ràng buộc khiến chiến lược tails tối ưu **không còn áp dụng trực tiếp**.
+If n is only a few hundred to a few thousand and time allows, O(n²) DP is usually easy to explain, verify, and modify in transition conditions. It is especially useful when the problem adds constraints that make the optimal `tails` strategy **no longer directly applicable**.
 
-### Khi n lớn
+### When n is large
 
-Nếu chỉ quan tâm LIS/LNDS thuần túy theo thứ tự giá trị, cách tails + binary search có độ phức tạp O(n log n) và bộ nhớ O(n), phù hợp với n lớn hơn đáng kể. Cần hiểu rõ lower_bound/upper_bound và việc parent lưu **chỉ số của phần tử trong dữ liệu gốc**.
+If you only care about pure LIS/LNDS by value order, `tails` + binary search has O(n log n) time complexity and O(n) memory, suited for significantly larger n. Make sure you understand `lower_bound`/`upper_bound` and that `parent` stores **element indices in the original input**.
 
-### Khi cần đếm số dãy con tối ưu
+### When counting optimal subsequences
 
-Số lượng LIS là một bài toán khác: có thể dùng DP lưu **cặp (độ dài tốt nhất, số cách)** theo từng vị trí, cộng số cách của các tiền nhiệm dẫn tới cùng độ dài tốt nhất. Cần quy ước đếm theo **chuỗi chỉ số** hay theo **chuỗi giá trị phân biệt**: nếu giá trị lặp, hai định nghĩa cho kết quả khác nhau.
+Counting the number of LISs is a different problem: you can use DP storing a **pair (best length, number of ways)** at each position, summing the counts of predecessors that lead to the same best length. You must specify whether to count by **index tuples** or by **distinct value sequences**: if values repeat, the two definitions yield different results.
 
-Một số bài đếm LIS có thể tăng tốc với **nén tọa độ + Fenwick tree / segment tree**, lưu cặp (bestLength, count) cho các giá trị nhỏ hơn x. Trong trường hợp strict phải truy vấn các giá trị **nhỏ hơn x**, trong LNDS truy vấn **không lớn hơn x**; cần cẩn thận cách cập nhật khi có nhiều giá trị bằng nhau. Không được kết luận công thức đếm số cách chỉ từ kích thước `tails`.
+Some LIS-counting problems can be accelerated with **coordinate compression + Fenwick tree / segment tree**, storing `(bestLength, count)` pairs for values smaller than x. In the strict case, query values **strictly less than x**, while in LNDS query **at most x**; be careful how updates are ordered when equal values occur. Do not deduce a counting formula merely from the size of `tails`.
 
-### Khi tìm dãy con giảm hoặc không tăng
+### When finding a decreasing or non-increasing subsequence
 
-Có thể đổi hướng so sánh:
+You can reverse the comparison direction:
 
-- **LDS (giảm nghiêm ngặt):** phần tử sau phải < phần tử trước.
-- **LNIS (không tăng):** phần tử sau phải <= phần tử trước.
+- **LDS (strictly decreasing):** the next element must be `<` the previous element.
+- **LNIS (non-increasing):** the next element must be `<=` the previous element.
 
-Một cách quy đổi trên số nguyên là đổi phép so sánh thay vì **lấy số đối `-x`**, bởi `-Integer.MIN_VALUE` bị tràn kiểu int và không tạo giá trị đối hợp lệ. Nếu chọn quy đổi bằng biến đổi khóa, phải xử lý miền giá trị cẩn thận.
+One way to adapt on integers is to flip the comparison operator rather than **negating `-x`**, because `-Integer.MIN_VALUE` overflows `int` and does not produce a valid negated value. If you choose to convert by transforming keys, handle the value range carefully.
 
-### Mục tiêu có ràng buộc phụ
+### Objectives with additional constraints
 
-Nếu đề thêm điều kiện giới hạn tổng chi phí, khoảng cách chỉ số, số phần tử được chọn, hoặc yêu cầu tối đa tổng thay vì độ dài, trạng thái DP có thể cần thay đổi. Kỹ thuật tails phát huy khi tính chất “đuôi nhỏ hơn thì không kém cho mọi tương lai” còn đúng; nếu thêm ràng buộc làm tính chất này sai, không thể bê nguyên thuật toán O(n log n) vào bài mới.
+If the problem adds limits on total cost, index distance, number of selected elements, or asks to maximize sum instead of length, the DP state may need to change. The `tails` technique works when the property "a smaller tail is never worse for any future" holds; if added constraints break that property, you cannot carry the O(n log n) algorithm over verbatim into the new problem.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-1. **Dùng đoạn con liên tiếp thay vì dãy con.** LIS được phép bỏ qua vị trí, nhưng không được đảo thứ tự chỉ số.
-2. **Nhầm `<` và `<=` trong DP.** LIS nghiêm ngặt loại hai giá trị bằng nhau; LNDS cho phép.
-3. **Dùng lower_bound cho cả LNDS.** Khi có phần tử bằng nhau, điều này không tăng độ dài và vô tình tính LIS.
-4. **Dùng upper_bound cho LIS.** Điều này cho phép các giá trị bằng nhau nối tiếp và có thể tăng độ dài sai.
-5. **Coi tails là dãy con cần trả.** Tails lưu đuôi tốt nhất của **các dãy khác nhau**, không nhất thiết tương ứng một dãy con thật.
-6. **Không lưu parent và tailsIndex khi đề yêu cầu xuất dãy.** Chỉ lưu giá trị tails thường không đủ để truy vết chính xác chỉ số gốc.
-7. **Lưu parent[i] bằng giá trị thay vì chỉ số.** Khi giá trị trùng, không thể phân biệt vị trí; nên lưu chỉ số.
-8. **Không xử lý n=0.** Dùng `tailsIndex[length−1]` với length=0 dẫn tới truy cập chỉ số âm.
-9. **Chỉ lấy dp[n−1] làm đáp án.** Dãy con tối ưu có thể kết thúc trước vị trí cuối; phải lấy max mọi dp[i].
-10. **Cập nhật dp[i] khi chưa có j hợp lệ.** dp[i] khởi tạo 1 cho dãy chỉ gồm a[i], không được bằng 0.
-11. **Coi mọi subsequence cùng độ dài có thể đổi chỗ tùy ý.** Tính đúng phụ thuộc thứ tự chỉ số gốc, không được sort đầu vào trước khi chọn.
-12. **Đếm số cách bằng length của tails.** length chỉ là độ dài tối đa, không cho biết số dãy con tối ưu.
-13. **Quên phân biệt chỉ số và giá trị ở kết quả.** Khi nhiều giá trị bằng nhau, đầu ra theo chỉ số có thể khác nhau dù dãy giá trị giống nhau.
-14. **Tự cho rằng mã tìm dãy nhỏ nhất theo thứ tự từ điển.** Thuật toán cơ bản trả một dãy tối ưu, không cam kết tiêu chí phụ nếu chưa thiết kế tie-break.
-15. **So sánh bằng hiệu hai int.** `a[i]-a[j]` có thể tràn; dùng dấu so sánh trực tiếp.
-16. **Dùng thư viện binarySearch không hiểu quy tắc bản sao.** Một hàm tìm phần tử bằng có thể trả vị trí bất kỳ giữa các bản sao; LIS/LNDS cần biên đầu tiên >= hoặc > chính xác.
-17. **Gán parent từ một đuôi không tồn tại.** Chỉ gán `parent[i]=tailsIndex[pos−1]` khi pos>0.
-18. **Ghi đè phần tử đầu vào khi cập nhật tails.** Cập nhật bảng chỉ số đuôi hoặc bảng values, không thay đổi `a`.
-19. **Không thử dãy toàn giá trị bằng nhau.** Đây là ca dễ phát hiện việc lẫn LIS và LNDS.
-20. **Không chứng minh chiến lược chọn đuôi nhỏ nhất.** Việc giữ đuôi nhỏ hơn an toàn vì nó không làm mất khả năng nối phần tử mới phù hợp, nhưng lập luận này không tự đúng cho mọi bài có ràng buộc.
-21. **Nhầm chi phí DP O(n²) với tails O(n log n).** Hai cách có cùng mục tiêu nhưng độ phức tạp khác nhau.
-22. **Bỏ qua việc truy vết cũng cần bộ nhớ.** Nếu trả chỉ số gốc, cần parent hoặc một cách tái dựng khác; chỉ cần length thì đơn giản hơn.
-23. **Gọi dãy không giảm là tăng nghiêm ngặt.** Tên/định nghĩa trong đề phải quyết định dấu, không đoán từ tên hàm.
-24. **Chọn một kết quả tối ưu rồi khẳng định nó là duy nhất.** Có thể tồn tại nhiều dãy con có cùng độ dài tối đa.
+1. **Using a contiguous subarray instead of a subsequence.** LIS may skip positions, but may not reverse index order.
+2. **Confusing `<` and `<=` in DP.** Strict LIS excludes equal values; LNDS allows them.
+3. **Using `lower_bound` for LNDS as well.** When equal elements exist, this fails to increase length and accidentally computes LIS.
+4. **Using `upper_bound` for LIS.** This allows equal values to chain and can inflate the length wrongly.
+5. **Treating `tails` as the subsequence to return.** `tails` stores the best tails of **different subsequences**, not necessarily corresponding to an actual subsequence.
+6. **Omitting `parent` and `tailsIndex` when the problem asks to output the sequence.** Storing only `tails` values is generally insufficient to reconstruct exact original indices.
+7. **Storing values instead of indices in `parent[i]`.** When values duplicate, positions cannot be distinguished; store indices.
+8. **Not handling n=0.** Using `tailsIndex[length−1]` when `length=0` leads to a negative index access.
+9. **Taking only `dp[n−1]` as the answer.** An optimal subsequence can end before the last position; take the max over all `dp[i]`.
+10. **Updating `dp[i]` when no valid j exists.** `dp[i]` is initialized to 1 for the singleton `[a[i]]`, not 0.
+11. **Assuming subsequences of the same length can be reordered arbitrarily.** Correctness depends on original index order; do not sort the input before selecting.
+12. **Counting ways using `length` of `tails`.** `length` is only the maximum length, not the number of optimal subsequences.
+13. **Forgetting to distinguish indices and values in the output.** With equal values, index outputs can differ even for identical value sequences.
+14. **Assuming the code finds the lexicographically smallest sequence.** The basic algorithm returns one optimal subsequence and promises no secondary criterion without explicit tie-breaking.
+15. **Comparing by subtracting two ints.** `a[i]-a[j]` can overflow; use comparison operators directly.
+16. **Using library `binarySearch` without understanding duplicate rules.** An equality-finding function can return any position among duplicates; LIS/LNDS require exact first `>=` or `>` boundaries.
+17. **Assigning `parent` from a non-existent tail.** Only assign `parent[i]=tailsIndex[pos−1]` when `pos>0`.
+18. **Overwriting input elements when updating `tails`.** Update the tail index table or values table; do not mutate `a`.
+19. **Failing to test an all-equal sequence.** This is the easiest case to catch mixing up LIS and LNDS.
+20. **Not proving the smallest-tail strategy.** Keeping smaller tails is safe because it does not lose the ability to append valid future elements, yet this argument does not hold automatically for every constrained variant.
+21. **Confusing O(n²) DP cost with O(n log n) `tails`.** Both share the same goal but have different complexities.
+22. **Forgetting that reconstruction also requires memory.** Returning original indices needs `parent` or another reconstruction method; length-only is simpler.
+23. **Calling a non-decreasing sequence strictly increasing.** The problem's wording/definition dictates the operator; do not guess from a function name.
+24. **Picking one optimal result and claiming it is unique.** Multiple subsequences can share the same maximum length.
 
-## 14. Bài tập và đáp án
+## 14. Exercises and Solutions
 
-**Bài 1.** Với `a=[3,1,2,2,4,3,5]`, LIS và LNDS dài bao nhiêu? Hãy nêu một dãy con cho mỗi loại.
+**Exercise 1.** For `a=[3,1,2,2,4,3,5]`, how long are the LIS and LNDS? Give one subsequence of each type.
 
-**Đáp án:** LIS=4, ví dụ `[1,2,3,5]`. LNDS=5, ví dụ `[1,2,2,3,5]`. Hai số 2 bằng nhau chỉ được cùng xuất hiện trong LNDS.
+**Answer:** LIS=4, e.g. `[1,2,3,5]`. LNDS=5, e.g. `[1,2,2,3,5]`. Both equal 2s can only appear together in LNDS.
 
-**Bài 2.** `a=[2,2,2,2]`. Vì sao LIS=1 nhưng LNDS=4?
+**Exercise 2.** `a=[2,2,2,2]`. Why is LIS=1 while LNDS=4?
 
-**Đáp án:** Mọi cặp giá trị liên tiếp đều bằng nhau. Quan hệ `x<y` không cho ghép hai giá trị bằng, còn `x<=y` cho phép. LNDS lấy toàn bộ bốn phần tử.
+**Answer:** Every pair of consecutive values is equal. The relation `x<y` cannot chain equal values, whereas `x<=y` allows it. LNDS takes all four elements.
 
-**Bài 3.** Viết công thức dp[i] cho LIS.
+**Exercise 3.** Write the `dp[i]` recurrence for LIS.
 
-**Đáp án:** `dp[i]=1+max(dp[j])` trên mọi j<i có a[j]<a[i], hoặc 1 nếu không có j phù hợp. Kết quả là max dp[i], với mảng rỗng là 0.
+**Answer:** `dp[i]=1+max(dp[j])` over all `j<i` with `a[j]<a[i]`, or 1 if no suitable j exists. The result is `max dp[i]`, or 0 for an empty array.
 
-**Bài 4.** Trong giải pháp tails, khi xử lý x có giá trị bằng phần tử cuối của tails, điều gì xảy ra?
+**Exercise 4.** In the `tails` solution, when processing an x equal to the last element of `tails`, what happens?
 
-**Đáp án:** Với LIS, lower_bound trả vị trí của phần tử **>=x**, nên thay ở vị trí ấy, **không kéo dài chỉ vì bằng nhau**. Với LNDS, upper_bound tìm phần tử đầu tiên **>x**; nếu x bằng tail cuối, nó được thêm sau và length có thể tăng.
+**Answer:** For LIS, `lower_bound` returns the index of the element **`>=x`**, so it replaces at that index, **not extending merely on equality**. For LNDS, `upper_bound` finds the first element **`>x`**; if x equals the last tail, it is appended after it and `length` can increase.
 
-**Bài 5.** Dữ liệu `[1,6,2,3,4,0]` có tails cuối [0,2,3,4] (strict). Có được in tails như một LIS không?
+**Exercise 5.** Input `[1,6,2,3,4,0]` yields final `tails` `[0,2,3,4]` (strict). Can we print `tails` as an LIS?
 
-**Đáp án:** Không. Số 0 xuất hiện sau các số 2,3,4 nên [0,2,3,4] không phải dãy con theo thứ tự gốc. Dãy [1,2,3,4] mới là một LIS thật; cần parent để truy vết.
+**Answer:** No. The 0 appears after 2, 3, 4 so `[0,2,3,4]` is not a subsequence in original order. `[1,2,3,4]` is a true LIS; `parent` is needed to reconstruct it.
 
-**Bài 6.** Với n=100.000, DP hai vòng lặp cần cỡ bao nhiêu lượt kiểm tra cặp trước khi tính điều kiện tăng?
+**Exercise 6.** For n=100,000, roughly how many pair checks does the two-loop DP perform before checking the increasing condition?
 
-**Đáp án:** Khoảng n(n−1)/2 ≈ **4.999.950.000** cặp, rất lớn. Tails + binary search O(n log n) phù hợp hơn nếu bài là LIS/LNDS cơ bản.
+**Answer:** Roughly `n(n−1)/2 ≈ 4,999,950,000` pairs, which is huge. `tails` + O(n log n) binary search is much more suitable for basic LIS/LNDS.
 
-**Bài 7.** Tại sao kỹ thuật tails lưu đuôi nhỏ nhất của mỗi độ dài mà không lưu đuôi lớn nhất?
+**Exercise 7.** Why does the `tails` technique store the smallest tail for each length instead of the largest tail?
 
-**Đáp án:** Với hai dãy cùng độ dài, dãy có đuôi nhỏ hơn có thể nối được với **ít nhất** những giá trị tương lai mà dãy có đuôi lớn hơn nối được. Do đó giữ đuôi nhỏ hơn không mất cơ hội tìm độ dài tối đa.
+**Answer:** Between two sequences of the same length, the one with the smaller tail can be followed by **at least** all future values that the larger-tail one can follow. Keeping the smaller tail therefore loses no opportunity to reach maximum length.
 
-**Bài 8.** Với `a=[9,7,5,3]`, LIS/LNDS đều bằng mấy? Trong code fast, giá trị nào có thể được dùng làm dãy con độ dài 1 cuối cùng?
+**Exercise 8.** For `a=[9,7,5,3]`, what are LIS/LNDS both equal to? In the `fast` code, what value can end up used as the final length-1 subsequence?
 
-**Đáp án:** Đều bằng 1. Mã luôn thay đuôi độ dài 1 bằng giá trị nhỏ hơn, nên sau khi duyệt xong, dãy con trả có thể là [3] tại chỉ số 3, vẫn tối ưu.
+**Answer:** Both equal 1. The code always replaces the length-1 tail with a smaller value, so after finishing the scan, the returned subsequence can be `[3]` at index 3, which is still optimal.
 
-**Bài 9.** Vì sao hai hàm O(n²) và O(n log n) không nhất thiết trả đúng cùng bộ chỉ số?
+**Exercise 9.** Why do the O(n²) and O(n log n) functions not necessarily return the exact same index set?
 
-**Đáp án:** Bài toán có thể có nhiều lời giải tối ưu; chính sách chọn predecessor và thay đuôi khác nhau tạo dãy con khác nhau, miễn là độ dài và điều kiện giá trị/chỉ số đều đúng.
+**Answer:** The problem can have multiple optimal solutions; different predecessor-selection and tail-replacement policies produce different subsequences, as long as the length and value/index conditions are valid.
 
-**Bài 10.** Cho `a=[0,0,1,0,1]`. Độ dài LIS và LNDS là bao nhiêu?
+**Exercise 10.** Given `a=[0,0,1,0,1]`. What are the lengths of LIS and LNDS?
 
-**Đáp án:** LIS=2, ví dụ [0,1]. LNDS=4, ví dụ [0,0,0,1] với chỉ số [0,1,3,4]. Các giá trị 0 bằng nhau được nối trong LNDS.
+**Answer:** LIS=2, e.g. `[0,1]`. LNDS=4, e.g. `[0,0,0,1]` with indices `[0,1,3,4]`. Equal 0 values are chained in LNDS.
 
-**Bài 11.** Với hai đầu vào có cùng tập giá trị nhưng thứ tự khác, LIS có thể khác nhau không?
+**Exercise 11.** Can two inputs with the same multiset of values but different orders have different LIS lengths?
 
-**Đáp án:** Có. `[1,2,3]` có LIS=3, còn `[3,2,1]` có LIS=1; LIS phụ thuộc **thứ tự xuất hiện**, không chỉ vào đa tập giá trị.
+**Answer:** Yes. `[1,2,3]` has LIS=3, while `[3,2,1]` has LIS=1; LIS depends on **order of appearance**, not only on the multiset of values.
 
-**Bài 12.** Bài toán đòi “dãy con tăng có **tổng** lớn nhất” thay vì “nhiều phần tử nhất”; có thể dùng nguyên công thức dp[i] đếm độ dài không?
+**Exercise 12.** A problem asks for "an increasing subsequence with the maximum **sum**" rather than "the most elements"; can you reuse the exact `dp[i]` length formula?
 
-**Đáp án:** Không. Mục tiêu đã đổi, nên phải thiết kế giá trị DP khác: ví dụ tổng tối đa kết thúc tại i và chuyển qua tiền nhiệm hợp lệ, xử lý riêng trường hợp tổng âm và yêu cầu dãy có ít nhất một phần tử. Độ dài lớn nhất không đồng nghĩa tổng lớn nhất.
+**Answer:** No. The objective has changed, so you must design a different DP value: e.g., maximum sum ending at i transitioning from valid predecessors, handling negative sums and the requirement of at least one element separately. Maximum length does not mean maximum sum.
 
-## Ghi nhớ
+## Key Takeaways
 
-**LIS** yêu cầu dấu tăng **<**, **LNDS** cho phép **<=**; cả hai là **dãy con**, không phải đoạn con liên tiếp. DP O(n²) dùng `dp[i]` = độ dài tốt nhất kết thúc tại i, xét mọi j<i rồi truy vết `parent`. Cách nhanh O(n log n) giữ **đuôi kết thúc nhỏ nhất cho mỗi độ dài** và dùng binary search: LIS tìm **vị trí đầu tiên có đuôi ≥ x** (*lower bound*), LNDS tìm **đầu tiên có đuôi > x** (*upper bound*). **Đừng in mảng tails như một dãy con**; muốn khôi phục chỉ số/giá trị thật phải giữ `tailsIndex` và `parent`. Nhiều phần tử trùng là bộ kiểm tra quan trọng nhất để phân biệt đúng hai phiên bản.
+**LIS** requires **`<`** increasing, **LNDS** allows **`<=`**; both are **subsequences**, not contiguous subarrays. O(n²) DP uses `dp[i]` = best length ending at i, checks all `j<i`, and reconstructs via `parent`. The fast O(n log n) method maintains the **smallest ending tail for each length** and uses binary search: LIS finds the **first position with tail ≥ x** (*lower bound*), while LNDS finds the **first with tail > x** (*upper bound*). **Do not print `tails` as a subsequence**; recovering real indices/values requires storing `tailsIndex` and `parent`. Repeated equal elements form the most important test suite to distinguish the two variants properly.

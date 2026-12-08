@@ -1,89 +1,89 @@
-# Reactive Streams khác sự kiện I/O và writability của Channel
+# How Reactive Streams Differ from I/O Events and Channel Writability
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, ta xây dựng client/server mạng bất đồng bộ bằng Netty, làm việc với EventLoop, Channel, pipeline, codec và các transport TCP/UDP. Khi đưa một luồng dữ liệu reactive vào Channel, ba khái niệm rất dễ bị nhập làm một: **sự kiện I/O**, **trạng thái writable của Channel** và **nhu cầu dữ liệu của Reactive Streams**.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, we build asynchronous network clients and servers with Netty, working with EventLoops, Channels, pipelines, codecs, and TCP/UDP transports. When bringing a reactive data stream into a Channel, three concepts are very easy to conflate: **I/O events**, **Channel writability state**, and **Reactive Streams demand**.
 
-Chúng liên quan với nhau nhưng trả lời ba câu hỏi khác nhau:
+They are related, but they answer three different questions:
 
-- Sự kiện I/O cho biết điều gì vừa xảy ra trong vòng đời hoặc quá trình đọc/ghi của Channel.
-- Writability cho biết bộ đệm outbound cục bộ của Channel còn đủ khả năng nhận thêm dữ liệu hay đang chịu áp lực.
-- Reactive Streams demand cho biết Subscriber đã yêu cầu Publisher phát ra bao nhiêu phần tử.
+- I/O events tell you what just happened in the Channel's lifecycle or read/write operations.
+- Writability tells you whether the Channel's local outbound buffer still has capacity to accept more data or is under pressure.
+- Reactive Streams demand tells you how many elements the Subscriber has requested the Publisher to emit.
 
-Muốn hệ thống không tích lũy hàng đợi vô hạn, ứng dụng phải nối các tín hiệu này thành một cơ chế backpressure có giới hạn. Netty không tự biến một sự kiện I/O thành Reactive Streams demand; một adapter phải chủ động dịch giữa hai mô hình.
+To prevent the system from accumulating unbounded queues, the application must connect these signals into a bounded backpressure mechanism. Netty does not automatically turn an I/O event into Reactive Streams demand; an adapter must actively translate between the two models.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt event do Netty phát ra, trạng thái writable của Channel và demand trong Reactive Streams.
-2. Giải thích vì sao channelRead, channelReadComplete và channelWritabilityChanged không tương đương với onNext, onComplete hoặc request(n).
-3. Thiết kế vòng điều khiển outbound để chỉ yêu cầu thêm dữ liệu khi Channel có thể nhận và lần ghi trước đã hoàn tất.
-4. Thiết kế inbound adapter có giới hạn, hiểu đúng vai trò của AUTO_READ và Channel.read().
-5. Giữ đúng thread của EventLoop, quản lý ByteBuf và xử lý lỗi, hủy subscription, đóng Channel.
-6. Chọn giữa pipeline Netty thuần, adapter Reactive Streams và framework reactive xây trên Netty.
+1. Distinguish events emitted by Netty, Channel writability state, and demand in Reactive Streams.
+2. Explain why `channelRead`, `channelReadComplete`, and `channelWritabilityChanged` are not equivalent to `onNext`, `onComplete`, or `request(n)`.
+3. Design an outbound control loop that only requests more data when the Channel can accept it and the previous write has completed.
+4. Design a bounded inbound adapter and properly understand the role of `AUTO_READ` and `Channel.read()`.
+5. Stay on the EventLoop thread, manage `ByteBuf`, and handle errors, subscription cancellation, and Channel closing.
+6. Choose among a raw Netty pipeline, a Reactive Streams adapter, and a reactive framework built on Netty.
 
-## 2. Ba cơ chế ở ba tầng khác nhau
+## 2. Three Mechanisms at Three Different Layers
 
-| Cơ chế | Ai phát tín hiệu? | Tín hiệu nói điều gì? | Đơn vị chính | Không đảm bảo điều gì? |
+| Mechanism | Who Emits the Signal? | What Does the Signal Say? | Primary Unit | What Does It Not Guarantee? |
 |---|---|---|---|---|
-| Sự kiện I/O của Netty | Transport, Channel và pipeline | Một lần đọc, một message đến, Channel active/inactive, lỗi hoặc trạng thái thay đổi | Sự kiện, message hoặc chu kỳ đọc | Không biểu thị Subscriber còn bao nhiêu demand |
-| Channel writability | Channel outbound buffer | Channel có thể tiếp nhận thêm dữ liệu outbound mà chưa vượt ngưỡng áp lực hay không | Trạng thái writable; áp lực thường được đo bằng byte đang chờ | Không xác nhận peer đã đọc hoặc xử lý dữ liệu |
-| Reactive Streams demand | Subscriber thông qua Subscription | Subscriber cho phép Publisher phát thêm tối đa bao nhiêu phần tử | Số phần tử | Không tự biết outbound buffer của Netty đang đầy hay rỗng |
+| Netty I/O events | Transport, Channel, and pipeline | A read happened, a message arrived, Channel active/inactive, error, or state change | Event, message, or read cycle | Does not indicate how much demand the Subscriber still has |
+| Channel writability | Channel outbound buffer | Whether the Channel can accept more outbound data without exceeding pressure thresholds | Writable state; pressure is usually measured in pending bytes | Does not confirm the peer has read or processed the data |
+| Reactive Streams demand | Subscriber via Subscription | Maximum number of additional elements the Subscriber allows the Publisher to emit | Number of elements | Does not inherently know whether Netty's outbound buffer is full or empty |
 
-Có thể hình dung luồng outbound như sau:
+You can visualize the outbound flow as follows:
 
 ~~~mermaid
 flowchart LR
     P["Publisher"] -->|"request(n) / onNext"| B["Adapter"]
     B -->|"write / flush"| O["Channel outbound buffer"]
-    O --> S["Socket và transport"]
+    O --> S["Socket and transport"]
     O -->|"pending bytes"| W["Channel.isWritable"]
     W -->|"writabilityChanged"| B
     S --> R["Peer"]
 ~~~
 
-Adapter là điểm nối hai mô hình. Khi Channel trở nên không writable, adapter tạm dừng yêu cầu phần tử mới từ Publisher. Khi Channel writable trở lại và lần ghi trước đã được xử lý, adapter tiếp tục yêu cầu dữ liệu.
+The adapter is the bridge between the two models. When the Channel becomes non-writable, the adapter pauses requesting new elements from the Publisher. When the Channel becomes writable again and the previous write has been processed, the adapter resumes requesting data.
 
-Ở chiều inbound, hướng dữ liệu đảo ngược: Netty nhận dữ liệu và phát sự kiện qua pipeline; adapter chuyển dữ liệu thành phần tử cho Subscriber. Nếu Subscriber chưa có demand, adapter cần dừng đọc hoặc giữ dữ liệu trong một hàng đợi có giới hạn.
+On the inbound side, the data direction is reversed: Netty receives data and emits events through the pipeline; the adapter turns that data into elements for the Subscriber. If the Subscriber has no demand yet, the adapter must stop reading or hold data in a bounded queue.
 
-## 3. Sự kiện I/O trong Netty
+## 3. I/O Events in Netty
 
-Netty dùng EventLoop để xử lý I/O và các callback liên quan đến Channel. Một EventLoop thường phục vụ nhiều Channel. Với transport dựa trên selector, EventLoop theo dõi các sự kiện sẵn sàng của socket rồi điều phối chúng qua ChannelPipeline.
+Netty uses an EventLoop to process I/O and Channel-related callbacks. A single EventLoop typically serves multiple Channels. With selector-based transports, the EventLoop monitors socket readiness events and dispatches them through the `ChannelPipeline`.
 
-Các callback inbound thường gặp:
+Common inbound callbacks:
 
-| Callback | Ý nghĩa |
+| Callback | Meaning |
 |---|---|
-| channelRegistered / channelUnregistered | Channel được đăng ký hoặc hủy đăng ký với EventLoop |
-| channelActive / channelInactive | Kết nối hoặc Channel đi vào/trở khỏi trạng thái active |
-| channelRead | Pipeline nhận được một message inbound |
-| channelReadComplete | Một chu kỳ đọc hiện tại đã hoàn tất |
-| userEventTriggered | Pipeline nhận một user event, chẳng hạn sự kiện idle |
-| exceptionCaught | Pipeline nhận lỗi |
-| channelWritabilityChanged | Trạng thái writable của Channel thay đổi |
+| `channelRegistered` / `channelUnregistered` | Channel is registered with or unregistered from an EventLoop |
+| `channelActive` / `channelInactive` | Connection or Channel enters or leaves the active state |
+| `channelRead` | Pipeline receives an inbound message |
+| `channelReadComplete` | A current read cycle has finished |
+| `userEventTriggered` | Pipeline receives a user event, such as an idle event |
+| `exceptionCaught` | Pipeline receives an error |
+| `channelWritabilityChanged` | The Channel's writable state changed |
 
-Các callback này mô tả hoạt động của Channel. Chúng không phải giao thức demand của ứng dụng.
+These callbacks describe Channel activity. They are not the application's demand protocol.
 
-Ví dụ, một lần đọc socket có thể tạo ra nhiều lần channelRead. Một lần channelRead có thể mang một ByteBuf chứa nhiều frame, một phần frame hoặc dữ liệu chưa đủ để giải mã thành message. Decoder có thể giữ phần dữ liệu chưa hoàn chỉnh và tiếp tục khi có byte mới. Vì vậy:
+For example, a single socket read may trigger multiple `channelRead` calls. A single `channelRead` may carry a `ByteBuf` containing multiple frames, a partial frame, or insufficient data to decode a message. A decoder may retain incomplete data and continue when new bytes arrive. Therefore:
 
-- channelRead không có nghĩa là Publisher đã phát đúng một phần tử.
-- channelReadComplete không có nghĩa là luồng dữ liệu của ứng dụng đã hoàn tất.
-- channelInactive không tương đương với onComplete; kết nối có thể bị đóng do lỗi hoặc bị hủy.
-- channelWritabilityChanged là thông báo trạng thái Channel, không phải tín hiệu xác nhận nghiệp vụ.
+- `channelRead` does not mean the Publisher emitted exactly one element.
+- `channelReadComplete` does not mean the application's data stream has finished.
+- `channelInactive` is not equivalent to `onComplete`; the connection may have been closed due to an error or cancellation.
+- `channelWritabilityChanged` is a Channel state notification, not a business acknowledgement signal.
 
-Đối với TCP, socket cung cấp một luồng byte. Ranh giới message phải do giao thức ứng dụng xác định, thường bằng length field, delimiter hoặc codec riêng. Không được suy ra ranh giới message từ ranh giới một lần đọc.
+For TCP, a socket provides a byte stream. Message boundaries must be defined by the application protocol, usually via a length field, delimiter, or custom codec. Do not infer message boundaries from single-read boundaries.
 
-## 4. Channel writability và outbound buffer
+## 4. Channel Writability and the Outbound Buffer
 
-Khi ứng dụng gọi write hoặc writeAndFlush, message đi qua các outbound handler rồi được đưa vào cơ chế ghi của transport. Nếu tốc độ ứng dụng tạo dữ liệu lớn hơn tốc độ transport có thể gửi, các message chưa ghi xong sẽ tích lũy trong outbound buffer.
+When an application calls `write` or `writeAndFlush`, messages pass through outbound handlers and enter the transport's write mechanism. If the rate at which the application produces data exceeds the rate at which the transport can send it, unwritten messages accumulate in the outbound buffer.
 
-Netty cung cấp hai API thường dùng:
+Netty provides two commonly used APIs:
 
-- Channel.isWritable(): cho biết Channel hiện có writable hay không.
-- channelWritabilityChanged(...): callback được gọi khi trạng thái writable thay đổi.
+- `Channel.isWritable()`: indicates whether the Channel is currently writable.
+- `channelWritabilityChanged(...)`: callback invoked when the writable state changes.
 
-Trạng thái này thường được điều khiển bằng WriteBufferWaterMark, gồm ngưỡng thấp và ngưỡng cao. Khi số byte outbound đang chờ vượt ngưỡng cao, Channel chuyển sang không writable. Khi số byte chờ giảm xuống dưới ngưỡng thấp, Channel có thể trở lại writable. Hai ngưỡng tạo ra hysteresis, tránh trạng thái liên tục bật/tắt quanh một ngưỡng duy nhất.
+This state is typically controlled by `WriteBufferWaterMark`, consisting of a low watermark and a high watermark. When pending outbound bytes exceed the high watermark, the Channel transitions to non-writable. When pending bytes drop below the low watermark, the Channel can return to writable. Two thresholds provide hysteresis, preventing continuous toggling around a single threshold.
 
-Ví dụ cấu hình cho các Channel con của ServerBootstrap:
+Example configuration for child Channels of a `ServerBootstrap`:
 
 ~~~java
 ServerBootstrap server = new ServerBootstrap()
@@ -93,83 +93,83 @@ ServerBootstrap server = new ServerBootstrap()
     );
 ~~~
 
-Giá trị trên chỉ là ví dụ. Hãy chọn ngưỡng theo kích thước message, số kết nối đồng thời, ngân sách bộ nhớ và tốc độ xử lý thực tế. Client Bootstrap có thể cấu hình option tương ứng trên Channel client.
+The values above are illustrative only. Choose thresholds based on message sizes, concurrent connection count, memory budget, and actual processing speed. A client `Bootstrap` can configure the corresponding option on the client Channel.
 
-Một số điểm quan trọng:
+Important points:
 
-1. isWritable() là tín hiệu áp lực cục bộ. Nó không phải lệnh cấm ghi. Ứng dụng vẫn có thể gọi write khi Channel không writable; việc đó có thể làm hàng đợi tiếp tục tăng.
-2. channelWritabilityChanged chỉ báo khi trạng thái chuyển đổi. Nó không được gọi cho từng byte hoặc từng message.
-3. Channel writable không có nghĩa peer đang sẵn sàng xử lý nghiệp vụ. Nó chỉ cho biết trạng thái buffer outbound cục bộ theo chính sách writability của Channel.
-4. Channel không writable không có nghĩa kết nối đã hỏng. Đây thường là tình trạng tạm thời khi đầu nhận hoặc đường truyền chậm.
-5. WriteBufferWaterMark là ngưỡng điều tiết, không phải giới hạn cứng tuyệt đối cho toàn bộ bộ nhớ ứng dụng. Một message lớn đang được ghi vẫn có thể làm lượng byte chờ vượt ngưỡng.
+1. `isWritable()` is a local pressure signal. It is not a prohibition against writing. An application can still call `write` when a Channel is non-writable; doing so may cause the queue to keep growing.
+2. `channelWritabilityChanged` only fires on state transitions. It is not called for every byte or every message.
+3. A writable Channel does not mean the peer is ready for business processing. It only reflects the state of the local outbound buffer according to the Channel's writability policy.
+4. A non-writable Channel does not mean the connection is broken. It is usually a temporary situation when the receiver or network path is slow.
+5. `WriteBufferWaterMark` is a throttling threshold, not an absolute hard cap on total application memory. A large message being written can still push pending bytes above the threshold.
 
-Có thể kiểm tra trạng thái hiện tại trước khi yêu cầu thêm dữ liệu, nhưng chỉ kiểm tra một lần lúc bắt đầu là chưa đủ. Ứng dụng phải phản ứng với cả sự kiện Channel trở lại writable.
+Checking the current state before requesting more data helps, but checking only once at the start is not enough. The application must also react when the Channel becomes writable again.
 
-## 5. Reactive Streams demand
+## 5. Reactive Streams Demand
 
-Reactive Streams là một giao thức điều phối luồng bất đồng bộ giữa Publisher và Subscriber. Các interface cốt lõi gồm:
+Reactive Streams is an asynchronous stream coordination protocol between a Publisher and a Subscriber. The core interfaces are:
 
-- Publisher phát dữ liệu cho Subscriber.
-- Subscriber nhận onSubscribe, onNext, onError và onComplete.
-- Subscription cho phép Subscriber gọi request(n) để yêu cầu thêm phần tử hoặc cancel() để hủy.
-- Processor vừa là Subscriber vừa là Publisher.
+- `Publisher` emits data to a `Subscriber`.
+- `Subscriber` receives `onSubscribe`, `onNext`, `onError`, and `onComplete`.
+- `Subscription` lets the `Subscriber` call `request(n)` to request more elements or `cancel()` to cancel.
+- `Processor` is both a `Subscriber` and a `Publisher`.
 
-Khi Subscriber gọi request(n), nó cấp thêm demand cho Publisher. Publisher không được phát nhiều onNext hơn tổng demand còn lại. Nhiều lần request có thể cộng dồn. request(n) yêu cầu tối đa n phần tử; nó không bắt buộc Publisher phải phát ngay lập tức.
+When a Subscriber calls `request(n)`, it grants additional demand to the Publisher. The Publisher must not emit more `onNext` signals than the remaining total demand. Multiple `request` calls accumulate. `request(n)` requests at most `n` elements; it does not require the Publisher to emit immediately.
 
-Các tín hiệu kết thúc có ý nghĩa riêng:
+Terminal signals have distinct meanings:
 
-- onComplete báo Publisher đã kết thúc bình thường.
-- onError báo luồng kết thúc do lỗi.
-- cancel yêu cầu Publisher ngừng phát thêm dữ liệu; việc ngừng có thể cần thời gian để lan truyền qua các tầng adapter.
+- `onComplete` signals that the Publisher finished normally.
+- `onError` signals that the stream terminated with an error.
+- `cancel` asks the Publisher to stop emitting more data; stopping may take time to propagate through adapter layers.
 
-Demand của Reactive Streams thường được đếm bằng **số phần tử**. Channel writability lại chịu ảnh hưởng bởi **số byte** đang chờ. Nếu một phần tử có thể lớn từ vài byte đến hàng chục megabyte, request(1) chỉ giới hạn số phần tử đang chờ; nó chưa đủ để giới hạn bộ nhớ. Adapter cần thêm giới hạn kích thước từng phần tử và ngân sách byte.
+Reactive Streams demand is usually counted in **number of elements**. Channel writability is affected by **pending bytes**. If an element can range from a few bytes to tens of megabytes, `request(1)` only bounds the number of in-flight elements; it is insufficient to bound memory. Adapters need per-element size limits and byte budgets as well.
 
-Các thư viện như Project Reactor và RxJava cung cấp API xây trên Reactive Streams. Khi dùng RxJava, cần chọn kiểu có backpressure như Flowable cho luồng cần demand; Observable không có cùng giao thức backpressure.
+Libraries such as Project Reactor and RxJava provide APIs built on Reactive Streams. When using RxJava, choose a backpressure-aware type such as `Flowable` for streams needing demand; `Observable` does not share the same backpressure protocol.
 
-## 6. Vì sao ba tín hiệu không thể thay thế nhau?
+## 6. Why Cannot the Three Signals Replace Each Other?
 
-Xét một Publisher tạo bản ghi theo thời gian thực và gửi từng bản ghi qua Netty TCP Channel. Peer bắt đầu đọc chậm.
+Consider a Publisher generating records in real time and sending each record over a Netty TCP Channel. The peer starts reading slowly.
 
-1. Publisher tiếp tục phát dữ liệu nếu Subscriber đã yêu cầu quá nhiều phần tử hoặc đã yêu cầu không giới hạn.
-2. Netty nhận các lệnh ghi và đưa dữ liệu vào outbound buffer.
-3. Transport gửi chậm hơn tốc độ ứng dụng tạo dữ liệu, khiến số byte đang chờ tăng.
-4. Khi vượt ngưỡng cao, Channel chuyển sang không writable và phát channelWritabilityChanged.
-5. Nếu adapter không chuyển tín hiệu này thành việc dừng request(n), Publisher vẫn tiếp tục phát.
-6. Các phần tử tiếp tục tích lũy trong adapter hoặc outbound buffer, làm tăng độ trễ và mức dùng bộ nhớ.
+1. The Publisher keeps emitting data if the Subscriber requested too many elements or requested unbounded demand.
+2. Netty accepts the write calls and places data into the outbound buffer.
+3. The transport sends slower than the application produces data, causing pending bytes to climb.
+4. Upon exceeding the high watermark, the Channel turns non-writable and emits `channelWritabilityChanged`.
+5. If the adapter does not translate this signal into stopping `request(n)`, the Publisher keeps emitting.
+6. Elements keep piling up in the adapter or outbound buffer, driving up latency and memory usage.
 
-Ở đây Netty đã thông báo áp lực, nhưng Reactive Streams không tự biết điều đó. Ngược lại, Subscriber có thể có demand bằng 0 trong khi Channel vẫn writable. Hai trạng thái độc lập.
+Here Netty reported pressure, but Reactive Streams does not know about it automatically. Conversely, the Subscriber may have demand equal to 0 while the Channel is still writable. The two states are independent.
 
-Một adapter đúng phải phối hợp cả hai điều kiện: chỉ yêu cầu thêm phần tử khi Subscriber còn cần dữ liệu, Channel đang writable và adapter không có phần tử hoặc lần ghi nào đang chờ vượt quá giới hạn đã chọn.
+A correct adapter must coordinate both conditions: only request additional elements when the Subscriber still needs data, the Channel is writable, and the adapter has no pending elements or writes exceeding the chosen limits.
 
-## 7. Điều tiết outbound: nối demand với writability
+## 7. Outbound Throttling: Connecting Demand to Writability
 
-Một chiến lược dễ kiểm soát là chỉ yêu cầu một phần tử tại một thời điểm:
+A controllable strategy is to request only one element at a time:
 
-1. Đợi Channel active và Publisher gửi onSubscribe.
-2. Nếu Channel writable, chưa có request đang chờ và không có lần ghi nào đang chạy, gọi request(1).
-3. Khi nhận onNext, chuyển callback về EventLoop, mã hóa phần tử và ghi ra Channel.
-4. Khi ChannelFuture của lần ghi thành công, kiểm tra lại writability rồi mới request(1) tiếp.
-5. Nếu Channel trở nên không writable, dừng yêu cầu phần tử mới.
-6. Khi channelWritabilityChanged báo Channel writable trở lại, tiếp tục vòng điều khiển.
-7. Nếu ghi lỗi hoặc Channel đóng, hủy Subscription và giải phóng tài nguyên đang sở hữu.
+1. Wait for the Channel to become active and the Publisher to deliver `onSubscribe`.
+2. If the Channel is writable, no request is outstanding, and no write is in flight, call `request(1)`.
+3. Upon receiving `onNext`, move the callback onto the EventLoop, encode the element, and write to the Channel.
+4. When the write's `ChannelFuture` succeeds, recheck writability before requesting the next `request(1)`.
+5. If the Channel becomes non-writable, stop requesting new elements.
+6. When `channelWritabilityChanged` signals the Channel is writable again, resume the control loop.
+7. On write error or Channel close, cancel the Subscription and release owned resources.
 
-Sơ đồ trạng thái:
+State diagram:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Waiting
-    Waiting --> Requested: writable và request(1)
-    Requested --> Writing: nhận onNext
-    Writing --> Waiting: write thành công, Channel writable
-    Writing --> Paused: write xong, Channel không writable
-    Paused --> Waiting: Channel writable trở lại
-    Requested --> Stopped: lỗi hoặc Channel đóng
-    Writing --> Stopped: write lỗi hoặc Channel đóng
+    Waiting --> Requested: writable and request(1)
+    Requested --> Writing: receive onNext
+    Writing --> Waiting: write succeeded, Channel writable
+    Writing --> Paused: write done, Channel non-writable
+    Paused --> Waiting: Channel writable again
+    Requested --> Stopped: error or Channel closed
+    Writing --> Stopped: write error or Channel closed
     Waiting --> Stopped: onError / onComplete / cancel
     Paused --> Stopped: onError / onComplete / cancel
 ~~~
 
-Ví dụ sau minh họa một writer cho chuỗi String. Mỗi instance được gắn với một Channel riêng. Để giữ trạng thái nhất quán, mọi thay đổi trạng thái của adapter được đưa về EventLoop của Channel.
+The following example demonstrates a writer for `String` items. Each instance is tied to a separate Channel. To keep state consistent, all adapter state mutations are dispatched onto the Channel's EventLoop.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -305,7 +305,7 @@ final class DemandDrivenWriter
 }
 ~~~
 
-Cách sử dụng về mặt thứ tự:
+Ordering of usage:
 
 ~~~java
 DemandDrivenWriter writer = new DemandDrivenWriter();
@@ -316,40 +316,40 @@ channel.eventLoop().execute(() -> {
 });
 ~~~
 
-Đoạn khởi tạo giả định Channel đã được đăng ký với EventLoop. Thực hiện cả hai bước trên EventLoop để handlerAdded thiết lập ChannelHandlerContext trước khi Publisher gọi onSubscribe. Không dùng chung instance có state này cho nhiều Channel.
+The initialization snippet assumes the Channel is already registered with an EventLoop. Execute both steps on the EventLoop so `handlerAdded` sets `ChannelHandlerContext` before the Publisher calls `onSubscribe`. Do not share this stateful instance across multiple Channels.
 
-Ví dụ tập trung vào vòng demand và writability; khi đưa vào sản phẩm, cần bổ sung chính sách thông báo hoàn tất cho tầng gọi, timeout, giới hạn kích thước phần tử, xử lý handler bị gỡ khỏi pipeline và quy tắc đóng Channel của ứng dụng. onComplete trong ví dụ đánh dấu nguồn đã kết thúc, không tự đóng Channel vì Channel có thể còn phục vụ chiều giao tiếp khác.
+The example focuses on the demand and writability loop; in production, you must add caller completion notification policy, timeouts, element size limits, handling handler removal from the pipeline, and the application's Channel closing rules. `onComplete` in the example marks the source as finished and does not automatically close the Channel because the Channel might still serve the other communication direction.
 
-Biến requestOutstanding ngăn adapter phát thêm request khi Publisher chưa trả phần tử đã yêu cầu. Biến writeInFlight giữ tối đa một lần ghi đang chờ. Khi Channel không writable, requestIfReady không yêu cầu thêm phần tử. Một onNext đã được yêu cầu trước thời điểm trạng thái chuyển sang không writable vẫn có thể đến; adapter chỉ nhận tối đa phần tử đó rồi dừng. Vì vậy phải giới hạn cả kích thước một phần tử.
+`requestOutstanding` prevents the adapter from issuing extra requests while the Publisher has not yet returned the requested element. `writeInFlight` keeps at most one write pending. When the Channel is not writable, `requestIfReady` does not request more elements. An `onNext` already requested prior to transitioning to non-writable can still arrive; the adapter receives at most that element and then pauses. That is why single-element size must also be bounded.
 
-ChannelFuture báo kết quả thao tác ghi của Netty ở phía local. Future thành công không chứng minh ứng dụng peer đã đọc, xác thực hoặc commit dữ liệu. Nếu cần xác nhận nghiệp vụ, giao thức ứng dụng phải có response hoặc acknowledgement riêng.
+`ChannelFuture` reports the outcome of Netty's local write operation. A successful future does not prove the peer application read, validated, or committed the data. If business acknowledgement is required, the application protocol must have a separate response or acknowledgement.
 
-## 8. Điều tiết inbound: demand và đọc socket
+## 8. Inbound Throttling: Demand and Socket Reads
 
-Ở chiều inbound, Subscriber có thể chỉ muốn nhận thêm dữ liệu khi đã xử lý xong phần tử trước. Netty mặc định có thể tự đọc theo cấu hình AUTO_READ. Khi cần điều khiển nhịp đọc thủ công, ứng dụng có thể tắt auto-read và gọi read theo demand:
+On the inbound side, the Subscriber may only want to receive more data after finishing processing the previous element. By default, Netty reads automatically per `AUTO_READ`. When manual read pacing is required, the application can disable auto-read and call `read` according to demand:
 
 ~~~java
 channel.config().setAutoRead(false);
 
-// Gọi trên EventLoop khi adapter có nhu cầu đọc thêm.
+// Call on the EventLoop when the adapter has demand to read more.
 ctx.read();
 ~~~
 
-Tuy nhiên, một lần gọi Channel.read() không tương ứng với một phần tử Reactive Streams. Một chu kỳ đọc có thể tạo ra nhiều channelRead; decoder cũng có thể tách một ByteBuf thành nhiều frame. Adapter inbound cần quản lý demand và hàng đợi riêng.
+However, one `Channel.read()` call does not correspond to one Reactive Streams element. A single read cycle can produce multiple `channelRead` calls; a decoder can also split one `ByteBuf` into multiple frames. An inbound adapter must manage demand and its own queue.
 
-Một cách tổ chức thường dùng:
+A common organization:
 
-1. Khi Subscriber gọi request(n), tăng bộ đếm demand theo quy tắc Reactive Streams.
-2. Nếu còn demand và chưa có read operation đang chờ, phát một yêu cầu đọc.
-3. Khi channelRead nhận được message đã giải mã, chỉ phát tối đa số phần tử còn demand.
-4. Nếu một chu kỳ đọc tạo ra nhiều message hơn demand, giữ phần dư trong hàng đợi có giới hạn hoặc thiết kế decoder/adapter để dừng giải mã đúng điểm.
-5. Khi Subscriber xử lý xong và phát thêm demand, tiếp tục đọc.
-6. Khi Channel inactive hoặc Subscription bị cancel, dừng đọc và giải phóng mọi message đang được adapter sở hữu.
+1. When the Subscriber calls `request(n)`, increment the demand counter per Reactive Streams rules.
+2. If demand remains and no read operation is currently pending, issue a read request.
+3. When `channelRead` receives decoded messages, emit at most as many elements as remaining demand allows.
+4. If one read cycle produces more messages than demand, keep the excess in a bounded queue or design the decoder/adapter to pause decoding at the right boundary.
+5. When the Subscriber finishes processing and signals more demand, resume reading.
+6. When the Channel becomes inactive or the Subscription is canceled, stop reading and release all messages owned by the adapter.
 
-Pseudo-code cho bộ điều phối đọc:
+Pseudo-code for a read coordinator:
 
 ~~~java
-// Pseudo-code: các biến được thay đổi trên EventLoop.
+// Pseudo-code: variables are mutated on the EventLoop.
 long demand;
 boolean readRequested;
 
@@ -380,55 +380,55 @@ void onReadCycleComplete() {
 }
 ~~~
 
-Đây là mô hình điều khiển, không phải adapter hoàn chỉnh. Cần bổ sung xử lý hàng đợi, lỗi, cancel, tràn demand và giải phóng message. Đặc biệt, không được tạo hàng đợi vô hạn để giữ các message đã đọc vượt demand.
+This is a control model, not a complete adapter. Queueing, error handling, cancellation, demand overflow, and message release must be added. Specifically, never build an unbounded queue to hold messages read beyond demand.
 
-Với TCP, nếu ứng dụng dừng đọc đủ lâu, receive buffer của hệ điều hành có thể đầy và cửa sổ TCP có thể làm chậm peer gửi. Đây là phản ứng ở tầng transport, không phải Reactive Streams demand. Với UDP, không có cơ chế flow control đầu-cuối tương đương TCP; nếu ứng dụng không đọc kịp, datagram có thể bị rơi ở tầng socket hoặc mạng. Adapter UDP cần chính sách pacing, giới hạn hàng đợi và drop/reject phù hợp.
+With TCP, if the application stops reading long enough, the OS receive buffer can fill up and the TCP window can slow the sending peer. This is a transport-layer reaction, not Reactive Streams demand. With UDP, there is no end-to-end flow control equivalent to TCP; if the application cannot keep up with reading, datagrams can be dropped at the socket or network layer. A UDP adapter needs appropriate pacing, queue bounds, and drop/reject policies.
 
-## 9. Giới hạn theo byte, không chỉ theo số phần tử
+## 9. Bounding by Bytes, Not Just Element Count
 
-request(1) là cách đơn giản để giới hạn số phần tử đang được xử lý, nhưng chưa chắc giới hạn được bộ nhớ. Ví dụ:
+`request(1)` is a simple way to limit in-flight element count, but it does not necessarily bound memory. For example:
 
-- Phần tử A có kích thước 200 byte.
-- Phần tử B có kích thước 8 MB.
-- Cả hai đều tiêu thụ một đơn vị demand.
+- Element A is 200 bytes.
+- Element B is 8 MB.
+- Both consume one unit of demand.
 
-Nếu kích thước phần tử biến thiên, adapter cần thêm một hoặc nhiều biện pháp:
+If element sizes vary, the adapter needs one or more additional safeguards:
 
-- Giới hạn kích thước tối đa của một message/frame trước khi cấp phát bộ đệm lớn.
-- Theo dõi số byte đang chờ trong hàng đợi của adapter.
-- Chỉ cấp demand khi còn ngân sách byte.
-- Dùng batch có giới hạn tổng byte thay vì chỉ giới hạn số item.
-- Từ chối, tạm dừng hoặc drop dữ liệu theo chính sách rõ ràng khi vượt giới hạn.
-- Tách hàng đợi theo từng kết nối để một peer chậm không chiếm hết bộ nhớ của các peer khác.
+- Limit the maximum size of a message/frame before allocating large buffers.
+- Track pending bytes in the adapter's queue.
+- Only grant demand when byte budget remains.
+- Use batches bounded by total bytes rather than only item count.
+- Reject, pause, or drop data under a clear policy when limits are exceeded.
+- Isolate queues per connection so one slow peer cannot exhaust memory for other peers.
 
-Ngưỡng WriteBufferWaterMark chỉ điều khiển outbound buffer của Channel. Nó không tự giới hạn queue trong Publisher, queue của adapter, executor hoặc các buffer do codec/TLS quản lý. Muốn có giới hạn bộ nhớ đầu-cuối, phải cộng ngân sách của tất cả các tầng.
+`WriteBufferWaterMark` only controls the Channel's outbound buffer. It does not automatically bound queues inside the Publisher, adapter queues, executors, or buffers managed by codecs/TLS. To achieve end-to-end memory bounds, budgets across all layers must be accounted for together.
 
-## 10. EventLoop và thread của Publisher
+## 10. EventLoop and Publisher Threads
 
-Netty yêu cầu thao tác với Channel và state của pipeline tuân theo mô hình thread của EventLoop. Trong khi đó, Reactive Streams Publisher có thể gọi onNext trên thread của scheduler, thread của I/O client khác hoặc thread của chính bên phát dữ liệu.
+Netty requires Channel operations and pipeline state updates to follow the EventLoop threading model. Meanwhile, a Reactive Streams Publisher may invoke `onNext` on a scheduler thread, another client's I/O thread, or the producer's own thread.
 
-Vì vậy adapter cần đưa các thao tác thay đổi state của Channel về đúng EventLoop. Ví dụ trong bài dùng ctx.executor().execute(...) để tuần tự hóa callback trước khi cập nhật requestOutstanding, writeInFlight hoặc gọi writeAndFlush.
+Therefore, the adapter must marshal Channel-state-mutating operations onto the right EventLoop. For example, the code in this lesson uses `ctx.executor().execute(...)` to serialize callbacks before updating `requestOutstanding`, `writeInFlight`, or calling `writeAndFlush`.
 
-Không nên:
+Do not:
 
-- Chặn EventLoop bằng I/O đồng bộ, sleep hoặc chờ Future bằng sync()/await().
-- Chạy phép tính CPU nặng trong channelRead hoặc channelWritabilityChanged.
-- Giữ lock lâu trong callback I/O.
-- Giả định mọi onNext luôn được gọi trên EventLoop của Channel.
-- Tạo một executor không giới hạn để chuyển callback; executor đó chỉ chuyển điểm nghẽn sang một hàng đợi khác.
+- Block the EventLoop with synchronous I/O, sleep, or waiting on a Future via `sync()`/`await()`.
+- Run heavy CPU calculations inside `channelRead` or `channelWritabilityChanged`.
+- Hold long locks inside I/O callbacks.
+- Assume `onNext` is always invoked on the Channel's EventLoop.
+- Create an unbounded executor to offload callbacks; that executor merely shifts the bottleneck into another queue.
 
-Nếu cần xử lý blocking I/O hoặc CPU nặng, dùng executor chuyên biệt có giới hạn concurrency và queue. Sau khi xử lý xong, gửi kết quả về EventLoop để ghi Channel. Luôn giữ thứ tự message nếu giao thức yêu cầu thứ tự.
+If blocking I/O or heavy CPU work is needed, use a dedicated executor with bounded concurrency and queue capacity. After finishing processing, dispatch results back to the EventLoop to write to the Channel. Always preserve message order if the protocol requires ordering.
 
-## 11. Vị trí adapter trong ChannelPipeline
+## 11. Adapter Placement in the ChannelPipeline
 
-Pipeline có hướng đi khác nhau cho inbound và outbound:
+The pipeline has different traversal directions for inbound and outbound:
 
-- Inbound đi từ đầu pipeline về phía cuối.
-- Outbound đi ngược từ handler gọi write về phía đầu pipeline.
+- Inbound flows from the head of the pipeline toward the tail.
+- Outbound flows backward from the handler calling write toward the head of the pipeline.
 
-Điều này ảnh hưởng trực tiếp đến adapter. Nếu adapter gọi ctx.writeAndFlush(), message đi qua các outbound handler nằm trước adapter trong pipeline. Nếu muốn message được mã hóa hoặc TLS hóa, phải đặt adapter ở vị trí để outbound event đi qua các encoder và SslHandler cần thiết.
+This directly impacts the adapter. If the adapter calls `ctx.writeAndFlush()`, the message passes through outbound handlers positioned before the adapter in the pipeline. If you want the message encoded or TLS-encrypted, place the adapter where outbound events flow through the required encoders and `SslHandler`.
 
-Ví dụ pipeline thường có dạng:
+A typical pipeline looks like:
 
 ~~~text
 HEAD
@@ -440,142 +440,141 @@ HEAD
 TAIL
 ~~~
 
-Đây chỉ là sơ đồ minh họa. Với outbound, thứ tự thực tế được duyệt ngược từ nơi gọi write. Hãy kiểm tra hướng đi của từng handler thay vì suy luận từ thứ tự inbound. Khi adapter tự tạo ByteBuf đã encode sẵn, không cần MessageEncoder tương ứng cho message đó; nhưng TLS vẫn phải nằm trên đường outbound.
+This is just an illustrative diagram. For outbound, the actual traversal runs backward from the point calling write. Verify the direction of each handler rather than inferring from inbound order. When an adapter builds an already-encoded `ByteBuf`, the corresponding `MessageEncoder` is unnecessary for that message; however, TLS must still sit on the outbound path.
 
-## 12. ByteBuf và quyền sở hữu dữ liệu
+## 12. `ByteBuf` and Data Ownership
 
-Netty dùng reference counting để quản lý nhiều ByteBuf. Reactive Streams không quy định quyền sở hữu hay thời điểm release của ByteBuf. Khi nối hai hệ thống, ứng dụng phải xác định rõ ai sở hữu từng buffer.
+Netty uses reference counting to manage many `ByteBuf` instances. Reactive Streams does not specify `ByteBuf` ownership or release timing. When connecting the two systems, the application must explicitly define who owns every buffer.
 
-Trong ví dụ outbound, adapter nhận String bất biến rồi tạo ByteBuf mới bằng Unpooled.copiedBuffer. Khi gọi ctx.writeAndFlush(encoded), quyền sở hữu message được chuyển cho pipeline outbound của Netty. Không release thêm lần nữa sau khi đã chuyển quyền sở hữu.
+In the outbound example, the adapter receives an immutable `String` and creates a new `ByteBuf` via `Unpooled.copiedBuffer`. When calling `ctx.writeAndFlush(encoded)`, message ownership passes to Netty's outbound pipeline. Do not release it again after transferring ownership.
 
-Nếu Publisher phát trực tiếp ByteBuf, cần có hợp đồng rõ ràng:
+If a Publisher directly emits `ByteBuf`, a clear contract is required:
 
-- Nếu Publisher chuyển quyền sở hữu cho Subscriber, Subscriber phải chuyển tiếp hoặc release đúng một lần.
-- Nếu Subscriber cần giữ ByteBuf sau khi callback onNext kết thúc, phải retain theo đúng quy tắc reference counting.
-- Nếu callback onNext chỉ xếp công việc lên EventLoop rồi trả về, buffer phải còn hợp lệ trong thời gian chờ task. Có thể cần retain trước khi trả về và release nếu task không chuyển được buffer vào pipeline.
-- Sau khi write thành công theo đường ownership của Netty, không tự release lần nữa.
-- Khi cancel, lỗi, Channel đóng hoặc queue bị loại bỏ, phải release mọi ByteBuf mà adapter vẫn đang sở hữu.
+- If the Publisher transfers ownership to the Subscriber, the Subscriber must forward or release it exactly once.
+- If the Subscriber must keep the `ByteBuf` after the `onNext` callback finishes, it must retain it following reference-counting rules.
+- If the `onNext` callback merely schedules a task onto the EventLoop and returns, the buffer must remain valid while the task is queued. It may need to be retained before returning and released if the task cannot hand the buffer into the pipeline.
+- After a write succeeds along Netty's ownership path, do not release it manually a second time.
+- On cancellation, error, Channel close, or queue eviction, release every `ByteBuf` still owned by the adapter.
 
-Một lỗi ownership có thể tạo leak hoặc use-after-release. Dùng ResourceLeakDetector trong môi trường kiểm thử và kiểm tra refCnt ở các nhánh thành công, thất bại và hủy.
+An ownership mistake can cause a leak or use-after-release. Use `ResourceLeakDetector` in test environments and verify `refCnt` across success, failure, and cancellation branches.
 
-## 13. TLS, TCP và UDP làm thay đổi điều gì?
+## 13. What Do TLS, TCP, and UDP Change?
 
-**TCP:** TCP cung cấp byte stream có thứ tự và flow control ở tầng transport. Channel writability vẫn là tín hiệu áp lực outbound cục bộ của Netty. Khi peer đọc chậm, áp lực có thể lan ngược qua socket send buffer về outbound buffer, nhưng isWritable không phải thông báo trực tiếp về trạng thái ứng dụng peer.
+**TCP:** TCP provides an ordered byte stream and transport-level flow control. Channel writability remains Netty's local outbound pressure signal. When a peer reads slowly, backpressure can propagate backward through the socket send buffer into the outbound buffer, though `isWritable` is not a direct notification of the peer application's state.
 
-**UDP:** Mỗi lần ghi thường tương ứng với một datagram. UDP không có cơ chế điều tiết đầu-cuối và đảm bảo giao nhận như TCP. isWritable vẫn hữu ích để theo dõi khả năng ghi cục bộ, nhưng không thể ngăn peer hoặc mạng làm mất datagram. Cần giới hạn kích thước datagram, tốc độ gửi và chính sách drop.
+**UDP:** Each write typically corresponds to one datagram. UDP has no end-to-end throttling or delivery guarantees like TCP. `isWritable` remains useful for monitoring local write capacity, but it cannot prevent the peer or network from dropping datagrams. Datagram size limits, send-rate pacing, and drop policies are needed.
 
-**TLS:** SslHandler có thể tạo thêm record và duy trì buffer nội bộ trong quá trình mã hóa/giải mã. Writability của Channel vẫn phản ánh trạng thái ghi cục bộ theo pipeline và transport; nó không phải xác nhận TLS record đã được peer xử lý. Hãy đặt giới hạn cho plaintext, ciphertext và hàng đợi ứng dụng, đồng thời kiểm thử cả handshake, close_notify và lỗi TLS.
+**TLS:** `SslHandler` may generate additional records and maintain internal buffers during encryption/decryption. Channel writability still reflects local write status across the pipeline and transport; it is not confirmation that TLS records were processed by the peer. Bound plaintext, ciphertext, and application queues, and test handshakes, `close_notify`, and TLS errors.
 
-**HTTP/2 hoặc giao thức có multiplexing:** Flow control có thể tồn tại ở nhiều cấp như connection và stream. Không nên dùng một cờ Channel writable để thay thế window của từng stream. Adapter cần phối hợp tín hiệu ở đúng tầng giao thức.
+**HTTP/2 or multiplexed protocols:** Flow control can exist at multiple levels such as connection and stream. Do not use a single Channel writable flag as a substitute for per-stream windows. Adapters must coordinate signals at the proper protocol level.
 
-## 14. Chọn cách tích hợp nào?
+## 14. Which Integration Approach to Choose?
 
-| Cách tích hợp | Phù hợp khi | Trách nhiệm backpressure |
+| Integration Approach | When Appropriate | Backpressure Responsibility |
 |---|---|---|
-| Netty handler thuần | Giao thức đơn giản, cần kiểm soát pipeline và transport trực tiếp | Ứng dụng tự phối hợp AUTO_READ, Channel.read(), isWritable và hàng đợi |
-| Reactive Streams adapter ở biên pipeline | Ứng dụng đã có Publisher/Subscriber nhưng cần dùng Netty Channel trực tiếp | Adapter dịch demand sang nhịp đọc/ghi và áp giới hạn item/byte |
-| Reactor Netty | Ứng dụng muốn API Mono/Flux và mô hình reactive được tích hợp sẵn với Netty | Framework điều phối phần lớn tương tác; ứng dụng vẫn phải giới hạn buffer, concurrency và xử lý cancel |
-| Mô hình kết hợp | Cần Netty codec/TLS tùy chỉnh nhưng nghiệp vụ dùng reactive pipeline | Giữ pipeline ở tầng transport, chuyển sang reactive tại ranh giới message đã được giải mã |
+| Plain Netty handlers | Simple protocols needing direct pipeline and transport control | Application coordinates `AUTO_READ`, `Channel.read()`, `isWritable`, and queues manually |
+| Reactive Streams adapter at pipeline boundary | Application already has Publishers/Subscribers but needs direct Netty Channel access | Adapter translates demand to read/write cadence and enforces item/byte limits |
+| Reactor Netty | Application wants `Mono`/`Flux` APIs and a built-in reactive model with Netty | Framework orchestrates most interaction; application still must bound buffers, concurrency, and handle cancellation |
+| Hybrid model | Custom Netty codecs/TLS needed while business logic uses a reactive pipeline | Keep pipeline at transport layer, switch to reactive at the decoded-message boundary |
 
-Chọn Netty handler thuần khi event-driven flow đã đủ rõ và không cần một abstraction reactive xuyên suốt. Chọn adapter khi dữ liệu nghiệp vụ vốn đã là Publisher và muốn giữ giao thức demand/cancel. Chọn Reactor Netty khi API reactive là mô hình chính của ứng dụng và transport được framework hỗ trợ.
+Choose plain Netty handlers when event-driven flow is clear enough and an end-to-end reactive abstraction is not needed. Choose an adapter when business data is already modeled as a Publisher and you want to preserve demand/cancel semantics. Choose Reactor Netty when the reactive API is the application's primary model and the transport is supported by the framework.
 
-Dù chọn cách nào, vẫn cần trả lời được: hàng đợi nằm ở đâu, giới hạn theo item hay byte, khi nào dừng đọc/ghi, khi nào tiếp tục, ai sở hữu ByteBuf và điều gì xảy ra khi Channel đóng.
+Whichever approach you choose, you must still be able to answer: where do queues live, are bounds by item or byte, when do reads/writes pause, when do they resume, who owns `ByteBuf`, and what happens when the Channel closes.
 
-## 15. Kiểm thử bằng EmbeddedChannel
+## 15. Testing with `EmbeddedChannel`
 
-EmbeddedChannel cho phép kiểm thử handler và pipeline mà không cần mở socket thật. Nó phù hợp để xác minh logic điều phối demand và trạng thái của handler.
+`EmbeddedChannel` lets you test handlers and pipelines without opening real sockets. It is well-suited for verifying demand coordination logic and handler state.
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-1. Khi Channel active và writable, adapter yêu cầu phần tử đầu tiên.
-2. Khi đã có request đang chờ, adapter không phát thêm request.
-3. Sau onNext, adapter ghi đúng dữ liệu đã encode.
-4. Khi write future thành công và Channel writable, adapter mới yêu cầu phần tử tiếp theo.
-5. Khi Channel không writable, adapter dừng yêu cầu dữ liệu mới.
-6. Khi Channel chuyển lại writable, adapter tiếp tục demand.
-7. Khi write lỗi, adapter cancel upstream và phát lỗi.
-8. Khi Channel inactive, adapter cancel upstream và không phát thêm request.
-9. Khi Publisher vi phạm demand, adapter xử lý lỗi theo chính sách.
-10. Khi ByteBuf bị loại bỏ do cancel hoặc lỗi, refCnt được giải phóng đúng.
+1. When the Channel is active and writable, the adapter requests the first element.
+2. When a request is already outstanding, the adapter does not issue another request.
+3. After `onNext`, the adapter writes the properly encoded data.
+4. When the write future succeeds and the Channel is writable, the adapter requests the next element.
+5. When the Channel is non-writable, the adapter stops requesting new data.
+6. When the Channel becomes writable again, the adapter resumes demand.
+7. When a write fails, the adapter cancels upstream and propagates the error.
+8. When the Channel becomes inactive, the adapter cancels upstream and stops requesting.
+9. When the Publisher violates demand, the adapter handles the error per policy.
+10. When a `ByteBuf` is discarded due to cancel or error, its `refCnt` is properly released.
 
-Có thể cấu hình WriteBufferWaterMark thấp trong test để dễ tạo chuyển trạng thái writable. Cần điều khiển thời điểm write/flush và chạy pending tasks phù hợp với EmbeddedChannel. Luôn gọi finishAndReleaseAll() trong teardown để giải phóng message còn nằm trong channel.
+A low `WriteBufferWaterMark` can be configured in tests to easily trigger writable state transitions. Control write/flush timing and run pending tasks appropriately for `EmbeddedChannel`. Always call `finishAndReleaseAll()` in teardown to release any messages still inside the channel.
 
-EmbeddedChannel không mô phỏng đầy đủ socket send buffer, TCP window, scheduler của hệ điều hành, độ trễ mạng hoặc TLS handshake thực. Dùng thêm integration test qua loopback TCP/UDP và TLS khi cần xác minh hành vi transport. Với kiểm thử tải, quan sát cả số byte pending và mức dùng bộ nhớ, không chỉ số lần channelWritabilityChanged.
+`EmbeddedChannel` does not fully simulate socket send buffers, TCP windows, OS schedulers, network latency, or real TLS handshakes. Add integration tests over loopback TCP/UDP and TLS when transport behavior must be verified. For load tests, observe pending byte counts and memory usage, not only `channelWritabilityChanged` transition counts.
 
-## 16. Quan sát backpressure trong vận hành
+## 16. Observing Backpressure in Operations
 
-Để tìm ra tầng gây nghẽn, nên đo các chỉ số sau:
+To identify which layer is bottlenecked, measure the following metrics:
 
-- Số Channel hiện writable và không writable.
-- Thời gian một Channel liên tục ở trạng thái không writable.
-- Số lần chuyển writable/unwritable trên mỗi Channel.
-- Số byte outbound đang chờ và kích thước message lớn nhất.
-- Số item và số byte đang chờ trong adapter.
-- Demand hiện tại hoặc số request đang outstanding.
-- Thời gian từ onNext đến khi ChannelFuture hoàn tất.
-- Số lần write thất bại, cancel, timeout và Channel đóng.
-- Số message inbound bị giữ, từ chối hoặc drop do hết ngân sách.
+- Count of currently writable and non-writable Channels.
+- Continuous duration a Channel remains non-writable.
+- Number of writable/unwritable transitions per Channel.
+- Pending outbound bytes and maximum message size.
+- Pending item count and byte count inside the adapter.
+- Current demand or outstanding request count.
+- Time from `onNext` to `ChannelFuture` completion.
+- Write failures, cancellations, timeouts, and Channel close counts.
+- Inbound messages buffered, rejected, or dropped due to budget exhaustion.
 
-Không nên chỉ ghi log mỗi lần trạng thái đổi trên tất cả Channel trong tải lớn. Dùng metric có cardinality được kiểm soát, log có lấy mẫu và gắn correlation ID khi điều tra một kết nối cụ thể.
+Do not simply log every state transition on every Channel under heavy load. Use cardinality-controlled metrics, sampled logs, and attach correlation IDs when investigating a specific connection.
 
-Nếu Channel thường xuyên không writable, hãy kiểm tra tốc độ đọc của peer, băng thông, kích thước message, tần suất flush và chi phí xử lý outbound. Nếu Channel writable nhưng queue của adapter vẫn tăng, vấn đề nằm trước Channel hoặc adapter chưa chuyển demand đúng cách.
+If Channels are frequently non-writable, check peer read speed, bandwidth, message size, flush frequency, and outbound processing cost. If Channels are writable while adapter queues still grow, the bottleneck lies upstream of the Channel or the adapter is not translating demand properly.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gọi request(Long.MAX_VALUE) rồi chỉ kiểm tra isWritable ở đầu luồng | Publisher có thể phát nhanh và lấp đầy queue trước khi Channel báo áp lực | Request theo batch nhỏ hoặc từng phần tử; dừng request khi không writable |
-| Cho rằng isWritable=false sẽ tự chặn write | Outbound buffer vẫn có thể tăng | Chủ động dừng upstream và giới hạn queue |
-| Coi channelWritabilityChanged là ACK từ peer | Ứng dụng xác nhận dữ liệu quá sớm | Dùng response/ACK ở tầng giao thức khi cần xác nhận |
-| Coi một Channel.read() là một message | Sai khi một chu kỳ đọc trả nhiều message hoặc một phần frame | Dựa trên decoder và bộ đếm demand, không dựa trên số lần read |
-| Chỉ giới hạn số item | Một item rất lớn vẫn có thể tiêu thụ nhiều bộ nhớ | Giới hạn cả kích thước item và tổng byte |
-| Gọi writeAndFlush từ thread bất kỳ và sửa state không đồng bộ | Race condition, sai thứ tự hoặc vi phạm mô hình EventLoop | Đưa state và thao tác Channel về EventLoop |
-| Chặn EventLoop để đợi write hoàn tất | Các Channel khác trên EventLoop bị trì hoãn | Dùng ChannelFuture listener |
-| Quên cancel khi Channel đóng | Publisher tiếp tục tạo dữ liệu cho kết nối đã mất | Hủy Subscription trong channelInactive và các nhánh lỗi |
-| Không xác định ownership của ByteBuf | Leak hoặc double release | Viết rõ hợp đồng retain/transfer/release cho từng nhánh |
+| Calling `request(Long.MAX_VALUE)` and only checking `isWritable` at stream start | Publisher can emit rapidly and fill queues before Channel reports pressure | Request in small batches or one element at a time; stop requesting when non-writable |
+| Assuming `isWritable=false` automatically blocks writes | Outbound buffer can still grow | Actively pause upstream and bound queues |
+| Treating `channelWritabilityChanged` as peer ACK | Application confirms data prematurely | Use protocol-level response/ACK when confirmation is required |
+| Treating one `Channel.read()` as one message | Fails when a read cycle yields multiple messages or a partial frame | Rely on decoders and demand counters, not read counts |
+| Bounding only item count | A single huge item can still consume excessive memory | Bound both individual item size and total bytes |
+| Calling `writeAndFlush` from arbitrary threads and mutating state unsynchronized | Race conditions, ordering errors, or EventLoop threading violations | Marshal state updates and Channel operations onto the EventLoop |
+| Blocking the EventLoop waiting for write completion | Other Channels on the EventLoop are delayed | Use `ChannelFuture` listeners |
+| Forgetting to cancel when Channel closes | Publisher keeps producing data for a dead connection | Cancel Subscription in `channelInactive` and error branches |
+| Not defining `ByteBuf` ownership | Memory leaks or double releases | Document retain/transfer/release contracts for every branch |
 
-## 18. Quy trình thiết kế adapter
+## 18. Adapter Design Checklist
 
-Trước khi triển khai, hãy xác định:
+Before implementing, define:
 
-1. **Ranh giới phần tử:** Một phần tử reactive là frame, command, record hay ByteBuf? Decoder nào tạo ra ranh giới đó?
-2. **Chiều dữ liệu:** Adapter nhận Publisher để ghi outbound hay biến inbound message thành Publisher?
-3. **Ngân sách:** Giới hạn item, byte, số write đang chạy và tổng queue của mỗi Channel là bao nhiêu?
-4. **Tín hiệu tạm dừng:** Outbound dựa trên isWritable; inbound dựa trên demand và chính sách AUTO_READ/Channel.read().
-5. **Tín hiệu tiếp tục:** Outbound tiếp tục khi Channel writable và write trước đã hoàn tất; inbound tiếp tục khi demand còn và queue còn chỗ.
-6. **Thread:** State nào chỉ được thay đổi trên EventLoop? Callback từ Publisher được chuyển về EventLoop bằng cách nào?
-7. **Ownership:** Ai retain, release và chuyển quyền sở hữu ByteBuf?
-8. **Kết thúc:** onComplete, onError, cancel và channelInactive được ánh xạ với nhau ra sao?
-9. **Xác nhận:** Ứng dụng cần biết local write hoàn tất hay cần ACK từ peer?
-10. **Kiểm thử:** Có test chuyển writable/unwritable, demand, cancel, lỗi và giải phóng buffer không?
+1. **Element boundary:** Is a reactive element a frame, command, record, or `ByteBuf`? Which decoder produces that boundary?
+2. **Data direction:** Does the adapter consume a `Publisher` for outbound writes or turn inbound messages into a `Publisher`?
+3. **Budgets:** What are the limits on items, bytes, in-flight writes, and total queue size per Channel?
+4. **Pause signals:** Outbound uses `isWritable`; inbound uses demand and `AUTO_READ`/`Channel.read()` policy.
+5. **Resume signals:** Outbound resumes when the Channel is writable and the prior write completed; inbound resumes when demand exists and queue space is available.
+6. **Threading:** Which state may only be mutated on the EventLoop? How are Publisher callbacks marshaled onto the EventLoop?
+7. **Ownership:** Who retains, releases, and transfers `ByteBuf` ownership?
+8. **Termination:** How are `onComplete`, `onError`, `cancel`, and `channelInactive` mapped to one another?
+9. **Acknowledgement:** Does the application need local write completion or peer ACK?
+10. **Testing:** Are there tests for writable/unwritable transitions, demand, cancellation, errors, and buffer release?
 
-Viết các giới hạn này thành invariant của adapter. Ví dụ: mỗi Channel chỉ có tối đa một request outstanding, tối đa một write đang chờ và tối đa 256 KiB dữ liệu trong queue ứng dụng. Các con số cần được hiệu chỉnh bằng tải thực tế, nhưng invariant phải có thể kiểm tra được.
+Write these limits as adapter invariants. For example: each Channel has at most one outstanding request, at most one in-flight write, and at most 256 KiB of data in the application queue. Numbers should be tuned using realistic load, but invariants must be testable.
 
-## 19. Bài tập tự đánh giá
+## 19. Self-Assessment Exercises
 
-**Bài 1.** Publisher đã nhận request(100), nhưng Channel vừa chuyển sang không writable. Adapter có thể ngăn 100 phần tử đó được phát ra ngay lập tức không?
+**Exercise 1.** A Publisher already received `request(100)`, but the Channel just transitioned to non-writable. Can the adapter prevent those 100 elements from being emitted immediately?
 
-Gợi ý: request đã cấp demand cho Publisher. Tín hiệu writability mới không tự thu hồi demand đã cấp. Hãy giảm batch size, giới hạn queue và thiết kế điểm dừng cho các request tiếp theo.
+Hint: `request` already granted demand to the Publisher. The new writability signal does not automatically revoke granted demand. Reduce batch size, bound queues, and design stopping points for subsequent requests.
 
-**Bài 2.** channelReadComplete được gọi. Có thể gọi onComplete cho Publisher inbound không?
+**Exercise 2.** `channelReadComplete` is invoked. Can `onComplete` be called for the inbound Publisher?
 
-Không. channelReadComplete chỉ kết thúc một chu kỳ đọc. Publisher chỉ complete khi nguồn dữ liệu hoặc chính sách adapter xác định luồng đã kết thúc bình thường.
+No. `channelReadComplete` only ends one read cycle. The Publisher only completes when the data source or adapter policy determines the stream has ended normally.
 
-**Bài 3.** Channel.isWritable() trả về true. Có thể kết luận peer đã xử lý xong message trước không?
+**Exercise 3.** `Channel.isWritable()` returns `true`. Can you conclude the peer finished processing the previous message?
 
-Không. Đây là trạng thái buffer outbound local. Muốn biết peer đã xử lý, cần ACK hoặc response ở tầng giao thức.
+No. This is the local outbound buffer state. To know the peer processed it, protocol-level ACK or response is required.
 
-**Bài 4.** Publisher phát ByteBuf và adapter chuyển task sang EventLoop. Vì sao cần nghĩ đến retain/release?
+**Exercise 4.** A Publisher emits a `ByteBuf` and the adapter dispatches a task to the EventLoop. Why must retain/release be considered?
 
-Vì callback onNext có thể kết thúc trước khi task chạy. Nếu bên phát release buffer sau callback, task sẽ giữ một tham chiếu không còn hợp lệ. Adapter phải có hợp đồng ownership và giữ tham chiếu đúng cách.
+Because the `onNext` callback can return before the task runs. If the emitter releases the buffer after the callback, the task will hold an invalid reference. The adapter must have an ownership contract and retain references properly.
 
-**Bài 5.** Một lần ctx.read() tạo ra năm frame, trong khi downstream chỉ còn demand hai. Adapter cần làm gì?
+**Exercise 5.** One `ctx.read()` produces five frames, while downstream only has demand for two remaining. What must the adapter do?
 
-Chỉ phát hai frame theo demand; phần còn lại phải được giữ trong hàng đợi có giới hạn hoặc tránh giải mã/đọc quá mức bằng thiết kế phù hợp. Không được phát vượt demand hoặc để queue tăng vô hạn.
+Emit only two frames according to demand; the remainder must be held in a bounded queue or excessive decoding/reading avoided through proper design. Never emit beyond demand or allow the queue to grow unboundedly.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Sự kiện I/O, Channel writability và Reactive Streams demand là ba cơ chế độc lập. EventLoop và ChannelPipeline mô tả cách Netty xử lý I/O; isWritable và channelWritabilityChanged mô tả áp lực của outbound buffer cục bộ; request(n) và Subscription mô tả lượng dữ liệu Subscriber cho phép Publisher phát.
+I/O events, Channel writability, and Reactive Streams demand are three independent mechanisms. `EventLoop` and `ChannelPipeline` describe how Netty processes I/O; `isWritable` and `channelWritabilityChanged` describe local outbound buffer pressure; `request(n)` and `Subscription` describe how much data the Subscriber allows the Publisher to emit.
 
-Một tích hợp đúng phải chuyển tín hiệu giữa các tầng bằng adapter có state rõ ràng, chạy đúng EventLoop, giới hạn cả số phần tử lẫn số byte, quản lý ByteBuf chính xác và xử lý đầy đủ lỗi/hủy/đóng Channel. Khi đó backpressure mới đi xuyên từ tầng ứng dụng đến transport thay vì dừng lại ở một cờ writable hoặc một hàng đợi không giới hạn.
-
+A proper integration must translate signals between layers via an adapter with clear state, execute on the correct EventLoop, bound both item count and byte count, manage `ByteBuf` accurately, and fully handle errors, cancellation, and Channel closure. Only then does backpressure flow end-to-end from the application layer to the transport instead of stopping at a writable flag or an unbounded queue.

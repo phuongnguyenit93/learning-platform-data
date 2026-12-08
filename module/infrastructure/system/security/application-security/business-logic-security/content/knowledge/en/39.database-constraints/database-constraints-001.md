@@ -1,98 +1,98 @@
 # Unique business constraint
 
-## 1. Tính duy nhất phải gắn với ý nghĩa nghiệp vụ
+## 1. Uniqueness must be tied to business meaning
 
-Trong chương **Database Constraints** của module bảo vệ logic nghiệp vụ, một unique business constraint là ràng buộc ở cơ sở dữ liệu nhằm ngăn hai bản ghi cùng đại diện cho một điều mà nghiệp vụ chỉ cho phép tồn tại một lần trong phạm vi xác định.
+In the **Database Constraints** chapter of the business logic security module, a unique business constraint is a database constraint that prevents two records from representing the same thing that the business allows to exist only once within a defined scope.
 
-Ví dụ:
+Examples:
 
-- Một khách hàng chỉ được nhận một quyền lợi từ một chiến dịch trong cùng tenant.
-- Một yêu cầu hoàn tiền chỉ tạo một kết quả hoàn tiền tương ứng.
-- Một người dùng chỉ có một membership đang chiếm chỗ trong một chương trình.
-- Một phiên bản yêu cầu chỉ có một quyết định kết thúc theo mô hình phê duyệt đã chọn.
-- Một đối tác chỉ được dùng một mã tham chiếu giao dịch một lần trong namespace của đối tác đó.
+- A customer may receive only one benefit from a campaign within the same tenant.
+- A refund request produces only one corresponding refund result.
+- A user may hold only one slot-occupying membership in a program.
+- A request version may have only one terminal decision under the chosen approval model.
+- A partner may use a transaction reference code only once within that partner's namespace.
 
-Điểm quan trọng nằm ở **định danh nghiệp vụ**, không chỉ ở khóa chính kỹ thuật. Hai hàng có hai UUID khác nhau vẫn có thể là hai lần cấp cùng một quyền lợi cho cùng khách hàng.
+The key lies in **business identity**, not merely in the technical primary key. Two rows with different UUIDs can still represent granting the same benefit twice to the same customer.
 
 ```text
 id=A, tenant=T, campaign=C, customer=U
 id=B, tenant=T, campaign=C, customer=U
 ```
 
-`PRIMARY KEY (id)` không phát hiện hai hàng trên trùng ý nghĩa. Nếu quy tắc là một lần nhận quyền lợi cho mỗi khách hàng trong mỗi chiến dịch, cần ràng buộc trên:
+`PRIMARY KEY (id)` does not detect that the two rows above are semantically duplicated. If the rule is one benefit claim per customer per campaign, the constraint must be placed on:
 
 ```text
 (tenant_id, campaign_id, customer_id)
 ```
 
-Bài học này giải thích cách chọn bộ cột đó, đưa ràng buộc vào transaction và xử lý xung đột mà không bỏ qua quyền, ghi đè dữ liệu cũ hoặc tạo thêm tác động bên ngoài.
+This lesson explains how to choose that column set, bring the constraint into a transaction, and handle conflicts without bypassing authorization, overwriting old data, or creating duplicate external side effects.
 
-## 2. Viết invariant và chọn business key
+## 2. Write the invariant and choose the business key
 
-Trước khi viết `UNIQUE`, hãy diễn đạt quy tắc bằng một câu có thể kiểm tra:
+Before writing `UNIQUE`, state the rule as a testable sentence:
 
-> Trong một tenant, mỗi khách hàng chỉ có một record nhận quyền lợi của một chiến dịch trong toàn bộ vòng đời record, kể cả khi record đã bị hủy theo chính sách của ví dụ.
+> Within a tenant, each customer has at most one benefit claim record for a campaign across the entire lifecycle of the record, even if the record has been cancelled under this example's policy.
 
-Từ đó xác định:
+From that, determine:
 
 ```text
-Phạm vi: tenant
-Loại quyền lợi: campaign
-Đối tượng nhận: customer ổn định
-Số record được phép: tối đa một
-Vòng đời: không cấp lại chỉ bằng cách hủy hoặc ẩn record cũ
+Scope: tenant
+Benefit type: campaign
+Recipient: stable customer
+Allowed record count: at most one
+Lifecycle: do not re-grant merely by cancelling or hiding the old record
 ```
 
-Đây là chính sách minh họa. Nếu nghiệp vụ cho phép cấp lại sau khi hủy, business key hoặc mô hình vòng đời phải thể hiện điều đó một cách có chủ đích.
+This is an illustrative policy. If the business allows re-granting after cancellation, the business key or lifecycle model must express that intentionally.
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to answer |
 | --- | --- |
-| Tenant | Tính duy nhất là toàn hệ thống hay trong từng tổ chức? |
-| Chủ thể nghiệp vụ | Dùng customer, merchant, tài khoản hay actor đang thao tác? |
-| Tài nguyên hoặc chương trình | Quy tắc áp dụng theo campaign, order, refund request hay loại quyền lợi? |
-| Khoảng nghiệp vụ | Một lần trọn đời, một lần mỗi kỳ hay một lần mỗi phiên bản được duyệt? |
-| Trạng thái | Tất cả record hay chỉ những record đang chiếm quyền? |
-| Biểu diễn | Những giá trị nào được xem là giống nhau, kể cả hoa thường hoặc giá trị thiếu? |
+| Tenant | Is uniqueness system-wide or per organization? |
+| Business subject | Should it use customer, merchant, account, or the acting actor? |
+| Resource or program | Does the rule apply per campaign, order, refund request, or benefit type? |
+| Business window | Once per lifetime, once per period, or once per approved version? |
+| State | All records or only records currently occupying a slot/right? |
+| Representation | Which values are considered equal, including letter case or missing values? |
 
-Một số lựa chọn sai thường gặp:
+Some common mistakes:
 
-- Thêm `created_at` vào bộ unique khiến mỗi lần tạo có timestamp khác nhau và mọi bản sao đều hợp lệ.
-- Thêm actor ID dù actor chỉ là người thao tác thay khách hàng; đổi nhân viên sẽ tạo namespace mới.
-- Thêm API key ID khiến việc xoay credential cho phép dùng lại cùng mã tham chiếu nghiệp vụ.
-- Thêm `rule_version` khi quy tắc thực sự là một lần cho cả campaign; cập nhật cấu hình vô tình mở thêm lượt nhận.
-- Dùng ngày từ client khi chính sách quy định kỳ theo lịch có thẩm quyền của server.
+- Adding `created_at` to the unique tuple, causing each creation to have a different timestamp and making every duplicate valid.
+- Adding actor ID even though the actor only operates on behalf of the customer; changing staff members creates a new namespace.
+- Adding API key ID, allowing credential rotation to reuse the same business reference code.
+- Adding `rule_version` when the rule is truly once for the entire campaign; updating configuration unintentionally opens additional claims.
+- Using a client-supplied date when policy defines the period according to the server's authoritative calendar.
 
-Không thêm cột chỉ để làm hết lỗi trùng. Mỗi cột trong business key phải có lý do nghiệp vụ rõ ràng.
+Do not add columns just to make duplicate errors go away. Every column in the business key must have a clear business reason.
 
-## 3. Vì sao kiểm tra trước khi INSERT không đủ?
+## 3. Why checking before INSERT is not enough
 
-Một cách cài đặt phổ biến nhưng có race condition:
+A common implementation that suffers from a race condition:
 
 ```text
-Nếu chưa có record cho (tenant, campaign, customer):
-    tạo record
-    cấp quyền lợi
+If no record exists for (tenant, campaign, customer):
+    create record
+    grant benefit
 ```
 
-Hai request có thể cùng đi qua kiểm tra:
+Two requests can pass the check together:
 
-| Bước | Request A | Request B |
+| Step | Request A | Request B |
 | --- | --- | --- |
-| 1 | SELECT không thấy record | |
-| 2 | | SELECT không thấy record |
-| 3 | INSERT với ID A | |
-| 4 | | INSERT với ID B |
-| 5 | Cấp quyền lợi | Cấp quyền lợi |
+| 1 | SELECT finds no record | |
+| 2 | | SELECT finds no record |
+| 3 | INSERT with ID A | |
+| 4 | | INSERT with ID B |
+| 5 | Grant benefit | Grant benefit |
 
-Ngay cả khi mỗi request có transaction riêng, điều kiện “chưa có” có thể vẫn đúng trong lần đọc của cả hai. Một attacker có thể chủ động tạo nhiều request song song để tăng khả năng vượt kiểm tra.
+Even when each request has its own transaction, the "does not exist yet" condition can still be true during both reads. An attacker can intentionally send many parallel requests to increase the chance of bypassing the check.
 
-Kiểm tra ở application vẫn có ích để trả thông báo sớm, nhưng nó không phải hàng rào duy nhất. Unique constraint tạo điểm phân xử tại database cho những request cùng business key.
+Checking in the application is still useful for returning early feedback, but it is not the sole barrier. A unique constraint creates an arbitration point at the database for requests sharing the same business key.
 
-Khóa trong bộ nhớ một process cũng không đủ khi có nhiều instance, job nền hoặc công cụ quản trị cùng ghi. Ràng buộc cần tồn tại tại nơi lưu dữ liệu có thẩm quyền, trong phạm vi uniqueness mà hệ thống thực sự bảo đảm.
+An in-memory lock within a single process is also insufficient when multiple instances, background jobs, or administrative tools write concurrently. The constraint must exist at the authoritative data store, covering the uniqueness scope the system actually guarantees.
 
-## 4. Ví dụ schema: một quyền lợi cho mỗi khách hàng và chiến dịch
+## 4. Schema example: one benefit per customer and campaign
 
-Các ví dụ SQL bên dưới dùng PostgreSQL. Cú pháp chỉ mục có điều kiện, xử lý conflict và hành vi transaction cần được đối chiếu khi chuyển sang hệ quản trị khác.
+The SQL examples below use PostgreSQL. Conditional index syntax, conflict handling, and transaction behavior must be verified when porting to another database engine.
 
 ```sql
 CREATE TABLE coupon_redemption (
@@ -114,58 +114,58 @@ CREATE TABLE coupon_redemption (
 );
 ```
 
-Trong ví dụ:
+In this example:
 
-- `id` là định danh kỹ thuật của record.
-- Bộ `(tenant_id, campaign_id, customer_id)` là business key.
-- `order_id` là dữ liệu gắn với lần sử dụng, không phải chiều cho phép dùng lại quyền lợi ở đơn khác.
-- `command_fingerprint` ràng buộc nội dung command để phân biệt gửi lại cùng ý định với một ý định khác nhắm cùng business key; ví dụ giả định digest SHA-256 dài 32 byte.
-- `discount_minor` là giá trị được server tính và chấp nhận theo quy tắc giá, không phải giá trị client được tùy ý quyết định.
+- `id` is the technical identifier of the record.
+- `(tenant_id, campaign_id, customer_id)` is the business key.
+- `order_id` is data associated with the redemption, not a dimension allowing the benefit to be reused on another order.
+- `command_fingerprint` binds the command content to distinguish a retry of the same intent from a different intent targeting the same business key; the example assumes a 32-byte SHA-256 digest.
+- `discount_minor` is the value computed and accepted by the server under pricing rules, not a value arbitrarily decided by the client.
 
-Các quan hệ tới campaign, customer và order còn cần foreign key phù hợp với tenant; phần sau minh họa riêng việc đó. Đây chưa phải toàn bộ schema thương mại điện tử.
+Relationships to campaign, customer, and order also require tenant-appropriate foreign keys; a later section illustrates this separately. This is not yet a complete e-commerce schema.
 
-### 4.1. Chọn đúng số cột
+### 4.1. Choose the exact right number of columns
 
-Nếu đổi thành:
+If changed to:
 
 ```text
 UNIQUE (tenant_id, campaign_id, customer_id, order_id)
 ```
 
-thì một khách hàng có thể dùng quyền lợi ở nhiều đơn khác nhau. Đây là quy tắc khác, không phải phiên bản “đầy đủ hơn” của ràng buộc ban đầu.
+then a customer can use the benefit on multiple different orders. That is a different rule, not a "more complete" version of the original constraint.
 
-Nếu bỏ `tenant_id`, tính duy nhất có thể bị áp dụng toàn hệ thống trong khi các tenant có namespace độc lập. Điều đó có thể gây từ chối nhầm hoặc trở thành kênh dò dữ liệu giữa tenant.
+If `tenant_id` is omitted, uniqueness may be enforced system-wide even though tenants have independent namespaces. That can cause false rejections or become a cross-tenant data probing channel.
 
-Nếu chỉ dùng `UNIQUE (id)`, database không thể nhận biết các bản sao nghiệp vụ có UUID khác nhau.
+If only `UNIQUE (id)` is used, the database cannot recognize business duplicates that have different UUIDs.
 
-### 4.2. Không dùng hash làm chiều để né trùng
+### 4.2. Do not use a hash as a dimension to evade uniqueness
 
-Ràng buộc sau làm payload khác trở thành record khác:
+The following constraint turns different payloads into different records:
 
 ```text
 UNIQUE (tenant_id, campaign_id, customer_id, command_fingerprint)
 ```
 
-Một caller có thể đổi order hoặc tham số command để tạo fingerprint mới rồi nhận thêm quyền lợi. Fingerprint là dữ liệu so sánh, không phải một chiều làm suy yếu invariant “mỗi khách hàng một lần”.
+A caller can change the order or command parameters to generate a new fingerprint and receive additional benefits. The fingerprint is comparison data, not a dimension that weakens the "once per customer" invariant.
 
-Khi business key vừa với các kiểu dữ liệu thông thường, ưu tiên lưu và ràng buộc trực tiếp các thành phần có ý nghĩa. Chỉ lưu một hash của business key đưa thêm vấn đề encoding và va chạm hash mà ứng dụng phải xử lý rõ ràng.
+When the business key fits into standard data types, prefer storing and constraining the meaningful components directly. Storing only a hash of the business key introduces encoding and hash-collision concerns that the application must explicitly handle.
 
-## 5. Đưa ràng buộc vào cùng transaction với tác động
+## 5. Put the constraint in the same transaction as the side effect
 
-Một luồng an toàn cho tác động hoàn toàn trong database:
+A safe flow for side effects entirely within the database:
 
 ```text
-1. Xác thực và xác định tenant cùng customer được phép thao tác.
-2. Parse, kiểm tra command và xác minh quyền trên campaign, order.
-3. Bắt đầu transaction.
-4. Đọc hoặc khóa dữ liệu có thẩm quyền cần để tính quyền lợi.
-5. Thử tạo coupon_redemption với business key được bảo vệ.
-6. Nếu tạo được, áp dụng giảm giá và lưu kết quả trong cùng transaction.
-7. Nếu không tạo được, không áp dụng thêm giảm giá; phân loại record cũ.
-8. Commit trước khi xác nhận kết quả thay đổi đã bền vững.
+1. Authenticate and determine the tenant and customer permitted for the operation.
+2. Parse and validate the command, and verify authorization on the campaign and order.
+3. Begin transaction.
+4. Read or lock authoritative data needed to compute the benefit.
+5. Attempt to create coupon_redemption with the protected business key.
+6. If created, apply the discount and persist the result in the same transaction.
+7. If not created, do not apply any additional discount; classify the existing record.
+8. Commit before confirming that the state change is durable.
 ```
 
-Ví dụ thao tác giành quyền tạo record:
+Example of claiming record creation:
 
 ```sql
 INSERT INTO coupon_redemption (
@@ -180,44 +180,44 @@ DO NOTHING
 RETURNING id;
 ```
 
-Có dòng trả về nghĩa là transaction hiện tại đã chèn được record. Điều đó chưa đồng nghĩa transaction đã commit hoặc tác động giảm giá đã hoàn tất.
+A returned row means the current transaction inserted the record. That does not yet mean the transaction has committed or the discount effect is complete.
 
-Không có dòng trả về nghĩa là không được cấp thêm quyền lợi. Cần đọc record theo đúng business key, kiểm tra quyền và phân loại theo hợp đồng.
+No returned row means no additional benefit may be granted. The existing record must be read by the exact business key, authorization checked, and the result classified according to the contract.
 
-Trong PostgreSQL, thao tác có thể phải đợi một transaction đang cạnh tranh cùng key kết thúc. Nếu transaction kia rollback, bên đang chờ có thể chèn thành công. Không cần bảo đảm request đến mạng trước luôn là bên thắng.
+In PostgreSQL, the operation may have to wait for a competing transaction on the same key to finish. If that other transaction rolls back, the waiting transaction may succeed in inserting. There is no need to guarantee that the request arriving first on the network always wins.
 
-Ở Read Committed, sau câu INSERT có conflict đã hoàn tất, dùng câu SELECT tiếp theo để đọc record đã commit khi cần. Các mức cô lập khác, timeout và cơ chế dọn dữ liệu có thể đòi hỏi xử lý khác; không mặc định mọi cách ghép INSERT và SELECT trong một snapshot đều thấy được record cạnh tranh.
+Under Read Committed, after the conflicting INSERT completes, use a subsequent SELECT to read the committed record when needed. Other isolation levels, timeouts, and cleanup mechanisms may require different handling; do not assume every way of combining INSERT and SELECT within a single snapshot will see the competing record.
 
-### 5.1. Vì sao phải cùng transaction?
+### 5.1. Why must it be in the same transaction?
 
-Nếu commit redemption trước rồi mới áp dụng giảm giá, process có thể chết ở giữa và để lại record đã chiếm quyền nhưng chưa có kết quả. Nếu áp dụng giảm giá trước rồi mới tạo redemption ở transaction khác, hai request có thể cùng tạo tác động trước khi một bên gặp lỗi trùng.
+If the redemption is committed first and the discount is applied afterward, the process may crash in between, leaving a record that has claimed the right without any result. If the discount is applied first and the redemption is created in another transaction, two requests can both produce side effects before one encounters the duplicate error.
 
-Với dữ liệu nội bộ, đặt record nhận quyền, thay đổi đơn và kết quả liên quan trong cùng transaction giúp chúng cùng commit hoặc cùng rollback.
+For internal data, placing the entitlement record, order update, and related results in the same transaction ensures they commit or roll back together.
 
-Nếu business flow thực sự cần trạng thái giữ chỗ dài hạn, hãy mô hình hóa nó bằng state machine và cơ chế phục hồi rõ ràng. Không coi mọi record chưa hoàn tất là được phép xóa rồi chạy lại.
+If the business flow genuinely requires a long-lived reservation state, model it with an explicit state machine and recovery mechanism. Do not treat every incomplete record as safe to delete and re-run.
 
-### 5.2. Unique không thay thế kiểm soát đồng thời trên đơn
+### 5.2. Unique does not replace concurrency control on the order
 
-Hai campaign khác nhau có thể có hai business key khác nhau nhưng cùng tác động vào một đơn. Unique theo campaign và customer không ngăn tổng giảm giá vượt mức cho phép.
+Two different campaigns can have two different business keys while modifying the same order. Uniqueness per campaign and customer does not prevent the total discount from exceeding the allowed limit.
 
-Đơn hàng cần cập nhật có điều kiện, khóa hoặc cơ chế transaction phù hợp để giữ các invariant về tổng tiền, trạng thái và kết hợp khuyến mãi. Các lớp này giải quyết vấn đề khác với tính duy nhất của quyền lợi.
+The order needs conditional updates, locks, or appropriate transaction mechanisms to maintain invariants on total amount, status, and promotion stacking. These layers solve a different problem from benefit uniqueness.
 
-## 6. Xử lý conflict mà không che giấu lỗi hoặc ghi đè dữ liệu
+## 6. Handle conflicts without hiding errors or overwriting data
 
-### 6.1. Xung đột không luôn là retry hợp lệ
+### 6.1. A conflict is not always a valid retry
 
-Giả sử record đã tồn tại cho khách hàng U và campaign C:
+Suppose a record already exists for customer U and campaign C:
 
-| Request mới | Cách diễn giải |
+| New request | Interpretation |
 | --- | --- |
-| Cùng command gốc, cùng đơn, caller còn quyền | Có thể trả lại kết quả đã ghi nếu API có hợp đồng replay |
-| Đổi sang đơn khác nhưng giữ customer và campaign | Một lần sử dụng khác bị business constraint chặn |
-| Cùng ID khách hàng nhưng caller không được đại diện | Lỗi quyền, không được đọc hay nhận kết quả cũ |
-| Khác tenant hợp lệ | Business key độc lập theo mô hình ví dụ |
+| Same original command, same order, caller still authorized | May return the recorded result if the API has a replay contract |
+| Switched to a different order while keeping customer and campaign | Another usage is blocked by the business constraint |
+| Same customer ID but caller is not authorized to represent them | Authorization error; must not read or receive the old result |
+| Different valid tenant | Independent business key under the example model |
 
-Không trả thành công chung chung cho mọi conflict. Client có thể hiểu nhầm quyền lợi đã được áp dụng cho đơn mới trong khi record cũ thuộc đơn khác.
+Do not return a generic success for every conflict. The client may mistakenly believe the benefit was applied to the new order while the old record belongs to a different order.
 
-Một lỗi minh họa cho caller được phép truy cập phạm vi:
+An illustrative error for a caller authorized to access the scope:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -225,54 +225,54 @@ Content-Type: application/json
 
 {
   "code": "CAMPAIGN_BENEFIT_ALREADY_CLAIMED",
-  "message": "Quyền lợi này đã được sử dụng trong phạm vi cho phép.",
+  "message": "This benefit has already been used within the allowed scope.",
   "requestId": "req-901"
 }
 ```
 
-Đây là lựa chọn hợp đồng của ví dụ. Không đưa order ID, dữ liệu khách hàng khác hoặc thông báo SQL nội bộ vào lỗi nếu caller không có quyền xem.
+This is an example contract choice. Do not include the order ID, another customer's data, or internal SQL messages in the error if the caller is not authorized to view them.
 
-### 6.2. Không ghi đè record gốc để làm hết conflict
+### 6.2. Do not overwrite the original record to eliminate conflicts
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ```sql
--- Sai với hợp đồng record gốc thuộc một lần sử dụng bất biến.
+-- Wrong for a contract where the original record represents an immutable single use.
 INSERT INTO coupon_redemption (...)
 VALUES (...)
 ON CONFLICT ON CONSTRAINT uq_redemption_once_per_customer
 DO UPDATE SET order_id = EXCLUDED.order_id;
 ```
 
-Thao tác này có thể chuyển một quyền lợi đã sử dụng sang đơn khác và làm mất dấu vết ban đầu. Nếu cho phép chuyển quyền lợi, đó phải là một command nghiệp vụ riêng, có quyền, state machine và xử lý tác động liên quan.
+This operation can transfer an already-used benefit to another order and erase the original audit trail. If transferring a benefit is allowed, it must be a dedicated business command with authorization, a state machine, and handling of related side effects.
 
-Tương tự, không xóa record cũ rồi chèn lại chỉ vì client nhận lỗi trùng.
+Similarly, do not delete the old record and re-insert merely because the client received a duplicate error.
 
-### 6.3. Phân loại lỗi bằng mã và constraint cụ thể
+### 6.3. Classify errors by specific codes and constraints
 
-Trong PostgreSQL, SQLSTATE `23505` biểu thị unique violation. Tuy nhiên, một bảng có thể có nhiều unique constraint, kể cả khóa chính kỹ thuật.
+In PostgreSQL, SQLSTATE `23505` indicates a unique violation. However, a table can have multiple unique constraints, including the technical primary key.
 
-Ứng dụng nên phân loại bằng SQLSTATE cùng thông tin constraint và ngữ cảnh thao tác, không dựa vào việc chuỗi lỗi có chứa từ “duplicate” hay không. Một lỗi trùng UUID kỹ thuật không mặc định là “khách hàng đã dùng quyền lợi”.
+The application should classify using SQLSTATE together with constraint metadata and operation context, rather than checking whether an error string contains the word "duplicate". A duplicate technical UUID error does not mean by default that "the customer has already used the benefit".
 
-Các lỗi foreign key, NOT NULL hoặc CHECK không nên bị chuyển hết thành cùng một lỗi trùng nghiệp vụ. Không trả trực tiếp tên bảng, giá trị nhạy cảm và chi tiết driver cho client.
+Foreign key, NOT NULL, or CHECK errors should not all be collapsed into the same business duplicate error. Do not return raw table names, sensitive values, or driver details to the client.
 
-Nếu dùng INSERT thông thường và gặp lỗi constraint trong PostgreSQL, transaction có thể ở trạng thái lỗi cho đến khi rollback hoặc rollback về savepoint phù hợp. Không catch exception rồi tiếp tục SELECT trên transaction đã lỗi như thể chưa có gì xảy ra.
+If a regular INSERT is used and hits a constraint error in PostgreSQL, the transaction can enter an aborted state until rolled back or rolled back to an appropriate savepoint. Do not catch the exception and continue running SELECT on an aborted transaction as if nothing happened.
 
-`ON CONFLICT` theo đúng constraint dự kiến giúp xử lý đường cạnh tranh bình thường mà không che mọi lỗi khác. Dùng `DO NOTHING` không chỉ rõ mục tiêu có thể vô tình che một xung đột khác mà ứng dụng cần biết.
+Targeted `ON CONFLICT` on the expected constraint handles the normal contention path without masking all other errors. Using `DO NOTHING` without specifying a target can accidentally swallow a different conflict that the application needs to know about.
 
-## 7. Tenant, foreign key và quyền đối tượng
+## 7. Tenants, foreign keys, and object-level authorization
 
-### 7.1. Uniqueness đúng scope chưa chứng minh dữ liệu thuộc đúng tenant
+### 7.1. Correctly scoped uniqueness does not prove data belongs to the right tenant
 
-Ràng buộc:
+The constraint:
 
 ```text
 UNIQUE (tenant_id, campaign_id, customer_id)
 ```
 
-không tự chứng minh campaign, customer và order đều thuộc tenant đó. Nếu các ID được tham chiếu mà không ràng buộc tenant, một hàng có thể kết hợp đối tượng từ những tenant khác nhau.
+does not by itself prove that the campaign, customer, and order all belong to that tenant. If referenced IDs are not tenant-constrained, a row could combine objects from different tenants.
 
-Ví dụ bổ sung foreign key, giả định bảng cha có khóa duy nhất tương ứng:
+Example adding foreign keys, assuming parent tables have corresponding unique keys:
 
 ```sql
 ALTER TABLE coupon_redemption
@@ -286,13 +286,13 @@ FOREIGN KEY (tenant_id, customer_id)
 REFERENCES customer_account (tenant_id, id);
 ```
 
-Bảng cha cần có primary key hoặc unique constraint phù hợp trên bộ cột được tham chiếu. Việc `id` riêng lẻ là primary key không có nghĩa mọi hệ quản trị tự chấp nhận một foreign key tham chiếu bộ `(tenant_id, id)` mà không có cấu trúc khóa tương ứng.
+Parent tables must have a matching primary key or unique constraint on the referenced column set. Just because `id` alone is a primary key does not mean every DBMS automatically accepts a foreign key referencing `(tenant_id, id)` without a corresponding key definition.
 
-### 7.2. Đúng tenant vẫn chưa chắc đúng khách hàng của đơn
+### 7.2. Right tenant still does not guarantee right customer for the order
 
-Hai customer trong cùng tenant có thể có hai đơn khác nhau. Foreign key chỉ trên `(tenant_id, order_id)` chưa buộc `customer_id` của redemption trùng customer của đơn.
+Two customers in the same tenant can have two different orders. A foreign key solely on `(tenant_id, order_id)` does not enforce that the redemption's `customer_id` matches the order's customer.
 
-Nếu mô hình yêu cầu điều đó và cột customer của đơn có ngữ nghĩa ổn định phù hợp, có thể biểu diễn quan hệ bằng khóa ghép:
+If the model requires this and the order's customer column has appropriate stable semantics, the relationship can be expressed using a composite key:
 
 ```sql
 ALTER TABLE purchase_order
@@ -305,21 +305,21 @@ FOREIGN KEY (tenant_id, order_id, customer_id)
 REFERENCES purchase_order (tenant_id, id, customer_id);
 ```
 
-Cần quyết định rõ hành vi khi đổi chủ sở hữu hoặc chuyển đơn: không để một cập nhật quan hệ vô tình chuyển lịch sử nhận quyền lợi. Nếu quan hệ không được biểu diễn như ví dụ, application vẫn phải kiểm tra và giữ nó nhất quán bằng cơ chế transaction phù hợp.
+Behavior on ownership change or order transfer must be explicitly decided: do not let a relationship update inadvertently reassign benefit claim history. If the relationship is not expressed as shown, the application must still verify it and keep it consistent with an appropriate transaction mechanism.
 
-### 7.3. Foreign key không thay authorization
+### 7.3. Foreign keys do not replace authorization
 
-Một caller biết customer ID hợp lệ có thể cố tạo redemption cho người khác để chiếm lượt nhận của họ. Mọi foreign key và unique constraint đều có thể thỏa mãn trong khi hành động vẫn trái phép.
+A caller who knows a valid customer ID could try to create a redemption for someone else to consume their claim. Every foreign key and unique constraint can be satisfied while the action remains unauthorized.
 
-Máy chủ phải xác minh caller được thao tác thay customer và được dùng order, campaign tương ứng. Tenant và business subject không được lấy nguyên từ body rồi coi là đã được cấp quyền.
+The server must verify that the caller is authorized to act on behalf of the customer and to use the corresponding order and campaign. Tenant and business subject must not be taken verbatim from the request body and treated as authorized.
 
-## 8. NULL, chuẩn hóa và quy tắc so sánh
+## 8. NULLs, normalization, and comparison rules
 
-### 8.1. Cột thuộc business key thường cần NOT NULL
+### 8.1. Columns in a business key usually require NOT NULL
 
-Trong PostgreSQL, UNIQUE theo mặc định cho phép nhiều giá trị NULL. Một bộ unique ghép có thành phần NULL có thể không tạo bảo đảm mà ứng dụng đang tưởng rằng nó có.
+In PostgreSQL, UNIQUE allows multiple NULL values by default. A composite unique tuple containing a NULL component may not provide the guarantee the application assumes it has.
 
-Ví dụ cấu trúc yếu:
+Weak schema example:
 
 ```sql
 CREATE TABLE external_reference (
@@ -331,19 +331,19 @@ CREATE TABLE external_reference (
 );
 ```
 
-Nếu `partner_reference` bắt buộc cho một giao dịch được tiếp nhận, để nó NULL có thể mở đường tạo nhiều record không được phân biệt đúng.
+If `partner_reference` is required for an accepted transaction, leaving it nullable can open the door to creating multiple indistinguishable records.
 
-Hãy xác định ngữ nghĩa:
+Define the semantics:
 
-- Nếu thành phần bắt buộc để xác lập danh tính, dùng NOT NULL và kiểm tra giá trị hợp lệ.
-- Nếu reference thực sự tùy chọn, phải nói rõ uniqueness áp dụng khi nào.
-- Nếu yêu cầu các giá trị thiếu cũng xung đột nhau, dùng cơ chế database hỗ trợ đúng ngữ nghĩa đó hoặc đổi mô hình dữ liệu; không giả định mặc định của mọi hệ quản trị giống nhau.
+- If a component is required to establish identity, use NOT NULL and validate values.
+- If the reference is genuinely optional, specify explicitly when uniqueness applies.
+- If missing values must also conflict with one another, use a database mechanism that supports those semantics or change the data model; do not assume defaults are identical across all DBMSs.
 
-Không tự thay NULL bằng chuỗi rỗng hay một ID giả mà chưa phân tích va chạm với giá trị hợp lệ. NOT NULL cũng không loại bỏ chuỗi rỗng hoặc chuỗi chỉ có khoảng trắng.
+Do not blindly replace NULL with an empty string or a dummy ID without analyzing collisions with valid values. NOT NULL also does not eliminate empty strings or whitespace-only strings.
 
-### 8.2. Hai giá trị giống nhau theo nghiệp vụ phải được biểu diễn nhất quán
+### 8.2. Semantically identical business values must be represented consistently
 
-Ví dụ mã chiến dịch chỉ cho phép chữ hoa ASCII, chữ số, `_` và `-`. Có thể lưu một dạng chuẩn với điều kiện rõ ràng:
+For example, a campaign code allows only ASCII uppercase letters, digits, `_`, and `-`. A canonical form can be stored with an explicit condition:
 
 ```sql
 CREATE TABLE campaign_code_registry (
@@ -356,25 +356,25 @@ CREATE TABLE campaign_code_registry (
 );
 ```
 
-Ví dụ này từ chối dạng không đúng hợp đồng ở database. Nếu application cho phép client nhập chữ thường và chuẩn hóa trước khi lưu, quy tắc chuyển đổi phải xác định và thống nhất ở mọi đường ghi.
+This example rejects non-conforming forms at the database. If the application allows clients to enter lowercase and normalizes before saving, the conversion rules must be deterministic and consistent across all write paths.
 
-Với dữ liệu Unicode, mã từ đối tác hoặc định danh phân biệt hoa thường, không áp dụng viết thường và trim một cách máy móc. Collation, Unicode normalization và quy tắc dấu cách có thể thay đổi quan hệ “bằng nhau”.
+For Unicode data, partner-supplied codes, or case-sensitive identifiers, do not mechanically apply lowercasing and trimming. Collation, Unicode normalization, and whitespace rules can alter equality semantics.
 
-Unique constraint chỉ kiểm tra theo biểu diễn và quy tắc so sánh được cấu hình. Nó không tự biết hai tài khoản có thuộc cùng người ngoài đời hay hai chuỗi có cùng ý nghĩa nghiệp vụ.
+A unique constraint only checks according to the configured representation and comparison rules. It does not automatically know whether two accounts belong to the same real-world person or whether two strings carry the same business meaning.
 
-## 9. Tính duy nhất theo trạng thái và vòng đời dữ liệu
+## 9. State-based uniqueness and data lifecycle
 
-### 9.1. Khi chỉ một record đang chiếm quyền được phép tồn tại
+### 9.1. When only one slot-occupying record is permitted
 
-Một membership có thể có nhiều bản ghi lịch sử nhưng chỉ một bản ghi đang chiếm suất. Giả sử các trạng thái chiếm suất là:
+A membership can have many historical records, yet only one record occupying a slot. Suppose the slot-occupying states are:
 
 ```text
 PENDING, ACTIVE, CANCEL_PENDING, UNKNOWN
 ```
 
-`UNKNOWN` vẫn chiếm suất vì hệ thống chưa biết tác động cũ đã kết thúc hay chưa. `CANCEL_PENDING` chưa giải phóng suất cho đến khi việc hủy được xác nhận theo nghiệp vụ.
+`UNKNOWN` still occupies the slot because the system does not yet know whether the prior side effect completed. `CANCEL_PENDING` has not yet released the slot until cancellation is confirmed per business rules.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE UNIQUE INDEX uq_membership_occupied_slot
@@ -382,122 +382,122 @@ ON membership (tenant_id, program_id, customer_id)
 WHERE state IN ('PENDING', 'ACTIVE', 'CANCEL_PENDING', 'UNKNOWN');
 ```
 
-Đây là partial unique index, không phải cú pháp UNIQUE constraint toàn bảng. Khi xử lý INSERT hoặc UPDATE, application cần dùng cách nhận diện conflict phù hợp với loại chỉ mục và cú pháp của database.
+This is a partial unique index, not a table-wide UNIQUE constraint syntax. When handling INSERT or UPDATE, the application must use conflict detection compatible with the index type and database syntax.
 
-Nếu chỉ đưa `ACTIVE` vào predicate, hai record `PENDING` có thể cùng được tạo rồi cùng bắt đầu cấp quyền bên ngoài. Việc một UPDATE sau đó gặp lỗi unique có thể đã quá muộn để ngăn tác động trùng.
+If only `ACTIVE` is included in the predicate, two `PENDING` records can be created concurrently and both start granting external entitlements. A subsequent UPDATE hitting a unique error may be too late to prevent duplicate side effects.
 
-Mọi cập nhật trạng thái phải tuân theo state machine, quyền và kết quả thực tế. Caller không được tự chuyển record cũ sang trạng thái ngoài predicate để mở thêm suất.
+All state updates must follow the state machine, authorization, and actual outcome. A caller must not be allowed to transition an old record out of the predicate to open a new slot.
 
-### 9.2. Không thêm cờ active vào unique một cách máy móc
+### 9.2. Do not mechanically add an active flag to unique
 
 ```text
 UNIQUE (tenant_id, program_id, customer_id, active)
 ```
 
-Cấu trúc này thường chỉ cho phép một hàng `active=true` và một hàng `active=false` cho cùng bộ khóa, thay vì một hàng hoạt động và nhiều hàng lịch sử. Nó cũng có thể có hành vi ngoài dự kiến nếu cờ được để NULL.
+This structure typically allows only one `active=true` row and one `active=false` row for the same key tuple, rather than one active row and many historical rows. It can also behave unexpectedly if the flag is left NULL.
 
-Partial unique index hoặc tách bảng trạng thái hiện hành với bảng lịch sử thường diễn đạt rõ hơn, tùy mô hình.
+A partial unique index or separating the current-state table from the history table usually expresses this more clearly, depending on the model.
 
-### 9.3. Thời gian và soft delete cần chính sách riêng
+### 9.3. Time and soft delete require dedicated policies
 
-Một partial index không nên được thiết kế như thể predicate theo `now()` sẽ tự đánh giá lại mọi hàng theo thời gian trôi qua. Trong PostgreSQL, biểu thức dùng cho predicate của index còn phải đáp ứng yêu cầu về tính bất biến. Hãy dùng trạng thái được duy trì đúng hoặc một mô hình thời gian khác phù hợp.
+A partial index should not be designed as if a predicate using `now()` will automatically re-evaluate every row as time passes. In PostgreSQL, expressions used in an index predicate must also satisfy immutability requirements. Use properly maintained state or another suitable temporal model.
 
-Nếu quy tắc là “không có hai khoảng hiệu lực chồng nhau”, unique trên thời điểm bắt đầu hoặc kết thúc thường không đủ. Có thể cần exclusion constraint, khóa hoặc transaction isolation phù hợp với predicate và database mục tiêu.
+If the rule is "no two overlapping validity intervals", uniqueness on the start or end timestamp is usually insufficient. Exclusion constraints, locks, or transaction isolation aligned with the predicate and target database may be required.
 
-Với soft delete, một unique index chỉ áp dụng khi `deleted_at IS NULL` cho phép tạo lại business key sau khi xóa mềm. Điều đó đúng hay sai phụ thuộc chính sách cấp lại, không phải chỉ là lựa chọn tiện cho màn hình quản trị.
+With soft delete, a unique index applying only when `deleted_at IS NULL` allows the business key to be recreated after soft deletion. Whether that is right or wrong depends on the re-grant policy, not merely convenience for an admin UI.
 
-### 9.4. Xóa record có thể xóa luôn hàng rào chống trùng
+### 9.4. Deleting records can delete the anti-duplication barrier
 
-Nếu coupon chỉ được dùng một lần trọn chiến dịch, xóa redemption để dọn dữ liệu có thể khiến cùng business key được cấp lại. Cần retention hoặc dấu vết tối thiểu phù hợp để giữ invariant sau khi đã dọn dữ liệu hiển thị.
+If a coupon may be used only once per campaign, deleting redemptions for data cleanup can allow the same business key to be claimed again. Appropriate retention or a minimal marker is needed to preserve the invariant after display data is purged.
 
-Không coi việc xóa audit, archive hoặc chuyển bảng là thao tác thuần vận hành nếu nó làm mất phạm vi constraint. Cần xác định nguồn nào còn có thẩm quyền nhận diện quyền lợi đã dùng.
+Do not treat deleting audit records, archiving, or moving tables as purely operational tasks if doing so removes the constraint scope. Determine which source remains authoritative for recognizing already-used benefits.
 
-## 10. Phân biệt business uniqueness với idempotency
+## 10. Distinguish business uniqueness from idempotency
 
-Hai lớp thường đi cùng nhau nhưng không thay thế nhau:
+The two layers often work together but do not replace each other:
 
-| Lớp | Bảo vệ điều gì? | Caller đổi khóa request thì sao? |
+| Layer | What does it protect? | What if the caller changes the request key? |
 | --- | --- | --- |
-| Idempotency | Nhận diện các lần gửi lại cùng ý định theo scope và key | Một key mới có thể là một ý định mới đối với lớp này |
-| Unique business constraint | Không cho hai record cùng business identity tồn tại trong phạm vi quy định | Vẫn chặn dù caller dùng key mới |
+| Idempotency | Identifies retries of the same intent by scope and key | A new key can look like a new intent to this layer |
+| Unique business constraint | Prevents two records with the same business identity from existing within the defined scope | Still blocks even if the caller uses a new key |
 
-Ví dụ:
+Example:
 
 ```text
-K1 + nhận quyền lợi campaign C cho customer U -> thành công
-K1 + cùng command -> replay theo hợp đồng idempotency
-K2 + nhận lại quyền lợi C cho U -> business unique chặn
-K1 + đổi sang command khác -> idempotency mismatch nếu cùng scope
+K1 + claim campaign C benefit for customer U -> succeeds
+K1 + same command -> replayed per idempotency contract
+K2 + claim benefit C for U again -> blocked by business unique
+K1 + changed to a different command -> idempotency mismatch if in the same scope
 ```
 
-Business key không nên lấy trực tiếp từ một giá trị ngẫu nhiên mà attacker có quyền đổi nếu quy tắc thực sự gắn với customer và campaign.
+The business key should not be taken directly from a random value that an attacker can change if the rule actually binds to the customer and campaign.
 
-Tương tự, `UNIQUE (tenant_id, refund_request_id)` chỉ bảo đảm một record cho một refund request. Nếu caller có thể tạo nhiều refund request hợp lệ khác nhau, hệ thống vẫn phải giữ invariant về tổng tiền đã hoàn và đang được giữ chỗ.
+Similarly, `UNIQUE (tenant_id, refund_request_id)` only guarantees one record per refund request. If a caller can create multiple valid distinct refund requests, the system must still uphold invariants on total refunded and reserved amounts.
 
-Một mã tham chiếu do đối tác cấp có thể là business key hợp lệ nếu hợp đồng thực sự yêu cầu đối tác không tái sử dụng mã trong namespace đó. Cần ràng buộc đúng đối tác ổn định, không chỉ một credential hiện tại.
+A partner-issued reference code can be a valid business key if the contract genuinely requires the partner not to reuse codes in that namespace. The constraint must bind the stable partner identity, not just a current credential.
 
-## 11. Những invariant mà UNIQUE không thể tự bảo vệ
+## 11. Invariants that UNIQUE cannot protect on its own
 
-| Quy tắc | Vì sao UNIQUE chưa đủ? | Cơ chế bổ sung có thể cần |
+| Rule | Why is UNIQUE not enough? | Additional mechanisms that may be needed |
 | --- | --- | --- |
-| Tổng giảm giá không vượt tổng tiền đơn | Có nhiều redemption hợp lệ với key khác nhau | Cập nhật có điều kiện, khóa hoặc transaction phù hợp |
-| Tổng hoàn tiền không vượt số đã thu | Mỗi refund request khác nhau vẫn duy nhất | Sổ giao dịch, giữ chỗ và invariant tổng |
-| Người tạo không tự phê duyệt | Record vẫn có thể duy nhất nhưng actor sai | Authorization và kiểm tra phân tách nhiệm vụ |
-| Trạng thái không bị lùi | Cùng một record có thể bị UPDATE sai | State machine, version và điều kiện chuyển trạng thái |
-| Dữ liệu thuộc đúng tenant | Bộ unique không kiểm tra quan hệ đối tượng | Foreign key ghép và quyền đối tượng |
-| Hai khoảng đặt chỗ không chồng nhau | Hai khoảng khác điểm đầu vẫn có thể chồng | Cơ chế chống chồng khoảng hoặc điều phối đúng |
-| Một tác động ngoài chỉ xảy ra một lần | Database không rollback được dịch vụ ngoài | Outbox, idempotency phía nhận và đối soát |
+| Total discount does not exceed order total | Multiple valid redemptions can have different keys | Conditional updates, locks, or suitable transactions |
+| Total refund does not exceed captured amount | Distinct refund requests are each unique | Ledger, reservations, and aggregate invariants |
+| Creator does not self-approve | Record can still be unique with the wrong actor | Authorization and segregation-of-duties checks |
+| Status does not regress | The same record can be updated improperly | State machine, version, and transition conditions |
+| Data belongs to the right tenant | Unique tuple does not verify object relationships | Composite foreign keys and object-level authorization |
+| Two reservation intervals do not overlap | Two intervals with different start points can still overlap | Interval-overlap prevention or proper coordination |
+| An external side effect occurs only once | The database cannot roll back an external service | Outbox, receiver-side idempotency, and reconciliation |
 
-Check constraint và foreign key nên bổ sung khi biểu diễn được quy tắc. Transaction và isolation phải bao trọn các bước đọc–ghi quyết định. Không chọn một constraint rồi coi mọi đường lạm dụng logic đã được giải quyết.
+Check constraints and foreign keys should be added wherever rules can be expressed. Transactions and isolation must encompass the decision-making read-write steps. Do not pick one constraint and assume every logic-abuse path is solved.
 
-## 12. Nhiều service, shard và tác động bên ngoài
+## 12. Multiple services, shards, and external side effects
 
-### 12.1. Tính duy nhất cục bộ chưa chắc là tính duy nhất toàn hệ thống
+### 12.1. Local uniqueness is not necessarily system-wide uniqueness
 
-Nếu hai shard đều có `UNIQUE (tenant_id, campaign_id, customer_id)` nhưng cùng business key có thể ghi vào cả hai shard, mỗi shard có thể chấp nhận một hàng.
+If two shards both have `UNIQUE (tenant_id, campaign_id, customer_id)` but the same business key can be written to both shards, each shard can accept one row.
 
-Routing cần đưa cùng business identity đến cùng nơi có thẩm quyền, hoặc có cơ chế uniqueness phân tán đáp ứng yêu cầu. Không thêm shard ID hay region ID vào business key chỉ để các bản sao không còn conflict nếu nghiệp vụ vẫn yêu cầu một lần trên toàn hệ thống.
+Routing must direct the same business identity to the same authoritative place, or a distributed uniqueness mechanism meeting requirements must be used. Do not add shard ID or region ID to the business key merely so replicas stop conflicting if the business still requires once system-wide.
 
-Đồng bộ bất đồng bộ rồi chọn một bản ghi thắng không hoàn tác hai quyền lợi đã được cấp. Việc hội tụ record sau đó khác với việc ngăn tác động trùng ngay từ đầu.
+Asynchronous synchronization followed by picking a winning record does not undo two benefits that were already granted. Later record convergence is different from preventing duplicate side effects upfront.
 
-### 12.2. Unique phải bao phủ mọi đường ghi được phép
+### 12.2. Uniqueness must cover all permitted write paths
 
-Một constraint ở database có thể chặn cả API, batch và job nền nếu chúng cùng ghi đúng bảng được bảo vệ. Nhưng vẫn có thể bị bỏ qua về mặt nghiệp vụ khi:
+A database constraint can block APIs, batches, and background jobs if they all write to the same protected table. However, it can still be bypassed in business terms when:
 
-- Một service khác lưu record tương đương ở bảng riêng không có hàng rào chung.
-- Một job tạo tác động trước khi ghi vào bảng có unique.
-- Công cụ quản trị xóa record nhận diện rồi cấp lại.
-- Một tài khoản đặc quyền thay đổi hoặc gỡ constraint ngoài quy trình kiểm soát.
-- Hệ thống archive dữ liệu sang nơi khác nhưng tiếp tục nhận ghi mới mà không tra cứu dấu vết cũ.
+- Another service stores an equivalent record in a separate table without a shared barrier.
+- A job produces side effects before writing to the table with the unique constraint.
+- An admin tool deletes the identifying record and re-grants it.
+- A privileged account alters or drops the constraint outside change-control processes.
+- The system archives data elsewhere while continuing to accept new writes without checking historical traces.
 
-Quyền của tài khoản ứng dụng không nên bao gồm thay đổi schema nếu ứng dụng không cần nhiệm vụ đó. Tuy nhiên, giới hạn quyền kỹ thuật cũng không thay thế quy trình nghiệp vụ cho các thao tác sửa dữ liệu đặc quyền.
+The application account's privileges should not include altering schema if the application does not need that duty. However, technical privilege restrictions also do not replace business workflows for privileged data corrections.
 
-### 12.3. Ghi ý định và outbox trước tác động ngoài
+### 12.3. Record intent and outbox before external side effects
 
-Mẫu nguy hiểm là gọi bên cấp quyền lợi hoặc nhà cung cấp thanh toán trước, rồi mới INSERT record có unique. Hai request có thể cùng tạo tác động; chỉ sau đó một bên mới biết mình bị trùng.
+A dangerous pattern is calling the benefit issuer or payment provider first, then inserting the record with the unique constraint. Two requests can both trigger the side effect; only afterward does one discover it is a duplicate.
 
-Một hướng thiết kế:
+One design approach:
 
 ```text
-Transaction nội bộ:
-    giành business identity bằng constraint
-    kiểm tra và ghi trạng thái nghiệp vụ
-    ghi command vào outbox với intent ổn định
+Internal transaction:
+    claim business identity via constraint
+    validate and record business state
+    write command to outbox with a stable intent
     commit
 
 Worker:
-    giao command có thể được gửi lại
-    dùng idempotency hoặc định danh nghiệp vụ ở nơi tạo tác động
-    ghi kết quả và đối soát khi chưa xác định
+    deliver command (may be retried)
+    use idempotency or business identifier at the side-effect target
+    record outcome and reconcile when indeterminate
 ```
 
-Outbox không tạo bảo đảm giao đúng một lần. Unique trên record nội bộ cũng không đủ nếu mỗi lần worker gửi lại đều tạo tác động mới ở downstream. Cần giữ định danh ý định và hiểu namespace chống trùng của bên nhận.
+An outbox does not guarantee exactly-once delivery. Uniqueness on the internal record is also insufficient if each worker retry creates a new side effect downstream. Preserve the intent identifier and understand the receiver's deduplication namespace.
 
-## 13. Thêm constraint vào dữ liệu đang tồn tại
+## 13. Adding constraints to existing data
 
-Đối với một bảng legacy chưa có ràng buộc, không nên chỉ thêm UNIQUE rồi chờ database tự quyết định bản ghi nào đúng.
+For a legacy table without constraints, do not simply add UNIQUE and wait for the database to decide which record is right.
 
-Một truy vấn khảo sát trùng theo business key:
+A query to inspect duplicates by business key:
 
 ```sql
 SELECT tenant_id, campaign_id, customer_id, COUNT(*) AS duplicate_count
@@ -506,80 +506,80 @@ GROUP BY tenant_id, campaign_id, customer_id
 HAVING COUNT(*) > 1;
 ```
 
-Cũng cần kiểm tra NULL, giá trị sai định dạng, quy tắc chuẩn hóa và các quan hệ tenant. Không chỉ tìm hai chuỗi giống hệt nếu nghiệp vụ định nghĩa bằng nhau theo dạng chuẩn khác.
+Also inspect NULLs, malformed values, normalization rules, and tenant relationships. Do not look only for identical strings if the business defines equality under a different canonical form.
 
-Quy trình thay đổi cần xác định:
+The change process should establish:
 
-1. Invariant và business key cuối cùng đã được thống nhất.
-2. Những đường ghi nào có thể tiếp tục tạo dữ liệu trùng trong lúc xử lý dữ liệu cũ.
-3. Mỗi nhóm trùng đã gây tác động nghiệp vụ gì: quyền lợi đã cấp, tiền đã chuyển, hóa đơn đã phát hành.
-4. Cách đối soát, hợp nhất hoặc bù trừ theo nghiệp vụ, giữ audit trail phù hợp.
-5. Cách đưa constraint hoặc unique index vào mà không để cửa sổ ghi trùng mới và phù hợp khả năng migration của database.
-6. Cách kiểm tra ràng buộc đã có hiệu lực và application xử lý conflict đúng.
+1. The final agreed-upon invariant and business key.
+2. Which write paths can continue creating duplicate data while legacy data is being remediated.
+3. What business effects each duplicate group has caused: benefits granted, money transferred, invoices issued.
+4. How to reconcile, merge, or compensate according to business rules while preserving an appropriate audit trail.
+5. How to introduce the constraint or unique index without leaving a window for new duplicate writes and in line with the database's migration capabilities.
+6. How to verify the constraint is active and the application handles conflicts properly.
 
-Không xóa tùy tiện một hàng trùng chỉ vì nó có thời điểm tạo muộn hơn. Xóa record không thu hồi tác động bên ngoài và có thể phá foreign key hoặc lịch sử kiểm toán.
+Do not arbitrarily delete a duplicate row just because it has a later creation timestamp. Deleting a record does not revoke external side effects and can break foreign keys or audit history.
 
-Việc tạo index online, đồng thời hoặc chuyển index thành constraint có điều kiện riêng theo hệ quản trị. Cần chuẩn bị phương án theo database thực tế, khả năng khóa và trạng thái khi migration thất bại. Các bước trong bài là hướng dẫn thiết kế; không phải lệnh yêu cầu chạy migration trên một hệ thống đang hoạt động.
+Online/concurrent index creation or promoting an index to a constraint has DBMS-specific conditions. Prepare a plan tailored to the actual database, lock behavior, and failure state during migration. The steps in this article are design guidance, not commands to run migrations on a live production system.
 
-## 14. Ma trận kiểm thử business uniqueness
+## 14. Business uniqueness test matrix
 
-Giả định chính sách chính: mỗi customer chỉ có một redemption cho mỗi campaign trong một tenant, không cấp lại khi xóa mềm.
+Primary policy assumption: each customer has at most one redemption per campaign within a tenant, with no re-grant on soft delete.
 
-| Ca kiểm thử | Kết quả cần có |
+| Test case | Expected result |
 | --- | --- |
-| Hai request tuần tự cùng business key | Không tạo record hoặc tác động thứ hai |
-| Nhiều request đồng thời trên nhiều connection | Tối đa một transaction tạo được record tương ứng |
-| Cùng business key nhưng UUID record khác nhau | Vẫn bị business unique chặn |
-| Cùng business key nhưng idempotency key khác nhau | Vẫn giữ invariant một lần |
-| Cùng customer và campaign, đổi order | Không cấp quyền lợi ở order mới trái chính sách |
-| Cùng UUID kỹ thuật nhưng business key khác | Phân loại đúng lỗi khóa chính, không giả thành đã dùng quyền lợi |
-| Cùng command được gửi lại sau mất response | Replay hoặc conflict đúng hợp đồng; không tạo thêm giảm giá |
-| Customer khác hợp lệ trong cùng campaign | Có thể nhận độc lập nếu quy tắc cho phép |
-| Cùng giá trị định danh trong tenant khác hợp lệ | Không xung đột ngoài phạm vi đã chọn |
-| Caller dùng customer hoặc order của người khác | Từ chối quyền, không chiếm lượt của nạn nhân |
-| Kết hợp campaign, customer, order từ tenant khác nhau | Bị kiểm tra quyền và ràng buộc quan hệ phù hợp chặn |
-| Thành phần business key bị thiếu hoặc NULL | Không lọt qua invariant do cấu hình nullable ngoài ý muốn |
-| Mã sai chuẩn, khác hoa thường hoặc thêm khoảng trắng | Hành vi đúng hợp đồng biểu diễn, không tạo hai danh tính ngoài ý muốn |
-| Transaction thắng giành record nhưng rollback ở bước áp dụng | Không để tác động nội bộ hoặc claim đã commit một nửa |
-| Request còn lại đang chờ khi transaction trước rollback | Có thể tiếp tục theo cơ chế database mà vẫn chỉ có kết quả hợp lệ |
-| Conflict xảy ra rồi application cố đọc record cũ | Dùng transaction còn hợp lệ hoặc đường rollback/savepoint đúng |
-| Hai campaign hợp lệ cùng áp dụng vào một order | Tổng giảm giá và state machine vẫn đúng, dù uniqueness riêng đều thỏa |
-| Tạo hai membership PENDING đồng thời | Partial unique theo trạng thái chiếm suất chặn đúng |
-| Record đang UNKNOWN hoặc CANCEL_PENDING | Không mở suất mới trước khi có kết quả chắc chắn theo chính sách |
-| Nhiều record lịch sử không còn chiếm suất | Được phép nếu mô hình trạng thái quy định như vậy |
-| Xóa mềm redemption rồi thử dùng lại | Không vô tình cấp lại nếu chính sách một lần trọn campaign |
-| Cùng business key được gửi đến hai shard hoặc region | Nơi có thẩm quyền chung ngăn hai tác động nếu cam kết toàn hệ thống |
-| Worker giao lại cùng command downstream | Không tạo thêm tác động bên ngoài |
-| Dọn hoặc archive record cũ rồi thử nhận lại | Invariant vẫn giữ theo retention và dấu vết đã thiết kế |
+| Two sequential requests with the same business key | No second record or side effect is created |
+| Multiple concurrent requests over separate connections | At most one transaction creates the corresponding record |
+| Same business key but different record UUIDs | Still blocked by business unique |
+| Same business key but different idempotency keys | Once-only invariant still holds |
+| Same customer and campaign, different order | Benefit is not granted on the new order against policy |
+| Same technical UUID but different business keys | Classified accurately as primary key error, not misrepresented as benefit already used |
+| Same command resent after lost response | Replay or conflict per contract; no extra discount created |
+| Different valid customer in the same campaign | Can claim independently if rules permit |
+| Same identifier values in another valid tenant | No conflict outside the chosen scope |
+| Caller uses someone else's customer or order | Authorization denied; victim's claim slot is not consumed |
+| Combining campaign, customer, order from different tenants | Blocked by authorization checks and appropriate relational constraints |
+| Business key component missing or NULL | Does not slip past invariant due to unintended nullability |
+| Non-canonical code, different case, or extra whitespace | Behavior matches representation contract; no unintended dual identities |
+| Winning transaction claims record then rolls back during apply step | No half-committed internal side effects or claim left behind |
+| Remaining waiting request when prior transaction rolls back | May proceed per database semantics while producing only a valid outcome |
+| Conflict occurs and application attempts to read old record | Uses a valid transaction or proper rollback/savepoint path |
+| Two valid campaigns both applied to one order | Total discount and state machine remain valid even though individual uniqueness holds |
+| Creating two PENDING memberships concurrently | Partial unique on slot-occupying states blocks properly |
+| Record in UNKNOWN or CANCEL_PENDING | No new slot opened before a certain outcome per policy |
+| Multiple historical records no longer occupying slots | Allowed if the state model specifies so |
+| Soft-delete redemption then try to use again | Not accidentally re-granted under once-per-campaign policy |
+| Same business key sent to two shards or regions | Shared authoritative point prevents two side effects if system-wide guarantee is promised |
+| Worker redelivers the same downstream command | No extra external side effect created |
+| Purge or archive old records then try to claim again | Invariant preserved per designed retention and marker |
 
-Để kiểm tra cạnh tranh, dùng connection độc lập và điểm đồng bộ để các transaction cùng tới bước INSERT. Gửi lần lượt nhiều request không chứng minh hệ thống chịu được race condition.
+To test contention, use independent connections and a synchronization barrier so transactions reach the INSERT step together. Sending multiple requests sequentially does not prove the system withstands race conditions.
 
-Cần quan sát số record đã commit, số lần giảm giá, số command downstream và kết quả cuối của tài nguyên. Một unique violation xuất hiện trong log không chứng minh tác động trùng chưa xảy ra trước đó.
+Observe committed record counts, discount applications, downstream commands, and final resource state. A unique violation appearing in logs does not prove a duplicate side effect did not happen beforehand.
 
-## 15. Quan sát vận hành và các điểm cần nhớ
+## 15. Operational observability and takeaways
 
-Những tín hiệu đáng theo dõi:
+Signals worth monitoring:
 
-- Số conflict theo constraint nghiệp vụ và loại thao tác.
-- Tỷ lệ gửi lại cùng command so với xung đột command khác trên cùng business key.
-- Sự gia tăng conflict sau thay đổi client, import hoặc triển khai mới.
-- Thời gian chờ khi nhiều transaction tranh chấp cùng identity.
-- Lỗi constraint ngoài dự kiến, transaction bị lỗi rồi tiếp tục dùng sai và các lần đối soát tác động ngoài.
-- Các thay đổi schema, vòng đời dữ liệu hoặc routing có thể làm mất phạm vi uniqueness.
+- Conflict counts by business constraint and operation type.
+- Ratio of retries of the same command versus conflicts from different commands on the same business key.
+- Spikes in conflicts after client changes, imports, or new deployments.
+- Wait times when multiple transactions contend for the same identity.
+- Unexpected constraint errors, mismanaged aborted transactions, and external side-effect reconciliations.
+- Schema, data lifecycle, or routing changes that could break uniqueness scope.
 
-Không đặt từng customer, order hay business key thành metric label không giới hạn. Log nên dùng tham chiếu nội bộ tối thiểu và quyền truy cập phù hợp; tránh ghi payload hoặc thông báo database chứa dữ liệu nhạy cảm ra kênh không được phép.
+Do not use individual customer, order, or business keys as unbounded metric labels. Logs should use minimal internal references with appropriate access controls; avoid writing payloads or database messages containing sensitive data to unauthorized channels.
 
-Trước khi chốt một unique business constraint, cần trả lời được:
+Before finalizing a unique business constraint, verify you can answer:
 
 ```text
-Điều chỉ được phép tồn tại một lần là gì?
-Phạm vi tenant, chủ thể, tài nguyên và vòng đời nào áp dụng?
-Những cột nào thực sự tạo business identity?
-NULL và quy tắc so sánh có mở khoảng trống không?
-Mọi đường ghi có đi qua cùng hàng rào không?
-Conflict là retry của command cũ hay một ý định mới bị từ chối?
-Record và tác động nội bộ có cùng transaction không?
-Tác động ngoài, xóa dữ liệu và phân tán qua shard được bảo vệ thế nào?
+What is allowed to exist only once?
+Which tenant, subject, resource, and lifecycle scopes apply?
+Which columns truly form the business identity?
+Do NULLs and comparison rules leave any gaps?
+Do all write paths pass through the same barrier?
+Is a conflict a retry of an old command or a rejected new intent?
+Are the record and internal side effects in the same transaction?
+How are external side effects, deletions, and sharding protected?
 ```
 
-Nguyên tắc cốt lõi: **định danh kỹ thuật duy nhất không đồng nghĩa với hành vi nghiệp vụ chỉ xảy ra một lần**. Hãy ràng buộc đúng business identity ở database, giữ transaction nhất quán và kiểm tra quyền cùng các invariant còn lại để thao tác trùng bị chặn tại nơi có thẩm quyền, kể cả khi caller đổi request key hoặc cố tạo cạnh tranh.
+Core principle: **a unique technical identifier does not mean a business behavior occurs only once**. Constrain the true business identity in the database, keep transactions consistent, and enforce authorization alongside remaining invariants so duplicate operations are blocked at the authoritative source—even when callers rotate request keys or intentionally induce contention.

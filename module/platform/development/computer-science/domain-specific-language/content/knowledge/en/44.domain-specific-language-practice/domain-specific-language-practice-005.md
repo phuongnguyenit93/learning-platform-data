@@ -1,19 +1,19 @@
-# Viết grammar
+# Writing a Grammar
 
-## 1. Grammar là gì trong một DSL?
+## 1. What is a grammar in a DSL?
 
-Trong một ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), **grammar** là tập quy tắc mô tả cách token được kết hợp thành những cấu trúc cú pháp hợp lệ.
+In a Domain-Specific Language (DSL), a **grammar** is the set of rules describing how tokens combine into valid syntactic structures.
 
-Grammar xác định một chương trình có hình thức như thế nào. Nó trả lời các câu hỏi:
+A grammar defines what form a program takes. It answers questions such as:
 
-- Một file DSL có thể chứa những thành phần nào?
-- Một declaration được viết theo thứ tự nào?
-- Expression gồm những toán tử và toán hạng nào?
-- Block bắt đầu và kết thúc bằng ký hiệu gì?
-- Function call, literal và identifier có hình thức ra sao?
-- Cấu trúc nào hợp lệ và cấu trúc nào phải bị parser từ chối?
+- What components can a DSL file contain?
+- In what order is a declaration written?
+- Which operators and operands make up an expression?
+- What symbols start and end a block?
+- What form do function calls, literals, and identifiers take?
+- Which structures are valid and which must be rejected by the parser?
 
-Ví dụ một DSL mô tả policy:
+Example of a DSL describing policies:
 
 ~~~text
 policy "Discount" {
@@ -27,13 +27,13 @@ policy "Discount" {
 }
 ~~~
 
-Grammar mô tả rằng một policy có keyword policy, tên dạng string, block chứa khai báo input và các statement; một statement có thể là let declaration, if statement, assignment hoặc function call.
+The grammar describes that a policy has the policy keyword, a string name, and a block containing input declarations and statements; a statement can be a let declaration, if statement, assignment, or function call.
 
-Grammar là một phần của language specification. Nó thường được triển khai bằng parser generator như ANTLR, parser viết tay, PEG parser hoặc một thư viện parsing khác.
+The grammar is part of the language specification. It is typically implemented using a parser generator like ANTLR, a hand-written parser, a PEG parser, or another parsing library.
 
-## 2. Grammar nằm ở đâu trong compiler pipeline?
+## 2. Where does the grammar sit in the compiler pipeline?
 
-Một pipeline phổ biến:
+A common pipeline:
 
 ~~~text
 Source text
@@ -60,55 +60,55 @@ Semantic analysis
 IR / Runtime / Generator
 ~~~
 
-Lexer nhận ký tự và tạo token. Grammar quy định cách parser kết hợp token thành cấu trúc. AST thể hiện cấu trúc có ý nghĩa đối với các phase tiếp theo.
+The lexer takes characters and produces tokens. The grammar dictates how the parser combines tokens into structures. The AST represents meaningful structure for subsequent phases.
 
-Grammar không tự xác định đầy đủ ý nghĩa nghiệp vụ. Ví dụ parser có thể chấp nhận phép gán vào order.total, nhưng semantic analyzer mới xác định field đó có tồn tại, có thể ghi và có kiểu phù hợp hay không.
+The grammar does not determine complete business meaning on its own. For instance, the parser may accept an assignment to order.total, while the semantic analyzer determines whether that field exists, is writable, and has a compatible type.
 
-### 2.1 Lexer và parser có trách nhiệm khác nhau
+### 2.1 Lexer and parser have distinct responsibilities
 
-| Thành phần | Đầu vào | Đầu ra | Ví dụ |
+| Component | Input | Output | Example |
 |---|---|---|---|
-| Lexer | Ký tự | Token | let, identifier, number |
-| Parser | Token | Parse tree hoặc AST | LetDeclaration |
-| Semantic analyzer | AST | Model có kiểu/diagnostic | Type mismatch |
+| Lexer | Characters | Tokens | let, identifier, number |
+| Parser | Tokens | Parse tree or AST | LetDeclaration |
+| Semantic analyzer | AST | Typed model / diagnostics | Type mismatch |
 
-### 2.2 Grammar không thay thế type system
+### 2.2 Grammar does not replace a type system
 
-Grammar có thể nhận diện một lời gọi function theo hình thức:
+A grammar can recognize a function call syntactically:
 
 ~~~text
 orders.approve(orderId);
 ~~~
 
-Nhưng nó không nhất thiết biết orders.approve có được đăng ký, có nhận OrderId hay có quyền thực thi trong tenant hiện tại không. Những kiểm tra đó thuộc name resolution, type checking và runtime authorization.
+Yet it does not necessarily know whether orders.approve is registered, accepts OrderId, or has permission to execute in the current tenant. Those checks belong to name resolution, type checking, and runtime authorization.
 
-## 3. Bắt đầu bằng yêu cầu ngôn ngữ
+## 3. Starting with language requirements
 
-Không nên bắt đầu viết grammar chỉ từ một ví dụ cú pháp. Trước tiên, xác định người dùng cần diễn đạt điều gì.
+Do not start writing a grammar from just one syntax example. First, identify what users need to express.
 
-### 3.1 Xác định domain concept
+### 3.1 Identify domain concepts
 
-Liệt kê những khái niệm cốt lõi:
+List core concepts:
 
-- Policy hoặc workflow.
-- Input và output.
-- Declaration.
-- Rule và condition.
-- Action hoặc command.
-- Expression.
-- Function call.
-- Type và value.
-- Block và scope.
+- Policies or workflows.
+- Inputs and outputs.
+- Declarations.
+- Rules and conditions.
+- Actions or commands.
+- Expressions.
+- Function calls.
+- Types and values.
+- Blocks and scopes.
 
-Không phải DSL nào cũng cần tất cả các khái niệm này. Chỉ đưa construct vào grammar khi có use case thực tế.
+Not every DSL needs all of these concepts. Only include a construct in the grammar when there is a real use case.
 
-### 3.2 Thu thập ví dụ hợp lệ
+### 3.2 Collect valid examples
 
-Viết một tập source thể hiện các use case thường gặp, từ đơn giản đến phức tạp. Ví dụ nên dùng thuật ngữ domain nhất quán và có output mong đợi.
+Write a set of sources demonstrating common use cases, from simple to complex. Examples should use consistent domain terminology and have expected outputs.
 
-### 3.3 Thu thập ví dụ không hợp lệ
+### 3.3 Collect invalid examples
 
-Ví dụ sai giúp xác định ranh giới grammar:
+Invalid examples help define grammar boundaries:
 
 ~~~text
 policy "Discount" {
@@ -124,19 +124,19 @@ policy "Discount" {
 }
 ~~~
 
-Ghi rõ parser nên báo lỗi ở đâu và có thể phục hồi để báo thêm lỗi nào.
+Specify where the parser should report errors and what additional errors it can recover to report.
 
-### 3.4 Chọn mức độ tự do
+### 3.4 Choose level of expressiveness
 
-Quyết định DSL là declarative (mô tả kết quả mong muốn), imperative (mô tả từng bước), expression-oriented (construct chủ yếu tạo value), statement-oriented (chương trình chủ yếu là chuỗi statement) hay hybrid.
+Decide whether the DSL is declarative (describing desired outcomes), imperative (describing step-by-step actions), expression-oriented (constructs mainly produce values), statement-oriented (programs are mainly sequences of statements), or hybrid.
 
-Lựa chọn này ảnh hưởng cấu trúc grammar, scope và semantics.
+This choice shapes grammar structure, scoping, and semantics.
 
-## 4. Viết đặc tả cú pháp trước khi chọn parser
+## 4. Writing a syntax specification before choosing a parser
 
-Đặc tả cú pháp giúp tách quyết định ngôn ngữ khỏi implementation.
+A syntax specification separates language decisions from implementation.
 
-### 4.1 Bắt đầu từ chương trình hoàn chỉnh
+### 4.1 Start from a complete program
 
 ~~~text
 policy "OrderApproval" {
@@ -150,18 +150,18 @@ policy "OrderApproval" {
 }
 ~~~
 
-Từ ví dụ này, xác định:
+From this example, identify:
 
-- Program chứa policy declaration.
-- Policy có name và body.
-- Body có input declaration và statement.
-- If statement có condition và block.
-- Có thể có else block.
-- Function call có qualified name và argument list.
+- Program contains a policy declaration.
+- Policy has a name and body.
+- Body has input declarations and statements.
+- If statement has a condition and block.
+- There may be an else block.
+- Function call has a qualified name and argument list.
 
-### 4.2 Tạo danh sách production
+### 4.2 Create a list of productions
 
-Mỗi production mô tả một cấu trúc. Ví dụ:
+Each production describes one structure. Example:
 
 ~~~text
 program           = policyDeclaration ;
@@ -170,36 +170,36 @@ policyBody        = inputDeclaration* statement* ;
 statement         = letDeclaration | ifStatement | callStatement ;
 ~~~
 
-### 4.3 Định nghĩa token riêng
+### 4.3 Define tokens separately
 
-Tách keyword, identifier, number, string, punctuation, operator, whitespace và comment.
+Separate keywords, identifiers, numbers, strings, punctuation, operators, whitespace, and comments.
 
-### 4.4 Định nghĩa quy tắc precedence
+### 4.4 Define precedence rules
 
-Ghi rõ toán tử nào có độ ưu tiên cao hơn và cách kết hợp khi cùng precedence.
+Document which operators have higher precedence and how operators of equal precedence associate.
 
-### 4.5 Ghi rõ optional và repetition
+### 4.5 Specify optionality and repetition
 
-Quyết định phần nào có thể vắng mặt, xuất hiện một lần hoặc lặp nhiều lần. Ví dụ policy có thể có zero hoặc nhiều input declaration.
+Decide which parts may be omitted, appear once, or repeat multiple times. For example, a policy may have zero or more input declarations.
 
-## 5. Ký pháp EBNF cơ bản
+## 5. Basic EBNF notation
 
-EBNF (Extended Backus–Naur Form) là một ký pháp phổ biến để mô tả grammar.
+EBNF (Extended Backus–Naur Form) is a popular notation for describing grammars.
 
-Các ký hiệu thường gặp:
+Common symbols:
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Symbol | Meaning | Example |
 |---|---|---|
-| **=** | Định nghĩa production | expression = term |
-| **;** | Kết thúc production | program = statement ; |
-| **\|** | Lựa chọn | "+" hoặc "-" |
-| **[ ... ]** | Tùy chọn, zero hoặc one | [elseBlock] |
-| **{ ... }** | Lặp zero hoặc nhiều lần | {statement} |
-| **( ... )** | Nhóm | ("+" hoặc "-") |
-| terminal | Token/ký hiệu cụ thể | "if" |
-| nonterminal | Tên production | expression |
+| **=** | Defines a production | expression = term |
+| **;** | Ends a production | program = statement ; |
+| **\|** | Alternation | "+" or "-" |
+| **[ ... ]** | Optional, zero or one | [elseBlock] |
+| **{ ... }** | Zero or more repetitions | {statement} |
+| **( ... )** | Grouping | ("+" or "-") |
+| terminal | Concrete token/symbol | "if" |
+| nonterminal | Production name | expression |
 
-Ví dụ:
+Example:
 
 ~~~text
 program           = policyDeclaration ;
@@ -221,29 +221,29 @@ elseClause = [ "else" block ] ;
 argumentList = expression { "," expression } ;
 ~~~
 
-Production trên yêu cầu ít nhất một expression, sau đó có thể có thêm expression phân cách bằng dấu phẩy.
+The production above requires at least one expression, followed by zero or more expressions separated by commas.
 
-### 5.3 Zero-or-more và one-or-more
+### 5.3 Zero-or-more and one-or-more
 
-Một số grammar notation dùng * cho zero-or-more và + cho one-or-more. Cần nêu rõ quy ước đang dùng vì EBNF dialect có thể khác nhau.
+Some grammar notations use `*` for zero-or-more and `+` for one-or-more. State the chosen convention clearly because EBNF dialects can differ.
 
-### 5.4 Terminal và nonterminal
+### 5.4 Terminals and nonterminals
 
-Terminal là token xuất hiện trong input. Nonterminal là cấu trúc được định nghĩa bằng production khác.
+A terminal is a token appearing in input. A nonterminal is a structure defined by another production.
 
-### 5.5 Đệ quy
+### 5.5 Recursion
 
-Grammar có thể dùng recursion để mô tả cấu trúc lồng nhau:
+Grammars can use recursion to describe nested structures:
 
 ~~~text
 block = "{" { statement } "}" ;
 ~~~
 
-Statement có thể chứa block, tạo nesting nhiều cấp.
+A statement can contain a block, creating multi-level nesting.
 
-## 6. Xây dựng grammar từ trên xuống
+## 6. Building a grammar top-down
 
-Top-down design bắt đầu từ cấu trúc lớn nhất rồi phân rã thành thành phần nhỏ.
+Top-down design starts from the largest structure and decomposes it into smaller components.
 
 ### 6.1 Program
 
@@ -251,7 +251,7 @@ Top-down design bắt đầu từ cấu trúc lớn nhất rồi phân rã thàn
 program = policyDeclaration EOF ;
 ~~~
 
-EOF yêu cầu parser tiêu thụ toàn bộ input. Nếu không có EOF ở entry rule, parser có thể chấp nhận một prefix rồi bỏ qua phần source còn lại.
+EOF requires the parser to consume all input. Without EOF on the entry rule, the parser might accept a prefix and silently ignore remaining source.
 
 ### 6.2 Declaration
 
@@ -280,19 +280,19 @@ statement =
 
 ### 6.5 Expression
 
-Expression được phân rã theo precedence. Không nên viết một production expression quá tổng quát nếu cần kiểm soát thứ tự toán tử.
+Expressions are decomposed by precedence. Do not write a single overly generic expression production if operator ordering must be controlled.
 
-### 6.6 Kiểm tra ví dụ
+### 6.6 Check with examples
 
-Với mỗi production, tạo ít nhất một ví dụ hợp lệ và một ví dụ gần đúng nhưng không hợp lệ. Điều này giúp xác định grammar đang cho phép quá rộng hay quá hẹp.
+For each production, create at least one valid example and one near-valid invalid example. This reveals whether the grammar is too permissive or too restrictive.
 
-## 7. Thiết kế lexical grammar
+## 7. Designing the lexical grammar
 
-Lexer biến chuỗi ký tự thành token stream.
+The lexer converts a character stream into a token stream.
 
-### 7.1 Keyword
+### 7.1 Keywords
 
-Ví dụ keyword:
+Example keywords:
 
 ~~~text
 policy
@@ -305,35 +305,35 @@ false
 null
 ~~~
 
-Keyword thường được nhận diện trước identifier, hoặc lexer dùng quy tắc ưu tiên tương đương.
+Keywords are usually matched before identifiers, or the lexer applies an equivalent priority rule.
 
-### 7.2 Identifier
+### 7.2 Identifiers
 
-Một quy tắc đơn giản:
+A simple rule:
 
 ~~~text
 IDENTIFIER = LETTER { LETTER | DIGIT | "_" } ;
 ~~~
 
-Quy định rõ có cho phép Unicode, ký tự bắt đầu đặc biệt hoặc tên phân biệt hoa thường không.
+Specify clearly whether Unicode, special starting characters, or case sensitivity are allowed.
 
-### 7.3 Number literal
+### 7.3 Number literals
 
-Ví dụ:
+Example:
 
 ~~~text
 NUMBER = DIGIT { DIGIT } [ "." DIGIT { DIGIT } ] ;
 ~~~
 
-Nếu hỗ trợ exponent, hex hoặc suffix đơn vị, cần định nghĩa riêng và tránh overlap không chủ ý.
+If exponents, hex, or unit suffixes are supported, define them separately and avoid unintended overlaps.
 
-### 7.4 String literal
+### 7.4 String literals
 
-String cần quy định dấu nháy, escape sequence, Unicode escape, multiline string, cách xử lý newline và diagnostic khi string chưa đóng.
+Strings require rules for quotes, escape sequences, Unicode escapes, multiline strings, newline handling, and diagnostics for unterminated strings.
 
-### 7.5 Operator và punctuation
+### 7.5 Operators and punctuation
 
-Ví dụ:
+Example:
 
 ~~~text
 ==  !=  <=  >=  &&  ||
@@ -344,60 +344,60 @@ Ví dụ:
 
 ### 7.6 Longest match
 
-Khi có token overlap, lexer thường chọn token khớp dài nhất. Ví dụ >= phải được nhận là một token thay vì > rồi =.
+When tokens overlap, lexers usually pick the longest matching token. For example, `>=` must be recognized as a single token rather than `>` followed by `=`.
 
-### 7.7 Comment và whitespace
+### 7.7 Comments and whitespace
 
-Xác định line comment, block comment, nested comment nếu có và cách xử lý newline. Whitespace thường được bỏ qua nhưng source position vẫn cần được giữ.
+Specify line comments, block comments, nested comments if any, and newline handling. Whitespace is usually skipped, though source positions must still be tracked.
 
-### 7.8 Negative number
+### 7.8 Negative numbers
 
-Thường nên tokenize dấu trừ như unary/binary operator và số như number literal. Parser quyết định dấu trừ là unary hay binary dựa trên vị trí trong expression.
+Usually tokenize the minus sign as a unary/binary operator and the digits as a number literal. The parser decides whether minus is unary or binary based on position in the expression.
 
-## 8. Keyword và identifier
+## 8. Keywords and identifiers
 
-Việc phân biệt keyword với identifier cần nhất quán.
+Distinguishing keywords from identifiers must be consistent.
 
-### 8.1 Reserved keyword
+### 8.1 Reserved keywords
 
-Reserved keyword không thể được dùng làm tên biến hoặc function. Cách này đơn giản cho parser nhưng có thể hạn chế tên domain.
+Reserved keywords cannot be used as variable or function names. This keeps the parser simple yet may constrain domain names.
 
-### 8.2 Contextual keyword
+### 8.2 Contextual keywords
 
-Contextual keyword được xem là keyword chỉ trong một vị trí cú pháp nhất định. Nó linh hoạt hơn nhưng làm grammar và diagnostic phức tạp hơn.
+Contextual keywords are treated as keywords only in specific syntactic positions. They are more flexible yet make the grammar and diagnostics more complex.
 
 ### 8.3 Case sensitivity
 
-Quyết định policy và Policy có giống nhau không. Không nên để lexer, symbol resolver và documentation áp dụng các quy tắc khác nhau.
+Decide whether policy and Policy are identical. Do not let the lexer, symbol resolver, and documentation apply different rules.
 
-### 8.4 Identifier Unicode
+### 8.4 Unicode identifiers
 
-Nếu hỗ trợ Unicode, định nghĩa phạm vi ký tự, normalization và cách tính source offset. Đừng giả định một ký tự hiển thị luôn tương ứng một code unit.
+If supporting Unicode, define character ranges, normalization, and source offset calculation. Never assume one displayed character always corresponds to one code unit.
 
-### 8.5 Escaped identifier
+### 8.5 Escaped identifiers
 
-Một số DSL cho phép dùng keyword làm identifier qua quoting. Nếu có, quy tắc escaping và pretty printing cần được mô tả.
+Some DSLs allow using keywords as identifiers via quoting. If supported, describe escaping and pretty-printing rules.
 
-## 9. Xây dựng grammar cho expression
+## 9. Building a grammar for expressions
 
-Expression thường là phần phức tạp nhất vì có nhiều toán tử và precedence.
+Expressions are often the most complex part because of multiple operators and precedence levels.
 
-### 9.1 Ví dụ precedence
+### 9.1 Precedence example
 
-Một thứ tự thường gặp từ cao xuống thấp:
+A common order from highest to lowest:
 
 1. Primary: literal, identifier, call, parenthesized expression.
-2. Unary: !, unary -.
-3. Multiplicative: *, /, %.
-4. Additive: +, -.
-5. Comparison: <, <=, >, >=.
-6. Equality: ==, !=.
+2. Unary: `!`, unary `-`.
+3. Multiplicative: `*`, `/`, `%`.
+4. Additive: `+`, `-`.
+5. Comparison: `<`, `<=`, `>`, `>=`.
+6. Equality: `==`, `!=`.
 7. Logical AND.
 8. Logical OR.
 
-Thứ tự này chỉ là ví dụ. DSL phải chọn precedence phù hợp với semantics của mình.
+This order is only an example. A DSL must pick precedence matching its own semantics.
 
-### 9.2 Grammar phân tầng
+### 9.2 Stratified grammar
 
 ~~~text
 expression      = logicalOr ;
@@ -413,79 +413,79 @@ primary         = literal | functionCall | qualifiedName | "(" expression ")" ;
 
 ### 9.3 Associativity
 
-Với phép trừ, thường dùng left associativity:
+For subtraction, left associativity is typically used:
 
 ~~~text
 a - b - c
 ~~~
 
-được hiểu là:
+is interpreted as:
 
 ~~~text
 (a - b) - c
 ~~~
 
-Với phép gán, một số ngôn ngữ dùng right associativity. Grammar cần mô tả rõ.
+For assignment, some languages use right associativity. The grammar must state this clearly.
 
 ### 9.4 Parentheses
 
-Parentheses cho phép người dùng thể hiện grouping rõ:
+Parentheses let users state grouping explicitly:
 
 ~~~text
 (a + b) * c
 ~~~
 
-Parser cần tạo node expression tương ứng và giữ source range.
+The parser should create the corresponding expression node and preserve the source range.
 
-### 9.5 Non-associative operator
+### 9.5 Non-associative operators
 
-Một số toán tử so sánh có thể không cho phép chain:
+Some comparison operators may disallow chaining:
 
 ~~~text
 a < b < c
 ~~~
 
-Nếu không hỗ trợ, grammar hoặc semantic analyzer phải báo lỗi rõ thay vì diễn giải ngầm.
+If unsupported, the grammar or semantic analyzer must report a clear error instead of interpreting it implicitly.
 
-## 10. Left recursion và cách xử lý
+## 10. Left recursion and how to handle it
 
-Một grammar có left recursion trực tiếp:
+A grammar with direct left recursion:
 
 ~~~text
 expression = expression "+" term | term ;
 ~~~
 
-Recursive-descent parser thông thường có thể gọi lặp vô hạn khi production bắt đầu bằng chính nó.
+A standard recursive-descent parser can recurse infinitely when a production starts with itself.
 
-### 10.1 Loại bỏ left recursion trực tiếp
+### 10.1 Eliminating direct left recursion
 
-Có thể viết lại:
+It can be rewritten as:
 
 ~~~text
 expression = term { "+" term } ;
 ~~~
 
-Parser tạo một term đầu tiên, sau đó lặp qua các cặp operator và term.
+The parser constructs an initial term, then loops over operator-term pairs.
 
-### 10.2 Left recursion gián tiếp
+### 10.2 Indirect left recursion
 
-Left recursion gián tiếp xảy ra khi A gọi B, rồi B quay lại A ở vị trí đầu. Cần phân tích dependency giữa các production.
+Indirect left recursion occurs when A invokes B, which leads back to A at the leading position. Analyze dependencies among productions.
 
-### 10.3 Parser generator hỗ trợ left recursion
+### 10.3 Parser generators supporting left recursion
 
-Một số parser generator hỗ trợ trực tiếp một dạng left recursion và tự biến đổi grammar. Phải theo đúng quy tắc của công cụ, không giả định mọi generator có behavior giống nhau.
+Some parser generators directly support certain forms of left recursion and rewrite the grammar automatically. Follow the specific tool's rules rather than assuming all generators behave identically.
 
-### 10.4 Giữ associativity khi viết lại
+### 10.4 Preserving associativity when rewriting
 
-Khi loại bỏ left recursion, AST builder cần tạo đúng grouping. Không chỉ làm parser chạy được mà quên semantics của operator.
+When eliminating left recursion, the AST builder must produce the right grouping. Do not just make the parser run while forgetting operator semantics.
 
-## 11. Ambiguity và cách giảm mơ hồ
+## 11. Ambiguity and reducing ambiguity
 
-Grammar ambiguous khi cùng một input có nhiều parse tree hợp lệ theo grammar.
+A grammar is ambiguous when the same input has multiple valid parse trees under the grammar.
 
 ### 11.1 Dangling else
 
-Ví dụ:
+Example:
 
 ~~~text
 if a
@@ -495,22 +495,22 @@ if a
     action2()
 ~~~
 
-else thuộc if nào? Nhiều ngôn ngữ gắn else với if gần nhất chưa có else, nhưng DSL phải định nghĩa rõ.
+Which `if` does `else` belong to? Many languages bind `else` to the nearest unmatched `if`, though the DSL must define this explicitly.
 
 ### 11.2 Common prefix
 
-Hai production cùng bắt đầu bằng token giống nhau có thể làm parser khó chọn nhánh:
+Two productions starting with the same tokens can make branch selection difficult for the parser:
 
 ~~~text
 statement = identifier "=" expression
           | identifier "(" argumentList ")" ;
 ~~~
 
-Parser cần nhìn thêm token hoặc dùng lookahead phù hợp.
+The parser must look ahead further or use sufficient lookahead.
 
 ### 11.3 Left factoring
 
-Có thể tách phần chung:
+The common prefix can be factored out:
 
 ~~~text
 statement = identifier statementTail ;
@@ -518,23 +518,23 @@ statementTail = "=" expression
               | "(" argumentList ")" ;
 ~~~
 
-### 11.4 Precedence và associativity
+### 11.4 Precedence and associativity
 
-Grammar expression không rõ precedence thường tạo ambiguity hoặc parse tree ngoài ý muốn. Tách production theo tầng là một cách phổ biến.
+Expression grammars without clear precedence often cause ambiguity or unintended parse trees. Separating productions by level is a common technique.
 
 ### 11.5 Semantic disambiguation
 
-Một số ngôn ngữ dùng thông tin symbol/type để phân biệt cách parse. Cách này có thể cần thiết, nhưng tăng coupling giữa parser và semantic environment. Chỉ dùng khi lợi ích rõ.
+Some languages use symbol/type information to decide how to parse. While sometimes necessary, this increases coupling between parser and semantic environment. Use only when the benefit is clear.
 
-### 11.6 Ambiguity test
+### 11.6 Ambiguity tests
 
-Với construct dễ mơ hồ, lưu ví dụ input và expected parse tree. Kiểm tra cả trường hợp hợp lệ và trường hợp phải từ chối.
+For ambiguity-prone constructs, save example inputs and expected parse trees. Test both valid cases and cases that must be rejected.
 
-## 12. Viết grammar bằng ANTLR
+## 12. Writing a grammar with ANTLR
 
-ANTLR là một parser generator phổ biến. Grammar có thể mô tả parser rules và lexer rules trong một file.
+ANTLR is a popular parser generator. A grammar can describe both parser rules and lexer rules in a single file.
 
-Ví dụ grammar rút gọn cho policy DSL:
+Example condensed grammar for a policy DSL:
 
 ~~~antlr
 grammar Policy;
@@ -717,61 +717,61 @@ fragment DIGIT
     ;
 ~~~
 
-Đây là ví dụ học tập. Một grammar production-ready cần quyết định thêm về Unicode, escape sequence, comment, numeric format, source mapping, error recovery và các construct thực tế.
+This is an educational example. A production-ready grammar must additionally decide on Unicode, escape sequences, comments, numeric formats, source mapping, error recovery, and real-world constructs.
 
-### 12.1 Parser rule và lexer rule
+### 12.1 Parser rules and lexer rules
 
-Trong ANTLR, parser rule thường bắt đầu bằng chữ thường; lexer token rule bắt đầu bằng chữ hoa. Fragment rule chỉ được dùng bên trong lexer rule.
+In ANTLR, parser rules normally start with a lowercase letter; lexer token rules start with an uppercase letter. Fragment rules can only be used inside lexer rules.
 
-### 12.2 Thứ tự lexer rule
+### 12.2 Lexer rule ordering
 
-Keyword được định nghĩa trước IDENTIFIER để công cụ có thể áp dụng quy tắc ưu tiên khi cùng độ dài khớp. Longest match và rule order cần được hiểu theo behavior của ANTLR.
+Keywords are defined before IDENTIFIER so the tool applies priority rules on equal-length matches. Longest match and rule ordering must be understood per ANTLR's behavior.
 
-### 12.3 Entry rule và EOF
+### 12.3 Entry rule and EOF
 
-Entry rule có EOF giúp xác nhận toàn bộ file được parse. Nếu không, token thừa ở cuối có thể bị bỏ qua tùy cách gọi parser.
+Having EOF in the entry rule ensures the entire file is parsed. Otherwise, trailing tokens at the end may be silently ignored depending on how the parser is invoked.
 
 ### 12.4 Generated parser
 
-ANTLR sinh lexer/parser và các visitor/listener theo grammar. Generated code là artifact; thông thường chỉnh sửa grammar source rồi regenerate, không sửa trực tiếp generated parser.
+ANTLR generates a lexer/parser and visitors/listeners from the grammar. Generated code is an artifact; normally edit the grammar source and regenerate, rather than editing the generated parser directly.
 
-## 13. Chọn parser generator hay parser viết tay
+## 13. Choosing a parser generator vs. a hand-written parser
 
-Không có một lựa chọn phù hợp với mọi DSL.
+No single choice fits every DSL.
 
-| Cách tiếp cận | Ưu điểm | Hạn chế |
+| Approach | Advantages | Limitations |
 |---|---|---|
-| ANTLR/LL parser generator | Grammar rõ, tooling và diagnostics tốt | Cần học tool và giới hạn grammar |
-| LALR parser generator | Phù hợp grammar có cấu trúc rõ | Conflict cần xử lý và debug |
-| PEG parser | Ordered choice, grammar biểu đạt linh hoạt | Ordered choice có thể che nhánh |
-| Recursive descent | Kiểm soát logic và diagnostic trực tiếp | Nhiều code thủ công |
-| Pratt parser | Gọn cho expression và precedence | Cần tự xây phần declaration/statement |
+| ANTLR/LL parser generator | Clear grammar, good tooling and diagnostics | Must learn tool and grammar constraints |
+| LALR parser generator | Fits well-structured grammars | Conflicts require handling and debugging |
+| PEG parser | Ordered choice, expressive grammar | Ordered choice can shadow branches |
+| Recursive descent | Direct control over logic and diagnostics | More manual code |
+| Pratt parser | Concise for expressions and precedence | Declarations/statements built separately |
 
 ### 13.1 Parser generator
 
-Phù hợp khi grammar là phần quan trọng cần đọc, review và duy trì như đặc tả. Tool có thể cung cấp parse tree, listener, visitor và error strategy.
+Fits when the grammar is a key artifact to read, review, and maintain as a specification. The tool can provide parse trees, listeners, visitors, and error strategies.
 
 ### 13.2 Recursive descent
 
-Phù hợp với grammar nhỏ, cú pháp dễ kiểm soát hoặc cần diagnostic tùy biến. Mỗi production thường tương ứng với một method parse.
+Fits small grammars, tightly controlled syntax, or customized diagnostics. Each production typically corresponds to a parse method.
 
 ### 13.3 Pratt parser
 
-Pratt parsing hữu ích cho expression có nhiều prefix/infix operator và precedence. Parser dùng binding power để quyết định tiếp tục parse operator nào.
+Pratt parsing excels for expressions with many prefix/infix operators and precedences. The parser uses binding power to decide which operator to parse next.
 
-### 13.4 Kết hợp nhiều kỹ thuật
+### 13.4 Combining techniques
 
-Có thể dùng recursive descent cho declaration/statement và Pratt parser cho expression. Điều quan trọng là ranh giới rõ và test được.
+Recursive descent can handle declarations/statements while a Pratt parser handles expressions. What matters is clear boundaries and testability.
 
-## 14. Xây dựng AST từ parse tree
+## 14. Building an AST from a parse tree
 
-Parse tree phản ánh cấu trúc grammar. AST nên phản ánh khái niệm mà compiler và tooling cần.
+A parse tree mirrors grammar structure. An AST should reflect concepts needed by the compiler and tooling.
 
-### 14.1 Parse tree và AST khác nhau
+### 14.1 Parse tree and AST differ
 
-Parse tree thường chứa terminal và node trung gian theo từng production. AST có thể bỏ dấu ngoặc, dấu chấm phẩy và node grammar không có ý nghĩa lâu dài.
+A parse tree typically retains terminals and intermediate nodes for every production. An AST can drop parentheses, semicolons, and grammar nodes with no lasting meaning.
 
-### 14.2 Ví dụ
+### 14.2 Example
 
 Source:
 
@@ -791,85 +791,85 @@ LetDeclaration
       right: NameExpression(quantity)
 ~~~
 
-### 14.3 Giữ source location
+### 14.3 Preserving source location
 
-AST node thường cần source span để diagnostics, editor navigation và code generation mapping.
+AST nodes typically need source spans for diagnostics, editor navigation, and code generation mapping.
 
 ### 14.4 Immutable AST
 
-AST immutable giúp các phase dễ reasoning và tránh state bị sửa ngoài ý muốn. Nếu cần annotation từ semantic analysis, có thể tạo typed model hoặc side table.
+An immutable AST makes passes easier to reason about and prevents unintended state mutation. If annotations from semantic analysis are needed, create a typed model or side table.
 
 ### 14.5 Visitor
 
-Visitor giúp tách thao tác khỏi cấu trúc node, ví dụ AST printer, type checker, evaluator và generator.
+Visitors separate operations from node structures, such as AST printers, type checkers, evaluators, and generators.
 
-### 14.6 Không để AST phản chiếu mọi token
+### 14.6 Do not let the AST mirror every token
 
-Không nhất thiết tạo một AST node cho mỗi punctuation token. Giữ trivia/comment riêng nếu formatter hoặc refactoring cần chúng.
+Creating an AST node for every punctuation token is unnecessary. Store trivia/comments separately if formatters or refactorings need them.
 
-## 15. Error handling và parser recovery
+## 15. Error handling and parser recovery
 
-Parser cần xử lý cả input hợp lệ lẫn input không hợp lệ.
+The parser must handle both valid and invalid inputs.
 
-### 15.1 Diagnostic hữu ích
+### 15.1 Useful diagnostics
 
-Một diagnostic nên có error code ổn định, severity, message dễ hiểu, source URI/range, expected token hoặc construct khi hữu ích và related location nếu có.
+A diagnostic should include a stable error code, severity, clear message, source URI/range, expected token or construct when helpful, and related locations if applicable.
 
 ### 15.2 Panic-mode recovery
 
-Parser có thể bỏ qua token đến một synchronization point như dấu chấm phẩy hoặc dấu đóng block để tiếp tục tìm lỗi.
+The parser can skip tokens until a synchronization point such as a semicolon or closing brace to continue finding errors.
 
-### 15.3 Error node
+### 15.3 Error nodes
 
-AST có thể chứa ErrorExpression hoặc InvalidStatement để downstream phase biết vùng đó không hợp lệ.
+The AST can contain ErrorExpression or InvalidStatement so downstream phases know that region is invalid.
 
-### 15.4 Tránh cascade
+### 15.4 Avoiding cascades
 
-Nếu một expression đã invalid, không nên phát sinh hàng chục diagnostic thứ cấp do semantic analyzer tiếp tục giả định node hoàn chỉnh.
+If an expression is already invalid, do not emit dozens of secondary diagnostics from the semantic analyzer assuming the node is complete.
 
-### 15.5 Unterminated string/comment
+### 15.5 Unterminated strings/comments
 
-Lexer cần diagnostic riêng và source range phù hợp. Không nên âm thầm coi phần còn lại của file là token hợp lệ.
+The lexer needs dedicated diagnostics and appropriate source ranges. Do not silently treat the remainder of the file as valid tokens.
 
-### 15.6 Recovery là behavior cần test
+### 15.6 Recovery is testable behavior
 
-Test malformed source và expected diagnostics để bảo đảm editor vẫn có thể cung cấp feedback hữu ích khi người dùng đang gõ dở.
+Test malformed source and expected diagnostics to ensure editors still give useful feedback while users are mid-edit.
 
-## 16. Grammar và source position
+## 16. Grammar and source positions
 
-Source location rất quan trọng cho compiler, editor và formatter.
+Source location is crucial for compilers, editors, and formatters.
 
-### 16.1 Offset convention
+### 16.1 Offset conventions
 
-Xác định offset zero-based hay one-based, end-exclusive hay end-inclusive, đếm byte/UTF-16 code unit/Unicode code point và line/column bắt đầu từ 0 hay 1.
+Specify zero-based or one-based offsets, end-exclusive or end-inclusive bounds, counting bytes/UTF-16 code units/Unicode code points, and zero-based or one-based lines/columns.
 
-### 16.2 Newline
+### 16.2 Newlines
 
-Hỗ trợ LF, CRLF hoặc cả hai theo policy. Source mapping phải nhất quán giữa lexer, parser và editor protocol.
+Support LF, CRLF, or both per policy. Source mapping must be consistent across lexer, parser, and editor protocol.
 
 ### 16.3 Unicode
 
-Một ký tự hiển thị có thể gồm nhiều code point hoặc code unit. Không tự cộng column bằng số byte UTF-8 nếu contract dùng UTF-16.
+A displayed character can span multiple code points or code units. Do not increment columns by UTF-8 byte counts if the contract uses UTF-16.
 
 ### 16.4 Trivia
 
-Comment và whitespace có thể không xuất hiện trong AST semantic, nhưng formatter hoặc refactoring tool có thể cần lưu chúng trong token stream hoặc concrete syntax tree.
+Comments and whitespace may not appear in a semantic AST, yet formatters or refactoring tools may need them stored in the token stream or concrete syntax tree.
 
-## 17. Grammar cho declaration, statement và block
+## 17. Grammars for declarations, statements, and blocks
 
-### 17.1 Declaration
+### 17.1 Declarations
 
-Declaration tạo tên hoặc cấu trúc có thể được tham chiếu:
+Declarations introduce names or structures that can be referenced:
 
 ~~~text
 let discountRate = 0.05;
 ~~~
 
-Grammar cần xác định keyword, identifier, dấu gán, expression và terminator.
+The grammar must specify keywords, identifiers, assignment tokens, expressions, and terminators.
 
-### 17.2 Statement
+### 17.2 Statements
 
-Statement biểu diễn hành động hoặc điều khiển luồng:
+Statements express actions or control flow:
 
 ~~~text
 if order.total > 1000 {
@@ -877,70 +877,70 @@ if order.total > 1000 {
 }
 ~~~
 
-### 17.3 Block
+### 17.3 Blocks
 
 ~~~text
 block = "{" { statement } "}" ;
 ~~~
 
-Block nhóm statement và có thể tạo scope. Grammar xác định cấu trúc; semantic analyzer xác định declaration trong block có scope thế nào.
+Blocks group statements and may introduce scopes. The grammar defines structure; the semantic analyzer defines how declarations inside blocks are scoped.
 
-### 17.4 Terminator
+### 17.4 Terminators
 
-Chọn dấu chấm phẩy bắt buộc, newline-sensitive hoặc quy tắc tự chèn terminator. Automatic semicolon insertion có thể làm grammar khó hiểu nếu không định nghĩa chặt.
+Choose mandatory semicolons, newline sensitivity, or automatic terminator insertion rules. Automatic semicolon insertion can make grammars harder to understand unless tightly specified.
 
-### 17.5 Optional separator
+### 17.5 Optional separators
 
-Nếu cho phép dấu phẩy cuối trong argument list, thể hiện rõ trong grammar và test cả trường hợp có/không có dấu phẩy.
+If trailing commas are allowed in argument lists, reflect this clearly in the grammar and test both with and without commas.
 
-## 18. Grammar cho type và function call
+## 18. Grammars for types and function calls
 
-### 18.1 Type reference
+### 18.1 Type references
 
 ~~~text
 typeReference = qualifiedName [ typeArguments ] ;
 ~~~
 
-Nếu có generic type, định nghĩa delimiter và cách phân biệt với operator.
+If generics exist, define delimiters and how to distinguish them from operators.
 
-### 18.2 Function call
+### 18.2 Function calls
 
 ~~~text
 functionCall =
   qualifiedName "(" [ argumentList ] ")" ;
 ~~~
 
-### 18.3 Named argument
+### 18.3 Named arguments
 
 ~~~text
 argument = [ identifier ":" ] expression ;
 ~~~
 
-Nếu hỗ trợ cả positional và named argument, cần quy định có cho trộn hai loại hay không và thứ tự hợp lệ.
+If both positional and named arguments are supported, specify whether mixing them is permitted and what ordering is valid.
 
-### 18.4 Qualified name
+### 18.4 Qualified names
 
 ~~~text
 qualifiedName = identifier { "." identifier } ;
 ~~~
 
-Grammar nhận diện đường dẫn tên. Semantic resolver xác định symbol thực tế và quyền truy cập.
+The grammar recognizes the name path. The semantic resolver determines the actual symbol and permissions.
 
-### 18.5 Type grammar không đồng nghĩa type checking
+### 18.5 Type grammar is not type checking
 
-Grammar có thể parse List<Order>, nhưng type checker cần xác định Order có tồn tại và List có nhận kiểu đó không.
+A grammar can parse `List<Order>`, yet the type checker must confirm `Order` exists and `List` accepts that type.
 
-## 19. Grammar cho comment và formatting
+## 19. Grammars for comments and formatting
 
-Comment và whitespace có ảnh hưởng đến trải nghiệm người dùng dù thường không ảnh hưởng semantics.
+Comments and whitespace affect user experience even though they usually do not affect semantics.
 
-### 19.1 Line comment
+### 19.1 Line comments
 
 ~~~text
 // Validate the order before payment
 ~~~
 
-### 19.2 Block comment
+### 19.2 Block comments
 
 ~~~text
 /*
@@ -948,197 +948,197 @@ Comment và whitespace có ảnh hưởng đến trải nghiệm người dùng 
 */
 ~~~
 
-Nếu cho phép nested block comment, cần xác định lexer có thể xử lý nesting ra sao.
+If nested block comments are allowed, specify how the lexer handles nesting.
 
-### 19.3 Documentation comment
+### 19.3 Documentation comments
 
-Một dạng comment đặc biệt có thể gắn với declaration để tạo API documentation. Cần định nghĩa comment gắn vào node nào.
+A special comment form can attach to declarations to generate API documentation. Define which node a comment binds to.
 
-### 19.4 Whitespace-insensitive và newline-sensitive
+### 19.4 Whitespace-insensitive vs. newline-sensitive
 
-DSL có thể bỏ qua newline như Java hoặc dùng newline làm separator như một số ngôn ngữ scripting. Newline-sensitive grammar cần xử lý continuation và multiline expression rõ ràng.
+A DSL can ignore newlines like Java or use newlines as separators like some scripting languages. Newline-sensitive grammars need clear rules for line continuations and multiline expressions.
 
 ### 19.5 Formatter
 
-Formatter nên dựa trên AST hoặc concrete syntax tree có đủ thông tin. Grammar và formatter cần thống nhất cách trình bày canonical.
+A formatter should operate on an AST or concrete syntax tree containing enough information. The grammar and formatter must agree on canonical layout.
 
-## 20. Kiểm tra grammar bằng test
+## 20. Verifying the grammar with tests
 
-Không nên chờ đến khi compiler hoàn chỉnh mới kiểm tra grammar.
+Do not wait until the compiler is complete to test the grammar.
 
 ### 20.1 Positive tests
 
-Mỗi production quan trọng cần có input hợp lệ. Bao gồm nested structure, optional clause và boundary.
+Each major production needs valid inputs, including nested structures, optional clauses, and boundaries.
 
 ### 20.2 Negative tests
 
-Kiểm tra thiếu token, token sai vị trí, delimiter không đóng, expression thiếu toán hạng và keyword không hợp lệ.
+Test missing tokens, misplaced tokens, unclosed delimiters, expressions missing operands, and invalid keywords.
 
 ### 20.3 Precedence tests
 
-Dùng expression có nhiều operator và xác nhận AST grouping.
+Use expressions with multiple operators and assert AST grouping.
 
 ### 20.4 Ambiguity tests
 
-Tạo input có prefix chung hoặc dangling else để xác nhận parser chọn cách hiểu đã định nghĩa.
+Create inputs with common prefixes or dangling elses to confirm the parser selects the defined interpretation.
 
 ### 20.5 Golden tests
 
-Snapshot token stream, parse tree, AST dump và diagnostics để phát hiện thay đổi ngoài ý muốn.
+Snapshot token streams, parse trees, AST dumps, and diagnostics to catch unintended changes.
 
 ### 20.6 Property tests
 
-Một số thuộc tính hữu ích:
+Useful properties:
 
-- Parse rồi pretty-print rồi parse lại vẫn giữ semantics.
-- Formatter idempotent.
-- Token ranges nằm trong source bounds.
-- Parser không crash với input ngẫu nhiên trong giới hạn tài nguyên.
+- Parsing, pretty-printing, and re-parsing preserves semantics.
+- The formatter is idempotent.
+- Token ranges stay within source bounds.
+- The parser does not crash on random inputs within resource limits.
 
 ### 20.7 Fuzz tests
 
-Fuzz lexer/parser với input malformed, Unicode, nesting sâu và chuỗi escape. Giới hạn CPU/memory để test không gây cạn tài nguyên.
+Fuzz the lexer/parser with malformed inputs, Unicode, deep nesting, and escape sequences. Bound CPU/memory so tests do not exhaust resources.
 
-## 21. Kiểm tra grammar và parser conflict
+## 21. Checking grammars and parser conflicts
 
-Một số parser generator cung cấp cảnh báo về ambiguity hoặc conflict.
+Some parser generators emit warnings about ambiguities or conflicts.
 
-### 21.1 FIRST và FOLLOW
+### 21.1 FIRST and FOLLOW
 
-FIRST(A) là tập terminal có thể bắt đầu chuỗi được sinh từ A. FOLLOW(A) là tập terminal có thể xuất hiện ngay sau A trong một derivation.
+FIRST(A) is the set of terminals that can begin strings derived from A. FOLLOW(A) is the set of terminals that can appear immediately after A in some derivation.
 
-Với parser LL, FIRST/FOLLOW giúp kiểm tra parser có thể chọn production dựa trên lookahead hay không.
+For LL parsers, FIRST/FOLLOW verify whether the parser can pick a production based on lookahead.
 
 ### 21.2 LL(1)
 
-LL(1) parser đọc từ trái sang phải, tạo leftmost derivation và dùng một token lookahead. Grammar LL(1) thường dễ triển khai bằng recursive descent nhưng không phải mọi ngôn ngữ cần giới hạn ở LL(1).
+An LL(1) parser reads left to right, builds a leftmost derivation, and uses one lookahead token. LL(1) grammars are usually straightforward to implement via recursive descent, though not every language must be restricted to LL(1).
 
-### 21.3 Shift/reduce conflict
+### 21.3 Shift/reduce conflicts
 
-Trong parser LR, conflict có thể cho thấy parser không biết nên shift token tiếp theo hay reduce production hiện tại.
+In an LR parser, a conflict indicates the parser does not know whether to shift the next token or reduce the current production.
 
-### 21.4 Reduce/reduce conflict
+### 21.4 Reduce/reduce conflicts
 
-Parser có nhiều production có thể reduce tại cùng một vị trí. Đây thường là dấu hiệu grammar cần được phân tích lại.
+Multiple productions can be reduced at the same position. This usually signals the grammar needs re-analysis.
 
 ### 21.5 Conflict resolution
 
-Một số công cụ cho phép precedence declaration hoặc rule priority. Dùng chúng có chủ đích và ghi lại semantics; không chỉ suppress warning để build thành công.
+Some tools allow precedence declarations or rule priorities. Use them deliberately and document semantics; never suppress warnings merely to make a build pass.
 
-## 22. Tối ưu grammar mà vẫn giữ khả năng đọc
+## 22. Optimizing a grammar while preserving readability
 
-Grammar là tài liệu sống của ngôn ngữ. Tối ưu parser không nên làm grammar khó hiểu hơn mức cần thiết.
+A grammar is living language documentation. Optimizing for the parser should not make the grammar harder to read than necessary.
 
 ### 22.1 Left factoring
 
-Tách prefix chung để parser chọn nhánh rõ hơn.
+Factor out common prefixes so the parser chooses branches clearly.
 
-### 22.2 Loại bỏ production không dùng
+### 22.2 Removing unused productions
 
-Production chết làm grammar khó đọc và tạo hiểu nhầm về syntax được hỗ trợ.
+Dead productions clutter the grammar and mislead readers about supported syntax.
 
-### 22.3 Tránh lặp rule
+### 22.3 Avoiding rule duplication
 
-Tạo nonterminal dùng chung khi semantics giống nhau. Không gộp những rule chỉ trông giống nhưng có behavior khác.
+Create shared nonterminals when semantics match. Do not merge rules that merely look similar yet behave differently.
 
-### 22.4 Đặt tên có ý nghĩa
+### 22.4 Meaningful naming
 
-Tên như policyDeclaration, functionCall và comparisonExpression dễ hiểu hơn rule1 hoặc item2.
+Names like policyDeclaration, functionCall, and comparisonExpression are clearer than rule1 or item2.
 
-### 22.5 Chia grammar theo module
+### 22.5 Modularizing the grammar
 
-Với DSL lớn, có thể chia lexer, expression, declaration và statement grammar hoặc dùng grammar import theo khả năng tool.
+For large DSLs, split lexer, expression, declaration, and statement grammars or use grammar imports as the tool permits.
 
-### 22.6 Comment grammar
+### 22.6 Commenting the grammar
 
-Ghi chú lý do của precedence, ambiguity resolution và legacy syntax. Không lặp lại nội dung hiển nhiên của rule.
+Document the rationale behind precedence, ambiguity resolution, and legacy syntax. Do not repeat what a rule obviously states.
 
-## 23. Versioning và tiến hóa grammar
+## 23. Versioning and grammar evolution
 
-Grammar là public language contract nếu người dùng viết source dựa trên nó.
+A grammar is a public language contract when users write source against it.
 
-### 23.1 Thêm syntax
+### 23.1 Adding syntax
 
-Thêm construct thường có thể tương thích, nhưng có thể làm một chuỗi trước đây được xem là identifier trở thành keyword. Cần kiểm tra source cũ.
+Adding constructs is often compatible, yet may turn a word previously allowed as an identifier into a keyword. Check existing sources.
 
-### 23.2 Đổi keyword
+### 23.2 Changing keywords
 
-Đổi tên keyword có thể làm source cũ không parse. Có thể giữ alias trong một migration window.
+Renaming a keyword can break parsing of old sources. Aliases may be kept across a migration window.
 
-### 23.3 Thay precedence
+### 23.3 Changing precedence
 
-Thay precedence có thể làm cùng source tạo AST khác mà không có syntax error. Đây là thay đổi semantics rất nhạy cảm.
+Changing precedence can make the same source produce a different AST without any syntax error. This is a very sensitive semantic change.
 
-### 23.4 Remove syntax
+### 23.4 Removing syntax
 
-Đánh dấu deprecated, cung cấp diagnostic và migration guide trước khi loại bỏ theo language version hoặc major release.
+Mark syntax deprecated, provide diagnostics, and publish a migration guide before removal in a language version or major release.
 
-### 23.5 Language version
+### 23.5 Language versions
 
-Compiler có thể hỗ trợ nhiều grammar version hoặc chọn grammar theo version khai báo trong source/project configuration.
+A compiler can support multiple grammar versions or choose the grammar based on the version declared in source/project configuration.
 
 ### 23.6 Persisted AST/IR
 
-Nếu AST hoặc IR được serialize, cần schema version và compatibility policy riêng. Không mặc định parse tree nội bộ là format lưu trữ ổn định.
+If ASTs or IRs are serialized, assign separate schema versions and compatibility policies. Never assume an internal parse tree is a stable storage format.
 
-## 24. Bảo mật khi viết grammar
+## 24. Security when writing a grammar
 
-Grammar và parser xử lý input có thể không tin cậy.
+Grammars and parsers process potentially untrusted inputs.
 
-### 24.1 Giới hạn kích thước input
+### 24.1 Input size limits
 
-Giới hạn source size, token count và độ dài literal khi phù hợp.
+Limit source size, token count, and literal length where appropriate.
 
-### 24.2 Giới hạn nesting
+### 24.2 Nesting limits
 
-Nesting sâu có thể gây stack overflow hoặc tiêu thụ memory. Parser/runtime cần giới hạn độ sâu và có cách báo lỗi.
+Deep nesting can cause stack overflow or excessive memory usage. The parser/runtime must cap depth and report errors cleanly.
 
-### 24.3 Tránh catastrophic backtracking
+### 24.3 Avoiding catastrophic backtracking
 
-Với regex lexer hoặc parser dựa trên backtracking, kiểm tra pattern có thể tạo thời gian xử lý tăng theo cấp số nhân.
+For regex lexers or backtracking parsers, inspect patterns that could trigger exponential processing time.
 
-### 24.4 Không thực thi khi parse
+### 24.4 No execution during parsing
 
-Parser chỉ nên xây dựng cấu trúc và diagnostic. Không thực hiện host API call hoặc side effect trong quá trình parse.
+The parser should only build structure and diagnostics. Never make host API calls or perform side effects during parsing.
 
-### 24.5 Error output an toàn
+### 24.5 Safe error output
 
-Không đưa source chứa secret hoặc dữ liệu nhạy cảm vào log rộng rãi. Diagnostic nên trích phần cần thiết.
+Do not dump source containing secrets or sensitive data into broad logs. Diagnostics should excerpt only what is necessary.
 
-### 24.6 Resource budget
+### 24.6 Resource budgets
 
-Đặt timeout, memory budget hoặc cancellation cho parsing input lớn nếu môi trường yêu cầu.
+Enforce timeouts, memory budgets, or cancellation for parsing large inputs if the environment requires it.
 
-## 25. Quy trình viết grammar từ đầu
+## 25. Workflow for writing a grammar from scratch
 
-Một quy trình thực hành:
+A practical workflow:
 
-1. **Xác định use case:** DSL cần diễn đạt những thao tác và khái niệm nào?
-2. **Viết ví dụ:** tạo source hợp lệ và không hợp lệ.
-3. **Chọn lexical policy:** identifier, keyword, literal, comment và operator.
-4. **Định nghĩa top-level:** program, module hoặc document structure.
-5. **Định nghĩa declaration:** policy, function, variable, type hoặc import.
-6. **Định nghĩa statement:** block, conditional, loop, assignment và command.
-7. **Định nghĩa expression:** primary, unary, binary và precedence.
-8. **Viết EBNF:** tách production và đặt tên rõ.
-9. **Chọn parser approach:** parser generator, recursive descent hoặc Pratt.
-10. **Triển khai lexer/parser:** giữ source location và EOF handling.
-11. **Map parse tree sang AST:** chỉ giữ cấu trúc có ý nghĩa.
-12. **Định nghĩa diagnostics:** code, severity, range và recovery.
-13. **Viết tests:** positive, negative, precedence, ambiguity và golden.
-14. **Kiểm tra resource/security:** nesting, input size và parser behavior.
-15. **Tài liệu hóa:** syntax reference, examples và grammar version.
-16. **Chuẩn bị evolution:** deprecation, compatibility và migration.
+1. **Identify use cases:** what operations and concepts must the DSL express?
+2. **Write examples:** create valid and invalid sources.
+3. **Choose lexical policy:** identifiers, keywords, literals, comments, and operators.
+4. **Define top-level:** program, module, or document structure.
+5. **Define declarations:** policies, functions, variables, types, or imports.
+6. **Define statements:** blocks, conditionals, loops, assignments, and commands.
+7. **Define expressions:** primary, unary, binary, and precedence.
+8. **Write EBNF:** separate productions and name them clearly.
+9. **Choose parser approach:** parser generator, recursive descent, or Pratt.
+10. **Implement lexer/parser:** retain source locations and EOF handling.
+11. **Map parse tree to AST:** keep only meaningful structure.
+12. **Define diagnostics:** codes, severities, ranges, and recovery.
+13. **Write tests:** positive, negative, precedence, ambiguity, and golden.
+14. **Check resources/security:** nesting, input size, and parser behavior.
+15. **Document:** syntax reference, examples, and grammar version.
+16. **Prepare evolution:** deprecation, compatibility, and migration.
 
-## 26. Ví dụ tổng hợp: viết grammar cho policy DSL
+## 26. Comprehensive example: writing a grammar for a policy DSL
 
-Giả sử cần một DSL mô tả chính sách phê duyệt đơn hàng.
+Suppose a DSL is needed to describe order approval policies.
 
-### 26.1 Yêu cầu
+### 26.1 Requirements
 
-Ngôn ngữ cần hỗ trợ policy có tên, input có kiểu, biến local, Boolean condition, if/else, function call có argument, arithmetic và comparison expression.
+The language needs named policies, typed inputs, local variables, Boolean conditions, if/else, function calls with arguments, arithmetic, and comparison expressions.
 
-### 26.2 Ví dụ source
+### 26.2 Source example
 
 ~~~text
 policy "OrderApproval" {
@@ -1154,7 +1154,7 @@ policy "OrderApproval" {
 }
 ~~~
 
-### 26.3 EBNF phác thảo
+### 26.3 Draft EBNF
 
 ~~~text
 program = policyDeclaration EOF ;
@@ -1229,15 +1229,15 @@ qualifiedName =
   IDENTIFIER { "." IDENTIFIER } ;
 ~~~
 
-### 26.4 AST mong đợi
+### 26.4 Expected AST
 
-Với condition:
+For the condition:
 
 ~~~text
 order.total >= 5000000
 ~~~
 
-AST có thể là:
+The AST can be:
 
 ~~~text
 BinaryExpression(GREATER_OR_EQUAL)
@@ -1251,11 +1251,11 @@ BinaryExpression(GREATER_OR_EQUAL)
 
 ### 26.5 Semantic checks
 
-Sau parsing, semantic analyzer kiểm tra order đã được khai báo trong input, Order có field total, total có kiểu số phù hợp, highValue được suy luận là Boolean, decision.requireReview tồn tại, argument truyền vào function có kiểu đúng và principal có capability gọi decision command.
+After parsing, the semantic analyzer verifies that order was declared in input, Order has a total field, total has a suitable numeric type, highValue is inferred as Boolean, decision.requireReview exists, arguments passed to functions match types, and the principal has capability to invoke decision commands.
 
 ### 26.6 Diagnostics
 
-Nếu viết:
+If written as:
 
 ~~~text
 if order.total >= {
@@ -1263,103 +1263,103 @@ if order.total >= {
 }
 ~~~
 
-Parser nên báo thiếu expression sau toán tử >= và trỏ về vị trí phù hợp. Nó có thể phục hồi tại dấu đóng block để tiếp tục phân tích phần còn lại.
+The parser should report a missing expression after the `>=` operator and point to the appropriate location. It can recover at the closing block brace to continue analyzing the rest.
 
 ### 26.7 Test plan
 
-Tạo fixture cho policy hợp lệ, input thiếu type, if thiếu block, precedence, nested call, string escape, unknown token và source range có Unicode.
+Create fixtures for valid policies, inputs missing types, ifs missing blocks, precedence, nested calls, string escapes, unknown tokens, and Unicode source ranges.
 
-### 26.8 Kết quả
+### 26.8 Outcome
 
-Grammar tạo ra một syntax contract rõ. Parser kiểm tra hình thức, AST giữ cấu trúc cần thiết và semantic analyzer xác nhận ý nghĩa domain trước runtime.
+The grammar creates a clear syntax contract. The parser checks form, the AST retains necessary structure, and the semantic analyzer verifies domain meaning before runtime.
 
-## 27. Những sai lầm thường gặp khi viết grammar
+## 27. Common mistakes when writing a grammar
 
-### Viết grammar từ implementation thay vì domain
+### Writing the grammar from implementation instead of domain
 
-Grammar phản ánh class hoặc method nội bộ của host.
+The grammar mirrors internal host classes or methods.
 
-**Cách khắc phục:** bắt đầu từ use case và thuật ngữ domain.
+**Remedy:** start from use cases and domain terminology.
 
-### Một production expression quá tổng quát
+### One overly general expression production
 
-Parser khó kiểm soát precedence và associativity.
+The parser struggles to control precedence and associativity.
 
-**Cách khắc phục:** tách expression theo tầng hoặc dùng Pratt parser.
+**Remedy:** stratify expressions by level or use a Pratt parser.
 
-### Không yêu cầu EOF
+### Not requiring EOF
 
-Parser có thể chấp nhận một phần source và bỏ qua token thừa.
+The parser may accept a prefix of the source and ignore trailing tokens.
 
-**Cách khắc phục:** dùng entry rule tiêu thụ toàn bộ input.
+**Remedy:** use an entry rule that consumes the entire input.
 
-### Không định nghĩa keyword policy
+### Not defining a keyword policy
 
-Identifier có thể đột nhiên trở thành keyword khi thêm syntax mới.
+Identifiers can suddenly become keywords when new syntax is added.
 
-**Cách khắc phục:** reserved/contextual keyword policy và compatibility tests.
+**Remedy:** reserved/contextual keyword policies and compatibility tests.
 
-### Bỏ qua source range
+### Omitting source ranges
 
-Parser chạy được nhưng editor và diagnostic không thể chỉ đúng vị trí.
+The parser runs yet editors and diagnostics cannot point to exact locations.
 
-**Cách khắc phục:** lưu token span và quy ước offset ngay từ đầu.
+**Remedy:** store token spans and offset conventions from the start.
 
-### Coi parser là type checker
+### Treating the parser as a type checker
 
-Grammar chấp nhận cú pháp nhưng compiler không kiểm tra symbol/type.
+The grammar accepts syntax yet the compiler fails to validate symbols/types.
 
-**Cách khắc phục:** tách parsing khỏi semantic analysis.
+**Remedy:** separate parsing from semantic analysis.
 
-### Suppress parser conflict
+### Suppressing parser conflicts
 
-Build thành công nhưng grammar vẫn ambiguous hoặc chọn nhánh sai.
+The build succeeds yet the grammar remains ambiguous or selects the wrong branch.
 
-**Cách khắc phục:** hiểu conflict, thêm ví dụ và giải quyết bằng cấu trúc hoặc precedence có chủ đích.
+**Remedy:** understand conflicts, add examples, and resolve deliberately through structure or precedence.
 
-### Sửa generated parser trực tiếp
+### Editing generated parsers directly
 
-Thay đổi bị mất khi regenerate và grammar source không còn phản ánh implementation.
+Edits are lost on regeneration and grammar source no longer reflects implementation.
 
-**Cách khắc phục:** chỉnh grammar source và tái tạo artifact.
+**Remedy:** edit grammar source and regenerate artifacts.
 
-### Không test malformed input
+### Not testing malformed inputs
 
-Parser có thể crash hoặc tạo diagnostic cascade khi người dùng đang gõ dở.
+The parser may crash or emit a diagnostic cascade while the user is mid-edit.
 
-**Cách khắc phục:** negative, recovery và fuzz tests.
+**Remedy:** negative, recovery, and fuzz tests.
 
-### Không quản lý language version
+### Not managing language versions
 
-Thay precedence hoặc keyword có thể âm thầm đổi nghĩa source cũ.
+Changing precedence or keywords can silently alter the meaning of old source.
 
-**Cách khắc phục:** language version, deprecation và migration policy.
+**Remedy:** language versions, deprecation, and migration policies.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-check questions
 
-1. Grammar mô tả điều gì trong một DSL?
-2. Lexer, parser và semantic analyzer có trách nhiệm khác nhau như thế nào?
-3. Vì sao cần thu thập ví dụ hợp lệ và không hợp lệ trước khi viết grammar?
-4. EBNF biểu diễn lựa chọn, tùy chọn và lặp bằng những ký hiệu nào?
-5. Terminal và nonterminal khác nhau ra sao?
-6. Top-down grammar design bắt đầu từ đâu?
-7. Lexer cần xử lý keyword, identifier, literal và operator như thế nào?
-8. Longest match giúp phân biệt operator ra sao?
-9. Vì sao dấu trừ thường được tokenize riêng với number literal?
-10. Precedence và associativity quyết định parse tree như thế nào?
-11. Left recursion trực tiếp có thể gây vấn đề gì với recursive descent parser?
-12. Left factoring giải quyết common prefix như thế nào?
-13. Ambiguous grammar là gì? Cho ví dụ dangling else.
-14. ANTLR parser rule và lexer rule được phân biệt như thế nào?
-15. Khi nào nên chọn parser generator, recursive descent hoặc Pratt parser?
-16. Parse tree và AST khác nhau ở điểm nào?
-17. Vì sao AST cần source location?
-18. Parser recovery cần synchronization point và error node ra sao?
-19. Những convention source offset nào cần được định nghĩa?
-20. FIRST, FOLLOW và parser conflict giúp phân tích grammar như thế nào?
-21. Những test nào cần có cho grammar?
-22. Vì sao grammar cần được version hóa?
-23. Những rủi ro bảo mật nào cần xét khi parse input không tin cậy?
-24. Một quy trình viết grammar từ yêu cầu domain đến test gồm những bước nào?
+1. What does a grammar describe in a DSL?
+2. How do the responsibilities of lexer, parser, and semantic analyzer differ?
+3. Why should valid and invalid examples be collected before writing a grammar?
+4. With what symbols does EBNF represent alternation, optionality, and repetition?
+5. How do terminals and nonterminals differ?
+6. Where does top-down grammar design begin?
+7. How must the lexer handle keywords, identifiers, literals, and operators?
+8. How does longest match disambiguate operators?
+9. Why is the minus sign usually tokenized separately from number literals?
+10. How do precedence and associativity determine the parse tree?
+11. What issue can direct left recursion cause in a recursive-descent parser?
+12. How does left factoring resolve common prefixes?
+13. What is an ambiguous grammar? Give a dangling-else example.
+14. How are ANTLR parser rules and lexer rules distinguished?
+15. When should you choose a parser generator, recursive descent, or a Pratt parser?
+16. How do a parse tree and an AST differ?
+17. Why does an AST need source locations?
+18. How do parser recovery synchronization points and error nodes work?
+19. Which source offset conventions need to be defined?
+20. How do FIRST, FOLLOW, and parser conflicts help analyze a grammar?
+21. What tests are needed for a grammar?
+22. Why should a grammar be versioned?
+23. What security risks must be considered when parsing untrusted input?
+24. What steps make up a workflow for writing a grammar from domain requirements to tests?
 
-Viết grammar là bước chuyển yêu cầu domain thành một hợp đồng cú pháp rõ ràng cho DSL. Khi lexical rules, production, precedence, associativity, ambiguity, AST mapping, diagnostics và test được thiết kế có chủ đích, parser có thể xử lý source nhất quán và tạo nền tảng ổn định cho semantic analysis, tooling và runtime.
+Writing a grammar is the step that turns domain requirements into a clear syntactic contract for a DSL. When lexical rules, productions, precedence, associativity, ambiguity, AST mapping, diagnostics, and tests are designed deliberately, the parser processes source consistently and provides a stable foundation for semantic analysis, tooling, and runtime.

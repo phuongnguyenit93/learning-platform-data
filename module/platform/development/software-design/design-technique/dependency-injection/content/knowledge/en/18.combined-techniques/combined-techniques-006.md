@@ -1,31 +1,31 @@
-# Cổng và bộ chuyển đổi trong kiến trúc phân tách nghiệp vụ, hạ tầng
+# Ports and Adapters in an Architecture Separating Business Logic and Infrastructure
 
-Một lớp xử lý nghiệp vụ có thể cần lưu dữ liệu, gửi thông báo hoặc nhận yêu cầu từ người dùng. Nhưng **nghiệp vụ không nhất thiết phải biết yêu cầu đến từ HTTP, dòng lệnh hay message broker**, cũng không cần biết kết quả được lưu bằng JDBC, tệp hay một kho trong bộ nhớ.
+A business class may need to persist data, send notifications, or accept requests from users. Yet **business logic does not need to know whether a request arrived over HTTP, the command line, or a message broker**, nor whether results are saved via JDBC, files, or an in-memory store.
 
-**Ports and Adapters** (thường gọi là *Hexagonal Architecture*, hay kiến trúc cổng và bộ chuyển đổi) tổ chức các mối quan hệ đó bằng một ranh giới: **cổng (*port*) mô tả cách giao tiếp với lõi ứng dụng; bộ chuyển đổi (*adapter*) nối cổng với công nghệ hoặc cách tương tác cụ thể**. Các phần hạ tầng nằm ngoài lõi có thể thay thế được nếu giữ đúng hợp đồng mà lõi dựa vào.
+**Ports and Adapters** (often called *Hexagonal Architecture*) organizes those relationships around a boundary: **ports describe how to communicate with the application core; adapters connect ports to specific technologies or interaction mechanisms**. Infrastructure pieces outside the core are replaceable as long as they honor the contracts the core relies on.
 
-Khi kết hợp với **Dependency Injection (DI)**, ý tưởng trở nên thực hành được ngay trong Java thuần: lớp nghiệp vụ nhận các cổng cần thiết qua constructor, còn **composition root** quyết định adapter nào được tạo, đưa chúng vào object graph và quản lý vòng đời. Bài thuộc chương **Kỹ thuật kết hợp** của module **DEPENDENCY_INJECTION**, tập trung vào cách phân tách việc *sử dụng* dependency khỏi việc *tạo và lắp ghép* chúng, trước khi mở rộng sang DI container.
+When combined with **Dependency Injection (DI)**, the idea becomes immediately practical in plain Java: business classes receive the required ports via constructor, while the **composition root** decides which adapters are instantiated, places them into the object graph, and manages lifecycles. This lesson belongs to the **Combined Techniques** chapter of the **DEPENDENCY_INJECTION** module, focusing on separating *using* dependencies from *creating and assembling* them before scaling up to a DI container.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của **lõi nghiệp vụ/application**, **cổng vào**, **cổng ra**, **adapter vào** và **adapter ra**.
-- Phân biệt **hướng lời gọi lúc chạy** với **hướng phụ thuộc mã nguồn**; nhận diện nơi cần áp dụng Dependency Inversion Principle (DIP).
-- Thiết kế cổng theo nhu cầu của lớp sử dụng thay vì sao chép API của thư viện hoặc database.
-- Lắp ghép một adapter vào và nhiều adapter ra bằng **constructor injection** và **composition root** trong Java thuần.
-- Thay đổi công nghệ tương tác hoặc lưu trữ mà không phải sửa quy tắc nghiệp vụ, khi hợp đồng không thay đổi.
-- Kiểm thử use case với fake/spy và kiểm tra wiring ở ranh giới composition root.
-- Nêu các giới hạn: DI không tự tạo transaction, xác thực, bảo đảm thread-safety hay xử lý vòng đời tài nguyên.
+- Explain the roles of the **business/application core**, **inbound ports**, **outbound ports**, **inbound adapters**, and **outbound adapters**.
+- Distinguish **runtime call flow** from **source-code dependency direction**; identify where to apply the Dependency Inversion Principle (DIP).
+- Design ports around the consumer's needs rather than mirroring library or database APIs.
+- Wire an inbound adapter and multiple outbound adapters using **constructor injection** and a **composition root** in plain Java.
+- Swap interaction or storage technologies without modifying business rules when contracts stay unchanged.
+- Test use cases with fakes/spies and verify wiring at the composition root boundary.
+- State the limits: DI does not automatically create transactions, authorization, thread safety, or handle resource lifecycles.
 
-## 2. Vấn đề khi nghiệp vụ bị ghép chặt vào công nghệ
+## 2. The Problem When Business Logic Is Tightly Coupled to Technology
 
-Giả sử cần xử lý yêu cầu sửa chữa thiết bị. Khi người dùng gửi mã phiếu, mã thiết bị và địa chỉ liên hệ, ứng dụng phải kiểm tra dữ liệu, lưu phiếu và yêu cầu gửi thông báo xác nhận.
+Suppose we need to process equipment repair requests. When a user submits a ticket ID, asset ID, and contact address, the application must validate the input, persist the ticket, and request a confirmation notification.
 
-Một cách triển khai ban đầu có thể dồn mọi việc vào một lớp:
+An initial implementation might pack everything into one class:
 
 ```java
-// Phác họa anti-pattern; JdbcTicketStore và SmtpClient là API giả định.
+// Anti-pattern sketch; JdbcTicketStore and SmtpClient are hypothetical APIs.
 final class TicketService {
     String submit(String ticketId, String assetId, String email) {
         if (ticketId == null || ticketId.isBlank()) {
@@ -44,35 +44,35 @@ final class TicketService {
 }
 ```
 
-Đây là **mã minh họa kiến trúc**, không phải chương trình biên dịch độc lập. Các vấn đề chính:
+This is **architectural illustrative code**, not a standalone compilable program. Key issues:
 
-1. **Nghiệp vụ biết công nghệ cụ thể:** service phải import lớp JDBC, SMTP và đọc tên biến môi trường.
-2. **Không thể thay adapter độc lập:** muốn lưu trong bộ nhớ ở unit test phải sửa hoặc can thiệp vào logic tạo dependency.
-3. **Không rõ vòng đời:** nếu client mở socket, ai chịu trách nhiệm đóng và tái sử dụng?
-4. **Đường lỗi khó kiểm soát:** lưu thành công rồi gửi SMTP lỗi có thể khiến caller nhận lỗi nhưng phiếu vẫn tồn tại.
-5. **Nhiều điểm vào dễ lặp logic:** nếu sau đó bổ sung HTTP controller và message consumer, chúng có thể gọi những luồng xử lý khác nhau hoặc sao chép chính sách xác thực/kiểm tra.
+1. **Business logic knows specific technologies:** the service must import JDBC and SMTP classes and read environment variable names.
+2. **Adapters cannot be swapped independently:** storing in memory for unit tests requires editing or hijacking dependency creation.
+3. **Unclear lifecycle:** if a client opens sockets, who is responsible for closing and reusing them?
+4. **Hard-to-control failure paths:** saving successfully followed by an SMTP failure can make the caller receive an error while the ticket still persists.
+5. **Multiple entry points easily duplicate logic:** adding an HTTP controller and a message consumer later may invoke divergent flows or duplicate validation/policy rules.
 
-**Mục tiêu không phải cấm mọi lệnh `new` trong lõi.** Tạo một value object `Ticket` để biểu diễn dữ liệu nghiệp vụ là bình thường. Điều cần tách là quyết định *dùng loại database nào*, *khởi tạo SMTP ra sao*, *nhận request bằng công nghệ gì* và *ai sở hữu tài nguyên*.
+**The goal is not to ban every `new` inside the core.** Creating a `Ticket` value object to represent domain data is normal. What needs separation is deciding *which database to use*, *how SMTP is initialized*, *what transport receives requests*, and *who owns resources*.
 
-## 3. Các khối của Ports and Adapters
+## 3. Building Blocks of Ports and Adapters
 
-| Thành phần | Nhiệm vụ | Ví dụ trong hệ thống phiếu sửa chữa |
+| Component | Responsibility | Example in the repair-ticket system |
 | --- | --- | --- |
-| **Domain / lõi nghiệp vụ** | Dữ liệu, bất biến, quy tắc không phụ thuộc hạ tầng | `Ticket` và kiểm tra dữ liệu hợp lệ |
-| **Application service / use case** | Điều phối một ca sử dụng; gọi các cổng cần thiết | `SubmitTicketService` |
-| **Cổng vào (*inbound/input port*)** | Hợp đồng mô tả chức năng ứng dụng cung cấp cho bên gọi | `SubmitTicketUseCase.submit(command)` |
-| **Adapter vào (*driving/primary adapter*)** | Nhận dữ liệu từ bên ngoài, chuyển thành lời gọi qua cổng vào | CLI, HTTP controller, message consumer |
-| **Cổng ra (*outbound/output port*)** | Hợp đồng về khả năng mà lõi cần từ bên ngoài | `TicketRepository`, `NotificationSender` |
-| **Adapter ra (*driven/secondary adapter*)** | Hiện thực cổng ra bằng công nghệ cụ thể | Repository JDBC, repository in-memory, adapter SMTP |
-| **Composition root** | Chọn, tạo và lắp ghép adapter với use case; quản lý cấu hình và lifecycle | `Main.compose(...)` |
+| **Domain / business core** | Data, invariants, infrastructure-free rules | `Ticket` and input validity checks |
+| **Application service / use case** | Orchestrates a use case; invokes needed ports | `SubmitTicketService` |
+| **Inbound / input port** | Contract describing capabilities the application offers to callers | `SubmitTicketUseCase.submit(command)` |
+| **Inbound / driving / primary adapter** | Receives external data and translates it into inbound port calls | CLI, HTTP controller, message consumer |
+| **Outbound / output port** | Contract for capabilities the core requires from outside | `TicketRepository`, `NotificationSender` |
+| **Outbound / driven / secondary adapter** | Implements an outbound port using specific technology | JDBC repository, in-memory repository, SMTP adapter |
+| **Composition root** | Selects, creates, and wires adapters with use cases; manages config and lifecycle | `Main.compose(...)` |
 
-Từ *primary/secondary* là cách gọi về **hướng điều khiển tương tác**, không có nghĩa adapter thứ cấp kém quan trọng hơn. Một cổng có thể có nhiều adapter, và một adapter có thể phục vụ nhiều cổng nếu thiết kế yêu cầu.
+The terms *primary/secondary* refer to **the direction of interaction control**, not that secondary adapters are less important. One port can have multiple adapters, and one adapter can serve multiple ports if the design calls for it.
 
-**“Hexagonal” là hình ảnh kiến trúc**, không bắt buộc hệ thống phải có sáu cổng hay sáu adapter. Số lượng cổng nên phản ánh các tương tác có ý nghĩa, không phải số cạnh của hình vẽ.
+**“Hexagonal” is an architectural metaphor**, not a requirement to have exactly six ports or six adapters. The number of ports should reflect meaningful interactions, not the number of sides in a polygon.
 
-### 3.1. Cổng vào: ứng dụng cung cấp khả năng gì?
+### 3.1. Inbound Port: What Capabilities Does the Application Offer?
 
-Cổng vào mô tả những hành động mà một bên sử dụng ứng dụng được phép yêu cầu:
+An inbound port describes the actions an application consumer is allowed to request:
 
 ```java
 interface SubmitTicketUseCase {
@@ -80,13 +80,13 @@ interface SubmitTicketUseCase {
 }
 ```
 
-Hợp đồng này không nói đến HTTP status, request header, `Scanner` hoặc cú pháp message broker. HTTP controller và CLI đều có thể **dịch dữ liệu đầu vào sang `SubmitTicketCommand`** rồi gọi cùng cổng vào.
+This contract mentions no HTTP status codes, request headers, `Scanner`, or message broker syntax. Both an HTTP controller and a CLI can **translate input into `SubmitTicketCommand`** and call the same inbound port.
 
-Không phải mọi ứng dụng đều cần một interface riêng cho mỗi use case. Nếu chỉ có một điểm gọi đơn giản và không cần phân tách hợp đồng qua module, một application service có public method rõ ràng cũng có thể đóng vai trò cổng vào. Ở bài này ta dùng interface để thấy ranh giới một cách trực quan.
+Not every application needs a separate interface per use case. If there is only a simple call site and no need to split contracts across modules, an application service with clear public methods can itself act as the inbound port. In this lesson, we use an interface to make the boundary visually explicit.
 
-### 3.2. Cổng ra: lõi cần khả năng gì?
+### 3.2. Outbound Port: What Capabilities Does the Core Need?
 
-Lõi cần lưu phiếu và yêu cầu gửi xác nhận:
+The core needs to save tickets and request confirmation delivery:
 
 ```java
 interface TicketRepository {
@@ -98,57 +98,57 @@ interface NotificationSender {
 }
 ```
 
-Các hợp đồng được viết theo **ngôn ngữ và dữ liệu của use case**, không dùng `java.sql.Connection`, `ResultSet`, SMTP session hoặc các kiểu dữ liệu riêng của SDK. Chúng mô tả điều lõi cần; adapter sẽ chuyển lời gọi đó thành SQL, API hoặc hành vi thích hợp.
+These contracts are written in **the language and data types of the use case**, not `java.sql.Connection`, `ResultSet`, SMTP sessions, or SDK-specific types. They describe what the core needs; adapters translate those calls into SQL, API requests, or appropriate actions.
 
-Đây là phần quan trọng của **Dependency Inversion Principle**: lớp ở phía nghiệp vụ phụ thuộc vào abstraction phù hợp với mình; implementation hạ tầng phụ thuộc vào hợp đồng ấy, thay vì nghiệp vụ phụ thuộc trực tiếp công nghệ.
+This is a central part of the **Dependency Inversion Principle**: business-side classes depend on abstractions tailored to their needs; infrastructure implementations depend on those contracts rather than business logic depending directly on technology.
 
-### 3.3. Adapter không phải một “lõi nghiệp vụ thứ hai”
+### 3.3. An Adapter Is Not a “Second Business Core”
 
-Adapter làm nhiệm vụ dịch và kết nối:
+Adapters translate and bridge:
 
-- Adapter HTTP đọc request, ánh xạ sang command, gọi use case rồi ánh xạ kết quả sang HTTP response.
-- Adapter JDBC chuyển phương thức `saveNew(ticket)` thành lệnh ghi database.
-- Adapter email chuyển `requestConfirmation(...)` thành lệnh gửi phù hợp.
+- An HTTP adapter reads the request, maps it to a command, calls the use case, and maps the result to an HTTP response.
+- A JDBC adapter converts `saveNew(ticket)` into database write commands.
+- An email adapter converts `requestConfirmation(...)` into the appropriate send command.
 
-**Quy tắc nghiệp vụ chung** như khi nào được tạo phiếu, ID có hợp lệ không hoặc trạng thái nào được phép chuyển tiếp không nên được sao chép riêng trong controller và repository. Ngược lại, kiểm tra **định dạng vận chuyển** như JSON hợp lệ hay xác thực HTTP token thuộc về ranh giới adapter tương ứng. Hai loại kiểm tra có thể cùng tồn tại nhưng phục vụ mục đích khác nhau.
+**Shared business rules**—such as when a ticket may be created, whether an ID is valid, or which state transitions are allowed—should not be duplicated separately in controllers and repositories. Conversely, **transport-level checks** like valid JSON or HTTP token verification belong at the corresponding adapter boundary. Both kinds of validation can coexist while serving different purposes.
 
-## 4. Hướng lời gọi và hướng phụ thuộc là hai chuyện khác nhau
+## 4. Call Direction and Dependency Direction Are Two Different Things
 
-Ở **runtime**, một thao tác thường đi theo luồng:
+At **runtime**, an operation typically flows as follows:
 
 ```text
-Người dùng / hệ thống ngoài
-  -> Adapter vào (CLI, HTTP, consumer)
-  -> Cổng vào / application service
-  -> Domain rule
-  -> Cổng ra (repository, notification)
-  -> Adapter ra
-  -> Database hoặc dịch vụ ngoài
+User / external system
+  -> Inbound adapter (CLI, HTTP, consumer)
+  -> Inbound port / application service
+  -> Domain rules
+  -> Outbound port (repository, notification)
+  -> Outbound adapter
+  -> Database or external service
 ```
 
-Nhưng khi xem **dependency mã nguồn**, chiều quan trọng là:
+Yet when inspecting **source-code dependencies**, the crucial directions are:
 
-- Adapter vào biết **cổng vào** (hoặc use case ở lõi).
-- Application service biết **domain** và **cổng ra**.
-- Adapter ra biết **cổng ra** để implement.
-- **Composition root** biết cả cổng lẫn adapter cụ thể để thực hiện wiring.
-- Lõi **không cần import** JDBC, SMTP, web framework hay một container API.
+- Inbound adapters know the **inbound port** (or core use case).
+- The application service knows the **domain** and **outbound ports**.
+- Outbound adapters know the **outbound ports** in order to implement them.
+- The **composition root** knows both ports and concrete adapters to perform wiring.
+- The core **does not need to import** JDBC, SMTP, web frameworks, or container APIs.
 
 ```mermaid
 flowchart LR
-    CLI["CLI adapter<br/>vào"]
-    HTTP["HTTP adapter<br/>vào"]
-    Input["SubmitTicketUseCase<br/>cổng vào"]
+    CLI["CLI adapter<br/>inbound"]
+    HTTP["HTTP adapter<br/>inbound"]
+    Input["SubmitTicketUseCase<br/>inbound port"]
     Core["SubmitTicketService<br/>use case"]
     Domain["Ticket<br/>domain"]
-    RepoPort["TicketRepository<br/>cổng ra"]
-    NotifyPort["NotificationSender<br/>cổng ra"]
-    Memory["InMemoryTicketRepository<br/>adapter ra"]
-    Jdbc["JdbcTicketRepository<br/>adapter ra"]
-    Console["ConsoleNotificationAdapter<br/>adapter ra"]
+    RepoPort["TicketRepository<br/>outbound port"]
+    NotifyPort["NotificationSender<br/>outbound port"]
+    Memory["InMemoryTicketRepository<br/>outbound adapter"]
+    Jdbc["JdbcTicketRepository<br/>outbound adapter"]
+    Console["ConsoleNotificationAdapter<br/>outbound adapter"]
 
-    CLI -->|"gọi"| Input
-    HTTP -->|"gọi"| Input
+    CLI -->|"calls"| Input
+    HTTP -->|"calls"| Input
     Core -.->|"implements"| Input
     Core --> Domain
     Core --> RepoPort
@@ -158,62 +158,62 @@ flowchart LR
     Console -.->|"implements"| NotifyPort
 ```
 
-Sơ đồ biểu diễn **quan hệ mã nguồn chính và lời gọi qua cổng**, không vẽ toàn bộ dây nối đối tượng thực tế. Composition root nằm bên ngoài lõi và có thể chọn `InMemoryTicketRepository` hoặc `JdbcTicketRepository` cho cùng `TicketRepository`.
+The diagram shows **primary source-code relationships and port calls**, not every runtime object wire. The composition root sits outside the core and can pick `InMemoryTicketRepository` or `JdbcTicketRepository` for the same `TicketRepository`.
 
-**Một điểm dễ nhầm:** vì use case *gọi* phương thức của repository lúc chạy, không có nghĩa use case phải import lớp `JdbcTicketRepository`. Dependency mã nguồn có thể hướng về một abstraction, còn lúc runtime lời gọi được chuyển đến implementation qua đa hình của Java.
+**A common misconception:** just because a use case *calls* a repository method at runtime does not mean the use case has to import `JdbcTicketRepository`. Source-code dependencies can point toward an abstraction, while at runtime the call dispatches to the concrete implementation via Java polymorphism.
 
-## 5. DI, DIP và Ports and Adapters khác nhau ở đâu?
+## 5. How Do DI, DIP, and Ports and Adapters Differ?
 
-Ba khái niệm bổ trợ nhau nhưng không đồng nghĩa:
+These concepts reinforce one another but are not synonymous:
 
-| Khái niệm | Câu hỏi cốt lõi | Vai trò trong bài |
+| Concept | Core question | Role in this lesson |
 | --- | --- | --- |
-| **Ports and Adapters** | Tách lõi khỏi các hình thức tương tác/hạ tầng bằng những ranh giới nào? | Phân chia cổng vào/ra, adapter vào/ra và lõi |
-| **Dependency Inversion Principle (DIP)** | Mã nguồn của phần chính phụ thuộc vào chi tiết hay abstraction? | `SubmitTicketService` phụ thuộc `TicketRepository`, không phụ thuộc JDBC |
-| **Dependency Injection (DI)** | Ai tạo và cung cấp các cộng tác viên cho bên sử dụng? | Root gọi `new SubmitTicketService(repository, sender)` |
-| **Inversion of Control (IoC)** | Quyền điều khiển tạo/ghép và luồng gọi được đảo về phía khung vận hành/bên ngoài ra sao? | Core không tự tìm adapter; adapter vào kích hoạt use case |
+| **Ports and Adapters** | Along what boundaries do we separate the core from interaction/infrastructure mechanisms? | Separates inbound/outbound ports, inbound/outbound adapters, and core |
+| **Dependency Inversion Principle (DIP)** | Does core source code depend on details or abstractions? | `SubmitTicketService` depends on `TicketRepository`, not JDBC |
+| **Dependency Injection (DI)** | Who creates and provides collaborators to the consumer? | Root calls `new SubmitTicketService(repository, sender)` |
+| **Inversion of Control (IoC)** | How is creation/wiring and invocation control inverted toward an outer host/framework? | Core does not look up adapters; inbound adapters trigger use cases |
 
-Một chương trình có DI nhưng vẫn **không có ranh giới Ports and Adapters tốt** nếu service nhận trực tiếp `JdbcTicketRepository` và `SmtpClient` qua constructor. Nó được *inject* nhưng vẫn phụ thuộc chi tiết công nghệ.
+A program can use DI and still **lack a good Ports and Adapters boundary** if the service takes `JdbcTicketRepository` and `SmtpClient` directly in its constructor. It is *injected*, yet still coupled to technology details.
 
-Ngược lại, một hệ thống có interface “trông giống port” nhưng service vẫn gọi `GlobalContainer.get(...)` hoặc tự `new` adapter bên trong thì khả năng thay thế/test độc lập chưa thực sự rõ ràng.
+Conversely, a system with interfaces that “look like ports” where the service still calls `GlobalContainer.get(...)` or `new`s adapters internally does not achieve clean substitutability and isolated testing.
 
-**Tên interface không đủ chứng minh thiết kế tốt.** Một cổng nên phản ánh nhu cầu ổn định, có hành vi và lỗi được mô tả, chứ không phải một bản sao cơ học của SDK bên ngoài.
+**An interface name alone does not prove good design.** A port should reflect a stable need with documented behavior and error semantics, not a mechanical copy of an external SDK.
 
-## 6. Thiết kế use case từ bài toán nghiệp vụ
+## 6. Designing the Use Case from the Business Problem
 
-Với yêu cầu tạo phiếu sửa chữa thiết bị, ta xác định:
+For creating an equipment repair ticket, we identify:
 
-**Đầu vào có ý nghĩa:** ID phiếu, mã thiết bị, địa chỉ liên hệ.
+**Meaningful inputs:** ticket ID, asset ID, contact address.
 
-**Bất biến tối thiểu của ví dụ:** các trường không được `null` hoặc chỉ gồm khoảng trắng. Đây là validation đơn giản phục vụ ví dụ; một hệ thống thật cần quy tắc định danh, quyền gửi yêu cầu, kiểm soát người dùng/tenant và xác thực email thích hợp.
+**Minimum invariants in the example:** fields must not be `null` or blank whitespace. This is simple validation for demonstration; a real system needs identifier formatting, authorization checks, user/tenant isolation, and proper email validation.
 
-**Trình tự dùng cổng ra:**
+**Order of outbound port usage:**
 
-1. Tạo `Ticket` hợp lệ.
-2. Yêu cầu repository lưu phiếu mới.
-3. Yêu cầu gửi thông báo xác nhận.
-4. Trả lại mã phiếu cho bên gọi.
+1. Construct a valid `Ticket`.
+2. Ask the repository to save the new ticket.
+3. Request sending a confirmation notification.
+4. Return the ticket ID to the caller.
 
-Use case điều phối **khi nào sử dụng** repository và sender. Composition root quyết định **repository và sender cụ thể nào** được cung cấp.
+The use case coordinates **when** to use the repository and sender. The composition root decides **which concrete repository and sender** are provided.
 
-### 6.1. Hợp đồng lỗi phải được suy nghĩ cùng hợp đồng thành công
+### 6.1. Failure Contracts Must Be Designed Alongside Success Contracts
 
-`TicketRepository.saveNew(...)` phải có nghĩa rõ ràng: khi ID đã tồn tại thì không ghi đè hay ném exception? Adapter trả về sau khi đã bền vững hay chỉ xếp yêu cầu ghi vào queue? `NotificationSender.requestConfirmation(...)` có nghĩa đã gửi thực tế hay mới gửi yêu cầu vào một hệ thống khác?
+`TicketRepository.saveNew(...)` needs clear semantics: if an ID already exists, does it refuse to overwrite or throw an exception? Does the adapter return after durable persistence or merely enqueue a write? Does `NotificationSender.requestConfirmation(...)` mean the message was actually delivered or only that a delivery request was handed to another system?
 
-Trong ví dụ tự chứa:
+In this self-contained example:
 
-- Fake repository **từ chối ID trùng** bằng `IllegalArgumentException`.
-- Adapter thông báo console chỉ **in một dòng**; đó không phải bằng chứng email thực đã đến nơi.
-- Nếu `saveNew` ném lỗi, use case **không gọi sender**.
-- Nếu sender lỗi sau khi lưu thành công, dữ liệu đã lưu **không tự rollback**.
+- The fake repository **rejects duplicate IDs** with `IllegalArgumentException`.
+- The console notification adapter only **prints a line**; that is no proof a real email reached anyone.
+- If `saveNew` throws, the use case **does not invoke the sender**.
+- If the sender fails after saving succeeds, persisted data **is not automatically rolled back**.
 
-Đó là những lựa chọn minh họa. Trong production, cần mô tả hành vi lỗi, transaction, idempotency và chiến lược nhất quán riêng.
+These are illustrative choices. In production, define failure semantics, transactions, idempotency, and consistency strategies explicitly.
 
-## 7. Chương trình Java thuần hoàn chỉnh: cổng, adapter và composition root
+## 7. Complete Plain-Java Program: Ports, Adapters, and Composition Root
 
-Để dễ chạy thử, toàn bộ lớp được đặt trong **một file `Main.java`**. Trong ứng dụng thực tế, các thành phần này có thể nằm ở nhiều package/module; mục 9 sẽ đưa ra cách tổ chức tham khảo.
+To make running easy, all classes live in **a single `Main.java` file**. In real applications, these components can sit in separate packages/modules; section 9 gives a reference layout.
 
-Ví dụ sử dụng **JDK 11 trở lên**, không dùng DI container, không kết nối database, không gửi email thật.
+The example uses **JDK 11 or later**, with no DI container, database connection, or real email sending.
 
 ```java
 import java.util.ArrayList;
@@ -225,7 +225,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 public class Main {
-    // DỮ LIỆU CỦA CỔNG VÀO: không chứa HTTP/CLI-specific API.
+    // INBOUND PORT DATA: contains no HTTP/CLI-specific APIs.
     static final class SubmitTicketCommand {
         final String ticketId;
         final String assetId;
@@ -241,7 +241,7 @@ public class Main {
         }
     }
 
-    // DOMAIN: bất biến hợp lệ trước khi dùng cổng ra.
+    // DOMAIN: enforces valid invariants before invoking outbound ports.
     static final class Ticket {
         final String id;
         final String assetId;
@@ -262,12 +262,12 @@ public class Main {
         }
     }
 
-    // CỔNG VÀO (input/inbound port): use case ứng dụng cung cấp.
+    // INBOUND PORT: use case exposed by the application.
     interface SubmitTicketUseCase {
         String submit(SubmitTicketCommand command);
     }
 
-    // CÁC CỔNG RA (output/outbound ports): khả năng lõi cần.
+    // OUTBOUND PORTS: capabilities the core requires.
     interface TicketRepository {
         void saveNew(Ticket ticket);
     }
@@ -276,7 +276,7 @@ public class Main {
         void requestConfirmation(String email, String ticketId);
     }
 
-    // APPLICATION SERVICE: chỉ biết domain và các cổng.
+    // APPLICATION SERVICE: knows only domain and ports.
     static final class SubmitTicketService
             implements SubmitTicketUseCase {
         private final TicketRepository tickets;
@@ -300,7 +300,7 @@ public class Main {
         }
     }
 
-    // ADAPTER RA #1: fake repository trong bộ nhớ.
+    // OUTBOUND ADAPTER #1: in-memory fake repository.
     static final class InMemoryTicketRepository
             implements TicketRepository {
         private final Map<String, Ticket> records = new LinkedHashMap<>();
@@ -323,7 +323,7 @@ public class Main {
         }
     }
 
-    // ADAPTER RA #2: chỉ in yêu cầu gửi xác nhận.
+    // OUTBOUND ADAPTER #2: simply prints confirmation requests.
     static final class ConsoleNotificationAdapter
             implements NotificationSender {
         @Override
@@ -333,16 +333,16 @@ public class Main {
         }
     }
 
-    // ADAPTER RA KHÁC: bỏ qua side effect có chủ đích trong demo.
+    // ANOTHER OUTBOUND ADAPTER: intentionally drops side effect in demo mode.
     static final class SilentNotificationAdapter
             implements NotificationSender {
         @Override
         public void requestConfirmation(String email, String ticketId) {
-            // Chế độ demo; không dùng làm default production.
+            // Demo mode; never use as a silent production default.
         }
     }
 
-    // SPY cho unit test: quan sát lời gọi output port.
+    // SPY for unit tests: records outbound port calls.
     static final class RecordingNotificationAdapter
             implements NotificationSender {
         final List<String> calls = new ArrayList<>();
@@ -353,7 +353,7 @@ public class Main {
         }
     }
 
-    // ADAPTER VÀO: nhận các chuỗi dòng lệnh và gọi cổng vào.
+    // INBOUND ADAPTER: parses CLI arguments and invokes the inbound port.
     static final class CommandLineTicketAdapter {
         private final SubmitTicketUseCase useCase;
 
@@ -387,7 +387,7 @@ public class Main {
         }
     }
 
-    // COMPOSITION ROOT: biết implementation và nối graph.
+    // COMPOSITION ROOT: knows implementations and wires the graph.
     static Application compose(boolean silent) {
         InMemoryTicketRepository repository =
                 new InMemoryTicketRepository();
@@ -402,7 +402,7 @@ public class Main {
         return new Application(cli, repository);
     }
 
-    // UNIT TEST JAVA THUẦN: không khởi động CLI hoặc database.
+    // PLAIN JAVA UNIT TESTS: no CLI or database startup needed.
     static void runChecks() {
         InMemoryTicketRepository fake =
                 new InMemoryTicketRepository();
@@ -410,7 +410,7 @@ public class Main {
                 new RecordingNotificationAdapter();
         SubmitTicketUseCase sut = new SubmitTicketService(fake, spy);
 
-        // Đường thành công: lưu và yêu cầu gửi đúng dữ liệu.
+        // Happy path: persists and requests notification with right data.
         String createdId = sut.submit(new SubmitTicketCommand(
                 "TEST-1", "LAPTOP-2", "test@example.test"));
         if (!"TEST-1".equals(createdId)
@@ -420,7 +420,7 @@ public class Main {
             throw new AssertionError("wrong successful behavior");
         }
 
-        // Dữ liệu sai bị từ chối trước khi dùng outbound ports.
+        // Invalid input rejected before invoking outbound ports.
         boolean invalidRejected = false;
         try {
             sut.submit(new SubmitTicketCommand(
@@ -434,7 +434,7 @@ public class Main {
             throw new AssertionError("invalid input reached adapters");
         }
 
-        // Repository lỗi: service không được gọi thông báo.
+        // Failing repository: service must not call notification sender.
         TicketRepository failingRepository = ticket -> {
             throw new IllegalStateException("storage unavailable");
         };
@@ -455,7 +455,7 @@ public class Main {
     }
 
     public static void main(String[] args) {
-        // Cấu hình khởi động, không đưa flag --silent vào use case.
+        // Bootstrap configuration; keep --silent flag out of the use case.
         boolean silent = args.length > 0
                 && "--silent".equals(args[0]);
         String[] ticketArgs = silent
@@ -476,14 +476,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main T-100 A-25 learner@example.test
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Notification requested: learner@example.test for T-100
@@ -491,51 +491,51 @@ Submitted ticket: T-100
 Plain Java checks: PASS
 ```
 
-Chọn adapter thông báo khác mà không sửa use case:
+Switch to a different notification adapter without editing the use case:
 
 ```bash
 java Main --silent T-100 A-25 learner@example.test
 ```
 
-Kết quả:
+Output:
 
 ```text
 Submitted ticket: T-100
 Plain Java checks: PASS
 ```
 
-**Lưu ý:** `--silent` chỉ là lựa chọn **demo** để quan sát khả năng thay adapter. Trong ứng dụng có nghĩa vụ thông báo bắt buộc, một no-op adapter không được phép trở thành default hoặc fallback âm thầm. Chế độ lưu trong bộ nhớ cũng **không bền vững** giữa các lần chạy và không an toàn cho nhiều thread đồng thời.
+**Note:** `--silent` is strictly a **demo option** to observe adapter substitution. In an application with mandatory notification obligations, a no-op adapter must never become a default or silent fallback. In-memory storage is also **non-durable** across runs and not safe under concurrent threads.
 
-### 7.1. Truy vết một yêu cầu đi qua các cổng
+### 7.1. Tracing a Request Through the Ports
 
-1. `main()` đọc tham số dùng cho bootstrap (`--silent`), rồi gọi `compose(...)`.
-2. Root tạo một `InMemoryTicketRepository` và chọn một implementation của `NotificationSender`.
-3. Root tạo `SubmitTicketService(repository, sender)` và tiêm nó vào `CommandLineTicketAdapter` dưới kiểu `SubmitTicketUseCase`.
-4. CLI adapter chuyển ba tham số sang `SubmitTicketCommand`, gọi `useCase.submit(command)`.
-5. Service tạo `Ticket` và kiểm tra dữ liệu nghiệp vụ; sau đó sử dụng `TicketRepository.saveNew(...)` và `NotificationSender.requestConfirmation(...)`.
-6. Adapter ra thực thi chi tiết lưu/ghi log theo hợp đồng. Use case không chứa `if (silent)`, `System.getenv()` hay tên các adapter cụ thể.
+1. `main()` reads the bootstrap flag (`--silent`) and calls `compose(...)`.
+2. The root creates an `InMemoryTicketRepository` and selects a `NotificationSender` implementation.
+3. The root constructs `SubmitTicketService(repository, sender)` and injects it into `CommandLineTicketAdapter` as `SubmitTicketUseCase`.
+4. The CLI adapter converts the three arguments into `SubmitTicketCommand` and calls `useCase.submit(command)`.
+5. The service builds `Ticket` and checks business invariants; then it uses `TicketRepository.saveNew(...)` and `NotificationSender.requestConfirmation(...)`.
+6. Outbound adapters perform persistence/logging per contract. The use case contains no `if (silent)`, `System.getenv()`, or concrete adapter names.
 
-Đây là cùng một đường đi nếu thay adapter CLI bằng HTTP controller: HTTP adapter chỉ cần tạo command phù hợp và gọi cổng vào. **Use case không phải biết endpoint, JSON, HTTP status hoặc framework annotation.**
+The exact same path works if you replace the CLI adapter with an HTTP controller: the HTTP adapter only builds the corresponding command and calls the inbound port. **The use case never needs to know endpoints, JSON, HTTP statuses, or framework annotations.**
 
-### 7.2. Kiểm thử mà không dựng adapter vào
+### 7.2. Testing Without Spinning Up Inbound Adapters
 
-`runChecks()` không tạo `CommandLineTicketAdapter`. Nó trực tiếp tạo:
+`runChecks()` never instantiates `CommandLineTicketAdapter`. It directly creates:
 
-- **Fake** `InMemoryTicketRepository` để xem phiếu đã được lưu hay chưa.
-- **Spy** `RecordingNotificationAdapter` để ghi nhận yêu cầu thông báo.
-- **Stub lỗi** `failingRepository` để kiểm tra hành vi khi lưu thất bại.
+- A **fake** `InMemoryTicketRepository` to verify whether the ticket was saved.
+- A **spy** `RecordingNotificationAdapter` to record notification requests.
+- A **failing stub** `failingRepository` to verify behavior when saving fails.
 
-Vì SUT là `SubmitTicketService` được cung cấp các outbound port qua constructor, unit test có thể kiểm tra nghiệp vụ **không cần CLI, HTTP server hoặc database**. Điều này không thay thế kiểm thử adapter/graph production, nhưng giúp lỗi nghiệp vụ có phạm vi quan sát nhỏ hơn.
+Because the SUT is `SubmitTicketService` supplied with outbound ports via constructor, unit tests can exercise business logic **without a CLI, HTTP server, or database**. This does not replace testing production adapters/graphs, but it shrinks the scope needed to pinpoint business logic bugs.
 
-### 7.3. Ranh giới cố ý của ví dụ
+### 7.3. Intentional Boundaries of the Example
 
-Chương trình chỉ dùng validation tối thiểu và các adapter trong bộ nhớ, chạy đồng bộ trong một tiến trình. `NotificationSender.requestConfirmation(...)` là **yêu cầu tạo thông báo**, không đảm bảo thư đã được gửi hoặc nhận. Nếu việc gửi lỗi sau khi lưu, ví dụ chưa có cơ chế rollback/phục hồi tự động.
+The program uses minimal validation and in-memory adapters, running synchronously in a single process. `NotificationSender.requestConfirmation(...)` is a **request to produce a notification**, not a guarantee that an email was sent or received. If sending fails after saving, the example has no automatic rollback or recovery mechanism.
 
-Đây là **giới hạn về giao dịch và độ tin cậy**, không phải lỗi có thể sửa chỉ bằng thêm một cổng. Trong hệ thống thật phải định nghĩa trạng thái phiếu, idempotency, retry, outbox hoặc cơ chế bù trừ tùy yêu cầu.
+That is a **transactional and reliability boundary**, not a flaw fixable merely by adding another port. Real systems must define ticket states, idempotency, retries, an outbox, or compensation mechanisms as required.
 
-## 8. Cách đặt cổng ở đâu để giữ đúng hướng phụ thuộc?
+## 8. Where Should Ports Live to Preserve Dependency Direction?
 
-Một cách tổ chức tham khảo khi tách các lớp lồng từ ví dụ thành file Java riêng:
+One reference layout when splitting the nested classes into separate Java files:
 
 ```text
 src/main/java/example/tickets/
@@ -565,46 +565,46 @@ src/main/java/example/tickets/
     Application.java
 ```
 
-Đây **không phải cấu trúc bắt buộc**. Một dự án nhỏ có thể dùng ít package; một ứng dụng lớn có thể dùng module Java hoặc Gradle riêng để cưỡng chế hướng dependency.
+This is **not a mandatory structure**. A small project can use fewer packages; a large application may use separate Java modules or Gradle subprojects to enforce dependency direction.
 
-**Nguyên tắc đáng giữ hơn tên thư mục:**
+**Principles worth keeping over folder names:**
 
-- `domain` không phụ thuộc hạ tầng hoặc loại giao thức nhận request.
-- `application` có thể phụ thuộc `domain` và các hợp đồng nó sở hữu, nhưng không import controller, JDBC hoặc SMTP implementation.
-- `adapters.in` phụ thuộc cổng vào và các loại request/response thích hợp; nó không tự quyết định chính sách nghiệp vụ.
-- `adapters.out` implement cổng ra và có thể import SDK/framework riêng.
-- `bootstrap` biết các implementation cụ thể và quyết định graph được chạy.
+- `domain` does not depend on infrastructure or request transport protocols.
+- `application` may depend on `domain` and the contracts it owns, but never imports controllers, JDBC, or SMTP implementations.
+- `adapters.in` depends on inbound ports and relevant request/response types; it does not decide business policies itself.
+- `adapters.out` implements outbound ports and may import specific SDKs/frameworks.
+- `bootstrap` knows concrete implementations and decides the assembled graph.
 
-Một interface tên `TicketRepository` đặt trong package `application` nhưng trả về `ResultSet` của JDBC **vẫn làm rò chi tiết hạ tầng vào lõi**. Vị trí file không cứu được hợp đồng có abstraction kém.
+An interface named `TicketRepository` placed in package `application` that returns a JDBC `ResultSet` **still leaks infrastructure details into the core**. File placement cannot rescue a poorly abstracted contract.
 
-### 8.1. Cổng có phải luôn nằm trong domain không?
+### 8.1. Do Ports Always Have to Live in Domain?
 
-Không. Có thể đặt cổng ở **lớp sở hữu nhu cầu**:
+No. Place ports in **the layer that owns the need**:
 
-- Hợp đồng nghiệp vụ thật sự thuộc domain có thể đặt trong domain.
-- Repository hoặc notification port chỉ phục vụ use case điều phối có thể đặt trong application.
-- Cổng vào được định nghĩa như một API use case của application.
+- Contracts truly belonging to domain concepts can live in domain.
+- Repository or notification ports serving only use-case orchestration can live in application.
+- Inbound ports are defined as application use-case APIs.
 
-Điều quan trọng là **hướng phụ thuộc** và **tính ổn định của hợp đồng**. Đừng chuyển mọi adapter-specific API vào domain chỉ để thỏa một sơ đồ thư mục.
+What matters is **dependency direction** and **contract stability**. Do not move every adapter-specific API into domain just to satisfy a directory diagram.
 
-### 8.2. Adapter có thể gọi trực tiếp domain không?
+### 8.2. Can Adapters Call Domain Directly?
 
-Có những tương tác mà adapter dùng các value object thuộc domain; điều đó không tự động sai. Nhưng adapter vào không nên **tự ghép nhiều quy tắc nghiệp vụ** thay vì đi qua use case đã định nghĩa. Nếu một controller bỏ qua `SubmitTicketUseCase` để tự gọi repository, notification và thay đổi trạng thái phiếu, các điểm vào sẽ khó giữ cùng chính sách.
+In some interactions, adapters use domain value objects; that is not automatically wrong. However, inbound adapters should not **stitch together multiple business rules** themselves instead of going through the defined use case. If a controller bypasses `SubmitTicketUseCase` to call repository, notification, and mutate ticket state directly, different entry points will quickly diverge in policy.
 
-## 9. Thiết kế port theo nhu cầu thay vì sao chép hạ tầng
+## 9. Design Ports Around Need Instead of Copying Infrastructure
 
-Một “cổng” tồi có thể trông như:
+A poor “port” might look like:
 
 ```java
-// Mã minh họa sai hướng: contract của lõi rò JDBC.
+// Counter-example showing wrong direction: core contract leaks JDBC.
 interface TicketStorePort {
     java.sql.ResultSet executeQuery(String sql) throws java.sql.SQLException;
 }
 ```
 
-Để dùng port này, application service vẫn phải hiểu SQL, cursor, checked exception và cách đóng result set. Chỉ đặt tên “Port” không xóa phụ thuộc công nghệ.
+To use this port, the application service must still understand SQL, cursors, checked exceptions, and closing result sets. Simply putting “Port” in the name does not remove the technology coupling.
 
-Cổng có nghĩa nghiệp vụ hơn:
+A more business-meaningful port:
 
 ```java
 interface TicketRepository {
@@ -612,39 +612,39 @@ interface TicketRepository {
 }
 ```
 
-Adapter JDBC sẽ chuyển lời gọi này thành SQL và quản lý các chi tiết mapping, connection/transaction theo hợp đồng của ứng dụng. Mô hình này còn cho phép viết fake repository phục vụ unit test.
+The JDBC adapter translates this call into SQL and manages mapping, connections, and transactions according to the application's contract. This model also enables writing a fake repository for unit tests.
 
-### 9.1. Không phóng to interface cho mọi tính năng tương lai
+### 9.1. Do Not Bloat an Interface for Every Hypothetical Future Feature
 
-Một repository có hàng chục phương thức không liên quan có thể buộc consumer phụ thuộc quá rộng. Hãy thiết kế hợp đồng theo **nhu cầu hiện có**: lưu phiếu mới, tra cứu theo ID hoặc cập nhật trạng thái nếu use case thực sự cần.
+A repository with dozens of unrelated methods forces consumers into broad coupling. Design contracts around **current actual needs**: save a new ticket, look up by ID, or update status if the use case truly requires it.
 
-Không nhất thiết mỗi phương thức có một interface, nhưng nên tránh một “universal gateway” trộn HTTP, email, truy vấn dữ liệu, cache và mọi chính sách vào cùng object. Đó là vấn đề về **Interface Segregation** và cohesion, không giải quyết bằng cách tiêm một object lớn hơn.
+You do not necessarily need one interface per method, yet avoid a “universal gateway” mixing HTTP, email, data queries, caching, and unrelated policies in one object. That is an issue of **Interface Segregation** and cohesion, not solved by injecting a bigger object.
 
-### 9.2. Cổng phải quy định cả thất bại
+### 9.2. Ports Must Also Specify Failures
 
-Ví dụ `saveNew(ticket)` phải nói rõ trường hợp ID trùng, lỗi lưu và tính bền vững. Nếu adapter A từ chối trùng ID, adapter B âm thầm ghi đè và adapter C chỉ giữ trong một hàng đợi không bền vững, chúng **không hoàn toàn thay thế nhau về hành vi** dù cùng implements interface.
+For instance, `saveNew(ticket)` must clarify duplicate ID handling, storage errors, and durability. If adapter A rejects duplicate IDs, adapter B silently overwrites, and adapter C merely buffers in a non-durable queue, they are **not behaviorally interchangeable** even though they implement the same interface.
 
-Hợp đồng về exception, return type, side effect, retry/idempotency và thứ tự thao tác quan trọng không kém chữ ký phương thức. Đây là lý do **contract test** cần thiết khi có nhiều adapter ra.
+Contracts around exceptions, return types, side effects, retry/idempotency, and execution order matter just as much as method signatures. That is why **contract tests** are essential when multiple outbound adapters exist.
 
-## 10. Inbound adapter khác outbound adapter ở đâu?
+## 10. How Do Inbound Adapters Differ from Outbound Adapters?
 
-| Khía cạnh | Adapter vào | Adapter ra |
+| Aspect | Inbound adapter | Outbound adapter |
 | --- | --- | --- |
-| Hướng tương tác | Bên ngoài **kích hoạt** chức năng ứng dụng | Lõi **yêu cầu** khả năng từ bên ngoài |
-| Hợp đồng liên quan | Gọi inbound port | Implement outbound port |
-| Ví dụ | CLI, REST controller, message listener, scheduled job | JDBC repository, HTTP client, mail sender, file store |
-| Chuyển đổi chủ yếu | Từ request/event bên ngoài sang command/query của use case | Từ lệnh của use case sang giao thức/tài nguyên hạ tầng |
-| Sai lầm thường gặp | Controller chứa logic nghiệp vụ hoặc gọi thẳng DB | Adapter để chi tiết JDBC/SDK rò ngược vào core |
-| Loại test thích hợp | Kiểm tra mapping/validation giao thức và gọi use case đúng | Contract, integration, lỗi I/O, transaction, cleanup |
+| Interaction direction | Outside **triggers** application functionality | Core **requests** capability from outside |
+| Related contract | Calls inbound port | Implements outbound port |
+| Examples | CLI, REST controller, message listener, scheduled job | JDBC repository, HTTP client, mail sender, file store |
+| Primary translation | External request/event → use-case command/query | Use-case call → infrastructure protocol/resource |
+| Common mistake | Controller holds business logic or calls DB directly | Adapter leaks JDBC/SDK details back into core |
+| Suitable tests | Protocol mapping/validation and right use-case invocation | Contract, integration, I/O errors, transactions, cleanup |
 
-**Một thành phần có thể xuất hiện ở cả hai phía trong các tương tác khác nhau.** Chẳng hạn, adapter message broker có thể nhận event để kích hoạt use case (adapter vào), đồng thời gửi event đi theo yêu cầu của use case khác (adapter ra). Phân loại theo **vai trò của từng tương tác**, không theo tên công nghệ.
+**A single component can appear on both sides in different interactions.** For instance, a message-broker adapter may consume an event to trigger a use case (inbound adapter) while publishing another event on behalf of another use case (outbound adapter). Classify by **the role in each interaction**, not by technology name.
 
-### 10.1. HTTP controller gọi application service
+### 10.1. HTTP Controller Calling an Application Service
 
-Phác họa controller giả định:
+Hypothetical controller sketch:
 
 ```java
-// Mã khái niệm; HttpRequest/HttpResponse không phải API Java chuẩn.
+// Conceptual code; HttpRequest/HttpResponse are not standard Java APIs.
 final class HttpTicketController {
     private final SubmitTicketUseCase useCase;
 
@@ -663,14 +663,14 @@ final class HttpTicketController {
 }
 ```
 
-Adapter HTTP có thể còn xác thực request, giải mã JSON, xử lý trạng thái lỗi và trả status code. Nhưng công thức nghiệp vụ, quy tắc lưu và thông báo vẫn thuộc use case hoặc domain. Đoạn mã là **phác họa kiến trúc**, không phải chương trình HTTP chạy được.
+The HTTP adapter can also authenticate requests, parse JSON, handle error states, and return status codes. Yet business formulas, persistence rules, and notifications still belong to the use case or domain. This snippet is an **architectural sketch**, not a runnable HTTP program.
 
-## 11. Thay adapter tại composition root
+## 11. Swapping Adapters at the Composition Root
 
-Khi có nhiều adapter cho cùng cổng, root quyết định lựa chọn:
+When multiple adapters exist for the same port, the root decides the choice:
 
 ```java
-// Mã phác họa: thông tin kết nối JDBC và class adapter được giả định.
+// Sketch code: JDBC connection details and adapter classes are assumed.
 TicketRepository repository = mode.equals("production")
         ? new JdbcTicketRepository(dataSource)
         : new InMemoryTicketRepository();
@@ -680,209 +680,209 @@ SubmitTicketUseCase useCase =
         new SubmitTicketService(repository, sender);
 ```
 
-Nhưng **không nên tự động dùng in-memory repository nếu cấu hình database production sai hoặc không kết nối được**. Default và fallback phải có chính sách rõ; với dữ liệu quan trọng, **fail fast** an toàn hơn một adapter bỏ qua tính bền vững.
+However, **never fall back automatically to an in-memory repository if production database configuration is invalid or unreachable**. Defaults and fallbacks must have explicit policies; for critical data, **failing fast** is safer than an adapter that drops durability.
 
-Composition root còn chịu trách nhiệm:
+The composition root is also responsible for:
 
-- Đọc **typed configuration** và từ chối giá trị không hợp lệ.
-- Tạo và chia sẻ đúng những instance có scope thích hợp.
-- Giữ **quyền sở hữu** connection pool, client hoặc listener sống lâu.
-- Kích hoạt các hoạt động có tác dụng phụ **sau khi graph sẵn sàng**, rồi đóng theo thứ tự phù hợp.
-- Đảm bảo không tiêm dependency request-scoped vào object application-scoped nếu object ấy sẽ giữ target quá lifetime.
+- Reading **typed configuration** and rejecting invalid values.
+- Creating and sharing only instances with compatible scopes.
+- Retaining **ownership** of long-lived connection pools, clients, or listeners.
+- Starting side-effecting activities **after the graph is ready**, then closing them in proper order.
+- Ensuring request-scoped dependencies are never injected into application-scoped objects that will hold them beyond their lifetime.
 
-**DI container** có thể tự động hóa phần wiring, binding và scope. Tuy nhiên, DI container không thay thế quyết định rằng cổng nên mô tả hành vi gì, adapter nào là an toàn cho môi trường hiện tại, hay ai chịu trách nhiệm transaction.
+A **DI container** can automate wiring, bindings, and scopes. However, a DI container cannot replace deciding what behavior a port specifies, which adapter is safe in the current environment, or who owns transactions.
 
-## 12. Vòng đời, transaction và tính nhất quán qua nhiều adapter
+## 12. Lifecycle, Transactions, and Consistency Across Adapters
 
-Mô hình Ports and Adapters giúp tách các chi tiết hạ tầng, nhưng **không tự làm biến mất các vấn đề vận hành**.
+Ports and Adapters separates infrastructure details, yet **it does not make operational concerns disappear**.
 
-### 12.1. Dùng chung object nào?
+### 12.1. Which Objects Can Be Shared?
 
-Một HTTP client, connection pool hoặc adapter repository được thiết kế thread-safe có thể được root dùng chung. Nhưng một transaction, request context hoặc connection mượn từ pool thường chỉ hợp lệ trong **một đơn vị công việc**.
+A thread-safe HTTP client, connection pool, or repository adapter can be shared by the root. Yet a transaction, request context, or borrowed pool connection is typically valid only within **one unit of work**.
 
-Nếu một `SubmitTicketService` được dùng chung cả ứng dụng và giữ `RequestSession` của request đầu tiên trong field, nó có thể tạo **captive dependency**. Hướng sửa thường là tiêm factory/provider đúng hợp đồng, truyền dữ liệu request theo phương thức, hoặc tạo phần graph ngắn hạn cho mỗi yêu cầu.
+If an application-shared `SubmitTicketService` stores request A's `RequestSession` in a field, it creates a **captive dependency**. Typical fixes are injecting a properly contracted factory/provider, passing request data per method call, or creating short-lived subgraphs per request.
 
-### 12.2. Ai đóng tài nguyên?
+### 12.2. Who Closes Resources?
 
-Thông thường:
+Typically:
 
-- Root/host tạo và đóng pool/client dùng chung khi shutdown.
-- Handler hoặc unit-of-work boundary tạo và đóng lease, stream, transaction theo request/task.
-- Adapter JDBC quản lý việc mượn/trả connection theo API pool thực; use case không nên gọi `Connection.close()` trực tiếp.
-- Adapter event listener cần một cơ chế `start()/close()` rõ, tránh nhận sự kiện ngay khi constructor vừa bắt đầu.
+- The root/host creates and closes shared pools/clients on shutdown.
+- A handler or unit-of-work boundary creates and closes per-request/task leases, streams, and transactions.
+- The JDBC adapter manages borrowing/returning connections per the real pool API; use cases should never call `Connection.close()` directly.
+- Event-listener adapters need explicit `start()/close()` control to avoid processing events while constructors are still running.
 
-Một cổng nếu chỉ được dùng để diễn đạt việc lưu dữ liệu **không nhất thiết cần kế thừa `AutoCloseable`**. Thường adapter hoặc resource owner quản lý lifecycle ở tầng thích hợp.
+A port expressing data persistence **does not necessarily need to extend `AutoCloseable`**. Usually adapters or resource owners manage lifecycles at the appropriate layer.
 
-### 12.3. Lưu xong nhưng thông báo lỗi thì sao?
+### 12.3. What If Saving Succeeds but Notification Fails?
 
-Giả sử `tickets.saveNew(ticket)` thành công, sau đó `notifications.requestConfirmation(...)` ném exception. Việc use case gọi qua hai interface không tạo transaction xuyên hai hệ thống.
+Suppose `tickets.saveNew(ticket)` succeeds, and then `notifications.requestConfirmation(...)` throws an exception. Calling two interfaces from a use case does not create a transaction spanning both systems.
 
-Các chiến lược thực tế có thể bao gồm:
+Practical strategies may include:
 
-1. **Lưu trạng thái cần thông báo** cùng phiếu và xử lý gửi sau.
-2. **Transactional outbox** khi database hỗ trợ ghi phiếu và bản ghi outbox trong một transaction.
-3. **Retry có idempotency**, khóa định danh và xử lý duplicate theo hợp đồng.
-4. **Chấp nhận trạng thái trung gian** và có cơ chế giám sát/khôi phục.
+1. **Persisting a notification-pending status** alongside the ticket and processing delivery asynchronously.
+2. **Transactional outbox** when the database supports writing the ticket and an outbox record in the same transaction.
+3. **Idempotent retries**, deduplication keys, and contract-defined duplicate handling.
+4. **Accepting intermediate states** with monitoring and recovery tooling.
 
-Lựa chọn phụ thuộc vào yêu cầu nghiệp vụ và hạ tầng. Không nên giả định chỉ vì adapter trả về thành công rằng hệ thống ngoài đã xử lý đúng một lần.
+The choice depends on business requirements and infrastructure. Never assume that merely returning from an adapter guarantees the external system processed the action exactly once.
 
-## 13. Kiểm thử theo các ranh giới
+## 13. Testing Along the Boundaries
 
-Có thể phân tầng kiểm thử mà không phải khởi động tất cả mọi thứ cho từng test:
+You can layer tests without booting everything for every test:
 
-| Cấp kiểm thử | Điều cần chứng minh | Cách thử gợi ý |
+| Test level | What it proves | Suggested approach |
 | --- | --- | --- |
-| **Domain test** | Bất biến và chính sách của `Ticket` | Tạo dữ liệu hợp lệ/sai bằng Java thuần |
-| **Use case unit test** | Lưu trước khi yêu cầu thông báo; đầu vào sai không gọi adapter; lỗi lưu không thông báo | Fake repository, spy sender, stub lỗi |
-| **Inbound adapter test** | CLI/HTTP mapping đúng dữ liệu, lỗi được chuyển sang kết quả giao thức phù hợp | Fake `SubmitTicketUseCase` hoặc stub có ghi nhận |
-| **Outbound contract test** | Các repository cùng giữ quy tắc ID trùng, quy tắc lỗi và dữ liệu cần thiết | Chạy chung bộ kiểm tra trên từng adapter |
-| **Outbound integration test** | JDBC mapping, schema, transaction, SMTP/HTTP, timeout | Adapter thật trong môi trường kiểm soát |
-| **Composition/wiring test** | Root chọn đúng adapter, cung cấp đủ dependency, scope và shutdown hợp lý | Khởi động graph tương ứng môi trường |
-| **End-to-end test** | Một đường đi qua các ranh giới thực tế hoạt động theo yêu cầu | Chạy hệ thống tích hợp với hạ tầng phù hợp |
+| **Domain tests** | Invariants and policies of `Ticket` | Construct valid/invalid data in plain Java |
+| **Use-case unit tests** | Saves before notifying; invalid input skips adapters; save error prevents notifying | Fake repository, spy sender, failing stub |
+| **Inbound adapter tests** | CLI/HTTP maps data correctly; errors translate to protocol outputs | Fake `SubmitTicketUseCase` or recording stub |
+| **Outbound contract tests** | Repositories honor duplicate-ID rules, error semantics, and required fields | Run shared test suite against each adapter |
+| **Outbound integration tests** | JDBC mapping, schema, transactions, SMTP/HTTP, timeouts | Real adapter in controlled environment |
+| **Composition/wiring tests** | Root selects expected adapters, satisfies dependencies, scopes, and shutdown | Boot environment-specific graph |
+| **End-to-end tests** | A full path across real boundaries meets requirements | Run integrated system with appropriate infrastructure |
 
-Ở mục 7, `runChecks()` minh họa use case unit test:
+In section 7, `runChecks()` illustrates use-case unit tests:
 
-- Fake repository xác nhận dữ liệu được lưu.
-- Spy sender xác nhận dữ liệu thông báo.
-- Command có mã thiết bị rỗng bị từ chối trước khi gọi cổng ra.
-- Repository giả ném lỗi giúp khẳng định sender không bị gọi sau khi lưu thất bại.
+- Fake repository verifies the ticket was saved.
+- Spy sender verifies notification arguments.
+- A command with a blank asset ID is rejected before calling outbound ports.
+- A failing fake repository confirms the sender is not called after a save failure.
 
-Nó **không chứng minh** CLI parser bao phủ mọi trường hợp, SMTP/JDBC thực hoạt động, giao dịch phân tán đúng hoặc component được đóng an toàn khi có nhiều thread. Cần chọn test bổ sung theo rủi ro thực tế.
+It **does not prove** the CLI parser handles every edge case, that real SMTP/JDBC works, that distributed transactions are sound, or that components close safely under multithreading. Choose additional tests based on real risks.
 
-### 13.1. Contract test hữu ích khi thay adapter
+### 13.1. Contract Tests Help When Swapping Adapters
 
-Giả sử cả `InMemoryTicketRepository` và `JdbcTicketRepository` implement `TicketRepository`. Một bộ kiểm tra dùng chung nên xác minh:
+Suppose both `InMemoryTicketRepository` and `JdbcTicketRepository` implement `TicketRepository`. A shared suite should verify:
 
-1. `saveNew(ticket)` cho phiếu mới hoạt động theo hợp đồng.
-2. Lưu ID trùng được xử lý đúng như đã định nghĩa, **không silently overwrite** nếu hợp đồng cấm.
-3. Bản ghi lưu có đủ thông tin cần dùng; không tự thay đổi định dạng hoặc tenant.
-4. Khi gặp lỗi hạ tầng, adapter báo lỗi mà application service có thể xử lý theo chính sách.
+1. `saveNew(ticket)` works per contract for new tickets.
+2. Duplicate IDs are handled as specified, **never silently overwriting** if forbidden by contract.
+3. Persisted records retain all required fields without altering formats or tenants.
+4. On infrastructure failure, the adapter raises an error the application service can handle per policy.
 
-Với JDBC, có thể cần test thật để chứng minh unique constraint và transaction; fake in-memory chỉ mô phỏng được một phần.
+For JDBC, real database tests are still needed to prove unique constraints and transactions; an in-memory fake only simulates part of that behavior.
 
-## 14. Những hiểu lầm và anti-pattern thường gặp
+## 14. Common Misconceptions and Anti-Patterns
 
-| Hiểu lầm / cách làm | Vấn đề | Hướng điều chỉnh |
+| Misconception / practice | Issue | Corrective direction |
 | --- | --- | --- |
-| “DI tự động tạo Hexagonal Architecture” | Constructor injection vẫn có thể nhận trực tiếp lớp JDBC/SDK | Thiết kế port đúng nhu cầu lõi, adapter implement bên ngoài |
-| “Mỗi interface đều là port tốt” | Interface có thể chỉ copy API framework hoặc không có hợp đồng | Đặt tên và hành vi theo use case, kiểm tra hướng dependency |
-| “Hexagonal cần đúng sáu cổng” | Lẫn lộn hình minh họa với ràng buộc kỹ thuật | Tạo số cổng theo tương tác thực |
-| Use case tự đọc `System.getenv()` rồi chọn adapter | Phân tán wiring, test khó | Root đọc cấu hình, tạo và inject implementation |
-| Controller gọi thẳng database và tự tính chính sách | Mỗi inbound adapter có logic riêng, dễ lệch hành vi | Đi qua cổng/use case chung |
-| Port trả `ResultSet` hoặc kiểu SDK | Hạ tầng rò vào lõi qua hợp đồng | Dùng kiểu domain/application thích hợp |
-| Adapter lặng lẽ nuốt lỗi hoặc trả dữ liệu giả | Vi phạm hợp đồng, làm nghiệp vụ tưởng thành công | Mô tả lỗi và fallback hợp lệ |
-| Lớp nghiệp vụ chứa interface cho mọi helper nhỏ | Quá nhiều abstraction không đem lại ranh giới hữu ích | Chỉ tạo abstraction khi có nhu cầu/contract rõ |
-| Adapter repository chứa toàn bộ quy tắc nghiệp vụ | Quy tắc bị trùng hoặc gắn vào database | Đặt policy ở domain/application phù hợp |
-| Fake in-memory được dùng ngầm ở production | Không bền vững, nguy cơ mất dữ liệu | Cấu hình lựa chọn minh bạch, production fail fast |
-| Singleton giữ transaction/request context | Captive dependency, lỗi use-after-close | Factory/parameter/request graph, ownership rõ |
-| Cho rằng save + notification tự có tính nguyên tử | Lỗi một adapter có thể tạo trạng thái từng phần | Thiết kế transaction/outbox/idempotency phù hợp |
+| “DI automatically gives you Hexagonal Architecture” | Constructor injection can still inject JDBC/SDK classes directly | Design ports around core needs; implement adapters outside |
+| “Every interface is a good port” | Interface may merely mirror a framework API or lack a contract | Name and define behavior by use case; verify dependency direction |
+| “Hexagonal requires exactly six ports” | Confuses the visual hexagon with a technical rule | Create ports matching real interactions |
+| Use case calls `System.getenv()` to pick adapters | Scatters wiring and hinders testing | Root reads config, constructs, and injects implementations |
+| Controller calls the database directly and computes policy | Each inbound adapter diverges in logic | Route through shared inbound ports/use cases |
+| Port returns `ResultSet` or SDK types | Leaks infrastructure into core via contracts | Use domain or application types |
+| Adapter silently swallows errors or fakes success | Violates contract, fools business logic into thinking work succeeded | Document errors and valid fallbacks |
+| Business layer defines interfaces for every tiny helper | Excess abstraction without useful boundaries | Introduce abstractions only for clear needs/contracts |
+| Repository adapter holds all business rules | Rules get duplicated or tied to the database | Put policies in domain/application layers |
+| In-memory fake used silently in production | Non-durable, risks data loss | Configure selection transparently; fail fast in production |
+| Singleton retains transaction/request context | Captive dependency, use-after-close bugs | Factory/parameter/request-scoped graph, clear ownership |
+| Assuming save + notification are automatically atomic | Failure of one adapter leaves partial state | Design proper transactions, outbox, or idempotency |
 
-### 14.1. Không cần tạo interface cho mọi lớp
+### 14.1. You Do Not Need an Interface for Every Class
 
-`SubmitTicketService` chỉ có một implementation trong ví dụ, nhưng cổng vào `SubmitTicketUseCase` giúp các inbound adapter phụ thuộc vào một hợp đồng rõ ràng. Nếu trong hệ thống nhỏ interface này không đem lại ích lợi cụ thể, có thể để adapter gọi public method của application service mà vẫn giữ ranh giới hạ tầng.
+`SubmitTicketService` has only one implementation in this example, yet the inbound port `SubmitTicketUseCase` lets inbound adapters depend on a clear contract. In a small system where that extra interface brings no concrete benefit, adapters can call public methods on the application service while still keeping infrastructure boundaries intact.
 
-Ngược lại, cổng ra thường đặc biệt hữu ích vì nó giữ cho lõi không biết chi tiết database, email, queue hoặc API bên ngoài. **Nhu cầu thay thế và ổn định hợp đồng quan trọng hơn số lượng interface**.
+By contrast, outbound ports are especially valuable because they shield the core from database, email, queue, or external API details. **Substitutability needs and contract stability matter more than interface count.**
 
-### 14.2. Có phải “adapter” luôn là một class?
+### 14.2. Does an “Adapter” Always Have to Be a Class?
 
-Không. Một adapter có thể là class, một tập class, lambda, factory hoặc module kết nối protocol. Trong Java thuần, một lambda:
+No. An adapter can be a class, a group of classes, a lambda, a factory, or a module bridging protocols. In plain Java, a lambda:
 
 ```java
 NotificationSender sender =
         (email, id) -> System.out.println("Requested for " + id);
 ```
 
-đã là một implementation hợp lệ của outbound port cho ví dụ nhỏ. Khi adapter có cấu hình, retry, circuit breaker, tài nguyên hoặc mapping phức tạp, class chuyên biệt thường rõ ràng và dễ kiểm thử hơn.
+is already a valid outbound port implementation for a small example. Once an adapter involves configuration, retries, circuit breakers, resources, or complex mapping, a dedicated class is usually clearer and easier to test.
 
-## 15. Quy trình kết hợp Ports and Adapters với DI thủ công
+## 15. Step-by-Step Workflow for Combining Ports and Adapters with Manual DI
 
-Một cách làm từng bước khi tách một ứng dụng đang ghép chặt:
+A practical sequence when decoupling a tightly coupled application:
 
-1. **Khoanh vùng một use case thật.** Ví dụ tạo phiếu sửa chữa; xác định input, kết quả và side effect cần có.
-2. **Viết quy tắc nghiệp vụ rõ ràng.** Dữ liệu nào là hợp lệ, thao tác nào được phép, lỗi nào phải báo?
-3. **Thiết kế cổng vào.** Mô tả chức năng mà CLI/HTTP/message adapter được phép yêu cầu.
-4. **Thiết kế cổng ra từ nhu cầu lõi.** Thay vì chọn database trước rồi copy API của nó, hãy hỏi use case cần lưu/đọc gì.
-5. **Viết service phụ thuộc port qua constructor.** Kiểm tra dependency bắt buộc và không khởi tạo adapter trong service.
-6. **Tạo adapter đơn giản bằng Java thuần.** In-memory repository và recording sender là khởi đầu dễ quan sát.
-7. **Viết composition root.** Chọn, tạo, lắp graph; phân biệt cấu hình khởi động với dữ liệu của mỗi request.
-8. **Tạo adapter vào.** Chuyển input CLI/HTTP thành command/use case, chuyển kết quả hoặc lỗi ra giao thức phù hợp.
-9. **Kiểm thử riêng các ranh giới.** Domain/use case unit test, adapter contract test, wiring và integration khi cần.
-10. **Thêm adapter thật có kiểm soát.** Xác định transaction, timeout, retries, scope, readiness, cleanup và logging an toàn.
+1. **Isolate a real use case.** E.g., creating a repair ticket; identify inputs, outputs, and required side effects.
+2. **Write clear business rules.** What data is valid, what operations are permitted, what errors must be raised?
+3. **Design the inbound port.** Describe the capabilities CLI/HTTP/message adapters may request.
+4. **Design outbound ports from core needs.** Instead of picking a database first and copying its API, ask what the use case needs to save or read.
+5. **Write the service depending on ports via constructor.** Check required dependencies and never instantiate adapters inside the service.
+6. **Build simple plain-Java adapters.** An in-memory repository and recording sender are easy to inspect at the start.
+7. **Write the composition root.** Select, instantiate, and wire the graph; separate startup configuration from per-request data.
+8. **Create inbound adapters.** Translate CLI/HTTP inputs into commands/use-case calls, and map results or errors back to protocol outputs.
+9. **Test boundaries independently.** Domain/use-case unit tests, adapter contract tests, plus wiring and integration tests as needed.
+10. **Introduce real adapters in a controlled way.** Define transactions, timeouts, retries, scope, readiness, cleanup, and safe logging.
 
-Làm theo thứ tự này giúp sử dụng **DI như cơ chế lắp ghép**, thay vì coi việc thêm annotation là mục tiêu của kiến trúc.
+Following this order puts **DI to work as an assembly mechanism**, instead of treating annotations as the goal of architecture.
 
-## 16. Bài thực hành mở rộng
+## 16. Extended Practice Exercises
 
-### Bài A: thêm HTTP adapter mà không sửa lõi
+### Exercise A: Add an HTTP Adapter Without Editing the Core
 
-Đề bài: hệ thống cần nhận `POST /tickets` ngoài CLI.
+Prompt: the system needs to accept `POST /tickets` in addition to the CLI.
 
-Yêu cầu: xác định controller sẽ dịch các trường JSON nào thành `SubmitTicketCommand`; controller gọi hợp đồng nào; application service có cần import kiểu HTTP request/response không?
+Task: identify which JSON fields the controller maps into `SubmitTicketCommand`, which contract the controller calls, and whether the application service needs to import HTTP request/response types.
 
-**Gợi ý:** Controller nhận/gỡ lỗi dữ liệu giao thức, tạo command và gọi `SubmitTicketUseCase`. Application service không cần biết HTTP. Cần quy tắc ánh xạ lỗi thành status phù hợp và kiểm tra bảo mật tại boundary.
+**Hint:** The controller parses/validates protocol input, builds the command, and calls `SubmitTicketUseCase`. The application service does not need to know HTTP. Define error-to-status mapping and security checks at the boundary.
 
-### Bài B: thay repository in-memory bằng JDBC
+### Exercise B: Replace the In-Memory Repository with JDBC
 
-Đề bài: tạo `JdbcTicketRepository implements TicketRepository`.
+Prompt: create `JdbcTicketRepository implements TicketRepository`.
 
-Yêu cầu: chỉ ra class nào phải biết `DataSource`, ai sở hữu connection pool, use case có phải sửa không và cần kiểm thử bổ sung điều gì?
+Task: identify which classes must know `DataSource`, who owns the connection pool, whether the use case must change, and what extra tests are needed.
 
-**Gợi ý:** JDBC adapter và root biết `DataSource`; application service vẫn gọi `saveNew(ticket)`. Kiểm thử constraint ID trùng, mapping, transaction, connection cleanup và lỗi I/O bằng integration/contract test.
+**Hint:** The JDBC adapter and root know `DataSource`; the application service still calls `saveNew(ticket)`. Test duplicate ID constraints, mapping, transactions, connection cleanup, and I/O errors with integration/contract tests.
 
-### Bài C: xử lý thông báo lỗi sau khi lưu
+### Exercise C: Handle Notification Failure After Saving
 
-Đề bài: phiếu được lưu nhưng gửi xác nhận thất bại. Có nên bắt exception rồi tự trả về “chưa lưu” không?
+Prompt: the ticket was persisted, but sending confirmation failed. Should we catch the exception and claim the ticket was “not saved”?
 
-**Gợi ý:** Không nên phản ánh sai trạng thái đã thực hiện. Cần định nghĩa kết quả và chính sách nhất quán: lưu yêu cầu gửi để retry, transactional outbox hoặc trạng thái chờ thông báo. DI không tự rollback side effect.
+**Hint:** Never misreport state that already took effect. Define the outcome and consistency policy: record a pending delivery request for retry, use a transactional outbox, or mark a notification-pending status. DI does not automatically roll back side effects.
 
-### Bài D: kiểm soát scope
+### Exercise D: Control Scope
 
-Đề bài: một shared `SubmitTicketService` giữ `RequestTransaction` của request A trong constructor và dùng tiếp ở request B.
+Prompt: a shared `SubmitTicketService` receives request A's `RequestTransaction` in its constructor and reuses it on request B.
 
-**Gợi ý:** Đây là nguy cơ captive dependency. Có thể tạo transaction trong request handler/factory và truyền đúng lifetime, hoặc tạo một phần graph ngắn hạn theo request. Không kéo dài transaction chỉ để singleton sử dụng.
+**Hint:** This is a captive-dependency risk. Create transactions inside the request handler or via a factory matching the right lifetime, or instantiate a short-lived subgraph per request. Never extend a transaction just so a singleton can hold it.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-**Tình huống 1.** HTTP controller nhận request, kiểm tra JSON rồi tự gọi `JdbcTicketRepository` và `SmtpClient`. Use case hiện có chỉ được CLI gọi. Vấn đề kiến trúc là gì?
+**Scenario 1.** An HTTP controller receives a request, parses JSON, and directly calls `JdbcTicketRepository` and `SmtpClient`. The existing use case is only called by the CLI. What is the architectural issue?
 
-**Gợi ý:** Adapter HTTP bỏ qua cổng vào/use case, dễ sao chép và làm lệch nghiệp vụ giữa hai điểm vào. Nên để controller dịch input rồi gọi `SubmitTicketUseCase`.
+**Hint:** The HTTP adapter bypasses the inbound port/use case, making it easy to duplicate and diverge business rules across entry points. Have the controller translate inputs and call `SubmitTicketUseCase`.
 
-**Tình huống 2.** `TicketRepository` có phương thức trả `java.sql.ResultSet`. Dù nằm trong package application, cổng này đã tách lõi khỏi JDBC tốt chưa?
+**Scenario 2.** `TicketRepository` has a method returning `java.sql.ResultSet`. Even though it sits in the `application` package, has this port cleanly decoupled the core from JDBC?
 
-**Gợi ý:** Chưa. Cổng đang rò công nghệ qua kiểu dữ liệu. Nên trả/nhận kiểu nghiệp vụ hoặc DTO phù hợp và để adapter chuyển đổi.
+**Hint:** No. The port leaks technology through its return type. Return/accept domain or appropriate DTO types and let the adapter translate.
 
-**Tình huống 3.** Composition root tạo `new SubmitTicketService(new JdbcTicketRepository(...), sender)`. Đây có phải constructor injection không? Service có nhất thiết biết JDBC không?
+**Scenario 3.** The composition root calls `new SubmitTicketService(new JdbcTicketRepository(...), sender)`. Is this constructor injection? Does the service necessarily know about JDBC?
 
-**Gợi ý:** Có, nếu service nhận `TicketRepository` qua constructor. Root biết triển khai JDBC nhưng service không cần import lớp JDBC. Đây là ranh giới quan trọng.
+**Hint:** Yes, provided the service accepts `TicketRepository` through its constructor. The root knows the JDBC implementation, while the service does not import JDBC classes. That is the critical boundary.
 
-**Tình huống 4.** Unit test truyền `InMemoryTicketRepository` và `RecordingNotificationAdapter` vào service; không mở HTTP server hay SMTP. Có đang kiểm thử đúng use case không?
+**Scenario 4.** Unit tests pass `InMemoryTicketRepository` and `RecordingNotificationAdapter` into the service without starting an HTTP server or SMTP. Are they properly testing the use case?
 
-**Gợi ý:** Có thể đúng nếu kiểm tra hành vi của service và hợp đồng các outbound port. Nhưng chưa xác minh wiring/adapter thật; cần test bổ sung theo rủi ro.
+**Hint:** Yes, provided they check the service's behavior and outbound port contracts. They do not yet verify real wiring or real adapters; add risk-appropriate tests for those.
 
-**Tình huống 5.** Có hai adapter gửi xác nhận, một adapter luôn in ra console và một adapter thực sự gửi email. Có nên tự rơi về console nếu SMTP production mất kết nối?
+**Scenario 5.** Two notification adapters exist: one prints to the console and one actually sends email. Should production silently fall back to console printing if SMTP loses connectivity?
 
-**Gợi ý:** Không, trừ khi sản phẩm có chính sách fallback như vậy và người dùng hiểu ý nghĩa. In console không tương đương gửi email; fallback âm thầm có thể vi phạm hợp đồng.
+**Hint:** No, unless the product explicitly defines that fallback policy and users understand what it means. Printing to the console is not equivalent to sending email; silent fallbacks can violate contracts.
 
-**Tình huống 6.** Một nhóm định tạo đủ sáu interface để “đúng Hexagonal”. Đây có phải tiêu chí thiết kế đáng tin cậy?
+**Scenario 6.** A team plans to create exactly six interfaces to “do Hexagonal properly.” Is that a reliable design criterion?
 
-**Gợi ý:** Không. Số cạnh hình lục giác chỉ mang tính minh họa. Port nên xuất phát từ những tương tác có ý nghĩa và nhu cầu của lõi.
+**Hint:** No. The six sides of a hexagon are merely illustrative. Ports should emerge from meaningful interactions and the core's needs.
 
-**Tình huống 7.** Một `MessageConsumer` vừa nhận sự kiện để gọi `SubmitTicketUseCase` vừa gửi event theo một cổng ra khác. Nó là adapter vào hay ra?
+**Scenario 7.** A `MessageConsumer` both receives events to invoke `SubmitTicketUseCase` and publishes events via another outbound port. Is it an inbound or outbound adapter?
 
-**Gợi ý:** Tùy **vai trò của từng tương tác**: nhận và kích hoạt use case là vai trò adapter vào; gửi event theo yêu cầu lõi là adapter ra.
+**Hint:** It depends on **the role in each interaction**: receiving events and triggering the use case is an inbound adapter role; publishing events requested by the core is an outbound adapter role.
 
-**Tình huống 8.** Service lưu thành công, notification thất bại. Nếu dùng interface và constructor injection đầy đủ, lỗi nhất quán đã tự được giải quyết chưa?
+**Scenario 8.** The service saves successfully, and notification fails. If interfaces and constructor injection are used properly everywhere, is the consistency bug automatically solved?
 
-**Gợi ý:** Chưa. DI và Ports and Adapters chỉ làm rõ ranh giới. Cần thiết kế chính sách giao dịch, retry/outbox, trạng thái hoặc bù trừ phù hợp.
+**Hint:** No. DI and Ports and Adapters only clarify boundaries. You still need to design transactional policies, retries/outboxes, statuses, or compensation appropriately.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Cổng (*port*) là hợp đồng giao tiếp với lõi; bộ chuyển đổi (*adapter*) nối hợp đồng ấy với giao thức hoặc công nghệ cụ thể.**
-- **Cổng vào** biểu diễn chức năng ứng dụng cung cấp; **adapter vào** kích hoạt use case. **Cổng ra** biểu diễn khả năng lõi cần; **adapter ra** hiện thực khả năng ấy.
-- **Hướng lời gọi lúc chạy khác hướng phụ thuộc mã nguồn.** Application service có thể gọi repository qua interface mà không phụ thuộc trực tiếp JDBC.
-- **DIP** định hướng dependency vào abstraction; **DI** cung cấp collaborator từ bên ngoài; **Ports and Adapters** tổ chức các ranh giới; **composition root** lắp graph thực tế.
-- **Hợp đồng tốt không rò kiểu SDK/framework**, có hành vi lỗi và bảo đảm thay thế đủ rõ để kiểm thử.
-- **Java thuần đã đủ để thực hành kiến trúc** bằng constructor injection, fake/spy và composition root, trước khi dùng DI container.
-- **Không có kiến trúc nào tự tạo transaction, thread-safety hoặc lifecycle đúng.** Scope, ownership, side effect và cleanup vẫn phải được thiết kế và kiểm thử.
+- **A port is a contract for communicating with the core; an adapter bridges that contract to a specific protocol or technology.**
+- **Inbound ports** express capabilities the application exposes; **inbound adapters** trigger use cases. **Outbound ports** express capabilities the core needs; **outbound adapters** implement them.
+- **Runtime call direction differs from source-code dependency direction.** An application service can invoke a repository through an interface without depending directly on JDBC.
+- **DIP** directs dependencies toward abstractions; **DI** supplies collaborators from outside; **Ports and Adapters** organizes boundaries; the **composition root** wires the real graph.
+- **Good contracts never leak SDK/framework types** and specify errors and substitutability clearly enough to test.
+- **Plain Java is sufficient to practice the architecture** using constructor injection, fakes/spies, and a composition root before adopting a DI container.
+- **No architecture automatically creates transactions, thread safety, or proper lifecycles.** Scope, ownership, side effects, and cleanup must still be designed and verified.
 
-Khi thêm một công nghệ mới, hãy tự hỏi: **“Lõi thực sự cần khả năng gì, cổng nào nên diễn đạt nhu cầu ấy, adapter nào chịu trách nhiệm chuyển đổi, và composition root sẽ lắp nó vào đâu?”** Trả lời rõ những câu hỏi này giúp nghiệp vụ ít lệ thuộc hạ tầng và hệ thống dễ thay đổi, kiểm thử hơn.
+Whenever adding a new technology, ask: **“What capability does the core truly need, which port should express that need, which adapter handles the translation, and where will the composition root wire it?”** Answering these questions clearly keeps business logic independent of infrastructure and makes the system easier to change and test.

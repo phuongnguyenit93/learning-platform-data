@@ -1,121 +1,121 @@
-# Thứ tự ưu tiên cấu hình và cách truy tìm giá trị có hiệu lực
+# Configuration Precedence and How to Trace the Effective Value
 
-Một dự án Java có thể nhận cấu hình từ nhiều nơi: tệp trong repository, cấu hình người dùng, biến môi trường, tham số dòng lệnh, system property, plugin và các giá trị mặc định của build tool. Vì vậy, khi một giá trị không giống điều ta mong đợi, chỉ tìm thấy một dòng trong `build.gradle`, `pom.xml` hoặc `gradle.properties` vẫn chưa đủ để kết luận đó là giá trị cuối cùng.
+A Java project can receive configuration from many places: repository files, user configuration, environment variables, command-line arguments, system properties, plugins, and build tool defaults. Therefore, when a value differs from what you expect, merely finding one line in `build.gradle`, `pom.xml`, or `gradle.properties` is not enough to conclude it is the final value.
 
-**Giá trị có hiệu lực** là giá trị mà thành phần đang thực thi thực sự sử dụng sau khi đọc, hợp nhất và áp dụng các nguồn cấu hình theo quy tắc của nó. Muốn tìm đúng giá trị này, trước hết phải xác định đang hỏi về loại cấu hình nào, phạm vi nào và thành phần nào tiêu thụ nó.
+The **effective value** is the value that the executing component actually uses after reading, merging, and applying configuration sources according to its rules. To find it accurately, first determine which kind of configuration is being asked about, what scope it belongs to, and which component consumes it.
 
-Bài này trình bày cách tư duy và các công cụ thực tế để truy tìm cấu hình trong Gradle và Maven, đồng thời phân biệt cấu hình của build tool, cấu hình biên dịch Java và cấu hình lúc ứng dụng chạy.
+This lesson presents the mental model and practical tools for tracing configuration in Gradle and Maven, while distinguishing build tool configuration, Java compilation configuration, and application runtime configuration.
 
-## 1. Vì sao một giá trị có thể được khai báo nhiều lần?
+## 1. Why Can One Value Be Declared Multiple Times?
 
-Trong một dự án, cùng một thuộc tính có thể xuất hiện ở nhiều phạm vi vì mỗi phạm vi phục vụ một mục đích:
+In a project, the same property can appear across multiple scopes because each scope serves a distinct purpose:
 
-- Cấu hình cấp dự án xác định quy tắc mà cả nhóm cần chia sẻ.
-- Cấu hình người dùng điều chỉnh build theo tài khoản hoặc máy đang làm việc.
-- Cấu hình môi trường cung cấp giá trị riêng cho local, test, staging hoặc CI.
-- Tham số dòng lệnh cho phép ghi đè có chủ đích trong một lần chạy.
-- Plugin và build tool có thể cung cấp giá trị mặc định khi không có cấu hình tường minh.
+- Project-level configuration defines rules the whole team must share.
+- User configuration tailors the build to the developer's account or workstation.
+- Environment configuration provides values specific to local, test, staging, or CI.
+- Command-line arguments allow intentional overrides for a single run.
+- Plugins and build tools may provide default values when explicit configuration is absent.
 
-Ví dụ, một dự án có thể khai báo phiên bản ứng dụng mặc định là `1.0.0`, trong khi CI truyền `2.4.0` cho lần phát hành. Cấu hình dự án vẫn giữ giá trị mặc định; lần build CI sử dụng giá trị được truyền vào nếu build script được viết để đọc property đó.
+For example, a project might declare a default application version of `1.0.0`, while CI passes `2.4.0` for a release run. The project configuration keeps the default; the CI build uses the supplied value if the build script is written to read that property.
 
-Một ví dụ khác là repository Maven. POM có thể khai báo repository của dự án, nhưng `settings.xml` ở máy người dùng có thể định nghĩa mirror để chuyển yêu cầu qua máy chủ nội bộ. Nếu chỉ đọc POM, ta sẽ không thấy URL cuối cùng mà Maven thực sự truy cập.
+Another example is Maven repositories. A POM may declare the project's repositories, while `settings.xml` on a user's machine may define a mirror redirecting requests through an internal server. Reading only the POM will not reveal the final URL Maven actually accesses.
 
-Do đó, không tồn tại một thứ tự ưu tiên duy nhất áp dụng cho mọi giá trị. Thứ tự phụ thuộc vào loại cấu hình và cơ chế mà Gradle, Maven, plugin hoặc ứng dụng dùng để đọc giá trị.
+Consequently, no single precedence order applies universally to every value. Order depends on the type of configuration and the mechanism Gradle, Maven, a plugin, or the application uses to read it.
 
-## 2. Phân loại trước khi truy tìm
+## 2. Classify Before Tracing
 
-Trước khi tìm nơi khai báo, hãy xác định giá trị thuộc nhóm nào:
+Before searching for declarations, identify which category the value belongs to:
 
-| Nhóm giá trị | Ví dụ | Thành phần đọc giá trị |
+| Value Category | Example | Component Reading the Value |
 |---|---|---|
-| Gradle project property | `appVersion`, `-PappVersion=...` | Build script hoặc plugin Gradle |
-| JVM system property | `-Dhttp.proxyHost=...`, `System.getProperty(...)` | JVM chạy Gradle/Maven hoặc ứng dụng |
-| Environment variable | `JAVA_HOME`, `ORG_GRADLE_PROJECT_appVersion` | Launcher, build tool, plugin hoặc ứng dụng |
-| Gradle setting/build configuration | plugin, repository, task, toolchain | Gradle settings và project model |
-| Maven user property | `-Drevision=...` khi chạy Maven | Maven model interpolation hoặc plugin nhận property |
-| Maven model property | `<properties>` trong `pom.xml` | Maven model và plugin |
-| Maven settings | mirror, proxy, server, local repository | Maven khi phân giải repository và môi trường |
-| Java compiler option | `--release`, source/target, encoding | `javac` hoặc compiler plugin |
-| Application configuration | `application.yml`, system property lúc chạy | Chính ứng dụng hoặc framework runtime |
+| Gradle project property | `appVersion`, `-PappVersion=...` | Build script or Gradle plugin |
+| JVM system property | `-Dhttp.proxyHost=...`, `System.getProperty(...)` | JVM running Gradle/Maven or the application |
+| Environment variable | `JAVA_HOME`, `ORG_GRADLE_PROJECT_appVersion` | Launcher, build tool, plugin, or application |
+| Gradle settings/build configuration | plugins, repositories, tasks, toolchains | Gradle settings and project model |
+| Maven user property | `-Drevision=...` when running Maven | Maven model interpolation or plugins consuming properties |
+| Maven model property | `<properties>` in `pom.xml` | Maven model and plugins |
+| Maven settings | mirrors, proxies, servers, local repository | Maven during repository and environment resolution |
+| Java compiler option | `--release`, source/target, encoding | `javac` or compiler plugin |
+| Application configuration | `application.yml`, runtime system properties | The application itself or framework runtime |
 
-Một tên giống nhau có thể đại diện cho các loại khác nhau. Ví dụ `version` có thể là Gradle project property, Maven model property, phiên bản artifact, hoặc một trường cấu hình riêng của ứng dụng. Phải tìm nơi tiêu thụ nó trước khi suy luận về thứ tự ưu tiên.
+The same name can represent different kinds of values. For instance, `version` could be a Gradle project property, a Maven model property, an artifact version, or an application-specific config field. Locate where it is consumed before reasoning about precedence.
 
-### 2.1. Phân biệt `-P` và `-D`
+### 2.1. Distinguishing `-P` and `-D`
 
-Đây là điểm dễ gây nhầm lẫn nhất khi chuyển giữa Gradle và Maven.
+This is the most common source of confusion when switching between Gradle and Maven.
 
-| Cú pháp | Gradle | Maven |
+| Syntax | Gradle | Maven |
 |---|---|---|
-| `-Pname=value` | Đặt Gradle project property tên `name` | Không phải cú pháp chuẩn để đặt Maven user property |
-| `-Dname=value` | Đặt JVM system property tên `name` cho tiến trình Gradle theo cơ chế Gradle nhận tham số JVM | Đặt Maven user property tên `name`; đồng thời Maven chạy trong JVM có thể thấy system property tương ứng theo cơ chế launcher |
-| `-Dorg.gradle.project.name=value` | Đặt Gradle project property qua system property có tiền tố đặc biệt | Chỉ là system/user property Maven có tên đầy đủ đó, không có ý nghĩa project property của Gradle |
+| `-Pname=value` | Sets a Gradle project property named `name` | Not standard syntax for setting a Maven user property |
+| `-Dname=value` | Sets a JVM system property named `name` for the Gradle process via Gradle's JVM argument handling | Sets a Maven user property named `name`; at the same time, Maven running in a JVM may expose a corresponding system property via the launcher mechanism |
+| `-Dorg.gradle.project.name=value` | Sets a Gradle project property via a specially prefixed system property | Simply a Maven system/user property with that full name; has no Gradle project property meaning |
 
-Ví dụ Gradle:
+Gradle example:
 
 ```bash
 ./gradlew -PappVersion=2.0.0 build
 ```
 
-Build script có thể đọc `appVersion` như một Gradle project property.
+The build script can read `appVersion` as a Gradle project property.
 
-Ví dụ Maven:
+Maven example:
 
 ```bash
 ./mvnw -Drevision=2.0.0 verify
 ```
 
-POM có thể tham chiếu `${revision}` trong model nếu dự án được cấu hình tương ứng.
+The POM can reference `${revision}` in the model if the project is configured accordingly.
 
-Không nên sao chép nguyên cú pháp `-P` hoặc `-D` từ công cụ này sang công cụ kia mà không kiểm tra ý nghĩa của nó.
+Do not copy `-P` or `-D` syntax verbatim from one tool to the other without checking what it means.
 
-## 3. Thứ tự ưu tiên Gradle project properties
+## 3. Gradle Project Properties Precedence
 
-Gradle hỗ trợ project property để truyền giá trị vào build script và plugin. Một project property có thể đến từ đối số dòng lệnh, system property theo quy ước Gradle, environment variable hoặc `gradle.properties` ở nhiều vị trí.
+Gradle supports project properties for passing values into build scripts and plugins. A project property can come from command-line arguments, Gradle-convention system properties, environment variables, or `gradle.properties` in multiple locations.
 
-Với project property thông thường, thứ tự ưu tiên phổ biến từ cao xuống thấp là:
+For standard project properties, the common precedence order from highest to lowest is:
 
-1. Đối số dòng lệnh `-Pname=value`.
-2. System property có dạng `-Dorg.gradle.project.name=value`.
-3. Environment variable có dạng `ORG_GRADLE_PROJECT_name=value`.
-4. `gradle.properties` trong Gradle User Home.
-5. `gradle.properties` ở root project.
-6. `gradle.properties` trong Gradle installation.
+1. Command-line argument `-Pname=value`.
+2. System property of the form `-Dorg.gradle.project.name=value`.
+3. Environment variable of the form `ORG_GRADLE_PROJECT_name=value`.
+4. `gradle.properties` in Gradle User Home.
+5. `gradle.properties` in the root project.
+6. `gradle.properties` in the Gradle installation.
 
-Thứ tự trên nói về **Gradle project property**. Nó không phải bảng ưu tiên chung cho mọi JVM system property, mọi tùy chọn daemon hay mọi thiết lập trong settings/build script.
+The order above describes **Gradle project properties**. It is not a general precedence table for every JVM system property, daemon option, or setting in settings/build scripts.
 
-### 3.1. Ví dụ một property được khai báo nhiều lần
+### 3.1. Example of a Property Declared Multiple Times
 
-Giả sử root project có `gradle.properties`:
+Suppose the root project has `gradle.properties`:
 
 ```properties
 appVersion=1.0.0
 ```
 
-Gradle User Home (`~/.gradle/gradle.properties`) có:
+Gradle User Home (`~/.gradle/gradle.properties`) has:
 
 ```properties
 appVersion=1.1.0
 ```
 
-Môi trường CI có:
+The CI environment has:
 
 ```text
 ORG_GRADLE_PROJECT_appVersion=1.2.0
 ```
 
-Nếu chạy:
+If you run:
 
 ```bash
 ./gradlew -PappVersion=2.0.0 printVersion
 ```
 
-và task/build logic đọc project property `appVersion`, giá trị dòng lệnh `2.0.0` có ưu tiên cao nhất trong các nguồn được liệt kê. Nếu bỏ `-PappVersion`, giá trị environment variable `1.2.0` được ưu tiên hơn hai tệp properties. Nếu bỏ cả biến môi trường, giá trị trong Gradle User Home được ưu tiên hơn giá trị ở root project.
+and the task/build logic reads the `appVersion` project property, the command-line value `2.0.0` takes highest precedence among the listed sources. If `-PappVersion` is omitted, the environment variable `1.2.0` takes precedence over both properties files. If the environment variable is also omitted, the value in Gradle User Home takes precedence over the root project value.
 
-Điểm quan trọng là phải xác định build script thực sự đọc project property đó. Nếu nó đọc một system property khác hoặc một biến môi trường trực tiếp, thứ tự vừa nêu không áp dụng.
+Crucially, verify that the build script actually reads that project property. If it reads a different system property or an environment variable directly, the order above does not apply.
 
-### 3.2. Đọc project property trong build script
+### 3.2. Reading Project Properties in a Build Script
 
-Với Kotlin DSL, có thể đọc property bằng `providers.gradleProperty`:
+In Kotlin DSL, a property can be read with `providers.gradleProperty`:
 
 ```kotlin
 val appVersion = providers.gradleProperty("appVersion")
@@ -124,46 +124,46 @@ val appVersion = providers.gradleProperty("appVersion")
 version = appVersion.get()
 ```
 
-Với Groovy DSL:
+In Groovy DSL:
 
 ```groovy
 version = providers.gradleProperty('appVersion').getOrElse('0.0.0-local')
 ```
 
-`providers.gradleProperty` đọc Gradle project property theo cơ chế của Gradle. Nếu không có property, `orElse` hoặc `getOrElse` cung cấp giá trị dự phòng. Vì vậy, khi thấy phiên bản artifact khác dự kiến, hãy kiểm tra cả nguồn property lẫn giá trị mặc định trong build script.
+`providers.gradleProperty` reads a Gradle project property using Gradle's mechanism. If absent, `orElse` or `getOrElse` supplies a fallback value. Thus, when an artifact version differs from expectations, inspect both the property sources and the default value in the build script.
 
-### 3.3. System property không đồng nghĩa với project property
+### 3.3. System Properties Are Not Project Properties
 
-Trong Gradle, lệnh:
+In Gradle, the command:
 
 ```bash
 ./gradlew -Dapp.environment=staging build
 ```
 
-đặt system property cho JVM chạy Gradle. Build logic có thể đọc nó bằng `System.getProperty("app.environment")` hoặc chuyển tiếp nó theo cách riêng.
+sets a system property for the JVM running Gradle. Build logic might read it via `System.getProperty("app.environment")` or forward it in its own way.
 
-Lệnh:
+The command:
 
 ```bash
 ./gradlew -Papp.environment=staging build
 ```
 
-đặt Gradle project property. Build logic đọc nó qua `providers.gradleProperty("app.environment")` hoặc API project property tương ứng.
+sets a Gradle project property. Build logic reads it via `providers.gradleProperty("app.environment")` or the corresponding project property API.
 
-Hai giá trị có thể cùng tồn tại và thậm chí có nội dung khác nhau. Gradle không tự coi chúng là một biến duy nhất. Muốn biết giá trị nào được sử dụng, hãy tìm đúng API đọc giá trị trong build script hoặc plugin.
+Both values can coexist and even hold different contents. Gradle does not treat them as a single variable. To know which value is used, locate the exact API reading the value in the build script or plugin.
 
-### 3.4. Các nguồn cấu hình khác của Gradle
+### 3.4. Other Gradle Configuration Sources
 
-Gradle còn có những loại cấu hình không nên gộp vào bảng project property:
+Gradle also has configuration types that should not be lumped into the project property table:
 
-- `org.gradle.jvmargs` điều chỉnh JVM chạy Gradle daemon, thường đặt trong `gradle.properties` hoặc qua cấu hình môi trường phù hợp.
-- `systemProp.http.proxyHost` trong `gradle.properties` có thể thiết lập system property cho JVM chạy Gradle.
-- `JAVA_HOME` và `PATH` ảnh hưởng đến việc launcher tìm Java để khởi chạy Gradle.
-- `org.gradle.java.home` có thể chỉ định Java home cho Gradle daemon.
-- Init script trong Gradle User Home có thể cấu hình hoặc thay đổi hành vi của nhiều build.
-- `settings.gradle(.kts)` có thể cấu hình plugin management, dependency resolution management và cấu trúc project.
+- `org.gradle.jvmargs` tunes the JVM running the Gradle daemon, typically set in `gradle.properties` or via appropriate environment configuration.
+- `systemProp.http.proxyHost` in `gradle.properties` can set system properties for the JVM running Gradle.
+- `JAVA_HOME` and `PATH` affect how the launcher locates Java to start Gradle.
+- `org.gradle.java.home` can specify the Java home for the Gradle daemon.
+- Init scripts in Gradle User Home can configure or alter behavior across multiple builds.
+- `settings.gradle(.kts)` can configure plugin management, dependency resolution management, and project structure.
 
-Ví dụ:
+Example:
 
 ```properties
 org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
@@ -172,34 +172,34 @@ systemProp.http.proxyHost=proxy.example.com
 systemProp.http.proxyPort=8080
 ```
 
-Đây là các thiết lập có mục đích khác nhau. Không thể kết luận `-P` sẽ ghi đè `org.gradle.jvmargs` hoặc `JAVA_HOME`; mỗi giá trị được đọc bởi một thành phần và có quy tắc riêng.
+These settings serve distinct purposes. You cannot assume `-P` overrides `org.gradle.jvmargs` or `JAVA_HOME`; each value is read by a different component with its own rules.
 
-## 4. Gradle settings, plugin và build logic cũng tham gia tạo cấu hình cuối
+## 4. Gradle Settings, Plugins, and Build Logic Also Shape the Final Configuration
 
-Ngay cả khi đã xác định đúng project property, giá trị có hiệu lực của một thiết lập build vẫn có thể đến từ nhiều lớp logic:
+Even after identifying the right project property, the effective value of a build setting may still originate from multiple layers of logic:
 
 ```text
-Gradle Wrapper / JVM khởi chạy
+Gradle Wrapper / Launching JVM
           |
           v
-Init scripts và settings
+Init scripts and settings
           |
           v
-Plugins và convention plugins
+Plugins and convention plugins
           |
           v
-Build script của root/project
+Root/project build script
           |
           v
-Task configuration và command-line options
+Task configuration and command-line options
           |
           v
 Task execution
 ```
 
-Sơ đồ biểu diễn các nơi cần xem, không phải một bảng ưu tiên tuyến tính cho mọi thuộc tính. Một plugin có thể đặt giá trị mặc định, convention plugin có thể cung cấp quy ước chung, build script module có thể cấu hình riêng, và người dùng có thể truyền property mà build logic đọc.
+This diagram shows the places to inspect, not a linear precedence table for every property. A plugin may set a default, a convention plugin may apply shared conventions, a module build script may configure specifics, and the user may pass properties that build logic reads.
 
-Ví dụ Java toolchain:
+Java toolchain example:
 
 ```kotlin
 java {
@@ -209,57 +209,57 @@ java {
 }
 ```
 
-Toolchain chọn JDK cho các task hỗ trợ Java toolchain. Nó không đồng nghĩa với JVM dùng để khởi chạy Gradle. Nếu Gradle daemon chạy bằng JDK 17 nhưng Java compile task yêu cầu toolchain 21, Gradle có thể tìm một JDK 21 đã cài hoặc provision một JDK nếu cấu hình resolver cho phép.
+The toolchain selects the JDK for tasks supporting Java toolchains. It is not synonymous with the JVM used to launch Gradle. If the Gradle daemon runs on JDK 17 while Java compilation requires a JDK 21 toolchain, Gradle can locate an installed JDK 21 or provision one if a toolchain resolver is configured.
 
-Khi điều tra, cần hỏi rõ: đang truy tìm JVM chạy Gradle, compiler JDK, hay phiên bản bytecode/API mục tiêu? Ba giá trị này có thể khác nhau.
+When investigating, ask clearly: am I tracing the JVM running Gradle, the compiler JDK, or the target bytecode/API version? These three values can differ.
 
-## 5. Thứ tự và cách hợp nhất cấu hình Maven
+## 5. Maven Configuration Ordering and Merging
 
-Maven có một mô hình cấu hình khác Gradle. Những nguồn thường ảnh hưởng đến model và hành vi build gồm:
+Maven has a different configuration model from Gradle. Sources commonly affecting the build model and behavior include:
 
-- POM của project và POM cha.
-- POM của các module trong reactor build.
-- Profile trong POM và profile trong settings.
-- Global `settings.xml` của Maven installation.
-- User `settings.xml` của tài khoản.
-- User properties truyền qua `-D` trên dòng lệnh.
-- System properties của JVM và environment variables.
-- Cấu hình plugin và giá trị mặc định của plugin.
+- The project POM and parent POMs.
+- POMs of modules in a reactor build.
+- Profiles in the POM and profiles in settings.
+- Global `settings.xml` in the Maven installation.
+- User `settings.xml` for the account.
+- User properties passed via `-D` on the command line.
+- JVM system properties and environment variables.
+- Plugin configuration and plugin defaults.
 
-Không nên ghép tất cả thành một thứ tự duy nhất vì Maven xử lý model, settings, profile và tham số plugin theo các quy tắc khác nhau.
+Do not merge all of these into a single order because Maven processes the model, settings, profiles, and plugin parameters using different rules.
 
-### 5.1. Global settings và user settings
+### 5.1. Global Settings and User Settings
 
-Maven có hai tệp settings phổ biến:
+Maven has two common settings files:
 
 - Global settings: `${maven.home}/conf/settings.xml`.
 - User settings: `${user.home}/.m2/settings.xml`.
 
-Maven hợp nhất hai nguồn. User settings có thể ghi đè các phần cấu hình tương ứng từ global settings; các phần không bị ghi đè vẫn có thể được kế thừa từ global settings.
+Maven merges both sources. User settings can override corresponding configuration sections from global settings; sections not overridden may still be inherited from global settings.
 
-Có thể chỉ định tệp khác bằng:
+Alternate files can be specified with:
 
 ```bash
 ./mvnw -s ci-settings.xml verify
 ```
 
-hoặc chỉ định global settings:
+or by specifying global settings:
 
 ```bash
 ./mvnw -gs company-global-settings.xml verify
 ```
 
-Nếu build local tải dependency thành công nhưng CI thất bại, hãy kiểm tra hai môi trường có đang dùng cùng settings hay không, có cùng mirror/server id, proxy và credential hay không.
+If local builds download dependencies successfully while CI fails, verify whether both environments use the same settings, mirrors, server IDs, proxies, and credentials.
 
-### 5.2. Maven user properties và `-D`
+### 5.2. Maven User Properties and `-D`
 
-Maven cho phép truyền user property từ dòng lệnh:
+Maven lets you pass user properties from the command line:
 
 ```bash
 ./mvnw -Drevision=2.5.0 verify
 ```
 
-POM có thể tham chiếu property đó:
+The POM can reference that property:
 
 ```xml
 <properties>
@@ -269,24 +269,24 @@ POM có thể tham chiếu property đó:
 <version>${revision}</version>
 ```
 
-Khi chạy với `-Drevision=2.5.0`, user property truyền từ dòng lệnh được Maven ưu tiên trong các phép nội suy model tương ứng, nên giá trị dùng trong lần chạy có thể là `2.5.0` thay vì giá trị mặc định trong POM.
+When running with `-Drevision=2.5.0`, the user property passed on the command line takes precedence in corresponding model interpolations, so the value used in the run can be `2.5.0` instead of the POM default.
 
-Tuy nhiên, không phải mọi plugin parameter đều tự động dùng một property tùy ý. Plugin phải khai báo user property hoặc expression phù hợp, hoặc build phải truyền giá trị vào cấu hình plugin. Khi property không có tác dụng, hãy kiểm tra tài liệu/plugin descriptor và effective POM thay vì chỉ đổi tên biến.
+However, not every plugin parameter automatically picks up an arbitrary property. A plugin must declare a matching user property or expression, or the build must wire the value into plugin configuration. When a property has no effect, check the plugin documentation/descriptor and the effective POM rather than merely renaming variables.
 
-### 5.3. Properties, profiles và parent POM
+### 5.3. Properties, Profiles, and Parent POMs
 
-Maven có thể lấy property từ POM hiện tại, parent POM và profile đang active. Profile có thể thêm hoặc thay đổi properties, repositories, dependencies và một số phần build theo phạm vi Maven cho phép.
+Maven can pull properties from the current POM, parent POMs, and active profiles. Profiles can add or alter properties, repositories, dependencies, and certain build sections within Maven's allowed scope.
 
-Profile có thể được kích hoạt bằng:
+A profile can be activated via:
 
-- Đối số `-Pprofile-id`.
-- Điều kiện activation theo JDK, hệ điều hành, property hoặc file.
-- Danh sách profile active trong settings.
-- Cơ chế `activeByDefault` trong những trường hợp phù hợp.
+- The `-Pprofile-id` argument.
+- Activation conditions based on JDK, OS, property, or file.
+- The active profiles list in `settings`.
+- The `activeByDefault` mechanism where applicable.
 
-Một profile khác được kích hoạt trong cùng POM có thể làm profile `activeByDefault` ngừng được áp dụng theo quy tắc activation của Maven. Vì vậy, khi giá trị khác nhau giữa local và CI, hãy xem profile nào thực sự active trong từng môi trường.
+Activating another profile in the same POM can deactivate an `activeByDefault` profile under Maven's activation rules. Therefore, when values differ between local and CI, check which profiles are actually active in each environment.
 
-Ví dụ:
+Example:
 
 ```xml
 <profiles>
@@ -305,18 +305,18 @@ Ví dụ:
 </profiles>
 ```
 
-Chạy profile tương ứng:
+Run with the corresponding profile:
 
 ```bash
 ./mvnw -Plocal verify
 ./mvnw -Pci verify
 ```
 
-Nếu cả hai profile được kích hoạt hoặc có profile cùng tên ở POM và settings, cần xem model đã hợp nhất và danh sách profile active để hiểu giá trị thực tế.
+If both profiles are active or profiles with the same name exist in both POM and settings, examine the merged model and active profile list to determine the actual value.
 
-### 5.4. Environment variable và system property trong Maven
+### 5.4. Environment Variables and System Properties in Maven
 
-Maven cho phép biểu thức truy cập một số nguồn hệ thống, ví dụ:
+Maven allows expressions to access certain system sources, for example:
 
 ```xml
 <properties>
@@ -326,63 +326,63 @@ Maven cho phép biểu thức truy cập một số nguồn hệ thống, ví d�
 </properties>
 ```
 
-`user.name` và `java.home` là system properties của JVM; `env.REPOSITORY_TOKEN` tham chiếu environment variable. Khả năng nội suy có thể khác nhau theo ngữ cảnh model/plugin và phiên bản Maven, vì vậy cần kiểm tra giá trị qua công cụ tương ứng.
+`user.name` and `java.home` are JVM system properties; `env.REPOSITORY_TOKEN` references an environment variable. Interpolation behavior can vary by model/plugin context and Maven version, so verify the value using the appropriate tool.
 
-Không in token hoặc password ra log khi truy tìm giá trị. Nếu cần xác nhận biến bí mật đã được cấp, hãy kiểm tra sự tồn tại hoặc trạng thái cấu hình mà không hiển thị nội dung của nó.
+Do not print tokens or passwords to logs when tracing values. To confirm whether a secret variable was supplied, verify its presence or configuration state without exposing its contents.
 
-## 6. Plugin và giá trị mặc định cũng có thể quyết định kết quả
+## 6. Plugins and Default Values Can Also Determine the Result
 
-Một lỗi thường gặp là tìm thấy property trong POM hoặc Gradle build file nhưng plugin vẫn sử dụng giá trị khác. Nguyên nhân có thể là:
+A common mistake is finding a property in a POM or Gradle build file while the plugin still uses a different value. Possible causes include:
 
-- Plugin không đọc property đó.
-- Plugin có cấu hình riêng trong `plugins`/`build`.
-- Plugin có default value riêng.
-- Parent POM hoặc convention plugin đã cung cấp cấu hình.
-- Task được cấu hình lại ở một vị trí khác.
-- Giá trị được tính toán trong lúc thực thi task.
+- The plugin does not read that property.
+- The plugin has explicit configuration in `plugins`/`build`.
+- The plugin has its own default value.
+- A parent POM or convention plugin supplied configuration.
+- The task was reconfigured elsewhere.
+- The value is computed during task execution.
 
-Ví dụ, Maven Compiler Plugin có thể nhận cấu hình `release` từ plugin configuration hoặc property được plugin hỗ trợ. Chỉ khai báo một property tên `java.version` không bảo đảm mọi compiler plugin đều sử dụng nó nếu plugin không liên kết property đó với tham số compiler.
+For example, the Maven Compiler Plugin can receive `release` from plugin configuration or a supported property. Simply declaring a property named `java.version` does not guarantee every compiler plugin uses it unless the plugin binds that property to a compiler parameter.
 
-Tương tự, Gradle task có thể được cấu hình bởi Java plugin, convention plugin của tổ chức và module build script. Khi tìm giá trị cuối, cần xem task/property sau khi plugin đã được áp dụng và cấu hình hoàn tất.
+Similarly, a Gradle task can be configured by the Java plugin, an organization's convention plugin, and a module's build script. To find the final value, inspect the task/property after plugins have been applied and configuration completes.
 
-## 7. Phân biệt ba phiên bản Java trong một lần build
+## 7. Distinguishing Three Java Versions in a Build
 
-Một trong những nguyên nhân phổ biến nhất gây hiểu sai cấu hình là gộp ba khái niệm thành một:
+One of the most frequent causes of configuration misunderstanding is conflating three separate concepts:
 
-1. **JDK/JVM chạy build tool**: Java được dùng để chạy Gradle hoặc Maven.
-2. **JDK dùng để biên dịch/kiểm thử**: compiler/toolchain mà task compile hoặc test sử dụng.
-3. **Phiên bản Java mục tiêu**: phiên bản ngôn ngữ, bytecode và API mà artifact được phép dựa vào.
+1. **JDK/JVM running the build tool**: the Java installation used to run Gradle or Maven.
+2. **JDK used to compile/test**: the compiler/toolchain used by compile or test tasks.
+3. **Target Java version**: the language, bytecode, and API level the artifact is permitted to rely on.
 
-Ví dụ, một CI agent có thể chạy Gradle bằng JDK 21, compile bằng toolchain JDK 21 và đặt `--release 17` để artifact tương thích với Java 17. Ứng dụng khi triển khai có thể chạy trên runtime Java 17.
+For example, a CI agent may run Gradle on JDK 21, compile using a JDK 21 toolchain, and set `--release 17` so the artifact remains compatible with Java 17. The deployed application can run on a Java 17 runtime.
 
-Các lệnh kiểm tra môi trường:
+Commands to inspect the environment:
 
 ```bash
 java -version
 javac -version
 ```
 
-Với Gradle Wrapper:
+With Gradle Wrapper:
 
 ```bash
 ./gradlew --version
 ```
 
-Với Maven Wrapper:
+With Maven Wrapper:
 
 ```bash
 ./mvnw --version
 ```
 
-`--version` cho biết build tool và JVM dùng để chạy nó. Để biết compiler toolchain hoặc `--release` thực tế, hãy xem build script/POM, cấu hình plugin và log của task compile. Không thể suy ra đầy đủ phiên bản mục tiêu chỉ từ `java -version`.
+`--version` reports the build tool and the JVM running it. To see the actual compiler toolchain or `--release`, inspect the build script/POM, plugin configuration, and compile task logs. You cannot fully deduce the target version from `java -version` alone.
 
-## 8. Cách truy tìm giá trị có hiệu lực trong Gradle
+## 8. How to Trace Effective Values in Gradle
 
-Nên truy tìm theo một trình tự cố định để tránh đọc quá nhiều tệp không liên quan.
+Trace in a consistent sequence to avoid reading too many unrelated files.
 
-### Bước 1 — Xác định tên và loại giá trị
+### Step 1 — Identify the Value's Name and Type
 
-Ví dụ cần biết `appVersion` là Gradle project property, JVM system property hay giá trị tính trong build script. Tìm nơi đọc nó:
+For example, determine whether `appVersion` is a Gradle project property, a JVM system property, or a value computed in the build script. Search where it is read:
 
 ```kotlin
 providers.gradleProperty("appVersion")
@@ -390,50 +390,50 @@ System.getProperty("appVersion")
 System.getenv("APP_VERSION")
 ```
 
-Ba biểu thức trên đọc ba nguồn khác nhau.
+These three expressions read three different sources.
 
-### Bước 2 — Kiểm tra các nguồn theo đúng loại
+### Step 2 — Check Sources for the Right Type
 
-Với project property, kiểm tra lần lượt:
+For project properties, check in order:
 
-1. Lệnh Gradle có `-PappVersion=...` hay không.
-2. Có `-Dorg.gradle.project.appVersion=...` hay không.
-3. Environment có `ORG_GRADLE_PROJECT_appVersion` hay không.
+1. Whether the Gradle command includes `-PappVersion=...`.
+2. Whether `-Dorg.gradle.project.appVersion=...` is present.
+3. Whether the environment contains `ORG_GRADLE_PROJECT_appVersion`.
 4. `GRADLE_USER_HOME/gradle.properties`.
 5. `project-root/gradle.properties`.
-6. `gradle.properties` trong Gradle installation.
+6. `gradle.properties` in the Gradle installation.
 
-Với system property, tìm tham số `-D`, `systemProp.*` trong `gradle.properties`, cấu hình daemon và biến môi trường launcher liên quan. Đừng áp dụng thứ tự project property cho system property một cách máy móc.
+For system properties, look for `-D` arguments, `systemProp.*` in `gradle.properties`, daemon configuration, and related launcher environment variables. Do not mechanically apply project property precedence to system properties.
 
-### Bước 3 — Kiểm tra settings và init script
+### Step 3 — Check Settings and Init Scripts
 
-Nếu giá trị liên quan đến plugin, repository, project inclusion hoặc toolchain, xem:
+If the value relates to plugins, repositories, project inclusion, or toolchains, inspect:
 
 - `settings.gradle(.kts)`.
-- `build.gradle(.kts)` ở root và module liên quan.
-- Convention plugin hoặc included build nếu dự án dùng.
-- Init script trong Gradle User Home.
-- Các plugin đã áp dụng và cấu hình task.
+- `build.gradle(.kts)` at the root and relevant modules.
+- Convention plugins or included builds if used by the project.
+- Init scripts in Gradle User Home.
+- Applied plugins and task configurations.
 
-### Bước 4 — Xem thông tin Gradle đã cấu hình
+### Step 4 — Inspect What Gradle Configured
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ```bash
-# Phiên bản Gradle và JVM chạy Gradle
+# Gradle version and JVM running Gradle
 ./gradlew --version
 
-# Các property của project hiện tại
+# Properties of the current project
 ./gradlew properties
 
-# Danh sách task, bao gồm task được plugin thêm vào
+# Task list, including tasks added by plugins
 ./gradlew tasks --all
 
-# Thông tin dependency của build script/plugin classpath
+# Dependency information for the build script/plugin classpath
 ./gradlew buildEnvironment
 ```
 
-`properties` giúp xem các project property mà Gradle hiển thị cho project. Nó không nhất thiết giải thích đầy đủ nguồn gốc của mọi giá trị hoặc mọi cấu hình nội bộ của plugin. Nếu cần biết dependency nào được chọn cho một configuration cụ thể, dùng `dependencyInsight`:
+`properties` helps view the project properties Gradle exposes for the project. It does not necessarily explain the full origin of every value or every internal plugin setting. To see which dependency was selected for a specific configuration, use `dependencyInsight`:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -441,23 +441,23 @@ Một số lệnh hữu ích:
     --configuration runtimeClasspath
 ```
 
-Lệnh này giúp xem dependency được chọn và lý do chọn phiên bản trong configuration chỉ định. Nó không phải công cụ truy nguồn mọi loại property.
+This command shows the chosen dependency and why that version was selected in the specified configuration. It is not a general-purpose tracer for all property types.
 
-### Bước 5 — Bật log khi cần thêm bằng chứng
+### Step 5 — Enable Logs When More Evidence Is Needed
 
 ```bash
 ./gradlew --info build
 ```
 
-Nếu vẫn chưa rõ, có thể dùng `--debug`, nhưng log debug rất chi tiết và có nguy cơ chứa URL nội bộ hoặc dữ liệu nhạy cảm do plugin in ra. Chỉ chia sẻ log sau khi đã kiểm tra và che thông tin bí mật.
+If still unclear, `--debug` can be used, but debug logs are very verbose and risk containing internal URLs or sensitive data printed by plugins. Only share logs after reviewing and redacting secret information.
 
-## 9. Cách truy tìm giá trị có hiệu lực trong Maven
+## 9. How to Trace Effective Values in Maven
 
-Maven cung cấp các goal của Maven Help Plugin để xem model và settings sau khi hợp nhất. Các goal này là plugin goal, nên môi trường cần có plugin phù hợp trong local repository hoặc truy cập được repository để tải plugin.
+Maven provides goals from the Maven Help Plugin to inspect the merged model and settings. These are plugin goals, so the environment must have the appropriate plugin in the local repository or repository access to download it.
 
-### Bước 1 — Xác định property được đọc ở đâu
+### Step 1 — Identify Where the Property Is Read
 
-Tìm biểu thức trong POM, parent POM, profile và plugin configuration:
+Search expressions in the POM, parent POM, profiles, and plugin configurations:
 
 ```xml
 <properties>
@@ -469,36 +469,36 @@ Tìm biểu thức trong POM, parent POM, profile và plugin configuration:
 </configuration>
 ```
 
-Sau đó xác định property có thể đến từ `-D`, profile, parent POM, settings hay environment variable hay không.
+Then check whether the property can originate from `-D`, profiles, parent POM, settings, or environment variables.
 
-### Bước 2 — Xem effective POM
+### Step 2 — Inspect the Effective POM
 
 ```bash
 ./mvnw help:effective-pom -Dverbose
 ```
 
-Effective POM là model sau khi Maven áp dụng parent, inheritance, profile active và các phần cấu hình liên quan. Với chế độ verbose được plugin hỗ trợ, output có thể kèm chú thích nguồn gốc phần tử để giúp truy vết.
+The effective POM is the model after Maven applies parent POMs, inheritance, active profiles, and related configuration sections. When verbose mode is supported by the plugin, output may include origin annotations to assist tracing.
 
-Nếu chỉ muốn lưu kết quả ra file:
+To save the output to a file:
 
 ```bash
 ./mvnw help:effective-pom -Dverbose -Doutput=effective-pom.xml
 ```
 
-Đây là bằng chứng quan trọng khi nghi ngờ cấu hình trong parent POM hoặc profile đã làm thay đổi cấu hình project.
+This is vital evidence when suspecting that configuration in a parent POM or profile altered project settings.
 
-### Bước 3 — Xem effective settings và profile active
+### Step 3 — Inspect Effective Settings and Active Profiles
 
 ```bash
 ./mvnw help:effective-settings
 ./mvnw help:active-profiles
 ```
 
-Effective settings giúp xem cấu hình settings sau khi global và user settings được hợp nhất. Active profiles cho biết profile nào thực sự được kích hoạt trong lần chạy.
+Effective settings reveal settings after global and user settings are merged. Active profiles show which profiles were actually activated in the run.
 
-Nếu nghi ngờ mirror, proxy hoặc local repository, kiểm tra effective settings và tệp settings đang được chọn bằng `-s`/`-gs`.
+If you suspect a mirror, proxy, or local repository issue, inspect `effective-settings` and the settings file selected via `-s`/`-gs`.
 
-### Bước 4 — Đọc giá trị của một expression cụ thể
+### Step 4 — Evaluate a Specific Expression
 
 ```bash
 ./mvnw help:evaluate \
@@ -507,110 +507,110 @@ Nếu nghi ngờ mirror, proxy hoặc local repository, kiểm tra effective set
     -DforceStdout
 ```
 
-Goal `help:evaluate` giúp hiển thị giá trị expression Maven có thể phân giải trong project. Nếu giá trị không xuất hiện như mong đợi, hãy kiểm tra expression có thuộc model/property mà goal hỗ trợ và profile tương ứng đã active hay chưa.
+The `help:evaluate` goal prints the value of an expression Maven can resolve in the project. If the expected value does not appear, check whether the expression belongs to a model/property supported by the goal and whether the relevant profile is active.
 
-Không dùng lệnh này để in secret. Nếu expression tham chiếu token hoặc password, hãy kiểm tra cấu hình theo cách không tiết lộ giá trị.
+Do not use this command to print secrets. If an expression references a token or password, inspect configuration without exposing the value.
 
-### Bước 5 — Xem dependency và log phân giải
+### Step 5 — Inspect Dependencies and Resolution Logs
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Lệnh này cho biết dependency graph thực tế của project, gồm các dependency bắc cầu và một số thông tin về phiên bản được chọn. Khi cần log chi tiết hơn:
+This command shows the project's actual dependency graph, including transitive dependencies and selected versions. When more detailed logs are needed:
 
 ```bash
 ./mvnw -X verify
 ```
 
-`-X` tạo debug log rất dài và có thể để lộ đường dẫn, repository URL hoặc dữ liệu nhạy cảm. Hãy kiểm tra log trước khi gửi cho người khác.
+`-X` produces very long debug logs and may expose paths, repository URLs, or sensitive data. Review logs before sharing them with others.
 
-## 10. Một quy trình chung để tìm giá trị có hiệu lực
+## 10. A General Workflow for Finding Effective Values
 
-Có thể dùng quy trình sau cho cả Gradle và Maven:
+Use the following workflow for both Gradle and Maven:
 
 ```text
-1. Xác định giá trị cần truy tìm
+1. Identify the value to trace
              |
              v
-2. Xác định loại property và thành phần đọc nó
+2. Determine the property type and which component reads it
              |
              v
-3. Liệt kê các nguồn cấu hình có thể áp dụng
+3. List applicable configuration sources
              |
              v
-4. Áp dụng thứ tự ưu tiên đúng của loại property đó
+4. Apply the right precedence order for that property type
              |
              v
-5. Xem cấu hình đã hợp nhất / task / profile thực tế
+5. Inspect the merged configuration / actual tasks / active profiles
              |
              v
-6. Đối chiếu log hoặc dependency graph khi cần
+6. Cross-check logs or dependency graph when needed
              |
              v
-7. Thay đổi đúng nguồn sở hữu và chạy lại để xác nhận
+7. Edit the proper owning source and rerun to confirm
 ```
 
-Ví dụ cần tìm URL repository cuối cùng:
+Example: finding the final repository URL:
 
-1. Xác định build tool đang dùng là Gradle hay Maven.
-2. Xác định repository được khai báo trong settings/build script hoặc POM.
-3. Kiểm tra Gradle init script hoặc Maven mirror trong settings.
-4. Kiểm tra biến môi trường proxy và cấu hình người dùng.
-5. Xem log phân giải để biết URL thực tế được truy cập.
-6. Chỉnh đúng nguồn cấu hình và xác nhận lại bằng một lần build.
+1. Identify whether the build tool is Gradle or Maven.
+2. Identify repositories declared in settings/build scripts or POM.
+3. Check Gradle init scripts or Maven mirrors in `settings`.
+4. Check proxy environment variables and user configuration.
+5. Check resolution logs to see the actual URL accessed.
+6. Edit the right configuration source and verify with a build run.
 
-Ví dụ cần tìm Java compiler đang dùng:
+Example: finding the Java compiler in use:
 
-1. Xem JDK chạy build tool bằng `./gradlew --version` hoặc `./mvnw --version`.
-2. Kiểm tra Gradle Java toolchain hoặc Maven Toolchains Plugin.
-3. Kiểm tra compiler plugin và tùy chọn `release`/source/target.
-4. Xem log compile để xác định compiler thực tế.
-5. Đối chiếu với runtime Java mà sản phẩm cần hỗ trợ.
+1. Check the JDK running the build tool with `./gradlew --version` or `./mvnw --version`.
+2. Check the Gradle Java toolchain or Maven Toolchains Plugin.
+3. Check the compiler plugin and `release`/source/target options.
+4. Check compile logs to confirm the actual compiler.
+5. Verify against the Java runtime the product must support.
 
-## 11. Sửa ở đâu để kết quả ổn định?
+## 11. Where to Edit for Stable Results?
 
-Khi đã tìm được giá trị có hiệu lực, hãy xác định nơi nên sửa dựa trên phạm vi mong muốn:
+Once you locate the effective value, decide where to make edits based on desired scope:
 
-| Mục tiêu | Nơi nên xem xét |
+| Goal | Place to Consider |
 |---|---|
-| Thay đổi quy tắc chung cho cả nhóm | Build script/settings hoặc POM được commit |
-| Thay đổi dependency mặc định cho project | Dependency declaration/version catalog hoặc dependency management |
-| Thay đổi giá trị riêng cho một lần CI | Tham số dòng lệnh hoặc environment variable được thiết kế rõ trong build |
-| Cấu hình proxy/credential của người dùng | User settings hoặc secret/environment của máy/CI |
-| Thay đổi Gradle/Maven version | Wrapper properties và các tệp wrapper liên quan |
-| Thay đổi JVM chạy build tool | `JAVA_HOME`, `org.gradle.java.home`, `org.gradle.jvmargs`, `MAVEN_OPTS` hoặc `.mvn/jvm.config` theo trường hợp |
-| Thay đổi JDK compile | Java toolchain hoặc Maven toolchain/plugin configuration |
-| Thay đổi Java API/bytecode mục tiêu | `--release` hoặc cấu hình compiler plugin tương ứng |
-| Thay đổi cấu hình lúc ứng dụng chạy | Runtime config, JVM arguments hoặc environment của ứng dụng |
+| Change shared rules for the whole team | Committed build scripts/settings or POM |
+| Change default dependencies for the project | Dependency declarations / version catalog or dependency management |
+| Change values for a single CI run | Command-line flags or explicitly designed environment variables |
+| Configure user proxy/credentials | User settings or machine/CI secrets/environment |
+| Change Gradle/Maven version | Wrapper properties and related wrapper files |
+| Change JVM running the build tool | `JAVA_HOME`, `org.gradle.java.home`, `org.gradle.jvmargs`, `MAVEN_OPTS`, or `.mvn/jvm.config` as applicable |
+| Change compile JDK | Java toolchain or Maven toolchain/plugin configuration |
+| Change target Java API/bytecode | `--release` or corresponding compiler plugin configuration |
+| Change application runtime config | Runtime config, JVM arguments, or application environment |
 
-Không nên sửa cấu hình người dùng để giải quyết một yêu cầu cần áp dụng cho cả nhóm; thay đổi đó sẽ không tự đi cùng repository. Ngược lại, không nên đưa credential hoặc đường dẫn cục bộ vào build file chung.
+Do not edit user configuration to solve a team-wide requirement; those changes will not travel with the repository. Conversely, never place credentials or local paths into shared build files.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-**Cho rằng dòng xuất hiện trong `gradle.properties` luôn là giá trị cuối.** Gradle có thể nhận project property từ dòng lệnh, system property theo quy ước hoặc environment variable với ưu tiên cao hơn. Cần xác định property được đọc qua API nào.
+**Assuming a line in `gradle.properties` is always the final value.** Gradle can receive project properties from the command line, convention system properties, or environment variables with higher precedence. Verify which API reads the property.
 
-**Cho rằng `-D` có cùng ý nghĩa ở Gradle và Maven.** Gradle dùng `-D` để đặt system property cho JVM; Maven dùng `-D` để đặt user property phục vụ model/plugin, đồng thời giá trị cũng có thể được nhìn thấy như system property trong JVM. Cần phân biệt ngữ cảnh.
+**Assuming `-D` has the same meaning in Gradle and Maven.** Gradle uses `-D` to set JVM system properties; Maven uses `-D` to set user properties for the model/plugins, and the value may also be visible as a JVM system property. Distinguish the context.
 
-**Cho rằng effective POM hiển thị mọi cấu hình runtime.** Effective POM cho thấy Maven project model đã hợp nhất. Nó không hiển thị toàn bộ environment variable, JVM runtime options hoặc cách ứng dụng đọc cấu hình sau khi khởi chạy.
+**Assuming effective POM shows all runtime configuration.** Effective POM shows the merged Maven project model. It does not show all environment variables, JVM runtime options, or how the application reads configuration after startup.
 
-**Cho rằng một profile luôn active vì có khai báo trong POM.** Profile phải được kích hoạt theo điều kiện hoặc lựa chọn. Hãy xem danh sách active profiles của lần chạy cụ thể.
+**Assuming a profile is always active because it is declared in the POM.** Profiles must be activated by condition or selection. Check the active profiles list for the specific run.
 
-**Cho rằng wrapper quyết định JDK compile.** Wrapper chọn phiên bản Gradle/Maven. JDK chạy build tool và JDK toolchain dùng để biên dịch là những lựa chọn riêng.
+**Assuming the wrapper determines the compile JDK.** The wrapper selects the Gradle/Maven version. The JDK running the build tool and the JDK toolchain used for compilation are separate choices.
 
-**Cho rằng plugin sẽ đọc mọi property có tên quen thuộc.** Plugin chỉ dùng property được khai báo hoặc liên kết trong cấu hình của nó. Kiểm tra plugin parameter và effective configuration trước khi kết luận.
+**Assuming a plugin reads every familiar-looking property.** Plugins only use properties declared or bound in their configuration. Inspect plugin parameters and effective configuration before drawing conclusions.
 
-**Chia sẻ debug log mà không kiểm tra.** Log `--debug` của Gradle hoặc `-X` của Maven có thể chứa URL nội bộ, đường dẫn máy và dữ liệu nhạy cảm. Hãy lọc/redact trước khi chia sẻ.
+**Sharing debug logs without checking them.** Gradle `--debug` or Maven `-X` logs can contain internal URLs, machine paths, and sensitive data. Filter/redact before sharing.
 
-## 13. Những điều cần ghi nhớ
+## 13. Key Takeaways
 
-- Giá trị có hiệu lực phụ thuộc loại property và thành phần đọc nó; không có một thứ tự ưu tiên chung cho tất cả cấu hình.
-- Với Gradle project property, `-P` có ưu tiên cao; system property `org.gradle.project.*`, environment `ORG_GRADLE_PROJECT_*` và các tệp `gradle.properties` cung cấp những nguồn tiếp theo theo quy tắc của Gradle.
-- Gradle `-D` đặt JVM system property; Gradle `-P` đặt project property.
-- Maven `-D` đặt user property; POM, parent, profile và plugin configuration cùng tham gia tạo model/cấu hình cuối.
-- Maven user settings được hợp nhất với global settings và có thể ghi đè phần tương ứng.
-- Effective POM, effective settings, active profiles, Gradle `properties`, dependency insight và log là bằng chứng để truy tìm cấu hình thực tế.
-- JDK chạy build tool, JDK compiler/toolchain và Java version mục tiêu là các giá trị riêng.
-- Sửa nguồn cấu hình phù hợp với phạm vi mong muốn; giữ credential trong secret store và kiểm tra log trước khi chia sẻ.
+- The effective value depends on the property type and the component reading it; there is no universal precedence order for all configuration.
+- For Gradle project properties, `-P` has high precedence; `org.gradle.project.*` system properties, `ORG_GRADLE_PROJECT_*` environment variables, and `gradle.properties` files supply subsequent sources per Gradle's rules.
+- Gradle `-D` sets JVM system properties; Gradle `-P` sets project properties.
+- Maven `-D` sets user properties; POM, parent, profiles, and plugin configuration together produce the final model/configuration.
+- Maven user settings are merged with global settings and can override matching sections.
+- Effective POM, effective settings, active profiles, Gradle `properties`, dependency insight, and logs are evidence for tracing actual configuration.
+- The JDK running the build tool, the compiler/toolchain JDK, and the target Java version are separate values.
+- Edit the configuration source matching the desired scope; keep credentials in secret stores and inspect logs before sharing.
 
-Khi một giá trị không như mong đợi, đừng bắt đầu bằng cách sửa ngẫu nhiên nhiều tệp. Hãy xác định loại giá trị, tìm nơi tiêu thụ, liệt kê nguồn có thể áp dụng, xem cấu hình đã hợp nhất và đối chiếu bằng chứng từ build tool. Khi biết nguồn nào đang quyết định kết quả, ta có thể sửa đúng chỗ và làm cho hành vi build rõ ràng giữa máy cá nhân và CI.
+When a value behaves unexpectedly, do not start by randomly editing multiple files. Identify the value type, locate where it is consumed, list applicable sources, inspect the merged configuration, and cross-check evidence from the build tool. Once you know which source determines the outcome, you can fix the right place and make build behavior clear across local machines and CI.

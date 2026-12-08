@@ -1,26 +1,26 @@
-# TLS cho HTTP và giao tiếp giữa các node
+# TLS for HTTP and Node-to-Node Communication
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, bạn học cách dùng Elasticsearch để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search. Bài học thuộc chương **Bảo mật**, tập trung vào TLS cho hai kênh mạng quan trọng: HTTP để ứng dụng truy cập REST API và transport để các node Elasticsearch trao đổi dữ liệu trong cluster.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, you learn how to use Elasticsearch for indexing, full-text search, and document data analysis, from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search. This lesson belongs to the **Security** chapter and focuses on TLS for two critical network channels: HTTP for applications accessing the REST API and transport for Elasticsearch nodes exchanging data within the cluster.
 
-TLS (Transport Layer Security) mã hóa dữ liệu trên đường truyền, kiểm tra danh tính của đầu bên kia bằng chứng chỉ và giúp phát hiện dữ liệu bị sửa đổi trong quá trình truyền. Với Elasticsearch, cấu hình đúng cả HTTP TLS và transport TLS giúp bảo vệ dữ liệu, thông tin xác thực và quyền tham gia cluster trước các kết nối trái phép.
+TLS (Transport Layer Security) encrypts data in transit, verifies the identity of the remote endpoint using certificates, and helps detect data tampering during transmission. With Elasticsearch, properly configuring both HTTP TLS and transport TLS protects data, authentication credentials, and cluster membership against unauthorized connections.
 
-## 1. TLS bảo vệ điều gì?
+## 1. What Does TLS Protect?
 
-Khi client kết nối tới một endpoint HTTPS, hai bên thực hiện TLS handshake. Server gửi certificate; client kiểm tra chuỗi tin cậy, thời hạn và tên máy chủ trong certificate. Hai bên thống nhất thuật toán và khóa phiên để mã hóa dữ liệu trao đổi sau handshake.
+When a client connects to an HTTPS endpoint, both parties perform a TLS handshake. The server presents its certificate; the client verifies the trust chain, validity period, and hostname in the certificate. Both sides negotiate algorithms and session keys to encrypt data exchanged after the handshake.
 
-TLS đem lại ba thuộc tính chính:
+TLS provides three primary properties:
 
-- **Bí mật:** người quan sát đường truyền không đọc được nội dung request, response, token hoặc dữ liệu document.
-- **Toàn vẹn:** dữ liệu bị thay đổi trên đường truyền sẽ bị phát hiện.
-- **Xác thực danh tính:** client có thể xác minh mình đang kết nối đúng server. Với mutual TLS (mTLS), server cũng yêu cầu và xác minh certificate của client.
+- **Confidentiality:** network eavesdroppers cannot read requests, responses, tokens, or document data.
+- **Integrity:** data modified in transit is detected.
+- **Identity verification:** the client can verify it is connecting to the intended server. With mutual TLS (mTLS), the server also requests and verifies the client's certificate.
 
-TLS không tự cấp quyền đọc hoặc ghi index. Sau khi kết nối TLS thành công, Elasticsearch vẫn cần xác thực người dùng hoặc API key và kiểm tra role/privilege. TLS cũng không mã hóa dữ liệu đã lưu trên disk, không bảo vệ máy chủ đã bị chiếm quyền và không thay thế firewall hay phân đoạn mạng.
+TLS does not automatically grant read or write permissions on an index. After a successful TLS connection, Elasticsearch still requires user or API key authentication and role/privilege checks. TLS also does not encrypt data stored on disk, does not protect an already compromised host, and does not replace firewalls or network segmentation.
 
-### 1.1. TLS một chiều và mutual TLS
+### 1.1. One-Way TLS and Mutual TLS
 
-Với TLS một chiều thông thường, server trình certificate để client xác minh. Client không cần trình certificate; nó có thể xác thực bằng username/password, API key hoặc cơ chế xác thực khác ở tầng ứng dụng.
+With standard one-way TLS, the server presents a certificate for the client to verify. The client does not need to present a certificate; it can authenticate using a username/password, an API key, or another application-layer authentication mechanism.
 
-Với mTLS, cả hai phía đều trình certificate. Mỗi phía xác minh certificate của phía còn lại theo CA được tin cậy. Elasticsearch sử dụng mTLS ở transport layer để xác thực các node trong cluster. HTTP layer cũng có thể yêu cầu client certificate trong những kiến trúc cần xác thực bằng chứng chỉ, nhưng đây là lựa chọn riêng và phải cấu hình thêm.
+With mTLS, both parties present certificates. Each side verifies the other's certificate against a trusted CA. Elasticsearch uses mTLS at the transport layer to authenticate nodes within the cluster. The HTTP layer can also require client certificates in architectures that need certificate-based authentication, but this is a separate option and must be configured explicitly.
 
 ~~~mermaid
 sequenceDiagram
@@ -28,34 +28,34 @@ sequenceDiagram
     participant E as Elasticsearch
     C->>E: ClientHello
     E-->>C: ServerHello + Server Certificate
-    C->>C: Kiểm tra CA, thời hạn và SAN
+    C->>C: Verify CA, validity period, and SAN
     C->>E: Key exchange / Finished
     E-->>C: Finished
-    C->>E: HTTP request trong TLS channel
-    E-->>C: HTTP response được mã hóa
+    C->>E: HTTP request over TLS channel
+    E-->>C: Encrypted HTTP response
 ~~~
 
-Trong transport mTLS, node nhận kết nối còn yêu cầu node đối diện trình certificate client hợp lệ. Vì vậy, một máy chỉ có thể truy cập được cổng mạng không đồng nghĩa nó có thể tham gia cluster.
+In transport mTLS, the receiving node also requires the peer node to present a valid client certificate. Therefore, mere network reachability to the port does not mean a machine can join the cluster.
 
-## 2. Hai kênh mạng cần bảo vệ
+## 2. Two Network Channels to Protect
 
-Elasticsearch có hai lớp giao tiếp thường được nhắc đến khi triển khai TLS:
+Elasticsearch has two communication layers commonly addressed when deploying TLS:
 
-| Kênh | Mục đích | Cổng mặc định thường gặp | Yêu cầu TLS |
+| Channel | Purpose | Common Default Port | TLS Requirement |
 |---|---|---:|---|
-| HTTP | REST API, Java client, Kibana, Logstash, Beats và ứng dụng khác | 9200 | Khuyến nghị bật HTTPS để bảo vệ client traffic |
-| Transport | Giao tiếp nội bộ giữa các node: cluster state, shard, replication và điều phối | 9300 | mTLS cần thiết cho cluster nhiều node chạy production mode |
+| HTTP | REST API, Java client, Kibana, Logstash, Beats, and other applications | 9200 | Enabling HTTPS is recommended to protect client traffic |
+| Transport | Internal node-to-node communication: cluster state, shards, replication, and coordination | 9300 | mTLS is required for multi-node clusters running in production mode |
 
-Các cổng trên là mặc định phổ biến; cấu hình triển khai có thể thay đổi. Hãy dùng địa chỉ và cổng thực tế của cluster.
+The ports above are common defaults; deployment configurations may change them. Always use the actual addresses and ports of your cluster.
 
 ~~~mermaid
 flowchart TB
-    subgraph Clients["Ứng dụng và công cụ"]
+    subgraph Clients["Applications and Tools"]
       A["Java / Spring Data"]
       B["Kibana"]
       C["Logstash / Beats"]
     end
-    subgraph Cluster["Elasticsearch cluster"]
+    subgraph Cluster["Elasticsearch Cluster"]
       N1["Node 1"]
       N2["Node 2"]
       N3["Node 3"]
@@ -68,39 +68,39 @@ flowchart TB
     C -->|"HTTPS"| N3
 ~~~
 
-### 2.1. HTTP layer
+### 2.1. HTTP Layer
 
-HTTP layer tiếp nhận các request REST. Nếu chỉ bật xác thực username/password mà vẫn dùng HTTP thuần, thông tin xác thực và dữ liệu có thể bị đọc trên mạng. HTTPS mã hóa toàn bộ nội dung HTTP, bao gồm header Authorization, query và response.
+The HTTP layer receives REST requests. If you only enable username/password authentication while still using plain HTTP, credentials and data can be read on the network. HTTPS encrypts the entire HTTP payload, including the Authorization header, queries, and responses.
 
-Khi bật HTTP TLS trên Elasticsearch, client phải đổi endpoint từ http sang https và tin cậy CA đã ký certificate của Elasticsearch. Nếu dùng load balancer hoặc reverse proxy, cần xác định TLS kết thúc ở đâu. Nếu proxy kết thúc TLS rồi chuyển tiếp HTTP thuần tới Elasticsearch, đoạn mạng nội bộ đó vẫn phải được bảo vệ bằng mạng riêng hoặc TLS tới backend.
+When HTTP TLS is enabled on Elasticsearch, clients must switch endpoints from http to https and trust the CA that signed Elasticsearch's certificate. If using a load balancer or reverse proxy, determine where TLS terminates. If the proxy terminates TLS and forwards plain HTTP to Elasticsearch, that internal network segment must still be protected by a private network or backend TLS.
 
-Kibana có hai kết nối độc lập: Kibana gọi Elasticsearch qua HTTP API và trình duyệt gọi Kibana qua HTTP. Cấu hình HTTPS giữa Kibana và Elasticsearch không tự động bật HTTPS cho trình duyệt tới Kibana. Certificate của Kibana HTTP endpoint là một phần cấu hình riêng.
+Kibana has two independent connections: Kibana calls Elasticsearch over the HTTP API, and browsers call Kibana over HTTP. Configuring HTTPS between Kibana and Elasticsearch does not automatically enable HTTPS for browser-to-Kibana traffic. The Kibana HTTP endpoint certificate is a separate configuration.
 
-### 2.2. Transport layer
+### 2.2. Transport Layer
 
-Transport layer dùng cho giao tiếp nội bộ giữa các node Elasticsearch. Nó không phải REST API và không phải kênh để ứng dụng bên ngoài gửi truy vấn. Node trao đổi thông tin cluster, dữ liệu shard và các thông điệp nội bộ qua kênh này.
+The transport layer is used for internal communication between Elasticsearch nodes. It is not a REST API and is not a channel for external applications to send queries. Nodes exchange cluster information, shard data, and internal messages over this channel.
 
-Với cluster nhiều node chạy production mode, transport TLS là yêu cầu bảo mật cốt lõi. Không được mở cổng transport ra Internet hoặc cho phép các máy không thuộc cluster truy cập tùy ý. Username/password ở HTTP layer không thay thế mTLS ở transport layer.
+For multi-node clusters running in production mode, transport TLS is a core security requirement. Never expose the transport port to the Internet or allow non-cluster machines arbitrary access. Username/password authentication at the HTTP layer does not replace mTLS at the transport layer.
 
-## 3. Certificate, CA và Subject Alternative Name
+## 3. Certificates, CA, and Subject Alternative Name
 
-Một certificate X.509 thường chứa danh tính chủ thể, public key, thời hạn hiệu lực, thông tin CA ký và các extension như Subject Alternative Name (SAN). Private key tương ứng phải được giữ bí mật.
+An X.509 certificate typically contains the subject identity, public key, validity period, signing CA information, and extensions such as Subject Alternative Name (SAN). The corresponding private key must be kept secret.
 
-Các thành phần trong một mô hình PKI:
+Components in a PKI model:
 
-- **Certificate Authority (CA):** đơn vị ký certificate. Elasticsearch và client tin cậy certificate do CA này phát hành.
-- **CA certificate:** phần public của CA, được phân phối tới các bên cần xác minh certificate.
-- **Private key của CA:** quyền ký certificate mới. Chỉ hệ thống quản lý PKI được phép giữ khóa này.
-- **Node/server certificate:** certificate nhận diện một node hoặc endpoint cụ thể.
-- **Private key của node/server:** dùng trong handshake để chứng minh node sở hữu certificate tương ứng.
-- **Trust store / certificate authorities:** danh sách CA mà một thành phần tin cậy khi xác minh peer.
-- **Key store:** nơi chứa private key cùng certificate của chính thành phần đó, thường ở định dạng PKCS#12 hoặc JKS.
+- **Certificate Authority (CA):** the entity that signs certificates. Elasticsearch and clients trust certificates issued by this CA.
+- **CA certificate:** the public part of the CA, distributed to parties that need to verify certificates.
+- **CA private key:** the authority to sign new certificates. Only the PKI management system should hold this key.
+- **Node/server certificate:** a certificate identifying a specific node or endpoint.
+- **Node/server private key:** used during the handshake to prove the node owns the corresponding certificate.
+- **Trust store / certificate authorities:** the list of CAs a component trusts when verifying a peer.
+- **Key store:** storage containing a component's own private key and certificate, typically in PKCS#12 or JKS format.
 
-### 3.1. SAN phải khớp với cách client kết nối
+### 3.1. SAN Must Match How Clients Connect
 
-Nếu client kết nối bằng tên es-node-1.example.internal, certificate phải có DNS SAN tương ứng. Nếu client kết nối trực tiếp bằng IP, certificate phải có IP SAN khớp. Common Name (CN) không thay thế yêu cầu SAN của các client hiện đại.
+If clients connect using the name es-node-1.example.internal, the certificate must contain the corresponding DNS SAN. If clients connect directly by IP, the certificate must contain a matching IP SAN. Common Name (CN) does not satisfy the SAN requirement of modern clients.
 
-Ví dụ một node có thể cần các SAN sau:
+For example, a node might need the following SANs:
 
 ~~~text
 DNS: es-node-1.example.internal
@@ -108,49 +108,49 @@ DNS: es-node-1
 IP: 10.20.0.11
 ~~~
 
-Chỉ thêm những tên và IP thực sự được dùng. Nếu client gọi qua alias load balancer, alias đó cũng phải nằm trong SAN của certificate được trình tại endpoint đó.
+Only add names and IPs that are actually used. If clients connect through a load balancer alias, that alias must also be included in the SAN of the certificate presented at that endpoint.
 
 ### 3.2. verification_mode
 
-Elasticsearch hỗ trợ ba chế độ xác minh certificate ở các TLS client context như transport:
+Elasticsearch supports three certificate verification modes in TLS client contexts such as transport:
 
-| Giá trị | Kiểm tra | Nhận xét |
+| Value | Checks | Notes |
 |---|---|---|
-| **full** | Thời hạn, chuỗi CA tin cậy và hostname/IP khớp SAN | Nên dùng cho triển khai production |
-| **certificate** | Certificate hợp lệ và được CA tin cậy ký; không kiểm tra hostname | Dùng khi có lý do rõ ràng, chẳng hạn các node dùng chung certificate |
-| **none** | Không xác minh certificate | Làm mất phần lớn lợi ích xác thực của TLS; không dùng trong cấu hình vận hành |
+| **full** | Validity period, trusted CA chain, and hostname/IP matching SAN | Recommended for production deployments |
+| **certificate** | Valid certificate signed by a trusted CA; does not verify hostname | Used when there is a clear reason, such as nodes sharing a certificate |
+| **none** | Does not verify certificates | Eliminates most of TLS's authentication benefits; do not use in operational configurations |
 
-Chọn **full** đồng nghĩa phải chuẩn bị SAN đúng cho từng node. Không nên hạ xuống certificate hoặc none chỉ để bỏ qua lỗi hostname hay CA. Hãy sửa certificate hoặc trust chain để khớp với endpoint.
+Choosing **full** means preparing accurate SANs for each node. Do not downgrade to certificate or none merely to bypass hostname or CA errors. Fix the certificate or trust chain to match the endpoint.
 
-### 3.3. Chọn CA cho từng mục đích
+### 3.3. Choosing a CA for Each Purpose
 
-Với transport layer, nên dùng một CA chuyên dụng cho cluster. Chỉ các node được cấp certificate bởi CA này mới được phép tham gia giao tiếp transport. Không dùng public CA phổ biến cho transport vì mục tiêu ở đây là giới hạn thành viên cluster, không phải công khai danh tính node.
+For the transport layer, use a dedicated CA for the cluster. Only nodes issued a certificate by this CA are permitted to participate in transport communication. Do not use a common public CA for transport because the goal here is to restrict cluster membership, not to publicly identify the node.
 
-Với HTTP layer, có thể dùng CA nội bộ của tổ chức hoặc CA công khai phù hợp. Nếu client bên ngoài cần truy cập endpoint, certificate phải có SAN đúng và chuỗi tin cậy mà client có thể xác minh.
+For the HTTP layer, you can use an internal organizational CA or an appropriate public CA. If external clients need to access the endpoint, the certificate must have the correct SANs and a trust chain that clients can verify.
 
-Không sao chép private key của CA tới mọi node. Node chỉ cần private key và certificate riêng của nó cùng CA certificate để xác minh các node khác. Giữ CA private key trong hệ thống PKI được kiểm soát.
+Do not copy the CA private key to every node. A node only needs its own private key and certificate along with the CA certificate to verify other nodes. Keep the CA private key in a controlled PKI system.
 
-## 4. Kiểm tra cơ chế tự động cấu hình bảo mật
+## 4. Reviewing Security Auto-Configuration
 
-Từ Elasticsearch 8.0, lần khởi động đầu tiên có thể tự động cấu hình bảo mật khi node đáp ứng các điều kiện của security auto configuration. Quy trình này có thể:
+Starting in Elasticsearch 8.0, the first startup can automatically configure security when a node meets the conditions for security auto-configuration. This process can:
 
-- Bật các security features.
-- Tạo certificate TLS cho HTTP và transport.
-- Ghi cấu hình TLS vào elasticsearch.yml.
-- Đặt mật khẩu cho built-in user elastic.
-- Tạo enrollment token để kết nối Kibana hoặc node bổ sung.
+- Enable security features.
+- Generate TLS certificates for HTTP and transport.
+- Write TLS settings into elasticsearch.yml.
+- Set a password for the built-in elastic user.
+- Generate enrollment tokens for connecting Kibana or additional nodes.
 
-Quy trình tự động giúp có một điểm khởi đầu an toàn cho cài đặt mới. Tuy nhiên, nó không bật HTTPS cho HTTP endpoint của Kibana; browser-to-Kibana vẫn cần cấu hình riêng.
+Auto-configuration provides a secure starting point for new installations. However, it does not enable HTTPS for Kibana's HTTP endpoint; browser-to-Kibana still requires separate configuration.
 
-Nếu cluster đã tồn tại, có cấu hình không tương thích hoặc cần dùng certificate do tổ chức cấp, hãy kiểm tra trạng thái hiện tại và thực hiện cấu hình thủ công theo phiên bản Elasticsearch đang chạy. Không ghi đè certificate hoặc cấu hình hiện có chỉ vì thấy một hướng dẫn auto setup.
+If a cluster already exists, has incompatible settings, or needs organization-issued certificates, inspect the current state and perform manual configuration according to the running Elasticsearch version. Do not overwrite existing certificates or configurations simply because an auto-setup guide mentions them.
 
-## 5. Bật TLS cho giao tiếp giữa các node
+## 5. Enabling TLS for Node-to-Node Communication
 
-Phần này minh họa cluster self-managed với ba node. Ví dụ sử dụng một CA chuyên dụng, certificate riêng cho từng node và hostname verification đầy đủ.
+This section illustrates a self-managed three-node cluster. The example uses a dedicated CA, individual certificates per node, and full hostname verification.
 
-### 5.1. Lập danh sách node và SAN
+### 5.1. Listing Nodes and SANs
 
-Giả sử cluster có:
+Suppose the cluster has:
 
 | Node | DNS | IP |
 |---|---|---|
@@ -158,39 +158,39 @@ Giả sử cluster có:
 | es-node-2 | es-node-2.example.internal | 10.20.0.12 |
 | es-node-3 | es-node-3.example.internal | 10.20.0.13 |
 
-Trước khi tạo certificate, xác định các tên mà node thực sự dùng để kết nối. Đảm bảo DNS nội bộ, routing và firewall cho phép các node liên lạc qua transport port.
+Before generating certificates, identify the names that nodes actually use to connect. Ensure internal DNS, routing, and firewalls allow nodes to communicate over the transport port.
 
-### 5.2. Tạo CA và certificate cho từng node
+### 5.2. Creating a CA and Per-Node Certificates
 
-Có thể dùng công cụ elasticsearch-certutil đi kèm Elasticsearch. Tạo CA trên một máy quản lý PKI:
+You can use the elasticsearch-certutil tool bundled with Elasticsearch. Create a CA on a PKI management machine:
 
 ~~~bash
 bin/elasticsearch-certutil ca --out transport-ca.p12
 ~~~
 
-Lệnh này tạo PKCS#12 chứa CA certificate và CA private key. Bảo vệ file này như một khóa ký quan trọng; không đưa nó vào thư mục cấu hình của mọi node.
+This command creates a PKCS#12 file containing the CA certificate and CA private key. Protect this file as a critical signing key; do not place it in the configuration directory of every node.
 
-Trích xuất riêng CA certificate dạng PEM để phân phối làm trust anchor:
+Extract only the CA certificate in PEM format to distribute as a trust anchor:
 
 ~~~bash
 openssl pkcs12 -in transport-ca.p12 -cacerts -nokeys -out transport-ca.crt
 ~~~
 
-Lệnh yêu cầu mật khẩu của file PKCS#12. Chỉ phân phối transport-ca.crt tới các node; giữ transport-ca.p12 ở máy PKI để bảo vệ CA private key.
+The command prompts for the PKCS#12 file password. Distribute only transport-ca.crt to the nodes; keep transport-ca.p12 on the PKI machine to protect the CA private key.
 
-Tạo certificate cho nhiều node:
+Generate certificates for multiple nodes:
 
 ~~~bash
 bin/elasticsearch-certutil cert --ca transport-ca.p12 --multiple --out transport-certs.zip
 ~~~
 
-Khi công cụ hỏi thông tin từng instance, nhập tên node và các DNS/IP tương ứng trong bảng. Đặt mật khẩu cho keystore node. Gói kết quả chứa certificate và private key riêng cho từng instance.
+When the tool prompts for each instance's details, enter the node name and corresponding DNS/IPs from the table. Set a password for the node keystore. The resulting archive contains a separate certificate and private key for each instance.
 
-Nếu tổ chức dùng PKI riêng, có thể tạo CSR bằng công cụ hoặc quy trình PKI của tổ chức, gửi CSR cho CA ký rồi đưa certificate và chain trở lại Elasticsearch. Certificate cuối cùng cần đúng định dạng PEM hoặc PKCS#12 mà cấu hình hỗ trợ.
+If your organization uses its own PKI, you can generate CSRs using your organization's tools or PKI workflow, submit the CSRs to the CA for signing, and bring the certificates and chain back to Elasticsearch. The final certificates must be in a PEM or PKCS#12 format supported by the configuration.
 
-### 5.3. Cấu hình transport TLS trên từng node
+### 5.3. Configuring Transport TLS on Each Node
 
-Ví dụ cho node 1 với keystore PKCS#12 riêng và CA certificate ở định dạng PEM:
+Example for node 1 with a dedicated PKCS#12 keystore and a PEM-formatted CA certificate:
 
 ~~~yaml
 cluster.name: orders-production
@@ -205,17 +205,17 @@ xpack.security.transport.ssl:
   keystore.path: certs/es-node-1.p12
 ~~~
 
-Node 2 và node 3 dùng cùng cấu hình về CA, verification mode và client authentication, nhưng thay node.name và đường dẫn keystore theo certificate riêng của từng node.
+Node 2 and node 3 use the same CA, verification mode, and client authentication settings, but replace node.name and the keystore path with each node's individual certificate.
 
-Đặt mật khẩu keystore vào Elasticsearch secure settings:
+Store the keystore password in Elasticsearch secure settings:
 
 ~~~bash
 bin/elasticsearch-keystore add xpack.security.transport.ssl.keystore.secure_password
 ~~~
 
-Lệnh yêu cầu nhập giá trị tương tác. Nếu dùng truststore PKCS#12 riêng thay cho certificate_authorities, thêm secure setting cho truststore password và cấu hình truststore.path. Không cấu hình đồng thời certificate_authorities và truststore.path trong cùng TLS context.
+The command prompts interactively for the value. If using a separate PKCS#12 truststore instead of certificate_authorities, add the secure setting for the truststore password and configure truststore.path. Do not configure both certificate_authorities and truststore.path in the same TLS context.
 
-Một cách cấu hình khác dùng PEM trực tiếp:
+An alternative configuration uses PEM files directly:
 
 ~~~yaml
 xpack.security.transport.ssl:
@@ -228,44 +228,44 @@ xpack.security.transport.ssl:
   key: certs/es-node-1.key
 ~~~
 
-Chọn một cách chứa private key và certificate: PEM với key/certificate, hoặc keystore với keystore.path. Không trộn hai cách cho cùng một TLS context.
+Choose one method for storing the private key and certificate: PEM with key/certificate, or keystore with keystore.path. Do not mix both methods for the same TLS context.
 
-### 5.4. Vì sao transport cần mTLS?
+### 5.4. Why Does Transport Need mTLS?
 
-Khi node 1 kết nối tới node 2:
+When node 1 connects to node 2:
 
-1. Hai node bắt đầu TLS handshake.
-2. Node 2 trình certificate server.
-3. Node 1 kiểm tra certificate của node 2: CA, thời hạn và SAN.
-4. Node 2 yêu cầu client certificate vì client_authentication là required.
-5. Node 1 trình certificate của chính nó.
-6. Node 2 kiểm tra certificate node 1 theo CA tin cậy.
-7. Khi hai phía xác minh thành công, kết nối transport được mã hóa và xác thực.
+1. Both nodes initiate a TLS handshake.
+2. Node 2 presents its server certificate.
+3. Node 1 verifies node 2's certificate: CA, validity period, and SAN.
+4. Node 2 requests a client certificate because client_authentication is required.
+5. Node 1 presents its own certificate.
+6. Node 2 verifies node 1's certificate against the trusted CA.
+7. Once both sides succeed in verification, the transport connection is encrypted and authenticated.
 
-Nếu một node không có certificate được CA tin cậy ký, certificate hết hạn hoặc SAN không khớp hostname, handshake có thể thất bại và node không tham gia cluster được.
+If a node lacks a certificate signed by the trusted CA, has an expired certificate, or has a SAN that does not match its hostname, the handshake can fail and the node cannot join the cluster.
 
-### 5.5. Lưu ý khi dùng chung certificate
+### 5.5. Considerations When Sharing a Certificate
 
-Một số cấu hình đơn giản dùng cùng một certificate/keystore trên mọi node và đặt verification_mode là certificate. Cách này xác minh certificate được tin cậy nhưng không kiểm tra hostname của từng node. Nó cũng biến file certificate dùng chung thành thông tin quyết định quyền tham gia cluster: ai lấy được file có thể giả mạo một node hợp lệ trong phạm vi trust đó.
+Some simplified setups use the same certificate/keystore on every node and set verification_mode to certificate. This approach verifies that the certificate is trusted but does not check each node's hostname. It also turns the shared certificate file into a cluster membership credential: anyone who obtains the file can impersonate a valid node within that trust scope.
 
-Với production, ưu tiên certificate riêng cho từng node, SAN chính xác và verification_mode là full. Nếu dùng chung certificate vì giới hạn của môi trường, phải kiểm soát chặt quyền đọc file, quyền truy cập transport network và vòng đời certificate. Cần hiểu rõ hành vi trust trực tiếp của keystore/truststore; certificate được tin cậy trực tiếp có thể không bị từ chối chỉ vì hết hạn như trường hợp xác minh qua CA thông thường.
+For production, prefer per-node certificates, accurate SANs, and verification_mode set to full. If sharing a certificate due to environment constraints, strictly control file read permissions, transport network access, and certificate lifecycle. Understand the direct trust behavior of keystores/truststores; a directly trusted certificate might not be rejected solely for expiration the way standard CA verification does.
 
-### 5.6. Khởi động cluster
+### 5.6. Starting the Cluster
 
-Transport TLS là thiết lập tĩnh. Khi chuyển một cluster nhiều node đang dùng transport không mã hóa sang transport TLS, các node dùng hai chế độ khác nhau không thể giao tiếp với nhau. Vì vậy cần thực hiện full cluster restart theo quy trình triển khai có kiểm soát:
+Transport TLS is a static setting. When migrating a multi-node cluster from unencrypted transport to transport TLS, nodes running in different modes cannot communicate with each other. Therefore, perform a full cluster restart following a controlled deployment procedure:
 
-1. Chuẩn bị certificate, CA và cấu hình cho tất cả node.
-2. Xác minh quyền đọc file, đường dẫn, SAN, mật khẩu và cấu hình giống nhau về chính sách.
-3. Dừng toàn bộ node theo kế hoạch restart.
-4. Bật cấu hình transport TLS trên tất cả node.
-5. Khởi động lại cluster và theo dõi log từng node.
-6. Xác minh các node gia nhập cluster và cluster health trở lại trạng thái mong muốn.
+1. Prepare certificates, the CA, and configuration for all nodes.
+2. Verify file read permissions, paths, SANs, passwords, and policy consistency across nodes.
+3. Stop all nodes according to the restart plan.
+4. Enable transport TLS configuration on all nodes.
+5. Restart the cluster and monitor logs on each node.
+6. Verify that all nodes join the cluster and cluster health returns to the expected state.
 
-Đừng bật TLS trên một node rồi để các node còn lại tiếp tục giao tiếp transport plaintext trong một cluster đang hoạt động. Với node mới gia nhập một cluster đã bật TLS, cấp certificate đúng CA và cấu hình TLS trước khi cho node tham gia.
+Do not enable TLS on one node while leaving the remaining nodes communicating over plaintext transport in a running cluster. For a new node joining an already TLS-enabled cluster, provision a certificate from the proper CA and configure TLS before allowing it to join.
 
-## 6. Bật HTTPS cho Elasticsearch HTTP API
+## 6. Enabling HTTPS for the Elasticsearch HTTP API
 
-Sau khi transport được bảo vệ, bật HTTP TLS để bảo vệ REST API. Ví dụ dưới đây dùng một PKCS#12 keystore chứa certificate và private key của node.
+Once transport is secured, enable HTTP TLS to protect the REST API. The example below uses a PKCS#12 keystore containing the node's certificate and private key.
 
 ~~~yaml
 xpack.security.http.ssl:
@@ -273,35 +273,35 @@ xpack.security.http.ssl:
   keystore.path: certs/http-node-1.p12
 ~~~
 
-Các setting HTTP TLS là cấu hình tĩnh và cần restart node để có hiệu lực. Với cluster nhiều node, phối hợp lịch restart, load balancer và client để mỗi request đi tới endpoint đang chấp nhận đúng giao thức. Sau khi bật HTTPS, cập nhật toàn bộ REST client dùng endpoint đó sang HTTPS và trust CA tương ứng.
+HTTP TLS settings are static and require a node restart to take effect. For multi-node clusters, coordinate the restart schedule, load balancers, and clients so each request reaches an endpoint accepting the matching protocol. After enabling HTTPS, update all REST clients using that endpoint to HTTPS and trust the corresponding CA.
 
-Đặt mật khẩu keystore vào secure settings:
+Add the keystore password to secure settings:
 
 ~~~bash
 bin/elasticsearch-keystore add xpack.security.http.ssl.keystore.secure_password
 ~~~
 
-Mỗi node HTTP endpoint cần certificate có SAN khớp tên hoặc IP mà client dùng để kết nối. Có thể dùng công cụ HTTP mode:
+Each HTTP node endpoint needs a certificate whose SAN matches the name or IP clients use to connect. You can use the HTTP mode tool:
 
 ~~~bash
 bin/elasticsearch-certutil http
 ~~~
 
-Công cụ hướng dẫn tạo CA hoặc dùng CA có sẵn, tạo certificate cho các node Elasticsearch và cung cấp tệp hướng dẫn đi kèm gói kết quả. Nếu dùng certificate từ PKI tổ chức, hãy bảo đảm certificate chứa đầy đủ SAN, intermediate chain và key usage phù hợp.
+The tool guides you through creating a CA or using an existing CA, generating certificates for Elasticsearch nodes, and provides a README file inside the output bundle. If using certificates from your organization's PKI, ensure the certificates include complete SANs, intermediate chains, and appropriate key usages.
 
-Khi HTTP TLS đã bật, REST client phải dùng https. Client cần trust CA certificate đã ký certificate của Elasticsearch. Không cần đưa private key của server cho client.
+Once HTTP TLS is enabled, REST clients must use https. Clients need to trust the CA certificate that signed Elasticsearch's certificate. Do not distribute the server's private key to clients.
 
-### 6.1. HTTP TLS và client certificate
+### 6.1. HTTP TLS and Client Certificates
 
-HTTP TLS thường dùng xác thực server: Elasticsearch trình certificate, client xác minh CA và SAN. Mặc định HTTP TLS không bắt buộc client trình certificate.
+HTTP TLS typically uses server authentication: Elasticsearch presents its certificate, and the client verifies the CA and SAN. By default, HTTP TLS does not require clients to present a certificate.
 
-Nếu muốn yêu cầu mTLS trên HTTP endpoint, có thể cấu hình xpack.security.http.ssl.client_authentication với giá trị required và cung cấp CA tin cậy để xác minh client certificate. Khi đó, mọi HTTP client kết nối vào endpoint phải có certificate hợp lệ. Đây là thay đổi ảnh hưởng trực tiếp tới tất cả client; chỉ bật khi đã thiết kế và kiểm thử đầy đủ cách cấp, phân phối, thu hồi và xoay vòng client certificate.
+If you want to require mTLS on the HTTP endpoint, you can set xpack.security.http.ssl.client_authentication to required and provide a trusted CA to verify client certificates. In that case, every HTTP client connecting to the endpoint must possess a valid certificate. This change directly impacts all clients; only enable it once issuance, distribution, revocation, and rotation of client certificates have been fully designed and tested.
 
-## 7. Cấu hình client tin cậy CA
+## 7. Configuring Clients to Trust the CA
 
-### 7.1. Kiểm tra bằng curl
+### 7.1. Testing with curl
 
-Giả sử client có CA certificate ở certs/http-ca.crt:
+Assuming the client has the CA certificate at certs/http-ca.crt:
 
 ~~~bash
 curl --cacert certs/http-ca.crt \
@@ -309,13 +309,13 @@ curl --cacert certs/http-ca.crt \
   https://es-node-1.example.internal:9200/
 ~~~
 
-curl với tùy chọn -u elastic sẽ yêu cầu nhập mật khẩu. Không đưa mật khẩu thật vào lịch sử shell hoặc file script. Certificate server phải có DNS SAN khớp với hostname trong URL.
+curl with the -u elastic option prompts for a password. Never place real passwords in shell history or script files. The server certificate must have a DNS SAN matching the hostname in the URL.
 
-Không dùng -k hoặc --insecure làm cách sửa lỗi thường trực. Tùy chọn này bỏ qua xác minh certificate, khiến client không còn xác thực chắc chắn endpoint đang kết nối.
+Do not use -k or --insecure as a permanent fix. This option skips certificate verification, preventing the client from reliably authenticating the endpoint it connects to.
 
-### 7.2. Cấu hình Kibana kết nối Elasticsearch
+### 7.2. Configuring Kibana to Connect to Elasticsearch
 
-Kibana hoạt động như một HTTP client khi gọi Elasticsearch. Cấu hình cần endpoint HTTPS và CA certificate:
+Kibana acts as an HTTP client when calling Elasticsearch. Its configuration needs the HTTPS endpoints and CA certificate:
 
 ~~~yaml
 elasticsearch.hosts:
@@ -325,9 +325,9 @@ elasticsearch.ssl.certificateAuthorities:
   - /etc/kibana/certs/http-ca.crt
 ~~~
 
-Kibana phải tin cậy CA của Elasticsearch. Nếu Elasticsearch dùng CA khác cho monitoring cluster, cấu hình trust tương ứng cho endpoint monitoring.
+Kibana must trust Elasticsearch's CA. If Elasticsearch uses a different CA for a monitoring cluster, configure trust accordingly for the monitoring endpoint.
 
-Để bảo vệ trình duyệt kết nối tới Kibana, cần bật TLS server riêng trong Kibana:
+To protect browser connections to Kibana, enable server TLS separately in Kibana:
 
 ~~~yaml
 server.ssl.enabled: true
@@ -335,11 +335,11 @@ server.ssl.certificate: /etc/kibana/certs/kibana.crt
 server.ssl.key: /etc/kibana/certs/kibana.key
 ~~~
 
-Certificate Kibana phải có SAN khớp hostname người dùng nhập trên trình duyệt. Browser cũng cần tin cậy CA ký certificate đó.
+Kibana's certificate must have a SAN matching the hostname users enter in their browser. Browsers must also trust the CA that signed that certificate.
 
-### 7.3. Java client và Spring
+### 7.3. Java Client and Spring
 
-Java client phải kết nối bằng HTTPS và trust CA ký certificate HTTP của Elasticsearch. Nếu CA đã được thêm vào trust store mà JVM sử dụng, ứng dụng có thể sử dụng trust store đó. Nếu dùng trust store riêng cho ứng dụng, tạo nó từ CA certificate:
+Java clients must connect over HTTPS and trust the CA that signed Elasticsearch's HTTP certificate. If the CA is already added to the trust store used by the JVM, the application can use that trust store. If using a dedicated trust store for the application, create it from the CA certificate:
 
 ~~~bash
 keytool -importcert \
@@ -349,50 +349,50 @@ keytool -importcert \
   -storetype PKCS12
 ~~~
 
-Sau đó cấu hình Java runtime hoặc SSL context của HTTP client để dùng trust store này. Ví dụ JVM có thể nhận đường dẫn trust store qua cấu hình triển khai:
+Then configure the Java runtime or the HTTP client's SSL context to use this trust store. For example, the JVM can accept the trust store path via deployment configuration:
 
 ~~~text
 -Djavax.net.ssl.trustStore=/etc/myapp/certs/es-http-truststore.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Mật khẩu trust store phải được cung cấp qua secret manager hoặc cơ chế bảo mật của môi trường chạy. Không commit file chứa mật khẩu hoặc private key vào repository.
+The trust store password must be supplied via a secret manager or the runtime environment's secure mechanism. Do not commit files containing passwords or private keys to a repository.
 
-Với Spring Data Elasticsearch, cấu hình URI HTTPS và SSL trust trong HTTP client được Spring Boot/Spring Data đang dùng. API cấu hình SSL thay đổi theo phiên bản; hãy đối chiếu tài liệu đúng phiên bản trước khi áp dụng. Không tắt hostname verification để làm cho kết nối hoạt động.
+With Spring Data Elasticsearch, configure the HTTPS URI and SSL trust in the HTTP client used by Spring Boot/Spring Data. SSL configuration APIs vary by version; consult the documentation for your exact version before applying. Do not disable hostname verification to make the connection work.
 
-## 8. TLS protocol và cipher suite
+## 8. TLS Protocols and Cipher Suites
 
-TLS protocol và cipher suite được hỗ trợ phụ thuộc vào phiên bản JDK/JVM mà Elasticsearch đang chạy. Chọn chính sách theo tiêu chuẩn bảo mật của tổ chức và ma trận hỗ trợ của JDK.
+Supported TLS protocols and cipher suites depend on the JDK/JVM version running Elasticsearch. Choose policies according to your organization's security standards and the JDK support matrix.
 
-Các nguyên tắc thực hành:
+Best practices:
 
-- Chỉ cho phép phiên bản TLS còn được hỗ trợ và được chính sách bảo mật chấp thuận; thông thường nên dùng TLS 1.2 trở lên, và TLS 1.3 khi môi trường hỗ trợ.
-- Loại bỏ SSLv3, TLS 1.0 và TLS 1.1 theo chính sách hiện hành.
-- Không sao chép danh sách cipher suite từ một máy khác mà không kiểm tra JDK.
-- Tránh cipher suite yếu hoặc đã bị loại khỏi chuẩn nội bộ.
-- Nếu bật FIPS mode, kiểm tra thêm giới hạn provider và protocol tương thích.
+- Allow only supported TLS versions approved by security policy; typically TLS 1.2 or higher, and TLS 1.3 when supported by the environment.
+- Disable SSLv3, TLS 1.0, and TLS 1.1 per current standards.
+- Do not copy a cipher suite list from another machine without checking the JDK.
+- Avoid weak cipher suites or those deprecated by internal standards.
+- If FIPS mode is enabled, also verify provider restrictions and compatible protocols.
 
-Không cần tự đặt cipher suite nếu bộ mặc định của JDK/Elasticsearch đã đáp ứng chính sách. Mọi thay đổi protocol/cipher thường là cấu hình tĩnh và cần được kiểm thử trước khi triển khai.
+You do not need to manually specify cipher suites if the JDK/Elasticsearch defaults already meet policy. Any protocol/cipher changes are typically static settings and should be tested before deployment.
 
-## 9. Bảo vệ private key và secure settings
+## 9. Protecting Private Keys and Secure Settings
 
-Certificate có thể công khai để xác minh; private key thì không. Một số nguyên tắc:
+Certificates can be public for verification; private keys cannot. Key principles:
 
-- Chỉ tài khoản hệ điều hành chạy Elasticsearch được đọc private key hoặc keystore cần thiết.
-- Không đặt private key CA trên node Elasticsearch.
-- Dùng quyền file hạn chế, ví dụ owner là tài khoản dịch vụ và group phù hợp.
-- Không commit file .key, .p12, password hoặc secret vào Git.
-- Đặt password của keystore/truststore trong Elasticsearch keystore bằng elasticsearch-keystore.
-- Sao lưu CA private key và thông tin PKI trong hệ thống bảo mật riêng, có kiểm soát truy cập.
-- Theo dõi quyền truy cập và lịch sử thay đổi certificate.
+- Only the OS account running Elasticsearch may read the required private keys or keystores.
+- Do not place the CA private key on Elasticsearch nodes.
+- Use restrictive file permissions, such as owning by the service account and an appropriate group.
+- Never commit .key, .p12 files, passwords, or secrets into Git.
+- Store keystore/truststore passwords in the Elasticsearch keystore using elasticsearch-keystore.
+- Back up the CA private key and PKI data in a separate, access-controlled secure system.
+- Monitor access permissions and certificate change history.
 
-Các giá trị secure settings không nên được ghi trực tiếp vào elasticsearch.yml. File cấu hình thông thường có thể được đọc bởi công cụ quản trị hoặc hệ thống triển khai; secure settings được lưu riêng trong Elasticsearch keystore tại node. Bảo vệ file keystore bằng quyền hệ thống và password nếu môi trường yêu cầu.
+Secure setting values should not be written directly into elasticsearch.yml. Regular configuration files may be readable by management tools or deployment systems; secure settings are stored separately in the Elasticsearch keystore on the node. Protect the keystore file with OS permissions and a password if required by the environment.
 
-## 10. Kiểm tra cấu hình sau khi bật TLS
+## 10. Verifying Configuration After Enabling TLS
 
-### 10.1. Kiểm tra HTTP endpoint
+### 10.1. Verifying the HTTP Endpoint
 
-Gọi REST API bằng HTTPS và CA đúng:
+Call the REST API using HTTPS and the right CA:
 
 ~~~bash
 curl --cacert certs/http-ca.crt \
@@ -400,9 +400,9 @@ curl --cacert certs/http-ca.crt \
   https://es-node-1.example.internal:9200/
 ~~~
 
-Nếu request thành công và client không báo lỗi xác minh certificate, đường HTTP TLS đã hoạt động cho endpoint đó.
+If the request succeeds and the client reports no certificate verification errors, HTTP TLS is working for that endpoint.
 
-Có thể kiểm tra handshake chi tiết bằng OpenSSL:
+You can inspect the handshake in detail with OpenSSL:
 
 ~~~bash
 openssl s_client \
@@ -413,16 +413,16 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Kiểm tra SAN, issuer và thời hạn certificate:
+Inspect SANs, issuer, and certificate expiration:
 
 ~~~bash
 openssl x509 -in certs/http-node-1.crt \
   -noout -subject -issuer -dates -ext subjectAltName
 ~~~
 
-### 10.2. Kiểm tra transport và trạng thái cluster
+### 10.2. Verifying Transport and Cluster State
 
-Sau khi restart, xác minh cluster có đủ node:
+After restarting, verify the cluster has all expected nodes:
 
 ~~~http
 GET /_cat/nodes?v
@@ -430,197 +430,197 @@ GET /_cluster/health
 GET /_nodes/transport?filter_path=nodes.*.name,nodes.*.transport_address
 ~~~
 
-Kiểm tra thời hạn certificate đang được Elasticsearch sử dụng:
+Check the expiration dates of certificates currently used by Elasticsearch:
 
 ~~~http
 GET /_ssl/certificates
 ~~~
 
-API này trả thông tin certificate và thời hạn hiệu lực. Quyền truy cập API phụ thuộc cấu hình bảo mật và phiên bản. Kết hợp kết quả API với log node để xác nhận không có handshake failure hoặc lỗi trust.
+This API returns certificate details and validity periods. API access permissions depend on security configuration and version. Combine API output with node logs to confirm there are no handshake failures or trust errors.
 
-### 10.3. Những gì cần xác nhận
+### 10.3. What to Confirm
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Result |
 |---|---|
-| HTTP URL | Client dùng HTTPS, không còn gọi endpoint plaintext ngoài kế hoạch |
-| CA chain | Client xác minh được certificate bằng CA tin cậy |
-| SAN | DNS/IP trong URL khớp SAN của certificate |
-| Transport | Các node xác minh được certificate của nhau |
-| Cluster membership | Tất cả node dự kiến đã tham gia cluster |
-| Cluster health | Trở lại trạng thái mong muốn sau rollout |
-| Certificate expiry | Thời hạn còn đủ dài và có kế hoạch gia hạn |
-| Secret storage | Password keystore nằm trong secure settings |
-| Network | Transport port chỉ cho phép các node hợp lệ truy cập |
+| HTTP URL | Clients use HTTPS, with no unintended plaintext endpoint calls |
+| CA chain | Clients verify certificates using the trusted CA |
+| SAN | DNS/IP in the URL matches the certificate's SAN |
+| Transport | Nodes verify each other's certificates |
+| Cluster membership | All expected nodes have joined the cluster |
+| Cluster health | Returns to the desired state after rollout |
+| Certificate expiry | Remaining validity is sufficient and a renewal plan exists |
+| Secret storage | Keystore passwords reside in secure settings |
+| Network | Transport port allows access only from valid nodes |
 
-## 11. Gia hạn và xoay vòng certificate
+## 11. Certificate Renewal and Rotation
 
-Certificate có thời hạn. Nếu để certificate hết hạn, HTTP client có thể từ chối kết nối và các node có thể không bắt tay TLS được sau khi reconnect hoặc restart. Vì vậy, quản lý certificate là một công việc vận hành định kỳ.
+Certificates have expiration dates. Allowing a certificate to expire can cause HTTP clients to reject connections and nodes to fail TLS handshakes upon reconnection or restart. Therefore, certificate management is a recurring operational task.
 
-### 11.1. Theo dõi thời hạn
+### 11.1. Monitoring Expiration
 
-Có thể xem certificate đang được Elasticsearch nạp:
+You can view certificates currently loaded by Elasticsearch:
 
 ~~~http
 GET /_ssl/certificates
 ~~~
 
-Với PEM file, OpenSSL có thể đọc ngày hết hạn:
+For PEM files, OpenSSL can read the expiration date:
 
 ~~~bash
 openssl x509 -in node.crt -noout -enddate
 ~~~
 
-Đặt cảnh báo trước thời hạn hết hạn đủ lâu để tạo certificate, phân phối trust và triển khai thay đổi. Đừng đợi tới ngày cuối cùng mới xoay vòng.
+Set alerts well ahead of expiration to allow time for generating certificates, distributing trust, and rolling out changes. Do not wait until the final day to rotate.
 
-### 11.2. Thay certificate nhưng giữ nguyên CA
+### 11.2. Replacing Certificates While Keeping the Same CA
 
-Nếu CA hiện tại vẫn tin cậy và còn hạn, có thể cấp certificate mới cho node bằng chính CA đó. Với mỗi node:
+If the current CA is still trusted and valid, you can issue new node certificates using that same CA. For each node:
 
-1. Tạo certificate mới, SAN giữ đúng các DNS/IP client và node sử dụng.
-2. Cập nhật file certificate/keystore trên node.
-3. Nếu thay đổi cấu hình hoặc password secure setting, lên kế hoạch rolling restart.
-4. Nếu chỉ thay nội dung file tại cùng đường dẫn, Elasticsearch có thể tự reload SSL resources; vẫn phải xác minh handshake mới và kết nối mới.
-5. Theo dõi cluster, HTTP client, Kibana và log sau khi đổi.
+1. Generate a new certificate with SANs preserving the exact DNS/IPs used by clients and nodes.
+2. Update the certificate/keystore file on the node.
+3. If changing configuration or secure setting passwords, plan a rolling restart.
+4. If only replacing file contents at the same path, Elasticsearch can automatically reload SSL resources; still verify new handshakes and new connections.
+5. Monitor the cluster, HTTP clients, Kibana, and logs after the change.
 
-Elasticsearch tự theo dõi các file SSL được cấu hình và có thể reload khi nội dung thay đổi. Tuy nhiên, thay certificate không buộc mọi kết nối đang tồn tại phải handshake lại. Một node có thể vẫn hoạt động nhờ kết nối cũ trong khi kết nối mới sẽ thất bại. Vì vậy, rolling restart có kiểm soát thường an toàn và dễ xác minh hơn.
+Elasticsearch watches configured SSL files and can reload them when contents change. However, replacing a certificate does not force all existing connections to re-handshake. A node may continue working over old connections while new connections fail. Therefore, a controlled rolling restart is often safer and easier to verify.
 
-### 11.3. Thay CA
+### 11.3. Rotating the CA
 
-Thay CA cần lập kế hoạch cho cả node và client. Nếu chuyển thẳng certificate sang CA mới trong khi peer chưa tin CA đó, TLS handshake sẽ thất bại.
+Replacing a CA requires planning for both nodes and clients. Switching certificates directly to a new CA while peers do not yet trust that CA will cause TLS handshakes to fail.
 
-Quy trình chuyển CA thường gồm hai giai đoạn:
+A CA migration process typically has two phases:
 
-1. **Mở rộng trust:** phân phối CA mới tới tất cả node và client cần xác minh certificate, đồng thời vẫn giữ CA cũ trong danh sách trust.
-2. **Thay certificate:** cấp và triển khai certificate mới được CA mới ký, xác minh mọi kết nối, sau đó mới loại bỏ CA cũ khỏi trust.
+1. **Expand trust:** distribute the new CA to all nodes and clients that verify certificates while keeping the old CA in the trust list.
+2. **Replace certificates:** issue and deploy new certificates signed by the new CA, verify all connections, and only then remove the old CA from trust.
 
-Thứ tự triển khai cụ thể phụ thuộc việc thay CA cho transport hay HTTP, cách lưu trust store và khả năng rolling restart của cluster. Với HTTP, cần cập nhật trust cho Kibana, Java client, Logstash, Beats và các tích hợp khác. Với transport, mọi node phải tin CA mới trước khi certificate node được chuyển sang CA mới.
+The exact rollout order depends on whether you are changing the CA for transport or HTTP, how trust stores are stored, and the cluster's rolling restart capability. For HTTP, update trust on Kibana, Java clients, Logstash, Beats, and other integrations. For transport, every node must trust the new CA before node certificates are switched to the new CA.
 
-Nếu CA cũ bị lộ private key, đây là sự cố trust chứ không chỉ là gia hạn định kỳ. Cần đánh giá phạm vi ảnh hưởng, thay CA và certificate liên quan, giới hạn kết nối mạng và xử lý theo quy trình incident response của tổ chức.
+If the old CA's private key is compromised, this is a trust incident rather than routine renewal. Assess the blast radius, replace the CA and affected certificates, restrict network connections, and follow your organization's incident response process.
 
-## 12. Triển khai thay đổi an toàn
+## 12. Deploying Changes Safely
 
-TLS ảnh hưởng tới mọi kết nối qua endpoint được bảo vệ. Trước khi triển khai, cần lập danh sách client và node để tránh bỏ sót:
+TLS affects every connection passing through the protected endpoint. Before deploying, inventory all clients and nodes to avoid missing any:
 
-- Elasticsearch nodes và transport connections.
-- Java API Client, Spring Data Elasticsearch và ứng dụng REST.
-- Kibana, Logstash, Beats, Elastic Agent và monitoring exporters.
-- Load balancer, reverse proxy, health check và công cụ quản trị.
-- Snapshot/restore tooling hoặc các job tự động gọi REST API.
+- Elasticsearch nodes and transport connections.
+- Java API Client, Spring Data Elasticsearch, and REST applications.
+- Kibana, Logstash, Beats, Elastic Agent, and monitoring exporters.
+- Load balancers, reverse proxies, health checks, and administrative tools.
+- Snapshot/restore tooling or automated jobs calling the REST API.
 
-Một kế hoạch triển khai nên có:
+A deployment plan should include:
 
-1. Sơ đồ luồng kết nối và danh sách hostname/IP.
-2. CA, certificate, SAN, thời hạn và người chịu trách nhiệm gia hạn.
-3. Danh sách trust store phải cập nhật.
-4. Kế hoạch restart/rolling restart và điều kiện dừng triển khai.
-5. Kiểm tra sức khỏe cluster và các client sau từng giai đoạn.
-6. Kế hoạch quay lui có kiểm soát, bao gồm certificate cũ còn hiệu lực và trust cần thiết.
+1. A connection flow diagram and list of hostnames/IPs.
+2. CAs, certificates, SANs, expiration dates, and renewal owners.
+3. The list of trust stores to update.
+4. A restart/rolling restart plan and rollout abort criteria.
+5. Cluster health and client verification after each phase.
+6. A controlled rollback plan, including still-valid old certificates and required trust.
 
-Không xóa CA cũ hoặc certificate cũ ngay sau khi chép file mới. Chỉ thu hồi trust cũ sau khi đã xác minh các thành phần liên quan sử dụng certificate mới thành công.
+Do not delete the old CA or old certificates immediately after copying new files. Revoke old trust only after verifying that all relevant components are successfully using the new certificates.
 
-## 13. Chẩn đoán lỗi TLS thường gặp
+## 13. Diagnosing Common TLS Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| PKIX path building failed hoặc unable to find valid certification path | Client không có CA phù hợp, thiếu intermediate certificate hoặc trust store sai | Kiểm tra issuer/chain và cập nhật CA đúng vào trust store |
-| No subject alternative DNS name matching | Hostname trong URL không nằm trong SAN | Dùng hostname đúng hoặc cấp lại certificate với SAN tương ứng |
-| certificate expired | Certificate hết hạn hoặc thời gian hệ thống sai | Kiểm tra clock và ngày hiệu lực; cấp certificate mới |
-| bad certificate hoặc unknown ca ở transport | Node không tin CA của peer hoặc certificate không hợp lệ | Kiểm tra CA, chain, keystore và client certificate |
-| Received plaintext http traffic on an https channel | Client gửi HTTP tới cổng đã bật HTTPS | Đổi endpoint sang HTTPS và cấu hình trust CA |
-| NotSslRecordException hoặc handshake lỗi protocol | Sai cổng, client/server không thống nhất TLS hoặc proxy chuyển tiếp sai | Xác minh endpoint, cổng, TLS termination và cấu hình proxy |
-| Node không gia nhập cluster sau khi bật TLS | Certificate/SAN/CA không khớp hoặc node còn cấu hình transport plaintext | So sánh cấu hình từng node, kiểm tra log handshake và bảo đảm mọi node dùng cùng chính sách TLS |
-| HTTP client kết nối được một lúc rồi lỗi sau restart | Certificate mới chưa đúng hoặc chỉ các kết nối cũ còn tồn tại | Tạo kết nối mới sau thay đổi, kiểm tra log và xác minh certificate thực tế |
+| PKIX path building failed or unable to find valid certification path | Client lacks the appropriate CA, missing intermediate certificate, or wrong trust store | Inspect issuer/chain and update the trust store with the proper CA |
+| No subject alternative DNS name matching | Hostname in the URL is not in the SAN | Use the matching hostname or reissue the certificate with the appropriate SAN |
+| certificate expired | Certificate expired or system clock is wrong | Check system clock and validity dates; issue a new certificate |
+| bad certificate or unknown ca in transport | Node does not trust peer's CA or certificate is invalid | Check CA, chain, keystore, and client certificate |
+| Received plaintext http traffic on an https channel | Client sent HTTP to an HTTPS-enabled port | Switch endpoint to HTTPS and configure CA trust |
+| NotSslRecordException or protocol handshake error | Wrong port, client/server TLS mismatch, or misconfigured proxy forwarding | Verify endpoint, port, TLS termination, and proxy settings |
+| Node fails to join cluster after enabling TLS | Certificate/SAN/CA mismatch or a node still configured for plaintext transport | Compare node configs, inspect handshake logs, and ensure all nodes share the same TLS policy |
+| HTTP client connects briefly then fails after restart | New certificate is incorrect or only old connections survived | Open fresh connections after changes, inspect logs, and verify the actual certificate |
 
-Khi điều tra, không tắt certificate verification để che lỗi. Lấy thông tin từ log Elasticsearch, log client, certificate chain, SAN và thời hạn để xác định chính xác nguyên nhân.
+When investigating, never disable certificate verification to hide errors. Gather data from Elasticsearch logs, client logs, certificate chains, SANs, and expiration dates to pinpoint the exact root cause.
 
-## 14. Phân biệt các lỗi cấu hình phổ biến
+## 14. Distinguishing Common Configuration Mistakes
 
-**Bật transport TLS nhưng quên HTTP TLS.** Node giao tiếp nội bộ an toàn, nhưng REST client vẫn có thể gửi dữ liệu qua HTTP thuần. Hai kênh cần cấu hình độc lập.
+**Enabling transport TLS but forgetting HTTP TLS.** Nodes communicate internally over a secure channel, but REST clients can still send data over plain HTTP. Both channels must be configured independently.
 
-**Bật HTTP TLS nhưng bỏ qua transport TLS.** Client truy cập REST API qua HTTPS, nhưng cluster nhiều node vẫn có thể trao đổi dữ liệu nội bộ không được mã hóa và xác thực bằng certificate. Cần bảo vệ transport.
+**Enabling HTTP TLS while skipping transport TLS.** Clients access the REST API over HTTPS, but multi-node clusters can still exchange internal data without encryption or certificate authentication. Protect transport as well.
 
-**Cài CA vào node thay vì cài CA vào client.** Elasticsearch server cần private key và certificate của nó; client cần CA certificate để xác minh server. Đưa private key server hoặc CA cho client là sai mô hình.
+**Installing the CA on the node instead of on the client.** The Elasticsearch server needs its own private key and certificate; the client needs the CA certificate to verify the server. Giving the server or CA private key to clients violates the model.
 
-**Dùng hostname không có trong SAN.** Certificate có thể được CA tin cậy ký nhưng vẫn không hợp lệ cho hostname client gọi. verification_mode full kiểm tra cả hostname.
+**Using a hostname absent from the SAN.** A certificate may be signed by a trusted CA and still be invalid for the hostname the client calls. verification_mode full checks the hostname as well.
 
-**Dùng chung certificate node mà không đánh giá rủi ro.** Một file dùng chung có thể trở thành credential tham gia cluster. Certificate riêng theo node cho phép giới hạn danh tính và thay thế từng node.
+**Sharing a node certificate without assessing the risk.** A shared file becomes a cluster-join credential. Per-node certificates allow scoped identity and per-node replacement.
 
-**Quên cập nhật trust ở client.** Elasticsearch đã chuyển sang certificate mới nhưng Kibana hoặc ứng dụng vẫn chỉ tin CA cũ. Kết quả là client không thể kết nối.
+**Forgetting to update client trust.** Elasticsearch switches to a new certificate, but Kibana or applications still trust only the old CA. As a result, clients cannot connect.
 
-**Dùng verification_mode none hoặc curl -k trong production.** Những tùy chọn này bỏ qua kiểm tra certificate và mở đường cho giả mạo endpoint.
+**Using verification_mode none or curl -k in production.** These options bypass certificate checks and open the door to endpoint spoofing.
 
-**Không theo dõi expiry.** Certificate hết hạn có thể làm gián đoạn kết nối khi tạo handshake mới hoặc restart node. Phải có cảnh báo và lịch gia hạn.
+**Failing to monitor expiry.** Expired certificates disrupt connections during new handshakes or node restarts. Alerts and a renewal schedule are mandatory.
 
-## 15. Bài thực hành: bảo vệ cluster ba node
+## 15. Hands-On Lab: Securing a Three-Node Cluster
 
-### Mục tiêu
+### Objective
 
-Thiết lập transport mTLS giữa ba node, bật HTTPS cho REST API và xác minh một client chỉ kết nối khi trust đúng CA.
+Establish transport mTLS across three nodes, enable HTTPS for the REST API, and verify that a client connects only when trusting the correct CA.
 
-### Chuẩn bị
+### Prerequisites
 
-- Một cluster self-managed ba node với DNS/IP ổn định.
-- Quyền quản trị Elasticsearch và quyền triển khai certificate trên từng máy.
-- Công cụ elasticsearch-certutil, elasticsearch-keystore, curl và OpenSSL.
-- Một CA chuyên dụng cho transport và một CA phù hợp cho HTTP.
+- A self-managed three-node cluster with stable DNS/IPs.
+- Elasticsearch administrative privileges and permission to deploy certificates on each host.
+- elasticsearch-certutil, elasticsearch-keystore, curl, and OpenSSL tools.
+- A dedicated CA for transport and an appropriate CA for HTTP.
 
-### Các bước thực hiện
+### Steps
 
-1. Ghi lại node name, DNS, IP và transport port của ba node.
-2. Tạo transport CA và certificate riêng cho từng node, có SAN khớp DNS/IP.
-3. Phân phối node keystore và CA certificate công khai tới đúng node; giữ CA private key ở máy PKI.
-4. Cấu hình transport TLS với enabled: true, verification_mode: full và client_authentication: required.
-5. Đưa password keystore vào Elasticsearch keystore, kiểm tra quyền đọc file.
-6. Thực hiện full cluster restart theo kế hoạch.
-7. Xác minh ba node đã tham gia cluster, cluster health ổn định và log không còn handshake error.
-8. Tạo HTTP certificate cho từng node, bật HTTP TLS và đặt password trong secure settings.
-9. Cập nhật client để dùng HTTPS và trust HTTP CA.
-10. Dùng curl với CA đúng để gọi REST API; sau đó thử dùng CA sai để xác nhận client từ chối certificate.
-11. Kiểm tra ngày hết hạn bằng _ssl/certificates và tạo cảnh báo gia hạn.
+1. Record the node name, DNS, IP, and transport port of all three nodes.
+2. Create the transport CA and individual certificates for each node with SANs matching DNS/IPs.
+3. Distribute each node keystore and the public CA certificate to the right node; keep the CA private key on the PKI machine.
+4. Configure transport TLS with enabled: true, verification_mode: full, and client_authentication: required.
+5. Add the keystore password to the Elasticsearch keystore and verify file read permissions.
+6. Perform a planned full cluster restart.
+7. Verify all three nodes joined the cluster, cluster health is stable, and logs show no handshake errors.
+8. Create HTTP certificates for each node, enable HTTP TLS, and store the password in secure settings.
+9. Update clients to use HTTPS and trust the HTTP CA.
+10. Use curl with the right CA to call the REST API; then test with a wrong CA to confirm the client rejects the certificate.
+11. Check expiration dates with _ssl/certificates and set up renewal alerts.
 
-### Kết quả mong đợi
+### Expected Results
 
-- Ba node thiết lập transport connection qua mTLS.
-- REST API chỉ được client gọi qua HTTPS theo cấu hình đã triển khai.
-- Client tin CA đúng kết nối thành công.
-- Client không tin CA hoặc dùng hostname sai nhận lỗi xác minh certificate.
-- Password và private key không xuất hiện trong repository hoặc log.
+- The three nodes establish transport connections over mTLS.
+- Clients call the REST API only over HTTPS as configured.
+- Clients trusting the right CA connect successfully.
+- Clients not trusting the CA or using an incorrect hostname receive certificate verification errors.
+- Passwords and private keys do not appear in repositories or logs.
 
-### Thử nghiệm lỗi có kiểm soát
+### Controlled Failure Testing
 
-Trong môi trường lab, thử từng tình huống riêng:
+In a lab environment, test each scenario individually:
 
-- Dùng hostname không có trong SAN.
-- Dùng CA không được tin cậy.
-- Dùng certificate hết hạn trong môi trường cô lập.
-- Gửi HTTP plaintext tới HTTPS endpoint.
-- Cấu hình một node dùng CA khác để quan sát lỗi mTLS.
+- Use a hostname not listed in the SAN.
+- Use an untrusted CA.
+- Use an expired certificate in an isolated environment.
+- Send plaintext HTTP to the HTTPS endpoint.
+- Configure one node with a different CA to observe the mTLS error.
 
-Ghi lại thông báo lỗi và cách khắc phục. Không thực hiện các thử nghiệm làm mất quorum hoặc gây gián đoạn cluster production.
+Record the error messages and fixes. Do not run tests that break quorum or disrupt a production cluster.
 
-## 16. Checklist trước khi đưa vào vận hành
+## 16. Pre-Production Checklist
 
-- [ ] HTTP TLS được bật cho REST endpoint cần bảo vệ.
-- [ ] Transport TLS và mTLS được bật cho cluster nhiều node.
-- [ ] Transport CA chuyên dụng và certificate riêng cho từng node.
-- [ ] SAN chứa đúng DNS/IP được dùng trong kết nối.
-- [ ] verification_mode full được giữ cho transport.
-- [ ] Client trust CA đúng và dùng HTTPS.
-- [ ] Kibana-to-Elasticsearch và browser-to-Kibana được cấu hình riêng.
-- [ ] Password keystore được lưu trong Elasticsearch secure settings.
-- [ ] Private key có quyền file hạn chế và không nằm trong Git.
-- [ ] Transport port chỉ cho phép các node hợp lệ truy cập.
-- [ ] Đã kiểm tra handshake, cluster membership và cluster health.
-- [ ] Có theo dõi thời hạn certificate và kế hoạch xoay vòng.
-- [ ] Có kế hoạch cập nhật trust khi thay CA.
+- [ ] HTTP TLS is enabled for REST endpoints requiring protection.
+- [ ] Transport TLS and mTLS are enabled for multi-node clusters.
+- [ ] A dedicated transport CA and per-node certificates are used.
+- [ ] SANs contain the exact DNS/IPs used in connections.
+- [ ] verification_mode full is kept for transport.
+- [ ] Clients trust the right CA and use HTTPS.
+- [ ] Kibana-to-Elasticsearch and browser-to-Kibana are configured separately.
+- [ ] Keystore passwords are stored in Elasticsearch secure settings.
+- [ ] Private keys have restrictive file permissions and are not in Git.
+- [ ] Transport ports allow access only from valid nodes.
+- [ ] Handshakes, cluster membership, and cluster health have been verified.
+- [ ] Certificate expiration monitoring and a rotation plan are in place.
+- [ ] A trust-update plan exists for CA rotation.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Set up transport TLS](https://www.elastic.co/docs/deploy-manage/security/set-up-basic-security) — tạo CA, cấp certificate node và cấu hình mTLS.
-- [Set up HTTPS in Elasticsearch](https://www.elastic.co/docs/deploy-manage/security/set-up-basic-security-plus-https) — bật HTTP TLS và cấu hình Kibana tin cậy CA của Elasticsearch.
-- [Security settings in Elasticsearch](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/security-settings) — danh sách TLS settings cho HTTP và transport, secure settings và verification mode.
-- [elasticsearch-certutil](https://www.elastic.co/docs/reference/elasticsearch/command-line-tools/certutil) — tạo CA, certificate, CSR và bundle certificate.
-- [Update TLS certificates](https://www.elastic.co/docs/deploy-manage/security/updating-certificates) — gia hạn, thay certificate và reload tài nguyên TLS.
-- [TLS encryption for cluster communications](https://www.elastic.co/docs/deploy-manage/security/secure-cluster-communications) — tổng quan các kênh giao tiếp và khác biệt giữa deployment types.
+- [Set up transport TLS](https://www.elastic.co/docs/deploy-manage/security/set-up-basic-security) — creating a CA, issuing node certificates, and configuring mTLS.
+- [Set up HTTPS in Elasticsearch](https://www.elastic.co/docs/deploy-manage/security/set-up-basic-security-plus-https) — enabling HTTP TLS and configuring Kibana to trust Elasticsearch's CA.
+- [Security settings in Elasticsearch](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/security-settings) — list of TLS settings for HTTP and transport, secure settings, and verification modes.
+- [elasticsearch-certutil](https://www.elastic.co/docs/reference/elasticsearch/command-line-tools/certutil) — creating CAs, certificates, CSRs, and certificate bundles.
+- [Update TLS certificates](https://www.elastic.co/docs/deploy-manage/security/updating-certificates) — renewing, replacing certificates, and reloading TLS resources.
+- [TLS encryption for cluster communications](https://www.elastic.co/docs/deploy-manage/security/secure-cluster-communications) — overview of communication channels and differences across deployment types.
 
-Tên setting và quy trình có thể khác theo phiên bản Elasticsearch hoặc loại triển khai. Khi vận hành, hãy đối chiếu tài liệu đúng phiên bản và mô hình triển khai đang sử dụng.
+Setting names and procedures may vary by Elasticsearch version or deployment type. In operations, always check the documentation for the exact version and deployment model in use.

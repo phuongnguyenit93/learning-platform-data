@@ -1,24 +1,24 @@
-﻿# Tái sử dụng quy ước build giữa nhiều dự án
+﻿# Reusing Build Conventions Across Multiple Projects
 
-Khi một tổ chức có nhiều dự án Java, các build thường lặp lại những quy tắc giống nhau: phiên bản Java, encoding, cách chạy test, quy tắc kiểm tra mã nguồn, cách tạo JAR, cấu hình repository và cách đặt tên artifact. Nếu mỗi dự án tự khai báo những quy tắc này, chúng dễ dần khác nhau. Một dự án dùng JDK 21, dự án khác vẫn dùng JDK cũ; một nơi bật test platform, nơi khác quên cấu hình; một nhóm sửa compiler options nhưng phải tìm và cập nhật nhiều build script.
+When an organization maintains multiple Java projects, builds often repeat the same rules: Java version, encoding, test execution setup, source code checks, JAR packaging, repository configuration, and artifact naming. If every project declares these rules individually, they tend to diverge over time. One project uses JDK 21 while another stays on an older JDK; one enables the test platform while another forgets; one team updates compiler options and must hunt down and update dozens of build scripts.
 
-Gradle hỗ trợ đóng gói những quy tắc chung thành **convention plugin** (plugin quy ước). Mỗi dự án áp dụng plugin phù hợp để nhận cùng một bộ cấu hình đã được quản lý tập trung. Khi cần thay đổi quy ước, nhóm cập nhật một nơi và kiểm soát cách các dự án tiếp nhận phiên bản mới.
+Gradle supports packaging shared rules into **convention plugins**. Each project applies the appropriate plugin to receive the same centrally managed configuration. When conventions need to change, the team updates one place and controls how projects adopt the new version.
 
-Tái sử dụng quy ước build không có nghĩa mọi dự án phải có cấu hình giống hệt nhau. Mục tiêu là thống nhất những chính sách thực sự dùng chung, đồng thời để mỗi dự án khai báo phần đặc thù của nó một cách rõ ràng.
+Reusing build conventions does not mean every project must have an identical configuration. The goal is to standardize genuinely shared policies while letting each project declare its own specific settings clearly.
 
-## 1. Vì sao cần quy ước build dùng chung?
+## 1. Why Are Shared Build Conventions Needed?
 
-Giả sử một tổ chức có các project `inventory-api`, `inventory-core`, `billing-service` và `notification-service`. Mỗi project đều cần Java toolchain ở cùng một phiên bản, UTF-8 cho mã nguồn, tùy chọn compiler và kiểm thử thống nhất, quy tắc kiểm tra chất lượng trước khi build, cách đóng gói artifact có thể dự đoán và các dependency/plugin dùng chung theo phiên bản đã thống nhất.
+Suppose an organization has projects `inventory-api`, `inventory-core`, `billing-service`, and `notification-service`. Each project needs the same Java toolchain version, UTF-8 for source files, consistent compiler and testing options, quality checks before building, predictable artifact packaging, and standardized shared dependency/plugin versions.
 
-Nếu cấu hình được sao chép trực tiếp vào từng `build.gradle`, nhóm gặp một số vấn đề:
+If configuration is copied directly into each `build.gradle`, the team runs into several problems:
 
-- **Trùng lặp:** cùng một đoạn cấu hình xuất hiện ở nhiều nơi.
-- **Drift cấu hình:** các bản sao dần khác nhau khi dự án thay đổi theo thời gian.
-- **Cập nhật tốn công:** một chính sách mới phải được sửa thủ công ở nhiều repository hoặc module.
-- **Khó kiểm soát:** khó biết project nào đã áp dụng quy tắc mới và project nào vẫn dùng cấu hình cũ.
-- **Khó giải thích:** build script của module chứa nhiều chi tiết hạ tầng không liên quan trực tiếp đến chức năng của module.
+- **Duplication:** the same configuration block appears in multiple places.
+- **Configuration drift:** copies gradually diverge as projects evolve over time.
+- **Costly updates:** a new policy must be edited manually across many repositories or modules.
+- **Poor visibility:** it is hard to tell which projects adopted the new rule and which still use old configuration.
+- **Cluttered intent:** module build scripts fill up with infrastructure details unrelated to the module's actual function.
 
-Ví dụ, hai project có thể vô tình dùng Java khác nhau dù cấu hình gần giống:
+For example, two projects might accidentally use different Java versions despite nearly identical configurations:
 
 ```groovy
 // inventory-api/build.gradle
@@ -46,51 +46,51 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Khi quy tắc được chuyển thành convention plugin, mỗi project chủ động áp dụng một plugin có tên và ý nghĩa rõ ràng.
+When rules are moved into a convention plugin, each project explicitly applies a plugin with a clear name and meaning.
 
-## 2. Convention là gì và khác cấu hình riêng như thế nào?
+## 2. What Is a Convention and How Does It Differ from Project-Specific Configuration?
 
-**Convention** là quy ước mặc định mà nhóm thống nhất cho một loại project. Ví dụ:
+A **convention** is a default set of rules agreed upon by a team for a given project type. For example:
 
-- `java-library-conventions`: quy tắc cho các thư viện Java.
-- `java-application-conventions`: quy tắc cho ứng dụng Java.
-- `spring-service-conventions`: quy tắc chung cho các dịch vụ Spring Boot.
-- `quality-conventions`: quy tắc kiểm tra chất lượng mã nguồn.
-- `publishing-conventions`: cấu hình xuất bản artifact theo chính sách của tổ chức.
+- `java-library-conventions`: rules for Java libraries.
+- `java-application-conventions`: rules for Java applications.
+- `spring-service-conventions`: shared rules for Spring Boot services.
+- `quality-conventions`: source code quality check rules.
+- `publishing-conventions`: artifact publishing configuration per organizational policy.
 
-Một convention plugin có thể áp dụng plugin Gradle cần thiết, cấu hình toolchain, task, dependency chung và các thuộc tính mặc định. Project áp dụng nó vẫn có thể cấu hình thêm những chi tiết riêng được cho phép.
+A convention plugin can apply required Gradle plugins, configure toolchains, tasks, shared dependencies, and default properties. Projects applying it can still configure permitted project-specific details.
 
-| Nội dung | Nên đặt ở đâu? | Ví dụ |
+| Content | Where Should It Live? | Examples |
 |---|---|---|
-| Quy tắc áp dụng cho mọi thư viện Java | Convention plugin thư viện | Toolchain, encoding, test task |
-| Quy tắc riêng của một dịch vụ | Build script của dịch vụ hoặc plugin chuyên biệt | Port, image name, task đặc thù |
-| Phiên bản plugin dùng chung | Plugin management hoặc build logic có quản lý phiên bản | Spring Boot plugin version |
-| Phiên bản thư viện dùng chung | Version catalog, platform hoặc dependency constraints | JUnit, Jackson |
-| Chính sách của toàn build | Settings plugin hoặc settings file | Repository policy, project inclusion |
-| Thiết lập máy cá nhân | User-level Gradle configuration khi thực sự cần | Cache location, local credentials |
+| Rules applying to all Java libraries | Library convention plugin | Toolchain, encoding, test task |
+| Rules specific to one service | Service build script or specialized plugin | Port, image name, custom tasks |
+| Shared plugin versions | Plugin management or versioned build logic | Spring Boot plugin version |
+| Shared library versions | Version catalog, platform, or dependency constraints | JUnit, Jackson |
+| Build-wide policies | Settings plugin or settings file | Repository policy, project inclusion |
+| Personal machine settings | User-level Gradle configuration when truly needed | Cache location, local credentials |
 
-Không phải mọi giá trị giống nhau đều cần một plugin. Version catalog phù hợp để quản lý alias và phiên bản dependency; platform hoặc dependency constraints phù hợp để quản lý tương thích dependency; convention plugin phù hợp để đóng gói hành vi và cấu hình build. Chọn đúng cơ chế giúp tránh biến một plugin thành nơi chứa mọi loại dữ liệu.
+Not every shared value requires a plugin. Version catalogs fit managing dependency/plugin aliases and versions; platforms or dependency constraints fit managing dependency compatibility; convention plugins fit packaging build behavior and configuration. Choosing the right mechanism prevents turning a single plugin into a dumping ground for every type of data.
 
-## 3. Các cách chia sẻ cấu hình trong Gradle
+## 3. Ways to Share Configuration in Gradle
 
-Gradle có nhiều cơ chế để dùng lại logic build:
+Gradle provides several mechanisms to reuse build logic:
 
-| Cơ chế | Phạm vi sử dụng | Khi phù hợp |
+| Mechanism | Usage Scope | When Appropriate |
 |---|---|---|
-| Copy cấu hình vào từng project | Từng project | Chỉ với cấu hình rất nhỏ, tạm thời; không phù hợp làm quy tắc lâu dài |
-| Script plugin | Trong một build hoặc từ script được áp dụng | Chia sẻ đoạn cấu hình đơn giản, có phạm vi rõ |
-| `buildSrc` | Một build | Build nhỏ hoặc logic build nội bộ đơn giản |
-| Included build như `build-logic` | Một build, có ranh giới build riêng | Bộ convention plugin có cấu trúc, phát triển độc lập với project chính |
-| Binary plugin được publish | Nhiều build/repository | Tổ chức cần chia sẻ plugin qua nhiều repository hoặc phiên bản |
-| Settings plugin | Giai đoạn cấu hình settings | Quy tắc ở cấp toàn build như project/repository policy |
+| Copying config into each project | Individual project | Only for tiny, temporary config; unsuitable for long-term rules |
+| Script plugin | Within one build or from applied scripts | Sharing simple, well-scoped configuration snippets |
+| `buildSrc` | One build | Small builds or simple internal build logic |
+| Included build such as `build-logic` | One build, with separate build boundaries | Structured suite of convention plugins developed independently of main projects |
+| Published binary plugin | Multiple builds/repositories | Organizations needing to share plugins across repositories or versions |
+| Settings plugin | Settings evaluation phase | Build-wide rules such as project/repository policies |
 
-Với một build nhiều module, included build `build-logic` là lựa chọn phổ biến để tổ chức convention plugin. Khi nhiều repository độc lập cần dùng chung cùng một plugin, có thể phát triển plugin thành artifact và publish lên plugin repository hoặc Maven repository nội bộ.
+For a multi-module build, an included build `build-logic` is a popular way to organize convention plugins. When multiple independent repositories need to share the same plugin, you can build the plugin into an artifact and publish it to a plugin repository or internal Maven repository.
 
-## 4. Tổ chức convention plugin bằng included build `build-logic`
+## 4. Organizing Convention Plugins with an Included Build `build-logic`
 
-Included build là một build Gradle riêng được đưa vào build chính. Nó có settings, build script và source riêng, nhưng có thể cung cấp plugin cho build sử dụng nó.
+An included build is a separate Gradle build connected to the main build. It has its own settings, build script, and sources, yet can supply plugins to the build that includes it.
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```text
 workspace/
@@ -110,7 +110,7 @@ workspace/
     └── build.gradle.kts
 ```
 
-Trong `settings.gradle.kts` của build chính, đưa build logic vào `pluginManagement`:
+In the main build's `settings.gradle.kts`, add `build-logic` under `pluginManagement`:
 
 ```kotlin
 pluginManagement {
@@ -131,11 +131,11 @@ rootProject.name = "inventory-system"
 include(":inventory-core", ":inventory-api")
 ```
 
-`pluginManagement { includeBuild("build-logic") }` cho Gradle biết build logic được phát triển cùng workspace và có thể cung cấp plugin cho build chính. Plugin trong included build được nhận diện thông qua plugin ID mà nó cung cấp.
+`pluginManagement { includeBuild("build-logic") }` tells Gradle that build logic is developed in the same workspace and can supply plugins to the main build. Plugins inside the included build are discovered via the plugin IDs they provide.
 
-### Cấu hình build logic
+### Configuring Build Logic
 
-Trong `build-logic/build.gradle.kts`, áp dụng plugin `kotlin-dsl` để viết precompiled script plugin bằng Kotlin DSL:
+In `build-logic/build.gradle.kts`, apply the `kotlin-dsl` plugin to write precompiled script plugins in Kotlin DSL:
 
 ```kotlin
 plugins {
@@ -148,9 +148,9 @@ repositories {
 }
 ```
 
-`kotlin-dsl` cung cấp hỗ trợ để biên dịch và phát triển Kotlin-based Gradle plugin trong build logic. Khi convention plugin cần áp dụng plugin bên ngoài, build logic phải có dependency tới implementation của plugin đó trên classpath của nó.
+`kotlin-dsl` provides support for compiling and developing Kotlin-based Gradle plugins inside build logic. When a convention plugin needs to apply an external plugin, build logic must declare a dependency on that plugin's implementation on its own classpath.
 
-Ví dụ, nếu convention plugin cần áp dụng Spring Boot Gradle Plugin và Dependency Management Plugin, có thể khai báo dependency trong build logic:
+For example, if a convention plugin needs to apply the Spring Boot Gradle Plugin and the Dependency Management Plugin, declare those dependencies in build logic:
 
 ```kotlin
 dependencies {
@@ -159,9 +159,9 @@ dependencies {
 }
 ```
 
-Các phiên bản trên chỉ là ví dụ tương thích với dòng Spring Boot 3.3.x. Dự án thực tế cần chọn phiên bản phù hợp với Java, Gradle và Spring Boot đang sử dụng, đồng thời quản lý phiên bản tập trung.
+These versions are illustrative examples compatible with the Spring Boot 3.3.x line. Real projects must select versions compatible with their Java, Gradle, and Spring Boot versions and manage them centrally.
 
-Settings của included build có thể cấu hình repository riêng cho build logic:
+The included build's settings can configure repositories specifically for build logic:
 
 ```kotlin
 // build-logic/settings.gradle.kts
@@ -182,19 +182,19 @@ dependencyResolutionManagement {
 rootProject.name = "build-logic"
 ```
 
-Build logic là một build riêng nên cần quan tâm tới repository và dependency của chính nó. Cấu hình repository của root build không tự động thay thế toàn bộ cấu hình repository trong included build.
+Because build logic is its own build, it requires attention to its own repositories and dependencies. Repository configurations in the root build do not automatically replace all repository configurations in an included build.
 
-## 5. Tạo precompiled script convention plugin
+## 5. Creating a Precompiled Script Convention Plugin
 
-Precompiled script plugin là một Gradle plugin được tạo từ một script Kotlin DSL hoặc Groovy DSL đặt trong source directory của build logic. Tên file xác định plugin ID.
+A precompiled script plugin is a Gradle plugin generated from a Kotlin DSL or Groovy DSL script placed in the build logic source directory. The filename determines the plugin ID.
 
-Tạo file:
+Create the file:
 
 ```text
 build-logic/src/main/kotlin/com.example.java-library-conventions.gradle.kts
 ```
 
-Nội dung:
+Contents:
 
 ```kotlin
 plugins {
@@ -219,15 +219,15 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Plugin ID của file này là `com.example.java-library-conventions`. Quy ước được gom vào một nơi:
+The plugin ID for this file is `com.example.java-library-conventions`. Conventions are consolidated in one place:
 
-- Áp dụng Java Library Plugin.
-- Chọn Java toolchain 21.
-- Dùng UTF-8 cho compiler.
-- Đặt release target cho bytecode.
-- Cấu hình các `Test` task dùng JUnit Platform.
+- Applies the Java Library Plugin.
+- Selects Java toolchain 21.
+- Uses UTF-8 for the compiler.
+- Sets the release target for bytecode.
+- Configures `Test` tasks to use JUnit Platform.
 
-Khi một module thư viện áp dụng convention plugin, nó nhận các quy tắc này:
+When a library module applies the convention plugin, it receives these rules:
 
 ```kotlin
 // inventory-core/build.gradle.kts
@@ -236,15 +236,15 @@ plugins {
 }
 
 dependencies {
-    // Dependency riêng của inventory-core.
+    // Dependencies specific to inventory-core.
 }
 ```
 
-Build script của module ngắn hơn và thể hiện rõ loại project. Người đọc biết `inventory-core` tuân theo chính sách Java library của tổ chức, sau đó chỉ cần xem phần cấu hình riêng của module.
+The module's build script is shorter and clearly expresses the project type. Readers immediately know `inventory-core` follows the organization's Java library policy and only need to inspect module-specific configuration.
 
-### Tạo convention cho ứng dụng
+### Creating Conventions for Applications
 
-Một ứng dụng có thể cần Java Application Plugin thay vì Java Library Plugin. Tạo file:
+An application may need the Java Application Plugin instead of the Java Library Plugin. Create the file:
 
 ```text
 build-logic/src/main/kotlin/com.example.java-application-conventions.gradle.kts
@@ -271,7 +271,7 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Module ứng dụng áp dụng plugin tương ứng:
+The application module applies the corresponding plugin:
 
 ```kotlin
 plugins {
@@ -283,11 +283,11 @@ application {
 }
 ```
 
-Convention plugin thiết lập chính sách chung; module vẫn cung cấp thông tin riêng như main class.
+The convention plugin establishes shared policies; the module still provides project-specific details such as the main class.
 
-## 6. Chia convention plugin theo loại project và trách nhiệm
+## 6. Splitting Convention Plugins by Project Type and Responsibility
 
-Một plugin duy nhất chứa tất cả quy tắc của mọi project thường trở nên khó hiểu. Nên chia theo loại project hoặc trách nhiệm.
+A single plugin containing every rule for every project soon becomes hard to follow. Split conventions by project type or responsibility.
 
 ```text
 build-logic/src/main/kotlin/
@@ -299,16 +299,16 @@ build-logic/src/main/kotlin/
 └── com.example.publishing-conventions.gradle.kts
 ```
 
-Các plugin có thể được phân lớp:
+Plugins can be layered:
 
-- `java-base-conventions`: cấu hình chung thực sự áp dụng cho mọi project Java.
-- `java-library-conventions`: áp dụng Java Library Plugin và chính sách thư viện.
-- `java-application-conventions`: áp dụng Application Plugin và quy tắc ứng dụng.
-- `spring-service-conventions`: áp dụng Spring Boot và các quy tắc dịch vụ.
-- `testing-conventions`: cấu hình test framework hoặc test suites dùng chung.
-- `publishing-conventions`: cấu hình publication, metadata và repository theo chính sách.
+- `java-base-conventions`: shared configuration genuinely applicable to every Java project.
+- `java-library-conventions`: applies the Java Library Plugin and library policies.
+- `java-application-conventions`: applies the Application Plugin and application rules.
+- `spring-service-conventions`: applies Spring Boot and service rules.
+- `testing-conventions`: configures shared test frameworks or test suites.
+- `publishing-conventions`: configures publications, metadata, and repositories per policy.
 
-Một convention plugin có thể áp dụng convention plugin khác. Ví dụ:
+One convention plugin can apply another convention plugin. For example:
 
 ```kotlin
 // com.example.java-library-conventions.gradle.kts
@@ -318,13 +318,13 @@ plugins {
 }
 ```
 
-Khi chia plugin, hãy tránh tạo quá nhiều lớp chỉ để đổi tên một cấu hình nhỏ. Plugin nên đại diện cho một chính sách hoặc loại project có ý nghĩa với người sử dụng.
+When splitting plugins, avoid creating too many layers merely to rename minor settings. Each plugin should represent a policy or project type meaningful to its users.
 
-## 7. Version catalog và convention plugin giải quyết hai việc khác nhau
+## 7. Version Catalogs and Convention Plugins Solve Different Problems
 
-Version catalog thường nằm trong `gradle/libs.versions.toml`. Nó quản lý alias và phiên bản dependency/plugin để build script không phải lặp lại tọa độ và version ở nhiều nơi.
+A Version Catalog usually lives in `gradle/libs.versions.toml`. It manages dependency/plugin aliases and versions so build scripts do not repeat coordinates and versions in multiple places.
 
-Ví dụ:
+Example:
 
 ```toml
 [versions]
@@ -336,7 +336,7 @@ junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "jun
 jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
 ```
 
-Module có thể dùng alias:
+Modules can use the aliases:
 
 ```kotlin
 dependencies {
@@ -345,19 +345,19 @@ dependencies {
 }
 ```
 
-Version catalog trả lời câu hỏi: **dùng dependency hoặc plugin nào, theo alias và phiên bản nào?**
+A Version Catalog answers: **which dependency or plugin to use, under what alias and version?**
 
-Convention plugin trả lời câu hỏi: **project cần áp dụng những plugin, task và quy tắc build nào?**
+A convention plugin answers: **which plugins, tasks, and build rules should a project apply?**
 
-Hai cơ chế bổ sung cho nhau. Ví dụ, convention plugin có thể cấu hình test framework và dependency configuration; version catalog cung cấp alias/version của thư viện test. Với included build `build-logic`, version catalog của root build không tự động xuất hiện như catalog của included build. Nếu muốn dùng chung catalog, cần import hoặc cấu hình catalog cho build logic một cách tường minh, hoặc quản lý plugin/dependency version qua một cơ chế chung khác.
+Both mechanisms complement one another. For instance, a convention plugin can configure the test framework and dependency configurations; the Version Catalog supplies aliases/versions for test libraries. With an included build `build-logic`, the root build's Version Catalog does not automatically appear inside the included build. If you want to share a catalog, explicitly import or configure the catalog for build logic, or manage plugin/dependency versions via another shared mechanism.
 
-Khi cần quản lý tương thích của một nhóm dependency, có thể cân nhắc Gradle platform hoặc dependency constraints. Đây cũng là trách nhiệm khác với convention plugin: platform quản lý version alignment; convention plugin thiết lập cách project sử dụng build.
+When managing compatibility across a group of dependencies, consider a Gradle platform or dependency constraints. That is also a separate responsibility from convention plugins: platforms manage version alignment; convention plugins establish how projects use the build.
 
-## 8. Chia sẻ plugin qua nhiều repository
+## 8. Sharing Plugins Across Multiple Repositories
 
-Included build rất phù hợp khi các module cùng nằm trong một build hoặc cùng một workspace. Nếu các dự án nằm ở nhiều repository độc lập, mỗi repository không thể đơn giản tham chiếu thư mục `build-logic` của repository khác mà không tạo phụ thuộc vào vị trí checkout.
+Included builds work well when modules live within the same build or workspace. If projects span multiple independent repositories, each repository cannot simply reference another repository's `build-logic` folder without creating checkout-path dependencies.
 
-Trong trường hợp đó, có thể đóng gói convention thành binary plugin và publish lên nơi lưu trữ nội bộ.
+In that scenario, package conventions into binary plugins and publish them to an internal repository.
 
 ```mermaid
 flowchart TD
@@ -368,7 +368,7 @@ flowchart TD
     C --> F[Repository C]
 ```
 
-Các repository tiêu thụ cấu hình plugin repository trong `settings.gradle.kts`:
+Consuming repositories configure the plugin repository in `settings.gradle.kts`:
 
 ```kotlin
 pluginManagement {
@@ -381,7 +381,7 @@ pluginManagement {
 }
 ```
 
-Project sau đó khai báo plugin ID và version theo cơ chế publish của plugin:
+Projects then declare the plugin ID and version according to the plugin's publishing mechanism:
 
 ```kotlin
 plugins {
@@ -389,15 +389,15 @@ plugins {
 }
 ```
 
-Ví dụ trên minh họa việc tiêu thụ một plugin đã được publish và có plugin marker tương ứng. Cách publish cụ thể phụ thuộc plugin setup, repository và quy trình xác thực của tổ chức.
+This example illustrates consuming a published plugin that has a corresponding plugin marker. Exact publishing setup depends on plugin configuration, repository layout, and organizational authentication workflows.
 
-Khi phát hành convention plugin dùng chung, nên có plugin ID ổn định và mô tả rõ phạm vi áp dụng, phiên bản có thể nhận diện và truy vết, release notes, quy trình kiểm tra tương thích với Gradle/JDK được hỗ trợ, quy tắc deprecation và cách nâng phiên bản có kiểm soát ở từng repository tiêu thụ.
+When releasing shared convention plugins, maintain stable plugin IDs with clear applicability scopes, identifiable and traceable versions, release notes, compatibility verification against supported Gradle/JDK versions, deprecation rules, and controlled version upgrades across consuming repositories.
 
-Không nên âm thầm thay đổi hành vi của cùng một version plugin đã publish. Nếu cần thay đổi quy tắc, phát hành version mới để project có thể nâng cấp có chủ đích và rollback khi cần.
+Never silently change the behavior of an already-published plugin version. When rules must change, publish a new version so projects can upgrade deliberately and roll back if needed.
 
-## 9. `buildSrc` và included build `build-logic`
+## 9. `buildSrc` and Included Build `build-logic`
 
-`buildSrc` là một cơ chế đặc biệt của Gradle: Gradle tự nhận diện thư mục `buildSrc` ở root build và biên dịch nội dung của nó để cung cấp class/plugin cho build chính.
+`buildSrc` is a special Gradle mechanism: Gradle automatically recognizes a `buildSrc` directory at the build root and compiles its contents to provide classes/plugins to the main build.
 
 ```text
 project/
@@ -409,47 +409,47 @@ project/
 └── service-a/build.gradle.kts
 ```
 
-`buildSrc` có thể phù hợp với build nhỏ, nơi chỉ có ít logic build dùng nội bộ. Khi logic phát triển lớn hơn, included build như `build-logic` tạo ranh giới rõ ràng hơn:
+`buildSrc` can fit small builds containing minimal internal build logic. As logic grows, an included build such as `build-logic` provides clearer boundaries:
 
-| Tiêu chí | `buildSrc` | Included build `build-logic` |
+| Criterion | `buildSrc` | Included build `build-logic` |
 |---|---|---|
-| Cách nhận diện | Gradle tự nhận diện thư mục đặc biệt | Khai báo `includeBuild(...)` trong settings plugin management |
-| Ranh giới | Gắn chặt với root build | Là build riêng có settings và build script riêng |
-| Tổ chức plugin | Có thể chứa plugin và helper | Có thể chứa nhiều plugin trong source tree riêng |
-| Khả năng phát triển độc lập | Ít tách biệt hơn | Có ranh giới dependency/build rõ hơn |
-| Phù hợp | Logic nội bộ nhỏ, đơn giản | Bộ convention plugin phát triển và mở rộng lâu dài |
+| Discovery | Gradle automatically recognizes the special directory | Declared via `includeBuild(...)` in settings plugin management |
+| Boundary | Tightly coupled to the root build | Separate build with its own settings and build scripts |
+| Plugin organization | Can hold plugins and helpers | Can hold multiple plugins in a dedicated source tree |
+| Independent development | Less isolated | Clearer dependency and build boundaries |
+| Best suited for | Small, simple internal logic | Suites of convention plugins growing and scaling long-term |
 
-Không cần chuyển `buildSrc` chỉ vì project có vài dòng helper. Hãy cân nhắc chuyển khi logic build có nhiều plugin, dependency riêng, cần cấu trúc hoặc kiểm soát phát triển độc lập. Cả hai cơ chế đều cần quản lý dependency và tránh phụ thuộc ngầm vào project chính.
+You do not need to move away from `buildSrc` merely because a project has a few helper lines. Consider switching when build logic contains multiple plugins, its own dependencies, needs structure, or requires isolated development control. Both mechanisms require managing dependencies and avoiding implicit dependencies on the main project.
 
-## 10. Script plugin, precompiled script plugin và binary plugin
+## 10. Script Plugins, Precompiled Script Plugins, and Binary Plugins
 
-Ba khái niệm này thường được nhắc đến khi tổ chức build logic.
+These three concepts frequently arise when structuring build logic.
 
-### Script plugin
+### Script Plugins
 
-Script plugin là một file script được áp dụng từ build script hoặc script khác. Nó có thể giúp gom một đoạn cấu hình đơn giản:
+A script plugin is a script file applied from a build script or another script. It can group simple shared configuration:
 
 ```groovy
 apply from: "$rootDir/gradle/java-common.gradle"
 ```
 
-Script plugin phù hợp với cấu hình nhỏ hoặc build cũ đang sử dụng cơ chế này. Tuy nhiên, khi cần một plugin có ID ổn định, type-safe accessors, cấu trúc kiểm thử và khả năng publish, precompiled script plugin hoặc binary plugin thường dễ quản lý hơn.
+Script plugins work for small configurations or legacy builds already using this pattern. However, when you need a plugin with a stable ID, type-safe accessors, testing structure, and publishing capability, precompiled script plugins or binary plugins are usually easier to manage.
 
-### Precompiled script plugin
+### Precompiled Script Plugins
 
-Precompiled script plugin được biên dịch từ file `.gradle.kts` hoặc `.gradle` trong source set của build logic. Tên file xác định plugin ID. Đây là cách thuận tiện để viết convention plugin mà không cần tự triển khai một lớp plugin cho những cấu hình thông thường.
+A precompiled script plugin is compiled from a `.gradle.kts` or `.gradle` file inside build logic's source set. The filename determines the plugin ID. This is a convenient way to write convention plugins without manually implementing a plugin class for routine configurations.
 
-### Binary plugin
+### Binary Plugins
 
-Binary plugin được triển khai bằng Kotlin, Groovy hoặc Java thông qua Gradle Plugin API. Nó phù hợp khi cần logic phức tạp hơn, API tùy chỉnh, task type riêng, validation hoặc kiểm thử plugin chuyên sâu.
+A binary plugin is implemented in Kotlin, Groovy, or Java via the Gradle Plugin API. It is appropriate when you need more complex logic, custom APIs, dedicated task types, validation, or thorough plugin testing.
 
-Có thể bắt đầu với precompiled script plugin. Khi logic phát triển cần API hoặc cấu trúc nâng cao, chuyển một phần sang binary plugin là một bước tiến tự nhiên.
+You can start with precompiled script plugins. When logic grows to require advanced APIs or structure, migrating parts to binary plugins is a natural progression.
 
-## 11. Tránh cấu hình chéo project quá rộng
+## 11. Avoid Overly Broad Cross-Project Configuration
 
-Trong multi-project build, các khối `allprojects {}` và `subprojects {}` có thể áp dụng cấu hình lên nhiều project từ root build script. Chúng hữu ích trong một số tình huống, nhưng khi chứa nhiều logic, người đọc khó biết project nào thực sự nhận quy tắc nào.
+In multi-project builds, `allprojects {}` and `subprojects {}` blocks can apply configuration across multiple projects from the root build script. They are helpful in some situations, but when they accumulate heavy logic, readers struggle to see which project actually receives which rules.
 
-Ví dụ cấu hình chéo project:
+Example of cross-project configuration:
 
 ```groovy
 subprojects {
@@ -461,9 +461,9 @@ subprojects {
 }
 ```
 
-Mọi subproject đều bị tác động khi root script cấu hình. Điều này có thể không phù hợp với project chỉ chứa tài liệu, project nền tảng hoặc module có loại plugin khác.
+Every subproject is affected by the root script configuration. This can be inappropriate for documentation-only projects, platform projects, or modules with different plugin types.
 
-Convention plugin cho phép project opt-in bằng plugin ID:
+Convention plugins allow projects to opt in via plugin ID:
 
 ```kotlin
 plugins {
@@ -471,27 +471,27 @@ plugins {
 }
 ```
 
-Từ build script, người đọc thấy ngay project chọn quy ước nào. Plugin có thể kiểm tra plugin cần thiết, cấu hình task qua API phù hợp và phát triển độc lập.
+From the build script, readers immediately see which conventions the project opts into. The plugin can verify required plugins, configure tasks via appropriate APIs, and evolve independently.
 
-Không phải mọi khối `subprojects` đều cần xóa. Nếu quy tắc thực sự thuộc phạm vi toàn build, cấu hình ở root hoặc settings có thể hợp lý. Nhưng với quy ước theo loại project, convention plugin thường làm ý định rõ ràng hơn và tránh áp dụng nhầm lên những module không phù hợp.
+Not every `subprojects` block must be deleted. If a rule genuinely applies build-wide, configuring it in root or settings can make sense. For conventions tied to project types, however, convention plugins usually make intent clearer and prevent accidentally applying rules to mismatched modules.
 
-## 12. Thiết kế convention plugin dễ bảo trì
+## 12. Designing Maintainable Convention Plugins
 
-Một convention plugin tốt nên có phạm vi hẹp, tên dễ hiểu và hành vi dự đoán được.
+A good convention plugin has a narrow scope, an intuitive name, and predictable behavior.
 
-### Đặt tên theo chính sách hoặc loại project
+### Name by Policy or Project Type
 
-Tên như `java-library-conventions` cho biết loại project và bộ quy tắc. Tránh tên quá chung như `common`, `default` hoặc `everything` vì người sử dụng không biết plugin sẽ thay đổi điều gì.
+Names like `java-library-conventions` communicate both the project type and the rule set. Avoid overly generic names such as `common`, `default`, or `everything` because users cannot tell what the plugin will alter.
 
-### Không che giấu cấu hình riêng của module
+### Do Not Hide Module-Specific Configuration
 
-Plugin nên cung cấp mặc định chung. Module vẫn cần khai báo thông tin riêng như main class, application ID, tên image, entry point hoặc dependency riêng. Nếu convention plugin chứa nhiều điều kiện dựa trên tên module, cấu trúc thư mục hoặc biến môi trường bí mật, chính sách trở nên khó hiểu.
+Plugins should supply shared defaults. Modules must still declare specific details such as main class, application ID, image name, entry point, or dedicated dependencies. If a convention plugin contains numerous conditionals based on module names, directory layouts, or secret environment variables, policies become opaque.
 
-### Dùng API lazy configuration
+### Use Lazy Configuration APIs
 
-Ưu tiên `tasks.register(...)`, `tasks.named(...)` và `configureEach` khi cấu hình task. Tránh eager realization không cần thiết và tránh truy cập mọi task/project sớm chỉ để sửa một thuộc tính.
+Prefer `tasks.register(...)`, `tasks.named(...)`, and `configureEach` when configuring tasks. Avoid unnecessary eager realization and avoid accessing every task/project upfront merely to tweak one property.
 
-Ví dụ:
+Example:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -499,55 +499,55 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-`configureEach` áp dụng cấu hình khi task phù hợp được cấu hình, hỗ trợ configuration avoidance. Cách này phù hợp hơn việc duyệt và cấu hình ngay mọi task được tạo trong project.
+`configureEach` applies configuration lazily as matching tasks are configured, supporting configuration avoidance. This is better than iterating and eagerly configuring every task created in the project.
 
-### Tránh side effect trong configuration phase
+### Avoid Side Effects During the Configuration Phase
 
-Không nên tải file, gọi dịch vụ từ xa hoặc ghi output chỉ vì project áp dụng plugin. Convention plugin nên cấu hình task và provider; task action mới thực hiện công việc khi được yêu cầu.
+Do not download files, call remote services, or write outputs simply because a project applies a plugin. Convention plugins should configure tasks and providers; task actions execute actual work when requested.
 
-### Khai báo input/output cho task riêng
+### Declare Inputs/Outputs for Custom Tasks
 
-Nếu convention plugin đăng ký custom task, task cần mô tả đầy đủ input, output và dependency. Khi đó các project sử dụng plugin có thể hưởng lợi từ incremental build, up-to-date checking và build cache nếu task đáp ứng các điều kiện liên quan.
+If a convention plugin registers custom tasks, those tasks must fully declare inputs, outputs, and dependencies. Projects using the plugin can then benefit from incremental builds, up-to-date checking, and the build cache when eligible.
 
-### Để module có đường mở rộng rõ ràng
+### Leave Clear Extension Points for Modules
 
-Convention plugin nên cho phép module cấu hình các thuộc tính riêng thông qua Gradle extension, task property hoặc API chuẩn của plugin được áp dụng. Tránh bắt module sửa trực tiếp các chi tiết nội bộ của plugin.
+Convention plugins should allow modules to configure project-specific properties via Gradle extensions, task properties, or standard APIs of applied plugins. Avoid forcing modules to reach into plugin internals.
 
-## 13. Quản lý phiên bản và nâng cấp quy ước
+## 13. Managing Versions and Upgrading Conventions
 
-Khi convention plugin được dùng bởi nhiều project, thay đổi plugin có thể ảnh hưởng nhiều build. Vì vậy, cần quản lý vòng đời phiên bản như một sản phẩm nội bộ.
+When a convention plugin is used by multiple projects, changing the plugin can impact many builds. Treat its version lifecycle like an internal product.
 
-Một quy trình nâng cấp có thể gồm:
+An upgrade process can include:
 
-1. Thay đổi convention plugin trong build logic.
-2. Kiểm tra plugin với các loại project đại diện.
-3. Cập nhật tài liệu hoặc release notes về hành vi thay đổi.
-4. Publish version mới nếu plugin được chia sẻ giữa repository.
-5. Nâng version trong một số project thử nghiệm.
-6. Quan sát kết quả CI và xử lý các khác biệt.
-7. Mở rộng nâng cấp sang các project còn lại.
+1. Modifying the convention plugin inside build logic.
+2. Testing the plugin against representative project types.
+3. Updating documentation or release notes regarding behavioral changes.
+4. Publishing a new version if shared across repositories.
+5. Upgrading the version in a few pilot projects.
+6. Observing CI outcomes and resolving discrepancies.
+7. Rolling out the upgrade to remaining projects.
 
-Nếu thay đổi phá vỡ cấu hình cũ, có thể giữ plugin cũ trong một khoảng thời gian, phát cảnh báo deprecation và hướng dẫn migration. Không nên sửa trực tiếp một plugin đã publish mà không đổi version vì project tiêu thụ sẽ khó tái lập build.
+If a change breaks old configuration, keep the older behavior for a transition period, emit deprecation warnings, and document migration steps. Never modify a published plugin in place without incrementing its version, as consuming projects will struggle to reproduce builds.
 
-Với included build, plugin code được lấy từ cùng workspace và thường thay đổi cùng repository. Điều này tiện cho một multi-project build, nhưng vẫn cần kiểm soát thay đổi qua code review và CI.
+With an included build, plugin code lives in the same workspace and typically evolves alongside the repository. This is convenient for a multi-project build, though changes still require code review and CI verification.
 
-## 14. Kiểm thử và quan sát convention plugin
+## 14. Testing and Inspecting Convention Plugins
 
-Convention plugin cũng là code và cần được kiểm tra. Tối thiểu, nhóm nên xác nhận:
+Convention plugins are code and must be tested. At minimum, the team should verify:
 
-- Plugin có thể được resolve và áp dụng bằng đúng ID.
-- Plugin áp dụng đúng plugin nền tảng.
-- Toolchain, compiler options và test configuration có giá trị mong muốn.
-- Task được đăng ký với dependency đúng.
-- Các project khác loại không bị áp dụng nhầm quy tắc.
-- Task custom có input/output và hành vi đúng khi dữ liệu thay đổi.
-- Cấu hình có tương thích với phiên bản Gradle và JDK mà tổ chức hỗ trợ.
+- The plugin resolves and applies cleanly under its expected ID.
+- The plugin applies the intended foundational plugins.
+- Toolchains, compiler options, and test configuration match expected values.
+- Tasks are registered with proper dependencies.
+- Unrelated project types do not accidentally receive mismatched rules.
+- Custom tasks declare proper inputs/outputs and behave correctly when data changes.
+- Configuration is compatible with the Gradle and JDK versions supported by the organization.
 
-Có thể dùng Gradle TestKit để kiểm thử plugin bằng cách tạo một project tạm, áp dụng plugin và chạy các task cần xác minh. TestKit giúp kiểm tra hành vi plugin trong một Gradle build thật thay vì chỉ kiểm tra một hàm riêng.
+You can use Gradle TestKit to test plugins by creating a temporary project, applying the plugin, and running verification tasks. TestKit tests plugin behavior inside an actual Gradle build rather than just calling an isolated method.
 
-Đối với convention plugin đơn giản trong included build, cũng có thể tạo các fixture project đại diện trong quy trình kiểm tra để xác nhận những loại module khác nhau áp dụng plugin đúng cách.
+For simple convention plugins in an included build, you can also maintain representative fixture projects in your test suite to confirm different module types apply the plugins properly.
 
-Khi điều tra một project, các lệnh sau có thể giúp nhận diện plugin và task:
+When investigating a project, these commands help identify plugins and tasks:
 
 ```bash
 ./gradlew tasks --all
@@ -555,11 +555,11 @@ Khi điều tra một project, các lệnh sau có thể giúp nhận diện plu
 ./gradlew build --dry-run
 ```
 
-`tasks --all` liệt kê task được cung cấp; `help --info` cung cấp thông tin cấu hình; `--dry-run` cho thấy task graph dự kiến. Các lệnh này hỗ trợ quan sát, nhưng kiểm tra cấu hình thực tế vẫn cần đọc plugin và build script tương ứng.
+`tasks --all` lists provided tasks; `help --info` surfaces configuration details; `--dry-run` previews the planned task graph. These commands aid inspection, though verifying exact configuration still requires reading the plugins and build scripts.
 
-## 15. Ví dụ tổng thể: nhiều module dùng cùng quy ước
+## 15. End-to-End Example: Multiple Modules Sharing Conventions
 
-Giả sử một build có hai module: `inventory-core` là thư viện và `inventory-api` là ứng dụng. Cả hai cùng dùng Java 21, UTF-8 và JUnit Platform, nhưng mỗi module có loại plugin và dependency riêng.
+Suppose a build has two modules: `inventory-core` as a library and `inventory-api` as an application. Both use Java 21, UTF-8, and JUnit Platform, yet each module has its own plugin type and dependencies.
 
 ```text
 inventory-system/
@@ -577,7 +577,7 @@ inventory-system/
     └── build.gradle.kts
 ```
 
-Settings của root:
+Root settings:
 
 ```kotlin
 pluginManagement {
@@ -592,7 +592,7 @@ rootProject.name = "inventory-system"
 include(":inventory-core", ":inventory-api")
 ```
 
-Convention chung:
+Shared base convention:
 
 ```kotlin
 // com.example.java-base-conventions.gradle.kts
@@ -616,7 +616,7 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Convention cho thư viện:
+Library convention:
 
 ```kotlin
 // com.example.java-library-conventions.gradle.kts
@@ -626,7 +626,7 @@ plugins {
 }
 ```
 
-Convention cho ứng dụng:
+Application convention:
 
 ```kotlin
 // com.example.java-application-conventions.gradle.kts
@@ -636,7 +636,7 @@ plugins {
 }
 ```
 
-Module thư viện:
+Library module:
 
 ```kotlin
 // inventory-core/build.gradle.kts
@@ -645,11 +645,11 @@ plugins {
 }
 
 dependencies {
-    // API và implementation dependencies riêng của thư viện.
+    // Library-specific API and implementation dependencies.
 }
 ```
 
-Module ứng dụng:
+Application module:
 
 ```kotlin
 // inventory-api/build.gradle.kts
@@ -663,46 +663,46 @@ application {
 
 dependencies {
     implementation(project(":inventory-core"))
-    // Dependency riêng của ứng dụng.
+    // Application-specific dependencies.
 }
 ```
 
-Kết quả là chính sách Java chung được quản lý ở `build-logic`, còn module thể hiện loại project và cấu hình riêng. Nếu nhóm cần đổi Java toolchain hoặc encoding, có thể cập nhật convention chung và kiểm tra tác động trên các module sử dụng nó.
+As a result, shared Java policies are managed in `build-logic`, while modules express their project type and specific settings. If the team needs to change the Java toolchain or encoding, they update the shared convention and verify its impact across all consuming modules.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Version catalog thay thế convention plugin | Catalog quản lý alias/version; convention plugin đóng gói hành vi và quy tắc build. |
-| Convention plugin là nơi chứa mọi cấu hình của mọi module | Plugin nên chứa quy tắc chung theo loại project hoặc trách nhiệm; module vẫn giữ cấu hình đặc thù. |
-| `buildSrc` và included build là một | Cả hai đều chia sẻ build logic, nhưng included build có ranh giới build riêng và được khai báo tường minh. |
-| Chỉ cần một file `common.gradle` là đủ cho mọi tổ chức | Script plugin có thể hữu ích, nhưng bộ quy ước lớn cần plugin ID, cấu trúc, phiên bản và kiểm thử rõ ràng. |
-| Mọi project đều phải áp dụng cùng một convention plugin | Chỉ project thuộc loại phù hợp mới nên opt-in; ứng dụng, thư viện và project tài liệu có thể cần quy tắc khác nhau. |
-| Sửa plugin dùng chung không ảnh hưởng module khác | Module áp dụng plugin có thể nhận thay đổi hành vi; cần kiểm tra tương thích và quản lý version. |
-| Có convention plugin thì không cần build script ở module | Module vẫn cần khai báo dependency, main class và cấu hình đặc thù của nó. |
-| `subprojects {}` luôn sai | Cấu hình chéo project vẫn có chỗ dùng; convention plugin thường rõ ràng hơn cho quy tắc theo loại module. |
+| Version catalogs replace convention plugins | Catalogs manage aliases/versions; convention plugins package build behavior and rules. |
+| A convention plugin should hold every configuration of every module | Plugins should hold shared rules by project type or responsibility; modules keep project-specific config. |
+| `buildSrc` and included builds are identical | Both share build logic, but included builds have separate build boundaries and explicit declarations. |
+| One `common.gradle` file is enough for an entire organization | Script plugins can help, but large convention suites need plugin IDs, structure, versioning, and testing. |
+| Every project must apply the exact same convention plugin | Only matching project types should opt in; applications, libraries, and docs projects need different rules. |
+| Editing a shared plugin does not affect other modules | Modules applying the plugin inherit behavioral changes; verify compatibility and manage versions. |
+| With convention plugins, modules do not need build scripts | Modules still declare their own dependencies, main class, and specific configuration. |
+| `subprojects {}` is always wrong | Cross-project configuration still has valid uses; convention plugins are usually clearer for module-type rules. |
 
-## 17. Lộ trình đưa quy ước dùng chung vào một tổ chức
+## 17. Roadmap for Adopting Shared Conventions in an Organization
 
-Có thể triển khai từng bước:
+You can roll out conventions step by step:
 
-1. **Kiểm kê build hiện tại:** so sánh plugin, Java toolchain, compiler options, test, dependency và publishing giữa các project.
-2. **Xác định phần thực sự chung:** phân biệt chính sách bắt buộc với lựa chọn riêng của từng module.
-3. **Chọn cơ chế phù hợp:** version catalog cho version, platform cho dependency alignment, convention plugin cho cấu hình và task, settings plugin cho quy tắc cấp build.
-4. **Tạo build logic:** bắt đầu với included build `build-logic` trong multi-project build hoặc binary plugin nếu cần chia sẻ giữa repository.
-5. **Chia plugin theo loại project:** library, application, service, testing hoặc publishing.
-6. **Di chuyển một module thử nghiệm:** áp dụng plugin và giữ lại phần cấu hình riêng cần thiết.
-7. **Kiểm tra hành vi:** xem task graph, compiler options, test configuration và output.
-8. **Mở rộng dần:** chuyển các module tương tự và ghi nhận ngoại lệ có lý do.
-9. **Quản lý phiên bản:** publish version mới hoặc cập nhật build logic theo quy trình review.
-10. **Duy trì tài liệu:** mô tả plugin ID, phạm vi áp dụng, quy tắc mặc định và cách mở rộng.
+1. **Inventory existing builds:** compare plugins, Java toolchains, compiler options, tests, dependencies, and publishing across projects.
+2. **Identify what is genuinely shared:** distinguish mandatory policies from module-specific choices.
+3. **Pick the right mechanisms:** Version Catalogs for versions, platforms for dependency alignment, convention plugins for configuration and tasks, settings plugins for build-wide rules.
+4. **Create build logic:** start with an included build `build-logic` in multi-project builds or binary plugins when sharing across repositories.
+5. **Split plugins by project type:** library, application, service, testing, or publishing.
+6. **Migrate one pilot module:** apply the plugin while retaining necessary module-specific configuration.
+7. **Verify behavior:** inspect the task graph, compiler options, test configuration, and outputs.
+8. **Expand gradually:** migrate similar modules and document justified exceptions.
+9. **Manage versions:** publish new versions or update build logic through code review.
+10. **Maintain documentation:** document plugin IDs, applicability scope, default rules, and extension points.
 
-Đừng bắt đầu bằng việc gom mọi dòng trùng lặp vào một plugin lớn. Trước tiên hãy hiểu vì sao các project có cấu hình giống nhau và chúng có thực sự cùng loại hay không. Một quy tắc chỉ giống nhau về giá trị chưa chắc cùng thuộc một trách nhiệm.
+Do not start by stuffing every duplicated line into one giant plugin. First understand why projects share configuration and whether they are genuinely the same project type. Two rules happening to share a value do not necessarily belong to the same responsibility.
 
-## 18. Nguyên tắc cần ghi nhớ
+## 18. Key Principles to Remember
 
-Convention plugin giúp tổ chức tái sử dụng quy tắc build mà không phải sao chép cấu hình vào từng module. Trong cùng một build, included build `build-logic` là cách rõ ràng để phát triển nhiều convention plugin. Với nhiều repository độc lập, có thể publish binary plugin để từng project khai báo plugin ID và version cần dùng.
+Convention plugins help organizations reuse build rules without duplicating configuration across every module. Within a single build, an included build `build-logic` provides a clean way to develop multiple convention plugins. Across multiple independent repositories, binary plugins can be published so each project declares the plugin ID and version it needs.
 
-Hãy dùng version catalog cho alias và version dependency, platform hoặc constraints cho dependency alignment, convention plugin cho hành vi build và settings plugin cho quy tắc cấp toàn build. Chia plugin theo loại project hoặc trách nhiệm, giữ cấu hình riêng ở module, dùng API lazy configuration và kiểm tra plugin như một phần của build infrastructure.
+Use Version Catalogs for dependency aliases and versions, platforms or constraints for dependency alignment, convention plugins for build behavior, and settings plugins for build-wide rules. Split plugins by project type or responsibility, keep project-specific settings in modules, use lazy configuration APIs, and test plugins as part of build infrastructure.
 
-Khi các quy ước được quản lý tập trung, nhóm có thể nâng chuẩn build theo từng phiên bản, theo dõi project nào đã áp dụng và giảm sự khác biệt ngoài ý muốn giữa các module. Điều đó giúp build dễ bảo trì hơn trong khi vẫn giữ được khả năng mở rộng cho từng dự án.
+When conventions are managed centrally, teams can raise build standards version by version, track which projects have adopted them, and reduce unintended drift across modules. That makes builds easier to maintain while keeping each project extensible.

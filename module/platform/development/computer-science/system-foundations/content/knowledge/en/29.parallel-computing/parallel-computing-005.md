@@ -1,119 +1,119 @@
-# Chia sẻ bộ nhớ và truyền thông điệp trong tính toán song song
+# Shared Memory and Message Passing in Parallel Computing
 
-Một chương trình song song chia công việc thành nhiều phần để thực thi đồng thời trên nhiều lõi CPU, nhiều bộ xử lý hoặc nhiều máy tính. Các phần công việc cần phối hợp: chúng có thể đọc cùng dữ liệu, cập nhật kết quả chung hoặc gửi dữ liệu cho nhau. Cách tổ chức giao tiếp giữa các phần ảnh hưởng trực tiếp đến độ đúng, khả năng mở rộng và hiệu năng của chương trình.
+A parallel program divides work into multiple parts to execute concurrently across multiple CPU cores, processors, or computers. Those parts must coordinate: they may read shared data, update common results, or send data to one another. How communication between parts is organized directly affects correctness, scalability, and performance.
 
-Hai mô hình giao tiếp nền tảng là **shared memory (chia sẻ bộ nhớ)** và **message passing (truyền thông điệp)**. Trong mô hình chia sẻ bộ nhớ, nhiều luồng hoặc tiến trình truy cập một vùng địa chỉ chung và phối hợp bằng khóa, biến nguyên tử hay hàng rào đồng bộ. Trong mô hình truyền thông điệp, mỗi tiến trình có vùng nhớ riêng và trao đổi dữ liệu bằng các thao tác gửi/nhận tường minh.
+The two foundational communication models are **shared memory** and **message passing**. In the shared-memory model, multiple threads or processes access a common address space and coordinate using locks, atomic variables, or synchronization barriers. In the message-passing model, each process has its own private memory space and exchanges data via explicit send and receive operations.
 
-Hai mô hình có thể được dùng riêng hoặc kết hợp. Một máy nhiều lõi thường chạy nhiều luồng chia sẻ bộ nhớ; một cụm máy thường chạy nhiều tiến trình trao đổi thông điệp qua mạng. Ứng dụng hiệu năng cao cũng có thể dùng nhiều tiến trình MPI trên các node, mỗi tiến trình lại tạo nhiều luồng OpenMP bên trong node.
+The two models can be used separately or combined. A multicore machine often runs threads sharing memory; a cluster often runs processes exchanging messages over a network. High-performance applications may also run multiple MPI processes across nodes, with each process spawning OpenMP threads inside its node.
 
-## 1. Vì sao chương trình song song cần giao tiếp?
+## 1. Why Do Parallel Programs Need Communication?
 
-Giả sử cần tính tổng một mảng lớn. Có thể chia mảng thành nhiều đoạn, mỗi worker tính tổng một đoạn rồi cộng các tổng con lại. Công việc đọc và cộng từng phần tử có thể thực hiện độc lập, nhưng kết quả cuối cần được kết hợp.
+Suppose we need to sum a large array. We can split the array into segments, have each worker sum one segment, and then add the partial sums together. Reading and summing elements can happen independently, yet the final result must be combined.
 
-Một chương trình song song thường có ba loại hoạt động:
+A parallel program typically involves three types of activities:
 
-- **Phân chia công việc:** quyết định worker nào xử lý phần dữ liệu hoặc tác vụ nào.
-- **Giao tiếp:** chuyển dữ liệu hoặc thông báo giữa các worker.
-- **Đồng bộ:** bảo đảm các worker phối hợp đúng thứ tự và không làm hỏng trạng thái dùng chung.
+- **Work partitioning:** deciding which worker handles which data or task.
+- **Communication:** transferring data or notifications between workers.
+- **Synchronization:** ensuring workers coordinate in the right order and do not corrupt shared state.
 
-Ví dụ tổng mảng:
+Array sum example:
 
 ```text
-Mảng:       [a0 a1 a2 a3 | a4 a5 a6 a7]
-Worker 0:    tính tổng đoạn 0       -> s0
-Worker 1:                     tính tổng đoạn 1 -> s1
-Kết hợp:    total = s0 + s1
+Array:      [a0 a1 a2 a3 | a4 a5 a6 a7]
+Worker 0:    sum segment 0       -> s0
+Worker 1:                 sum segment 1 -> s1
+Combine:    total = s0 + s1
 ```
 
-Nếu cả hai worker ghi trực tiếp vào cùng biến `total` mà không đồng bộ, cập nhật có thể bị mất. Nếu mỗi worker giữ một tổng cục bộ rồi kết hợp ở cuối, phần lớn giao tiếp được giảm xuống một bước reduction.
+If both workers write directly to the same `total` variable without synchronization, updates can be lost. If each worker keeps a local sum and combines at the end, most communication reduces to a single reduction step.
 
-## 2. Mô hình chia sẻ bộ nhớ (shared-memory model)
+## 2. The Shared-Memory Model
 
-Trong mô hình shared-memory, nhiều luồng thực thi nhìn thấy cùng một không gian địa chỉ. Một luồng có thể ghi dữ liệu vào vùng nhớ chung và luồng khác đọc dữ liệu đó thông qua cùng địa chỉ.
+In the shared-memory model, multiple execution threads see the same address space. One thread can write data to shared memory and another thread can read it through the same address.
 
-Trên một tiến trình đa luồng, các luồng thường chia sẻ:
+Within a multithreaded process, threads typically share:
 
-- Mã chương trình và vùng dữ liệu toàn cục.
-- Heap và các đối tượng được cấp phát động.
-- File descriptor và một số trạng thái tiến trình theo quy tắc của hệ điều hành.
+- Program code and global data regions.
+- The heap and dynamically allocated objects.
+- File descriptors and certain process states according to OS rules.
 
-Mỗi luồng thường có stack, thanh ghi và trạng thái lập lịch riêng. Việc một vùng nhớ được chia sẻ không có nghĩa mọi truy cập đều an toàn; các luồng vẫn cần phối hợp khi truy cập dữ liệu có thể thay đổi.
+Each thread usually has its own stack, registers, and scheduling state. Memory being shared does not mean every access is safe; threads must still coordinate when accessing mutable data.
 
 ```mermaid
 flowchart TD
-    P[Tiến trình đa luồng] --> T1[Thread 0]
+    P[Multithreaded process] --> T1[Thread 0]
     P --> T2[Thread 1]
     P --> T3[Thread 2]
-    T1 --> S[Không gian địa chỉ chung]
+    T1 --> S[Shared address space]
     T2 --> S
     T3 --> S
     S --> G[Global data]
     S --> H[Heap / shared objects]
-    T1 --> A[Stack riêng]
-    T2 --> B[Stack riêng]
-    T3 --> C[Stack riêng]
+    T1 --> A[Private stack]
+    T2 --> B[Private stack]
+    T3 --> C[Private stack]
 ```
 
-Mô hình này thuận tiện vì worker có thể truyền cho nhau con trỏ tới dữ liệu trong cùng không gian địa chỉ. Không cần tuần tự hóa dữ liệu thành thông điệp cho mọi lần trao đổi. Đổi lại, việc chia sẻ con trỏ và trạng thái có thể tạo ra race condition, deadlock và tranh chấp cache.
+This model is convenient because workers can pass pointers to data within the same address space without serializing data into messages for every exchange. On the other hand, sharing pointers and state can introduce race conditions, deadlocks, and cache contention.
 
-### Shared memory giữa các tiến trình
+### Shared Memory Across Processes
 
-Shared memory không chỉ giới hạn trong một tiến trình đa luồng. Trên cùng một máy, hai tiến trình độc lập có thể ánh xạ cùng một vùng nhớ vật lý vào không gian địa chỉ riêng của mỗi tiến trình bằng các cơ chế IPC như POSIX shared memory (`shm_open()` và `mmap()`) hoặc System V shared memory.
+Shared memory is not restricted to a single multithreaded process. On the same machine, two independent processes can map the same physical memory region into their respective address spaces using IPC mechanisms such as POSIX shared memory (`shm_open()` and `mmap()`) or System V shared memory.
 
-Hai tiến trình có thể nhìn vùng nhớ đó tại các địa chỉ ảo khác nhau. Vì vậy, nếu vùng nhớ chứa cấu trúc dữ liệu có con trỏ, con trỏ tuyệt đối có thể không dùng được giữa hai tiến trình; thiết kế IPC thường dùng offset tương đối hoặc định dạng dữ liệu không phụ thuộc địa chỉ.
+The two processes may see that memory region at different virtual addresses. Consequently, if the region holds data structures with pointers, absolute pointers may not work across processes; IPC designs typically use relative offsets or address-independent formats.
 
-Các tiến trình vẫn cần cơ chế đồng bộ liên tiến trình, chẳng hạn process-shared mutex/semaphore hoặc atomic operations được hỗ trợ phù hợp. Chỉ ánh xạ cùng một vùng nhớ không tự tạo ra thứ tự thực thi hay bảo đảm an toàn dữ liệu.
+Processes still require inter-process synchronization primitives, such as process-shared mutexes/semaphores or appropriately supported atomic operations. Mapping the same memory alone does not enforce execution order or guarantee data safety.
 
-## 3. Mô hình truyền thông điệp (message-passing model)
+## 3. The Message-Passing Model
 
-Trong mô hình message passing, mỗi tiến trình có không gian địa chỉ riêng. Tiến trình không đọc trực tiếp biến nội bộ của tiến trình khác; thay vào đó, nó gửi một thông điệp tới tiến trình đích. Tiến trình nhận lấy thông điệp và xử lý dữ liệu được gửi.
+In the message-passing model, each process has its own private address space. A process does not directly read variables inside another process; instead, it sends a message to the destination process. The receiving process accepts the message and processes the received data.
 
-Một thông điệp thường có:
+A message typically includes:
 
-- **Payload:** dữ liệu cần truyền.
-- **Source và destination:** bên gửi và bên nhận.
-- **Tag hoặc loại thông điệp:** giúp bên nhận phân biệt mục đích dữ liệu trong một số API.
-- **Communicator hoặc channel:** phạm vi giao tiếp và nhóm tiến trình được phép trao đổi.
+- **Payload:** the data to transmit.
+- **Source and destination:** sender and receiver identities.
+- **Tag or message type:** helps the receiver distinguish the data's purpose in some APIs.
+- **Communicator or channel:** the communication scope and group of processes allowed to exchange messages.
 
 ```mermaid
 flowchart LR
-    subgraph A[Process 0 - address space riêng]
-        D0[Dữ liệu cục bộ]
+    subgraph A[Process 0 - private address space]
+        D0[Local data]
         S0[Send message]
     end
-    subgraph B[Process 1 - address space riêng]
+    subgraph B[Process 1 - private address space]
         R1[Receive message]
-        D1[Dữ liệu cục bộ]
+        D1[Local data]
     end
     D0 --> S0
-    S0 -->|Thông điệp qua runtime / transport| R1
+    S0 -->|Message via runtime / transport| R1
     R1 --> D1
 ```
 
-Thông điệp có thể đi qua shared-memory transport khi hai tiến trình nằm trên cùng máy hoặc qua mạng khi chúng nằm trên các máy khác nhau. Mô hình lập trình vẫn là gửi/nhận tường minh, dù lớp truyền tải bên dưới có thể tối ưu bằng cách không sao chép dữ liệu trong một số trường hợp.
+Messages may travel over a shared-memory transport when processes reside on the same machine, or over a network when they reside on different machines. The programming model remains explicit send/receive, even if the underlying transport optimizes by avoiding copies in some cases.
 
-Message passing giúp ranh giới sở hữu dữ liệu rõ ràng hơn: tiến trình gửi giữ dữ liệu của mình, tiến trình nhận tạo hoặc cập nhật dữ liệu riêng sau khi nhận. Tuy nhiên, lập trình viên phải xác định thông điệp nào được gửi, gửi khi nào, nhận ở đâu và xử lý trường hợp một bên chậm hoặc lỗi.
+Message passing establishes clearer data ownership boundaries: the sender keeps its data, and the receiver creates or updates its own after receiving. However, programmers must specify what messages are sent, when, where they are received, and how to handle slow or failing peers.
 
-## 4. So sánh hai mô hình
+## 4. Comparing the Two Models
 
-| Khía cạnh | Shared memory | Message passing |
+| Aspect | Shared Memory | Message Passing |
 | --- | --- | --- |
-| Cách giao tiếp | Đọc/ghi vùng nhớ chung | Gửi và nhận thông điệp |
-| Không gian địa chỉ | Các worker nhìn thấy vùng địa chỉ chung hoặc vùng được ánh xạ chung | Mỗi tiến trình giữ không gian địa chỉ riêng |
-| Đồng bộ | Mutex, spinlock, atomic, condition variable, barrier | Send/receive, collective, barrier và giao thức ứng dụng |
-| Chia sẻ dữ liệu | Dễ chia sẻ con trỏ và cấu trúc dữ liệu trên cùng máy | Thường cần đóng gói/biểu diễn dữ liệu thành thông điệp |
-| Lỗi phổ biến | Race condition, deadlock, false sharing | Deadlock giao tiếp, mismatch send/receive, message ordering hoặc payload sai |
-| Mở rộng qua nhiều máy | Cần cơ chế distributed shared memory đặc biệt; không phải shared address space vật lý tự nhiên | Phù hợp với cụm máy và mạng |
-| Chi phí | Có thể thấp khi dữ liệu nằm gần CPU, nhưng cache coherence và contention có chi phí | Có chi phí latency, băng thông, đóng gói và đồng bộ thông điệp |
-| Công cụ tiêu biểu | Pthreads, C++ threads, OpenMP, POSIX shared memory | MPI, sockets, actor/message queue |
+| Communication method | Reading/writing shared memory | Sending and receiving messages |
+| Address space | Workers see a shared or jointly mapped address space | Each process maintains a private address space |
+| Synchronization | Mutex, spinlock, atomic, condition variable, barrier | Send/receive, collectives, barriers, and application protocols |
+| Data sharing | Easy to share pointers and data structures on one machine | Often requires packing/serializing data into messages |
+| Common bugs | Race conditions, deadlocks, false sharing | Communication deadlocks, send/receive mismatches, wrong ordering or payload |
+| Scaling across machines | Requires special distributed shared memory; not a natural physical shared address space | Naturally fits clusters and networks |
+| Cost | Can be low when data is near the CPU, though cache coherence and contention cost apply | Incurs latency, bandwidth, packing, and message synchronization costs |
+| Typical tools | Pthreads, C++ threads, OpenMP, POSIX shared memory | MPI, sockets, actor/message queues |
 
-Không có mô hình nào luôn nhanh hơn. Shared memory thuận tiện khi các worker cần truy cập cấu trúc dữ liệu chung trên một máy, nhưng có thể bị giới hạn bởi tranh chấp khóa và băng thông bộ nhớ. Message passing có thể mở rộng qua nhiều node, nhưng chi phí trao đổi dữ liệu qua mạng thường lớn hơn truy cập RAM cục bộ.
+Neither model is universally faster. Shared memory is convenient when workers access shared data structures on a single machine, though it can be constrained by lock contention and memory bandwidth. Message passing scales across nodes, though network transfers typically cost more than local RAM accesses.
 
-## 5. Race condition trong shared memory
+## 5. Race Conditions in Shared Memory
 
-**Race condition** xảy ra khi kết quả phụ thuộc vào thứ tự hoặc thời điểm xen kẽ của các thao tác đồng thời. Một trường hợp quan trọng là data race: hai luồng truy cập cùng một vị trí nhớ, có ít nhất một thao tác ghi, và không có đồng bộ thích hợp.
+A **race condition** occurs when results depend on the timing or interleaving of concurrent operations. A critical case is a data race: two threads access the same memory location, at least one access is a write, and there is no proper synchronization.
 
-Ví dụ:
+Example:
 
 ```c
 int counter = 0;
@@ -127,13 +127,13 @@ void *worker(void *arg)
 }
 ```
 
-Nếu nhiều thread chạy `worker()` cùng lúc, `counter++` không nhất thiết là một thao tác nguyên tử. Nó thường gồm đọc giá trị, cộng 1 rồi ghi lại. Hai thread có thể cùng đọc giá trị 10, cùng tính 11 và cùng ghi 11; một lần tăng bị mất.
+If multiple threads run `worker()` concurrently, `counter++` is not necessarily atomic. It typically involves reading the value, adding 1, and writing back. Two threads can both read 10, both compute 11, and both write 11—losing one increment.
 
-Trong C và C++, data race trên biến không atomic là hành vi không xác định (undefined behavior), không chỉ đơn thuần là kết quả đếm thiếu. Compiler có thể tối ưu dựa trên giả định không có data race.
+In C and C++, a data race on a non-atomic variable is undefined behavior, not merely a lost increment. Compilers may optimize under the assumption that no data race exists.
 
-### Dùng mutex để bảo vệ vùng tới hạn
+### Protecting Critical Sections with a Mutex
 
-Mutex bảo đảm tại một thời điểm chỉ một luồng được vào vùng tới hạn bảo vệ bởi mutex đó:
+A mutex ensures only one thread enters the critical section protected by that mutex at a time:
 
 ```c
 #include <pthread.h>
@@ -152,11 +152,11 @@ void *worker(void *arg)
 }
 ```
 
-Mutex sửa race condition trong ví dụ, nhưng khóa/mở khóa ở mỗi lần tăng có thể tạo contention và làm giảm khả năng song song. Một cách tốt hơn cho phép tính tổng là mỗi thread tính kết quả cục bộ rồi chỉ khóa khi kết hợp, hoặc dùng reduction.
+The mutex fixes the race condition in this example, but locking and unlocking on every increment creates contention and kills parallelism. A better approach for summation is computing per-thread local results and locking only once to combine, or using a reduction.
 
-### Dùng atomic operation
+### Using Atomic Operations
 
-Nếu chỉ cần cập nhật một biến đếm độc lập, atomic operation có thể phù hợp:
+If you only need to update an independent counter, an atomic operation may be appropriate:
 
 ```c
 #include <stdatomic.h>
@@ -171,31 +171,31 @@ void increment_many(void)
 }
 ```
 
-Atomic bảo đảm thao tác trên đối tượng nguyên tử theo memory order được chọn. Nó không tự bảo vệ một cấu trúc dữ liệu nhiều trường hoặc một chuỗi thao tác phức tạp. Khi cần invariant gồm nhiều biến, thường cần mutex hoặc giao thức đồng bộ phù hợp.
+Atomics guarantee the operation on the atomic object according to the chosen memory order. They do not automatically protect a multi-field data structure or a complex sequence of operations. When multi-variable invariants are required, a mutex or proper synchronization protocol is usually needed.
 
-## 6. Đồng bộ và thứ tự bộ nhớ
+## 6. Synchronization and Memory Ordering
 
-Khi một luồng ghi dữ liệu rồi thông báo cho luồng khác, chương trình cần bảo đảm luồng nhận nhìn thấy dữ liệu đã được ghi trước khi xử lý. Trình biên dịch và CPU có thể sắp xếp lại thao tác trong giới hạn mô hình bộ nhớ; cache của các lõi cũng có thể giữ bản sao dữ liệu.
+When one thread writes data and notifies another, the program must ensure the receiving thread sees the written data before processing it. Compilers and CPUs can reorder operations within memory-model rules; core caches can also hold local copies of data.
 
-Các primitive đồng bộ như mutex, semaphore, condition variable, barrier và atomic memory order xác định quan hệ thứ tự cần thiết.
+Synchronization primitives such as mutexes, semaphores, condition variables, barriers, and atomic memory orders establish the necessary ordering relationships.
 
-- **Mutex:** bảo vệ vùng tới hạn và thường cung cấp quan hệ release/acquire khi unlock/lock tương ứng.
-- **Condition variable:** cho phép một luồng ngủ tới khi điều kiện dùng chung có thể đúng; luôn kiểm tra predicate trong vòng lặp khi thức dậy.
-- **Semaphore:** quản lý số lượng quyền truy cập hoặc tín hiệu đếm.
-- **Barrier:** buộc các worker trong nhóm chờ tới khi tất cả thành viên tới điểm đồng bộ.
-- **Atomic:** hỗ trợ thao tác không thể bị quan sát ở trạng thái trung gian; memory order quyết định mức bảo đảm thứ tự.
+- **Mutex:** protects a critical section and typically provides release/acquire semantics on unlock/lock respectively.
+- **Condition variable:** lets a thread sleep until a shared condition may be true; always check the predicate in a loop upon wakeup.
+- **Semaphore:** manages a count of access permits or signaling counts.
+- **Barrier:** forces workers in a group to wait until all members reach the synchronization point.
+- **Atomic:** supports operations that cannot be observed in an intermediate state; memory order determines ordering guarantees.
 
-Không nên dùng `volatile` trong C/C++ như một cách thay thế mutex hoặc atomic để đồng bộ giữa các thread. `volatile` chủ yếu ảnh hưởng cách compiler thực hiện truy cập volatile; nó không tạo phép toán nguyên tử và không thiết lập quan hệ happens-before cho dữ liệu thông thường.
+Do not use `volatile` in C/C++ as a substitute for mutexes or atomics for inter-thread synchronization. `volatile` primarily affects how the compiler emits volatile accesses; it does not make operations atomic or establish happens-before relationships for ordinary data.
 
-### Producer-consumer
+### Producer-Consumer
 
-Một ví dụ phổ biến là producer tạo dữ liệu và consumer xử lý dữ liệu. Với shared memory, hai bên có thể dùng một hàng đợi chung cùng mutex và condition variable.
+A common pattern has producers generating items and consumers processing them. With shared memory, both sides can use a shared queue alongside a mutex and condition variables.
 
 ```text
 Producer:
-  tạo item
+  create item
   lock(queue_mutex)
-  while queue đầy:
+  while queue is full:
       wait(not_full, queue_mutex)
   enqueue(item)
   signal(not_empty)
@@ -203,55 +203,55 @@ Producer:
 
 Consumer:
   lock(queue_mutex)
-  while queue rỗng:
+  while queue is empty:
       wait(not_empty, queue_mutex)
   item = dequeue()
   signal(not_full)
   unlock(queue_mutex)
-  xử lý item
+  process item
 ```
 
-Điều kiện hàng đợi đầy/rỗng được kiểm tra trong `while`, vì condition variable có thể thức dậy giả (spurious wakeup) hoặc một thread khác thay đổi điều kiện trước khi thread được đánh thức giành lại mutex.
+Full/empty conditions are checked inside `while` loops because condition variables can experience spurious wakeups, or another thread might alter the condition before the woken thread re-acquires the mutex.
 
-## 7. Cache coherence và false sharing
+## 7. Cache Coherence and False Sharing
 
-Trên CPU nhiều lõi, mỗi lõi có thể có cache riêng. Nếu nhiều lõi cùng lưu bản sao của một cache line và một lõi ghi vào dữ liệu trên line đó, phần cứng cần duy trì tính nhất quán của các bản sao theo giao thức cache coherence.
+On multicore CPUs, each core may have private caches. When multiple cores hold copies of a cache line and one core writes to that line, hardware must maintain copy consistency via a cache coherence protocol.
 
-Cache coherence giúp các lõi quan sát việc ghi dữ liệu theo quy tắc kiến trúc, nhưng không thay thế đồng bộ ở cấp chương trình. Nó không làm `counter++` trở thành atomic và không bảo đảm chuỗi thao tác phức tạp an toàn.
+Cache coherence helps cores observe memory writes according to architectural rules, but it does not replace program-level synchronization. It does not make `counter++` atomic or make multi-step operations safe.
 
-**False sharing** xảy ra khi hai thread cập nhật các biến khác nhau nhưng những biến đó nằm trên cùng một cache line. Dù không có data race trên cùng biến, cache line vẫn bị chuyển quyền sở hữu qua lại giữa các lõi, làm giảm hiệu năng.
+**False sharing** happens when two threads update different variables that reside on the same cache line. Even without a data race on the same variable, cache-line ownership bounces back and forth between cores, hurting performance.
 
-Ví dụ, hai thread tăng hai bộ đếm độc lập đặt cạnh nhau trong một struct. Nếu chúng cùng nằm trên một cache line, việc ghi của thread này có thể làm cache line của thread kia bị invalidated. Căn chỉnh hoặc padding dữ liệu theo cache line có thể giảm false sharing, nhưng cần đo đạc trước vì kích thước cache line phụ thuộc CPU.
+For example, two threads increment two independent counters sitting adjacent in a struct. Because they share a cache line, writes by one thread invalidate the other thread's cache line. Aligning or padding data to cache-line boundaries can reduce false sharing, though you should measure first because cache-line size depends on the CPU.
 
-## 8. NUMA và vị trí dữ liệu
+## 8. NUMA and Data Placement
 
-Máy chủ nhiều socket thường dùng kiến trúc **NUMA (Non-Uniform Memory Access)**. Mỗi socket có bộ điều khiển bộ nhớ và vùng RAM gần nó. Một CPU có thể truy cập RAM thuộc socket khác, nhưng độ trễ và băng thông thường không giống truy cập RAM local.
+Multi-socket servers commonly use **NUMA (Non-Uniform Memory Access)** architecture. Each socket has its own memory controller and local RAM. A CPU can access RAM attached to another socket, yet latency and bandwidth typically differ from local RAM accesses.
 
-Với shared memory trên máy NUMA, nhiều thread có thể cùng nhìn thấy một địa chỉ nhưng chi phí truy cập phụ thuộc vị trí trang vật lý và CPU đang chạy thread. Nếu thread liên tục truy cập dữ liệu nằm xa socket, hiệu năng có thể giảm.
+With shared memory on a NUMA machine, threads may see the same virtual address while access cost depends on physical page placement and which CPU runs the thread. If a thread repeatedly accesses remote-socket memory, performance can suffer.
 
-Các kỹ thuật thường dùng:
+Common techniques:
 
-- Gắn thread với CPU hoặc node NUMA phù hợp (CPU affinity).
-- Khởi tạo dữ liệu trên node nơi nó sẽ được dùng (first-touch policy trên một số hệ điều hành).
-- Chia dữ liệu theo vùng để mỗi thread/socket xử lý phần local.
-- Hạn chế cập nhật một cấu trúc toàn cục từ mọi socket.
+- Pin threads to appropriate CPUs or NUMA nodes (CPU affinity).
+- Initialize data on the node where it will be used (first-touch policy on some OSes).
+- Partition data regionally so each thread/socket works on local portions.
+- Avoid having all sockets continually update a single global structure.
 
-Shared memory vì thế không đồng nghĩa với mọi lần truy cập có chi phí như nhau. Vị trí dữ liệu là một yếu tố quan trọng khi tối ưu ứng dụng đa socket.
+Shared memory therefore does not mean all memory accesses have equal cost. Data placement is a major factor in multi-socket optimization.
 
-## 9. Message passing với MPI
+## 9. Message Passing with MPI
 
-**MPI (Message Passing Interface)** là chuẩn giao diện lập trình truyền thông điệp phổ biến trong tính toán hiệu năng cao. Một chương trình MPI thường chạy nhiều process (rank). Mỗi rank có vùng nhớ riêng và nhận một rank ID trong communicator.
+**MPI (Message Passing Interface)** is a standard message-passing programming interface widely used in high-performance computing. An MPI program typically runs multiple processes (ranks). Each rank has its own private memory and receives a rank ID within a communicator.
 
-Các thao tác cơ bản:
+Basic operations:
 
-- `MPI_Init()` khởi tạo môi trường MPI.
-- `MPI_Comm_rank()` lấy rank của tiến trình trong communicator.
-- `MPI_Comm_size()` lấy số tiến trình trong communicator.
-- `MPI_Send()` gửi thông điệp tới rank đích.
-- `MPI_Recv()` nhận thông điệp từ rank nguồn.
-- `MPI_Finalize()` kết thúc môi trường MPI.
+- `MPI_Init()` initializes the MPI environment.
+- `MPI_Comm_rank()` gets the process's rank in a communicator.
+- `MPI_Comm_size()` gets the number of processes in a communicator.
+- `MPI_Send()` sends a message to a destination rank.
+- `MPI_Recv()` receives a message from a source rank.
+- `MPI_Finalize()` terminates the MPI environment.
 
-Ví dụ gửi một số nguyên từ rank 0 tới rank 1:
+Example sending an integer from rank 0 to rank 1:
 
 ```c
 #include <mpi.h>
@@ -277,79 +277,79 @@ int main(int argc, char **argv)
 }
 ```
 
-Ví dụ giả định chạy với ít nhất hai MPI process. `count` là số phần tử, `datatype` mô tả kiểu phần tử, `dest/source` là rank và `tag` giúp khớp thông điệp. Trong chương trình thực tế, cần xử lý lỗi trả về và bảo đảm các rank có luồng điều khiển tương thích.
+This example assumes running with at least two MPI processes. `count` specifies element count, `datatype` describes element type, `dest/source` identify ranks, and `tag` matches messages. Production code must handle return errors and ensure ranks follow compatible control flows.
 
-### Blocking send/receive
+### Blocking Send/Receive
 
-Các hàm `MPI_Send()` và `MPI_Recv()` là các thao tác blocking theo định nghĩa API, nhưng không nên hiểu rằng `MPI_Send()` luôn đợi bên nhận xử lý xong thông điệp. Standard-mode send có thể hoàn tất sau khi dữ liệu được sao chép vào buffer nội bộ hoặc khi đã được nhận, tùy triển khai và kích thước thông điệp. Sau khi hàm gửi trả về, buffer gửi có thể được tái sử dụng theo quy tắc MPI.
+`MPI_Send()` and `MPI_Recv()` are blocking operations by API definition, yet `MPI_Send()` should not be assumed to always wait until the receiver finishes processing the message. A standard-mode send may complete after copying data into an internal buffer or after delivery, depending on implementation and message size. Once the send returns, the send buffer can be reused per MPI rules.
 
-`MPI_Recv()` thường chờ tới khi có thông điệp khớp với source, tag và communicator. Nếu hai bên gọi send/receive theo thứ tự không tương thích, chương trình có thể deadlock.
+`MPI_Recv()` typically waits until a message matching source, tag, and communicator arrives. If two ranks call send/receive in incompatible orders, the program can deadlock.
 
-### Deadlock giao tiếp
+### Communication Deadlock
 
-Giả sử hai rank đều gọi một lệnh gửi blocking trước khi nhận:
+Suppose both ranks execute a blocking send before receiving:
 
 ```text
-Rank 0: MPI_Send(to rank 1) -> chờ
-Rank 1: MPI_Send(to rank 0) -> chờ
+Rank 0: MPI_Send(to rank 1) -> waits
+Rank 1: MPI_Send(to rank 0) -> waits
 ```
 
-Nếu implementation không thể hoàn tất các send bằng buffering và cả hai chờ một receive chưa được gọi, chương trình có thể deadlock. Không nên dựa vào việc thông điệp nhỏ được buffer để xem một thứ tự giao tiếp không an toàn là đúng.
+If the implementation cannot complete the sends via buffering and both wait for an unposted receive, the program deadlocks. Never rely on small-message buffering to treat an unsafe communication order as correct.
 
-Có thể thiết kế thứ tự send/receive không đối xứng, dùng `MPI_Sendrecv()` hoặc dùng nonblocking communication rồi hoàn tất các request theo đúng quy tắc.
+You can structure asymmetric send/receive orderings, use `MPI_Sendrecv()`, or use nonblocking communication and complete requests properly.
 
-## 10. Nonblocking communication
+## 10. Nonblocking Communication
 
-MPI cung cấp các thao tác nonblocking như `MPI_Isend()` và `MPI_Irecv()`. Chúng khởi tạo thao tác giao tiếp và trả quyền điều khiển về chương trình trước khi toàn bộ giao tiếp hoàn tất.
+MPI provides nonblocking operations such as `MPI_Isend()` and `MPI_Irecv()`. They initiate communication and return control to the program before the full transfer finishes.
 
 ```c
 MPI_Request req;
 MPI_Isend(buffer, count, MPI_DOUBLE, peer, tag,
           MPI_COMM_WORLD, &req);
 
-/* Có thể làm công việc độc lập với buffer gửi. */
+/* Independent work not touching the send buffer can run here. */
 compute_other_work();
 
 MPI_Wait(&req, MPI_STATUS_IGNORE);
-/* Sau khi request hoàn tất, buffer gửi có thể được dùng lại. */
+/* Once the request completes, the send buffer may be reused. */
 ```
 
-Với nonblocking send, ứng dụng không được sửa hoặc tái sử dụng vùng buffer gửi cho tới khi request hoàn tất. Với nonblocking receive, không được đọc vùng buffer nhận như dữ liệu đã hoàn chỉnh trước khi request hoàn tất.
+With nonblocking sends, the application must not modify or reuse the send buffer until the request completes. With nonblocking receives, the receive buffer must not be read as complete data until the request completes.
 
-Nonblocking communication có thể chồng lấp tính toán với giao tiếp, nhưng không bảo đảm luôn nhanh hơn. Mức overlap thực tế phụ thuộc MPI implementation, mạng, tiến trình tiến triển giao tiếp (progress) và loại workload.
+Nonblocking communication can overlap computation with communication, though speedup is not guaranteed. Actual overlap depends on the MPI implementation, network hardware, communication progress, and workload characteristics.
 
-## 11. Collective communication
+## 11. Collective Communication
 
-MPI cung cấp các thao tác tập thể để nhiều rank phối hợp:
+MPI provides collective operations for coordinating multiple ranks:
 
-- **Broadcast (`MPI_Bcast`):** một rank phát dữ liệu tới tất cả rank trong communicator.
-- **Scatter (`MPI_Scatter`):** chia dữ liệu từ root thành các phần gửi tới các rank.
-- **Gather (`MPI_Gather`):** thu thập dữ liệu từ các rank về root.
-- **Allgather (`MPI_Allgather`):** thu thập dữ liệu và phân phối kết quả tới tất cả rank.
-- **Reduce (`MPI_Reduce`):** kết hợp các giá trị bằng phép toán như sum, min hoặc max và trả kết quả về root.
-- **Allreduce (`MPI_Allreduce`):** kết hợp giá trị và cung cấp kết quả cho mọi rank.
-- **Barrier (`MPI_Barrier`):** các rank trong communicator chờ tới khi tất cả cùng tới điểm barrier.
+- **Broadcast (`MPI_Bcast`):** one rank sends data to all ranks in a communicator.
+- **Scatter (`MPI_Scatter`):** splits data from root into chunks sent to each rank.
+- **Gather (`MPI_Gather`):** collects data from all ranks back to root.
+- **Allgather (`MPI_Allgather`):** collects data and distributes the combined result to all ranks.
+- **Reduce (`MPI_Reduce`):** combines values via an operation such as sum, min, or max and returns the result to root.
+- **Allreduce (`MPI_Allreduce`):** combines values and delivers the result to all ranks.
+- **Barrier (`MPI_Barrier`):** ranks in the communicator wait until every rank reaches the barrier.
 
 ```mermaid
 flowchart TD
-    R[Root rank] -->|Broadcast dữ liệu| P0[Rank 0]
-    R -->|Broadcast dữ liệu| P1[Rank 1]
-    R -->|Broadcast dữ liệu| P2[Rank 2]
+    R[Root rank] -->|Broadcast data| P0[Rank 0]
+    R -->|Broadcast data| P1[Rank 1]
+    R -->|Broadcast data| P2[Rank 2]
     P0 -->|Partial result| G[Reduce / Allreduce]
     P1 -->|Partial result| G
     P2 -->|Partial result| G
-    G --> O[Kết quả tổng hợp]
+    G --> O[Aggregated result]
 ```
 
-Các rank trong communicator phải gọi collective tương thích theo cùng thứ tự. Nếu một rank bỏ qua collective hoặc gọi collective khác tại cùng vị trí, chương trình có thể treo hoặc có hành vi không hợp lệ theo MPI. Collective không nhất thiết được triển khai bằng một thông điệp duy nhất; thư viện có thể dùng cây, ring hoặc thuật toán khác tùy số rank và kích thước dữ liệu.
+Ranks in a communicator must invoke matching collectives in the same order. If a rank skips a collective or calls a different collective at the same point, the program can hang or exhibit invalid MPI behavior. Collectives are not necessarily implemented as a single message; libraries may use trees, rings, or other algorithms depending on rank count and message size.
 
-## 12. So sánh shared-memory và message-passing qua ví dụ tổng mảng
+## 12. Comparing Shared-Memory and Message-Passing via Array Sum
 
-Giả sử cần tính tổng một mảng `N` phần tử trên `P` worker. Mỗi worker xử lý khoảng `N/P` phần tử.
+Suppose we want to sum an array of `N` elements across `P` workers, with each worker handling roughly `N/P` elements.
 
-### Shared-memory approach
+### Shared-Memory Approach
 
-Các thread nhận con trỏ tới mảng chung, mỗi thread tính tổng cục bộ trên một đoạn. Sau đó kết hợp tổng con bằng mutex hoặc reduction:
+Threads receive pointers to the shared array, and each computes a local sum over a segment. Sub-totals are then combined using a mutex or reduction:
 
 ```text
 shared array[N]
@@ -364,9 +364,9 @@ parallel for worker i in 0..P-1:
 total = sum(partial[0:P])
 ```
 
-Mỗi worker ghi một phần tử `partial[i]` riêng nên không cần khóa cho bước ghi đó nếu các phần tử không bị chia sẻ đồng thời theo cách gây data race. Bước cuối có thể do một thread thực hiện sau barrier, hoặc dùng reduction của OpenMP.
+Each worker writes to its own `partial[i]` slot, avoiding locks on that write if elements are not concurrently shared in a data-racing manner. The final step can be run by one thread after a barrier, or handled via an OpenMP reduction.
 
-Ví dụ OpenMP:
+OpenMP example:
 
 ```c
 long long total = 0;
@@ -377,11 +377,11 @@ for (long i = 0; i < n; ++i) {
 }
 ```
 
-OpenMP tạo nhóm thread và thực hiện reduction theo quy tắc của runtime. Mỗi thread có giá trị reduction riêng trong vùng song song, sau đó runtime kết hợp thành kết quả cuối.
+OpenMP spawns a thread team and performs the reduction per runtime rules. Each thread keeps a private reduction copy inside the parallel region, and the runtime combines them into the final result.
 
-### Message-passing approach
+### Message-Passing Approach
 
-Trong MPI, mỗi rank thường giữ phần mảng của riêng mình. Root phân phối dữ liệu bằng scatter, các rank tính tổng cục bộ rồi reduce:
+In MPI, each rank typically owns its own array portion. Root distributes data via scatter, ranks compute local sums, and then reduce:
 
 ```text
 MPI_Scatter(full_array, local_count, ..., local_array, ...)
@@ -392,16 +392,16 @@ MPI_Reduce(&local_sum, &global_sum, 1,
            MPI_LONG_LONG, MPI_SUM, root, MPI_COMM_WORLD)
 ```
 
-Với cách này, rank không cần truy cập vùng nhớ của rank khác. Dữ liệu được phân phối qua collective và kết quả được kết hợp ở root. Nếu dữ liệu đã phân tán từ trước, có thể bỏ bước scatter và chỉ thực hiện local computation cùng reduction.
+Ranks never need access to another rank's memory. Data is distributed through collectives and results are combined at root. If data is already distributed beforehand, scatter can be omitted, leaving only local computation and reduction.
 
-## 13. Mô hình hybrid: shared memory trong node, message passing giữa node
+## 13. Hybrid Model: Shared Memory Within Nodes, Message Passing Between Nodes
 
-Trong cụm máy hiện đại, một cách tổ chức phổ biến là **hybrid MPI + threads**:
+In modern clusters, a common organization is **hybrid MPI + threads**:
 
-- Mỗi node chạy một hoặc vài MPI process.
-- Mỗi MPI process tạo nhiều thread để tận dụng các lõi trong node.
-- Các thread chia sẻ vùng nhớ của process.
-- Các process trao đổi dữ liệu với nhau bằng MPI qua shared-memory transport hoặc network transport.
+- Each node runs one or a few MPI processes.
+- Each MPI process spawns multiple threads to utilize cores within the node.
+- Threads share the process's memory space.
+- Processes exchange data via MPI over shared-memory or network transports.
 
 ```mermaid
 flowchart LR
@@ -426,121 +426,121 @@ flowchart LR
     M0 <-->|MPI messages| M1
 ```
 
-Hybrid có thể giảm số MPI rank và lượng dữ liệu cần trao đổi giữa node. Tuy nhiên, nó đưa thêm vấn đề đồng bộ thread bên trong từng process và yêu cầu MPI thread support phù hợp.
+Hybrid execution can reduce the number of MPI ranks and inter-node data exchange. However, it introduces thread synchronization inside each process and requires appropriate MPI thread support.
 
-MPI định nghĩa các mức hỗ trợ thread qua `MPI_Init_thread()`:
+MPI defines thread-support levels via `MPI_Init_thread()`:
 
-- `MPI_THREAD_SINGLE`: chỉ một thread thực thi.
-- `MPI_THREAD_FUNNELED`: chỉ thread gọi `MPI_Init_thread()` được gọi MPI.
-- `MPI_THREAD_SERIALIZED`: nhiều thread có thể gọi MPI nhưng không đồng thời; ứng dụng tự bảo đảm tuần tự hóa.
-- `MPI_THREAD_MULTIPLE`: nhiều thread có thể gọi MPI đồng thời.
+- `MPI_THREAD_SINGLE`: only one thread executes.
+- `MPI_THREAD_FUNNELED`: only the thread that called `MPI_Init_thread()` may make MPI calls.
+- `MPI_THREAD_SERIALIZED`: multiple threads may call MPI, but not simultaneously; the application ensures serialization.
+- `MPI_THREAD_MULTIPLE`: multiple threads may call MPI concurrently.
 
-Ứng dụng phải kiểm tra mức hỗ trợ thực tế được trả về. Yêu cầu `MPI_THREAD_MULTIPLE` có thể làm tăng chi phí nội bộ ở một số implementation; chỉ nên dùng khi thiết kế thật sự cần.
+Applications must check the actual granted thread-support level. Requesting `MPI_THREAD_MULTIPLE` can add internal locking overhead in some implementations; use it only when the design genuinely needs it.
 
-## 14. Hiệu năng: latency, bandwidth và lượng dữ liệu trao đổi
+## 14. Performance: Latency, Bandwidth, and Communication Volume
 
-Giao tiếp song song có chi phí. Một mô hình đơn giản cho thời gian truyền một thông điệp là:
+Parallel communication carries cost. A simple model for transmitting one message is:
 
 \[
 T_{message} \approx \alpha + \beta n
 \]
 
-Trong đó:
+Where:
 
-- `α` là chi phí cố định hoặc latency khởi tạo giao tiếp.
-- `n` là kích thước payload tính theo byte.
-- `β` là chi phí truyền trên mỗi byte, liên quan tới băng thông.
+- `α` is the fixed startup cost or communication latency.
+- `n` is the payload size in bytes.
+- `β` is the transfer cost per byte, related to bandwidth.
 
-Với thông điệp nhỏ, latency có thể chiếm phần lớn thời gian. Với thông điệp lớn, bandwidth và chi phí sao chép dữ liệu trở nên đáng kể. Mô hình này chỉ là xấp xỉ; hệ thống thật còn có chi phí đóng gói, giao thức, tranh chấp mạng, tiến triển giao tiếp và đồng bộ.
+For small messages, latency dominates runtime. For large messages, bandwidth and data-copy overhead become significant. This model is only an approximation; real systems also incur packing, protocol, network contention, progress, and synchronization costs.
 
-Trong shared memory, một lần đọc/ghi có thể không cần đóng gói thông điệp, nhưng vẫn chịu latency RAM, cache miss, cache coherence, khóa và contention. Một biến toàn cục được nhiều thread cập nhật liên tục có thể trở thành điểm nghẽn dù tất cả dữ liệu nằm trên cùng máy.
+In shared memory, a read/write avoids message serialization, yet still faces RAM latency, cache misses, cache coherence, locks, and contention. A global variable constantly updated by many threads can become a bottleneck even when all data sits on one machine.
 
-### Giảm giao tiếp và tăng tính cục bộ
+### Reducing Communication and Increasing Locality
 
-Một số nguyên tắc tối ưu:
+Core optimization principles:
 
-- Tính toán trên dữ liệu cục bộ càng lâu càng tốt trước khi trao đổi.
-- Gom nhiều dữ liệu nhỏ thành một thông điệp lớn khi phù hợp để giảm số lần trả latency.
-- Dùng reduction hoặc collective thay vì tự gửi từng giá trị nhỏ.
-- Phân vùng dữ liệu để giảm truy cập chéo socket và false sharing.
-- Tránh khóa toàn cục; dùng dữ liệu cục bộ theo worker rồi kết hợp ở cuối.
-- Chồng lấp communication và computation bằng nonblocking operations khi workload cho phép.
-- Đo đạc trên hệ thống mục tiêu; số worker tăng không bảo đảm tốc độ tăng tuyến tính.
+- Compute on local data as long as possible before exchanging.
+- Batch small items into larger messages when appropriate to amortize latency.
+- Use reductions or collectives instead of manually sending small individual values.
+- Partition data to reduce cross-socket access and false sharing.
+- Avoid global locks; maintain per-worker local data and combine at the end.
+- Overlap communication and computation using nonblocking operations when the workload allows.
+- Measure on the target system; adding workers does not guarantee linear speedup.
 
-## 15. Deadlock, livelock và mất cân bằng tải
+## 15. Deadlock, Livelock, and Load Imbalance
 
-Giao tiếp và đồng bộ có thể gây các vấn đề ngoài race condition:
+Communication and synchronization can cause failures beyond race conditions:
 
-- **Deadlock:** các worker chờ lẫn nhau và không worker nào có thể tiếp tục. Có thể xảy ra khi khóa được lấy sai thứ tự hoặc giao thức send/receive không tương thích.
-- **Livelock:** các worker vẫn hoạt động nhưng liên tục phản ứng hoặc thử lại mà không hoàn thành tiến triển hữu ích.
-- **Starvation:** một worker hoặc tác vụ không được cấp tài nguyên trong thời gian dài do chính sách ưu tiên hoặc tranh chấp.
-- **Load imbalance:** một số worker có nhiều việc hơn, khiến các worker khác phải chờ ở barrier hoặc collective.
+- **Deadlock:** workers wait on each other and none can proceed. Can happen with inconsistent lock acquisition orders or incompatible send/receive protocols.
+- **Livelock:** workers remain active, continually reacting or retrying without making useful progress.
+- **Starvation:** a worker or task is denied resources for an extended period due to priority policies or contention.
+- **Load imbalance:** some workers have more work, forcing others to wait at barriers or collectives.
 
-Trong message passing, nếu một rank hoàn thành sớm và các rank khác còn tính toán, rank đó có thể chờ tại collective. Trong shared memory, thread hoàn tất sớm có thể chờ ở barrier trong khi thread khác xử lý một partition lớn hơn. Phân chia dữ liệu hợp lý và phân phối động công việc có thể giảm mất cân bằng.
+In message passing, if one rank finishes early while others are still computing, that rank may wait at a collective. In shared memory, threads finishing early wait at a barrier while another thread handles a larger partition. Balanced data partitioning and dynamic work distribution reduce imbalance.
 
-## 16. Lựa chọn mô hình theo bài toán
+## 16. Choosing a Model for the Problem
 
-Shared memory thường phù hợp khi:
+Shared memory typically fits when:
 
-- Worker chạy trên cùng máy hoặc cùng node.
-- Dữ liệu chung có thể truy cập hiệu quả qua một không gian địa chỉ.
-- Công việc cần trao đổi trạng thái thường xuyên và dữ liệu chia sẻ có cấu trúc rõ.
-- Có thể kiểm soát đồng bộ và tranh chấp bộ nhớ.
+- Workers run on the same machine or node.
+- Shared data can be accessed efficiently within a single address space.
+- Tasks require frequent state exchange and shared data has clear structure.
+- Synchronization and memory contention can be kept under control.
 
-Message passing thường phù hợp khi:
+Message passing typically fits when:
 
-- Tính toán phân tán trên nhiều máy với bộ nhớ vật lý riêng.
-- Muốn ranh giới dữ liệu và quyền sở hữu rõ giữa các process.
-- Dữ liệu có thể phân vùng và trao đổi theo các bước xác định.
-- Cần mở rộng qua mạng và dùng thư viện như MPI.
+- Computing is distributed across multiple machines with separate physical memory.
+- Clear data boundaries and ownership between processes are desired.
+- Data can be partitioned and exchanged at well-defined steps.
+- Scaling across a network using libraries like MPI is required.
 
-Hybrid phù hợp khi cụm có nhiều node đa lõi: MPI quản lý giao tiếp giữa node, còn thread/OpenMP quản lý song song bên trong node.
+Hybrid fits clusters with multicore nodes: MPI handles inter-node communication, while threads/OpenMP handle intra-node parallelism.
 
-Không nên chọn mô hình chỉ dựa trên số dòng code. Hãy xem xét kích thước dữ liệu, tần suất giao tiếp, topology phần cứng, mức độ độc lập của các tác vụ, độ phức tạp đồng bộ và yêu cầu khả năng mở rộng.
+Do not pick a model based solely on line count. Consider data size, communication frequency, hardware topology, task independence, synchronization complexity, and scalability requirements.
 
-## 17. Công cụ quan sát và gỡ lỗi
+## 17. Observation and Debugging Tools
 
-Một số công cụ giúp phát hiện lỗi và đo hiệu năng:
+Tools for catching bugs and measuring performance include:
 
-- **ThreadSanitizer (TSan):** phát hiện nhiều data race trong chương trình hỗ trợ.
-- **Helgrind/DRD:** phân tích lỗi đồng bộ trong một số chương trình đa luồng.
-- **MPI correctness tools:** kiểm tra một số lỗi giao tiếp, deadlock tiềm tàng hoặc sử dụng API sai, tùy công cụ.
-- **Profiler:** đo thời gian CPU, lock contention, cache miss và thời gian chờ giao tiếp.
-- **Tracing/log có rank và thread ID:** giúp ghép các sự kiện theo thứ tự và xác định worker bị chậm.
+- **ThreadSanitizer (TSan):** detects many data races in supported programs.
+- **Helgrind/DRD:** analyzes synchronization errors in multithreaded programs.
+- **MPI correctness tools:** detect certain communication bugs, potential deadlocks, or API misuse, depending on the tool.
+- **Profilers:** measure CPU time, lock contention, cache misses, and communication wait time.
+- **Tracing/logging with rank and thread IDs:** helps order events and spot slow workers.
 
-Khi gỡ lỗi chương trình song song, nên ghi nhận input, số worker, rank/thread ID, phase và thời gian. Log cần tránh tạo contention quá lớn hoặc thay đổi timing tới mức che mất lỗi race.
+When debugging parallel programs, log inputs, worker counts, rank/thread IDs, phases, and timestamps. Ensure logging itself does not create heavy contention or perturb timing enough to mask race bugs.
 
-## 18. Các hiểu nhầm thường gặp
+## 18. Common Misconceptions
 
-- **“Shared memory tự đồng bộ dữ liệu.”** Vùng nhớ chung chỉ cho phép truy cập cùng dữ liệu; vẫn cần khóa, atomic hoặc primitive đồng bộ để bảo đảm đúng.
-- **“Cache coherence loại bỏ data race.”** Coherence quản lý bản sao cache line giữa lõi; nó không biến thao tác nhiều bước thành atomic và không thay thế memory ordering.
-- **“Message passing chỉ dùng qua mạng.”** MPI hoặc IPC message passing có thể dùng transport shared-memory trên cùng máy.
-- **“MPI_Send luôn đợi bên nhận xử lý xong.”** Hoàn tất standard-mode send chỉ bảo đảm buffer gửi có thể được tái sử dụng theo API; nó không đồng nghĩa ứng dụng nhận đã xử lý payload.
-- **“Nonblocking send có thể sửa buffer ngay sau khi gọi.”** Buffer gửi phải giữ nguyên cho tới khi request hoàn tất.
-- **“Barrier làm chương trình nhanh hơn.”** Barrier chỉ đồng bộ; nó có thể tạo thời gian chờ nếu tải giữa worker không cân bằng.
-- **“Nhiều thread/process hơn luôn nhanh hơn.”** Giao tiếp, contention, context switch và giới hạn băng thông có thể làm hiệu năng giảm.
-- **“Một chương trình phải chọn duy nhất một mô hình.”** Có thể dùng shared memory trong node và message passing giữa node.
+- **"Shared memory automatically synchronizes data."** Shared memory only allows accessing the same data; locks, atomics, or synchronization primitives are still required for correctness.
+- **"Cache coherence eliminates data races."** Coherence manages cache-line copies across cores; it does not make multi-step operations atomic or replace memory ordering.
+- **"Message passing only works over networks."** MPI or IPC message passing can use shared-memory transports on the same machine.
+- **"MPI_Send always waits until the receiver finishes processing."** Completing a standard-mode send only guarantees the send buffer can be reused per API rules; it does not mean the receiving application has processed the payload.
+- **"With nonblocking sends, you can modify the buffer immediately after calling."** The send buffer must remain untouched until the request completes.
+- **"Barriers make programs faster."** Barriers only synchronize; they can introduce idle wait time if worker loads are unbalanced.
+- **"More threads/processes is always faster."** Communication, contention, context switching, and bandwidth limits can reduce performance.
+- **"A program must choose only one model."** You can use shared memory within a node and message passing between nodes.
 
-## 19. Quy trình thiết kế chương trình song song
+## 19. Parallel Program Design Workflow
 
-1. Xác định phần việc có thể chạy độc lập và phần dữ liệu cần chia sẻ.
-2. Chọn đơn vị thực thi: thread, process/rank hoặc kết hợp.
-3. Xác định quyền sở hữu dữ liệu: dữ liệu chung, dữ liệu riêng hay dữ liệu cần gửi/nhận.
-4. Chọn cơ chế giao tiếp: shared objects, queue, send/receive hoặc collective.
-5. Xác định điểm đồng bộ và quan hệ thứ tự cần thiết; tránh khóa quá rộng.
-6. Phân vùng dữ liệu để giảm contention, false sharing và truy cập NUMA xa.
-7. Xử lý lỗi, timeout, worker chậm và thứ tự kết thúc.
-8. Đo thời gian tính toán, thời gian giao tiếp, thời gian chờ và mức sử dụng CPU.
-9. Tăng dần số worker để xác định điểm bão hòa và nút thắt cổ chai.
+1. Identify independent work and shared data.
+2. Choose execution units: threads, processes/ranks, or both.
+3. Define data ownership: shared data, private data, or data to send/receive.
+4. Choose communication mechanisms: shared objects, queues, send/receive, or collectives.
+5. Identify synchronization points and required ordering; avoid overly coarse locks.
+6. Partition data to reduce contention, false sharing, and remote NUMA access.
+7. Handle errors, timeouts, slow workers, and shutdown ordering.
+8. Measure compute time, communication time, wait time, and CPU utilization.
+9. Scale worker counts incrementally to locate saturation points and bottlenecks.
 
-## Ghi nhớ
+## Takeaways
 
-- Shared memory cho phép nhiều worker truy cập vùng dữ liệu chung; message passing trao đổi dữ liệu qua thông điệp giữa các tiến trình có không gian địa chỉ riêng.
-- Shared memory cần đồng bộ để tránh data race; mutex, atomic, condition variable và barrier giải quyết các nhu cầu khác nhau.
-- Cache coherence giúp duy trì nhất quán cache line nhưng không thay thế đồng bộ ở cấp chương trình; false sharing có thể làm giảm hiệu năng.
-- NUMA khiến chi phí truy cập bộ nhớ phụ thuộc vị trí CPU và trang vật lý.
-- MPI cung cấp point-to-point communication và collective operations; nonblocking request cần được hoàn tất trước khi tái sử dụng buffer.
-- Giao tiếp blocking không tự động bảo đảm bên nhận đã xử lý thông điệp; thứ tự send/receive sai có thể gây deadlock.
-- Hybrid MPI + threads dùng message passing giữa node và shared memory bên trong node.
-- Hiệu năng phụ thuộc latency, bandwidth, lượng dữ liệu trao đổi, contention, load balance và chi phí đồng bộ.
-- Chọn mô hình theo topology, quyền sở hữu dữ liệu và cấu trúc workload; đo đạc để xác nhận hiệu quả.
+- Shared memory lets workers access common data; message passing exchanges messages between processes with private address spaces.
+- Shared memory requires synchronization to prevent data races; mutexes, atomics, condition variables, and barriers address distinct needs.
+- Cache coherence maintains cache-line consistency but does not replace program-level synchronization; false sharing can hurt performance.
+- NUMA makes memory access cost dependent on CPU and physical page placement.
+- MPI provides point-to-point communication and collective operations; nonblocking requests must complete before reusing buffers.
+- Blocking communication does not automatically guarantee the receiver has processed the message; wrong send/receive orders can deadlock.
+- Hybrid MPI + threads uses message passing between nodes and shared memory inside nodes.
+- Performance depends on latency, bandwidth, communication volume, contention, load balance, and synchronization overhead.
+- Choose models based on topology, data ownership, and workload structure; measure to validate effectiveness.

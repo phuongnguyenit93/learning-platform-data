@@ -1,41 +1,41 @@
-# Xử lý riêng khi hoàn thành, phát lỗi hoặc bị hủy
+# Handling Completion, Errors, and Cancellation Separately
 
-Một pipeline reactive có thể kết thúc theo nhiều cách: nguồn phát đủ dữ liệu rồi hoàn tất, một bước xử lý phát sinh lỗi, hoặc consumer không còn cần kết quả và hủy subscription. Cả ba trường hợp đều kết thúc vòng đời tiêu thụ, nhưng ý nghĩa nghiệp vụ và việc cần làm khi kết thúc có thể khác nhau. Ví dụ, một giao dịch có thể commit khi hoàn tất, rollback khi lỗi hoặc bị hủy; một bộ đếm metric cần ghi nhận loại kết thúc; một file hoặc connection phải được đóng dù pipeline đi theo nhánh nào.
+A reactive pipeline can terminate in multiple ways: the source emits all data and completes, a processing step emits an error, or the consumer no longer needs the result and cancels the subscription. All three cases end the consumption lifecycle, yet their business meanings and the actions required upon termination can differ. For example, a transaction may commit on completion and roll back on error or cancellation; a metric counter needs to record the termination type; a file or connection must be closed regardless of which branch the pipeline takes.
 
-Trong Reactor, các hook như **doOnComplete**, **doOnError**, **doOnCancel** và **doFinally** cho phép quan sát từng kiểu kết thúc. Khi cần quản lý tài nguyên gắn với subscription, **using** và **usingWhen** cung cấp cấu trúc phù hợp hơn để tạo và giải phóng tài nguyên. Chọn đúng công cụ giúp tránh rò rỉ tài nguyên, tránh coi cancellation như lỗi, và giữ cho các thao tác cleanup không làm sai tín hiệu của pipeline.
+In Reactor, hooks such as **doOnComplete**, **doOnError**, **doOnCancel**, and **doFinally** let you observe each termination type. When you need to manage resources bound to a subscription, **using** and **usingWhen** provide a more suitable structure for acquiring and releasing resources. Choosing the right tool prevents resource leaks, avoids treating cancellation as an error, and keeps cleanup operations from corrupting pipeline signals.
 
-## 1. Ba cách kết thúc có ý nghĩa khác nhau
+## 1. Three Ways of Ending Have Different Meanings
 
-Reactive Streams có hai terminal signal đi từ publisher đến subscriber:
+Reactive Streams has two terminal signals traveling from publisher to subscriber:
 
-- **onComplete:** publisher hoàn tất bình thường, không còn phần tử nào được phát.
-- **onError(error):** publisher kết thúc do lỗi.
+- **onComplete:** the publisher finishes normally with no further elements to emit.
+- **onError(error):** the publisher terminates due to an error.
 
-Cancellation đi theo hướng ngược lại. Subscriber gọi **cancel()** trên Subscription để yêu cầu dừng nhận dữ liệu. Cancellation không phải terminal signal được publisher gửi đến subscriber; subscriber đã yêu cầu ngừng tiêu thụ nên không nhận onComplete chỉ vì nó hủy.
+Cancellation flows in the opposite direction. The subscriber calls **cancel()** on the Subscription to request that data emission stop. Cancellation is not a terminal signal sent by the publisher to the subscriber; the subscriber has already requested to stop consuming and therefore does not receive onComplete just because it cancelled.
 
-| Trường hợp | Ai khởi tạo? | Tín hiệu hoặc hành động | Ví dụ xử lý thường cần |
+| Case | Who initiates it? | Signal or action | Typical handling required |
 | --- | --- | --- | --- |
-| Hoàn thành | Publisher | onComplete | Ghi nhận thành công, commit transaction, đóng tài nguyên |
-| Phát lỗi | Publisher | onError(error) | Ghi log lỗi, rollback, giải phóng tài nguyên |
-| Bị hủy | Subscriber hoặc toán tử downstream | cancel() truyền ngược về upstream | Dừng tác vụ có thể dừng, rollback nếu phù hợp, gỡ listener, đóng tài nguyên |
+| Completion | Publisher | onComplete | Record success, commit transaction, close resource |
+| Error | Publisher | onError(error) | Log error, roll back, release resource |
+| Cancellation | Subscriber or downstream operator | cancel() propagated upstream | Stop stoppable work, roll back if appropriate, remove listener, close resource |
 
-Ba trường hợp loại trừ nhau đối với một subscription. Sau onComplete hoặc onError, publisher không được phát thêm dữ liệu. Khi subscription bị hủy, publisher phải tôn trọng yêu cầu và dừng phát thêm tín hiệu cho subscriber đó. Tuy nhiên, cancellation có thể đến trong lúc một callback đang chạy hoặc một thao tác I/O đã được gửi ra ngoài; nó không bảo đảm cắt ngang tức thời công việc đang thực hiện.
+The three cases are mutually exclusive for a single subscription. After onComplete or onError, the publisher must not emit any further data. When a subscription is cancelled, the publisher must honor the request and stop emitting further signals to that subscriber. However, cancellation may arrive while a callback is running or an I/O operation has already been dispatched; it does not guarantee instantaneous interruption of in-progress work.
 
-## 2. Hook riêng cho từng kiểu kết thúc
+## 2. Dedicated Hooks for Each Termination Type
 
-Reactor cung cấp các toán tử quan sát vòng đời. Chúng giúp ghi log, cập nhật metric hoặc kích hoạt hành động nhẹ gắn với một tín hiệu cụ thể.
+Reactor provides lifecycle-observation operators. They help log events, update metrics, or trigger lightweight actions tied to a specific signal.
 
-| Toán tử | Khi được gọi | Không được gọi khi |
+| Operator | When invoked | Not invoked when |
 | --- | --- | --- |
-| doOnComplete | Publisher phát onComplete | Lỗi hoặc cancellation |
-| doOnSuccess trên Mono | Mono hoàn tất thành công, có thể có giá trị hoặc rỗng | Lỗi hoặc cancellation |
-| doOnError | Publisher phát onError | Hoàn tất bình thường hoặc cancellation |
-| doOnCancel | Subscription nhận yêu cầu cancellation | Hoàn tất bình thường hoặc lỗi |
-| doOnTerminate | Trước khi onComplete hoặc onError được chuyển downstream | Cancellation |
-| doAfterTerminate | Sau khi onComplete hoặc onError đã được chuyển downstream | Cancellation |
-| doFinally | Sau complete, error hoặc cancel | Không bỏ sót ba kiểu kết thúc này |
+| doOnComplete | Publisher emits onComplete | Error or cancellation |
+| doOnSuccess on Mono | Mono finishes successfully, with a value or empty | Error or cancellation |
+| doOnError | Publisher emits onError | Normal completion or cancellation |
+| doOnCancel | Subscription receives a cancellation request | Normal completion or error |
+| doOnTerminate | Before onComplete or onError is forwarded downstream | Cancellation |
+| doAfterTerminate | After onComplete or onError has been forwarded downstream | Cancellation |
+| doFinally | After complete, error, or cancel | Does not miss any of these three termination types |
 
-Ví dụ quan sát riêng từng nhánh:
+Example observing each branch separately:
 
 ~~~java
 Flux<OrderEvent> observed = orderEvents
@@ -45,9 +45,9 @@ Flux<OrderEvent> observed = orderEvents
     .doFinally(signal -> log.debug("Order stream ended: {}", signal));
 ~~~
 
-doOnComplete chỉ ghi nhận hoàn tất bình thường. doOnError nhận được exception để ghi log hoặc phân loại lỗi. doOnCancel chỉ quan sát yêu cầu hủy. doFinally nhận một SignalType cho biết kết thúc bằng ON_COMPLETE, ON_ERROR hay CANCEL.
+doOnComplete records only normal completion. doOnError receives the exception to log or classify the failure. doOnCancel observes only cancellation requests. doFinally receives a SignalType indicating whether it ended via ON_COMPLETE, ON_ERROR, or CANCEL.
 
-Các hook được đặt tại một vị trí trong pipeline và quan sát tín hiệu tại vị trí đó. Thứ tự hook vì vậy có ý nghĩa. Một toán tử phía trên take(1) có thể quan sát cancellation upstream, trong khi toán tử phía dưới take(1) quan sát hoàn tất downstream:
+Hooks are placed at a specific position in the pipeline and observe signals at that position. Hook ordering therefore matters. An operator upstream of take(1) can observe upstream cancellation, whereas an operator downstream of take(1) observes downstream completion:
 
 ~~~java
 Flux<Long> result = Flux.interval(Duration.ofMillis(100))
@@ -56,13 +56,13 @@ Flux<Long> result = Flux.interval(Duration.ofMillis(100))
     .doFinally(signal -> log.info("Downstream: {}", signal));
 ~~~
 
-Khi nhận một phần tử, take(1) hoàn tất phía downstream và hủy upstream vì không cần phần tử tiếp theo. Hook phía trên take có thể nhận CANCEL; hook phía dưới quan sát ON_COMPLETE. Cùng một pipeline có thể vì thế có hai góc nhìn vòng đời khác nhau.
+Upon receiving one element, take(1) completes downstream and cancels upstream because it needs no further elements. The hook above take may receive CANCEL; the hook below observes ON_COMPLETE. The same pipeline can therefore exhibit two different lifecycle perspectives.
 
-## 3. Phân biệt hook quan sát với cleanup tài nguyên
+## 3. Distinguishing Observation Hooks from Resource Cleanup
 
-Hook như doOnComplete, doOnError, doOnCancel và doFinally hữu ích để quan sát hoặc thực hiện hành động đồng bộ, nhẹ. Nhưng chúng không tự quản lý quyền sở hữu tài nguyên. Nếu mở connection trước khi tạo publisher rồi đóng connection trong một hook, có thể xảy ra lỗi khi publisher không bao giờ được subscribe, được subscribe nhiều lần hoặc bị hủy giữa chừng.
+Hooks like doOnComplete, doOnError, doOnCancel, and doFinally are useful for observing or performing lightweight synchronous actions. However, they do not manage resource ownership on their own. If a connection is opened before creating the publisher and closed inside a hook, bugs can occur when the publisher is never subscribed to, is subscribed to multiple times, or is cancelled mid-stream.
 
-Ví dụ cần tránh:
+Pattern to avoid:
 
 ~~~java
 Connection connection = connectionFactory.open();
@@ -71,19 +71,19 @@ return Flux.from(connection.readRows())
     .doFinally(signal -> connection.close());
 ~~~
 
-Connection được mở ngay khi phương thức chạy, kể cả khi caller không subscribe publisher trả về. Nếu publisher được subscribe nhiều lần, các subscription có thể dùng chung một connection. Nếu cleanup không được gắn đúng với vòng đời tài nguyên, connection có thể bị đóng quá sớm hoặc không được đóng.
+The connection is opened as soon as the method executes, even if the caller never subscribes to the returned publisher. If the publisher is subscribed to multiple times, subscriptions may share the same connection. If cleanup is not properly bound to the resource lifecycle, the connection may be closed too early or never closed.
 
-Một quy tắc hữu ích:
+A useful rule of thumb:
 
-- Dùng hook để ghi nhận tín hiệu, cập nhật metric hoặc chạy hành động ngắn không sở hữu tài nguyên phức tạp.
-- Dùng using khi tài nguyên được tạo đồng bộ cho mỗi subscription và cleanup cũng đồng bộ.
-- Dùng usingWhen khi tạo hoặc cleanup tài nguyên là bất đồng bộ, ví dụ session hoặc connection reactive.
+- Use hooks to record signals, update metrics, or run short actions that do not own complex resources.
+- Use using when a resource is created synchronously per subscription and cleanup is also synchronous.
+- Use usingWhen when resource creation or cleanup is asynchronous, such as reactive sessions or connections.
 
-Không dùng doFinally để chờ một thao tác cleanup bất đồng bộ. Callback của doFinally là callback đồng bộ và không trả về publisher cleanup để Reactor compose. Nếu việc đóng tài nguyên cần I/O hoặc cần chờ hoàn tất, hãy dùng usingWhen.
+Do not use doFinally to wait for an asynchronous cleanup operation. The doFinally callback is synchronous and does not return a cleanup publisher for Reactor to compose. If closing the resource requires I/O or awaiting completion, use usingWhen.
 
-## 4. Dùng doFinally để quan sát mọi kiểu kết thúc
+## 4. Using doFinally to Observe Every Termination Type
 
-doFinally nhận một callback với SignalType. Nó hữu ích khi cùng một hành động quan sát cần chạy sau complete, error và cancel, chẳng hạn giải phóng một permit đồng bộ hoặc ghi nhận thời gian sống của subscription.
+doFinally takes a callback receiving SignalType. It is useful when the same observation action must run after complete, error, and cancel, such as releasing a synchronous permit or recording subscription duration.
 
 ~~~java
 AtomicLong startedAt = new AtomicLong();
@@ -97,15 +97,15 @@ Flux<Result> results = source
     });
 ~~~
 
-Đoạn mã minh họa metric thời gian và loại kết thúc. Với publisher được subscribe đồng thời nhiều lần, không dùng một biến mutable dùng chung như AtomicLong cho tất cả subscription vì thời điểm bắt đầu có thể bị ghi đè. Hãy đặt state theo từng subscription, hoặc dùng một đối tượng context riêng cho mỗi lần đăng ký.
+This snippet illustrates duration and termination-type metrics. For a publisher subscribed to concurrently multiple times, do not use a single shared mutable variable like AtomicLong across all subscriptions because the start timestamp can be overwritten. Keep state per subscription, or use a dedicated context object for each subscription.
 
-doFinally chạy sau khi terminal signal đã được chuyển downstream; với cancellation, nó chạy sau khi yêu cầu hủy được xử lý tại vị trí toán tử. Vì vậy, nếu downstream cần thấy trạng thái đã cập nhật trước khi nhận complete/error, hãy chọn hook trước terminal signal như doOnComplete hoặc doOnError theo mục đích. Nếu chỉ cần quan sát kết thúc tổng thể, doFinally thường phù hợp.
+doFinally runs after the terminal signal has been forwarded downstream; on cancellation, it runs after the cancellation request has been processed at that operator's position. Therefore, if downstream needs to see updated state before receiving complete/error, choose a pre-terminal hook such as doOnComplete or doOnError as appropriate. If you only need to observe overall termination, doFinally is usually suitable.
 
-doFinally không thay thế cleanup có thể thất bại hoặc cần bất đồng bộ. Một callback dài, blocking hoặc ném exception có thể làm ảnh hưởng thread đang xử lý tín hiệu và khiến lỗi phụ khó quan sát. Giữ hook ngắn, không blocking và dùng abstraction quản lý tài nguyên cho công việc đóng/mở thực sự.
+doFinally does not replace cleanup that can fail or needs to be asynchronous. A long, blocking, or exception-throwing callback can affect the thread processing signals and make secondary errors hard to observe. Keep hooks short and non-blocking, and use resource-management abstractions for actual open/close work.
 
-## 5. Dùng using cho tài nguyên đồng bộ
+## 5. Using using for Synchronous Resources
 
-using gắn một tài nguyên với một subscription. Reactor gọi resource supplier để tạo tài nguyên, gọi source supplier để tạo publisher sử dụng tài nguyên, rồi gọi cleanup khi publisher hoàn tất, phát lỗi hoặc bị hủy.
+using binds one resource to one subscription. Reactor invokes the resource supplier to create the resource, invokes the source supplier to create the publisher using the resource, and then invokes cleanup when the publisher completes, errors, or is cancelled.
 
 ~~~java
 Flux<Row> rows = Flux.using(
@@ -115,28 +115,28 @@ Flux<Row> rows = Flux.using(
 );
 ~~~
 
-Ví dụ giả định openCursor tạo cursor đồng bộ, readRows trả về Flux<Row> và close giải phóng cursor đồng bộ. Mỗi subscription tạo một cursor riêng; cleanup được gắn với vòng đời của publisher sử dụng cursor đó.
+The example assumes openCursor creates a cursor synchronously, readRows returns Flux<Row>, and close releases the cursor synchronously. Each subscription creates a dedicated cursor; cleanup is bound to the lifecycle of the publisher using that cursor.
 
-Điều này giải quyết hai vấn đề:
+This solves two problems:
 
-1. Tài nguyên chỉ được tạo khi có subscription, thay vì được mở ngay lúc khai báo pipeline.
-2. Cleanup được gọi trên các đường complete, error và cancel, nên caller không phải tự ghép ba hook riêng lẻ.
+1. The resource is created only when a subscription occurs, rather than being opened as soon as the pipeline is declared.
+2. Cleanup is invoked on the complete, error, and cancel paths, so the caller does not have to wire three separate hooks manually.
 
-Nếu việc tạo cursor có thể ném exception, lỗi khởi tạo được truyền thành lỗi của subscription; source supplier không được gọi khi không có tài nguyên để sử dụng. Nếu cleanup đồng bộ có thể blocking, cần xem xét nơi thực thi để không chặn event-loop.
+If creating the cursor can throw an exception, the initialization error is propagated as the subscription's error; the source supplier is not called when there is no resource to use. If synchronous cleanup can block, consider where it executes so it does not block the event loop.
 
-### using không làm cho thao tác blocking trở thành non-blocking
+### using Does Not Make Blocking Operations Non-Blocking
 
-using quản lý vòng đời tài nguyên; nó không thay đổi tính chất của API. Nếu openCursor, readRows hoặc close là blocking, pipeline vẫn có thể chặn thread. Cần cô lập toàn bộ thao tác blocking tại ranh giới phù hợp, thường bằng subscribeOn(Schedulers.boundedElastic()) cho nguồn blocking, và tránh chạy cleanup blocking trên event-loop.
+using manages the resource lifecycle; it does not change the nature of the API. If openCursor, readRows, or close is blocking, the pipeline can still block threads. Isolate all blocking operations at an appropriate boundary, typically with subscribeOn(Schedulers.boundedElastic()) for blocking sources, and avoid running blocking cleanup on the event loop.
 
-## 6. Dùng usingWhen cho tài nguyên bất đồng bộ
+## 6. Using usingWhen for Asynchronous Resources
 
-Một số tài nguyên cần được mở hoặc đóng bằng publisher, ví dụ connection R2DBC, session reactive hoặc transaction bất đồng bộ. usingWhen cho phép định nghĩa publisher cleanup riêng cho ba trường hợp:
+Some resources must be opened or closed via a publisher, such as an R2DBC connection, reactive session, or asynchronous transaction. usingWhen lets you define separate cleanup publishers for three cases:
 
-- asyncComplete: cleanup khi source hoàn tất bình thường.
-- asyncError: cleanup khi source phát lỗi; callback nhận cả resource và lỗi gốc.
-- asyncCancel: cleanup khi subscription bị hủy.
+- asyncComplete: cleanup when the source completes normally.
+- asyncError: cleanup when the source emits an error; the callback receives both the resource and the original error.
+- asyncCancel: cleanup when the subscription is cancelled.
 
-Ví dụ quản lý một session:
+Example managing a session:
 
 ~~~java
 Flux<Row> rows = Flux.usingWhen(
@@ -148,9 +148,9 @@ Flux<Row> rows = Flux.usingWhen(
 );
 ~~~
 
-Ví dụ giả định open() trả về Publisher<Session>, query trả về publisher các hàng dữ liệu và close() trả về publisher hoàn tất khi đóng session. Mỗi nhánh kết thúc dùng cleanup reactive tương ứng. Trong ví dụ đơn giản, cả ba nhánh đều đóng session; trong một transaction, complete có thể commit rồi đóng, còn error/cancel có thể rollback rồi đóng.
+The example assumes open() returns Publisher<Session>, query returns a publisher of data rows, and close() returns a publisher that completes when the session closes. Each termination branch uses the corresponding reactive cleanup. In the simple example, all three branches close the session; in a transaction, complete might commit and then close, while error/cancel might roll back and then close.
 
-Ví dụ transaction:
+Transaction example:
 
 ~~~java
 Flux<Row> rows = Flux.usingWhen(
@@ -164,64 +164,64 @@ Flux<Row> rows = Flux.usingWhen(
 );
 ~~~
 
-Đây là mẫu minh họa và giả định các phương thức commit, rollback và close trả về publisher hoàn tất. Trong ứng dụng thật, cần bảo đảm connection vẫn được đóng nếu commit hoặc rollback thất bại; cần định nghĩa cách kết hợp lỗi cleanup với lỗi gốc, timeout cho cleanup và metric/cảnh báo khi giải phóng tài nguyên không thành công. Không để một lỗi rollback khiến connection bị bỏ lại mà không có cơ chế đóng hoặc thu hồi.
+This is an illustrative pattern assuming commit, rollback, and close return completing publishers. In a real application, ensure the connection is still closed if commit or rollback fails; define how cleanup errors combine with the original error, set cleanup timeouts, and add metrics/alerts when resource release fails. Do not let a rollback failure leave a connection behind without closing or reclaiming it.
 
-usingWhen điều phối cleanup bất đồng bộ theo nhánh kết thúc và gắn nó với vòng đời resource. Vì cleanup có thể cần thời gian, tín hiệu kết thúc của source được phối hợp với quá trình cleanup theo semantics của operator. Khi cancellation xảy ra, downstream đã yêu cầu ngừng tiêu thụ nên không nhận một onComplete thay thế; nhánh cleanup cancellation vẫn cần được chạy và kiểm thử riêng.
+usingWhen coordinates asynchronous cleanup per termination branch and ties it to the resource lifecycle. Because cleanup may take time, the source's termination signal is coordinated with cleanup according to the operator's semantics. When cancellation occurs, downstream has already requested to stop consuming and thus does not receive a substitute onComplete; the cancellation cleanup branch still needs to run and be tested separately.
 
-## 7. Xử lý lỗi cleanup
+## 7. Handling Cleanup Errors
 
-Cleanup cũng là một thao tác có thể thất bại. Ví dụ, đóng connection có thể gặp lỗi mạng; ghi log audit có thể không truy cập được storage; rollback có thể thất bại vì connection đã mất.
+Cleanup is also an operation that can fail. For instance, closing a connection may hit a network error; writing an audit log may fail to reach storage; rolling back may fail because the connection was lost.
 
-Khi cleanup lỗi, cần xác định chính sách:
+When cleanup fails, define a policy:
 
-- Nếu source hoàn tất nhưng cleanup thất bại, ứng dụng có nên coi toàn bộ thao tác là thất bại không?
-- Nếu source đã lỗi và cleanup cũng lỗi, lỗi nào là lỗi chính, lỗi nào được ghi nhận bổ sung?
-- Nếu cancellation xảy ra, cleanup lỗi sẽ được quan sát và cảnh báo ở đâu khi downstream không còn nhận terminal signal?
-- Có cần retry cleanup không, và retry có an toàn/idempotent không?
-- Có cơ chế timeout để cleanup không treo vô hạn không?
+- If the source completed but cleanup failed, should the application treat the whole operation as failed?
+- If the source already failed and cleanup also failed, which error is primary and which is recorded additionally?
+- If cancellation occurred, where will a cleanup failure be observed and alerted since downstream no longer receives terminal signals?
+- Should cleanup be retried, and is retrying safe/idempotent?
+- Is there a timeout mechanism so cleanup does not hang indefinitely?
 
-Không nên âm thầm bỏ qua lỗi cleanup quan trọng. Với connection pool, lỗi đóng hoặc trả connection có thể gây rò rỉ slot và làm cạn pool. Với transaction, lỗi rollback cần được ghi nhận vì trạng thái dữ liệu có thể không rõ ràng. Cần dùng logging/metric có correlation ID để liên kết lỗi cleanup với subscription và thao tác nghiệp vụ ban đầu.
+Do not silently ignore important cleanup errors. With connection pools, failing to close or return a connection can leak slots and exhaust the pool. With transactions, rollback failures must be recorded because data state may be uncertain. Use logging/metrics with a correlation ID to link cleanup errors to the subscription and original business operation.
 
-Với usingWhen, các publisher cleanup phải được thiết kế để hoàn tất hữu hạn và xử lý lỗi rõ ràng. Nếu cần giữ lỗi gốc cùng lỗi cleanup, hãy dùng cách biểu diễn lỗi hoặc logging phù hợp thay vì vô tình ghi đè thông tin nguyên nhân.
+With usingWhen, cleanup publishers must be designed to complete in bounded time and handle errors explicitly. If you need to preserve the original error alongside the cleanup error, use appropriate error representation or logging rather than accidentally overwriting root-cause details.
 
-## 8. Cancellation không đồng nghĩa với lỗi
+## 8. Cancellation Does Not Mean Error
 
-Khi consumer gọi dispose() hoặc framework hủy subscription, doOnCancel và doFinally(CANCEL) có thể quan sát việc hủy. doOnError không chạy chỉ vì cancellation; cancellation không phải một exception.
+When a consumer calls dispose() or the framework cancels a subscription, doOnCancel and doFinally(CANCEL) can observe the cancellation. doOnError does not run merely because of cancellation; cancellation is not an exception.
 
 ~~~java
 Disposable subscription = Flux.interval(Duration.ofSeconds(1))
-    .doOnCancel(() -> log.info("Consumer không cần dữ liệu nữa"))
-    .doFinally(signal -> log.info("Nguồn kết thúc: {}", signal))
+    .doOnCancel(() -> log.info("Consumer no longer needs data"))
+    .doFinally(signal -> log.info("Source ended: {}", signal))
     .subscribe(this::handleTick);
 
-// Khi component kết thúc vòng đời:
+// When the component ends its lifecycle:
 subscription.dispose();
 ~~~
 
-Đối với luồng dài hạn do component tự sở hữu, hãy giữ Disposable và dispose khi component không còn cần dữ liệu. Với request được quản lý bởi Spring WebFlux, thường nên trả publisher để framework truyền cancellation khi client ngắt kết nối. Không tự subscribe trong service chỉ để bắt đầu chạy, vì subscription riêng đó có thể sống lâu hơn request và không còn được caller quản lý.
+For long-lived streams owned by a component itself, keep the Disposable and dispose it when the component no longer needs data. For requests managed by Spring WebFlux, usually return the publisher so the framework propagates cancellation when the client disconnects. Do not manually subscribe inside a service just to start execution, because that detached subscription may outlive the request and no longer be managed by the caller.
 
-Cancellation cũng không bảo đảm thu hồi side effect đã gửi ra hệ thống khác. Nếu request thanh toán đã đến server, việc client hủy chờ response không có nghĩa thanh toán đã rollback. Với thao tác có side effect, cần idempotency key, truy vấn trạng thái hoặc quy trình bù trừ nghiệp vụ.
+Cancellation also does not guarantee undoing side effects already sent to another system. If a payment request has reached the server, the client cancelling its wait for the response does not mean the payment rolled back. For operations with side effects, use idempotency keys, status queries, or business compensation workflows.
 
-## 9. Toán tử take: downstream hoàn tất, upstream bị hủy
+## 9. The take Operator: Downstream Completes, Upstream Is Cancelled
 
-Một trường hợp dễ gây nhầm là toán tử downstream tự kết thúc sau khi nhận đủ dữ liệu. Ví dụ:
+An easily confused case is a downstream operator completing on its own after receiving enough data. Example:
 
 ~~~java
 Flux<Long> firstTick = Flux.interval(Duration.ofSeconds(1))
-    .doOnCancel(() -> log.info("Interval bị hủy"))
+    .doOnCancel(() -> log.info("Interval was cancelled"))
     .take(1)
-    .doOnComplete(() -> log.info("Consumer đã nhận đủ một tick"));
+    .doOnComplete(() -> log.info("Consumer received one tick"));
 ~~~
 
-Sau phần tử đầu tiên, take(1) phát onComplete cho downstream và hủy subscription upstream để ngăn tick tiếp theo. Vì vậy, cùng một luồng có thể quan sát cancellation ở phía nguồn và completion ở phía consumer.
+After the first element, take(1) emits onComplete downstream and cancels the upstream subscription to prevent subsequent ticks. Consequently, the same stream can observe cancellation on the source side and completion on the consumer side.
 
-Điều này có ý nghĩa khi quản lý tài nguyên: resource gắn với nguồn cần được giải phóng khi take hủy upstream, dù consumer cuối cùng nhìn thấy hoàn tất bình thường. using và usingWhen giúp gắn cleanup với vòng đời nguồn thay vì chỉ dựa vào terminal signal mà subscriber cuối cùng nhận.
+This matters for resource management: a resource attached to the source must be released when take cancels upstream, even though the final consumer sees normal completion. using and usingWhen tie cleanup to the source lifecycle rather than relying solely on the terminal signal received by the final subscriber.
 
-## 10. Không dùng doOnComplete/doOnError để thay thế cleanup chung
+## 10. Do Not Use doOnComplete/doOnError to Replace Unified Cleanup
 
-Nếu chỉ đóng tài nguyên trong doOnComplete, tài nguyên có thể bị rò rỉ khi publisher phát lỗi hoặc bị hủy. Nếu chỉ đóng trong doOnError, tài nguyên bị rò rỉ khi hoàn tất bình thường hoặc cancellation. Nếu lặp lại cùng một lệnh cleanup trong cả ba hook, rất dễ bỏ sót một nhánh hoặc gọi cleanup nhiều lần khi logic phức tạp.
+If you close a resource only in doOnComplete, the resource can leak when the publisher emits an error or is cancelled. If you close only in doOnError, the resource leaks on normal completion or cancellation. Repeating the same cleanup call across all three hooks makes it easy to miss a branch or invoke cleanup multiple times when logic grows complex.
 
-Mẫu nên tránh:
+Pattern to avoid:
 
 ~~~java
 return source
@@ -230,11 +230,11 @@ return source
     .doOnCancel(resource::close);
 ~~~
 
-Mẫu này còn có nguy cơ close() ném exception hoặc chạy trên thread không phù hợp. Nếu resource được tạo cho subscription, hãy để using hoặc usingWhen quản lý quyền sở hữu và cleanup. Chỉ dùng các hook riêng khi cần hành động quan sát theo từng kiểu kết thúc.
+This pattern also risks close() throwing an exception or running on an inappropriate thread. If the resource is created per subscription, let using or usingWhen manage ownership and cleanup. Use individual hooks only when per-termination-type observation actions are needed.
 
-## 11. Cleanup phần tử bị loại bỏ trong pipeline
+## 11. Cleaning Up Discarded Elements in the Pipeline
 
-Ngoài việc cleanup toàn bộ resource của subscription, một số toán tử có thể loại bỏ phần tử đã được prefetch hoặc buffer khi cancellation, filtering hoặc thay đổi luồng xảy ra. Nếu mỗi phần tử giữ một tài nguyên riêng, ví dụ buffer chứa payload có reference-count hoặc đối tượng cần release, cần xem xét hook doOnDiscard tại vị trí phù hợp.
+Beyond cleaning up the overall subscription resource, certain operators can discard prefetched or buffered elements when cancellation, filtering, or stream switching occurs. If each element holds its own resource, such as a reference-counted payload buffer or an object needing release, consider the doOnDiscard hook at an appropriate position.
 
 ~~~java
 Flux<Payload> payloads = source
@@ -242,13 +242,13 @@ Flux<Payload> payloads = source
     .doOnDiscard(Payload.class, Payload::release);
 ~~~
 
-Ví dụ giả định Payload có phương thức release() và các toán tử trên đường đi hỗ trợ discard hook theo semantics của Reactor. doOnDiscard không phải cleanup chung cho mọi object; nó chỉ xử lý những phần tử bị một số toán tử loại bỏ và được thông báo theo cơ chế discard. Hãy kiểm tra toán tử nào hỗ trợ hook này và tránh release một object vẫn còn được consumer khác sở hữu.
+The example assumes Payload has a release() method and operators along the path support the discard hook per Reactor's semantics. doOnDiscard is not a general cleanup mechanism for every object; it only handles elements discarded by supporting operators and notified through the discard mechanism. Check which operators support this hook and avoid releasing an object still owned by another consumer.
 
-## 12. Kiểm thử từng kiểu kết thúc
+## 12. Testing Each Termination Type
 
-Một bộ test tốt cần xác minh hành động quan sát và cleanup cho cả complete, error và cancel. StepVerifier cho phép điều khiển terminal signal; AtomicBoolean hoặc counter có thể dùng để kiểm tra hook đã chạy.
+A thorough test suite must verify observation and cleanup actions for complete, error, and cancel. StepVerifier lets you drive terminal signals; AtomicBoolean or counters can verify that hooks ran.
 
-### Kiểm tra completion
+### Testing Completion
 
 ~~~java
 AtomicBoolean completed = new AtomicBoolean();
@@ -266,7 +266,7 @@ assertTrue(completed.get());
 assertEquals(SignalType.ON_COMPLETE, finalSignal.get());
 ~~~
 
-### Kiểm tra error
+### Testing Error
 
 ~~~java
 AtomicBoolean failed = new AtomicBoolean();
@@ -285,7 +285,7 @@ assertTrue(failed.get());
 assertEquals(SignalType.ON_ERROR, finalSignal.get());
 ~~~
 
-### Kiểm tra cancellation
+### Testing Cancellation
 
 ~~~java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -303,11 +303,11 @@ assertTrue(cancelled.get());
 assertEquals(SignalType.CANCEL, finalSignal.get());
 ~~~
 
-Các ví dụ giả định đã import Reactor, Reactor Test, JUnit assertions và các kiểu Java cần thiết. Không dùng Thread.sleep để chờ cancellation; thenCancel điều khiển việc hủy trong test. Với timer, có thể dùng withVirtualTime để kiểm tra thời gian mà không phụ thuộc tốc độ máy.
+These examples assume Reactor, Reactor Test, JUnit assertions, and required Java types are imported. Do not use Thread.sleep to wait for cancellation; thenCancel drives cancellation in tests. For timers, use withVirtualTime to test timing without depending on machine speed.
 
-### Kiểm tra using giải phóng resource
+### Testing That using Releases Resources
 
-Có thể xác minh cleanup được gọi khi hoàn tất, lỗi và cancellation. Ví dụ kiểm tra cancellation:
+You can verify cleanup is called on completion, error, and cancellation. Example testing cancellation:
 
 ~~~java
 AtomicBoolean closed = new AtomicBoolean();
@@ -331,48 +331,48 @@ StepVerifier.withVirtualTime(() ->
 assertTrue(closed.get());
 ~~~
 
-Nguồn timer được tạo bên trong supplier của withVirtualTime để scheduler ảo được cài trước khi publisher tạo timer. Đoạn minh họa nhấn mạnh việc cleanup khi hủy; nên có test riêng cho complete và error để xác minh cả ba nhánh. Với usingWhen, cần kiểm tra publisher cleanup tương ứng được subscribe và hoàn tất, đồng thời kiểm tra trường hợp cleanup lỗi.
+The timer source is created inside the withVirtualTime supplier so the virtual scheduler is installed before the publisher creates the timer. The snippet highlights cleanup on cancel; write separate tests for complete and error to verify all three branches. With usingWhen, test that the corresponding cleanup publisher is subscribed to and completes, and also test cleanup failure cases.
 
-## 13. Checklist chọn hook và resource operator
+## 13. Checklist for Choosing Hooks and Resource Operators
 
-| Nhu cầu | Công cụ nên cân nhắc |
+| Need | Tool to consider |
 | --- | --- |
-| Chỉ ghi nhận hoàn tất bình thường | doOnComplete hoặc doOnSuccess với Mono |
-| Ghi nhận lỗi cùng exception | doOnError |
-| Ghi nhận yêu cầu hủy | doOnCancel |
-| Ghi nhận mọi kiểu kết thúc | doFinally |
-| Hành động sau complete/error, không cần cancel | doAfterTerminate |
-| Tạo và đóng resource đồng bộ theo subscription | using |
-| Tạo và cleanup resource bất đồng bộ | usingWhen |
-| Giải phóng phần tử bị discard bởi toán tử hỗ trợ | doOnDiscard |
+| Observe only normal completion | doOnComplete, or doOnSuccess for Mono |
+| Observe error with exception | doOnError |
+| Observe cancellation request | doOnCancel |
+| Observe all termination types | doFinally |
+| Action after complete/error, cancel not needed | doAfterTerminate |
+| Create and close synchronous resource per subscription | using |
+| Create and clean up asynchronous resource | usingWhen |
+| Release elements discarded by supporting operators | doOnDiscard |
 
-Trước khi triển khai, hãy xác định:
+Before implementing, determine:
 
-1. Ai sở hữu resource và subscription?
-2. Resource được tạo khi assembly hay khi subscribe?
-3. Cleanup cần chạy ở complete, error và cancel như thế nào?
-4. Cleanup là đồng bộ hay bất đồng bộ? Có blocking không?
-5. Cleanup có thể thất bại, timeout hoặc cần retry không?
-6. Cancellation có thể đến trong khi callback hoặc I/O đang chạy không?
-7. Có phần tử bị discard cần giải phóng riêng không?
-8. Test có xác minh đủ ba nhánh và lỗi cleanup không?
+1. Who owns the resource and the subscription?
+2. Is the resource created at assembly time or at subscribe time?
+3. How should cleanup run on complete, error, and cancel?
+4. Is cleanup synchronous or asynchronous? Is it blocking?
+5. Can cleanup fail, time out, or need retries?
+6. Can cancellation arrive while a callback or I/O is executing?
+7. Are there discarded elements requiring separate release?
+8. Do tests verify all three branches and cleanup failures?
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-- **Coi cancellation là onError:** cancel là yêu cầu từ subscriber, không phải exception terminal.
-- **Chỉ cleanup trong doOnComplete:** tài nguyên có thể rò rỉ khi lỗi hoặc bị hủy.
-- **Chỉ cleanup trong doOnError:** bỏ sót hoàn tất và cancellation.
-- **Dùng doFinally cho cleanup bất đồng bộ:** callback không trả publisher để chờ thao tác đóng; dùng usingWhen.
-- **Mở resource trước subscription:** publisher có thể không bao giờ được subscribe hoặc bị subscribe nhiều lần; tạo resource bên trong using/usingWhen.
-- **Dùng chung một resource mutable giữa nhiều subscription:** có thể đóng resource khi subscription khác vẫn đang sử dụng.
-- **Giả định dispose ngắt callback đang chạy:** cancellation không tự interrupt thread hoặc rollback I/O đã gửi.
-- **Không kiểm tra lỗi cleanup:** connection hoặc transaction có thể ở trạng thái không rõ ràng.
-- **Nhầm complete downstream với complete upstream:** toán tử như take có thể complete downstream sau khi cancel upstream.
-- **Dùng doOnDiscard như cleanup cho mọi object:** chỉ phần tử bị discard qua toán tử hỗ trợ mới được xử lý bởi hook này.
-- **Chặn event-loop trong cleanup:** đóng tài nguyên blocking trên thread quan trọng có thể làm nghẽn các request khác.
+- **Treating cancellation as onError:** cancel is a request from the subscriber, not a terminal exception.
+- **Cleaning up only in doOnComplete:** resources can leak on error or cancellation.
+- **Cleaning up only in doOnError:** misses normal completion and cancellation.
+- **Using doFinally for asynchronous cleanup:** the callback does not return a publisher to await closing; use usingWhen.
+- **Opening resources before subscription:** the publisher may never be subscribed to or may be subscribed to multiple times; create resources inside using/usingWhen.
+- **Sharing a single mutable resource across multiple subscriptions:** one subscription may close the resource while another is still using it.
+- **Assuming dispose interrupts an active callback:** cancellation does not automatically interrupt threads or roll back dispatched I/O.
+- **Not checking cleanup errors:** connections or transactions may be left in an unclear state.
+- **Confusing downstream complete with upstream complete:** operators like take can complete downstream after cancelling upstream.
+- **Using doOnDiscard as cleanup for every object:** only elements discarded via supporting operators are handled by this hook.
+- **Blocking the event loop in cleanup:** closing blocking resources on critical threads can stall other requests.
 
-## 15. Ghi nhớ khi quản lý vòng đời
+## 15. Key Takeaways for Lifecycle Management
 
-Hoàn tất, lỗi và cancellation là ba nhánh khác nhau của vòng đời subscription. doOnComplete, doOnError và doOnCancel quan sát riêng từng nhánh; doFinally quan sát tất cả và cho biết loại kết thúc. Các hook phù hợp với logging, metric và hành động đồng bộ nhẹ. Khi tài nguyên được tạo cho từng subscription, using quản lý resource đồng bộ còn usingWhen quản lý resource có cleanup bất đồng bộ và cho phép định nghĩa riêng nhánh complete, error, cancel.
+Completion, error, and cancellation are three distinct branches of a subscription lifecycle. doOnComplete, doOnError, and doOnCancel observe each branch individually; doFinally observes all of them and reports the termination type. Hooks are suited for logging, metrics, and lightweight synchronous actions. When resources are created per subscription, using manages synchronous resources while usingWhen manages resources with asynchronous cleanup and lets you define separate complete, error, and cancel branches.
 
-Hãy gắn quyền sở hữu tài nguyên với subscription, giải phóng nó trong mọi đường kết thúc, xác định cách xử lý khi cleanup thất bại và kiểm thử cả ba nhánh. Đặc biệt, cancellation không phải rollback: các side effect đã gửi đến hệ thống bên ngoài cần idempotency, đối soát hoặc cơ chế bù trừ riêng. Thiết kế lifecycle rõ ràng giúp pipeline Reactor giữ được tính đúng đắn khi request hoàn tất, gặp lỗi hoặc không còn consumer cần kết quả.
+Bind resource ownership to the subscription, release it on every termination path, define how cleanup failures are handled, and test all three branches. In particular, cancellation is not rollback: side effects already sent to external systems require idempotency, reconciliation, or separate compensation mechanisms. A clear lifecycle design ensures Reactor pipelines remain correct when requests complete, encounter errors, or no longer have a consumer needing results.

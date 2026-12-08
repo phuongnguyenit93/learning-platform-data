@@ -1,348 +1,348 @@
-# Xác định mục tiêu kinh doanh, phạm vi vấn đề và các bên liên quan
+# Identifying Business Goals, Problem Scope, and Stakeholders
 
-Trong Domain-Driven Design (DDD), khám phá nghiệp vụ bắt đầu bằng việc hiểu doanh nghiệp đang cố gắng đạt được điều gì, vấn đề nào đang cản trở kết quả đó và những ai có kiến thức hoặc quyền quyết định liên quan. Đây là bước tìm hiểu **không gian vấn đề** trước khi thiết kế **không gian giải pháp**.
+In Domain-Driven Design (DDD), domain discovery begins with understanding what the business is trying to achieve, what problem is blocking that outcome, and who holds the relevant knowledge or decision-making authority. This is the step of exploring the **problem space** before designing the **solution space**.
 
-Một nhóm phát triển có thể xây dựng phần mềm đúng yêu cầu được ghi trong ticket nhưng vẫn giải quyết sai vấn đề. Chẳng hạn, yêu cầu “thêm nút xác nhận tồn kho” mô tả một giải pháp được đề xuất; nó chưa giải thích vì sao tồn kho cần được xác nhận, ai gặp khó khăn, tổn thất hiện tại là gì hay kết quả kinh doanh nào cần thay đổi. DDD yêu cầu nhóm cùng chuyên gia nghiệp vụ làm rõ những câu hỏi đó trước khi quyết định mô hình phần mềm.
+A development team can build software that matches every requirement written in a ticket and still solve the wrong problem. For example, a request to "add an inventory confirmation button" describes a proposed solution; it does not explain why inventory needs to be confirmed, who is experiencing difficulty, what the current loss is, or which business outcome needs to change. DDD requires the team to work with domain experts to clarify those questions before deciding on the software model.
 
-## 1. Vì sao phải khám phá mục tiêu và phạm vi trước?
+## 1. Why Discover Goals and Scope First?
 
-DDD xem phần mềm là một mô hình phục vụ một miền nghiệp vụ cụ thể. Chất lượng mô hình phụ thuộc nhiều vào mức độ nhóm hiểu miền đó. Nếu bắt đầu từ màn hình, bảng dữ liệu hoặc yêu cầu kỹ thuật, nhóm dễ đưa giả định của mình vào thiết kế và bỏ qua quy tắc thực tế của doanh nghiệp.
+DDD treats software as a model serving a specific business domain. The quality of the model depends heavily on how well the team understands that domain. If the team starts from screens, database tables, or technical requirements, it is easy to bake their own assumptions into the design and miss the business's actual rules.
 
-Khám phá nghiệp vụ giúp nhóm:
+Domain discovery helps the team:
 
-- **Chọn đúng vấn đề:** phân biệt triệu chứng, nguyên nhân và giải pháp đang được đề xuất.
-- **Tạo cùng một cách hiểu:** chuyên gia nghiệp vụ, người dùng, người quản lý và kỹ sư có thể dùng chung thuật ngữ và cùng mô tả một kết quả mong muốn.
-- **Đặt ranh giới hợp lý:** xác định phần nghiệp vụ cần nghiên cứu trong đợt này, các phần phụ thuộc và những gì nằm ngoài phạm vi.
-- **Ưu tiên giá trị:** tập trung vào vấn đề có ảnh hưởng đáng kể đến mục tiêu kinh doanh, thay vì cố gắng tự động hóa mọi quy trình.
-- **Chuẩn bị cho thiết kế chiến lược:** tạo cơ sở để nhận diện domain, subdomain, ranh giới ngữ cảnh (bounded context) và quan hệ giữa các ngữ cảnh ở những bước tiếp theo.
+- **Choose the right problem:** distinguish symptoms, root causes, and proposed solutions.
+- **Create a shared understanding:** domain experts, users, managers, and engineers can use common terminology and describe the same desired outcome.
+- **Set sensible boundaries:** determine which part of the business needs to be studied in this iteration, what dependencies exist, and what is out of scope.
+- **Prioritize value:** focus on problems that significantly impact business goals rather than trying to automate every process.
+- **Prepare for strategic design:** establish the basis for identifying domains, subdomains, bounded contexts, and relationships between contexts in subsequent steps.
 
-Khám phá không nhằm tạo ra một bản đặc tả đầy đủ mọi chức năng. Mục tiêu là đạt đủ hiểu biết để nhóm có thể đưa ra quyết định thiết kế có căn cứ và biết rõ điều gì vẫn cần xác minh.
+Discovery is not meant to produce a complete specification of every feature. The goal is to gain sufficient understanding so the team can make well-founded design decisions and clearly know what still needs verification.
 
-## 2. Phân biệt miền nghiệp vụ, mục tiêu và vấn đề
+## 2. Distinguishing Business Domain, Goal, and Problem
 
-Ba khái niệm này liên quan chặt chẽ nhưng trả lời những câu hỏi khác nhau.
+These three concepts are closely related, yet they answer different questions.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 |---|---|---|
-| **Domain (miền nghiệp vụ)** | Doanh nghiệp đang hoạt động trong lĩnh vực nghiệp vụ nào? | Bán lẻ trực tuyến, giáo dục trực tuyến, quản lý bảo hiểm |
-| **Business goal (mục tiêu kinh doanh)** | Doanh nghiệp muốn đạt được kết quả nào và vì sao kết quả đó quan trọng? | Giảm đơn hàng bị hủy vì thông tin tồn kho không chính xác |
-| **Problem (vấn đề)** | Điều gì đang xảy ra khiến mục tiêu chưa đạt được? | Nhiều kênh bán hàng cùng sử dụng số lượng tồn kho cũ nên có thể nhận đơn vượt quá lượng hàng thực tế |
-| **Proposed solution (giải pháp đề xuất)** | Một bên đang nghĩ đến cách xử lý nào? | Đồng bộ tồn kho thường xuyên hơn hoặc bổ sung bước giữ hàng |
+| **Domain** | What area of business is the enterprise operating in? | Online retail, online education, insurance management |
+| **Business goal** | What outcome does the enterprise want to achieve, and why is it important? | Reduce orders canceled due to inaccurate inventory information |
+| **Problem** | What is happening that prevents the goal from being achieved? | Multiple sales channels use stale inventory counts, so they may accept orders exceeding actual stock |
+| **Proposed solution** | What approach is one party considering? | Synchronize inventory more frequently or add a stock reservation step |
 
-Domain là bối cảnh rộng của hoạt động kinh doanh. Mục tiêu mô tả trạng thái doanh nghiệp muốn đạt. Vấn đề giải thích khoảng cách giữa trạng thái hiện tại và trạng thái mong muốn. Giải pháp là một giả thuyết về cách thu hẹp khoảng cách đó; nó cần được đánh giá sau khi vấn đề đã rõ.
+The domain is the broad context of business activity. The goal describes the state the enterprise wants to reach. The problem explains the gap between the current state and the desired state. A solution is a hypothesis about how to close that gap; it should be evaluated after the problem is clear.
 
-### 2.1. Viết mục tiêu theo kết quả
+### 2.1. Writing Goals in Terms of Outcomes
 
-Một mục tiêu tốt mô tả kết quả có ý nghĩa đối với doanh nghiệp hoặc khách hàng. “Xây dựng dịch vụ tồn kho mới” là mục tiêu triển khai. “Giảm số đơn hàng bị xác nhận nhưng không thể giao” mới mô tả kết quả nghiệp vụ.
+A good goal describes an outcome that is meaningful to the business or customers. "Build a new inventory service" is an implementation goal. "Reduce the number of confirmed orders that cannot be fulfilled" describes a business outcome.
 
-Khi làm rõ mục tiêu, hãy hỏi:
+When clarifying a goal, ask:
 
-1. Ai được hưởng lợi nếu mục tiêu đạt được?
-2. Giá trị nào được tạo ra hoặc tổn thất nào được giảm đi?
-3. Vì sao mục tiêu này quan trọng ở thời điểm hiện tại?
-4. Có thể quan sát hoặc đo lường kết quả bằng dữ liệu nào?
-5. Ai có quyền xác nhận rằng kết quả đã đạt?
+1. Who benefits if the goal is achieved?
+2. What value is created or what loss is reduced?
+3. Why is this goal important right now?
+4. What data can be used to observe or measure the outcome?
+5. Who has the authority to confirm that the outcome has been achieved?
 
-Mục tiêu có thể gồm nhiều loại giá trị: tăng doanh thu, giảm chi phí, giảm rủi ro, tuân thủ quy định, cải thiện trải nghiệm, tăng khả năng vận hành hoặc rút ngắn thời gian xử lý. Không nên mặc định mọi dự án đều phải tối ưu doanh thu.
+Goals can cover many types of value: increasing revenue, reducing cost, reducing risk, regulatory compliance, improving experience, increasing operational capability, or shortening processing time. Do not assume every project must optimize revenue.
 
-### 2.2. Chuyển yêu cầu giải pháp thành câu hỏi về vấn đề
+### 2.2. Turning Solution Requests into Problem Questions
 
-Khi nhận một yêu cầu đã gắn với giải pháp, hãy tạm hoãn việc chọn công nghệ và hỏi ngược về tình huống thực tế.
+When receiving a request that is already tied to a solution, pause technology selection and ask backward about the real-world situation.
 
-| Yêu cầu được nêu | Câu hỏi khám phá |
+| Stated Request | Discovery Questions |
 |---|---|
-| “Cần thêm màn hình duyệt đơn” | Quyết định nào đang thiếu? Ai cần đưa ra quyết định? Điều gì xảy ra nếu không duyệt? |
-| “Cần đồng bộ dữ liệu theo thời gian thực” | Dữ liệu nào cần mới, mới đến mức nào và quyết định nghiệp vụ nào phụ thuộc vào độ mới đó? |
-| “Cần một báo cáo tổng hợp” | Ai sử dụng báo cáo, họ cần quyết định điều gì và thông tin hiện tại chưa đáp ứng ở điểm nào? |
-| “Cần tự động hóa quy trình” | Bước nào đang tốn công hoặc gây lỗi? Quy tắc nào có thể tự động hóa và trường hợp nào vẫn cần con người xử lý? |
+| "Need to add an order approval screen" | What decision is missing? Who needs to make the decision? What happens if it is not approved? |
+| "Need real-time data synchronization" | Which data needs to be fresh, how fresh does it need to be, and which business decision depends on that freshness? |
+| "Need a summary report" | Who uses the report, what do they need to decide, and how does current information fall short? |
+| "Need to automate the process" | Which step is labor-intensive or error-prone? Which rules can be automated, and which cases still require human handling? |
 
-Không phải giải pháp được đề xuất nào cũng sai. Nó chỉ chưa phải bằng chứng rằng nhóm đã hiểu vấn đề. Sau khi làm rõ bối cảnh và tiêu chí thành công, nhóm có thể xác nhận, điều chỉnh hoặc loại bỏ giải pháp đó.
+Not every proposed solution is wrong. It simply is not yet evidence that the team understands the problem. After clarifying the context and success criteria, the team can confirm, adjust, or discard that solution.
 
-## 3. Xác định và mô tả vấn đề
+## 3. Identifying and Describing the Problem
 
-Một vấn đề nghiệp vụ nên được mô tả bằng sự kiện quan sát được, tác động và bối cảnh xảy ra. Tránh các kết luận mơ hồ như “hệ thống chậm”, “quy trình kém hiệu quả” hoặc “người dùng khó sử dụng” nếu chưa có ví dụ cụ thể.
+A business problem should be described using observable events, impact, and the context in which it occurs. Avoid vague conclusions such as "the system is slow," "the process is inefficient," or "hard for users to use" without concrete examples.
 
-Có thể dùng cấu trúc sau để tạo bản mô tả ban đầu:
+You can use the following structure to draft an initial description:
 
-> Khi **[đối tượng/tình huống]**, **[điều gì đang xảy ra]**, khiến **[đối tượng chịu ảnh hưởng]** gặp **[tác động nghiệp vụ]**. Điều này làm cho **[mục tiêu]** khó đạt được. Hiện nhóm biết **[bằng chứng]** và cần xác minh thêm **[giả định/câu hỏi]**.
+> When **[subject/situation]**, **[what is happening]**, causing **[affected party]** to suffer **[business impact]**. This makes **[goal]** hard to achieve. Currently the team knows **[evidence]** and still needs to verify **[assumptions/questions]**.
 
-Ví dụ:
+Example:
 
-> Khi nhiều kênh bán hàng nhận đơn gần như đồng thời, mỗi kênh có thể dựa trên một số lượng tồn kho chưa được cập nhật. Nhân viên vận hành phải liên hệ khách hàng để hủy hoặc đổi đơn, làm tăng chi phí xử lý và giảm độ tin cậy của dịch vụ. Doanh nghiệp muốn giảm số đơn đã xác nhận nhưng không thể giao. Nhóm cần kiểm tra thời điểm cập nhật tồn kho, quy tắc giữ hàng và cách xử lý khi hai đơn cùng tranh chấp một lượng hàng.
+> When multiple sales channels receive orders nearly simultaneously, each channel may rely on an inventory count that has not yet been updated. Operations staff have to contact customers to cancel or modify orders, increasing handling cost and reducing service reliability. The business wants to reduce the number of confirmed orders that cannot be delivered. The team needs to check inventory update timing, stock reservation rules, and how conflicts are handled when two orders compete for the same stock.
 
-### 3.1. Tách triệu chứng, nguyên nhân và hệ quả
+### 3.1. Separating Symptoms, Causes, and Consequences
 
-- **Triệu chứng** là dấu hiệu có thể quan sát: đơn bị hủy, nhân viên phải nhập lại dữ liệu, khách hàng gọi hỗ trợ nhiều lần.
-- **Nguyên nhân có thể có** là điều kiện hoặc quy tắc tạo ra triệu chứng: dữ liệu tồn kho bị trễ, chưa có quy tắc giữ hàng, các kênh áp dụng cách tính khả dụng khác nhau.
-- **Hệ quả** là ảnh hưởng đến khách hàng hoặc doanh nghiệp: mất doanh thu, tăng chi phí vận hành, giảm niềm tin hoặc tăng rủi ro.
+- **Symptoms** are observable signs: orders are canceled, staff have to re-enter data, customers call support repeatedly.
+- **Possible causes** are the conditions or rules that produce the symptoms: delayed inventory data, missing reservation rules, channels calculating available stock differently.
+- **Consequences** are the effects on customers or the business: lost revenue, higher operational costs, reduced trust, or increased risk.
 
-Không nên xem giả thuyết ban đầu là nguyên nhân đã được chứng minh. Hãy tìm tình huống, dữ liệu và người có thể xác nhận hoặc bác bỏ từng giả thuyết. Một triệu chứng có thể có nhiều nguyên nhân; một nguyên nhân cũng có thể tạo ra nhiều triệu chứng.
+Do not treat an initial hypothesis as a proven cause. Look for scenarios, data, and people who can confirm or refute each hypothesis. One symptom can have multiple causes; one cause can also produce multiple symptoms.
 
-### 3.2. Tìm hiểu quy trình và quy tắc thực tế
+### 3.2. Understanding Actual Processes and Rules
 
-Hãy yêu cầu người tham gia mô tả một trường hợp cụ thể gần đây, từ lúc sự việc bắt đầu đến khi được xử lý xong. Với từng bước, tìm hiểu:
+Ask participants to describe a specific recent case from the moment it started until it was resolved. For each step, explore:
 
-- Ai khởi tạo hoặc thực hiện bước đó?
-- Họ cần thông tin gì để hành động?
-- Họ dựa trên quy tắc hoặc điều kiện nào để quyết định?
-- Trường hợp bình thường diễn ra thế nào? Trường hợp ngoại lệ thì sao?
-- Hệ thống nào, bộ phận nào hoặc đối tác nào tham gia?
-- Dữ liệu được tạo, thay đổi, xác nhận hoặc bàn giao ở đâu?
-- Khi có sai lệch, ai phát hiện và ai có quyền xử lý?
+- Who initiates or performs that step?
+- What information do they need to act?
+- What rules or conditions do they rely on to decide?
+- How does a normal case unfold? What about exceptional cases?
+- Which systems, departments, or partners are involved?
+- Where is data created, modified, confirmed, or handed over?
+- When there is a discrepancy, who detects it and who has the authority to handle it?
 
-Các câu hỏi này giúp khám phá hành vi và quy tắc của miền nghiệp vụ, thay vì chỉ ghi lại tên màn hình hoặc các bước trên giao diện hiện tại.
+These questions help uncover the behavior and rules of the business domain, rather than merely recording screen names or steps in the current UI.
 
-## 4. Đặt ranh giới phạm vi vấn đề
+## 4. Setting Problem Scope Boundaries
 
-Phạm vi cho biết nhóm đang nghiên cứu phần nào của hoạt động nghiệp vụ, ở mức chi tiết nào và trong điều kiện nào. Nếu phạm vi quá rộng, nhóm khó thống nhất mục tiêu và khó xác định điểm kết thúc. Nếu phạm vi quá hẹp, nhóm có thể bỏ qua nguyên nhân hoặc phụ thuộc nằm ngoài một quy trình đơn lẻ.
+Scope indicates which part of business operations the team is studying, at what level of detail, and under what conditions. If the scope is too broad, the team struggles to agree on goals and define an endpoint. If the scope is too narrow, the team may miss causes or dependencies outside a single process.
 
-### 4.1. Xác định điểm bắt đầu và kết thúc
+### 4.1. Defining Start and End Points
 
-Mô tả luồng nghiệp vụ bằng một sự kiện hoặc điều kiện bắt đầu và một kết quả hoặc điều kiện kết thúc. Sau đó làm rõ các tình huống ngoại lệ quan trọng.
+Describe the business flow using a starting event or condition and an ending outcome or condition. Then clarify the important exceptional situations.
 
-Ví dụ với vấn đề tồn kho:
+Example for the inventory problem:
 
-- **Bắt đầu:** khách hàng gửi yêu cầu đặt một mặt hàng.
-- **Kết thúc dự kiến:** hệ thống xác nhận đơn với lượng hàng có thể đáp ứng, hoặc từ chối/đề xuất phương án khác theo quy tắc đã thống nhất.
-- **Ngoại lệ cần xem xét:** nhiều yêu cầu cùng lúc, hàng bị hư hỏng, đơn bị hủy trong lúc giữ hàng, dữ liệu kho chưa cập nhật hoặc kho không phản hồi.
+- **Start:** a customer submits a request to order an item.
+- **Expected end:** the system confirms the order with the fulfillable quantity, or rejects/proposes an alternative according to agreed rules.
+- **Exceptions to consider:** multiple simultaneous requests, damaged goods, order cancellation while stock is reserved, un-updated warehouse data, or an unresponsive warehouse.
 
-Điểm bắt đầu và kết thúc giúp nhóm xác định các tương tác cần hiểu. Chúng chưa mặc định rằng toàn bộ luồng phải nằm trong một service hay một bounded context.
+Start and end points help the team identify the interactions that need to be understood. They do not presume that the entire flow must belong to a single service or a single bounded context.
 
-### 4.2. Ghi rõ trong phạm vi và ngoài phạm vi
+### 4.2. Explicitly Stating In-Scope and Out-of-Scope
 
-Một bảng phạm vi đơn giản giúp các bên phát hiện bất đồng sớm.
+A simple scope table helps stakeholders spot disagreements early.
 
-| Trong phạm vi | Ngoài phạm vi ở đợt khám phá này |
+| In Scope | Out of Scope in This Discovery Iteration |
 |---|---|
-| Cách xác định lượng hàng có thể bán | Quy trình lựa chọn và ký hợp đồng với nhà cung cấp |
-| Quy tắc giữ hàng khi tiếp nhận đơn | Tối ưu tuyến đường giao hàng |
-| Xử lý hai yêu cầu cùng tranh chấp lượng hàng cuối | Chính sách tiếp thị và khuyến mãi |
-| Giải phóng lượng hàng khi đơn bị hủy | Hạch toán và đối soát thanh toán |
+| How sellable stock quantity is determined | Supplier selection and contracting process |
+| Stock reservation rules when receiving an order | Delivery route optimization |
+| Handling two requests competing for the last unit of stock | Marketing and promotion policies |
+| Releasing stock when an order is canceled | Accounting and payment reconciliation |
 
-Đây chỉ là ví dụ về cách ghi phạm vi. Trong dự án thực tế, nếu một phần ngoài phạm vi ảnh hưởng trực tiếp đến mục tiêu hoặc chứa quy tắc quan trọng, nhóm cần ghi nhận nó như một phụ thuộc hoặc câu hỏi mở. “Ngoài phạm vi” không có nghĩa là “không liên quan”.
+This is only an example of how to record scope. In a real project, if an out-of-scope area directly affects the goal or contains critical rules, the team must record it as a dependency or open question. "Out of scope" does not mean "unrelated."
 
-### 4.3. Xác định góc nhìn và giới hạn
+### 4.3. Identifying Perspectives and Constraints
 
-Phạm vi cần nêu rõ các giới hạn có thể làm thay đổi kết quả khám phá, chẳng hạn:
+Scope must state constraints that could alter discovery outcomes, such as:
 
-- Kênh bán hàng, loại sản phẩm, khu vực hoặc nhóm khách hàng được xem xét.
-- Quy trình hiện tại hay cả quy trình tương lai.
-- Giai đoạn thời gian và nguồn dữ liệu có thể truy cập.
-- Quy định pháp lý, hợp đồng, chính sách nội bộ hoặc yêu cầu kiểm toán.
-- Hệ thống cũ, đối tác và nhóm vận hành có liên quan.
-- Thời gian, ngân sách, nhân lực hoặc quyền truy cập bị giới hạn.
+- Sales channels, product types, regions, or customer segments under consideration.
+- Current process only or future process as well.
+- Time period and accessible data sources.
+- Legal regulations, contracts, internal policies, or audit requirements.
+- Legacy systems, partners, and operations teams involved.
+- Limited time, budget, staffing, or access permissions.
 
-Ghi rõ giả định và phụ thuộc. Ví dụ: “Nhóm giả định số liệu tồn kho tại kho là nguồn dữ liệu vận hành chính; cần xác nhận với quản lý kho.” Một giả định được ghi lại có thể được kiểm tra; một giả định không được nói ra thường biến thành lỗi thiết kế.
+Document assumptions and dependencies explicitly. For example: "The team assumes warehouse inventory figures are the primary operational data source; needs confirmation from the warehouse manager." A documented assumption can be tested; an unspoken assumption often turns into a design defect.
 
-## 5. Nhận diện và phân tích các bên liên quan
+## 5. Identifying and Analyzing Stakeholders
 
-**Stakeholder (bên liên quan)** là cá nhân, nhóm hoặc tổ chức có lợi ích, trách nhiệm, ảnh hưởng hoặc chịu tác động bởi vấn đề và kết quả của dự án. Stakeholder không chỉ là người trực tiếp sử dụng phần mềm.
+A **stakeholder** is an individual, group, or organization that has an interest, responsibility, influence, or is affected by the problem and project outcomes. Stakeholders are not just the direct users of the software.
 
-Trong DDD, cần tìm được những người hiểu các quy tắc nghiệp vụ và có thể giải thích vì sao quy trình hoạt động như hiện tại. Những người này thường là **domain expert (chuyên gia miền nghiệp vụ)**. Một domain expert có thể là nhân viên vận hành lâu năm, chuyên viên nghiệp vụ, quản lý quy trình hoặc người chịu trách nhiệm về một quyết định chuyên môn. Chức danh cao không tự động đồng nghĩa với hiểu sâu mọi quy tắc; người trực tiếp xử lý ngoại lệ đôi khi nắm kiến thức mà tài liệu chính thức không thể hiện.
+In DDD, it is essential to find people who understand the business rules and can explain why processes work the way they do today. These people are often **domain experts**. A domain expert may be a veteran operations staff member, a business specialist, a process manager, or someone accountable for a specialized decision. Senior job titles do not automatically equate to deep knowledge of all rules; people who handle exceptions directly sometimes hold knowledge that formal documentation fails to capture.
 
-### 5.1. Các nhóm stakeholder thường gặp
+### 5.1. Common Stakeholder Groups
 
-| Nhóm | Mối quan tâm hoặc đóng góp | Điều cần xác minh |
+| Group | Interests or Contributions | What to Verify |
 |---|---|---|
-| Nhà tài trợ, lãnh đạo nghiệp vụ | Mục tiêu, giá trị, ngân sách và mức ưu tiên | Ai chịu trách nhiệm cuối cùng về kết quả? |
-| Chủ sở hữu sản phẩm hoặc quy trình | Phạm vi, ưu tiên, quyết định nghiệp vụ | Ai có quyền chốt phạm vi và xử lý xung đột ưu tiên? |
-| Domain expert | Thuật ngữ, quy tắc, ngoại lệ và lịch sử nghiệp vụ | Ai có kinh nghiệm thực tế với các trường hợp khó? |
-| Người dùng trực tiếp | Công việc hằng ngày, điểm đau và cách xử lý hiện tại | Những vai trò nào có quy trình khác nhau? |
-| Vận hành và hỗ trợ | Khả năng vận hành, xử lý sự cố và bàn giao | Ai tiếp nhận khi quy trình thất bại? |
-| Tài chính, pháp chế, an toàn hoặc tuân thủ | Rủi ro, kiểm soát, nghĩa vụ và bằng chứng | Có quy định hoặc giới hạn bắt buộc nào? |
-| Đội kỹ thuật và kiến trúc | Hệ thống liên quan, dữ liệu, tích hợp và giới hạn kỹ thuật | Những phụ thuộc kỹ thuật nào ảnh hưởng đến phạm vi? |
-| Đối tác hoặc nhà cung cấp | Cam kết dịch vụ, dữ liệu và quy trình trao đổi | Phụ thuộc bên ngoài nào có thể làm gián đoạn luồng? |
-| Khách hàng hoặc người thụ hưởng | Nhu cầu, kỳ vọng và tác động của vấn đề | Nhóm đã có bằng chứng trực tiếp từ người thụ hưởng chưa? |
+| Sponsors, business leadership | Goals, value, budget, and priority level | Who is ultimately accountable for the outcome? |
+| Product or process owners | Scope, priorities, business decisions | Who has authority to finalize scope and resolve priority conflicts? |
+| Domain experts | Terminology, rules, exceptions, and business history | Who has hands-on experience with difficult cases? |
+| Direct users | Daily work, pain points, and current workarounds | Which roles have different workflows? |
+| Operations and support | Operability, incident handling, and handovers | Who takes over when the process fails? |
+| Finance, legal, safety, or compliance | Risks, controls, obligations, and evidence | Are there mandatory regulations or limits? |
+| Engineering and architecture team | Related systems, data, integrations, and technical constraints | Which technical dependencies affect scope? |
+| Partners or suppliers | Service commitments, data, and exchange workflows | Which external dependencies could disrupt the flow? |
+| Customers or beneficiaries | Needs, expectations, and impact of the problem | Does the team have direct evidence from beneficiaries yet? |
 
-Không phải dự án nào cũng cần tất cả nhóm trên. Hãy chọn stakeholder dựa trên phạm vi và quyết định cần đưa ra. Cũng cần phân biệt người **có kiến thức**, người **chịu tác động**, người **có quyền quyết định** và người **thực hiện công việc**; một người có thể đảm nhận nhiều vai trò, nhưng các vai trò này không đồng nhất.
+Not every project needs all the groups above. Select stakeholders based on scope and the decisions that need to be made. Also distinguish people who **have knowledge**, people who **are impacted**, people who **have decision authority**, and people who **perform the work**; one person may hold multiple roles, but these roles are not identical.
 
-### 5.2. Lập bản đồ stakeholder
+### 5.2. Stakeholder Mapping
 
-Với mỗi stakeholder hoặc nhóm stakeholder, ghi lại tối thiểu:
+For each stakeholder or stakeholder group, record at a minimum:
 
-| Thông tin | Ý nghĩa |
+| Information | Meaning |
 |---|---|
-| Vai trò và trách nhiệm | Họ tham gia vào phần nào của nghiệp vụ? |
-| Mục tiêu và mối quan tâm | Họ muốn bảo vệ hoặc cải thiện điều gì? |
-| Kiến thức miền | Họ hiểu quy tắc, trường hợp thường gặp và ngoại lệ nào? |
-| Quyền quyết định | Họ có thể quyết định, phê duyệt hay chỉ tư vấn? |
-| Mức độ ảnh hưởng và chịu tác động | Kết quả thay đổi công việc hoặc quyền lợi của họ ra sao? |
-| Mức độ tham gia | Cần phỏng vấn, quan sát, workshop hay xác nhận kết quả? |
-| Xung đột hoặc phụ thuộc | Mục tiêu của họ có khác với nhóm khác không? |
+| Role and responsibilities | Which part of the business are they involved in? |
+| Goals and concerns | What do they want to protect or improve? |
+| Domain knowledge | Which rules, common cases, and exceptions do they understand? |
+| Decision authority | Can they decide, approve, or only advise? |
+| Influence and impact level | How does the outcome change their work or interests? |
+| Engagement approach | Is an interview, observation, workshop, or outcome sign-off needed? |
+| Conflicts or dependencies | Do their goals differ from those of other groups? |
 
-Không nên chỉ dùng ma trận quyền lực và mức độ quan tâm để chọn người tham gia. Cách đó hữu ích cho kế hoạch trao đổi, nhưng có thể bỏ sót nhân viên tuyến đầu có hiểu biết sâu về ngoại lệ hoặc khách hàng chịu ảnh hưởng lớn nhưng ít quyền lực trong tổ chức.
+Do not rely solely on a power/interest matrix to select participants. That approach is useful for communication planning, but it can overlook frontline staff with deep knowledge of exceptions or heavily impacted customers with little organizational power.
 
-### 5.3. Xử lý góc nhìn và mục tiêu xung đột
+### 5.3. Handling Conflicting Perspectives and Goals
 
-Các bộ phận có thể định nghĩa “thành công” khác nhau. Bộ phận bán hàng muốn xác nhận đơn nhanh; kho muốn có đủ thời gian kiểm tra hàng; chăm sóc khách hàng muốn thông tin nhất quán; tài chính muốn hạn chế giao dịch phải hoàn lại.
+Departments may define "success" differently. Sales wants fast order confirmation; the warehouse wants enough time to inspect goods; customer care wants consistent information; finance wants to minimize refunded transactions.
 
-Khi có bất đồng:
+When disagreements arise:
 
-1. Ghi lại quan điểm của từng bên bằng ngôn ngữ của chính họ.
-2. Hỏi về tình huống thực tế và hậu quả khiến họ ưu tiên như vậy.
-3. Phân biệt quy tắc bắt buộc, chính sách có thể thương lượng và sở thích cá nhân.
-4. Tìm người có thẩm quyền giải quyết xung đột hoặc quy trình ra quyết định phù hợp.
-5. Ghi lại quyết định, lý do, người xác nhận và vấn đề còn bỏ ngỏ.
+1. Record each party's viewpoint in their own language.
+2. Ask about real-world situations and consequences that lead them to prioritize that way.
+3. Distinguish mandatory rules, negotiable policies, and personal preferences.
+4. Find the person with authority to resolve conflicts or an appropriate decision-making process.
+5. Record the decision, rationale, confirming party, and remaining open issues.
 
-Không ép các bên đồng ý bằng cách chọn một thuật ngữ chung khi họ đang nói về hai khái niệm khác nhau. Sự khác biệt có thể phản ánh hai quy trình, hai chính sách hoặc hai góc nhìn nghiệp vụ thực sự cần được mô hình hóa.
+Do not force parties to agree by picking one shared term when they are talking about two different concepts. The difference may reflect two processes, two policies, or two business perspectives that genuinely need to be modeled.
 
-## 6. Thu thập hiểu biết từ thực tế
+## 6. Gathering Insights from Reality
 
-Không có một kỹ thuật khám phá duy nhất phù hợp cho mọi miền. Hãy kết hợp trao đổi với stakeholder, quan sát công việc, xem dữ liệu và mô hình hóa quy trình để kiểm tra chéo thông tin.
+No single discovery technique fits every domain. Combine stakeholder conversations, job observation, data review, and process modeling to cross-check information.
 
-### 6.1. Phỏng vấn theo tình huống
+### 6.1. Scenario-Based Interviews
 
-Phỏng vấn nên bắt đầu từ một trường hợp cụ thể thay vì câu hỏi quá rộng như “quy trình của anh/chị là gì?”. Ví dụ:
+Interviews should start from a specific case rather than overly broad questions like "What is your process?". For example:
 
-- “Lần gần nhất một đơn không thể giao diễn ra như thế nào?”
-- “Ai phát hiện vấn đề đầu tiên? Họ dựa vào thông tin nào?”
-- “Quyết định tiếp theo là gì? Có quy tắc nào chi phối quyết định đó?”
-- “Trường hợp này khác trường hợp bình thường ở đâu?”
-- “Nếu không xử lý đúng, khách hàng hoặc doanh nghiệp chịu ảnh hưởng gì?”
-- “Có khi nào quy trình thực tế khác tài liệu hoặc chính sách không?”
+- "How did the most recent undeliverable order happen?"
+- "Who detected the issue first? What information did they rely on?"
+- "What was the next decision? Which rules governed that decision?"
+- "How did this case differ from a normal case?"
+- "If it isn't handled properly, how are customers or the business affected?"
+- "Are there times when the actual process differs from documentation or policy?"
 
-Hỏi tiếp để làm rõ từ ngữ như “đã xác nhận”, “còn hàng”, “đơn hợp lệ” hoặc “hoàn tất”. Những từ quen thuộc có thể mang nghĩa khác nhau giữa các bộ phận.
+Ask follow-up questions to clarify terms like "confirmed," "in stock," "valid order," or "completed." Familiar words can carry different meanings across departments.
 
-### 6.2. Quan sát công việc
+### 6.2. Work Observation
 
-Quan sát người thực hiện công việc trong bối cảnh thật giúp phát hiện thao tác thủ công, bảng tính riêng, trao đổi ngoài hệ thống và cách xử lý ngoại lệ. Hãy xin phép phù hợp, tôn trọng dữ liệu nhạy cảm và ghi nhận quy trình thay vì đánh giá cá nhân. Một quy trình trên tài liệu có thể khác cách nhân viên thực sự hoàn thành công việc khi chịu áp lực thời gian.
+Observing people doing their work in a real setting helps uncover manual steps, private spreadsheets, out-of-band communication, and exception handling. Ask permission appropriately, respect sensitive data, and document the process rather than evaluating individuals. A documented process may differ from how staff actually get the job done under time pressure.
 
-### 6.3. Workshop và Event Storming
+### 6.3. Workshops and Event Storming
 
-Workshop giúp nhiều vai trò cùng xây dựng một bức tranh về quy trình. Một kỹ thuật hữu ích trong DDD là **Event Storming**: nhóm cùng liệt kê các domain event (sự kiện nghiệp vụ) đã xảy ra, sắp xếp chúng theo dòng thời gian, sau đó bổ sung command, actor, policy và câu hỏi cần làm rõ khi phù hợp.
+Workshops help multiple roles build a shared picture of the process together. A useful technique in DDD is **Event Storming**: the group lists domain events that have occurred, arranges them along a timeline, and then adds commands, actors, policies, and questions to clarify where appropriate.
 
-Ví dụ một chuỗi sự kiện đơn giản trong xử lý đơn hàng:
+Example of a simple event sequence in order processing:
 
 ```mermaid
 flowchart LR
-    A[Đơn hàng được yêu cầu] --> B[Tồn kho được kiểm tra]
-    B --> C{Có đủ hàng?}
-    C -->|Có| D[Hàng được giữ]
-    D --> E[Đơn hàng được xác nhận]
-    C -->|Không| F[Yêu cầu được từ chối hoặc đề xuất phương án khác]
+    A[Order Requested] --> B[Inventory Checked]
+    B --> C{Sufficient Stock?}
+    C -->|Yes| D[Stock Reserved]
+    D --> E[Order Confirmed]
+    C -->|No| F[Request Rejected or Alternative Proposed]
 ```
 
-Sơ đồ trên chỉ minh họa một luồng đơn giản. Khi khám phá thực tế, nhóm cần tìm các sự kiện, điều kiện và nhánh ngoại lệ từ người hiểu nghiệp vụ. Event Storming hỗ trợ khám phá ngôn ngữ và hành vi; nó không tự động quyết định kiến trúc, service hay bounded context.
+The diagram above only illustrates a simple flow. During real discovery, the team needs to uncover events, conditions, and exception branches from people who understand the business. Event Storming supports exploring language and behavior; it does not automatically determine architecture, services, or bounded contexts.
 
-### 6.4. Kiểm tra bằng dữ liệu và tài liệu
+### 6.4. Verifying with Data and Documentation
 
-Đối chiếu lời kể với dữ liệu vận hành, báo cáo sự cố, hợp đồng, chính sách, biểu mẫu và tài liệu quy trình nếu được phép truy cập. Dữ liệu có thể cho biết tần suất hoặc mức độ ảnh hưởng; phỏng vấn giúp giải thích vì sao sự việc xảy ra. Cả hai đều có giới hạn: dữ liệu có thể thiếu hoặc sai lệch, còn ký ức của người tham gia có thể không đầy đủ.
+Cross-check verbal accounts against operational data, incident reports, contracts, policies, forms, and process documentation when access is permitted. Data can show frequency or impact; interviews help explain why events occur. Both have limits: data may be incomplete or skewed, while participants' memories may be incomplete.
 
-Ghi nguồn của từng nhận định: ai cung cấp, quan sát ở đâu, dữ liệu thuộc giai đoạn nào và mức độ chắc chắn ra sao. Phân biệt rõ **đã xác nhận**, **đang giả định** và **chưa biết**.
+Record the source of each statement: who provided it, where it was observed, what time period the data covers, and the level of certainty. Clearly distinguish **confirmed**, **assumed**, and **unknown**.
 
-## 7. Xác định tiêu chí thành công
+## 7. Defining Success Criteria
 
-Mục tiêu chỉ hữu ích khi các bên có thể nhận biết tiến triển và xác nhận kết quả. Chọn chỉ số phản ánh giá trị nghiệp vụ, có định nghĩa thống nhất và có nguồn dữ liệu khả dụng.
+Goals are only useful when stakeholders can recognize progress and confirm outcomes. Choose metrics that reflect business value, have an agreed definition, and have available data sources.
 
-Với ví dụ tồn kho, các chỉ số có thể gồm:
+For the inventory example, metrics could include:
 
-- Tỷ lệ đơn đã xác nhận nhưng sau đó không thể giao vì thiếu hàng.
-- Số lần nhân viên phải liên hệ khách hàng để đổi hoặc hủy đơn do sai lệch tồn kho.
-- Thời gian từ lúc nhận yêu cầu đặt hàng đến lúc có quyết định về khả năng đáp ứng.
-- Tỷ lệ chênh lệch giữa lượng hàng được hệ thống coi là khả dụng và lượng hàng thực tế có thể bán.
+- Rate of confirmed orders that later cannot be delivered due to stockouts.
+- Number of times staff must contact customers to change or cancel orders due to inventory discrepancies.
+- Time from receiving an order request to making a fulfillment decision.
+- Discrepancy rate between stock considered available by the system and actual sellable stock.
 
-Trước khi đặt mục tiêu định lượng, cần thống nhất cách tính, phạm vi dữ liệu, khoảng thời gian đo và giá trị cơ sở (baseline). Một mục tiêu minh họa có thể là “giảm tỷ lệ đơn bị hủy do thiếu hàng trong các kênh bán hàng thuộc phạm vi”; con số và thời hạn cụ thể phải được doanh nghiệp xác nhận dựa trên dữ liệu và ưu tiên thực tế.
+Before setting quantitative targets, agree on calculation methods, data scope, measurement windows, and baseline values. An illustrative target could be "reduce the rate of orders canceled due to stockouts across in-scope sales channels"; exact numbers and deadlines must be confirmed by the business based on real data and priorities.
 
-Tránh chọn chỉ số dễ đo nhưng không đại diện cho kết quả. Ví dụ, số màn hình được triển khai hoặc số ticket đóng là chỉ số đầu ra của dự án, không chứng minh rằng vấn đề nghiệp vụ đã được giải quyết.
+Avoid choosing metrics that are easy to measure but do not represent outcomes. For example, number of screens deployed or tickets closed are project output metrics, not proof that the business problem has been solved.
 
-## 8. Quy trình khám phá đề xuất
+## 8. Recommended Discovery Workflow
 
-Có thể tổ chức hoạt động khám phá theo các bước sau. Đây là vòng lặp có thể quay lại khi xuất hiện bằng chứng mới, không phải quy trình cứng buộc phải hoàn thành một lần.
+Discovery activities can be organized into the following steps. This is an iterative loop you can revisit when new evidence emerges, not a rigid waterfall required to finish in one pass.
 
-1. **Chuẩn bị:** đọc yêu cầu ban đầu, xác định người bảo trợ, mục đích buổi khám phá và các giới hạn đã biết.
-2. **Làm rõ mục tiêu:** hỏi kết quả mong muốn, giá trị, mức độ ưu tiên và cách xác nhận thành công.
-3. **Mô tả vấn đề:** thu thập tình huống cụ thể, triệu chứng, tác động và các giả thuyết về nguyên nhân.
-4. **Xác định stakeholder:** tìm người chịu tác động, người thực hiện, domain expert, người quyết định và các bên phụ thuộc.
-5. **Khám phá quy trình:** phỏng vấn, quan sát, workshop và đối chiếu dữ liệu để hiểu hành vi, quy tắc và ngoại lệ.
-6. **Đặt ranh giới:** xác định điểm bắt đầu, điểm kết thúc, phần trong/ngoài phạm vi, giới hạn và phụ thuộc.
-7. **Thống nhất tiêu chí:** chốt chỉ số, cách đo, nguồn dữ liệu và người xác nhận kết quả.
-8. **Xác nhận hiểu biết:** trình bày lại mô tả vấn đề, thuật ngữ, phạm vi và câu hỏi mở cho các bên liên quan phản hồi.
+1. **Prepare:** read the initial request, identify the sponsor, discovery session purpose, and known constraints.
+2. **Clarify goals:** ask about desired outcomes, value, priority, and how success will be confirmed.
+3. **Describe the problem:** gather specific scenarios, symptoms, impacts, and hypotheses about causes.
+4. **Identify stakeholders:** find impacted people, executors, domain experts, decision-makers, and dependent parties.
+5. **Explore processes:** interview, observe, run workshops, and cross-check data to understand behavior, rules, and exceptions.
+6. **Set boundaries:** define start points, end points, in-scope/out-of-scope items, constraints, and dependencies.
+7. **Agree on criteria:** finalize metrics, calculation methods, data sources, and who signs off on outcomes.
+8. **Confirm understanding:** play back the problem description, terminology, scope, and open questions to stakeholders for feedback.
 
-Nếu trong quá trình này nhóm phát hiện mục tiêu ban đầu không còn đúng hoặc phạm vi không giải thích được nguyên nhân chính, hãy cập nhật kết quả khám phá và xác nhận lại với người có thẩm quyền.
+If along the way the team discovers the initial goal is no longer accurate or the scope fails to explain the main cause, update the discovery artifacts and re-confirm with the appropriate authority.
 
-## 9. Ví dụ tổng hợp: giảm đơn hàng không thể đáp ứng
+## 9. Integrated Example: Reducing Unfulfillable Orders
 
-Giả sử một doanh nghiệp bán lẻ có website, ứng dụng di động và kênh bán hàng qua nhân viên. Khách hàng đôi khi đặt được sản phẩm mà kho không còn đủ hàng. Các bộ phận mô tả vấn đề theo những cách khác nhau: bán hàng nói cần xác nhận đơn nhanh hơn, kho nói số liệu cập nhật chậm, chăm sóc khách hàng nói họ nhận thông tin quá muộn.
+Suppose a retail company operates a website, a mobile app, and an agent-assisted sales channel. Customers occasionally place orders for products that the warehouse no longer has enough stock to fulfill. Departments describe the problem differently: sales says orders need faster confirmation, the warehouse says figures update slowly, and customer care says they receive information too late.
 
-### 9.1. Kết quả khám phá ban đầu
+### 9.1. Initial Discovery Results
 
-| Hạng mục | Nội dung đã thống nhất hoặc cần xác minh |
+| Item | Agreed or To-Be-Verified Content |
 |---|---|
-| Domain | Bán lẻ đa kênh |
-| Mục tiêu kinh doanh | Giảm đơn đã xác nhận nhưng không thể giao do thiếu hàng; cải thiện độ tin cậy của cam kết với khách hàng |
-| Vấn đề quan sát | Nhiều kênh có thể sử dụng thông tin tồn kho không đồng nhất khi tiếp nhận đơn |
-| Tác động | Tăng hủy/đổi đơn, tăng công việc hỗ trợ và làm giảm niềm tin của khách hàng |
-| Phạm vi ban đầu | Từ khi nhận yêu cầu đặt hàng đến khi xác định khả năng đáp ứng và giữ hàng hoặc từ chối yêu cầu |
-| Ngoài phạm vi ban đầu | Mua hàng từ nhà cung cấp, tối ưu giao vận và đối soát thanh toán |
-| Stakeholder cần tham gia | Quản lý bán hàng, quản lý kho, nhân viên xử lý đơn, chăm sóc khách hàng, chủ sở hữu quy trình, đội kỹ thuật và đại diện khách hàng |
-| Giả thuyết cần kiểm tra | Độ trễ cập nhật, quy tắc giữ hàng và cách xử lý yêu cầu đồng thời có thể góp phần gây ra vấn đề |
-| Tiêu chí theo dõi | Tỷ lệ đơn không thể giao do thiếu hàng, số lần xử lý thủ công và thời gian ra quyết định về khả năng đáp ứng |
+| Domain | Omnichannel retail |
+| Business goal | Reduce confirmed orders that cannot be delivered due to stockouts; improve reliability of customer commitments |
+| Observed problem | Multiple channels may use inconsistent inventory information when accepting orders |
+| Impact | Increased order cancellations/modifications, increased support workload, and reduced customer trust |
+| Initial scope | From receiving an order request to determining fulfillment capability and reserving stock or rejecting the request |
+| Initially out of scope | Purchasing from suppliers, delivery optimization, and payment reconciliation |
+| Stakeholders to involve | Sales manager, warehouse manager, order processors, customer care, process owner, engineering team, and customer representatives |
+| Hypotheses to test | Update latency, reservation rules, and concurrent request handling may contribute to the problem |
+| Tracking criteria | Rate of undeliverable orders due to stockouts, number of manual interventions, and time to make a fulfillment decision |
 
-### 9.2. Câu hỏi cần trả lời trước khi thiết kế
+### 9.2. Questions to Answer Before Design
 
-- “Tồn kho khả dụng” được định nghĩa giống nhau ở tất cả kênh không? Hàng đang giữ, hàng lỗi hoặc hàng chờ kiểm kê được tính thế nào?
-- Khi hai đơn cùng yêu cầu đơn vị hàng cuối cùng, quy tắc ưu tiên là gì?
-- Thời điểm nào được xem là đơn đã xác nhận? Có thể hủy giữ hàng trong những điều kiện nào?
-- Ai có quyền xử lý chênh lệch giữa số liệu hệ thống và thực tế tại kho?
-- Mỗi kênh đang trao đổi dữ liệu với hệ thống kho bằng cách nào? Có giới hạn hoặc cam kết nào từ đối tác?
-- Khách hàng cần được thông báo ở thời điểm nào và ai chịu trách nhiệm về nội dung thông báo?
+- Is "available inventory" defined identically across all channels? How are reserved stock, damaged stock, or stock awaiting inspection counted?
+- When two orders simultaneously request the last unit of stock, what is the priority rule?
+- At what moment is an order considered confirmed? Under what conditions can a reservation be canceled?
+- Who has the authority to resolve discrepancies between system figures and actual warehouse stock?
+- How does each channel exchange data with the warehouse system? Are there partner constraints or commitments?
+- When do customers need to be notified, and who is responsible for the notification content?
 
-Những câu hỏi này cho thấy nhóm vẫn đang tìm hiểu quy tắc và ranh giới nghiệp vụ. Sau khi có câu trả lời và bằng chứng, nhóm mới có thể đánh giá cách phân chia trách nhiệm giữa các phần của miền, xác định các subdomain và khám phá bounded context phù hợp.
+These questions show that the team is still investigating business rules and boundaries. Only after obtaining answers and evidence can the team evaluate how to divide responsibilities across parts of the domain, identify subdomains, and explore suitable bounded contexts.
 
-## 10. Kết quả cần có sau bước khám phá
+## 10. Expected Discovery Outputs
 
-Một bộ kết quả khám phá gọn nhưng có thể kiểm chứng thường gồm:
+A concise yet verifiable discovery package typically includes:
 
-| Đầu ra | Nội dung cần ghi |
+| Output | Content to Record |
 |---|---|
-| Mục tiêu kinh doanh | Kết quả mong muốn, lý do và người chịu trách nhiệm xác nhận |
-| Mô tả vấn đề | Tình huống, triệu chứng, tác động, bằng chứng và giả thuyết |
-| Phạm vi | Điểm bắt đầu/kết thúc, phần bao gồm, phần loại trừ và phụ thuộc |
-| Bản đồ stakeholder | Vai trò, mối quan tâm, kiến thức, quyền quyết định và cách tham gia |
-| Thuật ngữ ban đầu | Những từ nghiệp vụ quan trọng cùng định nghĩa đã được xác nhận |
-| Tiêu chí thành công | Chỉ số, cách tính, baseline, nguồn dữ liệu và người xác nhận |
-| Giả định và câu hỏi mở | Điều chưa được chứng minh, người cần xác minh và bước tiếp theo |
+| Business goal | Desired outcome, rationale, and accountable sign-off owner |
+| Problem description | Scenario, symptoms, impact, evidence, and hypotheses |
+| Scope | Start/end points, inclusions, exclusions, and dependencies |
+| Stakeholder map | Roles, concerns, knowledge, decision authority, and engagement mode |
+| Initial glossary | Key domain terms with confirmed definitions |
+| Success criteria | Metrics, calculation formulas, baseline, data sources, and confirming owner |
+| Assumptions and open questions | Unproven statements, person needed for verification, and next steps |
 
-Trước khi chuyển sang mô hình hóa sâu hơn, hãy kiểm tra:
+Before moving into deeper modeling, check:
 
-- Các bên liên quan có thể diễn đạt mục tiêu bằng một cách hiểu tương thích không?
-- Vấn đề được mô tả bằng tình huống và bằng chứng cụ thể chưa?
-- Phạm vi có ranh giới rõ và có ghi nhận các phụ thuộc quan trọng không?
-- Đã có domain expert cho các quy tắc và ngoại lệ chính chưa?
-- Người có quyền quyết định và người chịu trách nhiệm xác nhận kết quả đã rõ chưa?
-- Tiêu chí thành công có thể đo hoặc kiểm chứng không?
-- Các giả định, mâu thuẫn và câu hỏi chưa giải quyết có được ghi lại không?
+- Can stakeholders articulate the goal with a compatible understanding?
+- Is the problem described using concrete scenarios and evidence?
+- Does the scope have clear boundaries and documented key dependencies?
+- Have domain experts been identified for primary rules and exceptions?
+- Are decision-makers and outcome sign-off owners clearly identified?
+- Are success criteria measurable or verifiable?
+- Are assumptions, contradictions, and unresolved questions documented?
 
-Nếu một câu trả lời còn thiếu, nhóm có thể tiếp tục khám phá có trọng tâm. Không cần giả vờ rằng mọi điều đã rõ; điều quan trọng là biết chính xác phần nào đã được xác nhận và phần nào vẫn là giả thuyết.
+If any answer is missing, the team can continue focused discovery. There is no need to pretend everything is clear; what matters is knowing precisely which parts are confirmed and which remain hypotheses.
 
-## 11. Sai lầm thường gặp
+## 11. Common Mistakes
 
-**Bắt đầu từ công nghệ hoặc chức năng được yêu cầu.** Nhóm có thể triển khai đúng giải pháp được đề xuất nhưng không cải thiện kết quả kinh doanh. Hãy truy ngược từ yêu cầu về tình huống, tác động và mục tiêu.
+**Starting from requested technology or features.** The team may implement the exact proposed solution without improving business outcomes. Trace back from the request to the scenario, impact, and goal.
 
-**Để phạm vi quá rộng.** Những cụm từ như “số hóa toàn bộ vận hành” không giúp nhóm biết nên khám phá điều gì trước. Hãy giới hạn theo kết quả, quy trình, đối tượng và điểm bắt đầu/kết thúc.
+**Leaving scope too broad.** Phrases like "digitize all operations" do not help the team know what to explore first. Constrain by outcome, process, subject, and start/end points.
 
-**Chỉ phỏng vấn người quản lý.** Người quản lý có thể hiểu mục tiêu và chính sách, trong khi nhân viên trực tiếp xử lý ngoại lệ biết cách công việc thực sự diễn ra. Cần đối chiếu nhiều góc nhìn.
+**Interviewing only managers.** Managers may understand goals and policies, while frontline staff handling exceptions know how work actually happens. Cross-check multiple viewpoints.
 
-**Coi tài liệu hiện tại là sự thật đầy đủ.** Tài liệu có thể cũ, thiếu ngoại lệ hoặc mô tả quy trình mong muốn thay vì quy trình đang diễn ra. Hãy kiểm tra bằng quan sát và ví dụ thực tế.
+**Treating current documentation as complete truth.** Documentation can be outdated, miss exceptions, or describe an idealized process rather than the active one. Verify through observation and real examples.
 
-**Nhầm stakeholder với người dùng phần mềm.** Khách hàng, đối tác, cơ quan quản lý, nhóm vận hành và người chịu trách nhiệm rủi ro đều có thể là stakeholder dù họ không đăng nhập hệ thống.
+**Confusing stakeholders with software users.** Customers, partners, regulators, operations teams, and risk owners can all be stakeholders even if they never log into the system.
 
-**Không ghi nhận xung đột.** Hai bộ phận có thể dùng cùng một từ nhưng mang nghĩa khác nhau, hoặc có chính sách ưu tiên khác nhau. Hãy giữ lại sự khác biệt để xác minh và đưa ra quyết định minh bạch.
+**Failing to record conflicts.** Two departments may use the same word with different meanings or hold different priority policies. Preserve the differences to verify and make transparent decisions.
 
-**Đặt chỉ số không gắn với giá trị.** Hoàn thành chức năng hoặc tăng số thao tác tự động không chứng minh vấn đề đã được giải quyết. Hãy đo kết quả mà doanh nghiệp và khách hàng quan tâm.
+**Setting metrics disconnected from value.** Completing features or increasing automated actions does not prove the problem is solved. Measure outcomes that the business and customers care about.
 
-**Chốt ranh giới kỹ thuật quá sớm.** Một quy trình, phòng ban hoặc hệ thống hiện tại không nhất thiết tương ứng với một bounded context. Ranh giới mô hình cần phản ánh ngôn ngữ và quy tắc nghiệp vụ nhất quán; việc đó cần thêm khám phá và kiểm chứng.
+**Locking in technical boundaries too early.** A current process, department, or system does not necessarily correspond to a bounded context. Model boundaries must reflect consistent language and business rules; that requires further discovery and verification.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao “xây dựng một service tồn kho” chưa phải là mô tả mục tiêu kinh doanh?
-2. Làm thế nào phân biệt triệu chứng với nguyên nhân của một vấn đề nghiệp vụ?
-3. Vì sao phạm vi cần ghi rõ cả phần ngoài phạm vi và các phụ thuộc?
-4. Domain expert có nhất thiết là người quản lý cao nhất không? Hãy giải thích.
-5. Khi bán hàng và kho có định nghĩa khác nhau về “hàng khả dụng”, nhóm nên xử lý thế nào?
-6. Vì sao số lượng chức năng hoàn thành không đủ để chứng minh dự án tạo ra giá trị?
-7. Event Storming hỗ trợ khám phá điều gì và vì sao kết quả của nó chưa tự quyết định bounded context?
+1. Why is "build an inventory service" not yet a business goal description?
+2. How do you distinguish symptoms from root causes of a business problem?
+3. Why must scope explicitly state both out-of-scope items and dependencies?
+4. Must a domain expert necessarily be the most senior manager? Explain.
+5. When sales and warehouse have different definitions of "available stock," how should the team handle it?
+6. Why is the number of completed features insufficient to prove a project creates value?
+7. What does Event Storming help discover, and why do its results not automatically determine bounded contexts?
 
-## Kết luận
+## Conclusion
 
-Khám phá nghiệp vụ trong DDD bắt đầu bằng việc hiểu kết quả doanh nghiệp cần đạt, vấn đề thực tế đang cản trở kết quả đó, ranh giới cần nghiên cứu và những người nắm kiến thức hoặc có quyền quyết định. Mục tiêu, mô tả vấn đề, phạm vi, stakeholder, tiêu chí thành công và các câu hỏi mở tạo thành nền tảng chung cho nhóm. Khi nền tảng này đủ rõ và được kiểm chứng, việc nhận diện subdomain, bounded context, context map và xây dựng mô hình chiến thuật sẽ có cơ sở nghiệp vụ vững chắc hơn.
+Domain discovery in DDD begins by understanding the outcome the business needs to achieve, the real-world problem blocking that outcome, the boundaries to study, and the people who hold knowledge or decision authority. Goals, problem descriptions, scope, stakeholders, success criteria, and open questions form a shared foundation for the team. Once this foundation is clear and verified, identifying subdomains, bounded contexts, context maps, and building tactical models will rest on much firmer business ground.

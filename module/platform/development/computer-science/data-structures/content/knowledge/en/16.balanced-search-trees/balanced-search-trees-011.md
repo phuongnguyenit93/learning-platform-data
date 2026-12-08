@@ -1,47 +1,47 @@
-# Cây splay và thao tác đưa nút vừa truy cập lên gốc
+# Splay Trees and Moving the Recently Accessed Node to the Root
 
-> **Chương:** Cây tìm kiếm cân bằng
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Balanced Search Trees
+> **Module:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Cây splay (*splay tree*) là cây tìm kiếm nhị phân tự điều chỉnh. Mỗi khi một nút được truy cập, cây thực hiện một chuỗi phép xoay để đưa nút đó lên gốc. Vì vậy, phần tử vừa dùng sẽ nằm ở vị trí thuận tiện cho lần truy cập tiếp theo. Những phần tử được truy cập thường xuyên có xu hướng ở gần gốc hơn, giúp tận dụng tính cục bộ của workload.
+A *splay tree* is a self-adjusting binary search tree. Whenever a node is accessed, the tree performs a sequence of rotations to bring that node to the root. As a result, a recently used item sits in a convenient position for the next access. Frequently accessed items tend to stay closer to the root, exploiting workload locality.
 
-Khác với AVL tree hoặc red-black tree, cây splay không lưu chiều cao hay hệ số cân bằng để duy trì một giới hạn chiều cao nghiêm ngặt sau từng thao tác. Một lần tìm kiếm riêng lẻ vẫn có thể tốn `O(n)`. Bảo đảm của cây splay là **amortized**: nếu kích thước cây không vượt quá n, chi phí khấu hao mỗi thao tác là `O(log n)`. Với m thao tác và cây ban đầu đã được tính vào quá trình phân tích, tổng chi phí là `O(m log n)`; nếu bắt đầu từ một cây tùy ý có n nút thì có thể cộng thêm phần tiềm năng ban đầu, tối đa `O(n log n)`.
+Unlike an AVL tree or a red-black tree, a splay tree stores no height or balance factor to enforce a strict height bound after every single operation. A single individual search can still cost `O(n)`. A splay tree's guarantee is **amortized**: provided tree size does not exceed n, the amortized cost per operation is `O(log n)`. Over m operations with the initial tree already accounted for in the analysis, total cost is `O(m log n)`; starting from an arbitrary tree of n nodes adds an initial potential term of at most `O(n log n)`.
 
-Bài học này giải thích bất biến cây tìm kiếm nhị phân, ba kiểu splaying `zig`, `zig-zig`, `zig-zag`, cách tìm kiếm/thêm/xóa, phân tích khấu hao và một cài đặt Python có con trỏ cha. Trọng tâm là hiểu tại sao việc đưa nút vừa truy cập lên gốc có thể cải thiện chuỗi thao tác mà không cần giữ cây cân bằng hoàn hảo ở mọi thời điểm.
+This lesson explains the binary search tree invariant, the three splaying steps `zig`, `zig-zig`, and `zig-zag`, how search/insert/delete work, amortized analysis, and a Python implementation with parent pointers. The focus is understanding why moving the accessed node to the root improves operation sequences without keeping the tree perfectly balanced at all times.
 
-Mô tả học phần: Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán. Cây splay là một trường hợp cụ thể để thấy cách bất biến BST được giữ qua rotation và cách chi phí thao tác thay đổi theo lịch sử truy cập.
+Module description: Build data-structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Study invariants, operations, and time/space complexity to choose the right structure for each problem. Splay trees serve as a concrete case showing how the BST invariant is preserved under rotations and how operation cost shifts with access history.
 
-## 1. Cây splay là gì?
+## 1. What Is a Splay Tree?
 
-Cây splay là một BST (*binary search tree*) trong đó thao tác truy cập một nút thường kết thúc bằng việc splay nút đó lên root. Splaying là chuỗi phép xoay cục bộ quanh nút, cha và ông của nút.
+A splay tree is a *binary search tree* (BST) in which accessing a node normally concludes by splaying that node to the root. Splaying is a sequence of local rotations around the node, its parent, and its grandparent.
 
-Với các khóa phân biệt, BST duy trì bất biến:
+For distinct keys, a BST maintains the invariant:
 
-- Mọi khóa trong cây con trái của nút `x` nhỏ hơn `x.key`.
-- Mọi khóa trong cây con phải của nút `x` lớn hơn `x.key`.
-- Hai cây con trái và phải cũng thỏa bất biến BST.
+- Every key in the left subtree of node `x` is smaller than `x.key`.
+- Every key in the right subtree of node `x` is larger than `x.key`.
+- Both left and right subtrees also satisfy the BST invariant.
 
-Cây splay giữ nguyên bất biến này sau mỗi phép xoay. Cấu trúc có thể trở nên lệch sau một chuỗi cập nhật hoặc truy cập, nhưng lần truy cập tiếp theo sẽ điều chỉnh đường đi liên quan.
+A splay tree preserves this invariant after every rotation. The structure may become skewed after a sequence of updates or accesses, yet subsequent accesses reshape the relevant path.
 
-### 1.1. Ý tưởng tự điều chỉnh
+### 1.1. Self-Adjusting Idea
 
-Giả sử một cây có nhiều khóa. Nếu chương trình liên tục truy cập một khóa `k`, việc để `k` ở sâu sẽ khiến mỗi lần tìm kiếm phải đi qua nhiều cạnh. Splay đưa `k` lên root sau lần truy cập. Lần tìm kiếm tiếp theo tới `k` chỉ cần so sánh tại root.
+Suppose a tree holds many keys. If a program repeatedly accesses key `k`, leaving `k` deep down forces every search to traverse many edges. Splaying moves `k` to the root upon access. The next search for `k` needs only one comparison at the root.
 
-Nếu workload chuyển sang một nhóm khóa khác, các phép splay tiếp theo sẽ tái tổ chức cây theo nhóm mới. Cấu trúc thích nghi với lịch sử truy cập mà không cần biết trước tần suất của từng khóa.
+If the workload shifts to a different group of keys, subsequent splays reorganize the tree around the new group. The structure adapts to access history without knowing per-key frequencies in advance.
 
-### 1.2. Cây splay có phải cây luôn cân bằng?
+### 1.2. Is a Splay Tree Always Balanced?
 
-Không. Một cây splay có thể là một đường thẳng gồm n nút. Khi đó một thao tác cụ thể có thể đi qua n nút và mất `O(n)` thời gian.
+No. A splay tree can be a straight path of n nodes. At that point, a specific operation may traverse n nodes and take `O(n)` time.
 
-Điểm mạnh nằm ở tổng chi phí của chuỗi thao tác. Các phép xoay tốn thời gian ở một thao tác có thể làm những thao tác sau rẻ hơn. Phân tích amortized tính cả chi phí và lợi ích tiềm năng đó.
+Its strength lies in the total cost of a sequence of operations. Rotations that spend time during one operation can make future operations cheaper. Amortized analysis accounts for both that cost and that potential benefit.
 
-## 2. Phép xoay cơ bản
+## 2. Basic Rotations
 
-Splaying được xây dựng từ hai phép xoay BST: xoay phải và xoay trái. Mỗi phép xoay thay đổi quan hệ cha-con của ba vùng nhưng vẫn giữ nguyên thứ tự inorder.
+Splaying is built from two BST rotations: right rotation and left rotation. Each rotation updates parent–child links across three regions while preserving the inorder sequence.
 
-### 2.1. Xoay phải
+### 2.1. Right Rotation
 
-Nếu `x` có con trái `y`, xoay phải quanh `x` đưa `y` lên vị trí của `x`; `x` trở thành con phải của `y`. Cây con phải trước đó của `y` chuyển thành cây con trái của `x`.
+If `x` has a left child `y`, right-rotating around `x` brings `y` up to `x`'s position; `x` becomes `y`'s right child. The previous right subtree of `y` moves to become `x`'s left subtree.
 
 ```text
         x                    y
@@ -51,11 +51,11 @@ Nếu `x` có con trái `y`, xoay phải quanh `x` đưa `y` lên vị trí củ
     A   B                    B   C
 ```
 
-Thứ tự inorder trước và sau đều là `A, y, B, x, C`. Vì vậy, bất biến BST được giữ.
+Inorder sequence before and after is `A, y, B, x, C`. Thus the BST invariant is preserved.
 
-### 2.2. Xoay trái
+### 2.2. Left Rotation
 
-Xoay trái là phép đối xứng: nếu `x` có con phải `y`, đưa `y` lên vị trí của `x`; `x` trở thành con trái của `y`, còn cây con trái cũ của `y` chuyển thành cây con phải của `x`.
+Left rotation is symmetric: if `x` has a right child `y`, bring `y` up to `x`'s position; `x` becomes `y`'s left child, and `y`'s old left subtree moves to become `x`'s right subtree.
 
 ```text
       x                         y
@@ -65,26 +65,26 @@ Xoay trái là phép đối xứng: nếu `x` có con phải `y`, đưa `y` lên
       B   C                 A   B
 ```
 
-Trong cài đặt có parent pointer, mỗi phép xoay phải cập nhật đồng bộ:
+In an implementation with parent pointers, each rotation must consistently update:
 
-1. Liên kết giữa nút được xoay và cây con chuyển vị trí.
-2. Con trỏ `parent` của cây con chuyển vị trí.
-3. Liên kết từ cha cũ tới nút mới ở đầu cây con.
-4. Con trỏ `parent` của hai nút tham gia xoay.
-5. `root` nếu nút được xoay trước đó là gốc.
+1. The link between the rotated node and the relocated subtree.
+2. The `parent` pointer of the relocated subtree.
+3. The link from the old parent to the new subtree head.
+4. The `parent` pointers of the two nodes participating in the rotation.
+5. `root` if the rotated node was previously the root.
 
-Một lỗi cập nhật parent pointer có thể khiến đường đi lên cha không còn khớp với các liên kết con, làm splay tiếp theo hỏng cấu trúc.
+A single parent-pointer update bug can cause upward parent walks to mismatch child links, corrupting subsequent splays.
 
-## 3. Ba trường hợp splaying
+## 3. Three Splaying Cases
 
-Giả sử `x` là nút cần đưa lên gốc, `p` là cha của `x`, và `g` là ông của `x`. Mỗi vòng lặp xử lý một trong ba trường hợp.
+Let `x` be the node being moved to the root, `p` be `x`'s parent, and `g` be `x`'s grandparent. Each loop iteration handles one of three cases.
 
-### 3.1. Zig: cha của x đang là gốc
+### 3.1. Zig: Parent of x Is the Root
 
-Nếu `p` không có cha, chỉ cần một phép xoay quanh `p`:
+If `p` has no parent, only a single rotation around `p` is needed:
 
-- Nếu `x` là con trái của `p`, xoay phải `p`.
-- Nếu `x` là con phải của `p`, xoay trái `p`.
+- If `x` is the left child of `p`, right-rotate `p`.
+- If `x` is the right child of `p`, left-rotate `p`.
 
 ```text
        p                  x
@@ -94,13 +94,13 @@ Nếu `p` không có cha, chỉ cần một phép xoay quanh `p`:
    A   B                  B   C
 ```
 
-Sau một phép xoay, `x` trở thành gốc của cây.
+After one rotation, `x` becomes the root of the tree.
 
-### 3.2. Zig-zig: x và p cùng phía
+### 3.2. Zig-zig: x and p Are on the Same Side
 
-Hai nút `x` và `p` nằm cùng phía so với `g`.
+Both `x` and `p` lie on the same side relative to `g`.
 
-**Left-left:** `x` là con trái của `p`, và `p` là con trái của `g`. Xoay phải quanh `g`, sau đó xoay phải quanh `p`.
+**Left-left:** `x` is the left child of `p`, and `p` is the left child of `g`. Right-rotate around `g`, then right-rotate around `p`.
 
 ```text
           g                    p                    x
@@ -112,15 +112,15 @@ Hai nút `x` và `p` nằm cùng phía so với `g`.
     A   B                                            C   D
 ```
 
-**Right-right:** trường hợp đối xứng. `x` là con phải của `p`, `p` là con phải của `g`; xoay trái quanh `g`, sau đó xoay trái quanh `p`.
+**Right-right:** the symmetric case. `x` is the right child of `p`, and `p` is the right child of `g`; left-rotate around `g`, then left-rotate around `p`.
 
-Hai phép xoay cùng hướng đưa `x` đi lên hai tầng. Thứ tự xoay rất quan trọng: xoay ông trước, rồi xoay cha mới.
+Two same-direction rotations move `x` up two levels. Rotation order matters: rotate the grandparent first, then the parent.
 
-### 3.3. Zig-zag: x và p khác phía
+### 3.3. Zig-zag: x and p Are on Opposite Sides
 
-Hai nút nằm khác phía so với `g`.
+The two nodes lie on opposite sides relative to `g`.
 
-**Left-right:** `p` là con trái của `g`, còn `x` là con phải của `p`. Xoay trái quanh `p`, sau đó xoay phải quanh `g`.
+**Left-right:** `p` is the left child of `g`, while `x` is the right child of `p`. Left-rotate around `p`, then right-rotate around `g`.
 
 ```text
           g                    g                    x
@@ -132,30 +132,30 @@ Hai nút nằm khác phía so với `g`.
         B   C            A   B
 ```
 
-**Right-left:** trường hợp đối xứng. Xoay phải quanh `p`, sau đó xoay trái quanh `g`.
+**Right-left:** the symmetric case. Right-rotate around `p`, then left-rotate around `g`.
 
-Zig-zag đưa `x` lên hai tầng bằng hai phép xoay ngược hướng. Sau bước đầu, `x` nằm ở vị trí giữa; bước thứ hai đưa nó lên trên cả `p` và `g`.
+Zig-zag lifts `x` two levels using two opposite-direction rotations. After the first step, `x` sits in the middle position; the second step lifts it above both `p` and `g`.
 
-### 3.4. Bảng ghi nhớ
+### 3.4. Summary Table
 
-| Trường hợp | Quan hệ | Chuỗi phép xoay |
+| Case | Relationship | Rotation sequence |
 |---|---|---|
-| Zig trái | p là root, x là con trái | Xoay phải p |
-| Zig phải | p là root, x là con phải | Xoay trái p |
-| Zig-zig trái-trái | x trái p, p trái g | Xoay phải g, rồi xoay phải p |
-| Zig-zig phải-phải | x phải p, p phải g | Xoay trái g, rồi xoay trái p |
-| Zig-zag trái-phải | x phải p, p trái g | Xoay trái p, rồi xoay phải g |
-| Zig-zag phải-trái | x trái p, p phải g | Xoay phải p, rồi xoay trái g |
+| Left zig | p is root, x is left child | Right-rotate p |
+| Right zig | p is root, x is right child | Left-rotate p |
+| Left-left zig-zig | x left of p, p left of g | Right-rotate g, then right-rotate p |
+| Right-right zig-zig | x right of p, p right of g | Left-rotate g, then left-rotate p |
+| Left-right zig-zag | x right of p, p left of g | Left-rotate p, then right-rotate g |
+| Right-left zig-zag | x left of p, p right of g | Right-rotate p, then left-rotate g |
 
-Lặp lại cho tới khi `x.parent` là `None`. Khi đó `x` là root.
+Repeat until `x.parent` is `None`. At that point `x` is the root.
 
-## 4. Splaying sau thao tác tìm kiếm
+## 4. Splaying After a Search Operation
 
-Tìm kiếm trong cây splay đi theo quy tắc BST thông thường. Khác biệt là sau khi tìm thấy khóa, nút tìm được được splay lên root.
+Searching in a splay tree follows standard BST rules. The difference is that after finding the key, the found node is splayed to the root.
 
-### 4.1. Tìm thấy khóa
+### 4.1. Key Found
 
-Giả sử cây có dạng:
+Suppose the tree has the shape:
 
 ```text
         40
@@ -165,7 +165,7 @@ Giả sử cây có dạng:
          30
 ```
 
-Tìm khóa 30 đi từ 40 sang trái tới 20, rồi sang phải tới 30. Nút 30 là con phải của 20, còn 20 là con trái của 40: đây là zig-zag trái-phải. Xoay trái quanh 20 rồi xoay phải quanh 40:
+Searching for key 30 goes left from 40 to 20, then right to 30. Node 30 is the right child of 20, and 20 is the left child of 40: this is a left-right zig-zag. Left-rotate around 20 then right-rotate around 40:
 
 ```text
         30
@@ -173,77 +173,77 @@ Tìm khóa 30 đi từ 40 sang trái tới 20, rồi sang phải tới 30. Nút 
       20   40
 ```
 
-Lần tìm tiếp theo khóa 30 chỉ cần kiểm tra root.
+The next search for 30 only checks the root.
 
-### 4.2. Không tìm thấy khóa
+### 4.2. Key Not Found
 
-Khi tìm kiếm thất bại, không có nút đích để splay. Quy ước phổ biến là splay nút cuối cùng được truy cập — tức nút tại đó đường tìm kiếm kết thúc vì thiếu nhánh trái hoặc phải.
+When a search misses, there is no target node to splay. A common convention is splaying the last accessed node—the node where the search path terminated due to a missing left or right branch.
 
-Ví dụ, tìm khóa 27 trong cây có các khóa 20, 30, 40 có thể kết thúc tại nút 30 vì nhánh trái của 30 rỗng. Splay 30 lên root. Cách này giúp vùng cây liên quan tới vị trí tìm kiếm thất bại được đưa gần root cho lần truy vấn tương tự.
+For instance, searching for key 27 in a tree containing 20, 30, 40 may end at node 30 because 30's left branch is empty. Splay 30 to the root. This brings the tree region around the failed lookup close to the root for similar subsequent queries.
 
-Nếu cây rỗng, tìm kiếm trả kết quả không tồn tại và không có nút nào để splay.
+If the tree is empty, search reports not found and there is no node to splay.
 
-### 4.3. Tìm kiếm có làm thay đổi cây không?
+### 4.3. Does Searching Modify the Tree?
 
-Có. Một thao tác `get` hoặc `contains` trong cây splay có thể thay đổi hình dạng cây dù tập cặp khóa-giá trị không đổi. Đây là khác biệt quan trọng so với BST tìm kiếm thuần túy hoặc cấu trúc chỉ đọc.
+Yes. A `get` or `contains` operation in a splay tree can change the tree's shape even when the set of key–value pairs does not change. This is a key distinction from pure-lookup BSTs or read-only structures.
 
-Nếu nhiều thread cùng truy cập, cần đồng bộ các thao tác splay vì chúng sửa liên kết node. Cây splay không tự thread-safe chỉ vì thao tác đang thực hiện là lookup.
+If multiple threads access the tree concurrently, splay operations must be synchronized because they mutate node links. A splay tree is not inherently thread-safe just because the requested operation is a lookup.
 
-## 5. Thêm khóa
+## 5. Inserting Keys
 
-Để thêm khóa mới:
+To insert a new key:
 
-1. Tìm vị trí chèn theo quy tắc BST.
-2. Nếu khóa đã tồn tại, cập nhật value theo chính sách của map và splay nút đó.
-3. Nếu khóa chưa tồn tại, tạo nút ở vị trí lá thích hợp.
-4. Splay nút vừa chèn lên root.
+1. Find the insertion slot according to BST rules.
+2. If the key already exists, update its value per the map's policy and splay that node.
+3. If the key does not exist, create a node at the appropriate leaf slot.
+4. Splay the newly inserted node to the root.
 
-Sau thao tác, BST invariant vẫn đúng. Nút mới ở root nên lần truy cập tiếp theo tới khóa đó có chi phí hằng số để tìm thấy, chưa kể các cập nhật khác có thể thay đổi cây.
+After the operation, the BST invariant still holds. The new node sits at the root, so the next access to that key takes constant time to find, barring intervening updates that reshape the tree.
 
-### 5.1. Vì sao phải splay nút mới?
+### 5.1. Why Splay the New Node?
 
-Nếu chèn một khóa nhưng để nó ở lá, cây không thích nghi ngay với việc khóa vừa được thêm và có thể được dùng tiếp. Splaying đưa nút đó lên root, thống nhất cách xử lý insert với truy cập thành công.
+If you insert a key and leave it at a leaf, the tree fails to adapt immediately to the newly added key that may soon be used again. Splaying brings it to the root, unifying insertion handling with successful lookups.
 
-### 5.2. Khóa trùng lặp
+### 5.2. Duplicate Keys
 
-Cần chọn rõ hợp đồng dữ liệu. Một map thường chỉ giữ một value cho mỗi key: nếu insert lại khóa đã tồn tại, cập nhật value rồi splay nút cũ. Nếu cần lưu nhiều phần tử có cùng key, phải định nghĩa cách gom duplicate trong node hoặc dùng khóa phụ; không nên vô tình tạo hai node có cùng key vì điều đó làm mơ hồ bất biến BST.
+Choose a clear data contract. A map typically keeps one value per key: inserting an existing key again updates the value and splays the old node. If multiple entries with the same key must be stored, define how duplicates are grouped inside a node or use a secondary key; never accidentally create two separate nodes with the same key, which makes the BST invariant ambiguous.
 
-## 6. Xóa khóa
+## 6. Deleting Keys
 
-Xóa trong cây splay thường gồm hai giai đoạn:
+Deletion in a splay tree typically has two phases:
 
-1. Tìm khóa và splay nút đó lên root.
-2. Ghép hai cây con trái và phải của root thành một cây BST.
+1. Search for the key and splay that node to the root.
+2. Join the root's left and right subtrees into a single BST.
 
-Sau khi splay, root có khóa cần xóa. Gọi `L` là cây con trái và `R` là cây con phải. Mọi khóa trong L nhỏ hơn root; mọi khóa trong R lớn hơn root.
+After splaying, the root holds the key to delete. Let `L` be the left subtree and `R` be the right subtree. Every key in L is less than the root; every key in R is greater than the root.
 
-Nếu L rỗng, root mới là R. Nếu L không rỗng:
+If L is empty, the new root is R. If L is non-empty:
 
-- Tạm đặt root thành L.
-- Tìm nút lớn nhất trong L.
-- Splay nút lớn nhất đó lên root của L.
-- Vì đó là phần tử lớn nhất của L, root mới không có con phải.
-- Gắn R vào con phải của root mới.
+- Temporarily set the root to L.
+- Find the largest node in L.
+- Splay that largest node to the root of L.
+- Because it is L's maximum element, the new root has no right child.
+- Attach R as the right child of the new root.
 
 ```text
-Trước khi xóa:              Sau khi ghép:
+Before deletion:            After joining:
 
        x                         max(L)
       / \                        /    \
      L   R                      L'     R
 
-L' là cây L sau khi splay max(L).
+L' is tree L after splaying max(L).
 ```
 
-Mọi khóa trong L' vẫn nhỏ hơn mọi khóa trong R, nên liên kết mới giữ BST invariant.
+Every key in L' remains smaller than every key in R, so the new link preserves the BST invariant.
 
-Nếu tìm không thấy khóa, splay nút cuối cùng đã truy cập và trả về kết quả xóa thất bại. Việc splay ở lần tìm thất bại vẫn có thể giúp các truy vấn lặp lại quanh vùng đó.
+If the key is not found, splay the last accessed node and report deletion failure. Splaying on a miss can still help repeated queries around that region.
 
-## 7. Cài đặt Python tham khảo
+## 7. Reference Python Implementation
 
-Ví dụ sau triển khai cây splay map cho khóa số nguyên. Mỗi node lưu `parent`, `left`, `right`, `key` và `value`. Các phép xoay cập nhật cả liên kết cha-con lẫn root. API `get`, `set`, `delete` và `items` thể hiện các thao tác cơ bản.
+The following example implements a splay tree map for integer keys. Each node stores `parent`, `left`, `right`, `key`, and `value`. Rotations update both parent–child links and `root`. The `get`, `set`, `delete`, and `items` APIs demonstrate the core operations.
 
-Cài đặt dùng parent pointer để trình bày rõ ba trường hợp splaying. Ví dụ dùng cú pháp union type và dataclass slots của Python 3.10+. Với mục tiêu học thuật, code ưu tiên tính dễ đọc; thư viện production có thể dùng top-down splaying hoặc tối ưu quản lý node khác.
+The implementation uses parent pointers to present the three splaying cases clearly. The example uses Python 3.10+ union types and `dataclass(slots=True)`. For pedagogical clarity, the code prioritizes readability; production libraries may use top-down splaying or different node-management optimizations.
 
 ```python
 from __future__ import annotations
@@ -314,29 +314,29 @@ class SplayTreeMap:
             parent = x.parent
             grand = parent.parent
 
-            # Zig: cha đang là root.
+            # Zig: parent is root.
             if grand is None:
                 if x is parent.left:
                     self._rotate_right(parent)
                 else:
                     self._rotate_left(parent)
 
-            # Zig-zig trái-trái.
+            # Left-left zig-zig.
             elif x is parent.left and parent is grand.left:
                 self._rotate_right(grand)
                 self._rotate_right(parent)
 
-            # Zig-zig phải-phải.
+            # Right-right zig-zig.
             elif x is parent.right and parent is grand.right:
                 self._rotate_left(grand)
                 self._rotate_left(parent)
 
-            # Zig-zag trái-phải.
+            # Left-right zig-zag.
             elif x is parent.right and parent is grand.left:
                 self._rotate_left(parent)
                 self._rotate_right(grand)
 
-            # Zig-zag phải-trái.
+            # Right-left zig-zag.
             else:
                 self._rotate_right(parent)
                 self._rotate_left(grand)
@@ -357,7 +357,7 @@ class SplayTreeMap:
             else:
                 current = current.right
 
-        # Khi miss, splay nút cuối cùng được truy cập.
+        # On miss, splay the last accessed node.
         if last is not None:
             self._splay(last)
         return None
@@ -370,7 +370,7 @@ class SplayTreeMap:
         return self._find_node(key) is not None
 
     def set(self, key: int, value: Any) -> bool:
-        """Thêm mới hoặc cập nhật; trả True nếu key là khóa mới."""
+        """Insert or update; return True if key is newly inserted."""
         if self.root is None:
             self.root = SplayNode(key, value)
             self._size = 1
@@ -407,7 +407,7 @@ class SplayTreeMap:
         if node is None:
             return False
 
-        # _find_node đã splay node cần xóa thành root.
+        # _find_node has already splayed the target node to root.
         left = node.left
         right = node.right
 
@@ -425,13 +425,13 @@ class SplayTreeMap:
         else:
             self.root = left
 
-            # Splay phần tử lớn nhất của L lên root.
+            # Splay the maximum element of L to root.
             maximum = left
             while maximum.right is not None:
                 maximum = maximum.right
             self._splay(maximum)
 
-            # maximum không có con phải, nên có thể ghép R vào đây.
+            # maximum has no right child, so R can attach here.
             self.root.right = right
             if right is not None:
                 right.parent = self.root
@@ -460,7 +460,7 @@ class SplayTreeMap:
         return node.key, node.value
 
     def items(self) -> Iterator[tuple[int, Any]]:
-        """Duyệt inorder, trả các cặp theo thứ tự key tăng dần."""
+        """Inorder traversal yielding pairs in ascending key order."""
         stack: list[SplayNode] = []
         current = self.root
 
@@ -490,184 +490,184 @@ assert tree.delete(99) is False
 assert list(tree.items()) == [(30, "updated"), (40, "forty")]
 ```
 
-### 7.1. Những điểm cần quan sát trong code
+### 7.1. Notable Points in the Code
 
-- `_rotate_left` và `_rotate_right` thay đổi root khi nút được xoay đang ở root.
-- `_splay` chọn zig, zig-zig hoặc zig-zag dựa trên vị trí tương đối của `x`, `parent` và `grand`.
-- `_find_node` splay nút tìm thấy; nếu miss, splay nút cuối cùng đã truy cập.
-- `set` splay nút vừa tạo hoặc nút đã tồn tại.
-- `delete` splay khóa cần xóa, sau đó ghép hai cây con bằng cách splay maximum của cây trái.
-- `items` duyệt inorder bằng stack tường minh, nên không phụ thuộc độ sâu đệ quy của cây.
+- `_rotate_left` and `_rotate_right` update `root` when the rotated node is currently the root.
+- `_splay` picks zig, zig-zig, or zig-zag based on the relative positions of `x`, `parent`, and `grand`.
+- `_find_node` splays the found node; on a miss, it splays the last accessed node.
+- `set` splays the newly created node or the existing node.
+- `delete` splays the key to remove, then joins the two subtrees by splaying the maximum of the left tree.
+- `items` traverses inorder with an explicit stack, so it does not depend on recursive tree depth.
 
-### 7.2. Parent pointer là một phần của bất biến triển khai
+### 7.2. Parent Pointers Are Part of the Implementation Invariant
 
-Ngoài BST invariant, cài đặt này còn cần bất biến liên kết:
+In addition to the BST invariant, this implementation requires link invariants:
 
-- Nếu `x.left` tồn tại thì `x.left.parent is x`.
-- Nếu `x.right` tồn tại thì `x.right.parent is x`.
-- Root luôn có `parent is None`.
-- Nếu `x.parent` tồn tại thì `x` phải là đúng một trong hai child của parent.
+- If `x.left` exists, then `x.left.parent is x`.
+- If `x.right` exists, then `x.right.parent is x`.
+- Root always has `parent is None`.
+- If `x.parent` exists, then `x` must be exactly one of the two children of its parent.
 
-Mọi rotation phải giữ cả hai nhóm bất biến: thứ tự khóa và tính nhất quán của con trỏ.
+Every rotation must preserve both sets of invariants: key ordering and pointer consistency.
 
-## 8. Phân tích amortized: vì sao chuỗi thao tác hiệu quả?
+## 8. Amortized Analysis: Why Are Operation Sequences Efficient?
 
-Một cây splay có thể cao tới n, nên không thể khẳng định mọi thao tác riêng lẻ đều `O(log n)`. Bảo đảm amortized dựa trên việc một lần splay tốn nhiều phép xoay thường làm thay đổi tiềm năng của cây theo hướng có lợi cho các thao tác tiếp theo.
+A splay tree can grow as tall as n, so we cannot claim every individual operation runs in `O(log n)`. The amortized guarantee rests on the fact that an expensive splay requiring many rotations alters the tree's potential in a way that benefits subsequent operations.
 
-### 8.1. Chi phí thực tế và chi phí khấu hao
+### 8.1. Actual Cost vs. Amortized Cost
 
-- **Chi phí thực tế:** số nút được đi qua và số phép xoay trong thao tác hiện tại.
-- **Tiềm năng:** đại lượng mô tả mức độ “khó” còn lại của cấu trúc.
-- **Chi phí khấu hao:** chi phí thực tế cộng phần thay đổi tiềm năng.
+- **Actual cost:** the number of nodes traversed and rotations performed in the current operation.
+- **Potential:** a quantity measuring how much "difficulty" remains in the structure.
+- **Amortized cost:** actual cost plus the change in potential.
 
-Với một chuỗi thao tác, các thay đổi tiềm năng cộng dồn và triệt tiêu nhau ở giữa chuỗi. Một thao tác đắt có thể được bù bởi việc cây trở nên thuận lợi hơn sau đó.
+Across a sequence of operations, potential changes telescope and cancel out in the middle of the sequence. An expensive operation can be offset by making the tree more favorable afterward.
 
-### 8.2. Hàm tiềm năng
+### 8.2. Potential Function
 
-Một cách phân tích chuẩn gán cho mỗi nút `x`:
+A standard analysis assigns to each node `x`:
 
-- `size(x)`: số nút trong cây con gốc tại x.
+- `size(x)`: the number of nodes in the subtree rooted at x.
 - `rank(x)=log2(size(x))`.
 
-Hàm tiềm năng của cây là:
+The tree's potential function is:
 
-`Φ(T)=Σ rank(x)` với tổng trên mọi nút.
+`Φ(T)=Σ rank(x)` summed over all nodes.
 
-Định lý access lemma cho thấy chi phí khấu hao của việc splay nút `x` được chặn bởi một hằng số nhân với chênh lệch rank giữa root và x, cộng hằng số. Vì rank nằm trong khoảng từ 0 tới `log2(n)`, chi phí khấu hao là `O(log n)`.
+The access lemma shows that the amortized cost of splaying node `x` is bounded by a constant times the rank difference between root and x, plus a constant. Because rank ranges from 0 to `log2(n)`, the amortized cost is `O(log n)`.
 
-Không cần cây có chiều cao logarit tại mọi thời điểm. Phân tích dùng thay đổi của hàm tiềm năng qua toàn bộ chuỗi thao tác.
+The tree does not need logarithmic height at every moment. The analysis tracks changes in the potential function across the entire sequence of operations.
 
-### 8.3. Kết quả amortized
+### 8.3. Amortized Results
 
-Với n bị chặn bởi kích thước tối đa của cấu trúc, tìm kiếm, thêm và xóa trong cây splay có chi phí amortized `O(log n)` mỗi thao tác. Một thao tác riêng lẻ vẫn có thể `O(n)`.
+With n bounded by the maximum size of the structure, search, insertion, and deletion in a splay tree have `O(log n)` amortized cost per operation. An individual operation can still be `O(n)`.
 
-| Thước đo | Bảo đảm |
+| Measure | Guarantee |
 |---|---|
-| Một lần tìm kiếm cụ thể | Worst-case `O(n)` |
-| Một lần splay cụ thể | Worst-case `O(n)` |
-| Chuỗi m thao tác | `O(m log n)` amortized khi đã tính quá trình khởi tạo; cây ban đầu tùy ý có thể cộng `O(n log n)` potential |
-| Bộ nhớ lưu n khóa | `O(n)` |
-| Một phép xoay | `O(1)` |
-| Tìm min/max | `O(log n)` amortized; một lần có thể `O(n)` |
-| Duyệt inorder | `O(n)` tổng thời gian, `O(h)` stack phụ với h là chiều cao hiện tại |
+| A single specific search | Worst-case `O(n)` |
+| A single specific splay | Worst-case `O(n)` |
+| Sequence of m operations | `O(m log n)` amortized once initialization is accounted for; an arbitrary initial tree can add `O(n log n)` potential |
+| Memory for storing n keys | `O(n)` |
+| Single rotation | `O(1)` |
+| Find min/max | `O(log n)` amortized; a single call can be `O(n)` |
+| Inorder traversal | `O(n)` total time, `O(h)` auxiliary stack where h is current height |
 
-Khi insert/delete làm thay đổi n, cách phát biểu chính xác là chi phí amortized phụ thuộc kích thước hiện hành; trong phân tích chuỗi, thường dùng một cận trên N cho kích thước cây trong suốt chuỗi.
+When insert/delete change n, the precise statement is that amortized cost depends on current size; in sequence analyses, an upper bound N on tree size throughout the sequence is often used.
 
-## 9. Tính cục bộ và khả năng thích nghi
+## 9. Locality and Adaptability
 
-Splay tree đặc biệt hữu ích khi workload có tính cục bộ: một số khóa được truy cập lặp lại hoặc các lần truy cập gần nhau trong thứ tự khóa.
+Splay trees are especially useful when a workload exhibits locality: certain keys are accessed repeatedly or consecutive accesses lie close together in key order.
 
-### 9.1. Khóa truy cập thường xuyên
+### 9.1. Frequently Accessed Keys
 
-Một khóa được truy cập sẽ được đưa lên root. Nếu nó tiếp tục được dùng, lần truy cập sau rất rẻ. Các thao tác khác có thể đẩy nó xuống, nhưng lần truy cập kế tiếp lại đưa nó lên.
+An accessed key is moved to the root. If it continues to be used, subsequent accesses are very cheap. Other operations may push it down, yet the next access brings it right back up.
 
-### 9.2. Working-set intuition
+### 9.2. Working-Set Intuition
 
-Nếu một khóa vừa được truy cập gần đây, nó thường nằm gần root hơn những khóa đã lâu không được dùng. Đây là trực giác của working-set property: chi phí khấu hao cho một truy cập có thể được liên hệ với số khóa phân biệt được truy cập kể từ lần trước của khóa đó.
+If a key was accessed recently, it tends to remain closer to the root than keys unused for a long time. This is the intuition behind the working-set property: the amortized cost of an access can be related to the number of distinct keys accessed since that key's previous access.
 
-Tính chất này giúp splay tree thích nghi với workload có tập hoạt động thay đổi theo thời gian. Không cần cung cấp trước tần suất hay xây dựng bảng đếm riêng cho từng khóa.
+This property lets a splay tree adapt to workloads whose active working set shifts over time. There is no need to supply frequencies upfront or maintain separate frequency counters per key.
 
-### 9.3. Truy cập tuần tự
+### 9.3. Sequential Access
 
-Splay tree có hiệu năng tốt trên một số chuỗi truy cập có thứ tự hoặc có tính tuần tự. Ví dụ, duyệt các khóa theo thứ tự inorder có tổng chi phí tuyến tính theo số nút trong định lý sequential access. Điều này là bảo đảm cho cả chuỗi, không phải khẳng định mọi bước duyệt đều có worst-case `O(1)`.
+Splay trees perform well on certain ordered or sequential access patterns. For example, traversing all keys in inorder order has linear total cost in the number of nodes under the sequential access theorem. This is a guarantee for the whole sequence, not a claim that every single traversal step is worst-case `O(1)`.
 
-### 9.4. Không phải lúc nào cũng nhanh hơn AVL hoặc red-black
+### 9.4. Not Always Faster Than AVL or Red-Black
 
-Nếu workload là truy vấn ngẫu nhiên và cần giới hạn worst-case cho từng thao tác, AVL hoặc red-black tree có thể phù hợp hơn. Splay tree đánh đổi worst-case từng thao tác để có chi phí amortized tốt và thích nghi với lịch sử truy cập.
+If a workload consists of random queries and requires a worst-case bound per operation, an AVL or red-black tree may be more suitable. A splay tree trades per-operation worst-case bounds for good amortized cost and adaptation to access history.
 
-## 10. So sánh với các cây tìm kiếm cân bằng khác
+## 10. Comparison with Other Balanced Search Trees
 
-| Tiêu chí | Splay tree | AVL tree | Red-black tree |
+| Criterion | Splay tree | AVL tree | Red-black tree |
 |---|---|---|---|
-| Cách cân bằng | Tự điều chỉnh khi truy cập | Duy trì chênh lệch chiều cao | Duy trì quy tắc màu |
-| Metadata cân bằng | Không cần height/color | Lưu height hoặc balance factor | Lưu màu |
-| Tìm kiếm worst-case | `O(n)` | `O(log n)` | `O(log n)` |
-| Tìm kiếm amortized | `O(log n)` | `O(log n)` | `O(log n)` |
-| Update | Splay các node liên quan | Rebalance theo chiều cao | Rebalance theo màu |
-| Tận dụng locality | Có, thích nghi theo truy cập | Không trực tiếp | Không trực tiếp |
-| Cài đặt | Rotation và parent links; không metadata cân bằng | Cần xử lý nhiều trường hợp rebalance | Cần xử lý quy tắc màu và rotation |
+| Balancing mechanism | Self-adjusts on access | Maintains height difference | Maintains color rules |
+| Balance metadata | No height/color needed | Stores height or balance factor | Stores color |
+| Worst-case search | `O(n)` | `O(log n)` | `O(log n)` |
+| Amortized search | `O(log n)` | `O(log n)` | `O(log n)` |
+| Update | Splays involved nodes | Rebalances by height | Rebalances by color |
+| Exploits locality | Yes, adapts to accesses | Not directly | Not directly |
+| Implementation | Rotations and parent links; no balance metadata | Must handle multiple rebalance cases | Must handle color rules and rotations |
 
-Cây splay phù hợp khi chi phí amortized được chấp nhận và locality có giá trị. AVL hoặc red-black phù hợp hơn khi ứng dụng cần giới hạn độ sâu và thời gian cho từng thao tác riêng lẻ.
+A splay tree is suitable when amortized cost is acceptable and locality has value. AVL or red-black is more suitable when the application needs depth and latency bounds on every individual operation.
 
-## 11. Lỗi thường gặp và cách kiểm tra
+## 11. Common Mistakes and Verification
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Chỉ dùng một rotation cho mọi trường hợp | Nút không được đưa lên root đúng cách | Phân biệt zig, zig-zig, zig-zag |
-| Đảo thứ tự rotation trong zig-zig | Cấu trúc không đạt kết quả splay mong muốn | Xoay grandparent trước, rồi parent |
-| Nhầm zig-zag với zig-zig | Tạo hình cây sai và có thể phá liên kết | Xác định hướng của x so với p và p so với g |
-| Quên cập nhật parent pointer | Splay tiếp theo đi lên sai cha hoặc lặp | Kiểm tra cả liên kết con lẫn parent |
-| Quên cập nhật root khi xoay ở gốc | Root không còn là nút trên cùng | Xử lý trường hợp `parent is None` |
-| Không splay sau tìm kiếm thất bại | Bỏ qua điều chỉnh tại điểm kết thúc đường tìm | Splay nút cuối cùng đã truy cập |
-| Xóa root rồi gắn hai cây tùy ý | Vi phạm thứ tự BST | Splay max của cây trái rồi gắn cây phải |
-| Gộp cây mà quên parent | Root hoặc subtree có parent sai | Đặt parent của hai cây con về None trước khi ghép |
-| Tuyên bố mọi thao tác worst-case `O(log n)` | Hiểu sai bảo đảm | Phân biệt worst-case từng thao tác và amortized |
-| Coi lookup là read-only | Thread khác có thể thấy cây đổi hình | Đồng bộ thao tác truy cập có splay |
+| Using one rotation for all cases | Node does not move to root properly | Distinguish zig, zig-zig, zig-zag |
+| Reversing rotation order in zig-zig | Shape does not achieve proper splay effect | Rotate grandparent first, then parent |
+| Confusing zig-zag with zig-zig | Produces wrong shape and can break links | Check directions of x vs. p and p vs. g |
+| Forgetting to update parent pointers | Next splay climbs to wrong parent or loops | Verify both child and parent links |
+| Forgetting to update root when rotating at root | Root no longer points to top node | Handle `parent is None` case |
+| Not splaying after a failed search | Skips adjustment at search termination point | Splay the last accessed node |
+| Deleting root and joining subtrees arbitrarily | Violates BST order | Splay max of left subtree then attach right subtree |
+| Joining trees while forgetting parents | Root or subtree has stale parent | Set parents of both subtrees to None before joining |
+| Claiming every operation is worst-case `O(log n)` | Misrepresents guarantee | Distinguish per-operation worst-case from amortized |
+| Treating lookup as read-only | Another thread sees mid-change tree | Synchronize accesses that splay |
 
-Khi kiểm tra một implementation, nên xác minh sau mỗi thao tác rằng inorder traversal vẫn tăng dần, root không có parent, các liên kết parent-child khớp nhau và số node bằng `_size`.
+When testing an implementation, verify after every operation that inorder traversal stays ascending, root has no parent, parent–child links match bidirectionally, and node count equals `_size`.
 
-## 12. Bài tập tự luyện và gợi ý
+## 12. Practice Exercises and Hints
 
-**Bài 1 — Bất biến BST.** Sau một phép xoay phải, vì sao thứ tự inorder không đổi?
+**Exercise 1 — BST invariant.** After a right rotation, why does the inorder sequence remain unchanged?
 
-*Gợi ý:* Cây con A, B, C vẫn xuất hiện theo thứ tự A, y, B, x, C.
+*Hint:* Subtrees A, B, C still appear in the order A, y, B, x, C.
 
-**Bài 2 — Zig.** Nếu x là con trái của root p, phép xoay nào đưa x lên root?
+**Exercise 2 — Zig.** If x is the left child of root p, which rotation brings x to the root?
 
-*Gợi ý:* Xoay phải quanh p.
+*Hint:* Right-rotate around p.
 
-**Bài 3 — Zig-zig.** x là con trái của p, p là con trái của g. Thứ tự hai phép xoay là gì?
+**Exercise 3 — Zig-zig.** x is the left child of p, and p is the left child of g. What is the order of the two rotations?
 
-*Gợi ý:* Xoay phải g trước, sau đó xoay phải p.
+*Hint:* Right-rotate g first, then right-rotate p.
 
-**Bài 4 — Zig-zag.** x là con phải của p, p là con trái của g. Thực hiện phép xoay nào trước?
+**Exercise 4 — Zig-zag.** x is the right child of p, and p is the left child of g. Which rotation executes first?
 
-*Gợi ý:* Xoay trái quanh p, rồi xoay phải quanh g.
+*Hint:* Left-rotate around p, then right-rotate around g.
 
-**Bài 5 — Tìm kiếm thành công.** Một khóa được tìm thấy ở độ sâu 4. Sau khi splay hoàn tất, nó nằm ở đâu?
+**Exercise 5 — Successful search.** A key is found at depth 4. Once splaying finishes, where is it located?
 
-*Gợi ý:* Ở root; các phép xoay giữ nguyên BST invariant.
+*Hint:* At the root; rotations preserve the BST invariant.
 
-**Bài 6 — Tìm kiếm thất bại.** Vì sao nhiều implementation splay nút cuối cùng được truy cập khi không tìm thấy khóa?
+**Exercise 6 — Failed search.** Why do many implementations splay the last accessed node when a key is not found?
 
-*Gợi ý:* Nút đó nằm ở biên nơi đường tìm kiếm kết thúc; đưa nó lên root giúp các truy vấn gần đó.
+*Hint:* That node lies on the boundary where the search path ended; bringing it to the root helps nearby queries.
 
-**Bài 7 — Insert.** Khi thêm một khóa chưa tồn tại, nút nào được splay?
+**Exercise 7 — Insert.** When inserting a key that does not yet exist, which node is splayed?
 
-*Gợi ý:* Nút vừa được tạo ở vị trí lá.
+*Hint:* The newly created node at the leaf position.
 
-**Bài 8 — Duplicate key.** Nếu map đã có khóa k và gọi set(k, value mới), size thay đổi thế nào?
+**Exercise 8 — Duplicate key.** If a map already contains key k and set(k, new_value) is called, how does size change?
 
-*Gợi ý:* Không đổi; cập nhật value của node hiện tại rồi splay node đó.
+*Hint:* Unchanged; update the existing node's value and splay that node.
 
-**Bài 9 — Delete.** Sau khi splay nút cần xóa lên root, vì sao có thể nối cây phải vào maximum của cây trái?
+**Exercise 9 — Delete.** After splaying the node to delete to the root, why can the right tree be attached to the maximum of the left tree?
 
-*Gợi ý:* Maximum của cây trái không có con phải và mọi khóa bên trái đều nhỏ hơn mọi khóa cây phải.
+*Hint:* The maximum of the left tree has no right child, and every key on the left is smaller than every key in the right tree.
 
-**Bài 10 — Worst-case.** Một thao tác tìm kiếm có thể mất O(n) trong cây splay không?
+**Exercise 10 — Worst-case.** Can a single search operation take O(n) in a splay tree?
 
-*Gợi ý:* Có; cây có thể đang là một đường thẳng.
+*Hint:* Yes; the tree may currently be a straight chain.
 
-**Bài 11 — Amortized.** Vì sao worst-case O(n) cho một thao tác không mâu thuẫn với amortized O(log n)?
+**Exercise 11 — Amortized.** Why does an O(n) worst-case for one operation not contradict O(log n) amortized?
 
-*Gợi ý:* Chi phí được đánh giá trên chuỗi thao tác; một lần đắt có thể làm giảm tiềm năng và giúp các lần sau rẻ hơn.
+*Hint:* Cost is evaluated over a sequence of operations; one expensive operation can reduce potential and make later operations cheaper.
 
-**Bài 12 — Locality.** Một khóa được truy cập lặp lại nhiều lần sẽ có xu hướng nằm ở đâu?
+**Exercise 12 — Locality.** Where will a key that is accessed repeatedly tend to reside?
 
-*Gợi ý:* Gần root; sau một lần splay thành công, nó nằm ngay tại root.
+*Hint:* Near the root; immediately after a successful splay, it sits right at the root.
 
-**Bài 13 — Parent pointer.** Sau xoay trái quanh x, parent của cây con beta phải là nút nào?
+**Exercise 13 — Parent pointer.** After a left rotation around x, which node must be the parent of subtree beta?
 
-*Gợi ý:* Beta trở thành cây con trái của x, nên beta.parent phải là x.
+*Hint:* Beta becomes the left child of x, so beta.parent must be x.
 
-**Bài 14 — So sánh cây.** Khi cần worst-case O(log n) cho mỗi lookup, vì sao red-black tree thường thích hợp hơn splay tree?
+**Exercise 14 — Comparing trees.** When worst-case O(log n) is required for every lookup, why is a red-black tree usually preferable to a splay tree?
 
-*Gợi ý:* Red-black tree duy trì giới hạn chiều cao logarit sau mỗi update.
+*Hint:* A red-black tree maintains a logarithmic height bound after every update.
 
-**Bài 15 — Chọn cấu trúc.** Một cache có một nhóm khóa được truy cập lặp lại trong từng giai đoạn và không yêu cầu worst-case chặt cho từng thao tác. Cây splay có lợi thế nào?
+**Exercise 15 — Choosing a structure.** A cache has a working set of keys accessed repeatedly in phases and does not require a strict per-operation worst-case bound. What advantage does a splay tree offer?
 
-*Gợi ý:* Nó tự đưa khóa vừa truy cập lên root và thích nghi với working set mà không cần lưu tần suất riêng.
+*Hint:* It automatically moves recently accessed keys to the root and adapts to the working set without storing separate frequency counts.
 
 ---
 
-**Điểm cần nắm:** Cây splay là BST tự điều chỉnh bằng cách đưa nút vừa truy cập lên root. Zig dùng một phép xoay; zig-zig xoay grandparent rồi parent theo cùng hướng; zig-zag xoay parent rồi grandparent theo hai hướng ngược nhau. Search miss thường splay nút cuối cùng được truy cập; insert splay nút mới; delete splay nút cần xóa rồi ghép hai cây con bằng maximum của cây trái. Một thao tác riêng lẻ có thể tốn O(n), nhưng chuỗi thao tác có chi phí amortized O(log n) mỗi thao tác nhờ phân tích tiềm năng. Splay tree phù hợp với workload có locality và chấp nhận bảo đảm khấu hao; AVL hoặc red-black phù hợp hơn khi cần worst-case logarit cho từng thao tác.
+**Key points to remember:** A splay tree is a self-adjusting BST that brings the recently accessed node to the root. Zig uses one rotation; zig-zig rotates grandparent then parent in the same direction; zig-zag rotates parent then grandparent in opposite directions. A search miss typically splays the last accessed node; insert splays the new node; delete splays the target node then joins the two subtrees using the maximum of the left tree. An individual operation can take O(n), yet a sequence of operations has O(log n) amortized cost per operation via potential analysis. Splay trees suit workloads with locality and acceptable amortized guarantees; AVL or red-black trees are better when logarithmic worst-case per operation is required.

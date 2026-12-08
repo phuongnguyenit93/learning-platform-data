@@ -1,23 +1,23 @@
-﻿# FileSet, DirSet và thư mục gốc khi quét tệp
+﻿# FileSet, DirSet, and Scan Root Directories
 
-## Mục tiêu
+## Objectives
 
-Apache Ant thường cần tìm một nhóm tệp hoặc thư mục để biên dịch, sao chép, đóng gói, xóa hoặc đưa vào classpath. Thay vì liệt kê từng đường dẫn, Ant cung cấp các kiểu dữ liệu `FileSet` và `DirSet`. Cả hai đều dựa trên cơ chế quét thư mục và chọn các mục theo các mẫu include/exclude.
+Apache Ant frequently needs to locate a group of files or directories to compile, copy, package, delete, or include on a classpath. Instead of listing individual paths, Ant provides the `FileSet` and `DirSet` data types. Both rely on directory scanning and select entries based on include/exclude patterns.
 
-Điểm quan trọng nhất khi dùng chúng là xác định đúng **thư mục gốc của lần quét**:
+The most important point when using them is to correctly identify the **scan root directory**:
 
-- Thuộc tính `dir` của `fileset` hoặc `dirset` chỉ định thư mục gốc để quét.
-- Các mẫu `include` và `exclude` được tính tương đối từ thư mục gốc đó.
-- `FileSet` trả về các tệp phù hợp.
-- `DirSet` trả về các thư mục phù hợp.
+- The `dir` attribute of a `fileset` or `dirset` specifies the root directory to scan.
+- `include` and `exclude` patterns are evaluated relative to that root directory.
+- `FileSet` returns matching files.
+- `DirSet` returns matching directories.
 
-Thư mục gốc của một set không đồng nghĩa với `basedir` của project. `basedir` giúp Ant giải quyết các đường dẫn tương đối được khai báo trong buildfile; còn `dir` xác định cây thư mục cụ thể mà set sẽ quét.
+The root directory of a set is not synonymous with the project `basedir`. `basedir` helps Ant resolve relative paths declared in the buildfile; `dir` identifies the specific directory tree that the set will scan.
 
-## 1. FileSet và DirSet là gì?
+## 1. What Are FileSet and DirSet?
 
-### 1.1. FileSet chọn tệp
+### 1.1. FileSet Selects Files
 
-`FileSet` biểu diễn một tập hợp các tệp nằm trong một thư mục gốc và thỏa mãn các điều kiện chọn. Ví dụ:
+A `FileSet` represents a collection of files located under a root directory that satisfy selection criteria. For example:
 
 ~~~xml
 <fileset dir="src">
@@ -26,13 +26,13 @@ Thư mục gốc của một set không đồng nghĩa với `basedir` của pro
 </fileset>
 ~~~
 
-Set trên quét cây thư mục `src`, chọn các tệp Java ở mọi cấp thư mục và loại các tệp nằm trong thư mục có tên `generated`.
+This set scans the `src` directory tree, selects Java files at all directory levels, and excludes files inside directories named `generated`.
 
-Kết quả là một tập hợp các tệp. Các thư mục được duyệt để tìm tệp, nhưng bản thân thư mục không trở thành phần tử của FileSet.
+The result is a collection of files. Directories are traversed to find files, but the directories themselves do not become elements of the FileSet.
 
-### 1.2. DirSet chọn thư mục
+### 1.2. DirSet Selects Directories
 
-`DirSet` có cấu trúc khai báo gần giống FileSet, nhưng kết quả là các thư mục phù hợp với mẫu.
+A `DirSet` has a declaration structure very similar to FileSet, except the result consists of directories matching the pattern.
 
 ~~~xml
 <dirset dir="modules">
@@ -41,27 +41,27 @@ Kết quả là một tập hợp các tệp. Các thư mục được duyệt �
 </dirset>
 ~~~
 
-Set này quét từ thư mục `modules`, chọn các thư mục `classes` nằm ngay bên trong từng thư mục con cấp một, rồi loại các thư mục nằm dưới nhánh `legacy` theo mẫu loại trừ.
+This set scans from the `modules` directory, selects `classes` directories located directly inside each first-level subdirectory, and excludes directories under the `legacy` branch according to the exclude pattern.
 
-DirSet không trả về các tệp nằm trong những thư mục đó. Nếu cần danh sách tệp, hãy dùng FileSet.
+DirSet does not return the files inside those directories. If you need a list of files, use FileSet.
 
-### 1.3. So sánh nhanh
+### 1.3. Quick Comparison
 
-| Đặc điểm | FileSet | DirSet |
+| Characteristic | FileSet | DirSet |
 |---|---|---|
-| Mục đích | Chọn tệp | Chọn thư mục |
-| Thư mục gốc | Thuộc tính `dir` | Thuộc tính `dir` |
-| Mẫu chọn | Tính tương đối từ thư mục gốc | Tính tương đối từ thư mục gốc |
-| Kết quả | Các tệp phù hợp | Các thư mục phù hợp |
-| Trường hợp thường gặp | Nguồn Java, tài nguyên, file cấu hình, file cần đóng gói | Thư mục lớp đã biên dịch, thư mục module, thư mục cần đưa vào classpath |
+| Purpose | Selects files | Selects directories |
+| Root directory | `dir` attribute | `dir` attribute |
+| Selection patterns | Evaluated relative to the root directory | Evaluated relative to the root directory |
+| Result | Matching files | Matching directories |
+| Common use cases | Java sources, resources, configuration files, files to package | Compiled class directories, module directories, directories to add to a classpath |
 
-Cả hai dùng chung cách viết pattern và nhiều tùy chọn quét. Khác biệt cốt lõi là loại mục mà chúng đưa vào tập kết quả.
+Both share the same pattern syntax and many scanning options. The core difference is the type of item they include in the result set.
 
-## 2. Thư mục gốc của lần quét
+## 2. The Scan Root Directory
 
-### 2.1. Thuộc tính dir xác định gốc của FileSet hoặc DirSet
+### 2.1. The dir Attribute Defines the Root of a FileSet or DirSet
 
-Xét buildfile:
+Consider this buildfile:
 
 ~~~xml
 <project name="scan-demo" default="show" basedir=".">
@@ -80,14 +80,14 @@ Xét buildfile:
 </project>
 ~~~
 
-Ở đây có hai khái niệm khác nhau:
+There are two distinct concepts here:
 
-- `basedir="."` là thư mục cơ sở của project. Dấu chấm biểu thị thư mục hiện tại của buildfile theo cách Ant xác định project base.
-- `dir="src"` là thư mục gốc riêng của FileSet. Vì nó là đường dẫn tương đối, Ant giải quyết nó từ project basedir.
+- `basedir="."` is the base directory of the project. The dot represents the current directory of the buildfile according to how Ant resolves the project base.
+- `dir="src"` is the FileSet's own root directory. Because it is a relative path, Ant resolves it from the project basedir.
 
-Sau khi giải quyết, FileSet quét bên trong thư mục `src`. Pattern `**/*.java` bắt đầu tính từ `src`, không tính từ project basedir.
+After resolution, the FileSet scans inside the `src` directory. The pattern `**/*.java` is evaluated starting from `src`, not from the project basedir.
 
-Nếu project nằm ở `/work/sample`, thư mục gốc của FileSet sẽ là `/work/sample/src`. Pattern `**/*.java` vì vậy có thể chọn:
+If the project is located at `/work/sample`, the FileSet's root directory will be `/work/sample/src`. Therefore, the pattern `**/*.java` can select:
 
 ~~~text
 src/App.java
@@ -95,11 +95,11 @@ src/main/java/org/example/Main.java
 src/test/java/org/example/MainTest.java
 ~~~
 
-Các đường dẫn tương đối được biểu diễn theo thư mục gốc của FileSet. Task nhận set có thể dùng các đường dẫn này để duy trì cấu trúc thư mục khi sao chép hoặc xử lý.
+Relative paths are represented with respect to the FileSet's root directory. Tasks receiving the set can use these paths to preserve the directory structure when copying or processing.
 
-### 2.2. Pattern không cần lặp lại tên thư mục gốc
+### 2.2. Patterns Do Not Need to Repeat the Root Directory Name
 
-Khi khai báo:
+When declaring:
 
 ~~~xml
 <fileset dir="src">
@@ -107,9 +107,9 @@ Khi khai báo:
 </fileset>
 ~~~
 
-Pattern đúng là `**/*.java`, vì nó được tính từ `src`.
+The correct pattern is `**/*.java`, because it is evaluated from `src`.
 
-Không cần viết:
+You should not write:
 
 ~~~xml
 <fileset dir="src">
@@ -117,9 +117,9 @@ Không cần viết:
 </fileset>
 ~~~
 
-Cách viết thứ hai đang tìm một nhánh `src` nằm bên trong thư mục gốc đã là `src`. Nếu cây thư mục không có `src/src`, kết quả sẽ rỗng.
+The second form searches for a `src` branch inside a root directory that is already `src`. If the directory tree does not contain `src/src`, the result will be empty.
 
-Ví dụ tương tự với DirSet:
+A similar example applies to DirSet:
 
 ~~~xml
 <dirset dir="modules">
@@ -127,11 +127,11 @@ Ví dụ tương tự với DirSet:
 </dirset>
 ~~~
 
-Pattern `**/classes` được tính từ `modules`; không viết `modules/**/classes`.
+The pattern `**/classes` is evaluated from `modules`; do not write `modules/**/classes`.
 
-### 2.3. Project basedir và set dir có thể khác nhau
+### 2.3. Project basedir and Set dir Can Differ
 
-Giả sử buildfile có cấu trúc:
+Suppose the buildfile has this layout:
 
 ~~~text
 workspace/
@@ -142,7 +142,7 @@ workspace/
     └── config/
 ~~~
 
-Có thể khai báo:
+You can declare:
 
 ~~~xml
 <project name="workspace" default="show" basedir=".">
@@ -161,9 +161,9 @@ Có thể khai báo:
 </project>
 ~~~
 
-Project có một `basedir`, nhưng mỗi FileSet có thể có thư mục gốc riêng. Điều này cho phép một buildfile quét nhiều vùng khác nhau trong cùng workspace.
+A project has one `basedir`, but each FileSet can have its own root directory. This allows a single buildfile to scan multiple different areas within the same workspace.
 
-Nếu muốn một set quét từ thư mục cha hoặc một vị trí ngoài project, có thể dùng đường dẫn tương đối có `..` hoặc một property chứa đường dẫn tuyệt đối:
+If you want a set to scan from a parent directory or a location outside the project, you can use a relative path with `..` or a property holding an absolute path:
 
 ~~~xml
 <property name="shared.root" location="../shared"/>
@@ -172,13 +172,13 @@ Nếu muốn một set quét từ thư mục cha hoặc một vị trí ngoài p
 </fileset>
 ~~~
 
-Ở đây, `location` giúp property `shared.root` biểu diễn một vị trí đã được Ant giải quyết theo project basedir. FileSet sau đó dùng giá trị đó làm gốc quét.
+Here, `location` ensures the `shared.root` property represents a path resolved by Ant relative to the project basedir. The FileSet then uses that value as the scan root.
 
-### 2.4. Thư mục gốc không phải là một mục được chọn
+### 2.4. The Root Directory Is Not a Selected Item
 
-`dir` chỉ xác định điểm bắt đầu duyệt cây thư mục. Với DirSet, các pattern chọn những thư mục nằm bên dưới gốc; bản thân thư mục gốc không được xem như một thư mục con để pattern chọn.
+`dir` only specifies the starting point for traversing the directory tree. With DirSet, patterns select directories located beneath the root; the root directory itself is not treated as a subdirectory to be matched by a pattern.
 
-Ví dụ:
+For example:
 
 ~~~xml
 <dirset dir="modules">
@@ -186,7 +186,7 @@ Ví dụ:
 </dirset>
 ~~~
 
-Set này chọn các thư mục con bên dưới `modules` theo pattern, chứ không dùng chính `modules` làm một phần tử kết quả. Nếu cần đưa chính thư mục gốc vào một path, hãy khai báo nó trực tiếp bằng `pathelement` hoặc một phần tử path phù hợp:
+This set selects subdirectories beneath `modules` according to the pattern, rather than treating `modules` itself as a result element. If you need to include the root directory itself in a path, declare it directly using `pathelement` or an appropriate path element:
 
 ~~~xml
 <path id="module.path">
@@ -197,39 +197,39 @@ Set này chọn các thư mục con bên dưới `modules` theo pattern, chứ k
 </path>
 ~~~
 
-Cách kết hợp này đưa thư mục gốc vào path một cách tường minh, đồng thời thêm các thư mục con đã chọn.
+This combination explicitly adds the root directory to the path while also adding the selected subdirectories.
 
-## 3. Cách viết pattern include và exclude
+## 3. Writing Include and Exclude Patterns
 
-FileSet và DirSet sử dụng quy tắc pattern của Ant. Pattern được viết theo đường dẫn tương đối với thư mục gốc của set.
+FileSet and DirSet use Ant's pattern rules. Patterns are written as paths relative to the root directory of the set.
 
-### 3.1. Các ký tự đại diện
+### 3.1. Wildcards
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Symbol | Meaning | Example |
 |---|---|---|
-| `*` | Khớp không hoặc nhiều ký tự trong một thành phần đường dẫn | `*.xml` |
-| `?` | Khớp đúng một ký tự trong một thành phần đường dẫn | `Test?.java` |
-| `**` | Khớp qua nhiều cấp thư mục | `**/*.java` |
+| `*` | Matches zero or more characters within a single path component | `*.xml` |
+| `?` | Matches exactly one character within a single path component | `Test?.java` |
+| `**` | Matches across multiple directory levels | `**/*.java` |
 
-Dấu gạch chéo `/` được dùng trong pattern để phân cách thành phần đường dẫn, kể cả khi build chạy trên Windows. Ant xử lý đường dẫn theo quy tắc của hệ thống.
+The forward slash `/` is used in patterns to separate path components, even when the build runs on Windows. Ant handles paths according to the underlying system's rules.
 
-Một số ví dụ:
+Some examples:
 
-- `*.xml`: các tệp XML ngay trong thư mục gốc.
-- `config/*.properties`: các tệp properties ngay trong thư mục con `config`.
-- `**/*.java`: các tệp Java ở mọi cấp bên dưới thư mục gốc.
-- `**/test/**`: các mục nằm bên dưới một thư mục có tên `test`.
-- `**/Test?.java`: các tệp Java có tên bắt đầu bằng `Test`, theo sau là một ký tự trước phần mở rộng.
+- `*.xml`: XML files directly in the root directory.
+- `config/*.properties`: properties files directly inside the `config` subdirectory.
+- `**/*.java`: Java files at any level beneath the root directory.
+- `**/test/**`: items beneath a directory named `test`.
+- `**/Test?.java`: Java files whose names start with `Test`, followed by one character before the extension.
 
-### 3.2. Dùng include để chọn nội dung cần lấy
+### 3.2. Using include to Select Desired Content
 
-Có thể đặt một pattern trong thuộc tính `includes`:
+You can place a pattern in the `includes` attribute:
 
 ~~~xml
 <fileset dir="src" includes="**/*.java"/>
 ~~~
 
-Hoặc dùng phần tử con `include`:
+Or use nested `include` elements:
 
 ~~~xml
 <fileset dir="src">
@@ -238,13 +238,13 @@ Hoặc dùng phần tử con `include`:
 </fileset>
 ~~~
 
-Nhiều pattern include được kết hợp theo phép hợp: một tệp được chọn nếu nó khớp ít nhất một pattern include và không bị loại bởi exclude.
+Multiple include patterns are combined using a union (OR): a file is selected if it matches at least one include pattern and is not excluded by an exclude pattern.
 
-Dùng phần tử con thường dễ đọc hơn khi có nhiều pattern hoặc cần chú thích từng nhóm.
+Using nested elements is generally easier to read when there are many patterns or when you need to comment individual groups.
 
-### 3.3. Dùng exclude để loại nội dung
+### 3.3. Using exclude to Filter Out Content
 
-Exclude loại các mục khớp với pattern khỏi kết quả:
+Exclude removes items matching the pattern from the result:
 
 ~~~xml
 <fileset dir="src">
@@ -254,20 +254,20 @@ Exclude loại các mục khớp với pattern khỏi kết quả:
 </fileset>
 ~~~
 
-Trong ví dụ này, FileSet lấy các tệp Java, nhưng loại những tệp nằm trong các nhánh `generated` và `temporary`.
+In this example, the FileSet collects Java files, but excludes those located in the `generated` and `temporary` branches.
 
-Có thể hiểu điều kiện kết quả như sau:
+The resulting selection logic can be understood as follows:
 
-1. Xác định những mục nằm dưới thư mục gốc.
-2. Chọn mục khớp ít nhất một include. Nếu không khai báo include, mặc định mọi mục phù hợp với loại set đều được xem là có thể chọn.
-3. Loại mục khớp bất kỳ exclude nào.
-4. Áp dụng các quy tắc mặc định và tùy chọn quét khác.
+1. Identify items located under the root directory.
+2. Select items matching at least one include. If no include is declared, by default all items matching the set type are considered eligible.
+3. Remove items matching any exclude.
+4. Apply default rules and other scanning options.
 
-Vì vậy, exclude có tác dụng loại bỏ một phần kết quả ngay cả khi mục đó đã khớp include.
+Thus, an exclude removes a subset of results even if those items matched an include.
 
-### 3.4. Phân biệt pattern một cấp và nhiều cấp
+### 3.4. Distinguishing Single-Level and Multi-Level Patterns
 
-Giả sử thư mục gốc là `src`:
+Suppose the root directory is `src`:
 
 ~~~text
 src/
@@ -279,7 +279,7 @@ src/
         └── Billing.java
 ~~~
 
-Với FileSet:
+With the FileSet:
 
 ~~~xml
 <fileset dir="src">
@@ -287,9 +287,9 @@ Với FileSet:
 </fileset>
 ~~~
 
-Chỉ `Main.java` ở ngay trong thư mục gốc khớp pattern.
+Only `Main.java` directly inside the root directory matches the pattern.
 
-Nếu dùng:
+If you use:
 
 ~~~xml
 <fileset dir="src">
@@ -297,15 +297,15 @@ Nếu dùng:
 </fileset>
 ~~~
 
-thì cả `Main.java` và `modules/billing/Billing.java` được chọn.
+then both `Main.java` and `modules/billing/Billing.java` are selected.
 
-Đây là khác biệt quan trọng khi buildfile cần quét đệ quy. Nếu vô tình dùng pattern chỉ có một cấp, các tệp nằm sâu trong module có thể bị bỏ sót.
+This is an important distinction when a buildfile needs recursive scanning. If you accidentally use a single-level pattern, files nested deeply inside modules can be missed.
 
-## 4. Các cách khai báo pattern
+## 4. Ways to Declare Patterns
 
-### 4.1. Thuộc tính includes và excludes
+### 4.1. The includes and excludes Attributes
 
-Có thể viết nhiều pattern trực tiếp trong thuộc tính:
+Multiple patterns can be written directly in the attributes:
 
 ~~~xml
 <fileset
@@ -314,9 +314,9 @@ Có thể viết nhiều pattern trực tiếp trong thuộc tính:
     excludes="**/generated/**,**/legacy/**"/>
 ~~~
 
-Các pattern có thể được phân cách bằng dấu phẩy hoặc khoảng trắng. Khi pattern phức tạp, dùng phần tử con sẽ dễ quan sát hơn.
+Patterns can be separated by commas or whitespace. When patterns become complex, using nested elements makes them easier to inspect.
 
-### 4.2. Phần tử include và exclude
+### 4.2. Nested include and exclude Elements
 
 ~~~xml
 <fileset dir="resources">
@@ -326,11 +326,11 @@ Các pattern có thể được phân cách bằng dấu phẩy hoặc khoảng 
 </fileset>
 ~~~
 
-Cách này giúp mỗi điều kiện nằm trên một dòng riêng. Nó cũng thuận tiện khi cần thêm ghi chú để người bảo trì hiểu tại sao một nhóm tệp được chọn hoặc loại.
+This approach puts each condition on its own line. It is also convenient when adding comments to help maintainers understand why a group of files is included or excluded.
 
-### 4.3. Đọc pattern từ tệp
+### 4.3. Reading Patterns from a File
 
-Nếu danh sách pattern dài hoặc được dùng chung trong quy trình build, có thể lưu chúng trong một tệp văn bản rồi tham chiếu bằng `includesfile` hoặc `excludesfile`.
+If the pattern list is long or shared across the build process, you can store patterns in a text file and reference it via `includesfile` or `excludesfile`.
 
 ~~~xml
 <fileset dir="src">
@@ -339,13 +339,13 @@ Nếu danh sách pattern dài hoặc được dùng chung trong quy trình build
 </fileset>
 ~~~
 
-Mỗi dòng trong tệp danh sách chứa một pattern. Cách này giúp thay đổi quy tắc quét mà không cần sửa nhiều vị trí trong buildfile.
+Each line in the list file contains one pattern. This makes it possible to change scanning rules without editing multiple places in the buildfile.
 
-Các tệp danh sách cũng cần được giải quyết theo vị trí mà Ant sử dụng cho thuộc tính `name`; hãy tổ chức chúng trong project một cách rõ ràng để tránh phụ thuộc vào thư mục terminal.
+List files must also be resolved according to the location Ant uses for the `name` attribute; organize them clearly within the project to avoid depending on the terminal's working directory.
 
-### 4.4. Tái sử dụng PatternSet
+### 4.4. Reusing PatternSet
 
-Có thể khai báo một `patternset` để dùng lại các quy tắc chọn:
+You can declare a `patternset` to reuse selection rules:
 
 ~~~xml
 <patternset id="production.sources">
@@ -363,31 +363,31 @@ Có thể khai báo một `patternset` để dùng lại các quy tắc chọn:
 </fileset>
 ~~~
 
-PatternSet tách quy tắc chọn khỏi thư mục gốc. Nhờ đó, cùng một bộ include/exclude có thể được áp dụng cho các FileSet hoặc DirSet khác nhau khi cần.
+PatternSet separates selection rules from the root directory. As a result, the same set of includes/excludes can be applied to different FileSets or DirSets as needed.
 
-Thư mục gốc vẫn do thuộc tính `dir` của từng set quyết định. Việc tái sử dụng PatternSet không làm thay đổi gốc quét.
+The root directory is still determined by each set's `dir` attribute. Reusing a PatternSet does not alter the scan root.
 
-## 5. Các tùy chọn quét thường gặp
+## 5. Common Scanning Options
 
-FileSet và DirSet có các tùy chọn điều khiển cách DirectoryScanner xử lý cây thư mục.
+FileSet and DirSet have options that control how `DirectoryScanner` processes the directory tree.
 
-| Thuộc tính | Tác dụng | Giá trị thường dùng |
+| Attribute | Effect | Common Value |
 |---|---|---|
-| `dir` | Thư mục gốc để quét | Đường dẫn tương đối hoặc tuyệt đối |
-| `includes` | Các pattern được chọn | Mặc định không giới hạn bằng include |
-| `excludes` | Các pattern bị loại | Không có exclude do người dùng khai báo |
-| `defaultexcludes` | Có áp dụng danh sách loại trừ mặc định của Ant không | `true` |
-| `casesensitive` | Có phân biệt chữ hoa/chữ thường khi khớp pattern không | `true` |
-| `followsymlinks` | Có đi theo symbolic link khi quét không | `true` |
-| `erroronmissingdir` | Có báo lỗi nếu thư mục gốc không tồn tại không | `true` |
+| `dir` | Root directory to scan | Relative or absolute path |
+| `includes` | Patterns to include | Unrestricted by default |
+| `excludes` | Patterns to exclude | No user-declared excludes |
+| `defaultexcludes` | Whether to apply Ant's default exclude list | `true` |
+| `casesensitive` | Whether pattern matching is case-sensitive | `true` |
+| `followsymlinks` | Whether to follow symbolic links during scanning | `true` |
+| `erroronmissingdir` | Whether to fail with an error if the root directory does not exist | `true` |
 
-### 5.1. Default excludes
+### 5.1. Default Excludes
 
-Ant áp dụng một danh sách pattern loại trừ mặc định để bỏ qua một số tệp và thư mục phụ trợ của hệ thống quản lý phiên bản hoặc công cụ khác. Danh sách cụ thể có thể thay đổi theo phiên bản Ant.
+Ant applies a list of default exclude patterns to skip certain auxiliary files and directories from version control systems or other tools. The exact list may vary by Ant version.
 
-Mặc định `defaultexcludes="true"` giúp tránh vô tình đưa các thư mục metadata như `.git` hoặc `.svn` vào tập tài nguyên.
+By default, `defaultexcludes="true"` prevents accidentally pulling metadata directories such as `.git` or `.svn` into the resource collection.
 
-Có thể tắt bằng:
+You can disable this with:
 
 ~~~xml
 <fileset dir="." defaultexcludes="false">
@@ -395,11 +395,11 @@ Có thể tắt bằng:
 </fileset>
 ~~~
 
-Chỉ tắt tùy chọn này khi thật sự cần lấy cả những mục thường bị loại trừ. Nếu không, build có thể vô tình sao chép hoặc đóng gói dữ liệu phụ trợ không mong muốn.
+Only disable this option when you genuinely need to include items that are normally excluded. Otherwise, the build may unintentionally copy or package unwanted auxiliary data.
 
-### 5.2. Phân biệt chữ hoa và chữ thường
+### 5.2. Case Sensitivity
 
-Mặc định pattern được so khớp có phân biệt chữ hoa/chữ thường. Ví dụ:
+By default, pattern matching is case-sensitive. For example:
 
 ~~~xml
 <fileset dir="src" casesensitive="true">
@@ -407,9 +407,9 @@ Mặc định pattern được so khớp có phân biệt chữ hoa/chữ thư�
 </fileset>
 ~~~
 
-Pattern `*.java` không đồng nghĩa với `*.JAVA` khi so khớp phân biệt chữ hoa/chữ thường.
+The pattern `*.java` is not equivalent to `*.JAVA` when matching is case-sensitive.
 
-Nếu muốn việc so khớp không phân biệt chữ hoa/chữ thường:
+If you want case-insensitive matching:
 
 ~~~xml
 <fileset dir="src" casesensitive="false">
@@ -417,11 +417,11 @@ Nếu muốn việc so khớp không phân biệt chữ hoa/chữ thường:
 </fileset>
 ~~~
 
-Hãy cân nhắc tính nhất quán giữa các hệ điều hành. Một build có thể chạy trên hệ thống tệp không phân biệt chữ hoa/chữ thường nhưng thất bại trên hệ thống phân biệt chữ hoa/chữ thường nếu pattern dựa vào cách viết tên không nhất quán.
+Consider cross-operating-system consistency. A build might pass on a case-insensitive filesystem but fail on a case-sensitive filesystem if patterns rely on inconsistent casing.
 
-### 5.3. Symbolic link
+### 5.3. Symbolic Links
 
-Tùy chọn `followsymlinks` điều khiển việc scanner có đi theo symbolic link hay không.
+The `followsymlinks` option controls whether the scanner follows symbolic links.
 
 ~~~xml
 <fileset dir="workspace" followsymlinks="false">
@@ -429,15 +429,15 @@ Tùy chọn `followsymlinks` điều khiển việc scanner có đi theo symboli
 </fileset>
 ~~~
 
-Khi không đi theo symbolic link, scanner tránh duyệt vào các đích liên kết theo quy tắc của Ant. Điều này hữu ích khi cây thư mục có liên kết đến vùng dữ liệu ngoài project hoặc có cấu trúc liên kết vòng.
+When not following symbolic links, the scanner avoids traversing link targets according to Ant's rules. This is useful when a directory tree contains links to external data areas or cyclic link structures.
 
-Nếu build cần lấy nội dung thông qua symbolic link, hãy kiểm tra cấu hình và hành vi trên hệ điều hành thực tế.
+If a build needs to retrieve content through symbolic links, verify the configuration and behavior on the actual target operating system.
 
-### 5.4. Thư mục gốc không tồn tại
+### 5.4. Missing Root Directory
 
-Mặc định, nếu thư mục được chỉ định trong `dir` không tồn tại, Ant báo lỗi khi quét. Đây thường là hành vi hữu ích vì nó phát hiện sớm lỗi cấu hình hoặc lỗi chuẩn bị workspace.
+By default, if the directory specified in `dir` does not exist, Ant reports an error during scanning. This is generally helpful behavior because it catches configuration mistakes or workspace setup issues early.
 
-Nếu trường hợp thư mục chưa tồn tại được xem là bình thường và muốn set rỗng thay vì lỗi, có thể dùng `erroronmissingdir="false"`:
+If an absent directory is considered normal and you want an empty set instead of an error, you can use `erroronmissingdir="false"`:
 
 ~~~xml
 <fileset dir="optional-resources" erroronmissingdir="false">
@@ -445,13 +445,13 @@ Nếu trường hợp thư mục chưa tồn tại được xem là bình thư�
 </fileset>
 ~~~
 
-Tùy chọn này không tạo thư mục. Nếu một bước sau cần thư mục đó, phải tạo nó bằng task phù hợp như `mkdir`.
+This option does not create the directory. If a later step needs that directory, it must be created using an appropriate task such as `mkdir`.
 
-## 6. FileSet trong các task Ant
+## 6. FileSet in Ant Tasks
 
-FileSet thường được đặt lồng trong task nhận một tập hợp tệp. Một số trường hợp phổ biến là copy, delete, jar và các task biên dịch hoặc đóng gói có hỗ trợ resource collection.
+FileSet is commonly nested inside tasks that accept a collection of files. Common cases include `copy`, `delete`, `jar`, and compilation or packaging tasks that support resource collections.
 
-### 6.1. Sao chép các tệp được chọn
+### 6.1. Copying Selected Files
 
 ~~~xml
 <project name="copy-selected-files" default="copy" basedir=".">
@@ -470,13 +470,13 @@ FileSet thường được đặt lồng trong task nhận một tập hợp t�
 </project>
 ~~~
 
-FileSet chọn các tệp từ `source.root`. Task copy nhận tập hợp đó và sao chép vào `destination.dir`.
+The FileSet selects files from `source.root`. The `copy` task receives that collection and copies them to `destination.dir`.
 
-Theo mặc định, copy giữ cấu trúc đường dẫn tương đối của các tệp bên trong FileSet. Vì vậy, tệp `config/app.properties` bên dưới thư mục gốc sẽ tiếp tục nằm trong nhánh `config` tại đích, thay vì bị dồn tất cả vào cùng một thư mục.
+By default, `copy` preserves the relative path structure of files inside the FileSet. Thus, `config/app.properties` beneath the root directory will remain inside the `config` branch at the destination, rather than flattening everything into a single directory.
 
-Nếu muốn làm phẳng cấu trúc, task copy có tùy chọn riêng như `flatten`. Đó là quyết định của task sử dụng set, không phải thay đổi thư mục gốc của FileSet.
+If you want to flatten the structure, the `copy` task has its own option such as `flatten`. That is a decision of the consuming task, not a change to the FileSet's root directory.
 
-### 6.2. Xóa một nhóm tệp
+### 6.2. Deleting a Group of Files
 
 ~~~xml
 <target name="clean-generated-files">
@@ -489,11 +489,11 @@ Nếu muốn làm phẳng cấu trúc, task copy có tùy chọn riêng như `fl
 </target>
 ~~~
 
-FileSet giới hạn phạm vi các tệp mà task delete nhận được. Dùng thư mục gốc cụ thể và pattern rõ ràng giúp tránh chọn nhầm tài nguyên ngoài vùng cần dọn dẹp.
+The FileSet limits the scope of files passed to the `delete` task. Using a specific root directory and clear patterns helps avoid accidentally selecting resources outside the cleanup area.
 
-Không dùng pattern quá rộng trong task xóa nếu chưa xác định chính xác thư mục gốc và các mục sẽ được chọn.
+Do not use overly broad patterns in a delete task before verifying the exact root directory and the items that will be selected.
 
-### 6.3. Đóng gói tài nguyên
+### 6.3. Packaging Resources
 
 ~~~xml
 <target name="package-resources">
@@ -507,9 +507,9 @@ Không dùng pattern quá rộng trong task xóa nếu chưa xác định chính
 </target>
 ~~~
 
-Jar nhận các tệp phù hợp và đưa chúng vào archive. Các đường dẫn tương đối trong FileSet trở thành cấu trúc bên trong archive.
+`jar` receives the matching files and adds them to the archive. The relative paths within the FileSet become the internal directory structure inside the archive.
 
-Nếu tài nguyên cần được đặt dưới một thư mục con trong archive, có thể dùng `zipfileset`, một kiểu set mở rộng cho archive có thuộc tính `prefix`:
+If resources need to be placed under a subdirectory inside the archive, you can use `zipfileset`, an extended set type for archives that supports the `prefix` attribute:
 
 ~~~xml
 <jar destfile="build/app.jar">
@@ -519,11 +519,11 @@ Nếu tài nguyên cần được đặt dưới một thư mục con trong arch
 </jar>
 ~~~
 
-Ở đây, `dir` vẫn là gốc quét trên hệ thống tệp, còn `prefix` quy định thư mục đích bên trong archive. Hai khái niệm này độc lập với nhau.
+Here, `dir` remains the scan root on the filesystem, while `prefix` defines the target directory inside the archive. These two concepts are independent.
 
-## 7. DirSet trong path và các tác vụ dùng thư mục
+## 7. DirSet in Paths and Directory-Based Tasks
 
-DirSet hữu ích khi task cần các thư mục như những phần tử độc lập. Một tình huống điển hình là xây dựng classpath từ nhiều thư mục lớp đã biên dịch.
+DirSet is useful when a task needs directories as standalone items. A typical scenario is building a classpath from multiple compiled class directories.
 
 ~~~xml
 <project name="dirset-classpath" default="show" basedir=".">
@@ -542,9 +542,9 @@ DirSet hữu ích khi task cần các thư mục như những phần tử độc
 </project>
 ~~~
 
-DirSet chọn các thư mục `classes` nằm dưới các thư mục module cấp một. Path gom các vị trí đó thành một cấu trúc đường dẫn mà task khác có thể tham chiếu bằng `refid`.
+The DirSet selects `classes` directories located under first-level module directories. The `path` gathers those locations into a path structure that other tasks can reference via `refid`.
 
-Ví dụ, nếu cây thư mục là:
+For example, if the directory tree is:
 
 ~~~text
 modules/
@@ -556,20 +556,20 @@ modules/
     └── source/
 ~~~
 
-pattern `*/classes` chọn:
+the pattern `*/classes` selects:
 
 ~~~text
 billing/classes
 catalog/classes
 ~~~
 
-Nó không chọn `reporting/source`, vì thư mục đó không khớp pattern. Cũng không chọn các tệp nằm trong hai thư mục classes; DirSet chỉ đưa chính các thư mục phù hợp vào kết quả.
+It does not select `reporting/source`, because that directory does not match the pattern. Nor does it select the files inside the two `classes` directories; DirSet only puts the matching directories themselves into the result.
 
-Không phải task nào cũng nhận DirSet. Trước khi đặt một set lồng trong task, hãy xem task có hỗ trợ DirSet hoặc resource collection tương ứng hay không. Path là một nơi thường dùng để kết hợp các loại phần tử đường dẫn.
+Not every task accepts a DirSet. Before nesting a set inside a task, check whether the task supports DirSet or the corresponding resource collection. `path` is a common place to combine different kinds of path elements.
 
-## 8. Dùng chung một thư mục gốc cho nhiều set
+## 8. Sharing a Single Root Directory Across Multiple Sets
 
-Một project có thể định nghĩa thư mục gốc một lần rồi tạo nhiều FileSet và DirSet từ đó:
+A project can define a root directory once and then create multiple FileSets and DirSets from it:
 
 ~~~xml
 <project name="shared-scan-root" default="show" basedir=".">
@@ -611,61 +611,61 @@ Một project có thể định nghĩa thư mục gốc một lần rồi tạo 
 </project>
 ~~~
 
-Ba set cùng quét từ `workspace.root`, nhưng mỗi set có mục đích và pattern riêng. Khi thay đổi thư mục gốc, chỉ cần cập nhật property dùng chung.
+All three sets scan from `workspace.root`, yet each set has its own purpose and patterns. When the root directory changes, you only need to update the shared property.
 
-Trong ví dụ, pattern của DirSet được viết theo đường dẫn tương đối từ `workspace.root`. Nếu muốn chọn thư mục module ở nhiều cấp, có thể dùng pattern như `**/classes` hoặc một mẫu phù hợp với cấu trúc thực tế.
+In the example, the DirSet pattern is written relative to `workspace.root`. If you want to select module directories at multiple levels, you can use a pattern like `**/classes` or one matching the actual structure.
 
-## 9. Chẩn đoán khi kết quả quét không như mong đợi
+## 9. Diagnosing Unexpected Scan Results
 
-Khi FileSet hoặc DirSet trả về rỗng hoặc thừa mục, hãy kiểm tra theo thứ tự sau.
+When a FileSet or DirSet returns empty or extra entries, check in the following order.
 
-### 9.1. Kiểm tra thư mục gốc
+### 9.1. Verify the Root Directory
 
-In đường dẫn property đang được dùng làm `dir`:
+Print the property path being used as `dir`:
 
 ~~~xml
 <echo message="Scan root: ${source.root}"/>
 ~~~
 
-Đảm bảo thư mục đó đúng vị trí và tồn tại. Nếu cần, dùng đường dẫn tuyệt đối để đối chiếu với cấu trúc workspace.
+Ensure that the directory is in the right location and exists. If necessary, use an absolute path to compare against the workspace layout.
 
-Một lỗi phổ biến là nghĩ pattern được tính từ project basedir trong khi thực tế nó được tính từ thư mục gốc của set. Ví dụ, với `dir="src"`, pattern `**/*.java` là đủ; không cần thêm `src/` vào pattern.
+A common mistake is assuming patterns are evaluated from the project basedir when they are actually evaluated from the set's root directory. For example, with `dir="src"`, the pattern `**/*.java` is sufficient; do not prepend `src/` to the pattern.
 
-### 9.2. Kiểm tra pattern có đúng cấp không
+### 9.2. Check Whether the Pattern Targets the Right Depth
 
-Nếu chỉ nhận được tệp ở thư mục gốc mà bỏ sót thư mục con, xem lại việc dùng `*` thay vì `**`.
+If you only receive files in the root directory and miss subdirectories, check whether `*` was used instead of `**`.
 
 ~~~xml
-<!-- Chỉ khớp tệp Java ở ngay trong src -->
+<!-- Only matches Java files directly in src -->
 <fileset dir="src">
     <include name="*.java"/>
 </fileset>
 
-<!-- Khớp tệp Java ở mọi cấp dưới src -->
+<!-- Matches Java files at all levels under src -->
 <fileset dir="src">
     <include name="**/*.java"/>
 </fileset>
 ~~~
 
-### 9.3. Kiểm tra exclude và default excludes
+### 9.3. Check Excludes and Default Excludes
 
-Một mục có thể khớp include nhưng vẫn bị loại bởi exclude hoặc danh sách default excludes. Tạm thời bỏ các điều kiện loại trừ trong môi trường thử nghiệm để xác định nguyên nhân, rồi khôi phục cấu hình đúng.
+An item might match an include yet still be filtered out by an exclude or the default excludes list. Temporarily remove exclude conditions in a test environment to pinpoint the cause, then restore the proper configuration.
 
-Nếu cần quét cả metadata của công cụ quản lý phiên bản, kiểm tra `defaultexcludes`. Chỉ tắt nó khi biết rõ tác động.
+If you need to scan version control metadata as well, check `defaultexcludes`. Only disable it when you clearly understand the impact.
 
-### 9.4. Phân biệt kết quả FileSet và DirSet
+### 9.4. Distinguish FileSet and DirSet Results
 
-Nếu đang mong đợi danh sách tệp nhưng dùng DirSet, kết quả sẽ chỉ chứa thư mục. Ngược lại, FileSet không trả về các thư mục như phần tử kết quả.
+If you expect a list of files but use a DirSet, the result will only contain directories. Conversely, a FileSet does not return directories as result elements.
 
-Hãy chọn kiểu dữ liệu dựa vào thứ mà task cần nhận:
+Choose the data type based on what the task needs to receive:
 
-- Tệp cần copy, đóng gói hoặc xử lý: FileSet.
-- Thư mục cần đưa vào một path hoặc xử lý như các vị trí riêng: DirSet.
-- Danh sách đường dẫn được chỉ định rõ ràng, không cần quét theo pattern: cân nhắc FileList hoặc các phần tử path phù hợp.
+- Files to copy, package, or process: FileSet.
+- Directories to add to a path or process as distinct locations: DirSet.
+- Explicitly specified list of paths without pattern scanning: consider FileList or appropriate path elements.
 
-### 9.5. In danh sách để kiểm tra
+### 9.5. Print the List for Inspection
 
-Task `pathconvert` chuyển một Path thành chuỗi dễ đọc trong log. Vì FileSet và DirSet là các resource collection, hãy đặt set vào trong một Path rồi tham chiếu Path đó:
+The `pathconvert` task converts a Path into a readable string for logging. Since FileSet and DirSet are resource collections, place the set inside a Path and reference that Path:
 
 ~~~xml
 <fileset id="selected.files.id" dir="src">
@@ -682,35 +682,35 @@ Task `pathconvert` chuyển một Path thành chuỗi dễ đọc trong log. Vì
 </target>
 ~~~
 
-Danh sách in ra giúp xác nhận thư mục gốc và pattern đang tạo ra những mục nào trước khi dùng set trong bước copy, compile hoặc package.
+The printed list helps verify which items the root directory and patterns produce before using the set in copy, compile, or package steps.
 
-## 10. Bảng chọn nhanh
+## 10. Quick Selection Table
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 |---|---|
-| Quét tệp Java trong một cây thư mục | FileSet với `dir` và `**/*.java` |
-| Chọn các thư mục lớp đã biên dịch | DirSet với pattern như `**/classes` |
-| Quét thư mục con của project | Đặt `dir` tương đối với project basedir |
-| Quét một vị trí ngoài project | Dùng đường dẫn tương đối có `..` hoặc property tuyệt đối |
-| Loại thư mục sinh tự động | Thêm exclude như `**/generated/**` |
-| Dùng chung quy tắc include/exclude | Khai báo PatternSet và tham chiếu bằng `refid` |
-| Quét mọi cấp thư mục | Dùng `**` trong pattern |
-| Chỉ quét cấp gốc | Dùng pattern không có `**/` ở đầu |
-| Muốn tập kết quả là tệp | FileSet |
-| Muốn tập kết quả là thư mục | DirSet |
+| Scan Java files in a directory tree | FileSet with `dir` and `**/*.java` |
+| Select compiled class directories | DirSet with a pattern like `**/classes` |
+| Scan a project subdirectory | Set `dir` relative to the project basedir |
+| Scan a location outside the project | Use a relative path with `..` or an absolute property |
+| Exclude auto-generated directories | Add an exclude such as `**/generated/**` |
+| Share include/exclude rules | Declare a PatternSet and reference it with `refid` |
+| Scan all directory levels | Use `**` in the pattern |
+| Scan only the root level | Use a pattern without a leading `**/` |
+| Want files in the result set | FileSet |
+| Want directories in the result set | DirSet |
 
-## 11. Tự kiểm tra cấu hình quét
+## 11. Scan Configuration Self-Check
 
-Trước khi sử dụng FileSet hoặc DirSet trong target, hãy trả lời các câu hỏi sau:
+Before using a FileSet or DirSet in a target, answer the following questions:
 
-1. Thư mục gốc của set là gì? Giá trị của `dir` có được giải quyết đúng theo project basedir không?
-2. Pattern được viết tương đối với thư mục gốc hay đang vô tình lặp lại tên thư mục gốc?
-3. Cần chọn tệp hay chọn thư mục? Set đang dùng có đúng loại kết quả không?
-4. Pattern có dùng `*`, `?` và `**` đúng cấp thư mục không?
-5. Có exclude nào loại nhầm mục cần dùng không?
-6. Default excludes có ảnh hưởng đến kết quả không?
-7. Thư mục gốc có tồn tại và có đúng cấu trúc dự kiến không?
-8. Task nhận set có hỗ trợ loại resource collection đang truyền vào không?
-9. Đường dẫn tương đối của kết quả có cần được giữ nguyên khi copy hoặc đóng gói không?
+1. What is the root directory of the set? Is the `dir` value resolved properly relative to the project basedir?
+2. Is the pattern written relative to the root directory, or is it accidentally repeating the root directory name?
+3. Do you need to select files or directories? Does the chosen set type return the right kind of result?
+4. Does the pattern use `*`, `?`, and `**` at the right directory depth?
+5. Are any excludes accidentally filtering out needed items?
+6. Are default excludes affecting the result?
+7. Does the root directory exist and have the expected structure?
+8. Does the consuming task support the type of resource collection being passed?
+9. Do the relative paths of the results need to be preserved when copying or packaging?
 
-Khi nắm rõ mối quan hệ giữa project basedir, thuộc tính `dir` và pattern tương đối, việc quét tệp trong Ant sẽ dễ dự đoán hơn. Hãy coi `dir` là điểm bắt đầu của mỗi lần quét, viết pattern từ điểm đó, rồi chọn FileSet hoặc DirSet theo loại mục mà task cần xử lý.
+Once you understand the relationship between the project basedir, the `dir` attribute, and relative patterns, file scanning in Ant becomes much more predictable. Treat `dir` as the starting point of each scan, write patterns relative to that point, and choose FileSet or DirSet according to the type of item the task needs to handle.

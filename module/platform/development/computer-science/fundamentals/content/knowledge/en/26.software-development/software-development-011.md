@@ -1,100 +1,100 @@
-# Bảo trì, tương thích ngược, nợ kỹ thuật và cải tiến từng bước
+# Maintenance, Backward Compatibility, Technical Debt, and Incremental Improvement
 
-Một chương trình chạy đúng khi mới phát hành chưa chắc tiếp tục chạy đúng sau một năm. Dữ liệu tăng lên, yêu cầu sản phẩm đổi, hệ điều hành và thư viện được cập nhật, khách hàng vẫn sử dụng phiên bản ứng dụng cũ, trong khi người lập trình ban đầu có thể không còn làm việc với dự án. Vì vậy, **phát triển phần mềm bao gồm cả duy trì khả năng thay đổi an toàn theo thời gian**.
+A program that runs properly upon initial release is not guaranteed to keep running properly a year later. Data grows, product requirements change, operating systems and libraries are updated, customers continue using older app versions, while the original developers may no longer work on the project. Therefore, **software development includes preserving the ability to change safely over time**.
 
-Trong nền tảng khoa học máy tính, tư duy về thuật toán, cấu trúc dữ liệu, biểu diễn thông tin, cơ sở dữ liệu, mạng và hệ điều hành giúp ta hiểu vì sao một thay đổi nhỏ ở mã nguồn đôi khi có ảnh hưởng lớn đến hành vi của cả hệ thống. Bài học này trình bày cách bảo trì có chủ đích, giữ hợp đồng tương thích, quản lý nợ kỹ thuật và chuyển đổi thiết kế qua các bước có thể kiểm tra.
+Within computer science fundamentals, thinking about algorithms, data structures, information representation, databases, networking, and operating systems helps explain why a small change in source code can sometimes heavily impact overall system behavior. This lesson presents deliberate maintenance, preserving compatibility contracts, managing technical debt, and evolving designs through verifiable steps.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau khi học, bạn có thể:
+After studying, you can:
 
-1. Phân biệt các loại bảo trì phần mềm và nhận diện nguyên nhân làm chi phí thay đổi tăng.
-2. Xác định **hợp đồng tương thích** ở API, dữ liệu, sự kiện, cấu hình và hành vi người dùng.
-3. Giải thích **tương thích ngược** trong ngữ cảnh cụ thể, nhận biết thay đổi dễ gây lỗi dù cú pháp vẫn hợp lệ.
-4. Phân biệt nợ kỹ thuật với mọi đoạn mã chưa hoàn hảo, đánh giá chi phí tích lũy và ưu tiên xử lý dựa trên tác động.
-5. Thực hiện cải tiến từng bước bằng kiểm thử bảo vệ hành vi, thay đổi bổ sung, chuyển đổi dữ liệu và loại bỏ thành phần cũ sau khi xác minh.
-6. Lập kế hoạch phát hành, theo dõi và khôi phục khi nhiều phiên bản cùng tồn tại.
+1. Distinguish the types of software maintenance and identify causes that raise the cost of change.
+2. Identify **compatibility contracts** across APIs, data, events, configuration, and observable behavior.
+3. Explain **backward compatibility** in concrete contexts and spot changes prone to breaking consumers even when syntax remains valid.
+4. Distinguish technical debt from merely imperfect code, evaluate accumulated cost, and prioritize remediation based on impact.
+5. Execute incremental improvements using behavior-protecting tests, additive changes, data transitions, and post-verification cleanup of old components.
+6. Plan releases, monitoring, and recovery when multiple versions coexist.
 
-## 2. Bảo trì phần mềm: công việc diễn ra sau và trong mỗi lần phát hành
+## 2. Software maintenance: work happening after and between every release
 
-**Bảo trì phần mềm (software maintenance)** là những thay đổi nhằm sửa sai, thích nghi với môi trường, cải thiện chất lượng hoặc ngăn ngừa rủi ro trong suốt vòng đời phần mềm. Bảo trì không đồng nghĩa chỉ với sửa lỗi và không bắt đầu sau khi “hoàn tất phát triển”; nó diễn ra liên tục giữa các đợt phát hành.
+**Software maintenance** encompasses changes aimed at fixing defects, adapting to environments, improving quality, or preventing risks throughout the software lifecycle. Maintenance is not synonymous with bug fixing alone and does not begin after "development is finished"; it happens continuously between releases.
 
-| Loại bảo trì | Mục đích | Ví dụ trong nền tảng học tập |
+| Maintenance type | Purpose | Example in a learning platform |
 | --- | --- | --- |
-| **Sửa lỗi (corrective)** | Khắc phục hành vi sai đã quan sát. | Sửa lỗi tính tỷ lệ hoàn thành khi một khóa học có bài bị ẩn. |
-| **Thích nghi (adaptive)** | Giữ hệ thống hoạt động khi môi trường hoặc phụ thuộc đổi. | Cập nhật mã khi thư viện xác thực thay đổi API hoặc khi nền tảng cơ sở dữ liệu được nâng cấp. |
-| **Hoàn thiện (perfective)** | Cải thiện hiệu năng, trải nghiệm hoặc khả năng mở rộng theo nhu cầu. | Tối ưu truy vấn danh sách bài khi số người học tăng. |
-| **Phòng ngừa (preventive)** | Giảm khả năng hỏng hoặc chi phí sửa đổi về sau. | Tách logic chấm điểm khỏi bộ điều khiển HTTP và thêm kiểm thử. |
+| **Corrective** | Fix observed incorrect behavior. | Fixing completion-rate calculation when a course has hidden lessons. |
+| **Adaptive** | Keep the system working when environments or dependencies change. | Updating code when an auth library changes its API or the database platform is upgraded. |
+| **Perfective** | Improve performance, experience, or scalability to meet needs. | Optimizing lesson-list queries as learner count grows. |
+| **Preventive** | Reduce future failure risk or future modification cost. | Extracting grading logic out of HTTP controllers and adding tests. |
 
-Một thay đổi có thể thuộc nhiều loại: nâng phiên bản thư viện để vá lỗ hổng vừa là thích nghi, vừa là phòng ngừa. Phân loại giúp giải thích mục đích, nhưng hiệu quả cuối cùng cần được đánh giá qua hành vi và rủi ro thực tế.
+A single change can span multiple categories: upgrading a library to patch a vulnerability is both adaptive and preventive. Classification helps explain intent, though final effectiveness must be evaluated through real behavior and risk.
 
-### 2.1. Vì sao bảo trì thường khó hơn viết mới?
+### 2.1. Why is maintenance often harder than building anew?
 
-- **Kiến thức ngầm:** lý do chọn thuật toán, ý nghĩa dữ liệu hoặc trường hợp đặc biệt không được ghi lại.
-- **Phụ thuộc:** một hàm tưởng như cục bộ lại được nhiều mô-đun gọi; thay đổi dạng dữ liệu có thể chạm cả API, báo cáo và kho lưu trữ.
-- **Trạng thái đã tồn tại:** dữ liệu cũ, phiên người dùng đang hoạt động, bản ghi lưu trong cache và các máy chủ chạy nhiều phiên bản.
-- **Điều kiện thực tế:** tải và phân bố dữ liệu sản xuất khác dữ liệu thử nghiệm; có thời gian ngừng dịch vụ được phép hoặc không.
-- **Rủi ro hồi quy:** sửa một hành vi có thể vô tình làm hỏng hành vi khác mà người dùng đang phụ thuộc.
+- **Tacit knowledge:** reasons behind choosing an algorithm, data meanings, or edge cases were never documented.
+- **Dependencies:** a seemingly local function is called by many modules; changing a data format may touch APIs, reports, and storage alike.
+- **Existing state:** legacy data, active user sessions, cached records, and servers running multiple versions.
+- **Real-world conditions:** production load and data distributions differ from test data; downtime windows may or may not be allowed.
+- **Regression risk:** fixing one behavior may accidentally break another behavior users depend on.
 
-Có thể hình dung chi phí của một thay đổi qua nhiều thành phần:
+The cost of a change across components can be pictured as:
 
 ```text
-Tổng chi phí thay đổi
-  = thời gian hiểu hệ thống
-  + thời gian sửa mã và dữ liệu
-  + thời gian kiểm tra
-  + thời gian phát hành, giám sát và xử lý sự cố
+Total cost of change
+  = time to understand the system
+  + time to edit code and data
+  + time to verify
+  + time to release, monitor, and handle incidents
 ```
 
-Đây là mô hình suy nghĩ, không phải công thức tài chính cố định. Thiết kế dễ bảo trì giảm chi phí hiểu và kiểm chứng; kiểm thử tự động làm thay đổi ít rủi ro hơn; quan sát vận hành giúp phát hiện sai sót trước khi lan rộng.
+This is a mental model, not a rigid financial formula. Maintainable designs reduce understanding and verification costs; automated tests make changes less risky; operational observability catches flaws before they spread.
 
-### 2.2. Những thuộc tính giúp bảo trì an toàn
+### 2.2. Attributes supporting safe maintenance
 
-**Tính mô-đun:** thành phần có trách nhiệm rõ ràng, phụ thuộc được khai báo và ít ảnh hưởng dây chuyền. **Tính dễ hiểu:** tên, kiểu dữ liệu, bất biến và lý do thiết kế phản ánh đúng hành vi. **Tính dễ kiểm thử:** phần tính toán có thể thử độc lập, ranh giới mạng và cơ sở dữ liệu được kiểm soát trong kiểm thử. **Tính quan sát được:** có log phù hợp, metric và tracing theo yêu cầu, nhưng không ghi lộ dữ liệu nhạy cảm. **Khả năng triển khai:** có thể phát hành một thay đổi nhỏ và biết cách quay lại hoặc tiến tới phiên bản sửa lỗi.
+**Modularity:** components have clear responsibilities, explicit dependencies, and minimal cascading effects. **Understandability:** names, data types, invariants, and design rationale accurately reflect behavior. **Testability:** computational parts can be tested independently, while network and database boundaries are controllable in tests. **Observability:** suitable logs, metrics, and tracing exist without exposing sensitive data. **Deployability:** small changes can be shipped with clear paths to roll back or roll forward fixes.
 
-Các thuộc tính này liên quan đến kiến thức khoa học máy tính: độ phức tạp thuật toán ảnh hưởng tốc độ khi dữ liệu tăng; tính bất biến và hợp đồng kiểu dữ liệu giúp suy luận hành vi; giao dịch cơ sở dữ liệu quyết định điều gì được lưu bền vững; độ trễ và lỗi mạng giải thích vì sao nhiều phiên bản cùng hoạt động cần giao thức có tính tương thích.
+These attributes connect to computer science fundamentals: algorithmic complexity affects speed as data grows; invariants and type contracts enable behavioral reasoning; database transactions govern durable persistence; network latency and failures explain why coexisting versions need compatible protocols.
 
-## 3. Tương thích ngược là giữ lời hứa với người đang dùng phiên bản cũ
+## 3. Backward compatibility means keeping promises to older consumers
 
-Trong một ngữ cảnh đã xác định, **tương thích ngược (backward compatibility)** nghĩa là thành phần hoặc phiên bản mới vẫn hỗ trợ các hành vi và định dạng mà bên sử dụng phiên bản cũ được quyền kỳ vọng theo hợp đồng đã công bố.
+In a defined context, **backward compatibility** means a new component or version still supports the behaviors and formats that consumers on older versions are entitled to expect under the published contract.
 
-Ví dụ: máy chủ API mới có thể tiếp tục nhận yêu cầu từ ứng dụng di động cũ; lược đồ cơ sở dữ liệu mới vẫn cho phép dịch vụ cũ truy vấn trong khoảng thời gian chuyển đổi; định dạng dữ liệu mới vẫn có thể giải mã bản ghi được lưu trước đó.
+Examples: a new API server continues accepting requests from older mobile apps; a new database schema still lets older services query during a transition window; a new data format can still decode previously stored records.
 
-Để tránh nhầm thuật ngữ, hãy luôn nói rõ **ai là bên cung cấp, ai là bên tiêu thụ, phiên bản nào và thao tác nào**. “Tương thích” không có nghĩa mọi tổ hợp phiên bản trong mọi hướng đều hoạt động. *Tương thích tiến (forward compatibility)* thường nói đến khả năng một thành phần cũ xử lý dữ liệu hoặc giao thức từ phiên bản mới trong giới hạn đã thiết kế, chẳng hạn bỏ qua trường mở rộng không nhận biết. Đây là khả năng khác và cần kiểm thử riêng.
+To avoid terminological confusion, always specify **who is the provider, who is the consumer, which versions, and which operations**. "Compatible" does not mean every version combination works in every direction. *Forward compatibility* usually refers to an older component handling data or protocols from a newer version within designed bounds—such as ignoring unrecognized extension fields. That is a different capability requiring separate testing.
 
-### 3.1. Các lớp hợp đồng cần xem xét
+### 3.1. Contract layers to examine
 
-| Lớp hợp đồng | Điều bên sử dụng dựa vào | Ví dụ thay đổi có thể phá vỡ |
+| Contract layer | What consumers rely on | Example of a potentially breaking change |
 | --- | --- | --- |
-| **Cú pháp API** | URL, method, tên trường, kiểu dữ liệu, mã trạng thái HTTP. | Đổi `full_name` thành `display_name` và xóa trường cũ ngay. |
-| **Ngữ nghĩa API** | Ý nghĩa của hành động, giá trị, thời điểm xác nhận thành công. | Trả `200` “đã lưu” khi thực tế chỉ mới đưa việc ghi vào hàng đợi. |
-| **Dữ liệu lưu trữ** | Cấu trúc bảng, ràng buộc, định dạng file và khả năng đọc dữ liệu cũ. | Xóa cột đang được chương trình cũ truy vấn. |
-| **Sự kiện/thông điệp** | Schema, khóa định danh, thứ tự và quy tắc xử lý trùng. | Thay `lessonId` từ số sang chuỗi mà consumer cũ không hỗ trợ. |
-| **Cấu hình/giao thức** | Tên biến cấu hình, giá trị mặc định, cách xác thực và thời hạn phiên. | Đổi mặc định phân quyền hoặc buộc dùng phương thức xác thực chưa được client hỗ trợ. |
-| **Hành vi quan sát được** | Thứ tự kết quả, quy tắc làm tròn, xử lý lỗi, phân trang và thời gian. | Thay thứ tự kết quả mà không quy định ổn định khiến trang tiếp theo bị trùng hoặc thiếu. |
+| **API syntax** | URLs, methods, field names, data types, HTTP status codes. | Renaming `full_name` to `display_name` and dropping the old field immediately. |
+| **API semantics** | Meaning of actions, values, and timing of success confirmation. | Returning `200` "saved" when the write was merely queued. |
+| **Stored data** | Table structure, constraints, file formats, readability of legacy data. | Dropping a column still queried by older programs. |
+| **Events/messages** | Schema, identity keys, ordering, duplicate handling rules. | Changing `lessonId` from integer to string when old consumers cannot parse it. |
+| **Config/protocol** | Config variable names, defaults, authentication methods, session lifetimes. | Changing authorization defaults or requiring auth methods unsupported by older clients. |
+| **Observable behavior** | Result ordering, rounding rules, error handling, pagination, timing. | Changing result ordering without deterministic tie-breaking, causing duplicates or skipped items across pages. |
 
-Một thay đổi có thể giữ nguyên kiểu dữ liệu nhưng **vẫn phá vỡ hợp đồng ngữ nghĩa**. Ví dụ trước đây `status = "completed"` nghĩa là điểm đã được tính và lưu, sau này cùng giá trị lại chỉ có nghĩa “đã nhận bài nộp”; màn hình và tích hợp cũ sẽ diễn giải sai dù API vẫn trả về chuỗi.
+A change can preserve data types yet **still break the semantic contract**. For instance, if `status = "completed"` previously meant scores were calculated and saved, and later the same string means only "submission received," older screens and integrations will misinterpret it even though the API still returns a string.
 
-### 3.2. Thay đổi bổ sung và thay đổi phá vỡ hợp đồng
+### 3.2. Additive changes vs. breaking changes
 
-| Thay đổi | Đánh giá ban đầu | Điều cần kiểm tra |
+| Change | Initial assessment | What to check |
 | --- | --- | --- |
-| Thêm trường phản hồi *không bắt buộc* | Thường tương thích với client biết bỏ qua trường lạ. | Client cũ có trình giải mã nghiêm ngặt không? |
-| Thêm tham số yêu cầu có giá trị mặc định giữ hành vi cũ | Thường tương thích. | Giá trị mặc định có thật sự bảo toàn ngữ nghĩa? |
-| Đổi tên hoặc xóa trường hiện có | Thường phá vỡ. | Có client đang gửi hoặc đọc trường đó không? |
-| Thêm trường **bắt buộc** trong yêu cầu | Thường phá vỡ client cũ. | Client cũ có thể gửi trường mới không? |
-| Đổi từ số nguyên sang chuỗi | Có thể phá vỡ cả bộ phân tích và quy tắc so sánh. | Hợp đồng schema và các ngôn ngữ client hỗ trợ ra sao? |
-| Thêm giá trị mới cho enum | Có thể phá vỡ client dùng `switch` liệt kê đầy đủ. | Client có nhánh xử lý giá trị không nhận biết không? |
-| Tối ưu nội bộ mà giữ nguyên đầu ra và lỗi đã cam kết | Có khả năng tương thích. | Kiểm thử có bao phủ cạnh và dữ liệu thật không? |
-| Đổi quy tắc tính toán mặc dù URL không đổi | Có thể phá vỡ ngữ nghĩa. | Người dùng và hệ thống khác đang dựa vào cách tính cũ không? |
+| Add an *optional* response field | Usually compatible with clients ignoring unknown fields. | Do old clients use strict decoders? |
+| Add a request parameter with a default preserving old behavior | Usually compatible. | Does the default genuinely preserve semantics? |
+| Rename or remove an existing field | Usually breaking. | Are any clients sending or reading that field? |
+| Add a **required** field in requests | Usually breaks old clients. | Can old clients send the new field? |
+| Change integer to string | Can break parsers and comparison rules. | How do schema contracts and client languages handle it? |
+| Add a new enum value | Can break clients using exhaustive `switch` statements. | Do clients have fallback handling for unrecognized values? |
+| Internal optimization preserving committed outputs and errors | Likely compatible. | Do tests cover edge cases and real data? |
+| Change calculation rule even when URL stays identical | Can break semantics. | Do users and other systems depend on the old calculation? |
 
-Không có danh sách “thay đổi an toàn tuyệt đối”: đánh giá phụ thuộc hợp đồng thực tế, cách client được viết và chính sách hỗ trợ. **Trường mới là tùy chọn đối với máy chủ** vẫn có thể gây lỗi nếu một client cũ mặc định từ chối mọi trường JSON không biết.
+There is no list of "universally safe changes": assessment depends on the actual contract, how clients are written, and support policies. **A field that is optional on the server** can still fail if an old client rejects any unknown JSON fields by default.
 
-### 3.3. Định dạng dữ liệu có khả năng mở rộng
+### 3.3. Extensible data formats
 
-Khi thiết kế API hoặc thông điệp, thường nên quy định cách xử lý trường không biết và giá trị enum không biết, tránh tái sử dụng một trường với ý nghĩa khác, và dùng tên/định dạng ổn định. Tuy nhiên, quy tắc “bỏ qua trường lạ” chỉ hợp lý khi trường đó thực sự không ảnh hưởng an toàn và đúng đắn. Không được âm thầm bỏ qua trường bắt buộc để xác thực, phân quyền hoặc bảo vệ giao dịch.
+When designing APIs or messages, it is often helpful to specify how unknown fields and unknown enum values are handled, avoid repurposing a field with a different meaning, and use stable names and formats. However, an "ignore unknown fields" rule makes sense only when those fields do not affect safety or correctness. Never silently ignore fields required for authentication, authorization, or transaction protection.
 
-Ví dụ phản hồi cũ:
+Example old response:
 
 ```json
 {
@@ -103,7 +103,7 @@ Ví dụ phản hồi cũ:
 }
 ```
 
-Một phản hồi mở rộng có thể là:
+An extended response could be:
 
 ```json
 {
@@ -113,90 +113,90 @@ Một phản hồi mở rộng có thể là:
 }
 ```
 
-Nếu hợp đồng cũ cho phép bỏ qua trường chưa biết, client chỉ đọc `lesson_id` và `completed` vẫn có thể hoạt động. Ngược lại, nếu đổi `completed` thành `progress_state` và bỏ trường cũ, client trước đây có thể hiểu trạng thái là chưa hoàn thành. Nếu cần ý nghĩa mới, việc thêm trường, giai đoạn chuyển đổi hoặc tạo phiên bản API mới cần được cân nhắc.
+If the old contract permits ignoring unknown fields, clients reading only `lesson_id` and `completed` can keep working. Conversely, replacing `completed` with `progress_state` and dropping the old field may cause earlier clients to read the lesson as incomplete. If a new meaning is needed, adding fields, using a transition phase, or creating a new API version should be considered.
 
-### 3.4. Phiên bản và chính sách ngừng hỗ trợ
+### 3.4. Versioning and deprecation policy
 
-Đánh số phiên bản giúp truyền đạt kỳ vọng thay đổi. Với sản phẩm công bố **Semantic Versioning** và tuân thủ đúng quy ước đó, phiên bản `MAJOR.MINOR.PATCH` thường diễn tả thay đổi không tương thích của API công khai, tính năng mới tương thích và sửa lỗi tương thích. Nhưng chỉ nhìn số phiên bản **không chứng minh** hệ thống tương thích: còn phải biết “API công khai” bao gồm gì, phiên bản nào được hỗ trợ, quy trình triển khai và hành vi thực tế.
+Version numbering communicates change expectations. For products publishing **Semantic Versioning** and following it strictly, `MAJOR.MINOR.PATCH` normally indicates incompatible public API changes, compatible new features, and compatible bug fixes. Yet looking at version numbers alone **does not prove** compatibility: one must know what constitutes the "public API," which versions remain supported, deployment procedures, and actual runtime behavior.
 
-Một chính sách hợp lý cần nói rõ:
+A sound policy should specify:
 
-- Phiên bản client/API nào được hỗ trợ, trong bao lâu, và cách phát hiện client còn hoạt động.
-- Thay đổi nào cần thông báo trước; thời gian chuyển đổi; kênh và cách hướng dẫn nâng cấp.
-- Khi nào đánh dấu `deprecated` (khuyến cáo ngừng dùng), khi nào thật sự `removed` (bị xóa).
-- Trình tự chuyển đổi, chỉ số kiểm tra mức sử dụng cũ và cách xử lý client không cập nhật.
+- Which client/API versions are supported, for how long, and how active clients are detected.
+- Which changes require advance notice; transition windows; communication channels and upgrade guides.
+- When something is marked `deprecated` (advised against) versus actually `removed`.
+- Migration sequences, metrics tracking old usage, and how unsupported clients are handled.
 
-Ứng dụng di động có thể hoạt động ngoại tuyến hoặc không được người dùng cập nhật ngay. Vì vậy, **máy chủ triển khai xong** không chứng minh **mọi client đã chuyển đổi**.
+Mobile apps may operate offline or not be updated promptly by users. Thus, **finishing a server deployment** does not prove **every client has migrated**.
 
-## 4. Nợ kỹ thuật: lợi ích ngắn hạn và chi phí trả trong tương lai
+## 4. Technical debt: short-term benefit vs. future repayment cost
 
-**Nợ kỹ thuật (technical debt)** là những lựa chọn thiết kế hoặc triển khai tạo ra chi phí bổ sung khi phát triển, kiểm thử hoặc vận hành về sau, thường vì nhóm chấp nhận một giải pháp nhanh hoặc đơn giản trong bối cảnh trước mắt. Phép ẩn dụ “nợ” hữu ích khi phân biệt:
+**Technical debt** refers to design or implementation choices that create extra cost during later development, testing, or operations—often because the team accepted a quick or simple shortcut in the immediate context. The "debt" metaphor helps distinguish:
 
-- **Khoản gốc:** công sức cần thiết để thay đổi thiết kế hoặc loại bỏ nguyên nhân gây cản trở.
-- **Tiền lãi:** thời gian, rủi ro và công sức bổ sung liên tục phát sinh khi phải làm việc trên thiết kế đó.
+- **Principal:** the effort required to change the design or eliminate the source of friction.
+- **Interest:** the ongoing extra time, risk, and effort incurred whenever working on top of that design.
 
-Nợ kỹ thuật có thể **cố ý**: nhóm chọn tích hợp trực tiếp trong đợt thử nghiệm để kiểm chứng nhu cầu trước khi đầu tư vào kiến trúc linh hoạt. Nó cũng có thể **ngoài ý muốn**: thiếu hiểu biết, yêu cầu đổi hoặc sự tăng trưởng dữ liệu khiến một cách làm từng hợp lý không còn phù hợp.
+Technical debt can be **deliberate**: a team chooses a direct integration during a trial to validate demand before investing in flexible architecture. It can also be **inadvertent**: incomplete understanding, shifting requirements, or data growth rendering a once-reasonable approach unsuitable.
 
-**Không phải mọi đoạn mã chưa đẹp đều là nợ cần trả ngay.** Một hàm ngắn, ít thay đổi và dễ kiểm thử có thể chấp nhận được dù không hoàn hảo về phong cách. Ngược lại, một bảng dữ liệu thiếu ràng buộc quan trọng có thể là rủi ro lớn dù mã trông gọn.
+**Not every imperfect piece of code is debt that needs immediate repayment.** A short, rarely changed, easily tested function may be acceptable despite stylistic flaws. Conversely, a database table lacking a critical constraint can be a major risk even if the code looks tidy.
 
-### 4.1. Các biểu hiện phổ biến
+### 4.1. Common manifestations
 
-| Biểu hiện | “Tiền lãi” thường gặp | Phương án trả nợ có thể xem xét |
+| Manifestation | Common "interest" | Repayment option to consider |
 | --- | --- | --- |
-| Logic nghiệp vụ bị lặp ở nhiều nơi | Mỗi sửa lỗi phải cập nhật và kiểm thử nhiều bản. | Hợp nhất quy tắc sau khi xác minh chúng thực sự cùng ngữ nghĩa. |
-| Mô-đun phụ thuộc chéo | Một thay đổi lan nhiều thư mục, khó kiểm thử độc lập. | Định nghĩa ranh giới rõ, đảo chiều phụ thuộc nơi thích hợp. |
-| Thiếu kiểm thử cho đường xử lý quan trọng | Mỗi lần sửa phải kiểm thử thủ công nhiều và sợ hồi quy. | Thêm kiểm thử đặc trưng hành vi trước khi tái cấu trúc. |
-| Thiếu chỉ mục cho truy vấn được dùng nhiều | Thời gian xử lý tăng theo lượng dữ liệu, giảm độ ổn định. | Đo kế hoạch thực thi, tạo chỉ mục đúng truy vấn và cân nhắc chi phí ghi. |
-| Thư viện cũ hết hỗ trợ | Khó vá lỗi, khó tương thích hệ điều hành hoặc runtime mới. | Lập lộ trình nâng cấp theo từng phiên bản và xác minh tương thích. |
-| Hợp đồng API không rõ ràng | Các nhóm hiểu khác nhau, nhiều lỗi tích hợp. | Ghi schema, ví dụ, kiểm thử hợp đồng và chính sách thay đổi. |
+| Business logic duplicated across multiple places | Every fix must update and test multiple copies. | Consolidate rules after verifying they share identical semantics. |
+| Cross-dependent modules | One change ripples across folders, hard to test independently. | Define clear boundaries, invert dependencies where appropriate. |
+| Missing tests on critical paths | Every edit needs heavy manual testing and risks regressions. | Add characterization tests before refactoring. |
+| Missing indexes for frequent queries | Processing slows with data size, reducing stability. | Inspect execution plans, add proper indexes, weigh write overhead. |
+| Outdated unsupported libraries | Hard to patch, incompatible with new OS or runtimes. | Plan version-by-version upgrades and verify compatibility. |
+| Unclear API contracts | Teams interpret differently, frequent integration bugs. | Document schemas, examples, contract tests, and change policies. |
 
-Một thành phần thường được sửa càng nhiều, “tiền lãi” do thiết kế khó hiểu càng có cơ hội tích lũy. Khi xem xét nợ, hỏi: **phần nào hay thay đổi, ảnh hưởng bao nhiêu người, lỗi gây hậu quả gì, và có thể cải thiện bằng bước nhỏ nào?**
+The more often a component is modified, the more "interest" from confusing design accumulates. When evaluating debt, ask: **which parts change frequently, how many people are affected, what consequences do bugs cause, and what small steps can improve it?**
 
-### 4.2. Đánh giá ưu tiên bằng dữ liệu
+### 4.2. Prioritizing with data
 
-Không cần quy đổi mọi rủi ro thành tiền. Nhưng nên thu thập chỉ dấu như: số giờ sửa/kiểm thử một thay đổi; số lỗi hồi quy; tần suất sự cố; thời gian khôi phục; độ trễ và tỷ lệ lỗi; phần trăm thay đổi chạm nhiều thành phần; thời gian nâng cấp phụ thuộc.
+Not every risk needs converting into currency. Still, track indicators such as: hours spent fixing/testing a change; regression counts; incident frequency; recovery times; latency and error rates; percentage of changes touching multiple components; and time required to upgrade dependencies.
 
-Ví dụ minh họa: vì logic tính tiến độ được sao chép, nhóm mất thêm khoảng **4 giờ mỗi tháng** để sửa và kiểm tra ở nhiều nơi. Nếu hợp nhất logic tốn **12 giờ** và thực sự loại bỏ khoản công việc lặp, thời gian hoàn vốn đơn giản là:
+Illustrative example: because progress-calculation logic is duplicated, the team spends roughly **4 extra hours per month** fixing and testing across places. If consolidating logic takes **12 hours** and truly eliminates the duplicated work, the simple payback period is:
 
 ```text
-12 giờ / (4 giờ mỗi tháng) = 3 tháng
+12 hours / (4 hours per month) = 3 months
 ```
 
-Đây chỉ là **ước lượng để ra quyết định**, phụ thuộc giả định tần suất thay đổi không đổi, giải pháp mới không tạo chi phí mới và không có rủi ro triển khai. Không nên coi phép tính là bằng chứng chắc chắn; với rủi ro mất dữ liệu hoặc lỗ hổng bảo mật, mức độ nghiêm trọng có thể quan trọng hơn thời gian hoàn vốn.
+This is solely a **decision-making estimate**, assuming change frequency stays constant, the new solution adds no new overhead, and no deployment risks intervene. Never treat the arithmetic as certainty; for data-loss risks or security vulnerabilities, severity can outweigh payback calculations.
 
-Một danh sách quản lý nợ kỹ thuật nên có: vị trí, biểu hiện, tác động, bằng chứng, phương án trả, ước lượng chi phí, người phụ trách, điều kiện ưu tiên và ngày xem xét lại. Tránh ghi mơ hồ như “cần refactor toàn bộ hệ thống”; thay bằng việc cụ thể như “tách bộ quy tắc tính tiến độ và thêm 6 kiểm thử cho các trường hợp đang gặp lỗi”.
+A technical debt register should capture: location, symptom, impact, evidence, repayment plan, estimated cost, owner, priority criteria, and review date. Avoid vague entries like "need to refactor the whole system"; replace them with concrete items like "extract progress-calculation rules and add 6 tests covering currently failing edge cases."
 
-### 4.3. Khi nào nên trả nợ?
+### 4.3. When should debt be repaid?
 
-Nên ưu tiên khi nợ tạo lỗi hoặc rủi ro lớn, nằm trên đường phát triển sắp thay đổi thường xuyên, cản trở một yêu cầu có giá trị, hoặc có giải pháp nhỏ với chi phí hợp lý. Có thể trì hoãn có ý thức khi mã ổn định, tác động thấp, việc thay đổi rủi ro hơn giữ nguyên hoặc hệ thống sắp ngừng sử dụng. **Quyết định trì hoãn** cũng nên có lý do và thời điểm xem xét lại.
+Prioritize when debt causes bugs or high risks, sits on a path slated for frequent changes, blocks a high-value requirement, or has a low-cost fix. Deliberate deferral is reasonable when code is stable, impact is low, changing carries more risk than keeping, or the system is nearing retirement. **Decisions to defer** should also record reasons and revisit dates.
 
-## 5. Cải tiến từng bước: thay đổi nhỏ để quản lý bất định
+## 5. Incremental improvement: small steps to manage uncertainty
 
-**Cải tiến từng bước (incremental improvement)** là chia một mục tiêu thay đổi lớn thành các bước nhỏ, mỗi bước có phạm vi rõ, có khả năng triển khai và kiểm chứng. Mục tiêu không chỉ là giảm kích thước commit; nó là giảm số giả định và nguyên nhân lỗi phải xử lý cùng lúc.
+**Incremental improvement** divides a large change goal into small steps, each with clear scope, deployability, and verification. The goal is not just smaller commits; it is reducing how many assumptions and failure causes must be handled simultaneously.
 
-Trong tái cấu trúc mã (*refactoring*), ta thay đổi cấu trúc bên trong **mà giữ nguyên hành vi quan sát được theo hợp đồng hiện tại**. Thêm tính năng, đổi quy tắc nghiệp vụ và di chuyển dữ liệu có thể đi cùng quá trình cải tiến, nhưng cần nhận diện riêng vì không còn là tái cấu trúc thuần túy.
+In *refactoring*, internal structure changes **while preserving observable behavior under the current contract**. Adding features, changing business rules, and migrating data can accompany improvements, yet must be identified separately since they are no longer pure refactoring.
 
-### 5.1. Một vòng cải tiến nhỏ
+### 5.1. A small improvement cycle
 
-1. **Chọn điểm đau có bằng chứng:** lỗi, độ trễ, khó kiểm thử hoặc thay đổi kéo dài.
-2. **Ghi lại hành vi cần giữ:** dữ liệu vào, dữ liệu ra, lỗi, trạng thái và ràng buộc bảo mật.
-3. **Thêm lưới an toàn:** kiểm thử đơn vị cho logic, kiểm thử tích hợp cho dữ liệu, kiểm thử hợp đồng cho API.
-4. **Thay đổi một phần nhỏ:** tách hàm, thêm trường tùy chọn, đổi một đường đọc/ghi hoặc thử tính năng qua cờ.
-5. **Xác minh:** chạy kiểm thử liên quan, so sánh kết quả và quan sát tín hiệu vận hành.
-6. **Phát hành có kiểm soát:** tăng dần phạm vi khi đủ bằng chứng; khôi phục hoặc tắt cờ nếu có dấu hiệu lỗi.
-7. **Dọn phần cũ khi an toàn:** sau khi đã chứng minh không còn bên phụ thuộc và có kế hoạch xử lý dữ liệu cũ.
+1. **Pick a pain point with evidence:** bugs, latency, poor testability, or slow changes.
+2. **Document behavior to preserve:** inputs, outputs, errors, states, and security constraints.
+3. **Add a safety net:** unit tests for logic, integration tests for data, contract tests for APIs.
+4. **Make one small change:** extract a function, add an optional field, switch one read/write path, or gate a feature behind a flag.
+5. **Verify:** run relevant tests, compare outputs, and observe operational signals.
+6. **Release with control:** expand scope gradually as evidence accumulates; roll back or disable flags if failure signals appear.
+7. **Clean up old parts safely:** once confirmed no dependents remain and legacy data handling is planned.
 
-Không phải thay đổi nào cũng đảo ngược dễ dàng. Tắt cờ tính năng có thể khôi phục đường xử lý; xóa dữ liệu hoặc thay đổi cấu trúc phá hủy có thể không thể “rollback” nếu không có bản sao và kế hoạch phục hồi.
+Not every change is easily reversible. Toggling a feature flag can revert execution paths; deleting data or destructive structural changes may be impossible to "roll back" without backups and recovery plans.
 
-### 5.2. Ví dụ tái cấu trúc một quy tắc tính toán
+### 5.2. Example: refactoring a calculation rule
 
-Giả sử bộ điều khiển HTTP vừa xử lý xác thực, vừa tính tổng điểm. Ta muốn rút công thức tính điểm ra một hàm thuần để dễ kiểm thử, nhưng **không thay đổi quy tắc**: mỗi đáp án đúng nhận 10 điểm, tối đa 100 điểm.
+Suppose an HTTP controller handles both authentication and score summation. We want to extract the scoring formula into a pure function for easier testing **without changing the rule**: each correct answer earns 10 points, capped at 100.
 
-Trước:
+Before:
 
 ```javascript
 function submitQuiz(req, res) {
-  // Đã xác thực và kiểm tra quyền ở middleware.
+  // Authentication and authorization already performed in middleware.
   let score = 0;
   for (const answer of req.body.answers) {
     if (answer.correct === true) score += 10;
@@ -206,7 +206,7 @@ function submitQuiz(req, res) {
 }
 ```
 
-Sau bước tách nhỏ:
+After a small extraction step:
 
 ```javascript
 function calculateQuizScore(answers) {
@@ -218,40 +218,40 @@ function calculateQuizScore(answers) {
 }
 
 function submitQuiz(req, res) {
-  // Việc xác thực và kiểm tra quyền vẫn thuộc luồng HTTP.
+  // Authentication and authorization remain part of the HTTP flow.
   res.json({ score: calculateQuizScore(req.body.answers) });
 }
 ```
 
-Kiểm thử đặc trưng trước và sau có thể bao gồm: không có đáp án → 0; hai đáp án đúng → 20; mười lăm đáp án đúng → 100; giá trị `correct` khác boolean `true` không được tính. Ví dụ giả định dữ liệu đầu vào đã được kiểm tra ở tầng nhận yêu cầu; nếu chưa có kiểm tra schema, đó là việc riêng cần triển khai và đánh giá khả năng tương thích khi thay hành vi lỗi.
+Characterization tests before and after can include: no answers → `0`; two correct answers → `20`; fifteen correct answers → `100`; `correct` values other than boolean `true` are ignored. The example assumes input data was validated at the request boundary; if schema validation is missing, that is a separate task requiring compatibility assessment when altering error behavior.
 
-Sự thay đổi nhỏ này tạo **đường ranh giới** để sau đó tối ưu hoặc bổ sung quy tắc một cách có chủ đích. Nó không tự động chứng minh hàm đã đúng với mọi quy tắc sản phẩm; phải đối chiếu yêu cầu thực tế.
+This small change creates a **boundary** so future optimizations or rule additions happen deliberately. It does not automatically prove the function matches every product rule; cross-check actual requirements.
 
-## 6. Ví dụ lớn: đổi tên trường dữ liệu khi nhiều phiên bản cùng chạy
+## 6. Major example: renaming a data field while multiple versions run
 
-Giả sử hệ thống có bảng `learners` chứa cột `full_name`. Một yêu cầu mới muốn đổi tên thành `display_name` để phản ánh tên người học chọn hiển thị. Nhiều ứng dụng cũ, dịch vụ báo cáo và các máy chủ trong lúc triển khai vẫn đọc/ghi `full_name`.
+Suppose a system has a `learners` table containing a `full_name` column. A new requirement wants to rename it to `display_name` to reflect the name learners choose to show. Older apps, reporting services, and servers mid-deployment still read and write `full_name`.
 
-Đổi tên trực tiếp:
+Renaming directly:
 
 ```sql
--- KHÔNG làm ngay nếu phiên bản cũ còn phụ thuộc full_name.
+-- DO NOT do this immediately if older versions still depend on full_name.
 ALTER TABLE learners RENAME COLUMN full_name TO display_name;
 ```
 
-có thể làm truy vấn ở phiên bản cũ lỗi ngay. Cách thay đổi an toàn hơn là **mở rộng → chuyển đổi → thu hẹp (expand → migrate → contract)**.
+can immediately break queries from older versions. A safer approach is **expand → migrate → contract**.
 
-### 6.1. Giai đoạn 1 — Mở rộng schema
+### 6.1. Phase 1 — Expand the schema
 
-Thêm cột mới nhưng chưa xóa cột cũ. Ví dụ PostgreSQL:
+Add the new column without removing the old one. PostgreSQL example:
 
 ```sql
 ALTER TABLE learners
 ADD COLUMN display_name TEXT;
 ```
 
-Giai đoạn này `full_name` tiếp tục là **nguồn dữ liệu chuẩn**. Phiên bản cũ vẫn chỉ biết trường cũ; phiên bản mới, nếu cần ghi tên, ghi `full_name` và đồng thời cập nhật `display_name`. Mọi đường đọc quyết định ý nghĩa chính thức của tên tiếp tục đọc `full_name` khi máy chủ cũ còn có thể ghi vào đó.
+In this phase, `full_name` remains the **authoritative source of truth**. Older versions still know only the old field; newer versions, when writing names, write `full_name` and simultaneously update `display_name`. Any read path deciding the official name continues reading `full_name` while older servers can still write to it.
 
-Một phiên bản API mới có thể trả **cả hai trường**, với cùng một giá trị lấy từ nguồn chuẩn đang dùng:
+A newer API version can return **both fields**, holding the same value from the active source of truth:
 
 ```json
 {
@@ -261,21 +261,21 @@ Một phiên bản API mới có thể trả **cả hai trường**, với cùng
 }
 ```
 
-Lúc này tên mới chỉ là **tên thay thế** cho cùng nội dung. Nếu về sau `display_name` được phép khác tên pháp lý hoặc tên đầy đủ, đó là **thay đổi ngữ nghĩa riêng** và cần xác định yêu cầu, quyền riêng tư cùng cách chuyển đổi trước khi thực hiện.
+At this point, the new name is merely an **alias** for the same content. If `display_name` is later allowed to differ from a legal or full name, that is a **separate semantic change** requiring requirements, privacy review, and migration planning beforehand.
 
-> **Cạm bẫy quan trọng:** Không thể chỉ “ghi cả hai trường ở phiên bản mới, đọc ưu tiên trường mới” rồi mặc định an toàn. Một máy chủ hoặc tiến trình cũ vẫn chỉ ghi `full_name`, khiến `display_name` trở thành giá trị cũ. Cần giữ một nguồn chuẩn trong giai đoạn hai phiên bản cùng tồn tại, hoặc thiết kế đồng bộ cập nhật ở nơi tất cả các đường ghi đều phải đi qua (ví dụ cơ chế đồng bộ tại CSDL, được kiểm tra cẩn thận).
+> **Critical pitfall:** You cannot simply "write both fields in the new version and prefer reading the new field" and assume safety. An older server or process still writes only `full_name`, leaving `display_name` stale. Keep one authoritative source while two versions coexist, or design synchronized updates where all write paths pass through (e.g., carefully tested database-level sync).
 
-### 6.2. Giai đoạn 2 — Chuyển đổi các đường ghi và kiểm tra dữ liệu
+### 6.2. Phase 2 — Transition write paths and verify data
 
-Thực hiện lần lượt:
+Proceed sequentially:
 
-1. Triển khai mã mới có khả năng đọc schema đã mở rộng; bảo đảm hệ thống cũ vẫn hoạt động.
-2. Chuyển các dịch vụ, job định kỳ và tích hợp còn ghi `full_name` sang phiên bản mới.
-3. Xác nhận **không còn đường ghi cũ** bằng log phiên bản, telemetry và kiểm tra danh sách thành phần sử dụng; không chỉ dựa vào việc ứng dụng chính đã triển khai.
-4. Đồng bộ dữ liệu lịch sử từ `full_name` sang `display_name`, xử lý theo lô với giao dịch và giới hạn phù hợp lượng dữ liệu, rồi kiểm tra chênh lệch.
-5. Khi dữ liệu đã đồng bộ và không còn người ghi cũ, cho phần mã mới đọc `display_name` như nguồn chuẩn; duy trì khả năng xuất `full_name` cho các client cũ đang được hỗ trợ.
+1. Deploy new code capable of reading the expanded schema; verify the old system keeps working.
+2. Migrate remaining services, scheduled jobs, and integrations writing `full_name` to the new version.
+3. Confirm **no old write paths remain** using version logs, telemetry, and component audits—not just by seeing the main app deployed.
+4. Synchronize historical data from `full_name` to `display_name`, batching with transactions and limits suited to data volume, then check for discrepancies.
+5. Once data is synced and no old writers remain, switch new code to read `display_name` as the source of truth; continue emitting `full_name` for supported old clients.
 
-Minh họa câu lệnh đồng bộ cho **bảng thử nghiệm nhỏ**:
+Illustrative sync statement for a **small test table**:
 
 ```sql
 UPDATE learners
@@ -283,49 +283,49 @@ SET display_name = full_name
 WHERE display_name IS DISTINCT FROM full_name;
 ```
 
-Trong hệ thống lớn, không nên chạy lệnh cập nhật toàn bảng một cách tùy tiện: cần chia lô bằng khóa chính, theo dõi khóa/IO/WAL, khả năng tiếp tục khi gián đoạn và kiểm tra kết quả. Việc đồng bộ này cũng không được ghi đè một `display_name` đã được phép khác `full_name` theo yêu cầu mới; trong ví dụ này, hai trường **vẫn có cùng ngữ nghĩa** cho đến khi chuyển đổi xong.
+In large systems, never run an unthrottled full-table update casually: batch by primary key, monitor locks/I/O/WAL, support resuming after interruptions, and verify outcomes. This sync must also avoid overwriting a `display_name` legitimately diverged from `full_name` under newer rules; in this example, both fields **retain identical semantics** until transition finishes.
 
-### 6.3. Giai đoạn 3 — Thu hẹp sau khi hết phụ thuộc
+### 6.3. Phase 3 — Contract once dependencies are gone
 
-Chỉ xem xét loại bỏ `full_name` khi:
+Consider removing `full_name` only when:
 
-- Các máy chủ, job và tích hợp không còn đọc/ghi cột cũ.
-- Phiên bản client sử dụng trường API cũ đã hết thời hạn hỗ trợ theo chính sách, hoặc vẫn được phục vụ qua lớp chuyển đổi phù hợp.
-- Đã kiểm tra dữ liệu, sao lưu, phương án phục hồi và tác động lên báo cáo.
-- Đã có chỉ số chứng minh đường xử lý mới hoạt động ổn định.
+- Servers, jobs, and integrations no longer read/write the old column.
+- Client versions using the old API field have passed their support window per policy, or are served through an appropriate translation layer.
+- Data, backups, recovery plans, and reporting impacts have been checked.
+- Metrics confirm the new processing path operates stably.
 
-Lúc đó nhóm mới có thể loại bỏ đường ghi cũ, bỏ phản hồi API cũ theo kế hoạch và cuối cùng xóa cột sau đợt chuyển đổi. **Xóa cột là thay đổi có thể phá hủy dữ liệu**, cần quyết định riêng; rollback mã ứng dụng sẽ không tự tạo lại dữ liệu đã xóa.
+Only then can the team drop old write paths, retire the old API response field as scheduled, and finally drop the column after the transition. **Dropping a column is a potentially data-destructive change** needing its own decision; rolling back app code will not recreate deleted data.
 
-### 6.4. Trình tự triển khai vì sao quan trọng?
+### 6.4. Why deployment order matters
 
-| Tổ hợp trong lúc triển khai | Kỳ vọng | Cách bảo đảm |
+| Combination during rollout | Expectation | How to guarantee |
 | --- | --- | --- |
-| Ứng dụng cũ + schema mới có cả hai cột | Chạy được | Giữ `full_name`, ràng buộc và ngữ nghĩa cũ. |
-| Ứng dụng mới + schema đã mở rộng | Chạy được | Mã mới hiểu hai cột và vẫn dùng nguồn chuẩn trong giai đoạn chuyển đổi. |
-| Ứng dụng mới + schema cũ chưa thêm cột | Có thể lỗi | Triển khai mở rộng schema trước khi phát hành mã yêu cầu cột mới. |
-| Ứng dụng cũ + schema đã xóa `full_name` | Sẽ lỗi nếu vẫn truy vấn cột đó | Chỉ thu hẹp sau khi chứng minh các phiên bản cũ đã được rút khỏi đường phục vụ. |
+| Old app + new schema with both columns | Works | Preserve `full_name`, constraints, and old semantics. |
+| New app + expanded schema | Works | New code understands both columns and keeps using the source of truth during transition. |
+| New app + old schema lacking new column | Likely fails | Deploy schema expansion before releasing code requiring the new column. |
+| Old app + schema with `full_name` dropped | Fails if still querying that column | Contract only after proving old versions are out of the serving path. |
 
-Thứ tự **mở rộng trước, mã tương thích sau, chuyển dữ liệu tiếp, xóa cũ cuối** giúp giảm rủi ro ở hệ thống có triển khai cuốn chiếu (*rolling deployment*). Tình huống cụ thể còn phụ thuộc loại CSDL, cơ chế khóa, phiên bản schema, mạng và cách triển khai; hãy kiểm tra trên môi trường đại diện trước.
+The sequence **expand first, compatible code next, migrate data, drop old last** lowers risk in systems using **rolling deployments**. Exact steps depend on database engine, locking behavior, schema versions, network, and deployment setup; test in a representative environment first.
 
-## 7. Các cơ chế hỗ trợ cải tiến từng bước
+## 7. Mechanisms supporting incremental improvement
 
-### 7.1. Feature flag và phát hành theo tỷ lệ
+### 7.1. Feature flags and percentage rollouts
 
-**Feature flag** cho phép bật/tắt đường xử lý mới theo môi trường, nhóm người dùng hoặc phần trăm truy cập. Một trình tự thường dùng là thử nội bộ → nhóm nhỏ → nhiều nhóm hơn → toàn bộ. Mỗi giai đoạn cần nhìn vào tỷ lệ lỗi, độ trễ, bất thường dữ liệu và phản hồi người dùng.
+**Feature flags** toggle a new code path by environment, user group, or traffic percentage. A common sequence is internal testing → small cohort → wider cohorts → everyone. At each step, inspect error rates, latency, data anomalies, and user feedback.
 
-Nhưng cờ tính năng không thay thế kiểm thử. Hai nhánh lâu ngày có thể lệch nhau; tắt cờ không hoàn tác được dữ liệu đã ghi theo định dạng mới. Nên quy định chủ sở hữu, ngày xem xét và thời điểm xóa cờ sau khi hoàn tất chuyển đổi.
+Yet flags do not replace tests. Long-lived branches can diverge; disabling a flag does not undo data already written in a new format. Establish owners, review dates, and flag removal schedules once transition finishes.
 
-### 7.2. Strangler pattern: thay dần quanh ranh giới
+### 7.2. Strangler pattern: replacing incrementally around boundaries
 
-Với hệ thống lớn, có thể tạo một ranh giới định tuyến hoặc giao diện ổn định rồi chuyển từng chức năng từ thành phần cũ sang thành phần mới. Chẳng hạn dịch vụ mới xử lý truy vấn gợi ý bài học, trong khi chức năng đăng nhập và ghi tiến độ vẫn do hệ thống cũ quản lý. Mỗi lần chuyển cần xác định nguồn dữ liệu, quyền truy cập, logic chung và xử lý lỗi mạng.
+For large systems, place a routing boundary or stable interface and migrate one capability at a time from the old component to the new one. For example, a new service handles lesson-recommendation queries while login and progress writes remain in the legacy system. Each migration step must identify data ownership, access permissions, shared logic, and network failure handling.
 
-Đây là **một lựa chọn** khi ranh giới rõ và có thể chuyển lưu lượng từng phần; không phải lý do mặc định để tách hệ thống thành microservices. Nếu hai thành phần phải ghi chung dữ liệu với ràng buộc chặt, tách vội có thể làm độ phức tạp giao dịch tăng mạnh.
+This is **one option** when boundaries are clear and traffic can shift incrementally; it is not a default reason to split a system into microservices. If two components must write shared data under tight constraints, premature splitting can sharply raise transactional complexity.
 
-### 7.3. Kiểm thử hợp đồng (contract testing)
+### 7.3. Contract testing
 
-Hệ thống có nhiều consumer nên xác định những gì mỗi consumer thật sự cần từ provider: tên trường, kiểu, giá trị lỗi, phiên bản, yêu cầu xác thực và ngữ nghĩa. Kiểm thử hợp đồng cho thấy provider mới còn đáp ứng cam kết đã thống nhất với consumer cũ hay không.
+Systems with multiple consumers should specify what each consumer genuinely relies upon from a provider: field names, types, error values, versions, auth requirements, and semantics. Contract tests verify whether a new provider still honors commitments agreed with older consumers.
 
-Ví dụ, một consumer cũ chỉ cần:
+For example, an old consumer needs only:
 
 ```json
 {
@@ -334,108 +334,108 @@ Ví dụ, một consumer cũ chỉ cần:
 }
 ```
 
-Hợp đồng phải xác định `completed` có nghĩa gì và khi nào nó đổi giá trị; kiểm thử chỉ xác nhận trường tồn tại là chưa đủ. Các kiểm thử hợp đồng bổ sung, không thay thế kiểm thử tích hợp và hành vi đầu cuối cho dữ liệu và trường hợp lỗi.
+The contract must define what `completed` means and when its value changes; testing merely that the field exists is insufficient. Contract tests complement, rather than replace, integration and end-to-end tests for data and failure cases.
 
-### 7.4. Quan sát, kiểm soát và khôi phục
+### 7.4. Observation, control, and recovery
 
-Trước khi chuyển đường xử lý, nên có **số liệu nền (baseline)**. Khi phát hành, theo dõi chỉ số theo phiên bản/nhóm người dùng: tỷ lệ lỗi HTTP, p95/p99, độ dài hàng đợi nếu có, lỗi ghi dữ liệu, tỷ lệ dùng API cũ và độ lệch kết quả giữa hai đường tính toán.
+Before switching paths, establish a **baseline**. During release, track metrics segmented by version/cohort: HTTP error rate, p95/p99, queue depth if applicable, data-write errors, legacy API usage rate, and result discrepancies between computation paths.
 
-Định nghĩa trước **ngưỡng dừng hoặc đảo chiều**: ví dụ tỷ lệ lỗi tăng vượt giới hạn đã thỏa thuận trong một khoảng thời gian có đủ mẫu. Thông số cụ thể phải dựa trên mức bình thường và mục tiêu dịch vụ thực tế, không lấy một con số minh họa làm chuẩn chung.
+Predefine **halt or reversal thresholds**: for example, error rate rising above an agreed limit over a window with sufficient sample size. Concrete numbers must come from real baselines and service objectives, not illustrative examples treated as universal standards.
 
-Khôi phục có thể gồm tắt flag, chuyển định tuyến về đường cũ, khôi phục phiên bản mã hoặc phát hành bản sửa. Khi dữ liệu đã biến đổi, cần kế hoạch phục hồi hoặc chuyển đổi ngược được kiểm chứng; rollback mã đơn lẻ có thể khiến phiên bản cũ không đọc được dữ liệu mới.
+Recovery can involve disabling flags, routing traffic back to the old path, restoring a code version, or shipping a fix. When data has been transformed, verified recovery or reverse-migration plans are needed; rolling back code alone may leave older versions unable to read new data.
 
-## 8. Kiểm thử và điều kiện chứng minh tương thích
+## 8. Testing and conditions proving compatibility
 
-Một kế hoạch kiểm thử tốt nên bao gồm nhiều góc nhìn:
+A sound test plan covers multiple perspectives:
 
-| Kiểm thử | Câu hỏi cần trả lời |
+| Test | Question to answer |
 | --- | --- |
-| **Đơn vị** | Quy tắc tính toán giữ đúng với biên và trường hợp đặc biệt không? |
-| **Đặc trưng hành vi (characterization)** | Mã cũ hiện trả kết quả gì, kể cả các trường hợp đang được phụ thuộc? |
-| **Tích hợp dữ liệu** | Phiên bản ứng dụng cũ và mới đọc/ghi được với schema chuyển tiếp không? |
-| **Hợp đồng API/sự kiện** | Consumer cũ còn hiểu phản hồi, mã lỗi và ngữ nghĩa không? |
-| **Đầu cuối** | Người dùng hoàn thành quy trình từ thao tác đến dữ liệu lưu và phản hồi không? |
-| **Hiệu năng** | Dưới tải đại diện, p95/p99, thông lượng và tỷ lệ lỗi có đạt mục tiêu không? |
-| **Khôi phục** | Khi tiến trình hoặc một bước chuyển đổi thất bại, hệ thống phục hồi theo quy trình dự kiến không? |
-| **Bảo mật** | Thay đổi có giữ kiểm tra quyền, xác thực và giới hạn hiển thị dữ liệu không? |
+| **Unit** | Do calculation rules hold across boundaries and edge cases? |
+| **Characterization** | What does legacy code currently return, including behaviors consumers rely on? |
+| **Data integration** | Can both old and new app versions read/write against the transitional schema? |
+| **API/event contract** | Do old consumers still understand responses, error codes, and semantics? |
+| **End-to-end** | Can users complete the workflow from action to persisted data and response? |
+| **Performance** | Under representative load, do p95/p99, throughput, and error rates meet targets? |
+| **Recovery** | When a process or transition step fails, does the system recover as expected? |
+| **Security** | Do changes preserve permission checks, authentication, and data exposure limits? |
 
-Kiểm thử đặc trưng hành vi cần được xem xét: không phải mọi lỗi cũ đều đáng giữ. Nếu hiện tại hệ thống trả kết quả sai, nhóm phải phân biệt **hành vi cần bảo toàn** và **lỗi cần sửa có chủ đích**, thông báo thay đổi nếu lỗi đó đã trở thành phần mà consumer đang phụ thuộc.
+Characterization tests require careful review: not every legacy bug is worth keeping. If the current system returns wrong results, the team must distinguish **behavior to preserve** from **bugs to fix intentionally**, communicating changes if consumers have come to rely on that quirk.
 
-### 8.1. Ma trận phiên bản và dữ liệu
+### 8.1. Version and data matrix
 
-Lập một ma trận tối thiểu:
+Build a minimal matrix:
 
-1. **Client cũ → API mới:** các thao tác được hỗ trợ có còn hoạt động không?
-2. **Client mới → API mới:** tính năng mới có đúng và không làm mất hành vi cũ không?
-3. **Ứng dụng cũ → schema chuyển tiếp:** truy vấn/ghi hiện hành còn được chấp nhận không?
-4. **Ứng dụng mới → schema chuyển tiếp:** không có đọc nhầm dữ liệu khi hai phiên bản cùng chạy?
-5. **Bản ghi lịch sử → mã đọc mới:** dữ liệu cũ có được giải mã, chuyển đổi và kiểm tra toàn vẹn không?
-6. **Lỗi một nửa quá trình:** nếu triển khai dừng giữa chừng, có thể tiếp tục hoặc khôi phục ra sao?
+1. **Old client → new API:** do supported operations still work?
+2. **New client → new API:** do new features work without losing old behavior?
+3. **Old app → transitional schema:** are current queries/writes still accepted?
+4. **New app → transitional schema:** are there no misreads when both versions coexist?
+5. **Historical records → new reader:** are old data records decoded, converted, and integrity-checked?
+6. **Mid-process failure:** if deployment stops halfway, how can it resume or recover?
 
-Chú ý trường hợp **retry**, gửi trùng, yêu cầu đến sai thứ tự và thời gian phản hồi chậm. Trong hệ phân tán, thông điệp có thể được giao lại; logic xử lý cần idempotency hoặc ràng buộc dữ liệu thích hợp, không được mặc định mọi yêu cầu chỉ xảy ra một lần.
+Pay attention to **retries**, duplicates, out-of-order requests, and slow responses. In distributed systems, messages can be redelivered; processing logic needs idempotency or proper data constraints rather than assuming every request runs once.
 
-## 9. Quyết định giữa sửa ngay, trả nợ và thay thế hệ thống
+## 9. Deciding between patching now, paying debt, and replacing systems
 
-Khi gặp thành phần khó bảo trì, thường có bốn hướng: (1) giữ nguyên và theo dõi, (2) sửa lỗi ở phạm vi nhỏ, (3) tái cấu trúc theo từng bước, (4) thay thế thành phần. Để chọn, cần cân nhắc:
+When facing a hard-to-maintain component, four paths typically exist: (1) leave as-is and monitor, (2) fix small-scope bugs, (3) refactor incrementally, (4) replace the component. Weigh:
 
-- **Tác động:** thành phần phục vụ bao nhiêu người, sai sót có làm mất dữ liệu hoặc vi phạm quyền truy cập không?
-- **Tần suất thay đổi:** nhóm phải sửa phần này bao nhiêu lần mỗi quý và mất bao lâu?
-- **Tính đúng đắn đã biết:** có kiểm thử, mô tả hợp đồng và dữ liệu đặc trưng để so sánh không?
-- **Phạm vi phụ thuộc:** thay một hàm, một API, một bảng hay nhiều dịch vụ cùng lúc?
-- **Khả năng chuyển đổi:** có thể chạy song song, đưa lưu lượng từng phần, giữ dữ liệu cũ và đo được kết quả không?
-- **Chi phí vòng đời:** tính cả phát triển, kiểm thử, vận hành và hỗ trợ các client cũ.
+- **Impact:** how many users does it serve; can mistakes cause data loss or unauthorized access?
+- **Change frequency:** how often per quarter must the team edit this area and how long does it take?
+- **Known correctness:** are tests, contract descriptions, and characterization data available for comparison?
+- **Dependency scope:** changing one function, one API, one table, or multiple services at once?
+- **Transitionability:** can both run side-by-side, shift traffic gradually, preserve legacy data, and measure results?
+- **Lifecycle cost:** include development, testing, operations, and supporting old clients.
 
-Thay toàn bộ phần mềm đôi khi là lựa chọn hợp lý, chẳng hạn nền tảng cũ không còn được hỗ trợ và không thể đáp ứng yêu cầu an toàn cần thiết. Nhưng khi hệ thống đang vận hành ổn định, một dự án viết lại toàn bộ có thể tái tạo những lỗi đã từng được giải quyết, đồng thời phát sinh chênh lệch dữ liệu và chuyển đổi kéo dài. Cần so sánh bằng bằng chứng và phương án triển khai cụ thể.
+Replacing software wholesale is sometimes justified—for example, when an old platform is end-of-life and cannot meet necessary security requirements. Yet when a system runs stably, a complete rewrite risks reintroducing solved bugs while causing data drift and protracted migrations. Compare using concrete evidence and deployment plans.
 
-### 9.1. Ghi quyết định có thể xem xét lại
+### 9.1. Recording revisitable decisions
 
-Một bản ghi ngắn theo dạng ADR (*Architecture Decision Record*) có thể chứa:
+A brief record in ADR (*Architecture Decision Record*) format might contain:
 
 ```markdown
-# ADR-012: Chuyển tên người học qua schema bổ sung
+# ADR-012: Transition learner names via additive schema
 
-## Bối cảnh
-Client cũ đọc full_name; các phiên bản ứng dụng được triển khai cuốn chiếu.
+## Context
+Old clients read full_name; application versions roll out via rolling deployment.
 
-## Quyết định
-Thêm display_name tùy chọn, giữ full_name là nguồn chuẩn
-trong thời gian còn đường ghi cũ. Chuyển từng consumer, kiểm tra
-dữ liệu rồi mới loại bỏ cột cũ sau thời hạn hỗ trợ.
+## Decision
+Add optional display_name, keeping full_name as the source of truth
+while old write paths exist. Migrate each consumer, verify data,
+then drop the old column after the support window.
 
-## Đánh đổi
-Tạm duy trì hai cột và mã chuyển tiếp, đổi lại các phiên bản cũ
-vẫn hoạt động trong quá trình triển khai.
+## Trade-off
+Temporarily maintain two columns and forwarding code, in exchange for
+keeping older versions operational during deployment.
 
-## Kiểm chứng
-Theo dõi đường ghi cũ, kiểm tra sai lệch tên, lỗi API và thử
-khôi phục trước khi thay đổi phá hủy.
+## Verification
+Monitor old write paths, audit name discrepancies, track API errors,
+and test recovery before any destructive change.
 ```
 
-ADR giúp người đến sau hiểu vì sao một đoạn mã “thừa” vẫn cần tồn tại. Khi điều kiện thay đổi, tạo quyết định mới hoặc cập nhật theo quy ước lịch sử của dự án; tránh xóa mất lý do của quyết định cũ.
+ADRs help successors understand why seemingly "redundant" code still needs to exist. When conditions change, create a new decision or update per project history conventions; avoid erasing rationale behind past decisions.
 
-## 10. Bài tập thực hành
+## 10. Practice exercise
 
-**Bối cảnh:** API trả danh sách khóa học bằng tham số `page` và `size`. Hệ thống mới muốn chuyển sang phân trang bằng `cursor` vì dữ liệu tăng nhanh, nhưng ứng dụng cũ vẫn dùng phân trang bằng số trang.
+**Context:** An API returns a list of courses using `page` and `size` parameters. The new system wants to switch to `cursor` pagination because data is growing quickly, yet older apps still use page-number pagination.
 
-1. Liệt kê ít nhất ba phần của **hợp đồng cũ** ngoài tên hai tham số: ví dụ thứ tự kết quả, mã lỗi và ngữ nghĩa trang.
-2. Xây dựng phương án tương thích: hỗ trợ `page/size` trong giai đoạn chuyển đổi, thêm `cursor` theo quy tắc rõ ràng; xử lý nếu client gửi cả hai kiểu tham số thế nào?
-3. Nêu một lợi ích và hai giới hạn của phân trang bằng offset khi dữ liệu thay đổi trong lúc người dùng lật trang.
-4. Thiết kế kiểm thử cho client cũ, client mới, dữ liệu mới thêm và dữ liệu bị xóa giữa hai lần yêu cầu.
-5. Đặt hai chỉ số chứng minh có thể ngừng hỗ trợ kiểu cũ và viết một ADR ngắn cho quyết định.
+1. List at least three parts of the **old contract** beyond the two parameter names: e.g., result ordering, error codes, and page semantics.
+2. Design a compatibility plan: support `page/size` during transition, add `cursor` with clear rules; how should requests sending both parameter styles be handled?
+3. State one benefit and two limitations of offset pagination when data mutates while a user flips pages.
+4. Design tests for old clients, new clients, newly inserted data, and deleted data between two requests.
+5. Define two metrics proving legacy support can be retired and write a short ADR for the decision.
 
-**Gợi ý:** Nếu truy vấn chỉ dùng `ORDER BY created_at` khi nhiều khóa học có cùng thời điểm tạo, thứ tự có thể không ổn định. Một cách phân trang cursor vững hơn là dùng thứ tự tổng quát như `(created_at, id)` cùng cursor chứa cả hai giá trị; khi thiết kế phải xác định chiều sắp xếp, filter và tính chất thay đổi dữ liệu. Chuyển sang cursor **không tự giải quyết tất cả vấn đề nhất quán**: bản ghi thay đổi hoặc bị xóa vẫn có thể làm tập kết quả biến động theo thời gian.
+**Hint:** If a query uses only `ORDER BY created_at` when multiple courses share creation timestamps, ordering can be unstable. A stronger cursor pagination uses a total ordering like `(created_at, id)` with a cursor encoding both values; during design, clarify sort direction, filters, and data-mutation behavior. Moving to cursors **does not solve all consistency issues automatically**: updated or deleted records can still shift result sets over time.
 
-## 11. Danh sách kiểm tra trước khi bảo trì hoặc chuyển đổi
+## 11. Checklist before maintenance or migration
 
-- [ ] Đã xác định loại bảo trì, vấn đề thực tế và mục tiêu đo được.
-- [ ] Đã phân biệt lỗi cần sửa với hành vi cũ phải tiếp tục hỗ trợ.
-- [ ] Đã liệt kê các consumer, phiên bản, định dạng dữ liệu và hợp đồng có liên quan.
-- [ ] Đã có kiểm thử đặc trưng, kiểm thử hợp đồng và kiểm thử trường hợp lỗi quan trọng.
-- [ ] Đã lượng hóa hoặc mô tả tác động của nợ kỹ thuật trước khi ưu tiên.
-- [ ] Đã chia thay đổi lớn thành các giai đoạn có thể kiểm chứng.
-- [ ] Đã xử lý đúng thứ tự mở rộng schema, triển khai mã, di chuyển dữ liệu và thu hẹp.
-- [ ] Đã có cách nhận biết phiên bản cũ còn hoạt động và chính sách ngừng hỗ trợ.
-- [ ] Đã xác định chỉ số giám sát, ngưỡng dừng, cách khôi phục và người phụ trách.
-- [ ] Đã ghi quyết định, đánh đổi và điều kiện phải xem xét lại.
+- [ ] Identified maintenance type, real problem, and measurable goal.
+- [ ] Distinguished bugs needing fixes from legacy behaviors that must stay supported.
+- [ ] Listed relevant consumers, versions, data formats, and contracts.
+- [ ] Added characterization tests, contract tests, and key failure-case tests.
+- [ ] Quantified or described technical debt impact before prioritizing.
+- [ ] Split large changes into verifiable phases.
+- [ ] Ordered schema expansion, code deployment, data migration, and contraction properly.
+- [ ] Established detection of active old versions and a deprecation policy.
+- [ ] Defined monitoring metrics, halt thresholds, recovery methods, and owners.
+- [ ] Recorded decisions, trade-offs, and triggers for re-evaluation.
 
-**Ghi nhớ:** Khả năng bảo trì không chỉ là mã nguồn dễ đọc. Đó là khả năng **thay đổi phần mềm mà vẫn giữ được các cam kết cần thiết với người dùng và thành phần khác**. Tương thích ngược giúp hệ thống sống qua nhiều phiên bản; quản lý nợ kỹ thuật giúp chi phí thay đổi không âm thầm tăng; cải tiến từng bước giúp nhóm học từ bằng chứng và giảm rủi ro qua mỗi lần phát hành.
+**Takeaway:** Maintainability is not merely readable source code. It is the ability to **change software while preserving necessary commitments to users and other components**. Backward compatibility helps systems survive across versions; managing technical debt prevents change costs from rising silently; incremental improvement helps teams learn from evidence and lower risk with every release.

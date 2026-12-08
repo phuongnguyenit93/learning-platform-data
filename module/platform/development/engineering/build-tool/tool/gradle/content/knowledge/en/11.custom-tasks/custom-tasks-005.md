@@ -1,65 +1,65 @@
-# Phân biệt `@Internal`, `@Optional` và dữ liệu cần theo dõi trong Gradle Custom Task
+# Distinguishing `@Internal`, `@Optional`, and Tracked Data in Gradle Custom Tasks
 
-## 1. Vấn đề: khai báo đúng để Gradle biết lúc nào phải chạy task
+## 1. The problem: declaring accurately so Gradle knows when to run a task
 
-Khi viết một **custom task** trong Gradle, phần khó không chỉ nằm ở mã của `@TaskAction`. Quan trọng hơn là diễn tả chính xác **input nào quyết định kết quả**, **output nào được tạo**, và **giá trị nào chỉ hỗ trợ vận hành mà không làm kết quả thay đổi**. Những khai báo này chi phối up-to-date checking, Build Cache và tính chính xác khi task được dùng bởi task khác.
+When writing a **custom task** in Gradle, the hard part is not just the code inside `@TaskAction`. More importantly, you must express accurately **which inputs determine the result**, **which outputs are produced**, and **which values only assist execution without altering the result**. These declarations govern up-to-date checking, the Build Cache, and correctness when a task is consumed by other tasks.
 
-Hai annotation thường bị nhầm:
+Two annotations are frequently confused:
 
-- **`@Internal`**: property bị **loại khỏi việc theo dõi input/output** của Gradle. Thay đổi property này tự nó không khiến task bị xem là out-of-date; property cũng không bị kiểm tra presence. Chỉ dùng khi property thực sự không quyết định output hay kết quả cần theo dõi.
-- **`@Optional`**: modifier cho một property **vẫn là input hoặc output**, nhưng cho phép property **không có giá trị**. Khi có giá trị, Gradle vẫn kiểm tra/ghi nhận nó. Nó phải đi kèm `@Input`, `@InputFile`, `@OutputFile` hoặc annotation hợp lệ khác.
+- **`@Internal`**: the property is **excluded from Gradle's input/output tracking**. Changing this property alone does not make the task out-of-date; nor is its presence validated. Only use it when the property genuinely does not determine outputs or tracked outcomes.
+- **`@Optional`**: a modifier for a property that **remains an input or output**, yet allows the property to **have no value**. When a value is present, Gradle still validates/fingerprints it. It must accompany `@Input`, `@InputFile`, `@OutputFile`, or another valid annotation.
 
-**Không được kết hợp `@Internal` và `@Optional` trên cùng getter.** Gradle coi điều này là lỗi validation: internal đã được xem là không bắt buộc, còn optional phải đi với annotation input/output thật sự.
+**You must not combine `@Internal` and `@Optional` on the same getter.** Gradle treats this as a validation error: internal is already considered non-required, while optional must accompany a genuine input/output annotation.
 
-Ví dụ: `diagnosticLabel` chỉ in ra log → có thể `@Internal`; `header` nếu có sẽ xuất hiện trong file báo cáo → `@Optional` + `@Input`; `templateFile` nếu có được đọc để sinh nội dung → `@Optional` + `@InputFile` và path normalization; file báo cáo được tạo → `@OutputFile`.
+Examples: `diagnosticLabel` printed only to logs → can be `@Internal`; `header` appended to the report file if present → `@Optional` + `@Input`; `templateFile` read if present to generate content → `@Optional` + `@InputFile` with path normalization; the generated report file → `@OutputFile`.
 
-Bài học tập trung vào **task tùy chỉnh**, áp dụng cho `build.gradle.kts` và các task type Kotlin/Java, với ví dụ Kotlin DSL đầy đủ. Bạn cần có Gradle Wrapper tương thích với phiên bản Gradle đang dùng. Nếu build script chạy bằng Kotlin DSL, các annotation trên Gradle managed properties thường đặt ở **getter** với tiền tố `@get:`.
+This lesson focuses on **custom tasks**, applying to `build.gradle.kts` and Kotlin/Java task types, with complete Kotlin DSL examples. You need a Gradle Wrapper compatible with your Gradle version. When a build script runs in Kotlin DSL, annotations on Gradle managed properties are normally placed on the **getter** with the `@get:` prefix.
 
-## 2. Task lifecycle và cơ chế dữ liệu được theo dõi
+## 2. Task lifecycle and tracked data mechanism
 
-Gradle thường tiến hành initialization → configuration → execution. Ở configuration, plugin và build script tạo mô hình task, kết nối `Property<T>`, `Provider<T>`, file input/output và dependency; ở execution, Gradle xác định task nào cần action và chạy khi cần.
+Gradle typically proceeds through initialization → configuration → execution. During configuration, plugins and build scripts construct the task model, wiring `Property<T>`, `Provider<T>`, input/output files, and dependencies; during execution, Gradle decides which tasks need their actions run and executes them as needed.
 
 ~~~text
 Custom Task
 ├── Tracked inputs
 │   ├── @Input / @InputFile / @InputFiles / @InputDirectory
 │   ├── @Classpath / @CompileClasspath / @Nested ...
-│   └── @Optional + một annotation input hợp lệ
+│   └── @Optional + a valid input annotation
 ├── Outputs
 │   ├── @OutputFile / @OutputDirectory ...
-│   └── @Optional + output annotation (khi thật sự tùy chọn)
+│   └── @Optional + output annotation (when genuinely optional)
 ├── Not tracked
-│   └── @Internal: metadata không được xét cho fingerprint
-└── @TaskAction: thực thi nếu task không bị bỏ qua
+│   └── @Internal: metadata not considered in fingerprint
+└── @TaskAction: executes if task is not skipped
 ~~~
 
-Nếu task từng chạy với cùng input và các output cần thiết vẫn hợp lệ, Gradle có thể dùng **`UP-TO-DATE`** để không chạy action. Nếu có Build Cache phù hợp và task đủ điều kiện cache, Gradle có thể sử dụng output cache với trạng thái **`FROM-CACHE`**. Ngược lại, nếu một input quan trọng không được khai báo, Gradle có thể **bỏ qua sai** và để lại output cũ.
+If the task previously ran with identical inputs and required outputs remain valid, Gradle can use **`UP-TO-DATE`** to skip running the action. If an appropriate Build Cache exists and the task is cache-eligible, Gradle can restore cached outputs with **`FROM-CACHE`** status. Conversely, if a critical input is left undeclared, Gradle may **skip incorrectly** and leave stale outputs behind.
 
-Hai khái niệm khác nhau:
+Two distinct concepts:
 
-- **Up-to-date checking**: Gradle so sánh dấu vân tay inputs/outputs của task hiện tại với trạng thái đã biết, nhằm tránh chạy lại khi không cần.
-- **Build Cache**: Gradle có thể lưu/khôi phục output dựa trên input và implementation của task đủ điều kiện. `@CacheableTask` cho phép opt-in cho custom task nhưng **không tự khiến một task sai mô hình trở nên đúng**.
+- **Up-to-date checking**: Gradle compares fingerprints of the current task's inputs/outputs against known state to avoid rerunning unnecessarily.
+- **Build Cache**: Gradle can store/restore outputs based on inputs and implementation of eligible tasks. `@CacheableTask` opts a custom task in, yet **does not automatically make a poorly modeled task correct**.
 
-Các annotation như `@Internal` và `@Optional` là một phần **hợp đồng dữ liệu**; chúng không trực tiếp tạo file, không chạy mã task, không thay thế dependency giữa các task.
+Annotations like `@Internal` and `@Optional` are part of the **data contract**; they do not directly create files, execute task code, or replace dependencies between tasks.
 
-## 3. `@Internal`: không theo dõi, không kiểm tra bắt buộc có giá trị
+## 3. `@Internal`: untracked, no required presence check
 
-Gradle API quy định `@Internal` gắn trên getter của task property và cho biết property **không được xét cho up-to-date checking**. Nếu chỉ thay property internal, Gradle không có lý do từ property đó để chạy task lại. Việc `@Internal` ngầm được coi là optional **không đồng nghĩa** với `@Optional` ở một input đã được theo dõi.
+The Gradle API specifies `@Internal` on a task property getter to indicate the property **is ignored for up-to-date checking**. Changing only an internal property gives Gradle no reason from that property to rerun the task. The fact that `@Internal` is implicitly optional **does not make it equivalent** to `@Optional` on a tracked input.
 
-Những trường hợp thường phù hợp:
+Cases that are typically suitable:
 
-- Nhãn log, thông tin hiển thị tiến độ, chú thích chẩn đoán **không được viết vào output** và không thay đổi các tác động cần quản lý.
-- Một getter **dẫn xuất** hoàn toàn từ các property `@Input` khác đã được theo dõi đầy đủ; nếu tiếp tục đánh dấu như input, bạn có thể đếm dữ liệu hai lần.
-- Metadata dùng để tổ chức cấu hình nội bộ nhưng không quyết định cách sinh artifact.
-- Dữ liệu hỗ trợ không phải input/output và không cần Gradle validation presence; cân nhắc các annotation chuyên biệt như `@Console` hay `@LocalState` nếu phù hợp hơn.
+- Log labels, progress display hints, diagnostic notes **not written into outputs** and not altering managed side effects.
+- A getter **derived** completely from other `@Input` properties that are already fully tracked; marking it as an input too could double-count the same data.
+- Metadata used to organize internal configuration without determining how artifacts are generated.
+- Supporting data that is neither an input nor an output and needs no Gradle presence validation; consider specialized annotations like `@Console` or `@LocalState` if more appropriate.
 
-**Không dùng `@Internal` để che input thực:** tên package, template file, language level, cờ bật/tắt tính năng, phiên bản schema, đường dẫn ảnh hưởng artifact, cấu hình serialization hoặc metadata được nhúng vào file đều phải được mô hình hóa bằng input/output thích hợp.
+**Do not use `@Internal` to hide real inputs:** package names, template files, language levels, feature toggles, schema versions, paths affecting artifacts, serialization settings, or metadata embedded into files must all be modeled using proper inputs/outputs.
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~kotlin
 abstract class WrongGenerate : DefaultTask() {
-    // Sai: mode làm khác nội dung file nhưng bị giấu khỏi tracking.
+    // Wrong: mode alters file contents yet is hidden from tracking.
     @get:Internal
     abstract val mode: Property<String>
 
@@ -75,15 +75,15 @@ abstract class WrongGenerate : DefaultTask() {
 }
 ~~~
 
-Đây là **đoạn minh họa sai mô hình** (cần import type/annotation để biên dịch), không phải hướng dẫn nên dùng. Nếu `mode` đổi nhưng output cũ còn nguyên, Gradle có thể coi task là `UP-TO-DATE`. Sửa bằng `@get:Input` cho `mode`. Đừng bật `--rerun-tasks` để che lỗi: ép chạy chỉ giải quyết một lần, không sửa cách Gradle nhận biết input.
+This is an **illustrative mis-modeled snippet** (requires importing types/annotations to compile), not recommended practice. If `mode` changes while the old output remains intact, Gradle may treat the task as `UP-TO-DATE`. Fix by using `@get:Input` for `mode`. Do not turn on `--rerun-tasks` to mask the bug: forcing execution only fixes one run without fixing how Gradle tracks inputs.
 
-### Bí mật và dịch vụ bên ngoài
+### Secrets and external services
 
-Một secret có thể nhạy cảm nhưng **không vì vậy tự động là `@Internal`**. Nếu secret thực sự ảnh hưởng output, bỏ qua nó làm hỏng cache key. Nếu task gửi HTTP, publish artifact, cập nhật database hay gửi email, đây có thể là side effect không phù hợp với Build Cache; thiết kế task/credentials và khả năng cache cần đánh giá riêng. Không dùng `@Internal` cho mọi token để tuyên bố build deterministic. Với task có side effect bên ngoài, xem `@DisableCachingByDefault`, API credentials của Gradle và quy định an toàn của dự án.
+A secret may be sensitive, yet that **does not automatically make it `@Internal`**. If a secret actually affects outputs, omitting it corrupts the cache key. If a task sends HTTP requests, publishes artifacts, updates a database, or sends emails, these may be side effects unsuitable for the Build Cache; task/credential design and cacheability require separate evaluation. Do not slap `@Internal` on every token just to declare a build deterministic. For tasks with external side effects, review `@DisableCachingByDefault`, Gradle credentials APIs, and project security policies.
 
-## 4. `@Optional`: được vắng mặt, nhưng giá trị vẫn có ý nghĩa
+## 4. `@Optional`: allowed to be absent, yet values remain meaningful
 
-`@Optional` là modifier annotation: chỉ có `@Optional` mà không có annotation input/output tương ứng là **validation error**. Nó có thể đi với `@Input`, `@InputFile`, `@InputDirectory`, `@InputFiles`, `@Nested` hoặc các annotation output được hỗ trợ, tùy Gradle API.
+`@Optional` is a modifier annotation: using `@Optional` alone without a corresponding input/output annotation is a **validation error**. It can pair with `@Input`, `@InputFile`, `@InputDirectory`, `@InputFiles`, `@Nested`, or supported output annotations, depending on the Gradle API.
 
 ~~~kotlin
 @get:Input
@@ -96,42 +96,42 @@ abstract val header: Property<String>
 abstract val templateFile: RegularFileProperty
 ~~~
 
-Hai khai báo trên là **mảnh class** cần được đặt trong một custom task có import phù hợp; không phải file đầy đủ. Trong trường hợp đầu:
+These two declarations are **class fragments** meant to sit inside a custom task with appropriate imports; not a complete file. In the first case:
 
-- `header` **unset/absent** là hợp lệ.
-- Khi `header` present, giá trị là tracked input. Đổi từ absent → present, present → absent hoặc đổi nội dung có thể khiến output cần tạo lại.
-- `header.get()` **không trở nên an toàn** khi property absent. Nếu không set, `get()` có thể ném lỗi; dùng `orNull`/`getOrElse(...)` hoặc kiểm tra `isPresent` trong action.
+- Leaving `header` **unset/absent** is valid.
+- When `header` is present, its value is a tracked input. Changing absent → present, present → absent, or changing its content can require regenerating the output.
+- `header.get()` **does not become safe** when the property is absent. If unset, `get()` throws an exception; use `orNull`/`getOrElse(...)` or check `isPresent` in the action.
 
-Trong trường hợp file input:
+In the file input case:
 
-- `templateFile` absent là hợp lệ.
-- Nếu có provider trỏ tới một **file tồn tại**, Gradle theo dõi nội dung/path theo normalization.
-- Nếu người dùng đã cung cấp đường dẫn nhưng file **không tồn tại**, `@Optional` không có nghĩa Gradle bỏ qua validation. Đừng đồng nhất “property absent” với “file path được set nhưng file không tồn tại”.
+- Leaving `templateFile` absent is valid.
+- If a provider points to an **existing file**, Gradle tracks its contents/path per normalization.
+- If the user supplied a path yet the file **does not exist**, `@Optional` does not mean Gradle skips validation. Do not equate "property absent" with "file path set yet file missing".
 
-`@Optional` không có nghĩa task sẽ tự động **SKIPPED** khi thiếu input. Nó chỉ điều chỉnh việc property có bắt buộc phải được cung cấp không. Nếu muốn bỏ task khi tập source file rỗng, xem `@SkipWhenEmpty` với annotation file input tương ứng. Nếu muốn task vẫn chạy và tạo output mặc định, chính `@TaskAction` phải xử lý trạng thái absent.
+`@Optional` does not mean the task will automatically be **SKIPPED** when the input is missing. It only controls whether the property must be supplied. To skip a task when a source file collection is empty, see `@SkipWhenEmpty` with the corresponding file input annotation. If the task should still run and produce default output, `@TaskAction` itself must handle the absent state.
 
-### Bảng so sánh nhanh
+### Quick comparison table
 
-| Annotation | Tracked khi có giá trị? | Chấp nhận absent? | Tác dụng chính |
+| Annotation | Tracked when present? | Allows absent? | Primary effect |
 | --- | --- | --- | --- |
-| `@Input` | Có | Không mặc định | Theo dõi giá trị như String/Boolean/Number. |
-| `@Input` + `@Optional` | Có | Có | Một giá trị input có thể unset. |
-| `@InputFile` + `@PathSensitive` | Có | Không mặc định | Theo dõi file bắt buộc. |
-| `@InputFile` + `@Optional` + `@PathSensitive` | Có | Có, nếu property unset | File input tùy chọn vẫn được theo dõi khi present. |
-| `@OutputFile` | Quản lý output | Không mặc định | Task tạo một file output. |
-| `@OutputFile` + `@Optional` | Quản lý output khi được khai báo | Có | Output chỉ tạo trong một số trường hợp hợp lệ. |
-| `@Internal` | **Không** | Mặc nhiên không bị yêu cầu presence | Không phải input/output được Gradle theo dõi. |
-| `@Internal` + `@Optional` | **Sai** | Không áp dụng | Validation error, không dùng. |
+| `@Input` | Yes | No by default | Tracks values like String/Boolean/Number. |
+| `@Input` + `@Optional` | Yes | Yes | An input value that may remain unset. |
+| `@InputFile` + `@PathSensitive` | Yes | No by default | Tracks a required file. |
+| `@InputFile` + `@Optional` + `@PathSensitive` | Yes | Yes, if property is unset | Optional input file still tracked when present. |
+| `@OutputFile` | Manages output | No by default | Task produces one output file. |
+| `@OutputFile` + `@Optional` | Manages output when declared | Yes | Output only created in certain valid cases. |
+| `@Internal` | **No** | Implicitly not required to be present | Not a Gradle-tracked input/output. |
+| `@Internal` + `@Optional` | **Invalid** | Not applicable | Validation error, do not use. |
 
-## 5. Ví dụ hoàn chỉnh: một task gồm cả ba loại property
+## 5. Complete example: a task combining all three property kinds
 
-Tạo project Gradle có Wrapper. `settings.gradle.kts`:
+Create a Gradle project with a Wrapper. `settings.gradle.kts`:
 
 ~~~kotlin
 rootProject.name = "tracking-lab"
 ~~~
 
-Toàn bộ `build.gradle.kts` độc lập:
+Complete standalone `build.gradle.kts`:
 
 ~~~kotlin
 import org.gradle.api.DefaultTask
@@ -147,20 +147,20 @@ import org.gradle.api.tasks.TaskAction
 @CacheableTask
 abstract class GenerateGreeting : DefaultTask() {
 
-    // Input bắt buộc, luôn ảnh hưởng nội dung.
+    // Required input, always affects content.
     @get:Input
     abstract val recipientName: Property<String>
 
-    // Input tùy chọn: absent hợp lệ, present được theo dõi.
+    // Optional input: absent is valid, present is tracked.
     @get:Input
     @get:Optional
     abstract val salutation: Property<String>
 
-    // Chỉ đổi log của action, không đổi output file.
+    // Only changes action log, does not alter output file.
     @get:Internal
     abstract val diagnosticTag: Property<String>
 
-    // Artifact do task sở hữu.
+    // Artifact owned by the task.
     @get:OutputFile
     abstract val reportFile: RegularFileProperty
 
@@ -190,7 +190,7 @@ tasks.register<GenerateGreeting>("generateGreeting") {
         providers.gradleProperty("recipient").orElse("An")
     )
 
-    // Khi không có -Psalutation, provider vẫn absent.
+    // Without -Psalutation, the provider remains absent.
     salutation.set(providers.gradleProperty("salutation"))
 
     diagnosticTag.convention(
@@ -201,54 +201,54 @@ tasks.register<GenerateGreeting>("generateGreeting") {
 }
 ~~~
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-1. `recipientName` là input cần để tạo output; `@Input` bảo đảm thay đổi tên sẽ được theo dõi. `orElse("An")` cung cấp default nên nó không absent.
-2. `salutation` không có default: absence là một trạng thái có ý nghĩa. Khi user truyền `-Psalutation=Anh` thì output thay đổi; annotation `@Optional + @Input` giúp theo dõi đúng cả trạng thái absent/present.
-3. `diagnosticTag` chỉ được dùng cho `logger.lifecycle`, không chèn vào file. Có thể `@Internal`. Nếu task `UP-TO-DATE`, action không chạy và log “Generated ...” cũng không xuất hiện; đó là hành vi hợp lý.
-4. `reportFile` là `@OutputFile`, nên Gradle biết file được tạo. Action ghi file ở execution, không ghi ở configuration.
-5. `@CacheableTask` cho phép cache với điều kiện input/output và logic deterministic. Nó không tự xác nhận rằng một annotation `@Internal` là đúng; trách nhiệm đó thuộc tác giả task.
-6. `Provider` từ `providers.gradleProperty(...)` được nối vào các Gradle managed properties; không cần đọc bằng `get()` ở configuration. Action chỉ đọc giá trị task khi execution.
+1. `recipientName` is required to build the output; `@Input` ensures name changes are tracked. `orElse("An")` supplies a default so it is never absent.
+2. `salutation` has no default: absence is a meaningful state. When a user passes `-Psalutation=Anh`, output changes; `@Optional + @Input` accurately tracks both absent and present states.
+3. `diagnosticTag` is only used for `logger.lifecycle` and is not written into the file. It can be `@Internal`. If the task is `UP-TO-DATE`, the action does not run and the "Generated ..." log does not appear either; that is proper behavior.
+4. `reportFile` is `@OutputFile`, so Gradle knows the produced file. The action writes the file at execution time, not configuration time.
+5. `@CacheableTask` allows caching assuming deterministic inputs/outputs and logic. It does not automatically verify that an `@Internal` annotation is valid; that responsibility rests with the task author.
+6. `Provider` from `providers.gradleProperty(...)` is wired into Gradle managed properties; no need to read with `get()` during configuration. The action only reads task values at execution time.
 
-### Thực hành thay đổi từng property
+### Experimenting with changing each property
 
 ~~~bash
-# Lần đầu: output từ input mặc định
+# First run: output from default inputs
 ./gradlew generateGreeting --no-build-cache --console=plain
 
-# Không đổi input và output
+# Unchanged inputs and outputs
 ./gradlew generateGreeting --no-build-cache --console=plain
 
-# Chỉ đổi diagnosticTag
+# Change only diagnosticTag
 ./gradlew generateGreeting -PdiagnosticTag=ci --no-build-cache --console=plain
 
-# Đổi input bắt buộc
+# Change required input
 ./gradlew generateGreeting -Precipient=Binh --no-build-cache --console=plain
 
-# Cung cấp input tùy chọn
+# Provide optional input
 ./gradlew generateGreeting -Precipient=Binh -Psalutation=Anh --no-build-cache --console=plain
 
-# Bỏ input tùy chọn
+# Omit optional input again
 ./gradlew generateGreeting -Precipient=Binh --no-build-cache --console=plain
 ~~~
 
-Nội dung `build/generated/greeting.txt` (mỗi trường hợp kèm một newline):
+Contents of `build/generated/greeting.txt` (each case includes a trailing newline):
 
-| Trường hợp | Nội dung file |
+| Case | File content |
 | --- | --- |
-| Mặc định | `Xin chào, An!` |
-| Chỉ đổi `-PdiagnosticTag=ci` | Vẫn là `Xin chào, An!`; action có thể bị bỏ qua. |
+| Default | `Xin chào, An!` |
+| Only `-PdiagnosticTag=ci` changed | Still `Xin chào, An!`; action can be skipped. |
 | `-Precipient=Binh` | `Xin chào, Binh!` |
 | `-Precipient=Binh -Psalutation=Anh` | `Xin chào, Anh Binh!` |
-| `-Precipient=Binh` (bỏ `salutation` lần nữa) | `Xin chào, Binh!` |
+| `-Precipient=Binh` (`salutation` omitted again) | `Xin chào, Binh!` |
 
-Lần không đổi input thường hiển thị `UP-TO-DATE` khi output còn đúng. Đổi `diagnosticTag` không đổi fingerprint nên cũng có thể `UP-TO-DATE`. Đổi `recipient` hoặc `salutation` khiến input khác, task cần tạo output mới hoặc dùng một entry Build Cache phù hợp khi bật cache. Không kỳ vọng có stdout chính xác ngoài action vì Gradle version, log và cache status khác nhau.
+Runs with unchanged inputs typically show `UP-TO-DATE` while the output remains intact. Changing `diagnosticTag` does not alter the fingerprint, so it can also remain `UP-TO-DATE`. Changing `recipient` or `salutation` alters inputs, requiring the task to produce new output or retrieve a matching Build Cache entry when caching is enabled. Do not expect identical stdout beyond the action's output since Gradle versions, logs, and cache statuses vary.
 
-**Thí nghiệm quan trọng:** nếu sửa action để viết thêm `diagnosticTag.get()` vào **nội dung file** nhưng vẫn giữ `@Internal`, hành vi up-to-date có thể sai. Khi đó đổi annotation của tag thành `@Input` hoặc sửa action để tag chỉ phục vụ log. Cách xác nhận đúng là quan sát **nội dung artifact**, không chỉ build báo `BUILD SUCCESSFUL`.
+**Important experiment:** if you modify the action to write `diagnosticTag.get()` into **the file content** while keeping `@Internal`, up-to-date behavior will become wrong. Either switch the tag's annotation to `@Input` or fix the action so the tag is log-only. Proper verification means inspecting **artifact contents**, not just seeing `BUILD SUCCESSFUL`.
 
-## 6. Ví dụ hoàn chỉnh: `@Optional @InputFile` và lỗi nhầm absent với missing file
+## 6. Complete example: `@Optional @InputFile` and confusing absent with missing file
 
-Đây là **ví dụ `build.gradle.kts` thay thế độc lập** cho mục 5 (không dán hai ví dụ vào một file với các import không đúng vị trí). Task đọc template file nếu người dùng cung cấp, ngược lại tạo văn bản mặc định.
+This is a **standalone alternative `build.gradle.kts` example** for section 5 (do not paste both examples into one file with misplaced imports). The task reads a template file if supplied by the user; otherwise it writes default text.
 
 ~~~kotlin
 import org.gradle.api.DefaultTask
@@ -297,76 +297,76 @@ tasks.register<GenerateBanner>("generateBanner") {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
-# Không truyền templatePath: property absent, task hợp lệ
+# Without templatePath: property absent, task valid
 ./gradlew generateBanner --no-build-cache
 
-# Tạo input file trên Linux/macOS
+# Create input file on Linux/macOS
 printf 'HELLO TEAM\n' > banner-source.txt
 
-# Dùng file input, nội dung được theo dõi
+# With input file, contents are tracked
 ./gradlew generateBanner -PtemplatePath=banner-source.txt --no-build-cache
 
-# Nếu sửa nội dung banner-source.txt, chạy lại sẽ cần xét input mới
+# If banner-source.txt content changes, rerunning evaluates the new input
 ./gradlew generateBanner -PtemplatePath=banner-source.txt --no-build-cache
 ~~~
 
-Trên Windows PowerShell, dùng:
+On Windows PowerShell, use:
 
 ~~~powershell
 Set-Content -LiteralPath banner-source.txt -Value "HELLO TEAM"
 .\gradlew.bat generateBanner -PtemplatePath=banner-source.txt --no-build-cache
 ~~~
 
-Nếu không truyền `templatePath`, `build/generated/banner.txt` chứa `DEFAULT BANNER` và newline. Nếu có `banner-source.txt` chứa `HELLO TEAM`, output chứa `HELLO TEAM` và newline. Sửa nội dung file input sẽ thay fingerprint và task cần cập nhật artifact.
+Without `templatePath`, `build/generated/banner.txt` contains `DEFAULT BANNER` and a newline. With `banner-source.txt` containing `HELLO TEAM`, output contains `HELLO TEAM` and a newline. Modifying input file contents changes the fingerprint and requires updating the artifact.
 
-Nếu truyền:
+If you pass:
 
 ~~~bash
 ./gradlew generateBanner -PtemplatePath=khong-co.txt
 ~~~
 
-thì `templateFile` **đã có giá trị là một đường dẫn**, nhưng file không tồn tại. Gradle có thể báo lỗi validation input file. `@Optional` chỉ cho phép **property không được set**, không cho phép đường dẫn đã set nhưng sai trở thành input hợp lệ. Không nên âm thầm coi mọi đường dẫn sai là “không có template”, vì điều đó che lỗi cấu hình thật.
+then `templateFile` **has a path value assigned**, yet the file does not exist. Gradle can raise an input file validation error. `@Optional` only allows **an unset property**, not a set-but-invalid path becoming a valid input. Do not silently treat every invalid path as "no template", because that masks real configuration bugs.
 
-### Vai trò của `@PathSensitive`
+### Role of `@PathSensitive`
 
-Trong ví dụ, task chỉ dùng **nội dung** template; không ghi tên file/path vào output. Vì vậy `@PathSensitive(PathSensitivity.NONE)` là phù hợp: thay vị trí file nhưng giữ cùng nội dung có thể không đổi fingerprint của input này. Nếu task ghi tên/path vào báo cáo, phải chọn normalization theo phần đường dẫn thực sự ảnh hưởng output. Với input directory, `PathSensitivity.RELATIVE` thường đúng hơn để giữ cấu trúc đường dẫn tương đối nhưng tránh phụ thuộc đường dẫn gốc khác nhau giữa máy.
+In the example, the task only uses the template's **contents**; it does not write filename/path into the output. Therefore `@PathSensitive(PathSensitivity.NONE)` fits: moving the file while keeping contents identical avoids altering this input's fingerprint. If a task writes filenames/paths into a report, pick normalization reflecting whichever path component actually affects outputs. For input directories, `PathSensitivity.RELATIVE` is usually right to preserve relative path structure while avoiding machine-specific root paths.
 
-## 7. Dữ liệu nào cần tracking, dữ liệu nào không?
+## 7. Which data needs tracking, and which does not?
 
-Áp dụng câu hỏi thực hành:
+Apply the practical question:
 
-> Khi chỉ thay **một property**, giữ mọi thứ khác giống nhau, **artifact hoặc kết quả có thể thay đổi không?**
+> Changing **only this one property**, holding everything else constant, **can the artifact or result change?**
 
-Nếu có, bạn phải theo dõi nó theo loại dữ liệu thích hợp (hoặc thông qua một input khác đã biểu diễn đầy đủ). Nếu không và nó chỉ phục vụ log/metadata nội bộ, `@Internal` có thể phù hợp.
+If yes, you must track it using the appropriate data type (or via another input already fully representing it). If no, and it only serves logging/internal metadata, `@Internal` may fit.
 
-| Dữ liệu task sử dụng | Có cần theo dõi? | Cách mô hình hóa |
+| Data used by task | Needs tracking? | How to model |
 | --- | --- | --- |
-| Tên class/package được sinh | Có | `@Input Property<String>`. |
-| Chế độ debug làm file có thêm thông tin | Có | `@Input Property<Boolean>`. |
-| Cờ chỉ thay đổi dòng log khi action chạy | Không nhất thiết | `@Internal`, nếu không thay output. |
-| Text tùy chọn được nối vào báo cáo | Có nếu present | `@Input @Optional Property<String>`. |
-| File cấu hình JSON được parse để sinh mã | Có | `@InputFile` + normalization; `@Optional` chỉ khi nghiệp vụ cho phép thiếu. |
-| Thư mục source resources | Có | `@InputDirectory` + `@PathSensitive`. |
-| Danh sách source/template files | Có | `@InputFiles` + normalization. |
-| Java compile classpath | Có | `@Classpath` hoặc `@CompileClasspath` tùy ý nghĩa. |
-| File/dir task tạo | Khai báo output | `@OutputFile` / `@OutputDirectory`. |
-| Getter chỉ dẫn xuất từ hai tracked inputs khác | Có thể không cần theo dõi thêm | `@Internal` nếu mọi nguồn ảnh hưởng đã được tracked. |
-| Task output của producer được consumer dùng | Có, cùng dependency | Nối output `Provider` của producer vào `@InputFile` của consumer. |
-| Biến môi trường ảnh hưởng file sinh ra | Có | Nối `providers.environmentVariable(...)` vào `@Input`. |
-| Token gọi dịch vụ ngoài, task ghi trạng thái server | Cần thiết kế riêng | Xem tính cacheable và quản lý credentials; không bỏ qua side effect bằng `@Internal`. |
+| Generated class/package name | Yes | `@Input Property<String>`. |
+| Debug mode adding extra info to file | Yes | `@Input Property<Boolean>`. |
+| Flag changing only console log lines during action | Not necessarily | `@Internal`, if it does not change output. |
+| Optional text appended to report | Yes when present | `@Input @Optional Property<String>`. |
+| JSON config file parsed to generate code | Yes | `@InputFile` + normalization; `@Optional` only if absence is allowed by contract. |
+| Source resources directory | Yes | `@InputDirectory` + `@PathSensitive`. |
+| List of source/template files | Yes | `@InputFiles` + normalization. |
+| Java compile classpath | Yes | `@Classpath` or `@CompileClasspath` depending on meaning. |
+| File/dir produced by task | Declare output | `@OutputFile` / `@OutputDirectory`. |
+| Getter solely derived from two other tracked inputs | May not need extra tracking | `@Internal` if all influencing sources are already tracked. |
+| Producer task output used by consumer | Yes, plus dependency | Wire producer's output `Provider` into consumer's `@InputFile`. |
+| Environment variable affecting generated file | Yes | Wire `providers.environmentVariable(...)` into `@Input`. |
+| Token calling external service, task mutates server state | Needs dedicated design | Review cacheability and credential handling; do not ignore side effects via `@Internal`. |
 
-**Nguồn gián tiếp vẫn là input.** Nếu task đọc file trực tiếp bằng `File.readText()` trong action mà không khai báo input, Gradle không tự suy ra nó phải so sánh nội dung. Nếu task gọi network API trong action và response thay đổi output mà không được khai báo/ổn định hóa, Build Cache có thể đưa artifact không đúng. Phải làm dữ liệu đầu vào đủ rõ hoặc không cache task khi không thể bảo đảm tính tái tạo.
+**Indirect sources are still inputs.** If a task reads a file directly with `File.readText()` inside an action without declaring an input, Gradle cannot infer it must compare its contents. If a task calls a network API in an action and the response alters output without declaration/stabilization, the Build Cache may return wrong artifacts. Make input data explicit or disable caching when reproducibility cannot be guaranteed.
 
-### Getter dẫn xuất
+### Derived getters
 
-Giả sử có `firstName` và `lastName` đã `@Input`. Getter `fullName` chỉ nối hai giá trị và được dùng trong action; nếu nó **hoàn toàn** phụ thuộc hai input được theo dõi, có thể `@Internal` vì không đưa thêm thông tin độc lập. Nhưng nếu getter đó còn đọc file cấu hình bên ngoài hoặc biến môi trường chưa được khai báo, `@Internal` sẽ giấu một input thật. “Đã được tính từ input khác” chỉ là lý do hợp lệ khi sự phụ thuộc **đầy đủ và xác định**.
+Suppose `firstName` and `lastName` are already `@Input`. A `fullName` getter simply concatenates them and is used inside the action; if it **exclusively** depends on those two tracked inputs, it can be `@Internal` because it introduces no independent data. However, if that getter also reads an undeclared external config file or environment variable, `@Internal` hides a real input. "Computed from other inputs" is valid justification only when that dependency is **complete and deterministic**.
 
-## 8. File inputs, normalization và độ tin cậy của Build Cache
+## 8. File inputs, normalization, and Build Cache reliability
 
-Với file input, annotation không chỉ cho Gradle biết **file nào**, mà còn phải xác định **phần đường dẫn nào có ý nghĩa**.
+For file inputs, annotations tell Gradle not only **which files**, but must also specify **which part of the path is meaningful**.
 
 ~~~kotlin
 @get:InputFile
@@ -378,25 +378,25 @@ abstract val template: RegularFileProperty
 abstract val assets: DirectoryProperty
 ~~~
 
-Các dòng trên là **mảnh khai báo**, cần import type/annotation thích hợp trong task class.
+These lines are **declaration fragments**, requiring appropriate type/annotation imports inside a task class.
 
-- `PathSensitivity.NONE`: phù hợp khi task quan tâm **chỉ nội dung một file**, không quan tâm vị trí/tên của nó.
-- `PathSensitivity.RELATIVE`: phù hợp với thư mục có cấu trúc tương đối quan trọng nhưng không muốn đường dẫn tuyệt đối của project ảnh hưởng cache key.
-- `PathSensitivity.NAME_ONLY`: chỉ xét tên file (và nội dung), hợp lý trong một số trường hợp hiếm hơn.
-- `PathSensitivity.ABSOLUTE`: xét cả đường dẫn tuyệt đối; có thể làm giảm khả năng tái sử dụng Build Cache giữa máy/thư mục khác nhau.
+- `PathSensitivity.NONE`: fits when the task cares **only about one file's contents**, ignoring its location/name.
+- `PathSensitivity.RELATIVE`: fits directories where relative structure matters while preventing absolute project paths from affecting cache keys.
+- `PathSensitivity.NAME_ONLY`: inspects filename (and contents), suitable in rarer cases.
+- `PathSensitivity.ABSOLUTE`: includes the full absolute path; can reduce Build Cache reuse across machines/directories.
 
-Dùng `@Classpath` hoặc `@CompileClasspath` khi input thực sự là Java classpath; chúng có quy tắc normalization riêng. Với input text mà hai kiểu newline Windows/Unix không thay đổi kết quả, có thể xem `@NormalizeLineEndings` với những file input type được hỗ trợ. **Không normalize quá mức**: nếu action ghi chính xác tên file hoặc newline vào output, các phần ấy là input cần được tính.
+Use `@Classpath` or `@CompileClasspath` when the input is genuinely a Java classpath; they apply specialized normalization rules. For text inputs where Windows/Unix newlines do not alter results, consider `@NormalizeLineEndings` on supported file input types. **Do not over-normalize**: if the action writes exact filenames or newlines into outputs, those parts are inputs that must be accounted for.
 
-Task `@CacheableTask` không tự bảo đảm cache an toàn. Cần input/output đầy đủ, logic deterministic, không ghi side effect ngoài output khai báo, và phù hợp với môi trường build. Với task deploy/publish gửi dữ liệu ra bên ngoài, thường không nên cache theo cách của task sinh file.
+`@CacheableTask` does not guarantee safe caching by itself. You need complete inputs/outputs, deterministic logic, no side effects outside declared outputs, and build environment suitability. Tasks that deploy/publish externally should usually not be cached the way file-generating tasks are.
 
-## 9. `@Nested`, `@SkipWhenEmpty` và các annotation dễ nhầm
+## 9. `@Nested`, `@SkipWhenEmpty`, and easily confused annotations
 
-### `@Nested`: một object chứa các input khác
+### `@Nested`: an object containing other inputs
 
-Khi cấu hình task là object gồm nhiều thuộc tính, có thể dùng `@Nested`. Gradle đi vào các getter của object con và phân tích annotation của chúng.
+When task configuration is an object holding multiple properties, `@Nested` can be used. Gradle inspects the child object's getters and analyzes their annotations.
 
 ~~~kotlin
-// Phác thảo class: cần các imports và task action khi sử dụng thực tế.
+// Class sketch: requires imports and a task action in real usage.
 abstract class ReportOptions {
     @get:Input
     abstract val strict: Property<Boolean>
@@ -418,130 +418,130 @@ abstract class ReportTask : DefaultTask() {
 }
 ~~~
 
-`@Nested` không có nghĩa mọi field tự được theo dõi. Phải annotate từng getter bên trong đúng theo nghĩa input/metadata. Nếu nested bean thật sự có thể vắng mặt, `@Optional + @Nested` là một khả năng được Gradle hỗ trợ; tránh đánh dấu cả bean `@Internal` nếu trong đó có input nghiệp vụ.
+`@Nested` does not automatically track every field inside. You must annotate each inner getter according to its input/metadata meaning. If the nested bean itself can legitimately be absent, `@Optional + @Nested` is supported by Gradle; avoid marking the entire bean `@Internal` if it holds business inputs.
 
-### `@SkipWhenEmpty` khác `@Optional`
+### `@SkipWhenEmpty` vs `@Optional`
 
-Giả sử task xử lý một tập file đầu vào. Khi không có file nào, bạn có thể muốn **skip task** thay vì chạy action với danh sách rỗng. Gradle cung cấp `@SkipWhenEmpty` cho một số loại file input. `@Optional` chỉ cho biết property có thể absent, **không tự yêu cầu task skip**. Đừng dùng hai annotation thay thế cho nhau.
+Suppose a task processes a set of input files. When no files exist, you may want to **skip the task** rather than running the action on an empty list. Gradle provides `@SkipWhenEmpty` for certain file input types. `@Optional` only states that a property may be absent; it **does not automatically request skipping the task**. Do not treat the two annotations as interchangeable.
 
-### `@LocalState` khác output
+### `@LocalState` vs outputs
 
-Tệp cache cục bộ tạm dùng trong task không phải artifact để downstream sử dụng. `@LocalState` mô tả local state có lifecycle riêng, không phải `@OutputFile` cacheable thông thường. Đánh dấu output thật là local state có thể làm Gradle không khôi phục đúng artifact khi dùng Build Cache.
+Temporary local cache files used within a task are not artifacts for downstream consumption. `@LocalState` describes local state with its own lifecycle, not a normal cacheable `@OutputFile`. Marking a real output as local state can prevent Gradle from properly restoring the artifact via the Build Cache.
 
-### `@Console` và `@Internal`
+### `@Console` and `@Internal`
 
-Với cấu hình chỉ thay đổi cách in ra console, Gradle có `@Console` trong bộ annotation task. Nó diễn tả semantics chuyên biệt hơn trong một số trường hợp. Nhưng với property thật sự ảnh hưởng file output, phải chọn `@Input`; không lấy lý do “chỉ dùng ở UI” khi hành vi action đã thay đổi artifact.
+For configuration that only changes console printing style, Gradle includes `@Console` in its task annotations. It conveys specialized semantics in certain cases. However, for any property that actually affects output files, choose `@Input`; never claim something is "UI-only" if the action's behavior alters artifacts.
 
-## 10. Producer–consumer: khai báo dependency chưa đủ nếu không theo dõi file
+## 10. Producer–consumer: declaring dependencies is insufficient without file tracking
 
-Giả sử task A sinh `schema.json`, task B đọc file đó và sinh Java source. Chỉ viết `B.dependsOn(A)` xác định **thứ tự chạy**; nếu B không khai báo `schema.json` là input, Gradle vẫn không biết B cần chạy lại khi nội dung schema thay đổi.
+Suppose task A generates `schema.json`, and task B reads it to generate Java sources. Writing only `B.dependsOn(A)` specifies **execution order**; if B does not declare `schema.json` as an input, Gradle still will not know B must rerun when schema contents change.
 
-Mô hình đúng:
+The right model:
 
-1. Task A khai báo `@OutputFile RegularFileProperty` cho `schema.json`.
-2. Task B khai báo `@InputFile RegularFileProperty` (kèm normalization) cho schema.
-3. Nối property input của B với output provider của A. Gradle có thể mang theo thông tin task dependency qua provider và chọn thứ tự hợp lý.
-4. Nếu cơ chế dùng provider không truyền đủ dependency information, thêm `dependsOn` tường minh; nhưng **không thay thế** annotation input.
-5. Task B chỉ đọc schema khi `@TaskAction` chạy, sau khi Gradle giải quyết producer, validate input và xác định trạng thái task.
+1. Task A declares `@OutputFile RegularFileProperty` for `schema.json`.
+2. Task B declares `@InputFile RegularFileProperty` (with normalization) for the schema.
+3. Wire B's input property to A's output provider. Gradle carries task dependency metadata through the provider and chooses the proper order.
+4. If the provider mechanism does not transmit enough dependency metadata, add explicit `dependsOn`; yet **never replace** input annotations.
+5. Task B reads the schema only when `@TaskAction` runs, after Gradle has resolved the producer, validated inputs, and determined task status.
 
-Tương tự, một file output có ý nghĩa cho downstream không thể gắn `@Internal` chỉ vì đó là “file nội bộ của team”. **Internal trong Gradle là “không tracked”**, không phải “không public”. Để build chạy song song an toàn, tránh nhiều task tự ý ghi cùng đường dẫn nếu không khai báo ownership/điều phối thích hợp.
+Similarly, an output file meaningful to downstream consumers cannot be marked `@Internal` just because it is "an internal team file". **Internal in Gradle means "untracked"**, not "non-public". For safe parallel builds, avoid having multiple tasks arbitrarily write to the same path without declaring ownership/proper coordination.
 
-## 11. Chẩn đoán và kiểm thử task tracking
+## 11. Diagnosing and testing task tracking
 
-Trên bản mã `GenerateGreeting` ở mục 5:
+On the `GenerateGreeting` code from section 5:
 
 ~~~bash
-# Chạy lần đầu để tạo artifact
+# First run to create artifact
 ./gradlew generateGreeting --no-build-cache --console=plain
 
-# Không đổi input: kiểm tra trạng thái
+# No input change: check status
 ./gradlew generateGreeting --no-build-cache --info --console=plain
 
-# Chỉ đổi internal: thường không cần tạo lại file
+# Change internal only: usually no need to regenerate file
 ./gradlew generateGreeting -PdiagnosticTag=ci --no-build-cache --console=plain
 
-# Đổi tracked input: phải phản ánh vào file
+# Change tracked input: must reflect in file
 ./gradlew generateGreeting -Precipient=Binh --no-build-cache --console=plain
 
-# Đổi optional absent -> present
+# Change optional absent -> present
 ./gradlew generateGreeting -Precipient=Binh -Psalutation=Anh --no-build-cache --console=plain
 
-# Ép task action chạy để so sánh hành vi
+# Force task action to run to compare behavior
 ./gradlew generateGreeting -Precipient=Binh -Psalutation=Anh --rerun-tasks --console=plain
 ~~~
 
-Cách quan sát:
+How to observe:
 
-- Xem status `UP-TO-DATE`/`FROM-CACHE`/`SKIPPED` trong log. Khi `UP-TO-DATE`, `@TaskAction` không chạy, nên dòng `Generated ...` của ví dụ không xuất hiện.
-- Xem **nội dung thực** của `build/generated/greeting.txt` sau mỗi lệnh, không dựa vào log “BUILD SUCCESSFUL” để kết luận.
-- Dùng `--info` để biết vì sao Gradle xét task đã cũ: input thay đổi, output không tồn tại hoặc nguyên nhân khác.
-- Dùng `--no-build-cache` khi muốn phân biệt logic up-to-date với việc restore output từ Build Cache; `--build-cache` khi kiểm tra tái sử dụng cache. `--rerun-tasks` phục vụ việc buộc chạy lại để so sánh output, không phải giải pháp khi input annotation sai.
-- Với Configuration Cache, tập trung bảo đảm task action không truy cập Project model ở execution; typed properties giúp làm việc này. **Configuration Cache và Build Cache khác nhau**: một cái lưu kết quả cấu hình, một cái lưu output task.
-- Khi cần kiểm thử cache giữa các máy, copy project sang path khác, kiểm tra tính relocatable của input paths và so sánh artifact, không chỉ một dòng `FROM-CACHE`.
+- Inspect `UP-TO-DATE`/`FROM-CACHE`/`SKIPPED` status in logs. When `UP-TO-DATE`, `@TaskAction` does not run, so the example's `Generated ...` line does not appear.
+- Inspect the **actual contents** of `build/generated/greeting.txt` after each command rather than relying on "BUILD SUCCESSFUL" logs alone.
+- Use `--info` to learn why Gradle considered the task out-of-date: input changed, output missing, or other causes.
+- Use `--no-build-cache` to separate up-to-date logic from restoring outputs via Build Cache; `--build-cache` when testing cache reuse. `--rerun-tasks` serves to force reruns for comparing outputs, not as a fix when input annotations are wrong.
+- For the Configuration Cache, focus on ensuring the task action does not access the Project model at execution time; typed properties enforce this. **Configuration Cache and Build Cache differ**: one stores configuration results, the other stores task outputs.
+- When testing cross-machine caching, copy the project to another path, check relocatability of input paths, and compare artifacts rather than trusting a single `FROM-CACHE` line.
 
-### Cách review một property
+### How to review a property
 
-Đặt ba câu hỏi:
+Ask three questions:
 
-1. Nếu thay giá trị property, artifact có thể đổi không? **Có → tracked input**.
-2. Nếu property **vắng mặt**, task có hành vi hợp lệ không? **Có → `@Optional` + annotation chính** (hoặc thiết lập convention/default khi có giá trị mặc định).
-3. Nếu property chỉ hỗ trợ log hoặc là dẫn xuất đã theo dõi, liệu Gradle cần nó trong fingerprint không? **Không → `@Internal` có thể hợp lý**.
+1. If the property's value changes, can the artifact change? **Yes → tracked input**.
+2. If the property is **absent**, does the task behave validly? **Yes → `@Optional` + primary annotation** (or set a convention/default when a default value exists).
+3. If the property only assists logging or is an already-tracked derivation, does Gradle need it in the fingerprint? **No → `@Internal` may be reasonable**.
 
-Sau đó kiểm tra xem action có đọc thêm file/biến môi trường/network ngoài những gì task model khai báo không.
+Then inspect whether the action reads additional files/environment variables/network sources outside what the task model declares.
 
-## 12. Các lỗi thường gặp và hướng xử lý
+## 12. Common errors and resolutions
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Task bị `UP-TO-DATE` dù template đổi | File không được tracked, bị `@Internal` hoặc action tự đọc file ngoài input. | `@InputFile`/`@InputFiles` và normalization đúng, test khi sửa file. |
-| Thay nhãn log khiến task chạy lại | Nhãn được đánh dấu `@Input` dù không ảnh hưởng output. | Cân nhắc `@Internal` nếu action không đưa nhãn vào artifact. |
-| `@Optional` đã dùng mà vẫn báo missing input file | Property có path được set nhưng file không tồn tại. | Phân biệt provider absent với file path sai; nếu optional, chỉ set khi thật sự có input hợp lệ. |
-| `@Optional` dùng một mình báo validation error | Thiếu annotation input/output chính. | Kết hợp với `@Input`, `@InputFile`, `@Nested` hoặc annotation được hỗ trợ. |
-| `@Internal` + `@Optional` báo validation error | Hai annotation trái semantics. | Với untracked property chỉ dùng `@Internal`; với tracked optional input dùng `@Input + @Optional`. |
-| `optionalInput.get()` ném exception | Task action chưa xử lý absent. | `orNull`/`getOrElse` hoặc `isPresent` trước khi đọc. |
-| `@Input` gắn trên `File` khiến Gradle báo unsupported type | Input file cần file annotation. | Chọn `@InputFile`/`@InputFiles`/`@InputDirectory`, không cố ép đường dẫn thành string để né kiểm tra. |
-| Thiếu input path normalization | File input annotation không phản ánh path sensitivity. | Dùng `@PathSensitive`, `@Classpath` hoặc API normalization phù hợp. |
-| Task luôn chạy dù inputs không đổi | Output chưa khai báo, output bị thay, input biến động hoặc task không hỗ trợ up-to-date như dự kiến. | Khai báo output, dùng `--info` và kiểm tra mtime/nội dung. |
-| Build Cache trả artifact không đúng | Input quan trọng đã bị `@Internal` hoặc bỏ quên. | Truy dấu mọi dữ liệu action đọc, khai báo tracked input đầy đủ, test khi đổi từng input. |
-| Task B không chạy lại dù A đã tạo file mới | B thiếu tracked input hoặc không nối đúng provider. | `@InputFile` cho consumer, `@OutputFile` cho producer, liên kết qua provider và dependency. |
-| Chạy cache giữa máy không tận dụng lại được | Input file tính đường dẫn tuyệt đối không cần thiết. | Dùng `PathSensitivity.NONE`/`RELATIVE` phù hợp với thuật toán task. |
-| Chỉ khai báo `@Input` mà không có output, kỳ vọng `UP-TO-DATE` | Gradle thiếu artifact cần kiểm tra hoặc task có side effect. | Khai báo output thực nếu có; nếu chỉ side effect, thiết kế task không cache theo đúng nghiệp vụ. |
+| Task stays `UP-TO-DATE` despite template change | File untracked, marked `@Internal`, or action reads external file directly | Proper `@InputFile`/`@InputFiles` and normalization, test by editing file |
+| Changing a log label triggers task rerun | Label marked `@Input` even though it does not affect output | Consider `@Internal` if the action does not write the label into artifacts |
+| `@Optional` applied yet missing input file error persists | Property has a path set, yet the file does not exist | Distinguish absent provider from bad file path; if optional, only set when valid input truly exists |
+| `@Optional` used alone raises validation error | Missing primary input/output annotation | Combine with `@Input`, `@InputFile`, `@Nested`, or supported annotations |
+| `@Internal` + `@Optional` raises validation error | Semantically contradictory annotations | For untracked properties use `@Internal` alone; for tracked optional inputs use `@Input + @Optional` |
+| `optionalInput.get()` throws exception | Task action did not handle absence | Use `orNull`/`getOrElse` or check `isPresent` before reading |
+| `@Input` attached to `File` causes unsupported type error | File inputs need file annotations | Pick `@InputFile`/`@InputFiles`/`@InputDirectory`, do not stringify paths to bypass validation |
+| Missing input path normalization | File input annotation lacks path sensitivity | Use `@PathSensitive`, `@Classpath`, or appropriate normalization API |
+| Task always runs despite unchanged inputs | Output undeclared, output modified, volatile input, or task does not support up-to-date as expected | Declare output, run with `--info`, and check mtime/contents |
+| Build Cache restores incorrect artifact | Important input marked `@Internal` or omitted | Trace every piece of data the action reads, declare all tracked inputs, test changing each one |
+| Task B does not rerun after A produces a new file | B lacks tracked input or provider wiring | `@InputFile` on consumer, `@OutputFile` on producer, wire via provider and dependency |
+| Cache cannot be reused across machines | File input needlessly includes absolute paths | Use `PathSensitivity.NONE`/`RELATIVE` fitting the task algorithm |
+| Declared only `@Input` with no output, expecting `UP-TO-DATE` | Gradle lacks artifacts to check or task has side effects | Declare real outputs if any; if side-effect-only, design task without caching as appropriate |
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-- [ ] Mọi property mà thay đổi có thể khiến output thay đổi được mô tả như input.
-- [ ] Mọi file/thư mục tạo ra được khai báo như output.
-- [ ] `@Internal` chỉ dùng cho property không ảnh hưởng output; không dùng để giấu lỗi validation.
-- [ ] `@Optional` chỉ dùng khi absence là hợp lệ và luôn kết hợp annotation được hỗ trợ.
-- [ ] Không có property nào gắn cả `@Internal` và `@Optional`.
-- [ ] Task action xử lý absent, không gọi `get()` vô điều kiện trên optional input.
-- [ ] Không xem file path đã set nhưng file không tồn tại là một optional property hợp lệ.
-- [ ] File input có path normalization đúng semantics (NONE/RELATIVE hoặc loại chuyên dụng).
-- [ ] Input/output của các task producer–consumer được nối bằng providers/dependencies đúng.
-- [ ] Không có file, biến môi trường, network response ảnh hưởng output mà nằm ngoài task model.
-- [ ] Task được kiểm tra với input không đổi, tracked input thay đổi, internal-only thay đổi và optional absent/present.
-- [ ] Với task cacheable, kiểm tra output thực tế và tính tái tạo, không chỉ các dòng status.
+- [ ] Every property whose change could alter output is modeled as an input.
+- [ ] Every generated file/directory is declared as an output.
+- [ ] `@Internal` is used only for properties not affecting outputs; never to hide validation errors.
+- [ ] `@Optional` is used only when absence is valid and always paired with a supported annotation.
+- [ ] No property carries both `@Internal` and `@Optional`.
+- [ ] Task action handles absence, never unconditionally calling `get()` on optional inputs.
+- [ ] A set file path pointing to a non-existent file is not treated as a valid optional property.
+- [ ] File inputs specify path normalization matching semantics (NONE/RELATIVE or specialized types).
+- [ ] Producer–consumer inputs/outputs are wired with proper providers/dependencies.
+- [ ] No files, environment variables, or network responses affecting outputs lie outside the task model.
+- [ ] Task has been tested with unchanged inputs, changed tracked inputs, internal-only changes, and optional absent/present states.
+- [ ] For cacheable tasks, actual outputs and reproducibility are verified, not just status lines.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. **`@Internal` làm gì?** Loại property khỏi up-to-date checking, không yêu cầu presence. Nó không tương đương input tùy chọn đã được theo dõi.
-2. **`@Optional` có khiến Gradle bỏ qua thay đổi của property không?** Không. Khi present, giá trị/đường dẫn vẫn được xử lý theo annotation input/output.
-3. **Gắn `@Optional` một mình có hợp lệ?** Không. Nó là modifier phải dùng cùng annotation hỗ trợ.
-4. **Có thể kết hợp `@Internal` và `@Optional` không?** Không; đây là lỗi validation.
-5. **Một `@Optional @InputFile` trỏ tới file không tồn tại có tự động hợp lệ không?** Không. Một property đã present với file path invalid khác một property absent.
-6. **Task dùng nhãn log không thay output, có thể `@Internal` không?** Có, miễn là action không dùng nhãn ấy để tạo artifact hoặc hành vi cần theo dõi.
-7. **Task dùng nội dung YAML để sinh code, gắn YAML input là `@Internal` có đúng không?** Sai. Phải khai báo file input và normalization.
-8. **Vì sao cần `@PathSensitive`?** Để Gradle fingerprint phần đường dẫn thực sự có ý nghĩa, tăng tính đúng và khả năng tái sử dụng cache.
-9. **`@CacheableTask` có sửa một task thiếu input không?** Không. Nó chỉ cho phép dùng Build Cache trong điều kiện thích hợp.
-10. **Nếu task chỉ có `@Input` nhưng không có output thực, có chắc `UP-TO-DATE` ở lần sau?** Không. Không có output để quản lý, task action thường vẫn phải chạy nếu được yêu cầu.
-11. **`dependsOn` đã đủ cho dữ liệu producer–consumer?** Chưa. Consumer còn cần khai báo file đọc như tracked input, nếu không up-to-date checking có thể sai.
-12. **`@SkipWhenEmpty` và `@Optional` có cùng nghĩa không?** Không. Một cái có thể skip khi tập file trống, cái kia cho phép property vắng mặt.
+1. **What does `@Internal` do?** Excludes a property from up-to-date checking without requiring presence. It is not equivalent to a tracked optional input.
+2. **Does `@Optional` make Gradle ignore changes to the property?** No. When present, the value/path is still tracked per the input/output annotation.
+3. **Is attaching `@Optional` alone valid?** No. It is a modifier that must accompany a supported annotation.
+4. **Can `@Internal` and `@Optional` be combined?** No; that is a validation error.
+5. **Is an `@Optional @InputFile` pointing to a non-existent file automatically valid?** No. A present property with an invalid file path differs from an absent property.
+6. **A task uses a log label that does not change output — can it be `@Internal`?** Yes, provided the action never uses that label to create artifacts or tracked side effects.
+7. **A task uses YAML contents to generate code — is marking the YAML input `@Internal` right?** Wrong. You must declare a file input and normalization.
+8. **Why is `@PathSensitive` needed?** So Gradle fingerprints whichever path portion is genuinely meaningful, improving correctness and cache reuse.
+9. **Does `@CacheableTask` fix a task missing an input?** No. It only permits Build Cache usage when conditions are appropriate.
+10. **If a task only has `@Input` with no actual output, is it guaranteed `UP-TO-DATE` next time?** No. With no managed outputs, the task action will typically still run when requested.
+11. **Is `dependsOn` enough for producer–consumer data?** Not yet. The consumer must also declare the file it reads as a tracked input, otherwise up-to-date checks may fail.
+12. **Do `@SkipWhenEmpty` and `@Optional` mean the same thing?** No. One skips when a file collection is empty; the other permits a property to be absent.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle: Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html) — task inputs/outputs, `@TaskAction`, annotation và cơ chế lazy properties.
+- [Gradle: Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html) — task inputs/outputs, `@TaskAction`, annotations, and lazy property mechanisms.
 - [Gradle: Incremental Build](https://docs.gradle.org/current/userguide/incremental_builds.html) — up-to-date checking, input tracking, validation, incremental execution.
-- [Gradle: Build Cache](https://docs.gradle.org/current/userguide/build_cache.html) — cache keys, cacheable tasks, normalization và giới hạn khi dùng cache.
-- [Gradle Javadoc: `@Internal`](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/Internal.html) — ý nghĩa không theo dõi, presence và không kết hợp `@Optional`.
-- [Gradle Kotlin DSL: `@Optional`](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.tasks/-optional/index.html) — modifier annotation, danh sách annotation kết hợp và validation.
-- [Gradle: Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html) — path sensitivity và thiết kế task có cache hiệu quả.
+- [Gradle: Build Cache](https://docs.gradle.org/current/userguide/build_cache.html) — cache keys, cacheable tasks, normalization, and caching limits.
+- [Gradle Javadoc: `@Internal`](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/Internal.html) — untracked semantics, presence, and incompatibility with `@Optional`.
+- [Gradle Kotlin DSL: `@Optional`](https://docs.gradle.org/current/kotlin-dsl/gradle/org/gradle.api.tasks/-optional/index.html) — modifier annotation, compatible annotations list, and validation.
+- [Gradle: Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html) — path sensitivity and designing effectively cacheable tasks.

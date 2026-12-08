@@ -1,140 +1,140 @@
-# Graceful degradation và ưu tiên chức năng cốt lõi
+# Graceful Degradation and Core Functionality Prioritization
 
-## 1. Graceful degradation là gì và vì sao cần thiết?
+## 1. What Is Graceful Degradation and Why Does It Matter?
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học thiết kế và vận hành ứng dụng trên Alibaba Cloud với RAM, VPC, ECS, OSS, cơ sở dữ liệu, ACK, serverless, tích hợp sự kiện và khả năng giám sát, kiểm soát chi phí. Một ứng dụng có nhiều thành phần phụ thuộc có thể rơi vào tình huống: dịch vụ gợi ý sản phẩm chậm, hàng đợi xử lý nền tăng đột biến, Redis không sẵn sàng hoặc một node ACK gặp lỗi. Nếu mọi request đều chờ các thành phần yếu, lỗi nhỏ có thể lan sang chức năng chính.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners design and operate applications on Alibaba Cloud spanning RAM, VPC, ECS, OSS, databases, ACK, serverless, event integration, observability, and cost control. An application with multiple dependencies can encounter situations where a product recommendation service slows down, a background queue spikes, Redis becomes unavailable, or an ACK node fails. If every request waits on weak components, minor glitches cascade into core functionality.
 
-**Graceful degradation (giảm cấp dịch vụ có kiểm soát)** là cách duy trì **những chức năng quan trọng nhất** khi một phần hệ thống suy yếu, bằng cách tạm thời giảm tính năng, giảm mức chi tiết, chuyển sang dữ liệu thay thế đã được xác định hợp lệ hoặc từ chối một phần lưu lượng với thông điệp minh bạch. Mục tiêu là bảo vệ **tính đúng đắn và độ sẵn sàng có ích**, chứ không chỉ cố trả HTTP 200.
+**Graceful degradation** is the practice of preserving **the most critical functions** when part of a system weakens—by temporarily shedding optional features, reducing detail, switching to explicitly validated fallback data, or rejecting excess traffic with transparent responses. The goal is protecting **correctness and useful availability**, not merely chasing HTTP 200 responses.
 
-Ví dụ một nền tảng thương mại điện tử:
+Consider an e-commerce platform:
 
-- Khi **recommendation service** lỗi, trang sản phẩm vẫn hiển thị thông tin chính và bỏ phần "Có thể bạn thích".
-- Khi pipeline phân tích hành vi bị chậm, đơn hàng vẫn được ghi bền vững; event analytics có thể được ghi vào hàng đợi có giới hạn để xử lý sau.
-- Khi hệ thống gửi email hóa đơn gặp lỗi, thanh toán đã được xác nhận vẫn thành công, còn email được retry qua workflow bền vững.
-- Khi **cơ sở dữ liệu đơn hàng** không thể bảo đảm ghi giao dịch, API phải từ chối thao tác đặt hàng và báo lỗi rõ ràng; **không được tạo cảm giác đã thanh toán thành công**.
+- When the **recommendation service** fails, product pages still display core details while omitting the "You may also like" widget.
+- When the behavioral analytics pipeline lags, orders still commit durably; analytics events buffer into a bounded queue for later processing.
+- When the invoice emailer breaks, confirmed payments still succeed while emails retry through a durable workflow.
+- When the **orders database** cannot guarantee durable writes, the API must reject order placement with a clear error; **never give users the illusion that payment succeeded**.
 
-Graceful degradation **không đồng nghĩa** với graceful shutdown (dừng tiến trình có trật tự), high availability (dự phòng), autoscaling hay disaster recovery. Chúng bổ sung cho nhau: degradation giữ trải nghiệm tối thiểu khi phụ thuộc suy yếu; các cơ chế khác giúp phân phối tải, mở rộng tài nguyên hoặc phục hồi điều kiện vận hành bình thường.
+Graceful degradation **is not synonymous** with graceful shutdown (orderly process termination), high availability (redundancy), autoscaling, or disaster recovery. They complement each other: degradation maintains a viable core experience while dependencies struggle, whereas the others balance load, expand capacity, or restore normal operations.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân cấp chức năng theo **giá trị nghiệp vụ, yêu cầu tính đúng đắn và phụ thuộc**.
-2. Xác định điểm cần **fail-open** cho tiện ích tùy chọn và điểm phải **fail-closed** để bảo vệ dữ liệu/tiền/quyền truy cập.
-3. Thiết kế các tầng giảm cấp, trigger, thời gian chờ, ngưỡng thoát và cơ chế tránh dao động liên tục.
-4. Áp dụng timeout, retry có giới hạn, circuit breaker, bulkhead, load shedding, queue và fallback hợp lệ.
-5. Ánh xạ giải pháp vào **MSE, ALB, ACK, CDN, ARMS, CloudMonitor, SLS** và ứng dụng Spring Boot trên Alibaba Cloud.
-6. Kiểm thử failure injection, đo **SLI/SLO của luồng lõi** và viết runbook phục hồi.
+1. Prioritize functions by **business value, correctness requirements, and dependencies**.
+2. Identify where to **fail open** for optional conveniences vs. where to **fail closed** to protect data, money, and access control.
+3. Design degradation tiers, triggers, wait budgets, exit criteria, and anti-flapping safeguards.
+4. Apply timeouts, bounded retries, circuit breakers, bulkheads, load shedding, queues, and valid fallbacks.
+5. Map controls onto **MSE, ALB, ACK, CDN, ARMS, CloudMonitor, SLS**, and Spring Boot applications on Alibaba Cloud.
+6. Execute failure injection tests, measure **core-flow SLIs/SLOs**, and write recovery runbooks.
 
-## 2. Ưu tiên chức năng cốt lõi trước khi viết fallback
+## 2. Prioritize Core Functions Before Writing Fallbacks
 
-### 2.1. Chia nhóm theo tác động kinh doanh
+### 2.1. Tiering by Business Impact
 
-Với một trang thương mại điện tử, có thể xây dựng ma trận:
+For an e-commerce platform, construct a priority matrix:
 
-| Mức | Chức năng | Độ quan trọng | Ứng xử khi thành phần phụ thuộc lỗi |
+| Tier | Function | Criticality | Behavior when dependencies fail |
 | --- | --- | --- | --- |
-| **P0 – Bảo vệ tính đúng đắn và an toàn** | Xác thực, phân quyền, tính tiền, xác nhận thanh toán, chống ghi trùng | Không được tạo dữ liệu sai hoặc lộ thông tin | **Fail-closed** ở điểm không thể kiểm chứng; trả lỗi rõ ràng, không tự bỏ kiểm tra bảo mật |
-| **P1 – Luồng nghiệp vụ cốt lõi** | Xem sản phẩm có thông tin còn hợp lệ, giỏ hàng, tạo đơn khi hệ thống giao dịch khỏe | Duy trì nếu có thể, với đầu vào hợp lệ | Ưu tiên CPU, connection pool và băng thông; từ chối có kiểm soát nếu dependency bắt buộc lỗi |
-| **P2 – Chức năng hỗ trợ** | Gợi ý, đánh giá, tìm kiếm nâng cao, thống kê ít quan trọng | Có thể tắt tạm thời hoặc dùng dữ liệu stale trong giới hạn | Circuit breaker, fallback, giới hạn độ trễ và số request |
-| **P3 – Tác vụ nền không khẩn** | Email tiếp thị, cập nhật dashboard phân tích, reindex, xuất báo cáo | Có thể dời hoặc giảm tần suất | Tạm dừng consumer/scheduler, queue có kiểm soát, xử lý bù sau |
+| **P0 – Correctness and security** | Auth, authorization, pricing/billing, payment confirmation, duplicate prevention | Must never corrupt data or leak info | **Fail closed** wherever verification fails; return clear errors without bypassing security checks |
+| **P1 – Core business flows** | Viewing valid product info, carts, order creation while transaction stores are healthy | Preserve when possible with valid inputs | Prioritize CPU, connection pools, and bandwidth; fail cleanly if mandatory dependencies break |
+| **P2 – Supporting features** | Recommendations, reviews, advanced search, minor stats | Temporarily disable or serve bounded stale data | Circuit breakers, fallbacks, latency/concurrency caps |
+| **P3 – Non-urgent background work** | Marketing emails, analytics dashboards, reindexing, report exports | Defer or throttle frequency | Pause consumers/schedulers, bound queues, catch up later |
 
-**P0, P1, P2, P3 là phân loại do nhóm thiết kế**, không phải nhãn mặc định của Alibaba Cloud. Từng hệ thống có thể có ưu tiên khác: ở dịch vụ y tế, tra cứu dữ liệu cấp cứu là P0; trong hệ thống đặt vé, giữ chỗ có TTL có thể không được dùng dữ liệu stale.
+**P0–P3 are design classifications**, not built-in Alibaba Cloud labels. Priorities vary by domain: in healthcare, emergency record lookups are P0; in ticketing, TTL seat holds may forbid stale reads altogether.
 
-### 2.2. Ba câu hỏi cho mỗi chức năng
+### 2.2. Three Questions for Every Feature
 
-1. **Nếu trả kết quả sai, hậu quả gì?** Lộ dữ liệu, ghi giao dịch kép, tính giá sai hoặc chỉ thiếu một banner quảng cáo?
-2. **Nếu không trả kết quả, hậu quả gì?** Mất doanh thu trực tiếp, giảm trải nghiệm hay chỉ hoãn tác vụ báo cáo?
-3. **Có đường thay thế được chứng minh an toàn không?** Cache với TTL/AAD phù hợp, dữ liệu tĩnh, queue bền vững hoặc thông báo "tạm chưa khả dụng"?
+1. **What breaks if wrong data is returned?** Data leaks, duplicate transactions, bad pricing, or merely a missing promo banner?
+2. **What breaks if no data is returned?** Direct revenue loss, minor UX annoyance, or delayed reporting?
+3. **Is there a provably safe alternative?** Bounded TTL/AAD cache, static assets, durable queue, or a clear "temporarily unavailable" notice?
 
-Ví dụ:
+Examples:
 
-| Dependency | Request phụ thuộc | Có thể giảm cấp? | Điều kiện an toàn |
+| Dependency | Dependent request | Degradable? | Safety condition |
 | --- | --- | --- | --- |
-| Recommendation service | Xem trang sản phẩm | **Có** | Bỏ gợi ý; không đổi giá/tồn kho |
-| CDN/OSS ảnh sản phẩm | Xem trang sản phẩm | **Có** | Hiện ảnh placeholder; không dùng ảnh lỗi làm căn cứ xác nhận hàng hóa |
-| Dịch vụ đánh giá sản phẩm | Xem trang | **Có** | Ẩn đánh giá hoặc đánh dấu số liệu không cập nhật |
-| RDS đơn hàng | Xem lịch sử đã lưu | **Có điều kiện** | Chỉ cache cho phép, không hiển thị sai tenant và phải nói rõ độ cũ |
-| RDS đơn hàng | Tạo đơn hàng có ghi | **Không nếu không có đường ghi bền vững được thiết kế** | Báo tạm không nhận đơn; không giả thành công |
-| Payment provider | Thanh toán | **Không thể tự giả kết quả** | Đánh dấu trạng thái chưa rõ, dùng idempotency và reconciliation |
-| Identity provider | Xác thực/ủy quyền | **Không được bỏ qua** | Từ chối khi không thể xác minh, ngoại trừ phiên/token đã được thiết kế xác minh độc lập và còn hiệu lực |
-| Email service | Gửi xác nhận sau giao dịch | **Có** | Ghi durable outbox/event trước, thông báo trạng thái gửi chậm |
+| Recommendation service | Product page view | **Yes** | Omit recommendations; never alter price or stock |
+| CDN/OSS product images | Product page view | **Yes** | Show placeholder images; never use fallback images as fulfillment evidence |
+| Product reviews service | Page view | **Yes** | Hide reviews or label counts as unrefreshed |
+| Orders RDS | View historical orders | **Conditionally** | Only approved caches, zero cross-tenant leaks, clearly mark staleness |
+| Orders RDS | Create order (write) | **No unless an engineered durable write path exists** | Reject new orders cleanly; never fake success |
+| Payment provider | Payment | **Cannot fake outcome** | Mark status unknown; apply idempotency and reconciliation |
+| Identity provider | Auth/authorization | **Cannot bypass** | Deny when unverifiable, except independently verifiable tokens still within lifetime |
+| Email service | Post-transaction confirmation | **Yes** | Persist durable outbox/event first; indicate delayed delivery |
 
-Với các giao dịch tiền, tồn kho, phân quyền hoặc dữ liệu cá nhân, **cố hiển thị thành công bằng fallback sai còn nguy hiểm hơn báo lỗi tạm thời**.
+For money, inventory, authorization, or personal data, **faking success via a bogus fallback is far worse than returning a temporary error**.
 
-## 3. Xác định ranh giới suy giảm trong kiến trúc Alibaba Cloud
+## 3. Identifying Degradation Boundaries in Alibaba Cloud Architecture
 
-### 3.1. Ví dụ kiến trúc
+### 3.1. Architectural Example
 
-Giả sử ứng dụng Spring Boot phục vụ checkout trên ACK, phía trước có WAF và Application Load Balancer (ALB), sử dụng RDS MySQL lưu đơn hàng, OSS lưu hình ảnh/hóa đơn, ApsaraDB for Redis làm cache, một dịch vụ gợi ý sản phẩm và Message Queue để xử lý tác vụ nền. Các thành phần này chỉ là **kiến trúc tham khảo**, không bắt buộc cho mọi ứng dụng Alibaba Cloud.
+Suppose a Spring Boot checkout service runs on ACK behind WAF and Application Load Balancer (ALB), persisting orders in RDS MySQL, images/invoices in OSS, caches in ApsaraDB for Redis, alongside a recommendation service and a Message Queue for background tasks. These pieces form a **reference architecture**, not mandatory mandates for every Alibaba Cloud app.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"]
+    U["Users"]
     EDGE["WAF + ALB"]
     API["ACK / Spring Boot API"]
-    DB[("RDS MySQL<br/>đơn hàng, giao dịch")]
-    CACHE[("ApsaraDB for Redis<br/>cache phù hợp")]
+    DB[("RDS MySQL<br/>orders, transactions")]
+    CACHE[("ApsaraDB for Redis<br/>scoped cache")]
     REC["Recommendation API<br/>P2"]
-    OSS[("OSS + CDN<br/>tài nguyên tĩnh")]
-    MQ["Message Queue<br/>sự kiện nền"]
-    WORKER["Worker xử lý email/analytics"]
+    OSS[("OSS + CDN<br/>static assets")]
+    MQ["Message Queue<br/>background events"]
+    WORKER["Email/analytics workers"]
     OBS["ARMS + CloudMonitor + SLS"]
     U --> EDGE --> API
-    API -->|"P0/P1: truy vấn/ghi dữ liệu"| DB
-    API -->|"P1: cache có TTL"| CACHE
+    API -->|"P0/P1: queries/writes"| DB
+    API -->|"P1: TTL cache"| CACHE
     API -.->|"P2: timeout/fallback"| REC
     EDGE -.->|"static assets"| OSS
     API -->|"P3: durable event"| MQ --> WORKER
-    API -.->|"metric/trace/log"| OBS
+    API -.->|"metrics/traces/logs"| OBS
     REC -.-> OBS
     DB -.-> OBS
 ~~~
 
-Các **ranh giới giảm cấp** nằm ở chỗ:
+**Degradation boundaries** appear at:
 
-- **API → gợi ý:** đóng circuit / bỏ dữ liệu tùy chọn mà không cản hiển thị đơn hàng.
-- **API → cache:** có thể truy cập nguồn gốc nếu còn capacity và bảo đảm dữ liệu đúng; không được khiến database bị stampede.
-- **API → RDS:** đối với thao tác ghi, cần giữ transaction semantics; nếu bất khả dụng thì lỗi phải được thể hiện.
-- **API → Message Queue:** nếu chỉ phục vụ analytics có thể tạm dừng/drop theo chính sách; nếu event cần cho xử lý nghiệp vụ sau commit, phải có outbox/retry bền vững.
-- **ALB → API:** health check, readiness và tài nguyên dự phòng giúp tránh backend lỗi đơn lẻ; khi tất cả backend suy yếu, cần bảo vệ tầng ứng dụng bằng quota/load shedding.
+- **API → recommendations:** open circuit / drop optional payload without blocking order display.
+- **API → cache:** fall back to origin only if capacity and correctness permit; avoid DB cache stampedes.
+- **API → RDS:** preserve transaction semantics for writes; surface errors clearly when unavailable.
+- **API → Message Queue:** pure analytics events can drop/sample per policy; post-commit business events require durable outboxes/retries.
+- **ALB → API:** health checks, readiness, and reserve capacity isolate individual bad backends; when all backends degrade, protect the app tier with quotas and load shedding.
 
-### 3.2. Phân biệt strong và weak dependency
+### 3.2. Strong vs. Weak Dependencies
 
-| Loại | Ý nghĩa | Cách xử lý |
+| Category | Meaning | Handling |
 | --- | --- | --- |
-| **Strong dependency** | Không có nó thì thao tác không còn đúng về nghiệp vụ | Bảo vệ bằng timeout, admission control, replication/failover và **từ chối có kiểm soát** khi không bảo đảm |
-| **Weak dependency** | Mất nó vẫn trả được kết quả cốt lõi đúng | Circuit breaker, fallback, cache, bỏ bớt tính năng |
+| **Strong dependency** | Without it, the operation is no longer business-valid | Protect with timeouts, admission control, replication/failover, and **controlled rejection** when unavailable |
+| **Weak dependency** | Without it, core results remain accurate | Circuit breakers, fallbacks, caches, feature shedding |
 
-Theo tài liệu **Microservices Engine (MSE) Microservices Governance**, circuit breaking được thiết kế đặc biệt cho weak dependency; **concurrency isolation** cũng có thể dùng để cô lập strong dependency chậm, tránh nó chiếm hết thread. Không đặt một fallback giả giá trị vào strong dependency chỉ để ứng dụng không trả lỗi.
+Per **Microservices Engine (MSE) Microservices Governance** documentation, circuit breaking targets weak dependencies specifically; **concurrency isolation** also contains slow strong dependencies so they don't exhaust all threads. Never attach a fake-value fallback onto a strong dependency just to hide errors.
 
-### 3.3. Xác định blast radius
+### 3.3. Defining Blast Radius
 
-Một timeout ở recommendation service có thể giữ thread của Order API, khiến connection pool và ALB backend bị quá tải. Thời gian chờ này còn làm queue request tích tụ, CPU/heap tăng, dẫn tới lỗi ở các endpoint P0/P1 vốn không cần recommendation. Vì vậy ta cần **cô lập tài nguyên của P2** khỏi **P0/P1**, đo riêng từng luồng thay vì chỉ theo dõi tổng CPU.
+A timeout in the recommendation service can tie up Order API threads, saturating connection pools and ALB backends. Queued waits push up CPU and heap, breaking P0/P1 endpoints that don't even use recommendations. Therefore, **isolate P2 resources** from **P0/P1**, and measure each flow separately rather than watching aggregate CPU alone.
 
-## 4. Thiết kế các mức giảm cấp có thể điều khiển
+## 4. Designing Controllable Degradation Tiers
 
-### 4.1. Định nghĩa trạng thái theo chất lượng dịch vụ
+### 4.1. Service-Quality State Definitions
 
-| Chế độ | Tình trạng hệ thống | Hành vi được phép | Hành vi không được phép |
+| Mode | System state | Permitted behavior | Prohibited behavior |
 | --- | --- | --- | --- |
-| **L0 – Normal** | Các thành phần đạt SLO | Trải nghiệm đầy đủ | Không cần fallback |
-| **L1 – Trim optional** | P2 chậm/lỗi hoặc hệ thống bắt đầu quá tải | Bỏ recommendation, review, ảnh phụ; giữ P0/P1 | Không thay giá, thông tin tồn kho, quyền |
-| **L2 – Protect core** | Capacity/latency chạm ngưỡng cao | Dừng tác vụ P3, giảm refresh, throttle P2, ưu tiên P0/P1 | Không dồn request bị chặn sang RDS làm sập core |
-| **L3 – Core at risk** | Luồng giao dịch suy yếu hoặc backend cốt lõi chạm giới hạn | Admission control theo quota, trả 429/503 đúng trường hợp, bảo vệ dữ liệu | Không trả HTTP 200 cho giao dịch chưa commit hoặc bỏ xác thực |
-| **Recovery** | Phụ thuộc khỏe lại theo điều kiện liên tiếp | Mở dần traffic/tính năng, kiểm tra SLI | Không bật đồng loạt gây thundering herd |
+| **L0 – Normal** | Components meet SLOs | Full experience | No fallbacks active |
+| **L1 – Trim optional** | P2 slow/failing or early overload | Drop recommendations, reviews, secondary images; keep P0/P1 | Never alter prices, stock, or permissions |
+| **L2 – Protect core** | Capacity/latency nears saturation | Pause P3 jobs, cut refreshes, throttle P2, prioritize P0/P1 | Never route rejected load straight to RDS and crash the core |
+| **L3 – Core at risk** | Transaction paths degraded or core limits reached | Quota-based admission control, valid 429/503s, protect data | Never return HTTP 200 for uncommitted writes or skip auth |
+| **Recovery** | Dependencies healthy across consecutive windows | Gradually restore traffic/features while watching SLIs | Never snap 100% open and trigger thundering herds |
 
-Không buộc mọi ứng dụng phải có đúng năm mức. Quan trọng là **mỗi mức có trigger, action, owner, rollback và tiêu chí thoát** rõ ràng.
+Not every application needs exactly five tiers. What matters is that **every tier specifies explicit triggers, actions, owners, rollback, and exit criteria**.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Normal
-    Normal --> Trim: P2 lỗi/chậm quá ngưỡng
-    Trim --> ProtectCore: tải cao hoặc core bắt đầu giảm SLO
-    ProtectCore --> CoreRisk: core latency/connection vượt ngưỡng
-    CoreRisk --> Recovering: core ổn định liên tục
-    ProtectCore --> Recovering: tải trở về ngưỡng an toàn
-    Trim --> Recovering: dependency ổn định
-    Recovering --> Normal: mở dần traffic và đủ thời gian quan sát
-    Recovering --> ProtectCore: lỗi tái diễn
+    Normal --> Trim: P2 errors/latency exceed threshold
+    Trim --> ProtectCore: high load or core SLO starts slipping
+    ProtectCore --> CoreRisk: core latency/connections exceed threshold
+    CoreRisk --> Recovering: core stable consecutively
+    ProtectCore --> Recovering: load returns within safe bounds
+    Trim --> Recovering: dependency stabilized
+    Recovering --> Normal: gradual ramp and observation window met
+    Recovering --> ProtectCore: errors recur
     state "L0: Normal" as Normal
     state "L1: Trim optional" as Trim
     state "L2: Protect core" as ProtectCore
@@ -142,19 +142,19 @@ stateDiagram-v2
     state "Recovery" as Recovering
 ~~~
 
-### 4.2. Trigger phải dựa vào đo đạc, không chỉ một exception
+### 4.2. Triggers Must Be Measurement-Driven, Not Single-Exception
 
-Những chỉ số có thể dùng:
+Useful metrics:
 
-- **P0/P1:** tỷ lệ giao dịch thành công, p95/p99 latency, số request bị từ chối, độ sâu hàng chờ, transaction failures.
-- **Downstream:** timeout/error ratio, số circuit open, lượng in-flight, pool connection, CPU/heap, queue backlog.
-- **Capacity:** ALB healthy targets, ACK Ready replicas, số Pod Pending, CPU throttling, HPA desired/current replicas.
-- **User experience:** phần trăm trang tải được thông tin cơ bản, phần trăm request ở chế độ degraded, số request hiển thị dữ liệu stale.
+- **P0/P1:** transaction success rate, p95/p99 latency, rejections, queue depth, transaction failures.
+- **Downstream:** timeout/error ratios, open circuits, in-flight calls, pool connections, CPU/heap, queue backlogs.
+- **Capacity:** ALB healthy targets, ACK Ready replicas, Pending Pods, CPU throttling, HPA desired/current replicas.
+- **User experience:** percentage of pages loading core details, percentage of degraded responses, stale-read counts.
 
-Ngưỡng **minh họa, cần hiệu chỉnh theo dữ liệu thật**:
+**Illustrative** thresholds requiring calibration against real telemetry:
 
 ~~~yaml
-# Chính sách khái niệm, KHÔNG phải cấu hình MSE/ARMS import trực tiếp.
+# Conceptual policy; NOT directly importable into MSE/ARMS.
 service: shop-api
 evaluateWindowSeconds: 60
 minimumSamples: 100
@@ -176,134 +176,134 @@ manualOverride:
   expiresAfterMinutes: 30
 ~~~
 
-Các điều kiện và phép gộp **AND/OR** phải được thiết kế rõ. Chẳng hạn L1 có thể bật khi một trong hai điều kiện (error rate hoặc p95) vượt ngưỡng và đủ mẫu. Tránh bật degrade bởi một request lỗi riêng lẻ hoặc khi hệ thống không có lưu lượng.
+Design **AND/OR** combinations explicitly. For instance, L1 triggers when either error rate or p95 breaches threshold with sufficient samples. Avoid triggering degradation on a single isolated error or during near-zero traffic.
 
-### 4.3. Hysteresis và cool-down
+### 4.3. Hysteresis and Cool-Down
 
-Nếu bật/tắt chế độ theo một ngưỡng duy nhất, hệ thống có thể dao động nhanh: tải cao → bật degrade → tải giảm → bật lại mọi tính năng → tải lại cao. **Hysteresis** dùng ngưỡng vào xấu hơn ngưỡng ra; **cool-down** yêu cầu duy trì trạng thái khỏe trong vài cửa sổ và mở chức năng từng bước.
+Toggling modes on one single threshold causes rapid oscillation: high load → degrade → load drops → re-enable everything → load spikes again. **Hysteresis** uses stricter exit thresholds than entry thresholds; **cool-down** enforces multiple consecutive healthy windows and staged restoration.
 
-Ví dụ: vào L1 khi recommendation error rate lớn hơn 20% trong 60 giây đủ mẫu, chỉ trở lại bình thường khi thấp hơn 5% liên tục 5 phút và downstream latency cũng đạt ngưỡng. Tỷ lệ mở lại traffic khởi đầu 10%, sau đó 25%, 50%, 100% khi SLI vẫn ổn.
+For example: enter L1 when recommendation error rate exceeds 20% over 60 seconds with sufficient samples; exit only after staying under 5% for 5 continuous minutes with healthy downstream latency. Ramp feature traffic back at 10%, 25%, 50%, then 100% while SLIs hold.
 
-## 5. Những kỹ thuật cốt lõi để giảm cấp an toàn
+## 5. Core Techniques for Safe Degradation
 
-### 5.1. Timeout và deadline budget
+### 5.1. Timeouts and Deadline Budgets
 
-Không chờ vô hạn một dependency. Một HTTP request có deadline 800 ms nên chia ngân sách cho auth, DB, downstream và serialization, chừa phần dự phòng cho network:
+Never wait indefinitely on a dependency. An HTTP request with an 800 ms deadline budgets auth, DB, downstream calls, and serialization while reserving network margin:
 
-| Bước | Ngân sách minh họa |
+| Step | Illustrative budget |
 | --- | ---: |
-| Xác thực, phân quyền | 80 ms |
-| Lấy dữ liệu đơn hàng từ RDS | 200 ms |
-| Recommendation (tùy chọn) | 150 ms |
-| Xử lý, serialization, network và buffer | 170 ms |
-| **Dự phòng** | 200 ms |
-| **Tổng** | **800 ms** |
+| Authentication, authorization | 80 ms |
+| Fetch order data from RDS | 200 ms |
+| Recommendation (optional) | 150 ms |
+| Processing, serialization, network, buffer | 170 ms |
+| **Reserve** | 200 ms |
+| **Total** | **800 ms** |
 
-Các con số chỉ để minh họa. Nếu recommendation chạm 150 ms, **ngừng chờ phần tùy chọn và trả kết quả cốt lõi**; đừng dùng retry khiến tổng deadline vượt 800 ms. Phân biệt **connect timeout**, **read/response timeout**, **pool acquire timeout** và **deadline end-to-end**.
+Numbers are illustrative. If recommendations hit 150 ms, **stop waiting on the optional call and return core data**; never retry in ways that blow past 800 ms. Distinguish **connect timeout**, **read/response timeout**, **pool acquire timeout**, and **end-to-end deadline**.
 
-**Lưu ý:** hủy một `CompletableFuture` hay timeout trong thread gọi không nhất thiết ngừng tác vụ I/O đang chạy ở upstream. Cần đặt timeout ngay tại HTTP/RPC client, giới hạn concurrent requests và giám sát số kết nối còn treo.
+**Note:** timing out a `CompletableFuture` on a caller thread does not automatically abort underlying I/O. Set timeouts directly on HTTP/RPC clients, bound concurrent calls, and track dangling sockets.
 
-### 5.2. Retry chỉ dành cho lỗi tạm thời và thao tác an toàn
+### 5.2. Retries Strictly for Transient Faults and Safe Operations
 
-Retry có thể hữu ích với timeout ngắn, lỗi mạng tức thời hoặc 503 từ dependency vừa hồi phục. Nhưng nếu hàng nghìn client retry đồng thời, nó làm quá tải hệ thống nặng hơn.
+Retries recover brief timeouts, transient network blips, or 503s from restarting dependencies. Yet thousands of clients retrying in lockstep worsen overload.
 
-- Giới hạn **số lần và tổng deadline**; dùng exponential backoff có **jitter**.
-- Chỉ retry với lỗi được phân loại là tạm thời. Không retry vô điều kiện với 400/401/403 hoặc lỗi validation.
-- Với thao tác ghi, dùng **idempotency key**, request ID, trạng thái giao dịch và reconciliation; không tự retry nếu không biết kết quả commit.
-- Tránh retry ở nhiều tầng (client → gateway → service → DB), vì số lần gọi có thể nhân lên theo cấp số nhân.
-- Ngừng retry khi circuit đang open hoặc đã vượt deadline.
+- Bound **attempt counts and total deadline**; use exponential backoff with **jitter**.
+- Retry only explicitly classified transient faults. Never blindly retry 400/401/403 or validation errors.
+- For writes, enforce **idempotency keys**, request IDs, transaction statuses, and reconciliation; never retry if commit outcome is unknown.
+- Avoid stacked retries across layers (client → gateway → service → DB) that multiply calls exponentially.
+- Stop retrying when a circuit is open or the deadline has passed.
 
-Một ví dụ: client retry tối đa 2 lần, còn gateway và service không retry thêm. Hai tầng cùng retry 3 lần có thể tạo đến 9 lần gọi cho một request ban đầu.
+Example: client retries up to 2 times while gateway and services add zero retries. Two layers each retrying 3 times can emit 9 calls for one user request.
 
-### 5.3. Circuit breaker và fallback
+### 5.3. Circuit Breakers and Fallbacks
 
-Circuit breaker bảo vệ downstream suy yếu:
+Circuit breakers shield struggling downstreams:
 
-1. **Closed:** gọi bình thường, theo dõi error/slow ratio và request count.
-2. **Open:** tạm dừng gọi dependency đã lỗi vượt ngưỡng và chuyển sang fallback phù hợp.
-3. **Half-open:** cho một lượng rất nhỏ request thử; thành công liên tiếp thì closed, lỗi lại thì open.
+1. **Closed:** forwards normally while tracking error/slow ratios and call volume.
+2. **Open:** halts calls to the failing dependency once thresholds trip, switching to an approved fallback.
+3. **Half-open:** admits a tiny probe batch; consecutive successes close the circuit, renewed errors re-open it.
 
-Ví dụ recommendation bị chậm và error ratio trên 30% trong cửa sổ đủ mẫu: mở circuit cho lời gọi gợi ý, trang sản phẩm vẫn sử dụng RDS/OSS chính. Khi recommendation hồi phục, cho phép probe dần. **Chỉ áp dụng fallback đối với dependency được phép suy giảm**. Không trả "thanh toán thành công" khi payment provider bị open circuit.
+Suppose recommendations slow down with error ratio >30% over enough samples: open the recommendation circuit while product pages continue serving from RDS/OSS. Probe gradually as recommendations recover. **Apply fallbacks only to degradable dependencies.** Never return "payment succeeded" when the payment provider's circuit is open.
 
-### 5.4. Bulkhead và concurrency isolation
+### 5.4. Bulkheads and Concurrency Isolation
 
-Một dependency không nên chiếm hết thread/connection của ứng dụng. **Bulkhead** tách quota đồng thời cho nhóm endpoint hoặc downstream:
+No single dependency should exhaust the app's threads or connections. **Bulkheads** partition concurrency quotas across endpoints or downstreams:
 
-| Nhóm | Giới hạn minh họa | Hành vi khi đầy |
+| Group | Illustrative limit | Behavior when full |
 | --- | ---: | --- |
-| P0/P1 tạo/đọc đơn | 80 request in-flight | Giới hạn theo SLO, trả 503 có kiểm soát khi vượt |
-| P2 recommendation | 12 request in-flight | Bỏ gợi ý và ghi metric fallback |
-| P3 xuất báo cáo | 4 worker | Xếp hàng có giới hạn hoặc hoãn |
+| P0/P1 order create/read | 80 in-flight requests | Cap per SLO; return controlled 503 on overflow |
+| P2 recommendations | 12 in-flight requests | Drop recommendations and record fallback metric |
+| P3 report exports | 4 workers | Bounded queue or defer |
 
-Giới hạn là ví dụ phụ thuộc capacity thực tế. **MSE isolation rule** có thể giới hạn concurrent threads cho interface/downstream, trong khi ứng dụng có thể dùng semaphore/thread pool riêng. Đặt giới hạn quá cao không bảo vệ được core, quá thấp gây loại bỏ request hữu ích dù hệ thống còn năng lực.
+Limits are illustrative and depend on measured capacity. **MSE isolation rules** cap concurrent threads per interface/downstream, while applications can enforce separate semaphores or thread pools. Limits set too high fail to protect core flows; limits set too low shed healthy requests unnecessarily.
 
-### 5.5. Load shedding và admission control
+### 5.5. Load Shedding and Admission Control
 
-Khi hệ thống không có đủ capacity, **từ chối sớm** tốt hơn giữ request trong hàng đợi cho đến khi timeout:
+Under saturation, **early rejection** beats queuing requests until everything times out:
 
-- **429 Too Many Requests:** khách hàng/tenant/token vượt quota hoặc rate limit đã công bố; có thể kèm `Retry-After` hợp lý.
-- **503 Service Unavailable:** dịch vụ tạm không thể xử lý do quá tải hay dependency bắt buộc lỗi; nếu biết thời điểm thử lại, cung cấp `Retry-After` phù hợp.
-- **202 Accepted:** chỉ dùng nếu request đã được **nhận bền vững** để xử lý sau, có cơ chế tra cứu trạng thái, dedup và điều kiện lỗi. Không trả 202 chỉ vì đã đẩy một event không được bảo đảm lưu.
+- **429 Too Many Requests:** client/tenant/token breached published quotas or rate limits; attach a sensible `Retry-After` when useful.
+- **503 Service Unavailable:** service temporarily overloaded or mandatory dependency down; supply `Retry-After` if recovery timing is known.
+- **202 Accepted:** valid only once work is **durably persisted** for async processing with status lookup, deduplication, and error handling—never return 202 for best-effort unpersisted events.
 
-Ưu tiên thiết lập **tenant fairness** và phân loại endpoint. Một client flood vào P3 không được làm cạn quota của P0. Rate limit ở gateway/WAF giúp chặn lưu lượng dư từ ngoài, nhưng ứng dụng vẫn cần kiểm soát concurrency và tài nguyên.
+Enforce **tenant fairness** and endpoint tiers so a flood hitting P3 never starves P0 quotas. Gateway/WAF rate limits shed external excess, while the app itself must still guard local concurrency and pools.
 
-### 5.6. Cache và stale-while-revalidate
+### 5.6. Caching and Stale-While-Revalidate
 
-Cache làm giảm dependency calls, nhưng cần quy định **TTL và mức stale chấp nhận được theo dữ liệu**:
+Caches cut downstream calls, provided **TTLs and staleness tolerances match data sensitivity**:
 
-| Dữ liệu | Có thể dùng stale? | Điều kiện |
+| Data | Stale usable? | Condition |
 | --- | --- | --- |
-| Hình ảnh sản phẩm, CSS/JS versioned | **Có** | CDN/OSS, invalidation theo version, tránh rò thông tin cá nhân |
-| Mô tả sản phẩm | **Có giới hạn** | Hiển thị nhãn thời điểm cập nhật nếu cần |
-| Gợi ý/các sản phẩm liên quan | **Có** | Không ảnh hưởng giá, tồn kho hoặc quyền |
-| Giá/tồn kho quyết định checkout | **Cẩn trọng** | Phải kiểm tra nguồn có thẩm quyền ngay trước xác nhận giao dịch |
-| Số dư, trạng thái thanh toán, quyền truy cập | **Thường không** | Không dùng cache stale để quyết định giao dịch, thanh toán hoặc phân quyền |
+| Product images, versioned CSS/JS | **Yes** | CDN/OSS, versioned invalidation, avoid leaking private data |
+| Product descriptions | **Bounded** | Show last-updated timestamp where appropriate |
+| Recommendations/related items | **Yes** | Must not alter price, stock, or permissions |
+| Checkout-critical prices/stock | **Carefully** | Re-validate against authoritative source right before committing |
+| Balances, payment status, permissions | **Typically no** | Never rely on stale caches for financial or auth decisions |
 
-**Alibaba Cloud CDN có tính năng Serve Stale Content** khi origin gặp lỗi, nhưng tài liệu xác định nó áp dụng cho **nội dung tĩnh đã cache**, **không áp dụng cho nội dung động**. Không dùng cơ chế này để mặc định phục vụ dữ liệu giỏ hàng hoặc hồ sơ cá nhân khi backend lỗi. Với cache miss lớn, dùng request coalescing, TTL jitter và giới hạn lượng truy vấn về RDS để tránh **cache stampede**.
+**Alibaba Cloud CDN offers Serve Stale Content** during origin failures, yet docs explicitly scope it to **cached static content**, **not dynamic content**. Never rely on it to serve dynamic carts or personal profiles during backend outages. On mass cache misses, apply request coalescing, TTL jitter, and bounded RDS queries to prevent **cache stampedes**.
 
-### 5.7. Queue và xử lý bù cho tác vụ nền
+### 5.7. Queues and Compensating Background Processing
 
-Khi email hoặc analytics chậm, có thể tách khỏi request chính qua Message Queue, EventBridge hoặc outbox đã xác nhận. Cần phân biệt:
+When email or analytics lag, decouple via Message Queue, EventBridge, or a verified outbox. Distinguish:
 
-- **Best-effort telemetry:** một phần log/metric phụ có thể được sampling/drop theo chính sách nếu hệ thống đã có nguồn audit cần thiết khác.
-- **Business-critical event:** event phản ánh đơn hàng đã commit phải được ghi **bền vững và có khả năng replay**, ví dụ transactional outbox. Không tùy tiện drop event giao hàng/thanh toán.
-- **Worker P3:** có thể giảm concurrency hoặc tạm dừng, nhưng theo dõi backlog, TTL, DLQ, độ trễ và chi phí tích lũy.
+- **Best-effort telemetry:** secondary logs/metrics may sample or drop per policy if primary audit trails remain intact.
+- **Business-critical events:** events tied to committed orders must be **durably written and replayable**, e.g. via transactional outbox—never casually drop shipping or payment events.
+- **P3 workers:** throttle concurrency or pause temporarily while monitoring backlogs, TTLs, DLQs, delays, and accrued costs.
 
-Không giả định có thể nhận vô hạn request vào queue: queue có giới hạn lưu giữ, dung lượng, quota và nguy cơ tăng latency sau khi hệ thống khỏe trở lại.
+Never treat queues as infinitely elastic: queues carry retention caps, capacity limits, quotas, and post-recovery latency spikes.
 
-## 6. Ánh xạ biện pháp vào dịch vụ Alibaba Cloud
+## 6. Mapping Techniques to Alibaba Cloud Services
 
-| Lớp | Dịch vụ / tính năng | Ứng dụng đối với graceful degradation | Giới hạn phải nhớ |
+| Layer | Service / feature | Role in graceful degradation | Limitations to remember |
 | --- | --- | --- | --- |
-| **Edge / ingress** | WAF, ALB health checks, rate limiting theo công cụ được hỗ trợ | Chặn traffic bất thường, chuyển request khỏi backend lỗi | ALB health check không thay thế SLO nghiệp vụ và có tình huống **fail-open** |
-| **Traffic governance** | **MSE Microservices Governance** | Throttling, concurrency isolation, circuit breaking, routing và system protection | Cần bật governance, kiểm tra edition/region, cấu hình rule theo interface |
-| **Ứng dụng** | Spring Boot, client timeout, feature flags, resilience library | Bỏ tính năng P2, giới hạn retry, cache hợp lệ, trả trạng thái rõ ràng | Không được bypass authorization và transaction |
-| **Compute** | ACK HPA, cluster autoscaling, ECS Auto Scaling | Tăng replica/capacity khi có tải tăng | Scaling có độ trễ; HPA cần node capacity và metric đúng |
-| **Dữ liệu/cache** | RDS, ApsaraDB for Redis, OSS | Cache các read phù hợp, giảm tải DB, cung cấp static fallback | Cache và DB có giới hạn throughput; stale có thể sai nghiệp vụ |
-| **Static content** | CDN Serve Stale Content | Dùng asset đã cache khi origin lỗi | Tính năng dùng cho **static resources**, không áp dụng dynamic content |
-| **Event/async** | Message Queue, EventBridge | Hoãn tác vụ P3, xử lý bù và replay theo policy | Backlog, DLQ, idempotency, TTL và quota cần quan sát |
-| **Observability** | ARMS Application Monitoring, CloudMonitor, SLS | Phân tách metric P0/P1/P2, trace lỗi downstream, alert | Chỉ số bình quân toàn service có thể che lỗi luồng core |
+| **Edge / ingress** | WAF, ALB health checks, supported rate limiting | Block abusive traffic; route away from bad backends | ALB health checks don't replace business SLOs and can **fail open** |
+| **Traffic governance** | **MSE Microservices Governance** | Throttling, concurrency isolation, circuit breaking, routing, system protection | Must enable governance, check edition/region, configure per interface |
+| **Application** | Spring Boot, client timeouts, feature flags, resilience libs | Shed P2 features, bound retries, valid caching, clear statuses | Must never bypass authorization or transactions |
+| **Compute** | ACK HPA, cluster autoscaling, ECS Auto Scaling | Expand replicas/capacity as load rises | Scaling has lag; HPA needs node headroom and working metrics |
+| **Data/cache** | RDS, ApsaraDB for Redis, OSS | Cache valid reads, reduce DB load, serve static fallbacks | Caches and DBs have throughput caps; stale data breaks invariants |
+| **Static content** | CDN Serve Stale Content | Serve cached assets when origin fails | Applies to **static resources**, not dynamic content |
+| **Event/async** | Message Queue, EventBridge | Defer P3 work, replay/compensate per policy | Monitor backlogs, DLQs, idempotency, TTLs, and quotas |
+| **Observability** | ARMS Application Monitoring, CloudMonitor, SLS | Separate P0/P1/P2 metrics, trace downstream faults, alert | Service-wide averages hide broken core paths |
 
-### 6.1. ALB health check có ngoại lệ fail-open
+### 6.1. ALB Health Checks Have a Fail-Open Exception
 
-ALB theo dõi health của backend và tránh chuyển request mới vào backend bị đánh dấu unhealthy khi **còn backend khỏe**. Theo tài liệu ALB cập nhật tháng 11/2026, nếu **tất cả server trong một server group đều thất bại health check**, ALB có thể tiếp tục phân phối request đến toàn bộ server theo thuật toán cân bằng tải (**fail-open**).
+ALB tracks backend health and stops routing new traffic to unhealthy targets **while healthy targets remain**. Per ALB documentation updated November 2026, if **every server in a server group fails health checks**, ALB may continue distributing traffic across all servers via its balancing algorithm (**fail-open**).
 
-Điều này dẫn tới hai nguyên tắc:
+Two rules follow:
 
-1. Không xem health check là **công tắc bảo đảm cắt hoàn toàn lưu lượng** trong mọi tình huống.
-2. Ứng dụng phải có admission control, timeout, bảo vệ resource và khả năng từ chối có kiểm soát nếu toàn bộ backend cùng quá tải.
+1. Never treat health checks as a **guaranteed kill switch** under all failure conditions.
+2. Applications must enforce admission control, timeouts, resource protection, and controlled rejections when all backends saturate together.
 
-Health check nên phân biệt **liveness** (tiến trình còn sống) với **readiness** (có khả năng tiếp nhận request được thiết kế). Đừng làm readiness phụ thuộc vào mọi P2 downstream, vì recommendation hỏng không có nghĩa Order API phải bị rút khỏi pool.
+Distinguish **liveness** (is the process alive?) from **readiness** (can it serve designed core traffic?). Never tie readiness to P2 dependencies—broken recommendations must not pull Order API Pods out of rotation.
 
-### 6.2. MSE cho service-to-service resilience
+### 6.2. MSE for Service-to-Service Resilience
 
-MSE hỗ trợ ba nhóm quy tắc chính:
+MSE provides three primary rule families:
 
-- **Throttling / flow control:** giới hạn QPS và bảo vệ endpoint khỏi tăng tải đột biến.
-- **Isolation:** giới hạn số thread/concurrency dùng cho interface hoặc downstream, giúp lỗi chậm không chiếm hết tài nguyên.
-- **Circuit breaking:** theo dõi slow/error ratio với số request tối thiểu, mở circuit khi vượt ngưỡng và thử phục hồi sau cooldown.
+- **Throttling / flow control:** caps QPS to shield endpoints from spikes.
+- **Isolation:** bounds threads/concurrency per interface or downstream so slow calls don't exhaust shared pools.
+- **Circuit breaking:** monitors slow/error ratios with minimum call counts, trips open on breach, and probes after cooldown.
 
-Ví dụ cấu hình khái niệm, **không phải lệnh import MSE**:
+Conceptual configuration example (**not an MSE import command**):
 
 ~~~yaml
 application: shop-api
@@ -318,22 +318,22 @@ recoveryProbeRequests: 5
 fallback: omit-recommendations
 ~~~
 
-Các trường trong YAML là **mô hình tư duy**, phải cấu hình đúng các trường thật trên console/API MSE. Tên và giá trị hỗ trợ có thể khác theo edition. Trước khi bật rule, quan sát baseline và triển khai canary để tránh mở circuit vì traffic thấp hoặc lỗi của một tenant nhỏ.
+YAML fields here are a **mental model**; configure exact fields in the MSE console/API, as names and values vary by edition. Observe baselines and canary rollouts before enabling rules globally so low traffic or one noisy tenant doesn't trip breakers prematurely.
 
-### 6.3. ACK HPA không thay thế load shedding
+### 6.3. ACK HPA Does Not Replace Load Shedding
 
-HPA có thể tăng Pod khi CPU, memory hoặc custom metric cao. Nhưng nếu cluster hết node, Pod mới sẽ `Pending` cho đến khi node autoscaling bổ sung capacity; việc mở rộng mất thời gian và có giới hạn quota. Trong thời gian đó cần:
+HPA scales Pods when CPU, memory, or custom metrics climb. Yet if nodes run short, new Pods sit `Pending` while node autoscaling provisions capacity—taking time and bounded by quotas. During that window:
 
-- Giữ **minReplicas** cho P0/P1 đủ chịu lỗi một node/zone khi có thể.
-- Tách pool hoặc namespace/resource quota cho P2/P3, tránh tác vụ nền tranh CPU/memory của core.
-- Đảm bảo Pod startup/readiness và node capacity cho HPA tăng replica thực sự hữu ích.
-- Dùng load shedding khi cạn tài nguyên; không chờ HPA giải quyết mọi đỉnh tải tức thời.
+- Keep **minReplicas** for P0/P1 sized to survive a node/zone loss where feasible.
+- Isolate pools or namespaces/resource quotas for P2/P3 so background tasks don't starve core CPU/memory.
+- Ensure fast Pod startup/readiness and node capacity so HPA scale-outs actually serve traffic.
+- Enforce load shedding at exhaustion rather than expecting HPA to absorb instant spikes.
 
-## 7. Ví dụ Spring Boot: bỏ recommendation nhưng giữ dữ liệu đơn hàng đúng
+## 7. Spring Boot Example: Dropping Recommendations While Preserving Accurate Order Data
 
-### 7.1. Thiết kế API
+### 7.1. API Design
 
-Endpoint `GET /api/orders/{id}` bắt buộc xác thực và kiểm tra quyền sở hữu đơn hàng. Thông tin đơn hàng lấy từ RDS, còn recommendation chỉ là phần bổ sung. Khi recommendation lỗi, API trả về dữ liệu đơn hàng chính xác kèm **trạng thái giảm cấp**:
+`GET /api/orders/{id}` enforces authentication and order ownership. Core order fields come from RDS while recommendations are optional enrichment. When recommendations fail, return accurate order data alongside explicit **degradation metadata**:
 
 ~~~json
 {
@@ -347,16 +347,16 @@ Endpoint `GET /api/orders/{id}` bắt buộc xác thực và kiểm tra quyền 
   "degradation": {
     "active": true,
     "omittedFeatures": ["recommendations"],
-    "message": "Gợi ý sản phẩm tạm thời chưa khả dụng"
+    "message": "Product recommendations are temporarily unavailable"
   }
 }
 ~~~
 
-Nếu yêu cầu đọc đơn hàng thất bại do RDS hoặc do phân quyền, **không dùng dữ liệu fake hay trả lại JSON trên**; API phải xử lý lỗi của chức năng core đúng HTTP status và quy tắc nghiệp vụ.
+If reading the order fails due to RDS errors or authorization, **never fabricate data or return the JSON above**; surface core errors with accurate HTTP statuses and business rules.
 
-### 7.2. Code minh họa tách core và optional
+### 7.2. Illustrative Code Separating Core From Optional Paths
 
-Ví dụ dưới đây dùng Java/Spring Boot theo **mô hình kiến trúc**, các interface như `OrderReader`, `RecommendationClient`, `DegradationPolicy`, `CurrentUser` là thành phần do dự án định nghĩa. `RecommendationClient` phải tự cấu hình HTTP client timeout/concurrency và circuit breaker ở tầng gọi ra ngoài.
+This Java/Spring Boot example is an **architectural sketch**; interfaces such as `OrderReader`, `RecommendationClient`, `DegradationPolicy`, and `CurrentUser` are project-defined. `RecommendationClient` must enforce HTTP client timeouts, concurrency limits, and circuit breaking at the outbound layer.
 
 ~~~java
 @RestController
@@ -380,8 +380,8 @@ public class OrderViewController {
             @PathVariable String id,
             @AuthenticationPrincipal CurrentUser user) {
 
-        // Core: luôn kiểm tra cả ID đơn và tenant đã xác thực.
-        // Nếu DB lỗi hoặc user không có quyền, truyền lỗi đúng lên API.
+        // Core: always verify both order ID and authenticated tenant.
+        // If DB fails or user lacks access, propagate the error cleanly.
         OrderDto order = orders.findOwnedBy(id, user.tenantId());
 
         if (policy.skipRecommendations()) {
@@ -389,11 +389,11 @@ public class OrderViewController {
         }
 
         try {
-            // Client phải có deadline, timeout mạng và concurrency limit riêng.
+            // Client must enforce deadlines, network timeouts, and concurrency caps.
             List<String> items = recommendations.findFor(user.userId());
             return OrderView.complete(order, items);
         } catch (RecommendationUnavailableException ex) {
-            // Chỉ bắt lỗi đã phân loại ở dependency tùy chọn.
+            // Catch only classified failures on the optional dependency.
             policy.recordFallback("recommendations", ex);
             return OrderView.withoutRecommendations(order);
         }
@@ -401,253 +401,253 @@ public class OrderViewController {
 }
 ~~~
 
-Điểm thiết kế quan trọng:
+Key design rules:
 
-- Không bắt `Exception` chung rồi trả HTTP 200 cho mọi tình huống; lỗi phân quyền, RDS, validation hoặc mã hóa dữ liệu **không được biến thành fallback thành công**.
-- `RecommendationUnavailableException` nên đại diện cho timeout, open circuit, resource rejection hoặc 5xx downstream đã được phân loại; không che lỗi lập trình nghiêm trọng.
-- `withoutRecommendations` cần trả `degradation.active=true` và danh sách chức năng bị lược bỏ; người dùng không nên hiểu rằng không có recommendation là kết quả đầy đủ.
-- Cấu hình timeout và bulkhead ở HTTP/RPC client, không chỉ dựa vào `try/catch` trong controller.
-- Không đưa access token, dữ liệu thanh toán hoặc lý do hạ tầng nhạy cảm vào JSON phản hồi.
+- Never catch generic `Exception` and return HTTP 200 everywhere; authorization, RDS, validation, and decryption errors **must never turn into fake success fallbacks**.
+- `RecommendationUnavailableException` should represent classified downstream timeouts, open circuits, bulkhead rejections, or 5xx errors—never mask programming bugs.
+- `withoutRecommendations` sets `degradation.active=true` and lists omitted features so callers don't mistake missing recommendations for a complete result.
+- Enforce timeouts and bulkheads at the HTTP/RPC client, not just via controller `try/catch`.
+- Never leak access tokens, payment details, or sensitive infrastructure causes in JSON responses.
 
-### 7.3. Khi xử lý giao dịch cốt lõi không thể thực hiện
+### 7.3. When Core Transaction Processing Fails
 
-Với `POST /api/orders`, nếu chưa thể xác nhận đã ghi bền vững vào RDS hoặc transaction state chưa rõ, ứng dụng **không được trả "PAID" / "ORDER_CREATED"**. Đường an toàn có thể là:
+For `POST /api/orders`, if durable persistence in RDS cannot be confirmed or transaction outcome is uncertain, **never return `"PAID"` or `"ORDER_CREATED"`**. Return a safe status instead:
 
 ~~~json
 {
   "code": "ORDER_TEMPORARILY_UNAVAILABLE",
-  "message": "Chúng tôi chưa thể xác nhận đơn hàng. Vui lòng kiểm tra trạng thái trước khi thử lại.",
+  "message": "We could not confirm your order yet. Please check order status before retrying.",
   "retryable": true,
   "requestId": "req-example-123"
 }
 ~~~
 
-HTTP status chọn theo nguyên nhân và quy ước API, thường là **503** nếu dịch vụ tạm không xử lý được. Đối với thao tác có khả năng commit đã xảy ra nhưng phản hồi bị mất, cần **idempotency key + API tra trạng thái + reconciliation**, tránh khuyến khích retry tạo giao dịch trùng. Một fallback hợp lệ ở đây là **báo chưa xác định**, không phải tạo đơn giả.
+Pick the HTTP status per cause and API contract—typically **503** when temporarily unable to serve. When a commit may have succeeded behind a lost response, require **idempotency keys + status lookup APIs + reconciliation** rather than encouraging blind duplicate retries. Here, the valid fallback is **reporting uncertainty**, never inventing a fake order.
 
-## 8. Bảo vệ giao dịch, dữ liệu và quyền khi giảm cấp
+## 8. Protecting Transactions, Data, and Permissions During Degradation
 
-### 8.1. Những ranh giới không được vượt qua
+### 8.1. Non-Negotiable Boundaries
 
-**Authentication/authorization:** không bỏ kiểm tra token/tenant chỉ vì identity provider hoặc cache quyền đang lỗi. Chỉ dùng phương án xác thực offline nếu đã được thiết kế đầy đủ (chữ ký, thời hạn token, khóa, revocation policy và phạm vi quyền).
+**Authentication/authorization:** never skip token/tenant checks just because an identity provider or permission cache is down. Support offline verification only when explicitly engineered (signatures, token lifetimes, key rotation, revocation policies, and permission scoping).
 
-**Thanh toán và đơn hàng:** gateway timeout không cho phép kết luận giao dịch chưa thu tiền; phải truy vấn trạng thái và đối soát. Retry không có idempotency có thể tạo giao dịch kép.
+**Payments and orders:** a gateway timeout never proves a charge failed; query status and reconcile. Unprotected retries create duplicate transactions.
 
-**Tồn kho và giá:** có thể dùng danh mục cache để hiển thị, nhưng quyết định chốt đơn cần kiểm tra lại giá/tồn kho phù hợp với quy tắc nghiệp vụ. Nếu kho dữ liệu authoritative lỗi, tạm dừng hành động chốt đơn.
+**Inventory and pricing:** cached catalogs work for browsing, yet order confirmation must validate pricing and stock per business rules. Pause checkout if authoritative data is unreachable.
 
-**Dữ liệu nhạy cảm:** cache fallback không được trả dữ liệu của người dùng khác hoặc dữ liệu stale vượt quy định retention. Cache key phải bao gồm namespace/tenant nếu dữ liệu có tính riêng tư; dữ liệu cá nhân không nên được cache ở CDN dùng chung.
+**Sensitive data:** fallback caches must never serve another user's data or stale items violating retention rules. Include tenant/namespace scopes in cache keys for private data, and never cache personal data in shared CDNs.
 
-**Audit:** những sự kiện cần kiểm toán theo pháp luật/chính sách không được tùy tiện drop; nếu audit sink gián đoạn, phải có hàng đợi bền vững hoặc fail-closed đối với thao tác đặc biệt.
+**Auditing:** legally or policy-mandated audit events must never be casually dropped; if the audit sink stalls, buffer durably or fail closed on privileged operations.
 
-### 8.2. HTTP response và contract của ứng dụng
+### 8.2. HTTP Responses and Application Contracts
 
-| Trạng thái | Khi nào dùng | Điều cần tránh |
+| Status | When to use | What to avoid |
 | --- | --- | --- |
-| **200 OK + degradation metadata** | Luồng cốt lõi hoàn thành, P2 bị bỏ theo contract | Giấu lỗi P0/P1 hoặc nhầm dữ liệu stale với realtime |
-| **202 Accepted** | Công việc được nhận bền vững và có API theo dõi trạng thái | Dùng 202 cho thao tác chưa ghi vào queue/outbox |
-| **429 Too Many Requests** | Quota/rate limit chạm ngưỡng | Retry-After vô lý gây đồng loạt retry |
-| **503 Service Unavailable** | Hệ thống/core tạm không phục vụ được | Trả 200 với nội dung "thành công" giả |
-| **403/401** | Không đủ quyền hoặc chưa xác thực | Fallback bỏ auth để giữ availability |
+| **200 OK + degradation metadata** | Core flow succeeded; P2 omitted per contract | Hiding P0/P1 failures or mislabeling stale data as real-time |
+| **202 Accepted** | Work durably persisted with a status-tracking API | Returning 202 before writing to a queue/outbox |
+| **429 Too Many Requests** | Quota/rate limit reached | Absurd `Retry-After` causing synchronized retry waves |
+| **503 Service Unavailable** | System/core temporarily unavailable | Returning 200 with fake "success" payloads |
+| **403/401** | Insufficient permissions or unauthenticated | Falling back to skip auth just to boost availability |
 
-Không dùng **206 Partial Content** để biểu thị JSON nghiệp vụ "thiếu một trường"; mã 206 có ý nghĩa về **HTTP range request**. Hãy dùng contract riêng cho degraded response hoặc thiết kế API rõ ràng phù hợp với giao thức cụ thể.
+Never misuse **206 Partial Content** to signal a JSON response "missing one field"; 206 carries specific **HTTP range request** semantics. Define a clean degraded-response schema aligned to your protocol.
 
-## 9. Quan sát chất lượng ở chế độ degraded
+## 9. Observing Quality Under Degraded Modes
 
-### 9.1. SLI/SLO phải theo luồng cốt lõi
+### 9.1. SLIs/SLOs Must Track Core Flows
 
-Giả sử mục tiêu hệ thống là **99,9% request xem đơn hàng hoàn tất chính xác** và P95 latency dưới 500 ms trong cửa sổ đo được thống nhất. Nếu recommendation lỗi và API vẫn trả đơn hàng đúng, luồng xem đơn có thể tiếp tục đạt SLO core. Nhưng nếu API trả 200 với order giả, **tỷ lệ HTTP 200 vẫn cao** trong khi SLO nghiệp vụ đã thất bại.
+Suppose the target is **99.9% of order-view requests completing accurately** with p95 latency under 500 ms over an agreed window. When recommendations fail while the API returns accurate orders, core order reads keep meeting their SLO. Conversely, if the API returns HTTP 200 with fake orders, **HTTP 200 rates stay high** while business SLOs collapse.
 
-Các SLI nên đo riêng:
+Track separate SLIs:
 
-| SLI | Ý nghĩa | Nguồn quan sát |
+| SLI | Meaning | Observation source |
 | --- | --- | --- |
-| `core_order_read_success_ratio` | Đơn hàng hợp lệ được trả đúng quyền và trạng thái | Business event + API logs |
-| `checkout_commit_success_ratio` | Giao dịch được commit và xác nhận, không duplicate | RDS/transaction logs + ứng dụng |
-| `optional_recommendation_fallback_ratio` | Tỷ lệ response bỏ recommendation | Custom metric/trace tag |
-| `degradation_mode_duration_seconds` | Thời gian ở L1/L2/L3 | Mode controller metric |
-| `shed_requests_by_priority` | Request bị từ chối theo nhóm P0–P3 | Gateway/application counters |
-| `downstream_timeout_ratio` | Tỷ lệ timeout theo dependency | ARMS traces, HTTP client metrics |
-| `queue_lag_seconds` | Độ trễ backlog nghiệp vụ | Message Queue metrics + worker |
-| `cache_stale_age_seconds` | Độ cũ tối đa của dữ liệu fallback | Cache metadata + app metrics |
+| `core_order_read_success_ratio` | Valid orders returned with proper auth and accurate state | Business events + API logs |
+| `checkout_commit_success_ratio` | Transactions committed and confirmed with zero duplicates | RDS/transaction logs + app |
+| `optional_recommendation_fallback_ratio` | Share of responses omitting recommendations | Custom metrics/trace tags |
+| `degradation_mode_duration_seconds` | Time spent in L1/L2/L3 | Mode controller metrics |
+| `shed_requests_by_priority` | Requests shed across P0–P3 | Gateway/application counters |
+| `downstream_timeout_ratio` | Timeout rate per dependency | ARMS traces, HTTP client metrics |
+| `queue_lag_seconds` | Business backlog delay | Message Queue metrics + workers |
+| `cache_stale_age_seconds` | Maximum age of served fallback data | Cache metadata + app metrics |
 
-Metric **custom** có tên trong bảng là gợi ý triển khai ở ứng dụng, **không phải tên metric mặc định** của Alibaba Cloud.
+**Custom** metric names above are implementation suggestions, **not built-in Alibaba Cloud metric names**.
 
-### 9.2. Dùng ARMS, CloudMonitor và SLS
+### 9.2. Leveraging ARMS, CloudMonitor, and SLS
 
-- **ARMS Application Monitoring:** xem application topology, dependency, error rate, response time, slow traces và business traces nếu edition/region hỗ trợ; tách luồng checkout khỏi request P2.
-- **CloudMonitor:** theo dõi ECS/ACK/RDS/network resource, instance events, alarm và những dấu hiệu capacity đang cạn.
-- **SLS:** thu log có `traceId`, `requestId`, `degradationMode`, `fallbackReason`, `dependencyName` và thời điểm; loại bỏ token/secret/PII.
-- **MSE metric/rule events:** quan sát rule throttle/circuit breaker được kích hoạt, số rejected calls và trạng thái downstream.
+- **ARMS Application Monitoring:** inspect app topology, dependencies, error rates, response times, slow traces, and business traces where supported by edition/region; separate checkout flows from P2 traffic.
+- **CloudMonitor:** monitor ECS/ACK/RDS/network resources, instance events, alarms, and emerging capacity exhaustion.
+- **SLS:** capture structured logs with `traceId`, `requestId`, `degradationMode`, `fallbackReason`, `dependencyName`, and timestamps—scrubbing tokens, secrets, and PII.
+- **MSE metrics/rule events:** track triggered throttling/circuit-breaking rules, rejected call counts, and downstream health.
 
-Nên báo động không chỉ khi P0 lỗi mà còn khi **fallback ratio kéo dài**. Một hệ thống sống ở L2 suốt ba ngày có thể vẫn trả nhiều HTTP 200 nhưng trải nghiệm đã suy giảm nghiêm trọng; phải có owner và thời hạn khôi phục chất lượng.
+Alert not only on P0 failures, but also on **prolonged fallback ratios**. An app stuck in L2 for three days still logs plenty of HTTP 200s while user experience suffers badly; assign an owner and recovery deadline.
 
-### 9.3. Ví dụ dashboard
+### 9.3. Dashboard Example
 
 ~~~text
-Shop API - Region ap-southeast-1 - giả định
+Shop API - Region ap-southeast-1 - hypothetical
 -------------------------------------------------------
-Checkout commit success      99.96%  (mục tiêu 99.95%)
-Order read p95               310 ms  (mục tiêu < 500ms)
-Recommendation fallback      78.0%   (đang lỗi)
-API degraded mode            L1      (13 phút)
+Checkout commit success      99.96%  (target 99.95%)
+Order read p95               310 ms  (target < 500ms)
+Recommendation fallback      78.0%   (currently failing)
+API degraded mode            L1      (13 minutes)
 ALB healthy targets          6 / 6
 RDS connection utilization   48%
 Queue event lag              42 s
 -------------------------------------------------------
-Nhận định: core còn khỏe, P2 recommendation giảm cấp.
-Hành động: tiếp tục bảo vệ core và xử lý dependency P2.
+Assessment: core healthy, P2 recommendations degraded.
+Action: continue protecting core and remediate P2 dependency.
 ~~~
 
-Thông số trên hoàn toàn **minh họa**, không phải dữ liệu thật từ Alibaba Cloud. Dashboard phải cho phép phân đoạn theo account/region, service, endpoint, tenant tier (khi phù hợp) và mốc thời gian để tránh lấy chỉ số tổng che giấu một nhóm khách hàng bị lỗi.
+Numbers above are purely **illustrative**, not real Alibaba Cloud telemetry. Dashboards must slice by account/region, service, endpoint, tenant tier (where applicable), and time window so aggregate numbers don't hide an impacted customer cohort.
 
-## 10. Quy trình kích hoạt và thoát chế độ giảm cấp
+## 10. Entering and Exiting Degraded Mode Safely
 
-### 10.1. Runbook vận hành theo giai đoạn
+### 10.1. Phased Operational Runbook
 
-1. **Phát hiện:** hệ thống báo động hoặc SRE thấy error/latency/in-flight/queue vượt ngưỡng; xác minh không phải lỗi thu thập metric.
-2. **Định vị:** truy vết request bằng ARMS và log, phân biệt dependency P2 đang lỗi với RDS/payment/auth P0/P1.
-3. **Kích hoạt đúng mức:** L1 bỏ feature tùy chọn; L2 tạm dừng tác vụ nền và giảm concurrency P2; L3 bảo vệ P0 bằng admission control nếu thật sự thiếu capacity.
-4. **Thông báo:** ghi incident/change ID, mode, tác động tới người dùng, owner, thời điểm bắt đầu và đường khôi phục; thông điệp khách hàng phải trung thực.
-5. **Giám sát:** SLI core, số request reject, cache stale age, backlog, database health, trạng thái circuit breaker.
-6. **Khôi phục có kiểm soát:** khi downstream khỏe liên tiếp đủ lâu, đóng circuit bằng probe, mở 10% rồi 25%/50%/100% theo evidence.
-7. **Hậu kiểm:** bảo đảm queue backlog đã được xử lý, không có giao dịch thiếu/nhân đôi, dữ liệu cache đã cập nhật và chế độ degrade trở về Normal.
+1. **Detect:** alerts fire or SRE spots error/latency/in-flight/queue breaches; confirm it isn't a telemetry collection outage.
+2. **Locate:** trace requests via ARMS and logs to distinguish a P2 fault from P0/P1 RDS/payment/auth breakage.
+3. **Activate appropriate tier:** L1 drops optional features; L2 pauses background tasks and caps P2 concurrency; L3 shields P0 via admission control if capacity is truly exhausted.
+4. **Communicate:** log incident/change ID, active mode, user impact, owner, start time, and recovery path; keep customer messaging honest.
+5. **Monitor:** watch core SLIs, shed counts, cache stale age, queue backlogs, DB health, and circuit breaker states.
+6. **Controlled recovery:** once downstream stabilizes across consecutive windows, close circuits via probes and ramp features 10% → 25% → 50% → 100% backed by evidence.
+7. **Post-check:** confirm backlogs drained, zero missing/duplicate transactions, caches refreshed, and mode returned to Normal.
 
-### 10.2. Kiểm soát feature flag và manual override
+### 10.2. Feature Flag Governance and Manual Overrides
 
-Nếu thiết kế `DegradationPolicy` theo feature flag, mỗi flag cần: **owner, scope (account/region/service/tenant), lý do, thời gian bắt đầu, TTL tự hết hạn, điều kiện thoát và audit trail**. Quyền bật/tắt production phải được cấp tối thiểu. Không nên lưu khóa flag chỉ trong bộ nhớ một Pod nếu hệ thống có nhiều replica; trạng thái phân tán cần nhất quán hoặc giới hạn sai lệch được thiết kế.
+If `DegradationPolicy` uses feature flags, every flag needs an **owner, scope (account/region/service/tenant), rationale, start time, auto-expiring TTL, exit criteria, and audit trail**. Restrict production toggle permissions via least privilege. Never hold flag state solely in one Pod's local memory across multi-replica deployments; synchronize distributed state or bound divergence intentionally.
 
-Tránh hai controller tranh quyền: một rule MSE circuit breaker và một flag do on-call bật thủ công phải có **thứ tự ưu tiên rõ ràng**, ví dụ manual emergency flag buộc bỏ P2 được ưu tiên trong TTL đã duyệt.
+Avoid dueling controllers: define **clear precedence** between an automated MSE circuit breaker and an operator-toggled manual flag (e.g., an approved emergency flag forcing P2 off overrides within its TTL).
 
-### 10.3. Từ degraded về normal có rủi ro riêng
+### 10.3. Returning From Degraded to Normal Carries Its Own Risks
 
-Hệ thống có thể bị **thundering herd** khi dependency phục hồi: hàng nghìn request gợi ý hoặc worker đồng loạt chạy lại. Phải có:
+Recovery can trigger a **thundering herd** as thousands of recommendation calls or backlog workers fire simultaneously. Enforce:
 
-- Rate limit khi reopen, bulkhead và warmup cache.
-- Replay queue theo batch và kiểm tra idempotency/DLQ.
-- Capacity theo dõi trước khi tăng phần trăm traffic.
-- Hysteresis và thời gian ổn định; không bật tính năng sau một request probe thành công.
+- Rate limits on reopen, bulkheads, and cache warming.
+- Batched queue replay with idempotency and DLQ checks.
+- Capacity monitoring before raising traffic percentages.
+- Hysteresis and stabilization windows—never re-enable features after a single successful probe.
 
-## 11. Kiểm thử failure injection và load
+## 11. Failure Injection and Load Testing
 
-Graceful degradation cần được **kiểm chứng trước production**. Thử trong môi trường được cho phép và phù hợp với quy trình kiểm thử; không tạo lỗi có tác động ngoài phạm vi.
+Graceful degradation must be **verified before production**. Test in authorized environments under formal test controls; never inject faults with unbounded blast radius.
 
-| Kịch bản | Cách giả lập an toàn | Kỳ vọng |
+| Scenario | Safe simulation method | Expected outcome |
 | --- | --- | --- |
-| Recommendation latency 2 giây | Test double/proxy trong staging thêm trễ | API trả core trong deadline; recommendation bị bỏ; circuit mở đúng ngưỡng |
-| Recommendation trả 5xx | Stub dependency với 5xx theo tỷ lệ | Metric fallback tăng, không làm 5xx core tăng |
-| Redis không sẵn sàng | Disable cache test có kiểm soát | Fallback vào RDS có bounded concurrency; không tạo stampede |
-| RDS đơn hàng không khả dụng | Dùng test DB/proxy staging | Checkout trả 503/chưa xác nhận, không ghi đơn giả |
-| Worker P3 xử lý chậm | Giới hạn consumer trong test | Queue backlog đo được, không chiếm thread P0 |
-| Load tăng 3 lần | Load test có quota, ramp-up và stop condition | HPA/bulkhead/load shedding phối hợp, SLI core trong giới hạn |
-| Mọi backend ALB unhealthy | Staging riêng, cô lập traffic | Kiểm chứng hành vi fail-open và admission control app |
-| MSE circuit chuyển half-open | Test dependency hồi phục từng bước | Probe giới hạn, không gọi ồ ạt lại |
-| Feature flag hết TTL | Thử trên staging | Tự về trạng thái được duyệt hoặc có cảnh báo/owner xử lý |
+| 2-second recommendation latency | Staging test double/proxy adds delay | API returns core data within deadline; recommendations omitted; circuit opens on threshold |
+| Recommendations return 5xx | Stub dependency injects proportional 5xx | Fallback metrics rise; core 5xx stays flat |
+| Redis unavailable | Controlled test-cache disablement | Falls back to RDS with bounded concurrency; zero stampede |
+| Orders RDS unavailable | Staging test DB/proxy | Checkout returns 503/unconfirmed; zero fake orders written |
+| Slow P3 workers | Throttle test consumer | Queue backlog measured; zero P0 thread starvation |
+| 3× traffic surge | Quota-bounded load test with ramp-up and stop triggers | HPA/bulkheads/load shedding coordinate; core SLIs hold |
+| All ALB backends unhealthy | Isolated staging traffic | Verify ALB fail-open behavior and app admission control |
+| MSE circuit transitions half-open | Gradual dependency recovery test | Bounded probes without traffic flood |
+| Feature flag TTL expires | Test in staging | Reverts to approved state or alerts/escalates to owner |
 
-### 11.1. Bộ tiêu chí chấp nhận
+### 11.1. Acceptance Criteria Set
 
-Ví dụ định nghĩa trước cho một bài test:
+Example pre-defined test criteria:
 
 ~~~text
-Tình huống: recommendation lỗi 100% trong 5 phút
-Tải: 150 RPS vào GET /api/orders/{id} (staging)
-Điều kiện đạt:
-  - Không trả sai tenant/giá/trạng thái đơn hàng.
-  - Core order reads đạt success ratio mục tiêu đo trên request hợp lệ.
-  - p95 response <= deadline đã duyệt.
-  - >= 95% request sau khi circuit mở không gọi recommendation.
-  - Bản ghi fallback có traceId, reason, mode, không có PII.
-  - Khi downstream phục hồi, reopen có giới hạn và không tạo spike.
-Điều kiện dừng:
-  - RDS pool vượt 85%, lỗi core tăng liên tục hoặc staging ảnh hưởng dịch vụ khác.
+Scenario: recommendations 100% failing for 5 minutes
+Load: 150 RPS on GET /api/orders/{id} (staging)
+Pass criteria:
+  - Zero wrong-tenant, wrong-price, or wrong-status order responses.
+  - Core order reads meet target success ratio on valid requests.
+  - p95 response <= approved deadline.
+  - >= 95% of requests after circuit opens skip calling recommendations.
+  - Fallback logs include traceId, reason, mode, with zero PII.
+  - When downstream recovers, bounded reopening avoids traffic spikes.
+Abort conditions:
+  - RDS pool > 85%, continuous core error climb, or staging impacts unrelated services.
 ~~~
 
-Các ngưỡng là **giả định cho bài tập**; phải đối chiếu SLO và capacity thực tế. Đánh giá riêng **thời điểm bật degrade**, **tác động trong degrade** và **giai đoạn phục hồi**.
+Thresholds are **exercise assumptions**; calibrate against real SLOs and capacity. Evaluate **entry transition**, **steady degraded impact**, and **recovery phase** separately.
 
-## 12. Thực hành: thiết kế chế độ ưu tiên checkout trên Alibaba Cloud
+## 12. Practice Exercise: Designing Checkout Prioritization on Alibaba Cloud
 
-**Tình huống:** ứng dụng Spring Boot trong ACK có 4 Pod, sử dụng ALB, RDS MySQL, ApsaraDB for Redis, OSS/CDN, recommendation service, Message Queue cho email và phân tích. Trong giờ bán hàng, recommendation latency tăng lên 2 giây; sau đó Redis mất kết nối, request tăng 2,5 lần. Mục tiêu là **không ghi đơn sai hoặc thanh toán sai**, duy trì chức năng đặt hàng theo SLO nếu hệ thống cốt lõi còn đủ capacity.
+**Scenario:** a Spring Boot app on ACK runs 4 Pods behind ALB, backed by RDS MySQL, ApsaraDB for Redis, OSS/CDN, a recommendation service, and a Message Queue for email and analytics. During a sale, recommendation latency jumps to 2 seconds; Redis then disconnects while traffic surges 2.5×. Goal: **zero erroneous orders or wrong payments**, keeping checkout within SLO while core capacity holds.
 
-### Nhiệm vụ 1 — Phân loại chức năng
+### Task 1 — Classify Features
 
-Liệt kê ít nhất **8 chức năng/luồng** và gán P0–P3. Với mỗi mục ghi tài sản, dependency, SLO, liệu có được dùng stale cache, fallback, queue hoặc buộc fail-closed. Giải thích vì sao recommendation có thể bỏ nhưng xác nhận thanh toán không thể giả.
+List at least **8 features/flows** and assign P0–P3. For each, note assets, dependencies, SLO, and whether stale cache, fallback, queueing, or fail-closed applies. Explain why recommendations can be dropped while payment confirmation cannot be faked.
 
-### Nhiệm vụ 2 — Vẽ dependency và blast radius
+### Task 2 — Map Dependencies and Blast Radius
 
-Vẽ sơ đồ **ALB → ACK API → RDS / Redis / recommendation / MQ / OSS**. Đánh dấu strong/weak dependencies và đường tài nguyên có nguy cơ dùng chung: thread pool, DB connection, CPU/memory, node capacity, network egress. Nêu điều gì xảy ra nếu 4 Pod đều chờ recommendation 2 giây.
+Diagram **ALB → ACK API → RDS / Redis / recommendation / MQ / OSS**. Label strong vs. weak dependencies and shared resource pools: thread pools, DB connections, CPU/memory, node capacity, network egress. Explain what happens if all 4 Pods block for 2 seconds waiting on recommendations.
 
-### Nhiệm vụ 3 — Viết degradation policy
+### Task 3 — Author the Degradation Policy
 
-Đề xuất L0–L3 với **trigger, action, hysteresis, TTL override, owner và điều kiện thoát**:
+Propose L0–L3 with **triggers, actions, hysteresis, override TTLs, owners, and exit criteria**:
 
-| Mode | Điều kiện minh họa | Hành động |
+| Mode | Illustrative condition | Action |
 | --- | --- | --- |
-| L0 | SLI core và P2 bình thường | Bật tất cả tính năng |
-| L1 | Recommendation lỗi/chậm vượt ngưỡng trong 60 giây | Bỏ gợi ý, dùng ảnh tĩnh/cache hợp lệ |
-| L2 | Redis lỗi và tải core gần bão hòa | Tạm hoãn P3, giới hạn P2, ngăn stampede về RDS |
-| L3 | Pool RDS hoặc core latency vượt ngưỡng | Admission control; 429/503 phù hợp, giữ dữ liệu đúng |
+| L0 | Core and P2 SLIs normal | All features enabled |
+| L1 | Recommendations erroring/slow over threshold for 60 s | Omit recommendations; use static images/valid caches |
+| L2 | Redis down and core load nearing saturation | Pause P3, cap P2, prevent RDS stampedes |
+| L3 | RDS pool or core latency breaches threshold | Admission control; valid 429/503s, protect data integrity |
 
-### Nhiệm vụ 4 — Thiết kế giải pháp và cấu hình
+### Task 4 — Design Controls and Configurations
 
-Xác định biện pháp ở:
+Specify measures across:
 
-- **Ứng dụng:** per-dependency timeout, retry budget, circuit breaker, fallback type, HTTP contract.
-- **MSE:** throttling/isolation/circuit rules cho interface phù hợp, giới hạn edition và nguồn metric.
+- **Application:** per-dependency timeouts, retry budgets, circuit breakers, fallback types, HTTP contracts.
+- **MSE:** throttling/isolation/circuit rules per interface, edition limits, and metric sources.
 - **ACK:** min replicas, HPA metrics, node autoscaling, resource requests/limits, readiness.
-- **ALB/CDN:** health check, giới hạn của fail-open, static serve-stale có TTL.
-- **ARMS/CloudMonitor/SLS:** metric/trace theo chức năng core, degradation ratio và cảnh báo.
+- **ALB/CDN:** health checks, fail-open limits, TTL-bounded static serve-stale.
+- **ARMS/CloudMonitor/SLS:** core-flow metrics/traces, degradation ratios, and alerts.
 
-### Nhiệm vụ 5 — Kiểm thử và đo kết quả
+### Task 5 — Test and Measure
 
-Viết 5–8 kịch bản failure injection trong staging; ghi baseline, thời gian trigger, fallback ratio, core success rate/p95, queue lag, số request shed và thời gian trở về Normal. Thử cả trường hợp **RDS lỗi** để xác nhận hệ thống không tạo kết quả giao dịch giả.
+Write 5–8 staging failure-injection scenarios; record baselines, trigger timings, fallback ratios, core success rate/p95, queue lag, shed request counts, and time to return to Normal. Include **RDS failure** to confirm zero fake transactions succeed.
 
-### Nhiệm vụ 6 — Runbook và bàn giao
+### Task 6 — Runbook and Handoff
 
-Nộp một change/incident playbook gồm người trực, cách bật/tắt chế độ, mốc TTL, ngưỡng escalation, thông báo người dùng, bước reopen và checklist chống xử lý event trùng. Kèm kết quả test và rủi ro còn lại.
+Deliver a change/incident playbook specifying on-call roles, mode toggles, TTL bounds, escalation thresholds, user messaging, reopening steps, and duplicate-event prevention checklists, paired with test results and residual risks.
 
-**Sản phẩm học tập cần có**:
+**Required learning deliverables**:
 
-| Artifact minh họa | Nội dung |
+| Illustrative artifact | Contents |
 | --- | --- |
-| `feature-priority.md` | Ma trận P0–P3 và ranh giới fail-open/fail-closed |
-| `dependency-map.md` | DFD, strong/weak dependency, blast radius |
-| `degradation-policy.md` | Trigger, mode, threshold, owner, hysteresis, audit |
-| `failure-test-plan.md` | Kịch bản, baseline, stop conditions, evidence |
-| `recovery-runbook.md` | Mở lại traffic, drain backlog, kiểm tra dữ liệu và SLO |
+| `feature-priority.md` | P0–P3 matrix and fail-open/fail-closed boundaries |
+| `dependency-map.md` | DFD, strong/weak dependencies, blast radius |
+| `degradation-policy.md` | Triggers, modes, thresholds, owners, hysteresis, auditing |
+| `failure-test-plan.md` | Scenarios, baselines, stop conditions, evidence |
+| `recovery-runbook.md` | Traffic restoration, backlog draining, data and SLO checks |
 
-Các tệp trên là **đầu ra minh họa của bài thực hành**; không cần tạo chúng khi biên soạn bài Markdown này.
+These filenames are **illustrative lab deliverables**; you do not need to create them while authoring this Markdown lesson.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Pitfalls
 
-| Sai lầm | Tác động | Cách tránh |
+| Pitfall | Impact | How to avoid |
 | --- | --- | --- |
-| Trả HTTP 200 cho mọi lỗi để tăng availability | SLO giả tốt, dữ liệu sai, mất tiền | Đo business SLI, chỉ fallback ở weak dependency |
-| Không đặt timeout ở HTTP client | Thread bị giữ, upstream vẫn chạy dù controller timeout | Timeout đầu cuối và từng client, bulkhead |
-| Retry vô hạn ở gateway và service | Retry storm nhân tải | Retry budget, backoff+jitter, idempotency |
-| Dùng circuit breaker cho mọi thứ rồi fallback giá trị giả | Làm sai transaction/authorization | Phân loại strong/weak dependency |
-| Cache mọi dữ liệu khi RDS lỗi | Giá/tồn kho/quyền/đơn hàng stale | TTL theo dữ liệu, kiểm tra nguồn có thẩm quyền khi cần |
-| Giữ readiness phụ thuộc P2 | Rút mọi backend khi recommendation lỗi | Readiness phản ánh khả năng phục vụ core |
-| Tin ALB sẽ luôn chặn toàn bộ backend unhealthy | Gặp tình huống fail-open | Admission control và kiểm thử khi tất cả backend lỗi |
-| Tin HPA sẽ giải quyết tải tức thì | Pod Pending/node scale chậm, core vẫn sập | Dự phòng capacity và shed load |
-| Drop mọi event nền khi queue lỗi | Mất giao dịch/không thể audit | Phân biệt best-effort và business-critical event |
-| Bật feature lại 100% khi một probe khỏe | Thundering herd, circuit mở lại | Hysteresis và progressive recovery |
-| Chỉ theo dõi CPU/HTTP 200 | Bỏ qua P0 nghiệp vụ sai, degrade kéo dài | Theo dõi business SLI và fallback ratio |
-| Không có người chịu trách nhiệm flag/rule | Mắc kẹt ở degraded mode | Owner, TTL, change ID, audit và runbook |
+| Returning HTTP 200 on every error to inflate availability | Fake green SLOs, corrupted data, financial loss | Measure business SLIs; fall back only on weak dependencies |
+| Missing HTTP client timeouts | Threads stay pinned; upstream runs past controller timeout | End-to-end and per-client timeouts plus bulkheads |
+| Unbounded retries in gateways and services | Retry storms multiply load | Retry budgets, backoff+jitter, idempotency |
+| Wrapping everything in circuit breakers with fake fallbacks | Breaks transactions and authorization | Separate strong from weak dependencies |
+| Caching everything when RDS fails | Stale prices, stock, permissions, or orders | Data-specific TTLs; check authoritative source where required |
+| Tying readiness to P2 dependencies | Drops all backends whenever recommendations break | Readiness reflects core serving capability only |
+| Assuming ALB always blocks all unhealthy backends | Surprised by fail-open behavior | App-level admission control and all-unhealthy tests |
+| Expecting HPA to absorb instant spikes | Pods Pending / slow node scaling crashes core | Reserve warm capacity and shed excess load |
+| Dropping all background events when queues fail | Lost transactions / broken audits | Distinguish best-effort telemetry from business-critical events |
+| Snapping features back to 100% on one clean probe | Thundering herds trip circuits back open | Hysteresis and progressive recovery |
+| Watching only CPU and HTTP 200s | Misses P0 business bugs and prolonged degradation | Track business SLIs and fallback ratios |
+| Unowned flags/rules | Stuck indefinitely in degraded mode | Enforce owners, TTLs, change IDs, audits, runbooks |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao hệ thống trả 99,99% HTTP 200 vẫn có thể vi phạm SLO nghiệp vụ?
-2. Nếu recommendation chậm 2 giây và API có 200 request đồng thời, vì sao lỗi P2 có thể gây sập luồng đọc đơn?
-3. Phân biệt **fail-closed**, **load shedding** và **circuit breaker** trong trường hợp payment provider bị lỗi.
-4. Tại sao cần phân biệt 429 và 503, và tại sao 202 chỉ hợp lệ sau khi công việc đã được nhận bền vững?
-5. ALB có thể làm gì khi **toàn bộ backend cùng unhealthy**? Biện pháp bảo vệ nào cần ở tầng ứng dụng?
-6. Khi Redis lỗi, vì sao mọi Pod chuyển ngay về RDS có thể làm tình huống xấu hơn?
-7. Tính năng CDN Serve Stale Content có phù hợp với giỏ hàng động và trạng thái thanh toán không? Vì sao?
-8. HPA tăng desired replicas nhưng Pod vẫn Pending; nên theo dõi những gì?
-9. Sau khi recommendation hồi phục, vì sao phải reopen theo phần trăm và có cool-down?
-10. Khi nhận request đặt hàng nhưng DB mất kết nối trước khi phản hồi, làm thế nào để tránh ghi trùng khi user retry?
+1. Why can a system returning 99.99% HTTP 200s still violate its business SLO?
+2. If recommendations stall for 2 seconds with 200 concurrent API requests, how can a P2 fault take down order reads?
+3. Distinguish **fail-closed**, **load shedding**, and **circuit breaking** when a payment provider fails.
+4. Why distinguish 429 from 503, and why is 202 valid only after durable acceptance?
+5. What can ALB do when **all backends fail health checks simultaneously**, and what app-layer protection is needed?
+6. When Redis fails, why can sending every Pod straight to RDS worsen the incident?
+7. Does CDN Serve Stale Content fit dynamic carts and payment statuses? Why or why not?
+8. HPA raises `desiredReplicas` yet Pods remain Pending—what should you inspect?
+9. After recommendations recover, why reopen by percentages with cool-down windows?
+10. When an order-placement request loses DB connectivity before responding, how do you prevent duplicate writes on user retry?
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-Các nguồn Alibaba Cloud dưới đây dùng để kiểm tra hành vi dịch vụ, edition và vùng triển khai trước khi áp dụng:
+Use these Alibaba Cloud sources to verify service behavior, editions, and regional support before applying:
 
 1. [MSE — Traffic protection (throttling, isolation, circuit breaking)](https://www.alibabacloud.com/help/en/mse/user-guide/traffic-protection/).
 2. [MSE — Configure circuit breaking rules](https://www.alibabacloud.com/help/en/mse/user-guide/configure-circuit-breaking-rules-1).
@@ -663,4 +663,4 @@ Các nguồn Alibaba Cloud dưới đây dùng để kiểm tra hành vi dịch 
 12. [ARMS — Trace Explorer](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/trace-explorer).
 13. [ARMS — Business traces](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/business-traces-list).
 
-**Kết quả mong đợi:** graceful degradation không phải là "cho hệ thống chạy bằng mọi giá". Một thiết kế đáng tin cậy phải chứng minh được **tính năng nào luôn phải đúng → tính năng nào có thể giảm cấp → dependency và tài nguyên nào cần cô lập → điều kiện bật/tắt → cách phản hồi minh bạch → metric đo đúng nghiệp vụ → thử nghiệm và phục hồi có kiểm chứng**. Khi có sự cố từng phần trên Alibaba Cloud, hệ thống giữ được chức năng cốt lõi ở mức an toàn và bảo đảm không làm sai dữ liệu để đổi lấy vẻ ngoài sẵn sàng.
+**Expected takeaway:** graceful degradation does not mean "keep running at all costs." A reliable design proves **what must always stay right → what can shed → which dependencies and resources need isolation → entry/exit rules → transparent responses → business-aligned metrics → verified testing and recovery**. During partial outages on Alibaba Cloud, the system protects core workflows safely and never corrupts data for the sake of appearing available.

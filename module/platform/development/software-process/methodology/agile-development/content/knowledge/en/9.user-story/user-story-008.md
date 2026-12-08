@@ -1,599 +1,599 @@
-# Xây dựng tiêu chí chấp nhận cùng ví dụ cụ thể
+# Crafting Acceptance Criteria with Concrete Examples
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của **tiêu chí chấp nhận** (*acceptance criteria*) đối với một **user story**, phân biệt với Definition of Done và các bước kiểm thử kỹ thuật.
-2. Cộng tác với người phụ trách sản phẩm, lập trình viên, kiểm thử viên và người dùng để làm rõ quy tắc nghiệp vụ bằng **ví dụ cụ thể** trước và trong khi phát triển.
-3. Viết tiêu chí chấp nhận rõ ràng, quan sát được và có thể xác minh; bao phủ luồng chính, trường hợp biên, lỗi quan trọng và ràng buộc an toàn.
-4. Sử dụng bảng ví dụ, **Given–When–Then (Gherkin)** và **Example Mapping** ở mức phù hợp để chuyển hiểu biết chung thành kiểm thử.
-5. Nhận diện tiêu chí mơ hồ, quá gắn vào cách triển khai hoặc quá rộng; điều chỉnh story và backlog để giao sản phẩm tăng dần, nhận phản hồi sớm.
+1. Explain the role of **acceptance criteria** for a **user story**, distinguishing them from the Definition of Done and technical test steps.
+2. Collaborate with product leads, developers, testers, and users to clarify business rules using **concrete examples** before and during development.
+3. Write clear, observable, verifiable acceptance criteria covering main flows, boundary cases, critical failures, and safety constraints.
+4. Apply example tables, **Given–When–Then (Gherkin)**, and **Example Mapping** appropriately to turn shared understanding into tests.
+5. Spot criteria that are vague, overly tied to implementation, or too broad; adapt stories and the backlog for incremental delivery and early feedback.
 
-## 1. Tại sao một câu user story chưa đủ?
+## 1. Why Is a User Story Sentence Not Enough?
 
-Trong Agile, một **user story** diễn đạt một nhu cầu hoặc kết quả có ích từ góc nhìn người dùng. Một cách viết quen thuộc là:
+In Agile, a **user story** expresses a useful need or outcome from the user's viewpoint. A familiar phrasing is:
 
-> **Là** học viên, **tôi muốn** tiếp tục bài học đã dừng **để** không phải tìm lại tiến độ sau khi đăng nhập trên thiết bị khác.
+> **As a** learner, **I want to** resume my paused lesson **so that** I do not have to hunt for my progress after logging in on another device.
 
-Câu chuyện này nói được **ai**, **muốn điều gì** và **vì sao**. Nhưng các thành viên có thể hiểu khác nhau:
+This story states **who**, **what they want**, and **why**. Yet team members can still interpret it differently:
 
-- “Tiếp tục” nghĩa là mở **khóa học**, **bài học** hay **đúng giây đã xem**?
-- Điều gì xảy ra khi học viên chưa học bài nào?
-- Nếu hai thiết bị cập nhật cùng lúc, hệ thống nên hiển thị tiến độ nào?
-- Nếu người dùng hết quyền truy cập, có được mở nội dung cũ không?
-- Làm thế nào biết hệ thống đáp ứng yêu cầu?
+- Does "resume" open the **course**, the **lesson**, or the **exact second watched**?
+- What happens if the learner has not started any lesson yet?
+- If two devices update progress simultaneously, which progress wins?
+- If the user's access expires, can they still open old content?
+- How do we know the system satisfies the requirement?
 
-Nếu nhóm bắt đầu code khi chưa trả lời các câu hỏi ảnh hưởng trực tiếp đến kết quả, phần mềm có thể chạy đúng theo cách hiểu của lập trình viên nhưng sai kỳ vọng của Product Owner hoặc người dùng.
+If a team starts coding before answering questions that directly shape outcomes, software may work exactly as a developer imagined while missing what the Product Owner or users expected.
 
-**Tiêu chí chấp nhận** diễn đạt các điều kiện phải đúng để một hạng mục được xem là đáp ứng nhu cầu đã thống nhất. **Ví dụ cụ thể** cho thấy các điều kiện đó hoạt động ra sao trong từng tình huống. Hai thứ kết hợp giúp mọi người cùng hiểu thế nào là hành vi đúng.
+**Acceptance criteria** state conditions that must hold for an item to satisfy the agreed need. **Concrete examples** illustrate how those conditions play out in specific scenarios. Together they align everyone on what right behavior looks like.
 
-### Mô hình 3C của user story
+### The 3C Model of a User Story
 
-Một cách nhìn hữu ích là **Card – Conversation – Confirmation**:
+A helpful framing is **Card – Conversation – Confirmation**:
 
-- **Card (thẻ):** tên hoặc mô tả ngắn về nhu cầu, nhắc nhóm cần trao đổi điều gì.
-- **Conversation (đối thoại):** các bên cùng làm rõ ý định, quy tắc, ngoại lệ, rủi ro và phạm vi.
-- **Confirmation (xác nhận):** các tiêu chí và ví dụ có thể kiểm tra để xác định story có đáp ứng điều đã thống nhất không.
+- **Card:** short title or description of the need, reminding the team what to discuss.
+- **Conversation:** stakeholders align on intent, rules, exceptions, risks, and scope.
+- **Confirmation:** testable criteria and examples confirming whether the story satisfies what was agreed.
 
-Một user story không phải “hợp đồng một câu”. Giá trị của nó nằm ở việc **khởi tạo và duy trì cuộc đối thoại**, rồi tạo ra một cách xác nhận chung.
+A user story is not a "one-sentence contract." Its value lies in **sparking and sustaining dialogue**, then establishing a shared way to confirm results.
 
-## 2. Tiêu chí chấp nhận là gì và không phải là gì?
+## 2. What Acceptance Criteria Are—and Are Not
 
-Tiêu chí chấp nhận mô tả **hành vi hoặc kết quả quan sát được** mà một story cần đáp ứng. Chúng thuộc phạm vi từng hạng mục, nhằm xác định đúng/sai từ góc nhìn nghiệp vụ hoặc người dùng, đồng thời cung cấp cơ sở cho việc xây dựng và kiểm thử.
+Acceptance criteria describe **observable behavior or outcomes** a story must meet. They are scoped to a specific item, defining pass/fail from a user or business viewpoint while guiding implementation and testing.
 
-Ví dụ đối với story “Tiếp tục bài học đã dừng”:
+Example for "Resume paused lesson":
 
-1. Khi học viên có tiến độ hợp lệ, trang chủ hiển thị bài học gần nhất đã lưu.
-2. Nhấn “Tiếp tục học” mở đúng bài học tương ứng.
-3. Khi không có tiến độ, hệ thống không hiển thị bài học giả hoặc nút dẫn đến nội dung không tồn tại.
-4. Một tài khoản không thể xem hoặc mở tiến độ riêng của tài khoản khác.
-5. Khi lưu tiến độ thất bại, giao diện không thông báo “Đã lưu” như thể thao tác thành công.
+1. When a learner has valid progress, the homepage displays their most recently saved lesson.
+2. Selecting "Resume learning" opens that matching lesson.
+3. When no progress exists, the system never shows a placeholder lesson or link to nonexistent content.
+4. One account cannot view or open another account's private progress.
+5. When saving progress fails, the UI never displays "Saved" as if it succeeded.
 
-Những tiêu chí này vừa đủ để cùng trao đổi, nhưng vẫn cần **ví dụ** và một số quyết định nghiệp vụ trước khi kiểm thử các ca phức tạp.
+These criteria are clear enough to discuss, yet still benefit from **examples** and a few business decisions before testing complex cases.
 
-### Phân biệt ba lớp yêu cầu
+### Distinguishing Three Layers of Requirements
 
-| Thành phần | Trả lời câu hỏi | Phạm vi | Ví dụ |
+| Element | Question Answered | Scope | Example |
 | --- | --- | --- | --- |
-| **User story** | Ai cần gì, vì sao? | Một lát cắt giá trị | “Là học viên, tôi muốn tiếp tục bài đã dừng để học liền mạch.” |
-| **Acceptance criteria** | Những điều kiện riêng của story phải đúng là gì? | Hành vi và ngoại lệ của story | “Không hiện tiến độ của tài khoản khác.” |
-| **Definition of Done (DoD)** | Tiêu chuẩn chất lượng chung để một increment được xem là hoàn thành? | Các hạng mục/increment theo quy ước của Scrum Team, sản phẩm hoặc tổ chức | “Thay đổi đã được review, qua các kiểm thử bắt buộc, tích hợp và đáp ứng yêu cầu bảo mật áp dụng.” |
+| **User story** | Who needs what, and why? | One slice of value | "As a learner, I want to resume my paused lesson for seamless study." |
+| **Acceptance criteria** | Which story-specific conditions must hold? | Behavior and exceptions of that story | "Never show another account's progress." |
+| **Definition of Done (DoD)** | What shared quality standard makes an increment complete? | Items/increments per Scrum Team, product, or org agreement | "Changes reviewed, required tests pass, integrated, meets applicable security standards." |
 
-Trong **Scrum**, Definition of Done là một cam kết của artefact Increment. Một Product Backlog Item chưa đáp ứng DoD không được tính là một phần của Increment đã hoàn thành. Các tiêu chí chấp nhận giúp xác nhận nội dung riêng của story nhưng **không thay thế DoD**.
+In **Scrum**, Definition of Done is a commitment of the Increment artifact. A Product Backlog Item that fails DoD does not count as part of a completed Increment. Acceptance criteria verify story-specific behavior, yet **never replace DoD**.
 
-Ngoài ra, **test case** là một cách kiểm tra một hay nhiều tiêu chí. Test case có thể mô tả dữ liệu, các bước thực hiện và kết quả mong đợi; tiêu chí chấp nhận không nhất thiết phải liệt kê từng cú nhấp hoặc từng câu lệnh kỹ thuật.
+Additionally, a **test case** is one way to verify one or more criteria. Test cases may detail test data, execution steps, and expected results; acceptance criteria do not need to spell out every click or technical command.
 
-### Tiêu chí tốt thường có những đặc điểm nào?
+### Traits of Strong Criteria
 
-| Đặc điểm | Câu hỏi tự kiểm tra |
+| Trait | Self-Check Question |
 | --- | --- |
-| **Rõ nghĩa** | Người sản phẩm, dev và tester có hiểu giống nhau không? Thuật ngữ nào cần định nghĩa? |
-| **Quan sát/kiểm chứng được** | Có đầu vào, sự kiện và kết quả nào giúp xác định đạt hay chưa đạt? |
-| **Gắn với giá trị và phạm vi** | Tiêu chí có phản ánh điều story hứa với người dùng không? |
-| **Bao gồm rủi ro đáng kể** | Có bỏ sót phân quyền, dữ liệu sai, lỗi mạng hay trường hợp biên ảnh hưởng kết quả chính không? |
-| **Không áp đặt kỹ thuật khi không cần** | Tiêu chí mô tả hành vi thay vì bắt buộc dùng một class, framework hay bảng dữ liệu cụ thể? |
-| **Có thể cập nhật khi học được điều mới** | Khi giả định sai, nhóm có thể bàn lại phạm vi và cập nhật tiêu chí minh bạch không? |
+| **Unambiguous** | Do product, dev, and test understand it identically? Which terms need defining? |
+| **Observable / verifiable** | Are there inputs, events, and outcomes clearly proving pass or fail? |
+| **Tied to value and scope** | Do criteria reflect what the story promises users? |
+| **Covers significant risks** | Did we miss permissions, bad data, network errors, or edge cases affecting core outcomes? |
+| **Implementation-agnostic unless required** | Do criteria describe behavior rather than dictating a specific class, framework, or DB table? |
+| **Adaptable when learning** | If an assumption fails, can the team revisit scope and update criteria transparently? |
 
-Không có quy tắc “mỗi story đúng ba tiêu chí” hoặc “tiêu chí càng nhiều càng tốt”. Số lượng hợp lý phụ thuộc **độ phức tạp, rủi ro và phạm vi story**.
+There is no rule saying "three criteria per story" or "more is always better." Right count depends on **story complexity, risk, and scope**.
 
-## 3. Viết tiêu chí chấp nhận từ một cuộc trao đổi chung
+## 3. Writing Acceptance Criteria from a Shared Conversation
 
-Một buổi làm rõ hiệu quả thường có ít nhất ba góc nhìn:
+An effective refinement discussion usually blends at least three perspectives:
 
-- **Sản phẩm/nghiệp vụ:** Người dùng cần đạt kết quả gì, quy tắc nào có giá trị hoặc bắt buộc?
-- **Phát triển:** Cách thực hiện khả thi thế nào, dữ liệu và hệ thống hiện tại có giới hạn gì?
-- **Kiểm thử/chất lượng:** Làm sao chứng minh hành vi đúng, ngoại lệ nào dễ bị bỏ sót?
+- **Product / business:** What outcome do users need, and which rules are valuable or mandatory?
+- **Development:** What is feasible, and what limits do current data and systems impose?
+- **Testing / quality:** How do we prove behavior works, and what edge cases are easily missed?
 
-Hình thức **Three Amigos** thường dùng ba góc nhìn này trong một cuộc trao đổi ngắn. Đây là **thực hành cộng tác**, không phải một sự kiện bắt buộc của Scrum; thành phần thực tế có thể có thêm UX, vận hành, bảo mật hoặc đại diện khách hàng khi cần.
+The **Three Amigos** format gathers these three perspectives in a focused chat. It is a **collaborative practice**, not a mandatory Scrum event; actual attendees may include UX, ops, security, or customer representatives when helpful.
 
-### Quy trình đề xuất
+### Suggested Workflow
 
-1. **Nêu mục tiêu người dùng:** “Học viên chuyển thiết bị mà không mất công tìm lại bài.”
-2. **Khoanh lát cắt:** Phiên bản này chỉ cần mở đúng **bài gần nhất**, chưa hứa đồng bộ vị trí video từng giây.
-3. **Tìm quy tắc chính:** Tài khoản nào được xem tiến độ? Thông tin nào xác định “bài gần nhất”?
-4. **Đưa ra ví dụ:** Một trường hợp thông thường, một trường hợp không có dữ liệu, một ngoại lệ quan trọng.
-5. **Đặt câu hỏi chưa rõ:** Hai thiết bị cùng cập nhật thì thứ tự nào được ưu tiên?
-6. **Viết tiêu chí quan sát được:** Mỗi tiêu chí gắn với cách xác minh hoặc bằng chứng cụ thể.
-7. **Ghi quyết định và câu hỏi mở:** Ai xác nhận, khi nào cần trả lời, điều gì bị chặn?
+1. **State user goal:** "Learners switch devices without hunting for their lesson."
+2. **Bound the slice:** This version only opens the **latest lesson**, without promising second-by-second video sync yet.
+3. **Identify core rules:** Which account owns the progress? What defines "latest lesson"?
+4. **Provide examples:** One typical case, one empty-data case, one critical exception.
+5. **Surface open questions:** If two devices update together, which wins?
+6. **Write observable criteria:** Tie each criterion to concrete verification or evidence.
+7. **Record decisions and open questions:** Who confirms, by when, and what is blocked?
 
-Đừng cố ép nhóm thống nhất ngay mọi kịch bản tương lai. Những câu hỏi **chặn tính đúng đắn hoặc an toàn của lát cắt đang làm** phải được giải quyết; những ý tưởng ngoài phạm vi có thể đưa vào Product Backlog để xem xét sau.
+Do not force consensus on every distant future scenario. Questions **blocking correctness or safety of the active slice** must be resolved; out-of-scope ideas go into the Product Backlog for later.
 
-### Ví dụ đối thoại
+### Sample Dialogue
 
-> **Product Owner:** “Người học cần thấy bài đang học gần nhất.”
+> **Product Owner:** "Learners need to see the lesson they studied most recently."
 >
-> **Developer:** “Nếu khóa học bị thu hồi quyền truy cập thì sao?”
+> **Developer:** "What if their course access was revoked?"
 >
-> **Tester:** “Hãy lấy ví dụ tài khoản A từng học khóa X nhưng hiện không còn quyền. Bản mới có hiện nút dẫn vào X không?”
+> **Tester:** "Suppose Account A studied Course X, then lost access. Does the new version still show a button leading to X?"
 >
-> **Product Owner:** “Không. Chỉ hiển thị bài còn quyền truy cập; nếu không có bài phù hợp thì hiển thị gợi ý chọn khóa.”
+> **Product Owner:** "No. Only show lessons they still have access to; if none qualify, prompt picking a course."
 >
-> **Cả nhóm:** Ghi quy tắc, ví dụ và tiêu chí kiểm tra quyền truy cập.
+> **Whole team:** Records the rule, example, and access-control acceptance criterion.
 
-Sau vài câu hỏi, nhóm đã làm rõ một rủi ro quan trọng mà câu user story ban đầu không thể hiện.
+Within a few questions, the team uncovered a major risk invisible in the original one-line user story.
 
-## 4. Dùng ví dụ cụ thể để tìm ra quy tắc ẩn
+## 4. Using Concrete Examples to Uncover Hidden Rules
 
-Những từ như “gần nhất”, “hợp lệ”, “nhanh”, “thành công”, “đủ điều kiện” hoặc “đơn hàng trùng” thường che nhiều quy tắc nghiệp vụ. Hãy thay khái niệm chung bằng **dữ liệu cụ thể và kết quả dự kiến**.
+Words like "latest," "valid," "fast," "successful," "eligible," or "duplicate order" hide complex business rules. Replace vague phrasing with **concrete data and expected outcomes**.
 
-### Từ phát biểu chung sang ví dụ
+### From General Statement to Examples
 
-Giả sử yêu cầu là:
+Suppose the requirement reads:
 
-> “Hệ thống chọn bài học được cập nhật gần nhất của học viên.”
+> "The system selects the learner's most recently updated lesson."
 
-Ví dụ 1:
+Example 1:
 
-| Học viên | Bài học | Thời điểm máy chủ xác nhận tiến độ | Quyền truy cập hiện tại | Kết quả mong đợi |
+| Learner | Lesson | Server Confirmation Time | Current Access | Expected Outcome |
 | --- | --- | --- | --- | --- |
-| A | Bài 2, khóa X | 09:15 | Có | Hiển thị nếu không có bản ghi hợp lệ mới hơn |
-| A | Bài 4, khóa Y | 10:30 | Có | **Hiển thị bài 4, khóa Y** |
+| A | Lesson 2, Course X | 09:15 | Yes | Show unless a newer valid record exists |
+| A | Lesson 4, Course Y | 10:30 | Yes | **Show Lesson 4, Course Y** |
 
-Ví dụ 2:
+Example 2:
 
-| Học viên | Bài học | Thời điểm máy chủ xác nhận tiến độ | Quyền truy cập hiện tại | Kết quả mong đợi |
+| Learner | Lesson | Server Confirmation Time | Current Access | Expected Outcome |
 | --- | --- | --- | --- | --- |
-| A | Bài 2, khóa X | 09:15 | Có | **Hiển thị bài 2, khóa X** |
-| A | Bài 4, khóa Y | 10:30 | Không | Không được đưa học viên đến nội dung khóa Y đã hết quyền |
+| A | Lesson 2, Course X | 09:15 | Yes | **Show Lesson 2, Course X** |
+| A | Lesson 4, Course Y | 10:30 | No | Must not direct learner to restricted Course Y |
 
-Ví dụ 3 đặt ra câu hỏi chưa giải quyết:
+Example 3 surfaces an unresolved question:
 
-| Dữ kiện | Câu hỏi cần quyết định |
+| Data | Question to Decide |
 | --- | --- |
-| Máy tính và điện thoại cùng gửi cập nhật tiến độ, request từ máy tính đến sau | “Gần nhất” theo thời điểm nhận trên server, thứ tự phiên bản hay thời điểm hoạt động thực tế? |
+| Desktop and phone both send progress updates; desktop request arrives second | Does "most recent" mean server arrival time, sequence version, or client action time? |
 
-Hai ví dụ đầu có thể xác nhận quy tắc **lọc theo quyền truy cập trước khi lựa chọn**, còn ví dụ thứ ba cho thấy vẫn có một câu hỏi về xử lý đồng thời. Việc chọn thời gian máy chủ ở đây là **giả định minh họa**, không phải quy tắc chuẩn cho mọi hệ thống.
+The first two examples confirm the rule **filter by active access before picking**, while the third reveals a concurrency question. Using server time here is an **illustrative assumption**, not a universal rule for every system.
 
-### Ba lợi ích của ví dụ
+### Three Benefits of Concrete Examples
 
-- **Làm lộ ngôn ngữ mơ hồ:** “Mới nhất” phải có mốc và điều kiện xác định.
-- **Tạo đối tượng thảo luận cụ thể:** Các bên có thể nói “trong trường hợp A có hai bản ghi thì…” thay vì tranh luận trừu tượng.
-- **Cung cấp nguyên liệu kiểm thử:** Khi quy tắc được thống nhất, cùng bộ ví dụ có thể dùng cho test ở cấp phù hợp.
+- **Expose vague language:** "Most recent" needs a defined timestamp and condition.
+- **Anchor discussion:** Everyone can talk about "when A has two records..." instead of arguing abstractions.
+- **Feed testing directly:** Once rules are agreed, the same examples inform tests at suitable levels.
 
-Ví dụ tốt còn giúp phát hiện story đang quá lớn. Nếu mỗi ví dụ làm lộ một quy tắc độc lập và cần nhiều hệ thống khác nhau, nhóm có thể chia thành các lát cắt có giá trị.
+Strong examples also spot oversized stories. If every example exposes an independent rule spanning different subsystems, split into smaller valuable slices.
 
-## 5. Kỹ thuật Example Mapping: Quy tắc – Ví dụ – Câu hỏi
+## 5. Example Mapping: Rules – Examples – Questions
 
-**Example Mapping** là một cách tổ chức cuộc trao đổi để mọi người thấy những gì đã hiểu và chưa hiểu. Một cách dùng phổ biến:
+**Example Mapping** structures conversations so everyone sees what is understood versus what remains open. One common layout:
 
-| Loại thẻ | Nội dung | Ví dụ |
+| Card Type | Content | Example |
 | --- | --- | --- |
-| **Story** | Mục tiêu, giá trị cần tạo | Học viên mở lại bài gần nhất trên thiết bị khác |
-| **Rule – Quy tắc** | Hành vi/điều kiện phải đúng | Chỉ xem được tiến độ của chính tài khoản và khóa còn quyền |
-| **Example – Ví dụ** | Trường hợp cụ thể chứng minh hoặc làm rõ rule | A có tiến độ X và Y; Y hết quyền; hệ thống chọn X |
-| **Question – Câu hỏi** | Điểm mơ hồ cần quyết định hoặc tìm hiểu | Xung đột hai cập nhật gần nhau giải quyết theo thứ tự nào? |
+| **Story** | Target goal and value | Learner resumes latest lesson on another device |
+| **Rule** | Required behavior or condition | Can only view progress of own account and accessible courses |
+| **Example** | Concrete scenario proving or clarifying a rule | A has progress in X and Y; Y lost access; system picks X |
+| **Question** | Ambiguity needing a decision or investigation | How are nearly simultaneous updates from two devices ordered? |
 
-### Minh họa nhóm thông tin
+### Grouping Visual
 
 ~~~text
-STORY: Học viên tiếp tục bài gần nhất
+STORY: Learner resumes most recent lesson
 |
-+-- RULE: Chỉ xem tiến độ thuộc tài khoản đang đăng nhập
-|   +-- EXAMPLE: A đăng nhập thấy bài 4 của A, không thấy dữ liệu B
-|   +-- EXAMPLE: B dùng cùng thiết bị sau khi A đăng xuất, không thấy tiến độ A
++-- RULE: Only view progress belonging to the logged-in account
+|   +-- EXAMPLE: A logs in and sees A's Lesson 4, never B's data
+|   +-- EXAMPLE: B uses the same device after A logs out, sees none of A's progress
 |
-+-- RULE: Không mở khóa học đã mất quyền truy cập
-|   +-- EXAMPLE: Bài mới nhất thuộc khóa hết quyền -> chọn bài hợp lệ trước đó
-|   +-- QUESTION: Nếu không còn bài nào hợp lệ, nên hiển thị gì?
++-- RULE: Never open courses whose access was revoked
+|   +-- EXAMPLE: Latest lesson belongs to revoked course -> pick previous valid lesson
+|   +-- QUESTION: If no valid lessons remain, what should display?
 |
-+-- RULE: Đưa học viên tới bài đã lưu gần nhất
-    +-- EXAMPLE: Bài X lúc 09:15, bài Y lúc 10:30 -> chọn Y
-    +-- QUESTION: Hai thiết bị cập nhật gần cùng lúc thì chọn bản nào?
++-- RULE: Direct learner to most recently saved lesson
+    +-- EXAMPLE: Lesson X at 09:15, Lesson Y at 10:30 -> pick Y
+    +-- QUESTION: Two devices update nearly at once -> which record wins?
 ~~~
 
-**Cách tổ chức một phiên Example Mapping ngắn:**
+**Running a short Example Mapping session:**
 
-1. Chỉ chọn **một story** đang gần thời điểm thực hiện.
-2. Ghi các quy tắc đã chắc, sau đó đưa ra ví dụ minh họa từng quy tắc.
-3. Đặt câu hỏi mở riêng để tránh ngầm coi giả định là quyết định đã được chốt.
-4. Nếu có quá nhiều quy tắc, thử chia story; nếu quá nhiều câu hỏi rủi ro cao, cần trao đổi với đúng người hoặc một hoạt động khám phá.
-5. Kết thúc bằng các quyết định, người cần trả lời câu hỏi và thời điểm xem lại.
+1. Pick **one story** approaching implementation.
+2. Note known rules, then add examples illustrating each rule.
+3. Capture open questions separately rather than silently treating guesses as settled rules.
+4. If too many rules emerge, try splitting the story; if too many high-risk questions appear, consult domain decision makers or run discovery.
+5. End with decisions, question owners, and when to reconvene.
 
-Example Mapping **không bắt buộc** dùng công cụ hay màu giấy cụ thể. Mục tiêu là chia sẻ hiểu biết nhanh và nhìn thấy lỗ hổng trong phạm vi cần giao.
+Example Mapping **does not require** specific tools or colored index cards. Its purpose is building shared understanding quickly and exposing gaps inside the delivery scope.
 
-## 6. Viết tiêu chí bằng Given–When–Then
+## 6. Writing Criteria with Given–When–Then
 
-Một cách diễn đạt ví dụ có cấu trúc là:
+A structured way to phrase examples is:
 
-- **Given (Cho trước):** Bối cảnh và dữ liệu cần thiết.
-- **When (Khi):** Hành động hoặc sự kiện kích hoạt.
-- **Then (Thì):** Kết quả có thể quan sát và xác minh.
+- **Given:** Preconditions and required state.
+- **When:** Triggering action or event.
+- **Then:** Observable, verifiable outcome.
 
-Định dạng này thường được viết bằng **Gherkin** trong các nhóm thực hành Behavior-Driven Development (BDD). Nó giúp người sản phẩm, dev và tester cùng đọc được; **không phải mọi tiêu chí chấp nhận đều phải viết thành Gherkin** và cũng không phải tất cả ví dụ cần tự động hóa.
+This format is often written in **Gherkin** by teams practicing Behavior-Driven Development (BDD). It keeps product, dev, and test reading the same language; **not every acceptance criterion needs Gherkin**, and not every example must be automated.
 
-### Mẫu một kịch bản cơ bản
+### Basic Scenario Template
 
 ~~~gherkin
-Feature: Tiếp tục bài học gần nhất
+Feature: Resume most recent lesson
 
-  Scenario: Học viên mở bài đã lưu trên thiết bị khác
-    Given học viên A đã đăng nhập và có quyền truy cập khóa X
-    And tiến độ gần nhất hợp lệ của A là bài 4 thuộc khóa X
-    When A chọn "Tiếp tục học" trên trang chủ
-    Then hệ thống mở bài 4 thuộc khóa X
-    And không hiển thị dữ liệu tiến độ của người dùng khác
+  Scenario: Learner opens saved lesson on another device
+    Given learner A is logged in and has access to course X
+    And A's latest valid progress is lesson 4 in course X
+    When A selects "Resume learning" on the homepage
+    Then the system opens lesson 4 in course X
+    And displays no progress data from other users
 ~~~
 
-Một kịch bản khác:
+Another scenario:
 
 ~~~gherkin
-Scenario: Không có bài đã lưu hợp lệ
-  Given học viên A chưa có tiến độ học hợp lệ
-  When A mở trang chủ
-  Then hệ thống không hiển thị nút "Tiếp tục học" gắn với bài không tồn tại
-  And A có thể chọn một khóa học để bắt đầu
+Scenario: No valid saved lesson exists
+  Given learner A has no valid learning progress
+  When A opens the homepage
+  Then the system does not show a "Resume learning" button pointing to a nonexistent lesson
+  And A can choose a course to start
 ~~~
 
-Một kịch bản về lỗi:
+An error scenario:
 
 ~~~gherkin
-Scenario: Không báo đã lưu khi thao tác ghi tiến độ thất bại
-  Given học viên A đang học bài 3 của khóa X
-  And dịch vụ lưu tiến độ đang không thể xác nhận yêu cầu ghi
-  When A yêu cầu lưu vị trí đang học
-  Then hệ thống không thông báo "Đã lưu thành công"
-  And hệ thống cho A biết trạng thái lưu chưa thành công
+Scenario: Do not claim saved when writing progress fails
+  Given learner A is studying lesson 3 in course X
+  And the progress storage service cannot currently confirm writes
+  When A triggers saving current spot
+  Then the system does not display "Saved successfully"
+  And informs A that progress could not be saved yet
 ~~~
 
-Trong thực tế, cần thống nhất ứng dụng cho phép **lưu lại/đợi đồng bộ/thử lại** thế nào trước khi triển khai. Đây là ví dụ về hành vi cần rõ, chưa phải mô tả trọn vẹn giải pháp khôi phục.
+In practice, align on whether the app **queues locally, syncs later, or prompts retry** before coding. These examples clarify expected behavior rather than specifying the full recovery design.
 
-### Chọn mức chi tiết cho Gherkin
+### Choosing the Right Level of Detail in Gherkin
 
-**Nên diễn đạt ở mức nghiệp vụ:**
+**Phrase at the business level:**
 
 ~~~gherkin
-Given học viên A đã hết quyền truy cập khóa X
-When A chọn "Tiếp tục học" với tiến độ thuộc khóa X
-Then A không được xem nội dung bài học của khóa X
+Given learner A no longer has access to course X
+When A selects "Resume learning" for progress in course X
+Then A cannot view lesson content from course X
 ~~~
 
-**Tránh áp đặt chi tiết giao diện không liên quan:**
+**Avoid hardcoding irrelevant UI internals:**
 
 ~~~text
-Given ứng dụng đã mount React component ProgressCard
-When người dùng click CSS selector "#resume-btn"
-Then hàm fetch("/api/v3/last-progress") được gọi đúng một lần
+Given the app mounted React component ProgressCard
+When the user clicks CSS selector "#resume-btn"
+Then fetch("/api/v3/last-progress") is called exactly once
 ~~~
 
-Kịch bản thứ hai mô tả cách triển khai có thể thay đổi mà không làm đổi giá trị người dùng. Chi tiết selector, endpoint hoặc số request có thể thuộc test kỹ thuật, nhưng thường **không phải** cách diễn đạt tốt cho tiêu chí chấp nhận ở cấp nghiệp vụ.
+The second snippet locks in implementation details that could change freely without altering user value. Selector names, endpoint paths, or call counts belong in technical tests, not usually in business-level acceptance criteria.
 
-## 7. Bao phủ luồng chính, ca biên và các tình huống lỗi
+## 7. Covering Happy Path, Boundary Cases, and Failures
 
-Chỉ viết một kịch bản “đường hạnh phúc” (*happy path*) là chưa đủ cho nhiều story. Hãy tìm những trường hợp có khả năng khiến người dùng nhận kết quả sai hoặc chịu rủi ro.
+Writing one "happy path" is rarely enough. Search for cases likely to give users wrong outcomes or create risk.
 
-### Ma trận câu hỏi tìm ví dụ
+### Question Matrix for Finding Examples
 
-| Nhóm ví dụ | Câu hỏi | Trường hợp với “Tiếp tục học” |
+| Example Category | Question | Case for "Resume Learning" |
 | --- | --- | --- |
-| **Luồng chính** | Khi mọi điều kiện hợp lệ, điều gì phải xảy ra? | Học viên có một bài gần nhất còn quyền -> mở đúng bài. |
-| **Không có dữ liệu** | Nếu dữ liệu trống hoặc thiếu thì sao? | Người mới chưa học -> không hiển thị bài giả. |
-| **Ca biên** | Điều gì xảy ra tại giới hạn hoặc khi bằng nhau? | Hai cập nhật có cùng thời điểm; tiến độ vừa bị xóa. |
-| **Lỗi/gián đoạn** | Khi mạng hoặc dịch vụ không xác nhận được kết quả thì sao? | Mất mạng lúc ghi tiến độ -> không báo thành công giả. |
-| **Phân quyền** | Người dùng có thể thấy hoặc sửa dữ liệu không thuộc mình? | B đăng nhập trên thiết bị cũ của A -> không thấy tiến độ A. |
-| **Dữ liệu không nhất quán** | Nếu trạng thái đã thay đổi giữa hai thao tác thì sao? | Khóa bị thu hồi quyền sau khi trang chủ đã tải. |
-| **Đồng thời/lặp yêu cầu** | Hai thiết bị hoặc request gửi lặp có tạo kết quả sai? | Hai cập nhật cùng lúc; request lưu được gửi lại. |
-| **Khả năng truy cập/thiết bị** | Người dùng có thao tác được trên thiết bị mục tiêu? | Nút vẫn đọc/điều hướng được bằng bàn phím hoặc công cụ hỗ trợ phù hợp. |
-| **Hiệu năng/khả năng vận hành** | Khi nhiều người sử dụng, hành vi có đáp ứng mức dịch vụ? | Mở bài không chậm vượt ngưỡng chất lượng đã thống nhất. |
+| **Happy path** | When all conditions hold, what must happen? | Learner has one valid latest lesson → opens right lesson. |
+| **Empty data** | What if data is empty or missing? | New learner → never show fake placeholder lesson. |
+| **Boundary cases** | What happens at limits or ties? | Two updates share identical timestamps; progress just deleted. |
+| **Errors / outages** | What if network or service cannot confirm? | Network drops during save → never show fake success. |
+| **Authorization** | Can users view or alter someone else's data? | B logs in on A's old device → never sees A's progress. |
+| **Stale / changed state** | What if state changed between two steps? | Access revoked after homepage already loaded. |
+| **Concurrency / retries** | Do dual devices or retries corrupt state? | Simultaneous updates; retried save requests. |
+| **Accessibility / devices** | Can users operate it on target devices? | Button works via keyboard navigation and assistive tools. |
+| **Performance / operability** | Under real load, does it meet service levels? | Opening lesson stays within agreed quality thresholds. |
 
-Không cần viết toàn bộ ma trận cho mọi story. Chọn ví dụ theo **mức tác động, rủi ro và phạm vi**; trường hợp liên quan tiền, dữ liệu cá nhân, phân quyền hoặc an toàn thường cần kiểm tra sớm hơn.
+You do not need the entire matrix for every story. Select examples by **impact, risk, and scope**; cases touching money, PII, authorization, or safety deserve early checks.
 
-### Các giá trị biên phải có quy tắc rõ
+### Boundary Values Need Explicit Rules
 
-Xét tiêu chí: “Chỉ mở bài kiểm tra khi học viên đạt từ 80 điểm trở lên.” Ví dụ:
+Consider the criterion: "Unlock the quiz only when the learner scores 80 or above." Examples:
 
-| Điểm | Kết quả mong đợi |
+| Score | Expected Outcome |
 | ---: | --- |
-| 79 | Không mở bài kiểm tra tiếp theo |
-| 80 | Cho phép mở |
-| 81 | Cho phép mở |
-| Không có điểm | Chưa đủ điều kiện; thông báo phù hợp |
+| 79 | Do not unlock next quiz |
+| 80 | Allow opening |
+| 81 | Allow opening |
+| No score yet | Ineligible; show fitting message |
 
-Các ví dụ **79–80–81** giúp xác định ranh giới. Nhưng nhóm còn phải hỏi: điểm có thể là số thập phân không, thang điểm từ bao nhiêu đến bao nhiêu, điểm được xác nhận lúc nào, ai có quyền sửa điểm? Nếu không làm rõ dữ liệu đầu vào, một tiêu chí tưởng chừng đơn giản vẫn có thể sai.
+The **79–80–81** examples nail down the exact boundary. Still ask: can scores have decimals, what is the full scale, when is a score finalized, and who can edit scores? Without clarifying input rules, even a simple-looking criterion can fail.
 
-## 8. Phân biệt quy tắc nghiệp vụ với chi tiết kỹ thuật
+## 8. Separating Business Rules from Technical Details
 
-Tiêu chí chấp nhận nên nói **người dùng/đối tượng nghiệp vụ quan sát được gì**. Đội kỹ thuật vẫn phải có thiết kế, test và quyết định triển khai ở cấp phù hợp.
+Acceptance criteria should express **what users or business actors observe**. Engineering still makes technical designs, tests, and implementation decisions at the right level.
 
-| Cách viết mơ hồ hoặc áp đặt | Vấn đề | Cách cải thiện |
+| Vague or Over-Prescriptive Phrasing | Issue | Better Phrasing |
 | --- | --- | --- |
-| “Tải nhanh.” | Không có thao tác, điều kiện và ngưỡng đo rõ. | “Trên cấu hình thử nghiệm và điều kiện tải đã thống nhất, thời gian mở trang bài học đáp ứng mục tiêu hiệu năng của sản phẩm.” |
-| “Hệ thống phải đẹp và thân thiện.” | Khó xác nhận đạt/chưa đạt. | “Người học tìm và mở lại bài gần nhất theo luồng được kiểm tra trên thiết bị mục tiêu.” |
-| “Dùng Redis để lưu tiến độ.” | Ép giải pháp kỹ thuật; chưa thể hiện giá trị. | “Khi yêu cầu lưu được xác nhận, tiến độ của A có thể được đọc lại đúng sau khi A đăng nhập trên thiết bị khác.” |
-| “API trả HTTP 200.” | 200 vẫn có thể chứa dữ liệu sai. | “Khi đủ quyền truy cập, học viên mở được đúng bài đã lưu; khi không đủ quyền, không nhận nội dung riêng tư.” |
-| “Không có lỗi nào.” | Không thể chứng minh một cách tuyệt đối. | Chỉ rõ luồng, mức nghiêm trọng lỗi và tiêu chuẩn chất lượng cần đạt trước khi hoàn thành. |
-| “Càng nhiều càng tốt.” | Thiếu giới hạn, không thể kiểm tra. | Chọn mục tiêu, đo lường và điều kiện ngừng hoặc xử lý ngoại lệ phù hợp. |
+| "Loads fast." | Lacks action, condition, and measurable threshold. | "Under agreed test config and load conditions, lesson-page load time meets product performance targets." |
+| "System must look pretty and friendly." | Impossible to verify pass/fail objectively. | "Learners locate and reopen their latest lesson following the verified flow on target devices." |
+| "Use Redis to store progress." | Forces technical implementation; hides value. | "Once a save is confirmed, A's progress can be read accurately after A logs in on another device." |
+| "API returns HTTP 200." | 200 can still carry corrupt data. | "When authorized, learners open the right saved lesson; when unauthorized, receive zero private content." |
+| "Zero bugs." | Impossible to prove absolutely. | Specify target flows, allowed defect severity, and quality gates required before Done. |
+| "As many as possible." | Unbounded, untestable. | Pick target metric, measurement, and stop/fallback conditions. |
 
-Không nên đưa ra ngưỡng như “99,99%” hoặc “dưới 100 ms” chỉ vì thấy cụ thể. Các ngưỡng phải dựa trên **nhu cầu, tải, thiết bị, dữ liệu nền và nghĩa vụ sản phẩm**.
+Never invent numbers like "99.99%" or "under 100 ms" merely to sound precise. Thresholds must come from **real needs, load profiles, target devices, baseline data, and product obligations**.
 
-### Quy tắc chung và tiêu chí riêng
+### Global Rules vs. Story-Specific Criteria
 
-Ví dụ, “mọi thao tác phải kiểm tra quyền truy cập” có thể là **tiêu chuẩn bảo mật áp dụng toàn sản phẩm**. Với story xem tiến độ, cần bổ sung ví dụ riêng về **đối tượng dữ liệu nào A được xem và B không được xem**. Điều này làm rõ hành vi của story mà không lặp toàn bộ tiêu chuẩn bảo mật vào mọi ticket.
+For example, "every action enforces authorization" may be a **product-wide security standard**. For the view-progress story, add specific examples showing **which records A can view and B cannot**. That clarifies story behavior without copy-pasting the entire security policy into every ticket.
 
-## 9. Một bộ ví dụ đầy đủ: ghi danh khóa học miễn phí
+## 9. Complete Example Set: Free Course Enrollment
 
-Để thấy sự khác biệt giữa câu chuyện, quy tắc và ví dụ, hãy xét một user story khác.
+To see how stories, rules, and examples fit together, consider another user story:
 
-> **Là** học viên đã đăng nhập, **tôi muốn** ghi danh vào khóa học miễn phí còn nhận học viên **để** bắt đầu học mà không cần thao tác thanh toán.
+> **As a** logged-in learner, **I want to** enroll in an open free course **so that** I can start studying without going through payment checkout.
 
-### Bước 1 — Thống nhất các quy tắc
+### Step 1 — Agree on Rules
 
-Giả sử đội và Product Owner đã xác nhận:
+Suppose the team and Product Owner confirm:
 
-1. Chỉ người đã đăng nhập mới ghi danh được.
-2. Khóa học phải ở trạng thái đang nhận ghi danh và có giá bằng 0 theo thông tin đã được xác nhận.
-3. Mỗi học viên chỉ có **một ghi danh đang hiệu lực** cho cùng khóa học; gửi lại yêu cầu không tạo bản ghi trùng.
-4. Nếu khóa bị đóng nhận học viên, việc ghi danh mới phải bị từ chối với thông báo phù hợp.
-5. Khi thành công, khóa xuất hiện trong danh sách học của chính người ghi danh.
+1. Only logged-in users can enroll.
+2. The course must be open for enrollment and confirmed at price 0.
+3. Each learner holds at most **one active enrollment** per course; repeated requests must not create duplicates.
+4. If enrollment is closed, new requests must be rejected with a clear message.
+5. On success, the course appears in that learner's active course list.
 
-Đây là các **quy tắc giả định cho ví dụ học tập**. Sản phẩm thật có thể có điều kiện tiên quyết, giới hạn số chỗ, thời hạn, quyền truy cập hoặc các quy tắc khác cần được xác nhận.
+These are **hypothetical rules for study**. Real products may also involve prerequisites, seat caps, deadlines, permissions, or other rules requiring confirmation.
 
-### Bước 2 — Viết bảng ví dụ
+### Step 2 — Build an Example Table
 
-| Đã đăng nhập? | Khóa còn nhận? | Giá | Đã ghi danh? | Kết quả mong đợi |
+| Logged In? | Course Open? | Price | Already Enrolled? | Expected Result |
 | --- | --- | ---: | --- | --- |
-| Có | Có | 0 | Chưa | Ghi danh thành công, khóa xuất hiện trong danh sách học |
-| Không | Có | 0 | Chưa | Yêu cầu đăng nhập, chưa tạo ghi danh |
-| Có | Không | 0 | Chưa | Không tạo ghi danh, thông báo khóa không còn nhận |
-| Có | Có | Lớn hơn 0 | Chưa | Không dùng luồng ghi danh miễn phí |
-| Có | Có | 0 | Rồi | Không tạo bản ghi trùng, thông báo trạng thái ghi danh hiện có |
+| Yes | Yes | 0 | No | Enrollment succeeds; course appears in learning list |
+| No | Yes | 0 | No | Prompt login; no enrollment created |
+| Yes | No | 0 | No | Do not enroll; notify course is closed |
+| Yes | Yes | > 0 | No | Do not use free-enrollment flow |
+| Yes | Yes | 0 | Yes | No duplicate created; show existing enrollment status |
 
-### Bước 3 — Viết kịch bản Gherkin
+### Step 3 — Write Gherkin Scenarios
 
 ~~~gherkin
-Feature: Ghi danh khóa học miễn phí
+Feature: Free course enrollment
 
-  Scenario: Học viên hợp lệ ghi danh thành công
-    Given học viên A đã đăng nhập
-    And khóa X đang nhận học viên và có giá bằng 0
-    And A chưa ghi danh vào X
-    When A chọn "Ghi danh" cho khóa X
-    Then hệ thống ghi nhận đúng một ghi danh có hiệu lực của A vào X
-    And khóa X xuất hiện trong danh sách học của A
+  Scenario: Eligible learner enrolls successfully
+    Given learner A is logged in
+    And course X is open for enrollment and priced at 0
+    And A is not enrolled in X
+    When A selects "Enroll" for course X
+    Then the system records exactly one active enrollment for A in X
+    And course X appears in A's learning list
 
-  Scenario: Yêu cầu ghi danh được gửi lại
-    Given học viên A đã đăng nhập
-    And khóa X đang nhận học viên và có giá bằng 0
-    And A đã có một ghi danh có hiệu lực vào X
-    When yêu cầu ghi danh vào X được gửi lại
-    Then hệ thống không tạo thêm ghi danh có hiệu lực trùng cho A và X
-    And A nhận thông tin nhất quán về trạng thái ghi danh
+  Scenario: Enrollment request is sent again
+    Given learner A is logged in
+    And course X is open for enrollment and priced at 0
+    And A already has an active enrollment in X
+    When an enrollment request for X is sent again
+    Then the system creates no duplicate active enrollment for A and X
+    And A sees consistent enrollment status
 
-  Scenario: Khóa đã dừng nhận học viên
-    Given học viên A đã đăng nhập
-    And khóa X không còn nhận ghi danh mới
-    When A chọn "Ghi danh" cho khóa X
-    Then hệ thống không tạo ghi danh mới cho A vào X
-    And A nhận thông báo khóa hiện không còn nhận ghi danh
+  Scenario: Course has closed enrollment
+    Given learner A is logged in
+    And course X is no longer accepting new enrollments
+    When A selects "Enroll" for course X
+    Then the system creates no new enrollment for A in X
+    And A sees a notice that enrollment is currently closed
 ~~~
 
-### Bước 4 — Tìm điểm còn mở trước khi code
+### Step 4 — Spot Open Questions Before Coding
 
-- Khóa có giới hạn chỗ không? Nếu hai người cùng ghi danh chỗ cuối thì xử lý thế nào?
-- Ai có quyền thay đổi trạng thái đang nhận ghi danh?
-- Khi giá chuyển từ 0 sang có phí đúng lúc người dùng thao tác, quy tắc kiểm tra giá ở đâu?
-- “Đã ghi danh” nghĩa là bản ghi đang hiệu lực, đã hủy hay từng ghi danh?
-- Nếu ghi dữ liệu thành công nhưng phản hồi mạng thất bại, hệ thống hiển thị và xử lý lần thử lại thế nào?
+- Does the course have a seat cap? How are concurrent requests for the final seat handled?
+- Who is authorized to change open/closed status?
+- If price changes from 0 to paid mid-click, where is price re-verified?
+- Does "already enrolled" count active records only, canceled ones, or past completions?
+- If the database write succeeds yet the network response drops, how does retry behave?
 
-Những câu hỏi ảnh hưởng tính đúng đắn phải được trả lời trước khi giao lát cắt liên quan. Câu hỏi ngoài phạm vi (ví dụ hỗ trợ mã giảm giá) có thể trở thành story tiếp theo.
+Questions affecting correctness must be answered before delivering that slice. Out-of-scope questions (like promo codes) become future stories.
 
-### Bước 5 — Kiểm tra độ phù hợp của scope
+### Step 5 — Check Scope Fit
 
-Story này có thể đủ nhỏ nếu hệ thống đã có đăng nhập, danh sách học và mô hình ghi danh. Nếu cần đồng thời xây hệ thống thanh toán, quản lý quyền phức tạp và cổng duyệt, có thể cần tách lát cắt hoặc tìm hiểu phụ thuộc trước.
+This story is small enough if login, learning lists, and enrollment models already exist. If the team must simultaneously build payments, complex permissions, and approval portals, slice smaller or examine dependencies first.
 
-## 10. Từ ví dụ sang kiểm thử chấp nhận
+## 10. From Examples to Acceptance Testing
 
-**Acceptance test** là phép kiểm tra xác nhận hệ thống đáp ứng một hay nhiều tiêu chí chấp nhận. Các ví dụ đã được thống nhất có thể trở thành:
+An **acceptance test** verifies that the system satisfies one or more acceptance criteria. Agreed examples can feed:
 
-- **Kiểm thử thủ công:** Tester hoặc người đại diện sản phẩm chạy tình huống và xác nhận kết quả.
-- **Kiểm thử tự động ở cấp phù hợp:** API, service, integration hoặc UI, tùy rủi ro và mức phản hồi mong muốn.
-- **Kiểm thử khám phá:** Tìm các trường hợp chưa nghĩ đến từ hành vi thực tế.
-- **Kiểm chứng giá trị với người dùng:** Xem chức năng có giúp người dùng giải quyết nhu cầu hay không, vượt ra ngoài việc code đúng quy tắc.
+- **Manual testing:** Testers or product reps walk through scenarios and confirm results.
+- **Automated testing at the right layer:** API, service, integration, or UI, matching risk and desired feedback speed.
+- **Exploratory testing:** Probing unforeseen cases through real usage.
+- **User value validation:** Checking whether the feature genuinely solves users' needs beyond merely passing rule checks.
 
-### Chọn cấp kiểm thử
+### Choosing the Right Test Layer
 
-Ví dụ với ghi danh:
+For enrollment:
 
-| Điều cần xác nhận | Cách kiểm thử khả thi | Lý do |
+| What to Verify | Viable Test Approach | Why |
 | --- | --- | --- |
-| Không tạo bản ghi trùng khi request gửi lại | Integration/API test với dữ liệu và tình huống gửi lại | Cần kiểm tra hành vi nghiệp vụ và tính nhất quán dữ liệu. |
-| Người dùng không đăng nhập không thể ghi danh | API test phân quyền kết hợp kiểm tra UI thích hợp | Không chỉ dựa vào việc ẩn nút trên giao diện. |
-| Khóa xuất hiện trong danh sách học sau ghi danh | Integration test hoặc E2E cho luồng chính | Xác minh kết quả xuyên qua các thành phần. |
-| Nút và thông báo dễ hiểu trên điện thoại | Kiểm thử sử dụng hoặc khả năng truy cập phù hợp | Khó chứng minh đầy đủ chỉ qua test API. |
+| No duplicate records on retry | Integration/API test with retry payload | Must check business behavior and data integrity |
+| Unauthenticated users cannot enroll | Auth API test paired with suitable UI check | Never rely solely on hiding a UI button |
+| Course appears in learning list after enrolling | Integration or focused E2E for main flow | Confirms outcome across connected components |
+| Buttons and messages are clear on mobile | Usability or accessibility check | Hard to prove through API tests alone |
 
-Không phải mọi ví dụ Gherkin đều cần được chuyển một-một thành **UI E2E test**. Test quá nhiều ở lớp giao diện có thể chậm và khó bảo trì. Chọn cấp test cung cấp bằng chứng đáng tin cậy với chi phí phù hợp.
+Not every Gherkin scenario belongs in a one-to-one **UI E2E test**. Heavy UI test suites run slowly and break easily. Choose the test layer yielding reliable proof at sustainable cost.
 
-### Phân biệt “đạt kiểm thử” với “có giá trị”
+### Distinguishing "Passes Tests" from "Delivers Value"
 
-Một story có thể vượt toàn bộ test chấp nhận nhưng người dùng không dùng đến. Lý do: tiêu chí xác nhận đúng **giải pháp đã chọn**, chưa chắc xác nhận đúng **giả thuyết sản phẩm**. Do đó Agile còn cần Sprint Review, phản hồi người dùng, đo outcome và thích nghi Product Backlog.
+A story can pass 100% of acceptance tests yet go unused by customers. Reason: criteria verify the **chosen solution**, not necessarily the **product hypothesis**. That is why Agile still needs Sprint Reviews, user feedback, outcome tracking, and Product Backlog adaptation.
 
-## 11. Khi tiêu chí xuất hiện quá nhiều: kiểm tra lại kích thước story
+## 11. Too Many Criteria? Check Story Size
 
-Một story có 30–40 quy tắc, nhiều hệ thống và nhiều tuần triển khai có thể đang gom quá nhiều kết quả khác nhau. Đừng giải quyết bằng cách tiếp tục bổ sung tài liệu vô hạn; hãy hỏi có thể **chia theo giá trị** không.
+A story carrying 30–40 rules across multiple systems and weeks of work likely bundles too many separate outcomes. Never solve that by endlessly expanding docs; ask how to **slice by value**.
 
-Ví dụ yêu cầu tổng:
+Broad request example:
 
-> “Học viên tiếp tục học trên mọi thiết bị, cả khi mất mạng, đồng bộ từng giây và không bao giờ mất dữ liệu.”
+> "Learners resume across all devices, offline too, synced every second, never losing data."
 
-Có thể tìm các lát cắt:
+Candidate slices:
 
-1. Hiển thị bài học gần nhất đã lưu trên thiết bị mới khi có mạng.
-2. Mở đúng bài và vị trí phát đã thống nhất trong điều kiện mạng ổn định.
-3. Thông báo rõ trạng thái lưu tiến độ khi mạng gián đoạn.
-4. Xử lý xung đột đồng bộ giữa hai thiết bị.
-5. Hỗ trợ một loại nội dung ngoại tuyến có quyền truy cập hợp lệ, đồng bộ khi có mạng.
+1. Display the latest saved lesson on a new device while online.
+2. Open the right lesson and agreed position under stable network conditions.
+3. Clearly communicate sync status when connectivity drops.
+4. Resolve sync conflicts between two devices.
+5. Support offline access for one authorized content type, syncing on reconnect.
 
-Mỗi lát cắt cần có **tiêu chí chấp nhận riêng**, liên hệ rõ giá trị người dùng và đáp ứng các điều kiện chất lượng bắt buộc khi được giao. Chia nhỏ không cho phép “để sau” những yêu cầu như phân quyền hoặc không làm hỏng dữ liệu trong phần đã phát hành.
+Each slice gets **its own acceptance criteria**, links clearly to user value, and meets mandatory quality standards when delivered. Slicing never permits "deferring" authorization or data corruption guards on released features.
 
-### Kiểm tra trước khi tách
+### Pre-Split Checks
 
-- Người dùng có thể nhận và thử một hành vi có ích sau lát cắt này không?
-- Có thể xác minh hành vi trên luồng tích hợp phù hợp không?
-- Có đang tách thành “chỉ database”, “chỉ backend”, “chỉ frontend” khiến không có luồng nào dùng được?
-- Những câu hỏi còn mở có chặn **lát cắt hiện tại** hay thuộc lát cắt sau?
+- Can users receive and test one useful behavior from this slice?
+- Can behavior be verified through a real integrated flow?
+- Are we falling into "DB-only," "backend-only," "UI-only" slices where nothing runs?
+- Do remaining open questions block **the current slice** or belong to later slices?
 
-Một **technical spike** có thể cần thiết để trả lời rủi ro kỹ thuật; spike tạo kiến thức chứ không nhất thiết là increment có giá trị trực tiếp cho người dùng.
+A **technical spike** may be needed to answer technical risks; spikes yield knowledge rather than automatically delivering a user-valuable increment.
 
-## 12. Làm rõ và thay đổi tiêu chí trong Scrum, Kanban, XP
+## 12. Clarifying and Changing Criteria in Scrum, Kanban, and XP
 
-### Scrum: refinement và Sprint
+### Scrum: Refinement and the Sprint
 
-Trong Scrum, **Product Backlog refinement** là hoạt động liên tục để làm rõ và chia nhỏ Product Backlog Item. Nó không phải một sự kiện Scrum bắt buộc riêng với timebox cố định. Product Owner chịu trách nhiệm với Product Backlog; Developers tham gia làm rõ cách thực hiện và những vấn đề kỹ thuật cần biết.
+In Scrum, **Product Backlog refinement** is an ongoing activity to clarify and split Product Backlog Items. It is not a separate mandatory timeboxed Scrum event. The Product Owner is accountable for the Product Backlog; Developers help clarify implementation and technical considerations.
 
-Một hạng mục được chọn trong Sprint Planning cần đủ hiểu biết để xây kế hoạch ban đầu hướng tới **Sprint Goal**. Sau khi bắt đầu, Developers vẫn có thể làm rõ chi tiết và thương lượng phạm vi với Product Owner khi có thêm thông tin, miễn không làm nguy hiểm Sprint Goal. Yêu cầu mới hoặc câu hỏi lớn có thể dẫn đến điều chỉnh Product Backlog cho các Sprint tiếp theo.
+Items picked in Sprint Planning need enough clarity to craft an initial plan toward the **Sprint Goal**. Once started, Developers keep refining details and negotiating scope with the Product Owner as new information emerges, provided the Sprint Goal is never endangered. Major new requests or questions adapt the Product Backlog for upcoming Sprints.
 
-**Definition of Ready** đôi khi được nhóm tự thỏa thuận để nhận diện thông tin cần có trước khi bắt đầu; nó **không phải artefact hoặc cam kết bắt buộc của Scrum Guide**. Không dùng checklist “sẵn sàng” để ép viết mọi chi tiết quá sớm hoặc ngăn hoạt động học hỏi có kiểm soát.
+Some teams agree on a **Definition of Ready** to identify helpful preconditions before starting; it is **not a mandatory artifact or commitment in the Scrum Guide**. Never weaponize a "readiness checklist" to demand complete upfront specs or block controlled learning.
 
-### Kanban: điều kiện kéo việc và dòng chảy
+### Kanban: Pull Policies and Flow
 
-Với Kanban, nhóm có thể quy định **chính sách rõ ràng** cho việc chuyển một item từ “Ý tưởng” sang “Sẵn sàng”, chẳng hạn đã có mục tiêu, tác động, ví dụ tối thiểu và người có thể trả lời câu hỏi nghiệp vụ. Khi thiếu thông tin, bảng cần thể hiện việc bị chặn, nguyên nhân và thời gian chờ.
+In Kanban, teams can set **explicit policies** for moving an item from "Ideas" to "Ready"—such as having a clear goal, impact, minimal examples, and a business contact for questions. When blocked by missing info, the board visualizes the blocker, cause, and wait time.
 
-**Giới hạn WIP** giúp nhóm tránh bắt đầu quá nhiều ticket chưa rõ rồi chuyển qua chuyển lại. Đối với sự cố khẩn, chính sách ngoại lệ có thể cho phép hành động ngay để khôi phục dịch vụ; không chờ điền đủ biểu mẫu.
+**WIP limits** stop teams from pulling dozens of fuzzy tickets and thrashing. For urgent production incidents, exception policies allow immediate service restoration without waiting on forms.
 
-### XP: kiểm thử và phản hồi sớm
+### XP: Early Testing and Feedback
 
-Thực hành **Extreme Programming** như TDD, kiểm thử tự động, tích hợp liên tục, lập trình cặp và refactor giúp đội kiểm tra hành vi thường xuyên và thay đổi code an toàn hơn. Trong các đội thực hành BDD hoặc Acceptance Test-Driven Development (ATDD), những ví dụ chấp nhận có thể được thống nhất trước khi triển khai và chuyển thành test tự động thích hợp.
+**Extreme Programming** practices like TDD, automated testing, continuous integration, pair programming, and refactoring let teams check behavior often and change code safely. In teams using BDD or Acceptance Test-Driven Development (ATDD), agreed acceptance examples can be authored before coding and turned into automated checks.
 
-**Lưu ý:** TDD, BDD, ATDD không phải những thuật ngữ hoàn toàn đồng nghĩa. TDD thường tổ chức vòng viết test kỹ thuật–code–refactor; BDD nhấn mạnh hợp tác về hành vi và ví dụ; ATDD nhấn mạnh tiêu chí chấp nhận được kiểm thử để hướng dẫn phát triển. Mọi cách làm đều cần phản hồi nghiệp vụ, không chỉ test xanh.
+**Note:** TDD, BDD, and ATDD are not identical terms. TDD usually drives technical test–code–refactor loops; BDD emphasizes shared behavioral examples; ATDD uses testable acceptance criteria to guide development. Every approach still needs real business feedback, not just green test suites.
 
-## 13. Quản lý thay đổi tiêu chí sau khi bắt đầu
+## 13. Managing Criteria Changes After Starting Work
 
-Ví dụ: Đội đang xây chức năng ghi danh miễn phí, nhưng phát hiện một khóa có thể bị đóng đúng lúc học viên nhấn nút.
+Example: While building free enrollment, the team discovers a course might close at the exact moment a learner clicks Enroll.
 
-Thay vì âm thầm đổi code, nhóm nên:
+Instead of silently hacking the code, the team should:
 
-1. **Nêu thông tin mới:** Có nguy cơ người học ghi danh thành công sau thời điểm khóa dừng nhận.
-2. **Đánh giá tác động:** Quy tắc mới ảnh hưởng tính đúng đắn, dữ liệu và trải nghiệm ở mức nào?
-3. **Trao đổi với người có quyền quyết định:** Product Owner hoặc người phụ trách nghiệp vụ xác nhận hành vi mong đợi; kỹ thuật đề xuất giải pháp khả thi.
-4. **Cập nhật tiêu chí và ví dụ:** Thêm kịch bản giao dịch đồng thời hoặc thay đổi trạng thái đúng lúc thao tác.
-5. **Cập nhật test và kế hoạch:** Thống nhất phần nào cần thay đổi trong Sprint, phụ thuộc và dự báo.
-6. **Kiểm chứng kết quả:** Xem increment và phản hồi; điều chỉnh tiếp nếu giả thuyết còn sai.
+1. **Surface new info:** Risk of enrolling learners after course cutoff.
+2. **Assess impact:** How badly does this affect correctness, data, and UX?
+3. **Talk with decision makers:** Product Owner or domain lead confirms expected behavior; engineering proposes feasible fixes.
+4. **Update criteria and examples:** Add scenarios for concurrent submission or state change mid-action.
+5. **Update tests and plans:** Align on Sprint impact, dependencies, and forecasts.
+6. **Verify results:** Inspect increment and feedback; adjust if assumptions still miss.
 
-Nếu thay đổi mới mở rộng phạm vi thành một năng lực riêng và không cần cho giá trị hiện tại, có thể đưa vào Product Backlog sau. Nếu nó liên quan **tính đúng đắn, bảo mật hoặc nghĩa vụ bắt buộc**, không được bỏ qua chỉ để giữ cam kết số ticket.
+If the discovery expands into a separate capability unnecessary for current value, move it to the Product Backlog for later. If it affects **correctness, security, or mandatory obligations**, never ignore it just to hit a ticket-count target.
 
-### Ví dụ ghi nhận thay đổi ngắn
+### Short Change Record Example
 
 ~~~text
-Story: Ghi danh vào khóa học miễn phí
-Thông tin mới: Trạng thái "đang nhận" có thể đổi khi request đang xử lý.
-Rủi ro: Tạo ghi danh sau khi khóa đóng.
-Quy tắc được xác nhận: Chỉ tạo ghi danh khi điều kiện còn hợp lệ tại điểm xử lý có thẩm quyền.
-Ví dụ bổ sung: Khóa đổi sang "đóng" trước điểm xử lý -> từ chối ghi danh mới.
-Người xác nhận: Product Owner cùng người phụ trách nghiệp vụ.
-Kiểm chứng: Integration test tình huống cập nhật trạng thái gần đồng thời.
+Story: Enroll in a free course
+New info: Course "open" status can change while request is in flight.
+Risk: Creating enrollment after course closes.
+Confirmed rule: Only create enrollment if eligibility still holds at authoritative processing point.
+Added example: Course switches to "closed" before commit -> reject new enrollment.
+Confirmed by: Product Owner with domain lead.
+Verification: Integration test simulating near-concurrent status closure.
 ~~~
 
-Đây là bản ghi minh họa. “Điểm xử lý có thẩm quyền” cần được thiết kế cụ thể bởi đội kỹ thuật; tiêu chí chấp nhận mô tả kết quả nghiệp vụ thay vì ấn định công nghệ lưu trữ.
+This is an illustrative record. "Authoritative processing point" is designed concretely by engineering; acceptance criteria state the business result rather than mandating storage internals.
 
-## 14. Những lỗi phổ biến khi viết tiêu chí chấp nhận
+## 14. Common Mistakes When Writing Acceptance Criteria
 
-| Sai lầm | Ví dụ | Cách sửa |
+| Mistake | Example | Fix |
 | --- | --- | --- |
-| **Mơ hồ** | “Hệ thống dễ dùng và tải nhanh.” | Gọi tên tác vụ, người dùng, bối cảnh và cách đo phù hợp. |
-| **Chỉ có happy path** | “Bấm ghi danh thì thành công.” | Thêm trường hợp chưa đăng nhập, khóa đóng, ghi danh trùng, lỗi quan trọng. |
-| **Không có quyết định nghiệp vụ** | “Khi hai thiết bị cùng ghi thì xử lý hợp lý.” | Đưa ra ví dụ xung đột; người có quyền quyết định thống nhất quy tắc. |
-| **Mô tả cách code thay vì hành vi** | “Phải gọi Redis cache và API X.” | Nêu điều cần đúng; đưa thiết kế API/cache vào tài liệu kỹ thuật khi cần. |
-| **Lặp DoD vào mọi story** | “Code được review, CI xanh, không còn lỗi nghiêm trọng…” | Đặt tiêu chuẩn chung trong DoD và ràng buộc sản phẩm; giữ tiêu chí story cho hành vi riêng. |
-| **Quá nhiều tiêu chí không liên quan** | Một story bao cả ghi danh, thanh toán, chứng chỉ, chat | Chia thành lát cắt giá trị phù hợp và ưu tiên backlog. |
-| **Không cập nhật sau khi học được điều mới** | Tester phát hiện ngoại lệ nhưng chỉ sửa code, không cập nhật ví dụ | Ghi lại quy tắc mới, cập nhật tiêu chí và test. |
-| **Chỉ viết kịch bản mà không trao đổi** | Gherkin dài nhưng Product Owner chưa xác nhận quy tắc | Tổ chức Conversation/Three Amigos, nhận xác nhận và lưu quyết định. |
-| **Coi tất cả Gherkin là UI E2E bắt buộc** | Chạy hàng trăm test UI mong manh cho logic dữ liệu đơn giản | Chọn cấp test phù hợp; giữ ví dụ nghiệp vụ dễ đọc. |
-| **Định lượng giả tạo** | “Mọi trang dưới 100 ms” không có dữ liệu nền | Thống nhất ngữ cảnh, phép đo, nghĩa vụ và rủi ro trước khi chọn ngưỡng. |
-| **Coi test xanh là đủ giá trị** | Mọi tiêu chí đạt nhưng không ai sử dụng tính năng | Lấy phản hồi người dùng và theo dõi outcome sau giao increment. |
+| **Vague phrasing** | "System is easy to use and loads fast." | Name the task, user, context, and fitting measurement. |
+| **Happy path only** | "Clicking enroll succeeds." | Add unauthenticated, closed course, duplicate, and critical failure cases. |
+| **Missing business decisions** | "Handle dual-device updates sensibly." | Show conflict examples; have authorized owner decide the rule. |
+| **Describing code instead of behavior** | "Must call Redis cache and API X." | State what must be true; put API/cache design in technical docs if needed. |
+| **Copy-pasting DoD into every story** | "Code reviewed, CI green, zero critical bugs..." | Keep shared standards in DoD and product constraints; reserve story AC for specific behavior. |
+| **Bundling unrelated criteria** | One story spans enrollment, payments, certificates, chat | Split into fitting value slices and prioritize backlog. |
+| **Not updating after discoveries** | Tester finds edge case, code fixed, examples left stale | Record new rule, update criteria and tests. |
+| **Writing scripts without conversation** | Long Gherkin files never reviewed by Product Owner | Run Conversation / Three Amigos, confirm rules, store decisions. |
+| **Forcing every Gherkin line into UI E2E tests** | Hundreds of brittle UI tests for simple data rules | Pick fitting test layers; keep business examples readable. |
+| **Fake precision** | "Every page under 100 ms" with zero baseline data | Align on context, measurement, obligations, and risks before setting numbers. |
+| **Treating green tests as proof of value** | All criteria pass yet nobody uses the feature | Collect user feedback and track post-delivery outcomes. |
 
-## 15. Checklist trước khi nhận một story vào thực hiện
+## 15. Pre-Implementation Checklist for a Story
 
-Checklist dưới đây là công cụ tự rà soát theo bối cảnh, không phải quy định bắt buộc về Definition of Ready:
+This checklist is a contextual self-review tool, not a mandatory Definition of Ready rule:
 
-- [ ] Người dùng/vai trò, nhu cầu và kết quả mong muốn đã được hiểu?
-- [ ] Story có phạm vi đủ nhỏ để kiểm chứng một lát cắt giá trị?
-- [ ] Các **quy tắc nghiệp vụ chính** đã được ghi rõ và có người có quyền xác nhận?
-- [ ] Có ít nhất một **ví dụ luồng chính** với đầu vào và kết quả dự kiến?
-- [ ] Đã xem xét ca biên/ngoại lệ/rủi ro quan trọng theo bối cảnh?
-- [ ] Các tiêu chí có **quan sát, xác minh được**, tránh từ ngữ mơ hồ?
-- [ ] Có phân biệt tiêu chí riêng của story với **Definition of Done** và yêu cầu sản phẩm chung?
-- [ ] Đã làm rõ ràng buộc phân quyền, quyền riêng tư, tính toàn vẹn dữ liệu, hiệu năng hoặc nghĩa vụ bắt buộc nếu liên quan?
-- [ ] Câu hỏi mở được ghi lại, có người trả lời và thời điểm cần giải quyết?
-- [ ] Nhóm đã thống nhất cách kiểm chứng phù hợp: test thủ công, tự động, tích hợp, khả dụng hoặc phản hồi từ người dùng?
-- [ ] Các tiêu chí phản ánh **điều cần đạt** thay vì khóa cứng cách triển khai không cần thiết?
-- [ ] Nếu có thông tin mới, ai quyết định cập nhật phạm vi và backlog đã rõ?
+- [ ] Are the user/role, need, and desired outcome understood?
+- [ ] Is the story small enough to verify one slice of value?
+- [ ] Are **core business rules** documented and confirmed by someone authorized?
+- [ ] Is there at least one **happy-path example** with inputs and expected results?
+- [ ] Have context-relevant boundary, exception, and risk cases been considered?
+- [ ] Are criteria **observable and verifiable**, free of vague buzzwords?
+- [ ] Are story-specific criteria separated from **Definition of Done** and global product rules?
+- [ ] Are authorization, privacy, data integrity, performance, or compliance constraints clarified where applicable?
+- [ ] Are open questions logged with an owner and target resolution time?
+- [ ] Does the team agree on verification methods: manual, automated, integration, usability, or user feedback?
+- [ ] Do criteria describe **what to achieve** rather than locking down unnecessary implementation details?
+- [ ] When new info emerges, is it clear who decides on scope and backlog updates?
 
-Không cần tất cả câu hỏi có cùng mức chi tiết cho mọi loại công việc. Với lỗi bảo mật nghiêm trọng hoặc giao dịch tài chính, một số điều kiện phải được làm rõ kỹ trước khi phát hành; với thay đổi nhỏ, cách diễn đạt ngắn có thể đã đủ.
+Not every item needs identical detail. High-severity security flaws or financial transactions require thorough clarity before release; minor tweaks may need only brief notes.
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercises
 
-### Bài tập 1 — Tìm tiêu chí mơ hồ
+### Exercise 1 — Spot Vague Criteria
 
-Story: “Là học viên, tôi muốn hệ thống thông báo khi sắp hết thời gian làm bài để không nộp muộn.”
+Story: "As a learner, I want a warning before quiz time runs out so that I do not submit late."
 
-Tiêu chí hiện có:
+Current criteria:
 
-1. Hệ thống thông báo kịp thời.
-2. Thông báo phải đẹp.
-3. Người dùng sẽ không quên nộp bài.
+1. System notifies promptly.
+2. Notification looks nice.
+3. Users will not forget to submit.
 
-**Yêu cầu:** Viết lại ít nhất ba tiêu chí có thể kiểm chứng. Nêu các câu hỏi phải hỏi về mốc thời gian, múi giờ, thiết bị, quyền truy cập, mất mạng hoặc những tình huống có thể gây hiểu lầm.
+**Task:** Rewrite at least three verifiable criteria. List questions to ask about timing thresholds, time zones, devices, access permissions, dropped connections, or misleading states.
 
-**Gợi ý:** Nên hỏi “sắp hết” là bao nhiêu phút theo đồng hồ nào, khi trình duyệt ở nền thì xử lý thế nào, khi thời gian đã hết thì bài có tự nộp không. Không tự giả định toàn bộ câu trả lời.
+**Hint:** Ask how many minutes count as "about to run out" on which clock, what happens if the browser tab is backgrounded, and whether the quiz auto-submits at zero. Never guess all the answers yourself.
 
-### Bài tập 2 — Example Mapping cho phiếu giảm giá
+### Exercise 2 — Example Mapping for Promo Codes
 
-Story: “Là học viên, tôi muốn nhập mã giảm giá khi mua khóa học.”
+Story: "As a learner, I want to apply a promo code when buying a course."
 
-**Yêu cầu:** Viết ít nhất ba **Rule**, mỗi rule hai **Example**, và ba **Question** chưa biết. Tập trung vào: mã hết hạn, số lần dùng, quyền áp dụng, giá âm, gửi yêu cầu lặp và thay đổi trạng thái khi thanh toán.
+**Task:** Write at least three **Rules**, two **Examples** per rule, and three open **Questions**. Focus on expiration, usage caps, eligibility, negative prices, duplicate submissions, and status changes mid-checkout.
 
-**Gợi ý:** Câu hỏi “Mã hết hạn đúng lúc người dùng nhấn thanh toán thì điều gì xảy ra?” có thể làm thay đổi quy tắc; không tự chọn cách xử lý khi chưa xác nhận nghiệp vụ.
+**Hint:** A question like "What happens if the code expires the exact second the user clicks pay?" can reshape rules; never invent handling without business confirmation.
 
-### Bài tập 3 — Viết Given–When–Then
+### Exercise 3 — Write Given–When–Then
 
-Story: “Học viên ghi danh khóa miễn phí đang nhận học viên.”
+Story: "Learner enrolls in an open free course."
 
-**Yêu cầu:** Viết tối thiểu bốn scenario: thành công, chưa đăng nhập, ghi danh trùng, khóa đã đóng. Mỗi scenario nêu Given, When, Then ở mức nghiệp vụ, tránh mô tả chi tiết framework hoặc CSS selector.
+**Task:** Write at least four scenarios: success, unauthenticated, duplicate enrollment, closed course. Express Given, When, Then at the business level, avoiding framework internals or CSS selectors.
 
-**Gợi ý:** Kiểm tra xem scenario “ghi danh trùng” có thật sự khẳng định **không có thêm bản ghi có hiệu lực** hay chỉ xác nhận nút báo thành công.
+**Hint:** Check whether your "duplicate enrollment" scenario genuinely asserts **no extra active record is created**, rather than merely checking a success message appears.
 
-### Bài tập 4 — Phân biệt tiêu chí chấp nhận và DoD
+### Exercise 4 — Distinguish Acceptance Criteria and DoD
 
-Cho các phát biểu:
+Given statements:
 
-A. “Học viên A không thể xem tiến độ của tài khoản B.”
+A. "Learner A cannot view Account B's progress."
 
-B. “Code thay đổi đã được review theo tiêu chuẩn nhóm.”
+B. "Code changes have been reviewed per team standards."
 
-C. “Khi tài khoản chưa có tiến độ, trang chủ không hiện bài học giả.”
+C. "When an account has no progress, the homepage shows no fake lessons."
 
-D. “Kiểm thử hồi quy quan trọng của Increment đạt yêu cầu.”
+D. "Critical regression tests for the Increment pass."
 
-**Yêu cầu:** Phân loại cái nào là tiêu chí riêng của story, cái nào thường thuộc DoD. Nếu một phát biểu có thể xuất hiện ở cả hai mức, giải thích ý nghĩa và cách tránh lặp hình thức.
+**Task:** Classify which belong to story-specific criteria versus DoD. If a statement could appear at both levels, explain why and how to avoid mechanical duplication.
 
-**Gợi ý đáp án:** A và C là hành vi riêng của story; B và D thường là tiêu chuẩn chất lượng chung thuộc DoD. Một yêu cầu bảo mật chung có thể nằm ở DoD, còn A làm rõ tình huống quyền truy cập cụ thể cần kiểm chứng.
+**Answer hint:** A and C are story-specific behaviors; B and D are general quality standards belonging in DoD. A broad security standard can sit in DoD while A specifies the concrete access-control scenario to verify for this story.
 
-### Bài tập 5 — Chọn phạm vi đủ nhỏ
+### Exercise 5 — Pick a Small Enough Scope
 
-Yêu cầu tổng: “Người học xem offline mọi video, đồng bộ từng giây, hỗ trợ mọi thiết bị và không bao giờ mất dữ liệu.”
+Broad request: "Learners watch all videos offline, sync every second, support every device, and never lose data."
 
-**Yêu cầu:** Chia thành ít nhất ba lát cắt có giá trị; với lát cắt đầu, viết một story, ba tiêu chí và hai ví dụ. Chỉ rõ điều kiện chất lượng không thể trì hoãn dù chọn phạm vi nhỏ.
+**Task:** Split into at least three valuable slices; for slice one, write one story, three criteria, and two examples. Identify quality conditions that cannot be deferred despite narrow scope.
 
-**Gợi ý:** Có thể xác minh nhu cầu ngoại tuyến trước bằng một loại nội dung được phép, hoặc triển khai xem lại bài đã lưu khi có mạng. Phải kiểm soát quyền truy cập và dữ liệu của phần được giao.
+**Hint:** You could test offline demand with one authorized content type first, or build reviewing saved lessons online first. Still protect permissions and data integrity in whatever slice ships.
 
-### Bài tập 6 — Đóng vai Three Amigos
+### Exercise 6 — Three Amigos Roleplay
 
-Trong 20 phút, chia vai:
+In 20 minutes, split roles:
 
-1. **Product Owner** nêu nhu cầu “Tiếp tục học” và quyết định quy tắc nghiệp vụ.
-2. **Developer** đặt câu hỏi về dữ liệu, đồng thời, phụ thuộc và tính khả thi.
-3. **Tester** đưa ví dụ đối chứng, ca biên và phương án xác minh.
+1. **Product Owner** presents the "Resume learning" need and decides business rules.
+2. **Developer** asks about data, concurrency, dependencies, and feasibility.
+3. **Tester** brings counterexamples, boundary cases, and verification plans.
 
-Sau buổi trao đổi, nộp: một story, 3–5 quy tắc, tối thiểu sáu ví dụ, tối đa ba câu hỏi còn mở **có người giải quyết** và đề xuất một lát cắt phù hợp cho Sprint tới. Đánh giá xem một thành viên không tham dự có thể hiểu đúng hành vi và cách xác nhận không.
+Afterward, deliver: one story, 3–5 rules, at least six examples, at most three open questions **with assigned owners**, and a proposed slice for the next Sprint. Evaluate whether someone absent from the chat could understand expected behavior and verification.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **User story bắt đầu cuộc đối thoại; tiêu chí chấp nhận xác định điều phải đúng; ví dụ cụ thể giúp mọi người hiểu giống nhau.**
-- Tiêu chí nên **rõ, có thể quan sát, liên quan giá trị và phù hợp phạm vi**; tránh ép chi tiết triển khai hoặc đặt ngưỡng không có căn cứ.
-- Dùng **Three Amigos**, **Example Mapping** và **Given–When–Then** khi chúng giúp lộ quy tắc, ngoại lệ và câu hỏi mở. Không biến kỹ thuật diễn đạt thành thủ tục hình thức.
-- Phân biệt **acceptance criteria**, **acceptance test** và **Definition of Done**. Một story được kiểm tra đúng hành vi vẫn phải đáp ứng các tiêu chuẩn chất lượng chung khi trở thành Increment.
-- Chọn những ví dụ có ích: luồng chính, không có dữ liệu, ranh giới, lỗi, đồng thời, phân quyền và vận hành theo mức rủi ro.
-- Làm rõ vừa đủ trước quyết định gần nhất, chia story thành lát cắt giá trị, giao tăng dần, nhận phản hồi sớm và cập nhật tiêu chí khi học được điều mới.
-- Scrum hỗ trợ refinement và kiểm tra Increment; Kanban làm rõ chính sách và dòng công việc; các thực hành XP/BDD/ATDD giúp phản hồi kỹ thuật sớm và bảo vệ khả năng thay đổi.
+- **User stories start the conversation; acceptance criteria define what must hold; concrete examples build shared understanding.**
+- Criteria should be **clear, observable, value-linked, and scope-aligned**—avoiding implementation lock-in or ungrounded thresholds.
+- Use **Three Amigos**, **Example Mapping**, and **Given–When–Then** whenever they expose rules, exceptions, and open questions. Never turn expression techniques into empty bureaucracy.
+- Distinguish **acceptance criteria**, **acceptance tests**, and **Definition of Done**. A story passing behavioral checks still must meet shared quality standards to become a completed Increment.
+- Pick high-value examples: happy path, empty states, boundaries, errors, concurrency, authorization, and operations matched to risk.
+- Clarify just enough before the nearest decision, slice stories into valuable Increments, deliver incrementally, get early feedback, and adapt criteria as you learn.
+- Scrum supports refinement and Increment inspection; Kanban clarifies policies and flow; XP/BDD/ATDD practices deliver fast technical feedback and protect changeability.
 
-Khi nhìn một user story, hãy hỏi: **“Nếu hai người hiểu khác nhau về chữ ‘thành công’, ví dụ cụ thể nào sẽ làm sự khác biệt đó hiện rõ — và chúng ta cần thống nhất điều gì trước khi giao phần mềm này?”**
+When looking at any user story, ask: **"If two people interpret 'success' differently, which concrete example would expose that gap—and what must we agree on before shipping this software?"**

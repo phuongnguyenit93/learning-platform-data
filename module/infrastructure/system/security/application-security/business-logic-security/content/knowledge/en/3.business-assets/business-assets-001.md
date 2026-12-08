@@ -1,110 +1,110 @@
-# Tiền và số dư tiền tệ — Money and monetary balances
+# Money and Monetary Balances
 
-## 1. Tiền là tài sản nghiệp vụ, không chỉ là một trường số
+## 1. Money Is a Business Asset, Not Just a Numeric Field
 
-Trong chương **Business Assets** của học phần **Business Logic Security**, tiền và số dư tiền tệ là nhóm tài sản cần được mô hình hóa rõ trước khi thiết kế API. Một lỗi không làm lộ dữ liệu vẫn có thể gây thiệt hại trực tiếp: cấp tiền hai lần, chi tiêu vượt số dư, hoàn tiền vượt quyền lợi hoặc chuyển tiền từ ví không thuộc quyền sử dụng.
+In the **Business Assets** chapter of the **Business Logic Security** module, money and monetary balances are a group of assets that must be clearly modeled before designing APIs. A flaw that does not leak data can still cause direct damage: crediting funds twice, spending beyond the balance, refunding beyond entitlement, or transferring money from a wallet outside the actor's authorization.
 
-Một trường như `balance = 1000000` chưa trả lời được:
+A field like `balance = 1000000` fails to answer:
 
-- Đây là tiền tệ nào và đang dùng đơn vị nào?
-- Số tiền đã được ghi sổ hay chỉ đang chờ xác nhận?
-- Bao nhiêu đã bị giữ cho các giao dịch khác?
-- Chủ thể nào có quyền sử dụng?
-- Những giao dịch nào tạo nên số dư?
-- Nếu hai yêu cầu cùng tiêu tiền, hệ thống bảo đảm giới hạn bằng cách nào?
+- Which currency is this and what unit is being used?
+- Is the amount already posted to the ledger or only pending confirmation?
+- How much is already held for other transactions?
+- Which subject has the right to use it?
+- Which transactions make up the balance?
+- If two requests attempt to spend money concurrently, how does the system enforce the limit?
 
-**Bảo vệ tài sản tiền tệ** là bảo vệ quyền lợi và nghĩa vụ được biểu diễn bằng tiền, cùng các điều kiện làm tiền được ghi có, giữ, ghi nợ, chuyển, hoàn hoặc điều chỉnh. Bảo vệ một giá trị số không đủ nếu các đường thay đổi giá trị đó vẫn cho phép tạo quyền lợi trái chính sách.
+**Protecting monetary assets** means protecting the entitlements and obligations represented by money, along with the conditions under which money is credited, held, debited, transferred, refunded, or adjusted. Protecting a numeric value is insufficient if the paths that mutate that value still allow creating entitlements in violation of policy.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt số dư đã ghi sổ, khoản giữ, tiền khả dụng và khoản đang chờ.
-- Biểu diễn tiền chính xác cùng đơn vị tiền tệ.
-- Viết invariant cho chuyển tiền, giữ tiền, sử dụng khoản giữ và hoàn tiền.
-- Nhận diện rủi ro cạnh tranh, ghi nhận trùng, sai quyền theo đối tượng và tin dữ liệu từ phía khách.
-- Xác định bằng chứng cần lưu để kiểm thử, đối soát và giải thích số dư.
+- Distinguish between posted balance, holds, available funds, and pending credits.
+- Represent money accurately together with its currency unit.
+- Write invariants for transfers, holds, hold captures, and refunds.
+- Identify risks of race conditions, duplicate recording, object-level authorization flaws, and trusting client-side data.
+- Determine the evidence to store for testing, reconciliation, and explaining balances.
 
-## 2. Xác định đúng loại tài sản đang bảo vệ
+## 2. Identifying the Exact Type of Asset Being Protected
 
-Một hệ thống thương mại có thể có nhiều đại lượng trông giống tiền nhưng mang ý nghĩa khác nhau.
+A commercial system may have multiple quantities that look like money but carry different meanings.
 
-| Đại lượng | Ý nghĩa trong nghiệp vụ | Không nên mặc nhiên hiểu là |
+| Quantity | Business Meaning | Should Not Be Assumed To Be |
 | --- | --- | --- |
-| Số dư ví | Quyền lợi hoặc nghĩa vụ bằng tiền được hệ thống ghi nhận cho chủ ví | Tiền có thể chi ngay trong mọi trường hợp |
-| Tiền khả dụng | Phần được phép sử dụng theo chính sách hiện tại | Toàn bộ số dư hiển thị |
-| Khoản thanh toán được cấp phép | Bên thanh toán đã cấp quyền hoặc giữ hạn mức theo hợp đồng tích hợp | Tiền đã được thu và không thể đảo ngược |
-| Khoản đã thu | Giao dịch đã được ghi nhận ở bước thu tiền theo hệ thống thanh toán | Khoản đã quyết toán cuối cùng hoặc không còn rủi ro hoàn, tranh chấp |
-| Khoản chờ ghi có | Tiền nạp hoặc khoản phải nhận chưa đủ điều kiện ghi sổ | Nguồn tiền chắc chắn cho chi tiêu mới |
-| Hạn mức khuyến mãi bằng tiền | Quyền sử dụng theo chiến dịch, có thể bị giới hạn mục đích | Tiền mặt có thể chuyển hoặc rút |
-| Khoản có thể hoàn | Quyền hoàn phát sinh từ giao dịch và chính sách liên quan | Giá gốc hoặc toàn bộ số tiền từng thanh toán |
+| Wallet balance | Monetary entitlement or obligation recorded by the system for the wallet owner | Funds immediately spendable in every case |
+| Available funds | Portion permitted for use under current policy | The entire displayed balance |
+| Authorized payment | The payment provider has granted authorization or reserved a limit under the integration contract | Funds already collected and irreversible |
+| Captured amount | The transaction has been recorded at the capture step per the payment system | Final settled funds or free from refund/dispute risk |
+| Pending credit | A deposit or receivable not yet eligible for posting | A guaranteed funding source for new spending |
+| Promotional credit limit | Campaign usage entitlement, potentially restricted by purpose | Transferable or withdrawable cash |
+| Refundable amount | Refund entitlement arising from a transaction and relevant policy | Original price or the entire amount ever paid |
 
-Tên trạng thái ở từng nhà cung cấp có thể khác nhau. Tích hợp cần xác định rõ sự kiện nào cho phép ghi sổ, sự kiện nào chỉ cập nhật trạng thái chờ và điều kiện nào còn có thể làm phát sinh điều chỉnh.
+Status names may vary across providers. The integration must clearly define which events permit ledger posting, which only update pending states, and which conditions may still trigger adjustments.
 
-Ví dụ, một URL quay về trình duyệt có `status=success` không phải bằng chứng đủ để cộng tiền vào ví. Nguồn quyết định cần là phản hồi hoặc sự kiện đã xác minh theo hợp đồng tích hợp, hoặc kết quả truy vấn có thẩm quyền. Việc xác minh nguồn gửi vẫn phải đi kèm đối chiếu đúng giao dịch, tài khoản nhà cung cấp, người nhận, số tiền và tiền tệ.
+For example, a browser return URL containing `status=success` is not sufficient evidence to credit a wallet. The authoritative source must be a verified response or event per the integration contract, or an authoritative query result. Verifying the sender still requires matching the exact transaction, provider account, recipient, amount, and currency.
 
-### 2.1. Số dư trong ứng dụng không đồng nhất với tiền ở bên ngoài
+### 2.1. In-Application Balances Are Not Identical to External Funds
 
-Số dư ví là một bản ghi quyền lợi trong hệ thống. Tiền thực tế có thể nằm ở một hay nhiều tài khoản hoặc nhà cung cấp bên ngoài. Hai phía cần được đối soát, nhưng không nên gom thành một trường duy nhất.
+A wallet balance is an entitlement record within the system. Actual money may reside in one or more external accounts or providers. Both sides must be reconciled, but they should not be collapsed into a single field.
 
-Tương tự, tài khoản tiền khuyến mãi và tài khoản tiền có thể rút có thể cùng dùng đơn vị VND nhưng có quyền sử dụng khác nhau. Nếu chỉ cộng chúng rồi cho phép rút toàn bộ, hệ thống có thể biến ưu đãi có điều kiện thành tiền rút được.
+Similarly, a promotional balance account and a withdrawable balance account may both use VND as the unit yet carry different usage rights. If you simply add them together and allow full withdrawal, the system may turn a conditional promotion into withdrawable cash.
 
-Việc phân loại nguồn tiền, mục đích được phép và thứ tự sử dụng cần được quy định rõ nếu sản phẩm có các loại số dư này.
+Funding source classification, permitted purposes, and order of consumption must be explicitly defined if the product supports these balance types.
 
-## 3. Mô hình tối thiểu: đã ghi sổ, đang giữ và khả dụng
+## 3. Minimal Model: Posted, Held, and Available
 
-Xét một ví không cho phép người dùng chi vượt tiền và chỉ có một tiền tệ trên mỗi tài khoản số dư.
+Consider a wallet that does not allow users to overspend and holds only one currency per balance account.
 
-Đặt:
+Let:
 
-- `B`: số dư đã ghi sổ, gồm các khoản ghi có và ghi nợ đã có hiệu lực trong sổ nội bộ.
-- `H`: tổng các khoản giữ còn hiệu lực trong lưu trữ có thẩm quyền, chưa sử dụng và chưa giải phóng.
-- `A`: số tiền khả dụng để tạo chi tiêu hoặc khoản giữ mới.
-- `P`: khoản ghi có đang chờ, chưa được tính vào `B`.
+- `B`: posted balance, consisting of effective credits and debits in the internal ledger.
+- `H`: total active holds in authoritative storage, neither captured nor released.
+- `A`: available amount for creating new spends or holds.
+- `P`: pending credits, not yet included in `B`.
 
-Trong mô hình này:
+In this model:
 
 ~~~text
 A = B - H
 ~~~
 
-Khoản `P` không tự động được cộng vào `A`. Nếu sản phẩm cho ứng trước một phần khoản chờ, đó là một chính sách tín dụng riêng cần hạn mức và cách ghi nhận riêng.
+Pending `P` is not automatically added to `A`. If the product allows advancing part of a pending amount, that is a separate credit policy requiring its own limits and accounting treatment.
 
-Ví dụ:
+Example:
 
-| Trạng thái ví | Đã ghi sổ B | Đang giữ H | Khả dụng A | Chờ ghi có P |
+| Wallet State | Posted B | Held H | Available A | Pending Credit P |
 | --- | ---: | ---: | ---: | ---: |
-| Ban đầu | 1.000.000 | 0 | 1.000.000 | 0 |
-| Giữ tiền cho đơn hàng | 1.000.000 | 300.000 | 700.000 | 0 |
-| Có tiền nạp chưa xác nhận | 1.000.000 | 300.000 | 700.000 | 500.000 |
-| Sử dụng khoản giữ 300.000 | 700.000 | 0 | 700.000 | 500.000 |
-| Tiền nạp đủ điều kiện ghi có | 1.200.000 | 0 | 1.200.000 | 0 |
+| Initial | 1.000.000 | 0 | 1.000.000 | 0 |
+| Hold funds for order | 1.000.000 | 300.000 | 700.000 | 0 |
+| Unconfirmed deposit arrives | 1.000.000 | 300.000 | 700.000 | 500.000 |
+| Capture 300.000 hold | 700.000 | 0 | 700.000 | 500.000 |
+| Deposit becomes eligible for posting | 1.200.000 | 0 | 1.200.000 | 0 |
 
-Tại bước sử dụng khoản giữ, số tiền đã ghi sổ giảm và khoản giữ cũng giảm. Tiền khả dụng không giảm lần thứ hai, vì phần đó đã bị loại khỏi khả dụng khi tạo khoản giữ.
+At the hold capture step, the posted balance decreases and the hold also decreases. Available funds do not decrease a second time, because that portion was already excluded from available funds when the hold was created.
 
-### 3.1. Invariant của mô hình không cho chi vượt
+### 3.1. Invariants of the No-Overdraft Model
 
-Đối với các thao tác thông thường của mô hình đang xét:
+For normal operations in the model under consideration:
 
 ~~~text
 H >= 0
 B >= H
 A = B - H
-khoản_chi_mới > 0
-khoản_chi_mới <= A
+new_spend > 0
+new_spend <= A
 ~~~
 
-Nếu lưu `A` thành một cột độc lập, phải giữ nó nhất quán với `B` và `H` trong cùng cơ chế cập nhật. Việc lưu cả ba đại lượng mà mỗi dịch vụ tự sửa một cột rất dễ tạo sai lệch.
+If `A` is stored as a separate column, it must be kept consistent with `B` and `H` within the same update mechanism. Storing all three quantities while letting separate services independently modify one column easily introduces discrepancies.
 
-Không áp dụng mệnh đề “mọi số dư luôn không âm” cho mọi sản phẩm. Hoàn trả bắt buộc từ bên ngoài, tranh chấp hoặc điều chỉnh có thể xuất hiện sau khi tiền đã được dùng. Một hệ thống thực tế cần biểu diễn trung thực khoản nợ hoặc trạng thái thiếu hụt theo thiết kế, đồng thời chặn quyền chi tiếp nếu chính sách yêu cầu. Từ chối ghi nhận một sự kiện tài chính đã thật sự xảy ra chỉ để giữ số dư đẹp sẽ làm mất tính đúng đắn của sổ.
+Do not apply the rule “every balance is always non-negative” to every product. Forced external refunds, disputes, or adjustments can appear after funds have already been spent. A practical system must truthfully represent a debt or deficit state by design while blocking further spending if policy requires it. Refusing to record a financial event that actually occurred just to keep a balance looking clean compromises ledger integrity.
 
-Bài này dùng mô hình không chi vượt cho luồng chi tiêu thông thường. Ngoại lệ, tín dụng và xử lý nợ cần chính sách riêng.
+This lesson uses the no-overdraft model for normal spending flows. Exceptions, credit, and debt handling require dedicated policies.
 
-## 4. Tiền phải đi cùng tiền tệ, đơn vị và cách làm tròn
+## 4. Money Must Accompany Currency, Unit, and Rounding Rules
 
-### 4.1. Một số nguyên không tự mang ý nghĩa tiền
+### 4.1. An Integer Alone Does Not Carry Monetary Meaning
 
-Giá trị `10000` có thể là 10.000 đồng hoặc 100 đơn vị tiền nếu hệ thống đang dùng phần trăm đơn vị. Nếu hai dịch vụ hiểu khác nhau, giao dịch có thể sai một hoặc nhiều bậc độ lớn.
+The value `10000` could mean 10,000 VND or 100 major currency units if the system uses hundredths of a unit. If two services interpret it differently, transactions can be off by one or more orders of magnitude.
 
-Một đối tượng tiền nên chứa ít nhất:
+A money object should contain at least:
 
 ~~~text
 Money {
@@ -113,113 +113,113 @@ Money {
 }
 ~~~
 
-`minorUnits` là số nguyên theo đơn vị nhỏ nhất mà sản phẩm và tích hợp đã thống nhất cho tiền tệ đó. Phải kiểm tra quy ước của từng giao diện tích hợp; không giả định mọi API đều dùng cùng quy ước.
+`minorUnits` is an integer in the smallest unit agreed upon by the product and integrations for that currency. You must verify the conventions of each integration interface; do not assume all APIs use the same convention.
 
-Trong ví dụ của bài:
+In this lesson's examples:
 
-- VND được biểu diễn theo đồng.
-- USD được biểu diễn theo cent.
-- 1.200.000 VND có `minorUnits = 1200000`.
-- 12,34 USD có `minorUnits = 1234`.
+- VND is represented in dong.
+- USD is represented in cents.
+- 1,200,000 VND has `minorUnits = 1200000`.
+- 12.34 USD has `minorUnits = 1234`.
 
-Đây là tập tiền tệ minh họa của ứng dụng, không phải một danh sách quy tắc đầy đủ cho mọi loại tiền hoặc nhà cung cấp.
+This is an illustrative set of currencies for the application, not a complete rulebook for all currencies or providers.
 
-### 4.2. Không dùng số dấu phẩy động để quyết định tiền
+### 4.2. Do Not Use Floating-Point Numbers for Monetary Decisions
 
-`float` và `double` không biểu diễn chính xác mọi phân số thập phân. Không nên dùng chúng để so sánh hạn mức, cộng tiền hoặc tính quyền hoàn.
+`float` and `double` do not accurately represent all decimal fractions. They should not be used to compare limits, add money, or calculate refund entitlements.
 
-Trong Java, có thể chọn:
+In Java, you can choose:
 
-- Số nguyên theo đơn vị nhỏ nhất, với kiểm tra tràn khi cộng, trừ và đổi dấu.
-- `BigDecimal` với scale, độ chính xác và cách làm tròn được quy định.
+- Integers in minor units, with overflow checks on addition, subtraction, and negation.
+- `BigDecimal` with defined scale, precision, and rounding mode.
 
-Không tạo `BigDecimal` từ một giá trị `double` đã mất độ chính xác rồi coi đó là dữ liệu tiền gốc. Khi nhận dữ liệu thập phân, xử lý từ biểu diễn thập phân chính xác theo hợp đồng API.
+Do not construct a `BigDecimal` from a `double` value that has already lost precision and treat it as original monetary data. When receiving decimal input, process it from an exact decimal representation per the API contract.
 
-### 4.3. Làm tròn là một phần của quy tắc nghiệp vụ
+### 4.3. Rounding Is Part of Business Rules
 
-Giả sử cần phân bổ 10.000 đồng cho ba dòng hàng có tỷ lệ bằng nhau. Không thể cấp cho mỗi dòng 3.333,33 đồng trong mô hình VND nguyên đồng. Một cách phân bổ xác định có thể cho 3.333, 3.333 và 3.334 đồng.
+Suppose you need to allocate 10,000 VND across three order lines in equal shares. You cannot assign 3,333.33 VND to each line in an integer-dong VND model. A deterministic allocation method might assign 3,333, 3,333, and 3,334 VND.
 
-Điều quan trọng là:
+What matters is:
 
 ~~~text
-tổng các phần đã phân bổ = tổng tiền cần phân bổ
+sum of allocated parts = total amount to allocate
 ~~~
 
-Cần quy định dòng nào nhận phần dư và lưu kết quả đã chốt. Khi hoàn từng phần, dùng quyền lợi đã phân bổ và phần đã hoàn, thay vì mỗi lần tính lại độc lập rồi làm tròn theo hướng có lợi.
+You must define which line receives the remainder and persist the finalized result. For partial refunds, use the allocated entitlement and the already-refunded portion rather than independently recalculating and rounding favorably each time.
 
-Tổng tiền hoàn của nhiều lần trả nhỏ không được vượt tổng quyền hoàn chỉ vì sai lệch làm tròn.
+The total refunded across multiple small payouts must not exceed the total refund entitlement merely due to rounding discrepancies.
 
-### 4.4. Không cộng trực tiếp khác tiền tệ
+### 4.4. Do Not Add Different Currencies Directly
 
-Chuyển đổi tiền tệ cần có báo giá hoặc tỷ giá, chiều quy đổi, phí, thời hạn và cách làm tròn. Kết quả cần lưu được căn cứ đã dùng.
+Currency conversion requires a quote or exchange rate, conversion direction, fees, expiration, and rounding rules. The result must persist the basis used.
 
-Không kiểm tra tính cân bằng bằng phép cộng “100 USD + 2.000.000 VND”. Trong một mô hình sổ nhiều tiền tệ, cần đối chiếu các bút toán theo từng tiền tệ và các tài khoản chuyển đổi tương ứng. Giá trị kinh tế sau quy đổi là một bài toán khác với phép cộng số nguyên của cùng tiền tệ.
+Do not check balance conservation by adding “100 USD + 2,000,000 VND”. In a multi-currency ledger model, entries must be balanced per currency alongside corresponding conversion accounts. Post-conversion economic value is a different problem from integer addition within the same currency.
 
-## 5. Sổ giao dịch giải thích số dư được hình thành như thế nào
+## 5. Transaction Ledger Explains How Balances Are Formed
 
-Nếu chỉ lưu số dư hiện tại, khi phát hiện sai lệch sẽ khó biết tiền đến từ đâu hoặc mất ở bước nào. Cần một lịch sử giao dịch có cấu trúc, thường được gọi là **ledger** hoặc sổ ghi nhận.
+If only the current balance is stored, when a discrepancy is detected it is difficult to tell where the money came from or at which step it was lost. A structured transaction history is needed, commonly called a **ledger** or journal.
 
-Một mục ghi nhận nên liên kết được:
+A ledger entry should link:
 
-- Tenant, tài khoản và tiền tệ.
-- Giao dịch nghiệp vụ và loại tác động.
-- Số tiền, chiều tăng hoặc giảm.
-- Thời điểm ghi nhận do máy chủ xác định.
-- Nguồn phát sinh và tham chiếu bên ngoài nếu có.
-- Quyết định, khoản giữ hoặc giao dịch gốc liên quan.
-- Mã tương quan và thông tin chống ghi nhận trùng.
+- Tenant, account, and currency.
+- Business transaction and effect type.
+- Amount, credit or debit direction.
+- Server-determined recording timestamp.
+- Origin source and external reference if applicable.
+- Related decision, hold, or original transaction.
+- Correlation ID and deduplication information.
 
-Số dư hiện tại có thể là giá trị tổng hợp được cập nhật cùng transaction với sổ, hoặc là một projection được xây từ sổ. Thiết kế phải xác định rõ đâu là dữ liệu có thẩm quyền và đâu chỉ là bản sao để đọc.
+The current balance can be an aggregated value updated in the same transaction as the ledger, or a projection built from the ledger. The design must clearly define what is authoritative data and what is merely a read replica.
 
-Một projection cập nhật bất đồng bộ có thể phù hợp để hiển thị, nhưng bản sao chậm không nên tự quyết định việc chi tiền. Nếu dùng một projection làm cơ sở chấp nhận chi, nó phải tham gia cơ chế nhất quán bảo đảm hạn mức tại nơi ghi.
+An asynchronously updated projection may be suitable for display, but a lagging replica must not independently authorize spending. If a projection is used as the basis for authorizing a spend, it must participate in a consistency mechanism that enforces the limit at the write site.
 
-### 5.1. Ví dụ sổ phụ cho chuyển tiền nội bộ
+### 5.1. Sub-Ledger Example for Internal Transfers
 
-Trong mô hình minh họa, dùng số có dấu để biểu diễn thay đổi số dư của từng tài khoản trong sổ phụ. Đây là cách biểu diễn kỹ thuật, không phải hướng dẫn đầy đủ về hệ thống tài khoản kế toán.
+In the illustrative model, signed numbers represent the balance change of each account in the sub-ledger. This is a technical representation, not a complete guide to accounting charts of accounts.
 
-Chuyển 120.000 đồng từ ví A sang ví B, phí 5.000 đồng do A trả:
+Transferring 120,000 VND from wallet A to wallet B, with a 5,000 VND fee paid by A:
 
-| Tài khoản | Thay đổi số dư |
+| Account | Balance Change |
 | --- | ---: |
-| Ví A | -125.000 VND |
-| Ví B | +120.000 VND |
-| Tài khoản ghi nhận phí | +5.000 VND |
-| Tổng trong phạm vi giao dịch nội bộ | 0 VND |
+| Wallet A | -125.000 VND |
+| Wallet B | +120.000 VND |
+| Fee ledger account | +5.000 VND |
+| Total within internal transaction scope | 0 VND |
 
-Các phần ghi nhận phải cùng tồn tại hoặc cùng không tồn tại. Không trừ A thành công rồi coi việc cộng B là một bước tùy chọn.
+The ledger entries must either all exist or all not exist. Do not debit A successfully and treat crediting B as an optional step.
 
-Với nạp và rút tiền, cần tài khoản đối ứng hoặc tham chiếu luồng bên ngoài phù hợp. Không thể kết luận mọi tổng số dư khách hàng luôn bất biến: nạp tiền, rút tiền, phí và điều chỉnh hợp lệ làm thay đổi tổng đó. Quy tắc bảo toàn cần áp dụng trong **phạm vi sổ và loại giao dịch đã xác định**, với các phía đối ứng được ghi đầy đủ.
+For deposits and withdrawals, corresponding contra accounts or external flow references are required. One cannot conclude that the sum of all customer balances is always invariant: deposits, withdrawals, fees, and valid adjustments change that total. Conservation rules must apply within **the defined ledger scope and transaction type**, with all counterparty sides fully recorded.
 
-### 5.2. Sửa sai bằng điều chỉnh có tham chiếu
+### 5.2. Correcting Errors via Referenced Adjustments
 
-Không nên cho nghiệp vụ thông thường sửa hoặc xóa mục đã ghi sổ để thay đổi lịch sử. Một sai sót cần được xử lý bằng giao dịch đảo hoặc điều chỉnh có thẩm quyền, tham chiếu đến giao dịch gốc.
+Normal business operations should not modify or delete posted entries to alter history. An error must be handled via an authoritative reversal or adjustment transaction referencing the original transaction.
 
-Việc ghi một giao dịch đảo cũng phải có tính duy nhất và giới hạn. Nếu đảo cùng giao dịch hai lần, hệ thống vẫn có thể tạo hoặc làm mất tiền dù mọi mục lịch sử đều được giữ lại.
+Recording a reversal transaction must also be unique and bounded. If the same transaction is reversed twice, the system can still create or lose money even though all historical entries are preserved.
 
-Quyền điều chỉnh số dư cần được kiểm soát theo đối tượng, giá trị và quy trình phê duyệt; không biến thành một API “đặt số dư mới” cho người dùng hoặc nhân viên tùy ý.
+Balance adjustment permissions must be controlled by object, amount, and approval workflow; do not turn this into a “set new balance” API for arbitrary users or staff.
 
-## 6. Các đường tấn công logic vào tiền và số dư
+## 6. Logic Attack Vectors Against Money and Balances
 
-| Điểm yếu | Kết quả có thể xảy ra | Quy tắc bị thiếu |
+| Vulnerability | Possible Outcome | Missing Rule |
 | --- | --- | --- |
-| Tin tổng tiền hoặc giá do client gửi | Thu ít nhưng cấp đủ quyền lợi hoặc ghi có quá mức | Giá và quyền lợi phải do máy chủ xác định |
-| Tin `walletId` mà không kiểm tra quyền | Chi hoặc chuyển tiền từ tài khoản khác | Quyền theo đối tượng và tenant |
-| Cho ghi số tiền âm vào lệnh chi | Trừ số âm thành cộng tiền | Miền giá trị của từng loại lệnh |
-| Kiểm tra rồi ghi tách rời | Hai request cùng tiêu một số dư | Giữ hoặc trừ tiền nguyên tử |
-| Cộng tiền theo mỗi webhook | Một giao dịch bên ngoài được ghi có nhiều lần | Tính duy nhất của tác động nghiệp vụ |
-| Giải phóng khoản giữ hai lần | Tăng tiền khả dụng vượt số thực có | Chuyển trạng thái khoản giữ đúng một lần |
-| Vừa giải phóng vừa sử dụng cùng khoản giữ | Quyền lợi được cấp nhưng tiền vẫn khả dụng | Cạnh tranh trên cùng khoản giữ và ngân sách |
-| Hoàn theo giá gốc, bỏ giảm giá | Hoàn nhiều hơn phần đã trả | Phân bổ và ngân sách hoàn đáng tin cậy |
-| Dùng cache số dư để cấp phép chi | Cho chi dựa trên dữ liệu cũ | Nguồn quyết định có tính nhất quán phù hợp |
-| Tin mọi sự kiện đến sau là mới hơn | Quay lùi trạng thái hoặc áp dụng lại tác động | Điều kiện chuyển trạng thái và chống trùng |
+| Trusting client-submitted totals or prices | Paying less while receiving full entitlements or over-crediting | Prices and entitlements must be server-determined |
+| Trusting `walletId` without authorization checks | Spending or transferring from another account | Object-level and tenant authorization |
+| Allowing negative amounts in spend commands | Subtracting a negative amount becomes adding funds | Value domain validation per command type |
+| Separate read-check and write steps | Two requests spend the same balance concurrently | Atomic hold or debit |
+| Crediting per webhook received | One external transaction is credited multiple times | Uniqueness of business effect |
+| Releasing a hold twice | Increasing available funds beyond actual funds | Single state transition for holds |
+| Releasing and capturing the same hold concurrently | Entitlement is granted while funds remain available | Contention control on the same hold and budget |
+| Refunding by original price, ignoring discounts | Refunding more than what was paid | Reliable allocation and refund budget |
+| Using balance cache to authorize spending | Allowing spend based on stale data | Authoritative source with appropriate consistency |
+| Treating every later event as newer | Rolling back state or reapplying effects | State transition conditions and deduplication |
 
-Số dư không âm chưa đủ chứng minh an toàn. Nếu một người dùng được ghi có 500.000 đồng không có căn cứ rồi chi số đó, mọi số dư có thể vẫn dương. Cần kiểm soát cả **nguồn tạo quyền lợi** lẫn **cách tiêu thụ quyền lợi**.
+A non-negative balance is not sufficient proof of safety. If a user is credited 500,000 VND without valid basis and then spends it, every balance may still remain positive. Both **entitlement creation sources** and **entitlement consumption paths** must be controlled.
 
-## 7. Giữ tiền: tách quyền chi khỏi việc ghi nợ cuối cùng
+## 7. Holds: Separating Spend Authorization from Final Debit
 
-Khoản giữ hữu ích khi cần dành tiền cho một thao tác chưa thể hoàn tất ngay, như xác nhận đơn hoặc gửi lệnh ra hệ thống ngoài.
+Holds are useful when funds need to be reserved for an operation that cannot complete immediately, such as order confirmation or dispatching a command to an external system.
 
-Một khoản giữ nên có:
+A hold should include:
 
 ~~~text
 holdId
@@ -232,11 +232,11 @@ state
 expiresAt
 ~~~
 
-Số tiền và tài khoản của khoản giữ không được tự thay đổi khi sử dụng. Nếu cần thay đổi, phải dùng quy trình tăng, giảm hoặc tạo lại khoản giữ có kiểm tra ngân sách.
+The amount and account of a hold must not be mutated arbitrarily upon capture. If changes are needed, a process to increase, decrease, or recreate the hold with budget checks must be used.
 
-### 7.1. Tạo khoản giữ
+### 7.1. Creating a Hold
 
-Với số tiền giữ mới là `h`:
+For a new hold amount `h`:
 
 ~~~text
 h > 0
@@ -247,7 +247,7 @@ H' = H + h
 A' = A - h
 ~~~
 
-Kiểm tra và tăng `H` phải nguyên tử. Ví dụ cập nhật có điều kiện trong PostgreSQL:
+Checking and incrementing `H` must be atomic. Example of a conditional update in PostgreSQL:
 
 ~~~sql
 UPDATE wallet_balance
@@ -260,13 +260,13 @@ WHERE tenant_id = :tenant_id
   AND :amount_minor <= posted_minor - held_minor;
 ~~~
 
-Chỉ tiếp tục nếu số hàng cập nhật bằng 1. Các placeholder biểu diễn tham số bind, không phải ghép chuỗi SQL.
+Proceed only if the updated row count equals 1. The placeholders represent bound parameters, not SQL string concatenation.
 
-Bản ghi khoản giữ và thay đổi tổng `held_minor` phải nằm trong cùng transaction. Ràng buộc duy nhất theo ý định nghiệp vụ thích hợp ngăn retry tạo nhiều khoản giữ cho cùng một lệnh. Khóa số dư phải bao gồm đúng tenant, tài khoản và tiền tệ.
+The hold record and the `held_minor` total update must reside in the same transaction. Appropriate unique constraints on business intent prevent retries from creating multiple holds for the same command. The balance key must include the exact tenant, account, and currency.
 
-### 7.2. Sử dụng khoản giữ
+### 7.2. Capturing a Hold
 
-Ví dụ sử dụng toàn bộ khoản giữ `h` để thanh toán:
+Example of capturing the full hold `h` for payment:
 
 ~~~text
 B' = B - h
@@ -274,15 +274,15 @@ H' = H - h
 A' = A
 ~~~
 
-Khoản giữ chuyển từ `ACTIVE` sang `CAPTURED` trong cùng transaction với ghi nợ và các mục sổ nội bộ liên quan.
+The hold transitions from `ACTIVE` to `CAPTURED` in the same transaction as the debit and related internal ledger entries.
 
-Không lấy `h` từ request sử dụng khoản giữ. Phải lấy từ khoản giữ được lưu có thẩm quyền và kiểm tra đúng chủ thể, tài khoản, tiền tệ, giao dịch cùng trạng thái.
+Do not read `h` from the capture request. It must be loaded from the authoritatively stored hold while verifying the subject, account, currency, transaction, and state.
 
-Nếu hỗ trợ sử dụng một phần, cần theo dõi phần còn giữ, tổng đã sử dụng và tổng đã giải phóng. Mô hình hai trạng thái đơn giản không đủ cho tình huống đó.
+If partial capture is supported, you must track the remaining held amount, total captured, and total released. A simple two-state model is insufficient for that scenario.
 
-### 7.3. Giải phóng khoản giữ
+### 7.3. Releasing a Hold
 
-Khi hủy theo điều kiện hợp lệ:
+When canceling under valid conditions:
 
 ~~~text
 B' = B
@@ -290,55 +290,55 @@ H' = H - h
 A' = A + h
 ~~~
 
-Khoản giữ chuyển từ `ACTIVE` sang `RELEASED`. Job hết hạn và luồng sử dụng phải tranh chấp trên cùng trạng thái: chỉ một chuyển trạng thái được thắng.
+The hold transitions from `ACTIVE` to `RELEASED`. Expiration jobs and capture flows must contend on the same state: only one state transition may win.
 
-Thời gian hết hạn không tự làm một khoản giữ biến mất khỏi tổng đã lưu. Nếu dùng bộ đếm `held_minor`, phải có thao tác giải phóng nhất quán. Xóa bản ghi bằng TTL mà không cập nhật tổng có thể làm ví bị giữ tiền vô thời hạn hoặc làm hai nguồn dữ liệu bất đồng.
+Expiration time passing does not automatically remove a hold from the stored total. If a `held_minor` counter is used, there must be a consistent release operation. Deleting a record via TTL without updating the total can lock funds in the wallet indefinitely or desynchronize the two data sources.
 
-Không giải phóng tự động chỉ vì hết thời gian chờ phản hồi khi tác động bên ngoài có thể đã xảy ra. Cần phân biệt khoản giữ chưa gửi lệnh và khoản giữ đang bảo đảm cho một lệnh chưa rõ kết quả.
+Do not release automatically merely due to a response timeout when the external effect may have already occurred. You must distinguish between a hold whose command has not been sent and a hold backing a command with an unknown outcome.
 
-## 8. Chuyển tiền nguyên tử và kiểm soát cạnh tranh
+## 8. Atomic Transfers and Concurrency Control
 
-### 8.1. Ví dụ chi hai lần cùng một số dư
+### 8.1. Double-Spend Example on the Same Balance
 
-Ví A có 1.000.000 đồng khả dụng. Hai yêu cầu cùng chuyển 700.000 đồng:
+Wallet A has 1,000,000 VND available. Two requests simultaneously transfer 700,000 VND:
 
 ~~~text
-Request 1 đọc khả dụng: 1.000.000
-Request 2 đọc khả dụng: 1.000.000
-Request 1 kết luận đủ tiền
-Request 2 kết luận đủ tiền
+Request 1 reads available: 1,000,000
+Request 2 reads available: 1,000,000
+Request 1 concludes sufficient funds
+Request 2 concludes sufficient funds
 ~~~
 
-Nếu mỗi request ghi theo dữ liệu đã đọc, hệ thống có thể âm số dư hoặc mất một cập nhật ở phía nguồn trong khi cả hai phía nhận đều được cộng tiền.
+If each request writes based on the data it read, the system may produce a negative balance or lose an update on the source side while both destination sides get credited.
 
-Thêm annotation transaction chưa tự bảo đảm điều kiện nghiệp vụ. Cần cơ chế ngăn hoặc phát hiện cạnh tranh trên dữ liệu dùng chung, chẳng hạn khóa hàng, cập nhật có điều kiện, optimistic locking hoặc mức cô lập phù hợp kèm retry.
+Simply adding a transaction annotation does not automatically enforce business conditions. A mechanism to prevent or detect contention on shared data is needed, such as row locking, conditional updates, optimistic locking, or an appropriate isolation level with retry.
 
-### 8.2. Ranh giới của chuyển tiền nội bộ
+### 8.2. Boundaries of Internal Transfers
 
-Nếu hai tài khoản và sổ nằm trong cùng cơ sở dữ liệu hỗ trợ transaction tương ứng, một luồng minh họa là:
+If both accounts and the ledger reside in the same database supporting appropriate transactions, an illustrative flow is:
 
-1. Xác định actor từ ngữ cảnh xác thực, kiểm tra quyền chi ở tài khoản nguồn và điều kiện nhận ở tài khoản đích.
-2. Xác định số tiền, tiền tệ và phí từ dữ liệu đã kiểm chứng; không cho sửa nguồn hoặc người nhận sau khi phê duyệt mà vẫn dùng quyết định cũ.
-3. Giành quyền xử lý duy nhất cho ý định chuyển tiền.
-4. Khóa hoặc cập nhật có điều kiện các bản ghi số dư theo thứ tự thống nhất.
-5. Kiểm tra số tiền khả dụng, trạng thái tài khoản và hạn mức liên quan.
-6. Ghi nợ nguồn, ghi có đích và ghi phí cùng các mục sổ.
-7. Lưu kết quả chống gửi lại và sự kiện cần phát trong cùng transaction.
-8. Commit rồi mới công bố kết quả thành công.
+1. Identify the actor from the authenticated context; check spend permission on the source account and receive eligibility on the destination account.
+2. Determine amount, currency, and fees from verified data; disallow changing source or recipient after approval while reusing the old decision.
+3. Claim exclusive processing rights for the transfer intent.
+4. Lock or conditionally update balance records in a consistent order.
+5. Check available funds, account status, and relevant limits.
+6. Debit source, credit destination, and record fees along with ledger entries.
+7. Save replay-protection results and outbox events in the same transaction.
+8. Commit before announcing success.
 
-Nếu dùng khóa nhiều tài khoản, cần thứ tự khóa thống nhất để giảm deadlock. Nếu gặp deadlock hoặc xung đột phiên bản, retry có giới hạn phải giữ nguyên ý định và cơ chế chống trùng.
+When locking multiple accounts, a consistent lock ordering is needed to reduce deadlocks. If deadlocks or version conflicts occur, bounded retries must preserve the original intent and deduplication mechanism.
 
-Không dùng `synchronized` trong một JVM làm bảo vệ duy nhất cho số dư nếu hệ thống có nhiều instance, job hoặc đường ghi trực tiếp khác.
+Do not rely on `synchronized` within a single JVM as the sole protection for balances if the system has multiple instances, background jobs, or other direct write paths.
 
-### 8.3. Khi chuyển ra hệ thống bên ngoài
+### 8.3. When Transferring to an External System
 
-Transaction cục bộ không rollback được một lệnh đã thực hiện ở nhà cung cấp. Thường cần giữ tiền, tạo lệnh nội bộ, ghi outbox, xử lý kết quả và đối soát.
+A local transaction cannot roll back a command already executed at an external provider. Typically, you need to hold funds, create an internal order, write to an outbox, process the result, and reconcile.
 
-Nếu lệnh bên ngoài chưa rõ kết quả, giữ trạng thái chờ phù hợp và dùng mã giao dịch ổn định để truy vấn hoặc retry theo hợp đồng nhà cung cấp. Không coi timeout là bằng chứng chắc chắn thất bại rồi cho người dùng chi lại toàn bộ tiền.
+If the external command outcome is unknown, keep an appropriate pending state and use a stable transaction ID to query or retry per the provider contract. Do not treat a timeout as definitive proof of failure and allow the user to spend the full amount again.
 
-## 9. Minh họa Java: biểu diễn tiền chính xác
+## 9. Java Illustration: Accurate Money Representation
 
-Đoạn mã dưới đây minh họa một kiểu tiền tối thiểu cho ứng dụng chỉ hỗ trợ VND và USD. Đây không phải thư viện tiền tệ hoàn chỉnh hoặc một dịch vụ chuyển tiền chạy độc lập.
+The snippet below illustrates a minimal money type for an application supporting only VND and USD. This is not a complete currency library or a standalone transfer service.
 
 ~~~java
 import java.math.BigDecimal;
@@ -406,164 +406,164 @@ record Money(CurrencyUnit currency, long minorUnits) {
 }
 ~~~
 
-Ý nghĩa các lựa chọn:
+Rationale behind these choices:
 
-- `parseExact` không tự làm tròn số tiền vượt độ chính xác được hỗ trợ. Dữ liệu không biểu diễn chính xác hoặc vượt phạm vi `long` bị từ chối.
-- `Math.addExact` và `Math.subtractExact` phát hiện tràn thay vì âm thầm quay vòng giá trị.
-- Một `Money` có thể mang giá trị âm để biểu diễn chênh lệch trong mô hình này; lệnh chi, giữ hoặc hoàn mới phải gọi kiểm tra số dương ở ranh giới nghiệp vụ.
-- Cộng hoặc trừ khác tiền tệ bị từ chối.
-- Scale được khai báo cho tập tiền tệ hỗ trợ; quy ước của nhà cung cấp vẫn phải được kiểm tra khi tích hợp.
+- `parseExact` does not silently round amounts exceeding supported precision. Input that cannot be represented exactly or exceeds `long` range is rejected.
+- `Math.addExact` and `Math.subtractExact` detect overflow instead of silently wrapping around.
+- A `Money` instance can hold a negative value to represent differences in this model; new spend, hold, or refund commands must invoke positive-amount validation at the business boundary.
+- Adding or subtracting different currencies is rejected.
+- Scale is declared for the supported currency set; provider conventions must still be verified during integration.
 
-Lớp API còn cần giới hạn độ dài và định dạng đầu vào theo hợp đồng, ánh xạ lỗi thành phản hồi phù hợp và kiểm tra hạn mức nghiệp vụ. Một chuỗi số hợp lệ không chứng minh người gọi có quyền tiêu số tiền đó.
+The API layer also needs to enforce input length and format limits per contract, map errors to appropriate responses, and check business limits. A valid numeric string does not prove the caller has the right to spend that amount.
 
-Đoạn mã chỉ giải quyết biểu diễn và phép tính. Nó không cung cấp transaction, phân quyền, sổ giao dịch, khóa số dư hoặc idempotency. Không được đọc số dư vào Java, kiểm tra bằng đối tượng `Money`, rồi ghi lại mà bỏ cơ chế cạnh tranh tại nơi lưu trữ.
+This snippet only addresses representation and arithmetic. It does not provide transactions, authorization, ledgers, balance locking, or idempotency. Do not read a balance into Java, check it with `Money` objects, and write it back while omitting storage-level concurrency control.
 
-## 10. Chống ghi nhận trùng ở đúng cấp nghiệp vụ
+## 10. Preventing Duplicate Recording at the Right Business Level
 
-### 10.1. Request trùng và giao dịch trùng không hoàn toàn giống nhau
+### 10.1. Duplicate Requests and Duplicate Transactions Are Not Identical
 
-Idempotency key giúp xử lý việc gửi lại cùng yêu cầu. Phạm vi khóa nên gắn với tenant, chủ thể hoặc bên gọi có thẩm quyền, loại thao tác và fingerprint nội dung.
+Idempotency keys help handle retries of the same request. The key scope should be bound to the tenant, authoritative subject or caller, operation type, and payload fingerprint.
 
-Cùng khóa nhưng khác số tiền, nguồn, đích hoặc tiền tệ phải được xử lý như xung đột. Cùng khóa và cùng nội dung phải trả kết quả đã lưu hoặc trạng thái đang xử lý theo hợp đồng API.
+Same key with different amount, source, destination, or currency must be handled as a conflict. Same key and same payload must return the stored result or in-progress status per the API contract.
 
-Tuy nhiên, người gọi có thể tạo khóa mới. Vì vậy, cần thêm ràng buộc nghiệp vụ, ví dụ:
+However, callers can generate new keys. Therefore, additional business constraints are needed, for example:
 
-- Một lệnh chuyển chỉ tạo một nhóm ghi nhận tài chính.
-- Một khoản giữ không được sử dụng hoặc giải phóng vượt số tiền của nó.
-- Một giao dịch nạp bên ngoài chỉ được ghi có theo đúng tác động hợp lệ của giao dịch đó.
-- Tổng hoàn cho giao dịch gốc không vượt quyền hoàn còn lại.
+- A transfer command creates only one group of financial postings.
+- A hold cannot be captured or released beyond its amount.
+- An external deposit transaction is credited only according to the valid effect of that transaction.
+- Total refunds for an original transaction cannot exceed the remaining refund entitlement.
 
-### 10.2. Event ID không phải lúc nào cũng là khóa chống cộng tiền đầy đủ
+### 10.2. Event ID Is Not Always a Complete Deduplication Key for Crediting
 
-Cùng một giao dịch bên ngoài có thể phát sinh nhiều sự kiện với các ID khác nhau. Chống trùng chỉ theo event ID vẫn có thể cộng tiền nhiều lần nếu mỗi sự kiện đều bị hiểu là một lần ghi có.
+The same external transaction may emit multiple events with different IDs. Deduplicating solely by event ID can still credit funds multiple times if each event is interpreted as a credit.
 
-Cần hiểu loại sự kiện và ràng buộc tác động theo định danh giao dịch nghiệp vụ của nhà cung cấp, loại tác động, tài khoản tích hợp và phạm vi liên quan. Một giao dịch cũng có thể có các tác động khác nhau hợp lệ như thu tiền, hoàn tiền và điều chỉnh; không được gộp chúng thành một sự kiện duy nhất rồi bỏ qua mọi thay đổi sau.
+You must understand event types and constrain effects by the provider's business transaction identifier, effect type, integration account, and relevant scope. A single transaction may also have distinct valid effects such as capture, refund, and adjustment; do not collapse them into one event and ignore all subsequent changes.
 
-Kiểm tra chữ ký hoặc nguồn gửi, đối chiếu dữ liệu và quyết định chuyển trạng thái phải đi cùng nhau. Webhook xác thực đúng nhưng tham chiếu sai số tiền hoặc sai người nhận không được tự động tạo số dư.
+Sender or signature verification, data matching, and state transition decisions must go together. A properly authenticated webhook referencing the wrong amount or wrong recipient must not automatically create balance.
 
-### 10.3. Lưu dấu chống trùng phải cùng ranh giới với tác động
+### 10.3. Deduplication Markers Must Share the Same Boundary as the Effect
 
-Nếu đánh dấu đã xử lý trước rồi tiến trình dừng trước khi cộng tiền, hệ thống có thể bỏ sót khoản ghi có. Nếu cộng tiền trước rồi dừng trước khi đánh dấu, lần retry có thể cộng lại.
+If you mark an event as processed first and the process crashes before crediting, the system may miss the credit. If you credit first and crash before marking, a retry may credit again.
 
-Trong transaction cục bộ, dấu chống trùng, thay đổi số dư và mục sổ phải được commit cùng nhau. Nếu tác động nằm bên ngoài, cần hợp đồng idempotency hoặc đối soát tương ứng; không thể chỉ dựa vào một cờ trong cơ sở dữ liệu cục bộ.
+Within a local transaction, the deduplication marker, balance update, and ledger entries must be committed together. If the effect is external, an appropriate idempotency contract or reconciliation is required; you cannot rely solely on a flag in a local database.
 
-## 11. Hoàn tiền và điều chỉnh cũng là đường làm thay đổi tài sản
+## 11. Refunds and Adjustments Are Also Asset-Mutating Paths
 
-Hoàn tiền thường được xem như luồng hỗ trợ, nhưng nó có thể làm tiền rời hệ thống hoặc làm tăng quyền chi trong ví. Vì vậy, cần cùng mức kiểm soát như luồng thanh toán.
+Refunds are often treated as a support workflow, yet they can cause money to leave the system or increase spending entitlement in a wallet. Therefore, they require the same level of control as payment flows.
 
-Với một giao dịch gốc và cùng tiền tệ, đặt:
+For an original transaction in the same currency, let:
 
-- `C`: ngân sách hoàn được xác định từ giao dịch và chính sách.
-- `R`: tổng hoàn đã thành công.
-- `P`: tổng đang giữ cho các lệnh hoàn chưa có kết quả cuối.
-- `x`: khoản hoàn mới.
+- `C`: refund budget determined from the transaction and policy.
+- `R`: total successful refunds.
+- `P`: total held for pending refund commands without a final outcome.
+- `x`: new refund amount.
 
-Điều kiện cơ bản:
+Basic conditions:
 
 ~~~text
 x > 0
 R + P + x <= C
 ~~~
 
-Đây chưa phải toàn bộ điều kiện. Cần kiểm tra dòng hàng, số lượng, giảm giá đã phân bổ, người nhận, trạng thái trả hàng và thẩm quyền phê duyệt. Ngân sách thanh toán còn dư không cho phép hoàn thêm cho một dòng hàng đã được hoàn đủ.
+These are not all the conditions. You must check line items, quantities, allocated discounts, recipient, return status, and approval authority. Remaining payment budget does not permit refunding more for a line item that has already been fully refunded.
 
-Không lấy giá bán hiện tại để tính lại quyền hoàn của giao dịch cũ. Không tin trường `refundableAmount` do client gửi. Quyết định duyệt phải gắn với đúng nội dung, số tiền và phiên bản hồ sơ.
+Do not use current catalog selling prices to recalculate refund entitlement for an old transaction. Do not trust a `refundableAmount` field sent by the client. Approval decisions must be bound to the exact content, amount, and record version.
 
-Với điều chỉnh số dư thủ công, cần lưu căn cứ, người đề nghị, người duyệt nếu có và giao dịch đối ứng. Hạn mức theo nhân viên hoặc tổng trong một khoảng thời gian cũng cần được giữ nhất quán nếu đó là điều kiện bắt buộc, thay vì chỉ kiểm tra riêng từng yêu cầu.
+For manual balance adjustments, record the justification, requester, approver if applicable, and contra transaction. Per-staff limits or aggregate limits over a time window must also be kept consistent if mandatory, rather than checking each request in isolation.
 
-## 12. Kiểm thử theo invariant tiền tệ
+## 12. Testing by Monetary Invariants
 
-Mỗi tình huống cần kiểm tra cả kết quả API và trạng thái tài sản sau commit.
+Each scenario should verify both the API outcome and the post-commit asset state.
 
-| Tình huống | Thiết lập và thao tác kiểm thử | Điều cần chứng minh |
+| Scenario | Test Setup and Action | What Must Be Proven |
 | --- | --- | --- |
-| Số tiền âm hoặc bằng không | Gửi lệnh chi, giữ hoặc hoàn với giá trị không dương | Không phát sinh tác động tài chính |
-| Sai tiền tệ hoặc đơn vị | Dùng USD cho tài khoản VND; đổi quy ước cent và đơn vị chính | Bị từ chối hoặc chuyển đổi đúng quy trình đã quy định |
-| Tràn số | Dùng giá trị gần giới hạn kiểu số | Không quay vòng thành số âm hoặc số nhỏ |
-| Hai lần chi đồng thời | Ví có 1.000.000 đồng, hai lệnh 700.000 đồng tranh chấp | Không có tổng quyền chi được chấp nhận vượt khả dụng |
-| Lỗi giữa chuyển tiền | Gây lỗi sau ghi nợ nhưng trước ghi có trong transaction cục bộ | Không commit một phía |
-| Sử dụng khoản giữ hai lần | Retry hoặc hai worker cùng xử lý một hold | Chỉ một lần ghi nợ theo quyền giữ |
-| Giải phóng và sử dụng cạnh tranh | Job hết hạn chạy cùng worker thanh toán | Không vừa trả tiền khả dụng vừa cấp quyền lợi thanh toán |
-| Callback trùng | Phát lại cùng event và các event khác của cùng giao dịch | Chỉ ghi nhận các tác động nghiệp vụ hợp lệ |
-| Sai đối tượng | Dùng ví, hold hoặc payment thuộc người khác hoặc tenant khác | Không phát sinh thay đổi hoặc tiết lộ dữ liệu trái quyền |
-| Khoản chờ chưa xác nhận | Tạo tiền nạp ở trạng thái chờ rồi thử chi | Không dùng nguồn chưa đủ điều kiện |
-| Chia nhỏ hoàn tiền | Hoàn nhiều phần, gồm trường hợp có phân bổ làm tròn | Tổng hoàn không vượt quyền lợi đã chốt |
-| Timeout bên ngoài | Bên ngoài đã thực hiện nhưng phản hồi bị mất | Không ghi có, ghi nợ hoặc hoàn thêm lần nữa |
-| Projection chậm | Cố ý làm chậm bản sao hiển thị | Nơi quyết định chi vẫn giữ đúng hạn mức |
-| Điều chỉnh từ bên ngoài | Ghi nhận đảo giao dịch sau khi tiền đã được dùng | Sổ phản ánh trung thực và quyền chi xử lý đúng chính sách |
+| Negative or zero amount | Send spend, hold, or refund command with non-positive value | No financial effect occurs |
+| Wrong currency or unit | Use USD on a VND account; swap cent and major unit conventions | Rejected or converted via defined process |
+| Numeric overflow | Use values near numeric type bounds | Does not wrap around into negative or small values |
+| Concurrent double spend | Wallet has 1,000,000 VND, two 700,000 VND commands contend | Total accepted spending entitlement does not exceed available |
+| Mid-transfer failure | Inject failure after debit but before credit in local transaction | No one-sided commit |
+| Double hold capture | Retry or two workers process the same hold concurrently | Only one debit against the hold entitlement |
+| Contending release and capture | Expiration job runs concurrently with payment worker | Does not both return available funds and grant payment entitlement |
+| Duplicate callbacks | Replay same event and different events for the same transaction | Only valid business effects are recorded |
+| Wrong object | Use wallet, hold, or payment belonging to another user or tenant | No unauthorized mutation or data disclosure |
+| Unconfirmed pending funds | Create deposit in pending state and attempt to spend | Does not use ineligible funding source |
+| Split refunds | Refund in multiple parts, including rounded allocations | Total refunded does not exceed finalized entitlement |
+| External timeout | External side executed but response was lost | No duplicate credit, debit, or refund |
+| Lagging projection | Intentionally delay display replica | Spend decision point still enforces the limit |
+| External adjustment | Record reversal after funds have already been spent | Ledger reflects truth and spend rights follow policy |
 
-Kiểm thử đồng thời cần buộc các luồng thực sự tranh chấp, chẳng hạn dùng điểm đồng bộ trước thao tác giữ tiền. Hai request tuần tự không chứng minh được cơ chế chống chi hai lần.
+Concurrency tests must force threads to genuinely contend, such as using a synchronization barrier before the hold operation. Two sequential requests do not prove double-spend protection.
 
-Nên chạy kiểm thử transaction với cơ sở dữ liệu thật hoặc môi trường có ngữ nghĩa tương ứng. Mock repository không chứng minh được hành vi khóa, ràng buộc duy nhất hoặc rollback.
+Transaction tests should run against a real database or an environment with equivalent semantics. Mock repositories do not prove locking behavior, unique constraints, or rollback.
 
-Có thể dùng kiểm thử sinh chuỗi thao tác: ghi có hợp lệ, giữ, sử dụng, giải phóng, hoàn, retry và nhận callback. Sau mỗi transaction đã commit, kiểm tra:
+Property-style sequence tests can generate valid credits, holds, captures, releases, refunds, retries, and callbacks. After each committed transaction, assert:
 
 ~~~text
-số dư tổng hợp khớp các mục sổ đã có hiệu lực
-tổng khoản giữ khớp các hold còn hiệu lực theo mô hình
-khả dụng khớp công thức đã chọn
-mỗi tác động nghiệp vụ có đúng số lần cho phép
-các phép cân bằng được giữ theo từng tiền tệ và phạm vi sổ
+aggregated balance matches effective ledger entries
+total holds match active holds per the model
+available matches the chosen formula
+each business effect occurs at most the permitted number of times
+conservation checks hold per currency and ledger scope
 ~~~
 
-Nếu có nợ hoặc điều chỉnh ngoại lệ, bộ kiểm tra phải dùng invariant tương ứng với trạng thái đó, thay vì áp đặt điều kiện không âm cho mọi trường hợp.
+If debt or exceptional adjustments exist, the test suite must apply the invariants corresponding to that state rather than enforcing non-negativity in all cases.
 
-## 13. Đối soát và dấu vết để giải thích tiền
+## 13. Reconciliation and Audit Trail to Explain Money
 
-Có ít nhất ba lớp cần kiểm tra quan hệ:
+There are at least three layers whose relationships must be verified:
 
-1. **Trong nội bộ:** số dư tổng hợp so với các mục sổ.
-2. **Khoản giữ:** tổng đã giữ so với các bản ghi giữ và trạng thái giao dịch.
-3. **Với bên ngoài:** lệnh, kết quả nhà cung cấp và giao dịch quyết toán hoặc báo cáo liên quan.
+1. **Internal:** aggregated balances versus ledger entries.
+2. **Holds:** total held versus hold records and transaction states.
+3. **External:** commands, provider outcomes, and settlement transactions or reports.
 
-Đối soát không phải chỉ so tổng tiền cuối ngày. Hai sai sót ngược chiều có thể bù nhau về tổng nhưng vẫn phân bổ sai cho từng người dùng. Cần đối chiếu ở mức giao dịch, tài khoản, tiền tệ và trạng thái phù hợp.
+Reconciliation is not merely comparing end-of-day totals. Two opposing errors can cancel out in the aggregate total while still misallocating funds per user. Reconciliation must check at the transaction, account, currency, and appropriate status level.
 
-Dấu vết nên cho phép nối chuỗi:
+The audit trail should allow linking the chain:
 
 ~~~text
 businessOperationId
-  -> holdId hoặc decisionId
+  -> holdId or decisionId
   -> ledgerTransactionId
   -> externalTransactionId
   -> reconciliationResult
 ~~~
 
-Ghi số tiền, tiền tệ, tenant, tài khoản, chủ thể thực hiện và thời gian cần thiết để truy nguyên. Tránh đưa bí mật thanh toán hoặc token đầy đủ vào log.
+Record amounts, currency, tenant, account, acting subject, and timestamps needed for traceability. Avoid putting payment secrets or full tokens into logs.
 
-Các tín hiệu cần điều tra gồm số dư không khớp sổ, khoản giữ treo lâu, giao dịch ngoài thành công nhưng chưa ghi nhận, nhiều lần thử với các khóa khác nhau trên cùng quyền lợi và điều chỉnh thủ công bất thường.
+Signals requiring investigation include balances mismatching the ledger, long-stuck holds, external successes not yet recorded internally, repeated attempts with different keys on the same entitlement, and unusual manual adjustments.
 
-Không tự đặt lại số dư chỉ để làm hết cảnh báo. Phải xác định nguồn sai lệch và thực hiện điều chỉnh có căn cứ, có quyền và có lịch sử. Đối soát giúp phát hiện, phục hồi; nó không thay thế kiểm soát nguyên tử tại lúc cấp quyền chi.
+Do not manually reset balances merely to clear alerts. Identify the root cause of the discrepancy and perform an authorized, justified adjustment with history. Reconciliation enables detection and recovery; it does not replace atomic enforcement at spend authorization time.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài 1: sử dụng khoản giữ có làm giảm khả dụng thêm không?
+### Exercise 1: Does capturing a hold further reduce available funds?
 
-Ví có `B = 900.000`, `H = 250.000`. Hệ thống sử dụng toàn bộ khoản giữ 250.000 đồng để thanh toán.
+A wallet has `B = 900,000`, `H = 250,000`. The system captures the entire 250,000 VND hold for payment.
 
-**Gợi ý trả lời:** trước thao tác, khả dụng là 650.000 đồng. Sau thao tác, `B = 650.000`, `H = 0`, khả dụng vẫn 650.000 đồng. Trừ khả dụng thêm một lần nữa sẽ giữ hoặc trừ tiền hai lần về mặt quyền chi.
+**Suggested answer:** Before the operation, available funds are 650,000 VND. Afterward, `B = 650,000`, `H = 0`, and available funds remain 650,000 VND. Subtracting from available funds a second time would double-hold or double-deduct spending entitlement.
 
-### Bài 2: số dư luôn dương có chứng minh không mất tiền không?
+### Exercise 2: Does an always-positive balance prove no money was lost?
 
-Một callback nạp 400.000 đồng bị xử lý hai lần. Người dùng được cộng 800.000 đồng rồi chi 600.000 đồng. Số dư cuối vẫn dương.
+A 400,000 VND deposit callback is processed twice. The user is credited 800,000 VND and spends 600,000 VND. The final balance remains positive.
 
-**Gợi ý trả lời:** không. Nguồn ghi có đã tạo quyền lợi vượt giao dịch thực tế. Cần kiểm soát tính duy nhất của tác động nạp, xác minh dữ kiện và ghi nhận cùng transaction với dấu chống trùng.
+**Suggested answer:** No. The credit source created entitlement exceeding the actual transaction. You must enforce uniqueness of the deposit effect, verify the facts, and record it in the same transaction as the deduplication marker.
 
-### Bài 3: chuyển tiền hai cơ sở dữ liệu
+### Exercise 3: Transfer across two databases
 
-Ví nguồn và ví đích nằm ở hai dịch vụ, mỗi bên có cơ sở dữ liệu riêng. Lập trình viên bọc hai lời gọi HTTP trong transaction của dịch vụ nguồn.
+The source wallet and destination wallet reside in two services, each with its own database. A developer wraps two HTTP calls inside the source service's transaction.
 
-**Gợi ý trả lời:** transaction cục bộ không làm hai lời gọi thành một giao dịch nguyên tử xuyên dịch vụ. Cần một quy trình có trạng thái, giữ tiền, mã giao dịch ổn định, xử lý message trùng, kết quả chưa rõ và đối soát; lựa chọn cơ chế cụ thể phụ thuộc kiến trúc và hợp đồng.
+**Suggested answer:** A local transaction does not make two calls an atomic cross-service transaction. You need a stateful workflow, holds, stable transaction IDs, duplicate message handling, unknown-outcome handling, and reconciliation; the exact mechanism depends on the architecture and contracts.
 
-### Bài 4: tiền khuyến mãi có thể rút không?
+### Exercise 4: Can promotional funds be withdrawn?
 
-Ví hiển thị tổng 700.000 đồng, gồm 500.000 đồng tiền nạp và 200.000 đồng ưu đãi chỉ được mua hàng. Endpoint rút tiền chỉ kiểm tra tổng số dư.
+A wallet displays a total of 700,000 VND, consisting of 500,000 VND deposited cash and 200,000 VND purchase-only promotional credit. The withdrawal endpoint only checks the total balance.
 
-**Gợi ý trả lời:** cách kiểm tra đó có thể đổi quyền lợi khuyến mãi thành tiền rút được. Cần phân loại nguồn và điều kiện sử dụng, tính số dư đủ tư cách cho thao tác rút và bảo vệ việc trừ đúng nhóm số dư một cách nguyên tử.
+**Suggested answer:** That check can turn promotional entitlement into withdrawable cash. You must classify funding sources and usage conditions, compute the eligible balance for withdrawal, and atomically protect debiting the appropriate balance bucket.
 
-## 15. Các điểm cần ghi nhớ
+## 15. Key Takeaways
 
-Tiền và số dư là quyền lợi nghiệp vụ có nguồn gốc, chủ thể, tiền tệ và điều kiện sử dụng. Số dư đã ghi sổ, khoản giữ, khoản chờ và tiền khả dụng cần được phân biệt rõ.
+Money and balances are business entitlements with origin, subject, currency, and usage conditions. Posted balances, holds, pending amounts, and available funds must be clearly distinguished.
 
-Một thiết kế an toàn phải kiểm soát cả nơi tiền được tạo quyền lợi và nơi tiền được tiêu thụ. Biểu diễn chính xác ngăn sai số; sổ giải thích nguồn gốc; quyền theo đối tượng bảo vệ chủ thể; transaction và kiểm soát cạnh tranh giữ ngân sách; idempotency cùng tính duy nhất ngăn tác động trùng; đối soát xử lý chênh lệch với thực tế bên ngoài.
+A secure design must control both where monetary entitlements are created and where they are consumed. Exact representation prevents arithmetic errors; ledgers explain origin; object-level authorization protects subjects; transactions and concurrency control preserve budgets; idempotency and uniqueness prevent duplicate effects; reconciliation addresses discrepancies against external reality.
 
-Câu hỏi cốt lõi là: **Mỗi đơn vị tiền được phép sử dụng đến từ căn cứ nào, đang thuộc quyền ai và cơ chế nào bảo đảm nó chỉ được tiêu dùng trong giới hạn đã quy định?**
+The core question is: **From what basis does each spendable unit of money originate, whom does it belong to, and what mechanism ensures it is consumed only within defined limits?**

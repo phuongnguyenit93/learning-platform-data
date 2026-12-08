@@ -1,117 +1,117 @@
-# KMS, khóa mã hóa và phân tách quyền quản lý khóa
+# KMS, Encryption Keys, and Key Management Separation of Duties
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong một hệ thống sử dụng **Alibaba Cloud**, dữ liệu có thể được lưu ở Object Storage Service (OSS), ApsaraDB RDS, ổ đĩa Elastic Block Storage của ECS hoặc được xử lý trong ACK, Function Compute và các dịch vụ tích hợp sự kiện. Ngay cả khi dữ liệu đã mã hóa, ứng dụng vẫn có thể bị lộ thông tin nếu người có quyền đọc dữ liệu đồng thời được phép giải mã; ngược lại, một quản trị viên vô tình xóa khóa có thể khiến dữ liệu hợp lệ không còn khả năng phục hồi.
+In a system using **Alibaba Cloud**, data may be stored in Object Storage Service (OSS), ApsaraDB RDS, ECS Elastic Block Storage disks, or processed in ACK, Function Compute, and event-integrated services. Even when data is encrypted, an application can still leak information if a principal with permission to read data is also permitted to decrypt it; conversely, an administrator accidentally deleting a key can render valid data unrecoverable.
 
-**Key Management Service (KMS)** là dịch vụ quản lý vòng đời khóa mật mã và cung cấp các thao tác mật mã phục vụ ứng dụng hoặc dịch vụ đám mây tích hợp. KMS giúp bảo vệ, phân quyền, xoay vòng và theo dõi cách dùng khóa. Tuy nhiên, mức độ an toàn cuối cùng phụ thuộc vào việc thiết kế quyền truy cập dữ liệu, quyền sử dụng khóa, danh tính workload và quy trình vận hành.
+**Key Management Service (KMS)** is a service that manages cryptographic key lifecycles and provides cryptographic operations for applications or integrated cloud services. KMS helps protect, authorize, rotate, and track key usage. However, the ultimate level of security depends on how data access permissions, key usage permissions, workload identities, and operational procedures are designed.
 
-Bài thuộc chương **Bảo vệ dữ liệu và bí mật** của module **CLOUD_PROVIDERS_ALIBABA**, gắn với việc thiết kế và vận hành hạ tầng an toàn, có thể mở rộng, giám sát được và kiểm soát chi phí. Sau bài học, người học có thể:
+This lesson belongs to the **Data and Secrets Protection** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, tied to designing and operating secure, scalable, observable, and cost-controlled infrastructure. After this lesson, learners can:
 
-- Phân biệt dữ liệu gốc, **data encryption key (DEK)**, **key encryption key (KEK)**, KMS key và secret ứng dụng.
-- Chọn loại khóa KMS phù hợp với SSE của dịch vụ Alibaba Cloud hoặc mã hóa do ứng dụng tự thực hiện.
-- Mô tả **envelope encryption**, quy trình tạo và giải mã DEK, và metadata cần lưu để giải mã về sau.
-- Thiết kế **separation of duties (SoD)**: người quản trị khóa, người sử dụng khóa, người quản trị dữ liệu, người kiểm toán và người phê duyệt xóa khóa.
-- Phân biệt kiểm soát bằng **RAM policy**, **key policy** và **Application Access Point (AAP)** theo cách kết nối đến KMS.
-- Xây dựng kế hoạch xoay vòng, ngừng sử dụng, khôi phục, ghi log và kiểm thử từ chối truy cập.
+- Distinguish between plaintext data, **data encryption key (DEK)**, **key encryption key (KEK)**, KMS key, and application secret.
+- Choose the appropriate KMS key type for Alibaba Cloud service SSE or application-implemented encryption.
+- Describe **envelope encryption**, the DEK generation and decryption flow, and the metadata that must be stored for future decryption.
+- Design **separation of duties (SoD)**: key administrator, key user, data operator, auditor, and key deletion approver.
+- Distinguish controls using **RAM policy**, **key policy**, and **Application Access Point (AAP)** according to how KMS is accessed.
+- Build a plan for rotation, decommissioning, recovery, logging, and access-denial testing.
 
-## 2. Mã hóa dữ liệu và quản lý khóa giải quyết vấn đề nào?
+## 2. What Problems Do Data Encryption and Key Management Solve?
 
-### 2.1. Mã hóa không thay thế phân quyền
+### 2.1. Encryption Does Not Replace Authorization
 
-Hãy xét ứng dụng Spring Boot lưu PDF hóa đơn trong một OSS bucket. Bật SSE-KMS giúp bảo vệ nội dung object khi lưu trữ. Nhưng nếu API cho phép người dùng A tải object của người dùng B, OSS vẫn có thể trả về dữ liệu đã được giải mã cho một yêu cầu hợp lệ theo IAM. Vì thế cần ít nhất ba lớp độc lập:
+Consider a Spring Boot application storing invoice PDFs in an OSS bucket. Enabling SSE-KMS protects object content at rest. However, if the API allows user A to download user B's object, OSS may still return decrypted data for an IAM-valid request. Therefore, at least three independent layers are required:
 
-1. **Phân quyền nghiệp vụ:** người dùng nào được xem hóa đơn nào, tenant nào sở hữu dữ liệu nào.
-2. **Phân quyền dữ liệu:** role nào được đọc/ghi bucket, object, bảng RDS hoặc backup.
-3. **Phân quyền sử dụng khóa:** role nào được gọi thao tác tạo DEK, mã hóa, giải mã hoặc quản trị khóa.
+1. **Business authorization:** which user can view which invoice, and which tenant owns which data.
+2. **Data authorization:** which role can read/write buckets, objects, RDS tables, or backups.
+3. **Key usage authorization:** which role can invoke DEK generation, encryption, decryption, or key administration operations.
 
-Nguyên tắc là **chỉ cấp đúng quyền cần thiết** và kiểm tra những quyền không được cấp. KMS bảo vệ vật liệu khóa và kiểm soát thao tác mật mã; KMS không tự quyết định quyền sở hữu hóa đơn hoặc đơn hàng.
+The principle is **granting only the necessary permissions** and testing ungranted permissions. KMS protects key material and controls cryptographic operations; KMS does not itself decide invoice or order ownership.
 
-### 2.2. Thuật ngữ phải tách bạch
+### 2.2. Terms That Must Be Kept Distinct
 
-| Thuật ngữ | Vai trò | Ví dụ |
+| Term | Role | Example |
 | --- | --- | --- |
-| Plaintext | Dữ liệu chưa mã hóa | PDF hóa đơn, số định danh khách hàng |
-| Ciphertext | Dữ liệu đã mã hóa | File mã hóa trong OSS, trường nhạy cảm đã mã hóa trong DB |
-| DEK / data key | Khóa đối xứng trực tiếp mã hóa nội dung | Khóa AES-256 riêng cho một file hoặc một nhóm bản ghi |
-| KEK / wrapping key | Khóa dùng để bảo vệ DEK, thường là một KMS key | KMS key của ứng dụng hóa đơn |
-| Customer Master Key (**CMK**) | Khóa do khách hàng tạo và quản trị vòng đời trong KMS | Khóa CMK dành riêng cho dữ liệu hóa đơn production |
-| Default key / service key | Khóa mặc định phục vụ mã hóa phía server của các dịch vụ Alibaba Cloud | Khóa mặc định mà OSS sử dụng khi bật SSE-KMS |
-| Secret | Giá trị bí mật ứng dụng, không đồng nghĩa khóa KMS | Mật khẩu RDS, token bên thứ ba, API credential |
-| Alias | Tên tham chiếu thuận tiện tới khóa | Alias theo ứng dụng và môi trường; phải kiểm soát quyền đổi alias |
-| Key version | Phiên bản vật liệu khóa được sinh khi rotation | Các phiên bản cũ vẫn cần thiết để giải mã dữ liệu cũ |
+| Plaintext | Unencrypted data | Invoice PDF, customer identification number |
+| Ciphertext | Encrypted data | Encrypted file in OSS, encrypted sensitive field in DB |
+| DEK / data key | Symmetric key that directly encrypts content | Dedicated AES-256 key for a file or group of records |
+| KEK / wrapping key | Key used to protect a DEK, usually a KMS key | KMS key of the invoicing application |
+| Customer Master Key (**CMK**) | Key created and lifecycle-managed by the customer in KMS | Dedicated CMK for production invoice data |
+| Default key / service key | Default key serving server-side encryption of Alibaba Cloud services | Default key used by OSS when SSE-KMS is enabled |
+| Secret | Application secret value, not synonymous with a KMS key | RDS password, third-party token, API credential |
+| Alias | Convenient reference name to a key | Alias by application and environment; permission to change alias must be controlled |
+| Key version | Version of key material generated during rotation | Old versions remain necessary to decrypt historical data |
 
-**Mấu chốt:** người có quyền xem metadata của khóa không nhất thiết được phép dùng khóa để giải mã; người có quyền dùng khóa cũng không nên mặc định có quyền vô hiệu hóa hoặc xóa khóa. Quyền giải mã **một mình** chưa đủ đọc dữ liệu nếu principal không truy cập được ciphertext, nhưng việc kết hợp hai quyền sẽ tạo ra đường truy cập rõ ràng tới plaintext.
+**Key takeaway:** someone permitted to view key metadata is not necessarily permitted to use the key to decrypt; someone permitted to use a key should not by default have permission to disable or delete it. Decryption permission **alone** is not enough to read data if the principal cannot access the ciphertext, but combining both permissions creates a clear path to plaintext.
 
-### 2.3. Ba mục tiêu bảo mật khi chọn khóa
+### 2.3. Three Security Objectives When Choosing Keys
 
-- **Confidentiality:** tránh để dữ liệu bị đọc trái phép; quản lý quyền truy cập ciphertext và thao tác giải mã.
-- **Integrity:** chống sửa ciphertext/metadata và kiểm tra tính toàn vẹn bằng thuật toán có xác thực như AES-GCM khi ứng dụng tự mã hóa.
-- **Availability:** giữ khả năng dùng khóa khi cần; tránh mất khóa, xóa nhầm, hết hạn vật liệu khóa hoặc phụ thuộc một đường kết nối KMS duy nhất.
+- **Confidentiality:** prevent unauthorized reading of data; manage access to ciphertext and decryption operations.
+- **Integrity:** prevent tampering with ciphertext/metadata and verify integrity using an authenticated algorithm such as AES-GCM when the application performs its own encryption.
+- **Availability:** preserve the ability to use keys when needed; avoid key loss, accidental deletion, key material expiration, or dependence on a single KMS connection path.
 
-Quy định lưu giữ dữ liệu, vị trí region, khóa do ai sở hữu, khả năng phục hồi, giới hạn độ trễ và chi phí thao tác mật mã cũng ảnh hưởng đến thiết kế.
+Data retention regulations, region placement, key ownership, recoverability, latency limits, and cryptographic operation costs also influence the design.
 
-## 3. Chọn khóa và cơ chế mã hóa trong Alibaba Cloud KMS
+## 3. Choosing Keys and Encryption Mechanisms in Alibaba Cloud KMS
 
-Theo cách phân loại KMS hiện hành, có **default keys** phục vụ mã hóa phía server của dịch vụ tích hợp và **CMK** do khách hàng tạo để quản lý linh hoạt hơn. Đối với CMK, có thể chọn mức bảo vệ bằng phần mềm, phần cứng HSM hoặc các tùy chọn khóa bên ngoài theo phạm vi tính năng hiện có.
+Under the current KMS classification, there are **default keys** for server-side encryption of integrated services and **CMKs** created by customers for more flexible management. For CMKs, you can choose software protection, HSM hardware protection, or external key options depending on the available feature scope.
 
-| Lựa chọn | Trường hợp phù hợp | Quyền kiểm soát và đánh đổi |
+| Option | Suitable Use Case | Control and Trade-offs |
 | --- | --- | --- |
-| SSE-OSS | Cần mã hóa object tại nơi lưu, chưa có nhu cầu quản lý KMS key riêng | OSS quản lý khóa; ít thao tác vận hành nhất |
-| SSE-KMS với default/service key | Cần mã hóa tại chỗ bằng khóa mặc định cho dịch vụ cloud tích hợp | Triển khai thuận tiện; quyền quản trị, thay đổi và phạm vi dùng khóa có giới hạn |
-| KMS CMK bảo vệ bằng phần mềm | Cần chính sách khóa riêng, audit, rotation, mã hóa trong ứng dụng | Chủ động hơn về vòng đời và phân quyền; phát sinh chi phí instance/khóa/call |
-| KMS CMK bảo vệ bằng HSM | Yêu cầu bảo vệ khóa bằng phần cứng hoặc tiêu chí tuân thủ đặc biệt | Cần cấu hình HSM/instance và cân nhắc độ sẵn sàng, chi phí |
-| Khóa bên ngoài / BYOK | Tổ chức có quy trình sở hữu vật liệu khóa hoặc yêu cầu hybrid | Phải quản lý nguồn vật liệu, phụ thuộc bên ngoài, thủ tục phục hồi và khả năng tích hợp |
+| SSE-OSS | Need object encryption at rest without needing custom KMS key management | OSS manages keys; fewest operational tasks |
+| SSE-KMS with default/service key | Need encryption at rest using a default key for integrated cloud services | Convenient to deploy; limited administrative control, modification, and key usage scope |
+| Software-protected KMS CMK | Need custom key policy, audit, rotation, application-level encryption | More control over lifecycle and permissions; incurs instance/key/call costs |
+| HSM-protected KMS CMK | Require hardware-backed key protection or specific compliance criteria | Requires HSM/instance configuration and consideration of availability and cost |
+| External key / BYOK | Organization has key material ownership processes or hybrid requirements | Must manage material source, external dependencies, recovery procedures, and integration compatibility |
 
-**Không đồng nhất các lựa chọn:** default key phục vụ mã hóa của các dịch vụ Alibaba Cloud; để ứng dụng tự gọi API mật mã và quản lý DEK, thông thường cần một **CMK thích hợp** trong KMS instance. Không nên đưa mật khẩu DB vào vị trí được thiết kế cho KMS key; muốn quản lý mật khẩu và rotation phải xem **KMS Secrets Manager** cùng với quyền đọc secret.
+**Do not conflate options:** a default key serves encryption for Alibaba Cloud services; for an application to call cryptographic APIs directly and manage DEKs, an appropriate **CMK** in a KMS instance is typically needed. Do not put a DB password into a slot designed for a KMS key; to manage passwords and rotation, look at **KMS Secrets Manager** together with secret read permissions.
 
-### 3.1. Mã hóa tại nơi lưu, trên đường truyền và tại ứng dụng
+### 3.1. Encryption at Rest, in Transit, and at the Application Level
 
-| Vị trí bảo vệ | Cơ chế thường gặp | Điều còn phải xử lý |
+| Protection Layer | Common Mechanism | What Still Needs to Be Handled |
 | --- | --- | --- |
-| **At rest** trong OSS | SSE-OSS hoặc SSE-KMS | Ai được GetObject? Quyền KMS có phù hợp? Object cũ có được mã hóa chưa? |
-| **At rest** của RDS/ổ đĩa | Tính năng encryption của dịch vụ, tùy loại/edition | Quyền truy vấn DB, sao lưu, snapshot, cấu hình khóa và tác động khóa bị vô hiệu hóa |
-| **In transit** | HTTPS/TLS, kết nối DB qua TLS | Chứng chỉ, xác thực hai phía nếu cần, nơi kết thúc TLS |
-| **Application level** | Mã hóa trường dữ liệu hoặc file bằng DEK trước khi ghi | Quản lý DEK/nonce/tag/metadata, thiết kế tìm kiếm, độ trễ và quyền giải mã |
+| **At rest** in OSS | SSE-OSS or SSE-KMS | Who can call GetObject? Are KMS permissions appropriate? Are older objects encrypted yet? |
+| **At rest** in RDS/disks | Service encryption features, depending on type/edition | DB query permissions, backups, snapshots, key configuration, and impact of a disabled key |
+| **In transit** | HTTPS/TLS, DB connections over TLS | Certificates, mutual authentication if needed, TLS termination points |
+| **Application level** | Encrypting fields or files with a DEK before writing | Managing DEK/nonce/tag/metadata, search design, latency, and decryption permissions |
 
-Bật mã hóa của bucket hay DB không làm thay đổi logic **xác thực và phân quyền nghiệp vụ**. Đối với dữ liệu cần cô lập theo tenant, cân nhắc khóa hoặc chính sách khóa riêng theo nhóm dữ liệu nếu yêu cầu và chi phí cho phép.
+Enabling bucket or DB encryption does not change **authentication and business authorization** logic. For data requiring tenant isolation, consider separate keys or key policies per data group if requirements and budget allow.
 
-## 4. Envelope encryption: bảo vệ dữ liệu bằng hai lớp khóa
+## 4. Envelope Encryption: Protecting Data with Two Key Layers
 
-### 4.1. Tại sao không gọi KMS để mã hóa mọi byte?
+### 4.1. Why Not Call KMS to Encrypt Every Byte?
 
-Nếu ứng dụng phải gửi toàn bộ một file nhiều megabyte tới KMS để mã hóa, khối lượng truyền, chi phí, quota và độ trễ sẽ tăng. **Envelope encryption** dùng một DEK ngẫu nhiên để mã hóa dữ liệu tại nơi xử lý, sau đó nhờ một KMS key bảo vệ DEK. KMS quản lý khóa gốc, còn ứng dụng không cần lưu DEK ở dạng rõ lâu dài.
+If an application had to send an entire multi-megabyte file to KMS for encryption, network traffic, cost, quota usage, and latency would increase. **Envelope encryption** uses a random DEK to encrypt data where it is processed, and then uses a KMS key to protect the DEK. KMS manages the root key, while the application does not need to store the DEK in plaintext long-term.
 
 ~~~mermaid
 flowchart LR
   KMS["Alibaba Cloud KMS<br/>CMK / KEK"]
-  APP["Ứng dụng Spring Boot<br/>ACK / ECS / Function Compute"]
+  APP["Spring Boot Application<br/>ACK / ECS / Function Compute"]
   STORE[("OSS / RDS<br/>ciphertext + wrapped DEK + metadata")]
-  KMS -->|"GenerateDataKey: DEK rõ + DEK đã bọc"| APP
-  APP -->|"AES-GCM mã hóa nội dung cục bộ"| STORE
-  STORE -->|"Ciphertext và wrapped DEK"| APP
-  APP -->|"Decrypt(wrapped DEK, tham số)"| KMS
-  KMS -->|"DEK rõ sau kiểm tra quyền"| APP
-  APP -->|"AES-GCM giải mã, xác minh tag"| APP
+  KMS -->|"GenerateDataKey: plaintext DEK + wrapped DEK"| APP
+  APP -->|"AES-GCM encrypt content locally"| STORE
+  STORE -->|"Ciphertext and wrapped DEK"| APP
+  APP -->|"Decrypt(wrapped DEK, parameters)"| KMS
+  KMS -->|"Plaintext DEK after permission check"| APP
+  APP -->|"AES-GCM decrypt, verify tag"| APP
 ~~~
 
-**Luồng mã hóa:**
+**Encryption flow:**
 
-1. Ứng dụng được xác thực gọi **GenerateDataKey** trên một CMK thích hợp, yêu cầu DEK có độ dài phù hợp (chẳng hạn 32 byte cho AES-256).
-2. KMS trả về **DEK dạng rõ** để mã hóa tại ứng dụng và **DEK đã mã hóa** bằng CMK. Với giao diện API tương ứng, lưu cả thông số liên quan như thuật toán, IV và AAD cần cho việc giải mã DEK sau này.
-3. Ứng dụng dùng DEK rõ với thư viện mật mã tin cậy, ví dụ **AES-256-GCM**, tự sinh nonce/IV thích hợp cho lần mã hóa nội dung, kiểm tra không tái sử dụng nonce với cùng khóa, và tạo ciphertext cùng authentication tag.
-4. Ghi **ciphertext nội dung**, wrapped DEK, ID khóa KMS, metadata thuật toán, IV/nonce và tag. Không lưu DEK rõ vào database, object metadata hoặc log.
-5. Giải phóng/ghi đè bản sao plaintext DEK trong bộ nhớ trong giới hạn ngôn ngữ và thư viện thực tế; giảm thời gian tồn tại của secret, không giả định garbage collection đồng nghĩa xóa an toàn.
+1. The authenticated application calls **GenerateDataKey** on an appropriate CMK, requesting a DEK of suitable length (such as 32 bytes for AES-256).
+2. KMS returns the **plaintext DEK** for application-side encryption and the **DEK encrypted** by the CMK. With the corresponding API interface, also store related parameters such as algorithm, IV, and AAD required for later DEK decryption.
+3. The application uses the plaintext DEK with a trusted cryptographic library, such as **AES-256-GCM**, generates an appropriate nonce/IV for that content encryption operation, ensures the nonce is never reused with the same key, and produces the ciphertext and authentication tag.
+4. Write the **content ciphertext**, wrapped DEK, KMS key ID, algorithm metadata, IV/nonce, and tag. Do not store the plaintext DEK in the database, object metadata, or logs.
+5. Clear/overwrite the plaintext DEK copy in memory within practical language and library limits; minimize secret lifetime and do not assume garbage collection equals secure erasure.
 
-**Luồng giải mã:**
+**Decryption flow:**
 
-1. Trước tiên xác thực người gọi và kiểm tra quyền đọc **đúng bản ghi/tenant**.
-2. Ứng dụng tải ciphertext cùng wrapped DEK và metadata cần thiết.
-3. Với danh tính được cấp quyền, gọi **Decrypt** của KMS để mở wrapped DEK.
-4. Sử dụng DEK rõ và các tham số AES-GCM đã lưu để giải mã; thư viện phải kiểm tra authentication tag trước khi trả plaintext.
-5. Loại bỏ DEK rõ khỏi bộ nhớ theo khả năng thực tế, và chỉ ghi log metadata cần thiết để truy vết, không ghi plaintext/DEK.
+1. First authenticate the caller and check permission to read **the exact record/tenant**.
+2. The application fetches the ciphertext together with the wrapped DEK and required metadata.
+3. Using an authorized identity, call KMS **Decrypt** to unwrap the wrapped DEK.
+4. Use the plaintext DEK and saved AES-GCM parameters to decrypt; the library must verify the authentication tag before returning plaintext.
+5. Remove the plaintext DEK from memory as practically as possible, and log only metadata needed for tracing—never log plaintext or the DEK.
 
-Mô hình lưu trữ khái niệm:
+Conceptual storage model:
 
 ~~~json
 {
@@ -128,9 +128,9 @@ Mô hình lưu trữ khái niệm:
 }
 ~~~
 
-Đây là **mô hình metadata**, không phải định dạng phản hồi cố định của mọi phiên bản KMS SDK. Với API như GenerateDataKey trên KMS 3.0, cần bảo toàn **CiphertextBlob, Iv, Algorithm và Aad** theo yêu cầu của API. Dữ liệu nhạy cảm trong AAD hoặc metadata cũng phải được bảo vệ riêng. Khi triển khai, chỉ lưu những trường thực sự cần và chuẩn hóa định dạng/phiên bản để bảo đảm tương thích lâu dài.
+This is a **metadata model**, not a fixed response format across all KMS SDK versions. With APIs such as GenerateDataKey on KMS 3.0, you must preserve **CiphertextBlob, Iv, Algorithm, and Aad** as required by the API. Sensitive data in AAD or metadata must also be protected separately. When implementing, store only the fields actually needed and standardize format/versioning for long-term compatibility.
 
-### 4.2. Pseudocode an toàn về mặt luồng xử lý
+### 4.2. Flow-Safe Pseudocode
 
 ~~~text
 function encryptInvoice(invoice, authenticatedTenant):
@@ -164,81 +164,81 @@ function decryptInvoice(invoiceId, caller):
         bestEffortClear(dataKey.plaintext)
 ~~~
 
-Pseudocode tách hai lớp metadata: **thông số dùng để KMS mở wrapped DEK** và **thông số dùng để AES-GCM mã hóa payload**. Không trộn IV của hai thao tác. Dữ liệu AAD dùng trong mã hóa và giải mã phải khớp, nếu không sẽ thất bại kiểm tra tính xác thực.
+The pseudocode separates two metadata layers: **parameters used by KMS to unwrap the wrapped DEK** and **parameters used by AES-GCM to encrypt the payload**. Do not mix the IVs of the two operations. The AAD used during encryption and decryption must match; otherwise authentication verification will fail.
 
-### 4.3. Khi nào ứng dụng không cần tự triển khai envelope encryption?
+### 4.3. When Does an Application Not Need to Implement Envelope Encryption Itself?
 
-Nếu chỉ cần bảo vệ object trong OSS ở trạng thái lưu trữ, **SSE-KMS** thường giảm số bước mã hóa ở tầng ứng dụng: dịch vụ cloud quản lý DEK và thực hiện mã hóa/giải mã phía server. Tự triển khai application-level encryption chỉ khi mô hình đe dọa hoặc yêu cầu tuân thủ cần lớp bảo vệ bổ sung (ví dụ: bảo vệ dữ liệu khỏi người có quyền trực tiếp đọc object tại service). Cách này tăng độ phức tạp của tìm kiếm, chia sẻ, backup, rotation và phục hồi.
+If you only need to protect objects in OSS at rest, **SSE-KMS** usually reduces encryption steps at the application tier: the cloud service manages DEKs and performs server-side encryption/decryption. Implement application-level encryption yourself only when the threat model or compliance requirements call for an extra layer of protection (for example, protecting data from principals who have direct permission to read objects in the service). That approach increases the complexity of search, sharing, backup, rotation, and recovery.
 
-## 5. Phân tách quyền quản lý khóa (separation of duties)
+## 5. Key Management Separation of Duties
 
-### 5.1. Các vai trò và đường truy cập
+### 5.1. Roles and Access Paths
 
-Tổ chức nên tách **người có quyền thay đổi khóa** khỏi **người có quyền dùng khóa**, **người quản trị dữ liệu** và **người kiểm toán**. Ví dụ kiến trúc quản trị production:
+Organizations should separate **those who can modify keys** from **those who can use keys**, **data operators**, and **auditors**. Example production governance architecture:
 
-| Vai trò | Được phép | Không được phép theo thiết kế |
+| Role | Permitted | Disallowed by Design |
 | --- | --- | --- |
-| **KMS Key Administrator** | Tạo, gán chính sách, theo dõi và quản trị vòng đời những khóa được giao | Gọi giải mã/GenerateDataKey thay cho ứng dụng, đọc dữ liệu nghiệp vụ |
-| **Crypto User — ứng dụng hóa đơn** | GenerateDataKey/Decrypt chỉ trên CMK hóa đơn; thao tác OSS trên đúng bucket/prefix | Tạo/xóa/disable khóa, xem dữ liệu tenant ngoài quyền nghiệp vụ |
-| **OSS/RDS Data Operator** | Quản trị dữ liệu, backup hoặc chỉ thao tác cần thiết trong môi trường phụ trách | Toàn quyền giải mã mọi CMK hoặc sửa chính sách KMS |
-| **Security Auditor** | Xem inventory, trạng thái, key policy, bản ghi ActionTrail/SLS phù hợp | Thay policy, sử dụng khóa để giải mã hoặc xóa log |
-| **Approver / Break-glass** | Phê duyệt thao tác rủi ro cao, khôi phục quyền khi có sự cố với kiểm soát bổ sung | Hoạt động thường trực bằng quyền quản trị tối cao |
+| **KMS Key Administrator** | Create, assign policies, monitor, and manage lifecycle of assigned keys | Call Decrypt/GenerateDataKey on behalf of applications, read business data |
+| **Crypto User — invoice app** | GenerateDataKey/Decrypt only on the invoice CMK; OSS operations on the right bucket/prefix | Create/delete/disable keys, view tenant data outside business permissions |
+| **OSS/RDS Data Operator** | Administer data, backups, or only required operations in the assigned environment | Full decryption permission across all CMKs or modifying KMS policies |
+| **Security Auditor** | View inventory, status, key policies, and relevant ActionTrail/SLS records | Modify policies, use keys to decrypt, or delete logs |
+| **Approver / Break-glass** | Approve high-risk operations, restore access during incidents with additional controls | Operate routinely using supreme administrative privileges |
 
-Phân tách này phải có hiệu lực **qua tất cả cơ chế cấp quyền**, không chỉ qua tên nhóm. Một IAM/RAM policy cấp rộng có thể làm hỏng ý định phân tách đã đặt trong key policy. Người được quyền đổi key policy hoặc tag dùng để cấp quyền là nhóm có rủi ro đặc biệt cao, vì họ có thể tạo đường truy cập mới.
+This separation must hold **across all authorization mechanisms**, not merely in group names. A broad IAM/RAM policy can defeat the separation intended in a key policy. Principals permitted to modify key policies or tags used for authorization are an especially high-risk group because they can create new access paths.
 
 ~~~mermaid
 flowchart TB
-  APPROVER["Người phê duyệt / break-glass"]
-  ADMIN["Key Admin<br/>quản trị vòng đời"]
-  CRYPTO["Ứng dụng<br/>thao tác mật mã"]
-  DATA["Data Operator<br/>quản trị storage/DB"]
-  AUD["Auditor<br/>đọc log và policy"]
+  APPROVER["Approver / break-glass"]
+  ADMIN["Key Admin<br/>lifecycle administration"]
+  CRYPTO["Application<br/>cryptographic operations"]
+  DATA["Data Operator<br/>storage/DB administration"]
+  AUD["Auditor<br/>read logs and policies"]
   KEY[("KMS CMK<br/>invoice-prod")]
-  DB[("OSS/RDS dữ liệu")]
+  DB[("OSS/RDS data")]
   LOG[("ActionTrail / SLS")]
-  APPROVER -.->|"duyệt thao tác rủi ro cao"| ADMIN
+  APPROVER -.->|"approve high-risk operations"| ADMIN
   ADMIN -->|"manage key, no decrypt"| KEY
   CRYPTO -->|"GenerateDataKey / Decrypt"| KEY
-  CRYPTO -->|"đọc/ghi theo scope"| DB
-  DATA -->|"quản trị dữ liệu được giao"| DB
+  CRYPTO -->|"read/write within scope"| DB
+  DATA -->|"administer assigned data"| DB
   AUD -->|"review events"| LOG
-  KEY -.->|"management/usage logs theo hỗ trợ"| LOG
+  KEY -.->|"management/usage logs as supported"| LOG
 ~~~
 
-Hãy thử đặt câu hỏi kiểm toán: nếu tài khoản ứng dụng bị chiếm, attacker có thể xóa key không? Nếu tài khoản Key Admin bị chiếm, attacker có thể đọc hóa đơn không? Nếu account có quyền xóa backup, có đủ quyền để xóa luôn key hoặc xóa log không? Câu trả lời chỉ tin cậy sau khi thử với **danh tính thật và đường truy cập thật**.
+Try asking audit questions: if the application account is compromised, can the attacker delete the key? If the Key Admin account is compromised, can the attacker read invoices? If an account can delete backups, does it also have enough permission to delete keys or delete logs? Answers are only trustworthy after testing with **real identities and real access paths**.
 
-### 5.2. RAM policy, key policy và AAP không phải một cơ chế duy nhất
+### 5.2. RAM Policy, Key Policy, and AAP Are Not a Single Mechanism
 
-Trong Alibaba Cloud KMS, cơ chế ủy quyền phụ thuộc đường vào KMS:
+In Alibaba Cloud KMS, the authorization mechanism depends on the path into KMS:
 
-| Cơ chế | Gắn vào đâu? | Dùng trong trường hợp nào? |
+| Mechanism | Attached Where? | When Used? |
 | --- | --- | --- |
-| **RAM identity policy** | RAM user, group hoặc RAM role | Quy định API/action và tài nguyên KMS mà danh tính được phép gọi |
-| **KMS key policy** | Một CMK trong KMS instance | Cho phép/không cho phép principal quản lý hoặc dùng chính khóa đó qua **KMS service endpoint** |
-| **AAP permission policy** | Application Access Point trong KMS | Giới hạn key/secret, thao tác và nguồn truy cập khi ứng dụng dùng **KMS instance endpoint** theo cơ chế AAP |
-| **OSS/RDS policy và quyền DB** | Bucket/object, DB account hoặc tài nguyên cloud khác | Quy định ai đọc/ghi ciphertext hay kết quả được dịch vụ giải mã |
+| **RAM identity policy** | RAM user, group, or RAM role | Defines KMS APIs/actions and resources an identity may call |
+| **KMS key policy** | A CMK in a KMS instance | Allows/denies principals to manage or use that specific key via the **KMS service endpoint** |
+| **AAP permission policy** | Application Access Point in KMS | Restricts keys/secrets, operations, and access sources when apps use the **KMS instance endpoint** via AAP |
+| **OSS/RDS policy and DB privileges** | Bucket/object, DB account, or other cloud resources | Defines who reads/writes ciphertext or service-decrypted results |
 
-Theo tài liệu KMS về **key policy** cập nhật năm 2026:
+According to KMS documentation on **key policy** updated in 2026:
 
-- Với RAM user/role **cùng account**, truy cập qua KMS service endpoint được **allow nếu RAM policy *hoặc* key policy cho phép**, miễn không có **explicit deny**. Đừng mặc định rằng phải đồng thời allow ở cả hai nơi.
-- Với principal **khác account**, cần cả key policy của account sở hữu khóa **và** RAM policy của account bên ngoài cho phép; explicit deny vẫn có ưu tiên.
-- **Key policy của KMS instance không điều khiển đường KMS instance endpoint**; đường này được đánh giá theo **AAP permission policy** tương ứng.
+- For RAM users/roles in the **same account**, access via the KMS service endpoint is **allowed if RAM policy *or* key policy permits it**, provided there is no **explicit deny**. Do not assume both must explicitly allow it.
+- For **cross-account** principals, both the key-owning account's key policy **and** the external account's RAM policy must allow it; explicit deny still takes precedence.
+- **A KMS instance key policy does not govern the KMS instance endpoint path**; that path is evaluated by the corresponding **AAP permission policy**.
 
-Vì vậy, một bản thiết kế SoD đúng phải rà soát **toàn bộ grant hiệu lực**, bao gồm policy gắn trực tiếp, group/role, trust policy, key policy, AAP/client key, role của dịch vụ và khả năng assume role. Sau mỗi thay đổi, dùng tài khoản thử nghiệm để chứng minh quyền được cấp và quyền bị từ chối.
+Therefore, a proper SoD design must audit **all effective grants**, including directly attached policies, group/role memberships, trust policies, key policies, AAP/client keys, service roles, and role assumption paths. After each change, use test accounts to prove both granted permissions and denied permissions.
 
-### 5.3. Key policy có vai trò Administrator và User
+### 5.3. Key Policies Have Administrator and User Roles
 
-Giao diện cấu hình key policy cho CMK hỗ trợ các nhóm quyền phổ biến:
+The key policy configuration interface for CMKs supports common permission groups:
 
-- **Administrator**: quản trị key, không bao gồm thao tác mật mã trong role mặc định này.
-- **User**: dùng key cho các thao tác mật mã, không bao gồm quản trị vòng đời trong role mặc định này.
-- **Cross-account User**: cho danh tính ngoài account dùng các thao tác mật mã khi cấu hình cho phép.
+- **Administrator**: key administration, excluding cryptographic operations in this default role.
+- **User**: using the key for cryptographic operations, excluding lifecycle administration in this default role.
+- **Cross-account User**: allows identities outside the account to perform cryptographic operations when configured.
 
-Việc chọn role trong key policy chỉ là **một phần** của kiểm soát hiệu lực. Nếu principal cùng account vẫn được RAM cấp quyền rộng, phải thu hẹp RAM policy hoặc dùng explicit deny được thiết kế có chủ đích; không xem nhóm Administrator/User mặc định là một “hàng rào” đủ nếu tồn tại grant khác. Tránh thay đổi policy bằng tài khoản root cho công việc hằng ngày.
+Selecting roles in a key policy is only **part** of effective access control. If a same-account principal still receives broad permissions via RAM, you must narrow the RAM policy or use an intentionally designed explicit deny; do not treat the default Administrator/User groups as a sufficient "fence" if other grants exist. Avoid modifying policies using the root account for day-to-day work.
 
-### 5.4. Ví dụ RAM policy chỉ cho dùng một khóa
+### 5.4. Example RAM Policy Allowing Use of Only One Key
 
-Đoạn JSON sau là **mẫu minh họa cho RAM role ứng dụng** gọi KMS service endpoint. Thay REGION_ID, ACCOUNT_ID, KEY_ID bằng giá trị thật; kiểm tra lại API/ARN và đường truy cập trước khi triển khai:
+The following JSON is an **illustrative template for an application RAM role** calling the KMS service endpoint. Replace REGION_ID, ACCOUNT_ID, and KEY_ID with real values; verify the API/ARN and access path before deploying:
 
 ~~~json
 {
@@ -258,226 +258,226 @@ Việc chọn role trong key policy chỉ là **một phần** của kiểm soá
 }
 ~~~
 
-Đây là **allowlist cho thao tác mật mã**; không cấp **kms:CreateKey**, **kms:DisableKey**, **kms:ScheduleKeyDeletion**, **kms:UpdateKeyPolicy** hay quyền giải mã trên các key khác. Với workload chỉ ghi dữ liệu, cân nhắc chỉ cấp **GenerateDataKey**; với workload chỉ đọc, cân nhắc **Decrypt**. Các SDK có thể cần thêm quyền xem metadata theo cách gọi cụ thể. Nếu ứng dụng dùng **alias**, cần xét quyền đối với tài nguyên alias tương ứng và hạn chế người được đổi alias. Không tự mở rộng mọi resource thành dấu sao để “sửa lỗi AccessDenied”.
+This is an **allowlist for cryptographic operations**; do not grant **kms:CreateKey**, **kms:DisableKey**, **kms:ScheduleKeyDeletion**, **kms:UpdateKeyPolicy**, or decryption permissions on other keys. For write-only workloads, consider granting only **GenerateDataKey**; for read-only workloads, consider **Decrypt**. SDKs may require additional metadata-view permissions depending on specific calls. If the application uses an **alias**, consider permissions for the corresponding alias resource and restrict who can change aliases. Do not blindly widen all resources to a wildcard to "fix AccessDenied errors".
 
-**Lưu ý:** một RAM role có thể nhận quyền bổ sung từ policy khác. JSON trên không khẳng định principal chắc chắn không thể thực hiện thao tác còn lại. Phải kiểm tra key policy, toàn bộ RAM grant, quyền trust/assume role và đường AAP nếu có. Không dùng policy RAM làm cấu hình thay thế cho AAP khi thực tế ứng dụng dùng KMS instance endpoint.
+**Note:** a RAM role may receive additional permissions from other policies. The JSON above does not prove a principal cannot perform other actions. You must inspect key policies, all RAM grants, trust/assume-role permissions, and the AAP path if applicable. Do not use a RAM policy as a substitute configuration for AAP when the application actually uses a KMS instance endpoint.
 
-### 5.5. Danh tính workload: ECS, ACK và Function Compute
+### 5.5. Workload Identities: ECS, ACK, and Function Compute
 
-- Với **ECS**, ưu tiên dùng instance RAM role và token ngắn hạn thay vì AccessKey cố định trong file cấu hình.
-- Với **ACK**, sử dụng cơ chế liên kết danh tính Pod/service account với RAM role như **RRSA** khi phù hợp; không để nhiều Pod nhận quyền từ node role quá rộng.
-- Với **Function Compute**, dùng role thực thi và quyền tối thiểu cho các dịch vụ đích; xác nhận phạm vi quyền và dạng credential theo runtime.
-- Nếu dùng **KMS Instance SDK** qua instance endpoint, ứng dụng có thể sử dụng **AAP/client key** theo tài liệu phiên bản SDK. Client key là credential nhạy cảm cần bảo quản và rotation; không nhầm nó với CMK hoặc DEK.
+- For **ECS**, prefer instance RAM roles and short-lived tokens instead of static AccessKeys in configuration files.
+- For **ACK**, use a mechanism binding Pod/service account identity to a RAM role such as **RRSA** when appropriate; do not let many Pods inherit overly broad permissions from a node role.
+- For **Function Compute**, use an execution role with least privilege for target services; verify permission scope and credential format per runtime.
+- If using the **KMS Instance SDK** via an instance endpoint, applications can use **AAP/client keys** per the SDK version documentation. A client key is a sensitive credential that requires safekeeping and rotation; do not confuse it with a CMK or DEK.
 
-Tách role theo **ứng dụng, môi trường và nhóm dữ liệu**: role của API production không được giải mã dữ liệu staging hoặc backup ngoài phạm vi; role CI/CD chỉ được quyền phát hành cần thiết, không mặc định có quyền dùng mọi key.
+Separate roles by **application, environment, and data group**: a production API role must not decrypt staging data or out-of-scope backups; a CI/CD role should only receive deployment permissions it needs, not default access to every key.
 
-## 6. Vòng đời khóa: từ tạo đến xóa an toàn
+## 6. Key Lifecycle: From Creation to Safe Deletion
 
-### 6.1. Các trạng thái quan trọng
+### 6.1. Critical States
 
-Mỗi CMK cần một mục trong **key inventory** gồm: key ID/alias, region, môi trường, loại khóa, owner, mục đích, các hệ thống phụ thuộc, mức độ dữ liệu nhạy cảm, chính sách IAM/AAP, lịch rotation, log và kế hoạch ngừng sử dụng.
+Each CMK needs an entry in a **key inventory** containing: key ID/alias, region, environment, key type, owner, purpose, dependent systems, data sensitivity level, IAM/AAP policies, rotation schedule, logs, and retirement plan.
 
-| Giai đoạn | Công việc | Kiểm soát cần có |
+| Stage | Activities | Required Controls |
 | --- | --- | --- |
-| **Tạo khóa** | Chọn loại key, region, instance/HSM nếu cần, owner và policy | Xác minh chỉ principal dự kiến được tạo và cấu hình key |
-| **Kích hoạt** | Chọn workflow được phép dùng CMK | Kiểm thử sử dụng key đúng mục đích, xác nhận sai principal bị từ chối |
-| **Vận hành** | Theo dõi số lần gọi, lỗi, chi phí, grant và truy vấn audit | Cảnh báo khi có gọi Decrypt bất thường hoặc policy thay đổi |
-| **Rotation** | Tạo phiên bản khóa mới theo hỗ trợ từng loại key | Thử giải mã dữ liệu cũ và mã hóa dữ liệu mới; xác minh dependency |
-| **Disable** | Ngừng dùng key tạm thời theo thủ tục có phê duyệt | Xác định hệ thống nào sẽ lỗi và đường rollback |
-| **Schedule deletion** | Đặt lịch xóa khi bảo đảm không còn dữ liệu cần giải mã | Có bằng chứng inventory, kiểm thử phục hồi, phê duyệt và thời gian chờ |
-| **Deleted** | Key đã bị xóa hẳn | Dữ liệu cần key này có thể không thể giải mã vĩnh viễn |
+| **Key creation** | Choose key type, region, instance/HSM if needed, owner, and policy | Verify only intended principals can create and configure keys |
+| **Activation** | Select workflows permitted to use the CMK | Test intended key usage, confirm wrong principals are denied |
+| **Operation** | Monitor call counts, errors, costs, grants, and audit queries | Alert on anomalous Decrypt calls or policy changes |
+| **Rotation** | Create a new key version as supported per key type | Test decrypting old data and encrypting new data; verify dependencies |
+| **Disable** | Temporarily stop key use following an approved procedure | Identify which systems will fail and define a rollback path |
+| **Schedule deletion** | Schedule deletion once guaranteed no data still needs decryption | Inventory evidence, recovery testing, approval, and waiting period |
+| **Deleted** | Key is permanently removed | Data requiring this key may become permanently undecryptable |
 
-Không coi việc tắt key là bước “dọn dẹp” vô hại. Một key phục vụ OSS, DB, snapshot, image, dữ liệu lưu trữ lâu năm hoặc nhiều account có thể còn được dùng ở những luồng hiếm gặp như phục hồi sự cố.
+Do not treat disabling a key as harmless "cleanup". A key serving OSS, DBs, snapshots, images, long-term archives, or multiple accounts may still be needed in infrequent flows such as incident recovery.
 
-### 6.2. Rotation có và không làm gì?
+### 6.2. What Does Rotation Do—and Not Do?
 
-Đối với những key type hỗ trợ, rotation tạo **key version mới** và sử dụng version mới cho các thao tác mã hóa mới; **key ID/alias không đổi**. Các phiên bản cũ được giữ để giải mã dữ liệu đã mã hóa bằng chúng. Rotation **không đồng nghĩa với tự mã hóa lại ciphertext lịch sử**. Muốn chuyển dữ liệu cũ sang một key/key version mới, cần quy trình re-encryption hoặc migration phù hợp và có kiểm thử.
+For supported key types, rotation creates a **new key version** and uses the new version for new encryption operations; the **key ID/alias does not change**. Older versions are retained to decrypt data encrypted with them. Rotation **does not automatically re-encrypt historical ciphertext**. To move historical data onto a new key/key version, a tested re-encryption or migration process is required.
 
-Không phải loại khóa nào cũng hỗ trợ cùng cách rotation:
+Not all key types support the same rotation behavior:
 
-- Khóa phần mềm **đối xứng do KMS tạo** hỗ trợ rotation theo lịch hoặc thủ công trong phạm vi dịch vụ hiện hành.
-- Khóa dùng **imported key material**, khóa bất đối xứng và khóa bảo vệ bằng HSM có giới hạn rotation khác; cần tra cứu bảng hỗ trợ của loại khóa cụ thể.
-- **Default keys** có cơ chế rotation và điều kiện dịch vụ/chi phí riêng. Không áp dụng giả định của CMK trong KMS instance cho service key mặc định.
+- Software **symmetric keys generated by KMS** support scheduled or manual rotation within the current service scope.
+- Keys using **imported key material**, asymmetric keys, and HSM-protected keys have different rotation constraints; consult the support matrix for the specific key type.
+- **Default keys** have their own rotation mechanisms and service/cost terms. Do not apply assumptions from CMKs in a KMS instance to default service keys.
 
-Trong ứng dụng tự mã hóa theo envelope encryption, cần bảo đảm metadata ánh xạ đúng wrapped DEK đến key, và kiểm thử decrypt dữ liệu từ **trước và sau** rotation. Với **OSS SSE-KMS**, khi đổi khóa trong cấu hình bucket, object đã tồn tại vẫn sử dụng khóa cũ; không được xóa khóa cũ chỉ vì bucket đã trỏ sang khóa mới.
+In applications implementing envelope encryption, ensure metadata maps wrapped DEKs properly to the key, and test decrypting data from **before and after** rotation. With **OSS SSE-KMS**, when changing the key in bucket settings, existing objects still use the old key; never delete the old key merely because the bucket now points to a new key.
 
-### 6.3. Disable và xóa khóa: nguy cơ mất dữ liệu vĩnh viễn
+### 6.3. Disabling and Deleting Keys: Risk of Permanent Data Loss
 
-KMS yêu cầu **lên lịch xóa**, với thời gian chờ từ **7 đến 366 ngày** cho các khóa được phép xóa theo tài liệu hiện hành. Trong thời gian pending deletion, khóa không khả dụng; nếu cần có thể hủy lịch xóa trước khi hết hạn. Khi xóa hoàn tất, khóa không thể khôi phục và dữ liệu phụ thuộc có thể mất khả năng giải mã. **Service key** do dịch vụ quản lý không thuộc nhóm có thể tùy ý xóa.
+KMS requires **scheduling deletion**, with a waiting period of **7 to 366 days** for deletable keys according to current documentation. During pending deletion, the key is unavailable; if needed, scheduled deletion can be canceled before expiration. Once deletion completes, the key cannot be recovered and dependent data may lose the ability to be decrypted. **Service keys** managed by cloud services cannot be arbitrarily deleted by users.
 
-Checklist an toàn trước khi lập lịch xóa:
+Safety checklist before scheduling deletion:
 
-1. Xác định tất cả bucket, object, bản ghi, snapshot, backup, ứng dụng và account đang phụ thuộc key, kể cả dữ liệu lưu trữ lâu.
-2. Kiểm tra log sử dụng key; hiểu rằng **không có log gần đây không chứng minh key không còn được dùng**.
-3. Dừng sử dụng key cho thao tác mã hóa mới; nếu phù hợp, thử disable trong thời gian có giám sát và khả năng khôi phục.
-4. Hoàn tất migration/re-encryption cần thiết, thử khôi phục từ backup và giải mã mẫu dữ liệu thực tế.
-5. Yêu cầu phê duyệt độc lập, áp dụng thời gian chờ, đặt cảnh báo cho ScheduleKeyDeletion/DisableKey/CancelKeyDeletion và ghi biên bản.
+1. Identify all buckets, objects, records, snapshots, backups, applications, and accounts depending on the key, including long-term archives.
+2. Check key usage logs; understand that **absence of recent logs does not prove the key is no longer used**.
+3. Stop using the key for new encryption operations; if appropriate, try disabling it temporarily under monitoring with a recovery path.
+4. Complete required migration/re-encryption, test restoring from backups, and decrypt real sample data.
+5. Require independent approval, enforce a waiting period, set alerts for ScheduleKeyDeletion/DisableKey/CancelKeyDeletion, and document the record.
 
-Với **BYOK/imported material**, phải quản lý riêng vòng đời vật liệu khóa bên ngoài. Nếu key bị xóa hẳn, việc nhập cùng vật liệu vào một key mới cũng không bảo đảm giải mã dữ liệu đã gắn với key ID cũ; phải xác minh phương án phục hồi và không dựa vào khả năng “tạo lại” key.
+With **BYOK/imported material**, manage the external key material lifecycle separately. If a key is permanently deleted, importing the same material into a new key does not guarantee decrypting data bound to the old key ID; verify recovery options and do not rely on "recreating" the key.
 
-## 7. Áp dụng KMS cho OSS, RDS, ECS và ứng dụng
+## 7. Applying KMS to OSS, RDS, ECS, and Applications
 
-### 7.1. Ví dụ: bucket hóa đơn SSE-KMS với CMK riêng
+### 7.1. Example: SSE-KMS Invoice Bucket with a Dedicated CMK
 
-Giả sử nhóm vận hành bucket **invoices-prod** lưu PDF hóa đơn và sử dụng CMK **invoice-prod-key**. Cấu hình mục tiêu:
+Suppose the operations team runs the **invoices-prod** bucket storing invoice PDFs and uses the CMK **invoice-prod-key**. Target configuration:
 
-- Bucket mặc định **private**; chặn public access tại phạm vi phù hợp; HTTPS được yêu cầu ở tầng truyền.
-- Bật **SSE-KMS** dùng đúng CMK đã chọn. Kiểm tra object mới được ghi cùng header/cấu hình mã hóa mong muốn.
-- **Ứng dụng phát hành hóa đơn** có quyền PutObject theo prefix, cùng quyền KMS cần cho luồng upload được hỗ trợ.
-- **Ứng dụng tải hóa đơn** có quyền GetObject theo prefix và **kms:Decrypt** trên CMK tương ứng; API vẫn phải kiểm tra tenant trước khi trả file.
-- **Key Admin** quản trị rotation và policy nhưng không được dùng GetObject/Decrypt thông qua role quản trị khóa.
-- **Auditor** có quyền đọc sự kiện KMS và lịch sử thay đổi bucket/key, không có quyền đọc plaintext hóa đơn.
+- Bucket is **private** by default; block public access at the appropriate scope; HTTPS required in transit.
+- Enable **SSE-KMS** using the selected CMK. Verify new objects are written with the expected encryption header/configuration.
+- **Invoice-issuing app** has PutObject permission on the prefix, plus KMS permissions needed for the supported upload flow.
+- **Invoice-downloading app** has GetObject permission on the prefix and **kms:Decrypt** on the corresponding CMK; the API must still verify the tenant before returning the file.
+- **Key Admin** manages rotation and policies but cannot use GetObject/Decrypt via the key administration role.
+- **Auditor** has permission to read KMS events and bucket/key change history, without permission to read plaintext invoices.
 
-Trong SSE-KMS của OSS, quyền KMS có thể khác giữa thao tác **cấu hình bucket**, **upload** và **download**. Ví dụ tài liệu OSS nêu upload vào bucket mã hóa bằng CMK có thể cần **GenerateDataKey** và **Decrypt** cùng quyền mô tả khóa; tải object cần quyền giải mã tương ứng. Không giả định chỉ cần GetObject là đủ khi CMK policy được kiểm soát chặt.
+In OSS SSE-KMS, required KMS permissions can differ across **bucket configuration**, **upload**, and **download** operations. For example, OSS documentation notes that uploading to a CMK-encrypted bucket may require **GenerateDataKey** and **Decrypt** along with key-describe permissions; downloading objects requires the corresponding decryption permission. Do not assume GetObject alone suffices when the CMK policy is tightly controlled.
 
-Quan trọng: **bật hoặc đổi phương pháp mã hóa mặc định của bucket không tự mã hóa lại object đã có**. Cần rà soát object lịch sử và lập kế hoạch sao chép/rewrite theo yêu cầu dữ liệu. SSE-KMS mã hóa **nội dung object**, không mặc nhiên mã hóa metadata; tránh đặt thông tin nhạy cảm vào object key hoặc metadata.
+Important: **enabling or changing a bucket's default encryption method does not re-encrypt existing objects**. You must review historical objects and plan copy/rewrite operations according to data requirements. SSE-KMS encrypts **object content**, not automatically metadata; avoid placing sensitive information in object keys or metadata.
 
-### 7.2. Ví dụ: trường dữ liệu nhạy cảm trong RDS
+### 7.2. Example: Sensitive Fields in RDS
 
-Một ứng dụng có thể bật encryption-at-rest của RDS theo khả năng phiên bản dịch vụ, đồng thời mã hóa một số trường nhạy cảm tại ứng dụng bằng envelope encryption:
+An application can enable RDS encryption-at-rest according to service edition capabilities while encrypting certain sensitive fields at the application layer using envelope encryption:
 
 ~~~text
 HTTP caller
     |
     v
-Spring Boot API -- kiểm tra authorization theo tenant
+Spring Boot API -- checks tenant authorization
     |
     +--> KMS CMK -> GenerateDataKey / Decrypt DEK
     |
-    +--> AES-GCM mã hóa/giải mã trường nhạy cảm
+    +--> AES-GCM encrypt/decrypt sensitive field
     |
-    +--> RDS lưu ciphertext, wrapped DEK, metadata
+    +--> RDS stores ciphertext, wrapped DEK, metadata
 ~~~
 
-Cần đánh giá điểm đánh đổi: mã hóa tại ứng dụng có thể làm mất khả năng tìm kiếm/sắp xếp trực tiếp trên trường; triển khai index phụ, tokenization hoặc dạng dữ liệu tìm kiếm phải được đánh giá riêng về rò rỉ thông tin. Chỉ dùng thuật toán và thư viện mật mã được duyệt, không tự thiết kế thuật toán mã hóa.
+Evaluate trade-offs: application-level encryption can eliminate direct search/sorting on the field; implementing secondary indexes, tokenization, or searchable representations must be evaluated separately for information leakage. Use only approved cryptographic algorithms and libraries—never design custom encryption algorithms.
 
-### 7.3. Phân vùng môi trường và sự cố
+### 7.3. Environment Partitioning and Failure Scenarios
 
-Một phương án dễ vận hành là **key riêng cho production và non-production**, và phân tách hơn nữa theo ứng dụng hoặc độ nhạy khi có lý do rõ ràng. Đối với hệ thống nhiều account/region, xem xét khóa, chính sách cross-account, dịch vụ hỗ trợ copy/replication, quota, chi phí và nơi dữ liệu được giải mã. Không mặc định ciphertext gắn với một key/region có thể mở được ở mọi region.
+An operationally clean approach is **separate keys for production and non-production**, and further separation by application or sensitivity when justified. For multi-account/multi-region systems, review keys, cross-account policies, service copy/replication support, quotas, costs, and where data is decrypted. Do not assume ciphertext tied to one key/region can be unwrapped in every region.
 
-Với hệ thống event-driven, worker nhận event có thể cần quyền Decrypt dù API chính không dùng khóa; thêm worker vào inventory và kiểm thử riêng. Khi dùng autoscaling, đo lượng gọi KMS trong giờ cao điểm và giảm gọi lặp bằng thiết kế envelope encryption phù hợp, không lưu DEK plaintext vô thời hạn để tiết kiệm quota.
+In event-driven systems, an event-consuming worker may need Decrypt permission even if the primary API does not use the key; include workers in the inventory and test them separately. When using autoscaling, measure KMS call volume at peak hours and reduce repeated calls through sound envelope encryption design, without caching plaintext DEKs indefinitely just to save quota.
 
-## 8. Audit, phát hiện bất thường và vận hành
+## 8. Auditing, Anomaly Detection, and Operations
 
-### 8.1. Truy vết quản trị khác với truy vết thao tác mật mã
+### 8.1. Management Auditing vs. Cryptographic Operation Auditing
 
-**ActionTrail** ghi các loại sự kiện quản trị KMS và một số luồng sử dụng khóa được hỗ trợ. **Simple Log Service (SLS)** được dùng cho bản ghi thao tác mật mã trong các ứng dụng tự quản lý với KMS instance và log client key khi phù hợp. Cách tra cứu phụ thuộc key type, endpoint và loại sự kiện.
+**ActionTrail** records KMS management events and certain supported key usage flows. **Simple Log Service (SLS)** is used for cryptographic operation logs in self-managed applications with KMS instances and client key logs where applicable. Lookup paths depend on key type, endpoint, and event category.
 
-Theo tài liệu KMS cập nhật năm 2026:
+According to KMS documentation updated in 2026:
 
-- **Quản lý key/secret** trong KMS instance: tra qua ActionTrail.
-- **Thao tác mã hóa với cloud service tích hợp**: có thể tra qua ActionTrail theo loại sự kiện được hỗ trợ.
-- **Thao tác mật mã của ứng dụng dùng KMS instance**: tra qua SLS/KMS.
-- **Đọc secret**: nguồn log thay đổi theo KMS service endpoint hay KMS instance endpoint.
-- Truy vấn sự kiện miễn phí trong ActionTrail thông thường có **cửa sổ 90 ngày**; log KMS trên SLS có thể có **cửa sổ 180 ngày** theo tài liệu. Nếu cần lưu lâu, cấu hình phân phối và retention phù hợp, kiểm tra chi phí.
+- **Key/secret management** in a KMS instance: query via ActionTrail.
+- **Encryption operations with integrated cloud services**: queryable via ActionTrail according to supported event types.
+- **Cryptographic operations of apps using a KMS instance**: query via SLS/KMS.
+- **Reading secrets**: log source varies depending on whether the KMS service endpoint or KMS instance endpoint is used.
+- Free event queries in ActionTrail typically have a **90-day window**; KMS logs on SLS may have a **180-day window** per documentation. If longer retention is needed, configure appropriate delivery and retention, and check costs.
 
-Điều tra cần kết hợp **identity, thời điểm, key ID, API, source IP, outcome và correlation ID** của ứng dụng. Tránh đưa plaintext, token, secret hay DEK vào log. Quyền đọc hoặc xóa audit log phải được tách khỏi role ứng dụng và role vận hành dữ liệu khi có thể.
+Investigations must correlate **identity, timestamp, key ID, API, source IP, outcome, and application correlation ID**. Avoid placing plaintext, tokens, secrets, or DEKs in logs. Permission to read or delete audit logs should be separated from application roles and data operator roles wherever possible.
 
-### 8.2. Các cảnh báo nên có
+### 8.2. Recommended Alerts
 
-| Tín hiệu | Điều cần điều tra | Hành động |
+| Signal | What to Investigate | Action |
 | --- | --- | --- |
-| Thay đổi key policy/RAM policy/AAP | Principal mới có khả năng quản trị hoặc giải mã | Review thay đổi, xác minh ticket/phê duyệt, rollback nếu trái phép |
-| DisableKey hoặc ScheduleKeyDeletion | Ứng dụng có nguy cơ mất khả năng giải mã | Dừng quy trình xóa, xác minh dependency và owner |
-| Decrypt tăng đột biến | Dữ liệu có thể bị đọc hàng loạt hoặc workload lỗi retry | Khoanh vùng danh tính, IP/endpoint, ứng dụng và lưu lượng |
-| Lỗi access denied ở KMS tăng | Policy bị đổi, sai key/region, credential hết hạn | Kiểm tra log KMS, role, key state, AAP/client key và khôi phục cấu hình |
-| Quota/QPS hoặc latency tăng | Chậm API, hệ thống hàng đợi tích tụ | Tối ưu tần suất gọi, backoff và quota trong phạm vi cho phép |
-| Client key AAP sắp hết hạn | Mất khả năng truy cập KMS instance endpoint | Rotation trước hạn và kiểm thử cutover |
+| Key policy/RAM policy/AAP change | New principal gaining admin or decryption capabilities | Review change, verify ticket/approval, roll back if unauthorized |
+| DisableKey or ScheduleKeyDeletion | Applications risk losing decryption capability | Halt deletion workflow, verify dependencies and owner |
+| Sudden spike in Decrypt | Bulk data reading or application retry bug | Isolate identity, IP/endpoint, application, and traffic |
+| Increase in KMS access denied errors | Policy changed, wrong key/region, expired credentials | Check KMS logs, role, key state, AAP/client key, and restore config |
+| Quota/QPS or latency increase | API slowdowns, queue backlogs | Optimize call frequency, backoff, and quotas within allowed limits |
+| AAP client key nearing expiration | Loss of access to KMS instance endpoint | Rotate ahead of expiry and test cutover |
 
-Khi thiết lập cảnh báo phải biết **độ phủ log thật**. Không kết luận “không có thao tác Decrypt” chỉ vì dashboard thiếu dữ liệu từ endpoint đang dùng.
+When configuring alerts, understand **actual log coverage**. Do not conclude "no Decrypt operations occurred" merely because a dashboard lacks data from the endpoint actually in use.
 
-### 8.3. Quy trình ứng phó khi credential bị lộ
+### 8.3. Incident Response Procedure When Credentials Are Compromised
 
-Khi nghi ngờ role/credential truy cập KMS bị chiếm:
+When a role/credential with KMS access is suspected of compromise:
 
-1. Thu thập và bảo vệ log liên quan, đối chiếu các thao tác GetObject/DB/KMS của danh tính nghi vấn.
-2. Thu hồi hoặc hạn chế credential/role/client key bị lộ; xác nhận ảnh hưởng tới ứng dụng để tránh cắt dịch vụ không kiểm soát.
-3. Đánh giá phạm vi dữ liệu có thể bị đọc: **quyền KMS + quyền ciphertext + quyền nghiệp vụ**.
-4. Rotation, re-encryption hoặc cấp key mới nếu mô hình sự cố yêu cầu; không cho rằng rotation tự thu hồi dữ liệu plaintext đã rò rỉ.
-5. Kiểm tra lại RAM policy/key policy/AAP, mã ứng dụng, pipeline và các đường giả mạo credential.
-6. Ghi nhận mốc thời gian, dữ liệu bị ảnh hưởng, quyết định phục hồi và bằng chứng kiểm chứng.
+1. Collect and preserve relevant logs, correlating GetObject/DB/KMS operations for the suspect identity.
+2. Revoke or restrict the compromised credential/role/client key; verify application impact to avoid uncontrolled service outages.
+3. Assess the scope of data potentially read: **KMS permissions + ciphertext access + business permissions**.
+4. Perform rotation, re-encryption, or issue a new key if required by the incident model; do not assume rotation automatically revokes already-leaked plaintext.
+5. Re-audit RAM policies/key policies/AAP, application code, pipelines, and credential impersonation paths.
+6. Document the timeline, affected data, recovery decisions, and verification evidence.
 
-## 9. Kiểm thử phân tách quyền và độ bền của khóa
+## 9. Testing Separation of Duties and Key Resilience
 
-Kiểm thử nên được tiến hành trong môi trường được cho phép với dữ liệu thử nghiệm, có đường rollback và owner xác nhận. Quan sát **kết quả bị từ chối** là bắt buộc, vì policy trông đúng trên giấy có thể bị một grant khác ghi đè.
+Testing should be conducted in an authorized environment with test data, a rollback path, and owner confirmation. Observing **denied outcomes** is mandatory, because a policy that looks right on paper may be overridden by another grant.
 
-| Kiểm thử | Kỳ vọng | Bằng chứng |
+| Test | Expectation | Evidence |
 | --- | --- | --- |
-| Ứng dụng gọi GenerateDataKey/Decrypt với CMK được cấp | Thành công và ghi log theo đường API phù hợp | Request ID, log thành công, thời điểm và role |
-| Ứng dụng gọi Decrypt trên CMK của dịch vụ khác | Bị từ chối | Log AccessDenied, danh tính và policy hiệu lực |
-| Ứng dụng gọi DisableKey/ScheduleKeyDeletion | Bị từ chối | Log từ chối và IAM review |
-| Key Admin cố gọi Decrypt và đọc object hóa đơn | Bị từ chối theo thiết kế SoD | Kiểm thử kết hợp KMS và OSS |
-| Auditor cố thay policy, đọc secret hoặc giải mã | Bị từ chối | Kết quả test/ActionTrail |
-| Ứng dụng dùng một AAP khác | Không được sử dụng key ngoài scope | AAP policy + log truy cập |
-| File/record mã hóa trước rotation | Giải mã được nếu key/version cũ còn khả dụng | Test data trước/sau rotation |
-| Key bị disable trong bài diễn tập | Ứng dụng thất bại có kiểm soát, phục hồi được khi re-enable | Runbook, kết quả kiểm thử, thời gian phục hồi |
-| Object SSE-KMS cũ sau khi đổi CMK mặc định | Vẫn cần khóa cũ hoặc re-encryption chủ động | Kiểm tra metadata/CMK và bài test tải lại |
-| Xem log quản trị và crypto usage | Tìm đúng sự kiện tại nơi thực tế ghi log | Link tra cứu/timestamp/key ID, retention |
+| App calls GenerateDataKey/Decrypt with granted CMK | Succeeds and logs via the appropriate API path | Request ID, success log, timestamp, and role |
+| App calls Decrypt on another service's CMK | Denied | AccessDenied log, identity, and effective policies |
+| App calls DisableKey/ScheduleKeyDeletion | Denied | Denial log and IAM review |
+| Key Admin attempts to call Decrypt and read invoice object | Denied per SoD design | Combined KMS and OSS test |
+| Auditor attempts to modify policy, read secret, or decrypt | Denied | Test result/ActionTrail |
+| App uses a different AAP | Cannot use out-of-scope keys | AAP policy + access logs |
+| File/record encrypted before rotation | Decryptable while old key/version remains available | Pre/post-rotation data test |
+| Key disabled during drill | App fails gracefully and recovers when re-enabled | Runbook, test results, recovery time |
+| Old SSE-KMS object after changing default CMK | Still requires old key or proactive re-encryption | Metadata/CMK check and re-download test |
+| View management and crypto usage logs | Locate exact events where logs are actually written | Lookup link/timestamp/key ID, retention |
 
-**Tiêu chí hoàn thành**: có key inventory, ma trận quyền đã được phê duyệt, bằng chứng kiểm thử allow/deny theo từng principal, tài liệu rotation/deletion, cảnh báo và runbook phục hồi. Một cấu hình chỉ được xem là đáp ứng yêu cầu khi đã kiểm tra **bằng role thực tế và endpoint thực tế**.
+**Completion criteria**: key inventory exists, approved permission matrix, allow/deny test evidence per principal, rotation/deletion documentation, alerts, and recovery runbook. A configuration is considered compliant only after being tested **with real roles and real endpoints**.
 
-## 10. Bài thực hành: thiết kế KMS cho ứng dụng hóa đơn
+## 10. Hands-on Lab: Designing KMS for an Invoicing Application
 
-**Bối cảnh:** doanh nghiệp vận hành Spring Boot API trên ACK, lưu hóa đơn trong OSS và thông tin đơn hàng trên RDS. API có luồng phát hành hóa đơn, luồng tải hóa đơn và một worker xử lý sự kiện. Security team muốn tách người quản trị khóa, người dùng khóa và người xem audit. Hệ thống cần rotation có kiểm soát, không mất khả năng đọc hóa đơn cũ.
+**Context:** an enterprise operates a Spring Boot API on ACK, storing invoices in OSS and order information in RDS. The API has an invoice-issuing flow, an invoice-download flow, and an event-processing worker. The security team wants to separate key administrators, key users, and audit viewers. The system requires controlled rotation without losing the ability to read old invoices.
 
-Thực hiện theo trình tự:
+Proceed in sequence:
 
-1. **Vẽ kiến trúc:** người dùng → ALB/API → RDS/OSS; API/worker → KMS; luồng audit → ActionTrail/SLS. Ghi rõ IAM role và endpoint KMS được dùng.
-2. **Chọn cơ chế:** so sánh SSE-KMS với CMK riêng và application-level envelope encryption; nói rõ dữ liệu nào cần cơ chế nào và lý do.
-3. **Thiết kế khóa:** đặt tên, owner, region, environment, key type, ứng dụng phụ thuộc, alias, lịch rotation và quy trình disable/deletion.
-4. **Thiết kế SoD:** lập ma trận role Key Admin, API, worker, Data Operator, Auditor, Approver; xác định quyền KMS, OSS, DB, ActionTrail/SLS và khả năng assume role.
-5. **Viết chính sách:** tạo RAM policy chỉ cho API dùng CMK hóa đơn; cấu hình key policy hoặc AAP tùy endpoint; loại bỏ grant rộng và xác minh không có đường leo thang.
-6. **Kiểm thử:** phát hành và tải hóa đơn đúng tenant; từ chối tải chéo tenant; từ chối Decrypt trên key khác; từ chối thao tác xóa/disable key của API; kiểm tra log quản trị và crypto usage.
-7. **Diễn tập vòng đời:** tạo dữ liệu thử trước rotation, xoay key theo khả năng dịch vụ, tạo dữ liệu mới, kiểm tra decrypt cả hai; lập kế hoạch ngừng dùng key cũ mà không làm mất dữ liệu.
-8. **Lập hồ sơ bàn giao:** key inventory, ảnh chụp hoặc bản trích chính sách không chứa secret, bằng chứng test, rủi ro còn lại, owner và chi phí/quota ước lượng.
+1. **Draw the architecture:** users → ALB/API → RDS/OSS; API/worker → KMS; audit flow → ActionTrail/SLS. Specify IAM roles and KMS endpoints used.
+2. **Choose mechanisms:** compare SSE-KMS with a dedicated CMK against application-level envelope encryption; specify which data needs which mechanism and why.
+3. **Design keys:** define name, owner, region, environment, key type, dependent apps, alias, rotation schedule, and disable/deletion procedures.
+4. **Design SoD:** build a role matrix for Key Admin, API, worker, Data Operator, Auditor, and Approver; define KMS, OSS, DB, ActionTrail/SLS permissions, and assume-role capabilities.
+5. **Write policies:** create a RAM policy allowing the API to use only the invoice CMK; configure key policy or AAP depending on endpoint; remove broad grants and verify no escalation path exists.
+6. **Test:** issue and download an invoice for the right tenant; deny cross-tenant download; deny Decrypt on another key; deny API delete/disable key actions; verify management and crypto usage logs.
+7. **Rehearse lifecycle:** create test data before rotation, rotate the key per service capabilities, create new data, verify decrypting both; plan retiring the old key without data loss.
+8. **Prepare handover package:** key inventory, policy screenshots or excerpts without secrets, test evidence, residual risks, owners, and estimated costs/quotas.
 
-### 10.1. Mẫu ma trận quyền cho bài thực hành
+### 10.1. Sample Permission Matrix for the Lab
 
 | Principal | Manage key | GenerateDataKey | Decrypt | OSS object | Read audit |
 | --- | --- | --- | --- | --- | --- |
-| Key Admin | Chỉ key được giao | Không | Không | Không | Có thể xem metadata quản trị được giao |
-| API tạo hóa đơn | Không | Có trên invoice CMK | Theo luồng cần | Put/Get đúng prefix và tenant nghiệp vụ | Không |
-| Worker tải/xử lý hóa đơn | Không | Nếu thực sự cần | Có trên invoice CMK | Get đúng prefix | Không |
-| Data Operator | Không | Không | Không | Quản trị dữ liệu đúng phạm vi | Không |
-| Auditor | Không | Không | Không | Không | Có, read-only |
+| Key Admin | Assigned keys only | No | No | No | Can view assigned administrative metadata |
+| Invoice-creating API | No | Yes on invoice CMK | As needed by flow | Put/Get on right prefix and business tenant | No |
+| Invoice-download/processing worker | No | Only if actually needed | Yes on invoice CMK | Get on right prefix | No |
+| Data Operator | No | No | No | Data administration within scope | No |
+| Auditor | No | No | No | No | Yes, read-only |
 
-Bảng này là **mục tiêu thiết kế**. Trong thực tế SSE-KMS có thể yêu cầu quyền KMS bổ sung theo thao tác OSS cụ thể; cần kiểm tra API và policy hiệu lực chứ không áp đặt một tập quyền cứng nhắc. Cũng cần kiểm soát principal có thể cấp lại quyền cho chính mình.
+This table is a **design target**. In practice, SSE-KMS may require additional KMS permissions depending on specific OSS operations; inspect the API and effective policies rather than enforcing a rigid fixed permission set. Also guard against principals who could re-grant permissions to themselves.
 
-### 10.2. Câu hỏi kiểm tra
+### 10.2. Review Questions
 
-1. Tại sao người có quyền đọc dữ liệu OSS nhưng không có quyền giải mã CMK có thể vẫn gặp lỗi khi tải object SSE-KMS?
-2. Vì sao **xoay phiên bản CMK** không đồng nghĩa tất cả object cũ đều dùng phiên bản mới?
-3. Ở cùng Alibaba Cloud account, chỉ có key policy deny theo ý định nhưng RAM policy vẫn allow thì quyền được đánh giá ra sao? Explicit deny ảnh hưởng thế nào?
-4. Phân biệt đường truy cập KMS service endpoint và KMS instance endpoint khi kiểm tra policy.
-5. Nếu hệ thống backup dữ liệu còn giữ object được mã hóa bằng CMK cũ, có thể xóa CMK ngay sau khi đổi alias sang key mới không?
-6. Khi KMS Decrypt thành công nhưng API từ chối truy cập hóa đơn khác tenant, trách nhiệm kiểm soát nào đang hoạt động?
+1. Why might someone with permission to read OSS data but without CMK decryption permission still encounter an error when downloading an SSE-KMS object?
+2. Why does **rotating a CMK version** not mean all old objects now use the new version?
+3. Within the same Alibaba Cloud account, if a key policy intends to deny but a RAM policy still allows, how is permission evaluated? How does an explicit deny affect this?
+4. Distinguish between the KMS service endpoint and the KMS instance endpoint access paths when auditing policies.
+5. If a backup system still retains objects encrypted with an old CMK, can the CMK be deleted immediately after switching the alias to a new key?
+6. When KMS Decrypt succeeds but the API denies access to another tenant's invoice, which control layer is operating?
 
-## 11. Lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-- **Dùng một CMK và một role cho mọi ứng dụng:** phạm vi ảnh hưởng tăng mạnh khi credential bị lộ hoặc key bị disable.
-- **Cấp kms:* trên mọi resource:** cho phép principal vận hành mở rộng quyền hoặc phá hủy khả năng giải mã; cần thu hẹp action/resource và rà soát điều kiện.
-- **Chỉ xem key policy, bỏ qua RAM/AAP:** có thể bỏ sót grant hiệu lực do cách KMS đánh giá theo endpoint.
-- **Lưu plaintext DEK hoặc mật khẩu vào log:** mã hóa trên ổ đĩa không bảo vệ dữ liệu đã xuất ra log; phải lọc và hạn chế quyền đọc log.
-- **Coi rotation là re-encryption lịch sử:** dữ liệu cũ vẫn phụ thuộc key/version cũ trừ khi có migration phù hợp.
-- **Xóa key theo ngày hết hạn dự án mà không kiểm tra backup:** có thể làm mất khả năng khôi phục sau sự cố nhiều tháng hoặc nhiều năm sau.
-- **Bật SSE-KMS nhưng không kiểm tra quyền API và metadata:** vẫn có thể lộ dữ liệu do phân quyền bucket hoặc endpoint ứng dụng sai; object cũ và metadata cần được xét riêng.
-- **Chỉ có cảnh báo mà không có owner/runbook:** không xác định được ai phải phản ứng khi key bị vô hiệu hóa hoặc client key hết hạn.
+- **Using one CMK and one role for all applications:** blast radius increases sharply if credentials are compromised or the key is disabled.
+- **Granting `kms:*` on all resources:** allows operational principals to escalate privileges or destroy decryption capability; narrow actions/resources and review conditions.
+- **Inspecting only key policies and ignoring RAM/AAP:** can miss effective grants due to how KMS evaluates policies by endpoint.
+- **Logging plaintext DEKs or passwords:** disk encryption does not protect data written to logs; filter logs and restrict log read permissions.
+- **Treating rotation as historical re-encryption:** old data still depends on old keys/versions unless an appropriate migration is run.
+- **Deleting keys by project end date without checking backups:** can destroy incident recovery capability months or years later.
+- **Enabling SSE-KMS without checking API permissions and metadata:** data can still leak via misconfigured bucket permissions or wrong app endpoints; old objects and metadata must be handled separately.
+- **Having alerts without owners/runbooks:** nobody knows who must respond when a key is disabled or a client key expires.
 
-## 12. Tài liệu Alibaba Cloud tham khảo
+## 12. Alibaba Cloud Reference Documentation
 
-Các đường dẫn dưới đây là tài liệu chính thức để xác minh loại khóa, phiên bản API, điều kiện theo region/edition và chính sách tại thời điểm triển khai:
+The links below are official documentation for verifying key types, API versions, region/edition conditions, and policies at deployment time:
 
-1. [Understanding KMS keys — loại key và khả năng sử dụng](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/overview-of-key-management).
-2. [Use envelope encryption — cách tạo, bọc và giải mã DEK](https://www.alibabacloud.com/help/en/kms/key-management-service/use-cases/use-envelope-encryption).
-3. [GenerateDataKey — yêu cầu và metadata của API](https://www.alibabacloud.com/help/en/kms/key-management-service/developer-reference/generatedatakey-2).
-4. [How KMS works with RAM — điều khiển quyền theo danh tính](https://www.alibabacloud.com/help/en/kms/key-management-service/security-and-compliance/how-kms-works-with-ram).
-5. [Key policy overview — quy tắc đánh giá cùng account, cross-account và endpoint](https://www.alibabacloud.com/help/en/kms/key-management-service/security-and-compliance/overview-of-key-policies).
-6. [Configure a key policy — vai trò Administrator/User](https://www.alibabacloud.com/help/en/kms/key-management-service/security-and-compliance/modify-a-key-policy).
+1. [Understanding KMS keys — key types and usage capabilities](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/overview-of-key-management).
+2. [Use envelope encryption — how to generate, wrap, and decrypt DEKs](https://www.alibabacloud.com/help/en/kms/key-management-service/use-cases/use-envelope-encryption).
+3. [GenerateDataKey — API request and metadata](https://www.alibabacloud.com/help/en/kms/key-management-service/developer-reference/generatedatakey-2).
+4. [How KMS works with RAM — identity-based access control](https://www.alibabacloud.com/help/en/kms/key-management-service/security-and-compliance/how-kms-works-with-ram).
+5. [Key policy overview — same-account, cross-account, and endpoint evaluation rules](https://www.alibabacloud.com/help/en/kms/key-management-service/security-and-compliance/overview-of-key-policies).
+6. [Configure a key policy — Administrator/User roles](https://www.alibabacloud.com/help/en/kms/key-management-service/security-and-compliance/modify-a-key-policy).
 7. [Examples of custom RAM policies](https://www.alibabacloud.com/help/en/kms/key-management-service/security-and-compliance/sample-custom-permission-policies).
 8. [Overview of Application Access Points](https://www.alibabacloud.com/help/en/kms/key-management-service/aap-overview).
-9. [Key rotation — phiên bản khóa và phạm vi hỗ trợ](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/configure-key-rotation).
-10. [Key management FAQs — disable, schedule deletion và dữ liệu phụ thuộc](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/key-management-faq).
-11. [OSS server-side encryption — SSE-KMS, quyền và object cũ](https://www.alibabacloud.com/help/en/oss/user-guide/server-side-encryption-8).
-12. [Query usage records for keys and secrets — ActionTrail và SLS](https://www.alibabacloud.com/help/en/kms/key-management-service/use-cases/query-usage-records-for-kms-keys-and-secrets).
+9. [Key rotation — key versions and support scope](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/configure-key-rotation).
+10. [Key management FAQs — disable, schedule deletion, and dependent data](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/key-management-faq).
+11. [OSS server-side encryption — SSE-KMS, permissions, and old objects](https://www.alibabacloud.com/help/en/oss/user-guide/server-side-encryption-8).
+12. [Query usage records for keys and secrets — ActionTrail and SLS](https://www.alibabacloud.com/help/en/kms/key-management-service/use-cases/query-usage-records-for-kms-keys-and-secrets).
 
-**Kết quả mong đợi:** học viên không chỉ bật được SSE-KMS mà còn chứng minh được **ai quản trị khóa, ai được phép giải mã, khóa nào đang bảo vệ dữ liệu nào, điều gì xảy ra sau rotation/disable và làm sao phục hồi khi có sự cố**. Thiết kế KMS chỉ hoàn chỉnh khi quyền sử dụng dữ liệu và quyền sử dụng khóa được kiểm chứng độc lập, cùng với vòng đời và trách nhiệm vận hành rõ ràng.
+**Expected outcome:** learners can not only enable SSE-KMS, but also prove **who administers keys, who is allowed to decrypt, which key protects which data, what happens after rotation/disable, and how to recover in an incident**. A KMS design is complete only when data permissions and key permissions are verified independently, alongside clear lifecycle management and operational ownership.

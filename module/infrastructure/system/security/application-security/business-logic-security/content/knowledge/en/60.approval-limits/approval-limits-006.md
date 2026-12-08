@@ -1,214 +1,214 @@
-# Threshold exception: kiểm soát ngoại lệ vượt ngưỡng phê duyệt
+# Threshold exception: controlling approval threshold exceptions
 
-## 1. Ngoại lệ vượt ngưỡng là gì?
+## 1. What is a threshold exception?
 
-Trong chương **Approval Limits**, threshold exception là một quyết định cho phép xử lý một trường hợp cụ thể ngoài ngưỡng của luồng thông thường, theo một chính sách ngoại lệ đã được định nghĩa. Nó không phải quyền tùy ý bỏ qua kiểm soát.
+In the **Approval Limits** chapter, a threshold exception is a decision permitting a specific case outside standard-flow thresholds to be processed under a defined exception policy. It is not an arbitrary right to skip controls.
 
-Ví dụ: trưởng bộ phận chỉ được duyệt đề nghị mua sắm có tổng giá trị không quá 100 triệu đồng. Một đề nghị 120 triệu cần được chuyển sang cấp có thẩm quyền cao hơn. Nếu có tình huống khẩn cấp được chính sách cho phép, hệ thống có thể hỗ trợ một luồng ngoại lệ với điều kiện riêng.
+For example, a department head may approve purchase requests totaling no more than 100 million VND. A 120 million request must be escalated to a higher authority tier. If an emergency case permitted by policy arises, the system may support an exception workflow with separate conditions.
 
-Cần phân biệt ba việc:
+Distinguish three cases:
 
-| Tình huống | Bản chất |
+| Situation | Nature |
 | --- | --- |
-| Chuyển đề nghị lên cấp có hạn mức cao hơn theo quy trình chuẩn | Chuyển cấp phê duyệt thông thường |
-| Áp dụng điều khoản ngoại lệ đã được cho phép cho một trường hợp cụ thể | Ngoại lệ có kiểm soát |
-| Gửi force=true hoặc sửa approved=true để bỏ kiểm tra | Bỏ qua quy tắc nghiệp vụ |
+| Escalating a request to a higher-limit tier per standard workflow | Normal approval escalation |
+| Applying a permitted exception clause to a specific case | Controlled exception |
+| Sending `force=true` or editing `approved=true` to skip checks | Business rule bypass |
 
-Không phải mọi khoản vượt ngưỡng đều cần hoặc được phép dùng ngoại lệ. Nếu đã có luồng chuyển cấp bình thường, hệ thống nên đi theo luồng đó trừ khi một điều khoản ngoại lệ thực sự áp dụng.
+Not every over-threshold item needs or is allowed to use an exception. Where a normal escalation path exists, the system should follow it unless an exception clause genuinely applies.
 
-Rủi ro bảo mật xuất hiện khi ứng dụng biến “có cơ chế ngoại lệ” thành “có một cờ tắt kiểm tra”. Người dùng có thể giữ nguyên quyền đăng nhập nhưng thao tác với giá, đối tượng, phiên bản hoặc chuỗi phê duyệt để nhận quyền mà họ không được cấp.
+Security risk emerges when an application turns "having an exception mechanism" into "having a check-bypass flag." Users can keep their normal login permissions yet manipulate prices, target objects, versions, or approval chains to gain authority they were never granted.
 
-Bài học tập trung vào cách mô hình hóa ngoại lệ thành **một quyền nghiệp vụ có phạm vi và vòng đời rõ ràng**, được kiểm tra tại transaction quyết định thực thi.
+This lesson focuses on modeling an exception as **a scoped business grant with an explicit lifecycle**, enforced inside the execution-decision transaction.
 
-## 2. Một chính sách giả định để phân tích
+## 2. A hypothetical policy for analysis
 
-Ví dụ dùng đề nghị mua sắm trong một tenant. Các con số chỉ là dữ liệu minh họa của hệ thống.
+The example uses purchase requests within a tenant. Numbers are purely illustrative system data.
 
-| Thành phần | Chính sách giả định |
+| Component | Hypothetical policy |
 | --- | --- |
-| Ngưỡng của luồng bộ phận | Tổng tiền không quá 100.000.000 VND |
-| Đúng 100.000.000 VND | Thuộc ngưỡng thông thường, vẫn cần đủ các bước bắt buộc |
-| Vượt ngưỡng | Chuyển cấp theo quy trình chuẩn |
-| Khi nào được xin ngoại lệ | Trường hợp khẩn cấp thuộc nhóm được chính sách cho phép |
-| Trần ngoại lệ | Tổng tiền của đề nghị không quá 250.000.000 VND |
-| Người duyệt ngoại lệ | Hai người độc lập thuộc hai nhóm thẩm quyền đã chỉ định |
-| Người tạo đề nghị | Không được là một trong hai người duyệt ngoại lệ |
-| Phạm vi ngoại lệ | Một đề nghị, một phiên bản, một nội dung đã xác định |
-| Thời gian | Có cửa sổ hiệu lực do máy chủ cấp |
-| Số lần sử dụng | Một lần tạo quyết định thực thi bền vững |
-| Kiểm soát vẫn bắt buộc | Đúng tenant, quyền đối tượng, tách biệt nhiệm vụ, dữ liệu hợp lệ và các điều kiện thực thi khác |
+| Department-flow threshold | Total amount does not exceed 100.000.000 VND |
+| Exactly 100.000.000 VND | Falls within normal threshold; all mandatory steps still required |
+| Over threshold | Escalate per standard workflow |
+| When exception may be requested | Emergency cases within policy-permitted categories |
+| Exception ceiling | Total request amount does not exceed 250.000.000 VND |
+| Exception approvers | Two independent principals from two designated authority groups |
+| Request creator | Must not be either of the two exception approvers |
+| Exception scope | One request, one revision, one defined content |
+| Time | Server-issued validity window |
+| Usage count | Once to create one durable execution decision |
+| Still-mandatory controls | Right tenant, object-level permission, separation of duties, valid data, and other execution conditions |
 
-Ở đây, “trần ngoại lệ 250 triệu” là **trần tổng tiền của đề nghị**, không phải phần vượt thêm trên 100 triệu. Đề nghị 300 triệu không được coi là hợp lệ vì phần vượt chỉ là 200 triệu.
+Here, the "250 million exception ceiling" is the **ceiling on the total request amount**, not the excess above 100 million. A 300 million request is not valid merely because the excess is 200 million.
 
-Hạn mức phê duyệt cũng không phải ngân sách có sẵn. Một đề nghị được duyệt vẫn có thể bị từ chối thực thi nếu thiếu điều kiện ngân sách hoặc điều kiện nghiệp vụ khác. Ngoại lệ ngưỡng phê duyệt không tự cấp quyền vượt mọi giới hạn.
+An approval limit is also not available budget. An approved request can still be rejected at execution if budget or other business conditions fail. An approval-threshold exception does not automatically grant authority to bypass every other limit.
 
-Đối với sản phẩm thực tế, mỗi loại giới hạn cần được phân loại:
+In real products, each limit type must be classified:
 
-- Có thể chuyển cấp theo quy trình chuẩn.
-- Có thể xin ngoại lệ theo điều kiện cụ thể.
-- Không được phép override trong luồng này.
+- May escalate through standard workflow.
+- May apply for an exception under specific conditions.
+- Never permitted to be overridden in this flow.
 
-Những invariant như không thao tác nhầm tenant, không dùng quyền đã thu hồi và không tạo tác động trùng không nên bị tắt khi xét ngoại lệ.
+Invariants such as never acting on the wrong tenant, never using revoked permissions, and never creating duplicate side effects must not be disabled when evaluating exceptions.
 
-## 3. Business invariants cần giữ
+## 3. Business invariants to preserve
 
-Gọi:
+Let:
 
-- A là tổng tiền đã được máy chủ tính theo chính sách.
-- T là ngưỡng thông thường của tuyến phê duyệt đang xét.
-- E là trần ngoại lệ mà chính sách hiện hành cho phép.
-- R là đề nghị cùng phiên bản và nội dung cần xử lý.
-- G là bản ghi cấp ngoại lệ cho R.
-- t là thời điểm quyết định tiêu thụ ngoại lệ.
+- `A` be the total amount computed by the server under policy.
+- `T` be the normal threshold of the route under consideration.
+- `E` be the exception ceiling permitted by current policy.
+- `R` be the request along with the version and content to process.
+- `G` be the exception grant record for `R`.
+- `t` be the decision timestamp when consuming the exception.
 
-Điều kiện ngoại lệ không chỉ là A > T. Một quyết định hợp lệ còn phải bảo đảm:
+The exception condition is not merely `A > T`. A valid decision must also guarantee:
 
 ~~~text
-đúng quyền đối tượng
-AND đủ điều kiện bắt buộc
-AND chính sách cho phép loại ngoại lệ này
-AND đủ người duyệt độc lập, đúng thẩm quyền
-AND G gắn đúng R và nội dung hiện hành
+right object-level permission
+AND mandatory baseline controls satisfied
+AND policy permits this exception type
+AND sufficient independent, properly authorized approvers
+AND G binds to exact R and current content
 AND A <= E
-AND G chưa bị dùng, thu hồi hoặc hết hạn
+AND G has not been consumed, revoked, or expired
 AND valid_from <= t < expires_at
 ~~~
 
-Tại bước thực thi, tuyến cấp quyền phải được phân biệt rõ:
+At execution, the authorization branch must be structured clearly:
 
 ~~~text
-được thực thi =
-    điều kiện bắt buộc
+executable =
+    mandatory baseline controls
     AND (
-        đủ phê duyệt theo tuyến chuẩn
-        OR đủ quyền ngoại lệ theo chính sách
+        sufficient standard-route approvals
+        OR sufficient exception grant per policy
     )
 ~~~
 
-“Điều kiện bắt buộc” nằm ngoài hai nhánh. Không viết biểu thức khiến có ngoại lệ là bỏ luôn kiểm tra tenant, chủ thể hoặc trạng thái.
+"Mandatory baseline controls" sit outside both branches. Never write expressions where having an exception skips tenant, principal, or state checks.
 
-Các invariant quan trọng:
+Critical invariants:
 
-| Invariant | Lỗi bị ngăn |
+| Invariant | Bug prevented |
 | --- | --- |
-| Ngoại lệ thuộc đúng tenant và đề nghị | Dùng mã ngoại lệ của đối tượng khác |
-| Nội dung thực thi khớp nội dung đã duyệt | Tăng tiền hoặc đổi người nhận sau phê duyệt |
-| Người duyệt có thẩm quyền ngoại lệ riêng | Dùng quyền duyệt thông thường để tự vượt hạn mức |
-| Đủ người duyệt độc lập | Một người dùng nhiều tài khoản hoặc vai trò để tự duyệt |
-| Một ngoại lệ chỉ gắn với một quyết định thực thi | Retry hoặc request đồng thời dùng lại quyền |
-| Tiêu thụ ngoại lệ và ghi quyết định cùng commit | Quyền bị dùng nhưng không có kết quả, hoặc ngược lại |
-| Đủ thời hạn và đúng phiên bản chính sách | Dùng quyền cũ sau khi điều kiện đã thay đổi |
-| Mọi ngoại lệ có căn cứ và dấu vết | Đường bypass không thể giải thích |
-| Luồng ngoại lệ không tự mở rộng phạm vi | Một quyết định tạm thời biến thành quyền quản trị lâu dài |
+| Exception belongs to right tenant and request | Using another object's exception code |
+| Execution content matches approved content | Increasing amount or changing recipient after approval |
+| Approvers hold dedicated exception authority | Using standard approval rights to self-exceed limits |
+| Sufficient independent approvers | One person using multiple accounts or roles to self-approve |
+| One exception binds to at most one execution decision | Retries or concurrent requests reusing the grant |
+| Grant consumption and decision write commit together | Grant consumed with no outcome, or vice versa |
+| Within validity window and exact policy version | Using stale grants after conditions changed |
+| Every exception has grounds and audit trail | Unexplainable bypass paths |
+| Exception flow does not self-expand scope | A temporary decision turning into permanent admin privilege |
 
-## 4. Tính ngưỡng đúng trước khi xét ngoại lệ
+## 4. Computing thresholds accurately before considering exceptions
 
-### 4.1. So sánh đúng tại điểm bằng nhau
+### 4.1. Exact equality comparison
 
-Với chính sách ở phần 2:
+With the policy in section 2:
 
 ~~~text
 A <= 100.000.000 VND:
-    có thể thuộc tuyến bộ phận.
+    may take the department route.
 
 A > 100.000.000 VND:
-    tuyến bộ phận không đủ thẩm quyền.
+    department route lacks sufficient authority.
 
 A <= 250.000.000 VND:
-    chỉ là một điều kiện về tiền của tuyến ngoại lệ.
+    only one monetary condition of the exception route.
 
 A > 250.000.000 VND:
-    không được dùng loại ngoại lệ này.
+    cannot use this exception type.
 ~~~
 
-“Không quá” bao gồm điểm bằng. “Từ mức này trở lên” lại có ranh giới khác. Phải lấy ngữ nghĩa từ chính sách, không đoán dấu so sánh từ tên biến threshold.
+"Does not exceed" includes the equality point. "At or above" sets a different boundary. Derive the exact operator from policy semantics, never guess `<` vs `<=` from variable names like `threshold`.
 
-| Tổng tiền | Kết luận trong ví dụ |
+| Total amount | Conclusion in example |
 | --- | --- |
-| 99.999.999 VND | Có thể ở tuyến thông thường |
-| 100.000.000 VND | Có thể ở tuyến thông thường |
-| 100.000.001 VND | Cần tuyến khác, không được trưởng bộ phận tự duyệt |
-| 250.000.000 VND | Có thể xét ngoại lệ nếu đủ mọi điều kiện khác |
-| 250.000.001 VND | Vượt trần của ngoại lệ này |
+| 99.999.999 VND | Eligible for normal route |
+| 100.000.000 VND | Eligible for normal route |
+| 100.000.001 VND | Needs another route; department head cannot approve alone |
+| 250.000.000 VND | Eligible for exception review if all other conditions hold |
+| 250.000.001 VND | Exceeds ceiling of this exception |
 
-### 4.2. Máy chủ quyết định số tiền dùng để so sánh
+### 4.2. Server determines the amount to compare
 
-Không tin totalAmount, unitPrice, discount hoặc approvedAmount do client gửi. Máy chủ phải xác minh các thành phần tạo nên A, chẳng hạn:
+Never trust `totalAmount`, `unitPrice`, `discount`, or `approvedAmount` sent by the client. The server must verify the components forming `A`, such as:
 
-- Số lượng và đơn giá được phép dùng.
-- Phí và thuế thuộc phạm vi chính sách.
-- Chiết khấu hợp lệ.
-- Tiền tệ và quy tắc chuyển đổi nếu chính sách có quy đổi.
-- Những khoản liên quan phải cộng gộp theo định nghĩa nghiệp vụ.
+- Permitted quantities and unit prices.
+- Fees and taxes within policy scope.
+- Valid discounts.
+- Currency and conversion rules if policy converts currencies.
+- Related items that must be aggregated per business definition.
 
-Nếu ngưỡng tính trên tổng sau phí nhưng UI chỉ kiểm tra giá hàng trước phí, người dùng có thể lọt qua tuyến thấp hơn.
+If the threshold applies to the post-fee total while the UI checks only pre-fee item price, users can slip into a lower route.
 
-Với ví dụ chỉ dùng VND nguyên đồng, có thể lưu số tiền bằng số nguyên có giới hạn. Không dùng double cho phép so sánh tiền tại ngưỡng. Khi tính tổng bằng long trong Java, cần kiểm soát tràn:
+In an example using integer VND, amounts can be stored as bounded integers. Never use `double` for monetary threshold comparisons. When summing with `long` in Java, guard against overflow:
 
 ~~~java
 long lineTotalVnd = Math.multiplyExact(quantity, unitPriceVnd);
 long totalVnd = Math.addExact(lineTotalVnd, feeVnd);
 ~~~
 
-Đây chỉ là minh họa phép tính an toàn về số nguyên. Vẫn phải kiểm tra quantity, giá, phí và miền giá trị theo chính sách. Nếu phép tính tràn hoặc dữ liệu không hợp lệ, từ chối yêu cầu; không chuyển kết quả sang số âm rồi tiếp tục so ngưỡng.
+This illustrates safe integer arithmetic only. You must still validate quantity, price, fee, and policy value ranges. If arithmetic overflows or data is invalid, reject the request; never wrap around to negative values and keep comparing thresholds.
 
-Nếu có nhiều tiền tệ, không so trực tiếp một số USD với ngưỡng VND. Chính sách phải chỉ rõ đồng tiền chuẩn, nguồn tỷ giá, thời điểm và quy tắc làm tròn. Những dữ liệu ảnh hưởng quyết định đó cần được lưu hoặc ràng buộc vào phiên bản đã duyệt.
+With multiple currencies, never compare a USD figure directly against a VND threshold. Policy must specify the base currency, rate source, timestamp, and rounding rules. Decision-affecting inputs must be persisted or bound to the approved revision.
 
-## 5. Mô hình ngoại lệ như một grant có giới hạn
+## 5. Modeling an exception as a bounded grant
 
-Một bản ghi threshold_exception có thể có:
+A `threshold_exception` record can include:
 
-| Nhóm dữ liệu | Ví dụ |
+| Data group | Examples |
 | --- | --- |
-| Định danh | tenant_id, exception_id |
-| Đối tượng | request_id, request_revision |
-| Nội dung | request_digest, approved_total_vnd, currency |
-| Loại quyền | exception_type, rule_id |
-| Chính sách | policy_version, điều khoản cho phép |
-| Căn cứ | reason_code, tham chiếu chứng cứ |
-| Người xin | requester_subject_id, actor tạo yêu cầu |
-| Phê duyệt | Danh sách quyết định cùng danh tính người duyệt |
-| Hiệu lực | valid_from, expires_at |
-| Trạng thái | REQUESTED, APPROVED, REJECTED, REVOKED, EXPIRED, CONSUMED |
-| Kết quả sử dụng | consumed_at, consumed_by_intent_id |
-| Kiểm soát đồng thời | version |
+| Identity | `tenant_id`, `exception_id` |
+| Target object | `request_id`, `request_revision` |
+| Content | `request_digest`, `approved_total_vnd`, `currency` |
+| Grant type | `exception_type`, `rule_id` |
+| Policy | `policy_version`, permitting clause |
+| Justification | `reason_code`, evidence reference |
+| Requester | `requester_subject_id`, creating actor |
+| Approvals | List of decisions with approver identities |
+| Validity | `valid_from`, `expires_at` |
+| State | `REQUESTED`, `APPROVED`, `REJECTED`, `REVOKED`, `EXPIRED`, `CONSUMED` |
+| Consumption result | `consumed_at`, `consumed_by_intent_id` |
+| Concurrency control | `version` |
 
-Bản ghi grant khác với vai trò người dùng. Người có quyền duyệt ngoại lệ không tự động có quyền sửa mọi đề nghị, thay nội dung đã duyệt hoặc thực thi cho tenant khác.
+A grant record differs from a user role. Someone permitted to approve exceptions does not automatically gain permission to edit any request, alter approved content, or execute for another tenant.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- **Trần của chính sách:** giới hạn tối đa mà loại ngoại lệ có thể cấp.
-- **Quyết định cụ thể:** nội dung nào, số tiền nào và trường hợp nào đã được cấp quyền.
-- **Thẩm quyền người duyệt:** ai được cấp quyết định đó tại thời điểm cần kiểm tra.
+- **Policy ceiling:** maximum limit that the exception type may grant.
+- **Specific decision:** which content, amount, and case were authorized.
+- **Approver authority:** who is authorized to issue that decision at the time of check.
 
-Có thể có trần theo từng người duyệt hoặc từng nhóm. Việc một loại ngoại lệ cho phép tới 250 triệu không chứng minh mọi người trong nhóm đều có quyền duyệt tới mức đó.
+There may be ceilings per individual approver or group. That an exception type allows up to 250 million does not prove everyone in the group can approve up to that ceiling.
 
-Không dùng ghi chú tự do như “sếp đã đồng ý” làm bằng chứng duy nhất. Căn cứ nghiệp vụ cần được lưu có cấu trúc đủ để kiểm tra và kiểm toán, với dữ liệu nhạy cảm được bảo vệ phù hợp.
+Do not rely on free-text notes like "boss agreed" as sole proof. Business justification must be stored structurally enough for verification and auditing, with sensitive data appropriately protected.
 
-## 6. Vòng đời và ý nghĩa của CONSUMED
+## 6. Lifecycle and the meaning of CONSUMED
 
-### 6.1. Vòng đời của grant
+### 6.1. Grant lifecycle
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> REQUESTED: Gửi yêu cầu ngoại lệ
-    REQUESTED --> APPROVED: Đủ quyết định độc lập
-    REQUESTED --> REJECTED: Không đủ điều kiện
-    REQUESTED --> REVOKED: Rút yêu cầu
-    APPROVED --> CONSUMED: Ghi quyết định thực thi
-    APPROVED --> REVOKED: Thu hồi trước khi dùng
-    APPROVED --> EXPIRED: Hết thời hạn
+    [*] --> REQUESTED: Submit exception request
+    REQUESTED --> APPROVED: Sufficient independent decisions
+    REQUESTED --> REJECTED: Does not meet conditions
+    REQUESTED --> REVOKED: Withdraw request
+    APPROVED --> CONSUMED: Record execution decision
+    APPROVED --> REVOKED: Revoke before use
+    APPROVED --> EXPIRED: Validity period elapsed
 ~~~
 
-REQUESTED chưa cho phép thực thi. APPROVED cũng chưa đủ nếu đã quá expires_at, sai phiên bản hoặc không còn thỏa chính sách được áp dụng.
+`REQUESTED` does not authorize execution. `APPROVED` is also insufficient if past `expires_at`, mismatched on version, or no longer compliant with applicable policy.
 
-Trong ví dụ, CONSUMED có nghĩa là ngoại lệ đã được gắn với **một execution intent bền vững**: một quyết định nội bộ cho phép thực thi nội dung bất biến. Nó không nhất thiết có nghĩa thao tác bên ngoài đã hoàn tất.
+In this example, `CONSUMED` means the exception has been bound to **one durable execution intent**: an internal decision authorizing execution of immutable content. It does not necessarily mean the external operation has finished.
 
-Điều này cần được thống nhất trước khi xây dựng retry và tích hợp.
+Agree on this semantics before building retries and integrations.
 
-### 6.2. Vòng đời đề nghị
+### 6.2. Request lifecycle
 
-Một mô hình có thể là:
+One possible model:
 
 ~~~text
 DRAFT
@@ -218,146 +218,146 @@ DRAFT
 -> EXECUTED
 ~~~
 
-Các nhánh REJECTED hoặc CANCELLED có thể tồn tại theo chính sách. Không cho client đặt trực tiếp READY_TO_EXECUTE hoặc EXECUTED.
+`REJECTED` or `CANCELLED` branches may exist per policy. Never let clients set `READY_TO_EXECUTE` or `EXECUTED` directly.
 
-Ở transaction tạo execution intent:
+In the transaction creating the execution intent:
 
-- Đề nghị chuyển từ READY_TO_EXECUTE sang EXECUTION_PENDING.
-- Ngoại lệ được chuyển APPROVED → CONSUMED nếu tuyến đó được sử dụng.
-- Execution intent có định danh duy nhất được ghi.
-- Kết quả idempotency và outbox liên quan cùng commit.
+- Request transitions from `READY_TO_EXECUTE` to `EXECUTION_PENDING`.
+- Exception transitions `APPROVED → CONSUMED` if that route is used.
+- An execution intent with a unique identifier is persisted.
+- Related idempotency result and outbox record commit together.
 
-Trạng thái READY_TO_EXECUTE chỉ là một phần của kiểm tra. Đường thực thi vẫn phải kiểm tra bằng chứng phê duyệt, grant và phiên bản hiện hành. Một trạng thái cũ không thể thay thế toàn bộ điều kiện cấp quyền.
+`READY_TO_EXECUTE` state is only one part of the checks. The execution path must still check approval evidence, grant, and current version. A stale status cannot replace the full authorization conditions.
 
-### 6.3. Không tự hoàn nguyên quyền sau lỗi bên ngoài
+### 6.3. Do not automatically restore a grant after external failure
 
-Nếu đã tiêu thụ grant rồi dịch vụ ngoài timeout, không chuyển lại APPROVED ngay. Timeout có thể xảy ra sau khi dịch vụ ngoài đã thực hiện.
+If a grant is consumed and the external service times out, do not immediately revert it to `APPROVED`. A timeout may have occurred after the external service already executed.
 
-Hệ thống phải tra cứu và đối soát theo execution intent ban đầu. Nếu cần thử lại, dùng cùng định danh nghiệp vụ và idempotency phù hợp. Nếu thất bại đã được xác định và cần một quyết định thay thế, phải có quy trình bảo đảm quyết định cũ không tiếp tục gây tác động.
+The system must query and reconcile against the original execution intent. If a retry is needed, use the same business identifier and appropriate idempotency. If failure is confirmed and a replacement decision is needed, follow a workflow ensuring the old intent can no longer produce side effects.
 
-## 7. Ai được xin và ai được duyệt ngoại lệ?
+## 7. Who may request and who may approve an exception?
 
-### 7.1. Kiểm tra quyền theo hành động và đối tượng
+### 7.1. Checking permissions by action and object
 
-Cần tách ít nhất các quyền:
+Separate at least these permissions:
 
-- Tạo hoặc sửa đề nghị.
-- Xin ngoại lệ cho một loại quy tắc.
-- Duyệt ngoại lệ trong phạm vi được giao.
-- Thu hồi grant chưa sử dụng.
-- Khởi tạo thực thi.
-- Xem chứng cứ và nhật ký.
+- Create or edit a request.
+- Request an exception for a rule type.
+- Approve an exception within an assigned scope.
+- Revoke an unused grant.
+- Initiate execution.
+- View evidence and audit logs.
 
-Mọi quyền đều cần giới hạn tenant, đơn vị, đối tượng và phạm vi tiền thích hợp. Biết exception_id không đồng nghĩa có quyền sử dụng hoặc thu hồi grant.
+Every permission requires appropriate tenant, unit, object, and monetary scope limits. Knowing an `exception_id` does not confer permission to use or revoke the grant.
 
-Mã UUID khó đoán chỉ giúp giảm khả năng đoán mã; nó không thay kiểm tra quan hệ giữa grant, đề nghị và người thực hiện.
+Hard-to-guess UUIDs only reduce guessability; they do not replace checking relationships among grant, request, and actor.
 
-### 7.2. Hai bước không nhất thiết là hai người độc lập
+### 7.2. Two steps do not automatically mean two independent people
 
-Một workflow có hai ô phê duyệt vẫn có thể bị một người hoàn tất nếu:
+A workflow with two approval slots can still be completed by one person if:
 
-- Một người có hai tài khoản.
-- Cùng người được gán hai vai trò.
-- Người xin ngoại lệ đồng thời là người duyệt ở bước sau.
-- Người được ủy quyền gián tiếp quay lại duyệt cho chính người ủy quyền theo cách chính sách cấm.
+- One person has two accounts.
+- The same person is assigned two roles.
+- The exception requester is also the approver at the later step.
+- An indirect delegate circles back to approve for the grantor in a policy-forbidden manner.
 
-Điều kiện độc lập phải dùng danh tính và quan hệ có thẩm quyền của hệ thống, không chỉ so hai tên tài khoản hoặc hai chuỗi role.
+Independence checks must use the system's authoritative identities and relationships, not merely compare two usernames or role strings.
 
-Chính sách cần xác định những xung đột nào bị cấm. Trong ví dụ, người tạo đề nghị không được tham gia hai quyết định duyệt và hai người duyệt phải khác nhau theo danh tính tổ chức.
+Policy must specify which conflicts are prohibited. In this example, the request creator must not participate in either approval decision, and the two approvers must be distinct organizational identities.
 
-### 7.3. Thẩm quyền ngoại lệ phải được cấp riêng
+### 7.3. Exception authority must be granted explicitly
 
-Không suy ra quyền duyệt vượt ngưỡng chỉ từ quyền duyệt thông thường. Một trưởng bộ phận không được tự biến hạn mức 100 triệu thành 250 triệu bằng cách chọn exception_type.
+Do not infer over-threshold approval rights solely from normal approval rights. A department head must not turn a 100 million limit into 250 million simply by selecting an `exception_type`.
 
-Client có thể đề nghị một loại ngoại lệ; máy chủ quyết định loại đó có áp dụng được hay không và ai được duyệt.
+Clients may propose an exception type; the server decides whether that type is applicable and who may approve it.
 
-Ủy quyền cũng phải có phạm vi, thời hạn và giới hạn phù hợp. Không cho người được ủy quyền cấp lại quyền rộng hơn người ủy quyền hoặc vượt điều kiện độc lập của workflow.
+Delegation must also have appropriate scope, duration, and limits. Never let a delegate grant broader authority than the grantor held or bypass workflow independence conditions.
 
-## 8. Ràng buộc ngoại lệ với nội dung đã duyệt
+## 8. Binding exceptions to approved content
 
-### 8.1. Phiên bản là một phần của quyền
+### 8.1. Version is part of the grant
 
-Giả sử ngoại lệ được duyệt cho:
+Suppose an exception is approved for:
 
 ~~~text
 request_id: R-42
 request_revision: 7
 supplier: S-10
 total: 120.000.000 VND
-items: nội dung đã xác định
+items: defined content
 ~~~
 
-Nếu người tạo đổi nhà cung cấp hoặc tăng tiền lên 200 triệu ở revision 8, grant của revision 7 không được áp dụng dù 200 triệu vẫn dưới trần 250 triệu.
+If the creator changes the supplier or raises the amount to 200 million in revision 8, revision 7's grant must not apply even though 200 million is still under the 250 million ceiling.
 
-Trần chính sách cho biết hệ thống có thể cấp tới đâu. Nó không chứng minh người duyệt đã chấp nhận mọi nội dung dưới trần đó.
+The policy ceiling indicates how high the system can authorize. It does not prove the approver consented to any arbitrary content below that ceiling.
 
-Trong ví dụ, bất kỳ thay đổi nào ảnh hưởng nội dung phê duyệt đều làm mất hiệu lực các quyết định cũ. Kể cả thay đổi giảm tổng tiền cũng cần đi theo quy tắc phiên bản; không tự giả định người duyệt chỉ quan tâm một con số.
+In this example, any change affecting approved content invalidates prior decisions. Even a reduction in total amount must follow versioning rules; never assume approvers cared only about a single number.
 
-### 8.2. Digest do máy chủ tạo
+### 8.2. Server-generated digest
 
-request_digest có thể được tạo từ biểu diễn chuẩn của:
+`request_digest` can be computed from a canonical representation of:
 
-- Tenant, request_id và revision.
-- Chủ thể đề nghị, đơn vị và người nhận lợi ích.
-- Nhà cung cấp hoặc tài khoản thụ hưởng liên quan.
-- Danh sách hàng hóa, số lượng, đơn giá, phí và chiết khấu.
-- Tổng tiền, tiền tệ, quy tắc quy đổi được áp dụng.
-- Loại ngoại lệ, điều khoản và phiên bản chính sách liên quan.
+- Tenant, `request_id`, and revision.
+- Requesting principal, unit, and beneficiary.
+- Supplier or receiving account details.
+- Item list, quantities, unit prices, fees, and discounts.
+- Total amount, currency, and applied conversion rules.
+- Exception type, clause, and relevant policy version.
 
-Máy chủ tạo digest từ dữ liệu chuẩn, không nhận hash của client làm bằng chứng đủ. Các trường ảnh hưởng quyền cần được bao phủ. Hai JSON khác thứ tự field không nên tạo ra sự hiểu nhầm về nội dung nghiệp vụ; cần quy tắc canonicalization rõ ràng.
+The server computes the digest from canonical data; never accept a client hash as sufficient evidence. All permission-affecting fields must be covered. Two JSON payloads with different field ordering must not cause ambiguity about business content; clear canonicalization rules are required.
 
-Digest hỗ trợ ràng buộc nội dung và kiểm toán. Nó không thay quyền đối tượng, khóa hàng, kiểm tra phiên bản hoặc lưu dữ liệu cần thiết.
+The digest supports content binding and auditing. It does not replace object permissions, row locks, version checks, or persisting required data.
 
-### 8.3. Chỉnh sửa phải làm mất hiệu lực có kiểm soát
+### 8.3. Edits must invalidate in a controlled manner
 
-Một luồng sửa nội dung đã trình duyệt có thể:
+A flow for editing submitted content can:
 
-1. Khóa đề nghị theo giao thức của ứng dụng.
-2. Xác minh chưa có execution intent bền vững cho nội dung đó.
-3. Tăng revision và ghi nội dung mới.
-4. Đánh dấu các quyết định phê duyệt và grant cũ không còn dùng được.
-5. Đưa đề nghị trở lại bước xét duyệt phù hợp.
-6. Commit toàn bộ thay đổi.
+1. Lock the request per the application's protocol.
+2. Verify no durable execution intent exists for that content.
+3. Increment the revision and save the new content.
+4. Mark prior approval decisions and grants as no longer usable.
+5. Return the request to the appropriate review step.
+6. Commit all changes.
 
-Đường thực thi vẫn phải kiểm tra revision và digest ngay cả khi hệ thống đã đánh dấu grant cũ. Kiểm tra lúc dùng là lớp bảo vệ trước dữ liệu cũ, đường ghi bị bỏ sót hoặc request chạy đồng thời.
+The execution path must still check revision and digest even if the system already marked stale grants. Checking at point of use defends against stale data, overlooked write paths, or concurrent requests.
 
-## 9. Transaction tại điểm thực thi
+## 9. Transactions at the execution point
 
-### 9.1. Vì sao kiểm tra lúc duyệt chưa đủ?
+### 9.1. Why checking at approval time is not enough
 
-Một grant có thể hợp lệ khi được duyệt nhưng không còn hợp lệ lúc thực thi:
+A grant may be valid when approved yet invalid at execution time:
 
-- Đề nghị đã đổi revision.
-- Grant đã bị thu hồi hoặc hết hạn.
-- Người duyệt không còn thẩm quyền theo chính sách áp dụng.
-- Chính sách đã thay đổi ngưỡng hoặc trần ngoại lệ.
-- Một request khác đã tiêu thụ grant.
-- Hạn mức tổng hợp hoặc số suất ngoại lệ đã hết.
+- The request changed revision.
+- The grant was revoked or expired.
+- An approver lost authority under the applicable policy.
+- Policy lowered thresholds or exception ceilings.
+- Another request already consumed the grant.
+- Aggregate limits or exception quotas are exhausted.
 
-Vì vậy, thao tác thực thi cần có một điểm quyết định nguyên tử. Không kiểm tra grant ở một request rồi dựa vào cờ frontend cho request sau.
+Therefore, execution requires an atomic decision point. Never check a grant in one request and rely on a frontend flag in a subsequent request.
 
-### 9.2. Phạm vi nhất quán của ví dụ
+### 9.2. Consistency boundary of the example
 
-Giả sử dữ liệu đề nghị, chính sách áp dụng, bằng chứng thẩm quyền, grant, quota liên quan, execution intent và idempotency đều được bảo vệ trong cùng một cơ sở dữ liệu.
+Assume request data, applicable policy, authority evidence, grants, related quotas, execution intents, and idempotency are all protected within the same database.
 
-Một giao thức có thể khóa theo thứ tự nhất quán:
+A protocol can lock in a consistent order:
 
-1. Bản ghi idempotency của thao tác.
-2. Chính sách và các hàng thẩm quyền cần kiểm tra.
-3. Hàng tổng hợp hoặc quota nếu chính sách có.
-4. Đề nghị.
-5. Grant ngoại lệ cùng các quyết định phê duyệt liên quan.
-6. Ghi execution intent và các bản ghi hệ quả.
+1. Operation's idempotency record.
+2. Policy and authority rows requiring verification.
+3. Aggregation or quota rows if policy defines them.
+4. The request.
+5. Exception grant and related approval decisions.
+6. Write the execution intent and resulting records.
 
-Các hàng trong cùng nhóm được khóa theo thứ tự khóa ổn định. Mọi luồng sửa, duyệt, thu hồi và thực thi phải tuân theo giao thức chung, không chỉ endpoint thực thi.
+Rows within the same group are locked in a deterministic key order. Every edit, approve, revoke, and execute flow must obey this shared protocol, not just the execution endpoint.
 
-Có thể đọc dữ liệu định tuyến trước để biết cần khóa hàng nào, nhưng phải xác minh lại liên kết và phiên bản sau khi có đủ khóa. Nếu tập dữ liệu cần khóa thay đổi, transaction phải xử lý lại theo giao thức, không khóa thêm tùy tiện theo thứ tự ngược.
+Routing data may be read ahead to determine which rows to lock, but links and versions must be re-verified once locks are held. If the set of rows to lock changes, restart/handle per the protocol rather than acquiring locks arbitrarily in reverse order.
 
-Một transaction không tự làm mọi điều kiện đã đọc trở nên bất biến. Cần chọn cơ chế khóa, cập nhật có điều kiện hoặc kiểm tra phiên bản phù hợp với từng dữ liệu được dùng để quyết định.
+A transaction alone does not freeze every condition you read. Choose appropriate locks, conditional updates, or version checks for every piece of data used in the decision.
 
-### 9.3. Cập nhật tiêu thụ grant có điều kiện
+### 9.3. Conditional update to consume a grant
 
-SQL sau minh họa lớp bảo vệ tại lần ghi, sau khi đã kiểm tra thẩm quyền và các điều kiện bắt buộc dưới cơ chế nhất quán:
+The SQL below illustrates the write-time guard after verifying authority and mandatory conditions under a consistency mechanism:
 
 ~~~sql
 UPDATE threshold_exception
@@ -380,25 +380,25 @@ WHERE tenant_id = :tenant_id
   AND :decision_time < expires_at;
 ~~~
 
-Chỉ tiếp tục nếu đúng một hàng được cập nhật. Số tiền và trần trong tham số do máy chủ xác định, không lấy trực tiếp từ request client.
+Proceed only if exactly one row is updated. Amounts and ceilings in parameters are server-determined, never taken directly from the client request.
 
-Câu lệnh này không tự chứng minh đủ hai người duyệt hoặc chính sách cho phép trường hợp khẩn cấp. Những điều kiện đó phải được kiểm tra bằng dữ liệu đáng tin cậy và được bảo vệ trong cùng giao thức.
+This statement does not by itself prove two approvers or that policy permits an emergency case. Those conditions must be verified from trusted data and protected within the same protocol.
 
-Trong cùng transaction, cần:
+Within the same transaction:
 
-- Ghi execution intent duy nhất theo tenant, đề nghị và revision.
-- Chuyển trạng thái đề nghị bằng điều kiện revision và trạng thái hiện hành.
-- Ghi nhận quota hoặc tổng hợp theo định nghĩa chính sách.
-- Ghi outbox nếu có công việc bên ngoài.
-- Hoàn thành bản ghi idempotency.
+- Insert a unique execution intent by tenant, request, and revision.
+- Conditionally transition request state checking current revision and state.
+- Record quota or aggregation per policy definition.
+- Write outbox if external work is needed.
+- Complete the idempotency record.
 
-Nếu bất kỳ bước nào thất bại, rollback toàn bộ. Không commit grant CONSUMED khi chưa có execution intent tương ứng, cũng không commit execution intent dùng ngoại lệ khi grant chưa được tiêu thụ hợp lệ.
+If any step fails, roll back everything. Never commit a `CONSUMED` grant without a matching execution intent, nor commit an exception-backed execution intent without validly consuming the grant.
 
-Ràng buộc duy nhất của execution intent bảo vệ cả trường hợp hai request dùng hai key hoặc hai exception_id khác nhau cho cùng một phiên bản đề nghị.
+The execution intent's unique constraint also protects against two requests using different keys or different `exception_id`s for the same request revision.
 
-### 9.4. Mã giả Java
+### 9.4. Java pseudocode
 
-Đây là cấu trúc minh họa; các API bên dưới là abstraction của ứng dụng, không phải thư viện có sẵn.
+This is an illustrative structure; the APIs below are application abstractions, not a standard library.
 
 ~~~java
 ExecutionResult execute(AuthContext auth, ExecuteCommand cmd) {
@@ -463,116 +463,116 @@ ExecutionResult execute(AuthContext auth, ExecuteCommand cmd) {
 }
 ~~~
 
-Hợp đồng của các abstraction:
+Contracts of the abstractions:
 
-- Mọi thao tác dữ liệu bên trong dùng cùng connection và transaction.
-- tx.required chỉ đưa kết quả thành công ra ngoài sau commit.
-- lockDecisionContext thực hiện giao thức khóa và đọc lại dữ liệu hiện hành, không chỉ gom các bản sao từ cache.
-- requireMandatoryControls không bị bỏ qua khi route là ngoại lệ.
-- approvalEngine kiểm tra tuyến chuẩn hoặc tuyến ngoại lệ từ chính sách, quyền và bằng chứng đã xác minh; client không được tự chọn một tuyến yếu hơn.
-- pricing xác minh số tiền và nội dung khớp phiên bản được duyệt. Giá thay đổi không được tự dùng grant cũ.
-- consumeExactlyOnce và markExecutionPending kiểm tra số hàng cập nhật. Xung đột làm rollback.
-- usage chỉ ghi nhận những hạn mức tổng hợp được chính sách định nghĩa; nếu vượt, cả transaction rollback.
-- nowAfterLocks đọc thời gian quyết định sau khi đã chờ khóa theo nguồn chuẩn được chọn.
-- Không gọi một dịch vụ bên ngoài chậm trong lúc đang giữ các khóa này.
+- All data operations inside share the same connection and transaction.
+- `tx.required` exposes success externally only after commit.
+- `lockDecisionContext` executes the locking protocol and re-reads current data rather than assembling cached copies.
+- `requireMandatoryControls` is never skipped when the route is an exception.
+- `approvalEngine` verifies the standard or exception route from verified policy, permissions, and evidence; clients cannot pick a weaker route.
+- `pricing` verifies amount and content match the approved revision. Price changes cannot silently reuse an old grant.
+- `consumeExactlyOnce` and `markExecutionPending` verify affected row counts. Conflicts trigger rollback.
+- `usage` records only policy-defined cumulative limits; if exceeded, the entire transaction rolls back.
+- `nowAfterLocks` reads the decision time after acquiring locks from the chosen authoritative source.
+- Never call slow external services while holding these locks.
 
-Ví dụ trả EXECUTION_PENDING vì mới có quyết định nội bộ bền vững. Không trả “đã thanh toán” hoặc “đã hoàn tất mua sắm” khi hệ thống bên ngoài chưa xác nhận điều đó.
+The example returns `EXECUTION_PENDING` because only an internal durable decision exists so far. Never return "paid" or "procurement completed" until the external system confirms it.
 
-## 10. Hạn mức cộng gộp và hành vi chia nhỏ
+## 10. Cumulative limits and splitting behavior
 
-### 10.1. Phải xác định ngưỡng áp dụng cho đơn vị nào
+### 10.1. Define which unit the threshold applies to
 
-Chính sách “100 triệu mỗi đề nghị” khác “100 triệu cho một nhu cầu mua” hoặc “100 triệu cho một đơn vị trong ngày”.
+A policy of "100 million per request" differs from "100 million per purchase need" or "100 million per unit per day."
 
-Nếu chính sách thực sự độc lập theo từng đề nghị, hai đề nghị 60 triệu không tự động vi phạm chỉ từ con số 100 triệu. Muốn cấm chia nhỏ để né cấp duyệt, yêu cầu nghiệp vụ phải định nghĩa phạm vi cộng gộp.
+If policy truly evaluates each request independently, two 60 million requests do not automatically violate 100 million. To forbid splitting to evade approval tiers, business requirements must define an aggregation scope.
 
-Ví dụ phạm vi có thể là:
+Example scopes include:
 
-- Cùng một nhu cầu mua đã được hệ thống định danh.
-- Cùng một hợp đồng hoặc đợt mua sắm.
-- Cùng đơn vị và loại chi phí trong một kỳ.
-- Một nhóm đề nghị liên quan được xác định theo chính sách.
+- The same system-identified purchase need.
+- The same contract or procurement batch.
+- The same unit and expense type within a period.
+- A policy-defined group of related requests.
 
-Không cho client tự đặt group_id mới để biến cùng một nhu cầu thành nhiều nhóm độc lập. Các trường nhóm phải có nguồn đáng tin cậy hoặc cần quy trình xác minh.
+Never let clients assign a fresh `group_id` to split one need into independent groups. Group fields need trusted sources or a verification workflow.
 
-### 10.2. Kiểm tra tổng hợp cũng cần nguyên tử
+### 10.2. Aggregation checks must also be atomic
 
-Giả sử chính sách bổ sung tính ngưỡng theo cùng một nhu cầu mua. Đã có 60 triệu được cam kết, hai request mới mỗi request 30 triệu cùng chạy.
+Suppose an additional policy applies thresholds across the same purchase need. With 60 million already committed, two new 30 million requests run concurrently.
 
-Nếu cả hai cùng đọc tổng cũ là 60 triệu và tự kết luận tổng mới là 90 triệu, hệ thống có thể cam kết 120 triệu qua tuyến thấp.
+If both read the old total of 60 million and conclude the new total is 90 million, the system could commit 120 million via the lower route.
 
-Cần khóa hoặc cập nhật có điều kiện trên hàng tổng hợp theo đúng phạm vi, trong cùng transaction tạo quyết định. Tổng hợp nên tính các execution intent đang có hiệu lực theo định nghĩa chính sách, kể cả việc chưa hoàn tất bên ngoài nếu chúng đã là cam kết chiếm hạn mức.
+Lock or conditionally update the scope's aggregate row inside the decision-creating transaction. Aggregation should include active execution intents per policy definition, even if external completion is still pending when they represent limit-occupying commitments.
 
-Không chỉ cộng những tác động đã hoàn thành nếu các quyết định đang chờ vẫn có thể cùng hoàn thành sau đó.
+Do not count only completed effects if pending decisions can still finish afterward.
 
-Khi hủy hoặc giải phóng một cam kết, chỉ giảm tổng hợp khi chính sách cho phép và đã bảo đảm quyết định đó không còn gây tác động. Retry hủy không được giảm số tổng hợp hai lần.
+When cancelling or releasing a commitment, decrement the aggregate only when policy permits and it is guaranteed that the decision can no longer produce effects. Cancel retries must never decrement the aggregate twice.
 
-### 10.3. Phát hiện hành vi và invariant không giống nhau
+### 10.3. Behavioral detection and invariants are not the same
 
-Quan sát các đề nghị gần ngưỡng, cùng nhà cung cấp và thời gian gần nhau giúp phát hiện dấu hiệu chia nhỏ. Đó có thể là tín hiệu chuyển kiểm tra hoặc điều tra, nhưng không tự chứng minh mọi giao dịch là cùng một nhu cầu.
+Observing near-threshold requests with the same supplier close in time helps flag splitting signals. Those signals can route items for review or investigation, but do not prove every transaction shares the same need.
 
-Nếu chưa thể xác định nhóm một cách chắc chắn, phải nói rõ giới hạn của cơ chế và thiết kế bước xác minh phù hợp. Không coi một phép lọc theo IP hoặc một chuỗi mô tả giống nhau là invariant chắc chắn.
+Where grouping cannot be determined reliably, state the mechanism's limits clearly and design appropriate verification steps. Never treat IP filtering or matching description strings as hard invariants.
 
-Cũng có thể giới hạn số suất hoặc tổng giá trị ngoại lệ theo đơn vị trong kỳ. Đây là quota riêng, không đồng nhất với trần tiền của từng grant. Quota đó cần được kiểm tra và cập nhật trong cùng ranh giới nhất quán.
+Organizations may also cap the count or total value of exceptions per unit per period. That is a separate quota, not identical to an individual grant's monetary ceiling, and must be checked and updated in the same consistency boundary.
 
-## 11. Chính sách và thẩm quyền thay đổi sau phê duyệt
+## 11. Policy and authority changes after approval
 
-### 11.1. Chọn quy tắc hiệu lực rõ ràng
+### 11.1. Choose clear validity rules
 
-Có hai cách tiếp cận thường gặp:
+Two common approaches:
 
-| Cách áp dụng | Điều phải quy định |
+| Approach | What must be specified |
 | --- | --- |
-| Kiểm tra lại chính sách và thẩm quyền hiện hành trước khi dùng | Thay đổi nào làm grant cũ phải duyệt lại |
-| Tôn trọng quyết định đã cấp theo phiên bản cũ trong phạm vi cho phép | Trường hợp nào vẫn được bảo lưu và trường hợp nào bắt buộc thu hồi |
+| Re-verify current policy and authority before use | Which changes force an old grant to be re-approved |
+| Honor decisions issued under old versions within allowed bounds | Which cases are grandfathered and which require mandatory revocation |
 
-Không chọn ngầm bằng cách bỏ kiểm tra version.
+Never choose implicitly by omitting version checks.
 
-Ví dụ trong bài dùng cách thận trọng: trước khi tiêu thụ, policy_version phải khớp chính sách hiện hành và người duyệt vẫn phải đủ thẩm quyền theo quy tắc được chọn. Nếu không khớp, dừng và yêu cầu xét lại thay vì tự nâng grant sang chính sách mới.
+This lesson's example takes the conservative approach: before consumption, `policy_version` must match current policy and approvers must still hold authority under the selected rules. On mismatch, halt and require re-review instead of silently upgrading the grant to the new policy.
 
-Nếu trần ngoại lệ bị hạ từ 250 triệu xuống 150 triệu, grant 200 triệu không được tự tiếp tục theo ví dụ này.
+If the exception ceiling drops from 250 million to 150 million, a 200 million grant cannot proceed under this example.
 
-### 11.2. Thu hồi quyền và tiêu thụ grant phải có thứ tự rõ
+### 11.2. Authority revocation and grant consumption must be ordered
 
-Nếu người duyệt bị thu hồi thẩm quyền đồng thời với việc dùng grant, hệ thống cần một cơ chế quyết định thứ tự. Trong mô hình cùng DB, có thể bảo vệ hàng thẩm quyền hoặc revision liên quan theo cùng giao thức với transaction tiêu thụ.
+If an approver's authority is revoked concurrently with grant consumption, the system needs an ordering mechanism. In a single-DB model, authority rows or relevant revisions can be guarded under the same protocol as the consumption transaction.
 
-Chỉ gọi một hàm kiểm tra role rồi dùng kết quả đó nhiều phút sau không chứng minh quyền còn hiệu lực tại điểm quyết định.
+Calling a role-check function and using that result minutes later does not prove authority remained valid at the decision point.
 
-Nếu IAM hoặc chính sách nằm ở hệ thống khác, không giả định một lần HTTP check sẽ commit nguyên tử với DB nghiệp vụ. Cần giao thức phù hợp với mức bảo đảm đã chọn, chẳng hạn bằng chứng có phiên bản và phạm vi, quy tắc thu hồi, hoặc cơ chế điều phối khác. Khi không xác minh đủ điều kiện bắt buộc, không mặc định cho qua.
+If IAM or policy lives in an external system, do not assume an HTTP check commits atomically with the business DB. Use a protocol matching your chosen guarantees, such as versioned and scoped evidence, revocation rules, or other coordination. When mandatory conditions cannot be verified, never default to allowing.
 
-### 11.3. Không sửa lịch sử để hợp thức hóa
+### 11.3. Never rewrite history to legitimize a grant
 
-Quyết định đã cấp cần giữ người duyệt, thời điểm, nội dung và phiên bản chính sách gốc. Nếu phải xét lại, tạo quyết định mới hoặc phiên bản mới có liên kết lịch sử.
+Issued decisions must preserve the original approver, timestamp, content, and policy version. If re-review is needed, create a new decision or new version linked in history.
 
-Không đổi tên người duyệt, cập nhật policy_version cũ thành mới hoặc sửa số tiền trong bản ghi phê duyệt để làm grant “có vẻ hợp lệ”.
+Never rename the approver, overwrite an old `policy_version` with a new one, or edit amounts in approval records to make a grant "look valid."
 
-## 12. Hết hạn, thu hồi và tích hợp bên ngoài
+## 12. Expiration, revocation, and external integration
 
-### 12.1. Thời hạn giới hạn lúc nào?
+### 12.1. When does the validity window apply?
 
-Trong ví dụ, grant phải còn hiệu lực tại thời điểm tạo execution intent:
+In this example, the grant must be active when the execution intent is created:
 
 ~~~text
 valid_from <= decision_time < expires_at
 ~~~
 
-Đúng tại expires_at là hết hạn. Thời gian do nguồn chuẩn phía máy chủ quyết định sau khi có đủ khóa.
+Exactly at `expires_at`, it is expired. Time is determined by the server's authoritative clock after acquiring locks.
 
-Nếu intent đã commit hợp lệ trước hạn, consumer có thể xử lý hệ quả sau đó theo chính sách. Grant không được tiêu thụ lần hai. Nếu sản phẩm yêu cầu tái kiểm tra trước tác động bên ngoài, phải mô hình hóa thêm quy tắc đó và cách hủy an toàn.
+If an intent validly commits before expiration, the consumer can process downstream effects per policy. The grant must never be consumed twice. If the product requires re-checking before external effects, model that rule and safe cancellation explicitly.
 
-Không để một dịch vụ hiểu expires_at là hạn bắt đầu, dịch vụ khác hiểu là hạn hoàn tất mà không có hợp đồng chung.
+Never let one service interpret `expires_at` as start deadline and another as completion deadline without a shared contract.
 
-### 12.2. Thu hồi trước và sau CONSUMED
+### 12.2. Revocation before and after CONSUMED
 
-Trước CONSUMED, thu hồi có thể chuyển APPROVED → REVOKED bằng transaction cạnh tranh với tiêu thụ. Chỉ một thứ tự quyết định được chấp nhận: thu hồi thắng thì không tạo intent; tiêu thụ thắng thì grant đã gắn với intent.
+Before `CONSUMED`, revocation transitions `APPROVED → REVOKED` via a transaction competing with consumption. Only one decision order is valid: if revocation wins, no intent is created; if consumption wins, the grant is already bound to the intent.
 
-Sau CONSUMED, việc sửa trạng thái grant không tự đảo ngược tác động bên ngoài. Cần quy trình hủy intent, ngăn tác vụ chưa gửi hoặc xử lý bù theo trạng thái thực tế.
+After `CONSUMED`, changing grant status does not undo external effects. You need workflows to cancel the intent, halt unsent tasks, or compensate based on real-world state.
 
-Không tuyên bố “đã thu hồi nên chắc chắn chưa chi” khi một yêu cầu có thể đang ở phía dịch vụ khác.
+Never claim "revoked so definitely not disbursed" when a command may already be in flight at another service.
 
-### 12.3. Outbox và idempotency
+### 12.3. Outbox and idempotency
 
-Trong cùng transaction local, có thể ghi:
+Within the same local transaction, record:
 
 ~~~text
 grant CONSUMED
@@ -582,181 +582,181 @@ grant CONSUMED
 + idempotency result
 ~~~
 
-Sau commit, worker phát hoặc xử lý outbox. Worker có thể chạy lại, nên định danh intent phải được dùng nhất quán khi tương tác với bên ngoài.
+After commit, workers publish or process the outbox. Workers may retry, so the intent identifier must be used consistently when interacting externally.
 
-Outbox không tự bảo đảm nơi nhận chỉ thực hiện một lần. Cần idempotency phía nhận hoặc cơ chế xác nhận, tra cứu và đối soát phù hợp.
+Outbox alone does not guarantee the receiver executes only once. Receiver-side idempotency or appropriate confirmation, query, and reconciliation mechanisms are needed.
 
-Nếu client mất phản hồi sau commit, gửi lại cùng key phải nhận intent cũ. Nếu gửi key mới, ràng buộc duy nhất của đề nghị và trạng thái grant vẫn phải ngăn tác động mới.
+If the client loses the response after commit, retrying with the same key must return the old intent. If sending a new key, unique constraints on the request and grant state must still prevent new effects.
 
-Một grant đã CONSUMED không được phát lại như một quyền cấp mới. Hệ thống chỉ trả lại kết quả đã tạo cho người có quyền xem.
+A `CONSUMED` grant must never be re-issued as a fresh authorization. The system only returns the already-created result to authorized viewers.
 
-## 13. Những mẫu bypass cần nhận diện
+## 13. Bypass patterns to recognize
 
-| Thiết kế dễ sai | Cách invariant bị phá | Hướng xử lý |
+| Flawed design | How invariants break | Remediation |
 | --- | --- | --- |
-| Request có skipApproval hoặc force | Client tự tắt điều kiện | Máy chủ suy ra tuyến từ chính sách |
-| Có role APPROVER là duyệt mọi mức | Quyền thông thường biến thành quyền ngoại lệ | Tách thẩm quyền, phạm vi và trần |
-| Duyệt bằng exception_id đơn lẻ | Dùng grant của đề nghị khác | Kiểm tra tenant, request, revision và nội dung |
-| Grant chỉ ghi “tối đa 250 triệu” | Đổi đối tượng hoặc giá trong phạm vi trần | Ràng buộc quyết định cụ thể với nội dung đã duyệt |
-| Chỉ so tổng từ client | Sửa giá hoặc bỏ phí để vào tuyến thấp | Tính và xác minh phía máy chủ |
-| Hai bước duyệt cùng một người | Không còn kiểm tra độc lập | Kiểm tra danh tính và quan hệ xung đột |
-| Duyệt rồi cho sửa không tăng revision | Phê duyệt cũ phủ lên dữ liệu mới | Phiên bản hóa và mất hiệu lực quyết định cũ |
-| Kiểm tra grant rồi commit tác động ở nơi khác | Hai request cùng dùng quyền | Transaction tiêu thụ cùng quyết định bền vững |
-| Timeout thì trả grant về APPROVED | Tác động cũ vẫn có thể thành công | Đối soát intent và retry cùng định danh |
-| Tin worker đã đổi EXPIRED | Worker chậm kéo dài quyền | Kiểm tra thời gian ngay tại lúc dùng |
-| Sửa hạn mức người dùng để duyệt một trường hợp | Ngoại lệ biến thành quyền lâu dài | Grant có phạm vi cho một quyết định |
-| Cộng gộp bằng truy vấn không bảo vệ đồng thời | Nhiều yêu cầu cùng vượt tổng | Khóa hoặc cập nhật nguyên tử hàng tổng hợp |
+| Request includes `skipApproval` or `force` | Client disables checks | Server derives route from policy |
+| Having `APPROVER` role approves every tier | Normal permission becomes exception authority | Separate authority, scope, and ceilings |
+| Authorizing solely by `exception_id` | Reusing another request's grant | Verify tenant, request, revision, and content |
+| Grant records only "up to 250M" | Swapping target or price within ceiling | Bind specific decision to approved content |
+| Comparing client-only totals | Editing prices or omitting fees for lower route | Compute and verify on server |
+| Two approval steps by same person | No true independence check | Check authoritative identity and conflicts |
+| Approving then editing without new revision | Stale approval covers new data | Version content and invalidate stale decisions |
+| Checking grant in one place, committing effect elsewhere | Two requests consume the same grant | Consume in same transaction as durable decision |
+| Reverting grant to `APPROVED` on timeout | Old effect may still succeed | Reconcile intent and retry with same ID |
+| Relying on worker to set `EXPIRED` | Lagging worker extends grant lifetime | Check timestamps at time of use |
+| Raising user's limit to approve one case | Exception becomes permanent privilege | Scoped grant for a single decision |
+| Aggregating via unprotected queries | Concurrent requests jointly exceed total | Lock or atomically update aggregate row |
 
-Một “đường khẩn cấp” vẫn là một workflow nghiệp vụ. Nó cần điều kiện vào, người chịu trách nhiệm, phạm vi quyền, điểm tiêu thụ và lịch sử. Không nên tồn tại dưới dạng endpoint quản trị nhận một cờ để chuyển thẳng đề nghị sang EXECUTED.
+An "emergency path" is still a business workflow. It needs entry criteria, accountable owners, scoped permissions, a consumption point, and history. It should never exist as an admin endpoint accepting a flag to jump directly to `EXECUTED`.
 
-## 14. Kiểm thử các tình huống tấn công logic
+## 14. Testing logic attack scenarios
 
-### 14.1. Ma trận theo chính sách ví dụ
+### 14.1. Matrix under the example policy
 
-Các trường hợp tuyến thông thường giả sử những điều kiện khác đã đầy đủ. Các trường hợp ngoại lệ phải được kiểm tra theo đúng tuyến ngoại lệ, không nhầm với tuyến chuẩn của cấp cao hơn.
+Normal-route cases assume other conditions are already met. Exception cases must be tested against the exact exception route rather than conflated with a higher standard tier.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Required proof |
 | --- | --- |
-| Tổng 100.000.000 VND | Không bị phân loại vượt ngưỡng bộ phận |
-| Tổng 100.000.001 VND, chỉ có duyệt bộ phận | Không thực thi; thẩm quyền đó chưa đủ |
-| Tổng 250.000.000 VND, đủ grant và điều kiện | Có thể tiêu thụ ngoại lệ |
-| Tổng 250.000.001 VND trên tuyến ngoại lệ này | Bị từ chối vì vượt trần |
-| Có đủ duyệt chuẩn của cấp cao hơn | Không bắt buộc dùng ngoại lệ nếu chính sách không yêu cầu |
-| Client sửa totalAmount hoặc force | Không làm thay đổi tuyến hoặc bỏ kiểm tra |
-| Sai tenant, request hoặc subject | Không dùng được grant ngoài phạm vi |
-| Chỉ có một trong hai người duyệt | Không tạo quyền ngoại lệ đủ điều kiện |
-| Một người dùng hai tài khoản để duyệt | Bị chặn nếu cùng danh tính theo chính sách độc lập |
-| Người tạo cũng là người duyệt | Bị từ chối theo quy tắc tách biệt nhiệm vụ |
-| Người duyệt vượt trần của chính mình | Không tạo được quyết định hợp lệ |
-| Đổi nhà cung cấp sau khi duyệt | Grant phiên bản cũ không dùng được |
-| Tăng hoặc giảm tiền sau khi duyệt | Áp dụng đúng quy tắc revision của ví dụ |
-| Request dùng hash tự tạo | Không thay thế digest do máy chủ xác minh |
-| Grant APPROVED nhưng quá hạn | Không tiêu thụ được dù worker chưa chạy |
-| Tiêu thụ đúng tại expires_at | Bị từ chối |
-| Grant đã REVOKED hoặc CONSUMED | Không cấp thêm quyền |
-| Hai request cùng grant, cùng key | Một kết quả tạo intent, request còn lại phát lại |
-| Hai request cùng grant, khác key | Tối đa một intent có hiệu lực |
-| Hai grant cho cùng revision đề nghị | Ràng buộc intent ngăn thực thi hai lần |
-| Lỗi sau cập nhật CONSUMED, trước ghi intent hoặc commit | Rollback toàn bộ |
-| Commit thành công nhưng mất phản hồi | Retry trả intent cũ |
-| Retry sau rollback gặp policy mới | Kiểm tra lại dữ liệu và chính sách hiện hành |
-| Trần bị hạ hoặc người duyệt mất quyền trước khi dùng | Dừng theo chính sách hiện hành của ví dụ |
-| Thu hồi đua với tiêu thụ | Một thứ tự hợp lệ, không vừa thu hồi thành công vừa cấp intent trái quy tắc |
-| Cùng nhóm cộng gộp có nhiều request đồng thời | Không vượt tổng qua tuyến thấp nếu có chính sách cộng gộp |
-| Dịch vụ ngoài timeout | Không tự mở lại grant để gây tác động lần hai |
-| Worker outbox nhận trùng | Không tạo tác động nghiệp vụ mới ngoài intent |
+| Total 100.000.000 VND | Not classified as exceeding department threshold |
+| Total 100.000.001 VND with only department approval | Does not execute; authority is insufficient |
+| Total 250.000.000 VND with valid grant and conditions | Exception may be consumed |
+| Total 250.000.001 VND on this exception route | Rejected for exceeding ceiling |
+| Sufficient higher-tier standard approvals exist | Does not force exception if policy doesn't require it |
+| Client edits `totalAmount` or `force` | Does not alter route or skip checks |
+| Wrong tenant, request, or subject | Cannot use out-of-scope grant |
+| Only one of two required approvers | Does not create eligible exception grant |
+| One person uses two accounts to approve | Blocked if same identity under independence policy |
+| Creator is also an approver | Rejected per separation of duties |
+| Approver exceeds their own ceiling | Does not produce a valid decision |
+| Supplier changed after approval | Old-revision grant cannot be used |
+| Amount increased or decreased after approval | Enforces example's revision rules accurately |
+| Request supplies self-computed hash | Does not replace server-verified digest |
+| Grant `APPROVED` but expired | Cannot be consumed even if worker hasn't run |
+| Consumption exactly at `expires_at` | Rejected |
+| Grant already `REVOKED` or `CONSUMED` | Grants no additional authority |
+| Two requests, same grant, same key | One creates intent; the other replays result |
+| Two requests, same grant, different keys | At most one effective intent |
+| Two grants for same request revision | Intent unique constraint prevents double execution |
+| Failure after `CONSUMED` update before intent or commit | Full rollback |
+| Commit succeeds but response lost | Retry returns existing intent |
+| Retry after rollback encounters new policy | Re-checks current data and policy |
+| Ceiling lowered or approver loses rights before use | Halts per example's current-policy rule |
+| Revocation racing with consumption | One valid order; cannot both revoke and issue intent |
+| Multiple concurrent requests in same aggregation group | Does not exceed total via lower tier if aggregation policy applies |
+| External service timeout | Does not reopen grant to cause second effect |
+| Outbox worker receives duplicate event | Creates no new business effect beyond the intent |
 
-### 14.2. Kiểm thử ranh giới không chỉ có số tiền
+### 14.2. Boundary tests go beyond monetary amounts
 
-Ngoài T − 1, T, T + 1 và E − 1, E, E + 1 theo đơn vị chuẩn, còn cần kiểm tra:
+Besides `T − 1`, `T`, `T + 1` and `E − 1`, `E`, `E + 1` in standard units, also test:
 
-- Revision trước và sau một lần sửa nội dung.
-- Trước hạn, đúng hạn và sau hạn.
-- Quyền còn hiệu lực và quyền vừa bị thu hồi.
-- Một người, hai người và hai tài khoản của cùng người.
-- Grant chưa dùng, đang cạnh tranh và đã tiêu thụ.
-- Policy_version cũ và hiện hành.
-- Kết quả đã commit và kết quả của transaction bị rollback.
+- Revisions before and after a content edit.
+- Before expiration, at exact expiration, and after expiration.
+- Active authority versus recently revoked authority.
+- One person, two people, and two accounts of the same person.
+- Unused grant, contested grant, and consumed grant.
+- Old `policy_version` versus current `policy_version`.
+- Committed outcome versus rolled-back transaction outcome.
 
-Với tiền tệ có đơn vị nhỏ hoặc quy đổi, dùng đơn vị chuẩn thật của chính sách thay vì mặc định sai số một đồng.
+For currencies with minor units or FX conversions, use the policy's real standard unit rather than assuming a 1-unit offset everywhere.
 
-### 14.3. Kiểm thử đồng thời trên dữ liệu thật
+### 14.3. Concurrency testing on real storage
 
-Các kịch bản transaction nên chạy bằng nhiều connection trên hệ quản trị mục tiêu. Có thể điều phối:
+Transaction scenarios should run across multiple connections against the target database. Coordinate:
 
-1. Transaction A giữ grant và đề nghị trước khi tiêu thụ.
-2. Transaction B cố thực thi hoặc thu hồi cùng đối tượng.
-3. Cho A commit hoặc rollback theo từng kịch bản.
-4. Cho B tiếp tục rồi quan sát quyết định đã được đọc lại.
-5. Truy vấn dữ liệu đã commit để kiểm tra invariant.
+1. Transaction A holds the grant and request prior to consumption.
+2. Transaction B attempts to execute or revoke the same object.
+3. Let A commit or roll back per scenario.
+4. Let B proceed and observe the re-read decision.
+5. Query committed data to verify invariants.
 
-Dùng barrier, latch hoặc cơ chế điều phối phù hợp; không chỉ gửi vài request tuần tự hoặc sleep ngẫu nhiên.
+Use barriers, latches, or appropriate coordination primitives; never rely solely on sequential calls or random sleeps.
 
-Sau kiểm thử, cần khẳng định:
+After tests, assert:
 
 ~~~text
-Một revision đề nghị có tối đa một execution intent hữu hiệu.
+A request revision has at most one effective execution intent.
 
-Mỗi grant CONSUMED trỏ đến đúng intent đã commit.
+Every CONSUMED grant points to the exact committed intent.
 
-Mỗi intent đi theo tuyến ngoại lệ có đúng grant,
-đúng nội dung và bằng chứng cấp quyền tương ứng.
+Every exception-routed intent has a matching grant,
+exact content, and corresponding authorization evidence.
 
-Không có thay đổi riêng lẻ còn sót sau rollback.
+No partial orphan writes remain after rollback.
 
-Quota và tổng hợp khớp các quyết định đang được tính theo chính sách.
+Quotas and aggregates match counted decisions per policy.
 ~~~
 
-Khi đối soát nhiều bảng, cần một ảnh chụp nhất quán hoặc cơ chế đồng bộ phù hợp. Không đọc các phần ở hai phía của một commit rồi kết luận dữ liệu bị lệch.
+When reconciling multiple tables, use a consistent snapshot or synchronization mechanism. Never read parts on opposite sides of a commit and conclude data drifted.
 
-Mock repository có thể kiểm tra đường rẽ của service, nhưng không chứng minh khóa, ràng buộc duy nhất và rollback đang bảo vệ dữ liệu thật.
+Mock repositories can test service branching, but do not prove locks, unique constraints, and rollbacks protect real data.
 
-## 15. Audit và phát hiện lạm dụng
+## 15. Audit and abuse detection
 
-Nhật ký một quyết định ngoại lệ nên cho biết:
+Logs for an exception decision should answer:
 
-- Ai xin, ai duyệt và ai khởi tạo thực thi.
-- Tenant, đề nghị, revision và digest.
-- Ngưỡng thông thường, trần ngoại lệ và tổng tiền đã dùng để xét.
-- Tiền tệ, dữ liệu quy đổi hoặc quy tắc làm tròn liên quan.
-- Loại ngoại lệ, điều khoản, reason_code và phiên bản chính sách.
-- Các điều kiện độc lập và thẩm quyền đã được kiểm tra.
-- Thời điểm cấp, hết hạn, thu hồi hoặc tiêu thụ.
-- Intent, idempotency và sự kiện tích hợp liên quan.
+- Who requested, who approved, and who initiated execution.
+- Tenant, request, revision, and digest.
+- Normal threshold, exception ceiling, and total evaluated amount.
+- Currency, conversion data, or relevant rounding rules.
+- Exception type, clause, `reason_code`, and policy version.
+- Checked independence and authority conditions.
+- Timestamps of grant, expiration, revocation, or consumption.
+- Related intent, idempotency, and integration events.
 
-Lưu dữ liệu có quyền truy cập và chính sách lưu trữ phù hợp. Không ghi token xác thực, khóa bí mật hoặc toàn bộ dữ liệu nhạy cảm vào log.
+Store data with appropriate access controls and retention policies. Never log authentication tokens, secret keys, or full sensitive data.
 
-Các tín hiệu đáng quan sát:
+Signals worth observing:
 
-- Tần suất ngoại lệ tăng đột ngột theo đơn vị hoặc nhóm người duyệt.
-- Nhiều giá trị sát ngưỡng hoặc sát trần ngoại lệ.
-- Đề nghị bị sửa ngay sau khi duyệt.
-- Nhiều lần thử dùng grant sai tenant, sai request hoặc sai revision.
-- Tỷ lệ thu hồi, hết hạn và tiêu thụ.
-- Những cặp người duyệt xuất hiện bất thường.
-- Nhiều intent bị retry hoặc có trạng thái tích hợp chưa đối soát.
-- Sai lệch giữa grant đã dùng và intent tương ứng.
+- Sudden spikes in exceptions by unit or approver group.
+- Clustering near thresholds or exception ceilings.
+- Requests edited immediately after approval.
+- Repeated attempts using grants for the wrong tenant, request, or revision.
+- Rates of revocation, expiration, and consumption.
+- Unusual pairs of approvers appearing together.
+- High intent retries or unreconciled integration states.
+- Mismatches between consumed grants and corresponding intents.
 
-Tín hiệu gần ngưỡng không tự chứng minh gian lận. Nó giúp chọn trường hợp cần kiểm tra và đánh giá chính sách.
+Near-threshold signals do not by themselves prove fraud. They help select cases for audit and policy review.
 
-Không dùng từng exception_id hoặc request_id làm nhãn metric có số lượng giá trị không giới hạn. Dùng metric tổng hợp cho vận hành và log được kiểm soát để điều tra đối tượng cụ thể.
+Do not use unbounded identifiers like `exception_id` or `request_id` as metric labels. Use aggregated metrics for operations and access-controlled logs for object-level investigation.
 
-Audit phải giữ được lịch sử gốc. Người có quyền thay đổi chính sách không nên có một đường im lặng sửa lại quyết định cũ để che giấu một lần vượt ngưỡng.
+Audits must preserve original history. Someone authorized to update policies must not have a silent path to rewrite old decisions to conceal a threshold breach.
 
-## 16. Tự phân tích tình huống
+## 16. Self-analysis scenario
 
-Đề nghị R có revision 7, tổng 120 triệu VND và grant G đã đủ hai quyết định ngoại lệ độc lập.
+Request `R` is at revision 7, total 120 million VND, and grant `G` has two independent exception approvals.
 
-| Thao tác tiếp theo | Cách xử lý đúng theo ví dụ |
+| Next action | Correct handling per example |
 | --- | --- |
-| Người tạo tăng tiền lên 200 triệu, vẫn dưới trần 250 triệu | Không dùng G cũ; nội dung được duyệt đã thay đổi |
-| Một request khác dùng G cho đề nghị S cùng số tiền | Từ chối vì sai đối tượng |
-| Người duyệt ngoại lệ mất thẩm quyền trước khi G được dùng | Dừng và xét lại theo chính sách hiện hành đã chọn |
-| Client gửi cùng request với key mới sau commit | Không tạo intent mới; ràng buộc nghiệp vụ vẫn bảo vệ |
-| Worker bên ngoài timeout sau khi intent đã commit | Tra cứu và đối soát intent, không tự mở lại G |
-| Hai đề nghị 60 triệu được tạo cho cùng nhu cầu | Xét chính sách cộng gộp nếu có; không tự suy ra từ ngưỡng mỗi phiếu |
-| Quản trị viên muốn duyệt trường hợp 300 triệu bằng G | Từ chối vì vượt trần của loại ngoại lệ này; phải dùng quy trình được phép khác |
-| Muốn hủy sau khi G đã CONSUMED | Xử lý vòng đời intent và tác động thực tế, không chỉ đổi grant sang REVOKED |
+| Creator increases amount to 200M, still under 250M ceiling | Cannot reuse old `G`; approved content changed |
+| Another request uses `G` for request `S` of the same amount | Rejected for wrong target object |
+| Exception approver loses authority before `G` is used | Halt and re-evaluate under chosen current-policy rule |
+| Client sends same request with new key after commit | Does not create a new intent; business constraint still protects |
+| External worker times out after intent committed | Query and reconcile intent; never reopen `G` |
+| Two 60M requests created for the same need | Apply aggregation policy if defined; do not rely solely on per-ticket threshold |
+| Admin wants to approve a 300M case using `G` | Rejected for exceeding this exception type's ceiling; must use another permitted workflow |
+| Wants to cancel after `G` is `CONSUMED` | Handle intent lifecycle and real-world effect, not merely flip grant to `REVOKED` |
 
-Điểm cần giải thích trong mỗi trường hợp là quyền đã cấp cho **nội dung nào** và **quyết định nào**, chứ không chỉ người dùng có một role mang tên APPROVER hay không.
+What must be explained in every case is **what content** and **which decision** the authority was granted for, not merely whether a user holds a role named `APPROVER`.
 
-## 17. Checklist áp dụng
+## 17. Implementation checklist
 
-- Ngưỡng áp dụng theo đề nghị, nhu cầu, đơn vị hay kỳ nào?
-- Điểm bằng ngưỡng và bằng trần được xử lý đúng ngôn ngữ chính sách chưa?
-- Có phân biệt chuyển cấp chuẩn với ngoại lệ không?
-- Điều kiện nào không được override trong luồng ngoại lệ?
-- Số tiền, tiền tệ và thành phần tổng có do máy chủ xác minh không?
-- Ai được xin, duyệt, thu hồi và sử dụng grant?
-- Tính độc lập có kiểm tra danh tính và quan hệ xung đột không?
-- Grant có gắn đúng tenant, request, revision, nội dung và số tiền không?
-- Thay đổi sau duyệt có làm mất hiệu lực quyết định cũ đúng cách không?
-- Chính sách và thẩm quyền được kiểm tra theo phiên bản nào tại lúc dùng?
-- Tiêu thụ grant, tạo intent, cập nhật đề nghị và idempotency có cùng transaction không?
-- Có ràng buộc duy nhất ngăn hai intent cho cùng nội dung không?
-- Nếu có cộng gộp hoặc quota, các yêu cầu đồng thời có cùng bị kiểm soát không?
-- Hết hạn, thu hồi và retry có giữ nguyên invariant dùng một lần không?
-- Lỗi bên ngoài có được đối soát mà không tự mở lại quyền đã tiêu thụ không?
-- Audit có chứng minh được căn cứ, người duyệt và nội dung của từng ngoại lệ không?
+- Does the threshold apply per request, need, unit, or which period?
+- Are exact equality points at threshold and ceiling handled per policy language?
+- Is standard escalation clearly separated from exceptions?
+- Which baseline controls must never be overridden in exception flows?
+- Are amounts, currencies, and total components server-verified?
+- Who may request, approve, revoke, and consume grants?
+- Does independence check real identities and conflict relationships?
+- Does the grant bind to the exact tenant, request, revision, content, and amount?
+- Do post-approval changes properly invalidate prior decisions?
+- Which version of policy and authority is verified at time of use?
+- Do grant consumption, intent creation, request update, and idempotency share one transaction?
+- Does a unique constraint block two intents for the same content?
+- If aggregation or quotas exist, are concurrent requests jointly controlled?
+- Do expiration, revocation, and retries preserve the single-use invariant?
+- Are external failures reconciled without automatically reopening consumed grants?
+- Can audits prove the grounds, approvers, and content of every exception?
 
-Một ngoại lệ an toàn là một quyết định được cấp trong phạm vi hẹp và được kiểm tra lại tại điểm sử dụng. Nó cho phép giải quyết một trường hợp được chính sách chấp nhận, đồng thời giữ nguyên quyền theo đối tượng, nội dung đã duyệt và tính nhất quán của toàn bộ workflow.
+A safe exception is a decision granted within narrow bounds and re-verified at point of use. It resolves policy-accepted cases while preserving object-level permissions, approved content integrity, and end-to-end workflow consistency.

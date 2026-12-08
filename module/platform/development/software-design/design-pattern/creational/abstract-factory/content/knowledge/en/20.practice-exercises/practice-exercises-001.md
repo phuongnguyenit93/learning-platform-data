@@ -1,161 +1,161 @@
-# Phân tích một đề bài và lập ma trận họ sản phẩm trước khi thiết kế lớp
+# Analyzing a Problem Statement and Building a Product Family Matrix Before Class Design
 
-> **Chương:** Bài tập thực hành  
-> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về abstract factory trong design pattern.
+> **Chapter:** Practice Exercises  
+> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning about the Abstract Factory design pattern.
 
-## 1. Mục tiêu và cách thực hành
+## 1. Objectives and How to Practice
 
-Trong Abstract Factory, sai lầm dễ gặp là vẽ ngay các lớp `Factory`, `ProductA`, `ProductB` rồi mới cố gắng gắn chúng vào bài toán. Bài tập này đi theo chiều ngược lại: **đọc yêu cầu → xác định những sản phẩm cần đi cùng nhau → lập ma trận họ sản phẩm → kiểm tra tính nhất quán → thiết kế lớp**.
+In Abstract Factory, a common mistake is to immediately draw `Factory`, `ProductA`, and `ProductB` classes and only then try to fit them into the problem. This exercise goes in the opposite direction: **read requirements → identify products that belong together → build a product family matrix → verify consistency → design classes**.
 
-Sau khi hoàn thành, bạn cần giải thích được:
+After completing this exercise, you should be able to explain:
 
-- **Họ sản phẩm** là tập các biến thể được chọn cùng nhau theo một tiêu chí; **loại sản phẩm** là vai trò/hợp đồng chung xuất hiện trong mỗi họ.
-- Vì sao một ma trận nên có **mỗi cột là một họ**, **mỗi hàng là một loại sản phẩm**, và mỗi ô là một hiện thực cụ thể.
-- Khi nào hai đối tượng phải xuất phát từ cùng một họ, khi nào một yêu cầu không liên quan đến họ sản phẩm.
-- Cách chuyển từ ma trận sang abstract products, abstract factory, concrete products và concrete factories mà không làm mã nghiệp vụ phụ thuộc vào class cụ thể.
+- A **product family** is a set of variants selected together based on a criterion; a **product type** is a shared role/contract appearing in every family.
+- Why a matrix should have **one family per column**, **one product type per row**, and one concrete implementation per cell.
+- When two objects must originate from the same family, and when a requirement is unrelated to product families.
+- How to translate the matrix into abstract products, an abstract factory, concrete products, and concrete factories without making business code depend on concrete classes.
 
-**Cách làm:** Đọc phần đề bài và tự hoàn thành các nhiệm vụ ở mục 3 trước. Mục 4 là lời giải tham khảo, được đặt sau phần thực hành để bạn có thể đối chiếu.
+**How to do this:** Read the problem statement and complete the tasks in Section 3 on your own first. Section 4 is the reference solution, placed after the practice section so you can compare your work.
 
-## 2. Đề bài: cổng thanh toán cho hệ thống bán vé
+## 2. Problem Statement: Payment Gateway for a Ticketing System
 
-Một hệ thống bán vé hội thảo cần tích hợp **hai nhà cung cấp thanh toán giả định**: `PayNova` và `FastPay`. Mỗi nhà cung cấp có API, thông tin xác thực và mã giao dịch riêng. Nhóm phát triển nhận được các yêu cầu sau:
+A conference ticketing system needs to integrate **two hypothetical payment providers**: `PayNova` and `FastPay`. Each provider has its own API, authentication credentials, and transaction IDs. The development team receives the following requirements:
 
-| Mã | Yêu cầu nghiệp vụ hoặc kỹ thuật |
+| Code | Business or Technical Requirement |
 | --- | --- |
-| R1 | Hệ thống hỗ trợ thanh toán qua `PayNova` và `FastPay`. Tại lúc bắt đầu giao dịch, cấu hình đơn vị bán vé quyết định nhà cung cấp được sử dụng. |
-| R2 | Với mỗi nhà cung cấp, hệ thống phải **tạo giao dịch thu tiền**. |
-| R3 | Với mỗi nhà cung cấp, hệ thống phải **hoàn tiền** cho một giao dịch đã thu. |
-| R4 | Với mỗi nhà cung cấp, hệ thống phải **xác thực chữ ký webhook** để nhận sự kiện thanh toán bất đồng bộ. |
-| R5 | Mã giao dịch và chữ ký của hai nhà cung cấp có định dạng/cơ chế riêng; không thể dùng bộ hoàn tiền hoặc xác thực webhook của nhà cung cấp này thay cho nhà cung cấp kia. |
-| R6 | Khi tạo giao dịch, hệ thống lưu nhà cung cấp thực tế và mã giao dịch bên ngoài. Nếu cấu hình đơn vị bán vé đổi sau đó, lệnh hoàn tiền vẫn phải dùng nhà cung cấp của giao dịch gốc. |
-| R7 | Webhook đến qua endpoint đã gắn với từng nhà cung cấp. Chỉ xử lý nội dung sau khi kiểm tra chữ ký hợp lệ; không chọn nhà cung cấp chỉ dựa vào một trường trong payload chưa xác thực. |
-| R8 | Hệ thống gửi email biên nhận bằng tiếng Việt hoặc tiếng Anh; lựa chọn ngôn ngữ không phụ thuộc cổng thanh toán. |
-| R9 | Trong tương lai có thể thêm nhà cung cấp thứ ba hoặc một loại thao tác thanh toán mới. |
+| R1 | The system supports payments via `PayNova` and `FastPay`. At the start of a transaction, the ticketing unit's configuration determines which provider is used. |
+| R2 | For each provider, the system must **create a charge transaction**. |
+| R3 | For each provider, the system must **refund** a previously charged transaction. |
+| R4 | For each provider, the system must **verify webhook signatures** to receive asynchronous payment events. |
+| R5 | Transaction IDs and signatures of the two providers have distinct formats/mechanisms; you cannot use one provider's refund processor or webhook verifier in place of the other's. |
+| R6 | When creating a transaction, the system stores the actual provider and the external transaction ID. If the ticketing unit's configuration changes later, a refund command must still use the provider of the original transaction. |
+| R7 | Webhooks arrive at an endpoint bound to each provider. Process the payload only after validating the signature; do not choose the provider solely based on a field inside an unverified payload. |
+| R8 | The system sends receipt emails in Vietnamese or English; the language choice is independent of the payment gateway. |
+| R9 | In the future, a third provider or a new payment operation type may be added. |
 
-Để tập trung vào thiết kế, giả sử cả hai nhà cung cấp đều hỗ trợ các thao tác R2–R4 và phạm vi của bài không yêu cầu viết mã gọi API thật. Các tên `PayNova` và `FastPay` chỉ là dữ liệu giả định, không đại diện cho dịch vụ thực tế.
+To stay focused on design, assume both providers support operations R2–R4 and the scope of this exercise does not require writing code that calls real APIs. The names `PayNova` and `FastPay` are purely hypothetical data and do not represent real services.
 
-**Nhiệm vụ chính:** Trước khi viết bất kỳ `interface` hay `class` nào, hãy tạo một ma trận mô tả **các họ sản phẩm và các loại sản phẩm** mà hệ thống phải hỗ trợ.
+**Main task:** Before writing any `interface` or `class`, create a matrix describing **the product families and product types** that the system must support.
 
-## 3. Phiếu bài tập: phân tích trước, vẽ lớp sau
+## 3. Worksheet: Analyze First, Draw Classes Later
 
-### Bài 1 — Gạch chân các chiều biến thiên
+### Exercise 1 — Underline the Axes of Variation
 
-Từ R1–R9, trả lời bằng lời ngắn gọn:
+From R1–R9, answer briefly in prose:
 
-1. Yếu tố nào quyết định hệ thống dùng **họ hiện thực** nào?
-2. Có bao nhiêu họ ở phiên bản đầu tiên? Hãy đặt tên cho từng họ.
-3. Những **khả năng tạo ra đối tượng** nào cần tồn tại ở mọi họ? Gọi tên từng loại sản phẩm theo *vai trò*, không theo tên nhà cung cấp.
-4. Tại sao hoàn tiền và kiểm tra webhook không thể chọn nhà cung cấp độc lập với giao dịch liên quan?
-5. Ngôn ngữ email (`vi`/`en`) là một họ sản phẩm trong ma trận cổng thanh toán hay là một yêu cầu độc lập? Giải thích.
+1. Which factor determines which **implementation family** the system uses?
+2. How many families exist in the first version? Name each family.
+3. Which **object creation capabilities** need to exist in every family? Name each product type by its *role*, not by the provider name.
+4. Why cannot refunding and webhook verification choose a provider independently of the related transaction?
+5. Is the email language (`vi`/`en`) a product family in the payment gateway matrix or an independent requirement? Explain.
 
-Gợi ý: Hãy hỏi **“Nếu chuyển toàn bộ phần thanh toán từ PayNova sang FastPay, những thành phần nào phải được thay đồng bộ?”**. Những thành phần ấy là ứng viên cho các hàng của ma trận.
+Hint: Ask **“If I switch the entire payment subsystem from PayNova to FastPay, which components must be swapped together?”** Those components are candidates for the rows of the matrix.
 
-### Bài 2 — Điền ma trận họ sản phẩm
+### Exercise 2 — Fill In the Product Family Matrix
 
-Sử dụng khuôn sau, **chưa cần đặt tên class**. Ở mỗi ô, mô tả hiện thực hoặc chức năng cụ thể của nhà cung cấp tương ứng.
+Use the template below; **do not name classes yet**. In each cell, describe the concrete implementation or specific capability of the corresponding provider.
 
-| Loại sản phẩm / Vai trò | Họ 1: __________ | Họ 2: __________ |
+| Product Type / Role | Family 1: __________ | Family 2: __________ |
 | --- | --- | --- |
-| Xử lý thu tiền | __________ | __________ |
-| Xử lý hoàn tiền | __________ | __________ |
-| Kiểm tra tính hợp lệ webhook | __________ | __________ |
+| Charge Processing | __________ | __________ |
+| Refund Processing | __________ | __________ |
+| Webhook Validation | __________ | __________ |
 
-Sau khi điền, hãy thực hiện ba phép kiểm tra:
+After filling it in, perform three checks:
 
-- **Đủ hàng:** Mỗi thao tác bắt buộc ở R2–R4 có một hàng chưa?
-- **Đủ cột:** Mỗi nhà cung cấp ở R1 có một cột chưa? Mọi ô bắt buộc đều có hiện thực chưa?
-- **Đúng ràng buộc:** Có tình huống nào tạo bộ thu tiền của PayNova nhưng bộ hoàn tiền của FastPay cho cùng một giao dịch không? Nếu có, ma trận hoặc cách chọn factory cần được xem lại.
+- **Complete rows:** Does every mandatory operation in R2–R4 have a row?
+- **Complete columns:** Does every provider in R1 have a column? Does every mandatory cell have an implementation?
+- **Constraint check:** Is there any scenario where a PayNova charge processor and a FastPay refund processor are created for the same transaction? If so, the matrix or factory selection logic needs review.
 
-### Bài 3 — Phân biệt sản phẩm cùng họ và phần độc lập
+### Exercise 3 — Distinguish Same-Family Products from Independent Parts
 
-Điền **“Trong ma trận”** hoặc **“Ngoài ma trận”** và ghi lý do cho các đối tượng/khái niệm sau:
+Mark **“In matrix”** or **“Outside matrix”** and record the reason for each of the following objects/concepts:
 
-| Ứng viên | Phân loại của bạn | Lý do |
+| Candidate | Your Classification | Reason |
 | --- | --- | --- |
-| Thành phần gọi API thu tiền | ______ | ______ |
-| Thành phần gọi API hoàn tiền | ______ | ______ |
-| Thành phần xác thực webhook | ______ | ______ |
-| Mẫu email biên nhận tiếng Việt | ______ | ______ |
-| Mẫu email biên nhận tiếng Anh | ______ | ______ |
-| Mã giao dịch bên ngoài trả về sau thu tiền | ______ | ______ |
-| Thời điểm phát sinh giao dịch | ______ | ______ |
+| Charge API caller component | ______ | ______ |
+| Refund API caller component | ______ | ______ |
+| Webhook verification component | ______ | ______ |
+| Vietnamese receipt email template | ______ | ______ |
+| English receipt email template | ______ | ______ |
+| External transaction ID returned after charging | ______ | ______ |
+| Transaction timestamp | ______ | ______ |
 
-Lưu ý: **Đầu ra dữ liệu** như mã giao dịch có thể cần được lưu kèm tên nhà cung cấp để sử dụng về sau, nhưng điều đó chưa đủ để xem nó là một *loại sản phẩm cần factory tạo*.
+Note: **Data outputs** such as a transaction ID may need to be stored alongside the provider name for later use, but that alone is not enough to treat it as a *product type created by a factory*.
 
-### Bài 4 — Xác định điểm chọn họ và bất biến
+### Exercise 4 — Identify Family Selection Points and Invariants
 
-Mô tả bằng 4–6 câu cách chương trình chọn và dùng họ sản phẩm trong ba luồng:
+Describe in 4–6 sentences how the program selects and uses a product family across three flows:
 
-1. **Thu tiền:** Chọn nhà cung cấp theo cấu hình tại thời điểm tạo giao dịch; tạo bộ xử lý phù hợp và lưu nguồn gốc giao dịch.
-2. **Hoàn tiền:** Đọc dữ liệu giao dịch đã lưu; tìm đúng nhà cung cấp để tạo bộ xử lý hoàn tiền, ngay cả khi cấu hình mới đã thay đổi.
-3. **Webhook:** Xác định nhà cung cấp từ endpoint/routing đáng tin cậy; tạo bộ xác thực của nhà cung cấp đó, kiểm tra chữ ký rồi mới tin nội dung sự kiện.
+1. **Charging:** Select the provider from the configuration at transaction creation time; create the appropriate processor and persist the transaction origin.
+2. **Refunding:** Read the stored transaction data; look up the right provider to create the refund processor, even if the current configuration has changed.
+3. **Webhook:** Identify the provider from a trusted endpoint/routing; create that provider's verifier, validate the signature, and only then trust the event payload.
 
-Viết ít nhất hai **bất biến thiết kế** — những điều phải luôn đúng. Ví dụ: “Không hoàn tiền qua nhà cung cấp khác với nhà cung cấp đã thu tiền.”
+Write at least two **design invariants** — statements that must always hold true. For example: “Never refund through a different provider than the one that charged the transaction.”
 
-### Bài 5 — Chỉ sau khi xong ma trận: phác thảo interface
+### Exercise 5 — Only After Completing the Matrix: Sketch Interfaces
 
-Từ số hàng và cột ở Bài 2, xác định:
+From the number of rows and columns in Exercise 2, determine:
 
-- Bao nhiêu **abstract product interface** cần có, và tên của chúng?
-- Một **abstract factory interface** cần có những phương thức tạo sản phẩm nào?
-- Bao nhiêu **concrete factory** cần có? Mỗi factory sẽ tạo những concrete product nào?
-- Mã thu tiền/hoàn tiền có được trực tiếp gọi `new PayNova...` hoặc `new FastPay...` không? Nếu không, vị trí nào được phép biết các class đó?
+- How many **abstract product interfaces** are needed, and what are their names?
+- Which product creation methods must an **abstract factory interface** declare?
+- How many **concrete factories** are needed? Which concrete products will each factory create?
+- Should charging/refunding code directly call `new PayNova...` or `new FastPay...`? If not, which location is allowed to know those classes?
 
-Bạn có thể vẽ UML hoặc viết chữ ký phương thức. Chưa cần tích hợp SDK, cơ sở dữ liệu hay xử lý HTTP.
+You may draw a UML diagram or write method signatures. No SDK, database, or HTTP handling integration is needed yet.
 
-## 4. Lời giải tham khảo và cách suy luận
+## 4. Reference Solution and Reasoning
 
-### 4.1. Chọn đúng trục họ sản phẩm
+### 4.1. Choosing the Right Product Family Axis
 
-Trục biến thiên chi phối nhóm thành phần thanh toán là **nhà cung cấp**. Vì vậy, có **hai họ**: `PayNova` và `FastPay`.
+The axis of variation governing the payment component group is the **provider**. Therefore, there are **two families**: `PayNova` and `FastPay`.
 
-Ba **loại sản phẩm** bắt buộc là:
+The three mandatory **product types** are:
 
-1. **PaymentProcessor:** thực hiện lệnh thu tiền.
-2. **RefundProcessor:** thực hiện lệnh hoàn tiền của giao dịch gốc.
-3. **WebhookVerifier:** xác thực chữ ký sự kiện từ nhà cung cấp.
+1. **PaymentProcessor:** executes charge commands.
+2. **RefundProcessor:** executes refund commands for an original transaction.
+3. **WebhookVerifier:** verifies event signatures from the provider.
 
-Điểm chung giữa ba vai trò là chúng đều phụ thuộc giao thức và khóa của nhà cung cấp được chọn. Vì thế, chúng cần được tạo từ một **gateway factory** của cùng nhà cung cấp. `PayNova` và `FastPay` là các **cột**; thu tiền, hoàn tiền và kiểm tra webhook là các **hàng**.
+What these three roles have in common is that they all depend on the protocol and keys of the chosen provider. Thus, they need to be created from a **gateway factory** for the same provider. `PayNova` and `FastPay` are the **columns**; charging, refunding, and webhook verification are the **rows**.
 
-Một cách đặt tên class nhất quán là:
+A consistent class naming scheme is:
 
-| Loại sản phẩm (hàng) | Họ `PayNova` | Họ `FastPay` |
+| Product Type (row) | `PayNova` Family | `FastPay` Family |
 | --- | --- | --- |
 | `PaymentProcessor` | `PayNovaPaymentProcessor` | `FastPayPaymentProcessor` |
 | `RefundProcessor` | `PayNovaRefundProcessor` | `FastPayRefundProcessor` |
 | `WebhookVerifier` | `PayNovaWebhookVerifier` | `FastPayWebhookVerifier` |
 
-Đây là **ma trận 3 hàng × 2 cột = 6 hiện thực sản phẩm**. Số hàng phản ánh các hợp đồng sản phẩm mà client cần; số cột phản ánh các họ hiện thực cần thay đồng bộ. Mỗi cột có một concrete factory tương ứng:
+This is a **3-row × 2-column matrix = 6 product implementations**. The number of rows reflects the product contracts the client needs; the number of columns reflects the implementation families that must be swapped together. Each column has a corresponding concrete factory:
 
-- `PayNovaGatewayFactory` tạo ba sản phẩm `PayNova*`.
-- `FastPayGatewayFactory` tạo ba sản phẩm `FastPay*`.
+- `PayNovaGatewayFactory` creates the three `PayNova*` products.
+- `FastPayGatewayFactory` creates the three `FastPay*` products.
 
-**Vì sao phải lập ma trận trước?** Nếu bắt đầu bằng việc lập một `PaymentFactory` chỉ tạo đối tượng thu tiền, rất dễ bỏ quên nhu cầu hoàn tiền và xác thực webhook của cùng nhà cung cấp. Ma trận buộc bạn nhìn đầy đủ các vai trò liên quan trước khi quyết định cấu trúc lớp.
+**Why build the matrix first?** If you start by creating a `PaymentFactory` that only creates a charge object, it is very easy to overlook the refund and webhook verification needs of the same provider. The matrix forces you to inspect all related roles before deciding on the class structure.
 
-### 4.2. Những gì không thuộc ma trận này
+### 4.2. What Does Not Belong in This Matrix
 
-| Ứng viên | Kết luận | Lý do |
+| Candidate | Conclusion | Reason |
 | --- | --- | --- |
-| Thành phần gọi API thu tiền | Trong ma trận | API khác nhau theo nhà cung cấp |
-| Thành phần gọi API hoàn tiền | Trong ma trận | Phải tương ứng với nhà cung cấp của giao dịch |
-| Thành phần xác thực webhook | Trong ma trận | Cách kiểm chữ ký/khóa khác nhau theo nhà cung cấp |
-| Mẫu email tiếng Việt/tiếng Anh | Ngoài ma trận | Ngôn ngữ là một chiều cấu hình độc lập; không yêu cầu thay cùng họ cổng thanh toán |
-| Mã giao dịch bên ngoài | Ngoài ma trận | Là dữ liệu đầu ra cần lưu và truy xuất, không phải dịch vụ có hành vi cần factory khởi tạo |
-| Thời điểm giao dịch | Ngoài ma trận | Là dữ liệu nghiệp vụ, không phải biến thể triển khai theo nhà cung cấp |
+| Charge API caller component | In matrix | API differs by provider |
+| Refund API caller component | In matrix | Must match the transaction's provider |
+| Webhook verification component | In matrix | Signature/key verification mechanism differs by provider |
+| Vietnamese/English email templates | Outside matrix | Language is an independent configuration axis; does not require swapping along with the payment gateway family |
+| External transaction ID | Outside matrix | Output data to persist and retrieve, not a behavioral service created by a factory |
+| Transaction timestamp | Outside matrix | Business data, not a provider-specific implementation variant |
 
-**Mẹo phân tích:** Một đối tượng chỉ nên xuất hiện trong ma trận Abstract Factory khi nó là một **loại sản phẩm liên quan có biến thể theo cùng một trục họ**, và có lý do cần khởi tạo nhất quán với các sản phẩm khác. Không phải dữ liệu hoặc cấu hình nào cũng là sản phẩm của pattern.
+**Analysis tip:** An object should only appear in an Abstract Factory matrix when it is a **related product type that varies along the same family axis**, and there is a reason to instantiate it consistently with the other products. Not every piece of data or configuration is a product of the pattern.
 
-### 4.3. Từ ma trận đến hợp đồng lớp
+### 4.3. From Matrix to Class Contracts
 
-Chỉ sau khi ma trận ổn định, ta mới phác thảo các hợp đồng. Trong ví dụ Java sau, `PaymentReference` là **dữ liệu lưu vết** gồm nhà cung cấp và mã giao dịch gốc. Mẫu code tập trung vào ranh giới thiết kế, không triển khai SDK thật.
+Only after the matrix stabilizes do we sketch the contracts. In the following Java example, `PaymentReference` is **tracking data** consisting of the provider and the original transaction ID. The code sample focuses on design boundaries rather than real SDK implementation.
 
 ```java
-// Dữ liệu dùng chung, được lưu lại sau thu tiền.
+// Shared data, persisted after charging.
 record PaymentReference(String providerId, String externalTransactionId) {}
 record Money(long minorUnits, String currency) {}
 record VerifiedPaymentEvent(String externalTransactionId, String eventType) {}
 
-// Ba abstract products tương ứng với ba HÀNG trong ma trận.
+// Three abstract products corresponding to the three ROWS in the matrix.
 interface PaymentProcessor {
     PaymentReference charge(String bookingId, Money amount);
 }
@@ -168,7 +168,7 @@ interface WebhookVerifier {
     VerifiedPaymentEvent verify(String rawBody, String signature);
 }
 
-// Abstract Factory: hợp đồng tạo trọn một HỌ sản phẩm.
+// Abstract Factory: contract to create an entire product FAMILY.
 interface GatewayFactory {
     PaymentProcessor createPaymentProcessor();
     RefundProcessor createRefundProcessor();
@@ -176,7 +176,7 @@ interface GatewayFactory {
 }
 ```
 
-Hai concrete factory sẽ hiện thực `GatewayFactory` và tạo đúng sản phẩm cùng họ. Phác thảo cấu trúc lớp:
+Two concrete factories will implement `GatewayFactory` and create the right products from the same family. Class structure sketch:
 
 ```mermaid
 classDiagram
@@ -225,92 +225,92 @@ classDiagram
     FastPayGatewayFactory ..> FastPayWebhookVerifier : creates
 ```
 
-Sơ đồ có **ba abstract product**, **một abstract factory**, **hai concrete factory** và **sáu concrete product**, đúng với ma trận. `CheckoutService`, `RefundService` và bộ xử lý webhook chỉ cần phụ thuộc vào các interface phù hợp; nơi lắp ghép hệ thống chịu trách nhiệm chọn factory.
+The diagram has **three abstract products**, **one abstract factory**, **two concrete factories**, and **six concrete products**, matching the matrix. `CheckoutService`, `RefundService`, and the webhook handler only need to depend on the appropriate interfaces; the system's composition root is responsible for selecting the factory.
 
-### 4.4. Luồng chọn họ: đừng dùng cấu hình hiện tại cho giao dịch cũ
+### 4.4. Family Selection Flow: Do Not Use Current Configuration for Old Transactions
 
 ```mermaid
 flowchart TD
-    A["Đơn vị bán vé bắt đầu thu tiền"] --> B["Chọn factory từ cấu hình hiện tại"]
+    A["Ticketing unit starts charging"] --> B["Select factory from current configuration"]
     B --> C["factory.createPaymentProcessor()"]
-    C --> D["Thu tiền; lưu providerId và transactionId"]
-    D --> E["Yêu cầu hoàn tiền phát sinh về sau"]
-    E --> F["Đọc providerId từ giao dịch gốc"]
-    F --> G["Chọn factory tương ứng giao dịch gốc"]
+    C --> D["Charge; store providerId and transactionId"]
+    D --> E["Refund request arrives later"]
+    E --> F["Read providerId from original transaction"]
+    F --> G["Select factory matching original transaction"]
     G --> H["factory.createRefundProcessor()"]
-    H --> I["Hoàn tiền đúng nhà cung cấp"]
+    H --> I["Refund via the right provider"]
 ```
 
-Ví dụ:
+Example:
 
-- **10:00:** Cấu hình là `PayNova`. Đơn hàng `B001` tạo giao dịch `PN-845` và lưu `{providerId: "PAYNOVA", externalTransactionId: "PN-845"}`.
-- **11:00:** Đơn vị bán vé đổi cấu hình sang `FastPay` cho **giao dịch mới**.
-- **14:00:** Khách yêu cầu hoàn tiền đơn `B001`. Hệ thống phải dùng `PayNovaRefundProcessor` vì **giao dịch gốc thuộc PayNova**, bất kể cấu hình lúc 14:00.
+- **10:00:** Configuration is `PayNova`. Order `B001` creates transaction `PN-845` and stores `{providerId: "PAYNOVA", externalTransactionId: "PN-845"}`.
+- **11:00:** The ticketing unit switches configuration to `FastPay` for **new transactions**.
+- **14:00:** The customer requests a refund for order `B001`. The system must use `PayNovaRefundProcessor` because **the original transaction belongs to PayNova**, regardless of the configuration at 14:00.
 
-Đối với webhook, endpoint/routing đáng tin cậy quyết định dùng `PayNovaWebhookVerifier` hay `FastPayWebhookVerifier`. Thành phần xác thực phải từ chối chữ ký sai **trước khi** chuyển sự kiện vào xử lý nghiệp vụ. Sau khi xác thực, hệ thống đối chiếu mã giao dịch và nhà cung cấp với dữ liệu đã lưu để tránh liên kết nhầm giao dịch.
+For webhooks, a trusted endpoint/routing decides whether to use `PayNovaWebhookVerifier` or `FastPayWebhookVerifier`. The verifier must reject invalid signatures **before** passing the event to business processing. After verification, the system matches the transaction ID and provider against stored data to avoid linking the wrong transaction.
 
-Hai bất biến cốt lõi có thể ghi vào tài liệu thiết kế:
+Two core invariants can be documented in the design doc:
 
-1. **Nguồn gốc giao dịch được giữ nguyên:** hoàn tiền phải dùng nhà cung cấp đã thu tiền cho giao dịch đó.
-2. **Xác thực trước khi tin dữ liệu:** webhook chỉ được xử lý sau khi bộ xác thực đúng nhà cung cấp kiểm tra chữ ký thành công.
+1. **Transaction origin is preserved:** a refund must use the provider that originally charged that transaction.
+2. **Verify before trusting data:** a webhook is processed only after the correct provider's verifier successfully validates the signature.
 
-Một bất biến bổ sung hữu ích là: **Mỗi concrete factory chỉ tạo các sản phẩm thuộc đúng họ của nó.** Điều này ngăn các tổ hợp không tương thích ngay từ bước khởi tạo.
+A useful additional invariant is: **Each concrete factory only creates products belonging to its own family.** This prevents incompatible combinations right at instantiation time.
 
-## 5. Kiểm thử ma trận bằng các tình huống thay đổi
+## 5. Testing the Matrix Against Change Scenarios
 
-Một ma trận hợp lý phải giúp dự đoán chính xác phạm vi thay đổi khi yêu cầu phát triển.
+A sound matrix should accurately predict the scope of changes as requirements evolve.
 
-| Tình huống | Thay đổi dự kiến | Điều cần kiểm tra |
+| Scenario | Expected Change | What to Check |
 | --- | --- | --- |
-| Thêm nhà cung cấp `BluePay` có đủ ba thao tác | Thêm **một cột**: ba concrete product, một concrete factory và đăng ký lựa chọn factory | Hợp đồng `GatewayFactory` và mã client có giữ nguyên không? |
-| Thêm khả năng tra cứu tranh chấp (`DisputeLookup`) cho **mọi** nhà cung cấp | Thêm **một hàng**: abstract product mới, phương thức tạo mới và hiện thực cho mỗi họ | Tất cả concrete factory đã triển khai sản phẩm mới chưa? |
-| Bổ sung email biên nhận tiếng Nhật | Mở rộng thành phần mẫu email độc lập | Có bị buộc sửa mọi gateway factory một cách vô lý không? |
-| Đổi cấu hình từ PayNova sang FastPay | Giao dịch **mới** dùng FastPay; giao dịch **cũ** giữ nguồn gốc | Hoàn tiền giao dịch cũ có còn đi đúng nhà cung cấp không? |
-| Thêm một nhà cung cấp không hỗ trợ hoàn tiền | Phải làm rõ lại yêu cầu: không thể điền trọn ma trận hiện tại mà vẫn giữ hợp đồng hoàn tiền như cũ | Có cần giới hạn phạm vi, đổi hợp đồng, hoặc từ chối cấu hình thiếu năng lực không? |
+| Add provider `BluePay` supporting all three operations | Add **one column**: three concrete products, one concrete factory, and factory selection registration | Do the `GatewayFactory` contract and client code remain unchanged? |
+| Add dispute lookup capability (`DisputeLookup`) for **every** provider | Add **one row**: new abstract product, new creation method, and implementation for each family | Have all concrete factories implemented the new product? |
+| Add Japanese receipt email template | Extend the independent email template component | Are we unreasonably forced to modify every gateway factory? |
+| Switch configuration from PayNova to FastPay | **New** transactions use FastPay; **old** transactions preserve origin | Do refunds for old transactions still route to the right provider? |
+| Add a provider that does not support refunds | Must clarify requirements: cannot fill the current matrix completely while keeping the same refund contract | Should we restrict scope, change the contract, or reject configurations lacking required capabilities? |
 
-Không nên coi ma trận là một bảng đặt tên lớp mang tính hình thức. Nó là công cụ kiểm tra **tính đầy đủ**, **tính tương thích** và **chi phí mở rộng** của thiết kế.
+Do not treat the matrix as a formalistic class-naming table. It is a tool to verify the **completeness**, **compatibility**, and **extensibility cost** of the design.
 
-## 6. Những cách lập ma trận sai thường gặp
+## 6. Common Matrix Mistakes
 
-### Sai 1 — Đảo lẫn họ sản phẩm và loại sản phẩm
+### Mistake 1 — Mixing Up Product Families and Product Types
 
-Ví dụ sai: cho `PaymentProcessor`, `RefundProcessor`, `WebhookVerifier` làm tên ba **họ**; còn `PayNova`, `FastPay` làm tên **loại sản phẩm**. Cách này đảo ngược trục: thu tiền, hoàn tiền và xác thực webhook không phải là ba cấu hình mà hệ thống chọn một trong ba. Chúng là **ba vai trò cần tồn tại đồng thời** dưới mỗi nhà cung cấp.
+Wrong example: using `PaymentProcessor`, `RefundProcessor`, `WebhookVerifier` as the names of three **families**; and `PayNova`, `FastPay` as **product types**. This inverts the axes: charging, refunding, and webhook verification are not three configurations from which the system picks one. They are **three roles that must coexist** under each provider.
 
-### Sai 2 — Tạo factory riêng cho từng thao tác mà không giữ ràng buộc cùng họ
+### Mistake 2 — Creating Separate Factories per Operation Without Keeping the Same-Family Constraint
 
-Các factory như `PaymentProcessorFactory` và `RefundProcessorFactory` có thể hữu ích trong trường hợp đơn lẻ, nhưng nếu mỗi factory tự chọn nhà cung cấp theo cấu hình hiện tại thì nguy cơ **thu PayNova, hoàn FastPay** vẫn còn. Với yêu cầu này, một factory đại diện cho **cả họ sản phẩm của nhà cung cấp** làm ràng buộc đó rõ hơn.
+Factories like `PaymentProcessorFactory` and `RefundProcessorFactory` can be useful in isolated cases, but if each factory picks a provider based on current configuration, the risk of **charging with PayNova and refunding with FastPay** remains. For this requirement, a factory representing **an entire provider's product family** makes that constraint explicit.
 
-### Sai 3 — Đưa mọi biến thể vào cùng một ma trận
+### Mistake 3 — Putting Every Variant into the Same Matrix
 
-Nếu thêm `VietnameseEmailTemplate` và `EnglishEmailTemplate` vào hai họ cổng thanh toán, ma trận sẽ buộc mỗi gateway quản lý cả ngôn ngữ email. Cấu trúc này tạo phụ thuộc giả giữa các yêu cầu độc lập. Hãy giới hạn ma trận vào nhóm sản phẩm thực sự cần thay thế đồng bộ.
+If you add `VietnameseEmailTemplate` and `EnglishEmailTemplate` into the two payment gateway families, the matrix forces every gateway to manage email languages as well. This structure creates false coupling between independent requirements. Limit the matrix to the group of products that genuinely must be swapped together.
 
-### Sai 4 — Vẽ nhiều lớp trước khi chốt hàng và cột
+### Mistake 4 — Drawing Many Classes Before Finalizing Rows and Columns
 
-Việc tạo trước các class `PayNovaFactory`, `PayNovaPayment`, `FastPayFactory` rồi mới phát hiện thiếu hoàn tiền hoặc webhook sẽ khiến mô hình chắp vá. Hãy xác nhận **mỗi họ có đủ các vai trò bắt buộc** rồi mới chuyển thành class/interface.
+Creating `PayNovaFactory`, `PayNovaPayment`, and `FastPayFactory` classes upfront and only later discovering missing refund or webhook handling leads to a patched-up model. Confirm that **each family has all required roles** before turning them into classes/interfaces.
 
-### Sai 5 — Cho rằng Abstract Factory tự bảo đảm tính đúng đắn khi chạy
+### Mistake 5 — Assuming Abstract Factory Guarantees Runtime Correctness Automatically
 
-Pattern làm rõ cách tạo các sản phẩm tương thích, nhưng **không tự kiểm tra** chữ ký webhook, không tự lưu nguồn gốc giao dịch và không ngăn gọi hoàn tiền với dữ liệu sai. Ứng dụng vẫn cần kiểm tra nghiệp vụ, quyền truy cập, lỗi API, idempotency và trạng thái giao dịch ở các lớp thích hợp.
+The pattern clarifies how to create compatible products, but it **does not automatically verify** webhook signatures, persist transaction origins, or prevent refund calls with bad data. The application still needs business validation, access control, API error handling, idempotency, and transaction state checks in the appropriate layers.
 
-## 7. Bài tập mở rộng tự làm
+## 7. Self-Study Extension Exercise
 
-Không xem lại lời giải, hãy áp dụng đúng quy trình cho yêu cầu mới:
+Without looking back at the solution, apply the exact same process to a new requirement:
 
-> Một ứng dụng giao diện đa nền tảng hỗ trợ `Windows` và `macOS`. Mỗi nền tảng cần có `Button`, `Checkbox` và `Dialog` theo quy tắc giao diện riêng. Ứng dụng cũng hỗ trợ tiếng Việt và tiếng Anh cho nội dung nhãn, nhưng ngôn ngữ có thể thay đổi độc lập với nền tảng.
+> A cross-platform UI application supports `Windows` and `macOS`. Each platform needs `Button`, `Checkbox`, and `Dialog` following its own UI guidelines. The application also supports Vietnamese and English for label text, though language can change independently of the platform.
 
-Hãy nộp bốn phần: (1) xác định hai họ; (2) lập ma trận **3 hàng × 2 cột**; (3) vẽ interface factory và ba product interface; (4) giải thích vì sao `vi` và `en` không phải là hai cột bổ sung trong ma trận nền tảng.
+Submit four parts: (1) identify the two families; (2) build the **3-row × 2-column** matrix; (3) sketch the factory interface and three product interfaces; (4) explain why `vi` and `en` are not two additional columns in the platform matrix.
 
-Gợi ý đối chiếu sau khi tự làm: các cột phải là `Windows` và `macOS`; các hàng phải là `Button`, `Checkbox`, `Dialog`. Mỗi hệ điều hành có ba concrete product cùng họ. Ngôn ngữ giao diện do lớp tài nguyên bản địa hóa xử lý độc lập.
+Self-check hint after doing it yourself: the columns must be `Windows` and `macOS`; the rows must be `Button`, `Checkbox`, and `Dialog`. Each OS has three concrete products in the same family. UI language is handled independently by a localization resource layer.
 
-## 8. Tiêu chí tự đánh giá bài nộp
+## 8. Self-Assessment Rubric
 
-| Tiêu chí | Điểm tối đa | Dấu hiệu đạt |
+| Criterion | Max Score | Passing Indicator |
 | --- | ---: | --- |
-| Xác định đúng trục họ sản phẩm | 25 | Chọn nhà cung cấp thanh toán làm họ, phân biệt được với ngôn ngữ email |
-| Xác định đúng các loại sản phẩm | 20 | Đủ ba vai trò thu tiền, hoàn tiền, xác thực webhook |
-| Ma trận đầy đủ và nhất quán | 25 | 3 hàng × 2 cột, không ô trống, không trộn thành phần giữa hai nhà cung cấp |
-| Chuyển ma trận thành lớp/interface hợp lý | 15 | Một abstract factory, ba abstract products, hai concrete factories, sáu concrete products |
-| Giải thích luồng và trường hợp thay đổi | 15 | Dùng provider gốc khi hoàn tiền, xác thực webhook trước khi xử lý, nêu rõ chi phí thêm hàng/cột |
-| **Tổng** | **100** | |
+| Correctly identify product family axis | 25 | Chooses payment provider as the family, distinguishes it from email language |
+| Correctly identify product types | 20 | Covers all three roles: charge, refund, webhook verification |
+| Complete and consistent matrix | 25 | 3 rows × 2 columns, no blank cells, no mixing components across providers |
+| Sound translation of matrix to classes/interfaces | 15 | One abstract factory, three abstract products, two concrete factories, six concrete products |
+| Explain flows and change scenarios | 15 | Uses original provider on refund, verifies webhook before processing, clearly states row/column addition cost |
+| **Total** | **100** | |
 
-**Câu hỏi kết thúc:** Nếu bạn phải trình bày thiết kế trong hai phút mà chưa được vẽ sơ đồ UML, bạn có mô tả được **cột nào là họ, hàng nào là sản phẩm và tại sao các ô trong một cột phải đi cùng nhau** không? Khi trả lời được câu đó, bạn đã có nền tảng vững để thiết kế lớp Abstract Factory.
+**Closing question:** If you had to present the design in two minutes without drawing a UML diagram yet, could you describe **which columns are families, which rows are products, and why cells in the same column must go together**? Once you can answer that, you have a solid foundation for Abstract Factory class design.

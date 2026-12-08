@@ -1,21 +1,21 @@
-# API bất đồng bộ, CompletableFuture và quản lý timeout
+# Asynchronous APIs, CompletableFuture, and Timeout Management
 
-Elasticsearch Java API Client cung cấp hai cách gọi API: đồng bộ qua `ElasticsearchClient` và bất đồng bộ qua `ElasticsearchAsyncClient`. Các method của async client trả về `CompletableFuture`, cho phép ứng dụng tiếp tục xử lý công việc khác trong khi HTTP request đang được gửi và chờ Elasticsearch phản hồi.
+The Elasticsearch Java API Client provides two ways to invoke APIs: synchronously via `ElasticsearchClient` and asynchronously via `ElasticsearchAsyncClient`. Methods on the async client return `CompletableFuture`, allowing the application to continue doing other work while the HTTP request is sent and awaits Elasticsearch's response.
 
-Dùng API bất đồng bộ giúp tăng khả năng phục vụ nhiều request đồng thời khi ứng dụng có I/O-bound workload. Tuy nhiên, nó không làm Elasticsearch xử lý một truy vấn nhanh hơn và cũng không cho phép gửi vô hạn request cùng lúc. Ứng dụng vẫn cần giới hạn concurrency, xử lý lỗi của future, quản lý vòng đời transport và đặt timeout ở đúng tầng.
+Using the async API increases concurrent request throughput for I/O-bound workloads. However, it does not make Elasticsearch execute a single query faster, nor does it allow firing unbounded concurrent requests. Applications must still bound concurrency, handle future errors, manage transport lifecycles, and configure timeouts at the proper layers.
 
-Bài này thuộc chương **Java API Client** của module DATABASE_ENGINE_SEARCH_ELASTICSEARCH. Nội dung tập trung vào cách dùng `CompletableFuture`, kết hợp nhiều thao tác, kiểm soát backpressure, phân biệt timeout và xử lý request hết hạn hoặc bị hủy.
+This lesson belongs to the **Java API Client** chapter of the DATABASE_ENGINE_SEARCH_ELASTICSEARCH module. It focuses on using `CompletableFuture`, composing multiple operations, controlling backpressure, distinguishing timeouts, and handling expired or cancelled requests.
 
-## 1. Phân biệt client đồng bộ và bất đồng bộ
+## 1. Distinguishing Synchronous and Asynchronous Clients
 
-Cả hai client dùng chung request/response model và cùng có thể dùng một `ElasticsearchTransport`:
+Both clients use the same request/response models and can share a single `ElasticsearchTransport`:
 
-| Client | Cách gọi | Kết quả | Khi phù hợp |
+| Client | Call pattern | Result | When suitable |
 |---|---|---|---|
-| `ElasticsearchClient` | Gọi method và chờ response | Trả response trực tiếp hoặc ném exception | CLI, batch nhỏ, tác vụ đơn giản hoặc luồng đã dành riêng cho blocking I/O |
-| `ElasticsearchAsyncClient` | Gọi method rồi tiếp tục xử lý | Trả `CompletableFuture<T>` | Web server, ứng dụng có nhiều I/O đồng thời, pipeline xử lý bất đồng bộ |
+| `ElasticsearchClient` | Invokes method and waits for response | Returns response directly or throws exception | CLIs, small batches, simple tasks, or threads dedicated to blocking I/O |
+| `ElasticsearchAsyncClient` | Invokes method and continues executing | Returns `CompletableFuture<T>` | Web servers, high-concurrency I/O apps, asynchronous processing pipelines |
 
-Ví dụ đồng bộ:
+Synchronous example:
 
 ~~~java
 ElasticsearchClient client = new ElasticsearchClient(transport);
@@ -30,7 +30,7 @@ if (response.value()) {
 }
 ~~~
 
-Ví dụ bất đồng bộ:
+Asynchronous example:
 
 ~~~java
 ElasticsearchAsyncClient asyncClient =
@@ -51,20 +51,20 @@ future.whenComplete((response, error) -> {
 });
 ~~~
 
-Lời gọi async trả về ngay sau khi gửi yêu cầu vào transport. Kết quả sẽ được đưa vào future khi response được nhận và giải mã. Không cần tạo thread riêng cho từng request; transport quản lý việc gửi và nhận HTTP bất đồng bộ.
+The async call returns immediately after submitting the request to the transport. The result populates the future once the response is received and decoded. There is no need to spawn a separate thread per request; the transport manages asynchronous HTTP sending and receiving.
 
-### Async client không phải Async Search API
+### Async client is not the Async Search API
 
-Hai khái niệm có tên gần giống nhưng giải quyết vấn đề khác nhau:
+These two concepts have similar names but solve different problems:
 
-- **ElasticsearchAsyncClient:** client-side asynchronous API. Một lời gọi search thông thường vẫn chạy endpoint Search API; Java nhận kết quả qua CompletableFuture.
-- **Elasticsearch Async Search API:** server-side API dùng để submit một search có thể chạy lâu, lưu trạng thái/kết quả trung gian và truy vấn lại bằng search ID.
+- **ElasticsearchAsyncClient:** a client-side asynchronous API. A standard search call still hits the Search API endpoint; Java receives the result via `CompletableFuture`.
+- **Elasticsearch Async Search API:** a server-side API used to submit long-running searches, store intermediate state/results, and poll back using a search ID.
 
-Dùng async client khi muốn không block thread ứng dụng trong lúc chờ response. Dùng Async Search API khi cần quản lý một truy vấn dài ở phía Elasticsearch, đọc kết quả trung gian hoặc lấy kết quả sau bằng ID.
+Use the async client when you want to avoid blocking application threads while waiting for responses. Use the Async Search API when you need server-side management of a long query, intermediate results, or deferred retrieval by ID.
 
-## 2. Tạo ElasticsearchAsyncClient và dùng chung transport
+## 2. Creating ElasticsearchAsyncClient and Sharing Transport
 
-Async client được tạo từ cùng transport với synchronous client:
+The async client is created from the same transport as the synchronous client:
 
 ~~~java
 ElasticsearchClient syncClient =
@@ -74,11 +74,11 @@ ElasticsearchAsyncClient asyncClient =
     new ElasticsearchAsyncClient(transport);
 ~~~
 
-Có thể dùng cả hai trong cùng ứng dụng. Ví dụ, một thao tác quản trị ít xảy ra dùng client đồng bộ trong worker thread, trong khi request phục vụ web dùng async client.
+Both can be used within the same application. For example, rare administrative operations can use the synchronous client on a worker thread, while web-serving requests use the async client.
 
-Transport quản lý HTTP connection pool, TLS, node selection, retry ở tầng transport và tài nguyên I/O. Hãy tạo transport ở application lifecycle, dùng lại trong suốt thời gian ứng dụng chạy và đóng khi ứng dụng dừng.
+The transport manages the HTTP connection pool, TLS, node selection, transport-layer retries, and I/O resources. Create the transport in the application lifecycle, reuse it throughout the application's uptime, and close it when the application shuts down.
 
-Ví dụ cấu hình REST 5 Client với timeout mặc định:
+Example configuring the REST 5 Client with default timeouts:
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient;
@@ -109,23 +109,23 @@ ElasticsearchAsyncClient asyncClient =
     new ElasticsearchAsyncClient(transport);
 ~~~
 
-Đây là ví dụ về cấu hình transport. Trong môi trường có TLS, hãy cấu hình CA trust và authentication theo cơ chế bảo mật của cluster; không tắt xác minh certificate để bỏ qua lỗi kết nối.
+This illustrates transport configuration. In TLS-enabled environments, configure CA trust and authentication per your cluster's security setup; never disable certificate verification to bypass connection errors.
 
-Nếu synchronous và asynchronous client chia sẻ một transport, đừng đóng transport trong khi client còn lại đang xử lý request. Quản lý việc đóng tại một nơi duy nhất khi application shutdown và chờ các request đang chạy hoàn tất hoặc được hủy theo chính sách của ứng dụng.
+If synchronous and asynchronous clients share a transport, do not close the transport while the other client is still processing requests. Manage closing in one single place on application shutdown and wait for in-flight requests to complete or cancel per application policy.
 
-## 3. CompletableFuture và các thao tác cơ bản
+## 3. CompletableFuture and Basic Operations
 
-`CompletableFuture<T>` biểu diễn một kết quả có thể hoàn tất trong tương lai. Nó có ba trạng thái quan trọng:
+`CompletableFuture<T>` represents a result that will complete in the future. It has three key states:
 
-- **Chưa hoàn tất:** request đang chạy hoặc đang chờ response.
-- **Hoàn tất bình thường:** có response kiểu `T`.
-- **Hoàn tất bất thường:** request thất bại, bị hủy hoặc bị timeout.
+- **Incomplete:** request is running or awaiting response.
+- **Completed normally:** holds a response of type `T`.
+- **Completed exceptionally:** request failed, was cancelled, or timed out.
 
-Không cần gọi `get()` hoặc `join()` ngay sau khi tạo future. Nếu gọi ngay, thread hiện tại sẽ block và mất lợi ích của asynchronous API.
+Avoid calling `get()` or `join()` right after creating the future. Doing so blocks the current thread and defeats the purpose of an asynchronous API.
 
-### Xử lý kết quả bằng whenComplete
+### Handling results with whenComplete
 
-`whenComplete` chạy callback khi future hoàn tất, dù thành công hay thất bại. Nó phù hợp cho logging, metrics và giải phóng tài nguyên:
+`whenComplete` runs a callback when the future completes, whether normally or exceptionally. It is suitable for logging, metrics, and releasing resources:
 
 ~~~java
 CompletableFuture<IndexResponse> future = asyncClient.index(i -> i
@@ -144,11 +144,11 @@ future.whenComplete((response, error) -> {
 });
 ~~~
 
-Callback phải xử lý cả hai nhánh. Nếu chỉ xử lý response thành công, lỗi bất đồng bộ có thể bị bỏ qua vì không có exception nào được ném ngay tại dòng gọi method.
+The callback must handle both branches. If you handle only the success response, asynchronous errors can go unnoticed because no exception is thrown at the method call site.
 
-### Chuyển đổi kết quả bằng thenApply
+### Transforming results with thenApply
 
-`thenApply` nhận kết quả của future và chuyển thành giá trị khác:
+`thenApply` takes the future's result and transforms it into another value:
 
 ~~~java
 CompletableFuture<String> productName =
@@ -165,11 +165,11 @@ CompletableFuture<String> productName =
     });
 ~~~
 
-`thenApply` không cần gọi Elasticsearch lần nữa. Nó chỉ chuyển đổi response đã nhận. Nếu callback thực hiện phép tính CPU nặng, dùng biến thể `thenApplyAsync` với executor riêng để không chiếm thread hoàn tất I/O.
+`thenApply` does not call Elasticsearch again. It only transforms the received response. If the callback performs CPU-heavy work, use the `thenApplyAsync` variant with a dedicated executor so you do not occupy I/O completion threads.
 
-### Nối thao tác bất đồng bộ bằng thenCompose
+### Chaining asynchronous operations with thenCompose
 
-Nếu bước tiếp theo phụ thuộc vào kết quả của bước trước và bản thân nó cũng trả về future, dùng `thenCompose`. Cách này tránh tạo cấu trúc `CompletableFuture<CompletableFuture<T>>`:
+If the next step depends on the result of the previous step and itself returns a future, use `thenCompose`. This avoids nested `CompletableFuture<CompletableFuture<T>>` types:
 
 ~~~java
 CompletableFuture<String> productDescription =
@@ -196,11 +196,11 @@ CompletableFuture<String> productDescription =
     });
 ~~~
 
-Ở ví dụ này, request thứ hai chỉ được gửi sau khi request đầu tiên có kết quả. Nếu hai thao tác không phụ thuộc nhau, có thể gửi song song thay vì nối tuần tự.
+In this example, the second request is dispatched only after the first completes. If two operations do not depend on each other, dispatch them in parallel instead of chaining sequentially.
 
-### Xử lý lỗi bằng exceptionally và handle
+### Error handling with exceptionally and handle
 
-`exceptionally` chuyển một future thất bại thành một kết quả thay thế:
+`exceptionally` converts a failed future into a fallback result:
 
 ~~~java
 CompletableFuture<Product> productFuture =
@@ -216,9 +216,9 @@ CompletableFuture<Product> productFuture =
     });
 ~~~
 
-Chỉ dùng giá trị fallback khi nghiệp vụ chấp nhận. Với thao tác ghi, trả về null sau lỗi có thể khiến tầng gọi nhầm rằng dữ liệu đã được ghi thành công. Hãy biểu diễn kết quả rõ ràng hơn bằng kiểu kết quả riêng hoặc tiếp tục truyền lỗi.
+Use fallback values only when acceptable to business logic. For write operations, returning `null` after an error can mislead callers into believing the write succeeded. Represent outcomes explicitly with a dedicated result type or propagate the error.
 
-`handle` nhận cả kết quả và exception, nên có thể chuẩn hóa hai nhánh:
+`handle` receives both the result and the exception, allowing both branches to be normalized:
 
 ~~~java
 CompletableFuture<OperationResult> resultFuture =
@@ -235,13 +235,13 @@ CompletableFuture<OperationResult> resultFuture =
         });
 ~~~
 
-`OperationResult` trong ví dụ là kiểu dữ liệu do ứng dụng định nghĩa. Ưu điểm của cách này là tầng gọi luôn nhận một kiểu kết quả thống nhất, nhưng cần giữ lại thông tin lỗi để log và retry đúng cách.
+`OperationResult` in the example is an application-defined type. Its advantage is giving callers a uniform result type, though error details must be preserved for proper logging and retry decisions.
 
-## 4. Kết hợp nhiều request song song
+## 4. Combining Multiple Parallel Requests
 
-Khi các request độc lập, gửi chúng đồng thời giúp giảm thời gian chờ tổng thể.
+When requests are independent, dispatching them concurrently reduces total wait time.
 
-Ví dụ kiểm tra nhiều document:
+Example checking multiple documents:
 
 ~~~java
 List<String> ids = Arrays.asList("bk-1", "bk-2", "bk-3");
@@ -266,35 +266,35 @@ CompletableFuture<List<Boolean>> results = allDone.thenApply(ignored ->
 );
 ~~~
 
-`CompletableFuture.allOf` hoàn tất khi toàn bộ future đầu vào hoàn tất. Nó trả về `CompletableFuture<Void>`, không tự tổng hợp các response. Sau khi tất cả thành công, có thể đọc từng future để tạo danh sách kết quả.
+`CompletableFuture.allOf` completes when all input futures complete. It returns `CompletableFuture<Void>` and does not aggregate responses automatically. After all succeed, read each future to build the result list.
 
-Nếu một future thất bại, future `allDone` cũng hoàn tất bất thường và callback `thenApply` phía sau không chạy. Nếu cần thu thập kết quả từng request kể cả khi một vài request lỗi, hãy chuyển từng future thành một kiểu kết quả thành công/thất bại bằng `handle` trước khi gọi `allOf`.
+If one future fails, `allDone` also completes exceptionally and the downstream `thenApply` callback will not run. If you need per-request outcomes even when some requests fail, transform each future into a success/failure result type using `handle` before calling `allOf`.
 
-Không gửi hàng trăm nghìn future cùng lúc chỉ vì API không block. Mỗi request vẫn chiếm connection, bộ nhớ, slot xử lý và tài nguyên Elasticsearch. Giới hạn số request đang bay bằng semaphore, bounded queue hoặc cơ chế concurrency của framework. Khi producer đạt giới hạn, hãy chờ hoặc giảm tốc độ đọc dữ liệu đầu vào.
+Do not dispatch hundreds of thousands of futures simultaneously just because the API is non-blocking. Every request still consumes connections, memory, processing slots, and Elasticsearch resources. Limit in-flight requests using a semaphore, bounded queue, or framework concurrency controls. When the producer hits the limit, wait or slow down reading input data.
 
-### Khi ingest nhiều document
+### When ingesting many documents
 
-Với lượng document lớn, Bulk API thường hiệu quả hơn gửi một request riêng cho từng document. Có thể gửi nhiều Bulk request bất đồng bộ, nhưng vẫn phải giới hạn:
+For large document volumes, the Bulk API is normally more efficient than sending individual requests per document. You can send multiple Bulk requests asynchronously, but still must bound:
 
-- Số Bulk request đồng thời.
-- Số document và byte trong mỗi batch.
-- Số batch đang chờ response.
-- Dung lượng queue giữ dữ liệu cần retry.
-- Số lần retry và thời gian backoff.
+- Number of concurrent Bulk requests.
+- Documents and bytes per batch.
+- Batches awaiting responses.
+- Capacity of queues holding items for retry.
+- Retry attempt count and backoff duration.
 
-Bulk response có thể chứa item thành công và item thất bại trong cùng một HTTP response. Kiểm tra trường `errors` và từng item, sau đó retry riêng các item có thể retry. Không retry toàn batch nếu một số item đã thành công.
+A Bulk response can contain both succeeded and failed items in the same HTTP response. Inspect the `errors` flag and each item, then retry only retryable items. Do not retry an entire batch if some items already succeeded.
 
-## 5. Giới hạn concurrency và backpressure
+## 5. Concurrency Limits and Backpressure
 
-Async không đồng nghĩa với unlimited concurrency. Nếu ứng dụng tạo future nhanh hơn tốc độ Elasticsearch xử lý, queue phía client hoặc server có thể tăng, dẫn đến:
+Async does not mean unlimited concurrency. If the application creates futures faster than Elasticsearch can process them, client- or server-side queues grow, leading to:
 
-- Chờ lấy connection từ pool lâu hơn.
-- Tăng bộ nhớ giữ request/response chưa hoàn tất.
-- Tăng latency và timeout.
-- HTTP 429 do thread pool hoặc indexing pressure bị quá tải.
-- Retry dồn dập làm tăng tải thêm.
+- Longer waits acquiring connections from the pool.
+- Rising memory consumption holding unfinished requests/responses.
+- Higher latency and timeouts.
+- HTTP 429s from overloaded thread pools or indexing pressure.
+- Cascading retries adding further load.
 
-Một cách đơn giản là dùng semaphore để giới hạn số request đồng thời. Ví dụ dưới đây giả định producer chạy trên một worker thread dành riêng, không phải event-loop thread:
+A simple approach uses a semaphore to cap concurrent requests. The example below assumes the producer runs on a dedicated worker thread, not an event-loop thread:
 
 ~~~java
 Semaphore permits = new Semaphore(32);
@@ -331,28 +331,28 @@ for (Product product : products) {
 }
 ~~~
 
-`acquire()` block producer cho đến khi có slot. Không chạy đoạn producer này trên event-loop thread của WebFlux hoặc thread xử lý callback I/O. Với reactive pipeline, dùng backpressure/cơ chế giới hạn concurrency của framework để không block event loop.
+`acquire()` blocks the producer until a slot is available. Do not run this producer loop on a WebFlux event-loop thread or an I/O completion callback thread. In reactive pipelines, use the framework's backpressure/concurrency limits so the event loop is never blocked.
 
-Semaphore chỉ là một ví dụ. Trong production, nên có queue hữu hạn, timeout chờ slot và chính sách khi queue đầy. Nếu không thể nhận thêm công việc, ứng dụng phải trì hoãn, trả lỗi quá tải hoặc ghi vào durable queue; không giữ dữ liệu vô hạn trong heap.
+A semaphore is only an example. In production, use bounded queues, slot acquisition timeouts, and full-queue policies. If unable to accept more work, delay, return a busy error, or persist to a durable queue; never hold unbounded work in heap.
 
-## 6. Phân biệt các loại timeout
+## 6. Distinguishing Timeout Types
 
-Một request Elasticsearch có nhiều giai đoạn: chờ connection, thiết lập kết nối, gửi request, Elasticsearch xử lý, nhận response và hoàn tất callback. Mỗi timeout kiểm soát một giai đoạn khác nhau.
+An Elasticsearch request goes through multiple stages: waiting for a connection, establishing a connection, sending the request, Elasticsearch processing, receiving the response, and completing callbacks. Each timeout governs a different stage.
 
-| Timeout | Tầng | Ý nghĩa |
+| Timeout | Layer | Meaning |
 |---|---|---|
-| Connection request timeout | HTTP connection pool | Thời gian tối đa chờ mượn connection từ pool |
-| Connect timeout | TCP/TLS | Thời gian thiết lập kết nối, bao gồm TLS handshake |
-| Socket timeout | HTTP connection | Thời gian tối đa chờ I/O trên socket đã thiết lập |
-| Response timeout | HTTP request | Khoảng thời gian tối đa chờ dữ liệu response |
-| Application deadline | Java application | Thời gian tối đa mà caller sẵn sàng chờ kết quả |
-| Server-side API timeout | Elasticsearch API | Giới hạn thời gian xử lý hoặc chờ theo semantics của endpoint |
+| Connection request timeout | HTTP connection pool | Maximum time waiting to lease a connection from the pool |
+| Connect timeout | TCP/TLS | Time to establish the connection, including TLS handshake |
+| Socket timeout | HTTP connection | Maximum I/O wait time on an established socket |
+| Response timeout | HTTP request | Maximum duration waiting for response data |
+| Application deadline | Java application | Maximum time the caller is willing to wait for the result |
+| Server-side API timeout | Elasticsearch API | Server processing or wait limit per endpoint semantics |
 
-Không có một timeout duy nhất thay thế tất cả các giới hạn này. Ví dụ, connect timeout 5 giây không giúp ích nếu request đã kết nối nhưng search chạy 90 giây; application deadline 2 giây cũng không thay thế response timeout ở transport.
+No single timeout replaces all these limits. For example, a 5-second connect timeout does not help if a connected search runs for 90 seconds; a 2-second application deadline likewise does not replace the transport response timeout.
 
-## 7. Cấu hình timeout ở REST 5 Client
+## 7. Configuring Timeouts in the REST 5 Client
 
-Với REST 5 Client, timeout được cấu hình khi tạo client:
+With the REST 5 Client, timeouts are configured when constructing the client:
 
 ~~~java
 Rest5Client restClient = Rest5Client.builder(
@@ -369,18 +369,18 @@ Rest5Client restClient = Rest5Client.builder(
     .build();
 ~~~
 
-Ý nghĩa của các giá trị minh họa:
+Meaning of the illustrative values:
 
-- Chờ tối đa 2 giây để lấy connection từ pool.
-- Chờ tối đa 5 giây để kết nối TCP/TLS.
-- Giới hạn thời gian chờ I/O trên socket ở 30 giây.
-- Giới hạn thời gian chờ response ở 45 giây.
+- Wait up to 2 seconds to acquire a connection from the pool.
+- Wait up to 5 seconds to establish TCP/TLS.
+- Cap socket I/O wait at 30 seconds.
+- Cap response wait at 45 seconds.
 
-Các giá trị này chỉ là ví dụ. Hãy đặt theo latency budget, network, kích thước response, loại query và timeout của gateway phía trước. Một search aggregation lớn có thể cần response timeout dài hơn một thao tác kiểm tra tồn tại document.
+These values are examples only. Tune them according to latency budgets, network characteristics, response sizes, query types, and upstream gateway timeouts. A heavy aggregation search may need a longer response timeout than a document existence check.
 
-### Timeout riêng cho một request
+### Per-request timeouts
 
-REST 5 transport cho phép truyền RequestConfig riêng thông qua RequestOptions/Rest5ClientOptions. Ví dụ tăng response timeout cho một search báo cáo:
+The REST 5 transport supports passing custom `RequestConfig` via `RequestOptions`/`Rest5ClientOptions`. Example increasing the response timeout for a reporting search:
 
 ~~~java
 RequestConfig requestConfig = RequestConfig.custom()
@@ -404,27 +404,27 @@ CompletableFuture<SearchResponse<Product>> reportFuture =
     );
 ~~~
 
-Client mới dùng chung transport với client gốc, chỉ thay transport options cho các request được gọi qua client đó. Không cần tạo thêm connection pool cho mỗi timeout profile.
+The derived client shares the underlying transport with the original client and overrides only transport options for calls made through it. There is no need to spin up an extra connection pool per timeout profile.
 
-### Lưu ý lỗi timeout theo request ở một số patch 9.x
+### Note on per-request timeout bug in certain 9.x patches
 
-Tài liệu Known Issues của Elastic ghi nhận lỗi ở REST 5 Client: một số phiên bản Java API Client 9.x bỏ qua RequestConfig truyền qua RequestOptions, khiến request dùng cấu hình ở thời điểm tạo Rest5Client.
+Elastic's Known Issues documentation records a bug in the REST 5 Client: several Java API Client 9.x releases ignored `RequestConfig` passed through `RequestOptions`, causing requests to fall back to the settings configured when `Rest5Client` was built.
 
-Các phiên bản bị ảnh hưởng và mốc sửa được tài liệu công bố:
+Affected versions and fix milestones documented publicly:
 
-| Nhánh client | Phiên bản bị ảnh hưởng | Bản sửa |
+| Client branch | Affected versions | Fixed in |
 |---|---|---|
-| 9.0–9.3 | Các bản trong nhánh được liệt kê | 9.4.10 |
+| 9.0–9.3 | Releases in the listed branches | 9.4.10 |
 | 9.4 | 9.4.0–9.4.9 | 9.4.10 |
 | 9.5 | 9.5.0–9.5.6 | 9.5.7 |
 
-Nếu phải dùng một bản bị ảnh hưởng, đặt timeout ở lúc tạo Rest5Client để bảo đảm chúng được áp dụng. Với production, ưu tiên patch đã sửa lỗi và đọc Known Issues trước khi dựa vào per-request timeout.
+If you must run an affected release, configure timeouts at `Rest5Client` creation time to guarantee they take effect. For production, prefer a patched release and read Known Issues before relying on per-request timeouts.
 
-## 8. Deadline ứng dụng với CompletableFuture
+## 8. Application Deadlines with CompletableFuture
 
-Java 9 trở lên cung cấp `orTimeout` và `completeOnTimeout` cho CompletableFuture.
+Java 9+ provides `orTimeout` and `completeOnTimeout` on `CompletableFuture`.
 
-`orTimeout` hoàn tất future bất thường bằng `TimeoutException` nếu thời hạn hết:
+`orTimeout` completes the future exceptionally with `TimeoutException` if the deadline expires:
 
 ~~~java
 CompletableFuture<SearchResponse<Product>> searchFuture =
@@ -449,9 +449,9 @@ searchFuture.orTimeout(3, TimeUnit.SECONDS)
     });
 ~~~
 
-`orTimeout` giới hạn thời gian ứng dụng chờ kết quả của future. Nó không thay thế connect/socket/response timeout của HTTP transport. Việc future bị hoàn tất bằng TimeoutException cũng không tự động chứng minh Elasticsearch đã ngừng xử lý request. Nếu cần ngắt request, phải dùng cơ chế cancellation phù hợp với transport và endpoint.
+`orTimeout` bounds how long the application waits for the future's result. It does not replace connect/socket/response timeouts on the HTTP transport. Nor does a future completing with `TimeoutException` automatically prove Elasticsearch stopped processing the request. If you need to abort the request, use cancellation mechanisms supported by the transport and endpoint.
 
-`orTimeout` và `completeOnTimeout` thay đổi chính future mà chúng được gọi trên đó. Nếu nhiều caller dùng chung một future nhưng có deadline khác nhau, tạo một dependent future cho từng caller trước khi đặt timeout:
+`orTimeout` and `completeOnTimeout` mutate the future instance they are invoked on. If multiple callers share one future with different deadlines, create a dependent future per caller before applying a timeout:
 
 ~~~java
 CompletableFuture<SearchResponse<Product>> callerView =
@@ -459,9 +459,9 @@ CompletableFuture<SearchResponse<Product>> callerView =
         .orTimeout(3, TimeUnit.SECONDS);
 ~~~
 
-Deadline của `callerView` không tự động áp dụng lên các dependent future khác. Nó cũng không biến timeout thành lệnh hủy HTTP request.
+`callerView`'s deadline does not automatically apply to other dependent futures. Nor does it turn a timeout into an HTTP request cancellation.
 
-`completeOnTimeout` hoàn tất future bằng một giá trị mặc định thay vì ném TimeoutException:
+`completeOnTimeout` completes the future with a default value instead of throwing `TimeoutException`:
 
 ~~~java
 CompletableFuture<List<Product>> products =
@@ -469,28 +469,28 @@ CompletableFuture<List<Product>> products =
         .completeOnTimeout(Collections.emptyList(), 2, TimeUnit.SECONDS);
 ~~~
 
-Chỉ dùng fallback khi kết quả thay thế có ý nghĩa nghiệp vụ. Không dùng danh sách rỗng để che lỗi ghi hoặc làm caller tưởng rằng thao tác đã thành công.
+Use fallback values only when the substitute result makes business sense. Never return an empty list to hide write failures or trick callers into thinking an operation succeeded.
 
-### Khác biệt với get(timeout)
+### Difference from get(timeout)
 
-`get(timeout, unit)` chờ kết quả nhưng block thread đang gọi:
+`get(timeout, unit)` waits for the result while blocking the calling thread:
 
 ~~~java
 SearchResponse<Product> response =
     searchFuture.get(3, TimeUnit.SECONDS);
 ~~~
 
-Cách này phù hợp với test, CLI hoặc một boundary vốn đã là blocking. Không gọi `get()` hay `join()` trên event-loop thread, servlet thread cần giữ khả năng phục vụ request khác hoặc callback thread của chính pipeline bất đồng bộ.
+This fits tests, CLIs, or boundaries that are already blocking. Never call `get()` or `join()` on event-loop threads, servlet threads needed to serve other requests, or callback threads of the async pipeline itself.
 
-`join()` cũng block nhưng ném `CompletionException` thay cho `ExecutionException` trong trường hợp thất bại. Cả hai chỉ nên được dùng khi chủ đích chuyển từ async sang sync.
+`join()` also blocks, throwing `CompletionException` instead of `ExecutionException` on failure. Both should be used only at intentional async-to-sync boundaries.
 
-### Java 8 và orTimeout
+### Java 8 and orTimeout
 
-`orTimeout` và `completeOnTimeout` có từ Java 9. Nếu ứng dụng chạy Java 8 với nhánh client 8.x cũ, không có sẵn hai method này. Có thể dùng timeout ở transport hoặc một ScheduledExecutorService để điều phối deadline của ứng dụng; cần quản lý scheduler và hủy scheduled task sau khi request hoàn tất.
+`orTimeout` and `completeOnTimeout` were introduced in Java 9. If an application runs Java 8 with the legacy 8.x client branch, these two methods are unavailable. You can rely on transport timeouts or a `ScheduledExecutorService` to enforce application deadlines; manage the scheduler and cancel scheduled tasks once requests complete.
 
-## 9. Timeout phía Elasticsearch khác timeout phía client
+## 9. Server-Side Elasticsearch Timeouts vs. Client-Side Timeouts
 
-Một số Elasticsearch API có tham số timeout riêng. Ví dụ Search API có thể giới hạn thời gian search ở phía server:
+Some Elasticsearch APIs have their own timeout parameters. For instance, the Search API can limit search execution on the server:
 
 ~~~http
 POST /products/_search?timeout=2s
@@ -503,39 +503,39 @@ POST /products/_search?timeout=2s
 }
 ~~~
 
-Search timeout là giới hạn xử lý của search ở phía Elasticsearch. Nếu hết thời gian, response có thể chứa kết quả một phần và cờ `timed_out`. Ứng dụng phải kiểm tra cờ này nếu nghiệp vụ cần biết kết quả đã đầy đủ hay chưa.
+The search timeout is Elasticsearch's server-side search execution limit. If it expires, the response may contain partial results and `timed_out: true`. Applications must check this flag if business logic needs to know whether results are complete.
 
-Các endpoint khác có thể có `master_timeout`, `timeout` hoặc tham số chờ điều kiện như `wait_for_active_shards` với semantics riêng. Đọc tài liệu của từng API; không giả định tất cả đều là tổng thời gian HTTP request.
+Other endpoints may have `master_timeout`, `timeout`, or wait conditions like `wait_for_active_shards` with their own semantics. Read each API's documentation; do not assume all of them represent total HTTP request duration.
 
-Có thể cấu hình đồng thời:
+All three can be configured together:
 
-- Server-side API timeout để giới hạn phần việc Elasticsearch thực hiện theo semantics của API.
-- Response timeout ở transport để giới hạn thời gian chờ HTTP response.
-- Application deadline để giới hạn thời gian caller chờ kết quả.
+- Server-side API timeout to bound the work Elasticsearch executes per API semantics.
+- Transport response timeout to bound waiting for the HTTP response.
+- Application deadline to bound how long the caller waits for the result.
 
-Ví dụ một ứng dụng đặt application deadline 5 giây, response timeout 6 giây và search timeout 4 giây. Khi search đạt giới hạn server, Elasticsearch có cơ hội trả response với thông tin timeout trước khi deadline của ứng dụng hết. Các giá trị thực tế cần dành thêm ngân sách cho mạng, queue và xử lý response.
+For example, an application might set a 5-second application deadline, a 6-second response timeout, and a 4-second search timeout. When a search hits the server limit, Elasticsearch gets a chance to return a response with timeout metadata before the application deadline expires. Real values must also budget for network, queuing, and response processing.
 
-## 10. Hủy future và hủy tác vụ Elasticsearch
+## 10. Cancelling Futures and Cancelling Elasticsearch Tasks
 
-Có ba hành động cần phân biệt:
+Distinguish three actions:
 
-1. **Caller không còn chờ:** caller bỏ qua kết quả hoặc hết deadline.
-2. **Hủy HTTP request:** client abort request đang truyền qua transport và giải phóng tài nguyên liên quan.
-3. **Hủy tác vụ ở Elasticsearch:** server nhận lệnh cancel cho task có thể hủy và dừng công việc theo khả năng của task đó.
+1. **Caller stops waiting:** the caller ignores the result or exceeds its deadline.
+2. **Cancel HTTP request:** the client aborts the in-flight request on the transport and frees associated resources.
+3. **Cancel Elasticsearch task:** the server receives a cancel command for a cancellable task and stops work according to that task's capabilities.
 
-Gọi `future.cancel(true)` yêu cầu hủy future. Transport REST 5 được thiết kế để cancellation của request future hủy HTTP request đang chạy và giải phóng tài nguyên. Tuy nhiên, cancellation của một wrapper future hoặc future đã bị `orTimeout` hoàn tất không nhất thiết lan truyền tới request gốc. Hãy xác minh hành vi trên đúng phiên bản client và không coi timeout ở ứng dụng là lệnh cancel server-side.
+Calling `future.cancel(true)` requests cancellation of the future. The REST 5 transport is designed so that cancelling the request future aborts the in-flight HTTP request and releases resources. However, cancelling a wrapper future or a future already completed by `orTimeout` does not necessarily propagate to the root request. Verify behavior on your exact client version and do not treat application timeouts as server-side cancellations.
 
-Ngay cả khi HTTP request bị abort, Elasticsearch có thể đã nhận và bắt đầu thực hiện thao tác. Một số công việc phía server không dừng ngay lập tức hoặc không hỗ trợ cancellation. Với API trả về task ID và cho phép hủy, có thể dùng Task Management API để gửi yêu cầu cancel riêng. Việc hủy vẫn có thể cần thời gian để task kết thúc.
+Even when an HTTP request is aborted, Elasticsearch may already have received and started executing the operation. Some server-side tasks do not stop immediately or do not support cancellation. For APIs that expose task IDs and support cancellation, use the Task Management API to send an explicit cancel request. Cancellation can still take time before the task finishes.
 
-### Xử lý kết quả sau cancellation
+### Handling outcomes after cancellation
 
-Một future có thể hoàn tất bằng CancellationException hoặc CompletionException chứa nguyên nhân hủy. Không xử lý cancellation như một lỗi dữ liệu thông thường và không retry ngay lập tức nếu caller chỉ đơn giản không còn cần kết quả.
+A future may complete with `CancellationException` or `CompletionException` wrapping the cancellation cause. Do not treat cancellation like a normal data error, and do not retry immediately if the caller simply no longer wants the result.
 
-Với thao tác ghi, timeout/cancellation không chứng minh document chưa được ghi. Nếu client mất response sau khi Elasticsearch đã ghi thành công, retry có thể lặp thao tác. Dùng ID ổn định, thao tác idempotent hoặc cơ chế kiểm soát version để xác định kết quả trước khi gửi lại.
+For write operations, timeout/cancellation does not prove the document was not written. If the client lost the response after Elasticsearch succeeded, retrying can duplicate the operation. Use stable IDs, idempotent operations, or version checks to determine state before resending.
 
-## 11. Xử lý lỗi bất đồng bộ và retry
+## 11. Asynchronous Error Handling and Retries
 
-Exception của CompletableFuture thường được bọc trong CompletionException hoặc ExecutionException. Khi log, hãy lấy cause gốc để phân loại:
+Exceptions from `CompletableFuture` are often wrapped in `CompletionException` or `ExecutionException`. When logging, unwrap the root cause to classify it:
 
 ~~~java
 static Throwable unwrap(Throwable error) {
@@ -551,7 +551,7 @@ static Throwable unwrap(Throwable error) {
 }
 ~~~
 
-Ví dụ phân loại lỗi:
+Error classification example:
 
 ~~~java
 future.whenComplete((response, error) -> {
@@ -572,24 +572,24 @@ future.whenComplete((response, error) -> {
 });
 ~~~
 
-Các kiểu lỗi khác nhau cần chính sách khác nhau:
+Different error types require different policies:
 
-| Lỗi | Hướng xử lý |
+| Error | Resolution |
 |---|---|
-| 400 mapping/validation | Sửa request hoặc dữ liệu; không retry nguyên payload |
-| 401/403 | Kiểm tra credential và privilege |
-| 404 | Kiểm tra index, alias hoặc document theo semantics API |
-| 409 conflict | Đọc lại trạng thái và xử lý concurrency/version |
-| 429 rejected execution | Giảm concurrency và retry có backoff |
-| 5xx | Đánh giá lỗi tạm thời, retry có giới hạn |
-| Connect/response timeout | Kiểm tra mạng, tải và khả năng request đã được xử lý |
-| Cancellation | Dừng pipeline tương ứng hoặc ghi nhận caller không còn cần kết quả |
+| 400 mapping/validation | Fix the request or data; do not retry the same payload |
+| 401/403 | Check credentials and privileges |
+| 404 | Check index, alias, or document per API semantics |
+| 409 conflict | Re-read state and handle concurrency/versioning |
+| 429 rejected execution | Reduce concurrency and retry with backoff |
+| 5xx | Evaluate transient errors, retry within bounds |
+| Connect/response timeout | Check network, load, and whether the request may have executed |
+| Cancellation | Stop the corresponding pipeline or record that caller no longer needs the result |
 
-Retry cần có giới hạn số lần, exponential backoff và jitter. Chỉ retry lỗi có thể phục hồi. Với Bulk API, chỉ retry các item thất bại; với timeout không rõ kết quả, xác minh tính idempotent trước khi gửi lại.
+Retries must have a maximum attempt limit, exponential backoff, and jitter. Retry only recoverable errors. For the Bulk API, retry only failed items; for timeouts with uncertain outcomes, verify idempotency before resending.
 
-## 12. Tích hợp với Spring MVC và WebFlux
+## 12. Integrating with Spring MVC and WebFlux
 
-Spring MVC có thể trả về `CompletableFuture` hoặc `CompletionStage` từ controller để Servlet container xử lý request theo cơ chế async:
+Spring MVC can return `CompletableFuture` or `CompletionStage` from controllers so the Servlet container processes requests asynchronously:
 
 ~~~java
 @GetMapping("/products/{id}")
@@ -607,7 +607,7 @@ public CompletableFuture<ProductDto> getProduct(@PathVariable String id) {
 }
 ~~~
 
-Trong Spring WebFlux, có thể chuyển future thành `Mono`:
+In Spring WebFlux, you can wrap the future into a `Mono`:
 
 ~~~java
 @GetMapping("/products/{id}")
@@ -627,58 +627,58 @@ public Mono<ProductDto> getProduct(@PathVariable String id) {
 }
 ~~~
 
-Không gọi `block()` hoặc `join()` trên event loop của WebFlux để chờ Elasticsearch. Giữ pipeline bất đồng bộ xuyên suốt request path, đồng thời đặt timeout ở transport và deadline của ứng dụng sao cho phù hợp với timeout của gateway.
+Never call `block()` or `join()` on the WebFlux event loop to wait for Elasticsearch. Keep the pipeline asynchronous across the entire request path, and align transport timeouts and application deadlines with upstream gateway timeouts.
 
-## 13. Theo dõi hiệu năng và vận hành
+## 13. Monitoring Performance and Operations
 
-Sau khi chuyển sang async client, hãy đo cả độ trễ lẫn số lượng công việc đang chờ:
+After adopting the async client, measure both latency and pending work volume:
 
-- Số request đang in-flight và số connection đang được sử dụng.
-- Thời gian chờ connection pool, connect time và response time.
-- p50, p95, p99 theo endpoint và loại workload.
-- Tỷ lệ future hoàn tất thành công, lỗi, timeout và cancellation.
-- Số request retry, số item Bulk retry và retry backlog.
-- Số task đồng thời, queue phía ứng dụng và số lần producer bị backpressure.
-- HTTP 429, thread pool rejected, indexing pressure và breaker metrics ở Elasticsearch.
+- In-flight request count and active connections.
+- Connection pool wait time, connect time, and response time.
+- p50, p95, p99 latencies by endpoint and workload type.
+- Future completion rates: success, error, timeout, and cancellation.
+- Retried requests, retried Bulk items, and retry backlog.
+- Concurrent tasks, application-side queues, and producer backpressure events.
+- HTTP 429s, thread pool rejections, indexing pressure, and breaker metrics in Elasticsearch.
 
-Không chỉ đo thời gian callback. Nếu callback làm thêm xử lý CPU nặng, thời gian callback có thể kéo dài dù HTTP response đã nhận xong. Tách thời gian network/response với thời gian xử lý sau response để xác định đúng bottleneck.
+Do not measure only total callback time. If callbacks perform heavy CPU processing, callback duration can look high even after the HTTP response arrived quickly. Separate network/response latency from post-response processing to pinpoint bottlenecks accurately.
 
-Khi có timeout tăng đột biến, đối chiếu timeout của client với Elasticsearch logs, node stats, thread pool queue, GC và load balancer. Tăng timeout có thể giảm lỗi hiển thị nhưng không khắc phục được queue tăng hoặc node thiếu năng lực.
+When timeouts spike, correlate client timeouts with Elasticsearch logs, node stats, thread pool queues, GC, and load balancers. Increasing timeouts can hide visible errors without fixing growing queues or under-provisioned nodes.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- Gọi `get()` hoặc `join()` ngay sau mỗi lời gọi async, khiến code lại block.
-- Bỏ qua exception vì chỉ đăng ký callback thành công.
-- Tạo một future cho mọi document mà không giới hạn concurrency.
-- Dùng `allOf` rồi nghĩ rằng nó tự trả về danh sách kết quả.
-- Dùng `orTimeout` như thể đó là response timeout của HTTP transport.
-- Cho rằng future timeout đồng nghĩa Elasticsearch đã dừng tác vụ.
-- Retry thao tác ghi không idempotent sau timeout.
-- Dùng một timeout rất ngắn cho mọi loại query.
-- Không tính thời gian chờ connection pool và TLS handshake.
-- Đóng transport trong khi future vẫn đang chạy.
-- Dùng client async nhưng callback thực hiện công việc CPU nặng trên thread hoàn tất I/O.
-- Nhầm Elasticsearch Async Search API với ElasticsearchAsyncClient.
+- Calling `get()` or `join()` immediately after every async call, making code block again.
+- Ignoring exceptions by registering only a success callback.
+- Spawning one future per document without bounding concurrency.
+- Using `allOf` and expecting it to automatically return a list of results.
+- Treating `orTimeout` as if it were the HTTP transport's response timeout.
+- Assuming a future timeout means Elasticsearch stopped executing the task.
+- Retrying non-idempotent write operations after a timeout.
+- Setting one very short timeout for every query type.
+- Failing to account for connection pool wait time and TLS handshake time.
+- Closing the transport while futures are still running.
+- Using the async client with CPU-heavy callbacks running on I/O completion threads.
+- Confusing the Elasticsearch Async Search API with `ElasticsearchAsyncClient`.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Tạo ElasticsearchAsyncClient từ transport dùng chung và quản lý lifecycle ở application scope.
-- [ ] Dùng whenComplete/handle để xử lý cả success và failure.
-- [ ] Dùng thenApply cho chuyển đổi response và thenCompose cho chuỗi request phụ thuộc nhau.
-- [ ] Dùng allOf cho nhóm request độc lập và tự tổng hợp response.
-- [ ] Giới hạn số request in-flight bằng bounded queue hoặc concurrency control.
-- [ ] Dùng Bulk API cho ingest nhiều document và xử lý item-level errors.
-- [ ] Cấu hình connection request, connect, socket và response timeout ở REST 5 Client.
-- [ ] Đặt application deadline theo latency budget; phân biệt orTimeout với transport timeout.
-- [ ] Dùng server-side timeout khi endpoint có hỗ trợ và kiểm tra partial/timed_out response.
-- [ ] Kiểm tra known issues của patch Java API Client, nhất là per-request RequestConfig.
-- [ ] Chỉ hủy request khi caller thực sự không còn cần kết quả; xác minh tác động của cancellation.
-- [ ] Đảm bảo retry an toàn với ID ổn định/idempotency và backoff có jitter.
-- [ ] Không block event-loop thread bằng get, join hoặc block.
-- [ ] Theo dõi in-flight count, queue, timeout, cancellation, 429 và latency percentiles.
-- [ ] Đóng transport sau khi các request đang chạy đã được xử lý theo shutdown policy.
+- [ ] Create `ElasticsearchAsyncClient` from a shared transport and manage lifecycle at application scope.
+- [ ] Use `whenComplete`/`handle` to handle both success and failure.
+- [ ] Use `thenApply` to transform responses and `thenCompose` to chain dependent requests.
+- [ ] Use `allOf` for independent request groups and collect responses explicitly.
+- [ ] Cap in-flight requests with bounded queues or concurrency controls.
+- [ ] Use the Bulk API for multi-document ingestion and handle item-level errors.
+- [ ] Configure connection-request, connect, socket, and response timeouts on the REST 5 Client.
+- [ ] Set application deadlines per latency budget; distinguish `orTimeout` from transport timeouts.
+- [ ] Use server-side timeouts where supported and inspect partial/`timed_out` responses.
+- [ ] Check Known Issues for your Java API Client patch, especially per-request `RequestConfig`.
+- [ ] Cancel requests only when the caller truly no longer needs the result; verify cancellation effects.
+- [ ] Ensure safe retries using stable IDs/idempotency and backoff with jitter.
+- [ ] Never block event-loop threads with `get`, `join`, or `block`.
+- [ ] Track in-flight counts, queues, timeouts, cancellations, 429s, and latency percentiles.
+- [ ] Close the transport only after in-flight requests are handled per shutdown policy.
 
-## Tài liệu tham khảo
+## References
 
 - [Elastic: Blocking and asynchronous clients](https://www.elastic.co/docs/reference/elasticsearch/clients/java/api-conventions/blocking-async)
 - [Elastic: Indexing single documents — asynchronous client](https://www.elastic.co/docs/reference/elasticsearch/clients/java/usage/indexing)
@@ -688,4 +688,3 @@ Khi có timeout tăng đột biến, đối chiếu timeout của client với E
 - [Elastic: Java client known issues](https://www.elastic.co/docs/release-notes/elasticsearch/clients/java/known-issues)
 - [Elastic: Elasticsearch Async Search API](https://www.elastic.co/docs/solutions/search/async-search)
 - [Elastic: Task management API](https://www.elastic.co/docs/api/doc/elasticsearch/group/endpoint-tasks)
-

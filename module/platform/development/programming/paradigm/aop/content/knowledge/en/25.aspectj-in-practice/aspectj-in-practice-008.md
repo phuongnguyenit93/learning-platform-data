@@ -1,33 +1,33 @@
-# Mô hình singleton, perthis, pertarget và percflow trong vòng đời aspect (AspectJ)
+# Singleton, `perthis`, `pertarget`, and `percflow` Models in Aspect Lifecycle (AspectJ)
 
-## 1. Vì sao vòng đời aspect là một quyết định kiến trúc?
+## 1. Why Is Aspect Lifecycle an Architectural Decision?
 
-Trong Aspect-Oriented Programming (AOP), **pointcut** lựa chọn các *join point* mà advice có thể can thiệp, còn **advice** định nghĩa hành vi cắt ngang như metrics, tracing, audit, logging hoặc chính sách thực thi. Một câu hỏi quan trọng nữa là: **instance aspect nào thực hiện advice và sở hữu các trường dữ liệu bên trong aspect?**
+In Aspect-Oriented Programming (AOP), a **pointcut** selects the *join points* where advice can intervene, while **advice** defines cross-cutting behavior such as metrics, tracing, auditing, logging, or execution policies. Another crucial question is: **which aspect instance executes the advice and owns the fields inside the aspect?**
 
-AspectJ hỗ trợ các mô hình khởi tạo/liên kết (*instantiation models*):
+AspectJ supports these instantiation/association models (*instantiation models*):
 
-- **Singleton (`issingleton()` mặc định):** một instance aspect dùng chung trong phạm vi một bản aspect được nạp.
-- **`perthis(P)`:** một instance aspect cho mỗi đối tượng `this` đi qua join point khớp `P`.
-- **`pertarget(P)`:** một instance aspect cho mỗi đối tượng `target` đi qua join point khớp `P`.
-- **`percflow(P)`:** một instance aspect cho mỗi lần đi vào luồng điều khiển động bắt đầu ở join point khớp `P`.
+- **Singleton (`issingleton()` default):** one aspect instance shared within the scope of one loaded aspect definition.
+- **`perthis(P)`:** one aspect instance for each `this` object passing through a join point matching `P`.
+- **`pertarget(P)`:** one aspect instance for each `target` object passing through a join point matching `P`.
+- **`percflow(P)`:** one aspect instance for each entry into a dynamic control flow starting at a join point matching `P`.
 
-Nếu aspect giữ một trường `count`, với singleton đó có thể là bộ đếm toàn bộ các join point phù hợp, với `perthis` là bộ đếm theo đối tượng đang gọi, với `pertarget` là bộ đếm theo đối tượng nhận lời gọi, còn với `percflow` là trạng thái cho từng lần thực hiện một flow. **Cùng một advice và cùng một field nhưng mô hình instantiation khác nhau sẽ cho cách chia sẻ trạng thái khác nhau.**
+If an aspect holds a `count` field, under singleton it can count all matching join points globally, under `perthis` it counts per calling object, under `pertarget` it counts per receiving object, and under `percflow` it holds state for each execution of a flow. **The same advice and the same field will share state differently under different instantiation models.**
 
-Đây là bài học AOP nói chung, dùng cú pháp code-style của AspectJ để minh họa cụ thể. Cú pháp `aspect` và `per...` trong tệp `.aj` cần công cụ biên dịch/weaving AspectJ; chúng không phải cú pháp của Java thuần.
+This is a general AOP lesson using AspectJ code-style syntax for concrete illustration. `aspect` and `per...` syntax in `.aj` files require AspectJ compilation/weaving tools; they are not plain Java syntax.
 
-### Những khái niệm phải tách rời
+### Concepts That Must Be Kept Separate
 
-1. **Join point:** một điểm có thể can thiệp trong quá trình thực thi, ví dụ gọi hoặc thực thi phương thức.
-2. **Pointcut P trong per-clause:** nơi dùng để tạo/liên kết instance aspect.
-3. **Pointcut Q của advice:** nơi advice muốn chạy sau khi có instance tương ứng.
-4. **Aspect instance:** object giữ field và thực thi advice; không phải object nghiệp vụ.
-5. **Vòng đời:** trạng thái được chia sẻ đến khi nào, khi nào tạo mới và nơi nào có thể truy cập instance.
+1. **Join point:** a point during execution open to intervention, such as a method call or execution.
+2. **Pointcut `P` in the per-clause:** where aspect instances are created/associated.
+3. **Pointcut `Q` of the advice:** where advice wants to run once a corresponding instance exists.
+4. **Aspect instance:** the object holding fields and executing advice; not a business domain object.
+5. **Lifecycle:** how long state is shared, when new instances are created, and where instances can be accessed.
 
-Việc chọn `perthis` không tự động biến mọi advice thành per-thread. Chọn `percflow` cũng không biến một yêu cầu bất đồng bộ nhiều thread thành một flow liên tục. Để sử dụng đúng, trước tiên phải hiểu `this`, `target` và loại join point.
+Choosing `perthis` does not automatically make every advice per-thread. Choosing `percflow` does not turn an asynchronous multi-threaded request into a single continuous flow. To use them correctly, first understand `this`, `target`, and join point kinds.
 
-## 2. `call`, `execution`, `this` và `target`
+## 2. `call`, `execution`, `this`, and `target`
 
-Xét đoạn Java sau, chỉ mang tính minh họa:
+Consider the following Java snippet, purely illustrative:
 
 ~~~java
 class Client {
@@ -41,53 +41,53 @@ class Worker {
 }
 ~~~
 
-Tại join point `call(void Worker.work())` nằm trong `Client.invoke`:
+At the join point `call(void Worker.work())` inside `Client.invoke`:
 
-- `this`: đối tượng `Client` đang thực hiện lời gọi.
-- `target`: đối tượng `Worker` nhận lời gọi.
+- `this`: the `Client` object making the call.
+- `target`: the `Worker` object receiving the call.
 
-Tại join point `execution(void Worker.work())`:
+At the join point `execution(void Worker.work())`:
 
-- `this`: đối tượng `Worker` đang chạy thân `work()`.
-- `target`: cũng là đối tượng `Worker` ấy trong trường hợp instance method thông thường.
+- `this`: the `Worker` object running the `work()` body.
+- `target`: also that same `Worker` object for a regular instance method.
 
-Vì vậy cùng một chương trình có thể dùng `perthis(call(...))` để tách state theo caller và `pertarget(call(...))` để tách state theo receiver. Nhưng tại nhiều `execution` join point, hai đối tượng trùng nhau, nên hai mô hình có thể cho kết quả phân vùng tương tự.
+Thus the same program can use `perthis(call(...))` to isolate state by caller and `pertarget(call(...))` to isolate state by receiver. However, at many `execution` join points, both objects coincide, so both models can yield similar partitioning.
 
-Điểm gọi từ ngữ cảnh static có thể không có đối tượng `this` phù hợp; pointcut `this(Client)` chỉ match khi ngữ cảnh thật có `Client`. Không dùng tên method, tên kiểu tham số hoặc package để **suy ra quyền bảo mật**. Các cấu trúc này chỉ giúp chọn join point hoặc xác định đối tượng theo hợp đồng.
+Calls from a static context may lack an appropriate `this` object; a `this(Client)` pointcut matches only when the actual context has a `Client`. Do not use method names, parameter types, or packages to **infer security permissions**. These constructs only help select join points or identify objects per contract.
 
-### Khái niệm cflow
+### The `cflow` Concept
 
-`cflow(P)` bao gồm các join point trong luồng điều khiển động bắt đầu từ P, kể cả điểm P. `cflowbelow(P)` chọn phần dưới P nhưng không bao gồm chính P.
+`cflow(P)` includes join points inside the dynamic control flow starting from `P`, including `P` itself. `cflowbelow(P)` selects the part below `P` while excluding `P` itself.
 
 ~~~text
-Batch.run()       <- bắt đầu P
+Batch.run()       <- starts P
   step()
   helper()
     step()
-Batch.run() về    <- kết thúc flow P
+Batch.run() exits <- ends flow P
 ~~~
 
-Đó là phạm vi một chuỗi thực thi đồng bộ còn hoạt động, **không phải** một object tồn tại vĩnh viễn hoặc một request logic tự động lan sang executor/RPC.
+That is the scope of one active synchronous execution chain, **not** an object living forever or a logical request automatically propagating across executors/RPCs.
 
-## 3. Bảng tổng quan bốn mô hình
+## 3. Overview Table of the Four Models
 
-| Mô hình | Cú pháp code-style | Khóa liên kết | Tạo instance khi nào? | State đại diện cho |
+| Model | Code-Style Syntax | Association Key | When Instance Is Created | State Represents |
 | --- | --- | --- | --- | --- |
-| Singleton | `aspect A { ... }` hoặc `aspect A issingleton() { ... }` | Một bản aspect đã nạp | Khi aspect được khởi tạo trong classloader | Toàn bản aspect |
-| Per-this | `aspect A perthis(P) { ... }` | Đối tượng `this` ở join point P | Lần đầu gặp P cho đối tượng chưa liên kết | Một đối tượng đang thực thi/gọi |
-| Per-target | `aspect A pertarget(P) { ... }` | Đối tượng `target` ở join point P | Lần đầu gặp P cho target chưa liên kết | Một đối tượng nhận thao tác |
-| Per-control-flow | `aspect A percflow(P) { ... }` | Một lần đi vào P | Mỗi lần bắt đầu flow P | Một luồng điều khiển động |
+| Singleton | `aspect A { ... }` or `aspect A issingleton() { ... }` | One loaded aspect definition | When aspect initializes in classloader | Entire aspect definition |
+| Per-this | `aspect A perthis(P) { ... }` | `this` object at join point `P` | First encounter of `P` for an unassociated object | One executing/calling object |
+| Per-target | `aspect A pertarget(P) { ... }` | `target` object at join point `P` | First encounter of `P` for an unassociated target | One operation-receiving object |
+| Per-control-flow | `aspect A percflow(P) { ... }` | One entry into `P` | Each time flow `P` begins | One dynamic control flow |
 
-Từ khóa **singleton** ở đây không có nghĩa là chỉ có một instance xuyên nhiều JVM, process hoặc classloader. Mỗi bản aspect được nạp bởi classloader khác nhau có thể có instance singleton riêng.
+The keyword **singleton** here does not mean a single instance across multiple JVMs, processes, or classloaders. Each aspect definition loaded by a different classloader can have its own singleton instance.
 
-`perthis` và `pertarget` là các mô hình **per-object**, không phải một aspect cho mỗi lần gọi. Cùng một object được sử dụng nhiều lần sẽ thường dùng lại aspect instance đã liên kết. `percflow` lại có thể có nhiều instance hoạt động lồng nhau trên cùng một thread.
+`perthis` and `pertarget` are **per-object** models, not one aspect per invocation. The same object used repeatedly will generally reuse its associated aspect instance. `percflow`, by contrast, can have multiple nested active instances on the same thread.
 
-## 4. Singleton: một instance dùng chung
+## 4. Singleton: One Shared Instance
 
-Một aspect không có per-clause là singleton mặc định. Code-style minh họa:
+An aspect without a per-clause is singleton by default. Code-style illustration:
 
 ~~~java
-// Đoạn AspectJ .aj, không chạy độc lập
+// AspectJ .aj snippet, not standalone runnable
 aspect Calls {
     private long total;
 
@@ -101,20 +101,20 @@ aspect Calls {
 }
 ~~~
 
-AspectJ cung cấp accessor `Calls.aspectOf()` để lấy instance. Field `total` được dùng chung cho các join point mà aspect nhận được.
+AspectJ provides the accessor `Calls.aspectOf()` to retrieve the instance. The `total` field is shared across all join points observed by the aspect.
 
-**Phù hợp cho:** cấu hình bất biến, collector metrics dùng chung, utility advice stateless, bảng chính sách không gắn riêng với request.
+**Suitable for:** immutable configuration, shared metrics collectors, stateless utility advice, policy tables not tied to individual requests.
 
-**Không phù hợp nếu không có đồng bộ hóa:** biến `currentUser`, `requestId`, `transactionState` hoặc một field mutable lưu giá trị của lần gọi hiện tại. Nhiều thread có thể ghi đè nhau, gây đo sai hoặc rò context.
+**Unsuitable without synchronization:** `currentUser`, `requestId`, `transactionState`, or mutable fields storing per-call values. Multiple threads can overwrite each other, corrupting counts or leaking context.
 
-`total++` trong ví dụ không phải phép cộng nguyên tử: đối với cập nhật song song có thể dùng `AtomicLong`/`LongAdder` hoặc cấu trúc synchronized phù hợp. Singleton **không tự thread-safe**; muốn xem tổng toàn hệ thống nhiều instance còn cần tầng tổng hợp bên ngoài.
+`total++` in the example is not atomic: for concurrent updates, use `AtomicLong`/`LongAdder` or proper synchronization. Singleton **is not automatically thread-safe**; viewing system-wide totals across instances also requires an external aggregation layer.
 
-## 5. `perthis(P)`: một aspect theo đối tượng phía `this`
+## 5. `perthis(P)`: One Aspect Per `this` Object
 
-Ví dụ:
+Example:
 
 ~~~java
-// Đoạn AspectJ .aj, không chạy độc lập
+// AspectJ .aj snippet, not standalone runnable
 aspect ByCaller perthis(
     call(void Worker.work()) && this(Client)
 ) {
@@ -130,31 +130,31 @@ aspect ByCaller perthis(
 }
 ~~~
 
-Với hai đối tượng Client `a` và `b`, khi `a` gọi `Worker.work()` lần đầu, AspectJ liên kết một instance `ByCaller` với a. Nếu a tiếp tục gọi cùng hoặc khác Worker, instance đó vẫn được sử dụng. Khi b gọi, một instance khác được liên kết với b.
+With two `Client` objects `a` and `b`, when `a` calls `Worker.work()` for the first time, AspectJ binds a `ByCaller` instance to `a`. If `a` continues calling the same or another `Worker`, that same instance is reused. When `b` calls, another instance is bound to `b`.
 
-Ví dụ:
+Example:
 
 ~~~text
 a -> Worker X
 a -> Worker Y
 b -> Worker X
 
-ByCaller của a: 2
-ByCaller của b: 1
+ByCaller of a: 2
+ByCaller of b: 1
 ~~~
 
-Lấy instance đã liên kết bằng `ByCaller.aspectOf(a)` và kiểm tra tồn tại bằng `ByCaller.hasAspect(a)` trong code-style AspectJ. Nếu a chưa đi qua P, chưa chắc có aspect instance; `aspectOf(a)` có thể ném `NoAspectBoundException`.
+Retrieve the bound instance via `ByCaller.aspectOf(a)` and check existence via `ByCaller.hasAspect(a)` in code-style AspectJ. If `a` has never passed through `P`, there may be no aspect instance yet; `aspectOf(a)` can throw `NoAspectBoundException`.
 
-**Ứng dụng:** thống kê theo caller object, state của một đối tượng chủ động thực hiện thao tác, instrumentation cho các đối tượng caller có vòng đời thực sự phù hợp.
+**Uses:** per-caller object statistics, state of an active caller object, instrumentation for caller objects with matching lifecycles.
 
-**Cạm bẫy:** nếu a là đối tượng singleton phục vụ mọi khách hàng, `perthis` vẫn chỉ tạo state của một a, **không** phải state riêng cho từng tài khoản. Một đối tượng được chia sẻ giữa nhiều thread cũng làm instance `ByCaller` của nó được chia sẻ và có thể cần synchronization.
+**Pitfalls:** if `a` is a singleton object serving all customers, `perthis` still creates state for that single `a`, **not** separate state per customer account. An object shared across multiple threads also causes its `ByCaller` instance to be shared and may require synchronization.
 
-## 6. `pertarget(P)`: một aspect theo đối tượng đích
+## 6. `pertarget(P)`: One Aspect Per Target Object
 
-Ví dụ:
+Example:
 
 ~~~java
-// Đoạn AspectJ .aj, không chạy độc lập
+// AspectJ .aj snippet, not standalone runnable
 aspect ByReceiver pertarget(
     call(void Worker.work()) && target(Worker)
 ) {
@@ -170,7 +170,7 @@ aspect ByReceiver pertarget(
 }
 ~~~
 
-Hai client a và b cùng gọi Worker X, thì instance `ByReceiver` gắn với X ghi cả hai lượt gọi. Nếu b gọi Worker Y, Y có instance aspect khác.
+If two clients `a` and `b` both call `Worker X`, the `ByReceiver` instance bound to `X` records both invocations. If `b` calls `Worker Y`, `Y` has a different aspect instance.
 
 ~~~text
 a -> X
@@ -178,26 +178,26 @@ a -> X
 b -> X
 b -> Y
 
-ByReceiver của X: 3
-ByReceiver của Y: 1
+ByReceiver of X: 3
+ByReceiver of Y: 1
 ~~~
 
-Truy cập bằng `ByReceiver.aspectOf(X)` sau lần match, hoặc kiểm tra `ByReceiver.hasAspect(X)`.
+Access via `ByReceiver.aspectOf(X)` after a match, or check `ByReceiver.hasAspect(X)`.
 
-**Ứng dụng:** theo dõi/chính sách theo đối tượng tài nguyên đích, bộ đếm mỗi repository object hoặc receiver độc lập.
+**Uses:** tracking/policies per target resource object, per-repository-object counters, or independent receivers.
 
-**Cạm bẫy:** per-target là **theo object Java**, không nhất thiết theo tài nguyên logic ở bên ngoài. Hai Worker object có thể cùng tham chiếu một connection pool hoặc một tài khoản remote; việc tạo quota riêng cho từng Worker sẽ không giới hạn tổng tải tới pool/tài khoản đó. Ngược lại, nhiều thread dùng chung một Worker làm state aspect của Worker bị chia sẻ, không tự có mutual exclusion.
+**Pitfalls:** per-target is **per Java object**, not necessarily per external logical resource. Two `Worker` objects might share one connection pool or one remote account; enforcing a quota per `Worker` will not bound total load on that pool/account. Conversely, multiple threads sharing one `Worker` cause that `Worker`'s aspect state to be shared without automatic mutual exclusion.
 
-### Khi perthis và pertarget giống nhau
+### When `perthis` and `pertarget` Are Identical
 
-Với `execution(void Worker.work())` của instance method, `this` và `target` thường cùng là Worker. Nếu cả hai per-clause chọn execution ấy, cả hai có thể liên kết theo chính Worker. Để chứng minh **sự khác biệt**, ví dụ chạy đầy đủ ở phần sau dùng `call` trong `Client.invoke`, nơi caller và receiver khác nhau.
+For `execution(void Worker.work())` of an instance method, `this` and `target` are typically both `Worker`. If both per-clauses select that execution, both may bind to `Worker` itself. To demonstrate **the difference**, the complete runnable example below uses `call` inside `Client.invoke`, where caller and receiver differ.
 
-## 7. `percflow(P)`: một aspect cho mỗi lần vào dynamic control flow
+## 7. `percflow(P)`: One Aspect Per Entry into Dynamic Control Flow
 
-Ví dụ:
+Example:
 
 ~~~java
-// Đoạn AspectJ .aj, không chạy độc lập
+// AspectJ .aj snippet, not standalone runnable
 aspect PerRun percflow(
     execution(void Batch.run(boolean))
 ) {
@@ -213,38 +213,38 @@ aspect PerRun percflow(
 }
 ~~~
 
-Mỗi lần vào `Batch.run(boolean)` tạo một **instance PerRun mới**, độc lập với lần vào khác. Khi `Batch.step()` chạy trong flow ấy, advice cập nhật state của instance hiện hành. Tại một vị trí nằm trong flow có thể gọi `PerRun.aspectOf().steps()`.
+Each entry into `Batch.run(boolean)` creates a **new `PerRun` instance**, independent of other entries. When `Batch.step()` runs inside that flow, advice updates the current instance's state. Inside the flow, `PerRun.aspectOf().steps()` can be called.
 
-Khi flow kết thúc, `PerRun.aspectOf()` không còn có instance hiện hành cho flow đó. Gọi ngoài phạm vi có thể ném `NoAspectBoundException`; dùng `PerRun.hasAspect()` khi cần kiểm tra.
+When the flow finishes, `PerRun.aspectOf()` no longer has a current instance for that flow. Calling it out of scope can throw `NoAspectBoundException`; use `PerRun.hasAspect()` when checking is needed.
 
-### Gọi lồng và đệ quy
+### Nested Calls and Recursion
 
 ~~~text
-run(true)         <- tạo F1
-  step()          <- F1 đếm 1
-  run(false)      <- tạo F2 lồng F1
-    step()        <- F2 đếm 1
-    step()        <- F2 đếm 2
-  return          <- F2 hết hiệu lực; F1 hiện hành
-  step()          <- F1 đếm 2
-return            <- F1 hết hiệu lực
+run(true)         <- creates F1
+  step()          <- F1 counts 1
+  run(false)      <- creates F2 nested inside F1
+    step()        <- F2 counts 1
+    step()        <- F2 counts 2
+  return          <- F2 expires; F1 active again
+  step()          <- F1 counts 2
+return            <- F1 expires
 ~~~
 
-Cả F1 và F2 có thể tồn tại trên cùng thread trong cùng khoảng thời gian, nhưng là **hai instance theo hai lần vào P**. Đây là điểm phân biệt với “một aspect cho mỗi thread”.
+Both `F1` and `F2` can exist on the same thread during the same time span, yet they are **two instances for two entries into `P`**. This distinguishes `percflow` from "one aspect per thread."
 
-AspectJ còn có `percflowbelow(P)`: mô hình flow bắt đầu phía dưới điểm P, tương ứng trường hợp muốn loại trừ chính join point entry. Phải phân biệt per-clause dùng để tạo instance với pointcut advice dùng để chọn vị trí chạy.
+AspectJ also has `percflowbelow(P)`: a flow model starting strictly below `P`, matching cases where you want to exclude the entry join point itself. Distinguish the per-clause used to create instances from the advice pointcut used to select where advice runs.
 
-### Đồng bộ và bất đồng bộ
+### Synchronous vs. Asynchronous
 
-`percflow` dựa vào **control flow động của quá trình thực thi**. Khi method trả `CompletionStage` hoặc publisher rồi công việc chạy trong thread khác, flow đồng bộ hiện tại có thể đã kết thúc. Aspect instance theo `percflow` không tự lan qua executor, asynchronous callback, message queue hoặc tiến trình khác.
+`percflow` relies on **dynamic control flow of execution**. When a method returns a `CompletionStage` or publisher and work later runs on another thread, the current synchronous flow may already have ended. Aspect instances under `percflow` do not automatically span executors, asynchronous callbacks, message queues, or other processes.
 
-Nếu mục tiêu là trạng thái theo **logical request end-to-end**, hãy thiết kế propagation context độc lập, cleanup và cancellation rõ ràng. Đừng dùng percflow như bằng chứng quyền truy cập hay như một distributed transaction context.
+If the goal is **end-to-end logical request state**, design independent context propagation with explicit cleanup and cancellation. Never use `percflow` as proof of authorization or as a distributed transaction context.
 
-## 8. Ví dụ hoàn chỉnh chạy với AspectJ code-style
+## 8. Complete Runnable Example with Code-Style AspectJ
 
-Chương trình có hai client, hai worker và hai lời gọi Batch lồng nhau. Kết quả sẽ cho thấy rõ state của từng mô hình. Ví dụ gồm **hai tệp**: Java thường và AspectJ `.aj`, dùng Java 17 cùng công cụ `ajc` tương thích.
+The program has two clients, two workers, and two nested `Batch` calls. Output clearly reveals the state of each model. The example consists of **two files**: plain Java and AspectJ `.aj`, using Java 17 and a compatible `ajc` tool.
 
-### 8.1 Tệp `AspectLifecycleDemo.java`
+### 8.1 File `AspectLifecycleDemo.java`
 
 ~~~java
 public class AspectLifecycleDemo {
@@ -300,7 +300,7 @@ class Batch {
 }
 ~~~
 
-### 8.2 Tệp `LifecycleAspects.aj`
+### 8.2 File `LifecycleAspects.aj`
 
 ~~~java
 aspect SingletonMeter {
@@ -358,9 +358,9 @@ aspect PerFlowMeter percflow(
 }
 ~~~
 
-### 8.3 Cách build và chạy
+### 8.3 Build and Run
 
-Cần JDK 17 và bản AspectJ compiler hỗ trợ Java 17. Hai tệp nằm trong cùng thư mục; môi trường cung cấp lệnh `ajc` và file `aspectjrt.jar`. Ví dụ với shell Unix-like:
+Requires JDK 17 and an AspectJ compiler release supporting Java 17. Both files reside in the same directory; the environment provides `ajc` and `aspectjrt.jar`. Example in a Unix-like shell:
 
 ~~~bash
 mkdir -p out
@@ -368,11 +368,11 @@ ajc -17 -d out AspectLifecycleDemo.java LifecycleAspects.aj
 java -cp "out:aspectjrt.jar" AspectLifecycleDemo
 ~~~
 
-Nếu `ajc` chưa nhận runtime từ cấu hình classpath, bổ sung `-classpath aspectjrt.jar` cho lệnh biên dịch; file `aspectjrt.jar` phải nằm tại đường dẫn tương ứng. Windows sử dụng dấu `;` làm dấu phân tách classpath, ví dụ `out;aspectjrt.jar`, và cách tạo thư mục phụ thuộc shell.
+If `ajc` does not pick up the runtime from classpath settings, add `-classpath aspectjrt.jar` to the compile command; `aspectjrt.jar` must be at that path. Windows uses `;` as classpath separator, e.g., `out;aspectjrt.jar`, and directory creation syntax depends on the shell.
 
-Không thay lệnh `ajc` bằng `javac`: Java compiler không hiểu cú pháp `aspect`, và riêng tệp Java cần được build cùng các aspect để nhận các accessor `aspectOf` do AspectJ tạo ra.
+Do not replace `ajc` with `javac`: the Java compiler does not understand `aspect` syntax, and the Java file itself must be built alongside the aspects to receive the `aspectOf` accessors generated by AspectJ.
 
-**Stdout dự kiến trong lần chạy bình thường:**
+**Expected stdout on a normal run:**
 
 ~~~text
 singleton=4
@@ -384,68 +384,68 @@ inner=2
 outer=2
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `a` gọi shared hai lần; `b` gọi shared một lần và other một lần, tổng cộng bốn lời gọi tới `Worker.work()` trong `Client.invoke`. Singleton nhận cả bốn.
-2. `perthis` gắn với hai object a và b, mỗi instance đếm hai lượt.
-3. `pertarget` gắn với Worker shared và other, lần lượt ba và một lượt.
-4. `Batch.run(true)` tạo flow ngoài, gọi `step()` hai lần trong flow của nó. Nó còn gọi lồng `run(false)`; flow trong tạo instance khác và cũng gọi `step()` hai lần. Do print trong flow trong chạy trước khi trở về flow ngoài, các dòng cuối là `inner=2` và `outer=2`.
-5. Advice chỉ tăng counter, không in, nên stdout không phụ thuộc thứ tự tương đối giữa các advice tại cùng Worker call join point.
+1. `a` calls `shared` twice; `b` calls `shared` once and `other` once, totaling four calls to `Worker.work()` in `Client.invoke`. Singleton receives all four.
+2. `perthis` binds to objects `a` and `b`, each counting two calls.
+3. `pertarget` binds to Workers `shared` and `other`, counting three and one respectively.
+4. `Batch.run(true)` creates the outer flow and calls `step()` twice in its flow. It also makes a nested call `run(false)`; the inner flow creates another instance and also calls `step()` twice. Since the print inside the inner flow runs before returning to the outer flow, the last lines are `inner=2` and `outer=2`.
+5. Advice only increments counters without printing, so stdout does not depend on relative ordering among advice at the same `Worker` call join point.
 
-Ví dụ được thiết kế tuần tự một thread và không có exception/callback bất đồng bộ, vì vậy giá trị đếm có thể suy ra một cách xác định. Trong chương trình thật, nhiều thread hoặc pointcut rộng có thể thay đổi số instance, thứ tự, khả năng tranh chấp và lượng trạng thái tồn tại.
+The example is designed to be single-threaded and sequential without exceptions or async callbacks, so counts are deterministically deducible. In real programs, multiple threads or broad pointcuts can alter instance counts, order, contention, and live state volume.
 
-## 9. Truy cập instance: `aspectOf` và `hasAspect`
+## 9. Accessing Instances: `aspectOf` and `hasAspect`
 
-AspectJ code-style cung cấp các accessor sau:
+Code-style AspectJ provides the following accessors:
 
-| Mô hình | Lấy instance | Kiểm tra đã có instance |
+| Model | Retrieve Instance | Check Instance Existence |
 | --- | --- | --- |
 | Singleton | `A.aspectOf()` | `A.hasAspect()` |
 | Per-this | `A.aspectOf(caller)` | `A.hasAspect(caller)` |
 | Per-target | `A.aspectOf(receiver)` | `A.hasAspect(receiver)` |
-| Per-cflow | `A.aspectOf()` trong flow | `A.hasAspect()` trong flow |
+| Per-cflow | `A.aspectOf()` inside flow | `A.hasAspect()` inside flow |
 
-**Điểm cần nhớ:** per-object aspect có thể chưa tồn tại nếu đối tượng chưa bao giờ đi qua `P`. Per-cflow aspect có thể không tồn tại ngoài flow P hiện hành. `aspectOf` không tự động tạo một association hợp lệ cho bất kỳ đối tượng/ngữ cảnh tùy ý nào; dùng sai ngữ cảnh có thể nhận `org.aspectj.lang.NoAspectBoundException`.
+**Remember:** a per-object aspect may not exist yet if the object has never passed through `P`. A per-cflow aspect may not exist outside the active flow `P`. `aspectOf` does not automatically create a valid association for any arbitrary object/context; using it out of context can throw `org.aspectj.lang.NoAspectBoundException`.
 
-Aspect trong code-style được quản lý bởi cơ chế AspectJ, không được khởi tạo bằng `new` để cố “gắn” vào target. Với annotation-style aspect biên dịch bằng Java compiler thường, các accessor tạo ở thời điểm compile và tiện ích truy cập có khác biệt; ví dụ ở đây dùng nhất quán code-style `.aj`.
+Code-style aspects are managed by AspectJ's mechanism and must not be instantiated with `new` to try "attaching" to a target. For annotation-style aspects compiled by a regular Java compiler, compile-time accessors and retrieval utilities differ; the examples here consistently use code-style `.aj`.
 
-## 10. Per-clause P khác advice pointcut Q
+## 10. Per-Clause `P` Differing from Advice Pointcut `Q`
 
-Ví dụ cấu trúc:
+Structural example:
 
 ~~~java
-// Cú pháp AspectJ minh họa, không chạy độc lập
+// Illustrative AspectJ syntax, not standalone runnable
 aspect Example pertarget(P) {
     before(): Q {
-        // advice tại Q trong ngữ cảnh instance đã liên kết
+        // advice at Q within the context of the associated instance
     }
 }
 ~~~
 
-`P` trong `pertarget(P)` quyết định **đối tượng nào được liên kết với aspect và khi nào association được tạo**. `Q` của `before()` quyết định những join point mà advice muốn chạy. Không thể mặc định advice chạy ở mọi Q nếu chưa có aspect instance thích hợp; cũng không thể coi `perthis(P)` tự động biến Q thành P.
+`P` in `pertarget(P)` decides **which objects get associated with the aspect and when the association is created**. `Q` in `before()` decides which join points the advice wants to run at. You cannot assume advice runs at every `Q` if no suitable aspect instance exists yet; nor does `perthis(P)` automatically turn `Q` into `P`.
 
-Ví dụ một aspect tạo instance khi method `initialize()` chạy và advice quan sát `process()`. Nếu đối tượng chưa qua `initialize()` mà đã `process()`, advice có thể không chạy do chưa có instance gắn với nó. Điều này có thể là thiết kế mong muốn hoặc lỗi coverage nguy hiểm. Phải test đường gọi đúng.
+For instance, an aspect creates an instance when `initialize()` runs and advice observes `process()`. If an object executes `process()` without first passing through `initialize()`, the advice may not run because no instance is bound to it. This might be intended design or a dangerous coverage bug. Test the actual call paths.
 
-Trong ví dụ hoàn chỉnh, P và Q được chọn giống nhau để người học quan sát quy tắc dễ hơn. Trong hệ thống lớn, cần mô tả cả P lẫn Q, phạm vi exclude và cách phát hiện thiếu match khi refactor.
+In the complete example, `P` and `Q` were chosen identically so learners can observe the rules more easily. In large systems, document both `P` and `Q`, exclusion scopes, and how missing matches are detected during refactoring.
 
-## 11. Thời gian sống, bộ nhớ và thread safety
+## 11. Lifetime, Memory, and Thread Safety
 
-### 11.1 Trạng thái được chia sẻ đến đâu?
+### 11.1 How Far Is State Shared?
 
-- **Singleton:** field có phạm vi bản aspect/classloader. Mọi join point áp dụng có thể chia sẻ state.
-- **Perthis/pertarget:** field gắn với object được liên kết. Trạng thái còn có ý nghĩa khi object/association còn tồn tại; vòng đời thu gom phụ thuộc cơ chế runtime và tham chiếu thực tế, không nên tự hứa một thời điểm GC cụ thể.
-- **Percflow:** field có ý nghĩa trong một lần flow động đang hoạt động; nested flow có instance riêng, khi ra khỏi flow thì không còn instance hiện hành.
+- **Singleton:** fields scoped to the aspect definition/classloader. All matching join points can share state.
+- **Perthis/pertarget:** fields bound to the associated object. State remains meaningful while the object/association lives; collection lifetime depends on runtime mechanisms and live references, so do not promise a specific GC moment.
+- **Percflow:** fields meaningful within an active dynamic flow; nested flows have separate instances, and upon leaving the flow no current instance remains.
 
-Một aspect per-object không nhất thiết có memory overhead thấp: nếu chương trình tạo hàng triệu object khác nhau và mỗi object chạm P, có thể tạo hàng triệu instance aspect tương ứng. Một percflow trên method đệ quy có thể tạo nhiều instance lồng nhau, cần chú ý allocation và giới hạn độ sâu.
+A per-object aspect does not necessarily have low memory overhead: if a program creates millions of distinct objects and each touches `P`, millions of corresponding aspect instances may be created. A `percflow` on a recursive method can create many nested instances, requiring attention to allocation and depth bounds.
 
-### 11.2 Per-object không tự an toàn đa luồng
+### 11.2 Per-Object Is Not Automatically Multi-Thread Safe
 
-Giả sử hai thread cùng gọi Worker shared. `PerTargetMeter.aspectOf(shared)` thuộc một instance chung; `calls++` có nguy cơ mất cập nhật. Tương tự, một Client object dùng chung trên nhiều thread làm perthis instance của nó trở thành shared mutable state.
+Suppose two threads simultaneously call `Worker shared`. `PerTargetMeter.aspectOf(shared)` refers to one shared instance; `calls++` risks lost updates. Likewise, a `Client` object shared across multiple threads makes its `perthis` instance shared mutable state.
 
-Với trường hợp counter cần cập nhật nhiều thread, cân nhắc:
+For counters updated by multiple threads, consider:
 
 ~~~java
-// Java minh họa, không phải một aspect chạy độc lập
+// Illustrative Java, not a standalone runnable aspect
 private final java.util.concurrent.atomic.LongAdder calls =
     new java.util.concurrent.atomic.LongAdder();
 
@@ -458,82 +458,82 @@ long total() {
 }
 ~~~
 
-`LongAdder.sum()` có thể chỉ là snapshot gần đúng khi có cập nhật đồng thời, nhưng phù hợp cho metrics throughput cao. Với nghiệp vụ cần accounting chính xác theo giao dịch, dùng nguồn dữ liệu/đồng bộ hóa phù hợp hơn.
+`LongAdder.sum()` may yield only an approximate snapshot under concurrent updates, yet suits high-throughput metrics. For business logic needing exact transactional accounting, use an appropriate data source/synchronization.
 
-### 11.3 Singleton và phân tán
+### 11.3 Singleton and Distributed Systems
 
-Ngay cả singleton aspect cũng không phải global singleton giữa nhiều JVM/process. Nếu cần rate limit toàn cụm, bộ đếm tập trung, hay tổng hợp metrics, bạn cần thêm cơ chế phối hợp hoặc aggregation ngoài process. Chọn per-clause không tự tạo distributed consistency.
+Even a singleton aspect is not a global singleton across multiple JVMs/processes. For cluster-wide rate limiting, centralized counters, or metric aggregation, you need external coordination or out-of-process aggregation. Choosing a per-clause does not create distributed consistency.
 
-## 12. Recursion, async, lỗi và cancellation
+## 12. Recursion, Async, Errors, and Cancellation
 
-**Recursion:** Nếu P là execution của một method đệ quy, mỗi lần đi vào P tạo một flow mới theo `percflow`. Điều này đúng khi mỗi mức cần state riêng, nhưng nếu bạn muốn một logical operation bao cả đệ quy, hãy đánh dấu entrypoint ngoài cùng hoặc truyền context khác. Ví dụ `Batch.run` minh họa nested flow chứ không giả định có một state duy nhất trên cả stack.
+**Recursion:** If `P` is the execution of a recursive method, each entry into `P` creates a new `percflow` instance. This is right when each level needs isolated state, yet if you want a single logical operation spanning the whole recursion, mark the outermost entry point or pass explicit context. The `Batch.run` example illustrates nested flows rather than assuming a single state across the entire stack.
 
-**Async:** `CompletableFuture`/`CompletionStage` có thể hoàn tất sau khi method đã trả về, đôi khi trên thread khác. Percflow gắn với control flow đồng bộ không tự kéo dài đến completion. Với publisher nhiều subscriber, một lần tạo publisher và các subscription là những đơn vị khác nhau. Muốn theo dõi lifecycle cần hook vào completion/subscription/terminal và truyền context rõ ràng.
+**Async:** `CompletableFuture`/`CompletionStage` may complete after the method has returned, sometimes on another thread. `percflow` tied to synchronous control flow does not automatically extend to completion. For multi-subscriber publishers, creating a publisher and subscribing to it are separate units. To track lifecycles, hook into completion/subscription/terminal signals and propagate context explicitly.
 
-**Exception:** Nếu flow kết thúc do exception, per-flow association hiện hành phải được gỡ đúng quy tắc runtime. Khi viết advice có state, luôn dùng cơ chế cleanup thích hợp; không tự nuốt exception gốc chỉ để cập nhật metric.
+**Exception:** If a flow exits via an exception, the current per-flow association must be unbound per runtime rules. When writing stateful advice, always use appropriate cleanup; never swallow the original exception just to update a metric.
 
-**Cancellation:** Hủy future không luôn có nghĩa công việc nền đã dừng. Đừng đưa kết luận quản lý tài nguyên hoặc quyền hạn dựa riêng trên việc `percflow` của method gọi đã kết thúc.
+**Cancellation:** Canceling a future does not always mean the background work stopped. Do not draw resource-management or authorization conclusions solely because the calling method's `percflow` ended.
 
-**Bảo mật:** Model gắn instance theo `this`/`target` không chứng minh principal hiện tại hoặc ownership của tài nguyên. Kiểm tra quyền phải dựa vào danh tính đã xác thực, action, resource và context thực tế, không suy quyền từ kiểu hay object đang được instrument.
+**Security:** Models binding instances to `this`/`target` do not prove the current principal or resource ownership. Authorization checks must rely on authenticated identity, action, resource, and real context—never infer permissions from types or instrumented objects.
 
-## 13. Các trường hợp thường chọn sai mô hình
+## 13. Frequent Model Selection Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng singleton field `requestId` | Trộn context giữa các thread | Dùng context scope phù hợp cho từng request |
-| Dùng perthis cho user khi Client là singleton | Gộp nhiều user vào một instance | Chọn khóa quyền/user theo context đã xác thực |
-| Dùng pertarget làm quota toàn service khi mỗi lần tạo Worker mới | Quota bị chia nhỏ, mất giới hạn toàn service | Dùng một admission controller với phạm vi đúng |
-| Dùng percflow cho callback trên executor | Không tìm thấy instance flow hiện hành | Truyền context bất đồng bộ tường minh |
-| Dùng perthis trên execution và kỳ vọng phân vùng theo caller khác target | State có thể gắn với target | Chọn call join point và kiểm tra `this/target` |
-| Gọi `aspectOf` trước lần match | `NoAspectBoundException` | Dùng `hasAspect` hoặc thiết kế thứ tự rõ |
-| Đưa P quá rộng | Tạo instance ngoài phạm vi và tốn bộ nhớ | Rà soát pointcut P và tập match |
-| Q match nhưng P chưa khởi tạo association | Advice không có instance phù hợp | Test P và Q riêng |
-| `calls++` trong pertarget được nhiều thread dùng | Mất cập nhật | Atomic/adder/synchronization |
-| Giả định singleton xuyên nhiều classloader | Sai mô hình state hệ thống | Ghi rõ phạm vi classloader/JVM |
+| Storing `requestId` in a singleton field | Mixes context across threads | Use an appropriate per-request context scope |
+| Using `perthis` for users when `Client` is singleton | Merges multiple users into one instance | Key user/permissions by authenticated context |
+| Using `pertarget` as a service-wide quota when new `Worker`s are created each time | Quota fragments, losing service-wide limit | Use an admission controller with the right scope |
+| Using `percflow` for callbacks on an executor | Current flow instance not found | Propagate async context explicitly |
+| Using `perthis` on `execution` expecting caller-distinct partitioning | State may bind to target | Choose call join point and check `this/target` |
+| Calling `aspectOf` before first match | `NoAspectBoundException` | Use `hasAspect` or establish clear ordering |
+| Making `P` too broad | Creates out-of-scope instances and wastes memory | Review pointcut `P` and match set |
+| `Q` matches while `P` hasn't initialized association | Advice has no matching instance | Test `P` and `Q` separately |
+| `calls++` in `pertarget` used by multiple threads | Lost updates | Atomics/adders/synchronization |
+| Assuming singleton spans multiple classloaders | Wrong system state model | Document classloader/JVM boundaries |
 
-## 14. Checklist kiểm thử và thiết kế
+## 14. Design and Testing Checklist
 
 ### Singleton
 
-- [ ] Một bản aspect có một instance singleton cho toàn bộ join point trong scope.
-- [ ] Các field chia sẻ có đồng bộ hóa phù hợp.
-- [ ] Không giữ request/user context ở field toàn cục.
+- [ ] One aspect definition has one singleton instance for all join points in scope.
+- [ ] Shared fields have appropriate synchronization.
+- [ ] No request/user context is stored in global fields.
 
 ### Perthis
 
-- [ ] Hai caller object khác nhau có hai aspect instance.
-- [ ] Một caller gọi nhiều target vẫn dùng instance theo caller.
-- [ ] Chọn đúng call/execution join point để `this` có nghĩa dự kiến.
-- [ ] Trường hợp chưa qua P được xử lý đúng khi gọi `aspectOf/hasAspect`.
+- [ ] Two distinct caller objects have two aspect instances.
+- [ ] One caller invoking multiple targets still uses its caller-bound instance.
+- [ ] Right `call`/`execution` join point chosen so `this` has the intended meaning.
+- [ ] Cases prior to `P` are handled properly when calling `aspectOf`/`hasAspect`.
 
 ### Pertarget
 
-- [ ] Hai target khác nhau có state riêng.
-- [ ] Nhiều caller cùng một target dùng chung state theo target.
-- [ ] Tài nguyên ngoài process không bị nhầm với identity object Java.
-- [ ] Nhiều thread cùng target không gây race ngoài ý muốn.
+- [ ] Two distinct targets have separate state.
+- [ ] Multiple callers to one target share state per target.
+- [ ] External resources are not confused with Java object identity.
+- [ ] Multiple threads on the same target do not cause unintended races.
 
 ### Percflow
 
-- [ ] Mỗi lần vào P tạo state riêng.
-- [ ] Nested/recursive flow có instance lồng đúng cách.
-- [ ] Trả về hoặc exception kết thúc scope theo lifecycle.
-- [ ] `aspectOf()` ngoài flow không bị sử dụng như instance toàn cục.
-- [ ] Async callback không mặc định có context percflow.
+- [ ] Each entry into `P` creates isolated state.
+- [ ] Nested/recursive flows have properly nested instances.
+- [ ] Return or exception ends the scope per lifecycle rules.
+- [ ] `aspectOf()` outside a flow is not used as a global instance.
+- [ ] Async callbacks are not assumed to carry `percflow` context.
 
-### Toàn bộ
+### Overall
 
-- [ ] Dùng `ajc` để compile/weave code-style AspectJ, runtime được cung cấp khi chạy.
-- [ ] Có integration test qua join point thật, không chỉ unit test class Java.
-- [ ] Pointcut P và Q được tài liệu hóa riêng.
-- [ ] Đã đo chi phí allocation, contention và số instance ở workload thực.
-- [ ] Mọi thay đổi tên method/package/chữ ký được kiểm tra lại độ bao phủ.
+- [ ] Use `ajc` to compile/weave code-style AspectJ, with runtime provided when running.
+- [ ] Include integration tests through real join points, not only Java class unit tests.
+- [ ] Document pointcuts `P` and `Q` separately.
+- [ ] Measure allocation, contention, and instance count under realistic workloads.
+- [ ] Re-verify coverage whenever method names/packages/signatures change.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [AspectJ Programming Guide – Aspect Instantiation](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): mô hình singleton, per-object và per-control-flow.
-- [AspectJ Quick Reference](https://eclipse.dev/aspectj/doc/latest/progguide/quickreference.html): cú pháp per-clause, API `aspectOf` và các pointcut liên quan.
+- [AspectJ Programming Guide – Aspect Instantiation](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): singleton, per-object, and per-control-flow models.
+- [AspectJ Quick Reference](https://eclipse.dev/aspectj/doc/latest/progguide/quickreference.html): per-clause syntax, `aspectOf` API, and related pointcuts.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Bốn mô hình **singleton, `perthis`, `pertarget` và `percflow`** là bốn cách lựa chọn **phạm vi sở hữu trạng thái của aspect**: bản aspect được nạp, đối tượng `this`, đối tượng `target` hoặc một lần đi vào dynamic control flow. Muốn lựa chọn đúng phải hiểu join point là call hay execution, per-clause P có tạo association hay chưa, advice pointcut Q chọn gì, trạng thái có được nhiều thread chia sẻ không, và luồng thực thi có vượt qua ranh giới async không. Ví dụ AspectJ được weave thực sự và bộ test về scope/nested flow là cách xác nhận tốt hơn suy đoán từ tên mô hình.
+The four models **singleton, `perthis`, `pertarget`, and `percflow`** are four ways to choose **aspect state ownership scope**: the loaded aspect definition, the `this` object, the `target` object, or an entry into a dynamic control flow. Choosing correctly requires knowing whether the join point is `call` or `execution`, whether per-clause `P` has created an association yet, what advice pointcut `Q` selects, whether state is shared across threads, and whether execution crosses async boundaries. Genuinely woven AspectJ examples and scope/nested-flow tests are better verification than guessing from model names.

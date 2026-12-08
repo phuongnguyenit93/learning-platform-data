@@ -1,52 +1,52 @@
-# Tách trạng thái theo từng yêu cầu hoặc tác vụ
+# Isolating State per Request or Task
 
-Khi nhiều yêu cầu được xử lý cùng lúc, một đối tượng dùng chung có thể vô tình giữ dữ liệu của yêu cầu trước đó: mã đơn hàng của người A xuất hiện trong kết quả của người B, bộ đếm tác vụ bị cộng sai hoặc một lần thử lại dùng nhầm trạng thái cũ. Những lỗi này thường khó tái hiện vì kết quả phụ thuộc vào thứ tự các luồng chạy.
+When multiple requests are processed concurrently, a shared object can accidentally retain data from an earlier request: Person A's order ID shows up in Person B's response, a task counter adds up wrongly, or a retry mistakenly reuses stale state. These bugs are often hard to reproduce because outcomes depend on thread scheduling order.
 
-Bài học thuộc chương **Dữ liệu và trạng thái** của **CODE_QUALITY_FUNDAMENTALS**, với mục tiêu hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Nội dung tập trung vào việc xác định **ai sở hữu trạng thái, trạng thái sống bao lâu, ai được phép thay đổi nó** và cách bảo đảm yêu cầu hoặc tác vụ độc lập không ảnh hưởng ngoài ý muốn đến nhau.
+This lesson belongs to the **Data and State** chapter of **CODE_QUALITY_FUNDAMENTALS**, aimed at understanding the properties that determine whether source code is **reliable, understandable, and easy to change**. It focuses on determining **who owns state, how long state lives, who is allowed to change it**, and how to ensure independent requests or tasks do not interfere with one another unintentionally.
 
-## 1. Trạng thái là gì và tại sao phạm vi sở hữu quan trọng?
+## 1. What Is State and Why Does Ownership Scope Matter?
 
-**Trạng thái (state)** là dữ liệu có thể ảnh hưởng đến hành vi hoặc kết quả xử lý tại một thời điểm. Nó có thể là một biến tích lũy, danh sách bản ghi đang xử lý, mã tương quan, trạng thái workflow, bản ghi trong cơ sở dữ liệu hoặc dữ liệu cache.
+**State** is data that can influence behavior or processing results at a given time. It may be an accumulator variable, a list of records being processed, a correlation ID, workflow status, a database record, or cached data.
 
-Không phải mọi trạng thái đều nguy hiểm. Vấn đề xuất hiện khi **nhiều luồng xử lý cùng có quyền đọc/ghi một giá trị** nhưng không có ranh giới hoặc quy tắc đồng bộ phù hợp.
+Not all state is dangerous. Problems appear when **multiple execution flows share read/write access to a value** without proper boundaries or synchronization rules.
 
-Ví dụ trong dịch vụ tính phí:
+Examples in a pricing service:
 
-- **Chính sách thuế** có thể là cấu hình bất biến dùng chung cho nhiều yêu cầu.
-- **Giỏ hàng và mã yêu cầu** chỉ thuộc về một lần tính phí.
-- **Danh mục sản phẩm** có thể là dữ liệu dùng chung nhưng phải có hợp đồng cập nhật và tính nhất quán.
-- **Số dư tài khoản** là trạng thái nghiệp vụ được lưu bền vững và cần giao dịch/kiểm soát đồng thời; không được coi chỉ là biến riêng trong bộ nhớ của một request.
+- **Tax policy** can be immutable configuration shared across many requests.
+- **The cart and request ID** belong strictly to one pricing calculation.
+- **The product catalog** may be shared data, but requires an update and consistency contract.
+- **Account balance** is durable business state requiring transactions/concurrency control; it must never be treated merely as a private in-memory variable of one request.
 
-Câu hỏi cốt lõi là: **Dữ liệu này thuộc về một lời gọi, một tác vụ, một phiên làm việc, một tiến trình hay toàn hệ thống?**
+The core question is: **Does this data belong to one call, one task, one session, one process, or the whole system?**
 
-### 1.1. Bảng phạm vi trạng thái thường gặp
+### 1.1. Table of Common State Scopes
 
-| Phạm vi | Ví dụ | Thời gian tồn tại | Quy tắc thiết kế |
+| Scope | Example | Lifetime | Design rule |
 | --- | --- | --- | --- |
-| Cục bộ trong phương thức | Tổng tiền đang tính, biến kiểm tra | Trong một lần gọi | Ưu tiên biến cục bộ, không rò tham chiếu mutable |
-| Một yêu cầu (request) | Mã tương quan, người gọi, kết quả kiểm tra đầu vào | Từ khi yêu cầu bắt đầu đến khi kết thúc | Không dùng field mutable của singleton để lưu |
-| Một tác vụ (task/job) | Bộ đếm xử lý, checkpoint tạm, tập lỗi của một batch | Trong một lần thực thi tác vụ | Tạo trạng thái mới cho mỗi lần chạy; định nghĩa vòng đời retry |
-| Phiên làm việc | Ngữ cảnh của phiên đăng nhập hoặc phiên người dùng | Qua nhiều yêu cầu | Có cơ chế hết hạn, đồng bộ và phân quyền |
-| Toàn tiến trình | Cấu hình, pool kết nối, cache, metric | Sống cùng ứng dụng | Chia sẻ có chủ đích, có cơ chế thread-safety và giới hạn |
-| Nghiệp vụ dùng chung bền vững | Tồn kho, số dư, trạng thái đơn hàng | Qua nhiều tiến trình và lần triển khai | Quản lý bằng kho dữ liệu/giao dịch, tính nhất quán và quyền |
+| Method-local | Running total, validation variables | Within one invocation | Prefer local variables; do not leak mutable references |
+| Single request | Correlation ID, caller identity, input validation results | From request start to end | Do not store in mutable fields of singletons |
+| Single task / job | Processed count, temporary checkpoint, batch error list | Within one task execution | Create fresh state per run; define retry lifecycle |
+| Session | Login session or user session context | Across multiple requests | Include expiration, synchronization, and authorization |
+| Process-wide | Configuration, connection pools, caches, metrics | Lives with the application | Share deliberately with thread-safety and bounds |
+| Durable shared business state | Inventory, balances, order status | Across processes and deployments | Manage via data stores/transactions, consistency, and permissions |
 
-Đặc biệt, **request-scoped** không đồng nghĩa **thread-scoped**: một thread trong pool có thể lần lượt xử lý nhiều request, còn một request có thể mở thêm nhiều task chạy trên các thread khác.
+In particular, **request-scoped** does not mean **thread-scoped**: a thread in a pool can serve multiple requests sequentially, and a single request can spawn multiple tasks running on other threads.
 
-### 1.2. Trạng thái thuộc về ai?
+### 1.2. Who Owns the State?
 
-Một cách thực dụng để xác định phạm vi là hỏi:
+A practical way to determine scope is to ask:
 
-1. Ai tạo dữ liệu và ai có trách nhiệm kết thúc vòng đời của nó?
-2. Có bao nhiêu yêu cầu/tác vụ được phép đọc và sửa dữ liệu này?
-3. Nếu hai yêu cầu chạy xen kẽ, kết quả của yêu cầu A có phụ thuộc vào dữ liệu riêng của B không?
-4. Khi retry hoặc chạy lại, có phải tạo trạng thái mới hay khôi phục từ checkpoint đã xác thực?
-5. Dữ liệu cần tồn tại khi tiến trình dừng hay chỉ trong một lần xử lý?
+1. Who creates the data and who is responsible for ending its lifetime?
+2. How many requests/tasks are permitted to read and modify this data?
+3. If two requests interleave, can Request A's result depend on Request B's private data?
+4. On retry or rerun, must fresh state be created or restored from a verified checkpoint?
+5. Must the data survive process shutdown or only exist during one execution?
 
-Nếu dữ liệu chỉ có ý nghĩa với một lời gọi, nơi đặt đầu tiên nên là **tham số và biến cục bộ**. Nếu nhiều thành phần của cùng yêu cầu cần dùng, có thể truyền một **ngữ cảnh rõ ràng** hoặc tạo đối tượng ngắn hạn do yêu cầu đó sở hữu.
+If data matters only to a single call, the first home should be **parameters and local variables**. If multiple components within the same request need it, pass an **explicit context** or create a short-lived object owned by that request.
 
-## 2. Phản ví dụ: lưu thông tin yêu cầu trong field dùng chung
+## 2. Anti-Pattern: Storing Request Data in a Shared Field
 
-Giả sử ứng dụng Java nhận nhiều yêu cầu xử lý đơn cùng lúc. Để đơn giản, ví dụ chỉ nhân số đơn vị công việc và trả kết quả. Một đối tượng xử lý được dùng lại cho nhiều request:
+Suppose a Java application handles multiple order-processing requests concurrently. For simplicity, the example just doubles work units and returns a result. One worker object is reused across requests:
 
 ~~~java
 record WorkItem(String requestId, int units) {}
@@ -64,27 +64,27 @@ final class UnsafeWorker {
 }
 ~~~
 
-Nếu hai thread cùng dùng một `UnsafeWorker`, có thể xảy ra:
+If two threads share one `UnsafeWorker`, the following can occur:
 
-| Thời điểm | Thread A (request A) | Thread B (request B) |
+| Time | Thread A (request A) | Thread B (request B) |
 | --- | --- | --- |
-| T1 | Gán `currentRequestId = "A"` | |
-| T2 | | Gán `currentRequestId = "B"` |
-| T3 | Tính `result` cho A | |
-| T4 | Đọc `currentRequestId` đang là `"B"` | |
-| T5 | Trả `WorkResult("B", result-của-A)` | |
+| T1 | Sets `currentRequestId = "A"` | |
+| T2 | | Sets `currentRequestId = "B"` |
+| T3 | Computes `result` for A | |
+| T4 | Reads `currentRequestId`, now `"B"` | |
+| T5 | Returns `WorkResult("B", result-of-A)` | |
 
-Lịch chạy này chỉ là một khả năng. Vì field bị truy cập đồng thời mà không có bảo vệ, mã còn có **data race** theo mô hình bộ nhớ Java; kết quả phụ thuộc vào đồng bộ và thời điểm quan sát. Đừng dựa vào việc “chạy thử nhiều lần chưa thấy lỗi” để kết luận an toàn.
+This interleaving is just one possibility. Because the field is accessed concurrently without protection, the code also has a **data race** under the Java Memory Model; results depend on synchronization and observation timing. Never rely on "I ran it several times and saw no bug" to conclude safety.
 
-Trường hợp này đặc biệt nguy hiểm khi field chứa **customerId**, quyền truy cập, token, dữ liệu cá nhân hoặc giá trị phục vụ quyết định nghiệp vụ. Một sai lệch nhỏ trong luồng điều phối có thể trở thành lỗi tính đúng đắn hoặc lỗi phân tách dữ liệu người dùng.
+This becomes especially dangerous when the field holds **customerId**, permissions, tokens, personal data, or values driving business decisions. A tiny scheduling shift can turn into a correctness bug or a cross-user data leak.
 
-### 2.1. Vì sao `volatile` và `AtomicReference` không giải quyết đúng vấn đề?
+### 2.1. Why `volatile` and `AtomicReference` Do Not Fix the Real Problem
 
-Có thể thay field bằng `volatile String currentRequestId` hoặc `AtomicReference<String>`. Những công cụ này giúp về **khả năng nhìn thấy giá trị** hoặc thao tác cập nhật riêng lẻ, nhưng **không biến mỗi request thành chủ sở hữu độc lập**.
+You could replace the field with `volatile String currentRequestId` or `AtomicReference<String>`. Those tools help with **value visibility** or individual atomic updates, yet **do not make each request an independent owner**.
 
-Thread A vẫn có thể đọc mã của B vì cả hai đang cố dùng **cùng một ô nhớ** cho hai giá trị riêng. Tương tự, khóa `synchronized` quanh toàn bộ `execute` có thể tránh xen kẽ trong phạm vi một instance, nhưng tuần tự hóa các request và làm giảm tính đồng thời mà không có lợi ích nghiệp vụ.
+Thread A can still read B's ID because both are trying to use **the same memory slot** for two separate values. Similarly, putting `synchronized` around all of `execute` avoids interleaving within one instance, yet serializes requests and reduces concurrency for zero business gain.
 
-**Sửa nguyên nhân gốc:** đặt `requestId` trong dữ liệu hoặc biến riêng của từng lần gọi.
+**Fix the root cause:** place `requestId` in per-call data or local variables.
 
 ~~~java
 import java.util.Objects;
@@ -106,23 +106,23 @@ final class StatelessWorker {
 }
 ~~~
 
-`StatelessWorker` không có field mutable cho request nên nhiều thread có thể gọi cùng một instance mà không làm lẫn mã yêu cầu. Nó vẫn cần các quy tắc nghiệp vụ hợp lệ và kiểm thử; **stateless** không tự đồng nghĩa với **không bao giờ lỗi**.
+`StatelessWorker` has no mutable request field, so multiple threads can invoke the same instance without mixing request IDs. It still needs valid business rules and tests; **stateless** does not automatically mean **bug-free**.
 
-## 3. Thiết kế trạng thái theo request trong một ví dụ thực tế
+## 3. Designing Per-Request State in a Realistic Example
 
-Xét một dịch vụ tính tổng tiền giỏ hàng. Đầu vào gồm mã yêu cầu và nhiều dòng hàng; mỗi dòng có đơn giá tính bằng VND cùng số lượng. Giá trị tiền được biểu diễn bằng `long` cho ví dụ, số lượng là số nguyên dương.
+Consider a cart total calculation service. Input includes a request ID and multiple order lines; each line has a unit price in VND and a quantity. Monetary values use `long` for this example, and quantity is a positive integer.
 
-Mục tiêu thiết kế:
+Design goals:
 
-- Mỗi lần gọi có dữ liệu đầu vào riêng, đã kiểm tra.
-- Tính toán chỉ dùng trạng thái của lần gọi đó.
-- Đối tượng dịch vụ có thể dùng lại đồng thời.
-- Kết quả trả về không mang tham chiếu đến danh sách mutable của bên gọi.
-- Tràn số được phát hiện thay vì im lặng tạo tổng tiền sai.
+- Each invocation has its own validated input data.
+- Computation uses only that invocation's state.
+- The service object can be reused concurrently.
+- Returned results carry no references to caller-mutable lists.
+- Numeric overflow is detected instead of silently producing wrong totals.
 
-### 3.1. Dữ liệu đầu vào có hợp đồng rõ ràng
+### 3.1. Input Data with a Clear Contract
 
-Ví dụ dùng `record` của Java 17:
+Java 17 example using `record`:
 
 ~~~java
 import java.util.List;
@@ -151,7 +151,7 @@ record QuoteRequest(String requestId, List<CartLine> lines) {
                     "requestId must not be blank");
         }
         Objects.requireNonNull(lines, "lines");
-        // Bảo vệ danh sách khỏi việc bên gọi sửa sau khi gửi yêu cầu.
+        // Protect the list from caller edits after submitting the request.
         lines = List.copyOf(lines);
     }
 }
@@ -159,11 +159,11 @@ record QuoteRequest(String requestId, List<CartLine> lines) {
 record QuoteResult(String requestId, long totalVnd) {}
 ~~~
 
-`List.copyOf` tạo một danh sách không thể thay đổi qua giao diện trả về và bảo vệ khỏi sửa đổi cấu trúc danh sách nguồn sau khi tạo `QuoteRequest`. Đây là **bản sao nông (shallow copy)**; nó đủ cho ví dụ vì các phần tử `CartLine` là record chứa trường bất biến. Nếu phần tử là đối tượng mutable hoặc chứa tham chiếu mutable, cần thiết kế sở hữu dữ liệu sâu hơn.
+`List.copyOf` produces a list unmodifiable via its returned interface and protects against structural changes to the source list after constructing `QuoteRequest`. This is a **shallow copy**; it suffices here because `CartLine` elements are records holding immutable fields. If elements are mutable objects or contain mutable references, design deeper data ownership.
 
-Lưu ý: ví dụ chấp nhận danh sách rỗng với tổng bằng 0. Trong nghiệp vụ thật, điều này phải được xác nhận theo hợp đồng: hệ thống có thể yêu cầu tối thiểu một dòng hàng.
+Note: this example accepts an empty list with a total of 0. In real business logic, confirm this against the contract: the system might require at least one order line.
 
-### 3.2. Trạng thái tính toán nằm trong lần gọi
+### 3.2. Computation State Lives Inside the Invocation
 
 ~~~java
 final class QuoteService {
@@ -184,11 +184,11 @@ final class QuoteService {
 }
 ~~~
 
-`QuoteService` không lưu `currentRequest`, `totalVnd` hay danh sách hàng vào field. Biến `totalVnd` tồn tại riêng trong mỗi lần gọi, và các đối tượng `QuoteRequest` được sử dụng như ảnh chụp đầu vào.
+`QuoteService` stores no `currentRequest`, `totalVnd`, or item list in fields. The `totalVnd` variable exists separately per call, and `QuoteRequest` objects act as input snapshots.
 
-Bộ tính toán trên không truy cập cơ sở dữ liệu hoặc trạng thái chia sẻ. Vì vậy, **nếu các đối tượng đầu vào bảo đảm bất biến như đã mô tả**, các lần gọi đồng thời không có dữ liệu mutable của request để tranh chấp. Việc gọi `Math.addExact` và `Math.multiplyExact` còn giúp báo lỗi khi tổng tiền vượt phạm vi `long`, thay vì tạo kết quả sai do overflow.
+This calculator touches no database or shared state. Thus, **provided input objects uphold immutability as described**, concurrent invocations have no shared mutable request data to contend over. Calling `Math.addExact` and `Math.multiplyExact` also raises an error if the total exceeds `long` range instead of producing wrong overflowed results.
 
-Một mẫu dùng không cần tạo instance dịch vụ riêng cho từng request:
+A usage pattern requiring no separate service instance per request:
 
 ~~~java
 QuoteService service = new QuoteService();
@@ -205,18 +205,18 @@ QuoteResult a = service.calculate(first);  // REQ-A, 240000
 QuoteResult b = service.calculate(second); // REQ-B, 225000
 ~~~
 
-Không cần biến `service` thành đối tượng request-scoped nếu bản thân nó **stateless** và những phụ thuộc mà nó sử dụng cũng an toàn cho truy cập đồng thời. Tạo một instance mới mỗi lần gọi chỉ có ích khi bản thân đối tượng chứa trạng thái riêng thực sự cần vòng đời đó.
+There is no need to make `service` request-scoped when it is **stateless** and its dependencies are also safe for concurrent access. Creating a new instance per call helps only when the object itself holds private state that genuinely needs that lifetime.
 
-### 3.3. Phân biệt “đối tượng không có field” với “hành vi an toàn khi chia sẻ”
+### 3.3. Distinguishing "Object Has No Fields" from "Safe Behavior Under Sharing"
 
-Một lớp không có field mutable riêng vẫn có thể không an toàn nếu gọi đến phụ thuộc có trạng thái chia sẻ không được bảo vệ:
+A class with no mutable fields of its own can still be unsafe if it calls a dependency with unprotected shared state:
 
 ~~~java
 final class QuoteCounter {
     private long count;
 
     void recorded() {
-        count++; // Không phải thao tác nguyên tử khi nhiều thread cùng gọi.
+        count++; // Not an atomic operation when multiple threads call it.
     }
 
     long getCount() {
@@ -236,45 +236,45 @@ final class QuotingFacade {
 }
 ~~~
 
-`QuotingFacade` không lưu trạng thái riêng của request, nhưng `QuoteCounter` có một biến đếm **dùng chung** mà nhiều thread cập nhật. `count++` gồm các bước đọc, tăng, ghi nên có thể mất cập nhật khi chạy đồng thời.
+`QuotingFacade` stores no per-request state, yet `QuoteCounter` holds a **shared** counter updated by multiple threads. `count++` consists of read, increment, and write steps, so updates can be lost under concurrency.
 
-Nếu bộ đếm chỉ là metric, có thể dùng công cụ đo/collector phù hợp hoặc `LongAdder` trong trường hợp nhiều cập nhật đồng thời. Nếu đó là một **giá trị nghiệp vụ phải đúng tuyệt đối** và được dùng để quyết định giao dịch, cách quản lý còn phải xét tính nguyên tử, bền vững, nhiều tiến trình và cơ sở dữ liệu. Không nên dùng một bộ đếm trong bộ nhớ thay thế trạng thái nghiệp vụ của toàn hệ thống.
+If the counter is merely a metric, use a dedicated metric collector or `LongAdder` for high-concurrency updates. If it is a **business-critical value that must be exact** and drives transaction decisions, management must consider atomicity, durability, multiple processes, and databases. Never let an in-memory counter substitute for system-wide business state.
 
-## 4. Request-scoped state, task-scoped state và dữ liệu dùng chung
+## 4. Request-Scoped State, Task-Scoped State, and Shared Data
 
-### 4.1. Trạng thái của yêu cầu
+### 4.1. Request State
 
-Một request HTTP thường có dữ liệu như mã tương quan, chủ thể đã xác thực, locale, thông tin phân trang hoặc các kết quả xác thực trong luồng. Chúng nên đi kèm request từ tầng nhận đến các thành phần cần dùng.
+An HTTP request often carries a correlation ID, authenticated principal, locale, pagination info, or in-flow validation results. These should travel with the request from the ingestion layer to components that need them.
 
-**Không được tin dữ liệu từ client chỉ vì nó được đặt trong `RequestContext`.** Ví dụ, `userId` trong ngữ cảnh bảo mật phải được xác nhận từ cơ chế xác thực đáng tin cậy; không lấy trực tiếp từ tham số do client tự khai rồi coi là danh tính đã kiểm chứng.
+**Never trust client-supplied data merely because it was placed in a `RequestContext`.** For example, `userId` in a security context must be verified by a trustworthy authentication mechanism—never taken directly from a self-declared client parameter and treated as a verified identity.
 
-Các thành phần nghiệp vụ không nên lén đọc “người dùng hiện tại” từ một biến static thay đổi theo từng yêu cầu. Làm vậy tạo phụ thuộc ngầm và gây khó kiểm thử.
+Business components should not secretly read "current user" from a static variable mutated per request. Doing so creates hidden dependencies and makes testing hard.
 
-### 4.2. Trạng thái của tác vụ
+### 4.2. Task State
 
-Một tác vụ nền có thể có `taskId`, số bản ghi đã xử lý, danh sách lỗi và trạng thái checkpoint. Nó có vòng đời **khác với request HTTP đã tạo tác vụ**:
+A background task may have a `taskId`, processed record count, error list, and checkpoint status. Its lifetime **differs from the HTTP request that triggered it**:
 
-- Request có thể trả về `202 Accepted` trong khi task vẫn chạy.
-- Task có thể retry sau lỗi hoặc được xử lý trên worker khác.
-- Một task có thể chia thành nhiều subtasks chạy song song.
-- Tiến trình có thể dừng trước khi task hoàn tất.
+- The request may return `202 Accepted` while the task keeps running.
+- The task may retry after a failure or run on another worker.
+- One task may split into multiple subtasks running in parallel.
+- The process may stop before the task finishes.
 
-Vì vậy, trạng thái **tạm trong bộ nhớ** chỉ nên dùng để xử lý một lần chạy; trạng thái cần sống qua khởi động lại hoặc phục vụ retry phải có kho lưu bền vững, nhận diện task và quy tắc cập nhật rõ ràng.
+Therefore, **temporary in-memory** state should serve only a single execution attempt; state that must survive restarts or support retries needs durable storage, task identification, and clear update rules.
 
-### 4.3. Cấu hình và tài nguyên dùng chung có chủ đích
+### 4.3. Deliberately Shared Configuration and Resources
 
-Có thể chia sẻ:
+Safe to share:
 
-- Cấu hình bất biến, bảng quy tắc không thay đổi trong quá trình xử lý.
-- Client mạng hoặc pool kết nối được tài liệu của thư viện xác nhận an toàn khi dùng chung.
-- Cache có chính sách key, cập nhật, giới hạn dung lượng và xử lý đồng thời phù hợp.
-- Metric collector chuyên dụng cho cập nhật đồng thời.
+- Immutable configuration and rule tables that do not change mid-processing.
+- Network clients or connection pools documented by their libraries as thread-safe for sharing.
+- Caches with proper key, update, capacity-limit, and concurrency policies.
+- Metric collectors designed for concurrent updates.
 
-Không phải “mọi thứ đều phải tách riêng”. Tạo một kết nối hoặc một thread pool mới cho từng request có thể làm giảm hiệu năng và gây cạn tài nguyên. Thiết kế tốt **chia sẻ tài nguyên an toàn**, đồng thời **tách dữ liệu riêng của từng thao tác**.
+Not "everything must be isolated." Creating a fresh connection or thread pool for every request hurts performance and exhausts resources. Good design **shares safe resources** while **isolating per-operation private data**.
 
-## 5. Ngữ cảnh yêu cầu: truyền rõ ràng để dễ hiểu và dễ kiểm thử
+## 5. Request Context: Passing Explicitly for Clarity and Testability
 
-Khi nhiều lớp cần mã tương quan hoặc thông tin ngôn ngữ, có thể dùng một đối tượng ngữ cảnh bất biến:
+When multiple layers need a correlation ID or locale info, an immutable context object works well:
 
 ~~~java
 record RequestContext(String correlationId, String locale) {
@@ -291,7 +291,7 @@ record RequestContext(String correlationId, String locale) {
 }
 ~~~
 
-Một hàm nhận rõ ngữ cảnh:
+A method accepting the context explicitly:
 
 ~~~java
 final class ReceiptFormatter {
@@ -300,44 +300,44 @@ final class ReceiptFormatter {
             throw new IllegalArgumentException("inputs are required");
         }
         return context.locale().equals("vi")
-                ? "Tổng tiền: " + quote.totalVnd() + " VND"
+                ? "Total: " + quote.totalVnd() + " VND"
                 : "Total: " + quote.totalVnd() + " VND";
     }
 }
 ~~~
 
-Cách truyền tham số có các lợi ích:
+Passing parameters brings clear advantages:
 
-- Quan hệ phụ thuộc hiện rõ trong chữ ký phương thức.
-- Unit test có thể đưa ngữ cảnh bất kỳ mà không dựng cả web framework.
-- Khi đổi cấu trúc ngữ cảnh, các nơi sử dụng có thể được tìm và cập nhật chủ động.
-- Khi xử lý bất đồng bộ, ngữ cảnh có thể được chuyển tiếp một cách tường minh.
+- Dependencies are visible right in method signatures.
+- Unit tests can supply any context without booting an entire web framework.
+- When context structure changes, call sites can be found and updated proactively.
+- In async processing, context can be forwarded explicitly.
 
-Nhưng không nên tạo một `RequestContext` quá lớn chứa mọi thông tin rồi truyền vào tất cả phương thức. Chỉ truyền thông tin có ý nghĩa cho chức năng đó; tránh biến ngữ cảnh thành **“túi dữ liệu” thay thế thiết kế hợp đồng**. Với thông tin xác thực, dùng đúng đối tượng đã được xác minh và kiểm tra quyền ở ranh giới nghiệp vụ thích hợp.
+However, do not build a bloated `RequestContext` stuffed with every piece of data and pass it into every method. Pass only information meaningful to that function; avoid turning context into a **"data bag" replacing contract design**. For authentication details, use properly verified objects and check authorization at appropriate business boundaries.
 
-## 6. Lưu ý lớn với `ThreadLocal` và thread pool
+## 6. Major Caveats with `ThreadLocal` and Thread Pools
 
-Java cung cấp `ThreadLocal<T>` để lưu giá trị riêng **theo thread**. Một số framework dùng nó cho ngữ cảnh request trong mô hình xử lý đồng bộ. Tuy nhiên, `ThreadLocal` không tự gắn vòng đời giá trị với request.
+Java provides `ThreadLocal<T>` to store values **per thread**. Some frameworks use it for request context in synchronous models. Yet `ThreadLocal` does not automatically tie a value's lifetime to a request.
 
-Ví dụ dễ gây lỗi:
+Bug-prone example:
 
 ~~~java
 final class CurrentRequest {
     static final ThreadLocal<String> ID = new ThreadLocal<>();
 }
 
-// Request A chạy trên thread #1:
+// Request A runs on thread #1:
 CurrentRequest.ID.set("A");
-// ... xử lý, nhưng quên remove().
+// ... processes, but forgets remove().
 
-// Sau đó request B cũng được thread #1 xử lý:
+// Later Request B is also served by thread #1:
 String inheritedFromPreviousWork = CurrentRequest.ID.get();
-// Có thể vẫn là "A".
+// May still be "A".
 ~~~
 
-Khi thread pool tái sử dụng thread, dữ liệu còn lưu có thể lọt sang yêu cầu sau; dữ liệu lớn hoặc tham chiếu mạnh trong `ThreadLocal` còn làm tăng nguy cơ giữ bộ nhớ lâu hơn dự kiến.
+When a thread pool reuses a thread, leftover data can bleed into the next request; large payloads or strong references inside `ThreadLocal` also increase the risk of holding memory longer than intended.
 
-Nếu bắt buộc dùng `ThreadLocal` theo hợp đồng của framework, phải ràng buộc vòng đời bằng `try/finally`:
+If `ThreadLocal` is required by a framework contract, bind its lifecycle with `try/finally`:
 
 ~~~java
 final class RequestScope {
@@ -366,17 +366,17 @@ final class RequestScope {
 }
 ~~~
 
-Mẫu này làm sạch giá trị khi `action` kết thúc, kể cả nếu có ngoại lệ. Nó **không truyền tự động sang thread khác** và chưa xử lý đầy đủ trường hợp cùng thread gọi lồng các scope khác nhau; nếu cần nesting, phải thiết kế bảo toàn/khôi phục ngữ cảnh trước đó một cách có kiểm soát.
+This pattern clears the value when `action` exits, even if an exception is thrown. It **does not propagate automatically to other threads** and does not handle nested scopes on the same thread; if nesting is needed, design controlled saving/restoring of prior context.
 
-Với ứng dụng dùng mô hình reactive, `CompletableFuture`, thread pool riêng hoặc virtual threads, không được mặc định `ThreadLocal` đang chứa đúng thông tin nghiệp vụ ở mọi điểm thực thi. Hãy ưu tiên API context propagation được framework hỗ trợ hoặc truyền dữ liệu cần thiết dưới dạng tham số bất biến.
+In applications using reactive models, `CompletableFuture`, custom thread pools, or virtual threads, never assume `ThreadLocal` holds the right business info at every execution point. Prefer framework-supported context propagation APIs or pass needed data as immutable parameters.
 
-**Phạm vi theo luồng là công cụ kỹ thuật, không phải bằng chứng quyền sở hữu theo yêu cầu.**
+**Thread scope is a technical mechanism, not proof of per-request ownership.**
 
-## 7. Xử lý bất đồng bộ: request kết thúc nhưng task vẫn chạy
+## 7. Async Processing: Request Ends While Task Still Runs
 
-Giả sử request HTTP khởi tạo việc báo giá ở executor khác. Nếu task tham chiếu một đối tượng mutable mà request tiếp tục thay đổi, nội dung task xử lý có thể không còn là nội dung lúc được gửi.
+Suppose an HTTP request kicks off a quote calculation on another executor. If the task references a mutable object that the request continues modifying, what the task processes may no longer match what was submitted.
 
-Phương án rõ ràng là tạo **ảnh chụp dữ liệu đầu vào** và **ngữ cảnh bất biến** trước khi gửi task:
+A clean approach is creating an **input snapshot** and **immutable context** before submitting the task:
 
 ~~~java
 import java.util.Objects;
@@ -409,21 +409,21 @@ final class AsyncQuoteFacade {
 }
 ~~~
 
-Ở đây, `QuoteRequest` chứa danh sách đã sao chép cấu trúc, `CartLine` là record bất biến, và `RequestContext` cũng bất biến. `AsyncQuoteFacade` chỉ giữ các phụ thuộc dùng chung; mỗi task nắm dữ liệu riêng. Có thể sử dụng cùng `QuoteService` cho nhiều task vì logic tính toán không có trạng thái mutable dùng chung.
+Here, `QuoteRequest` holds a structurally copied list, `CartLine` is an immutable record, and `RequestContext` is also immutable. `AsyncQuoteFacade` retains only shared dependencies; each task owns its own data. The same `QuoteService` can serve many tasks because its calculation logic holds no shared mutable state.
 
-Tuy nhiên, tính an toàn của thiết kế còn phụ thuộc vào **contract của Executor**, cấu hình số lượng task, giới hạn hàng đợi và cách tiêu thụ kết quả. Không nên tạo vô hạn task chỉ vì mỗi task có dữ liệu tách biệt.
+Still, overall safety also depends on the **Executor contract**, task concurrency limits, queue bounds, and how results are consumed. Do not spawn unbounded tasks just because each task has isolated data.
 
-### 7.1. Điều gì xảy ra khi task thất bại hoặc bị hủy?
+### 7.1. What Happens When a Task Fails or Is Cancelled?
 
-Khi `CompletableFuture` lỗi, cần có nơi nhận và xử lý kết quả thất bại. Khi phía yêu cầu đã ngắt kết nối, không nên mặc định công việc phía sau đã dừng: **hủy `CompletableFuture` không bảo đảm ngắt ngay tác vụ đang chạy**.
+When a `CompletableFuture` fails, something must receive and handle the failure. When a caller disconnects, do not assume background work stopped: **cancelling a `CompletableFuture` does not guarantee immediately interrupting a running task**.
 
-Một task dài nên có chính sách deadline, hủy có hợp tác, dọn tài nguyên và trạng thái hoàn tất rõ ràng. Nếu task có tác dụng phụ như ghi đơn hàng, cần kiểm soát retry và idempotency; dữ liệu task tách riêng không tự giải quyết vấn đề ghi trùng.
+A long-running task should have a deadline policy, cooperative cancellation, resource cleanup, and clear completion states. If a task has side effects like writing orders, enforce retries and idempotency; isolated task data does not prevent duplicate writes on its own.
 
-### 7.2. Task con có được dùng chung ngữ cảnh của task cha?
+### 7.2. Can Subtasks Share a Parent Task's Context?
 
-Có thể chuyển tiếp **dữ liệu bất biến** như `correlationId` và ngưỡng cấu hình đến task con. Với một bộ tích lũy mutable, hai task con cùng sửa một danh sách hoặc bộ đếm sẽ cần cơ chế đồng bộ rõ ràng, hoặc tốt hơn là mỗi task con tính **kết quả riêng** rồi thành phần cha hợp nhất.
+You can forward **immutable data** such as `correlationId` and config thresholds to subtasks. For a mutable accumulator, two subtasks updating the same list or counter need explicit synchronization—or better yet, each subtask computes its **own result** and the parent merges them.
 
-Ví dụ:
+Example:
 
 ~~~java
 long total = partialResults.stream()
@@ -431,68 +431,68 @@ long total = partialResults.stream()
         .reduce(0L, Math::addExact);
 ~~~
 
-Đây là cách cộng các kết quả đã hoàn tất, thay vì để nhiều thread cùng thay đổi biến `total` dùng chung. Phải lưu ý giới hạn `long` và đảm bảo mỗi phần dữ liệu đầu vào chỉ được tính một lần theo yêu cầu nghiệp vụ.
+This sums completed results rather than letting multiple threads mutate a shared `total` variable. Mind `long` bounds and ensure each input partition is counted once per business requirements.
 
-## 8. Tác vụ chạy lại: phân biệt trạng thái của “một lần thử” và của “công việc”
+## 8. Retried Tasks: Separating State of "One Attempt" from "The Job"
 
-Trong xử lý nền, cùng một tác vụ nghiệp vụ có thể được thực thi nhiều lần do retry, timeout hoặc tiến trình dừng đột ngột.
+In background processing, the same business job may execute multiple times due to retries, timeouts, or sudden process crashes.
 
-Ví dụ một job nhập 10.000 bản ghi:
+Consider an import job of 10,000 records:
 
-- **Job ID:** nhận diện công việc mà người dùng yêu cầu.
-- **Attempt ID:** nhận diện một lần cố gắng xử lý.
-- **Trạng thái tạm của attempt:** bộ đếm trong bộ nhớ, buffer, danh sách lỗi đang tổng hợp.
-- **Checkpoint bền vững:** vị trí đã xác nhận hoàn tất, có thể đọc lại sau restart.
-- **Trạng thái nghiệp vụ:** bản ghi đã được nhập, cập nhật theo cơ chế nhất quán.
+- **Job ID:** identifies the work requested by the user.
+- **Attempt ID:** identifies a single execution attempt.
+- **Attempt temporary state:** in-memory counters, buffers, accumulated error list.
+- **Durable checkpoint:** confirmed completed position, readable after restart.
+- **Business state:** imported records, updated under consistency mechanisms.
 
-Một thiết kế chỉ dùng `static int processedCount` cho tất cả job có thể làm trộn số liệu giữa các lần chạy và mất thông tin khi restart. Trái lại, mỗi attempt có bộ đếm cục bộ sẽ cách ly tốt hơn, nhưng **không tự ngăn xử lý trùng** nếu retry đã ghi một phần dữ liệu.
+A design using just `static int processedCount` across all jobs mixes numbers across runs and loses progress on restart. Conversely, a local counter per attempt isolates memory better, yet **does not prevent duplicate processing** if a prior attempt already wrote partial data.
 
-### 8.1. Vòng đời trạng thái trong một lần chạy
+### 8.1. State Lifecycle Within One Execution
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu hoặc tác vụ] --> B[Tạo dữ liệu/ngữ cảnh của lần xử lý]
-    B --> C[Thực thi với trạng thái cục bộ]
-    C --> D{Kết thúc thế nào?}
-    D -- Thành công --> E[Ghi kết quả theo hợp đồng]
-    D -- Thất bại --> F[Ghi lỗi và dọn tài nguyên]
-    D -- Hủy --> G[Dọn tài nguyên, ghi trạng thái hủy nếu cần]
-    E --> H[Kết thúc phạm vi xử lý]
+    A[Receive request or task] --> B[Create execution data/context]
+    B --> C[Execute with local state]
+    C --> D{How did it end?}
+    D -- Success --> E[Write result per contract]
+    D -- Failure --> F[Log error and clean up resources]
+    D -- Cancelled --> G[Clean up resources, record cancelled status if needed]
+    E --> H[End processing scope]
     F --> H
     G --> H
 ~~~
 
-Nếu cần checkpoint hoặc kết quả bền vững, phải ghi qua kho lưu trữ có hợp đồng đồng thời và xác nhận phù hợp. Sau khi phạm vi xử lý kết thúc, các tham chiếu đến dữ liệu riêng không nên bị giữ lại trong cache hoặc map toàn cục mà không có lý do và chính sách dọn dẹp.
+If checkpoints or durable outputs are needed, write through storage with clear concurrency contracts and acknowledgments. Once the processing scope ends, references to private data must not linger in caches or global maps without reason and eviction policies.
 
-### 8.2. “Dùng map theo requestId” chưa chắc là tách trạng thái đúng
+### 8.2. "Using a Map Keyed by `requestId`" Is Not Automatically Proper Isolation
 
-Một cách khắc phục thường gặp là thay field bằng:
+A common workaround replaces a field with:
 
 ~~~java
-// Chỉ minh họa một cấu trúc có thể gặp:
+// Illustrating one structure you might encounter:
 Map<String, MutableTaskState> statesByRequestId;
 ~~~
 
-Đây vẫn là **trạng thái dùng chung** ở cấp map. Muốn thiết kế an toàn, cần trả lời:
+This is still **shared state** at the map level. To make it safe, you must answer:
 
-- ID có duy nhất đúng phạm vi không? Có cần kết hợp tenant và attempt ID?
-- `MutableTaskState` có được nhiều thread sửa cùng lúc không?
-- Ai xóa phần tử sau khi kết thúc? Có TTL/giới hạn dung lượng?
-- Task bị hủy, timeout, restart hoặc crash được xử lý ra sao?
-- Việc cập nhật nhiều trường có yêu cầu nguyên tử không?
-- Đây là dữ liệu tạm thời hay trạng thái cần lưu bền vững?
+- Is the ID truly unique within scope? Should tenant and attempt IDs be included?
+- Can multiple threads mutate `MutableTaskState` simultaneously?
+- Who removes entries upon completion? Is there a TTL or capacity bound?
+- How are task cancellations, timeouts, restarts, or crashes handled?
+- Does updating multiple fields require atomicity?
+- Is this transient data or state that must be durably persisted?
 
-`ConcurrentHashMap` chỉ hỗ trợ tính an toàn cho **các thao tác của map theo hợp đồng**; nó không tự làm cho mọi thay đổi bên trong `MutableTaskState` trở nên nguyên tử hay đúng nghiệp vụ.
+`ConcurrentHashMap` only ensures thread safety for **map operations under its contract**; it does not make mutations inside `MutableTaskState` atomic or business-valid.
 
-Nếu không cần chia sẻ trạng thái giữa nhiều request, **đừng đưa nó vào map toàn cục** chỉ để “dễ tìm”.
+If state does not need to be shared across requests, **do not put it in a global map** just to "find it easily."
 
-## 9. Kiểm thử sự cô lập của các yêu cầu
+## 9. Testing Request Isolation
 
-Một dịch vụ có thể qua unit test khi gọi tuần tự nhưng sai khi xử lý đồng thời. Vì vậy cần kiểm thử cả **tính đúng riêng lẻ** và **sự độc lập giữa các lần gọi**.
+A service can pass sequential unit tests and still break under concurrent requests. Therefore, test both **individual correctness** and **cross-call independence**.
 
-### 9.1. Kiểm thử dữ liệu không bị lẫn
+### 9.1. Testing That Data Does Not Mix
 
-Ví dụ JUnit 5 (dựa trên `CartLine`, `QuoteRequest`, `QuoteResult`, `QuoteService` ở phần 3):
+JUnit 5 example (based on `CartLine`, `QuoteRequest`, `QuoteResult`, `QuoteService` from section 3):
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -542,9 +542,9 @@ class QuoteServiceTest {
 }
 ~~~
 
-Test gọi **cùng một instance** từ nhiều thread và xác minh từng kết quả gắn đúng request. Nó có giá trị để phát hiện một số lỗi cô lập; nhưng **test đồng thời qua vài lần không chứng minh không còn race condition**. Cần kết hợp xem xét quyền sở hữu mutable state, kiểm thử biên, và kiểm thử có điều phối thứ tự xen kẽ nếu nghi ngờ một điểm tranh chấp.
+This test invokes **the same instance** from multiple threads and verifies each output stays paired with its request. It helps catch certain isolation bugs, yet **passing a concurrent test a few times does not prove zero race conditions**. Combine this with ownership analysis of mutable state, boundary tests, and deterministic interleaving tests when a contention point is suspected.
 
-### 9.2. Kiểm thử đầu vào không bị thay đổi sau khi nhận
+### 9.2. Testing That Inputs Cannot Be Mutated After Receipt
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -569,117 +569,117 @@ class RequestSnapshotTest {
 }
 ~~~
 
-Test này cho thấy việc thay đổi danh sách nguồn **sau khi constructor trả về** không làm thay đổi request đã tạo. Nó không bao quát mọi tình huống đọc/ghi đồng thời ngay trong lúc sao chép một danh sách mutable; trước khi tạo snapshot, cần đảm bảo bên tạo không đang sửa đồng thời thiếu đồng bộ.
+This test shows that mutating the source list **after the constructor returns** does not alter the created request. It does not cover concurrent reads/writes happening *during* the copy of a mutable list; before creating a snapshot, ensure the creator is not mutating it concurrently without synchronization.
 
-### 9.3. Trường hợp lỗi nên kiểm tra
+### 9.3. Failure Cases Worth Testing
 
-| Trường hợp | Hành vi cần xác nhận |
+| Case | Behavior to verify |
 | --- | --- |
-| Hai request đồng thời có ID khác nhau | Kết quả của từng request vẫn gắn đúng ID |
-| Một request thất bại khi request khác thành công | Trạng thái lỗi không làm hỏng bộ tích lũy của request khác |
-| Bên gọi sửa danh sách sau khi gửi request | Dữ liệu đã chốt để tính không tự thay đổi |
-| Task A bị hủy, task B đang chạy | Dọn tài nguyên A không xóa hoặc sửa dữ liệu của B |
-| Cùng job bị retry sau timeout | Không ghi trùng dữ liệu nghiệp vụ hoặc tính lặp sai |
-| Hai task cùng cập nhật một bản ghi thật | Có cơ chế giao dịch/phiên bản/đồng bộ theo bất biến nghiệp vụ |
-| Thread được tái sử dụng cho request khác | Không sót `ThreadLocal` hoặc dữ liệu ngữ cảnh cũ |
-| Một request tạo nhiều task con | Ngữ cảnh cần thiết được chuyển đúng, kết quả được hợp nhất có kiểm soát |
+| Two concurrent requests with different IDs | Each request's result stays attached to its own ID |
+| One request fails while another succeeds | Failure state does not corrupt the other request's accumulators |
+| Caller mutates a list after sending the request | Captured data for calculation does not change |
+| Task A is cancelled while Task B runs | Cleaning up Task A does not delete or mutate Task B's data |
+| Same job retried after timeout | No duplicate business writes or double counting |
+| Two tasks update the same real record | Transactions/versioning/synchronization uphold business invariants |
+| Thread reused for another request | No leftover `ThreadLocal` or stale context data |
+| One request spawns multiple subtasks | Needed context forwards properly; results merge cleanly |
 
-Các tình huống có database, message broker hoặc framework nên được kiểm tra bằng integration test phù hợp, không chỉ dùng mock. Độ tin cậy cần được chứng minh tại đúng ranh giới có rủi ro.
+Scenarios involving databases, message brokers, or frameworks should be tested with proper integration tests, not solely with mocks. Reliability must be proven right at the risky boundaries.
 
-## 10. Các quyết định đánh đổi
+## 10. Design Trade-offs
 
-Tách trạng thái theo phạm vi thường làm mã an toàn và dễ kiểm thử hơn, nhưng cũng có chi phí thiết kế:
+Isolating state by scope usually makes code safer and easier to test, yet has design costs:
 
-| Phương án | Lợi ích | Chi phí / rủi ro | Khi nào cân nhắc |
+| Approach | Benefits | Costs / risks | When to consider |
 | --- | --- | --- | --- |
-| Biến cục bộ trong phương thức | Dễ hiểu, vòng đời rõ, tự cô lập mỗi lần gọi | Phải truyền dữ liệu qua các hàm cần dùng | Mặc định cho tính toán của một yêu cầu |
-| Đối tượng context bất biến | Dữ liệu liên quan đi cùng nhau; dễ truyền qua async | Có thể phình to thành đối tượng chứa quá nhiều trách nhiệm | Nhiều thành phần cần cùng một ngữ cảnh |
-| Tạo instance mới theo request | Cô lập field instance mutable trong một phạm vi | Cần quản lý vòng đời và chi phí khởi tạo | Đối tượng thực sự giữ trạng thái của một request |
-| `ThreadLocal` | Tích hợp thuận tiện với một số cơ chế đồng bộ theo thread | Dễ sót cleanup, sai ngữ cảnh trong async | Khi framework đã quy định và vòng đời được kiểm soát |
-| Map trạng thái dùng chung theo ID | Cho phép tra cứu từ nhiều nơi | Cần đồng bộ, giới hạn, cleanup, quyền và khóa phù hợp | Có yêu cầu chia sẻ trạng thái thật sự |
-| Kho dữ liệu bền vững | Hỗ trợ retry/restart, nhiều tiến trình | Cần giao dịch, schema, tính nhất quán, vận hành | Trạng thái phải sống vượt một lần chạy |
+| Method-local variables | Easy to understand, clear lifetime, auto-isolated per call | Must pass data down through functions | Default for single-request computation |
+| Immutable context object | Related data travels together; safe to pass across async | Can bloat into an object holding too many concerns | Multiple components need the same context |
+| Per-request instance | Isolates mutable instance fields within a scope | Requires lifecycle management and instantiation overhead | Object genuinely owns single-request state |
+| `ThreadLocal` | Integrates neatly with certain thread-bound mechanisms | Easy to miss cleanup; wrong context in async | When mandated by framework with controlled lifecycle |
+| Shared state map by ID | Enables lookups from multiple places | Needs synchronization, bounds, cleanup, permissions, and locks | Genuine requirement to share state |
+| Durable data store | Supports retries/restarts and multiple processes | Needs transactions, schemas, consistency, operations | State must outlive a single execution |
 
-Lựa chọn phù hợp tùy **tuổi thọ dữ liệu, mức chia sẻ và hậu quả khi sai**. Không phải cứ dùng đối tượng bất biến là mọi vấn đề đồng thời đều biến mất: nếu hai task cùng ghi một tài nguyên bên ngoài, ranh giới cần bảo vệ nằm ở tài nguyên đó.
+The right choice depends on **data lifetime, sharing extent, and failure consequences**. Using immutable objects does not magically make every concurrency bug vanish: if two tasks write to an external resource, the boundary needing protection is that resource.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Confusions
 
-**“Mỗi request chạy trên thread riêng nên field singleton là an toàn.”** Sai. Field của một instance dùng chung vẫn được mọi thread nhìn thấy. Chỉ biến cục bộ mới tự tách trong mỗi lần gọi, miễn không chia sẻ tham chiếu mutable ra ngoài.
+**"Each request runs on its own thread, so singleton fields are safe."** False. Fields on a shared instance remain visible to every thread. Only local variables are automatically isolated per call, provided no mutable references escape.
 
-**“Đã dùng `volatile` hoặc `AtomicReference` thì hết lẫn request.”** Không. Những công cụ này không tạo một giá trị riêng cho mỗi request; chúng hỗ trợ truy cập một giá trị dùng chung theo những bảo đảm cụ thể.
+**"I used `volatile` or `AtomicReference`, so requests won't mix."** No. Those tools do not create per-request values; they govern access to a single shared value under specific guarantees.
 
-**“Dùng `ThreadLocal` tức là đã có request scope.”** Không chính xác. Thread có thể được tái sử dụng, còn request có thể chuyển qua nhiều thread. Vòng đời dữ liệu cần được quản lý theo request hoặc task thực.
+**"Using `ThreadLocal` means I have request scope."** Inaccurate. Threads can be reused, and requests can hop across threads. Data lifecycle must be managed by the actual request or task.
 
-**“Bất biến chỉ cần khai báo field là `final`.”** Chưa đủ. `final List<...>` không ngăn người khác sửa các phần tử của danh sách hoặc sửa chính danh sách mutable qua tham chiếu; cần xem tính bất biến của toàn bộ cấu trúc dữ liệu liên quan.
+**"Immutability just means marking fields `final`."** Not enough. `final List<...>` does not stop others from mutating list elements or the mutable list itself via aliases; check immutability across the whole relevant structure.
 
-**“`ConcurrentHashMap` làm mọi đối tượng trong map an toàn.”** Không. Map bảo vệ các thao tác map theo hợp đồng; các đối tượng mutable và bất biến nghiệp vụ vẫn cần thiết kế đồng bộ riêng.
+**"`ConcurrentHashMap` makes every object inside it safe."** No. The map protects map operations per its contract; mutable objects inside and business invariants still need dedicated synchronization design.
 
-**“Tác vụ chạy lại thì cứ tạo object mới là xong.”** Chưa đủ. Request/task isolation chỉ nói về trạng thái đang chạy; ghi dữ liệu nghiệp vụ vẫn cần idempotency, checkpoint và giao dịch khi có retry.
+**"For retries, just create a new object."** Not enough. Request/task isolation covers in-flight execution state; persisting business data still needs idempotency, checkpoints, and transactions on retry.
 
-**“Stateless nghĩa là không có trạng thái ở đâu.”** Không. Dịch vụ stateless có thể đọc dữ liệu bền vững, dùng cache và gọi API; nó chỉ không giữ **trạng thái riêng của từng yêu cầu** trong instance được chia sẻ.
+**"Stateless means there is no state anywhere."** No. A stateless service can read durable storage, use caches, and call APIs; it simply does not keep **per-request state** inside a shared instance.
 
-**“Không tái hiện được race thì không có lỗi.”** Race condition thường phụ thuộc lịch chạy; lần kiểm thử thành công không chứng minh quyền sở hữu trạng thái đã đúng.
+**"If I can't reproduce a race, there's no bug."** Race conditions depend on scheduling; passing test runs do not prove state ownership is right.
 
-**“Tách mọi thứ thành đối tượng mới sẽ tốt hơn.”** Không hẳn. Client mạng, connection pool, metric và cấu hình an toàn khi dùng chung thường nên được tái sử dụng để tiết kiệm tài nguyên. Phân tách cần theo **ý nghĩa và vòng đời**, không theo thói quen tạo object.
+**"Spinning up new objects for everything is always better."** Not necessarily. Network clients, connection pools, metrics, and safely shared configs should normally be reused to save resources. Separate by **meaning and lifetime**, not out of habit.
 
-## 12. Quy trình review mã đang xử lý nhiều yêu cầu
+## 12. Process for Reviewing Code That Handles Concurrent Requests
 
-Khi review một handler, service hoặc worker, có thể đi theo thứ tự:
+When reviewing a handler, service, or worker, go in order:
 
-1. **Xác định vòng đời đối tượng:** framework tạo handler singleton, mỗi request một instance hay mỗi task một instance? Chưa biết thì phải kiểm tra cấu hình thay vì suy đoán từ tên lớp.
-2. **Đánh dấu field mutable:** biến nào bị thay đổi trong quá trình xử lý? Nó thuộc request, task, session hay trạng thái dùng chung có chủ đích?
-3. **Vẽ đường dữ liệu:** dữ liệu của một lần gọi đi từ đầu vào đến kết quả và tác dụng phụ nào? Có chỗ nào gán vào static field, cache hoặc map chung không?
-4. **Kiểm tra bất biến và sở hữu:** tham chiếu danh sách, map hoặc object có thể bị sửa bởi bên khác sau khi nhận không? Có cần snapshot hoặc hợp đồng rõ?
-5. **Kiểm tra chuyển thread:** có `CompletableFuture`, executor, reactive pipeline, scheduler hoặc callback không? Ngữ cảnh có truyền đúng qua ranh giới không?
-6. **Xác nhận xử lý retry và cancel:** dữ liệu nào cần giữ bền vững, dữ liệu nào cần dọn, tác dụng phụ có thể lặp không?
-7. **Thiết kế kiểm thử:** test logic đơn lẻ, test gọi đồng thời, test thất bại xen kẽ, và integration test khi có trạng thái dùng chung ngoài tiến trình.
-8. **Đánh giá chi phí:** chia sẻ tài nguyên nào là hợp lý, và biến nào bắt buộc phải tách để tránh nhầm dữ liệu?
+1. **Determine object lifecycle:** does the framework instantiate a singleton handler, one instance per request, or one per task? If unsure, check configuration instead of guessing from class names.
+2. **Flag mutable fields:** which variables mutate during processing? Do they belong to a request, task, session, or intentionally shared state?
+3. **Trace data flow:** where does one invocation's data travel from input to output and side effects? Is anything assigned to static fields, caches, or shared maps?
+4. **Check immutability and ownership:** can lists, maps, or objects be mutated by another party after receipt? Is a snapshot or clearer contract needed?
+5. **Check thread hops:** are there `CompletableFuture`s, executors, reactive pipelines, schedulers, or callbacks? Does context cross boundaries properly?
+6. **Verify retry and cancellation handling:** what data needs persistence, what needs cleanup, and can side effects repeat?
+7. **Design tests:** unit tests for single logic, concurrent call tests, interleaved failure tests, and integration tests when shared off-process state exists.
+8. **Evaluate cost:** which resources are sensible to share, and which variables must stay isolated to avoid data mix-ups?
 
-Phương pháp trên giúp phát hiện cả trường hợp **lộ dữ liệu giữa người dùng**, **lỗi số liệu**, **race condition** và **khó kiểm thử**, đồng thời tránh tạo nhiều lớp trừu tượng không cần thiết.
+This method catches **cross-user data leaks**, **accounting errors**, **race conditions**, and **poor testability**, while avoiding unnecessary abstraction layers.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-### Tình huống A — Handler dùng chung giữ `currentUserId`
+### Scenario A — Shared Handler Holding `currentUserId`
 
-Một web controller được framework tạo một lần cho toàn ứng dụng. Trước khi gọi service, controller gán `this.currentUserId = authenticatedUserId`. Một phương thức khác đọc field đó để kiểm tra quyền.
+A web controller is instantiated once by the framework for the whole application. Before calling a service, the controller assigns `this.currentUserId = authenticatedUserId`. Another method reads that field to check permissions.
 
-**Câu hỏi:** rủi ro gì và nên sửa thế nào?
+**Question:** What is the risk and how should it be fixed?
 
-**Gợi ý:** Hai request có thể làm lẫn danh tính, dẫn đến kiểm tra quyền trên người khác. Nên đưa danh tính **đã được xác thực** qua tham số hoặc ngữ cảnh yêu cầu có vòng đời phù hợp, thực hiện kiểm tra quyền ở ranh giới nghiệp vụ, và test khi các request chạy xen kẽ. Thêm `volatile` không giải quyết việc nhiều request dùng chung một ô nhớ.
+**Hint:** Two requests can mix identities, checking permissions against the wrong person. Pass the **authenticated** identity as a parameter or in a properly scoped request context, enforce authorization at business boundaries, and test interleaved requests. Adding `volatile` does not fix multiple requests sharing one memory slot.
 
-### Tình huống B — Dùng `ThreadLocal` cho mã yêu cầu
+### Scenario B — Using `ThreadLocal` for Request IDs
 
-Một filter gán mã request vào `ThreadLocal` rồi gọi service. Sau khi response trả về, thread được đưa lại pool; filter không xóa dữ liệu. Một request tiếp theo dùng cùng thread và không thiết lập mã mới.
+A filter sets a request ID into `ThreadLocal` and calls a service. After returning the response, the thread returns to the pool; the filter does not clear the value. A subsequent request reuses that thread without setting a new ID.
 
-**Câu hỏi:** log có thể xuất hiện vấn đề gì?
+**Question:** What problem can show up in logs?
 
-**Gợi ý:** Request sau có thể dùng mã tương quan của request trước, làm sai truy vết và có thể rò thông tin. Cần cleanup `finally`; khi có xử lý bất đồng bộ, phải xem cách framework truyền context và không dựa vào thread identity.
+**Hint:** The later request can log the earlier request's correlation ID, corrupting traces and potentially leaking info. Use `finally` cleanup; for async work, verify how the framework propagates context instead of relying on thread identity.
 
-### Tình huống C — Job nhập dữ liệu có retry
+### Scenario C — Import Job with Retries
 
-Một job xử lý một triệu dòng; khi lỗi ở dòng 700.000, worker restart và chạy lại từ đầu. Job có biến đếm riêng nên số liệu của các job khác không lẫn.
+A job processes one million rows; when it fails at row 700,000, the worker restarts and reruns from the start. The job uses an isolated counter variable so metrics do not mix with other jobs.
 
-**Câu hỏi:** như vậy đã đủ bảo đảm đúng đắn chưa?
+**Question:** Is this enough to guarantee correctness?
 
-**Gợi ý:** Chưa. Những bản ghi đã ghi trước khi lỗi có thể được nhập lặp. Cần checkpoint và chiến lược idempotency hoặc cập nhật có điều kiện phù hợp. Đếm riêng giải quyết cô lập trạng thái trong bộ nhớ, không giải quyết tính đúng đắn của trạng thái bền vững.
+**Hint:** No. Rows written before the failure can be imported twice. You need checkpoints and idempotency or conditional updates. Isolated counters solve in-memory state isolation, not durable state correctness.
 
-### Tình huống D — Parallel processing trên danh sách dùng chung
+### Scenario D — Parallel Processing on a Shared List
 
-Một task chia danh sách đầu vào thành bốn phần, mỗi task con tính một subtotal. Cả bốn task cùng gọi `totals.add(subtotal)` trên một `ArrayList` dùng chung.
+A task splits an input list into four chunks, each subtask computing a subtotal. All four tasks call `totals.add(subtotal)` on a shared `ArrayList`.
 
-**Câu hỏi:** dữ liệu có được bảo vệ vì mỗi subtotal là biến cục bộ không?
+**Question:** Is the data protected because each `subtotal` is a local variable?
 
-**Gợi ý:** Không. Biến subtotal riêng từng task nhưng `ArrayList` là mutable state dùng chung; thêm đồng thời không được bảo đảm an toàn. Có thể trả `Future<Long>` cho từng task, đợi hoàn tất và tổng hợp ở cha, hoặc dùng cấu trúc đồng bộ phù hợp nếu bắt buộc chia sẻ.
+**Hint:** No. Each `subtotal` is local to its task, yet `ArrayList` is shared mutable state; concurrent `add` calls are unsafe. Return `Future<Long>` per task, wait for completion, and aggregate in the parent—or use a proper synchronized structure if sharing is unavoidable.
 
-## 14. Checklist trước khi đưa vào vận hành
+## 14. Pre-Production Checklist
 
-- **Sở hữu:** trạng thái nào dành riêng cho request/task và trạng thái nào được chia sẻ có chủ đích?
-- **Vòng đời:** ai tạo, ai dọn, điều gì xảy ra khi timeout, exception, cancel hoặc restart?
-- **Bất biến:** dữ liệu chuyển qua các tầng có bị sửa sau khi đã tiếp nhận không?
-- **Đồng thời:** có hai luồng nào cùng ghi một đối tượng không, và hợp đồng đồng bộ là gì?
-- **Ngữ cảnh:** danh tính, quyền và correlation ID có đi theo đúng yêu cầu qua async không?
-- **Tài nguyên:** có chia sẻ thread pool, HTTP client, cache một cách an toàn và có giới hạn không?
-- **Bền vững:** dữ liệu nào cần lưu qua retry/restart, tránh xử lý trùng bằng cách nào?
-- **Kiểm chứng:** đã thử gọi song song, lỗi xen kẽ và trường hợp đầu vào bị thay đổi chưa?
-- **Dễ bảo trì:** người khác có thể xác định nơi lưu trạng thái và ai được phép thay đổi nó chỉ từ code/hợp đồng không?
+- **Ownership:** which state is dedicated to a request/task and which is deliberately shared?
+- **Lifetime:** who creates, who cleans up, and what happens on timeout, exception, cancellation, or restart?
+- **Immutability:** can data passed across layers be mutated after acceptance?
+- **Concurrency:** can two threads write to the same object, and what is the synchronization contract?
+- **Context:** do identity, permissions, and correlation IDs follow the right request across async boundaries?
+- **Resources:** are thread pools, HTTP clients, and caches shared safely and with bounds?
+- **Durability:** what data must survive retries/restarts, and how is duplicate processing prevented?
+- **Verification:** have parallel calls, interleaved failures, and mutated-input cases been tested?
+- **Maintainability:** can others determine where state lives and who may mutate it solely from code/contracts?
 
-Tách trạng thái theo từng yêu cầu hoặc tác vụ giúp **loại bỏ một nguồn sai lệch khó phát hiện**: dữ liệu của các lần xử lý độc lập vô tình ảnh hưởng lẫn nhau. Trong **CODE_QUALITY_FUNDAMENTALS**, thiết kế tốt không chỉ là tránh race condition, mà còn làm quyền sở hữu dữ liệu rõ ràng, kiểm thử có thể cô lập và việc thay đổi ít lan truyền rủi ro hơn. Chia sẻ những tài nguyên cần chia sẻ, đồng thời giữ **dữ liệu riêng đúng phạm vi và vòng đời của nó**, là một nền tảng để mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi.
+Isolating state per request or task **eliminates a subtle source of bugs**: data from independent executions accidentally interfering with one another. In **CODE_QUALITY_FUNDAMENTALS**, good design means not only avoiding race conditions, but also making data ownership clear, keeping tests isolatable, and limiting blast radius during changes. Sharing resources that should be shared while keeping **private data in its proper scope and lifetime** is a foundation for code that is reliable, understandable, and easy to change.

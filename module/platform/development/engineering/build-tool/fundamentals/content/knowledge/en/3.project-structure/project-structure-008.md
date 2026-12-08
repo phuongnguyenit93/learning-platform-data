@@ -1,19 +1,19 @@
-# Nhận diện ranh giới một dự án build và một mô-đun
+# Identifying the Boundaries of a Build and a Module
 
-Khi mở một repository Java, ta thường thấy nhiều thư mục như `app`, `domain`, `common`, `infrastructure`, `build-logic` hoặc `service`. Các thư mục này có thể đại diện cho những phần khác nhau của hệ thống, nhưng tên thư mục tự nó chưa cho biết ranh giới build nằm ở đâu. Một thư mục có thể là một project con trong cùng build, một build độc lập được ghép vào bằng composite build, một package nguồn, hoặc chỉ là nơi chứa tài nguyên.
+When opening a Java repository, we often see directories such as `app`, `domain`, `common`, `infrastructure`, `build-logic`, or `service`. These directories may represent different parts of the system, yet directory names by themselves do not tell you where build boundaries lie. A directory might be a subproject inside the same build, an independent build integrated via a composite build, a source package, or simply a folder holding resources.
 
-Trong Build Tool Fundamentals, cần phân biệt rõ **build** và **project/module** để biết Gradle đang cấu hình phạm vi nào, task thuộc project nào và dependency nối các phần của hệ thống ra sao.
+In Build Tool Fundamentals, you need to clearly distinguish a **build** from a **project/module** to know which scope Gradle is configuring, which project owns a task, and how dependencies connect different parts of the system.
 
-- **Build** là một đơn vị cấu hình và thực thi của build tool. Nó có thể chứa một project hoặc nhiều project.
-- **Project** trong Gradle là một đơn vị cấu hình bên trong build, có plugin, task, dependency configuration, source set và đầu ra riêng.
-- **Subproject** là project con được khai báo trong một multi-project build.
-- **Module** là từ có nhiều nghĩa tùy ngữ cảnh. Trong Gradle, nó thường được dùng để chỉ một project con; trong Java Platform Module System (JPMS), nó là đơn vị mô-đun ở cấp ngôn ngữ/runtime. Hai cách dùng này không đồng nghĩa.
+- **Build:** a unit of configuration and execution of the build tool. It can contain one project or multiple projects.
+- **Project** in Gradle: a unit of configuration inside a build, with its own plugins, tasks, dependency configurations, source sets, and outputs.
+- **Subproject:** a child project declared in a multi-project build.
+- **Module:** a word with multiple meanings depending on context. In Gradle, it is often used to refer to a subproject; in the Java Platform Module System (JPMS), it is a module unit at the language/runtime level. These two usages are not synonymous.
 
-## 1. Bắt đầu từ ranh giới của build
+## 1. Starting from the Build Boundary
 
-Một build Gradle thông thường có một thư mục gốc, thường chứa `settings.gradle` hoặc `settings.gradle.kts`. File settings xác định tên build, project gốc và những project con tham gia vào build. Với build một project đơn giản, Gradle cũng có thể dùng cấu hình settings ngầm định khi không có file settings; vì vậy cần nhìn vào cách build thực tế được khởi tạo thay vì chỉ dựa vào một file riêng lẻ.
+A typical Gradle build has a root directory, usually containing `settings.gradle` or `settings.gradle.kts`. The settings file identifies the build name, root project, and subprojects participating in the build. For a simple single-project build, Gradle can also use an implicit settings configuration when no settings file is present; therefore, look at how the build is actually initialized rather than relying on a single file in isolation.
 
-Ví dụ một build Gradle đơn giản:
+Example of a simple Gradle build:
 
 ```text
 hello-build/
@@ -26,23 +26,23 @@ hello-build/
         └── java/
 ```
 
-`hello-build` là thư mục gốc của build và cũng là thư mục của project gốc. Build này chỉ có một project. File `build.gradle` mô tả cấu hình project; source code được đặt trong các source set theo quy ước của plugin Java.
+`hello-build` is the root directory of the build as well as the directory of the root project. This build has only one project. `build.gradle` describes the project configuration; source code resides in source sets following Java plugin conventions.
 
-Ví dụ nội dung `settings.gradle`:
+Example content of `settings.gradle`:
 
 ```groovy
 rootProject.name = 'hello-build'
 ```
 
-`rootProject.name` đặt tên logic của project gốc. Tên logic này không bắt buộc phải trùng tên thư mục trên ổ đĩa. Khi đọc cấu hình, cần phân biệt tên project với đường dẫn vật lý của thư mục.
+`rootProject.name` sets the logical name of the root project. This logical name does not have to match the directory name on disk. When reading configurations, distinguish the project name from the physical directory path.
 
-Một build có thể có nhiều project. Khi đó settings file đóng vai trò quan trọng vì nó khai báo những project con thuộc build.
+A build can have multiple projects. In that case, the settings file plays a key role because it declares which subprojects belong to the build.
 
-## 2. Một build có thể chứa nhiều project
+## 2. One Build Can Contain Multiple Projects
 
-Gradle gọi cấu trúc có một project gốc và nhiều project con là **multi-project build**. Mỗi project con có thể đảm nhiệm một phần chức năng hoặc một thành phần có thể tái sử dụng của hệ thống.
+Gradle calls a structure with one root project and multiple subprojects a **multi-project build**. Each subproject can take responsibility for a functional area or a reusable component of the system.
 
-Ví dụ:
+Example:
 
 ```text
 shop/
@@ -56,7 +56,7 @@ shop/
     └── build.gradle
 ```
 
-File `settings.gradle` khai báo các project con:
+The `settings.gradle` file declares the subprojects:
 
 ```groovy
 rootProject.name = 'shop'
@@ -64,51 +64,51 @@ rootProject.name = 'shop'
 include 'app', 'domain', 'infrastructure'
 ```
 
-Sau khai báo này, build có bốn project:
+After this declaration, the build has four projects:
 
-| Project path | Thư mục mặc định | Vai trò minh họa |
+| Project path | Default directory | Illustrative role |
 |---|---|---|
-| `:` | `shop/` | Project gốc, chứa cấu hình chung của build |
-| `:app` | `shop/app/` | Ứng dụng có điểm khởi chạy |
-| `:domain` | `shop/domain/` | Quy tắc nghiệp vụ và mô hình miền |
-| `:infrastructure` | `shop/infrastructure/` | Thành phần tích hợp hạ tầng |
+| `:` | `shop/` | Root project, containing shared build configuration |
+| `:app` | `shop/app/` | Application with entry point |
+| `:domain` | `shop/domain/` | Business rules and domain models |
+| `:infrastructure` | `shop/infrastructure/` | Infrastructure integration components |
 
-Project path là định danh trong build. Dấu `:` đứng riêng biểu thị project gốc; `:app` là project con có tên `app`. Khi có cấu trúc lồng nhau, path thể hiện từng cấp, ví dụ `:services:orders`.
+A project path is an identifier within the build. A standalone `:` represents the root project; `:app` is the subproject named `app`. When there are nested structures, the path expresses each level, such as `:services:orders`.
 
-`include` làm cho Gradle nhận diện các project con trong build. Mặc định, Gradle ánh xạ path `:app` tới thư mục `app` dưới thư mục gốc. Nếu cấu trúc thư mục khác quy ước, có thể ánh xạ project tới thư mục khác bằng `projectDir` trong settings:
+`include` tells Gradle to recognize subprojects in the build. By default, Gradle maps path `:app` to the `app` directory beneath the root directory. If the directory layout differs from convention, you can map a project to a different directory using `projectDir` in settings:
 
 ```groovy
 include 'services:orders'
 project(':services:orders').projectDir = file('backend/order-service')
 ```
 
-Vì vậy, project path và tên thư mục không nhất thiết giống nhau. Khi điều tra một project, hãy xem cả khai báo trong settings lẫn `projectDir` tùy chỉnh nếu có.
+Thus, the project path and directory name do not necessarily have to match. When investigating a project, inspect both declarations in settings and any custom `projectDir` mappings.
 
-## 3. Ranh giới project thể hiện điều gì?
+## 3. What Do Project Boundaries Represent?
 
-Mỗi Gradle project có phạm vi cấu hình riêng. Project có thể áp dụng plugin khác nhau, khai báo dependency khác nhau, định nghĩa task riêng và tạo đầu ra riêng. Trong project Java, plugin thường tạo các source set và task tương ứng cho mã nguồn chính và mã nguồn kiểm thử.
+Each Gradle project has its own configuration scope. A project can apply different plugins, declare different dependencies, define its own tasks, and produce separate outputs. In Java projects, plugins usually create corresponding source sets and tasks for main source and test source.
 
-Ví dụ:
+Example:
 
-- `:app` có thể áp dụng Application plugin để tạo ứng dụng có điểm khởi chạy.
-- `:domain` có thể áp dụng Java Library plugin để đóng gói logic miền thành thư viện.
-- `:infrastructure` có thể áp dụng Java Library plugin và khai báo các thư viện dùng để kết nối hệ thống bên ngoài.
+- `:app` may apply the Application plugin to produce an application with an entry point.
+- `:domain` may apply the Java Library plugin to package domain logic as a library.
+- `:infrastructure` may apply the Java Library plugin and declare libraries used to connect to external systems.
 
-Project gốc thường giữ những cấu hình áp dụng chung như quy ước phiên bản plugin, repository, kiểm tra chất lượng hoặc các convention plugin. Tuy nhiên, project gốc không bắt buộc phải chứa mã nguồn ứng dụng. Một project gốc chỉ điều phối build vẫn là project hợp lệ.
+The root project often holds shared configuration such as plugin version conventions, repositories, quality checks, or convention plugins. However, the root project does not have to contain application source code. A root project that solely coordinates the build is still a valid project.
 
-Ranh giới project có một số hệ quả thực tế:
+Project boundaries have several practical consequences:
 
-1. **Task có project sở hữu.** Task `test` trong `:app` và task `test` trong `:domain` là hai task khác nhau, dù trùng tên.
-2. **Dependency được khai báo theo project.** `:app` có thể cần `:domain`, trong khi `:domain` không cần biết về `:app`.
-3. **Đầu ra được tách theo project.** Mỗi project thường có thư mục build riêng, ví dụ `app/build/` và `domain/build/`.
-4. **Plugin có thể khác nhau.** Không phải project con nào cũng cần cùng loại plugin.
-5. **Build có thể phối hợp các project.** Task của project này có thể cần đầu ra từ project khác thông qua project dependency.
+1. **Tasks are owned by a project.** The `test` task in `:app` and the `test` task in `:domain` are two distinct tasks, even though they share the same name.
+2. **Dependencies are declared per project.** `:app` may require `:domain`, while `:domain` needs no knowledge of `:app`.
+3. **Outputs are separated by project.** Each project usually has its own build directory, such as `app/build/` and `domain/build/`.
+4. **Plugins can differ.** Not every subproject needs the same plugins.
+5. **The build can coordinate across projects.** A task in one project can require output from another project through project dependencies.
 
-## 4. Khai báo dependency giữa các project
+## 4. Declaring Dependencies Between Projects
 
-Trong multi-project build, một project có thể sử dụng đầu ra của project khác thông qua **project dependency**. Đây là dependency ở cấp build, khác với dependency tới một thư viện bên ngoài được tải từ Maven repository.
+In a multi-project build, one project can consume another project's output via a **project dependency**. This is a build-level dependency, distinct from a dependency on an external library downloaded from a Maven repository.
 
-Ví dụ, `app` sử dụng các lớp được cung cấp bởi `domain`:
+For example, `app` uses classes provided by `domain`:
 
 ```groovy
 // app/build.gradle
@@ -121,7 +121,7 @@ dependencies {
 }
 ```
 
-Project `domain` có thể cấu hình như sau:
+The `domain` project can be configured as:
 
 ```groovy
 // domain/build.gradle
@@ -130,9 +130,9 @@ plugins {
 }
 ```
 
-`implementation project(':domain')` nói với Gradle rằng `:app` phụ thuộc vào project `:domain`. Gradle có thể nối task cần thiết để biên dịch `:app` sau khi đầu ra thích hợp của `:domain` sẵn sàng. Người viết build không phải tự tìm JAR đã tạo trong thư mục `build/libs` rồi khai báo đường dẫn file thủ công.
+`implementation project(':domain')` tells Gradle that `:app` depends on project `:domain`. Gradle can wire the necessary tasks to compile `:app` once the appropriate outputs of `:domain` are ready. Build authors do not have to hunt for a generated JAR in `build/libs` and configure file paths manually.
 
-Một ví dụ khác là project `infrastructure` cũng phụ thuộc vào `domain` để triển khai các interface do domain định nghĩa:
+Another example is the `infrastructure` project also depending on `domain` to implement interfaces defined by the domain:
 
 ```groovy
 // infrastructure/build.gradle
@@ -145,35 +145,35 @@ dependencies {
 }
 ```
 
-Trong thiết kế này, `app` có thể phụ thuộc vào `infrastructure` và `domain`; `infrastructure` phụ thuộc vào `domain`. Hướng dependency nên phản ánh kiến trúc mà nhóm lựa chọn. Build tool giúp thực thi quan hệ được khai báo, nhưng không tự quyết định kiến trúc nghiệp vụ đúng hay sai.
+In this design, `app` can depend on `infrastructure` and `domain`; `infrastructure` depends on `domain`. Dependency directions should reflect the architecture chosen by the team. The build tool enforces the declared relationships, but does not decide on its own whether a domain architecture is right or wrong.
 
-Project dependency có một số lợi ích so với khai báo file JAR cục bộ:
+Project dependencies offer several advantages over declaring local JAR file paths:
 
-- Gradle biết project nguồn và có thể xây dựng task graph tương ứng.
-- Khi mã nguồn project được phụ thuộc thay đổi, đầu ra có thể được tạo lại theo quy tắc build.
-- Dependency có thể tham gia vào compile classpath hoặc runtime classpath theo configuration được khai báo.
-- Không cần cố định đường dẫn tới một file JAR được tạo từ lần build trước.
+- Gradle knows the source project and can construct the corresponding task graph.
+- When the depended-on project's source changes, its output can be regenerated according to build rules.
+- The dependency can participate on the compile classpath or runtime classpath depending on the declared configuration.
+- There is no need to hardcode a path to a JAR built during a previous run.
 
-Để chạy một task cụ thể trong một project, dùng task path đầy đủ:
+To run a specific task in a specific project, use the full task path:
 
 ```bash
-# Liệt kê các project trong build
+# List projects in the build
 ./gradlew projects
 
-# Chạy build của project app
+# Run build for project app
 ./gradlew :app:build
 
-# Chạy kiểm thử của project domain
+# Run tests for project domain
 ./gradlew :domain:test
 ```
 
-Task path giúp tránh nhầm lẫn khi nhiều project có task trùng tên. Khi cần tìm project nào sở hữu một task, hãy dùng project path thay vì đoán từ tên task.
+Task paths prevent ambiguity when multiple projects have tasks with the same name. When determining which project owns a task, use the project path rather than guessing from the task name.
 
-## 5. Không phải thư mục con nào cũng là project con
+## 5. Not Every Subdirectory Is a Subproject
 
-Một điểm dễ gây nhầm là nhìn thấy thư mục con có `build.gradle` rồi kết luận nó tự động thuộc multi-project build. Với Gradle, project con phải được nhận diện trong cấu hình settings của build, thường bằng `include`. Chỉ có thư mục hoặc build script lồng bên trong chưa đủ để kết luận nó là subproject của build hiện tại.
+A common mistake is seeing a subdirectory containing `build.gradle` and assuming it automatically belongs to the multi-project build. In Gradle, subprojects must be recognized in the build's settings configuration, typically via `include`. Having a nested directory or build script alone is not enough to conclude it is a subproject of the current build.
 
-Ví dụ:
+Example:
 
 ```text
 repository/
@@ -186,38 +186,38 @@ repository/
 └── scripts/
 ```
 
-Nếu settings chỉ khai báo `include 'app'`, project `:app` thuộc build hiện tại. `docs/examples` không tự động trở thành project con chỉ vì có file `build.gradle`. Thư mục đó có thể là ví dụ, một build độc lập, hoặc chỉ là file không được build hiện tại sử dụng.
+If settings only declares `include 'app'`, project `:app` belongs to the current build. `docs/examples` does not automatically become a subproject merely by containing a `build.gradle` file. That directory might be an example, an independent build, or simply files unused by the current build.
 
-Một thư mục có `settings.gradle` riêng thường là dấu hiệu của một build độc lập. Tuy vậy, để xác định chính xác, cần xem build nào được chạy, thư mục gốc nào được chọn và cấu hình include của build đó.
+A directory with its own `settings.gradle` is usually a sign of an independent build. Still, to be certain, check which build is being executed, which root directory was selected, and that build's `include` configuration.
 
-## 6. Multi-project build và composite build khác nhau
+## 6. Multi-Project Builds and Composite Builds Are Different
 
-Hai khái niệm này đều cho phép tổ chức nhiều phần trong một lần làm việc, nhưng ranh giới cấu hình khác nhau.
+Both concepts allow organizing multiple parts within one workspace, but their configuration boundaries differ.
 
-### 6.1. Multi-project build
+### 6.1. Multi-Project Build
 
-Trong multi-project build, các project con cùng thuộc một build và được khai báo trong settings của build gốc:
+In a multi-project build, subprojects belong to the same build and are declared in the root build's settings:
 
 ```groovy
-// settings.gradle của build chính
+// settings.gradle of the main build
 rootProject.name = 'shop'
 include 'app', 'domain'
 ```
 
-Các project dùng chung một build lifecycle và được quản lý trong cùng cấu trúc project. Chúng vẫn có build script, task, dependency và đầu ra riêng.
+The projects share a single build lifecycle and are managed within the same project hierarchy. They still have their own build scripts, tasks, dependencies, and outputs.
 
-### 6.2. Composite build
+### 6.2. Composite Build
 
-Composite build kết hợp nhiều Gradle build độc lập. Mỗi build được include vẫn có cấu hình settings và project riêng. Một build có thể include build khác bằng `includeBuild`:
+A composite build combines multiple independent Gradle builds. Each included build retains its own settings configuration and projects. One build can include another build using `includeBuild`:
 
 ```groovy
-// settings.gradle của build chính
+// settings.gradle of the main build
 rootProject.name = 'shop'
 include 'app', 'domain'
 includeBuild 'build-logic'
 ```
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 workspace/
@@ -227,28 +227,28 @@ workspace/
 │   └── domain/
 └── build-logic/
     ├── settings.gradle
-    └── src/
+    └── src/main/groovy/
 ```
 
-`shop` là một build; `build-logic` là một build độc lập được kết hợp vào composite. `build-logic` không trở thành subproject `:build-logic` của `shop`. Nó giữ ranh giới build riêng và thường được dùng để phát triển convention plugin hoặc logic build có thể tái sử dụng.
+`shop` is one build; `build-logic` is an independent build combined into the composite. `build-logic` does not become subproject `:build-logic` of `shop`. It keeps its own build boundary and is commonly used for developing convention plugins or reusable build logic.
 
-Composite build cũng có thể hỗ trợ thay thế một module bên ngoài bằng project tương ứng trong build được include, tùy cấu hình và tọa độ dependency. Điều này hữu ích khi phát triển đồng thời một thư viện và ứng dụng tiêu thụ nó mà không phải phát hành thư viện sau mỗi lần sửa.
+Composite builds can also support substituting an external module with the corresponding project in an included build, depending on configuration and dependency coordinates. This is useful when developing a library and a consuming application simultaneously without publishing the library after every edit.
 
-| Tiêu chí | Multi-project build | Composite build |
+| Criterion | Multi-project build | Composite build |
 |---|---|---|
-| Ranh giới | Một build, nhiều project | Nhiều build độc lập được kết hợp |
-| Khai báo thường gặp | `include 'app', 'domain'` | `includeBuild 'build-logic'` |
-| Settings | Cùng build gốc quản lý các project con | Mỗi build có settings riêng |
-| Project path | Các project con có path trong build, ví dụ `:app` | Project thuộc build được include giữ danh tính trong build riêng |
-| Trường hợp thường dùng | Chia một hệ thống thành nhiều project có liên hệ chặt chẽ | Ghép các build độc lập, phát triển build logic hoặc thư viện song song |
+| Boundary | One build, multiple projects | Multiple independent builds combined |
+| Typical declaration | `include 'app', 'domain'` | `includeBuild 'build-logic'` |
+| Settings | Shared root build manages subprojects | Each build has its own settings |
+| Project path | Subprojects have paths in the build, e.g. `:app` | Projects in an included build retain identity in their own build |
+| Common use case | Splitting one system into tightly related projects | Combining independent builds, developing build logic or libraries in parallel |
 
-Không nên dùng hai thuật ngữ thay thế cho nhau. Khi đọc `settings.gradle`, hãy phân biệt `include` với `includeBuild` vì chúng khai báo hai kiểu ranh giới khác nhau.
+Do not use these two terms interchangeably. When reading `settings.gradle`, distinguish `include` from `includeBuild` because they declare two different types of boundaries.
 
-## 7. Project Gradle không đồng nghĩa với Java module
+## 7. A Gradle Project Is Not a Java Module
 
-Từ *module* còn có một ý nghĩa riêng trong Java Platform Module System (JPMS), được giới thiệu từ Java 9. Một Java module mô tả ranh giới đóng gói và truy cập ở cấp nền tảng Java. Nó có thể khai báo module descriptor `module-info.java` với các chỉ thị như `module`, `requires` và `exports`.
+The word *module* also has a distinct meaning in the Java Platform Module System (JPMS), introduced in Java 9. A Java module describes encapsulation and access boundaries at the Java platform level. It can declare a module descriptor `module-info.java` with directives such as `module`, `requires`, and `exports`.
 
-Ví dụ:
+Example:
 
 ```java
 module com.example.domain {
@@ -256,24 +256,24 @@ module com.example.domain {
 }
 ```
 
-Đoạn khai báo trên định nghĩa Java module tên `com.example.domain` và công khai package `com.example.domain.model` cho module khác. Đây là quy tắc của JPMS khi biên dịch/chạy theo module path.
+The declaration above defines a Java module named `com.example.domain` and exports the `com.example.domain.model` package to other modules. These are JPMS rules when compiling/running on the module path.
 
-Gradle project lại là đơn vị cấu hình của build tool. Một Gradle project Java có thể tạo JAR không chứa `module-info.java`, khi đó JAR không phải named module theo JPMS. Một project khác có thể chứa `module-info.java` và tạo artifact có Java module descriptor. Hai khái niệm liên quan nhưng không thể suy ra cái này chỉ từ cái kia.
+A Gradle project, on the other hand, is a build-tool configuration unit. A Java Gradle project can produce a JAR without `module-info.java`, in which case the JAR is not a JPMS named module. Another project can include `module-info.java` and produce an artifact with a Java module descriptor. The two concepts are related, but one cannot be inferred solely from the other.
 
-| Khái niệm | Ranh giới được mô tả | Dấu hiệu thường gặp |
+| Concept | Boundary Described | Common Indicators |
 |---|---|---|
-| Gradle build | Đơn vị cấu hình và thực thi của Gradle | `settings.gradle` hoặc build được khởi tạo tại thư mục gốc |
-| Gradle project | Đơn vị cấu hình bên trong build | Project path như `:app`, build script của project |
-| Gradle subproject | Project con trong multi-project build | Khai báo `include` trong settings |
-| Java module (JPMS) | Đơn vị module ở cấp Java platform | `module-info.java`, `requires`, `exports` |
-| Java package | Nhóm kiểu và namespace trong mã nguồn | Dòng `package ...;` trong file Java |
-| Source set | Nhóm mã nguồn và tài nguyên dùng cho một mục đích build | `main`, `test`, source set tùy chỉnh |
+| Gradle build | Configuration and execution unit of Gradle | `settings.gradle` or build initialized at a root directory |
+| Gradle project | Configuration unit inside a build | Project path such as `:app`, project build script |
+| Gradle subproject | Child project in a multi-project build | `include` declaration in settings |
+| Java module (JPMS) | Module unit at the Java platform level | `module-info.java`, `requires`, `exports` |
+| Java package | Grouping of types and namespace in source code | `package ...;` statement in a Java file |
+| Source set | Group of source code and resources for a build purpose | `main`, `test`, custom source sets |
 
-Một project có thể có nhiều package và nhiều source set. Nó cũng có thể đóng gói mã nguồn thành một Java module nếu dự án dùng JPMS. Nhưng `src/main/java`, package hay source set không tự tạo ra Gradle subproject.
+A project can contain many packages and many source sets. It can also package its source code as a Java module if the project uses JPMS. However, `src/main/java`, packages, or source sets do not create Gradle subprojects by themselves.
 
-## 8. Maven cũng có ranh giới project/module
+## 8. Maven Also Has Project/Module Boundaries
 
-Maven sử dụng mô hình project được mô tả trong `pom.xml`. Một project Maven có thể là project độc lập hoặc tham gia vào một reactor nhiều module. POM cha thường khai báo các module con bằng phần tử `<modules>`:
+Maven uses a project model described in `pom.xml`. A Maven project can be standalone or participate in a multi-module reactor. A parent/aggregator POM typically declares child modules via the `<modules>` element:
 
 ```xml
 <project>
@@ -290,45 +290,45 @@ Maven sử dụng mô hình project được mô tả trong `pom.xml`. Một pro
 </project>
 ```
 
-Trong cấu trúc này, POM gốc có thể đóng vai trò aggregator để Maven nhận diện và điều phối các module trong reactor. Các POM con mô tả từng project con.
+In this structure, the root POM can act as an aggregator so Maven recognizes and coordinates the modules in the reactor. Child POMs describe each subproject.
 
-Đừng nhầm **aggregator** với **parent**. Aggregator tập hợp các module để tham gia cùng một lần chạy reactor thông qua `<modules>`. Parent cung cấp cấu hình kế thừa thông qua phần tử `<parent>` trong POM con. Một POM có thể vừa là parent vừa là aggregator, nhưng hai vai trò có ý nghĩa khác nhau và không bắt buộc luôn xuất hiện cùng nhau.
+Do not confuse **aggregator** with **parent**. An aggregator collects modules to participate in the same reactor run via `<modules>`. A parent supplies inherited configuration via the `<parent>` element in child POMs. One POM can act as both parent and aggregator, though the two roles have different meanings and do not always have to appear together.
 
-Tương tự, từ *module* trong Maven thường chỉ một project thành viên của reactor. Nó vẫn khác Java module theo JPMS. Khi chuyển giữa Gradle và Maven, hãy so sánh ranh giới build/project theo cơ chế của từng công cụ, không chỉ dựa vào cách gọi module.
+Similarly, the word *module* in Maven usually refers to a member project of a reactor. It still differs from a JPMS Java module. When switching between Gradle and Maven, compare build/project boundaries according to each tool's mechanism rather than relying only on the word "module".
 
-## 9. Quy trình nhận diện ranh giới trong một repository
+## 9. Process for Identifying Boundaries in a Repository
 
-Khi được giao đọc hoặc sửa một phần của repository, có thể lần theo các bước sau:
+When asked to read or modify part of a repository, follow these steps:
 
-1. **Xác định build đang được chạy.** Tìm thư mục gốc mà lệnh Gradle Wrapper hoặc Maven Wrapper được gọi; xem file settings/POM gốc tương ứng.
-2. **Đọc danh sách project thành viên.** Với Gradle, xem `include` và `includeBuild`; với Maven, xem `<modules>` và các POM con.
-3. **Xác định project path và thư mục vật lý.** Kiểm tra `projectDir` nếu Gradle có ánh xạ tùy chỉnh.
-4. **Mở build script của project cần làm việc.** Xem plugin, task, dependency configuration, source set và đầu ra mà project sở hữu.
-5. **Lần theo project dependency.** Xác định project nào sử dụng project nào, và hướng dependency có phù hợp với cấu trúc mong muốn không.
-6. **Phân biệt build độc lập và project con.** Nếu thấy `includeBuild` hoặc settings riêng, kiểm tra ranh giới build độc lập.
-7. **Kiểm tra JPMS khi cần.** Nếu câu hỏi liên quan đến Java module path hoặc truy cập package, tìm `module-info.java`; không suy ra JPMS từ Gradle project path.
+1. **Identify the build being executed.** Locate the root directory from which the Gradle Wrapper or Maven Wrapper is invoked; examine the corresponding root settings/POM file.
+2. **Read the list of member projects.** In Gradle, check `include` and `includeBuild`; in Maven, check `<modules>` and child POMs.
+3. **Determine project paths and physical directories.** Check `projectDir` if Gradle has custom mappings.
+4. **Open the build script of the project you need to work on.** Inspect the plugins, tasks, dependency configurations, source sets, and outputs owned by that project.
+5. **Trace project dependencies.** Identify which project consumes which project, and whether dependency directions match the intended structure.
+6. **Distinguish independent builds from subprojects.** If you see `includeBuild` or a separate settings file, verify the independent build boundary.
+7. **Check JPMS when necessary.** If the question involves the Java module path or package access, search for `module-info.java`; do not infer JPMS from Gradle project paths.
 
-Một số lệnh Gradle hỗ trợ việc nhận diện:
+Several Gradle commands help with identification:
 
 ```bash
-# Hiển thị project thuộc build hiện tại
+# Display projects belonging to the current build
 ./gradlew projects
 
-# Hiển thị task trong một project cụ thể
+# Display tasks in a specific project
 ./gradlew :app:tasks --all
 
-# Hiển thị dependency graph của một project
+# Display the dependency graph of a project
 ./gradlew :app:dependencies
 
-# Chạy build cho một project cụ thể
+# Run build for a specific project
 ./gradlew :app:build
 ```
 
-Nếu lệnh được gọi từ một thư mục không phải build root, có thể chỉ định thư mục build bằng `-p`/`--project-dir`. Điều quan trọng là xác định đúng build root trước khi diễn giải kết quả, vì cùng một tên project có thể xuất hiện trong các build độc lập khác nhau.
+If commands are invoked from a directory other than the build root, specify the build directory with `-p`/`--project-dir`. Identifying the right build root before interpreting results is critical, because identical project names can appear across different independent builds.
 
-## 10. Ví dụ tổng hợp: phân tích cấu trúc một hệ thống
+## 10. Comprehensive Example: Analyzing a System's Structure
 
-Giả sử repository có cấu trúc sau:
+Suppose a repository has the following structure:
 
 ```text
 commerce-workspace/
@@ -346,7 +346,7 @@ commerce-workspace/
     └── src/main/groovy/
 ```
 
-Giả sử `commerce/settings.gradle` có nội dung:
+Suppose `commerce/settings.gradle` contains:
 
 ```groovy
 rootProject.name = 'commerce'
@@ -354,40 +354,40 @@ include 'api', 'domain', 'persistence'
 includeBuild '../build-logic'
 ```
 
-Ta có thể phân loại như sau:
+We can classify each part as follows:
 
-- `commerce` là build chính, đồng thời có project gốc `:`.
-- `:api`, `:domain` và `:persistence` là các subproject thuộc build `commerce`.
-- `build-logic` là một build độc lập được include vào composite build.
-- Mỗi project con có thể có task `compileJava`, `test` và `jar` riêng nếu áp dụng Java plugin phù hợp.
-- Nếu `api` khai báo `implementation project(':domain')`, đây là project dependency bên trong build `commerce`.
-- Nếu `api` sử dụng một convention plugin được cung cấp từ `build-logic`, plugin đó đến từ build được include; `build-logic` không trở thành subproject `:build-logic` của `commerce`.
+- `commerce` is the main build, which also has root project `:`.
+- `:api`, `:domain`, and `:persistence` are subprojects belonging to the `commerce` build.
+- `build-logic` is an independent build included into the composite build.
+- Each subproject can have its own `compileJava`, `test`, and `jar` tasks if it applies the appropriate Java plugin.
+- If `api` declares `implementation project(':domain')`, that is a project dependency within the `commerce` build.
+- If `api` applies a convention plugin provided by `build-logic`, that plugin comes from the included build; `build-logic` does not become subproject `:build-logic` of `commerce`.
 
-Nếu `domain/src/main/java` chứa `module-info.java`, đó là dấu hiệu domain còn khai báo một Java module theo JPMS. Chi tiết này không làm thay đổi việc `:domain` là một Gradle project con.
+If `domain/src/main/java` contains `module-info.java`, that indicates `domain` also declares a JPMS Java module. That detail does not change the fact that `:domain` is a Gradle subproject.
 
-## 11. Các nhầm lẫn thường gặp
+## 11. Common Misunderstandings
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misunderstanding | Accurate Understanding |
 |---|---|
-| Mỗi thư mục con là một Gradle project | Project con phải được nhận diện trong settings của build; thư mục con đơn thuần chưa đủ |
-| Có `build.gradle` nghĩa là thuộc build gốc | Build script có thể nằm trong một build độc lập hoặc thư mục ví dụ không được build gốc include |
-| Project gốc luôn chứa ứng dụng chính | Project gốc có thể chỉ giữ cấu hình chung và điều phối các project con |
-| `includeBuild` giống `include` | `include` khai báo project con; `includeBuild` kết hợp một build độc lập |
-| Gradle project chính là Java module | Gradle project là đơn vị cấu hình build; Java module là ranh giới JPMS được mô tả bằng `module-info.java` |
-| Package hoặc source set là module build | Package và source set là các cấu trúc bên trong project, không tự tạo project con |
-| Hai task trùng tên là cùng một task | Task thuộc project cụ thể; dùng task path như `:app:test` để xác định rõ |
-| Maven parent và aggregator là một khái niệm | Parent phục vụ kế thừa cấu hình; aggregator tập hợp module trong reactor |
+| Every subdirectory is a Gradle project | Subprojects must be recognized in the build's settings; a subdirectory alone is not enough |
+| Having `build.gradle` means belonging to the root build | A build script can sit in an independent build or an example directory not included by the root build |
+| The root project always contains the main application | The root project may only hold shared configuration and coordinate subprojects |
+| `includeBuild` is the same as `include` | `include` declares subprojects; `includeBuild` combines an independent build |
+| A Gradle project is a Java module | A Gradle project is a build configuration unit; a Java module is a JPMS boundary described by `module-info.java` |
+| Packages or source sets are build modules | Packages and source sets are structures inside a project; they do not create subprojects on their own |
+| Two tasks with the same name are the same task | Tasks belong to specific projects; use task paths like `:app:test` to specify clearly |
+| Maven parent and aggregator are the same concept | Parent provides configuration inheritance; aggregator groups modules into a reactor |
 
-## 12. Tự kiểm tra cách đọc cấu trúc
+## 12. Self-Check on Reading Structure
 
-Với cấu trúc ví dụ ở phần 10, hãy thử trả lời:
+Using the example structure in section 10, try answering:
 
-1. Build chính có bao nhiêu project thuộc multi-project build, tính cả project gốc?
-2. `build-logic` là project con hay build độc lập? Dấu hiệu nào trong settings chứng minh điều đó?
-3. Muốn chạy kiểm thử riêng của `persistence`, task path nào phù hợp?
-4. Nếu `domain` có `module-info.java`, điều đó có thay đổi project path `:domain` không?
-5. Nếu thêm một thư mục `docs/examples` chứa `build.gradle` nhưng không khai báo trong settings, có thể kết luận nó là subproject của `commerce` không?
+1. How many projects belong to the main multi-project build, including the root project?
+2. Is `build-logic` a subproject or an independent build? Which line in settings proves this?
+3. To run tests only for `persistence`, which task path is appropriate?
+4. If `domain` has `module-info.java`, does that change the project path `:domain`?
+5. If you add a `docs/examples` folder containing `build.gradle` without declaring it in settings, can you conclude it is a subproject of `commerce`?
 
-Có thể kiểm chứng câu trả lời cho câu hỏi về project và task bằng `./gradlew projects` và `./gradlew :persistence:tasks --all` khi chạy từ build `commerce`. Với câu hỏi về Java module, hãy đọc `module-info.java` và kiểm tra cách project biên dịch/chạy trên classpath hoặc module path.
+You can verify the answers regarding projects and tasks using `./gradlew projects` and `./gradlew :persistence:tasks --all` when run from the `commerce` build. For the Java module question, read `module-info.java` and check how the project compiles/runs on the classpath or module path.
 
-Khi đã xác định được build root, danh sách project thành viên, project path và các build được include, ta có thể định vị chính xác cấu hình cần đọc hoặc sửa. Việc phân biệt thêm Gradle project với Java module giúp tránh nhầm lẫn giữa ranh giới do build tool quản lý và ranh giới do nền tảng Java thực thi.
+Once you have identified the build root, list of member projects, project paths, and included builds, you can locate the exact configuration to read or modify. Distinguishing a Gradle project from a Java module additionally prevents confusing boundaries managed by the build tool with boundaries enforced by the Java platform.

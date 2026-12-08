@@ -1,34 +1,34 @@
-# Nén đường đi, chia đôi đường đi và cập nhật cha
+# Path Compression, Path Splitting, and Parent Updates
 
-**Disjoint Set Union (DSU)**, còn gọi là **Union–Find**, quản lý nhiều tập hợp rời nhau. Mỗi phần tử thuộc đúng một tập; ta cần tìm đại diện của tập chứa phần tử đó và hợp nhất hai tập khi cần. DSU biểu diễn các tập bằng một **rừng cây**: mỗi nút trỏ tới cha, còn gốc tự làm cha và đại diện cho cả tập. Khi gọi `find`, ta có thể cập nhật các con trỏ cha trên đường đi để những lần tìm sau nhanh hơn. Kỹ thuật này gọi là **nén đường đi** (*path compression*); các biến thể **path splitting** và **path halving** cũng rút ngắn đường đi bằng cách cập nhật cha ngay trong lúc duyệt.
+**Disjoint Set Union (DSU)**, also called **Union–Find**, manages multiple disjoint sets. Every element belongs to exactly one set; we need to find the representative of the set containing a given element and merge two sets when needed. DSU represents sets as a **forest of trees**: each node points to its parent, while the root serves as its own parent and represents the entire set. When calling `find`, we can update parent pointers along the path so later lookups are faster. This technique is called **path compression**; the variants **path splitting** and **path halving** also shorten paths by updating parents during traversal.
 
-Bài thuộc chương **Tập hợp rời nhau** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta sẽ xây dựng bất biến của rừng DSU, lần theo từng thay đổi của mảng `parent`, cài đặt ba chiến lược tìm đại diện, kết hợp với union by size/rank, chứng minh vì sao các cập nhật vẫn giữ nguyên thành phần liên thông và phân tích độ phức tạp khấu hao. Trọng tâm là hiểu **khi nào được đổi `parent[x]`, nó phải trỏ tới ai và vì sao việc đó không làm thay đổi tập mà x thuộc về**.
+This lesson belongs to the **Disjoint Sets** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We will establish the invariants of the DSU forest, trace each change to the `parent` array, implement three representative-finding strategies, combine them with union by size/rank, prove why the updates preserve connected components, and analyze amortized complexity. The focus is understanding **when `parent[x]` may be changed, who it must point to, and why doing so does not change which set x belongs to**.
 
-## 1. DSU giải quyết bài toán nào?
+## 1. What Problem Does DSU Solve?
 
-Giả sử có n phần tử và ban đầu mỗi phần tử đứng trong một tập riêng. Hệ thống cần thực hiện hai thao tác chính:
+Suppose there are n elements and initially each element stands in its own set. The system needs to perform two primary operations:
 
-- **Find(x):** tìm đại diện của tập chứa x.
-- **Union(a, b):** hợp nhất tập chứa a và tập chứa b.
+- **Find(x):** find the representative of the set containing x.
+- **Union(a, b):** merge the set containing a and the set containing b.
 
-Ví dụ, một mạng lưới có các máy tính và các kết nối được thêm dần. Ta muốn biết hai máy có đang thuộc cùng một thành phần liên thông hay không. DSU có thể trả lời bằng cách so sánh đại diện của chúng.
+For example, a network has computers and connections added gradually. We want to know whether two machines currently belong to the same connected component. DSU can answer by comparing their representatives.
 
-Các ứng dụng thường gặp:
+Common applications:
 
-- Theo dõi các thành phần liên thông khi thêm cạnh vào đồ thị.
-- Phát hiện một cạnh có nối hai thành phần đã liên thông hay không.
-- Gom nhóm tài khoản, thiết bị hoặc đối tượng tương đương.
-- Giải bài toán Kruskal để xây dựng cây khung nhỏ nhất.
-- Theo dõi các nhóm được hợp nhất theo thời gian.
+- Tracking connected components as edges are added to a graph.
+- Detecting whether an edge connects two already-connected components.
+- Grouping equivalent accounts, devices, or objects.
+- Solving Kruskal's algorithm to build a minimum spanning tree.
+- Tracking groups merged over time.
 
-DSU hỗ trợ hợp nhất hiệu quả, nhưng không được thiết kế để tách một tập thành hai tập. Khi một phép union đã diễn ra, cấu trúc chuẩn không lưu đủ thông tin để hoàn tác tùy ý.
+DSU supports merging efficiently, but is not designed to split a set into two sets. Once a union occurs, the standard structure does not store enough information to undo it arbitrarily.
 
-## 2. Biểu diễn mỗi tập bằng một cây
+## 2. Representing Each Set as a Tree
 
-Mỗi tập là một cây có gốc. Mỗi nút lưu chỉ số cha trong mảng `parent`:
+Each set is a rooted tree. Each node stores its parent index in the `parent` array:
 
 ~~~text
-Tập A:                 Tập B:
+Set A:                 Set B:
 
        0                     4
       / \                   /
@@ -42,38 +42,38 @@ parent[2] = 0
 parent[3] = 1
 ~~~
 
-Gốc là đại diện của tập. Quy ước quan trọng:
+The root is the set's representative. Crucial convention:
 
 \[
 parent[root]=root.
 \]
 
-Một phần tử x tìm đại diện bằng cách đi theo chuỗi cha:
+An element x finds its representative by following the parent chain:
 
 \[
 x,\ parent[x],\ parent[parent[x]],\ldots,root.
 \]
 
-Ta dừng khi `parent[x] == x`. Gốc tự trỏ về chính nó, vì vậy không cần dùng `None` để đánh dấu gốc.
+We stop when `parent[x] == x`. A root points to itself, so `None` is not needed to mark roots.
 
-## 3. Các bất biến của rừng DSU
+## 3. DSU Forest Invariants
 
-Một DSU hợp lệ duy trì các tính chất sau:
+A valid DSU maintains these properties:
 
-1. Mỗi phần tử có đúng một con trỏ cha hợp lệ.
-2. Mỗi nút thuộc cùng một thành phần với cha của nó.
-3. Mỗi thành phần là một cây có đúng một gốc.
-4. Gốc là nút duy nhất trong cây thỏa `parent[root] == root`.
-5. Đi theo con trỏ cha từ bất kỳ nút nào cuối cùng cũng tới gốc; không có chu trình gồm nhiều nút.
-6. Hai phần tử thuộc cùng tập khi và chỉ khi chúng có cùng gốc đại diện.
+1. Every element has exactly one valid parent pointer.
+2. Every node belongs to the same component as its parent.
+3. Each component is a tree with exactly one root.
+4. The root is the only node in the tree satisfying `parent[root] == root`.
+5. Following parent pointers from any node eventually reaches a root; there are no multi-node cycles.
+6. Two elements belong to the same set if and only if they have the same representative root.
 
-Path compression, splitting và halving chỉ thay đổi **cách nối các nút trong cùng một cây**. Chúng không chuyển nút sang cây khác và không thay đổi gốc đại diện. Vì vậy chúng không thay đổi quan hệ phân hoạch giữa các phần tử.
+Path compression, splitting, and halving only alter **how nodes are connected within the same tree**. They do not move nodes to a different tree and do not change the representative root. Thus they do not alter the partition relation among elements.
 
-**Phân biệt hai loại cập nhật:** `union` thay đổi phân hoạch bằng cách nối hai gốc; `find` với nén đường đi chỉ thay đổi hình dạng cây bên trong một tập đã tồn tại.
+**Distinguishing two kinds of updates:** `union` changes the partition by connecting two roots; `find` with path compression only reshapes trees within an existing set.
 
-## 4. Find cơ bản: đi cha cho tới gốc
+## 4. Basic Find: Walking Parents to the Root
 
-Trước khi tối ưu, `find` chỉ đọc các con trỏ cha:
+Before optimization, `find` only reads parent pointers:
 
 ~~~python
 def find_basic(parent, x):
@@ -82,7 +82,7 @@ def find_basic(parent, x):
     return x
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 parent = [1, 2, 3, 3]
@@ -92,39 +92,39 @@ parent = [1, 2, 3, 3]
                root
 ~~~
 
-`find_basic(parent, 0)` đi qua 0, 1, 2 rồi trả về 3. Hàm không thay đổi mảng `parent`.
+`find_basic(parent, 0)` visits 0, 1, 2 and returns 3. The function does not modify the `parent` array.
 
-Nếu cây có chiều cao h, một lần find tốn O(h). Nếu union nối gốc tùy ý mà không cân bằng, cây có thể thành một dây dài n nút và find tốn O(n).
+If a tree has height h, one find takes O(h). If union attaches roots arbitrarily without balancing, a tree can become a chain of n nodes and find takes O(n).
 
-## 5. Nén đường đi đầy đủ (full path compression)
+## 5. Full Path Compression
 
-**Path compression** cập nhật mọi nút trên đường tìm về để chúng trỏ thẳng tới gốc. Sau khi gọi `find(x)`, đường đi từ x đã được làm phẳng:
+**Path compression** updates every node along the search path so it points directly to the root. After calling `find(x)`, the path from x has been flattened:
 
 ~~~text
-Trước:
+Before:
 
 0 -> 1 -> 2 -> 3
                ^
               root
 
-Sau find(0):
+After find(0):
 
 0 --------\
 1 ---------+--> 3
 2 --------/
 ~~~
 
-Với ví dụ `parent = [1, 2, 3, 3]`, sau `find(0)`:
+With the example `parent = [1, 2, 3, 3]`, after `find(0)`:
 
 ~~~text
 parent = [3, 3, 3, 3]
 ~~~
 
-Mọi nút trên đường đi ban đầu giờ trỏ trực tiếp tới 3. Các phần tử khác trong cây nhưng không nằm trên đường đi có thể chưa được cập nhật.
+Every node on the original path now points directly to 3. Other elements in the tree not on that path may not have been updated yet.
 
-## 6. Path compression bằng đệ quy
+## 6. Recursive Path Compression
 
-Mã đệ quy thể hiện định nghĩa trực tiếp:
+Recursive code expresses the definition directly:
 
 ~~~python
 def find_compress_recursive(parent, x):
@@ -140,36 +140,36 @@ assert root == 3
 assert parent == [3, 3, 3, 3]
 ~~~
 
-Giải thích dòng cập nhật:
+Explaining the update line:
 
 `parent[x] = find_compress_recursive(parent, parent[x])`
 
-1. Gọi đệ quy trên cha hiện tại của x.
-2. Lời gọi đệ quy tìm được gốc và nén phần còn lại của đường đi.
-3. Gán cha trực tiếp của x bằng gốc vừa tìm.
-4. Trả về gốc.
+1. Recurse on x's current parent.
+2. The recursive call finds the root and compresses the rest of the path.
+3. Assign x's direct parent to the newly found root.
+4. Return the root.
 
-Khi lời gọi đệ quy quay ngược trở lại, từng nút trên stack đều được nối thẳng về cùng một root.
+As the recursive calls unwind back up, every node on the stack is connected directly to the same root.
 
-**Điểm cần lưu ý:** cách đệ quy dùng O(h) call stack cho một đường đi dài h. Nếu cấu trúc có thể chứa cây rất sâu hoặc không có union by size/rank, phiên bản lặp tránh giới hạn độ sâu đệ quy của ngôn ngữ.
+**Note:** the recursive approach uses O(h) call stack space for a path of length h. If the structure can contain very deep trees or lacks union by size/rank, the iterative version avoids language recursion depth limits.
 
-## 7. Full compression bằng hai lượt lặp
+## 7. Two-Pass Iterative Full Compression
 
-Ta có thể đạt kết quả giống đệ quy mà không dùng call stack:
+We can achieve the same result as recursion without using the call stack:
 
-**Lượt 1:** đi theo cha để tìm root.
+**Pass 1:** walk parents to find the root.
 
-**Lượt 2:** đi lại đường cũ, đặt cha của từng nút bằng root.
+**Pass 2:** walk the old path again, setting each node's parent to the root.
 
 ~~~python
 def find_compress_iterative(parent, x):
     root = x
 
-    # Lượt 1: tìm gốc.
+    # Pass 1: find the root.
     while parent[root] != root:
         root = parent[root]
 
-    # Lượt 2: nén mọi nút trên đường về gốc.
+    # Pass 2: compress every node on the path to the root.
     while parent[x] != x:
         next_node = parent[x]
         parent[x] = root
@@ -183,20 +183,20 @@ assert find_compress_iterative(parent, 0) == 3
 assert parent == [3, 3, 3, 3]
 ~~~
 
-Biến `next_node` phải được lưu **trước khi** thay `parent[x]`. Nếu ghi `parent[x] = root` rồi mới lấy `parent[x]` để đi tiếp, ta đã mất liên kết tới nút tiếp theo trên đường cũ và có thể dừng quá sớm.
+The variable `next_node` must be saved **before** changing `parent[x]`. If you write `parent[x] = root` before reading `parent[x]` to advance, you lose the link to the next node on the old path and may stop prematurely.
 
-Hai lượt lặp dùng O(1) bộ nhớ phụ và cập nhật mọi nút trên đường đi. Đây là lựa chọn tốt khi muốn full compression nhưng không muốn dùng đệ quy.
+Two iterative passes use O(1) auxiliary space and update every node on the path. This is a good choice when you want full compression without recursion.
 
-## 8. Path splitting: cập nhật cha thành ông
+## 8. Path Splitting: Updating Parent to Grandparent
 
-**Path splitting** cập nhật cha của mỗi nút đang đi qua thành **ông hiện tại** (grandparent), rồi tiếp tục duyệt từ cha cũ. Như vậy, mỗi nút trên đường đi được xử lý một lần:
+**Path splitting** updates the parent of each traversed node to its **current grandparent**, then continues traversing from the old parent. Thus, every node on the path is processed once:
 
 ~~~text
 parent[x] = parent[parent[x]]
-x = cha cũ của x
+x = old parent of x
 ~~~
 
-Mã:
+Code:
 
 ~~~python
 def find_path_splitting(parent, x):
@@ -212,14 +212,14 @@ assert find_path_splitting(parent, 0) == 3
 assert parent == [2, 3, 3, 3]
 ~~~
 
-Với đường `0 → 1 → 2 → 3`:
+Along path `0 → 1 → 2 → 3`:
 
-1. Đang ở 0: cha cũ là 1, ông là 2. Cập nhật `parent[0] = 2`, rồi đi tiếp từ 1.
-2. Đang ở 1: cha cũ là 2, ông là 3. Cập nhật `parent[1] = 3`, rồi đi tiếp từ 2.
-3. Đang ở 2: cha là 3 và ông cũng là 3. Gán `parent[2] = 3`, rồi đi tới 3.
-4. Ở 3 là root, kết thúc.
+1. At 0: old parent is 1, grandparent is 2. Update `parent[0] = 2`, then continue from 1.
+2. At 1: old parent is 2, grandparent is 3. Update `parent[1] = 3`, then continue from 2.
+3. At 2: parent is 3 and grandparent is also 3. Set `parent[2] = 3`, then move to 3.
+4. At 3 (the root), finish.
 
-Kết quả:
+Result:
 
 ~~~text
 0 -> 2 -> 3
@@ -227,11 +227,11 @@ Kết quả:
 2 ------> 3
 ~~~
 
-Nút 0 không nhất thiết trỏ thẳng tới root sau một lần splitting. Tuy nhiên đường đi của nó đã ngắn hơn; những lần find tiếp theo tiếp tục rút ngắn.
+Node 0 does not necessarily point directly to the root after one splitting call. However, its path is shorter; subsequent finds continue shortening it.
 
-## 9. Path halving: cập nhật và nhảy qua một tầng
+## 9. Path Halving: Updating and Skipping a Level
 
-**Path halving** cũng nối nút đang xét với ông, nhưng sau khi cập nhật, nó chuyển biến hiện tại tới **cha mới** (tức ông cũ). Vì vậy nó thường cập nhật khoảng một nửa số nút trên đường đi:
+**Path halving** also connects the current node to its grandparent, but after the update it moves the current variable to the **new parent** (i.e., the old grandparent). Therefore it typically updates roughly half of the nodes on the path:
 
 ~~~python
 def find_path_halving(parent, x):
@@ -246,47 +246,47 @@ assert find_path_halving(parent, 0) == 3
 assert parent == [2, 2, 3, 3]
 ~~~
 
-Theo đường `0 → 1 → 2 → 3`:
+Along path `0 → 1 → 2 → 3`:
 
-1. Ở 0: cập nhật `parent[0] = 2`; chuyển x từ 0 sang 2.
-2. Ở 2: cập nhật `parent[2] = 3`; chuyển x sang 3.
-3. Ở 3 là root, kết thúc.
+1. At 0: update `parent[0] = 2`; advance x from 0 to 2.
+2. At 2: update `parent[2] = 3`; advance x to 3.
+3. At 3 (the root), finish.
 
-Nút 1 không được cập nhật trong lượt này và vẫn trỏ tới 2. Tuy nhiên, cả 0 và 1 giờ đều cách root ít tầng hơn so với ban đầu.
+Node 1 is not updated in this pass and still points to 2. Nonetheless, both 0 and 1 are now fewer levels away from the root than before.
 
-**Điểm phân biệt:** splitting tiếp tục từ cha cũ; halving tiếp tục từ cha mới sau khi bỏ qua một tầng. Hai vòng lặp trông gần giống nhau nhưng thay đổi những nút khác nhau.
+**Key distinction:** splitting continues from the old parent; halving continues from the new parent after skipping a level. The two loops look nearly identical yet modify different sets of nodes.
 
-## 10. So sánh ba cách cập nhật cha
+## 10. Comparing the Three Parent-Update Strategies
 
-Với cùng một đường ban đầu:
+Starting from the same initial path:
 
 ~~~text
 0 -> 1 -> 2 -> 3(root)
 ~~~
 
-Kết quả sau một lần `find(0)`:
+Result after a single `find(0)`:
 
-| Chiến lược | Mảng parent sau find | Cách tiếp tục |
+| Strategy | parent array after find | How it advances |
 | --- | --- | --- |
-| Full compression | `[3, 3, 3, 3]` | Nén toàn bộ đường về root |
-| Path splitting | `[2, 3, 3, 3]` | Đi tiếp từ cha cũ |
-| Path halving | `[2, 2, 3, 3]` | Đi tiếp từ cha mới (ông cũ) |
+| Full compression | `[3, 3, 3, 3]` | Compresses entire path to root |
+| Path splitting | `[2, 3, 3, 3]` | Continues from old parent |
+| Path halving | `[2, 2, 3, 3]` | Continues from new parent (old grandparent) |
 
-Các chiến lược đều trả về root 3 và giữ nguyên tập hợp. Chúng khác nhau ở số con trỏ được cập nhật trong một lần find và hình dạng cây sau lần gọi đó.
+All three strategies return root 3 and preserve the set. They differ in how many pointers are updated in one find call and the resulting tree shape afterward.
 
-| Tiêu chí | Full compression | Splitting | Halving |
+| Criterion | Full compression | Splitting | Halving |
 | --- | --- | --- | --- |
-| Nút được cập nhật | Mọi nút trên đường | Mọi nút được duyệt | Thường khoảng mỗi nút thứ hai |
-| Số lượt duyệt đường | Hai lượt với bản lặp; một lượt đệ quy | Một lượt | Một lượt, nhảy hai tầng |
-| Kết quả sau một lần find | Các nút trên đường trỏ thẳng root | Đường được rút ngắn từng bước | Đường được rút ngắn từng bước |
-| Bộ nhớ phụ | O(1) với bản lặp; O(h) call stack với đệ quy | O(1) | O(1) |
-| Bảo đảm với union by size/rank | Amortized gần hằng số | Amortized gần hằng số | Amortized gần hằng số |
+| Nodes updated | Every node on path | Every visited node | Typically roughly every other node |
+| Traversal passes | Two passes iteratively; one pass recursively | One pass | One pass, jumping two levels |
+| Result after one find | Nodes on path point straight to root | Path shortened incrementally | Path shortened incrementally |
+| Auxiliary space | O(1) iterative; O(h) call stack recursive | O(1) | O(1) |
+| Guarantee with union by size/rank | Amortized nearly constant | Amortized nearly constant | Amortized nearly constant |
 
-Trong thực tế, splitting và halving thường được chọn vì chỉ cần một lượt duyệt lặp, còn full compression có thể làm đường sau find phẳng hoàn toàn. Hiệu năng thực tế còn phụ thuộc cache, số lần ghi mảng và môi trường chạy.
+In practice, splitting and halving are often chosen because they need only a single iterative pass, whereas full compression completely flattens the path after find. Actual performance also depends on cache behavior, number of array writes, and runtime environment.
 
-## 11. Vì sao thay cha bằng tổ tiên vẫn đúng?
+## 11. Why Is Replacing Parent with an Ancestor Still Correct?
 
-Giả sử x đang trỏ tới cha p, và p trỏ tới ông g:
+Suppose x currently points to parent p, and p points to grandparent g:
 
 ~~~text
     x
@@ -303,31 +303,31 @@ Giả sử x đang trỏ tới cha p, và p trỏ tới ông g:
    root
 ~~~
 
-Vì x, p và g nằm trên cùng một đường cha, chúng thuộc **cùng một thành phần**. Thay `parent[x] = p` bằng `parent[x] = g` chỉ bỏ qua một nút trung gian. x vẫn tới cùng root và không thể sang thành phần khác.
+Because x, p, and g lie on the same parent path, they belong to **the same component**. Replacing `parent[x] = p` with `parent[x] = g` merely skips an intermediate node. x still reaches the same root and cannot cross into another component.
 
-Một cập nhật hợp lệ cần thỏa:
+A valid update must satisfy:
 
-- Đích mới là một tổ tiên của x trong cây trước cập nhật.
-- Đường từ đích mới vẫn dẫn tới root cũ.
-- Không thay con trỏ cha của root.
-- Không tạo cạnh ngược từ tổ tiên xuống hậu duệ.
+- The new target is an ancestor of x in the tree before the update.
+- The path from the new target still leads to the old root.
+- The root's parent pointer is never changed.
+- No backward edge is created from an ancestor down to a descendant.
 
-Full compression, splitting và halving đều chỉ nối tới root hoặc ông là tổ tiên. Vì thế chúng không tạo chu trình và không thay đổi đại diện.
+Full compression, splitting, and halving only link to the root or a grandparent ancestor. Hence they cannot create cycles and cannot change representatives.
 
-**Không được gán cha tùy ý.** Nếu `parent[x]` được đặt thành một nút thuộc cây khác, DSU sẽ hợp nhất hai tập một cách sai lệch dù không có thao tác union.
+**Never assign parents arbitrarily.** If `parent[x]` is set to a node in another tree, DSU will erroneously merge two sets without any union operation.
 
-## 12. Union by size: giữ cây thấp ngay từ đầu
+## 12. Union by Size: Keeping Trees Shallow from the Start
 
-Path compression làm cây thấp dần khi find được gọi. Ta còn có thể tránh tạo cây cao bằng cách luôn nối cây nhỏ vào cây lớn. Đây là **union by size**:
+Path compression makes trees shallower as find is called. We can also prevent tall trees from forming by always attaching the smaller tree into the larger tree. This is **union by size**:
 
-1. Tìm root của a và b.
-2. Nếu hai root giống nhau, hai phần tử đã cùng tập; không làm gì.
-3. So sánh kích thước hai cây.
-4. Đặt root của cây nhỏ làm con của root cây lớn.
-5. Cộng kích thước vào root mới.
+1. Find the roots of a and b.
+2. If the two roots are identical, both elements are already in the same set; do nothing.
+3. Compare the sizes of the two trees.
+4. Make the smaller tree's root a child of the larger tree's root.
+5. Add sizes at the new root.
 
 ~~~text
-Cây A có 2 nút:          Cây B có 4 nút:
+Tree A has 2 nodes:      Tree B has 4 nodes:
 
       rA                       rB
       |                      / | \
@@ -344,16 +344,16 @@ Union(A, B):
        a
 ~~~
 
-Ta nối rA dưới rB vì cây B lớn hơn. Root rB vẫn là đại diện; kích thước mới là 6.
+We attach rA under rB because tree B is larger. Root rB remains the representative; the new size is 6.
 
-Nếu luôn nối cây nhỏ vào cây lớn, chiều cao trước khi nén không vượt O(log n). Lý do: mỗi lần một nút tăng thêm một tầng, kích thước cây chứa nó ít nhất tăng gấp đôi.
+If we always attach the smaller tree into the larger tree, pre-compression height does not exceed O(log n). Reason: every time a node gains one level of depth, the size of the tree containing it at least doubles.
 
-## 13. Union by rank: dùng hạng thay cho kích thước
+## 13. Union by Rank: Using Rank Instead of Size
 
-**Union by rank** lưu một ước lượng giới hạn chiều cao cho mỗi root:
+**Union by rank** stores a height-bounding estimate for each root:
 
-- Nếu rank hai root khác nhau, nối root rank thấp vào root rank cao.
-- Nếu rank bằng nhau, chọn một root làm cha và tăng rank của root đó lên 1.
+- If the two roots have different ranks, attach the lower-rank root to the higher-rank root.
+- If ranks are equal, choose one root as parent and increment that root's rank by 1.
 
 ~~~python
 def union_by_rank(parent, rank, root_a, root_b):
@@ -373,25 +373,25 @@ def union_by_rank(parent, rank, root_a, root_b):
     return root_a
 ~~~
 
-Rank **không còn là chiều cao thực tế chính xác** sau khi path compression làm phẳng cây. Nó là metadata dùng để quyết định hướng nối; giá trị rank chỉ tăng trong trường hợp hai root có rank bằng nhau.
+Rank **is no longer the exact actual height** after path compression flattens the tree. It is metadata used to decide attachment direction; the rank value only increments when two roots have equal rank.
 
-Union by size và union by rank là hai chiến lược thay thế nhau phổ biến. Không cần dùng đồng thời cả hai, dù một triển khai có thể lưu thêm metadata cho mục đích khác.
+Union by size and union by rank are two common alternative strategies. There is no need to use both at the same time, though an implementation may store extra metadata for other purposes.
 
-## 14. Cài đặt DSU hoàn chỉnh với union by size
+## 14. Complete DSU Implementation with Union by Size
 
-Lớp sau cung cấp ba biến thể find để có thể so sánh. `union` dùng full compression; các phương thức find khác vẫn có thể được gọi độc lập để quan sát cập nhật cha.
+The class below provides all three find variants for comparison. `union` uses full compression; the other find methods can still be called independently to observe parent updates.
 
 ~~~python
 class DisjointSet:
     def __init__(self, n):
         if n < 0:
-            raise ValueError("Số phần tử không được âm")
+            raise ValueError("Number of elements must be non-negative")
         self.parent = list(range(n))
         self.size = [1] * n
 
     def _check(self, x):
         if x < 0 or x >= len(self.parent):
-            raise IndexError("Phần tử nằm ngoài miền DSU")
+            raise IndexError("Element out of DSU range")
 
     def find_basic(self, x):
         self._check(x)
@@ -461,14 +461,14 @@ assert dsu.union(3, 4)
 assert dsu.connected(0, 2)
 assert not dsu.connected(0, 4)
 assert dsu.component_size(1) == 3
-assert not dsu.union(0, 2)  # Đã cùng thành phần.
+assert not dsu.union(0, 2)  # Already in the same component.
 ~~~
 
-`size[root]` chỉ có ý nghĩa chính xác tại root. Sau khi một root bị nối vào root khác, không cần cập nhật size của nút không còn là root; `component_size(x)` luôn tìm root trước khi đọc size.
+`size[root]` is meaningful only at roots. After a root is attached to another root, there is no need to update size on the node that is no longer a root; `component_size(x)` always finds the root before reading size.
 
-## 15. Quan sát ba chiến lược trên cùng một cây
+## 15. Observing All Three Strategies on the Same Tree
 
-Để so sánh công bằng, tạo ba mảng parent giống nhau:
+To compare fairly, create three identical parent arrays:
 
 ~~~python
 initial = [1, 2, 3, 3]
@@ -487,13 +487,13 @@ assert parent_split == [2, 3, 3, 3]
 assert parent_half == [2, 2, 3, 3]
 ~~~
 
-Kết quả cho thấy cả ba đều trả về cùng root. Mảng parent khác nhau vì chiến lược cập nhật khác nhau, nhưng mỗi mảng vẫn mô tả cùng một tập hợp.
+The result shows all three return the same root. The parent arrays differ because the update strategies differ, yet each array still describes the exact same set.
 
-Nếu tiếp tục gọi find cho 0, các đường sẽ ngày càng ngắn. Với full compression, 0 đã trỏ thẳng tới root sau lần đầu; với splitting/halving, một lần gọi sau có thể rút ngắn thêm các nút chưa được cập nhật.
+If you continue calling find on 0, paths get shorter and shorter. With full compression, 0 already points straight to the root after the first call; with splitting/halving, a later call can further shorten nodes that were not yet updated.
 
-## 16. Kết hợp find và union trong bài toán thành phần liên thông
+## 16. Combining find and union in the Connected Components Problem
 
-Cho đồ thị vô hướng với n đỉnh, mỗi cạnh (u, v) cho biết hai đỉnh được nối với nhau. Ta khởi tạo DSU với n tập đơn và hợp nhất hai đầu mỗi cạnh:
+Given an undirected graph with n vertices, each edge (u, v) indicates that two vertices are connected. We initialize a DSU with n singleton sets and union the two endpoints of each edge:
 
 ~~~python
 def connected_components_dsu(n, edges):
@@ -516,107 +516,107 @@ assert sorted(sorted(group) for group in groups) == [
 ]
 ~~~
 
-Mỗi cạnh thực hiện một union. Sau khi xử lý cạnh, các đỉnh có cùng root thuộc cùng thành phần liên thông. Duyệt toàn bộ đỉnh và gom theo root tạo ra danh sách thành phần.
+Each edge performs one union. After processing edges, vertices with the same root belong to the same connected component. Iterating over all vertices and grouping by root produces the list of components.
 
-Path compression làm cho những lần tìm root lặp lại nhanh hơn. Tuy nhiên, DSU chỉ quản lý **quan hệ liên thông**, không lưu đường đi cụ thể giữa hai đỉnh. Nếu cần khôi phục một đường đi trong đồ thị, cần cấu trúc lưu cạnh/cha của thuật toán đồ thị riêng.
+Path compression makes repeated root lookups faster. However, DSU only manages **connectivity equivalence**, not specific paths between two vertices. If you need to recover a path in the graph, you need a separate graph algorithm's edge/parent structure.
 
-## 17. Độ phức tạp: vì sao gần như hằng số?
+## 17. Complexity: Why Is It Nearly Constant?
 
-Đặt:
+Let:
 
-- n là số phần tử.
-- m là số thao tác find/union sau khi khởi tạo.
-- h là chiều cao hiện tại của một cây DSU.
-- \(\alpha(n)\) là hàm Ackermann nghịch đảo, tăng cực kỳ chậm.
+- n be the number of elements.
+- m be the number of find/union operations after initialization.
+- h be the current height of a DSU tree.
+- \(\alpha(n)\) be the inverse Ackermann function, which grows extraordinarily slowly.
 
-| Cấu hình | Chi phí find |
+| Configuration | find cost |
 | --- | --- |
-| Không cân bằng, không nén | O(h), có thể O(n) |
-| Union by size/rank, không nén | O(log n) worst-case |
-| Path compression cùng union by size/rank | O(α(n)) khấu hao |
-| Path splitting/halving cùng union by size/rank | O(α(n)) khấu hao |
+| Unbalanced, no compression | O(h), potentially O(n) |
+| Union by size/rank, no compression | O(log n) worst-case |
+| Path compression with union by size/rank | O(α(n)) amortized |
+| Path splitting/halving with union by size/rank | O(α(n)) amortized |
 
-Với union by size/rank kết hợp một trong các kỹ thuật nén đường đi, tổng chi phí cho một chuỗi thao tác là:
+With union by size/rank combined with any of these path-compression techniques, the total cost for a sequence of operations is:
 
 \[
 O((n+m)\alpha(n)).
 \]
 
-Trong thực tế, \(\alpha(n)\) rất nhỏ với mọi kích thước dữ liệu có thể gặp, nên các thao tác thường được xem là gần O(1) khấu hao.
+In practice, \(\alpha(n)\) is very small for all realistic data sizes, so operations are often regarded as nearly O(1) amortized.
 
-**Khấu hao không có nghĩa mọi lần find đều mất O(1).** Một lần đầu tiên trên đường dài vẫn có thể đi qua nhiều cha; chi phí thấp là trung bình trên cả chuỗi thao tác nhờ các lần tìm trước đã làm cây phẳng hơn.
+**Amortized does not mean every single find takes O(1).** A first lookup along a long path can still traverse many parents; the low cost is averaged across the whole operation sequence thanks to earlier lookups flattening the tree.
 
-## 18. Khi nào nên chọn compression, splitting hay halving?
+## 18. When Should You Choose Compression, Splitting, or Halving?
 
-Ba kỹ thuật đều có cùng mục tiêu rút ngắn đường đi. Lựa chọn phụ thuộc cách cài đặt và môi trường:
+All three techniques share the goal of shortening paths. The choice depends on implementation style and environment:
 
-- **Full compression đệ quy:** ngắn, dễ đọc, diễn đạt trực tiếp; call stack tăng theo chiều cao đường đi.
-- **Full compression hai lượt:** không đệ quy, nén mọi nút trên đường về root; phải duyệt đường hai lần.
-- **Path splitting:** một lượt, cập nhật cha cho mọi nút được đi qua; tiếp tục theo cha cũ.
-- **Path halving:** một lượt, cập nhật và nhảy qua một tầng; thường thực hiện ít lần ghi hơn splitting.
+- **Recursive full compression:** short, readable, expresses the idea directly; call stack grows with path height.
+- **Two-pass full compression:** non-recursive, compresses every node on the path to the root; traverses the path twice.
+- **Path splitting:** single pass, updates parent for every traversed node; advances via old parent.
+- **Path halving:** single pass, updates and skips one level; typically performs fewer writes than splitting.
 
-Nếu cần giải thích đơn giản trong bài học, full compression dễ minh họa nhất. Nếu triển khai DSU hiệu năng cao, splitting hoặc halving là những lựa chọn phổ biến. Không có quy tắc rằng một biến thể luôn nhanh nhất trên mọi máy và mọi phân phối thao tác; hãy benchmark nếu hiệu năng thực tế là yếu tố quyết định.
+For simple pedagogical explanations, full compression is easiest to illustrate. For high-performance DSU implementations, splitting or halving are popular choices. There is no universal rule that one variant is always fastest on every machine and workload; benchmark if raw performance is decisive.
 
-## 19. Lỗi thường gặp và cách kiểm tra
+## 19. Common Mistakes and Verification
 
-### Các lỗi thường gặp
+### Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Dừng find khi `parent[x]` khác root nhưng không kiểm tra gốc | Có thể trả về nút trung gian | Lặp tới khi `parent[x] == x` |
-| Nén cha trước khi lưu cha cũ | Mất đường đi để tiếp tục lượt cập nhật | Lưu `next_node` hoặc `old_parent` trước |
-| Nhầm splitting với halving | Cập nhật sai tập nút hoặc vòng lặp đi sai | Splitting đi cha cũ; halving đi cha mới |
-| Gán parent tới một nút tùy ý | Có thể hợp nhất nhầm hai tập hoặc tạo chu trình | Chỉ nối tới tổ tiên trong cùng cây |
-| Thay parent của root | Làm mất điều kiện root tự làm cha | Root luôn giữ `parent[root] == root` |
-| Cập nhật size tại nút không phải root rồi đọc nó | Trả kích thước thành phần sai | Chỉ đọc size sau khi tìm root |
-| Dùng compression nhưng union nối root tùy ý | Cây có thể vẫn rất sâu trước lần find | Kết hợp union by size/rank |
-| Cho rằng rank là chiều cao thực sau compression | Dùng metadata sai trong union | Rank là giới hạn/ước lượng, không giảm sau nén |
-| Dùng DSU để tách tập | Không thể khôi phục quan hệ trước union | Chọn cấu trúc khác nếu cần delete/rollback |
-| Cho rằng DSU lưu đường đi đồ thị | Không truy xuất được các cạnh trên đường | Lưu adjacency/parent của thuật toán riêng |
-| Không kiểm tra chỉ số phần tử | Truy cập mảng ngoài phạm vi | Xác thực miền chỉ số ở API |
+| Stopping find when `parent[x]` differs from root without checking root | Can return an intermediate node | Loop until `parent[x] == x` |
+| Overwriting parent before saving old parent | Loses path to continue update pass | Save `next_node` or `old_parent` first |
+| Confusing splitting with halving | Updates wrong nodes or loops wrongly | Splitting advances via old parent; halving via new parent |
+| Setting parent to an arbitrary node | Can wrongly merge two sets or form a cycle | Only link to an ancestor in the same tree |
+| Changing the root's parent | Breaks self-parenting root invariant | Root always keeps `parent[root] == root` |
+| Updating size at a non-root node and reading it | Returns wrong component size | Read size only after finding root |
+| Using compression while unioning roots arbitrarily | Trees may remain very deep before find | Pair with union by size/rank |
+| Assuming rank is actual height after compression | Uses stale metadata in union | Rank is a bound/estimate, never decremented after compression |
+| Using DSU to split sets | Cannot restore pre-union relationships | Choose another structure if delete/rollback is needed |
+| Assuming DSU stores graph paths | Cannot retrieve edges on a path | Store adjacency/parents of a graph algorithm separately |
+| Not validating element indices | Out-of-bounds array access | Validate index range in the API |
 
-### Checklist kiểm tra
+### Verification Checklist
 
-Sau một chuỗi union/find:
+After a sequence of union/find calls:
 
-1. Mọi `parent[x]` đều là chỉ số hợp lệ.
-2. Mọi root tự trỏ về chính nó.
-3. Đi theo parent từ mỗi phần tử đều kết thúc ở một root.
-4. Find trước và sau compression trả cùng root.
-5. Compression/splitting/halving không làm thay đổi kết quả `connected(a, b)`.
-6. Union hai phần tử cùng tập không làm thay đổi số thành phần.
-7. Union hai tập khác nhau làm số thành phần giảm đúng một.
-8. `size[root]` bằng số phần tử thực tế của thành phần nếu triển khai duy trì size.
+1. Every `parent[x]` is a valid index.
+2. Every root points to itself.
+3. Following parent from every element ends at a root.
+4. Find before and after compression returns the same root.
+5. Compression/splitting/halving does not alter `connected(a, b)` results.
+6. Unioning two elements in the same set does not change the component count.
+7. Unioning two distinct sets decreases the component count by exactly one.
+8. `size[root]` equals the actual number of elements in the component if size is maintained.
 
-## 20. Quy trình áp dụng và câu hỏi tự kiểm tra
+## 20. Application Workflow and Self-Check Questions
 
-Khi triển khai DSU:
+When implementing DSU:
 
-1. **Khởi tạo:** mỗi phần tử là root của tập riêng, `parent[x] = x`.
-2. **Tìm đại diện:** đi theo parent tới root.
-3. **Chọn chiến lược find:** full compression, splitting hoặc halving.
-4. **Cập nhật cha an toàn:** chỉ nối một nút tới root/tổ tiên cùng cây; lưu cha cũ trước khi ghi đè.
-5. **Hợp nhất:** tìm hai root; nếu khác nhau, nối cây nhỏ vào cây lớn hoặc dùng rank.
-6. **Duy trì metadata:** size chỉ đọc tại root; rank tăng khi hai root có rank bằng nhau.
-7. **Kiểm tra:** xác nhận các lần find trước/sau nén trả cùng đại diện và quan hệ connected không đổi.
-8. **Phân tích chuỗi thao tác:** dùng O(α(n)) khấu hao khi kết hợp nén đường đi với union by size/rank.
+1. **Initialize:** every element is the root of its own set, `parent[x] = x`.
+2. **Find representative:** follow parent to root.
+3. **Choose find strategy:** full compression, splitting, or halving.
+4. **Update parent safely:** link a node only to the root or an ancestor in the same tree; save old parent before overwriting.
+5. **Merge:** find both roots; if different, attach smaller tree to larger tree or use rank.
+6. **Maintain metadata:** read size only at roots; increment rank when two roots have equal rank.
+7. **Verify:** confirm finds before/after compression return the same representative and connected relations stay unchanged.
+8. **Analyze sequence:** use O(α(n)) amortized when combining path compression with union by size/rank.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao DSU được biểu diễn bằng một rừng cây thay vì một cây duy nhất?
-2. Điều kiện nào nhận biết root trong mảng parent?
-3. Find cơ bản có thể tốn O(n) trong trường hợp nào?
-4. Full path compression cập nhật những nút nào?
-5. Vì sao bản đệ quy cần gán `parent[x]` sau khi lời gọi find trên cha trả về?
-6. Bản full compression hai lượt cần lưu biến nào để không mất đường cũ?
-7. Path splitting khác path halving ở câu lệnh cập nhật và bước tiến của x ra sao?
-8. Với đường 0 → 1 → 2 → 3, mảng parent thay đổi thế nào sau mỗi biến thể?
-9. Vì sao nối x tới ông vẫn giữ nguyên thành phần của x?
-10. Union by size bảo đảm chiều cao O(log n) bằng lập luận kích thước tăng gấp đôi như thế nào?
-11. Rank có còn là chiều cao thực của cây sau path compression không?
-12. Vì sao cần kết hợp union by size/rank với nén đường đi để có O(α(n)) khấu hao?
-13. Tại sao một lần find riêng lẻ vẫn có thể phải đi qua nhiều nút?
-14. DSU có thể hỗ trợ tách một tập sau union không? Vì sao?
-15. Vì sao DSU trả lời được hai đỉnh có cùng thành phần nhưng không khôi phục đường đi cụ thể giữa chúng?
+1. Why is DSU represented by a forest of trees rather than a single tree?
+2. What condition identifies a root in the parent array?
+3. Under what condition can basic find take O(n)?
+4. Which nodes does full path compression update?
+5. Why must the recursive version assign `parent[x]` after the recursive find call on the parent returns?
+6. Which variable must the two-pass full compression version save so it does not lose the old path?
+7. How does path splitting differ from path halving in its update statement and advancement of x?
+8. Given path 0 → 1 → 2 → 3, how does the parent array change under each variant?
+9. Why does linking x to its grandparent still preserve x's component?
+10. How does union by size guarantee O(log n) height using the doubling-size argument?
+11. Is rank still the tree's actual height after path compression?
+12. Why must union by size/rank be combined with path compression to obtain O(α(n)) amortized?
+13. Why can an individual find call still traverse many nodes?
+14. Can DSU support splitting a set after union? Why?
+15. Why can DSU answer whether two vertices are in the same component yet cannot reconstruct a specific path between them?
 
-**Ghi nhớ:** DSU biểu diễn mỗi tập bằng một cây, trong đó **root tự làm cha và là đại diện**. Full path compression nối mọi nút trên đường tìm thẳng về root; path splitting nối nút hiện tại tới ông rồi đi tiếp theo cha cũ; path halving cũng nối tới ông nhưng nhảy tiếp theo cha mới. Mọi cập nhật đều phải trỏ tới một tổ tiên trong cùng cây để giữ nguyên thành phần. Kết hợp một trong các kỹ thuật này với **union by size hoặc rank** cho chi phí **O(α(n)) khấu hao** trên một chuỗi thao tác.
+**Key Takeaways:** DSU represents each set as a tree in which **the root serves as its own parent and is the representative**. Full path compression links every node along the search path directly to the root; path splitting links the current node to its grandparent and advances via the old parent; path halving also links to the grandparent but jumps forward via the new parent. Every update must point to an ancestor in the same tree to preserve set membership. Combining any of these techniques with **union by size or rank** achieves **O(α(n)) amortized** cost over a sequence of operations.

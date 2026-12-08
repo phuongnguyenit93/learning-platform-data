@@ -1,10 +1,10 @@
-# Khai báo properties và tái sử dụng giá trị bằng biểu thức ${...} trong Maven
+# Declaring Properties and Reusing Values with `${...}` Expressions in Maven
 
-## 1. Properties dùng để làm gì trong mô hình Maven?
+## 1. What Are Properties Used For in the Maven Model?
 
-Trong Maven, **property** là một giá trị có tên để dùng lại trong cấu hình build. Thay vì lặp nhiều lần phiên bản dependency, mức Java hoặc tên hiển thị của ứng dụng, ta khai báo giá trị ở một nơi rồi tham chiếu bằng biểu thức **`${ten.property}`**.
+In Maven, a **property** is a named value used for reuse in build configuration. Instead of repeating a dependency version, Java level, or application display name multiple times, you declare the value in one place and reference it using the **`${property.name}`** expression.
 
-Ví dụ một phần trong `pom.xml`:
+Example excerpt in `pom.xml`:
 
 ~~~xml
 <properties>
@@ -13,7 +13,7 @@ Ví dụ một phần trong `pom.xml`:
 </properties>
 ~~~
 
-Ở một vị trí khác trong cùng POM có thể viết:
+Elsewhere in the same POM, you can write:
 
 ~~~xml
 <dependency>
@@ -24,47 +24,47 @@ Ví dụ một phần trong `pom.xml`:
 </dependency>
 ~~~
 
-Maven dùng `5.11.4` khi xử lý dependency vì `junit.version` đã được định nghĩa. Tương tự, `${java.release}` có thể được dùng trong tham số của Maven Compiler Plugin.
+Maven uses `5.11.4` when processing the dependency because `junit.version` has been defined. Similarly, `${java.release}` can be used in a parameter of the Maven Compiler Plugin.
 
-**Ba ý cần nhớ ngay:**
+**Three points to remember right away:**
 
-1. `<properties>` thuộc **Project Object Model (POM)** và thường chứa các giá trị build có thể chia sẻ.
-2. `${...}` là cú pháp nội suy tại thời điểm **Maven xử lý mô hình/cấu hình**; bản thân Java không hiểu nó như cú pháp Java.
-3. Việc thay `${...}` bên trong **tệp resource** như `app.properties` là một bước khác, gọi là *resource filtering*; nó chỉ diễn ra khi thư mục/tệp được cấu hình cho phép filtering.
+1. `<properties>` belongs to the **Project Object Model (POM)** and typically holds build values that can be shared.
+2. `${...}` is interpolation syntax evaluated when **Maven processes the model/configuration**; Java itself does not understand it as Java syntax.
+3. Replacing `${...}` inside a **resource file** such as `app.properties` is a different step, called *resource filtering*; it only happens when the directory/file is configured to allow filtering.
 
-Đừng nhầm `<properties>` trong POM với `java.util.Properties` của Java: cả hai đều là cách làm việc với key-value, nhưng một bên thuộc quá trình Maven build, còn bên kia là API để chương trình đọc dữ liệu khi chạy.
+Do not confuse `<properties>` in a POM with Java's `java.util.Properties`: both are ways of working with key-value pairs, but one belongs to the Maven build process, while the other is an API for the program to read data at runtime.
 
-## 2. Những nguồn property thường gặp
+## 2. Common Property Sources
 
-Maven có thể lấy giá trị từ nhiều nguồn. Cách tham chiếu giúp phân biệt chúng:
+Maven can retrieve values from multiple sources. The reference form helps distinguish them:
 
-| Nguồn | Biểu thức mẫu | Ý nghĩa |
+| Source | Example Expression | Meaning |
 | --- | --- | --- |
-| Khai báo tùy chỉnh trong `<properties>` | `${app.title}`, `${junit.version}` | Giá trị do dự án/parent/profile đặt tên |
-| Trường của mô hình dự án | `${project.groupId}`, `${project.artifactId}`, `${project.version}` | Tọa độ và metadata hiện hành của project |
-| Thư mục dự án | `${project.basedir}` | Thư mục gốc của project hiện tại |
-| Biến môi trường | `${env.JAVA_HOME}`, `${env.PATH}` | Giá trị từ môi trường của tiến trình Maven |
-| Maven settings | `${settings.offline}` | Thông tin tương ứng trong `settings.xml`, khi được mô hình hỗ trợ |
-| Java system properties | `${java.home}`, `${user.home}` | Các thuộc tính của JVM chạy Maven |
-| Tham số CLI | `mvn -Dapp.title=DemoCLI package` | Giá trị người dùng cấp cho lần chạy đó |
+| Custom declaration in `<properties>` | `${app.title}`, `${junit.version}` | Values named by the project/parent/profile |
+| Project model fields | `${project.groupId}`, `${project.artifactId}`, `${project.version}` | Current coordinates and metadata of the project |
+| Project directory | `${project.basedir}` | Root directory of the current project |
+| Environment variables | `${env.JAVA_HOME}`, `${env.PATH}` | Values from the Maven process's environment |
+| Maven settings | `${settings.offline}` | Corresponding information in `settings.xml`, when supported by the model |
+| Java system properties | `${java.home}`, `${user.home}` | Properties of the JVM running Maven |
+| CLI arguments | `mvn -Dapp.title=DemoCLI package` | Value provided by the user for that specific run |
 
-Một số tên là **đường dẫn trong mô hình** (`project.version`), không phải key tùy ý phải khai báo trong `<properties>`. Ví dụ, POM có `<version>1.0.0</version>` thì `${project.version}` biểu thị `1.0.0` đối với project hiện tại. Với module kế thừa, giá trị model tương ứng với module đang xử lý, không mặc nhiên là version của mọi module khác.
+Some names are **paths in the model** (`project.version`), not arbitrary keys that must be declared in `<properties>`. For example, if a POM has `<version>1.0.0</version>`, then `${project.version}` represents `1.0.0` for the current project. With inherited modules, model values correspond to the module currently being processed, not automatically to the version of every other module.
 
-Dấu chấm trong một property tùy chỉnh như `junit.version` là **một phần của tên key**, không yêu cầu phải tạo XML lồng nhiều cấp. Chữ hoa/chữ thường có ý nghĩa: `${app.title}` và `${app.Title}` không nên được coi là cùng key. Với biến môi trường, sự khác biệt tên và cách hệ điều hành quy chuẩn hóa biến cũng có thể ảnh hưởng kết quả; cần xem môi trường thực chạy Maven.
+The dot in a custom property like `junit.version` is **part of the key name** and does not require creating nested XML tags. Case matters: `${app.title}` and `${app.Title}` should not be treated as the same key. For environment variables, differences in naming and how the operating system normalizes variables can also affect the result; check the actual environment running Maven.
 
-**Đừng coi `${java.version}` và `${maven.compiler.release}` là một:** `java.version` có thể là Java system property mô tả JVM chạy Maven hoặc một key dự án tự đặt (tùy ngữ cảnh); còn `maven.compiler.release` được Compiler Plugin hỗ trợ để cấu hình mức Java mục tiêu. Khai báo `<maven.compiler.release>17</maven.compiler.release>` không tự cài JDK 17.
+**Do not treat `${java.version}` and `${maven.compiler.release}` as the same:** `java.version` can be a Java system property describing the JVM running Maven or a project-defined key (depending on context); whereas `maven.compiler.release` is supported by the Compiler Plugin to configure the target Java level. Declaring `<maven.compiler.release>17</maven.compiler.release>` does not automatically install JDK 17.
 
-## 3. Dự án thực hành Java 17: một chỗ khai báo, nhiều chỗ sử dụng
+## 3. Java 17 Hands-On Project: Declare Once, Use in Many Places
 
-Ta tạo project `properties-lab`. Nó minh họa đồng thời:
+Let's create the `properties-lab` project. It demonstrates simultaneously:
 
-- Khai báo property để kiểm soát mức Java và phiên bản JUnit.
-- Dùng `${junit.version}` trong khai báo dependency.
-- Dùng `${app.title}` và `${project.version}` trong một tệp cấu hình được **filter lúc build**.
-- Chạy Java đọc tệp kết quả bằng `java.util.Properties` để thấy giá trị thực.
-- Thử thay `app.title` bằng tham số `-D` mà không sửa POM.
+- Declaring properties to control the Java level and JUnit version.
+- Using `${junit.version}` in a dependency declaration.
+- Using `${app.title}` and `${project.version}` in a configuration file **filtered at build time**.
+- Running Java to read the resulting file with `java.util.Properties` to see the actual values.
+- Trying to change `app.title` via a `-D` argument without editing the POM.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 properties-lab/
@@ -77,9 +77,9 @@ properties-lab/
         └── java/example/AppTest.java
 ~~~
 
-Thư mục `filtered-resources` được đặt riêng có chủ ý để chỉ filter đúng file văn bản cần thay thế. Ảnh, font, file nhị phân hoặc tài nguyên có cú pháp `${...}` riêng của framework không nên bị filter một cách vô tình.
+The `filtered-resources` directory is placed separately on purpose so that only the text file needing replacement is filtered. Images, fonts, binary files, or resources with a framework's own `${...}` syntax should not be filtered accidentally.
 
-### 3.1. `pom.xml` đầy đủ
+### 3.1. Full `pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -143,18 +143,18 @@ Thư mục `filtered-resources` được đặt riêng có chủ ý để chỉ 
 </project>
 ~~~
 
-Giải thích những chỗ quan trọng:
+Explanation of key parts:
 
-- `<junit.version>5.11.4</junit.version>` là key tự khai báo, được dùng ở `<dependency><version>${junit.version}</version>`.
-- `<maven.compiler.release>17</maven.compiler.release>` là property **được Compiler Plugin nhận diện trực tiếp**; không cần thêm `<release>${maven.compiler.release}</release>` trong ví dụ này.
-- `<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>` định hướng encoding khi compiler/resources plugin sử dụng property này.
-- `<app.title>Ứng dụng Maven</app.title>` là property **do dự án đặt tên**; Maven không tự lấy tên đó để đổi tên artifact hay in trên console.
-- Với `<filtering>true</filtering>` trên đúng `src/main/filtered-resources`, Maven Resources Plugin thay các placeholder được nhận diện khi copy file vào `target/classes`. Thư mục `src/main/resources`, nếu tồn tại, được copy không filtering.
-- Ba plugin có version cụ thể để ví dụ dễ tái lập; phiên bản ở đây phục vụ minh họa chứ không phải lời khẳng định chúng mới nhất.
+- `<junit.version>5.11.4</junit.version>` is a custom-declared key, used at `<dependency><version>${junit.version}</version>`.
+- `<maven.compiler.release>17</maven.compiler.release>` is a property **directly recognized by the Compiler Plugin**; there is no need to add `<release>${maven.compiler.release}</release>` in this example.
+- `<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>` sets the encoding when the compiler/resources plugins use this property.
+- `<app.title>Ứng dụng Maven</app.title>` is a **project-named** property; Maven does not automatically use that name to rename the artifact or print it to the console.
+- With `<filtering>true</filtering>` specifically on `src/main/filtered-resources`, the Maven Resources Plugin replaces recognized placeholders when copying the file into `target/classes`. The `src/main/resources` directory, if present, is copied without filtering.
+- The three plugins have specific versions so the example is easy to reproduce; the versions here are for illustration rather than claiming they are the latest.
 
-### 3.2. Tệp nguồn resource với biểu thức `${...}`
+### 3.2. Resource Source File with `${...}` Expressions
 
-Tạo `src/main/filtered-resources/app.properties` với **đúng** nội dung:
+Create `src/main/filtered-resources/app.properties` with this **exact** content:
 
 ~~~properties
 display.name=${app.title}
@@ -162,7 +162,7 @@ build.version=${project.version}
 artifact.id=${project.artifactId}
 ~~~
 
-Các biểu thức này **chưa** phải giá trị cuối cùng. Khi chạy `mvn process-resources` hoặc một pha sau nó như `package`, Maven Resources Plugin xử lý và tạo `target/classes/app.properties` tương đương:
+These expressions are **not yet** the final values. When running `mvn process-resources` or a later phase such as `package`, the Maven Resources Plugin processes and creates `target/classes/app.properties` equivalent to:
 
 ~~~properties
 display.name=Ứng dụng Maven
@@ -170,13 +170,13 @@ build.version=1.0.0
 artifact.id=properties-lab
 ~~~
 
-Nội dung ví dụ trên là **kết quả dự kiến của quá trình filtering**. Project property `app.title` tạo ra tên hiển thị, còn hai giá trị `project.version` và `project.artifactId` lấy từ POM hiện hành. Maven không chỉnh sửa tệp nguồn trong `src/main/filtered-resources`; nó tạo bản sao đã được xử lý trong output directory.
+The example content above is the **expected result of the filtering process**. The project property `app.title` produces the display name, while `project.version` and `project.artifactId` come from the current POM. Maven does not edit the source file in `src/main/filtered-resources`; it creates a processed copy in the output directory.
 
-Nếu không bật filtering, file chỉ được copy và thường vẫn chứa nguyên chuỗi `${app.title}`. Vì thế thấy placeholder xuất hiện trong file `target/classes/app.properties` là dấu hiệu cần kiểm tra cấu hình filtering hoặc tên property.
+If filtering is not enabled, the file is simply copied and will usually still contain the literal string `${app.title}`. Therefore, seeing a placeholder appear in `target/classes/app.properties` is a sign to check the filtering configuration or property name.
 
-### 3.3. Chương trình Java đọc kết quả sau filtering
+### 3.3. Java Program Reading the Filtered Result
 
-Tạo `src/main/java/example/App.java`:
+Create `src/main/java/example/App.java`:
 
 ~~~java
 package example;
@@ -213,13 +213,13 @@ public final class App {
 }
 ~~~
 
-Mã dùng `Properties.load(Reader)` với `StandardCharsets.UTF_8` để đọc chính xác chuỗi tiếng Việt của ví dụ. `Properties.load(InputStream)` truyền thống diễn giải byte theo ISO-8859-1, vì vậy sẽ không tương đương nếu tài nguyên chứa Unicode UTF-8 như `Ứng dụng Maven`.
+The code uses `Properties.load(Reader)` with `StandardCharsets.UTF_8` to accurately read the Vietnamese string in the example. The traditional `Properties.load(InputStream)` interprets bytes as ISO-8859-1, so it would not be equivalent if the resource contains UTF-8 Unicode such as `Ứng dụng Maven`.
 
-Java chỉ nhìn thấy **bản app.properties đã copy vào classpath**. Lớp `App` không gọi Maven và không phân tích `${...}` khi chạy; toàn bộ interpolation đã được Maven làm trước đó ở build time.
+Java only sees **the copy of `app.properties` copied onto the classpath**. The `App` class does not call Maven and does not parse `${...}` at runtime; all interpolation was performed earlier by Maven at build time.
 
-### 3.4. Unit test xác nhận thuộc tính được tạo ra
+### 3.4. Unit Test Verifying the Generated Properties
 
-Tạo `src/test/java/example/AppTest.java`:
+Create `src/test/java/example/AppTest.java`:
 
 ~~~java
 package example;
@@ -245,70 +245,70 @@ class AppTest {
 }
 ~~~
 
-Test không khóa tên hiển thị thành một chuỗi cố định, vì phần sau sẽ thay nó bằng `-Dapp.title=DemoCLI`. Test vẫn xác nhận dữ liệu có giá trị và phiên bản/artifact khớp mô hình. JUnit sử dụng dependency test-scoped; khi chạy `java -cp target/classes example.App` ta không cần nạp JUnit.
+The test does not lock the display name to a fixed string, because the next section will replace it using `-Dapp.title=DemoCLI`. The test still verifies that the data has a value and that the version/artifact match the model. JUnit uses a test-scoped dependency; when running `java -cp target/classes example.App`, JUnit does not need to be loaded.
 
-### 3.5. Build và quan sát đầu ra
+### 3.5. Build and Observe Output
 
-Tại thư mục chứa POM:
+In the directory containing the POM:
 
 ~~~bash
 mvn -B -ntp clean package
 java -cp target/classes example.App
 ~~~
 
-Yêu cầu JDK 17+ và Maven hoạt động. Với các tệp đúng như trên, Maven chạy goal resources, compile, test và jar; lần build hợp lệ kết thúc bằng `BUILD SUCCESS`.
+Requires JDK 17+ and a working Maven installation. With the files as above, Maven runs the resources, compile, test, and jar goals; a valid build ends with `BUILD SUCCESS`.
 
-**Stdout chính xác của lệnh Java thứ hai:**
+**Exact stdout of the second Java command:**
 
 ~~~text
 Ứng dụng Maven
 version=1.0.0
 ~~~
 
-Lưu ý `mvn clean package` **không tự gọi** `main` của `App`. Hai dòng trên chỉ xuất hiện khi lệnh `java` riêng được chạy. Có thể xem tệp đã được lọc bằng công cụ đọc file `target/classes/app.properties` và so sánh với bản nguồn để thấy rõ sự thay thế.
+Note that `mvn clean package` **does not automatically invoke** `App`'s `main` method. Those two lines only appear when the separate `java` command is run. You can inspect the filtered file using a file-reading tool on `target/classes/app.properties` and compare it with the source version to clearly see the substitution.
 
-## 4. Ghi đè một property cho từng lần chạy bằng `-D`
+## 4. Overriding a Property Per Run with `-D`
 
-Không cần sửa POM để đổi tên hiển thị trong lần build thử nghiệm:
+You do not need to edit the POM to change the display name in a test build:
 
 ~~~bash
 mvn -B -ntp -Dapp.title=DemoCLI clean package
 java -cp target/classes example.App
 ~~~
 
-Trong ví dụ này, Maven Resources Plugin nhận **user property** từ dòng lệnh; đối với resource filtering, giá trị `-Dapp.title=DemoCLI` được ưu tiên hơn giá trị mặc định `<app.title>Ứng dụng Maven</app.title>` của POM. File output vì thế chứa `display.name=DemoCLI`.
+In this example, the Maven Resources Plugin receives a **user property** from the command line; for resource filtering, the `-Dapp.title=DemoCLI` value takes precedence over the POM's default `<app.title>Ứng dụng Maven</app.title>`. The output file therefore contains `display.name=DemoCLI`.
 
-Stdout của chương trình sau lệnh build mới:
+Stdout of the program after the new build command:
 
 ~~~text
 DemoCLI
 version=1.0.0
 ~~~
 
-`-Dkey=value` phải được truyền nguyên vẹn thành một đối số. Với giá trị chứa khoảng trắng, cách quote phụ thuộc shell, ví dụ trên Bash dùng `'-Dapp.title=Demo CLI'`. Trong Windows PowerShell, nên đặt cả đối số trong dấu nháy kép: `"-Dapp.title=Demo CLI"`. Nếu dùng Maven Wrapper, các tùy chọn vẫn được Maven nhận theo cách tương tự.
+`-Dkey=value` must be passed intact as a single argument. For values containing spaces, quoting depends on the shell—for instance, on Bash use `'-Dapp.title=Demo CLI'`. In Windows PowerShell, wrap the entire argument in double quotes: `"-Dapp.title=Demo CLI"`. If using Maven Wrapper, options are still received by Maven in the same way.
 
-**Phạm vi thay đổi:** `-D` chỉ cấp giá trị cho lần thực thi Maven đó; nó không sửa `pom.xml` gốc. Dù vậy, giá trị mới **có thể được đóng vào artifact** khi resource filtering diễn ra. Nếu build ở CI, hãy lưu lại tập property không nhạy cảm được dùng để bảo đảm artifact có cấu hình đúng môi trường.
+**Scope of change:** `-D` only supplies a value for that Maven execution; it does not modify the source `pom.xml`. Even so, the new value **can be packaged into the artifact** when resource filtering occurs. If building in CI, record the set of non-sensitive properties used to ensure the artifact has the right configuration for the environment.
 
-Không suy rộng quy tắc ưu tiên của resource filtering sang mọi trường hợp mô hình Maven: các biểu thức đặc biệt `${project.*}`, parent/child resolution và một số phần tử được Maven xử lý sớm có quy tắc riêng. Đặc biệt, không trông đợi `-Dproject.version=...` hay `-DartifactId=...` là cách chuẩn để đổi tọa độ dự án.
+Do not generalize the precedence rules of resource filtering to every Maven model case: special expressions like `${project.*}`, parent/child resolution, and certain elements processed early by Maven have their own rules. In particular, do not expect `-Dproject.version=...` or `-DartifactId=...` to be a standard way to change project coordinates.
 
-## 5. Phân biệt tham chiếu trong POM và lọc tệp tài nguyên
+## 5. Distinguishing POM References from Resource File Filtering
 
-Có hai tình huống sử dụng `${...}` rất khác nhau:
+There are two very different scenarios for using `${...}`:
 
-| Tình huống | Nơi chứa biểu thức | Ai xử lý? | Khi nào? |
+| Scenario | Where the Expression Lives | Who Processes It? | When? |
 | --- | --- | --- | --- |
-| Property interpolation trong POM | Ví dụ `<version>${junit.version}</version>` của dependency | Maven model builder/configuration | Trong quá trình đọc, xây dựng mô hình và cấu hình goal |
-| Resource filtering | Ví dụ `display.name=${app.title}` | Maven Resources Plugin/Maven Filtering | Khi copy nguồn text được đánh dấu `filtering=true` |
-| Giá trị trong mã Java | Ví dụ `String text = "${app.title}";` | Không ai tự thay chỉ vì có Maven | Java nhận literal string trừ khi có cơ chế khác được cấu hình |
-| Giá trị trong config runtime của framework | Ví dụ Spring placeholder `${PORT:8080}` | Framework có thể xử lý lúc khởi động | Runtime, **không mặc nhiên** là Maven |
+| Property interpolation in POM | E.g., `<version>${junit.version}</version>` of a dependency | Maven model builder/configuration | While reading, building the model, and configuring goals |
+| Resource filtering | E.g., `display.name=${app.title}` | Maven Resources Plugin/Maven Filtering | When copying text sources marked `filtering=true` |
+| Value in Java code | E.g., `String text = "${app.title}";` | Nobody replaces it automatically just because Maven is used | Java receives a literal string unless another mechanism is configured |
+| Value in framework runtime config | E.g., Spring placeholder `${PORT:8080}` | The framework may process it at startup | Runtime, **not automatically** Maven |
 
-Nếu bạn ghi `${app.title}` trong tệp Java và biên dịch bình thường, Maven **không thay nội dung string literal** trong mã Java. Tương tự, một tệp `application.properties` có placeholder do Spring xử lý lúc runtime không nhất thiết nên bật Maven filtering. Hai tầng có thể dùng cú pháp trùng nhau và gây thay thế ngoài ý muốn.
+If you write `${app.title}` in a Java file and compile normally, Maven **does not replace string literal contents** in Java code. Similarly, an `application.properties` file containing placeholders processed by Spring at runtime should not necessarily have Maven filtering enabled. Two layers can share the same syntax and cause unintended substitutions.
 
-**Khuyến nghị:** chỉ filter những file text thực sự cần giá trị tại build time, hoặc dùng delimiter riêng như `@app.title@` cho Maven trong một thư mục được cấu hình rõ ràng. Không bật filtering hàng loạt trên toàn bộ tree resources chỉ để thay một giá trị.
+**Recommendation:** only filter text files that truly need build-time values, or use a separate delimiter such as `@app.title@` for Maven in an explicitly configured directory. Do not enable filtering wholesale across the entire resources tree just to replace a single value.
 
-## 6. Sử dụng giá trị từ project, system, environment và settings
+## 6. Using Values from Project, System, Environment, and Settings
 
-Một số ví dụ phổ biến bên trong POM hoặc cấu hình plugin:
+Some common examples inside a POM or plugin configuration:
 
 ~~~xml
 <properties>
@@ -317,22 +317,22 @@ Một số ví dụ phổ biến bên trong POM hoặc cấu hình plugin:
 </properties>
 ~~~
 
-`${project.basedir}` thường giúp biểu diễn đường dẫn tương đối theo project hiện tại. Trong multi-module reactor, project/module đang được thực thi có `project.basedir` và `project.artifactId` riêng. Tránh hardcode đường dẫn tuyệt đối của máy lập trình viên vào POM.
+`${project.basedir}` commonly helps express paths relative to the current project. In a multi-module reactor, the project/module currently executing has its own `project.basedir` and `project.artifactId`. Avoid hardcoding absolute paths from a developer's machine into the POM.
 
-Ví dụ về `env` và Java system property:
+Examples of `env` and Java system properties:
 
-- `${env.JAVA_HOME}`: giá trị biến môi trường mà tiến trình Maven thấy, nếu được thiết lập.
-- `${env.CI}`: biến môi trường tùy hệ thống CI; có thể hoàn toàn không tồn tại ở máy local.
-- `${java.home}`: đường dẫn Java home của JVM đang chạy Maven; không nhất thiết trùng từng ký tự với biến `JAVA_HOME`.
-- `${settings.offline}`: giá trị thiết lập offline trong Maven settings hiệu lực.
+- `${env.JAVA_HOME}`: the environment variable value seen by the Maven process, if set.
+- `${env.CI}`: an environment variable depending on the CI system; it may not exist at all on a local machine.
+- `${java.home}`: the Java home path of the JVM running Maven; it does not necessarily match the `JAVA_HOME` variable character for character.
+- `${settings.offline}`: the offline setting value in the effective Maven settings.
 
-**Không dựa vào sự tồn tại của biến môi trường không bắt buộc.** Nếu không có giá trị hoặc tên tham chiếu bị viết sai, một placeholder có thể không được thay theo cách bạn chờ đợi. Sử dụng default được khai báo rõ ở POM/profile hoặc fail build bằng quy tắc kiểm tra thích hợp nếu đầu vào là bắt buộc.
+**Do not rely on the existence of optional environment variables.** If no value is present or the reference name is misspelled, a placeholder may not be replaced the way you expect. Use an explicitly declared default in the POM/profile or fail the build with an appropriate validation rule if the input is required.
 
-Các biểu thức project built-in như `${project.version}` không cần thêm `<project.version>` vào `<properties>`; chúng phản ánh mô hình Maven. Nếu muốn hiển thị version cho Java tại runtime, lọc nó qua resource như ví dụ thay vì mong Java tự truy vấn POM.
+Built-in project expressions like `${project.version}` do not require adding `<project.version>` inside `<properties>`; they reflect the Maven model. If you want to expose the version to Java at runtime, filter it through a resource as in the example rather than expecting Java to query the POM itself.
 
-## 7. Property trong parent POM và dự án nhiều module
+## 7. Properties in Parent POMs and Multi-Module Projects
 
-Với multi-module, `<properties>` trong **parent POM** là nơi quản lý một số cấu hình dùng chung, còn các module con có thể kế thừa giá trị khi khai báo `<parent>`. Ví dụ đoạn trong parent:
+With multi-module projects, `<properties>` in the **parent POM** is where some shared configurations are managed, and child modules can inherit values when declaring `<parent>`. Example snippet in parent:
 
 ~~~xml
 <properties>
@@ -341,7 +341,7 @@ Với multi-module, `<properties>` trong **parent POM** là nơi quản lý mộ
 </properties>
 ~~~
 
-Một module con không tự khai báo lại vẫn có thể dùng:
+A child module that does not redeclare it can still use:
 
 ~~~xml
 <dependency>
@@ -352,18 +352,18 @@ Một module con không tự khai báo lại vẫn có thể dùng:
 </dependency>
 ~~~
 
-Nếu module con **có khai báo lại** `<junit.version>...</junit.version>`, giá trị của mô hình con có thể thay thế giá trị kế thừa. Dùng khả năng override có chủ đích, vì nếu các module dùng phiên bản dependency không tương thích, build có thể khó chẩn đoán.
+If a child module **does redeclare** `<junit.version>...</junit.version>`, the child model's value can replace the inherited value. Use this override capability intentionally, because if modules use incompatible dependency versions, the build can become hard to diagnose.
 
-Phân biệt:
+Distinguish between:
 
-- **Inheritance**: module con khai báo `<parent>`; dùng để kế thừa cấu hình và properties theo quy tắc Maven.
-- **Aggregation**: project gốc liệt kê `<modules>`; Maven Reactor dùng danh sách này để build các module. Có module trong `<modules>` **không tự động** làm module đó kế thừa properties của aggregator.
+- **Inheritance**: the child module declares `<parent>`; used to inherit configuration and properties according to Maven rules.
+- **Aggregation**: the root project lists `<modules>`; the Maven Reactor uses this list to build the modules. Having a module in `<modules>` **does not automatically** make that module inherit properties from the aggregator.
 
-Với version nhiều dependency, `<dependencyManagement>` và BOM có thể phù hợp hơn việc khai báo cùng property ở từng module. Property hữu ích để đặt tên cho phiên bản, nhưng dependency management mới là cơ chế Maven quyết định version mặc định của dependency ở các POM con khi dùng đúng cách.
+For many dependency versions, `<dependencyManagement>` and BOMs can be more suitable than declaring the same property in every module. Properties are useful for naming versions, but dependency management is the Maven mechanism that determines default dependency versions in child POMs when used properly.
 
-## 8. Profiles và các giá trị thay đổi theo môi trường
+## 8. Profiles and Environment-Specific Values
 
-Maven profile có thể đóng góp **properties** khi được kích hoạt. Ví dụ một đoạn thêm vào trong `<project>`:
+A Maven profile can contribute **properties** when activated. Example snippet added inside `<project>`:
 
 ~~~xml
 <profiles>
@@ -382,97 +382,97 @@ Maven profile có thể đóng góp **properties** khi được kích hoạt. V�
 </profiles>
 ~~~
 
-Khi bổ sung phần này vào POM demo và chạy:
+After adding this section to the demo POM and running:
 
 ~~~bash
 mvn -B -ntp -Pdev clean package
 java -cp target/classes example.App
 ~~~
 
-Resource filtering sẽ dùng giá trị `app.title` của profile `dev`, vì profile đó đang kích hoạt. Kết quả dự kiến của chương trình:
+Resource filtering will use the `app.title` value from the `dev` profile, because that profile is active. Expected output of the program:
 
 ~~~text
 Ứng dụng Maven DEV
 version=1.0.0
 ~~~
 
-Tùy các profile hoạt động đồng thời, inheritance và user properties, cách xác định giá trị cuối có thể phức tạp; **không nên kích hoạt nhiều profile đặt cùng một key rồi đoán kết quả**. Để xem profile thực sự được bật, chạy `mvn help:active-profiles`; để xem cấu hình POM sau kết hợp, dùng `mvn help:effective-pom`.
+Depending on concurrently active profiles, inheritance, and user properties, determining the final value can be complex; **you should not activate multiple profiles that set the same key and guess the result**. To see which profiles are actually enabled, run `mvn help:active-profiles`; to see the combined POM configuration, use `mvn help:effective-pom`.
 
-Profiles nên mô tả sự khác biệt build có thể quản lý; thông tin bí mật và credential của môi trường không nên được commit vào property của POM. Các môi trường release/CI cần định nghĩa rõ profile được phép và kiểm tra artifact tương ứng.
+Profiles should describe manageable build differences; environment secrets and credentials should not be committed into POM properties. Release/CI environments should clearly define allowed profiles and verify the corresponding artifacts.
 
-## 9. Kiểm tra property được nội suy thành giá trị nào
+## 9. Checking What Value a Property Interpolates To
 
-Khi Maven tạo ra kết quả không đúng mong đợi, đừng sửa ngẫu nhiên nhiều key. Hãy xác định **giá trị cuối**, **nơi dùng** và **bước chuyển đổi**.
+When Maven produces unexpected results, do not randomly edit multiple keys. Identify the **final value**, **where it is used**, and the **transformation step**.
 
-### Dùng Maven Help Plugin
+### Using the Maven Help Plugin
 
-Ví dụ:
+Examples:
 
 ~~~bash
 mvn help:evaluate -Dexpression=project.version -q -DforceStdout
 mvn help:evaluate -Dexpression=app.title -q -DforceStdout
 ~~~
 
-Lệnh đầu xem giá trị model `project.version`, lệnh sau xem property `app.title`. Output dự kiến của từng lệnh, khi chạy từ thư mục project ví dụ và không bật profile hay `-D` override:
+The first command inspects the `project.version` model value; the second inspects the `app.title` property. Expected output of each command, when run from the example project directory with no profile or `-D` override enabled:
 
 ~~~text
 1.0.0
 ~~~
 
-và:
+and:
 
 ~~~text
 Ứng dụng Maven
 ~~~
 
-Lưu ý: `help:evaluate` là goal của Maven Help Plugin, không phải lệnh Java; lần đầu Maven có thể cần tải plugin. Cách hiển thị phụ thuộc phiên bản plugin và cờ `-q`/`-DforceStdout`, nhưng kết quả đánh giá mới là điều cần kiểm tra.
+Note: `help:evaluate` is a goal of the Maven Help Plugin, not a Java command; on the first run Maven may need to download the plugin. Display formatting depends on the plugin version and `-q`/`-DforceStdout` flags, but the evaluated result is what needs checking.
 
-Để xem mô hình hiệu lực:
+To view the effective model:
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-File `effective-pom.xml` giúp kiểm tra inheritance, plugin configuration và profile đã tham gia; đây là **file tạo ra bởi lệnh chẩn đoán**, không phải file source POM nên không cần commit. File output có thể chứa metadata nội bộ hoặc đường dẫn; rà soát trước khi chia sẻ.
+The `effective-pom.xml` file helps inspect inheritance, plugin configuration, and participating profiles; it is a **file generated by a diagnostic command**, not a source POM file, so it does not need to be committed. The output file may contain internal metadata or paths; review it before sharing.
 
-### Kiểm tra tệp filtered thực tế
+### Inspecting the Actual Filtered File
 
-Với ví dụ ở mục 3:
+With the example in section 3:
 
-1. Đọc `src/main/filtered-resources/app.properties` và xác nhận còn các placeholder `${...}`.
-2. Chạy `mvn -B -ntp clean process-resources`.
-3. Đọc `target/classes/app.properties`; phải thấy giá trị thay thế.
-4. Chạy `mvn -B -ntp test` hoặc `package`; unit test xác nhận file tồn tại và nội dung quan trọng không sai.
-5. Chạy Java từ `target/classes` nếu muốn biết chương trình nhận giá trị nào.
+1. Read `src/main/filtered-resources/app.properties` and confirm the `${...}` placeholders are still there.
+2. Run `mvn -B -ntp clean process-resources`.
+3. Read `target/classes/app.properties`; you should see the substituted values.
+4. Run `mvn -B -ntp test` or `package`; the unit test verifies the file exists and key contents are not wrong.
+5. Run Java from `target/classes` if you want to know what values the program receives.
 
-Nếu nguồn đúng nhưng output vẫn là `${app.title}`, hãy kiểm tra `<filtering>true</filtering>`, đường dẫn resource, include/exclude, plugin đã chạy, spelling của key và profile/`-D` đang dùng. Nếu output đúng nhưng Java đọc sai, hãy xem classpath và đường dẫn `getResourceAsStream`, không vội sửa POM.
+If the source is right but the output is still `${app.title}`, check `<filtering>true</filtering>`, resource paths, includes/excludes, which plugin ran, key spelling, and the profile/`-D` in use. If the output is right but Java reads the wrong value, check the classpath and `getResourceAsStream` path before rushing to edit the POM.
 
-## 10. Giới hạn nội suy: không phải vị trí nào cũng cho đặt `${...}`
+## 10. Interpolation Limits: Not Every Location Allows `${...}`
 
-Nên dùng properties ở những nơi Maven cho phép, phổ biến nhất là:
+Use properties where Maven permits them, most commonly:
 
-- Phiên bản dependency và các tham số plugin.
-- Java release, source encoding, tên báo cáo hoặc các tùy chọn build.
-- Tên giá trị được dùng trong tệp text được filtering.
-- Các giá trị cấu hình do parent/profile chia sẻ.
+- Dependency versions and plugin parameters.
+- Java release, source encoding, report names, or build options.
+- Value names used in filtered text files.
+- Configuration values shared by a parent/profile.
 
-**Không giả định bất kỳ XML element nào cũng có thể thay bằng property tùy ý.** Maven cần biết một số phần của mô hình dự án **trước khi** có thể giải quyết property đầy đủ, đặc biệt tọa độ của parent, artifactId và thông tin tham gia Reactor. Việc viết `<artifactId>${my.artifact}</artifactId>` hoặc `<parent><version>${my.version}</version></parent>` không phải một chiến lược chung an toàn. Maven có cơ chế **CI-friendly versions** riêng với các placeholder đặc biệt `${revision}`, `${sha1}`, `${changelist}`; muốn dùng cần hiểu quy tắc riêng và yêu cầu flatten/publish POM phù hợp khi phát hành.
+**Do not assume every XML element can be replaced with an arbitrary property.** Maven needs to know certain parts of the project model **before** it can fully resolve properties, especially parent coordinates, `artifactId`, and Reactor participation info. Writing `<artifactId>${my.artifact}</artifactId>` or `<parent><version>${my.version}</version></parent>` is not a safe general strategy. Maven has a dedicated **CI-friendly versions** mechanism with special placeholders `${revision}`, `${sha1}`, `${changelist}`; to use it, you must understand its specific rules and use appropriate POM flattening/publishing when releasing.
 
-Không tạo chuỗi property tự tham chiếu như `<a>${a}</a>` hoặc các chu trình `a→b→a`: chúng không tạo giá trị hữu ích, có thể dẫn tới lỗi hoặc placeholder không được resolve. Đừng nhồi logic nghiệp vụ vào property expression; Maven property interpolation không phải ngôn ngữ lập trình có điều kiện/vòng lặp.
+Do not create self-referencing property chains like `<a>${a}</a>` or cycles `a→b→a`: they produce no useful value and can cause errors or unresolved placeholders. Do not cram business logic into property expressions; Maven property interpolation is not a programming language with conditionals or loops.
 
-Một biểu thức `${...}` còn nguyên trong log hoặc artifact thường là dấu hiệu phải kiểm tra nguồn property, nơi Maven có hỗ trợ interpolation không và thời điểm plugin thực thi.
+A `${...}` expression left intact in logs or artifacts is usually a sign to check the property source, whether Maven supports interpolation there, and when the plugin executes.
 
-## 11. Bảo vệ tệp resources và dữ liệu bí mật
+## 11. Protecting Resources and Sensitive Data
 
-Resource filtering là một thao tác **ghi giá trị vào artifact**. Nếu filter token hoặc password vào `app.properties`, secret có thể bị đóng trực tiếp trong JAR/WAR và sau đó bị lưu ở nhiều repository, container image hoặc máy người dùng. Vì vậy:
+Resource filtering is an operation that **writes values into an artifact**. If you filter a token or password into `app.properties`, the secret can be packaged directly into the JAR/WAR and subsequently stored across repositories, container images, or user machines. Therefore:
 
-- **Không đặt token/password trong `<properties>` của POM** được commit và không truyền secret thô bằng `-Dsecret=...` nếu chúng có thể lọt vào shell history, process list hoặc log CI.
-- Với thông tin cần giữ bí mật lúc runtime (credential DB, API key), dùng secret store/secret injection của môi trường chạy, không đóng vào artifact chung.
-- Không bật filtering cho file nhị phân như ảnh, font hay JAR: biến đổi byte có thể làm hỏng chúng.
-- Nếu một framework sử dụng cú pháp `${...}` tại runtime (ví dụ cấu hình Spring), tách file runtime khỏi file Maven filtering hoặc dùng delimiter Maven riêng như `@app.title@` và cấu hình delimiter rõ ràng.
-- Khi mở `effective-pom.xml`, `mvn -X` hoặc output resources, chú ý URL nội bộ, đường dẫn, tài khoản và tham số nhạy cảm trước khi chia sẻ.
+- **Do not put tokens/passwords in `<properties>` of a committed POM**, and do not pass raw secrets via `-Dsecret=...` if they can leak into shell history, process lists, or CI logs.
+- For information that must remain secret at runtime (DB credentials, API keys), use the runtime environment's secret store/secret injection rather than baking it into a shared artifact.
+- Do not enable filtering for binary files such as images, fonts, or JARs: byte transformations can corrupt them.
+- If a framework uses `${...}` syntax at runtime (e.g., Spring configuration), separate runtime files from Maven-filtered files or use a distinct Maven delimiter such as `@app.title@` and configure the delimiter explicitly.
+- When opening `effective-pom.xml`, `mvn -X`, or output resources, check for internal URLs, paths, accounts, and sensitive parameters before sharing.
 
-Nếu cần dùng delimiter `@...@` riêng cho resources, có thể cấu hình Maven Resources Plugin (đoạn minh họa **nằm trong** `<plugin><configuration>`, không phải POM hoàn chỉnh):
+If you need a separate `@...@` delimiter for resources, you can configure the Maven Resources Plugin (the illustrative snippet **goes inside** `<plugin><configuration>`, not a complete POM):
 
 ~~~xml
 <delimiters>
@@ -481,71 +481,71 @@ Nếu cần dùng delimiter `@...@` riêng cho resources, có thể cấu hình 
 <useDefaultDelimiters>false</useDefaultDelimiters>
 ~~~
 
-Sau đó tệp filtered có thể dùng `display.name=@app.title@` thay vì `${app.title}`; còn các placeholder kiểu `${PORT:8080}` của framework sẽ không bị Maven Filtering xử lý bởi default delimiter `${...}`. Đây là cách giảm xung đột khi hai công cụ có cùng cú pháp placeholder. Áp dụng nhất quán cho đúng resource cần filter.
+Then filtered files can use `display.name=@app.title@` instead of `${app.title}`; meanwhile, framework placeholders like `${PORT:8080}` will not be processed by Maven Filtering via the default `${...}` delimiter. This is a way to reduce conflicts when two tools share the same placeholder syntax. Apply it consistently only to the resources that need filtering.
 
-## 12. Các lỗi phổ biến và cách xử lý
+## 12. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Dependency báo invalid version hoặc không resolve được `${lib.version}` | Property sai tên, thiếu hoặc không nằm trong mô hình hiệu lực | Kiểm tra `<properties>`, parent/profile; thử `help:evaluate` |
-| Artifact chứa nguyên `${app.title}` | Resource không được filtering, đường dẫn không khớp hoặc key không tồn tại | Xem cấu hình `<resources>` và `target/classes` |
-| Java in tên hiển thị cũ | Chưa build lại, đọc classpath cũ, `-D` thiếu hoặc profile khác | Chạy `clean package`, đối chiếu file filtered đầu ra |
-| CLI `-Dapp.title=...` không tác động | Key khác, shell tách argument, vị trí tham chiếu không dùng key đó | Xem nguyên lệnh, `help:evaluate`, file filtered |
-| Có cảnh báo `platform encoding` hoặc tiếng Việt lỗi | Source/resource encoding khác Java reader | Đặt UTF-8 và dùng `Properties.load(Reader)` |
-| `maven.compiler.release=17` nhưng compiler không hỗ trợ | JDK Maven đang dùng quá cũ hoặc plugin không phù hợp | Kiểm tra `mvn -version`, plugin, toolchain |
-| Module con không nhận property của POM gốc | Chỉ cấu hình `<modules>`, không có `<parent>` phù hợp | Phân biệt aggregation và inheritance |
-| Giá trị đổi bất ngờ khi chạy CI | Có `-D`, profile active, system/env khác | Ghi cấu hình không nhạy cảm, xem effective POM/profile |
-| Placeholder runtime của framework bị thay ngoài ý muốn | Maven filtering và framework cùng dùng `${...}` | Tách resource hoặc đổi delimiter dành riêng cho Maven |
-| File ảnh hoặc dữ liệu binary bị hỏng | Filtering nhầm file nhị phân | Chỉ filter text; để binary trong resource không lọc |
+| Dependency reports invalid version or `${lib.version}` fails to resolve | Misspelled property, missing, or not in the effective model | Check `<properties>`, parent/profile; try `help:evaluate` |
+| Artifact contains literal `${app.title}` | Resource is not filtered, path does not match, or key does not exist | Check `<resources>` configuration and `target/classes` |
+| Java prints old display name | Not rebuilt, reading old classpath, missing `-D`, or different profile | Run `clean package`, compare with the filtered output file |
+| CLI `-Dapp.title=...` has no effect | Different key, shell split the argument, reference site does not use that key | Check full command, `help:evaluate`, filtered file |
+| `platform encoding` warning or corrupted Vietnamese text | Source/resource encoding differs from Java reader | Set UTF-8 and use `Properties.load(Reader)` |
+| `maven.compiler.release=17` but compiler does not support it | JDK used by Maven is too old or plugin is incompatible | Check `mvn -version`, plugin, toolchain |
+| Child module does not receive root POM property | Only `<modules>` is configured, no matching `<parent>` | Distinguish aggregation from inheritance |
+| Value changes unexpectedly in CI | `-D` passed, active profile, different system/env | Record non-sensitive config, inspect effective POM/profiles |
+| Framework runtime placeholder replaced unintentionally | Maven filtering and framework both use `${...}` | Separate resources or change delimiter exclusively for Maven |
+| Image file or binary data corrupted | Binary file accidentally filtered | Filter text only; keep binaries in unfiltered resources |
 
-Một thực hành hữu ích: sửa **một yếu tố một lần**, kiểm tra `help:evaluate` và `target/classes` trước khi chạy cả ứng dụng. Nếu đã có resource filtering, cần so sánh **file nguồn** và **file đầu ra**, vì chỉ đọc `pom.xml` không đủ chứng minh artifact đã chứa giá trị đúng.
+A helpful practice: change **one factor at a time**, checking `help:evaluate` and `target/classes` before running the entire application. Once resource filtering is in place, compare the **source file** and **output file**, because reading `pom.xml` alone is not enough to prove the artifact contains the right value.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Câu 1.** POM có `<junit.version>5.11.4</junit.version>`. Viết biểu thức tái sử dụng nó trong dependency.  
-**Đáp án:** `<version>${junit.version}</version>`.
+**Question 1.** A POM has `<junit.version>5.11.4</junit.version>`. Write the expression to reuse it in a dependency.  
+**Answer:** `<version>${junit.version}</version>`.
 
-**Câu 2.** Dự án khai báo `<version>1.0.0</version>`. Muốn ghi version hiện hành vào file filtered, nên dùng gì?  
-**Đáp án:** `${project.version}`, không cần thêm key tùy chỉnh để sao chép version.
+**Question 2.** A project declares `<version>1.0.0</version>`. To write the current version into a filtered file, what should you use?  
+**Answer:** `${project.version}`, with no need to add a custom key to duplicate the version.
 
-**Câu 3.** File `src/main/resources/app.properties` có `title=${app.title}` nhưng Maven chỉ copy thông thường. File trong `target/classes` đã có tên hiển thị chưa?  
-**Đáp án:** Chưa. Không có `filtering=true`, placeholder thường được copy nguyên.
+**Question 3.** `src/main/resources/app.properties` has `title=${app.title}` but Maven only performs a normal copy. Does the file in `target/classes` have the display name yet?  
+**Answer:** Not yet. Without `filtering=true`, placeholders are normally copied verbatim.
 
-**Câu 4.** Tại sao Java trong ví dụ dùng `Properties.load(Reader)` thay vì `Properties.load(InputStream)`?  
-**Đáp án:** Để chủ động đọc tệp UTF-8 chứa tiếng Việt; overload InputStream truyền thống dùng ISO-8859-1.
+**Question 4.** Why does Java in the example use `Properties.load(Reader)` instead of `Properties.load(InputStream)`?  
+**Answer:** To explicitly read a UTF-8 file containing Vietnamese characters; the traditional `InputStream` overload uses ISO-8859-1.
 
-**Câu 5.** Muốn thử tên hiển thị DemoCLI mà không sửa POM, chạy gì?  
-**Đáp án:** `mvn -Dapp.title=DemoCLI clean package` rồi kiểm tra resource/output. Lệnh `-D` không sửa POM.
+**Question 5.** To test the display name `DemoCLI` without editing the POM, what do you run?  
+**Answer:** `mvn -Dapp.title=DemoCLI clean package` and then inspect the resource/output. The `-D` flag does not modify the POM.
 
-**Câu 6.** Module được liệt kê trong `<modules>` của aggregator nhưng không khai báo parent tương ứng có tự kế thừa property của aggregator?  
-**Đáp án:** Không. Aggregation và inheritance khác nhau.
+**Question 6.** Does a module listed in an aggregator's `<modules>` without declaring the corresponding parent automatically inherit the aggregator's properties?  
+**Answer:** No. Aggregation and inheritance are different.
 
-**Câu 7.** Có nên đặt database password vào POM property rồi filter vào JAR?  
-**Đáp án:** Không nên. Giá trị có thể bị đóng vào artifact và lộ qua repo/log; dùng secret store/runtime injection.
+**Question 7.** Should you put a database password into a POM property and filter it into a JAR?  
+**Answer:** No. The value can be packaged into the artifact and leaked via repos/logs; use a secret store/runtime injection.
 
-**Câu 8.** Một framework có `${PORT:8080}` để xử lý lúc runtime. Làm sao tránh Maven thay thế vô ý?  
-**Đáp án:** Không filter file runtime đó, hoặc cấu hình Maven Resources Plugin dùng delimiter riêng như `@...@` trên những file cần filtering.
+**Question 8.** A framework has `${PORT:8080}` to process at runtime. How do you avoid Maven replacing it accidentally?  
+**Answer:** Do not filter that runtime file, or configure the Maven Resources Plugin to use a separate delimiter like `@...@` on files that need filtering.
 
-## 14. Checklist khi dùng properties trong dự án
+## 14. Checklist When Using Properties in a Project
 
-- [ ] Dùng tên key dễ hiểu, nhất quán, ví dụ `junit.version`, `app.title`.
-- [ ] Với metadata project, ưu tiên `${project.version}`, `${project.artifactId}` thay vì nhân bản giá trị.
-- [ ] Khai báo version dependency trong `<properties>` hoặc quản lý qua `<dependencyManagement>` khi phù hợp.
-- [ ] Khóa phiên bản plugin quan trọng và xác nhận Java release phù hợp JDK.
-- [ ] Phân biệt property interpolation trong POM với resource filtering trong `src/main/*`.
-- [ ] Chỉ filter text cần thiết, tránh binary và placeholder runtime.
-- [ ] Kiểm tra giá trị bằng `help:evaluate`, `help:effective-pom` và file `target/classes`.
-- [ ] Kiểm tra tác động của CLI `-D`, profile và parent trước khi phát hành.
-- [ ] Không chứa secret trong POM, lệnh `-D` hoặc artifact phân phối.
-- [ ] Chạy lại `mvn clean test`/`package` và kiểm tra output của chương trình.
+- [ ] Use clear, consistent key names, such as `junit.version`, `app.title`.
+- [ ] For project metadata, prefer `${project.version}`, `${project.artifactId}` instead of duplicating values.
+- [ ] Declare dependency versions in `<properties>` or manage via `<dependencyManagement>` when appropriate.
+- [ ] Pin important plugin versions and verify the Java release matches the JDK.
+- [ ] Distinguish property interpolation in the POM from resource filtering in `src/main/*`.
+- [ ] Filter only necessary text files, avoiding binaries and runtime placeholders.
+- [ ] Check values using `help:evaluate`, `help:effective-pom`, and files in `target/classes`.
+- [ ] Verify the impact of CLI `-D`, profiles, and parent before releasing.
+- [ ] Do not include secrets in the POM, `-D` commands, or distributed artifacts.
+- [ ] Re-run `mvn clean test`/`package` and verify program output.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): khai báo `<properties>`, tham chiếu trong dependency, thừa kế và mô hình dự án.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): cách truy cập `project.*`, `env.*`, `settings.*`, Java system properties.
-- [Apache Maven — Guide to Filtering Resources](https://maven.apache.org/guides/mini/guide-filtering-resources.html): bật filtering, delimiter, encoding và escaping.
-- [Maven Resources Plugin — Filtering](https://maven.apache.org/plugins/maven-resources-plugin/examples/filter.html): biểu thức `${...}`, `@...@`, `-D`, cấu hình resource directory.
-- [Maven Help Plugin — help:evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html): đánh giá một biểu thức property trong Maven.
-- [Apache Maven — CI Friendly Versions](https://maven.apache.org/maven-ci-friendly.html): trường hợp đặc biệt cho placeholder revision/changelist trong version.
+- [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): declaring `<properties>`, dependency references, inheritance, and project model.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): accessing `project.*`, `env.*`, `settings.*`, Java system properties.
+- [Apache Maven — Guide to Filtering Resources](https://maven.apache.org/guides/mini/guide-filtering-resources.html): enabling filtering, delimiters, encoding, and escaping.
+- [Maven Resources Plugin — Filtering](https://maven.apache.org/plugins/maven-resources-plugin/examples/filter.html): `${...}` expressions, `@...@`, `-D`, resource directory configuration.
+- [Maven Help Plugin — help:evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html): evaluating a property expression in Maven.
+- [Apache Maven — CI Friendly Versions](https://maven.apache.org/maven-ci-friendly.html): special case for revision/changelist placeholders in version.
 
-**Tóm lại:** `<properties>` giúp tập trung cấu hình, `${...}` giúp Maven dùng lại giá trị đúng nơi có hỗ trợ interpolation. Khi muốn đưa giá trị sang file cấu hình của ứng dụng, phải chọn đúng tài nguyên để **filter lúc build**; khi cần dữ liệu động/bí mật tại runtime, nên để framework hoặc môi trường chạy xử lý thay vì đóng cứng vào artifact.
+**Summary:** `<properties>` centralizes configuration, and `${...}` lets Maven reuse values where interpolation is supported. When you want to pass values into application configuration files, select the right resources to **filter at build time**; when dynamic/secret data is needed at runtime, let the framework or runtime environment handle it rather than hardcoding it into the artifact.

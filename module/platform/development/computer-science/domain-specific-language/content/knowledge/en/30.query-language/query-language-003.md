@@ -1,26 +1,26 @@
-# Lọc dữ liệu trong DSL truy vấn
+# Filtering Data in a Query DSL
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của thao tác lọc dữ liệu trong DSL truy vấn.
-- Phân biệt lọc hàng (row filtering), lọc cột (projection), lọc nhóm (group filtering) và lọc phần tử trong collection.
-- Viết predicate bằng toán tử so sánh, logic, kiểm tra null, chuỗi, số, ngày giờ và tập hợp.
-- Hiểu precedence, short-circuit và logic ba giá trị khi dữ liệu có null.
-- Kết hợp điều kiện bằng AND, OR, NOT, EXISTS và các phép kiểm tra membership.
-- Sử dụng parameter để tạo truy vấn an toàn và có thể tái sử dụng.
-- Hiểu vị trí của WHERE, ON, HAVING, FILTER và điều kiện trong truy vấn lồng nhau.
-- Nhận biết ảnh hưởng của kiểu dữ liệu, ép kiểu, collation, timezone và precision.
-- Đọc kế hoạch thực thi cơ bản và hiểu cách index hỗ trợ lọc.
-- Thiết kế bộ lọc phân trang, truy vấn streaming và bộ lọc trên dữ liệu lớn.
-- Kiểm thử kết quả lọc với dữ liệu biên, null, dữ liệu không hợp lệ và điều kiện kết hợp.
+- Explain the role of data filtering in a query DSL.
+- Distinguish row filtering, column filtering (projection), group filtering, and collection element filtering.
+- Write predicates using comparison, logical, null-checking, string, numeric, date/time, and collection operators.
+- Understand operator precedence, short-circuiting, and three-valued logic when data contains null.
+- Combine conditions using AND, OR, NOT, EXISTS, and membership checks.
+- Use parameters to build safe and reusable queries.
+- Understand the roles of WHERE, ON, HAVING, FILTER, and conditions in nested queries.
+- Recognize the impact of data types, type casting, collation, timezones, and precision.
+- Read basic execution plans and understand how indexes support filtering.
+- Design filters for pagination, streaming queries, and large datasets.
+- Test filtering behavior against boundary data, nulls, invalid inputs, and combined conditions.
 
-## 1. Lọc dữ liệu là gì?
+## 1. What Is Data Filtering?
 
-Lọc dữ liệu (data filtering) là thao tác xác định bản ghi hoặc phần tử nào thỏa một hay nhiều điều kiện. Trong DSL truy vấn, điều kiện lọc thường được biểu diễn bằng một biểu thức logic gọi là predicate.
+Data filtering is the operation of determining which records or elements satisfy one or more conditions. In a query DSL, filter conditions are typically expressed using a logical expression called a predicate.
 
-Ví dụ, một hệ thống quản lý đơn hàng có thể cần tìm các đơn đã thanh toán có tổng tiền lớn hơn 500.000:
+For example, an order management system might need to find paid orders with a total exceeding 500,000:
 
 ~~~text
 from orders
@@ -28,54 +28,54 @@ where status == "PAID" and total > 500000
 select id, customerId, total
 ~~~
 
-Điều kiện sau từ khóa where quyết định hàng nào được giữ lại. Các hàng không thỏa điều kiện bị loại khỏi kết quả truy vấn.
+The condition after the `where` keyword determines which rows are retained. Rows failing the condition are excluded from the query result.
 
-Một truy vấn có thể đọc hàng triệu bản ghi nhưng chỉ trả về vài chục bản ghi sau khi lọc. Vì vậy, lọc dữ liệu vừa là thao tác mô tả ý định nghiệp vụ, vừa có ảnh hưởng lớn đến hiệu năng và tài nguyên của hệ thống.
+A query may scan millions of records yet return only a few dozen after filtering. Thus, data filtering both expresses business intent and significantly affects system performance and resource usage.
 
-Trong một DSL truy vấn, người dùng nên mô tả điều kiện ở mức miền dữ liệu, còn engine chịu trách nhiệm chuyển điều kiện đó thành cách thực thi phù hợp với nguồn dữ liệu.
+In a query DSL, users should express conditions at the domain-data level, while the engine translates those conditions into an execution strategy appropriate for the data source.
 
-## 2. Vị trí của lọc dữ liệu trong query pipeline
+## 2. Position of Filtering in the Query Pipeline
 
-Một truy vấn thường gồm nhiều bước. Thứ tự cú pháp người dùng viết không nhất thiết giống thứ tự engine thực thi.
+A query typically consists of multiple steps. The syntactic order written by the user is not necessarily the order in which the engine executes them.
 
-Một pipeline khái niệm:
+A conceptual pipeline:
 
 ~~~text
-Nguồn dữ liệu
+Data source
     |
     v
-Đọc / Scan
+Read / Scan
     |
     v
-Lọc hàng (WHERE)
+Row filtering (WHERE)
     |
     v
-Kết hợp dữ liệu (JOIN)
+Data combination (JOIN)
     |
     v
-Nhóm dữ liệu (GROUP BY)
+Grouping (GROUP BY)
     |
     v
-Lọc nhóm (HAVING)
+Group filtering (HAVING)
     |
     v
-Chiếu cột (SELECT)
+Column projection (SELECT)
     |
     v
-Sắp xếp (ORDER BY)
+Ordering (ORDER BY)
     |
     v
-Phân trang (LIMIT / OFFSET)
+Pagination (LIMIT / OFFSET)
     |
     v
-Kết quả
+Result
 ~~~
 
-Pipeline thực tế có thể thay đổi do optimizer. Ví dụ, engine có thể đẩy điều kiện lọc xuống gần nguồn dữ liệu hơn để giảm số hàng phải đọc. Một số hệ thống cũng có thể thực hiện join trước hoặc sau các phép lọc tùy semantics và khả năng tối ưu.
+The actual pipeline may change due to optimization. For example, the engine can push filter conditions closer to the data source to reduce the number of rows read. Some systems may also execute joins before or after filters depending on semantics and optimization capabilities.
 
-### 2.1. WHERE: lọc hàng
+### 2.1. WHERE: Row Filtering
 
-WHERE lọc từng hàng dựa trên các cột hoặc biểu thức thuộc hàng đó:
+`WHERE` filters individual rows based on columns or expressions belonging to each row:
 
 ~~~text
 from customers
@@ -83,11 +83,11 @@ where active == true
 select id, name
 ~~~
 
-Mỗi customer được kiểm tra độc lập. Hàng thỏa predicate được giữ lại.
+Each customer is checked independently. Rows satisfying the predicate are retained.
 
-### 2.2. HAVING: lọc nhóm
+### 2.2. HAVING: Group Filtering
 
-HAVING áp dụng sau khi dữ liệu được nhóm hoặc tổng hợp:
+`HAVING` applies after data has been grouped or aggregated:
 
 ~~~text
 from orders
@@ -96,11 +96,11 @@ having sum(total) > 1000000
 select customerId, sum(total) as revenue
 ~~~
 
-Ở đây, điều kiện kiểm tra tổng doanh thu của mỗi nhóm khách hàng, không phải tổng tiền của từng đơn hàng riêng lẻ.
+Here, the condition checks the total revenue of each customer group, not the total amount of an individual order.
 
-### 2.3. ON: điều kiện ghép dữ liệu
+### 2.3. ON: Join Matching Condition
 
-ON xác định cặp hàng nào được ghép trong JOIN:
+`ON` specifies which row pairs match in a `JOIN`:
 
 ~~~text
 from orders
@@ -110,11 +110,11 @@ where customers.active == true
 select orders.id, customers.name
 ~~~
 
-Điều kiện ON và WHERE có vai trò khác nhau, đặc biệt với outer join. Đưa điều kiện từ ON sang WHERE có thể thay đổi kết quả.
+`ON` and `WHERE` serve different roles, especially in outer joins. Moving a condition from `ON` to `WHERE` can change the result.
 
-### 2.4. FILTER trong aggregate
+### 2.4. FILTER in Aggregates
 
-Một số DSL cho phép lọc dữ liệu riêng cho từng phép tổng hợp:
+Some DSLs allow filtering data specifically per aggregate calculation:
 
 ~~~text
 from orders
@@ -125,11 +125,11 @@ select
     count(*) filter (where status == "PAID") as paidOrders
 ~~~
 
-Cách viết cụ thể tùy DSL, nhưng ý nghĩa là aggregate chỉ tính những hàng thỏa điều kiện riêng của nó.
+Exact syntax depends on the DSL, but the meaning is that each aggregate considers only the rows satisfying its own condition.
 
-### 2.5. Lọc và chiếu cột
+### 2.5. Filtering vs. Projection
 
-Lọc hàng quyết định bản ghi nào còn lại. Projection (select) quyết định trường nào xuất hiện trong kết quả. Hai thao tác độc lập:
+Row filtering decides which records remain. Projection (`select`) decides which fields appear in the result. The two operations are independent:
 
 ~~~text
 from products
@@ -137,13 +137,13 @@ where category == "BOOK"
 select id, title, price
 ~~~
 
-Truy vấn chỉ giữ sản phẩm thuộc category BOOK, rồi trả về ba trường id, title và price.
+The query retains only products in category `BOOK`, then returns the three fields `id`, `title`, and `price`.
 
-## 3. Predicate và biểu thức điều kiện
+## 3. Predicates and Conditional Expressions
 
-Predicate là biểu thức được đánh giá để quyết định một đối tượng có thỏa điều kiện hay không. Trong logic hai giá trị, predicate trả về true hoặc false. Trong hệ thống có null, predicate có thể trả thêm unknown.
+A predicate is an expression evaluated to decide whether an item satisfies a condition. In two-valued logic, a predicate returns `true` or `false`. In systems with null, a predicate may also return `unknown`.
 
-Ví dụ predicate đơn giản:
+Simple predicate examples:
 
 ~~~text
 price > 100
@@ -151,33 +151,33 @@ status == "ACTIVE"
 quantity >= minimumQuantity
 ~~~
 
-Predicate có thể được kết hợp:
+Predicates can be combined:
 
 ~~~text
 status == "PAID" and total > 500000
 ~~~
 
-### 3.1. Predicate trên một hàng
+### 3.1. Row-Level Predicates
 
-Một predicate trong WHERE thường được đánh giá với một row context. Tên cột được phân giải thành giá trị trong hàng hiện tại.
+A predicate in `WHERE` is typically evaluated within a row context. Column names resolve to values in the current row.
 
-Ví dụ:
+For example:
 
 ~~~text
 where customer.age >= 18
 ~~~
 
-Với mỗi hàng, engine đọc customer.age rồi đánh giá phép so sánh.
+For each row, the engine reads `customer.age` and evaluates the comparison.
 
-### 3.2. Predicate có thể chứa hàm
+### 3.2. Predicates Containing Functions
 
 ~~~text
 where lower(email) endsWith "@example.com"
 ~~~
 
-Hàm trong predicate cần có semantics rõ ràng. Hàm thuần (pure function) dễ tối ưu hơn hàm có tác dụng phụ hoặc phụ thuộc thời gian hệ thống.
+Functions in predicates must have clear semantics. Pure functions are easier to optimize than functions with side effects or dependencies on system time.
 
-### 3.3. Predicate có thể chứa subquery
+### 3.3. Predicates Containing Subqueries
 
 ~~~text
 where customerId in (
@@ -186,9 +186,9 @@ where customerId in (
 )
 ~~~
 
-Subquery trả tập giá trị để predicate membership kiểm tra. Optimizer có thể chuyển dạng này thành semi-join hoặc chiến lược khác.
+The subquery returns a set of values for the membership predicate to test. The optimizer may rewrite this into a semi-join or another strategy.
 
-### 3.4. Predicate có thể phụ thuộc parameter
+### 3.4. Parameterized Predicates
 
 ~~~text
 from orders
@@ -197,74 +197,74 @@ where status == :status
 select id, total
 ~~~
 
-Parameter giúp cùng một cấu trúc truy vấn được dùng với nhiều giá trị đầu vào.
+Parameters allow the same query structure to be reused with different input values.
 
-## 4. Toán tử so sánh
+## 4. Comparison Operators
 
-Các toán tử so sánh là nền tảng của lọc dữ liệu.
+Comparison operators are the foundation of data filtering.
 
-| Toán tử | Ý nghĩa | Ví dụ |
+| Operator | Meaning | Example |
 |---|---|---|
-| == | Bằng | status == "PAID" |
-| != | Khác | status != "CANCELLED" |
-| < | Nhỏ hơn | age < 18 |
-| <= | Nhỏ hơn hoặc bằng | score <= 10 |
-| > | Lớn hơn | total > 500000 |
-| >= | Lớn hơn hoặc bằng | quantity >= 3 |
+| == | Equal | status == "PAID" |
+| != | Not equal | status != "CANCELLED" |
+| < | Less than | age < 18 |
+| <= | Less than or equal | score <= 10 |
+| > | Greater than | total > 500000 |
+| >= | Greater than or equal | quantity >= 3 |
 
-DSL có thể dùng = thay cho ==, hoặc dùng keyword như equals. Điều quan trọng là semantics phải nhất quán.
+A DSL may use `=` instead of `==`, or keywords such as `equals`. What matters is consistent semantics.
 
-### 4.1. So sánh số
+### 4.1. Numeric Comparisons
 
 ~~~text
 where price >= 100 and price < 500
 ~~~
 
-Khoảng giá trên bao gồm 100 nhưng không bao gồm 500.
+This price range includes `100` but excludes `500`.
 
-Với số thập phân, cần xác định kiểu decimal có precision/scale hay kiểu floating point. Không nên giả định mọi phép so sánh số thực đều chính xác tuyệt đối.
+For decimal numbers, specify whether a fixed precision/scale decimal type or floating-point type is used. Never assume floating-point comparisons are universally exact.
 
-### 4.2. So sánh chuỗi
+### 4.2. String Comparisons
 
 ~~~text
 where country == "VN"
 ~~~
 
-So sánh chuỗi có thể phân biệt chữ hoa/chữ thường hoặc không, tùy collation. Ví dụ, "Lan" và "lan" có thể được xem là bằng nhau trong một cấu hình và khác nhau trong cấu hình khác.
+String comparison may be case-sensitive or case-insensitive depending on collation. For example, `"Lan"` and `"lan"` may be considered equal under one configuration and distinct under another.
 
-### 4.3. So sánh ngày giờ
+### 4.3. Date and Time Comparisons
 
 ~~~text
 where createdAt >= :startTime
   and createdAt < :endTime
 ~~~
 
-Nên xác định timezone và kiểu thời gian của parameter. So sánh timestamp có timezone với local datetime không có timezone có thể gây kết quả không mong muốn nếu engine tự chọn timezone mặc định.
+Timezones and temporal types of parameters should be clearly defined. Comparing a timezone-aware timestamp with a local datetime lacking a timezone can cause unexpected results if the engine assumes a default timezone.
 
-### 4.4. So sánh giá trị khác kiểu
+### 4.4. Comparing Values of Different Types
 
 ~~~text
 where order.total > "1000"
 ~~~
 
-Biểu thức trên có thể là lỗi kiểu nếu total là số và literal là chuỗi. Một DSL nghiêm ngặt nên báo lỗi thay vì tự chuyển kiểu theo quy tắc không rõ ràng.
+This expression may be a type error if `total` is numeric and the literal is a string. A strict DSL should report an error instead of silently coercing types under unclear rules.
 
-### 4.5. So sánh null
+### 4.5. Null Comparisons
 
-Không nên dùng phép bằng thông thường để kiểm tra null nếu ngôn ngữ áp dụng SQL-style three-valued logic. Thường cần cú pháp riêng:
+Avoid ordinary equality to test for null if the language applies SQL-style three-valued logic. Dedicated syntax is usually required:
 
 ~~~text
 where shippedAt is null
 where cancelledAt is not null
 ~~~
 
-## 5. Kết hợp điều kiện bằng AND, OR và NOT
+## 5. Combining Conditions with AND, OR, and NOT
 
-Một truy vấn thực tế thường có nhiều điều kiện.
+Real-world queries typically combine multiple conditions.
 
 ### 5.1. AND
 
-AND chỉ đúng khi tất cả điều kiện đều đúng:
+`AND` is true only when all conditions are true:
 
 ~~~text
 where status == "PAID"
@@ -273,7 +273,7 @@ where status == "PAID"
 
 ### 5.2. OR
 
-OR đúng khi ít nhất một điều kiện đúng:
+`OR` is true when at least one condition is true:
 
 ~~~text
 where status == "NEW"
@@ -282,70 +282,70 @@ where status == "NEW"
 
 ### 5.3. NOT
 
-NOT đảo giá trị logic theo semantics của DSL:
+`NOT` negates a logical value according to the DSL's semantics:
 
 ~~~text
 where not isArchived
 ~~~
 
-Với logic ba giá trị, NOT UNKNOWN vẫn là UNKNOWN, không trở thành TRUE.
+In three-valued logic, `NOT UNKNOWN` remains `UNKNOWN`; it does not become `TRUE`.
 
-### 5.4. Dấu ngoặc và precedence
+### 5.4. Parentheses and Precedence
 
-Thông thường NOT có precedence cao hơn AND, còn AND cao hơn OR:
+Typically `NOT` has higher precedence than `AND`, and `AND` has higher precedence than `OR`:
 
 ~~~text
 where active == true
   and (role == "ADMIN" or role == "OWNER")
 ~~~
 
-Không nên phụ thuộc vào trí nhớ về precedence khi biểu thức phức tạp. Dấu ngoặc giúp ý định rõ ràng và tránh hiểu sai.
+Do not rely on memory for precedence in complex expressions. Parentheses make intent explicit and prevent misinterpretation.
 
-### 5.5. De Morgan
+### 5.5. De Morgan's Laws
 
-Có thể biến đổi:
+We can transform:
 
 ~~~text
 not (A and B)
 ~~~
 
-thành:
+into:
 
 ~~~text
 (not A) or (not B)
 ~~~
 
-và:
+and:
 
 ~~~text
 not (A or B)
 ~~~
 
-thành:
+into:
 
 ~~~text
 (not A) and (not B)
 ~~~
 
-Các quy tắc này đúng trong logic Boolean hai giá trị và cũng có dạng tương ứng trong logic ba giá trị, nhưng khi tối ưu cần giữ semantics null và thứ tự đánh giá mà DSL công bố.
+These laws hold in two-valued Boolean logic and have corresponding forms in three-valued logic, though optimizations must preserve the DSL's declared null semantics and evaluation order.
 
-### 5.6. Short-circuit
+### 5.6. Short-Circuiting
 
-Một DSL có thể đánh giá AND theo kiểu short-circuit: nếu vế trái đã false thì không cần đánh giá vế phải. Với OR, nếu vế trái true thì có thể bỏ qua vế phải.
+A DSL may evaluate `AND` with short-circuiting: if the left operand is false, the right operand need not be evaluated. For `OR`, if the left operand is true, the right operand may be skipped.
 
-Trong query engine, predicate thường được tối ưu và thực thi theo vector hoặc kế hoạch dữ liệu, nên không nên dựa vào side effect trong biểu thức lọc. Tốt nhất, hàm dùng trong predicate nên thuần và không phụ thuộc việc có được đánh giá hay không.
+In query engines, predicates are often optimized and executed in vectorized or data-driven plans, so filters should not rely on side effects. Ideally, functions used in predicates are pure and do not depend on whether they are evaluated.
 
-## 6. Logic ba giá trị và NULL
+## 6. Three-Valued Logic and NULL
 
-Dữ liệu thực tế thường thiếu giá trị. SQL-style query language dùng ba giá trị logic:
+Real data often has missing values. SQL-style query languages use three truth values:
 
-- TRUE
-- FALSE
-- UNKNOWN
+- `TRUE`
+- `FALSE`
+- `UNKNOWN`
 
-UNKNOWN thường xuất hiện khi so sánh với NULL.
+`UNKNOWN` typically arises when comparing against `NULL`.
 
-Ví dụ:
+For example:
 
 ~~~text
 NULL == 5
@@ -353,9 +353,9 @@ NULL != 5
 NULL > 5
 ~~~
 
-Các biểu thức này thường trả UNKNOWN thay vì TRUE hoặc FALSE.
+These expressions usually return `UNKNOWN` rather than `TRUE` or `FALSE`.
 
-### 6.1. Truth table cơ bản
+### 6.1. Basic Truth Table
 
 | A | B | A AND B | A OR B |
 |---|---|---|---|
@@ -366,7 +366,7 @@ Các biểu thức này thường trả UNKNOWN thay vì TRUE hoặc FALSE.
 | FALSE | UNKNOWN | FALSE | UNKNOWN |
 | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN |
 
-NOT có quy tắc:
+Rules for `NOT`:
 
 | A | NOT A |
 |---|---|
@@ -374,123 +374,123 @@ NOT có quy tắc:
 | FALSE | TRUE |
 | UNKNOWN | UNKNOWN |
 
-### 6.2. WHERE xử lý UNKNOWN như thế nào?
+### 6.2. How Does WHERE Handle UNKNOWN?
 
-Trong SQL-style semantics, WHERE chỉ giữ hàng khi predicate là TRUE. Hàng có kết quả FALSE hoặc UNKNOWN đều bị loại.
+In SQL-style semantics, `WHERE` retains a row only when the predicate evaluates to `TRUE`. Rows yielding `FALSE` or `UNKNOWN` are excluded.
 
-Ví dụ:
+For example:
 
 ~~~text
 from customers
 where age >= 18
 ~~~
 
-Nếu age là NULL, phép so sánh age >= 18 trả UNKNOWN, vì vậy hàng không xuất hiện.
+If `age` is `NULL`, the comparison `age >= 18` returns `UNKNOWN`, so the row is excluded.
 
 ### 6.3. IS NULL
 
-Để tìm giá trị thiếu:
+To find missing values:
 
 ~~~text
 where phone is null
 ~~~
 
-Để tìm giá trị đã có:
+To find present values:
 
 ~~~text
 where phone is not null
 ~~~
 
-Hai phép kiểm tra này trả TRUE hoặc FALSE, không trả UNKNOWN chỉ vì giá trị được kiểm tra là NULL.
+These checks return `TRUE` or `FALSE`, not `UNKNOWN` merely because the tested value is `NULL`.
 
 ### 6.4. COALESCE
 
-COALESCE chọn giá trị đầu tiên không null:
+`COALESCE` picks the first non-null value:
 
 ~~~text
 where coalesce(country, "UNKNOWN") == "VN"
 ~~~
 
-Cần xem xét kiểu dữ liệu của các đối số. Các giá trị trong cùng lời gọi phải có kiểu tương thích hoặc có quy tắc suy luận kiểu rõ ràng.
+Data types of arguments must be considered. Values in the same call must have compatible types or clear type inference rules.
 
-### 6.5. NOT IN và NULL
+### 6.5. NOT IN and NULL
 
-Một trường hợp dễ gây nhầm:
+A common source of confusion:
 
 ~~~text
 where customerId not in (10, 20, null)
 ~~~
 
-Trong SQL-style logic, sự hiện diện của NULL trong tập có thể khiến phép NOT IN trả UNKNOWN cho nhiều giá trị, dẫn đến kết quả rỗng hoặc thiếu hàng.
+In SQL-style logic, the presence of `NULL` in the list can cause `NOT IN` to evaluate to `UNKNOWN` for many values, resulting in empty results or missing rows.
 
-Nếu muốn kiểm tra không thuộc một tập hợp có thể chứa null, hãy lọc null khỏi tập hoặc dùng NOT EXISTS với điều kiện tương đương đã được xác định rõ.
+To check exclusion from a set that may contain nulls, filter nulls out of the set or use `NOT EXISTS` with well-defined conditions.
 
-## 7. Lọc theo khoảng giá trị
+## 7. Filtering by Value Ranges
 
-BETWEEN thường biểu diễn khoảng có hai đầu mút bao gồm:
+`BETWEEN` typically expresses an inclusive interval:
 
 ~~~text
 where price between 100 and 500
 ~~~
 
-Tương đương về ý nghĩa với:
+Semantically equivalent to:
 
 ~~~text
 where price >= 100 and price <= 500
 ~~~
 
-### 7.1. Khoảng đóng và khoảng nửa mở
+### 7.1. Closed and Half-Open Intervals
 
-Khoảng đóng [a, b] bao gồm cả hai đầu. Khoảng nửa mở [a, b) bao gồm a nhưng không bao gồm b.
+A closed interval `[a, b]` includes both endpoints. A half-open interval `[a, b)` includes `a` and excludes `b`.
 
-Với thời gian, khoảng nửa mở thường thuận tiện:
+For time ranges, half-open intervals are usually convenient:
 
 ~~~text
 where createdAt >= :start
   and createdAt < :nextDay
 ~~~
 
-Nếu truy vấn dữ liệu của ngày 15, cách dùng từ đầu ngày 15 đến trước đầu ngày 16 tránh phải đoán độ chính xác của timestamp như millisecond hoặc microsecond.
+When querying data for the 15th, spanning from the start of the 15th to before the start of the 16th avoids guessing timestamp precision such as milliseconds or microseconds.
 
-### 7.2. Khoảng bị đảo ngược
+### 7.2. Inverted Bounds
 
-Nếu lowerBound lớn hơn upperBound, hệ thống nên có hành vi rõ:
-- Trả kết quả rỗng.
-- Báo lỗi parameter.
-- Hoặc chấp nhận nếu DSL có semantics riêng.
+If `lowerBound` exceeds `upperBound`, the system should define clear behavior:
+- Return empty results.
+- Report a parameter error.
+- Or accept it if the DSL has specific semantics.
 
-Không nên âm thầm hoán đổi hai đầu mút trừ khi đặc tả nói rõ.
+Do not silently swap the two bounds unless the specification explicitly states so.
 
-### 7.3. Khoảng trên dữ liệu nullable
+### 7.3. Ranges on Nullable Data
 
-Nếu giá trị là null, so sánh với hai đầu khoảng có thể trả UNKNOWN. Nếu muốn giữ hàng thiếu giá trị, cần viết điều kiện bổ sung.
+If the value is null, comparing against both bounds may yield `UNKNOWN`. To retain rows with missing values, write an explicit additional condition.
 
-## 8. Lọc chuỗi và mẫu văn bản
+## 8. Filtering Strings and Text Patterns
 
-DSL truy vấn thường cần lọc theo chuỗi, tiền tố, hậu tố hoặc mẫu.
+Query DSLs often need to filter by strings, prefixes, suffixes, or patterns.
 
-### 8.1. LIKE và wildcard
+### 8.1. LIKE and Wildcards
 
-Ví dụ cú pháp kiểu SQL:
+SQL-style syntax example:
 
 ~~~text
 where name like "An%"
 ~~~
 
-Trong đó:
-- % đại diện cho không hoặc nhiều ký tự.
-- _ đại diện cho một ký tự.
+Where:
+- `%` matches zero or more characters.
+- `_` matches a single character.
 
-Một DSL có thể dùng startsWith, contains hoặc matches thay cho LIKE.
+A DSL may provide `startsWith`, `contains`, or `matches` instead of `LIKE`.
 
-### 8.2. Prefix và suffix
+### 8.2. Prefix and Suffix
 
 ~~~text
 where email startsWith "support@"
 where filename endsWith ".dsl"
 ~~~
 
-Các phép này thường có thể tối ưu bằng index hoặc prefix scan tùy engine.
+Prefix operations can often be optimized using an index or prefix scan depending on the engine.
 
 ### 8.3. Contains
 
@@ -498,7 +498,7 @@ Các phép này thường có thể tối ưu bằng index hoặc prefix scan t�
 where description contains "parser"
 ~~~
 
-Tìm chuỗi con thường khó tận dụng B-tree index thông thường. Có thể cần full-text index hoặc inverted index.
+Substring matching generally cannot leverage standard B-tree indexes efficiently. It may require a full-text index or inverted index.
 
 ### 8.4. Regex
 
@@ -506,32 +506,32 @@ Tìm chuỗi con thường khó tận dụng B-tree index thông thường. Có 
 where email matches "^[^@]+@example\\.com$"
 ~~~
 
-Regex mạnh nhưng có thể tốn tài nguyên. DSL cần giới hạn độ dài pattern, thời gian thực thi hoặc dùng engine có khả năng tránh catastrophic backtracking.
+Regular expressions are powerful but can be expensive. The DSL should limit pattern length, execution time, or use an engine immune to catastrophic backtracking.
 
-### 8.5. Case sensitivity và collation
+### 8.5. Case Sensitivity and Collation
 
-Cần xác định:
-- So sánh có phân biệt hoa thường không?
-- Có chuẩn hóa Unicode không?
-- Có bỏ dấu hay không?
-- Quy tắc locale nào được dùng?
-- Thứ tự sắp xếp chuỗi có cùng collation với phép so sánh không?
+Determine:
+- Is comparison case-sensitive?
+- Is Unicode normalized?
+- Are diacritics ignored or preserved?
+- Which locale rules apply?
+- Does string sort order share the same collation as equality/comparison?
 
-Không nên để kết quả lọc thay đổi theo locale mặc định của máy chủ mà không có quy định.
+Filter results should not vary unpredictably with the host server's default locale.
 
-### 8.6. Escape wildcard
+### 8.6. Escaping Wildcards
 
-Nếu người dùng muốn tìm ký tự % theo nghĩa literal, cần có escape syntax:
+If users need to search for a literal `%`, an escape syntax is needed:
 
 ~~~text
 where code like "PROMO\\_%"
 ~~~
 
-Cú pháp escape cụ thể phụ thuộc DSL. Parameter binding không tự động escape wildcard theo ý nghĩa tìm kiếm; nó chỉ tách dữ liệu khỏi cú pháp truy vấn.
+Exact escape syntax depends on the DSL. Parameter binding does not automatically escape search wildcards; it only separates data from query syntax.
 
-## 9. Lọc theo tập hợp và membership
+## 9. Filtering by Sets and Membership
 
-Membership kiểm tra một giá trị có nằm trong một tập hay không.
+Membership tests whether a value belongs to a set.
 
 ### 9.1. IN
 
@@ -539,7 +539,7 @@ Membership kiểm tra một giá trị có nằm trong một tập hay không.
 where status in ["NEW", "PAID", "SHIPPED"]
 ~~~
 
-Có thể tương đương với nhiều phép OR:
+May be equivalent to multiple `OR` conditions:
 
 ~~~text
 where status == "NEW"
@@ -553,11 +553,11 @@ where status == "NEW"
 where status not in ["CANCELLED", "REJECTED"]
 ~~~
 
-Cần lưu ý null trong giá trị được so sánh hoặc trong tập membership.
+Watch out for null in the compared value or within the membership set.
 
-### 9.3. Tập parameter
+### 9.3. Parameterized Sets
 
-Một query có thể nhận một danh sách parameter:
+A query can accept a list parameter:
 
 ~~~text
 from products
@@ -565,11 +565,11 @@ where categoryId in :categoryIds
 select id, title
 ~~~
 
-Engine cần xử lý danh sách rỗng theo semantics đã công bố. Một lựa chọn thường gặp là IN với danh sách rỗng luôn false, nhưng một số API có thể bỏ điều kiện khi list rỗng. Hai hành vi này khác nhau đáng kể.
+The engine must handle empty lists per published semantics. A common rule is that `IN` with an empty list is always false, whereas some APIs skip the filter when the list is empty. These two behaviors differ significantly.
 
 ### 9.4. EXISTS
 
-EXISTS kiểm tra subquery có trả ít nhất một hàng:
+`EXISTS` checks whether a subquery returns at least one row:
 
 ~~~text
 from customers
@@ -581,7 +581,7 @@ where exists (
 select customers.id, customers.name
 ~~~
 
-EXISTS phù hợp với câu hỏi “có ít nhất một bản ghi liên quan hay không” mà không cần trả dữ liệu của bản ghi con.
+`EXISTS` suits questions asking "does at least one related record exist?" without returning child record data.
 
 ### 9.5. NOT EXISTS
 
@@ -594,23 +594,23 @@ where not exists (
 select id, name
 ~~~
 
-Truy vấn tìm khách hàng chưa có đơn hàng. NOT EXISTS thường tránh một số vấn đề null mà NOT IN có thể gặp.
+This query finds customers without orders. `NOT EXISTS` generally avoids several null pitfalls encountered with `NOT IN`.
 
-## 10. Lọc collection và dữ liệu lồng nhau
+## 10. Filtering Collections and Nested Data
 
-Không phải mọi nguồn dữ liệu đều là bảng phẳng. DSL có thể lọc danh sách, mảng, object lồng nhau hoặc document.
+Not all data sources are flat tables. A DSL may filter lists, arrays, nested objects, or documents.
 
-### 10.1. Filter trên collection
+### 10.1. Collection Filtering
 
 ~~~text
 let activeItems = items.filter(item => item.active)
 ~~~
 
-Mỗi phần tử được kiểm tra bằng predicate. Kết quả là collection mới chứa các phần tử thỏa điều kiện.
+Each element is tested against the predicate. The result is a new collection containing matching elements.
 
 ### 10.2. Any
 
-ANY kiểm tra có ít nhất một phần tử thỏa:
+`ANY` checks whether at least one element matches:
 
 ~~~text
 where any(order.items, item => item.quantity > 10)
@@ -618,27 +618,27 @@ where any(order.items, item => item.quantity > 10)
 
 ### 10.3. All
 
-ALL kiểm tra mọi phần tử thỏa:
+`ALL` checks whether every element matches:
 
 ~~~text
 where all(order.items, item => item.isAvailable)
 ~~~
 
-Cần xác định semantics của collection rỗng. Theo logic phổ biến, ALL trên collection rỗng là true, còn ANY trên collection rỗng là false.
+Empty collection semantics must be specified. Under standard logic, `ALL` on an empty collection is `true`, whereas `ANY` on an empty collection is `false`.
 
 ### 10.4. None
 
-NONE kiểm tra không có phần tử nào thỏa:
+`NONE` checks that no element matches:
 
 ~~~text
 where none(order.items, item => item.isBackordered)
 ~~~
 
-Có thể tương đương NOT ANY, nhưng null trong predicate cần được xử lý theo semantics đã định.
+This may equate to `NOT ANY`, though nulls inside the predicate must follow defined semantics.
 
-### 10.5. Flatten và nested filter
+### 10.5. Flattening and Nested Filters
 
-Một document có thể chứa danh sách lồng:
+A document may contain nested lists:
 
 ~~~text
 from customers
@@ -649,11 +649,11 @@ where any(
 select customer.id
 ~~~
 
-Predicate được đánh giá trong context của từng order con. Cần phân biệt biến customer bên ngoài với order bên trong để tránh shadowing và nhầm scope.
+The predicate evaluates in the context of each nested `order`. The outer `customer` variable and inner `order` variable must be clearly scoped to avoid shadowing and confusion.
 
-## 11. Lọc khi JOIN dữ liệu
+## 11. Filtering During JOINs
 
-JOIN kết hợp hàng từ nhiều nguồn. Điều kiện lọc có thể nằm trong ON hoặc WHERE.
+`JOIN` combines rows from multiple sources. Filter conditions may appear in `ON` or `WHERE`.
 
 ### 11.1. INNER JOIN
 
@@ -665,9 +665,9 @@ where customers.active == true
 select orders.id, customers.name
 ~~~
 
-INNER JOIN chỉ giữ cặp hàng có điều kiện ON đúng. WHERE tiếp tục lọc kết quả sau join.
+`INNER JOIN` retains only pairs where the `ON` condition holds. `WHERE` then filters the joined result.
 
-### 11.2. LEFT JOIN và điều kiện WHERE
+### 11.2. LEFT JOIN and WHERE Conditions
 
 ~~~text
 from customers
@@ -676,9 +676,9 @@ left join orders
 where orders.status == "PAID"
 ~~~
 
-Nếu không có order, các cột phía orders là null. Điều kiện WHERE có thể loại các hàng này, khiến kết quả gần giống INNER JOIN.
+When a customer has no orders, columns from `orders` are null. The `WHERE` condition can eliminate those rows, effectively turning the result into an `INNER JOIN`.
 
-### 11.3. Điều kiện trong ON
+### 11.3. Conditions in ON
 
 ~~~text
 from customers
@@ -688,24 +688,24 @@ left join orders
 select customers.id, orders.id
 ~~~
 
-Cách viết này giữ customer kể cả khi không có order PAID. Các trường orders sẽ null.
+This form retains customers even if they have no `PAID` orders; `orders` fields will be null.
 
-### 11.4. Predicate pushdown qua join
+### 11.4. Predicate Pushdown Across Joins
 
-Optimizer có thể đẩy điều kiện xuống trước join nếu phép biến đổi bảo toàn kết quả. Với outer join, việc di chuyển điều kiện giữa ON và WHERE có thể thay đổi semantics, nên không thể áp dụng như một luật cơ học.
+The optimizer can push conditions before a join if the transformation preserves results. For outer joins, moving conditions between `ON` and `WHERE` can alter semantics, so it cannot be applied mechanically.
 
-### 11.5. Semi-join và anti-join
+### 11.5. Semi-Join and Anti-Join
 
-- Semi-join trả hàng bên trái có ít nhất một hàng khớp bên phải.
-- Anti-join trả hàng bên trái không có hàng khớp bên phải.
+- Semi-join returns left-side rows that have at least one matching right-side row.
+- Anti-join returns left-side rows that have no matching right-side row.
 
-EXISTS và NOT EXISTS thường được optimizer chuyển thành các dạng này.
+Optimizers often rewrite `EXISTS` and `NOT EXISTS` into these forms.
 
-## 12. Lọc dữ liệu sau GROUP BY
+## 12. Filtering Data After GROUP BY
 
-GROUP BY tạo các nhóm. HAVING lọc nhóm dựa trên aggregate.
+`GROUP BY` forms groups. `HAVING` filters groups based on aggregates.
 
-Ví dụ:
+For example:
 
 ~~~text
 from orders
@@ -715,9 +715,9 @@ having count(*) >= 3
 select customerId, count(*), sum(total)
 ~~~
 
-### 12.1. WHERE trước GROUP BY
+### 12.1. WHERE Before GROUP BY
 
-WHERE loại hàng trước khi nhóm:
+`WHERE` removes rows prior to grouping:
 
 ~~~text
 from orders
@@ -726,9 +726,9 @@ group by customerId
 select customerId, sum(total)
 ~~~
 
-Chỉ đơn đã thanh toán được đưa vào aggregate.
+Only paid orders contribute to the aggregate.
 
-### 12.2. HAVING sau GROUP BY
+### 12.2. HAVING After GROUP BY
 
 ~~~text
 from orders
@@ -737,15 +737,15 @@ having sum(total) > 1000000
 select customerId
 ~~~
 
-Mọi đơn được đưa vào nhóm, sau đó nhóm có tổng tiền đủ lớn mới được giữ.
+All orders are grouped, and only groups whose total meets the threshold are retained.
 
-### 12.3. Lọc theo aggregate
+### 12.3. Filtering by Aggregates
 
-Không thể luôn thay điều kiện HAVING bằng WHERE. Ví dụ, sum(total) > 1000000 là điều kiện trên nhóm, không phải predicate của một hàng.
+`HAVING` conditions cannot always be replaced by `WHERE`. For instance, `sum(total) > 1000000` is a group-level condition, not a row-level predicate.
 
-### 12.4. Aggregate có filter riêng
+### 12.4. Aggregates with Dedicated Filters
 
-Một truy vấn có thể tính nhiều aggregate trên các tập con khác nhau:
+A query can compute multiple aggregates over different subsets:
 
 ~~~text
 from orders
@@ -757,13 +757,13 @@ select
     sum(total) filter (where status == "PAID") as paidRevenue
 ~~~
 
-Điều này tránh phải chạy nhiều truy vấn riêng cho cùng một nhóm.
+This avoids executing multiple separate queries for the same grouping.
 
-## 13. Lọc theo ngày giờ và khoảng thời gian
+## 13. Filtering by Date, Time, and Intervals
 
-Lọc thời gian thường xuất hiện trong báo cáo, nhật ký, giao dịch và dữ liệu sự kiện.
+Time filtering appears frequently in reports, logs, transactions, and event data.
 
-### 13.1. Khoảng ngày
+### 13.1. Date Ranges
 
 ~~~text
 from events
@@ -772,110 +772,110 @@ where occurredAt >= :start
 select id, occurredAt, type
 ~~~
 
-Dùng khoảng nửa mở giúp các khoảng liền kề không chồng lấn.
+Half-open intervals prevent adjacent ranges from overlapping.
 
-### 13.2. Ngày lịch và timezone
+### 13.2. Calendar Dates and Timezones
 
-Một ngày lịch như 2026-11-15 phụ thuộc timezone khi chuyển thành khoảng timestamp. Ngày ở timezone UTC có thể không cùng khoảng với ngày ở timezone Asia/Ho_Chi_Minh.
+A calendar date such as `2026-11-15` depends on timezone when converted to a timestamp interval. A day in UTC may not align with the same day in `Asia/Ho_Chi_Minh`.
 
-Ứng dụng nên tạo start và end theo timezone nghiệp vụ rồi truyền parameter rõ kiểu.
+Applications should compute `start` and `end` in the business timezone and pass typed parameters.
 
-### 13.3. Tránh chuyển đổi cột trong predicate nếu cần index
+### 13.3. Avoiding Column Transformations in Predicates When Indexes Matter
 
-Ví dụ:
+For example:
 
 ~~~text
 where date(createdAt) == :day
 ~~~
 
-có thể khiến index trên createdAt khó được dùng nếu engine không có functional index hoặc phép biến đổi tương đương.
+may prevent an index on `createdAt` from being used unless the engine supports functional indexes or equivalent rewrites.
 
-Một dạng thường thân thiện hơn với index:
+A more index-friendly form:
 
 ~~~text
 where createdAt >= :dayStart
   and createdAt < :nextDayStart
 ~~~
 
-### 13.4. Khoảng thời gian tương đối
+### 13.4. Relative Time Ranges
 
-DSL có thể hỗ trợ:
+A DSL can support:
 
 ~~~text
 where createdAt >= now() - duration("7 days")
 ~~~
 
-Nếu now() được đánh giá nhiều lần hoặc ở nhiều node, cần quy định có dùng cùng một clock snapshot cho toàn truy vấn hay không.
+If `now()` is evaluated multiple times or across nodes, specify whether a single clock snapshot is shared across the entire query.
 
-### 13.5. Timestamp và precision
+### 13.5. Timestamps and Precision
 
-Nguồn dữ liệu có thể lưu millisecond, microsecond hoặc nanosecond. Khi chuyển đổi parameter, engine cần xác định cách làm tròn và so sánh để tránh bỏ sót hoặc trùng bản ghi ở ranh giới.
+Data sources may store milliseconds, microseconds, or nanoseconds. When converting parameters, the engine must define rounding and comparison rules to prevent skipping or duplicating boundary records.
 
-## 14. Kiểu dữ liệu, ép kiểu và semantics của predicate
+## 14. Data Types, Type Casting, and Predicate Semantics
 
-Điều kiện lọc chỉ đáng tin cậy khi kiểu dữ liệu được xác định rõ.
+Filter conditions are reliable only when data types are clearly defined.
 
-### 14.1. Type checking
+### 14.1. Type Checking
 
 ~~~text
 where total > "500"
 ~~~
 
-Nếu total là Decimal còn "500" là String, type checker nên báo lỗi hoặc yêu cầu conversion tường minh.
+If `total` is `Decimal` and `"500"` is `String`, the type checker should raise an error or require explicit conversion.
 
-### 14.2. Implicit coercion
+### 14.2. Implicit Coercion
 
-Một số DSL cho phép ép kiểu ngầm. Ví dụ Integer có thể được chuyển sang Decimal khi so sánh. Quy tắc cần xác định:
-- Kiểu đích.
-- Có mất precision không.
-- Có overflow không.
-- Có phụ thuộc locale không.
-- Null được xử lý thế nào.
+Some DSLs allow implicit casting, such as widening `Integer` to `Decimal` during comparison. Rules must define:
+- Target type.
+- Potential precision loss.
+- Overflow handling.
+- Locale independence.
+- Null handling.
 
-### 14.3. Decimal và floating point
+### 14.3. Decimal vs. Floating Point
 
-Số tiền nên dùng kiểu decimal có precision xác định thay vì binary floating point nếu nghiệp vụ yêu cầu so sánh chính xác. Sai số biểu diễn có thể khiến giá trị ở ranh giới không được lọc như mong muốn.
+Monetary values should use a fixed-precision decimal type rather than binary floating point when exact comparisons are required. Representation inaccuracy can misclassify boundary values.
 
-### 14.4. Enum
+### 14.4. Enums
 
 ~~~text
 where status == OrderStatus.PAID
 ~~~
 
-Enum nên được kiểm tra tại compile time nếu có thể. Truy vấn với một giá trị enum không tồn tại cần được báo lỗi rõ ràng.
+Enums should be checked at compile time when possible. Querying with a non-existent enum value should produce a clear error.
 
-### 14.5. Duration và unit
+### 14.5. Durations and Units
 
 ~~~text
 where responseTime < 2 seconds
 ~~~
 
-Nếu hai giá trị có đơn vị khác nhau, DSL cần quy tắc chuyển đổi. Không nên so sánh 2 seconds với 500 milliseconds như hai con số thuần mà bỏ qua đơn vị.
+If two values have different units, the DSL needs conversion rules. Do not compare `2 seconds` with `500 milliseconds` as raw numbers ignoring units.
 
-### 14.6. Collation và locale
+### 14.6. Collation and Locale
 
-So sánh chuỗi có thể phụ thuộc collation của database. Nếu DSL cho phép chọn collation, nó cần được thể hiện rõ trong query model để kết quả không phụ thuộc cấu hình ẩn.
+String comparison may depend on database collation. If the DSL permits selecting collation, it must be explicit in the query model so results do not depend on hidden configuration.
 
-## 15. Parameter hóa và an toàn truy vấn
+## 15. Parameterization and Query Safety
 
-Giá trị lọc thường đến từ người dùng hoặc ứng dụng. Ghép chuỗi trực tiếp vào query có thể dẫn đến injection.
+Filter values often originate from users or applications. Concatenating strings directly into a query can lead to injection.
 
-Không an toàn:
+Unsafe:
 
 ~~~text
 query = "from users where name == '" + userInput + "'"
 ~~~
 
-Nếu userInput chứa ký tự đóng chuỗi hoặc cú pháp DSL, nó có thể làm thay đổi cấu trúc truy vấn.
+If `userInput` contains closing quotes or DSL syntax, it can alter the query structure.
 
-An toàn hơn:
+Safer:
 
 ~~~text
 from users
 where name == :name
 ~~~
 
-Và truyền parameter riêng:
+And pass parameters separately:
 
 ~~~text
 parameters = {
@@ -883,23 +883,23 @@ parameters = {
 }
 ~~~
 
-### 15.1. Parameter binding
+### 15.1. Parameter Binding
 
-Parameter binding giữ query structure tách biệt với dữ liệu. Engine kiểm tra kiểu và chuyển giá trị sang backend phù hợp.
+Parameter binding keeps query structure separate from data. The engine checks types and binds values safely for the backend.
 
-### 15.2. Identifier không phải value parameter
+### 15.2. Identifiers Are Not Value Parameters
 
-Parameter thường dùng cho giá trị, không thay thế tên bảng, tên cột hoặc keyword. Nếu cần chọn cột động, hãy dùng whitelist symbol đã được phân giải thay vì ghép chuỗi tùy ý.
+Parameters are for values, not table names, column names, or keywords. When dynamic column selection is needed, resolve symbols via a whitelist rather than arbitrary string concatenation.
 
-### 15.3. Kiểm tra quyền truy cập
+### 15.3. Access Control Checks
 
-Một query hợp lệ về cú pháp vẫn có thể truy cập dữ liệu người dùng không được phép xem. Authorization cần được áp dụng ở tầng query engine hoặc data service, không chỉ dựa vào predicate do client gửi.
+A syntactically valid query can still access data the user is not permitted to view. Authorization must be enforced at the query engine or data service layer, not solely via client-supplied predicates.
 
-### 15.4. Row-level security
+### 15.4. Row-Level Security
 
-Một hệ thống có thể thêm predicate bảo mật tự động, ví dụ tenantId == currentTenant. Cần đảm bảo user không thể ghi đè hoặc loại bỏ điều kiện bảo mật bằng cách tạo OR ở cấp cao hơn.
+A system can automatically inject security predicates such as `tenantId == currentTenant`. Ensure users cannot override or bypass security conditions with a top-level `OR`.
 
-Một cách an toàn là engine kết hợp predicate người dùng và predicate bảo mật trong AST:
+A safe approach is combining user predicates and security predicates in the AST:
 
 ~~~text
 AND(
@@ -908,28 +908,28 @@ AND(
 )
 ~~~
 
-Không nên nối chuỗi điều kiện bằng cách đặt thêm một đoạn văn bản ở cuối query mà không kiểm soát precedence.
+Do not concatenate condition strings by appending text at the end of a query without controlling precedence.
 
-### 15.5. Giới hạn query
+### 15.5. Query Limits
 
-Có thể giới hạn:
-- Số lượng parameter.
-- Kích thước danh sách IN.
-- Độ sâu subquery.
-- Số lượng join.
-- Thời gian thực thi.
-- Số hàng trả về.
-- Độ phức tạp regex.
+Restrict:
+- Number of parameters.
+- `IN` list size.
+- Subquery depth.
+- Number of joins.
+- Execution time.
+- Returned row count.
+- Regex complexity.
 
-## 16. Tối ưu hóa điều kiện lọc
+## 16. Optimizing Filter Conditions
 
-Một query engine có thể biến predicate thành kế hoạch thực thi khác nhau. Người viết DSL mô tả điều kiện; optimizer chọn cách thực hiện.
+A query engine can translate predicates into various execution plans. The DSL author specifies the condition; the optimizer chooses how to run it.
 
-### 16.1. Predicate pushdown
+### 16.1. Predicate Pushdown
 
-Đẩy điều kiện xuống gần nguồn dữ liệu giúp giảm số hàng phải chuyển qua các bước sau.
+Pushing conditions closer to the data source reduces rows transferred to later operators.
 
-Ví dụ:
+For example:
 
 ~~~text
 from orders
@@ -938,79 +938,79 @@ where orders.status == "PAID"
 select orders.id, customers.name
 ~~~
 
-Nếu an toàn, engine có thể lọc orders trước khi join.
+When safe, the engine can filter `orders` before joining.
 
-### 16.2. Index scan và table scan
+### 16.2. Index Scans and Table Scans
 
-Table scan đọc nhiều hoặc toàn bộ hàng. Index scan dùng cấu trúc chỉ mục để tìm vùng dữ liệu phù hợp.
+A table scan reads most or all rows. An index scan uses an index structure to locate matching slices of data.
 
-Điều kiện:
+The condition:
 
 ~~~text
 where customerId == :id
 ~~~
 
-có thể dùng index trên customerId nếu có và nếu optimizer thấy có lợi.
+can use an index on `customerId` if available and deemed beneficial by the optimizer.
 
-### 16.3. Range scan
+### 16.3. Range Scans
 
-Index có thể hỗ trợ khoảng:
+Indexes can support intervals:
 
 ~~~text
 where createdAt >= :start
   and createdAt < :end
 ~~~
 
-Engine có thể đọc một đoạn liên tục trong index thay vì quét toàn bộ bảng.
+The engine can read a contiguous segment of the index rather than scanning the whole table.
 
-### 16.4. Composite index
+### 16.4. Composite Indexes
 
-Một index ghép trên (status, createdAt) có thể hữu ích cho truy vấn lọc status bằng equality và createdAt bằng range.
+A composite index on `(status, createdAt)` can accelerate queries filtering `status` by equality and `createdAt` by range.
 
-Thứ tự cột trong composite index ảnh hưởng khả năng sử dụng. Không phải mọi thứ tự predicate trong query đều quyết định index; optimizer xem xét cấu trúc index và selectivity.
+Column order in a composite index affects usability. The written order of predicates in a query does not strictly dictate index choice; the optimizer inspects index structure and selectivity.
 
 ### 16.5. Selectivity
 
-Selectivity cho biết điều kiện giữ lại tỷ lệ bao nhiêu hàng. Điều kiện rất chọn lọc (ví dụ ID duy nhất) thường giảm dữ liệu nhiều hơn điều kiện ít chọn lọc (ví dụ active = true nếu hầu hết hàng đều active).
+Selectivity indicates what fraction of rows pass a condition. A highly selective predicate (such as a unique ID) filters out far more data than a low-selectivity predicate (such as `active = true` when nearly all rows are active).
 
-### 16.6. Sắp xếp điều kiện
+### 16.6. Reordering Conditions
 
-Trong logic thuần, A AND B có thể tương đương B AND A. Nhưng engine không nhất thiết đánh giá theo thứ tự văn bản. Nếu DSL cho phép function có side effect hoặc có thể ném lỗi, việc sắp xếp điều kiện có thể thay đổi hành vi. Vì vậy, predicate dùng cho query nên ưu tiên pure và total function.
+In pure logic, `A AND B` is equivalent to `B AND A`. However, the engine does not necessarily evaluate them in textual order. If the DSL allows functions with side effects or errors, reordering can alter behavior. Predicates in queries should therefore favor pure, total functions.
 
-### 16.7. SARGable predicate
+### 16.7. SARGable Predicates
 
-Predicate có thể tận dụng index thường được gọi là SARGable. Ví dụ so sánh cột trực tiếp với parameter thường dễ tối ưu hơn áp dụng hàm lên cột.
+Predicates capable of leveraging indexes are often called SARGable. Comparing a column directly to a parameter is generally easier to optimize than wrapping the column in a function.
 
-Có index trên email:
+With an index on `email`:
 ~~~text
 where email == :email
 ~~~
 
-Có thể khó dùng index thường:
+Harder to optimize with a plain index:
 ~~~text
 where lower(email) == lower(:email)
 ~~~
 
-Có thể cần functional index hoặc cột normalized riêng.
+This may require a functional index or a separate normalized column.
 
-### 16.8. Explain plan
+### 16.8. Explain Plans
 
-Workbench hoặc query tool có thể hiển thị kế hoạch:
+Workbenches or query tools can display execution plans:
 - Scan type.
-- Index được chọn.
-- Số hàng ước tính.
-- Số hàng thực tế.
-- Filter node.
-- Join strategy.
-- Cost và thời gian.
+- Chosen index.
+- Estimated rows.
+- Actual rows.
+- Filter nodes.
+- Join strategies.
+- Cost and timing.
 
-Kế hoạch giúp hiểu vì sao một predicate chậm và index có thực sự được sử dụng không.
+Plans explain why a predicate is slow and whether an index is actually used.
 
-## 17. Lọc dữ liệu trong truy vấn lồng và subquery
+## 17. Filtering in Nested Queries and Subqueries
 
-Subquery là truy vấn nằm trong truy vấn khác. Predicate bên trong có thể tham chiếu giá trị từ truy vấn ngoài, tạo correlated subquery.
+A subquery is a query inside another query. Inner predicates may reference values from the outer query, forming a correlated subquery.
 
-### 17.1. Subquery không tương quan
+### 17.1. Uncorrelated Subqueries
 
 ~~~text
 from orders
@@ -1021,9 +1021,9 @@ where customerId in (
 select id, total
 ~~~
 
-Subquery vipCustomers có thể được tính độc lập tùy optimizer.
+The `vipCustomers` subquery can be evaluated independently depending on the optimizer.
 
-### 17.2. Correlated subquery
+### 17.2. Correlated Subqueries
 
 ~~~text
 from customers
@@ -1035,26 +1035,26 @@ where exists (
 select id, name
 ~~~
 
-Subquery tham chiếu customers.id của hàng ngoài.
+The subquery references `customers.id` from the outer row.
 
-### 17.3. Scope của tên
+### 17.3. Name Scoping
 
-DSL cần quy định:
-- Tên nào thuộc query trong.
-- Tên nào được capture từ query ngoài.
-- Cách xử lý tên trùng.
-- Alias có bắt buộc không.
-- Có thể tham chiếu nhiều cấp query lồng nhau không.
+The DSL must define:
+- Which names belong to the inner query.
+- Which names are captured from the outer query.
+- How name collisions are resolved.
+- Whether aliases are mandatory.
+- Whether deeply nested queries can reference multiple outer levels.
 
-### 17.4. Decorrelate
+### 17.4. Decorrelation
 
-Optimizer có thể chuyển correlated subquery thành join hoặc semi-join nếu tương đương. Việc này cần bảo toàn null semantics và multiplicity.
+The optimizer can transform a correlated subquery into a join or semi-join when equivalent. This must preserve null semantics and multiplicity.
 
-## 18. Lọc dữ liệu phân trang
+## 18. Filtering Paginated Data
 
-Ứng dụng thường không muốn tải toàn bộ kết quả. Pagination kết hợp lọc và sắp xếp để trả một phần dữ liệu.
+Applications rarely load entire result sets. Pagination combines filtering and ordering to return a slice of data.
 
-### 18.1. Limit và offset
+### 18.1. Limit and Offset
 
 ~~~text
 from products
@@ -1064,15 +1064,15 @@ limit 20
 offset 40
 ~~~
 
-Truy vấn trả 20 hàng bắt đầu từ vị trí 40 trong thứ tự kết quả.
+Returns 20 rows starting at position 40 in the ordered result.
 
-### 18.2. ORDER BY là cần thiết
+### 18.2. ORDER BY Is Essential
 
-Nếu không có thứ tự ổn định, trang 1 và trang 2 có thể trùng hoặc thiếu hàng khi nguồn dữ liệu thay đổi. Pagination nên có ORDER BY với khóa phân biệt đủ để xác định thứ tự.
+Without a stable order, page 1 and page 2 can duplicate or skip rows when the underlying data changes. Pagination should include an `ORDER BY` with keys sufficient to establish a deterministic order.
 
-### 18.3. Keyset pagination
+### 18.3. Keyset Pagination
 
-Thay vì offset, có thể dùng giá trị khóa cuối trang trước:
+Instead of `offset`, use the key values from the end of the previous page:
 
 ~~~text
 from products
@@ -1082,21 +1082,21 @@ order by name, id
 limit 20
 ~~~
 
-Cú pháp tuple comparison tùy DSL. Keyset pagination thường ổn định và hiệu quả hơn offset trên dữ liệu lớn, nếu có index phù hợp.
+Tuple comparison syntax depends on the DSL. Keyset pagination is typically more stable and efficient than offset on large datasets when supported by suitable indexes.
 
-### 18.4. Lọc trước pagination
+### 18.4. Filter Before Pagination
 
-Predicate lọc phải được áp dụng theo semantics truy vấn trước khi chọn trang. Nếu phân trang trước rồi mới lọc ở client, trang có thể thiếu dữ liệu và số trang không chính xác.
+Filter predicates must apply before selecting a page according to query semantics. Filtering after pagination on the client leads to incomplete pages and inaccurate counts.
 
-### 18.5. Count query
+### 18.5. Count Queries
 
-UI có thể cần tổng số hàng thỏa predicate. Count nên dùng cùng điều kiện lọc và cùng quyền truy cập để tránh hiển thị số lượng không khớp với danh sách.
+A UI may need the total number of rows matching a predicate. The count query must apply the exact same filter conditions and access permissions to avoid mismatches with the displayed list.
 
-## 19. Lọc trên dữ liệu streaming và sự kiện
+## 19. Filtering Streaming and Event Data
 
-Không phải nguồn dữ liệu nào cũng là bảng có thể quét lại. Với event stream, dữ liệu đến liên tục.
+Not every data source is a rescan-capable table. On event streams, data arrives continuously.
 
-### 19.1. Filter operator
+### 19.1. Filter Operators
 
 ~~~text
 events
@@ -1104,18 +1104,18 @@ events
     .filter(event => event.amount > 100000)
 ~~~
 
-Mỗi event được kiểm tra khi đến. Event không thỏa điều kiện có thể bị loại ngay.
+Each event is inspected as it arrives. Non-matching events can be discarded immediately.
 
-### 19.2. Event time và processing time
+### 19.2. Event Time vs. Processing Time
 
-- Event time: thời điểm sự kiện thực sự xảy ra.
-- Processing time: thời điểm hệ thống nhận hoặc xử lý sự kiện.
+- Event time: when the event actually occurred.
+- Processing time: when the system received or processed the event.
 
-Lọc theo event time phù hợp khi dữ liệu có thể đến trễ. Lọc theo processing time phù hợp với một số chính sách vận hành nhưng kết quả có thể phụ thuộc tốc độ hệ thống.
+Filtering by event time fits scenarios where events arrive late. Filtering by processing time fits certain operational policies, though results depend on system throughput.
 
-### 19.3. Windowed filtering
+### 19.3. Windowed Filtering
 
-Có thể lọc trong cửa sổ thời gian:
+Filtering can occur within time windows:
 
 ~~~text
 from events
@@ -1125,21 +1125,21 @@ group by source
 select source, count(*)
 ~~~
 
-Window xác định nhóm sự kiện được xử lý cùng nhau. Predicate có thể áp dụng trước hoặc sau window tùy mục tiêu.
+The window groups events processed together. Predicates may apply before or after windowing depending on intent.
 
-### 19.4. Late events
+### 19.4. Late Events
 
-Sự kiện đến trễ có thể thuộc window đã đóng. Engine cần quy định watermark, allowed lateness và cách cập nhật kết quả đã phát.
+Late-arriving events may belong to an already closed window. The engine must specify watermarks, allowed lateness, and how emitted results are updated.
 
 ### 19.5. Backpressure
 
-Nếu nguồn phát nhanh hơn khả năng lọc, hệ thống cần backpressure, buffering hoặc drop policy. Lọc không làm giảm tải nếu mọi event vẫn phải deserialize hoặc tính toán phức tạp trước khi bị loại.
+If the producer emits faster than filters can evaluate, the system needs backpressure, buffering, or a drop policy. Filtering does not reduce load if every event still undergoes expensive deserialization or computation before being discarded.
 
-## 20. Lọc dữ liệu trong document và JSON DSL
+## 20. Filtering in Document and JSON DSLs
 
-Với dữ liệu JSON hoặc document, predicate có thể truy cập trường lồng nhau và phần tử mảng.
+For JSON or document data, predicates may access nested fields and array elements.
 
-Ví dụ:
+For example:
 
 ~~~text
 from products
@@ -1148,77 +1148,77 @@ where document.category == "BOOK"
 select document.title
 ~~~
 
-### 20.1. Field tồn tại và field null
+### 20.1. Present Fields vs. Null Fields
 
-Cần phân biệt:
-- Field không tồn tại.
-- Field tồn tại với null.
-- Field tồn tại với giá trị rỗng.
-- Field tồn tại nhưng sai kiểu.
+Distinguish between:
+- Missing field.
+- Field present with `null`.
+- Field present with an empty value.
+- Field present with an unexpected type.
 
-Một DSL có thể cung cấp exists(field), isMissing(field) hoặc isNull(field).
+A DSL can provide `exists(field)`, `isMissing(field)`, or `isNull(field)`.
 
-### 20.2. Mảng
+### 20.2. Arrays
 
 ~~~text
 where any(document.tags, tag => tag == "dsl")
 ~~~
 
-Cần quy định nếu tags bị thiếu hoặc null thì ANY trả false, unknown hay lỗi.
+Define whether `ANY` returns `false`, `unknown`, or an error if `tags` is missing or null.
 
-### 20.3. Path expression
+### 20.3. Path Expressions
 
-Một path như document.customer.address.city cần quy định hành vi khi một phần tử trung gian không tồn tại hoặc null.
+A path like `document.customer.address.city` must define behavior when an intermediate segment is missing or null.
 
-### 20.4. Schema validation
+### 20.4. Schema Validation
 
-Nếu document có schema, query analyzer có thể kiểm tra field path và kiểu trước khi chạy. Nếu dữ liệu schema-less, engine có thể phải xử lý runtime type error hoặc missing value.
+If documents have schemas, the query analyzer can verify field paths and types before execution. For schemaless data, the engine must handle runtime type mismatches and missing values.
 
-## 21. Lọc dữ liệu và bảo mật
+## 21. Filtering and Security
 
-Lọc dữ liệu thường là một phần của chính sách truy cập. Predicate có thể giới hạn hàng mà một người dùng được phép xem.
+Data filtering often implements access control policies. Predicates can restrict which rows a user is permitted to see.
 
-### 21.1. Authorization predicate
+### 21.1. Authorization Predicates
 
-Ví dụ hệ thống đa tenant:
+For a multi-tenant system:
 
 ~~~text
 where tenantId == :currentTenant
 ~~~
 
-Điều kiện tenant phải được engine kiểm soát. Client không nên có khả năng xóa nó bằng cách sửa query.
+The tenant condition must be controlled by the engine. Clients must not be able to remove it by editing the query.
 
-### 21.2. Row-level security
+### 21.2. Row-Level Security
 
-Row-level security áp dụng predicate theo user, role hoặc tenant. Có thể kết hợp:
-- Predicate từ người dùng.
-- Predicate quyền truy cập.
-- Predicate soft-delete.
-- Predicate theo thời gian hiệu lực.
+Row-level security applies predicates by user, role, or tenant. It can combine:
+- User predicates.
+- Access-control predicates.
+- Soft-delete predicates.
+- Effective-time predicates.
 
-Các predicate hệ thống cần được nhóm bằng AST để đảm bảo precedence đúng.
+System predicates must be grouped in the AST to ensure proper precedence.
 
-### 21.3. Soft delete
+### 21.3. Soft Deletes
 
 ~~~text
 where deletedAt is null
 ~~~
 
-Nếu mọi query đều phải bỏ qua bản ghi đã xóa mềm, engine có thể áp dụng điều kiện mặc định. Cần có cơ chế rõ để truy vấn audit hoặc restore được phép xem dữ liệu đã xóa.
+If all normal queries must skip soft-deleted records, the engine can apply a default condition. An explicit mechanism is required for audit or restore queries that need to view deleted data.
 
-### 21.4. Tránh rò rỉ qua error message
+### 21.4. Preventing Information Leaks in Error Messages
 
-Nếu predicate tham chiếu field không được phép, diagnostic không nên tiết lộ tên hoặc giá trị dữ liệu bí mật ngoài phạm vi quyền.
+If a predicate references an unauthorized field, diagnostics should not reveal secret field names or data values outside the user's scope.
 
-### 21.5. Cost control
+### 21.5. Cost Control
 
-Người dùng không được phép gửi regex cực nặng, subquery quá sâu hoặc list parameter rất lớn để làm cạn tài nguyên. Query engine cần giới hạn cost và timeout.
+Users must not be able to exhaust resources via pathological regexes, deeply nested subqueries, or huge parameter lists. The query engine needs cost limits and timeouts.
 
-## 22. Thiết kế AST cho điều kiện lọc
+## 22. Designing an AST for Filter Conditions
 
-Một query DSL nên biểu diễn predicate bằng AST có kiểu, thay vì giữ toàn bộ điều kiện dưới dạng chuỗi.
+A query DSL should represent predicates as a typed AST rather than holding conditions as raw strings.
 
-Ví dụ:
+For example:
 
 ~~~text
 And(
@@ -1233,227 +1233,227 @@ And(
 )
 ~~~
 
-### 22.1. Node predicate
+### 22.1. Predicate Nodes
 
-Một tập node có thể gồm:
-- Comparison.
-- LogicalAnd.
-- LogicalOr.
-- LogicalNot.
-- IsNull.
-- InList.
-- Between.
-- Like/Regex.
-- Exists.
-- FunctionPredicate.
-- Parameter.
-- ColumnReference.
+A node set may include:
+- `Comparison`.
+- `LogicalAnd`.
+- `LogicalOr`.
+- `LogicalNot`.
+- `IsNull`.
+- `InList`.
+- `Between`.
+- `Like`/`Regex`.
+- `Exists`.
+- `FunctionPredicate`.
+- `Parameter`.
+- `ColumnReference`.
 
-### 22.2. Type checking
+### 22.2. Type Checking
 
-Mỗi node có thể có kiểu đầu ra Boolean hoặc NullableBoolean. Type checker xác định hai toán hạng có tương thích hay không và phép so sánh có được hỗ trợ không.
+Each node can have output type `Boolean` or `NullableBoolean`. The type checker verifies that operands are compatible and the comparison is supported.
 
-### 22.3. Constant folding
+### 22.3. Constant Folding
 
-Điều kiện hằng có thể được tính trước:
+Constant conditions can be evaluated ahead of time:
 
 ~~~text
 where 10 > 5 and status == "PAID"
 ~~~
 
-Optimizer có thể rút gọn phần 10 > 5 thành TRUE. Nhưng cần giữ null semantics và không đánh giá sớm function phụ thuộc runtime.
+The optimizer can fold `10 > 5` to `TRUE`. However, null semantics must be preserved and runtime-dependent functions must not be evaluated prematurely.
 
-### 22.4. Predicate simplification
+### 22.4. Predicate Simplification
 
-Một số luật:
-- TRUE AND P -> P
-- FALSE AND P -> FALSE
-- TRUE OR P -> TRUE
-- FALSE OR P -> P
+Some algebraic rules:
+- `TRUE AND P -> P`
+- `FALSE AND P -> FALSE`
+- `TRUE OR P -> TRUE`
+- `FALSE OR P -> P`
 
-Với UNKNOWN, phải dùng truth table ba giá trị. Ví dụ UNKNOWN AND FALSE là FALSE, còn UNKNOWN OR TRUE là TRUE.
+With `UNKNOWN`, apply the three-valued truth table. For example, `UNKNOWN AND FALSE` is `FALSE`, while `UNKNOWN OR TRUE` is `TRUE`.
 
-### 22.5. Canonical form
+### 22.5. Canonical Forms
 
-Engine có thể chuẩn hóa predicate để so sánh, cache hoặc tạo execution plan. Không nên thay đổi thứ tự điều kiện nếu semantics của DSL cho phép side effect hoặc exception quan sát được.
+The engine can normalize predicates for comparison, caching, or execution planning. Do not reorder conditions if DSL semantics permit observable side effects or exceptions.
 
-## 23. Xử lý lỗi và diagnostic của điều kiện lọc
+## 23. Error Handling and Filter Diagnostics
 
-Query analyzer nên đưa ra thông báo rõ ràng trước khi chạy nếu có thể.
+The query analyzer should produce clear errors prior to execution whenever possible.
 
-Ví dụ lỗi:
+Error examples:
 - Unknown column.
-- Operator không hỗ trợ cho kiểu dữ liệu.
-- Parameter chưa được bind.
-- So sánh Date với String.
-- Aggregate xuất hiện trong WHERE khi DSL không cho phép.
-- Subquery trả nhiều cột trong ngữ cảnh cần một giá trị.
-- Regex không hợp lệ.
+- Unsupported operator for data type.
+- Unbound parameter.
+- Comparing `Date` with `String`.
+- Aggregate appearing in `WHERE` when disallowed by the DSL.
+- Subquery returning multiple columns in a scalar context.
+- Invalid regex.
 
-Diagnostic tốt nên có:
-- Vị trí nguồn.
-- Biểu thức gây lỗi.
-- Kiểu mong đợi và kiểu thực tế.
-- Gợi ý sửa nếu có thể.
-- Mức độ lỗi.
+Good diagnostics include:
+- Source location.
+- Offending expression.
+- Expected and actual types.
+- Suggested fix if available.
+- Severity level.
 
-Ví dụ:
+For example:
 
 ~~~text
 query.dsl:8:15: Cannot compare Decimal with String.
 Expected a numeric value for parameter :minimumTotal.
 ~~~
 
-Không nên trì hoãn mọi lỗi đến runtime nếu schema và kiểu đã biết ở compile time.
+Do not defer all errors to runtime if schema and types are known at compile time.
 
-## 24. Kiểm thử điều kiện lọc
+## 24. Testing Filter Conditions
 
-Kiểm thử lọc nên xác nhận cả kết quả và semantics ở các trường hợp biên.
+Filter tests should validate both results and edge-case semantics.
 
-### 24.1. Kiểm thử toán tử đơn
+### 24.1. Single-Operator Tests
 
-Tạo dữ liệu ngay dưới, đúng bằng và ngay trên ngưỡng để kiểm tra <, <=, > và >=.
+Generate values just below, equal to, and just above thresholds to test `<`, `<=`, `>`, and `>=`.
 
-Ví dụ với điều kiện total >= 100:
-- 99 phải bị loại.
-- 100 phải được giữ.
-- 101 phải được giữ.
+For `total >= 100`:
+- `99` must be excluded.
+- `100` must be retained.
+- `101` must be retained.
 
-### 24.2. Kiểm thử logic kết hợp
+### 24.2. Combined Logic Tests
 
-Kiểm tra AND, OR, NOT với mọi tổ hợp true/false và các trường hợp null nếu hỗ trợ three-valued logic.
+Test `AND`, `OR`, and `NOT` across all true/false combinations and null cases if three-valued logic is supported.
 
-### 24.3. Kiểm thử NULL
+### 24.3. NULL Tests
 
-Bao gồm:
-- Cột null.
-- Cột không tồn tại.
-- Parameter null.
-- NULL trong IN list.
-- NOT IN có NULL.
-- COALESCE.
-- EXISTS trên dữ liệu thiếu.
+Include:
+- Null columns.
+- Missing columns.
+- Null parameters.
+- `NULL` inside `IN` lists.
+- `NOT IN` containing `NULL`.
+- `COALESCE`.
+- `EXISTS` over missing data.
 
-### 24.4. Kiểm thử kiểu và precision
+### 24.4. Type and Precision Tests
 
-Kiểm tra:
-- Integer và Decimal.
+Test:
+- `Integer` and `Decimal`.
 - Overflow.
 - Floating point.
-- Tiền tệ và đơn vị.
-- Ngày giờ có timezone.
+- Currencies and units.
+- Timezone-aware dates and times.
 - String collation.
-- Enum không hợp lệ.
+- Invalid enum values.
 
-### 24.5. Kiểm thử JOIN
+### 24.5. JOIN Tests
 
-So sánh kết quả của điều kiện trong ON và WHERE với INNER JOIN và LEFT JOIN. Dùng dữ liệu không có bản ghi liên quan để phát hiện thay đổi semantics.
+Compare results of conditions placed in `ON` vs. `WHERE` for both `INNER JOIN` and `LEFT JOIN`. Include unmatched records to catch semantic shifts.
 
-### 24.6. Kiểm thử GROUP BY và HAVING
+### 24.6. GROUP BY and HAVING Tests
 
-Tạo nhóm rỗng, nhóm có một hàng, nhóm có nhiều hàng và nhóm có aggregate null. Xác nhận WHERE lọc hàng trước khi nhóm và HAVING lọc nhóm sau aggregate.
+Construct empty groups, single-row groups, multi-row groups, and groups with null aggregates. Verify `WHERE` filters rows before grouping and `HAVING` filters groups after aggregation.
 
-### 24.7. Kiểm thử parameter và injection
+### 24.7. Parameter and Injection Tests
 
-Truyền chuỗi chứa dấu nháy, ký tự wildcard và đoạn giống cú pháp DSL. Xác nhận nó vẫn được xử lý như dữ liệu, không biến thành một phần query syntax.
+Pass strings containing quotes, wildcards, and DSL syntax fragments. Verify they remain treated as data rather than becoming query syntax.
 
-### 24.8. Kiểm thử pagination
+### 24.8. Pagination Tests
 
-Dùng nhiều hàng có cùng sort key để xác nhận thứ tự ổn định. Thử thêm/xóa hàng giữa các trang để đánh giá offset và keyset pagination.
+Include multiple rows sharing identical sort keys to confirm deterministic ordering. Insert/delete rows between page fetches to verify offset and keyset pagination behavior.
 
-### 24.9. Kiểm thử hiệu năng
+### 24.9. Performance Tests
 
-Đo với:
-- Table scan.
-- Index scan.
-- Predicate có selectivity cao và thấp.
-- IN list lớn.
-- Subquery tương quan.
-- Regex.
-- Nhiều điều kiện kết hợp.
-- Dataset có phân bố lệch.
+Benchmark with:
+- Table scans.
+- Index scans.
+- High- and low-selectivity predicates.
+- Large `IN` lists.
+- Correlated subqueries.
+- Regexes.
+- Many combined conditions.
+- Skewed datasets.
 
-### 24.10. Property-based tests
+### 24.10. Property-Based Tests
 
-Sinh tập dữ liệu và predicate, rồi so sánh kết quả engine với một evaluator tham chiếu có cùng semantics. Điều này hữu ích để phát hiện lỗi trong null logic và optimizer rewrite.
+Generate random datasets and predicates, then compare engine results against a reference evaluator implementing the same semantics. This is effective at catching bugs in null logic and optimizer rewrites.
 
-## 25. Những lỗi thường gặp khi viết query filter
+## 25. Common Mistakes When Writing Query Filters
 
-### 25.1. Dùng AND và OR mà không có ngoặc
+### 25.1. Using AND and OR Without Parentheses
 
 ~~~text
 where status == "PAID" or status == "NEW" and total > 100
 ~~~
 
-Nếu AND có precedence cao hơn OR, biểu thức không có nghĩa “một trong hai status và total > 100”. Hãy nhóm điều kiện:
+If `AND` has higher precedence than `OR`, this does not mean "either status and `total > 100`". Group conditions explicitly:
 
 ~~~text
 where (status == "PAID" or status == "NEW")
   and total > 100
 ~~~
 
-### 25.2. So sánh với NULL bằng dấu bằng
+### 25.2. Comparing with NULL Using Equality
 
 ~~~text
 where deletedAt == null
 ~~~
 
-Nếu DSL theo SQL semantics, biểu thức có thể trả UNKNOWN. Dùng IS NULL.
+If the DSL uses SQL semantics, this may return `UNKNOWN`. Use `IS NULL`.
 
-### 25.3. NOT IN chứa NULL
+### 25.3. NOT IN Containing NULL
 
-Một danh sách có NULL có thể làm kết quả không như dự kiến. Kiểm tra và xử lý null trước khi dùng NOT IN.
+A list containing `NULL` can yield unexpected results. Check and filter out nulls before using `NOT IN`.
 
-### 25.4. Đặt điều kiện outer join sai vị trí
+### 25.4. Placing Outer Join Conditions in the Wrong Clause
 
-Đưa điều kiện của bảng bên phải từ ON sang WHERE có thể loại các hàng không có bản ghi ghép, biến hiệu ứng LEFT JOIN thành INNER JOIN.
+Moving a condition on the right table from `ON` to `WHERE` can discard unmatched rows, turning a `LEFT JOIN` into an `INNER JOIN`.
 
-### 25.5. Chuyển đổi cột trong điều kiện
+### 25.5. Transforming Columns in Predicates
 
-Dùng hàm lên cột có thể khiến index không được tận dụng. Xem xét range predicate hoặc functional index.
+Wrapping a column in a function can prevent index usage. Consider range predicates or functional indexes.
 
-### 25.6. Lọc sau pagination ở client
+### 25.6. Filtering After Pagination on the Client
 
-Lọc sau khi lấy một trang khiến trang thiếu hàng và count sai. Hãy để query engine lọc trước khi phân trang.
+Filtering after fetching a page yields underfilled pages and incorrect totals. Let the query engine filter before paginating.
 
-### 25.7. Ghép chuỗi query từ input
+### 25.7. Concatenating Input into Query Strings
 
-Ghép input vào query text có thể dẫn đến injection. Dùng parameter binding.
+Interpolating input into query text risks injection. Use parameter binding.
 
-### 25.8. Quên điều kiện tenant hoặc quyền
+### 25.8. Forgetting Tenant or Permission Conditions
 
-Một predicate lọc nghiệp vụ không thay thế authorization. Quyền phải được kiểm tra ở tầng có thể tin cậy.
+A business filter predicate does not replace authorization. Enforce permissions at a trusted layer.
 
-### 25.9. Dùng hàm không xác định trong predicate
+### 25.9. Using Non-Deterministic Functions in Predicates
 
-Hàm phụ thuộc thời gian, random hoặc trạng thái bên ngoài có thể làm query cho kết quả khác nhau giữa các lần chạy. Xác định snapshot hoặc truyền parameter rõ ràng.
+Functions depending on current time, randomness, or external state can produce different results across runs. Pin a snapshot or pass explicit parameters.
 
-### 25.10. Bỏ qua kế hoạch thực thi
+### 25.10. Ignoring the Execution Plan
 
-Một predicate đúng nhưng không có index phù hợp có thể quét toàn bộ dữ liệu. Dùng explain plan và số liệu thực tế để xác định bottleneck.
+A correct predicate lacking a suitable index may scan the entire dataset. Use explain plans and runtime metrics to locate bottlenecks.
 
-## 26. Quy trình thiết kế và tối ưu bộ lọc
+## 26. Process for Designing and Optimizing Filters
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Xác định tập dữ liệu và schema.
-2. Xác định chính xác hàng hoặc nhóm cần giữ.
-3. Viết predicate rõ ràng, dùng ngoặc khi kết hợp nhiều điều kiện.
-4. Xác định semantics NULL, missing và collection rỗng.
-5. Kiểm tra kiểu dữ liệu, đơn vị, precision, timezone và collation.
-6. Dùng parameter binding cho mọi giá trị từ bên ngoài.
-7. Phân biệt điều kiện WHERE, ON, HAVING và aggregate FILTER.
-8. Xem xét JOIN, EXISTS và subquery có phù hợp không.
-9. Thêm ORDER BY ổn định trước pagination.
-10. Đọc explain plan để xem scan, index và predicate pushdown.
-11. Kiểm thử dữ liệu biên, null, quyền truy cập và injection.
-12. Đo hiệu năng trên dữ liệu có phân bố gần với production.
+1. Identify datasets and schemas.
+2. Define exact criteria for retained rows or groups.
+3. Write clear predicates using parentheses when combining conditions.
+4. Specify semantics for `NULL`, missing fields, and empty collections.
+5. Verify data types, units, precision, timezones, and collation.
+6. Use parameter binding for all external values.
+7. Distinguish `WHERE`, `ON`, `HAVING`, and aggregate `FILTER`.
+8. Evaluate whether `JOIN`, `EXISTS`, or subqueries fit best.
+9. Add stable `ORDER BY` before pagination.
+10. Inspect explain plans for scans, indexes, and predicate pushdown.
+11. Test boundary values, nulls, permissions, and injection vectors.
+12. Measure performance on production-like data distributions.
 
-## 27. Ví dụ tổng hợp: lọc đơn hàng cho báo cáo
+## 27. Comprehensive Example: Filtering Orders for a Report
 
-Yêu cầu: tìm các đơn đã thanh toán trong một khoảng thời gian, thuộc một số khu vực được chọn, có tổng tiền từ ngưỡng trở lên và khách hàng đang hoạt động. Chỉ trả về các đơn mới nhất theo thời gian.
+Requirement: find paid orders within a time range, belonging to selected regions, with total at or above a threshold, for active customers. Return only the newest orders by timestamp.
 
-Query DSL minh họa:
+Illustrative Query DSL:
 
 ~~~text
 from orders
@@ -1475,83 +1475,83 @@ order by orders.createdAt descending, orders.id descending
 limit :pageSize
 ~~~
 
-### 27.1. Parameter
+### 27.1. Parameters
 
-Các parameter có thể gồm:
-- startTime: thời điểm bắt đầu đã xác định timezone.
-- endTime: thời điểm kết thúc.
-- regions: danh sách vùng.
-- minimumTotal: Decimal có đơn vị tiền tệ phù hợp.
-- pageSize: số hàng tối đa được phép trả về.
+Parameters may include:
+- `startTime`: start timestamp with resolved timezone.
+- `endTime`: end timestamp.
+- `regions`: list of regions.
+- `minimumTotal`: `Decimal` with appropriate currency unit.
+- `pageSize`: maximum allowed rows to return.
 
 ### 27.2. Semantics
 
-WHERE lọc các đơn và khách hàng. INNER JOIN chỉ giữ đơn có khách hàng tương ứng. ORDER BY tạo thứ tự ổn định nhờ thêm orders.id làm tie-breaker. LIMIT giới hạn số hàng sau khi lọc và sắp xếp.
+`WHERE` filters orders and customers. `INNER JOIN` keeps only orders with a matching customer. `ORDER BY` achieves a stable order by adding `orders.id` as a tie-breaker. `LIMIT` bounds rows after filtering and sorting.
 
-### 27.3. Tối ưu hóa
+### 27.3. Optimization
 
-Engine có thể:
-- Dùng index trên status và createdAt.
-- Dùng index phù hợp cho customerId.
-- Đẩy predicate orders xuống trước join.
-- Dùng semi-join hoặc chiến lược join phù hợp.
-- Chỉ đọc các cột cần cho kết quả và điều kiện.
+The engine may:
+- Use indexes on `status` and `createdAt`.
+- Use an index for `customerId`.
+- Push `orders` predicates below the join.
+- Pick a semi-join or appropriate join strategy.
+- Read only columns required for output and predicates.
 
-Index cụ thể phụ thuộc phân bố dữ liệu và workload. Không thể khẳng định một index duy nhất luôn tối ưu.
+Specific indexes depend on data distribution and workload; no single index is universally optimal.
 
-### 27.4. Kiểm thử
+### 27.4. Testing
 
-Tạo dữ liệu gồm:
-- Đơn PAID và UNPAID.
-- Đơn ở hai thời điểm ranh giới.
-- Đơn ở vùng được chọn và ngoài vùng.
-- Đơn dưới, bằng và trên minimumTotal.
-- Khách hàng active và inactive.
-- Hai đơn có cùng createdAt để kiểm tra tie-breaker.
-- Khách hàng hoặc vùng bị thiếu nếu schema cho phép null.
+Prepare test data including:
+- `PAID` and `UNPAID` orders.
+- Orders on both boundary timestamps.
+- Orders inside and outside selected regions.
+- Orders below, equal to, and above `minimumTotal`.
+- Active and inactive customers.
+- Two orders sharing the same `createdAt` to test tie-breaking.
+- Missing customers or regions if the schema allows nulls.
 
-## 28. Bài tập tự kiểm tra
+## 28. Self-Check Exercises
 
-### Bài 1: Predicate cơ bản
+### Exercise 1: Basic Predicates
 
-Viết truy vấn tìm sản phẩm còn hàng, có giá từ 100 đến dưới 500 và thuộc category BOOK. Giải thích vì sao dùng khoảng nửa mở.
+Write a query finding in-stock products priced from `100` to under `500` in category `BOOK`. Explain why a half-open interval is used.
 
-### Bài 2: Kết hợp logic
+### Exercise 2: Logical Combinations
 
-Một người dùng được phép xem đơn nếu là owner hoặc là manager của khu vực, nhưng chỉ xem đơn chưa bị xóa. Viết predicate có dấu ngoặc rõ ràng.
+A user can view an order if they are the owner or a regional manager, but only for non-deleted orders. Write the predicate with explicit parentheses.
 
-### Bài 3: NULL semantics
+### Exercise 3: NULL Semantics
 
-Một cột shippedAt có thể null. So sánh kết quả của shippedAt == null và shippedAt is null trong DSL dùng three-valued logic.
+A column `shippedAt` is nullable. Compare the outcomes of `shippedAt == null` and `shippedAt is null` in a DSL using three-valued logic.
 
-### Bài 4: NOT IN
+### Exercise 4: NOT IN
 
-Một truy vấn loại trừ các customerId trong danh sách có thể chứa null. Giải thích vì sao NOT IN có thể trả kết quả bất ngờ và đề xuất cách xử lý.
+A query excludes `customerId` values from a list that may contain null. Explain why `NOT IN` can return surprising results and propose a solution.
 
-### Bài 5: WHERE và HAVING
+### Exercise 5: WHERE vs. HAVING
 
-Tìm khách hàng có ít nhất ba đơn PAID và tổng doanh thu PAID vượt một triệu. Hãy xác định điều kiện nào thuộc WHERE, điều kiện nào thuộc HAVING.
+Find customers with at least three `PAID` orders and total `PAID` revenue exceeding one million. Determine which conditions belong in `WHERE` and which belong in `HAVING`.
 
-### Bài 6: LEFT JOIN
+### Exercise 6: LEFT JOIN
 
-Tìm mọi khách hàng cùng các đơn PAID nếu có, kể cả khách hàng không có đơn. Hãy đặt điều kiện status ở đâu và giải thích kết quả nếu đặt trong WHERE.
+Find all customers along with their `PAID` orders if any, including customers with zero orders. Where should the `status` condition be placed, and what happens if it is placed in `WHERE`?
 
-### Bài 7: Parameterization
+### Exercise 7: Parameterization
 
-Một truy vấn tìm email theo input người dùng. Hãy viết query có parameter và giải thích vì sao nối chuỗi input vào query không an toàn.
+A query searches by user-entered email. Write a parameterized query and explain why concatenating input into the query string is unsafe.
 
-### Bài 8: Pagination
+### Exercise 8: Pagination
 
-Một danh sách sản phẩm sắp xếp theo name có nhiều sản phẩm trùng tên. Hãy thiết kế ORDER BY và keyset pagination để không bỏ sót hoặc lặp hàng.
+A product list sorted by `name` contains duplicate product names. Design `ORDER BY` and keyset pagination so rows are neither skipped nor duplicated.
 
-### Bài 9: Query optimization
+### Exercise 9: Query Optimization
 
-Predicate lower(email) == lower(:email) không dùng index thông thường. Hãy đề xuất các phương án như normalized column hoặc functional index và nêu trade-off.
+The predicate `lower(email) == lower(:email)` cannot use a standard index. Propose options such as a normalized column or functional index and discuss the trade-offs.
 
-### Bài 10: Kiểm thử
+### Exercise 10: Testing
 
-Thiết kế dữ liệu và test cho predicate kết hợp AND/OR/NOT, null, IN, JOIN, HAVING, timezone và row-level security. Nêu các trường hợp biên quan trọng.
+Design test data and cases covering combined `AND`/`OR`/`NOT` predicates, nulls, `IN`, `JOIN`, `HAVING`, timezones, and row-level security. Identify key boundary cases.
 
-## Kết luận
+## Conclusion
 
-Lọc dữ liệu là thành phần trung tâm của DSL truy vấn. Predicate mô tả hàng hoặc nhóm nào được giữ lại, còn query engine chuyển điều kiện đó thành cách thực thi phù hợp. Để truy vấn đúng, người thiết kế cần hiểu toán tử so sánh, logic kết hợp, NULL và logic ba giá trị, kiểu dữ liệu, collection, JOIN, GROUP BY và thời gian. Để truy vấn an toàn, cần parameter binding, authorization và row-level security. Để truy vấn hiệu quả, cần xem xét index, selectivity, predicate pushdown, pagination và execution plan. Việc kiểm thử dữ liệu biên, null semantics, join, parameter và hiệu năng giúp bộ lọc hoạt động đúng trong các tình huống thực tế và khi dữ liệu tăng lên.
+Data filtering is a central component of a query DSL. Predicates describe which rows or groups are retained, while the query engine translates those conditions into an appropriate execution strategy. To ensure queries are correct, designers must understand comparison operators, logical combinations, `NULL` and three-valued logic, data types, collections, `JOIN`, `GROUP BY`, and time handling. To keep queries safe, apply parameter binding, authorization, and row-level security. To keep queries fast, consider indexes, selectivity, predicate pushdown, pagination, and execution plans. Thoroughly testing boundary data, null semantics, joins, parameters, and performance ensures filters work reliably in production and as data scales.

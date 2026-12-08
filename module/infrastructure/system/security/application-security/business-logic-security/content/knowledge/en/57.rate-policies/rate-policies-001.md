@@ -1,99 +1,99 @@
-# Action frequency policy — Chính sách tần suất hành động nghiệp vụ
+# Action frequency policy
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Rate Policies** của module bảo mật logic nghiệp vụ, **action frequency policy** là quy tắc giới hạn một hành động nghiệp vụ được phép xảy ra bao nhiêu lần, với tốc độ nào, trên chủ thể nào và trong khoảng thời gian nào.
+In the **Rate Policies** chapter of the business logic security module, an **action frequency policy** is a rule that limits how many times a business action is permitted to occur, at what rate, on which subject, and within what time period.
 
-Một hành động như gửi lời mời, gửi mã xác minh, nhận ưu đãi hoặc tạo yêu cầu hoàn tiền có thể hợp lệ ở từng lần riêng lẻ nhưng gây hại khi được lặp lại quá nhiều. Request được xác thực, payload đúng định dạng và actor có quyền thao tác vẫn chưa đủ để cho phép tự động hóa hành động đó không giới hạn.
+An action such as sending an invitation, sending a verification code, claiming a promotion, or creating a refund request may be valid in each individual occurrence yet cause harm when repeated too often. An authenticated request, a well-formed payload, and an authorized actor are still not enough to allow unlimited automation of that action.
 
-Bài dùng luồng **gửi lại lời mời vào workspace** làm ví dụ. Backend tiếp nhận một yêu cầu gửi, ghi nhận một action có định danh ổn định, rồi worker gửi thông báo bất đồng bộ. Các con số là chính sách giả định để minh họa thiết kế, không phải ngưỡng khuyến nghị chung cho mọi hệ thống.
+This lesson uses the **resend workspace invitation** flow as an example. The backend accepts a send request, records an action with a stable identifier, and then a worker dispatches the notification asynchronously. The numbers are illustrative policy assumptions to demonstrate design, not recommended thresholds for all systems.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt request HTTP, hành động nghiệp vụ và lần gọi nhà cung cấp.
-- Xác định khóa giới hạn theo actor, người nhận và phạm vi tổ chức.
-- Chọn thuật toán phù hợp với cooldown, cửa sổ trượt và burst được phép.
-- Thực thi quyết định tần suất nguyên tử trước tác động nghiệp vụ.
-- Kết hợp idempotency, state machine, outbox và kiểm thử cạnh tranh.
+- Distinguish between an HTTP request, a business action, and a provider call.
+- Determine rate-limiting keys by actor, recipient, and organizational scope.
+- Choose an algorithm suited for cooldowns, sliding windows, and allowed bursts.
+- Enforce frequency decisions atomically before the business effect occurs.
+- Combine idempotency, state machines, outbox, and concurrency testing.
 
-## 2. Giới hạn hành động khác giới hạn lưu lượng API
+## 2. Action Limiting Differs from API Traffic Limiting
 
-### 2.1. Một request không nhất thiết là một hành động
+### 2.1. One Request Is Not Necessarily One Action
 
-| Tình huống | Request HTTP | Hành động nghiệp vụ mới |
+| Scenario | HTTP Request | New Business Action |
 | --- | --- | --- |
-| Gửi một lời mời lần đầu | Có | Có nếu backend chấp nhận |
-| Retry cùng lệnh sau mất phản hồi | Có thêm request | Không nếu là cùng action đã được nhận |
-| Batch gửi cho 100 người | Một request | Có thể là 100 hành động theo chính sách |
-| Worker retry một tác vụ gửi | Không có request từ người dùng | Không phải action mới, nhưng có thể là thêm lần gọi nhà cung cấp |
-| Gọi GraphQL, mobile hoặc job nội bộ | Có thể khác đường HTTP | Vẫn cùng loại hành động nếu tạo cùng hiệu ứng |
+| Sending an invitation for the first time | Yes | Yes, if accepted by the backend |
+| Retrying the same command after a lost response | Additional request | No, if it is the same already-accepted action |
+| Batch sending to 100 people | One request | May be 100 actions per policy |
+| Worker retrying a send task | No request from the user | Not a new action, but may be an additional provider call |
+| Calling GraphQL, mobile, or an internal job | May use a different HTTP path | Still the same action type if it creates the same effect |
 
-Nếu chỉ giới hạn 10 request mỗi phút trên một endpoint, người dùng có thể chuyển sang endpoint batch, GraphQL hoặc một luồng gọi nội bộ chưa áp cùng quy tắc. Chính sách cần đặt tên cho **họ hành động nghiệp vụ**, chẳng hạn `INVITATION_SEND_ADMISSION`, và thực thi tại điểm chung trước khi tạo hiệu ứng.
+If you only limit 10 requests per minute on a single endpoint, a user can switch to a batch endpoint, GraphQL, or an internal call flow that does not enforce the same rule. The policy must name a **business action family**, such as `INVITATION_SEND_ADMISSION`, and enforce it at a common point before creating the effect.
 
-OWASP API6 mô tả nguy cơ tự động hóa quá mức các luồng nghiệp vụ nhạy cảm dù không nhất thiết có một lỗi kỹ thuật truyền thống trong mỗi request. Xác định luồng cần bảo vệ và tác động kinh doanh là bước đầu của chính sách tần suất. [Nguồn: OWASP API6 — Unrestricted Access to Sensitive Business Flows](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/).
+OWASP API6 describes the risk of excessive automation of sensitive business flows even when there is not necessarily a traditional technical flaw in each request. Identifying the flows to protect and their business impact is the first step of a frequency policy. [Source: OWASP API6 — Unrestricted Access to Sensitive Business Flows](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/).
 
-### 2.2. Các cơ chế bổ sung cho nhau
+### 2.2. Complementary Mechanisms
 
-| Cơ chế | Điều kiện nó bảo vệ | Ví dụ |
+| Mechanism | Condition It Protects | Example |
 | --- | --- | --- |
-| Authorization | Ai được làm gì trên đối tượng nào? | Actor được gửi lại lời mời của workspace A |
-| State machine | Hành động có hợp lệ ở trạng thái hiện tại không? | Lời mời chưa được chấp nhận, thu hồi hoặc hết hạn |
-| Action frequency | Hành động được lặp nhanh và nhiều đến đâu? | Khoảng cách tối thiểu giữa các lần chấp nhận gửi |
-| Quota | Tổng ngân sách quyền lợi hoặc tài nguyên còn bao nhiêu? | Số thông báo được cấp trong kỳ hợp đồng |
-| Concurrency limit | Có bao nhiêu việc được chạy đồng thời? | Số worker đang xử lý cho một workspace |
-| Ingress rate limit | Hạ tầng chịu được bao nhiêu request thử vào? | Chặn flood trước các truy vấn tốn kém |
+| Authorization | Who can do what on which object? | Actor is allowed to resend invitations for workspace A |
+| State machine | Is the action valid in the current state? | Invitation has not been accepted, revoked, or expired |
+| Action frequency | How fast and how often can the action be repeated? | Minimum interval between accepted sends |
+| Quota | How much total entitlement or resource budget remains? | Number of notifications allocated in the contract period |
+| Concurrency limit | How many jobs can run simultaneously? | Number of workers processing for a workspace |
+| Ingress rate limit | How many inbound attempt requests can the infrastructure handle? | Blocking floods before expensive queries |
 
-Còn quota không có nghĩa được gửi dồn toàn bộ trong một giây. Có quyền quản trị không có nghĩa được bỏ qua chính sách chống spam. Một action bị chặn cũng vẫn có thể tạo request flood, nên limiter tại ingress vẫn cần thiết.
+Having remaining quota does not mean the entire allocation can be sent in one second. Having administrative privileges does not mean bypassing anti-spam policies. A blocked action can still generate a request flood, so an ingress limiter remains necessary.
 
-## 3. Viết chính sách dưới dạng hợp đồng có thể kiểm chứng
+## 3. Writing the Policy as a Verifiable Contract
 
-### 3.1. Ví dụ chính sách gửi lại lời mời
+### 3.1. Invitation Resend Policy Example
 
-Giả sử chọn các quy tắc sau cho hành động **được backend chấp nhận để gửi**:
+Suppose we choose the following rules for actions **accepted by the backend for sending**:
 
-| Phạm vi | Quy tắc minh họa |
+| Scope | Illustrative Rule |
 | --- | --- |
-| Một người nhận trong một workspace | Hai lần chấp nhận cách nhau ít nhất 60 giây |
-| Một người nhận trong một workspace | Tối đa 5 lần chấp nhận trong 24 giờ trượt |
-| Một actor trong tenant | Tối đa 20 lần chấp nhận trong 10 phút trượt |
-| Một workspace | Tối đa 100 lần chấp nhận trong 1 giờ trượt |
+| One recipient in one workspace | Two acceptances at least 60 seconds apart |
+| One recipient in one workspace | Maximum 5 acceptances in a sliding 24-hour window |
+| One actor in a tenant | Maximum 20 acceptances in a sliding 10-minute window |
+| One workspace | Maximum 100 acceptances in a sliding 1-hour window |
 
-Tất cả điều kiện có quan hệ **AND**. Thay actor không làm mất giới hạn theo người nhận; thay người nhận không làm mất giới hạn actor hoặc workspace.
+All conditions have an **AND** relationship. Changing the actor does not remove the per-recipient limit; changing the recipient does not remove the actor or workspace limit.
 
-Mỗi lần được nhận tạo một action trọng số 1. Request chưa đủ quyền hoặc lời mời không còn hợp lệ không được tiêu lượt nghiệp vụ của người nhận trong ví dụ này. Chúng vẫn có thể bị đếm bởi cơ chế chống lạm dụng request riêng.
+Each acceptance creates an action with weight 1. Unauthorized requests or requests for an invalid invitation do not consume the recipient's business allowance in this example. They may still be counted by a separate request abuse protection mechanism.
 
-Phạm vi người nhận ở đây là **trong workspace**, nên chưa bảo vệ cùng người nhận trước việc bị gửi từ nhiều workspace khác nhau. Nếu sản phẩm cần giới hạn rộng hơn, phải thêm một lớp theo đích nhận ở cấp hệ thống hoặc dịch vụ gửi, với quyền đọc và bảo vệ dữ liệu phù hợp.
+The recipient scope here is **within a workspace**, so it does not yet protect the same recipient from being sent invitations across multiple different workspaces. If the product requires a broader limit, a destination-based layer must be added at the system or delivery service level, with appropriate read permissions and data protection.
 
-### 3.2. Các trường một policy cần định nghĩa
+### 3.2. Fields a Policy Needs to Define
 
 ```text
-policy_family       = họ hành động ổn định
-policy_revision     = phiên bản điều kiện đang áp dụng
-subject_dimensions  = actor, workspace, người nhận hoặc đối tượng khác
-counted_event       = sự kiện nào được tính một lượt
-window_semantics    = cửa sổ cố định, trượt hoặc ngân sách token
-limit / cooldown    = ngưỡng và khoảng cách tối thiểu
-cost_rule           = cách tính trọng số, nhất là với batch
-failure_behavior    = khi từ chối, lỗi store hoặc lỗi provider
-retry_behavior      = replay cùng action và retry sau throttling
-exception_policy    = ngoại lệ có phạm vi, thời hạn, thẩm quyền
+policy_family       = stable action family
+policy_revision     = currently active condition version
+subject_dimensions  = actor, workspace, recipient, or other object
+counted_event       = which event counts as one unit
+window_semantics    = fixed window, sliding window, or token budget
+limit / cooldown    = threshold and minimum interval
+cost_rule           = how weight is calculated, especially for batches
+failure_behavior    = on rejection, store error, or provider error
+retry_behavior      = replaying the same action and retrying after throttling
+exception_policy    = exceptions with scope, expiration, and authority
 ```
 
-Không chỉ ghi “5 lần/ngày”. Câu đó chưa xác định ngày lịch hay 24 giờ trượt, đếm theo người gửi hay người nhận, tính lần thử hay lần gửi thành công, và đổi múi giờ có ảnh hưởng không.
+Do not simply write "5 times/day". That phrasing does not specify a calendar day versus a sliding 24 hours, counting by sender versus recipient, counting attempts versus successful deliveries, or whether timezone changes affect it.
 
-### 3.3. Tính đúng sự kiện, không đợi đến khi có kết quả quá muộn
+### 3.3. Counting the Right Event, Not Waiting Too Late for Results
 
-Nếu chỉ đếm sau khi provider báo gửi thành công, nhiều request đồng thời có thể được nhận trước khi bất kỳ kết quả nào quay về. Hệ thống đã tạo tác động vượt giới hạn trước khi bộ đếm tăng.
+If you only count after the provider reports a successful send, many concurrent requests can be accepted before any result returns. The system will have created effects exceeding the limit before the counter increases.
 
-Trong ví dụ, lượt được ghi nhận **cùng transaction tiếp nhận action và ghi outbox**. Action gửi thất bại hoặc bị hủy sau đó vẫn giữ lịch sử lần đã được nhận. Không tự xóa lượt để người gọi có thể lặp lại vô hạn bằng cách gây lỗi hoặc hủy công việc.
+In this example, the count is recorded **in the same transaction that admits the action and writes the outbox**. An action whose delivery fails or is later canceled retains its history of having been admitted. Do not automatically refund the count so callers cannot repeat indefinitely by triggering errors or canceling jobs.
 
-Nếu sản phẩm yêu cầu chỉ tính gửi thành công, cần giữ chỗ cho các lần đang chờ và quy tắc quyết toán rõ. Không thể chỉ bỏ qua pending action mà vẫn bảo đảm giới hạn cứng khi có cạnh tranh.
+If the product requires counting only successful deliveries, pending attempts must be reserved and governed by clear settlement rules. You cannot simply ignore pending actions and still guarantee a hard limit under concurrency.
 
-## 4. Chọn khóa giới hạn không thể tùy ý thay đổi
+## 4. Choosing Rate-Limiting Keys That Cannot Be Arbitrarily Changed
 
-### 4.1. Danh tính và phạm vi đến từ backend
+### 4.1. Identity and Scope Come from the Backend
 
-Một tập khóa có thể là:
+A key set might look like:
 
 ```text
 recipient_guard = (
@@ -112,104 +112,104 @@ workspace_guard = (
 )
 ```
 
-Các thành phần được mã hóa theo cấu trúc xác định; không nối chuỗi mơ hồ có thể va chạm do dấu phân cách. Client không được quyết định `policyName`, `rateKey`, `actorId` hay `cost=0`.
+Components are encoded in a deterministic structure; do not use ambiguous string concatenation that can collide due to delimiters. The client must never decide `policyName`, `rateKey`, `actorId`, or `cost=0`.
 
-Nếu chỉ dùng `invitation_id`, người dùng có thể tạo nhiều bản ghi lời mời cho cùng đích để có nhiều bộ đếm. Nếu chính sách thật sự giới hạn người nhận, key phải đại diện người nhận trong phạm vi chính sách, lấy từ dữ liệu đã được server xác thực.
+If you only use `invitation_id`, a user can create multiple invitation records for the same destination to obtain multiple counters. If the policy truly limits the recipient, the key must represent the recipient within the policy scope, derived from server-verified data.
 
-Đổi API key không nhất thiết là đổi actor nghiệp vụ. Nếu chính sách theo tài khoản hoặc tổ chức, các credential của cùng chủ thể phải cùng chịu giới hạn tương ứng. Service account nội bộ cũng cần phạm vi và ngân sách; “nội bộ” không có nghĩa miễn mọi policy.
+Rotating an API key does not necessarily change the business actor. If the policy is per account or organization, credentials of the same subject must share the corresponding limit. Internal service accounts also need scope and budgets; "internal" does not mean exempt from all policies.
 
-### 4.2. Chuẩn hóa đích nhận và bảo vệ dữ liệu
+### 4.2. Recipient Canonicalization and Data Protection
 
-Định danh người nhận cần quy tắc chuẩn hóa phù hợp loại dữ liệu. Với email, không tự xóa dấu chấm hoặc phần sau dấu cộng cho mọi nhà cung cấp; những phép biến đổi đó không đúng cho mọi hệ thống địa chỉ. Việc gộp hai giá trị thành cùng chủ thể phải dựa vào quy tắc sản phẩm và nguồn dữ liệu có thẩm quyền.
+Recipient identifiers require canonicalization rules appropriate for the data type. For email, do not automatically strip dots or plus-address suffixes for every provider; those transformations do not hold across all mail systems. Merging two values into the same subject must rely on product rules and authoritative data sources.
 
-Nếu lưu key dưới dạng HMAC để tránh lộ trực tiếp địa chỉ trong store, cần quản lý khóa bí mật, phiên bản và quá trình chuyển key. HMAC che giá trị gốc tốt hơn hash công khai trong trường hợp không gian đoán nhỏ, nhưng dữ liệu vẫn cần được bảo vệ và không trở thành bằng chứng có quyền gửi.
+If keys are stored as HMACs to avoid exposing raw addresses directly in the store, secret key management, versioning, and key rotation must be handled. HMAC hides the original value better than a public hash when the guessing space is small, but the data still requires protection and must not become proof of authorization to send.
 
-Rotate HMAC key hoặc thay quy tắc chuẩn hóa có thể tạo không gian counter mới. Cần chuyển lịch sử hoặc thời gian chồng lấp phù hợp; không vô tình đặt lại giới hạn chỉ do thay kỹ thuật mã hóa.
+Rotating an HMAC key or changing canonicalization rules can create a new counter namespace. History migration or an appropriate overlap period is needed; do not accidentally reset limits simply by changing an encoding technique.
 
-### 4.3. IP là một tín hiệu, không phải toàn bộ danh tính
+### 4.3. IP Is a Signal, Not the Entire Identity
 
-Chỉ dùng IP có thể làm người dùng cùng NAT ảnh hưởng nhau và không chặn được actor đổi mạng. Header chuyển tiếp chỉ đáng tin khi đi qua proxy được cấu hình và xác thực đúng; không tin `X-Forwarded-For` tùy ý từ Internet làm danh tính limiter.
+Using IP alone can cause users behind the same NAT to affect one another and fails to block an actor who changes networks. Forwarded headers are only trustworthy when passing through properly configured and authenticated proxies; do not trust an arbitrary `X-Forwarded-For` from the Internet as a limiter identity.
 
-IP, thiết bị và độ rủi ro có thể bổ sung lớp chống lạm dụng. Chúng không thay tenant, actor hoặc đích nhận mà chính sách nghiệp vụ đã chọn.
+IP, device, and risk score can supplement abuse prevention layers. They do not replace the tenant, actor, or destination chosen by the business policy.
 
-## 5. Bất biến và ranh giới thời gian
+## 5. Invariants and Time Boundaries
 
-### 5.1. Công thức cửa sổ trượt
+### 5.1. Sliding Window Formula
 
-Gọi `A_k` là tập action được chấp nhận cho guard `k`. Với cửa sổ `W`, ngưỡng `L` và thời điểm quyết định `t`:
+Let `A_k` be the set of admitted actions for guard `k`. With window `W`, threshold `L`, and decision time `t`:
 
 ```text
-count_k(t) = số event có thời gian a thỏa t - W < a <= t
+count_k(t) = number of events with timestamp a satisfying t - W < a <= t
 
-chỉ nhận action trọng số 1 mới nếu count_k(t) < L
+only admit a new weight-1 action if count_k(t) < L
 
-sau khi ghi action mới: count_k(t) <= L
+after recording the new action: count_k(t) <= L
 ```
 
-Quy ước `(t-W, t]` nghĩa là event đúng tại `t-W` đã ra khỏi cửa sổ. Cooldown `C` dùng điều kiện:
+The convention `(t-W, t]` means an event at exactly `t-W` has already left the window. Cooldown `C` uses the condition:
 
 ```text
 t >= last_admitted_at + C
 ```
 
-Lượt vừa chạm mốc 60 giây được phép theo quy tắc minh họa, nếu các cửa sổ khác còn chỗ. Cần kiểm thử ngay trước, đúng tại và ngay sau các mốc này.
+An attempt touching exactly the 60-second mark is permitted under the illustrative rule, provided other windows still have capacity. Test immediately before, right at, and immediately after these boundaries.
 
-### 5.2. Quyết định phải nhất quán trên toàn tập guard
+### 5.2. Decisions Must Be Consistent Across the Entire Guard Set
 
 ```text
-admitted(action) => mọi guard bắt buộc đều đạt tại điểm quyết định
+admitted(action) => all mandatory guards pass at the decision point
 
-một action được nhận -> tối đa một event cho mỗi guard tương ứng
+one admitted action -> at most one event for each corresponding guard
 
-retry cùng action -> không tạo thêm event nghiệp vụ hoặc thông báo mới
+retry of the same action -> does not create a new business event or notification
 
-thay transport hoặc endpoint -> không đổi họ policy cho cùng hành động
+changing transport or endpoint -> does not change the policy family for the same action
 ```
 
-Nếu phải kiểm tra actor, workspace và người nhận, không được nhận action chỉ vì từng store riêng biệt đã từng trả ALLOW tại các thời điểm khác nhau mà không có giao thức tổng hợp phù hợp.
+If actor, workspace, and recipient must all be checked, an action must not be admitted simply because separate stores each returned ALLOW at different times without an appropriate aggregation protocol.
 
-### 5.3. Đồng hồ là một phần của bảo đảm
+### 5.3. Clocks Are Part of the Guarantee
 
-Thời gian đến từ backend hoặc kho điều phối có thẩm quyền, không từ timestamp client. Nhiều instance dùng đồng hồ lệch nhau có thể giải phóng cửa sổ hoặc refill token khác nhau.
+Time comes from the backend or an authoritative coordination store, not from client timestamps. Multiple instances with skewed clocks can release windows or refill tokens differently.
 
-UTC giúp thống nhất biểu diễn nhưng không bảo đảm đồng hồ đơn điệu. Cần xử lý lùi giờ theo hướng không làm mở thêm lượt; bước nhảy tiến bất thường cũng cần phát hiện và chính sách vận hành phù hợp. Với hành động nhạy cảm, có thể chưa tiếp nhận mới khi không còn tin cậy thời gian quyết định.
+UTC standardizes representation but does not guarantee a monotonic clock. Clock rollbacks must be handled so they do not reopen allowances; abnormal forward jumps also require detection and appropriate operational policies. For sensitive actions, new admissions may be paused when decision time can no longer be trusted.
 
-Trong ví dụ PostgreSQL, chọn thời điểm quyết định sau khi đã lấy đủ khóa. Không dùng mặc định timestamp đầu transaction cho một transaction đã chờ khóa lâu rồi coi đó là thời gian hiện tại.
+In the PostgreSQL example, capture the decision time after acquiring all required locks. Do not default to the transaction start timestamp for a transaction that waited a long time on a lock and treat it as the current time.
 
-## 6. Thuật toán phải phù hợp với câu chữ chính sách
+## 6. Algorithms Must Match Policy Wording
 
-| Thuật toán | Đặc điểm | Điều cần hiểu trước khi dùng |
+| Algorithm | Characteristics | What to Understand Before Using |
 | --- | --- | --- |
-| Fixed window counter | Đếm theo ô thời gian cố định | Có thể dồn lượt ở hai bên ranh giới ô |
-| Sliding log | Lưu timestamp từng event trong cửa sổ | Có thể thực thi giới hạn trượt chính xác; cần quản lý lưu trữ và cạnh tranh |
-| Sliding window counter | Ước lượng từ các ô gần nhau | Có sai số; không tự bảo đảm ngưỡng trượt tuyệt đối |
-| Token bucket | Refill với tốc độ `r`, sức chứa `B` | Cho phép burst theo `B`; không đồng nghĩa khoảng cách tối thiểu giữa từng action |
-| Hàng đợi điều tiết | Dời thời điểm thực thi theo lịch | Cần giới hạn hàng đợi, hạn sử dụng và chính sách công bằng |
-| Cooldown theo chủ thể | Bảo đảm khoảng cách giữa các lần nhận | Chưa giới hạn tổng hành động từ nhiều chủ thể khác nhau |
+| Fixed window counter | Counts per fixed time bucket | Can burst across both sides of a bucket boundary |
+| Sliding log | Stores timestamp of each event in the window | Enforces exact sliding limits; requires storage and concurrency management |
+| Sliding window counter | Estimates from adjacent buckets | Has approximation error; does not strictly guarantee an exact sliding threshold |
+| Token bucket | Refills at rate `r`, capacity `B` | Allows bursts up to `B`; does not imply a minimum interval between individual actions |
+| Throttling queue | Defers execution time on a schedule | Requires queue bounds, expiration, and fairness policies |
+| Per-subject cooldown | Guarantees spacing between admissions | Does not limit total actions across different subjects |
 
-Ví dụ, fixed window “10 lần/phút” có thể cho 10 lần ngay trước ranh giới phút và 10 lần ngay sau đó. Nó không đáp ứng câu “tối đa 10 lần trong mọi khoảng 60 giây” nếu sản phẩm yêu cầu nghĩa chặt đó.
+For example, a fixed window of "10 times/minute" can allow 10 times right before the minute boundary and 10 times right after. It does not satisfy "at most 10 times in any 60-second period" if the product requires that strict meaning.
 
-Với token bucket:
+With a token bucket:
 
 ```text
 tokens_new = min(B, tokens_old + r * elapsed_time)
 
-nếu tokens_new >= cost:
+if tokens_new >= cost:
     tokens := tokens_new - cost
-    nhận hành động
-ngược lại:
-    từ chối hoặc lập lịch chờ theo chính sách
+    admit action
+else:
+    reject or schedule wait per policy
 ```
 
-Một bucket đầy có thể nhận ngay nhiều action đến mức burst cho phép. Tốc độ trung bình một token mỗi phút với sức chứa 5 không có nghĩa mọi cặp action cách nhau một phút. Không dùng nó đơn lẻ để hứa cooldown 60 giây theo người nhận.
+A full bucket can immediately admit multiple actions up to the allowed burst. An average rate of one token per minute with capacity 5 does not mean every pair of actions is one minute apart. Do not use it alone to promise a 60-second per-recipient cooldown.
 
-Ví dụ triển khai dưới đây dùng **sliding log kết hợp cooldown** cho các ngưỡng đã nêu. Nó ưu tiên minh bạch ngữ nghĩa; không phải lựa chọn duy nhất cho mọi quy mô lưu lượng.
+The implementation example below uses a **sliding log combined with cooldown** for the stated thresholds. It prioritizes semantic clarity; it is not the only choice for every traffic scale.
 
-## 7. API và điểm thực thi chung
+## 7. API and Common Enforcement Point
 
-### 7.1. Tránh để client tự chọn policy
+### 7.1. Avoid Letting the Client Choose the Policy
 
-Endpoint dễ bị lạm dụng:
+An easily abused endpoint:
 
 ```http
 POST /api/invitations/resend
@@ -224,9 +224,9 @@ Content-Type: application/json
 }
 ```
 
-Các field này không chứng minh danh tính hoặc lịch sử gửi. Chuyển chúng sang hidden input hay ký lại dữ liệu do client tự chọn cũng chưa tạo đúng quan hệ với actor và invitation thật.
+These fields do not prove identity or send history. Moving them to hidden inputs or signing client-chosen data still does not establish the real relationship with the actor and invitation.
 
-Một hợp đồng hẹp hơn:
+A narrower contract:
 
 ```http
 POST /api/workspaces/WORKSPACE-A/invitations/INV-A/deliveries
@@ -238,23 +238,23 @@ Content-Type: application/json
 }
 ```
 
-Backend lấy actor từ xác thực, tenant từ phạm vi đã xác minh, workspace/recipient từ invitation và policy từ cấu hình server. Nó kiểm tra quyền gửi lại và trạng thái invitation trước khi tiếp nhận action mới.
+The backend obtains the actor from authentication, the tenant from verified scope, the workspace/recipient from the invitation, and the policy from server configuration. It checks resend permissions and invitation state before admitting a new action.
 
-### 7.2. Không tạo công cụ khóa người nhận bằng request trái phép
+### 7.2. Do Not Create a Tool to Lock Recipients via Unauthorized Requests
 
-Nếu bất kỳ request nào khai địa chỉ nạn nhân cũng cập nhật `last_admitted_at`, kẻ ngoài quyền có thể liên tục làm người nhận bị cooldown. Trong mô hình này, chỉ action mới đã qua quyền và điều kiện nghiệp vụ mới tạo event tần suất người nhận.
+If any request claiming a victim's address updates `last_admitted_at`, an unauthorized party can continuously keep the recipient in cooldown. In this model, only a new action that has passed authorization and business conditions creates a recipient frequency event.
 
-Request bị từ chối không kéo dài cooldown theo lần thử gần nhất. Lớp chống flood có thể đếm mọi lần thử theo actor hoặc nguồn truy cập, nhưng cần tách khỏi số lượt gửi nghiệp vụ của đích nhận.
+Rejected requests do not extend cooldowns based on the most recent attempt. Flood protection layers may count all attempts per actor or traffic source, but must remain separate from the destination's business delivery count.
 
-Điều này không giải quyết mọi lạm dụng bởi người có quyền hợp lệ. Vì vậy, chính sách còn có giới hạn actor, workspace và nếu cần là lớp bảo vệ người nhận rộng hơn.
+This does not prevent all abuse by legitimately authorized users. Therefore, the policy also includes actor limits, workspace limits, and if needed, a broader recipient protection layer.
 
-OWASP nhấn mạnh việc thực thi quy trình ở server và coi các đoạn đọc–quyết định–ghi là điểm dễ có race condition. Một điều kiện tần suất đúng về mặt toán học vẫn có thể bị vượt nếu tất cả đường tạo hành động không qua cùng điểm thực thi. [Nguồn: OWASP Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+OWASP emphasizes server-side workflow enforcement and treats read–decide–write sequences as prime targets for race conditions. A mathematically sound frequency condition can still be bypassed if not all action-creation paths go through the same enforcement point. [Source: OWASP Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-## 8. Mô hình lưu trữ cho quyết định nguyên tử
+## 8. Storage Model for Atomic Decisions
 
-### 8.1. Guard là dòng điều phối, event là lịch sử đếm
+### 8.1. Guards Are Coordination Rows, Events Are Counting History
 
-DDL rút gọn sau dùng PostgreSQL. Bảng invitation, workspace, danh tính, command, audit và outbox được giả định đã có; khi triển khai cần bổ sung khóa ngoại theo tenant và các ràng buộc nghiệp vụ liên quan.
+The condensed DDL below uses PostgreSQL. Invitation, workspace, identity, command, audit, and outbox tables are assumed to exist; during implementation, tenant-scoped foreign keys and related business constraints must be added.
 
 ```sql
 CREATE TABLE frequency_guard (
@@ -301,15 +301,15 @@ CREATE INDEX ix_frequency_event_window
 ON frequency_event (tenant_id, guard_id, occurred_at);
 ```
 
-Mỗi action được nhận có một event cho mỗi guard nó chịu. Primary key ngăn cùng action bị đếm hai lần trên một guard. Tính đúng của tập guard vẫn là trách nhiệm của điểm admission; schema không tự biết một action phải có đủ guard actor, workspace và recipient.
+Each admitted action has one event for each guard it is subject to. The primary key prevents the same action from being counted twice on one guard. Correctness of the guard set remains the responsibility of the admission point; the schema does not inherently know that an action must have actor, workspace, and recipient guards.
 
-`policy_family` là định danh ổn định, không đổi theo mỗi revision cấu hình. Lưu revision ở admission để giải thích quyết định. Nếu đưa revision vào key guard, rollout policy có thể tạo bộ đếm rỗng và cho phép toàn bộ lượt được dùng lại.
+`policy_family` is a stable identifier that does not change with each configuration revision. Store the revision on the admission record to explain decisions. Putting the revision into the guard key can cause a policy rollout to create empty counters and allow the entire quota to be reused.
 
-### 8.2. Khóa dòng để bảo vệ trường hợp chưa có event
+### 8.2. Row Locking to Protect the Case With No Events Yet
 
-Hai request có thể cùng thấy không có event gần đây. Vì vậy, khóa các dòng event hiện hữu không đủ khi tập event đang rỗng.
+Two requests may both see no recent events. Therefore, locking existing event rows is insufficient when the event set is empty.
 
-Với mỗi guard bắt buộc, theo một thứ tự khóa toàn cục ổn định:
+For each mandatory guard, in a stable global lock order:
 
 ```sql
 INSERT INTO frequency_guard (
@@ -329,9 +329,9 @@ WHERE tenant_id = :tenant_id
 FOR UPDATE;
 ```
 
-Thứ tự phải áp dụng cho cả tạo và khóa guard, không chỉ cho một câu `SELECT` cuối. Ví dụ, sắp xếp theo tuple bất biến `(tenant, family, dimension, subject)` rồi lần lượt tạo/khóa từng guard. Các luồng khác cần giao thức tương thích để tránh vòng chờ.
+The ordering must apply to both creating and locking guards, not just a final `SELECT`. For example, sort by the immutable tuple `(tenant, family, dimension, subject)` and create/lock each guard sequentially. Other flows need a compatible protocol to avoid wait cycles.
 
-Sau khi đã có đủ khóa, lấy thời gian quyết định và đọc event bằng statement mới:
+After acquiring all locks, capture the decision time and read events in a new statement:
 
 ```sql
 SELECT COUNT(*) AS admitted_count,
@@ -343,23 +343,23 @@ WHERE tenant_id = :tenant_id
   AND occurred_at <= :decision_time;
 ```
 
-Câu SQL minh họa cửa sổ người nhận; các guard khác dùng cửa sổ và ngưỡng tương ứng từ policy server. Không nối trực tiếp chuỗi interval do client gửi vào SQL.
+The SQL illustrates the recipient window; other guards use their corresponding windows and thresholds from server policy. Do not concatenate client-sent interval strings directly into SQL.
 
-### 8.3. Vì sao mức cô lập và thứ tự statement quan trọng?
+### 8.3. Why Isolation Level and Statement Order Matter
 
-Ở PostgreSQL `READ COMMITTED`, mỗi statement đọc dữ liệu đã commit theo snapshot của statement đó. Đọc lịch sử bằng statement sau khi nhận khóa giúp transaction đang chờ thấy event mà transaction trước vừa commit. [Nguồn: PostgreSQL 18 — Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
+In PostgreSQL `READ COMMITTED`, each statement reads committed data as of that statement's snapshot. Reading history in a statement after acquiring the lock lets a waiting transaction see events just committed by the preceding transaction. [Source: PostgreSQL 18 — Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
 
-Khóa `FOR UPDATE` được giữ đến cuối transaction và làm các thao tác khóa/ghi xung đột chờ nhau. Khi mọi writer của cùng guard tuân thủ giao thức, thao tác đếm và ghi event của chúng được tuần tự hóa trên guard đó. [Nguồn: PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
+The `FOR UPDATE` lock is held until the end of the transaction and forces conflicting lock/write operations to wait for each other. When all writers for the same guard follow this protocol, their counting and event-writing operations are serialized on that guard. [Source: PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-Không suy ra rằng mọi câu `COUNT` trong transaction đều an toàn. Nếu đọc lịch sử trước khi khóa, dùng snapshot cũ ở mức cô lập khác mà không xử lý conflict, hoặc có writer bỏ qua guard, bảo đảm có thể mất. Với thiết kế dùng `SERIALIZABLE`, vẫn cần xử lý serialization failure và retry toàn transaction đúng cách.
+Do not infer that every `COUNT` query inside a transaction is safe. If you read history before locking, use an older snapshot in a different isolation level without handling conflicts, or have a writer bypass the guard, guarantees can be lost. In a design using `SERIALIZABLE`, serialization failures must still be handled and the entire transaction retried properly.
 
-Sau khi kiểm tra tất cả policy, cùng transaction tạo admission, insert event, cập nhật `last_admitted_at`, hoàn tất command, ghi audit và outbox. Bất kỳ lỗi kỹ thuật nào phải rollback phần admission; không ghi một nửa guard rồi vẫn gửi thông báo.
+After checking all policies, the same transaction creates the admission, inserts events, updates `last_admitted_at`, completes the command, and records the audit and outbox entries. Any technical error must roll back the admission; never write half the guards and still send a notification.
 
-## 9. Idempotency và phác thảo service Java
+## 9. Idempotency and Java Service Sketch
 
-### 9.1. Retry đã được nhận và thử lại sau throttling là hai trường hợp
+### 9.1. Retrying an Accepted Action vs. Retrying After Throttling
 
-Phạm vi command minh họa:
+Illustrative command scope:
 
 ```text
 command_scope = (tenant_id, actor_id, action, idempotency_key)
@@ -370,23 +370,23 @@ request_hash = hash(canonical_encode(
 ))
 ```
 
-- Cùng key và fingerprint của một action đã được nhận: trả lại biên nhận cũ, không tăng event nghiệp vụ.
-- Cùng key nhưng thay invitation hoặc phiên bản: báo xung đột.
-- Key mới: là lần yêu cầu mới, vẫn chịu cùng guard actor/recipient/workspace.
-- Worker nhận lại action cũ: xử lý theo action ID, không chạy admission lần nữa.
+- Same key and fingerprint of an already-accepted action: return the old receipt, do not add business events.
+- Same key but changed invitation or version: report conflict.
+- New key: a new request attempt, still subject to the same actor/recipient/workspace guards.
+- Worker re-processing an old action: process by action ID, do not run admission again.
 
-Đừng cache một phản hồi throttled dưới idempotency key mãi mãi rồi buộc mọi retry sau đó nhận 429 dù đã qua thời gian chờ. Ví dụ bài chọn **rollback command tạm khi admission bị giới hạn**, để cùng key có thể được đánh giá lại sau này. Chỉ biên nhận action đã được nhận mới được replay ổn định.
+Do not cache a throttled response under the idempotency key forever and force all subsequent retries to receive 429 even after the wait period has passed. The lesson example chooses to **temporarily roll back the command when admission is rate-limited**, so the same key can be re-evaluated later. Only receipts of accepted actions are stably replayed.
 
-Idempotency không phải quyền bỏ qua chống flood. Request đọc lại receipt vẫn cần xác thực, kiểm tra quyền đọc và chịu lớp bảo vệ request phù hợp.
+Idempotency is not a license to bypass flood protection. Requests re-reading a receipt still require authentication, read authorization, and appropriate request protection layers.
 
-### 9.2. Luồng admission trong một transaction
+### 9.2. Admission Flow in One Transaction
 
-Đoạn dưới là mã giả Java, không phải lớp chạy độc lập. Các helper biểu diễn hợp đồng cần được triển khai thật:
+The snippet below is Java pseudocode, not a standalone runnable class. The helpers represent contracts that must be genuinely implemented:
 
 ```java
 DeliveryReceipt requestDelivery(TrustedContext ctx, UUID workspaceId,
                                 UUID invitationId, String key, ResendRequest req) {
-    // Toàn bộ hàm chạy trong một transaction cục bộ.
+    // The entire method runs in a single local transaction.
     validateRequestAndKey(req, key);
     InvitePermission permission = authorization.lockAllowedInvitationScope(
         ctx, workspaceId, invitationId);
@@ -413,7 +413,7 @@ DeliveryReceipt requestDelivery(TrustedContext ctx, UUID workspaceId,
     FrequencyDecision decision = frequency.evaluateLocked(
         guards, policy, decisionTime);
     if (!decision.allowed()) {
-        // Rollback cả command tạm. Tầng ngoài ánh xạ 429 sau rollback.
+        // Roll back the temporary command as well. Outer layer maps 429 after rollback.
         throw new FrequencyDenied(decision.retryNotBefore());
     }
 
@@ -428,61 +428,61 @@ DeliveryReceipt requestDelivery(TrustedContext ctx, UUID workspaceId,
     DeliveryReceipt receipt = DeliveryReceipt.accepted(action.id());
     commands.complete(command, receipt);
     audit.recordAdmission(ctx, invitation, policy, guards, action);
-    return receipt; // Commit trước khi HTTP trả biên nhận thành công.
+    return receipt; // Commit before HTTP returns the success receipt.
 }
 ```
 
-`lockAllowedInvitationScope` kiểm tra quyền trên đối tượng nhưng không được đòi invitation còn ở trạng thái trước lần gửi cũ khi đọc receipt. Replay phải được xử lý trước những điều kiện chỉ áp dụng cho action mới, như expected version hiện hành hoặc cooldown.
+`lockAllowedInvitationScope` verifies permission on the object but must not require the invitation to still be in its pre-send state when reading a receipt. Replays must be handled before conditions that apply only to new actions, such as current expected version or cooldown.
 
-`captureTrustedTimeAfterLocks` cần chính sách đồng hồ đáng tin cậy; tên helper không tự tạo bảo đảm đó. `evaluateLocked` đọc dữ liệu đủ mới sau khi đã giữ toàn bộ guard cần thiết.
+`captureTrustedTimeAfterLocks` requires a trustworthy clock policy; the helper name does not create that guarantee by itself. `evaluateLocked` reads sufficiently fresh data after holding all necessary guards.
 
-`FrequencyDenied` phải đi ra ngoài ranh giới transaction làm rollback command và mọi thay đổi tạm. Tầng HTTP bắt lỗi sau rollback để trả kết quả. Nếu cấu hình framework không rollback loại exception đó, triển khai chưa đáp ứng hợp đồng của mã giả.
+`FrequencyDenied` must propagate outside the transaction boundary to roll back the command and all temporary changes. The HTTP layer catches the error after rollback to return the result. If the framework configuration does not roll back that exception type, the implementation does not satisfy the pseudocode's contract.
 
-Lỗi limiter store hoặc thời gian không đáng tin cậy là tình trạng chưa thể quyết định, khác với có bằng chứng đã hết lượt. Không tự biến mọi lỗi thành ALLOW hoặc mọi lỗi hạ tầng thành 429; cần phản hồi và cơ chế thử lại phù hợp, ví dụ lỗi tạm thời 503.
+A limiter store error or untrusted clock is an undecidable state, distinct from having proof that capacity is exhausted. Do not turn all errors into ALLOW or all infrastructure errors into 429; return an appropriate response and retry behavior, such as a temporary 503 error.
 
-## 10. Tần suất tiếp nhận khác tần suất gửi thực tế
+## 10. Admission Frequency Differs from Actual Delivery Frequency
 
-### 10.1. Hàng đợi có thể gom các lần gửi lại gần nhau
+### 10.1. Queues Can Bunch Deliveries Close Together
 
-Giả sử hai action được nhận lúc 10:00 và 10:01, đúng cooldown 60 giây. Worker ngừng hoạt động rồi xử lý cả hai lúc 10:05. Khoảng cách admission vẫn đúng nhưng người nhận có thể nhận hai thông báo sát nhau.
+Suppose two actions are admitted at 10:00 and 10:01, satisfying a 60-second cooldown. A worker stops and later processes both at 10:05. The admission spacing was correct, yet the recipient may receive two notifications back-to-back.
 
-Nếu sản phẩm yêu cầu khoảng cách tối thiểu giữa **lần thực sự gửi**, cần thêm kiểm soát tại dispatch: lịch gửi theo người nhận, hạn sống action, giới hạn hàng đợi và thao tác nhận quyền dispatch có điều kiện. Không được dùng policy admission để hứa nhịp gửi thực tế mà chưa có lớp này.
+If the product requires a minimum interval between **actual deliveries**, dispatch-level controls must be added: per-recipient delivery schedules, action expiration, queue bounds, and conditional dispatch claiming. An admission policy must not be used to promise actual delivery pacing without this layer.
 
-Có thể gộp hoặc hủy thông báo cũ khi chỉ thông báo mới nhất còn ý nghĩa, nhưng phải định nghĩa rõ. Một lời mời đã được chấp nhận hoặc thu hồi trước khi worker chạy thường không nên tiếp tục được gửi chỉ vì action đã từng được nhận hợp lệ.
+Stale notifications may be coalesced or canceled when only the latest notification remains meaningful, but this must be clearly defined. An invitation that was already accepted or revoked before the worker runs should usually not still be sent merely because the action was once validly admitted.
 
-### 10.2. State machine không tự bảo đảm provider chỉ nhận một lần
+### 10.2. A State Machine Does Not Alone Guarantee Exactly-Once Provider Delivery
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACCEPTED: Admission và outbox commit
-    ACCEPTED --> DISPATCHING: Worker nhận quyền xử lý
-    ACCEPTED --> CANCELED: Không còn hợp lệ để gửi
-    DISPATCHING --> PROVIDER_ACCEPTED: Provider xác nhận tiếp nhận
-    DISPATCHING --> FAILED: Lỗi đã xác định
-    DISPATCHING --> UNKNOWN: Chưa biết kết quả
-    UNKNOWN --> PROVIDER_ACCEPTED: Đối soát xác nhận
-    UNKNOWN --> FAILED: Đối soát xác nhận không thành công
+    [*] --> ACCEPTED: Admission and outbox commit
+    ACCEPTED --> DISPATCHING: Worker claims processing rights
+    ACCEPTED --> CANCELED: No longer valid to send
+    DISPATCHING --> PROVIDER_ACCEPTED: Provider confirms acceptance
+    DISPATCHING --> FAILED: Confirmed failure
+    DISPATCHING --> UNKNOWN: Outcome unknown
+    UNKNOWN --> PROVIDER_ACCEPTED: Reconciliation confirms acceptance
+    UNKNOWN --> FAILED: Reconciliation confirms failure
 ```
 
-`PROVIDER_ACCEPTED` nghĩa là nhà cung cấp đã tiếp nhận theo hợp đồng tích hợp; chưa mặc nhiên chứng minh người nhận đã đọc hoặc nhận được nội dung.
+`PROVIDER_ACCEPTED` means the provider accepted the message under the integration contract; it does not implicitly prove the recipient read or received the content.
 
-Worker retry phải dùng cùng action ID và khóa chống trùng của provider nếu provider hỗ trợ, trong cửa sổ bảo đảm của họ. Lease có thể hết trong khi worker cũ vẫn chạy; cần điều kiện trạng thái, fencing khi phù hợp và bảo đảm ở điểm tạo hiệu ứng ngoài.
+Worker retries must use the same action ID and the provider's idempotency/deduplication key if supported, within their guarantee window. Leases can expire while an old worker is still running; state preconditions, fencing where appropriate, and guarantees at the point of external effect are needed.
 
-Timeout có thể xảy ra sau khi provider đã tiếp nhận. Nếu provider không có cơ chế chống trùng hoặc tra cứu đủ tin cậy, không thể hứa gửi đúng một lần bằng transaction cục bộ. Cần đối soát và lựa chọn chính sách retry chấp nhận được, thay vì tự gửi lại vô hạn.
+Timeouts can occur after the provider has already accepted. If the provider lacks reliable deduplication or status lookup, exactly-once delivery cannot be promised via a local transaction. Reconciliation and an acceptable retry policy are needed instead of infinite automatic retries.
 
-Giới hạn lần gọi provider là một policy vận hành riêng với admission nghiệp vụ. Một action có một event nghiệp vụ nhưng có thể gây nhiều lần gọi ngoài; cần giới hạn retry, backoff, độ dài hàng đợi và ngân sách của provider.
+Limiting provider calls is an operational policy separate from business admission. One action has one business event but can cause multiple external calls; retry limits, backoff, queue length, and provider budgets are required.
 
-### 10.3. Không tự hoàn lượt khi thông báo thất bại
+### 10.3. Do Not Automatically Refund Counts When Notifications Fail
 
-Trong ví dụ, event admission không bị xóa khi action chuyển `FAILED` hoặc `CANCELED`. Nếu tự hoàn mọi lần lỗi, người dùng có thể cố tạo lỗi, thay địa chỉ hoặc hủy để có vô hạn lần thử tốn chi phí.
+In the example, admission events are not deleted when an action transitions to `FAILED` or `CANCELED`. If all failures are automatically refunded, a user can intentionally trigger errors, swap addresses, or cancel to obtain unlimited costly attempts.
 
-Một ngoại lệ phục hồi do sự cố hệ thống cần có căn cứ và giới hạn. Không sửa `last_admitted_at` về quá khứ hoặc xóa toàn bộ event chỉ để cho phép một request hỗ trợ đi qua.
+A recovery exception due to a system incident requires justification and limits. Do not backdate `last_admitted_at` into the past or wipe all events just to let a support request through.
 
-## 11. Phản hồi HTTP và thời điểm thử lại
+## 11. HTTP Responses and Retry Timing
 
-### 11.1. 429 cần phản ánh một quyết định tần suất thật
+### 11.1. 429 Must Reflect a Real Frequency Decision
 
-Ví dụ phản hồi cho actor đã được phép biết trạng thái action:
+Example response for an actor authorized to know the action status:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -492,131 +492,131 @@ Retry-After: 42
 
 {
   "code": "ACTION_FREQUENCY_LIMITED",
-  "message": "Vui lòng chờ trước khi yêu cầu gửi lại."
+  "message": "Please wait before requesting a resend."
 }
 ```
 
-RFC 6585 định nghĩa 429 cho trường hợp có quá nhiều request trong một khoảng thời gian; phản hồi có thể kèm `Retry-After`, và không được lưu bởi cache. [Nguồn: RFC 6585, mục 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
+RFC 6585 defines 429 for when too many requests occur in a given amount of time; responses may include `Retry-After` and must not be stored by caches. [Source: RFC 6585, Section 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
 
-`Retry-After` có thể là HTTP-date hoặc số giây nguyên không âm. Nếu tính từ mốc thời gian, làm tròn lên phù hợp để client không thử lại sớm do mất phần lẻ. [Nguồn: RFC 9110, mục 10.2.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3).
+`Retry-After` may be an HTTP-date or a non-negative integer number of seconds. If computed from a timestamp, round up appropriately so the client does not retry early due to truncation. [Source: RFC 9110, Section 10.2.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3).
 
-Không tiết lộ địa chỉ, số lượt gửi hoặc trạng thái đối tượng mà actor không được phép biết. Các luồng công khai như khôi phục tài khoản còn cần chính sách phản hồi tránh lộ sự tồn tại của tài khoản; không áp nguyên xi payload quản trị workspace cho mọi luồng.
+Do not expose addresses, send counts, or object states that the actor is not authorized to know. Public flows like account recovery also need response policies that avoid leaking account existence; do not copy workspace admin payloads verbatim across all flows.
 
-### 11.2. Tính thời điểm chờ theo tất cả policy đang chặn
+### 11.2. Computing Wait Time Across All Blocking Policies
 
-Với cooldown:
+For cooldown:
 
 ```text
 cooldown_ready_at = last_admitted_at + cooldown
 ```
 
-Với cửa sổ trượt đã đầy ở ngưỡng hiện hành, phải chờ đủ event cũ ra khỏi cửa sổ. Nếu đúng `L` event đang được tính thì mốc sớm nhất là timestamp event cũ nhất cộng cửa sổ. Nếu policy vừa giảm ngưỡng làm số event lớn hơn `L`, cần chờ **đủ số event** hết hiệu lực, không chỉ một event cũ nhất.
+For a sliding window full at the current threshold, enough old events must age out of the window. If exactly `L` events are counted, the earliest time is the oldest event's timestamp plus the window. If a policy recently lowered the threshold so more than `L` events exist, you must wait for **enough events** to expire, not just the single oldest event.
 
-Khi nhiều guard cùng chặn, thời điểm sớm nhất có thể thử lại theo snapshot thường là mốc muộn nhất trong các điều kiện cần chờ. Đây là hướng dẫn thử lại, không phải đặt trước năng lực: action của người khác hoặc thay đổi policy có thể khiến request sau đó vẫn bị từ chối.
+When multiple guards block together, the earliest retry time under the snapshot is usually the latest timestamp among all blocking conditions. This is retry guidance, not a capacity reservation: other actors' actions or policy changes can still cause a subsequent request to be rejected.
 
-Client nên tôn trọng thời gian chờ và dùng backoff/jitter phù hợp khi retry kỹ thuật. Client tuân thủ tốt không thay thế enforcement ở backend, vì người lạm dụng có thể bỏ qua toàn bộ hướng dẫn.
+Clients should respect wait times and use appropriate backoff/jitter for technical retries. Well-behaved clients do not replace backend enforcement, because an abuser can ignore all guidance.
 
-## 12. Triển khai phân tán và vòng đời policy
+## 12. Distributed Deployment and Policy Lifecycle
 
-### 12.1. Một counter trên mỗi instance không tạo giới hạn toàn hệ thống
+### 12.1. One Counter per Instance Does Not Create a System-Wide Limit
 
-Nếu mỗi instance cho 5 action rồi autoscale lên 10 instance, tổng số action được nhận có thể tăng tương ứng. Sticky session không bảo đảm cố định actor hoặc người nhận khi failover và nhiều đường truy cập cùng tồn tại.
+If each instance allows 5 actions and autoscaling spins up 10 instances, total admitted actions can scale accordingly. Sticky sessions do not guarantee fixed actor or recipient routing across failovers and multiple access paths.
 
-Cần store điều phối chung, phân vùng theo guard có thẩm quyền, hoặc mô hình phân bổ năng lực cục bộ có bảo đảm được thiết kế rõ. Nếu có nhiều region cùng nhận action cho một guard, phải công bố bảo đảm toàn cục hoặc mức sai số được phép; eventual consistency không tự tạo cooldown cứng xuyên region.
+A shared coordination store, authoritative partitioning by guard, or a local capacity allocation model with clearly designed guarantees is required. If multiple regions admit actions for the same guard, global guarantees or permitted error bounds must be declared; eventual consistency does not automatically enforce a hard cross-region cooldown.
 
-Nếu dùng Redis, script có thể gộp đọc–kiểm tra–ghi thành thao tác nguyên tử trên instance xử lý script. Điều đó không tự tạo transaction với outbox PostgreSQL, không tự bảo đảm độ bền sau failover và không tự phối hợp mọi key ở các shard khác nhau. [Nguồn: Redis — Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+With Redis, a script can combine read–check–write into an atomic operation on the instance executing the script. That does not automatically create a transaction with the PostgreSQL outbox, guarantee durability after failover, or coordinate keys across different shards. [Source: Redis — Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
 
-Với nhiều store, cần nêu rõ hành vi khi đã tiêu permit ở một nơi nhưng chưa ghi action ở nơi khác. Có thể chấp nhận bảo thủ mất một lượt tạm thời hoặc thiết kế permit có định danh và phục hồi; không tự trả permit chỉ vì timeout khi hiệu ứng có thể đã được tạo.
+With multiple stores, specify the behavior when a permit is consumed in one place before the action is recorded in another. Conservatively losing a temporary slot or designing identifiable permits with recovery may be acceptable; do not automatically return permits merely on timeout when the effect may already have occurred.
 
-### 12.2. Lỗi dịch vụ giới hạn cần chính sách cụ thể
+### 12.2. Limiter Service Failures Need Specific Policies
 
-Với gửi thông báo có khả năng gây spam hoặc tăng chi phí, ví dụ bài chọn chưa nhận action mới khi không xác định được policy một cách tin cậy. Receipt của action đã nhận vẫn có thể được phục vụ nếu quyền và dữ liệu cần thiết còn đáng tin cậy.
+For notifications capable of causing spam or increasing cost, this lesson's example chooses not to admit new actions when the policy cannot be reliably evaluated. Receipts for already-admitted actions can still be served if permissions and required data remain trustworthy.
 
-Nếu sản phẩm cần chế độ dự phòng, phải có ngưỡng bảo thủ và phạm vi rõ, chẳng hạn ngân sách đã phân bổ trước. Không có một giá trị mặc định “ALLOW khi lỗi” an toàn cho mọi hành động.
+If the product needs a degraded fallback mode, it must have conservative thresholds and clear scope, such as a pre-allocated budget. There is no single safe default of "ALLOW on failure" for all actions.
 
-Giới hạn chờ khóa, kích thước key, số subject mới và dung lượng log cũng cần được bảo vệ. Kẻ lạm dụng có thể tạo rất nhiều đích nhận khác nhau để làm store phình ra dù mỗi key chưa đạt ngưỡng.
+Lock wait limits, key sizes, new subject counts, and log volume also need protection. Abusers can generate vast numbers of distinct destinations to bloat the store even when no individual key hits its threshold.
 
-### 12.3. Rollout và dọn dữ liệu không được đặt lại lịch sử ngầm
+### 12.3. Rollouts and Data Cleanup Must Not Silently Reset History
 
-Đổi policy revision không tự tạo guard mới. Khi giảm ngưỡng, dùng lịch sử còn liên quan theo quy tắc mới. Khi tăng cửa sổ từ một giờ lên một ngày, nếu dữ liệu cũ đã bị dọn thì không thể khẳng định đã kiểm tra đủ một ngày; cần kế hoạch chuyển tiếp rõ.
+Changing policy revision must not automatically create a new guard. When lowering thresholds, use relevant existing history under the new rule. When increasing a window from one hour to one day, if old data has already been pruned, you cannot claim to have checked a full day; a clear transition plan is required.
 
-Retention của event phải đủ cho cửa sổ dài nhất được hỗ trợ, phục hồi và yêu cầu audit đã chọn. Xóa guard quá sớm có thể làm mất cooldown; giữ `last_admitted_at` và ngữ nghĩa hết hạn phù hợp khi compact dữ liệu.
+Event retention must cover the longest supported window, recovery, and chosen audit requirements. Deleting guards too early can erase cooldowns; preserve `last_admitted_at` and appropriate expiration semantics when compacting data.
 
-Ngoại lệ phải có actor hoặc service được phép, phạm vi subject/action, thời hạn, ngưỡng và căn cứ. Cờ `skipRateLimit=true`, role admin chung hoặc việc đi qua job nội bộ không phải ngoại lệ được kiểm soát.
+Exceptions require an authorized actor or service, subject/action scope, expiration, threshold, and justification. A `skipRateLimit=true` flag, a broad admin role, or routing through an internal job are not controlled exceptions.
 
-## 13. Tình huống kiểm thử tấn công logic
+## 13. Logic Attack Test Cases
 
-Chuẩn bị hai tenant, nhiều workspace và actor, các invitation cùng người nhận nhưng khác ID, cùng actor có nhiều API key, và một provider giả lập được timeout hoặc giao lại kết quả.
+Prepare two tenants, multiple workspaces and actors, invitations to the same recipient with different IDs, one actor with multiple API keys, and a mockable provider capable of timeouts or re-delivering results.
 
-| Tình huống | Kết quả phải quan sát được |
+| Scenario | Observable Result Required |
 | --- | --- |
-| Gửi khi chưa đủ 60 giây | Không tạo admission/outbox mới |
-| Gửi đúng tại mốc cooldown | Có thể được nhận nếu các cửa sổ khác đạt |
-| Event đúng tại `t-W` | Không còn nằm trong cửa sổ theo quy ước của bài |
-| Hai request đồng thời cho cùng người nhận còn một lượt | Tối đa một action mới được nhận |
-| Đổi invitation ID nhưng cùng recipient/workspace | Vẫn chịu cùng guard người nhận |
-| Đổi actor hoặc API key | Không làm mất giới hạn người nhận/workspace; key cùng actor không tạo ngân sách mới |
-| Đổi recipient liên tục | Giới hạn actor và workspace vẫn được thực thi |
-| Gọi REST, GraphQL, mobile hoặc batch | Cùng họ action và cách tính số hành động theo hợp đồng |
-| Chèn `rateKey`, `cost=0`, timestamp cũ hoặc `skipRateLimit` | Không thay được quyết định server |
-| Giả header IP chuyển tiếp | Không đổi danh tính tin cậy của ingress limiter |
-| Gửi request ngoài quyền tới recipient của nạn nhân | Không cập nhật lượt admission/cooldown của đích trong mô hình này |
-| Retry action đã nhận với cùng key | Cùng biên nhận, không thêm event hoặc outbox |
-| Cùng key nhưng đổi đối tượng hoặc expected version | Xung đột; không thực hiện tham số mới |
-| Key mới nhưng cùng hành động đích đang bị chặn | Vẫn bị frequency policy từ chối |
-| Retry cùng key sau lần throttled và đã qua thời gian chờ | Được đánh giá lại; không kẹt vĩnh viễn ở receipt 429 cũ |
-| Lỗi sau insert một phần event, trước ghi outbox | Rollback toàn admission trong mô hình nguyên tử |
-| Hai action đạt guard actor nhưng cùng tranh chấp recipient | Không vượt giới hạn recipient do kiểm tra rời rạc |
-| Transaction chờ khóa lâu | Dùng thời gian quyết định sau khóa và lịch sử đủ mới |
-| Worker xử lý lại action hoặc timeout provider | Không admission thêm; retry tác động ngoài theo bảo đảm provider và đối soát |
-| Hàng đợi tồn lâu rồi chạy dồn | Không hứa nhịp gửi thực tế nếu chỉ có admission; dispatch policy được kiểm thử riêng |
-| Provider lỗi liên tục hoặc action bị hủy | Không tự hoàn lịch sử admission để tạo vòng lặp vô hạn |
-| Restart, failover hoặc thêm instance | Không đặt lại counter ngầm hay nhân ngưỡng theo instance |
-| Đổi policy revision hoặc HMAC key | Không tạo ngân sách rỗng ngoài chính sách chuyển tiếp |
-| Limiter lỗi hoặc đồng hồ bất thường | Không tự ALLOW; lỗi hạ tầng được phân biệt với hết lượt |
-| Tạo nhiều subject key ngẫu nhiên | Có bảo vệ cardinality, lưu trữ và chi phí xử lý |
+| Sending before 60 seconds have elapsed | No new admission/outbox created |
+| Sending right at the cooldown mark | May be admitted if other windows pass |
+| Event at exactly `t-W` | No longer inside the window per this lesson's convention |
+| Two concurrent requests for the same recipient with one slot left | At most one new action admitted |
+| Changing invitation ID but keeping same recipient/workspace | Still subject to the same recipient guard |
+| Changing actor or API key | Does not bypass recipient/workspace limits; keys for the same actor do not create new budgets |
+| Continuously changing recipients | Actor and workspace limits are still enforced |
+| Calling REST, GraphQL, mobile, or batch | Same action family and action-count calculation per contract |
+| Injecting `rateKey`, `cost=0`, old timestamp, or `skipRateLimit` | Cannot alter the server's decision |
+| Spoofing forwarded IP headers | Does not change the trusted identity of the ingress limiter |
+| Sending unauthorized request to a victim's recipient | Does not update the target's admission count or cooldown in this model |
+| Retrying an admitted action with the same key | Same receipt, no additional events or outbox |
+| Same key but changing target object or expected version | Conflict; new parameters are not executed |
+| New key for the same blocked target action | Still rejected by the frequency policy |
+| Retrying same key after throttling and wait time elapsed | Re-evaluated; not permanently stuck on an old 429 receipt |
+| Error after inserting partial events, before outbox write | Full admission rollback in the atomic model |
+| Two actions pass actor guard but contend on recipient | Does not exceed recipient limit due to disjoint checks |
+| Transaction waits long for lock | Uses post-lock decision time and sufficiently fresh history |
+| Worker re-processes action or provider times out | No additional admission; external retries follow provider guarantees and reconciliation |
+| Queue builds up then drains in a burst | Does not promise actual delivery pacing from admission alone; dispatch policy tested separately |
+| Continuous provider errors or canceled actions | Does not auto-refund admission history to enable an infinite loop |
+| Restart, failover, or scaling instances | Does not silently reset counters or multiply thresholds per instance |
+| Changing policy revision or HMAC key | Does not create empty budgets outside the transition policy |
+| Limiter error or anomalous clock | Does not default to ALLOW; infrastructure errors distinguished from quota exhaustion |
+| Generating many random subject keys | Cardinality, storage, and processing cost protections hold |
 
-Kiểm thử cạnh tranh cần hai transaction hoặc client thật với barrier tại điểm đọc/khóa. Hai lần gọi tuần tự không chứng minh cơ chế admission an toàn trước race condition.
+Concurrency tests need two real transactions or clients with a barrier at the read/lock point. Two sequential calls do not prove an admission mechanism is safe against race conditions.
 
-Sau khi xử lý ổn định, đối chiếu trên snapshot nhất quán:
+After processing stabilizes, reconcile against a consistent snapshot:
 
 ```text
-mỗi action được nhận có đúng tập frequency_event bắt buộc
+every admitted action has the exact set of mandatory frequency_events
 
-mỗi (guard, action) được ghi tối đa một lần
+each (guard, action) is recorded at most once
 
-mọi cửa sổ và cooldown tuân thủ policy tại thời điểm admission
+all windows and cooldowns comply with the policy at admission time
 
-không có outbox gửi mới từ một admission đã rollback hoặc bị từ chối
+no new delivery outbox entries come from a rolled-back or rejected admission
 
-replay receipt không tạo thêm action nghiệp vụ
+receipt replays do not create additional business actions
 
-kết quả dispatch được truy vết về action gốc, không làm mất lịch sử tần suất
+dispatch outcomes trace back to the original action without losing frequency history
 ```
 
-## 14. Audit, quan sát và checklist thiết kế
+## 14. Audit, Observability, and Design Checklist
 
-Audit nên ghi tenant, actor/service, workspace, action family, policy revision, action ID, invitation ID, các guard liên quan, thời điểm quyết định, lý do từ chối và mốc thử lại. Với đích nhận, ưu tiên định danh nội bộ hoặc biểu diễn đã được bảo vệ phù hợp; không ghi toàn bộ địa chỉ hoặc nội dung nhạy cảm khi không cần.
+Audit logs should record tenant, actor/service, workspace, action family, policy revision, action ID, invitation ID, relevant guards, decision timestamp, rejection reason, and retry-not-before time. For destinations, prefer internal identifiers or appropriately protected representations; avoid logging full addresses or sensitive content when unnecessary.
 
-Tách log admission, request attempt và provider attempt để không đọc nhầm số request thành số hành động. Một transaction đã rollback không được xuất hiện như một action đã được nhận trong sổ nghiệp vụ. Metric từ chối có thể ghi ở tầng ngoài sau rollback để vẫn quan sát được lạm dụng.
+Separate admission logs, request attempt logs, and provider attempt logs so request counts are not misread as action counts. A rolled-back transaction must not appear as an admitted action in the business ledger. Rejection metrics can be recorded in the outer layer after rollback so abuse remains observable.
 
-Các tín hiệu hữu ích gồm nhiều lần đổi key, nhiều invitation cùng đích, hành vi luân phiên actor/workspace, provider retry tăng mạnh, action tồn lâu trong hàng đợi hoặc số lượng key mới tăng bất thường. Theo dõi cả tỷ lệ chặn người dùng hợp lệ để nhận ra policy quá chặt hoặc khóa giới hạn chọn sai phạm vi.
+Useful signals include frequent key rotations, multiple invitations to the same destination, actor/workspace rotation behavior, surging provider retries, actions sitting long in queues, or unusual spikes in new keys. Also monitor legitimate user block rates to spot overly tight policies or mis-scoped limiting keys.
 
-Không chỉ tăng limit khi có phàn nàn. Kiểm tra nguồn gây cạnh tranh, retry sai, sự kiện đếm nhầm, scope không đúng và cơ chế hỗ trợ có đang bị dùng để bỏ policy hay không.
+Do not simply raise limits when complaints arrive. Check sources of contention, bad retries, miscounted events, incorrect scopes, and whether support tools are being used to bypass policies.
 
-- [ ] Chính sách đặt tên hành động nghiệp vụ và sự kiện được tính rõ ràng.
-- [ ] Request, action, worker retry và provider attempt được phân biệt.
-- [ ] Actor, tenant, workspace và đích nhận đến từ nguồn server có thẩm quyền.
-- [ ] Guard được chọn đúng phạm vi; đổi credential hoặc object ID không đặt lại giới hạn.
-- [ ] Thuật toán đáp ứng đúng nghĩa cửa sổ, burst và cooldown đã công bố.
-- [ ] Kiểm tra và ghi toàn bộ guard nguyên tử trước khi tạo hiệu ứng được nhận.
-- [ ] Idempotency bảo vệ replay nhưng không thay action frequency hoặc chống flood.
-- [ ] Lần throttled có quy tắc thử lại; không vô tình lưu từ chối mãi dưới cùng key.
-- [ ] Admission, event, command và outbox commit/rollback nhất quán.
-- [ ] Dispatch có chính sách riêng nếu cần bảo đảm nhịp gửi thực tế.
-- [ ] Lỗi provider hoặc hủy tác vụ không tự hoàn lượt để lạm dụng vòng lặp.
-- [ ] Lỗi store, failover, nhiều region và đồng hồ có hành vi được định nghĩa.
-- [ ] Rollout policy, retention và đổi key định danh không đặt lại lịch sử ngầm.
-- [ ] Kiểm thử gồm ranh giới thời gian, cạnh tranh, đổi scope, replay và lỗi từng phần.
+- [ ] Policy names the business action and counted event explicitly.
+- [ ] Requests, actions, worker retries, and provider attempts are distinguished.
+- [ ] Actor, tenant, workspace, and destination come from authoritative server sources.
+- [ ] Guards use the right scope; changing credentials or object IDs does not reset limits.
+- [ ] Algorithm matches the exact published window, burst, and cooldown semantics.
+- [ ] Checking and recording all guards is atomic before creating the admitted effect.
+- [ ] Idempotency protects replays without replacing action frequency or flood protection.
+- [ ] Throttled attempts have retry rules; rejections are not accidentally cached forever under the same key.
+- [ ] Admission, events, command, and outbox commit/roll back consistently.
+- [ ] Dispatch has a separate policy if actual delivery pacing must be guaranteed.
+- [ ] Provider errors or task cancellations do not auto-refund counts to enable retry loops.
+- [ ] Store failures, failovers, multi-region setups, and clock anomalies have defined behavior.
+- [ ] Policy rollouts, retention, and identifier key rotations do not silently reset history.
+- [ ] Tests cover time boundaries, concurrency, scope changes, replays, and partial failures.
 
-Action frequency policy được bảo vệ khi hệ thống nhận diện **đúng hành động, đúng chủ thể, đúng đích và đúng thời điểm**, rồi thực thi quyết định trước tác động cần kiểm soát. Các giới hạn phải tiếp tục có ý nghĩa khi request được gửi lại, luồng chuyển sang endpoint khác hoặc công việc được xử lý bất đồng bộ.
+An action frequency policy is protected when the system identifies **the right action, the right subject, the right destination, and the right time**, and enforces the decision before the controlled impact occurs. Limits must remain meaningful when requests are replayed, flows switch to another endpoint, or work is processed asynchronously.

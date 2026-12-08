@@ -1,165 +1,165 @@
-# NUMA: vị trí cấp phát, truy cập bộ nhớ từ xa và gắn luồng với CPU
+# NUMA: Allocation Placement, Remote Memory Access, and Thread-to-CPU Pinning
 
-Trong module `COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS`, bài học về phân cấp bộ nhớ kết nối cách CPU truy cập dữ liệu với cách hệ điều hành cấp phát trang và lập lịch luồng. Trên máy chủ nhiều socket, hiệu năng còn phụ thuộc vào vị trí vật lý của trang RAM so với CPU đang chạy luồng. NUMA (Non-Uniform Memory Access) mô tả đặc điểm này: thời gian và băng thông truy cập bộ nhớ thay đổi theo vị trí của CPU và bộ nhớ.
+In the `COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS` module, lessons on the memory hierarchy connect how the CPU accesses data with how the operating system allocates pages and schedules threads. On multi-socket servers, performance also depends on the physical location of RAM pages relative to the CPU running a thread. NUMA (Non-Uniform Memory Access) describes this characteristic: memory access latency and bandwidth vary depending on the relative locations of the CPU and memory.
 
-Khi chương trình có nhiều luồng, chỉ tăng số luồng hoặc số lõi chưa chắc làm chương trình nhanh hơn. Nếu các luồng thường xuyên đọc dữ liệu nằm ở node bộ nhớ khác, chúng phải đi qua liên kết giữa các node. Hiểu NUMA giúp ta tổ chức dữ liệu, đặt luồng và đo hiệu năng sao cho CPU có thể sử dụng bộ nhớ gần nó.
+When a program has many threads, merely increasing thread or core count does not guarantee faster execution. If threads frequently read data residing on another memory node, traffic must traverse the inter-node interconnect. Understanding NUMA helps organize data, place threads, and measure performance so CPUs can use memory close to them.
 
-## 1. NUMA là gì?
+## 1. What Is NUMA?
 
-Trong hệ thống UMA (Uniform Memory Access), các CPU thường truy cập một vùng bộ nhớ chung với chi phí tương đối đồng đều. Trong hệ thống NUMA, máy được chia thành nhiều **NUMA node**. Mỗi node thường có một hoặc nhiều CPU, bộ điều khiển bộ nhớ và một phần RAM gắn trực tiếp với node đó. Các node vẫn có thể truy cập RAM của nhau thông qua liên kết liên node, nhưng truy cập bộ nhớ thuộc node khác thường có độ trễ cao hơn và băng thông thấp hơn so với truy cập RAM cục bộ.
+In a UMA (Uniform Memory Access) system, CPUs typically access a shared memory pool at roughly uniform cost. In a NUMA system, the machine is divided into multiple **NUMA nodes**. Each node typically contains one or more CPUs, a memory controller, and a portion of RAM attached directly to that node. Nodes can still access each other's RAM via an inter-node interconnect, yet accessing memory belonging to another node typically incurs higher latency and lower bandwidth than accessing local RAM.
 
-Sơ đồ khái quát dưới đây minh họa hai node. Cấu trúc thực tế có thể phức tạp hơn: một socket có thể chứa nhiều node, và một node có thể có nhiều nhóm lõi hoặc kênh bộ nhớ.
+The high-level diagram below illustrates two nodes. Actual topology can be more complex: a single socket may contain multiple nodes, and a node may have multiple core groups or memory channels.
 
 ```mermaid
 flowchart LR
   subgraph N0["NUMA node 0"]
-    C0["CPU / các lõi 0"] --> MC0["Bộ điều khiển bộ nhớ 0"]
-    MC0 --> M0["RAM cục bộ 0"]
+    C0["CPU / cores 0"] --> MC0["Memory controller 0"]
+    MC0 --> M0["Local RAM 0"]
   end
   subgraph N1["NUMA node 1"]
-    C1["CPU / các lõi 1"] --> MC1["Bộ điều khiển bộ nhớ 1"]
-    MC1 --> M1["RAM cục bộ 1"]
+    C1["CPU / cores 1"] --> MC1["Memory controller 1"]
+    MC1 --> M1["Local RAM 1"]
   end
-  C0 <-->|"Liên kết liên node"| M1
-  C1 <-->|"Liên kết liên node"| M0
+  C0 <-->|"Inter-node interconnect"| M1
+  C1 <-->|"Inter-node interconnect"| M0
 ```
 
-CPU trong node 0 truy cập RAM node 0 theo đường cục bộ. Nếu CPU đó cần dữ liệu ở RAM node 1, yêu cầu phải đi qua liên kết liên node và bộ điều khiển bộ nhớ của node 1. Vì vậy:
+A CPU in node 0 accesses node 0 RAM over a local path. If that CPU needs data in node 1 RAM, the request must cross the inter-node interconnect and node 1's memory controller. Thus:
 
-- **Bộ nhớ cục bộ (local memory):** trang RAM được đặt trên node chứa CPU đang truy cập.
-- **Bộ nhớ từ xa (remote memory):** trang RAM nằm trên node khác với CPU đang truy cập.
-- **Khoảng cách NUMA (NUMA distance):** giá trị tương đối mô tả chi phí truy cập giữa các node. Khoảng cách có thể khác nhau giữa các cặp node; không nên giả định mọi node từ xa có cùng chi phí.
+- **Local memory:** RAM pages placed on the node containing the accessing CPU.
+- **Remote memory:** RAM pages located on a different node from the accessing CPU.
+- **NUMA distance:** a relative metric describing access cost between nodes. Distances can vary across pairs of nodes; do not assume all remote nodes have the same cost.
 
-RAM từ xa vẫn là RAM chính của máy, không phải swap hay ổ đĩa. Điểm khác biệt là đường đi của yêu cầu bộ nhớ và chi phí truy cập.
+Remote RAM is still main RAM of the machine, not swap or disk. The difference lies in the path of the memory request and the access cost.
 
-## 2. Vì sao vị trí bộ nhớ ảnh hưởng hiệu năng?
+## 2. Why Does Memory Placement Affect Performance?
 
-Một lần truy cập dữ liệu có thể được phục vụ từ thanh ghi hoặc cache của lõi CPU, từ cache dùng chung, hoặc từ DRAM. Khi cache miss và CPU phải lấy dữ liệu từ DRAM, vị trí của trang vật lý trở nên quan trọng. Truy cập DRAM cục bộ thường có đường đi ngắn hơn. Truy cập DRAM từ xa cần thêm bước truyền qua liên kết giữa các node.
+A data access can be served from CPU registers or core caches, from a shared cache, or from DRAM. When caches miss and the CPU must fetch data from DRAM, the location of the physical page matters. Accessing local DRAM typically has a shorter path. Accessing remote DRAM requires extra hops across the inter-node link.
 
-Hệ quả thường gặp:
+Typical consequences:
 
-1. **Độ trễ tăng:** một lần đọc hoặc ghi từ xa có thể mất nhiều thời gian hơn truy cập cục bộ.
-2. **Băng thông bị chia sẻ:** các luồng cùng đi qua liên kết liên node có thể tranh chấp băng thông.
-3. **Hiệu năng khó mở rộng tuyến tính:** thêm CPU hoặc luồng có thể làm tăng lưu lượng truy cập từ xa, khiến phần tính toán nhanh hơn nhưng phần chờ dữ liệu lâu hơn.
-4. **Độ trễ không ổn định:** khi tải tăng, tranh chấp trên liên kết hoặc bộ điều khiển bộ nhớ có thể làm thời gian truy cập biến động.
+1. **Increased latency:** a remote read or write can take more time than a local access.
+2. **Shared bandwidth:** threads crossing the inter-node interconnect can contend for link bandwidth.
+3. **Sublinear scaling:** adding CPUs or threads can increase remote traffic, making computation faster while waiting on data takes longer.
+4. **Unstable latency:** under higher load, contention on links or memory controllers can cause access times to fluctuate.
 
-Không có một hệ số chậm cố định áp dụng cho mọi máy. Chênh lệch phụ thuộc vào kiến trúc CPU, tốc độ liên kết, cấu hình firmware, tải của hệ thống, loại truy cập và mức độ tranh chấp. Vì vậy, cần đo trên chính máy đích thay vì suy ra hiệu năng chỉ từ số lượng node.
+There is no fixed slowdown factor applying to every machine. The gap depends on CPU architecture, link speed, firmware configuration, system load, access pattern, and contention levels. Therefore, measure on the target machine rather than inferring performance solely from node count.
 
-## 3. Hệ điều hành đặt trang bộ nhớ ở đâu?
+## 3. Where Does the Operating System Place Memory Pages?
 
-CPU nhìn thấy địa chỉ ảo của tiến trình. Hệ điều hành và phần cứng bộ nhớ ảo ánh xạ các trang ảo sang khung trang vật lý. Trong hệ thống NUMA, khung trang vật lý còn thuộc về một node cụ thể. Chính sách NUMA quyết định node nào được ưu tiên khi cấp phát trang.
+The CPU sees a process's virtual addresses. The operating system and virtual memory hardware map virtual pages to physical page frames. In a NUMA system, each physical page frame also belongs to a specific node. The NUMA policy determines which node is preferred when allocating pages.
 
-### Chính sách first-touch
+### First-Touch Policy
 
-Trên Linux, cách cấp phát mặc định thường được mô tả bằng nguyên tắc **first-touch** đối với bộ nhớ ẩn danh: trang vật lý thường được cấp trên node của CPU đang xử lý lần chạm đầu tiên làm phát sinh lỗi trang, nếu chính sách và tài nguyên cho phép. Vì thế, thời điểm và CPU khởi tạo dữ liệu có thể quyết định vị trí của trang trong suốt thời gian sử dụng.
+On Linux, default allocation for anonymous memory is commonly described by the **first-touch** principle: a physical page is typically allocated on the node of the CPU handling the first touch that triggers a page fault, policy and resources permitting. Consequently, when and which CPU initializes data can dictate where pages reside for their entire lifetime.
 
-Ví dụ, luồng chính chạy trên node 0 cấp phát một mảng lớn rồi ghi giá trị 0 vào toàn bộ mảng. Việc ghi đầu tiên làm các trang được cấp trên node 0. Sau đó, các luồng trên node 1 xử lý một nửa mảng đó có thể phải đọc và ghi RAM từ xa, dù mỗi luồng chỉ làm việc trên phần dữ liệu riêng.
+For example, a main thread running on node 0 allocates a large array and writes zeros across the whole array. That first write allocates the pages on node 0. Later, threads on node 1 processing half of that array may have to read and write remote RAM, even though each thread works only on its own slice of data.
 
-First-touch là nguyên tắc thực hành hữu ích, nhưng không phải lời bảo đảm tuyệt đối. Kết quả còn phụ thuộc vào loại vùng nhớ, chính sách đã đặt, giới hạn node được phép dùng, áp lực bộ nhớ, trang lớn và cơ chế cân bằng NUMA tự động của hệ điều hành.
+First-touch is a useful practical rule of thumb, not an absolute guarantee. Outcomes also depend on memory region type, configured policies, allowed node sets, memory pressure, huge pages, and the OS's automatic NUMA balancing mechanism.
 
-### Các chính sách đặt bộ nhớ phổ biến
+### Common Memory Placement Policies
 
-| Chính sách | Cách hoạt động | Khi nào hữu ích |
+| Policy | How It Works | When Useful |
 |---|---|---|
-| Mặc định / local | Ưu tiên cấp phát trên node gần CPU đang thực hiện cấp phát, theo chính sách mặc định của hệ thống | Hành vi thông thường khi luồng và dữ liệu có quan hệ gần nhau |
-| Bind | Giới hạn cấp phát vào một hoặc một nhóm node được chỉ định | Khi cần kiểm soát chặt vị trí dữ liệu hoặc chạy thí nghiệm có thể lặp lại |
-| Preferred | Ưu tiên một node; có thể dùng node khác khi node ưu tiên không đáp ứng được | Khi muốn giữ locality nhưng vẫn cần khả năng dự phòng |
-| Interleave | Phân phối các trang lần lượt qua nhiều node trong tập được chọn | Khi nhiều luồng cùng đọc ghi một vùng dữ liệu lớn và cần tận dụng băng thông tổng hợp |
+| Default / local | Prefers allocating on the node local to the allocating CPU, per system default policy | Normal behavior when threads and data are closely paired |
+| Bind | Restricts allocation to one or a specified group of nodes | When strict data placement or reproducible experiments are needed |
+| Preferred | Prefers a specific node; falls back to others if the preferred node cannot satisfy allocation | When locality is desired while retaining fallback capability |
+| Interleave | Distributes pages round-robin across selected nodes | When multiple threads read/write a large shared region and aggregate bandwidth is needed |
 
-Bind và preferred có hành vi khác nhau khi node ưu tiên hết tài nguyên. Bind có thể khiến cấp phát thất bại nếu không có trang phù hợp trong các node bị ràng buộc; preferred cho phép hệ thống tìm nơi khác khi cần. Interleave phân phối trang qua các node, nhưng không tự động bảo đảm mỗi luồng sẽ truy cập dữ liệu cục bộ. Chính sách phải phù hợp với cách chương trình phân chia dữ liệu.
+Bind and preferred behave differently when the preferred node runs out of resources. Bind can cause allocation failure if no suitable pages exist on the bound nodes; preferred lets the system fall back elsewhere when needed. Interleave spreads pages across nodes, yet does not automatically ensure every thread accesses local data. The policy must match how the program partitions data.
 
-Trên Linux, các chính sách có thể được đặt ở cấp tiến trình hoặc vùng nhớ thông qua công cụ như `numactl`, hoặc API như `set_mempolicy()` và `mbind()`. Chi tiết lựa chọn phụ thuộc vào hệ điều hành và quyền mà tiến trình được cấp.
+On Linux, policies can be set at the process or memory-region level via tools like `numactl`, or APIs like `set_mempolicy()` and `mbind()`. Available choices depend on the OS and the privileges granted to the process.
 
-## 4. Gắn luồng với CPU và đặt dữ liệu cùng node
+## 4. Pinning Threads to CPUs and Placing Data on the Same Node
 
-**CPU affinity** là ràng buộc xác định CPU hoặc tập CPU mà một luồng được phép chạy. Gắn luồng vào một tập lõi có thể giảm việc luồng di chuyển giữa các node và giúp giữ tính cục bộ của cache. Tuy nhiên, CPU affinity không tự đặt các trang RAM lên node tương ứng. Muốn giữ locality, cần phối hợp cả vị trí chạy luồng và vị trí cấp phát dữ liệu.
+**CPU affinity** is a constraint defining which CPU or set of CPUs a thread is allowed to run on. Pinning threads to a set of cores can reduce thread migration across nodes and help preserve cache locality. However, CPU affinity does not automatically place RAM pages on the corresponding node. To keep locality, coordinate both where threads run and where data is allocated.
 
-Một cách tổ chức thường hiệu quả là:
+An approach that is often effective:
 
-1. Xác định các CPU thuộc từng NUMA node.
-2. Chia dữ liệu thành các vùng, mỗi vùng do nhóm luồng trên một node phụ trách.
-3. Gắn nhóm luồng vào CPU thuộc node tương ứng.
-4. Để các luồng đó khởi tạo hoặc chạm lần đầu vào các trang dữ liệu mà chúng sẽ xử lý.
-5. Giữ quyền sở hữu dữ liệu ổn định trong các giai đoạn xử lý tiếp theo, hạn chế để luồng của node khác truy cập chéo thường xuyên.
+1. Identify which CPUs belong to each NUMA node.
+2. Partition data into regions, each handled by a group of threads on one node.
+3. Pin each thread group to CPUs belonging to its corresponding node.
+4. Have those threads initialize or first-touch the data pages they will process.
+5. Keep data ownership stable across subsequent processing phases, limiting frequent cross-node accesses by threads on other nodes.
 
-Ví dụ với hai node: nhóm luồng ở node 0 xử lý nửa đầu mảng và nhóm luồng ở node 1 xử lý nửa sau. Nếu mỗi nhóm tự khởi tạo phần dữ liệu của mình sau khi được gắn vào CPU đúng node, first-touch có cơ hội đặt trang ở gần nhóm sử dụng. Cách làm này thường tốt hơn việc để một luồng duy nhất khởi tạo toàn bộ mảng trước khi phân việc cho các nhóm.
+For example, with two nodes: the thread group on node 0 processes the first half of an array and the thread group on node 1 processes the second half. If each group initializes its own slice after being pinned to CPUs on the right node, first-touch has a chance to place pages close to the consumer group. This is usually better than letting a single thread initialize the entire array before distributing work.
 
-Có thể dùng các API như `pthread_setaffinity_np()` hoặc `sched_setaffinity()` để đặt affinity cho luồng trên Linux. Công cụ `taskset` hỗ trợ giới hạn CPU cho tiến trình hoặc lệnh. Khi dùng affinity, hãy kiểm tra danh sách CPU thực tế của từng node; không nên giả định số CPU liên tiếp luôn thuộc cùng một socket hoặc node.
+APIs like `pthread_setaffinity_np()` or `sched_setaffinity()` can set thread affinity on Linux. The `taskset` tool restricts CPUs for a process or command. When using affinity, check the actual CPU list of each node; never assume consecutive CPU numbers always belong to the same socket or node.
 
-### Ví dụ chạy thử với numactl
+### Running Experiments with `numactl`
 
-Trước tiên, xem topology và các node mà hệ thống công bố:
+First, view the topology and nodes exposed by the system:
 
 ```bash
 lscpu -e=CPU,NODE,SOCKET
 numactl --hardware
 ```
 
-Giả sử máy có node 0 và node 1. Các lệnh sau minh họa những cách chạy khác nhau:
+Assuming the machine has node 0 and node 1, these commands illustrate different configurations:
 
 ```bash
-# Giới hạn CPU và bộ nhớ vào node 0
+# Bind both CPU and memory to node 0
 numactl --cpunodebind=0 --membind=0 ./app
 
-# Phân phối trang bộ nhớ qua các node được phép
+# Interleave memory pages across all allowed nodes
 numactl --interleave=all ./app
 
-# Thí nghiệm có chủ đích: chạy CPU ở node 0, ưu tiên bộ nhớ node 1
+# Deliberate experiment: run CPUs on node 0, prefer memory on node 1
 numactl --cpunodebind=0 --membind=1 ./app
 ```
 
-Lệnh cuối tạo tình huống truy cập từ xa để so sánh, nếu topology và quyền cấp phát của máy cho phép. Nó không phải cấu hình mặc định nên dùng cho ứng dụng thực tế. Các số node trong ví dụ chỉ mang tính minh họa; hãy thay bằng node ID mà `numactl --hardware` báo trên máy đang chạy.
+The last command creates a remote-access scenario for comparison, if machine topology and allocation permissions allow. It is not a default configuration for production applications. Node IDs in the example are illustrative; substitute the node IDs reported by `numactl --hardware` on your host.
 
-## 5. Quan sát và chẩn đoán NUMA
+## 5. Observing and Diagnosing NUMA Behavior
 
-Khi một ứng dụng mở rộng kém trên máy nhiều socket, hãy kiểm tra cả CPU affinity lẫn phân bố trang bộ nhớ. Một số công cụ hữu ích trên Linux:
+When an application scales poorly on a multi-socket machine, check both CPU affinity and memory page distribution. Useful Linux tools:
 
-| Công cụ / thông tin | Mục đích |
+| Tool / Information | Purpose |
 |---|---|
-| `lscpu -e=CPU,NODE,SOCKET` | Xem CPU thuộc node và socket nào |
-| `numactl --hardware` | Xem danh sách node, dung lượng bộ nhớ và khoảng cách NUMA |
-| `numastat` | Xem thống kê cấp phát và truy cập NUMA của hệ thống |
-| `numastat -p <PID>` | Xem phân bố bộ nhớ NUMA của một tiến trình |
-| `/proc/<PID>/numa_maps` | Kiểm tra ánh xạ vùng nhớ và phân bố trang theo node của tiến trình |
-| `taskset -pc <PID>` | Xem affinity CPU hiện tại của tiến trình |
+| `lscpu -e=CPU,NODE,SOCKET` | Inspect which node and socket each CPU belongs to |
+| `numactl --hardware` | View node list, memory sizes, and NUMA distances |
+| `numastat` | View system-wide NUMA allocation and access statistics |
+| `numastat -p <PID>` | View NUMA memory distribution of a specific process |
+| `/proc/<PID>/numa_maps` | Inspect memory region mappings and per-node page distribution of a process |
+| `taskset -pc <PID>` | Check current CPU affinity of a process |
 
-Một quy trình chẩn đoán có thể bắt đầu bằng việc xác nhận topology, sau đó kiểm tra luồng có chạy trên node dự kiến hay không, rồi xem trang bộ nhớ tập trung ở node nào. Nếu CPU của một nhóm luồng nằm trên node 1 nhưng phần lớn trang dữ liệu lại nằm ở node 0, đó là dấu hiệu cần xem lại cách khởi tạo, chính sách cấp phát hoặc quá trình di chuyển luồng.
+A diagnostic workflow can start by confirming topology, then checking whether threads run on the intended nodes, and then inspecting which nodes hold the memory pages. If a thread group's CPUs are on node 1 yet most of its data pages sit on node 0, review initialization order, allocation policies, or thread migration.
 
-Khi đo hiệu năng, nên so sánh các cấu hình trên cùng máy với cùng dữ liệu đầu vào, số luồng, thời gian chạy và mức tải nền tương đương. Chạy lặp lại, bỏ qua lần khởi động nếu nó làm sai lệch kết quả, và quan sát cả thông lượng lẫn độ trễ. Một phép đo đơn lẻ không đủ để kết luận rằng truy cập từ xa là nguyên nhân duy nhất.
+When benchmarking, compare configurations on the same machine with identical inputs, thread counts, runtimes, and comparable background load. Run multiple trials, discard warm-up if it skews results, and watch both throughput and latency. A single measurement is not enough to conclude remote access is the sole cause.
 
-## 6. Những lỗi thiết kế thường gặp
+## 6. Common Design Mistakes
 
-- **Khởi tạo toàn bộ dữ liệu trên một node:** luồng chính chạm vào mọi trang trước khi công việc được chia cho các node khác, khiến phần lớn dữ liệu nằm gần luồng chính.
-- **Chỉ gắn CPU mà quên bộ nhớ:** affinity giữ luồng ở đúng node nhưng trang dữ liệu vẫn nằm ở node khác.
-- **Chỉ bind bộ nhớ mà không kiểm soát luồng:** trang được đặt đúng node nhưng luồng liên tục chạy ở node khác.
-- **Chia luồng và dữ liệu không khớp:** nhiều nhóm luồng cùng truy cập chéo vào dữ liệu của nhau, làm tăng lưu lượng liên node.
-- **Giả định node ID tương ứng với socket:** một socket có thể được chia thành nhiều NUMA node; luôn kiểm tra topology thực tế.
-- **Bỏ qua giới hạn môi trường:** máy ảo, container, cpuset hoặc cấu hình của bộ điều phối có thể chỉ cho tiến trình thấy một phần topology hay một tập node được phép dùng.
-- **Áp dụng bind quá chặt:** một node thiếu RAM có thể khiến cấp phát thất bại hoặc làm ứng dụng không khởi chạy được.
-- **Bỏ qua cơ chế tự cân bằng:** Linux có thể theo dõi truy cập và di chuyển trang hoặc luồng để cải thiện locality; kết quả đo có thể thay đổi theo cấu hình và thời gian chạy.
+- **Initializing all data on one node:** the main thread touches every page before work is split across other nodes, leaving most data near the main thread.
+- **Pinning CPUs while forgetting memory:** affinity keeps threads on the right node, yet data pages remain on another node.
+- **Binding memory without controlling threads:** pages sit on the right node, yet threads keep running on other nodes.
+- **Mismatched thread and data partitioning:** thread groups frequently cross-access each other's data, inflating inter-node traffic.
+- **Assuming node IDs map 1-to-1 to sockets:** a single socket can be split into multiple NUMA nodes; always check actual topology.
+- **Ignoring environment constraints:** VMs, containers, cpusets, or orchestrator configurations may expose only partial topology or a restricted set of allowed nodes.
+- **Overly strict binding:** running out of RAM on one node can cause allocation failures or prevent an application from starting.
+- **Ignoring automatic balancing:** Linux can monitor accesses and migrate pages or threads to improve locality; measurements may vary by configuration and runtime duration.
 
-NUMA cũng không phải lúc nào là nút thắt. Với tác vụ nhỏ, ứng dụng bị giới hạn bởi tính toán, I/O hoặc mạng, lợi ích từ việc điều chỉnh locality có thể không đáng kể. Hãy đo trước, xác định vùng dữ liệu nóng và tối ưu phần có ảnh hưởng rõ ràng.
+NUMA is not always the bottleneck. For small tasks, or applications bound by compute, I/O, or network, tuning locality may yield negligible gains. Measure first, identify hot data regions, and optimize parts with clear impact.
 
-## 7. Bài toán minh họa
+## 7. Illustrative Case Study
 
-Một máy chủ có hai NUMA node. Chương trình xử lý mảng lớn bằng 16 luồng, chia đều 8 luồng cho mỗi node. Ban đầu, luồng chính trên node 0 cấp phát và khởi tạo toàn bộ mảng. Sau đó, 8 luồng node 0 xử lý nửa đầu và 8 luồng node 1 xử lý nửa sau.
+A server has two NUMA nodes. A program processes a large array using 16 threads, split evenly with 8 threads per node. Initially, the main thread on node 0 allocates and initializes the entire array. Afterward, 8 threads on node 0 process the first half and 8 threads on node 1 process the second half.
 
-**Vấn đề:** phần lớn trang có thể đã được first-touch trên node 0. Các luồng node 1 khi xử lý nửa sau phải truy cập nhiều trang từ xa.
+**Problem:** most pages may have been first-touched on node 0. The node 1 threads processing the second half must access many remote pages.
 
-**Điều chỉnh:** chia mảng thành hai vùng theo node. Gắn nhóm luồng thứ nhất vào CPU node 0 và nhóm thứ hai vào CPU node 1. Mỗi nhóm tự khởi tạo vùng dữ liệu mà nó sẽ xử lý sau khi được gắn affinity. Tiếp tục giữ phân vùng công việc ổn định để hạn chế truy cập chéo.
+**Adjustment:** split the array into two regions by node. Pin the first thread group to node 0 CPUs and the second group to node 1 CPUs. Each group initializes the region it will process after affinity is set. Maintain stable work partitioning to minimize cross-accesses.
 
-**Cách kiểm chứng:** dùng `numastat -p <PID>` hoặc `/proc/<PID>/numa_maps` để xem phân bố trang trước và sau điều chỉnh; đo lại thời gian chạy và thông lượng trong cùng điều kiện. Nếu trang đã được đặt đúng node nhưng hiệu năng không cải thiện, cần kiểm tra các nguyên nhân khác như băng thông DRAM, tranh chấp cache, đồng bộ giữa luồng hoặc giới hạn tính toán.
+**Verification:** use `numastat -p <PID>` or `/proc/<PID>/numa_maps` to inspect page distribution before and after the change; re-measure runtime and throughput under identical conditions. If pages are placed on the right nodes yet performance does not improve, check other causes such as DRAM bandwidth, cache contention, cross-thread synchronization, or compute limits.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-NUMA đưa vị trí vật lý của RAM vào bài toán thiết kế chương trình đa luồng. Để tận dụng locality, cần phối hợp ba quyết định: **luồng chạy trên CPU nào, trang bộ nhớ được cấp ở node nào, và dữ liệu được chia cho các luồng ra sao**. First-touch giải thích vì sao bước khởi tạo có thể quyết định vị trí dữ liệu; CPU affinity giúp kiểm soát nơi luồng chạy; các chính sách bind, preferred và interleave giúp điều khiển hoặc định hướng nơi cấp phát.
+NUMA brings the physical location of RAM into multithreaded program design. To leverage locality, coordinate three decisions: **which CPU a thread runs on, which node allocates memory pages, and how data is partitioned across threads**. First-touch explains why initialization can dictate data placement; CPU affinity controls where threads run; bind, preferred, and interleave policies govern or guide where allocations go.
 
-Khi phân tích một ứng dụng NUMA, hãy kiểm tra topology, phân bố trang và affinity trước khi thay đổi cấu hình. Sau đó đo lại bằng tải thực tế để xác nhận việc tăng tính cục bộ có cải thiện độ trễ hoặc thông lượng hay không.
+When analyzing a NUMA application, inspect topology, page distribution, and affinity before changing configurations. Then re-measure under realistic load to confirm whether increased locality improves latency or throughput.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao CPU truy cập RAM thuộc node khác thường tốn chi phí cao hơn RAM cục bộ?
-2. Với first-touch, điều gì có thể xảy ra nếu luồng chính khởi tạo toàn bộ mảng trước khi các luồng ở node khác xử lý?
-3. CPU affinity và memory binding kiểm soát hai khía cạnh nào khác nhau?
-4. Khi nào interleave có thể hữu ích, và vì sao nó không tự bảo đảm mọi lần truy cập đều là cục bộ?
-5. Bạn sẽ dùng những công cụ Linux nào để xem topology, affinity và phân bố trang của một tiến trình?
+1. Why does a CPU accessing RAM on another node usually incur higher cost than local RAM?
+2. Under first-touch, what can happen if the main thread initializes an entire array before threads on other nodes process it?
+3. What two different aspects do CPU affinity and memory binding control?
+4. When can interleaving be helpful, and why does it not automatically guarantee every access is local?
+5. Which Linux tools would you use to inspect topology, affinity, and per-node page distribution of a process?

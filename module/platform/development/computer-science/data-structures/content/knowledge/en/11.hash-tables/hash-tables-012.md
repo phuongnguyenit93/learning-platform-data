@@ -1,123 +1,123 @@
-# Chi phí kỳ vọng, khấu hao và trường hợp xấu nhất
+# Expected, Amortized, and Worst-Case Cost
 
-Một bảng băm (*hash table*) thường được giới thiệu bằng câu **“tra cứu, thêm và xóa trong O(1)”**. Câu này hữu ích khi chọn cấu trúc dữ liệu, nhưng nếu bỏ các điều kiện đi kèm thì rất dễ gây hiểu nhầm. Một phép tra cứu có thể phải duyệt nhiều khóa va chạm; một lần chèn có thể phải cấp phát bảng lớn hơn và phân phối lại hàng nghìn mục; một khóa chuỗi dài có thể mất thời gian để tính mã băm ngay cả khi bucket chỉ chứa một phần tử.
+A **hash table** is often introduced with the phrase **"lookup, insertion, and deletion in O(1)"**. This rule of thumb helps when selecting data structures, yet dropping the accompanying conditions easily causes misunderstandings. A lookup can traverse many colliding keys; an insertion can allocate a larger table and redistribute thousands of entries; a long string key can take time to hash even when a bucket holds only one element.
 
-Có ba lăng kính phân tích cần tách bạch:
+Three analytical lenses must be kept distinct:
 
-- **Kỳ vọng (*expected*)**: trung bình có trọng số theo một mô hình ngẫu nhiên được nêu rõ, thường về cách phân phối hàm băm hoặc khóa.
-- **Khấu hao (*amortized*)**: tổng chi phí trên một chuỗi thao tác; một lần rất đắt có thể được bù bởi nhiều lần rẻ.
-- **Trường hợp xấu nhất (*worst-case*)**: cận trên cho tình huống khó nhất trong phạm vi mô hình; không được phép chỉ xét dữ liệu thuận lợi.
+- **Expected**: weighted average under an explicitly stated probabilistic model, usually regarding hash distribution or keys.
+- **Amortized**: total cost over a sequence of operations; one very expensive operation can be offset by many cheap ones.
+- **Worst-case**: upper bound for the hardest scenario within the model's scope; one cannot restrict attention to favorable inputs.
 
-Bài học thuộc chương **Bảng băm** của học phần cấu trúc dữ liệu. Việc phân biệt các bảo đảm này giúp lựa chọn giữa bảng băm, mảng, cây tìm kiếm cân bằng, queue, stack và các cấu trúc khác dựa trên **bất biến, thao tác, thời gian và bộ nhớ**, thay vì một nhãn O(1) thiếu ngữ cảnh.
+This lesson belongs to the **Hash Tables** chapter of the data structures course. Distinguishing these guarantees helps choose among hash tables, arrays, balanced search trees, queues, stacks, and other structures based on **invariants, operations, time, and memory**, rather than an out-of-context O(1) label.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt đúng O(1) **kỳ vọng** với O(1) **khấu hao** và O(n) **xấu nhất**.
-2. Giải thích ảnh hưởng của **hệ số tải** \(\alpha=n/m\), hàm băm và va chạm tới chi phí tra cứu.
-3. Chứng minh cận kỳ vọng cho **separate chaining** bằng biến chỉ báo va chạm.
-4. Hiểu tại sao **open addressing** phụ thuộc mạnh vào hệ số tải, quy tắc dò và trạng thái tombstone.
-5. Chứng minh chi phí **mở rộng bảng theo cấp số nhân** là O(1) khấu hao cho mỗi lần thêm, với các giả định thích hợp.
-6. Đặt đúng giới hạn của kết luận O(1), kể cả khóa dài, khóa ác ý, xóa, tái băm và thao tác đòi độ trễ nghiêm ngặt.
-7. Đọc, kiểm tra một cài đặt Python đơn giản và chọn cấu trúc phù hợp với yêu cầu thực tế.
+1. Properly distinguish **expected** O(1) from **amortized** O(1) and **worst-case** O(n).
+2. Explain how **load factor** \(\alpha=n/m\), hash functions, and collisions affect lookup cost.
+3. Prove the expected bound for **separate chaining** using collision indicator variables.
+4. Understand why **open addressing** depends strongly on load factor, probing rules, and tombstone state.
+5. Prove that **exponential table expansion** takes O(1) amortized cost per insertion under suitable assumptions.
+6. State proper limits of O(1) claims, including long keys, adversarial keys, deletion, rehashing, and strict-latency tasks.
+7. Read and verify a simple Python implementation and pick structures suited to real requirements.
 
-## 1. Xác định đúng đại lượng đang đo
+## 1. Identify the exact quantity being measured
 
-Giả sử một bảng băm lưu `n` cặp khóa–giá trị trong `m` bucket hoặc ô. Ta định nghĩa:
+Suppose a hash table stores `n` key–value pairs in `m` buckets or slots. Define:
 
 \[
-n=\text{số mục đang lưu},\qquad
-m=\text{số bucket/ô đã cấp phát},\qquad
+n=\text{stored entries},\qquad
+m=\text{allocated buckets/slots},\qquad
 \alpha=\frac{n}{m}.
 \]
 
-`\alpha` là **hệ số tải (*load factor*)**.
+`\alpha` is the **load factor**.
 
-- Với **separate chaining**, một bucket có thể giữ nhiều mục, nên `\alpha` có thể lớn hơn 1.
-- Với **open addressing** lưu trực tiếp mỗi mục trong một ô, thông thường cần `n < m` để còn ô trống; nhiều cách cài đặt giữ `\alpha` dưới một ngưỡng nhỏ hơn 1.
-- Khi xóa theo cơ chế *tombstone*, số ô không thể coi là chưa sử dụng có thể lớn hơn `n`. Chỉ nhìn `\alpha=n/m` có thể chưa mô tả đúng chi phí dò.
+- With **separate chaining**, a bucket can hold multiple entries, so `\alpha` can exceed 1.
+- With **open addressing** storing each entry directly in one slot, we normally need `n < m` to keep empty slots; many implementations keep `\alpha` below a threshold strictly less than 1.
+- When deleting via *tombstones*, the number of slots not usable as never-used markers can exceed `n`. Looking only at `\alpha=n/m` may understate probing cost.
 
-Ngoài `n` và `m`, còn có:
+Beyond `n` and `m`, there are:
 
-- `L`: độ dài khóa cần duyệt để tính hash hoặc so sánh, tính theo đơn vị mà hàm dùng.
-- `b`: số mục trong bucket cần khảo sát ở một lần tra cứu chaining.
-- `p`: số ô hoặc bước dò trong một lần tra cứu open addressing.
+- `L`: key length scanned to compute hash or compare equality, in the units the function operates on.
+- `b`: number of entries in a bucket inspected during one chained lookup.
+- `p`: number of slots or probes visited during one open-addressed lookup.
 
-Một lần tra cứu không chỉ có phép tính `index = hash(key) % m`. Nó còn phải tính hash, tìm đúng ứng viên và **kiểm tra khóa bằng nhau**.
+A lookup is not just `index = hash(key) % m`. It must also hash, locate candidates, and **check key equality**.
 
 ```mermaid
 flowchart LR
-    K["Khóa cần tra"] --> H["Tính mã băm"]
-    H --> I["Tính chỉ số bucket"]
-    I --> C["Xử lý va chạm / dò"]
-    C --> E["So sánh khóa"]
-    E --> R["Trả kết quả"]
+    K["Key to look up"] --> H["Compute hash code"]
+    H --> I["Compute bucket index"]
+    I --> C["Handle collision / probe"]
+    C --> E["Compare keys"]
+    E --> R["Return result"]
 ```
 
-Vì thế, khi tài liệu ghi “lookup O(1)”, câu hỏi đầu tiên phải là: **đã xem tính hash và equality là O(1) chưa, và giả định gì về số lần va chạm?**
+Therefore, whenever documentation says "O(1) lookup", the first questions must be: **are hashing and equality already treated as O(1), and what is assumed about collision count?**
 
-## 2. Kỳ vọng, khấu hao, xấu nhất là ba phát biểu khác nhau
+## 2. Expected, amortized, and worst-case are three different statements
 
-### 2.1. Expected time: trung bình theo nguồn ngẫu nhiên
+### 2.1. Expected time: average over a random source
 
-Chi phí kỳ vọng có dạng:
+Expected cost has the form:
 
 \[
 \mathbb{E}[T]=\sum_{\omega}\Pr(\omega)\,T(\omega).
 \]
 
-`\omega` là một kết quả của thí nghiệm ngẫu nhiên đã định nghĩa: chẳng hạn chọn hàm băm ngẫu nhiên từ một họ hàm, hoặc chọn khóa theo phân phối xác suất.
+`\omega` is an outcome of a well-defined random experiment: e.g., picking a hash function at random from a family, or drawing keys from a probability distribution.
 
-Ví dụ, **giữ cố định tập khóa** nhưng chọn hàm băm ngẫu nhiên từ họ có tính phân phối thích hợp. Khi đó `T` là biến ngẫu nhiên do lựa chọn hàm băm. Nếu kỳ vọng số mục cần kiểm tra trong bucket nhỏ, ta có thể nói tra cứu **O(1) kỳ vọng** với hệ số tải được khống chế.
+For instance, **fix the key set** while choosing a hash function randomly from a family with suitable distribution properties. Then `T` is a random variable induced by the hash choice. If the expected number of entries checked in a bucket is small, we can say lookup is **expected O(1)** with controlled load factor.
 
-**Không được hiểu “kỳ vọng” là cứ chạy chương trình nhiều lần rồi lấy trung bình, bất kể đầu vào và hash.** Nếu mỗi lần đều dùng cùng hàm băm kém trên cùng bộ khóa gây va chạm, chi phí trung bình thực nghiệm vẫn có thể rất lớn.
+**Do not interpret "expected" as simply running a program many times and averaging, regardless of input and hash.** If every run uses the same weak hash on the same collision-inducing keys, empirical average cost can still be huge.
 
-### 2.2. Amortized time: chia tổng chi phí cho chuỗi thao tác
+### 2.2. Amortized time: dividing total cost across an operation sequence
 
-Cho một chuỗi `q` thao tác có chi phí thực tế `c_1,\ldots,c_q`. Phân tích khấu hao chứng minh:
+Given a sequence of `q` operations with actual costs `c_1,\ldots,c_q`, amortized analysis proves:
 
 \[
 \sum_{i=1}^{q}c_i=O(q)
 \]
 
-trong một mô hình và phạm vi thao tác xác định. Khi đó chi phí **khấu hao** là O(1) mỗi thao tác.
+within a specified model and operation scope. Then the **amortized** cost is O(1) per operation.
 
-Không cần các thao tác xuất hiện ngẫu nhiên. Ví dụ, nếu bảng nhân đôi số bucket, đôi khi một lần chèn tốn Θ(n) vì phải **tái phân phối** n mục; nhưng nếu mỗi giai đoạn có đủ nhiều lần chèn rẻ, tổng chi phí tái phân phối qua n lần chèn vẫn O(n).
+Operations need not be random. For example, if a table doubles its bucket count, occasionally an insertion costs Θ(n) because it must **redistribute** n entries; yet if each phase contains enough cheap insertions, total redistribution cost across n insertions stays O(n).
 
-### 2.3. Worst-case time: tình huống tệ nhất của một thao tác
+### 2.3. Worst-case time: hardest case of a single operation
 
-Một bảng chaining có thể gặp **n khóa khác nhau cùng bucket**. Khi tra khóa ở cuối bucket hoặc tra khóa không có, có thể phải so sánh **n mục**:
+A chained table can encounter **n distinct keys in the same bucket**. When looking up the last key in the bucket or an absent key, it may have to compare **n entries**:
 
 \[
 T_{\text{lookup,worst}}(n)=\Theta(n)
 \]
 
-nếu mỗi phép hash và so sánh khóa có chi phí hằng số. Tăng số bucket chưa chắc giúp ích nếu **mọi khóa vẫn va chạm**.
+if each hash and key comparison takes constant time. Growing bucket counts does not necessarily help if **all keys still collide**.
 
-Với open addressing, một lần dò có thể chạm tới **Θ(m) ô** trong trường hợp xấu nhất; nếu bảng giữ `m=\Theta(n)` thì cũng là Θ(n).
+With open addressing, a single probe sequence can touch **Θ(m) slots** in the worst case; if the table maintains `m=\Theta(n)`, that is also Θ(n).
 
-### Bảng đối chiếu
+### Comparison table
 
-| Lăng kính | Nói về | Có cần xác suất không? | Có cho phép một lần đắt hơn O(1) không? |
+| Lens | Describes | Needs probability? | Allows an occasional operation > O(1)? |
 |---|---|---|---|
-| **Kỳ vọng** | Chi phí trung bình theo mô hình ngẫu nhiên | **Có**, phải xác định nguồn ngẫu nhiên | **Có** |
-| **Khấu hao** | Tổng chi phí trên một chuỗi thao tác | **Không bắt buộc** | **Có** |
-| **Xấu nhất** | Chi phí lớn nhất trong phạm vi xét | **Không** | Nếu yêu cầu O(1) xấu nhất thì **không** |
+| **Expected** | Average cost under a probabilistic model | **Yes**, must define random source | **Yes** |
+| **Amortized** | Total cost over an operation sequence | **Not required** | **Yes** |
+| **Worst-case** | Maximum cost within scope | **No** | If worst-case O(1) is required, **no** |
 
-**Kỳ vọng và khấu hao không loại trừ nhau.** Một thao tác thêm mới có thể O(1) **kỳ vọng và khấu hao** khi cùng xét va chạm ngẫu nhiên và tái băm theo giai đoạn, trong khi chi phí **xấu nhất của một lần** vẫn O(n).
+**Expected and amortized are not mutually exclusive.** A new-key insertion can be **expected and amortized** O(1) when jointly accounting for random collisions and periodic rehashing, while **worst-case cost of a single call** remains O(n).
 
-## 3. Vì sao tra cứu chaining có thể O(1) kỳ vọng?
+## 3. Why can chained lookup be expected O(1)?
 
-**Separate chaining** giữ một chuỗi mục trong mỗi bucket. Quy trình tra cứu:
+**Separate chaining** keeps a chain of entries in each bucket. Lookup workflow:
 
-1. Tính `h(key)`.
-2. Ánh xạ hash thành bucket index.
-3. Duyệt các mục cùng bucket.
-4. Kiểm tra equality của khóa để tìm đúng mục.
+1. Compute `h(key)`.
+2. Map hash to bucket index.
+3. Traverse entries in that bucket.
+4. Check key equality to find the matching entry.
 
 ```text
-m = 8 bucket
+m = 8 buckets
 
 0: []
 1: [("a", 10)] -> [("i", 20)] -> [("q", 30)]
@@ -128,38 +128,38 @@ m = 8 bucket
 6: []
 7: []
 
-Tra "q" có thể phải so sánh 3 khóa trong bucket 1.
+Looking up "q" may have to compare 3 keys in bucket 1.
 ```
 
-Với ví dụ này, `b=3` cho bucket 1. Nếu phần lớn bucket chỉ có vài mục, chi phí duyệt nhỏ. Nhưng ta cần một **giả định xác suất** để khẳng định điều đó bằng toán học.
+In this example, `b=3` for bucket 1. If most buckets have only a few entries, scan cost is small. Yet we need a **probabilistic assumption** to establish that mathematically.
 
-### Giả định băm phân phối đều
+### Uniform distribution hashing assumption
 
-Ở mức nhập môn, giả sử mỗi khóa được ánh xạ tương đối đều tới một trong `m` bucket; với các khóa khác nhau, xác suất rơi cùng một bucket là khoảng `1/m`. Những mô hình chặt chẽ hơn có thể dùng **họ hàm băm universal** và tính ngẫu nhiên khi chọn hàm.
+At an introductory level, assume each key maps fairly evenly to one of `m` buckets; for distinct keys, the probability of landing in the same bucket is around `1/m`. More rigorous models can use a **universal hash family** and randomness in choosing the function.
 
-Cho khóa cần tra là `x` và `n` khóa đã lưu. Với mỗi khóa lưu `k_j`, đặt biến chỉ báo:
+Let the queried key be `x`, with `n` stored keys. For each stored key `k_j`, define the indicator variable:
 
 \[
 I_j=
 \begin{cases}
-1,& \text{nếu }k_j\text{ cùng bucket với }x,\\
-0,& \text{ngược lại}.
+1,& \text{if }k_j\text{ shares a bucket with }x,\\
+0,& \text{otherwise}.
 \end{cases}
 \]
 
-Theo giả định:
+By assumption:
 
 \[
 \mathbb{E}[I_j]=\Pr(I_j=1)\le\frac{1}{m}.
 \]
 
-Số ứng viên cần xét trong bucket là:
+The number of candidates to check in the bucket is:
 
 \[
 X=\sum_{j=1}^{n} I_j.
 \]
 
-Nhờ **tính tuyến tính của kỳ vọng**:
+By **linearity of expectation**:
 
 \[
 \mathbb{E}[X]
@@ -167,27 +167,27 @@ Nhờ **tính tuyến tính của kỳ vọng**:
 \le\frac{n}{m}=\alpha.
 \]
 
-Ta không cần các biến `I_j` hoàn toàn độc lập để sử dụng tính tuyến tính của kỳ vọng; chỉ cần cận xác suất va chạm thích hợp cho từng cặp.
+We do not need the `I_j` variables to be fully mutually independent to apply linearity of expectation; only a suitable pairwise collision probability bound is needed.
 
-Do còn vài bước cố định để truy cập bucket, tra cứu không thành công có chi phí kỳ vọng:
+Counting a few constant steps to access the bucket, an unsuccessful lookup has expected cost:
 
 \[
 \boxed{O(1+\alpha)}
 \]
 
-**sau khi** tính được mã băm và với phép so sánh khóa có chi phí được coi là hằng số. Tra cứu thành công có cận kỳ vọng cùng bậc O(1+`\alpha`) dưới giả định phân phối và cách chọn truy vấn phù hợp.
+**after** computing the hash code and treating key comparison as constant cost. Successful lookups have an expected bound of the same order O(1+`\alpha`) under suitable distribution and query-selection assumptions.
 
-Khi giữ hệ số tải `\alpha ≤ C` với `C` là hằng số:
+Keeping load factor `\alpha ≤ C` for a constant `C` yields:
 
 \[
 \boxed{\mathbb{E}[T_{\text{lookup}}]=O(1).}
 \]
 
-Đây mới là cơ sở của lời nói “hash table lookup trung bình hằng số”.
+Only this justifies the remark "hash table lookup is constant on average".
 
-### Điều gì xảy ra nếu giả định sai?
+### What happens if the assumption fails?
 
-Nếu tất cả khóa bị ánh xạ vào một bucket, số phần tử trong bucket đó là `n`:
+If every key maps to the same bucket, the element count in that bucket is `n`:
 
 ```text
 bucket 0: [k1] -> [k2] -> [k3] -> ... -> [kn]
@@ -196,20 +196,20 @@ bucket 1: []
 bucket m-1: []
 ```
 
-Tra cứu một khóa nằm cuối chuỗi hoặc không tồn tại có thể tốn Θ(n), ngay cả khi `\alpha=n/m` nhỏ. **Hệ số tải thấp không cứu được hàm băm có va chạm tập trung**.
+Looking up a key at the end of the chain or an absent key can take Θ(n), even when `\alpha=n/m` is tiny. **A low load factor cannot save a hash function with concentrated collisions.**
 
-## 4. Trường hợp thành công, thất bại và phép so khóa
+## 4. Hits, misses, and key comparisons
 
-Hai loại tra cứu có chi phí khác nhau về hằng số:
+The two lookup outcomes differ in constant factors:
 
-- **Tra cứu thất bại:** thường phải xem hết các ứng viên trong bucket rồi mới kết luận khóa không tồn tại.
-- **Tra cứu thành công:** có thể dừng khi gặp đúng khóa; số phần tử phải kiểm tra phụ thuộc vị trí của khóa trong chuỗi.
+- **Unsuccessful lookup:** normally must inspect all candidates in the bucket before concluding the key is absent.
+- **Successful lookup:** can stop upon finding the matching key; entries inspected depend on the key's position in the chain.
 
-Dưới giả định phân phối đều và tìm kiếm trong một danh sách bucket, cả hai thường có kỳ vọng O(1+`\alpha`), nhưng **không nhất thiết có cùng số phép so sánh chính xác**.
+Under uniform distribution and searching a list bucket, both typically have O(1+`\alpha`) expected cost, yet **not necessarily the same exact comparison count**.
 
-Ngoài số lượng ứng viên, **chi phí mỗi lần so sánh** có thể lớn. Nếu khóa là chuỗi dài `L`, hai chuỗi có tiền tố chung dài có thể mất Θ(L) ký tự để xác định khác nhau. Một số bảng lưu mã băm của mục để loại sớm các khóa khác mã; nhưng **mã băm bằng nhau không chứng minh hai khóa bằng nhau**.
+Beyond candidate count, **per-comparison cost** can be large. If keys are strings of length `L`, two strings with a long shared prefix can inspect Θ(L) characters before diverging. Some tables cache each entry's hash code to skip entries with mismatched hashes quickly; yet **equal hash codes do not prove equal keys**.
 
-Ví dụ:
+Example:
 
 ```python
 class ConstantHash:
@@ -217,7 +217,7 @@ class ConstantHash:
         self.value = value
 
     def __hash__(self) -> int:
-        return 0  # Cố tình tạo va chạm cho mọi khóa.
+        return 0  # Intentionally collides all keys.
 
     def __eq__(self, other: object) -> bool:
         return (
@@ -237,105 +237,105 @@ assert d[a] == 10
 assert d[b] == 20
 ```
 
-Đoạn mã chỉ minh họa rằng hai khóa khác nhau có thể **chung hash** nhưng vẫn phải lưu được thành hai mục. Nó **không phải phép đo hiệu năng** của Python `dict` hoặc một bảo đảm chi tiết về số phép dò nội bộ.
+This snippet only illustrates that two distinct keys can **share a hash** yet still be stored as two entries. It is **not a performance benchmark** of Python `dict` or a detailed guarantee about internal probe counts.
 
-## 5. Open addressing: hệ số tải làm thay đổi số bước dò
+## 5. Open addressing: load factor changes probe steps
 
-Trong **open addressing**, cặp `(key, value)` nằm trực tiếp trong các ô bảng. Nếu ô đầu tiên theo hash bị chiếm bởi khóa khác, bảng thử các ô tiếp theo theo quy tắc như **linear probing**, **quadratic probing** hoặc **double hashing**.
+In **open addressing**, `(key, value)` pairs live directly inside table slots. If the first hashed slot is occupied by another key, the table tries subsequent slots using a rule such as **linear probing**, **quadratic probing**, or **double hashing**.
 
 ```text
 m = 8
 
 slot 0: empty
-slot 1: key A         <- index ban đầu của cả A và B
-slot 2: key B         <- B được đặt sau khi dò sang ô 2
+slot 1: key A         <- initial index for both A and B
+slot 2: key B         <- B placed after probing to slot 2
 slot 3: empty
 ...
 ```
 
-Ở đây, chi phí còn phụ thuộc **độ dài dãy dò** `p`. Khi bảng càng đầy, ô trống càng hiếm và số bước dò có xu hướng tăng.
+Here cost also depends on **probe-sequence length** `p`. As the table fills, empty slots grow scarce and probe steps tend to rise.
 
-### Cận kỳ vọng trong mô hình uniform hashing lý tưởng
+### Expected bounds in the idealized uniform hashing model
 
-Với hệ số tải `0 < \alpha < 1` và giả định **uniform hashing** lý tưởng cho chuỗi dò, có các cận quen thuộc:
+With load factor `0 < \alpha < 1` and the idealized **uniform hashing** assumption for probe sequences, standard bounds are:
 
-- Số phép dò kỳ vọng cho **tra cứu không thành công**:
+- Expected probes for an **unsuccessful lookup**:
 
 \[
 \mathbb{E}[P_{\text{unsuccessful}}]\le\frac{1}{1-\alpha}.
 \]
 
-- Số phép dò kỳ vọng cho **tra cứu thành công** trong mô hình chuẩn:
+- Expected probes for a **successful lookup** in the standard model:
 
 \[
 \mathbb{E}[P_{\text{successful}}]
 \le \frac{1}{\alpha}\ln\frac{1}{1-\alpha}.
 \]
 
-Các công thức mô tả một mô hình lý tưởng cho quá trình dò, **không phải bảo đảm chính xác cho mọi kiểu probing** và không mặc nhiên áp dụng cho bảng chứa nhiều tombstone.
+These formulas describe an idealized probing model, **not exact guarantees for every probing scheme**, and do not automatically hold for tables containing many tombstones.
 
-| Hệ số tải \(\alpha\) | Cận dò thất bại \(1/(1-\alpha)\) | Cận dò thành công \(\ln(1/(1-\alpha))/\alpha\) |
+| Load factor \(\alpha\) | Miss probe bound \(1/(1-\alpha)\) | Hit probe bound \(\ln(1/(1-\alpha))/\alpha\) |
 |---:|---:|---:|
-| 0,50 | 2,00 | khoảng 1,39 |
-| 0,75 | 4,00 | khoảng 1,85 |
-| 0,90 | 10,00 | khoảng 2,56 |
+| 0.50 | 2.00 | approx. 1.39 |
+| 0.75 | 4.00 | approx. 1.85 |
+| 0.90 | 10.00 | approx. 2.56 |
 
-Khi `\alpha` tiến gần 1, cận tra cứu thất bại tăng mạnh. Vì vậy nhiều bảng open addressing chủ động **mở rộng trước khi gần đầy hoàn toàn**.
+As `\alpha` nears 1, the miss lookup bound rises steeply. Hence many open-addressing tables proactively **expand before filling completely**.
 
-**Quan trọng:** linear probing có thể gặp **primary clustering**; kết quả thực có thể xấu hơn mô hình dò đều lý tưởng. Các chiến lược dò, hàm băm, xử lý xóa và bố trí cache ảnh hưởng mạnh tới chi phí. Không được gắn công thức uniform hashing vào mọi thư viện chỉ vì thư viện dùng open addressing.
+**Important:** linear probing suffers from **primary clustering**; actual outcomes can be worse than the idealized uniform probing model. Probing strategy, hash function, deletion handling, and cache layout strongly influence cost. Do not attach uniform-hashing formulas to every library merely because it uses open addressing.
 
-### Trường hợp xấu nhất của probing
+### Worst case of probing
 
-Một khóa có thể phải qua Θ(m) ô mới tìm thấy hoặc kết luận không có. Nếu `m=Θ(n)`, đó là Θ(n); nếu bảng giữ nhiều tombstone hoặc quá nhiều ô đã cấp phát so với số mục hiện tại, cận theo `m` diễn đạt đúng hơn cận theo `n`.
+A key may pass Θ(m) slots before being found or confirmed absent. If `m=Θ(n)`, that is Θ(n); if the table keeps many tombstones or far more allocated slots than current entries, a bound in `m` describes it more accurately than one in `n`.
 
-## 6. Mở rộng bảng: vì sao một lần chèn có thể Θ(n)?
+## 6. Table expansion: why can one insertion be Θ(n)?
 
-Giả sử bảng chaining ban đầu có 4 bucket và quy tắc mở rộng là:
+Suppose a chained table starts with 4 buckets and the expansion rule is:
 
-> Nếu thêm một khóa mới làm hệ số tải vượt `3/4`, **nhân đôi số bucket** rồi phân phối lại các mục hiện có.
+> If adding a new key makes load factor exceed `3/4`, **double the bucket count** and redistribute existing entries.
 
-Với capacity `m=4`, sau 3 mục ta có tải `3/4`. Để chèn mục thứ tư, bảng chuyển từ 4 sang 8 bucket, phân phối lại 3 mục cũ. Với capacity 8, chèn mục thứ 7 lại khiến tải dự kiến vượt `3/4`; bảng nhân đôi lên 16 và phân phối lại 6 mục cũ.
+With capacity `m=4`, after 3 entries load is `3/4`. To insert the fourth entry, the table grows from 4 to 8 buckets, redistributing 3 old entries. At capacity 8, inserting the seventh entry makes projected load exceed `3/4`; the table doubles to 16 and redistributes 6 old entries.
 
 ```text
-Số mục trước khi resize:      3       6       12       24      ...
-Capacity trước khi resize:    4       8       16       32      ...
-Capacity sau khi resize:      8      16       32       64      ...
+Entries before resize:       3       6       12       24      ...
+Capacity before resize:      4       8       16       32      ...
+Capacity after resize:       8      16       32       64      ...
 ```
 
-Một lần resize có thể yêu cầu:
+One resize can require:
 
-1. Cấp phát mảng bucket mới, kích thước tỷ lệ với `m`.
-2. Duyệt `n` mục cũ và xác định bucket theo capacity mới.
-3. Đưa mỗi mục vào bucket mới.
-4. Thay vùng lưu trữ cũ bằng vùng mới và cập nhật metadata.
+1. Allocating a new bucket array of size proportional to `m`.
+2. Scanning `n` old entries and computing buckets for the new capacity.
+3. Placing each entry into its new bucket.
+4. Replacing old storage with new storage and updating metadata.
 
-Với `n=Θ(m)` ở ngưỡng resize, nếu mỗi mục có mã băm đã lưu hoặc tính hash tốn O(1), việc tạo bảng mới và tái phân phối có chi phí **Θ(n)**. Vì vậy thao tác chèn kích hoạt resize có chi phí thực tế **không phải O(1) trong trường hợp xấu nhất**.
+With `n=Θ(m)` at the resize threshold, if each entry has a cached hash or hashing takes O(1), building the new table and redistributing costs **Θ(n)**. Thus an insertion triggering resize is **not O(1) in the worst case**.
 
-Trong open addressing, các mục cũng cần được bố trí lại theo đường dò của capacity mới. Kỹ thuật và chi phí cụ thể có thể khác, nhưng việc mở rộng thường không miễn phí.
+In open addressing, entries also must be placed along probe paths for the new capacity. Concrete techniques and constants differ, yet expansion is never free.
 
-## 7. Chứng minh khấu hao O(1) cho resize theo cấp số nhân
+## 7. Proof of O(1) amortized cost for exponential resizing
 
-Giả sử thực hiện `N` lần **chèn khóa mới**, bắt đầu từ bảng nhỏ, không xóa, với các giả định:
+Suppose we perform `N` **new-key insertions**, starting from a small table, without deletions, under these assumptions:
 
-- Capacity mỗi lần đầy ngưỡng tăng theo một **hệ số cố định lớn hơn 1**, ví dụ nhân đôi.
-- Bảng giữ tải trong khoảng phù hợp, mỗi đợt resize được kích hoạt khi có Θ(m) mục trong capacity `m`.
-- Khởi tạo bucket và di chuyển **mỗi mục** mất O(1) trong mô hình đang xét (có thể lưu lại mã băm).
-- Xét riêng **phần chi phí tái cấp phát/tái phân phối**, chưa gộp tác động va chạm của thao tác tìm vị trí.
+- Each time capacity hits the threshold, it grows by a **constant factor strictly greater than 1**, e.g., doubling.
+- The table keeps load in a suitable range, triggering each resize when there are Θ(m) entries at capacity `m`.
+- Initializing buckets and moving **each entry** takes O(1) in our model (hashes may be cached).
+- We isolate **reallocation/redistribution cost**, setting aside collision cost during slot finding.
 
-Các đợt resize có capacity trước resize lần lượt:
+Pre-resize capacities are:
 
 \[
 m_0,\ 2m_0,\ 4m_0,\ldots,2^r m_0.
 \]
 
-Chi phí mỗi đợt tỷ lệ với capacity hiện tại, vì số mục tại ngưỡng tải cũng tỷ lệ với capacity. Tổng:
+Each round's cost is proportional to current capacity, since entry count at the threshold is proportional to capacity. Total:
 
 \[
 C_{\text{resize}}(N)
 =O(m_0+2m_0+4m_0+\cdots+2^r m_0).
 \]
 
-Đây là cấp số nhân:
+This is a geometric series:
 
 \[
 m_0(1+2+\cdots+2^r)
@@ -343,39 +343,39 @@ m_0(1+2+\cdots+2^r)
 =O(2^r m_0).
 \]
 
-Vì lần resize cuối chỉ có thể xảy ra sau khi đã chèn Θ(\(2^r m_0\)) mục, ta có \(2^r m_0=O(N)\). Do đó:
+Because the last resize can only happen after inserting Θ(\(2^r m_0\)) entries, we have \(2^r m_0=O(N)\). Therefore:
 
 \[
 \boxed{C_{\text{resize}}(N)=O(N).}
 \]
 
-Nếu mỗi lần thêm bình thường ngoài resize có O(1) chi phí trong mô hình, tổng chi phí chèn và tái phân phối là:
+If each normal insertion outside resizing takes O(1) in our model, total insertion and redistribution cost is:
 
 \[
 T(N)=O(N)+O(N)=O(N).
 \]
 
-Chia cho số lần thêm:
+Dividing by insertion count:
 
 \[
-\boxed{\text{Chi phí tái phân phối khấu hao trên mỗi chèn}=O(1).}
+\boxed{\text{Amortized redistribution cost per insertion}=O(1).}
 \]
 
-### Chứng minh theo cách “trả trước”
+### "Prepayment" argument
 
-Giữa hai lần nhân đôi liên tiếp phải có Θ(m) lần thêm mới. Có thể tính mỗi lần thêm một khoản **tín dụng hằng số** để trả cho lần resize kế, vốn phải chuyển Θ(m) mục. Những lần chèn rẻ trả trước cho lần đắt.
+Between any two consecutive doublings there must be Θ(m) new insertions. Each insertion can be charged a **constant credit** to pay for the next resize, which relocates Θ(m) entries. Cheap insertions prepay for the expensive one.
 
-Giống cách mảng động nhân đôi capacity, đây là bảo đảm về **tổng chi phí**. Nó **không cam kết** lần chèn kích hoạt resize hoàn tất trong thời gian hằng số.
+Just like dynamic array doubling, this is a bound on **total cost**. It **does not promise** the insertion that triggers a resize finishes in constant time.
 
-### Cảnh báo về chi phí tính mã băm
+### Warning on hash computation cost
 
-Nếu mã băm không được lưu lại, phải **tính lại từ khóa** trong quá trình phân phối. Với khóa dài `L_j`, chi phí cho một mục có thể là O(\(L_j\)), không còn là O(1). Cận khấu hao O(1) cho **việc di chuyển một mục** ở trên chỉ đúng khi chi phí xử lý mỗi mục được coi là hằng số.
+If hash codes are not stored, they must be **recomputed from keys** during redistribution. For a key of length `L_j`, moving one entry can take O(\(L_j\)), no longer O(1). The O(1) amortized bound for **moving an entry** above holds only when per-entry processing is treated as constant.
 
-Tương tự, kết luận **tổng thời gian chèn O(N)** còn cần giả định việc giải quyết va chạm trong mỗi lần chèn có chi phí O(1) phù hợp. Nếu mọi khóa đổ vào cùng một bucket, các lần kiểm tra để chèn khóa mới có thể cộng thành Θ(\(N^2\)) **dù phần resize riêng vẫn chỉ O(N)**.
+Similarly, concluding **total insertion time is O(N)** also assumes collision handling during each insertion costs O(1) appropriately. If every key piles into one bucket, duplicate-checking scans on new insertions add up to Θ(\(N^2\)) **even though the resize portion alone stays O(N)**.
 
-## 8. Hai bảo đảm độc lập nhưng có thể kết hợp
+## 8. Two independent guarantees that can combine
 
-Ta có thể tưởng tượng tổng chi phí một thao tác chèn là:
+We can picture total cost of an insert operation as:
 
 \[
 c_i
@@ -385,51 +385,51 @@ c_i
 +c_{\text{bookkeeping},i}.
 \]
 
-Mỗi khoản có phân tích riêng:
+Each term has its own analysis:
 
-| Thành phần | Điều kiện cho chi phí tốt | Bảo đảm thích hợp |
+| Component | Condition for low cost | Appropriate guarantee |
 |---|---|---|
-| Tính hash khóa | Khóa có độ dài bị chặn, hoặc mã hash đã được cache an toàn | O(1) theo khóa; nếu khóa dài L thường là O(L). |
-| Tìm bucket/đường dò | Phân phối hash tốt, hệ số tải được kiểm soát | **O(1) kỳ vọng** theo số mục. |
-| Phân phối lại khi resize | Capacity tăng theo hệ số cố định; mỗi mục chuyển với chi phí bị chặn | **O(1) khấu hao** trên chuỗi thêm mới. |
-| Một lần lookup ở bộ khóa đối kháng | Nhiều va chạm, không có bảo vệ trường hợp xấu nhất | **O(n)** chaining hoặc **O(m)** probing có thể xảy ra. |
-| Một lần insert ngay mốc resize | Phải chuyển nhiều mục | **Θ(n)** phần resize trong lần gọi đó. |
+| Key hash computation | Bounded key length, or safely cached hash code | O(1) per key; for string length L typically O(L). |
+| Locating bucket/probe | Good hash distribution, controlled load factor | **O(1) expected** in entry count. |
+| Redistribution on resize | Capacity grows by constant factor; each entry moves at bounded cost | **O(1) amortized** over new-insertion sequences. |
+| One lookup on adversarial keys | Heavy collisions, no worst-case defense | **O(n)** chaining or **O(m)** probing can occur. |
+| One insert right at resize trigger | Must relocate many entries | **Θ(n)** resize work in that call. |
 
-Nếu **vừa** có phân phối khóa/hàm băm phù hợp **vừa** có resize theo cấp số nhân, có thể suy ra rằng một chuỗi N lần chèn khóa mới có **tổng thời gian kỳ vọng O(N)** trong mô hình hash/equality O(1). Nói ngắn gọn, chi phí thao tác có thể **O(1) kỳ vọng khấu hao**.
+When **both** suitable key/hash distribution **and** exponential resizing hold, one can deduce a sequence of N new-key insertions takes **total expected time O(N)** in an O(1) hash/equality model. Briefly, operation cost can be **O(1) expected amortized**.
 
-Nhưng đó **không** phải O(1) xấu nhất cho từng lệnh, cũng **không** phải bảo đảm độc lập với cách hash và loại khóa.
+Yet that is **not** O(1) worst-case for individual calls, nor is it independent of hashing and key types.
 
-### Một ví dụ đối lập
+### A contrasting example
 
-Giả sử `N=1000` khóa, hệ số tải được giữ dưới 0,75:
+Suppose `N=1000` keys, load factor kept under 0.75:
 
-- **Trường hợp phân phối tốt:** các bucket phần lớn ngắn; chèn/tra cứu thường nhanh, tổng resize trải trên nhiều chèn mới.
-- **Trường hợp mọi khóa cùng hash:** dù bảng đã tăng rất lớn, tất cả mục vẫn trong một chuỗi; chèn khóa mới phải tìm trùng trong chuỗi dài dần, gây tổng Θ(\(N^2\)) so sánh khóa trong cài đặt chaining duyệt để kiểm tra khóa trùng.
+- **Well-distributed case:** buckets stay mostly short; inserts/lookups are usually fast, total resize work spreads over many insertions.
+- **All-keys-same-hash case:** even as the table grows huge, every entry sits in one chain; each new insertion must scan the lengthening chain for duplicates, costing Θ(\(N^2\)) total key comparisons in a duplicate-checking chained implementation.
 
-**Resize giải quyết vấn đề bảng quá chật trung bình; nó không sửa được một hàm băm cố tình đưa mọi khóa về cùng một bucket.**
+**Resizing fixes an overfull table on average; it cannot fix a hash function that sends every key to the same bucket.**
 
-## 9. Ví dụ Python: đo riêng va chạm và công việc resize
+## 9. Python example: separately measuring collisions and resize work
 
-Để quan sát mà không phụ thuộc chi tiết bên trong `dict`, ta xây một bảng băm **dạy học** cho khóa số nguyên. Hàm băm được chọn cố ý đơn giản:
+To observe without relying on `dict` internals, let us build a **teaching** hash table for integer keys. The hash function is intentionally simple:
 
 \[
 h(k)=k,\quad index(k)=k\bmod m.
 \]
 
-Python trả chỉ số không âm khi lấy dư với `m>0`, kể cả khóa nguyên âm. Hàm này **không bảo vệ đầu vào đối kháng**; nó giúp tạo va chạm dự đoán được.
+Python returns non-negative indices when taking modulo positive `m`, even for negative integer keys. This function **does not protect against adversarial inputs**; it helps generate predictable collisions.
 
 ```python
 class IntChainedMap:
-    """Bảng chaining minh họa; không dùng thay cho dict sản phẩm."""
+    """Illustrative chained table; do not use in place of production dict."""
 
     def __init__(self, initial_capacity: int = 4) -> None:
         if initial_capacity < 1:
-            raise ValueError("capacity phải dương")
+            raise ValueError("capacity must be positive")
         self._buckets: list[list[tuple[int, int]]] = [
             [] for _ in range(initial_capacity)
         ]
         self._size = 0
-        self.resize_moves = 0  # Chỉ đếm các mục được chuyển khi resize.
+        self.resize_moves = 0  # Counts only entries moved during resize.
 
     def __len__(self) -> int:
         return self._size
@@ -450,19 +450,19 @@ class IntChainedMap:
                 self._buckets[self._index(key)].append((key, value))
                 self.resize_moves += 1
 
-        # Số khóa logic không thay đổi.
-        # Không cần so equality khi chuyển mục đã biết là duy nhất.
+        # Logical key count unchanged.
+        # No equality check needed when moving entries already known unique.
 
     def put(self, key: int, value: int) -> None:
         bucket = self._buckets[self._index(key)]
 
-        # Cập nhật giá trị nếu khóa đã tồn tại.
+        # Update value if key already exists.
         for pos, (stored_key, _) in enumerate(bucket):
             if stored_key == key:
                 bucket[pos] = (key, value)
                 return
 
-        # Chỉ mở rộng trước khi chèn một khóa thật sự mới.
+        # Only expand before inserting a genuinely new key.
         if 4 * (self._size + 1) > 3 * self.capacity:
             self._grow()
             bucket = self._buckets[self._index(key)]
@@ -471,7 +471,7 @@ class IntChainedMap:
         self._size += 1
 
     def get_with_checks(self, key: int) -> tuple[int, int]:
-        """Trả về (value, số lần so khóa); lỗi nếu không có khóa."""
+        """Return (value, key_comparison_count); raise if key absent."""
         checks = 0
         for stored_key, value in self._buckets[self._index(key)]:
             checks += 1
@@ -494,7 +494,7 @@ class IntChainedMap:
 
 table = IntChainedMap(initial_capacity=4)
 
-# Ba khóa khác nhau cùng bucket 0 khi m=4.
+# Three distinct keys share bucket 0 when m=4.
 for k in (0, 4, 8):
     table.put(k, k + 100)
 
@@ -502,17 +502,17 @@ assert table.capacity == 4
 assert table.max_chain_length() == 3
 assert table.get_with_checks(8) == (108, 3)
 
-# Chèn mục thứ 4 kích hoạt resize 4 -> 8.
+# Inserting 4th entry triggers resize 4 -> 8.
 table.put(12, 112)
 assert table.capacity == 8
-assert table.resize_moves == 3   # 3 mục cũ được chuyển.
+assert table.resize_moves == 3   # 3 old entries moved.
 
-# Cập nhật khóa cũ không tăng size và không resize.
+# Updating existing key neither increases size nor resizes.
 table.put(4, 400)
 assert len(table) == 4
 assert table.get_with_checks(4)[0] == 400
 
-# Resize thứ hai 8 -> 16 khi chèn mục thứ 7.
+# Second resize 8 -> 16 upon inserting 7th entry.
 for k in (16, 20, 24):
     table.put(k, k + 100)
 
@@ -524,189 +524,189 @@ assert table.remove(0) == 100
 assert len(table) == 6
 ```
 
-### Đọc kết quả đúng cách
+### Reading the results accurately
 
-Mã minh họa cho thấy:
+The illustrative code shows:
 
-- Khi `m=4`, các khóa `0, 4, 8` chung bucket dù chúng là các khóa khác nhau; tra cứu khóa `8` phải so tới 3 mục.
-- Khi thêm khóa thứ tư, bảng chuyển 3 mục sang 8 bucket. **Lần thêm đó tốn thêm công việc resize**.
-- Khi thêm khóa thứ bảy, bảng chuyển 6 mục. Tổng số mục di chuyển qua hai lần resize là `3+6=9`, phù hợp cấp số nhân.
-- `resize_moves` chỉ đo **số mục chuyển do tăng bảng**, không đo thời gian CPU, chi phí so sánh, cấp phát danh sách hay chi phí băm.
+- At `m=4`, keys `0, 4, 8` share a bucket even though they are distinct keys; looking up `8` compares 3 entries.
+- When adding the fourth key, the table moves 3 entries into 8 buckets. **That insertion paid extra resize work.**
+- When adding the seventh key, the table moves 6 entries. Total entries moved across two resizes is `3+6=9`, consistent with geometric growth.
+- `resize_moves` counts only **entry moves due to table expansion**, not CPU time, comparisons, list allocations, or hashing cost.
 
-Ví dụ dùng khóa nguyên với hash nhận dạng, **không** tạo bằng chứng thống kê rằng mã băm có phân phối đều. Nếu muốn khảo sát giả định kỳ vọng, phải nêu rõ phân phối khóa/hàm băm, thực hiện nhiều phép thử và kiểm tra đặc tính va chạm. Theo yêu cầu bài học, đây là mã giải thích cơ chế, không phải bộ benchmark.
+The example uses integer keys with identity hashing, **not** statistical proof of uniform distribution. Investigating expected assumptions requires specifying key/hash distributions, running many trials, and checking collision characteristics. Per lesson goals, this code explains mechanics rather than acting as a benchmark suite.
 
-## 10. Worst-case không chỉ do va chạm: khóa, resize và xóa
+## 10. Worst-case isn't just collisions: keys, resizing, and deletion
 
-### Khóa dài
+### Long keys
 
-Với khóa chuỗi dài `L`, việc tính hash lần đầu thường cần duyệt O(L) đơn vị đầu vào. Trong bảng chaining có n khóa cùng bucket và mỗi lần so khóa cần tới Θ(L) ký tự, một tra cứu xấu nhất có thể tốn:
+For string keys of length `L`, first-time hash computation normally scans O(L) input units. In a chained table with n keys in one bucket and each key comparison scanning Θ(L) characters, a worst-case lookup can take:
 
 \[
 O(L+nL)=O(nL)
 \]
 
-trong mô hình so sánh chuỗi có tiền tố dài. Nếu mã băm đã được cache và khóa cho phép so equality nhanh, chi phí thực có thể khác; **phải mô tả thao tác cụ thể**.
+in a model comparing strings with long shared prefixes. If hashes are cached and keys permit fast equality rejection, real cost can differ; **the concrete operations must be specified**.
 
-### Resize
+### Resizing
 
-Ngay cả khi không va chạm, một lần chèn kích hoạt mở rộng vẫn có thể mất Θ(n) để tạo bộ bucket mới và phân phối n mục. Điều này không bị che khuất bởi nhận định “trung bình O(1)”.
+Even with zero collisions, an insertion triggering expansion can take Θ(n) to build new buckets and redistribute n entries. This is not hidden by saying "average O(1)".
 
-### Xóa trong chaining
+### Deletion in chaining
 
-Tra khóa cần xóa thường phải tìm đúng mục trong bucket, có chi phí O(1+`\alpha`) kỳ vọng dưới giả định thích hợp, O(n) xấu nhất. Nếu bucket được cài bằng **Python list**, `pop(i)` ở giữa có thể phải dịch các phần tử còn lại của bucket. Nếu dùng danh sách liên kết và đã có nút trước, bước unlink O(1), nhưng việc tìm nút trước vẫn có thể tốn O(b).
+Finding the key to delete usually must locate the matching entry in the bucket, taking O(1+`\alpha`) expected under suitable assumptions and O(n) worst case. If buckets are implemented as **Python lists**, `pop(i)` in the middle may shift remaining bucket elements. With a linked list and a pointer to the predecessor, unlinking is O(1), yet finding the predecessor can still take O(b).
 
-### Xóa trong open addressing
+### Deletion in open addressing
 
-Nếu xóa ô và đánh dấu nó như **ô chưa từng dùng**, việc tra cứu khóa nằm sau đó trên cùng đường dò có thể dừng sớm và trả sai. Nhiều cài đặt dùng:
+If deleting a slot marks it **never used**, lookups for keys farther down the same probe path can stop early and fail. Implementations use:
 
-- **Tombstone:** đánh dấu ô đã xóa để giữ đường dò cho lookup; chèn có thể tái sử dụng theo quy tắc.
-- **Backward-shift deletion** hoặc cơ chế di chuyển cụ thể: tái sắp xếp các mục còn lại theo bất biến của chiến lược dò.
-- **Tái dựng bảng:** dọn tombstone hoặc thu gọn khi đạt ngưỡng.
+- **Tombstones:** mark deleted slots to keep probe paths intact for lookup; inserts can reuse them by rule.
+- **Backward-shift deletion** or specialized relocation mechanisms: reorganize remaining entries per probing-strategy invariants.
+- **Table rebuild:** purge tombstones or compact upon hitting thresholds.
 
-Tombstone tích lũy khiến chi phí dò tăng dù số mục `n` đã giảm. Vì vậy, đánh giá hiệu năng cần theo dõi cả ô bị chiếm/tombstone, không chỉ `\alpha=n/m`.
+Accumulated tombstones raise probe cost even after `n` drops. Performance evaluations must therefore track occupied/tombstone slots, not just `\alpha=n/m`.
 
-## 11. Thu nhỏ bảng, dao động và chi phí khấu hao
+## 11. Table shrinking, oscillation, and amortized cost
 
-Khi xóa nhiều phần tử, bảng có thể giữ capacity lớn hơn nhu cầu. Nếu không thu nhỏ, chi phí bộ nhớ phụ thuộc vào **đỉnh số mục từng lưu**, không chỉ số mục hiện tại.
+After many deletions, a table can keep far more capacity than needed. Without shrinking, memory usage depends on **peak historical entries**, not current entries.
 
-Nhưng thu nhỏ quá sớm cũng có vấn đề. Giả sử cứ mỗi lần tải vừa thấp hơn một ngưỡng thì giảm capacity một nửa, rồi ngay sau đó một lần chèn làm bảng vượt ngưỡng mở rộng. Nếu hai ngưỡng quá sát, bảng có thể **mở rộng – thu nhỏ – mở rộng** quanh cùng số mục, tái phân phối nhiều lần.
+Yet shrinking too eagerly causes trouble too. Suppose whenever load dips just under a threshold, capacity halves, and right afterward one insertion pushes it past the expansion threshold. If thresholds sit too close, the table can **grow – shrink – grow** around the same entry count, redistributing repeatedly.
 
-Một chính sách có **độ trễ ngưỡng (*hysteresis*)** dùng:
+A policy with **threshold hysteresis** uses:
 
-- Ngưỡng tải trên để **mở rộng**.
-- Ngưỡng tải dưới **thấp hơn đáng kể** để thu nhỏ hoặc dọn bảng.
-- Capacity tối thiểu để tránh thu nhỏ vô hạn.
+- An upper load threshold to **expand**.
+- A **significantly lower** load threshold to shrink or clean the table.
+- A minimum capacity floor to avoid endless shrinking.
 
-Khoảng cách giữa hai ngưỡng giúp có nhiều thao tác rẻ xen giữa hai lần tái phân phối đắt, cho phép xây dựng chứng minh khấu hao phù hợp. **Không được tự tuyên bố mọi bảng băm đều có O(1) khấu hao khi vừa chèn vừa xóa** nếu chưa biết chính sách resize, tombstone, phần dữ liệu được chuyển và hợp đồng thao tác.
+The gap between thresholds forces many cheap operations between expensive redistributions, enabling a valid amortized proof. **Do not casually claim every hash table is O(1) amortized under mixed inserts and deletes** without checking resize policy, tombstones, moved data, and operation contracts.
 
-## 12. Đối kháng và độ tin cậy của bảo đảm kỳ vọng
+## 12. Adversaries and reliability of expected guarantees
 
-Giả định hàm băm cho phân phối tốt có thể phù hợp với dữ liệu thông thường, nhưng không tự bảo vệ trước **đầu vào có chủ đích**. Nếu đối thủ tạo được nhiều khóa rơi cùng bucket, có thể gây **hash-flooding**: tra cứu/chèn trở nên đắt, thậm chí tổng chèn n khóa tốn Θ(\(n^2\)) trong chaining phải so khóa ở chuỗi dài.
+Assuming a hash function distributes well can fit normal data, yet offers no automatic defense against **crafted inputs**. If an adversary generates many keys landing in the same bucket, it can cause **hash-flooding**: lookups/inserts get costly, and inserting n keys can total Θ(\(n^2\)) in chaining that scans long chains.
 
-Các hướng giảm rủi ro tùy hệ thống:
+Mitigations vary by system:
 
-- **Hàm băm có seed ngẫu nhiên/bí mật** để khó dự đoán va chạm từ bên ngoài. Đây là giảm rủi ro, không phải chứng minh loại bỏ worst-case.
-- **Băm tốt cho tập khóa thực tế** và hệ số tải phù hợp.
-- **Giới hạn số khóa, độ dài khóa, tài nguyên hoặc tốc độ yêu cầu** từ nguồn không tin cậy.
-- **Cấu trúc bucket có cận xấu nhất tốt hơn**, chẳng hạn dùng cây cân bằng cho bucket đông nếu khóa có quan hệ thứ tự và triển khai hỗ trợ.
-- **Theo dõi độ sâu dò và độ dài bucket**, phát hiện tình trạng phân phối bất thường.
+- **Random/secret-seeded hashing** so external collisions are hard to predict. This lowers risk rather than proving elimination of the worst case.
+- **Strong hashing for practical key sets** and suitable load factors.
+- **Limits on key counts, key lengths, resources, or request rates** from untrusted sources.
+- **Bucket structures with better worst-case bounds**, such as switching crowded buckets to balanced trees if keys support ordering and the runtime implements it.
+- **Monitoring probe depths and bucket lengths** to detect abnormal distributions.
 
-Với chaining nếu bucket được chuyển thành cây cân bằng và các khóa có thể so sánh thứ tự theo quy tắc thích hợp, việc tìm kiếm trong một bucket đông có thể đạt O(log n) thay vì O(n), nhưng việc xây dựng/chuyển đổi có chi phí, và **không phải mọi runtime đều thực hiện như vậy**.
+In chaining, if a bucket converts to a balanced tree and keys have an appropriate total order, searching a crowded bucket can drop to O(log n) instead of O(n), though conversion has overhead and **not every runtime does this**.
 
-### Trường hợp cần độ trễ chặt chẽ
+### When strict latency is required
 
-Một chương trình điều khiển có hạn chót nghiêm ngặt không thể chỉ dựa vào “lookup kỳ vọng O(1)” hoặc “insert khấu hao O(1)”. Vẫn tồn tại:
+A control program with hard deadlines cannot rely solely on "expected O(1) lookup" or "amortized O(1) insert". There remain:
 
-- Lần dò rất dài khi có va chạm.
-- Lần chèn kích hoạt resize O(n).
-- Chi phí cấp phát, giải phóng hoặc tạm dừng của runtime.
+- Very long probes on collisions.
+- Insertions triggering O(n) resizes.
+- Runtime allocation, deallocation, or GC pause costs.
 
-Nếu cần **cận xấu nhất dự đoán được**, có thể xem xét cây cân bằng O(log n), cấu trúc có dung lượng cố định và chính sách xử lý tràn rõ ràng, hoặc những biến thể bảng băm/hệ thống phân bổ công việc tăng trưởng theo từng bước với bảo đảm phù hợp. Cần phân biệt **cận thuật toán** với bảo đảm thời gian chạy thực tế trên phần cứng.
+If **predictable worst-case bounds** are required, consider O(log n) balanced trees, fixed-capacity structures with explicit overflow policies, or incremental-growth hash table variants with fitting guarantees. Distinguish **algorithmic bounds** from real hardware runtime guarantees.
 
-## 13. Đọc đúng bảng độ phức tạp
+## 13. Reading complexity tables accurately
 
-Với khóa có hash và equality O(1), và m được duy trì tương ứng với n ở mức tải hợp lý:
+For keys with O(1) hash and equality, and m maintained proportional to n at reasonable load:
 
-| Hoạt động | Separate chaining: kỳ vọng | Separate chaining: xấu nhất | Ghi chú |
+| Operation | Separate chaining: expected | Separate chaining: worst case | Notes |
 |---|---|---|---|
-| Tra cứu khóa đã có | O(1) | O(n) | Phân phối tốt so với mọi khóa cùng bucket. |
-| Tra cứu khóa không có | O(1) | O(n) | Có thể phải kiểm tra hết chuỗi bucket. |
-| Chèn khóa mới, không resize | O(1) | O(n) nếu phải tìm trùng qua bucket dài | Nếu API cho phép chèn mục đã biết là mới không cần tìm trùng thì bước chèn liên kết có thể O(1). |
-| Cập nhật khóa đã có | O(1) | O(n) | Phải tìm đúng khóa. |
-| Xóa theo khóa | O(1) | O(n) | Chưa cộng riêng chi phí của kiểu bucket. |
-| Chèn đúng lúc resize | Không O(1) cho riêng lần đó | O(n) cho resize, có thể cộng chi phí va chạm | Resize là công việc theo lô. |
-| Resize trải trên chuỗi N lần chèn mới | O(1) **khấu hao** cho riêng phần tái phân phối | Một lần resize vẫn Θ(n) | Nếu mỗi mục chuyển O(1), m tăng theo cấp số nhân. |
+| Lookup present key | O(1) | O(n) | Good distribution vs. all keys in one bucket. |
+| Lookup absent key | O(1) | O(n) | May have to inspect the entire bucket chain. |
+| Insert new key, no resize | O(1) | O(n) if scanning long bucket for duplicates | If API allows inserting known-new entries without duplicate check, link prepend can be O(1). |
+| Update existing key | O(1) | O(n) | Must locate matching key. |
+| Delete by key | O(1) | O(n) | Excluding separate bucket-container costs. |
+| Insert triggering resize | Not O(1) for that call | O(n) for resize, plus collision cost | Resize is batch work. |
+| Resizes across N new inserts | O(1) **amortized** for redistribution alone | A single resize stays Θ(n) | Assumes O(1) per-entry move and exponential m growth. |
 
-Với **open addressing**, trong mô hình probing tốt và hệ số tải thấp, lookup/insert/delete có thể có **O(1) kỳ vọng**; một thao tác đơn có thể tới Θ(m) bước dò. Chi phí xóa và số ô tombstone phải xét theo thiết kế cụ thể.
+With **open addressing**, under good probing and low load factor, lookup/insert/delete can have **O(1) expected** cost; a single operation can reach Θ(m) probes. Deletion cost and tombstones must be evaluated per concrete design.
 
-Cần lưu ý một cột “O(1) kỳ vọng” và một cột “O(n) xấu nhất” có thể **đồng thời đúng** cho cùng một thao tác. Chúng không mâu thuẫn vì trả lời hai câu hỏi khác nhau.
+Note that an "O(1) expected" column and an "O(n) worst-case" column can be **simultaneously true** for the same operation. They do not contradict because they answer two different questions.
 
-### So với các cấu trúc dữ liệu khác
+### Compared to other data structures
 
-| Cấu trúc | Tra cứu theo khóa/chỉ số | Tính chất đáng chú ý |
+| Structure | Key/index lookup | Notable properties |
 |---|---|---|
-| **Mảng** | O(1) khi đã có chỉ số hợp lệ | Không cần hash; khó tra khóa bất kỳ nếu chưa có ánh xạ. |
-| **Bảng băm** | Thường O(1) kỳ vọng theo khóa | Không giữ thứ tự sắp xếp theo khóa; phụ thuộc phân phối và tải. |
-| **Cây tìm kiếm nhị phân cân bằng** | O(log n) xấu nhất với phép so sánh O(1) | Hỗ trợ thứ tự, min/max và truy vấn khoảng giá trị. |
-| **Danh sách liên kết** | O(n) khi tìm theo khóa | Chèn/xóa ở nút đã biết có thể O(1); không trực tiếp cho lookup nhanh. |
-| **Trie** | Theo độ dài khóa L và biểu diễn cạnh | Tốt với tiền tố khi chọn kiểu trie phù hợp; tiêu thụ metadata theo cấu trúc. |
+| **Array** | O(1) once valid index is known | No hashing needed; hard to look up arbitrary keys without an index map. |
+| **Hash table** | Usually O(1) expected by key | Does not preserve key sort order; depends on distribution and load. |
+| **Balanced binary search tree** | O(log n) worst case with O(1) comparisons | Supports ordering, min/max, and range queries. |
+| **Linked list** | O(n) when searching by key | Insert/delete at a known node can be O(1); not directly suited for fast lookup. |
+| **Trie** | Proportional to key length L and edge representation | Great for prefixes with suitable trie design; structural metadata memory. |
 
-Không có lựa chọn “nhanh nhất” cho mọi bài toán. Nếu tra cứu kỳ vọng tốt là đủ, hash table thường hợp lý. Nếu yêu cầu **thứ tự** hoặc **cận xấu nhất rõ ràng**, cây cân bằng có thể phù hợp hơn.
+There is no "fastest" choice for every problem. If good expected lookup suffices, hash tables are usually strong. If **ordering** or **clear worst-case bounds** are required, balanced trees may fit better.
 
-## 14. Quy trình phân tích thực tế
+## 14. Practical analysis checklist
 
-Khi đọc một lời khẳng định về hiệu năng bảng băm hoặc chuẩn bị đánh giá thiết kế, hãy lần lượt kiểm tra:
+When reading a hash-table performance claim or reviewing a design, inspect step by step:
 
-1. **Thao tác nào?** Lookup, insert, update, delete, enumerate, resize hay clear?
-2. **Mô hình khóa nào?** Số nguyên, chuỗi dài, đối tượng có hash tùy chỉnh? Hash và equality tốn bao nhiêu?
-3. **Hàm băm nào?** Có phân phối phù hợp với workload không? Có đối thủ chọn khóa không?
-4. **Xử lý va chạm ra sao?** Chaining, open addressing, probing gì, tombstone hay chuyển bucket sang cây?
-5. **Hệ số tải được giới hạn thế nào?** Bao nhiêu bucket; khi nào tăng/giảm/dọn?
-6. **Đang phát biểu expected, amortized hay worst-case?** Đừng thay thế một loại bảo đảm bằng loại khác.
-7. **Có đòi hỏi độ trễ xấu nhất hoặc ngân sách RAM không?** Có thể chấp nhận lần resize dài hay không?
-8. **Có nhiều luồng cùng sửa không?** An toàn đồng thời và tái phân phối nguyên tử theo API là vấn đề riêng.
-9. **Có cần thứ tự sắp xếp hoặc tìm khoảng giá trị không?** Nếu có, hash table đơn thuần có thể không phù hợp.
+1. **Which operation?** Lookup, insert, update, delete, enumerate, resize, or clear?
+2. **Which key model?** Integers, long strings, objects with custom hash? How costly are hash and equality?
+3. **Which hash function?** Does it distribute well for the workload? Can an adversary choose keys?
+4. **How are collisions resolved?** Chaining, open addressing, which probing, tombstones, or treeified buckets?
+5. **How is load factor bounded?** How many buckets; when does it grow/shrink/clean?
+6. **Is the claim expected, amortized, or worst-case?** Never swap one guarantee for another.
+7. **Are there hard worst-case latency or RAM budgets?** Can long resize pauses be tolerated?
+8. **Are multiple threads mutating concurrently?** Thread safety and atomic redistribution per API are separate concerns.
+9. **Are sorted order or range queries needed?** If so, a plain hash table may be unsuitable.
 
-Một bảng băm có hiệu năng tốt trên bộ dữ liệu nhỏ, ngẫu nhiên chưa chắc giữ được cùng chất lượng khi tải tăng, khóa thay đổi phân phối hoặc có tác nhân gửi khóa được tạo có chủ đích.
+A hash table performing well on a small, random dataset may not keep the same quality when load climbs, key distribution shifts, or an actor submits crafted keys.
 
-## 15. Những ngộ nhận phổ biến
+## 15. Common misconceptions
 
-1. **“Hash table luôn O(1).”** Không: O(1) thường là **kỳ vọng**, kèm điều kiện hash/equality và tải; worst-case có thể O(n).
-2. **“Amortized O(1) tức 99% lời gọi chạy O(1).”** Không: amortized là cận tổng chi phí, không phải phần trăm hoặc xác suất.
-3. **“Expected O(1) có nghĩa mọi tập khóa đều nhanh.”** Không: giả định phân phối không nhất thiết đúng với khóa ác ý.
-4. **“Tăng gấp đôi bucket loại được mọi va chạm.”** Không: các khóa có cùng hash vẫn có thể nằm cùng bucket.
-5. **“Một lần insert luôn O(1) nhờ resize khấu hao.”** Không: lần resize có thể Θ(n).
-6. **“Hash string dài là O(1) vì số trả về chỉ 64 bit.”** Không: để tạo mã, hàm có thể cần đọc Θ(L) ký tự.
-7. **“Hệ số tải thấp bảo đảm lookup nhanh.”** Không: nếu hash đưa mọi khóa về một bucket thì chaining vẫn có thể Θ(n).
-8. **“Open addressing có cận uniform hashing cho mọi linear probing.”** Không: linear probing có clustering và cách dò thực tế khác giả định lý tưởng.
-9. **“Xóa là đưa ô về rỗng ngay.”** Với open addressing, xóa sai cách có thể làm đứt đường dò; cần tombstone hoặc thuật toán xóa hợp lệ.
-10. **“Tombstone không ảnh hưởng độ phức tạp.”** Nhiều tombstone có thể kéo dài dãy dò ngay cả khi n nhỏ.
-11. **“O(1) kỳ vọng tra cứu và O(1) khấu hao resize là một chứng minh.”** Không: một bên dựa phân phối xác suất, bên kia dựa tổng số lần tái phân phối.
-12. **“Có thể lấy benchmark trung bình để chứng minh worst-case.”** Không: benchmark là quan sát hữu hạn, không chứng minh cận cho mọi đầu vào.
-13. **“Cùng hash là cùng khóa.”** Không: phải kiểm tra equality; collision là tình huống hợp lệ.
-14. **“Thay đổi khóa sau khi chèn không sao.”** Nếu hash/equality của khóa thay đổi trong lúc nằm trong bảng, tra cứu có thể sai.
-15. **“Dùng mã băm runtime làm định danh bền vững.”** Không nên vì hash có thể va chạm hoặc thay đổi giữa tiến trình/phiên bản.
+1. **"Hash tables are always O(1)."** No: O(1) is usually **expected**, conditioned on hash/equality and load; worst case can be O(n).
+2. **"Amortized O(1) means 99% of calls take O(1)."** No: amortized is a total-cost bound, not a percentage or probability.
+3. **"Expected O(1) means every key set is fast."** No: distribution assumptions need not hold for malicious keys.
+4. **"Doubling buckets eliminates all collisions."** No: keys sharing a hash can still land in the same bucket.
+5. **"A single insert is always O(1) thanks to amortized resizing."** No: the resize call itself can be Θ(n).
+6. **"Hashing a long string is O(1) because the output is only 64 bits."** No: producing the code may read Θ(L) characters.
+7. **"Low load factor guarantees fast lookup."** No: if the hash sends every key to one bucket, chaining can still take Θ(n).
+8. **"Open addressing obeys uniform-hashing bounds for all linear probing."** No: linear probing has clustering and real probes differ from idealized assumptions.
+9. **"Deleting just resets the slot to empty."** In open addressing, bad deletion can break probe paths; tombstones or valid shifting are needed.
+10. **"Tombstones don't affect complexity."** Many tombstones lengthen probe sequences even when n is small.
+11. **"Expected O(1) lookup and amortized O(1) resize are the same proof."** No: one relies on probability distributions, the other on total redistribution work.
+12. **"Average benchmarks can prove worst-case bounds."** No: benchmarks are finite observations, not proofs over all inputs.
+13. **"Same hash means same key."** No: equality must be checked; collisions are valid.
+14. **"Mutating a key after insertion is harmless."** If a key's hash/equality changes while stored, lookup can fail.
+15. **"Runtime hash codes work as persistent identifiers."** Avoid, as hashes can collide or vary across processes/versions.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-**Câu 1.** Giải thích bằng một câu cho từng khái niệm **O(1) kỳ vọng**, **O(1) khấu hao**, **O(1) xấu nhất**. Có thể một thao tác là O(1) kỳ vọng và O(n) xấu nhất cùng lúc không?
+**Question 1.** Explain in one sentence each **expected O(1)**, **amortized O(1)**, and **worst-case O(1)**. Can one operation be expected O(1) and worst-case O(n) at the same time?
 
-**Câu 2.** Bảng chaining chứa `n=120` khóa trong `m=160` bucket. Hệ số tải là bao nhiêu? Với giả định xác suất mỗi khóa khác cùng bucket với khóa tra là `1/m`, kỳ vọng số ứng viên va chạm xấp xỉ bao nhiêu?
+**Question 2.** A chained table holds `n=120` keys in `m=160` buckets. What is the load factor? Assuming each other key shares the queried key's bucket with probability `1/m`, roughly how many colliding candidates are expected?
 
-**Câu 3.** Một bảng chaining có 100 khóa nhưng tất cả cùng hash. Với lookup một khóa không có và mỗi phép so sánh O(1), độ phức tạp là gì? Việc tăng từ 128 lên 256 bucket có nhất thiết cải thiện tình hình không?
+**Question 3.** A chained table has 100 keys, all sharing the same hash. For an absent-key lookup with O(1) comparisons, what is the complexity? Does growing from 128 to 256 buckets necessarily improve things?
 
-**Câu 4.** Trong mô hình open addressing uniform hashing, nếu `\alpha=0,9`, cận số bước dò kỳ vọng của lookup **không thành công** là bao nhiêu? Nếu `\alpha=0,5` thì sao?
+**Question 4.** In the uniform-hashing open-addressing model, if `\alpha=0.9`, what is the expected probe bound for an **unsuccessful** lookup? What if `\alpha=0.5`?
 
-**Câu 5.** Bảng có capacity 4, mở rộng gấp đôi khi một khóa mới làm tải vượt 0,75. Khi chèn lần lượt 13 khóa khác nhau, những lần mở rộng nào xảy ra, và tổng số mục cũ phải chuyển là bao nhiêu (không tính cấp phát bucket)?
+**Question 5.** A table has capacity 4 and doubles when a new key pushes load over 0.75. When inserting 13 distinct keys sequentially, which expansions occur, and how many old entries total are moved (excluding bucket allocation)?
 
-**Câu 6.** Vì sao tổng chi phí resize là O(N) qua N lần chèn mới mà một lần chèn vẫn có thể tốn Θ(N)?
+**Question 6.** Why is total resize cost O(N) across N new insertions even though one insertion can still cost Θ(N)?
 
-**Câu 7.** Nếu hàm hash của khóa chuỗi cần O(L) và equality cũng có thể O(L), vì sao tuyên bố “lookup O(1)” phải có điều kiện bổ sung?
+**Question 7.** If hashing a string key takes O(L) and equality can also take O(L), why must the claim "O(1) lookup" carry extra qualifications?
 
-**Câu 8.** Một bảng open addressing có m=1000 ô, chỉ còn n=100 mục nhưng phần lớn ô đã từng được dùng và chứa tombstone. Tại sao không thể dựa riêng vào `\alpha=0,1` để bảo đảm ít bước dò?
+**Question 8.** An open-addressing table has m=1000 slots, only n=100 entries left, yet most slots were once used and hold tombstones. Why can we not rely on `\alpha=0.1` alone to guarantee few probes?
 
-**Câu 9.** Hãy cho ví dụ về một cách cài đặt bảng băm có **resize O(1) khấu hao theo mục**, nhưng tổng thời gian chèn N khóa vẫn O(\(N^2\)).
+**Question 9.** Give an example of a hash-table implementation with **amortized O(1) resize per entry**, yet total time to insert N keys is still O(\(N^2\)).
 
-**Câu 10.** Một ứng dụng cần truy vấn khóa theo khoảng `[a,b]` với bảo đảm trường hợp xấu nhất O(log n) cho mỗi phép tìm điểm. Nên chọn bảng băm thường hay cây tìm kiếm cân bằng? Vì sao?
+**Question 10.** An application needs range queries `[a,b]` with an O(log n) worst-case guarantee for point lookups. Should you choose a standard hash table or a balanced search tree? Why?
 
-**Câu 11.** Nếu hệ thống nhận khóa từ người dùng không tin cậy, liệt kê ít nhất ba biện pháp giảm rủi ro hash-flooding. Việc chọn hash ngẫu nhiên có biến worst-case thành O(1) tuyệt đối không?
+**Question 11.** If a system accepts keys from untrusted users, list at least three ways to mitigate hash-flooding risk. Does choosing a randomized hash turn the worst case into absolute O(1)?
 
-### Gợi ý đáp án
+### Answer hints
 
-1. **Kỳ vọng:** trung bình theo mô hình xác suất đã định nghĩa. **Khấu hao:** tổng chi phí trên chuỗi chia cho số thao tác. **Xấu nhất:** cận cho tình huống khó nhất. Có, expected O(1) và worst-case O(n) có thể đồng thời đúng.
-2. `\alpha=120/160=0,75`. Theo giả định, số khóa khác cùng bucket có kỳ vọng khoảng `n/m=0,75` (hoặc gần `(n-1)/m` khi khóa tra đã nằm trong bảng).
-3. Lookup không thành công phải kiểm tra đến 100 khóa, tức Θ(n). Tăng bucket không chắc cải thiện nếu hash của tất cả khóa vẫn đưa về một bucket.
-4. Với `\alpha=0,9`: cận `1/(1-0,9)=10` bước. Với `\alpha=0,5`: cận 2 bước, theo mô hình uniform hashing lý tưởng.
-5. Mở rộng `4→8` trước khi thêm khóa thứ 4 (chuyển 3 mục), `8→16` trước khóa thứ 7 (chuyển 6), `16→32` trước khóa thứ 13 (chuyển 12). Tổng mục chuyển `3+6+12=21`.
-6. Các đợt resize theo cấp số nhân, tổng công việc từ những đợt có kích thước nhỏ tới lớn là O(N). Nhưng đợt cuối vẫn có thể chuyển Θ(N) mục **trong một lệnh**.
-7. Mỗi phép tính hash hoặc so sánh toàn khóa có thể cần đọc Θ(L) dữ liệu. “Lookup O(1)” thường tính theo số mục và giả định thao tác trên khóa có chi phí hằng số, hoặc tính O(L) riêng.
-8. Tombstone có thể khiến thuật toán phải dò qua nhiều ô trước khi gặp ô chưa từng dùng; n/m không thể hiện lượng tombstone hoặc độ dài cụm dò. Cần dọn/tái xây bảng theo chính sách phù hợp.
-9. Tất cả N khóa cố tình có cùng hash và được chèn bằng chaining phải tìm khóa trùng qua chuỗi dài dần: tổng so sánh `1+2+\cdots+(N-1)=Θ(N²)`, dù phần tái phân phối lúc nhân đôi chỉ O(N).
-10. **Cây tìm kiếm cân bằng** phù hợp hơn vì duy trì thứ tự, hỗ trợ tra cứu O(log n) xấu nhất và truy vấn khoảng có thể bắt đầu từ vị trí cận. Hash table không duy trì thứ tự khóa tự nhiên.
-11. Ví dụ dùng hash có seed bí mật/ngẫu nhiên, giới hạn đầu vào hoặc tài nguyên, theo dõi bucket quá dài, chuyển bucket đông sang cấu trúc có cận tốt hơn. **Không**: ngẫu nhiên hóa chỉ thay đổi mô hình xác suất/rủi ro, không xóa hoàn toàn worst-case.
+1. **Expected:** average under a defined probabilistic model. **Amortized:** total cost over a sequence divided by operation count. **Worst-case:** bound for the hardest scenario. Yes, expected O(1) and worst-case O(n) can both be true simultaneously.
+2. `\alpha=120/160=0.75`. Under the assumption, other keys in the bucket have expectation around `n/m=0.75` (or near `(n-1)/m` if the queried key is already stored).
+3. Unsuccessful lookup must inspect up to 100 keys, i.e., Θ(n). Growing buckets may not help if all keys' hashes still map to one bucket.
+4. For `\alpha=0.9`: bound `1/(1-0.9)=10` probes. For `\alpha=0.5`: bound 2 probes, under the idealized uniform-hashing model.
+5. Expands `4→8` before adding the 4th key (moves 3 entries), `8→16` before the 7th key (moves 6 entries), `16→32` before the 13th key (moves 12 entries). Total entries moved `3+6+12=21`.
+6. Because resizes grow exponentially, total work from small to large rounds is O(N). Yet the final round can still move Θ(N) entries **in a single call**.
+7. Each hash calculation or full key comparison can read Θ(L) data. "O(1) lookup" is usually stated in entry count assuming constant-cost key operations, or accounting for O(L) separately.
+8. Tombstones can force the algorithm to probe past many slots before hitting a never-used slot; n/m does not capture tombstone count or cluster lengths. Tables need cleanup/rebuilding per suitable policy.
+9. All N keys intentionally share the same hash and are inserted with chaining that checks duplicates down a lengthening chain: total comparisons `1+2+\cdots+(N-1)=Θ(N²)`, even though doubling redistribution alone is O(N).
+10. A **balanced search tree** fits better because it preserves order, supports O(log n) worst-case lookup, and range queries can start right at the boundary. Hash tables do not naturally preserve key order.
+11. E.g., secret/randomized-seeded hashing, input or resource caps, monitoring overly long buckets, switching crowded buckets to better-bounded structures. **No**: randomization changes probabilistic/risk models without completely erasing worst-case inputs.
 
-## Ghi nhớ
+## Key takeaway
 
-Một bảng băm có thể có **tra cứu O(1) kỳ vọng** khi khóa được băm/phân bố tốt và hệ số tải được kiểm soát; **chi phí mở rộng O(1) khấu hao cho mỗi chèn mới** khi capacity tăng theo cấp số nhân; đồng thời vẫn có **tra cứu O(n) xấu nhất** trong chaining hoặc **O(m) bước dò xấu nhất** với open addressing.
+A hash table can have **expected O(1) lookup** when keys are well-hashed/spread and load factor is controlled; **amortized O(1) expansion cost per new insert** when capacity grows exponentially; and simultaneously **worst-case O(n) lookup** in chaining or **worst-case O(m) probes** in open addressing.
 
-Ba phát biểu này **không mâu thuẫn**. Chúng đo những khía cạnh khác nhau: **phân phối va chạm**, **tổng công việc tái phân phối**, và **một tình huống khó nhất**. Khi chọn bảng băm cho bài toán thực, phải cộng chi phí tạo hash/equality của khóa, xét phương pháp xử lý va chạm, xóa, resize, độ trễ và mức độ tin cậy của đầu vào — không được biến “O(1)” thành một cam kết tuyệt đối.
+These three statements **do not contradict**. They measure different dimensions: **collision distribution**, **total redistribution work**, and **the hardest single scenario**. When choosing a hash table for a real problem, include key hashing/equality costs, examine collision resolution, deletion, resizing, latency, and input trust — never turn "O(1)" into an unconditional promise.

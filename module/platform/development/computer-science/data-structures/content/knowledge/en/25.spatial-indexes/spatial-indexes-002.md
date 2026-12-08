@@ -1,41 +1,41 @@
-# Lưới không gian và chia miền thành các ô
+# Spatial Grids and Partitioning the Domain into Cells
 
-**Lưới không gian** (*spatial grid*) chia miền tọa độ thành các ô đều nhau, rồi lưu mỗi điểm hoặc đối tượng vào ô chứa nó. Thay vì so sánh một truy vấn với toàn bộ dữ liệu, ta xác định các ô liên quan và chỉ kiểm tra những đối tượng nằm trong các ô đó.
+A **spatial grid** partitions a coordinate domain into uniform cells and stores each point or object in the cell(s) containing it. Instead of comparing a query against the entire dataset, we identify the relevant cells and inspect only the objects inside those cells.
 
-Trong lưới đều 2D, mỗi ô được xác định bởi hai chỉ số nguyên (i, j). Với gốc tọa độ (x₀, y₀) và kích thước ô (sₓ, sᵧ), điểm (x, y) thuộc ô:
+In a 2D uniform grid, each cell is identified by two integer indices (i, j). Given grid origin (x₀, y₀) and cell size (sₓ, sᵧ), the point (x, y) belongs to cell:
 
 \[
 i=\left\lfloor\frac{x-x_0}{s_x}\right\rfloor,\qquad
 j=\left\lfloor\frac{y-y_0}{s_y}\right\rfloor.
 \]
 
-Lưới có thể được lưu bằng mảng hai chiều nếu miền hữu hạn và mật độ cao, hoặc bằng hash map chỉ tạo các ô đang có dữ liệu nếu miền rộng và thưa. Khi truy vấn một vùng, ta lấy các ô giao với vùng đó, thu thập ứng viên rồi kiểm tra chính xác tọa độ/hình học để loại các đối tượng chỉ nằm trong cùng ô nhưng ngoài vùng hỏi.
+A grid can be stored using a two-dimensional array when the domain is finite and dense, or a hash map that creates only populated cells when the domain is wide and sparse. When querying a region, we retrieve the cells intersecting that region, collect candidates, and then perform exact coordinate/geometric checks to filter out objects that lie in the same cell but outside the query region.
 
-Bài thuộc chương **Chỉ mục không gian** của học phần cấu trúc dữ liệu. Ta sẽ xây dựng cách chia miền thành ô, ánh xạ tọa độ, lưu và cập nhật điểm, truy vấn vùng chữ nhật, phân tích ảnh hưởng của kích thước ô và so sánh lưới đều với các chỉ mục không gian khác.
+This lesson belongs to the **Spatial Indexes** chapter of the data structures course. We will cover partitioning a domain into cells, coordinate mapping, storing and updating points, rectangular range queries, analyzing the effect of cell size, and comparing uniform grids with other spatial indexes.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao chia miền thành các ô giúp giảm số đối tượng cần kiểm tra.
-- Tính chỉ số ô từ tọa độ bằng hàm floor.
-- Phân biệt lưới dày (dense grid) và lưới thưa (sparse grid/spatial hash).
-- Chọn quy ước biên ô nhất quán để không bỏ sót điểm.
-- Cài đặt thêm, xóa, cập nhật điểm và truy vấn vùng chữ nhật.
-- Phân biệt tập ứng viên với kết quả truy vấn chính xác.
-- Phân tích chi phí theo số ô được duyệt và số ứng viên.
-- Chọn kích thước ô theo mật độ dữ liệu, kích thước đối tượng và dạng truy vấn.
-- Xử lý đối tượng phủ nhiều ô, dữ liệu ngoài miền và tọa độ âm.
-- Nhận biết khi nào quadtree, k-d tree hoặc R-tree phù hợp hơn.
+- Explain why partitioning a domain into cells reduces the number of objects that must be checked.
+- Compute cell indices from coordinates using the floor function.
+- Distinguish between a dense grid and a sparse grid (spatial hash).
+- Choose consistent cell boundary conventions so no points are missed.
+- Implement point insertion, deletion, update, and rectangular range queries.
+- Distinguish the candidate set from the exact query result.
+- Analyze cost in terms of visited cells and candidate count.
+- Choose cell size based on data density, object size, and query patterns.
+- Handle multi-cell objects, out-of-domain data, and negative coordinates.
+- Recognize when a quadtree, k-d tree, or R-tree is more appropriate.
 
-## 1. Vì sao cần chia miền thành ô?
+## 1. Why Partition the Domain into Cells?
 
-Giả sử bản đồ có hàng trăm nghìn điểm cửa hàng. Một truy vấn hỏi “cửa hàng nào nằm trong vùng hình chữ nhật quanh trung tâm thành phố?” Nếu quét toàn bộ dữ liệu, mỗi truy vấn phải kiểm tra từng điểm, tốn O(n).
+Suppose a map contains hundreds of thousands of store points. A query asks, "Which stores lie within a rectangular region around the city center?" Scanning the entire dataset would require checking every point on each query, costing O(n).
 
-Lưới không gian tận dụng tính gần nhau của tọa độ: các điểm gần nhau thường rơi vào cùng một ô hoặc các ô lân cận. Truy vấn vùng chỉ cần xem những ô giao vùng đó.
+A spatial grid exploits coordinate locality: nearby points tend to fall into the same cell or neighboring cells. A region query only needs to examine the cells intersecting that region.
 
 ~~~text
-Miền tọa độ được chia thành các ô đều:
+The coordinate domain is divided into uniform cells:
 
        x →
     +-----+-----+-----+-----+
@@ -49,49 +49,49 @@ Miền tọa độ được chia thành các ô đều:
     +-----+-----+-----+-----+
   y ↓
 
-Mỗi • là một điểm dữ liệu.
+Each • is a data point.
 ~~~
 
-Nếu vùng hỏi chỉ phủ một phần nhỏ miền, ta không cần kiểm tra các ô ở xa.
+If the query region covers only a small portion of the domain, distant cells do not need to be checked.
 
-### Lưới không loại bỏ bước kiểm tra chính xác
+### A Grid Does Not Eliminate Exact Checking
 
-Một ô chứa nhiều vị trí. Nếu vùng truy vấn cắt qua một ô, ô đó có thể chứa cả điểm bên trong lẫn điểm bên ngoài vùng. Vì vậy, lưới tạo ra **candidate set** (tập ứng viên); thuật toán phải lọc lại theo điều kiện hình học thật.
+A cell covers many positions. If a query region cuts across a cell, that cell may contain both points inside and points outside the region. Therefore, the grid produces a **candidate set**; the algorithm must filter candidates using the exact geometric condition.
 
-Đây là mô hình hai giai đoạn thường gặp ở chỉ mục không gian:
+This is a common two-phase pattern in spatial indexes:
 
-1. **Lọc thô (broad phase):** tìm ô có thể chứa kết quả.
-2. **Lọc chính xác (narrow phase):** kiểm tra từng đối tượng ứng viên bằng hình học hoặc điều kiện nghiệp vụ.
+1. **Broad phase:** find cells that may contain results.
+2. **Narrow phase:** check each candidate object using exact geometry or business rules.
 
-## 2. Miền tọa độ và kích thước ô
+## 2. Coordinate Domain and Cell Size
 
-Với miền hai chiều, ta thường xét hình chữ nhật:
+In a two-dimensional domain, we typically consider a rectangle:
 
 \[
 D=[x_{\min},x_{\max})\times[y_{\min},y_{\max}).
 \]
 
-Lưới đều có kích thước ô theo mỗi trục:
+A uniform grid has a cell size along each axis:
 
-- sₓ: chiều rộng ô.
-- sᵧ: chiều cao ô.
+- sₓ: cell width.
+- sᵧ: cell height.
 
-Nếu dùng ô vuông cạnh s thì sₓ=sᵧ=s. Các kích thước phải dương.
+If square cells of side s are used, then sₓ=sᵧ=s. Dimensions must be positive.
 
-Gốc lưới (x₀,y₀) là tọa độ bắt đầu của hệ chỉ số ô. Với miền hữu hạn thường chọn (x₀,y₀)=(x_min,y_min), nhưng lưới thưa có thể dùng gốc cố định như (0,0) và hỗ trợ chỉ số âm.
+The grid origin (x₀,y₀) is the starting coordinate of the cell indexing system. For a finite domain, (x₀,y₀)=(x_min,y_min) is commonly chosen, whereas a sparse grid can use a fixed origin such as (0,0) and support negative indices.
 
-### Số hàng và số cột trong lưới hữu hạn
+### Number of Rows and Columns in a Finite Grid
 
-Với chiều rộng W=x_max−x_min và chiều cao H=y_max−y_min:
+Given width W=x_max−x_min and height H=y_max−y_min:
 
 \[
 columns=\left\lceil\frac{W}{s_x}\right\rceil,\qquad
 rows=\left\lceil\frac{H}{s_y}\right\rceil.
 \]
 
-Nếu W hoặc H không chia hết cho kích thước ô, hàng/cột cuối có thể chỉ phủ một phần ô. Không cần ép miền phải chia hết cho sₓ hoặc sᵧ.
+If W or H is not divisible by the cell size, the last row/column may only partially cover a cell. There is no need to force the domain to be divisible by sₓ or sᵧ.
 
-Ví dụ miền [0,10)×[0,6), ô vuông cạnh 2 có 5 cột và 3 hàng:
+For example, the domain [0,10)×[0,6) with square cells of side 2 has 5 columns and 3 rows:
 
 ~~~text
 y
@@ -105,20 +105,20 @@ y
    0     2     4     6     8    10
 ~~~
 
-## 3. Ánh xạ tọa độ sang chỉ số ô
+## 3. Mapping Coordinates to Cell Indices
 
-Với gốc lưới (x₀,y₀) và kích thước ô (sₓ,sᵧ), chỉ số ô của điểm (x,y) là:
+Given grid origin (x₀,y₀) and cell size (sₓ,sᵧ), the cell indices of point (x,y) are:
 
 \[
 cell_x=\left\lfloor\frac{x-x_0}{s_x}\right\rfloor,\qquad
 cell_y=\left\lfloor\frac{y-y_0}{s_y}\right\rfloor.
 \]
 
-Dùng floor để lấy số nguyên lớn nhất không vượt quá thương, tức làm tròn xuống về phía âm vô cực.
+Use floor to take the greatest integer not exceeding the quotient, i.e., rounding down toward negative infinity.
 
-Ví dụ gốc (0,0), ô vuông cạnh 10:
+Example with origin (0,0) and square cells of side 10:
 
-| Điểm | Chỉ số ô |
+| Point | Cell Index |
 |---|---|
 | (2, 3) | (0, 0) |
 | (9.9, 5) | (0, 0) |
@@ -126,114 +126,114 @@ Ví dụ gốc (0,0), ô vuông cạnh 10:
 | (−0.1, 5) | (−1, 0) |
 | (25, 31) | (2, 3) |
 
-### Vì sao không ép kiểu int?
+### Why Not Cast to `int`?
 
-Trong nhiều ngôn ngữ, ép số thực sang số nguyên cắt phần thập phân về 0. Với tọa độ âm, điều đó khác floor:
+In many languages, casting a floating-point number to an integer truncates the fractional part toward zero. For negative coordinates, that differs from floor:
 
 \[
 \lfloor -0.1\rfloor=-1,\qquad int(-0.1)=0.
 \]
 
-Nếu dùng phép cắt về 0, điểm x=−0.1 sẽ bị xếp nhầm vào ô 0 thay vì ô −1. Trong Python, dùng `math.floor`, không dùng `int` cho phép ánh xạ này.
+If truncation toward zero is used, point x=−0.1 will be misassigned to cell 0 instead of cell −1. In Python, use `math.floor`, not `int`, for this mapping.
 
-### Ô nửa mở và quy tắc biên
+### Half-Open Cells and Boundary Rules
 
-Mỗi ô theo trục x được định nghĩa:
+Each cell along the x-axis is defined as:
 
 \[
 [x_0+i s_x,\ x_0+(i+1)s_x).
 \]
 
-Ô bao gồm biên trái, không bao gồm biên phải. Vì vậy điểm nằm đúng x=x₀+i·sₓ thuộc ô i, không thuộc ô i−1. Quy tắc tương tự áp dụng cho trục y.
+The cell includes the left boundary and excludes the right boundary. Thus, a point lying exactly at x=x₀+i·sₓ belongs to cell i, not cell i−1. The same rule applies to the y-axis.
 
-Quy ước nửa mở bảo đảm mỗi điểm thuộc đúng một ô, kể cả khi tọa độ nằm chính xác trên đường lưới. Với miền hữu hạn [x_min,x_max), điểm có x=x_max nằm ngoài miền; hệ thống cần từ chối, mở rộng miền hoặc dùng quy tắc miền biên khác một cách nhất quán.
+The half-open convention ensures each point belongs to exactly one cell, even when coordinates lie directly on grid lines. For a finite domain [x_min,x_max), a point with x=x_max lies outside the domain; the system must reject it, expand the domain, or apply a different boundary policy consistently.
 
-## 4. Lưới dày và lưới thưa
+## 4. Dense Grid and Sparse Grid
 
-Có hai cách lưu các ô:
+There are two ways to store cells:
 
-### Lưới dày (dense grid)
+### Dense Grid
 
-Dùng mảng hai chiều có một vị trí cho mọi ô, kể cả ô rỗng.
+Uses a two-dimensional array with a slot for every cell, including empty cells.
 
 ~~~text
-grid[row][column] -> danh sách ID trong ô
+grid[row][column] -> list of IDs in the cell
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Truy cập ô bằng hai chỉ số mảng, chi phí O(1).
-- Dễ duyệt vùng ô liên tiếp.
-- Phù hợp miền hữu hạn, kích thước vừa phải và nhiều ô có dữ liệu.
+- O(1) cell access via two array indices.
+- Easy to iterate over a contiguous region of cells.
+- Suitable for finite, moderately sized domains where many cells contain data.
 
-Nếu gốc miền là (x_min,y_min), chỉ số cột chính là cell_x và chỉ số hàng là cell_y. Trước khi truy cập mảng, kiểm tra 0≤cell_x<columns và 0≤cell_y<rows; tọa độ ngoài miền hữu hạn cần được xử lý theo chính sách đã chọn.
+If the domain origin is (x_min,y_min), the column index is cell_x and the row index is cell_y. Before indexing the array, check 0≤cell_x<columns and 0≤cell_y<rows; coordinates outside the finite domain must be handled according to the chosen policy.
 
-Nhược điểm:
+Disadvantages:
 
-- Phải cấp phát rows×columns ô.
-- Miền rộng nhưng chỉ có vài điểm gây lãng phí bộ nhớ.
-- Mở rộng miền có thể cần cấp phát/copy lại mảng.
+- Must allocate rows×columns cells.
+- Large domains with only a few points waste memory.
+- Expanding the domain may require reallocating/copying the array.
 
-### Lưới thưa (sparse grid)
+### Sparse Grid
 
-Chỉ lưu các ô đang có dữ liệu trong hash map:
+Stores only populated cells in a hash map:
 
 ~~~python
 cells[(cell_x, cell_y)] = {point_id_1, point_id_2}
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Không tạo cấu trúc cho ô rỗng.
-- Hỗ trợ tọa độ âm và miền rất rộng.
-- Thêm/xóa ô có dữ liệu linh hoạt.
+- Allocates no structure for empty cells.
+- Supports negative coordinates and very large domains.
+- Flexibly adds/removes populated cells.
 
-Nhược điểm:
+Disadvantages:
 
-- Có overhead của hash map và set.
-- Duyệt vùng phải tạo chỉ số các ô cần xét.
-- Truy cập hash map có O(1) kỳ vọng, nhưng worst-case của bảng băm không phải O(1) tuyệt đối.
+- Hash map and set overhead.
+- Region traversal must generate the indices of cells to examine.
+- Hash map access is expected O(1), though hash table worst-case is not strictly O(1).
 
-### Spatial hash không phải phép làm mất tọa độ
+### Spatial Hashing Does Not Discard Coordinates
 
-Trong sparse grid, khóa từ điển là cặp chỉ số nguyên (cell_x, cell_y). Hash map dùng hàm băm để tìm bucket nhưng vẫn so sánh khóa đầy đủ để phân biệt các ô. Va chạm hash nội bộ không có nghĩa hai ô không gian khác nhau bị gộp thành một ô.
+In a sparse grid, the dictionary key is the integer index pair (cell_x, cell_y). The hash map uses a hash function to locate a bucket but still compares full keys to distinguish cells. Internal hash collisions do not mean two different spatial cells are merged into one.
 
-Cần giữ tọa độ thật của điểm để lọc chính xác sau khi thu thập ứng viên. Chỉ lưu chỉ số ô là không đủ để trả lời truy vấn hình học tùy ý.
+True point coordinates must be retained for exact filtering after collecting candidates. Storing only cell indices is insufficient for answering arbitrary geometric queries.
 
-## 5. Lưu điểm trong lưới
+## 5. Storing Points in a Grid
 
-Với dữ liệu điểm, mỗi điểm được gán một ID và tọa độ. Ta lưu hai chiều:
+For point data, each point is assigned an ID and coordinates. We store two mappings:
 
-- `points[id] = (x, y)` để lấy tọa độ thật.
-- `cells[(i, j)]` là tập ID của các điểm trong ô.
+- `points[id] = (x, y)` to retrieve the true coordinates.
+- `cells[(i, j)]` is the set of IDs of points in that cell.
 
-Khi chèn điểm:
+When inserting a point:
 
-1. Tính ô chứa điểm.
-2. Thêm ID vào tập của ô.
-3. Lưu tọa độ điểm theo ID.
+1. Compute the cell containing the point.
+2. Add the ID to that cell's set.
+3. Store the point's coordinates by ID.
 
-Khi xóa:
+When deleting:
 
-1. Đọc tọa độ cũ từ `points`.
-2. Tính ô cũ.
-3. Xóa ID khỏi tập của ô.
-4. Nếu ô không còn điểm, xóa khóa ô khỏi hash map.
-5. Xóa ID khỏi `points`.
+1. Read the old coordinates from `points`.
+2. Compute the old cell.
+3. Remove the ID from the cell's set.
+4. If the cell has no remaining points, remove the cell key from the hash map.
+5. Delete the ID from `points`.
 
-Khi cập nhật tọa độ, cần chuyển ID từ ô cũ sang ô mới. Nếu điểm vẫn nằm trong cùng ô, chỉ cần cập nhật tọa độ thật.
+When updating coordinates, move the ID from the old cell to the new cell. If the point remains in the same cell, only the true coordinates need updating.
 
-### Vì sao dùng set ID?
+### Why Use a Set of IDs?
 
-Set giúp tránh lưu cùng một ID hai lần trong một ô và hỗ trợ xóa theo ID. Nếu một đối tượng có thể nằm trong nhiều ô, set cũng giúp loại trùng khi gom ứng viên từ nhiều ô.
+A set prevents storing the same ID twice in a cell and supports removal by ID. When an object can span multiple cells, sets also help deduplicate candidates gathered across multiple cells.
 
-Nếu ứng dụng cho phép nhiều bản ghi có cùng tọa độ, mỗi bản ghi vẫn có ID riêng; không nên dùng tọa độ làm ID nếu cần phân biệt các bản ghi trùng vị trí.
+If the application allows multiple records with identical coordinates, each record still gets its own ID; coordinates should not be used as IDs when co-located records must be distinguished.
 
-## 6. Cài đặt sparse spatial grid cho điểm 2D
+## 6. Implementing a Sparse Spatial Grid for 2D Points
 
-Ví dụ sau dùng một ô vuông cạnh `cell_size` và một hash map có khóa là cặp chỉ số ô. Lưới không giới hạn miền tọa độ; các chỉ số âm được hỗ trợ tự nhiên.
+The following example uses square cells of side `cell_size` and a hash map keyed by cell index pairs. The grid does not bound the coordinate domain; negative indices are supported naturally.
 
-Mỗi điểm có ID duy nhất, hashable và tọa độ thực. Nếu chèn lại một ID đã tồn tại, implementation chuyển điểm đó khỏi ô cũ trước khi lưu tọa độ mới.
+Each point has a unique, hashable ID and real coordinates. Reinserting an existing ID moves that point out of its old cell before saving the new coordinates.
 
 ~~~python
 import math
@@ -304,7 +304,7 @@ class SpatialGrid:
             for iy in range(iy0, iy1 + 1):
                 candidates.update(self.cells.get((ix, iy), ()))
 
-        # Lọc chính xác: các ô giao vùng có thể chứa điểm ngoài vùng.
+        # Exact filtering: intersecting cells may contain points outside the region.
         return {
             point_id
             for point_id in candidates
@@ -330,57 +330,55 @@ assert grid.remove("b") is False
 assert grid.query_rect(0, 0, 10, 10) == {"c"}
 ~~~
 
-### Vì sao truy vấn dùng biên đóng?
+### Why Does the Query Use Closed Boundaries?
 
-Trong ví dụ, hình chữ nhật truy vấn được hiểu là:
+In the example, the query rectangle is interpreted as:
 
 \[
 [x_{\min},x_{\max}]\times[y_{\min},y_{\max}].
 \]
 
-Do biên phải được bao gồm, nếu xmax nằm đúng trên đường lưới thì ô ở phía bên phải đường đó cũng được xét. Điều này có thể tạo thêm ứng viên nhưng không bỏ sót điểm trên biên; bước lọc tọa độ thật quyết định kết quả cuối cùng.
+Because the right boundary is included, if xmax lies directly on a grid line, the cell to the right of that line is also examined. This may generate extra candidates, but it never misses boundary points; the exact coordinate filtering step determines the final result.
 
-Nếu ứng dụng dùng hình chữ nhật nửa mở [xmin,xmax)×[ymin,ymax), có thể tính chỉ số ô cuối bằng cách dùng quy tắc ceil phù hợp hoặc lấy cận kế tiếp nhỏ hơn biên phải. Điều quan trọng là quy ước biên của truy vấn phải nhất quán với quy ước hình học của ứng dụng.
+If the application uses half-open query rectangles [xmin,xmax)×[ymin,ymax), the ending cell index can be computed using an appropriate ceil rule or taking the next lower index below the right boundary. What matters is that the query boundary convention matches the application's geometric convention.
 
-### Vì sao dùng hash map với tuple?
+### Why Use a Hash Map with Tuples?
 
-Khóa (i,j) là định danh chính xác của ô. Python dictionary băm tuple để tìm nhanh, sau đó vẫn so sánh tuple đầy đủ khi có va chạm hash. Hai ô khác chỉ số không bị nhập làm một chỉ vì hash code trùng.
+The key (i,j) is the exact identifier of the cell. A Python dictionary hashes the tuple for fast lookup and then still compares the full tuple on hash collisions. Two cells with different indices are never merged merely because their hash codes match.
 
-### Tọa độ hữu hạn
+### Finite Coordinates
 
-Code kiểm tra tọa độ và biên truy vấn là số hữu hạn. NaN và vô cực không phù hợp với phép floor và quy tắc phân vùng thông thường; nếu miền ứng dụng cần chúng, phải định nghĩa chính sách riêng thay vì để chúng đi vào lưới.
+The code validates that coordinates and query bounds are finite numbers. NaN and infinity do not fit normal floor and partitioning rules; if the application domain requires them, a dedicated policy must be defined rather than letting them enter the grid.
 
-## 7. Truy vấn vùng hình chữ nhật
+## 7. Rectangular Region Queries
 
-Với hình chữ nhật truy vấn, ta có thể tìm chỉ số ô đầu và cuối trên mỗi trục:
+Given a query rectangle, we can find the starting and ending cell indices along each axis:
 
 \[
 i_0=\left\lfloor\frac{x_{\min}-x_0}{s_x}\right\rfloor,\qquad
 i_1=\left\lfloor\frac{x_{\max}-x_0}{s_x}\right\rfloor.
 \]
 
-Tương tự cho j₀ và j₁. Với quy ước biên đóng, duyệt các ô:
+Similarly for j₀ and j₁. Under the closed-boundary convention, iterate over cells:
 
 \[
 i_0\le i\le i_1,\qquad j_0\le j\le j_1.
 \]
 
-Số ô cần xét là:
+The number of cells to examine is:
 
 \[
 C=(i_1-i_0+1)(j_1-j_0+1).
 \]
 
-Các ô này tạo tập ứng viên. Sau đó, kiểm tra từng điểm có thỏa:
+These cells form the candidate set. Then check whether each point satisfies:
 
 \[
 x_{\min}\le x\le x_{\max},\qquad
-y_{\min}\le y\le y_{\max}
+y_{\min}\le y\le y_{\max}.
 \]
 
-hay không.
-
-### Minh họa lọc thô và lọc chính xác
+### Illustrating Broad Phase and Narrow Phase
 
 ~~~text
 +-----+-----+-----+-----+
@@ -391,72 +389,72 @@ hay không.
 |     |  •  |     |     |
 +-----+-----+-----+-----+
 
-[####] là vùng truy vấn.
-Ô giao vùng được xét; một số điểm ở các ô đó
-vẫn có thể nằm ngoài hình chữ nhật thực.
+[####] is the query region.
+Intersecting cells are examined; some points in those cells
+may still lie outside the actual rectangle.
 ~~~
 
-Hình chỉ minh họa ý tưởng: truy vấn có thể cắt ngang ô, nên không thể coi mọi điểm trong ô được chọn đều là kết quả.
+The diagram illustrates the idea: a query may cut across cells, so not every point in a selected cell can be treated as a result.
 
-### Truy vấn một điểm
+### Radius Query Around a Point
 
-Truy vấn “điểm nào nằm trong bán kính r quanh (x,y)?” không phải hình chữ nhật. Có thể trước tiên xét hình vuông bao ngoài [x−r,x+r]×[y−r,y+r], sau đó lọc chính xác bằng khoảng cách Euclid:
+The query "which points lie within radius r of (x,y)?" is not rectangular. We can first examine the enclosing square [x−r,x+r]×[y−r,y+r], then filter exactly by Euclidean distance:
 
 \[
 (x_p-x)^2+(y_p-y)^2\le r^2.
 \]
 
-Lưới giúp thu hẹp ứng viên; phép tính khoảng cách mới xác định điểm nằm trong hình tròn. Không được trả tất cả điểm thuộc ô như thể chúng đều cách tâm không quá r.
+The grid narrows down candidates; the distance calculation determines which points lie inside the circle. Never return all points in the cells as if they were all within distance r of the center.
 
-## 8. Chọn kích thước ô
+## 8. Choosing Cell Size
 
-Kích thước ô s ảnh hưởng trực tiếp đến số ô phải duyệt và số ứng viên trong mỗi ô.
+Cell size s directly affects both the number of cells to traverse and the number of candidates per cell.
 
-### Ô quá nhỏ
+### Cells Too Small
 
-- Mỗi ô chứa ít điểm, nên số ứng viên giả thường thấp.
-- Một truy vấn vùng cố định có thể cắt qua rất nhiều ô.
-- Mỗi đối tượng có kích thước lớn có thể phải được lưu trong nhiều ô.
-- Hash map có thể có rất nhiều khóa ô, làm tăng overhead.
+- Each cell contains few points, so false candidates are usually low.
+- A fixed-size region query may intersect very many cells.
+- Each large object may need to be stored in many cells.
+- A hash map may accumulate very many cell keys, increasing overhead.
 
-### Ô quá lớn
+### Cells Too Large
 
-- Truy vấn vùng chạm ít ô hơn.
-- Mỗi ô có thể chứa rất nhiều điểm, khiến bước lọc chính xác phải kiểm tra nhiều ứng viên.
-- Một truy vấn nhỏ có thể lấy gần như toàn bộ dữ liệu trong một ô lớn.
-- Các vùng đông dữ liệu dễ trở thành điểm nghẽn.
+- Region queries touch fewer cells.
+- Each cell may contain very many points, forcing the exact filter to inspect many candidates.
+- A small query might pull in nearly all data in a large cell.
+- Dense regions easily become bottlenecks.
 
-| Kích thước ô | Số ô cần xét | Số ứng viên mỗi ô | Chi phí lưu đối tượng lớn |
+| Cell Size | Cells to Examine | Candidates per Cell | Cost to Store Large Objects |
 |---|---|---|---|
-| Nhỏ | Thường nhiều | Thường ít | Có thể nhân bản qua nhiều ô |
-| Lớn | Thường ít | Thường nhiều | Ít ô hơn |
-| Phù hợp | Cân bằng theo workload | Cân bằng theo workload | Cân bằng theo kích thước đối tượng |
+| Small | Usually many | Usually few | May duplicate across many cells |
+| Large | Usually few | Usually many | Fewer cells |
+| Appropriate | Balanced for workload | Balanced for workload | Balanced for object size |
 
-### Cách chọn thực tế
+### Practical Selection
 
-Không có một kích thước ô tối ưu cho mọi bộ dữ liệu. Có thể bắt đầu bằng kích thước gần với bán kính truy vấn thường gặp hoặc kích thước điển hình của đối tượng, sau đó đo:
+There is no single optimal cell size for every dataset. Start with a size close to the common query radius or typical object size, then measure:
 
-- Số ô trung bình mỗi truy vấn đi qua.
-- Số ứng viên trung bình và percentile cao.
-- Số điểm trung bình trong một ô và độ lệch giữa ô đông/ô thưa.
-- Số ô mà một đối tượng phủ qua.
-- Bộ nhớ dùng cho ô và ID.
+- Average number of cells each query traverses.
+- Average and high-percentile candidate counts.
+- Average points per cell and the skew between dense and sparse cells.
+- Number of cells an object spans.
+- Memory used by cells and IDs.
 
-Nếu dữ liệu phân bố không đều, một kích thước cố định có thể tạo ô cực đông ở trung tâm và nhiều ô rỗng ở ngoại vi. Khi đó cần cân nhắc cấu trúc phân cấp hoặc chia ô thích nghi.
+If data is unevenly distributed, a single fixed size may produce extremely crowded central cells and many empty peripheral cells. In that case, consider hierarchical structures or adaptive partitioning.
 
-## 9. Đối tượng có kích thước phủ nhiều ô
+## 9. Objects Spanning Multiple Cells
 
-Điểm có kích thước bằng không chỉ thuộc một ô. Nhưng hình chữ nhật, hộp 3D hoặc vật thể trong mô phỏng có thể trải qua nhiều ô.
+Zero-size points belong to only one cell. However, rectangles, 3D boxes, or simulation bodies can span multiple cells.
 
-Một cách phổ biến là **đăng ký đối tượng vào mọi ô giao với bounding box** của nó:
+A common approach is to **register the object in every cell intersecting its bounding box**:
 
-1. Tính bounding box của đối tượng.
-2. Tính chỉ số ô nhỏ nhất và lớn nhất trên từng trục.
-3. Thêm ID vào mọi ô trong khoảng chỉ số đó.
-4. Khi truy vấn, gom ID từ các ô giao vùng.
-5. Dùng set để loại ID trùng, rồi kiểm tra hình học chính xác.
+1. Compute the object's bounding box.
+2. Compute the minimum and maximum cell indices along each axis.
+3. Add the ID to every cell within that index range.
+4. When querying, collect IDs from intersecting cells.
+5. Use a set to deduplicate IDs, then perform exact geometric checks.
 
-Ví dụ một đối tượng phủ 2 cột và 2 hàng sẽ được lưu vào bốn ô. Khi truy vấn cắt qua nhiều ô, ID của đối tượng có thể xuất hiện nhiều lần; bước deduplicate giữ lại một bản.
+For example, an object spanning 2 columns and 2 rows is stored in four cells. When a query cuts across multiple cells, the object's ID may appear multiple times; deduplication keeps one copy.
 
 ~~~text
 +--------+--------+--------+
@@ -467,40 +465,40 @@ Ví dụ một đối tượng phủ 2 cột và 2 hàng sẽ được lưu vào
 |        |        |        |
 +--------+--------+--------+
 
-Một bounding box (#####) giao nhiều ô.
-Cùng một object ID được đăng ký ở các ô giao nhau.
+A bounding box (#####) intersects multiple cells.
+The same object ID is registered in the intersecting cells.
 ~~~
 
-### Chi phí lưu nhiều ô
+### Multi-Cell Storage Cost
 
-Nếu đối tượng k phủ m_k ô, tổng số entry trong các bucket là:
+If object k spans m_k cells, the total number of entries across buckets is:
 
 \[
 M=\sum_{k=1}^{n}m_k.
 \]
 
-Bộ nhớ cho chỉ mục tỷ lệ với M thay vì chỉ n. Đối tượng càng lớn so với cell size thì m_k càng cao. Cần theo dõi số entry nhân bản và xóa ID khỏi tất cả các ô cũ khi đối tượng di chuyển.
+Index memory scales with M rather than just n. The larger an object is relative to cell size, the higher m_k becomes. Track duplicated entries and remove the ID from all old cells when an object moves.
 
-### Chọn quy tắc biên cho bounding box
+### Choosing Boundary Rules for Bounding Boxes
 
-Có thể coi bounding box là đóng và đăng ký cả ô chạm biên; điều này tạo thêm ứng viên nhưng an toàn nếu bước lọc chính xác quyết định giao cắt. Hoặc dùng hộp nửa mở và tính ô cuối bằng quy tắc tương ứng để giảm đăng ký thừa. Không được trộn hai quy ước ở insert và query, nếu không đối tượng nằm đúng biên có thể bị bỏ sót.
+A bounding box can be treated as closed and registered in any cell touching its boundary; this creates extra candidates but is safe when exact filtering determines intersection. Alternatively, use half-open boxes and compute the ending cell with matching rules to reduce redundant registrations. Do not mix conventions between insert and query, or objects lying on a boundary may be missed.
 
-## 10. Lưới không gian trong phát hiện va chạm
+## 10. Spatial Grids in Collision Detection
 
-Trong mô phỏng vật lý hoặc trò chơi, kiểm tra mọi cặp trong n vật thể có thể cần O(n²) phép so sánh. Lưới không gian thường được dùng ở **broad phase**:
+In physics simulations or games, checking every pair among n objects can require O(n²) comparisons. A spatial grid is often used in the **broad phase**:
 
-1. Đăng ký bounding box của mỗi vật thể vào các ô mà nó phủ.
-2. Với mỗi ô, tạo các cặp ID cùng xuất hiện trong ô.
-3. Khử cặp trùng vì hai vật có thể cùng xuất hiện ở nhiều ô.
-4. Kiểm tra giao cắt hình học chính xác ở narrow phase.
+1. Register each object's bounding box into the cells it covers.
+2. For each cell, generate pairs of IDs co-occurring in that cell.
+3. Deduplicate pairs because two objects may co-occur in multiple cells.
+4. Check exact geometric intersection in the narrow phase.
 
-Nếu một ô chứa q vật thể, số cặp phát sinh trong ô có thể là O(q²). Do đó, lưới giảm số cặp trong tình huống phân bố đều nhưng không loại bỏ worst-case: nếu tất cả vật thể tập trung trong một ô, vẫn có O(n²) cặp.
+If a cell contains q objects, the number of pairs generated in that cell can be O(q²). Thus, a grid reduces pairs when objects are evenly distributed but does not eliminate the worst case: if all objects gather in one cell, there are still O(n²) pairs.
 
-Với các vật thể di chuyển liên tục, cần cập nhật vị trí hoặc bounding box trước mỗi bước mô phỏng. Nếu đối tượng vẫn nằm trong cùng tập ô, có thể chỉ cập nhật tọa độ; nếu đi qua biên ô, cần chuyển đăng ký sang các ô mới.
+For continuously moving objects, positions or bounding boxes must be updated before each simulation step. If an object stays within the same set of cells, only coordinates need updating; if it crosses cell boundaries, registrations must be moved to the new cells.
 
-## 11. Mở rộng lên 3D và nhiều chiều
+## 11. Extending to 3D and Higher Dimensions
 
-Với 3D, mỗi ô có ba chỉ số nguyên:
+In 3D, each cell has three integer indices:
 
 \[
 (i,j,k)=
@@ -511,127 +509,126 @@ Với 3D, mỗi ô có ba chỉ số nguyên:
 \right).
 \]
 
-Khóa sparse grid trở thành tuple ba phần tử. Một vùng truy vấn hình hộp duyệt khoảng chỉ số trên cả ba trục rồi lọc chính xác.
+The sparse grid key becomes a three-element tuple. A box query region iterates over the index ranges along all three axes and then filters exactly.
 
-Với d chiều, chỉ số ô là vector:
+In d dimensions, the cell index is a vector:
 
 \[
 cell_t=\left\lfloor\frac{x_t-o_t}{s_t}\right\rfloor,\quad t=1,\ldots,d.
 \]
 
-Ý tưởng không đổi, nhưng số ô giao vùng tăng theo tích số ô trên từng chiều. Vì thế lưới đều thường dễ dùng ở 2D/3D; ở số chiều cao, số ô lân cận có thể tăng rất nhanh và cấu trúc khác có thể phù hợp hơn.
+The idea remains unchanged, but the number of intersecting cells grows as the product of cell counts along each dimension. Thus uniform grids are mostly practical in 2D/3D; in higher dimensions, neighboring cell counts explode and other structures may be better suited.
 
-## 12. Độ phức tạp thời gian và bộ nhớ
+## 12. Time and Space Complexity
 
-Đặt:
+Let:
 
-- n: số điểm.
-- C: số ô mà truy vấn cần duyệt.
-- k: số điểm ứng viên nằm trong các ô đó.
-- m: số ô đang có dữ liệu.
-- M: tổng số entry nếu đối tượng được lưu trong nhiều ô.
+- n: number of points.
+- C: number of cells the query must traverse.
+- k: number of candidate points inside those cells.
+- m: number of populated cells.
+- M: total number of entries when objects are stored across multiple cells.
 
-Với sparse grid cho điểm, mỗi điểm chỉ thuộc một ô:
+For a sparse grid of points, each point belongs to only one cell:
 
-| Thao tác | Chi phí kỳ vọng | Ghi chú |
+| Operation | Expected Cost | Notes |
 |---|---:|---|
-| Tính chỉ số ô | O(1) | Một số phép toán số học |
-| Insert điểm | O(1) | Hash map + set |
-| Remove điểm | O(1) | Nếu biết ID |
-| Update điểm | O(1) | Xóa ô cũ và thêm ô mới |
-| Query hình chữ nhật | O(C+k) | Duyệt ô và lọc ứng viên |
-| Bộ nhớ | O(n+m) | Điểm và các ô có dữ liệu |
+| Compute cell index | O(1) | A few arithmetic operations |
+| Insert point | O(1) | Hash map + set |
+| Remove point | O(1) | Given ID |
+| Update point | O(1) | Remove from old cell and add to new cell |
+| Rectangular query | O(C+k) | Traverse cells and filter candidates |
+| Space | O(n+m) | Points and populated cells |
 
-Đây là cận kỳ vọng cho thao tác hash map/set và giả định mỗi phép tính tọa độ tốn O(1). Nếu vùng truy vấn bao phủ rất nhiều ô, C có thể lớn ngay cả khi ít điểm nằm trong vùng.
+These are expected bounds for hash map/set operations and assume each coordinate calculation takes O(1). If the query region spans very many cells, C can be large even when few points lie inside the region.
 
-Với lưới dày, bộ nhớ cho mảng ô là O(rows×columns), cộng bộ nhớ chứa điểm. Với đối tượng phủ nhiều ô, bộ nhớ chỉ mục là O(M+m), trong đó M có thể lớn hơn n nhiều lần.
+For a dense grid, memory for the cell array is O(rows×columns), plus memory for points. For multi-cell objects, index memory is O(M+m), where M can be many times larger than n.
 
-### Worst-case
+### Worst-Case
 
-Nếu tất cả n điểm rơi vào cùng một ô và truy vấn đi qua ô đó, k=n nên query tốn O(n). Lưới không bảo đảm truy vấn logarithmic như một cây cân bằng; hiệu quả phụ thuộc mật độ và kích thước ô so với workload.
+If all n points fall into the same cell and a query passes through that cell, k=n so the query costs O(n). A grid does not guarantee logarithmic queries like a balanced tree; effectiveness depends on density and cell size relative to the workload.
 
-## 13. So sánh với các chỉ mục không gian khác
+## 13. Comparing with Other Spatial Indexes
 
-| Cấu trúc | Cách chia không gian | Phù hợp khi |
+| Structure | Space Partitioning | Best Suited When |
 |---|---|---|
-| Uniform grid | Ô đều, kích thước cố định | Dữ liệu tương đối đồng đều, cập nhật thường xuyên |
-| Spatial hash | Hash map theo chỉ số ô | Miền lớn/thưa, chỉ lưu ô có dữ liệu |
-| Quadtree | Chia đệ quy một ô thành bốn ô con | Mật độ không đều, cần chia thích nghi |
-| k-d tree | Phân hoạch theo các trục tọa độ | Truy vấn điểm, nearest neighbor trong số chiều thấp |
-| R-tree | Nhóm bounding box bằng các hình chữ nhật bao | Đối tượng hình học có kích thước, dữ liệu GIS |
+| Uniform grid | Uniform, fixed-size cells | Relatively uniform data, frequent updates |
+| Spatial hash | Hash map keyed by cell index | Large/sparse domain, store only populated cells |
+| Quadtree | Recursively divides a cell into four subcells | Non-uniform density, adaptive splitting needed |
+| k-d tree | Partitions along coordinate axes | Point queries, nearest neighbor in low dimensions |
+| R-tree | Groups bounding boxes with enclosing rectangles | Geometric objects with extent, GIS data |
 
-Lưới đều dễ cài đặt và cập nhật, nhưng khó xử lý mật độ rất không đều bằng một cell size duy nhất. Quadtree chia nhỏ vùng đông dữ liệu; R-tree thường phù hợp chỉ mục bounding box của đối tượng hình học; k-d tree thường dùng cho tập điểm và truy vấn láng giềng gần.
+Uniform grids are easy to implement and update, but struggle with highly non-uniform density using a single cell size. Quadtrees subdivide dense regions; R-trees generally suit bounding-box indexing of geometric objects; k-d trees are commonly used for point sets and nearest-neighbor queries.
 
-Không có cấu trúc tốt nhất cho mọi trường hợp. Hãy xét phân bố dữ liệu, kích thước đối tượng, loại truy vấn, tần suất cập nhật và giới hạn bộ nhớ.
+No structure is best for all cases. Consider data distribution, object sizes, query types, update frequency, and memory limits.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-1. **Dùng phép cắt về 0 thay cho floor:** tọa độ âm có thể bị xếp sai ô.
-2. **Không định nghĩa biên ô:** điểm nằm trên đường lưới có thể bị lưu hai lần hoặc không được ô nào nhận.
-3. **Trộn ô nửa mở với truy vấn biên đóng mà không nói rõ:** có thể bỏ sót điểm đúng biên.
-4. **Coi mọi điểm trong ô giao truy vấn là kết quả:** phải lọc chính xác theo tọa độ.
-5. **Dùng tọa độ ô thay cho tọa độ thật:** không thể thực hiện narrow-phase chính xác.
-6. **Chọn cell size quá nhỏ:** truy vấn phải duyệt quá nhiều ô và đối tượng lớn phủ nhiều ô.
-7. **Chọn cell size quá lớn:** mỗi ô chứa quá nhiều ứng viên.
-8. **Giả định dữ liệu phân bố đều:** vùng đông có thể làm một ô thành nút thắt.
-9. **Quên chuyển ID khỏi ô cũ khi cập nhật:** một điểm có thể xuất hiện ở cả vị trí cũ và mới.
-10. **Không xóa ô rỗng:** hash map giữ nhiều bucket không còn dữ liệu.
-11. **Không khử trùng lặp ID:** đối tượng phủ nhiều ô có thể xuất hiện nhiều lần trong kết quả.
-12. **Lưu đối tượng lớn chỉ vào ô chứa tâm:** truy vấn cắt qua phần còn lại của đối tượng có thể bỏ sót nó.
-13. **Cho rằng hash map loại bỏ mọi va chạm:** hash map xử lý collision nội bộ bằng so sánh khóa; khóa ô vẫn phải được giữ đầy đủ.
-14. **Cho rằng query luôn O(1):** chi phí phụ thuộc số ô C và số ứng viên k.
-15. **Dùng lưới đều cho mật độ cực kỳ không đều mà không đo đạc:** quadtree hoặc R-tree có thể phù hợp hơn.
-16. **Không kiểm tra NaN/vô cực:** phép floor và so sánh tọa độ có thể không còn ý nghĩa.
-17. **Không phân biệt broad phase và narrow phase:** lưới chỉ tạo ứng viên, chưa chứng minh giao cắt chính xác.
+1. **Using truncation toward zero instead of floor:** negative coordinates may be assigned to the wrong cell.
+2. **Not defining cell boundaries:** points on grid lines may be stored twice or claimed by no cell.
+3. **Mixing half-open cells with closed-boundary queries without being explicit:** points directly on a boundary may be missed.
+4. **Treating every point in an intersecting cell as a result:** exact filtering by coordinates is required.
+5. **Using cell coordinates instead of true coordinates:** exact narrow-phase filtering becomes impossible.
+6. **Choosing a cell size that is too small:** queries must traverse too many cells and large objects span many cells.
+7. **Choosing a cell size that is too large:** each cell holds too many candidates.
+8. **Assuming uniform data distribution:** dense regions can turn a single cell into a bottleneck.
+9. **Forgetting to remove an ID from the old cell on update:** a point may appear at both old and new locations.
+10. **Not deleting empty cells:** the hash map retains buckets with no remaining data.
+11. **Not deduplicating IDs:** multi-cell objects may appear multiple times in results.
+12. **Storing a large object only in its center cell:** queries intersecting the rest of the object may miss it.
+13. **Assuming a hash map eliminates all collisions:** hash maps handle internal collisions via key comparison; full cell keys must still be retained.
+14. **Assuming queries are always O(1):** cost depends on cell count C and candidate count k.
+15. **Using a uniform grid for extremely skewed density without measuring:** a quadtree or R-tree may be better suited.
+16. **Not checking for NaN/infinity:** floor and coordinate comparisons lose meaning.
+17. **Confusing broad phase and narrow phase:** a grid only produces candidates; it does not prove exact intersection.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-Giả sử lưới vuông có gốc (0,0), cell size bằng 10 và dùng floor.
+Assume a square grid with origin (0,0), cell size 10, and using floor.
 
-**Câu 1.** Điểm (4,7) thuộc ô nào?
+**Question 1.** Which cell does point (4,7) belong to?
 
-**Câu 2.** Điểm (10,7) thuộc ô nào nếu ô dùng biên trái đóng, biên phải mở?
+**Question 2.** Which cell does point (10,7) belong to if cells use a closed left boundary and open right boundary?
 
-**Câu 3.** Điểm (−0.1,7) thuộc ô nào? Vì sao `int` không thể thay `floor`?
+**Question 3.** Which cell does point (−0.1,7) belong to? Why cannot `int` replace `floor`?
 
-**Câu 4.** Miền [0,25)×[0,18) dùng ô vuông cạnh 10 cần bao nhiêu cột và hàng?
+**Question 4.** How many columns and rows does domain [0,25)×[0,18) need with square cells of side 10?
 
-**Câu 5.** Vì sao sparse grid phù hợp hơn dense grid khi miền rất rộng nhưng chỉ có vài điểm?
+**Question 5.** Why is a sparse grid more suitable than a dense grid when the domain is very large but contains only a few points?
 
-**Câu 6.** Một truy vấn hình chữ nhật giao 12 ô và thu được 40 ứng viên. Vì sao kết quả cuối có thể ít hơn 40?
+**Question 6.** A rectangular query intersects 12 cells and collects 40 candidates. Why can the final result have fewer than 40 points?
 
-**Câu 7.** Nếu một đối tượng phủ 6 ô, cần xử lý thế nào để nó chỉ xuất hiện một lần trong kết quả truy vấn?
+**Question 7.** If an object spans 6 cells, how should it be handled so it appears only once in query results?
 
-**Câu 8.** Nêu một hậu quả khi cell size quá nhỏ và một hậu quả khi cell size quá lớn.
+**Question 8.** State one consequence when cell size is too small and one consequence when cell size is too large.
 
-**Câu 9.** Nếu tất cả n điểm nằm trong cùng một ô, query đi qua ô đó có thể tốn bao nhiêu thời gian?
+**Question 9.** If all n points lie in the same cell, how much time can a query passing through that cell take?
 
-**Câu 10.** Khi dùng lưới cho phát hiện va chạm, vì sao vẫn cần narrow phase?
+**Question 10.** When using a grid for collision detection, why is a narrow phase still needed?
 
-**Câu 11.** Nếu tọa độ điểm được cập nhật nhưng ID vẫn ở bucket cũ, lỗi nào có thể xảy ra?
+**Question 11.** If point coordinates are updated while the ID stays in the old bucket, what bug can occur?
 
-**Câu 12.** Nêu một tình huống quadtree hoặc R-tree có thể phù hợp hơn uniform grid.
+**Question 12.** Name a scenario where a quadtree or R-tree may be better suited than a uniform grid.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. (0,0), vì cả hai tọa độ nằm trong [0,10).
-2. (1,0), vì x=10 thuộc ô bắt đầu tại 10.
-3. (−1,0), vì floor(−0.01)=−1; cắt về 0 sẽ cho 0 và gán nhầm ô.
-4. columns=ceil(25/10)=3 và rows=ceil(18/10)=2.
-5. Dense grid phải cấp phát mọi ô, kể cả ô rỗng; sparse grid chỉ lưu ô có dữ liệu.
-6. Một số ứng viên nằm trong các ô giao vùng nhưng tọa độ thật ở ngoài hình chữ nhật; cần lọc chính xác.
-7. Gom ID vào set hoặc đánh dấu đã thấy trước khi kiểm tra để khử trùng lặp.
-8. Ô nhỏ: nhiều ô cần duyệt hoặc đối tượng lớn bị nhân bản nhiều lần. Ô lớn: mỗi ô chứa nhiều ứng viên giả.
-9. O(n) do phải kiểm tra tất cả n điểm trong ô.
-10. Các bounding box cùng ô chỉ là ứng viên; chúng có thể không thực sự giao nhau.
-11. Truy vấn vùng mới có thể không tìm thấy điểm, còn truy vấn vùng cũ có thể trả về điểm đã di chuyển.
-12. Quadtree khi mật độ không đều cần chia thích nghi; R-tree khi lập chỉ mục nhiều bounding box của đối tượng hình học.
+1. (0,0), because both coordinates lie in [0,10).
+2. (1,0), because x=10 belongs to the cell starting at 10.
+3. (−1,0), because floor(−0.01)=−1; truncating toward zero would yield 0 and assign the wrong cell.
+4. columns=ceil(25/10)=3 and rows=ceil(18/10)=2.
+5. A dense grid must allocate every cell, including empty ones; a sparse grid stores only populated cells.
+6. Some candidates lie in intersecting cells whose true coordinates are outside the rectangle; exact filtering is required.
+7. Collect IDs into a set or mark seen IDs before checking to deduplicate.
+8. Small cells: many cells to traverse or large objects duplicated many times. Large cells: each cell holds many false candidates.
+9. O(n) because all n points in the cell must be checked.
+10. Bounding boxes in the same cell are only candidates; they may not actually intersect.
+11. Queries in the new region may fail to find the point, while queries in the old region may return the moved point.
+12. Quadtree when density is uneven and requires adaptive subdivision; R-tree when indexing many bounding boxes of geometric objects.
 
-## Ghi nhớ
+## Key Takeaways
 
-Lưới không gian chia miền thành ô và ánh xạ tọa độ sang chỉ số nguyên bằng floor. Với gốc (x₀,y₀) và kích thước ô (sₓ,sᵧ), chỉ số là floor((x−x₀)/sₓ), floor((y−y₀)/sᵧ). Dùng ô nửa mở giúp mỗi điểm thuộc đúng một ô; floor xử lý đúng tọa độ âm.
+A spatial grid partitions a domain into cells and maps coordinates to integer indices using floor. With origin (x₀,y₀) and cell size (sₓ,sᵧ), the indices are floor((x−x₀)/sₓ), floor((y−y₀)/sᵧ). Using half-open cells ensures each point belongs to exactly one cell; floor handles negative coordinates correctly.
 
-Dense grid lưu mọi ô bằng mảng, phù hợp miền hữu hạn và dày. Sparse grid lưu các ô có dữ liệu bằng hash map, phù hợp miền rộng và thưa. Truy vấn vùng thu thập ứng viên từ các ô giao vùng rồi lọc chính xác bằng tọa độ/hình học thật.
+A dense grid stores all cells in an array, suited for finite, dense domains. A sparse grid stores only populated cells in a hash map, suited for large, sparse domains. Range queries gather candidates from intersecting cells and then filter exactly using true coordinates/geometry.
 
-Kích thước ô cân bằng số ô phải duyệt với số ứng viên trong mỗi ô. Với điểm, insert/remove kỳ vọng O(1), query hình chữ nhật O(C+k), bộ nhớ O(n+m); worst-case query vẫn O(n). Đối tượng có kích thước có thể phủ nhiều ô và cần khử trùng lặp ID. Nếu mật độ không đều hoặc đối tượng hình học phức tạp, hãy cân nhắc quadtree, k-d tree hoặc R-tree.
-
+Cell size balances the number of cells to traverse against the number of candidates per cell. For points, expected insert/remove is O(1), rectangular query is O(C+k), space is O(n+m); worst-case query remains O(n). Objects with extent can span multiple cells and require ID deduplication. When density is non-uniform or geometries are complex, consider a quadtree, k-d tree, or R-tree.

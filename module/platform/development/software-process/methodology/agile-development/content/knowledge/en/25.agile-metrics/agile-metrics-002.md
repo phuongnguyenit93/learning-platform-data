@@ -1,737 +1,737 @@
-# Phân biệt hoạt động, đầu ra, kết quả và tác động
+# Distinguishing Activities, Outputs, Outcomes, and Impacts
 
-## 1. Làm rất nhiều việc có đồng nghĩa tạo nhiều giá trị?
+## 1. Does Doing a Lot of Work Mean Creating a Lot of Value?
 
-Một nhóm phát triển nền tảng học trực tuyến báo cáo sau một tháng:
+An online learning platform development team reports after one month:
 
-- Đã tổ chức 18 cuộc trao đổi với các bên liên quan.
-- Đã hoàn tất 34 task và 12 user story.
-- Đã triển khai 9 lần lên production.
-- Đã phát hành tính năng **“Tiếp tục học”**, hiển thị bài học gần nhất và nút mở lại.
-- Nhưng số học viên thực sự quay lại học sau khi gián đoạn gần như không thay đổi.
+- Held 18 stakeholder discussions.
+- Completed 34 tasks and 12 user stories.
+- Deployed 9 times to production.
+- Released the **"Continue Learning"** feature, showing the most recent lesson and a reopen button.
+- Yet the number of learners actually returning to study after an interruption barely changed.
 
-Nhóm đã làm việc và bàn giao sản phẩm. Tuy nhiên, báo cáo trên **chưa chứng minh** rằng họ đã cải thiện thói quen học hoặc giúp người học tiến bộ. Nếu mục tiêu ban đầu là giúp học viên duy trì việc học, thì điều cần kiểm tra không chỉ là **có bao nhiêu việc được thực hiện**, mà còn là **hành vi nào đã thay đổi và sự thay đổi ấy có tạo ra lợi ích bền vững hay không**.
+The team worked hard and delivered software. However, the report above **does not prove** they improved study habits or helped learners progress. If the original goal was to help learners sustain their studies, what needs to be checked is not only **how much work was done**, but also **what behavior changed and whether that change created lasting benefits**.
 
-Đây là vấn đề cốt lõi của **đo lường Agile**. Khi Agile nhấn mạnh phản hồi sớm, bàn giao tăng dần và cải tiến liên tục, nhóm cần những tín hiệu cho biết **công việc có đang dẫn đến giá trị thực**. Chỉ theo dõi số cuộc họp, điểm story hoặc số lần triển khai dễ tạo cảm giác tiến bộ nhưng bỏ qua mục tiêu sản phẩm.
+This is the core issue of **Agile measurement**. Because Agile emphasizes early feedback, incremental delivery, and continuous improvement, teams need signals showing whether **work is leading to real value**. Tracking only meetings, story points, or deployment counts easily creates an illusion of progress while missing the product goal.
 
-Một cách hữu ích là phân biệt bốn tầng:
+A useful approach is to distinguish four levels:
 
-1. **Hoạt động (activity):** nhóm thực hiện những việc gì?
-2. **Đầu ra (output):** nhóm tạo và bàn giao những gì?
-3. **Kết quả (outcome):** điều gì thay đổi đối với người dùng, khách hàng hoặc tổ chức nhờ giải pháp?
-4. **Tác động (impact):** lợi ích hoặc chuyển biến rộng hơn, dài hạn hơn mà những kết quả đó góp phần tạo ra là gì?
+1. **Activity:** What actions is the team performing?
+2. **Output:** What did the team build and deliver?
+3. **Outcome:** What changed for users, customers, or the organization because of the solution?
+4. **Impact:** What broader, longer-term benefit or shift do those outcomes contribute to?
 
-Bốn tầng có liên hệ nhưng **không tự động kéo theo nhau**. Một hoạt động có thể không tạo ra đầu ra hữu ích; một tính năng được phát hành có thể không đổi hành vi; một kết quả ngắn hạn có thể không mang lại tác động mong muốn trong dài hạn.
+The four levels are connected, yet **one does not automatically follow from another**. An activity may fail to produce a useful output; a released feature may fail to change behavior; a short-term outcome may fail to yield the desired long-term impact.
 
-Bài học thuộc chương **Đo lường Agile** của module **AGILE_DEVELOPMENT**, gắn với giá trị và nguyên tắc Agile, user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc. Mục tiêu là biết **chọn đúng câu hỏi đo lường** thay vì tối ưu một con số tách rời giá trị sản phẩm.
+This lesson belongs to the **Agile Metrics** chapter of the **AGILE_DEVELOPMENT** module, connecting Agile values and principles, user stories, backlog, Scrum, Kanban, XP, and workflow metrics. The aim is knowing how to **choose the right measurement questions** rather than optimizing a number detached from product value.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân loại và giải thích rõ **activity, output, outcome, impact** trong phát triển phần mềm.
-- Phân biệt các chỉ số hoạt động và dòng công việc với bằng chứng về giá trị người dùng.
-- Xây dựng **chuỗi giả thuyết giá trị (logic model / theory of change)** từ công việc kỹ thuật đến mục tiêu dài hạn.
-- Định nghĩa các phép đo outcome bằng **tử số, mẫu số, nhóm người dùng, thời gian, nguồn dữ liệu và điều kiện loại trừ**.
-- Sử dụng baseline, cohort, chỉ số bảo vệ (**guardrails**) và thử nghiệm để diễn giải thay đổi có trách nhiệm.
-- Nhận diện rủi ro của metric gaming, Goodhart's law, nhầm tương quan với nhân quả và mục tiêu chỉ có vẻ đẹp trên dashboard.
-- Đưa đo lường vào Product Backlog, Sprint Review, Kanban và vòng phản hồi sản phẩm mà không biến số liệu thành công cụ xếp hạng con người.
+- Classify and clearly explain **activity, output, outcome, and impact** in software development.
+- Distinguish activity and workflow metrics from evidence of user value.
+- Build a **value hypothesis chain (logic model / theory of change)** from technical work to long-term goals.
+- Define outcome measurements using **numerator, denominator, user population, timeframe, data source, and exclusion rules**.
+- Use baselines, cohorts, protective metrics (**guardrails**), and experiments to interpret changes responsibly.
+- Recognize risks of metric gaming, Goodhart's law, confusing correlation with causation, and vanity dashboard goals.
+- Integrate measurement into the Product Backlog, Sprint Review, Kanban, and product feedback loops without turning data into a tool for ranking people.
 
-## 2. Bốn tầng đo lường: định nghĩa và câu hỏi trọng tâm
+## 2. Four Measurement Levels: Definitions and Core Questions
 
-| Tầng | Ý nghĩa | Câu hỏi điển hình | Ví dụ trên nền tảng học |
+| Level | Meaning | Typical questions | Learning platform example |
 |---|---|---|---|
-| **Hoạt động — Activity** | Công việc và hành động được thực hiện để tiến về mục tiêu. | Chúng ta đã làm gì, dùng năng lực ra sao? | Phỏng vấn học viên, refinement, thiết kế luồng, viết mã, kiểm thử, triển khai. |
-| **Đầu ra — Output** | Sản phẩm bàn giao, khả năng hoặc hiện vật được tạo ra từ hoạt động. | Cụ thể đã tạo ra hoặc đưa đến người nhận cái gì? | Tính năng “Tiếp tục học” đã tích hợp và phát hành; API lưu tiến độ; hướng dẫn mới. |
-| **Kết quả — Outcome** | Thay đổi có ý nghĩa về hành vi, khả năng, trải nghiệm hoặc trạng thái của đối tượng mục tiêu. | Sau khi dùng giải pháp, điều gì thực sự khác đi? | Tỷ lệ học viên quay lại bài đang học tăng; thời gian tìm bài cũ giảm. |
-| **Tác động — Impact** | Chuyển biến lớn hơn, thường dài hạn và liên quan mục tiêu chiến lược hoặc xã hội/kinh doanh. | Thay đổi đó góp phần tạo lợi ích bền vững nào? | Người học hoàn thành lộ trình có chất lượng hơn, cải thiện năng lực, tăng khả năng tiếp cận học tập bền vững. |
+| **Activity** | Work and actions performed toward a goal. | What did we do, and how did we use capacity? | Learner interviews, refinement, flow design, coding, testing, deployment. |
+| **Output** | Deliverables, capabilities, or artifacts produced from activities. | Specifically what was built or handed to recipients? | Integrated and released "Continue Learning" feature; progress-saving API; new guide. |
+| **Outcome** | Meaningful change in behavior, capability, experience, or state of the target audience. | After using the solution, what is actually different? | Share of learners returning to in-progress lessons rises; time to find prior lesson drops. |
+| **Impact** | Broader, typically long-term shift tied to strategic or social/business goals. | What sustainable benefit does that change contribute to? | Learners complete learning paths with higher quality, improve skills, and gain sustainable learning access. |
 
-Đây là một **khung phân tích hữu ích**, không phải hệ phân loại duy nhất được tất cả tổ chức sử dụng với cùng thuật ngữ. Một số mô hình logic bổ sung tầng **input (nguồn lực)**, một số gọi kết quả gần là **short-term outcome** và kết quả xa là **long-term outcome/impact**. Khi sử dụng, nhóm nên **định nghĩa thuật ngữ rõ trong bối cảnh của mình**.
+This is a **useful analytical framework**, not the sole taxonomy used by all organizations with identical terminology. Some logic models add an **input (resources)** level, while some call near-term results **short-term outcomes** and distant ones **long-term outcomes/impact**. When using it, teams should **define terms clearly within their context**.
 
-### 2.1. Input khác Activity
+### 2.1. Input Differs from Activity
 
-Nếu cần đầy đủ chuỗi nhân quả, có thể thêm:
+To complete the causal chain, one can add:
 
-- **Input — nguồn lực:** thời gian, ngân sách, con người, công cụ, hạ tầng, dữ liệu.
-- **Activity — hoạt động:** các việc sử dụng nguồn lực đó để khám phá, xây, kiểm thử và phối hợp.
+- **Input — resources:** time, budget, people, tools, infrastructure, data.
+- **Activity — work performed:** actions using those resources to discover, build, test, and coordinate.
 
-Ví dụ, “nhóm có 5 kỹ sư và một môi trường thử” là nguồn lực. “Chạy kiểm thử tích hợp cho luồng tiếp tục học” là hoạt động. Hai điều đó không phải đầu ra hoặc kết quả với người học.
+For example, "the team has 5 engineers and a test environment" is an input. "Running integration tests for the continue-learning flow" is an activity. Neither is an output or an outcome for learners.
 
-### 2.2. Output chưa chắc đã được sử dụng
+### 2.2. Output Is Not Guaranteed to Be Used
 
-“Tính năng đã release” là bằng chứng quan trọng về **khả năng đã được cung cấp**, nhưng không đồng nghĩa người dùng biết đến, tiếp cận hoặc sử dụng nó.
+"Feature released" is important evidence of **capability provided**, but does not mean users know about it, can access it, or use it.
 
-Một nhóm có thể giao đúng 10 tính năng trong kế hoạch nhưng chỉ 2 tính năng mang lại hành vi mong muốn. Đó không nhất thiết là bằng chứng mọi hoạt động khác vô ích: các hạng mục khám phá hoặc hạ tầng có thể giảm rủi ro. Tuy nhiên, nhóm cần **phân biệt đầu ra có chủ đích với giá trị đã được chứng minh**.
+A team might deliver all 10 planned features while only 2 produce the desired behavior. That is not necessarily proof that all other work was useless: discovery or infrastructure items may reduce risk. Still, teams must **distinguish intentional outputs from proven value**.
 
-### 2.3. Outcome không nhất thiết là doanh thu
+### 2.3. Outcome Does Not Necessarily Mean Revenue
 
-Outcome có thể là:
+An outcome can be:
 
-- Người học tìm được nội dung mong muốn dễ hơn.
-- Người dùng hoàn tất một tác vụ với ít bước và ít lỗi hơn.
-- Đội hỗ trợ giảm thời gian xử lý yêu cầu nhờ dữ liệu chính xác.
-- Khách hàng duy trì sử dụng vì dịch vụ đáng tin hơn.
-- Một nhóm người dùng trước đây gặp rào cản nay có thể dùng sản phẩm.
-- Nhân viên vận hành phục hồi sự cố nhanh và an toàn hơn.
+- Learners find desired content more easily.
+- Users complete a task in fewer steps with fewer errors.
+- Support reduces ticket handling time thanks to accurate data.
+- Customers retain usage because the service is more reliable.
+- A user group that previously faced barriers can now use the product.
+- Operations staff recover from incidents faster and more safely.
 
-Điểm chung là **trạng thái hoặc hành vi thực tế thay đổi**, không chỉ xuất hiện một artifact mới.
+The common thread is that **actual state or behavior changes**, not merely that a new artifact appears.
 
-### 2.4. Impact thường rộng và khó quy về một tính năng
+### 2.4. Impact Is Usually Broad and Hard to Attribute to One Feature
 
-“Nâng cao năng lực lập trình của người học” là mục tiêu dài hạn. Tỷ lệ quay lại học có thể đóng góp, nhưng còn nhiều yếu tố: chất lượng nội dung, thời gian rảnh, động lực, hỗ trợ giảng viên, năng lực đầu vào và điều kiện thiết bị.
+"Improving learners' programming competence" is a long-term goal. Study-return rate may contribute, yet many factors matter: content quality, free time, motivation, instructor support, starting skill level, and device conditions.
 
-Vì vậy, khi đánh giá impact, nhóm nên nói **“góp phần vào”** thay vì mặc định **“tính năng X gây ra toàn bộ tác động Y”**.
+Therefore, when evaluating impact, teams should say **"contributes to"** rather than assuming **"feature X caused all of impact Y."**
 
-## 3. Chuỗi nhân quả: công việc là giả thuyết, không phải bảo chứng
+## 3. Causal Chain: Work Is a Hypothesis, Not a Guarantee
 
-Một **logic model** nối các tầng để biểu diễn giả thuyết tại sao những việc đang làm có thể dẫn đến giá trị:
+A **logic model** connects the levels to represent the hypothesis of why current work might lead to value:
 
 ~~~mermaid
 flowchart LR
-    A["Input: người, thời gian, dữ liệu"] --> B["Activity: nghiên cứu, xây, kiểm thử"]
-    B --> C["Output: khả năng được bàn giao"]
-    C --> D["Outcome: hành vi/trải nghiệm thay đổi"]
-    D --> E["Impact: lợi ích dài hạn"]
-    F["Giả định: người dùng biết và dùng tính năng"] -.-> D
-    G["Điều kiện ngoài: nội dung, thiết bị, thời gian học"] -.-> E
-    D --> H["Phản hồi, điều chỉnh Product Backlog"]
+    A["Input: people, time, data"] --> B["Activity: research, build, test"]
+    B --> C["Output: delivered capability"]
+    C --> D["Outcome: changed behavior/experience"]
+    D --> E["Impact: long-term benefit"]
+    F["Assumption: users notice and use feature"] -.-> D
+    G["External conditions: content, devices, study time"] -.-> E
+    D --> H["Feedback, adjust Product Backlog"]
     H --> B
 ~~~
 
-Những mũi tên là **giả thuyết cần kiểm tra**, không phải quan hệ nhân quả chắc chắn.
+The arrows represent **hypotheses to test**, not guaranteed cause-and-effect.
 
-Ví dụ:
+For example:
 
-> Nếu chúng ta bổ sung nút “Tiếp tục học” dễ tìm (output), học viên sẽ bớt mất công tìm bài đang học và quay lại buổi học thường xuyên hơn (outcome), qua đó góp phần tăng tiến độ và chất lượng hoàn thành lộ trình trong dài hạn (impact).
+> If we add an easy-to-find "Continue Learning" button (output), learners will spend less effort locating their in-progress lesson and return to study sessions more often (outcome), thereby contributing to higher learning-path completion progress and quality over the long term (impact).
 
-Giả thuyết này chỉ đúng nếu nhiều điều kiện cùng được đáp ứng:
+This hypothesis only holds if multiple conditions are simultaneously met:
 
-1. Học viên thực sự gặp trở ngại khi tìm lại bài.
-2. Nút mới được nhìn thấy và hiểu đúng.
-3. Tiến độ được lưu chính xác, không đưa tới bài sai.
-4. Tính năng đủ nhanh, có khả năng truy cập và an toàn.
-5. Việc quay lại bài đóng góp vào khả năng học tiếp, không chỉ tạo thêm lượt click.
-6. Những yếu tố khác không triệt tiêu lợi ích, chẳng hạn nội dung kém phù hợp.
+1. Learners genuinely struggled to find their previous lesson.
+2. The new button is seen and understood correctly.
+3. Progress is saved accurately and does not route to the wrong lesson.
+4. The feature is fast enough, accessible, and secure.
+5. Returning to the lesson contributes to continuing study, not just extra clicks.
+6. Other factors do not cancel out the benefit, such as poorly matched content.
 
-### 3.1. Thất bại ở một mũi tên cần quyết định khác nhau
+### 3.1. Failures at Different Arrows Require Different Decisions
 
-| Điểm thất bại | Dấu hiệu | Câu hỏi nên hỏi |
+| Failure point | Signs | Questions to ask |
 |---|---|---|
-| **Activity → Output** | Nhiều cuộc họp/PR nhưng tính năng không dùng được. | Nút thắt ở hiểu yêu cầu, WIP, tích hợp, chất lượng hay phụ thuộc? |
-| **Output → Outcome** | Đã release nhưng ít người thấy/dùng, hành vi không đổi. | Người dùng có đúng vấn đề đó không? Giải pháp có dễ tìm và dễ hiểu? |
-| **Outcome → Impact** | Lượt quay lại tăng nhưng năng lực học hoặc giữ chân không cải thiện. | Outcome đang đo có đúng là đòn bẩy cho mục tiêu dài hạn? |
-| **Đo lường → Kết luận** | Dashboard tăng nhưng dữ liệu không đáng tin. | Có lỗi instrument, đổi mẫu số, thay đổi định nghĩa, seasonality hoặc selection bias? |
+| **Activity → Output** | Many meetings/PRs yet no usable feature. | Is the bottleneck understanding requirements, WIP, integration, quality, or dependencies? |
+| **Output → Outcome** | Released, yet few see/use it and behavior does not change. | Do users actually have that problem? Is the solution discoverable and clear? |
+| **Outcome → Impact** | Return visits rise yet learning competence or retention does not improve. | Is the measured outcome truly a lever for the long-term goal? |
+| **Measurement → Conclusion** | Dashboard rises yet data is untrustworthy. | Are there instrumentation bugs, denominator shifts, definition changes, seasonality, or selection bias? |
 
-Tư duy này giúp đội **chọn thí nghiệm tiếp theo** thay vì phản ứng tự động bằng cách bổ sung thêm nhiều ticket tính năng.
+This thinking helps the team **choose the next experiment** instead of reflexively adding more feature tickets.
 
-## 4. Cách nhận diện một chỉ số thuộc tầng nào
+## 4. How to Identify Which Level a Metric Belongs To
 
-Đừng phân loại chỉ dựa trên tên chỉ số. Hãy hỏi **đối tượng, hiện tượng và quyết định** mà chỉ số thể hiện.
+Do not classify solely by a metric's name. Ask about the **subject, phenomenon, and decision** the metric represents.
 
-### 4.1. Bốn câu hỏi kiểm tra nhanh
+### 4.1. Four Quick Check Questions
 
-1. **Hoạt động:** “Con số này cho biết chúng ta đã thực hiện bao nhiêu việc hay dành bao nhiêu nỗ lực?”
-2. **Đầu ra:** “Con số này đếm những thứ hoặc khả năng cụ thể đã được tạo, bàn giao hay cung cấp?”
-3. **Kết quả:** “Con số này cho thấy ai đó đang làm được điều gì khác trước hoặc nhận lợi ích trực tiếp nào?”
-4. **Tác động:** “Con số này phản ánh lợi ích rộng hơn, bền vững hơn đối với mục tiêu chiến lược hoặc cộng đồng?”
+1. **Activity:** "Does this number tell how much work we did or how much effort we spent?"
+2. **Output:** "Does this number count concrete things or capabilities created, delivered, or provided?"
+3. **Outcome:** "Does this number show someone is able to do something differently than before or receives a direct benefit?"
+4. **Impact:** "Does this number reflect a broader, more durable benefit toward strategic or community goals?"
 
-Ví dụ “số bài học đã viết” là output; “người học hiểu được kiến thức và áp dụng đúng” là outcome; “năng lực nghề nghiệp được cải thiện bền vững” có thể là impact.
+For instance, "number of lessons written" is an output; "learners understanding concepts and applying them correctly" is an outcome; "sustainably improved career capability" can be an impact.
 
-### 4.2. Cùng một phép đo có thể đổi vai trò theo mục tiêu
+### 4.2. The Same Measurement Can Change Roles by Goal
 
-**Số lượt sử dụng tính năng** thường là một tín hiệu adoption, đôi khi được dùng làm **outcome gần** nếu mục tiêu là thúc đẩy người dùng thực hiện một hành vi cụ thể. Nhưng nếu mục tiêu thật là giúp học viên hoàn thành bài nhanh hơn, lượt click chỉ là **proxy (chỉ số đại diện)** và có thể tăng vì giao diện rối.
+**Feature usage count** is typically an adoption signal, sometimes treated as a **near-term outcome** if the goal is encouraging users to perform a specific behavior. Yet if the real goal is helping learners finish lessons faster, clicks are merely a **proxy** and might increase because the UI is confusing.
 
-**Thời gian xử lý yêu cầu của đội hỗ trợ** có thể là outcome của một cải tiến công cụ nội bộ, nhưng chỉ là một chỉ số vận hành đối với mục tiêu rộng hơn như trải nghiệm khách hàng.
+**Support team ticket-handling time** can be an outcome for an internal tooling improvement, yet only an operational metric relative to a broader goal like customer experience.
 
-Vì vậy, khi phân loại, cần nêu **mục tiêu và ranh giới hệ thống**, không cố đưa mọi metric vào đúng một ô bất biến.
+Thus, when classifying, state the **goal and system boundaries** rather than forcing every metric into an immutable box.
 
-## 5. Ví dụ xuyên suốt: tính năng “Tiếp tục học”
+## 5. End-to-End Example: The "Continue Learning" Feature
 
-### 5.1. Vấn đề sản phẩm
+### 5.1. Product Problem
 
-Một nền tảng học nhận phản hồi rằng học viên hay bỏ dở lộ trình vì sau vài ngày họ không nhớ bài đang học. Nhóm muốn giảm ma sát khi quay lại, nhưng chưa chắc đây là nguyên nhân chính gây bỏ học.
+A learning platform receives feedback that learners often abandon learning paths because after a few days they forget which lesson they were on. The team wants to reduce return friction, though it is not yet certain this is the main cause of drop-off.
 
-**Product Goal minh họa:**
+**Illustrative Product Goal:**
 
-> Giúp người học duy trì tiến độ theo lộ trình phù hợp, thông qua việc quay lại nội dung dang dở dễ dàng và đáng tin cậy.
+> Help learners maintain progress along a suitable path by returning to in-progress content easily and reliably.
 
-Một giả thuyết:
+A hypothesis:
 
-> Nếu hệ thống hiển thị đúng bài gần nhất và cho phép tiếp tục trong một thao tác rõ ràng, tỷ lệ học viên quay lại học trong tuần sau khi gián đoạn sẽ tăng.
+> If the system displays the exact most recent lesson and lets learners resume in one clear action, the rate of learners returning to study within a week after a break will increase.
 
-### 5.2. Bảng phân biệt bốn tầng
+### 5.2. Four-Level Breakdown Table
 
-| Tầng | Ví dụ | Đơn vị đo minh họa |
+| Level | Example | Illustrative unit of measure |
 |---|---|---|
-| **Input** | Hai kỹ sư, một nhà thiết kế, dữ liệu tiến độ hợp lệ, môi trường thử. | Năng lực và nguồn lực khả dụng, không phải điểm thành công. |
-| **Activity** | Phỏng vấn 12 học viên, thử nguyên mẫu, viết API, kiểm thử truy cập, chạy CI. | Số cuộc phỏng vấn, số hoạt động nghiên cứu/kiểm tra. |
-| **Output** | Thành phần “Tiếp tục học” đã đạt DoD, được mở cho nhóm thử. | Tính năng sẵn sàng, % người được cung cấp khả năng. |
-| **Outcome gần** | Người học tìm được bài cũ nhanh hơn, ít phải tìm lại nội dung. | Trung vị thời gian tới bài cũ, tỷ lệ hoàn thành tác vụ. |
-| **Outcome sản phẩm** | Nhiều học viên đủ điều kiện thực sự quay lại học trong 7 ngày. | Tỷ lệ quay lại học có ý nghĩa theo cohort. |
-| **Impact** | Người học duy trì quá trình học, tăng mức hoàn thành/chất lượng học và giá trị lâu dài. | Thay đổi kết quả học tập, duy trì bền vững, chỉ số chiến lược phù hợp. |
+| **Input** | Two engineers, one designer, valid progress data, test environment. | Available capacity and resources, not a success score. |
+| **Activity** | Interview 12 learners, test prototypes, write API, accessibility test, run CI. | Interview count, research/verification activities. |
+| **Output** | "Continue Learning" component meets DoD, enabled for trial group. | Feature readiness, % given access to capability. |
+| **Near-term outcome** | Learners locate prior lesson faster, fewer wrong-lesson searches. | Median time to prior lesson, task completion rate. |
+| **Product outcome** | More eligible learners genuinely return to learn within 7 days. | Meaningful return-to-study rate by cohort. |
+| **Impact** | Learners sustain study, improving path completion/learning quality and long-term value. | Learning-result changes, durable retention, appropriate strategic metrics. |
 
-Ví dụ này tách **outcome gần và outcome xa hơn** để làm rõ rằng ngay trong tầng kết quả có nhiều mức. Impact thường là đích dài hạn, không phải thứ có thể tuyên bố sau một tuần phát hành.
+This example separates **near-term and further outcomes** to clarify that even within the outcome layer there are multiple depths. Impact is usually a long-term destination, not something claimable one week after release.
 
-### 5.3. Điều gì chưa được chứng minh?
+### 5.3. What Remains Unproven?
 
-Dù tính năng đã xuất hiện và tỷ lệ click cao:
+Even if the feature appears and click rates are high:
 
-- Click có thể tăng vì nút nằm nổi bật hơn, nhưng học viên vẫn thoát ngay.
-- Học viên có thể quay lại vì đang có kỳ thi hoặc thông báo mới, không chỉ nhờ tính năng.
-- Những người đã có động lực cao có thể là nhóm duy nhất sử dụng nút.
-- Số phiên tăng nhưng thời lượng học có ý nghĩa hoặc kết quả bài kiểm tra không tăng.
-- Người dùng dùng bàn phím hoặc thiết bị cũ có thể không truy cập được tính năng.
+- Clicks may rise because the button is more prominent, while learners still exit immediately.
+- Learners may return because of upcoming exams or new notifications, not only the feature.
+- Already highly motivated users might be the only ones using the button.
+- Session counts rise while meaningful study duration or quiz scores do not.
+- Keyboard or older-device users may be unable to access the feature.
 
-**Output hoàn thành là một bước quan trọng, nhưng chưa phải bằng chứng đủ cho outcome hoặc impact.**
+**A completed output is an important step, but not sufficient proof of outcome or impact.**
 
-## 6. Cách viết mục tiêu theo outcome thay vì danh sách việc làm
+## 6. Writing Outcome-Oriented Goals Instead of Task Lists
 
-So sánh hai cách diễn đạt:
+Compare two phrasings:
 
-**Cách A — tập trung hoạt động/đầu ra:**
+**Approach A — activity/output focused:**
 
-> Trong tháng này tổ chức 10 buổi phỏng vấn, hoàn tất 15 story và phát hành nút “Tiếp tục học”.
+> This month hold 10 interviews, finish 15 stories, and launch the "Continue Learning" button.
 
-**Cách B — tập trung kết quả:**
+**Approach B — outcome focused:**
 
-> Trong hai nhóm học viên đủ điều kiện, tăng tỷ lệ quay lại một bài đang học trong vòng 7 ngày từ baseline đã xác nhận lên mức mục tiêu, đồng thời không làm tăng lỗi khôi phục tiến độ hoặc rào cản khả năng truy cập.
+> Across two eligible learner cohorts, increase the rate of returning to an in-progress lesson within 7 days from the verified baseline to the target level, without increasing progress-recovery errors or accessibility barriers.
 
-Cách B gần với giá trị hơn, nhưng cần được **lượng hóa từ dữ liệu đáng tin và được điều chỉnh phù hợp với thực tế**. Không nên tự đặt một mục tiêu cao tùy ý rồi ép nhóm “đạt bằng mọi cách”.
+Approach B is closer to value, yet must be **quantified from trustworthy data and adjusted to reality**. Do not invent an arbitrarily high target and force the team to "hit it at all costs."
 
-### 6.1. Outcome tốt cần có ba lớp thông tin
+### 6.1. A Good Outcome Needs Three Layers of Information
 
-1. **Ai?** Nhóm người dùng hoặc đối tượng nào?
-2. **Thay đổi gì?** Hành vi, trải nghiệm hay trạng thái nào cần cải thiện?
-3. **Trong điều kiện nào?** Khoảng thời gian, baseline, mức mục tiêu và ràng buộc chất lượng.
+1. **Who?** Which user group or subject?
+2. **What changes?** Which behavior, experience, or state should improve?
+3. **Under what conditions?** Timeframe, baseline, target level, and quality constraints.
 
-Ví dụ:
+For example:
 
-> Với học viên đang có một khóa học dang dở và có quyền tiếp cận khóa đó, tăng tỷ lệ hoàn thành ít nhất một hoạt động học có ý nghĩa trong bảy ngày sau khi quay lại, so với cohort baseline phù hợp, mà không tăng lỗi mất tiến độ.
+> For learners with an in-progress course and valid access permissions, increase the rate of completing at least one meaningful learning activity within seven days after returning, compared to an appropriate baseline cohort, without increasing progress-loss errors.
 
-Ở đây **hoạt động học có ý nghĩa** phải được định nghĩa, chẳng hạn học viên hoàn thành một đơn vị nội dung hoặc một bài luyện tập có xác minh. Nếu chỉ đếm việc mở trang, hành vi có thể chưa phản ánh học tập.
+Here, **meaningful learning activity** must be defined—for instance, completing a content unit or a verified practice exercise. Counting mere page opens may not reflect actual learning.
 
-### 6.2. Tách giả thuyết giải pháp khỏi mục tiêu
+### 6.2. Separate Solution Hypotheses from the Goal
 
-Mục tiêu: *giúp học viên quay lại học có ý nghĩa*.
+Goal: *help learners return to meaningful study*.
 
-Giả thuyết giải pháp A: nút “Tiếp tục học”.
+Solution hypothesis A: "Continue Learning" button.
 
-Giả thuyết giải pháp B: email nhắc học tùy chọn, đúng thời điểm.
+Solution hypothesis B: optional, well-timed study reminder email.
 
-Giả thuyết giải pháp C: sửa lỗi khôi phục tiến độ.
+Solution hypothesis C: fixing progress-recovery bugs.
 
-Nếu dữ liệu cho thấy B hoặc C giải quyết vấn đề tốt hơn A, đội có thể đổi Product Backlog mà không đánh mất **mục tiêu outcome**. Đây là khác biệt quan trọng giữa **cam kết vào vấn đề và kết quả** với **cứng nhắc cam kết vào một tính năng đã chọn từ trước**.
+If data shows B or C solves the problem better than A, the team can change the Product Backlog without losing the **outcome goal**. This is the key difference between **committing to a problem and outcome** versus **rigidly committing to a pre-selected feature**.
 
-## 7. Chỉ số Agile thường gặp nằm ở tầng nào?
+## 7. Where Do Common Agile Metrics Sit Across the Levels?
 
-Scrum, Kanban, XP và DevOps cung cấp nhiều phép đo hữu ích cho **khả năng giao việc, chất lượng và độ tin cậy**. Phần lớn chúng **không tự động là outcome người dùng**.
+Scrum, Kanban, XP, and DevOps provide many useful measurements for **delivery capability, quality, and reliability**. Most of them **are not automatically user outcomes**.
 
-| Chỉ số | Thường mô tả | Dùng để hỏi | Không chứng minh |
+| Metric | Typically describes | Used to ask | Does not prove |
 |---|---|---|---|
-| **Số cuộc họp/phỏng vấn** | Hoạt động khám phá hoặc phối hợp. | Đã thực hiện những hoạt động học hỏi nào? | Hiểu đúng vấn đề hoặc có tác động. |
-| **Số commit/PR** | Dấu vết hoạt động phát triển. | Dòng thay đổi mã và nhu cầu rà soát ra sao? | Năng suất hoặc chất lượng của con người. |
-| **Số PBI/story Done** | Đầu ra công việc đạt điều kiện hoàn thành. | Có bao nhiêu hạng mục đã hoàn tất theo chính sách? | Giá trị thực hoặc hành vi người dùng thay đổi. |
-| **Velocity/story points** | Tín hiệu hỗ trợ lập kế hoạch trong một nhóm dùng ước lượng. | Có thể dự báo năng lực tương đối của chính nhóm trong bối cảnh ổn định không? | So sánh hiệu suất giữa đội hoặc outcome. |
-| **Throughput** | Số work item hoàn thành trong một khoảng thời gian. | Dòng hoàn tất việc có ổn định không? | Những work item đó có tạo đúng giá trị không. |
-| **Cycle time** | Thời gian từ lúc công việc bắt đầu xử lý đến Done theo định nghĩa. | Nút thắt hoặc chờ đợi nằm ở đâu? | Tác động dài hạn của sản phẩm. |
-| **Work in Progress (WIP)** | Số hạng mục đang ở trạng thái dở dang. | Đội có mở quá nhiều việc không? | Người dùng đã đạt mục tiêu hay chưa. |
-| **Work item age** | Tuổi của hạng mục chưa Done. | Việc nào đang có nguy cơ chậm bất thường? | Một tính năng hoàn thành sẽ thành công. |
-| **Deployment frequency** | Tần suất triển khai theo định nghĩa đo. | Dòng đưa thay đổi vào môi trường sử dụng có linh hoạt không? | Người dùng có dùng và nhận giá trị không. |
-| **Lead time for changes** | Thời gian từ thay đổi mã đến production theo phạm vi DORA thường dùng. | Chờ ở khâu build/kiểm thử/triển khai ra sao? | Tổng thời gian từ nhu cầu đến outcome. |
-| **Change failure / recovery** | Độ ổn định của thay đổi và khả năng phục hồi. | Việc triển khai có an toàn và đáng tin không? | Tính năng tạo đúng lợi ích mong muốn. |
-| **Tỷ lệ quay lại học có ý nghĩa** | Outcome hành vi trong phạm vi đo. | Học viên đã quay lại học nhiều hơn chưa? | Chính tính năng đang xét chắc chắn gây ra thay đổi. |
-| **Năng lực học duy trì sau một thời gian** | Có thể phản ánh impact trong phạm vi nghiên cứu đủ tin cậy. | Người học có tiến bộ bền vững không? | Không thể khẳng định nguyên nhân nếu thiếu thiết kế đánh giá. |
+| **Meeting/interview count** | Discovery or coordination activity. | What learning activities were conducted? | Understanding the right problem or having impact. |
+| **Commit/PR count** | Trace of development activity. | How is code flow and review demand behaving? | Human productivity or quality. |
+| **Done PBI/story count** | Work output meeting completion criteria. | How many items finished under policy? | Real value or changed user behavior. |
+| **Velocity/story points** | Planning signal inside a team using estimation. | Can the team's relative capacity be forecasted in a stable context? | Cross-team performance comparison or outcomes. |
+| **Throughput** | Work items completed in a period. | Is completion flow stable? | Whether those work items created the right value. |
+| **Cycle time** | Time from work starting to Done per definition. | Where are bottlenecks or waits? | Long-term product impact. |
+| **Work in Progress (WIP)** | Items currently in an unfinished state. | Is the team starting too much work? | Whether users achieved their goal. |
+| **Work item age** | Age of an item not yet Done. | Which item is at risk of unusual delay? | That a finished feature will succeed. |
+| **Deployment frequency** | Deployment cadence per measurement definition. | How flexible is shipping changes to the target environment? | Whether users use it and get value. |
+| **Lead time for changes** | Time from code change to production per common DORA scope. | How is waiting across build/test/deploy? | Total time from need to outcome. |
+| **Change failure / recovery** | Change stability and recovery capability. | Are deployments safe and reliable? | Whether the feature creates desired benefits. |
+| **Meaningful study-return rate** | Behavioral outcome within measurement scope. | Are learners returning to study more? | That the specific feature alone caused the change. |
+| **Sustained learning competence over time** | May reflect impact within a sufficiently credible study scope. | Are learners progressing sustainably? | Cannot claim causality without proper evaluation design. |
 
-### 7.1. Flow metrics là năng lực hỗ trợ giá trị
+### 7.1. Flow Metrics Are Value-Enabling Capabilities
 
-Kanban quan tâm đến việc **hiển thị công việc, quản lý WIP và dòng hoàn thành**. Nếu cycle time giảm, team có thể nhận phản hồi nhanh hơn hoặc sửa lỗi sớm hơn; đây là năng lực quan trọng giúp tạo outcome. Nhưng **cycle time giảm không đồng nghĩa outcome tăng**.
+Kanban focuses on **visualizing work, managing WIP, and completion flow**. If cycle time drops, a team can gather feedback faster or fix defects sooner; this is an important capability enabling outcomes. Yet **lower cycle time does not equal higher outcomes**.
 
-Ví dụ, nhóm hoàn thành các story nhỏ nhanh hơn 30% nhưng chỉ làm những thay đổi ít ai cần. Dòng công việc đã hiệu quả hơn theo một phép đo, còn **hiệu lực của lựa chọn sản phẩm** vẫn cần cải tiến.
+For example, a team finishes small stories 30% faster while building changes few people need. Workflow became more efficient by one measure, while **effectiveness of product choices** still needs improvement.
 
-### 7.2. Velocity không phải thước đo giá trị
+### 7.2. Velocity Is Not a Measure of Value
 
-**Story point** thường mô tả một ước lượng tương đối mang tính địa phương của một nhóm; các nhóm có cách ước lượng và chia PBI khác nhau.
+**Story points** typically describe a local relative estimate within one team; different teams estimate and split PBIs differently.
 
-Tăng velocity từ 30 lên 45 có thể do:
+An increase in velocity from 30 to 45 could stem from:
 
-- Nhóm học cách chia story nhỏ hơn.
-- Thay đổi quy tắc ước lượng.
-- Hạng mục giai đoạn mới ít phức tạp hơn.
-- Đội thực sự giảm blocker.
-- Chất lượng bị hạ để đánh dấu Done nhiều hơn.
+- The team learning to split stories smaller.
+- Changing estimation rules.
+- New phase items being less complex.
+- Actually removing blockers.
+- Lowering quality to mark more items Done.
 
-Không thể kết luận “giá trị tăng 50%” từ con số đó. **Không nên dùng velocity để xếp hạng các đội hoặc áp chỉ tiêu năng suất cá nhân**.
+You cannot conclude "value rose 50%" from that number. **Do not use velocity to rank teams or impose individual productivity quotas.**
 
-### 7.3. Chất lượng và độ tin cậy thường là guardrails
+### 7.3. Quality and Reliability Are Often Guardrails
 
-Một chỉ số như tỷ lệ lỗi dữ liệu, số sự cố nghiêm trọng hoặc thời gian khôi phục có thể là **outcome của một chương trình cải tiến độ tin cậy**. Trong tính năng “Tiếp tục học”, các chỉ số đó thường đóng vai trò **guardrail**: bảo đảm việc tăng tương tác không đi kèm giảm an toàn và chất lượng.
+Metrics like data error rate, severe incident count, or recovery time can be an **outcome of a reliability improvement program**. In the "Continue Learning" feature, those metrics typically act as **guardrails**: ensuring higher engagement does not come at the expense of safety and quality.
 
-Phân loại phụ thuộc **câu hỏi quản trị cụ thể**, không chỉ tên metric.
+Classification depends on the **specific governance question**, not just the metric's name.
 
-## 8. Tách chỉ số dẫn dắt và chỉ số kết quả khỏi bốn tầng
+## 8. Separating Leading and Lagging Indicators from the Four Levels
 
-Hai cặp khái niệm thường bị trộn lẫn:
+Two pairs of concepts are frequently conflated:
 
-- **Activity–Output–Outcome–Impact:** mô tả **vị trí trong chuỗi tạo giá trị**.
-- **Leading–Lagging indicators:** mô tả **tín hiệu giúp dự báo hoặc phản ánh kết quả**, tùy quan hệ và khoảng thời gian được xét.
+- **Activity–Output–Outcome–Impact:** describes **position in the value-creation chain**.
+- **Leading–Lagging indicators:** describes **signals that predict or reflect results**, depending on the relationship and timeframe examined.
 
-Chúng không phải hai cách đặt tên cho cùng một thứ.
+They are not two names for the same thing.
 
-| Ví dụ | Tầng thường gặp | Có thể là tín hiệu dẫn dắt hoặc trễ đối với mục tiêu nào? |
+| Example | Typical level | Leading or lagging signal for which goal? |
 |---|---|---|
-| Thời gian phản hồi phỏng vấn người dùng | Hoạt động/quá trình. | Có thể dẫn dắt thời gian hoàn tất khám phá, nhưng chưa chứng minh nhu cầu đúng. |
-| Tỷ lệ học viên thấy nút “Tiếp tục học” | Mức tiếp cận đầu ra/đầu vào của hành vi. | Dẫn dắt khả năng dùng nút, không chắc dẫn dắt học tập. |
-| Tỷ lệ hoàn thành một hoạt động học sau khi quay lại | Outcome. | Kết quả của trải nghiệm hiện tại; có thể là chỉ báo sớm cho hoàn thành lộ trình. |
-| Tỷ lệ hoàn thành lộ trình sau vài tháng | Outcome dài hạn hoặc impact tùy mô hình. | Lagging so với thay đổi giao diện tuần này. |
-| Tỷ lệ lỗi mất tiến độ | Chất lượng/guardrail. | Phản ánh lỗi đã xảy ra; cũng cảnh báo sớm cho nguy cơ bỏ học. |
+| User interview turnaround time | Activity/process. | Can lead discovery completion time, does not yet prove the right need. |
+| Share of learners seeing "Continue Learning" button | Output reach / behavioral entry. | Leads button usage likelihood, not necessarily learning. |
+| Completion rate of a learning activity after returning | Outcome. | Result of the current experience; can be an early indicator for path completion. |
+| Learning path completion rate after several months | Long-term outcome or impact depending on model. | Lagging relative to this week's UI change. |
+| Progress-loss error rate | Quality/guardrail. | Reflects errors that occurred; also an early warning for dropout risk. |
 
-Một chỉ số chỉ nên gọi là **leading indicator** khi có giả thuyết hoặc bằng chứng hợp lý về việc nó giúp dự báo điều mong muốn. Nếu không, “leading” chỉ là nhãn gây cảm giác chắc chắn.
+A metric should only be called a **leading indicator** when there is a reasonable hypothesis or evidence that it helps predict the desired result. Otherwise, "leading" is just a label creating false certainty.
 
-### 8.1. Tín hiệu sớm không được thay đích đến
+### 8.1. Early Signals Must Not Replace the Destination
 
-Ví dụ, số người click “Tiếp tục học” tăng ngay trong ngày đầu. Nó là tín hiệu hữu ích để biết tính năng có được phát hiện. Nhưng nếu sau đó người học không bắt đầu hoặc hoàn thành bài nào, nhóm cần thay đổi cách hiểu: **click không phải mục tiêu cuối**.
+For instance, clicks on "Continue Learning" surge on day one. That is a useful signal that the feature is discoverable. Yet if learners do not subsequently start or finish any lesson, the team must revise its understanding: **clicks are not the end goal**.
 
-## 9. Định nghĩa phép đo outcome đủ rõ để hai người tính giống nhau
+## 9. Defining Outcome Metrics Clearly Enough for Two People to Compute the Same Number
 
-Một câu như “tăng tỷ lệ quay lại học” chưa đủ để thiết kế đo lường. Cần xác định:
+A phrase like "increase study-return rate" is not clear enough to design measurement. Specify:
 
-1. **Đối tượng:** học viên nào đủ điều kiện được tính?
-2. **Sự kiện:** thế nào là “quay lại”, “học” và “hoàn thành”?
-3. **Mẫu số:** tất cả người đăng ký, người có bài dang dở, người đủ điều kiện nhìn thấy tính năng hay người đã click?
-4. **Tử số:** ai thực sự đạt điều kiện kết quả?
-5. **Khoảng thời gian:** 1 ngày, 7 ngày, 28 ngày hay sau một đợt học?
-6. **Cohort:** nhóm người dùng được xác định theo thời điểm hoặc đặc điểm nào?
-7. **Ngoại lệ:** tài khoản thử, bot, người học đã hoàn tất khóa, lỗi mất tracking?
-8. **Phân khúc:** thiết bị, nhóm học, trải nghiệm có công nghệ hỗ trợ, trình độ hoặc kênh truy cập liên quan?
-9. **Nguồn và độ tin cậy:** sự kiện được ghi ở client hay server, có mất/trùng dữ liệu không?
-10. **Quyết định:** kết quả này sẽ dẫn tới hành động gì?
+1. **Subject:** Which learners are eligible to be counted?
+2. **Events:** What counts as "return," "study," and "complete"?
+3. **Denominator:** All enrollees, people with in-progress lessons, people eligible to see the feature, or people who clicked?
+4. **Numerator:** Who actually met the result criteria?
+5. **Timeframe:** 1 day, 7 days, 28 days, or after a study term?
+6. **Cohort:** How is the user group defined by time or attributes?
+7. **Exclusions:** Test accounts, bots, learners who already finished the course, lost-tracking cases?
+8. **Segments:** Device, course group, assistive-technology experience, proficiency level, or relevant access channel?
+9. **Source and reliability:** Are events logged client-side or server-side; can data be lost or duplicated?
+10. **Decision:** What action will this result drive?
 
-### 9.1. Ví dụ một định nghĩa vận hành
+### 9.1. Example Operational Definition
 
-**Tên chỉ số:** Tỷ lệ học viên quay lại học có ý nghĩa trong 7 ngày.
+**Metric name:** 7-day meaningful study-return rate.
 
-**Đối tượng:** học viên đã xác thực, có ít nhất một bài đang học nhưng chưa hoàn thành, có quyền tiếp cận nội dung và thuộc cohort được đo.
+**Subject:** Authenticated learners with at least one started but unfinished lesson, valid content access, and belonging to the measured cohort.
 
-**Tử số:** số học viên thuộc cohort hoàn thành ít nhất một hoạt động học được xác minh trong vòng 7 ngày kể từ mốc kích hoạt được định nghĩa.
+**Numerator:** Number of cohort learners completing at least one verified learning activity within 7 days of the defined trigger point.
 
-**Mẫu số:** tổng số học viên đủ điều kiện trong cohort tại mốc kích hoạt; mỗi người chỉ tính một lần.
+**Denominator:** Total eligible learners in the cohort at the trigger point; each person counted once.
 
-**Không tính:** tài khoản kiểm thử, robot, người không còn quyền với nội dung hoặc trường hợp không có dữ liệu đáng tin theo chính sách.
+**Exclusions:** Test accounts, bots, users who lost content access, or cases lacking reliable data per policy.
 
-**Phân khúc cần xét:** thiết bị, phiên bản giao diện, loại khóa, thời gian đã ngừng học, nhóm có/không có khả năng dùng tính năng.
+**Segments to check:** Device, UI version, course type, pause duration, and groups with/without access to the feature.
 
-**Cảnh báo đo lường:** sự kiện chỉ được gửi từ frontend có thể bị thiếu vì mạng gián đoạn; sự kiện “đã mở trang” không đủ chứng minh có học.
+**Measurement warning:** Events sent solely from the frontend may be lost due to network drops; a "page opened" event does not prove learning took place.
 
-### 9.2. Tử số–mẫu số phải thuộc cùng một quần thể
+### 9.2. Numerator and Denominator Must Belong to the Same Population
 
-Nếu tử số đếm học viên **đã click** rồi quay lại, còn mẫu số đếm **toàn bộ học viên đăng ký**, tỷ lệ có thể bị hiểu sai. Nếu mẫu số chỉ gồm những người click, nó đo **conversion sau click**, không đo outcome của toàn bộ nhóm người dùng đủ điều kiện.
+If the numerator counts learners who **clicked** and returned, while the denominator counts **all enrolled learners**, the rate can be misread. If the denominator includes only clickers, it measures **post-click conversion**, not the outcome across the whole eligible group.
 
-Không thể đổi mẫu số giữa hai kỳ rồi diễn giải sự tăng giảm như thay đổi hành vi thật.
+You cannot change the denominator between periods and interpret the shift as a real behavioral change.
 
-### 9.3. Mốc thời gian phải phù hợp hành vi
+### 9.3. Timeframes Must Match Behavior
 
-Một tính năng mở hôm qua không thể được đánh giá ngay bằng “tỷ lệ hoàn thành khóa trong 90 ngày”. Chỉ những cohort đã có **đủ thời gian quan sát** mới đủ điều kiện tính chỉ số 90 ngày.
+A feature launched yesterday cannot immediately be judged by "90-day course completion rate." Only cohorts with **sufficient observation time** qualify for the 90-day metric.
 
-Với cohort mới chưa đủ cửa sổ, nên công bố trạng thái **chưa trưởng thành (immature cohort)** hoặc chờ đủ dữ liệu, không trộn vào mẫu số rồi xem như thất bại.
+For newer cohorts that have not completed the window, report them as **immature cohorts** or wait for sufficient data rather than mixing them into the denominator and treating them as failures.
 
-## 10. Bài toán số liệu: cải thiện 8 điểm phần trăm nghĩa là gì?
+## 10. Numbers Exercise: What Does an 8-Percentage-Point Improvement Mean?
 
-Giả sử hai cohort tương đối tương đồng được theo dõi đủ 7 ngày:
+Suppose two relatively comparable cohorts are followed for a full 7 days:
 
-| Số liệu minh họa | Cohort trước | Cohort sau |
+| Illustrative figure | Before cohort | After cohort |
 |---|---:|---:|
-| Học viên đủ điều kiện | 1.000 | 1.000 |
-| Học viên quay lại học có ý nghĩa trong 7 ngày | 240 | 320 |
-| Tỷ lệ quay lại học | 24% | 32% |
+| Eligible learners | 1,000 | 1,000 |
+| Learners returning to meaningful study within 7 days | 240 | 320 |
+| Study-return rate | 24% | 32% |
 
-Tính toán:
+Calculations:
 
 ~~~text
-Tỷ lệ trước = 240 / 1.000 × 100% = 24%
-Tỷ lệ sau  = 320 / 1.000 × 100% = 32%
+Before rate = 240 / 1,000 × 100% = 24%
+After rate  = 320 / 1,000 × 100% = 32%
 
-Thay đổi tuyệt đối = 32% - 24% = 8 điểm phần trăm
-Thay đổi tương đối  = (32% - 24%) / 24% × 100%
-                   ≈ 33,3%
+Absolute change = 32% - 24% = 8 percentage points
+Relative change = (32% - 24%) / 24% × 100%
+               ≈ 33.3%
 ~~~
 
-Nói “tăng 8%” là **mơ hồ** và có thể không chính xác: tăng **8 điểm phần trăm** khác tăng **8 phần trăm tương đối**.
+Saying "up 8%" is **ambiguous** and potentially inaccurate: increasing by **8 percentage points** differs from increasing by **8 percent relatively**.
 
-### 10.1. Số liệu này chưa chứng minh nguyên nhân
+### 10.1. These Numbers Do Not Prove Causality
 
-Dù tỷ lệ tăng từ 24% lên 32%, vẫn chưa thể tuyên bố tính năng “Tiếp tục học” **đã gây ra** toàn bộ sự tăng đó. Giữa hai cohort có thể khác nhau về:
+Even though the rate rose from 24% to 32%, you still cannot claim "Continue Learning" **caused** all of that increase. Between two cohorts, differences could exist in:
 
-- Tỷ lệ học viên mới và học viên đã có thói quen học.
-- Độ khó của khóa học, chất lượng nội dung, lịch kiểm tra.
-- Hoạt động truyền thông hoặc nhắc học khác diễn ra đồng thời.
-- Thiết bị, kết nối mạng và mùa vụ.
-- Thay đổi cách ghi sự kiện hoặc điều kiện tính “hoạt động học”.
+- Share of new learners versus learners with established study habits.
+- Course difficulty, content quality, exam schedules.
+- Concurrent communications or study reminders.
+- Devices, network connectivity, and seasonality.
+- Changes in event logging or criteria for "learning activity."
 
-Tín hiệu đủ để **điều tra tiếp và cân nhắc mở rộng có kiểm soát**, nhưng quan hệ nhân quả cần thiết kế đo lường thích hợp hơn.
+The signal justifies **further investigation and considering controlled expansion**, while causal inference requires a more suitable evaluation design.
 
-### 10.2. Đếm người và đếm sự kiện khác nhau
+### 10.2. Counting People vs. Counting Events
 
-Nếu một học viên mở bài 15 lần, số lượt mở (**events**) tăng nhiều nhưng chỉ có **một học viên** được tính vào chỉ số tỷ lệ người quay lại. Cần nêu rõ đơn vị là **users, sessions, events hay orders**.
+If one learner opens a lesson 15 times, open **events** jump sharply yet only **one learner** counts toward the return-rate metric. Specify whether the unit is **users, sessions, events, or orders**.
 
-Với mục tiêu “người học được hỗ trợ”, chỉ đếm event có thể thiên về người hoạt động thường xuyên và che khuất nhóm học viên đang gặp trở ngại.
+For a goal like "learners helped," counting only events can skew toward heavy users and hide struggling learner groups.
 
-### 10.3. Phân biệt mức tăng và mức mục tiêu
+### 10.3. Distinguish Improvement from Target
 
-Baseline 24% là dữ liệu ban đầu. Mục tiêu 32% nếu được chọn có thể là một **target giả định**. Kết quả quan sát 32% là **actual**. Không nên trộn lẫn:
+The 24% baseline is initial data. A 32% target, if chosen, may be a **hypothetical target**. The observed 32% result is **actual**. Do not conflate:
 
-- **Baseline:** trạng thái trước để so sánh.
-- **Target:** điều mong muốn hoặc giả thuyết thành công.
-- **Actual:** giá trị quan sát được.
-- **Uncertainty:** mức không chắc chắn do mẫu, đo lường và yếu tố khác.
+- **Baseline:** Prior state for comparison.
+- **Target:** Desired goal or success hypothesis.
+- **Actual:** Observed value.
+- **Uncertainty:** Uncertainty due to sampling, measurement, and external factors.
 
-Đạt target vẫn cần kiểm tra guardrails và ý nghĩa kinh doanh; không đạt target có thể vẫn tạo ra học hỏi có giá trị.
+Hitting a target still requires checking guardrails and business meaning; missing a target can still generate valuable learning.
 
-## 11. Đo hành trình thay vì chỉ một tỷ lệ cuối
+## 11. Measuring the Journey Instead of Only a Final Rate
 
-Outcome có thể bị ảnh hưởng ở nhiều bước. **Funnel (phễu hành trình)** giúp xác định hạng mục nào đang tạo ma sát.
+An outcome can be affected at multiple steps. A **funnel** helps identify which stage creates friction.
 
-Ví dụ hành trình “Tiếp tục học”:
+Example "Continue Learning" journey:
 
 ~~~mermaid
 flowchart TD
-    A["Học viên đủ điều kiện"] --> B["Đã nhìn thấy lựa chọn Tiếp tục học"]
-    B --> C["Đã kích hoạt lựa chọn"]
-    C --> D["Bài đúng tiến độ được mở thành công"]
-    D --> E["Hoàn thành hoạt động học có ý nghĩa"]
-    E --> F["Tiếp tục duy trì học ở những tuần sau"]
+    A["Eligible learners"] --> B["Saw Continue Learning option"]
+    B --> C["Activated option"]
+    C --> D["Correct-progress lesson opened"]
+    D --> E["Completed meaningful learning activity"]
+    E --> F["Continued studying in subsequent weeks"]
 ~~~
 
-### 11.1. Ví dụ funnel giả định
+### 11.1. Hypothetical Funnel Example
 
-| Bước | Số học viên duy nhất |
+| Step | Unique learners |
 |---|---:|
-| Đủ điều kiện trong cohort | 1.000 |
-| Thực sự được hiển thị nút | 800 |
-| Kích hoạt nút | 500 |
-| Mở đúng bài đã lưu tiến độ | 470 |
-| Hoàn thành ít nhất một hoạt động học trong cửa sổ | 320 |
+| Eligible in cohort | 1,000 |
+| Actually shown the button | 800 |
+| Activated the button | 500 |
+| Opened correct saved-progress lesson | 470 |
+| Completed at least one learning activity in window | 320 |
 
-Các tỷ lệ có thể tính:
+Calculable rates:
 
-- **Tỷ lệ được tiếp cận:** 800 / 1.000 = **80%**.
-- **Tỷ lệ kích hoạt trên số đã thấy:** 500 / 800 = **62,5%**.
-- **Tỷ lệ mở bài đúng trên số đã kích hoạt:** 470 / 500 = **94%**.
-- **Tỷ lệ hoàn thành hoạt động trên số mở bài đúng:** 320 / 470 ≈ **68,1%**.
-- **Tỷ lệ kết quả trên toàn cohort đủ điều kiện:** 320 / 1.000 = **32%**.
+- **Reach rate:** 800 / 1,000 = **80%**.
+- **Activation rate given seen:** 500 / 800 = **62.5%**.
+- **Correct-lesson open rate given activated:** 470 / 500 = **94%**.
+- **Activity completion rate given correct open:** 320 / 470 ≈ **68.1%**.
+- **Outcome rate over total eligible cohort:** 320 / 1,000 = **32%**.
 
-**Tất cả số liệu trên đều giả định.** Trong hệ thống thật, cần bảo đảm các bước dùng cùng một cohort/cửa sổ đo và mỗi người được đếm đúng, nếu không funnel có thể vô nghĩa.
+**All numbers above are hypothetical.** In a real system, ensure every step uses the same cohort/measurement window and counts each person accurately; otherwise a funnel becomes meaningless.
 
-### 11.2. Funnel cho biết cần học tiếp ở đâu
+### 11.2. Funnels Show Where to Learn Next
 
-Nếu chỉ 80% học viên đủ điều kiện được hiển thị nút, vấn đề có thể nằm ở phân phối tính năng, thiết bị hoặc điều kiện hiển thị. Nếu nhiều người thấy nhưng ít kích hoạt, có thể do nhãn hoặc mức phù hợp. Nếu click cao nhưng mở bài sai, vấn đề là **chất lượng tiến độ/tích hợp**. Nếu mở bài đúng nhưng người học vẫn rời đi, cần hiểu **trải nghiệm nội dung và động lực học**, không đơn giản làm nút to hơn.
+If only 80% of eligible learners are shown the button, the issue may lie in feature rollout, devices, or display rules. If many see it but few click, it may be labeling or relevance. If clicks are high yet the wrong lesson opens, the issue is **progress-state/integration quality**. If the right lesson opens yet learners leave, examine **content experience and study motivation**, rather than simply making the button bigger.
 
-Không nên tối ưu từng tỷ lệ cục bộ mà bỏ mục tiêu cuối. Một nhãn gây tò mò có thể tăng click nhưng giảm sự tin cậy và chất lượng học.
+Do not optimize local step rates at the expense of the end goal. A clickbait label might lift clicks while eroding trust and learning quality.
 
-## 12. Đo outcome đa chiều và dùng guardrails
+## 12. Multidimensional Outcomes and Using Guardrails
 
-Một outcome gần mục tiêu thường cần được nhìn cùng các chỉ số khác để tránh **tối ưu cục bộ**.
+A near-term outcome close to a goal usually needs to be viewed alongside other metrics to prevent **local optimization**.
 
-| Vai trò | Ví dụ đo lường | Vì sao cần |
+| Role | Measurement example | Why needed |
 |---|---|---|
-| **Primary outcome** | Tỷ lệ học viên đủ điều kiện thực sự quay lại học có ý nghĩa trong 7 ngày. | Trả lời giả thuyết giá trị chính. |
-| **Supporting outcome** | Thời gian từ đăng nhập đến khi mở đúng bài dang dở. | Cho biết ma sát trải nghiệm có giảm không. |
-| **Adoption signal** | Tỷ lệ đủ điều kiện nhìn thấy/dùng nút. | Xem tính năng có được tiếp cận và sử dụng. |
-| **Quality guardrail** | Lỗi khôi phục sai vị trí, dữ liệu tiến độ bị ghi nhầm hoặc mất. | Không đánh đổi tính đúng để lấy tỷ lệ quay lại. |
-| **Performance guardrail** | p95 thời gian mở bài và tỷ lệ lỗi. | Không làm người học chờ lâu hơn. |
-| **Accessibility guardrail** | Hành trình dùng bàn phím/screen reader đạt tiêu chuẩn áp dụng. | Không làm tăng giá trị cho nhóm này bằng cách loại trừ nhóm khác. |
-| **Privacy/security guardrail** | Không có truy cập sai quyền hoặc thu thập dữ liệu vượt mục đích cho phép. | Phản hồi sản phẩm không được gây hại. |
-| **Long-term indicator** | Tỷ lệ hoàn thành lộ trình có chất lượng sau nhiều tuần/tháng. | Kiểm tra giả thuyết đóng góp vào impact. |
+| **Primary outcome** | Share of eligible learners genuinely returning to meaningful study within 7 days. | Answers the primary value hypothesis. |
+| **Supporting outcome** | Time from sign-in to opening the right in-progress lesson. | Shows whether experience friction decreased. |
+| **Adoption signal** | Share of eligible users seeing/using the button. | Checks whether the feature is reached and used. |
+| **Quality guardrail** | Restoring wrong position, progress data overwritten or lost. | Do not trade correctness for return rate. |
+| **Performance guardrail** | p95 lesson-open latency and error rate. | Do not make learners wait longer. |
+| **Accessibility guardrail** | Keyboard/screen-reader flows meeting applicable standards. | Do not raise value for one group by excluding another. |
+| **Privacy/security guardrail** | No unauthorized access or data collection beyond permitted purpose. | Product feedback must not cause harm. |
+| **Long-term indicator** | Quality path completion rate after weeks/months. | Tests hypothesis of contributing to impact. |
 
-### 12.1. Guardrail không phải chỉ số phụ có thể bỏ qua
+### 12.1. Guardrails Are Not Optional Secondary Metrics
 
-Ví dụ, tỷ lệ quay lại tăng từ 24% lên 32% nhưng lỗi mất tiến độ cũng tăng mạnh, khiến học viên hoàn thành ít bài hơn. Khi đó nhóm **không thể xem mục tiêu thành công toàn diện** chỉ vì primary outcome tăng.
+For example, return rate rises from 24% to 32%, yet progress-loss errors also spike, causing learners to finish fewer lessons overall. In that case the team **cannot declare holistic success** solely because the primary outcome rose.
 
-Guardrails giúp trả lời: **chúng ta có tạo ra lợi ích trong một hệ thống an toàn, công bằng và đáng tin không?**
+Guardrails help answer: **are we creating benefit within a safe, fair, and trustworthy system?**
 
-### 12.2. Không đặt mục tiêu tăng mọi chỉ số
+### 12.2. Do Not Aim to Increase Every Metric
 
-Một số chỉ số nên **giảm** (lỗi dữ liệu, thời gian chờ), một số nên **tăng** (khả năng hoàn thành tác vụ), một số cần **nằm trong giới hạn** (tải vận hành, tỷ lệ thông báo).
+Some metrics should **decrease** (data errors, wait time), some should **increase** (task completion capability), and some should **stay within bounds** (operational load, notification rate).
 
-Ví dụ, tăng thời lượng người dùng ở lại ứng dụng **không luôn tốt**: người học có thể phải mất nhiều thời gian để tìm nội dung hoặc mắc kẹt trong giao diện.
+For instance, increasing time spent in the app **is not always good**: learners might be spending extra time hunting for content or getting stuck in the UI.
 
-Mỗi chỉ số cần nêu **hướng cải thiện mong muốn và cơ sở của hướng đó**.
+Each metric needs a stated **desired direction of improvement and rationale**.
 
-## 13. Cohort, phân khúc và thời gian quan sát
+## 13. Cohorts, Segments, and Observation Windows
 
-**Cohort** là một nhóm đối tượng được xác định theo một điều kiện chung, thường là thời điểm tham gia hoặc đạt một trạng thái. Khi so sánh outcome, cohort giúp tránh trộn những người có cơ hội và thời gian quan sát khác nhau.
+A **cohort** is a group defined by a shared condition, commonly the time of joining or reaching a state. When comparing outcomes, cohorts prevent mixing people with different exposure opportunities and observation durations.
 
-### 13.1. Ví dụ thiết kế cohort
+### 13.1. Example Cohort Design
 
-- **Cohort A:** học viên có bài dang dở và đủ điều kiện trong tuần trước khi mở tính năng.
-- **Cohort B:** học viên tương tự trong tuần sau khi mở tính năng.
-- **Cửa sổ theo dõi:** 7 ngày sau mốc đủ điều kiện.
-- **Điều kiện loại trừ:** tài khoản thử, không còn quyền nội dung hoặc tracking không đáng tin.
-- **Phân khúc kiểm tra:** loại thiết bị, nhóm khóa học, độ mới của người học, thời gian gián đoạn.
+- **Cohort A:** eligible learners with an in-progress lesson in the week before feature launch.
+- **Cohort B:** similar learners in the week after feature launch.
+- **Follow-up window:** 7 days after the eligibility trigger.
+- **Exclusion rules:** test accounts, lost content access, or unreliable tracking.
+- **Check segments:** device type, course group, learner tenure, interruption length.
 
-Hai cohort không tự đồng nhất chỉ vì có cùng 1.000 người. Cần xem sự khác biệt nền và những thay đổi ngoài sản phẩm.
+Two cohorts are not automatically homogeneous merely because both have 1,000 people. Inspect baseline differences and non-product changes.
 
-### 13.2. “Lịch” và “tuổi cohort” khác nhau
+### 13.2. "Calendar Time" and "Cohort Age" Differ
 
-Nếu người dùng mới chỉ đăng ký hôm qua, họ chưa có 7 ngày để thể hiện hành vi. Tính họ là “chưa quay lại trong 7 ngày” sẽ làm giảm tỷ lệ một cách sai lệch.
+If a user only registered yesterday, they have not had 7 days to exhibit the behavior. Counting them as "did not return within 7 days" artificially depresses the rate.
 
-Nên chỉ đưa những người có **đủ cửa sổ quan sát** vào báo cáo đã chốt, hoặc báo rõ kết quả tạm thời. Đối với outcome dài hạn, việc chờ cohort trưởng thành đặc biệt quan trọng.
+Include only users with a **completed observation window** in finalized reports, or clearly label interim results. For long-term outcomes, waiting for cohort maturity is especially important.
 
-### 13.3. Phân khúc để nhìn thấy nhóm bị bỏ lại
+### 13.3. Segment to Spot Groups Left Behind
 
-Tỷ lệ chung có thể tăng trong khi:
+Overall rates can rise while:
 
-- Người dùng thiết bị cũ có trải nghiệm tệ hơn.
-- Người dùng bàn phím không thấy/không kích hoạt được tính năng.
-- Một loại khóa học có tiến độ được lưu sai.
-- Học viên mới chưa hiểu ngôn ngữ trên nút.
+- Users on older devices have a worse experience.
+- Keyboard users cannot see or activate the feature.
+- One course category saves progress incorrectly.
+- New learners do not understand the button label.
 
-Vì vậy, sau khi xem tổng thể, nhóm nên phân tích **những phân khúc liên quan đến giả thuyết hoặc rủi ro**, tuân thủ quyền riêng tư và không suy diễn từ nhóm quá nhỏ.
+Therefore, after reviewing overall figures, teams should analyze **segments tied to hypotheses or risks**, while respecting privacy and avoiding inferences from tiny groups.
 
-### 13.4. Một ví dụ Simpson's paradox ở mức trực giác
+### 13.4. An Intuitive Example of Simpson's Paradox
 
-Giả sử tỷ lệ quay lại **trong từng loại khóa học** đều gần như giữ nguyên, nhưng kỳ sau có nhiều học viên ở loại khóa vốn có tỷ lệ quay lại cao. Tỷ lệ trung bình toàn hệ thống vẫn có thể tăng.
+Suppose return rates **within every individual course category** stay nearly flat, yet in the later period there are more learners in a category that naturally has a high return rate. The overall system average can still rise.
 
-Điều đó **không chứng minh** tính năng mới đã cải thiện hành vi; nó có thể chỉ phản ánh thay đổi tỷ trọng người dùng. Hãy xem kết quả trong các nhóm tương đồng và tỷ trọng của chúng, không chỉ một con số tổng hợp.
+That **does not prove** the new feature improved behavior; it may just reflect a shift in user composition. Inspect results within comparable groups and their weights, not just one aggregate number.
 
-## 14. Tương quan không phải quan hệ nhân quả
+## 14. Correlation Is Not Causation
 
-Một dashboard cho thấy người dùng có nhấp “Tiếp tục học” thường hoàn thành nhiều bài hơn. Nhưng những người vốn có động lực học cao **có thể vừa nhấp nút nhiều vừa hoàn thành nhiều bài**, bất kể nút có tác dụng mạnh hay không.
+A dashboard shows users who click "Continue Learning" typically complete more lessons. However, learners with high intrinsic motivation **may both click the button more and complete more lessons**, regardless of how effective the button is.
 
-Đây là vấn đề **selection bias (thiên lệch lựa chọn)**. Nếu chỉ so sánh “người đã click” với “người không click”, kết quả khó tách tác động của tính năng khỏi đặc điểm ban đầu của người dùng.
+This is **selection bias**. Comparing only "clickers" against "non-clickers" makes it hard to separate the feature's effect from users' pre-existing traits.
 
-### 14.1. Các mức bằng chứng khác nhau
+### 14.1. Different Levels of Evidence
 
-| Cách đánh giá | Có thể học gì? | Giới hạn |
+| Evaluation method | What can be learned? | Limitations |
 |---|---|---|
-| **Phản hồi định tính** | Hiểu người dùng gặp khó ở đâu và vì sao. | Không đại diện tự động cho toàn bộ người dùng. |
-| **Before–after** | Quan sát thay đổi trước và sau một thời điểm. | Có thể bị mùa vụ, truyền thông, thay đổi cohort và tác động ngoài ảnh hưởng. |
-| **So sánh cohort/phân khúc có kiểm soát** | Hiểu khác biệt trong những nhóm tương đồng hơn. | Có thể còn biến nhiễu chưa quan sát. |
-| **A/B test ngẫu nhiên khi phù hợp** | Ước lượng tác động của thay đổi trong điều kiện thí nghiệm được kiểm soát tốt. | Cần tính hợp lệ phân nhóm, kích thước mẫu, điều kiện đạo đức/an toàn, thời gian và rủi ro. |
-| **Nghiên cứu dài hạn/thiết kế đánh giá sâu** | Hiểu đóng góp của giải pháp tới tác động xa hơn. | Tốn thời gian; kết quả chịu nhiều yếu tố ngoài sản phẩm. |
+| **Qualitative feedback** | Understand where users struggle and why. | Does not automatically represent all users. |
+| **Before–after** | Observe changes before and after a point in time. | Vulnerable to seasonality, campaigns, cohort shifts, and external effects. |
+| **Controlled cohort/segment comparison** | Understand differences across more similar groups. | Unobserved confounders may still remain. |
+| **Randomized A/B test when appropriate** | Estimate impact of a change under well-controlled test conditions. | Requires valid assignment, sample size, ethical/safety conditions, time, and risk management. |
+| **Long-term study/deep evaluation** | Understand the solution's contribution to further impact. | Time-consuming; outcomes depend on many external factors. |
 
-Không phải mọi thay đổi đều phù hợp A/B test. Một bản sửa lỗ hổng bảo mật nghiêm trọng hoặc lỗi mất dữ liệu **không nên bị giữ lại cho một nhóm người dùng chỉ để có đối chứng**, nếu điều đó gây rủi ro không chấp nhận được.
+Not every change suits an A/B test. A critical security vulnerability fix or data-loss bug fix **should not be withheld from one user group solely to have a control**, if doing so creates unacceptable risk.
 
-### 14.2. Ví dụ A/B test về “Tiếp tục học”
+### 14.2. A/B Test Example for "Continue Learning"
 
-Giả sử tổ chức được phép thử nghiệm một cải tiến giao diện có rủi ro thấp:
+Suppose the organization is permitted to test a low-risk UI improvement:
 
-1. Xác định rõ đối tượng đủ điều kiện và chỉ số primary outcome trước khi bắt đầu.
-2. Phân bổ ngẫu nhiên nhất quán đối tượng vào hai nhóm, tránh người cùng tài khoản thấy hai phiên bản tùy lúc.
-3. Kiểm tra tính tương đương ban đầu và cách ghi dữ liệu.
-4. Giữ nguyên các tiêu chuẩn bảo mật, chất lượng, accessibility của cả hai phiên bản.
-5. Theo dõi kết quả sau đủ cửa sổ; công bố mức thay đổi và độ không chắc chắn.
-6. Xem cả guardrails, phân khúc liên quan và ảnh hưởng vận hành.
-7. Ra quyết định mở rộng, sửa đổi hoặc dừng dựa trên bằng chứng tổng hợp.
+1. Clearly define the eligible population and primary outcome metric upfront.
+2. Consistently randomize subjects into two groups, preventing the same account from seeing two versions erratically.
+3. Verify baseline balance and data logging.
+4. Maintain identical security, quality, and accessibility standards across both versions.
+5. Inspect results after a sufficient window; report effect size and uncertainty.
+6. Check guardrails, relevant segments, and operational impact.
+7. Decide to expand, modify, or stop based on total evidence.
 
-**Một kết quả có chênh lệch không đồng nghĩa đã có bằng chứng đủ mạnh.** Phải quan tâm tới cỡ mẫu, độ biến thiên, độ tin cậy của đo lường, nhiều lần nhìn dữ liệu và ý nghĩa thực tế của chênh lệch.
+**A result showing a difference does not equal strong enough evidence.** Attend to sample size, variability, measurement reliability, repeated peeking, and practical significance of the difference.
 
-### 14.3. Đừng kết luận chỉ từ một giá trị p
+### 14.3. Do Not Conclude from a Single p-Value
 
-Nếu dùng kiểm định thống kê, nhóm nên xem **hiệu ứng thực tế, khoảng tin cậy, thiết kế và chất lượng dữ liệu**; không chỉ áp một ngưỡng p-value rồi gắn nhãn “thắng/thua”.
+When using statistical tests, examine **practical effect size, confidence intervals, design, and data quality**; do not merely apply a p-value threshold and label "win/loss."
 
-Một thay đổi nhỏ nhưng ước lượng khá chắc có thể không đáng đầu tư; một thay đổi có lợi ích tiềm năng lớn nhưng dữ liệu còn chưa chắc cần kiểm tra tiếp. **Mục tiêu là quyết định sản phẩm tốt**, không phải giành thắng lợi trong báo cáo thí nghiệm.
+A tiny change with a tight estimate may not justify investment; a change with large potential benefit but uncertain data may warrant further testing. **The goal is good product decisions**, not winning an experiment report.
 
-## 15. Đo impact dài hạn và trách nhiệm về tác động
+## 15. Measuring Long-Term Impact and Responsibility for Impact
 
-Outcome “học viên quay lại học thường xuyên hơn” có thể dẫn tới impact “năng lực học tốt hơn”, nhưng mối liên hệ cần được xem xét riêng.
+The outcome "learners return to study more often" may lead to the impact "better learning competence," yet that link requires separate scrutiny.
 
-### 15.1. Phân biệt hoàn thành hoạt động và thực sự học được
+### 15.1. Distinguishing Activity Completion from Genuine Learning
 
-“Hoàn thành 10 video” là một **đầu ra hành vi/tiến độ sử dụng**, có thể dùng như proxy cho quá trình học. Nhưng nó chưa chứng minh học viên có thể áp dụng kiến thức.
+"Completed 10 videos" is a **behavioral/usage progress output**, usable as a proxy for the study process. Yet it does not prove learners can apply the knowledge.
 
-Những phép đo gần tác động hơn có thể bao gồm:
+Measurements closer to impact might include:
 
-- Mức độ làm đúng bài thực hành có độ khó tương đương.
-- Khả năng giải quyết bài toán mới sau một khoảng thời gian.
-- Khả năng duy trì kiến thức ở mốc đánh giá tiếp theo.
-- Khả năng hoàn tất một mục tiêu học tập quan trọng, không chỉ số phút xem.
-- Phản hồi từ hoạt động thực tế của người học, với phương pháp thu thập phù hợp.
+- Accuracy on practice exercises of comparable difficulty.
+- Ability to solve novel problems after a period of time.
+- Knowledge retention at a subsequent assessment point.
+- Completion of a meaningful learning milestone, not just minutes watched.
+- Feedback from learners' real-world application, using appropriate collection methods.
 
-Không có một phép đo đơn lẻ nào hoàn toàn thay thế đánh giá năng lực. Nhóm cần lựa chọn thước đo tương ứng **sứ mệnh sản phẩm và phạm vi bằng chứng có thể thu thập hợp lệ**.
+No single metric completely replaces competency assessment. Teams must choose measures matching **product mission and validly collectable evidence**.
 
-### 15.2. Tác động thường chịu ảnh hưởng bên ngoài
+### 15.2. Impact Often Faces External Influences
 
-Ví dụ, một người học hoàn tất lộ trình nhưng việc họ có đạt kết quả nghề nghiệp mong muốn còn phụ thuộc thị trường lao động, kinh nghiệm, điều kiện cá nhân và nhiều yếu tố khác.
+For example, a learner finishes a learning path, yet whether they achieve desired career outcomes also depends on the job market, prior experience, personal circumstances, and many other factors.
 
-Nếu sản phẩm được thiết kế để hỗ trợ năng lực nghề nghiệp, đội có thể đặt mục tiêu góp phần vào kết quả đó, nhưng khi báo cáo cần phân biệt **đóng góp có căn cứ** với **khẳng định nhân quả vượt quá dữ liệu**.
+If the product is designed to support career readiness, the team can aim to contribute to that outcome, while reporting **evidence-based contribution** distinctly from **causal claims exceeding the data**.
 
-### 15.3. Cân nhắc các tác động không mong muốn
+### 15.3. Weighing Unintended Impacts
 
-Một thiết kế liên tục nhắc học có thể làm tỷ lệ quay lại tăng nhưng gây phiền nhiễu, giảm cảm giác kiểm soát hoặc khuyến khích học đối phó. Một cơ chế chỉ thưởng số lần hoàn thành có thể khiến người học lướt nhanh nội dung mà không hiểu.
+A design that constantly sends study reminders might raise return rates while causing annoyance, lowering sense of control, or encouraging superficial compliance. A mechanism rewarding only completion counts might push learners to skim rapidly without understanding.
 
-Đánh giá impact nên hỏi:
+Impact evaluation should ask:
 
-- Người dùng có được lợi theo cách họ thực sự mong muốn không?
-- Có nhóm nào chịu bất lợi không?
-- Kết quả có bền vững và phù hợp quyền riêng tư, an toàn không?
-- Có xuất hiện hành vi “lách” chỉ số hoặc chi phí vận hành lớn bất thường không?
+- Are users benefiting in the way they genuinely want?
+- Is any group experiencing harm or disadvantage?
+- Are outcomes sustainable and aligned with privacy and safety?
+- Is metric gaming or unusually high operational cost emerging?
 
-## 16. Metric design canvas: thiết kế phép đo trước khi xây dashboard
+## 16. Metric Design Canvas: Designing Measurements Before Building Dashboards
 
-Để tránh có nhiều biểu đồ nhưng ít quyết định, nhóm có thể sử dụng bảng thiết kế chỉ số sau:
+To avoid having many charts with few decisions, teams can use the following metric design canvas:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to answer |
 |---|---|
-| **Quyết định cần hỗ trợ** | Kết quả sẽ giúp ưu tiên, tiếp tục, sửa hoặc dừng điều gì? |
-| **Mục tiêu giá trị** | Người dùng/tổ chức mong đợi sự thay đổi nào? |
-| **Giả thuyết nhân quả** | Vì sao đầu ra này được kỳ vọng tạo outcome? Giả định nào có thể sai? |
-| **Loại chỉ số** | Activity, output, outcome, impact, hoặc guardrail/đặc tính hỗ trợ? |
-| **Định nghĩa đo** | Tử số, mẫu số, đơn vị, sự kiện và cửa sổ thời gian là gì? |
-| **Nguồn dữ liệu** | Ghi từ đâu, có đáng tin và hợp lệ về quyền riêng tư không? |
-| **Baseline** | Trạng thái ban đầu theo định nghĩa giống nhau là bao nhiêu? |
-| **Target hoặc ngưỡng** | Mức cải thiện/giới hạn nào có ý nghĩa, vì sao? |
-| **Phân khúc/cohort** | Ai nằm trong phạm vi, ai dễ bị bỏ sót? |
-| **Guardrails** | Điều gì không được xấu đi khi chỉ số chính cải thiện? |
-| **Độ không chắc chắn** | Sai số, thiếu tracking, yếu tố ngoài và hạn chế thiết kế? |
-| **Nhịp xem lại** | Khi nào dữ liệu đủ trưởng thành và ai thảo luận? |
-| **Hành động khi không đạt** | Điều tra điều gì trước khi thêm tính năng hoặc đổi mục tiêu? |
+| **Decision to support** | What will the result help prioritize, continue, fix, or stop? |
+| **Value goal** | What change do users/organization expect? |
+| **Causal hypothesis** | Why is this output expected to create the outcome? Which assumptions could be wrong? |
+| **Metric type** | Activity, output, outcome, impact, or guardrail/supporting trait? |
+| **Measurement definition** | What are numerator, denominator, unit, events, and time window? |
+| **Data source** | Where is it logged, and is it reliable and privacy-compliant? |
+| **Baseline** | What is the initial state under the same definition? |
+| **Target or threshold** | What improvement/limit is meaningful, and why? |
+| **Segments/cohorts** | Who is in scope, and who might be overlooked? |
+| **Guardrails** | What must not worsen as the primary metric improves? |
+| **Uncertainty** | Noise, missing tracking, external factors, and design limits? |
+| **Review cadence** | When is data mature and who discusses it? |
+| **Action if unmet** | What to investigate before adding features or changing goals? |
 
-### 16.1. Ví dụ canvas thu gọn
+### 16.1. Compact Canvas Example
 
 ~~~text
-Mục tiêu: người học quay lại hoạt động học có ý nghĩa thường xuyên hơn
-Giả thuyết: nút Tiếp tục học giảm thời gian tìm lại bài
+Goal: learners return to meaningful learning activities more often
+Hypothesis: Continue Learning button reduces time to locate prior lesson
 
 Output:
-  Tính năng đã tích hợp, đạt DoD và mở cho nhóm được phép
+  Feature integrated, meets DoD, enabled for authorized group
 
 Primary outcome:
-  Tỷ lệ học viên đủ điều kiện hoàn thành >= 1 hoạt động học
-  trong vòng 7 ngày sau mốc kích hoạt được định nghĩa
+  Share of eligible learners completing >= 1 learning activity
+  within 7 days after the defined trigger point
 
 Supporting measures:
-  Tỷ lệ nhìn thấy nút, tỷ lệ mở đúng bài, thời gian tới bài cũ
+  Button visibility rate, correct-lesson open rate, time to prior lesson
 
 Guardrails:
-  Lỗi mất tiến độ, p95 mở bài, phân quyền, truy cập bàn phím,
-  dữ liệu cá nhân và phản hồi người dùng
+  Progress-loss errors, p95 lesson open, permissions, keyboard access,
+  personal data protection, and user feedback
 
 Baseline:
-  Tính theo cohort đã đủ cửa sổ 7 ngày, với định nghĩa cố định
+  Computed on cohorts with a full 7-day window, under a fixed definition
 
-Quyết định:
-  Tiếp tục, điều chỉnh hoặc thay giải pháp sau khi đánh giá
-  dữ liệu có đủ tin cậy; không đánh đồng click với học tập
+Decision:
+  Continue, adjust, or replace solution after evaluating
+  sufficiently reliable data; do not equate clicks with learning
 ~~~
 
-Mục tiêu số cần được đặt từ dữ liệu và đánh giá giá trị thực; ví dụ trên không tự gán một target tùy ý.
+Numeric targets should be grounded in data and real value assessment; the example above does not impose an arbitrary target.
 
-## 17. OKR: mục tiêu nên mô tả kết quả, còn công việc là sáng kiến
+## 17. OKRs: Objectives Should Describe Outcomes, While Work Is Initiatives
 
-**Objectives and Key Results (OKR)** là một cách diễn đạt mục tiêu và kết quả then chốt có thể sử dụng trong một số tổ chức. Nó **không phải yêu cầu bắt buộc của Scrum, Kanban hay Agile**.
+**Objectives and Key Results (OKR)** is one way of expressing goals and key results that some organizations use. It is **not a mandatory requirement of Scrum, Kanban, or Agile**.
 
-### 17.1. Phân biệt Objective, Key Result và Initiative
+### 17.1. Distinguishing Objective, Key Result, and Initiative
 
-| Thành phần | Nội dung minh họa |
+| Component | Illustrative content |
 |---|---|
-| **Objective** | Giúp học viên tiếp tục lộ trình dễ dàng và có động lực hơn. |
-| **Key Result 1** | Tăng tỷ lệ học viên đủ điều kiện quay lại học có ý nghĩa trong 7 ngày từ baseline được xác nhận đến mức mục tiêu hợp lý. |
-| **Key Result 2** | Giảm thời gian trung vị từ lúc đăng nhập đến khi mở đúng bài dang dở theo phạm vi đo. |
-| **Key Result/guardrail chất lượng** | Giữ lỗi mất tiến độ và những rào cản truy cập cốt lõi trong giới hạn chấp nhận được. |
-| **Initiative** | Nghiên cứu hành trình, cải tiến lưu tiến độ, thiết kế nút “Tiếp tục học”, thử với người dùng. |
+| **Objective** | Help learners continue their learning paths smoothly and with greater motivation. |
+| **Key Result 1** | Increase share of eligible learners returning to meaningful study within 7 days from verified baseline to a reasonable target level. |
+| **Key Result 2** | Reduce median time from sign-in to opening the right in-progress lesson within measurement scope. |
+| **Quality Key Result/guardrail** | Keep progress-loss errors and core accessibility barriers within acceptable limits. |
+| **Initiative** | Journey research, improve progress persistence, design "Continue Learning" button, test with users. |
 
-**“Phát hành nút Tiếp tục học”** thường là một initiative hoặc output, không phải outcome Key Result tốt khi mục tiêu là thay đổi hành vi học.
+**"Launch Continue Learning button"** is usually an initiative or output, not a good outcome Key Result when the goal is changing study behavior.
 
-### 17.2. Một mục tiêu có thể cần cả delivery và outcome
+### 17.2. A Goal May Need Both Delivery and Outcome
 
-Nhóm vẫn có thể theo dõi **mốc đầu ra** để quản lý phụ thuộc và năng lực giao hàng. Điều quan trọng là không ghi “release đúng ngày” rồi tuyên bố mục tiêu giá trị đã đạt nếu người dùng không nhận được lợi ích.
+Teams can still track **output milestones** to manage dependencies and delivery capability. The key is not marking "released on date" and claiming the value goal was achieved if users received no benefit.
 
-Ở giai đoạn khám phá có rủi ro cao, **mục tiêu học hỏi** cũng có giá trị: xác minh liệu học viên bỏ học vì khó tìm lại bài hay vì nội dung không phù hợp. Khi đó cần nêu bằng chứng học hỏi mong muốn, không chỉ đếm số người được phỏng vấn.
+During high-risk discovery, **learning goals** are also valuable: verifying whether learners drop out because of trouble finding lessons or mismatched content. State the desired learning evidence, not merely interview count.
 
-## 18. Dùng chỉ số trong Scrum, Kanban và XP
+## 18. Using Metrics in Scrum, Kanban, and XP
 
-### 18.1. Scrum: Product Goal, Sprint Goal và Sprint Review
+### 18.1. Scrum: Product Goal, Sprint Goal, and Sprint Review
 
-Trong Scrum:
+In Scrum:
 
-- **Product Goal** định hướng kết quả dài hơn mà nhóm muốn tạo cho sản phẩm.
-- **Sprint Goal** cho biết kết quả quan trọng mà Sprint hướng tới.
-- **Product Backlog** chứa công việc được sắp thứ tự để cải thiện sản phẩm.
-- **Increment** là bước tiến dùng được, tích hợp và đáp ứng Definition of Done.
-- **Sprint Review** là dịp Scrum Team và stakeholder kiểm tra kết quả, học từ bằng chứng và thích ứng hướng tiếp theo.
+- **Product Goal** guides the longer-term state the team wants for the product.
+- **Sprint Goal** states the single important objective the Sprint aims toward.
+- **Product Backlog** holds ordered work to improve the product.
+- **Increment** is a usable, integrated step meeting the Definition of Done.
+- **Sprint Review** is the opportunity for the Scrum Team and stakeholders to inspect results, learn from evidence, and adapt next steps.
 
-**Ví dụ:** Sprint Goal có thể là “giúp học viên tìm lại đúng bài đang học với ít ma sát hơn trong một phạm vi thử”. Developers tạo Increment đạt DoD, nhóm đo thời gian tìm lại bài và nhận phản hồi. Nếu còn quá ít thời gian để thấy outcome 7 ngày, Review có thể thảo luận **tín hiệu sớm và kế hoạch quan sát tiếp**, không bịa ra kết quả chưa đủ thời gian.
+**Example:** A Sprint Goal could be "help learners locate their exact in-progress lesson with less friction within a trial scope." Developers build a Done Increment, the team measures lesson-location time and gathers feedback. If too little time remains to observe a 7-day outcome, the Review can discuss **early signals and the plan for continued observation**, rather than fabricating premature results.
 
-### 18.2. Kanban: cải thiện dòng công việc để học sớm
+### 18.2. Kanban: Improving Workflow to Learn Sooner
 
-Kanban dùng WIP, throughput, cycle time và work item age để nhìn thấy khả năng hoàn thành công việc. Những chỉ số này giúp giảm thời gian chờ và tăng cơ hội phản hồi.
+Kanban uses WIP, throughput, cycle time, and work item age to make work completion visible. These metrics help reduce waiting time and increase feedback opportunities.
 
-Nhưng cần nối chúng với câu hỏi **“Đang hoàn thành công việc nào và nó có tạo giá trị không?”**. Khi WIP giảm và cycle time ngắn lại, team có thể phát hành lát giá trị nhỏ hơn, đo outcome sớm hơn. Nếu backlog ưu tiên sai vấn đề, dòng công việc nhanh hơn vẫn chưa đủ.
+Yet they must connect to **"What work is being finished and does it create value?"** When WIP drops and cycle time shortens, teams can ship smaller value slices and measure outcomes sooner. If the backlog prioritizes the wrong problem, faster workflow is still insufficient.
 
-### 18.3. XP: chất lượng kỹ thuật bảo vệ giả thuyết giá trị
+### 18.3. XP: Technical Quality Protects Value Hypotheses
 
-Các thực hành XP như TDD, pair programming, continuous integration, refactoring và small releases giúp giảm lỗi và tăng khả năng thay đổi. Đây thường là **năng lực hỗ trợ outcome**.
+XP practices such as TDD, pair programming, continuous integration, refactoring, and small releases reduce defects and raise adaptability. These are usually **outcome-enabling capabilities**.
 
-Ví dụ, một bộ kiểm thử khôi phục tiến độ đáng tin giúp giảm khả năng nút “Tiếp tục học” mở sai bài. Tuy nhiên, số lượng unit test không tự chứng minh người học thực sự quay lại và tiến bộ.
+For example, a reliable progress-recovery test suite lowers the chance the "Continue Learning" button opens the wrong lesson. Still, unit test count alone does not prove learners actually return and progress.
 
-### 18.4. DevOps: từ triển khai sang sử dụng thực
+### 18.4. DevOps: From Deployment to Actual Usage
 
-Deployment frequency, lead time for changes, change failure và recovery time giúp đội hiểu khả năng đưa thay đổi vào production an toàn. Chúng bổ sung cho các chỉ số sản phẩm, **không thay thế việc quan sát hành vi và tác động của người dùng**.
+Deployment frequency, lead time for changes, change failure, and recovery time help teams understand how safely they ship changes to production. They complement product metrics and **do not replace observing user behavior and impact**.
 
-**Tốc độ cung cấp khả năng** và **mức giá trị được tạo ra** là hai câu hỏi liên quan nhưng khác nhau.
+**Speed of providing capability** and **amount of value created** are related yet distinct questions.
 
-## 19. Ra quyết định khi chỉ số kể những câu chuyện trái nhau
+## 19. Decision-Making When Metrics Tell Conflicting Stories
 
-Một dashboard hữu ích phải cho phép thảo luận khi các tín hiệu **không cùng tăng hoặc cùng giảm**.
+A useful dashboard must support discussion when signals **do not all rise or fall together**.
 
-| Tình huống | Điều quan sát | Quyết định nên cân nhắc |
+| Situation | Observation | Decision to consider |
 |---|---|---|
-| **Hoạt động cao, đầu ra thấp** | Họp nhiều, nhiều task đang làm, ít PBI Done. | Xem WIP, blocker, chất lượng đầu vào, phụ thuộc và tích hợp. |
-| **Đầu ra cao, adoption thấp** | Nhiều tính năng release nhưng ít người tìm thấy. | Kiểm tra khám phá nhu cầu, khả năng tiếp cận, nội dung và đường phân phối. |
-| **Adoption cao, outcome thấp** | Nút được click nhiều, người học vẫn bỏ dở. | Xem chất lượng trải nghiệm sau click, bài học, tính đúng tiến độ và giả thuyết gốc. |
-| **Outcome tăng, guardrail xấu đi** | Quay lại tăng nhưng lỗi mất tiến độ và phàn nàn tăng. | Điều tra và sửa chất lượng, có thể dừng mở rộng theo rủi ro. |
-| **Outcome gần tăng, impact chưa rõ** | Quay lại tốt hơn, chưa có dữ liệu năng lực học dài hạn. | Tiếp tục theo dõi đủ cửa sổ và đánh giá đúng mức bằng chứng. |
-| **Impact kỳ vọng không xuất hiện** | Người học hoạt động nhiều hơn nhưng kết quả học không cải thiện. | Xem lại lý thuyết thay đổi, proxy và giải pháp, thay vì chỉ tăng tương tác. |
-| **Số liệu đẹp nhưng tracking đổi** | Tỷ lệ tăng đúng ngày thay công cụ ghi sự kiện. | Kiểm tra tính liên tục của định nghĩa và dữ liệu trước khi kết luận. |
+| **High activity, low output** | Many meetings, many in-progress tasks, few Done PBIs. | Inspect WIP, blockers, input quality, dependencies, and integration. |
+| **High output, low adoption** | Many features released yet few users find them. | Check need discovery, accessibility, content, and distribution paths. |
+| **High adoption, low outcome** | Button clicked often, learners still drop off. | Check post-click experience, lessons, progress accuracy, and core hypothesis. |
+| **Outcome up, guardrails worsen** | Return rate rises yet progress-loss errors and complaints increase. | Investigate and fix quality; consider pausing expansion per risk. |
+| **Near-term outcome up, impact unclear** | Better return visits, no long-term learning competence data yet. | Continue monitoring for full windows and calibrate evidence claims. |
+| **Expected impact absent** | Learners are more active yet learning results do not improve. | Revisit theory of change, proxies, and solution rather than just boosting engagement. |
+| **Pretty numbers when tracking changed** | Rate jumps on the exact day event logging tools changed. | Check definition continuity and data integrity before concluding. |
 
-### 19.1. Không nên lập tức xây thêm tính năng
+### 19.1. Do Not Immediately Build More Features
 
-Một outcome không tăng có thể do:
+An unimproved outcome may result from:
 
-- Giả thuyết sai.
-- Output chưa được dùng hoặc dùng sai.
-- Lỗi kỹ thuật, rào cản accessibility hoặc hiệu năng.
-- Hệ thống đo sai.
-- Chưa đủ thời gian quan sát.
-- Tác động ngoài làm thay đổi hành vi.
+- A wrong hypothesis.
+- Output unused or misused.
+- Technical bugs, accessibility barriers, or performance issues.
+- Broken measurement.
+- Insufficient observation time.
+- External shifts changing behavior.
 
-Vì thế, trước khi bổ sung backlog, hãy **xác định mắt xích nào đang thiếu bằng chứng**.
+Therefore, before adding backlog items, **identify which link in the chain lacks evidence**.
 
-## 20. Goodhart's law và nguy cơ biến chỉ số thành mục tiêu
+## 20. Goodhart's Law and the Risk of Turning Metrics Into Targets
 
-Một ý tưởng thường được tóm tắt là **khi thước đo trở thành mục tiêu cần tối đa hóa bằng mọi giá, nó dễ mất đi khả năng phản ánh đúng điều ban đầu muốn đo**.
+An idea often summarized as: **when a measure becomes a target to maximize at all costs, it easily loses its ability to accurately reflect what it originally meant to measure**.
 
-Trong phần mềm, các phản ứng có thể xuất hiện:
+In software, these reactions can appear:
 
-- Chia một story thành rất nhiều story cực nhỏ để tăng số lượng Done.
-- Tạo commit hoặc deploy không mang ý nghĩa để tăng chỉ số hoạt động.
-- Chỉ chọn việc dễ để giảm cycle time trung bình.
-- Gửi quá nhiều thông báo để tăng số phiên quay lại.
-- Thiết kế nút gây hiểu nhầm để tăng click.
-- Giảm kiểm thử hoặc bỏ qua bug để đạt target velocity.
-- Không ghi nhận sự cố nhằm làm change failure rate đẹp hơn.
+- Splitting one story into many tiny stories to raise Done count.
+- Creating meaningless commits or deploys to boost activity metrics.
+- Picking only easy work to lower average cycle time.
+- Sending excessive notifications to inflate return sessions.
+- Designing misleading buttons to increase clicks.
+- Cutting testing or ignoring bugs to hit target velocity.
+- Suppressing incident logs to make change failure rate look better.
 
-### 20.1. Metric gaming không phải lúc nào cũng do cá nhân cố tình xấu
+### 20.1. Metric Gaming Is Not Always Malicious Individual Behavior
 
-Nếu tổ chức đánh giá đội chỉ theo số ticket hoàn thành, một nhóm chịu áp lực có thể tối ưu quy trình để đáp ứng tiêu chí đó, ngay cả khi làm giảm giá trị. Đây là **vấn đề thiết kế hệ thống khuyến khích**, không chỉ là chuyện đạo đức của một người.
+If an organization evaluates a team solely on closed ticket count, a pressured team may optimize its process to satisfy that criterion even if value falls. This is a **problem of incentive system design**, not merely one person's ethics.
 
-### 20.2. Các cách giảm rủi ro
+### 20.2. Ways to Reduce the Risk
 
-1. Đo **outcome cùng guardrails**, không chỉ một mục tiêu duy nhất.
-2. Dùng **metric để đặt câu hỏi**, không quy kết năng lực cá nhân.
-3. Giữ định nghĩa đo rõ ràng, kiểm tra thay đổi tracking và ngữ cảnh.
-4. Kết hợp số liệu với quan sát định tính, phản hồi người dùng và chất lượng sản phẩm.
-5. Tránh so sánh đội khác nhau bằng story point, velocity hoặc số commit.
-6. Cho phép nêu rủi ro và kết quả không mong muốn mà không bị trừng phạt vô lý.
-7. Định kỳ hỏi: **“Nếu chỉ số này tăng, có trường hợp nào người dùng thực sự tệ hơn không?”**
+1. Measure **outcomes alongside guardrails**, not just one isolated target.
+2. Use **metrics to ask questions**, not to attribute individual competence.
+3. Keep measurement definitions clear; audit tracking changes and context.
+4. Combine numbers with qualitative observation, user feedback, and product quality.
+5. Avoid comparing different teams by story points, velocity, or commit counts.
+6. Allow surfacing risks and undesired outcomes without unreasonable punishment.
+7. Regularly ask: **"If this metric goes up, are there scenarios where users are actually worse off?"**
 
-## 21. Chất lượng dữ liệu và quyền riêng tư của phép đo
+## 21. Data Quality and Measurement Privacy
 
-Không thể ra quyết định tốt từ dữ liệu không đáng tin hoặc được thu thập thiếu trách nhiệm.
+Good decisions cannot come from untrustworthy or irresponsibly collected data.
 
-### 21.1. Một event tracking cần được đặc tả
+### 21.1. Event Tracking Needs Specification
 
-Ví dụ sự kiện:
+Example event:
 
 ~~~json
 {
@@ -745,173 +745,173 @@ Ví dụ sự kiện:
 }
 ~~~
 
-**Dữ liệu chỉ là ví dụ giả định**, không phải cấu trúc bắt buộc. Trong sản phẩm thật, cần lựa chọn trường dữ liệu tối thiểu, quyền hạn hợp lệ, cách định danh, tính chính xác của đồng hồ và điều kiện xử lý sự kiện theo chính sách tổ chức.
+**The data is only a hypothetical example**, not a mandatory structure. In real products, choose minimal fields, valid permissions, identification methods, clock accuracy, and event processing rules per organizational policy.
 
-### 21.2. Những lỗi đo lường phổ biến
+### 21.2. Common Measurement Errors
 
-| Lỗi | Ảnh hưởng | Cách giảm |
+| Error | Effect | Mitigation |
 |---|---|---|
-| Gửi event hai lần vì retry. | Tăng giả số lượt sử dụng/hoàn thành. | Thiết kế khóa định danh/idempotency hoặc quy tắc khử trùng phù hợp. |
-| Chỉ ghi event phía client. | Mất sự kiện khi mạng lỗi hoặc trang đóng. | Xem nguồn server đáng tin và đối soát khi thích hợp. |
-| Đổi tên/ý nghĩa event không version. | Hai giai đoạn không còn so sánh được. | Quản lý schema và thông báo thay đổi định nghĩa. |
-| Đếm phiên thay vì người duy nhất. | Người dùng hoạt động nhiều bị tính nặng hơn. | Chọn đơn vị phù hợp mục tiêu. |
-| Mẫu số gồm người chưa đủ thời gian quan sát. | Tỷ lệ kết quả thấp giả tạo. | Chỉ tính cohort trưởng thành hoặc ghi rõ kết quả tạm. |
-| Chỉ quan sát người đã click. | Thiên lệch lựa chọn, bỏ qua người không tiếp cận được. | Đo từ quần thể đủ điều kiện và funnel đầy đủ. |
-| Thu thập dữ liệu vượt nhu cầu. | Rủi ro quyền riêng tư và tuân thủ. | Giảm trường, hạn chế truy cập và thời gian lưu. |
+| Sending events twice on retry. | Artificially inflates usage/completion counts. | Design idempotency keys or appropriate deduplication rules. |
+| Logging events only client-side. | Events lost when network fails or page closes. | Use reliable server sources and reconcile where appropriate. |
+| Renaming/redefining events without versioning. | Two periods become incomparable. | Manage schemas and announce definition changes. |
+| Counting sessions instead of unique users. | Heavy users receive disproportionate weight. | Pick the unit matching the goal. |
+| Denominator includes users lacking full observation time. | Artificially depresses outcome rates. | Count only mature cohorts or label interim results clearly. |
+| Observing only people who clicked. | Selection bias; misses those unable to access. | Measure across eligible population and complete funnel. |
+| Collecting data beyond need. | Privacy and compliance risks. | Minimize fields, restrict access, and limit retention. |
 
-### 21.3. Không thu dữ liệu nhạy cảm chỉ để có dashboard đẹp
+### 21.3. Do Not Collect Sensitive Data Just for a Pretty Dashboard
 
-Phân tích sản phẩm cần tuân thủ yêu cầu về quyền riêng tư, quyền truy cập và mục đích thu thập. Không nên ghi nội dung bài làm riêng tư, token đăng nhập hoặc thông tin cá nhân không cần thiết vào log phân tích.
+Product analytics must comply with privacy, access-control, and collection-purpose requirements. Private assignment content, login tokens, or unnecessary personal details should not be written into analytics logs.
 
-Khi báo cáo theo phân khúc, các nhóm quá nhỏ có thể dẫn đến **rò rỉ thông tin gián tiếp**; cần chọn cách tổng hợp và quyền xem phù hợp.
+When reporting by segment, very small groups can cause **indirect information leakage**; choose appropriate aggregation and viewing permissions.
 
-## 22. Một vòng vận hành đo lường Agile thực dụng
+## 22. A Pragmatic Agile Measurement Operating Loop
 
-Đo lường hữu ích phải được nối với **nhịp ra quyết định và hành động**.
+Useful measurement must connect to a **cadence of decision and action**.
 
-### Bước 1 — Bắt đầu từ vấn đề người dùng
+### Step 1 — Start from a User Problem
 
-Hỏi “người học đang gặp khó gì và vì sao việc đó quan trọng?”, không bắt đầu bằng “dashboard có sẵn những số nào?”.
+Ask "what difficulty are learners facing and why does it matter?", not "what numbers are already on our dashboard?"
 
-### Bước 2 — Viết giả thuyết thay đổi
+### Step 2 — Write a Change Hypothesis
 
-Mô tả đầu ra dự kiến, outcome mong muốn và mối liên hệ được giả định giữa chúng. Ghi những điều chưa chắc.
+Describe expected output, desired outcome, and the assumed link between them. Note uncertainties.
 
-### Bước 3 — Chọn số ít phép đo có thể quyết định
+### Step 3 — Choose a Small Set of Actionable Measurements
 
-Một primary outcome, vài supporting measures và các guardrails thiết yếu thường hữu ích hơn một bảng hàng trăm chỉ số không ai biết dùng làm gì.
+One primary outcome, a few supporting measures, and essential guardrails usually serve better than a board of hundreds of metrics nobody knows how to use.
 
-### Bước 4 — Kiểm tra khả năng đo trước khi phát hành
+### Step 4 — Verify Measurability Before Release
 
-Xác nhận event, đơn vị, cohort, baseline, cửa sổ, nguồn dữ liệu, quyền riêng tư và cách đối soát. Không để tới sau phát hành mới phát hiện thiếu dữ liệu gốc.
+Confirm events, units, cohorts, baselines, windows, data sources, privacy, and reconciliation. Do not wait until post-release to discover missing baseline data.
 
-### Bước 5 — Giao phần giá trị nhỏ và quan sát
+### Step 5 — Ship Small Value and Observe
 
-Sử dụng Increment đã đáp ứng chất lượng, mở trong phạm vi được phép, rồi thu phản hồi định tính/định lượng phù hợp.
+Use an Increment meeting quality standards, enable within authorized scope, and gather suitable qualitative/quantitative feedback.
 
-### Bước 6 — Xem kết quả với cả nhóm
+### Step 6 — Review Results Together as a Team
 
-Đặt cạnh nhau:
+Place side by side:
 
-- Hoạt động và đầu ra đã hoàn tất.
-- Outcome quan sát được và độ không chắc chắn.
-- Guardrails về chất lượng, hiệu năng, bảo mật, accessibility.
-- Nút thắt flow và chi phí vận hành.
-- Bằng chứng nào hỗ trợ hoặc bác bỏ giả thuyết.
+- Completed activities and outputs.
+- Observed outcomes and uncertainty.
+- Guardrails on quality, performance, security, and accessibility.
+- Flow bottlenecks and operational cost.
+- Evidence supporting or refuting the hypothesis.
 
-### Bước 7 — Quyết định và ghi lại lý do
+### Step 7 — Decide and Document Rationale
 
-Có thể tiếp tục, mở rộng, sửa, dừng, thử giả thuyết khác hoặc thu thêm dữ liệu. Quyết định phải cân nhắc **giá trị người dùng**, không chỉ đạt chỉ tiêu của kỳ.
+Continue, expand, revise, stop, test another hypothesis, or collect more data. Decisions must weigh **user value**, not merely hitting a period's quota.
 
-### Bước 8 — Kiểm tra kết quả sau thay đổi
+### Step 8 — Check Results After the Change
 
-Lập một nhịp xem lại phù hợp để biết hành động có thực sự mang lại cải thiện. **Phản hồi chỉ có ích khi tạo ra khả năng thích ứng**.
+Establish an appropriate review cadence to see whether actions genuinely brought improvement. **Feedback only helps when it enables adaptation.**
 
-## 23. Bài thực hành: phân loại và đọc dashboard
+## 23. Practice Exercise: Classifying and Reading a Dashboard
 
-Một nhóm phát triển tính năng “Tiếp tục học” công bố báo cáo giả định:
+A team developing "Continue Learning" publishes a hypothetical report:
 
-| Mã | Phát biểu |
+| Code | Statement |
 |---|---|
-| A | Nhóm đã tổ chức 8 buổi phỏng vấn và 3 buổi xem nguyên mẫu. |
-| B | Nhóm đã phát hành tính năng “Tiếp tục học” và hoàn tất 14 PBI. |
-| C | 76% học viên đủ điều kiện đã nhìn thấy nút mới. |
-| D | Tỷ lệ học viên quay lại hoàn thành ít nhất một hoạt động học trong 7 ngày tăng từ 24% lên 32%. |
-| E | Tỷ lệ hoàn thành lộ trình có chất lượng trong 90 ngày chưa đủ dữ liệu để kết luận. |
-| F | p95 mở bài giảm nhưng một nhóm dùng thiết bị cũ gặp lỗi nhiều hơn. |
+| A | The team held 8 interviews and 3 prototype walkthroughs. |
+| B | The team released the "Continue Learning" feature and finished 14 PBIs. |
+| C | 76% of eligible learners saw the new button. |
+| D | Share of learners returning to complete at least one learning activity within 7 days rose from 24% to 32%. |
+| E | 90-day quality path completion rate lacks enough data for conclusions. |
+| F | p95 lesson open dropped, yet a group on older devices experienced more errors. |
 
-### Bài tập 1 — Phân loại theo bốn tầng
+### Exercise 1 — Classify Across the Four Levels
 
-**Hướng phân tích:**
+**Analysis guidance:**
 
 - **A:** activity.
-- **B:** output; số PBI Done là đầu ra của dòng thực hiện công việc, chưa tự chứng minh giá trị.
-- **C:** tín hiệu tiếp cận output / adoption, có thể làm chỉ báo hỗ trợ outcome.
-- **D:** outcome hành vi trong phạm vi định nghĩa, nhưng chưa chứng minh nhân quả.
-- **E:** chỉ số outcome dài hạn hoặc impact tùy khung mục tiêu; hiện chưa có đủ cửa sổ quan sát.
-- **F:** performance/quality guardrails; có rủi ro phân khúc dù một chỉ số chung tốt lên.
+- **B:** output; Done PBI count is workflow output and does not prove value on its own.
+- **C:** output reach / adoption signal, which can serve as a supporting indicator for outcomes.
+- **D:** behavioral outcome within the defined scope, though not yet proof of causality.
+- **E:** long-term outcome or impact depending on the goal framework; currently lacks a complete observation window.
+- **F:** performance/quality guardrails; segment risk exists even though an overall metric improved.
 
-### Bài tập 2 — Tính mức thay đổi
+### Exercise 2 — Calculate the Change
 
-**Câu hỏi:** từ 24% lên 32% thay đổi bao nhiêu?
+**Question:** how much did it change from 24% to 32%?
 
-**Đáp án:** tăng **8 điểm phần trăm**, tương đương khoảng **33,3% tương đối** so với mức 24% ban đầu. Không nên chỉ nói “tăng 8%” vì thiếu đơn vị diễn giải.
+**Answer:** increased by **8 percentage points**, equivalent to approximately **33.3% relative** over the initial 24%. Avoid saying simply "up 8%" since it lacks the interpretive unit.
 
-### Bài tập 3 — D đã đủ để tuyên bố tác động dài hạn?
+### Exercise 3 — Is D Enough to Claim Long-Term Impact?
 
-**Hướng phân tích:** chưa. D chỉ đo một outcome trong 7 ngày. E chưa trưởng thành để đánh giá 90 ngày; còn nhiều yếu tố ngoài có thể ảnh hưởng. Cần ghi rõ giới hạn và tiếp tục kiểm tra.
+**Analysis guidance:** not yet. D only measures a 7-day outcome. E is not mature enough to evaluate 90 days; many external factors may influence it. State limitations clearly and continue verifying.
 
-### Bài tập 4 — Phản ứng thế nào với F?
+### Exercise 4 — How to Respond to F?
 
-**Hướng phân tích:** xem phạm vi và mức ảnh hưởng nhóm thiết bị cũ, chất lượng dữ liệu, tiêu chuẩn đã cam kết, các rủi ro quan trọng. Nếu rào cản có tác động đáng kể, cần khắc phục hoặc điều chỉnh kế hoạch mở rộng; không bỏ qua vì p95 tổng thể giảm.
+**Analysis guidance:** inspect the scope and severity affecting older-device users, data quality, committed standards, and key risks. If the barrier has significant impact, fix it or adjust expansion plans; do not ignore it because overall p95 improved.
 
-### Bài tập 5 — Lựa chọn nghiên cứu tiếp theo
+### Exercise 5 — Choosing Next Research
 
-**Câu hỏi:** nếu adoption tăng nhưng tỷ lệ hoàn tất hoạt động học không tăng, đội nên làm gì?
+**Question:** if adoption rises yet learning-activity completion does not rise, what should the team do?
 
-**Gợi ý:** kiểm tra tính đúng của tiến độ, thời gian mở bài, trải nghiệm sau click, nhóm người dùng không được tiếp cận và tính phù hợp của nội dung. Có thể cần phỏng vấn hoặc thí nghiệm phù hợp, thay vì chỉ làm nút nổi bật hơn.
+**Suggestion:** check progress accuracy, lesson-open latency, post-click experience, unreached user groups, and content suitability. Interviews or targeted experiments may be needed rather than simply making the button more prominent.
 
-### Bài tập 6 — Phát hiện thiên lệch mẫu
+### Exercise 6 — Spotting Sample Bias
 
-**Câu hỏi:** đội chỉ tính những người đã nhấn nút để báo tỷ lệ “quay lại học”. Điều đó phản ánh gì?
+**Question:** the team counts only users who clicked the button when reporting the "study-return rate." What does that reflect?
 
-**Gợi ý:** đó là tỷ lệ kết quả **có điều kiện trên việc đã click**, không phải tỷ lệ toàn cohort đủ điều kiện; còn chịu selection bias. Muốn đo hiệu quả tới nhóm mục tiêu, phải định nghĩa mẫu số phù hợp và xem cả người không thấy/không click.
+**Suggestion:** that is an outcome rate **conditional on having clicked**, not the rate for the full eligible cohort; it also suffers from selection bias. To measure effectiveness for the target group, define an appropriate denominator and include those who did not see or click.
 
-## 24. Checklist trước khi sử dụng một metric
+## 24. Checklist Before Using a Metric
 
-### Về mục tiêu và phân loại
+### Purpose and Classification
 
-- [ ] Chỉ số này hỗ trợ **quyết định nào**, cho ai?
-- [ ] Nó đang đo **hoạt động, đầu ra, kết quả hay tác động**?
-- [ ] Nếu chỉ số tăng, có chắc người dùng tốt hơn không? Nếu không, nó có phải proxy?
-- [ ] Có mô tả được **chuỗi giả thuyết** từ công việc tới giá trị không?
-- [ ] Mục tiêu có tách khỏi một giải pháp cụ thể để còn khả năng đổi hướng không?
+- [ ] Which **decision** does this metric support, and for whom?
+- [ ] Is it measuring **activity, output, outcome, or impact**?
+- [ ] If the metric increases, are users definitely better off? If not, is it a proxy?
+- [ ] Can the **hypothesis chain** from work to value be articulated?
+- [ ] Is the goal separated from a single specific solution so pivoting remains possible?
 
-### Về thiết kế dữ liệu
+### Data Design
 
-- [ ] Tử số, mẫu số, đơn vị và sự kiện được định nghĩa rõ?
-- [ ] Cohort và cửa sổ thời gian có phù hợp hành vi không?
-- [ ] Có so sánh cùng định nghĩa đo giữa baseline và kết quả không?
-- [ ] Có xem người dùng chưa đủ cửa sổ quan sát không?
-- [ ] Đã xác định sai số, sự kiện trùng/thiếu và cách kiểm tra nguồn dữ liệu chưa?
-- [ ] Có xét phân khúc quan trọng mà không vi phạm quyền riêng tư không?
-- [ ] Có phân biệt điểm phần trăm với phần trăm thay đổi tương đối không?
+- [ ] Are numerator, denominator, unit, and events clearly defined?
+- [ ] Do cohort and time window match the behavior?
+- [ ] Is the same measurement definition compared between baseline and result?
+- [ ] Are users lacking full observation windows handled properly?
+- [ ] Are biases, missing/duplicate events, and data-source checks identified?
+- [ ] Are key segments examined without violating privacy?
+- [ ] Are percentage points distinguished from relative percentage change?
 
-### Về diễn giải và hành động
+### Interpretation and Action
 
-- [ ] Có kiểm tra yếu tố ngoài, sự khác biệt cohort và thiên lệch lựa chọn?
-- [ ] Khi nói về nhân quả, thiết kế đánh giá có cho phép kết luận tương ứng không?
-- [ ] Có xem guardrails về chất lượng, bảo mật, khả năng truy cập, vận hành?
-- [ ] Có thông tin định tính giúp hiểu **vì sao** thay đổi xuất hiện không?
-- [ ] Có nêu giới hạn và độ không chắc chắn thay vì chỉ kết luận thắng/thua?
-- [ ] Team có hành động rõ sau khi xem số liệu và kiểm tra lại tác động?
-- [ ] Chỉ số có được dùng để **học hỏi**, không ép đánh đổi chất lượng hoặc xếp hạng cá nhân?
+- [ ] Are external factors, cohort differences, and selection bias checked?
+- [ ] When speaking of causality, does the evaluation design support the claim?
+- [ ] Are guardrails for quality, security, accessibility, and operations checked?
+- [ ] Is qualitative information available to understand **why** a change appeared?
+- [ ] Are limitations and uncertainty stated instead of just declaring win/loss?
+- [ ] Does the team take clear action after reviewing data and re-check impact?
+- [ ] Is the metric used for **learning**, rather than forcing quality trade-offs or ranking individuals?
 
-## 25. Những ngộ nhận cần tránh
+## 25. Misconceptions to Avoid
 
-| Ngộ nhận | Hệ quả | Cách nhìn đúng hơn |
+| Misconception | Consequence | Better perspective |
 |---|---|---|
-| “Đã làm nhiều là đã tạo nhiều giá trị.” | Tăng công việc và họp nhưng bỏ qua người dùng. | Activity cần được nối với output, outcome và impact. |
-| “Story Done = outcome.” | Nhầm tính năng đã giao với hành vi đã thay đổi. | Increment có giá trị tiềm năng; outcome cần bằng chứng sử dụng thực. |
-| “Deploy nhiều là sản phẩm thành công.” | Tối ưu delivery mà không xem nhu cầu. | Deployment là năng lực hỗ trợ học hỏi, không thay thế outcome. |
-| “Velocity là năng suất của các kỹ sư.” | So sánh sai, gây áp lực đổi ước lượng và bỏ chất lượng. | Dùng có chừng mực cho dự báo nội bộ, không xếp hạng người/đội. |
-| “Mọi lượt click đều là giá trị.” | Khuyến khích thiết kế gây click nhưng không giải quyết nhu cầu. | Đo hành vi có ý nghĩa và tác động tới tác vụ. |
-| “Outcome phải là doanh thu.” | Bỏ qua giá trị về trải nghiệm, khả năng tiếp cận và độ tin cậy. | Chọn kết quả phù hợp sứ mệnh sản phẩm. |
-| “Impact xuất hiện ngay sau release.” | Đánh giá quá sớm, gán nguyên nhân vô căn cứ. | Tách thời gian và mức độ bằng chứng cho từng tầng. |
-| “Tỷ lệ tăng 8%” khi từ 24% lên 32%. | Mơ hồ phần trăm và điểm phần trăm. | Báo tăng 8 điểm phần trăm, khoảng 33,3% tương đối. |
-| “Mẫu số nào cũng được miễn biểu đồ đẹp.” | Quyết định sai do định nghĩa không nhất quán. | Định nghĩa cohort, sự kiện, đơn vị và cửa sổ trước. |
-| “Sau release chỉ cần so trước–sau là kết luận nhân quả.” | Bỏ qua mùa vụ, thay đổi mẫu và yếu tố khác. | Đánh giá phù hợp, nói rõ giới hạn; thử nghiệm khi hợp lệ. |
-| “Guardrail tốt là có cũng được.” | Outcome tăng nhưng chất lượng/an toàn xấu đi. | Bảo vệ các ràng buộc không thể đánh đổi. |
-| “Metric càng nhiều càng tốt.” | Nhiều dashboard, không có quyết định. | Chọn ít phép đo hữu ích theo câu hỏi. |
-| “Chỉ số thấp là lỗi cá nhân.” | Che giấu vấn đề hệ thống và giảm học hỏi. | Phân tích điều kiện làm việc, sản phẩm và dữ liệu. |
-| “Chỉ báo sớm chắc chắn tạo tác động.” | Bị proxy dẫn dắt thay vì kiểm tra đích đến. | Kiểm tra và cập nhật quan hệ giữa leading signal với impact. |
-| “Tối ưu từng bước funnel là tối ưu giá trị.” | Tạo click và thời gian sử dụng không cần thiết. | Xem primary outcome, guardrails và mục tiêu lâu dài. |
-| “Một mẫu nhỏ không thấy lỗi nghĩa là an toàn.” | Bỏ qua độ không chắc chắn và nhóm ít được quan sát. | Xem phạm vi mẫu, kỹ thuật kiểm chứng và mức rủi ro. |
+| "Doing a lot means creating lots of value." | More tasks and meetings while overlooking users. | Activities must link to outputs, outcomes, and impact. |
+| "Story Done = outcome." | Confusing shipped features with changed behavior. | Increments hold potential value; outcomes need real-usage evidence. |
+| "Deploying often means product success." | Optimizing delivery without checking need. | Deployment enables learning, does not replace outcomes. |
+| "Velocity is engineer productivity." | Misleading comparisons, pressure to game estimates and drop quality. | Use moderately for internal forecasting, not ranking people/teams. |
+| "Every click is value." | Encourages click-inducing designs that fail user needs. | Measure meaningful behavior and task impact. |
+| "Outcomes must be revenue." | Overlooks experience, accessibility, and reliability value. | Choose results fitting the product mission. |
+| "Impact appears right after release." | Premature evaluation, unsupported attribution. | Separate timeframes and evidence standards across levels. |
+| "Rate rose 8%" from 24% to 32%. | Confuses percentage and percentage points. | Report 8 percentage points, ~33.3% relative. |
+| "Any denominator works if the chart looks good." | Wrong decisions from inconsistent definitions. | Define cohort, events, unit, and window first. |
+| "Post-release, before–after comparison proves causality." | Ignores seasonality, sample shifts, and other factors. | Evaluate appropriately, state limits; experiment when valid. |
+| "Guardrails are nice to have." | Outcomes rise while quality/safety deteriorate. | Protect non-negotiable constraints. |
+| "More metrics are always better." | Many dashboards, no decisions. | Choose few useful measures per question. |
+| "Low metrics are individual fault." | Hides system problems and stifles learning. | Analyze working conditions, product, and data. |
+| "Early indicators guarantee impact." | Led by proxies rather than checking the destination. | Verify and update links between leading signals and impact. |
+| "Optimizing every funnel step optimizes value." | Creates unnecessary clicks and time spent. | Watch primary outcome, guardrails, and long-term goals. |
+| "Zero errors in a small sample means safe." | Ignores uncertainty and under-observed groups. | Check sample scope, verification techniques, and risk level. |
 
-## 26. Kết luận
+## 26. Conclusion
 
-**Hoạt động (activity)** cho biết nhóm đang làm gì. **Đầu ra (output)** cho biết những khả năng hoặc hiện vật đã được tạo và bàn giao. **Kết quả (outcome)** cho biết hành vi, khả năng hoặc trải nghiệm của người dùng và tổ chức đã thay đổi như thế nào. **Tác động (impact)** cho biết những chuyển biến rộng và dài hạn mà kết quả ấy có thể đóng góp.
+**Activity** shows what the team is doing. **Output** shows what capabilities or artifacts have been built and delivered. **Outcome** shows how the behavior, capability, or experience of users and the organization has changed. **Impact** shows the broader, longer-term shifts to which those outcomes may contribute.
 
-Bốn tầng liên kết trong một **giả thuyết tạo giá trị**, không phải một đường thẳng bảo đảm thành công. Muốn hiểu đúng, cần kết hợp **flow metrics, chất lượng Increment, adoption, outcome và guardrails**, đồng thời làm rõ cohort, tử số–mẫu số, cửa sổ thời gian, độ tin cậy và giới hạn của suy luận nhân quả.
+The four levels connect in a **value-creation hypothesis**, not a straight line guaranteeing success. Understanding properly requires combining **flow metrics, Increment quality, adoption, outcomes, and guardrails**, while clarifying cohorts, numerator–denominator, time windows, reliability, and limits of causal inference.
 
-Trong **AGILE_DEVELOPMENT**, Scrum giúp nhóm kiểm tra Product Goal và kết quả Increment, Kanban giúp cải thiện dòng công việc, XP và DevOps hỗ trợ chất lượng và khả năng bàn giao. Nhưng **điều quan trọng không phải có bao nhiêu ticket, điểm story, commit hay bản triển khai — mà là nhóm có học được điều gì, người dùng nhận được giá trị nào và sản phẩm góp phần tạo ra tác động có ích, bền vững hay không**.
+In **AGILE_DEVELOPMENT**, Scrum helps teams inspect Product Goals and Increment results, Kanban improves workflow, and XP and DevOps support quality and delivery capability. Ultimately, **what matters is not how many tickets, story points, commits, or deployments occurred—but what the team learned, what value users received, and whether the product contributes to useful, sustainable impact**.

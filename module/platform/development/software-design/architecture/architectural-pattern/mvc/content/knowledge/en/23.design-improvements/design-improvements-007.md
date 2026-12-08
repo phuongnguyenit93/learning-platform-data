@@ -1,16 +1,16 @@
-# Thay phụ thuộc trực tiếp bằng ranh giới trừu tượng cần thiết
+# Replacing Direct Dependencies with Necessary Abstraction Boundaries
 
-Trong ứng dụng MVC, Controller tiếp nhận request và gọi application service; application service điều phối ca sử dụng và có thể gọi repository hoặc dịch vụ bên ngoài; View nhận dữ liệu đã được chuẩn bị để trình bày. Các lời gọi trực tiếp này không tự động là sai. Chúng trở thành rủi ro khi một thành phần phải biết chi tiết triển khai của thành phần khác, hoặc khi thay đổi ở một chi tiết buộc nhiều phần không liên quan phải thay đổi theo.
+In an MVC application, the Controller receives requests and calls an application service; the application service orchestrates a use case and may call repositories or external services; the View receives prepared data for presentation. These direct calls are not automatically wrong. They become risky when one component must know implementation details of another, or when changing one detail forces many unrelated parts to change as well.
 
-Ranh giới trừu tượng giúp consumer phụ thuộc vào **hợp đồng về điều nó cần**, thay vì phụ thuộc vào cách provider thực hiện điều đó. Use case tạo đơn hàng cần khả năng lưu đơn; nó không cần biết ứng dụng dùng PostgreSQL, JPA hay một API lưu trữ từ xa. Controller cần khả năng thực hiện use case; nó không cần biết service được tạo bằng class cụ thể nào.
+An abstraction boundary lets a consumer depend on a **contract of what it needs**, rather than on how the provider implements it. The order-creation use case needs the ability to save an order; it does not need to know whether the app uses PostgreSQL, JPA, or a remote storage API. The Controller needs the ability to execute the use case; it does not need to know which concrete service class implements it.
 
-Tuy vậy, không phải mọi lời gọi trực tiếp đều cần thay bằng interface. Abstraction có chi phí: thêm kiểu dữ liệu, mapping, cấu hình, điểm điều hướng khi đọc mã và một hợp đồng cần duy trì. Mục tiêu là đặt ranh giới ở nơi có sự thay đổi độc lập hoặc nơi cần bảo vệ một chính sách ổn định.
+However, not every direct call should be replaced with an interface. Abstractions carry costs: extra types, mappings, configuration, navigation hops when reading code, and contracts to maintain. The goal is to place boundaries where independent change occurs or where a stable policy needs protection.
 
-## 1. Phụ thuộc trực tiếp là gì?
+## 1. What Is a Direct Dependency?
 
-Một lớp có phụ thuộc trực tiếp khi nó tham chiếu đến kiểu hoặc chi tiết cụ thể của thành phần mà nó gọi. Trong Java, dependency thường xuất hiện qua trường, tham số constructor, lời gọi method, kế thừa, import framework hoặc truy cập global state.
+A class has a direct dependency when it references the concrete type or implementation details of the component it calls. In Java, dependencies typically appear via fields, constructor parameters, method calls, inheritance, framework imports, or global state access.
 
-Ví dụ Controller phụ thuộc trực tiếp vào service:
+Example of a Controller depending directly on a service:
 
 ~~~java
 @RestController
@@ -30,24 +30,24 @@ public class OrderController {
 }
 ~~~
 
-Đây không nhất thiết là thiết kế sai. Nếu CreateOrderService ổn định, chỉ có một implementation và không có lý do thay thế, phụ thuộc cụ thể có thể phù hợp. Nhưng nếu Controller cần được kiểm thử độc lập, use case có nhiều adapter gọi đến hoặc cách thực thi có khả năng thay đổi, một hợp đồng nhỏ có thể bảo vệ ranh giới tốt hơn.
+This is not necessarily bad design. If `CreateOrderService` is stable, has a single implementation, and has no reason to be swapped, a concrete dependency can be appropriate. Yet if the Controller needs independent testing, multiple adapters invoke the use case, or execution details are likely to change, a small contract can protect the boundary better.
 
-### 1.1. Khi nào phụ thuộc trực tiếp trở thành vấn đề?
+### 1.1. When Does a Direct Dependency Become a Problem?
 
-- Controller phải biết class triển khai cụ thể của application service.
-- Application service import thư viện của nhà cung cấp bên ngoài.
-- Quy tắc nghiệp vụ phụ thuộc trực tiếp vào HTTP client hoặc JPA implementation.
-- Một thay đổi công nghệ buộc sửa nhiều module không liên quan.
-- Test cần khởi tạo database chỉ để kiểm tra một quy tắc nhỏ.
-- Một module gọi sâu vào package nội bộ của module khác thay vì dùng hợp đồng công khai.
+- The Controller must know the concrete implementation class of the application service.
+- The application service imports third-party vendor libraries.
+- Business rules depend directly on HTTP clients or JPA implementations.
+- A technology change forces edits across many unrelated modules.
+- Tests must spin up a database just to verify a small rule.
+- One module reaches deep into internal packages of another module instead of using a public contract.
 
-Cần xem cả hướng phụ thuộc và tác động của thay đổi. Một class phụ thuộc vào class khác không tự động tạo coupling xấu; coupling trở thành vấn đề khi nó vượt qua ranh giới trách nhiệm hoặc làm thay đổi lan rộng.
+Look at both dependency direction and change impact. One class depending on another does not automatically create bad coupling; coupling becomes a problem when it crosses responsibility boundaries or causes changes to ripple widely.
 
-## 2. Abstraction là hợp đồng về khả năng cần dùng
+## 2. Abstraction as a Contract of Needed Capabilities
 
-Abstraction mô tả điều một thành phần cần từ bên ngoài, không mô tả toàn bộ cách bên ngoài hoạt động.
+An abstraction describes what a component needs from the outside, not everything about how the outside works.
 
-Ví dụ, use case tạo đơn chỉ cần khả năng lưu đơn hàng:
+For example, the create-order use case only needs the ability to save an order:
 
 ~~~java
 public interface OrderRepository {
@@ -56,19 +56,19 @@ public interface OrderRepository {
 }
 ~~~
 
-Hợp đồng này không nói database nào, có bao nhiêu bảng, ORM nào hoặc câu SQL ra sao. Một implementation có thể dùng JPA; implementation khác có thể dùng JDBC, in-memory store cho test hoặc một dịch vụ lưu trữ khác.
+This contract says nothing about which database, how many tables, which ORM, or what SQL is used. One implementation might use JPA; another might use JDBC, an in-memory store for tests, or another storage service.
 
-### 2.1. Abstraction phải diễn đạt nhu cầu của bên gọi
+### 2.1. Abstractions Must Express the Caller's Needs
 
-Một interface hữu ích phản ánh ngôn ngữ và nhu cầu của consumer. Application service cần OrderRepository, không cần interface tổng quát có hàng chục method quản lý transaction, entity manager, query builder và cache. Hợp đồng càng nhỏ, bên gọi càng ít biết về bên triển khai.
+A useful interface reflects the consumer's language and needs. The application service needs `OrderRepository`, not a generic interface with dozens of methods managing transactions, entity managers, query builders, and caches. The smaller the contract, the less the caller knows about the implementer.
 
-### 2.2. Abstraction không phải chỉ là interface
+### 2.2. Abstraction Is Not Only Interfaces
 
-Có thể tạo ranh giới bằng interface, abstract class, command/query, DTO ổn định, function/callback, message contract hoặc module API được giới hạn ở build. Interface là công cụ phổ biến trong Java, nhưng một kiểu dữ liệu cụ thể, ổn định cũng có thể là hợp đồng. Không cần tạo interface cho mọi record hoặc DTO.
+Boundaries can be created with interfaces, abstract classes, commands/queries, stable DTOs, functions/callbacks, message contracts, or build-enforced module APIs. Interfaces are common in Java, yet a concrete, stable data type can also act as a contract. There is no need to create interfaces for every record or DTO.
 
-### 2.3. Phân biệt abstraction và indirection
+### 2.3. Distinguishing Abstraction from Indirection
 
-Abstraction có ý nghĩa khi nó bảo vệ hợp đồng hoặc che giấu chi tiết có khả năng thay đổi. Indirection chỉ thêm một bước chuyển tiếp.
+An abstraction is meaningful when it protects a contract or hides details likely to change. Indirection merely adds a forwarding step.
 
 ~~~java
 public interface OrderService {
@@ -76,15 +76,15 @@ public interface OrderService {
 }
 
 public class DefaultOrderService implements OrderService {
-    // Chỉ chuyển tiếp tới CreateOrderManager
+    // Merely forwards to CreateOrderManager
 }
 ~~~
 
-Nếu DefaultOrderService không có trách nhiệm, chính sách hoặc khả năng thay thế riêng, interface và lớp triển khai này có thể chỉ làm người đọc phải mở thêm file. Hãy tạo abstraction vì có ranh giới thực sự cần bảo vệ, không phải vì mọi class đều phải có một interface cùng tên.
+If `DefaultOrderService` has no distinct responsibility, policy, or substitutability, this interface and implementation class may just force readers to open another file. Create abstractions because there is a real boundary to protect, not because every class must have an interface with the same name.
 
-## 3. Dependency Inversion trong ứng dụng MVC
+## 3. Dependency Inversion in MVC Applications
 
-Dependency Inversion Principle (DIP) nói rằng chính sách cấp cao không nên phụ thuộc vào chi tiết cấp thấp; cả hai nên phụ thuộc vào abstraction. Chi tiết triển khai phụ thuộc vào abstraction mà chính sách cần.
+The Dependency Inversion Principle (DIP) states that high-level policies should not depend on low-level details; both should depend on abstractions. Implementation details depend on the abstractions that policies need.
 
 ~~~mermaid
 flowchart TB
@@ -102,14 +102,14 @@ flowchart TB
     Adapter --> DB
 ~~~
 
-Application use case định nghĩa port mà nó cần. Adapter persistence triển khai port đó. Controller gọi application use case qua hợp đồng. Domain không cần biết database hoặc framework web.
+The application use case defines the port it needs. The persistence adapter implements that port. The Controller calls the application use case via a contract. The Domain does not need to know the database or web framework.
 
-DIP không có nghĩa mọi dependency phải đi qua interface. Nó yêu cầu hướng phụ thuộc tôn trọng chính sách và ranh giới. Một module có thể dùng trực tiếp kiểu cụ thể bên trong chính nó nếu kiểu đó thuộc cùng trách nhiệm và không tạo ràng buộc không mong muốn.
+DIP does not mean every dependency must go through an interface. It requires that dependency direction respects policies and boundaries. A module may use concrete types internally when they belong to the same responsibility and create no unwanted constraints.
 
-### 3.1. Dependency Injection không đồng nghĩa với Dependency Inversion
+### 3.1. Dependency Injection Is Not the Same as Dependency Inversion
 
-- **Dependency Inversion:** nguyên tắc thiết kế về hướng phụ thuộc giữa chính sách và chi tiết.
-- **Dependency Injection (DI):** kỹ thuật cung cấp dependency từ bên ngoài, thường qua constructor, setter hoặc method.
+- **Dependency Inversion:** a design principle regarding the direction of dependencies between policies and details.
+- **Dependency Injection (DI):** a technique for supplying dependencies from outside, typically via constructor, setter, or method.
 
 ~~~java
 public class CreateOrderService {
@@ -121,11 +121,11 @@ public class CreateOrderService {
 }
 ~~~
 
-Nếu OrderRepository là abstraction được thiết kế sai hoặc chỉ phản chiếu implementation, dùng DI chưa chắc đã tạo ra ranh giới tốt. Ngược lại, abstraction đúng nhưng được lấy qua static global locator vẫn có thể khó kiểm thử và che giấu dependency. Thiết kế hợp đồng và cách cung cấp dependency là hai quyết định liên quan nhưng riêng biệt.
+If `OrderRepository` is a poorly designed abstraction or merely mirrors an implementation, using DI still does not yield a clean boundary. Conversely, a well-designed abstraction obtained via a static global locator can still be hard to test and hide dependencies. Designing the contract and supplying dependencies are two related but separate decisions.
 
-## 4. Đặt abstraction ở phía sở hữu nhu cầu
+## 4. Placing Abstractions on the Side That Owns the Need
 
-Một nguyên tắc hữu ích là đặt port gần thành phần cần khả năng đó. Application service cần lưu đơn, vì vậy application có thể định nghĩa OrderRepository. Infrastructure triển khai interface này.
+A helpful rule is to place a port close to the component that needs that capability. The application service needs to persist orders, so the application can define `OrderRepository`. Infrastructure implements that interface.
 
 ~~~text
 order/
@@ -153,21 +153,21 @@ order/
     OrderResponse.java
 ~~~
 
-- CreateOrderUseCase là khả năng ứng dụng công bố cho adapter đầu vào.
-- OrderRepository là khả năng application cần từ persistence.
-- JpaOrderRepositoryAdapter là chi tiết triển khai.
-- OrderController là adapter HTTP.
+- `CreateOrderUseCase` is the capability the application exposes to input adapters.
+- `OrderRepository` is the capability the application needs from persistence.
+- `JpaOrderRepositoryAdapter` is an implementation detail.
+- `OrderController` is an HTTP adapter.
 
-Có kiến trúc đặt repository interface trong domain thay vì application, nhất là khi repository được xem là một phần của ngôn ngữ domain. Cả hai cách đều có thể hợp lý. Hãy đặt hợp đồng ở nơi sở hữu ý nghĩa và chính sách của nó, không chọn package chỉ theo thói quen.
+Some architectures place repository interfaces inside `domain` rather than `application`, especially when repositories are treated as part of the domain language. Both approaches can make sense. Place contracts where their meaning and policy are owned, rather than picking packages purely out of habit.
 
-## 5. Tách inbound port và outbound port
+## 5. Separating Inbound Ports and Outbound Ports
 
-Trong Ports and Adapters (Hexagonal Architecture):
+In Ports and Adapters (Hexagonal Architecture):
 
-- **Inbound port:** use case mà ứng dụng cho phép bên ngoài gọi.
-- **Inbound adapter:** Controller, message listener hoặc CLI chuyển yêu cầu bên ngoài thành lời gọi use case.
-- **Outbound port:** khả năng mà ứng dụng cần từ hệ thống bên ngoài.
-- **Outbound adapter:** JPA repository, HTTP client, message publisher hoặc file adapter triển khai khả năng đó.
+- **Inbound port:** a use case that the application exposes for external callers to invoke.
+- **Inbound adapter:** a Controller, message listener, or CLI translating external requests into use case calls.
+- **Outbound port:** a capability that the application needs from external systems.
+- **Outbound adapter:** a JPA repository, HTTP client, message publisher, or file adapter implementing that capability.
 
 ~~~mermaid
 flowchart LR
@@ -180,15 +180,15 @@ flowchart LR
     Jpa --> DB[(Database)]
 ~~~
 
-Controller không cần biết CreateOrderService là implementation nào. Application service không cần biết JpaOrderRepositoryAdapter hoặc Spring Data. Các adapter được nối với nhau ở composition root khi ứng dụng khởi động.
+The Controller does not need to know which implementation `CreateOrderService` is. The application service does not need to know `JpaOrderRepositoryAdapter` or Spring Data. Adapters are wired together at the composition root when the application starts.
 
-### 5.1. Không tạo port cho mọi lời gọi nội bộ
+### 5.1. Do Not Create Ports for Every Internal Call
 
-Nếu CreateOrderService gọi OrderNumberFormatter ổn định trong cùng module, dependency cụ thể có thể dễ hiểu hơn một interface không có mục đích thay thế. Port có giá trị hơn khi có ranh giới giữa module/tầng, bên triển khai có thể thay đổi độc lập, cần cô lập hệ thống ngoài, cần kiểm thử chính sách mà không khởi động hạ tầng hoặc hợp đồng thể hiện một năng lực có ý nghĩa.
+If `CreateOrderService` calls a stable `OrderNumberFormatter` within the same module, a concrete dependency may be clearer than an interface with no substitution purpose. Ports bring more value when there is a module/layer boundary, implementations may evolve independently, external systems must be isolated, policies must be tested without starting infrastructure, or the contract represents a meaningful capability.
 
-## 6. Ví dụ: MVC gọi use case qua abstraction
+## 6. Example: MVC Calling a Use Case Through an Abstraction
 
-### 6.1. Application contract
+### 6.1. Application Contract
 
 ~~~java
 public interface CreateOrderUseCase {
@@ -206,9 +206,9 @@ public record OrderLineInput(ProductId productId, int quantity) {}
 public record OrderCreated(OrderId orderId, String orderNumber) {}
 ~~~
 
-Command mô tả yêu cầu nghiệp vụ, không phụ thuộc HTTP. Không đưa HttpServletRequest, ResponseEntity, Model hoặc CreateOrderRequest của Spring MVC vào application contract.
+The command describes the business request without HTTP dependencies. Do not put Spring MVC's `HttpServletRequest`, `ResponseEntity`, `Model`, or `CreateOrderRequest` into application contracts.
 
-### 6.2. Outbound port
+### 6.2. Outbound Port
 
 ~~~java
 public interface OrderRepository {
@@ -216,9 +216,9 @@ public interface OrderRepository {
 }
 ~~~
 
-Port chỉ có method cần cho ca sử dụng. Nếu một use case khác cần tìm đơn theo ID, có thể mở rộng hợp đồng hoặc tạo query port phù hợp. Tránh tạo repository interface khổng lồ chỉ vì mọi thao tác đều liên quan đến Order.
+The port has only the method needed by the use case. If another use case needs to find an order by ID, the contract can be expanded or an appropriate query port created. Avoid building a giant repository interface just because every operation involves `Order`.
 
-### 6.3. Implementation của application service
+### 6.3. Application Service Implementation
 
 ~~~java
 public class CreateOrderService implements CreateOrderUseCase {
@@ -248,9 +248,9 @@ public class CreateOrderService implements CreateOrderUseCase {
 }
 ~~~
 
-OrderPricing là dependency được truyền vào. Nếu nó là policy domain ổn định, có thể dùng kiểu cụ thể. Nếu giá được lấy từ dịch vụ bên ngoài hoặc có nhiều nguồn độc lập, có thể định nghĩa port riêng. Không cần trừu tượng hóa trước khi có lý do.
+`OrderPricing` is an injected dependency. If it is a stable domain policy, a concrete type works well. If pricing is fetched from an external service or has multiple independent sources, a separate port can be defined. Do not abstract prematurely before there is a reason.
 
-### 6.4. Controller phụ thuộc inbound port
+### 6.4. Controller Depending on the Inbound Port
 
 ~~~java
 @RestController
@@ -288,9 +288,9 @@ public class OrderController {
 }
 ~~~
 
-Controller phụ thuộc vào hợp đồng CreateOrderUseCase. Nó không biết implementation là CreateOrderService và cũng không cần biết dữ liệu được lưu bằng JPA hay adapter khác.
+The Controller depends on the `CreateOrderUseCase` contract. It neither knows the implementation is `CreateOrderService` nor needs to know whether data is persisted via JPA or another adapter.
 
-### 6.5. Persistence adapter triển khai outbound port
+### 6.5. Persistence Adapter Implementing the Outbound Port
 
 ~~~java
 @Repository
@@ -314,9 +314,9 @@ public class JpaOrderRepositoryAdapter implements OrderRepository {
 }
 ~~~
 
-Adapter biết Spring Data và Entity JPA. Application service chỉ biết OrderRepository. Mapper persistence chuyển đổi giữa domain model và persistence entity.
+The adapter knows Spring Data and JPA Entities. The application service only knows `OrderRepository`. The persistence mapper converts between domain models and persistence entities.
 
-### 6.6. Nối implementation khi khởi động
+### 6.6. Wiring Implementations at Startup
 
 ~~~java
 @Configuration
@@ -331,11 +331,11 @@ public class OrderModuleConfiguration {
 }
 ~~~
 
-Nếu dùng cấu hình tường minh, implementation JpaOrderRepositoryAdapter cần được đăng ký thành bean, chẳng hạn qua @Repository. Composition root là nơi biết cả abstraction lẫn implementation để nối chúng; lõi application không tự tìm implementation.
+If using explicit configuration, the `JpaOrderRepositoryAdapter` implementation must be registered as a bean, such as via `@Repository`. The composition root is where both abstractions and implementations are known so they can be wired together; the application core does not look up implementations itself.
 
-## 7. Abstraction giúp kiểm thử độc lập
+## 7. Abstractions Enable Independent Testing
 
-Một use case phụ thuộc vào port có thể được kiểm thử với fake hoặc stub mà không cần database thật.
+A use case depending on ports can be tested with fakes or stubs without a real database.
 
 ~~~java
 class InMemoryOrderRepository implements OrderRepository {
@@ -352,23 +352,23 @@ class InMemoryOrderRepository implements OrderRepository {
 }
 ~~~
 
-Unit test có thể tạo CreateOrderService với fake repository và pricing policy cố định. Test xác nhận use case tạo đúng đơn và yêu cầu lưu dữ liệu.
+Unit tests can instantiate `CreateOrderService` with a fake repository and fixed pricing policy. Tests verify that the use case creates the expected order and requests saving data.
 
-### 7.1. Fake, stub và mock có mục đích khác nhau
+### 7.1. Fakes, Stubs, and Mocks Have Different Purposes
 
-- **Stub:** trả về dữ liệu định sẵn để điều khiển tình huống kiểm thử.
-- **Fake:** implementation đơn giản nhưng có hành vi đủ dùng trong test, ví dụ in-memory repository.
-- **Mock:** ghi nhận tương tác để xác nhận lời gọi hoặc thứ tự cụ thể khi điều đó là một phần hợp đồng.
+- **Stub:** returns canned data to steer a test scenario.
+- **Fake:** a simplified implementation with sufficient working behavior for tests, e.g., an in-memory repository.
+- **Mock:** records interactions to verify specific calls or ordering when that is part of the contract.
 
-Không nên mock mọi class chỉ vì đã tạo interface. Nếu test chỉ kiểm tra implementation gọi đúng method của mock mà không xác nhận kết quả hoặc hành vi có ý nghĩa, test có thể bị gắn chặt với cấu trúc nội bộ.
+Do not mock every class just because an interface was created. If a test only checks that the implementation called the right mock methods without verifying meaningful outcomes or behavior, the test can become tightly coupled to internal structure.
 
-### 7.2. Kiểm thử Controller với use case giả
+### 7.2. Testing the Controller with a Fake Use Case
 
-Controller test có thể cung cấp implementation giả của CreateOrderUseCase, sau đó kiểm tra request binding, command mapping, lời gọi use case, response DTO, HTTP status và Location header. Không cần khởi động database để kiểm tra hợp đồng HTTP. Integration test riêng xác nhận wiring thật và adapter persistence hoạt động.
+Controller tests can supply a fake implementation of `CreateOrderUseCase`, then verify request binding, command mapping, use case invocation, response DTO, HTTP status, and `Location` header. There is no need to start a database to verify the HTTP contract. Separate integration tests verify real wiring and persistence adapters work.
 
-## 8. Abstraction tại ranh giới dịch vụ bên ngoài
+## 8. Abstractions at External Service Boundaries
 
-Khi application cần gọi cổng thanh toán, dịch vụ email hoặc hệ thống vận chuyển, không nên để domain/application phụ thuộc trực tiếp vào SDK của nhà cung cấp.
+When the application needs to call a payment gateway, email service, or shipping system, do not let domain/application depend directly on vendor SDKs.
 
 ~~~java
 public interface PaymentGateway {
@@ -396,54 +396,54 @@ public class AcmePaymentGatewayAdapter implements PaymentGateway {
 }
 ~~~
 
-Application chỉ nhận PaymentResult theo hợp đồng của mình. Các mã lỗi, exception và kiểu dữ liệu riêng của nhà cung cấp được chuyển đổi trong adapter.
+The application only receives `PaymentResult` per its own contract. Vendor-specific error codes, exceptions, and data types are translated inside the adapter.
 
-### 8.1. Adapter bảo vệ mô hình nội bộ
+### 8.1. Adapters Protect Internal Models
 
-Nếu SDK dùng VendorTransaction, VendorStatus hoặc exception riêng, không nên để các kiểu này lan vào domain. Adapter chuyển chúng thành kiểu nội bộ như PaymentReference, PaymentStatus hoặc PaymentDeclined. Đây là một dạng anti-corruption layer: nó giữ cho mô hình nội bộ không bị định hình bởi mô hình của hệ thống ngoài.
+If an SDK uses `VendorTransaction`, `VendorStatus`, or custom exceptions, do not let those types spread into the domain. The adapter converts them into internal types such as `PaymentReference`, `PaymentStatus`, or `PaymentDeclined`. This is a form of anti-corruption layer: it keeps internal models from being shaped by external systems.
 
-### 8.2. Hợp đồng phải phản ánh lỗi và thời gian
+### 8.2. Contracts Must Reflect Failures and Time
 
-Port gọi dịch vụ ngoài cần xác định timeout, lỗi có thể retry, idempotency key, kết quả từ chối nghiệp vụ, kết quả không xác định khi timeout xảy ra sau khi provider đã xử lý, và cách tra cứu/đối soát khi trạng thái chưa rõ.
+Ports calling external services must define timeouts, retryable errors, idempotency keys, business rejections, indeterminate outcomes when a timeout occurs after the provider already processed the call, and how to query/reconcile when state is unknown.
 
-Một interface chỉ có authorize() nhưng không có quy ước về timeout và kết quả bất định vẫn có thể là hợp đồng chưa đủ. Abstraction cần diễn đạt semantics mà consumer cần, không chỉ ẩn tên SDK.
+An interface having only `authorize()` with no conventions for timeouts and indeterminate outcomes can still be an insufficient contract. Abstractions must express the semantics consumers need, not merely hide SDK names.
 
-## 9. Chọn mức trừu tượng phù hợp
+## 9. Choosing the Appropriate Level of Abstraction
 
-| Tình huống | Cách làm thường phù hợp | Lý do |
+| Situation | Usually Appropriate Approach | Reason |
 |---|---|---|
-| Helper thuần, ổn định trong cùng module | Dùng class cụ thể | Không có ranh giới thay đổi độc lập |
-| Application gọi persistence | Repository port | Tách chính sách khỏi công nghệ lưu trữ |
-| Controller gọi use case | Inbound port khi cần bảo vệ application boundary | Adapter không phụ thuộc implementation |
-| Application gọi nhà cung cấp thanh toán | Gateway port | SDK và nhà cung cấp có thể thay đổi |
-| Dữ liệu HTTP vào/ra | DTO cụ thể | DTO là hợp đồng dữ liệu, không cần interface |
-| ViewModel của một màn hình | Class/record cụ thể | Là mô hình trình bày, không phải provider thay thế |
-| Thuật toán nội bộ ổn định | Class cụ thể hoặc interface nhỏ nếu có nhiều chiến lược thực | Tránh indirection không cần thiết |
+| Pure, stable helper inside the same module | Use a concrete class | No independent change boundary |
+| Application calling persistence | Repository port | Decouples policy from storage technology |
+| Controller calling use case | Inbound port when protecting the application boundary | Adapter does not depend on implementation |
+| Application calling payment provider | Gateway port | SDK and provider can change |
+| Inbound/outbound HTTP data | Concrete DTO | DTO is a data contract, no interface needed |
+| ViewModel of a single screen | Concrete class/record | Presentation model, not a swappable provider |
+| Stable internal algorithm | Concrete class, or small interface if multiple real strategies exist | Avoid unnecessary indirection |
 
-### 9.1. Đánh giá theo khả năng thay đổi
+### 9.1. Evaluating by Likelihood of Change
 
-Hãy hỏi:
+Ask:
 
-1. Thành phần nào sở hữu chính sách hoặc nhu cầu?
-2. Thành phần được gọi có thể thay đổi độc lập không?
-3. Có nhiều implementation thực tế hoặc một ranh giới hạ tầng không?
-4. Thay đổi implementation có nên buộc consumer thay đổi không?
-5. Hợp đồng có thể được mô tả bằng một số method nhỏ và ổn định không?
-6. Có thể kiểm thử consumer mà không dựng provider thật không?
+1. Which component owns the policy or need?
+2. Can the called component change independently?
+3. Are there multiple real implementations or an infrastructure boundary?
+4. Should changing the implementation force the consumer to change?
+5. Can the contract be expressed with a small, stable set of methods?
+6. Can the consumer be tested without spinning up a real provider?
 
-Nếu hai thành phần thay đổi cùng nhau và thuộc cùng một trách nhiệm, abstraction có thể chưa đem lại lợi ích. Nếu chúng có vòng đời hoặc lý do thay đổi khác nhau, một port rõ ràng có thể giảm coupling.
+If two components change together and belong to the same responsibility, an abstraction may not yield benefits yet. If they have different lifecycles or reasons to change, a clear port can reduce coupling.
 
-### 9.2. Không dự đoán mọi biến thể tương lai
+### 9.2. Do Not Anticipate Every Future Variant
 
-Đừng tạo StorageProviderFactory, RepositoryStrategyResolver hoặc AbstractOrderPersistenceCoordinator chỉ vì có thể một ngày nào đó đổi database. Hãy tạo ranh giới dựa trên thay đổi đã có khả năng xảy ra hoặc ranh giới kiến trúc thực tế như database, message broker hay dịch vụ bên ngoài.
+Do not create `StorageProviderFactory`, `RepositoryStrategyResolver`, or `AbstractOrderPersistenceCoordinator` just because you might swap databases someday. Create boundaries based on likely changes or real architectural boundaries such as databases, message brokers, or external services.
 
-Thiết kế tốt cho phép thay đổi có kiểm soát mà không buộc phải xây sẵn mọi cơ chế mở rộng.
+Good design enables controlled change without forcing every possible extension mechanism up front.
 
-## 10. Thiết kế interface nhỏ và đúng ngữ nghĩa
+## 10. Designing Small, Semantically Clear Interfaces
 
 ### 10.1. Interface Segregation
 
-Consumer không nên bị buộc phụ thuộc vào method mà nó không dùng. Một repository tổng quát với hàng chục method có thể khiến mọi use case phụ thuộc vào một hợp đồng quá rộng.
+Consumers should not be forced to depend on methods they do not use. A broad repository with dozens of methods can make every use case depend on an overly wide contract.
 
 ~~~java
 public interface SaveOrder {
@@ -455,27 +455,27 @@ public interface LoadOrder {
 }
 ~~~
 
-Không nhất thiết phải tách mọi method thành một interface. Nếu các thao tác cùng thuộc một hợp đồng repository hợp lý và được cùng consumer sử dụng, một interface nhỏ có thể dễ hiểu hơn.
+It is not mandatory to split every single method into its own interface. If operations belong to a cohesive repository contract and are used by the same consumer, one small interface can be easier to understand.
 
-### 10.2. Không để interface phản chiếu API của thư viện
+### 10.2. Do Not Let Interfaces Mirror Library APIs
 
-Tránh tạo interface bao trùm toàn bộ EntityManager rồi truyền nó vào application. Consumer không cần mọi khả năng của EntityManager; nó cần một hành vi như lưu đơn hoặc tải đơn theo ID.
+Avoid creating an interface wrapping all of `EntityManager` and passing it into the application. The consumer does not need every capability of `EntityManager`; it needs operations like saving an order or loading an order by ID.
 
-Tương tự, không tạo HttpClientPort với mọi method của thư viện HTTP nếu use case chỉ cần reserveInventory. Port nên dùng ngôn ngữ của nghiệp vụ hoặc nhu cầu ứng dụng.
+Similarly, do not create an `HttpClientPort` exposing every HTTP library method if the use case only needs `reserveInventory`. Ports should speak the language of business or application needs.
 
-### 10.3. Tránh kiểu tổng quát làm mất ngữ nghĩa
+### 10.3. Avoid Generic Types That Strip Meaning
 
-Interface GenericProcessor có thể dùng ở nhiều nơi nhưng không thể hiện rõ điều gì được xử lý. Nếu consumer cần khả năng ReserveInventory, một interface mang đúng ý nghĩa đó thường dễ hiểu và dễ kiểm thử hơn.
+An interface like `GenericProcessor` can be used in many places yet fails to express what is being processed. If the consumer needs `ReserveInventory`, an interface bearing that clear meaning is easier to understand and test.
 
-### 10.4. Hợp đồng phải có semantics rõ
+### 10.4. Contracts Must Have Clear Semantics
 
-Ngoài chữ ký method, cần định nghĩa method có thể trả về rỗng không, exception nào có thể phát sinh, thao tác có idempotent không, có bảo đảm transaction không, có thể chạy đồng thời không, kết quả có phản ánh dữ liệu đã commit không và timeout có thể để lại trạng thái không xác định không.
+Beyond method signatures, define whether a method can return empty, which exceptions may be thrown, whether the operation is idempotent, whether transactions are guaranteed, whether concurrent calls are safe, whether results reflect committed data, and whether timeouts can leave state indeterminate.
 
-Một interface ngắn nhưng semantics mơ hồ vẫn tạo coupling vì consumer phải hiểu implementation để dùng an toàn.
+A short interface with vague semantics still creates coupling because consumers must understand the implementation to use it safely.
 
-## 11. Abstraction không được làm rò rỉ framework
+## 11. Abstractions Must Not Leak Frameworks
 
-Một ranh giới trừu tượng không còn hữu ích nếu interface vẫn chứa kiểu của framework mà nó muốn che giấu.
+An abstraction boundary loses value if its interface still contains types from the framework it intends to hide.
 
 ~~~java
 public interface CreateOrderUseCase {
@@ -485,7 +485,7 @@ public interface CreateOrderUseCase {
 }
 ~~~
 
-Hợp đồng này buộc application biết Spring MVC và HTTP. Thay vào đó:
+This contract forces the application to know Spring MVC and HTTP. Instead:
 
 ~~~java
 public interface CreateOrderUseCase {
@@ -493,13 +493,13 @@ public interface CreateOrderUseCase {
 }
 ~~~
 
-Controller chuyển HTTP request thành command và chuyển kết quả thành status/response. Application không biết request đến từ trình duyệt, REST client hay message listener.
+The Controller converts HTTP requests into commands and converts results into status/responses. The application does not know whether requests come from a browser, a REST client, or a message listener.
 
-Tương tự, outbound port không nên trả JpaRepository, EntityManager, RestClientResponseException hoặc kiểu response của nhà cung cấp. Adapter chịu trách nhiệm chuyển đổi chúng.
+Similarly, outbound ports should not return `JpaRepository`, `EntityManager`, `RestClientResponseException`, or vendor response types. Adapters are responsible for converting them.
 
-## 12. Dependency Injection và composition root
+## 12. Dependency Injection and the Composition Root
 
-Sau khi tạo port và adapter, ứng dụng cần nối chúng lại. Điểm nối này thường được gọi là composition root. Trong Spring, composition root thường nằm ở cấu hình Configuration, component scanning và bean definitions. Đây là nơi được phép biết cả interface lẫn class triển khai.
+After creating ports and adapters, the application needs to wire them together. This wiring point is often called the composition root. In Spring, the composition root typically lives in `@Configuration`, component scanning, and bean definitions. This is the place allowed to know both interfaces and implementation classes.
 
 ~~~mermaid
 flowchart TB
@@ -515,7 +515,7 @@ flowchart TB
     UseCase --> Port
 ~~~
 
-### 12.1. Constructor injection
+### 12.1. Constructor Injection
 
 ~~~java
 public class CreateOrderService {
@@ -527,26 +527,26 @@ public class CreateOrderService {
 }
 ~~~
 
-Constructor injection làm dependency rõ ràng, cho phép trường final, giúp unit test truyền fake và tránh tạo object ở trạng thái thiếu dependency.
+Constructor injection makes dependencies explicit, permits `final` fields, lets unit tests pass fakes, and prevents constructing objects missing dependencies.
 
-### 12.2. Tránh Service Locator
+### 12.2. Avoid Service Locator
 
 ~~~java
 OrderRepository repository =
     ApplicationContextHolder.getBean(OrderRepository.class);
 ~~~
 
-Cách này che giấu dependency và khiến test phải cấu hình global state. Hãy để composition root tạo object và truyền dependency vào constructor.
+This approach hides dependencies and forces tests to configure global state. Let the composition root create objects and pass dependencies into constructors.
 
-### 12.3. Không đưa container vào application
+### 12.3. Do Not Pass the Container into the Application
 
-Application service không nên nhận ApplicationContext, BeanFactory hoặc service locator để tự tìm implementation theo tên. Nếu cần chọn chiến lược, hãy định nghĩa abstraction có ngữ nghĩa rõ, ví dụ PaymentMethodResolver, rồi inject nó.
+Application services should not accept `ApplicationContext`, `BeanFactory`, or a service locator to look up implementations by name. If a strategy must be selected, define a semantically clear abstraction such as `PaymentMethodResolver` and inject it.
 
-## 13. Abstraction và transaction boundary
+## 13. Abstractions and Transaction Boundaries
 
-Một port có thể mô tả thao tác lưu dữ liệu, nhưng không nên khiến consumer hiểu sai phạm vi transaction. OrderRepository.save() không tự chứng minh rằng toàn bộ use case tạo đơn đã nguyên tử.
+A port can describe a persistence operation without misleading consumers about transaction scope. `OrderRepository.save()` does not by itself prove that the entire order-creation use case is atomic.
 
-Transaction thường được đặt ở application service hoặc decorator phù hợp:
+Transactions are usually placed on the application service or an appropriate decorator:
 
 ~~~java
 @Service
@@ -567,45 +567,45 @@ public class TransactionalCreateOrderService
 }
 ~~~
 
-Đây là cách minh họa decorator; trong Spring, có thể đặt @Transactional trực tiếp trên implementation của use case nếu cấu trúc và proxy phù hợp. Không cần tạo decorator riêng nếu annotation trên application service đã đáp ứng yêu cầu.
+This illustrates the decorator pattern; in Spring, `@Transactional` can be placed directly on the use case implementation if the structure and proxy setup suit it. There is no need to create a separate decorator if an annotation on the application service already meets requirements.
 
-Với nhiều service độc lập, một port HTTP không thể biến các database transaction thành một transaction ACID chung. Hợp đồng cần phản ánh timeout, retry, idempotency và trạng thái quy trình thay vì che giấu sự khác biệt phân tán.
+Across multiple independent services, an HTTP port cannot turn separate database transactions into one shared ACID transaction. Contracts must reflect timeouts, retries, idempotency, and workflow states instead of hiding distributed differences.
 
-## 14. Lỗi thiết kế khi tạo abstraction
+## 14. Design Mistakes When Creating Abstractions
 
-- **Interface cho mọi class:** tạo interface và implementation song song dù chỉ có một class ổn định làm code dài, khó lần theo. Hãy hỏi abstraction bảo vệ điều gì.
-- **Interface quá rộng:** consumer phụ thuộc vào nhiều khả năng hơn nó cần. Tách theo nhóm hành vi có ngữ nghĩa.
-- **Interface quá nhỏ:** tách mỗi method thành interface riêng khiến constructor có quá nhiều dependency. Nhóm hành vi có cùng capability và lý do thay đổi.
-- **Rò rỉ kiểu bên ngoài:** port trả exception hoặc DTO của provider khiến consumer vẫn phụ thuộc provider. Adapter phải chuyển đổi kiểu và semantics.
-- **Mock mọi thứ:** test chỉ xác nhận cách implementation được viết, thay vì hành vi. Dùng fake hoặc integration test khi phù hợp.
-- **Trừu tượng hóa quá sớm:** interface tổng quát được thiết kế từ giả định có thể không khớp nhu cầu thực. Bắt đầu từ consumer hiện tại.
-- **Né thiết kế module:** interface public không có nghĩa module đã có ranh giới tốt nếu consumer vẫn phải import sâu vào nội bộ.
+- **Interfaces for every class:** creating parallel interfaces and implementations for a single stable class lengthens code and obscures navigation. Ask what the abstraction protects.
+- **Interfaces too broad:** consumers depend on more capabilities than needed. Split by cohesive semantic behaviors.
+- **Interfaces too small:** splitting every method into its own interface bloats constructors with too many dependencies. Group behaviors sharing the same capability and reason to change.
+- **Leaking external types:** ports returning provider exceptions or DTOs keep consumers coupled to the provider. Adapters must translate types and semantics.
+- **Mocking everything:** tests merely verify how the implementation was written instead of behavior. Use fakes or integration tests when appropriate.
+- **Premature abstraction:** generic interfaces designed from assumptions may not fit real needs. Start from current consumers.
+- **Bypassing module design:** public interfaces do not create clean module boundaries if consumers still import deep into internals.
 
-## 15. Quy trình refactor từ phụ thuộc trực tiếp sang abstraction
+## 15. Process for Refactoring from Direct Dependencies to Abstractions
 
-Giả sử Controller phụ thuộc trực tiếp vào implementation và implementation đó truy cập JPA.
+Suppose a Controller depends directly on an implementation and that implementation accesses JPA.
 
-1. **Xác định consumer và nhu cầu.** Controller cần khả năng tạo đơn; nó không cần biết service dùng repository nào.
-2. **Xác định ranh giới thay đổi độc lập.** Application cần lưu dữ liệu; database adapter có thể thay đổi mà không nên làm đổi quy tắc tạo đơn.
-3. **Thiết kế hợp đồng nhỏ.** Tạo CreateOrderUseCase cho Controller và OrderRepository cho application service.
-4. **Chuyển kiểu dữ liệu qua ranh giới.** Tạo CreateOrderCommand và OrderCreated; không để HTTP request/response hoặc JPA entity đi vào application contract.
-5. **Di chuyển chi tiết vào adapter.** Đưa Spring Data/JPA và mapping persistence vào infrastructure; mapping HTTP vào web adapter.
-6. **Nối dependency ở composition root.** Cấu hình Spring inject implementation vào port và use case vào Controller.
-7. **Kiểm thử từng ranh giới.** Unit test application bằng fake repository; Controller test bằng fake use case; integration test adapter persistence; architecture test bảo vệ hướng phụ thuộc.
-8. **Xóa đường phụ thuộc cũ.** Sau khi caller dùng hợp đồng mới, xóa dependency trực tiếp không còn cần thiết.
+1. **Identify the consumer and need.** The Controller needs the ability to create orders; it does not need to know which repository the service uses.
+2. **Identify independent change boundaries.** The application needs to persist data; database adapters can change without altering order-creation rules.
+3. **Design small contracts.** Create `CreateOrderUseCase` for the Controller and `OrderRepository` for the application service.
+4. **Move data types across boundaries.** Create `CreateOrderCommand` and `OrderCreated`; keep HTTP requests/responses and JPA entities out of application contracts.
+5. **Move details into adapters.** Place Spring Data/JPA and persistence mappings in infrastructure; place HTTP mappings in web adapters.
+6. **Wire dependencies at the composition root.** Configure Spring to inject implementations into ports and use cases into Controllers.
+7. **Test each boundary.** Unit test the application with fake repositories; test the Controller with fake use cases; integration test persistence adapters; protect dependency directions with architecture tests.
+8. **Remove old dependency paths.** Once callers use the new contracts, delete unnecessary direct dependencies.
 
-## 16. Kiểm thử và bảo vệ ranh giới
+## 16. Testing and Protecting Boundaries
 
-| Kiểm thử | Xác nhận |
+| Test | Verifies |
 |---|---|
-| Use case unit test với fake port | Chính sách và điều phối không phụ thuộc database |
-| Controller test với fake use case | HTTP adapter không phụ thuộc implementation cụ thể |
-| Adapter integration test | JPA/HTTP client thực hiện đúng hợp đồng |
-| Contract test | Các implementation và consumer thống nhất semantics |
-| Architecture test | Hướng phụ thuộc được giữ đúng |
-| End-to-end test | Toàn bộ luồng MVC hoạt động khi wiring thật |
+| Use case unit test with fake ports | Policies and orchestration do not depend on the database |
+| Controller test with fake use case | HTTP adapter does not depend on concrete implementations |
+| Adapter integration test | JPA/HTTP client satisfies the contract |
+| Contract test | Implementations and consumers agree on semantics |
+| Architecture test | Dependency directions are preserved |
+| End-to-end test | Complete MVC flow works under real wiring |
 
-### 16.1. Architecture test với ArchUnit
+### 16.1. Architecture Tests with ArchUnit
 
 ~~~java
 @AnalyzeClasses(packages = "com.example.shop")
@@ -624,30 +624,29 @@ class DependencyRulesTest {
 }
 ~~~
 
-Quy tắc cần điều chỉnh theo package thực tế. Nếu application dùng annotation framework như @Transactional, cần quyết định rõ dự án chấp nhận dependency đó hay muốn đặt transaction ở adapter/decorator riêng. Không nên cấm toàn bộ Spring một cách máy móc nếu kiến trúc đã chọn cho phép một số annotation ở application layer.
+Rules must be tailored to actual packages. If the application uses framework annotations such as `@Transactional`, explicitly decide whether the project accepts that dependency or wants transactions in a separate adapter/decorator. Do not mechanically ban all of Spring if the architecture deliberately allows certain annotations in the application layer.
 
-### 16.2. Kiểm tra implementation thay thế được
+### 16.2. Verifying Substitutable Implementations
 
-Nếu có nhiều implementation của port, nên chạy contract test chung trên từng implementation. Repository adapter cần thống nhất cách xử lý ID không tồn tại, lưu entity và transaction semantics.
+If a port has multiple implementations, run a shared contract test suite against each implementation. Repository adapters must agree on handling missing IDs, saving entities, and transaction semantics.
 
-Nếu chỉ có một implementation, không cần tạo thêm implementation giả trong production chỉ để chứng minh interface có thể thay thế. Fake cho test là đủ nếu hợp đồng được kiểm thử đúng.
+If there is only one implementation, do not create dummy implementations in production just to prove the interface is swappable. Test fakes suffice as long as the contract is properly tested.
 
-## 17. Checklist quyết định có cần abstraction hay không
+## 17. Checklist for Deciding Whether an Abstraction Is Needed
 
-- [ ] Consumer có phụ thuộc vào chi tiết triển khai mà nó không cần biết không?
-- [ ] Provider có thể thay đổi độc lập với consumer không?
-- [ ] Đây có phải ranh giới giữa tầng, module hoặc hệ thống ngoài không?
-- [ ] Hợp đồng có thể mô tả bằng ngôn ngữ của consumer không?
-- [ ] Interface có nhỏ và ổn định không?
-- [ ] Kiểu framework/nhà cung cấp đã được giữ bên trong adapter chưa?
-- [ ] Composition root có thể nối implementation mà không đưa container vào lõi không?
-- [ ] Consumer có thể được kiểm thử bằng fake hoặc stub có ý nghĩa không?
-- [ ] Abstraction có giảm coupling thực tế nhiều hơn chi phí thêm indirection không?
-- [ ] Có quy tắc kiến trúc hoặc test bảo vệ hướng phụ thuộc quan trọng không?
+- [ ] Does the consumer depend on implementation details it does not need to know?
+- [ ] Can the provider change independently of the consumer?
+- [ ] Is this a boundary between layers, modules, or external systems?
+- [ ] Can the contract be expressed in the consumer's language?
+- [ ] Is the interface small and stable?
+- [ ] Are framework/vendor types kept inside the adapter?
+- [ ] Can the composition root wire implementations without putting the container into the core?
+- [ ] Can the consumer be tested with meaningful fakes or stubs?
+- [ ] Does the abstraction reduce real coupling more than the cost of added indirection?
+- [ ] Are there architecture rules or tests protecting critical dependency directions?
 
-Nếu chưa có lý do thay đổi độc lập hoặc hợp đồng rõ, giữ dependency trực tiếp có thể là lựa chọn đơn giản và đúng hơn.
+If there is not yet a reason for independent change or a clear contract, keeping a direct dependency may be the simpler and better choice.
 
-## Kết luận
+## Conclusion
 
-Thay phụ thuộc trực tiếp bằng abstraction có ích khi nó bảo vệ một ranh giới thực: Controller gọi use case mà không biết implementation, application dùng repository port mà không biết JPA, hoặc domain/application dùng gateway mà không phụ thuộc SDK của nhà cung cấp. Hãy đặt hợp đồng ở phía sở hữu nhu cầu, giữ interface nhỏ và diễn đạt đúng ngữ nghĩa, để adapter chuyển đổi chi tiết ở ranh giới, rồi nối dependency tại composition root. Không tạo interface cho mọi class; chỉ trừu tượng hóa khi nó giúp các phần thay đổi và kiểm thử độc lập hơn mà không làm kiến trúc khó đọc thêm.
-
+Replacing direct dependencies with abstractions helps when it protects a real boundary: Controllers calling use cases without knowing implementations, applications using repository ports without knowing JPA, or domain/application using gateways without depending on vendor SDKs. Place contracts on the side that owns the need, keep interfaces small and semantically clear, let adapters translate details at boundaries, and wire dependencies at the composition root. Do not create interfaces for every class; abstract only when it helps parts change and be tested more independently without making the architecture harder to read.

@@ -1,101 +1,101 @@
-# Đặc tả kiểu dữ liệu trừu tượng bằng tập phép toán
+# Specifying an Abstract Data Type by Its Set of Operations
 
-Trong một chương trình, ta thường cần lưu dữ liệu rồi thực hiện các thao tác như thêm, lấy, tìm kiếm hoặc xóa. Cùng một nhu cầu có thể được cài đặt bằng mảng, danh sách liên kết, bảng băm, cây hay heap. Trước khi chọn cách lưu trữ, cần trả lời câu hỏi quan trọng hơn: **đối tượng dữ liệu phải cho phép làm gì và mỗi thao tác có ý nghĩa gì?**
+In a program, we often need to store data and then perform operations such as inserting, retrieving, searching, or deleting. The same requirement can be implemented with an array, a linked list, a hash table, a tree, or a heap. Before choosing how to store the data, we must answer a more fundamental question: **what must the data object allow us to do, and what does each operation mean?**
 
-Đó là vai trò của **kiểu dữ liệu trừu tượng** (*Abstract Data Type*, viết tắt **ADT**). Bài học thuộc phần **Đặc tả và chi phí** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**: xây dựng nền tảng cấu trúc dữ liệu từ mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap đến đồ thị; hiểu bất biến, thao tác và chi phí thời gian, bộ nhớ để chọn cấu trúc phù hợp với bài toán.
+That is the role of an **Abstract Data Type** (**ADT**). This lesson belongs to the **Specifications and Costs** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module: building a data structures foundation from arrays, linked lists, stacks, queues, hash tables, trees, heaps, to graphs; understanding invariants, operations, and time and memory costs to choose the right structure for a problem.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **đặc tả ADT** với **cấu trúc dữ liệu cài đặt ADT**.
-- Mô tả ADT bằng tập trạng thái, tập phép toán, đầu vào/đầu ra, tiền điều kiện, hậu điều kiện và bất biến.
-- Đặc tả được một stack và vận dụng cách làm tương tự cho queue, tập hợp, ánh xạ, hàng đợi ưu tiên và đồ thị.
-- Đọc bảng chi phí thao tác để chọn cách cài đặt mà vẫn giữ nguyên hợp đồng hành vi của ADT.
+- Distinguish an **ADT specification** from a **data structure implementing the ADT**.
+- Describe an ADT using its state set, operation set, inputs/outputs, preconditions, postconditions, and invariants.
+- Specify a stack and apply the same approach to queues, sets, maps, priority queues, and graphs.
+- Read an operation cost table to choose an implementation while preserving the ADT's behavioral contract.
 
-## 1. ADT là hợp đồng hành vi, không phải cách lưu dữ liệu
+## 1. An ADT is a behavioral contract, not a data storage layout
 
-Một ADT quy định **người sử dụng có thể quan sát và thực hiện những gì** đối với một loại dữ liệu. Đặc tả tốt trả lời được bốn nhóm câu hỏi:
+An ADT prescribes **what a user can observe and perform** on a kind of data. A good specification answers four groups of questions:
 
-1. **Trạng thái hợp lệ:** Dữ liệu đang biểu diễn điều gì? Những trạng thái nào được phép tồn tại?
-2. **Phép toán:** Có thể tạo, truy vấn, cập nhật hoặc loại bỏ phần tử bằng những phép toán nào?
-3. **Ngữ nghĩa:** Mỗi phép toán có đầu vào, kết quả và ảnh hưởng đến trạng thái ra sao? Điều gì xảy ra với đầu vào không hợp lệ?
-4. **Giới hạn và cam kết:** Có cho phép phần tử trùng, khóa trùng, trạng thái rỗng, giá trị `null`, thứ tự duyệt, dung lượng tối đa hay không? Có yêu cầu nào về độ phức tạp không?
+1. **Valid states:** What does the data represent? Which states are allowed to exist?
+2. **Operations:** Which operations can create, query, update, or remove elements?
+3. **Semantics:** What are each operation's inputs, results, and effects on the state? What happens with invalid inputs?
+4. **Limits and guarantees:** Are duplicate elements, duplicate keys, an empty state, `null` values, a traversal order, or a maximum capacity allowed or required? Are there any complexity requirements?
 
-Ví dụ, **stack (ngăn xếp)** có quy tắc *vào sau, ra trước* (LIFO). Người dùng chỉ cần biết `push(x)` đặt `x` lên đỉnh và `pop()` lấy phần tử ở đỉnh. Đặc tả không bắt buộc stack phải dùng mảng động hay danh sách liên kết.
+For example, a **stack** follows the *last-in, first-out* (LIFO) rule. Users only need to know that `push(x)` places `x` on top and `pop()` removes and returns the element at the top. The specification does not require the stack to use a dynamic array or a linked list.
 
-| Góc nhìn | ADT | Cấu trúc dữ liệu/cài đặt |
+| Perspective | ADT | Data structure / implementation |
 | --- | --- | --- |
-| Quan tâm | Tập phép toán và hành vi quan sát được | Cách bố trí phần tử và tổ chức bộ nhớ |
-| Ví dụ với stack | `push`, `pop`, `peek`, `isEmpty` và quy tắc LIFO | Mảng động; danh sách liên kết đơn |
-| Ví dụ với map | Gán giá trị cho khóa, tra cứu, xóa khóa | Bảng băm; cây tìm kiếm cân bằng |
-| Tiêu chí đúng | Phép toán tuân thủ hợp đồng | Mọi đường đi của mã đều bảo toàn hợp đồng và bất biến cài đặt |
-| Tiêu chí hiệu quả | Nêu nhu cầu hiệu năng nếu cần | Đo và phân tích thời gian, bộ nhớ theo kích thước dữ liệu |
+| Primary concern | Operation set and observable behavior | Element layout and memory organization |
+| Example with stack | `push`, `pop`, `peek`, `isEmpty`, and the LIFO rule | Dynamic array; singly linked list |
+| Example with map | Associating values with keys, lookup, key removal | Hash table; balanced search tree |
+| Correctness criterion | Operations obey the contract | Every code path preserves the contract and implementation invariants |
+| Efficiency criterion | States performance requirements if needed | Measures and analyzes time and memory as a function of data size |
 
-**Lưu ý:** Tên phương thức có thể thay đổi theo ngôn ngữ hoặc thư viện (`push`/`append`, `peek`/`top`). Tên gọi không tự quyết định ADT; **hành vi đã cam kết** mới là căn cứ.
+**Note:** Method names may vary across languages or libraries (`push`/`append`, `peek`/`top`). The name alone does not define the ADT; **the committed behavior** is what counts.
 
-## 2. Các thành phần của một đặc tả bằng tập phép toán
+## 2. Components of an operation-based specification
 
-Có thể mô hình hóa một ADT bằng tập trạng thái trừu tượng \(S\), một trạng thái khởi tạo \(s_0\) và tập phép toán \(O\). Mỗi phép toán nhận trạng thái hiện tại \(s\) cùng đối số \(x\), rồi xác định trạng thái tiếp theo \(s'\) và kết quả trả về \(y\):
+An ADT can be modeled by an abstract state set \(S\), an initial state \(s_0\), and a set of operations \(O\). Each operation takes the current state \(s\) together with an argument \(x\), and determines the next state \(s'\) and return value \(y\):
 
 \[
 o(s,x)=(s',y).
 \]
 
-Đây là **mô hình đặc tả**; một API hướng đối tượng có thể thay đổi đối tượng tại chỗ và chỉ trả về `y`, thay vì trả về cả `s'`. Hai cách biểu diễn vẫn có cùng ngữ nghĩa nếu chuỗi phép toán cho ra những quan sát tương đương.
+This is a **specification model**; an object-oriented API may mutate the object in place and return only `y`, rather than returning both `s'` and `y`. Both representations have the same semantics if sequences of operations produce equivalent observations.
 
-Một phép toán cần được mô tả ít nhất qua các phần sau:
+Each operation should be described through at least the following parts:
 
-| Thành phần | Câu hỏi cần trả lời | Minh họa với `pop` của stack |
+| Component | Question to answer | Illustration with stack `pop` |
 | --- | --- | --- |
-| Chữ ký (*signature*) | Nhận gì, trả gì? | `pop() -> T` với `T` là kiểu phần tử |
-| Tiền điều kiện (*precondition*) | Khi nào phép toán hợp lệ? | Stack đang có ít nhất một phần tử |
-| Hậu điều kiện (*postcondition*) | Sau khi chạy đúng, điều gì phải đúng? | Trả về đỉnh cũ và bỏ đúng phần tử ấy khỏi stack |
-| Trạng thái thay đổi | Dữ liệu biến đổi thế nào? | Kích thước giảm một; phần tử còn lại giữ nguyên thứ tự |
-| Lỗi/ngoại lệ | Xử lý đầu vào không hợp lệ thế nào? | `pop()` trên stack rỗng ném lỗi `EmptyStack` hoặc trả `Result` lỗi theo hợp đồng đã chọn |
-| Bất biến (*invariant*) | Điều gì phải đúng ở mọi trạng thái hợp lệ? | Kích thước không âm; phần tử trên đỉnh là phần tử được đẩy vào gần nhất mà chưa bị lấy ra |
+| Signature | What does it take, and what does it return? | `pop() -> T`, where `T` is the element type |
+| Precondition | When is the operation valid? | The stack currently has at least one element |
+| Postcondition | After running successfully, what must be true? | Returns the old top and removes that exact element from the stack |
+| State change | How is the data transformed? | Size decreases by one; remaining elements keep their order |
+| Error/exception | How are invalid inputs handled? | `pop()` on an empty stack throws `EmptyStack` or returns an error `Result` per the chosen contract |
+| Invariant | What must hold in every valid state? | Size is non-negative; the top element is the most recently pushed element that has not yet been popped |
 
-### 2.1. Ba loại phép toán thường gặp
+### 2.1. Three common kinds of operations
 
-- **Khởi tạo:** `create`, `empty`, `fromItems` tạo một trạng thái ban đầu hợp lệ.
-- **Truy vấn:** `size`, `isEmpty`, `peek`, `contains` đọc thông tin nhưng không làm thay đổi trạng thái trừ khi hợp đồng nói rõ khác đi.
-- **Cập nhật:** `insert`, `push`, `dequeue`, `remove`, `put` làm thay đổi tập phần tử hoặc quan hệ giữa chúng.
+- **Creation / initialization:** `create`, `empty`, `fromItems` construct a valid initial state.
+- **Query:** `size`, `isEmpty`, `peek`, `contains` read information without modifying the state unless the contract explicitly states otherwise.
+- **Update:** `insert`, `push`, `dequeue`, `remove`, `put` change the set of elements or relationships among them.
 
-Một phương thức có thể vừa cập nhật vừa trả kết quả: `pop()` xóa một phần tử và trả về phần tử đó. Vì thế việc phân loại không thay cho đặc tả đầu vào, đầu ra và tác dụng phụ.
+A method can both update state and return a result: `pop()` removes an element and returns it. Therefore, categorizing operations does not replace specifying inputs, outputs, and side effects.
 
-### 2.2. Tiền điều kiện khác với quy ước báo lỗi
+### 2.2. Preconditions versus error-reporting conventions
 
-Viết “`pop` yêu cầu stack không rỗng” mới chỉ xác định **miền đầu vào hợp lệ**. Để người dùng triển khai và kiểm thử thống nhất, cần chọn một trong các hợp đồng rõ ràng:
+Writing "`pop` requires a non-empty stack" only defines the **valid input domain**. For users to implement and test consistently, one clear contract must be chosen:
 
-- **Phép toán từng phần:** `pop` chỉ được gọi khi `isEmpty() == false`; gọi sai tiền điều kiện nằm ngoài hành vi được đặc tả.
-- **Phép toán có xử lý lỗi:** `pop` trả về kết quả thành công hoặc lỗi `EmptyStack`; trạng thái giữ nguyên khi lỗi xảy ra.
+- **Partial operation:** `pop` may only be called when `isEmpty() == false`; calling it outside the precondition falls outside specified behavior.
+- **Error-handling operation:** `pop` returns a success result or an `EmptyStack` error; the state remains unchanged when an error occurs.
 
-Không nên vừa tuyên bố `pop` trên stack rỗng trả `null` vừa cho phép lưu `null` như một phần tử, vì khi đó người dùng khó phân biệt “đỉnh thực sự là `null`” với “không có phần tử”. Một kiểu kết quả phân biệt rõ *thành công/thất bại* hoặc một ngoại lệ cụ thể sẽ tránh nhập nhằng.
+Avoid simultaneously declaring that `pop` on an empty stack returns `null` while allowing `null` to be stored as an element, because callers then cannot easily distinguish "the top is actually `null`" from "there is no element." A result type that cleanly separates *success/failure* or a specific exception avoids ambiguity.
 
-### 2.3. Bất biến ở mức trừu tượng và mức cài đặt
+### 2.3. Invariants at the abstract level and at the implementation level
 
-**Bất biến trừu tượng** mô tả ý nghĩa dữ liệu. Với map, mỗi khóa hiện diện gắn với đúng một giá trị hiện thời; với set, một giá trị không xuất hiện nhiều lần theo quy tắc so sánh bằng nhau của tập hợp.
+**Abstract invariants** describe the meaning of the data. For a map, each present key is bound to exactly one current value; for a set, a value does not appear multiple times under the set's equality rule.
 
-**Bất biến cài đặt** phụ thuộc cấu trúc cụ thể. Stack dùng mảng có thể phải duy trì `0 <= count <= capacity`; stack dùng danh sách liên kết cần bảo đảm các nút nối đúng hướng và không tạo chu trình ngoài ý muốn. Người sử dụng ADT không cần biết các bất biến nội bộ, nhưng mã cài đặt phải duy trì chúng sau mỗi phép toán.
+**Implementation invariants** depend on the concrete structure. An array-backed stack may have to maintain `0 <= count <= capacity`; a linked-list-backed stack must ensure nodes link in the right direction without forming unintended cycles. ADT users do not need to know internal invariants, but the implementation code must maintain them after every operation.
 
-## 3. Đặc tả đầy đủ ví dụ: Stack\<T\>
+## 3. Complete specification example: Stack\<T\>
 
-Giả sử stack chứa phần tử kiểu `T`. Ta mô tả **trạng thái trừu tượng** bằng một dãy hữu hạn \([a_1,a_2,\ldots,a_n]\), viết từ **đáy đến đỉnh**. Dãy rỗng \([]\) là trạng thái khởi tạo; phần tử cuối \(a_n\) là đỉnh khi \(n>0\). Trạng thái phải tuân thủ quy tắc LIFO: phép lấy ra luôn chọn phần tử được thêm vào gần nhất mà chưa bị lấy ra.
+Suppose a stack holds elements of type `T`. We describe the **abstract state** by a finite sequence \([a_1,a_2,\ldots,a_n]\), written from **bottom to top**. The empty sequence \([]\) is the initial state; the last element \(a_n\) is the top when \(n>0\). The state must obey the LIFO rule: removal always selects the most recently added element that has not yet been removed.
 
-### 3.1. Tập phép toán
+### 3.1. Set of operations
 
-| Phép toán | Đầu vào → đầu ra | Điều kiện và ngữ nghĩa |
+| Operation | Input → Output | Conditions and semantics |
 | --- | --- | --- |
-| `create()` | Không có → `Stack<T>` | Tạo stack rỗng |
-| `push(x)` | `T` → không có | Thêm `x` làm đỉnh mới; kích thước tăng một |
-| `peek()` | Không có → `T` | Trả về đỉnh hiện tại, không làm thay đổi stack; báo lỗi nếu rỗng |
-| `pop()` | Không có → `T` | Trả về rồi xóa đỉnh; báo lỗi nếu rỗng |
-| `size()` | Không có → số nguyên | Trả số phần tử hiện có; không thay đổi trạng thái |
-| `isEmpty()` | Không có → boolean | Đúng khi và chỉ khi `size() == 0` |
+| `create()` | None → `Stack<T>` | Creates an empty stack |
+| `push(x)` | `T` → None | Adds `x` as the new top; size increases by one |
+| `peek()` | None → `T` | Returns the current top without modifying the stack; signals an error if empty |
+| `pop()` | None → `T` | Returns and removes the top; signals an error if empty |
+| `size()` | None → integer | Returns the current number of elements; does not change state |
+| `isEmpty()` | None → boolean | True if and only if `size() == 0` |
 
-Trong bảng này, `push`, `pop` là các phép toán thay đổi đối tượng tại chỗ; khi báo lỗi `peek`/`pop`, ta chọn quy ước **stack không đổi**. Với một stack có giới hạn dung lượng, còn phải đặc tả `push` khi đầy. Ở đây ta dùng stack có thể tăng kích thước cho đến khi hết tài nguyên thực thi.
+In this table, `push` and `pop` are operations that mutate the object in place; when `peek`/`pop` signals an error, we choose the convention that **the stack remains unchanged**. For a bounded-capacity stack, we must also specify `push` when full. Here we use a stack that can grow in size until execution resources are exhausted.
 
-### 3.2. Quy tắc chuyển trạng thái và phương trình đặc tả
+### 3.2. State transition rules and specification equations
 
-Gọi \(S\) là một dãy trạng thái hợp lệ, \(x\) là phần tử, và \(S\mathbin{+\!+}[x]\) là thao tác nối thêm `x` vào cuối dãy:
+Let \(S\) be a valid state sequence, \(x\) an element, and \(S\mathbin{+\!+}[x]\) the operation of appending `x` to the end of the sequence:
 
 \[
 \begin{aligned}
@@ -108,27 +108,27 @@ Gọi \(S\) là một dãy trạng thái hợp lệ, \(x\) là phần tử, và 
 \end{aligned}
 \]
 
-Ở đây `pop` được viết dưới dạng toán học `(trạng thái mới, phần tử trả về)`. Phương trình `pop(push(S, x)) = (S, x)` nói rằng thêm `x` rồi lấy ngay đỉnh sẽ lấy đúng `x` và khôi phục trạng thái trừu tượng ban đầu. Nó không khẳng định vùng nhớ hoặc địa chỉ các phần tử phải giống hệt như trước.
+Here `pop` is written mathematically as `(new state, returned element)`. The equation `pop(push(S, x)) = (S, x)` states that pushing `x` and immediately popping returns `x` and restores the original abstract state. It does not assert that memory regions or element addresses must be identical to before.
 
-**Ví dụ theo chuỗi thao tác:**
+**Trace over a sequence of operations:**
 
 ```text
-Ban đầu:              []             size = 0
+Initial:              []             size = 0
 push(12):             [12]           size = 1
 push(27):             [12, 27]       size = 2
-peek() -> 27:        [12, 27]       không thay đổi
+peek() -> 27:        [12, 27]       unchanged
 pop()  -> 27:        [12]           size = 1
 push(35):             [12, 35]       size = 2
 pop()  -> 35:        [12]           size = 1
 pop()  -> 12:        []             size = 0
-pop()  -> EmptyStack: []             trạng thái giữ nguyên
+pop()  -> EmptyStack: []             state preserved
 ```
 
-Chuỗi này kiểm tra cả **giá trị trả về**, **thứ tự LIFO**, **số phần tử**, **tính bất biến của truy vấn** và **cách xử lý trường hợp rỗng**. Chỉ kiểm tra `size()` sau mỗi lần gọi là chưa đủ: một cài đặt lấy nhầm phần tử đáy vẫn có thể trả đúng kích thước.
+This trace checks **return values**, **LIFO order**, **element count**, **query immutability**, and **empty-case handling**. Checking only `size()` after each call is not enough: an implementation that mistakenly removes the bottom element could still report the right size.
 
-### 3.3. Một cài đặt thỏa đặc tả
+### 3.3. An implementation satisfying the specification
 
-Python `list` có thao tác thêm và lấy phần tử ở cuối, nên có thể cài đặt stack như sau:
+Python's `list` supports appending and removing elements at the end, so a stack can be implemented as follows:
 
 ```python
 from typing import Generic, TypeVar
@@ -145,12 +145,12 @@ class Stack(Generic[T]):
 
     def peek(self) -> T:
         if self.is_empty():
-            raise IndexError("peek trên stack rỗng")
+            raise IndexError("peek on empty stack")
         return self._items[-1]
 
     def pop(self) -> T:
         if self.is_empty():
-            raise IndexError("pop trên stack rỗng")
+            raise IndexError("pop on empty stack")
         return self._items.pop()
 
     def size(self) -> int:
@@ -169,34 +169,34 @@ assert stack.pop() == 12
 assert stack.is_empty()
 ```
 
-Tên `is_empty` tuân theo phong cách đặt tên Python nhưng có cùng ngữ nghĩa với `isEmpty` trong bảng đặc tả. `IndexError` là lựa chọn báo lỗi của **cài đặt minh họa**; API thực tế có thể định nghĩa một ngoại lệ `EmptyStack` riêng. Phần tử `_items` là chi tiết nội bộ, không thuộc hợp đồng công khai của ADT.
+The name `is_empty` follows Python naming conventions while having the same semantics as `isEmpty` in the specification table. `IndexError` is the error-reporting choice of this **illustrative implementation**; a production API might define a dedicated `EmptyStack` exception. The `_items` attribute is an internal detail, not part of the ADT's public contract.
 
-Với cách cài đặt trên, `peek`, `pop` ở cuối mảng, `size` và `is_empty` có thời gian \(O(1)\); `push` có **thời gian khấu hao** \(O(1)\), nhưng lần mảng động cần cấp phát lại và sao chép có thể tốn \(O(n)\). Bộ nhớ chứa \(n\) phần tử là \(O(n)\), chưa kể phần dung lượng dự trữ của mảng động.
+With this implementation, `peek`, `pop` at the end of the array, `size`, and `is_empty` take \(O(1)\) time; `push` has **amortized time** \(O(1)\), though a call where the dynamic array must reallocate and copy can take \(O(n)\). Memory to store \(n\) elements is \(O(n)\), aside from reserved capacity in the dynamic array.
 
-## 4. Đặc tả các ADT khác bằng cách đặt câu hỏi về phép toán
+## 4. Specifying other ADTs by asking questions about operations
 
-Mỗi ADT có một quy tắc truy cập khác nhau. Hãy bắt đầu bằng **ngữ nghĩa nghiệp vụ**, rồi mới quyết định cấu trúc lưu trữ.
+Each ADT has a different access rule. Start from **domain semantics**, then decide on the storage structure.
 
-| ADT | Trạng thái trừu tượng | Phép toán cốt lõi | Quy tắc phải nói rõ |
+| ADT | Abstract state | Core operations | Rules that must be stated clearly |
 | --- | --- | --- | --- |
-| **Sequence/List** | Dãy có thứ tự, có thể trùng | `get(i)`, `set(i,x)`, `insert(i,x)`, `removeAt(i)`, `size()` | Chỉ số bắt đầu từ 0 hay 1; khi `i` ngoài phạm vi |
-| **Stack** | Dãy quan sát qua đỉnh | `push(x)`, `pop()`, `peek()` | LIFO; xử lý stack rỗng |
-| **Queue** | Dãy có đầu và cuối | `enqueue(x)`, `dequeue()`, `front()` | FIFO; khi hàng đợi rỗng |
-| **Deque** | Dãy cho phép truy cập hai đầu | `addFirst`, `addLast`, `removeFirst`, `removeLast` | Hai đầu độc lập; xử lý rỗng |
-| **Set** | Tập giá trị phân biệt | `add(x)`, `remove(x)`, `contains(x)` | Quy tắc bằng nhau; thêm trùng có tác dụng gì |
-| **Map/Dictionary** | Tập cặp khóa–giá trị, khóa duy nhất | `put(k,v)`, `get(k)`, `remove(k)`, `containsKey(k)` | `put` khi khóa đã tồn tại; tra khóa vắng mặt |
-| **Priority Queue** | Tập mục có độ ưu tiên | `insert(x,p)`, `peekMin()`, `extractMin()` | Ưu tiên thấp nhất hay cao nhất được lấy trước; cách xử lý đồng mức ưu tiên |
-| **Graph** | Tập đỉnh và tập cạnh | `addVertex(v)`, `addEdge(u,v)`, `neighbors(v)`, `hasEdge(u,v)` | Có hướng/vô hướng; có cho cạnh song song, khuyên, trọng số không |
+| **Sequence/List** | Ordered sequence, duplicates allowed | `get(i)`, `set(i,x)`, `insert(i,x)`, `removeAt(i)`, `size()` | 0-based or 1-based indexing; behavior when `i` is out of range |
+| **Stack** | Sequence accessed through the top | `push(x)`, `pop()`, `peek()` | LIFO; empty-stack handling |
+| **Queue** | Sequence with front and back | `enqueue(x)`, `dequeue()`, `front()` | FIFO; empty-queue handling |
+| **Deque** | Sequence allowing access at both ends | `addFirst`, `addLast`, `removeFirst`, `removeLast` | Two independent ends; empty handling |
+| **Set** | Collection of distinct values | `add(x)`, `remove(x)`, `contains(x)` | Equality rule; effect of adding a duplicate |
+| **Map/Dictionary** | Collection of key–value pairs, unique keys | `put(k,v)`, `get(k)`, `remove(k)`, `containsKey(k)` | `put` when key already exists; lookup of absent key |
+| **Priority Queue** | Collection of prioritized items | `insert(x,p)`, `peekMin()`, `extractMin()` | Whether lowest or highest priority is removed first; tie-breaking policy |
+| **Graph** | Vertex set and edge set | `addVertex(v)`, `addEdge(u,v)`, `neighbors(v)`, `hasEdge(u,v)` | Directed/undirected; whether parallel edges, self-loops, or weights are allowed |
 
-### 4.1. Phân biệt FIFO và ưu tiên
+### 4.1. Distinguishing FIFO from priority
 
-Với queue FIFO, nếu gọi `enqueue(A)`, `enqueue(B)`, `enqueue(C)` thì ba lần `dequeue()` hợp lệ lần lượt trả `A`, `B`, `C`. Ngay cả khi `C` “quan trọng hơn”, một queue thông thường vẫn không tự đổi thứ tự.
+In a FIFO queue, calling `enqueue(A)`, `enqueue(B)`, `enqueue(C)` means three valid `dequeue()` calls return `A`, `B`, `C` in order. Even if `C` is "more important," an ordinary queue does not reorder items on its own.
 
-Với priority queue kiểu **min-priority**, nếu thêm `(A, 5)`, `(B, 2)`, `(C, 4)`, thì `extractMin()` trả `B` trước. Nếu hai phần tử cùng mức ưu tiên, đặc tả cần nói rõ liệu chúng có được giữ thứ tự đến trước hay có thể lấy ra theo bất kỳ thứ tự nào. **Heap nhị phân** là một cách triển khai priority queue, chứ từ “heap” không tự quy định toàn bộ hợp đồng về các mục đồng ưu tiên.
+In a **min-priority** priority queue, inserting `(A, 5)`, `(B, 2)`, `(C, 4)` causes `extractMin()` to return `B` first. If two elements share the same priority, the specification must state whether they preserve arrival order or may be extracted in any order. A **binary heap** is one way to implement a priority queue; the word "heap" alone does not dictate the entire contract for equal-priority items.
 
-### 4.2. Map cần quy định thế nào là “cùng khóa”
+### 4.2. A map must define what "same key" means
 
-Xét chuỗi thao tác:
+Consider the sequence of operations:
 
 ```text
 put("user-7", "An")
@@ -207,107 +207,107 @@ remove("user-7")
 containsKey("user-7") -> false
 ```
 
-Đây là đặc tả **map với phép ghi đè khi khóa đã tồn tại**. Nếu bài toán yêu cầu một khóa có nhiều giá trị, cần chọn ADT khác, chẳng hạn *multimap*, thay vì âm thầm sửa cách hiểu của `put`.
+This specifies a **map that overwrites when a key already exists**. If the problem requires one key to hold multiple values, choose a different ADT, such as a *multimap*, instead of silently changing the meaning of `put`.
 
-Quy tắc so sánh và băm khóa cũng phải nhất quán với khái niệm “cùng khóa”. Khi dùng bảng băm, hai khóa được xem là bằng nhau phải có mã băm tương thích; khóa thay đổi giá trị tham gia so sánh/băm trong thời gian lưu có thể làm hỏng khả năng tìm lại phần tử. Đây là yêu cầu của cài đặt bảng băm nhằm thực thi đúng ngữ nghĩa map.
+Key comparison and hashing rules must also be consistent with the notion of "same key." When using a hash table, two keys considered equal must have compatible hash codes; mutating fields of a key involved in comparison/hashing while stored can break element retrieval. This is an implementation requirement of hash tables to enforce map semantics accurately.
 
-### 4.3. Đồ thị cần xác định mô hình cạnh trước khi viết mã
+### 4.3. A graph must define its edge model before coding
 
-Một API `addEdge(u, v)` vẫn chưa đủ rõ. Giả sử `V = {A, B, C}` và thêm cạnh `(A, B)`:
+An API `addEdge(u, v)` is not specific enough on its own. Suppose `V = {A, B, C}` and we add edge `(A, B)`:
 
-- Với **đồ thị vô hướng**, `hasEdge(A, B)` và `hasEdge(B, A)` đều đúng.
-- Với **đồ thị có hướng**, chỉ có cung `A -> B`; cung `B -> A` không tự xuất hiện.
-- Nếu cho phép **cạnh song song**, `addEdge(A, B)` hai lần có thể tạo hai cạnh phân biệt; nếu là *simple graph*, phép thêm thứ hai có thể không thay đổi đồ thị.
-- Nếu `u` hoặc `v` chưa tồn tại, API phải quy định tự thêm đỉnh hay báo lỗi.
+- In an **undirected graph**, both `hasEdge(A, B)` and `hasEdge(B, A)` are true.
+- In a **directed graph**, only arc `A -> B` exists; arc `B -> A` does not appear automatically.
+- If **parallel edges** are allowed, calling `addEdge(A, B)` twice may create two distinct edges; in a *simple graph*, the second addition may leave the graph unchanged.
+- If `u` or `v` does not exist yet, the API must specify whether missing vertices are added automatically or an error is raised.
 
-Với `neighbors(v)`, cần nói rõ kết quả là tập, dãy, bộ lặp hay tập các cạnh; thứ tự trả về có ý nghĩa hay không. Khi chuyển từ danh sách kề sang ma trận kề, các quyết định trên **không được tự ý thay đổi** nếu vẫn tuyên bố thực thi cùng một ADT.
+For `neighbors(v)`, state clearly whether the result is a set, sequence, iterator, or edge collection, and whether iteration order is meaningful. When switching from an adjacency list to an adjacency matrix, those decisions **must not change silently** if claiming to implement the same ADT.
 
-## 5. Liên hệ đặc tả với chi phí thời gian và bộ nhớ
+## 5. Relating specifications to time and memory costs
 
-Một ADT có thể có nhiều cài đặt hợp lệ với chi phí khác nhau. Sau khi xác định phép toán cần dùng và tần suất sử dụng, ta mới so sánh độ phức tạp của các cách cài đặt.
+One ADT can have multiple valid implementations with different costs. Only after identifying the needed operations and their frequencies should we compare implementation complexities.
 
-Quy ước: \(n\) là số phần tử; \(V\) là số đỉnh; \(E\) là số cạnh; \(\deg(v)\) là số cạnh kề đỉnh \(v\). Chi phí dưới đây mô tả **các cài đặt điển hình**, không phải bảo đảm mặc định của tên ADT.
+Convention: \(n\) is the number of elements; \(V\) is the number of vertices; \(E\) is the number of edges; \(\deg(v)\) is the number of edges incident to vertex \(v\). Costs below describe **typical implementations**, not default guarantees of the ADT name.
 
-| Nhu cầu/ADT | Cài đặt thường gặp | Chi phí thao tác tiêu biểu | Chi phí bộ nhớ và điểm cần lưu ý |
+| Requirement / ADT | Common implementation | Typical operation costs | Memory cost and notes |
 | --- | --- | --- | --- |
-| Truy cập theo chỉ số của sequence | Mảng động | `get(i)` \(O(1)\); chèn/xóa giữa dãy \(O(n)\) | \(O(n)\), có thể dự trữ thêm dung lượng |
-| Chèn/xóa cạnh nút đã biết | Danh sách liên kết đơn | Chèn/xóa sau nút đã biết \(O(1)\); tìm nút hoặc truy cập vị trí \(O(n)\) | \(O(n)\), tốn thêm liên kết cho mỗi nút |
-| Stack LIFO | Mảng động hoặc danh sách liên kết tại đầu | `push`/`pop` \(O(1)\) khấu hao với mảng động; \(O(1)\) với danh sách liên kết đầu | Đều \(O(n)\); khác nhau về cấp phát và tính cục bộ bộ nhớ |
-| Queue FIFO | Mảng vòng hoặc danh sách liên kết có con trỏ hai đầu | `enqueue`/`dequeue` \(O(1)\) khấu hao với mảng vòng động; \(O(1)\) với danh sách hai đầu | \(O(n)\); tránh dịch chuyển toàn bộ phần tử khi lấy đầu |
-| Map/Set cần tra cứu nhanh | Bảng băm | Thêm/tìm/xóa thường \(O(1)\) **kỳ vọng/trung bình**, trường hợp xấu có thể \(O(n)\) | \(O(n)\) trung bình về vùng lưu trữ, thêm vùng trống cho bảng |
-| Map/Set cần giữ thứ tự khóa | Cây tìm kiếm cân bằng | Tìm/thêm/xóa \(O(\log n)\) trường hợp xấu | \(O(n)\); có thể duyệt khóa theo thứ tự |
-| Priority queue | Heap nhị phân | `peekMin` \(O(1)\), `insert` và `extractMin` \(O(\log n)\) | \(O(n)\); không hỗ trợ tìm kiếm bất kỳ khóa nào ở \(O(1)\) |
-| Đồ thị thưa | Danh sách kề | Duyệt `neighbors(v)` \(O(\deg(v))\); dò một cạnh có thể \(O(\deg(v))\) | \(O(V+E)\) |
-| Đồ thị dày hoặc kiểm tra cạnh nhiều | Ma trận kề | `hasEdge(u,v)` \(O(1)\); duyệt tất cả láng giềng của một đỉnh \(O(V)\) | \(O(V^2)\) |
+| Indexed access on a sequence | Dynamic array | `get(i)` \(O(1)\); middle insert/remove \(O(n)\) | \(O(n)\), may reserve extra capacity |
+| Insert/remove next to a known node | Singly linked list | Insert/remove after a known node \(O(1)\); finding a node or positional access \(O(n)\) | \(O(n)\), extra link overhead per node |
+| LIFO stack | Dynamic array or linked list at head | `push`/`pop` \(O(1)\) amortized with dynamic array; \(O(1)\) at head of linked list | Both \(O(n)\); differ in allocation and memory locality |
+| FIFO queue | Circular array or linked list with head/tail pointers | `enqueue`/`dequeue` \(O(1)\) amortized with dynamic circular array; \(O(1)\) with two-ended list | \(O(n)\); avoids shifting all elements on dequeue |
+| Map/Set needing fast lookup | Hash table | Insert/search/remove typically \(O(1)\) **expected/average**, worst case can be \(O(n)\) | \(O(n)\) average storage, plus empty table slots |
+| Map/Set needing key order | Balanced search tree | Search/insert/remove \(O(\log n)\) worst case | \(O(n)\); supports ordered key traversal |
+| Priority queue | Binary heap | `peekMin` \(O(1)\), `insert` and `extractMin` \(O(\log n)\) | \(O(n)\); does not support searching an arbitrary key in \(O(1)\) |
+| Sparse graph | Adjacency list | Iterating `neighbors(v)` \(O(\deg(v))\); probing one edge can be \(O(\deg(v))\) | \(O(V+E)\) |
+| Dense graph or frequent edge checks | Adjacency matrix | `hasEdge(u,v)` \(O(1)\); scanning all neighbors of a vertex \(O(V)\) | \(O(V^2)\) |
 
-Chi phí trong bảng cần được hiểu đúng:
+The costs in the table must be interpreted accurately:
 
-- **Trường hợp xấu (*worst case*)** là giới hạn khi đầu vào gây ra công việc nhiều nhất theo mô hình xét đến. Tìm kiếm trong bảng băm có thể suy giảm nếu va chạm nghiêm trọng.
-- **Khấu hao (*amortized*)** tính trung bình trên cả một chuỗi thao tác. Một lần thêm vào mảng động có thể phải sao chép \(n\) phần tử, nhưng tổng chi phí của nhiều lần thêm liên tiếp vẫn cho ra \(O(1)\) khấu hao mỗi lần khi chính sách tăng dung lượng phù hợp.
-- **Kỳ vọng (*expected*)** dựa trên giả thiết xác suất, ví dụ về hàm băm/phân bố khóa. Đó không phải bảo đảm tất cả các đầu vào đều nhanh.
-- **Bộ nhớ** cũng là một phần của quyết định: bảng băm dành vùng trống để giảm va chạm; danh sách liên kết mang thêm con trỏ; ma trận kề cấp phát theo bình phương số đỉnh ngay cả khi ít cạnh.
+- **Worst case** is the upper bound when the input causes the maximum work under the model considered. Hash table lookup can degrade under severe collisions.
+- **Amortized** averages over an entire sequence of operations. A single append to a dynamic array may copy \(n\) elements, yet the total cost across many consecutive appends still gives \(O(1)\) amortized per append under an appropriate growth policy.
+- **Expected** relies on probabilistic assumptions, such as about the hash function or key distribution. It is not a guarantee that every input is fast.
+- **Memory** is also part of the decision: hash tables reserve empty slots to reduce collisions; linked lists carry extra pointers; adjacency matrices allocate proportionally to the square of vertices even with few edges.
 
-Không thể kết luận “ADT map là \(O(1)\)” khi chưa nói map được triển khai bằng gì, thao tác nào, giả định nào và đang xét kỳ vọng hay trường hợp xấu. Tương tự, một queue cài bằng `list.pop(0)` của Python phải dịch chuyển các phần tử phía sau và tốn \(O(n)\) mỗi lần lấy đầu; `collections.deque.popleft()` phù hợp hơn cho nhu cầu FIFO vì lấy đầu \(O(1)\).
+One cannot conclude "the map ADT is \(O(1)\)" without stating how the map is implemented, which operation is measured, what assumptions hold, and whether the bound is expected or worst case. Likewise, a queue implemented with Python's `list.pop(0)` shifts trailing elements and costs \(O(n)\) per dequeue; `collections.deque.popleft()` fits FIFO needs better because removing from the front is \(O(1)\).
 
-## 6. Quy trình viết đặc tả từ một yêu cầu thực tế
+## 6. Process for writing a specification from a real requirement
 
-Giả sử một hệ thống cần **xử lý yêu cầu theo thứ tự nhận được**. Không nên chọn ngay mảng hay danh sách liên kết. Hãy đi lần lượt qua các bước:
+Suppose a system must **process requests in the order received**. Do not immediately jump to an array or linked list. Walk through these steps:
 
-1. **Nêu hành vi quan sát:** yêu cầu đến trước phải được xử lý trước (FIFO); yêu cầu đang chờ không tự đổi vị trí.
-2. **Định nghĩa trạng thái:** một dãy yêu cầu chưa xử lý, từ đầu hàng đến cuối hàng.
-3. **Chọn phép toán tối thiểu:** `enqueue(request)`, `dequeue()`, `front()`, `size()`, `isEmpty()`.
-4. **Ghi hợp đồng:** `enqueue(x)` nối `x` ở cuối; `dequeue()` trả và xóa phần tử ở đầu; `front()` chỉ đọc phần tử đầu; lấy đầu khi rỗng phải cho kết quả lỗi được định nghĩa.
-5. **Xác định ranh giới:** có giới hạn độ dài hàng đợi không; xử lý khi đầy thế nào; nhiều luồng có gọi đồng thời không; có cần lưu bền sau khi tắt hệ thống không.
-6. **Đặt mục tiêu chi phí:** nếu số thao tác vào/ra lớn, cần `enqueue` và `dequeue` gần \(O(1)\); nếu thường truy cập yêu cầu ở vị trí bất kỳ thì queue đơn thuần chưa chắc là giao diện đủ dùng.
-7. **Chọn và kiểm chứng cài đặt:** mảng vòng hoặc deque là ứng viên; kiểm thử chuỗi thao tác và trường hợp rỗng/đầy, sau đó đo tải thực tế nếu hiệu năng quan trọng.
+1. **State observable behavior:** earlier requests must be processed first (FIFO); waiting requests do not reorder themselves.
+2. **Define the state:** a sequence of pending requests, from front to back.
+3. **Choose minimal operations:** `enqueue(request)`, `dequeue()`, `front()`, `size()`, `isEmpty()`.
+4. **Write the contract:** `enqueue(x)` appends `x` at the back; `dequeue()` returns and removes the front element; `front()` reads only the front element; reading or removing from an empty queue must yield a defined error result.
+5. **Define boundaries:** is there a queue length cap; how is full handled; will multiple threads call concurrently; must it persist across restarts?
+6. **Set cost targets:** if enqueue/dequeue volume is high, both need to be near \(O(1)\); if arbitrary positions are accessed often, a plain queue interface may be insufficient.
+7. **Select and verify an implementation:** a circular array or deque is a candidate; test operation sequences and empty/full edge cases, then benchmark under realistic load if performance matters.
 
-Ví dụ kiểm tra hành vi độc lập với cấu trúc bên dưới:
+Example of implementation-independent behavioral verification:
 
 ```text
-enqueue(R1)          trạng thái: [R1]
-enqueue(R2)          trạng thái: [R1, R2]
-front() -> R1        trạng thái: [R1, R2]
-dequeue() -> R1      trạng thái: [R2]
-enqueue(R3)          trạng thái: [R2, R3]
-dequeue() -> R2      trạng thái: [R3]
+enqueue(R1)          state: [R1]
+enqueue(R2)          state: [R1, R2]
+front() -> R1        state: [R1, R2]
+dequeue() -> R1      state: [R2]
+enqueue(R3)          state: [R2, R3]
+dequeue() -> R2      state: [R3]
 ```
 
-Nếu sau này chuyển từ danh sách liên kết sang mảng vòng, chuỗi kết quả này vẫn phải giữ nguyên. Đó là lợi ích thực tiễn của một **hợp đồng ADT ổn định**.
+If we later switch from a linked list to a circular array, this sequence of results must remain identical. That is the practical benefit of a **stable ADT contract**.
 
-## 7. Những điểm dễ nhầm khi viết đặc tả
+## 7. Common pitfalls when writing specifications
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “ADT là một class.” | Class là phương tiện cài đặt/gói API trong một số ngôn ngữ; ADT là khái niệm và hợp đồng hành vi độc lập ngôn ngữ. |
-| “Có tên hàm là đã đủ đặc tả.” | `remove(x)` còn phải xác định xóa một hay tất cả bản sao, kết quả khi không tìm thấy, và trạng thái sau thao tác. |
-| “Stack phải dùng mảng.” | Stack cũng có thể dùng danh sách liên kết; yêu cầu chính là LIFO và hợp đồng của các phép toán. |
-| “Set là list không cho phép phần tử trùng.” | Set không mặc định cung cấp thứ tự vị trí hay truy cập theo chỉ số; phải xác định rõ phép so sánh phần tử. |
-| “Hash table là ADT map.” | Hash table là một cách triển khai map hoặc set, với giả định và chi phí riêng. |
-| “Priority queue luôn FIFO với phần tử đồng ưu tiên.” | Chỉ đúng khi hợp đồng yêu cầu ổn định thứ tự và cài đặt bảo đảm điều đó. |
-| “Phép toán nhanh nhất luôn tốt nhất.” | Cần xét *tập thao tác*, tần suất sử dụng, bảo đảm trường hợp xấu, chi phí bộ nhớ và tính đơn giản của hệ thống. |
+| "An ADT is a class." | A class is an implementation/API packaging construct in some languages; an ADT is a language-independent concept and behavioral contract. |
+| "Listing function names is enough to specify." | `remove(x)` must still specify whether it removes one or all copies, the result when not found, and the resulting state. |
+| "A stack must use an array." | A stack can also use a linked list; the core requirement is LIFO and the operation contracts. |
+| "A set is a list without duplicates." | A set does not by default provide positional order or indexed access; element equality rules must be specified clearly. |
+| "A hash table is the map ADT." | A hash table is one implementation of a map or set, with its own assumptions and costs. |
+| "A priority queue is always FIFO on ties." | Only true when the contract requires tie stability and the implementation enforces it. |
+| "The fastest single operation is always best." | Must consider the *entire operation mix*, usage frequencies, worst-case guarantees, memory cost, and system simplicity. |
 
-Khi viết một đặc tả, hãy tự kiểm tra rằng hai người cài đặt độc lập có thể đọc cùng tài liệu và thống nhất: **đầu vào nào hợp lệ, kết quả nào phải xuất hiện, trạng thái đổi như thế nào, và trường hợp biên được xử lý ra sao**. Nếu chưa thống nhất được, tài liệu còn thiếu ngữ nghĩa.
+When writing a specification, check whether two independent implementers reading the same document would agree on: **which inputs are valid, what outputs must occur, how state changes, and how edge cases are handled**. If they cannot agree, the document is missing semantics.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-check exercises
 
-**Bài 1 — Hành vi stack.** Bắt đầu với stack rỗng, lần lượt gọi `push(4)`, `push(9)`, `pop()`, `push(2)`, `peek()`. Hãy cho biết giá trị trả về của `pop`, `peek` và trạng thái cuối (đáy → đỉnh).
+**Exercise 1 — Stack behavior.** Starting from an empty stack, call `push(4)`, `push(9)`, `pop()`, `push(2)`, `peek()`. State the return values of `pop` and `peek`, and the final state (bottom → top).
 
-**Bài 2 — Hợp đồng map.** Viết hậu điều kiện của `put(k, v)` khi khóa `k` đã tồn tại, theo quy ước ghi đè. `size()` có thay đổi không? Vì sao?
+**Exercise 2 — Map contract.** Write the postcondition of `put(k, v)` when key `k` already exists, under the overwrite convention. Does `size()` change? Why?
 
-**Bài 3 — Chọn cài đặt.** Một dịch vụ lưu hàng triệu khóa, cần truy vấn chính xác nhanh và không cần duyệt khóa theo thứ tự. Một dịch vụ khác phải thường xuyên liệt kê khóa theo thứ tự tăng dần. Bạn sẽ cân nhắc bảng băm hay cây tìm kiếm cân bằng cho mỗi dịch vụ? Nêu giả định về chi phí.
+**Exercise 3 — Choosing an implementation.** One service stores millions of keys, needs fast exact lookups, and does not need sorted key traversal. Another service must frequently list keys in ascending order. Would you consider a hash table or a balanced search tree for each service? State your cost assumptions.
 
-**Bài 4 — Đồ thị.** Hãy bổ sung hợp đồng cho `addEdge(u,v)` và `neighbors(v)` trong một đồ thị **có hướng, không cho cạnh song song**. Cần quy định thêm gì khi `u` hoặc `v` chưa có trong tập đỉnh?
+**Exercise 4 — Graph.** Complete the contract for `addEdge(u,v)` and `neighbors(v)` in a **directed graph without parallel edges**. What else must be specified when `u` or `v` is not yet in the vertex set?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer hints</summary>
 
-1. `pop()` trả `9`; `peek()` trả `2`; trạng thái cuối là `[4, 2]`.
-2. Giá trị gắn với `k` được thay bằng `v`, các khóa khác giữ nguyên; `size()` không đổi vì số khóa phân biệt không tăng.
-3. Trường hợp đầu thường cân nhắc bảng băm với tra cứu \(O(1)\) kỳ vọng; trường hợp sau thường cân nhắc cây tìm kiếm cân bằng với thao tác \(O(\log n)\) và duyệt khóa có thứ tự. Còn phải xem tải, phân bố khóa và bộ nhớ.
-4. Chẳng hạn: `addEdge(u,v)` chỉ thêm cung `u -> v` nếu chưa có; `neighbors(v)` trả tập các đỉnh đích của cung xuất phát từ `v`. Phải chọn rõ chính sách tự tạo đỉnh thiếu hoặc báo lỗi; cũng cần nêu cách xử lý khuyên `v -> v` và việc thứ tự duyệt có được bảo đảm không.
+1. `pop()` returns `9`; `peek()` returns `2`; final state is `[4, 2]`.
+2. The value associated with `k` is replaced by `v`, all other keys remain unchanged; `size()` does not change because the number of distinct keys does not increase.
+3. The first case typically favors a hash table with \(O(1)\) expected lookup; the second favors a balanced search tree with \(O(\log n)\) operations and ordered key traversal. Workload, key distribution, and memory must also be considered.
+4. For example: `addEdge(u,v)` adds arc `u -> v` only if absent; `neighbors(v)` returns the collection of target vertices of outgoing arcs from `v`. Must clearly choose a policy to auto-create missing vertices or raise an error; also specify how self-loops `v -> v` are handled and whether traversal order is guaranteed.
 
 </details>
 
-## 9. Ghi nhớ
+## 9. Key takeaways
 
-**Đặc tả ADT đi từ phép toán đến ngữ nghĩa.** Trước khi chọn mảng, danh sách liên kết, bảng băm, cây, heap hay biểu diễn đồ thị, hãy xác định các trạng thái hợp lệ; chữ ký, tiền điều kiện, hậu điều kiện, lỗi và bất biến của từng phép toán. Sau đó mới phân tích chi phí cho những chuỗi thao tác thực sự xuất hiện trong bài toán. Một cài đặt tốt phải vừa **giữ đúng hợp đồng**, vừa đáp ứng **mục tiêu thời gian và bộ nhớ**.
+**ADT specification proceeds from operations to semantics.** Before choosing an array, linked list, hash table, tree, heap, or graph representation, define the valid states along with each operation's signature, preconditions, postconditions, errors, and invariants. Only then analyze costs for the operation sequences that actually arise in the problem. A good implementation must both **uphold the contract** and meet **time and memory targets**.

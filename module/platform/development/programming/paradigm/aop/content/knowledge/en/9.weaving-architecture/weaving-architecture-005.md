@@ -1,99 +1,99 @@
-# Phạm vi dệt trong một mô-đun và giữa các mô-đun trong AOP
+# Intra-Module and Inter-Module Weaving Scope in AOP
 
-**Weaving (dệt aspect)** là quá trình kết hợp mã của các **aspect/advice** vào những **join point** được **pointcut** chọn. Trong ứng dụng nhỏ, ta dễ nghĩ “khai báo aspect là nó áp dụng cho mọi nơi”. Nhưng khi ứng dụng được chia thành nhiều **mô-đun (module)**, câu hỏi quan trọng là:
+**Weaving** is the process of combining **aspect/advice** code into **join points** selected by a **pointcut**. In small applications, it is easy to think "declare an aspect and it applies everywhere." Yet when an application is split into multiple **modules**, the critical question is:
 
-**Mã nào được đưa vào phạm vi dệt, ở phía gọi hay phía thực thi, và những ranh giới mô-đun nào có thể hoặc không thể được cơ chế AOP vượt qua?**
+**Which code is placed into weaving scope, on the caller side or the execution side, and which module boundaries can or cannot be crossed by the AOP mechanism?**
 
-Một aspect định nghĩa trong mô-đun A không tự động can thiệp mọi lời gọi ở mô-đun B. Ngay cả khi A gọi được API của B, cơ chế weaving vẫn phải **nhìn thấy đúng join point**, được phép instrument phần mã cần thiết, kết hợp advice vào artifact/bytecode hoặc đi qua interceptor thích hợp, rồi đưa kết quả đã dệt vào runtime thật.
+An aspect defined in module A does not automatically intercept every call in module B. Even if A can call B's API, the weaving mechanism must still **see the right join point**, be allowed to instrument the required code, compose advice into the artifact/bytecode or pass through an appropriate interceptor, and deliver the woven result into the real runtime.
 
-Có hai phạm vi cần phân biệt:
+Two scopes must be distinguished:
 
-- **Dệt trong một mô-đun (intra-module weaving):** điểm can thiệp và mã thực thi liên quan nằm trong phạm vi cùng một đơn vị mã/build/deployment do ta kiểm soát. Có thể bao gồm cả các lời gọi nội bộ nếu công cụ hỗ trợ kiểu join point và phương thức dệt đó.
-- **Dệt giữa các mô-đun (inter-module weaving):** pointcut/advice cần áp dụng tại ranh giới gọi từ module này tới module khác, hoặc tại execution của target ở module phụ thuộc. Thành công phụ thuộc cấu trúc module, cách phân phối artifact, visibility, class loading và nơi weaving thực sự diễn ra.
+- **Intra-module weaving:** the interception point and related executable code reside within the scope of the same code/build/deployment unit you control. It can include internal calls if the tool supports that join point kind and weaving mode.
+- **Inter-module weaving:** the pointcut/advice needs to apply at the call boundary from one module to another, or at target execution in a dependent module. Success depends on module structure, artifact distribution, visibility, class loading, and where weaving actually takes place.
 
-> **Phạm vi kiến thức:** Bài này nói về AOP nói chung, từ nền tảng tới tổ chức weaving nâng cao. Java 17+ được dùng để minh họa module graph và giới hạn interceptor. Không có một mô hình module hoặc một engine AOP chung bắt buộc; các biểu thức chọn điểm dạng `module=A` hay `execution(B.Service.method)` dưới đây là **ký pháp mô tả ý tưởng**, không phải cú pháp pointcut có thể dùng nguyên xi trong mọi công cụ.
+> **Knowledge scope:** This article covers general AOP, from fundamentals to advanced weaving organization. Java 17+ is used to illustrate module graphs and interceptor limits. There is no single mandatory module model or AOP engine; point-selection expressions like `module=A` or `execution(B.Service.method)` below are **conceptual notation**, not pointcut syntax usable verbatim in every tool.
 
-## 1. Ôn lại: aspect, pointcut, join point và weaving
+## 1. Review: Aspect, Pointcut, Join Point, and Weaving
 
-Trong mô hình AOP:
+In the AOP model:
 
-1. **Aspect** đóng gói một mối quan tâm cắt ngang, ví dụ audit, tracing hoặc đo thời gian.
-2. **Pointcut** là tiêu chí chọn join point.
-3. **Join point** là vị trí/sự kiện có thể can thiệp, ví dụ một lời gọi hoặc một lần thực thi phương thức, tùy engine.
-4. **Advice** là hành vi được áp dụng tại điểm khớp.
-5. **Weaving** là hoạt động kết hợp advice với mã/chương trình để hành vi đó thực sự xuất hiện khi chạy.
+1. **Aspect** encapsulates a cross-cutting concern, such as auditing, tracing, or timing.
+2. **Pointcut** is the criterion selecting join points.
+3. **Join point** is an interceptable location/event, such as a method call or method execution, depending on the engine.
+4. **Advice** is the behavior applied at matching points.
+5. **Weaving** is the activity of combining advice with code/program so that behavior actually appears at runtime.
 
 ```text
-Pointcut + Advice + Chương trình cần can thiệp
+Pointcut + Advice + Target program
                     |
                Weaving process
                     |
                     v
-           Chương trình sau weaving
+           Program after weaving
                     |
                     v
-        Join point khớp -> advice thực thi
+       Join point matches -> advice executes
 ```
 
-**Pointcut được viết đúng không có nghĩa advice đã được weave.** Một class có thể tồn tại, annotation có thể hiện diện, hoặc interceptor có thể được tạo, nhưng nếu đường thực thi không đi qua nó thì hành vi cắt ngang không xảy ra.
+**A properly written pointcut does not mean advice has been woven.** A class may exist, an annotation may be present, or an interceptor may be created, yet if execution does not pass through it, cross-cutting behavior does not happen.
 
-Weaving có thể diễn ra khi biên dịch, sau biên dịch, khi class được nạp, hoặc được mô phỏng ở ranh giới runtime bằng proxy/interceptor. Các cơ chế này có **phạm vi mã và join point khác nhau**; chúng không phải những tên gọi tương đương của cùng một thao tác.
+Weaving can occur at compile time, post-compile, at class load time, or be simulated at runtime boundaries via proxies/interceptors. These mechanisms have **different code and join point scopes**; they are not equivalent names for the same operation.
 
-## 2. “Mô-đun” có thể chỉ những ranh giới khác nhau
+## 2. "Module" Can Refer to Different Boundaries
 
-Từ *module* không có một nghĩa duy nhất. Trước khi phân tích intra-/inter-module weaving, cần xác định đang nói về **đơn vị nào**.
+The word *module* does not have a single meaning. Before analyzing intra-/inter-module weaving, clarify **which unit** is meant.
 
-| Loại ranh giới | Ví dụ | Hệ quả đối với AOP |
+| Boundary kind | Example | Consequence for AOP |
 | --- | --- | --- |
-| **Package** | `com.example.billing` | Là nhóm tên và ranh giới truy cập Java, không nhất thiết là đơn vị build |
-| **Module build** | Một project con sinh ra JAR | Có artifact và quy trình compile riêng; thường là đơn vị được đưa vào hoặc bỏ ra khỏi weaving |
-| **JAR/library** | `billing-api.jar`, `billing-impl.jar` | Mã có thể đóng gói tách biệt; weaving cần xử lý JAR chứa join point tương ứng |
-| **Java Platform Module System (JPMS)** | `module com.example.billing { ... }` | Có module descriptor, readability, exports, opens, module path |
-| **Class loader domain** | Module/plugin được nạp bởi class loader riêng | Quyền truy cập và class identity có thể ảnh hưởng khả năng dệt |
-| **Runtime process/service** | Hai dịch vụ chạy trên JVM khác nhau | Không có call stack và object graph chung; AOP local không tự dệt xuyên tiến trình |
+| **Package** | `com.example.billing` | Name grouping and Java access boundary, not necessarily a build unit |
+| **Build module** | A subproject producing a JAR | Has its own artifact and compile workflow; often the unit included in or excluded from weaving |
+| **JAR/library** | `billing-api.jar`, `billing-impl.jar` | Code can be packaged separately; weaving must process the JAR containing the relevant join points |
+| **Java Platform Module System (JPMS)** | `module com.example.billing { ... }` | Has module descriptor, readability, exports, opens, module path |
+| **Class loader domain** | Module/plugin loaded by its own class loader | Access rights and class identity can affect weaving capability |
+| **Runtime process/service** | Two services running on separate JVMs | No shared call stack or object graph; local AOP does not automatically weave across processes |
 
-**Một package không tự là một module JPMS.** Một JAR cũng không nhất thiết là **named JPMS module**; nó có thể chạy trên classpath (unnamed module), là automatic module, hoặc chứa `module-info.class`. Một module build có thể chứa nhiều package và có thể tạo một hoặc nhiều artifact.
+**A package is not automatically a JPMS module.** A JAR is also not necessarily a **named JPMS module**; it may run on the classpath (unnamed module), be an automatic module, or contain `module-info.class`. One build module may contain multiple packages and produce one or more artifacts.
 
-Vì thế, câu “weave trong module Billing” cần giải thích thêm: **weave class nào, artifact nào, ở build step nào, class loader nào, và loại join point nào**?
+Therefore, "weave in the Billing module" requires further clarification: **weave which classes, which artifacts, at which build step, in which class loader, and which join point kinds**?
 
-### Ranh giới tiến trình không phải ranh giới weaving bytecode thông thường
+### Process Boundaries Are Not Normal Bytecode Weaving Boundaries
 
-Nếu module A gọi module B **trong cùng JVM**, một cơ chế instrument bytecode có thể có khả năng can thiệp ở các phía phù hợp. Nhưng nếu “B” là một dịch vụ ở **process khác**, trong JVM A chỉ có lời gọi client/protocol. Dệt `B.Service.process()` đòi can thiệp vào artifact/runtime của B, chứ không tự xuất hiện chỉ vì A đã được weave.
+If module A calls module B **within the same JVM**, a bytecode instrumentation mechanism can potentially intercept on the appropriate sides. However, if "B" is a service in **another process**, JVM A only has a client/protocol call. Weaving `B.Service.process()` requires intervening in B's artifacts/runtime; it does not appear automatically simply because A was woven.
 
-Có thể dùng tracing trên hai dịch vụ rồi nối bằng trace context, nhưng **đó là correlation qua giao thức**, không phải một method-call join point Java kéo dài xuyên mạng.
+Tracing can be used across both services and linked via trace context, yet **that is protocol correlation**, not a Java method-call join point stretching across the network.
 
-## 3. Phạm vi dệt là một tập mã cụ thể, không phải khẩu hiệu toàn cục
+## 3. Weaving Scope Is a Concrete Code Set, Not a Global Slogan
 
-Hãy ký hiệu:
+Let us denote:
 
-- `M`: tập module của ứng dụng.
-- `C(m)`: các class/bytecode thuộc module `m`.
-- `W`: tập class hoặc call site thực sự được công cụ đưa vào phạm vi weaving.
-- `J(W)`: các join point mà công cụ có thể nhận diện trong tập đó.
-- `P`: điều kiện pointcut.
+- `M`: set of application modules.
+- `C(m)`: classes/bytecode belonging to module `m`.
+- `W`: set of classes or call sites actually placed into the tool's weaving scope.
+- `J(W)`: join points the tool can recognize within that set.
+- `P`: pointcut condition.
 
-Những điểm được áp dụng advice về nguyên tắc nằm trong **giao**:
+Points receiving advice lie in principle in the **intersection**:
 
 ```text
 EligibleJoinPoints = J(W) ∩ Matches(P) ∩ SupportedByEngine
 ```
 
-Đây là **mô hình tập hợp khái niệm**, không phải công thức runtime bắt buộc. Ngoài ba điều kiện này, còn có thể có ràng buộc thời điểm load class, visibility, dynamic dispatch, deployment và cơ chế interception.
+This is a **conceptual set model**, not a mandatory runtime formula. Beyond these three conditions, there may also be constraints on class-load timing, visibility, dynamic dispatch, deployment, and interception mechanisms.
 
-### Hai loại “phạm vi” hay bị nhập nhằng
+### Two Kinds of "Scope" Frequently Conflated
 
-**Phạm vi khớp (matching scope):** pointcut mô tả bao nhiêu join point. Ví dụ chọn mọi execution `save(String)` trong nhóm type nhất định.
+**Matching scope:** how many join points the pointcut describes. For example, selecting all `save(String)` executions within a given set of types.
 
-**Phạm vi dệt/bao phủ (weaving coverage):** những class, call site và đường thực thi mà engine thực sự có thể áp dụng advice.
+**Weaving coverage:** the classes, call sites, and execution paths to which the engine can actually apply advice.
 
-Một pointcut rất rộng vẫn có thể cho coverage thấp nếu chỉ một JAR được weave. Một công cụ có thể instrument cả ứng dụng nhưng pointcut rất hẹp nên chỉ chọn một method. **Không thể suy luận coverage chỉ từ độ rộng của biểu thức pointcut.**
+A very broad pointcut can still yield low coverage if only one JAR is woven. A tool can instrument the whole application while a very narrow pointcut selects only one method. **You cannot infer coverage solely from the breadth of a pointcut expression.**
 
-## 4. Dệt trong cùng mô-đun: các trường hợp cơ bản
+## 4. Intra-Module Weaving: Basic Cases
 
-Giả sử module `catalog` chứa:
+Suppose module `catalog` contains:
 
 ```java
-// Mã minh họa, không phải tệp Java độc lập.
+// Illustrative code, not a standalone Java file.
 class CatalogService {
     void publish(String id) {
         validate(id);
@@ -106,27 +106,27 @@ class CatalogService {
 }
 ```
 
-Trong cùng một module, có ít nhất ba sự kiện cần phân biệt:
+Within the same module, at least three events must be distinguished:
 
-- **Execution** của `publish`.
-- **Call site** bên trong `publish` phát lời gọi `validate`, `save`.
-- **Execution** của `validate` và `save`.
+- **Execution** of `publish`.
+- **Call sites** inside `publish` issuing calls to `validate`, `save`.
+- **Execution** of `validate` and `save`.
 
-Nếu một engine hỗ trợ instrument **bytecode của class này** và hỗ trợ đúng loại join point, nó có thể nhận diện nhiều sự kiện kể trên. Nhưng nếu cơ chế chỉ là **proxy đứng ngoài service**, một lời gọi `serviceProxy.publish(...)` có thể được intercept, còn `this.validate(...)` và `this.save(...)` bên trong target có thể đi thẳng tới thân method mà không quay ra proxy.
+If an engine supports instrumenting **this class's bytecode** and supports the right join point kinds, it can recognize many of the events above. However, if the mechanism is only an **external proxy around the service**, a call `serviceProxy.publish(...)` can be intercepted, whereas `this.validate(...)` and `this.save(...)` inside the target may go straight to method bodies without returning through the proxy.
 
-**Cùng module không bảo đảm self-invocation được advice.** Đây là khác biệt giữa **vị trí mã** và **đường interception**.
+**Being in the same module does not guarantee self-invocation receives advice.** That is the difference between **code location** and **interception path**.
 
-### Intra-module: thuận lợi, nhưng không tự động toàn diện
+### Intra-Module: Convenient, Yet Not Automatically Comprehensive
 
-- Có thể kiểm soát cùng build pipeline và xử lý nhiều class trong một lần weave.
-- Có thể truy cập metadata, bytecode hoặc type hierarchy dễ hơn khi chúng cùng nằm trong đầu vào build.
-- Có thể quản lý cấu hình pointcut chung trong phạm vi module.
-- Nhưng vẫn có giới hạn ở private/static/final, method synthetic, reflection, native method và các join point mà engine không hỗ trợ.
-- Những class **không được đưa vào `W`** vẫn không được weave dù chúng thuộc cùng project build.
+- Can control the same build pipeline and process multiple classes in one weave pass.
+- Can access metadata, bytecode, or type hierarchies more easily when all sit in the same build inputs.
+- Can manage shared pointcut configuration within module scope.
+- Yet limitations remain for private/static/final methods, synthetic methods, reflection, native methods, and join points unsupported by the engine.
+- Classes **not included in `W`** still go unwoven even if they belong to the same build project.
 
-## 5. Dệt giữa các mô-đun: caller và callee ở hai phía
+## 5. Inter-Module Weaving: Caller and Callee on Two Sides
 
-Giả sử module `checkout` gọi module `billing`:
+Suppose module `checkout` calls module `billing`:
 
 ```text
 +----------------------------+       +----------------------------+
@@ -138,29 +138,29 @@ Giả sử module `checkout` gọi module `billing`:
 +----------------------------+       +----------------------------+
 ```
 
-Mối quan tâm cắt ngang có thể đặt ở:
+The cross-cutting concern can be placed on:
 
-1. **Phía caller:** “Mọi lời gọi phát từ `checkout` sang API billing phải được thống kê.” Nếu chọn **method call join point**, vị trí cần instrument có thể nằm **trong bytecode của checkout**.
-2. **Phía callee:** “Mọi lần `InvoiceService.create` thực thi đều phải được audit, bất kể caller nào.” Nếu chọn **method execution join point**, vị trí cần instrument có thể nằm **trong bytecode của billing**.
-3. **Một lớp trung gian:** một proxy/API gateway nội bộ trong JVM nhận lời gọi trước khi tới target. Coverage phụ thuộc **mọi lời gọi cần bảo vệ có thực sự đi qua lớp này không**.
+1. **Caller side:** "Every call issued from `checkout` to the billing API must be counted." If selecting a **method call join point**, the site to instrument may lie **in `checkout`'s bytecode**.
+2. **Callee side:** "Every execution of `InvoiceService.create` must be audited, regardless of caller." If selecting a **method execution join point**, the site to instrument may lie **in `billing`'s bytecode**.
+3. **An intermediary layer:** an internal proxy/API gateway inside the JVM receives calls before reaching the target. Coverage depends on **whether every protected call actually goes through this layer**.
 
-Đây là ba chiến lược khác nhau. Việc khai báo aspect trong module `observability` không tự khiến cả caller và callee được instrument.
+These are three different strategies. Declaring an aspect in module `observability` does not automatically instrument both caller and callee.
 
-### Bảng nơi cần dệt theo mục tiêu
+### Table of Where to Weave by Goal
 
-| Yêu cầu | Vị trí quan sát tự nhiên | Mã thường cần được weave/intercept |
+| Requirement | Natural observation site | Code typically needing weaving/interception |
 | --- | --- | --- |
-| Ghi tất cả lời gọi **từ Checkout** tới Billing | Method call ở checkout | Caller `checkout` |
-| Audit mọi lần `Billing.create` thật sự chạy | Method execution ở billing | Callee `billing` |
-| Chỉ theo dõi API đi qua một cổng chung | Interceptor tại cổng | Đường gọi qua cổng |
-| Theo dõi cả direct call và self-invocation | Execution instrumentation phù hợp | Các method target được instrument |
-| Đo tổng thời gian end-to-end qua mạng | Client/server instrumentation + context | Hai phía riêng, nối bằng metadata giao thức |
+| Record all calls **from Checkout** to Billing | Method call in checkout | Caller `checkout` |
+| Audit every time `Billing.create` actually runs | Method execution in billing | Callee `billing` |
+| Observe only APIs passing through a common gateway | Interceptor at gateway | Call path through gateway |
+| Track both direct calls and self-invocation | Appropriate execution instrumentation | Instrumented target methods |
+| Measure end-to-end duration across network | Client/server instrumentation + context | Both sides separately, linked by protocol metadata |
 
-Bảng là định hướng kiến trúc, **không khẳng định engine nào cũng hỗ trợ call/execution và mọi kiểu method**.
+The table is architectural guidance, **not asserting that every engine supports both call/execution and all method kinds**.
 
-## 6. Một module định nghĩa aspect, module khác chứa target
+## 6. One Module Defines the Aspect, Another Contains the Target
 
-Giả sử:
+Suppose:
 
 ```text
 observability-module
@@ -171,43 +171,43 @@ business-module
     └── InvoiceService
 ```
 
-Có ít nhất ba vấn đề độc lập:
+There are at least three independent issues:
 
-**(1) Advice có sẵn ở thời điểm weaving không?** Engine cần tìm được định nghĩa aspect/advice và type cần thiết. Nếu aspect nằm trong một artifact không được đưa vào build/load path thích hợp, việc dệt có thể không thực hiện được hoặc artifact được tạo không chạy được.
+**(1) Is advice available at weaving time?** The engine needs to locate the aspect/advice definitions and required types. If the aspect sits in an artifact not placed on the proper build/load path, weaving may fail or the produced artifact may fail at runtime.
 
-**(2) Business bytecode có được weave không?** Nếu engine chỉ xử lý `observability-module` mà không xử lý `business-module`, có thể **không có execution join point nào của business được biến đổi**. Aspect ở module riêng không tự biến đổi class ở module còn lại.
+**(2) Is business bytecode woven?** If the engine processes only `observability-module` without processing `business-module`, **no business execution join points may be transformed**. An aspect in a separate module does not automatically transform classes in the other module.
 
-**(3) Runtime có nạp đúng kết quả đã weave không?** Một build có thể tạo artifact woven, nhưng runtime lại load JAR gốc, cache cũ hoặc class từ đường khác. Điều này tạo lỗi “build báo weave thành công nhưng advice không bao giờ chạy”.
+**(3) Does the runtime load the exact woven result?** A build may produce a woven artifact, yet the runtime loads the original JAR, a stale cache, or classes from another path. This causes the "build reports weave succeeded yet advice never runs" bug.
 
-Tách module chứa aspect là lựa chọn tổ chức mã tốt, nhưng **weaving boundary** phải được cấu hình cho các module có join point cần bao phủ.
+Separating the aspect module is a good code-organization choice, yet **weaving boundaries** must be configured for the modules containing join points to cover.
 
-### Module chứa interface khác module chứa implementation
+### Module Containing Interface Differs from Module Containing Implementation
 
-Một API có thể nằm trong `billing-api` còn implementation trong `billing-impl`. Nếu pointcut chọn **call tới interface**, mã phát lời gọi có thể nằm ở module client. Nếu chọn **execution của implementation**, class được instrument nằm ở module implementation.
+An API may live in `billing-api` while its implementation lives in `billing-impl`. If a pointcut selects **calls to the interface**, call-issuing code may reside in client modules. If it selects **execution of the implementation**, instrumented classes reside in the implementation module.
 
-Dệt riêng `billing-api` thường **không đủ** để dệt thân phương thức implementation nằm trong artifact khác. Interface có thể chỉ định hợp đồng, còn thân logic nằm nơi khác. Đây là vấn đề đặc biệt quan trọng khi dùng layered architecture.
+Weaving `billing-api` alone is usually **not enough** to weave implementation method bodies residing in another artifact. Interfaces may define contracts while logic bodies sit elsewhere. This is especially critical in layered architectures.
 
-## 7. Những cơ chế weaving và phạm vi module tương ứng
+## 7. Weaving Mechanisms and Corresponding Module Scopes
 
-| Cơ chế | Thời điểm | Phạm vi cần kiểm soát | Giới hạn cần xác minh |
+| Mechanism | Timing | Scope to control | Limits to verify |
 | --- | --- | --- | --- |
-| **Compile-time weaving** | Khi biên dịch mã | Source/module được đưa vào compiler/weaver | Source/binary của dependency có thể không nằm trong đầu vào |
-| **Post-compile weaving** | Sau biên dịch, trước chạy | Class/JAR cụ thể bị biến đổi | Phải deploy **artifact đã dệt**, không phải bản gốc |
-| **Load-time weaving** | Khi JVM nạp class | Class loader, agent, cấu hình chọn class | Class đã nạp trước khi agent áp dụng có thể cần cơ chế khác; ranh giới loader quan trọng |
-| **Runtime proxy/interceptor** | Khi caller đi qua đối tượng trung gian/hook | Lời gọi thật đi qua interceptor | Direct call/self-invocation dễ bỏ qua |
-| **Build-time generated wrapper** | Khi build hoặc generate source | API và call site sử dụng wrapper | Wrapper không tự thay những lời gọi không sử dụng nó |
+| **Compile-time weaving** | When compiling code | Sources/modules passed to compiler/weaver | Dependency sources/binaries may not be among inputs |
+| **Post-compile weaving** | After compiling, before running | Specific classes/JARs transformed | Must deploy the **woven artifact**, not the original |
+| **Load-time weaving** | When JVM loads classes | Class loaders, agent, class-selection config | Classes loaded before agent applies may need another mechanism; loader boundaries matter |
+| **Runtime proxy/interceptor** | When caller passes through intermediary/hook | Real calls passing through interceptor | Direct calls/self-invocation easily bypass |
+| **Build-time generated wrapper** | At build or source generation | APIs and call sites using the wrapper | Wrapper does not automatically replace calls not using it |
 
-**Proxy không nhất thiết là bytecode weaving.** Proxy giúp minh họa interception và phạm vi đường gọi, nhưng không được dùng làm bằng chứng rằng method body của target đã được biến đổi.
+**A proxy is not necessarily bytecode weaving.** Proxies help demonstrate interception and call-path scope, but must not be used as proof that the target's method bodies were transformed.
 
-### Compile-time: cần đưa đúng module vào pipeline
+### Compile-Time: Must Feed the Right Modules into the Pipeline
 
-Nếu có modules `A` và `B`, và pointcut chọn call site trong A, compiler/weaver cần xử lý mã call site của A. Chỉ compile B với aspect mà không instrument caller không bảo đảm call advice trong A sẽ tồn tại.
+With modules `A` and `B`, if a pointcut selects call sites in A, the compiler/weaver must process A's call-site code. Compiling only B with the aspect without instrumenting the caller does not guarantee call advice in A will exist.
 
-Nếu pointcut chọn execution ở B, cần instrument method execution trong B. Một số toolchain có thể đọc aspect từ artifact khác, một số có thêm điều kiện về compiler, plugin hoặc classpath/module path. Nguyên lý ổn định là: **đưa đúng mã cần thay đổi vào quá trình weaving**.
+If the pointcut selects execution in B, method executions in B must be instrumented. Some toolchains can read aspects from another artifact; others impose conditions on compilers, plugins, or classpath/module path. The stable principle is: **feed the exact code needing modification into the weaving process**.
 
-### Post-compile: kiểm soát artifact đầu ra
+### Post-Compile: Controlling Output Artifacts
 
-Pipeline thường có dạng:
+A pipeline often looks like:
 
 ```text
 Compile module A -> A.jar
@@ -220,26 +220,26 @@ Compile module B -> B.jar
           Runtime loads chosen artifacts
 ```
 
-Không nhất thiết cần dệt cả A và B. Phải chọn theo **loại join point cần có**. Việc dệt nhầm artifact hoặc đưa bản gốc vào runtime có thể khiến test nhận kết quả bất ngờ. Các bước đóng gói, shading, ký JAR hoặc biến đổi bytecode khác phải được sắp xếp nhất quán trong pipeline.
+You do not necessarily need to weave both A and B. Choose based on **the join point kinds needed**. Weaving the wrong artifact or placing originals into runtime can produce unexpected test results. Packaging, shading, JAR signing, or other bytecode transforms must be sequenced consistently in the pipeline.
 
-### Load-time: phạm vi phụ thuộc class loading
+### Load-Time: Scope Depends on Class Loading
 
-Load-time weaving có thể can thiệp khi class được JVM định nghĩa, nếu agent/transformer được cài đặt đúng thời điểm và class nằm trong phạm vi xử lý. Nhưng các điểm cần kiểm chứng gồm:
+Load-time weaving can intercept when classes are defined by the JVM, provided the agent/transformer is installed in time and classes fall within processing scope. Verification points include:
 
-- Transformer có được gọi cho class ở module mục tiêu không?
-- Class đã được định nghĩa trước khi transformer sẵn sàng chưa?
-- Có class loader khác/child loader không?
-- Bytecode có bị một transformer khác biến đổi hay không?
-- Có cần quyền truy cập module hoặc cấu hình mở package phù hợp?
-- Một số loại class/JDK internals có nằm ngoài phạm vi được phép không?
+- Is the transformer invoked for classes in the target module?
+- Were classes already defined before the transformer was ready?
+- Are there different class loaders / child loaders?
+- Is bytecode also modified by another transformer?
+- Are module permissions or package `opens` configs required?
+- Are certain class types / JDK internals outside permitted scope?
 
-Không hứa rằng một “công tắc LTW” sẽ dệt mọi class trong cả JVM.
+Do not promise that an "LTW switch" will weave every class across the entire JVM.
 
-## 8. Java JPMS không đồng nghĩa với cơ chế weaving
+## 8. Java JPMS Is Not Synonymous with a Weaving Mechanism
 
-**Java Platform Module System (JPMS)**, có từ Java 9 và phù hợp với Java 17+, cho phép tổ chức **named modules** bằng `module-info.java`. JPMS quản lý **module readability** và **khả năng truy cập package**; nó **không tự triển khai pointcut hoặc advice**.
+**Java Platform Module System (JPMS)**, available since Java 9 and standard in Java 17+, lets you organize **named modules** via `module-info.java`. JPMS governs **module readability** and **package accessibility**; it **does not automatically implement pointcuts or advice**.
 
-Ví dụ:
+Example:
 
 ```java
 module com.example.core {
@@ -247,7 +247,7 @@ module com.example.core {
 }
 ```
 
-Một module khác:
+Another module:
 
 ```java
 module com.example.app {
@@ -255,45 +255,45 @@ module com.example.app {
 }
 ```
 
-Từ góc nhìn JPMS:
+From the JPMS perspective:
 
-- `requires com.example.core` tạo sự phụ thuộc/khả năng đọc module khi điều kiện resolution phù hợp.
-- `exports com.example.core.api` cho phép truy cập các public type/member phù hợp từ module đọc được.
-- Package implementation **không export** vẫn có thể dùng **nội bộ** trong core; app không tự import các public class trong package không export đó như API public.
-- `opens` dùng cho trường hợp reflective access sâu theo quy tắc module. Nó **khác** với `exports`.
-- `open module` hoặc `opens package` không tự động có nghĩa một engine AOP sẽ nhận diện và weave tất cả class trong package.
-- Việc điều chỉnh module graph bằng runtime flags có thể thay khả năng truy cập, nhưng không thay thế cấu hình điểm weave và chính sách bảo mật.
+- `requires com.example.core` establishes module dependency/readability under proper resolution conditions.
+- `exports com.example.core.api` permits access to matching public types/members from modules that read it.
+- Unexported implementation packages can still be used **internally** within core; app cannot directly import public classes in unexported packages as public API.
+- `opens` is for deep reflective access under module rules. It **differs** from `exports`.
+- `open module` or `opens package` does not automatically mean an AOP engine will recognize and weave all classes in the package.
+- Adjusting the module graph via runtime flags can alter accessibility, but does not replace weave-point configuration and security policies.
 
-**JPMS là ranh giới của ngôn ngữ/runtime; weaving là cơ chế kết hợp advice.** Hai vấn đề tương tác, nhưng không nên đánh đồng.
+**JPMS is a language/runtime boundary; weaving is an advice-composition mechanism.** The two interact, yet should not be equated.
 
-### `exports` và `opens` khác nhau thế nào?
+### How Do `exports` and `opens` Differ?
 
-| Khai báo | Ý nghĩa chính | Không có nghĩa |
+| Declaration | Primary meaning | Does NOT mean |
 | --- | --- | --- |
-| `exports p;` | Công bố public API của package `p` cho module đọc được | Cho phép Reflection truy cập private members tùy ý |
-| `exports p to q;` | Công bố public API có điều kiện cho module `q` | Cho mọi module khác truy cập public API |
-| `opens p;` | Cho phép deep reflection trên package `p` ở runtime theo quy tắc JPMS | Biến package thành API compile-time được export |
-| `opens p to q;` | Deep reflection giới hạn tới module `q` | Tự động instrument code trong `p` |
-| `requires q;` | Module cần đọc module `q` | Mọi package của `q` đều được export |
+| `exports p;` | Exposes public API of package `p` to modules reading it | Grants arbitrary reflective access to private members |
+| `exports p to q;` | Conditionally exposes public API to module `q` | Exposes public API to all other modules |
+| `opens p;` | Allows deep reflection on package `p` at runtime per JPMS rules | Makes package an exported compile-time API |
+| `opens p to q;` | Deep reflection restricted to module `q` | Automatically instruments code in `p` |
+| `requires q;` | Module needs to read module `q` | All packages of `q` are exported |
 
-Một engine thao tác bytecode có thể cần quyền riêng khác so với một proxy chỉ gọi public interface method. **Không nên tự thêm `opens` cho toàn bộ module** chỉ để “cho AOP chạy” nếu chưa có lỗi quyền truy cập cụ thể và phương án đúng phạm vi.
+A bytecode-manipulating engine may need different permissions than a proxy calling only public interface methods. **Do not blindly add `opens` for whole modules** just "to make AOP work" without a concrete access-permission error and a properly scoped solution.
 
-## 9. Ví dụ Java 17+: hai module thật, proxy cho thấy ranh giới interception
+## 9. Java 17+ Example: Two Real Modules, Proxy Illustrating Interception Boundaries
 
-Ví dụ sau tạo **hai JPMS named modules**:
+The following example creates **two JPMS named modules**:
 
-- `com.example.core`: có API và implementation. Package `com.example.core.api` được export; package `com.example.core.internal` không được export.
-- `com.example.app`: phụ thuộc module core, tạo một proxy trước `PriceService` và quan sát lời gọi đi qua proxy.
+- `com.example.core`: has API and implementation. Package `com.example.core.api` is exported; package `com.example.core.internal` is not exported.
+- `com.example.app`: depends on the core module, creates a proxy in front of `PriceService`, and observes calls passing through the proxy.
 
-Ta kiểm chứng ba đường:
+We verify three paths:
 
-1. `app → proxy → core.quote`: advice được quan sát ở ranh giới module.
-2. `core.quote → core.basePrice`: lời gọi nội bộ không đi qua proxy app.
-3. `app → raw core.quote`: caller gọi target trực tiếp nên không đi qua proxy.
+1. `app → proxy → core.quote`: advice is observed at the module boundary.
+2. `core.quote → core.basePrice`: internal call does not pass through app's proxy.
+3. `app → raw core.quote`: caller calls the target directly, bypassing the proxy.
 
-**Phân biệt rõ:** Đây là **minh họa runtime interception**, không phải ví dụ đã thực hiện compile-time weaving vào bytecode của core. Nó chỉ ra vì sao một ranh giới module/proxy **không bao phủ tự động mọi method execution nội bộ**. Một engine bytecode weaving có thể hỗ trợ phạm vi khác.
+**Clear distinction:** This is a **runtime interception illustration**, not an example that performed compile-time weaving into core's bytecode. It shows why a module/proxy boundary **does not automatically cover all internal method executions**. A bytecode weaving engine may support a different scope.
 
-### 9.1. Cấu trúc thư mục
+### 9.1. Directory Structure
 
 ```text
 project/
@@ -309,7 +309,7 @@ project/
       com/example/app/Main.java
 ```
 
-Tạo đúng các file bên dưới. Những tên file chứa `module-info.java` là **module descriptors**, không phải class thông thường.
+Create the exact files below. Files named `module-info.java` are **module descriptors**, not ordinary classes.
 
 ### 9.2. `src/com.example.core/module-info.java`
 
@@ -319,7 +319,7 @@ module com.example.core {
 }
 ```
 
-Package API được export. Package implementation `com.example.core.internal` không export, nhưng code trong core vẫn có quyền sử dụng các class nội bộ của chính module.
+The API package is exported. Implementation package `com.example.core.internal` is unexported, though code inside core still has permission to use internal classes of its own module.
 
 ### 9.3. `src/com.example.core/com/example/core/api/PriceService.java`
 
@@ -332,7 +332,7 @@ public interface PriceService {
 }
 ```
 
-Đây là contract public. Việc cả `quote` và `basePrice` đều nằm trên interface không có nghĩa một lời gọi từ bên trong implementation bắt buộc đi qua proxy; **proxy chỉ được dùng nếu receiver thật là proxy**.
+This is the public contract. Having both `quote` and `basePrice` on the interface does not force an internal call inside the implementation to pass through a proxy; **the proxy is only used if the actual receiver is the proxy**.
 
 ### 9.4. `src/com.example.core/com/example/core/api/Services.java`
 
@@ -350,7 +350,7 @@ public final class Services {
 }
 ```
 
-Factory tạo implementation ở package nội bộ và trả nó qua interface public, cho phép app sử dụng API mà không import class implementation không export.
+The factory instantiates the implementation in the internal package and returns it via the public interface, letting app use the API without importing unexported implementation classes.
 
 ### 9.5. `src/com.example.core/com/example/core/internal/DefaultPriceService.java`
 
@@ -374,7 +374,7 @@ public final class DefaultPriceService implements PriceService {
 }
 ```
 
-`quote` **tự gọi `basePrice`** trong cùng object. Ở ví dụ này, việc gọi không đi vòng qua proxy app.
+`quote` **calls `basePrice` on itself** within the same object. In this example, that call does not loop back through app's proxy.
 
 ### 9.6. `src/com.example.app/module-info.java`
 
@@ -384,7 +384,7 @@ module com.example.app {
 }
 ```
 
-App đọc module core và truy cập API được export. Không cần mở package nội bộ chỉ để tạo proxy trên interface public.
+App reads the core module and accesses exported APIs. There is no need to open internal packages solely to create a proxy over a public interface.
 
 ### 9.7. `src/com.example.app/com/example/app/Tracing.java`
 
@@ -423,9 +423,9 @@ public final class Tracing {
 }
 ```
 
-Đây là một interceptor bao quanh lời gọi **đi qua proxy**. Hàm `around` dùng Reflection để chuyển tiếp tới target, giữ kết quả trả về và mở lỗi target từ `InvocationTargetException` nếu có.
+This is an interceptor wrapping calls **passing through the proxy**. `around` uses Reflection to forward to the target, preserve the return value, and unwrap any target error from `InvocationTargetException`.
 
-Không gọi nó là “weaving toàn bộ core”: `Tracing` không biến đổi bytecode `DefaultPriceService` và không tự nhận diện các lời gọi nội bộ.
+Do not call this "weaving all of core": `Tracing` does not transform `DefaultPriceService` bytecode and does not automatically recognize internal calls.
 
 ### 9.8. `src/com.example.app/com/example/app/Main.java`
 
@@ -447,16 +447,16 @@ public class Main {
 }
 ```
 
-### 9.9. Biên dịch và chạy
+### 9.9. Compiling and Running
 
-Đứng tại thư mục `project` chứa thư mục `src`. Lệnh sau dùng tính năng **module source path** của `javac`, không cần thư viện ngoài:
+Stand in the `project` directory containing `src`. The commands below use `javac`'s **module source path** feature, with no external libraries needed:
 
 ```bash
 javac --module-source-path src -d out -m com.example.core,com.example.app
 java --module-path out -m com.example.app/com.example.app.Main
 ```
 
-**Standard output chính xác:**
+**Exact standard output:**
 
 ```text
 app.before quote
@@ -473,25 +473,25 @@ core.basePrice A
 result 15
 ```
 
-Các tệp cùng lệnh đã được kiểm chứng với một JDK hiện đại; mã sử dụng những tính năng có trong **Java 17**. Nếu chạy từ một thư mục khác, đường dẫn tương đối `src`/`out` cần được điều chỉnh tương ứng.
+These files and commands have been verified with a modern JDK; the code uses features present in **Java 17**. If running from another directory, adjust the relative `src`/`out` paths accordingly.
 
-### 9.10. Phân tích ba đường gọi
+### 9.10. Analyzing the Three Call Paths
 
-**Đường 1 — `wrapped.quote("A")`:** caller ở module app gọi proxy, nên handler in `app.before quote`. Sau đó core thực thi `quote`, bên trong nó gọi `basePrice` và in hai dòng `core.*`. Handler nhận kết quả rồi in `app.after quote`. **Không có `app.before basePrice` bên trong `quote`** vì đó là lời gọi nội bộ trực tiếp trên target.
+**Path 1 — `wrapped.quote("A")`:** the caller in module app invokes the proxy, so the handler prints `app.before quote`. Then core executes `quote`, internally calls `basePrice`, and prints two `core.*` lines. The handler receives the result and prints `app.after quote`. **There is no `app.before basePrice` inside `quote`** because that is a direct internal call on the target.
 
-**Đường 2 — `wrapped.basePrice("A")`:** caller app phát lời gọi riêng qua proxy, nên handler in `before basePrice`/`after basePrice`. Đó là một lượt interception khác với lời gọi `basePrice` phát sinh từ bên trong `quote`.
+**Path 2 — `wrapped.basePrice("A")`:** the app caller makes a separate call through the proxy, so the handler prints `before basePrice`/`after basePrice`. That is a different interception event from the `basePrice` call originating inside `quote`.
 
-**Đường 3 — `raw.quote("A")`:** app vẫn có thể gọi interface trực tiếp trên target lấy từ factory. Lời gọi vượt ranh giới module nhưng **bỏ qua proxy**, nên không có dòng `app.before`/`app.after`. Ranh giới module không buộc caller phải dùng interceptor.
+**Path 3 — `raw.quote("A")`:** app can still call the interface directly on the target obtained from the factory. The call crosses the module boundary yet **bypasses the proxy**, so no `app.before`/`app.after` lines appear. Module boundaries do not force callers to use an interceptor.
 
-### 9.11. Điều gì thay đổi nếu thực sự dệt bytecode?
+### 9.11. What Changes If Bytecode Is Actually Woven?
 
-Nếu một engine AOP có khả năng weave **execution entry** của `DefaultPriceService.basePrice`, advice có thể quan sát cả lời gọi nội bộ từ `quote` và lời gọi trực tiếp khác, **với điều kiện đúng class đã được weave và execution join point được hỗ trợ**.
+If an AOP engine can weave the **execution entry** of `DefaultPriceService.basePrice`, advice can observe both the internal call from `quote` and other direct calls, **provided the right class was woven and execution join points are supported**.
 
-Nếu engine chỉ weave **call site trong app**, nó có thể thấy các biểu thức `wrapped.quote` hoặc `raw.quote` theo tiêu chí, nhưng **không tự thấy call site `basePrice` trong core** nếu core không được weave. Nếu engine weave **call site trong core**, nó có thể quan sát lời gọi nội bộ `quote → basePrice` nếu loại join point phù hợp.
+If the engine only weaves **call sites inside app**, it can see expressions `wrapped.quote` or `raw.quote` per criteria, yet **does not automatically see the `basePrice` call site inside core** if core is not woven. If the engine weaves **call sites inside core**, it can observe the internal call `quote → basePrice` if the join point kind matches.
 
-Sự khác biệt nằm ở **mã sở hữu join point**, không phải nơi file aspect được viết.
+The difference lies in **which code owns the join point**, not where the aspect file is written.
 
-## 10. Sơ đồ phạm vi module và khả năng bao phủ
+## 10. Diagram of Module Scope and Coverage Capability
 
 ```text
                      MODULE APP
@@ -515,109 +515,109 @@ Sự khác biệt nằm ở **mã sở hữu join point**, không phải nơi fi
              +-------------------------+
 ```
 
-Nếu chỉ proxy ở app, hai đường qua proxy được bao phủ, còn direct/internal call có thể không. Nếu dệt execution của target trong core, đường vào execution có thể được bao phủ bất kể caller, miễn instrument đầy đủ. Nếu dệt call join point của app, tác động chủ yếu lên vị trí gọi do app sở hữu.
+If only proxying in app, both paths through the proxy are covered, while direct/internal calls may not be. If weaving target execution in core, execution entry can be covered regardless of caller, provided instrumentation is complete. If weaving call join points of app, impact is mainly on call sites owned by app.
 
-**Đừng đánh đồng vị trí triển khai concern với phạm vi các điểm được instrument.** Có thể lưu aspect ở một module độc lập nhưng dệt điểm trong nhiều module khác, hoặc aspect nằm cùng module target nhưng chỉ một số class được dệt.
+**Do not equate where the concern is implemented with the scope of instrumented points.** An aspect can live in an independent module yet weave points in multiple other modules, or reside in the same module as the target while only a subset of classes is woven.
 
-## 11. Chọn call hay execution khi target ở module khác?
+## 11. Choosing Call or Execution When the Target Is in Another Module?
 
-Giả sử ba client `A`, `B`, `C` cùng gọi `SharedService.handle` trong module `Shared`.
+Suppose three clients `A`, `B`, `C` all call `SharedService.handle` in module `Shared`.
 
-Một pointcut **call join point** gắn với những vị trí gọi do client sở hữu:
+A **call join point** pointcut attaches to call sites owned by clients:
 
-- Dệt caller A: có thể chỉ quan sát lời gọi phát từ A.
-- Dệt caller B: quan sát tương ứng từ B.
-- Không dệt caller C: có thể không quan sát call site của C dù nó gọi cùng target.
-- Nếu target tự gọi method khác, call site ấy nằm trong Shared chứ không thuộc A/B.
+- Weaving caller A: may observe only calls originating from A.
+- Weaving caller B: observes correspondingly from B.
+- Not weaving caller C: may not observe C's call sites even though it calls the same target.
+- If the target calls another method on itself, that call site lies in Shared, not in A/B.
 
-Một pointcut **execution join point** gắn với method được định nghĩa ở Shared:
+An **execution join point** pointcut attaches to the method defined in Shared:
 
-- Dệt method execution của `SharedService.handle`: có thể quan sát mỗi lần method thực thi do A/B/C gọi, cả những đường trực tiếp được hỗ trợ.
-- Nhưng nếu còn nhiều implementation hoặc subclass khác không được weave, vẫn có thể thiếu coverage.
-- Advice execution không tự biết một caller tĩnh duy nhất; ràng buộc “chỉ caller A” thường cần cơ chế/context bổ sung.
+- Weaving `SharedService.handle` method execution: can observe every execution called by A/B/C, including supported direct paths.
+- However, if other implementations or subclasses exist that go unwoven, coverage gaps can remain.
+- Execution advice does not automatically know a single static caller; restricting to "only caller A" usually requires additional mechanisms/context.
 
-### Bảng lựa chọn
+### Selection Table
 
-| Câu hỏi cần trả lời | Hướng điểm can thiệp | Lý do |
+| Question to answer | Interception point direction | Reason |
 | --- | --- | --- |
-| “Module A gọi API B bao nhiêu lần?” | Call ở A, hoặc boundary client được bảo đảm | Quan tâm nguồn phát lời gọi |
-| “B xử lý thao tác bao nhiêu lần?” | Execution ở B | Quan tâm thao tác đích thực sự chạy |
-| “Mọi lời gọi nội bộ trong B đã được log chưa?” | Call sites/executions thuộc B | Caller A không chứa các call site nội bộ của B |
-| “Tất cả client đều tuân thủ giới hạn chung chưa?” | Ranh giới thực thi đáng tin cậy hoặc adapter không thể bypass | Chỉ weave một client là không đủ |
-| “Một lời gọi ở A có thành công end-to-end không?” | Client-side outcome cộng quan sát ở B khi cần | Return/throw ở ranh giới client khác outcome bên trong B |
+| "How many times does module A call API B?" | Call in A, or enforced client boundary | Cares about the call's origin |
+| "How many times does B process the operation?" | Execution in B | Cares about the target operation actually running |
+| "Are all internal calls in B logged?" | Call sites/executions belonging to B | Caller A does not contain B's internal call sites |
+| "Do all clients obey a common limit?" | Trusted execution boundary or unbypassable adapter | Weaving only one client is insufficient |
+| "Did a call in A succeed end-to-end?" | Client-side outcome plus B observation when needed | Return/throw at client boundary differs from outcome inside B |
 
-**Một call event không nhất thiết tương đương một execution event:** target có thể không được vào do lỗi ở caller, around advice có thể không proceed, hoặc retry có thể gây nhiều lần execution. Vì vậy số liệu phía caller và phía callee có thể khác nhau một cách hợp lệ.
+**One call event does not necessarily equal one execution event:** the target might not be entered due to a caller error, around advice might not proceed, or retries might trigger multiple executions. Thus caller-side and callee-side counts can legitimately differ.
 
-## 12. Module phụ thuộc có nằm trong quyền dệt của ứng dụng không?
+## 12. Are Dependent Modules Within the Application's Weaving Authority?
 
-Một ứng dụng có thể dùng thư viện ngoài hoặc module chỉ có binary artifact. Khả năng weave nó phụ thuộc giấy phép, quyền sửa artifact, công cụ build/runtime và cơ chế class loading.
+An application may use external libraries or modules available only as binary artifacts. Ability to weave them depends on licensing, artifact modification rights, build/runtime tools, and class-loading mechanisms.
 
-Các trường hợp phổ biến:
+Common cases:
 
-**Ứng dụng sở hữu source và build của B:** dễ đưa B vào pipeline compile/post-compile weaving, nhưng vẫn cần xác định module path, artifact kết quả và bài test.
+**Application owns B's source and build:** easy to include B in the compile/post-compile weaving pipeline, while still needing to specify module path, resulting artifacts, and tests.
 
-**Ứng dụng chỉ dùng binary JAR B:** một số weaver có thể dệt bytecode JAR; số khác không. Phải kiểm chứng tương thích class file, chữ ký JAR, licensing và khả năng kiểm thử bản đã biến đổi. Không tự kết luận “không có source thì không thể weave”, cũng không hứa rằng mọi JAR đều biến đổi an toàn.
+**Application only uses binary JAR B:** some weavers can weave JAR bytecode; others cannot. Verify class-file compatibility, JAR signing, licensing, and testability of transformed builds. Do not conclude "without source, weaving is impossible," nor promise every JAR can be transformed safely.
 
-**Ứng dụng chỉ gọi public API B qua proxy:** có thể instrument ở phía client mà không đổi B, nhưng coverage giới hạn ở các lời gọi đi qua proxy/adapter. Điều này không tương đương dệt execution nội bộ của B.
+**Application only calls B's public API via proxy:** can instrument on the client side without modifying B, yet coverage is limited to calls passing through the proxy/adapter. This is not equivalent to weaving B's internal execution.
 
-**B là runtime module của JDK:** can thiệp vào JDK internals có giới hạn nghiêm ngặt hơn về module, security, instrumentation, tương thích phiên bản và hỗ trợ. Không dùng wildcard weave toàn bộ JDK làm mặc định.
+**B is a JDK runtime module:** intervening in JDK internals faces stricter limits on modules, security, instrumentation, version compatibility, and support. Never use a wildcard weaving the entire JDK by default.
 
-### Độc lập compile và nguy cơ version mismatch
+### Independent Compilation and Version Mismatch Risk
 
-Module A có thể được biên dịch với API B phiên bản cũ, còn runtime nạp B mới. Một rule dựa trên tên/chữ ký/hierarchy có thể bỏ lọt hoặc khớp nhầm khi API thay đổi. Với weaving nhúng bytecode, còn có rủi ro liên quan descriptor, method bridge và thứ tự các bước biến đổi.
+Module A may be compiled against an older version of B's API while runtime loads a newer B. A rule based on name/signature/hierarchy may miss or mis-match when the API changes. With bytecode-embedded weaving, there are also risks involving descriptors, bridge methods, and transformation step order.
 
-Hãy coi **phiên bản artifact + phiên bản aspect/weaver + cấu hình weaving + classloader/module graph** là một cấu hình cần được test chung.
+Treat **artifact version + aspect/weaver version + weaving config + classloader/module graph** as one configuration to be tested together.
 
-## 13. Module path, classpath và class loader
+## 13. Module Path, Classpath, and Class Loaders
 
-Trong Java, cùng một ứng dụng có thể phối hợp named modules trên **module path** và classpath trong **unnamed module**. Việc hỗ trợ kết hợp này phụ thuộc cấu trúc thực tế và ràng buộc JPMS.
+In Java, one application may combine named modules on the **module path** and classpath entries in the **unnamed module**. Supporting this combination depends on actual structure and JPMS constraints.
 
-Các điểm cần kiểm tra khi advice không chạy:
+Checklist when advice does not run:
 
-- Module đích có được resolve và load đúng từ đường dự kiến không?
-- Code có chạy với `--module-path` hay vô tình đặt JAR lên `-classpath`?
-- Class cần weave được nạp bởi **class loader nào**?
-- Có **hai bản cùng tên class** ở những loader khác nhau không?
-- Runtime có load bản đã weave hay bản chưa weave?
-- Module descriptor có `requires`/`exports` đúng cho mã của ứng dụng không?
-- Có lỗi truy cập Reflective API vì package chưa được mở hợp lệ không?
+- Was the target module resolved and loaded from the expected path?
+- Is the code running with `--module-path`, or was a JAR accidentally placed on `-classpath`?
+- **Which class loader** loaded the class needing weaving?
+- Are there **two copies of the same class name** in different loaders?
+- Did the runtime load the woven version or the unwoven version?
+- Does the module descriptor have proper `requires`/`exports` for application code?
+- Are there Reflective API access errors because a package was not properly opened?
 
-**Class identity trong JVM phụ thuộc tên class và class loader định nghĩa nó**, không chỉ tên đầy đủ. Một aspect được cấu hình cho class mà loader A nạp không nên mặc định tương đương class cùng tên do loader B nạp. Điều này có thể xảy ra trong kiến trúc plugin, container hoặc hot reload.
+**Class identity in the JVM depends on both class name and its defining class loader**, not just the fully qualified name. An aspect configured for a class loaded by loader A must not be assumed equivalent to a same-named class loaded by loader B. This occurs in plugin, container, or hot-reload architectures.
 
-### Một module có nhiều package
+### One Module with Multiple Packages
 
-Khi một JPMS module chứa cả `api` và `internal`, export `api` không làm mọi method trong `internal` tự được instrument. Ranh giới export điều khiển API access, còn weaver chọn những class/bytecode của nó theo cấu hình và khả năng runtime.
+When a JPMS module contains both `api` and `internal`, exporting `api` does not make every method in `internal` automatically instrumented. Export boundaries govern API access, whereas the weaver selects classes/bytecode per its configuration and runtime capabilities.
 
-### Split package và tổ chức aspect
+### Split Packages and Aspect Organization
 
-JPMS đặt ra các quy tắc tránh xung đột package giữa named modules trong một module graph/layer thích hợp. Không nên đặt class aspect và class target trong **cùng package name nhưng khác named module** rồi mặc định Java sẽ xem chúng như một package có thể chia sẻ quyền package-private. Một cách phổ biến là đặt aspect trong package riêng và sử dụng API/weaving phù hợp, thay vì dựa vào package-private cross-module access.
+JPMS enforces rules avoiding package conflicts between named modules in an appropriate module graph/layer. Do not place aspect classes and target classes in **the same package name across different named modules** assuming Java treats them as one package sharing package-private access. A common practice is placing aspects in their own package and using proper APIs/weaving rather than relying on cross-module package-private access.
 
-## 14. Visibility không chỉ là `public` hay `private`
+## 14. Visibility Is Not Only `public` vs. `private`
 
-Có ba nhóm quyền khác nhau:
+There are three distinct permission groups:
 
-1. **Quyền truy cập Java:** private, package-private, protected, public; trong JPMS còn có readability/exports.
-2. **Quyền reflective access:** phụ thuộc API Reflection, module opens và điều kiện runtime.
-3. **Khả năng instrument:** phụ thuộc compiler/weaver, class loader, transformer và join point hỗ trợ.
+1. **Java access rights:** private, package-private, protected, public; in JPMS also readability/exports.
+2. **Reflective access rights:** depend on Reflection API, module `opens`, and runtime conditions.
+3. **Instrumentation capability:** depends on compiler/weaver, class loaders, transformers, and supported join points.
 
-Một `private` method trong B không thể được app A gọi trực tiếp như public API, nhưng **nó vẫn có thể thực thi nội bộ**. Một engine bytecode weaving nhất định có thể có khả năng đặt advice lên execution của nó nếu mã được instrument và công cụ hỗ trợ. Proxy interface bên ngoài thường không bắt được private method như một lời gọi public qua proxy.
+A `private` method in B cannot be called directly by app A as public API, yet **it can still execute internally**. A given bytecode weaving engine may be able to place advice on its execution if the code is instrumented and supported by the tool. An external interface proxy typically cannot catch private methods like a public call through the proxy.
 
-Vì vậy:
+Therefore:
 
-> “Không gọi trực tiếp được từ module A” không đồng nghĩa “không có join point”; còn “gọi public API được” không đồng nghĩa “đã weave mọi execution liên quan”.
+> "Not directly callable from module A" does not mean "no join point exists"; and "able to call public API" does not mean "all related executions are woven."
 
-### Khi nào mới cần `opens`?
+### When Is `opens` Actually Needed?
 
-Nếu một resolver/advice cần deep reflection vào một package trong named module, Java có thể áp đặt hạn chế truy cập. Một module descriptor có thể mở **đúng package cho đúng module đọc reflection**, nếu phù hợp với thiết kế và công cụ.
+If a resolver/advice needs deep reflection into a package in a named module, Java may enforce access restrictions. A module descriptor can open **the specific package to the specific module performing reflection**, if appropriate for design and tooling.
 
-Nhưng không nên mở toàn bộ internals để chữa một lỗi do **weaver không instrument đúng class**. Trước tiên xác định: thất bại là **không có advice được chèn**, **lời gọi bypass interceptor**, hay **lỗi truy cập Reflection**? Ba vấn đề có cách giải quyết khác nhau.
+However, do not open all internals to fix a bug caused by **the weaver failing to instrument the right class**. First diagnose: is the failure **no advice inserted**, **calls bypassing the interceptor**, or **a Reflection access error**? The three issues have different solutions.
 
-## 15. Method visibility, overriding và dynamic dispatch xuyên module
+## 15. Method Visibility, Overriding, and Cross-Module Dynamic Dispatch
 
-Client module có thể gọi qua interface hoặc class cha:
+A client module can call through an interface or superclass:
 
 ```java
-// Khai báo minh họa, không phải chương trình độc lập.
+// Illustrative declarations, not a standalone program.
 interface Processor {
     void process(String data);
 }
@@ -628,19 +628,19 @@ class FileProcessor implements Processor {
 }
 ```
 
-Nếu A tham chiếu `Processor` còn B chứa `FileProcessor`, call site trong A biết chữ ký trên interface; runtime execution đi vào method implementation. Điều này ảnh hưởng matching:
+If A references `Processor` while B contains `FileProcessor`, the call site in A knows the interface signature; runtime execution enters the implementation method. This affects matching:
 
-- Pointcut theo **call** có thể khớp chữ ký interface ở caller.
-- Pointcut theo **execution** có thể khớp class triển khai ở callee.
-- Một implementation khác, hoặc một override mới, có thể thay tập execution được khớp.
-- Generic type erasure/bridge methods có thể tạo method descriptor bổ sung mà weaver cần xử lý.
-- Một class base được instrument nhưng subclass override không được instrument có thể tạo lỗ coverage, tùy loại join point và cách dệt.
+- A **call** pointcut can match the interface signature at the caller.
+- An **execution** pointcut can match the implementing class at the callee.
+- Another implementation, or a new override, can change the set of matched executions.
+- Generic type erasure/bridge methods can generate extra method descriptors the weaver must handle.
+- An instrumented base class whose overriding subclass goes uninstrumented can create coverage gaps, depending on join point kind and weaving mode.
 
-Khi cần độ chính xác cao, hãy viết **ma trận type tĩnh của caller × runtime implementation × module chứa method × loại join point**, thay vì chỉ dựa vào tên method.
+When high precision is required, write out the matrix of **caller static type × runtime implementation × module containing method × join point kind**, rather than relying only on method names.
 
-## 16. Aspects của nhiều mô-đun và thứ tự kết hợp
+## 16. Aspects Across Multiple Modules and Composition Order
 
-Ứng dụng có thể có:
+An application may have:
 
 ```text
 module observability -> TraceAspect
@@ -648,7 +648,7 @@ module security      -> AccessAspect
 module business      -> OrderService
 ```
 
-Nếu cả hai aspect cùng khớp `OrderService.place`, phải xác định **precedence**:
+If both aspects match `OrderService.place`, **precedence** must be defined:
 
 ```text
 Trace.before
@@ -658,19 +658,19 @@ Trace.before
 Trace.after
 ```
 
-Đó là một thứ tự giả định. Một thứ tự khác có thể khiến Trace chỉ nhìn thấy lời gọi sau Access, hoặc Access ném lỗi trước khi Trace được vào. Nếu quanh một method có around advice, nó có thể không proceed khiến advice nằm bên trong và target không chạy.
+That is one hypothetical order. Another order might make Trace see the call only after Access, or Access throw an error before Trace is entered. If an around advice wraps a method, it may skip calling `proceed`, causing inner advice and the target not to run.
 
-**Mô-đun nào chứa aspect không tự quyết định thứ tự advice.** Ordering thường là một chính sách AOP riêng, không thể suy ra từ tên module, thứ tự JAR hay thứ tự khai báo source nếu công cụ không cam kết điều đó.
+**Which module contains an aspect does not automatically decide advice order.** Ordering is usually a separate AOP policy and cannot be inferred from module names, JAR order, or source declaration order unless the tool explicitly promises that.
 
-### Weaving nhiều lượt và advice bị dệt trùng
+### Repeated Weaving and Duplicate Advice Weaving
 
-Trong pipeline nhiều module, có thể vô tình **dệt một artifact hai lần**, hoặc dệt thêm aspect đã được tích hợp từ bước trước. Hệ quả có thể là log trùng, metric nhân đôi hoặc behavior biến đổi nhiều lần. Một số engine có cơ chế tránh trùng, nhưng không phải bảo đảm phổ quát.
+In a multi-module pipeline, you can accidentally **weave an artifact twice**, or weave an aspect again that was already integrated in a previous step. Consequences can include duplicate logs, doubled metrics, or behavior transformed multiple times. Some engines have deduplication mechanisms, though it is not a universal guarantee.
 
-Hãy kiểm tra đầu vào/đầu ra từng bước, số advice thực tế mỗi join point và khả năng lặp lại của build. **Idempotent build pipeline** là mục tiêu khác với **idempotent business operation**; cả hai đều cần chú ý.
+Verify inputs/outputs at every step, actual advice counts per join point, and build repeatability. An **idempotent build pipeline** is a different goal from an **idempotent business operation**; both require attention.
 
-## 17. Module giao tiếp qua HTTP hoặc message queue
+## 17. Modules Communicating Over HTTP or Message Queues
 
-Hai “module” chạy ở hai process riêng không chia sẻ một JVM stack. Ví dụ:
+Two "modules" running in two separate processes do not share a JVM stack. Example:
 
 ```text
 JVM A                           Network                 JVM B
@@ -681,121 +681,121 @@ OrderClient.send()
                                       +--> BusinessService.execute()
 ```
 
-AOP ở phía A có thể quan sát lời gọi client, encode trace context và đo round-trip. AOP phía B có thể quan sát server handler hoặc business execution. Nhưng **method execution ở B không phải join point trong bytecode A**.
+AOP on side A can observe the client call, encode trace context, and measure round-trip time. AOP on side B can observe the server handler or business execution. Yet **method execution in B is not a join point in A's bytecode**.
 
-Muốn liên kết hai hoạt động:
+To link both activities:
 
-- Tạo hoặc chuyển **correlation/trace ID** qua header/message metadata.
-- Ở phía nhận, xác thực/trích xuất dữ liệu đúng ranh giới tin cậy.
-- Thiết lập context trong scope của request/task B, rồi cleanup.
-- Có instrumentation phù hợp ở **cả hai tiến trình**.
-- Phân biệt sự kiện client đã gửi, server đã nhận, server đã xử lý và phản hồi đã tới client.
+- Generate or propagate **correlation/trace IDs** via headers/message metadata.
+- On the receiving side, validate/extract data at the proper trust boundary.
+- Establish context within B's request/task scope, then clean up.
+- Have appropriate instrumentation in **both processes**.
+- Distinguish events: client sent, server received, server processed, and response reached client.
 
-Điều này đặc biệt quan trọng với async queue: một message có thể retry và được xử lý nhiều lần. Một advice ở phía gửi không tự bảo đảm advice ở phía nhận được thực thi chính xác một lần.
+This is especially important with async queues: a message can be retried and processed multiple times. Advice on the sending side does not guarantee advice on the receiving side executes exactly once.
 
-## 18. Async trong cùng JVM cũng thay đổi phạm vi quan sát
+## 18. Async Within the Same JVM Also Changes Observation Scope
 
-Ngay cả khi cả hai module chạy trong cùng JVM, module A có thể gọi:
+Even when both modules run inside the same JVM, module A may call:
 
 ```java
-// Minh họa, giả sử executor và task đã được định nghĩa.
+// Illustrative, assuming executor and task are defined.
 executor.submit(() -> businessService.process());
 ```
 
-Có hai thời điểm khác nhau:
+There are two different moments:
 
-- **Call `submit`** xảy ra ở thread caller trong A.
-- **Execution `process`** xảy ra trong worker thread, có thể ở module B.
+- **Call `submit`** occurs on the caller thread in A.
+- **Execution `process`** occurs on a worker thread, possibly in module B.
 
-Method call join point quanh `submit` không đồng nghĩa với execution của `process`. Nếu advice chọn dựa trên **control flow của caller** hoặc `ThreadLocal`, worker không tự nhận context ấy. Muốn quan sát đủ và nối quan hệ nhân quả, cần xác định propagation qua task boundary.
+A method call join point around `submit` does not equal execution of `process`. If advice selects based on **caller control flow** or `ThreadLocal`, the worker does not automatically inherit that context. To observe fully and link causality, specify propagation across the task boundary.
 
-### Đo hiệu năng đúng ranh giới
+### Measuring Performance at the Right Boundaries
 
-- Thời gian quanh `submit` thường phản ánh **thời gian lên lịch/gửi tác vụ**, không nhất thiết bao gồm thực thi.
-- Advice execution ở `process` có thể đo thời gian chạy target nếu điểm đó được weave.
-- End-to-end latency cần kết hợp mốc gửi, thời gian chờ và completion.
-- Result `CompletableFuture<T>` là một object trả về trước khi computation có thể hoàn tất; after-returning của method trả future không tự quan sát outcome sau này.
+- Duration around `submit` typically reflects **task scheduling/submission time**, not necessarily execution.
+- Execution advice on `process` can measure target execution time if that point is woven.
+- End-to-end latency requires combining submission timestamp, queue wait, and completion.
+- A `CompletableFuture<T>` result is an object returned before computation may finish; after-returning of the future-returning method does not automatically observe the later outcome.
 
-Không dùng một tên pointcut “business operations” để khẳng định mọi hoạt động async đều được đo đúng.
+Do not use a pointcut named "business operations" to claim all async work is measured accurately.
 
-## 19. Annotation giữa module: metadata nằm ở đâu?
+## 19. Annotations Across Modules: Where Does Metadata Live?
 
-Một module API có thể chứa interface được đánh dấu annotation:
+An API module may contain an annotated interface:
 
 ```java
-// Minh họa, annotation và import chưa được khai báo trong snippet.
+// Illustrative, annotation and imports not declared in snippet.
 interface PaymentApi {
     @Audited
     void charge(String orderId);
 }
 ```
 
-Module implementation có thể override method mà không đặt lại `@Audited`. Annotation trên **interface method** không tự biến thành annotation trên override implementation theo quy tắc kế thừa method annotation của Java.
+An implementation module may override the method without repeating `@Audited`. Annotations on **interface methods** do not automatically become annotations on overriding implementations under Java's method annotation inheritance rules.
 
-Nếu pointcut hoặc advice resolver đọc **method implementation** nhưng annotation chỉ có ở **API interface**, nó có thể không tìm thấy metadata. Có thể cần một quy tắc tìm **interface method → implementation method → class-level default**, hoặc thứ tự khác được thiết kế rõ.
+If a pointcut or advice resolver reads **the implementation method** while the annotation sits only on the **API interface**, it may fail to find the metadata. You may need a lookup rule such as **interface method → implementation method → class-level default**, or another explicitly designed order.
 
-Khi chạy với JPMS, khả năng truy cập các annotation type/reflective methods còn phụ thuộc module dependencies/visibility. Nhưng mở package không tự làm annotation bị thiếu xuất hiện trên một phần tử khác.
+When running with JPMS, access to annotation types/reflective methods also depends on module dependencies/visibility. Yet opening a package does not make a missing annotation appear on a different element.
 
-### Type retention và giai đoạn weave
+### Retention Type and Weaving Phase
 
-Annotation có retention `SOURCE`, `CLASS` hoặc `RUNTIME`. Reflection runtime thông thường cần retention `RUNTIME`, còn công cụ phân tích source/bytecode có thể đọc metadata ở giai đoạn khác nếu được hỗ trợ.
+Annotations have retention `SOURCE`, `CLASS`, or `RUNTIME`. Normal runtime reflection requires `RUNTIME` retention, while source/bytecode analysis tools can read metadata at other phases if supported.
 
-Nếu pointcut dựa vào annotation mà một module được compile với retention không phù hợp cơ chế, advice có thể không chọn được join point dự kiến. Đây là vấn đề **metadata availability**, không phải “module B ở quá xa”.
+If a pointcut relies on an annotation yet a module was compiled with retention incompatible with the mechanism, advice may miss expected join points. This is a **metadata availability** issue, not "module B is too far away."
 
-## 20. Rủi ro kiến trúc: chính sách toàn cục chỉ được dệt một phần
+## 20. Architectural Risk: A Global Policy Woven Only Partially
 
-Một mối quan tâm cắt ngang như audit có thể được yêu cầu áp dụng **trong toàn hệ thống**. Nhưng nếu chỉ dệt module web/client, các đường sau có thể bỏ lọt:
+A cross-cutting concern like auditing may be required **system-wide**. Yet if only the web/client module is woven, the following paths can be missed:
 
-- Worker batch gọi trực tiếp business module.
-- Một module khác dùng API business không qua proxy chung.
-- Self-invocation trong business implementation.
-- Reflection hoặc callback gọi method trong target.
-- Một module/plugin được load muộn không nằm trong tập weaving.
-- Một process khác có cùng business API nhưng chạy artifact chưa weave.
+- Batch workers calling the business module directly.
+- Another module calling the business API without going through the shared proxy.
+- Self-invocation inside the business implementation.
+- Reflection or callbacks invoking methods on the target.
+- A lazily loaded module/plugin outside the weaving set.
+- Another process sharing the same business API while running an unwoven artifact.
 
-**Không sử dụng partial weaving làm lớp bảo vệ duy nhất cho bất biến nghiệp vụ hoặc authorization bắt buộc.** Nếu chính sách là ràng buộc không thể bỏ qua, phải xác định một boundary mà **mọi đường thực thi liên quan đi qua**, hoặc dệt/instrument đầy đủ và có test chứng minh coverage trong phạm vi được hỗ trợ.
+**Do not use partial weaving as the sole protection layer for business invariants or mandatory authorization.** If a policy is an unbypassable constraint, define a boundary **every relevant execution path passes through**, or weave/instrument completely with tests proving coverage within supported scope.
 
-### Quan sát và bảo vệ là hai mức kỳ vọng khác nhau
+### Observation and Protection Are Different Expectation Levels
 
-Mất một log có thể là lỗi observability. Mất một kiểm tra quyền là lỗi bảo mật. Với concern quan trọng, cần trả lời rõ:
+Losing a log may be an observability bug. Missing an authorization check is a security vulnerability. For critical concerns, answer explicitly:
 
-1. Có chấp nhận partial coverage không?
-2. Có test nào phát hiện đường bypass mới khi thêm module không?
-3. Mục tiêu là **đảm bảo** hay **ghi nhận theo khả năng tốt nhất**?
-4. Khi weaver/agent không hoạt động, ứng dụng có được tiếp tục khởi chạy không?
-5. Nếu thiếu aspect trong một module deployment, điều gì sẽ cảnh báo người vận hành?
+1. Is partial coverage acceptable?
+2. Are there tests detecting new bypass paths when modules are added?
+3. Is the goal **enforcement** or **best-effort recording**?
+4. When the weaver/agent fails to activate, should the application still be allowed to start?
+5. If an aspect is missing in a deployed module, what alerts operators?
 
-Phạm vi và chính sách khi lỗi phải là lựa chọn thiết kế được ghi nhận, không bị mặc định.
+Scope and failure policies must be documented design choices, not left to default behavior.
 
-## 21. Hiệu năng, kích thước build và chi phí mở rộng phạm vi
+## 21. Performance, Build Size, and Cost of Expanding Scope
 
-Càng nhiều class được dệt, càng cần quan tâm:
+The more classes woven, the more attention needed for:
 
-- Thời gian build, kích thước artifact và chi phí transformation ở runtime.
-- Các method tần suất cao bị instrument ngoài ý muốn.
-- Việc thu thập context/argument/result có tạo object hoặc log quá nhiều không?
-- Chi phí nhận diện join point động và đọc annotation/config.
-- Tác động của advice lên inlining/JIT, stack trace, debugging và profiling.
-- Số lượng aspect cùng khớp làm độ sâu chuỗi advice tăng.
-- Độ phức tạp khi nâng cấp compiler, JDK, class file version và dependency.
+- Build time, artifact size, and runtime transformation cost.
+- High-frequency methods unintentionally instrumented.
+- Whether collecting context/arguments/results allocates too many objects or logs excessively.
+- Dynamic join point detection cost and reading annotations/configs.
+- Advice impact on inlining/JIT, stack traces, debugging, and profiling.
+- Number of co-matching aspects increasing advice chain depth.
+- Upgrade complexity across compiler, JDK, class file versions, and dependencies.
 
-Tối ưu không có nghĩa luôn thu hẹp weaving xuống một JAR. Nếu mục tiêu yêu cầu execution coverage trên nhiều module, thu hẹp không đúng sẽ làm mất dữ liệu. Cách hợp lý là **xác định rõ phạm vi cần thiết, kiểm tra điểm khớp thực, sau đó đo overhead**.
+Optimization does not always mean shrinking weaving down to one JAR. If the goal requires execution coverage across multiple modules, shrinking improperly drops data. A sound approach is **explicitly defining needed scope, checking actual matched points, and then measuring overhead**.
 
-### Wildcard xuyên module có thể nguy hiểm
+### Cross-Module Wildcards Can Be Dangerous
 
-Một pattern “chọn mọi method của mọi module” dễ tạo side effect bất ngờ:
+A pattern "selecting every method of every module" easily creates unexpected side effects:
 
-- Log sâu vào thư viện hoặc hạ tầng nội bộ.
-- Advice tự gọi method cũng bị pointcut chọn, gây reentrancy.
-- Serialization/logging lộ dữ liệu nhạy cảm.
-- Giới hạn vòng đời trên thread hoặc asynchronous task không được xử lý.
-- Mỗi lần upgrade dependency xuất hiện thêm method bị can thiệp.
+- Logging deep into libraries or internal infrastructure.
+- Advice calling methods also matched by the pointcut, causing reentrancy.
+- Serialization/logging exposing sensitive data.
+- Lifecycle boundaries on threads or async tasks left unhandled.
+- Every dependency upgrade introducing newly intercepted methods.
 
-Nên có **điều kiện type/package/module/artifact rõ ràng** và danh sách loại trừ cho infrastructure của chính aspect nếu phù hợp công cụ.
+Use **explicit type/package/module/artifact conditions** and exclusion lists for the aspect's own infrastructure where supported by the tool.
 
-## 22. Lập sơ đồ weaving scope trước khi triển khai
+## 22. Mapping Weaving Scope Before Implementation
 
-Một tài liệu thiết kế ngắn có thể có bốn phần:
+A short design note can have four sections:
 
 **(1) Module graph:**
 
@@ -806,21 +806,21 @@ app (caller)
 observability (aspects)
 ```
 
-**(2) Join point cần chọn:**
+**(2) Join points to select:**
 
 ```text
 call: app.CheckoutFlow -> api.PaymentApi.pay(String)
 execution: implementation.PaymentService.pay(String)
 ```
 
-**(3) Mã/artifact cần instrument:**
+**(3) Code/artifacts to instrument:**
 
 ```text
 call join point       -> weave app call sites
 execution join point  -> weave implementation method bodies
 ```
 
-**(4) Những đường cần kiểm thử:**
+**(4) Paths to test:**
 
 ```text
 app -> proxy -> target
@@ -831,123 +831,123 @@ reflection -> target
 worker task -> target
 ```
 
-Khi bốn phần rõ ràng, mới chọn compile-time, post-compile, load-time weaving hay proxy phù hợp. Tránh quyết định theo lời quảng cáo “cross-cutting = toàn cục”; **khả năng kết hợp concern không tự tạo coverage toàn cục**.
+Only when all four parts are clear should you select compile-time, post-compile, load-time weaving, or suitable proxies. Avoid deciding based on marketing slogans like "cross-cutting = global"; **ability to compose concerns does not automatically create global coverage**.
 
-## 23. Quy trình dệt qua nhiều module theo từng bước
+## 23. Step-by-Step Process for Multi-Module Weaving
 
-1. **Định danh module thật:** package, build module, JAR, named JPMS module, class loader hoặc process?
-2. **Chọn concern và join point:** audit execution ở target, hay đo lời gọi từ caller?
-3. **Vẽ graph phụ thuộc:** module nào chứa interface, implementation, aspect và entry points?
-4. **Xác định quyền sở hữu bytecode:** ai build/có thể biến đổi module target hoặc caller?
-5. **Chọn cơ chế:** compile-time, post-compile, load-time hoặc proxy/interceptor. Không coi chúng tương đương.
-6. **Chọn phạm vi class/artifact:** module nào được weave, tập package/type nào được đưa vào?
-7. **Kiểm tra JPMS/access:** `requires`, `exports`, `opens` chỉ khi thực sự cần; tránh mở rộng quyền quá mức.
-8. **Xử lý artifact build:** bảo đảm bản đã weave được đóng gói và nạp thực.
-9. **Xác định precedence:** nếu aspect từ nhiều module cùng khớp, thứ tự có rõ ràng không?
-10. **Kiểm thử đường gọi:** external/internal/direct/override/async/reflection.
-11. **Đánh giá policy khi lỗi:** thiếu weaving, thiếu annotation, class không load hoặc agent lỗi có được tiếp tục không?
-12. **Giám sát và nâng cấp:** thêm module hoặc dependency mới phải kích hoạt regression coverage.
+1. **Identify real module units:** package, build module, JAR, named JPMS module, class loader, or process?
+2. **Choose concern and join point:** auditing execution at target, or measuring calls from caller?
+3. **Draw the dependency graph:** which modules contain interfaces, implementations, aspects, and entry points?
+4. **Determine bytecode ownership:** who builds/can transform target or caller modules?
+5. **Choose mechanism:** compile-time, post-compile, load-time, or proxy/interceptor. Do not treat them as equivalent.
+6. **Choose class/artifact scope:** which modules are woven, which package/type sets are included?
+7. **Check JPMS/access:** `requires`, `exports`, `opens` only when genuinely needed; avoid over-broad permissions.
+8. **Handle build artifacts:** ensure the woven build is actually packaged and loaded.
+9. **Define precedence:** if aspects from multiple modules match together, is ordering explicit?
+10. **Test call paths:** external/internal/direct/override/async/reflection.
+11. **Evaluate failure policy:** if weaving, annotations, class loading, or the agent fails, may execution continue?
+12. **Monitor and upgrade:** adding new modules or dependencies must trigger regression coverage checks.
 
-Đây là quy trình **thiết kế và xác minh**; cú pháp build flags và plugin của từng AOP engine phải lấy từ công cụ được chọn, không thể suy ra từ JPMS.
+This is a **design and verification workflow**; exact build flags and plugins for each AOP engine must come from the chosen tool rather than being inferred from JPMS.
 
-## 24. Ma trận kiểm thử intra-/inter-module
+## 24. Intra-/Inter-Module Test Matrix
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What to prove |
 | --- | --- |
-| Caller và target ở cùng module | Join point tương ứng có được engine hỗ trợ và weave không? |
-| Caller ở A, target ở B | Advice nằm ở call site A hay execution B? |
-| Module C dùng cùng target B | Coverage có tự bao gồm C hay cần weave C? |
-| B tự gọi method của chính nó | Proxy có bị bypass; bytecode execution có bao phủ? |
-| Client đi qua proxy | Advice chạy đúng một lượt theo contract? |
-| Client gọi raw target | Có đường bypass ngoài ý muốn không? |
-| Implementation trong package không export | App có dùng API public factory/interface hợp lệ? |
-| Reflection vào package không open | Có lỗi quyền truy cập; đó có thật là lỗi weaving? |
-| Một method bị override ở subtype | Pointcut có áp dụng trên execution implementation mới? |
-| Interface chứa annotation, implementation không | Resolver tìm đúng metadata? |
-| Generic bridge method | Có advice bị trùng hoặc bỏ lọt không? |
-| Một JAR được weave nhưng runtime dùng JAR gốc | Test có phát hiện artifact sai? |
-| Module plugin dùng class loader riêng | Transformer/resolver có bao phủ loader đó? |
-| Task chạy trên worker thread | Context, advice và outcome có đúng đường execution? |
-| Gọi sang process khác | Mỗi phía có instrumentation riêng và trace propagation? |
-| Hai aspect nằm ở hai module | Precedence và số lần advice chạy có ổn định không? |
-| Điểm can thiệp có lỗi | Caller nhận đúng result/exception theo contract? |
-| Module/phiên bản mới được thêm | Coverage regression có chạy trước phát hành? |
+| Caller and target in same module | Is the corresponding join point supported and woven by the engine? |
+| Caller in A, target in B | Is advice at call site A or execution B? |
+| Module C uses the same target B | Does coverage automatically include C or require weaving C? |
+| B calls its own method | Does proxy get bypassed; does bytecode execution cover it? |
+| Client goes through proxy | Does advice run once per contract? |
+| Client calls raw target | Are there unintended bypass paths? |
+| Implementation in unexported package | Does app properly use public factory/interface API? |
+| Reflection into unopened package | Is there an access error; is it actually a weaving error? |
+| Method overridden in subtype | Does pointcut apply to the new implementation execution? |
+| Interface has annotation, implementation lacks it | Does resolver find the metadata properly? |
+| Generic bridge method | Is advice duplicated or missed? |
+| Woven JAR vs. runtime loading original JAR | Does test catch the wrong artifact? |
+| Plugin module uses separate class loader | Does transformer/resolver cover that loader? |
+| Task runs on worker thread | Are context, advice, and outcome right on the execution path? |
+| Call to another process | Does each side have own instrumentation and trace propagation? |
+| Two aspects in two modules | Are precedence and advice counts stable? |
+| Interception point errors out | Does caller receive proper result/exception per contract? |
+| New module/version added | Does coverage regression run before release? |
 
-### Đừng chỉ assert số dòng log
+### Do Not Assert Only Log Line Counts
 
-Một test xác nhận “có log audit” chưa cho biết log có đúng **mỗi lần execution** và không bỏ sót đường bypass. Với các concern quan trọng, nên có:
+A test verifying "an audit log appeared" does not reveal whether it logged **on every execution** without missing bypass paths. For critical concerns, include:
 
-- Counter/log riêng ở target để biết số lần execution thật.
-- Counter/log riêng ở call/interception boundary.
-- Test cho cả ca **phải có advice** và **không được có advice**.
-- Test thay đổi một chiều **chỉ weave A**, **chỉ weave B**, **weave cả hai** nếu công cụ hỗ trợ để xác minh hiểu đúng địa điểm join point.
-- Đối chiếu artifact hashes/bytecode metadata trong pipeline khi cần xác minh bản woven được deploy.
+- Separate counter/log on target to know real execution count.
+- Separate counter/log at call/interception boundary.
+- Tests for both **must have advice** and **must not have advice**.
+- Single-sided toggle tests—**weave A only**, **weave B only**, **weave both**—if supported by the tool to confirm understanding of join point locations.
+- Comparing artifact hashes/bytecode metadata in pipelines when verifying deployed woven builds.
 
-## 25. Chẩn đoán “module này không thấy advice”
+## 25. Diagnosing "This Module Sees No Advice"
 
-Khi một method ở module B không có advice dù pointcut có vẻ đúng, hãy kiểm tra theo thứ tự:
+When a method in module B has no advice despite a seemingly correct pointcut, check in order:
 
-**Bước 1 — Xác định đường gọi thật.** Caller có đang gọi object proxy, hay trực tiếp target? Có self-invocation không? Nếu target không được vào do exception ở caller, execution advice có điểm để chạy không?
+**Step 1 — Identify the real call path.** Is the caller invoking the proxy object or the raw target? Is there self-invocation? If the target is never entered due to an exception at the caller, does execution advice have anywhere to run?
 
-**Bước 2 — Xác định loại join point.** Bạn muốn call ở caller A hay execution ở target B? Engine có hỗ trợ loại đó không?
+**Step 2 — Identify the join point kind.** Do you want call at caller A or execution at target B? Does the engine support that kind?
 
-**Bước 3 — Kiểm tra phạm vi weave.** Class/JAR chứa điểm can thiệp có nằm trong đầu vào build/transform không? Có bị exclude? Class có được load trước transformer không?
+**Step 3 — Check weaving scope.** Are classes/JARs containing the interception point in build/transform inputs? Excluded? Were classes loaded before the transformer?
 
-**Bước 4 — Xác định module path và loader.** Runtime có load đúng class từ đúng artifact/module/loader không? Có bản gốc lẫn bản woven không?
+**Step 4 — Check module path and loaders.** Is runtime loading classes from the right artifact/module/loader? Are original and woven versions mixed?
 
-**Bước 5 — Kiểm tra pointcut matching.** Signature, package, type hierarchy, visibility, annotation/interface/implementation có đúng không?
+**Step 5 — Check pointcut matching.** Are signature, package, type hierarchy, visibility, and annotations/interface/implementation right?
 
-**Bước 6 — Kiểm tra access.** Có lỗi JPMS exports/opens hoặc lỗi Reflection quyền truy cập cụ thể không?
+**Step 6 — Check access.** Are there specific JPMS `exports`/`opens` errors or Reflection access errors?
 
-**Bước 7 — Kiểm tra precedence và around.** Aspect bên ngoài có bỏ qua `proceed`, nuốt exception hoặc thay kết quả khiến advice bên trong không được gọi không?
+**Step 7 — Check precedence and around.** Did an outer aspect skip `proceed`, swallow exceptions, or alter results preventing inner advice from running?
 
-**Bước 8 — Kiểm tra runtime task.** Lời gọi có xảy ra ở worker/process khác? Có nhầm ngữ cảnh/ThreadLocal không?
+**Step 8 — Check runtime tasking.** Did the call run on another worker/process? Was context/`ThreadLocal` lost?
 
-**Bước 9 — Kiểm tra output và test.** Có thể advice đã chạy nhưng logging/metric bị tắt, bị sampling hoặc sink lỗi. Tách test “advice entered” khỏi test “đã xuất log”.
+**Step 9 — Check output and tests.** Maybe advice ran, yet logging/metrics were disabled, sampled, or failed at the sink. Separate testing "advice entered" from "log emitted."
 
-Quy trình này giúp phân biệt **không dệt**, **không khớp**, **bypass**, **không đủ quyền** và **advice chạy nhưng không quan sát được kết quả**.
+This workflow distinguishes **not woven**, **not matched**, **bypass**, **insufficient access**, and **advice ran yet output unobserved**.
 
-## 26. Các lỗi tư duy thường gặp
+## 26. Common Thinking Errors
 
-1. **“Aspect nằm trong module A nên chỉ tác động tới A.”** Không nhất thiết; phạm vi được quyết định bởi điểm weave và cấu hình, không chỉ nơi đặt code advice.
-2. **“Aspect nằm trong module A thì tự tác động mọi module.”** Cũng không; target/caller cần được đưa vào cơ chế can thiệp.
-3. **“Hai method cùng module chắc chắn có self-invocation interception.”** Không đúng với nhiều mô hình proxy.
-4. **“Module A có `requires B` nghĩa là AOP sẽ weave B.”** JPMS readability không tự tạo weaving.
-5. **“Package được `exports` thì Reflection đọc được mọi private member.”** Không; deep reflection có quy tắc khác.
-6. **“Thêm `opens` là đủ để advice chạy.”** Không, nếu bytecode chưa được weave hoặc đường gọi không qua interceptor.
-7. **“Dệt interface API là đã dệt toàn bộ implementation.”** Không tự động, vì thân implementation có thể nằm ở module khác.
-8. **“Call join point từ A tương đương execution join point ở B.”** Khác phía và tập đường đi được quan sát.
-9. **“Một JAR đã weave là mọi runtime dùng bản woven.”** Phải xác minh deployment/module path/class loader.
-10. **“Không có source của dependency thì mọi kiểu interception đều bất khả thi.”** Có thể có binary weaving hoặc proxy, tùy công cụ/quyền.
-11. **“Một interceptor ở app nhận mọi lời gọi nội bộ core.”** Internal call có thể bypass proxy ở app.
-12. **“Lời gọi qua HTTP cũng là method execution join point trong JVM caller.”** Không; process bên kia có stack/runtime riêng.
-13. **“Annotation trên interface luôn được reflection ở implementation tìm thấy.”** Java không tự kế thừa method annotation như vậy.
-14. **“Weave tất cả package giúp đảm bảo an toàn.”** Wildcard rộng có thể gây recursion, log nhạy cảm và chi phí lớn; coverage cũng còn phụ thuộc đường runtime.
-15. **“Pointcut đúng cú pháp thì không cần test thực.”** Matching, weaving và runtime deployment là ba lớp khác nhau.
-16. **“Thứ tự module/JAR quyết định precedence.”** Chỉ đúng khi engine cam kết semantics tương ứng; không suy đoán.
-17. **“Đo submit là đo task execution.”** Không, nếu tác vụ chạy bất đồng bộ.
-18. **“Một aspect audit chỉ cần tồn tại là chính sách audit được bảo đảm.”** Cần boundary đáng tin cậy và test coverage toàn bộ đường đi liên quan.
+1. **"The aspect lives in module A, so it only affects A."** Not necessarily; scope is determined by weave points and configuration, not only where advice code sits.
+2. **"The aspect lives in module A, so it automatically affects all modules."** Also false; targets/callers must be brought into the interception mechanism.
+3. **"Two methods in the same module definitely get self-invocation interception."** False for many proxy models.
+4. **"Module A having `requires B` means AOP will weave B."** JPMS readability does not automatically trigger weaving.
+5. **"An `exports` package lets Reflection read every private member."** False; deep reflection has different rules.
+6. **"Adding `opens` is enough to make advice run."** False if bytecode is unwoven or calls do not pass through interceptors.
+7. **"Weaving the API interface weaves all implementations."** Not automatically, since implementation bodies may reside in another module.
+8. **"Call join point from A equals execution join point in B."** Different sides and different observed call sets.
+9. **"A woven JAR means every runtime uses the woven version."** Must verify deployment/module path/class loaders.
+10. **"Without dependency source, any interception is impossible."** Binary weaving or proxies may be possible depending on tools/permissions.
+11. **"An interceptor in app catches every internal call inside core."** Internal calls can bypass app's proxy.
+12. **"An HTTP call is also a method execution join point in the caller JVM."** False; the remote process has its own stack/runtime.
+13. **"Annotations on interfaces are always found by reflection on implementations."** Java does not automatically inherit method annotations that way.
+14. **"Weaving all packages guarantees safety."** Broad wildcards can cause recursion, sensitive logging, and high cost; coverage still depends on runtime paths.
+15. **"Syntactically valid pointcut needs no real test."** Matching, weaving, and runtime deployment are three separate layers.
+16. **"Module/JAR order determines precedence."** Only true if the engine promises those semantics; do not guess.
+17. **"Measuring `submit` measures task execution."** False when tasks run asynchronously.
+18. **"An audit aspect merely existing guarantees the audit policy."** Needs trustworthy boundaries and test coverage across all relevant paths.
 
-## 27. Bài tập thực hành
+## 27. Hands-On Exercises
 
-1. **Chạy hai JPMS module:** tạo đúng bảy file của `com.example.core` và `com.example.app`; biên dịch/chạy theo lệnh đã nêu, đối chiếu toàn bộ stdout.
-2. **So sánh proxy và raw target:** bỏ lời gọi `wrapped.basePrice("A")`, giữ `wrapped.quote("A")`. Có bao nhiêu dòng `app.before basePrice` và tại sao?
-3. **Đổi gọi nội bộ:** sửa `quote` để gọi `basePrice` hai lần. Dự đoán số dòng `core.basePrice` và số dòng advice.
-4. **Đổi ranh giới API:** thử import trực tiếp `com.example.core.internal.DefaultPriceService` trong app. Quan sát lỗi compile do package không export, rồi giải thích vì sao factory public tránh vấn đề.
-5. **Lọc theo type:** trong `Tracing.around` chỉ in advice nếu tên method là `quote`. Method `basePrice` của proxy còn chạy nghiệp vụ không?
-6. **Thêm module client C:** một named module mới `com.example.batch` yêu cầu core và gọi `Services.create().quote(...)` không qua app proxy. Đường gọi đó có log `app.before` không?
-7. **Thiết kế call pointcut:** một chính sách chỉ đo lời gọi từ module app tới core. Nêu nơi cần weave và vì sao dệt execution core sẽ quan sát cả batch client.
-8. **Thiết kế execution pointcut:** một chính sách phải audit mọi lần `DefaultPriceService.basePrice` thực sự chạy. Nêu phạm vi target cần instrument và đường test phải bao gồm.
-9. **Phân tích build:** tạo sơ đồ compile A/B → post-compile weave B → runtime. Nếu deploy B.jar gốc thì kết quả test nào phải thất bại?
-10. **Module permissions:** phân biệt khi nào `exports` cần thiết và khi nào một reflection tool có thể cần `opens`. Vì sao không nên `open module` tùy tiện?
-11. **Overriding:** thêm `PriceService` implementation thứ hai ở module core. Một pointcut execution chỉ chọn implementation thứ nhất có thể bỏ lọt những lượt gọi nào?
-12. **Async:** đưa `wrapped.quote("A")` vào một task trên executor. Advice proxy còn chạy không, và trace ID từ ThreadLocal caller có tự đi theo worker không?
-13. **Multiple aspects:** thêm một proxy audit bao ngoài proxy tracing, rồi so sánh thứ tự log khi đảo cách lồng hai proxy.
-14. **Boundary mạng:** vẽ hai process A/B trao đổi HTTP. Liệt kê join point local ở mỗi phía, nơi truyền trace headers và khác biệt giữa send/receive/execute.
-15. **Coverage test:** tạo ma trận có ít nhất năm đường phải có advice và năm đường không thuộc chính sách; nêu một kiểm chứng tại runtime cho từng đường.
+1. **Run two JPMS modules:** create all seven files of `com.example.core` and `com.example.app`; compile/run using the listed commands and verify all stdout.
+2. **Compare proxy and raw target:** remove `wrapped.basePrice("A")` while keeping `wrapped.quote("A")`. How many `app.before basePrice` lines appear and why?
+3. **Modify internal call:** edit `quote` to call `basePrice` twice. Predict the count of `core.basePrice` lines and advice lines.
+4. **Change API boundary:** try directly importing `com.example.core.internal.DefaultPriceService` in app. Observe the compile error from the unexported package, then explain why a public factory avoids the problem.
+5. **Filter by type:** in `Tracing.around`, print advice only if the method name is `quote`. Does the proxy's `basePrice` method still run business logic?
+6. **Add client module C:** a new named module `com.example.batch` requires core and calls `Services.create().quote(...)` without going through app's proxy. Does that call log `app.before`?
+7. **Design a call pointcut:** a policy measures only calls from module app to core. State where to weave and why weaving core execution would also observe the batch client.
+8. **Design an execution pointcut:** a policy must audit every actual execution of `DefaultPriceService.basePrice`. State the target scope to instrument and paths tests must cover.
+9. **Build analysis:** draw compile A/B → post-compile weave B → runtime. If original `B.jar` is deployed, which test result must fail?
+10. **Module permissions:** distinguish when `exports` is needed vs. when a reflection tool might need `opens`. Why avoid `open module` indiscriminately?
+11. **Overriding:** add a second `PriceService` implementation in module core. Which calls might an execution pointcut selecting only the first implementation miss?
+12. **Async:** place `wrapped.quote("A")` inside a task on an executor. Does proxy advice still run, and does a trace ID from caller `ThreadLocal` automatically travel to the worker?
+13. **Multiple aspects:** add an audit proxy wrapping the tracing proxy, then compare log order when inverting how the two proxies nest.
+14. **Network boundary:** draw two processes A/B exchanging HTTP. List local join points on each side, where trace headers are passed, and differences among send/receive/execute.
+15. **Coverage tests:** build a matrix with at least five paths that must have advice and five outside the policy; specify one runtime verification for each path.
 
-**Tự kiểm tra:** Khi chọn execution trong B, module nào chứa bytecode cần weave? Khi chọn call phát từ A, đâu là nơi chứa call site? `requires`/`exports` có tự chạy advice không? Proxy ở app có tự intercept self-invocation trong core không? Một pointcut rộng có bảo đảm module ngoài tập instrument được bao phủ không? Cùng một target nằm trong module khác có thể được quan sát từ cả call và execution theo những điều kiện nào?
+**Self-check:** When selecting execution in B, which module holds the bytecode needing weaving? When selecting calls originating from A, where do call sites sit? Do `requires`/`exports` automatically run advice? Does an app proxy automatically intercept self-invocation in core? Does a broad pointcut guarantee modules outside the instrumented set are covered? Under what conditions can the same target in another module be observed from both call and execution?
 
-## Kết luận
+## Conclusion
 
-**Phạm vi dệt trong một mô-đun và giữa các mô-đun không được quyết định chỉ bằng cách tổ chức package hoặc vị trí đặt aspect.** Nó phụ thuộc **loại join point**, **mã sở hữu call site hay execution entry**, **tập class/artifact được weave**, **cơ chế compile-time/post-compile/load-time/proxy**, và **module graph/class loader/deployment thực tế**. Với Java JPMS, `requires`, `exports` và `opens` xác định ranh giới truy cập, chứ không tự đưa advice vào chương trình. Một kiến trúc AOP nhiều module đáng tin cậy phải thiết kế coverage tường minh, test cả lời gọi từ ngoài lẫn lời gọi nội bộ/bypass, xác định precedence và kiểm chứng artifact đã dệt được chạy thật. Khi đó aspect mới thực hiện được mối quan tâm cắt ngang **đúng phạm vi, đủ đường đi và có thể kiểm chứng**.
+**Intra-module and inter-module weaving scope is not decided solely by package organization or where an aspect resides.** It depends on **join point kind**, **which code owns the call site or execution entry**, **the set of woven classes/artifacts**, **compile-time/post-compile/load-time/proxy mechanisms**, and **actual module graphs/class loaders/deployments**. With Java JPMS, `requires`, `exports`, and `opens` define access boundaries, rather than automatically inserting advice into the program. A reliable multi-module AOP architecture must design coverage explicitly, test external calls as well as internal/bypass calls, specify precedence, and verify woven artifacts actually execute. Only then does an aspect fulfill its cross-cutting concern **within the right scope, across sufficient paths, and in a verifiable way**.

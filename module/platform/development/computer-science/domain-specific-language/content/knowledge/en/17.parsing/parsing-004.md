@@ -1,37 +1,37 @@
-# Recursive descent
+# Recursive Descent
 
-**Recursive descent** (phân tích cú pháp đệ quy xuống) là một kỹ thuật xây dựng parser theo hướng từ trên xuống (top-down). Parser bắt đầu từ ký hiệu bắt đầu của grammar, rồi lần lượt phân tích các cấu trúc con bằng cách gọi những hàm tương ứng với các quy tắc ngữ pháp. Một hàm có thể gọi lại chính nó, trực tiếp hoặc gián tiếp, để xử lý cấu trúc lồng nhau; vì vậy kỹ thuật này được gọi là đệ quy xuống.
+**Recursive descent** is a technique for building a parser in a top-down manner. The parser starts from the grammar's start symbol and then analyzes substructures sequentially by calling functions corresponding to the grammar rules. A function may call itself, directly or indirectly, to handle nested structures; hence the technique is called recursive descent.
 
-Recursive descent phù hợp với nhiều DSL vì cách triển khai tương đối trực quan: mỗi quy tắc grammar thường tương ứng với một hàm, còn các hàm kết hợp để nhận diện khai báo, biểu thức, câu lệnh và khối. Parser có thể tạo Abstract Syntax Tree (AST) ngay trong lúc phân tích, báo lỗi gần vị trí sai và được mở rộng theo từng tính năng của ngôn ngữ.
+Recursive descent suits many DSLs because its implementation is relatively intuitive: each grammar rule usually corresponds to a function, and functions compose to recognize declarations, expressions, statements, and blocks. The parser can construct an Abstract Syntax Tree (AST) directly during parsing, report errors close to the mistake location, and be extended incrementally as language features grow.
 
-Để dùng kỹ thuật này hiệu quả, cần hiểu cách grammar điều khiển lời gọi hàm, cách chọn nhánh bằng lookahead, cách xử lý đệ quy trái và thứ tự ưu tiên toán tử. Một grammar không phù hợp có thể khiến parser lặp vô hạn, chọn nhầm nhánh hoặc phải quay lui quá nhiều.
+To use this technique effectively, you need to understand how the grammar drives function calls, how branches are selected using lookahead, how left recursion is handled, and how operator precedence is expressed. An unsuitable grammar can cause the parser to loop infinitely, pick the wrong branch, or backtrack excessively.
 
-## 1. Recursive descent là gì?
+## 1. What Is Recursive Descent?
 
-Recursive descent là parser mà mỗi nonterminal trong grammar được triển khai bằng một thủ tục hoặc hàm. Hàm đó đọc các token thuộc cấu trúc tương ứng, gọi những hàm khác để phân tích thành phần con, rồi trả về kết quả như AST node hoặc một giá trị cú pháp.
+Recursive descent is a parser in which each nonterminal in the grammar is implemented as a procedure or function. That function reads tokens belonging to the corresponding construct, calls other functions to parse subcomponents, and returns a result such as an AST node or a syntactic value.
 
-Ví dụ, grammar đơn giản:
+For example, the simple grammar:
 
 ```text
 Expression -> Number
 Expression -> "(" Expression ")"
 ```
 
-có thể được triển khai bằng hàm `parseExpression`. Nếu token hiện tại là số, hàm đọc số và trả về node literal. Nếu token hiện tại là dấu ngoặc mở, hàm đọc `(`, gọi lại `parseExpression` để phân tích biểu thức bên trong, rồi yêu cầu dấu `)`.
+can be implemented by the function `parseExpression`. If the current token is a number, the function reads the number and returns a literal node. If the current token is an opening parenthesis, the function reads `(`, calls `parseExpression` recursively to parse the inner expression, and then expects `)`.
 
 ```text
 parseExpression()
-    ├── nếu NUMBER: đọc số, trả NumberLiteral
-    └── nếu "(": đọc "(", gọi parseExpression(), đọc ")", trả node nhóm
+    ├── if NUMBER: read number, return NumberLiteral
+    └── if "(": read "(", call parseExpression(), read ")", return group node
 ```
 
-Điểm đặc trưng là parser đi từ cấu trúc lớn đến các cấu trúc con. Một `Program` có thể chứa nhiều `Statement`; mỗi `Statement` có thể chứa `Expression`; một `Expression` lại có thể chứa các biểu thức con.
+The defining trait is that the parser moves from larger structures down to smaller substructures. A `Program` can contain multiple `Statement`s; each `Statement` can contain an `Expression`; an `Expression` can in turn contain sub-expressions.
 
-### 1.1. Vì sao gọi là top-down?
+### 1.1. Why is it called top-down?
 
-Parser bắt đầu từ ký hiệu bắt đầu như `Program` và tìm cách giải thích chuỗi token thành cấu trúc đó. Nó đi xuống các quy tắc con cho đến khi khớp token đầu vào.
+The parser starts from the start symbol such as `Program` and seeks to explain the token sequence as that construct. It descends through sub-rules until it matches input tokens.
 
-Ví dụ:
+Example:
 
 ```text
 Program
@@ -41,33 +41,33 @@ Program
               -> NumberLiteral
 ```
 
-Khi phân tích hoàn tất, parser đã đi từ khái niệm chương trình tổng thể đến từng thành phần nhỏ như từ khóa, tên biến và literal.
+Once parsing finishes, the parser has walked from the overall program concept down to individual elements like keywords, variable names, and literals.
 
-### 1.2. Recursive descent và predictive parser
+### 1.2. Recursive descent and predictive parsers
 
-Recursive descent là một cách tổ chức parser. Nó có thể được triển khai theo kiểu dự đoán (predictive) nếu parser chọn được nhánh dựa trên một lượng lookahead giới hạn mà không cần quay lui. Một parser recursive descent khác có thể thử một nhánh, thất bại rồi quay lui để thử nhánh khác.
+Recursive descent is a way of structuring a parser. It can be implemented in a predictive style if the parser selects branches based on a bounded amount of lookahead without backtracking. Another recursive descent parser might try one branch, fail, and backtrack to try another branch.
 
-Do đó, hai thuật ngữ không hoàn toàn đồng nghĩa:
+Thus, the two terms are not strictly synonymous:
 
-- **Recursive descent:** nhấn mạnh cấu trúc triển khai bằng các hàm đệ quy tương ứng với grammar.
-- **Predictive parsing:** nhấn mạnh việc chọn quy tắc bằng lookahead, không cần backtracking.
-- **LL(1):** một lớp grammar có thể được phân tích từ trái sang phải, tạo dẫn xuất trái nhất, với một token lookahead để chọn quy tắc.
+- **Recursive descent:** emphasizes the implementation structure using recursive functions corresponding to the grammar.
+- **Predictive parsing:** emphasizes selecting rules via lookahead without needing backtracking.
+- **LL(1):** a class of grammars that can be parsed left-to-right, producing a leftmost derivation, with a single lookahead token to choose rules.
 
-Một recursive descent parser viết tốt thường hướng đến cách dự đoán vì dễ hiểu và có hiệu năng ổn định.
+A well-written recursive descent parser generally aims for the predictive style because it is easy to understand and has predictable performance.
 
-## 2. Lexer cung cấp token cho parser
+## 2. The Lexer Supplies Tokens to the Parser
 
-Recursive descent parser thường làm việc trên token stream, không trực tiếp xử lý từng ký tự. Lexer (bộ phân tích từ vựng) đã nhóm ký tự thành các token như keyword, identifier, number, string, operator và dấu phân cách.
+A recursive descent parser typically operates on a token stream rather than directly processing individual characters. The lexer (lexical analyzer) has already grouped characters into tokens such as keywords, identifiers, numbers, strings, operators, and delimiters.
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 let total = price * quantity;
 ```
 
-Lexer có thể tạo dãy token:
+The lexer can produce the token sequence:
 
-| Loại token | Lexeme |
+| Token kind | Lexeme |
 |---|---|
 | `LET` | `let` |
 | `IDENTIFIER` | `total` |
@@ -76,17 +76,17 @@ Lexer có thể tạo dãy token:
 | `STAR` | `*` |
 | `IDENTIFIER` | `quantity` |
 | `SEMICOLON` | `;` |
-| `EOF` | kết thúc đầu vào |
+| `EOF` | end of input |
 
-Parser không cần tự nhận diện chữ số hoặc xác định nơi kết thúc identifier. Nó chỉ kiểm tra loại token và lấy giá trị đã được lexer giải mã.
+The parser does not need to recognize digits itself or determine where an identifier ends. It only checks token kinds and retrieves values already decoded by the lexer.
 
-Việc tách lexer và parser giúp mỗi phần có trách nhiệm rõ ràng. Lexer xử lý encoding, comment, khoảng trắng và literal; parser xử lý cấu trúc grammar, thứ tự ưu tiên và quan hệ giữa các thành phần.
+Separating the lexer and parser gives each part clear responsibilities. The lexer handles encoding, comments, whitespace, and literals; the parser handles grammar structure, precedence order, and relationships between components.
 
-## 3. Grammar và cách ánh xạ thành hàm
+## 3. Grammars and Mapping to Functions
 
-Để triển khai recursive descent, trước tiên cần mô tả grammar. Mỗi quy tắc thường có một nonterminal ở vế trái và một chuỗi terminal/nonterminal ở vế phải.
+To implement recursive descent, you first describe the grammar. Each rule typically has one nonterminal on the left-hand side and a sequence of terminals/nonterminals on the right-hand side.
 
-Ví dụ grammar cho một phần DSL:
+Example grammar for part of a DSL:
 
 ```text
 Program       -> Statement* EOF
@@ -97,44 +97,44 @@ ExprStatement -> Expression ";"
 Block         -> "{" Statement* "}"
 ```
 
-Có thể ánh xạ các quy tắc thành hàm:
+The rules can be mapped to functions:
 
-| Nonterminal | Hàm parser | Kết quả thường trả về |
+| Nonterminal | Parser function | Typical return result |
 |---|---|---|
 | `Program` | `parseProgram()` | `ProgramNode` |
-| `Statement` | `parseStatement()` | Một loại `Statement` |
+| `Statement` | `parseStatement()` | A kind of `Statement` |
 | `VariableDecl` | `parseVariableDecl()` | `VariableDeclaration` |
 | `IfStatement` | `parseIfStatement()` | `IfStatement` |
 | `ExprStatement` | `parseExprStatement()` | `ExpressionStatement` |
 | `Block` | `parseBlock()` | `BlockStatement` |
-| `Expression` | `parseExpression()` | Một node biểu thức |
+| `Expression` | `parseExpression()` | An expression node |
 
-Các hàm gọi nhau theo cấu trúc grammar. Ví dụ, `parseProgram` gọi `parseStatement`; `parseIfStatement` gọi `parseExpression` và `parseBlock`; `parseBlock` lại gọi `parseStatement` nhiều lần.
+Functions call each other according to the grammar structure. For instance, `parseProgram` calls `parseStatement`; `parseIfStatement` calls `parseExpression` and `parseBlock`; `parseBlock` in turn calls `parseStatement` multiple times.
 
-## 4. Xây dựng bộ khung parser
+## 4. Building the Parser Skeleton
 
-Một parser thường giữ danh sách token và vị trí token hiện tại. Các hàm tiện ích cơ bản giúp việc đọc token thống nhất.
+A parser typically maintains the token list and the index of the current token. Basic helper functions keep token reading consistent.
 
-### 4.1. Con trỏ token
+### 4.1. The token cursor
 
-Giả sử parser có:
+Suppose the parser has:
 
 ```text
-tokens: danh sách token kết thúc bằng EOF
-current: chỉ số token đang xét
+tokens: list of tokens terminated by EOF
+current: index of the token currently being inspected
 ```
 
-Các thao tác thường gặp:
+Common operations:
 
-- `peek()`: xem token hiện tại mà không tiêu thụ.
-- `previous()`: lấy token vừa tiêu thụ.
-- `advance()`: tiêu thụ token hiện tại và chuyển sang token tiếp theo.
-- `check(kind)`: kiểm tra token hiện tại có loại mong muốn không.
-- `match(kinds...)`: nếu token hiện tại khớp một trong các loại, tiêu thụ và trả true.
-- `consume(kind, message)`: yêu cầu token có loại xác định; nếu không, báo lỗi.
-- `isAtEnd()`: kiểm tra đã gặp EOF chưa.
+- `peek()`: inspect the current token without consuming it.
+- `previous()`: get the most recently consumed token.
+- `advance()`: consume the current token and move to the next token.
+- `check(kind)`: check whether the current token has the desired kind.
+- `match(kinds...)`: if the current token matches one of the kinds, consume it and return true.
+- `consume(kind, message)`: require a token of a specific kind; otherwise report an error.
+- `isAtEnd()`: check whether EOF has been reached.
 
-Ví dụ mã giả:
+Pseudocode example:
 
 ```text
 peek():
@@ -163,11 +163,11 @@ consume(kind, message):
     raise ParseError(message, peek().span)
 ```
 
-Đây là mô hình minh họa. Trong triển khai thực tế, cần xử lý token EOF, vị trí nguồn và việc không được tăng con trỏ vượt quá cuối danh sách.
+This is an illustrative model. In a real implementation, handle the EOF token, source locations, and never advancing the cursor past the end of the list.
 
-### 4.2. Hàm parseProgram
+### 4.2. The `parseProgram` function
 
-`Program` thường là ký hiệu bắt đầu. Hàm tương ứng lặp qua các câu lệnh đến khi gặp EOF:
+`Program` is usually the start symbol. The corresponding function loops over statements until EOF is reached:
 
 ```text
 parseProgram():
@@ -177,11 +177,11 @@ parseProgram():
     return ProgramNode(statements)
 ```
 
-Vòng lặp này giả định mỗi lần `parseStatement` thành công sẽ tiêu thụ ít nhất một token hoặc kết thúc đầu vào. Nếu một nhánh parser không tiến con trỏ khi gặp token không hợp lệ và không phát sinh lỗi, vòng lặp có thể bị mắc kẹt.
+This loop assumes each successful `parseStatement` call consumes at least one token or reaches the end of input. If a parser branch fails to advance the cursor upon seeing an invalid token without raising an error, the loop can get stuck.
 
-### 4.3. Hàm parseStatement
+### 4.3. The `parseStatement` function
 
-Parser chọn loại câu lệnh dựa trên token đầu tiên:
+The parser chooses the statement type based on the first token:
 
 ```text
 parseStatement():
@@ -192,11 +192,11 @@ parseStatement():
     return parseExprStatement()
 ```
 
-Ở đây, `LET` và `IF` là token mở đầu rõ ràng. Nếu grammar có nhiều quy tắc cùng bắt đầu bằng `IDENTIFIER`, parser có thể cần lookahead nhiều token hoặc thay đổi grammar để chọn nhánh không mơ hồ.
+Here, `LET` and `IF` are unambiguous opening tokens. If the grammar has multiple rules beginning with `IDENTIFIER`, the parser may need multi-token lookahead or grammar adjustments to select branches unambiguously.
 
-## 5. Ví dụ parser cho khai báo và khối lệnh
+## 5. Parser Example for Declarations and Blocks
 
-Xét grammar:
+Consider the grammar:
 
 ```text
 VariableDecl -> "let" IDENTIFIER "=" Expression ";"
@@ -204,7 +204,7 @@ IfStatement  -> "if" "(" Expression ")" Block
 Block        -> "{" Statement* "}"
 ```
 
-Có thể triển khai như sau:
+It can be implemented as follows:
 
 ```text
 parseVariableDecl():
@@ -230,11 +230,11 @@ parseBlock():
     return BlockStatement(statements)
 ```
 
-Các hàm không cần biết cách đọc từng ký tự. Chúng phối hợp qua token stream và trả về node AST tương ứng.
+The functions do not need to know how to read individual characters. They coordinate through the token stream and return corresponding AST nodes.
 
-### 5.1. Xử lý cấu trúc lồng nhau
+### 5.1. Handling nested structures
 
-Khi `parseBlock` gọi `parseStatement`, và `parseIfStatement` bên trong lại gọi `parseBlock`, parser xử lý được các khối lồng nhau tự nhiên:
+When `parseBlock` calls `parseStatement`, and `parseIfStatement` inside it calls `parseBlock` again, the parser handles nested blocks naturally:
 
 ```text
 if (order.isPaid) {
@@ -244,13 +244,13 @@ if (order.isPaid) {
 }
 ```
 
-Mỗi lời gọi `parseBlock` quản lý một khối riêng. Khi gặp dấu `}`, hàm hiện tại kết thúc và trả quyền điều khiển cho hàm gọi nó.
+Each call to `parseBlock` manages its own block. Upon encountering `}`, the current function finishes and returns control to its caller.
 
-## 6. Phân tích biểu thức và thứ tự ưu tiên
+## 6. Parsing Expressions and Operator Precedence
 
-Biểu thức là phần thường phức tạp nhất của parser vì có nhiều toán tử, mức ưu tiên và tính kết hợp. Một cách triển khai recursive descent phổ biến là chia grammar thành nhiều tầng precedence.
+Expressions are usually the most complex part of a parser because of multiple operators, precedence levels, and associativity. A common recursive descent approach splits the grammar into precedence layers.
 
-Ví dụ grammar:
+Example grammar:
 
 ```text
 Expression  -> Equality
@@ -262,17 +262,17 @@ Unary       -> ("!" | "-") Unary | Primary
 Primary     -> NUMBER | STRING | IDENTIFIER | "(" Expression ")"
 ```
 
-Mỗi tầng gọi tầng có precedence cao hơn. `Equality` là tầng thấp hơn `Comparison`; `Factor` có precedence cao hơn `Term`; `Primary` là thành phần cơ bản.
+Each layer calls the layer with higher precedence. `Equality` is lower than `Comparison`; `Factor` has higher precedence than `Term`; `Primary` is the basic element.
 
-### 6.1. Vì sao phải chia tầng precedence?
+### 6.1. Why split into precedence layers?
 
-Xét biểu thức:
+Consider the expression:
 
 ```text
 2 + 3 * 4
 ```
 
-Nếu phép nhân có precedence cao hơn phép cộng, AST phải là:
+If multiplication has higher precedence than addition, the AST must be:
 
 ```text
 Add
@@ -282,17 +282,17 @@ Add
     └── Number(4)
 ```
 
-Kết quả là 14. Nếu parser nhóm từ trái sang phải mà không xét precedence, nó có thể tạo `Multiply(Add(2, 3), 4)` và cho kết quả 20. Cấu trúc grammar vì vậy quyết định trực tiếp cách nhóm biểu thức.
+The result is 14. If the parser grouped strictly left-to-right without considering precedence, it would build `Multiply(Add(2, 3), 4)` and yield 20. The grammar structure therefore directly determines how expressions are grouped.
 
-### 6.2. Dùng vòng lặp cho toán tử kết hợp trái
+### 6.2. Using loops for left-associative operators
 
-Quy tắc như:
+A rule like:
 
 ```text
 Term -> Factor (("+" | "-") Factor)*
 ```
 
-có thể triển khai bằng vòng lặp:
+can be implemented using a loop:
 
 ```text
 parseTerm():
@@ -304,7 +304,7 @@ parseTerm():
     return expr
 ```
 
-Với `a - b - c`, vòng lặp tạo AST:
+For `a - b - c`, the loop produces the AST:
 
 ```text
 Subtract
@@ -314,66 +314,66 @@ Subtract
 └── c
 ```
 
-Đây là kết hợp trái: `(a - b) - c`. Cách xây dựng `Binary` mới với biểu thức hiện tại ở bên trái bảo đảm cây có hình dạng đó.
+This is left-associative: `(a - b) - c`. Constructing a new `Binary` node with the current expression on the left guarantees that tree shape.
 
-### 6.3. Toán tử kết hợp phải
+### 6.3. Right-associative operators
 
-Một số toán tử có thể kết hợp phải, chẳng hạn phép lũy thừa trong một số ngôn ngữ hoặc phép gán. Khi đó, parser thường gọi đệ quy ở phía phải.
+Some operators can be right-associative, such as exponentiation in some languages or assignment. In that case, the parser typically recurses on the right side.
 
-Ví dụ:
+Example:
 
 ```text
 Assignment -> IDENTIFIER "=" Assignment | Equality
 ```
 
-Với `a = b = c`, cách phân tích trên có thể tạo `a = (b = c)`. Parser cần bảo đảm vế trái của phép gán là một đích gán hợp lệ, ví dụ identifier hoặc member access có thể ghi.
+For `a = b = c`, this parsing strategy can produce `a = (b = c)`. The parser must ensure the left side of an assignment is a valid assignment target, such as an identifier or writable member access.
 
-### 6.4. Toán tử một ngôi
+### 6.4. Unary operators
 
-Quy tắc:
+The rule:
 
 ```text
 Unary -> ("!" | "-") Unary | Primary
 ```
 
-cho phép các biểu thức như `!!enabled`, `-amount` và `-(a + b)`. Việc gọi `parseUnary` đệ quy giúp xử lý nhiều toán tử một ngôi liên tiếp.
+allows expressions like `!!enabled`, `-amount`, and `-(a + b)`. Calling `parseUnary` recursively handles consecutive unary operators.
 
-## 7. Đệ quy trái và cách xử lý
+## 7. Left Recursion and How to Handle It
 
-Recursive descent trực tiếp không xử lý tốt grammar đệ quy trái. Đệ quy trái xảy ra khi một nonterminal có thể xuất hiện ở đầu vế phải của chính quy tắc đó.
+Direct recursive descent does not handle left-recursive grammars well. Left recursion occurs when a nonterminal can appear at the start of the right-hand side of its own rule.
 
-Ví dụ:
+Example:
 
 ```text
 Expression -> Expression "+" Term
 Expression -> Term
 ```
 
-Khi `parseExpression` gọi `parseExpression` trước khi tiêu thụ token nào, hàm sẽ gọi chính nó mãi mãi và có thể tràn stack.
+When `parseExpression` calls `parseExpression` before consuming any token, the function calls itself forever and can overflow the stack.
 
-### 7.1. Loại bỏ đệ quy trái trực tiếp
+### 7.1. Eliminating direct left recursion
 
-Với grammar tổng quát:
+With the general grammar:
 
 ```text
 A -> A alpha | beta
 ```
 
-có thể chuyển thành:
+it can be transformed into:
 
 ```text
 A      -> beta A_tail
 A_tail -> alpha A_tail | epsilon
 ```
 
-Trong đó `epsilon` biểu thị chuỗi rỗng. Áp dụng vào biểu thức cộng:
+where `epsilon` denotes the empty string. Applying this to addition expressions:
 
 ```text
 Expression -> Term ExpressionTail
 ExpressionTail -> "+" Term ExpressionTail | epsilon
 ```
 
-Khi triển khai recursive descent, vòng lặp thường là cách viết đơn giản hơn cho phần tail:
+When implementing recursive descent, a loop is usually a simpler way to write the tail part:
 
 ```text
 parseExpression():
@@ -384,39 +384,39 @@ parseExpression():
     return expr
 ```
 
-Kết quả vẫn tạo AST kết hợp trái cho chuỗi phép cộng.
+The result still creates a left-associative AST for chained additions.
 
-### 7.2. Đệ quy trái gián tiếp
+### 7.2. Indirect left recursion
 
-Đệ quy trái gián tiếp xuất hiện khi một nonterminal gọi qua một hoặc nhiều nonterminal khác rồi quay lại chính nó.
+Indirect left recursion occurs when a nonterminal calls through one or more other nonterminals and then returns to itself.
 
 ```text
 A -> B alpha
 B -> A beta | gamma
 ```
 
-Ở đây, `A` có thể bắt đầu bằng `B`, còn `B` có thể bắt đầu bằng `A`. Việc loại bỏ đệ quy trái gián tiếp phức tạp hơn; cần biến đổi grammar theo thứ tự và phân tích các quan hệ phụ thuộc giữa nonterminal.
+Here, `A` can start with `B`, and `B` can start with `A`. Eliminating indirect left recursion is more involved; the grammar must be transformed systematically while analyzing dependency relationships among nonterminals.
 
-Không nên chỉ thay một quy tắc mà không kiểm tra các đường dẫn gọi gián tiếp. Một grammar có chu trình nullable cũng có thể gây vấn đề tương tự nếu parser không tiêu thụ token trước khi quay lại.
+You should not rewrite just one rule without checking indirect call paths. A grammar with a nullable cycle can cause similar issues if the parser consumes no tokens before returning to the same rule.
 
-### 7.3. Giữ nguyên tính kết hợp của toán tử
+### 7.3. Preserving operator associativity
 
-Khi loại bỏ đệ quy trái, cần bảo đảm AST vẫn thể hiện đúng tính kết hợp ban đầu. Grammar được biến đổi có thể dùng tail đệ quy phải, nhưng parser phải xây dựng AST theo kiểu lặp trái nếu toán tử gốc kết hợp trái.
+When eliminating left recursion, ensure the AST still reflects the original associativity. The transformed grammar may use a right-recursive tail, yet the parser must build the AST left-iteratively if the original operator is left-associative.
 
-## 8. Left factoring và lựa chọn nhánh
+## 8. Left Factoring and Branch Selection
 
-Left factoring (tách tiền tố chung) là kỹ thuật biến đổi grammar để các nhánh có chung phần đầu được tách ra. Nó giúp parser quyết định nhánh sau khi đọc đủ token cần thiết.
+Left factoring (extracting a common prefix) is a grammar transformation technique in which branches sharing an initial prefix are factored apart. It allows the parser to decide on a branch after reading enough tokens.
 
-Ví dụ grammar:
+Example grammar:
 
 ```text
 Statement -> IDENTIFIER "=" Expression ";"
 Statement -> IDENTIFIER "(" Arguments ")" ";"
 ```
 
-Cả hai nhánh bắt đầu bằng `IDENTIFIER`. Sau khi đọc identifier, parser cần xem token tiếp theo để biết đó là phép gán hay lời gọi hàm.
+Both branches begin with `IDENTIFIER`. After reading the identifier, the parser must inspect the next token to know whether it is an assignment or a function call.
 
-Có thể left factor:
+We can left-factor it:
 
 ```text
 Statement -> IDENTIFIER StatementTail
@@ -424,29 +424,29 @@ StatementTail -> "=" Expression ";"
               | "(" Arguments ")" ";"
 ```
 
-Trong code, parser đọc identifier trước rồi chọn nhánh dựa vào token tiếp theo. Cách này giảm sự mơ hồ và tránh phải quay lui.
+In code, the parser reads the identifier first and then picks a branch based on the next token. This reduces ambiguity and avoids backtracking.
 
-### 8.1. Khi nào cần lookahead nhiều hơn một token?
+### 8.1. When is more than one lookahead token needed?
 
-Một số grammar có chung tiền tố dài hơn một token. Ví dụ, hai cấu trúc đều bắt đầu bằng `IDENTIFIER DOT IDENTIFIER`, sau đó mới khác nhau. Parser có thể cần lookahead nhiều token hoặc điều chỉnh grammar để làm nhánh lựa chọn rõ hơn.
+Some grammars share a prefix longer than one token. For instance, two constructs both begin with `IDENTIFIER DOT IDENTIFIER` and only diverge afterward. The parser may need multi-token lookahead or grammar adjustments to make branch selection clearer.
 
-Lookahead là số token parser xem trước để chọn quy tắc mà chưa tiêu thụ chúng. Parser LL(1) chỉ cần một token; parser khác có thể dùng LL(k) với k lớn hơn hoặc dùng chiến lược khác.
+Lookahead is the number of tokens the parser inspects ahead to pick a rule without consuming them. An LL(1) parser only needs one token; other parsers may use LL(k) for larger `k` or a different strategy.
 
-### 8.2. Tránh backtracking không cần thiết
+### 8.2. Avoiding unnecessary backtracking
 
-Backtracking xảy ra khi parser thử một nhánh, ghi nhận vị trí, và nếu thất bại thì quay về vị trí cũ để thử nhánh khác. Nó có thể hữu ích với grammar linh hoạt, nhưng có thể làm parser khó dự đoán và gây chi phí lớn nếu nhiều nhánh cùng thất bại.
+Backtracking occurs when the parser tries a branch, records its position, and upon failure rewinds to the saved position to try another branch. It can be helpful for flexible grammars, but it can make the parser unpredictable and incur high cost if multiple branches fail.
 
-Left factoring và lookahead rõ ràng giúp parser chọn nhánh sớm. Với DSL cấu hình hoặc rule, grammar rõ thường giúp diagnostic tốt hơn và giảm trường hợp parser đọc một phần rồi mới phát hiện nhánh sai.
+Left factoring and clear lookahead allow the parser to choose branches early. For configuration or rule DSLs, a clear grammar usually produces better diagnostics and reduces cases where the parser reads far into a branch before discovering it was the wrong one.
 
-## 9. FIRST và FOLLOW trong parser dự đoán
+## 9. FIRST and FOLLOW in Predictive Parsers
 
-FIRST và FOLLOW là các tập dùng trong phân tích cú pháp dự đoán, đặc biệt với grammar LL(1). Chúng giúp xác định token nào có thể bắt đầu một cấu trúc và token nào có thể xuất hiện ngay sau cấu trúc đó.
+FIRST and FOLLOW are sets used in predictive parsing, particularly with LL(1) grammars. They help determine which tokens can begin a construct and which tokens can appear immediately after that construct.
 
 ### 9.1. FIRST
 
-`FIRST(X)` là tập terminal có thể xuất hiện đầu tiên trong chuỗi được sinh từ ký hiệu X. Nếu X có thể sinh chuỗi rỗng, FIRST còn chứa epsilon.
+`FIRST(X)` is the set of terminals that can appear first in a string derived from symbol X. If X can derive the empty string, FIRST also contains epsilon.
 
-Ví dụ:
+Example:
 
 ```text
 Statement -> VariableDecl | IfStatement | ExprStatement
@@ -455,31 +455,31 @@ IfStatement -> "if" "(" Expression ")" Block
 ExprStatement -> Expression ";"
 ```
 
-`FIRST(VariableDecl)` chứa `LET`; `FIRST(IfStatement)` chứa `IF`. Nếu `FIRST(ExprStatement)` có thể bắt đầu bằng `IDENTIFIER`, `NUMBER`, `STRING`, `(` hoặc các toán tử một ngôi, parser có thể dùng token hiện tại để chọn nhánh.
+`FIRST(VariableDecl)` contains `LET`; `FIRST(IfStatement)` contains `IF`. If `FIRST(ExprStatement)` can begin with `IDENTIFIER`, `NUMBER`, `STRING`, `(`, or unary operators, the parser can use the current token to choose the branch.
 
 ### 9.2. FOLLOW
 
-`FOLLOW(A)` là tập terminal có thể xuất hiện ngay sau một lần xuất hiện của nonterminal A trong một dẫn xuất hợp lệ. FOLLOW giúp quyết định khi nào một cấu trúc nullable hoặc danh sách lặp đã kết thúc.
+`FOLLOW(A)` is the set of terminals that can appear immediately after an occurrence of nonterminal A in a valid derivation. FOLLOW helps decide when a nullable construct or repetition list has ended.
 
-Ví dụ, trong:
+For example, in:
 
 ```text
 Block -> "{" Statement* "}"
 ```
 
-parser tiếp tục đọc `Statement` cho đến khi gặp `RIGHT_BRACE` hoặc EOF bất thường. `RIGHT_BRACE` là token đánh dấu kết thúc danh sách statement trong block.
+the parser keeps reading `Statement`s until encountering `RIGHT_BRACE` or an unexpected EOF. `RIGHT_BRACE` is the token marking the end of the statement list in the block.
 
-### 9.3. Điều kiện chọn nhánh LL(1)
+### 9.3. LL(1) branch selection condition
 
-Với các lựa chọn `A -> alpha | beta`, parser LL(1) cần phân biệt được các nhánh bằng một token lookahead. Về trực giác, các tập FIRST của những nhánh phải không xung đột; nếu một nhánh có thể sinh epsilon, FOLLOW của A cũng tham gia quyết định.
+For alternatives `A -> alpha | beta`, an LL(1) parser must be able to distinguish branches using a single lookahead token. Intuitively, the FIRST sets of the branches must not conflict; if a branch can derive epsilon, FOLLOW of A also participates in the decision.
 
-Nếu các tập lựa chọn xung đột, grammar có thể cần left factoring, loại bỏ đệ quy trái hoặc dùng lookahead nhiều hơn. Không phải mọi grammar đều có thể trở thành LL(1) mà không thay đổi hình thức hoặc giới hạn cú pháp.
+If the choice sets conflict, the grammar may require left factoring, left-recursion elimination, or more lookahead. Not every grammar can become LL(1) without changing its form or restricting its syntax.
 
-## 10. Tạo AST ngay trong quá trình phân tích
+## 10. Building the AST During Parsing
 
-Recursive descent parser thường tạo AST node khi một hàm hoàn thành việc phân tích cấu trúc. Điều này giúp parser vừa xác nhận cú pháp vừa xây dựng biểu diễn cho các bước semantic analysis.
+A recursive descent parser typically creates an AST node when a function finishes parsing a construct. This lets the parser simultaneously validate syntax and build the representation for semantic analysis steps.
 
-Ví dụ node biểu thức:
+Example expression nodes:
 
 ```text
 Expr
@@ -491,7 +491,7 @@ Expr
 └── Call(callee, arguments)
 ```
 
-Parser của phép cộng có thể tạo `Binary` như sau:
+The addition parser can create `Binary` like this:
 
 ```text
 parseTerm():
@@ -503,19 +503,19 @@ parseTerm():
     return expr
 ```
 
-AST lưu cấu trúc ngữ nghĩa cần thiết; các chi tiết như khoảng trắng có thể không được giữ. Nếu formatter hoặc IDE cần bảo toàn văn bản gốc, parser có thể lưu source span hoặc dùng CST/token stream song song.
+The AST stores necessary semantic structure; details such as whitespace may be omitted. If a formatter or IDE must preserve the original text, the parser can retain source spans or maintain a CST/token stream alongside it.
 
-### 10.1. Gắn vị trí nguồn
+### 10.1. Attaching source locations
 
-Mỗi token thường có source span gồm tệp, offset, dòng và cột. Khi tạo node, parser có thể kết hợp span của token đầu và token cuối để node biết nó đến từ đoạn nào trong mã nguồn.
+Each token usually carries a source span with file, offset, line, and column. When creating a node, the parser can combine the spans of the first and last tokens so the node knows which slice of source code it came from.
 
-Thông tin này giúp diagnostic chỉ đúng biểu thức lỗi, giúp IDE chọn vùng văn bản và giúp các công cụ refactoring liên kết node với mã nguồn.
+This information helps diagnostics point to the exact erroneous expression, helps IDEs highlight text ranges, and helps refactoring tools link nodes back to source code.
 
-Với Unicode, offset byte, code unit và cột hiển thị có thể khác nhau. Lexer, parser và editor cần thống nhất cách biểu diễn vị trí.
+With Unicode, byte offsets, code units, and display columns can differ. Lexer, parser, and editor must agree on how positions are represented.
 
-## 11. Ví dụ parser biểu thức hoàn chỉnh hơn
+## 11. A More Complete Expression Parser Example
 
-Giả sử DSL hỗ trợ số, tên, ngoặc, toán tử một ngôi, nhân/chia và cộng/trừ. Grammar:
+Suppose a DSL supports numbers, names, parentheses, unary operators, multiplication/division, and addition/subtraction. Grammar:
 
 ```text
 Expression -> Term
@@ -525,7 +525,7 @@ Unary      -> ("-" | "!") Unary | Primary
 Primary    -> NUMBER | IDENTIFIER | "(" Expression ")"
 ```
 
-Mã giả:
+Pseudocode:
 
 ```text
 parseExpression():
@@ -566,52 +566,52 @@ parsePrimary():
     raise ParseError("Expected expression", peek().span)
 ```
 
-Với biểu thức `-2 + 3 * (4 - 1)`, parser tạo cây tương ứng với unary minus ở nhánh trái, phép nhân ở nhánh phải của phép cộng, và biểu thức trong ngoặc được phân tích độc lập. Cây phản ánh đúng precedence mà grammar quy định.
+For the expression `-2 + 3 * (4 - 1)`, the parser builds a tree with unary minus on the left branch of addition, multiplication on the right branch, and the parenthesized expression parsed independently. The tree accurately reflects the precedence specified by the grammar.
 
-## 12. Đệ quy và giới hạn độ sâu
+## 12. Recursion and Depth Limits
 
-Recursive descent sử dụng call stack của ngôn ngữ triển khai. Cấu trúc lồng nhau sâu có thể tạo nhiều lời gọi đệ quy:
+Recursive descent uses the call stack of the implementation language. Deeply nested structures can generate many recursive calls:
 
 ```text
 ((((((((value))))))))
 ```
 
-Hoặc biểu thức một ngôi dài:
+Or long unary chains:
 
 ```text
 !!!!!!!!!!!!!!!!enabled
 ```
 
-Với đầu vào quá sâu, parser có thể tràn stack. DSL nhận mã nguồn không đáng tin cậy cần cân nhắc giới hạn độ sâu, chuyển một số vòng lặp đệ quy thành vòng lặp thông thường hoặc dùng stack tường minh.
+With excessively deep inputs, the parser can overflow the stack. DSLs accepting untrusted source code should consider depth limits, converting certain recursive loops into regular loops, or using an explicit stack.
 
-Không phải mọi cấu trúc lồng đều cần đệ quy. Danh sách câu lệnh, tham số hoặc toán tử kết hợp trái thường có thể được xử lý bằng vòng lặp. Đệ quy phù hợp tự nhiên với cấu trúc lồng như ngoặc, khối hoặc cây biểu thức.
+Not every nested structure requires recursion. Lists of statements, parameters, or left-associative operators can usually be handled iteratively. Recursion fits naturally with nested constructs like parentheses, blocks, or expression trees.
 
-## 13. Xử lý và phục hồi lỗi cú pháp
+## 13. Syntax Error Handling and Recovery
 
-Parser cần phát hiện lỗi và cung cấp thông báo đủ rõ để người dùng sửa. Một parser chỉ dừng ở lỗi đầu tiên có thể phù hợp với compiler đơn giản, nhưng IDE thường cần tiếp tục phân tích để hiển thị nhiều lỗi trong cùng lần mở tệp.
+The parser needs to detect errors and give clear enough messages for users to fix them. A parser that stops at the first error may suffice for a simple compiler, but IDEs usually need to continue parsing to display multiple errors in a single file pass.
 
-### 13.1. Báo lỗi tại điểm mong đợi
+### 13.1. Reporting errors at the expected point
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 let total price * quantity;
 ```
 
-Parser đang chờ `=` sau tên biến nhưng gặp `price`. Diagnostic có thể là:
+The parser is waiting for `=` after the variable name but encounters `price`. A diagnostic can be:
 
 ```text
 Expected "=" after variable name "total".
 Found identifier "price" at line 1, column 11.
 ```
 
-Thông báo nên nêu token mong đợi, token thực tế và vị trí. Tránh chỉ báo lỗi chung chung như “invalid syntax” nếu có thể cung cấp ngữ cảnh.
+Messages should state the expected token, actual token, and position. Avoid generic errors like "invalid syntax" whenever context can be provided.
 
 ### 13.2. Panic-mode synchronization
 
-Một kỹ thuật phục hồi phổ biến là bỏ qua token cho đến khi gặp điểm đồng bộ (synchronization token) như dấu chấm phẩy, dấu đóng khối hoặc từ khóa mở đầu khai báo tiếp theo.
+A common recovery technique is skipping tokens until encountering a synchronization token such as a semicolon, block closer, or keyword starting the next declaration.
 
-Ví dụ:
+Example:
 
 ```text
 synchronize():
@@ -624,19 +624,19 @@ synchronize():
         advance()
 ```
 
-Ý tưởng là bỏ qua phần có khả năng đã hỏng cho đến một ranh giới mà parser có thể tiếp tục. Bộ token đồng bộ cần phù hợp với grammar DSL; dùng quá rộng có thể bỏ mất cấu trúc hợp lệ, dùng quá hẹp có thể khiến parser tiếp tục ở sai vị trí.
+The idea is to skip the likely damaged portion until reaching a boundary where the parser can resume. The synchronization token set must match the DSL grammar; too broad a set can skip valid constructs, while too narrow a set can make the parser resume at the wrong position.
 
-### 13.3. Error node
+### 13.3. Error nodes
 
-Parser dành cho IDE có thể tạo `ErrorExpression` hoặc `ErrorStatement` để giữ cấu trúc phần còn lại. Các bước sau phải biết cách xử lý node lỗi và tránh phát sinh hàng loạt lỗi thứ cấp gây nhiễu.
+An IDE-oriented parser can create `ErrorExpression` or `ErrorStatement` nodes to preserve the remaining structure. Subsequent stages must know how to handle error nodes and avoid generating a cascade of noisy secondary errors.
 
-### 13.4. Không che giấu lỗi cú pháp bằng giá trị mặc định
+### 13.4. Do not mask syntax errors with default values
 
-Không nên tự tạo giá trị mặc định cho token bắt buộc bị thiếu nếu việc đó làm chương trình có nghĩa khác. Ví dụ, thiếu biểu thức sau `=` không nên tự biến thành số 0. Có thể tạo error node để tiếp tục phân tích, nhưng phải giữ trạng thái lỗi rõ ràng.
+Do not automatically invent a default value for a missing required token if doing so alters the program's meaning. For example, a missing expression after `=` should not silently become `0`. You can create an error node to continue parsing, while keeping the error state explicit.
 
-## 14. Recursive descent có backtracking
+## 14. Recursive Descent with Backtracking
 
-Trong một số grammar, parser không thể quyết định nhánh ngay bằng token hiện tại. Một cách là lưu vị trí, thử phân tích một nhánh, rồi quay lại nếu thất bại.
+In some grammars, the parser cannot decide on a branch immediately from the current token. One approach is saving the position, trying to parse a branch, and rewinding if it fails.
 
 ```text
 tryAlternativeA():
@@ -647,53 +647,53 @@ tryAlternativeA():
     return parseAlternativeB()
 ```
 
-Backtracking có thể giúp xử lý grammar phức tạp, nhưng cần chú ý:
+Backtracking can help handle complex grammars, but note:
 
-- Parser phải khôi phục đầy đủ trạng thái khi thử thất bại, không chỉ vị trí token nếu còn thay đổi symbol table hoặc diagnostic.
-- Nhiều nhánh có tiền tố chung có thể khiến cùng một đoạn token bị phân tích lặp lại.
-- Trong trường hợp xấu, thời gian có thể tăng rất nhanh.
-- Diagnostic từ nhánh thử thất bại cần được quản lý để không báo lỗi giả khi một nhánh khác thành công.
+- The parser must fully restore state when a trial fails, not only the token position if symbol tables or diagnostics were also modified.
+- Multiple branches sharing common prefixes can cause the same token segment to be parsed repeatedly.
+- In the worst case, runtime can grow very rapidly.
+- Diagnostics from failed trial branches must be managed so false errors are not reported when another branch succeeds.
 
-Với DSL có grammar do nhóm thiết kế kiểm soát, thường nên giảm nhu cầu backtracking bằng left factoring và quy tắc lookahead rõ ràng.
+For DSLs whose grammar is controlled by the design team, it is usually better to reduce backtracking via left factoring and clear lookahead rules.
 
-### 14.1. Recursive descent dự đoán so với parser backtracking
+### 14.1. Predictive recursive descent vs. backtracking parser
 
-| Đặc điểm | Predictive recursive descent | Recursive descent có backtracking |
+| Feature | Predictive recursive descent | Recursive descent with backtracking |
 |---|---|---|
-| Chọn nhánh | Dựa trên lookahead và grammar đã chuẩn bị | Thử nhánh rồi quay lại nếu thất bại |
-| Grammar | Thường LL(1) hoặc LL(k) phù hợp | Có thể xử lý một số grammar khó dự đoán hơn |
-| Hiệu năng | Thường dễ dự đoán, tuyến tính với grammar phù hợp | Có thể lặp phân tích và tăng chi phí |
-| Độ phức tạp triển khai | Cần chuẩn hóa grammar và bảng lựa chọn rõ | Cần quản lý trạng thái và lỗi khi quay lui |
-| Ứng dụng | DSL có cú pháp được thiết kế chủ động | Grammar linh hoạt hoặc thử nghiệm, khi backtracking có kiểm soát |
+| Branch selection | Based on lookahead and prepared grammar | Tries branch and rewinds on failure |
+| Grammar | Usually suitable LL(1) or LL(k) | Can handle some harder-to-predict grammars |
+| Performance | Usually predictable, linear for suitable grammars | Can re-parse and increase cost |
+| Implementation complexity | Requires normalizing grammar and clear selection tables | Requires managing state and errors during backtracking |
+| Application | DSLs with intentionally designed syntax | Flexible or experimental grammars, with controlled backtracking |
 
-## 15. Pratt parsing và precedence climbing
+## 15. Pratt Parsing and Precedence Climbing
 
-Khi biểu thức có nhiều toán tử, một cách khác để triển khai parser top-down là Pratt parsing hoặc precedence climbing. Chúng thường được dùng cùng phong cách recursive descent nhưng tổ chức phân tích biểu thức dựa trên độ ưu tiên của toán tử thay vì tạo một hàm riêng cho từng tầng precedence.
+When expressions have many operators, another way to implement a top-down parser is Pratt parsing or precedence climbing. They are often used alongside recursive descent style but organize expression parsing around operator precedence rather than creating a separate function for every precedence layer.
 
-### 15.1. Ý tưởng precedence climbing
+### 15.1. Precedence climbing idea
 
-Parser nhận một mức precedence tối thiểu. Nó phân tích toán hạng đầu, sau đó tiếp tục đọc toán tử nếu precedence của toán tử đủ cao. Toán hạng phải được phân tích với mức precedence tương ứng để bảo đảm cách nhóm.
+The parser takes a minimum precedence level. It parses the first operand, then keeps reading operators as long as the operator's precedence is high enough. The right operand is parsed with the corresponding precedence threshold to ensure proper grouping.
 
-Ví dụ, với `2 + 3 * 4`, parser xử lý `*` ở mức ưu tiên cao hơn `+`, nên cây vẫn là `2 + (3 * 4)`.
+For example, with `2 + 3 * 4`, the parser handles `*` at higher precedence than `+`, so the tree remains `2 + (3 * 4)`.
 
 ### 15.2. Pratt parser
 
-Pratt parser dùng các hàm xử lý token ở vị trí prefix và infix. Ví dụ, dấu `-` ở đầu biểu thức có thể là toán tử một ngôi; dấu `-` sau một biểu thức có thể là toán tử trừ hai ngôi.
+A Pratt parser uses handler functions for tokens in prefix and infix positions. For instance, `-` at the start of an expression can be a unary operator; `-` after an expression can be a binary subtraction operator.
 
-| Vị trí | Ví dụ | Vai trò |
+| Position | Example | Role |
 |---|---|---|
-| Prefix | `-amount` | Phân tích toán tử một ngôi |
-| Infix | `a - b` | Phân tích phép trừ hai ngôi |
-| Call/postfix | `calculate(x)` | Gọi hàm sau biểu thức callee |
-| Member access | `order.total` | Truy cập thuộc tính sau biểu thức |
+| Prefix | `-amount` | Parses unary operator |
+| Infix | `a - b` | Parses binary subtraction |
+| Call/postfix | `calculate(x)` | Calls function after callee expression |
+| Member access | `order.total` | Accesses property after expression |
 
-Pratt parsing thường gọn khi DSL có nhiều toán tử và cú pháp hậu tố. Tuy nhiên, recursive descent phân tầng precedence vẫn là lựa chọn dễ hiểu và đủ tốt cho nhiều DSL nhỏ hoặc vừa.
+Pratt parsing is often concise when a DSL has many operators and postfix syntax. However, layered-precedence recursive descent remains an understandable and sufficient choice for many small or medium DSLs.
 
-## 16. Phân tích cú pháp danh sách và dấu phân cách
+## 16. Parsing Lists and Delimiters
 
-DSL thường có danh sách tham số, thuộc tính, phần tử hoặc câu lệnh. Recursive descent xử lý chúng bằng vòng lặp cho đến khi gặp dấu kết thúc.
+DSLs frequently have lists of parameters, properties, elements, or statements. Recursive descent processes them with a loop until encountering the closing delimiter.
 
-Ví dụ grammar:
+Example grammar:
 
 ```text
 Arguments -> Expression ("," Expression)* | epsilon
@@ -712,7 +712,7 @@ parseArguments():
     return args
 ```
 
-Khi gọi hàm, parser có thể dùng:
+When parsing a function call, the parser can do:
 
 ```text
 parseCall():
@@ -722,66 +722,66 @@ parseCall():
     return Call(callee, args)
 ```
 
-Grammar cần quyết định có cho phép dấu phẩy cuối hay không. Nếu cho phép, parser cần xử lý trường hợp dấu phẩy ngay trước `RIGHT_PAREN`; nếu không, trường hợp đó phải tạo diagnostic.
+The grammar must decide whether trailing commas are permitted. If allowed, the parser needs to handle a comma right before `RIGHT_PAREN`; if not, that case must produce a diagnostic.
 
-## 17. Những vấn đề đặc thù khi xây dựng parser cho DSL
+## 17. DSL-Specific Considerations When Building a Parser
 
-### 17.1. Keyword và identifier
+### 17.1. Keywords and identifiers
 
-Lexer thường phân loại từ khóa như `entity`, `rule`, `when`, `then` thành token riêng. Nếu DSL cho phép dùng từ khóa làm tên trong một số ngữ cảnh, grammar cần quy định rõ hoặc cung cấp cơ chế escape identifier.
+The lexer typically classifies keywords like `entity`, `rule`, `when`, and `then` as distinct tokens. If the DSL allows using keywords as names in certain contexts, the grammar must state that explicitly or provide an identifier escaping mechanism.
 
-### 17.2. Cú pháp khai báo và cú pháp biểu thức
+### 17.2. Declaration syntax vs. expression syntax
 
-Một DSL có thể dùng tên ở đầu câu lệnh để bắt đầu khai báo hoặc biểu thức. Nếu hai cấu trúc có tiền tố giống nhau, parser cần lookahead hoặc grammar factoring để tránh chọn nhầm.
+A DSL may allow a name at the start of a statement to begin either a declaration or an expression. If both constructs share a prefix, the parser needs lookahead or grammar factoring to avoid choosing incorrectly.
 
-### 17.3. Kiểu dữ liệu và generic
+### 17.3. Data types and generics
 
-Các kiểu như `List<Order>` có dấu `<` và `>` cũng được dùng làm toán tử so sánh. Parser có thể cần ngữ cảnh hoặc quy tắc grammar để phân biệt dấu này trong khai báo kiểu và biểu thức.
+Types like `List<Order>` contain `<` and `>`, which are also used as comparison operators. The parser may need context or grammar rules to distinguish these tokens in type declarations versus expressions.
 
-### 17.4. Ngữ cảnh đặc biệt
+### 17.4. Context-specific constructs
 
-Một số DSL có cú pháp chỉ hợp lệ bên trong `rule`, `workflow` hoặc `entity`. Parser có thể nhận diện cấu trúc cú pháp trước, còn semantic analyzer kiểm tra việc dùng đúng ngữ cảnh. Không nên nhồi quá nhiều quy tắc miền vào parser nếu chúng thuộc semantic validation.
+Some DSLs have syntax valid only inside `rule`, `workflow`, or `entity`. The parser can recognize the syntactic construct first, while the semantic analyzer validates proper context usage. Avoid stuffing excessive domain rules into the parser if they belong to semantic validation.
 
-### 17.5. Unicode và source location
+### 17.5. Unicode and source locations
 
-Lexer phải giải mã văn bản trước khi parser nhận token. Source span của token cần được giữ để parser báo lỗi đúng vị trí, đặc biệt với ký tự nhiều byte hoặc ký tự ngoài BMP. Parser nên dựa vào token kind, không so sánh trực tiếp chuỗi byte của tệp nguồn.
+The lexer must decode text before the parser receives tokens. Token source spans should be preserved so the parser reports errors at the right positions, especially with multi-byte characters or characters outside the BMP. The parser should rely on token kinds rather than comparing raw byte sequences of the source file directly.
 
-## 18. Độ phức tạp và hiệu năng
+## 18. Complexity and Performance
 
-Với predictive recursive descent và grammar phù hợp, mỗi token thường được tiêu thụ một số lần hằng định. Thời gian phân tích thường là O(n) theo số token. Bộ nhớ phụ thuộc AST được tạo và độ sâu lời gọi đệ quy.
+With predictive recursive descent and a suitable grammar, each token is usually consumed a constant number of times. Parsing time is typically O(n) in the number of tokens. Memory depends on the constructed AST and recursive call depth.
 
-Các yếu tố ảnh hưởng:
+Affecting factors:
 
-- Số token đầu vào.
-- Độ sâu cấu trúc lồng nhau.
-- Số lượng lookahead cần thiết.
-- Backtracking và số lần thử lại nhánh.
-- Chi phí tạo AST node và giữ source span.
-- Cách xử lý lỗi và phục hồi.
+- Number of input tokens.
+- Depth of nested constructs.
+- Amount of lookahead required.
+- Backtracking and number of retried branches.
+- Cost of creating AST nodes and maintaining source spans.
+- Error handling and recovery approach.
 
-Với đầu vào có cấu trúc lồng sâu, độ sâu stack có thể tăng theo chiều sâu cú pháp. Với backtracking, thời gian có thể tăng đáng kể trong trường hợp xấu. Nếu DSL xử lý tệp lớn hoặc đầu vào không đáng tin cậy, nên giới hạn kích thước và độ sâu, đồng thời tránh grammar có nhiều nhánh mơ hồ.
+With deeply nested input, stack depth can grow with syntactic depth. With backtracking, runtime can grow substantially in worst-case scenarios. If the DSL handles large files or untrusted input, limit size and depth, and avoid grammars with many ambiguous branches.
 
-## 19. Quy trình phát triển recursive descent parser
+## 19. Workflow for Developing a Recursive Descent Parser
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. Xác định các cấu trúc DSL cần hỗ trợ và viết grammar cho chúng.
-2. Phân biệt terminal, nonterminal, token và ký hiệu bắt đầu.
-3. Kiểm tra grammar có đệ quy trái hoặc tiền tố chung gây khó chọn nhánh không.
-4. Loại bỏ đệ quy trái và áp dụng left factoring khi cần.
-5. Xác định precedence, associativity và lookahead của biểu thức.
-6. Viết hàm parser cho từng nhóm nonterminal.
-7. Tạo AST node tại những điểm hoàn thành cấu trúc.
-8. Giữ source span để phục vụ diagnostics và IDE.
-9. Quy định cách phát hiện lỗi và đồng bộ để tiếp tục phân tích.
-10. Kết nối parser với semantic analysis và kiểm tra kiểu.
+1. Identify the DSL constructs to support and write a grammar for them.
+2. Distinguish terminals, nonterminals, tokens, and the start symbol.
+3. Check the grammar for left recursion or common prefixes that hinder branch selection.
+4. Eliminate left recursion and apply left factoring where needed.
+5. Define precedence, associativity, and lookahead for expressions.
+6. Write parser functions for each group of nonterminals.
+7. Build AST nodes at points where constructs complete.
+8. Preserve source spans for diagnostics and IDEs.
+9. Define how errors are detected and synchronized to continue parsing.
+10. Connect the parser to semantic analysis and type checking.
 
-Không cần chuyển mọi grammar thành LL(1) bằng mọi giá. Mục tiêu là chọn một grammar dễ hiểu, có hành vi xác định và phù hợp với cách triển khai. Nếu grammar cần parser generator hoặc kỹ thuật khác, cũng nên cân nhắc thay vì ép recursive descent.
+You do not have to force every grammar into LL(1) at all costs. The goal is to choose a grammar that is easy to understand, deterministic in behavior, and suited to the implementation. If the grammar calls for a parser generator or another technique, consider that rather than forcing recursive descent.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Recursive descent là kỹ thuật top-down trong đó các hàm parser tương ứng với các quy tắc grammar và gọi nhau để phân tích cấu trúc lồng nhau. Nó phù hợp với nhiều DSL vì dễ đọc, dễ kiểm soát và có thể tạo AST trực tiếp trong quá trình phân tích.
+Recursive descent is a top-down technique in which parser functions correspond to grammar rules and call each other to analyze nested structures. It fits many DSLs because it is readable, easy to control, and can build ASTs directly during parsing.
 
-Để parser hoạt động đúng, grammar cần được thiết kế phù hợp: xử lý đệ quy trái, tách tiền tố chung, xác định lookahead, precedence và associativity. Các hàm tiện ích như `peek`, `match`, `consume` giúp quản lý token nhất quán; source span và chiến lược phục hồi lỗi giúp parser thân thiện hơn với người dùng.
+For the parser to work correctly, the grammar must be properly designed: handle left recursion, factor common prefixes, and specify lookahead, precedence, and associativity. Helper functions like `peek`, `match`, and `consume` keep token management consistent; source spans and error recovery strategies make the parser friendlier for users.
 
-Với DSL có cú pháp vừa phải, recursive descent thường là lựa chọn cân bằng giữa tính đơn giản và khả năng mở rộng. Khi biểu thức có nhiều toán tử, có thể kết hợp với precedence climbing hoặc Pratt parsing. Điều quan trọng là grammar và semantics phải rõ ràng để cùng một chuỗi token luôn tạo ra cấu trúc cú pháp mà người viết mong đợi.
+For DSLs with moderate syntax, recursive descent is often a balanced choice between simplicity and extensibility. When expressions involve many operators, it can be combined with precedence climbing or Pratt parsing. What matters is that the grammar and semantics are clear so the same token sequence always produces the syntactic structure the author expects.

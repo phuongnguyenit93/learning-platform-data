@@ -1,23 +1,23 @@
-# Terraform Alibaba Cloud provider và cấu hình xác thực
+# Terraform Alibaba Cloud Provider and Authentication Configuration
 
-## 1. Mục tiêu học tập và bối cảnh
+## 1. Learning Objectives and Context
 
-Khi triển khai VPC, ECS, OSS, RDS hoặc ACK trên Alibaba Cloud bằng thao tác tay, các môi trường dev, staging và production có thể khác nhau khó kiểm soát. **Infrastructure as Code (IaC)** giúp mô tả trạng thái hạ tầng mong muốn bằng mã, đưa thay đổi qua review và áp dụng lặp lại. **Terraform** là công cụ IaC khai báo; **Alibaba Cloud provider** là plugin giúp Terraform đọc và thao tác các tài nguyên thông qua Alibaba Cloud APIs.
+When provisioning VPC, ECS, OSS, RDS, or ACK manually on Alibaba Cloud, dev, staging, and production environments quickly drift in ways that are hard to control. **Infrastructure as Code (IaC)** describes desired infrastructure state in code, routes changes through review, and applies them repeatably. **Terraform** is a declarative IaC tool; the **Alibaba Cloud provider** is the plugin that enables Terraform to read and manage resources through Alibaba Cloud APIs.
 
-Bài này thuộc chương **IaC và tự động hóa** của module `CLOUD_PROVIDERS_ALIBABA`, liên hệ với việc thiết kế hạ tầng an toàn, mở rộng được, có giám sát và quản lý chi phí trên Alibaba Cloud. Trọng tâm là **khai báo provider, kiểm soát phiên bản, lựa chọn region và cấu hình danh tính xác thực** trước khi quản lý hạ tầng thực tế.
+This lesson belongs to the **IaC and Automation** chapter of the `CLOUD_PROVIDERS_ALIBABA` module, connecting to designing secure, scalable, observable, and cost-controlled infrastructure on Alibaba Cloud. The core focus is **declaring the provider, pinning versions, choosing regions, and configuring authentication identities** before managing live infrastructure.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt Terraform Core, provider, resource, data source, backend và state.
-2. Khai báo `aliyun/alicloud` trong `required_providers` và kiểm soát version.
-3. Cấu hình xác thực qua môi trường, profile, ECS instance RAM role, AssumeRole/STS và OIDC.
-4. Thiết kế quyền RAM tối thiểu cho local development và CI/CD.
-5. Viết cấu hình Terraform tạo VPC/vSwitch và thực hiện chu trình `init → validate → plan → apply`.
-6. Tách quyền provider khỏi quyền backend lưu state trên OSS, xác định rủi ro lộ secret và xử lý lỗi xác thực.
+1. Distinguish Terraform Core, provider, resource, data source, backend, and state.
+2. Declare `aliyun/alicloud` in `required_providers` and pin its version.
+3. Configure authentication via environment variables, shared profiles, ECS instance RAM roles, AssumeRole/STS, and OIDC.
+4. Design least-privilege RAM permissions for local development and CI/CD.
+5. Write a Terraform configuration to provision a VPC/vSwitch and run the `init → validate → plan → apply` cycle.
+6. Separate provider permissions from OSS state backend permissions, identify secret-leakage risks, and troubleshoot authentication errors.
 
-**Lưu ý:** ví dụ triển khai sử dụng tài khoản/region lab có quyền phù hợp. Chỉ chạy `apply` hoặc `destroy` với tài nguyên được phép và đã xem trước kế hoạch thay đổi.
+**Note:** Deployment examples assume a lab account/region with appropriate permissions. Run `apply` or `destroy` only on authorized resources after reviewing the execution plan.
 
-## 2. Provider đứng ở đâu trong Terraform?
+## 2. Where Does the Provider Fit in Terraform?
 
 ```mermaid
 flowchart LR
@@ -29,23 +29,23 @@ flowchart LR
     F --> G[VPC, ECS, OSS, RDS, ACK...]
 ```
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| **Terraform Core** | Đọc mã HCL, xác định thay đổi và thứ tự phụ thuộc | `terraform plan` |
-| **Provider** | Kết nối API của nền tảng và quản lý schema tài nguyên | `aliyun/alicloud` |
-| **Resource** | Đối tượng Terraform quản lý vòng đời tạo/sửa/xóa | `alicloud_vpc` |
-| **Data source** | Đọc trạng thái đối tượng có sẵn | `data "alicloud_zones"` |
-| **State** | Ánh xạ địa chỉ resource trong mã tới ID tài nguyên thật | `terraform.tfstate` |
-| **Backend** | Nơi lưu state và phối hợp truy cập state | Local hoặc OSS |
-| **RAM/STS/OIDC** | Cấp danh tính và giới hạn thao tác API | RAM role, OIDC federation |
+| **Terraform Core** | Reads HCL, resolves changes and dependency order | `terraform plan` |
+| **Provider** | Connects to platform APIs and manages resource schemas | `aliyun/alicloud` |
+| **Resource** | Object whose create/modify/delete lifecycle Terraform manages | `alicloud_vpc` |
+| **Data source** | Reads the state of existing objects | `data "alicloud_zones"` |
+| **State** | Maps resource addresses in code to real cloud resource IDs | `terraform.tfstate` |
+| **Backend** | Stores state and coordinates concurrent access | Local or OSS |
+| **RAM/STS/OIDC** | Supplies identity and limits API operations | RAM role, OIDC federation |
 
-Terraform so sánh **cấu hình mong muốn**, **state** và **trạng thái đọc từ API**. Bản kế hoạch `plan` đề xuất những gì sẽ tạo, cập nhật, thay thế hoặc xóa. `apply` thực thi các thao tác mà identity hiện tại có quyền làm.
+Terraform compares **desired configuration**, **state**, and **live state fetched from APIs**. `plan` proposes creations, updates, replacements, or deletions; `apply` executes operations permitted for the active identity.
 
-**Provider và backend xác thực độc lập:** provider cần quyền đọc/ghi tài nguyên Alibaba Cloud; backend OSS cần quyền đọc/ghi object state, và có thể cần quyền Tablestore để khóa state. Có quyền tạo VPC chưa đồng nghĩa có quyền đọc bucket chứa state.
+**Provider and backend authenticate independently:** the provider needs permissions to read/write Alibaba Cloud resources; the OSS backend needs permissions to read/write state objects, plus Tablestore permissions if state locking is configured. Permission to create a VPC does not imply permission to read the state bucket.
 
-## 3. Khai báo đúng Alibaba Cloud provider
+## 3. Declaring the Alibaba Cloud Provider Properly
 
-Ví dụ file `versions.tf`:
+Example `versions.tf`:
 
 ```hcl
 terraform {
@@ -60,21 +60,21 @@ terraform {
 }
 ```
 
-Tên local của provider là `alicloud`; địa chỉ Registry là **`aliyun/alicloud`**. Định danh resource thường bắt đầu bằng `alicloud_`, chẳng hạn `alicloud_vpc`. Trong Terraform Registry, nhánh `2.3.0` đã được công bố vào tháng 11/2026; ràng buộc `~> 2.3.0` cho phép các bản vá trong dòng `2.3.x`. Đối với dự án đã dùng provider nhánh 1.x, phải xem changelog và hướng dẫn migration trước khi nâng lên 2.x.
+The local provider name is `alicloud`; its Registry source address is **`aliyun/alicloud`**. Resource type names typically start with `alicloud_`, such as `alicloud_vpc`. On the Terraform Registry, the `2.3.0` release line was published in November 2026; the constraint `~> 2.3.0` permits patch releases within `2.3.x`. For projects still on the `1.x` provider branch, review changelogs and migration guides before upgrading to `2.x`.
 
-Không nên dùng phiên bản provider ngầm định, vì cấu hình có thể hoạt động khác nhau trên máy developer và CI. Sau `terraform init`, Terraform ghi bản provider/checksum đã chọn trong **`.terraform.lock.hcl`**. Thông thường nên đưa lockfile vào Git để cùng một mã được kiểm tra với cùng bộ plugin. Khi chủ động nâng cấp, dùng `terraform init -upgrade` rồi review thay đổi lockfile và `plan`.
+Avoid leaving the provider version unconstrained, or configurations may behave differently on developer laptops versus CI. After `terraform init`, Terraform records the resolved provider version and checksums in **`.terraform.lock.hcl`**. Typically, commit this lockfile to Git so everyone validates the same code against the same plugin set. When intentionally upgrading, run `terraform init -upgrade` and review both the lockfile diff and `plan`.
 
-| Lệnh | Ý nghĩa |
+| Command | Meaning |
 | --- | --- |
-| `terraform version` | Xem phiên bản Terraform và provider đã cài |
-| `terraform providers` | Kiểm tra provider mà root/child modules yêu cầu |
-| `terraform init` | Khởi tạo backend, tải provider, dùng lockfile nếu phù hợp |
-| `terraform init -upgrade` | Chủ động cho phép nâng provider trong version constraint |
-| `terraform validate` | Kiểm tra syntax/schema, không bảo đảm API và quyền sẽ thành công |
+| `terraform version` | Show installed Terraform and provider versions |
+| `terraform providers` | Inspect providers required by root and child modules |
+| `terraform init` | Initialize backend, download providers, honor lockfile |
+| `terraform init -upgrade` | Explicitly upgrade providers within version constraints |
+| `terraform validate` | Check syntax/schema; does not guarantee API or permission success |
 
-## 4. Region, zone và provider alias
+## 4. Regions, Zones, and Provider Aliases
 
-File `provider.tf`:
+`provider.tf`:
 
 ```hcl
 variable "region" {
@@ -88,9 +88,9 @@ provider "alicloud" {
 }
 ```
 
-Region như `ap-southeast-1` chứa nhiều zone. VSwitch và một số dịch vụ nằm trong zone cụ thể; không mặc nhiên suy ra zone từ region. Trong tài liệu provider hiện hành, nếu không đặt `region` trong provider hoặc environment, có thể dùng giá trị mặc định `cn-beijing`. **Luôn đặt region rõ ràng** để không tạo resource nhầm khu vực.
+A region such as `ap-southeast-1` contains multiple availability zones. vSwitches and certain services live inside specific zones; never assume a zone name implicitly from the region. Under current provider docs, omitting `region` in both provider and environment may fall back to `cn-beijing`. **Always specify the region explicitly** so resources are never provisioned in the wrong geography.
 
-Nếu cần sử dụng nhiều region:
+When targeting multiple regions:
 
 ```hcl
 provider "alicloud" {
@@ -114,38 +114,38 @@ resource "alicloud_vpc" "backup" {
 }
 ```
 
-Không khai báo `provider =` thì resource dùng cấu hình mặc định; `provider = alicloud.backup` buộc dùng alias. Mỗi cấu hình alias có thể cần role/account riêng nếu quản lý đa tài khoản. Với child module, truyền provider mapping tường minh và khai báo `configuration_aliases` khi module thật sự dùng alias. Không nên dựa vào profile “đang đăng nhập” mà không ghi rõ region và mục tiêu triển khai.
+Resources without `provider =` use the default configuration; `provider = alicloud.backup` forces the aliased configuration. Each alias may also require its own role/account in multi-account topologies. For child modules, pass explicit provider mappings and declare `configuration_aliases` when a module truly uses aliases. Never rely on whichever CLI profile happens to be “logged in” without pinning region and target.
 
-## 5. Các cách xác thực được hỗ trợ
+## 5. Supported Authentication Methods
 
-Provider cần credential để ký API request. Theo tài liệu xác thực Alibaba Cloud hiện hành, các lựa chọn chính gồm:
+The provider needs credentials to sign API requests. Per current Alibaba Cloud authentication documentation, the main options include:
 
-| Phương thức | Nguồn credential | Dùng trong hoàn cảnh nào? | Cân nhắc bảo mật |
+| Method | Credential source | When to use | Security considerations |
 | --- | --- | --- | --- |
-| AccessKey qua môi trường | RAM user hoặc STS AccessKey + secret + token | Lab local, runner có secret store | Không lưu vào Git/log, dùng quyền tối thiểu |
-| Shared profile | Alibaba Cloud CLI configuration/profile | Dev quản lý nhiều môi trường/account | Bảo vệ file profile, kiểm tra danh tính |
-| ECS instance RAM role | STS credential từ ECS instance metadata | Runner Terraform trên ECS | Bảo vệ runner/metadata, hạn chế quyền role |
-| AssumeRole | Identity nguồn assume RAM role đích qua STS | CI/CD, đa tài khoản | Trust policy, quyền STS và role policy |
-| OIDC AssumeRole | OIDC token đổi lấy credential tạm | ACK RRSA hoặc federated CI | Trust subject/audience, token file |
-| Credential URI | Dịch vụ credential riêng cấp token | Runner có broker nội bộ | Bảo vệ endpoint, token và transport |
-| Cloud Shell | Credential được nền tảng cấp theo session | Thực hành hoặc tác vụ ops | Kiểm tra identity/account trước apply |
+| Environment AccessKey | RAM user or STS AccessKey + secret + token | Local lab, runner with secret store | Never store in Git/logs; apply least privilege |
+| Shared profile | Alibaba Cloud CLI config/profile | Developers managing multiple envs/accounts | Protect profile file; verify caller identity |
+| ECS instance RAM role | STS credentials from ECS instance metadata | Terraform runner hosted on ECS | Harden runner/metadata; restrict role scope |
+| AssumeRole | Source identity assumes target RAM role via STS | CI/CD, cross-account setups | Audit trust policy, STS permission, target policy |
+| OIDC AssumeRole | OIDC token exchanged for temporary credentials | ACK RRSA or federated CI | Constrain trust subject/audience and token file |
+| Credential URI | Custom internal credential broker | Runners with internal token broker | Secure endpoint, token, and transport |
+| Cloud Shell | Session credentials issued by the platform | Practice or ad-hoc ops tasks | Verify identity/account before `apply` |
 
-**Ưu tiên trong production:** RAM role, AssumeRole hoặc OIDC thay cho AccessKey dài hạn. Credential tạm giảm thời gian hữu dụng nếu bị rò rỉ, nhưng không thay thế việc đặt quyền tối thiểu và kiểm soát người được phép chạy mã trên runner.
+**Production preference:** RAM roles, AssumeRole, or OIDC instead of long-lived AccessKeys. Temporary credentials shrink the exposure window if leaked, though they do not replace least-privilege policies or runner access controls.
 
-### 5.1. Thứ tự nguồn credential
+### 5.1. Credential Resolution Order
 
-Tài liệu Alibaba Cloud mô tả provider tìm cấu hình credential được khai báo trực tiếp trong provider trước, sau đó tới biến môi trường, shared configuration và những phương thức dự phòng tùy cấu hình. Vì vậy:
+Alibaba Cloud documentation states that the provider checks credentials configured directly in the `provider` block first, followed by environment variables, shared configuration, and fallback methods depending on setup. Consequently:
 
-- `access_key` và `secret_key` đặt trực tiếp trong provider có thể được ưu tiên so với environment.
-- Biến environment còn sót từ tài khoản khác có thể làm profile không hoạt động như kỳ vọng.
-- `ecs_role_name` chỉ có ý nghĩa khi Terraform chạy trong môi trường ECS có role gắn đúng.
-- Các cấu hình `assume_role` hoặc `assume_role_with_oidc` cần role/trust tương thích, không chỉ một AccessKey hay token bất kỳ.
+- `access_key` and `secret_key` placed directly in the `provider` block take precedence over environment variables.
+- Leftover environment variables from another account can silently override a configured `profile`.
+- `ecs_role_name` only applies when Terraform executes on an ECS instance with that role attached.
+- `assume_role` or `assume_role_with_oidc` requires compatible role/trust setup, not just any arbitrary key or token.
 
-Để tránh nhầm account, chọn **một phương thức xác thực chính trong mỗi runner/môi trường**, kiểm tra danh tính thực tế trước `apply` và không cấu hình dự phòng không cần thiết.
+To avoid operating on the wrong account, enforce **one primary authentication mechanism per runner/environment**, verify identity prior to `apply`, and avoid unnecessary fallback chains.
 
-## 6. Xác thực bằng biến môi trường
+## 6. Authenticating with Environment Variables
 
-Cấu hình provider chỉ chứa region:
+Keep the provider block limited to region:
 
 ```hcl
 provider "alicloud" {
@@ -153,15 +153,15 @@ provider "alicloud" {
 }
 ```
 
-Trên Linux/macOS, có thể khai báo biến trong session:
+On Linux/macOS, export variables in the shell session:
 
 ```bash
-# Chỉ là placeholder; lấy giá trị thật từ kho secret được phép.
+# Placeholders only; retrieve real values from an authorized secret store.
 export ALICLOUD_ACCESS_KEY="<ACCESS_KEY_ID>"
 export ALICLOUD_SECRET_KEY="<ACCESS_KEY_SECRET>"
 export ALICLOUD_REGION="ap-southeast-1"
 
-# Nếu dùng một bộ STS credential tạm, cần thêm token cùng session:
+# If using temporary STS credentials, also export the matching session token:
 # export ALICLOUD_SECURITY_TOKEN="<STS_TOKEN>"
 
 terraform init
@@ -169,14 +169,14 @@ terraform validate
 terraform plan
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 $env:ALICLOUD_ACCESS_KEY = "<ACCESS_KEY_ID>"
 $env:ALICLOUD_SECRET_KEY = "<ACCESS_KEY_SECRET>"
 $env:ALICLOUD_REGION = "ap-southeast-1"
 
-# Nếu dùng STS:
+# If using STS:
 # $env:ALICLOUD_SECURITY_TOKEN = "<STS_TOKEN>"
 
 terraform init
@@ -184,24 +184,24 @@ terraform validate
 terraform plan
 ```
 
-Các dấu `<...>` chỉ chỗ thay giá trị, **không phải credential thật**. Biến môi trường giảm nguy cơ commit secret trong HCL, nhưng vẫn có thể bị lộ qua process, shell history, debug log hoặc bản ghi CI. Nên inject từ secret manager và thu hồi token sau khi hoàn tất.
+Angle-bracketed tokens `<...>` mark placeholders, **not real credentials**. Environment variables reduce the risk of committing secrets in HCL, though they can still leak via process listings, shell history, debug logs, or CI transcripts. Inject them from a secret manager and revoke tokens afterward.
 
-Nếu dùng STS, phải dùng đồng bộ AccessKey ID, AccessKey secret và SecurityToken của cùng một phiên còn hạn. Trộn SecurityToken với AccessKey dài hạn khác có thể gây lỗi xác thực. Không dùng AccessKey của tài khoản root/main account để triển khai thông thường.
+When using STS, you must pair `AccessKeyId`, `AccessKeySecret`, and `SecurityToken` from the same unexpired session. Mixing a `SecurityToken` with a different long-lived AccessKey causes authentication failures. Never use root/main account AccessKeys for routine deployments.
 
-### 6.1. Phân biệt biến Terraform và biến provider
+### 6.1. Distinguishing Terraform Variables from Provider Variables
 
-`TF_VAR_region` truyền giá trị cho `var.region` trong HCL; `ALICLOUD_REGION` là biến provider có thể đọc trực tiếp. Tương tự, `ALICLOUD_ACCESS_KEY` là một nguồn xác thực provider, không cần khai báo `variable "access_key"` trong file Terraform.
+`TF_VAR_region` populates `var.region` in HCL, whereas `ALICLOUD_REGION` is read directly by the provider. Likewise, `ALICLOUD_ACCESS_KEY` supplies provider credentials directly without declaring `variable "access_key"` in Terraform files.
 
 ```bash
 export TF_VAR_region="ap-southeast-1"
 export ALICLOUD_REGION="ap-southeast-1"
 ```
 
-Không truyền secret qua `terraform plan -var="secret_key=..."` hoặc đưa vào `terraform.tfvars` chỉ vì dễ thao tác. Tham số CLI, plan/state và artifact chạy có thể chứa dữ liệu nhạy cảm. Thuộc tính `sensitive = true` che một số kết quả hiển thị, **không mã hóa state**.
+Never pass secrets via `terraform plan -var="secret_key=..."` or place them in `terraform.tfvars` for convenience. CLI arguments, plans, state files, and run artifacts can persist sensitive values. Setting `sensitive = true` masks selected terminal output, **it does not encrypt state**.
 
-## 7. Xác thực bằng shared profile
+## 7. Authenticating with a Shared Profile
 
-Alibaba Cloud CLI hỗ trợ nhiều credential profile, có thể sử dụng AK, STS, RAM role chain, CloudSSO hoặc các phương thức khác tùy phiên bản CLI/provider.
+Alibaba Cloud CLI supports multiple credential profiles using AK, STS, RAM role chains, CloudSSO, or other methods depending on CLI/provider version.
 
 ```hcl
 provider "alicloud" {
@@ -210,20 +210,20 @@ provider "alicloud" {
 }
 ```
 
-Hoặc, nếu phiên bản provider hỗ trợ, chọn qua biến môi trường:
+Or, where supported by the provider version, select via environment variable:
 
 ```bash
 export ALICLOUD_PROFILE="iac-lab"
 terraform plan
 ```
 
-Profile cần được cấu hình trước trong Alibaba Cloud CLI/shared credentials file và được bảo vệ quyền đọc. Không commit nội dung profile có AccessKey vào repository. Với CloudSSO/OAuth, cần hoàn tất luồng đăng nhập và chú ý thời điểm credential hết hạn.
+Profiles must already be configured in the Alibaba Cloud CLI / shared credentials file with restricted file permissions. Never commit profile contents containing AccessKeys into repositories. With CloudSSO/OAuth, complete the login flow and monitor credential expiration.
 
-Khi đã chọn profile nhưng Terraform vẫn thao tác bằng tài khoản khác, hãy kiểm tra cấu hình credential tĩnh hoặc các biến môi trường AK còn tồn tại. Việc ghi rõ `profile` không phải lý do để bỏ qua kiểm tra identity.
+If Terraform still targets another account despite specifying `profile`, check for static credentials in HCL or leftover AK environment variables. Specifying `profile` is never a reason to skip identity verification.
 
-## 8. Xác thực bằng ECS instance RAM role
+## 8. Authenticating via ECS Instance RAM Role
 
-Nếu Terraform chạy trên một ECS instance có gắn RAM role, provider có thể lấy STS credential qua instance metadata và tự làm mới theo cơ chế hỗ trợ.
+When Terraform runs on an ECS instance with an attached RAM role, the provider fetches STS credentials from instance metadata and refreshes them automatically via supported mechanisms.
 
 ```hcl
 provider "alicloud" {
@@ -232,37 +232,37 @@ provider "alicloud" {
 }
 ```
 
-Điều kiện: role `terraform-runner-lab` phải tồn tại, được gắn vào ECS runner và có policy cho những API resource cần quản lý. Provider cũng hỗ trợ cách cấu hình tên role qua biến môi trường tương ứng như `ALICLOUD_ECS_ROLE_NAME` ở các phiên bản tài liệu được hỗ trợ.
+Prerequisites: the role `terraform-runner-lab` must exist, be attached to the ECS runner, and carry policies for the managed resource APIs. Supporting provider versions also read the role name from the `ALICLOUD_ECS_ROLE_NAME` environment variable.
 
-Trình tự chuẩn bị:
+Setup sequence:
 
-1. Tạo RAM role cho ECS với trust policy thích hợp.
-2. Cấp các quyền đọc/ghi VPC/vSwitch hoặc resource lab thực sự cần.
-3. Gắn role vào instance chạy Terraform.
-4. Xác minh instance metadata, DNS và endpoint Alibaba Cloud APIs khả dụng.
-5. Giới hạn ai có quyền chạy lệnh trên ECS runner; ứng dụng không tin cậy hoặc SSRF có thể tạo rủi ro truy cập metadata credential.
+1. Create an ECS RAM role with an appropriate trust policy.
+2. Attach policies allowing read/write only for required lab resources (e.g., VPC/vSwitch).
+3. Attach the role to the ECS runner instance.
+4. Verify instance metadata, DNS, and Alibaba Cloud API endpoints are reachable.
+5. Restrict who can execute commands on the ECS runner; untrusted apps or SSRF bugs can expose metadata credentials.
 
-**Lưu ý:** đây không phải cơ chế dành cho laptop không có ECS instance metadata. Nó cũng không tự cấp quyền truy cập remote state trên OSS nếu role bị giới hạn.
+**Note:** This does not work on laptops lacking ECS metadata. It also does not automatically grant remote state access on OSS if the role lacks storage/lock permissions.
 
-## 9. AssumeRole cho CI/CD và đa tài khoản
+## 9. AssumeRole for CI/CD and Multi-Account Setups
 
-Với `AssumeRole`, runner có **identity nguồn** và dùng STS để nhận credential tạm của **RAM role đích**. Mô hình phù hợp khi account CI trung tâm quản lý các account ứng dụng khác nhau.
+With `AssumeRole`, a runner holds a **source identity** and calls STS to obtain temporary credentials for a **target RAM role**. This fits centralized CI accounts managing separate application accounts.
 
 ```mermaid
 sequenceDiagram
     participant CI as Terraform CI runner
     participant STS as Alibaba Cloud STS
-    participant RAM as RAM role đích
+    participant RAM as Target RAM role
     participant API as Resource API
     CI->>STS: AssumeRole(role_arn, session_name)
-    STS->>RAM: Kiểm tra trust và permissions
-    RAM-->>STS: Được phép
+    STS->>RAM: Verify trust and permissions
+    RAM-->>STS: Authorized
     STS-->>CI: Temporary AK + token
-    CI->>API: API request theo quyền role đích
-    API-->>CI: Kết quả
+    CI->>API: API requests under target role permissions
+    API-->>CI: Response
 ```
 
-Ví dụ provider dùng nguồn credential có sẵn trong environment hoặc ECS role:
+Example provider using source credentials already present in the environment or ECS role:
 
 ```hcl
 variable "target_role_arn" {
@@ -281,21 +281,21 @@ provider "alicloud" {
 }
 ```
 
-`target_role_arn` có dạng `acs:ram::<ACCOUNT_ID>:role/<ROLE_NAME>`. `session_expiration` tính bằng giây, phải nằm trong giới hạn session duration của role đích. Nếu dùng tham số `policy` trong block `assume_role`, policy đó chỉ **giới hạn thêm** quyền STS session, không thể cấp quyền vượt các policy của role đích.
+`target_role_arn` follows `acs:ram::<ACCOUNT_ID>:role/<ROLE_NAME>`. `session_expiration` is in seconds and must stay within the target role's maximum session duration. Adding a `policy` parameter inside `assume_role` can only **further restrict** STS session permissions; it cannot grant rights beyond the target role's policies.
 
-Ba điều kiện quyền cần đồng thời:
+Three conditions must hold simultaneously:
 
-1. Identity nguồn có quyền `sts:AssumeRole` với role đích.
-2. Trust policy của role đích cho phép identity/account nguồn.
-3. Permission policy của role đích cho phép các hành động cần thiết như tạo/đọc/sửa VPC, vSwitch, ECS hoặc OSS.
+1. The source identity has `sts:AssumeRole` permission on the target role.
+2. The target role's trust policy trusts the source identity/account.
+3. The target role's permission policy allows the required actions (e.g., create/read/modify VPC, vSwitch, ECS, or OSS).
 
-Role có trust đúng nhưng nguồn không được phép gọi STS vẫn thất bại; nguồn có quyền gọi STS nhưng role không tin cậy cũng thất bại. Trong CI, tách role staging và production; dùng session name để phục vụ audit ActionTrail và hạn chế việc một pipeline có quyền quá rộng.
+A valid trust policy fails if the source lacks `sts:AssumeRole`; `sts:AssumeRole` permission fails if the target role does not trust the source. In CI, separate staging and production roles, use distinct `session_name` values for ActionTrail auditing, and avoid overly broad pipeline permissions.
 
-## 10. OIDC AssumeRole và ACK RRSA
+## 10. OIDC AssumeRole and ACK RRSA
 
-OIDC federation cho phép runner sử dụng **OIDC token** từ hệ thống định danh, nhận STS credential mà không lưu AccessKey dài hạn. Trong ACK, **RAM Roles for Service Accounts (RRSA)** có thể gán RAM role tương ứng Kubernetes ServiceAccount để workload lấy credential tạm.
+OIDC federation allows runners to exchange an **OIDC token** from an identity provider for STS credentials without storing long-lived AccessKeys. In ACK, **RAM Roles for Service Accounts (RRSA)** binds a RAM role to a Kubernetes ServiceAccount so workloads receive temporary credentials.
 
-Ví dụ cấu hình khi OIDC IdP và token file đã được cấp:
+Example configuration once the OIDC IdP and token file are provisioned:
 
 ```hcl
 variable "oidc_provider_arn" { type = string }
@@ -313,36 +313,36 @@ provider "alicloud" {
 }
 ```
 
-`oidc_token_file` là **đường dẫn** tới file chứa token, không phải token plaintext trong HCL. Trong ACK có bật RRSA, webhook có thể cung cấp các biến môi trường như `ALIBABA_CLOUD_OIDC_PROVIDER_ARN`, `ALIBABA_CLOUD_OIDC_TOKEN_FILE` và `ALIBABA_CLOUD_ROLE_ARN`; phiên bản provider phù hợp có thể sử dụng chúng để rút gọn cấu hình.
+`oidc_token_file` is the **filesystem path** to the token file, not a plaintext token embedded in HCL. In RRSA-enabled ACK clusters, the mutating webhook injects `ALIBABA_CLOUD_OIDC_PROVIDER_ARN`, `ALIBABA_CLOUD_OIDC_TOKEN_FILE`, and `ALIBABA_CLOUD_ROLE_ARN`; compatible provider versions can consume those directly to simplify configuration.
 
-Để thực hiện, cần:
+Implementation checklist:
 
-- Tạo hoặc cấu hình OIDC IdP và trust relationship với RAM role.
-- Giới hạn subject, audience và ServiceAccount có quyền assume theo cơ chế hỗ trợ.
-- Gán policy tài nguyên tối thiểu cho RAM role.
-- Cấp OIDC token file đúng quyền truy cập cho runner, không commit hoặc sao chép token sang môi trường khác.
-- Kiểm tra timeout/refresh token và quyền khi pod được thay mới.
+- Create/configure the OIDC IdP and trust relationship with the RAM role.
+- Restrict allowed subjects, audiences, and ServiceAccounts in the trust policy.
+- Attach least-privilege resource policies to the RAM role.
+- Grant the runner read access only to its own OIDC token file; never commit or copy tokens across environments.
+- Verify token timeouts/refresh and Pod restart behavior.
 
-Khi chạy CI ngoài Alibaba Cloud, IdP và cách đưa OIDC token vào runner khác ACK; không sao chép nguyên giá trị token hoặc đường dẫn file của ví dụ lab. Kiểm tra schema `assume_role_with_oidc` theo đúng provider version đang khóa.
+When running CI outside Alibaba Cloud, the IdP and token injection mechanism differ from ACK; never copy lab token values or paths verbatim. Verify the `assume_role_with_oidc` schema against your pinned provider version.
 
-## 11. Thiết kế quyền RAM tối thiểu cho Terraform
+## 11. Designing Least-Privilege RAM Permissions for Terraform
 
-`terraform plan` cần quyền đọc trạng thái cloud; `apply` có thể cần quyền `Create/Modify/Delete`, thêm các hành động `List/Describe/Tag` hoặc quyền thao tác dependency. Cấp chỉ quyền tạo mà không cấp quyền đọc có thể khiến Terraform không lập được kế hoạch.
+`terraform plan` requires read permissions for cloud state; `apply` requires `Create/Modify/Delete` actions plus `List/Describe/Tag` or dependency permissions. Granting create permissions without read permissions prevents Terraform from building plans.
 
-| Phạm vi | Ví dụ quyền cần khảo sát | Rủi ro nếu quá rộng |
+| Scope | Example permissions to evaluate | Risk if overly broad |
 | --- | --- | --- |
-| VPC/network | Describe/Create/Modify/Delete VPC, VSwitch, SG, route | Mở firewall hoặc xóa mạng production |
-| ECS | Instance, disk, ENI, tag và dependency | Dừng/xóa workload quan trọng |
-| OSS | Bucket, object, ACL/policy theo mục tiêu | Lộ hoặc xóa dữ liệu |
-| RDS | Instance/configuration, read status | Mất dữ liệu, downtime, tăng chi phí |
-| Backend state | Đọc/ghi object OSS và thao tác lock Tablestore | Thay state hoặc đánh cắp secret |
-| CI identity | Chỉ AssumeRole vào môi trường được giao | Truy cập chéo account |
+| VPC/network | Describe/Create/Modify/Delete VPC, VSwitch, SG, routes | Exposing firewalls or deleting production networks |
+| ECS | Instances, disks, ENIs, tags, dependencies | Stopping or deleting critical workloads |
+| OSS | Buckets, objects, ACL/policies for target scope | Data exposure or deletion |
+| RDS | Instances/configs, status reads | Data loss, downtime, unexpected cost |
+| Backend state | Read/write OSS state objects and Tablestore lock ops | Corrupting state or stealing secrets |
+| CI identity | AssumeRole only into assigned environment | Cross-account privilege escalation |
 
-Thực hành an toàn: bắt đầu từ **tập resource cần quản lý**, ghi action API thật sự được gọi và xây policy tối thiểu; tách role “provision IAM” khỏi role “deploy compute/network”. Một số API `List/Describe` có cách hỗ trợ resource scope khác các API ghi; kiểm tra tài liệu RAM từng dịch vụ thay vì giả định luôn giới hạn được bằng ARN. Không dùng `AdministratorAccess` làm cấu hình mặc định.
+Safe practice: start from the **exact set of managed resources**, log which API actions are invoked, and craft minimal policies; separate the role that “provisions IAM” from the role that “deploys compute/network.” Some `List/Describe` APIs handle resource scoping differently from write APIs; verify each service's RAM documentation instead of assuming ARN restrictions always apply. Never use `AdministratorAccess` as a default.
 
-## 12. Ví dụ hoàn chỉnh: tạo VPC và vSwitch
+## 12. Complete Example: Creating a VPC and vSwitch
 
-Ví dụ này minh họa cấu hình provider và resource đơn giản; chỉ chạy trong tài khoản/region lab đã được phép. Bố cục logic:
+This example demonstrates provider and resource configuration; run it only in an authorized lab account/region. Directory layout:
 
 ```text
 alibaba-iac-lab/
@@ -352,11 +352,11 @@ alibaba-iac-lab/
 ├── main.tf
 ├── outputs.tf
 ├── terraform.tfvars.example
-├── .terraform.lock.hcl      # xuất hiện sau init, nên commit
+├── .terraform.lock.hcl      # created after init; should be committed
 └── .gitignore
 ```
 
-File `versions.tf`:
+`versions.tf`:
 
 ```hcl
 terraform {
@@ -370,7 +370,7 @@ terraform {
 }
 ```
 
-File `provider.tf`:
+`provider.tf`:
 
 ```hcl
 provider "alicloud" {
@@ -378,7 +378,7 @@ provider "alicloud" {
 }
 ```
 
-File `variables.tf`:
+`variables.tf`:
 
 ```hcl
 variable "region" {
@@ -402,7 +402,7 @@ variable "vswitch_cidr" {
 }
 ```
 
-File `main.tf`:
+`main.tf`:
 
 ```hcl
 data "alicloud_zones" "available" {
@@ -427,7 +427,7 @@ resource "alicloud_vswitch" "lab" {
 }
 ```
 
-File `outputs.tf`:
+`outputs.tf`:
 
 ```hcl
 output "vpc_id" {
@@ -443,7 +443,7 @@ output "zone_id" {
 }
 ```
 
-File `terraform.tfvars.example`:
+`terraform.tfvars.example`:
 
 ```hcl
 region       = "ap-southeast-1"
@@ -452,51 +452,51 @@ vpc_cidr     = "10.60.0.0/16"
 vswitch_cidr = "10.60.1.0/24"
 ```
 
-Giải thích:
+Explanation:
 
-- `data "alicloud_zones"` đọc zone hiện có; không tạo zone mới.
-- `alicloud_vswitch.lab.vpc_id = alicloud_vpc.lab.id` tạo dependency: VPC phải có trước khi tạo vSwitch.
-- `zones[0]` chỉ đơn giản cho lab, không bảo đảm là zone tối ưu hoặc luôn tồn tại theo cùng thứ tự; production cần chọn zone theo availability/HA/quota.
-- CIDR vSwitch phải nằm trong CIDR VPC và không chồng lấn các subnet hiện hữu; không sao chép nguyên CIDR lab vào mạng thật khi chưa kiểm tra định tuyến.
-- VPC và vSwitch mặc dù đơn giản vẫn là **tài nguyên cloud thật** khi áp dụng; có thể tạo dependency hoặc chi phí liên quan khi mở rộng stack.
+- `data "alicloud_zones"` queries available zones without creating any zone.
+- `alicloud_vswitch.lab.vpc_id = alicloud_vpc.lab.id` creates a dependency: the VPC must exist before the vSwitch.
+- `zones[0]` is a lab convenience, not guaranteed optimal or stable in ordering; production must choose zones based on availability, HA, and quotas.
+- The vSwitch CIDR must reside within the VPC CIDR without overlapping existing subnets; never copy lab CIDRs blindly into live networks without routing checks.
+- Even simple VPCs and vSwitches are **real cloud resources** once applied and can introduce dependencies or related costs as stacks grow.
 
-### 12.1. Chu trình lệnh và đọc kế hoạch
+### 12.1. Command Workflow and Reading the Plan
 
 ```bash
-# Chạy trong thư mục chứa file Terraform của lab.
+# Run inside the lab Terraform directory.
 terraform fmt -check
 terraform init
 terraform validate
 terraform plan -out=lab.tfplan
 
-# Review saved plan trước khi thực thi trong account lab.
+# Review the saved plan before executing in the lab account.
 terraform apply lab.tfplan
 terraform output
 ```
 
-`terraform fmt -check` chỉ kiểm tra định dạng; `terraform init` tải provider và khởi tạo backend; `terraform validate` phát hiện lỗi HCL/schema; `terraform plan` đọc cloud state bằng credential hiện tại; `terraform apply` thay đổi resource thật. Không coi `validate PASS` là bảo đảm quyền RAM, quota hay giá dịch vụ.
+`terraform fmt -check` checks formatting only; `terraform init` fetches providers and initializes the backend; `terraform validate` catches HCL/schema issues; `terraform plan` reads cloud state using current credentials; `terraform apply` modifies real resources. Never treat `validate PASS` as proof of RAM permissions, quotas, or service pricing.
 
-Đọc `plan` để phân biệt ký hiệu `+` (tạo), `~` (sửa), `-` (xóa) và `-/+` (thay thế). `-/+` có thể đồng nghĩa tài nguyên cũ bị xóa và tạo mới: phải review rất kỹ với ECS, RDS, storage và tài nguyên production.
+In `plan` output, distinguish `+` (create), `~` (update in-place), `-` (destroy), and `-/+` (replace). `-/+` destroys and recreates the resource: scrutinize it carefully for ECS, RDS, storage, and production components.
 
-Sau apply, kiểm tra VPC/vSwitch trong Console theo **đúng region**, so ID từ `terraform output` và ghi lại cấu hình thực tế. Chạy lại `terraform plan` với cùng state; nếu không có drift, thường sẽ hiện `No changes`. Việc chạy lại không tạo thêm bản resource mới chỉ vì lặp lệnh.
+After applying, verify the VPC/vSwitch in the Console under the **correct region**, match IDs from `terraform output`, and record the live configuration. Re-run `terraform plan` against the same state; with no drift, it should report `No changes`. Re-running does not create duplicate resources.
 
-Khi không cần lab, chỉ hủy sau khi xác nhận state quản lý đúng resource của bài:
+When finished with the lab, destroy only after confirming state manages solely lab resources:
 
 ```bash
 terraform plan -destroy
-# Chỉ chạy sau khi kiểm chứng tác động và có quyền hủy lab:
+# Run only after verifying impact and with lab cleanup authorization:
 terraform destroy
 ```
 
-`terraform destroy` không phải lệnh dọn tạm an toàn cho mọi môi trường: nó xóa tài nguyên có trong state và có thể ảnh hưởng dependency hoặc gây mất dữ liệu.
+`terraform destroy` is not a universally harmless cleanup command: it deletes everything tracked in state and can break dependencies or erase data.
 
-## 13. Backend OSS, Tablestore locking và quyền truy cập state
+## 13. OSS Backend, Tablestore Locking, and State Access Control
 
-State có thể chứa ID tài nguyên, thông số mạng và các giá trị nhạy cảm. Khi nhiều người cùng vận hành một môi trường, nên lưu state ở backend có kiểm soát thay vì truyền `terraform.tfstate` qua email hoặc dùng thư mục dùng chung.
+State can store resource IDs, network settings, and sensitive values. When multiple engineers collaborate on an environment, store state in a controlled remote backend rather than emailing `terraform.tfstate` or using shared folders.
 
-Backend `oss` của Terraform lưu state trong OSS; theo tài liệu HashiCorp, nó có thể hỗ trợ **locking và consistency checks qua Tablestore**, khi được cấu hình bảng lock phù hợp. Bucket OSS và bảng Tablestore cần được chuẩn bị trước, thường bằng một bootstrap stack riêng.
+Terraform's `oss` backend stores state in OSS and, per HashiCorp documentation, supports **state locking and consistency checks via Tablestore** when configured with a lock table. Both the OSS bucket and Tablestore table must be provisioned beforehand, usually via a separate bootstrap stack.
 
-Ví dụ cấu hình khung trong `backend.tf`:
+Conceptual `backend.tf` skeleton:
 
 ```hcl
 terraform {
@@ -507,30 +507,30 @@ terraform {
     key     = "terraform.tfstate"
     encrypt = true
 
-    # Khi đã có Tablestore instance/table và endpoint chính xác:
+    # Once a Tablestore instance/table and exact endpoint exist:
     # tablestore_endpoint = "https://<instance>.<region>.ots.aliyuncs.com"
     # tablestore_table    = "terraform-state-lock"
   }
 }
 ```
 
-Thay bucket bằng tài nguyên thật có quyền; tên ví dụ không tồn tại sẵn. Tablestore table hỗ trợ locking phải có primary key theo yêu cầu backend (trong tài liệu HashiCorp là `LockID` kiểu `String`). **Không mặc định đang có khóa chỉ vì dùng backend OSS**: cần cấu hình thực sự và kiểm tra cơ chế lock.
+Replace the bucket name with an existing authorized resource; example names do not pre-exist. A Tablestore lock table must define the primary key required by the backend (`LockID` of type `String` in HashiCorp docs). **Never assume locking is active just because you use the OSS backend**: explicitly configure and verify locking.
 
-| Kênh | Cần quyền gì? | Lỗi khi sai |
+| Channel | Required permissions | Failure mode |
 | --- | --- | --- |
-| **Provider** | Quyền API tạo/đọc/sửa/xóa VPC/ECS/OSS/... trong account đích | `plan/apply` bị `Forbidden` hoặc tác động sai account |
-| **OSS backend** | Quyền object state của bucket/prefix đã cấu hình | `init` hoặc ghi state bị `AccessDenied` |
-| **Tablestore lock** | Quyền dùng bảng lock/consistency | Không lấy hoặc nhả lock; job đồng thời dễ xung đột |
+| **Provider** | API permissions for VPC/ECS/OSS/... in target account | `plan/apply` fails `Forbidden` or touches wrong account |
+| **OSS backend** | Object permissions on configured state bucket/prefix | `init` or state writes fail with `AccessDenied` |
+| **Tablestore lock** | Read/write/delete on lock/consistency table | Cannot acquire or release locks; concurrent jobs collide |
 
-`assume_role` bên trong provider không tự làm backend OSS sử dụng cùng role. **Backend được khởi tạo bởi Terraform Core và có hệ thống cấu hình xác thực riêng**; đọc tài liệu backend theo đúng phiên bản Terraform CLI.
+`assume_role` inside the `provider` block does not automatically make the OSS backend use that role. **The backend is initialized by Terraform Core with its own authentication settings**; check backend documentation for your Terraform CLI version.
 
-Không hardcode AccessKey trong `backend "oss"` hoặc truyền secret bằng `-backend-config="secret_key=..."`, vì Terraform có thể ghi những giá trị đó vào `.terraform` và plan file. Dùng môi trường/profile/role hoặc secret injection được backend hỗ trợ, bảo vệ bucket state bằng encryption, quyền tối thiểu, versioning/backup và audit. Một state nên chỉ có một job apply tại một thời điểm; kiểm soát concurrency ở CI ngay cả khi có locking.
+Never hardcode AccessKeys inside `backend "oss"` or pass secrets via `-backend-config="secret_key=..."`, because Terraform can cache those values inside `.terraform` and saved plans. Use environment variables, profiles, roles, or backend-supported secret injection, and protect the state bucket with encryption, least privilege, versioning/backups, and auditing. Only one apply job should target a given state at a time; enforce concurrency controls in CI alongside locking.
 
-## 14. Quản lý secrets và artifact Terraform
+## 14. Managing Secrets and Terraform Artifacts
 
-Ngay cả khi `provider.tf` không chứa secret, credential hoặc cấu hình nhạy cảm có thể xuất hiện trong state, plan, CLI history, log debug và artifacts CI/CD.
+Even if `provider.tf` contains no secrets, credentials or sensitive values can appear in state, plans, CLI history, debug logs, and CI/CD artifacts.
 
-Ví dụ `.gitignore`:
+Sample `.gitignore`:
 
 ```gitignore
 .terraform/
@@ -547,118 +547,118 @@ override.tf.json
 *_override.tf.json
 ```
 
-File `terraform.tfvars.example` không có secret có thể commit. **Không ignore `.terraform.lock.hcl`** trong đa số repository triển khai Terraform; nên commit để review provider version và checksum.
+A secret-free `terraform.tfvars.example` can be committed. **Do not ignore `.terraform.lock.hcl`** in most Terraform repositories; commit it so provider versions and checksums undergo review.
 
-Các biện pháp cần nhớ:
+Key safeguards:
 
-1. Không đưa AccessKey, STS token, OIDC token, password hoặc private key vào Git.
-2. Dùng secret manager hoặc cơ chế cấp credential tạm trong runner; hạn chế ai có thể xem biến môi trường/process.
-3. Hạn chế quyền đọc/ghi OSS backend state và Tablestore lock; dùng encryption và backup/restore có kiểm soát.
-4. Không công khai saved plan `*.tfplan`; nó có thể chứa giá trị bí mật ngay cả khi console hiển thị masked.
-5. `sensitive = true` che output khỏi một số hiển thị, **không mã hóa** state hoặc saved plan.
-6. Tránh bật `TF_LOG=TRACE` trong CI production thường xuyên; log chẩn đoán có thể chứa metadata hoặc thông tin nhạy cảm.
-7. Nếu AccessKey đã bị lộ/commit, cần thu hồi và xoay, kiểm tra ActionTrail, xử lý lịch sử Git theo quy trình; xóa dòng secret ở commit mới không xóa secret khỏi commit cũ.
+1. Never commit AccessKeys, STS tokens, OIDC tokens, passwords, or private keys to Git.
+2. Use a secret manager or ephemeral runner credential issuance; restrict access to runner environment/process details.
+3. Restrict read/write permissions on the OSS state bucket and Tablestore lock table; enable encryption and controlled backup/restore.
+4. Never publish saved plans (`*.tfplan`); they can hold sensitive values even when masked in terminal output.
+5. `sensitive = true` hides values in certain CLI outputs, **it does not encrypt** state or saved plans.
+6. Avoid leaving `TF_LOG=TRACE` enabled routinely in production CI; trace logs can leak metadata or sensitive tokens.
+7. If an AccessKey is exposed or committed, revoke and rotate it immediately, audit ActionTrail, and scrub Git history per policy; deleting the secret in a new commit does not remove it from older commits.
 
-## 15. CI/CD: xác thực tạm thời và review kế hoạch
+## 15. CI/CD: Temporary Credentials and Plan Review
 
 ```mermaid
 flowchart LR
-    A[PR sửa *.tf] --> B[fmt, validate, scan]
-    B --> C[CI nhận credential tạm]
+    A[PR edits *.tf] --> B[fmt, validate, scan]
+    B --> C[CI obtains temporary credentials]
     C --> D[terraform plan]
-    D --> E[Review plan và policy]
-    E --> F{Phê duyệt?}
-    F -->|Có| G[Apply với role đúng môi trường]
-    F -->|Không| H[Sửa PR]
+    D --> E[Review plan and policies]
+    E --> F{Approved?}
+    F -->|Yes| G[Apply using environment-scoped role]
+    F -->|No| H[Update PR]
     G --> I[Verify, audit, monitor]
 ```
 
-Quy trình khuyến nghị:
+Recommended workflow:
 
-1. **PR checks:** `terraform fmt -check`, `terraform init -backend=false` khi phù hợp và `terraform validate` để kiểm tra cấu hình.
-2. **Plan:** dùng danh tính có quyền đọc cần thiết; một số thao tác provider vẫn gọi API ngay khi lập kế hoạch.
-3. **Review:** xác nhận account, region, resource sẽ tạo/sửa/xóa, security group, IAM, dữ liệu, chi phí và phương án rollback.
-4. **Apply:** dùng AssumeRole/OIDC hay instance role cho môi trường đích, chỉ trong branch và environment được phê duyệt.
-5. **State lock:** chặn nhiều pipeline apply cùng một state; khóa backend và lock CI ở nơi phù hợp.
-6. **Post-apply:** đối chiếu kết quả thực tế, lưu audit của thay đổi và giám sát lỗi/cost.
+1. **PR checks:** `terraform fmt -check`, `terraform init -backend=false` where appropriate, and `terraform validate` to check configuration syntax.
+2. **Plan:** run with a read-capable identity; some provider operations make API calls even during planning.
+3. **Review:** confirm account, region, resources to create/modify/delete, security groups, IAM, data impact, cost, and rollback plan.
+4. **Apply:** use AssumeRole/OIDC or an instance role scoped to the target environment, restricted to approved branches and environments.
+5. **State lock:** prevent overlapping applies against the same state via backend locking and CI concurrency locks.
+6. **Post-apply:** verify live resources, archive audit records, and monitor errors and cost.
 
-**Saved plan** gắn với state, provider và backend configuration tại thời điểm được tạo; khi apply ở runner khác cần bảo đảm dùng đúng môi trường, credential, backend và version tương thích. Nếu kế hoạch cũ hoặc tài nguyên đã bị sửa ngoài Terraform, tạo kế hoạch mới để review.
+A **saved plan** is bound to the state, providers, and backend configuration present when it was created; when applying on another runner, verify matching environment, credentials, backend, and compatible versions. If a plan becomes stale or cloud resources were modified out of band, generate and review a fresh plan.
 
-## 16. Chẩn đoán lỗi thường gặp
+## 16. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh |
+| Symptom | Possible cause | Verification steps |
 | --- | --- | --- |
-| `No valid credential sources` | Chưa có credential/profile/role hợp lệ | Xem phương thức auth và môi trường runner, không in secret |
-| `InvalidAccessKeyId`, signature error | AK sai/đã thu hồi, token không khớp | Kiểm tra RAM credential và STS session |
-| `SecurityTokenExpired` | STS token hết hạn | Làm mới credential, kiểm tra session duration |
-| `UnauthorizedOperation` hoặc `Forbidden` | Thiếu RAM action/resource permission hoặc explicit deny | Xem action, caller identity, trust/policy, ActionTrail |
-| AssumeRole lỗi | Thiếu `sts:AssumeRole` hoặc trust policy sai | Kiểm tra cả phía identity nguồn và role đích |
-| OIDC báo token invalid | Subject/audience/path/trust không phù hợp | Kiểm tra IdP, RRSA và token file |
-| `terraform init` không tải được provider | Sai source/version, lockfile hoặc mạng | So Registry, `terraform providers` và network |
-| `Unsupported argument` | Provider schema không khớp phiên bản | Đọc docs/changelog theo version đã khóa |
-| Region/zone không khả dụng | Region sai, zone không hỗ trợ hoặc quota thiếu | Kiểm tra data source zones, quota và sản phẩm |
-| `plan` tạo resource đã có | State thiếu mapping hoặc đổi địa chỉ resource | Kiểm tra `state`, cân nhắc `import`/moved block có review |
-| Backend OSS `AccessDenied` | Quyền backend/bucket/region sai | Kiểm tra cấu hình backend riêng, bucket policy |
-| State lock bị giữ | Apply khác đang chạy hoặc phiên lỗi chưa nhả lock | Xác định chủ sở hữu; không `force-unlock` tùy tiện |
-| Terraform chạy nhầm account | Shell còn AK/profile cũ, alias/role sai | Kiểm tra danh tính, region và state key trước apply |
+| `No valid credential sources` | Missing valid credentials, profile, or role | Check auth method and runner environment without printing secrets |
+| `InvalidAccessKeyId`, signature error | Wrong/revoked AK or mismatched token | Verify RAM credentials and STS session |
+| `SecurityTokenExpired` | STS token expired | Refresh credentials; check session duration |
+| `UnauthorizedOperation` or `Forbidden` | Missing RAM action/resource permission or explicit deny | Inspect action, caller identity, trust/policy, ActionTrail |
+| AssumeRole fails | Missing `sts:AssumeRole` or wrong trust policy | Check both source identity permissions and target role trust |
+| OIDC reports invalid token | Mismatched subject/audience/path/trust | Inspect IdP, RRSA, and token file |
+| `terraform init` cannot download provider | Wrong source/version, lockfile mismatch, or network block | Check Registry, `terraform providers`, and connectivity |
+| `Unsupported argument` | Provider schema mismatch for version | Check docs/changelog for the pinned version |
+| Region/zone unavailable | Wrong region, unsupported zone, or exhausted quota | Check `alicloud_zones`, quotas, and product availability |
+| `plan` tries to recreate existing resource | Missing state mapping or changed resource address | Inspect `state`; consider reviewed `import` or `moved` block |
+| OSS backend `AccessDenied` | Wrong backend permissions, bucket, or region | Check separate backend config and bucket policies |
+| State lock held | Another apply running or crashed job left stale lock | Identify lock owner; never `force-unlock` blindly |
+| Terraform hits wrong account | Stale shell AK/profile or wrong alias/role | Verify identity, region, and state key before `apply` |
 
-Trình tự debug hợp lý: (1) `fmt/validate`, (2) provider source/version, (3) nguồn credential và thời hạn, (4) IAM/trust policy, (5) backend/state lock, (6) region/quota/API. Không khắc phục lỗi bằng cách nhúng secret tĩnh vào file hoặc cấp toàn quyền cloud.
+Sensible debugging sequence: (1) `fmt`/`validate`, (2) provider source/version, (3) credential source and expiration, (4) IAM/trust policies, (5) backend/state lock, (6) region/quota/API limits. Never “fix” errors by hardcoding static secrets or granting full cloud admin rights.
 
-## 17. Bài thực hành và tiêu chí nghiệm thu
+## 17. Lab Exercise and Acceptance Criteria
 
-**Đề bài:** cấu hình một Terraform stack lab tạo VPC và vSwitch, thực hành xác thực, kiểm tra state và mô tả cách chuyển sang CI/CD an toàn.
+**Task:** Configure a Terraform lab stack creating a VPC and vSwitch, practice authentication, inspect state, and outline a secure transition to CI/CD.
 
-1. Tạo các file HCL ở Mục 12, khai báo `source = "aliyun/alicloud"` và version, chọn region công khai trong report.
-2. Sử dụng một phương thức xác thực được phép (environment/profile). Nếu có ECS/ACK/runner hỗ trợ thì thực hành thêm ECS RAM role hoặc OIDC/AssumeRole; nếu không, trình bày thiết kế và trust policy thay vì tuyên bố đã test.
-3. Chạy `terraform init`, `fmt -check`, `validate`, `plan`. Xác minh ID account/region và tài nguyên dự kiến.
-4. Review rồi apply trên lab; đối chiếu VPC/vSwitch ID với Console. Chạy lại plan, kỳ vọng `No changes` nếu không có drift.
-5. Xác định provider auth và backend auth. Nếu có OSS backend đã bootstrap, cấu hình state key riêng và locking; nếu chưa, mô tả kế hoạch bootstrap.
-6. Mô phỏng lỗi quyền đọc hoặc `sts:AssumeRole` trên role test không có quyền, ghi nhận API action và cách thu hẹp/chỉnh policy an toàn.
-7. Vẽ sơ đồ pipeline PR → plan → approval → apply, dùng credential tạm, state lock và log audit.
-8. Khi kết thúc, làm `plan -destroy` và chỉ hủy lab sau khi kiểm chứng state không chứa tài nguyên dùng chung.
+1. Create the HCL files from Section 12, declaring `source = "aliyun/alicloud"` and version, and state the chosen public region in your report.
+2. Use an approved authentication method (environment/profile). If an ECS/ACK/CI runner is available, also test ECS RAM role or OIDC/AssumeRole; otherwise, document the design and trust policy without claiming live execution.
+3. Run `terraform init`, `fmt -check`, `validate`, and `plan`. Verify account ID, region, and planned resources.
+4. Review and `apply` in the lab; cross-check VPC/vSwitch IDs in the Console. Re-run `plan` and confirm `No changes` when no drift exists.
+5. Distinguish provider authentication from backend authentication. If an OSS backend is already bootstrapped, configure an isolated state key and locking; otherwise describe the bootstrap plan.
+6. Simulate a read permission or `sts:AssumeRole` failure using a restricted test role, log the failing API action, and explain how to narrow/fix the policy safely.
+7. Draw a PR → plan → approval → apply pipeline diagram incorporating temporary credentials, state locking, and audit logging.
+8. When done, run `plan -destroy` and destroy the lab only after confirming state holds no shared resources.
 
-Mẫu báo cáo:
+Report template:
 
 ```text
 SERVICE_NAME:              CLOUD_PROVIDERS_ALIBABA
-Lesson:                    Terraform Alibaba Cloud provider và cấu hình xác thực
-Region/account:            <môi trường lab, không ghi bí mật>
+Lesson:                    Terraform Alibaba Cloud provider and authentication configuration
+Region/account:            <lab environment, no secrets>
 Terraform CLI:             <version>
 Provider source/version:   aliyun/alicloud / <resolved version>
 Auth:                      <env/profile/ECS role/AssumeRole/OIDC>
-Role/permissions:          <phạm vi quyền, không gồm secret>
-Backend/state/lock:        <local hoặc OSS/Tablestore>
+Role/permissions:          <permission scope, no secrets>
+Backend/state/lock:        <local or OSS/Tablestore>
 Resources:                 <VPC ID, vSwitch ID>
 Validation:                <fmt, init, validate, plan, apply>
-Re-plan:                   <No changes hoặc khác và lý do>
+Re-plan:                   <No changes or diff explanation>
 Security and cost:         <secret handling, quota, cleanup>
 ```
 
-**Tiêu chí đạt:** biết provider đang dùng đúng source/version và region; có bằng chứng chọn credential không hardcode; thực hiện plan/apply đúng tài khoản lab; re-plan ổn định; giải thích được vì sao quyền provider khác quyền backend và làm thế nào giữ state/plan an toàn.
+**Pass criteria:** confirm exact provider source/version and region; demonstrate non-hardcoded credential selection; run `plan`/`apply` in the correct lab account; verify clean re-plan; explain why provider permissions differ from backend permissions and how to keep state/plans secure.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Provider, resource, data source, state và backend có chức năng gì?
-2. Vì sao `required_providers.source` và `.terraform.lock.hcl` quan trọng khi chạy CI?
-3. Region và zone khác nhau thế nào? Khi không khai báo region, rủi ro gì có thể xảy ra?
-4. Nếu có cả biến `ALICLOUD_ACCESS_KEY` và cấu hình AK tĩnh trong provider, làm sao biết Terraform dùng credential nào?
-5. ECS instance RAM role giúp giảm secret dài hạn nhưng vẫn có rủi ro gì?
-6. AssumeRole cần đồng thời những quyền nào từ identity nguồn và RAM role đích?
-7. OIDC RRSA trên ACK dựa vào ServiceAccount, IdP và STS như thế nào?
-8. Vì sao `terraform validate` thành công nhưng `terraform plan` vẫn có thể `Forbidden`?
-9. Tại sao `sensitive = true` không thay thế mã hóa state và bảo vệ saved plan?
-10. Nếu Terraform định tạo resource đã có ngoài cloud, nên xác minh state/import gì trước khi apply?
-11. Cần những biện pháp gì để hai pipeline không cùng ghi một OSS state?
-12. Khi nào không nên dùng `terraform destroy` và `terraform force-unlock`?
+1. What are the roles of provider, resource, data source, state, and backend?
+2. Why are `required_providers.source` and `.terraform.lock.hcl` critical in CI?
+3. How do regions and zones differ? What risks arise if `region` is omitted?
+4. If both `ALICLOUD_ACCESS_KEY` and static keys in the `provider` block exist, how do you know which credentials Terraform uses?
+5. ECS instance RAM roles eliminate long-lived secrets, yet what risks remain?
+6. What simultaneous permissions do both the source identity and target RAM role require for `AssumeRole`?
+7. How does OIDC RRSA on ACK tie together ServiceAccount, IdP, and STS?
+8. Why can `terraform validate` succeed while `terraform plan` still fails with `Forbidden`?
+9. Why does `sensitive = true` not replace state encryption and saved-plan protection?
+10. If Terraform proposes creating a resource that already exists in the cloud, what state/import checks should you perform before `apply`?
+11. What safeguards prevent two pipelines from writing to the same OSS state simultaneously?
+12. When should `terraform destroy` and `terraform force-unlock` not be used?
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Terraform Registry — Alibaba Cloud provider](https://registry.terraform.io/providers/aliyun/alicloud/latest/docs): source, version và các resource/data source.
-- [Alibaba Cloud — Terraform authentication](https://www.alibabacloud.com/help/en/terraform/terraform-authentication): các phương thức và thứ tự đọc credential, RAM role, OIDC, STS và profile.
-- [Alibaba Cloud — Using the provider](https://www.alibabacloud.com/help/en/terraform/how-to-use-terraform-provider/): chu trình Terraform và cách bắt đầu.
-- [Alibaba Cloud — VPC and vSwitch](https://www.alibabacloud.com/help/en/vpc/vpc-and-vswitch): ví dụ resource VPC/vSwitch và zone.
-- [HashiCorp — Terraform OSS backend](https://developer.hashicorp.com/terraform/language/backend/oss): state trên OSS, Tablestore lock và quyền xác thực backend.
-- [HashiCorp — Provider requirements](https://developer.hashicorp.com/terraform/language/providers/requirements): nguồn provider, version constraints và lock file.
-- [Alibaba Cloud RAM](https://www.alibabacloud.com/help/en/ram/): RAM policy, role và STS.
+- [Terraform Registry — Alibaba Cloud provider](https://registry.terraform.io/providers/aliyun/alicloud/latest/docs): source, versions, resources, and data sources.
+- [Alibaba Cloud — Terraform authentication](https://www.alibabacloud.com/help/en/terraform/terraform-authentication): credential methods, precedence, RAM roles, OIDC, STS, and profiles.
+- [Alibaba Cloud — Using the provider](https://www.alibabacloud.com/help/en/terraform/how-to-use-terraform-provider/): Terraform workflow and getting started.
+- [Alibaba Cloud — VPC and vSwitch](https://www.alibabacloud.com/help/en/vpc/vpc-and-vswitch): VPC/vSwitch resource examples and zones.
+- [HashiCorp — Terraform OSS backend](https://developer.hashicorp.com/terraform/language/backend/oss): OSS state, Tablestore locking, and backend auth permissions.
+- [HashiCorp — Provider requirements](https://developer.hashicorp.com/terraform/language/providers/requirements): provider sources, version constraints, and lockfiles.
+- [Alibaba Cloud RAM](https://www.alibabacloud.com/help/en/ram/): RAM policies, roles, and STS.
 
-**Điểm cần ghi nhớ:** dùng Terraform trên Alibaba Cloud an toàn bắt đầu từ **provider đúng namespace/version, region rõ ràng, danh tính tạm có quyền tối thiểu và state được bảo vệ độc lập**. Các lựa chọn ECS RAM role, AssumeRole và OIDC giúp giảm nguy cơ lộ AccessKey dài hạn; kiểm tra kế hoạch, review quyền và quản lý state/CI đúng cách giúp tự động hóa VPC, ECS, OSS, database và container có thể tái lập, kiểm toán và kiểm soát chi phí.
+**Key takeaway:** Secure Terraform usage on Alibaba Cloud starts with **the right provider namespace/version, explicit regions, least-privilege temporary identities, and independently protected state**. ECS RAM roles, AssumeRole, and OIDC reduce long-lived AccessKey exposure; thorough plan reviews, permission audits, and proper state/CI controls make automating VPC, ECS, OSS, databases, and containers reproducible, auditable, and cost-controlled.

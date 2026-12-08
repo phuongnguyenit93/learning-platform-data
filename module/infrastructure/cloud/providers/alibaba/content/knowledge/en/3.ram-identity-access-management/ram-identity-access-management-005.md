@@ -1,106 +1,106 @@
-# Trust policy và quyền đảm nhận RAM role trên Alibaba Cloud
+# Trust policies and RAM role assumption permissions on Alibaba Cloud
 
-> **Chương:** Danh tính và phân quyền RAM
+> **Chapter:** RAM Identity and Access Management
 >
-> **Module:** `CLOUD_PROVIDERS_ALIBABA` — Xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, sự kiện, giám sát, bảo mật và kiểm soát chi phí.
+> **Module:** `CLOUD_PROVIDERS_ALIBABA` — Building and operating applications on Alibaba Cloud from accounts, RAM, VPC, ECS, OSS, and databases to containers, serverless, events, monitoring, security, and cost control.
 
-Một ứng dụng Spring Boot cần đọc file trên Object Storage Service (OSS), một kỹ sư cần kiểm tra log tại tài khoản vận hành khác, hoặc một pipeline CI/CD cần triển khai lên môi trường thử nghiệm. Cả ba tình huống đều có thể dùng **RAM role** để cấp quyền trong thời gian giới hạn mà không phải sao chép AccessKey dài hạn sang các hệ thống khác nhau.
+A Spring Boot application needs to read files on Object Storage Service (OSS), an engineer needs to inspect logs in another operations account, or a CI/CD pipeline needs to deploy to a testing environment. All three scenarios can use a **RAM role** to grant permissions for a limited time without copying long-term AccessKeys across different systems.
 
-Có hai câu hỏi phải trả lời trước khi một danh tính có thể dùng role: **Ai được phép đảm nhận role?** và **Sau khi đảm nhận, role có quyền làm gì?** Trong Alibaba Cloud, câu hỏi thứ nhất liên quan trực tiếp đến **trust policy** và quyền **`sts:AssumeRole`**; câu hỏi thứ hai liên quan đến **permission policy** gắn trên role. Nắm rõ ranh giới này giúp tránh lỗi `AccessDenied` cũng như tình huống trao quyền vượt nhu cầu.
+Two questions must be answered before an identity can use a role: **Who is allowed to assume the role?** and **Once assumed, what can the role do?** In Alibaba Cloud, the first question relates directly to the **trust policy** and the **`sts:AssumeRole`** permission; the second question relates to the **permission policy** attached to the role. Understanding this boundary helps avoid `AccessDenied` errors as well as over-privileged grants.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Hoàn thành bài này, người học có thể:
+Upon completing this lesson, learners can:
 
-1. Phân biệt **RAM user**, **RAM role**, **principal**, **trust policy**, **identity-based policy** và **role session**.
-2. Diễn giải điều kiện cần để RAM user/role gọi `AssumeRole` thành công và quyền hiệu lực sau khi nhận STS token.
-3. Đọc, viết và rà soát JSON trust policy với `Principal.RAM`, `Principal.Service` và các giới hạn liên quan.
-4. Triển khai thử nghiệm chuyển role trong cùng tài khoản hoặc giữa hai tài khoản Alibaba Cloud, có kiểm soát quyền tối thiểu.
-5. Nhận diện sự khác nhau giữa `sts:AssumeRole`, `ram:PassRole`, console **Switch Identity** và federation SSO.
-6. Chẩn đoán lỗi ở phía người gọi, trust policy, session policy và quyền trên tài nguyên đích; ghi nhận dấu vết kiểm toán.
+1. Distinguish **RAM user**, **RAM role**, **principal**, **trust policy**, **identity-based policy**, and **role session**.
+2. Explain the conditions required for a RAM user/role to call `AssumeRole` successfully and the effective permissions after receiving an STS token.
+3. Read, write, and review JSON trust policies with `Principal.RAM`, `Principal.Service`, and related restrictions.
+4. Implement and test role switching within the same account or between two Alibaba Cloud accounts, with least-privilege controls.
+5. Identify the differences between `sts:AssumeRole`, `ram:PassRole`, console **Switch Identity**, and SSO federation.
+6. Diagnose errors on the caller side, trust policy, session policy, and target resource permissions; capture audit trails.
 
-## 2. RAM role không phải RAM user hay RAM user group
+## 2. A RAM role is neither a RAM user nor a RAM user group
 
-**RAM role** là một danh tính IAM/RAM ảo, được gắn các permission policy nhưng **không có mật khẩu hoặc AccessKey cố định**. Một principal được role tin cậy có thể đảm nhận role; Alibaba Cloud Security Token Service (**STS**) cấp thông tin xác thực tạm thời cho phiên đó.
+A **RAM role** is a virtual IAM/RAM identity attached with permission policies, yet **has no fixed password or AccessKey**. A principal trusted by the role can assume the role; Alibaba Cloud Security Token Service (**STS**) issues temporary credentials for that session.
 
-| Khái niệm | Trách nhiệm | Ví dụ |
+| Concept | Responsibility | Example |
 |---|---|---|
-| **RAM user** | Danh tính thường gắn với một người, có thể dùng console hoặc thông tin xác thực được cấp | `alice-readonly`, `dev-binh` |
-| **RAM role** | Danh tính tạm thời mang bộ quyền khi được đảm nhận; có tên và ARN riêng | `oss-audit-reader` |
-| **Principal** | Bên yêu cầu đảm nhận role: RAM user, RAM role, dịch vụ cloud hoặc danh tính liên kết (IdP) | `acs:ram::1000000000000001:user/alice-readonly` |
-| **Trust policy** | JSON gắn **trên role đích** để quy định principal nào được tin cậy đảm nhận role và điều kiện kèm theo | Cho phép riêng `alice-readonly` |
-| **Permission policy của caller** | Quy định người gọi được thực hiện `sts:AssumeRole` lên role ARN nào | Chỉ `AssumeRole` role `oss-audit-reader` |
-| **Permission policy của role** | Quy định session sau khi đảm nhận role có thể gọi những API/tài nguyên nào | `oss:GetObject` trên bucket thử nghiệm |
-| **Role session / STS token** | Quyền truy cập bằng chứng thực tạm thời sau khi AssumeRole thành công | `AccessKeyId`, `AccessKeySecret`, `SecurityToken`, `Expiration` |
+| **RAM user** | Identity typically tied to a person; can use the console or issued credentials | `alice-readonly`, `dev-binh` |
+| **RAM role** | Temporary identity carrying a set of permissions when assumed; has its own name and ARN | `oss-audit-reader` |
+| **Principal** | The party requesting to assume the role: RAM user, RAM role, cloud service, or federated identity (IdP) | `acs:ram::1000000000000001:user/alice-readonly` |
+| **Trust policy** | JSON attached **to the target role** specifying which principals are trusted to assume the role and under what conditions | Allow only `alice-readonly` |
+| **Caller's permission policy** | Specifies which role ARNs the caller may invoke `sts:AssumeRole` on | Only `AssumeRole` role `oss-audit-reader` |
+| **Role's permission policy** | Specifies which APIs/resources a session can call after assuming the role | `oss:GetObject` on a test bucket |
+| **Role session / STS token** | Access rights via temporary credentials after `AssumeRole` succeeds | `AccessKeyId`, `AccessKeySecret`, `SecurityToken`, `Expiration` |
 
-**Không có “danh sách thành viên của role” như RAM user group.** Với RAM role, việc “ai có thể vào role” được xác định qua trust policy và quyền `AssumeRole`; còn RAM user group gom user để cấp policy cho thành viên.
+**There is no "role membership list" like a RAM user group.** With a RAM role, "who can enter the role" is determined by the trust policy and `AssumeRole` permission; whereas a RAM user group aggregates users to grant policies to members.
 
-ARN của một role trong Alibaba Cloud có dạng:
+The ARN of a role in Alibaba Cloud has the form:
 
 ```text
 acs:ram::<ACCOUNT_ID>:role/<ROLE_NAME>
 ```
 
-Ví dụ `acs:ram::2000000000000002:role/oss-audit-reader` xác định role `oss-audit-reader` thuộc tài khoản `2000000000000002`. Trong **trust policy**, ARN của RAM user có dạng `acs:ram::<ACCOUNT_ID>:user/<USER_NAME>`. Trong **permission policy** cấp `sts:AssumeRole`, định dạng resource thường là `acs:ram:*:<ACCOUNT_ID>:role/<ROLE_NAME>` với `*` ở vị trí vùng theo quy tắc ARN cho RAM action. Hai kiểu biểu diễn này phải dùng đúng nơi.
+For example, `acs:ram::2000000000000002:role/oss-audit-reader` identifies role `oss-audit-reader` belonging to account `2000000000000002`. In a **trust policy**, a RAM user ARN has the form `acs:ram::<ACCOUNT_ID>:user/<USER_NAME>`. In a **permission policy** granting `sts:AssumeRole`, the resource format is typically `acs:ram:*:<ACCOUNT_ID>:role/<ROLE_NAME>` with `*` in the region position per RAM action ARN rules. Both representations must be used in their proper places.
 
-## 3. Hai cửa kiểm soát để đảm nhận role
+## 3. Two control gates to assume a role
 
-Đối với API `AssumeRole` được gọi bởi RAM user hoặc một RAM role khác, Alibaba Cloud kiểm tra **đồng thời** hai nguồn quyết định:
+For the `AssumeRole` API called by a RAM user or another RAM role, Alibaba Cloud checks **simultaneously** two decision sources:
 
-1. **Quyền của caller:** identity-based policy của caller cho phép `sts:AssumeRole` lên ARN role đích.
-2. **Trust policy của role đích:** `Principal` nhận diện đúng caller và statement cho phép hành động `sts:AssumeRole`, cùng các `Condition` nếu có.
+1. **Caller's permissions:** the caller's identity-based policy allows `sts:AssumeRole` on the target role ARN.
+2. **Target role's trust policy:** `Principal` matches the caller accurately and the statement allows `sts:AssumeRole`, along with any `Condition` present.
 
-Nếu một phía thiếu `Allow`, yêu cầu bị từ chối. Một `Deny` rõ ràng hoặc guardrail cấp tổ chức áp dụng cũng có thể chặn yêu cầu.
+If either side lacks `Allow`, the request is denied. An explicit `Deny` or an applicable organization-level guardrail can also block the request.
 
-| Caller cho phép `sts:AssumeRole`? | Trust policy tin cậy caller? | Kết quả |
+| Caller allows `sts:AssumeRole`? | Trust policy trusts caller? | Outcome |
 |---|---|---|
-| Có | Có | Có thể thành công nếu các chính sách/điều kiện khác không chặn |
-| Có | Không | `AccessDenied` / không được assume |
-| Không | Có | `AccessDenied` / không được assume |
-| Không | Không | `AccessDenied` / không được assume |
-| Có ở hai phía nhưng có `Deny` áp dụng | Có | Bị từ chối |
+| Yes | Yes | Can succeed if other policies/conditions do not block |
+| Yes | No | `AccessDenied` / cannot assume |
+| No | Yes | `AccessDenied` / cannot assume |
+| No | No | `AccessDenied` / cannot assume |
+| Yes on both sides, but an applicable `Deny` exists | Yes | Denied |
 
-**Đừng nhầm trust policy là permission policy của role.** Một role có thể tin cậy Alice nhưng chưa được cấp bất kỳ quyền OSS nào. Lúc đó Alice có thể lấy được STS token mà vẫn bị từ chối khi đọc object OSS. Ngược lại, role có quyền `oss:*` nhưng trust policy không tin cậy Alice thì Alice không thể lấy STS token cho role.
+**Do not confuse a trust policy with the role's permission policy.** A role can trust Alice yet have zero OSS permissions granted. In that case Alice can obtain an STS token and still be denied when reading an OSS object. Conversely, if a role has `oss:*` permissions but its trust policy does not trust Alice, Alice cannot obtain an STS token for the role.
 
 ```mermaid
 flowchart TD
-    A["RAM user/role ở tài khoản nguồn"] -->|"Gọi STS AssumeRole"| B{"Caller được Allow sts:AssumeRole\ntrên role ARN?"}
-    B -->|"Không"| D["DENY"]
-    B -->|"Có"| C{"Trust policy role đích\nAllow Principal và điều kiện?"}
-    C -->|"Không"| D
-    C -->|"Có"| G{"Control/session policy\nvà Deny liên quan có chặn?"}
-    G -->|"Có"| D
-    G -->|"Không"| E["STS cấp temporary credentials"]
-    E --> F["Gọi OSS/ECS/RDS bằng STS token"]
-    F --> H["Đánh giá permission policy\ncủa role và kiểm soát tài nguyên"]
+    A["RAM user/role in source account"] -->|"Calls STS AssumeRole"| B{"Caller Allowed sts:AssumeRole\non target role ARN?"}
+    B -->|"No"| D["DENY"]
+    B -->|"Yes"| C{"Target role trust policy\nAllows Principal and conditions?"}
+    C -->|"No"| D
+    C -->|"Yes"| G{"Do Control/session policies\nand related Denies block?"}
+    G -->|"Yes"| D
+    G -->|"No"| E["STS issues temporary credentials"]
+    E --> F["Call OSS/ECS/RDS using STS token"]
+    F --> H["Evaluate role's permission policy\nand resource controls"]
 ```
 
-Sơ đồ mô tả luồng cơ bản cho `AssumeRole` bằng RAM user/role. Các luồng federation qua `AssumeRoleWithSAML` hoặc `AssumeRoleWithOIDC` có cơ chế xác minh danh tính bên ngoài khác, được trình bày riêng ở mục 9.
+The diagram illustrates the basic flow for `AssumeRole` by a RAM user/role. Federation flows via `AssumeRoleWithSAML` or `AssumeRoleWithOIDC` have different external identity verification mechanisms, covered separately in section 9.
 
-### 3.1. Quyền khi đã assume
+### 3.1. Permissions once assumed
 
-Khi sử dụng thông tin xác thực tạm thời của role, yêu cầu API được đánh giá theo **danh tính role session**. Quyền của RAM user ban đầu không được tự động cộng vào quyền của role. Nếu truyền thêm `Policy` (session policy) trong `AssumeRole`, policy này **chỉ thu hẹp** phạm vi mà role được cấp, không thể bổ sung quyền cao hơn permission policy của role.
+When using the role's temporary credentials, API requests are evaluated under the **role session identity**. Permissions of the original RAM user are not automatically added to the role's permissions. If a `Policy` (session policy) is also passed in `AssumeRole`, that policy **only narrows** the scope granted to the role; it cannot grant permissions exceeding the role's permission policy.
 
-Ví dụ role được phép đọc object toàn bucket, nhưng session policy chỉ cho đọc `reports/2026/*`, thì session chỉ đọc được các object thuộc phạm vi giao nhau. Resource-based policy, explicit deny và control policy của Resource Directory (nếu áp dụng) vẫn có thể ảnh hưởng đến quyết định cuối.
+For example, if the role allows reading objects across the whole bucket, while the session policy only allows reading `reports/2026/*`, the session can only read objects within the intersection. Resource-based policies, explicit denies, and Resource Directory control policies (if applicable) can still influence the final decision.
 
-Khi **Switch Identity** trên console, bạn thao tác theo quyền của role đang chọn. Với SDK/CLI, các lệnh ký bằng STS token dùng quyền role, còn lệnh tiếp tục ký bằng credentials của user nguồn vẫn dùng quyền gốc của user đó.
+When using **Switch Identity** in the console, you operate with the permissions of the selected role. With the SDK/CLI, commands signed with the STS token use the role's permissions, while commands still signed with the source user's credentials continue using the source user's original permissions.
 
-## 4. Cấu trúc trust policy của RAM role
+## 4. Structure of a RAM role trust policy
 
-Trust policy là tài liệu JSON đính kèm **role đích**. Các thành phần cần đọc:
+A trust policy is a JSON document attached to the **target role**. Fields to read:
 
-| Trường | Vai trò | Lưu ý |
+| Field | Role | Notes |
 |---|---|---|
-| `Version` | Phiên bản cú pháp policy; ví dụ `"1"` | Không phải phiên bản ứng dụng hay số phiên |
-| `Statement` | Danh sách các quy tắc | Một role có thể có nhiều statement |
-| `Effect` | `Allow` hoặc `Deny` | Kiểm tra cả những `Deny` nếu được cấu hình |
-| `Action` | Hành động được cho phép | Với ví dụ RAM role cơ bản: `"sts:AssumeRole"` |
-| `Principal` | Loại danh tính và ARN hoặc tên bên được tin cậy | Quan trọng nhất để giới hạn ai được đảm nhận |
-| `Condition` | Điều kiện bổ sung cho request | Chỉ dùng condition key và operator được Alibaba Cloud hỗ trợ |
+| `Version` | Policy syntax version; e.g., `"1"` | Not the application version or session number |
+| `Statement` | List of rules | A role can have multiple statements |
+| `Effect` | `Allow` or `Deny` | Check any `Deny` statements if configured |
+| `Action` | Permitted action | For basic RAM role examples: `"sts:AssumeRole"` |
+| `Principal` | Identity type and ARN or name of the trusted party | Most critical field to limit who can assume |
+| `Condition` | Additional conditions on the request | Use only condition keys and operators supported by Alibaba Cloud |
 
-### 4.1. Tin cậy đúng một RAM user
+### 4.1. Trusting exactly one RAM user
 
-Giả sử account đích `2000000000000002` sở hữu role `oss-audit-reader`; chỉ Alice thuộc account nguồn `1000000000000001` được phép đảm nhận. Trust policy trên role đích:
+Suppose target account `2000000000000002` owns role `oss-audit-reader`; only Alice from source account `1000000000000001` is allowed to assume it. Trust policy on the target role:
 
 ```json
 {
@@ -119,11 +119,11 @@ Giả sử account đích `2000000000000002` sở hữu role `oss-audit-reader`;
 }
 ```
 
-Điều này **chưa tự cấp quyền cho Alice** ở tài khoản nguồn, và **chưa cấp quyền đọc OSS** cho role. Cần cấu hình hai permission policy tương ứng ở mục 5.
+This **does not yet grant Alice permission** in the source account, and **does not yet grant OSS read permissions** to the role. The two corresponding permission policies must be configured as in section 5.
 
-### 4.2. Tin cậy toàn bộ RAM principal của một account
+### 4.2. Trusting all RAM principals of an account
 
-Một trust policy có thể dùng principal là tài khoản nguồn:
+A trust policy can specify the source account as principal:
 
 ```json
 {
@@ -142,13 +142,13 @@ Một trust policy có thể dùng principal là tài khoản nguồn:
 }
 ```
 
-Trong `Principal.RAM`, hậu tố `:root` ở đây **biểu thị phạm vi các RAM user/role trong account nguồn**, không có nghĩa tài khoản chủ có thể trực tiếp gọi `AssumeRole`. Alibaba Cloud account (root) không thể gọi API `AssumeRole` hoặc dùng console **Switch Identity** để đảm nhận RAM role; cần dùng RAM user/role phù hợp.
+In `Principal.RAM`, the `:root` suffix here **denotes the scope of RAM users/roles within the source account**; it does not mean the root account owner can directly call `AssumeRole`. An Alibaba Cloud account (root) cannot call the `AssumeRole` API or use console **Switch Identity** to assume a RAM role; an appropriate RAM user/role must be used.
 
-Tin cậy nguyên account mở rộng nhóm principal tiềm năng. Tuy vẫn cần kiểm tra `sts:AssumeRole` phía caller, cách này có thể dẫn tới việc người được cấp thêm policy ở account nguồn bỗng có khả năng vào role đích. Khi có thể, **chỉ định ARN user/role cụ thể** thay vì `:root`.
+Trusting an entire account widens the set of potential principals. Although `sts:AssumeRole` is still checked on the caller side, this approach can result in someone granted an additional policy in the source account suddenly gaining the ability to enter the target role. Whenever possible, **specify the exact user/role ARN** instead of `:root`.
 
-### 4.3. Tin cậy RAM role làm nguồn
+### 4.3. Trusting a RAM role as source
 
-Khi role `build-role` ở account nguồn phải chuyển tiếp sang role `deploy-role` ở account đích, thay giá trị `RAM` thành:
+When `build-role` in the source account must transition into `deploy-role` in the target account, change the `RAM` value to:
 
 ```json
 {
@@ -167,11 +167,11 @@ Khi role `build-role` ở account nguồn phải chuyển tiếp sang role `depl
 }
 ```
 
-Đây là **role chaining**. Role `build-role` cũng phải có permission policy cho `sts:AssumeRole` lên `deploy-role`. Role chaining tăng tính linh hoạt cho tổ chức nhiều tài khoản nhưng cần theo dõi `RoleSessionName`/source identity trong log để không mất dấu người gọi ban đầu; chuỗi chuyển role có giới hạn phiên theo quy định STS.
+This is **role chaining**. Role `build-role` must also have a permission policy allowing `sts:AssumeRole` on `deploy-role`. Role chaining increases flexibility for multi-account organizations, but requires tracking `RoleSessionName`/source identity in logs so the original caller is not lost; chained role assumptions have session duration limits per STS rules.
 
-### 4.4. Principal là dịch vụ cloud hoặc IdP
+### 4.4. Principal as a cloud service or IdP
 
-Một trust policy cho **ECS instance RAM role** có dạng:
+A trust policy for an **ECS instance RAM role** has the form:
 
 ```json
 {
@@ -190,27 +190,27 @@ Một trust policy cho **ECS instance RAM role** có dạng:
 }
 ```
 
-Ở đây, principal là **dịch vụ ECS**, không phải RAM user người vận hành. Khi gắn role được hỗ trợ lên một instance ECS, ứng dụng trên máy có thể lấy temporary credentials bằng cơ chế nhận dạng của instance và Alibaba Cloud SDK. Việc một RAM user trực tiếp gọi `AssumeRole` vào service role này sẽ không thành công nếu trust policy không tin cậy user đó.
+Here, the principal is the **ECS service**, not an operator's RAM user. When a supported role is attached to an ECS instance, applications on the machine can obtain temporary credentials via the instance identity mechanism and the Alibaba Cloud SDK. A RAM user directly calling `AssumeRole` on this service role will not succeed if the trust policy does not trust that user.
 
-Đối với đăng nhập doanh nghiệp qua **SAML/OIDC**, `Principal.Federated` có thể chứa ARN nhà cung cấp danh tính; các điều kiện như audience/recipient phải khớp luồng federation. Các API liên quan là `AssumeRoleWithSAML` và `AssumeRoleWithOIDC`. Không sao chép trust policy của một ứng dụng SAML sang một ứng dụng OIDC nếu chưa kiểm tra loại provider và condition key.
+For enterprise sign-in via **SAML/OIDC**, `Principal.Federated` can hold the identity provider ARN; conditions such as audience/recipient must match the federation flow. The relevant APIs are `AssumeRoleWithSAML` and `AssumeRoleWithOIDC`. Do not copy a SAML application's trust policy to an OIDC application without checking provider type and condition keys.
 
-**Service-linked role** là trường hợp riêng: trust policy do dịch vụ Alibaba Cloud liên quan quản lý, thường không cho phép chỉnh thủ công.
+A **service-linked role** is a special case: its trust policy is managed by the relevant Alibaba Cloud service and typically cannot be edited manually.
 
-## 5. Phân biệt ba policy trong một lần truy cập
+## 5. Distinguishing three policies in a single access flow
 
-Ví dụ xuyên suốt:
+Running example:
 
-- **Account A** (nguồn) có ID minh họa `1000000000000001` và RAM user `alice-readonly`.
-- **Account B** (đích) có ID minh họa `2000000000000002`, RAM role `oss-audit-reader` và bucket `demo-audit-oss-2026`.
-- Alice cần **liệt kê và đọc object của bucket trên B**, không được tải object lên, xóa object hoặc sửa RAM.
+- **Account A** (source) has illustrative ID `1000000000000001` and RAM user `alice-readonly`.
+- **Account B** (target) has illustrative ID `2000000000000002`, RAM role `oss-audit-reader`, and bucket `demo-audit-oss-2026`.
+- Alice needs to **list and read objects in B's bucket**, and must not upload objects, delete objects, or modify RAM.
 
-Thay toàn bộ ID, tên role và bucket minh họa bằng giá trị thực của môi trường lab trước khi áp dụng. Tên bucket phải tồn tại và thuộc quyền quản lý hợp lệ của bạn.
+Replace all illustrative IDs, role names, and bucket names with real values from your lab environment before applying. The bucket name must exist and be under your authorized control.
 
-### 5.1. Policy A — Trust policy gắn trên role ở Account B
+### 5.1. Policy A — Trust policy attached to the role in Account B
 
-Dùng JSON ở mục 4.1. `Principal.RAM` phải là ARN Alice trong **Account A**, không phải ARN role ở Account B.
+Use the JSON from section 4.1. `Principal.RAM` must be Alice's ARN in **Account A**, not the role ARN in Account B.
 
-### 5.2. Policy B — Quyền AssumeRole gắn cho Alice ở Account A
+### 5.2. Policy B — AssumeRole permission attached to Alice in Account A
 
 ```json
 {
@@ -225,16 +225,16 @@ Dùng JSON ở mục 4.1. `Principal.RAM` phải là ARN Alice trong **Account A
 }
 ```
 
-Phân tích:
+Analysis:
 
-- `Action` là `sts:AssumeRole`, không phải `ram:AssumeRole`.
-- `Resource` trỏ đến **role đích thuộc Account B**.
-- Đây là **permission policy của user nguồn**; không viết `Principal` trong policy kiểu này.
-- Giới hạn một role cụ thể giúp tránh mở đường assume những role khác trong cùng account hoặc nhiều account.
+- `Action` is `sts:AssumeRole`, not `ram:AssumeRole`.
+- `Resource` points to the **target role belonging to Account B**.
+- This is the **source user's permission policy**; do not write `Principal` in this type of policy.
+- Restricting to one specific role avoids opening paths to assume other roles in the same account or multiple accounts.
 
-Alibaba Cloud có system policy `AliyunSTSAssumeRoleAccess`. Policy này thường cho phép assume các RAM role ở phạm vi rộng; trong lab hoặc production nên ưu tiên policy tùy chỉnh với `Resource` chỉ rõ role đích để thực hiện nguyên tắc quyền tối thiểu.
+Alibaba Cloud has a system policy `AliyunSTSAssumeRoleAccess`. This policy usually allows assuming RAM roles across a broad scope; in labs or production, prefer a custom policy with `Resource` specifying the exact target role to uphold least privilege.
 
-### 5.3. Policy C — Quyền truy cập OSS gắn cho role ở Account B
+### 5.3. Policy C — OSS access permission attached to the role in Account B
 
 ```json
 {
@@ -254,25 +254,25 @@ Alibaba Cloud có system policy `AliyunSTSAssumeRoleAccess`. Policy này thườ
 }
 ```
 
-Policy C **không** giúp caller assume role; nó chỉ xác định quyền của **STS session sau khi assume thành công**. Policy này không cho phép `oss:PutObject`, `oss:DeleteObject`, quyền ECS hay sửa RAM.
+Policy C does **not** help the caller assume the role; it only defines the permissions of the **STS session after assumption succeeds**. This policy does not allow `oss:PutObject`, `oss:DeleteObject`, ECS permissions, or modifying RAM.
 
-Khi truy cập OSS bằng **OSS console**, một số màn hình cần thêm quyền phụ trợ như `oss:ListBuckets` hoặc API đọc thông tin bucket. Nếu lệnh OSS SDK/CLI đúng action thành công nhưng console báo thiếu quyền, xác định API phụ trợ trước khi mở rộng policy; không cấp `oss:*` để xử lý nhanh.
+When accessing OSS via the **OSS console**, some screens require auxiliary permissions such as `oss:ListBuckets` or bucket metadata read APIs. If OSS SDK/CLI commands with the right action succeed while the console reports missing permissions, identify the auxiliary APIs before expanding the policy; do not grant `oss:*` as a quick fix.
 
-### 5.4. Bảng đối chiếu vị trí cấp policy
+### 5.4. Policy placement comparison table
 
-| Policy | Được gắn vào đâu? | Có `Principal`? | Dùng để làm gì? |
+| Policy | Attached where? | Has `Principal`? | Used for what? |
 |---|---|---|---|
-| **A: Trust** | RAM role `oss-audit-reader` của B | Có, chỉ rõ Alice ở A | Xác nhận **ai** được tin cậy assume |
-| **B: Caller permission** | RAM user `alice-readonly` của A | Không | Cho Alice gọi `sts:AssumeRole` trên đúng ARN |
-| **C: Role permission** | RAM role `oss-audit-reader` của B | Không | Cho session đọc object OSS ở B |
+| **A: Trust** | B's RAM role `oss-audit-reader` | Yes, specifying Alice in A | Confirms **who** is trusted to assume |
+| **B: Caller permission** | A's RAM user `alice-readonly` | No | Lets Alice call `sts:AssumeRole` on the exact ARN |
+| **C: Role permission** | B's RAM role `oss-audit-reader` | No | Lets the session read OSS objects in B |
 
-Nếu thiếu A hoặc B, không có STS token. Nếu thiếu C, có thể có STS token nhưng không đọc được OSS. Đây là cách khoanh vùng lỗi theo **giai đoạn** của request.
+If A or B is missing, no STS token is issued. If C is missing, an STS token can be obtained, but OSS cannot be read. This is how to isolate errors by **stage** of the request.
 
-## 6. Lab 1 — Assume role giữa hai tài khoản Alibaba Cloud
+## 6. Lab 1 — Assume role between two Alibaba Cloud accounts
 
-**Mục tiêu:** triển khai ba policy ở mục 5 trong hai tài khoản lab, thử một thao tác được phép và các thao tác bị từ chối. Hai account phải thuộc phạm vi bạn được ủy quyền quản lý; không dùng dữ liệu production hoặc AccessKey tài khoản chủ.
+**Objective:** deploy the three policies from section 5 across two lab accounts, test one permitted operation and denied operations. Both accounts must be within the scope you are authorized to manage; do not use production data or root account AccessKeys.
 
-### 6.1. Kiến trúc lab
+### 6.1. Lab architecture
 
 ```mermaid
 sequenceDiagram
@@ -281,56 +281,56 @@ sequenceDiagram
     participant Role as oss-audit-reader (Account B)
     participant OSS as OSS bucket (Account B)
     Alice->>STS: AssumeRole(RoleArn B, RoleSessionName)
-    STS->>STS: Kiểm policy B của Alice
-    STS->>Role: Kiểm trust policy A trên role đích
-    Role-->>STS: Cho phép Principal Alice
+    STS->>STS: Check Alice's policy B
+    STS->>Role: Check trust policy A on target role
+    Role-->>STS: Allow Principal Alice
     STS-->>Alice: Temporary AccessKeyId, AccessKeySecret, SecurityToken, Expiration
-    Alice->>OSS: GetObject ký bằng STS credentials
-    OSS->>Role: Kiểm permission policy C
-    Role-->>OSS: Allow GetObject trong bucket lab
-    OSS-->>Alice: Trả object hoặc lỗi theo quyền hiện hành
+    Alice->>OSS: GetObject signed with STS credentials
+    OSS->>Role: Check permission policy C
+    Role-->>OSS: Allow GetObject in lab bucket
+    OSS-->>Alice: Return object or error per current permissions
 ```
 
-### 6.2. Chuẩn bị
+### 6.2. Preparation
 
-1. Trong Account A, có RAM user `alice-readonly` được quản lý theo chính sách đăng nhập an toàn. Chuẩn bị phương thức xác thực phù hợp cho CLI nếu thực hành API.
-2. Trong Account B, tạo bucket lab `demo-audit-oss-2026` (hoặc tên khác hợp lệ), thêm object `reports/example.txt` với nội dung không nhạy cảm.
-3. Kiểm tra quyền quản lý RAM của người thiết lập hai account. Người thiết lập phải có khả năng tạo role, gắn policy và chỉnh trust policy; **không** dùng thông tin xác thực root trong mã.
-4. Ghi rõ hai Account ID; Account A là **nơi chứa caller**, Account B là **nơi sở hữu role và tài nguyên**.
+1. In Account A, have RAM user `alice-readonly` managed under secure login policies. Prepare an appropriate authentication method for the CLI if practicing via API.
+2. In Account B, create lab bucket `demo-audit-oss-2026` (or another valid name), and add object `reports/example.txt` with non-sensitive content.
+3. Verify RAM management permissions of the person configuring both accounts. The person setting up must be able to create roles, attach policies, and edit trust policies; **do not** use root credentials in code.
+4. Note both Account IDs; Account A is **where the caller resides**, and Account B is **where the role and resources reside**.
 
-### 6.3. Thực hiện ở Account B: tạo role và quyền đọc OSS
+### 6.3. Steps in Account B: create the role and OSS read permissions
 
-1. Đăng nhập bằng RAM administrator của Account B.
-2. Mở **RAM console → Identities → Roles → Create Role**.
-3. Chọn principal type **Cloud Account**, sau đó **Other Account** và nhập Account ID của A. Tạo role tên `oss-audit-reader`.
-4. Mở chi tiết role, tab **Trust Policy → Edit Trust Policy** và thay principal `:root` rộng thành **ARN đúng của Alice** như Policy A. Lưu.
-5. Tại phần quản lý quyền của role, tạo/gắn custom permission policy C cho đọc OSS bucket lab.
-6. Xác nhận role có ARN `acs:ram::2000000000000002:role/oss-audit-reader` và không có quyền ngoài phạm vi đã dự kiến.
+1. Log in as Account B's RAM administrator.
+2. Open **RAM console → Identities → Roles → Create Role**.
+3. Select principal type **Cloud Account**, then **Other Account**, and enter Account A's ID. Create role named `oss-audit-reader`.
+4. Open the role details, go to **Trust Policy → Edit Trust Policy**, and replace the broad `:root` principal with **Alice's exact ARN** as in Policy A. Save.
+5. In the role's permissions section, create/attach custom permission policy C for reading the lab OSS bucket.
+6. Confirm the role has ARN `acs:ram::2000000000000002:role/oss-audit-reader` and holds no permissions beyond the intended scope.
 
-Các nhãn menu có thể khác nhẹ theo phiên bản console. Thay đổi trust policy cần thận trọng vì có thể cắt quyền của ứng dụng đang sử dụng role; trong lab mới tạo chưa có hệ thống phụ thuộc.
+Menu labels may vary slightly by console version. Changing a trust policy requires caution because it can cut off access for applications currently using the role; in a newly created lab, no systems depend on it yet.
 
-### 6.4. Thực hiện ở Account A: cho đúng caller AssumeRole
+### 6.4. Steps in Account A: allow the exact caller to AssumeRole
 
-1. Đăng nhập RAM console Account A bằng người có quyền quản lý user.
-2. Tạo custom policy B với `sts:AssumeRole` và `Resource` trỏ role trong Account B.
-3. Gắn policy B cho `alice-readonly` (hoặc nhóm riêng dành cho đúng nhân sự).
-4. Kiểm tra user không đồng thời được gắn một policy cho phép assume toàn bộ role hoặc có quyền quản trị rộng không cần thiết.
-5. Bảo đảm Alice có thể xác thực an toàn trên console hoặc CLI, và có thiết lập MFA phù hợp với phương thức đăng nhập.
+1. Log in to Account A's RAM console as someone with user-management permissions.
+2. Create custom policy B with `sts:AssumeRole` and `Resource` pointing to the role in Account B.
+3. Attach policy B to `alice-readonly` (or a dedicated group for the exact personnel).
+4. Verify the user is not simultaneously attached a policy allowing assumption of all roles or unnecessary broad admin permissions.
+5. Ensure Alice can authenticate securely on the console or CLI, and has MFA configured appropriately for the sign-in method.
 
-### 6.5. Cách kiểm tra qua console
+### 6.5. How to test via console
 
-1. Đăng nhập Alibaba Cloud Management Console với **RAM user Alice của Account A**.
-2. Mở menu tài khoản ở góc trên bên phải, chọn **Switch Identity**.
-3. Nhập Account ID đích (B) hoặc tên miền/alias được hỗ trợ, nhập role name `oss-audit-reader` rồi xác nhận.
-4. Kiểm tra nhãn danh tính hiện tại cho thấy đang hoạt động với role trong **B**, không còn là user trực tiếp ở A.
-5. Mở trang tài nguyên OSS liên quan. Nếu console thiếu API phụ trợ, ưu tiên xác nhận quyền qua OSS CLI/SDK với STS token hoặc cấp chính xác quyền hiển thị bổ sung.
-6. Hoàn tất thao tác và chọn **Back to Logon Identity** để quay về Alice.
+1. Log in to the Alibaba Cloud Management Console as **Account A's RAM user Alice**.
+2. Open the account menu in the top-right corner and select **Switch Identity**.
+3. Enter the target Account ID (B) or supported domain/alias, enter role name `oss-audit-reader`, and confirm.
+4. Check the current identity indicator to see that you are operating with the role in **B**, no longer directly as the user in A.
+5. Open the relevant OSS resource page. If the console lacks auxiliary APIs, prefer verifying permissions via OSS CLI/SDK with the STS token, or grant exact supplementary display permissions.
+6. Finish operations and select **Back to Logon Identity** to return to Alice.
 
-**Lưu ý:** sau khi switch, role session chỉ có các quyền của role đích. Một người có thể đang đăng nhập console bằng Alice nhưng thao tác thực tế mang danh tính `oss-audit-reader`; hãy kiểm tra góc tài khoản trước mỗi thao tác nhạy cảm.
+**Note:** after switching, the role session only has the target role's permissions. Someone may be logged into the console as Alice while actual operations carry the `oss-audit-reader` identity; check the account corner before every sensitive operation.
 
-### 6.6. Cách kiểm tra qua Alibaba Cloud CLI
+### 6.6. How to test via Alibaba Cloud CLI
 
-Với môi trường lab đã có CLI và thông tin xác thực hợp lệ của **RAM user**, có thể dùng `AssumeRole` trực tiếp. Ví dụ cú pháp (không chạy khi chưa thay Account ID, role name và cấu hình profile của bạn):
+In a lab environment with the CLI and valid credentials of the **RAM user**, you can call `AssumeRole` directly. Example syntax (do not run without replacing Account ID, role name, and your profile configuration):
 
 ```bash
 aliyun sts AssumeRole \
@@ -340,112 +340,112 @@ aliyun sts AssumeRole \
   --profile lab-alice
 ```
 
-`lab-alice` chỉ là tên một CLI profile minh họa đã được cấu hình trước. Không chèn AccessKey ID/secret trực tiếp vào lệnh, tài liệu hay log. Lệnh thành công trả một đối tượng `Credentials` gồm `AccessKeyId`, `AccessKeySecret`, `SecurityToken` và `Expiration`. **Cả ba trường xác thực phải được coi là secret**, không sao chép output thật vào bài nộp hoặc màn hình chia sẻ.
+`lab-alice` is merely an illustrative preconfigured CLI profile name. Never embed AccessKey ID/secret directly into commands, documents, or logs. A successful command returns a `Credentials` object containing `AccessKeyId`, `AccessKeySecret`, `SecurityToken`, and `Expiration`. **All three credential fields must be treated as secrets**; do not copy real output into submissions or shared screens.
 
-Để CLI tự quản lý luồng nhận và làm mới temporary credentials, có thể tạo profile loại RAM role ARN rồi làm theo hướng dẫn tương tác:
+To let the CLI automatically manage obtaining and refreshing temporary credentials, create a RAM role ARN profile and follow the interactive prompts:
 
 ```bash
 aliyun configure --profile lab-observer --mode RamRoleArn
 aliyun sts GetCallerIdentity --profile lab-observer
 ```
 
-Khi cấu hình `lab-observer`, đặt role ARN của Account B, `RoleSessionName` dễ truy vết và phương thức chứng thực nguồn phù hợp. `GetCallerIdentity` giúp xác nhận danh tính hiện tại có ARN assumed role. Không đưa mẫu output chứa token thật vào Git, email hoặc issue.
+When configuring `lab-observer`, set Account B's role ARN, a traceable `RoleSessionName`, and the appropriate source authentication method. `GetCallerIdentity` confirms the current identity carries the assumed role ARN. Never commit sample output containing real tokens to Git, email, or issues.
 
-Đối với ứng dụng Java/Spring Boot, sử dụng SDK Alibaba Cloud với credential provider hỗ trợ RAM role hoặc temporary credentials; ưu tiên thông tin xác thực đến từ workload identity/instance RAM role nếu ứng dụng chạy trên ECS thay vì lưu AccessKey dài hạn trong `application.yml`.
+For Java/Spring Boot applications, use the Alibaba Cloud SDK with a credential provider supporting RAM roles or temporary credentials; prefer credentials coming from workload identity/instance RAM role if the application runs on ECS instead of storing long-term AccessKeys in `application.yml`.
 
-### 6.7. Kiểm tra quyền đúng phạm vi
+### 6.7. Scoped permission verification
 
-| ID | Người gọi / session | Hành động | Mong đợi |
+| ID | Caller / session | Action | Expected |
 |---|---|---|---|
-| R1 | Alice ở Account A | Gọi `AssumeRole` lên role trong B | **ALLOW** |
-| R2 | RAM user khác không có policy B | Gọi `AssumeRole` lên role B | **DENY** |
-| R3 | RAM user có policy B nhưng không có trong trust A | Gọi `AssumeRole` lên role B | **DENY** |
-| R4 | STS session của `oss-audit-reader` | `GetObject` trên `reports/example.txt` của bucket lab | **ALLOW** |
-| R5 | Cùng STS session | `PutObject` hoặc `DeleteObject` trên bucket lab | **DENY** nếu không có quyền bổ sung |
-| R6 | Cùng STS session | Đọc object ở bucket ngoài phạm vi | **DENY** nếu không có cấp quyền khác |
-| R7 | Caller cố assume role khác không nằm trong policy B | `AssumeRole` role khác | **DENY** nếu không có policy khác cho phép |
+| R1 | Alice in Account A | Call `AssumeRole` on role in B | **ALLOW** |
+| R2 | Another RAM user without policy B | Call `AssumeRole` on role B | **DENY** |
+| R3 | RAM user with policy B but not in trust A | Call `AssumeRole` on role B | **DENY** |
+| R4 | STS session of `oss-audit-reader` | `GetObject` on `reports/example.txt` in lab bucket | **ALLOW** |
+| R5 | Same STS session | `PutObject` or `DeleteObject` on lab bucket | **DENY** when no extra permissions exist |
+| R6 | Same STS session | Read object in out-of-scope bucket | **DENY** when no other grant exists |
+| R7 | Caller tries to assume another role not in policy B | `AssumeRole` another role | **DENY** when no other policy permits it |
 
-Với các ca DENY, sử dụng resource thử nghiệm và phương pháp đánh giá quyền hoặc lệnh không gây hậu quả khi thích hợp. R2/R3 có thể cấu hình trên hai user lab tạm thời; không thử bằng tài khoản production. Nếu R5/R6/R7 lại thành công, kiểm tra các policy bổ sung từ user, group, role và quyền theo tài nguyên.
+For DENY cases, use test resources and non-destructive evaluation methods or commands as appropriate. R2/R3 can be configured on two temporary lab users; do not test with production accounts. If R5/R6/R7 succeed unexpectedly, check additional policies from users, groups, roles, and resource-level permissions.
 
-**Biên bản lab tối thiểu:**
+**Minimal lab report:**
 
 ```text
-Account A: [ID giả lập hoặc ID được phép công bố nội bộ]
+Account A: [Mock ID or internally shareable ID]
 Caller: alice-readonly
-Account B: [ID giả lập hoặc ID được phép công bố nội bộ]
+Account B: [Mock ID or internally shareable ID]
 Target role: oss-audit-reader
-Caller sts:AssumeRole policy: [tên policy]
-Trust Principal: [ARN Alice, che ID nếu cần]
-Role permission: [tên policy OSS read-only]
+Caller sts:AssumeRole policy: [policy name]
+Trust Principal: [Alice ARN, mask ID if needed]
+Role permission: [OSS read-only policy name]
 R1/R2/R3: ALLOW / DENY / DENY
 R4/R5/R6/R7: ALLOW / DENY / DENY / DENY
-GetCallerIdentity: [ARN đã che thông tin nhạy cảm]
+GetCallerIdentity: [ARN with sensitive info masked]
 ```
 
-## 7. Lab 2 — Assume role trong cùng một account
+## 7. Lab 2 — Assume role within a single account
 
-Nếu chưa có hai tài khoản lab, bạn vẫn có thể thực hành cùng nguyên lý trong **một Alibaba Cloud account**:
+If you do not have two lab accounts yet, you can still practice the same principle within **one Alibaba Cloud account**:
 
-1. Tạo RAM user `lab-reader` và RAM role `test-oss-reader` trong cùng account.
-2. Trong trust policy của role, dùng `Principal.RAM` là ARN chính xác của user `lab-reader` thuộc account đó.
-3. Gắn cho user permission policy `sts:AssumeRole` chỉ trên ARN role `test-oss-reader`.
-4. Gắn cho role policy `oss:GetObject`/`oss:ListObjects` trên bucket lab; không gắn trực tiếp cho user.
-5. Thử **Switch Identity** hoặc CLI `AssumeRole`, rồi kiểm thử ALLOW đọc và DENY ghi/xóa như bảng R1–R7.
+1. Create RAM user `lab-reader` and RAM role `test-oss-reader` in the same account.
+2. In the role's trust policy, set `Principal.RAM` to the exact ARN of user `lab-reader` in that account.
+3. Attach to the user a permission policy for `sts:AssumeRole` only on the ARN of role `test-oss-reader`.
+4. Attach `oss:GetObject`/`oss:ListObjects` on the lab bucket to the role; do not attach it directly to the user.
+5. Try **Switch Identity** or CLI `AssumeRole`, then test ALLOW reads and DENY writes/deletes as in table R1–R7.
 
-Không cần tài khoản khác để hiểu trust boundary: ranh giới vẫn nằm giữa **principal nguồn**, **role đích** và **tài nguyên**. Nếu thao tác đọc OSS thành công trước khi assume, cần kiểm tra có phải user nguồn đã được cấp quyền đọc trực tiếp hay không; trường hợp đó không chứng minh role hoạt động.
+A second account is not needed to understand the trust boundary: the boundary still lies between the **source principal**, **target role**, and **resource**. If OSS reading succeeds before assuming, check whether the source user was directly granted read permissions; that case does not prove the role works.
 
-## 8. Workload role: ECS, ACK và ứng dụng Spring Boot
+## 8. Workload roles: ECS, ACK, and Spring Boot applications
 
-Khi dịch vụ Spring Boot trên ECS cần gọi OSS, thiết kế thường phù hợp hơn là:
+When a Spring Boot service on ECS needs to call OSS, a more suitable design is typically:
 
-1. Tạo một **RAM role có trusted entity là dịch vụ ECS**, trust policy chứa `Principal.Service = ecs.aliyuncs.com`.
-2. Gắn permission policy tối thiểu chỉ cho phép ứng dụng đọc/ghi đúng bucket và prefix cần thiết.
-3. Liên kết **instance RAM role** với ECS theo cơ chế quản lý role của Alibaba Cloud.
-4. Cấu hình ứng dụng sử dụng credential provider chain/instance role credentials được SDK hỗ trợ, để nhận **STS credentials tạm thời**.
-5. Kiểm tra quyền thực tế của workload; không đặt AccessKey dài hạn vào cấu hình, container image hoặc biến môi trường được chia sẻ rộng rãi.
+1. Create a **RAM role with the ECS service as trusted entity**, trust policy containing `Principal.Service = ecs.aliyuncs.com`.
+2. Attach a least-privilege permission policy allowing the application to read/write only the required bucket and prefix.
+3. Associate the **instance RAM role** with ECS using Alibaba Cloud's role management mechanism.
+4. Configure the application to use an SDK-supported credential provider chain/instance role credentials to receive **temporary STS credentials**.
+5. Verify the workload's actual permissions; do not put long-term AccessKeys into configurations, container images, or widely shared environment variables.
 
-Đối với ACK, cần chọn đúng cơ chế cấp danh tính workload theo tài liệu ACK/Alibaba Cloud được áp dụng (ví dụ role cho Pod qua cơ chế hỗ trợ), với trust policy dành cho principal tương ứng. Không sao chép máy móc `ecs.aliyuncs.com` sang OIDC/ACK hoặc serverless nếu loại principal khác.
+For ACK, choose the exact workload identity mechanism according to the applicable ACK/Alibaba Cloud documentation (e.g., Pod roles via supported mechanisms), with a trust policy for the corresponding principal. Do not mechanically copy `ecs.aliyuncs.com` to OIDC/ACK or serverless when the principal type differs.
 
-**Phân biệt quan trọng:** cấp `ram:PassRole` cho một người hoặc dịch vụ để **gán/chuyển role cho tài nguyên khác** là một quyền riêng, khác với `sts:AssumeRole` để **trực tiếp đảm nhận role và lấy STS token**. Một user được phép tạo ECS instance và gắn role cần được đánh giá quyền thực hiện thao tác và quyền PassRole liên quan; từ đó **không** suy ra user được tự assume role. Kiểm tra tài liệu của dịch vụ để cấu hình đúng hành động và resource.
+**Critical distinction:** granting `ram:PassRole` to a person or service to **assign/pass a role to another resource** is a separate permission from `sts:AssumeRole` to **directly assume a role and obtain an STS token**. A user allowed to create an ECS instance and attach a role must be evaluated for the action permission and relevant PassRole permission; from that, it does **not** follow that the user can assume the role themselves. Check service documentation to configure the exact action and resource.
 
-## 9. Trust policy cho SSO và các điều kiện bảo mật
+## 9. Trust policies for SSO and security conditions
 
-Ngoài `Principal.RAM` và `Principal.Service`, trust policy có thể dùng `Principal.Federated` để tin cậy **identity provider** (IdP). Hai luồng phổ biến:
+In addition to `Principal.RAM` and `Principal.Service`, trust policies can use `Principal.Federated` to trust an **identity provider** (IdP). Two common flows:
 
-| Luồng | Danh tính chứng minh với STS | Thao tác | Ghi chú |
+| Flow | Identity proven to STS | Operation | Notes |
 |---|---|---|---|
-| RAM user / RAM role thông thường | RAM identity cùng policy `sts:AssumeRole` | `AssumeRole` | Phải qua cả caller policy và trust policy |
-| SAML-based role SSO | SAML assertion từ IdP hợp lệ | `AssumeRoleWithSAML` | Kiểm tra trust policy và điều kiện SAML |
-| OIDC-based federation | OIDC token của IdP được tin cậy | `AssumeRoleWithOIDC` | Kiểm tra OIDC provider, audience/subject và policy phù hợp |
-| Workload cloud có instance/service role | Danh tính dịch vụ được nền tảng xác minh | Cơ chế dịch vụ đảm nhận role | Dùng service principal đúng loại, không sao chép credentials |
+| Regular RAM user / RAM role | RAM identity with `sts:AssumeRole` policy | `AssumeRole` | Must pass both caller policy and trust policy |
+| SAML-based role SSO | SAML assertion from valid IdP | `AssumeRoleWithSAML` | Checks trust policy and SAML conditions |
+| OIDC-based federation | OIDC token from trusted IdP | `AssumeRoleWithOIDC` | Checks OIDC provider, audience/subject, and relevant policies |
+| Cloud workload with instance/service role | Service identity verified by platform | Service role-assumption mechanism | Use right service principal type, do not copy credentials |
 
-Với SAML/OIDC, việc xác thực ban đầu diễn ra ở IdP; không áp dụng máy móc yêu cầu cấp một RAM identity-based `sts:AssumeRole` policy cho người dùng bên ngoài như với RAM user. Phạm vi và tính chính xác của `Principal.Federated` và `Condition` trở thành điểm quyết định.
+With SAML/OIDC, initial authentication occurs at the IdP; do not mechanically apply the requirement of granting a RAM identity-based `sts:AssumeRole` policy to external users as with RAM users. The scope and accuracy of `Principal.Federated` and `Condition` become the decisive factors.
 
-### 9.1. Điều kiện tin cậy bổ sung
+### 9.1. Additional trust conditions
 
-Trust policy có thể kèm `Condition` để hạn chế tình huống assume, như điều kiện liên quan đến MFA, source IP, external ID hoặc thuộc tính federation, **nếu condition key và operator được Alibaba Cloud hỗ trợ cho hành động tương ứng**.
+A trust policy can include `Condition` to restrict assumption scenarios, such as conditions related to MFA, source IP, external ID, or federation attributes, **if the condition keys and operators are supported by Alibaba Cloud for the corresponding action**.
 
-Các nguyên tắc khi bổ sung điều kiện:
+Principles when adding conditions:
 
-- Chọn điều kiện dựa trên threat model. Với đối tác ngoài tài khoản, `ExternalId` có thể giúp giảm nhầm lẫn ủy quyền giữa các khách hàng nếu tích hợp hỗ trợ.
-- Điều kiện về source IP có thể không phù hợp với workload có NAT, proxy hoặc IP thay đổi liên tục; xác minh đường đi thực tế trước khi áp dụng.
-- Yêu cầu MFA trên con người phù hợp với môi trường tương tác, nhưng workload ECS không có quy trình nhập mã TOTP giống nhân viên.
-- Không tự suy đoán tên condition key hoặc cấu trúc JSON; tham chiếu bảng condition keys chính thức trước khi đưa vào môi trường thật.
-- Thay đổi từng điều kiện trong môi trường lab, thử cả đường ALLOW lẫn DENY để tránh vô tình khóa luồng vận hành.
+- Choose conditions based on the threat model. With external account partners, `ExternalId` can help mitigate confused deputy risks if the integration supports it.
+- Source IP conditions may be unsuitable for workloads behind NAT, proxies, or changing IPs; verify the actual network path before applying.
+- Requiring MFA for humans fits interactive environments, whereas ECS workloads do not enter TOTP codes like staff.
+- Do not guess condition key names or JSON structures; consult the official condition keys table before deploying to real environments.
+- Change one condition at a time in a lab environment, testing both ALLOW and DENY paths to avoid accidentally locking out operational workflows.
 
-## 10. Role session, thời hạn và session policy
+## 10. Role sessions, duration, and session policies
 
-Sau khi `AssumeRole` thành công, STS cấp bộ credentials có thời hạn. Các thuộc tính cần biết:
+After `AssumeRole` succeeds, STS issues time-limited credentials. Attributes to know:
 
-| Thành phần | Ý nghĩa | Thực hành |
+| Component | Meaning | Practice |
 |---|---|---|
-| `RoleArn` | Role được yêu cầu đảm nhận | Dùng ARN chính xác, không chọn đại tên role |
-| `RoleSessionName` | Tên phiên giúp phân biệt request/điều tra log | Dùng tên ngắn, ổn định theo hệ thống và gắn nguồn gọi |
-| `DurationSeconds` | Thời hạn yêu cầu của STS credentials | Mặc định API thường 3.600 giây; tối thiểu 900 giây và bị giới hạn bởi max duration của role |
-| `Policy` (không bắt buộc) | Session policy thu hẹp quyền ở lần assume | Chỉ cho phép giao quyền tối thiểu cần trong phiên |
-| `Credentials` | AccessKey ID, AccessKey secret, SecurityToken và Expiration | Giữ bí mật cả ba yếu tố và làm mới trước khi hết hạn |
+| `RoleArn` | Role requested to be assumed | Use the exact ARN, do not pick a role name loosely |
+| `RoleSessionName` | Session name to distinguish requests/investigate logs | Use short, consistent names by system and attach caller context |
+| `DurationSeconds` | Requested lifetime of STS credentials | API default is typically 3,600 seconds; minimum 900 seconds and bounded by the role's max duration |
+| `Policy` (optional) | Session policy narrowing permissions for the assumption | Only grant the minimum permissions needed for the session |
+| `Credentials` | AccessKey ID, AccessKey secret, SecurityToken, and Expiration | Keep all three factors secret and refresh before expiration |
 
-**Ví dụ thu hẹp quyền phiên:** role có quyền đọc toàn bộ object của bucket `demo-audit-oss-2026`, nhưng phiên này chỉ cần đọc đường dẫn `reports/2026/*`. Truyền session policy:
+**Example of narrowing session permissions:** a role has permission to read all objects in bucket `demo-audit-oss-2026`, yet this session only needs to read path `reports/2026/*`. Pass session policy:
 
 ```json
 {
@@ -460,100 +460,100 @@ Sau khi `AssumeRole` thành công, STS cấp bộ credentials có thời hạn. 
 }
 ```
 
-Khi có session policy này, phiên không được tự động giữ quyền liệt kê object nếu session policy không cho phép hành động liệt kê. Cũng không thể dùng `Policy` để cấp `oss:DeleteObject` nếu role vốn không có quyền xóa.
+With this session policy, the session does not automatically retain object-listing permissions if the session policy does not allow the list action. Nor can `Policy` be used to grant `oss:DeleteObject` if the role lacks delete permissions in the first place.
 
-Mỗi STS token hợp lệ tới lúc hết hạn được trả về; phát hành token mới **không tự động làm hết hiệu lực** token cũ. Khi nghi ngờ token bị lộ, cần kích hoạt quy trình xử lý sự cố và thu hồi quyền theo tài liệu STS/RAM mới nhất, chứ không chỉ đổi tên session.
+Each returned STS token remains valid until expiration; issuing a new token **does not automatically invalidate** old tokens. When token exposure is suspected, trigger incident response procedures and revoke permissions per latest STS/RAM guidance rather than merely changing the session name.
 
-## 11. Những lỗi cấu hình dễ gặp
+## 11. Common misconfigurations
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh và xử lý |
+| Symptom | Common cause | How to verify and fix |
 |---|---|---|
-| `You are not authorized to do this action` ngay tại `AssumeRole` | Caller thiếu `sts:AssumeRole` hoặc resource ARN sai | Mở permission policy của caller và đối chiếu ARN role đích |
-| Có policy `sts:AssumeRole` nhưng vẫn lỗi | `Principal` ở trust policy không khớp user/role/account nguồn | Mở **Trust Policy** role đích, đối chiếu Account ID, loại `user/` hoặc `role/`, tên và case |
-| Alice assume được role A nhưng không vào được role B | Role chaining thiếu caller policy trên role A hoặc trust trên role B | Kiểm `sts:AssumeRole` của role A, rồi `Principal` của role B |
-| Console **Switch Identity** không tìm ra role | Nhập nhầm ID account đích, alias hoặc role name | Xác minh role ARN và tên ở RAM console account sở hữu role |
-| `AssumeRole` thành công nhưng `GetObject` bị `AccessDenied` | Role chưa được gắn quyền OSS, sai bucket ARN, session policy chặn hoặc có Deny | Xem permission policy của role, session policy, bucket policy và guardrail |
-| User đọc OSS được dù không assume role | User nguồn có policy OSS trực tiếp | Kiểm lại `GetCallerIdentity` và quyền của danh tính đang ký request |
-| Dùng AccessKey chủ tài khoản gọi `AssumeRole` bị lỗi | Alibaba Cloud account không phải principal hợp lệ để trực tiếp gọi API này | Dùng RAM user/role được cấp quyền, không dùng root |
-| Service role ECS không thể bị user assume trực tiếp | Trust policy chỉ chứa `Principal.Service` | Dùng cơ chế instance role cho workload; không nới trust chỉ để tiện thử |
-| STS token hoạt động rồi hết hạn | `Expiration` đã đến, ứng dụng không làm mới credentials | Dùng SDK credential provider phù hợp, làm mới theo hạn token |
-| Đối tác được assume nhiều role hơn dự kiến | Caller có policy rộng và target role tin cậy cả account | Thu hẹp `sts:AssumeRole.Resource` và `Principal.RAM`; kiểm deny/guardrail |
+| `You are not authorized to do this action` immediately at `AssumeRole` | Caller lacks `sts:AssumeRole` or resource ARN is wrong | Open caller's permission policy and verify target role ARN |
+| Has `sts:AssumeRole` policy yet still fails | `Principal` in trust policy does not match source user/role/account | Open target role's **Trust Policy**, verify Account ID, `user/` or `role/` type, name, and case |
+| Alice can assume role A but cannot enter role B | Role chaining missing caller policy on role A or trust on role B | Check role A's `sts:AssumeRole`, then role B's `Principal` |
+| Console **Switch Identity** cannot find role | Typo in target account ID, alias, or role name | Verify role ARN and name in RAM console of the owning account |
+| `AssumeRole` succeeds yet `GetObject` gets `AccessDenied` | Role lacks OSS permissions, wrong bucket ARN, session policy blocks, or Deny exists | Inspect role's permission policy, session policy, bucket policy, and guardrails |
+| User can read OSS without assuming the role | Source user has direct OSS policy | Re-check `GetCallerIdentity` and permissions of the identity signing the request |
+| Calling `AssumeRole` with root AccessKey fails | Alibaba Cloud root account is not a valid principal to directly call this API | Use an authorized RAM user/role, do not use root |
+| ECS service role cannot be assumed directly by a user | Trust policy contains only `Principal.Service` | Use instance role mechanism for workloads; do not loosen trust just for convenient testing |
+| STS token works then expires | `Expiration` reached, application did not refresh credentials | Use an appropriate SDK credential provider, refresh before token expiry |
+| Partner can assume more roles than expected | Caller has broad policy and target role trusts whole account | Narrow `sts:AssumeRole.Resource` and `Principal.RAM`; check denies/guardrails |
 
-Khi phân tích lỗi, bắt đầu từ câu hỏi: **“Không lấy được token hay đã có token nhưng API đích bị từ chối?”** Nếu thất bại ở `AssumeRole`, tập trung caller permission và trust policy. Nếu đã lấy được token, tập trung role permission, session policy và quyền của tài nguyên.
+When debugging, start with the question: **"Failed to obtain the token, or already got the token yet the target API was denied?"** If it failed at `AssumeRole`, focus on caller permissions and trust policy. If the token was already obtained, focus on role permissions, session policy, and resource permissions.
 
-## 12. Kiểm toán, thay đổi trust và thu hồi quyền
+## 12. Auditing, changing trust, and revoking permissions
 
-Việc cấp/truy cập thông qua role là hành động có thể truy vết. **ActionTrail** có thể cung cấp thông tin cho các thao tác API như `AssumeRole`, quản lý RAM role và thay đổi policy, tùy cấu hình và khả năng lưu giữ sự kiện. Khi điều tra:
+Issuing/accessing via roles is a traceable activity. **ActionTrail** can provide information for API operations such as `AssumeRole`, RAM role management, and policy changes, depending on configuration and event retention capabilities. When investigating:
 
-1. Ghi lại `RoleArn`, `RoleSessionName`, Account ID nguồn/đích, thời điểm UTC, thao tác API và mã lỗi; không lưu token/secret.
-2. Xác minh caller thực sự là user/role nào; tránh kết luận chỉ từ tên hiển thị trên giao diện.
-3. Đối chiếu thay đổi trust policy và permission policy gần thời điểm xảy ra sự cố.
-4. Kiểm tra các sự kiện hoạt động trên OSS/ECS/RDS thực hiện bởi role session sau khi assume.
-5. Nếu sử dụng role chaining, duy trì quy tắc đặt session name và cơ chế source identity/truy vết được hỗ trợ để nối chuỗi danh tính.
+1. Record `RoleArn`, `RoleSessionName`, source/target Account IDs, UTC timestamp, API operation, and error code; do not store tokens/secrets.
+2. Verify which user/role was the real caller; avoid concluding solely from UI display names.
+3. Cross-check recent trust policy and permission policy changes around the time of the incident.
+4. Inspect activity events on OSS/ECS/RDS performed by the role session after assumption.
+5. If role chaining is used, maintain naming conventions for session names and supported source identity/tracing mechanisms to link the identity chain.
 
-**Khi thu hồi quyền:** có thể gỡ `sts:AssumeRole` của caller hoặc xóa principal khỏi trust policy của role đích để chặn **những lần assume mới**. Tuy nhiên các STS token đã cấp có thể tiếp tục tồn tại tới khi hết hạn; khi cần ứng phó lộ token, tuân theo quy trình thu hồi quyền token của Alibaba Cloud (ví dụ thay đổi/thu hồi permission của role hoặc biện pháp được hỗ trợ cho sự cố khẩn cấp). Không giả định xóa trust principal sẽ ngay lập tức vô hiệu hóa mọi session cũ.
+**When revoking permissions:** you can remove the caller's `sts:AssumeRole` or remove the principal from the target role's trust policy to block **new assumptions**. However, already issued STS tokens may remain alive until expiration; when responding to token leakage, follow Alibaba Cloud's token revocation procedures (e.g., modifying/revoking the role's permissions or supported emergency response measures). Do not assume deleting a trust principal immediately invalidates all existing sessions.
 
-Thay đổi trust policy trên role đang được ECS, pipeline hoặc nhân viên sử dụng có thể gây gián đoạn. Trong production nên xét phạm vi phụ thuộc và kiểm thử trước khi cập nhật.
+Changing a trust policy on a role currently used by ECS, pipelines, or staff can cause disruptions. In production, assess dependency scope and test before updating.
 
-## 13. Nguyên tắc thiết kế quyền đảm nhận role an toàn
+## 13. Principles for designing secure role assumption permissions
 
-1. **Chỉ tin cậy principal cần thiết:** dùng ARN user/role cụ thể khi có thể; tránh `:root` của cả account nếu không thật sự cần.
-2. **Giới hạn policy phía caller:** `sts:AssumeRole` với ARN role đích cụ thể, tránh `Resource: "*"` và quyền assume mọi role.
-3. **Giới hạn permission phía role:** chỉ action và resource phục vụ một nhiệm vụ; tách role `test`/`staging`/`production`.
-4. **Ưu tiên temporary credentials:** workload dùng role phù hợp; không đưa credentials vào source code, image, log hoặc kho lưu trữ tài liệu.
-5. **Sử dụng session policy khi có nhiều mức truy cập:** phiên cụ thể được thu hẹp theo khách hàng, prefix hoặc tác vụ.
-6. **Kiểm chứng hai đường:** test một hành động **ALLOW** và ít nhất một hành động **DENY** bằng đúng danh tính đã assume.
-7. **Rà soát và kiểm toán định kỳ:** kiểm tra principal cũ, role không sử dụng, quyền vượt nhu cầu và dấu vết role chaining.
-8. **Duy trì biện pháp khôi phục:** cân nhắc vòng đời tài khoản người gọi, policy bị sửa, token hết hạn và người chịu trách nhiệm xử lý `AccessDenied`.
+1. **Trust only necessary principals:** use specific user/role ARNs when possible; avoid `:root` for an entire account unless genuinely required.
+2. **Restrict caller-side policies:** `sts:AssumeRole` with specific target role ARNs; avoid `Resource: "*"` and permission to assume arbitrary roles.
+3. **Restrict role-side permissions:** only actions and resources serving one task; separate `test`/`staging`/`production` roles.
+4. **Prefer temporary credentials:** workloads use appropriate roles; never put credentials into source code, images, logs, or document repositories.
+5. **Use session policies when multiple access levels exist:** specific sessions are narrowed by customer, prefix, or task.
+6. **Verify both paths:** test one **ALLOW** action and at least one **DENY** action using the exact assumed identity.
+7. **Review and audit periodically:** check stale principals, unused roles, excess permissions, and role chaining trails.
+8. **Maintain recovery measures:** account for caller account lifecycle, modified policies, expired tokens, and owners responsible for handling `AccessDenied`.
 
-Để kiểm soát rủi ro chi phí và vận hành, có thể tách một role chỉ đọc hóa đơn/giám sát và một role vận hành hạ tầng. RAM role không trực tiếp giới hạn chi phí; nó chỉ hạn chế khả năng thực hiện các API có thể tạo/xóa tài nguyên hoặc phát sinh chi phí.
+To control cost and operational risks, separate a billing/monitoring read-only role from an infrastructure operations role. A RAM role does not directly cap costs; it only restricts the ability to invoke APIs that can create/delete resources or incur charges.
 
-## 14. Bài tập củng cố
+## 14. Reinforcement exercise
 
-**Tình huống:** Công ty có tài khoản `Dev` (A) và `Prod` (B). DevOps của A cần quan sát log ứng dụng trên B trong vòng 15 phút để phân tích một lỗi Spring Boot. Người này **không** được sửa ECS, xóa OSS, cấp quyền RAM hay thay đổi RDS.
+**Scenario:** A company has `Dev` (A) and `Prod` (B) accounts. DevOps from A needs to observe application logs in B for 15 minutes to analyze a Spring Boot error. This person **must not** modify ECS, delete OSS, grant RAM permissions, or modify RDS.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Vẽ sơ đồ `user/role nguồn → STS AssumeRole → role đích → Log Service` và ghi rõ vị trí từng policy.
-2. Đề xuất trust policy chỉ tin cậy RAM user hoặc role chuyên trách từ A. Giải thích vì sao không nên mặc định tin cậy `acs:ram::<ACCOUNT_A>:root`.
-3. Viết identity-based policy ở A chỉ cho `sts:AssumeRole` trên đúng ARN role quan sát `prod-log-observer` của B.
-4. Mô tả permission policy gắn role ở B, chỉ cấp các API đọc log cần thiết trên resource scope phù hợp; tra cứu chính xác quyền SLS theo tài nguyên thật khi triển khai.
-5. Dùng `DurationSeconds` bằng `900` cho phiên API thử nghiệm; kiểm tra người gọi bằng `GetCallerIdentity`.
-6. Lập bảng thử ít nhất bốn ca: user đúng + trust đúng; user thiếu policy; user không trong trust; session đủ quyền đọc nhưng bị chặn khi sửa/xóa.
-7. Mô tả cách thu hồi khả năng assume mới và cách ứng phó nếu token của phiên còn thời hạn bị lộ.
+1. Draw the diagram `source user/role → STS AssumeRole → target role → Log Service` and mark the placement of each policy.
+2. Propose a trust policy trusting only a dedicated RAM user or role from A. Explain why `acs:ram::<ACCOUNT_A>:root` should not be trusted by default.
+3. Write an identity-based policy in A allowing `sts:AssumeRole` only on the exact ARN of B's observation role `prod-log-observer`.
+4. Describe the permission policy attached to the role in B, granting only necessary log-read APIs on an appropriate resource scope; look up exact SLS permissions against real resources upon deployment.
+5. Use `DurationSeconds` equal to `900` for the API test session; verify the caller with `GetCallerIdentity`.
+6. Build a test table with at least four cases: right user + right trust; user missing policy; user not in trust; session with sufficient read permissions blocked when modifying/deleting.
+7. Describe how to revoke new assumptions and how to respond if a still-valid session token is leaked.
 
-**Tiêu chí đạt:**
+**Pass criteria:**
 
-| Tiêu chí | Bằng chứng mong đợi |
+| Criterion | Expected evidence |
 |---|---|
-| Giải thích đúng hai phía `Allow` | Sơ đồ và hai policy gắn đúng phía |
-| Phân biệt trust/role permissions | Có policy riêng cho quyền đọc log của role |
-| Kiểm soát principal cụ thể | Không cho toàn account nguồn assume mặc định |
-| Duy trì thời hạn và truy vết | Có `RoleSessionName`, `DurationSeconds`, `GetCallerIdentity` |
-| Kiểm tra quyền tối thiểu | Có các tình huống ALLOW/DENY và lý giải kết quả |
-| Thu hồi an toàn | Phân biệt chặn assume mới với xử lý token đã phát hành |
+| Correctly explains two-sided `Allow` | Diagram and two policies attached on the right sides |
+| Distinguishes trust/role permissions | Separate policy for the role's log-read permissions |
+| Controls specific principals | Does not allow the entire source account to assume by default |
+| Maintains duration and traceability | Includes `RoleSessionName`, `DurationSeconds`, `GetCallerIdentity` |
+| Verifies least privilege | Includes ALLOW/DENY scenarios and explanations of results |
+| Safe revocation | Distinguishes blocking new assumptions from handling already-issued tokens |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **Role có trust policy tin cậy Alice; Alice không có `sts:AssumeRole`. Alice vào được không?** Không. Trust policy là một vế; caller vẫn cần được cấp quyền `sts:AssumeRole` lên role đó.
-2. **Alice có quyền `sts:AssumeRole` trên role R nhưng `Principal` của R chỉ tin cậy Bob. Điều gì xảy ra?** `AssumeRole` bị từ chối.
-3. **Alice đã assume R. Yêu cầu OSS được xét theo quyền của Alice hay R?** Theo quyền của role session R (và các kiểm soát liên quan), không cộng tự động với quyền gốc của Alice.
-4. **`Principal.RAM = acs:ram::<ACCOUNT_ID>:root` có cho root account gọi API `AssumeRole` không?** Không. Nó biểu thị các RAM principal thuộc account được tin cậy, không biến root thành caller hợp lệ.
-5. **`ram:PassRole` có thay `sts:AssumeRole` không?** Không. PassRole liên quan đến giao/gán role cho dịch vụ, còn AssumeRole là hành động nhận STS credentials để đóng vai role.
-6. **Có thể dùng session policy để cấp thêm `oss:DeleteObject` dù role chỉ có `oss:GetObject` không?** Không. Session policy chỉ giới hạn thêm quyền của role.
-7. **Gỡ principal khỏi trust policy có làm toàn bộ STS token cũ tự hết hạn ngay không?** Không được giả định như vậy; phải xử lý session đã cấp theo cơ chế thu hồi/ứng cứu phù hợp.
+1. **A role has a trust policy trusting Alice; Alice lacks `sts:AssumeRole`. Can Alice enter?** No. The trust policy is one half; the caller still needs `sts:AssumeRole` permission for that role.
+2. **Alice has `sts:AssumeRole` permission on role R, yet R's `Principal` trusts only Bob. What happens?** `AssumeRole` is denied.
+3. **Alice has assumed R. Are OSS requests evaluated against Alice's permissions or R's?** Against the permissions of role session R (and related controls), not automatically merged with Alice's original permissions.
+4. **Does `Principal.RAM = acs:ram::<ACCOUNT_ID>:root` allow the root account to call the `AssumeRole` API?** No. It represents RAM principals belonging to the trusted account, not turning root into a valid caller.
+5. **Does `ram:PassRole` replace `sts:AssumeRole`?** No. PassRole pertains to assigning/passing a role to a service, whereas AssumeRole is the action of obtaining STS credentials to act as the role.
+6. **Can a session policy be used to grant extra `oss:DeleteObject` even though the role only has `oss:GetObject`?** No. A session policy only further restricts the role's permissions.
+7. **Does removing a principal from a trust policy automatically expire all old STS tokens immediately?** That cannot be assumed; handle already-issued sessions according to appropriate revocation/incident response mechanisms.
 
-## 15. Tài liệu chính thức để tra cứu
+## 15. Official reference documentation
 
-Các đường dẫn dưới đây thuộc Alibaba Cloud Documentation Center. Tên màn hình, action, phạm vi ARN và điều kiện có thể thay đổi theo phiên bản; trước khi áp dụng cho production cần kiểm tra hướng dẫn của dịch vụ và tài khoản thực tế.
+The links below belong to the Alibaba Cloud Documentation Center. Screen names, actions, ARN scopes, and conditions may change by version; before applying to production, consult the documentation for the actual service and account.
 
-1. [RAM — RAM role overview](https://www.alibabacloud.com/help/en/ram/user-guide/ram-role-overview): khái niệm role, trust policy, session, role chaining và permission policy.
-2. [RAM — Assume a RAM role](https://www.alibabacloud.com/help/en/ram/user-guide/assume-a-ram-role): điều kiện assume, console Switch Identity, CLI/SDK và token duration.
-3. [RAM — How RAM evaluates policies when a role is assumed](https://www.alibabacloud.com/help/en/ram/policy-evaluation-process-of-assuming-a-ram-role): lý do cả identity-based policy và trust policy đều phải cho phép.
-4. [RAM — Modify the trust policy of a RAM role](https://www.alibabacloud.com/help/en/ram/user-guide/edit-the-trust-policy-of-a-ram-role): JSON principal cho account, user, role, ECS service và federation.
-5. [RAM — Create a RAM role for a trusted Alibaba Cloud account](https://www.alibabacloud.com/help/en/ram/user-guide/create-a-ram-role-for-a-trusted-alibaba-cloud-account): các bước tạo role cùng tài khoản hoặc cross-account.
-6. [RAM — FAQ about RAM roles and STS tokens](https://www.alibabacloud.com/help/en/ram/support/faq-about-ram-roles-and-sts-tokens): lỗi `AssumeRole`, session policy, thời hạn token và xử lý khi token bị lộ.
-7. [RAM — Resource authorization reference](https://www.alibabacloud.com/help/en/ram/api-ram): action và định dạng ARN trong permission policy.
-8. [RAM — Cross-account access by using a RAM role](https://www.alibabacloud.com/help/en/ram/use-cases/use-a-ram-role-to-grant-permissions-across-alibaba-cloud-accounts): ủy quyền và thu hồi quyền giữa tài khoản.
+1. [RAM — RAM role overview](https://www.alibabacloud.com/help/en/ram/user-guide/ram-role-overview): role concepts, trust policies, sessions, role chaining, and permission policies.
+2. [RAM — Assume a RAM role](https://www.alibabacloud.com/help/en/ram/user-guide/assume-a-ram-role): assumption prerequisites, console Switch Identity, CLI/SDK, and token duration.
+3. [RAM — How RAM evaluates policies when a role is assumed](https://www.alibabacloud.com/help/en/ram/policy-evaluation-process-of-assuming-a-ram-role): why both identity-based policy and trust policy must allow.
+4. [RAM — Modify the trust policy of a RAM role](https://www.alibabacloud.com/help/en/ram/user-guide/edit-the-trust-policy-of-a-ram-role): JSON principals for accounts, users, roles, ECS services, and federation.
+5. [RAM — Create a RAM role for a trusted Alibaba Cloud account](https://www.alibabacloud.com/help/en/ram/user-guide/create-a-ram-role-for-a-trusted-alibaba-cloud-account): steps to create same-account or cross-account roles.
+6. [RAM — FAQ about RAM roles and STS tokens](https://www.alibabacloud.com/help/en/ram/support/faq-about-ram-roles-and-sts-tokens): `AssumeRole` errors, session policies, token lifetime, and handling leaked tokens.
+7. [RAM — Resource authorization reference](https://www.alibabacloud.com/help/en/ram/api-ram): actions and ARN formats in permission policies.
+8. [RAM — Cross-account access by using a RAM role](https://www.alibabacloud.com/help/en/ram/use-cases/use-a-ram-role-to-grant-permissions-across-alibaba-cloud-accounts): delegating and revoking permissions across accounts.
 
-Sau bài này, người học cần nhận ra ba phạm vi độc lập trong một quyền truy cập thông qua RAM role: **caller nào được phép gọi `AssumeRole`**, **role đích tin cậy ai**, và **session của role được thao tác gì**. Chỉ khi xác định đúng cả ba, hệ thống mới có thể cấp quyền tạm thời có kiểm soát cho con người, ứng dụng và môi trường nhiều tài khoản trên Alibaba Cloud.
+After this lesson, learners should recognize three independent scopes in access via a RAM role: **which caller is allowed to call `AssumeRole`**, **who the target role trusts**, and **what the role session may operate on**. Only when all three are configured accurately can the system issue controlled temporary permissions for humans, applications, and multi-account environments on Alibaba Cloud.

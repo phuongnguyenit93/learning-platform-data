@@ -1,49 +1,49 @@
-# Java runtime, custom runtime và đóng gói function trên Alibaba Cloud
+# Java Runtime, Custom Runtime, and Function Packaging on Alibaba Cloud
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học thực hành xây dựng và vận hành ứng dụng trên Alibaba Cloud: quản trị tài khoản và RAM, VPC/ECS/OSS, cơ sở dữ liệu, container, serverless, tích hợp sự kiện, bảo mật, giám sát và kiểm soát chi phí. Bài thuộc chương **Serverless và nền tảng ứng dụng** này hướng dẫn cách đóng gói và triển khai mã **Java** lên **Alibaba Cloud Function Compute (FC)** mà không nhầm lẫn giữa **built-in Java runtime**, **custom runtime** và **custom container**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners practice building and operating applications on Alibaba Cloud: account and RAM governance, VPC/ECS/OSS, databases, containers, serverless, event integration, security, monitoring, and cost control. This lesson in the **Serverless and Application Platforms** chapter shows how to package and deploy **Java** code to **Alibaba Cloud Function Compute (FC)** without confusing **built-in Java runtime**, **custom runtime**, and **custom container**.
 
-Một nền tảng học tập cần hai chức năng khác nhau:
+A learning platform needs two different capabilities:
 
-- Khi file bài nộp được upload lên OSS, một **event function Java** đọc metadata, xác minh thông tin và ghi trạng thái xử lý. Workload này phù hợp **built-in Java runtime**, không phải duy trì HTTP server.
-- Một API Spring Boot trả trạng thái hồ sơ học viên và cung cấp endpoint nội bộ cho frontend. Workload này phù hợp **web function + custom runtime** hoặc **custom container**, vì Spring Boot là một HTTP server có vòng đời và phụ thuộc riêng.
+- When a submission file is uploaded to OSS, a **Java event function** reads metadata, verifies details, and records processing status. This workload fits the **built-in Java runtime**, rather than maintaining an HTTP server.
+- A Spring Boot API returns student profile status and provides internal endpoints for the frontend. This workload fits **web function + custom runtime** or **custom container**, because Spring Boot is an HTTP server with its own lifecycle and dependencies.
 
-**Nguyên tắc cốt lõi:** chọn **kiểu function** trước (Event, Web, Task…), chọn **runtime environment** tiếp theo, rồi mới quyết định **định dạng artifact** (JAR, ZIP, layer hoặc container image). Đừng lấy một Spring Boot executable JAR rồi kỳ vọng built-in Java event handler tự hiểu cách chạy ứng dụng HTTP, hoặc đưa một JAR chứa `StreamRequestHandler` vào custom runtime mà không khởi chạy HTTP server.
+**Core principle:** choose the **function type** first (Event, Web, Task…), then the **runtime environment**, and only then decide on the **artifact format** (JAR, ZIP, layer, or container image). Do not take a Spring Boot executable JAR and expect a built-in Java event handler to magically run the HTTP application, or drop a JAR containing `StreamRequestHandler` into a custom runtime without starting an HTTP server.
 
-> **Phạm vi phiên bản:** theo tài liệu Function Compute cập nhật năm 2026, **built-in Java runtime được liệt kê cho Java 8 và Java 11 (Linux x86_64)**. Nếu dự án cần **Java 17/21** hoặc các phiên bản JDK khác không có trong danh sách built-in của Region đang dùng, cần chọn **custom runtime có JRE/JDK tương thích được cung cấp qua code package/layer**, hoặc **custom container**. Không mặc định Spring Boot 3 (yêu cầu Java 17+) chạy được với built-in Java 11.
+> **Version scope:** per Function Compute documentation updated in 2026, **built-in Java runtimes are listed for Java 8 and Java 11 (Linux x86_64)**. If a project requires **Java 17/21** or other JDK versions not in the active Region's built-in list, choose a **custom runtime with a compatible JRE/JDK provided via code package/layer**, or a **custom container**. Do not assume Spring Boot 3 (which requires Java 17+) runs on built-in Java 11.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả ba lớp **function type → runtime → code artifact** trên Function Compute 3.0.
-2. Nêu khi nào dùng **built-in Java 8/11**, **custom runtime chạy HTTP** hoặc **custom container image**.
-3. Viết handler Java theo `StreamRequestHandler` hoặc `PojoRequestHandler<I,O>`; cấu hình đúng `package.Class::method`.
-4. Build **Maven JAR có dependencies** và triển khai built-in event function bằng JAR/ZIP; phân biệt regular JAR, shaded JAR và Spring Boot executable JAR.
-5. Cấu hình **custom runtime startup command**, `/code/bootstrap`, `/code`, port **9000** và HTTP listener `0.0.0.0`.
-6. Đóng gói Spring Boot Web Function bằng **ZIP + runtime phù hợp**, hoặc **Dockerfile + ACR + custom container**.
-7. Sử dụng **layers** để tái sử dụng dependencies/JRE, biết cách xử lý `CLASSPATH` trong custom runtime.
-8. Kiểm soát IAM/RAM execution role, env vars, secrets, kết nối VPC/OSS/RDS và file tạm.
-9. Phân tích **cold start**, instance reuse, concurrency, timeout, memory/CPU, monitoring và chi phí.
-10. Kiểm thử package bằng lệnh build/list nội dung, test function và HTTP endpoints; xử lý lỗi handler, classpath, port và quyền truy cập.
-11. Đề xuất pipeline build/release có version, kiểm tra bảo mật dependencies, rollback và cleanup tài nguyên lab.
+1. Describe the three layers **function type → runtime → code artifact** in Function Compute 3.0.
+2. Explain when to use **built-in Java 8/11**, **custom runtime running HTTP**, or **custom container image**.
+3. Write Java handlers using `StreamRequestHandler` or `PojoRequestHandler<I,O>`; configure `package.Class::method` accurately.
+4. Build a **Maven JAR with dependencies** and deploy a built-in event function via JAR/ZIP; distinguish regular JAR, shaded JAR, and Spring Boot executable JAR.
+5. Configure **custom runtime startup command**, `/code/bootstrap`, `/code`, port **9000**, and HTTP listener `0.0.0.0`.
+6. Package a Spring Boot Web Function using **ZIP + suitable runtime**, or **Dockerfile + ACR + custom container**.
+7. Use **layers** to reuse dependencies/JRE and handle `CLASSPATH` properly in custom runtimes.
+8. Control IAM/RAM execution roles, env vars, secrets, VPC/OSS/RDS connectivity, and temporary files.
+9. Analyze **cold starts**, instance reuse, concurrency, timeouts, memory/CPU, monitoring, and cost.
+10. Test packages with build/content-listing commands, test functions, and HTTP endpoints; troubleshoot handler, classpath, port, and permission errors.
+11. Propose a versioned build/release pipeline with dependency security checks, rollback, and lab resource cleanup.
 
-## 2. Ba lớp quyết định khi triển khai Java serverless
+## 2. Three Decision Layers When Deploying Serverless Java
 
-### 2.1. Function type: chức năng được gọi như thế nào?
+### 2.1. Function Type: How Is the Function Invoked?
 
-Theo tài liệu **Function Compute 3.0** hiện hành, FC cung cấp nhiều function types. Những loại quan trọng với Java:
+Per current **Function Compute 3.0** documentation, FC offers several function types. The relevant ones for Java:
 
-| Function type | Mô hình invocation | Kịch bản Java | Runtime đề xuất theo FC |
+| Function type | Invocation model | Java scenario | Recommended runtime per FC |
 | --- | --- | --- | --- |
-| **Event Function** | Sự kiện OSS, MQ, SLS hoặc event payload | Quét metadata sau upload, xử lý JSON, tác vụ ngắn | **Built-in Runtime** |
-| **Web Function** | HTTP request/response | API Spring Boot, BFF, website, dịch vụ REST | **Custom Runtime** |
-| **Task Function** | Tác vụ bất đồng bộ có quản lý trạng thái giai đoạn theo dịch vụ | Xử lý media, ETL, scheduled/long-running tasks theo hỗ trợ | **Built-in Runtime** |
-| **GPU Function** | Yêu cầu tính toán GPU | Model inference trong container | **Custom Container** |
-| **Sandbox Function** | Môi trường tương tác giữ session | Code execution/browser automation theo môi trường được phép | **Custom Container** |
+| **Event Function** | OSS, MQ, SLS events or event payloads | Post-upload metadata scan, JSON processing, short tasks | **Built-in Runtime** |
+| **Web Function** | HTTP request/response | Spring Boot API, BFF, website, REST service | **Custom Runtime** |
+| **Task Function** | Async tasks with service-managed stage status | Media processing, ETL, scheduled/long-running tasks as supported | **Built-in Runtime** |
+| **GPU Function** | Requires GPU compute | Model inference in container | **Custom Container** |
+| **Sandbox Function** | Interactive session-preserving environment | Code execution/browser automation within permitted environments | **Custom Container** |
 
-**Function type** và **runtime** không phải cùng một khái niệm. Ví dụ, Web Function có thể chạy ứng dụng Java trên custom runtime hoặc custom container; Event Function built-in Java chạy handler từ một JAR, không nhất thiết có HTTP listener.
+**Function type** and **runtime** are not the same concept. For instance, a Web Function can run a Java app on a custom runtime or custom container; a built-in Java Event Function runs a handler from a JAR and does not necessarily have an HTTP listener.
 
-### 2.2. Runtime environment: ai chịu trách nhiệm chạy chương trình?
+### 2.2. Runtime Environment: Who Runs the Program?
 
 ~~~mermaid
 flowchart TB
@@ -51,77 +51,77 @@ flowchart TB
   FC --> BI["Built-in Java Runtime"]
   FC --> CU["Custom Runtime"]
   FC --> CC["Custom Container"]
-  BI --> HAND["JAR/ZIP: fc-java-core handler\nFC cung cấp JVM Java 8/11"]
-  CU --> HTTP["ZIP: HTTP server + startup\nJava/JRE từ môi trường hoặc layer/code"]
-  CC --> IMG["ACR image: OS/JRE + ứng dụng\nENTRYPOINT/CMD và HTTP listener"]
+  BI --> HAND["JAR/ZIP: fc-java-core handler\nFC provides Java 8/11 JVM"]
+  CU --> HTTP["ZIP: HTTP server + startup\nJava/JRE from env or layer/code"]
+  CC --> IMG["ACR image: OS/JRE + app\nENTRYPOINT/CMD and HTTP listener"]
   HAND --> EVT["Event/Task processing"]
   HTTP --> WEB["Spring Boot Web API"]
   IMG --> WEB
 ~~~
 
-| Đặc điểm | Built-in Java | Custom Runtime | Custom Container |
+| Characteristic | Built-in Java | Custom Runtime | Custom Container |
 | --- | --- | --- | --- |
-| Cách khởi chạy | FC gọi **handler** Java | FC khởi chạy **HTTP server** từ startup command/bootstrap | FC chạy **container image** với entrypoint/command |
-| Runtime JVM | FC cung cấp **Java 8/11** theo danh sách hỗ trợ 2026 | Phải bảo đảm Java mong muốn **thực sự tồn tại** | Tự xác định JRE/JDK trong image |
-| Artifact | JAR/ZIP chứa class và dependencies | ZIP có server artifact và file/runtime khởi động | OCI/Docker image trong **Alibaba Cloud Container Registry (ACR)** |
-| Cần `fc-java-core`? | **Có** cho handler Java | Không bắt buộc cho Spring Boot HTTP server | Không bắt buộc cho HTTP server |
-| Cần listener port? | Không cho event handler thường | **Có** | **Có** |
-| Cách điều khiển startup | Handler `package.Class::method` | `customRuntimeConfig.command/args` hoặc `/code/bootstrap` | Dockerfile `ENTRYPOINT/CMD` hoặc FC startup config |
-| Kích thước/tốc độ khởi động | Gọn nếu code nhẹ | Có thể lớn hơn, khởi động JVM/web framework | Có thêm image pull; tối ưu image/layers |
-| Dùng Java 17+ | **Không giả định hỗ trợ** | Có, nếu tự cung cấp JVM tương thích | Có, nếu chọn base image phù hợp |
-| Độ kiểm soát môi trường | Thấp hơn, đơn giản | Trung bình | Cao nhất; phải bảo trì image/OS |
+| How it starts | FC invokes Java **handler** | FC starts **HTTP server** via startup command/bootstrap | FC runs **container image** with entrypoint/command |
+| JVM runtime | FC provides **Java 8/11** per 2026 support list | Must ensure desired Java **actually exists** | Self-managed JRE/JDK inside image |
+| Artifact | JAR/ZIP containing classes and dependencies | ZIP with server artifact and startup file/runtime | OCI/Docker image in **Alibaba Cloud Container Registry (ACR)** |
+| Needs `fc-java-core`? | **Yes** for Java handler | Not required for Spring Boot HTTP server | Not required for HTTP server |
+| Needs listening port? | No for standard event handlers | **Yes** | **Yes** |
+| Startup control | Handler `package.Class::method` | `customRuntimeConfig.command/args` or `/code/bootstrap` | Dockerfile `ENTRYPOINT/CMD` or FC startup config |
+| Size/startup speed | Compact if code is light | Can be larger; starts JVM/web framework | Adds image pull; optimize image/layers |
+| Java 17+ support | **Do not assume supported** | Yes, if supplying compatible JVM yourself | Yes, by choosing an appropriate base image |
+| Environment control | Lower, simpler | Moderate | Highest; must maintain image/OS |
 
-**Nhầm lẫn hay gặp:** “custom runtime” không đồng nghĩa “custom container”. **Custom runtime** dùng **code package**, còn **custom container** dùng **image từ ACR**. Cả hai cần một HTTP server tương thích giao thức gọi của FC khi phục vụ Web Function.
+**Common confusion:** "custom runtime" does not mean "custom container." **Custom runtime** uses a **code package**, whereas **custom container** uses an **image from ACR**. Both require an HTTP server compatible with FC's invocation protocol when serving a Web Function.
 
-### 2.3. Cold start và tái sử dụng instance
+### 2.3. Cold Start and Instance Reuse
 
-Khi không có môi trường thực thi sẵn, FC phải chuẩn bị sandbox, tải artifact/image, khởi tạo JVM và framework trước invocation đầu tiên. Đây là **cold start**. Các lần gọi sau có thể dùng lại instance **warm**, nhưng không có cam kết mỗi invocation dùng đúng instance trước đó.
+When no pre-warmed environment is available, FC must prepare a sandbox, download the artifact/image, and initialize the JVM and framework before the first invocation. This is a **cold start**. Subsequent calls may reuse a **warm** instance, though there is no guarantee consecutive invocations hit the same instance.
 
-- **Static variables, connection pool, JIT cache** có thể tồn tại giữa các lần gọi trong một instance, giúp giảm chi phí init.
-- Trạng thái trong **RAM hoặc local filesystem** của instance **không phải storage bền vững** và không được dùng làm nguồn dữ liệu nghiệp vụ duy nhất.
-- FC có thể đóng băng/thu hồi instance sau invocation; **background threads** không được bảo đảm tiếp tục chạy khi response đã trả.
-- Java/Spring Boot thường có cold start lớn hơn một handler nhẹ; phải đo `init duration`, `execution duration` và p95/p99 latency.
+- **Static variables, connection pools, and JIT caches** can persist across calls within one instance, reducing init overhead.
+- State in **RAM or local filesystem** of an instance **is not durable storage** and must not be used as the sole source of business truth.
+- FC can freeze/reclaim an instance after an invocation; **background threads** are not guaranteed to continue running once a response is returned.
+- Java/Spring Boot typically has longer cold starts than lightweight handlers; measure `init duration`, `execution duration`, and p95/p99 latency.
 
-## 3. Built-in Java runtime: cấu hình và handler contract
+## 3. Built-In Java Runtime: Configuration and Handler Contract
 
-### 3.1. Phiên bản và giới hạn
+### 3.1. Versions and Limitations
 
-Theo trang **Java Runtime** của Alibaba Cloud (cập nhật **04/06/2026**), built-in Java hỗ trợ:
+Per Alibaba Cloud's **Java Runtime** page (updated **2026-06-04**), built-in Java supports:
 
-| Java version | Hệ điều hành | Architecture | Ghi chú |
+| Java version | Operating system | Architecture | Notes |
 | --- | --- | --- | --- |
-| **Java 8** | Linux | x86_64 | Dành cho mã legacy tương thích, cần xem kế hoạch nâng cấp và security |
-| **Java 11** | Linux | x86_64 | Lựa chọn built-in hiện hành cho mã handler tương thích Java 11 |
+| **Java 8** | Linux | x86_64 | For compatible legacy code; plan upgrades and security reviews |
+| **Java 11** | Linux | x86_64 | Current built-in option for Java 11-compatible handler code |
 
-**Không suy ra Java 17/21 là built-in vì laptop có JDK mới.** Build Java 17 rồi chạy built-in Java 11 có thể lỗi `UnsupportedClassVersionError`. Dù cùng mã nguồn, phải chọn đúng **`--release 11`** hoặc compile target tương thích.
+**Do not assume Java 17/21 is built-in just because your laptop has a newer JDK.** Compiling for Java 17 and running on built-in Java 11 throws `UnsupportedClassVersionError`. Even with the same source code, compile with **`--release 11`** or a compatible target.
 
-Built-in Java không có trình biên dịch tại môi trường chạy. Bạn phải **biên dịch và upload artifact sẵn**; Java code không được chỉnh và compile trực tiếp bằng Console như một số ngôn ngữ script.
+Built-in Java has no compiler at runtime. You must **pre-compile and upload the artifact**; Java code cannot be edited and compiled directly in the Console like scripting languages.
 
-### 3.2. Handler name và các interface
+### 3.2. Handler Name and Interfaces
 
-Handler phải có dạng:
+The handler takes the form:
 
 ~~~text
 <package>.<ClassName>::<methodName>
 
-Ví dụ:
+Example:
 com.learning.fc.SubmissionHandler::handleRequest
 ~~~
 
-Các interface do `com.aliyun.fc.runtime:fc-java-core` cung cấp:
+Interfaces provided by `com.aliyun.fc.runtime:fc-java-core`:
 
-| Interface | Input/Output | Khi sử dụng |
+| Interface | Input/Output | When to use |
 | --- | --- | --- |
-| `StreamRequestHandler` | `InputStream` và `OutputStream` | Cần đọc bytes event, payload không cố định hoặc tự parse |
-| `PojoRequestHandler<I, O>` | Java POJO được map từ JSON | Dữ liệu có schema rõ và được serial hóa thành/ra JSON |
+| `StreamRequestHandler` | `InputStream` and `OutputStream` | Need raw event bytes, variable payloads, or custom parsing |
+| `PojoRequestHandler<I, O>` | Java POJOs mapped from JSON | Well-defined schema serialized to/from JSON |
 
-Handler nhận thêm `com.aliyun.fc.runtime.Context`, có thông tin invocation/runtime và credentials tạm thời theo execution role. **Đừng đưa credentials vào output hoặc logs**; SDK có cơ chế lấy credentials từ runtime/role khi dùng dịch vụ khác.
+The handler also receives `com.aliyun.fc.runtime.Context`, containing invocation/runtime details and temporary credentials for the execution role. **Never put credentials in outputs or logs**; SDKs provide mechanisms to pull credentials from the runtime/role when calling other services.
 
-**Một handler Java không bắt buộc có `public static void main(String[] args)`.** FC gọi phương thức đã cấu hình, khác với chạy Spring Boot bằng `java -jar`.
+**A Java handler does not require `public static void main(String[] args)`.** FC calls the configured method directly, unlike running Spring Boot via `java -jar`.
 
-### 3.3. Ví dụ `StreamRequestHandler` cho event bài nộp
+### 3.3. `StreamRequestHandler` Example for Submission Events
 
-Ví dụ xử lý payload event nhỏ. Để minh họa contract mà không phụ thuộc Jackson, handler giới hạn input **64 KiB**, nhận bytes và trả kết quả JSON đơn giản. Trong ứng dụng thật, phải parse event OSS/SMQ theo schema được chọn và lấy object qua SDK:
+Example processing a small event payload. To illustrate the contract without depending on Jackson, the handler caps input at **64 KiB**, reads bytes, and returns simple JSON. In a real application, parse the OSS/SMQ event per its selected schema and fetch objects via the SDK:
 
 ~~~java
 package com.learning.fc;
@@ -156,7 +156,7 @@ public class SubmissionHandler implements StreamRequestHandler {
             buffer.write(block, 0, n);
         }
 
-        // Lab chỉ xác minh nhận event; KHÔNG khẳng định file đã được scan.
+        // Lab only verifies event receipt; does NOT assert file was scanned.
         String response = "{\"ok\":true,\"eventBytes\":" + total + "}";
         output.write(response.getBytes(StandardCharsets.UTF_8));
         output.flush();
@@ -164,14 +164,14 @@ public class SubmissionHandler implements StreamRequestHandler {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `InputStream` chứa payload của invocation, **không tự động là toàn bộ bytes của OSS object**.
-- `MAX_BYTES` là giới hạn **do ví dụ đặt ra**, không phải quota chính thức FC; cần dùng quota dịch vụ theo loại invocation và mô hình upload thật.
-- Nếu định chuyển một object nhiều MB, nên chỉ đưa **bucket/key/version** trong event, đọc object ở storage bằng streaming với hạn mức và deadline.
-- Trong production, không chỉ trả `ok:true` sau khi đếm byte; phải validate schema, chống duplicate, xử lý lỗi và chỉ xác nhận thành công khi state bền vững được commit.
+- `InputStream` holds the invocation payload, **not automatically the full bytes of an OSS object**.
+- `MAX_BYTES` is a limit **set by this example**, not an official FC quota; follow service quotas for the actual invocation type and upload model.
+- When handling multi-MB objects, pass only **bucket/key/version** in the event and stream the object from storage within size and deadline limits.
+- In production, do not simply return `ok:true` after counting bytes; validate schemas, deduplicate, handle errors, and confirm success only once durable state is committed.
 
-### 3.4. Ví dụ `PojoRequestHandler` với JSON có schema
+### 3.4. `PojoRequestHandler` Example with Schema-Defined JSON
 
 ~~~java
 package com.learning.fc;
@@ -209,17 +209,17 @@ public class GreetingHandler
 }
 ~~~
 
-Event JSON thử:
+Test JSON event:
 
 ~~~json
 {"name":"Alibaba Cloud"}
 ~~~
 
-Handler của class trên: `com.learning.fc.GreetingHandler::handleRequest`. POJO phải có constructor và getters/setters phù hợp serializer mà runtime hỗ trợ. Đối với dữ liệu không cố định hoặc event rất lớn, dùng stream handler với parser thích hợp.
+Handler for the class above: `com.learning.fc.GreetingHandler::handleRequest`. POJOs must have constructors and getters/setters compatible with the serializer supported by the runtime. For unstructured data or very large events, use a stream handler with an appropriate parser.
 
-## 4. Đóng gói Java built-in runtime với Maven
+## 4. Packaging Java Built-In Runtime with Maven
 
-### 4.1. Cấu trúc project
+### 4.1. Project Structure
 
 ~~~text
 learning-fc-handler/
@@ -234,9 +234,9 @@ learning-fc-handler/
                         └── GreetingHandler.java
 ~~~
 
-Bạn không phải triển khai cả hai handler trong một function. Có thể đóng gói chung artifact, rồi tạo những function riêng trỏ đến handler tương ứng; mỗi function có IAM, memory, timeout và event trigger riêng.
+You do not have to deploy both handlers in one function. You can package them into one artifact and create separate functions pointing to their respective handlers; each function has its own IAM, memory, timeout, and event trigger.
 
-### 4.2. `pom.xml` tối thiểu dùng Maven Shade
+### 4.2. Minimal `pom.xml` Using Maven Shade
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -261,9 +261,9 @@ Bạn không phải triển khai cả hai handler trong một function. Có th�
             <artifactId>fc-java-core</artifactId>
             <version>1.4.1</version>
         </dependency>
-        <!-- Tuỳ chọn khi xử lý event classes tích hợp:
+        <!-- Optional when handling built-in event classes:
              com.aliyun.fc.runtime:fc-java-event:1.2.0
-             Kiểm tra artifact/version hiện hành trước khi thêm. -->
+             Verify current artifact/version before adding. -->
     </dependencies>
 
     <build>
@@ -291,70 +291,70 @@ Bạn không phải triển khai cả hai handler trong một function. Có th�
 </project>
 ~~~
 
-`fc-java-core:1.4.1` và cách dùng **maven-shade-plugin** là các giá trị tài liệu FC nêu ở bản cập nhật năm 2026; khi sản xuất nên kiểm tra security advisories và dùng phiên bản được dự án phê duyệt.
+`fc-java-core:1.4.1` and **maven-shade-plugin** are the values listed in FC documentation updated in 2026; in production, check security advisories and use project-approved versions.
 
-**Vì sao Shade?** Một regular JAR mặc định chủ yếu chứa **class dự án**; những thư viện không có trong runtime có thể vắng mặt, gây `NoClassDefFoundError`. **Shaded/fat JAR** gom phần mã và dependencies cần thiết vào một artifact để built-in Java FC tìm được chúng trong classpath. Với project có signed JARs, service loader, resource duplicate hoặc native library, cần cấu hình merge/filter riêng, không chỉ thêm Shade rồi giả định mọi framework hoạt động.
+**Why Shade?** A default regular JAR mostly holds **project classes**; libraries not present in the runtime will be missing, causing `NoClassDefFoundError`. A **shaded/fat JAR** bundles code and required dependencies into one artifact so built-in Java FC finds them on the classpath. Projects with signed JARs, service loaders, duplicate resources, or native libraries require explicit merge/filter rules rather than blindly adding Shade and assuming every framework works.
 
-### 4.3. Build, kiểm tra artifact và kết nối Handler
+### 4.3. Building, Inspecting the Artifact, and Wiring the Handler
 
-Trong thư mục project **do người học tạo tại máy phát triển/CI**:
+In the project directory **created by the learner on a dev/CI machine**:
 
 ~~~bash
 java -version
 mvn -version
 
-# Dùng toolchain JDK phù hợp --release 11.
+# Use a JDK toolchain compatible with --release 11.
 mvn clean verify
 
-# Xem class handler và dependencies có nằm trong artifact không.
+# Verify handler classes and dependencies are inside the artifact.
 jar tf target/learning-fc-handler-1.0.0.jar | grep 'com/learning/fc/'
 jar tf target/learning-fc-handler-1.0.0.jar | grep 'com/aliyun/fc/runtime/'
 
-# Kiểm tra tên class thực tế ở package.
+# Check exact class name in the package.
 jar tf target/learning-fc-handler-1.0.0.jar | grep 'SubmissionHandler.class'
 ~~~
 
-**Lưu ý:** lệnh build là hướng dẫn thực hành, **không có xác nhận đã chạy** trong bài này. Maven cần truy cập repository và JDK được cài đúng. Với Java 11, chọn FC built-in Java 11 và Handler chính xác:
+**Note:** Build commands are hands-on instructions and **are not verified as executed** within this lesson. Maven requires repository access and a properly installed JDK. For Java 11, choose FC built-in Java 11 and the exact Handler:
 
 ~~~text
 Code package: target/learning-fc-handler-1.0.0.jar
 Runtime: Java 11
 Handler: com.learning.fc.SubmissionHandler::handleRequest
-Payload thử: {"source":"manual-test","objectKey":"source/test.txt"}
+Test payload: {"source":"manual-test","objectKey":"source/test.txt"}
 ~~~
 
-### 4.4. Upload JAR/ZIP và test invocation
+### 4.4. Uploading JAR/ZIP and Testing Invocation
 
-Trong **Function Compute Console (FC 3.0)**:
+In **Function Compute Console (FC 3.0)**:
 
-1. Tạo **Event Function** và chọn **Built-in Runtimes → Java 11**, nếu còn được hỗ trợ ở Region/tài khoản.
-2. Chọn **Upload ZIP/JAR** hoặc upload code package lên OSS rồi chọn OSS object theo khả năng Console.
-3. Chọn JAR được build, nhập Handler `com.learning.fc.SubmissionHandler::handleRequest`.
-4. Cấu hình memory, timeout, execution role, network và logging; chỉ cấp quyền OSS nếu handler thực sự đọc object.
-5. Mở **Test/Invoke**, gửi JSON nhỏ, xem kết quả `{"ok":true,"eventBytes":...}` và function logs.
-6. Gắn trigger OSS/SMQ/SLS theo bài nghiệp vụ; kiểm tra **event shape thật** chứ không xem một test JSON thủ công là bằng chứng trigger hoạt động.
-7. Tạo version/alias phù hợp trước khi chuyển traffic production và có phương án rollback.
+1. Create an **Event Function** and select **Built-in Runtimes → Java 11**, if supported in your Region/account.
+2. Choose **Upload ZIP/JAR**, or upload the code package to OSS and select the OSS object as supported by the Console.
+3. Select the built JAR and enter Handler `com.learning.fc.SubmissionHandler::handleRequest`.
+4. Configure memory, timeout, execution role, network, and logging; grant OSS permissions only if the handler actually reads objects.
+5. Open **Test/Invoke**, send a small JSON payload, and inspect `{"ok":true,"eventBytes":...}` and function logs.
+6. Attach OSS/SMQ/SLS triggers per business needs; verify the **real event shape** rather than treating a manual JSON test as proof the trigger works.
+7. Create a suitable version/alias before shifting production traffic and prepare a rollback plan.
 
-Function Compute **không** tự chạy `mvn package` hay compile các file `.java` được upload. Với **Serverless Devs**, cấu hình template đúng có thể tự build Maven trong pipeline trước khi deploy; đừng suy ra mọi lệnh `s deploy` luôn build nếu template/build hook khác nhau.
+Function Compute **does not** automatically run `mvn package` or compile uploaded `.java` files. With **Serverless Devs**, proper template configuration can run Maven builds in the pipeline before deploying; do not assume every `s deploy` builds automatically if templates/build hooks differ.
 
-## 5. Hiểu đúng JAR, ZIP, layer và Spring Boot executable JAR
+## 5. Understanding JAR, ZIP, Layers, and Spring Boot Executable JARs
 
-### 5.1. Bốn dạng package dễ nhầm
+### 5.1. Four Commonly Confused Package Formats
 
-| Artifact | Nội dung điển hình | Cách triển khai đúng |
+| Artifact | Typical contents | Correct deployment approach |
 | --- | --- | --- |
-| **Regular JAR** | Class code, `META-INF/MANIFEST.MF`, không gom đầy đủ third-party deps | Chỉ phù hợp nếu classpath/runtime cung cấp đủ deps |
-| **Shaded/fat JAR (Maven Shade)** | Class handler + dependencies trong classpath | Built-in Java event function, Handler `Class::method` |
-| **Spring Boot executable JAR** | `BOOT-INF/classes`, `BOOT-INF/lib` và launcher | `java -jar app.jar` dưới **custom runtime/custom container** |
-| **ZIP package** | Các file code, thư viện, startup script và có thể JRE | Built-in theo cấu trúc được FC hỗ trợ; custom runtime có `bootstrap` hoặc startup config |
-| **Layer ZIP** | Phụ thuộc dùng chung/Java runtime dưới `/opt` | Tham chiếu layer và thiết lập classpath/runtime chính xác |
-| **Container image** | Base OS/JRE + app + config/entrypoint | Push lên **ACR**, tạo Custom Container Function |
+| **Regular JAR** | Code classes, `META-INF/MANIFEST.MF`, omits third-party deps | Suitable only if classpath/runtime supplies all deps |
+| **Shaded/fat JAR (Maven Shade)** | Handler classes + dependencies on classpath | Built-in Java event function, Handler `Class::method` |
+| **Spring Boot executable JAR** | `BOOT-INF/classes`, `BOOT-INF/lib`, and launcher | `java -jar app.jar` under **custom runtime/custom container** |
+| **ZIP package** | Code files, libs, startup script, and possibly JRE | Built-in per FC-supported layout; custom runtime with `bootstrap` or startup config |
+| **Layer ZIP** | Shared dependencies/Java runtime under `/opt` | Reference layer and configure classpath/runtime accurately |
+| **Container image** | Base OS/JRE + app + config/entrypoint | Push to **ACR**, create Custom Container Function |
 
-**Không nhầm “fat JAR” và “Spring Boot executable JAR”.** Cả hai đều có thể chứa dependencies, nhưng **cấu trúc classloader và điểm khởi chạy khác nhau**. Với built-in Java handler, hãy làm theo packaging contract của FC; với Spring Boot server, dùng Boot plugin để build executable JAR và chạy bằng Java command.
+**Do not confuse "fat JAR" with "Spring Boot executable JAR."** Both bundle dependencies, but **their classloader structure and entrypoints differ**. For built-in Java handlers, follow FC's packaging contract; for Spring Boot servers, build an executable JAR with the Boot plugin and launch via a Java command.
 
-### 5.2. Layers cho dependencies và vấn đề classpath
+### 5.2. Layers for Dependencies and the Classpath Issue
 
-Function Compute **layers** chứa các thư viện hoặc runtime dùng chung. Theo tài liệu FC, layer được trích vào `/opt`. Với built-in Java, convention:
+Function Compute **layers** hold shared libraries or runtimes. Per FC documentation, layers are extracted to `/opt`. For built-in Java, the convention is:
 
 ~~~text
 my-java-layer.zip
@@ -363,55 +363,55 @@ my-java-layer.zip
         ├── commons-lang3.jar
         └── jackson-databind.jar
 
-Runtime sẽ thấy:
+Runtime sees:
 /opt/java/lib/commons-lang3.jar
 /opt/java/lib/jackson-databind.jar
 ~~~
 
-Built-in Java tự tìm dependencies ở vị trí chuẩn theo tài liệu. **Custom runtime thì khác:** FC **không tự thêm** đường dẫn layer vào Java classpath. Nếu dùng Java libraries từ layer, cần thêm:
+Built-in Java automatically searches standard dependency paths per docs. **Custom runtimes differ:** FC **does not automatically add** layer paths to the Java classpath. When using Java libraries from a layer, include them explicitly:
 
 ~~~bash
-# Ví dụ startup khi chạy bằng classpath, không dùng -jar.
+# Example startup running via classpath, without -jar.
 java -cp "/code/classes:/code/app.jar:/opt/java/lib/*" \
   com.learning.CustomServer
 ~~~
 
-**Không dùng `-jar` và `-cp` cùng lúc rồi hy vọng thư viện từ layer được nạp:** khi dùng `java -jar`, Java launcher bỏ qua thiết lập classpath phía dòng lệnh. Nếu Spring Boot executable JAR dùng custom runtime, hãy đóng gói dependencies đúng kiểu Boot, hoặc thiết kế một launcher/classpath riêng được kiểm chứng.
+**Do not pass `-jar` and `-cp` together expecting layer libraries to load:** with `java -jar`, the Java launcher ignores command-line classpath flags. If a Spring Boot executable JAR uses a custom runtime, package dependencies in Boot's layout or design a verified custom launcher/classpath.
 
-### 5.3. Quy tắc khi tự đóng gói
+### 5.3. Rules for Self-Packaging
 
-- Dùng JDK compile/target phù hợp runtime **Java 11** hoặc JVM được bundle.
-- Nếu có **JNI/native libraries**, build đúng **Linux x86_64**, libc/architecture và hệ điều hành được hỗ trợ; đừng đưa binary Mac/Windows vào ZIP rồi deploy.
-- Không commit AccessKey/private certificates vào JAR/ZIP/layer/image. Secrets phải đến từ **RAM role, KMS/Secrets Manager và config**.
-- Quét dependencies và image theo CVE, pin phiên bản; không dựa vào `latest` cho production.
-- Chọn artifact size theo giới hạn upload/OSS/image của FC; package lớn có thể tăng cold start.
-- Kiểm tra nội dung sau build bằng `jar tf`, `unzip -l`, `docker inspect` hoặc công cụ tương ứng.
-- Code package có thể được tái sử dụng khi execution environment còn warm; **không ghi state quan trọng duy nhất vào thư mục code/local disk**.
+- Use a compile/target JDK matching **Java 11** runtime or the bundled JVM.
+- If using **JNI/native libraries**, build specifically for **Linux x86_64** and supported libc/architecture/OS; never put Mac/Windows binaries inside a ZIP and deploy.
+- Never commit AccessKeys/private certificates into JARs/ZIPs/layers/images. Secrets must come from **RAM roles, KMS/Secrets Manager, and config**.
+- Scan dependencies and images for CVEs and pin versions; do not rely on `latest` in production.
+- Keep artifact sizes within FC upload/OSS/image limits; large packages can lengthen cold starts.
+- Inspect build contents using `jar tf`, `unzip -l`, `docker inspect`, or equivalent tools.
+- Code packages may be reused while the execution environment stays warm; **never persist critical state solely to the code directory or local disk**.
 
-## 6. Custom Runtime: chạy HTTP server Java/Spring Boot
+## 6. Custom Runtime: Running a Java/Spring Boot HTTP Server
 
-**Custom runtime** của Function Compute là môi trường chạy tùy biến dùng **code package**. Với **Web Function**, FC **khởi động một HTTP server của ứng dụng** trong lúc cold start, sau đó chuyển request đến server đó. Đây là lựa chọn khi muốn giữ một ứng dụng Spring Boot gần với cách triển khai truyền thống nhưng không muốn tự xây image Docker.
+Function Compute **Custom runtime** is a customizable execution environment using a **code package**. For a **Web Function**, FC **starts the application's HTTP server** during cold start, then forwards requests to that server. This option works when keeping a Spring Boot app close to traditional deployment without building Docker images.
 
-### 6.1. HTTP server contract
+### 6.1. HTTP Server Contract
 
-Theo tài liệu **Custom Runtime Principles**:
+Per **Custom Runtime Principles** documentation:
 
-| Yêu cầu | Giá trị/diễn giải | Triệu chứng khi vi phạm |
+| Requirement | Value/interpretation | Symptom if violated |
 | --- | --- | --- |
-| Thư mục code | `/code` | Startup command không tìm thấy JAR/bootstrap |
-| Startup | `customRuntimeConfig.command/args`; nếu không đặt thì dùng `/code/bootstrap` | Không khởi động được ứng dụng |
-| Bind address | **`0.0.0.0`** hoặc `*`, **không chỉ `127.0.0.1`** | `FunctionNotStarted`, connection refused |
-| Listening port | Phải khớp **CAPort**, mặc định **9000** | FC health ping thất bại |
-| Startup readiness | Server phải sẵn sàng trong khoảng **120 giây** theo tài liệu cơ chế custom runtime | Timeout khi JVM/Spring Boot khởi động quá lâu |
-| HTTP connection | Hỗ trợ **keep-alive** và timeout phù hợp request dài | Connection bị đóng sớm |
-| Runtime binaries | JVM đúng version/architecture/OS **thực sự tồn tại** | `java: not found`, binary không chạy, class version lỗi |
-| Dependencies | Boot JAR/layer/classpath chính xác | `ClassNotFoundException` khi startup |
+| Code directory | `/code` | Startup command cannot find JAR/bootstrap |
+| Startup | `customRuntimeConfig.command/args`; if unset, uses `/code/bootstrap` | Application fails to start |
+| Bind address | **`0.0.0.0`** or `*`, **not only `127.0.0.1`** | `FunctionNotStarted`, connection refused |
+| Listening port | Must match **CAPort**, default **9000** | FC health ping fails |
+| Startup readiness | Server must be ready within roughly **120 seconds** per custom runtime mechanism docs | Timeout when JVM/Spring Boot boots too slowly |
+| HTTP connection | Support **keep-alive** and timeouts suitable for long requests | Connections closed prematurely |
+| Runtime binaries | JVM of the right version/architecture/OS **must actually exist** | `java: not found`, binary won't execute, class version error |
+| Dependencies | Correct Boot JAR/layer/classpath | `ClassNotFoundException` on startup |
 
-Không gán sẵn tính năng Java 17 cho mọi custom runtime: bản custom runtime dựa trên một Debian image cụ thể có thể **không cài JRE mong muốn**. Nếu muốn chạy Spring Boot 3/Java 17, **đưa Java 17 Linux x86_64 JRE vào ZIP/layer theo hỗ trợ**, hoặc dùng **custom container** để kiểm soát chính xác JVM.
+Do not assume Java 17 is preinstalled in every custom runtime: a custom runtime based on a specific Debian image may **lack the desired JRE**. To run Spring Boot 3/Java 17, **include a Linux x86_64 Java 17 JRE in the ZIP/layer as supported**, or use a **custom container** for exact JVM control.
 
-### 6.2. Ứng dụng Spring Boot Web ví dụ
+### 6.2. Example Spring Boot Web Application
 
-Giả sử dùng **Spring Boot 3.x với Java 17**, generate project `jar` bằng Spring Initializr trong môi trường đã kiểm tra phiên bản Spring Boot được hỗ trợ và cập nhật bản vá bảo mật.
+Suppose you use **Spring Boot 3.x with Java 17**, generating a `jar` project via Spring Initializr in an environment verified for supported Spring Boot versions and security patches.
 
 ~~~text
 learning-web/
@@ -426,7 +426,7 @@ learning-web/
 │       └── resources/
 │           └── application.properties
 └── target/
-    └── learning-web-1.0.0.jar    # Sau khi build
+    └── learning-web-1.0.0.jar    # After build
 ~~~
 
 `LearningWebApplication.java`:
@@ -463,19 +463,19 @@ class StatusController {
 }
 ~~~
 
-Cấu hình `src/main/resources/application.properties`:
+Configuration `src/main/resources/application.properties`:
 
 ~~~properties
-# Khớp đúng port Function Compute Web Function.
+# Match the Function Compute Web Function port.
 server.port=9000
 
-# Quan trọng: FC phải kết nối được HTTP server bên trong container.
+# Important: FC must be able to reach the HTTP server inside the container.
 server.address=0.0.0.0
 
-# Đối với production: bổ sung error handling, metrics, auth và config riêng.
+# For production: add error handling, metrics, auth, and separate config.
 ~~~
 
-Phần cần có trong `pom.xml` (giả sử file đã dùng Spring Boot parent/plugin management từ Initializr):
+Required `pom.xml` sections (assuming the file already uses Spring Boot parent/plugin management from Initializr):
 
 ~~~xml
 <properties>
@@ -500,46 +500,46 @@ Phần cần có trong `pom.xml` (giả sử file đã dùng Spring Boot parent/
 </build>
 ~~~
 
-Đoạn XML này là **mảnh cấu hình** thêm vào POM do Initializr tạo, **không phải file POM hoàn chỉnh**; dependency versions do Spring Boot parent/BOM đã chọn quản lý. Không trộn plugin Shade của handler vào project Boot mà chưa kiểm chứng cấu trúc launcher.
+This XML is a **configuration snippet** added to an Initializr-generated POM, **not a complete POM file**; dependency versions are managed by the chosen Spring Boot parent/BOM. Do not mix the handler's Shade plugin into a Boot project without verifying launcher structure.
 
-Build và thử trên máy phát triển có Java 17:
+Build and test on a dev machine with Java 17:
 
 ~~~bash
 java -version
 mvn -version
 mvn clean verify
 
-# Khởi chạy local (một terminal riêng):
+# Run locally (separate terminal):
 java -jar target/learning-web-1.0.0.jar
 
-# Terminal khác:
+# Another terminal:
 curl -i http://127.0.0.1:9000/health
 curl -i 'http://127.0.0.1:9000/greet?name=FC'
 ~~~
 
-Khi chạy local có thể gọi bằng `127.0.0.1`, nhưng **Java server phải bind `0.0.0.0`** khi được FC truy cập trong môi trường sandbox. URL `/health` nên trả `200`, `/greet?name=FC` trả JSON.
+Locally you can hit `127.0.0.1`, but **the Java server must bind `0.0.0.0`** when accessed by FC in the sandbox environment. `/health` should return `200` and `/greet?name=FC` should return JSON.
 
-### 6.3. Đóng gói ZIP cho custom runtime có Java 17
+### 6.3. Packaging a ZIP for Custom Runtime with Java 17
 
-Giả sử môi trường Custom Runtime đã chọn **không đi kèm JRE17**. Cấu trúc ZIP minh họa:
+Suppose the chosen Custom Runtime environment **does not bundle JRE17**. Illustrative ZIP layout:
 
 ~~~text
 function.zip
-├── bootstrap              # Có quyền thực thi Linux
+├── bootstrap              # With Linux executable permission
 ├── app.jar                # Spring Boot executable JAR
-└── jre/                   # Runtime Java 17 Linux x86_64, đã kiểm tra binary
+└── jre/                   # Linux x86_64 Java 17 runtime, binary verified
     ├── bin/java
     └── lib/...
 ~~~
 
-`bootstrap`, đặt ở **root của ZIP**:
+`bootstrap`, placed at the **root of the ZIP**:
 
 ~~~bash
 #!/bin/sh
 set -eu
 cd /code
 
-# Java 17 runtime phải được package đầy đủ và tương thích với OS/CPU.
+# Java 17 runtime must be completely packaged and compatible with OS/CPU.
 exec /code/jre/bin/java \
   -XX:MaxRAMPercentage=70.0 \
   -jar /code/app.jar \
@@ -547,34 +547,34 @@ exec /code/jre/bin/java \
   --server.port=9000
 ~~~
 
-Build package (trên Linux x86_64 hoặc môi trường có cơ chế giữ execute bit):
+Build the package (on Linux x86_64 or an environment that preserves execute bits):
 
 ~~~bash
-# Sau khi build Spring Boot, copy đúng artifact và Java runtime tương thích.
+# After building Spring Boot, copy the right artifact and compatible Java runtime.
 mkdir -p package/jre
 cp target/learning-web-1.0.0.jar package/app.jar
 
-# Copy JRE Linux x86_64 đã được kiểm tra (path là ví dụ).
+# Copy verified Linux x86_64 JRE (path is an example).
 # cp -a /path/to/linux-amd64-jre17/. package/jre/
 
 cp bootstrap package/bootstrap
 chmod 755 package/bootstrap
-# Xác minh runtime có tồn tại trước khi zip:
+# Verify runtime exists before zipping:
 test -x package/jre/bin/java
 
-# ZIP root phải có bootstrap, app.jar, jre/ (không lồng package/).
+# ZIP root must have bootstrap, app.jar, jre/ (not nested inside package/).
 cd package
 zip -r ../function.zip bootstrap app.jar jre
 cd ..
 unzip -l function.zip | head -n 30
 ~~~
 
-**Không dùng JRE từ macOS/Windows**. Cần chọn Linux x86_64 và kiểm tra **glibc, native libraries, architecture, permissions và phiên bản runtime** với Debian target thực tế. Nếu ZIP vượt giới hạn FC hoặc phần JRE không tương thích, dùng **public/custom layer được hỗ trợ**, hoặc **custom container** (Mục 7) để quản lý image nhất quán.
+**Do not use a JRE from macOS/Windows.** Select Linux x86_64 and verify **glibc, native libraries, architecture, permissions, and runtime version** against the actual Debian target. If the ZIP exceeds FC size limits or the JRE proves incompatible, use a **supported public/custom layer**, or a **custom container** (Section 7) for consistent image management.
 
-Đối với custom runtime, có thể cấu hình Startup Command trực tiếp mà không cần bootstrap, ví dụ khi binary `java` đã tồn tại trong môi trường:
+For custom runtimes, you can configure the Startup Command directly without a bootstrap script, e.g., when a `java` binary already exists in the environment:
 
 ~~~yaml
-# Ví dụ mô hình cấu hình, KHÔNG phải file deploy FC 3.0 hoàn chỉnh.
+# Configuration model example, NOT a complete FC 3.0 deploy file.
 customRuntimeConfig:
   command:
     - "/code/jre/bin/java"
@@ -586,11 +586,11 @@ customRuntimeConfig:
   port: 9000
 ~~~
 
-Ở **FC Console Web Function** chọn **Custom Runtime**, upload ZIP (hoặc chọn code trong OSS), đặt **Listening Port = 9000** và **Startup Command/Args** phù hợp. Nếu startup không chỉ định, FC tìm `/code/bootstrap`. Không nhầm các trường YAML API minh họa với file Serverless Devs có syntax hoàn toàn tương tự — tùy công cụ có schema riêng.
+In **FC Console Web Function**, choose **Custom Runtime**, upload the ZIP (or pick code in OSS), and set **Listening Port = 9000** and the matching **Startup Command/Args**. If startup is unspecified, FC looks for `/code/bootstrap`. Do not mistake illustrative API YAML fields for Serverless Devs syntax—each tool has its own schema.
 
-### 6.4. Java 8/11 trong custom runtime
+### 6.4. Java 8/11 in Custom Runtime
 
-Có thể chạy Java 8 hoặc 11 với custom runtime nếu ứng dụng dùng framework tương thích và JRE đã được cung cấp. Ví dụ tài liệu FC có dạng:
+Java 8 or 11 can run in a custom runtime if the app uses a compatible framework and a JRE is provided. An example from FC docs looks like:
 
 ~~~yaml
 customRuntimeConfig:
@@ -598,42 +598,42 @@ customRuntimeConfig:
   args: ["-jar", "demo.jar"]
 ~~~
 
-**Giới hạn ví dụ:** lệnh chỉ chạy được nếu `java` có trong `PATH` của custom runtime đã chọn; không có bảo đảm mọi image Debian của FC đã cài Java. Nếu dependency nằm trong layer, cần thiết lập classpath hoặc launcher phù hợp, không dùng `-jar` kèm `-cp` rồi mong layer được đọc.
+**Example limitation:** This command works only if `java` is on the `PATH` of the selected custom runtime; there is no guarantee every FC Debian image has Java preinstalled. If dependencies live in a layer, configure an appropriate classpath or launcher rather than passing `-cp` alongside `-jar` expecting the layer to load.
 
-### 6.5. Kiểm tra startup và health
+### 6.5. Checking Startup and Health
 
-Khi Function báo `FunctionNotStarted`:
+When a Function reports `FunctionNotStarted`:
 
-1. Xác nhận artifact ZIP có `bootstrap` tại root hoặc startup command là đường dẫn thật.
-2. Xác nhận script có executable bit và dòng đầu `#!/bin/sh` đúng; trên Windows tránh CRLF gây `bad interpreter`.
-3. Xác nhận JRE phù hợp Linux x86_64 và có đủ `lib`; thử khởi động trong container Linux mô phỏng runtime.
-4. Xác nhận Spring Boot chạy `0.0.0.0:9000`; port trên Console và app phải giống nhau.
-5. Đo **thời gian startup**; Java/Spring quá chậm hoặc chờ kết nối DB trước khi mở port có thể vượt giới hạn.
-6. Xem initialization/startup logs và health checks, không tăng timeout mù quáng khi lỗi là sai port.
-7. Kiểm tra `memory`, CPU share và các env vars cần thiết, RAM role/VPC nếu init cần truy cập external service.
+1. Confirm the ZIP artifact has `bootstrap` at its root or the startup command points to a valid path.
+2. Confirm the script has the executable bit and valid `#!/bin/sh` header; on Windows avoid CRLF causing `bad interpreter`.
+3. Confirm the JRE matches Linux x86_64 with all required `lib` files; test booting inside a Linux container simulating the runtime.
+4. Confirm Spring Boot listens on `0.0.0.0:9000`; Console port and app port must match.
+5. Measure **startup duration**; slow Java/Spring initialization or waiting on DB connections before opening the port can exceed limits.
+6. Inspect initialization/startup logs and health checks rather than blindly raising timeouts when the bug is a wrong port.
+7. Check `memory`, CPU share, required env vars, and RAM role/VPC if init accesses external services.
 
-**Đừng dùng health endpoint trả 200 ngay cả khi dependency bắt buộc chưa sẵn sàng**. Cân bằng giữa liveness (process sống) và readiness (có thể phục vụ) để tránh request được gửi quá sớm.
+**Do not return 200 on the health endpoint while mandatory dependencies are unready.** Balance liveness (process alive) and readiness (ready to serve) to avoid receiving traffic too early.
 
-## 7. Custom Container: Docker image + ACR cho Spring Boot
+## 7. Custom Container: Docker Image + ACR for Spring Boot
 
-### 7.1. Khi nào nên chuyển sang container image?
+### 7.1. When Should You Switch to a Container Image?
 
-Chọn **custom container** khi bạn cần:
+Choose **custom container** when you need:
 
-- Java 17/21+ với **base image đã được kiểm thử và quản lý CVE**.
-- Native dependencies, font, media tool hoặc thư viện hệ điều hành đặc thù.
-- Cơ chế build container sẵn có trong CI/CD với SBOM, image signing, vulnerability scan.
-- Kích thước package/layer phức tạp khó quản lý bằng ZIP.
-- Chính sách deployment pin image digest, rollback và kiểm tra tương thích rõ ràng.
+- Java 17/21+ with a **tested, CVE-managed base image**.
+- Native dependencies, fonts, media tools, or specialized OS libraries.
+- Existing CI/CD container build pipelines with SBOM, image signing, and vulnerability scanning.
+- Complex package/layer sizes hard to manage in a ZIP.
+- Deployment policies pinned by image digest with clear rollback and compatibility checks.
 
-**Trade-off:** image thường nặng hơn ZIP và cold start có thể gồm bước image pull; cần vận hành ACR registry, quyền pull, image provenance và base image patches.
+**Trade-off:** Images are usually heavier than ZIPs and cold starts may include an image pull step; you must operate ACR repositories, pull permissions, image provenance, and base image patches.
 
-### 7.2. Dockerfile cho Spring Boot Java 17
+### 7.2. Dockerfile for Spring Boot Java 17
 
-Dùng executable JAR đã build, ví dụ `target/learning-web-1.0.0.jar`:
+Using the built executable JAR, e.g., `target/learning-web-1.0.0.jar`:
 
 ~~~dockerfile
-# Ví dụ lab; production nên pin image bằng digest và cập nhật patch thường xuyên.
+# Lab example; production should pin image by digest and patch regularly.
 FROM eclipse-temurin:17-jre-jammy
 
 WORKDIR /app
@@ -644,48 +644,48 @@ EXPOSE 9000
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=70.0", "-jar", "/app/app.jar", "--server.address=0.0.0.0", "--server.port=9000"]
 ~~~
 
-Ở môi trường có build engine và quyền ACR:
+In an environment with a build engine and ACR permissions:
 
 ~~~bash
-# Biến môi trường IMAGE là repository ACR của tài khoản lab đã tạo.
-# Ví dụ ký hiệu, chưa phải tên registry thật.
+# Environment variable IMAGE is an ACR repository in an authorized lab account.
+# Placeholder notation, not a real registry name.
 IMAGE="<ACR_REGISTRY>/<NAMESPACE>/learning-web:1.0.0"
 
 mvn clean verify
 docker build --platform linux/amd64 -t "$IMAGE" .
 docker push "$IMAGE"
 
-# Có thể kiểm tra image architecture và metadata:
+# Inspect image architecture and metadata:
 docker inspect "$IMAGE"
 ~~~
 
-**Alibaba Cloud FC Custom Container hiện yêu cầu image `linux/amd64`** cho các loại hỗ trợ nêu trong tài liệu. Khi build từ máy ARM (Apple Silicon), dùng `--platform linux/amd64` và xác minh image manifest. Phải chọn repository **ACR tương thích FC, tài khoản/Region**, không giả định mọi edition hoặc cross-account pull đều được hỗ trợ. FC cần quyền lấy image qua cấu hình dịch vụ.
+**Alibaba Cloud FC Custom Container currently requires `linux/amd64` images** for the documented supported types. When building on ARM machines (Apple Silicon), pass `--platform linux/amd64` and verify the image manifest. Choose an **ACR repository compatible with FC, account, and Region**; do not assume every edition or cross-account pull is supported. FC needs image-pull permissions via service configuration.
 
-### 7.3. Triển khai Custom Container Function
+### 7.3. Deploying a Custom Container Function
 
-1. Tạo **Web Function** với Runtime = **Custom Container**.
-2. Trỏ tới **ACR repository/image tag hoặc digest** đã push.
-3. Đặt `Listening Port/CAPort = 9000`, khớp `server.port`.
-4. Chọn startup command theo image **ENTRYPOINT/CMD** hoặc override có chủ đích.
-5. Cấu hình execution role (nếu cần OSS/RDS), VPC/vSwitch/security group, env vars, timeout, memory, concurrency, logs.
-6. Bật health check policy khi loại function hỗ trợ, ví dụ HTTP `/health`, phân biệt health với readiness nghiệp vụ.
-7. Test HTTP trigger/function URL theo quyền đã cấp; nếu function có Internet exposure, thêm authentication/API Gateway/WAF phù hợp.
-8. Tạo release/version/alias theo hỗ trợ, sử dụng pinned digest và kiểm thử rollback.
+1. Create a **Web Function** with Runtime = **Custom Container**.
+2. Point to the pushed **ACR repository/image tag or digest**.
+3. Set `Listening Port/CAPort = 9000`, matching `server.port`.
+4. Use the image's **ENTRYPOINT/CMD** or intentionally override the startup command.
+5. Configure execution role (if OSS/RDS is needed), VPC/vSwitch/security group, env vars, timeout, memory, concurrency, and logs.
+6. Enable health check policy when supported by the function type, e.g., HTTP `/health`, distinguishing health from business readiness.
+7. Test the HTTP trigger/function URL per granted permissions; if Internet-exposed, add appropriate authentication/API Gateway/WAF.
+8. Create releases/versions/aliases as supported, using pinned digests and testing rollback.
 
-**Custom runtime và custom container đều phục vụ HTTP**, nhưng container image mang theo OS/runtime; ZIP custom runtime phụ thuộc environment base + runtime/layer. Nếu phải chuẩn hóa một Spring Boot API có nhiều native dependencies hoặc cần Java 21, custom container thường dễ tái lập hơn.
+**Both custom runtime and custom container serve HTTP**, but a container image brings its own OS/runtime; a custom runtime ZIP relies on the base environment + bundled runtime/layers. When standardizing a Spring Boot API with multiple native dependencies or requiring Java 21, custom containers are usually more reproducible.
 
-### 7.4. Khi giữ image nhỏ và cập nhật an toàn
+### 7.4. Keeping Images Small and Up-to-Date Safely
 
-- Dùng **runtime-only JRE image**, tránh đóng gói Maven/compiler/test files vào runtime image.
-- Chọn base image được hỗ trợ và quét CVE, **pin digest** ở production; không dùng `latest` như một bản release bất biến.
-- Không đặt secrets bằng `ARG`/`ENV` trong Dockerfile rồi push image ra registry.
-- Chia build và runtime stages nếu có build tool trong Docker, giảm image pull/cold start.
-- Kiểm thử image hoạt động khi không có quyền đặc biệt và với runtime data chỉ ghi vào đường cho phép.
-- Giữ SBOM, digest, checksum của JAR, tags và kết quả scan trong release manifest.
+- Use **runtime-only JRE images**, avoiding Maven/compiler/test files in the runtime image.
+- Pick supported base images, scan CVEs, and **pin digests** in production; never treat `latest` as an immutable release.
+- Never bake secrets via `ARG`/`ENV` in a Dockerfile pushed to a registry.
+- Separate build and runtime stages if building inside Docker, reducing image pull/cold start time.
+- Test the image running unprivileged and writing runtime data only to allowed paths.
+- Keep SBOMs, digests, JAR checksums, tags, and scan results in release manifests.
 
-## 8. Event invocation khác Web HTTP invocation như thế nào?
+## 8. How Event Invocation Differs from Web HTTP Invocation
 
-### 8.1. Event Java handler: payload và context
+### 8.1. Event Java Handler: Payload and Context
 
 ~~~mermaid
 sequenceDiagram
@@ -693,15 +693,15 @@ sequenceDiagram
   participant FC as Function Compute
   participant JVM as Built-in Java Handler
   participant OUT as OSS/RDS/metadata
-  OSS->>FC: Event ObjectCreated
-  FC->>JVM: Gọi StreamRequestHandler/PojoRequestHandler
-  JVM->>OUT: Validate, GetObject, cập nhật idempotent
-  JVM-->>FC: Trả kết quả handler hoặc báo lỗi
+  OSS->>FC: ObjectCreated event
+  FC->>JVM: Invoke StreamRequestHandler/PojoRequestHandler
+  JVM->>OUT: Validate, GetObject, idempotent update
+  JVM-->>FC: Return handler result or throw error
 ~~~
 
-Trong mô hình này, **function invocation nhận event payload**, không phải một REST request Spring MVC. Chỉ nhận thông tin object trong event **không** đồng nghĩa toàn bộ object bytes được đưa vào Java InputStream. Khi xử lý tệp OSS cần dùng **OSS SDK** và execution role đúng.
+In this model, **a function invocation receives an event payload**, not a Spring MVC REST request. Receiving object info in an event **does not** mean the full object bytes are streamed into the Java InputStream. When processing OSS files, use the **OSS SDK** and an appropriate execution role.
 
-### 8.2. Web Function: HTTP routing trực tiếp tới ứng dụng
+### 8.2. Web Function: HTTP Routing Straight to the Application
 
 ~~~mermaid
 sequenceDiagram
@@ -711,125 +711,125 @@ sequenceDiagram
   participant APP as Spring Boot server
   B->>G: GET /greet?name=student
   G->>FC: HTTP request
-  FC->>APP: Route tới 0.0.0.0:9000
+  FC->>APP: Route to 0.0.0.0:9000
   APP-->>FC: HTTP 200 + JSON
   FC-->>G: HTTP response
   G-->>B: Response
 ~~~
 
-Đây là **HTTP server contract**, khác handler `package.Class::handleRequest`. Spring Boot `@RestController` tự xử lý path/query/HTTP headers theo framework. Nếu bạn muốn dùng built-in Java handler cho **HTTP trigger**, cần triển khai đúng **HTTP event/response schema** mà FC truyền cho handler; không mặc định một `StreamRequestHandler` trả JSON tùy ý sẽ được hiểu là HTTP response chuẩn.
+This is an **HTTP server contract**, distinct from a `package.Class::handleRequest` handler. A Spring Boot `@RestController` handles paths/queries/HTTP headers inside the framework. If you want a built-in Java handler for an **HTTP trigger**, you must implement the exact **HTTP event/response schema** passed by FC to the handler; do not assume a `StreamRequestHandler` returning arbitrary JSON will be treated as a valid HTTP response.
 
-### 8.3. Chọn synchronous và asynchronous
+### 8.3. Choosing Synchronous vs. Asynchronous
 
-| Mô hình | Phù hợp | Điều cần nhớ |
+| Model | Suitable for | Key reminders |
 | --- | --- | --- |
-| **Synchronous HTTP** | REST API trả kết quả ngay | Client timeout, cold start, auth, latency SLO |
-| **Event-triggered** | OSS/MQ/log ingestion | Event retry/deduplication, xử lý idempotent, DLQ |
-| **Asynchronous task** | Media, ETL, xử lý lâu | State/timeout/checkpoint, status endpoint, xử lý retry |
-| **Web → queue → worker** | API nhận job rồi xử lý nền | HTTP trả `202 Accepted` + job ID, kết quả lưu bền vững |
+| **Synchronous HTTP** | REST APIs returning immediate results | Client timeouts, cold starts, auth, latency SLOs |
+| **Event-triggered** | OSS/MQ/log ingestion | Event retries/deduplication, idempotent handling, DLQ |
+| **Asynchronous task** | Media, ETL, long processing | State/timeout/checkpoints, status endpoint, retry handling |
+| **Web → queue → worker** | API accepts job then processes in background | HTTP returns `202 Accepted` + job ID, durable status storage |
 
-Không khởi chạy một thread nền trong Web Function sau khi đã trả HTTP `200` rồi coi job chắc chắn hoàn tất: khi invocation kết thúc, instance có thể bị freeze. Đưa job vào **SMQ/EventBridge/Task Function/worker** và lưu trạng thái ngoài instance.
+Do not spawn a background thread in a Web Function after returning HTTP `200` assuming the job will definitely finish: once the invocation completes, the instance may be frozen. Offload jobs to **SMQ/EventBridge/Task Function/workers** and persist status outside the instance.
 
-## 9. Tích hợp OSS/RDS, cấu hình runtime và bảo mật
+## 9. OSS/RDS Integration, Runtime Configuration, and Security
 
-### 9.1. Execution role và credentials
+### 9.1. Execution Role and Credentials
 
-Function Compute có thể assume một **RAM execution role** để cung cấp credentials tạm thời cho mã chạy. Thiết kế:
+Function Compute can assume a **RAM execution role** to supply temporary credentials to running code. Design:
 
-- Event function đọc object từ bucket: cấp `oss:GetObject` trên **source prefix**; chỉ thêm `oss:PutObject` khi thật sự ghi output.
-- Web Function cần truy cập RDS: cấu hình VPC/network, DB user/password từ secret store, security group tối thiểu; không cấp quyền quản trị cơ sở dữ liệu.
-- Deployer CI/CD: quyền tạo/update function và publish code, tách khỏi quyền ứng dụng truy cập dữ liệu.
-- Event source trigger: vai trò kích hoạt function có thể **khác execution role**; không trộn quyền gửi event với quyền xử lý dữ liệu.
-- Không hardcode **AccessKey ID/Secret** vào `pom.xml`, JAR, layer, bootstrap, Dockerfile, environment được log hoặc repo.
+- Event function reading objects from a bucket: grant `oss:GetObject` on the **source prefix**; add `oss:PutObject` only if actually writing outputs.
+- Web Function accessing RDS: configure VPC/networking, DB user/password from a secret store, and minimal security groups; never grant DB admin rights.
+- CI/CD deployer: permission to create/update functions and publish code, separated from application data access rights.
+- Event source trigger: the role invoking the function can **differ from the execution role**; do not mix event delivery rights with data processing rights.
+- Never hardcode **AccessKey ID/Secret** into `pom.xml`, JARs, layers, bootstrap scripts, Dockerfiles, logged environments, or repos.
 
-### 9.2. Environment variables và secrets
+### 9.2. Environment Variables and Secrets
 
-Dùng env vars cho cấu hình **không bí mật** như Region, bucket, log level, feature flag:
+Use env vars for **non-secret** configuration such as Region, bucket, log level, and feature flags:
 
 ~~~properties
-# Config giá trị minh họa, nên inject từ môi trường deploy.
+# Illustrative config values; inject per deployment environment.
 APP_OSS_BUCKET=learning-uploads-example
 APP_REGION=ap-southeast-1
 APP_LOG_LEVEL=INFO
 ~~~
 
-Với secrets dùng **Secrets Manager/KMS** hoặc cơ chế quản lý bí mật đã phê duyệt. Không đặt secret dài hạn trong artifact hoặc ghi lại `System.getenv()` toàn bộ. Nếu SDK hỗ trợ default credentials chain/instance role, chọn nó thay vì tự quản long-lived credentials.
+For secrets, use **Secrets Manager/KMS** or an approved secret management mechanism. Do not place long-lived secrets in artifacts or log all of `System.getenv()`. If the SDK supports a default credentials chain/instance role, use it instead of manually managing long-lived credentials.
 
-### 9.3. Network và filesystem
+### 9.3. Network and Filesystem
 
-- **OSS**: với FC và OSS cùng Region, dùng endpoint phù hợp, RAM và bucket policy; internal endpoint có ràng buộc Region/network và không tự cấp quyền.
-- **RDS trong VPC**: cấu hình FC VPC connectivity, vSwitch, security groups, DNS và network path. Quyền RAM không tự mở đường TCP vào database.
-- **File tạm**: lưu tệp lớn vào OSS hoặc NAS khi cần bền vững; scratch space/local writable layer có giới hạn và có thể mất sau instance recycle.
-- **DB connection pool**: mỗi function instance có thể giữ một pool; khi scale ra nhiều instance, tổng số kết nối có thể làm cạn `max_connections`. Đặt pool size nhỏ theo concurrency, dùng RDS proxy/cơ chế phù hợp.
-- **Outbound Internet/NAT**: nếu function cần Internet egress, kiểm tra mạng/chi phí NAT; không mặc định mọi custom function có đường Internet tự do.
+- **OSS**: when FC and OSS share a Region, use an appropriate endpoint, RAM, and bucket policy; internal endpoints have Region/network constraints and do not grant permissions by themselves.
+- **RDS in VPC**: configure FC VPC connectivity, vSwitches, security groups, DNS, and network paths. RAM permissions do not open TCP routes to databases.
+- **Temporary files**: store large files in OSS or NAS when durability is needed; scratch space/local writable layers are limited and lost on instance recycling.
+- **DB connection pool**: each function instance may hold a pool; scaling out to many instances can exhaust `max_connections`. Keep pool sizes small relative to concurrency and use RDS proxies/appropriate mechanisms.
+- **Outbound Internet/NAT**: if a function needs Internet egress, verify NAT networking/costs; do not assume every custom function has unrestricted Internet access.
 
-### 9.4. Không tin event hoặc HTTP request
+### 9.4. Do Not Trust Events or HTTP Requests
 
-Handler Java cần kiểm tra payload event, bucket, object key, event source, kích thước, MIME và quyền tenant. Một filename `../../secret` không được nối thẳng vào path trên local disk; object key cần được quản lý chặt.
+Java handlers must validate event payloads, buckets, object keys, event sources, sizes, MIME types, and tenant authorization. A filename like `../../secret` must never be concatenated directly into a local disk path; object keys must be strictly sanitized.
 
-Web Function cần:
+Web Functions need:
 
-- Xác thực JWT/session/API key ở gateway/backend theo security model.
-- Kiểm soát CORS, HTTPS, rate limiting, input validation, upload size, error messages.
-- Không đưa stack trace hoặc credential vào HTTP response.
-- Với public endpoint, cân nhắc Alibaba Cloud API Gateway/WAF phù hợp và bảo vệ chống abuse.
-- Mã hóa dữ liệu truyền/lưu và chính sách audit theo yêu cầu pháp lý.
+- JWT/session/API key verification at the gateway/backend per security model.
+- Controls for CORS, HTTPS, rate limiting, input validation, upload size, and safe error messages.
+- Never expose stack traces or credentials in HTTP responses.
+- For public endpoints, consider Alibaba Cloud API Gateway/WAF and abuse protections.
+- Encryption in transit/at rest and audit policies per compliance requirements.
 
-## 10. Cold start, instance concurrency và hiệu năng Java
+## 10. Cold Starts, Instance Concurrency, and Java Performance
 
-### 10.1. Các pha cold start
+### 10.1. Cold Start Phases
 
 ~~~mermaid
 flowchart TD
-  REQ["Invocation mới"] --> WARM{"Có instance warm rảnh?"}
-  WARM -->|"Có"| RUN["Invoke handler / HTTP"]
-  WARM -->|"Không"| PREP["FC chuẩn bị sandbox + tải code/image"]
-  PREP --> JVM["Khởi tạo JVM, class loading, JIT, Spring context"]
-  JVM --> INIT["Tạo clients, network, initializer/health"]
+  REQ["New invocation"] --> WARM{"Free warm instance?"}
+  WARM -->|"Yes"| RUN["Invoke handler / HTTP"]
+  WARM -->|"No"| PREP["FC prepares sandbox + downloads code/image"]
+  PREP --> JVM["JVM init, class loading, JIT, Spring context"]
+  JVM --> INIT["Create clients, network, initializer/health"]
   INIT --> RUN
-  RUN --> RESULT["Trả kết quả và metric"]
-  RESULT --> REUSE["Instance có thể tái sử dụng hoặc bị thu hồi"]
+  RUN --> RESULT["Return result and metrics"]
+  RESULT --> REUSE["Instance may be reused or reclaimed"]
 ~~~
 
-Java có bước class loading/JIT và Spring Boot có autoconfiguration, tạo beans, kết nối và load libraries nên cold start có thể lớn. Tối ưu:
+Java incurs class loading/JIT and Spring Boot adds autoconfiguration, bean creation, connections, and library loading, making cold starts significant. Optimizations:
 
-1. **Giảm dependencies và kích thước package/image**; loại bỏ test resources/unused libraries.
-2. Dùng handler **built-in** cho sự kiện nhẹ; không tải toàn bộ Spring context nếu chỉ parse một JSON.
-3. Khởi tạo **OSS client, HTTP client và connection pool** một lần mỗi instance khi có thể, có retry và thread safety.
-4. Phân biệt việc bắt buộc khi startup với khởi tạo có thể lazy; không kết nối DB chặn web port quá lâu nếu không cần.
-5. Cấu hình memory/CPU theo workload; tăng memory có thể cấp thêm CPU và giảm khởi động, nhưng tăng đơn giá.
-6. Với latency nhạy cảm, cân nhắc **minimum/provisioned instances**, đo chi phí giữ sẵn capacity.
-7. Đo p50/p95/p99, cold start frequency, invocation duration và timeout thay vì tối ưu theo cảm giác.
+1. **Trim dependencies and package/image size**; remove test resources and unused libraries.
+2. Use **built-in** handlers for lightweight events; do not load an entire Spring context just to parse one JSON payload.
+3. Initialize **OSS clients, HTTP clients, and connection pools** once per instance when feasible, with retries and thread safety.
+4. Separate mandatory startup work from lazy initialization; avoid blocking the web port on DB connections if unnecessary.
+5. Size memory/CPU to workload; increasing memory can allocate more CPU and speed startup, though unit cost rises.
+6. For latency-sensitive paths, consider **minimum/provisioned instances**, measuring the cost of reserved capacity.
+7. Measure p50/p95/p99, cold start frequency, invocation duration, and timeouts rather than tuning by guesswork.
 
-### 10.2. Per-instance concurrency
+### 10.2. Per-Instance Concurrency
 
-Theo tài liệu **Function Compute 2026**, **custom runtime và custom container** hỗ trợ **instance concurrency 1–200** (theo quota sản phẩm). Built-in runtimes không dùng cơ chế concurrency đó theo cùng cách.
+Per **Function Compute 2026** docs, **custom runtimes and custom containers** support **instance concurrency 1–200** (subject to product quotas). Built-in runtimes do not use this concurrency mechanism in the same way.
 
-| Workload | Cấu hình gợi ý để thử nghiệm | Vì sao |
+| Workload | Suggested config to test | Why |
 | --- | --- | --- |
-| Handler Java event CPU-bound | Một invocation/instance theo built-in | Dễ cô lập trạng thái, tránh tranh CPU trong cùng JVM |
-| Spring Boot HTTP I/O-bound | Concurrency >1 sau load test | Nhiều request chờ mạng cùng chia instance, giảm cold starts |
-| CPU-heavy image processing | Concurrency thấp | Tránh GC, CPU contention, OOM |
-| Long-running streaming | Concurrency cân đối tài nguyên/connection | Cẩn thận memory, timeout và backpressure |
-| DB-heavy API | Concurrency giới hạn + connection pool nhỏ | Tránh cạn DB connection và gây cascade failure |
+| CPU-bound Java event handler | One invocation/instance per built-in | Isolates state, avoids CPU contention inside JVM |
+| I/O-bound Spring Boot HTTP | Concurrency >1 after load testing | Network-waiting requests share an instance, reducing cold starts |
+| CPU-heavy image processing | Low concurrency | Prevents GC pressure, CPU contention, OOM |
+| Long-running streaming | Concurrency balanced against resources/connections | Watch memory, timeouts, and backpressure |
+| DB-heavy API | Bounded concurrency + small connection pool | Prevents exhausting DB connections and cascade failures |
 
-**Không mặc định đặt 200** là tối ưu. Nếu một instance có 1 GiB RAM và mỗi request giữ 50 MiB, concurrency quá cao có thể OOM trước khi đạt quota. Theo dõi GC time, heap, thread count, latency và request queue.
+**Do not assume 200 is optimal.** If an instance has 1 GiB RAM and each request retains 50 MiB, excessive concurrency can OOM before hitting quotas. Monitor GC time, heap, thread count, latency, and request queues.
 
-### 10.3. Initializer, PreStop và đời sống của instance
+### 10.3. Initializer, PreStop, and Instance Lifespan
 
-FC có **instance lifecycle hooks** như Initializer và PreStop theo loại function/runtime được hỗ trợ. Có thể dùng để:
+FC offers **instance lifecycle hooks** such as Initializer and PreStop depending on supported function type/runtime. Use them for:
 
-- Initializer: làm nóng clients, nạp metadata/cache nhỏ, chuẩn bị kết nối.
-- PreStop: best-effort flush/cleanup theo thời hạn cấu hình.
-- Với Java built-in, tài liệu yêu cầu `fc-java-core >= 1.4.0` để hỗ trợ PreStop; project ví dụ dùng 1.4.1.
+- Initializer: warming clients, loading small metadata/caches, establishing connections.
+- PreStop: best-effort flushing/cleanup within the configured deadline.
+- For built-in Java, documentation requires `fc-java-core >= 1.4.0` to support PreStop; the sample project uses 1.4.1.
 
-**Đừng coi PreStop là backup.** Instance có thể bị thu hồi/crash hoặc mất trước khi hook chạy; persistent state cần được commit trước khi trả kết quả và có retry. Khi invocation kết thúc, threads nền có thể bị freeze, không nên dùng để thay task queue.
+**Do not treat PreStop as a backup mechanism.** Instances can be reclaimed/crashed or lost before the hook runs; commit persistent state before returning responses and implement retries. Once an invocation ends, background threads may be frozen, so do not use them as a substitute for task queues.
 
-### 10.4. Timeout và quyền tính phí
+### 10.4. Timeouts and Billing Rights
 
-Trang FC 3.0 2026 nêu thời lượng function tối đa có thể đến **86.400 giây** cho những loại CPU/GPU được hỗ trợ, nhưng **mặc định khi tạo thường 60 giây** và khả năng cấu hình phụ thuộc function type, quota và Region. Không suy ra một HTTP client/gateway sẽ chờ 24 giờ chỉ vì function timeout lớn.
+FC 3.0 2026 pages note maximum function duration up to **86,400 seconds** for supported CPU/GPU types, though **creation defaults are typically 60 seconds** and configurable limits depend on function type, quota, and Region. Do not assume an HTTP client/gateway will wait 24 hours simply because the function timeout is high.
 
-Tổng chi phí có thể gồm:
+Total cost can include:
 
 \[
 C_{\text{total}} =
@@ -841,63 +841,63 @@ C_{\text{compute/instance-time}}
 + C_{\text{logs/monitoring}}.
 \]
 
-Đơn giá và cách meter chính xác phụ thuộc loại FC instance, elasticity mode, Region và phương án pricing. **Không khẳng định ZIP nhỏ hơn luôn rẻ hơn**; phải đo cold start, memory, CPU, thời gian xử lý, tần suất invoke và số bản provisioned.
+Exact unit prices and metering depend on FC instance type, elasticity mode, Region, and pricing plan. **Do not claim a smaller ZIP is always cheaper**; measure cold starts, memory, CPU, duration, invocation frequency, and provisioned capacity.
 
-## 11. Quy trình build, release và rollback có kiểm soát
+## 11. Controlled Build, Release, and Rollback Pipeline
 
-### 11.1. Pipeline CI/CD tổng quát
+### 11.1. General CI/CD Pipeline
 
 ~~~mermaid
 flowchart LR
   GIT["Git commit / review"] --> TEST["Unit test + integration test"]
   TEST --> BUILD["Maven build -jar/-zip/-image"]
   BUILD --> SCAN["Scan CVE, SBOM, secrets, license"]
-  SCAN --> ART["Artifact immutable: version + digest + checksum"]
+  SCAN --> ART["Immutable artifact: version + digest + checksum"]
   ART --> STAGE["Deploy FC staging"]
   STAGE --> E2E["Test event/HTTP + OSS/RDS + alerts"]
   E2E --> APPROVE{"Approve production?"}
-  APPROVE -->|"Có"| CANARY["Publish version/alias và rollout từng phần"]
-  CANARY --> MON["Theo dõi p95 latency, errors, duration/cost"]
-  MON -->|"Regression"| ROLLBACK["Rollback alias về version trước"]
-  MON -->|"Ổn"| PROMOTE["Promote release"]
+  APPROVE -->|"Yes"| CANARY["Publish version/alias and phased rollout"]
+  CANARY --> MON["Monitor p95 latency, errors, duration/cost"]
+  MON -->|"Regression"| ROLLBACK["Rollback alias to prior version"]
+  MON -->|"Healthy"| PROMOTE["Promote release"]
 ~~~
 
-Không nên deploy bằng cách thủ công kéo một file JAR ngẫu nhiên từ laptop production lên FC Console rồi không biết được source commit. Mỗi release nên có:
+Do not deploy manually by dragging an arbitrary JAR from a laptop into the production FC Console with no record of the source commit. Every release should record:
 
-| Thuộc tính | Ví dụ | Lợi ích |
+| Attribute | Example | Benefit |
 | --- | --- | --- |
-| **Source commit** | Git SHA được CI ghi nhận | Truy vết phiên bản mã nguồn |
-| **Artifact version** | `learning-handler-1.0.0.jar` | Nhận dạng package |
-| **SHA-256 digest** | Kết quả `sha256sum` | Đối chiếu file trước/sau upload |
-| **Runtime** | Built-in Java 11 / Custom Java 17 / ACR digest | Tránh chạy JAR trên JVM sai |
-| **Handler/port** | `com.learning.fc.SubmissionHandler::handleRequest` / `9000` | Tránh classpath/startup mismatch |
-| **Config version** | Non-secret env/config manifest | Biết chính xác tính năng/region đã áp dụng |
-| **RAM role** | Role chỉ được phép GetObject vào prefix phù hợp | Dễ audit least privilege |
-| **Test evidence** | Unit test, event sample, HTTP, cold-start test | Cho phép phê duyệt có căn cứ |
-| **Rollback target** | Version/alias hoặc image digest trước đó | Phục hồi nhanh khi deployment lỗi |
+| **Source commit** | Git SHA recorded by CI | Trace source version |
+| **Artifact version** | `learning-handler-1.0.0.jar` | Identify package |
+| **SHA-256 digest** | Output of `sha256sum` | Verify file before/after upload |
+| **Runtime** | Built-in Java 11 / Custom Java 17 / ACR digest | Avoid running JAR on wrong JVM |
+| **Handler/port** | `com.learning.fc.SubmissionHandler::handleRequest` / `9000` | Avoid classpath/startup mismatch |
+| **Config version** | Non-secret env/config manifest | Know exact features/regions applied |
+| **RAM role** | Role scoped to GetObject on exact prefix | Easy least-privilege audit |
+| **Test evidence** | Unit tests, sample events, HTTP, cold-start tests | Evidence-based approval |
+| **Rollback target** | Prior version/alias or image digest | Fast recovery on bad deployment |
 
-### 11.2. Công cụ triển khai
+### 11.2. Deployment Tools
 
-Có thể chọn:
+Options include:
 
-- **Function Compute Console:** phù hợp lab và quan sát từng cấu hình; upload JAR/ZIP, chọn OSS object hoặc ACR image tùy runtime.
-- **Serverless Devs:** dùng template/config của Function Compute, có thể build Maven và deploy bằng `s deploy` khi template hỗ trợ. Cần kiểm tra cấu trúc manifest và plugin/runtime version hiện hành.
-- **Terraform/ROS/API/SDK:** phù hợp hạ tầng quản lý bằng code, review sự thay đổi function, RAM role, trigger, VPC, config, version/alias.
-- **CI pipeline:** quản lý build, tests, image scanning, artifact signing và phê duyệt release.
+- **Function Compute Console:** good for labs and inspecting individual settings; upload JAR/ZIP, pick OSS object, or pick ACR image per runtime.
+- **Serverless Devs:** uses FC templates/configs, can build Maven and deploy via `s deploy` when supported by the template. Verify current manifest structure and plugin/runtime versions.
+- **Terraform/ROS/API/SDK:** suited for infrastructure as code, reviewing changes to functions, RAM roles, triggers, VPCs, configs, and versions/aliases.
+- **CI pipelines:** orchestrate builds, tests, image scans, artifact signing, and release approvals.
 
-Không đưa vào bài một file `s.yaml` giả định chạy được cho mọi phiên bản Serverless Devs; syntax và tên component có thể thay đổi. Hãy khởi tạo template chính thức bằng `s init` hoặc xem tài liệu mới nhất của component rồi kiểm tra `s deploy` ở **staging**.
+Do not assume a static `s.yaml` snippet works across every Serverless Devs version; syntax and component names evolve. Initialize official templates with `s init` or consult current component docs and test `s deploy` in **staging**.
 
-### 11.3. Cấu hình và rollback
+### 11.3. Configuration and Rollback
 
-1. **Tách config khỏi code:** cùng JAR có thể chạy staging/prod bằng vai trò, endpoint, memory và env vars khác, nhưng không mang secrets trực tiếp.
-2. **Version hóa function:** publish version bất biến và gắn alias theo cơ chế Function Compute hỗ trợ, không chỉ cập nhật bản mặc định rồi không có điểm quay lại.
-3. **Canary hoặc phased rollout:** gửi traffic một phần đến phiên bản mới nếu trigger/HTTP path hỗ trợ cách đó; không giả định mọi event trigger có phân chia traffic giống HTTP.
-4. **Rollback:** chuyển alias/trigger về version trước, **kiểm tra DB schema và message replay compatibility**; rollback code không tự rollback side effects đã ghi.
-5. **Xóa artifact:** chỉ khi release khác không còn tham chiếu; image/layer/version còn được một function dùng sẽ gây lỗi nếu bị xóa quá sớm.
+1. **Separate config from code:** the same JAR can run in staging/prod using different roles, endpoints, memory, and env vars, without baking in secrets.
+2. **Version functions:** publish immutable versions and bind aliases per Function Compute support, rather than overwriting default state with no fallback.
+3. **Canary or phased rollout:** shift partial traffic to the new version if triggers/HTTP paths support it; do not assume every event trigger splits traffic like HTTP.
+4. **Rollback:** switch the alias/trigger back to the prior version, **verify DB schema and message replay compatibility**; code rollback does not undo already-written side effects.
+5. **Delete artifacts:** only when no other release references them; deleting an image/layer/version still referenced by a function causes failures.
 
-### 11.4. Tích hợp event từ OSS
+### 11.4. OSS Event Integration
 
-Pipeline ví dụ:
+Example pipeline:
 
 ~~~mermaid
 sequenceDiagram
@@ -905,234 +905,234 @@ sequenceDiagram
   participant OSS as OSS private bucket
   participant FC as Built-in Java event function
   participant DB as RDS metadata
-  U->>OSS: Upload bài nộp
-  OSS->>FC: ObjectCreated event phù hợp
-  FC->>OSS: HeadObject/GetObject được cấp quyền
-  FC->>DB: Idempotent commit trạng thái đã xác minh
-  FC-->>OSS: Success hoặc báo lỗi để retry theo cơ chế trigger
+  U->>OSS: Upload submission
+  OSS->>FC: Matching ObjectCreated event
+  FC->>OSS: Authorized HeadObject/GetObject
+  FC->>DB: Idempotent commit verified status
+  FC-->>OSS: Success or fail for trigger-managed retry
 ~~~
 
-Trong production, **thông báo từ OSS có thể đến trễ hoặc trùng**. Handler cần idempotency key theo bucket/key/generation hoặc version, retry và DLQ/đối soát theo nguồn sự kiện. Không để function ghi output vào prefix chính là đầu vào trigger, tránh **recursive invocation loop** và chi phí tăng đột biến.
+In production, **OSS notifications can arrive late or be duplicated**. Handlers need an idempotency key on bucket/key/generation or version, retries, and DLQs/reconciliation per event source. Never let the function write outputs into the same prefix triggering it, preventing **recursive invocation loops** and runaway costs.
 
-## 12. Monitoring, logging và xử lý sự cố
+## 12. Monitoring, Logging, and Troubleshooting
 
-### 12.1. Quan sát ba giai đoạn
+### 12.1. Observing Three Stages
 
-| Giai đoạn | Metrics/logs | Câu hỏi |
+| Stage | Metrics/logs | Questions |
 | --- | --- | --- |
-| **Deploy/Initialization** | Package size, image pull, classpath errors, init duration, startup logs | JVM/JAR/bootstrap có load được không? |
-| **Execution** | Invoke count, duration, memory, CPU, HTTP latency, 4xx/5xx, retries | Handler/app làm đúng việc và đủ nhanh không? |
-| **Dependency/Operations** | OSS Get/Put, RDS errors, queue backlog/DLQ, VPC network, cost | Lỗi ở FC hay do downstream? |
+| **Deploy/Initialization** | Package size, image pull, classpath errors, init duration, startup logs | Did JVM/JAR/bootstrap load properly? |
+| **Execution** | Invoke count, duration, memory, CPU, HTTP latency, 4xx/5xx, retries | Does handler/app work accurately and fast enough? |
+| **Dependency/Operations** | OSS Get/Put, RDS errors, queue backlog/DLQ, VPC network, cost | Is the error in FC or downstream? |
 
-Trong môi trường Alibaba Cloud, cân nhắc **Function Compute Logs, Simple Log Service (SLS), CloudMonitor**, tracing và audit theo tài khoản/Region. Không khẳng định mọi metric đã được bật nếu chưa cấu hình integration. Với Java, theo dõi thêm **heap used, GC pause, thread count, connection pool** và thời gian init để phân biệt cold start với lỗi application.
+In Alibaba Cloud environments, consider **Function Compute Logs, Simple Log Service (SLS), CloudMonitor**, tracing, and auditing per account/Region. Do not assume metrics are enabled before configuring integrations. For Java, also track **heap used, GC pause, thread count, connection pool**, and init time to separate cold starts from application bugs.
 
-### 12.2. Bảng chẩn đoán
+### 12.2. Diagnostic Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | Where to check |
 | --- | --- | --- |
-| Built-in Java trả `HandlerNotFound` hoặc tương đương | Handler string sai package/class/method, class không đóng gói | `jar tf` xác nhận class; handler đúng `package.Class::method` |
-| `ClassNotFoundException` | Artifact không có class hoặc classloader không tìm thấy | Kiểm tra JAR structure, package, Shade/ZIP contents |
-| `NoClassDefFoundError` | Thiếu dependency ở runtime | Đóng gói dependency bằng Maven Shade hoặc layer đúng `/opt/java/lib` |
-| `UnsupportedClassVersionError` | Build bằng JDK 17/21 nhưng runtime Java 11/8 | Compile với `--release 11` hoặc dùng runtime/container chứa JRE mới |
-| `NoSuchMethodError` | Dependencies xung đột phiên bản | Rà soát `mvn dependency:tree`, exclusions và Shade |
-| `ServiceConfigurationError` | ServiceLoader files bị trùng/mất khi Shade | Dùng transformer/merge `META-INF/services` phù hợp |
-| Java handler bị timeout | Parse chậm, downstream chậm, timeout cấu hình thấp | Đo handler duration và OSS/RDS latency, tối ưu hoặc thay task type |
-| Custom Runtime `FunctionNotStarted` | HTTP server chưa bind port/có lỗi bootstrap | Kiểm tra logs, `0.0.0.0:9000`, Startup Command |
-| `java: not found` | Custom runtime image không cài JRE hoặc `PATH` sai | Bundle JRE hoặc layer/runtime phù hợp; custom container |
-| `bad interpreter` khi chạy bootstrap | Script CRLF Windows hoặc thiếu execute bit | Dùng LF, `chmod +x bootstrap` trên Linux và ZIP đúng |
-| `Exec format error` | Nhầm ARM64/macOS binary trong runtime Linux x86_64 | Build Linux AMD64, kiểm tra `file`/image architecture |
-| `java.lang.OutOfMemoryError` / OOM killed | Heap/metadata/threads vượt memory FC | Tối ưu workload, memory/heap, concurrency |
-| Spring Boot local chạy nhưng FC 502 | Nghe `127.0.0.1` hoặc port 8080 trong khi FC 9000 | Đặt bind `0.0.0.0`, port trùng CAPort |
-| Custom runtime init vượt timeout | Spring context lớn, tải config/DB chậm | Giảm startup, phân tách init, kiểm tra network và CPU |
-| HTTP 401/403 | Trigger auth, gateway, RAM/bucket policy, RDS auth | Phân biệt HTTP auth với quyền của execution role |
-| HTTP event handler trả lỗi schema | Dùng raw JSON thay vì HTTP response object chuẩn của trigger | Chọn handler adapter đúng HTTP trigger hoặc Web Function |
-| Function không đọc được OSS object | Role thiếu `GetObject`, bucket policy hoặc Region endpoint sai | Kiểm tra RAM role, bucket key, VPC/OSS endpoint |
-| Function không kết nối RDS | VPC/vSwitch/security group, DNS, credentials, DB connection limit | Kiểm tra networking và pool size |
-| Nhiều request nhưng memory tăng | Per-instance concurrency quá cao, leak, giữ cache/global state | Heap dump/GC metrics có kiểm soát, giảm concurrency |
-| 429 khi tăng traffic | Concurrency quota, instance growth rate, downstream throttling | CloudMonitor, giới hạn burst, retry backoff, provisioned capacity |
-| Chi phí còn sau khi hết traffic | Provisioned/min instances, logs, NAS/EIP, artifacts, storage | Kiểm tra từng resource và billing, điều chỉnh theo retention |
-| OSS event tạo lặp function | Trigger output prefix trùng input hoặc nguồn event phát trùng | Chia prefix/bucket, idempotency, tránh wildcard quá rộng |
-| Local JAR test pass nhưng deploy fail | JDK/OS khác, missing env/layer/native libs, wrong handler | So sánh build reproducibility, test môi trường Linux AMD64 |
+| Built-in Java returns `HandlerNotFound` or similar | Wrong handler package/class/method string, class not packaged | `jar tf` to confirm class; handler `package.Class::method` |
+| `ClassNotFoundException` | Class absent from artifact or missed by classloader | Check JAR structure, package, Shade/ZIP contents |
+| `NoClassDefFoundError` | Missing runtime dependency | Bundle dependencies with Maven Shade or layer at `/opt/java/lib` |
+| `UnsupportedClassVersionError` | Compiled with JDK 17/21 on Java 11/8 runtime | Compile with `--release 11` or use runtime/container with newer JRE |
+| `NoSuchMethodError` | Dependency version conflict | Inspect `mvn dependency:tree`, exclusions, and Shade |
+| `ServiceConfigurationError` | Duplicate/lost ServiceLoader files during Shade | Use transformer/merge for `META-INF/services` |
+| Java handler timeout | Slow parsing, slow downstream, low configured timeout | Measure handler duration and OSS/RDS latency; optimize or switch task type |
+| Custom Runtime `FunctionNotStarted` | HTTP server failed to bind port or bootstrap error | Inspect logs, `0.0.0.0:9000`, Startup Command |
+| `java: not found` | Custom runtime image lacks JRE or wrong `PATH` | Bundle JRE or suitable layer/runtime; custom container |
+| `bad interpreter` running bootstrap | Windows CRLF script or missing execute bit | Use LF, `chmod +x bootstrap` on Linux, proper ZIP |
+| `Exec format error` | ARM64/macOS binary in Linux x86_64 runtime | Build for Linux AMD64, inspect `file`/image architecture |
+| `java.lang.OutOfMemoryError` / OOM killed | Heap/metadata/threads exceed FC memory | Tune workload, memory/heap, concurrency |
+| Spring Boot runs locally but FC returns 502 | Listening on `127.0.0.1` or port 8080 while FC uses 9000 | Bind `0.0.0.0`, match CAPort |
+| Custom runtime init timeout | Large Spring context, slow config/DB loading | Trim startup, decouple init, check network and CPU |
+| HTTP 401/403 | Trigger auth, gateway, RAM/bucket policy, RDS auth | Separate HTTP auth from execution role permissions |
+| HTTP event handler schema error | Raw JSON returned instead of trigger's HTTP response object | Use proper HTTP trigger adapter or Web Function |
+| Function cannot read OSS object | Role lacks `GetObject`, bucket policy, or wrong Region endpoint | Inspect RAM role, bucket key, VPC/OSS endpoint |
+| Function cannot reach RDS | VPC/vSwitch/security group, DNS, credentials, DB connection limit | Check networking and pool size |
+| Memory grows across requests | Per-instance concurrency too high, leaks, global cache retention | Controlled heap dump/GC metrics, lower concurrency |
+| 429 on traffic spikes | Concurrency quota, instance growth rate, downstream throttling | CloudMonitor, burst limits, retry backoff, provisioned capacity |
+| Costs persist after traffic stops | Provisioned/min instances, logs, NAS/EIP, artifacts, storage | Inspect each resource and billing; tune retention |
+| OSS events loop function | Trigger output prefix overlaps input or duplicate source events | Split prefixes/buckets, idempotency, avoid overly broad wildcards |
+| Local JAR passes but deploy fails | Different JDK/OS, missing env/layer/native libs, wrong handler | Compare build reproducibility, test on Linux AMD64 |
 
-### 12.3. Quy trình điều tra có thứ tự
+### 12.3. Ordered Investigation Procedure
 
-1. **Đúng function type/runtime?** Event + built-in Java hay Web + custom runtime/container?
-2. **Đúng artifact?** Kiểm tra file SHA256, JAR/ZIP/image architecture, tag/digest đã deploy.
-3. **Đúng entrypoint?** Built-in cần handler; custom cần bootstrap/startup và listener.
-4. **Đúng Java version?** `javap -verbose`/compiler target, kiểm tra JVM thực tế trong runtime.
-5. **Đúng config?** Memory, timeout, CAPort, concurrency, environment, trigger auth.
-6. **Đúng identity/network?** Execution role, VPC, RDS SG, OSS bucket policy.
-7. **Có downstream errors?** 403, 404, 429, timeout, DB saturation, OSS missing key.
-8. **Có cold start hoặc resource bottleneck?** Init duration, GC, CPU, OOM, image pull.
-9. **Có retry/duplicate?** Tracing by request ID, idempotency key, event logs/queue.
-10. **Sau khắc phục**, chạy lại smoke/integration tests và so sánh SLO trước-sau; không chỉ nhìn invocation status.
+1. **Right function type/runtime?** Event + built-in Java or Web + custom runtime/container?
+2. **Right artifact?** Verify file SHA256, JAR/ZIP/image architecture, deployed tag/digest.
+3. **Right entrypoint?** Built-in needs handler; custom needs bootstrap/startup and listener.
+4. **Right Java version?** `javap -verbose`/compiler target, verify actual JVM in runtime.
+5. **Right config?** Memory, timeout, CAPort, concurrency, environment, trigger auth.
+6. **Right identity/network?** Execution role, VPC, RDS SG, OSS bucket policy.
+7. **Downstream errors?** 403, 404, 429, timeouts, DB saturation, OSS missing keys.
+8. **Cold start or resource bottleneck?** Init duration, GC, CPU, OOM, image pull.
+9. **Retries/duplicates?** Trace by request ID, idempotency key, event logs/queues.
+10. **After fixing**, re-run smoke/integration tests and compare before-and-after SLOs rather than checking invocation status alone.
 
-### 12.4. Runbook trước khi tăng concurrency hoặc memory
+### 12.4. Runbook Before Increasing Concurrency or Memory
 
-Không thay đồng thời runtime version, image, memory, concurrency và instance count rồi không biết yếu tố nào đã giúp/hại. Đặt một baseline:
+Do not change runtime version, image, memory, concurrency, and instance count simultaneously without knowing which variable helped or hurt. Record a baseline:
 
-| Tham số | Kết quả baseline cần ghi |
+| Parameter | Baseline measurement to record |
 | --- | --- |
-| Runtime + code package | Phiên bản và SHA256 |
-| Memory/CPU | Giá trị cấu hình |
-| Instance concurrency | 1 hoặc mức đã chọn |
-| Init duration p95 | Đo thật |
-| Handler duration p95 | Đo thật |
-| HTTP 5xx / error rate | Đo thật |
-| GC pause, heap usage | Đo thật |
-| Cost per 1.000 calls | Tính từ bill/metrics |
-| RDS connections | Số peak |
-| Recovery after restart | Kết quả test |
+| Runtime + code package | Version and SHA256 |
+| Memory/CPU | Configured values |
+| Instance concurrency | 1 or selected level |
+| Init duration p95 | Measured |
+| Handler duration p95 | Measured |
+| HTTP 5xx / error rate | Measured |
+| GC pause, heap usage | Measured |
+| Cost per 1,000 calls | Derived from billing/metrics |
+| RDS connections | Peak count |
+| Recovery after restart | Test outcome |
 
-Sau đó tăng memory hoặc concurrency từng bước; load test 1, 5, 20, 50 concurrent requests tùy ngân sách, kiểm tra cả cold và warm paths, tránh gây tải không được phê duyệt vào production.
+Then raise memory or concurrency incrementally; load test at 1, 5, 20, 50 concurrent requests within budget, testing both cold and warm paths without sending unapproved load to production.
 
-## 13. Bài thực hành tổng hợp hai đường triển khai Java
+## 13. Comprehensive Lab for Both Java Deployment Paths
 
-### 13.1. Bài A — Built-in Java Event Function
+### 13.1. Lab A — Built-In Java Event Function
 
-**Mục tiêu:** Java 11 handler nhận event JSON, trả phản hồi và không cần HTTP listener.
+**Goal:** Java 11 handler receives a JSON event, returns a response, and needs no HTTP listener.
 
-**Điều kiện:**
+**Prerequisites:**
 
-- Tài khoản Alibaba Cloud được phép tạo Function Compute lab trong Region có Java built-in.
-- JDK 11 (hoặc JDK hỗ trợ compile `--release 11`), Maven, Console FC và quyền deploy.
-- Source code `SubmissionHandler.java`, `GreetingHandler.java` và POM đã trình bày.
-- Đặt memory/timeout thấp vừa đủ và tag tài nguyên để kiểm soát chi phí.
+- Alibaba Cloud account authorized to create Function Compute lab resources in a Region with built-in Java.
+- JDK 11 (or JDK supporting `--release 11`), Maven, FC Console, and deploy permissions.
+- `SubmissionHandler.java`, `GreetingHandler.java`, and POM shown above.
+- Keep memory/timeout appropriately low and tag resources for cost control.
 
-**Các bước:**
+**Steps:**
 
-1. Tạo project Maven, đặt các class đúng package `com.learning.fc`.
-2. Chạy `mvn clean verify` rồi kiểm tra `target/learning-fc-handler-1.0.0.jar`.
-3. Mở `jar tf` và chứng minh có class handler lẫn dependencies cần thiết.
-4. Tạo **Event Function – Built-in Java 11**, upload JAR/ZIP và đặt Handler `com.learning.fc.SubmissionHandler::handleRequest`.
-5. Gửi test event `{"type":"course-submission","assetId":"lab-001"}`, ghi response JSON và request ID.
-6. Thử đổi Handler sai class có kiểm soát trong môi trường lab; quan sát lỗi, rồi hoàn nguyên.
-7. Tạo function thứ hai hoặc đổi Handler sang `GreetingHandler::handleRequest`, gửi `{"name":"student"}`, kiểm tra POJO mapping.
-8. Nếu thêm OSS trigger, chọn event hoàn tất upload và xác minh role; không mở bucket public chỉ để thử.
-9. Ghi thời gian cold/warm, memory, logs và số invocation thực tế.
-10. Xóa hoặc hạ cấu hình tài nguyên lab sau khi hoàn tất.
+1. Create a Maven project with classes in package `com.learning.fc`.
+2. Run `mvn clean verify` and inspect `target/learning-fc-handler-1.0.0.jar`.
+3. Run `jar tf` to prove both handler classes and needed dependencies are present.
+4. Create an **Event Function – Built-in Java 11**, upload the JAR/ZIP, and set Handler `com.learning.fc.SubmissionHandler::handleRequest`.
+5. Send test event `{"type":"course-submission","assetId":"lab-001"}`; record JSON response and request ID.
+6. Intentionally misconfigure Handler class in the lab; observe the error, then revert.
+7. Create a second function or switch Handler to `GreetingHandler::handleRequest`, send `{"name":"student"}`, and verify POJO mapping.
+8. If adding an OSS trigger, pick the upload-complete event and verify the role; never make a bucket public just to test.
+9. Record cold/warm times, memory, logs, and actual invocation counts.
+10. Delete or scale down lab resources when finished.
 
-**Bằng chứng PASS:** JAR build thành công, Handler mapping đúng, event response dự kiến, không có HTTP server listener yêu cầu, role không vượt quyền, có logs và biết cách rollback.
+**PASS Evidence:** JAR builds cleanly, Handler maps properly, expected event response returned, no HTTP server listener needed, least-privilege role, logs verified, and rollback documented.
 
-### 13.2. Bài B — Custom Runtime Web Function (Java 17)
+### 13.2. Lab B — Custom Runtime Web Function (Java 17)
 
-**Mục tiêu:** Spring Boot Web Function chạy HTTP server ở port 9000 qua ZIP + JVM tương thích.
+**Goal:** Spring Boot Web Function runs an HTTP server on port 9000 via ZIP + compatible JVM.
 
-**Điều kiện:**
+**Prerequisites:**
 
-- Java 17 và Maven trên build machine.
-- Spring Boot 3 project có `/health` và `/greet`.
-- **Java 17 Linux x86_64 JRE** được duy trì/phê duyệt, đóng gói hoặc layer đúng để custom runtime có thể gọi; nếu vượt size/không tương thích thì chuyển sang Bài C.
-- Bật Function Compute Web Function, quyền upload ZIP và logging.
+- Java 17 and Maven on the build machine.
+- Spring Boot 3 project with `/health` and `/greet`.
+- Approved/maintained **Java 17 Linux x86_64 JRE**, packaged or layered so the custom runtime can invoke it; if oversized or incompatible, switch to Lab C.
+- Function Compute Web Function enabled, ZIP upload and logging permissions.
 
-**Các bước:**
+**Steps:**
 
-1. Build executable Boot JAR, thử local `java -jar` và `curl`.
-2. Chuẩn bị `package/app.jar`, `package/bootstrap`, `package/jre/`; xác minh JRE `bin/java` hoạt động trên Linux phù hợp.
-3. Zip sao cho `bootstrap` ở root, giữ mode executable; dùng `unzip -l` để kiểm tra.
-4. Tạo **Web Function → Custom Runtime**, upload `function.zip`, chọn startup mặc định `/code/bootstrap` hoặc startup config đã kiểm tra.
-5. Đặt **Listening Port = 9000**, memory/timeout hợp lý, logging và execution role tối thiểu.
-6. Gọi HTTP URL do Console cung cấp theo chế độ authentication thực tế: `GET /health` và `GET /greet?name=student`.
-7. Ghi cold-start duration và thời gian trả JSON, xác nhận không có `FunctionNotStarted`.
-8. Thử mô phỏng port sai **trong lab riêng** để xem error, sau đó khôi phục.
-9. Kiểm tra concurrency 1 rồi tăng nhỏ theo load test được phép; so p95 latency và memory.
-10. Kiểm tra logs không chứa secrets, xóa function/layer và artifact OSS riêng của lab theo chính sách.
+1. Build the executable Boot JAR; test locally with `java -jar` and `curl`.
+2. Prepare `package/app.jar`, `package/bootstrap`, `package/jre/`; verify JRE `bin/java` works on compatible Linux.
+3. Zip with `bootstrap` at the root, preserving executable mode; inspect with `unzip -l`.
+4. Create **Web Function → Custom Runtime**, upload `function.zip`, and choose default `/code/bootstrap` or verified startup config.
+5. Set **Listening Port = 9000**, reasonable memory/timeout, logging, and minimal execution role.
+6. Call the Console-provided HTTP URL per the active auth mode: `GET /health` and `GET /greet?name=student`.
+7. Record cold-start duration and JSON response time; confirm no `FunctionNotStarted`.
+8. Simulate a wrong port **in a dedicated lab** to observe the error, then restore.
+9. Test concurrency 1 then small increments per permitted load tests; compare p95 latency and memory.
+10. Verify logs contain no secrets and delete lab functions/layers/OSS artifacts per policy.
 
-**Bằng chứng PASS:** HTTP server bind `0.0.0.0:9000`, trả response, startup sẵn trong giới hạn, không lộ credential, JRE đúng Java 17/AMD64, có log và kế hoạch rollback.
+**PASS Evidence:** HTTP server binds `0.0.0.0:9000`, returns responses, starts within limit, leaks no credentials, JRE matches Java 17/AMD64, logs captured, and rollback plan ready.
 
-### 13.3. Bài C — Custom Container cho cùng Spring Boot API
+### 13.3. Lab C — Custom Container for the Same Spring Boot API
 
-Đóng gói cùng `app.jar` thành image, build `linux/amd64`, push ACR, tạo Web Function Custom Container với `CAPort=9000`. Gọi cùng endpoint, đo cold start và chi phí. Đối chiếu:
+Package the same `app.jar` into an image, build for `linux/amd64`, push to ACR, and create a Custom Container Web Function with `CAPort=9000`. Call the same endpoints and measure cold starts and costs. Compare:
 
-| Tiêu chí | Custom Runtime ZIP+JRE | Custom Container |
+| Criterion | Custom Runtime ZIP+JRE | Custom Container |
 | --- | --- | --- |
-| Cần xây image | Không | Có |
-| Java 17 dependency | Cung cấp qua ZIP/layer, kiểm tra OS ABI | Base image Java 17 từ ACR |
-| Startup | Bootstrap hoặc config | ENTRYPOINT/CMD hoặc override |
+| Need to build image | No | Yes |
+| Java 17 dependency | Supplied via ZIP/layer; check OS ABI | Java 17 base image from ACR |
+| Startup | Bootstrap or config | ENTRYPOINT/CMD or override |
 | Artifact/version | ZIP hash + function version | OCI image digest + function version |
-| Chia sẻ runtime | Layer theo thiết kế | Shared base image/layers |
-| Debug startup | Bootstrap, port, executable bits, JRE | Entrypoint, image arch, pull permission, port |
-| Kích thước | ZIP có thể lớn do JRE | Image có thể lớn do OS/JRE |
-| Vận hành security patches | Quản lý JRE trong ZIP/layer | Quản lý base image/SBOM và rebuild |
+| Sharing runtime | Layer by design | Shared base image/layers |
+| Debugging startup | Bootstrap, port, executable bits, JRE | Entrypoint, image arch, pull permission, port |
+| Size | ZIP can be large due to JRE | Image can be large due to OS/JRE |
+| Security patching | Manage JRE in ZIP/layer | Manage base image/SBOM and rebuild |
 
-**Không kết luận đường nào luôn nhanh/rẻ hơn.** Đo cold/warm latency, kích thước artifact, chi phí provisioned capacity và công việc CI/CD thực tế.
+**Do not declare one path universally faster or cheaper.** Measure cold/warm latency, artifact size, provisioned capacity costs, and actual CI/CD effort.
 
-### 13.4. Tiêu chí đánh giá tất cả lab
+### 13.4. Evaluation Criteria for All Labs
 
-| Nhóm | Bằng chứng |
+| Category | Evidence |
 | --- | --- |
-| Chọn runtime | Built-in cho event handler, custom runtime/container cho HTTP Spring Boot |
-| Đóng gói | JAR/ZIP/image đúng cấu trúc, version và checksum |
-| Compatibility | Java class version tương thích JVM, image/runtime Linux x86_64 |
-| Entrypoint | Handler `Class::method` hoặc startup/port HTTP đúng |
-| Invocation | Test JSON hoặc HTTP request thật trả response mong đợi |
-| Security | RAM role tối thiểu, không AK/SK trong artifact/log |
-| Resilience | Event duplicate an toàn, DB/OSS dùng durable state |
-| Observability | Có logs, duration, error rate, initialization time |
-| Efficiency | Có baseline cold/warm và thử concurrency phù hợp |
-| Operations | Có canary/rollback/cleanup và billing review |
+| Runtime choice | Built-in for event handlers, custom runtime/container for Spring Boot HTTP |
+| Packaging | Properly structured JAR/ZIP/image with version and checksum |
+| Compatibility | Java class version matches JVM, Linux x86_64 image/runtime |
+| Entrypoint | Accurate `Class::method` handler or HTTP startup/port |
+| Invocation | Real JSON or HTTP test returning expected response |
+| Security | Minimal RAM role, no AK/SK in artifacts/logs |
+| Resilience | Safe duplicate event handling, durable DB/OSS state |
+| Observability | Logs, duration, error rate, initialization time |
+| Efficiency | Cold/warm baseline and appropriate concurrency tests |
+| Operations | Canary/rollback/cleanup and billing review |
 
-## 14. Tình huống thiết kế và câu hỏi tự kiểm tra
+## 14. Design Scenario and Self-Check Questions
 
-### 14.1. Tình huống: nền tảng học trực tuyến có ba thành phần
+### 14.1. Scenario: Online Learning Platform with Three Components
 
-Một đội Java vận hành:
+A Java team operates:
 
-- **Service A – Submission Checker:** nhận event sau khi PDF được upload, xử lý metadata trong vài giây.
-- **Service B – Learning API:** Spring Boot 3, Java 17, trả REST API, có 60% thời gian chờ RDS/OSS.
-- **Service C – Media Transcoder:** phụ thuộc FFmpeg/native codecs, xử lý video lâu và cần retry.
+- **Service A – Submission Checker:** receives events after PDF uploads, processes metadata in a few seconds.
+- **Service B – Learning API:** Spring Boot 3, Java 17, serves REST APIs, spends 60% of time waiting on RDS/OSS.
+- **Service C – Media Transcoder:** depends on FFmpeg/native codecs, processes long videos, and requires retries.
 
-Yêu cầu: giảm chi phí máy chủ, bảo vệ credentials, p95 API dưới SLA nội bộ, không mất job khi execution environment bị thu hồi.
+Requirements: cut server costs, protect credentials, keep API p95 under internal SLO, and never lose jobs if execution environments are reclaimed.
 
-**Bài tập:**
+**Exercises:**
 
-1. Chọn built-in Java, custom runtime hay custom container cho mỗi service; giải thích sự khác nhau của **function type** và **runtime**.
-2. Vì sao Service A không cần `java -jar` hoặc HTTP port?
-3. Đưa ra Handler string đúng và mô tả cách đóng gói Maven shaded JAR cho Service A.
-4. Vì sao Service B không thể mặc định chạy Spring Boot 3 dưới built-in Java 11?
-5. Vẽ hai đường triển khai B: ZIP + Java17 runtime với bootstrap và Docker image Java17 từ ACR.
-6. Giải thích vai trò `/code/bootstrap`, `customRuntimeConfig.command` và `CAPort`.
-7. Phân biệt `-jar` và `-cp` khi muốn dùng library layer trong custom runtime.
-8. Thiết kế execution role cho A đọc prefix OSS, B truy cập DB qua VPC và C ghi output; không cấp `oss:*` cho mọi chức năng.
-9. Lập load test B với concurrency 1, 5, 20; theo dõi latency/heap và tổng DB connections.
-10. Với C, làm thế nào đưa job vào queue/Task Function và lưu checkpoint thay vì tiếp tục chạy thread sau HTTP 202?
-11. Lập pipeline immutable artifact, checksum, SBOM, staging, version/alias và rollback.
-12. Viết runbook cho lỗi `UnsupportedClassVersionError`, `FunctionNotStarted` và `NoClassDefFoundError`.
-13. Ước lượng chi phí khi giữ minimum instances >0 so với on-demand, cần đo những thành phần nào?
-14. Liệt kê các hành động cleanup sau lab: FC function, trigger, versions, layers, ACR image, OSS artifact, logs, database và networking còn phí.
+1. Choose built-in Java, custom runtime, or custom container for each service; explain the difference between **function type** and **runtime**.
+2. Why does Service A not need `java -jar` or an HTTP port?
+3. Provide the exact Handler string and describe Maven shaded JAR packaging for Service A.
+4. Why can Service B not run Spring Boot 3 by default on built-in Java 11?
+5. Sketch both deployment paths for B: ZIP + Java 17 runtime with bootstrap, and Java 17 Docker image from ACR.
+6. Explain the roles of `/code/bootstrap`, `customRuntimeConfig.command`, and `CAPort`.
+7. Distinguish `-jar` and `-cp` when wanting to use a library layer in a custom runtime.
+8. Design execution roles for A reading an OSS prefix, B accessing DB via VPC, and C writing outputs, without granting `oss:*` everywhere.
+9. Design a load test for B at concurrency 1, 5, 20; track latency/heap and total DB connections.
+10. For C, how do you offload jobs to a queue/Task Function and persist checkpoints instead of running threads after HTTP 202?
+11. Design a pipeline with immutable artifacts, checksums, SBOMs, staging, versions/aliases, and rollback.
+12. Write a runbook for `UnsupportedClassVersionError`, `FunctionNotStarted`, and `NoClassDefFoundError`.
+13. Estimate the cost of keeping minimum instances >0 vs. on-demand; which components must be measured?
+14. List lab cleanup actions: FC functions, triggers, versions, layers, ACR images, OSS artifacts, logs, databases, and billable networking.
 
-### 14.2. Câu hỏi tự kiểm tra
+### 14.2. Self-Check Questions
 
-1. Built-in Java runtime của FC được liệt kê hỗ trợ những phiên bản nào theo tài liệu cập nhật 2026?
-2. Handler Java có định dạng chuỗi gì?
-3. `StreamRequestHandler` khác `PojoRequestHandler` ở đâu?
-4. Upload file `.java` lên FC có khiến dịch vụ compile như Maven không?
-5. Vì sao regular JAR dễ báo `NoClassDefFoundError` dù build local thành công?
-6. Spring Boot executable JAR khác shaded handler JAR như thế nào?
-7. Custom runtime có đòi hỏi một HTTP server cho Web Function không?
-8. Tại sao listener chỉ bind `127.0.0.1:9000` gây lỗi?
-9. Tại sao port 8080 trong Spring Boot không tự hoạt động nếu FC đang cấu hình CAPort 9000?
-10. Một custom runtime Debian được chọn có chắc đã cài Java 17 không?
-11. Cái gì phân biệt custom runtime và custom container?
-12. Khi dùng layer Java với custom runtime, `java -jar` có sử dụng `-cp` không?
-13. Tại sao không được lưu job state duy nhất vào `/tmp` hay static variables?
-14. Instance concurrency 200 có luôn tốt hơn 1 không?
-15. Provisioned/minimum instances giải quyết vấn đề gì, đổi lại điều gì?
-16. Mã handler Java được cung cấp credentials bằng cách nào để đọc OSS an toàn?
-17. Lỗi `UnsupportedClassVersionError` thường chỉ ra điều gì?
-18. Vì sao một lần `curl` thành công chưa chứng minh OSS event trigger đã hoạt động?
-19. Tại sao response HTTP 202 không bảo đảm background thread sau đó tiếp tục?
-20. Khi code rollback, dữ liệu đã ghi vào RDS/OSS có tự rollback không?
+1. Which versions are listed as supported for FC built-in Java runtime in 2026 docs?
+2. What is the string format of a Java handler?
+3. How does `StreamRequestHandler` differ from `PojoRequestHandler`?
+4. Does uploading `.java` files to FC make the service compile them like Maven?
+5. Why can a regular JAR throw `NoClassDefFoundError` even if local builds succeed?
+6. How does a Spring Boot executable JAR differ from a shaded handler JAR?
+7. Does a custom runtime require an HTTP server for a Web Function?
+8. Why does binding a listener only to `127.0.0.1:9000` fail?
+9. Why does Spring Boot port 8080 fail automatically if FC is configured for CAPort 9000?
+10. Is a chosen Debian custom runtime guaranteed to have Java 17 preinstalled?
+11. What distinguishes a custom runtime from a custom container?
+12. When using a Java layer with custom runtime, does `java -jar` honor `-cp`?
+13. Why must job state never be stored solely in `/tmp` or static variables?
+14. Is instance concurrency 200 always better than 1?
+15. What problem do provisioned/minimum instances solve, and at what cost?
+16. How are credentials supplied to Java handler code to read OSS securely?
+17. What does `UnsupportedClassVersionError` usually indicate?
+18. Why does a successful `curl` not prove an OSS event trigger works?
+19. Why does an HTTP 202 response not guarantee a background thread will keep running afterward?
+20. When code rolls back, does data already written to RDS/OSS roll back automatically?
 
-**Định hướng đáp án:** (1) Java 8/11; (2) `package.Class::method`; (3) stream bytes vs POJO JSON; (4) không; (5) thiếu runtime dependency; (6) FC handler classpath vs Boot launcher/`java -jar`; (7) có; (8) FC cần kết nối qua `0.0.0.0`; (9) port lệch; (10) không; (11) ZIP + runtime env vs OCI image trong ACR; (12) không, `-jar` bỏ qua classpath; (13) instance có thể freeze/recycle; (14) không, giới hạn memory/DB; (15) giảm cold start, có phí duy trì capacity; (16) RAM role/temporary credentials; (17) class bytecode build cho Java mới hơn JVM; (18) chỉ chứng minh HTTP code path; (19) instance có thể freeze sau invocation; (20) không, cần compatibility/migration/compensating actions.
+**Answer pointers:** (1) Java 8/11; (2) `package.Class::method`; (3) byte streams vs. JSON POJOs; (4) no; (5) missing runtime dependencies; (6) FC handler classpath vs. Boot launcher/`java -jar`; (7) yes; (8) FC must connect via `0.0.0.0`; (9) port mismatch; (10) no; (11) ZIP + runtime env vs. OCI image in ACR; (12) no, `-jar` ignores classpath; (13) instances can freeze/recycle; (14) no, memory/DB limits; (15) reduces cold starts at the cost of holding capacity; (16) RAM role/temporary credentials; (17) class bytecode compiled for newer Java than JVM; (18) only proves HTTP code path; (19) instance can freeze after invocation; (20) no, requires compatibility/migration/compensating actions.
 
-## 15. Tổng kết và tài liệu chính thức
+## 15. Summary and Official Documentation
 
-**Java serverless trên Alibaba Cloud cần được thiết kế từ runtime contract.** Với event handler Java nhỏ, built-in runtime cho phép viết `StreamRequestHandler`/`PojoRequestHandler`, build JAR bằng Maven rồi cấu hình `Class::method`. Với Spring Boot Web API, custom runtime chạy HTTP server từ ZIP/bootstrap hoặc custom container chạy image ACR; cả hai phải bind `0.0.0.0` và đúng listening port. Runtime Java mới cần **JRE tương thích thật sự**, không phụ thuộc vào JVM mà người lập trình có trên máy cá nhân.
+**Serverless Java on Alibaba Cloud must be designed from the runtime contract.** For small Java event handlers, built-in runtime supports writing `StreamRequestHandler`/`PojoRequestHandler`, building a JAR with Maven, and configuring `Class::method`. For Spring Boot Web APIs, custom runtime launches an HTTP server from ZIP/bootstrap or custom container runs an ACR image; both must bind `0.0.0.0` and the right listening port. Newer Java versions require an **actual compatible JRE**, independent of the JVM installed on a developer's laptop.
 
-Trong sản xuất, ưu tiên **artifact bất biến, RAM least privilege, state bền vững ngoài instance, cold-start observability, concurrency theo thực đo, version/rollback** và kiểm tra chi phí theo invocation/resource usage thay vì chỉ nhìn kích thước JAR.
+In production, prioritize **immutable artifacts, least-privilege RAM, durable state outside instances, cold-start observability, benchmark-driven concurrency, versioning/rollback**, and billing checks based on invocations/resource usage rather than JAR size alone.
 
-### Tài liệu Alibaba Cloud Function Compute để đối chiếu theo phiên bản hiện hành
+### Alibaba Cloud Function Compute Documentation for Current Version Verification
 
 - [Function Compute 3.0 — Technology selection (function types and runtimes)](https://www.alibabacloud.com/help/en/functioncompute/selection-of-method-to-create-functions)
 - [Function Compute — Java runtime versions](https://www.alibabacloud.com/help/en/functioncompute/java/)

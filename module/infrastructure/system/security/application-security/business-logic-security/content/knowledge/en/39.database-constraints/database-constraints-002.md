@@ -1,72 +1,72 @@
 # Check constraint
 
-## 1. CHECK bảo vệ quy tắc nghiệp vụ ở đâu?
+## 1. Where does CHECK protect business rules?
 
-`CHECK` là ràng buộc khai báo một điều kiện mà dữ liệu được ghi vào cơ sở dữ liệu phải thỏa mãn theo ngữ nghĩa của hệ quản trị. Nó phù hợp với những quy tắc có thể quyết định từ giá trị của một bản ghi, chẳng hạn số lượng phải dương, mức giảm không vượt giá gốc hoặc hai mốc thời gian phải có thứ tự hợp lệ.
+`CHECK` is a constraint declaring a condition that data written to the database must satisfy according to the DBMS's semantics. It fits rules decidable from a single record's values, such as a quantity having to be positive, a discount not exceeding the original price, or two timestamps having a valid ordering.
 
-Trong bảo mật logic nghiệp vụ, `CHECK` tạo thêm một điểm chặn tại nơi lưu dữ liệu. Kẻ tấn công có thể bỏ qua giao diện, gọi thẳng API hoặc lợi dụng một đường import thiếu kiểm tra. Nếu ràng buộc đang được thực thi đúng tại cơ sở dữ liệu, những đường ghi đó vẫn không thể lưu một bản ghi vi phạm điều kiện đã khai báo.
+In business logic security, `CHECK` adds another enforcement point at the data store. An attacker might bypass the UI, call an API directly, or exploit an import path that lacks validation. If the constraint is actively enforced in the database, those write paths still cannot persist a record that violates the declared condition.
 
-Ví dụ: ứng dụng yêu cầu số lượng mua lớn hơn 0, nhưng một endpoint cũ chấp nhận `quantity = -3`. Nếu phép tính trừ kho dùng giá trị âm, tồn kho có thể tăng hoặc tổng tiền có thể bị tính sai. Ràng buộc `CHECK (quantity > 0)` chặn giá trị âm ở tầng lưu trữ, kể cả khi endpoint quên kiểm tra.
+For example, the application requires purchase quantity to be greater than 0, yet a legacy endpoint accepts `quantity = -3`. If inventory deduction uses the negative value, stock could increase or the order total could be miscalculated. A `CHECK (quantity > 0)` constraint blocks negative values at the storage layer even when the endpoint forgets to check.
 
-Tuy nhiên, `CHECK` không tự biết ai được sửa giá, một phê duyệt có thật sự hợp lệ hay không, hoặc một thao tác đã được thực hiện trước đó chưa. Thiết kế cần dùng nó đúng phạm vi, kết hợp với quyền theo đối tượng, transaction, state machine và định danh thao tác.
+However, `CHECK` does not know who is allowed to edit prices, whether an approval is genuinely valid, or whether an operation has already occurred. Design must use it within its proper scope, combined with object-level authorization, transactions, state machines, and operation identifiers.
 
-## 2. Phân biệt CHECK với các cơ chế khác
+## 2. Distinguish CHECK from other mechanisms
 
-| Cơ chế | Câu hỏi được bảo vệ | Ví dụ |
+| Mechanism | Question protected | Example |
 |---|---|---|
-| Kiểu dữ liệu | Giá trị có biểu diễn được theo kiểu và độ chính xác đã chọn không? | Số lượng nguyên, số tiền thập phân có giới hạn độ lớn |
-| `NOT NULL` | Trường bắt buộc có giá trị không? | Mọi dòng đơn hàng phải có số lượng |
-| `CHECK` | Các giá trị của bản ghi có thỏa biểu thức không? | Số lượng dương, số tiền giảm không vượt giá gốc |
-| `UNIQUE` | Có trùng một khóa được xác định không? | Một định danh thao tác trong một phạm vi nghiệp vụ |
-| `FOREIGN KEY` | Tham chiếu có phù hợp quan hệ được khai báo không? | Dòng đơn hàng thuộc một đơn tồn tại |
-| Quyền và logic ứng dụng | Người gọi có được thực hiện hành động này không? | Nhân viên chỉ sửa sản phẩm thuộc phạm vi được giao |
-| Transaction và điều phối | Nhiều thay đổi cạnh tranh có giữ invariant chung không? | Giữ chỗ kho và tạo bản ghi giữ chỗ cùng thành công |
+| Data type | Can the value be represented in the chosen type and precision? | Integer quantity, decimal currency amount with bounded scale |
+| `NOT NULL` | Does a required field have a value? | Every order line must have a quantity |
+| `CHECK` | Do the record's values satisfy the expression? | Positive quantity, discount not exceeding gross price |
+| `UNIQUE` | Does a defined key duplicate another? | One operation identifier within a business scope |
+| `FOREIGN KEY` | Does the reference match a declared relationship? | Order line belongs to an existing order |
+| Authorization and app logic | Is the caller allowed to perform this action? | Staff may only edit products in their assigned scope |
+| Transactions and coordination | Do concurrent changes preserve shared invariants? | Stock reservation and reservation record succeed together |
 
-Không thay `UNIQUE` bằng một phép kiểm tra “chưa thấy dòng giống nhau” trong ứng dụng. Tương tự, không thay kiểm tra quyền bằng `CHECK (tenant_id > 0)`: một tenant ID dương vẫn có thể là tenant mà người gọi không được phép truy cập.
+Do not replace `UNIQUE` with an application check that "no similar row was seen". Likewise, do not replace authorization checks with `CHECK (tenant_id > 0)`: a positive tenant ID can still be a tenant the caller is not permitted to access.
 
-Các cơ chế bổ sung cho nhau. Một trường số lượng thường cần cả kiểu nguyên, `NOT NULL`, `CHECK` và logic kiểm tra nghiệp vụ tại bước thực hiện.
+The mechanisms complement one another. A quantity field typically needs an integer type, `NOT NULL`, `CHECK`, and business validation logic at execution time.
 
-## 3. Ngữ nghĩa quan trọng: FALSE khác UNKNOWN
+## 3. Crucial semantics: FALSE differs from UNKNOWN
 
-### 3.1. CHECK không thay thế NOT NULL
+### 3.1. CHECK does not replace NOT NULL
 
-Trong ngữ nghĩa SQL thông dụng của các ví dụ dưới đây, biểu thức `CHECK` bị vi phạm khi kết quả là `FALSE`. Kết quả `TRUE` hoặc `UNKNOWN` không bị chính ràng buộc đó từ chối. `UNKNOWN` thường xuất hiện khi một phép so sánh có toán hạng `NULL`.
+In standard SQL semantics used in the examples below, a `CHECK` expression is violated when it evaluates to `FALSE`. Results of `TRUE` or `UNKNOWN` are not rejected by that constraint itself. `UNKNOWN` typically occurs when a comparison involves a `NULL` operand.
 
-Xét khai báo:
+Consider the declaration:
 
 ```sql
 quantity INTEGER CHECK (quantity > 0)
 ```
 
-| Giá trị `quantity` | Kết quả `quantity > 0` | Bị CHECK này từ chối? |
+| `quantity` value | `quantity > 0` result | Rejected by this CHECK? |
 |---|---|---|
-| `3` | `TRUE` | Không |
-| `0` | `FALSE` | Có |
-| `-3` | `FALSE` | Có |
-| `NULL` | `UNKNOWN` | Không |
+| `3` | `TRUE` | No |
+| `0` | `FALSE` | Yes |
+| `-3` | `FALSE` | Yes |
+| `NULL` | `UNKNOWN` | No |
 
-Nếu số lượng là trường bắt buộc, cần khai báo riêng:
+If quantity is a required field, declare separately:
 
 ```sql
 quantity INTEGER NOT NULL,
 CONSTRAINT ck_order_line_quantity_positive CHECK (quantity > 0)
 ```
 
-Không dùng `quantity <> NULL` để kiểm tra có giá trị. SQL dùng `IS NULL` hoặc `IS NOT NULL` cho mục đích đó.
+Do not use `quantity <> NULL` to test for presence. SQL uses `IS NULL` or `IS NOT NULL` for that purpose.
 
-### 3.2. Danh sách trạng thái cũng có bẫy NULL
+### 3.2. Status lists also have a NULL trap
 
 ```sql
 status VARCHAR(24) CHECK (status IN ('DRAFT', 'APPROVED', 'CANCELLED'))
 ```
 
-Khai báo trên giới hạn những chuỗi có giá trị, nhưng không tự buộc `status` phải có giá trị. Nếu nghiệp vụ không chấp nhận trạng thái thiếu, cần `NOT NULL` cùng ràng buộc danh sách.
+This declaration restricts non-null strings, but does not require `status` to have a value. If the business does not accept missing status, `NOT NULL` is needed alongside the list constraint.
 
-`DEFAULT` cũng không thay thế `NOT NULL`: một đường ghi có thể cung cấp `NULL` rõ ràng thay vì bỏ qua cột để dùng giá trị mặc định.
+`DEFAULT` also does not replace `NOT NULL`: a write path can explicitly supply `NULL` instead of omitting the column to trigger the default.
 
-### 3.3. NULL có thể là trạng thái nghiệp vụ được phép
+### 3.3. NULL may be an allowed business state
 
-Ví dụ một khoảng hiệu lực phải có thời điểm bắt đầu nhưng được phép không có thời điểm kết thúc:
+For instance, a validity window must have a start time but may omit an end time:
 
 ```sql
 starts_at TIMESTAMP NOT NULL,
@@ -75,21 +75,21 @@ CONSTRAINT ck_validity_time_order
     CHECK (ends_at IS NULL OR ends_at > starts_at)
 ```
 
-Ở đây `NULL` của `ends_at` có nghĩa được định nghĩa là không có mốc kết thúc. Nếu nghiệp vụ bắt buộc phải có mốc kết thúc, hãy dùng `NOT NULL`; không vô tình để phép so sánh với `NULL` quyết định chính sách.
+Here `NULL` for `ends_at` is defined to mean open-ended. If the business requires an end time, use `NOT NULL`; do not accidentally let `NULL` comparisons decide policy.
 
-Kiểu thời gian, múi giờ và cách lưu thời điểm phải được chọn nhất quán với hệ quản trị. Biểu thức chỉ kiểm tra thứ tự các giá trị được lưu, không tự sửa cách client hiểu thời gian.
+Temporal types, time zones, and point-in-time storage conventions must be chosen consistently with the DBMS. The expression only validates the ordering of stored values; it does not fix how clients interpret time.
 
-## 4. Thiết kế một dòng đơn hàng có invariant rõ ràng
+## 4. Designing an order line with clear invariants
 
-Các ví dụ SQL trong bài minh họa nguyên tắc, không gắn với một phiên bản hệ quản trị cụ thể. Khi hiện thực, cần xác minh cú pháp, kiểu dữ liệu và chế độ thực thi ràng buộc của hệ thống đang dùng.
+SQL examples in this article illustrate principles and are not tied to a specific DBMS version. During implementation, verify syntax, data types, and constraint enforcement modes of the system in use.
 
-Giả sử chính sách của ví dụ là:
+Suppose the example's policy is:
 
-- Mỗi dòng có từ 1 đến 10.000 đơn vị; đây là giới hạn minh họa của nghiệp vụ này.
-- `gross_amount` là tổng tiền trước giảm của dòng, không phải đơn giá.
-- `discount_amount` không âm và không vượt tổng tiền trước giảm.
-- `net_amount` bằng tổng tiền trước giảm trừ số tiền giảm.
-- Các trường tiền trong ví dụ dùng cùng một đơn vị và quy tắc làm tròn đã được hệ thống xác định.
+- Each line has between 1 and 10,000 units; this is an illustrative limit for this business case.
+- `gross_amount` is the line's pre-discount total, not unit price.
+- `discount_amount` is non-negative and does not exceed `gross_amount`.
+- `net_amount` equals `gross_amount` minus `discount_amount`.
+- Monetary fields in the example share the same currency unit and defined rounding rules.
 
 ```sql
 CREATE TABLE order_line (
@@ -115,40 +115,40 @@ CREATE TABLE order_line (
 );
 ```
 
-Các ràng buộc đảm bảo tính nhất quán của những giá trị được lưu. Chúng không chứng minh `gross_amount` là giá hợp lệ từ bảng giá, người gọi được phép áp dụng mức giảm hoặc người dùng đã chấp nhận số tiền đó.
+These constraints ensure consistency among stored values. They do not prove that `gross_amount` is a valid price from the price list, that the caller is permitted to apply the discount, or that the user accepted the amount.
 
-Một request gửi cả ba giá trị 0 có thể thỏa các điều kiện về tiền trong ví dụ. Nếu hàng miễn phí chỉ được phép theo một chính sách riêng, phải kiểm tra chính sách đó ở bước xác định giá và phê duyệt. Không mặc định rằng một công thức đúng đồng nghĩa giá có thẩm quyền.
+A request sending all three monetary values as 0 can satisfy the monetary conditions in this example. If free items are permitted only under a separate policy, that policy must be checked at pricing and approval time. Do not assume a valid formula implies authoritative pricing.
 
-Nếu `net_amount` luôn có thể tính từ hai trường còn lại, có thể cân nhắc không lưu lặp hoặc dùng cơ chế cột sinh theo khả năng của hệ quản trị. Nếu vẫn lưu để đáp ứng yêu cầu cụ thể, ràng buộc giúp tránh ba trường lệch nhau.
+If `net_amount` can always be derived from the other two fields, consider not storing it redundantly or using generated columns if supported by the DBMS. If stored to meet specific requirements, the constraint prevents the three fields from drifting out of sync.
 
-## 5. Kiểu số, độ chính xác và dữ liệu trước khi CHECK chạy
+## 5. Numeric types, precision, and data before CHECK runs
 
-### 5.1. CHECK đánh giá giá trị theo mô hình lưu trữ
+### 5.1. CHECK evaluates values under the storage model
 
-Việc phân tích đầu vào, chuyển kiểu, giới hạn độ lớn hoặc làm tròn có thể diễn ra trước hoặc trong quá trình ghi theo hệ quản trị và driver. Vì vậy, cần phân biệt giá trị người dùng gửi với giá trị thực sự được biểu thức ràng buộc đánh giá.
+Input parsing, type conversion, magnitude clamping, or rounding can occur before or during writes depending on the DBMS and driver. Therefore, distinguish what the user submits from what the constraint expression actually evaluates.
 
-Không dùng `CHECK` để thay thế quy tắc tiếp nhận độ chính xác. Nếu nghiệp vụ chỉ nhận hai chữ số thập phân, ứng dụng phải quyết định từ chối hay làm tròn đầu vào nhiều chữ số và thông báo theo hợp đồng. Đừng để một chuyển kiểu ngầm vô tình quyết định giá mà người dùng chưa xác nhận.
+Do not use `CHECK` to replace input precision rules. If the business accepts only two decimal places, the application must decide whether to reject or round inputs with extra digits and communicate per contract. Do not let an implicit cast quietly decide a price the user never confirmed.
 
-### 5.2. Tránh công thức tiền dựa vào số chấm động nhị phân
+### 5.2. Avoid monetary formulas based on binary floating-point
 
-Với tiền và các đại lượng yêu cầu thập phân chính xác, thường cần kiểu số thập phân phù hợp hoặc số nguyên biểu diễn đơn vị nhỏ nhất đã được định nghĩa. Trong Java, `BigDecimal` giúp biểu diễn và tính toán thập phân theo quy tắc rõ ràng; vẫn phải chọn scale, cách làm tròn và giới hạn giá trị.
+For money and quantities requiring exact decimal arithmetic, use an appropriate decimal type or an integer representing the defined minor unit. In Java, `BigDecimal` represents and computes decimals under explicit rules; scale, rounding mode, and value bounds must still be chosen.
 
-Nếu dùng số chấm động nhị phân, phép kiểm tra bằng nhau giữa các kết quả tính toán có thể không khớp với ý định nghiệp vụ. Thêm một sai số tùy ý vào `CHECK` có thể lại cho phép giá trị không mong muốn; nên giải quyết mô hình số và quy tắc làm tròn trước.
+With binary floating-point, equality checks between computed results may not match business intent. Adding an arbitrary tolerance to `CHECK` can permit unwanted values; resolve the numeric model and rounding rules first.
 
-### 5.3. Giới hạn miền và tránh tràn số
+### 5.3. Bound domains and avoid overflow
 
-Biểu thức cộng, trừ hoặc nhân có thể vượt miền kiểu dữ liệu theo quy tắc của hệ quản trị. Cần chọn độ chính xác cho cả cột và phép tính, giới hạn đầu vào và kiểm thử các giá trị sát biên.
+Addition, subtraction, or multiplication expressions can overflow the data type range under DBMS rules. Choose precision for both columns and expressions, bound inputs, and test boundary values.
 
-Không giả định mọi giá trị phù hợp từng cột thì mọi phép nhân giữa chúng đều biểu diễn được. Với số lượng và đơn giá rất lớn, tổng tiền có thể vượt giới hạn dù từng toán hạng riêng đều hợp lệ.
+Do not assume that if individual values fit their columns, multiplying them is always representable. With very large quantities and unit prices, the total can overflow even when each operand is individually valid.
 
-## 6. Kiểm tra hình dạng trạng thái và bằng chứng phê duyệt
+## 6. Checking state shape and approval evidence
 
-Một yêu cầu đổi giá có thể cần các quy tắc về tính đầy đủ của dữ liệu:
+A price change request may require rules on data completeness:
 
-- Trạng thái thuộc danh sách cho phép.
-- Người duyệt và thời điểm duyệt cùng có giá trị hoặc cùng không có.
-- Trạng thái `APPROVED` phải có thông tin người duyệt.
-- Theo chính sách minh họa, tài khoản tạo yêu cầu không được là tài khoản duyệt.
+- Status belongs to the allowed list.
+- Approver and approval timestamp are either both present or both absent.
+- `APPROVED` status must include approver information.
+- Under the illustrative policy, the requesting account cannot be the approving account.
 
 ```sql
 CREATE TABLE price_change_request (
@@ -179,27 +179,27 @@ CREATE TABLE price_change_request (
 );
 ```
 
-Mô hình này cho phép giữ thông tin phê duyệt ở một số trạng thái khác để phục vụ lịch sử theo chính sách. Nó không quy định rằng mọi trạng thái khác `APPROVED` đều phải xóa thông tin duyệt. Nếu nghiệp vụ có yêu cầu khác, cần biểu diễn rõ thay vì để những tổ hợp chưa được cân nhắc tồn tại.
+This model permits retaining approval details in some other states for history per policy. It does not mandate clearing approval details in every non-`APPROVED` state. If the business has different requirements, express them explicitly rather than leaving unconsidered combinations possible.
 
-Các ràng buộc trên chỉ kiểm tra hình dạng và quan hệ giữa giá trị đã lưu. Chúng không chứng minh:
+These constraints verify only the shape and relationships of stored values. They do not prove:
 
-- `approved_by` là người dùng đang thực hiện thao tác.
-- Tài khoản đó có vai trò hoặc hạn mức duyệt phù hợp.
-- Hai tài khoản khác nhau thuộc hai người độc lập theo yêu cầu kiểm soát.
-- Nội dung được duyệt là đúng phiên bản giá, sản phẩm và đối tượng hưởng lợi hiện tại.
-- Người dùng được phép chuyển từ trạng thái trước sang `APPROVED`.
+- `approved_by` is the user performing the current operation.
+- That account holds the appropriate role or approval limit.
+- Two distinct accounts belong to two independent individuals as required by control policies.
+- The approved content matches the current price version, product, and beneficiary.
+- The user is permitted to transition from the prior state to `APPROVED`.
 
-Các giá trị như `requested_by`, `approved_by` và thời điểm phải do máy chủ xác lập từ nguồn có thẩm quyền. Không nhận nguyên chúng từ request rồi coi việc qua `CHECK` là đã hoàn thành phê duyệt.
+Values such as `requested_by`, `approved_by`, and timestamps must be set by the server from authoritative sources. Do not take them verbatim from the request and treat passing `CHECK` as completed approval.
 
-## 7. CHECK không tự thực thi state machine
+## 7. CHECK does not enforce a state machine by itself
 
-### 7.1. Trạng thái hợp lệ khác với chuyển trạng thái hợp lệ
+### 7.1. Valid state differs from valid state transition
 
-`CHECK (status IN (...))` ngăn một chuỗi trạng thái không được định nghĩa. Nó không tự so sánh trạng thái cũ với trạng thái mới để quyết định một chuyển trạng thái có được phép hay không.
+`CHECK (status IN (...))` prevents an undefined status string. It does not compare the old state against the new state to decide whether a transition is allowed.
 
-Một bản ghi `CANCELLED` bị cập nhật thành `APPROVED` vẫn có thể thỏa danh sách trạng thái và các trường bằng chứng, dù nghiệp vụ cấm mở lại yêu cầu đã hủy.
+A `CANCELLED` record updated to `APPROVED` can still satisfy the allowed status list and evidence fields, even though business rules forbid reopening cancelled requests.
 
-Cần kiểm tra trạng thái nguồn tại ranh giới cập nhật. Ví dụ SQL minh họa:
+The source state must be checked at the update boundary. Illustrative SQL example:
 
 ```sql
 UPDATE price_change_request
@@ -214,58 +214,58 @@ WHERE tenant_id = :trusted_tenant
   AND requested_by <> :trusted_actor_id;
 ```
 
-Các tham số có dấu `:` minh họa tham số bind của tầng truy cập dữ liệu. Trước khi áp dụng, máy chủ vẫn phải kiểm tra quyền duyệt, phạm vi đối tượng và nội dung được duyệt. Số dòng cập nhật bằng 0 không phải thành công: có thể trạng thái hoặc revision đã thay đổi, điều kiện không thỏa hoặc đối tượng không thuộc phạm vi được phép.
+Parameters prefixed with `:` illustrate data-access bind parameters. Before applying, the server must still verify approval authority, object scope, and approved content. Zero updated rows is not success: the state or revision may have changed, conditions may not be met, or the object may lie outside the permitted scope.
 
-### 7.2. Thời gian trôi qua không làm CHECK tự chạy lại
+### 7.2. Passing time does not re-run CHECK automatically
 
-Một ý tưởng dễ sai là khai báo điều kiện tương tự “thời hạn phải lớn hơn thời gian hiện tại” để chứng minh một phiếu vẫn có hiệu lực.
+A tempting mistake is declaring a condition like "expiration must be greater than current time" to prove a voucher remains valid.
 
-Ngay cả ở nơi cho phép biểu thức như vậy, việc đồng hồ đi qua mốc hết hạn không tự tạo một lệnh cập nhật để đánh giá lại mọi dòng. Khả năng dùng hàm thời gian trong ràng buộc cũng phụ thuộc hệ quản trị.
+Even where such expressions are allowed, the clock crossing the expiration timestamp does not trigger an update statement to re-evaluate every row. Whether temporal functions are permitted in constraints also depends on the DBMS.
 
-Hãy tách hai mục tiêu:
+Separate the two goals:
 
-- Kiểm tra cấu trúc dữ liệu, ví dụ `expires_at > issued_at`, phù hợp với một điều kiện dựa trên giá trị đã lưu.
-- Kiểm tra còn hiệu lực tại lúc sử dụng, ví dụ đối chiếu `expires_at` với nguồn thời gian có thẩm quyền, thuộc logic thực hiện thao tác.
+- Structural validation, such as `expires_at > issued_at`, suits a condition over stored values.
+- Point-in-use validity checks, such as comparing `expires_at` against an authoritative clock, belong to execution-time logic.
 
-Không thay một quy tắc tại thời điểm sử dụng bằng việc dữ liệu từng hợp lệ lúc được ghi.
+Do not substitute a point-in-use rule with the fact that the data was once valid when written.
 
-## 8. Giới hạn với nhiều dòng, nhiều bảng và quyền truy cập
+## 8. Limits with multiple rows, multiple tables, and access control
 
-### 8.1. Không dùng CHECK như truy vấn tổng hợp toàn hệ thống
+### 8.1. Do not use CHECK as a system-wide aggregate query
 
-Các quy tắc sau không chỉ phụ thuộc một bản ghi:
+The following rules do not depend on a single record alone:
 
-| Invariant | Vì sao một CHECK trên một dòng chưa đủ? |
+| Invariant | Why is a single-row CHECK insufficient? |
 |---|---|
-| Tổng phiếu cấp từ một phê duyệt không vượt hạn mức | Cần xét nhiều tác động hoặc một bộ đếm được bảo vệ |
-| Mã ưu đãi chỉ dùng một lần trong một phạm vi | Cần phân xử tính duy nhất giữa các dòng |
-| Tổng lượng giữ chỗ không vượt tồn kho | Cần phối hợp lượng hàng và các lần giữ chỗ cạnh tranh |
-| Luôn còn ít nhất một người phê duyệt đủ quyền | Hai transaction có thể sửa hai người khác nhau |
-| Đối tượng liên quan phải thuộc cùng tenant | Cần quan hệ hoặc truy vấn/ràng buộc phạm vi phù hợp |
+| Total vouchers issued from one approval do not exceed quota | Must consider multiple issuances or a protected counter |
+| Promo code used only once within a scope | Requires uniqueness arbitration across rows |
+| Total reserved quantity does not exceed inventory | Requires coordinating stock levels and concurrent reservations |
+| At least one authorized approver always remains | Two transactions can modify two different users |
+| Related objects must belong to the same tenant | Requires appropriate relationships or scope queries/constraints |
 
-Không phải mọi hệ quản trị đều cho phép truy vấn hoặc hàm tùy ý trong `CHECK`. Ngay cả khi có thể gọi một hàm đọc dữ liệu khác, không được suy ra rằng mọi thay đổi ở dữ liệu được đọc sẽ kích hoạt kiểm tra lại hoặc được phân xử đúng dưới cạnh tranh.
+Not all DBMSs permit arbitrary queries or functions inside `CHECK`. Even when calling a function that reads other data is possible, do not infer that changes to the read data will trigger re-validation or be properly arbitrated under concurrency.
 
-Với invariant liên dòng, hãy chọn `UNIQUE`, khóa ngoại thích hợp, một aggregate được cập nhật nguyên tử hoặc giao thức transaction/khóa phù hợp. Trigger có thể hỗ trợ một số quy tắc trong một hệ quản trị, nhưng cũng cần được thiết kế và kiểm thử cạnh tranh; tên gọi trigger không tự tạo ra bảo đảm.
+For cross-row invariants, choose `UNIQUE`, suitable foreign keys, an atomically updated aggregate, or an appropriate transaction/locking protocol. Triggers can assist with some rules in a given DBMS, but they must also be designed and concurrency-tested; the label "trigger" does not create guarantees by itself.
 
-### 8.2. Tenant hợp lệ về kiểu không chứng minh quyền theo đối tượng
+### 8.2. Type-valid tenant does not prove object-level authorization
 
-`CHECK (tenant_id > 0)` chỉ hạn chế miền số. Nó không chứng minh người gọi thuộc tenant đó. Tương tự, `owner_id IS NOT NULL` không chứng minh người gọi được thay chủ sở hữu.
+`CHECK (tenant_id > 0)` only restricts the numeric domain. It does not prove the caller belongs to that tenant. Likewise, `owner_id IS NOT NULL` does not prove the caller may act for the owner.
 
-Cần lấy tenant từ ngữ cảnh xác thực, áp dụng điều kiện phạm vi trong truy vấn và kiểm tra quyền cho hành động. Có thể bổ sung các cơ chế cơ sở dữ liệu phù hợp như quan hệ khóa ghép hoặc chính sách truy cập nếu hệ thống dùng chúng; `CHECK` không thay thế các lớp này.
+Obtain the tenant from the authenticated context, apply scope conditions in queries, and verify authorization for the action. Complementary database mechanisms such as composite key relationships or access policies may be added if the system uses them; `CHECK` does not replace those layers.
 
-### 8.3. Phê duyệt có tồn tại chưa đủ để áp dụng mọi nội dung
+### 8.3. An existing approval does not validate arbitrary content
 
-Một trường `approval_id` không rỗng hoặc thậm chí tham chiếu đến một phê duyệt tồn tại không chứng minh phê duyệt đó dành cho dòng dữ liệu hiện tại. Cần ràng buộc nội dung, phiên bản, đối tượng và phạm vi theo chính sách.
+A non-null `approval_id`, or even a foreign key to an existing approval, does not prove that approval applies to the current data row. Content, version, target object, and scope must be bound per policy.
 
-Không biến `CHECK (approval_id IS NOT NULL)` thành bằng chứng rằng mọi mức giảm đều đã được duyệt.
+Do not turn `CHECK (approval_id IS NOT NULL)` into proof that any discount amount has been approved.
 
-## 9. CHECK và ghi đồng thời: chống số âm chưa đủ chống bán trùng
+## 9. CHECK and concurrent writes: preventing negatives does not prevent overselling
 
-Giả sử bảng kho có `available INTEGER NOT NULL` và `CHECK (available >= 0)`. Hai worker cùng đọc `available = 10`, mỗi worker bán 6 rồi tự tính giá trị mới là 4.
+Suppose the inventory table has `available INTEGER NOT NULL` and `CHECK (available >= 0)`. Two workers both read `available = 10`, each sells 6, and each computes the new value 4.
 
-Nếu cả hai ghi `available = 4`, từng bản ghi cuối đều không âm. `CHECK` không phát hiện rằng hệ thống đã xác nhận bán tổng cộng 12 đơn vị. Đây là lỗi mất cập nhật và sai ranh giới thực hiện nghiệp vụ.
+If both write `available = 4`, each final record is non-negative. `CHECK` does not detect that the system has confirmed selling 12 units total. This is a lost-update bug and a failure of the business execution boundary.
 
-Một cách tiếp cận phù hợp là cập nhật lượng khả dụng có điều kiện tại nguồn ghi có thẩm quyền:
+An appropriate approach is a conditional update of the available quantity at the authoritative write source:
 
 ```sql
 UPDATE stock
@@ -276,171 +276,171 @@ WHERE tenant_id = :trusted_tenant
   AND available >= :quantity;
 ```
 
-Trong một cơ sở dữ liệu có bảo đảm transaction phù hợp, câu lệnh này kết hợp điều kiện và phép giảm tại ranh giới ghi thay vì ghi lại một giá trị tính từ ảnh chụp cũ. Cần xử lý số dòng cập nhật, xung đột hoặc lỗi transaction theo hệ quản trị. Không xác nhận bán nếu thao tác giảm chưa thành công và commit.
+In a database with suitable transaction guarantees, this statement combines the guard and decrement at the write boundary rather than writing back a value computed from a stale snapshot. Handle affected row counts, contention, or transaction errors per DBMS behavior. Do not confirm the sale unless the decrement succeeds and commits.
 
-`CHECK (available >= 0)` vẫn hữu ích làm rào chắn bổ sung cho các đường ghi khác. Tuy nhiên, nó không cấm tăng kho: nếu tham số giảm là số âm, phép trừ có thể làm kho tăng và ràng buộc vẫn thỏa. Vì vậy, miền của **lệnh** và miền của **trạng thái** là hai điều cần kiểm tra riêng.
+`CHECK (available >= 0)` remains useful as an extra guardrail against other write paths. However, it does not prevent increasing inventory: if the decrement parameter is negative, subtraction can increase stock while the constraint still holds. Thus, **command** domain and **state** domain must be validated separately.
 
-Bản ghi tiêu thụ/giữ chỗ, định danh ý định và cập nhật số lượng phải được phối hợp trong transaction nếu chúng là một tác động nguyên tử. Nếu hai vùng ghi độc lập, mỗi nơi có thể giữ số không âm riêng nhưng tổng cam kết vẫn vượt kho chung. `CHECK` cục bộ không tạo bảo đảm nhất quán phân tán.
+Consumption/reservation records, intent identifiers, and quantity updates must be coordinated within a transaction when they form an atomic effect. If two write regions are independent, each may stay non-negative locally while total commitments exceed shared inventory. Local `CHECK` provides no distributed consistency guarantee.
 
-## 10. Transaction, lỗi ràng buộc và đường ghi Java
+## 10. Transactions, constraint errors, and Java write paths
 
-### 10.1. Không để lỗi một dòng bị biến thành thành công một phần ngoài ý muốn
+### 10.1. Do not let a single-row error turn into unintended partial success
 
-Một import có thể ghi nhiều dòng. Nếu dòng giữa vi phạm `CHECK`, hành vi đối với câu lệnh và transaction còn tùy hệ quản trị, driver và ranh giới transaction. Không giả định bắt exception rồi tiếp tục luôn an toàn.
+An import may write many rows. If a middle row violates `CHECK`, the effect on the statement and transaction depends on the DBMS, driver, and transaction boundary. Do not assume catching the exception and continuing is always safe.
 
-Nếu hợp đồng là toàn bộ import cùng thành công hoặc cùng thất bại, cần transaction bao trùm đúng phạm vi và rollback khi có lỗi. Nếu cho phép thành công từng phần, phải quy định rõ đơn vị nguyên tử, số dòng đã commit và cách xử lý dòng thất bại. Một trạng thái `FAILED` của job không tự xóa các chunk đã commit trước đó.
+If the contract is all-or-nothing for the entire import, wrap the proper scope in a transaction and roll back on error. If partial success is allowed, define the atomic unit, committed row counts, and failure handling clearly. A `FAILED` job status does not undo chunks already committed earlier.
 
-Một số lỗi chỉ được phía ứng dụng quan sát khi flush hoặc commit tùy cách truy cập dữ liệu. Vòng lặp đã chạy xong chưa chứng minh import đã thành công.
+Some errors are only observed by the application at flush or commit depending on the data-access layer. Completing a loop does not prove the import succeeded.
 
-### 10.2. Cập nhật các trường phụ thuộc trong ranh giới thích hợp
+### 10.2. Update dependent fields within an appropriate boundary
 
-Với `net_amount = gross_amount - discount_amount`, việc cập nhật từng trường bằng các câu lệnh riêng có thể tạo trạng thái trung gian vi phạm ràng buộc. Nên gửi một thay đổi nhất quán cho các trường phụ thuộc, thay vì tắt `CHECK` để cho trạng thái sai đi qua.
+With `net_amount = gross_amount - discount_amount`, updating individual fields in separate statements can create intermediate states that violate the constraint. Send a consistent change for dependent fields rather than disabling `CHECK` to let invalid states pass.
 
-Thời điểm kiểm tra và khả năng trì hoãn một loại ràng buộc phụ thuộc hệ quản trị. Không giả định một câu lệnh sửa ở phía sau sẽ cứu được một câu lệnh trước đã bị từ chối.
+Evaluation timing and whether a constraint can be deferred depend on the DBMS. Do not assume a later fixing statement will rescue an earlier statement that was already rejected.
 
-### 10.3. Kiểm tra ở Java để phản hồi tốt, ở database để chặn dữ liệu sai
+### 10.3. Validate in Java for good feedback, in the database to block bad data
 
-Ứng dụng nên kiểm tra sớm các trường bắt buộc, miền giá trị và quy tắc số để trả lỗi rõ ràng. Ràng buộc cơ sở dữ liệu vẫn cần thiết vì còn có cạnh tranh và các đường ghi khác.
+The application should validate required fields, domains, and numeric rules early to return clear errors. Database constraints remain necessary because of concurrency and alternate write paths.
 
-Đoạn Java sau chỉ minh họa việc tiếp nhận một số tiền không âm với đúng hai chữ số thập phân:
+The following Java snippet only illustrates accepting a non-negative monetary amount with exactly two decimal places:
 
 ```java
 BigDecimal amount = new BigDecimal(input);
 if (amount.signum() < 0) {
-    throw new IllegalArgumentException("Số tiền không được âm");
+    throw new IllegalArgumentException("Amount must not be negative");
 }
 amount = amount.setScale(2, RoundingMode.UNNECESSARY);
 ```
 
-Đây là một phần logic, chưa bao gồm kiểm tra `input` thiếu/sai định dạng, giới hạn độ lớn, quyền hay quy tắc định giá. `UNNECESSARY` thể hiện lựa chọn không chấp nhận làm tròn mất độ chính xác trong ví dụ; một nghiệp vụ khác có thể chọn quy tắc làm tròn khác và phải áp dụng nhất quán.
+This is a partial snippet and omits missing/malformed `input` checks, upper bounds, authorization, and pricing rules. `UNNECESSARY` reflects a choice in this example not to accept lossy rounding; another business case may choose another rounding rule and must apply it consistently.
 
-Khi dùng JDBC, bind số thập phân bằng kiểu phù hợp như `setBigDecimal`, dùng prepared statement và đặt ranh giới transaction rõ ràng. Khi dùng ORM, các annotation kiểm tra đầu vào không tự chứng minh schema thực tế đã có `CHECK`; cần quản lý migration và xác nhận trạng thái schema.
+With JDBC, bind decimals using an appropriate method such as `setBigDecimal`, use prepared statements, and define explicit transaction boundaries. With an ORM, input validation annotations do not prove the live schema actually has `CHECK`; manage migrations and verify schema state.
 
-## 11. Thêm CHECK vào hệ thống đang có dữ liệu
+## 11. Adding CHECK to a system with existing data
 
-### 11.1. Kiểm tra dữ liệu cũ trước khi áp dụng chính sách
+### 11.1. Inspect legacy data before enforcing policy
 
-Một ràng buộc mới có thể phát hiện các dòng đang tồn tại không hợp lệ. Không nên chỉ sửa script tạo bảng cho môi trường mới rồi coi các môi trường đã chạy đều được bảo vệ.
+A new constraint may uncover existing invalid rows. Do not just edit the table creation script for new environments and assume running environments are protected.
 
-Quy trình migration cần xem xét:
+The migration process should consider:
 
-1. Phát biểu chính xác invariant, bao gồm ý nghĩa của `NULL`, giá trị 0 và các ngoại lệ nghiệp vụ.
-2. Đo và phân loại dữ liệu hiện có có thể vi phạm, bằng truy vấn trong phạm vi được phép.
-3. Xác định cách sửa từng loại dữ liệu với bằng chứng và quyết định nghiệp vụ phù hợp.
-4. Phối hợp triển khai đường ghi ứng dụng để không tiếp tục tạo dữ liệu sai.
-5. Tạo/kích hoạt ràng buộc và kiểm tra trạng thái thực thi, trạng thái xác minh dữ liệu cũ theo hệ quản trị.
-6. Theo dõi lỗi và các đường ghi còn vi phạm sau triển khai.
+1. Stating the invariant precisely, including the meaning of `NULL`, zero values, and business exceptions.
+2. Measuring and classifying potentially violating existing data using queries within permitted scope.
+3. Determining how to remediate each data category with appropriate evidence and business decisions.
+4. Coordinating application write-path deployments so bad data stops being created.
+5. Creating/activating the constraint and verifying enforcement state and legacy data validation state per the DBMS.
+6. Monitoring errors and any write paths still violating after rollout.
 
-Một số hệ quản trị có cơ chế tách việc áp dụng cho dữ liệu mới khỏi việc xác minh dữ liệu đã tồn tại. Nếu dùng cơ chế như vậy, phải phân biệt rõ “đang chặn dữ liệu mới sai” với “toàn bộ dữ liệu cũ đã được xác minh”. Không suy ra cả hai chỉ từ tên ràng buộc xuất hiện trong schema.
+Some DBMSs separate enforcement for new data from validation of existing data. If using such a feature, clearly distinguish "blocking bad new writes" from "all legacy data verified". Do not infer both merely because the constraint name appears in the schema.
 
-### 11.2. Đừng sửa dữ liệu bằng quy tắc thuận tiện nhưng sai nghiệp vụ
+### 11.2. Do not fix data with convenient but business-wrong rules
 
-Ví dụ, không đổi mọi số tiền âm thành 0 chỉ để migration qua được. Số âm có thể là dữ liệu lỗi, một loại điều chỉnh đang được mô hình hóa chung hoặc bằng chứng của một lỗ hổng cần điều tra.
+For example, do not turn every negative amount into 0 just to make a migration pass. Negative numbers may be corrupt data, an adjustment type modeled in the same table, or evidence of a vulnerability requiring investigation.
 
-Nếu nghiệp vụ có bút toán ghi có/ghi nợ, phải chọn mô hình dấu và loại bút toán đúng trước khi cấm giá trị âm. Nếu đơn hủy vẫn giữ dòng lịch sử, không áp dụng một quy tắc mới theo cách phá mất khả năng biểu diễn lịch sử hợp lệ.
+If the business has credit/debit entries, establish the right sign model and entry types before banning negative values. If cancelled orders retain historical lines, do not apply a new rule in a way that breaks representing valid history.
 
-Dọn dữ liệu cần giữ liên kết và audit, tránh tạo ra một trạng thái có vẻ đẹp về mặt số học nhưng làm mất tác động thực tế đã diễn ra.
+Data cleanup must preserve links and audit trails, avoiding a state that looks arithmetically clean while erasing real-world effects that already occurred.
 
-### 11.3. Tránh khoảng hở giữa kiểm tra và kích hoạt
+### 11.3. Avoid a gap between inspection and activation
 
-Truy vấn kiểm tra dữ liệu cũ chỉ phản ánh một thời điểm. Trong lúc migration chuẩn bị ràng buộc, các writer khác có thể chèn thêm dữ liệu sai.
+A query checking legacy data reflects only a point in time. While the migration prepares the constraint, other writers may insert more invalid data.
 
-Cần một chiến lược triển khai phù hợp với hệ quản trị: phối hợp các phiên bản ứng dụng, quản lý đường ghi và chọn cách thêm/xác minh ràng buộc có bảo đảm mong muốn. Đánh giá ảnh hưởng khóa, thời gian xác minh và kế hoạch phục hồi migration trước khi áp dụng trên dữ liệu lớn.
+A rollout strategy aligned with the DBMS is needed: coordinate application versions, manage write paths, and choose a constraint addition/validation approach with the desired guarantees. Evaluate lock impact, validation duration, and migration recovery plans before applying on large datasets.
 
-Không cấp quyền cho tài khoản ứng dụng tự tắt ràng buộc để retry request. Công cụ import, batch và script quản trị cũng phải nằm trong mô hình kiểm soát; một đường ghi đặc quyền có thể làm mất bảo đảm mà API đang dựa vào.
+Do not grant the application account privileges to disable constraints to retry requests. Import tools, batch jobs, and admin scripts must also be inside the control model; a privileged write path can undermine guarantees the API relies on.
 
-## 12. Xử lý lỗi mà không làm lộ dữ liệu hoặc che mất sự cố
+## 12. Error handling without leaking data or hiding incidents
 
-### 12.1. Ánh xạ lỗi theo ràng buộc đã biết
+### 12.1. Map errors by known constraints
 
-Đặt tên constraint rõ ràng giúp vận hành biết invariant nào bị vi phạm. Tầng truy cập dữ liệu có thể ánh xạ các lỗi đã nhận diện sang mã lỗi nghiệp vụ, chẳng hạn số lượng ngoài miền hoặc số tiền không nhất quán.
+Clear constraint names help operations tell which invariant was violated. The data-access layer can map recognized errors to business error codes, such as out-of-range quantity or inconsistent monetary amounts.
 
-Không giả định mọi lỗi toàn vẹn dữ liệu đều là `CHECK`. Lỗi `NOT NULL`, `UNIQUE`, khóa ngoại hoặc chuyển kiểu cần được phân biệt theo khả năng của driver và hệ quản trị. Trong Java, thông tin từ `SQLException` hoặc exception do framework bọc cần được xử lý qua một lớp ánh xạ phù hợp; không dựa duy nhất vào một chuỗi thông báo tự do.
+Do not assume every data integrity error is a `CHECK`. `NOT NULL`, `UNIQUE`, foreign key, or type-conversion errors must be distinguished using driver and DBMS capabilities. In Java, information from `SQLException` or framework-wrapped exceptions should pass through a proper mapper; do not rely solely on a free-form message string.
 
-Không trả nguyên thông báo lỗi cơ sở dữ liệu, SQL, tên bảng nội bộ hoặc giá trị nhạy cảm cho client. Phản hồi có thể nêu trường hoặc quy tắc bị vi phạm trong phạm vi người gọi được phép biết.
+Do not return raw database error messages, SQL, internal table names, or sensitive values to clients. The response may indicate the violated field or rule within what the caller is permitted to know.
 
-### 12.2. Không biến lỗi ràng buộc thành retry vô hạn
+### 12.2. Do not turn constraint errors into infinite retries
 
-Gửi lại cùng một số lượng âm không làm nó trở nên hợp lệ. Đây thường là lỗi cần sửa dữ liệu hoặc lệnh, không phải lỗi tạm thời để retry tự động.
+Resending the same negative quantity will not make it valid. This is usually an error requiring data or command correction, not a transient error for automatic retry.
 
-Phân biệt:
+Distinguish:
 
-- Giá trị chắc chắn vi phạm miền: từ chối và yêu cầu sửa nội dung.
-- Xung đột do dữ liệu đã đổi: đánh giá lại lệnh theo quyền và invariant, không tự bỏ ràng buộc.
-- Kết quả commit chưa rõ do lỗi kết nối: tra cứu định danh thao tác trước khi thực hiện lại.
-- Lỗi hệ thống hoặc mapping chưa nhận diện: giữ bằng chứng, xử lý theo cơ chế lỗi tương ứng.
+- Values definitively outside the domain: reject and require correcting the content.
+- Conflicts because underlying data changed: re-evaluate the command under authorization and invariants; never drop the constraint.
+- Unknown commit outcome due to connection failure: look up the operation identifier before re-executing.
+- System errors or unrecognized mappings: preserve evidence and handle under the corresponding error policy.
 
-Không bắt một lỗi `CHECK`, thay số tiền hoặc trạng thái bằng giá trị khác rồi báo thành công nếu việc đó không nằm trong hợp đồng nghiệp vụ được người dùng chấp nhận.
+Do not catch a `CHECK` error, replace the amount or status with another value, and report success unless doing so is part of a user-accepted business contract.
 
-### 12.3. Theo dõi lỗi để tìm đường ghi yếu
+### 12.3. Monitor errors to uncover weak write paths
 
-Các lần vi phạm có thể đến từ lỗi ứng dụng, cấu hình làm tròn khác nhau, dữ liệu import cũ hoặc hành vi thử lạm dụng. Theo dõi theo tên ràng buộc/mã quy tắc, đường ghi, phiên bản triển khai và phạm vi phù hợp.
+Violations can stem from application bugs, inconsistent rounding settings, legacy imports, or abuse probing. Monitor by constraint name/rule code, write path, deployment version, and appropriate scope.
 
-Không cần đưa toàn bộ nội dung request hoặc dữ liệu cá nhân vào log. Một tỷ lệ lỗi tăng đột ngột cần được điều tra, nhưng số lần bị ràng buộc chặn không tự chứng minh đã có dữ liệu sai được commit.
+There is no need to log full request payloads or personal data. A sudden spike in error rate requires investigation, though blocks by a constraint do not by themselves prove bad data was committed.
 
-## 13. Những tình huống lạm dụng và giới hạn bảo vệ
+## 13. Abuse scenarios and protection boundaries
 
-| Tình huống | CHECK có thể chặn gì? | Còn cần cơ chế nào? |
+| Scenario | What can CHECK block? | What other mechanisms are still needed? |
 |---|---|---|
-| Gửi số lượng âm | Chặn dòng có `quantity <= 0` theo schema mẫu | Kiểm tra miền lệnh ở các đường không lưu dòng đó |
-| Gửi `NULL` để né phép so sánh | CHECK riêng có thể không chặn | `NOT NULL` hoặc quy tắc cho NULL được biểu diễn rõ |
-| Giảm giá vượt tổng tiền | Chặn `discount_amount > gross_amount` | Giá gốc có thẩm quyền và phê duyệt mức giảm |
-| Đặt mọi giá trị tiền bằng 0 | Có thể vẫn thỏa các công thức | Chính sách miễn phí, định giá và quyền thay giá |
-| Tự gửi ID người duyệt khác người tạo | Có thể thỏa quy tắc hai ID khác nhau | Xác định chủ thể tin cậy, quyền duyệt và nội dung phê duyệt |
-| Chuyển trực tiếp từ hủy sang duyệt | Trạng thái đích có thể vẫn thuộc danh sách hợp lệ | State machine, trạng thái nguồn và revision |
-| Hai lần bán cùng đọc tồn kho 10 rồi ghi 4 | Cả hai giá trị cuối vẫn không âm | Cập nhật nguyên tử và ranh giới xác nhận nghiệp vụ |
-| Dùng phê duyệt qua nhiều request | Mỗi dòng riêng có thể đều hợp lệ | Tính duy nhất theo ý định/phê duyệt và idempotency |
-| Sửa đối tượng của tenant khác | Tenant ID có thể vẫn hợp lệ về miền | Quyền theo đối tượng và điều kiện phạm vi ở máy chủ |
-| Dùng phiếu sau hết hạn | Dữ liệu thời hạn có thể vẫn đúng thứ tự | Kiểm tra hiệu lực tại thời điểm sử dụng |
-| Import bỏ qua validation giao diện | Chặn các giá trị sai thuộc ràng buộc đang thực thi | Transaction, quyền import và kiểm tra toàn bộ quy tắc còn lại |
-| Tắt constraint để nạp dữ liệu | Ràng buộc không còn bảo vệ đường đó | Quản lý quyền DDL, quy trình migration và xác minh lại |
+| Sending negative quantity | Blocks rows with `quantity <= 0` per example schema | Command domain validation on paths that do not store that row |
+| Sending `NULL` to evade comparison | Standalone CHECK may not block | `NOT NULL` or explicitly expressed NULL rules |
+| Discount exceeding total | Blocks `discount_amount > gross_amount` | Authoritative base price and discount approval |
+| Setting all monetary values to 0 | May still satisfy arithmetic formulas | Free-item policy, pricing, and price-change authorization |
+| Submitting an approver ID different from creator | May satisfy the two-different-IDs rule | Trusted principal identification, approval authority, and approved content |
+| Transitioning directly from cancelled to approved | Target state may still be in the allowed list | State machine, source state, and revision |
+| Two sales both reading stock 10 and writing 4 | Both final values remain non-negative | Atomic updates and business confirmation boundary |
+| Reusing an approval across multiple requests | Each individual row may be valid | Uniqueness per intent/approval and idempotency |
+| Modifying another tenant's object | Tenant ID may still be domain-valid | Object-level authorization and server-side scope filters |
+| Using a voucher after expiration | Stored timestamps may still be ordered | Point-in-use validity checks |
+| Import bypassing UI validation | Blocks bad values covered by enforced constraints | Transactions, import authorization, and all remaining rule checks |
+| Disabling constraints to load data | Constraint no longer protects that path | DDL privilege management, migration controls, and re-verification |
 
-Một rào chắn tốt cần có cam kết chính xác: `CHECK` bảo vệ những biểu thức đã khai báo và đang được thực thi. Không nên mô tả nó như bằng chứng rằng mọi dòng đã được phân quyền, phê duyệt và xử lý đúng lịch sử nghiệp vụ.
+A good guardrail makes accurate promises: `CHECK` protects the declared expressions that are actively enforced. It should not be described as proof that every row was authorized, approved, and processed with valid business history.
 
-## 14. Kiểm thử CHECK và các ranh giới liên quan
+## 14. Testing CHECK and related boundaries
 
-Kiểm thử phải chạy trên hệ quản trị và schema thật của môi trường kiểm thử khi cần xác nhận hành vi constraint. Một bài kiểm tra chỉ gọi hàm validation Java không chứng minh database đã từ chối đường ghi khác.
+Tests must run against the target DBMS and real schema in the test environment when verifying constraint behavior. A unit test calling only a Java validation function does not prove the database rejects other write paths.
 
-| Ca kiểm thử | Kết quả cần xác nhận |
+| Test case | Expected verification |
 |---|---|
-| `quantity = 1` và `quantity = 10000` trong schema mẫu | Giá trị biên hợp lệ được lưu nếu các điều kiện khác đều thỏa |
-| `quantity = 0`, `-1`, `10001` | Bị ràng buộc số lượng từ chối |
-| `quantity = NULL` | Bị `NOT NULL` từ chối, không dựa vào so sánh với NULL |
-| `discount_amount = 0` | Được phép theo chính sách của schema mẫu |
-| `discount_amount = gross_amount` | Được phép về mặt công thức; chính sách miễn phí vẫn được kiểm tra riêng |
-| Giảm giá âm hoặc lớn hơn giá gốc | Bị ràng buộc tương ứng từ chối |
-| `net_amount` lệch với hiệu hai trường còn lại | Bị từ chối, không được tự sửa âm thầm sau lỗi |
-| Một trường tiền bắt buộc là NULL | Bị `NOT NULL` chặn |
-| Một mốc kết thúc NULL trong mô hình cho phép mở | Được phép theo chính sách thời gian đã khai báo |
-| Mốc kết thúc bằng hoặc trước mốc bắt đầu | Bị từ chối trong mô hình yêu cầu lớn hơn nghiêm ngặt |
-| `status = NULL` hoặc một chuỗi không nằm trong danh sách | Lần lượt bị `NOT NULL` hoặc CHECK trạng thái chặn |
-| Chỉ có người duyệt hoặc chỉ có thời điểm duyệt | Bị ràng buộc cặp thông tin chặn |
-| Trạng thái APPROVED thiếu thông tin duyệt | Bị ràng buộc hình dạng dữ liệu chặn |
-| Người tạo và người duyệt cùng ID | Bị chặn theo chính sách tách tài khoản của ví dụ |
-| Request giả mạo người duyệt khác ID | API không dùng dữ liệu giả làm bằng chứng; không kỳ vọng CHECK tự nhận diện người thật |
-| Cập nhật một dòng đang hợp lệ thành giá trị sai | UPDATE cũng bị ràng buộc đang thực thi chặn |
-| Ghi trực tiếp qua JDBC hoặc đường import | Cùng invariant cơ sở dữ liệu vẫn được giữ |
-| Đầu vào có thêm chữ số thập phân hoặc sát giới hạn số | Hành vi từ chối/làm tròn đúng chính sách, không phụ thuộc chuyển kiểu ngoài ý muốn |
-| Hai worker cùng tiêu thụ một lượng kho | Không xác nhận tác động trùng chỉ vì từng giá trị lưu đều không âm |
-| Lỗi giữa một import nguyên tử | Không còn các thay đổi thuộc transaction đã rollback; chỉ báo thành công sau commit |
-| Dữ liệu cũ vi phạm khi thêm ràng buộc | Migration phát hiện và có quy trình xử lý, trạng thái xác minh được ghi nhận đúng |
-| Đồng hồ đi qua thời hạn của phiếu | Bước sử dụng từ chối theo thời gian; không trông chờ CHECK tự chạy lại |
+| `quantity = 1` and `quantity = 10000` in example schema | Valid boundary values are persisted if other conditions hold |
+| `quantity = 0`, `-1`, `10001` | Rejected by the quantity constraint |
+| `quantity = NULL` | Rejected by `NOT NULL`, not relying on comparison with NULL |
+| `discount_amount = 0` | Permitted under the example schema policy |
+| `discount_amount = gross_amount` | Permitted arithmetically; free-item policy checked separately |
+| Negative discount or discount greater than gross price | Rejected by the corresponding constraints |
+| `net_amount` differs from difference of the other two fields | Rejected; not silently fixed after error |
+| A required monetary field is NULL | Blocked by `NOT NULL` |
+| NULL end time in a model permitting open-ended windows | Permitted under declared temporal policy |
+| End time equal to or before start time | Rejected in a model requiring strict greater-than |
+| `status = NULL` or a string not in the list | Blocked by `NOT NULL` or status CHECK respectively |
+| Only approver or only approval timestamp present | Blocked by the paired-fields constraint |
+| APPROVED status missing approval info | Blocked by the data-shape constraint |
+| Creator and approver have the same ID | Blocked under the example's account-separation policy |
+| Request spoofing a different approver ID | API does not use spoofed input as evidence; do not expect CHECK to identify real users |
+| Updating a valid row to an invalid value | UPDATE is also blocked by active constraints |
+| Writing directly via JDBC or import path | Same database invariants still hold |
+| Input with extra decimal digits or near numeric limits | Rejection/rounding matches policy, not unintended type coercion |
+| Two workers consuming the same stock concurrently | Duplicate effect not confirmed merely because stored values are non-negative |
+| Error mid-way through an atomic import | No changes from rolled-back transaction remain; success reported only after commit |
+| Legacy violating data when adding constraint | Migration detects and handles via process; validation state accurately recorded |
+| Clock passing voucher expiration time | Usage step rejects by time; do not rely on CHECK re-running itself |
 
-Nên tách kiểm thử miền giá trị của schema khỏi kiểm thử quyền và state machine để biết lớp nào đang bảo vệ điều gì. Khi kiểm thử chặn dữ liệu, xác nhận cả dữ liệu cuối cùng và kết quả transaction, không chỉ nội dung exception.
+Separate schema domain tests from authorization and state-machine tests so it is clear which layer protects what. When testing data rejection, verify both final persisted state and transaction outcome, not just exception text.
 
-Các ví dụ hợp lệ cũng cần được kiểm tra. Một constraint quá chặt có thể chặn trạng thái hợp lệ như giảm giá toàn phần được phê duyệt hoặc khoảng hiệu lực không có ngày kết thúc nếu nghiệp vụ cho phép. Khi đó cần sửa mô hình theo chính sách, không tìm cách cho một đường ghi đặc biệt lách constraint.
+Valid cases must also be tested. An overly strict constraint can block valid states such as an approved full discount or an open-ended validity interval if the business permits them. In that case, fix the model to match policy rather than letting a special write path bypass the constraint.
 
-## 15. Các câu hỏi cần chốt khi thiết kế
+## 15. Questions to finalize during design
 
-- Điều kiện có thực sự được quyết định từ một bản ghi hay phụ thuộc dữ liệu/lịch sử bên ngoài?
-- NULL, giá trị 0, giá trị âm và các mốc bằng nhau có ý nghĩa gì trong nghiệp vụ?
-- Trường bắt buộc đã có `NOT NULL` thay vì chỉ có phép so sánh chưa?
-- Kiểu số, độ chính xác, đơn vị và cách làm tròn có nhất quán từ Java đến database không?
-- Constraint chỉ kiểm tra hình dạng phê duyệt hay còn cần quyền và ràng buộc nội dung riêng?
-- Chuyển trạng thái có kiểm tra trạng thái nguồn, revision và chủ thể ở máy chủ không?
-- Ghi đồng thời, import và các đường batch có cùng giữ invariant không?
-- Ràng buộc đang được thực thi và dữ liệu cũ đã được xác minh đến đâu?
-- Lỗi được ánh xạ rõ ràng mà không lộ SQL hoặc dữ liệu nhạy cảm không?
-- Có đường đặc quyền nào được phép tắt hoặc bỏ qua constraint mà ứng dụng chưa tính đến không?
+- Can the condition truly be decided from a single record, or does it depend on external data/history?
+- What do NULL, zero, negative values, and equal boundaries mean in the business domain?
+- Do required fields have `NOT NULL` rather than relying only on comparison expressions?
+- Are numeric types, precision, units, and rounding consistent from Java to the database?
+- Does the constraint check only approval shape, or are separate authorization and content bindings needed?
+- Do state transitions verify source state, revision, and actor on the server?
+- Do concurrent writes, imports, and batch paths all preserve the invariant?
+- Are constraints actively enforced, and to what extent has legacy data been validated?
+- Are errors mapped clearly without exposing SQL or sensitive data?
+- Are there privileged paths allowed to disable or skip constraints that the application hasn't accounted for?
 
-Một `CHECK` hiệu quả diễn đạt một invariant cụ thể bằng điều kiện rõ ràng, kết hợp với kiểu dữ liệu và quy tắc NULL đúng. Khi đặt nó cùng quyền theo đối tượng, state machine và transaction phù hợp, hệ thống có thêm một rào chắn bền vững trước các đường ghi thiếu validation hoặc cố tình gửi dữ liệu sai.
+An effective `CHECK` expresses a concrete invariant with a clear condition, combined with proper data types and NULL rules. Paired with object-level authorization, a state machine, and appropriate transactions, it gives the system a durable barrier against write paths that lack validation or intentionally submit bad data.

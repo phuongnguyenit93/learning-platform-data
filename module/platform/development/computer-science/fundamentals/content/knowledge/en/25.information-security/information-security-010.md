@@ -1,103 +1,103 @@
-# Rò rỉ thông tin qua nhật ký, lỗi trả về và dữ liệu thử nghiệm
+# Information Leakage Through Logs, Error Responses, and Test Data
 
-> **Chương:** An toàn thông tin  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; liên hệ khái niệm với chương trình, hệ điều hành, mạng, cơ sở dữ liệu và tình huống thực tế.
+> **Chapter:** Information Security  
+> **Course Module:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations across computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to programs, operating systems, networks, databases, and real-world scenarios.
 
-Một ứng dụng có thể bảo vệ cơ sở dữ liệu bằng quyền truy cập chặt chẽ, sử dụng HTTPS và chỉ cho người dùng xem tài nguyên của chính họ — nhưng vẫn làm lộ thông tin khi lập trình viên viết:
+An application may lock down its database with strict access controls, enforce HTTPS, and restrict every user to viewing only their own records—yet still leak sensitive data when a developer writes:
 
 ~~~python
-# PHẢN VÍ DỤ: KHÔNG dùng trong production.
+# ANTI-PATTERN: NEVER use in production.
 logger.info("Request headers: %s", request_headers)
 logger.error("Login failed for %s with password=%s", email, password)
 ~~~
 
-Nếu `request_headers` có `Authorization: Bearer ...`, hai dòng log có thể tạo ra **bản sao credential** trong hệ thu thập nhật ký, công cụ theo dõi lỗi, backup và tệp export. Nguy cơ càng cao khi quyền xem log rộng hơn quyền xem bí mật gốc. Một API khác có thể gửi thẳng **stack trace và câu SQL** cho người dùng khi gặp lỗi; môi trường test có thể sử dụng **bản sao dữ liệu khách hàng thật** để kiểm thử. Ba con đường đó tạo thành một nhóm vấn đề có cùng bản chất:
+If `request_headers` contains `Authorization: Bearer ...`, those two log lines create **copies of credentials** inside log aggregators, error trackers, backups, and exports. The risk intensifies when log viewing permissions are broader than access to the original secrets. Similarly, an API might send raw **stack traces and SQL queries** back to clients on failure, or a test suite might rely on **copies of real customer records**. Those three paths form a single class of issues sharing the same root problem:
 
-**Thông tin vượt khỏi phạm vi được phép, thường qua một kênh vốn được tạo ra để hỗ trợ vận hành hoặc phát triển phần mềm.**
+**Information crosses outside its authorized boundary, often through a channel originally built to assist operations or software development.**
 
 ~~~text
-               NGUỒN DỮ LIỆU CẦN BẢO VỆ
-                 Tài khoản · Token · PII
-                  Thanh toán · Dữ liệu nội bộ
+               DATA SOURCES NEEDING PROTECTION
+                 Accounts · Tokens · PII
+                  Payments · Internal Data
                             |
               +-------------+-------------+
               |             |             |
               v             v             v
-          NHẬT KÝ      LỖI TRẢ VỀ     DEV / TEST
-        Access logs     Stack trace    DB copy/fixture
-        APM / trace     SQL details    Test report
-        Crash dumps     Debug pages    CI artifacts
+            LOGS      ERROR RESPONSES   DEV / TEST
+         Access logs    Stack traces   DB copy / fixture
+         APM / traces   SQL details    Test reports
+         Crash dumps    Debug pages    CI artifacts
               |             |             |
               +-------------+-------------+
                             |
-                   RÒ RỈ NGOÀI CHÍNH SÁCH
-               Hoặc làm lộ bí mật / cấu trúc / quyền
+                OUT-OF-POLICY DISCLOSURE
+             Exposes secrets / architecture / rights
                             |
-                   NGĂN NGỪA · PHÁT HIỆN
-                    ỨNG CỨU · KHẮC PHỤC
+                  PREVENTION · DETECTION
+                  RESPONSE · REMEDIATION
 ~~~
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao **log, error response, stack trace, crash dump, telemetry và test dataset** cũng là tài sản cần bảo vệ.
-- Nhận diện **secret, credential, token, thông tin cá nhân, dữ liệu tài chính, dữ liệu định danh gián tiếp và metadata nội bộ** có nguy cơ bị lộ.
-- Thiết kế **structured logging theo danh sách trường được phép**, giới hạn log level, log context, retention và quyền truy cập.
-- Phân biệt **redaction, masking, tokenization, hashing, pseudonymization, anonymization và dữ liệu tổng hợp**, biết giới hạn của từng kỹ thuật.
-- Tạo **hợp đồng trả lỗi** đủ dùng cho client nhưng không phơi bày stack trace, đường dẫn nội bộ, SQL hoặc secret.
-- Tránh làm lộ thông tin qua **URL/query string, HTTP headers, exception, APM, crash reports, test reports và CI artifacts**.
-- Thiết kế bộ dữ liệu test không phụ thuộc tùy tiện vào sản xuất và có **quy trình phê duyệt cho ngoại lệ**.
-- Viết ví dụ Python về logging an toàn, exception handling và kiểm tra việc secret không xuất hiện trong log/response.
-- Phân tích một sự cố thông tin đã bị ghi vào log, xây dựng phương án **khoanh vùng, thu hồi credential, điều tra và ngăn tái diễn**.
+- Explain why **logs, error responses, stack traces, crash dumps, telemetry, and test datasets** are assets requiring protection.
+- Identify **secrets, credentials, tokens, personal information, financial records, quasi-identifiers, and internal metadata** at risk of leakage.
+- Design **allowlist-based structured logging**, bounding log levels, log context, retention, and access permissions.
+- Distinguish **redaction, masking, tokenization, hashing, pseudonymization, anonymization, and synthetic data**, including each technique's limits.
+- Build **error response contracts** useful for clients without exposing stack traces, internal paths, SQL, or secrets.
+- Prevent leaks via **URLs/query strings, HTTP headers, exceptions, APM, crash reports, test reports, and CI artifacts**.
+- Design test datasets independent of live production records, with **formal approval workflows for exceptions**.
+- Write Python examples for safe logging, exception handling, and automated checks ensuring secrets stay out of logs and responses.
+- Triage an incident where secrets entered logs, building a plan to **contain exposure, revoke credentials, investigate, and prevent recurrence**.
 
-## 1. Nhìn vấn đề qua bộ ba CIA
+## 1. Viewing the Problem Through the CIA Triad
 
-Trong an toàn thông tin, bộ ba **CIA** gồm **Confidentiality (bí mật)**, **Integrity (toàn vẹn)** và **Availability (khả dụng)**. Bài này tập trung vào **bí mật**, nhưng hai thuộc tính còn lại vẫn quan trọng.
+In information security, the **CIA triad** stands for **Confidentiality, Integrity, and Availability**. This lesson focuses primarily on **confidentiality**, though the other two properties remain deeply affected.
 
-| Kênh rủi ro | Bí mật | Toàn vẹn | Khả dụng |
+| Risk Channel | Confidentiality | Integrity | Availability |
 |---|---|---|---|
-| Log chứa API key | Key bị người ngoài đọc | Key có thể cho phép hành động trái phép | Có thể cần thu hồi key và gián đoạn kết nối |
-| Lỗi trả về chứa SQL/schema | Lộ chi tiết nội bộ | Có thể hỗ trợ hành vi sửa dữ liệu trái phép | Lỗi lặp lại có thể làm tăng tải |
-| Test DB sao chép dữ liệu thật | Lộ thông tin cá nhân ở môi trường kém bảo vệ | Test thay nhầm dữ liệu thật hoặc bản sao | Test job gây quá tải dịch vụ |
-| Logger ghi toàn bộ payload | Tạo bản sao nhạy cảm | Có thể ghi log sai/thiếu ngữ cảnh | Tăng I/O, phí lưu và áp lực vận hành |
+| Logs containing API keys | Keys become readable by unauthorized staff/systems | Leaked keys can enable unauthorized modifications | Key revocation may disrupt live connections |
+| Error responses leaking SQL/schema | Internal architecture details exposed | Can assist unauthorized data-tampering attempts | Repeated errors can amplify load |
+| Test DB cloned from real data | Personal data exposed in less-protected environments | Tests accidentally alter live data or stale copies | Heavy test jobs overload shared infrastructure |
+| Logger dumping full payloads | Creates extra copies of sensitive data | Can record malformed or misleading context | Raises I/O, storage cost, and operational strain |
 
-**Không suy rằng mọi lỗi log tự động làm mất cả ba thuộc tính**. Hãy xác định tài sản, đường truy cập và hậu quả thực tế.
+**Do not assume every logging flaw destroys all three properties automatically.** Identify the exact assets, access paths, and realistic consequences.
 
-### 1.1. Vụ lộ thông tin không nhất thiết bắt đầu ở database
+### 1.1. A Data Leak Does Not Have to Start at the Database
 
-Giả sử `user_accounts` chỉ cho phép Authentication Service đọc email và password verifier. Một câu log tại dịch vụ này có thể **sao chép email và request payload** sang công cụ tập trung mà nhiều nhân viên vận hành được xem. Ranh giới kiểm soát DB không còn bảo vệ đầy đủ **bản sao đã đi ra ngoài**.
+Suppose `user_accounts` grants only the Authentication Service read access to emails and password verifiers. One careless log call inside that service can **copy emails and request payloads** into a centralized logging cluster viewable by dozens of operators. Database access controls no longer protect the **copies that left the boundary**.
 
-### 1.2. Bí mật ngoài phạm vi cho phép khác với lỗi hiển thị đơn thuần
+### 1.2. Leaked Secrets Differ from Ordinary Display Bugs
 
-Việc in `request_id` ngẫu nhiên vào log thường được phép theo chính sách; việc in **session token** cùng `request_id` có thể chuyển một công cụ debug thành nơi cấp quyền truy cập trái phép. Rủi ro phụ thuộc **dữ liệu nào, ai đọc được, trong bao lâu và quyền dữ liệu đó trao**.
+Logging a random `request_id` is usually safe under policy; logging a **session token** alongside `request_id` turns a debugging tool into an unauthorized access vector. Risk depends on **which data leaked, who can read it, for how long, and what powers that data carries**.
 
-### 1.3. Tiêu chí an toàn là dòng dữ liệu
+### 1.3. Safety Follows the Data Flow
 
-Hãy hỏi:
+Ask:
 
-1. **Nguồn:** dữ liệu bắt đầu ở đâu, độ nhạy ra sao?
-2. **Điểm sao chép:** logger, exception, telemetry, test setup nào tạo bản sao?
-3. **Đích:** file, collector, SaaS, CI artifact, email, chat hay backup?
-4. **Quyền:** ai có thể đọc bản sao, bao gồm service account và bên thứ ba?
-5. **Thời gian:** bao lâu mới bị xóa, bản sao lưu tồn tại bao lâu?
-6. **Ứng cứu:** nếu phát hiện lộ, có truy vết và thu hồi được không?
+1. **Source:** Where does the data originate, and how sensitive is it?
+2. **Copy points:** Which logger, exception handler, telemetry SDK, or test harness duplicates it?
+3. **Destination:** Local files, collectors, SaaS platforms, CI artifacts, emails, chat, or backups?
+4. **Access:** Who can read those copies, including service accounts and external vendors?
+5. **Lifetime:** How long before deletion, and how long do backups persist?
+6. **Response:** If leaked, can exposure be traced and credentials revoked?
 
-## 2. Ba bề mặt rò rỉ chính
+## 2. Three Primary Leakage Surfaces
 
-### 2.1. Nhật ký và telemetry
+### 2.1. Logs and Telemetry
 
-Nhật ký (*logs*) được tạo để ghi sự kiện của chương trình. Telemetry còn gồm **metrics, traces, profiler, event analytics, crash reports** và dữ liệu chẩn đoán khác. Chúng có thể bị:
+Logs capture program events. Telemetry spans **metrics, traces, profilers, event analytics, crash reports**, and diagnostic streams. Common leakage pitfalls include:
 
-- Ghi trực tiếp secret từ request, cấu hình, biến môi trường.
-- Tự động thu thập request body/headers khi debug.
-- Sao chép sang bên cung cấp quan sát hệ thống.
-- Export tới báo cáo, tệp CSV hoặc ticket hỗ trợ.
-- Lưu lâu hơn dữ liệu gốc cần thiết.
+- Directly printing secrets from requests, configs, or environment variables.
+- Auto-capturing full HTTP headers or request bodies during debugging.
+- Shipping sensitive data to external observability vendors.
+- Exporting raw logs into reports, CSVs, or support tickets.
+- Retaining logs longer than the source business data warrants.
 
-### 2.2. Phản hồi lỗi cho client
+### 2.2. Client Error Responses
 
-Khi ứng dụng gặp exception, một framework có thể in:
+On an unhandled exception, a misconfigured framework might emit:
 
 ~~~text
 Internal Server Error
@@ -107,13 +107,13 @@ Traceback ...
   internal_host: db-primary.internal
 ~~~
 
-Đây là **mẫu lỗi giả định**, không phải kết quả từ hệ thống nào. Nó cung cấp thông tin kỹ thuật cho người nhận không nhất thiết được phép biết. Production nên **tách thông báo cho client** khỏi thông tin chẩn đoán nội bộ.
+This is an **illustrative synthetic example**, not output from any live system. It hands technical internals to recipients not authorized to see them. Production systems must **separate client-facing messages** from internal diagnostic data.
 
-### 2.3. Dữ liệu dùng để phát triển và kiểm thử
+### 2.3. Data Used for Development and Testing
 
-Đội dự án có thể muốn dùng production data để tái hiện lỗi hiếm, tạo fixture hoặc kiểm tra migration. Nếu dữ liệu thật được copy sang laptop, CI, staging, notebook hoặc tệp đính kèm thì **đường truy cập mới** cũng cần kiểm soát. Môi trường mang nhãn “test” không làm dữ liệu thật **tự động mất tính nhạy cảm**.
+Teams often want production data to reproduce rare bugs, craft fixtures, or validate migrations. Copying real data onto laptops, CI runners, staging clusters, notebooks, or ticket attachments opens **new access paths** requiring strict controls. Labeling an environment "test" does not make real user data **less sensitive**.
 
-### 2.4. Một dữ liệu đi qua nhiều bề mặt
+### 2.4. One Piece of Data Crossing Many Surfaces
 
 ~~~text
 HTTP Authorization header
@@ -126,56 +126,56 @@ HTTP Authorization header
    |
    +--> CI integration-test captured request
    |
-   +--> ticket support được copy log
+   +--> support ticket with pasted logs
 ~~~
 
-**Một lần ghi sai có thể được nhân bản** qua nhiều hệ thống. Cách xử lý nên bắt đầu từ **ngăn phát sinh** rồi tiếp tục đến **quản lý bản sao đã tồn tại**.
+**A single bad log statement replicates across systems.** Remediation must start by **stopping generation** and continue through **containing existing copies**.
 
-## 3. Những loại thông tin không nên ghi lộ ra kênh chung
+## 3. Types of Information That Should Not Leak into General Channels
 
-Không chỉ mật khẩu mới nhạy cảm.
+Passwords are far from the only sensitive category.
 
-| Nhóm dữ liệu | Ví dụ | Vì sao cần cân nhắc |
+| Data Class | Examples | Why Careful Handling Is Required |
 |---|---|---|
-| Mật khẩu và mã xác thực | Password, OTP, recovery code | Có thể cho phép chiếm tài khoản |
-| Access/session token | Bearer token, cookie phiên | Có thể trao quyền trực tiếp |
-| Khóa mật mã | Private key, symmetric key, seed | Có thể làm mất bí mật/chữ ký |
-| Credential hệ thống | API key, DB password, cloud credential | Quyền đọc/sửa/xóa dữ liệu hoặc hạ tầng |
-| Thông tin định danh | Email, số điện thoại, địa chỉ, ID | Privacy, lừa đảo hoặc liên kết dữ liệu |
-| Dữ liệu tài chính | Thông tin thẻ, tài khoản, giao dịch | Thiệt hại tài chính/nghĩa vụ bảo vệ |
-| Dữ liệu chuyên biệt nhạy cảm | Hồ sơ y tế, học tập, nhân sự | Tác động lớn đến người liên quan |
-| Metadata nội bộ | Host, topology, đường dẫn, schema | Có thể hỗ trợ suy luận hệ thống |
-| Business secret | Giá nội bộ, thuật toán, tài liệu chưa công bố | Tác động kinh doanh |
-| Định danh gián tiếp | IP, device ID, timestamps, location | Có thể liên kết/tái định danh |
+| Passwords and auth codes | Passwords, OTPs, recovery codes | Enable direct account takeover |
+| Access / session tokens | Bearer tokens, session cookies | Grant immediate authenticated access |
+| Cryptographic keys | Private keys, symmetric keys, seeds | Compromise confidentiality or signatures |
+| System credentials | API keys, DB passwords, cloud keys | Grant access to data or infrastructure |
+| Direct identifiers | Email, phone, physical address, national ID | Privacy, phishing, or cross-dataset linking |
+| Financial records | Card numbers, bank accounts, transactions | Financial harm and compliance obligations |
+| Sensitive domain records | Medical, academic, HR files | Severe personal harm to individuals |
+| Internal metadata | Hostnames, topology, file paths, schemas | Assists system reconnaissance |
+| Business secrets | Internal pricing, algorithms, unreleased docs | Commercial harm |
+| Indirect identifiers | IPs, device IDs, timestamps, locations | Can correlate and re-identify individuals |
 
-### 3.1. Giá trị được mã hóa hoặc hash vẫn có thể nhạy cảm
+### 3.1. Encrypted or Hashed Values Can Still Be Sensitive
 
-Một password hash/verifier, khóa public/private, token đã che một phần hoặc địa chỉ email đã hash vẫn có thể cần hạn chế truy cập. Hash deterministic trên dữ liệu **có miền nhỏ** có thể bị thử đoán hoặc liên kết giữa nhiều dataset; không tự gọi mọi chuỗi hash là dữ liệu vô danh.
+A password verifier hash, cryptographic key, partially masked token, or hashed email address may still require strict access control. Deterministic hashes over **small domains** invite dictionary guessing or linking across datasets; never label arbitrary hashed strings anonymous.
 
-### 3.2. Biến môi trường và cấu hình
+### 3.2. Environment Variables and Configuration
 
-`DATABASE_URL`, `CLOUD_API_KEY` hoặc cấu hình đăng nhập có thể chứa secret. Debug bằng cách **in toàn bộ environment/config** là phản ví dụ rủi ro, kể cả khi đoạn code nằm trong lệnh thử nghiệm ngắn.
+`DATABASE_URL`, `CLOUD_API_KEY`, or auth settings routinely hold secrets. Debugging by **printing the entire environment or config object** is a dangerous anti-pattern—even in temporary scripts.
 
-### 3.3. “Thông tin ít nhạy cảm” có thể trở nên nhạy khi kết hợp
+### 3.3. "Low-Sensitivity Fields" Become Sensitive Together
 
-Một IP đơn lẻ, lịch làm việc hoặc mã học viên có thể không đủ định danh. Khi ghép IP + timestamp + course ID + thiết bị, dataset có thể liên kết được với một người cụ thể. Xem **bối cảnh tổng hợp** thay vì đánh giá riêng từng field.
+A single IP address, schedule timestamp, or student number alone might not identify someone. Combining IP + timestamp + course ID + device fingerprint can pinpoint an individual. Evaluate **combined datasets**, not individual fields in isolation.
 
-### 3.4. Phân loại theo mục đích và người được quyền
+### 3.4. Classify by Purpose and Authorized Audience
 
-Một email liên hệ công khai của doanh nghiệp khác với email cá nhân của học viên; một request ID được dùng cho hỗ trợ vận hành khác với bearer token. Nên phân loại theo **nội dung, khả năng gây hại, mục đích và chính sách**, không chỉ dựa vào tên field hoặc đuôi file.
+A public corporate contact email differs from a student's private email; an operational correlation request ID differs from a bearer token. Classify data by **content, potential harm, purpose, and policy**, rather than solely by field name or file extension.
 
-## 4. Ranh giới tin cậy của một luồng logging
+## 4. Trust Boundaries of a Logging Pipeline
 
 ~~~text
-[Người dùng / trình duyệt]
+[User / browser]
         |
-        | HTTP request chứa dữ liệu user tự nhập
+        | HTTP request with user-controlled inputs
         v
 [Edge proxy / API gateway]
         |        \
         |         +--> [Edge logs]
         v
-[Ứng dụng] ----------------> [App logs / tracer / profiler]
+[Application] -------------> [App logs / tracer / profiler]
         |                           |
         v                           v
 [Database]                     [Collector / SaaS]
@@ -184,37 +184,37 @@ Một email liên hệ công khai của doanh nghiệp khác với email cá nh�
 [Backup]                       [Retention / export]
 ~~~
 
-Điểm lưu log thường có **tập người dùng và chính sách truy cập khác** với database chính. Vì vậy cần đánh giá log như một **data store riêng**.
+Log storage typically has a **different user base and permission model** from the primary database. Treat logging infrastructure as a **distinct data store**.
 
-### 4.1. Các collector và agent có quyền rộng
+### 4.1. Collectors and Host Agents Wield Broad Access
 
-Một collector chạy trên host có thể đọc stdout, file log, process metadata hoặc environment tùy cấu hình. Đó là một quyền truy cập có giá trị; nên giới hạn **nguồn đọc, đích gửi, identity, quyền cấu hình và khả năng truy xuất**.
+A host collector may read stdout, log files, process metadata, or environment variables depending on config. Because that access is privileged, restrict **read sources, target sinks, agent identities, config edit rights, and query permissions**.
 
-### 4.2. Client-controlled strings có thể xuất hiện trong log
+### 4.2. Client-Controlled Strings Entering Logs
 
-`User-Agent`, `Referer`, đường dẫn URL, query, tên file upload hoặc dữ liệu form thường đến từ client. Không coi chúng là “đã tin cậy” chỉ vì được xuất vào log. Cần giới hạn **kích thước, encoding, format và cách hiển thị** để tránh làm sai cấu trúc log hoặc chèn nội dung ngoài dự kiến.
+`User-Agent`, `Referer`, URL paths, query strings, uploaded filenames, and form inputs originate from clients. Never treat them as trustworthy simply because they sit inside logs. Constrain **length, encoding, formatting, and rendering** to prevent breaking log structure or injecting forged entries.
 
-### 4.3. Hệ thống bên thứ ba là một đích xử lý dữ liệu
+### 4.3. Third-Party Systems Are Data Destinations
 
-Gửi stack traces tới một dịch vụ theo dõi lỗi có thể đưa **PII hoặc credential** tới nhà cung cấp. Cần xem **phạm vi dữ liệu gửi, vị trí lưu, quyền truy cập, retention, hợp đồng và khả năng xóa**, không chỉ xem công cụ đó có hỗ trợ HTTPS.
+Shipping stack traces to an external error tracker can export **PII or credentials** to that vendor. Evaluate **what data leaves, storage regions, access controls, retention, legal contracts, and deletion mechanisms**—not merely whether the upload uses HTTPS.
 
-## 5. Logging để làm gì, và cần giữ tối thiểu những gì?
+## 5. Why Do We Log, and What Is the Minimal Data Needed?
 
-Nhật ký hữu ích để **điều tra lỗi, giám sát, truy vết giao dịch và chứng minh hoạt động**. Việc log quá ít có thể làm khó phát hiện sự cố; log quá nhiều có thể tạo kho dữ liệu riêng tư khổng lồ. Cần cân bằng hai nhu cầu đó với thiết kế **theo mục đích**.
+Logs exist to **debug failures, monitor health, trace transactions, and maintain audit trails**. Logging too little hampers incident response; logging everything builds a sprawling shadow repository of private data. Balance both goals through **purpose-driven design**.
 
-### 5.1. Mẫu câu hỏi trước khi thêm một trường
+### 5.1. Questions to Ask Before Adding a Field
 
-1. Trường này phục vụ **câu hỏi điều tra cụ thể** nào?
-2. Có thể dùng **mã định danh hoặc phân loại** thay vì giá trị thô không?
-3. Ai cần xem, trong bao lâu, ở môi trường nào?
-4. Giá trị có thể bị khách hàng tự kiểm soát hoặc chèn nội dung không?
-5. Khi một credential đổi hoặc user yêu cầu xóa theo chính sách, log cần xử lý ra sao?
+1. What **specific diagnostic question** does this field answer?
+2. Can an **opaque identifier or enum category** replace the raw value?
+3. Who needs access, for how long, and in which environments?
+4. Is the value user-controlled or prone to log injection?
+5. When a credential rotates or a user requests deletion, how does log retention respond?
 
-Nếu không có mục đích đủ rõ, **đừng ghi dữ liệu nhạy cảm theo mặc định**.
+Without a concrete justification, **do not capture sensitive values by default**.
 
-### 5.2. Sự kiện có cấu trúc
+### 5.2. Structured Events
 
-Thay vì in toàn bộ HTTP request:
+Instead of dumping a full HTTP request:
 
 ~~~text
 2026-11-29T09:00:00Z POST /orders status=503
@@ -223,55 +223,55 @@ duration_ms=240
 error_code=UPSTREAM_UNAVAILABLE
 ~~~
 
-Giá trị và timestamp ở đây **giả định**. Chúng minh họa cách ghi **loại sự kiện, mã chẩn đoán và thời gian** mà không cần lưu body chứa thông tin thanh toán.
+These timestamps and values are **illustrative**. They capture **event type, diagnostic code, and timing** without recording payment payloads.
 
-### 5.3. Phân biệt logs, metrics, traces
+### 5.3. Distinguishing Logs, Metrics, and Traces
 
-| Loại | Mục tiêu chính | Rủi ro riêng tư |
+| Signal Type | Primary Purpose | Privacy / Leakage Risk |
 |---|---|---|
-| **Log event** | Chi tiết một sự kiện theo schema | Có thể chứa payload/secret trong message |
-| **Metric** | Số đếm, tỷ lệ, latency, tài nguyên | Nhãn có độ phân biệt cao có thể lộ ID cá nhân |
-| **Trace/span** | Dòng thời gian qua các service | Span attributes có thể lộ URL/query, token |
-| **Crash dump** | Trạng thái bộ nhớ khi lỗi | Có thể chứa dữ liệu plaintext/credential |
-| **Profiler** | Phân bổ CPU/RAM/stack | Có thể chứa tên hàm, object/stack và metadata nhạy cảm |
+| **Log event** | Schema-bound event details | Message strings may include raw payloads/secrets |
+| **Metric** | Counters, rates, latencies, resources | High-cardinality labels can leak personal IDs |
+| **Trace / span** | Cross-service timing timelines | Span attributes may capture full URLs, queries, or tokens |
+| **Crash dump** | Process memory snapshot on failure | Memory contains plaintext payloads and credentials |
+| **Profiler** | CPU/RAM/call-stack samples | Can reveal function names, objects, stacks, and metadata |
 
-**Metrics không tự an toàn hơn log** nếu một label dùng `email`, `user_id` hoặc raw URL chứa token, vừa gây rủi ro bí mật vừa tăng *cardinality*.
+**Metrics are not automatically safer than logs** if labels embed `email`, `user_id`, or raw URLs holding tokens—both leaking privacy and blowing up *cardinality*.
 
-### 5.4. Severity và phạm vi log
+### 5.4. Severity Levels vs. Sensitivity
 
-- **DEBUG:** rất chi tiết, chỉ bật khi có mục đích và bảo vệ thích hợp.
-- **INFO:** sự kiện hoạt động thường xuyên, nên tránh dữ liệu không cần.
-- **WARNING:** hành vi đáng chú ý nhưng hệ vẫn xử lý.
-- **ERROR:** lỗi thao tác/cấu phần cần điều tra.
-- **CRITICAL:** tình huống nghiêm trọng cần ứng cứu theo chính sách.
+- **DEBUG:** highly verbose; enable intentionally with strict safeguards.
+- **INFO:** routine operational events; avoid unneeded details.
+- **WARNING:** notable conditions the system handled gracefully.
+- **ERROR:** failed operations or components requiring investigation.
+- **CRITICAL:** severe incidents demanding immediate response.
 
-Độ nhạy của dữ liệu **không phụ thuộc log level**. In một access token ở `ERROR` vẫn rủi ro; chỉ đổi sang `DEBUG` không làm token an toàn.
+Data sensitivity **does not change with log level**. Printing an access token at `ERROR` is risky, and downgrading it to `DEBUG` does not make it safe.
 
-### 5.5. Không log mỗi request body
+### 5.5. Never Log Every Request Body
 
-Request body có thể chứa password, câu trả lời bài thi, nội dung riêng, thông tin thanh toán hoặc tệp. Ưu tiên một **schema log đã được duyệt**, ví dụ method, route template, status, duration, request ID và **error code**, không lưu nguyên body theo mặc định.
+Request bodies carry passwords, exam answers, private notes, payment details, or uploaded files. Emit an **approved logging schema**—method, route template, status, duration, request ID, and categorized **error code**—never raw bodies by default.
 
-### 5.6. Route template thay cho URL đầy đủ
+### 5.6. Route Templates Instead of Full URLs
 
-Thay vì log:
+Rather than logging:
 
 ~~~text
 GET /password-reset?token=secret-value
 ~~~
 
-ghi một route đã chuẩn hóa:
+record a normalized template:
 
 ~~~text
 method=GET route=/password-reset status=400 request_id=req-123
 ~~~
 
-**Quan trọng:** thiết kế tốt hơn là **không gửi token nhạy cảm trong query string nếu có lựa chọn kiến trúc phù hợp**. Nhưng một số luồng recovery có link chứa token; khi đó cần giảm phạm vi lưu/log/truyền qua `Referer`, hạn ngắn, dùng một lần và chính sách riêng.
+**Important:** better architecture **avoids putting sensitive tokens in query strings whenever feasible**. Where legacy recovery links require query tokens, minimize capture/logging/`Referer` leakage, keep TTLs short, enforce single-use rules, and apply strict handling policies.
 
-## 6. Những vị trí vô tình log secret
+## 6. Common Places Secrets Slip into Logs Accidentally
 
-### 6.1. HTTP request và response headers
+### 6.1. HTTP Request and Response Headers
 
-Các trường cần đặc biệt xem xét:
+Pay special attention to:
 
 ~~~text
 Authorization: Bearer <secret>
@@ -281,39 +281,39 @@ X-API-Key: <secret>
 Proxy-Authorization: <secret>
 ~~~
 
-Tên header chỉ là ví dụ. Có hệ thống sử dụng **tên header custom** cho credential, nên **danh sách denylist không thể chắc chắn bao phủ mọi secret**.
+Header names vary across products. Systems frequently invent **custom credential headers**, meaning **denylists can never guarantee coverage of every secret header**.
 
-### 6.2. Query strings
+### 6.2. Query Strings
 
-URL xuất hiện trong:
+URLs appear in:
 
 - Web server access logs.
-- Browser history.
-- Proxy/CDN logs.
-- Analytics.
-- Đường redirect hoặc `Referer` trong một số tình huống.
-- Screenshot và hỗ trợ kỹ thuật.
+- Browser histories.
+- Proxy and CDN logs.
+- Analytics pipelines.
+- Redirect targets and `Referer` headers.
+- Screenshots and support requests.
 
-Kể cả HTTPS, endpoint sau khi giải mã có thể **ghi URL vào log**. Vì vậy không nên coi query string là nơi kín đáo để đặt mật khẩu hay API key.
+Even over HTTPS, endpoints decrypt and often **log full request URLs**. Never treat query parameters as confidential storage for passwords or API keys.
 
-### 6.3. Database errors
+### 6.3. Database Errors
 
-Một driver có thể đưa SQL, tên bảng, giá trị tham số hoặc connection string vào exception. Log thẳng `str(exc)` có thể tạo lộ tùy loại lỗi và driver. Đặc biệt rủi ro là **gắn raw parameters/DSN có mật khẩu** trong thông báo:
+Drivers may embed SQL statements, table names, bind parameters, or connection strings inside exceptions. Logging raw `str(exc)` can expose internals depending on driver behavior. Especially hazardous is logging **raw parameters or DSNs holding passwords**:
 
 ~~~python
-# PHẢN VÍ DỤ:
+# ANTI-PATTERN:
 logger.exception("Query failed: %s params=%s dsn=%s", sql, params, dsn)
 ~~~
 
-Thay vào đó, ghi **tên thao tác, loại lỗi đã phân loại, request ID** và metadata được phép. Thông tin cực chi tiết nếu thật sự cần phải có **kênh chẩn đoán riêng, kiểm soát và thời hạn**.
+Instead, log **operation name, categorized error type, request ID**, and approved metadata. Deep diagnostics, when truly needed, belong in **restricted, time-bounded diagnostic channels**.
 
-### 6.4. Exceptions và stack traces
+### 6.4. Exceptions and Stack Traces
 
-`logger.exception(...)` thường ghi traceback. Traceback có thể chứa **tên file, đường dẫn, tên hàm và thông báo exception**; một số framework/error reporter còn thu thập **local variables**. Cần xem cấu hình từng công cụ và **không đưa toàn bộ locals** vào hệ observability mặc định.
+`logger.exception(...)` prints tracebacks containing **filenames, directory paths, function names, and exception strings**; some error reporters also capture **local variables**. Audit SDK defaults and **disable automatic local-variable capture** in standard observability streams.
 
-### 6.5. Debug dump và object representation
+### 6.5. Debug Dumps and Object Representations
 
-Các kiểu object có thể tự biểu diễn toàn bộ trường:
+Composite objects may render all fields automatically:
 
 ~~~python
 from dataclasses import dataclass
@@ -324,37 +324,37 @@ class LoginPayload:
     password: str
 
 payload = LoginPayload("demo@example.test", "secret-for-demo")
-# PHẢN VÍ DỤ: logger.info("payload=%r", payload)
+# ANTI-PATTERN: logger.info("payload=%r", payload)
 ~~~
 
-`dataclass` mặc định tạo `repr` gồm cả các trường, nên `%r` có thể lộ mật khẩu. Thiết kế object hiển thị phù hợp chỉ giúp giảm **một** đường rò rỉ; không thay logging policy cho mọi object.
+Default `dataclass` `repr` outputs every field, so `%r` exposes the password. Customizing `repr` helps block **one** leakage vector, yet cannot replace disciplined logging policies across objects.
 
-### 6.6. Log injection và ký tự điều khiển
+### 6.6. Log Injection and Control Characters
 
-Nếu message chứa `\\n`, carriage return hoặc ký tự điều khiển do caller đặt, một định dạng text log không escape đúng có thể bị **chia thành nhiều dòng giả**, làm sai công cụ phân tích. Dùng **structured logging với serialization chuẩn, giới hạn độ dài, encoding rõ**, và không cho người dùng điều khiển tên trường quan trọng.
+If a message includes `\n`, carriage returns, or control characters injected by callers, unescaped text logs split into **forged log lines**, misleading parsers and analysts. Use **structured JSON/field serialization, length caps, and strict encoding**, never letting users inject control keys.
 
-### 6.7. Connection string / environment
+### 6.7. Connection Strings and Environment Variables
 
-Một lỗi kết nối có thể in URL chứa username/password. Không log toàn bộ `os.environ`, argv hoặc DSN khi chưa được lọc. Credential có thể nằm trong **biến môi trường, file cấu hình và bộ nhớ**, nên hạn chế cả crash dumps.
+Connection failures sometimes print full URLs carrying embedded credentials. Never dump `os.environ`, CLI `argv`, or unredacted DSNs. Because credentials reside in **environment variables, config files, and heap memory**, lock down crash dumps too.
 
-### 6.8. Trace baggage và span attributes
+### 6.8. Trace Baggage and Span Attributes
 
-Các header/cơ chế propagation cho tracing có thể mang metadata qua nhiều service. Không đặt **raw token, email hoặc địa chỉ** vào baggage; nếu cho client cung cấp trace ID, phải kiểm soát **nguồn tin cậy, định dạng, độ dài và ảnh hưởng tới log correlation**.
+Distributed tracing propagation headers carry context across services. Never inject **raw tokens, emails, or addresses** into baggage; if accepting client trace IDs, validate **source trust, syntax, length, and correlation impact**.
 
-### 6.9. Sự khác biệt giữa log và audit
+### 6.9. Application Logs vs. Audit Logs
 
-**Application log** chủ yếu phục vụ debug/operation; **audit log** phục vụ truy vết những hành động quan trọng như đổi quyền hoặc thao tác tài chính. Audit cần có **đối tượng, hành động, kết quả và tính toàn vẹn bằng chứng**, nhưng vẫn không cần ghi mật khẩu hay toàn bộ payload nhạy cảm.
+**Application logs** support debugging and operations; **audit logs** record accountable events such as permission edits or financial changes. Audit trails need **actor, action, target, outcome, and tamper resistance**, yet still must omit passwords and unneeded sensitive payloads.
 
-## 7. Thiết kế structured logging theo danh sách trường được phép
+## 7. Designing Allowlist-Based Structured Logging
 
-**Allowlist logging** bắt đầu từ những trường đã được phê duyệt, thay vì ghi mọi thứ rồi hy vọng lọc hết. Đây là điểm khác nhau căn bản giữa:
+**Allowlist logging** starts strictly from approved fields rather than dumping everything and hoping a filter catches secrets. The core contrast:
 
 ~~~text
-Không nên:
+Avoid:
   log(all_request_fields)
-  sau đó xóa vài tên trường đã biết
+  then strip a few known field names
 
-Nên:
+Prefer:
   log({
      event,
      request_id,
@@ -365,43 +365,43 @@ Nên:
   })
 ~~~
 
-### 7.1. Một schema có ranh giới rõ
+### 7.1. A Well-Bounded Schema
 
-| Trường | Dữ liệu mong muốn | Lưu ý |
+| Field | Expected Content | Notes |
 |---|---|---|
-| `event` | Tên sự kiện cố định | Không nhận event name tùy ý từ client |
-| `request_id` | ID tương quan được kiểm soát | Giới hạn độ dài/format |
-| `route` | Route template như `/users/{id}` | Không đưa ID/email/query thô vào route |
-| `status` | Mã status | Không cần toàn body |
-| `duration_ms` | Thời lượng đã đo | Tránh dữ liệu nhạy qua labels |
-| `error_code` | Enum nội bộ đã phân loại | Không nhét raw exception string |
-| `component` | Tên service đã định nghĩa | Tránh secret trong config string |
+| `event` | Fixed canonical event name | Never take arbitrary event names from clients |
+| `request_id` | Controlled correlation ID | Enforce strict length and format |
+| `route` | Route template like `/users/{id}` | Keep raw IDs, emails, and queries out |
+| `status` | Numeric status code | Omit full response body |
+| `duration_ms` | Measured latency | Avoid personal data in tags |
+| `error_code` | Internal categorized enum | Never embed raw exception strings |
+| `component` | Defined service name | Avoid config/connection strings |
 
-### 7.2. Không dùng “hash mọi ID” như giải pháp chung
+### 7.2. Do Not Rely on "Hash Every ID" as a Universal Cure
 
-Một định danh hash ổn định vẫn có thể **liên kết các sự kiện của cùng một người**. Nếu input có không gian nhỏ, hash không đủ chống đoán. Khi cần giảm khả năng liên kết, xem **sampling, ID ngắn hạn, scope theo phiên, HMAC với khóa được quản lý hoặc aggregation** theo threat model. Bất kỳ kỹ thuật nào cũng phải xét mục đích điều tra, privacy và retention.
+A stable hashed identifier still **links all actions of the same individual**. Small input domains also leave hashes vulnerable to brute-force matching. When linkage must drop, consider **sampling, short-lived IDs, session-scoped IDs, key-managed HMACs, or aggregation** aligned with threat models, privacy mandates, and retention.
 
-### 7.3. Log event như một API contract
+### 7.3. Treat Log Events as API Contracts
 
-Định nghĩa schema rõ giúp:
+Explicit log schemas:
 
-- Ngăn field mới vô tình chứa PII.
-- Tạo test kiểm tra trường và kiểu.
-- Quản lý thay đổi khi service khác đọc log.
-- Tạo quyền/sự kiện audit phù hợp.
-- Giữ dashboard/alert ổn định khi ứng dụng nâng cấp.
+- Stop new fields from sneaking PII into logs unnoticed.
+- Enable automated schema and type assertions in tests.
+- Govern breaking changes when downstream consumers parse logs.
+- Support accurate RBAC and audit classifications.
+- Keep dashboards and alerts stable across releases.
 
-Không nên cho mỗi lập trình viên tự thêm raw payload dưới cùng một khóa `details` không có quy tắc.
+Avoid letting developers shove arbitrary raw dictionaries into an unvalidated `details` bag.
 
-### 7.4. Sampling không chữa được leak
+### 7.4. Sampling Does Not Fix Leaks
 
-Sampling 1% có thể giảm lượng log, nhưng **1% secret bị ghi vẫn là một sự cố tiềm tàng**. Cần ngăn hoặc chuyển đổi dữ liệu nhạy cảm trước khi sampling/ghi, tùy kiến trúc.
+Sampling 1% lowers log volume, yet **1% of leaked secrets remains a security incident**. Prevent or transform sensitive fields prior to sampling and emission.
 
-## 8. Ví dụ Python: log sự kiện an toàn theo hợp đồng
+## 8. Python Example: Contract-Safe Event Logging
 
-Đây là ví dụ **Python 3** sử dụng thư viện chuẩn. Mục tiêu là dạy cách **chỉ xuất những trường đã định nghĩa**; không phải một logging framework hoàn chỉnh.
+This **Python 3** standard-library example shows how to **emit strictly allowlisted fields**; it is illustrative rather than a full logging framework.
 
-### 8.1. Module logging tối giản
+### 8.1. Minimal Logging Module
 
 ~~~python
 import json
@@ -428,7 +428,7 @@ ALLOWED_ERROR_CODES = frozenset({
 
 
 def new_request_id() -> str:
-    # Sinh ở boundary tin cậy, không lấy nguyên chuỗi user tự cung cấp.
+    # Generate at trusted boundary rather than accepting raw user strings.
     return str(uuid.uuid4())
 
 
@@ -468,15 +468,15 @@ def log_http_event(
     logger.info(json.dumps(record, ensure_ascii=False, sort_keys=True))
 ~~~
 
-Hàm này **không nhận password, token, request body hoặc raw URL**, nên các giá trị đó không bị đưa trực tiếp qua chính API log này. Tuy nhiên:
+This function **never accepts passwords, tokens, request bodies, or raw URLs**, closing direct injection via this logging API. Keep in mind:
 
-- Những đoạn code **khác** vẫn có thể log secret.
-- Python logging handler/formatter có thể thêm metadata ngoài `record`.
-- `uuid.UUID(request_id)` chỉ kiểm tra format, **không chứng minh nguồn ID đáng tin**; ID phải được tạo hoặc chuẩn hóa ở boundary.
-- Route mới cần được thêm vào **allowlist có review**.
-- Nếu ứng dụng có thông tin user, **không tự thêm user ID** chỉ vì hữu ích cho debug.
+- **Other** code paths can still log secrets directly.
+- Python handlers or formatters may attach extra fields outside `record`.
+- `uuid.UUID(request_id)` validates syntax only, **not provenance**; generate or normalize IDs at trusted boundaries.
+- New routes require reviewed updates to the **allowlist**.
+- Do not casually add user IDs simply because debugging feels easier.
 
-### 8.2. Cách sử dụng
+### 8.2. Usage Example
 
 ~~~python
 logger = logging.getLogger("learning_platform.api")
@@ -493,62 +493,62 @@ log_http_event(
 )
 ~~~
 
-Điểm hay của **route template** là `/orders/{id}` không cần tiết lộ mã đơn hay query string, đồng thời tránh metric cardinality quá lớn.
+Using **route template** `/orders/{id}` avoids leaking order numbers or query strings while keeping metric cardinality bounded.
 
-### 8.3. Đặt guard ở nhiều chỗ
+### 8.3. Guard Across Multiple Pipeline Stages
 
-Một ứng dụng lớn nên kiểm tra:
+Large systems verify:
 
-1. **Call sites:** API logging được thiết kế theo schema.
-2. **Middleware/SDK:** không mặc định capture body/headers nhạy cảm.
-3. **Collector:** có kiểm tra/lọc lại trước khi chuyển hệ.
-4. **Storage:** phân quyền, retention, audit.
-5. **CI tests:** fail khi xuất secret canary hoặc field ngoài schema.
+1. **Call sites:** logging APIs enforce explicit schemas.
+2. **Middleware / SDKs:** auto-capture of sensitive bodies/headers is off by default.
+3. **Collectors:** secondary scrubbing rules catch accidental leaks before forwarding.
+4. **Storage:** strict permissions, retention, and audits govern log stores.
+5. **CI tests:** builds fail if secret canaries or unapproved fields surface.
 
-**Redaction tại collector không sửa được bản log thô đã ghi ra file trước collector**. Phòng vệ nhiều lớp phải xem cả **đường lưu gốc**.
+**Scrubbing at the collector never cleans raw log files already written on disk upstream.** Defense in depth must protect the **initial emission path** too.
 
-## 9. Redaction, masking và các chiến lược giảm lộ dữ liệu
+## 9. Redaction, Masking, and Data-Minimization Strategies
 
-Các thuật ngữ thường được dùng lẫn nhau, nhưng khả năng bảo vệ khác nhau.
+These terms are often conflated despite very different guarantees.
 
-| Kỹ thuật | Ví dụ | Đặc tính / giới hạn |
+| Technique | Example | Properties / Limitations |
 |---|---|---|
-| **Drop/omit** | Không ghi trường `password` | Thường tốt nhất khi không cần dữ liệu |
-| **Redact** | `Authorization=[REDACTED]` | Loại bỏ giá trị theo rule cụ thể |
-| **Mask** | `phone=******1234` | Vẫn lộ phần cuối và có thể liên kết |
-| **Tokenize** | `customer_id` → token thay thế | Cần bảo vệ mapping/vault nếu đảo ngược được |
-| **Hash** | `H(email)` | Có thể bị đoán/liên kết với input miền nhỏ |
-| **HMAC** | `HMAC_K(id)` | Cần quản lý khóa, vẫn có thể liên kết trong cùng scope |
-| **Aggregate** | `failed_login_count=7` | Giảm thông tin cá nhân, nhưng nhóm quá nhỏ vẫn rủi ro |
-| **Sample** | Giữ 1/100 request | Giảm lượng dữ liệu, không đảm bảo ngăn lộ |
+| **Drop / omit** | Omit `password` entirely | Strongest option whenever field is unneeded |
+| **Redact** | `Authorization=[REDACTED]` | Replaces matched values per policy rules |
+| **Mask** | `phone=******1234` | Leaves trailing characters visible and potentially linkable |
+| **Tokenize** | `customer_id` → surrogate token | Requires protecting mapping vault if reversible |
+| **Hash** | `H(email)` | Vulnerable to guessing/linking on small domains |
+| **HMAC** | `HMAC_K(id)` | Requires key management; still linkable within scope |
+| **Aggregate** | `failed_login_count=7` | Strips individual identities unless group counts get tiny |
+| **Sample** | Keep 1/100 requests | Cuts volume without preventing leaks in kept records |
 
-### 9.1. Allowlist trước, redaction sau
+### 9.1. Allowlist First, Redaction Second
 
-Nếu dùng danh sách từ khóa:
+Relying on keyword lists like:
 
 ~~~text
 password, token, api_key
 ~~~
 
-vẫn có thể bỏ sót `accessKey`, `secret_value`, một `custom header` hoặc secret nằm trong chuỗi tự do. Cách tiếp cận an toàn hơn là **mặc định không xuất trường không được phép**; redaction bổ sung được áp dụng tại nơi cần nhập dữ liệu legacy hoặc cấu trúc ngoài kiểm soát.
+misses `accessKey`, `secret_value`, custom headers, and secrets buried in free-form strings. Default to **dropping unlisted fields**; apply redaction as a secondary guardrail on legacy or unstructured inputs.
 
-### 9.2. Đối với giá trị có format không cố định
+### 9.2. Unstructured Values Resist Simple Regexes
 
-Secret có thể chứa dấu bằng, xuống dòng, Unicode, dấu gạch hoặc nằm trong JSON lồng nhau. Regex đơn giản khó chứng minh lọc đủ. Khi có thể, **không capture** thay vì capture rồi cố gắng loại mọi chuỗi nhạy cảm.
+Secrets may carry equals signs, newlines, Unicode, hyphens, or nested JSON structures. Simple regexes rarely prove exhaustive. Whenever feasible, **avoid capturing sensitive strings altogether** instead of capturing and trying to scrub them afterward.
 
-### 9.3. Redaction không biến một log thành vô danh
+### 9.3. Redaction Does Not Make Logs Anonymous
 
-Một log đã xóa email nhưng còn **IP, timestamp, device ID, route và request ID ổn định** có thể vẫn liên kết với một người. Privacy cần xét **tập trường còn lại và các dataset có thể ghép**.
+A log stripped of email yet retaining **IP, timestamp, device ID, route, and persistent request ID** can still identify an individual. Assess privacy across the **remaining field set and linkable external datasets**.
 
-### 9.4. Không biến secret thành hash có thể dùng làm credential
+### 9.4. Never Log Password Hashes as Harmless Strings
 
-Một password verifier/hashed password không nên bị đưa vào log chỉ vì “không phải plaintext”. Nó vẫn là dữ liệu xác thực có giá trị và có thể tăng nguy cơ tấn công offline hoặc bị dùng sai ở hệ thống khác.
+A password verifier hash must never be logged just because "it isn't plaintext." It remains sensitive authentication material aiding offline cracking or cross-system abuse.
 
-### 9.5. Mã hóa log không thay redaction
+### 9.5. Log Encryption Does Not Replace Redaction
 
-Mã hóa log at rest/in transit giúp giảm nguy cơ đọc bởi chủ thể không có khóa, nhưng **nhân viên hoặc service được cấp quyền xem log vẫn có thể thấy plaintext**. Secret không cần thiết không nên được ghi ngay từ đầu.
+Encrypting logs at rest and in transit stops unauthorized outsiders without keys, yet **operators and services authorized to query logs still see plaintext**. Unneeded secrets do not belong in logs at all.
 
-### 9.6. Ví dụ redaction có giới hạn
+### 9.6. Bounded Header Redaction Example
 
 ~~~python
 SENSITIVE_HEADERS = {
@@ -566,54 +566,54 @@ def redact_known_headers(headers: dict[str, str]) -> dict[str, str]:
     }
 ~~~
 
-Hàm chỉ minh họa thao tác **case-insensitive đối với một số tên header**, **không đủ để log an toàn toàn bộ headers**: header khác vẫn có thể chứa PII hoặc custom secret, thậm chí tên header có thể là dữ liệu không mong đợi. Đường mặc định nên là **không log headers**, chỉ trích một số trường thật sự cần và được duyệt.
+This snippet illustrates **case-insensitive matching for known headers**, yet is **insufficient to log full header maps safely**: custom headers can still hold PII or tokens. Default to **not logging header maps**, extracting solely explicit approved headers.
 
-## 10. Quyền truy cập, lưu trữ và vòng đời của nhật ký
+## 10. Log Access, Retention, and Lifecycle
 
-**Log store** cũng là một tài sản. Nếu hệ thống quản lý thông tin cá nhân yêu cầu kiểm soát quyền chặt, log chứa thông tin đó không được có quyền rộng hơn tùy ý.
+**Log stores** are protected assets. Whenever application data demands strict access control, logs capturing that data must never carry looser permissions.
 
-### 10.1. Vai trò truy cập
+### 10.1. Access Roles
 
-Ví dụ:
+Examples:
 
-- Developer có quyền xem lỗi **đã lọc dữ liệu nhạy cảm** trong môi trường được giao.
-- Operations có quyền điều tra service logs theo nhiệm vụ.
-- Security incident responder có thể cần dữ liệu điều tra chi tiết hơn theo quy trình.
-- Người ngoài hoặc đối tác chỉ nhận **trích xuất đã được phê duyệt**, không nhận toàn bộ log.
+- Developers view **scrubbed** errors inside assigned environments.
+- Operations staff query service logs scoped to their operational duties.
+- Security responders access deeper investigation streams under strict incident workflows.
+- External partners receive **reviewed exports**, never raw log feeds.
 
-RBAC/ABAC cho log có thể phân theo **ứng dụng, môi trường, độ nhạy, thời gian và mục đích**.
+Log RBAC/ABAC can scope by **application, environment, sensitivity tier, time range, and purpose**.
 
 ### 10.2. Retention
 
-Log không nên được giữ “vĩnh viễn vì có thể hữu ích”. Xác định:
+Never retain logs "forever just in case." Define:
 
-- Mục đích vận hành/audit.
-- Thời gian lưu cần thiết và chính sách pháp lý áp dụng.
-- Trường nào bị loại hoặc tổng hợp trước khi lưu dài.
-- Đích lưu, bản sao, export và backup.
-- Cơ chế xóa/hết hạn được xác minh.
+- Operational and audit purpose.
+- Required retention window and applicable legal rules.
+- Fields stripped or aggregated prior to long-term archival.
+- Storage destinations, replicas, exports, and backups.
+- Verified deletion/expiration automation.
 
-**Giảm retention** có thể giảm lượng dữ liệu bị lộ, nhưng không thay quyền truy cập và thiết kế log.
+**Shortening retention** shrinks historical exposure windows yet never substitutes for strict access controls and safe log design.
 
-### 10.3. Mã hóa và quản lý khóa
+### 10.3. Encryption and Key Governance
 
-Nếu log nhạy cảm buộc phải lưu, cần kiểm tra **mã hóa đường truyền và lưu trữ**, quyền sử dụng khóa, rotation, truy cập của nhà cung cấp và bản sao lưu. Không đặt **khóa mã hóa của log** ngay trong log.
+When sensitive logs must persist, audit **encryption in transit and at rest**, key access policies, rotation, vendor access, and backups. Never store **log decryption keys** inside the logs themselves.
 
-### 10.4. Bảo vệ tính toàn vẹn của audit
+### 10.4. Audit Integrity
 
-Để phát hiện hành vi trái phép, audit có thể cần bằng chứng khó sửa. Cơ chế có thể gồm **quyền append-only phù hợp, tách quyền quản trị, cơ chế kiểm tra integrity hoặc lưu trữ được thiết kế chống sửa**. Không hứa “log không thể bị sửa” nếu không có bảo đảm ở storage/control plane.
+Detecting tampering often requires tamper-resistant audit logs via **append-only policies, separated admin ownership, integrity verification, or immutable storage controls**. Never claim "logs cannot be altered" unless storage and control planes actually enforce it.
 
-### 10.5. Backup và export của log
+### 10.5. Log Backups and Exports
 
-Một log đã hết hạn trong công cụ chính có thể vẫn tồn tại trong **snapshot, export, ticket, email hoặc object storage**. Inventory phải tính các bản sao. Quy trình xóa theo chính sách có thể có giới hạn đối với backup bất biến, cần mô tả đúng.
+Records expired from the primary log tool often linger in **snapshots, CSV exports, support tickets, emails, or object buckets**. Data inventories must track copies, accurately documenting constraints around immutable backups.
 
-### 10.6. Kiểm soát chi phí và khả dụng
+### 10.6. Cost and Availability Controls
 
-Một `DEBUG` log quá nhiều có thể làm tăng I/O, cạn disk, queue của collector và giảm khả dụng ứng dụng. Có thể dùng **giới hạn kích thước, backpressure, rate limit và sampling** để kiểm soát, nhưng không nên bỏ qua audit bắt buộc mà không đánh giá tác động.
+Excessive `DEBUG` logging drives up disk I/O, fills disks, saturates collector queues, and degrades services. Apply **payload caps, backpressure, rate limits, and sampling** cleanly—taking care not to drop mandatory audit events blindly.
 
-## 11. Log correlation, request ID và distributed tracing không lộ dữ liệu
+## 11. Log Correlation, Request IDs, and Privacy-Safe Tracing
 
-Khi một request đi qua gateway → service A → service B → DB, cần tìm **những sự kiện liên quan** mà không in toàn bộ payload.
+When a request traverses gateway → service A → service B → DB, teams need to correlate **related events** without dumping payloads.
 
 ~~~text
 Client ──> Gateway ──> API ──> DB
@@ -622,46 +622,46 @@ Client ──> Gateway ──> API ──> DB
              |           |
            log 1       log 2
                \       /
-                cùng mã tương quan
+          shared correlation ID
 ~~~
 
-### 11.1. ID tương quan được tạo ở boundary
+### 11.1. Generate Correlation IDs at Boundaries
 
-Một gateway có thể tạo `request_id` mới và đưa qua headers nội bộ theo policy; các service ghi ID ấy vào log. Không tin một client tự gửi chuỗi dài tùy ý làm **ID có quyền hoặc làm bằng chứng đã được xác thực**.
+Gateways mint fresh `request_id` headers internally per policy, and services propagate and log them. Never trust arbitrary client-supplied strings as **privileged IDs or proof of authentication**.
 
-### 11.2. Trace context không phải credential
+### 11.2. Trace Context Is Not a Credential
 
-Trace ID giúp liên kết span, không nên trao quyền truy cập dữ liệu. Không dùng `trace_id` như token xác thực hoặc “bằng chứng user đã đăng nhập”.
+Trace IDs stitch spans together—never grant data access based on them, and never treat `trace_id` as an authentication token or proof of login.
 
-### 11.3. Span name và attributes
+### 11.3. Span Names and Attributes
 
-Không đặt đường dẫn thực:
+Avoid putting real URLs containing personal data into span names:
 
 ~~~text
 GET /users/lan@example.test/reset?token=...
 ~~~
 
-vào tên span nếu có dữ liệu nhạy cảm. Ưu tiên route template `GET /users/{id}/reset`, status, latency, error code và một tập attributes đã duyệt.
+Prefer route templates like `GET /users/{id}/reset`, HTTP status, latency, error code, and curated allowlisted attributes.
 
-### 11.4. Metadata có cardinality cao
+### 11.4. High-Cardinality Metadata
 
-Metric `http_requests_total{user_email="..."}` vừa làm lộ liên kết cá nhân vừa tạo lượng chuỗi nhãn khổng lồ. Dùng route, method, status class và service với cardinality có kiểm soát.
+Metrics like `http_requests_total{user_email="..."}` both leak personal identity and explode time-series label cardinality. Stick to bounded route templates, methods, status classes, and service names.
 
-### 11.5. Tracing tăng khả năng điều tra nhưng không chứng minh nguyên nhân
+### 11.5. Tracing Aids Investigation Without Proving Completeness
 
-Sampling hoặc instrumentation không đầy đủ có thể làm mất span. Log của origin không có request nếu CDN phục vụ từ cache; không kết luận từ một nguồn telemetry rằng mọi request đều đã đi qua origin.
+Sampling or missing instrumentation drops spans, and origin logs omit CDN cache hits. Never treat one telemetry view as proof that every request hit origin.
 
-## 12. Phản hồi lỗi: thông tin client cần khác dữ liệu điều tra nội bộ
+## 12. Error Responses: Client-Facing Messages vs. Internal Diagnostics
 
-Một **error response contract** tốt cần:
+A solid **error response contract**:
 
-1. Cho client biết request có thành công không.
-2. Có **mã lỗi ổn định** để code client xử lý.
-3. Cung cấp thông báo và bước tiếp theo phù hợp.
-4. Có **request ID** để hỗ trợ truy vết.
-5. Không cung cấp secret, stack trace, SQL, tên máy nội bộ hoặc dữ liệu user khác.
+1. Clearly states whether the operation succeeded.
+2. Supplies a **stable error code** for client logic.
+3. Gives helpful, safe guidance on next steps.
+4. Returns a **request ID** for support tracing.
+5. Excludes secrets, stack traces, SQL, internal hostnames, and other users' data.
 
-Ví dụ một phản hồi lỗi an toàn về mặt **mẫu cấu trúc**:
+Structurally sound example:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -670,79 +670,79 @@ Content-Type: application/json
 {
   "error": {
     "code": "SERVICE_TEMPORARILY_UNAVAILABLE",
-    "message": "Dịch vụ tạm thời chưa thể xử lý yêu cầu.",
+    "message": "The service is temporarily unable to process the request.",
     "request_id": "47f08b8b-2a7c-42ec-b2b7-1a8a58dcbfe2"
   }
 }
 ~~~
 
-Mã ID là ví dụ. Trong triển khai thật, status và nội dung phải phù hợp **ngữ nghĩa API**; không phải mọi lỗi DB đều nên trả `503`.
+IDs shown are illustrative. Status codes and payloads must fit **API semantics**—not every DB error warrants `503`.
 
-### 12.1. Phân biệt public fields và internal fields
+### 12.1. Public Fields vs. Internal Fields
 
-| Trường trong xử lý lỗi | Response công khai? | Ghi chú |
+| Error Detail Field | Include in Public Response? | Notes |
 |---|---|---|
-| `error.code` đã phân loại | Thường có | Mã được kiểm soát, tránh lộ quyền |
-| `message` chung, có ích | Thường có | Không nói thông tin bí mật |
-| `request_id` | Có thể có | Không dùng như credential |
-| `stack_trace` | Không | Kênh chẩn đoán được bảo vệ nếu thật sự cần |
-| `db_connection_string` | Không | Có thể chứa host và credential |
-| `sql_query`/parameters | Không | Có thể lộ schema và dữ liệu |
-| `server_internal_ip` | Không | Metadata nội bộ không cần thiết |
-| `user_password`/token | **Không** | Không log hoặc trả về |
-| `validation_field` | Có điều kiện | Chỉ trường đã cho phép, không lộ giá trị bí mật |
+| Categorized `error.code` | Generally yes | Controlled code avoiding authorization leaks |
+| Generic helpful `message` | Generally yes | Reveals zero confidential info |
+| `request_id` | Often yes | Never treat as a credential |
+| `stack_trace` | No | Keep in protected diagnostic channels if truly needed |
+| `db_connection_string` | No | May expose hosts and credentials |
+| `sql_query` / parameters | No | Leaks schema and private data |
+| `server_internal_ip` | No | Unneeded internal metadata |
+| `user_password` / token | **No** | Never log or echo back |
+| `validation_field` | Conditional | Allowed field names only; never echo sensitive values |
 
-### 12.2. Không trả thẳng `str(exception)`
+### 12.2. Never Return Raw `str(exception)`
 
-Đây là phản ví dụ:
+Anti-pattern:
 
 ~~~python
-# PHẢN VÍ DỤ:
+# ANTI-PATTERN:
 try:
     save_order(payload)
 except Exception as exc:
     return {"error": str(exc)}
 ~~~
 
-`str(exc)` có thể chứa câu SQL, path, DSN, request body, dữ liệu nội bộ hoặc một chuỗi do người dùng gây ra. Cần **chuyển exception nội bộ sang mã lỗi công khai có hợp đồng**.
+`str(exc)` can carry SQL, paths, DSNs, request payloads, internal state, or user-injected content. **Translate internal exceptions into explicit public error contracts.**
 
-### 12.3. Đừng trả mọi lỗi thành 200
+### 12.3. Do Not Return HTTP 200 for Errors
 
-Ví dụ `HTTP 200` kèm `{"error":"DB failed"}` khiến client/proxy/monitoring khó nhận đúng sự cố. Dùng mã HTTP theo semantics phù hợp và một mã lỗi nghiệp vụ ổn định. Nhưng **giữ đúng status** không đồng nghĩa được phép trả chi tiết nhạy cảm.
+Returning `HTTP 200` with `{"error":"DB failed"}` breaks client retry logic, proxies, and monitoring. Use semantically accurate HTTP status codes paired with stable application error codes—while still stripping sensitive internals.
 
-### 12.4. Thông báo hữu ích không cần lộ chi tiết
+### 12.4. Helpful Messages Never Require Secret Details
 
-Client có thể nhận thông báo “Không thể hoàn tất yêu cầu. Vui lòng thử lại sau hoặc cung cấp mã yêu cầu khi liên hệ hỗ trợ.” Trong khi hệ nội bộ ghi `event=order_write_failed`, `request_id`, `component`, `error_code` được phân loại. Lỗi được điều tra nhờ **correlation**, không phải vì server in toàn bộ stack cho client.
+Clients can receive `"Unable to complete the request. Please try again later or provide the request ID when contacting support,"` while internal logs record `event=order_write_failed`, `request_id`, `component`, and `error_code`. Teams investigate through **correlation**, not dumping stack traces to users.
 
-## 13. Các lỗi HTTP thường gặp và những thông tin không nên lộ
+## 13. Common HTTP Errors and What Must Stay Private
 
-| Status | Ý nghĩa khái quát | Thận trọng về thông tin |
+| Status | General Meaning | Disclosure Precautions |
 |---:|---|---|
-| **400** | Request không hợp lệ | Không echo toàn body với secret |
-| **401** | Yêu cầu xác thực phù hợp | Không lộ token sai đã gửi |
-| **403** | Không được phép truy cập | Không liệt kê tài nguyên user khác |
-| **404** | Không tìm thấy theo policy | Tránh tiết lộ sự tồn tại của tài nguyên private |
-| **409** | Xung đột trạng thái | Không tiết lộ dữ liệu cạnh tranh của user khác |
-| **422** | Nội dung không xử lý theo contract | Chi tiết validation nên theo allowlist |
-| **429** | Rate limited | Không cung cấp thông tin giúp suy đoán quyền |
-| **500** | Lỗi server tổng quát | Không trả stack trace/schema/secret |
-| **502** | Bad gateway | Không lộ upstream host/credential |
-| **503** | Tạm không sẵn sàng | Có thể đưa hướng dẫn retry phù hợp |
-| **504** | Gateway timeout | Không khẳng định giao dịch chưa commit |
+| **400** | Malformed request | Do not echo back raw bodies containing secrets |
+| **401** | Authentication required | Do not reflect invalid submitted tokens |
+| **403** | Access denied | Do not enumerate other users' resources |
+| **404** | Not found per policy | Avoid confirming existence of private resources |
+| **409** | State conflict | Do not expose conflicting data from other users |
+| **422** | Unprocessable content per contract | Keep validation details strictly allowlisted |
+| **429** | Rate limited | Avoid leaking information revealing access rules |
+| **500** | Generic server error | Never expose stack traces, schemas, or secrets |
+| **502** | Bad gateway | Hide upstream hostnames and credentials |
+| **503** | Temporarily unavailable | Include safe retry guidance if appropriate |
+| **504** | Gateway timeout | Never assume the transaction did not commit |
 
-Mã trạng thái có semantics giao thức. Chọn mã cụ thể cần xét **nguyên nhân, hợp đồng API và hành vi proxy**. Không dựa vào status đơn lẻ để suy ra tầng nào lỗi.
+HTTP statuses carry protocol semantics tied to **root cause, API contracts, and proxy behavior**. Never infer purely from one status code which internal tier failed.
 
-### 13.1. Phân biệt 401 và 403
+### 13.1. Distinguishing 401 and 403
 
-Ở mức khái quát, `401` liên quan yêu cầu xác thực, còn `403` liên quan từ chối truy cập. Nhưng một API có thể cố ý tránh xác nhận sự tồn tại của **tài nguyên riêng tư** bằng phản hồi không phân biệt theo policy. Không trả metadata sở hữu chỉ để giải thích lỗi 403.
+Broadly, `401` signals missing/invalid authentication, while `403` signals denied authorization. Still, private APIs sometimes return uniform responses intentionally to avoid confirming **private resource existence**. Never return ownership metadata just to explain a `403`.
 
-### 13.2. Lỗi form validation
+### 13.2. Form Validation Errors
 
-Có thể chỉ ra `quantity` phải là số nguyên dương; nhưng không cần echo trường `password` hay mã OTP đã nhập. Với field do user tự chọn, giới hạn độ dài và kiểm tra encoding để thông báo không gây **reflected XSS/log injection** trong frontend/log.
+Reporting that `quantity` must be a positive integer helps users; echoing entered `password` or OTP values is unnecessary and risky. Cap echoed field sizes and validate encoding to avoid **reflected XSS or log injection**.
 
-### 13.3. Lỗi database có thể chứa SQL
+### 13.3. Database Errors Often Contain SQL
 
-Không làm:
+Avoid returning:
 
 ~~~json
 {
@@ -752,37 +752,37 @@ Không làm:
 }
 ~~~
 
-Thay bằng lỗi công khai có mã riêng, và log ở backend chỉ những thành phần được duyệt. Trong công cụ debug nội bộ được phân quyền, có thể cần SQL template/plan, nhưng phải cân nhắc **tham số chứa dữ liệu cá nhân, connection string và retention**.
+Return a mapped public error code, logging only approved diagnostics internally. Restricted debug tools inspecting query plans must still guard **PII parameters, DSNs, and retention**.
 
-### 13.4. Lỗi xác thực và nguy cơ enumeration
+### 13.4. Auth Errors and Enumeration Risks
 
-Nếu endpoint đăng nhập luôn nói:
-
-~~~text
-"Email tồn tại nhưng mật khẩu sai"
-~~~
-
-khác với:
+Returning:
 
 ~~~text
-"Không có email này"
+"Email exists, wrong password"
 ~~~
 
-nó có thể tiết lộ một tài khoản có tồn tại hay không. Với một số luồng nhạy cảm như khôi phục tài khoản, nên cân nhắc **thông báo không phân biệt khi phù hợp**, giới hạn tốc độ và tránh tiết lộ qua timing/status khác biệt dễ quan sát.
+versus:
 
-Không phải mọi hệ đều bắt buộc cùng một thông báo, vì có yêu cầu UX và hợp đồng riêng; quyết định phải xuất phát từ **threat model và privacy requirement**.
+~~~text
+"No account with this email"
+~~~
 
-### 13.5. Độ trễ cũng là kênh thông tin
+reveals account existence. In sensitive flows like password recovery, use **indistinguishable messages where warranted**, enforce rate limits, and minimize obvious timing or status disparities.
 
-Ngay cả khi message giống nhau, nếu một trường hợp trả sau 3 ms và trường hợp kia 700 ms một cách dễ phân biệt lặp lại, caller có thể suy đoán dữ liệu. Không thể đơn giản “thêm sleep cố định” để chứng minh an toàn; cần xem **code paths, side effects, rate limiting, đo đạc và mục tiêu bảo vệ**.
+Exact wording depends on **threat models and UX contracts** rather than rigid uniformity everywhere.
 
-### 13.6. Lỗi không làm lộ thông tin nhưng vẫn cần hỗ trợ
+### 13.5. Response Latency Is Also an Information Channel
 
-Giấu mọi lỗi dưới thông báo “Unknown Error” có thể gây khó cho người dùng. Một thiết kế tốt dùng **mã lỗi ổn định, trường validation hợp lệ và hướng dẫn khôi phục**; thông tin thực sự bí mật nằm ở kênh nội bộ kiểm soát truy cập.
+Even with identical messages, if one path consistently takes 3 ms and another 700 ms, attackers can infer existence. Adding a naive fixed `sleep` does not prove safety—analyze **execution paths, side effects, rate limiting, empirical timing distributions, and threat models**.
 
-## 14. Python: tách internal exception khỏi error response
+### 13.6. Keep Errors Safe Yet Actionable
 
-Ví dụ sau là **một hàm mô phỏng service layer**, không phụ thuộc web framework và không tạo HTTP server thật.
+Collapsing every error into `"Unknown Error"` frustrates legitimate users. Combine **stable error codes, safe field validation hints, and recovery steps**, confining diagnostics to access-controlled internal channels.
+
+## 14. Python: Separating Internal Exceptions from Public Error Responses
+
+This **service-layer simulation** has no external web framework and spins up no live HTTP server.
 
 ~~~python
 from dataclasses import dataclass
@@ -817,7 +817,7 @@ class OrderUnavailable(Exception):
 def handle_get_order(order_id: str, repository, logger: logging.Logger):
     request_id = str(uuid.uuid4())
     try:
-        # repository là giao diện giả định, không phải DB đã kết nối.
+        # repository is a mock interface, not a live database connection.
         order = repository.get_order(order_id)
         return 200, {
             "id": order.id,
@@ -825,85 +825,85 @@ def handle_get_order(order_id: str, repository, logger: logging.Logger):
         }
     except OrderNotFound:
         logger.info("event=order_not_found request_id=%s", request_id)
-        err = PublicError(404, "NOT_FOUND", "Không tìm thấy tài nguyên.", request_id)
+        err = PublicError(404, "NOT_FOUND", "Resource not found.", request_id)
         return err.status, err.body()
     except OrderUnavailable:
         logger.error("event=order_unavailable request_id=%s", request_id)
         err = PublicError(
             503,
             "TEMPORARILY_UNAVAILABLE",
-            "Dịch vụ tạm thời chưa thể xử lý yêu cầu.",
+            "Service temporarily unable to handle the request.",
             request_id,
         )
         return err.status, err.body()
 ~~~
 
-### 14.1. Điều mẫu code không tự bảo đảm
+### 14.1. What This Example Does Not Automatically Guarantee
 
-1. **Authorization chưa được triển khai trong ví dụ.** Trước khi trả order cần kiểm tra user có quyền trên tài nguyên; không xem code là API production.
-2. Khi một exception khác xuất hiện, ví dụ cần một **handler cấp cao** theo policy; không trả raw exception cho client.
-3. Trong một số hệ, 404 có thể dùng cho tài nguyên không được phép nhằm giảm lộ tồn tại, nhưng cần có hợp đồng nhất quán.
-4. `request_id` do server tạo chỉ giúp tương quan; không phải khóa để truy cập thông tin.
-5. Không có code logging **được phép** ghi raw `order_id` nếu nó chứa dữ liệu nhạy cảm hay ID có thể liên kết ngoài chính sách.
+1. **Authorization is absent here.** Production handlers must verify caller access before returning order data.
+2. Unexpected exceptions still need a **top-level fallback handler** mapping them safely rather than leaking tracebacks.
+3. Some APIs intentionally return `404` for unauthorized private resources to curb enumeration—keep contracts consistent.
+4. Server-generated `request_id` values support correlation only, never resource authorization.
+5. Never log raw `order_id` values if they carry sensitive data or break linkage rules.
 
-### 14.2. Chỉ ghi điều đã biết an toàn
+### 14.2. Log Only Known-Safe Values
 
-Ví dụ dùng các string cố định `order_unavailable` và `request_id` được tạo trong server. Không có `str(exc)`, `repr(exc)`, SQL, password hay cấu hình DB trong public response.
+Fixed strings like `order_unavailable` plus server-minted `request_id` keep `str(exc)`, `repr(exc)`, SQL, passwords, and DB configs completely out of public responses.
 
-### 14.3. Không nuốt mọi lỗi
+### 14.3. Never Swallow Failures Silently
 
-Đây là điều nên tránh:
+Avoid patterns like:
 
 ~~~python
-# PHẢN VÍ DỤ:
+# ANTI-PATTERN:
 try:
     commit_order()
 except Exception:
     return {"status": "success"}
 ~~~
 
-Giấu lỗi bằng response thành công có thể phá **toàn vẹn nghiệp vụ**. Một lỗi tạm thời nên được biểu diễn trung thực và có đường truy vấn/trả lời theo hợp đồng, đặc biệt khi trạng thái commit chưa rõ.
+Faking success on failure breaks **business integrity**. Report transient failures honestly and provide status-lookup or idempotency semantics—especially when commit outcomes remain uncertain.
 
-## 15. Stack trace, debug mode và lỗi ở môi trường sản xuất
+## 15. Stack Traces, Debug Mode, and Production Errors
 
-**Stack trace** cho biết đường đi của chương trình tới nơi lỗi, rất hữu ích với lập trình viên. Nó cũng có thể chứa:
+A **stack trace** reveals execution path at failure—invaluable to developers, yet often containing:
 
-- Tên tệp, hàm, dòng và đường dẫn project.
-- Thông báo exception của database/hệ điều hành.
-- Tham số hoặc local variables nếu công cụ thu thập.
-- Phiên bản thư viện/phụ thuộc.
-- Các giá trị cấu hình hoặc danh tính, tùy framework.
+- Filenames, functions, line numbers, and source paths.
+- OS or database driver messages.
+- Function arguments or local variables if captured.
+- Dependency versions.
+- Config settings or identities depending on frameworks.
 
-### 15.1. Dev và production có nhu cầu khác
+### 15.1. Development vs. Production Needs Differ
 
-| Bối cảnh | Nhu cầu | Thiết kế khuyến nghị |
+| Context | Need | Recommended Design |
 |---|---|---|
-| Local development | Debug nhanh trên dữ liệu giả | Stack trong terminal được kiểm soát; không dùng secret thật |
-| CI test | Kiểm tra assertion và lỗi | Artifact/log có redaction và retention |
-| Staging | Thử tương thích tích hợp | Dữ liệu synthetic/masked được phê duyệt |
-| Production | Đảm bảo người dùng và vận hành | Public error contract, private logs an toàn, debug off |
+| Local development | Fast debugging on dummy data | Local terminal tracebacks; zero real secrets |
+| CI testing | Assert behavior and errors | Scrubbed logs/artifacts with strict retention |
+| Staging | Integration testing | Approved synthetic/masked datasets |
+| Production | Protect users and operations | Strict public error contracts, private logs, debug off |
 
-Không biến bật debug mode trên production thành cách khắc phục tạm mặc định khi có lỗi.
+Never flip production debug mode on as a quick troubleshooting crutch.
 
-### 15.2. Framework error pages
+### 15.2. Framework Error Pages
 
-Nhiều framework có chế độ hiển thị trang lỗi chi tiết khi development. Khi triển khai, cần **kiểm tra cấu hình thực tế của phiên bản framework**: debug/reloader, diagnostics endpoint, profiler, nội dung exception, access logs và error reporter.
+Many frameworks ship rich debug error pages for local use. Before deployment, audit **exact runtime settings** for your framework version: debug flags, auto-reloaders, diagnostic endpoints, profilers, exception serializers, access logs, and error-tracking agents.
 
-### 15.3. Tránh echo nguyên input khi lỗi
+### 15.3. Avoid Echoing Sensitive Inputs on Error
 
-Nếu form có password hoặc token, một trang lỗi in toàn bộ input sẽ đưa secret trở lại browser/proxy/log. Response lỗi có thể chỉ ra **tên trường bị sai và quy tắc hợp lệ** mà không lặp lại giá trị nhạy cảm.
+When forms accept passwords or tokens, re-rendering raw inputs sends secrets straight back through browsers, proxies, and logs. Cite only **which field failed and the validation rule**, omitting sensitive values.
 
-### 15.4. Debug endpoint và feature flag
+### 15.4. Debug Endpoints and Feature Flags
 
-Một endpoint nội bộ như `/debug/config` có thể lộ nhiều dữ liệu nếu bị mở ra Internet hoặc token quản trị bị lộ. Hạn chế môi trường, danh tính, mạng và quyền; tránh **trả mọi cấu hình** kể cả cho người đã đăng nhập. Phương án tốt hơn thường là **chỉ trả một tập thuộc tính chẩn đoán đã duyệt**.
+Internal endpoints such as `/debug/config` risk massive exposure if reachable externally or via leaked admin tokens. Lock down environments, identities, networks, and scopes; never expose **full configuration dumps** even to authenticated users. Expose solely **curated safe diagnostic fields**.
 
-### 15.5. Ứng cứu không phải in thêm mọi thứ
+### 15.5. Incident Debugging Does Not Mean Dumping Everything
 
-Khi sự cố production khó điều tra, nên đặt **câu hỏi cụ thể** rồi bổ sung telemetry an toàn, có thời hạn và được review, thay vì bật `DEBUG` toàn hệ và gửi toàn bộ payload tới SaaS mới.
+When production issues prove elusive, formulate **specific hypotheses** and add targeted, time-bounded, peer-reviewed telemetry—never turn `DEBUG` logging on globally or ship raw payloads to new SaaS tools.
 
-## 16. Lỗi có thể bị lộ ở nhiều lớp ngoài ứng dụng
+## 16. Errors Can Leak Outside the Application Layer
 
-Ngay cả khi application trả lỗi đã được lọc, tầng khác vẫn có thể tạo response hoặc log:
+Even when application code returns clean, minimal responses, neighboring tiers can emit verbose errors or log sensitive requests:
 
 ~~~text
 Browser
@@ -920,82 +920,81 @@ Application
    +--> Database / message broker / storage
 ~~~
 
-### 16.1. Trang lỗi do reverse proxy tạo
+### 16.1. Reverse-Proxy Error Pages
 
-Proxy có thể sinh `502`, `503` hoặc `504` trước khi ứng dụng xử lý được request. Kiểm tra template lỗi của **proxy/gateway/CDN** để không tiết lộ hostname nội bộ, upstream path hoặc cấu hình chẩn đoán.
+Proxies generate `502`, `503`, and `504` responses when upstreams fail. Inspect **proxy, gateway, and CDN error templates** so they never reveal internal hostnames, upstream paths, or diagnostic headers.
 
-### 16.2. WAF chặn request
+### 16.2. WAF Request Captures
 
-Một hệ WAF có thể lưu mẫu HTTP request để điều tra. Nếu nó thu thập toàn headers/body, bí mật có thể bị sao chép trước cả khi request đến app. Cần **policy capture, sampling, masking và quyền truy cập** phù hợp.
+Web Application Firewalls often record blocked HTTP requests for inspection. Capturing full headers and bodies records secrets before requests even touch the app. Enforce **strict capture, sampling, masking, and access policies**.
 
-### 16.3. Database / broker exception
+### 16.3. Database and Broker Exceptions
 
-Message từ driver hoặc broker có thể chứa **tên bảng, topic, queue, consumer group hoặc địa chỉ host**. Không forward nguyên thông báo đó ra response public. Sử dụng **internal error classification**, đồng thời chỉ thu thập chi tiết ở nơi có quyền xem.
+Driver and message-broker errors frequently expose **table names, topics, queues, consumer groups, and host addresses**. Never forward them verbatim externally; map into **internal error categories** and protect internal diagnostic logs.
 
-### 16.4. Log của thư viện bên thứ ba
+### 16.4. Third-Party Library Logging
 
-Một SDK có thể tự bật HTTP request logging khi debug, trong khi ứng dụng đã cấm log token ở code của mình. Cần xem **config và dependency behavior**, đặc biệt khi nâng phiên bản hoặc thay logging handler.
+An underlying SDK may log full HTTP requests at debug level even though your app strictly filters tokens. Audit **library configs and defaults**, especially during dependency upgrades or logging configuration changes.
 
-### 16.5. Nhiều tầng trả lỗi có semantics khác nhau
+### 16.5. Different Failure Layers Carry Different Semantics
 
-Client timeout có thể không nhận được **bất kỳ HTTP response** nào; proxy timeout có thể trả 504; app exception có thể trả 500; backend chủ động từ chối có thể trả 503. Không suy từ status rằng request **chưa commit hoặc dữ liệu không được ghi**.
+Client timeouts yield **no HTTP response**; proxy timeouts yield `504`; app exceptions yield `500`; backend backpressure returns `503`. Never assume a `504` means a write **did not commit**.
 
-### 16.6. Nơi hiển thị lỗi cũng có thể log thêm
+### 16.6. Client UIs Can Re-Log Backend Errors
 
-Một frontend bắt lỗi rồi gửi `error.message` lên analytics có thể biến thông tin nội bộ từ response thành **bản sao ở dịch vụ phân tích**. Thiết kế cần kiểm tra **cả server, client SDK và công cụ hỗ trợ**.
+Frontend apps catching errors and sending `error.message` to analytics platforms can replicate leaked backend details into **third-party analytics**. Audit **server, client SDKs, and support tooling together**.
+## 17. Authentication Messages and Private Resources
 
-## 17. Thông báo xác thực và tài nguyên riêng tư
+**Authentication errors** risk disclosing account existence, login methods, account status, and even credentials.
 
-**Authentication errors** có nguy cơ tạo ra thông tin về sự tồn tại tài khoản, phương thức đăng nhập, trạng thái tài khoản và cả credential.
+### 17.1. Password Recovery Flows
 
-### 17.1. Luồng quên mật khẩu
+Example message aimed at limiting enumeration:
 
-Ví dụ một message có mục tiêu hạn chế enumeration:
+> "If the provided details match an eligible account, next instructions will be sent to the registered destination."
 
-> “Nếu thông tin phù hợp với một tài khoản đủ điều kiện, hướng dẫn tiếp theo sẽ được gửi theo phương thức đã đăng ký.”
+This phrasing is illustrative. Behavior must align with UX/security policies, rate limiting, and delivery channels. Returning identical wording while leaking differences in status codes, latency, or rate-limit behavior can still enumerate accounts.
 
-Câu chữ chỉ là minh họa. Hành vi cần phù hợp chính sách UX/bảo mật, rate limiting và kênh giao hàng. Trả cùng message nhưng khác status/timing/rate limit cho các trường hợp có thể vẫn lộ thông tin.
+### 17.2. Do Not Leak User Lists via Other Endpoints
 
-### 17.2. Không xác nhận danh sách user qua API khác
+If login shows generic wording while sign-up openly responds `"This email already exists"` without throttling, enumeration remains exposed. Audit **every endpoint** touching account existence together.
 
-Nếu đăng nhập trả message chung nhưng endpoint đăng ký tài khoản lại tiết lộ “Email này đã tồn tại” không giới hạn, threat model vẫn có rủi ro enumeration. Cần xem **tập các endpoint** có thể tiết lộ cùng một thuộc tính.
+### 17.3. Recovery URLs and Bearer Capabilities
 
-### 17.3. URL khôi phục và bearer capability
+A reset link holding a token acts as **temporary access capability**. Therefore:
 
-Một liên kết khôi phục chứa token có thể hoạt động như **quyền truy cập tạm thời**. Vì vậy cần:
+- Enforce cryptographic unpredictability and short lifetimes per design.
+- Support single-use / revocation rules where applicable.
+- Never log the token.
+- Keep tokens out of analytics and third-party scripts.
+- Configure strict `Referrer-Policy` headers and isolate external page assets.
 
-- Tính khó đoán và hạn dùng theo thiết kế.
-- Kiểm soát một lần/thu hồi khi phù hợp.
-- Không log token.
-- Không đưa token sang analytics hoặc các đích không cần.
-- Cân nhắc referrer policy và tài nguyên bên thứ ba trên trang.
+These are design principles—**not instructions to roll custom homegrown token protocols**. Use battle-tested authentication libraries and standards.
 
-Đây là nguyên tắc thiết kế, **không phải hướng dẫn tạo một giao thức token tự chế**. Với xác thực, nên dùng thư viện/framework và tiêu chuẩn đã được kiểm chứng.
+### 17.4. Never Disclose Sensitive Attributes in Errors
 
-### 17.4. Thông báo không được tiết lộ thuộc tính nhạy cảm
+An error stating `"This account belongs to company X and is currently under audit"` leaks sensitive information even without email or password. Review error copy as **published external data**.
 
-Một lỗi “tài khoản này thuộc công ty X và đang bị điều tra” có thể lộ thông tin ngay cả khi không có email/mật khẩu. Nội dung lỗi cần được **review như một phần dữ liệu được phép công bố**.
+### 17.5. Log Access Denials Without Excess Identifiers
 
-### 17.5. Lỗi quyền phải được ghi nhưng tránh ID nhạy cảm
+Protected audit trails may require `actor`, `action`, `resource`, and `decision`; routine application logs often need solely `route`, `decision=DENY`, and `request_id`. Never dump full users, emails, or resource contents on every failed authorization check by default.
 
-Audit có thể cần `actor`, `action`, `resource`, `decision` trong phạm vi kiểm soát; application log thông thường có thể chỉ cần `route`, `decision=DENY`, `request_id`. Không mặc định mỗi log thất bại đều in nguyên user, email và nội dung tài nguyên.
+## 18. Test Data: Synthetic, Masked, Pseudonymized, and Anonymized
 
-## 18. Dữ liệu thử nghiệm: synthetic, masked, pseudonymized và anonymized
+Test environments need data faithful enough to cover **types, constraints, states, and edge cases**. Yet the closer test datasets mirror production, the more likely they carry **real identities and secrets**.
 
-Một hệ thống kiểm thử cần dữ liệu đủ đại diện cho **kiểu, ràng buộc, trạng thái và tình huống biên**. Nhưng dữ liệu càng giống production thì càng dễ mang theo **danh tính và bí mật thật**.
-
-| Kiểu dữ liệu | Cách tạo | Giới hạn cần nhận thức |
+| Data Type | How Created | Limitations to Keep in Mind |
 |---|---|---|
-| **Synthetic (tổng hợp)** | Sinh dữ liệu mới theo quy tắc | Có thể không bao phủ phân phối/edge cases thật |
-| **Mock/fixture** | Bộ record giả được thiết kế | Dễ thiếu các tổ hợp phức tạp |
-| **Masked** | Che/thay một phần giá trị thật | Phần còn lại có thể xác định được cá nhân |
-| **Pseudonymized** | Đổi định danh thành mã liên kết | Có thể tái định danh qua mapping hoặc dữ liệu khác |
-| **Anonymized** | Xử lý để giảm/loại khả năng nhận diện theo tiêu chí áp dụng | Khó chứng minh mạnh, cần đánh giá nguy cơ tái định danh |
-| **Production clone** | Sao chép dữ liệu thật | Giữ nguyên độ nhạy nếu không có bảo vệ tương đương |
+| **Synthetic** | Generated anew by rules | May miss real statistical skews or edge combinations |
+| **Mock / fixture** | Hand-crafted fake records | Easy to omit complex edge combinations |
+| **Masked** | Real values partially obscured/replaced | Unmasked fields can still identify people |
+| **Pseudonymized** | Direct IDs swapped for linkable codes | Reversible via mapping table or external links |
+| **Anonymized** | Processed to meet strict non-identifiability criteria | Hard to guarantee strongly; requires re-ID testing |
+| **Production clone** | Copied directly from live DB | Retains full production sensitivity |
 
-### 18.1. Synthetic data thường là lựa chọn đầu tiên
+### 18.1. Synthetic Data Should Be First Choice
 
-Đối với unit test, integration test và nhiều dạng kiểm thử schema, có thể tạo:
+For unit tests, integration tests, and schema validation, generate:
 
 ~~~json
 {
@@ -1006,39 +1005,39 @@ Một hệ thống kiểm thử cần dữ liệu đủ đại diện cho **ki�
 }
 ~~~
 
-`example.test` là miền dành cho ví dụ; những thông tin này là **dữ liệu giả**, không lấy từ người thật. Khi test tính năng gửi email, dùng **mail sink giả/lokal hoặc sandbox đã cấu hình**, không gửi tới người ngoài.
+`example.test` is a reserved example domain; these records are **synthetic**, matching zero real people. When testing email notifications, wire **local/dummy mail sinks or provider sandboxes** so tests never reach real recipients.
 
-### 18.2. Masking không phải anonymization
+### 18.2. Masking Is Not Anonymization
 
-Một bản sao chỉ thay:
+Copying production records and merely rewriting:
 
 ~~~text
-name = "Nguyễn Văn A" → "Học viên 001"
+name = "Nguyen Van A" → "Student 001"
 ~~~
 
-nhưng giữ **ngày sinh, mã bưu chính, trường học, lớp, địa chỉ và timestamp chi tiết** có thể vẫn cho phép xác định người đó bằng cách kết hợp dữ liệu. Bản sao ấy không nên được tuyên bố “đã hoàn toàn vô danh”.
+while preserving **birth dates, postal codes, schools, classes, addresses, and granular timestamps** still lets observers single out individuals. Never label such masked clones "fully anonymous."
 
-### 18.3. Tokenization cần quản lý bảng ánh xạ
+### 18.3. Tokenization Requires Protecting the Mapping Table
 
-Nếu tạo `user_id=token-918` từ một ID thật và giữ mapping ở cùng môi trường test, người có quyền xem mapping vẫn có thể nối về người gốc. Cần xem **nơi lưu mapping, khóa, quyền và retention**, không chỉ định dạng token.
+Replacing real IDs with `user_id=token-918` while leaving the mapping table readable in the same test environment allows anyone with mapping access to reverse identities. Secure **where mappings live, key governance, permissions, and retention**, not solely token syntax.
 
-### 18.4. Một trường hash ổn định vẫn liên kết được
+### 18.4. Consistent Hashes Still Link Across Tables
 
-Hash email giống nhau giữa nhiều bảng cho phép join các hoạt động của cùng một chủ thể. Nếu attacker có danh sách email ứng viên, hash không có khóa trên không gian đoán được có thể bị so sánh. Khi thật sự cần một mã liên kết, hãy đánh giá **HMAC có khóa và scope**, hoặc khả năng chỉ dùng dữ liệu giả.
+Hashing emails identically across tables allows joining all activity of one person. Attackers holding candidate email lists can also hash guesses and match unkeyed hashes. When linkage is truly required, consider **keyed scoped HMACs** or fully synthetic fixtures.
 
-### 18.5. Data masking có thể phá test logic
+### 18.5. Naive Masking Breaks Test Logic
 
-Nếu mọi email đều thay thành `x@example.test`, unique constraint có thể bị vi phạm; nếu tất cả timestamp giống nhau, test ordering không còn ý nghĩa. Dữ liệu test phải **giữ quan hệ và invariant cần kiểm tra** mà không mang theo danh tính thật.
+Overwriting every email with `x@example.test` violates unique constraints; flattening all timestamps destroys ordering tests. Test datasets must **preserve relational invariants and behavioral edge cases** without retaining real identities.
 
-### 18.6. Dữ liệu tổng hợp không tự tránh mọi rủi ro
+### 18.6. Synthetic Data Does Not Guarantee Zero Risk Automatically
 
-Nếu một generator sao chép nguyên một vài record thật để “giữ tính thực tế” hoặc đào tạo mô hình có khả năng nhớ lại thông tin cá nhân, đầu ra không còn chắc chắn hoàn toàn giả. Cần biết **nguồn dữ liệu của generator**, không chỉ nhãn synthetic.
+If a synthetic generator copies real outlier records verbatim or trains an ML model that memorizes private entries, outputs may leak real individuals. Inspect **generator data sources**, not just the "synthetic" label.
 
-## 19. Thiết kế dữ liệu test đủ thực tế nhưng không phụ thuộc dữ liệu thật
+## 19. Designing Realistic Test Data Without Production Dependence
 
-### 19.1. Test schema và business invariants
+### 19.1. Schema and Business Invariants
 
-Ví dụ nền tảng học tập có:
+Suppose a learning platform contains:
 
 ~~~text
 students(id, email)
@@ -1047,41 +1046,41 @@ enrollments(student_id, course_id)
 submissions(id, student_id, course_id, score)
 ~~~
 
-Bộ dữ liệu test nên có:
+Test data should include:
 
-- Student có và không có enrollment.
-- Submission chưa chấm và đã chấm.
-- Nhiều submission trong cùng course nếu nghiệp vụ cho phép.
-- Trường thiếu, kiểu sai, giá trị ranh giới và Unicode.
-- Một số trường hợp không có quyền xem bài của người khác.
+- Students both with and without enrollments.
+- Graded and ungraded submissions.
+- Multiple submissions per course where allowed.
+- Missing fields, invalid types, boundary numbers, and Unicode.
+- Unauthorized cross-student access cases.
 
-Đó là **những đặc tính cần test**, không nhất thiết cần hồ sơ thật.
+These represent **testable behaviors**, rarely needing actual user records.
 
-### 19.2. Test dữ liệu nhạy cảm bằng sentinel giả
+### 19.2. Testing Secrets Safety with Synthetic Canaries
 
-Có thể sử dụng một chuỗi **canary hoàn toàn giả** trong unit test:
+Insert an explicit **synthetic canary string** in unit/integration tests:
 
 ~~~text
 TEST_SECRET_DO_NOT_LOG_12345
 ~~~
 
-Rồi khẳng định giá trị ấy **không xuất hiện trong response/log**. Canary dùng trong test không phải secret sản xuất; nó giúp phát hiện một số đường vô tình echo dữ liệu. Không chứng minh mọi secret thật đều được ngăn nếu còn code path khác.
+Then assert that string **never surfaces in HTTP responses or logs**. A test canary is never a production secret; it tests specific leak paths without guaranteeing every unrelated code path stays clean.
 
-### 19.3. Synthetic dataset phải giữ ràng buộc
+### 19.3. Synthetic Datasets Must Respect Constraints
 
-Nếu `enrollments.student_id` có FK tới `students.id`, generator phải tạo ID hợp lệ; nếu `email` unique, generator phải sinh email duy nhất theo schema. Một tập dữ liệu giả **giữ relational shape** thường hữu ích hơn việc sao chép ngẫu nhiên dữ liệu production.
+If `enrollments.student_id` holds a foreign key to `students.id`, generate valid matching IDs; if `email` is unique, generate unique addresses. A **relationally valid synthetic dataset** routinely tests systems better than raw production dumps.
 
-### 19.4. Trường hợp cần tính phân bố dữ liệu
+### 19.4. Handling Skewed Distributions
 
-Performance test có thể cần **độ lệch phân phối**: một khóa học có nhiều học viên, nhiều submission trùng thời điểm; một user có nhiều lịch sử. Có thể sinh các thống kê/phân phối **được phê duyệt và không tiết lộ nhóm nhỏ**, thay vì copy từng record thật.
+Load and performance testing may need **realistic skew**: popular courses, burst submissions, or long histories. Generate **approved synthetic distributions that protect small groups**, rather than lifting raw user records.
 
-### 19.5. Dữ liệu giả và địa chỉ liên lạc
+### 19.5. Fake Data and Contact Targets
 
-Dùng namespace giả, mail sink, payment sandbox và số định danh không thuộc người thật. Không gửi test notification/SMS/email tới người ngoài chỉ vì “dữ liệu trông giả”. Nếu tích hợp với nhà cung cấp, dùng **test credentials và test endpoint** theo hướng dẫn của họ.
+Use reserved test domains, dummy mail sinks, payment sandboxes, and synthetic IDs belonging to no real person. Never fire test emails or SMS externally just because "data looks fake." Follow vendor guidelines using **test credentials and sandbox endpoints**.
 
-## 20. Python: sinh bộ dữ liệu thử nghiệm giả, có quan hệ
+## 20. Python: Generating Relational Synthetic Test Data
 
-Ví dụ sinh students, courses và enrollments với **ID, email và quan hệ giả**. Code này chỉ tạo list/dict trong bộ nhớ và không kết nối mạng hay database.
+This generates students, courses, and enrollments with **fake IDs, emails, and links** strictly in memory with no network or DB access.
 
 ~~~python
 import random
@@ -1090,23 +1089,23 @@ def make_fake_learning_data(seed: int = 42):
     rng = random.Random(seed)
 
     courses = [
-        {"id": "course-01", "title": "Khoa học máy tính cơ bản"},
-        {"id": "course-02", "title": "Dữ liệu và thuật toán"},
-        {"id": "course-03", "title": "Mạng và an toàn thông tin"},
+        {"id": "course-01", "title": "Computer Science Fundamentals"},
+        {"id": "course-02", "title": "Data Structures and Algorithms"},
+        {"id": "course-03", "title": "Networking and Information Security"},
     ]
 
     students = [
         {
             "id": f"student-{index:03d}",
             "email": f"student{index:03d}@example.test",
-            "display_name": f"Học viên thử nghiệm {index:03d}",
+            "display_name": f"Test Student {index:03d}",
         }
         for index in range(1, 21)
     ]
 
     enrollments = []
     for student in students:
-        # Test fixture: mỗi student thuộc 1-3 course.
+        # Test fixture: each student enrolls in 1-3 courses.
         count = rng.randint(1, len(courses))
         for course in rng.sample(courses, count):
             enrollments.append({
@@ -1137,17 +1136,17 @@ assert all(
 )
 ~~~
 
-### 20.1. Deterministic seed dùng để làm gì?
+### 20.1. What Is a Deterministic Seed For?
 
-`random.Random(seed)` giúp tạo dữ liệu **lặp lại giữa các lần test** để dễ tái hiện lỗi. Nó **không phù hợp cho secret, token xác thực hoặc khóa mật mã**; nếu cần tạo credential trong môi trường thật phải dùng cơ chế tạo ngẫu nhiên bảo mật phù hợp.
+`random.Random(seed)` yields **reproducible datasets across test runs**, aiding bug reproduction. It is **completely unsuitable for generating real secrets, auth tokens, or cryptographic keys**—production credentials require cryptographic randomness (CSPRNGs).
 
-### 20.2. Không đọc file production
+### 20.2. Zero Touch on Production Files
 
-Generator không có đường dẫn tới DB thực, không lấy email thật và chỉ tạo địa chỉ `example.test`. Đây là ví dụ cho cách một test suite có thể **độc lập** với dữ liệu cá nhân.
+This generator opens zero production DB paths, harvests zero real emails, and restricts domains to `example.test`, keeping test suites **decoupled from personal records**.
 
-### 20.3. Thiết kế ca biên ngoài dữ liệu ngẫu nhiên
+### 20.3. Craft Explicit Edge-Case Fixtures Beyond Randomness
 
-Không nên chỉ dựa trên random data. Cần tạo **fixtures có mục đích**:
+Never rely purely on random records. Add **targeted boundary fixtures**:
 
 ~~~text
 empty course
@@ -1159,104 +1158,104 @@ duplicate id that must fail uniqueness
 missing foreign key that must be rejected
 ~~~
 
-Một bộ dữ liệu tổng hợp tốt gồm cả **đại diện bình thường và ca biên đã định nghĩa trước**.
+Strong synthetic corpora combine **typical representative cases and deliberate corner cases**.
 
-### 20.4. Khi dữ liệu giả không đủ
+### 20.4. When Fake Data Falls Short
 
-Nếu lỗi chỉ tái hiện trên một dạng dữ liệu production hiếm, cần một quá trình **được phê duyệt** để trích xuất **các thuộc tính tối thiểu**, làm sạch/giảm nhạy theo phương pháp được review, thử tái định danh, rồi xây fixture mới. Không gửi raw record của khách qua chat/ticket như bước mặc định.
+If a bug triggers solely on a bizarre production record shape, follow an **approved extraction process** capturing **minimal structural attributes**, sanitizing carefully, testing against re-identification, and turning it into a synthetic fixture. Never drop raw customer records into chat or tickets by default.
 
-## 21. Nguy cơ tái định danh: vì sao xóa tên và email chưa đủ?
+## 21. Re-Identification Risk: Why Deleting Names and Emails Is Not Enough
 
-**Quasi-identifiers** là các thuộc tính riêng lẻ có thể không định danh trực tiếp nhưng khi ghép lại có thể xác định hoặc thu hẹp nhóm người. Ví dụ: lớp học nhỏ, ngày sinh, khu vực, thời điểm hoạt động và lịch sử kết quả.
+**Quasi-identifiers** are attributes that do not uniquely identify someone alone yet pinpoint or narrow individuals when combined—such as tiny cohorts, birth dates, postal regions, activity timestamps, and score histories.
 
-### 21.1. Bài toán nhóm nhỏ
+### 21.1. The Small-Group Problem
 
-Giả sử dataset không có email:
+Consider a table with emails removed:
 
-| Lớp | Ngày tham gia | Điểm | Ghi chú |
+| Class | Attendance Date | Score | Notes |
 |---|---|---:|---|
-| Lớp A, 2 học viên | Ngày 1 | 9,5 | Khóa học đặc thù |
-| Lớp A, 2 học viên | Ngày 2 | 3,0 | Khóa học đặc thù |
+| Class A, 2 learners | Day 1 | 9.5 | Specialized seminar |
+| Class A, 2 learners | Day 2 | 3.0 | Specialized seminar |
 
-Nếu thông tin bên ngoài tiết lộ ai vào lớp ngày nào, một người vẫn có thể **suy ra điểm**, dù tên đã bị xóa. Đây là ví dụ định tính.
+External knowledge of who attended which day immediately **reveals grades** despite deleted names.
 
-### 21.2. Linkability qua nhiều dataset
+### 21.2. Cross-Dataset Linkability
 
-Một user ID giả ổn định trên **log, test dataset và báo cáo** có thể tạo đường liên kết hành vi lâu dài. Khi cần giảm khả năng nối dữ liệu, xem **scope/rotation của định danh, giảm thời gian lưu, aggregation và quyền truy cập**; không mặc định “đã băm ID là hết rủi ro”.
+A stable pseudonym reused across **logs, test fixtures, and analytics exports** permits tracking behavior long term. Reduce linkability via **identifier scoping/rotation, tight retention, aggregation, and strict access**—never assume "hashing IDs eliminates risk."
 
-### 21.3. k-anonymity ở mức khái niệm
+### 21.3. Conceptual *k*-Anonymity
 
-Trong một định nghĩa phổ biến, **k-anonymity** yêu cầu mỗi tổ hợp thuộc tính quasi-identifier có ít nhất \(k\) bản ghi không thể phân biệt trên những thuộc tính ấy.
+Under common definitions, ***k*-anonymity** requires every combination of chosen quasi-identifiers to appear across at least \(k\) indistinguishable records.
 
-Ví dụ với \(k=5\), mỗi nhóm theo các quasi-identifiers đã chọn cần **ít nhất năm record**.
+For \(k=5\), each equivalence class across selected quasi-identifiers holds **at least five records**.
 
-**Giới hạn:** k-anonymity không bảo vệ đầy đủ trước **homogeneity, background knowledge, liên kết dữ liệu ngoài, inference và membership disclosure**. Nó không đồng nghĩa tập dữ liệu đã đạt mọi yêu cầu privacy.
+**Limitations:** *k*-anonymity does not stop **homogeneity attacks, background-knowledge attacks, external dataset joins, statistical inference, or membership disclosure**. Passing *k*-anonymity never proves full privacy compliance.
 
-### 21.4. Differential privacy ở mức định hướng
+### 21.4. Directional Differential Privacy
 
-Một số thống kê có thể dùng **differential privacy** với định nghĩa, cơ chế noise và ngân sách riêng tư phù hợp, giúp giới hạn ảnh hưởng của việc một cá nhân có/không có trong dataset đối với kết quả công bố, theo mô hình cụ thể. Đây là **bảo đảm toán học có điều kiện**, không phải “thêm một chút noise là ẩn danh”. Việc thiết kế tham số/budget phải do người có chuyên môn và bối cảnh phù hợp thực hiện.
+Statistical releases sometimes employ **differential privacy** with formal privacy definitions, calibrated noise mechanisms, and privacy budgets bounding how strongly one individual's presence affects published aggregates. It is a **conditional mathematical guarantee**, never "sprinkle random noise to anonymize." Selecting mechanisms and privacy budgets requires domain specialists.
 
-### 21.5. Privacy review đối với dataset phát hành
+### 21.5. Privacy Reviews for Released Datasets
 
-Trước khi đưa dữ liệu thật đã biến đổi sang môi trường kém tin cậy hơn, cần hỏi:
+Before shipping transformed real data into lower-trust environments, verify:
 
-- Có trường định danh trực tiếp nào còn không?
-- Những quasi-identifiers nào có thể kết hợp?
-- Có mapping/token vault được giữ ở đâu?
-- Dataset có chứa nhóm quá nhỏ/ngoại lệ dễ nhận diện không?
-- Người nhận có nguồn dữ liệu bên ngoài để ghép không?
-- Phạm vi sử dụng, retention và quyền truy cập là gì?
+- Do any direct identifiers survive?
+- Which quasi-identifiers can be combined?
+- Where do mapping tables or token vaults live?
+- Are rare outliers or tiny groups trivially distinguishable?
+- Can recipients join external datasets?
+- What are approved usage scopes, retention caps, and access controls?
 
-Không có một phép `replace(email, "***")` tự trả lời được hết các câu hỏi này.
+No single `replace(email, "***")` answers these questions.
 
-## 22. Khi thật sự cần sao chép dữ liệu production vào môi trường test
+## 22. When Production Data Must Enter Test Environments
 
-**Mặc định** là dùng synthetic/fixtures. Nếu có một lý do kỹ thuật quan trọng mà dữ liệu giả chưa đáp ứng được, cần **ngoại lệ có kiểm soát**, không tự động sao chép toàn DB.
+**Default** strictly to synthetic fixtures. When an overriding technical need justifies real data, treat it as a **governed exception**, never copying entire databases casually.
 
-### 22.1. Trước khi trích xuất
+### 22.1. Before Extracting
 
-1. Xác định **vấn đề kiểm thử** cần dữ liệu nào.
-2. Có **phê duyệt của owner** và đánh giá privacy/security theo chính sách.
-3. Tối thiểu hóa số row, số field, thời gian và số người truy cập.
-4. Quyết định phương pháp **mask/pseudonymize/anonymize** phù hợp và kiểm tra rủi ro còn lại.
-5. Tạo môi trường cô lập, có audit và access control.
-6. Quy định **xóa và kiểm chứng xóa** sau khi hoàn thành.
+1. Define the **exact testing problem** requiring real data.
+2. Secure **data-owner approval** plus security/privacy sign-off per policy.
+3. Minimize row counts, columns, retention time, and access list.
+4. Apply vetted **masking/pseudonymization/anonymization** and verify residual re-identification risk.
+5. Stage in an isolated, audited, tightly permissioned environment.
+6. Mandate and verify **deletion upon completion**.
 
-### 22.2. Không phá các bất biến
+### 22.2. Do Not Break Referential Invariants
 
-Nếu dataset được mask mà quan hệ `orders.user_id` và `users.id` không khớp, test không còn hữu ích. Phải bảo toàn **foreign keys, uniqueness, trạng thái và mối quan hệ logic cần kiểm thử**, đồng thời không giữ định danh thật nếu không cần.
+Masking `orders.user_id` inconsistently from `users.id` breaks tests. Preserve **foreign keys, uniqueness constraints, state values, and testable relationships** while stripping real identities.
 
-### 22.3. Cô lập network và credentials
+### 22.3. Isolate Networks and Credentials
 
-Một staging job dùng dữ liệu thật đã biến đổi không nên có quyền gửi email/SMS/thanh toán đến người thật hoặc kết nối production bằng credential chung. Dùng **sandbox provider, mail sink, mock side effects và test identity riêng**.
+Staging runs holding transformed real records must never email, SMS, or charge real customers, nor hold production credentials. Enforce **sandboxed providers, mail sinks, stubbed side effects, and dedicated test identities**.
 
-### 22.4. Cẩn trọng với bản dump thô
+### 22.4. Protect Raw Intermediate Dumps
 
-Trong một số quy trình, dữ liệu có thể được export thành file trước khi mask. File trung gian **vẫn chứa dữ liệu thật**, cần kiểm soát quyền, mã hóa, lưu trữ tạm, log và xóa theo policy. An toàn không chỉ đo ở **dataset cuối**, mà cả đường chuyển đổi.
+Exporting a raw SQL dump to mask locally still exposes **live production records** inside temporary files. Apply strict permissions, encryption, minimal TTLs, clean logs, and verified shredding across intermediate staging steps—not just the final masked artifact.
 
-### 22.5. Hạn chế “tải production DB về máy cá nhân”
+### 22.5. Avoid Downloading Production DBs to Personal Laptops
 
-Máy cá nhân có thể sync cloud, phần mềm backup, crash dump, quyền chia sẻ và quản lý thiết bị khác production. Nếu buộc phải xử lý dữ liệu nhạy cảm, cần môi trường được phê duyệt đáp ứng mức bảo vệ tương ứng; không giả định laptop dev là nơi thích hợp.
+Developer laptops carry cloud sync, endpoint backups, crash dumps, and different controls from production enclaves. Sensitive troubleshooting belongs inside **approved hardened environments**, not local machines.
 
-### 22.6. Dữ liệu test có vòng đời
+### 22.6. Test Data Has a Finite Lifecycle
 
 ~~~text
-Phê duyệt
-  → Trích xuất tối thiểu
-  → Chuyển đổi/kiểm chứng
-  → Dùng trong môi trường cô lập
-  → Ghi nhận kết quả
-  → Xóa/hết hạn dữ liệu và bản sao
-  → Xác minh trạng thái
+Approval
+  → Minimal extraction
+  → Transform & verify
+  → Use inside isolated environment
+  → Record test results
+  → Delete / expire data and copies
+  → Verify clean removal
 ~~~
 
-Lưu “test dataset” vô hạn trong bucket không owner là một **rủi ro tồn đọng**, kể cả khi ban đầu trích xuất được phép.
+Leaving stale "test datasets" orphaned in unowned object buckets creates **lingering risk** even if initial extraction was approved.
 
-## 23. CI/CD và test artifacts: đường rò rỉ thường bị bỏ quên
+## 23. CI/CD and Test Artifacts: Commonly Overlooked Leak Channels
 
-Pipeline kiểm thử không chỉ chạy chương trình; nó có thể tạo **stdout, stderr, HTML reports, JSON reports, screenshots, video, browser traces, core dumps, cache và upload artifacts**.
+Pipelines run more than assertions—they generate **stdout, stderr, HTML/JSON reports, screenshots, videos, browser traces, core dumps, caches, and uploaded artifacts**.
 
-### 23.1. Một luồng dữ liệu trong CI
+### 23.1. A Typical CI Data Flow
 
 ~~~text
 Test runner
@@ -1271,70 +1270,70 @@ Test runner
              v
          CI storage
              |
-             +--> link trong ticket/chat
-             +--> người có quyền tải artifact
-             +--> bản sao theo retention
+             +--> links pasted in tickets / chat
+             +--> users allowed to download artifacts
+             +--> copies retained per lifecycle rules
 ~~~
 
-Nếu test sử dụng tài khoản hoặc dữ liệu thật, một screenshot trang hồ sơ, HAR file chứa header hoặc HTML report in assertion values có thể **tiết lộ thông tin không kém raw log**.
+Whenever tests touch real accounts or data, failure screenshots, HAR network traces, and verbose HTML failure diffs **leak data just as severely as raw logs**.
 
-### 23.2. Assertion message
+### 23.2. Assertion Messages
 
-Phản ví dụ:
+Anti-pattern:
 
 ~~~python
-# PHẢN VÍ DỤ: assertion có thể in credential khi fail.
+# ANTI-PATTERN: assertion can print credentials upon failure.
 assert actual_token == expected_token, (
     f"actual={actual_token}, expected={expected_token}"
 )
 ~~~
 
-Thay bằng kiểm tra kết quả và mã lỗi **không kèm giá trị secret**, hoặc dùng test fixture giả có phạm vi bảo vệ phù hợp:
+Emit failure codes without printing secret values, or confine strictly to guarded synthetic fixtures:
 
 ~~~python
-# Chỉ thông báo hợp đồng bị sai, không in credential.
+# State contract failure clearly without printing credentials.
 assert actual_token == expected_token, "Token mismatch in authentication fixture"
 ~~~
 
-**Lưu ý:** một test framework vẫn có thể tự hiển thị biến hoặc diff nếu cấu hình assertion introspection. Cần kiểm tra **reporter, verbosity, plugin và artifact thực tế**, không chỉ sửa một dòng message.
+**Note:** Assertion introspection plugins often auto-dump local variables and value diffs on failure. Audit **reporters, verbosity flags, plugins, and generated artifacts** rather than trusting one message string.
 
-### 23.3. Browser screenshot và video
+### 23.3. Browser Screenshots and Videos
 
-Test E2E có thể chụp màn hình khi lỗi. Nếu trang có **PII, OTP, session link hoặc dữ liệu tài chính**, screenshot là bản sao nhạy cảm. Nên dùng **tài khoản/dataset giả**, cấu hình masking phù hợp và kiểm soát artifact upload/access/retention.
+E2E suites capture failure screenshots automatically. Pages showing **PII, OTPs, reset links, or payment details** turn screenshots into sensitive copies. Stick to **fake accounts/datasets**, mask screens where supported, and restrict artifact permissions and retention.
 
-### 23.4. HAR và network trace
+### 23.4. HAR Files and Network Traces
 
-Network recording có thể chứa URL, headers, cookies, request/response bodies và thông tin phiên. Chỉ thu thập khi cần, lọc dữ liệu nhạy cảm theo cơ chế công cụ, quản lý quyền và xóa khi hết mục đích.
+HTTP Archive (HAR) traces capture full URLs, headers, cookies, bodies, and tokens. Capture selectively, scrub secrets via tooling safeguards, restrict read access, and purge promptly.
 
-### 23.5. Build logs và secret store
+### 23.5. Build Logs and CI Secret Stores
 
-Không in toàn bộ biến môi trường, command arguments hoặc file cấu hình chứa secret. Cần xem secret masking của hệ CI **có giới hạn nào**: giá trị được biến đổi (base64, cắt chuỗi, format khác) có thể không còn khớp mẫu masking.
+Never print environment maps, full CLI command strings, or credentialed config files. Understand **CI secret-masking limits**: base64-encoded, URL-escaped, or truncated copies often bypass automatic redactors.
 
-### 23.6. Test failure notification
+### 23.6. Test Failure Notifications
 
-Một bot gửi “full error details” vào nhóm chat rộng có thể trở thành đường chuyển dữ liệu nhạy cảm từ CI sang nơi retention và quyền khác. Nên gửi **status, job ID và link tới artifact có kiểm soát**, không paste raw payload.
+Chat bots posting "full failure stack and inputs" into public channels move sensitive CI state into external chat retention systems. Send **status, job ID, and links to access-controlled artifacts** instead of pasting raw payloads.
 
-### 23.7. Quyền workflow từ pull request ngoài
+### 23.7. Untrusted External Pull Requests
 
-Code đến từ contributor không tin cậy có thể chạy trong CI nếu cấu hình cho phép. Không cấp **production secrets hoặc quyền artifact nhạy cảm** cho workflow chạy mã không đáng tin. Chi tiết cơ chế khác nhau giữa nhà cung cấp CI; cần xem policy cụ thể và review trước khi triển khai.
+CI configs permitting fork PRs to execute workflows can run untrusted code. Never expose **production secrets or sensitive artifact buckets** to untrusted PR triggers. Inspect provider-specific trigger models and review carefully.
 
-### 23.8. Bản cache và workspace tồn tại sau job
+### 23.8. Caches and Runner Workspaces Persist After Jobs
 
-Job kết thúc không chứng minh tệp tạm, output hay cache đã biến mất khỏi hạ tầng. Quy định **dọn workspace, artifact retention, quyền trên runner và secret lifecycle** theo mức độ nhạy của dữ liệu xử lý.
+Job completion does not erase temporary files, test caches, or workspace artifacts automatically. Configure **workspace cleanup, short artifact TTLs, runner isolation, and secret lifecycles** matched to data sensitivity.
 
-## 24. Logs, screenshots, tickets và hội thoại hỗ trợ đều là dữ liệu
+## 24. Logs, Screenshots, Tickets, and Support Threads Are All Data
 
-Trong quá trình hỗ trợ lỗi, một người có thể sao chép:
+During incident troubleshooting, engineers frequently copy artifacts across:
 
 ~~~text
 Exception report → Ticket → Chat → Email → Wiki
 ~~~
 
-Mỗi bước tăng **số bản sao và đối tượng có quyền xem**.
+Each hop widens **copy count and audience access**.
 
-### 24.1. Mẫu báo lỗi an toàn
+### 24.1. Safe Bug Report Template
 
-Một báo cáo hữu ích có thể gồm:
+Useful minimal template:
 
 ~~~text
 Affected component: grading-service
@@ -1347,41 +1346,41 @@ Impact: approximately 20 affected attempts (estimated)
 Sensitive data: not attached
 ~~~
 
-Đây là ví dụ giả định, không phải báo cáo sự cố thực. Có thể bổ sung link tới hệ log được phân quyền thay vì sao chép raw logs.
+This example is synthetic, not an actual incident record. Link to permissioned log tools instead of pasting raw log blocks.
 
-### 24.2. Không paste secret vào chat để “debug nhanh”
+### 24.2. Never Paste Secrets into Chat for "Quick Debugging"
 
-Nếu cần hỗ trợ một token không hoạt động, dùng **request ID, loại token, thời điểm phát hành, scope và trạng thái được phép công bố**. Không gửi toàn bearer token hoặc private key qua kênh hỗ trợ thông thường.
+When debugging an invalid token, share **request ID, token type, issued time, scopes, and status**—never full bearer tokens or private keys across everyday chat channels.
 
-### 24.3. Trường hợp đã gửi nhầm
+### 24.3. If Sensitive Data Was Posted Accidentally
 
-Đừng giả định **xóa tin nhắn** khỏi một UI sẽ xóa mọi bản sao, notification, export hoặc backup. Hành động an toàn theo policy có thể gồm **thu hồi credential, kiểm tra phạm vi người xem, lưu bằng chứng tối thiểu và xử lý yêu cầu xóa/kiểm soát bản sao**.
+Do not assume **deleting a chat message** wipes downstream notifications, exports, search indexes, or backups. Respond per policy: **revoke/rotate credentials, audit viewer scope, capture minimal evidence, and purge/contain copies**.
 
-### 24.4. Redaction của ảnh khác của văn bản
+### 24.4. Image Redaction Differs from Text Redaction
 
-Một ảnh chụp đã che bằng **hình chữ nhật mờ hoặc lớp vẽ chưa rasterize** có thể vẫn giữ dữ liệu gốc trong layer/metadata tùy định dạng và công cụ. Dùng quy trình redaction thật sự, kiểm tra file xuất cuối và metadata trước khi chia sẻ.
+Applying **blur filters or unflattened overlay boxes** on screenshots can leave original pixels recoverable inside layers or metadata depending on image format. Flatten pixels destructively, scrub metadata, and inspect final exports before sharing.
 
-### 24.5. Công cụ AI/analytics cũng là đích xử lý
+### 24.5. AI and External Analytics Tools Are Data Processors Too
 
-Khi cung cấp log, stack trace, ảnh chụp hoặc dữ liệu test cho dịch vụ bên ngoài, cần xem chính sách, quyền truy cập, phân loại dữ liệu và yêu cầu tổ chức. **Việc một công cụ giúp phân tích nhanh không tự cho phép đưa PII/secret vào đó**.
+Pasting logs, stack traces, screenshots, or datasets into external tools constitutes data export. Verify policy, access controls, data classification, and agreements first—**convenience never authorizes sending PII or secrets externally**.
 
-## 25. Kiểm thử bảo vệ log và error response
+## 25. Testing Log and Error-Response Protections
 
-An toàn không nên phụ thuộc duy nhất vào lời nhắc trong code review; có thể viết **test cho những điều không được xuất hiện**.
+Safety should not rest solely on code-review reminders; automate **negative assertions verifying secrets stay absent**.
 
-### 25.1. Negative tests
+### 25.1. Negative Tests
 
-Tạo secret canary giả và kiểm tra:
+Inject fake canary strings and assert:
 
-- Response JSON không có chuỗi canary.
-- Log của request không có canary.
-- Error reporter/test artifact không chứa canary theo phạm vi có thể kiểm.
-- Route logging không dùng query string chứa canary.
-- Framework error handler không in stack trace khi production mode.
+- JSON responses contain no canary string.
+- Emitted request logs contain no canary string.
+- Error trackers and CI artifacts stay free of canaries within tested scope.
+- Route telemetry excludes query strings carrying canaries.
+- Production error handlers emit zero stack traces.
 
-### 25.2. Ví dụ Python dùng `unittest`
+### 25.2. Python `unittest` Example
 
-Giả sử ta dùng `log_http_event` ở mục 8, có thể test một đường ghi cơ bản:
+Using `log_http_event` from Section 8 to test a controlled emission path:
 
 ~~~python
 import io
@@ -1400,7 +1399,7 @@ class SafeLoggingTests(unittest.TestCase):
 
         fake_password = "TEST_SECRET_DO_NOT_LOG_12345"
         try:
-            # Không truyền password vào API log được kiểm soát.
+            # Never pass the password into the controlled logging API.
             log_http_event(
                 logger,
                 event="http_request_failed",
@@ -1422,34 +1421,34 @@ if __name__ == "__main__":
     unittest.main()
 ~~~
 
-### 25.3. Giới hạn của ví dụ kiểm thử
+### 25.3. Limits of This Test Example
 
-Test trên chỉ chứng minh **một lần gọi cụ thể** không in canary. Nó **không chứng minh** toàn bộ hệ thống an toàn vì canary không đi qua request body thực, proxy, SDK hay collector. Trong bộ test thực, cần đưa canary qua **đường dữ liệu thực đang được kiểm thử** và quan sát mọi đích có thể phát sinh bản sao.
+This test proves only that **one specific function call** omitted the canary. It **does not prove** the entire application is leak-free, as the canary never entered live request bodies, proxies, SDKs, or collectors. Full integration tests should push synthetic canaries **end-to-end across realistic request paths** and inspect every downstream sink.
 
-### 25.4. Test lỗi với thông báo exception chứa secret
+### 25.4. Testing Exception Handlers Carrying Secret Strings
 
-Một test mạnh hơn cần tạo exception **giả** có message chứa secret canary, đưa qua handler, rồi xác nhận:
+Construct a **synthetic exception** whose message embeds a canary string, pass it through the error handler, and assert:
 
 ~~~text
 Client body:
   code = INTERNAL_ERROR
-  request_id = ... 
-  không chứa TEST_SECRET_DO_NOT_LOG_12345
+  request_id = ...
+  does NOT contain TEST_SECRET_DO_NOT_LOG_12345
 
 Application logs:
-  sự kiện và mã lỗi phù hợp
-  không chứa raw exception string
+  expected event and categorized error code
+  does NOT contain raw exception string
 ~~~
 
-Không đưa exception thật chứa password production vào test chỉ để xác minh masking.
+Never inject real production passwords into exception tests merely to test redaction.
 
-### 25.5. Kiểm tra trường hợp khác tên
+### 25.5. Test Variant Field Names
 
-Test các tên `password`, `passwd`, `access_token`, `authorization`, `cookie`, custom headers và field lồng nhau. Nhưng không kết luận một denylist đã đủ; test cần bảo vệ **schema allowlist** và những call sites có quyền log.
+Exercise keys like `password`, `passwd`, `access_token`, `authorization`, `cookie`, custom headers, and nested maps. Never stop at denylist testing alone—verify **schema allowlists** and centralize logging helpers.
 
-### 25.6. Static analysis và review
+### 25.6. Static Analysis and Code Review
 
-Một bộ quy tắc có thể cảnh báo:
+Automated rules can flag risky calls:
 
 ~~~text
 logger.debug(request.body)
@@ -1459,120 +1458,120 @@ return {"error": str(exception)}
 print(os.environ)
 ~~~
 
-Đây là **dấu hiệu cần review**, không phải mọi biểu thức gần giống đều chắc chắn là lỗi; kết quả scan cần ngữ cảnh. Tìm các **đường tạo bản sao** trong code review và cấu hình observability.
+Flagged lines serve as **review signals**, requiring context rather than blind rejection. Hunt for **copy-creation points** across both application code and observability config.
 
-### 25.7. Test không thay thế data inventory
+### 25.7. Tests Do Not Replace Historical Data Inventories
 
-Kể cả test mới đều PASS, bản log cũ chứa secret có thể vẫn tồn tại trong storage/export. Phải kết hợp **ngăn phát sinh, phát hiện và xử lý dữ liệu đã lưu**.
+Even when new tests pass cleanly, old logs or exports containing leaked secrets may sit in storage. Pair **prevention, active detection, and legacy inventory cleanup**.
 
-## 26. Tiêu chí giám sát, đánh giá và thay đổi chính sách
+## 26. Monitoring Metrics, Auditing, and Policy Updates
 
-Không nên dùng một con số như “số token lộ bằng 0” làm bằng chứng duy nhất. **Không phát hiện** có thể là do công cụ không quan sát đúng đích.
+Never rely on "zero leaked tokens detected" as standalone proof of safety. **Zero alerts** frequently means instrumentation is blind to the leaking channel.
 
-### 26.1. Chỉ số phòng ngừa
+### 26.1. Preventive Metrics
 
-| Chỉ số/kiểm tra | Giá trị của nó |
+| Metric / Check | Why It Helps |
 |---|---|
-| Tỷ lệ log events theo schema allowlist | Giảm khả năng thêm raw field tùy ý |
-| Số middleware/SDK capture body/headers | Kiểm soát nguồn tạo bản sao |
-| Tỷ lệ CI tests dùng synthetic fixtures | Giảm phụ thuộc dữ liệu thật |
-| Số exception handlers trả raw error | Phát hiện kiểu trả lỗi nguy hiểm |
-| Tỷ lệ test artifacts có owner/retention | Kiểm soát vòng đời dữ liệu |
-| Số quyền xem log được review | Hạn chế người có thể đọc |
-| Tình trạng xóa/bảo vệ export | Giảm bản sao ngoài inventory |
+| Percentage of log events matching allowlist schemas | Prevents ad-hoc raw field dumps |
+| Count of middlewares/SDKs auto-capturing bodies or headers | Controls duplicate-creation sources |
+| Share of CI suites running strictly synthetic fixtures | Cuts real-data exposure |
+| Exception handlers returning raw exception strings | Surfaces unsafe error responses |
+| CI artifacts carrying explicit owner and retention rules | Keeps artifact lifecycle bounded |
+| Log-access permissions audited on schedule | Limits unauthorized readers |
+| Export deletion and storage protection status | Tracks copies outside primary log stores |
 
-Các chỉ số cần có **định nghĩa và công cụ đo cụ thể**, không tự động thành sự thật chỉ vì chúng xuất hiện trong dashboard.
+Metrics require **precise definitions and real telemetry**—dashboards do not guarantee truth automatically.
 
-### 26.2. Chỉ số phát hiện
+### 26.2. Detection Signals
 
-- Số cảnh báo có giá trị khi phát hiện secret canary giả trong một pipeline thử nghiệm.
-- Số vi phạm schema logging được ghi nhận.
-- Tỷ lệ lỗi HTTP 5xx theo route template, không theo raw URL.
-- Số lần xuất dữ liệu hoặc truy cập log bất thường theo ngưỡng đã định.
-- Tình trạng test artifact public hoặc hết retention theo quy trình.
+- Alerts fired when synthetic canary secrets surface inside staging test pipelines.
+- Recorded schema-validation violations on log ingestion.
+- HTTP 5xx error rates tracked by route template, never raw URL.
+- Anomalous log queries or bulk data exports crossing thresholds.
+- Publicly exposed CI artifacts or expired retention violations.
 
-### 26.3. Điều gì không nên đo công khai?
+### 26.3. What Must Stay Out of Public Metrics?
 
-Một metric với label email/ID cá nhân không phù hợp có thể tạo chính vấn đề nó định đo. Ghi số lượng và nhóm có kiểm soát; dữ liệu điều tra chi tiết cần kênh riêng với quyền phù hợp.
+Adding user emails or IDs as metric labels creates the very leak you want to prevent. Aggregate counts by controlled service/route groups; keep granular forensics inside permissioned audit channels.
 
-### 26.4. Mỗi thay đổi công cụ cần review
+### 26.4. Review Every Observability or Dependency Change
 
-Khi thêm error reporter, thay reverse proxy, nâng framework hoặc cài observability agent, cần kiểm tra:
+Whenever adding an error reporter, swapping proxies, upgrading frameworks, or enabling telemetry agents, verify:
 
-1. Công cụ mặc định thu thập những gì?
-2. Có tự capture headers/body/locals không?
-3. Data được chuyển tới đâu?
-4. Ai có quyền xem/xuất?
-5. Retention/backup thế nào?
-6. Có test canary và chính sách chặn field không?
+1. What does the tool collect by default?
+2. Does it auto-capture headers, request bodies, or local stack variables?
+3. Where are telemetry payloads transmitted and stored?
+4. Who holds read and export rights?
+5. What retention and backup rules apply?
+6. Do canary tests and field filters block leaks end-to-end?
 
-Một thay đổi không đụng logic nghiệp vụ vẫn có thể làm **thay đổi dòng dữ liệu nhạy cảm**.
+Configuration updates touching zero business code frequently alter **sensitive data flows**.
 
-## 27. Runbook khi phát hiện credential/PII đã xuất hiện trong log
+## 27. Runbook: Responding When Credentials or PII Enter Logs
 
-Một sự cố rò rỉ cần ứng phó theo **mức dữ liệu, người có quyền, đường sao chép, thời gian và bằng chứng thực tế**. Quy trình dưới đây là khung phòng vệ khái quát; việc thông báo bên ngoài và xử lý nghĩa vụ pháp lý phải theo chính sách, đội có thẩm quyền và quy định áp dụng.
+Respond to exposure based on **data sensitivity, viewer permissions, copy paths, exposure duration, and observed evidence**. Below is a general defensive framework; external notifications and legal compliance must follow company policy, legal counsel, and applicable regulations.
 
-### 27.1. Bước 1 — Xác nhận sự cố và phạm vi
+### 27.1. Step 1 — Confirm Scope and Impact
 
-- Loại thông tin: credential, token, PII, dữ liệu nội bộ hay chỉ metadata?
-- Log nào, service nào, từ lúc nào, bao nhiêu bản ghi?
-- Đã đi tới collector, SaaS, export, ticket, backup chưa?
-- Ai có thể truy cập? Có bằng chứng truy cập bất thường không?
-- Có thể còn code path tiếp tục phát sinh không?
+- What leaked: credentials, tokens, PII, internal secrets, or harmless metadata?
+- Which logs, services, time window, and record counts?
+- Did copies reach collectors, SaaS tools, exports, tickets, or backups?
+- Who could read those sinks, and do access logs show anomalies?
+- Are active code paths still emitting new copies?
 
-Không paste thêm **raw secret** vào ticket điều tra. Ghi **ID sự cố, loại dữ liệu và tham chiếu có kiểm soát**.
+Never paste extra **raw secrets** into incident tickets. Reference **incident IDs, data classifications, and controlled links**.
 
-### 27.2. Bước 2 — Chặn phát sinh mới
+### 27.2. Step 2 — Stop Further Emission
 
-Tắt/đổi nguồn logging nguy hiểm theo quy trình được phê duyệt; deploy bản vá hoặc cấu hình lọc đã test. Nếu không sửa ngay, có thể tạm thời giảm capture theo policy, nhưng **không coi việc xóa màn hình log là đã xử lý nguồn rò rỉ**.
+Disable or reconfigure the offending logger/capture setting via approved change workflow, rolling out verified redaction or fixes. Temporary capture curtailment helps stop bleeding, yet **clearing log dashboards does not fix emission sources**.
 
-### 27.3. Bước 3 — Xử lý credential theo quyền thực tế
+### 27.3. Step 3 — Remediate Credentials Based on Active Authority
 
-Nếu access token hoặc API key đã lộ, cần xem **nó còn hiệu lực không, scope, TTL, quyền trao, nơi dùng, cách thu hồi và tác động khi rotate**. Việc **revoke/rotate** có thể cần phối hợp để tránh làm dịch vụ gián đoạn; nhưng trì hoãn vô hạn cũng kéo dài exposure.
+For exposed access tokens or API keys, inspect **whether they remain active, their scopes, TTLs, usage footprints, and revocation/rotation paths**. Coordinate **revocation and rotation** swiftly—balancing outage impact against ongoing exposure windows.
 
-Không suy rằng token hết hạn thì dữ liệu log chưa bao giờ bị truy cập, cũng không giả định mọi credential đều tự có cơ chế thu hồi tức thì.
+Never assume expired tokens imply old logs were never read, nor assume every credential revokes instantaneously across caches.
 
-### 27.4. Bước 4 — Điều tra và bảo toàn bằng chứng tối thiểu
+### 27.4. Step 4 — Investigate and Preserve Minimal Evidence
 
-Ghi timeline, cấu hình, request IDs và bằng chứng truy cập trong kho **được phân quyền, có retention rõ**. Tránh sao chép thêm hàng loạt dữ liệu nhạy cảm chỉ để điều tra. Có thể cần team bảo mật/forensics theo mức độ sự cố.
+Store timelines, configs, request IDs, and access records inside a **strictly access-controlled repository with clear retention**. Avoid cloning gigabytes of sensitive records solely for debugging; engage security/forensics teams as severity dictates.
 
-### 27.5. Bước 5 — Kiểm soát bản sao đã tạo
+### 27.5. Step 5 — Contain Propagated Copies
 
-Liệt kê:
+Trace the full chain:
 
 ~~~text
 Application log
   → collector
   → dashboard
   → export
-  → ticket/email/chat
+  → ticket / email / chat
   → backup / archive
 ~~~
 
-Theo quy trình, cần xóa/giới hạn quyền/retention ở những nơi được phép xử lý, đồng thời lưu **bằng chứng cần thiết** cho điều tra hoặc nghĩa vụ. Không hứa xóa tức thì khỏi mọi bản backup bất biến nếu nền tảng không hỗ trợ.
+Purge or tighten permissions/retention across controllable destinations while preserving **required forensic/compliance evidence**. Never promise instant erasure from immutable snapshots if the storage backend does not support it.
 
-### 27.6. Bước 6 — Đánh giá ảnh hưởng tới người dùng và nghiệp vụ
+### 27.6. Step 6 — Assess User and Business Impact
 
-Xác định dữ liệu nào đã bị lộ, số người có thể bị ảnh hưởng, quyền đã được sử dụng hay chưa, tác động tới **bí mật, toàn vẹn và khả dụng**. Phân biệt **có nguy cơ bị truy cập** với **đã có bằng chứng bị truy cập**, không khẳng định quá mức.
+Determine exposed fields, affected user count, whether powers were abused, and impacts on **confidentiality, integrity, and availability**. Separate **"potentially exposed"** from **"confirmed accessed/abused"** based on evidence.
 
-### 27.7. Bước 7 — Khôi phục, xác minh và cải tiến
+### 27.7. Step 7 — Recover, Verify, and Prevent Recurrence
 
-- Xác nhận log/error response mới không còn secret.
-- Chạy test canary/contract qua các tầng.
-- Xem quyền của log store và artifact.
-- Rà soát nguyên nhân gốc.
-- Bổ sung policy, kiểm thử CI và hướng dẫn code review.
-- Theo dõi khả năng tái diễn qua metric và audit.
+- Confirm new logs and error responses contain zero secrets.
+- Execute end-to-end canary and contract regression suites.
+- Audit log-store and artifact permissions.
+- Audit root causes across sibling services.
+- Strengthen CI gates, logging schemas, and code-review guides.
+- Monitor metrics and audits for regressions.
 
-### 27.8. Mẫu báo cáo sự cố
+### 27.8. Sample Incident Report Template
 
 ~~~text
 Incident ID: SEC-EXAMPLE-01
 Asset: authentication credentials and log store
-Detected: 2026-11-29T09:00:00Z (ví dụ)
+Detected: 2026-11-29T09:00:00Z (illustrative)
 Data class: access token
 Entry point: request header captured by debug middleware
-Destinations: application log, collector (cần kiểm chứng)
+Destinations: application log, collector (verification ongoing)
 Exposure window: under investigation
 Confirmed misuse: unknown / no conclusion yet
 Containment: debug capture disabled
@@ -1582,39 +1581,39 @@ Validation: secret-canary regression test pending
 Owner: incident responder + service owner
 ~~~
 
-Mẫu này không phải một sự cố thật. Giá trị **unknown** là trạng thái đánh giá cần điều tra, không nên tự thay bằng “không có”.
+This template is synthetic, not a real incident record. Leave **unknown** explicitly stated until verified—never replace unknown states with "none."
 
-## 28. Case study: nền tảng học tập gặp lỗi đăng nhập và chấm điểm
+## 28. Case Study: Learning Platform Hit by Login and Grading Errors
 
-**Tình huống giả định:** một nền tảng có 50.000 học viên, nhiều service và hệ theo dõi lỗi. Lập trình viên xử lý sự cố đăng nhập bằng cách bật debug:
+**Hypothetical scenario:** A platform with 50,000 learners runs multiple services and an error tracker. Troubleshooting login failures, a developer enables verbose logging:
 
 ~~~python
-# PHẢN VÍ DỤ để thảo luận:
+# ANTI-PATTERN for discussion:
 logger.debug("login payload=%r", login_payload)
 ~~~
 
-Đồng thời, trang chấm điểm khi lỗi DB trả `str(exception)` cho frontend. CI dùng bản sao production của bảng `submissions` để test một phép tính điểm khó.
+Meanwhile, the grading service returns `str(exception)` on DB failures directly to the frontend, and CI clones production `submissions` rows to test tricky grading logic.
 
-### 28.1. Xác định tài sản
+### 28.1. Asset Inventory
 
-| Tài sản | Nhu cầu bảo vệ |
+| Asset | Protection Needs |
 |---|---|
-| Credential/phiên đăng nhập | Bí mật rất cao, thu hồi khi lộ |
-| Bài nộp và câu trả lời | Chỉ người được phép xem |
-| Điểm số | Toàn vẹn cao, không cho thay ngoài quy tắc |
-| Error monitoring | Không trở thành nơi lộ credential/PII |
-| Test dataset | Không làm phát tán thông tin học viên |
-| API chấm điểm | Khả dụng và phản hồi lỗi đúng |
+| Credentials / login sessions | Maximum confidentiality; prompt revocation if leaked |
+| Submissions and answers | Accessible strictly to authorized individuals |
+| Grades | High integrity; protected against unauthorized edits |
+| Error monitoring | Must never become a repository of credentials/PII |
+| Test datasets | Must not leak real learner records |
+| Grading API | Reliable availability and accurate error contracts |
 
-### 28.2. Bản sao được tạo ở đâu?
+### 28.2. Where Are Copies Created?
 
-1. `login_payload` chứa password có thể vào **application logs và collector**.
-2. Lỗi DB có thể lộ **schema, câu SQL hoặc metadata** qua error response.
-3. Test copy chứa bài nộp thật có thể vào **CI runner, report, artifact và máy dev**.
+1. `login_payload` carrying passwords flows into **application logs and collectors**.
+2. DB exceptions expose **schemas, SQL queries, or internal hosts** in error responses.
+3. Production test clones replicate real learner work across **CI runners, reports, artifacts, and laptops**.
 
-Ba đường rò rỉ không được giải quyết bằng **một thao tác đổi mật khẩu** đơn thuần.
+Rotating one password **does not close** these three leakage channels.
 
-### 28.3. Thiết kế lại luồng đăng nhập
+### 28.3. Redesigning the Login Flow
 
 ~~~text
 Login request
@@ -1623,332 +1622,332 @@ Login request
 Validate format / rate limit
     |
     v
-Authentication theo thư viện/chính sách đáng tin
+Authenticate via trusted library and policy
     |
     +--> Safe event: login_failed + request_id + reason_category
     |
     v
-Public response: thông báo phù hợp, không echo password
+Public response: appropriate safe message, zero password echo
 ~~~
 
-Không log credential; nội dung response và lý do phân loại cần xét nguy cơ enumeration. Khi đã có token lộ trong log, thực hiện incident workflow.
+Drop credentials completely from logs; audit responses and failure categories against user enumeration. Run the incident playbook for any tokens already written to logs.
 
-### 28.4. Thiết kế lại luồng chấm điểm
+### 28.4. Redesigning the Grading Flow
 
-Nếu DB lỗi, frontend nhận `error_code=GRADING_TEMPORARILY_UNAVAILABLE` và `request_id`; hệ nội bộ có event đã phân loại để điều tra. Không hiển thị stack trace cho học viên. Nếu trạng thái commit chưa rõ, client dùng **submission ID/idempotency** để tra cứu, không tự cho rằng bài chưa được nộp.
+On database errors, return `error_code=GRADING_TEMPORARILY_UNAVAILABLE` plus `request_id` to the frontend while emitting a categorized internal log event. Keep stack traces away from learners. When submission commit state is uncertain, rely on **submission ID / idempotency queries** rather than assuming failure or success blindly.
 
-### 28.5. Thiết kế lại dữ liệu CI
+### 28.5. Redesigning CI Data
 
-- Dùng synthetic submissions bảo toàn `student_id`–`course_id`–`submission_id`.
-- Tạo fixture có edge cases điểm số, Unicode, submit đồng thời.
-- Chỉ khi synthetic chưa đáp ứng và có phê duyệt mới xét trích xuất dữ liệu thật với phương pháp bảo vệ phù hợp.
-- Không cho test gửi email/SMS tới học viên thật.
-- Giới hạn artifact, screenshot và report.
+- Build synthetic submissions preserving `student_id`–`course_id`–`submission_id` relations.
+- Add targeted fixtures for grading edge cases, Unicode, and concurrent submits.
+- Require formal approval, minimization, transformation, and re-ID review for any rare real-data exception.
+- Block tests from emailing or texting real learners.
+- Enforce tight permissions and retention on reports, screenshots, and CI artifacts.
 
-### 28.6. Tiêu chí hoàn thành
+### 28.6. Completion Criteria
 
-Một bản sửa được coi đạt khi:
+Remediation is complete only when:
 
-1. Không còn đường log raw credential được biết.
-2. Tất cả error response công khai theo hợp đồng.
-3. CI tests không phụ thuộc bản copy production không được phê duyệt.
-4. Đã xem các bản log/test artifact cũ và xử lý theo incident plan.
-5. Có regression tests và owner xác nhận kết quả.
+1. No known paths log raw credentials.
+2. Public error responses adhere strictly to contracts.
+3. CI runs free of unapproved production clones.
+4. Legacy logs and test artifacts are inventoried and handled per incident playbooks.
+5. Regression suites pass and owners sign off.
 
-Không kết luận “đã hết rò rỉ” chỉ vì **một request test không còn in token**.
+Never declare "leak solved" merely because **one test request stopped printing a token**.
 
-## 29. Checklist thiết kế một hệ thống không tự làm rò rỉ dữ liệu
+## 29. Checklist: Designing Systems That Avoid Self-Inflicted Data Leaks
 
-Một quy trình triển khai nên đánh giá theo từng điểm phát sinh, thay vì chỉ kiểm tra response ở tầng API.
+Inspect every data-duplication point end-to-end rather than checking only API HTTP bodies.
 
-### 29.1. Trước khi viết code
+### 29.1. Before Writing Code
 
-- [ ] Phân loại dữ liệu sẽ đi qua request, DB, cache và log.
-- [ ] Xác định **mục tiêu debug/audit** và những trường thực sự cần thu.
-- [ ] Có danh sách **secrets và PII** cần bảo vệ, bao gồm custom fields.
-- [ ] Xác định owner của log store, error reporter, CI artifacts và dataset test.
-- [ ] Có hợp đồng **public error codes/messages**.
-- [ ] Xác định trust boundaries và hệ thống bên thứ ba nhận telemetry.
+- [ ] Classify data crossing requests, DBs, caches, and logs.
+- [ ] Define concrete **debug and audit needs** and minimal required fields.
+- [ ] Inventory **secrets and PII**, including custom headers and attributes.
+- [ ] Assign owners for log stores, error trackers, CI artifacts, and test datasets.
+- [ ] Publish contracts for **public error codes and messages**.
+- [ ] Map trust boundaries and external vendors receiving telemetry.
 
-### 29.2. Khi viết code
+### 29.2. While Writing Code
 
-- [ ] Structured logs theo **allowlist**, không log request object/raw body.
-- [ ] Log `route template`, không dùng raw URL/query nếu chứa dữ liệu người dùng.
-- [ ] Không log `Authorization`, `Cookie`, password, OTP, private key.
-- [ ] Không gửi `str(exception)`/traceback ra response.
-- [ ] Không dùng debug page với nội dung nội bộ ở production.
-- [ ] Không dùng raw user input làm field name, log line hay trace label không kiểm soát.
-- [ ] Có request ID được tạo/kiểm soát theo ranh giới tin cậy.
-- [ ] Authorization và validation vẫn được thực thi trong lỗi/exception paths.
+- [ ] Emit structured logs strictly via **allowlists**; omit full request objects and raw bodies.
+- [ ] Log `route template` rather than raw URLs/queries carrying user values.
+- [ ] Never log `Authorization`, `Cookie`, passwords, OTPs, or private keys.
+- [ ] Never return `str(exception)` or tracebacks in external responses.
+- [ ] Keep debug error pages with internals off in production.
+- [ ] Never accept unsanitized user strings as log field names, raw lines, or trace tags.
+- [ ] Generate/normalize `request_id` strictly at trusted boundaries.
+- [ ] Keep validation and authorization intact along error and exception paths.
 
-### 29.3. Khi cấu hình hạ tầng
+### 29.3. Infrastructure Configuration
 
-- [ ] Proxy/CDN/WAF không tự log headers/body nhạy cảm theo mặc định.
-- [ ] APM/error reporting không thu local variables/PII ngoài nhu cầu được duyệt.
-- [ ] Log storage có quyền, mã hóa, retention và audit.
-- [ ] CI runner/test artifact có quyền và thời hạn lưu cụ thể.
-- [ ] Production secrets không được cấp cho code/job không tin cậy.
-- [ ] Không copy raw production DB sang staging/laptop khi thiếu phê duyệt.
+- [ ] Ensure proxies, CDNs, and WAFs do not capture sensitive headers/bodies by default.
+- [ ] Configure APMs and error trackers to exclude local variables and unneeded PII.
+- [ ] Enforce IAM permissions, encryption, retention, and audits on log storage.
+- [ ] Lock down CI runner permissions and artifact retention windows.
+- [ ] Keep production secrets away from untrusted builds/PRs.
+- [ ] Ban unapproved production DB copies to staging or developer laptops.
 
-### 29.4. Khi test
+### 29.4. During Testing
 
-- [ ] Dùng fixtures/synthetic data làm lựa chọn đầu tiên.
-- [ ] Có fake-secret canary regression tests qua đường dữ liệu thực.
-- [ ] Kiểm tra response không chứa traceback, SQL, DSN hay input secret.
-- [ ] Kiểm tra report, screenshot, video, HAR và stdout khi test thất bại.
-- [ ] Kiểm tra framework/SDK sau khi nâng cấp.
-- [ ] Test quyền truy cập dữ liệu của người khác trên các lỗi 403/404.
-- [ ] Test logging dưới tải để tránh gây disk/collector exhaustion.
+- [ ] Default to synthetic fixtures and reserved test domains.
+- [ ] Run end-to-end synthetic secret-canary regression tests.
+- [ ] Assert API error payloads exclude tracebacks, SQL, DSNs, and input secrets.
+- [ ] Audit test reports, failure screenshots, videos, HAR traces, and stdout.
+- [ ] Re-verify telemetry filters after upgrading frameworks or SDKs.
+- [ ] Test unauthorized access boundaries across `403`/`404` responses.
+- [ ] Stress-test logging throughput to guard against disk/collector exhaustion.
 
-### 29.5. Khi vận hành và xử lý sự cố
+### 29.5. Operations and Incident Response
 
-- [ ] Có kênh báo cáo lỗi với request ID mà không yêu cầu user cung cấp password.
-- [ ] Có quy trình thu hồi/rotate credential bị lộ.
-- [ ] Có inventory các nơi log được sao chép.
-- [ ] Có nhân sự và quyền ứng cứu rõ ràng.
-- [ ] Có cơ chế xóa/hạn chế truy cập bản sao theo policy.
-- [ ] Có post-incident review và hành động phòng ngừa tái diễn.
+- [ ] Provide issue reporting keyed by `request_id` without asking users for passwords.
+- [ ] Maintain tested revocation and rotation runbooks for leaked credentials.
+- [ ] Maintain an up-to-date inventory of log sinks, exports, and backups.
+- [ ] Define clear responder roles and access permissions.
+- [ ] Support policy-compliant purging and access lockdown across copies.
+- [ ] Conduct post-incident reviews and implement systemic prevention fixes.
 
-## 30. Các ngộ nhận nguy hiểm
+## 30. Dangerous Misconceptions
 
-| Ngộ nhận | Vì sao sai | Cách làm đúng |
+| Misconception | Why It Fails | Correct Practice |
 |---|---|---|
-| “Log nội bộ không cần bảo vệ.” | Nhân viên, service, SaaS và export có phạm vi quyền khác nhau | Xem log là data store |
-| “HTTPS ngăn server ghi token vào log.” | TLS chỉ bảo vệ đường truyền/hop | Không log token ngay tại endpoint |
-| “Chỉ password mới là secret.” | Cookie, API key, OTP và private key cũng trao quyền | Kiểm kê các loại credential |
-| “Đổi log level sang DEBUG là an toàn.” | DEBUG vẫn có thể được ghi/chuyển | Data minimization ở mọi level |
-| “Chỉ cần blacklist password.” | Secret có tên khác, nested/custom fields | Schema allowlist |
-| “Masking bốn chữ số cuối là vô danh.” | Phần còn lại vẫn có thể liên kết | Đánh giá risk tái định danh |
-| “Hash email là hết nhạy cảm.” | Có thể đoán từ dictionary và join dữ liệu | Threat model và mục đích |
-| “HMAC đồng nghĩa không thể liên kết.” | HMAC ổn định cùng key vẫn nối được | Scope/retention/rotation |
-| “Mã hóa log thì được log mọi thứ.” | Người có quyền giải mã vẫn xem được | Omit secret không cần |
-| “Sampling 1% đảm bảo không có leak.” | 1% vẫn có thể chứa secret | Chặn phát sinh trước |
-| “Request ID là credential.” | Mục đích chỉ là tương quan | Không dùng ID để cấp quyền |
-| “Raw URL luôn an toàn vì đã dùng HTTPS.” | URL được ghi ở server/proxy/history | Route template và tránh secret trong query |
-| “Stack trace chỉ có tên hàm.” | Có thể chứa message, locals, SQL | Kiểm tra framework/reporting |
-| “Trả `str(exc)` giúp client tự sửa.” | Có thể lộ thông tin nội bộ | Public error code + safe message |
-| “Lỗi 500 phải kèm SQL để debug.” | SQL và params có thể nhạy cảm | Kênh chẩn đoán có quyền |
-| “Tất cả lỗi trả 200 dễ xử lý hơn.” | Làm sai semantics/monitoring | HTTP status và contract đúng |
-| “Thông báo giống nhau loại hết enumeration.” | Timing/status/endpoint khác có thể rò | Threat model cho cả luồng |
-| “Mã OTP đã sai thì log được.” | Có thể còn giá trị/đem liên kết | Không log mã xác thực |
-| “Lỗi proxy không liên quan app.” | Proxy có thể tạo response/ghi headers | Kiểm tra từng hop |
-| “Data warehouse/test không cần như production.” | Dữ liệu thật vẫn nhạy cảm | Cùng cấp bảo vệ phù hợp |
-| “Xóa name/email đủ anonymization.” | Quasi-identifiers có thể tái định danh | Review linkage risk |
-| “Tokenization xóa hết nguy cơ.” | Mapping/vault có thể nối lại | Bảo vệ bảng ánh xạ |
-| “Synthetic data chắc chắn không có dữ liệu thật.” | Phụ thuộc nguồn generator | Kiểm soát và review nguồn |
-| “Dùng production data giúp mọi test đúng hơn.” | Có thể không phủ edge cases và tạo leak | Synthetic fixtures theo invariant |
-| “Tất cả email test đều giả là không sao.” | Có thể trùng địa chỉ thật và gửi đi | Reserved domains và mail sink |
-| “Test fail chỉ tạo text log.” | Screenshots/HAR/video có thể chứa PII | Kiểm kê artifacts |
-| “CI sẽ tự mask mọi dạng secret.” | Masking có giới hạn, dữ liệu biến dạng khó nhận | Không in secrets, test thực |
-| “Artifact tự biến mất khi job xong.” | Lưu trữ, cache, backup còn | Retention và cleanup |
-| “Xóa một tin nhắn là xóa mọi bản sao.” | Export/notification/backup có thể còn | Incident scope và xử lý bản sao |
-| “Logger an toàn là toàn ứng dụng an toàn.” | SDK/proxy/collector vẫn có thể ghi | Kiểm soát toàn pipeline |
-| “Test không thấy secret nghĩa không có leak.” | Test có thể bỏ qua code path | Coverage, monitoring và inventory |
-| “Thu hồi token là đã xử lý mọi vụ lộ.” | Dữ liệu cá nhân đã lộ và bản sao vẫn còn | Điều tra impact, privacy, bản sao |
-| “Backup không chứa log nhạy cảm.” | Log export có thể được sao lưu | Inventory retention |
-| “Thông tin lỗi càng ít càng tốt.” | Client vẫn cần mã lỗi/hướng xử lý | Chia public/private diagnostics |
-| “Một lần triển khai đã vá thì sự cố kết thúc.” | Secret cũ có thể vẫn có hiệu lực | Rotate/revoke, xử lý data đã lưu |
-| “Một công cụ cảnh báo 0 rò rỉ chứng minh an toàn.” | Detection có điểm mù | Đa lớp test + kiểm tra policy |
+| "Internal logs don't need protection." | Staff, services, SaaS vendors, and exports expand exposure | Treat log storage as a sensitive data store |
+| "HTTPS stops servers from logging tokens." | TLS protects transit only; endpoints decrypt requests | Suppress tokens at endpoint and proxy layers |
+| "Only passwords count as secrets." | Cookies, API keys, OTPs, and private keys grant access too | Inventory all credential classes |
+| "Moving secrets to `DEBUG` logs makes them safe." | `DEBUG` can be toggled in prod or scraped by agents | Minimize sensitive data across every severity level |
+| "Blacklisting `password` fields suffices." | Secrets appear under varied names, custom headers, and nested JSON | Enforce schema allowlists |
+| "Masking all but the last 4 phone digits anonymizes data." | Trailing digits still link with auxiliary metadata | Evaluate re-identification risk |
+| "Hashing emails removes sensitivity." | Dictionary attacks match small domains and enable table joins | Match hashing/HMACs strictly to threat models |
+| "HMAC makes data unlinkable." | Deterministic keyed HMACs still link events under the same key | Govern key scope, retention, and rotation |
+| "Encrypting logs lets you log anything." | Authorized log viewers and collectors still inspect plaintext | Omit unneeded secrets up front |
+| "1% sampling stops data leaks." | The sampled 1% still leaks full secrets | Eliminate leaks before sampling |
+| "Request IDs work as credentials." | Request IDs correlate logs, never prove identity | Never authorize based on correlation IDs |
+| "Raw URLs are safe because of HTTPS." | Servers, proxies, browsers, and referrers record full URLs | Log route templates; keep secrets out of queries |
+| "Stack traces contain only function names." | Tracebacks leak paths, SQL, exception text, and locals | Disable debug output and audit error-tracker defaults |
+| "Returning `str(exc)` helps callers self-diagnose." | Exposes internal schemas, hosts, DSNs, and stack hints | Map to documented public error codes and safe guidance |
+| "500 errors need SQL attached for debugging." | SQL and params leak private data externally | Confine SQL diagnostics to permissioned internal tools |
+| "Returning HTTP 200 for all errors simplifies clients." | Breaks protocol semantics, caching, and monitoring | Use proper HTTP statuses with clear error payloads |
+| "Matching error messages prevent enumeration." | Timing, status codes, and peer endpoints can still leak existence | Threat-model entire account workflows |
+| "Failed OTP codes are safe to log." | Near-valid/reusable codes or timing metadata leak risk | Never log authentication codes |
+| "Proxy errors aren't the app's concern." | Proxies generate pages and log sensitive headers too | Audit every request hop end-to-end |
+| "Staging/test environments don't need prod-grade protection." | Cloned real records stay sensitive everywhere | Use synthetic fixtures or enforce equivalent security |
+| "Deleting names and emails fully anonymizes datasets." | Quasi-identifiers still re-identify people | Evaluate linkage risk across remaining columns |
+| "Tokenization eliminates breach risk." | Exposed mapping vaults restore real identities | Secure vaults, keys, and permissions tightly |
+| "Synthetic data never holds real info." | Bad generators memorize or copy real source rows | Audit generator inputs and behavior |
+| "Production clones always make tests more accurate." | Often miss edge cases while multiplying breach surface | Build invariant-preserving synthetic edge cases |
+| "Made-up looking test emails are harmless." | Real domains may receive test notifications accidentally | Use reserved `.test` domains and local mail sinks |
+| "Failed tests emit only plain text logs." | Screenshots, HAR traces, and HTML diffs capture PII | Inventory all CI test artifacts |
+| "CI masks every secret format automatically." | Encodings, whitespace, and substrings slip past redactors | Keep secrets out of output and test real pipelines |
+| "Artifacts disappear when a job finishes." | Storage buckets, runner caches, and backups persist | Enforce short TTLs and active cleanup |
+| "Deleting a chat message removes every copy." | Exports, search indexes, emails, and notifications linger | Scope incidents across all sinks and rotate secrets |
+| "Safe app logger code guarantees a leak-free service." | Third-party SDKs, proxies, and agents still capture payloads | Verify the full observability pipeline |
+| "Zero secret hits in unit tests proves zero leaks." | Untested branches, middlewares, and legacy sinks remain | Combine coverage, monitoring, and data inventories |
+| "Revoking the leaked token closes the entire incident." | Exported PII and historical copies still persist | Assess privacy impact and manage stale copies |
+| "Backups never contain sensitive logs." | Log streams and exports are routinely archived | Track backup retention accurately |
+| "Fewer error details always improve security." | Users need actionable codes and request IDs | Separate public safe contracts from private diagnostics |
+| "Deploying a code patch ends the incident." | Previously leaked credentials may remain valid externally | Rotate/revoke keys and clean leaked copies |
+| "Zero DLP alerts mean zero leaks." | Scanners have blind spots outside monitored sinks | Test proactively across all channels |
 
-## 31. Bài tập vận dụng
+## 31. Application Exercises
 
-Đọc tình huống, xác định **tài sản, dữ liệu nhạy cảm, đường rò rỉ, biện pháp ngăn ngừa và điều kiện xác minh**. Các tài khoản, dữ liệu và hệ thống nêu trong bài là **giả định**, không phải môi trường thật. Không thử nghiệm bằng secret hoặc dữ liệu khách hàng thật.
+For each scenario, identify **assets, sensitive fields, leakage paths, preventive controls, and verification criteria**. All accounts, datasets, and systems below are **hypothetical**—never test using live secrets or real customer data.
 
-**Bài 1 — CIA.** Một error response trả địa chỉ email và token phiên của user B cho user A. Thuộc tính CIA nào bị vi phạm trực tiếp? Có thể có hệ quả về hai thuộc tính còn lại không?
+**Exercise 1 — CIA.** An error response returns User B's email address and session token to User A. Which CIA property is violated immediately, and how could the other two suffer?
 
-**Bài 2 — Dữ liệu nhạy cảm.** Trong số password, access token, request ID ngẫu nhiên, route template, private key, email cá nhân và status code, những loại nào cần xem là secret/PII hoặc cần phân loại trước khi ghi log?
+**Exercise 2 — Sensitive Data.** Out of passwords, access tokens, random request IDs, route templates, private keys, personal emails, and HTTP status codes, which constitute clear secrets/PII or require classification before logging?
 
-**Bài 3 — Credential trong headers.** Vì sao `logger.info(headers)` có thể nguy hiểm ngay cả khi code không hề gọi một biến tên `password`?
+**Exercise 3 — Credentials in Headers.** Why is `logger.info(headers)` risky even when source code never touches a variable named `password`?
 
-**Bài 4 — Nơi ghi log.** Một `Authorization` token bị ghi ở reverse proxy trước khi app chạy. Sửa logger trong application có xóa được đường leak này không?
+**Exercise 4 — Where Logs Happen.** An `Authorization` token is logged by the reverse proxy before hitting application code. Does fixing the app logger close this leak?
 
-**Bài 5 — Allowlist.** Nêu ba ưu điểm của structured log với `request_id, route_template, status, duration_ms` so với log toàn bộ request object.
+**Exercise 5 — Allowlisting.** List three advantages of logging structured allowlist events (`request_id, route_template, status, duration_ms`) over dumping full request objects.
 
-**Bài 6 — Log level.** Đưa thông tin nhạy cảm từ `INFO` sang `DEBUG` có loại bỏ nguy cơ rò rỉ không? Vì sao?
+**Exercise 6 — Log Levels.** Does moving sensitive payloads from `INFO` to `DEBUG` eliminate leakage risk? Why or why not?
 
-**Bài 7 — Query string.** Tại sao token nằm trong `/reset?token=...` có thể xuất hiện ở log hoặc lịch sử dù URL dùng HTTPS?
+**Exercise 7 — Query Strings.** Why can tokens inside `/reset?token=...` land in logs or histories despite HTTPS?
 
-**Bài 8 — URL template.** Vì sao dùng `/students/{id}/submissions` trong metric/log thường hợp lý hơn `/students/lan@example.test/submissions`?
+**Exercise 8 — URL Templates.** Why is logging `/students/{id}/submissions` in metrics and logs better than `/students/lan@example.test/submissions`?
 
-**Bài 9 — Throwable.** Vì sao ghi thẳng `str(exc)` hoặc `repr(exc)` có thể rò rỉ hơn một event code được chọn trước?
+**Exercise 9 — Exceptions.** Why does printing raw `str(exc)` or `repr(exc)` risk more leakage than emitting a curated `error_code`?
 
-**Bài 10 — Metric cardinality.** Vì sao không nên thêm email của user làm label cho `http_requests_total`?
+**Exercise 10 — Metric Cardinality.** Why must user emails never appear as labels in `http_requests_total`?
 
-**Bài 11 — Trace context.** Có thể dùng `trace_id` làm token xác thực để xem dữ liệu của user không? Vì sao?
+**Exercise 11 — Trace Context.** Can `trace_id` act as an authorization token for reading user records? Why not?
 
-**Bài 12 — Quyền log store.** Ai cũng có quyền đọc log nhưng database chỉ owner service đọc được. Vì sao đây là một lỗi thiết kế nếu log chứa nhiều dữ liệu lấy từ database?
+**Exercise 12 — Log Store Access.** Everyone in engineering can read centralized logs, whereas only the service owner can access the database. Why is this an architectural flaw if logs copy DB data?
 
-**Bài 13 — Retention.** Vì sao xóa raw log sau 7 ngày không đủ để kết luận dữ liệu đã hết tồn tại nếu nó từng được export sang ticket và backup?
+**Exercise 13 — Retention.** Why is purging raw logs after 7 days insufficient to prove data no longer exists if tickets and backups captured copies?
 
-**Bài 14 — Masking.** `phone=******1234` có luôn là dữ liệu vô danh không? Nêu cách còn có thể liên kết.
+**Exercise 14 — Masking.** Is `phone=******1234` guaranteed anonymous? How can records still link?
 
-**Bài 15 — Hash.** Vì sao `SHA256(email)` không tự bảo đảm email đã được ẩn danh trước người có danh sách email ứng viên?
+**Exercise 15 — Hashing.** Why does `SHA256(email)` fail to anonymize emails against someone holding candidate email lists?
 
-**Bài 16 — Sampling.** Trong 10.000 log event, 1% được giữ. Nếu tất cả đều chứa token, số event có thể vẫn chứa token theo tỷ lệ lý tưởng là bao nhiêu? Sampling có giải quyết rủi ro không?
+**Exercise 16 — Sampling.** Out of 10,000 log events, 1% are sampled. If all 10,000 initially carry tokens, how many kept logs still contain tokens on average, and does sampling resolve the risk?
 
-**Bài 17 — Public error.** Một API trả JSON gồm `code=INTERNAL_ERROR`, `message` chung và `request_id`. Khi nào vẫn cần kênh log nội bộ và nó nên chứa gì?
+**Exercise 17 — Public Errors.** An API returns JSON `{code: "INTERNAL_ERROR", message: "...", request_id: "..."}`. Why do operators still need internal logs, and what should those logs record?
 
-**Bài 18 — Raw exception response.** Một DB driver ném lỗi chứa SQL parameters và hostname. Vì sao `return {"error": str(exc)}` không phù hợp?
+**Exercise 18 — Raw Exception Responses.** A DB driver raises an exception holding SQL parameters and hostnames. Why is `return {"error": str(exc)}` inappropriate?
 
-**Bài 19 — HTTP semantics.** Phân biệt `401`, `403`, `404` ở mức khái quát; vì sao API private đôi khi chủ động không tiết lộ sự tồn tại tài nguyên?
+**Exercise 19 — HTTP Semantics.** Distinguish `401`, `403`, and `404` generally, and explain why private APIs sometimes intentionally hide whether a resource exists.
 
-**Bài 20 — User enumeration.** Trang đăng nhập trả “user tồn tại, mật khẩu sai” hoặc “user không tồn tại”. Thông tin nào có thể bị lộ?
+**Exercise 20 — User Enumeration.** A login page responds either `"User exists, wrong password"` or `"User does not exist"`. What information leaks?
 
-**Bài 21 — Kênh thời gian.** Nếu hai trường hợp đăng nhập trả cùng message nhưng có độ trễ rất khác và ổn định, đã loại hết enumeration chưa?
+**Exercise 21 — Timing Channels.** If both login failure responses return identical text yet exhibit consistently large latency gaps, is enumeration eliminated?
 
-**Bài 22 — Debug mode.** Vì sao bật chế độ lỗi chi tiết trên production là nguy cơ, dù có yêu cầu HTTPS?
+**Exercise 22 — Debug Mode.** Why is enabling verbose debug error pages in production hazardous even over HTTPS?
 
-**Bài 23 — SDK.** Application logger đã dùng allowlist, nhưng APM SDK mới tự thu toàn bộ request body. Vì sao kết luận “logging an toàn” là thiếu?
+**Exercise 23 — SDKs.** Application logs follow an allowlist, yet a newly added APM SDK auto-captures full HTTP request bodies. Why is claiming "logging is safe" incomplete?
 
-**Bài 24 — Synthetic.** Dùng record `student001@example.test` và `course-01` được tạo bằng mã test khác thế nào với copy production database?
+**Exercise 24 — Synthetic Fixtures.** How do programmatically generated records using `student001@example.test` and `course-01` differ from a production DB clone?
 
-**Bài 25 — Pseudonymization.** Một bảng thay tên thật bằng token nhưng giữ bảng mapping ID ở cùng môi trường test. Có thể tuyên bố không thể tái định danh không?
+**Exercise 25 — Pseudonymization.** A table swaps real names for tokens while storing the mapping table in the same test environment. Can teams claim re-identification is impossible?
 
-**Bài 26 — Quasi-identifiers.** Dataset đã xóa email nhưng còn lớp học chỉ có hai học viên, ngày thi và điểm. Vì sao vẫn cần đánh giá nguy cơ tái định danh?
+**Exercise 26 — Quasi-Identifiers.** A dataset deletes emails yet keeps a 2-student seminar name, exam date, and grades. Why do re-identification risks remain?
 
-**Bài 27 — k-anonymity.** Theo mô hình khái niệm, `k=5` yêu cầu điều gì cho các nhóm quasi-identifier? Có bảo đảm chống mọi suy luận không?
+**Exercise 27 — *k*-Anonymity.** Conceptually, what does `k=5` require for quasi-identifier equivalence classes, and does it defeat all privacy inference?
 
-**Bài 28 — Random seed.** Dùng `random.Random(42)` để sinh fixture lặp lại có phù hợp không? Có được dùng nó để tạo token đăng nhập thật không?
+**Exercise 28 — Random Seeds.** Is `random.Random(42)` appropriate for reproducible test fixtures? May it be used to generate production login tokens?
 
-**Bài 29 — Foreign keys.** Vì sao fake dataset cần giữ `enrollments.student_id` tồn tại trong `students.id`?
+**Exercise 29 — Foreign Keys.** Why must synthetic datasets ensure `enrollments.student_id` references existing `students.id` entries?
 
-**Bài 30 — Production copy.** Nếu không thể tái hiện lỗi bằng synthetic data, cần những bước gì trước khi sao chép một phần dữ liệu thật?
+**Exercise 30 — Production Copies.** When bugs cannot reproduce on synthetic data, list steps required before extracting a minimal real-data subset.
 
-**Bài 31 — CI artifact.** Một test đăng nhập fail và report tự hiển thị biến chứa mật khẩu giả nhưng có cấu trúc giống production. Cần kiểm tra và phòng ngừa những nơi nào ngoài source code?
+**Exercise 31 — CI Artifacts.** A failing login test prints an assertion diff showing a fake password shaped like a production credential. Beyond source code, where could artifacts leak if real credentials were ever used?
 
-**Bài 32 — Screenshot/HAR.** Vì sao một ảnh lỗi hoặc HAR file từ test E2E cũng có thể mang thông tin nhạy cảm dù test report chỉ có “FAILED”?
+**Exercise 32 — Screenshots and HARs.** Why can E2E failure screenshots or HAR files leak sensitive data even when CI summary reports show only `FAILED`?
 
-**Bài 33 — Test canary.** Đặt chuỗi `TEST_SECRET_DO_NOT_LOG_12345` vào request test và xác nhận không thấy trong response/log giúp chứng minh điều gì, và không chứng minh được điều gì?
+**Exercise 33 — Test Canaries.** Putting `TEST_SECRET_DO_NOT_LOG_12345` into a test request and confirming its absence in logs/responses proves what—and fails to prove what?
 
-**Bài 34 — Negative test.** Nêu cách tạo test khi exception giả có message chứa canary mà public API không được echo.
+**Exercise 34 — Negative Tests.** Outline how to test an exception handler so a fake canary message inside an exception never echoes into public API responses.
 
-**Bài 35 — Sự cố thực tế.** Phát hiện token thật đã nằm trong application log và error monitoring. Nêu thứ tự xử lý phòng vệ phù hợp ở mức khái quát.
+**Exercise 35 — Live Incident.** Live production tokens are discovered inside application logs and error monitoring. Outline an appropriate high-level defensive response sequence.
 
-**Bài 36 — Xóa log.** Vì sao xóa log chứa token trên một dashboard không thay thế việc thu hồi token nếu nó còn hiệu lực?
+**Exercise 36 — Log Deletion.** Why does deleting dashboard entries containing tokens fail to replace revoking live tokens?
 
-**Bài 37 — Log injection.** Một chuỗi header do client chọn chứa ký tự xuống dòng. Vì sao log text nối chuỗi không escape có thể làm sai bằng chứng/số dòng sự kiện?
+**Exercise 37 — Log Injection.** A client-controlled header carries newline characters. How can unescaped text logging distort forensic logs?
 
-**Bài 38 — Request ID.** Vì sao `request_id` được server tạo và định dạng đúng vẫn không được dùng làm quyền truy cập dữ liệu?
+**Exercise 38 — Request IDs.** Why must a valid server-minted `request_id` never authorize data reads?
 
-**Bài 39 — Tính chi phí.** Hệ nhận 500 request/giây và ghi một log event 2 KB mỗi request. Bỏ qua overhead, trung bình số dữ liệu log trong một phút là bao nhiêu MB nếu dùng \(1\ \text{MB}=1\,000\,000\) byte? Việc ghi raw body còn có thể ảnh hưởng gì ngoài dung lượng?
+**Exercise 39 — Volume Math.** A service handles 500 requests/sec logging 2 KB per event. Ignoring overhead and using \(1\ \text{MB}=1\,000\,000\) bytes, how many MB of logs accrue per minute, and what non-storage risks arise from logging raw bodies?
 
-**Bài 40 — Thiết kế tổng hợp.** Một nền tảng học tập phát hiện ba vấn đề: (a) `logger.debug(login_payload)`; (b) API chấm điểm trả stack trace/SQL; (c) CI dùng bản sao dữ liệu học viên thật trong report và screenshot. Hãy đề xuất thiết kế sửa theo các tầng **source code, error contract, data fixtures, CI artifacts, quyền/retention, kiểm thử và incident response**.
+**Exercise 40 — End-to-End Design.** A learning platform suffers three flaws: (a) `logger.debug(login_payload)`; (b) the grading API returns stack traces/SQL; (c) CI uses live student clones inside reports and screenshots. Propose a layered remediation plan spanning **source code, error contracts, test fixtures, CI artifacts, access/retention, testing, and incident response**.
 
-## 32. Đáp án và giải thích
+## 32. Solutions and Explanations
 
-Các lời giải dưới đây nhấn mạnh **bằng chứng và giới hạn bảo vệ**, không khẳng định một biện pháp đơn lẻ loại bỏ mọi rủi ro.
+These solutions stress **verifiable evidence and protection boundaries**, avoiding claims that any single control eliminates all risk.
 
-### 32.1. Nhật ký và telemetry (Bài 1–16)
-
-1. **Bí mật** bị vi phạm trực tiếp vì A đọc được dữ liệu/token của B ngoài quyền. Nếu token bị sử dụng để thay đổi dữ liệu, **toàn vẹn** có thể bị phá; nếu phải thu hồi/khóa tài khoản hoặc có hành động phá hoại, **khả dụng** có thể bị ảnh hưởng. Không suy các hậu quả đó đã xảy ra nếu chưa có bằng chứng.
-2. Password, access token và private key là **secret/credential rõ ràng**; email cá nhân là **PII** cần phân loại. Request ID cũng cần quản lý nếu liên kết được người dùng hoặc có quyền; route template và status thường ít nhạy hơn nhưng không tuyệt đối vô hại. Quy tắc là phân loại **nội dung, mục đích, khả năng kết hợp và scope**.
-3. Headers có thể gồm `Authorization`, `Cookie`, `X-API-Key` và các custom headers chứa secret. `logger.info(headers)` có thể in tất cả, dù code không truy cập trực tiếp một trường tên `password`.
-4. **Không.** Reverse proxy là một hop riêng và có thể ghi log **trước khi application chạy**. Phải sửa cấu hình/capture của proxy, xem collector/export và lịch sử log đã ghi, ngoài application logging.
-5. Structured allowlist giảm việc **vô tình ghi password/PII**, ổn định schema để truy vấn/alert và tránh cardinality quá lớn do raw URL; còn giúp review quyền/retention rõ. Không tự bảo đảm nếu middleware khác vẫn log raw request.
-6. **Không.** DEBUG có thể vẫn được bật/capture trong production hoặc được exporter thu thập. Độ nhạy dữ liệu không phụ thuộc severity; phải tránh ghi secret ở **mọi level**.
-7. HTTPS chỉ bảo vệ hop truyền; endpoint/proxy sau giải mã có thể ghi URL. Ngoài ra URL có thể nằm trong **browser history, redirect/referrer tùy luồng và analytics**. Đặt token vào query string cần đánh giá rõ và giảm capture/exposure.
-8. Route template không chứa email/ID cụ thể, giúp giảm **tiết lộ PII** và giữ metric cardinality có giới hạn. Raw path theo user có thể tạo hàng nghìn/hàng triệu chuỗi nhãn và liên kết hành vi.
-9. Exception string có thể chứa **SQL, tham số, host, username, file path và giá trị caller**, tùy driver/SDK. Một `error_code` được chọn trước có ý nghĩa chẩn đoán có kiểm soát mà không chuyển toàn bộ exception qua trust boundary.
-10. Email trong metric label có thể lộ thông tin, cho phép liên kết người dùng và làm **cardinality** tăng rất lớn, tốn RAM/storage/query. Dùng route template, status, service hoặc nhóm có kiểm soát thay vì định danh cá nhân.
-11. **Không.** Trace ID chỉ để **tương quan hoạt động**, có thể được biết/gửi qua nhiều hop và không được thiết kế làm credential. Quyền xem dữ liệu phải dựa trên **authentication/authorization** thật.
-12. Log chứa bản sao thông tin từ database nhưng có **người được đọc rộng hơn**, tức kiểm soát bí mật ở DB bị vượt qua qua một data store mới. Cần giảm dữ liệu ghi và giới hạn quyền/retention của log theo mức nhạy cảm.
-13. Raw log có thể được sao chép tới **ticket, email, export, archive, backup, CI artifact**. Xóa khỏi nơi chính không chứng minh các bản sao hết tồn tại; phải dùng inventory và quy trình retention/xóa phù hợp.
-14. **Không.** Bốn số cuối có thể ghép với tên, timestamp, khu vực hoặc dữ liệu ngoài để phân biệt người trong một nhóm nhỏ. Masking giảm dữ liệu lộ nhưng không tự là anonymization.
-15. Người biết email ứng viên có thể tính SHA-256 cho từng email rồi so sánh với hash được công bố. Hash ổn định cũng cho phép **join các bảng** theo cùng email. Cần đánh giá khả năng liên kết và phương án giảm dữ liệu, quyền, hoặc HMAC có scope khi thực sự cần.
-16. \(10\,000\times1\%=100\) event có thể vẫn chứa token theo tỷ lệ lý tưởng. **Không**, sampling chỉ giảm số lượng; mỗi bản ghi còn token vẫn là nguy cơ. Cần bỏ secret từ nguồn trước khi ghi.
-
-### 32.2. Lỗi trả về và ranh giới tin cậy (Bài 17–23)
-
-17. Client nhận thông báo an toàn nhưng người vận hành vẫn cần **phân loại lỗi, route template, component, request ID, thời gian, latency và trạng thái phụ thuộc** để điều tra. Những trường này phải được allowlist, không tự in token, SQL parameters hoặc raw body. Có thể có kênh chẩn đoán chi tiết hơn nếu thật sự cần và được phân quyền.
-18. `str(exc)` có thể chứa **SQL/params/hostname/credential**, đưa dữ liệu nội bộ tới client ngoài trust boundary. Chuyển sang public `error.code`, thông báo chung có ích, status phù hợp và ID tương quan; xử lý chi tiết trong kênh nội bộ.
-19. `401`: yêu cầu xác thực theo semantics; `403`: bị từ chối quyền; `404`: không tìm thấy theo hợp đồng. Một API private có thể **không xác nhận sự tồn tại tài nguyên** bằng cách phản hồi không phân biệt theo policy để giảm disclosure.
-20. Người hỏi có thể suy ra **địa chỉ/tài khoản có tồn tại** trong hệ, hỗ trợ liên kết hoặc lạm dụng thông tin. Cần xem thông điệp, mã status, thời gian phản hồi, giới hạn tốc độ và những endpoint khác có cùng thông tin.
-21. **Chưa.** Nếu thời gian có khác biệt đủ lớn/ổn định, nó có thể là **side-channel** để suy đoán trạng thái. Giải pháp phải xét code path, timing, rate limiting và đo đạc; không khẳng định chỉ đổi message giải quyết hết.
-22. Error page chi tiết có thể lộ **stack, tên file, SQL, local variables, thông tin cấu hình** tới client. HTTPS chỉ mã hóa đường truyền, không làm nội dung được trả **tự trở thành thông tin phù hợp để công bố**. Dùng production error handler và hạn chế debug.
-23. APM SDK vẫn có thể tự capture body/headers, tạo bản sao ở **collector/SaaS** ngoài logger của app. Phải kiểm tra SDK config, dữ liệu thực gửi, quyền, retention và chạy test xuyên pipeline, không kết luận từ một helper logging.
-
-### 32.3. Dữ liệu thử nghiệm, CI và ứng cứu (Bài 24–39)
-
-24. Record được **sinh mới với tên miền ví dụ/ID giả** có thể không chứa danh tính thật, dễ tái tạo và phù hợp unit/integration tests. Bản sao production **giữ thông tin nhạy cảm, quan hệ thật và nghĩa vụ bảo vệ**, dù môi trường được gọi “test”. Synthetic cũng cần review nguồn generator và tính bao phủ.
-25. **Không.** Nếu còn mapping token→ID thật trong môi trường mà người khác có quyền xem, dữ liệu có thể **được nối về người gốc**. Pseudonymization giảm lộ trực tiếp nhưng không đồng nghĩa anonymization; cần kiểm soát mapping/keys, scope, thời hạn và rủi ro liên kết.
-26. Khi lớp chỉ có hai người, thông tin bên ngoài về ngày thi/lớp có thể giúp suy ra ai nhận điểm nào. **Quasi-identifiers** có thể định danh gián tiếp khi ghép, dù tên/email bị xóa. Cần đánh giá nhóm nhỏ, độ chi tiết và khả năng liên kết.
-27. Theo mô hình k-anonymity, mỗi tổ hợp giá trị quasi-identifiers đã chọn xuất hiện ở **ít nhất năm bản ghi** nếu \(k=5\). **Không** bảo đảm chống mọi suy luận: còn background knowledge, nhóm có cùng giá trị nhạy cảm hoặc nguồn liên kết ngoài; phải đánh giá mục tiêu privacy rộng hơn.
-28. `random.Random(42)` thích hợp làm **test fixture tái lập**, giúp kiểm thử có kết quả lặp lại. Không dùng pseudo-random generator đó tạo **token/secret thật**; cần CSPRNG và giao thức quản lý credential phù hợp.
-29. Vì **quan hệ FK** là một phần hợp đồng dữ liệu; nếu enrollment trỏ tới student không tồn tại, test có thể thất bại vì dữ liệu giả hỏng thay vì lỗi đang kiểm tra. Fixture cần giữ uniqueness, FK và các invariant cần thiết.
-30. Trước khi copy thật: **xác định nhu cầu tối thiểu, xin phê duyệt owner và đánh giá privacy/security, giới hạn field/row, chọn chuyển đổi bảo vệ phù hợp, kiểm tra re-identification, cô lập môi trường/quyền/network, cấm side effects thật, đặt retention/xóa và ghi bằng chứng kiểm tra**. Nếu vẫn không đạt yêu cầu, không tự động export.
-31. Kiểm tra **test framework assertion introspection, CI console, HTML/JUnit report, error reporter, artifact upload, notification bot, workspace/cache** và quyền/retention. Dùng dữ liệu giả, không in credentials, không tin masking tự động bảo vệ mọi biến thể secret.
-32. Screenshot có thể hiển thị **email, OTP, số liệu tài khoản/điểm**; HAR chứa **URL, cookies, headers và body**. Chúng là dữ liệu thật sự, không chỉ một status `FAILED`. Cần dữ liệu giả, hạn chế capture, redaction thực, quyền và retention.
-33. Test canary chứng minh **đường test cụ thể** đã quan sát không phát lộ chuỗi giả ở các đích được kiểm tra. Nó không chứng minh toàn bộ code paths, phiên bản framework, third-party exporter, bản log cũ hoặc mọi secret có format khác đều an toàn.
-34. Tạo một exception **giả** với message chứa chuỗi canary, gọi handler như production, ghi lại public response và log trong môi trường test; assert canary **không xuất hiện**, code/status/request ID đúng và không có traceback/SQL trong response. Kiểm tra cả proxy/collector nếu phạm vi test cho phép.
-35. Có thể: **xác nhận loại dữ liệu và phạm vi**, chặn code/config tiếp tục log, **đánh giá và thu hồi/rotate token theo quyền và tác động**, kiểm kê collector/export/ticket/backup, hạn chế quyền/xử lý bản sao theo policy, xem bằng chứng truy cập bất thường, kiểm tra tác động, thông báo theo quy trình, chạy regression tests và postmortem. Không yêu cầu paste raw token vào report.
-36. Token còn hiệu lực có thể đã được **xem, export, cache, backup hoặc copy** trước khi dashboard bị xóa. Dùng được token còn có nguy cơ chiếm quyền. Cần **revocation/rotation và rà soát hoạt động**, bên cạnh kiểm soát bản sao và chặn nguồn.
-37. Ký tự xuống dòng có thể khiến một event trở thành **nhiều dòng log giả**, che mờ thứ tự hoặc tạo message giống sự kiện hệ thống. Dùng structured serialization/escaping, giới hạn độ dài và không tin raw field names; audit store cần kiểm soát integrity riêng.
-38. Request ID dùng để **tìm dấu vết**, có thể được gửi trong response và nhìn thấy bởi nhiều người. Nó không chứng minh danh tính, quyền, hay chủ sở hữu tài nguyên; authorization phải dựa trên nguồn xác thực được kiểm chứng.
-39. \(500\times2\,000=1\,000\,000\) byte/giây, nhân 60 giây bằng \(60\,000\,000\) byte = **60 MB/phút** trong mô hình decimal, chưa tính overhead/index/replication. Ghi raw body còn tăng nguy cơ **lộ thông tin, disk/collector exhaustion, chi phí truyền/lưu, latency và rủi ro từ dữ liệu user-controlled**.
-
-### 32.4. Thiết kế tổng hợp (Bài 40)
-
-40. Một phương án có thứ tự:
-
-    **(1) Phân loại:** password/token trong `login_payload` là secret; bài nộp/điểm cá nhân trong CI là dữ liệu riêng; stack trace/SQL là chi tiết nội bộ cần giới hạn công bố.
-
-    **(2) Source code:** bỏ `logger.debug(login_payload)`; dùng sự kiện login với schema allowlist: `event, request_id, route, status, reason_category`. Rà soát middleware, proxy và SDK có tự capture body/headers không.
-
-    **(3) Error contract:** API chấm điểm trả mã lỗi hợp đồng, thông báo phù hợp và request ID; không trả raw exception, SQL, path, credential. Nếu commit bài nộp chưa chắc chắn, phải có cơ chế idempotency/tra cứu trạng thái thay vì báo thành công sai.
-
-    **(4) Data fixtures:** thay production copy bằng **students/submissions synthetic** có ID, FK, ca biên và phân phối tải phù hợp. Nếu dữ liệu giả chưa đủ, cần ngoại lệ có phê duyệt, minimization, chuyển đổi và kiểm tra rủi ro tái định danh.
-
-    **(5) CI/artifacts:** kiểm tra assertion reporters, screenshots, HAR, stdout, trace capture, notifications; dùng test accounts/mail sink và sandbox; đặt quyền, retention, xóa workspace/cache theo policy.
-
-    **(6) Quyền và lưu:** log/error monitoring/test dataset là các data stores có owner, IAM, encryption, export policy và thời hạn lưu rõ; không chia sẻ raw logs qua chat/ticket rộng.
-
-    **(7) Kiểm thử:** fake-secret canary đi qua các đường nhập liệu tiêu biểu, kiểm tra public response và hệ log không chứa giá trị; contract test lỗi 4xx/5xx, kiểm tra authz, CI artifacts và cấu hình SDK.
-
-    **(8) Incident response:** nếu password/token hoặc PII đã bị ghi, khoanh vùng nguồn, xác định ai có thể xem, thu hồi/rotate credential theo quy trình, kiểm tra bản sao cũ, đánh giá tác động và yêu cầu thông báo thích hợp, rồi thực hiện postmortem.
-
-    **Điều kiện go/no-go:** Không coi bản sửa đã đạt khi chỉ “không còn xuất hiện trên màn hình debug”. Cần **ngừng phát sinh, xử lý secret đã lộ, giảm dataset không cần thiết và có kiểm chứng nhiều lớp**.
-
-## 33. Checklist tự đánh giá và kết luận
-
-- [ ] Tôi mô tả được ba đường rò rỉ qua **log, error response và test data**.
-- [ ] Tôi liên hệ các đường rò rỉ với **confidentiality, integrity và availability** theo tài sản cụ thể.
-- [ ] Tôi biết `Authorization`, `Cookie`, OTP, private key, API key và DB credentials là dữ liệu phải bảo vệ.
-- [ ] Tôi biết email, ID, IP, timestamp và metadata có thể là PII/định danh gián tiếp theo ngữ cảnh.
-- [ ] Tôi hiểu **log store cũng là một tài sản** có owner, quyền, retention và bản sao.
-- [ ] Tôi phân biệt **logs, metrics, traces, profiler và crash dumps**.
-- [ ] Tôi biết metric labels và span attributes có thể tạo leak dù không có raw text logs.
-- [ ] Tôi không ghi nguyên request/response body hay headers ở production theo mặc định.
-- [ ] Tôi dùng structured logging theo **allowlist**, route template và error code.
-- [ ] Tôi hiểu log level DEBUG không thay đổi độ nhạy của dữ liệu.
-- [ ] Tôi biết token trong query string có thể bị ghi ở nhiều hop ngoài app.
-- [ ] Tôi phân biệt redaction, masking, tokenization, hashing, HMAC, aggregation và sampling.
-- [ ] Tôi hiểu hash deterministic không tự tạo dữ liệu vô danh.
-- [ ] Tôi không coi mã hóa log là quyền để ghi mọi secret.
-- [ ] Tôi biết `request_id` để tương quan không được dùng làm credential.
-- [ ] Tôi biết `str(exception)`, `repr(exception)` và stack trace có thể chứa thông tin nội bộ.
-- [ ] Tôi có thể thiết kế public error contract với code/status/request ID phù hợp.
-- [ ] Tôi không trả SQL/DSN/hostname/stack trace trực tiếp cho caller không được phép.
-- [ ] Tôi hiểu lỗi 401, 403, 404 và những yêu cầu tránh tiết lộ thông tin tài khoản/tài nguyên.
-- [ ] Tôi nhận diện thông điệp và timing khác biệt có thể gây account enumeration.
-- [ ] Tôi biết lỗi có thể do proxy/WAF/CDN/DB/SDK tạo trước hoặc ngoài app.
-- [ ] Tôi hiểu debug mode cần được tắt/kiểm soát ở production.
-- [ ] Tôi phân biệt synthetic, masked, pseudonymized, anonymized và production clone.
-- [ ] Tôi biết xóa name/email chưa chắc ngăn re-identification.
-- [ ] Tôi hiểu k-anonymity có giả định và giới hạn, không chứng minh mọi privacy requirement.
-- [ ] Tôi tạo được dữ liệu synthetic với PK/FK, uniqueness, boundary cases và dữ liệu thử nghiệm giả.
-- [ ] Tôi không dùng `random.Random(seed)` để sinh secret thật.
-- [ ] Tôi biết cần xin phép khi thật sự phải dùng dữ liệu production và cần dữ liệu tối thiểu.
-- [ ] Tôi biết test runner, screenshot, HAR, coverage, stdout và CI artifacts có thể lưu bản sao.
-- [ ] Tôi biết report/assertion framework có thể tự hiển thị giá trị nhạy cảm.
-- [ ] Tôi có thể viết fake-secret canary test và nêu giới hạn của nó.
-- [ ] Tôi có thể xây negative test cho error response không echo exception.
-- [ ] Tôi biết log injection qua input có ký tự điều khiển và cách phòng vệ ở mức serialization.
-- [ ] Tôi biết xem quyền, mã hóa, retention, export và backup của hệ observability.
-- [ ] Tôi hiểu sửa logger không xóa secret đã ghi vào collector/ticket/backup trước đó.
-- [ ] Tôi biết khi credential lộ cần xem **scope, TTL, thu hồi/rotation và quyền đã sử dụng**.
-- [ ] Tôi biết quy trình ứng cứu cần có điều tra phạm vi, containment, recovery, validation và cải tiến.
-- [ ] Tôi biết không paste raw secret vào ticket/chat để chứng minh sự cố.
-- [ ] Tôi hiểu việc một test PASS không tự chứng minh mọi code path an toàn.
-- [ ] Tôi có thể xây dựng kế hoạch phòng ngừa rò rỉ cho ứng dụng có **API, proxy, DB, CI và SaaS monitoring**.
-
-**Điểm cốt lõi:** dữ liệu không chỉ có thể lộ từ database hoặc một endpoint được phân quyền sai; nó còn có thể rời khỏi ranh giới tin cậy qua **nhật ký, thông báo lỗi, telemetry, screenshot, CI report và dữ liệu thử nghiệm**. Muốn ngăn ngừa, hãy **không tạo bản sao nhạy cảm khi không cần**: log theo allowlist, dùng thông báo lỗi công khai có hợp đồng, giữ thông tin chẩn đoán ở kênh được phân quyền và ưu tiên dữ liệu synthetic cho test. Nếu dữ liệu đã lộ, phải xét **credential còn hiệu lực, các bản sao đã phát sinh, người có quyền truy cập, thời hạn lưu và tác động thực tế**. An toàn là bảo vệ **toàn bộ dòng dữ liệu và vòng đời của nó**, không phải chỉ xóa một dòng `logger.debug` rồi xem sự cố kết thúc.
+### 32.1. Logs and Telemetry (Exercises 1–16)
+
+1. **Confidentiality** breaks immediately because User A sees User B's email and session token. Using that token to alter records harms **integrity**; revoking sessions or disruptive sabotage harms **availability**. Confirm actual integrity/availability impact with evidence rather than guessing.
+2. Passwords, access tokens, and private keys are clear **secrets/credentials**; personal emails are **PII** requiring protection. Request IDs need controls if linkable or privileged; route templates and status codes are lower sensitivity though not unconditionally harmless. Classify by **content, purpose, linkability, and scope**.
+3. HTTP headers routinely include `Authorization`, `Cookie`, `X-API-Key`, and custom secret headers. `logger.info(headers)` dumps all of them even without touching any variable named `password`.
+4. **No.** The reverse proxy is an earlier network hop logging **before application execution**. Update proxy capture rules and audit historical proxy logs, collectors, and exports as well.
+5. Structured allowlists prevent **accidental password/PII dumps**, enforce consistent queryable schemas, curb high-cardinality metric explosion from raw URLs, and clarify access/retention boundaries. Still verify middlewares and SDKs do not capture raw payloads independently.
+6. **No.** `DEBUG` may be enabled in production or scraped by telemetry agents. Sensitivity depends on the data, not severity tags—omit secrets across **all levels**.
+7. HTTPS encrypts only the transit link; endpoints and proxies see decrypted URLs and often log them. URLs also land in **browser history, redirects/`Referer` headers, and analytics**. Audit query-string token handling closely and minimize capture.
+8. Route templates strip personal emails/IDs, cutting **PII leaks** and bounding metric cardinality, whereas raw user paths explode label series and facilitate behavioral tracking.
+9. Exception messages vary by driver/SDK and can leak **SQL, bind params, hostnames, usernames, paths, and caller inputs**. Curated `error_code` enums give clean diagnostics without crossing trust boundaries with raw internals.
+10. Email labels in metrics expose PII, permit user correlation, and blow up **label cardinality**, stressing RAM, disk, and queries. Use bounded route templates, methods, status classes, and service labels.
+11. **No.** Trace IDs correlate distributed spans and pass across untrusted hops; they are never designed as security credentials. Authorize strictly via verified **authentication/authorization**.
+12. Copying DB secrets into broadly readable logs **bypasses strict DB access controls** via a weaker secondary store. Minimize logged fields and match log RBAC/retention to data sensitivity.
+13. Raw log entries spread into **tickets, emails, CSV exports, archives, backups, and CI artifacts**. Purging the primary aggregator leaves copies intact unless governed by an inventory and deletion workflow.
+14. **No.** Trailing 4 digits combine with timestamps, names, locations, or external tables to single out individuals in small pools. Masking reduces exposure without delivering full anonymization.
+15. Anyone holding candidate email lists can compute SHA-256 and match entries directly. Deterministic hashes also permit **joining activity across tables**. Assess linkage risks, minimize data, or use scoped HMACs where genuinely needed.
+16. Ideally, \(10\,000\times1\%=100\) sampled logs still leak tokens. **No**—sampling cuts volume while every retained leak remains a vulnerability. Scrub secrets before emission/sampling.
+
+### 32.2. Error Responses and Trust Boundaries (Exercises 17–23)
+
+17. Clients receive safe minimal hints, while responders need **error categories, route templates, components, request IDs, timestamps, latencies, and dependency health**—all allowlisted without tokens, SQL bind values, or raw payloads. Keep richer diagnostics in permissioned internal sinks.
+18. `str(exc)` leaks **SQL, parameters, hostnames, or credentials** outside the trust boundary. Map internal errors to documented public `error.code`, generic messages, accurate HTTP statuses, and correlation IDs.
+19. Broadly, `401` asks for authentication; `403` denies permission; `404` hides unfound resources. Private APIs often return uniform `404` responses on unauthorized private objects per policy to block existence discovery.
+20. Attackers learn **which email addresses or accounts exist** in the system, aiding credential stuffing or targeted phishing. Align error messages, status codes, latencies, rate limits, and peer endpoints together.
+21. **No.** Consistent timing disparities create a **timing side-channel** revealing account presence. Analyze code paths, constant-work alternatives, rate limits, and empirical latency measurements.
+22. Detailed error screens reveal **stack traces, source paths, SQL, local variables, and configs**. HTTPS encrypts transport only—it never sanitizes unsafe payloads returned to untrusted clients. Disable debug handlers in production.
+23. APM SDKs often capture raw headers and request bodies directly into **third-party collectors/SaaS**, bypassing application loggers. Audit SDK config, network payloads, permissions, retention, and test end-to-end.
+
+### 32.3. Test Data, CI, and Incident Response (Exercises 24–39)
+
+24. Generated records using `.test` domains and fake IDs carry zero real people, reproduce reliably, and fit automated tests cleanly. Production clones retain **real identities, links, and protection duties** even inside environments labeled "test." Still audit synthetic generators for real-data memorization.
+25. **No.** Anyone reading the mapping table in the test environment can reverse tokens back to real users. Pseudonymization is not anonymization—govern vaults, keys, scopes, retention, and cross-table linkage.
+26. In a 2-person class, external facts about attendance day or topic reveal who got which score. **Quasi-identifiers** re-identify people when combined even without names/emails. Assess cohort sizes and external linkability.
+27. Under *k*-anonymity with \(k=5\), every combination of selected quasi-identifiers appears in **at least five records**. It does **not** stop all inference—homogeneous sensitive values, background knowledge, and external joins remain risks.
+28. `random.Random(42)` excels for **repeatable deterministic fixtures**. Never use non-cryptographic PRNGs to mint **production secrets or tokens**—use OS CSPRNGs and proper key management.
+29. **Foreign keys** belong to the schema contract; dangling `enrollments.student_id` rows break tests due to broken fixtures rather than application bugs. Maintain uniqueness, FKs, and business invariants.
+30. Before extracting real records: **define minimal need, get owner and privacy/security sign-off, filter rows/fields, apply vetted scrubbing, test re-identification, isolate networks/credentials/envs, disable live side effects, enforce retention/purge, and document verification**. Skip extraction if requirements fail.
+31. Audit **assertion introspection, CI console logs, HTML/JUnit reports, error trackers, uploaded artifacts, chat failure bots, and runner caches** alongside access permissions and TTLs. Stick to fake secrets and verify real CI outputs.
+32. Failure screenshots display **emails, OTPs, balances, and grades**; HAR files record **URLs, cookies, headers, and bodies**. They are sensitive records, not merely a `FAILED` flag. Use fake data, restrict captures, scrub outputs, and enforce TTLs.
+33. Canary tests prove the **exercised test path** kept that specific dummy secret out of tested sinks. They cannot guarantee uncovered paths, framework changes, third-party agents, legacy logs, or differently shaped secrets stay safe.
+34. Throw a **synthetic exception** embedding a dummy canary message, invoke the production-mode handler in tests, inspect public HTTP bodies and logs, and assert the canary **never appears**, status/codes/`request_id` match contracts, and zero stack traces/SQL leak. Verify proxies/collectors where testable.
+35. Sequence: **confirm leaked types and scope**, disable/fix active log emission, **assess and revoke/rotate tokens per scope/impact**, inventory collectors/exports/tickets/backups, lock down/purge controllable copies while keeping forensic evidence, check unauthorized access logs, assess privacy/notification obligations, add canary regression tests, and run a postmortem—without pasting raw tokens into tickets.
+36. Live tokens could already have been **viewed, exported, cached, backed up, or copied** prior to dashboard deletion, leaving active account access exposed. Execute **credential revocation/rotation and activity audits** alongside copy cleanup.
+37. Embedded newlines split single events into **multiple forged log lines**, confusing parsing or forging trusted-looking events. Enforce structured JSON serialization/escaping, length limits, safe field naming, and audit-store integrity.
+38. Anyone seeing responses or logs can read `request_id`—it purely correlates traces and proves zero identity or authorization. Enforce access strictly from verified authentication and authorization checks.
+39. \(500 \times 2\,000 = 1\,000\,000\) bytes/sec \(\times 60 = 60\,000\,000\) bytes = **60 MB/min** (decimal), before indexing or replication overhead. Logging raw bodies also spikes **leakage risk, disk/collector exhaustion, bandwidth/storage bills, latency, and log-injection exposure**.
+
+### 32.4. End-to-End Design (Exercise 40)
+
+40. Structured remediation plan:
+
+    **(1) Classify assets:** passwords/tokens in `login_payload` are secrets; CI student submissions/grades are private records; stack traces/SQL are restricted internal details.
+
+    **(2) Source code:** delete `logger.debug(login_payload)`; switch to allowlist login events (`event, request_id, route, status, reason_category`). Audit middlewares, proxies, and SDKs for hidden payload capture.
+
+    **(3) Error contracts:** have the grading API return mapped public error codes, safe generic guidance, and `request_id`—never raw exceptions, SQL, paths, or credentials. Provide idempotency/status lookups when submission commit outcomes are ambiguous.
+
+    **(4) Test fixtures:** replace production copies with **synthetic students/submissions** respecting PK/FK, corner cases, and load skew. Gate any future real-data need behind formal approval, minimization, scrubbing, and re-ID testing.
+
+    **(5) CI/artifacts:** audit assertion reporters, screenshots, HARs, stdout, tracers, and chat alerts; switch to fake accounts/mail sinks/sandboxes with strict artifact permissions, short TTLs, and workspace cleanup.
+
+    **(6) Permissions and storage:** treat logs, error trackers, and test fixtures as governed data stores with owners, IAM controls, encryption, export rules, and bounded retention; ban raw logs in general chat/tickets.
+
+    **(7) Verification:** run synthetic secret-canary tests end-to-end across request paths, verifying logs and responses stay clean; test 4xx/5xx error contracts, authorization denials, CI artifacts, and SDK configs.
+
+    **(8) Incident response:** treat previously logged passwords/tokens/PII as active exposure—contain emission, audit log viewers, revoke/rotate exposed credentials, trace legacy copies, evaluate notification duties, and hold a postmortem.
+
+    **Go/No-Go rule:** Never call the fix done simply because "tokens disappeared from debug stdout." Confirm **emission stopped, leaked secrets rotated, unnecessary datasets purged, and multi-layer checks verified**.
+
+## 33. Self-Assessment Checklist and Conclusion
+
+- [ ] I can trace the three leakage vectors: **logs, error responses, and test datasets**.
+- [ ] I can map each leakage path to **confidentiality, integrity, and availability** for specific assets.
+- [ ] I know `Authorization`, `Cookie`, OTPs, private keys, API keys, and DB credentials require strict protection.
+- [ ] I recognize emails, IDs, IPs, timestamps, and metadata can act as PII or quasi-identifiers in context.
+- [ ] I treat **log stores as protected data assets** with owners, IAM, retention, and copy tracking.
+- [ ] I can distinguish **logs, metrics, traces, profilers, and crash dumps**.
+- [ ] I recognize metric labels and span attributes can leak data even without verbose text logs.
+- [ ] I never log raw request/response bodies or full headers in production by default.
+- [ ] I implement **allowlist structured logging** using route templates and categorized error codes.
+- [ ] I know changing severity to `DEBUG` does not reduce data sensitivity.
+- [ ] I know tokens in query strings risk capture at proxies, browsers, referrers, and logs beyond the app.
+- [ ] I can contrast redaction, masking, tokenization, hashing, HMAC, aggregation, and sampling.
+- [ ] I know deterministic hashes do not automatically anonymize records.
+- [ ] I never treat log encryption as permission to log arbitrary secrets.
+- [ ] I know `request_id` serves correlation only and never authorizes access.
+- [ ] I know `str(exception)`, `repr(exception)`, and tracebacks frequently leak internals.
+- [ ] I can define clean public error contracts with status codes, stable error codes, and `request_id`.
+- [ ] I never expose SQL, DSNs, internal hosts, or stack traces to unauthorized callers.
+- [ ] I understand HTTP `401`, `403`, and `404` nuances and hiding existence of private assets where appropriate.
+- [ ] I can spot error-message and timing discrepancies causing account enumeration.
+- [ ] I know reverse proxies, WAFs, CDNs, DB drivers, and SDKs can emit or capture data outside app code.
+- [ ] I keep verbose debug modes disabled or tightly locked down in production.
+- [ ] I can contrast synthetic, masked, pseudonymized, anonymized, and cloned production data.
+- [ ] I understand stripping names and emails leaves quasi-identifier re-identification risks intact.
+- [ ] I understand *k*-anonymity's assumptions and limits without treating it as complete privacy proof.
+- [ ] I can generate relational synthetic data preserving PKs, FKs, uniqueness, and edge cases.
+- [ ] I never use `random.Random(seed)` to generate production secrets.
+- [ ] I enforce formal approval and strict minimization whenever production test subsets are unavoidable.
+- [ ] I know test runners, screenshots, HAR traces, coverage, stdout, and CI artifacts duplicate sensitive data.
+- [ ] I audit assertion reporters and plugins for implicit sensitive value dumps.
+- [ ] I can write secret-canary negative tests while stating their exact coverage bounds.
+- [ ] I can test error handlers negatively to prevent exception string reflection.
+- [ ] I prevent log injection from control characters through structured serialization.
+- [ ] I audit permissions, encryption, retention, exports, and backups across observability pipelines.
+- [ ] I understand fixing app loggers never erases historical secrets inside collectors, tickets, or backups.
+- [ ] When credentials leak, I check **scope, TTL, revocation/rotation, and usage logs**.
+- [ ] My incident workflow covers scoping, containment, recovery, verification, and systemic fixes.
+- [ ] I never paste raw secrets into tickets or chats as incident "proof."
+- [ ] I know a single passing test does not guarantee all code paths are leak-free.
+- [ ] I can architect leak prevention spanning **APIs, proxies, DBs, CI pipelines, and observability SaaS**.
+
+**Core takeaway:** Data leaks do not arise solely from compromised databases or broken endpoint permissions; sensitive values routinely cross trust boundaries via **logs, error responses, telemetry, screenshots, CI artifacts, and test datasets**. Effective prevention means **never minting unnecessary copies**: use allowlist logging, contract-driven public error codes, permissioned internal diagnostics, and synthetic test fixtures. When a leak occurs, address **live credentials, propagated copies, viewer scope, retention, and real impact**. True security governs **the entire data flow and lifecycle**, rather than deleting one `logger.debug` line and calling the incident closed.

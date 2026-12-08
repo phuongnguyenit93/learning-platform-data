@@ -1,189 +1,189 @@
-# Quy hoạch động theo chữ số và ràng buộc tiền tố
+# Digit Dynamic Programming and Prefix Constraints
 
-## 1. Digit DP giải quyết loại bài toán nào?
+## 1. What Problems Does Digit DP Solve?
 
-**Quy hoạch động theo chữ số (digit DP)** là kỹ thuật đếm, tính tổng hoặc tối ưu trên các số nguyên có chữ số thỏa điều kiện, đặc biệt khi miền tìm kiếm rất lớn nhưng số chữ số tương đối nhỏ. Thay vì duyệt từng số từ 0 đến N, ta dựng số **từng chữ số từ trái sang phải**, giữ thông tin đủ để quyết định những chữ số còn lại.
+**Digit dynamic programming (digit DP)** is a technique for counting, summing, or optimizing over integers whose digits satisfy specific constraints, especially when the search range is huge yet the number of digits is relatively small. Rather than iterating every integer from 0 to `N`, we construct numbers **digit by digit from left to right**, keeping only enough summary state to decide the remaining digits.
 
-Những câu hỏi tiêu biểu:
+Typical questions:
 
-- Có bao nhiêu số x trong khoảng [0,N] có **tổng chữ số chia hết cho 3**?
-- Có bao nhiêu số trong [L,R] **không chứa chữ số 7**?
-- Có bao nhiêu số có **không có hai chữ số kề nhau bằng nhau**?
-- Có bao nhiêu số **không vượt N**, có đúng k chữ số khác 0?
-- Có bao nhiêu số trong một khoảng có một **tiền tố bắt buộc** hoặc không chứa mẫu chữ số cấm?
-- Tổng các giá trị x thỏa điều kiện bằng bao nhiêu? Hoặc số lớn nhất thỏa điều kiện là gì?
+- How many integers `x` in `[0,N]` have a **digit sum divisible by 3**?
+- How many integers in `[L,R]` **do not contain the digit 7**?
+- How many integers have **no two adjacent equal digits**?
+- How many integers **not exceeding `N`** have exactly `k` nonzero digits?
+- How many integers in a range have a **required prefix** or avoid a forbidden digit pattern?
+- What is the sum of all valid `x`? Or what is the largest valid integer?
 
-Đặc trưng của digit DP không nằm ở độ lớn của N mà ở việc **các ràng buộc của một tiền tố đã chọn có thể được mô tả bằng một số trạng thái nhỏ**. Với N có k chữ số thập phân, ta chỉ cần xử lý khoảng k vị trí; mỗi vị trí thử tối đa 10 chữ số, không cần liệt kê N+1 số.
+The essence of digit DP is not that `N` is small, but that **the constraints imposed by a chosen prefix can be summarized in a small state space**. When `N` has `k` decimal digits, we process roughly `k` positions, trying at most 10 digits per position instead of enumerating `N+1` numbers.
 
-Ví dụ minh họa xuyên suốt bài: đếm các số nguyên không âm x≤N sao cho:
+Running example throughout this lesson: count nonnegative integers `x≤N` such that:
 
-1. Biểu diễn thập phân thông thường của x **không chứa chữ số 7**.
-2. **Tổng các chữ số chia hết cho 3**.
-3. **Không có hai chữ số kề nhau bằng nhau**.
+1. The standard decimal representation of `x` **contains no digit 7**.
+2. Its **digit sum is divisible by 3**.
+3. **No two adjacent digits are equal**.
 
-Ta **tính số 0 là một nghiệm hợp lệ**: biểu diễn chuẩn của 0 là "0", không có chữ số 7, tổng chữ số bằng 0 và không có cặp chữ số kề nhau để vi phạm. Kết quả cho N=20 là 7: các số **0, 3, 6, 9, 12, 15, 18**.
+We **count 0 as valid**: the standard representation of 0 is `"0"`, which has no digit 7, digit sum 0, and no adjacent digit pair to violate. The answer for `N=20` is 7: **`0, 3, 6, 9, 12, 15, 18`**.
 
-Mô hình này thể hiện đồng thời cả ba loại trạng thái quan trọng: ràng buộc cận trên bằng tiền tố, các chữ số 0 đệm ở đầu và một ràng buộc phụ thuộc vào lịch sử chữ số đã chọn. Từ đó có thể mở rộng sang nhiều bài digit DP khác.
+This model simultaneously demonstrates all three major state mechanisms: prefix upper-bound constraint, leading-zero padding, and history dependence on previously chosen digits. From here it generalizes cleanly to many digit DP tasks.
 
-## 2. Tại sao duyệt thẳng không phù hợp khi N lớn?
+## 2. Why Is Brute Force Unsuitable for Large `N`?
 
-Với cách vét cạn, ta xét từng x từ 0 đến N, tách các chữ số rồi kiểm tra điều kiện. Nếu một số có k chữ số, chi phí kiểm tra thường O(k), nên tổng thời gian có thể đến O((N+1)×k).
+In brute force, we test each `x` from 0 to `N`, extract digits, and check constraints. Checking a `k`-digit number takes O(k), giving total time around `O((N+1)×k)`.
 
-Khi N≈10^18, việc kiểm tra từng số là không khả thi. Nhưng N như vậy chỉ có **19 chữ số thập phân**. Digit DP tận dụng sự khác biệt ấy:
+When `N≈10^18`, testing every number is impossible. Yet such an `N` has only **19 decimal digits**. Digit DP exploits that gap:
 
-- Trạng thái chỉ chứa vị trí chữ số hiện tại và vài thông tin tóm tắt.
-- Các tiền tố khác nhau mà có cùng thông tin tóm tắt có thể **dùng chung kết quả** cho phần hậu tố chưa chọn.
-- Mọi chữ số tiếp theo được xét theo quy tắc **không vượt cận N**.
+- States hold only the current digit position and a few summary fields.
+- Different prefixes with identical summaries **share the same suffix counts**.
+- Every next digit respects the **upper bound `N`**.
 
-Với ví dụ của bài, trạng thái cần lưu vị trí, cờ sát cận trên, cờ đã bắt đầu số, tổng chữ số modulo 3 và chữ số thật cuối cùng. Số giá trị của những thông tin này rất nhỏ so với N.
+For our running example, states track position, upper-bound tight flag, started flag, digit sum modulo 3, and last real digit. The number of distinct state values is tiny compared to `N`.
 
-**Điều kiện để áp dụng tốt:** sau khi đọc một tiền tố, mọi ảnh hưởng của nó đến lựa chọn tương lai phải được nén vào một bộ trạng thái hữu hạn, hoặc ít nhất có số trạng thái đủ nhỏ để chạy được. Nếu tương lai phụ thuộc vào toàn bộ tiền tố dài không nén được, digit DP tiêu chuẩn có thể không còn hiệu quả.
+**Precondition for effective digit DP:** after reading a prefix, its entire influence on future choices must compress into a finite—or at least tractably small—state tuple. If the future depends on an uncompressed full prefix, standard digit DP loses its advantage.
 
-### Phân biệt với bài kiểm tra một số
+### Distinguishing from Single-Number Validation
 
-Nếu chỉ kiểm tra **một** số x có đáp ứng điều kiện không, đọc chữ số của x một lần là đủ, O(k). Digit DP đặc biệt có giá trị khi phải **đếm/tổng hợp trên toàn miền rất lớn** hoặc trả lời nhiều cận khác nhau.
+If you only need to check whether **one** given number `x` satisfies constraints, scanning `x`'s digits once suffices in O(k). Digit DP shines when **counting or aggregating over a vast interval** or answering multiple range bounds.
 
-## 3. Tư duy dựng chữ số theo tiền tố và cận trên
+## 3. Prefix-Based Digit Construction and the Upper Bound
 
-Viết N dưới dạng chuỗi chữ số thập phân B=b[0]b[1]...b[k-1] không có số 0 vô nghĩa ở đầu, trừ chính số 0. Ta tạo một chuỗi k vị trí d[0]...d[k-1] từ trái sang phải, cho phép **đệm số 0 ở đầu** để mọi số trong [0,N] có cùng độ dài k.
+Write `N` as decimal digit string `B=b[0]b[1]...b[k-1]` without redundant leading zeros, except `"0"` itself. We build a `k`-position sequence `d[0]...d[k-1]` left to right, allowing **leading zeros** so every number in `[0,N]` has length `k`.
 
-Ví dụ với N=250:
+Example for `N=250`:
 
 ~~~text
-N                = 2 5 0
-so 9  duoc dem  = 0 0 9
-so 42 duoc dem  = 0 4 2
-so 231 duoc dem = 2 3 1
-so 250 duoc dem = 2 5 0
+N               = 2 5 0
+9 padded        = 0 0 9
+42 padded       = 0 4 2
+231 padded      = 2 3 1
+250 padded      = 2 5 0
 ~~~
 
-Cặp tiền tố được so sánh với N như khi so hai số có cùng độ dài:
+Prefixes compare against `N` just like fixed-width numbers:
 
-- Nếu tiền tố đã chọn **bằng** tiền tố tương ứng của N, chữ số kế tiếp không được vượt b[pos].
-- Nếu tiền tố đã chọn **nhỏ hơn** tiền tố của N, các vị trí còn lại được chọn tự do từ 0 đến 9.
-- Không bao giờ cho phép tiền tố đã chọn **lớn hơn** tiền tố N; ta chặn từ lúc chọn chữ số.
+- If the chosen prefix **equals** the corresponding prefix of `N`, the next digit cannot exceed `b[pos]`.
+- If the chosen prefix is **strictly smaller** than `N`'s prefix, remaining positions may freely pick `0..9`.
+- Never allow the chosen prefix to **exceed** `N`'s prefix; prune at digit selection time.
 
-Ta dùng cờ Boolean **tight**, tiếng Việt thường gọi là **còn sát cận**:
+We use a boolean flag **`tight`**:
 
 ~~~text
 tight = true:
-    tat ca chu so da chon khop prefix cua N
-    chu so ke tiep chi co the tu 0 den b[pos]
+    all chosen digits match N's prefix so far
+    next digit can only range from 0 to b[pos]
 
 tight = false:
-    tien to da nho hon tien to cua N
-    chu so ke tiep co the tu 0 den 9
+    prefix is already strictly smaller than N's prefix
+    next digit can range from 0 to 9
 ~~~
 
-Khi tight=true và chọn chữ số d:
+When `tight=true` and picking digit `d`:
 
 ~~~text
 maxDigit = b[pos]
 nextTight = (d == b[pos])
 ~~~
 
-Nếu tight=false thì maxDigit=9 và nextTight vẫn là false, **ngay cả khi d vô tình bằng chữ số b[pos] ở vị trí này**. Một tiền tố đã nhỏ hơn N không thể trở lại bằng N nhờ chữ số phía sau.
+If `tight=false`, then `maxDigit=9` and `nextTight` stays `false`, **even if `d` happens to equal `b[pos]` at this position**. Once a prefix falls strictly below `N`, later digits cannot push it back up to equality with `N`.
 
-Công thức tổng quát chính xác là:
+Exact general formula:
 
 ~~~text
 limit     = tight ? boundDigit : 9
 nextTight = tight AND (digit == boundDigit)
 ~~~
 
-**Ví dụ N=250:**
+**Example `N=250`:**
 
-- Chọn chữ số đầu 1: 1<2, tight=false; hai chữ số sau mỗi chữ số đều có thể 0..9.
-- Chọn chữ số đầu 2 rồi chữ số tiếp 3: tiền tố 23 nhỏ hơn 25, tight=false; chữ số cuối có thể 0..9.
-- Chọn 2 rồi 5: tiền tố vẫn bằng 25, tight=true; chữ số cuối chỉ được là 0.
-- Không được chọn 2,5,1 vì 251 vượt N.
+- Pick first digit 1: `1<2`, `tight=false`; both remaining digits may be `0..9`.
+- Pick first digit 2 then second digit 3: prefix 23 is less than 25, `tight=false`; last digit may be `0..9`.
+- Pick 2 then 5: prefix still matches 25, `tight=true`; last digit can only be 0.
+- Picking 2, 5, 1 is forbidden because 251 exceeds `N`.
 
-Chính cờ tight mã hóa **ràng buộc tiền tố do cận N**, một yếu tố trung tâm của digit DP.
+The `tight` flag encodes the **prefix upper-bound constraint from `N`**, a core pillar of digit DP.
 
-## 4. Leading zeros và trạng thái started: số 0 đệm không phải chữ số thật
+## 4. Leading Zeros and `started`: Padding Zeros Are Not Real Digits
 
-Khi đệm các số ngắn thành k chữ số, số 9 được biểu diễn trong quá trình duyệt N=250 thành "009". Hai số 0 đầu là **ký tự đệm**, không phải hai chữ số thuộc biểu diễn thông thường của số 9.
+When padding short numbers to `k` digits, 9 becomes `"009"` during traversal of `N=250`. The first two zeros are **padding characters**, not real digits in the standard decimal representation of 9.
 
-Nếu đếm số lần xuất hiện chữ số 0, cấm hai chữ số liền nhau bằng nhau hoặc kiểm tra tiền tố thực của số, việc xem các số 0 đệm như chữ số thật sẽ gây sai nghiêm trọng.
+When counting occurrences of digit 0, forbidding adjacent equal digits, or matching real number prefixes, treating padding zeros as real digits causes severe bugs.
 
-Dùng cờ **started**:
+Use flag **`started`**:
 
-- started=false: chưa chọn chữ số thực sự khác 0 nào; mọi chữ số 0 đã chọn đều là **leading zeros**.
-- started=true: đã chọn được chữ số khác 0 đầu tiên; mọi chữ số về sau, kể cả số 0, là chữ số **thật** của số đang dựng.
+- `started=false`: no nonzero real digit has been chosen yet; all zeros chosen so far are **leading zeros**.
+- `started=true`: the first nonzero digit has already been chosen; every subsequent digit, including 0, is a **real** digit of the constructed number.
 
-Khi thử chữ số d tại vị trí tiếp theo:
+When trying digit `d` at the next position:
 
 ~~~text
 if started == false AND d == 0:
     nextStarted = false
-    // Van dang o phan dem so 0 dau.
+    // Still in leading-zero padding.
 else:
     nextStarted = true
-    // d la chu so that, kiem tra cac rang buoc.
+    // d is a real digit; enforce constraints.
 ~~~
 
-Các hệ quả:
+Consequences:
 
-- Với N=250, biểu diễn "009" được hiểu là số 9, không có cặp hai số 0 thật kề nhau.
-- "010" được hiểu là 10: số 0 đầu là đệm, số 0 cuối **là chữ số thật**.
-- "100" có hai chữ số 0 thật kề nhau, nên bị loại nếu cấm hai chữ số kề nhau bằng nhau.
-- "000" đại diện cho **một** số nguyên 0, không phải ba chữ số 0 thực theo các điều kiện về vị trí.
+- For `N=250`, `"009"` is interpreted as 9, with no adjacent real zeros.
+- `"010"` is interpreted as 10: the leading 0 is padding, while the trailing 0 **is a real digit**.
+- `"100"` has two adjacent real zeros, so it is rejected when adjacent equal digits are forbidden.
+- `"000"` represents **the single integer 0**, not three real zero digits under positional constraints.
 
-### Xử lý số 0 như thế nào?
+### How to Handle Zero?
 
-Nếu không có chữ số nào khác 0 được chọn, ended state có started=false và đại diện cho x=0. Trong bài minh họa, x=0 hợp lệ nên trạng thái này được **tính là một nghiệm**.
+If no nonzero digit is ever picked, the final state has `started=false` and represents `x=0`. In the running example, `x=0` is valid, so this state is **counted as one solution**.
 
-Trong bài toán yêu cầu số **dương**, phải loại started=false khi cộng đáp án. Trong bài toán “số có chính xác một chữ số 0”, cần đặc tả số 0 có một chữ số 0 hay không; thường biểu diễn chuẩn "0" có một chữ số 0, nên phải xử lý riêng x=0.
+In problems requiring **positive** integers, exclude `started=false` when summing the answer. In problems asking for "numbers with exactly one digit 0", clarify whether 0 counts as having one zero digit; typically standard `"0"` has one zero digit, requiring special handling for `x=0`.
 
-**Không tự động đếm trạng thái chưa bắt đầu trong mọi bài.** Quy tắc chấp nhận x=0 phải xuất phát từ đề bài, nhất quán với việc giải thích leading zeros.
+**Never blindly count the unstarted state in every problem.** Whether `x=0` is accepted comes from the problem specification, interpreted consistently with leading-zero padding.
 
-## 5. Thiết kế trạng thái cho điều kiện cụ thể
+## 5. Designing States for Specific Constraints
 
-Với ví dụ của bài, một trạng thái sau khi chọn xong một tiền tố gồm:
+For our running example, a state after choosing a prefix consists of:
 
 ~~~text
-pos      : vi tri ke tiep can dien, tu 0 den k
-tight    : 1 neu tien to dang bang prefix N, 0 neu da nho hon
-started  : 1 neu da bat dau so, 0 neu chi chon so 0 dem
-rem      : tong cac chu so that modulo 3, thuoc {0,1,2}
-prev     : chu so that gan nhat, thuoc {0,...,9},
-           hoac sentinel 10 neu chua co chu so that
+pos      : next position to fill, from 0 to k
+tight    : 1 if prefix equals N's prefix, 0 if strictly smaller
+started  : 1 if number has started, 0 if only leading zeros so far
+rem      : sum of real digits modulo 3, in {0,1,2}
+prev     : most recent real digit in {0,...,9},
+           or sentinel 10 if no real digit yet
 ~~~
 
-Đây là **trạng thái đủ (sufficient state)** vì tương lai chỉ cần biết:
+This is a **sufficient state** because future transitions need only:
 
-- pos để biết đã chọn tới đâu và còn bao nhiêu chữ số.
-- tight để áp giới hạn b[pos] của N.
-- started để tránh xét số 0 đệm như chữ số thật.
-- rem để biết cần tổng chữ số cuối cùng chia hết cho 3 hay không.
-- prev để kiểm tra chữ số mới có bằng chữ số thật liền trước không.
+- `pos` to know progress and remaining digits.
+- `tight` to enforce `b[pos]` from `N`.
+- `started` to avoid treating leading zeros as real digits.
+- `rem` to check final divisibility by 3.
+- `prev` to verify the next digit differs from the immediately preceding real digit.
 
-Ta **không cần nhớ toàn bộ tiền tố** vì không điều kiện nào ở đây phụ thuộc vào chi tiết tiền tố ngoài năm biến trên.
+We **do not need to remember the whole prefix**, since no constraint depends on prefix details beyond these five variables.
 
-### Chuyển trạng thái
+### State Transitions
 
-Giả sử đang ở (pos,tight,started,rem,prev). Ta thử d từ 0 đến limit, với limit=tight?b[pos]:9.
+From `(pos,tight,started,rem,prev)`, try `d` from 0 to `limit`, where `limit=tight?b[pos]:9`.
 
-**Trường hợp A: d là số 0 đệm**
+**Case A: `d` is a leading zero**
 
-Nếu started=false và d=0:
+If `started=false` and `d=0`:
 
 ~~~text
 nextStarted = false
 nextRem     = 0
-nextPrev    = 10  // Chua co chu so that.
+nextPrev    = 10  // No real digit yet.
 nextTight   = tight AND (d == b[pos])
 ~~~
 
-Không kiểm tra cặp chữ số kề nhau; không có chữ số thực nào để so. Tổng thực vẫn bằng 0.
+No adjacent-digit check occurs; there are no real digits to compare. Real digit sum remains 0.
 
-**Trường hợp B: d là chữ số thật**
+**Case B: `d` is a real digit**
 
-Nếu started=true hoặc d≠0, áp dụng các điều kiện:
+If `started=true` or `d≠0`, apply constraints:
 
-1. Nếu d=7: bỏ nhánh, vì điều kiện **cấm chữ số 7**.
-2. Nếu started=true và d=prev: bỏ nhánh, vì có hai chữ số thật liên tiếp bằng nhau.
-3. Ngược lại:
+1. If `d=7`: prune branch, since **digit 7 is forbidden**.
+2. If `started=true` and `d=prev`: prune branch, since two consecutive real digits are equal.
+3. Otherwise:
 
 ~~~text
 nextStarted = true
@@ -192,33 +192,33 @@ nextPrev    = d
 nextTight   = tight AND (d == b[pos])
 ~~~
 
-Nếu chữ số d là chữ số thực đầu tiên, prev đang là sentinel 10 nên không có cặp kề nhau để kiểm tra. Chữ số d=0 **vẫn có thể là thật** sau khi started=true và phải được kiểm tra giống các chữ số khác.
+When `d` is the first real digit, `prev` is sentinel 10, so no adjacent pair is checked. Subsequent `d=0` **are real digits** once `started=true` and must obey all constraints.
 
-### Điều kiện chấp nhận khi hết chữ số
+### Acceptance Condition at End of Digits
 
-Khi pos=k, chỉ những trạng thái có rem=0 được nhận, vì tổng chữ số phải chia hết cho 3. Các nhánh chứa chữ số 7 hoặc hai chữ số kề nhau bằng nhau đã bị loại ngay trong chuyển trạng thái.
+When `pos=k`, only states with `rem=0` are accepted, as digit sum must be divisible by 3. Branches containing digit 7 or adjacent equal digits were already pruned during transitions.
 
-Ta cộng:
+We sum:
 
-- Tất cả trạng thái started=true, rem=0, prev là chữ số thật từ 0..9, bất kể tight.
-- Trạng thái started=false, rem=0, prev=10, đại diện cho **x=0**, cũng bất kể tight.
+- All states with `started=true`, `rem=0`, `prev` in `0..9`, regardless of `tight`.
+- State `started=false`, `rem=0`, `prev=10`, representing **`x=0`**, regardless of `tight`.
 
-Không cần kiểm tra chữ số cuối thêm lần nữa: mọi vi phạm đã bị loại. Cũng không cần chọn ra **một** tiền tố tốt nhất; đây là bài **đếm**, nên mọi tiền tố hợp lệ đều đóng góp số cách.
+No extra check on the last digit is needed: violations were pruned earlier. Nor do we pick a single "best" prefix; this is a **counting** problem, so every valid prefix contributes its count.
 
-## 6. Top-down có nhớ: hàm dfs và điểm dừng
+## 6. Top-Down Memoization: `dfs` and Base Cases
 
-Một cách viết tự nhiên là hàm đệ quy:
+A natural recursive formulation:
 
 ~~~text
 dfs(pos, tight, started, rem, prev):
     if pos == numberOfDigits:
-        return 1 neu rem == 0 va so 0 duoc phep, nguoc lai 0
+        return 1 if rem == 0 and 0 is allowed, else 0
 
     answer = 0
-    limit = boundDigit[pos] neu tight else 9
+    limit = boundDigit[pos] if tight else 9
 
     for digit from 0 to limit:
-        if digit vi pham chu so cam / hai chu so lien tiep:
+        if digit violates forbidden digit / adjacent digits:
             continue
         nextState = update(tight, started, rem, prev, digit)
         answer += dfs(pos+1, nextState)
@@ -226,79 +226,79 @@ dfs(pos, tight, started, rem, prev):
     return answer
 ~~~
 
-Hàm đệ quy này sẽ gặp lại cùng trạng thái nhiều lần qua những tiền tố khác nhau. Ví dụ nhiều tiền tố đã nhỏ hơn N (tight=false) và cùng rem, prev, started sẽ có cùng số cách hoàn thành các chữ số còn lại. **Memoization** lưu kết quả cho những trạng thái ấy để mỗi trạng thái logic chỉ phải tính một lần.
+This recursion revisits identical states across distinct prefixes. Many prefixes already below `N` (`tight=false`) sharing `(rem, prev, started)` have identical suffix completion counts. **Memoization** caches those counts so each logical state is evaluated once.
 
-Trong triển khai thường gặp, có thể **chỉ cache những trạng thái tight=false**, vì phần hậu tố khi đó không còn phụ thuộc vào giới hạn N tại các vị trí sau. Việc cache tight=true cũng đúng khi bound N cố định và key bao gồm đúng pos,tight,started,rem,prev; nhưng dữ liệu cache đó có thể phụ thuộc vào chính chữ số cận trên của N, nên **không được tái dùng mù** giữa những lần gọi với N khác nhau.
+In common implementations, you may **cache only `tight=false` states**, since their suffixes no longer depend on `N`'s upper digits. Caching `tight=true` is also valid for a fixed bound `N` if the cache key includes `(pos,tight,started,rem,prev)`, though cached `tight=true` values depend on `N`'s digits and **must never be reused blindly** across calls with different `N`.
 
-Với bộ điều kiện minh họa, ở pos=k, nếu started=false thì số dựng được là 0 và ta đã định nghĩa 0 là hợp lệ. Với các bài yêu cầu số dương hoặc có đúng k chữ số, base case phải kiểm tra started hoặc số chữ số đã chọn theo hợp đồng riêng.
+For our example constraints, at `pos=k`, `started=false` represents 0, which we defined as valid. For problems requiring positive numbers or exact `k`-digit numbers, the base case must check `started` or real digit count accordingly.
 
-### Khi nào nên chọn top-down?
+### When to Prefer Top-Down?
 
-Top-down dễ thể hiện các nhánh ràng buộc và hữu ích khi không phải mọi trạng thái đều có thể tới được. Nhưng khi giới hạn N có hàng chục nghìn chữ số, đệ quy sâu theo số chữ số có nguy cơ tràn ngăn xếp Java. Khi đó, **bottom-up lặp theo vị trí** (phần sau) thường đáng tin cậy hơn.
+Top-down expresses branching constraints cleanly and skips unreachable states. However, when `N` has tens of thousands of digits, deep recursion risks JVM stack overflow. In such cases, **iterative bottom-up by digit position** (next section) is more reliable.
 
-Memoization không có nghĩa có thể gộp hai trạng thái có lịch sử khác nhau mà không chứng minh. Nếu điều kiện cấm cặp chữ số như "13", chỉ nhớ rem mà không nhớ trạng thái mẫu hoặc chữ số trước có thể trả kết quả sai.
+Memoization never justifies merging states with different constraint histories without proof. If `"13"` is forbidden, remembering only `rem` without remembering pattern progress or `prev` yields wrong answers.
 
-## 7. Bottom-up theo chữ số: đếm số tiền tố tới mỗi trạng thái
+## 7. Bottom-Up by Digit Position: Counting Prefixes Reaching Each State
 
-Thay vì để dfs trả “bao nhiêu cách hoàn thành hậu tố”, ta dùng DP lặp với ý nghĩa khác nhưng tương đương:
+Instead of `dfs` returning "ways to complete the suffix", iterative DP tracks the dual quantity:
 
 ~~~text
 dp[tight][started][rem][prev]
-    = so tien to hop le da duoc dung toi vi tri hien tai
-      va co cac thuoc tinh tight, started, rem, prev
+    = number of valid prefixes built up to current position
+      having attributes tight, started, rem, prev
 ~~~
 
-Với một N đã chuẩn hóa (không có số 0 dư ở đầu), trước khi chọn chữ số đầu tiên:
+Given normalized `N` (no redundant leading zeros), before choosing the first digit:
 
 ~~~text
 dp[1][0][0][10] = 1
-tat ca trang thai khac = 0
+all other states = 0
 ~~~
 
-Ta chưa chọn gì, nên tiền tố rỗng **bằng** tiền tố rỗng của N (tight=1), chưa bắt đầu số (started=0), tổng chữ số bằng 0 và chưa có chữ số trước (prev=10).
+Nothing has been chosen yet, so the empty prefix **matches** the empty prefix of `N` (`tight=1`), has not started (`started=0`), has digit sum 0, and has no previous real digit (`prev=10`).
 
-Khi chuyển sang vị trí tiếp theo:
+Advancing to the next position:
 
-1. Tạo bảng next toàn số 0.
-2. Với mỗi trạng thái có số cách c>0:
-   - Chọn lần lượt mọi digit từ 0 đến limit.
-   - Nếu digit vi phạm điều kiện, bỏ qua.
-   - Tính nextTight, nextStarted, nextRem, nextPrev.
-   - **Cộng c** vào next[nextTight][nextStarted][nextRem][nextPrev].
-3. Gán dp=next rồi xử lý chữ số tiếp.
+1. Allocate a zero-filled `next` table.
+2. For each state with count `c>0`:
+   - Loop `digit` from 0 to `limit`.
+   - Skip `digit` if it violates constraints.
+   - Compute `nextTight`, `nextStarted`, `nextRem`, `nextPrev`.
+   - **Add `c`** to `next[nextTight][nextStarted][nextRem][nextPrev]`.
+3. Set `dp=next` and proceed to the next digit.
 
-**Vì sao cần bảng next mới?** Mọi chuyển ở vị trí pos phải đọc trạng thái của **đúng pos chữ số đã xử lý**, chứ không được vô tình sử dụng lại những trạng thái vừa thêm của vị trí pos+1. Đây là cùng lý do trong nhiều bài DP một chiều phải chú ý hướng vòng lặp: không được “dùng một chữ số hai lần”.
+**Why a fresh `next` table?** Every transition at `pos` must read states after **exactly `pos` digits**, never accidentally consuming states just written for `pos+1`. This parallels why 1D DP requires careful loop direction: never use a digit twice in one step.
 
-### Một ví dụ nhỏ để tự kiểm
+### Small Sanity-Check Values
 
-Đối với N=20, các số hợp lệ là 0,3,6,9,12,15,18. Ta có:
+For `N=20`, valid numbers are `0,3,6,9,12,15,18`. We have:
 
-| Giá trị/nhóm | Đáp án |
+| Value / group | Answer |
 | --- | ---: |
-| F(0) | 1 |
-| F(9) | 4 (0,3,6,9) |
-| F(20) | 7 |
-| F(99) | 25 |
-| F(100) | 25, vì 100 có cặp 0–0 |
-| F(250) | 62 |
+| `F(0)` | 1 |
+| `F(9)` | 4 (`0,3,6,9`) |
+| `F(20)` | 7 |
+| `F(99)` | 25 |
+| `F(100)` | 25, since 100 has `0–0` pair |
+| `F(250)` | 62 |
 
-Ở đây F(N) là số lượng x thỏa cả ba điều kiện và **0≤x≤N**. Dùng vét cạn cho các cận nhỏ này để xác minh chương trình digit DP là cách kiểm thử rất hữu ích.
+Here `F(N)` counts `x` satisfying all three rules with **`0≤x≤N`**. Cross-checking small bounds with brute force is a highly effective test for digit DP.
 
-## 8. Đếm trên một khoảng bằng hiệu hai hàm tiền tố
+## 8. Range Counting via Prefix-Function Difference
 
-Phần lớn digit DP đơn giản nhất khi hỏi **từ 0 tới N**. Để đếm trong đoạn đóng [L,R], với 0≤L≤R, đặt:
+Most digit DPs are simplest when querying **0 to `N`**. To count in closed interval `[L,R]` with `0≤L≤R`, define:
 
 ~~~text
-F(N) = so x thoa dieu kien voi 0 <= x <= N
+F(N) = count of valid x with 0 <= x <= N
 
 countInRange(L,R) = F(R) - F(L-1)
 ~~~
 
-Lý do: mọi số thỏa trong [0,R] thuộc đúng một trong hai miền rời nhau [0,L-1] và [L,R]; lấy hiệu loại bỏ phần đầu.
+Reason: every valid number in `[0,R]` falls into exactly one of the disjoint intervals `[0,L-1]` and `[L,R]`; subtracting removes the lower part.
 
-**Biên quan trọng:** nếu L=0 thì **không gọi F(-1)**; kết quả là F(R). Hàm F trong bài chỉ nhận cận không âm. Nếu đề bài cho phép số âm, cần định nghĩa riêng cách xét chữ số của số âm và chuyển bài toán miền âm sang một hoặc nhiều miền không âm, thay vì ném thẳng N âm vào code digit DP không âm.
+**Critical boundary:** when `L=0`, **never call `F(-1)`**; the answer is `F(R)`. Function `F` here accepts only nonnegative bounds. If negative numbers are allowed by a problem, define digit semantics for negatives explicitly and split negative ranges into nonnegative ones rather than passing negative `N` into nonnegative digit DP.
 
-Ví dụ theo bộ điều kiện xuyên suốt:
+Examples under our running rules:
 
 ~~~text
 F(150) - F(39) = 25
@@ -309,28 +309,28 @@ countInRange(30,30) = 1
 countInRange(0,0) = 1
 ~~~
 
-Cặp cận được coi là **đóng**: bao gồm cả L và R. Nếu đề bài cho [L,R) thì công thức là F(R-1)-F(L-1), phải xử lý các biên và đoạn rỗng phù hợp.
+Bounds are **closed**: both `L` and `R` are included. For half-open `[L,R)`, use `F(R-1)-F(L-1)`, handling boundaries and empty intervals properly.
 
-### Vì sao nên nhận cận dưới dạng chuỗi?
+### Why Accept Bounds as Strings?
 
-Long của Java chỉ biểu diễn tới 9.223.372.036.854.775.807. Nhiều bài digit DP cho cận có hàng chục, hàng trăm chữ số; ta không thể ép vào long. Nhận cận kiểu **chuỗi số thập phân không âm** giúp đọc từng chữ số mà không làm tràn cận.
+Java `long` tops out at `9,223,372,036,854,775,807`. Many digit DP problems specify bounds with dozens or hundreds of digits that cannot fit in `long`. Accepting bounds as **nonnegative decimal strings** lets us read digits directly without overflowing the bound.
 
-Để tính L-1, có thể dùng BigInteger(L).subtract(BigInteger.ONE).toString() hoặc viết phép trừ 1 trực tiếp trên chuỗi. Trong ví dụ Java, BigInteger được dùng để làm phép trừ một cách đơn giản. Đếm số cách cũng dùng BigInteger vì chính F(N) có thể vượt long khi N có nhiều chữ số.
+To compute `L-1`, use `BigInteger(L).subtract(BigInteger.ONE).toString()` or subtract 1 directly on the string. The Java demo uses `BigInteger` for clean subtraction. Counts also use `BigInteger`, since `F(N)` itself easily exceeds `long` for multi-digit `N`.
 
-**Chuẩn hóa số 0 ở đầu:** "000250" và "250" là cùng một cận; các trạng thái tight phải so với **biểu diễn chuẩn** của giá trị cận. Nếu không chuẩn hóa, DP vẫn có thể đúng với định nghĩa đệm đủ độ dài nhưng cần cẩn thận về điều kiện liên quan độ dài và số 0. Ví dụ Java chuẩn hóa để hợp đồng rõ ràng.
+**Normalizing leading zeros:** `"000250"` and `"250"` represent the same bound; `tight` should compare against the **canonical representation** of the bound. Without normalization, DP can still work under fixed-width padding if length/zero rules are handled carefully. The Java demo normalizes upfront for a clean contract.
 
-## 9. Java 17 – chương trình digit DP đầy đủ, chạy độc lập
+## 9. Java 17 — Complete Standalone Digit DP Program
 
-Chương trình này đếm các số nguyên không âm trong [0,N] hoặc [L,R] thỏa đồng thời:
+This program counts nonnegative integers in `[0,N]` or `[L,R]` simultaneously satisfying:
 
-- Không chứa chữ số 7.
-- Tổng chữ số chia hết cho 3.
-- Không có hai chữ số **thật** kề nhau bằng nhau.
-- Số 0 được tính là hợp lệ.
+- Contains no digit 7.
+- Digit sum divisible by 3.
+- No two adjacent **real** digits equal.
+- 0 is counted as valid.
 
-**Thiết kế:** dùng bottom-up, mảng trạng thái BigInteger[2][2][3][11] cho tight, started, remainder, previousDigit. Chỉ số previousDigit=10 là sentinel “chưa có chữ số thật”. Mỗi chữ số của bound tạo một mảng next mới để tránh đọc lẫn trạng thái hai lớp.
+**Design:** bottom-up using `BigInteger[2][2][3][11]` for `(tight, started, remainder, previousDigit)`. Index `previousDigit=10` is the sentinel for "no real digit yet". Each bound position creates a fresh `next` table to avoid mixing layers.
 
-Lưu toàn bộ mã trong tệp **DigitPrefixDpDemo.java**:
+Save in **`DigitPrefixDpDemo.java`**:
 
 ~~~java
 import java.math.BigInteger;
@@ -340,7 +340,7 @@ public class DigitPrefixDpDemo {
     private static final int MOD = 3;
     private static final int NO_PREV = 10;
 
-    // Tao bang dem moi, tat ca o deu la BigInteger.ZERO.
+    // Create a fresh count table filled with BigInteger.ZERO.
     private static BigInteger[][][][] zeroStates() {
         BigInteger[][][][] states =
                 new BigInteger[2][2][MOD][11];
@@ -357,7 +357,7 @@ public class DigitPrefixDpDemo {
         return states;
     }
 
-    // Cac can duoc nhap duoi dang chuoi chi gom [0-9].
+    // Bounds are given as strings containing only [0-9].
     private static String normalize(String text) {
         if (text == null || !text.matches("[0-9]+")) {
             throw new IllegalArgumentException(
@@ -372,7 +372,7 @@ public class DigitPrefixDpDemo {
         return text.substring(first);
     }
 
-    // F(N): dem x trong [0,N] thoa ca ba rang buoc.
+    // F(N): count x in [0,N] satisfying all three constraints.
     static BigInteger countUpTo(String inclusiveUpper) {
         String bound = normalize(inclusiveUpper);
 
@@ -403,12 +403,12 @@ public class DigitPrefixDpDemo {
                                 int nextPrev;
 
                                 if (started == 0 && digit == 0) {
-                                    // Chi la so 0 dem o dau.
+                                    // Still leading-zero padding.
                                     nextStarted = 0;
                                     nextRem = 0;
                                     nextPrev = NO_PREV;
                                 } else {
-                                    // Tu day digit la chu so that.
+                                    // From here digit is a real digit.
                                     if (digit == 7) {
                                         continue;
                                     }
@@ -436,10 +436,10 @@ public class DigitPrefixDpDemo {
 
         BigInteger answer = BigInteger.ZERO;
         for (int tight = 0; tight < 2; tight++) {
-            // Trang thai chua bat dau = mot so 0 hop le.
+            // Unstarted state = one valid zero.
             answer = answer.add(dp[tight][0][0][NO_PREV]);
 
-            // Cac so co it nhat mot chu so that va tong mod 3 = 0.
+            // Numbers with at least one real digit and sum mod 3 = 0.
             for (int prev = 0; prev <= 9; prev++) {
                 answer = answer.add(dp[tight][1][0][prev]);
             }
@@ -447,7 +447,7 @@ public class DigitPrefixDpDemo {
         return answer;
     }
 
-    // Doan DONG [lower,upper], chi chap nhan so khong am.
+    // CLOSED range [lower,upper], nonnegative bounds only.
     static BigInteger countRange(String lower, String upper) {
         String l = normalize(lower);
         String r = normalize(upper);
@@ -461,13 +461,13 @@ public class DigitPrefixDpDemo {
 
         BigInteger result = countUpTo(r);
         if (left.signum() == 0) {
-            return result; // Khong tinh F(-1).
+            return result; // Do not compute F(-1).
         }
         return result.subtract(
                 countUpTo(left.subtract(BigInteger.ONE).toString()));
     }
 
-    // Chi de kiem chung du lieu nho, khong dung voi can lon.
+    // Small brute-force check only; never use on large bounds.
     private static boolean validSmall(int x) {
         String digits = Integer.toString(x);
         int rem = 0;
@@ -530,14 +530,14 @@ public class DigitPrefixDpDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac DigitPrefixDpDemo.java
 java DigitPrefixDpDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 F(0) = 1
@@ -555,261 +555,261 @@ brute F(250) = 62
 invalid range: lower must be <= upper
 ~~~
 
-### Giải thích những điểm cài đặt cần chú ý
+### Key Implementation Details
 
-**zeroStates:** BigInteger là kiểu tham chiếu; nếu không khởi tạo các ô thì giá trị mặc định là null, gọi add/signum sẽ gây NullPointerException. BigInteger.ZERO là đối tượng bất biến, nên dùng Arrays.fill cho nhiều ô là an toàn.
+**`zeroStates`:** `BigInteger` is a reference type; uninitialized cells are `null` and calling `add`/`signum` throws `NullPointerException`. `BigInteger.ZERO` is immutable, so filling cells via `Arrays.fill` is safe.
 
-**normalize:** chấp nhận chỉ các chữ số ASCII 0..9 và bỏ các số 0 đứng đầu; giữ lại ít nhất một chữ số cho giá trị 0. Chuỗi rỗng, chuỗi mang dấu trừ, dấu cộng, khoảng trắng hay dấu thập phân đều bị từ chối, tránh âm thầm đổi mô hình số không âm.
+**`normalize`:** accepts only ASCII digits `0..9` and strips leading zeros, preserving at least one digit for 0. Empty strings, signs, spaces, or decimal points are rejected rather than silently altering the nonnegative integer model.
 
-**tight:** ở một bước, limit bằng boundDigit khi tight=1 và 9 khi tight=0. nextTight yêu cầu **cả tight hiện tại đúng lẫn digit bằng boundDigit**, để không “trở lại tight” từ tiền tố đã nhỏ hơn.
+**`tight`:** at each step, `limit` is `boundDigit` when `tight=1` and `9` when `tight=0`. `nextTight` requires **both current `tight` and `digit == boundDigit`**, preventing smaller prefixes from ever flipping back to tight.
 
-**started:** nếu chưa bắt đầu và chọn 0 thì rem=0, prev=sentinel 10; nếu đã bắt đầu, số 0 được xử lý là chữ số thật. Trường hợp x=0 duy nhất vẫn được đếm nhờ cộng trạng thái started=0 ở cuối.
+**`started`:** while unstarted and picking 0, `rem=0` and `prev=10`; once started, 0 is treated as a real digit. The sole zero case `x=0` is counted by adding the `started=0` state at the end.
 
-**prev:** chỉ kiểm tra chữ số lặp khi started=1; như vậy các số 0 đệm không bị coi là cặp kề nhau. Chữ số 7 bị loại ngay khi là chữ số thật. Giá trị sentinel 10 không thể trùng bất kỳ chữ số 0..9 nào.
+**`prev`:** checks repeated adjacent digits only when `started=1`, so leading zeros are never treated as adjacent duplicates. Digit 7 is rejected immediately whenever it is a real digit. Sentinel 10 cannot collide with any digit `0..9`.
 
-**BigInteger:** số cách trong [0,N] không vượt N+1 nhưng N có thể có hàng trăm chữ số; số cách ấy có thể vượt long. BigInteger.add giúp các phép cộng đúng về toán học, không tràn dấu.
+**`BigInteger`:** counts in `[0,N]` do not exceed `N+1`, yet `N` can have hundreds of digits, overflowing `long`. `BigInteger.add` ensures exact arithmetic without sign overflow.
 
-**countRange:** dùng công thức F(R)-F(L-1), xử lý L=0 riêng, xác minh 0≤L≤R. Việc dùng BigInteger cho L-1 không gây tràn dù số cận dài.
+**`countRange`:** computes `F(R)-F(L-1)`, handles `L=0` separately, and validates `0≤L≤R`. Using `BigInteger` for `L-1` avoids overflow regardless of bound length.
 
-**bruteUpTo:** chỉ dùng làm đối chứng khi cận nhỏ và hạn chế không quá 100.000. Không nên áp dụng brute force cho N cực lớn, vì khi ấy digit DP mới có giá trị.
+**`bruteUpTo`:** strictly an oracle for small bounds capped at `100,000`. Never apply brute force to huge `N`, where digit DP shines.
 
-### Phân tích độ phức tạp của mã
+### Complexity Analysis of the Code
 
-Với k=độ dài chữ số của N, ta có tối đa:
+With `k` = digit length of `N`, we have at most:
 
 ~~~text
-tight     : 2 trang thai
-started   : 2 trang thai
-remainder : 3 trang thai
-prev      : 11 trang thai (0..9 va sentinel 10)
-digit     : toi da 10 lua chon moi buoc
+tight     : 2 states
+started   : 2 states
+remainder : 3 states
+prev      : 11 states (0..9 and sentinel 10)
+digit     : up to 10 choices per step
 
-so o cho mot lop = 2 * 2 * 3 * 11 = 132
+cells per layer = 2 * 2 * 3 * 11 = 132
 ~~~
 
-Một lần xử lý vị trí có tối đa khoảng 132×10 lượt thử chữ số, nên **O(k×2×2×3×11×10)** chuyển trạng thái trong mô hình đơn giá. Bộ nhớ cho hai lớp là O(2×2×3×11) **ô BigInteger**, ngoài chuỗi cận và các giá trị số lớn.
+One position step checks at most roughly `132×10` transitions, giving **O(k×2×2×3×11×10)** transitions in the unit-cost model. Two layers occupy `O(2×2×3×11)` **`BigInteger` slots**, excluding the bound string and arbitrary-precision payloads.
 
-Vì số đếm có thể chứa O(k) bit, BigInteger.add không phải O(1) theo độ dài bit: chi phí bit có thể tăng theo k. Với bộ số trạng thái cố định của bài này, một cách chặn thô là **O(k²) phép toán bit** cho các phép cộng khi k lớn, còn bộ nhớ cho các số lớn có thể tăng **O(k) bit trên mỗi ô**. Đây là chi phí phù hợp hơn khi cận có rất nhiều chữ số. Giới hạn bộ nhớ thực tế còn phụ thuộc đối tượng mảng đa chiều Java và overhead BigInteger.
+Because counts can grow to `O(k)` bits, `BigInteger.add` is not bit-level `O(1)`: bit cost scales with `k`. With the fixed state count here, a coarse upper bound is **`O(k²)` bit operations** for additions when `k` is large, and payload memory grows up to **`O(k)` bits per cell**. That reflects real cost when bounds have many digits; actual JVM memory also includes multidimensional array and `BigInteger` object overhead.
 
-## 10. Mở rộng ràng buộc: thêm trạng thái gì?
+## 10. Extending Constraints: What Extra State to Add?
 
-Một cách suy nghĩ hữu ích là bắt đầu từ bộ trạng thái nhỏ nhất: **(pos,tight,started)**. Mỗi ràng buộc bổ sung chỉ nên thêm **thông tin tối thiểu mà các chữ số sau cần biết**.
+A useful strategy is starting from the minimal skeleton: **`(pos,tight,started)`**. Each added constraint should introduce only the **minimum information future digits need**.
 
-| Điều kiện trên số đang dựng | Trạng thái bổ sung | Chuyển trạng thái |
+| Constraint on constructed number | Extra state | Transition |
 | --- | --- | --- |
-| Tổng chữ số chia hết cho M | remSum ∈ [0,M) | (remSum + digit) mod M |
-| Giá trị số chia hết cho M | remValue ∈ [0,M) | (10×remValue + digit) mod M |
-| Có đúng K chữ số khác 0 | countNonzero từ 0..K | Tăng nếu digit thật và khác 0 |
-| Không có hai chữ số kề nhau bằng nhau | prevDigit | Loại digit nếu bằng prevDigit thật |
-| Chữ số không giảm từ trái sang phải | prevDigit | Sau started, yêu cầu digit≥prevDigit |
-| Không xuất hiện chuỗi mẫu cấm | Trạng thái automaton/KMP | Cập nhật theo chữ số, loại trạng thái cấm |
-| Đã từng xuất hiện một chữ số chỉ định | seenFlag | OR với điều kiện digit khớp |
-| Số chữ số thực bằng đúng K | lengthStarted/count | Chỉ tăng khi digit là chữ số thật |
-| Một tiền tố thực phải bằng mẫu P | indexMatched hoặc automaton | Khi bắt đầu số, khớp từng chữ số của P |
-| Nhiều điều kiện đồng thời | Tích các trạng thái cần thiết | Kiểm tra tránh bùng nổ trạng thái |
+| Digit sum divisible by `M` | `remSum ∈ [0,M)` | `(remSum + digit) mod M` |
+| Number value divisible by `M` | `remValue ∈ [0,M)` | `(10×remValue + digit) mod M` |
+| Exactly `K` nonzero digits | `countNonzero` from `0..K` | Increment if real digit and nonzero |
+| No two adjacent equal digits | `prevDigit` | Reject if real `digit == prevDigit` |
+| Non-decreasing digits left to right | `prevDigit` | Once started, require `digit ≥ prevDigit` |
+| Avoid forbidden substring pattern | Automaton / KMP state | Update per digit, prune forbidden states |
+| Designated digit has appeared | `seenFlag` | OR with digit match condition |
+| Exact real digit count equals `K` | `lengthStarted`/`count` | Increment only for real digits |
+| Real prefix must equal pattern `P` | `indexMatched` or automaton | Once started, match digits of `P` |
+| Multiple constraints together | Cartesian product of needed states | Guard against state-space explosion |
 
-### Remainder của số và remainder của tổng chữ số là hai bài khác nhau
+### Number Remainder vs. Digit-Sum Remainder Are Different
 
-Để kiểm tra **tổng chữ số** mod M, dùng:
+To check **digit sum** mod `M`:
 
 ~~~text
 sumRemNext = (sumRem + digit) % M
 ~~~
 
-Để kiểm tra **chính giá trị số** mod M, khi thêm chữ số bên phải, dùng:
+To check **numeric value** mod `M` when appending a digit on the right:
 
 ~~~text
 numberRemNext = (numberRem * 10 + digit) % M
 ~~~
 
-Hai công thức chỉ tình cờ có liên hệ trong một vài modulus; không được dùng một công thức cho mọi câu hỏi. Số 12 có tổng chữ số 3, còn giá trị số 12: mod 5 lần lượt là 3 và 2, khác nhau.
+These two coincide only for specific moduli (like 3 and 9 in base 10); never mix them up in general. Number 12 has digit sum 3, while 12 mod 5 is 2—different from 3.
 
-### Đếm chữ số 0 cần started
+### Counting Zero Digits Requires `started`
 
-Nếu muốn đếm số có **đúng hai chữ số 0**, việc tăng bộ đếm khi digit=0 nhưng started=false sẽ tính cả chữ số đệm: chẳng hạn "0009" có ba số 0 đệm nhưng biểu diễn chuẩn là "9", không có chữ số 0 thật.
+If counting numbers with **exactly two digit 0s**, incrementing on `digit=0` when `started=false` would count leading zeros: e.g., `"0009"` has three padding zeros, yet canonical `"9"` has zero real 0s.
 
-Nếu chữ số 0 là chữ số đầu tiên và cũng là số duy nhất (x=0), có thể phải cộng **một** chữ số 0 vào bộ đếm khi hoàn tất trạng thái started=false, tùy quy ước đề bài. Đây là lý do base case của các bài digit DP phải được thiết kế theo ngữ nghĩa chính xác thay vì sao chép máy móc.
+If 0 itself is the entire number (`x=0`), you may need to count **one** zero digit when finishing with `started=false`, depending on the spec. That is why base cases in digit DP must follow exact semantics rather than blind copying.
 
-### Hạn chế về mẫu tiền tố cụ thể
+### Specific Prefix Constraints
 
-Cần phân biệt hai chữ “tiền tố”:
+Distinguish two uses of "prefix":
 
-- **Cờ tight** theo dõi tiền tố số đang xây **so với tiền tố của cận N**.
-- **Điều kiện tiền tố nghiệp vụ**, ví dụ “số bắt đầu bằng 12”, là một ràng buộc riêng trên các chữ số **thật**.
+- **`tight` flag** compares the prefix being built **against the bound `N`'s prefix**.
+- **Domain prefix constraint**, such as "number starts with 12", constrains the **real** digits.
 
-Với yêu cầu bắt đầu bằng "12", một state matchedPrefix có thể buộc chữ số thật đầu tiên là 1, chữ số thật thứ hai là 2; sau khi khớp đủ thì cho các chữ số tiếp theo theo quy tắc khác. Leading zeros phải bị bỏ qua trước khi so tiền tố thật; nếu không, số 12 khi đệm thành "0012" sẽ bị từ chối sai.
+To require starting with `"12"`, a `matchedPrefix` state enforces the first real digit to be 1 and the second real digit to be 2; once matched, remaining digits follow normal rules. Leading zeros must be ignored before matching the real prefix; otherwise 12 padded as `"0012"` would be wrongly rejected.
 
-Nếu yêu cầu không chứa một **mẫu chữ số** bất kỳ như "202", chỉ lưu chữ số trước là không đủ. Có thể xây automaton hữu hạn với trạng thái biểu thị độ dài tiền tố mẫu đã khớp ở cuối chuỗi đang dựng, rồi kết hợp với digit DP.
+To forbid an arbitrary **digit pattern** like `"202"`, storing only `prevDigit` is insufficient. Build a finite automaton whose state tracks the longest pattern prefix matched at the suffix of the digits seen so far, and embed that state into digit DP.
 
-## 11. Ràng buộc tiền tố tổng quát với automaton
+## 11. General Prefix Constraints via Finite Automata
 
-Khi điều kiện mô tả một **ngôn ngữ chính quy** trên biểu diễn thập phân của số (ví dụ cấm chuỗi "13", bắt buộc chứa "25", hoặc số chữ số theo quy luật hữu hạn), ta có thể mô hình hóa bằng **finite-state automaton**.
+Whenever a condition defines a **regular language** over decimal digits (e.g., forbid `"13"`, require `"25"`, or bounded digit rules), model it with a **finite-state automaton**.
 
-Ý tưởng:
+Idea:
 
-1. Xây tập trạng thái q của máy tự động, thể hiện phần thông tin lịch sử cần giữ.
-2. Với mỗi chữ số thật d, dùng hàm chuyển automaton: qNext=transition(q,d).
-3. Khi kết thúc, chỉ nhận những automaton state được phép.
-4. Dùng DP trên (pos,tight,started,q), có thể ghép thêm remainder hoặc số lần xuất hiện nếu cần.
+1. Build automaton states `q` capturing the needed history.
+2. On each real digit `d`, apply the automaton transition: `qNext=transition(q,d)`.
+3. At the end, accept only allowed automaton states.
+4. Run DP over `(pos,tight,started,q)`, combined with remainder or count dimensions if needed.
 
-Ví dụ để **cấm chuỗi "13"**:
+Example to **forbid `"13"`**:
 
 ~~~text
-q=0 : chu so truoc khong phai 1
-q=1 : chu so truoc la 1
-q=BAD: da xuat hien "13" (loai ngay)
+q=0 : previous real digit was not 1
+q=1 : previous real digit was 1
+q=BAD: "13" has appeared (prune immediately)
 
-Neu q=1 va digit=3 -> BAD.
-Neu digit=1 -> q=1.
-Nguoc lai -> q=0.
+If q=1 and digit=3 -> BAD.
+If digit=1 -> q=1.
+Otherwise -> q=0.
 ~~~
 
-Leading zeros không làm chuyển automaton khi started=false. Với số 103, các chữ số thật là 1,0,3 nên không có "13" liền nhau; với số 132, bước đọc chữ số 3 sau 1 bị loại.
+Leading zeros do not advance the automaton while `started=false`. For 103, real digits are `1,0,3`, never forming `"13"` adjacently; for 132, reading 3 right after 1 transitions to `BAD` and is pruned.
 
-Với nhiều mẫu cấm, có thể dùng automaton từ trie/Aho–Corasick để nhận diện khi vừa chạm một mẫu cấm. Điều kiện này mạnh hơn lưu prev vì một mẫu có thể dài hơn hai chữ số.
+With multiple forbidden patterns, build a trie / Aho–Corasick automaton to detect any match immediately. This generalizes `prev` cleanly to patterns longer than two digits.
 
-### Trạng thái nhân và nguy cơ bùng nổ
+### Multiplicative State Spaces and Explosion Risk
 
-Nếu một bài có:
+If a problem tracks:
 
-- R trạng thái remainder của số,
-- S trạng thái remainder của tổng chữ số,
-- P trạng thái automaton,
-- K trạng thái đếm số chữ số đặc biệt,
+- `R` states for number remainder,
+- `S` states for digit-sum remainder,
+- `P` automaton states,
+- `K` states counting special digits,
 
-thì số trạng thái tiềm năng mỗi vị trí có thể khoảng 2×2×R×S×P×K. Với mỗi trạng thái lại thử 10 chữ số, tổng chi phí có thể lớn ngay cả khi k chỉ vài chục. Phải ước lượng số trạng thái **trước khi cài đặt**, tránh nối mọi điều kiện thành những chiều DP rất lớn mà không cần.
+each position has roughly `2×2×R×S×P×K` states, each testing 10 digits—growing huge even when `k` is only a few dozen. Estimate total states **before coding**, avoiding redundant DP dimensions.
 
-Có thể giảm trạng thái khi một đại lượng suy ra được từ đại lượng khác, hoặc khi chỉ xét những trạng thái thực sự đạt tới bằng map/memoization thưa; nhưng chứng minh rằng hai trạng thái được gộp thực sự có cùng các lựa chọn hậu tố là điều bắt buộc.
+You can shrink state spaces when one quantity derives from another or via sparse memoization over reachable states, provided you prove merged states truly share identical suffix behavior.
 
-## 12. Đếm, tối ưu và tính tổng khác nhau thế nào?
+## 12. How Counting, Optimization, and Summing Differ
 
-DP của bài đang lưu **số lượng tiền tố hợp lệ**. Nếu thay yêu cầu, phép chuyển và giá trị trạng thái phải thay đổi tương ứng.
+Our DP tracks **counts of valid prefixes**. Changing the question changes both state payload and transition algebra.
 
-### Đếm số lượng
+### Counting
 
-Trạng thái lưu count; mỗi tiền tố có c cách thì mọi chuyển hợp lệ từ nó đóng góp thêm c cách. Kết quả là tổng các trạng thái được chấp nhận ở cuối. Đây là dạng dùng nhiều nhất để trả lời “bao nhiêu số thỏa”.
+Each state holds `count`; a prefix with `c` ways adds `c` to every valid successor state. The answer sums accepted end states. This is the classic form for "how many numbers satisfy".
 
-### Tính tổng giá trị các số hợp lệ
+### Summing Valid Numbers
 
-Muốn tính **tổng các số x thỏa điều kiện**, chỉ lưu count chưa đủ. Có thể lưu hai đại lượng cho mỗi trạng thái:
+To compute the **sum of all valid `x`**, storing `count` alone is not enough. Store two quantities per state:
 
-- cnt: số tiền tố đạt trạng thái.
-- sum: tổng các **giá trị số của tiền tố** đó.
+- `cnt`: number of prefixes reaching the state.
+- `sum`: sum of **numeric values of those prefixes**.
 
-Nếu thêm chữ số digit vào bên phải, mỗi số tiền tố x biến thành 10x+digit. Do vậy:
+Appending `digit` on the right turns each prefix `x` into `10x+digit`. Thus:
 
 ~~~text
 nextCnt += cnt
 nextSum += 10 * sum + digit * cnt
 ~~~
 
-Cần xử lý leading zeros và điều kiện chấp nhận cuối giống phần đếm. Công thức vẫn đúng với biểu diễn có đệm 0 đầu vì thêm 0 vào một tiền tố số 0 cho giá trị 0; nhưng ràng buộc **số chữ số thật** vẫn cần started.
+Handle leading zeros and acceptance rules just as in counting. The arithmetic stays valid with leading-zero padding because appending 0 to a zero-valued prefix keeps value 0; however, **real-digit-count** constraints still need `started`.
 
-Nếu câu hỏi là **tổng chữ số của các số hợp lệ**, thì phép cộng có dạng:
+If asked for the **sum of digits across all valid numbers**, the update becomes:
 
 ~~~text
 nextDigitSum += priorDigitSum + digit * cnt
 ~~~
 
-Chỉ cộng chữ số thật khi mô hình yêu cầu. Đây là một dạng DP mang **giá trị tổng hợp**, không chỉ đếm số cách.
+Add real digits only when required by the model. This is **aggregated-value DP**, not simple counting.
 
-### Tối ưu và dựng một số cụ thể
+### Optimizing and Reconstructing a Specific Number
 
-Nếu muốn tìm số lớn nhất ≤N thỏa điều kiện, có thể dùng DP Boolean có/không tồn tại một hậu tố hợp lệ rồi dựng đáp án từ trái sang phải, chọn chữ số lớn nhất vẫn có khả năng hoàn tất. Không thể đơn thuần đổi phép cộng của bài đếm thành max mà bỏ qua trạng thái tồn tại và cấu trúc chữ số; phải chứng minh quy tắc dựng vẫn đáp ứng tight và điều kiện phụ.
+To find the largest valid integer `≤N`, use boolean DP recording whether a valid suffix exists, then reconstruct greedily left to right, picking the largest digit that still allows completion. You cannot simply replace addition in counting DP with `max` while ignoring feasibility and digit structure; prove your reconstruction respects `tight` and side constraints.
 
-Nếu cần tìm **tất cả số**, bản thân số lượng đầu ra có thể rất lớn. Digit DP giúp tính kết quả tổng hợp mà không phải liệt kê các số, nhưng không thể tránh chi phí xuất nếu yêu cầu liệt kê từng số.
+If asked to output **all valid numbers**, the output size itself can be huge. Digit DP computes aggregate answers without listing numbers, yet cannot avoid output cost if every number must be enumerated.
 
-## 13. Chứng minh tính đúng của digit DP
+## 13. Proof of Correctness for Digit DP
 
-**Mệnh đề:** sau khi duyệt pos chữ số của bound B, dp[tight][started][rem][prev] bằng số chuỗi tiền tố độ dài pos **không vượt tiền tố tương ứng của B** và thỏa mọi ràng buộc đã xét, có đúng thông tin tóm tắt tight,started,rem,prev.
+**Claim:** after processing `pos` digits of bound `B`, `dp[tight][started][rem][prev]` equals the number of length-`pos` digit prefixes **not exceeding the corresponding prefix of `B`** that satisfy all enforced constraints and match the summary `(tight,started,rem,prev)`.
 
-**Cơ sở:** với pos=0, có đúng một tiền tố rỗng. Nó bằng tiền tố rỗng của B, chưa bắt đầu số, tổng chữ số modulo 3 bằng 0 và chưa có chữ số thật. Vì vậy dp[1][0][0][10]=1, các trạng thái khác bằng 0.
+**Base case:** at `pos=0`, there is one empty prefix. It equals `B`'s empty prefix, has not started, has digit sum mod 3 equal to 0, and has no real digit. Hence `dp[1][0][0][10]=1`, and all other states are 0.
 
-**Bước quy nạp:** giả sử mọi count của lớp pos đúng. Với một tiền tố hợp lệ được đếm trong một trạng thái:
+**Inductive step:** assume all counts at layer `pos` are exact. For any valid prefix counted in a state:
 
-1. Mọi chữ số tiếp theo của một số không vượt B phải nằm trong 0..boundDigit nếu tight=true, hoặc 0..9 nếu tight=false. Vòng lặp xét **đầy đủ và chỉ** các chữ số hợp lệ theo cận.
-2. Các nhánh bắt đầu số, chữ số cấm và chữ số kề nhau được kiểm tra theo đúng tiền tố đã chọn. Không có nhánh sai nào được chuyển tiếp.
-3. Mỗi chữ số d tạo một tiền tố dài pos+1 duy nhất; hai đường chuyển từ các tiền tố/ chữ số khác nhau không biểu diễn cùng **chuỗi chữ số độ dài pos+1**, nên phép cộng đếm không trùng.
-4. Thông tin tight,started,rem,prev sau chuyển được cập nhật theo định nghĩa trạng thái, đủ để quyết định phần tiếp theo.
+1. Any next digit of a number `≤B` must lie in `0..boundDigit` when `tight=true`, or `0..9` when `tight=false`. The loop tests **all and only** bound-valid digits.
+2. Number start, forbidden digit, and adjacent-digit rules are checked strictly for the chosen prefix. No invalid branch propagates.
+3. Each digit `d` produces a unique length-`(pos+1)` prefix; distinct `(prefix, d)` transitions never yield the same **length-`(pos+1)` digit string**, so adding counts never double-counts.
+4. `tight, started, rem, prev` after transition update per state definitions, capturing everything needed for subsequent positions.
 
-Mọi tiền tố hợp lệ độ dài pos+1 có đúng một tiền tố cha độ dài pos và một chữ số cuối d; vì vòng lặp đã xét cha và d đó nên không bỏ sót. Vậy các count ở lớp pos+1 đúng.
+Every valid length-`(pos+1)` prefix comes from a unique valid length-`pos` parent prefix and final digit `d`, both visited by the loops, so nothing is missed. Thus layer `pos+1` is exact.
 
-**Kết thúc:** mỗi số x trong [0,N] có đúng một biểu diễn k chữ số đệm 0 ở đầu, nên có đúng một đường đi trong DP. Các nhánh vi phạm bị loại; các nhánh còn lại có rem=0 được nhận. Trạng thái chưa bắt đầu đại diện duy nhất cho số 0, vốn hợp lệ theo quy ước. Vì thế tổng count của các trạng thái được chấp nhận bằng F(N) chính xác.
+**Termination:** every integer `x` in `[0,N]` has a unique `k`-digit zero-padded representation, giving a unique path in the DP. Invalid branches are pruned; remaining paths with `rem=0` are accepted. The unstarted state uniquely represents 0, which is valid by specification. Hence summing accepted states yields `F(N)` exactly.
 
-**Đếm khoảng:** vì [0,R] là hợp rời nhau của [0,L-1] và [L,R] khi 0<L≤R, F(R)-F(L-1) đúng; với L=0, F(R) đúng trực tiếp.
+**Range counting:** since `[0,R]` is the disjoint union of `[0,L-1]` and `[L,R]` when `0<L≤R`, `F(R)-F(L-1)` is exact; when `L=0`, `F(R)` is returned directly.
 
-Đây là khung chứng minh có thể tái dùng cho nhiều bài digit DP, với điều kiện phải sửa phần trạng thái và cơ sở theo chính ràng buộc mới.
+This proof framework adapts readily to other digit DP tasks once state definitions and base cases match the new constraints.
 
-## 14. Sai sót thường gặp và dấu hiệu nhận biết
+## 14. Common Mistakes and How to Spot Them
 
-| Sai sót | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Xét từng số tới N≈10^18 | Quá chậm | Dùng DP theo độ dài biểu diễn chữ số |
-| Quên tight | Đếm cả số vượt cận N | Ràng buộc chữ số khi prefix còn bằng N |
-| Đặt nextTight chỉ dựa trên digit | Tiền tố đã nhỏ hơn có thể “trở lại tight” sai | nextTight = tight AND digit==boundDigit |
-| Lấy limit=boundDigit cả khi tight=false | Đếm thiếu | Khi đã nhỏ hơn, cho phép 0..9 |
-| Xem số 0 đệm là chữ số thật | Đếm nhầm số 0, lặp chữ số hoặc độ dài | Dùng started và sentinel |
-| Không xét số 0 ở trạng thái cuối | Off-by-one khi 0 hợp lệ | Quy định riêng trường hợp all-leading-zero |
-| Đếm 0 là số dương | Sai khi đề chỉ cho x≥1 | Chỉ nhận started=true nếu loại 0 |
-| Quên reset next theo từng vị trí | Dùng trạng thái cũ và mới lẫn nhau | Tạo bảng next mới và gán dp=next |
-| Sai công thức mod giá trị số | Nhầm tổng chữ số với chính số | Giá trị số: (10×rem+digit) mod M |
-| Không lưu prev khi ràng buộc kề nhau | Đếm cả các số có 00,11,... thật | Thêm last digit vào state |
-| Dùng charAt cho mọi ngôn ngữ số | Nhầm chữ số Unicode hoặc định dạng khác | Đặc tả ASCII decimal [0-9] rõ ràng |
-| Tính F(L-1) với L=0 | Cận âm không hợp lệ | Trả F(R) trực tiếp |
-| Dùng long cho số lượng quá lớn | Tràn và có thể âm | Dùng BigInteger hoặc modulo theo đề |
-| Cache tight=true giữa các bound khác nhau | Kết quả phụ thuộc bound cũ | Cache theo bound hoặc chỉ reuse trạng thái độc lập cận |
-| Dùng đệ quy quá sâu | StackOverflowError trên chuỗi rất dài | Dùng bottom-up theo chữ số |
-| Ghép quá nhiều chiều trạng thái | Bùng nổ thời gian/bộ nhớ | Tính trước tích số trạng thái; nén thông tin dư |
+| Iterating numbers up to `N≈10^18` | Far too slow | Use DP over digit length |
+| Forgetting `tight` | Counts numbers exceeding `N` | Cap digits while prefix matches `N` |
+| Computing `nextTight` from `digit` alone | Smaller prefixes wrongly regain `tight` | `nextTight = tight AND digit==boundDigit` |
+| Using `limit=boundDigit` when `tight=false` | Undercounts | Allow `0..9` once strictly below bound |
+| Treating leading zeros as real digits | Miscounts 0s, adjacency, or length | Track `started` and sentinel |
+| Forgetting 0 in final acceptance | Off-by-one when 0 is valid | Handle all-leading-zero state explicitly |
+| Counting 0 when positives only (`x≥1`) | Overcounts by 1 | Accept only `started=true` if 0 excluded |
+| Not resetting `next` per position | Mixes old and new layers | Allocate fresh `next` and set `dp=next` |
+| Wrong number-value modulo formula | Confuses digit sum with numeric value | Numeric value: `(10×rem+digit) mod M` |
+| Omitting `prev` for adjacency constraints | Allows real `00, 11, ...` | Add last real digit to state |
+| Calling `charAt` on arbitrary numeral scripts | Breaks on non-ASCII digits/formats | Specify ASCII decimal `[0-9]` |
+| Evaluating `F(L-1)` at `L=0` | Invalid negative bound | Return `F(R)` directly |
+| Using `long` for huge counts | Overflows negative | Use `BigInteger` or modulo per spec |
+| Sharing `tight=true` cache across different bounds | Stale bound-dependent counts | Include bound or cache only `tight=false` |
+| Deep recursion on huge digit strings | `StackOverflowError` | Use iterative bottom-up digit DP |
+| Combining too many state dimensions | Time/memory blowup | Estimate state product; prune redundancy |
 
-**Mẫu kiểm tra rất nhạy:** với N=20, bộ điều kiện ví dụ phải cho **7** (gồm số 0). Với N=100, F(100)=F(99)=25 vì 100 có hai chữ số 0 thật kề nhau. Nếu kết quả khác, hãy kiểm tra started và prev trước.
+**Very sensitive sanity check:** for `N=20`, our running constraints must give **7** (including 0). For `N=100`, `F(100)=F(99)=25` because 100 has two adjacent real zeros. If your counts differ, inspect `started` and `prev` first.
 
-## 15. Bộ kiểm thử và bài tập
+## 15. Test Suite and Exercises
 
-### Các ca kiểm thử biên
+### Boundary Test Cases
 
-| Câu hỏi | Kỳ vọng | Lý do |
+| Query | Expected | Reason |
 | --- | ---: | --- |
-| F(0) | 1 | Số 0 hợp lệ |
-| F(9) | 4 | 0,3,6,9 |
-| F(20) | 7 | 0,3,6,9,12,15,18 |
-| F(99) | 25 | Đối chứng vét cạn |
-| F(100) | 25 | 100 có 00 thật liên tiếp |
-| F(250) | 62 | Đối chứng vét cạn |
-| F(9999) | 1567 | Kiểm soát thêm nhiều chữ số |
-| [40,150] | 25 | Hiệu F(R)-F(L-1) |
-| [7,7] | 0 | Chữ số bị cấm |
-| [30,30] | 1 | 3+0 chia hết 3, không có 7 hoặc cặp bằng nhau |
-| [0,0] | 1 | Xử lý L=0 |
-| F("000250") | 62 | Chuẩn hóa cận có số 0 đầu |
-| Cận là chuỗi rỗng, âm hoặc có ký tự khác chữ số | Từ chối | Hợp đồng chỉ nhận thập phân không âm |
-| [200,100] | Từ chối | L>R |
+| `F(0)` | 1 | 0 is valid |
+| `F(9)` | 4 | `0,3,6,9` |
+| `F(20)` | 7 | `0,3,6,9,12,15,18` |
+| `F(99)` | 25 | Verified by brute force |
+| `F(100)` | 25 | 100 has adjacent real `00` |
+| `F(250)` | 62 | Verified by brute force |
+| `F(9999)` | 1567 | Multi-digit check |
+| `[40,150]` | 25 | `F(R)-F(L-1)` difference |
+| `[7,7]` | 0 | Forbidden digit |
+| `[30,30]` | 1 | `3+0` divisible by 3, no 7 or adjacent pair |
+| `[0,0]` | 1 | `L=0` handling |
+| `F("000250")` | 62 | Normalizes leading zeros in bound |
+| Empty, negative, or non-digit bound | Rejected | Contract accepts nonnegative decimals only |
+| `[200,100]` | Rejected | `L>R` |
 
-### Kiểm thử tự động bằng tính chất
+### Property-Based Automated Tests
 
-1. **Đối chiếu brute force:** với mọi N từ 0 tới 1.000, xác minh F(N) bằng số x từ 0..N thỏa điều kiện kiểm tra trực tiếp.
-2. **Tính đơn điệu:** vì F đếm các số không âm hợp lệ, F(N+1)≥F(N) với mọi N≥0. Nếu dùng modulo thì **phần dư** không còn nhất thiết đơn điệu.
-3. **Độ tăng tối đa một:** F(N+1)-F(N) bằng 1 nếu N+1 hợp lệ, ngược lại 0. Đây là oracle mạnh vì mỗi bước thêm đúng một số mới.
-4. **Kết quả khoảng:** countRange(L,R) bằng F(R)-F(L-1) khi L>0, và bằng F(R) khi L=0.
-5. **Ghép khoảng:** với L≤M<R, countRange(L,R)=countRange(L,M)+countRange(M+1,R).
-6. **Không âm:** countRange(L,R)≥0 với mọi 0≤L≤R.
-7. **Định dạng cận:** F("000" nối N)=F(N) sau khi chuẩn hóa cùng giá trị.
-8. **Chữ số bị cấm:** không số nào trong danh sách sinh bằng brute force có chữ số 7.
-9. **Leading zeros:** số có các số 0 đệm không được đánh giá như có chữ số 0 thật ở phía trước.
-10. **Số cực lớn:** chỉ kiểm tra một số tính chất cấu trúc (ví dụ F(N)≤N+1 và không âm) bằng BigInteger nếu vét cạn không khả thi.
+1. **Brute-force cross-check:** for every `N` from 0 to 1,000, confirm `F(N)` matches directly counting valid `x` in `0..N`.
+2. **Monotonicity:** since `F` counts nonnegative valid integers, `F(N+1)≥F(N)` for all `N≥0`. (Under modulo, **remainders** need not be monotonic.)
+3. **Unit step:** `F(N+1)-F(N)` is 1 if `N+1` is valid, else 0. This is a sharp oracle because each increment adds one specific integer.
+4. **Range identity:** `countRange(L,R) == F(R)-F(L-1)` for `L>0`, and `F(R)` for `L=0`.
+5. **Range additivity:** for `L≤M<R`, `countRange(L,R) == countRange(L,M) + countRange(M+1,R)`.
+6. **Nonnegativity:** `countRange(L,R)≥0` for all `0≤L≤R`.
+7. **Bound formatting:** `F("000" + N) == F(N)` after normalizing equal numeric bounds.
+8. **Forbidden digit:** no number accepted by brute force contains digit 7.
+9. **Leading zeros:** padded leading zeros never behave like real leading zeros.
+10. **Huge bounds:** verify structural invariants (such as `0 ≤ F(N) ≤ N+1`) with `BigInteger` where brute force is infeasible.
 
-### Bài tập tự luyện
+### Practice Exercises
 
-1. Với N=250, lập bảng cách cập nhật tight cho các tiền tố 1, 23, 25 và 251. Vì sao tiền tố 251 không được đi tới trạng thái DP hợp lệ?
-2. Giữ nguyên điều kiện cấm chữ số 7 và tổng chữ số mod 3, nhưng **bỏ điều kiện hai chữ số kề nhau bằng nhau**. Xác định những chiều trạng thái nào có thể bỏ đi, và cập nhật code.
-3. Thay điều kiện tổng chữ số chia hết cho 3 bằng **chính giá trị số chia hết cho 7**. Viết công thức remainder đúng và thử N nhỏ bằng brute force.
-4. Đếm số trong [L,R] có **đúng hai chữ số 0 thật**. Giải thích cách xử lý leading zeros và số 0 theo định nghĩa mới; không được cộng 0 đệm vào bộ đếm.
-5. Đếm số có **chữ số không giảm** từ trái sang phải. Thêm prev và điều kiện digit≥prev sau khi started=true, và kiểm thử các số có chữ số lặp nếu đề cho phép.
-6. Với điều kiện “số bắt đầu bằng tiền tố 12”, hãy thiết kế trạng thái theo tiến độ khớp tiền tố thật. Vì sao không thể chỉ nhìn cờ tight để biết số bắt đầu bằng 12?
-7. Xây automaton ba trạng thái để cấm mẫu liền nhau "13"; kết hợp với tight và started. Kiểm thử 132 bị loại nhưng 103 không bị loại.
-8. Mở rộng trạng thái từ count sang (count,sumOfNumbers), viết công thức nextSum += 10×sum + digit×count và tính tổng các số trong [0,100] bằng brute force để kiểm chứng.
-9. So sánh top-down memo với bottom-up khi N có 100.000 chữ số. Phân tích stack, số trạng thái và chi phí số lớn thay vì chỉ đo số lời gọi.
-10. Viết bộ kiểm thử tự động trên mọi N≤10.000: đối chiếu kết quả F(N) digit DP với brute force tăng dần, kiểm tra độ tăng 0/1 và các khoảng ngẫu nhiên.
-11. Nếu đề chỉ yêu cầu số **dương** thỏa điều kiện, thay đổi chính xác phần nào ở bước kết thúc để loại 0 mà không ảnh hưởng các số có leading zeros?
-12. Khi điều kiện là “không chứa mẫu 202”, giải thích vì sao chỉ nhớ prevDigit không đủ và cần automaton hoặc bộ nhớ của hậu tố khớp một phần với mẫu.
+1. For `N=250`, trace `tight` updates along prefixes `1`, `23`, `25`, and `251`. Why can prefix `251` never reach a valid DP state?
+2. Keep forbidding digit 7 and digit sum mod 3, but **remove the no-adjacent-equal-digits constraint**. Which state dimensions can be dropped? Update the code.
+3. Replace digit sum divisible by 3 with **numeric value divisible by 7**. Write the correct remainder recurrence and verify small `N` against brute force.
+4. Count numbers in `[L,R]` with **exactly two real 0 digits**. Explain how leading zeros and `x=0` behave under the new rule; never count padding zeros.
+5. Count numbers with **non-decreasing digits** left to right. Add `prev` and require `digit≥prev` once `started=true`, testing numbers with repeated digits if allowed.
+6. Given the constraint "number starts with prefix 12", design a state tracking progress matching the real prefix. Why can't `tight` alone tell whether a number starts with 12?
+7. Build a three-state automaton forbidding `"13"` combined with `tight` and `started`. Verify 132 is rejected while 103 is accepted.
+8. Extend states from `count` to `(count,sumOfNumbers)`, write `nextSum += 10×sum + digit×count`, and verify the sum over `[0,100]` against brute force.
+9. Compare top-down memoization vs. bottom-up when `N` has 100,000 digits. Analyze stack depth, state count, and big-integer cost rather than just call counts.
+10. Write an automated test suite over all `N≤10,000` comparing digit DP `F(N)` against incremental brute force, checking `0/1` increments and random ranges.
+11. If only **positive** valid integers are desired, what exact change at the acceptance step excludes 0 without affecting numbers padded with leading zeros?
+12. When forbidding `"202"`, explain why remembering only `prevDigit` is insufficient and an automaton or partial-suffix state is required.
 
-**Kết luận:** digit DP là cách **gộp các tiền tố chữ số có cùng thông tin liên quan đến tương lai**. Cờ tight kiểm soát không vượt cận, started phân biệt chữ số đệm và chữ số thật, các chiều như remainder/prev/automaton mô tả điều kiện nghiệp vụ. Với một hàm F(N) đếm [0,N], kết quả khoảng là **F(R)-F(L-1)** và phải xử lý L=0. Một bài digit DP đúng cần định nghĩa trạng thái, chuyển trạng thái, điều kiện nhận ở cuối, kiểu số đủ lớn và kiểm thử kỹ các ranh giới.
+**Conclusion:** digit DP **groups digit prefixes sharing identical future-relevant information**. `tight` enforces the upper bound, `started` separates padding zeros from real digits, and dimensions like remainder, `prev`, or automaton states capture domain rules. Given `F(N)` counting `[0,N]`, range queries use **`F(R)-F(L-1)`** with special handling for `L=0`. A sound digit DP solution nails state definitions, transitions, final acceptance, sufficient integer types, and thorough boundary testing.

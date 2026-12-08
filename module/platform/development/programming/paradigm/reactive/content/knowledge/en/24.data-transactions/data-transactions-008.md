@@ -1,14 +1,14 @@
-# Tránh mở nhiều giao dịch ngoài ý muốn do đăng ký lặp lại
+# Avoiding Unintended Multiple Transactions from Repeated Subscriptions
 
-Trong chương **Dữ liệu và giao dịch**, bài học này giải thích vì sao một publisher reactive được đăng ký nhiều lần có thể khiến cùng một thao tác nghiệp vụ chạy nhiều lần và mở nhiều transaction. Hiện tượng này thường xuất hiện khi một service gọi `subscribe()` bên trong pipeline, nhiều thành phần cùng subscribe một publisher, hoặc một toán tử retry đăng ký lại nguồn.
+In the **Data and Transactions** chapter, this lesson explains why subscribing to a reactive publisher multiple times can cause the same business operation to run repeatedly and open multiple transactions. This phenomenon commonly occurs when a service calls `subscribe()` inside a pipeline, multiple components subscribe to the same publisher, or a retry operator re-subscribes to the source.
 
-Bài học thuộc module **REACTIVE_PROGRAMMING**. Module hướng dẫn: “Học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Thực hành Mono, Flux, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.” Với giao dịch reactive, điều quan trọng là hiểu transaction gắn với subscription và Reactor Context. Mỗi lần subscription độc lập có thể tạo một lần thực thi nghiệp vụ và một transaction riêng.
+This lesson belongs to the **REACTIVE_PROGRAMMING** module. The module guides: "Learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. Practice Mono, Flux, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem." For reactive transactions, it is essential to understand that transactions bind to subscriptions and Reactor Context. Each independent subscription can trigger a separate business execution and a separate transaction.
 
-## 1. Vì sao đăng ký lặp lại có thể mở nhiều transaction?
+## 1. Why Can Repeated Subscriptions Open Multiple Transactions?
 
-Các publisher từ repository reactive thường là nguồn lạnh (*cold publisher*). Khi subscriber đăng ký, publisher bắt đầu thực hiện công việc. Một subscription mới thường thực hiện lại truy vấn hoặc thao tác ghi.
+Publishers from reactive repositories are typically cold sources (*cold publishers*). When a subscriber subscribes, the publisher starts executing work. A new subscription typically re-executes the query or write operation.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<Order> saveOrder =
@@ -19,44 +19,44 @@ saveOrder.subscribe(order -> log.info("A: {}", order.id()));
 saveOrder.subscribe(order -> log.info("B: {}", order.id()));
 ```
 
-Hai lệnh `subscribe()` tạo hai subscription độc lập. Với publisher được bọc bởi `TransactionalOperator`, mỗi subscription có thể khởi động một transaction riêng, thực hiện thao tác lưu và kết thúc transaction đó. Nếu thao tác là tạo đơn hàng, hệ thống có thể tạo hai bản ghi hoặc thực hiện hai lần các tác dụng phụ đi kèm.
+Two `subscribe()` calls create two independent subscriptions. With a publisher wrapped by `TransactionalOperator`, each subscription can initiate its own transaction, execute the save operation, and finish that transaction. If the operation creates an order, the system may create two records or trigger associated side effects twice.
 
-Sơ đồ vòng đời:
+Lifecycle diagram:
 
 ```mermaid
 flowchart TD
-    A["Publisher được lắp ráp"] --> B{"Có subscriber"}
+    A["Publisher is assembled"] --> B{"Subscribers arrive"}
     B --> C["Subscription A"]
     B --> D["Subscription B"]
     C --> E["Transaction A"]
     D --> F["Transaction B"]
-    E --> G["Lưu dữ liệu / commit"]
-    F --> H["Lưu dữ liệu / commit"]
+    E --> G["Save data / commit"]
+    F --> H["Save data / commit"]
 ```
 
-Publisher là một mô tả công việc có thể được thực thi theo subscription. Giữ publisher trong một biến không có nghĩa kết quả đã được tính một lần hoặc transaction được chia sẻ tự động.
+A publisher is a description of work that executes per subscription. Holding a publisher in a variable does not mean its result was computed once or that its transaction is shared automatically.
 
-## 2. Transaction reactive bắt đầu khi subscription diễn ra
+## 2. Reactive Transactions Start When Subscription Occurs
 
-Với Spring Reactive Transaction Management, transaction được gắn với quá trình thực thi publisher. Khi subscriber đăng ký vào publisher đã được bọc bởi transaction operator hoặc được quản lý bởi reactive `@Transactional`, transaction manager bắt đầu và liên kết tài nguyên giao dịch với Reactor Context của subscription.
+With Spring Reactive Transaction Management, a transaction is bound to publisher execution. When a subscriber subscribes to a publisher wrapped by a transaction operator or managed by reactive `@Transactional`, the transaction manager starts and associates transactional resources with the subscription's Reactor Context.
 
-Một transaction điển hình có các bước:
+A typical transaction follows these steps:
 
-1. Subscriber đăng ký vào publisher.
-2. Transaction manager bắt đầu transaction và gắn tài nguyên như connection vào Context.
-3. Các thao tác repository trong cùng pipeline sử dụng tài nguyên giao dịch đó.
-4. Khi pipeline hoàn tất bình thường, transaction được commit.
-5. Khi pipeline phát lỗi hoặc bị hủy theo chính sách transaction, transaction manager thực hiện rollback hoặc cleanup tương ứng.
+1. A subscriber subscribes to the publisher.
+2. The transaction manager begins the transaction and attaches resources such as a connection to the Context.
+3. Repository operations within the same pipeline use that transactional resource.
+4. When the pipeline completes normally, the transaction is committed.
+5. When the pipeline emits an error or is canceled per transaction policy, the transaction manager performs rollback or cleanup accordingly.
 
-Vì transaction gắn với subscription, hai subscriber riêng biệt không tự dùng chung một transaction chỉ vì chúng subscribe cùng một biến publisher.
+Because transactions attach to subscriptions, two separate subscribers do not share one transaction merely because they subscribe to the same publisher variable.
 
-Điều này khác với cách nghĩ đồng bộ kiểu “gọi phương thức service là mở transaction ngay”. Với reactive transaction, phương thức có thể trả về publisher trước; transaction thực sự được quản lý khi publisher được subscribe. Vì vậy, nếu cùng publisher được subscribe hai lần, transaction logic có thể được chạy hai lần.
+This differs from the synchronous mindset of "calling a service method opens a transaction immediately." With reactive transactions, a method can return a publisher first; the transaction is actually managed when the publisher is subscribed to. Therefore, if the same publisher is subscribed to twice, transaction logic can run twice.
 
-## 3. Để tầng gọi quản lý subscription
+## 3. Let the Caller Manage Subscription
 
-Trong service reactive, thông thường hãy trả về publisher để tầng gọi kết hợp các bước và quyết định thời điểm subscription. Tránh tự gọi `subscribe()` bên trong service.
+In a reactive service, generally return the publisher so the caller composes steps and decides when to subscribe. Avoid calling `subscribe()` inside the service.
 
-Cách dễ gây lỗi:
+Error-prone approach:
 
 ```java
 public Mono<Order> createOrder(Order order) {
@@ -64,14 +64,14 @@ public Mono<Order> createOrder(Order order) {
         orderRepository.save(order)
             .as(transactionalOperator::transactional);
 
-    saved.subscribe(); // Tạo subscription độc lập
-    return saved;      // Tầng gọi sẽ subscribe lần nữa
+    saved.subscribe(); // Creates an independent subscription
+    return saved;      // Caller will subscribe a second time
 }
 ```
 
-Nếu controller hoặc tầng gọi subscribe vào publisher được trả về, thao tác lưu có thể chạy thêm lần nữa. Lệnh subscribe bên trong cũng tạo một luồng xử lý tách biệt: lỗi, cancellation và kết quả của nó không còn được điều phối đầy đủ bởi publisher trả về.
+If a controller or caller subscribes to the returned publisher, the save operation can execute a second time. The internal subscribe also creates a detached processing stream: its errors, cancellation, and results are no longer coordinated cleanly by the returned publisher.
 
-Cách phù hợp:
+Proper approach:
 
 ```java
 public Mono<Order> createOrder(Order order) {
@@ -80,7 +80,7 @@ public Mono<Order> createOrder(Order order) {
 }
 ```
 
-Controller hoặc tầng điều phối nhận publisher và để WebFlux quản lý subscription:
+The controller or orchestration layer receives the publisher and lets WebFlux manage subscription:
 
 ```java
 @PostMapping("/orders")
@@ -90,13 +90,13 @@ public Mono<OrderView> create(@RequestBody CreateOrderRequest request) {
 }
 ```
 
-Một subscription tại biên request kích hoạt một lần thực thi. Service không tự tạo subscription phụ.
+One subscription at the request boundary triggers one execution. The service does not spawn an extra subscription.
 
-Không gọi `block()`, `blockOptional()`, `toFuture()` rồi tạo thêm luồng tiêu thụ trong service chỉ để lấy kết quả giữa pipeline. Các terminal operation như `block()` cũng subscribe vào publisher; gọi lặp có thể thực hiện lại nguồn và transaction, đồng thời làm mất lợi ích non-blocking.
+Do not call `block()`, `blockOptional()`, or `toFuture()` and spawn another consumption path inside a service just to extract an intermediate result in a pipeline. Terminal operations like `block()` also subscribe to the publisher; repeated calls can re-execute the source and transaction while losing non-blocking benefits.
 
-## 4. Kết hợp nhiều bước trong cùng một transaction
+## 4. Combine Multiple Steps Within One Transaction
 
-Nếu một nghiệp vụ cần lưu đơn hàng và ghi audit trong cùng transaction, hãy nối các publisher bằng `flatMap`, `then` hoặc toán tử kết hợp khác rồi bọc toàn bộ chuỗi bằng transaction operator.
+If a business operation needs to save an order and write an audit record in the same transaction, chain the publishers with `flatMap`, `then`, or other composition operators and wrap the entire chain in the transaction operator.
 
 ```java
 public Mono<Order> createOrder(Order order) {
@@ -113,12 +113,12 @@ public Mono<Order> createOrder(Order order) {
 }
 ```
 
-Trong một subscription, transaction operator bao quanh toàn bộ công việc. Nếu lưu audit phát lỗi, lỗi đi ngược ra transaction boundary và transaction có thể rollback cả thao tác lưu đơn hàng, tùy transaction manager và cấu hình rollback.
+Within one subscription, the transaction operator encompasses all the work. If saving the audit record emits an error, the error propagates to the transaction boundary and the transaction can roll back saving the order as well, depending on the transaction manager and rollback configuration.
 
-Không tách audit thành subscription riêng:
+Do not split audit into a separate subscription:
 
 ```java
-// Không nên: audit tự chạy trong subscription độc lập
+// Avoid: audit runs in its own independent subscription
 return orderRepository.save(order)
     .doOnSuccess(saved ->
         auditRepository.save(AuditRecord.orderCreated(saved.id()))
@@ -126,13 +126,13 @@ return orderRepository.save(order)
     );
 ```
 
-Subscription audit có thể không tham gia transaction của thao tác lưu đơn hàng, có thể chạy sau khi transaction ngoài đã kết thúc và có vòng đời lỗi/cancellation riêng. Dùng `flatMap` để giữ audit trong cùng pipeline và cùng transaction context.
+The audit subscription may not participate in the order-saving transaction, may run after the outer transaction ends, and has a separate error/cancellation lifecycle. Use `flatMap` to keep audit in the same pipeline and the same transaction context.
 
-## 5. Nhiều consumer cần cùng một kết quả: kết hợp trước khi subscribe
+## 5. Multiple Consumers Needing the Same Result: Compose Before Subscribing
 
-Đôi khi một kết quả được dùng cho nhiều bước, ví dụ vừa tạo response vừa phát thông tin cho một bước xử lý khác. Nếu mỗi bước tự subscribe cùng publisher, công việc nguồn có thể chạy nhiều lần.
+Sometimes a result is used for multiple steps, such as producing a response and feeding information to another step. If each step subscribes independently to the same publisher, the source work can run multiple times.
 
-Cách dễ tạo thực thi lặp:
+Approach prone to duplicate execution:
 
 ```java
 Mono<Order> created = orderService.createOrder(command);
@@ -141,7 +141,7 @@ created.subscribe(this::sendNotification);
 created.subscribe(this::updateMetrics);
 ```
 
-Nếu `created` là publisher lạnh, hai subscriber có thể tạo hai lần thực hiện nghiệp vụ. Hãy kết hợp các bước vào cùng một pipeline khi chúng thuộc cùng request và cùng kết quả:
+If `created` is a cold publisher, two subscribers can trigger two executions of the business operation. Compose steps into the same pipeline when they belong to the same request and share the same result:
 
 ```java
 Mono<OrderView> createAndPrepare(Order order) {
@@ -153,19 +153,19 @@ Mono<OrderView> createAndPrepare(Order order) {
 }
 ```
 
-Nếu notification là tác dụng phụ không thuộc transaction cơ sở dữ liệu, cần quyết định rõ nó chạy trước hay sau commit và xử lý lỗi như thế nào. Không phải mọi I/O đều nên nằm trong database transaction; transaction dài có thể giữ connection và lock lâu. Nhưng vẫn cần nối công việc vào pipeline để quản lý lỗi và cancellation.
+If notification is a side effect outside the database transaction, decide explicitly whether it runs before or after commit and how errors are handled. Not all I/O belongs inside a database transaction; long transactions hold connections and locks too long. Still, keep the work chained in the pipeline so errors and cancellation remain managed.
 
-Khi thật sự cần nhiều consumer quan sát cùng một lần thực thi, có thể cân nhắc chia sẻ hoặc cache publisher. Tuy nhiên, các toán tử chia sẻ thay đổi ngữ nghĩa vòng đời và dữ liệu; chúng không phải cách sửa mặc định cho việc subscribe trùng.
+When multiple consumers genuinely need to observe the same execution, consider sharing or caching the publisher. However, sharing operators change lifecycle and data semantics; they are not a default bandage for accidental duplicate subscriptions.
 
-## 6. Phân biệt share, cache và transaction
+## 6. Distinguishing share, cache, and Transactions
 
-Các publisher chia sẻ có thể giảm số lần thực thi upstream, nhưng cần chọn theo ý nghĩa dữ liệu:
+Sharing publishers can reduce upstream executions, though you must choose based on data semantics:
 
-- `share()` chia sẻ một subscription upstream giữa các subscriber cùng tham gia trong vòng đời kết nối. Subscriber đến muộn không mặc nhiên nhận lại toàn bộ lịch sử.
-- `cache()` lưu tín hiệu đã phát để subscriber sau nhận lại kết quả mà không chạy lại nguồn trong thời gian cache còn hiệu lực. Nó có thể lưu cả completion hoặc error tùy overload và chính sách.
-- `publish().refCount(...)` hoặc các biến thể multicast cho phép điều khiển ngưỡng subscriber và vòng đời kết nối.
+- `share()` shares a single upstream subscription among subscribers joining during the connection lifecycle. Late subscribers do not automatically receive full history.
+- `cache()` caches emitted signals so later subscribers receive the result without re-running the source while the cache remains valid. It can cache completion or errors depending on overloads and policies.
+- `publish().refCount(...)` or multicast variants let you control subscriber thresholds and connection lifecycles.
 
-Ví dụ về cache một kết quả đọc:
+Example caching a read result:
 
 ```java
 Mono<ProductCatalog> catalog =
@@ -173,15 +173,15 @@ Mono<ProductCatalog> catalog =
         .cache();
 ```
 
-Nhiều subscriber có thể nhận cùng kết quả đã cache mà không truy vấn lại nguồn sau lần tải đầu. Nhưng cache có thể giữ dữ liệu cũ, giữ lỗi, và bỏ qua ngữ cảnh riêng của subscriber sau. Nếu kết quả phụ thuộc tenant, quyền truy cập hoặc dữ liệu người dùng, dùng cache chia sẻ không có khóa phân vùng phù hợp có thể trả nhầm dữ liệu giữa các request.
+Multiple subscribers can receive the cached result without re-querying the source after the initial load. However, caching can retain stale data, retain errors, and bypass later subscribers' distinct contexts. If results depend on tenant, permissions, or user data, using a shared cache without proper partitioning keys can leak data across requests.
 
-Đặc biệt, không dùng `cache()` một cách máy móc để tránh nhiều transaction. Nếu nghiệp vụ yêu cầu mỗi request có transaction riêng, cache kết quả sẽ thay đổi hành vi đó. Nếu muốn một lần ghi duy nhất được chia sẻ cho nhiều consumer, hãy xác định rõ chủ sở hữu thao tác, thời gian sống kết quả và chính sách lỗi trước khi chọn cơ chế chia sẻ.
+In particular, never mechanically apply `cache()` to prevent multiple transactions. If business logic requires each request to have its own transaction, caching the result alters that behavior. If a single write should be shared across multiple consumers, define the operation's owner, result lifetime, and error policy before picking a sharing mechanism.
 
-## 7. Retry và repeat cũng có thể tạo subscription mới
+## 7. Retry and Repeat Can Also Create New Subscriptions
 
-Các toán tử `retry` và `retryWhen` đăng ký lại upstream khi gặp lỗi theo chính sách. `repeat` có thể đăng ký lại sau khi nguồn hoàn tất. Nếu upstream chứa một transaction boundary, vị trí của toán tử quyết định transaction được tạo lại ở phạm vi nào.
+The `retry` and `retryWhen` operators re-subscribe upstream upon errors according to a policy. `repeat` can re-subscribe after the source completes. If upstream contains a transaction boundary, operator placement determines the scope at which transactions are recreated.
 
-Ví dụ, retry bên ngoài transaction wrapper:
+Example with retry outside the transaction wrapper:
 
 ```java
 Mono<Order> retryWithNewTransactionPerAttempt =
@@ -190,9 +190,9 @@ Mono<Order> retryWithNewTransactionPerAttempt =
         .retryWhen(Retry.max(2));
 ```
 
-Khi lỗi khiến `retryWhen` đăng ký lại publisher upstream, subscription mới đi qua transaction wrapper và có thể tạo transaction mới cho lần thử tiếp theo. Với hai lần retry, có tối đa ba lần thực hiện tính cả lần đầu.
+When an error causes `retryWhen` to re-subscribe to the upstream publisher, the new subscription crosses the transaction wrapper and can start a fresh transaction for the next attempt. With two retries, there are up to three executions including the initial attempt.
 
-Nếu đặt retry bên trong transaction boundary:
+If retry is placed inside the transaction boundary:
 
 ```java
 Mono<Order> retryInsideOneTransaction =
@@ -201,13 +201,13 @@ Mono<Order> retryInsideOneTransaction =
         .as(transactionalOperator::transactional);
 ```
 
-Transaction bao quanh chuỗi retry. Các lần thử diễn ra trong cùng phạm vi transaction; nếu lỗi database đã khiến transaction không còn khả năng tiếp tục hoặc bị đánh dấu rollback-only, lần thử sau có thể thất bại ngay hoặc không đạt hành vi mong muốn. Cần chọn ranh giới theo loại lỗi, transaction manager và yêu cầu nhất quán.
+The transaction wraps the retry chain. Attempts run inside the same transaction scope; if a database error already rendered the transaction unable to continue or marked it rollback-only, subsequent attempts may fail immediately or behave unexpectedly. Choose the boundary based on error type, transaction manager, and consistency requirements.
 
-Với thao tác ghi, retry còn có nguy cơ lặp tác dụng phụ nếu lần đầu đã được hệ thống bên ngoài xử lý nhưng phản hồi bị mất. Hãy dùng idempotency key hoặc cơ chế chống trùng ở biên nghiệp vụ. Không giả định rollback database có thể hoàn tác email, HTTP request hoặc thông điệp đã gửi sang hệ thống khác.
+For write operations, retries also risk repeating side effects if the first attempt succeeded in an external system while the response was lost. Use idempotency keys or deduplication at the business boundary. Never assume a database rollback undoes emails, HTTP requests, or messages already sent to other systems.
 
-## 8. @Transactional reactive cũng phụ thuộc subscription
+## 8. Reactive @Transactional Also Depends on Subscription
 
-Spring hỗ trợ khai báo transaction reactive bằng `@Transactional` trên phương thức trả về publisher, với reactive transaction manager tương ứng.
+Spring supports declarative reactive transactions with `@Transactional` on methods returning a publisher, paired with a matching reactive transaction manager.
 
 ```java
 @Service
@@ -226,35 +226,35 @@ public class OrderService {
 }
 ```
 
-Khi proxy Spring quản lý lời gọi và publisher được subscribe, reactive transaction được áp dụng theo transaction manager. Nếu publisher trả về được subscribe nhiều lần, mỗi subscription có thể tạo một lần thực thi và transaction tương ứng.
+When a Spring proxy intercepts the call and the returned publisher is subscribed to, the reactive transaction is applied via the transaction manager. If the returned publisher is subscribed to multiple times, each subscription can trigger a corresponding execution and transaction.
 
-Không gọi `subscribe()` bên trong phương thức `@Transactional`:
+Do not call `subscribe()` inside a `@Transactional` method:
 
 ```java
 @Transactional
 public Mono<Order> createIncorrectly(Order order) {
     Mono<Order> saved = orderRepository.save(order);
-    saved.subscribe(); // Tạo subscription tách rời transaction boundary
+    saved.subscribe(); // Creates a subscription detached from the transaction boundary
     return saved;
 }
 ```
 
-Subscription tự tạo không nhất thiết tham gia transaction của publisher được trả về. Nó có Context và vòng đời riêng. Hãy trả publisher nguyên vẹn và để tầng ngoài quản lý subscription.
+The manually created subscription does not necessarily join the returned publisher's transaction. It has its own Context and lifecycle. Return the publisher intact and let the outer layer manage subscription.
 
-Nếu dùng `@Transactional` kết hợp `TransactionalOperator`, hoặc gọi các service transactional lồng nhau, hãy xác định rõ transaction manager và propagation. Với propagation mặc định `REQUIRED`, các thao tác trong cùng reactive transaction context thường tham gia transaction hiện có; `REQUIRES_NEW` yêu cầu transaction độc lập. Không nên thêm nhiều boundary chỉ để “chắc chắn” có transaction mà không hiểu propagation.
+If combining `@Transactional` with `TransactionalOperator`, or nesting transactional service calls, clarify the transaction manager and propagation. With the default `REQUIRED` propagation, operations sharing the same reactive transaction context generally join the current transaction; `REQUIRES_NEW` requests an independent transaction. Do not stack multiple boundaries just to "be sure" a transaction exists without understanding propagation.
 
-## 9. Reactor Context giữ tài nguyên giao dịch theo subscription
+## 9. Reactor Context Holds Transactional Resources per Subscription
 
-Reactive transaction không dựa vào việc một thread duy nhất giữ connection suốt quá trình. Spring gắn tài nguyên transaction vào Reactor Context để các thao tác reactive liên quan có thể tìm thấy tài nguyên đó ngay cả khi pipeline chuyển thread.
+Reactive transactions do not rely on a single thread holding a connection throughout execution. Spring binds transactional resources into Reactor Context so related reactive operations can locate those resources even across thread switches.
 
-Vì vậy:
+Therefore:
 
-- Các repository reactive dùng cùng transaction manager và cùng Context có thể tham gia cùng transaction.
-- Chuyển scheduler bằng `publishOn` không tự tạo transaction mới.
-- Tạo một subscription mới bằng `subscribe()` tạo một Context riêng và không tự kế thừa transaction của pipeline cha.
-- Tự subscribe trong callback làm đứt chuỗi điều phối transaction, lỗi và cancellation.
+- Reactive repositories sharing the same transaction manager and Context can join the same transaction.
+- Switching schedulers with `publishOn` does not automatically start a new transaction.
+- Creating a new subscription via `subscribe()` creates a separate Context and does not automatically inherit the parent pipeline's transaction.
+- Self-subscribing inside callbacks breaks transaction, error, and cancellation coordination.
 
-Một pipeline hợp lệ nên giữ các thao tác cơ sở dữ liệu liên quan trong cùng chuỗi publisher:
+A valid pipeline keeps related database operations inside the same publisher chain:
 
 ```java
 Mono<Order> work =
@@ -269,13 +269,13 @@ Mono<Order> work =
         .as(transactionalOperator::transactional);
 ```
 
-Nếu một bước tự gọi `subscribe()`, nó không còn được nối như một bước con của publisher transaction. Dù callback có chạy gần cùng thời điểm hoặc trên cùng thread, subscription vẫn là ranh giới thực thi độc lập.
+If a step calls `subscribe()` on its own, it is no longer attached as a child step of the transactional publisher. Even if the callback runs at nearly the same time or on the same thread, that subscription remains an independent execution boundary.
 
-## 10. Đo và kiểm thử số lần transaction bắt đầu
+## 10. Measuring and Testing How Many Times a Transaction Starts
 
-Để phát hiện đăng ký lặp lại, kiểm thử cần quan sát số lần thao tác nguồn hoặc transaction manager bắt đầu. Không chỉ kiểm tra giá trị cuối cùng, vì hai lần ghi giống nhau có thể vẫn trả về một kết quả nhìn bề ngoài hợp lệ.
+To catch repeated subscriptions, tests need to observe how many times the source operation or transaction manager starts. Do not check only the final value, because two identical writes might still return a superficially valid result.
 
-Có thể dùng một bộ đếm trong publisher kiểm thử để xác nhận số subscription:
+You can use a counter inside a test publisher to verify subscription count:
 
 ```java
 AtomicInteger subscriptions = new AtomicInteger();
@@ -293,9 +293,9 @@ StepVerifier.create(source)
 assertEquals(1, subscriptions.get());
 ```
 
-Nếu subscribe thêm lần nữa, bộ đếm tăng thêm. Với tích hợp transaction, có thể dùng test transaction manager hoặc spy/mock phù hợp để đếm số lần `getReactiveTransaction`, commit và rollback được gọi. Trong integration test, nên kiểm tra cả số bản ghi thực tế sau khi hoàn tất.
+If subscribed again, the counter increments further. For transaction integration, you can use a test transaction manager or an appropriate spy/mock to count calls to `getReactiveTransaction`, commit, and rollback. In integration tests, also verify the actual record count afterward.
 
-Ví dụ kiểm tra một pipeline chỉ thực hiện một lần:
+Example testing a pipeline executes only once:
 
 ```java
 AtomicInteger writes = new AtomicInteger();
@@ -315,48 +315,48 @@ StepVerifier.create(
 assertEquals(1, writes.get());
 ```
 
-Đối với retry, hãy kiểm tra số lần thử và số transaction theo đúng vị trí transaction boundary. Đối với cancellation, hãy xác nhận transaction được rollback hoặc cleanup theo hợp đồng của transaction manager khi subscriber hủy trước khi hoàn tất.
+For retries, verify attempt counts and transaction counts relative to transaction boundary placement. For cancellation, verify that the transaction rolls back or cleans up per the transaction manager's contract when the subscriber cancels before completion.
 
-## 11. Những dấu hiệu của transaction bị mở lặp
+## 11. Signs of Repeatedly Opened Transactions
 
-Trong log và metrics, có thể nhận thấy:
+In logs and metrics, you may observe:
 
-- Một request ID tương ứng với nhiều transaction begin/commit dù nghiệp vụ chỉ cần một lần ghi.
-- Một câu lệnh insert hoặc update xuất hiện nhiều lần với cùng dữ liệu.
-- Nhiều bản ghi trùng được tạo sau một request hoặc một lần retry.
-- Connection pool có nhiều connection đang được giữ bởi các thao tác giống nhau.
-- Một service gọi `subscribe()` hoặc `block()` trong khi vẫn trả về publisher.
-- Một publisher dùng cho nhiều nhánh terminal operation như `subscribe`, `block` hoặc `toFuture`.
-- Retry bao quanh transaction boundary không đúng ý định hoặc thiếu idempotency.
+- One request ID corresponding to multiple transaction begin/commit pairs even though the business operation only writes once.
+- An insert or update statement appearing multiple times with identical data.
+- Duplicate records created after a single request or a single retry.
+- Multiple connections held in the connection pool by identical operations.
+- A service calling `subscribe()` or `block()` while still returning a publisher.
+- One publisher passed to multiple terminal operations such as `subscribe`, `block`, or `toFuture`.
+- Retries wrapping a transaction boundary unintentionally or lacking idempotency.
 
-Nên gắn trace ID, request ID và transaction correlation vào log để liên kết transaction với subscription và request. Không dùng thread name làm định danh transaction vì reactive pipeline có thể đổi thread trong khi vẫn thuộc cùng một transaction context.
+Attach trace IDs, request IDs, and transaction correlation to logs to link transactions with subscriptions and requests. Never use thread names as transaction identifiers because reactive pipelines can switch threads while staying in the same transaction context.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-- **Subscribe cùng publisher nhiều lần.** Publisher lạnh có thể thực hiện lại truy vấn/ghi và mở transaction mới cho mỗi subscription.
-- **Tự subscribe trong service.** Subscription phụ có Context, lỗi và cancellation riêng; hãy trả publisher về tầng gọi.
-- **Dùng `block()` để lấy kết quả giữa pipeline.** Đây là một lần subscribe và có thể kích hoạt thao tác/transaction mới.
-- **Chia một nghiệp vụ thành nhiều subscription không chủ ý.** Dùng `flatMap`, `then`, `zipWhen` hoặc toán tử phù hợp để nối các bước.
-- **Dùng cache để che subscription lặp.** Cache thay đổi semantics, có thể giữ dữ liệu cũ hoặc kết quả phụ thuộc Context.
-- **Không xem xét vị trí retry.** Retry có thể tạo transaction mới cho mỗi lần thử hoặc chạy các lần thử bên trong một transaction, tùy ranh giới.
-- **Cho rằng rollback hoàn tác hệ thống ngoài.** Email, HTTP call và message đã gửi thường không được database transaction hoàn tác.
-- **Bọc nhiều transaction boundary không cần thiết.** Kiểm tra propagation và transaction manager trước khi thêm boundary mới.
-- **Chỉ kiểm tra giá trị trả về.** Hãy đếm số subscription, transaction begin/commit/rollback và số lần ghi thực tế.
+- **Subscribing to the same publisher multiple times.** Cold publishers can re-run queries/writes and open a new transaction per subscription.
+- **Self-subscribing inside a service.** Extra subscriptions have separate Context, errors, and cancellation; return the publisher to the caller.
+- **Using `block()` to grab intermediate results in a pipeline.** This is a subscription and can trigger duplicate operations/transactions.
+- **Splitting one business operation into multiple unintended subscriptions.** Use `flatMap`, `then`, `zipWhen`, or suitable operators to chain steps.
+- **Using cache to hide repeated subscriptions.** Caching alters semantics and can retain stale data or Context-dependent results.
+- **Ignoring retry placement.** Retries can open a new transaction per attempt or run attempts inside one transaction, depending on boundaries.
+- **Assuming rollback undoes external systems.** Emails, HTTP calls, and sent messages are normally not undone by database transactions.
+- **Stacking unnecessary transaction boundaries.** Check propagation and transaction managers before adding extra boundaries.
+- **Checking only return values.** Count subscriptions, transaction begin/commit/rollback calls, and actual database writes.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercise
 
-Một endpoint tạo đơn hàng cần lưu đơn, lưu các dòng hàng và ghi audit. Sau đó một bước khác gửi thông báo. Nhóm phát triển nhận thấy đôi khi có hai đơn hàng giống nhau dù client chỉ gửi một request.
+An order creation endpoint must save the order, save line items, and write an audit entry. Afterward, another step sends a notification. The development team notices that occasionally two identical orders appear even though the client sent only one request.
 
-Hãy rà soát thiết kế và trả lời:
+Review the design and answer:
 
-1. Có service nào gọi `subscribe()` hoặc `block()` bên trong phương thức trả về `Mono` không?
-2. Publisher tạo đơn có bị hai nhánh độc lập cùng subscribe không?
-3. Các thao tác lưu đơn, dòng hàng và audit có thể được nối trong cùng transaction bằng `flatMap`/ `then` như thế nào?
-4. Notification nên chạy trước hay sau commit? Làm sao tránh gửi thông báo trùng khi retry?
-5. Nếu dùng `retryWhen`, nên đặt retry trong hay ngoài transaction boundary theo chính sách lỗi?
-6. Làm thế nào dùng idempotency key để một request lặp không tạo hai đơn?
-7. Test nào có thể đếm số subscription, transaction begin/commit và số bản ghi được tạo?
+1. Does any service call `subscribe()` or `block()` inside a method returning `Mono`?
+2. Is the order-creation publisher being subscribed to by two independent branches?
+3. How can saving the order, line items, and audit be chained inside the same transaction using `flatMap`/`then`?
+4. Should notification run before or after commit? How do you avoid sending duplicate notifications on retry?
+5. If using `retryWhen`, should retry be placed inside or outside the transaction boundary given the error policy?
+6. How can an idempotency key prevent a repeated request from creating two orders?
+7. What test can count subscriptions, transaction begins/commits, and created records?
 
-Viết lại service để trả một publisher duy nhất, giữ các thao tác cơ sở dữ liệu cần tính nguyên tử trong cùng transaction và để WebFlux quản lý subscription ở biên request. Sau đó dùng integration test mô phỏng retry, cancellation và request gửi lặp để xác nhận số transaction cũng như kết quả dữ liệu đúng với hợp đồng nghiệp vụ.
+Rewrite the service to return a single publisher, keep atomic database operations in one transaction, and let WebFlux manage subscription at the request boundary. Then use integration tests simulating retries, cancellation, and repeated requests to verify transaction counts and data outcomes match the business contract.
 
-Khi làm việc với transaction reactive, hãy luôn coi subscription là một lần thực thi có vòng đời riêng. Giữ một nghiệp vụ trong một chuỗi publisher được quản lý rõ ràng, xác định ranh giới transaction và chỉ dùng cơ chế chia sẻ khi thực sự muốn nhiều consumer quan sát cùng một kết quả.
+When working with reactive transactions, always treat a subscription as an execution with its own lifecycle. Keep one business operation inside one clearly managed publisher chain, define the transaction boundary explicitly, and only use sharing mechanisms when you genuinely want multiple consumers to observe the same result.

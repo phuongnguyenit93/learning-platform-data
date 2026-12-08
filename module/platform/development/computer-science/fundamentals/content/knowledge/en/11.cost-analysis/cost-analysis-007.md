@@ -1,77 +1,77 @@
-# Phân tích đệ quy bằng phương trình truy hồi đơn giản
+# Analyzing Recursion with Simple Recurrence Relations
 
-Một hàm gọi lại chính nó để xử lý bài toán nhỏ hơn. Nhìn vào mã nguồn, ta thường nhận ra điều kiện dừng và số lời gọi đệ quy, nhưng chưa thể kết luận ngay “chạy bao nhiêu bước”. Chẳng hạn, **tìm kiếm nhị phân** chỉ gọi một nửa mảng và thường mất thời gian lôgarit; **merge sort** gọi hai nửa mảng và tốn thời gian `n log n`; còn một hàm Fibonacci đệ quy trực tiếp gọi hai bài toán có kích thước gần bằng đầu vào và có thể tốn thời gian hàm mũ.
+A function calls itself to handle a smaller problem. Looking at the source code, we often recognize the stopping condition and the number of recursive calls, yet cannot immediately conclude "how many steps it runs". For example, **binary search** calls only one half of the array and typically takes logarithmic time; **merge sort** calls two halves of the array and takes `n log n` time; while a direct recursive Fibonacci function calls two subproblems nearly equal to the input size and can take exponential time.
 
-**Phương trình truy hồi** (*recurrence relation*) mô tả chi phí của bài toán kích thước `n` thông qua chi phí của những bài toán con. Biết **lập đúng** và **giải hoặc chặn** phương trình truy hồi là một kỹ năng trung tâm của phân tích thuật toán.
+A **recurrence relation** describes the cost of a problem of size `n` in terms of the costs of smaller subproblems. Knowing how to **formulate** and **solve or bound** recurrence relations accurately is a central skill in algorithm analysis.
 
-Bài thuộc chương **Phân tích chi phí** trong **COMPUTER_SCIENCE_FUNDAMENTALS**. Mục tiêu của module là xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; đồng thời kết nối các khái niệm với chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+This lesson belongs to the **Cost Analysis** chapter in **COMPUTER_SCIENCE_FUNDAMENTALS**. The module's goal is to build computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; while connecting concepts to programs running on operating systems, networks, databases, and practical problems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định đúng **kích thước đầu vào** và mô hình chi phí trước khi phân tích một hàm đệ quy.
-2. Tách **chi phí lời gọi con** khỏi **công việc ngoài lời gọi con**, rồi lập truy hồi `T(n)` và điều kiện cơ sở.
-3. Giải các dạng đơn giản bằng **khai triển**, **tổng cấp số cộng**, **tổng cấp số nhân** và **cây đệ quy**.
-4. Phân tích các dạng `T(n)=T(n-1)+Θ(1)`, `T(n)=T(n-1)+Θ(n)`, `T(n)=T(n/2)+Θ(1)`, `T(n)=T(n/2)+Θ(n)` và `T(n)=2T(n/2)+Θ(n)`.
-5. Nhận biết khác biệt giữa **số lượng lời gọi**, **độ sâu lời gọi**, **thời gian** và **bộ nhớ phụ**.
-6. Biết khi nào quy tắc của **Master theorem** áp dụng, và khi nào phải sử dụng lập luận khác.
-7. Phát hiện chi phí bị che khuất bởi **cắt lát, sao chép, nối mảng, phép toán số lớn** và các giả định về dữ liệu.
+1. Identify the proper **input size** and cost model before analyzing a recursive function.
+2. Separate **subcall costs** from **work outside subcalls**, then formulate the recurrence `T(n)` and base case.
+3. Solve simple forms using **expansion**, **arithmetic series**, **geometric series**, and **recursion trees**.
+4. Analyze the forms `T(n)=T(n-1)+Θ(1)`, `T(n)=T(n-1)+Θ(n)`, `T(n)=T(n/2)+Θ(1)`, `T(n)=T(n/2)+Θ(n)`, and `T(n)=2T(n/2)+Θ(n)`.
+5. Recognize differences between **call count**, **call depth**, **time**, and **auxiliary space**.
+6. Know when the **Master theorem** rules apply, and when other reasoning must be used.
+7. Detect costs hidden by **slicing, copying, concatenation, large-number operations**, and data assumptions.
 
-## 2. Trước khi lập truy hồi: `n` và `T(n)` có nghĩa gì?
+## 2. Before Writing a Recurrence: What Do `n` and `T(n)` Mean?
 
-Gọi `n` là **kích thước bài toán**. Tùy thuật toán, n có thể là:
+Let `n` be the **problem size**. Depending on the algorithm, n can be:
 
-- Số phần tử trong mảng cần tìm kiếm hoặc sắp xếp.
-- Số nút của cây cần duyệt.
-- Số đỉnh/cạnh của đồ thị, nếu bài toán có nhiều tham số.
-- Giá trị số nguyên n trong một thuật toán trên số nguyên; khi đo **độ dài đầu vào theo bit**, lại cần dùng một tham số khác.
+- Number of elements in an array to search or sort.
+- Number of nodes in a tree to traverse.
+- Vertices/edges of a graph, if the problem has multiple parameters.
+- The integer value n in an integer algorithm; when measuring **input bit length**, a different parameter is needed.
 
-Gọi `T(n)` là **thời gian thực hiện trong mô hình chi phí đã chọn** trên đầu vào kích thước n. Nhiều bài sử dụng số phép toán cơ bản thay vì đo mili giây. Chẳng hạn, trong mô hình **đơn vị chi phí** (*unit-cost model*), một phép so sánh hoặc cộng trên số nguyên có kích thước giới hạn được coi là `Θ(1)`.
+Let `T(n)` be the **execution time in the chosen cost model** on input size n. Many analyses use basic operation counts rather than measuring milliseconds. For example, in the **unit-cost model**, a comparison or addition on bounded-size integers is counted as `Θ(1)`.
 
-Với truy hồi, nên xác định rõ `T(n)` đang là **thời gian trường hợp xấu nhất**, **tốt nhất**, hay **kỳ vọng**. Nếu mỗi nhánh của thuật toán phụ thuộc dữ liệu, một biểu thức truy hồi cho trường hợp xấu nhất có thể khác biểu thức cho đầu vào cụ thể.
+For recurrences, clarify whether `T(n)` represents **worst-case**, **best-case**, or **expected** time. If algorithm branches depend on data, a recurrence expression for the worst case may differ from one for a specific input.
 
-### 2.1. Nhắc lại Big-O, Big-Theta, Big-Omega
+### 2.1. Reviewing Big-O, Big-Theta, and Big-Omega
 
-| Ký hiệu | Diễn giải trong phân tích tiệm cận |
+| Notation | Interpretation in asymptotic analysis |
 | --- | --- |
-| `T(n)=O(f(n))` | `f` là một **chặn trên tiệm cận** cho T. |
-| `T(n)=Ω(f(n))` | `f` là một **chặn dưới tiệm cận** cho T. |
-| `T(n)=Θ(f(n))` | T có **cùng bậc tăng trưởng** với f, cả trên và dưới. |
+| `T(n)=O(f(n))` | `f` is an **asymptotic upper bound** for T. |
+| `T(n)=Ω(f(n))` | `f` is an **asymptotic lower bound** for T. |
+| `T(n)=Θ(f(n))` | T has the **same growth order** as f, both above and below. |
 
-Ví dụ `3n²+5n+7=Θ(n²)`. Hệ số hằng và các số hạng bậc thấp không quyết định bậc tiệm cận.
+For example, `3n²+5n+7=Θ(n²)`. Constant coefficients and lower-order terms do not determine the asymptotic order.
 
-**Lưu ý:** từ một phương trình `T(n)=T(n-1)+O(n)`, ta thường chỉ suy ra chặn trên `O(n²)`, chưa đủ thông tin để kết luận `Θ(n²)`. Để kết luận chặt, cần cận dưới tương ứng, chẳng hạn công việc tại mỗi mức là `Θ(n)`.
+**Note:** from `T(n)=T(n-1)+O(n)`, we usually deduce only an upper bound `O(n²)`, lacking sufficient information for `Θ(n²)`. For a tight conclusion, a matching lower bound is needed, such as work at each level being `Θ(n)`.
 
-### 2.2. Không đồng nhất độ phức tạp với đồng hồ
+### 2.2. Do Not Equate Complexity with Wall-Clock Time
 
-Hai chương trình đều `Θ(n log n)` có thể chạy khác nhau vì hằng số, cache, cấp phát bộ nhớ, cách so sánh, trình biên dịch và máy thực thi. Phân tích truy hồi nói về **xu hướng tăng của chi phí khi n tăng**, trong một mô hình được công bố.
+Two programs both `Θ(n log n)` can run differently due to constants, caches, memory allocation, comparison methods, compilers, and execution hardware. Recurrence analysis describes **how cost trends upward as n grows**, within a stated model.
 
-Ngược lại, một phép tính đơn lẻ trên số nguyên Python rất lớn không phải lúc nào cũng mất thời gian hằng số theo **số bit**. Vì vậy, khi phân tích các hàm tính giai thừa hoặc Fibonacci, cần nói rõ liệu ta đang **đếm lời gọi/phép cộng** hay tính đầy đủ chi phí số học độ chính xác tùy ý.
+Conversely, a single operation on very large Python integers does not always take constant time in **bit count**. Thus, when analyzing factorial or Fibonacci functions, clarify whether you are **counting calls/additions** or accounting fully for arbitrary-precision arithmetic cost.
 
-## 3. Cấu trúc chung của một phương trình truy hồi
+## 3. General Structure of a Recurrence Equation
 
-Một thuật toán đệ quy có thể được mô tả:
+A recursive algorithm can be described as:
 
 ```text
-T(n) = (chi phí các lời gọi đệ quy)
-     + (công việc được thực hiện ngoài lời gọi đệ quy)
+T(n) = (cost of recursive calls)
+     + (work performed outside recursive calls)
 
-T(n) = a*T(n/b) + f(n)       (dạng chia đều, nếu phù hợp)
+T(n) = a*T(n/b) + f(n)       (equal-split form, if applicable)
 ```
 
-Trong biểu thức sau, `a` là **số lời gọi con**, mỗi bài toán con có kích thước xấp xỉ `n/b`, còn `f(n)` là tổng chi phí xử lý ở lời gọi hiện tại ngoài những lời gọi con.
+In the latter expression, `a` is the **number of subcalls**, each subproblem has size roughly `n/b`, and `f(n)` is the total processing cost in the current call excluding subcalls.
 
-Không phải mọi thuật toán có thể viết đúng dạng này. Có thuật toán chỉ giảm n đi 1, có hai nhánh kích thước `n-1` và `n-2`, có phân hoạch lệch tùy dữ liệu, hoặc không sinh đủ `a` lời gọi trong mọi trường hợp.
+Not every algorithm can be written in this exact form. Some decrease n by 1, have two branches of sizes `n-1` and `n-2`, have data-dependent uneven splits, or do not spawn all `a` calls in every case.
 
-### 3.1. Bốn câu hỏi khi đọc mã
+### 3.1. Four Questions When Reading Code
 
-1. **Trường hợp cơ sở là gì?** Ở `n=0`, `n=1` hoặc một ngưỡng nhỏ, hàm làm bao nhiêu công việc?
-2. **Có bao nhiêu lời gọi con?** Chỉ đếm những lời gọi **thực sự được chạy**, không đếm số biểu thức nhìn có vẻ giống đệ quy.
-3. **Kích thước mỗi lời gọi con là bao nhiêu?** `n-1`, `⌊n/2⌋`, `⌈n/2⌉` hay biến thiên?
-4. **Ngoài lời gọi con còn làm gì?** Vòng lặp, so sánh, phân hoạch, tạo lát cắt, sao chép, ghép kết quả, tạo dữ liệu trung gian?
+1. **What is the base case?** At `n=0`, `n=1`, or a small threshold, how much work does the function do?
+2. **How many subcalls are made?** Count only calls **actually executed**, not expressions that merely look recursive.
+3. **What is the size of each subcall?** `n-1`, `⌊n/2⌋`, `⌈n/2⌉`, or variable?
+4. **What else happens outside subcalls?** Loops, comparisons, partitioning, slicing, copying, merging results, creating intermediate data?
 
-### 3.2. Ví dụ khởi động
+### 3.2. Warm-Up Example
 
 ```python
 def count_steps(n: int) -> int:
@@ -80,20 +80,20 @@ def count_steps(n: int) -> int:
     return 1 + count_steps(n - 1)
 ```
 
-Nếu đếm số lời gọi hoặc phép cộng `1+...` trong mô hình đơn vị chi phí:
+If counting calls or `1+...` additions in the unit-cost model:
 
 ```text
 T(0) = Θ(1)
 T(n) = T(n-1) + Θ(1), n >= 1
 ```
 
-Giá trị hàm trả là n; nhưng **giá trị đầu ra** và **thời gian chạy** là hai đối tượng khác nhau. Trường hợp này, cả hai cùng tăng tuyến tính theo n chỉ là một trùng hợp về dạng tăng trưởng.
+The value returned by the function is n; yet **output value** and **runtime** are two distinct things. Here both happen to grow linearly in n purely as a coincidence of growth shape.
 
-## 4. Dạng 1 — Giảm một đơn vị: `T(n)=T(n-1)+Θ(1)`
+## 4. Form 1 — Decrease by One: `T(n)=T(n-1)+Θ(1)`
 
-Đây là dạng thường gặp ở đệ quy tuyến tính: mỗi lời gọi con giảm kích thước đúng 1 và làm thêm công việc hằng số.
+This is common in linear recursion: each subcall decreases size by exact 1 and performs constant extra work.
 
-Giả sử để dễ tính `T(n)=T(n-1)+c`, với `c>0`, `T(0)=d`:
+For ease of calculation, suppose `T(n)=T(n-1)+c`, with `c>0`, `T(0)=d`:
 
 ```text
 T(n) = T(n-1) + c
@@ -104,11 +104,11 @@ T(n) = T(n-1) + c
      = d + nc
 ```
 
-Suy ra:
+Hence:
 
 **`T(n)=Θ(n)`.**
 
-### 4.1. Minh họa bằng hàm tính tổng
+### 4.1. Illustration with a Summation Function
 
 ```python
 def sum_to_n(n: int) -> int:
@@ -121,31 +121,31 @@ assert sum_to_n(0) == 0
 assert sum_to_n(5) == 15
 ```
 
-Với tiền điều kiện `n` là số nguyên không âm, hàm tạo chuỗi lời gọi `n,n-1,...,0`. Mỗi mức làm một phép cộng và một vài thao tác điều khiển. Trong mô hình số học đơn vị chi phí:
+With the precondition that `n` is a nonnegative integer, the function generates the call chain `n,n-1,...,0`. Each level performs one addition and a few control operations. In the unit-cost arithmetic model:
 
 ```text
 T(n) = T(n-1) + Θ(1)
      = Θ(n).
 ```
 
-Nếu muốn **giá trị tổng** mà không cần chủ đích dùng đệ quy, công thức `n(n+1)/2` cho một cách tính khác với số phép toán số học cố định; nhưng chi phí phép nhân/chia trên số nguyên rất lớn cần được phân tích theo độ dài bit.
+If only the **sum value** is wanted without intentionally using recursion, the formula `n(n+1)/2` offers another way using a fixed number of arithmetic operations; though multiplication/division costs on very large integers must be analyzed by bit length.
 
-### 4.2. Bộ nhớ ngăn xếp
+### 4.2. Stack Memory
 
-Tại thời điểm lời gọi `sum_to_n(n)` còn chờ kết quả của `sum_to_n(n-1)`, khung gọi trước đó chưa thể được giải phóng. Có khoảng `n+1` khung gọi đồng thời trên đường sâu nhất.
+While `sum_to_n(n)` awaits the result of `sum_to_n(n-1)`, its call frame cannot yet be released. Roughly `n+1` call frames exist simultaneously along the deepest path.
 
-**Bộ nhớ ngăn xếp: `Θ(n)` khung gọi**, dù công việc tại mỗi mức chỉ `Θ(1)`. Đây là ví dụ quan trọng cho thấy thời gian và bộ nhớ **không phải cùng một đại lượng**.
+**Stack memory: `Θ(n)` call frames**, even though work per level is only `Θ(1)`. This is an important example showing time and space **are not the same quantity**.
 
-## 5. Dạng 2 — Giảm một đơn vị, công việc mỗi mức tăng theo n
+## 5. Form 2 — Decrease by One, Linear Work per Level
 
-Xét truy hồi:
+Consider the recurrence:
 
 ```text
 T(0) = Θ(1)
 T(n) = T(n-1) + Θ(n)
 ```
 
-Khai triển:
+Expanding:
 
 ```text
 T(n) = Θ(n) + Θ(n-1) + ... + Θ(1) + Θ(1)
@@ -154,9 +154,9 @@ T(n) = Θ(n) + Θ(n-1) + ... + Θ(1) + Θ(1)
      = Θ(n²).
 ```
 
-**Kết luận: `T(n)=Θ(n²)`.**
+**Conclusion: `T(n)=Θ(n²)`.**
 
-### 5.1. Mã nguồn có một lời gọi con nhưng vẫn bậc hai
+### 5.1. Code with One Subcall That Is Still Quadratic
 
 ```python
 def print_prefixes(items: list[int]) -> None:
@@ -170,38 +170,38 @@ def print_prefixes(items: list[int]) -> None:
     visit(len(items))
 ```
 
-Ở mức `k`, vòng lặp thực hiện k lần in. Nếu tạm **đếm số phần tử được xử lý**, không tính chi phí I/O biến thiên:
+At level `k`, the loop prints k times. If we temporarily **count elements processed**, excluding variable I/O cost:
 
 ```text
-Số lượt xử lý = n + (n-1) + ... + 1
-              = n(n+1)/2
-              = Θ(n²).
+Operations = n + (n-1) + ... + 1
+           = n(n+1)/2
+           = Θ(n²).
 ```
 
-Trong thời gian chạy thật, `print` có thể bị giới hạn bởi thiết bị xuất và bộ đệm; điều đó không làm thay đổi việc có `Θ(n²)` lần gọi in trong mã.
+In actual runtime, `print` may be bottlenecked by the output device and buffers; that does not change the fact that there are `Θ(n²)` print calls in the code.
 
-### 5.2. Tổng quát thường gặp
+### 5.2. Common Generalization
 
-Nếu:
+If:
 
 ```text
-T(n) = T(n-1) + Θ(n^k), với k >= 0 cố định
+T(n) = T(n-1) + Θ(n^k), with fixed k >= 0
 ```
 
-thì:
+then:
 
 ```text
 T(n) = Θ(1^k + 2^k + ... + n^k)
      = Θ(n^(k+1)).
 ```
 
-Đây là kết quả về **tổng các lũy thừa**, dùng được cho k cố định không âm. Trong bài cơ bản, quan trọng nhất là k=0 (tuyến tính) và k=1 (bậc hai).
+This comes from **sums of powers**, valid for fixed nonnegative k. At the foundational level, the most important cases are k=0 (linear) and k=1 (quadratic).
 
-## 6. Dạng 3 — Giảm kích thước theo tỷ lệ: `T(n)=T(⌊n/2⌋)+Θ(1)`
+## 6. Form 3 — Proportional Shrinkage: `T(n)=T(⌊n/2⌋)+Θ(1)`
 
-Nếu mỗi bước chỉ gọi **một** bài toán con kích thước khoảng một nửa và làm công việc hằng số, số tầng đệ quy là lôgarit.
+If each step calls only **one** subproblem of roughly half the size and does constant work, recursion depth is logarithmic.
 
-Tạm giả sử `n=2^k` để khai triển gọn:
+Temporarily assume `n=2^k` for clean expansion:
 
 ```text
 T(n) = T(n/2) + c
@@ -212,16 +212,16 @@ T(n) = T(n/2) + c
      = Θ(log n).
 ```
 
-Với n không là lũy thừa của 2, số mức chỉ lệch bởi một hằng số do làm tròn; kết luận **`Θ(log n)` với n≥2** không đổi. Thường viết `Θ(log(n+1))` nếu muốn công thức có ý nghĩa cả ở n=0.
+When n is not a power of 2, the number of levels differs only by a constant due to rounding; the **`Θ(log n)` conclusion for n≥2** is unchanged. Often `Θ(log(n+1))` is written so the formula makes sense at n=0 as well.
 
-### 6.1. Tìm kiếm nhị phân dùng chỉ số
+### 6.1. Index-Based Binary Search
 
 ```python
 from collections.abc import Sequence
 
 
 def binary_search(a: Sequence[int], target: int) -> int | None:
-    """Tiền điều kiện: a được sắp xếp tăng không giảm."""
+    """Precondition: a is sorted in non-decreasing order."""
     def search(lo: int, hi: int) -> int | None:
         if lo >= hi:
             return None
@@ -241,30 +241,30 @@ assert binary_search([1, 3, 5, 7, 9], 7) == 3
 assert binary_search([1, 3, 5, 7, 9], 8) is None
 ```
 
-Ở mỗi mức, chỉ **một** trong hai nửa có thể được tiếp tục; có một số cố định thao tác so sánh và tính chỉ số. Vì vậy, trường hợp xấu nhất:
+At each level, only **one** of the two halves can continue; there is a fixed number of comparisons and index calculations. Hence, worst case:
 
 ```text
-T(n) ≤ T(⌈n/2⌉) + O(1), với n >= 2
+T(n) ≤ T(⌈n/2⌉) + O(1), for n >= 2
 T(0), T(1) = O(1)
 ```
 
-Chặn trên là `O(log(n+1))`. Với đầu vào làm thuật toán liên tục không tìm thấy target cho tới khi khoảng rỗng, số mức cũng có bậc lôgarit, nên **thời gian trường hợp xấu nhất `Θ(log(n+1))`**.
+Upper bound is `O(log(n+1))`. For inputs causing the algorithm to keep missing `target` until the interval becomes empty, level count is also logarithmic, so **worst-case time is `Θ(log(n+1))`**.
 
-Thời gian **trường hợp tốt nhất** là `Θ(1)` khi phần tử giữa trùng target ngay lần so sánh đầu. Không nên nói mọi lần chạy tìm kiếm nhị phân đều mất `Θ(log n)`.
+**Best-case** time is `Θ(1)` when the middle element matches `target` on the very first comparison. Do not say every run of binary search takes `Θ(log n)`.
 
-### 6.2. Bộ nhớ của phiên bản đệ quy
+### 6.2. Memory of the Recursive Version
 
-Độ sâu đệ quy là `O(log(n+1))`, nên bộ nhớ ngăn xếp cũng `O(log(n+1))` khung gọi. Nếu chuyển thành vòng lặp `while` và chỉ cập nhật `lo,hi`, có thể đạt **`O(1)` bộ nhớ phụ** trong cùng mô hình.
+Recursion depth is `O(log(n+1))`, so stack space is also `O(log(n+1))` call frames. Converting to a `while` loop updating only `lo,hi` achieves **`O(1)` auxiliary space** in the same model.
 
-## 7. Dạng 4 — Một lời gọi nửa kích thước, nhưng tốn tuyến tính mỗi mức
+## 7. Form 4 — One Half-Size Call, Yet Linear Work per Level
 
-Xét:
+Consider:
 
 ```text
-T(n) = T(n/2) + Θ(n), n là lũy thừa của 2.
+T(n) = T(n/2) + Θ(n), n is a power of 2.
 ```
 
-Khai triển:
+Expanding:
 
 ```text
 T(n) = cn + T(n/2)
@@ -274,45 +274,45 @@ T(n) = cn + T(n/2)
      = Θ(n).
 ```
 
-Tổng cấp số nhân `1+1/2+1/4+...` bị chặn trên bởi 2. Mức đầu tiên đã tốn `Θ(n)`, trong khi tổng tất cả mức không vượt một hằng số nhân n. Kết luận **`T(n)=Θ(n)`**.
+The geometric series `1+1/2+1/4+...` is bounded above by 2. The top level already costs `Θ(n)`, while the sum across all levels never exceeds a constant multiple of n. Conclusion: **`T(n)=Θ(n)`**.
 
-### 7.1. Ví dụ quét toàn bộ rồi đi tiếp một nửa
+### 7.1. Example: Scan Everything, Then Recurse on Half
 
 ```python
 def scan_then_halve(items: list[int]) -> int:
     if not items:
         return 0
 
-    total = sum(items)              # Θ(n) thao tác cộng.
+    total = sum(items)              # Θ(n) addition operations.
     return total + scan_then_halve(items[:len(items) // 2])
 ```
 
-Với các số có phép cộng chi phí hằng số, mỗi mức cộng toàn bộ mảng hiện tại, tạo một lát cắt mới và chỉ gọi đệ quy trên một nửa. Tổng thời gian `Θ(n)` vì chuỗi kích thước n, n/2, n/4, ... có tổng `Θ(n)`.
+With numbers having constant-cost addition, each level sums the entire current array, creates a new slice, and recurses on one half. Total time is `Θ(n)` because the sequence of sizes n, n/2, n/4, ... sums to `Θ(n)`.
 
-Tuy nhiên, hàm này **không** tính tổng toàn bộ mảng một lần: nó tính tổng của nhiều tiền tố lồng nhau. Ví dụ `[1,2,3,4]` cho `10 + 3 + 1 = 14`. Ta đang minh họa **truy hồi thời gian**, không khẳng định một công thức trả về nào khác.
+Note that this function does **not** sum the array once: it sums nested prefixes. For example, `[1,2,3,4]` yields `10 + 3 + 1 = 14`. We are illustrating **time recurrence**, not claiming any other return formula.
 
-### 7.2. Khi chi phí sao chép bị che khuất
+### 7.2. When Copying Cost Is Hidden
 
-Tạo `items[:k]` trong Python mất thời gian và bộ nhớ tỷ lệ với số phần tử của lát cắt; không phải một phép `O(1)`. Ở ví dụ này, chi phí sao chép mỗi mức cùng bậc với độ dài mảng nên **không đổi kết luận tuyến tính**.
+Creating `items[:k]` in Python takes time and memory proportional to the slice's element count; it is not an `O(1)` operation. In this example, per-level copying cost has the same order as array length, so it **does not change the linear conclusion**.
 
-Nhưng trong những thuật toán khác, sao chép có thể thay đổi **cả bậc tăng trưởng**; ví dụ ở mục 14.
+In other algorithms, however, copying can alter the **growth order itself**; see section 14 for an example.
 
-## 8. Dạng 5 — Chia thành hai nửa và ghép tốn tuyến tính
+## 8. Form 5 — Splitting into Two Halves with Linear Merge
 
-Dạng kinh điển của **merge sort**:
+The classic **merge sort** recurrence:
 
 ```text
 T(1) = Θ(1)
 T(n) = 2T(n/2) + Θ(n)
 ```
 
-Hai lời gọi con giải hai nửa; bước **trộn** xét và sao chép tổng cộng n phần tử, nên chi phí ngoài đệ quy là `Θ(n)`.
+Two subcalls solve the two halves; the **merge** step inspects and copies n elements in total, so work outside recursion is `Θ(n)`.
 
-### 8.1. Phân tích bằng cây đệ quy
+### 8.1. Recursion Tree Analysis
 
-Nếu `n=2^k`:
+If `n=2^k`:
 
-| Tầng | Số lời gọi | Kích thước mỗi lời gọi | Tổng công việc ngoài đệ quy |
+| Level | Number of calls | Size per call | Total work outside recursion |
 | --- | --- | --- | --- |
 | 0 | 1 | n | `Θ(n)` |
 | 1 | 2 | n/2 | `2 × Θ(n/2) = Θ(n)` |
@@ -320,15 +320,15 @@ Nếu `n=2^k`:
 | j | `2^j` | `n/2^j` | `Θ(n)` |
 | `log₂n` | n | 1 | `Θ(n)` |
 
-Có `Θ(log n)` tầng và mỗi tầng tốn `Θ(n)`. Vì thế:
+There are `Θ(log n)` levels and each level costs `Θ(n)`. Therefore:
 
 **`T(n)=Θ(n log n)`.**
 
-### 8.2. Sơ đồ cây chi phí
+### 8.2. Cost Tree Diagram
 
 ```mermaid
 flowchart TD
-    R["n — công việc Θ(n)"] --> L["n/2 — Θ(n/2)"]
+    R["n — work Θ(n)"] --> L["n/2 — Θ(n/2)"]
     R --> P["n/2 — Θ(n/2)"]
     L --> L1["n/4 — Θ(n/4)"]
     L --> L2["n/4 — Θ(n/4)"]
@@ -336,9 +336,9 @@ flowchart TD
     P --> P2["n/4 — Θ(n/4)"]
 ```
 
-Sơ đồ chỉ vẽ vài tầng đầu. Tổng chi phí của các nút ở cùng độ sâu vẫn `Θ(n)`, mặc dù số nút tăng gấp đôi và kích thước mỗi nút giảm một nửa.
+The diagram shows only the first few levels. Total cost of nodes at the same depth remains `Θ(n)`, even as node count doubles and node size halves.
 
-### 8.3. Cài đặt merge sort minh họa
+### 8.3. Illustrative Merge Sort Implementation
 
 ```python
 def merge_sorted(left: list[int], right: list[int]) -> list[int]:
@@ -373,24 +373,24 @@ assert merge_sort([9]) == [9]
 assert merge_sort([5, 1, 3, 1, 7]) == [1, 1, 3, 5, 7]
 ```
 
-Trong cài đặt này, tạo hai lát cắt tốn `Θ(n)` tổng cộng; trộn cũng `Θ(n)`, nên chi phí ngoài đệ quy vẫn `Θ(n)`. Với `n` lẻ, kích thước con lần lượt là `⌊n/2⌋` và `⌈n/2⌉`:
+In this implementation, creating two slices costs `Θ(n)` total; merging also costs `Θ(n)`, so non-recursive work remains `Θ(n)`. For odd `n`, subproblem sizes are `⌊n/2⌋` and `⌈n/2⌉`:
 
 ```text
 T(n) = T(⌊n/2⌋) + T(⌈n/2⌉) + Θ(n)
      = Θ(n log n).
 ```
 
-**Giới hạn mô hình:** với phần tử là chuỗi rất dài hoặc đối tượng có phép so sánh đắt, chi phí mỗi phép so sánh không nhất thiết `Θ(1)`. Công thức trên là theo số phần tử với giả định so sánh hằng số.
+**Model limitation:** when elements are very long strings or objects with expensive comparisons, each comparison is not necessarily `Θ(1)`. The formula above is in element count assuming constant comparisons.
 
-## 9. Dạng 6 — Hai nửa, nhưng công việc ghép chỉ hằng số
+## 9. Form 6 — Two Halves, Yet Constant Combine Work
 
-So sánh với merge sort:
+Compare with merge sort:
 
 ```text
 T(n) = 2T(n/2) + Θ(1)
 ```
 
-Đây có thể là một thuật toán **chia để trị và tính tổng** bằng cách kết hợp hai kết quả con qua một phép cộng, nếu truyền **chỉ số** thay vì sao chép mảng.
+This can be a **divide-and-sum** algorithm combining two subresults via one addition, if **indices** are passed instead of copying arrays.
 
 ```python
 def divide_and_sum(values: list[int]) -> int:
@@ -410,34 +410,34 @@ assert divide_and_sum([]) == 0
 assert divide_and_sum([4, 7, 2, 1]) == 14
 ```
 
-Mỗi lời gọi không cơ sở tạo hai bài toán con; công việc ghép là một phép cộng số học hằng số trong mô hình đơn vị chi phí. Tại tầng `j` có khoảng `2^j` nút, mỗi nút tốn hằng số. Số nút tăng theo cấp số nhân:
+Each non-base call creates two subproblems; combining work is one constant arithmetic addition in the unit-cost model. At level `j` there are roughly `2^j` nodes, each costing constant work. Node count grows geometrically:
 
 ```text
 1 + 2 + 4 + ... + n = Θ(n).
 ```
 
-Vì vậy **`T(n)=Θ(n)`**. Độ sâu ngăn xếp chỉ `O(log n)` khi chia gần bằng nhau, vì hai lời gọi được thực hiện **lần lượt**, không phải đồng thời cùng nằm trên một đường ngăn xếp.
+Hence **`T(n)=Θ(n)`**. Stack depth is only `O(log n)` when splitting nearly evenly, because the two calls execute **sequentially**, not coexisting along a single stack path.
 
-Nếu ở mỗi nút phải **sao chép một đoạn mảng** kích thước tỉ lệ với đoạn hiện tại, truy hồi sẽ không còn có `Θ(1)` ngoài đệ quy; có thể trở thành `2T(n/2)+Θ(n)` và chi phí tăng lên `Θ(n log n)`.
+If each node must **copy a slice** of size proportional to the current segment, the recurrence no longer has `Θ(1)` outside recursion; it can become `2T(n/2)+Θ(n)` and cost rises to `Θ(n log n)`.
 
-## 10. Dạng 7 — Hai lời gọi đều giảm một đơn vị
+## 10. Form 7 — Two Calls Both Decreasing by One
 
-Xét bài toán chuyển `n` đĩa trong **Tháp Hà Nội** (*Tower of Hanoi*) với 3 cọc và quy tắc không đặt đĩa lớn lên trên đĩa nhỏ.
+Consider moving `n` disks in the **Tower of Hanoi** with 3 pegs and the rule never to place a larger disk on a smaller disk.
 
-Để chuyển n đĩa:
+To move n disks:
 
-1. Chuyển `n-1` đĩa trên cùng sang cọc phụ.
-2. Chuyển đĩa lớn nhất sang cọc đích: một bước.
-3. Chuyển `n-1` đĩa từ cọc phụ sang cọc đích.
+1. Move the top `n-1` disks to the auxiliary peg.
+2. Move the largest disk to the target peg: one step.
+3. Move the `n-1` disks from the auxiliary peg to the target peg.
 
-Số bước `M(n)` đáp ứng:
+Step count `M(n)` satisfies:
 
 ```text
 M(0) = 0
 M(n) = 2M(n-1) + 1, n >= 1.
 ```
 
-### 10.1. Khai triển truy hồi
+### 10.1. Expanding the Recurrence
 
 ```text
 M(n) = 2M(n-1) + 1
@@ -451,24 +451,24 @@ M(n) = 2M(n-1) + 1
 
 **`M(n)=Θ(2^n)`.**
 
-Đối với thuật toán thực hiện đúng mỗi chuyển đĩa và không làm công việc tăng thêm vượt bậc ở mỗi nút, thời gian cũng `Θ(2^n)` trong mô hình đơn vị chi phí. Ví dụ `n=20` cần `2²⁰-1=1.048.575` bước chuyển.
+For an algorithm performing each disk move without super-constant extra work per node, time is also `Θ(2^n)` in the unit-cost model. For example, `n=20` requires `2²⁰-1=1,048,575` moves.
 
-### 10.2. Điểm khác với merge sort
+### 10.2. Contrast with Merge Sort
 
-| Thuật toán | Số bài toán con | Kích thước mỗi con | Truy hồi | Thời gian |
+| Algorithm | Subproblems | Size of each subproblem | Recurrence | Time |
 | --- | --- | --- | --- | --- |
-| Merge sort | 2 | Xấp xỉ n/2 | `2T(n/2)+Θ(n)` | `Θ(n log n)` |
-| Tháp Hà Nội | 2 | n-1 | `2T(n-1)+Θ(1)` | `Θ(2^n)` |
+| Merge sort | 2 | Roughly n/2 | `2T(n/2)+Θ(n)` | `Θ(n log n)` |
+| Tower of Hanoi | 2 | n-1 | `2T(n-1)+Θ(1)` | `Θ(2^n)` |
 
-Chỉ khác **nửa kích thước** với **giảm một đơn vị**, cây lời gọi đã có số nút rất khác. Không thể chỉ nhìn “có hai lời gọi đệ quy” rồi kết luận cả hai đều bậc hai hay đều bậc mũ.
+Just differing between **halving size** and **decreasing by one**, the call tree has vastly different node counts. You cannot simply see "two recursive calls" and conclude both are quadratic or both are exponential.
 
-### 10.3. Ngăn xếp vẫn có độ sâu tuyến tính
+### 10.3. Stack Depth Remains Linear
 
-Mỗi nhánh của Hà Nội giảm `n` xuống `n-1` đến 0, nên độ sâu là `Θ(n)`, mặc dù tổng thời gian là `Θ(2^n)`. Đây là ví dụ **rất nhiều nút trong cây lời gọi** nhưng **chỉ một đường từ gốc đến lá** tồn tại trên ngăn xếp tại một thời điểm trong bản triển khai tuần tự.
+Each branch of Hanoi reduces `n` down to `n-1` toward 0, so depth is `Θ(n)`, even though total time is `Θ(2^n)`. This is an example of **very many nodes in the call tree** while **only one root-to-leaf path** resides on the stack at any point in a sequential implementation.
 
-## 11. Fibonacci đệ quy trực tiếp: các nhánh kích thước không bằng nhau
+## 11. Direct Recursive Fibonacci: Unequal Branch Sizes
 
-Hàm quen thuộc:
+The familiar function:
 
 ```python
 def fib(n: int) -> int:
@@ -481,71 +481,71 @@ assert fib(0) == 0
 assert fib(7) == 13
 ```
 
-Với `n` nguyên không âm và phép cộng đơn vị chi phí, phương trình thời gian của phiên bản không có bộ nhớ đệm là:
+For nonnegative integer `n` and unit-cost addition, the time recurrence of the uncached version is:
 
 ```text
 T(0), T(1) = Θ(1)
 T(n) = T(n-1) + T(n-2) + Θ(1), n >= 2.
 ```
 
-Không viết thành `2T(n/2)` vì hai lời gọi có kích thước **n-1** và **n-2**, không phải n/2.
+Do not write `2T(n/2)` because the two calls have sizes **n-1** and **n-2**, not n/2.
 
-### 11.1. Vì sao không tuyến tính?
+### 11.1. Why Is It Not Linear?
 
-Ví dụ `fib(5)` gọi `fib(4)` và `fib(3)`, còn `fib(4)` lại gọi thêm `fib(3)`. Cùng một bài toán con `fib(3)` được tính lại. Cây lời gọi mở rộng thành rất nhiều nhánh.
+For example, `fib(5)` calls `fib(4)` and `fib(3)`, while `fib(4)` also calls `fib(3)`. The same subproblem `fib(3)` is recomputed. The call tree expands into very many branches.
 
-Một chặn trên dễ thấy:
+An obvious upper bound:
 
 ```text
-T(n) ≤ 2T(n-1) + O(1)  (với một chặn phù hợp)
+T(n) ≤ 2T(n-1) + O(1)  (with an appropriate bound)
 ⇒ T(n) = O(2^n).
 ```
 
-Phân tích chặt hơn cho thấy số lời gọi là `Θ(φ^n)`, trong đó:
+Tighter analysis shows the call count is `Θ(φ^n)`, where:
 
 ```text
-φ = (1 + √5) / 2 ≈ 1,618.
+φ = (1 + √5) / 2 ≈ 1.618.
 ```
 
-Vì `φ>1`, đây là tăng trưởng **hàm mũ**, dù chậm hơn `2^n`.
+Since `φ>1`, this is **exponential** growth, though slower than `2^n`.
 
-### 11.2. Cách đếm lời gọi để thấy bậc tăng trưởng
+### 11.2. Counting Calls to See the Growth Order
 
-Gọi `C(n)` là **số lời gọi hàm**, tính cả lời gọi đầu tiên:
+Let `C(n)` be the **number of function calls**, including the initial call:
 
 ```text
 C(0)=C(1)=1
 C(n)=1+C(n-1)+C(n-2), n>=2.
 ```
 
-Đặt `D(n)=C(n)+1`:
+Set `D(n)=C(n)+1`:
 
 ```text
 D(n)=D(n-1)+D(n-2)
 D(0)=D(1)=2.
 ```
 
-Vì D tuân theo truy hồi Fibonacci nhân với một hệ số, `D(n)` và `C(n)` có bậc `Θ(φ^n)`. Trong mô hình mỗi lời gọi chỉ làm thêm công việc hằng số, `T(n)=Θ(φ^n)`.
+Since D follows the Fibonacci recurrence scaled by a factor, `D(n)` and `C(n)` have order `Θ(φ^n)`. In a model where each call does only constant additional work, `T(n)=Θ(φ^n)`.
 
-Lưu ý: kết quả này đếm **thao tác/lời gọi**; phép cộng số Fibonacci lớn có chi phí bit tăng theo n. Khi tính bit-complexity của một triển khai thực, phải đưa chi phí số học đó vào phân tích.
+Note: this result counts **operations/calls**; adding large Fibonacci numbers incurs bit cost growing with n. When computing the bit-complexity of a real implementation, that arithmetic cost must be included in the analysis.
 
-### 11.3. Memoization thay đổi truy hồi công việc thực hiện
+### 11.3. Memoization Changes the Recurrence of Actual Work
 
-Nếu lưu kết quả `fib(k)` sau lần tính đầu tiên, các lời gọi lặp lại có thể trả từ cache. Lúc đó **mỗi giá trị k từ 0 tới n chỉ cần tính đầy đủ một lần**. Trong mô hình đơn vị chi phí:
+If `fib(k)` is stored after its first computation, repeated calls can return from the cache. Then **each value k from 0 to n needs full computation only once**. In the unit-cost model:
 
-- Thời gian sau tối ưu: `Θ(n)`.
-- Cache: `Θ(n)` phần tử.
-- Độ sâu đệ quy: `Θ(n)` khung trong phiên bản top-down.
+- Time after optimization: `Θ(n)`.
+- Cache: `Θ(n)` elements.
+- Recursion depth: `Θ(n)` frames in the top-down version.
 
-**Không được tiếp tục dùng truy hồi `T(n)=T(n-1)+T(n-2)+Θ(1)` để tính lại thời gian cho toàn thuật toán có memoization như thể hai nhánh đều được tính mới mỗi lần.** Cache đã thay đổi đồ thị công việc thực sự.
+**Do not keep using `T(n)=T(n-1)+T(n-2)+Θ(1)` to recalculate time for the memoized algorithm as if both branches were recomputed every time.** Caching alters the actual work graph.
 
-## 12. Ba phương pháp giải truy hồi đơn giản
+## 12. Three Methods for Solving Simple Recurrences
 
-### 12.1. Khai triển lặp (*iteration / expansion*)
+### 12.1. Iteration / Expansion
 
-Thay `T(n-1)` hoặc `T(n/2)` vào công thức cho đến khi chạm cơ sở.
+Substitute `T(n-1)` or `T(n/2)` into the formula until reaching the base case.
 
-Ví dụ:
+Example:
 
 ```text
 T(n) = T(n-1) + n
@@ -554,28 +554,28 @@ T(n) = T(n-1) + n
      = Θ(n²).
 ```
 
-**Ưu điểm:** dễ kiểm tra từng số hạng, thích hợp `T(n-1)+f(n)` hoặc `T(n/2)+f(n)`. **Hạn chế:** với nhiều nhánh khác kích thước, việc khai triển có thể nhanh chóng khó theo dõi.
+**Strength:** easy to inspect each term, suited for `T(n-1)+f(n)` or `T(n/2)+f(n)`. **Limitation:** with multiple branches of different sizes, expansion can quickly become hard to track.
 
-### 12.2. Cây đệ quy (*recursion tree*)
+### 12.2. Recursion Tree
 
-Vẽ mỗi lời gọi là một nút, gắn **chi phí ngoài đệ quy** tại nút. Tổng chi phí của cây là tổng chi phí các nút.
+Draw each call as a node, attaching **non-recursive work** to the node. Total cost of the tree is the sum of node costs.
 
-Các bước:
+Steps:
 
-1. Xác định số nút và kích thước của từng mức.
-2. Tính **tổng công việc ở một mức**.
-3. Xác định **độ sâu** và số lượng lá.
-4. Cộng tất cả mức, kể cả chi phí cơ sở ở lá.
+1. Determine node count and size at each level.
+2. Compute **total work at one level**.
+3. Determine **depth** and leaf count.
+4. Sum all levels, including base-case costs at the leaves.
 
-Ví dụ `2T(n/2)+Θ(n)` có `Θ(n)` công việc mỗi mức, `Θ(log n)` mức, nên `Θ(n log n)`.
+For example, `2T(n/2)+Θ(n)` has `Θ(n)` work per level and `Θ(log n)` levels, giving `Θ(n log n)`.
 
-**Đừng bỏ chi phí lá.** Với `2T(n/2)+Θ(1)`, công việc mức gốc nhỏ, nhưng số lá là `Θ(n)` và chính phần dưới cây quyết định tổng `Θ(n)`.
+**Do not omit leaf cost.** For `2T(n/2)+Θ(1)`, root-level work is small, yet there are `Θ(n)` leaves and the bottom of the tree dictates the `Θ(n)` total.
 
-### 12.3. Đoán chặn rồi chứng minh bằng quy nạp
+### 12.3. Guess the Bound and Prove by Induction
 
-Đây còn gọi là *substitution method*. Ta dự đoán `T(n)=O(g(n))` hoặc `Θ(g(n))`, rồi dùng chính truy hồi để chứng minh chặn.
+Also known as the *substitution method*. Guess `T(n)=O(g(n))` or `Θ(g(n))`, then use the recurrence itself to prove the bound.
 
-Ví dụ `T(n)=T(n-1)+cn` với `T(0)=d`. Đoán `T(n)=O(n²)`. Có thể chọn một hằng số A đủ lớn để:
+Example: `T(n)=T(n-1)+cn` with `T(0)=d`. Guess `T(n)=O(n²)`. Choose a sufficiently large constant A so that:
 
 ```text
 T(n) ≤ A(n-1)² + cn
@@ -583,60 +583,60 @@ T(n) ≤ A(n-1)² + cn
      ≤ An²
 ```
 
-khi `n` đủ lớn và `A` phù hợp; các cơ sở nhỏ được kiểm tra riêng. Cận dưới `Ω(n²)` thu được từ tổng các chi phí `cn` dương, nên kết luận `Θ(n²)`.
+when `n` is large enough and `A` is suitable; small base cases are checked separately. The `Ω(n²)` lower bound comes from summing the positive `cn` terms, concluding `Θ(n²)`.
 
-**Lưu ý về chặn trên:** nếu chỉ biết `T(n)=T(n-1)+O(n)`, có thể chứng minh `O(n²)`, nhưng thiếu chặn dưới cho `Θ(n²)`.
+**Note on upper bounds:** knowing only `T(n)=T(n-1)+O(n)` allows proving `O(n²)`, yet lacks a lower bound for `Θ(n²)`.
 
-## 13. Master theorem: bảng tra cứu để dùng đúng phạm vi
+## 13. Master Theorem: Lookup Table for Proper Scope
 
-Một dạng thường dùng là:
+A commonly used form is:
 
 ```text
 T(n) = a T(n/b) + f(n)
 
-a >= 1, b > 1 là hằng số
-f(n) là chi phí ngoài các lời gọi con.
+a >= 1, b > 1 are constants
+f(n) is the work outside subcalls.
 ```
 
-Đặt `d=log_b(a)`. Bảng tóm tắt các trường hợp điển hình:
+Let `d=log_b(a)`. Summary of typical cases:
 
-| So sánh `f(n)` với `n^d` | Kết quả khi điều kiện của trường hợp được thỏa |
+| Comparing `f(n)` with `n^d` | Result when case conditions hold |
 | --- | --- |
-| `f(n)=O(n^(d-ε))` với `ε>0` | `T(n)=Θ(n^d)` |
+| `f(n)=O(n^(d-ε))` for `ε>0` | `T(n)=Θ(n^d)` |
 | `f(n)=Θ(n^d)` | `T(n)=Θ(n^d log n)` |
-| `f(n)=Ω(n^(d+ε))` với `ε>0`, thêm điều kiện điều hòa (*regularity*) | `T(n)=Θ(f(n))` |
+| `f(n)=Ω(n^(d+ε))` for `ε>0`, plus regularity condition | `T(n)=Θ(f(n))` |
 
-Điều kiện điều hòa của trường hợp cuối thường có dạng `a f(n/b) ≤ c f(n)` với một hằng số `c<1` và n đủ lớn. Đây là **phiên bản ba trường hợp cơ bản**; có các biến thể mở rộng cho nhân thêm lũy thừa của log, nhưng không cần dùng chúng để giải mọi bài nhập môn.
+The regularity condition in the last case usually takes the form `a f(n/b) ≤ c f(n)` for some constant `c<1` and sufficiently large n. This is the **basic three-case version**; extended variants exist for extra log factors, though they are not needed to solve every introductory problem.
 
-### 13.1. Ví dụ áp dụng
+### 13.1. Application Examples
 
-| Truy hồi | a, b và f(n) | So sánh | Kết quả |
+| Recurrence | a, b, and f(n) | Comparison | Result |
 | --- | --- | --- | --- |
 | `T(n)=T(n/2)+Θ(1)` | `a=1,b=2,d=0` | `f(n)=Θ(n^0)` | `Θ(log n)` |
-| `T(n)=T(n/2)+Θ(n)` | `a=1,b=2,d=0` | `f(n)=Θ(n)` lớn hơn đa thức | `Θ(n)` |
-| `T(n)=2T(n/2)+Θ(1)` | `a=2,b=2,d=1` | `f(n)=Θ(1)` nhỏ hơn đa thức | `Θ(n)` |
-| `T(n)=2T(n/2)+Θ(n)` | `a=2,b=2,d=1` | `f(n)=Θ(n)` bằng ngưỡng | `Θ(n log n)` |
-| `T(n)=4T(n/2)+Θ(n)` | `a=4,b=2,d=2` | `f(n)=Θ(n)` nhỏ hơn đa thức | `Θ(n²)` |
+| `T(n)=T(n/2)+Θ(n)` | `a=1,b=2,d=0` | `f(n)=Θ(n)` polynomially larger | `Θ(n)` |
+| `T(n)=2T(n/2)+Θ(1)` | `a=2,b=2,d=1` | `f(n)=Θ(1)` polynomially smaller | `Θ(n)` |
+| `T(n)=2T(n/2)+Θ(n)` | `a=2,b=2,d=1` | `f(n)=Θ(n)` matches threshold | `Θ(n log n)` |
+| `T(n)=4T(n/2)+Θ(n)` | `a=4,b=2,d=2` | `f(n)=Θ(n)` polynomially smaller | `Θ(n²)` |
 
-### 13.2. Khi nào **không** dùng trực tiếp Master theorem?
+### 13.2. When **Not** to Apply the Master Theorem Directly
 
-| Truy hồi | Vấn đề |
+| Recurrence | Issue |
 | --- | --- |
-| `T(n)=T(n-1)+Θ(1)` | Kích thước con là `n-1`, không phải `n/b` với b cố định lớn hơn 1. |
-| `T(n)=2T(n-1)+Θ(1)` | Cũng giảm 1, không phải chia theo tỷ lệ. |
-| `T(n)=T(n-1)+T(n-2)+Θ(1)` | Hai kích thước con khác nhau, không thuộc dạng Master cơ bản. |
-| `T(n)=T(n/2)+T(n/3)+Θ(n)` | Hai tỷ lệ khác nhau, không có một b chung trong công thức cơ bản. |
-| `T(n)=T(n/2)+n/log n` | Nằm gần một trường hợp ranh giới; ba dòng đơn giản trên không áp dụng nguyên xi. |
+| `T(n)=T(n-1)+Θ(1)` | Subproblem size is `n-1`, not `n/b` with fixed b > 1. |
+| `T(n)=2T(n-1)+Θ(1)` | Also decreases by 1, not proportional splitting. |
+| `T(n)=T(n-1)+T(n-2)+Θ(1)` | Two different subproblem sizes, not basic Master form. |
+| `T(n)=T(n/2)+T(n/3)+Θ(n)` | Two different ratios, no single b in the basic formula. |
+| `T(n)=T(n/2)+n/log n` | Near a boundary case; the three simple lines above do not apply verbatim. |
 
-Với những trường hợp này, hãy **khai triển, dùng cây đệ quy, chứng minh cận**, hoặc tìm định lý phù hợp hơn. Nhận ra **điều kiện áp dụng** quan trọng hơn việc học thuộc kết quả.
+In those cases, **expand, use a recursion tree, prove bounds**, or seek a more suitable theorem. Recognizing **applicability conditions** matters more than memorizing results.
 
-## 14. Chi phí ẩn trong mã nguồn có thể thay đổi truy hồi
+## 14. Hidden Costs in Source Code Can Change the Recurrence
 
-Một trong những lỗi phổ biến nhất là nhìn thấy một lời gọi đệ quy trên nửa mảng và vội viết `T(n)=T(n/2)+Θ(1)`. Nhưng **tạo nửa mảng mới** có thể tốn công việc tuyến tính.
+One of the most common mistakes is seeing a recursive call on half an array and hastily writing `T(n)=T(n/2)+Θ(1)`. Yet **creating a new half-array** can take linear work.
 
-### 14.1. So sánh hai cách viết tìm kiếm nhị phân
+### 14.1. Comparing Two Ways of Writing Binary Search
 
-**Phiên bản chỉ số**:
+**Index-based version**:
 
 ```python
 def search_by_indices(a: list[int], target: int) -> bool:
@@ -653,13 +653,13 @@ def search_by_indices(a: list[int], target: int) -> bool:
     return rec(0, len(a))
 ```
 
-Trong mô hình truy cập phần tử `O(1)`:
+In the `O(1)` element-access model:
 
 ```text
-T(n)=T(n/2)+Θ(1)=Θ(log n), với n đủ lớn.
+T(n)=T(n/2)+Θ(1)=Θ(log n), for sufficiently large n.
 ```
 
-**Phiên bản tạo lát cắt**:
+**Slicing version**:
 
 ```python
 def search_by_slicing(a: list[int], target: int) -> bool:
@@ -673,17 +673,17 @@ def search_by_slicing(a: list[int], target: int) -> bool:
     return search_by_slicing(a[:mid], target)
 ```
 
-Trong Python, tạo `a[:mid]` hoặc `a[mid+1:]` **sao chép** các tham chiếu phần tử của lát cắt. Khi truy vấn buộc thuật toán tiếp tục cho đến cơ sở, chi phí mỗi lời gọi là `Θ(n)` trong trường hợp nhánh nhận lát cắt kích thước tỷ lệ với n.
+In Python, creating `a[:mid]` or `a[mid+1:]` **copies** element references of the slice. When a query forces the algorithm down to the base case, each call costs `Θ(n)` when the branch takes a slice proportional to n.
 
 ```text
 T(n)=T(n/2)+Θ(n)=Θ(n)
 ```
 
-Do đó, **cùng ý tưởng thuật toán, khác cách quản lý dữ liệu có thể đổi từ `Θ(log n)` sang `Θ(n)`** trên các ca phải đi đủ các tầng. Tính đúng của việc tìm kiếm vẫn phải dựa trên tiền điều kiện **mảng đã sắp xếp**.
+Hence, **the same algorithm idea with different data management can shift from `Θ(log n)` to `Θ(n)`** on runs traversing all levels. Search correctness still rests on the precondition **sorted array**.
 
-### 14.2. Nối chuỗi và danh sách
+### 14.2. String and List Concatenation
 
-Với chuỗi bất biến, biểu thức nối:
+With immutable strings, concatenation expressions:
 
 ```python
 def build_text(n: int) -> str:
@@ -692,46 +692,46 @@ def build_text(n: int) -> str:
     return build_text(n - 1) + "x"
 ```
 
-Kết quả dài n, nhưng việc nối chuỗi có thể cần tạo chuỗi mới dài theo kết quả ở mỗi mức. Với mô hình nối sao chép `Θ(k)` ký tự ở mức tạo độ dài k, tổng thời gian:
+The result has length n, yet concatenation may require creating a new string as long as the result at each level. In a model where concatenation copies `Θ(k)` characters when producing length k, total time is:
 
 ```text
 1 + 2 + ... + n = Θ(n²).
 ```
 
-Đừng suy luận thời gian là `Θ(n)` chỉ vì có đúng n lời gọi. Một cách xây dựng hiệu quả hơn là thu thập ký tự vào danh sách rồi `"".join(parts)`, nếu bài toán cho phép.
+Do not infer `Θ(n)` time just because there are exact n calls. A more efficient way to build it is collecting characters into a list and then `"".join(parts)`, if the problem allows.
 
-### 14.3. Chi phí của phép cộng số nguyên lớn
+### 14.3. Cost of Large Integer Addition
 
-Trong `fib(n)`, giá trị Fibonacci lớn theo hàm mũ theo n, nên số bit của `F(n)` là `Θ(n)`. Phép cộng hai số n-bit trong mô hình bit có chi phí `Θ(n)`, không phải `Θ(1)`.
+In `fib(n)`, Fibonacci values grow exponentially in n, so the bit count of `F(n)` is `Θ(n)`. Adding two n-bit numbers in the bit model costs `Θ(n)`, not `Θ(1)`.
 
-Vì vậy, khi một bài viết “đệ quy Fibonacci có `Θ(φ^n)` thời gian”, cần hiểu đây là **đếm lời gọi hoặc phép toán số học đơn vị chi phí**. Nếu tính đầy đủ chi phí bit, ta phải cộng cả độ dài toán hạng ở các nút; không được ngầm chuyển hai mô hình qua lại.
+Thus, when someone writes "recursive Fibonacci takes `Θ(φ^n)` time", understand this as **counting calls or unit-cost arithmetic operations**. When including full bit cost, operand lengths at nodes must be summed; do not silently swap the two models.
 
-## 15. Phân tích bộ nhớ cho thuật toán đệ quy
+## 15. Space Analysis for Recursive Algorithms
 
-Để phân tích **bộ nhớ phụ** (*auxiliary space*), cần xem:
+To analyze **auxiliary space**, examine:
 
-1. Độ sâu lớn nhất của **một chuỗi lời gọi đang hoạt động**.
-2. Bộ nhớ cục bộ của mỗi khung gọi.
-3. Các mảng, chuỗi và cấu trúc dữ liệu tạm được giữ sống trong lúc gọi.
-4. Bộ nhớ lưu toàn bộ **kết quả đầu ra** nếu đề bài yêu cầu tính.
+1. Maximum depth of an **active call chain**.
+2. Local memory of each call frame.
+3. Temporary arrays, strings, and data structures kept alive during calls.
+4. Memory storing the entire **output** if the problem requires computing it.
 
-### 15.1. Bảng so sánh
+### 15.1. Comparison Table
 
-| Thuật toán / mô hình | Thời gian | Độ sâu ngăn xếp | Bộ nhớ phụ đáng chú ý |
+| Algorithm / model | Time | Stack depth | Notable auxiliary space |
 | --- | --- | --- | --- |
-| Đếm xuống `n→n-1` | `Θ(n)` | `Θ(n)` | `Θ(n)` khung |
-| Binary search bằng chỉ số | `Θ(log n)` xấu nhất | `Θ(log n)` | `Θ(log n)` khung |
-| Binary search bằng vòng lặp | `Θ(log n)` xấu nhất | Không có đệ quy | `Θ(1)` |
-| Merge sort chia gần đều | `Θ(n log n)` | `Θ(log n)` | Có mảng tạm, thường `Θ(n)` |
-| Divide-and-sum bằng chỉ số | `Θ(n)` | `Θ(log n)` | `Θ(log n)` khung |
-| Tháp Hà Nội, không lưu lịch sử | `Θ(2^n)` bước | `Θ(n)` | `Θ(n)` khung |
-| Fibonacci đệ quy trực tiếp | `Θ(φ^n)` lời gọi | `Θ(n)` | `Θ(n)` khung |
+| Count down `n→n-1` | `Θ(n)` | `Θ(n)` | `Θ(n)` frames |
+| Index-based binary search | `Θ(log n)` worst case | `Θ(log n)` | `Θ(log n)` frames |
+| Iterative binary search | `Θ(log n)` worst case | No recursion | `Θ(1)` |
+| Nearly balanced merge sort | `Θ(n log n)` | `Θ(log n)` | Temporary arrays, typically `Θ(n)` |
+| Index-based divide-and-sum | `Θ(n)` | `Θ(log n)` | `Θ(log n)` frames |
+| Tower of Hanoi, no history stored | `Θ(2^n)` steps | `Θ(n)` | `Θ(n)` frames |
+| Direct recursive Fibonacci | `Θ(φ^n)` calls | `Θ(n)` | `Θ(n)` frames |
 
-Các chặn bộ nhớ trong bảng giả định mỗi khung gọi chỉ giữ lượng dữ liệu hằng số và bỏ qua biểu diễn số nguyên lớn. Với mã merge sort có tạo mảng tạm, cần tính cả mảng được giữ trong quá trình trộn.
+Space bounds in the table assume each call frame holds constant data and omit large-integer representations. For merge sort creating temporary arrays, arrays alive during merging must be counted.
 
-### 15.2. Hai lời gọi con không có nghĩa nhân đôi bộ nhớ stack
+### 15.2. Two Subcalls Do Not Mean Doubling Stack Space
 
-Trong mã tuần tự:
+In sequential code:
 
 ```python
 left = solve(first_half)
@@ -739,96 +739,96 @@ right = solve(second_half)
 return combine(left, right)
 ```
 
-Hai lời gọi `solve` được thực hiện **lần lượt**. Trong khi xử lý `first_half`, `second_half` chưa được gọi; sau đó xử lý `second_half`. Độ sâu stack dựa vào **đường đi sâu nhất**, không phải tổng số nút trong cây.
+The two `solve` calls execute **sequentially**. While processing `first_half`, `second_half` has not been called yet; afterward `second_half` runs. Stack depth depends on the **deepest path**, not total nodes in the tree.
 
-Nhưng **kết quả `left` có thể còn nằm trong bộ nhớ** khi tính `right`. Phải tính những dữ liệu tạm ấy riêng nếu chúng có kích thước đáng kể.
+However, **the `left` result can still remain in memory** while computing `right`. Account for such temporary data separately if its size is substantial.
 
-### 15.3. Tài nguyên thực tế và đệ quy sâu
+### 15.3. Real Resources and Deep Recursion
 
-Trong Python, đệ quy sâu có thể phát sinh `RecursionError` trước khi máy cạn toàn bộ RAM. Một chương trình có độ phức tạp toán học đẹp vẫn có thể không đáp ứng yêu cầu triển khai nếu độ sâu n quá lớn.
+In Python, deep recursion can raise `RecursionError` before the machine runs out of RAM. A program with elegant mathematical complexity may still fail deployment requirements if depth n is too large.
 
-Các lựa chọn thường gặp: chuyển sang vòng lặp, dùng ngăn xếp tường minh, thay cách chia nhỏ bài toán, hoặc dùng ngôn ngữ/runtime hỗ trợ tốt hơn cho kiểu đệ quy đó. Không nên tăng giới hạn stack một cách mù quáng.
+Common options: convert to a loop, use an explicit stack, alter how the problem is split, or use a language/runtime better suited for that recursion pattern. Do not raise stack limits blindly.
 
-## 16. Phân biệt đúng thuật toán với phân tích thời gian
+## 16. Distinguishing Algorithm Correctness from Time Analysis
 
-Phương trình truy hồi mô tả **số bước** hoặc **chi phí**, không tự chứng minh thuật toán trả kết quả đúng.
+A recurrence equation describes **step count** or **cost**, without automatically proving the algorithm returns the right answer.
 
-Để chứng minh một hàm đệ quy đúng, thường cần:
+To prove a recursive function correct, we typically need:
 
-- **Tiền điều kiện:** đầu vào hợp lệ, dữ liệu có tính chất cần thiết (ví dụ mảng đã sắp).
-- **Trường hợp cơ sở:** đầu ra đúng và không đệ quy tiếp.
-- **Giả thiết quy nạp:** lời gọi con với kích thước nhỏ hơn trả kết quả đúng.
-- **Bước ghép:** dùng kết quả con để tạo kết quả đúng của bài toán cha.
-- **Tính dừng:** một độ đo không âm giảm theo từng lời gọi.
+- **Precondition:** valid input, data satisfies required properties (e.g., sorted array).
+- **Base case:** correct output and no further recursion.
+- **Inductive hypothesis:** subcalls on smaller sizes return correct results.
+- **Combine step:** uses subresults to produce the parent problem's correct result.
+- **Termination:** a nonnegative measure decreases with every call.
 
-Ví dụ, truy hồi `T(n)=T(n/2)+Θ(1)` không bảo đảm binary search đúng khi mảng chưa được sắp xếp. Nó chỉ mô tả số bước của một đoạn mã theo cách chọn nhánh đã xác định.
+For instance, `T(n)=T(n/2)+Θ(1)` does not ensure binary search is correct when the array is unsorted. It only describes the step count of code following a specified branching rule.
 
-Một thuật toán có thể đúng nhưng chậm, hoặc nhanh nhưng trả sai. **Tính đúng** và **hiệu năng** là hai nghĩa vụ đánh giá khác nhau.
+An algorithm can be correct yet slow, or fast yet wrong. **Correctness** and **performance** are two distinct verification duties.
 
-## 17. Tình huống thực tế: xây dựng báo cáo trong nền tảng học tập
+## 17. Real-World Scenario: Building Reports in a Learning Platform
 
-Giả sử cần tổng hợp kết quả của n bài học. Có ba cách thiết kế:
+Suppose we need to aggregate scores across n lessons. There are three design options:
 
-**Cách A — duyệt tuần tự:** đọc từng bài đúng một lần rồi cộng điểm.
+**Approach A — sequential scan:** read each lesson exact once and sum scores.
 
 ```text
 T(n)=T(n-1)+Θ(1)=Θ(n)
 ```
 
-**Cách B — chia đôi bằng chỉ số:** chia danh sách thành hai đoạn, tính tổng từng đoạn, cộng hai kết quả.
+**Approach B — halve via indices:** split the list into two segments, sum each segment, add the two results.
 
 ```text
 T(n)=2T(n/2)+Θ(1)=Θ(n)
 ```
 
-**Cách C — chia đôi nhưng mỗi mức còn quét lại toàn bộ đoạn để dựng một báo cáo tạm:** ngoài hai lời gọi con, xử lý `Θ(n)` phần tử ở mỗi nút.
+**Approach C — halve, yet at each level rescan the whole segment to build a temporary report:** besides two subcalls, process `Θ(n)` elements at each node.
 
 ```text
 T(n)=2T(n/2)+Θ(n)=Θ(n log n)
 ```
 
-Ba thuật toán đều có thể tính đúng **cùng một tổng**, nhưng chi phí khác nhau do cách xử lý dữ liệu. Việc viết “chia để trị” không tự làm chương trình nhanh hơn.
+All three algorithms can compute **the exact same sum**, yet costs differ due to how data is handled. Writing "divide and conquer" does not automatically make a program faster.
 
-### 17.1. Khi dữ liệu nằm trên mạng hoặc cơ sở dữ liệu
+### 17.1. When Data Lives on a Network or Database
 
-Trong một hệ thống thực:
+In a real system:
 
-- Mỗi lời gọi đệ quy có thể thực hiện một truy vấn mạng; **độ trễ I/O** có thể lớn hơn nhiều so với phép cộng hoặc so sánh.
-- Chia thành nhiều lời gọi con có thể làm tăng số truy vấn, gây tải hệ thống; có thể cần **batching** hoặc đưa phép tổng hợp về cơ sở dữ liệu.
-- Nếu dữ liệu thay đổi giữa các truy vấn, hai nửa có thể đến từ **hai thời điểm khác nhau**; kết quả tổng dù tính chính xác theo từng mảng vẫn không phản ánh một bản chụp nhất quán.
-- Khi một số truy vấn được chạy song song, **thời gian hoàn tất** không còn đơn giản bằng tổng các thời gian con: cần phân biệt **tổng công việc** (*work*) và **độ dài đường găng** (*span*).
+- Each recursive call might issue a network query; **I/O latency** can dwarf additions or comparisons.
+- Splitting into many subcalls can multiply query counts and strain the system; **batching** or pushing aggregation to the database may be needed.
+- If data mutates between queries, the two halves may come from **two different points in time**; the summed result, though accurate per array, fails to reflect a consistent snapshot.
+- When some queries execute in parallel, **completion time** is no longer simply the sum of subcall times: distinguish **total work** from **critical-path length** (*span*).
 
-Vì vậy, phân tích truy hồi là nền tảng, nhưng các hệ thống mạng/DB cần thêm mô hình về I/O, song song, giới hạn tải và sự nhất quán.
+Thus recurrence analysis is foundational, while networked/DB systems require additional models for I/O, concurrency, load limits, and consistency.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai? | Cách sửa |
+| Misconception | Why is it wrong? | Fix |
 | --- | --- | --- |
-| “Có một lời gọi đệ quy nên `T(n)=O(n)`.” | Một lời gọi trên `n/2` có thể cho `O(log n)`; chi phí ngoài lời gọi cũng quan trọng. | Xác định kích thước con và `f(n)`. |
-| “Hai lời gọi luôn nghĩa là `O(2^n)`.” | Hai nửa như merge sort cho `Θ(n log n)`. | So sánh `2T(n/2)` với `2T(n-1)`. |
-| “Có n khung stack nên thời gian `O(n)`.” | Một nhánh sâu n có thể kèm nhiều nhánh khác; tổng số nút có thể hàm mũ. | Phân tích thời gian và độ sâu riêng. |
-| “Mọi thao tác trên một dòng Python là `O(1)`.” | `slice`, `sum`, `join`, so sánh chuỗi, cấp phát dữ liệu có chi phí phụ thuộc kích thước. | Đếm công việc thật ở mỗi mức. |
-| “`T(n)=T(n-1)+O(n)` suy ra `Θ(n²)`.” | Chỉ biết cận trên. | Muốn `Θ` phải có thêm cận dưới phù hợp. |
-| “`T(n)=2T(n/2)+Θ(1)` là `Θ(log n)`.” | Có n lá với chi phí cơ sở. | Tính tổng mọi tầng của cây. |
-| “BFS hoặc DFS được gọi đệ quy thì đều có truy hồi `2T(n/2)`.” | Số/size bài toán con phụ thuộc đồ thị và chính sách thăm; còn cạnh trùng và visited. | Mô hình phù hợp bằng đỉnh/cạnh đã thăm. |
-| “Master theorem giải được mọi truy hồi.” | Chỉ một số dạng đáp ứng điều kiện. | Kiểm tra dạng `aT(n/b)+f(n)` và các giả định. |
-| “Kết quả chạy trên dữ liệu nhỏ xác nhận công thức chặt.” | Thực nghiệm hữu hạn chưa chứng minh tiệm cận. | Dùng tổng, quy nạp và kiểm tra cận. |
-| “Chi phí thời gian cho phép bỏ qua bộ nhớ.” | Đệ quy sâu dễ vượt stack; mảng tạm tốn RAM. | Phân tích peak memory riêng. |
-| “`n` luôn là giá trị số nguyên được truyền vào.” | Đối với số lớn, kích thước đầu vào có thể là số bit. | Nêu rõ thước đo kích thước. |
+| "One recursive call means `T(n)=O(n)`." | One call on `n/2` can give `O(log n)`; work outside the call also matters. | Determine subproblem size and `f(n)`. |
+| "Two calls always mean `O(2^n)`." | Two halves like merge sort give `Θ(n log n)`. | Compare `2T(n/2)` with `2T(n-1)`. |
+| "Having n stack frames means `O(n)` time." | One branch of depth n can coexist with many others; total nodes can be exponential. | Analyze time and depth separately. |
+| "Every single-line Python operation is `O(1)`." | `slice`, `sum`, `join`, string comparison, and allocation have size-dependent costs. | Count actual work at each level. |
+| "`T(n)=T(n-1)+O(n)` implies `Θ(n²)`." | Only an upper bound is known. | For `Θ`, a matching lower bound is required. |
+| "`T(n)=2T(n/2)+Θ(1)` is `Θ(log n)`." | There are n leaves with base-case costs. | Sum all levels of the tree. |
+| "Recursive BFS or DFS has recurrence `2T(n/2)`." | Subproblem count/size depends on graph and visitation policy; also shared edges and `visited`. | Model properly using visited vertices/edges. |
+| "Master theorem solves every recurrence." | Only certain forms satisfy its conditions. | Check `aT(n/b)+f(n)` form and assumptions. |
+| "Small-data runtimes confirm tight formulas." | Finite experiments do not prove asymptotics. | Use sums, induction, and bound checks. |
+| "Time complexity lets us ignore memory." | Deep recursion overflows stack; temporary arrays consume RAM. | Analyze peak memory separately. |
+| "`n` is always the passed integer value." | For large numbers, input size may be bit count. | State size metric clearly. |
 
-## 19. Bài tập vận dụng có hướng dẫn đáp án
+## 19. Applied Exercises with Guided Answers
 
-### Bài 1 — Một lời gọi giảm 1
+### Exercise 1 — One Call Decreasing by 1
 
-**Đề:** `T(0)=3` và `T(n)=T(n-1)+4` với `n≥1`. Tìm biểu thức chính xác và bậc tiệm cận.
+**Prompt:** `T(0)=3` and `T(n)=T(n-1)+4` for `n≥1`. Find the exact expression and asymptotic order.
 
-**Đáp án:** Khai triển `T(n)=3+4n`, nên `T(n)=Θ(n)`.
+**Answer:** Expanding gives `T(n)=3+4n`, so `T(n)=Θ(n)`.
 
-### Bài 2 — Tổng theo cấp số cộng
+### Exercise 2 — Arithmetic Series Sum
 
-**Đề:** `T(0)=1`, `T(n)=T(n-1)+2n`. Tính `T(n)`.
+**Prompt:** `T(0)=1`, `T(n)=T(n-1)+2n`. Compute `T(n)`.
 
-**Đáp án:**
+**Answer:**
 
 ```text
 T(n)=1+2(1+2+...+n)
@@ -836,17 +836,17 @@ T(n)=1+2(1+2+...+n)
     =Θ(n²).
 ```
 
-### Bài 3 — Giảm còn một nửa
+### Exercise 3 — Halving
 
-**Đề:** `T(1)=1`, `T(n)=T(n/2)+1` với n là lũy thừa của 2. Tìm T(n).
+**Prompt:** `T(1)=1`, `T(n)=T(n/2)+1` where n is a power of 2. Find T(n).
 
-**Đáp án:** `T(n)=1+log₂n`, nên `Θ(log n)`.
+**Answer:** `T(n)=1+log₂n`, hence `Θ(log n)`.
 
-### Bài 4 — Một nửa nhưng quét lại
+### Exercise 4 — One Half Yet Rescanning
 
-**Đề:** `T(1)=1`, `T(n)=T(n/2)+n` với n là lũy thừa của 2. Tìm biểu thức chính xác.
+**Prompt:** `T(1)=1`, `T(n)=T(n/2)+n` where n is a power of 2. Find the exact expression.
 
-**Đáp án:**
+**Answer:**
 
 ```text
 T(n)=n+n/2+n/4+...+2+1
@@ -854,80 +854,80 @@ T(n)=n+n/2+n/4+...+2+1
     =Θ(n).
 ```
 
-Với n=1, công thức cho 1 như điều kiện cơ sở.
+For n=1, the formula yields 1 matching the base condition.
 
-### Bài 5 — Hai nửa và công việc tuyến tính
+### Exercise 5 — Two Halves and Linear Work
 
-**Đề:** Cho `T(1)=1`, `T(n)=2T(n/2)+n`, n=2^k. Tìm T(n).
+**Prompt:** Given `T(1)=1`, `T(n)=2T(n/2)+n`, n=2^k. Find T(n).
 
-**Đáp án:** Có `log₂n` tầng nội bộ, mỗi tầng tốn n; các lá góp n. Vì vậy `T(n)=n log₂n+n=Θ(n log n)`.
+**Answer:** There are `log₂n` internal levels, each costing n; leaves contribute n. Hence `T(n)=n log₂n+n=Θ(n log n)`.
 
-### Bài 6 — Hai nửa và công việc hằng số
+### Exercise 6 — Two Halves and Constant Work
 
-**Đề:** `T(1)=1`, `T(n)=2T(n/2)+1`, n=2^k. Tìm T(n).
+**Prompt:** `T(1)=1`, `T(n)=2T(n/2)+1`, n=2^k. Find T(n).
 
-**Đáp án:** Cây là nhị phân đầy đủ với n lá và n−1 nút trong; mỗi nút tốn 1. Tổng `T(n)=2n−1=Θ(n)`.
+**Answer:** The tree is a full binary tree with n leaves and n−1 internal nodes; each node costs 1. Total `T(n)=2n−1=Θ(n)`.
 
-### Bài 7 — Hai lời gọi giảm một
+### Exercise 7 — Two Calls Decreasing by One
 
-**Đề:** `T(0)=0`, `T(n)=2T(n-1)+1`. Tìm T(n).
+**Prompt:** `T(0)=0`, `T(n)=2T(n-1)+1`. Find T(n).
 
-**Đáp án:** `T(n)=2^n−1=Θ(2^n)` khi `n≥1`. Đây là truy hồi về số bước của Tháp Hà Nội.
+**Answer:** `T(n)=2^n−1=Θ(2^n)` for `n≥1`. This is the recurrence for Tower of Hanoi steps.
 
-### Bài 8 — Nhận diện chi phí của lát cắt
+### Exercise 8 — Identifying Slice Cost
 
-**Đề:** Một hàm tìm kiếm chọn một nửa mảng rồi gọi `rec(a[:mid])` trong Python. Có thể coi việc tạo `a[:mid]` là `Θ(1)` không?
+**Prompt:** A search function chooses half an array and calls `rec(a[:mid])` in Python. Can creating `a[:mid]` be treated as `Θ(1)`?
 
-**Đáp án:** Không. Lát cắt tạo danh sách mới có số phần tử tỷ lệ với kích thước nửa đang giữ, tốn `Θ(n)` ở mức xét khi nửa dài xấp xỉ n/2. Nếu các mức đều tiếp tục trên một nửa, truy hồi thời gian có dạng `T(n)=T(n/2)+Θ(n)=Θ(n)`, khác phiên bản chỉ số `Θ(log n)`.
+**Answer:** No. Slicing creates a new list with elements proportional to the retained half's size, costing `Θ(n)` at the examined level when the half is roughly n/2 long. If all levels continue down one half, time recurrence has the form `T(n)=T(n/2)+Θ(n)=Θ(n)`, unlike the index-based `Θ(log n)` version.
 
-### Bài 9 — Trường hợp tốt nhất và xấu nhất
+### Exercise 9 — Best Case and Worst Case
 
-**Đề:** Binary search trả ngay khi phần tử ở vị trí giữa bằng target. Thời gian tốt nhất và xấu nhất là gì?
+**Prompt:** Binary search returns immediately when the middle element equals `target`. What are best-case and worst-case times?
 
-**Đáp án:** Tốt nhất `Θ(1)`. Xấu nhất `Θ(log(n+1))` khi phải thu hẹp nhiều lần tới khoảng rỗng hoặc phần tử cuối cùng được xét.
+**Answer:** Best case `Θ(1)`. Worst case `Θ(log(n+1))` when narrowing repeatedly to an empty interval or the final element checked.
 
-### Bài 10 — Master theorem
+### Exercise 10 — Master Theorem
 
-**Đề:** Dùng Master theorem cho `T(n)=4T(n/2)+n` với n là lũy thừa của 2.
+**Prompt:** Apply the Master theorem to `T(n)=4T(n/2)+n` where n is a power of 2.
 
-**Đáp án:** `a=4`, `b=2`, `log₂4=2`. Công việc ngoài đệ quy `f(n)=n=O(n^(2-1))` nhỏ hơn `n²` theo đa thức. Trường hợp thứ nhất: `T(n)=Θ(n²)`.
+**Answer:** `a=4`, `b=2`, `log₂4=2`. Non-recursive work `f(n)=n=O(n^(2-1))` is polynomially smaller than `n²`. First case: `T(n)=Θ(n²)`.
 
-### Bài 11 — Truy hồi nào không khớp Master cơ bản?
+### Exercise 11 — Which Recurrence Does Not Fit Basic Master?
 
-**Đề:** Trong hai truy hồi `T(n)=3T(n/3)+n` và `T(n)=T(n-1)+T(n-2)+1`, dạng nào áp dụng trực tiếp Master theorem ba trường hợp cơ bản?
+**Prompt:** Between `T(n)=3T(n/3)+n` and `T(n)=T(n-1)+T(n-2)+1`, which applies the basic three-case Master theorem directly?
 
-**Đáp án:** Truy hồi thứ nhất có `a=3,b=3,f(n)=n`, `log₃3=1`, nên `T(n)=Θ(n log n)`. Truy hồi Fibonacci có hai kích thước `n-1,n-2`, không thuộc dạng yêu cầu.
+**Answer:** The first recurrence has `a=3,b=3,f(n)=n`, `log₃3=1`, so `T(n)=Θ(n log n)`. The Fibonacci recurrence has two sizes `n-1,n-2`, not fitting the required form.
 
-### Bài 12 — Phân tích bộ nhớ
+### Exercise 12 — Space Analysis
 
-**Đề:** Một thuật toán có truy hồi thời gian `T(n)=2T(n/2)+Θ(1)`, với hai lời gọi được thực hiện tuần tự, mỗi khung dùng `Θ(1)` bộ nhớ và không giữ mảng tạm. Độ sâu stack và bộ nhớ phụ là bao nhiêu?
+**Prompt:** An algorithm has time recurrence `T(n)=2T(n/2)+Θ(1)`, with the two calls running sequentially, each frame using `Θ(1)` memory and retaining no temporary arrays. What are stack depth and auxiliary space?
 
-**Đáp án:** Độ sâu `Θ(log n)` khi `n≥2`, bộ nhớ phụ `Θ(log n)`. Tổng thời gian `Θ(n)` không có nghĩa ngăn xếp phải lưu n lời gọi đồng thời.
+**Answer:** Depth `Θ(log n)` for `n≥2`, auxiliary space `Θ(log n)`. Total time `Θ(n)` does not mean the stack must hold n calls simultaneously.
 
-### Bài 13 — Bài toán tình huống
+### Exercise 13 — Scenario Problem
 
-**Đề:** Một báo cáo học tập đệ quy chia hai nhóm, gọi tính tổng cho từng nhóm rồi **duyệt lại tất cả bản ghi** của nhóm hiện tại để tạo danh sách xuất. Lập truy hồi theo n, giả sử mỗi bước duyệt `Θ(n)`, hai nhóm có kích thước gần n/2.
+**Prompt:** A recursive learning report splits into two groups, calls sum on each group, and then **re-scans all records** of the current group to build an output list. Formulate the recurrence in n, assuming each scan takes `Θ(n)` and the two groups have size roughly n/2.
 
-**Đáp án:** `T(n)=T(⌊n/2⌋)+T(⌈n/2⌉)+Θ(n)`, nên `Θ(n log n)`. Nếu không cần duyệt lại bản ghi mà chỉ cộng hai tổng con trong `Θ(1)`, thời gian có thể còn `Θ(n)`.
+**Answer:** `T(n)=T(⌊n/2⌋)+T(⌈n/2⌉)+Θ(n)`, hence `Θ(n log n)`. Without re-scanning records and merely adding two subtotals in `Θ(1)`, time can drop to `Θ(n)`.
 
-## 20. Checklist thực hành khi đọc một hàm đệ quy
+## 20. Practical Checklist When Reading a Recursive Function
 
-1. **Xác định n.** Đó là số phần tử, độ dài chuỗi, số bit hay một đại lượng khác?
-2. **Nêu mô hình chi phí.** Phép so sánh, cộng, cắt lát, cấp phát, I/O được tính ra sao?
-3. **Xác định phạm vi.** Đang xét worst-case, best-case, average-case hay kỳ vọng?
-4. **Ghi trường hợp cơ sở.** `T(0)` hoặc `T(1)` bằng bậc gì? Có nhiều cơ sở không?
-5. **Đếm lời gọi con.** Mỗi nhánh điều kiện có thể chạy bao nhiêu lời gọi?
-6. **Tính kích thước con.** `n-1`, `n/2` hay không đều?
-7. **Tính công việc tại nút.** Vòng lặp, trộn, sao chép, tạo chuỗi, truy vấn mạng?
-8. **Lập phương trình.** Không quên `f(n)` hoặc đếm lặp công việc.
-9. **Chọn cách giải.** Khai triển, cây đệ quy, quy nạp cận hoặc Master nếu đúng điều kiện.
-10. **Kiểm tra làm tròn.** `⌊n/2⌋` và `⌈n/2⌉` có làm mất trường hợp cơ sở không?
-11. **Phân tích bộ nhớ riêng.** Độ sâu và dữ liệu tạm sống cùng lúc.
-12. **Đối chiếu với mã thực.** Python slicing, số nguyên lớn, I/O và chia sẻ trạng thái có làm lệch mô hình?
+1. **Identify n.** Is it element count, string length, bit count, or another quantity?
+2. **State the cost model.** How are comparisons, additions, slicing, allocations, and I/O counted?
+3. **Define scope.** Analyzing worst-case, best-case, average-case, or expected?
+4. **Record base cases.** What order are `T(0)` or `T(1)`? Are there multiple base cases?
+5. **Count subcalls.** How many subcalls can each conditional branch run?
+6. **Compute subproblem sizes.** `n-1`, `n/2`, or uneven?
+7. **Compute work at the node.** Loops, merging, copying, string building, network queries?
+8. **Write the equation.** Do not omit `f(n)` or double-count work.
+9. **Pick a solving method.** Expansion, recursion tree, bound induction, or Master if conditions hold.
+10. **Check rounding.** Do `⌊n/2⌋` and `⌈n/2⌉` miss any base cases?
+11. **Analyze memory separately.** Depth and temporary data alive simultaneously.
+12. **Cross-check with actual code.** Do Python slicing, large integers, I/O, and shared state skew the model?
 
-### Bảng công thức nhanh
+### Quick Formula Table
 
-| Dạng truy hồi cơ bản | Kết quả dưới giả định thông thường |
+| Basic recurrence form | Result under ordinary assumptions |
 | --- | --- |
 | `T(n)=T(n-1)+Θ(1)` | `Θ(n)` |
 | `T(n)=T(n-1)+Θ(n)` | `Θ(n²)` |
@@ -937,14 +937,14 @@ Với n=1, công thức cho 1 như điều kiện cơ sở.
 | `T(n)=2T(n/2)+Θ(n)` | `Θ(n log n)` |
 | `T(n)=4T(n/2)+Θ(n)` | `Θ(n²)` |
 | `T(n)=2T(n-1)+Θ(1)` | `Θ(2^n)` |
-| `T(n)=T(n-1)+T(n-2)+Θ(1)` | `Θ(φ^n)` với `φ≈1,618` |
+| `T(n)=T(n-1)+T(n-2)+Θ(1)` | `Θ(φ^n)` with `φ≈1.618` |
 
-Trong bảng, các hàm có **điều kiện cơ sở chi phí hằng số**, n giảm hợp lệ đến cơ sở, các chi phí `Θ` là dương và các công thức chia theo n/2 được hiểu trên các kích thước phù hợp (hoặc có làm tròn không đổi bậc). Các kết luận là về **thời gian trong mô hình đơn vị chi phí**, không mặc định bao gồm bit-complexity hay I/O.
+In the table, functions have **constant-cost base cases**, n decreases validly to base cases, `Θ` costs are positive, and `n/2` splits are understood over suitable sizes (or with order-preserving rounding). Conclusions concern **time in the unit-cost model**, not implicitly including bit-complexity or I/O.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Phương trình truy hồi cho phép chuyển mã đệ quy thành một mô hình chi phí có thể tính toán: **tổng thời gian của lời gọi hiện tại bằng chi phí các lời gọi con cộng công việc ngoài đệ quy**. Muốn lập đúng truy hồi, phải biết kích thước từng bài toán con, số lần gọi, công việc tại mỗi mức và trường hợp cơ sở.
+Recurrence equations turn recursive code into a calculable cost model: **total time of the current call equals the cost of subcalls plus work outside recursion**. To formulate a recurrence accurately, you must know subproblem sizes, call counts, work at each level, and base cases.
 
-Khai triển cho thấy `T(n-1)+Θ(1)` thường là tuyến tính, trong khi `T(n-1)+Θ(n)` là bậc hai. Cây đệ quy giải thích vì sao `2T(n/2)+Θ(n)` cho `Θ(n log n)`, còn `2T(n-1)+Θ(1)` tăng theo hàm mũ. Phép chia đôi không tự bảo đảm tính lôgarit: nếu còn **quét hoặc sao chép tuyến tính** ở từng mức, `T(n/2)+Θ(n)` vẫn là `Θ(n)`.
+Expansion shows `T(n-1)+Θ(1)` is typically linear, whereas `T(n-1)+Θ(n)` is quadratic. Recursion trees explain why `2T(n/2)+Θ(n)` gives `Θ(n log n)`, while `2T(n-1)+Θ(1)` grows exponentially. Halving alone does not guarantee logarithmic time: if **linear scanning or copying** occurs at each level, `T(n/2)+Θ(n)` remains `Θ(n)`.
 
-Trong khoa học máy tính thực hành, **phân tích thời gian, bộ nhớ và tính đúng chương trình phải đi cùng nhau nhưng không được đánh đồng**. Một truy hồi hợp lý có thể trở nên sai nếu bỏ qua chi phí lát cắt, dùng sai mô hình số học, nhầm kích thước đầu vào hay giả định các lời gọi đồng thời không tồn tại. Khi hiểu rõ các giả định, người học có thể tự đánh giá thuật toán đệ quy và đưa ra lựa chọn kỹ thuật phù hợp cho xử lý dữ liệu, mạng, hệ điều hành và cơ sở dữ liệu.
+In practical computer science, **time analysis, space analysis, and program correctness must go together without being conflated**. A plausible recurrence can become wrong if slicing costs are ignored, the wrong arithmetic model is used, input size is misidentified, or nonexistent concurrent calls are assumed. Once assumptions are understood, learners can evaluate recursive algorithms independently and make sound engineering choices for data processing, networking, operating systems, and databases.

@@ -1,36 +1,36 @@
-# Payment confirmation trust — Tin cậy xác nhận thanh toán đúng cách
+# Payment confirmation trust
 
-Một trang trình duyệt hiển thị “thanh toán thành công” không phải bằng chứng rằng đơn hàng đã được trả tiền. Ngay cả một webhook có chữ ký hợp lệ cũng chưa đủ để kết luận: giao dịch có thể thuộc tài khoản nhận tiền khác, môi trường thử nghiệm, một revision cũ hoặc mới chỉ được authorization.
+A browser page displaying "payment succeeded" is not proof that an order has been paid. Even a webhook with a valid signature is not enough to conclude payment: the transaction could belong to a different receiving account, a test environment, an old revision, or merely an authorization.
 
-Trong chương **Payment Rules**, tin cậy xác nhận thanh toán là quá trình biến một thông báo bên ngoài thành một quyết định nghiệp vụ có căn cứ. Backend cần xác minh nguồn, hiểu đúng ý nghĩa trạng thái, ràng buộc bằng chứng với đối tượng nội bộ và cập nhật dữ liệu theo bất biến. Nếu bỏ qua một mắt xích, người tấn công có thể mở quyền giao hàng bằng một xác nhận không chứng minh nghĩa vụ thanh toán tương ứng.
+In the **Payment Rules** chapter, payment confirmation trust is the process of turning an external notification into a well-founded business decision. The backend must verify the origin, interpret state semantics accurately, bind evidence to internal objects, and update data according to invariants. If one link is skipped, an attacker can unlock fulfillment using a confirmation that does not prove the corresponding payment obligation.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt tuyên bố từ client, thông báo nhà cung cấp và bằng chứng đủ để công nhận thanh toán.
-- Xác định những thuộc tính phải khớp giữa bằng chứng bên ngoài và payment attempt nội bộ.
-- Thiết kế luồng webhook, tra cứu server-to-server và đối soát cùng giữ một chính sách xác nhận.
-- Ngăn phát lại, xử lý lặp, đảo thứ tự sự kiện và áp kết quả cũ lên đơn mới.
-- Kiểm thử các cách lạm dụng niềm tin trong callback thay vì chỉ kiểm tra chữ ký đúng hay sai.
+- Distinguish client claims, provider notifications, and evidence sufficient to recognize payment.
+- Identify the attributes that must match between external evidence and an internal payment attempt.
+- Design webhooks, server-to-server lookups, and reconciliation to uphold the same confirmation policy.
+- Prevent replays, duplicate processing, out-of-order events, and applying old outcomes to new orders.
+- Test ways trust in callbacks can be abused rather than checking only whether signatures pass or fail.
 
-Ví dụ chính dùng đơn hàng trả trước trong môi trường production, có một snapshot khoản phải thu và một payment attempt thanh toán toàn bộ snapshot. “Đã trả” trong ví dụ yêu cầu bằng chứng capture phù hợp với hợp đồng tích hợp; authorization hoặc hoàn tất bước xác thực khách hàng chưa đủ.
+The primary example uses a prepaid order in a production environment with one payable snapshot and one payment attempt paying the entire snapshot. "Paid" in the example requires capture evidence conforming to the integration contract; authorization or completing customer authentication alone is not enough.
 
-Nếu hệ thống cho phép giao hàng sau authorization, nhận tiền khi giao, đặt cọc hoặc nhiều khoản thanh toán, phải định nghĩa trạng thái và điều kiện riêng. Không lấy một trạng thái “success” chung để thay cho tất cả mô hình.
+If a system allows shipping after authorization, cash on delivery, deposits, or multiple payments, separate states and conditions must be defined. Never use one generic "success" state to stand in for every model.
 
-## 2. Từ tuyên bố đến bằng chứng và quyết định
+## 2. From claim to evidence and decision
 
-### 2.1. Ba tầng cần tách biệt
+### 2.1. Three layers to keep distinct
 
-1. **Tuyên bố**: một bên nói giao dịch đã thành công.
-2. **Bằng chứng được chấp nhận**: hệ thống xác minh được nguồn, đối tượng và ý nghĩa của thông tin theo cơ chế tích hợp.
-3. **Quyết định nghiệp vụ**: bằng chứng đáp ứng điều kiện để cập nhật đúng nghĩa vụ, đúng revision và mở hành động tiếp theo.
+1. **Claim**: a party says the transaction succeeded.
+2. **Accepted evidence**: the system verifies the origin, target object, and meaning of the information per the integration mechanism.
+3. **Business decision**: the evidence meets the conditions to update the right obligation, right revision, and trigger downstream actions.
 
-Một browser callback có thể là tuyên bố hữu ích cho trải nghiệm người dùng. Một webhook đã xác minh có thể là bằng chứng có giá trị. Việc đánh dấu đơn đã trả vẫn cần quyết định nghiệp vụ dựa trên nội dung và trạng thái nội bộ.
+A browser callback can be a useful claim for user experience. A verified webhook can be valuable evidence. Marking an order paid still requires a business decision based on internal contents and state.
 
-Không biến một cờ `verified = true` do request gửi vào thành tầng bằng chứng.
+Never turn a request-supplied `verified = true` flag into the evidence layer.
 
-### 2.2. Ví dụ endpoint bị khai thác
+### 2.2. Example of an exploitable endpoint
 
 ```http
 POST /orders/ord_701/payment-confirmation
@@ -44,9 +44,9 @@ Content-Type: application/json
 }
 ```
 
-Nếu backend kiểm tra người dùng sở hữu đơn rồi lưu `paid = true`, chính người mua có thể tự xác nhận một giao dịch chưa xảy ra. Quyền thao tác với đơn không bao gồm quyền tự tạo ra sự thật về khoản tiền đã thu.
+If the backend checks that the user owns the order and saves `paid = true`, the buyer themselves can confirm a transaction that never occurred. Permission to act on an order does not include permission to fabricate facts about collected funds.
 
-Một endpoint do client gọi có thể yêu cầu backend **kiểm tra lại** attempt đã biết. Nó không được để client quyết định kết quả:
+A client-called endpoint may ask the backend to **re-check** an already known attempt. It must not let the client dictate the outcome:
 
 ```http
 POST /orders/ord_701/payment-attempts/attempt_29/refresh
@@ -55,81 +55,81 @@ Content-Type: application/json
 {}
 ```
 
-Backend kiểm tra quyền với đơn và attempt, sau đó dùng thông tin đã lưu để tra cứu qua kênh server-to-server. Không lấy một payment ID tùy ý của client rồi gán kết quả cho đơn đang mở.
+The backend checks permissions on the order and attempt, then uses stored details to query over a server-to-server channel. Never take an arbitrary payment ID from the client and assign its outcome to an open order.
 
-## 3. Đánh giá các nguồn xác nhận
+## 3. Evaluating confirmation sources
 
-| Nguồn | Có thể cho biết điều gì? | Điều kiện và giới hạn |
+| Source | What can it indicate? | Conditions and limitations |
 | --- | --- | --- |
-| Query string trên return URL | Trình duyệt được chuyển về với một số tham số | Người dùng có thể tự mở URL; không dùng trực tiếp để công nhận đã trả |
-| Callback JavaScript hoặc mobile SDK | Kết quả mà ứng dụng phía client quan sát được | Cần backend xác minh theo hợp đồng; callback không tự cấp quyền cập nhật sổ thanh toán |
-| Webhook đã xác minh | Nhà cung cấp phát một sự kiện cụ thể | Phải kiểm tra account, môi trường, đối tượng, ngữ nghĩa trạng thái và chống lặp |
-| Tra cứu API server-to-server | Trạng thái của đối tượng tại nhà cung cấp | Dùng endpoint, thông tin xác thực và payment reference đã được hệ thống kiểm soát |
-| File hoặc bản ghi đối soát | Thông tin tài chính từ một nguồn đã nhập | Cần xác thực nguồn và ánh xạ từng giao dịch; không suy ra chỉ từ tổng tiền cuối ngày |
-| Ảnh chụp chuyển khoản hoặc thông báo do khách tải lên | Khách cung cấp một tài liệu để đề nghị kiểm tra | Không phải xác nhận có thẩm quyền rằng tài khoản bên bán đã nhận đúng tiền |
+| Query string on return URL | Browser was redirected back with some parameters | Users can open the URL directly; never use directly to recognize paid |
+| JavaScript or mobile SDK callback | Outcome observed by client-side app | Requires backend verification per contract; callbacks do not grant ledger-update authority |
+| Verified webhook | Provider emitted a specific event | Must check account, environment, target object, state semantics, and deduplication |
+| Server-to-server API lookup | State of the object at the provider | Uses endpoints, credentials, and payment references controlled by the system |
+| Reconciliation file or record | Financial data from an imported source | Requires source verification and per-transaction mapping; never infer from end-of-day totals alone |
+| Transfer screenshot or customer-uploaded notice | Customer provides a document requesting inspection | Not authoritative confirmation that the merchant account received the right funds |
 
-TLS trên một endpoint webhook bảo vệ kết nối theo cách cấu hình, nhưng một endpoint HTTPS công khai không tự chứng minh người gửi request là nhà cung cấp. Danh sách IP có thể là lớp bổ sung theo tích hợp; không thay thế cơ chế xác minh nguồn phù hợp.
+TLS on a webhook endpoint protects the connection as configured, but a public HTTPS endpoint does not prove the caller is the provider. IP allowlists can be an additional layer per integration; they do not replace proper origin verification mechanisms.
 
-Một đường dẫn thanh toán hoặc mã QR được ký có thể chứng minh chỉ dẫn thanh toán do hệ thống phát hành. Nó không tự chứng minh người mua đã thực hiện chỉ dẫn đó.
+A signed payment link or QR code can prove the payment instruction was issued by the system. It does not prove the buyer executed that instruction.
 
-## 4. Những bất biến phải đúng trước khi công nhận
+## 4. Invariants that must hold before recognition
 
-### 4.1. Bằng chứng thuộc đúng giao dịch đã dự kiến
+### 4.1. Evidence belongs to the exact expected transaction
 
-Bằng chứng dùng để xác nhận cần ràng buộc với ít nhất các chiều sau, theo mô hình tích hợp:
+Evidence used for confirmation must bind to at least the following dimensions, per the integration model:
 
 ```text
 provider
-providerAccount hoặc merchantAccount
+providerAccount or merchantAccount
 environment
 providerPaymentReference
-paymentAttempt nội bộ
-order và payment snapshot/revision liên quan
-amount, currency và loại nghiệp vụ đã được xác nhận
+internal paymentAttempt
+associated order and payment snapshot/revision
+confirmed amount, currency, and operation type
 ```
 
-Tenant và revision có thể không xuất hiện trong dữ liệu nhà cung cấp. Khi đó chúng được xác định từ liên kết nội bộ đã tạo ở phía máy chủ giữa attempt và đối tượng thanh toán bên ngoài.
+Tenant and revision may not appear in provider data. In that case, they are resolved from the server-created internal link between the attempt and the external payment object.
 
-Không mặc định metadata chứa `tenantId` hay `orderId` là bằng chứng độc lập. Nhà cung cấp có thể ký một sự kiện chứa chính metadata mà ứng dụng trước đó cho client tự nhập. Chữ ký chứng minh thông điệp đến từ nhà cung cấp theo cơ chế tích hợp, không làm cho mọi dữ kiện gốc trở nên đúng về nghiệp vụ.
+Do not assume metadata containing `tenantId` or `orderId` is independent evidence. A provider can sign an event containing metadata that the application previously allowed a client to input. A signature proves the message came from the provider under the integration mechanism, not that every underlying datum is business-valid.
 
-### 4.2. Bằng chứng có đúng ý nghĩa cần thiết
+### 4.2. Evidence has the exact required meaning
 
-Trong ví dụ trả trước:
+In the prepaid example:
 
 ```text
-capture đã được xác nhận
-AND số tiền đã capture đáp ứng snapshot
-AND tiền tệ khớp
-AND tài khoản nhận tiền và môi trường khớp
-AND payment reference thuộc attempt dự kiến
+capture is confirmed
+AND captured amount satisfies snapshot
+AND currency matches
+AND receiving account and environment match
+AND payment reference belongs to the expected attempt
 ```
 
-Một sự kiện “authentication completed”, “checkout completed”, “request accepted” hoặc “authorized” không tự tương đương với capture. Adapter phải diễn giải tên và cấu trúc trạng thái theo hợp đồng cụ thể, không chỉ tìm chuỗi “success”.
+An "authentication completed," "checkout completed," "request accepted," or "authorized" event is not automatically equivalent to capture. The adapter must interpret state names and structures per the concrete contract rather than scanning for the string "success."
 
-Capture cũng không có nghĩa khoản tiền không thể có refund hoặc tranh chấp về sau. “Đã trả” là trạng thái có ngữ nghĩa trong vòng đời nghiệp vụ, không phải lời bảo đảm rằng mọi rủi ro tài chính đã kết thúc.
+Capture also does not mean the funds can never face refunds or disputes later. "Paid" is a semantic state in the business lifecycle, not a guarantee that all financial risk has ended.
 
-### 4.3. Quyết định chỉ áp lên phạm vi thích hợp
+### 4.3. Decisions apply only to the appropriate scope
 
-- Bằng chứng cho attempt A không thanh toán thay attempt B chỉ vì cùng một người mua.
-- Kết quả của snapshot revision 8 không tự thanh toán cho revision 9.
-- Bằng chứng thử nghiệm không được cập nhật đơn production.
-- Kết quả dưới merchant account A không được dùng cho nghĩa vụ yêu cầu tiền về account B.
-- Một giao dịch tài chính không được công nhận nhiều lần vì nhận nhiều thông báo.
+- Evidence for attempt A does not pay for attempt B merely because the buyer is the same.
+- Outcomes for snapshot revision 8 do not automatically pay for revision 9.
+- Test evidence must never update production orders.
+- Outcomes under merchant account A must not be used for obligations requiring funds to go to account B.
+- One financial transaction must not be recognized multiple times because multiple notifications arrived.
 
-Nếu phát hiện tiền đã thu nhưng không thể gán đúng vào nghĩa vụ hiện tại, phải giữ bằng chứng và đưa vào đối soát. Không tự gán vào một đơn “gần giống” theo email hoặc số tiền.
+If funds are found to have been collected but cannot be matched cleanly to a current obligation, preserve the evidence and route it to reconciliation. Never auto-assign to a "similar-looking" order by email or amount.
 
-## 5. Tạo chuỗi liên kết tin cậy từ lúc khởi tạo
+## 5. Build the chain of trust from initiation
 
-Một luồng xác nhận vững bắt đầu trước webhook:
+A solid confirmation flow begins before the webhook:
 
-1. Backend xác định order, snapshot và quyền thanh toán.
-2. Backend tạo attempt cùng định danh thao tác ổn định.
-3. Request ra nhà cung cấp dùng account và môi trường từ cấu hình được kiểm soát.
-4. Hệ thống lưu liên kết tới đối tượng bên ngoài trong phạm vi provider/account/environment.
-5. Mọi webhook hoặc tra cứu sau đó đi qua liên kết này.
-6. Quyết định công nhận được gắn lại với snapshot gốc.
+1. Backend determines order, snapshot, and payment permissions.
+2. Backend creates the attempt along with a stable operation identifier.
+3. Outgoing provider requests use account and environment from controlled configuration.
+4. System persists the link to the external object within the provider/account/environment scope.
+5. All subsequent webhooks or lookups traverse this link.
+6. Recognition decisions bind back to the original snapshot.
 
-Mô hình dữ liệu khái niệm:
+Conceptual data model:
 
 ```text
 PaymentAttempt
@@ -155,93 +155,93 @@ OutboxEvent
   event_id, aggregate_id, aggregate_version, event_type, payload
 ```
 
-Dữ liệu bằng chứng và lịch sử giúp giải thích vì sao một trạng thái được công nhận, thay vì chỉ có một cột boolean không biết xuất phát từ đâu.
+Evidence and history records explain why a state was recognized, rather than having only a boolean column of unknown origin.
 
-Nếu việc tạo đối tượng tại nhà cung cấp timeout, đối tượng có thể đã được tạo. Cần tra cứu hoặc retry bằng định danh ổn định theo hợp đồng tích hợp, rồi hoàn thiện liên kết. Không nhận payment ID do client tự khai làm lối tắt để “sửa” attempt chưa biết kết quả.
+If creating the provider object times out, the object may have been created. Query or retry using the stable identifier per the integration contract, then complete the link. Never take a client-declared payment ID as a shortcut to "fix" an attempt with an unknown outcome.
 
-Liên kết provider payment reference không được tùy ý thay bằng một request cập nhật thông thường. Nếu cần sửa sai, dùng quy trình có thẩm quyền và dấu vết.
+The provider payment reference link must not be arbitrarily replaced via a normal update request. If remediation is needed, use an authorized workflow with an audit trail.
 
-## 6. Xác minh webhook mà không tạo đường vòng
+## 6. Verify webhooks without creating bypasses
 
-### 6.1. Giữ đúng dữ liệu được cơ chế xác minh yêu cầu
+### 6.1. Preserve the exact data required by the verification mechanism
 
-Nếu cơ chế chữ ký ký trên raw body, phải xác minh trên đúng chuỗi byte theo hợp đồng. Parse rồi serialize lại JSON có thể đổi khoảng trắng, thứ tự trường hoặc cách biểu diễn và làm chữ ký không còn khớp.
+If the signature scheme signs the raw body, verify against the exact byte sequence per contract. Parsing and re-serializing JSON can alter whitespace, field ordering, or representations and break signature matching.
 
-Những quyết định về encoding, header, thuật toán, timestamp và key phải nằm trong adapter của tích hợp. Không tự phát minh một thuật toán xác minh chung áp cho mọi nhà cung cấp.
+Decisions regarding encoding, headers, algorithms, timestamps, and keys belong in the integration's adapter. Do not invent a single generic verification algorithm applied across all providers.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
-raw body + headers + endpoint context được cấu hình
-    → adapter xác minh nguồn và nội dung
-    → event đã parse theo lược đồ hỗ trợ
-    → inbox bền vững
-    → đối chiếu attempt và nghĩa vụ
-    → quyết định nghiệp vụ
+raw body + headers + configured endpoint context
+    → adapter verifies origin and content
+    → event parsed per supported schema
+    → durable inbox
+    → match attempt and obligation
+    → business decision
 ```
 
-Payload không xác minh được không được thay đổi trạng thái thanh toán. Không thêm nhánh “nếu chữ ký lỗi thì vẫn tin status để tránh mất đơn”.
+Unverified payloads must never alter payment state. Never add a branch saying "if signature fails, trust status anyway to avoid losing orders."
 
-### 6.2. Cấu hình xác minh cũng là ranh giới tin cậy
+### 6.2. Verification configuration is also a trust boundary
 
-Secret hoặc khóa dùng để xác minh phải lấy từ cấu hình được phép. Nếu thông báo có key ID, nó chỉ được dùng để chọn trong tập khóa được tin cậy phù hợp; không tự tải khóa từ một URL tùy ý trong payload.
+Secrets or keys used for verification must come from authorized configuration. If a notification includes a key ID, use it only to select from the appropriate trusted key set; never fetch keys dynamically from an arbitrary URL inside the payload.
 
-Cần tách account, endpoint và môi trường theo mô hình tích hợp. Xác minh được bằng secret sandbox không đủ cho production. Khi xoay khóa, thời gian chấp nhận khóa cũ và cách chọn khóa phải rõ ràng, không tắt kiểm tra như một bước chuyển tiếp mặc định.
+Separate accounts, endpoints, and environments per the integration model. Verifying with a sandbox secret is insufficient for production. During key rotation, the acceptance window for old keys and key-selection rules must be explicit; never disable checks as a default transition step.
 
-Không tin header `X-Signature-Verified: true` từ Internet. Nếu một gateway nội bộ thực hiện xác minh thay ứng dụng, cần bảo vệ đường truyền nội bộ, loại bỏ header giả từ ngoài và ngăn đường truy cập bỏ qua gateway.
+Never trust `X-Signature-Verified: true` headers from the Internet. If an internal gateway verifies on behalf of the application, protect the internal channel, strip forged external headers, and block traffic bypassing the gateway.
 
-### 6.3. Timestamp và chống phát lại
+### 6.3. Timestamps and replay protection
 
-Cần phân biệt:
+Distinguish:
 
-- Thời điểm nghiệp vụ xảy ra.
-- Thời điểm nhà cung cấp tạo event.
-- Thời điểm ký hoặc gửi một lần delivery.
-- Thời điểm backend nhận request.
+- When the business event occurred.
+- When the provider created the event.
+- When a specific delivery was signed or sent.
+- When the backend received the request.
 
-Một giao dịch cũ được gửi lại hợp lệ không nhất thiết có timestamp giao dịch mới. Ngược lại, chữ ký còn nằm trong khoảng được chấp nhận không có nghĩa event chưa từng được xử lý.
+A validly redelivered old transaction does not necessarily carry a recent transaction timestamp. Conversely, a signature still within the acceptance window does not mean the event has not already been processed.
 
-Kiểm tra timestamp phải theo cơ chế của nhà cung cấp; không tự áp một khoảng ngắn lên `created_at` rồi loại mọi webhook bị trễ. Replay vẫn cần bị chặn bằng định danh event và giao dịch nghiệp vụ.
+Timestamp checks must follow the provider's mechanism; do not impose an arbitrary short window on `created_at` that drops delayed webhooks. Replays still must be blocked using event and business-transaction identifiers.
 
-Nếu một delivery không còn đáp ứng điều kiện xác minh, không dùng nó để cập nhật trực tiếp. Việc tra cứu độc lập một attempt đã biết có thể là đường khôi phục theo chính sách, với nguồn và kết quả được xác minh riêng.
+If a delivery no longer meets verification conditions, do not use it for direct updates. Independently querying a known attempt can serve as a recovery path per policy, with its own verified source and outcome.
 
-### 6.4. Chỉ ghi nhận event để xử lý sau khi xác minh
+### 6.4. Record events for processing only after verification
 
-Nếu ghi event ID vào kho chống lặp trước khi xác minh, kẻ tấn công có thể gửi ID giả để làm event thật bị coi là đã xử lý. Có thể lưu log tiếp nhận không đáng tin cậy, nhưng không để nó chiếm định danh thành công trong pipeline nghiệp vụ.
+If an event ID is inserted into the deduplication store before verification, an attacker can send a forged ID to make the real event get treated as already processed. Unverified receipts may be logged separately, but must not occupy successful identifiers in the business pipeline.
 
-Payload cần được giới hạn kích thước và parse nhất quán. Không để thành phần xác minh hiểu một giá trị còn thành phần nghiệp vụ hiểu một giá trị khác do cấu trúc mơ hồ hoặc cách xử lý trường lặp không nhất quán.
+Payloads must have size limits and consistent parsing. Never allow the verifier to interpret one value while the business processor interprets another due to ambiguous structure or inconsistent duplicate-field handling.
 
-## 7. Khi nào cần tra cứu server-to-server?
+## 7. When is a server-to-server lookup needed?
 
-Webhook đủ giàu dữ liệu và đã được xác minh có thể là bằng chứng theo hợp đồng của nhà cung cấp. Không phải mọi tích hợp đều bắt buộc gọi API thêm cho mọi event.
+A rich, verified webhook can serve as evidence under a provider's contract. Not every integration must make an extra API call for every event.
 
-Tra cứu hữu ích khi event chỉ là thông báo có thay đổi, thiếu số tiền hoặc trạng thái cần thiết, cần phân biệt dữ liệu lũy kế với phát sinh, hoặc phát hiện mâu thuẫn.
+Lookups are helpful when an event only signals a change, lacks required amounts or states, needs to distinguish cumulative from incremental data, or exposes conflicts.
 
-Request tra cứu phải dùng:
+Lookup requests must use:
 
-- Base URL và endpoint từ cấu hình được tin cậy.
-- Thông tin xác thực của đúng provider account.
-- Reference đã liên kết với attempt nội bộ.
-- Môi trường đúng với nghĩa vụ đang xử lý.
+- Base URL and endpoint from trusted configuration.
+- Credentials for the exact provider account.
+- Reference already linked to the internal attempt.
+- Environment matching the obligation being processed.
 
-Không gọi một `verificationUrl` tùy ý do client hoặc payload gửi vào. Điều đó vừa làm sai nguồn xác nhận vừa có thể biến backend thành công cụ gọi tài nguyên ngoài phạm vi.
+Never call an arbitrary `verificationUrl` sent by a client or payload. That both corrupts the confirmation source and turns the backend into a tool calling out-of-scope resources.
 
-Kết quả tra cứu có thể chưa phản ánh trạng thái mới ngay tức thì tùy tích hợp. Khi webhook và query mâu thuẫn, cần chính sách dựa trên ngữ nghĩa và mức thẩm quyền của từng nguồn; không chọn nguồn nào có chữ “success” trước để cho qua.
+Lookup results may not immediately reflect the latest state depending on the integration. When a webhook and a query conflict, apply a policy based on each source's semantics and authority level; never pick whichever source says "success" first to wave it through.
 
-Nếu đang chưa đủ bằng chứng, giữ trạng thái chờ hoặc đối soát. Việc cổng thanh toán tạm không truy cập được không phải lý do chuyển đơn sang đã trả.
+If evidence remains insufficient, keep a pending or reconciliation state. Temporary gateway unavailability is never a reason to mark an order paid.
 
-## 8. Inbox, transaction và xác nhận đã nhận webhook
+## 8. Inbox, transactions, and webhook acknowledgment
 
-### 8.1. “Đã nhận” khác “đã áp dụng”
+### 8.1. "Received" differs from "applied"
 
-Nhà cung cấp có thể gửi lại event khi không nhận được phản hồi phù hợp. Backend có hai cách tổ chức phổ biến:
+Providers may redeliver events when no appropriate response is received. Backends follow two common patterns:
 
-- Xử lý xong transaction cần thiết rồi xác nhận đã nhận.
-- Lưu event đã xác minh vào inbox bền vững, xác nhận đã nhận, rồi xử lý bất đồng bộ.
+- Complete the necessary transaction before acknowledging receipt.
+- Save the verified event to a durable inbox, acknowledge receipt, and process asynchronously.
 
-Với cách thứ hai, phản hồi nhận thành công chỉ có nghĩa hệ thống đã nhận trách nhiệm xử lý. Inbox cần retry, trạng thái xử lý và khả năng phát hiện event bị kẹt. Không trả thành công rồi chỉ giữ event trong bộ nhớ có thể mất khi tiến trình dừng.
+With the second approach, returning success only means the system accepted responsibility for processing. The inbox needs retries, processing states, and stuck-event detection. Never return success while holding the event only in volatile memory where a crash loses it.
 
-Các trạng thái inbox có thể là:
+Inbox states might be:
 
 ```text
 RECEIVED
@@ -252,119 +252,119 @@ QUARANTINED
 FAILED_RETRYABLE
 ```
 
-Tên cụ thể tùy thiết kế. Điều cốt yếu là “đã nhận event ID” không được đồng nghĩa với “đã cập nhật nghĩa vụ thành công”.
+Specific names depend on design. What is essential is that "event ID received" never equates to "obligation successfully updated."
 
-### 8.2. Phạm vi chống lặp
+### 8.2. Deduplication scope
 
-Khóa inbox có thể gồm:
+The inbox key can include:
 
 ```text
 (provider, provider_account_id, environment, event_id)
 ```
 
-Đây là chống lặp ở mức delivery/event. Một capture có thể xuất hiện trong nhiều event ID khác nhau, nên còn cần chống ghi nhận lặp ở mức nghiệp vụ tài chính:
+This is delivery/event-level deduplication. Because one capture can appear across multiple distinct event IDs, deduplication at the financial-business level is also required:
 
 ```text
 (provider, provider_account_id, environment,
  financial_operation_reference, operation_kind)
 ```
 
-Phạm vi định danh thực tế phải phù hợp với nhà cung cấp. Không coi một ID là duy nhất toàn cầu nếu hợp đồng chỉ bảo đảm trong một account.
+Actual identifier scopes must match the provider. Never treat an ID as globally unique if the contract guarantees uniqueness only within an account.
 
-Một event trả về tổng capture lũy kế không được hạch toán như một capture mới. Adapter và mô hình lưu cần phân biệt cập nhật snapshot với ghi nhận phát sinh.
+An event returning cumulative capture totals must not be booked as a new capture. Adapters and storage models must distinguish snapshot updates from incremental postings.
 
-### 8.3. Cập nhật trong cùng transaction
+### 8.3. Update within the same transaction
 
-Luồng worker xử lý inbox có thể:
+An inbox worker flow might:
 
 ```text
-1. Nhận quyền xử lý event theo cơ chế cạnh tranh của inbox.
-2. Phân giải attempt từ liên kết nội bộ.
-3. Lấy bằng chứng bổ sung nếu cần, ngoài transaction khóa dài.
-4. Bắt đầu transaction.
-5. Khóa attempt và nghĩa vụ liên quan theo thứ tự thống nhất.
-6. Đọc lại trạng thái và kiểm tra bằng chứng với snapshot.
-7. Ghi nhận nghiệp vụ tài chính chưa từng được áp dụng.
-8. Cập nhật nghĩa vụ và trạng thái revision theo chính sách.
-9. Ghi outbox cho sự kiện nghiệp vụ tiếp theo.
-10. Đánh dấu inbox đã áp dụng hoặc kết quả xử lý tương ứng.
+1. Claim event processing rights under the inbox's contention mechanism.
+2. Resolve the attempt from internal links.
+3. Fetch supplementary evidence if needed, outside long locking transactions.
+4. Begin transaction.
+5. Lock the attempt and related obligation in a consistent order.
+6. Re-read state and verify evidence against the snapshot.
+7. Record the not-yet-applied financial operation.
+8. Update the obligation and revision state per policy.
+9. Write outbox entries for downstream business events.
+10. Mark inbox applied or record the corresponding processing outcome.
 11. Commit.
 ```
 
-Nếu worker chết trước commit, retry phải có thể thực hiện lại mà không tạo tác động lặp. Không đánh dấu APPLIED trước rồi mới cập nhật đơn ở transaction khác.
+If the worker crashes before commit, retries must be able to rerun without creating duplicate effects. Never mark `APPLIED` first and update the order in a separate transaction.
 
-Nếu thông báo hợp lệ nhưng chưa tìm được attempt, có thể đưa vào vùng chờ hoặc đối soát có kiểm soát. Không chọn một đơn bất kỳ dựa trên số tiền trùng, rồi gắn giao dịch để tránh tồn đọng.
+If a valid notification arrives for which no attempt can be found yet, route it to a holding queue or controlled reconciliation. Never pick an arbitrary order with a matching amount and attach the transaction just to clear a backlog.
 
-### 8.4. Callback song song vẫn cần kiểm soát đồng thời
+### 8.4. Concurrent callbacks still require concurrency control
 
-Webhook và job đối soát có thể cùng xác nhận một giao dịch. Một lần kiểm tra “chưa ghi nhận” bằng câu SELECT thông thường chưa đủ; hai transaction có thể cùng thấy chưa có.
+A webhook and a reconciliation job can confirm the same transaction simultaneously. An ordinary `SELECT` checking "not yet recorded" is not enough; two transactions can both see nothing yet.
 
-Cần ràng buộc duy nhất cho nghiệp vụ đã áp dụng, khóa hoặc kiểm soát phiên bản và transaction cho những cập nhật liên quan. Một transaction thua cạnh tranh phải đọc kết quả đã tồn tại hoặc rollback phù hợp, không tiếp tục phát tác dụng phụ.
+Unique constraints for applied business operations, locking or version control, and transactions for related updates are required. A transaction that loses contention must read the existing result or roll back cleanly rather than continuing to emit side effects.
 
-Nếu cùng lúc người dùng sửa hoặc hủy đơn, việc xác nhận phải xét lại revision và trạng thái dưới cơ chế bảo vệ chung. Không quyết định dựa trên bản đọc trước khi tra cứu mạng rồi ghi không điều kiện sau đó.
+If the user edits or cancels the order at the same time, confirmation must re-evaluate revision and state under shared protection. Never decide based on a read taken before a network lookup and then write unconditionally afterward.
 
-## 9. State machine cho bằng chứng và đơn hàng
+## 9. State machine for evidence and orders
 
-Trạng thái của payment attempt, bằng chứng tài chính và đơn hàng có liên hệ nhưng không phải một cột dùng chung.
+States of payment attempts, financial evidence, and orders are related, not a single shared column.
 
-Ví dụ:
+Example:
 
-| Sự kiện hoặc kết quả quan sát | Quyết định phù hợp trong mô hình trả trước |
+| Observed event or outcome | Appropriate decision in prepaid model |
 | --- | --- |
-| Client quay về return URL với “success” | Hiển thị đang kiểm tra; đọc trạng thái từ backend |
-| Nhà cung cấp chấp nhận yêu cầu xử lý | Attempt đang chờ, chưa công nhận thu tiền |
-| Xác thực khách hàng hoàn tất | Ghi nhận bước xác thực theo tích hợp, chưa coi là capture |
-| Authorization được xác nhận | Ghi nhận quyền thu; chưa đáp ứng điều kiện capture của ví dụ |
-| Capture đúng attempt, account, tiền tệ và số tiền | Có thể công nhận nghĩa vụ tương ứng sau kiểm tra và transaction |
-| Capture của revision cũ đến sau khi đơn đã đổi | Ghi nhận tiền theo đối tượng gốc; xử lý chênh lệch theo quy trình |
-| Refund hoặc dispute | Mở nghiệp vụ tương ứng, giữ lại lịch sử capture |
-| Kết quả chưa đủ hoặc mâu thuẫn | Chờ xác minh hoặc đối soát, không mở quyền giao hàng chỉ vì timeout |
+| Client returns to return URL with "success" | Show checking status; read state from backend |
+| Provider accepts processing request | Attempt pending; do not recognize funds collected yet |
+| Customer authentication completed | Record authentication step per integration; do not treat as capture |
+| Authorization confirmed | Record collection authority; does not yet meet example's capture condition |
+| Capture matches attempt, account, currency, and amount | May recognize corresponding obligation after checks and transaction |
+| Capture for old revision arrives after order changed | Record funds against original object; handle discrepancy per workflow |
+| Refund or dispute | Open corresponding workflow; preserve capture history |
+| Insufficient or conflicting outcome | Wait for verification or reconcile; never unlock shipping solely on timeout |
 
-Một sơ đồ luồng tổng quát:
+An overall flow diagram:
 
 ```mermaid
 sequenceDiagram
-    participant C as Trình duyệt
+    participant C as Browser
     participant A as Backend
-    participant D as Cơ sở dữ liệu
-    participant P as Nhà cung cấp
-    participant W as Worker xác nhận
-    C->>A: Tạo thanh toán cho revision đã biết
-    A->>D: Lưu snapshot và attempt
-    A->>P: Tạo thanh toán bằng ngữ cảnh máy chủ
-    P-->>C: Hoàn tất hoặc chuyển hướng
-    C->>A: Đọc trạng thái đơn
-    P->>A: Gửi webhook
-    A->>A: Xác minh nguồn và parse event
-    A->>D: Lưu inbox bền vững
-    A-->>P: Xác nhận đã nhận
-    W->>D: Đọc inbox và liên kết attempt
-    opt Cần bằng chứng bổ sung
-        W->>P: Tra cứu đối tượng đã biết
-        P-->>W: Trạng thái theo account và môi trường
+    participant D as Database
+    participant P as Provider
+    participant W as Confirmation Worker
+    C->>A: Create payment for known revision
+    A->>D: Save snapshot and attempt
+    A->>P: Create payment with server context
+    P-->>C: Complete or redirect
+    C->>A: Read order status
+    P->>A: Send webhook
+    A->>A: Verify origin and parse event
+    A->>D: Persist to durable inbox
+    A-->>P: Acknowledge receipt
+    W->>D: Read inbox and attempt link
+    opt Supplementary evidence needed
+        W->>P: Query known object
+        P-->>W: Status per account and environment
     end
-    W->>D: Transaction đối chiếu, áp dụng và ghi outbox
-    C->>A: Đọc trạng thái đã được công nhận
-    A-->>C: Kết quả của revision tương ứng
+    W->>D: Reconcile, apply, and write outbox transaction
+    C->>A: Read recognized status
+    A-->>C: Outcome for corresponding revision
 ```
 
-Sơ đồ được giản lược; luồng tạo đối tượng bên ngoài vẫn cần xử lý timeout và hoàn thiện liên kết như đã nêu. Trình duyệt có thể nhận kết quả sớm hoặc muộn hơn webhook. Cả hai thứ tự đều không được làm thay đổi mức bằng chứng cần thiết.
+The diagram is simplified; external object creation still needs timeout handling and link completion as discussed. The browser may receive a result earlier or later than the webhook. Neither order may alter the level of evidence required.
 
-### 9.1. Không làm mất lịch sử bằng cách lùi trạng thái
+### 9.1. Do not lose history by regressing states
 
-Một event “processing” cũ đến sau capture không được biến dữ liệu thành “chưa thanh toán”. Ngược lại, refund mới không bị bỏ qua chỉ vì hệ thống cho rằng trạng thái success là trạng thái cuối của mọi thứ.
+An old "processing" event arriving after capture must not turn data into "unpaid." Conversely, a new refund must not be ignored just because the system considers success to be the terminal state for everything.
 
-Cần phân biệt tiến trình của attempt và những nghiệp vụ sau thanh toán. Một capture đã xảy ra vẫn tồn tại trong lịch sử kể cả khi tiền được hoàn.
+Distinguish attempt progress from post-payment operations. A capture that occurred remains in history even when funds are refunded.
 
-### 9.2. Xác nhận muộn sau hủy
+### 9.2. Late confirmation after cancellation
 
-Nếu đơn bị hủy khi payment attempt còn chưa rõ kết quả, tiền vẫn có thể được thu sau đó. Không vứt bỏ bằng chứng vì trạng thái đơn đã CANCELLED. Cũng không tự mở lại fulfillment chỉ để làm cho trạng thái khớp khoản thu.
+If an order was canceled while the payment attempt still had an unknown outcome, funds may still be collected afterward. Do not discard the evidence just because the order state is `CANCELLED`. Nor automatically reopen fulfillment just to make state match the collection.
 
-Ghi nhận capture cho attempt gốc, giữ đơn theo chính sách và mở quy trình đối soát hoặc hoàn tiền nếu cần. Việc hủy nội bộ không tự bảo đảm nhà cung cấp đã chấm dứt mọi khả năng thu tiền.
+Record the capture against the original attempt, keep the order per policy, and open a reconciliation or refund workflow if needed. Local cancellation does not guarantee the provider terminated all collection paths.
 
-## 10. Ví dụ Java: kiểm tra bằng chứng trước quyết định “đã trả”
+## 10. Java example: checking evidence before deciding "paid"
 
-Ví dụ dưới minh họa điều kiện công nhận một payment attempt thu toàn bộ snapshot. Nó không thực hiện xác minh chữ ký hay gọi API. `ProviderSnapshot` phải được tạo bởi adapter server-side từ dữ liệu đã được xác minh; không được dùng làm DTO nhận trực tiếp JSON của client.
+The example below illustrates conditions for recognizing a payment attempt collecting the entire snapshot. It does not perform signature verification or API calls. `ProviderSnapshot` must be constructed by a server-side adapter from verified data; it must never be used as a DTO receiving client JSON directly.
 
 ```java
 import java.util.Objects;
@@ -439,136 +439,136 @@ public final class ConfirmationRules {
 }
 ```
 
-Những điểm cần hiểu đúng:
+Key points to understand accurately:
 
-- Record hoặc tên lớp không tạo ra sự tin cậy. Ranh giới adapter, đường gọi và quyền tạo dữ liệu mới quyết định dữ liệu có được xác minh hay không.
-- `expected` phải đến từ attempt/snapshot nội bộ đã liên kết, không từ body client.
-- Môi trường của đơn production phải được cố định là LIVE ở luồng tạo và cấu hình. Code chỉ đối chiếu hai giá trị; nếu cả hai bị gán sai TEST từ đầu thì cần ngăn tại ranh giới cấu hình và dữ liệu.
-- `capturedMinor` phải có ngữ nghĩa rõ: tổng capture hợp lệ của attempt trong ví dụ, không phải số tiền authorization hay payout.
-- Revision không xuất hiện trong bằng chứng vì được xác định từ liên kết nội bộ của attempt; service phải xác định nghĩa vụ và xử lý trạng thái revision đó đúng cách.
-- Hệ thống cho phép nhiều attempt hoặc nguồn tiền cần tổng hợp nghĩa vụ chung có chống trùng, thay vì đòi mỗi attempt đều bằng toàn bộ giá trị đơn.
+- Record or class names do not create trust. Adapter boundaries, call paths, and construction rights determine whether data is verified.
+- `expected` must come from the linked internal attempt/snapshot, never from the client body.
+- A production order's environment must be pinned to LIVE during creation and configuration. The code only compares two values; if both were mistakenly set to TEST from the start, that must be blocked at configuration and data boundaries.
+- `capturedMinor` must have clear semantics: valid capture total for the attempt in the example, not authorization or payout amount.
+- Revision does not appear in the evidence because it is determined from the attempt's internal link; the service must resolve the obligation and handle that revision's state properly.
+- Systems allowing multiple attempts or funding sources need shared obligation aggregation with deduplication, rather than requiring every single attempt to equal the full order value.
 
-Hàm trả về thành công chưa đồng nghĩa được gọi `order.setPaid(true)` ở một transaction tùy ý. Việc áp dụng cần kiểm tra lại trạng thái, bảo vệ cạnh tranh và ghi bằng chứng cùng các thay đổi liên quan.
+Returning normally does not mean calling `order.setPaid(true)` in an arbitrary transaction. Applying the decision requires re-checking state, concurrency protection, and recording evidence alongside related updates.
 
-## 11. Browser return, mobile callback và trải nghiệm chờ xác nhận
+## 11. Browser returns, mobile callbacks, and pending-confirmation UX
 
-Return URL cần giúp người dùng quay về ứng dụng và biết trạng thái đang được kiểm tra. Nó không nên là endpoint công khai nhận `status=paid` rồi cập nhật dữ liệu.
+The return URL should bring the user back to the app and show that status is being checked. It must not be a public endpoint accepting `status=paid` and updating data.
 
-Một luồng giao diện có thể:
+A UI flow might:
 
-1. Nhận callback từ SDK hoặc trở về từ trang thanh toán.
-2. Gửi yêu cầu làm mới cho attempt thuộc quyền của người dùng, nếu cần.
-3. Đọc trạng thái do backend công nhận.
-4. Hiển thị “đang xác nhận” khi bằng chứng chưa đủ.
-5. Chuyển sang kết quả cuối khi backend đã commit quyết định.
+1. Receive an SDK callback or return from the payment page.
+2. Send a refresh request for an attempt the user is authorized to access, if needed.
+3. Read the status recognized by the backend.
+4. Display "confirming" while evidence is insufficient.
+5. Transition to the final outcome once the backend has committed its decision.
 
-Nếu backend cung cấp polling hoặc kênh đẩy trạng thái, mỗi request vẫn phải kiểm tra quyền theo đối tượng. Biết attempt ID không đủ để đọc chi tiết thanh toán của người khác.
+If the backend provides polling or status push channels, every request must still enforce object-level permissions. Knowing an attempt ID is not enough to read someone else's payment details.
 
-Không nhúng secret xác minh webhook hoặc khóa API nhà cung cấp vào frontend để “xác nhận nhanh hơn”. Nếu một giao thức có bước ký dành cho client, chỉ dùng đúng loại dữ liệu và khóa được thiết kế cho client; nó không thay thế quyết định của backend.
+Never embed webhook verification secrets or provider API keys in the frontend to "confirm faster." If a protocol has a client-side signing step, use only the data types and keys designed for clients; it never replaces backend decisions.
 
-Một URL có mã tương quan hoặc nonce có thể bảo vệ ngữ cảnh điều hướng. Mã đó không tự chứng minh tiền đã thu. Cần giữ riêng mục đích chống giả ngữ cảnh với mục đích xác nhận tài chính.
+A URL carrying a correlation token or nonce can protect navigation context. That token does not prove funds were collected. Keep context-anti-forgery purposes separate from financial-confirmation purposes.
 
-## 12. Các đường xác nhận thay thế phải giữ cùng chính sách
+## 12. Alternative confirmation paths must uphold the same policy
 
-### 12.1. Job đối soát không được dễ tính hơn webhook
+### 12.1. Reconciliation jobs must not be more lenient than webhooks
 
-Job tra cứu trạng thái đang chờ có thể cứu những webhook thất lạc. Tuy nhiên, job phải kiểm tra cùng các liên kết account, môi trường, reference, trạng thái, tiền tệ, số tiền và revision.
+A job polling pending statuses can rescue lost webhooks. However, the job must check the same account, environment, reference, state, currency, amount, and revision links.
 
-Không có nhánh “đã quá lâu thì tự coi là trả thành công”. Timeout là thông tin vận hành, không phải bằng chứng tài chính.
+There is no branch saying "elapsed too long, so assume paid." Timeout is operational information, not financial evidence.
 
-Webhook và job đối soát có thể cùng chạy. Cả hai cần đi qua cơ chế áp dụng idempotent để không ghi sổ hoặc phát sự kiện hai lần.
+Webhooks and reconciliation jobs can run concurrently. Both must pass through idempotent application mechanisms so ledger entries or events are not recorded twice.
 
-### 12.2. Xác nhận thủ công là nguồn bằng chứng khác
+### 12.2. Manual confirmation is a different evidence source
 
-Với chuyển khoản hoặc tình huống ngoại lệ, hệ thống có thể có quy trình xác nhận thủ công. Actor phải có quyền riêng, dựa trên nguồn đối soát phù hợp và lưu lý do cùng bằng chứng.
+For bank transfers or exception situations, a system may have a manual confirmation workflow. The actor must hold dedicated permission, rely on appropriate reconciliation sources, and save the reason and evidence.
 
-Không để nhân viên chỉ tải ảnh khách gửi lên rồi gắn nhãn “provider verified”. Bằng chứng thủ công và bằng chứng tích hợp cần được phân biệt để kiểm toán được mức tin cậy.
+Never let staff simply upload a customer-submitted image and label it "provider verified." Manual evidence and integration evidence must be distinguished so trust levels remain auditable.
 
-Nếu nghiệp vụ yêu cầu phân tách người kiểm tra và người phê duyệt, phải bảo vệ quy trình đó bằng quyền và state machine, không chỉ bằng hướng dẫn trên giao diện.
+If business policy requires separation between checker and approver, enforce that workflow through permissions and state machines, not merely UI guidelines.
 
-### 12.3. Không dùng quyền quản trị để bỏ qua mọi ràng buộc
+### 12.3. Do not use admin privileges to bypass all constraints
 
-Trang quản trị, script vận hành và API hỗ trợ khách hàng đều có thể tạo lỗ hổng nếu cho đổi `paid` mà không có nghĩa vụ và bằng chứng tương ứng.
+Admin dashboards, operational scripts, and customer support APIs can all introduce vulnerabilities if they allow toggling `paid` without corresponding obligations and evidence.
 
-Ngoại lệ cần lệnh nghiệp vụ riêng, phạm vi quyền, lý do và dấu vết. Nếu chỉ điều chỉnh trạng thái vận hành trong khi chưa công nhận tiền đã thu, cần đặt tên khác để không mở nhầm quyền fulfillment.
+Exceptions need dedicated business commands, permission scopes, reasons, and audit trails. When adjusting operational status without recognizing collected funds, name it distinctly so fulfillment rights are not mistakenly opened.
 
-## 13. Kiểm thử tình huống tấn công logic
+## 13. Testing business logic attack scenarios
 
-Kiểm thử xác nhận cần quan sát dữ liệu đã commit, bản ghi bằng chứng, inbox, nghiệp vụ tài chính và tác dụng phụ sau cùng.
+Confirmation tests must inspect committed data, evidence records, inbox, financial entries, and final side effects.
 
-| Tình huống | Bất biến cần kiểm tra |
+| Scenario | Invariant to verify |
 | --- | --- |
-| Mở return URL trực tiếp với `status=success` | Đơn không được tự công nhận đã trả |
-| Client gọi endpoint refresh với attempt của người khác | Quyền theo đối tượng được thực thi |
-| Chèn `verified=true`, `paid=true` hoặc header xác minh giả | Dữ liệu không trở thành bằng chứng có thẩm quyền |
-| Webhook không có hoặc sai bằng chứng xác minh | Không cập nhật nghĩa vụ, không chiếm trạng thái “đã xử lý” của event thật |
-| Payload bị sửa sau khi ký | Xác minh thất bại theo hợp đồng, không có tác động nghiệp vụ |
-| Chữ ký sandbox hợp lệ gửi vào luồng production | Không thanh toán cho đơn LIVE |
-| Giao dịch đúng số tiền nhưng khác merchant account | Không được gán cho nghĩa vụ cần account khác |
-| Giao dịch thành công của đơn khác cùng khách | Không được dùng để thanh toán đơn hiện tại |
-| Metadata được ký chứa order ID do client đã sửa | Ánh xạ vẫn theo liên kết server-side có thẩm quyền |
-| Event chỉ chứng minh authorization hoặc xác thực khách hàng | Không mở trạng thái yêu cầu capture |
-| Capture đúng nguồn nhưng khác tiền tệ hoặc số tiền | Ghi nhận sai lệch, không công nhận nghĩa vụ đã đủ |
-| Cùng event được phát lại nhiều lần | Không áp dụng lặp hoặc phát tác dụng phụ mới |
-| Nhiều event ID cùng nói về một capture | Giao dịch tài chính chỉ được công nhận một lần |
-| Event lũy kế xuất hiện nhiều lần | Không cộng tổng snapshot như tiền phát sinh |
-| Webhook và job đối soát cùng áp dụng | Chỉ một kết quả nghiệp vụ có hiệu lực |
-| Worker chết sau khi nhận inbox nhưng trước commit | Event có thể retry, không bị mất hoặc được đánh dấu đã áp dụng giả |
-| Event cũ đến sau trạng thái mới | Không lùi trạng thái hoặc xóa lịch sử |
-| Capture đến sau khi đơn bị hủy | Ghi nhận tiền và xử lý theo quy trình, không tự mở giao hàng |
-| Callback của revision cũ đến khi đơn đã đổi | Không công nhận revision mới bằng bằng chứng cũ |
-| Payload đề nghị một URL tra cứu tùy ý | Backend không dùng URL ngoài cấu hình làm nguồn xác nhận |
-| Mất kết nối khi tra cứu nhà cung cấp | Giữ trạng thái chưa chắc chắn, không tự chuyển sang đã trả |
-| Delivery trễ hợp lệ theo hợp đồng tích hợp | Được xử lý hoặc khôi phục có kiểm soát, không mất chỉ vì timestamp nghiệp vụ cũ |
+| Opening return URL directly with `status=success` | Order is not automatically recognized as paid |
+| Client calls refresh endpoint with someone else's attempt | Object-level authorization is enforced |
+| Injecting `verified=true`, `paid=true`, or forged verification header | Data does not become authoritative evidence |
+| Webhook missing or failing verification evidence | Does not update obligation; does not occupy "processed" state for real event |
+| Payload modified after signing | Verification fails per contract; no business effect |
+| Valid sandbox signature sent into production flow | Does not pay a LIVE order |
+| Transaction with right amount but wrong merchant account | Not assigned to obligation requiring another account |
+| Succeeded transaction from another order of the same customer | Cannot be used to pay the current order |
+| Signed metadata containing a client-tampered order ID | Mapping still follows authoritative server-side link |
+| Event confirming authorization or customer authentication only | Does not unlock states requiring capture |
+| Capture from right source but wrong currency or amount | Discrepancy recorded; obligation not recognized as satisfied |
+| Same event replayed multiple times | No duplicate application or new side effects |
+| Multiple event IDs describing one capture | Financial transaction recognized only once |
+| Cumulative event appearing multiple times | Snapshot totals not summed as incremental funds |
+| Webhook and reconciliation job applying simultaneously | Only one business outcome takes effect |
+| Worker crashes after inbox receipt but before commit | Event can retry; not lost or falsely marked applied |
+| Old event arrives after newer state | Does not regress state or erase history |
+| Capture arrives after order is canceled | Funds recorded and handled per workflow; does not auto-ship |
+| Callback for old revision arrives after order changed | New revision not recognized using old evidence |
+| Payload suggests an arbitrary lookup URL | Backend does not use unconfigured URL as confirmation source |
+| Connection lost while querying provider | Keeps uncertain state; never auto-transitions to paid |
+| Delayed delivery valid under integration contract | Processed or recovered controllably; not dropped merely due to old business timestamp |
 
-Để kiểm thử cạnh tranh, dùng điểm đồng bộ để hai luồng cùng chuẩn bị áp dụng bằng chứng. Sau khi hoàn tất, kiểm tra số bản ghi nghiệp vụ duy nhất, version, trạng thái nghĩa vụ và số ý định tác dụng phụ được tạo.
+For concurrency testing, use synchronization points so two threads prepare to apply evidence together. Afterward, inspect unique business record count, version, obligation state, and emitted side-effect intent count.
 
-Một chuỗi kiểm thử hữu ích:
+A useful test sequence:
 
 ```text
-tạo attempt
-→ client báo thành công giả
-→ webhook authorization hợp lệ
-→ backend vẫn chờ capture
-→ webhook capture hợp lệ
-→ job đối soát nhìn thấy cùng capture
-→ event capture được phát lại
-→ event processing cũ đến muộn
+create attempt
+→ client sends fake success
+→ valid authorization webhook
+→ backend still awaits capture
+→ valid capture webhook
+→ reconciliation job observes same capture
+→ capture event replayed
+→ old processing event arrives late
 ```
 
-Kết quả cần có đúng một lần công nhận khoản capture theo nghĩa vụ, không có quyết định đã trả từ callback client và không lùi trạng thái do event cũ.
+The outcome must have exactly one capture recognition for the obligation, no paid decision from the client callback, and no state regression from the old event.
 
-Kiểm thử cũng cần đi qua trang quản trị, tác vụ nền và luồng ngoại lệ. Một endpoint webhook an toàn không đủ nếu một endpoint khác chấp nhận cùng payload rồi cập nhật trực tiếp.
+Tests must also cover admin pages, background jobs, and exception flows. One secure webhook endpoint is not enough if another endpoint accepts the same payload and updates directly.
 
-## 14. Kiểm toán và xử lý bằng chứng mâu thuẫn
+## 14. Auditing and handling conflicting evidence
 
-Dấu vết nên giúp trả lời:
+Audit trails should answer:
 
-- Bằng chứng đến từ nguồn nào, được xác minh bằng ngữ cảnh account và môi trường nào?
-- Attempt, snapshot, revision và operation tài chính liên quan là gì?
-- Trạng thái, số tiền và tiền tệ đã được diễn giải như thế nào?
-- Quy tắc nào cho phép hoặc chặn công nhận?
-- Event bị lặp, bị cách ly, còn chờ hay đã được áp dụng?
-- Ai thực hiện xác nhận hoặc sửa sai thủ công và dựa trên tài liệu nào?
+- Which source did the evidence come from, and under which account and environment context was it verified?
+- Which attempt, snapshot, revision, and financial operation are involved?
+- How were state, amount, and currency interpreted?
+- Which rules allowed or blocked recognition?
+- Was the event duplicated, quarantined, pending, or applied?
+- Who performed manual confirmation or remediation, and based on which documents?
 
-Không ghi secret, token truy cập hoặc dữ liệu thanh toán nhạy cảm vào log. Nếu cần giữ payload để điều tra, có chính sách truy cập, bảo vệ và thời hạn phù hợp; không mặc định mọi nội dung webhook đều an toàn để ghi nguyên văn.
+Never log secrets, access tokens, or sensitive payment data. If payloads must be kept for investigation, enforce access policies, protections, and defined retention limits; do not assume all webhook contents are safe to log verbatim.
 
-Có thể cảnh báo khi xuất hiện event xác thực nhưng không có attempt, mismatch account/môi trường, cùng reference gắn nhiều đối tượng hoặc event bị kẹt chưa áp dụng. Tỷ lệ callback client báo thành công nhưng backend không thấy bằng chứng cũng có thể chỉ ra lỗi tích hợp hoặc hành vi lạm dụng.
+Alerts can fire when verified events have no matching attempt, accounts/environments mismatch, the same reference binds to multiple objects, or events stay stuck unapplied. A high rate of client callbacks reporting success when the backend sees no evidence can also indicate integration bugs or abuse.
 
-Khi bằng chứng mâu thuẫn, giữ lại lịch sử và nguồn của từng quan sát. Không ghi đè bằng trạng thái cuối cùng vừa nhận mà làm mất khả năng giải thích. Việc sửa sai phải phân biệt “thực tế tài chính đã xảy ra” với “quyền nghiệp vụ được phép mở”.
+When evidence conflicts, preserve the history and source of each observation. Never overwrite with the last received state at the cost of losing explainability. Remediation must distinguish "financial reality that occurred" from "business entitlements permitted to open."
 
-## 15. Tự kiểm tra thiết kế
+## 15. Design self-check
 
-Trước khi cho xác nhận thanh toán mở fulfillment hoặc quyền sử dụng dịch vụ, cần trả lời được:
+Before allowing payment confirmation to unlock fulfillment or service access, ensure you can answer:
 
-1. Nguồn nào chỉ đưa ra tuyên bố, nguồn nào có thể cung cấp bằng chứng được chấp nhận?
-2. Điều gì ngăn client tự gọi một endpoint để đặt đơn thành đã trả?
-3. Chữ ký hoặc kênh xác thực đang chứng minh điều gì, và chưa chứng minh điều gì?
-4. Payment reference được liên kết với attempt, account, môi trường và revision từ lúc nào?
-5. Trạng thái được xác nhận là xác thực khách hàng, authorization, capture hay một nghiệp vụ khác?
-6. Các event lặp, giao dịch lặp và snapshot lũy kế được phân biệt bằng cơ chế nào?
-7. Nếu webhook mất, trễ hoặc mâu thuẫn với kết quả query, quy trình khôi phục giữ mức bằng chứng ra sao?
-8. Khi đơn bị sửa hoặc hủy, bằng chứng đến muộn được gắn vào đâu?
-9. Job nền và xác nhận thủ công có giữ cùng ranh giới tin cậy với luồng chính không?
+1. Which sources only make claims, and which can supply accepted evidence?
+2. What stops a client from directly calling an endpoint to mark an order paid?
+3. What does the signature or authentication channel prove, and what does it not yet prove?
+4. When is the payment reference linked to the attempt, account, environment, and revision?
+5. Is the confirmed state customer authentication, authorization, capture, or another operation?
+6. What mechanism distinguishes repeated events, duplicate transactions, and cumulative snapshots?
+7. If webhooks are lost, delayed, or conflict with query results, how does recovery preserve evidence standards?
+8. When an order is modified or canceled, where does late-arriving evidence attach?
+9. Do background jobs and manual confirmations maintain the exact same trust boundary as the primary flow?
 
-Một xác nhận đáng tin cậy phải chứng minh được đúng sự kiện tài chính cho đúng nghĩa vụ. Bảo vệ nguồn, liên kết đối tượng, ngữ nghĩa trạng thái và bước áp dụng trong transaction giúp hệ thống không biến một lời báo thành công thành quyền nghiệp vụ chưa được thanh toán hợp lệ.
+Trustworthy confirmation must prove the exact financial event for the exact obligation. Protecting origins, object links, state semantics, and transactional application prevents the system from turning a success claim into an unpaid business entitlement.

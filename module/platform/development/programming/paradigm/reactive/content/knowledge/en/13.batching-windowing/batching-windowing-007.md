@@ -1,16 +1,16 @@
-# groupBy: phân nhóm theo khóa và quản lý vòng đời nhóm
+# groupBy: Grouping by Key and Managing Group Lifecycle
 
-Trong một luồng sự kiện, các phần tử thường thuộc về nhiều thực thể hoặc loại nghiệp vụ khác nhau. Ví dụ, một hệ thống thanh toán nhận sự kiện của nhiều tài khoản xen kẽ nhau. Khi cần tính tổng theo từng tài khoản, xử lý riêng từng loại sự kiện hoặc duy trì trạng thái theo khóa, ta cần tách luồng thành các nhóm.
+In an event stream, elements often belong to different entities or business types. For instance, a payment system receives events from many accounts interleaved together. When you need to sum totals per account, process each event type separately, or maintain per-key state, you need to split the stream into groups.
 
-Project Reactor cung cấp toán tử **groupBy** để phân nhóm phần tử theo một khóa. Toán tử phát ra một **Flux<GroupedFlux<K, T>>**: mỗi **GroupedFlux** đại diện cho một nhóm có khóa **K** và chứa các phần tử **T** tương ứng.
+Project Reactor provides the **groupBy** operator to group elements by a key. The operator emits a **Flux<GroupedFlux<K, T>>**: each **GroupedFlux** represents a group with key **K** and contains the corresponding elements **T**.
 
-Điểm cần hiểu không chỉ là cách tạo nhóm. Mỗi nhóm có vòng đời riêng gắn với luồng nguồn, và ứng dụng phải tiêu thụ các nhóm để backpressure hoạt động đúng. Nếu tạo quá nhiều nhóm hoặc bỏ quên một số nhóm, pipeline có thể tích lũy dữ liệu, giảm throughput hoặc bị đình trệ.
+What matters is not just how groups are created. Each group has its own lifecycle tied to the source stream, and the application must consume the groups for backpressure to work properly. If too many groups are created or some groups are neglected, the pipeline can accumulate data, lose throughput, or stall.
 
-Các kiểu PaymentEvent, AccountTotal, AccountBalance và AccountResult trong ví dụ là kiểu miền do ứng dụng định nghĩa. Những đoạn mã minh họa giả định đã khai báo các import và dịch vụ cần thiết.
+The `PaymentEvent`, `AccountTotal`, `AccountBalance`, and `AccountResult` types in the examples are application-defined domain types. The illustrative snippets assume the necessary imports and services are declared.
 
-## 1. groupBy tạo các luồng con theo khóa
+## 1. groupBy creates inner streams by key
 
-Giả sử nguồn phát sự kiện thanh toán của nhiều tài khoản theo thứ tự xen kẽ:
+Suppose a source emits payment events from multiple accounts in interleaved order:
 
 ~~~java
 Flux<PaymentEvent> payments = Flux.just(
@@ -22,14 +22,14 @@ Flux<PaymentEvent> payments = Flux.just(
 );
 ~~~
 
-Nếu muốn xử lý riêng sự kiện của từng tài khoản, có thể phân nhóm theo accountId:
+If you want to handle each account's events separately, you can group by `accountId`:
 
 ~~~java
 Flux<GroupedFlux<String, PaymentEvent>> groups =
     payments.groupBy(PaymentEvent::accountId);
 ~~~
 
-Kết quả là một luồng bên ngoài chứa các đối tượng **GroupedFlux**. Khi nguồn gặp khóa ACC-01 lần đầu, groupBy phát ra nhóm mang khóa đó. Khi gặp ACC-02, nó phát nhóm thứ hai; khi gặp ACC-03, nó phát nhóm thứ ba. Những sự kiện tiếp theo có khóa đã xuất hiện sẽ được chuyển vào nhóm tương ứng.
+The result is an outer stream containing **GroupedFlux** objects. When the source encounters key `ACC-01` for the first time, `groupBy` emits the group carrying that key. When it encounters `ACC-02`, it emits the second group; when it encounters `ACC-03`, it emits the third group. Subsequent events with an already seen key are routed into the corresponding group.
 
 ~~~mermaid
 flowchart LR
@@ -42,37 +42,37 @@ flowchart LR
     C --> C1["80"]
 ~~~
 
-groupBy không sắp xếp phần tử theo khóa. Các nhóm được phát ra khi khóa của chúng xuất hiện lần đầu trong nguồn. Bên trong mỗi nhóm, các phần tử giữ thứ tự tương đối theo thứ tự chúng xuất hiện ở nguồn. Thứ tự phát kết quả giữa các nhóm về sau còn phụ thuộc vào cách downstream tiêu thụ và kết hợp các nhóm.
+`groupBy` does not sort elements by key. Groups are emitted when their keys first appear in the source. Within each group, elements maintain their relative order as emitted by the source. Result order across groups later depends on how downstream consumes and combines the groups.
 
-## 2. GroupedFlux và khóa của nhóm
+## 2. GroupedFlux and the group's key
 
-**GroupedFlux<K, T>** là một Publisher con mang khóa K và phát các phần tử kiểu T thuộc nhóm đó. Có thể lấy khóa bằng phương thức **key()**:
+**GroupedFlux<K, T>** is an inner Publisher carrying key `K` and emitting elements of type `T` belonging to that group. You can retrieve the key via **key()**:
 
 ~~~java
 payments
     .groupBy(PaymentEvent::accountId)
     .flatMap(group ->
         group.doOnNext(event ->
-            log.info("Tài khoản {} nhận {}", group.key(), event.amount())
+            log.info("Account {} received {}", group.key(), event.amount())
         )
     );
 ~~~
 
-Trong ví dụ, mỗi nhóm được tiêu thụ một lần. group.key() cho biết tài khoản mà các sự kiện trong nhóm thuộc về.
+In this example, each group is consumed once. `group.key()` indicates which account the events in the group belong to.
 
-Một số đặc điểm quan trọng:
+Several important characteristics:
 
-- Mỗi khóa tạo một nhóm riêng khi khóa đó xuất hiện lần đầu.
-- Các phần tử có cùng khóa được đưa vào cùng nhóm trong vòng đời của lần đăng ký đó.
-- GroupedFlux cung cấp các toán tử Flux thông thường như map, filter, reduce, scan và flatMap.
-- Nhóm là Publisher đơn người đăng ký (unicast); mỗi nhóm chỉ nên có một Subscriber.
-- GroupedFlux không phải một danh sách đã gom sẵn. Nó là một luồng con có thể tiếp tục phát phần tử theo thời gian.
+- Each key creates a separate group when that key first appears.
+- Elements with the same key are routed into the same group for the lifetime of that subscription.
+- `GroupedFlux` provides standard `Flux` operators such as `map`, `filter`, `reduce`, `scan`, and `flatMap`.
+- A group is a single-subscriber (unicast) Publisher; each group should have only one Subscriber.
+- `GroupedFlux` is not a pre-collected list. It is an inner stream that can continue emitting elements over time.
 
-Khóa cần ổn định và có equals/hashCode nhất quán. Nên dùng khóa không null, chẳng hạn ID tài khoản, mã khách hàng hoặc enum loại sự kiện. Nếu dùng object mutable làm khóa rồi thay đổi các trường ảnh hưởng đến equals/hashCode, việc phân nhóm có thể không còn đúng như mong đợi.
+Keys must be stable and have consistent `equals`/`hashCode`. Prefer non-null keys such as an account ID, customer code, or event-type enum. If you use a mutable object as a key and later mutate fields affecting `equals`/`hashCode`, grouping may no longer behave as expected.
 
-## 3. Phân nhóm rồi tổng hợp dữ liệu
+## 3. Grouping and then aggregating data
 
-Một ứng dụng phổ biến là tính tổng số tiền theo tài khoản. Với mỗi nhóm, ta dùng reduce để cộng các khoản thanh toán:
+A common use case is calculating total amounts per account. For each group, we use `reduce` to sum the payments:
 
 ~~~java
 record AccountTotal(String accountId, BigDecimal total) {}
@@ -87,11 +87,11 @@ Flux<AccountTotal> totals = payments
     );
 ~~~
 
-Mỗi reduce tiêu thụ toàn bộ nhóm và phát một tổng khi nhóm hoàn tất. Tham số 3 của flatMap đặt giới hạn số nhóm được subscribe đồng thời. Ví dụ này giả định nguồn có tối đa ba tài khoản khác nhau; nếu có nhiều nhóm hơn, cần điều chỉnh concurrency để mọi nhóm có thể được tiêu thụ.
+Each `reduce` consumes its entire group and emits a total when the group completes. Argument `3` on `flatMap` limits the number of concurrently subscribed groups. This example assumes the source has at most three distinct accounts; if there can be more groups, adjust concurrency so all groups can be consumed.
 
-Khi nguồn hoàn tất, các nhóm hoàn tất, các phép reduce phát tổng của chúng và luồng totals hoàn tất sau khi các Publisher con hoàn tất. Thứ tự các tổng không được bảo đảm vì flatMap phát kết quả theo thời điểm các nhóm hoàn tất.
+When the source completes, the groups complete, the `reduce` operations emit their totals, and the `totals` stream completes once the inner Publishers complete. The order of totals is not guaranteed because `flatMap` emits results as groups complete.
 
-Nếu chỉ cần cập nhật trạng thái mỗi khi một sự kiện đến, có thể dùng scan thay vì chờ nhóm hoàn tất:
+If you instead need to update state whenever an event arrives, you can use `scan` rather than waiting for the group to complete:
 
 ~~~java
 record AccountBalance(String accountId, BigDecimal balance) {}
@@ -106,18 +106,18 @@ Flux<AccountBalance> runningBalances = payments
     );
 ~~~
 
-scan phát giá trị tích lũy sau từng phần tử. Với một nguồn dài hạn không hoàn tất, reduce sẽ chưa phát tổng cuối cùng; scan phù hợp hơn nếu downstream cần trạng thái cập nhật liên tục.
+`scan` emits the accumulated value after each element. With a long-lived non-completing source, `reduce` will not yet emit a final total; `scan` is more suitable if downstream needs continuously updated state.
 
-## 4. Chọn khóa và biến đổi giá trị trong groupBy
+## 4. Choosing keys and transforming values in groupBy
 
-Overload cơ bản nhận một hàm chọn khóa:
+The basic overload accepts a key-selector function:
 
 ~~~java
 Flux<GroupedFlux<K, T>> groups =
     source.groupBy(value -> keyOf(value));
 ~~~
 
-Có thể đồng thời biến đổi phần tử trước khi đưa vào nhóm bằng overload có valueMapper:
+You can simultaneously transform elements before putting them into groups using the overload with `valueMapper`:
 
 ~~~java
 Flux<GroupedFlux<String, BigDecimal>> amountsByAccount =
@@ -127,18 +127,18 @@ Flux<GroupedFlux<String, BigDecimal>> amountsByAccount =
     );
 ~~~
 
-Trong ví dụ, nhóm vẫn được tạo theo accountId, nhưng phần tử bên trong nhóm là BigDecimal thay vì PaymentEvent. Điều này hữu ích khi các bước sau chỉ cần một phần dữ liệu và không cần giữ toàn bộ object nguồn.
+In this example, groups are still created by `accountId`, but elements inside each group are `BigDecimal` instead of `PaymentEvent`. This is useful when subsequent steps only need part of the data and do not need to retain the full source object.
 
-Reactor cũng cung cấp overload nhận prefetch:
+Reactor also provides an overload accepting `prefetch`:
 
 ~~~java
 Flux<GroupedFlux<String, PaymentEvent>> groups =
     payments.groupBy(PaymentEvent::accountId, 32);
 ~~~
 
-prefetch điều khiển lượng phần tử mà groupBy yêu cầu trước từ Publisher nguồn để quản lý việc phân phối vào các nhóm. Nó không phải số lượng nhóm tối đa, cũng không phải giới hạn tổng số phần tử có thể nằm trong toàn bộ pipeline.
+`prefetch` controls how many elements `groupBy` requests ahead from the source Publisher to manage routing into groups. It is not the maximum number of groups, nor is it a limit on the total number of elements that can reside across the entire pipeline.
 
-Có thể kết hợp cả khóa, value mapper và prefetch:
+You can combine key selector, value mapper, and prefetch:
 
 ~~~java
 Flux<GroupedFlux<String, BigDecimal>> amountsByAccount =
@@ -149,39 +149,39 @@ Flux<GroupedFlux<String, BigDecimal>> amountsByAccount =
     );
 ~~~
 
-Chọn prefetch dựa trên khả năng cung cấp của nguồn và khả năng tiêu thụ của các nhóm. Prefetch lớn có thể cải thiện throughput trong một số trường hợp, nhưng cũng làm tăng lượng dữ liệu đã được yêu cầu và có thể đang chờ trong pipeline.
+Choose `prefetch` based on what the source can supply and how fast groups can consume. A larger prefetch can improve throughput in some scenarios, but it also increases the amount of requested data that may be buffered in the pipeline.
 
-## 5. Vòng đời của một nhóm
+## 5. Lifecycle of a group
 
-Một nhóm được tạo khi groupBy gặp phần tử đầu tiên có khóa tương ứng. Sau đó, những phần tử có cùng khóa được phát vào nhóm đó. Nhóm tồn tại trong vòng đời của nguồn và kết thúc khi nguồn kết thúc:
+A group is created when `groupBy` encounters the first element with the corresponding key. Thereafter, elements with the same key are emitted into that group. A group exists for the lifetime of the source and ends when the source ends:
 
-- Nếu Publisher nguồn phát onComplete, các nhóm đang hoạt động cũng hoàn tất.
-- Nếu Publisher nguồn phát onError, các nhóm đang hoạt động kết thúc bằng lỗi.
-- Nếu downstream hủy subscription bên ngoài, việc tiêu thụ nguồn và các nhóm liên quan bị hủy theo vòng đời subscription đó.
-- Một nhóm không tự hoàn tất chỉ vì tạm thời không có phần tử mới mang khóa của nó.
+- If the source Publisher emits `onComplete`, active groups also complete.
+- If the source Publisher emits `onError`, active groups terminate with the error.
+- If downstream cancels the outer subscription, consumption of the source and related groups are cancelled along with that subscription's lifecycle.
+- A group does not complete on its own simply because there are temporarily no new elements with its key.
 
-Ví dụ, một nguồn sự kiện không giới hạn có thể tiếp tục phát các sự kiện cho ACC-01 và ACC-02. Hai nhóm tương ứng vẫn mở chừng nào nguồn chưa kết thúc. Việc một tài khoản không phát sự kiện trong vài phút không có nghĩa nhóm của tài khoản đó đã hoàn tất.
+For example, an unbounded event source can keep emitting events for `ACC-01` and `ACC-02`. The two corresponding groups remain open as long as the source has not ended. An account emitting no events for several minutes does not mean that account's group has completed.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> NotCreated
-    NotCreated --> Active: phần tử đầu tiên của khóa xuất hiện
-    Active --> Active: phần tử cùng khóa
-    Active --> Completed: nguồn onComplete
-    Active --> Failed: nguồn onError
-    Active --> Cancelled: subscription bị hủy
+    NotCreated --> Active: first element of key appears
+    Active --> Active: element with same key
+    Active --> Completed: source onComplete
+    Active --> Failed: source onError
+    Active --> Cancelled: subscription cancelled
     Completed --> [*]
     Failed --> [*]
     Cancelled --> [*]
 ~~~
 
-Điều này ảnh hưởng trực tiếp đến toán tử dùng bên trong nhóm. reduce chỉ phát kết quả sau khi nhóm hoàn tất. Với nguồn liên tục, nếu cần kết quả định kỳ, hãy tạo cửa sổ thời gian bên trong từng nhóm hoặc chọn một mô hình xử lý trạng thái khác.
+This directly affects operators used inside a group. `reduce` emits its result only after the group completes. With a continuous source, if periodic results are needed, create time windows inside each group or choose a different stateful processing model.
 
-## 6. Phải tiêu thụ các nhóm đã được phát
+## 6. Emitted groups must be consumed
 
-Khi groupBy phát một GroupedFlux, downstream cần subscribe và tiêu thụ nhóm đó. Nếu nhóm được tạo nhưng không được tiêu thụ, các phần tử dành cho nhóm có thể phải chờ trong hàng đợi nội bộ. Khi các hàng đợi không được giải phóng, backpressure có thể truyền ngược về nguồn và làm toàn bộ pipeline chậm lại hoặc đình trệ.
+When `groupBy` emits a `GroupedFlux`, downstream must subscribe to and consume that group. If a group is created without being consumed, elements destined for that group may have to wait in an internal queue. When queues are not drained, backpressure can propagate back to the source and slow down or stall the entire pipeline.
 
-Một cách tiêu thụ thường dùng là flatMap:
+A common consumption pattern is `flatMap`:
 
 ~~~java
 Flux<PaymentEvent> allEvents = payments
@@ -189,9 +189,9 @@ Flux<PaymentEvent> allEvents = payments
     .flatMap(group -> group, 32);
 ~~~
 
-Ví dụ này hợp nhất các nhóm thành một luồng sự kiện. Các nhóm được subscribe và tiêu thụ đồng thời, với giới hạn concurrency là 32. Vì flatMap hợp nhất theo thời điểm phần tử đến, thứ tự toàn cục giữa các tài khoản không được giữ; thứ tự tương đối trong từng nhóm vẫn được duy trì.
+This example merges the groups back into one event stream. Groups are subscribed to and consumed concurrently, with a concurrency limit of `32`. Because `flatMap` merges as elements arrive, global ordering across accounts is not preserved; relative order within each group is still maintained.
 
-Nếu cần xử lý riêng từng nhóm:
+If each group needs separate processing:
 
 ~~~java
 Flux<AccountTotal> totals = payments
@@ -203,67 +203,67 @@ Flux<AccountTotal> totals = payments
     );
 ~~~
 
-Concurrency phải đủ để các nhóm có thể được tiêu thụ. Nếu nguồn có thể tạo nhiều nhóm đang hoạt động hơn số nhóm mà downstream cho phép subscribe, một số nhóm chưa được tiêu thụ có thể giữ dữ liệu và ngăn nguồn tiếp tục phát đủ để các nhóm đang được xử lý hoàn tất.
+Concurrency must be high enough that groups can be consumed. If the source can create more active groups than downstream allows subscribing to, unsubscribed groups may hold data and prevent the source from emitting enough elements for active groups to finish.
 
-Tránh dùng concatMap một cách máy móc để tiêu thụ các nhóm của một nguồn dài hạn:
+Avoid mechanically using `concatMap` to consume groups of a long-lived source:
 
 ~~~java
-// Có thể đình trệ nếu nhóm đầu tiên không bao giờ hoàn tất.
+// Can stall if the first group never completes.
 Flux<PaymentEvent> events = payments
     .groupBy(PaymentEvent::accountId)
     .concatMap(group -> group);
 ~~~
 
-concatMap chờ nhóm hiện tại hoàn tất trước khi subscribe nhóm kế tiếp. Nếu nguồn là luồng liên tục và nhóm đầu tiên không hoàn tất, các nhóm khác không được tiêu thụ. Dữ liệu của chúng có thể tích lũy, khiến upstream bị backpressure. Chỉ dùng cách tuần tự này khi vòng đời nhóm hữu hạn và việc chờ từng nhóm là phù hợp.
+`concatMap` waits for the current group to complete before subscribing to the next group. If the source is a continuous stream and the first group does not complete, other groups are never subscribed to. Their data can pile up, causing upstream backpressure. Only use this sequential approach when group lifetimes are finite and waiting per group is appropriate.
 
-## 7. Cardinality: số lượng khóa khác nhau
+## 7. Cardinality: the number of distinct keys
 
-Cardinality là số lượng khóa khác nhau mà groupBy gặp trong một luồng. Đây là yếu tố quan trọng khi thiết kế:
+Cardinality is the number of distinct keys that `groupBy` encounters in a stream. This is a critical design factor:
 
-- **Cardinality thấp và có giới hạn:** ví dụ nhóm theo một vài trạng thái đơn hàng hoặc loại sự kiện. groupBy thường phù hợp.
-- **Cardinality trung bình, biết trước giới hạn:** ví dụ nhóm theo một tập tài khoản đang hoạt động có số lượng được kiểm soát. Có thể dùng groupBy và đặt concurrency đủ để tiêu thụ nhóm.
-- **Cardinality cao hoặc không giới hạn:** ví dụ nhóm theo ID request ngẫu nhiên trên một nguồn dài hạn. Số nhóm có thể tăng liên tục, làm tăng bộ nhớ và chi phí quản lý.
+- **Low and bounded cardinality:** e.g., grouping by a few order statuses or event types. `groupBy` is usually appropriate.
+- **Moderate, bounded cardinality:** e.g., grouping by a controlled set of active accounts. `groupBy` can be used with concurrency high enough to consume the groups.
+- **High or unbounded cardinality:** e.g., grouping by random request IDs on a long-lived stream. The number of groups can grow continuously, increasing memory and management overhead.
 
-groupBy giữ trạng thái để định tuyến phần tử đến nhóm theo khóa. Nếu nguồn tạo khóa mới liên tục, số nhóm có thể tăng theo thời gian. Trên một nguồn không hoàn tất, các nhóm cũng có thể không kết thúc để giải phóng vòng đời. Vì vậy, không nên dùng groupBy trên khóa có cardinality không giới hạn mà không có chiến lược giới hạn hoặc tái cấu trúc.
+`groupBy` maintains state to route elements to groups by key. If the source continually introduces new keys, the number of groups can grow over time. On a non-completing source, groups may also never finish to release their lifecycle. Therefore, do not use `groupBy` on keys with unbounded cardinality without a bounding or restructuring strategy.
 
-Các lựa chọn khi cardinality quá cao:
+Options when cardinality is too high:
 
-- Chuẩn hóa khóa về một tập hữu hạn, nếu nghiệp vụ cho phép.
-- Chia dữ liệu thành partition cố định, rồi xử lý từng partition.
-- Dùng window nếu mục tiêu thực sự là chia theo thời gian hoặc số lượng phần tử.
-- Dùng kho trạng thái ngoài có TTL nếu cần lưu trạng thái theo khóa trong thời gian dài.
-- Xử lý từng sự kiện với scan hoặc một mô hình stateful có giới hạn thay vì tạo một nhóm sống lâu cho mọi khóa.
+- Normalize keys into a finite set, if business rules allow.
+- Partition data into a fixed number of partitions, then process each partition.
+- Use `window` if the actual goal is splitting by time or element count.
+- Use an external state store with TTL if per-key state must be kept long-term.
+- Process event by event with `scan` or a bounded stateful model instead of creating a long-lived group for every key.
 
-Không nên xem prefetch là cách giới hạn cardinality. Prefetch chỉ điều khiển lượng request trước từ nguồn; nó không giới hạn số khóa khác nhau có thể xuất hiện.
+Do not treat `prefetch` as a way to bound cardinality. Prefetch only controls how many elements are requested ahead from the source; it does not limit how many distinct keys can appear.
 
-## 8. groupBy và backpressure
+## 8. groupBy and backpressure
 
-Backpressure hoạt động qua ranh giới Publisher–Subscriber. Với groupBy, có thêm một tầng phân phối: Subscriber bên ngoài nhận các đối tượng nhóm, còn Subscriber của từng nhóm nhận phần tử thuộc khóa tương ứng.
+Backpressure operates across Publisher–Subscriber boundaries. With `groupBy`, there is an extra distribution layer: the outer Subscriber receives group objects, while each group's Subscriber receives elements belonging to that key.
 
-Các tình huống cần chú ý:
+Scenarios to watch out for:
 
-- Nếu downstream không yêu cầu thêm nhóm, groupBy có thể không tiếp tục phát các nhóm mới.
-- Nếu một nhóm đã được phát nhưng chưa được subscribe, phần tử của nhóm đó có thể bị giữ lại.
-- Nếu một nhóm được subscribe nhưng tiêu thụ chậm, dữ liệu của nhóm có thể tích lũy trong hàng đợi.
-- Nếu số nhóm đồng thời vượt khả năng tiêu thụ, các nhóm chưa được drain có thể làm upstream bị đình trệ.
+- If downstream does not request more groups, `groupBy` may stop emitting new groups.
+- If a group has been emitted but not subscribed to, elements for that group may be buffered.
+- If a group is subscribed to but consumes slowly, data for that group can accumulate in queues.
+- If the number of concurrent groups exceeds consumption capacity, undrained groups can stall upstream.
 
-Vì thế, groupBy cần một chiến lược tiêu thụ rõ ràng. Với tập khóa hữu hạn và biết trước, có thể đặt concurrency bằng hoặc lớn hơn số nhóm tối đa cần hoạt động đồng thời. Nếu cardinality lớn hoặc thay đổi không kiểm soát, hãy xem xét mô hình khác thay vì chỉ tăng concurrency.
+Therefore, `groupBy` needs a clear consumption strategy. With a finite, known key set, you can set concurrency equal to or greater than the maximum number of concurrently active groups. If cardinality is large or varies uncontrollably, consider a different model rather than simply raising concurrency.
 
-Concurrency lớn hơn cũng không miễn phí. Nó có thể làm nhiều nhóm chạy cùng lúc, tăng số thao tác I/O, bộ nhớ và tải lên dịch vụ đích. Hãy chọn giới hạn dựa trên năng lực thực tế và đo số nhóm đang hoạt động, độ dài hàng đợi, độ trễ cũng như throughput.
+Higher concurrency is not free either. It can run many groups simultaneously, increasing I/O operations, memory, and load on target services. Choose limits based on real capacity and measure active group count, queue depth, latency, and throughput.
 
-## 9. Phân biệt groupBy, buffer và window
+## 9. Distinguishing groupBy, buffer, and window
 
-Ba toán tử đều chia luồng thành các phần nhỏ, nhưng tiêu chí chia khác nhau:
+All three operators split a stream into smaller parts, but their splitting criteria differ:
 
-| Toán tử | Tiêu chí phân chia | Kiểu đầu ra | Vòng đời |
+| Operator | Splitting criterion | Output type | Lifecycle |
 |---|---|---|---|
-| groupBy | Khóa của từng phần tử | GroupedFlux<K, T> | Nhóm gắn với khóa và thường kết thúc khi nguồn kết thúc. |
-| buffer(n) | Số lượng phần tử | List<T> | Phát danh sách khi đủ phần tử hoặc khi nguồn kết thúc. |
-| bufferTimeout(n, duration) | Số lượng hoặc thời gian | List<T> | Phát batch khi đạt kích thước hoặc timeout. |
-| window(n) | Số lượng phần tử | Flux<Flux<T>> | Mỗi window là một Publisher con có ranh giới xác định. |
-| windowTimeout(n, duration) | Số lượng hoặc thời gian | Flux<Flux<T>> | Window đóng khi đạt kích thước hoặc timeout. |
+| groupBy | Key of each element | GroupedFlux<K, T> | Groups are tied to keys and typically end when the source ends. |
+| buffer(n) | Element count | List<T> | Emits a list when full or when the source ends. |
+| bufferTimeout(n, duration) | Count or time | List<T> | Emits a batch when size or timeout is reached. |
+| window(n) | Element count | Flux<Flux<T>> | Each window is an inner Publisher with defined boundaries. |
+| windowTimeout(n, duration) | Count or time | Flux<Flux<T>> | Window closes when size or timeout is reached. |
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<GroupedFlux<String, PaymentEvent>> byAccount =
@@ -276,13 +276,13 @@ Flux<Flux<PaymentEvent>> windows =
     payments.windowTimeout(100, Duration.ofSeconds(1));
 ~~~
 
-Dùng groupBy khi cần xử lý theo thực thể hoặc khóa. Dùng buffer khi cần gửi một nhóm phần tử trong một lần gọi. Dùng window khi cần chia thành các Publisher con theo số lượng hoặc thời gian. Nếu mục tiêu là tính tổng theo tài khoản trong từng phút, có thể kết hợp nhóm theo tài khoản với window thời gian bên trong mỗi nhóm, nhưng cần cân nhắc số nhóm và vòng đời nguồn.
+Use `groupBy` when you need per-entity or per-key processing. Use `buffer` when you need to send a group of elements in a single call. Use `window` when you need to split into inner Publishers by count or time. If the goal is summing per account per minute, you can combine grouping by account with a time window inside each group, while accounting for group count and source lifecycle.
 
-## 10. Xử lý lỗi trong nhóm
+## 10. Error handling inside groups
 
-Lỗi từ Publisher nguồn được truyền đến các nhóm đang hoạt động và luồng bên ngoài. Các nhóm kết thúc do lỗi thay vì hoàn tất bình thường. Nếu lỗi phát sinh trong logic xử lý riêng của một nhóm, có thể xử lý tại Publisher con để xác định lỗi đó có làm ảnh hưởng các nhóm khác hay không.
+Errors from the source Publisher are propagated to active groups and the outer stream. Groups terminate due to the error instead of completing normally. If an error arises within the processing logic specific to one group, you can handle it on the inner Publisher to decide whether that error affects other groups.
 
-Ví dụ, nếu chỉ muốn bỏ qua lỗi khi tính tổng cho một tài khoản cụ thể và ghi nhận tài khoản đó:
+For example, if you want to isolate an error while summing for a specific account and record that account's failure:
 
 ~~~java
 Flux<AccountResult> results = payments
@@ -297,13 +297,13 @@ Flux<AccountResult> results = payments
     );
 ~~~
 
-Cách xử lý này chỉ bắt lỗi phát sinh trong nhánh xử lý của nhóm. Nếu chính Publisher nguồn phát onError, các nhóm đều chịu ảnh hưởng từ lỗi nguồn; đặt onErrorResume bên trong mỗi nhóm không biến một nguồn đã kết thúc thành nguồn tiếp tục phát dữ liệu.
+This handling only catches errors arising inside the group's processing branch. If the source Publisher itself emits `onError`, all groups are affected by the source error; placing `onErrorResume` inside each group does not turn a terminated source into one that keeps emitting.
 
-Nếu cần retry, hãy xác định retry áp dụng cho nguồn chung hay cho thao tác riêng của từng nhóm. Retry nguồn có thể tạo lại toàn bộ luồng và các nhóm; retry thao tác riêng trong nhóm chỉ lặp lại công việc tương ứng. Phạm vi retry phải phù hợp với tính idempotent của nghiệp vụ.
+If retries are needed, determine whether retry applies to the shared source or to a group's individual operation. Retrying the source can recreate the entire stream and all groups; retrying a per-group operation only repeats that work. Retry scope must align with business idempotency.
 
-## 11. Kiểm thử phân nhóm bằng StepVerifier
+## 11. Testing grouping with StepVerifier
 
-Có thể kiểm tra nội dung các nhóm bằng cách thu thập từng nhóm thành một danh sách rồi tổng hợp kết quả:
+You can test group contents by collecting each group into a list and aggregating the results:
 
 ~~~java
 import java.util.List;
@@ -314,7 +314,7 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 @Test
-void groupByTachSoChanVaSoLe() {
+void groupBySplitsEvenAndOddNumbers() {
     Mono<Map<Integer, List<Integer>>> grouped =
         Flux.range(1, 6)
             .groupBy(number -> number % 2)
@@ -334,9 +334,9 @@ void groupByTachSoChanVaSoLe() {
 }
 ~~~
 
-Phép thử xác nhận nhóm khóa 1 chứa các số lẻ và nhóm khóa 0 chứa các số chẵn. Dùng Map để so sánh vì thứ tự hoàn tất các phép thu thập nhóm không được bảo đảm khi dùng flatMap.
+The test verifies that the key `1` group contains odd numbers and the key `0` group contains even numbers. A `Map` is used for comparison because the completion order of group collections is not guaranteed when using `flatMap`.
 
-Có thể kiểm tra việc lấy khóa và value mapper:
+You can also test key extraction and the value mapper:
 
 ~~~java
 import java.util.List;
@@ -345,7 +345,7 @@ import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 
 @Test
-void groupByDungKhoaVaBienDoiGiaTri() {
+void groupByExtractsKeyAndTransformsValue() {
     StepVerifier.create(
             Flux.just("ant", "apple", "bee")
                 .groupBy(
@@ -366,28 +366,27 @@ void groupByDungKhoaVaBienDoiGiaTri() {
 }
 ~~~
 
-Các tình huống nên kiểm thử thêm:
+Additional scenarios to test:
 
-- Nguồn rỗng không tạo nhóm và hoàn tất bình thường.
-- Nhiều phần tử cùng khóa đi vào đúng một nhóm theo thứ tự nguồn.
-- Khóa mới tạo một nhóm mới khi xuất hiện lần đầu.
-- Nguồn hoàn tất làm tất cả nhóm hoàn tất.
-- Lỗi nguồn làm các nhóm đang hoạt động kết thúc bằng lỗi.
-- Cancellation downstream truyền lên nguồn và các nhóm đang được tiêu thụ.
-- Concurrency đủ để tiêu thụ mọi nhóm trong giới hạn cardinality dự kiến.
+- An empty source creates no groups and completes normally.
+- Multiple elements with the same key enter the right group in source order.
+- A new key creates a new group upon first appearance.
+- Source completion completes all groups.
+- A source error terminates active groups with an error.
+- Downstream cancellation propagates to the source and active groups.
+- Concurrency is sufficient to consume all groups within the expected cardinality limit.
 
-## 12. Checklist thiết kế groupBy
+## 12. groupBy design checklist
 
-Trước khi đưa groupBy vào pipeline, hãy trả lời các câu hỏi sau:
+Before introducing `groupBy` into a pipeline, answer these questions:
 
-1. Khóa có ổn định, không null và có equals/hashCode đúng không?
-2. Số lượng khóa khác nhau có giới hạn hoặc có thể dự đoán không?
-3. Mỗi nhóm có được subscribe và tiêu thụ đúng một lần không?
-4. Concurrency có đủ để drain các nhóm có thể hoạt động đồng thời không?
-5. Nhóm có thể sống lâu vì nguồn không hoàn tất không?
-6. Có cần tổng hợp cuối nhóm bằng reduce, hay cần cập nhật liên tục bằng scan?
-7. Có cần giới hạn theo thời gian bằng window thay vì giữ nhóm theo khóa?
-8. Chính sách lỗi và cancellation có giải phóng công việc đang chạy không?
+1. Is the key stable, non-null, and backed by proper `equals`/`hashCode`?
+2. Is the number of distinct keys bounded or predictable?
+3. Is every group subscribed to and consumed exactly once?
+4. Is concurrency sufficient to drain concurrently active groups?
+5. Can groups live long because the source does not complete?
+6. Do you need a final aggregation per group with `reduce`, or continuous updates with `scan`?
+7. Do you need time-based bounds via `window` instead of keeping key-based groups?
+8. Do error and cancellation policies release running work?
 
-groupBy hữu ích khi cần tách một luồng thành các luồng con theo khóa để xử lý trạng thái hoặc nghiệp vụ độc lập. Đổi lại, ứng dụng phải quản lý việc tiêu thụ nhóm, cardinality và vòng đời của chúng. Khi kết hợp GroupedFlux với flatMap, reduce, scan, backpressure và kiểm thử StepVerifier một cách có chủ đích, pipeline Reactor có thể xử lý nhiều thực thể song song mà vẫn giữ được ranh giới dữ liệu rõ ràng.
-
+`groupBy` is useful when you need to split a stream into key-based inner streams for independent state or business processing. In return, the application must manage group consumption, cardinality, and lifecycles. When combining `GroupedFlux` with `flatMap`, `reduce`, `scan`, backpressure, and `StepVerifier` testing purposefully, Reactor pipelines can process many entities concurrently while keeping clear data boundaries.

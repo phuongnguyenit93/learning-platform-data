@@ -1,12 +1,12 @@
-# Xây parser và AST
+# Building a Parser and AST
 
-Một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL) cần một cách chuyển source text thành cấu trúc có thể kiểm tra, biến đổi và thực thi. Parser đảm nhận việc đọc token theo grammar; Abstract Syntax Tree (AST) biểu diễn cấu trúc có ý nghĩa của chương trình sau khi bỏ qua chi tiết cú pháp không cần thiết. Đây là nền tảng cho type checking, name resolution, formatter, compiler, interpreter, diagnostics và IDE tooling.
+A Domain-Specific Language (DSL) needs a way to transform source text into a structure that can be checked, transformed, and executed. The parser is responsible for reading tokens according to the grammar; the Abstract Syntax Tree (AST) represents the meaningful structure of a program after discarding unnecessary syntactic details. This forms the foundation for type checking, name resolution, formatters, compilers, interpreters, diagnostics, and IDE tooling.
 
-**Xây parser và AST** là dự án thực hành giúp đi từ một grammar nhỏ đến một front end hoàn chỉnh: đọc source, tokenize, parse declaration/expression, tạo AST, lưu source location, báo lỗi có cấu trúc và kiểm thử các trường hợp hợp lệ/không hợp lệ. Dự án nên bắt đầu với một DSL đủ nhỏ để hiểu rõ từng phase, nhưng có đủ construct đại diện như declaration, expression, operator precedence, block, function call và rule.
+**Building a parser and AST** is a hands-on project that walks from a small grammar to a complete front end: reading source, tokenizing, parsing declarations/expressions, constructing an AST, preserving source locations, emitting structured errors, and testing valid and invalid cases. The project should begin with a DSL small enough to understand every phase clearly, yet rich enough to feature representative constructs such as declarations, expressions, operator precedence, blocks, function calls, and rules.
 
-Ta sẽ xây một DSL minh họa có tên MiniRule. Nó hỗ trợ khai báo biến, rule với điều kiện và action, biểu thức số học/logic, function call, member access và block statement.
+We will build an illustrative DSL named MiniRule. It supports variable declarations, rules with conditions and actions, arithmetic/logical expressions, function calls, member access, and block statements.
 
-Ví dụ source:
+Example source:
 
 ~~~text
 let minimumAge = 18;
@@ -20,7 +20,7 @@ rule ApproveAdult {
 }
 ~~~
 
-Parser sẽ chuyển source thành token stream, sau đó tạo AST. AST không chỉ là một bản sao của text; nó biểu diễn rõ đây là một variable declaration, một rule declaration, một binary expression và một function call.
+The parser converts source into a token stream, then constructs an AST. The AST is not merely a copy of text; it explicitly represents a variable declaration, a rule declaration, a binary expression, and a function call.
 
 ~~~mermaid
 flowchart TD
@@ -33,42 +33,42 @@ flowchart TD
     G --> H[Interpreter or compiler]
 ~~~
 
-Trong phạm vi dự án này, trọng tâm là lexer, parser và AST. Name resolution, type checking và execution có thể được mở rộng sau khi front end hoạt động ổn định.
+Within the scope of this project, the focus is on the lexer, parser, and AST. Name resolution, type checking, and execution can be extended after the front end operates reliably.
 
-## 1. Mục tiêu và phạm vi dự án
+## 1. Project goals and scope
 
-Sau khi hoàn thành, một chương trình Java có thể:
+Upon completion, a Java program can:
 
-- Nhận source text từ String hoặc file.
-- Chuyển ký tự thành token có loại và source position.
-- Parse một chương trình gồm nhiều declaration.
-- Tạo AST cho variable, rule, statement và expression.
-- Xử lý precedence/associativity của operator.
-- Phát hiện syntax error và trả diagnostic có vị trí.
-- Tiếp tục parse sau một số lỗi để thu thập nhiều diagnostic.
-- In AST dưới dạng tree hoặc format source.
-- Kiểm thử lexer/parser bằng ví dụ và property-based test.
+- Accept source text from a String or file.
+- Convert characters into tokens with types and source positions.
+- Parse a program consisting of multiple declarations.
+- Construct an AST for variables, rules, statements, and expressions.
+- Handle operator precedence and associativity.
+- Detect syntax errors and return diagnostics with locations.
+- Continue parsing after certain errors to collect multiple diagnostics.
+- Print the AST as a tree or formatted source.
+- Test the lexer/parser with examples and property-based tests.
 
-### Chưa cần triển khai ngay
+### Not needed immediately
 
-Để giữ dự án tập trung, có thể hoãn:
+To keep the project focused, the following can be deferred:
 - Generic type system.
-- Macro và compile-time metaprogramming.
-- Plugin grammar.
-- Module import.
+- Macros and compile-time metaprogramming.
+- Grammar plugins.
+- Module imports.
 - Incremental parsing.
 - Full semantic analysis.
-- Code generation sang JVM bytecode.
+- Code generation to JVM bytecode.
 
-Khi parser và AST có contract rõ, các tính năng này có thể được thêm dần.
+Once the parser and AST have clear contracts, these features can be added gradually.
 
-### Chọn phiên bản Java
+### Choosing a Java version
 
-Ví dụ dùng Java 17 trở lên để tận dụng record và sealed interface. Nếu project dùng Java thấp hơn, có thể thay record bằng class bất biến và sealed interface bằng interface/abstract class thông thường.
+Examples use Java 17 or higher to take advantage of records and sealed interfaces. If a project uses an older Java version, records can be replaced with immutable classes and sealed interfaces with regular interfaces/abstract classes.
 
-## 2. Cấu trúc project
+## 2. Project structure
 
-Một cấu trúc thư mục đơn giản:
+A simple directory layout:
 
 ~~~text
 mini-rule/
@@ -106,28 +106,28 @@ mini-rule/
     invalid.mr
 ~~~
 
-### Tách package theo trách nhiệm
+### Separating packages by responsibility
 
-- source: quản lý source buffer và vị trí.
-- lexer: nhận diện token.
-- ast: mô hình cú pháp.
-- parser: chuyển token thành AST và diagnostic.
-- test: kiểm tra từng phase.
-- examples: chương trình DSL để chạy thử.
+- source: manages source buffers and positions.
+- lexer: recognizes tokens.
+- ast: syntactic model.
+- parser: turns tokens into AST and diagnostics.
+- test: verifies each phase.
+- examples: DSL programs to run and test.
 
-### Luồng phụ thuộc
+### Dependency flow
 
-Lexer chỉ cần source model và token model. AST không phụ thuộc lexer. Parser dùng lexer output và AST model. Điều này giúp kiểm thử từng thành phần độc lập.
+The lexer only needs the source model and token model. The AST does not depend on the lexer. The parser uses lexer output and the AST model. This keeps each component independently testable.
 
 ### Entry point
 
-Main chỉ orchestration: đọc source, tạo lexer, parse, in diagnostic hoặc AST. Không đặt logic lexer/parser vào Main.
+Main only orchestrates: reading source, creating the lexer, parsing, and printing diagnostics or the AST. Do not put lexer/parser logic into Main.
 
-## 3. Thiết kế grammar trước khi viết code
+## 3. Designing the grammar before writing code
 
-Grammar là hợp đồng cú pháp của language. Viết grammar trước giúp xác định token, AST node và parser method.
+The grammar is the syntactic contract of the language. Writing the grammar first helps determine tokens, AST nodes, and parser methods.
 
-Grammar MiniRule:
+MiniRule grammar:
 
 ~~~text
 program         -> declaration* EOF ;
@@ -174,28 +174,28 @@ primary         -> NUMBER
 
 ### Grammar notation
 
-- Terminal là token cụ thể như let, identifier, dấu ngoặc.
-- Nonterminal là production như expression hoặc declaration.
-- Dấu * nghĩa là lặp zero hoặc nhiều lần.
-- Dấu ? nghĩa là tùy chọn.
-- Dấu | biểu diễn lựa chọn.
-- Parentheses nhóm một phần production.
+- Terminals are concrete tokens like let, identifiers, or parentheses.
+- Nonterminals are productions like expression or declaration.
+- `*` means zero or more repetitions.
+- `?` means optional.
+- `|` represents alternation.
+- Parentheses group part of a production.
 
-### Vì sao dùng grammar phân tầng?
+### Why use a stratified grammar?
 
-Expression được chia thành logicOr, logicAnd, equality, comparison, term, factor và unary. Cấu trúc này mã hóa precedence: nhân/chia bind chặt hơn cộng/trừ; cộng/trừ bind chặt hơn comparison; AND bind chặt hơn OR.
+Expressions are split into logicOr, logicAnd, equality, comparison, term, factor, and unary. This structure encodes precedence: multiplication/division bind tighter than addition/subtraction; addition/subtraction bind tighter than comparisons; AND binds tighter than OR.
 
-### Grammar và semantics khác nhau
+### Grammar and semantics differ
 
-Grammar chỉ mô tả cấu trúc hợp lệ. Nó không xác định customer có tồn tại hay không, age có phải Integer hay không hoặc approve có được phép gọi trong rule không. Những điều đó thuộc name resolution/type/semantic analysis.
+The grammar only describes valid structure. It does not determine whether customer exists, whether age is an Integer, or whether approve is allowed inside a rule. Those belong to name resolution/type/semantic analysis.
 
-### Tránh grammar mơ hồ
+### Avoiding ambiguous grammars
 
-Mỗi input hợp lệ nên có cách parse xác định theo semantics. Nếu grammar có nhiều cách nhóm expression, phải định nghĩa precedence/associativity hoặc dùng parser algorithm hỗ trợ ambiguity có chủ đích.
+Each valid input should have a parse determined by semantics. If a grammar allows multiple expression groupings, precedence/associativity must be defined or a parser algorithm handling intentional ambiguity must be used.
 
-## 4. Xác định token set
+## 4. Defining the token set
 
-Lexer cần phân biệt các token. Trước khi viết scanner, liệt kê token type.
+The lexer needs to distinguish tokens. Before writing the scanner, list the token types.
 
 ~~~java
 public enum TokenType {
@@ -223,27 +223,27 @@ public enum TokenType {
 }
 ~~~
 
-### Token type và lexeme
+### Token type and lexeme
 
-Token type cho biết vai trò cú pháp. Lexeme là đoạn text nguồn tạo token đó. Ví dụ token GREATER_EQUAL có lexeme >=.
+Token type identifies syntactic role. Lexeme is the slice of source text producing that token. For instance, token GREATER_EQUAL has lexeme `>=`.
 
-### Keyword và identifier
+### Keywords and identifiers
 
-Lexer thường scan identifier trước, sau đó tra keyword table. Như vậy customer là IDENTIFIER, còn rule là RULE.
+The lexer typically scans an identifier first, then checks a keyword table. Thus customer is IDENTIFIER, whereas rule is RULE.
 
-### Literal value
+### Literal values
 
-Token NUMBER có thể giữ raw lexeme và numeric value. Trong dự án nhỏ, có thể lưu cả hai; với DSL có precision phức tạp, nên trì hoãn conversion đến AST literal builder.
+A NUMBER token can keep both the raw lexeme and numeric value. In a small project, storing both is convenient; for DSLs with complex precision rules, defer conversion to the AST literal builder.
 
 ### EOF
 
-EOF là token đặc biệt giúp parser biết source đã kết thúc. Nó không tương ứng ký tự thực tế.
+EOF is a special token telling the parser the source has ended. It does not correspond to an actual character.
 
-## 5. Source text và source span
+## 5. Source text and source spans
 
-Diagnostic tốt cần biết lỗi nằm ở đâu. Không nên chỉ lưu message text.
+Good diagnostics must know where an error lies. Storing only message text is insufficient.
 
-Một source span biểu diễn đoạn source:
+A source span represents a slice of source:
 
 ~~~java
 public record SourceSpan(
@@ -256,25 +256,25 @@ public record SourceSpan(
 ) {}
 ~~~
 
-### Offset
+### Offsets
 
-Java String dùng UTF-16 code unit. Offset trong ví dụ này được tính theo index của String. Nếu IDE protocol dùng code point hoặc UTF-8 byte offset, cần mapping rõ ràng.
+Java Strings use UTF-16 code units. Offsets in this example are measured as String indices. If an IDE protocol uses code points or UTF-8 byte offsets, define clear mappings.
 
-### Line và column
+### Line and column
 
-Lexer duy trì line/column khi tiêu thụ ký tự. Line thường bắt đầu từ 1; column có thể bắt đầu từ 1 hoặc 0 nhưng phải nhất quán.
+The lexer maintains line/column while consuming characters. Lines usually start at 1; columns may start at 1 or 0, yet must remain consistent.
 
-### SourceSpan của token
+### SourceSpan on tokens
 
-Token nên lưu span. Parser dùng span của token đầu/cuối để gán span cho AST node.
+Tokens should store spans. The parser uses spans of the first and last tokens to assign spans to AST nodes.
 
-### Synthetic token/node
+### Synthetic tokens/nodes
 
-Khi parser recovery bằng cách giả định token bị thiếu, token đó là synthetic và có span zero-width hoặc metadata riêng. Không giả vờ nó xuất hiện trong source.
+When the parser recovers by assuming a missing token, that token is synthetic and carries a zero-width span or separate metadata. Never pretend it appeared in the source.
 
 ### SourceText
 
-Có thể tạo một wrapper bất biến:
+An immutable wrapper can be created:
 
 ~~~java
 public final class SourceText {
@@ -300,11 +300,11 @@ public final class SourceText {
 }
 ~~~
 
-Trong implementation đầy đủ, có thể thêm line-start index để chuyển offset thành line/column hiệu quả.
+In a full implementation, a line-start index can be added to convert offsets to line/column efficiently.
 
-## 6. Xây Token model
+## 6. Building the Token model
 
-Token giữ type, lexeme, literal và span.
+A Token holds type, lexeme, literal, and span.
 
 ~~~java
 public record Token(
@@ -320,28 +320,28 @@ public record Token(
 }
 ~~~
 
-### Vì sao cần literal?
+### Why store literal?
 
-Lexeme 123 là String; literal có thể là Integer/Long/BigDecimal. AST literal node nên giữ giá trị đã parse theo semantics.
+Lexeme 123 is a String; literal can be Integer/Long/BigDecimal. AST literal nodes should retain parsed values matching semantics.
 
-### Vì sao giữ lexeme?
+### Why retain lexeme?
 
-Lexeme hữu ích cho diagnostic, formatter, source reconstruction và debugging. Nếu chỉ giữ literal, không thể biết người dùng viết 1.0 hay 1.00.
+The lexeme helps diagnostics, formatters, source reconstruction, and debugging. Keeping only the literal cannot distinguish whether the user wrote `1.0` or `1.00`.
 
-### Token bất biến
+### Immutable tokens
 
-Record giúp token immutable, dễ chia sẻ và test. Lexer tạo token mới, parser chỉ đọc.
+Records make tokens immutable, easy to share, and easy to test. The lexer creates tokens; the parser only reads them.
 
-## 7. Xây lexer theo single-pass scanner
+## 7. Building a single-pass scanner lexer
 
-Lexer thường dùng cursor index và scan source từ trái sang phải.
+The lexer typically uses a cursor index and scans source left to right.
 
-Các state cơ bản:
-- start: đầu token.
-- current: vị trí đang đọc.
-- line/column: vị trí hiện tại.
-- tokens: danh sách token.
-- diagnostics: lỗi lexical.
+Core state:
+- start: beginning of token.
+- current: current reading position.
+- line/column: current position.
+- tokens: token list.
+- diagnostics: lexical errors.
 
 ~~~java
 public final class Lexer {
@@ -427,27 +427,27 @@ public final class Lexer {
 }
 ~~~
 
-Đây là skeleton; các method scanToken, string, number, identifier và comment sẽ được bổ sung.
+This is a skeleton; methods such as scanToken, string, number, identifier, and comment will be added.
 
 ### Single-pass
 
-Cursor chỉ tiến về phía trước trong lexer. Tránh scan lại source nhiều lần hoặc tạo substring trung gian cho mọi ký tự.
+The cursor moves only forward in the lexer. Avoid re-scanning source repeatedly or allocating intermediate substrings per character.
 
 ### Whitespace
 
-Whitespace thường bị bỏ qua nhưng vẫn cập nhật line/column. Tab cần policy về column: đếm một code unit hay visual tab stop. Với diagnostics cơ bản, có thể đếm một column và để editor tự tính visual position.
+Whitespace is usually skipped yet still updates line/column. Tabs need a column policy: count one code unit or visual tab stops. For basic diagnostics, counting one column and letting the editor compute visual positions works well.
 
-### Comment
+### Comments
 
-Có thể hỗ trợ line comment bắt đầu bằng // và block comment bắt đầu bằng /* kết thúc bằng */. Block comment chưa đóng phải tạo diagnostic.
+Line comments starting with `//` and block comments starting with `/*` and ending with `*/` can be supported. An unclosed block comment must emit a diagnostic.
 
 ### Longest match
 
-Các operator hai ký tự như ==, !=, >=, <= cần được nhận diện trước operator một ký tự. Lexer dùng lookahead một ký tự để chọn token dài nhất.
+Two-character operators like `==`, `!=`, `>=`, `<=` must be recognized before single-character operators. The lexer uses one-character lookahead to match the longest token.
 
-## 8. Lexer cho punctuation và operator
+## 8. Lexer for punctuation and operators
 
-Một scanner có thể dùng switch:
+A scanner can use a switch:
 
 ~~~java
 private void scanToken() {
@@ -500,21 +500,21 @@ private void addToken(TokenType type) {
 }
 ~~~
 
-### Slash và comment
+### Slash and comments
 
-Nếu ký tự tiếp theo là /, scan đến newline. Nếu là *, scan đến */. Nếu không, tạo token SLASH.
+If the next character is `/`, scan until newline. If `*`, scan until `*/`. Otherwise, emit token SLASH.
 
-### Unexpected character
+### Unexpected characters
 
-Không nên silently bỏ ký tự lạ. Tạo diagnostic với code như LEX_UNEXPECTED_CHARACTER và span chính xác.
+Never silently skip unknown characters. Emit a diagnostic with a code like LEX_UNEXPECTED_CHARACTER and an accurate span.
 
 ### Lexical progress
 
-Mỗi vòng scanToken phải tiêu thụ ít nhất một ký tự hoặc kết thúc. Điều này tránh infinite loop khi gặp invalid input.
+Each iteration of scanToken must consume at least one character or terminate. This prevents infinite loops on invalid input.
 
-## 9. Lexer cho identifier và keyword
+## 9. Lexer for identifiers and keywords
 
-Identifier có thể bắt đầu bằng chữ cái hoặc underscore, sau đó gồm chữ, số và underscore.
+Identifiers can start with a letter or underscore, followed by letters, digits, and underscores.
 
 ~~~java
 private boolean isIdentifierStart(char c) {
@@ -558,23 +558,23 @@ private static final Map<String, TokenType> KEYWORDS = Map.of(
 );
 ~~~
 
-### Keyword boundary
+### Keyword boundaries
 
-Identifier customerRule không được tách thành keyword customer và identifier Rule. Scan toàn identifier rồi lookup keyword.
+An identifier like customerRule must not split into keyword customer and identifier Rule. Scan the full identifier first, then look up the keyword.
 
-### Unicode identifier
+### Unicode identifiers
 
-Nếu language hỗ trợ Unicode identifier đầy đủ, dùng code point API thay vì char đơn lẻ để không tách surrogate pair. Grammar cần nêu normalization policy.
+If the language supports full Unicode identifiers, use code point APIs rather than single chars so surrogate pairs are not split. The grammar must state the normalization policy.
 
 ### Case sensitivity
 
-Chọn language case-sensitive hoặc case-insensitive. Không nên lowercase tùy tiện nếu identifier có semantics phân biệt case.
+Choose a case-sensitive or case-insensitive language. Do not lowercase arbitrarily if identifiers have case-sensitive semantics.
 
-## 10. Lexer cho number và string literal
+## 10. Lexer for number and string literals
 
-### Number literal
+### Number literals
 
-Ví dụ DSL hỗ trợ integer và decimal:
+Suppose the DSL supports integers and decimals:
 
 ~~~text
 42
@@ -583,7 +583,7 @@ Ví dụ DSL hỗ trợ integer và decimal:
 -10
 ~~~
 
-Dấu trừ thường là unary operator, không thuộc number token. Điều này giúp parser xử lý precedence thống nhất.
+The minus sign is usually a unary operator, not part of the number token. This lets the parser handle precedence uniformly.
 
 ~~~java
 private void scanNumber() {
@@ -607,11 +607,11 @@ private void scanNumber() {
 }
 ~~~
 
-Implementation production cần bắt NumberFormatException và tạo diagnostic thay vì để exception thoát ra. Cũng cần định nghĩa exponent, radix, separator và numeric suffix nếu grammar hỗ trợ.
+A production implementation needs to catch NumberFormatException and emit a diagnostic instead of letting an exception escape. It must also define exponents, radices, separators, and numeric suffixes if supported by the grammar.
 
-### String literal
+### String literals
 
-Ví dụ:
+Examples:
 
 ~~~text
 "hello"
@@ -619,23 +619,23 @@ Ví dụ:
 "quote: \""
 ~~~
 
-Lexer cần xử lý escape như newline, tab, quote và backslash. Nếu string chưa đóng trước EOF, tạo diagnostic LEX_UNTERMINATED_STRING.
+The lexer must handle escapes like newline, tab, quote, and backslash. If a string is unclosed before EOF, emit diagnostic LEX_UNTERMINATED_STRING.
 
-### Raw lexeme và decoded value
+### Raw lexeme and decoded value
 
-Raw lexeme giữ nguyên source; literal value chứa chuỗi đã decode escape. Giữ cả hai giúp formatter/diagnostic.
+The raw lexeme preserves the original source; the literal value stores the escape-decoded string. Keeping both aids the formatter and diagnostics.
 
-### String newline
+### String newlines
 
-Nếu cho phép multiline string, line/column phải cập nhật đúng. Nếu không, newline trước closing quote là lỗi.
+If multiline strings are allowed, line/column must update accurately. Otherwise, a newline before the closing quote is an error.
 
-### Literal size limit
+### Literal size limits
 
-Nếu source không tin cậy, giới hạn string/number literal size để tránh memory exhaustion.
+If source is untrusted, cap string/number literal size to prevent memory exhaustion.
 
-## 11. LexResult và Diagnostic model
+## 11. LexResult and Diagnostic model
 
-Lexer có thể gặp nhiều lỗi trong một source. Không nên chỉ throw exception đầu tiên.
+The lexer may encounter multiple errors in one source. Do not merely throw on the first error.
 
 ~~~java
 public enum DiagnosticSeverity {
@@ -655,33 +655,33 @@ public record LexResult(
 ) {}
 ~~~
 
-### Stable code
+### Stable codes
 
-Code như LEX_UNTERMINATED_STRING ổn định hơn message text. IDE/CI có thể dựa vào code để xử lý.
+Codes like LEX_UNTERMINATED_STRING are more stable than message text. IDEs and CI can rely on codes for handling.
 
-### Diagnostic span
+### Diagnostic spans
 
-Span chỉ rõ đoạn source gây lỗi. Với EOF error, dùng zero-width span ở cuối source.
+The span pinpoints the offending source slice. For EOF errors, use a zero-width span at the end of source.
 
 ### Lexer recovery
 
-Sau ký tự không hợp lệ, lexer có thể bỏ qua ký tự đó và tiếp tục. Với string chưa đóng, thường kết thúc token/error ở EOF.
+After an invalid character, the lexer can skip that character and continue. For an unterminated string, typically terminate the token/error at EOF.
 
-### Không dùng exception cho lỗi cú pháp thường gặp
+### Do not use exceptions for common syntax errors
 
-Syntax/lexical error là kết quả dự kiến của việc parse source người dùng. Nên trả diagnostics; exception dành cho lỗi nội bộ hoặc resource failure.
+Syntax/lexical errors are expected outcomes of parsing user source. Return diagnostics; reserve exceptions for internal bugs or resource failures.
 
-## 12. Thiết kế AST
+## 12. Designing the AST
 
-AST biểu diễn cấu trúc cú pháp có ý nghĩa, không giữ mọi chi tiết formatting.
+The AST represents meaningful syntactic structure without preserving all formatting details.
 
-Ví dụ source:
+Example source:
 
 ~~~text
 let minimumAge = 18;
 ~~~
 
-AST tương ứng:
+Corresponding AST:
 
 ~~~text
 VariableDeclaration
@@ -690,30 +690,30 @@ VariableDeclaration
     NumberLiteral(18)
 ~~~
 
-### AST và parse tree/CST
+### AST and parse tree/CST
 
-| Cấu trúc | Mục đích | Nội dung |
+| Structure | Purpose | Contents |
 |---|---|---|
-| Token stream | Lexical units | Token, lexeme, source span. |
-| Parse tree/CST | Cấu trúc grammar đầy đủ | Rule node, punctuation, trivia nếu giữ. |
-| AST | Cấu trúc có ý nghĩa | Declaration, statement, expression. |
-| IR | Mô hình phục vụ phân tích/thực thi | Typed/resolved/normalized representation. |
+| Token stream | Lexical units | Tokens, lexemes, source spans. |
+| Parse tree/CST | Complete grammar structure | Rule nodes, punctuation, trivia if retained. |
+| AST | Meaningful structure | Declarations, statements, expressions. |
+| IR | Model for analysis/execution | Typed/resolved/normalized representation. |
 
-### Khi nào cần CST?
+### When is a CST needed?
 
-IDE formatter/refactoring cần comment, whitespace và dấu ngoặc nguyên bản có thể cần CST hoặc trivia. Compiler đơn giản thường chỉ cần AST.
+IDE formatters/refactorings needing preserved comments, whitespace, and parentheses may require a CST or trivia. Simple compilers typically only need an AST.
 
 ### Node identity
 
-Mỗi node nên có source span. Có thể có stable node ID nếu editor cần incremental updates hoặc diagnostics reference.
+Every node should carry a source span. A stable node ID can be added if an editor needs incremental updates or diagnostic references.
 
 ### Immutability
 
-AST immutable giúp visitor, cache và concurrent analysis dễ dự đoán. Parser tạo node; semantic analysis lưu kết quả ở side table thay vì sửa node nếu cần chia sẻ.
+An immutable AST makes visitors, caching, and concurrent analysis predictable. The parser constructs nodes; semantic analysis stores results in side tables instead of mutating shared nodes.
 
-## 13. AST model bằng Java records và sealed interfaces
+## 13. AST model with Java records and sealed interfaces
 
-Tách expression và statement thành hierarchy riêng.
+Separate expressions and statements into distinct hierarchies.
 
 ~~~java
 public sealed interface Expr
@@ -766,33 +766,33 @@ public record GroupExpr(
 
 ### LiteralExpr
 
-Giữ giá trị literal đã decode và token gốc. Có thể tách NumberLiteral/StringLiteral nếu type system yêu cầu.
+Holds the decoded literal value and original token. NumberLiteral/StringLiteral can be split out if the type system requires it.
 
 ### NameExpr
 
-Biểu diễn một identifier được dùng như expression. Resolver sẽ tìm symbol sau.
+Represents an identifier used as an expression. The resolver will look up the symbol later.
 
 ### UnaryExpr
 
-Biểu diễn operator một ngôi như ! hoặc -.
+Represents unary operators like `!` or `-`.
 
 ### BinaryExpr
 
-Biểu diễn operator hai ngôi như +, >=, and.
+Represents binary operators like `+`, `>=`, or `and`.
 
 ### CallExpr
 
-Biểu diễn function call. Callee có thể là NameExpr hoặc MemberExpr.
+Represents function calls. Callee can be NameExpr or MemberExpr.
 
 ### MemberExpr
 
-Biểu diễn access như customer.age. Không cần biến mọi member thành string path ngay trong parser; AST giữ cấu trúc để resolver phân biệt.
+Represents member access like `customer.age`. Do not collapse every member access into a string path directly in the parser; the AST preserves structure for the resolver to distinguish.
 
 ### GroupExpr
 
-Có thể giữ node group nếu CST/formatter cần parentheses. Nếu AST chỉ phục vụ semantics, có thể bỏ group node sau khi parser đã dùng nó để xác định precedence.
+A group node can be kept if a CST/formatter needs parentheses. If the AST serves only semantics, group nodes can be omitted after the parser has used them for precedence.
 
-## 14. AST cho declaration và statement
+## 14. AST for declarations and statements
 
 ~~~java
 public sealed interface Declaration
@@ -832,7 +832,7 @@ public record ExpressionStatement(
 ) implements Statement {}
 ~~~
 
-Đây là một model tối giản. Nếu Java version hoặc sealed hierarchy không phù hợp, có thể dùng interface thường và class bất biến.
+This is a minimal model. If the Java version or sealed hierarchy does not fit, regular interfaces and immutable classes can be used.
 
 ### Program root
 
@@ -843,30 +843,30 @@ public record Program(
 ) {}
 ~~~
 
-Root node giúp parser luôn trả về một object nhất quán ngay cả khi source rỗng.
+A root node ensures the parser always returns a consistent object even on empty source.
 
 ### RuleDeclaration
 
-Rule gồm name, condition và action. Có thể mở rộng metadata như priority, tags, description và source version sau.
+A rule contains name, condition, and action. Metadata such as priority, tags, description, and source version can be added later.
 
 ### BlockStatement
 
-Block chứa declaration/statement trong scope. Name resolution có thể tạo scope riêng khi đi qua block.
+A block holds declarations/statements within a scope. Name resolution can create a dedicated scope when traversing a block.
 
-### Source span cho AST
+### Source spans for the AST
 
-Span của parent thường bắt đầu ở keyword đầu và kết thúc sau token đóng cuối. Với nested node, span child thường nằm trong span parent.
+A parent's span typically starts at its leading keyword and ends after its closing token. For nested nodes, child spans normally lie inside the parent's span.
 
 ## 15. Parser architecture: recursive descent
 
-Với grammar có declaration và statement rõ ràng, recursive descent dễ triển khai và debug. Mỗi nonterminal thường có một method.
+For grammars with clear declarations and statements, recursive descent is easy to implement and debug. Each nonterminal usually has one method.
 
-Parser giữ:
+The parser maintains:
 - Token list.
 - Current token index.
 - Diagnostics.
-- Helper peek/advance/match/consume.
-- Các method parse declaration/statement/expression.
+- Helpers peek/advance/match/consume.
+- Methods to parse declarations/statements/expressions.
 
 ~~~java
 public final class Parser {
@@ -904,27 +904,27 @@ public final class Parser {
 
 ### Parser cursor
 
-Current là index token tiếp theo sẽ được đọc. Parser chỉ di chuyển cursor về phía trước trong recursive descent cơ bản.
+Current is the index of the next token to be read. The parser moves the cursor strictly forward in basic recursive descent.
 
 ### check
 
-check(type) nhìn token hiện tại nhưng không consume.
+check(type) inspects the current token without consuming it.
 
 ### advance
 
-advance consume token hiện tại và trả về token vừa consume.
+advance consumes the current token and returns the token just consumed.
 
 ### match
 
-match một trong các token type; nếu match thì consume và trả true.
+matches one of the token types; if matched, consumes and returns true.
 
 ### consume
 
-consume token nếu đúng type, nếu sai thì tạo ParseFailure/diagnostic.
+consumes the token if it matches the expected type; otherwise emits ParseFailure/diagnostic.
 
 ### EOF safety
 
-Các helper cần xử lý EOF an toàn để không truy cập index vượt token list.
+Helpers must handle EOF safely so indexing never runs past the token list.
 
 ## 16. Parser helper methods
 
@@ -969,19 +969,19 @@ private Token consume(TokenType type, String message) {
 
 ### ParseFailure
 
-Có thể dùng exception nội bộ không stack trace nặng để thoát khỏi production hiện tại. Parser bắt nó ở declaration boundary và thực hiện synchronization.
+An internal lightweight exception without heavy stack traces can be used to unwind out of the current production. The parser catches it at declaration boundaries and runs synchronization.
 
 ### Error reporting
 
-error(token, message) thêm diagnostic và trả ParseFailure. Không để lỗi cú pháp thông thường biến thành NullPointerException hoặc IndexOutOfBoundsException.
+error(token, message) records a diagnostic and returns ParseFailure. Never let ordinary syntax errors turn into NullPointerException or IndexOutOfBoundsException.
 
 ### Parser progress
 
-Sau khi recovery, cursor phải tiến lên hoặc parse loop phải dừng. Điều này ngăn parser lặp vô hạn trên cùng token lỗi.
+After recovery, the cursor must advance or the parse loop must terminate. This prevents the parser from spinning infinitely on the same erroneous token.
 
-## 17. Parse declaration
+## 17. Parsing declarations
 
-Declaration là entry point cho các cấu trúc top-level hoặc block-level.
+Declaration is the entry point for top-level or block-level structures.
 
 ~~~java
 private Declaration declaration() {
@@ -1021,7 +1021,7 @@ private VariableDeclaration variableDeclaration() {
 }
 ~~~
 
-Helper span ở đây minh họa ý tưởng; implementation cần lấy start từ keyword LET và end từ semicolon.
+The span helper here illustrates the idea; an implementation should take the start from the LET keyword and the end from the semicolon.
 
 ### Rule declaration
 
@@ -1052,13 +1052,13 @@ private RuleDeclaration ruleDeclaration() {
 }
 ~~~
 
-Ví dụ này dùng span từ name; có thể mở rộng để bắt đầu từ keyword RULE.
+This example uses the span starting from name; it can be extended to begin at the RULE keyword.
 
 ### Declaration order
 
-Grammar cho phép nhiều declaration nối tiếp. Parser không cần biết symbol đã khai báo trước hay sau; name resolution xử lý scope/order policy ở phase tiếp theo.
+The grammar allows multiple sequential declarations. The parser does not need to know whether a symbol was declared earlier or later; name resolution handles scope/order policies in the next phase.
 
-## 18. Parse statement
+## 18. Parsing statements
 
 ~~~java
 private Statement statement() {
@@ -1123,11 +1123,11 @@ private ExpressionStatement expressionStatement() {
 
 ### Semicolon policy
 
-Nếu DSL dùng newline làm statement terminator, lexer/parser cần xử lý newline token hoặc semicolon insertion. Dự án ban đầu dùng semicolon tường minh để giảm ambiguity.
+If the DSL uses newlines as statement terminators, the lexer/parser must handle newline tokens or semicolon insertion. The initial project uses explicit semicolons to minimize ambiguity.
 
-## 19. Parse expression theo precedence levels
+## 19. Parsing expressions by precedence levels
 
-Cách recursive descent phổ biến là một method cho mỗi precedence level.
+A common recursive-descent approach is one method per precedence level.
 
 ~~~java
 private Expr expression() {
@@ -1165,27 +1165,27 @@ private Expr logicAnd() {
 }
 ~~~
 
-Các method equality, comparison, term và factor theo cùng pattern.
+The equality, comparison, term, and factor methods follow the same pattern.
 
 ### Left associativity
 
-Vòng lặp xây AST từ trái sang phải. Với a - b - c, tree là (a - b) - c.
+The loop constructs the AST from left to right. For `a - b - c`, the tree is `(a - b) - c`.
 
 ### Precedence
 
-logicOr gọi logicAnd; logicAnd gọi equality; equality gọi comparison; comparison gọi term; term gọi factor. Vì vậy factor bind chặt hơn term, term chặt hơn comparison.
+logicOr calls logicAnd; logicAnd calls equality; equality calls comparison; comparison calls term; term calls factor. Thus factor binds tighter than term, and term binds tighter than comparison.
 
-### Vì sao không parse mọi expression trong một method?
+### Why not parse every expression in a single method?
 
-Nếu chỉ có một method parseExpression với nhiều if lồng nhau, precedence dễ bị nhầm và code khó mở rộng.
+A single parseExpression method with many nested ifs easily introduces precedence bugs and becomes hard to extend.
 
-### Khi nào dùng Pratt parser?
+### When to use a Pratt parser?
 
-Pratt parser hữu ích khi có nhiều prefix/infix/postfix operator, operator custom hoặc grammar expression thường xuyên mở rộng. Recursive descent precedence ladder dễ hiểu với DSL nhỏ; Pratt linh hoạt hơn với expression-rich DSL.
+A Pratt parser is helpful when there are many prefix/infix/postfix operators, custom operators, or a frequently expanding expression grammar. A recursive-descent precedence ladder is easy to understand for small DSLs; Pratt is more flexible for expression-rich DSLs.
 
-## 20. Pratt parser cho expression
+## 20. Pratt parser for expressions
 
-Pratt parser dựa trên binding power. Parser đọc prefix trước, sau đó tiếp tục tiêu thụ operator có binding power đủ lớn.
+A Pratt parser relies on binding power. The parser reads a prefix first, then keeps consuming operators with sufficiently high binding power.
 
 ~~~java
 private Expr parseExpression(int minBindingPower) {
@@ -1265,17 +1265,17 @@ private Expr parsePrefix(Token token) {
 | Prefix !, - | 70 | — |
 | Call/member access | 80 | 81 |
 
-Các con số chỉ là ví dụ. Với left-associative operator, right binding power thường cao hơn left theo quy ước này; right-associative operator dùng cặp phù hợp để nhóm từ phải sang trái.
+These numbers are only examples. For left-associative operators, right binding power is typically higher than left under this convention; right-associative operators use a matching pair to group right to left.
 
-### Postfix operator
+### Postfix operators
 
-Function call và member access thường bind chặt. Có thể xử lý trong parsePrefix loop hoặc như infix/postfix parselet.
+Function calls and member access usually bind tightly. They can be handled inside the parsePrefix loop or as infix/postfix parselets.
 
-### Không trộn hai chiến lược tùy tiện
+### Do not mix two strategies arbitrarily
 
-Có thể dùng recursive descent cho declaration/statement và Pratt cho expression. Đây là kết hợp phổ biến. Nhưng không nên triển khai cùng một expression grammar bằng hai parser path khác nhau nếu không có lý do rõ.
+Recursive descent can handle declarations/statements while Pratt handles expressions. This is a common pairing. However, never implement the same expression grammar using two different parser paths without clear justification.
 
-## 21. Parse function call và member access
+## 21. Parsing function calls and member access
 
 Grammar:
 
@@ -1283,7 +1283,7 @@ Grammar:
 call -> primary ( "(" arguments? ")" | "." IDENTIFIER )* ;
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 approve(customer.id)
@@ -1291,31 +1291,31 @@ money.round(invoice.total, 2)
 customer.address.city
 ~~~
 
-### Call node
+### Call nodes
 
-Callee có thể là NameExpr hoặc MemberExpr. Arguments là danh sách Expr.
+The callee can be a NameExpr or MemberExpr. Arguments are a list of Expr.
 
-### Member node
+### Member nodes
 
-customer.address tạo MemberExpr(object = customer, member = address). Tiếp tục .city tạo MemberExpr trên node trước.
+`customer.address` creates `MemberExpr(object = customer, member = address)`. A subsequent `.city` creates a `MemberExpr` wrapping the previous node.
 
 ### Call chaining
 
-customer.getAddress().city có thể parse thành MemberExpr(CallExpr(MemberExpr(...)), city).
+`customer.getAddress().city` can parse into `MemberExpr(CallExpr(MemberExpr(...)), city)`.
 
 ### Argument parsing
 
-Arguments ngăn cách bằng comma; parser phải xử lý empty list, trailing comma theo grammar policy và missing closing parenthesis.
+Arguments are separated by commas; the parser must handle empty lists, trailing commas per grammar policy, and missing closing parentheses.
 
-### Arity và type
+### Arity and types
 
-Parser chỉ kiểm tra cấu trúc. Function tồn tại hay không và số argument có đúng không thuộc resolver/type checker.
+The parser only checks structure. Whether a function exists and whether the argument count is right belong to the resolver/type checker.
 
-## 22. Error recovery và synchronization
+## 22. Error recovery and synchronization
 
-Một parser hữu ích không chỉ dừng ở lỗi đầu tiên. Nó có thể đồng bộ tại điểm bắt đầu declaration tiếp theo.
+A useful parser does not merely stop at the first error. It can synchronize at the start of the next declaration.
 
-Ví dụ source lỗi:
+Example faulty source:
 
 ~~~text
 let minimumAge = 18
@@ -1328,7 +1328,7 @@ rule ApproveAdult {
 let retryLimit = 3;
 ~~~
 
-Thiếu semicolon sau declaration đầu. Parser có thể báo lỗi rồi đồng bộ tại keyword rule hoặc let tiếp theo.
+A semicolon is missing after the first declaration. The parser can report the error and then synchronize at the next rule or let keyword.
 
 ~~~java
 private void synchronize() {
@@ -1349,29 +1349,29 @@ private void synchronize() {
 }
 ~~~
 
-### Synchronization token
+### Synchronization tokens
 
-Chọn token thường xuất hiện ở ranh giới declaration/statement. Tùy grammar, semicolon, closing brace, let hoặc rule có thể là điểm đồng bộ.
+Choose tokens that typically appear at declaration/statement boundaries. Depending on the grammar, semicolons, closing braces, let, or rule can serve as synchronization points.
 
-### Recovery không được lặp vô hạn
+### Recovery must not loop infinitely
 
-Nếu parser đang ở token synchronization, không advance có thể khiến vòng lặp ngoài lặp lại cùng token. Parse loop cần kiểm tra cursor progress.
+If the parser is already on a synchronization token, failing to advance can make the outer loop repeat on the same token. The parse loop must ensure cursor progress.
 
-### Error node
+### Error nodes
 
-Với IDE, có thể thêm ErrorDeclaration/ErrorExpression vào AST để giữ cấu trúc xung quanh lỗi. Với compiler batch đơn giản, có thể bỏ node lỗi và trả diagnostics.
+For an IDE, ErrorDeclaration/ErrorExpression can be added to the AST to preserve surrounding structure around errors. For a simple batch compiler, faulty nodes can be skipped while returning diagnostics.
 
-### Error cascade
+### Error cascades
 
-Một lỗi thiếu delimiter có thể tạo nhiều diagnostic giả. Recovery cần ưu tiên root error và tránh báo quá nhiều lỗi dây chuyền.
+One missing delimiter can produce many spurious diagnostics. Recovery should prioritize the root error and avoid emitting excessive cascading errors.
 
-### EOF error
+### EOF errors
 
-Nếu thiếu closing brace ở EOF, diagnostic span có thể zero-width tại cuối source.
+If a closing brace is missing at EOF, the diagnostic span can be zero-width at the end of source.
 
-## 23. ParseResult và error model
+## 23. ParseResult and error model
 
-Parser nên trả cả AST và diagnostics.
+The parser should return both the AST and diagnostics.
 
 ~~~java
 public record ParseResult(
@@ -1387,29 +1387,29 @@ public record ParseResult(
 
 ### Partial AST
 
-Nếu parser recovery, Program có thể chứa các declaration parse thành công trước/sau lỗi. Consumer cần biết AST có lỗi hay không trước khi compile/execute.
+If the parser recovers, Program can contain declarations successfully parsed before/after errors. Consumers must check whether the AST has errors before compiling/executing.
 
 ### Parse success
 
-Có thể định nghĩa success là không có ERROR diagnostic. WARNING không làm parse fail.
+Success can be defined as having no ERROR diagnostics. WARNINGs do not cause parsing to fail.
 
-### Internal exception
+### Internal exceptions
 
-Parser có thể dùng ParseFailure nội bộ để thoát production. Không expose exception đó như public result nếu đó là syntax error dự kiến.
+The parser can use an internal ParseFailure to unwind out of productions. Do not expose that exception as a public result for expected syntax errors.
 
-### Diagnostic code
+### Diagnostic codes
 
-Dùng code ổn định như PARSE_EXPECTED_SEMICOLON hoặc PARSE_EXPECTED_EXPRESSION. Message có thể được dịch hoặc thay đổi.
+Use stable codes like PARSE_EXPECTED_SEMICOLON or PARSE_EXPECTED_EXPRESSION. Messages may be translated or reworded.
 
-### Expected token set
+### Expected token sets
 
-Diagnostic có thể chứa token types mong đợi, actual token và source span để IDE đưa suggestion.
+Diagnostics can include expected token types, the actual token, and source span so the IDE can offer suggestions.
 
-## 24. AstPrinter để kiểm tra cấu trúc
+## 24. AstPrinter for inspecting structure
 
-Trước khi có interpreter, cần công cụ in AST để xác nhận parser tạo tree đúng.
+Before having an interpreter, a tool to print the AST is needed to verify the parser produces the right tree.
 
-Ví dụ output:
+Example output:
 
 ~~~text
 Program
@@ -1429,28 +1429,28 @@ Program
 
 ### Prefix notation
 
-AstPrinter có thể in dạng prefix để thấy grouping:
+AstPrinter can print in prefix form to show grouping clearly:
 
 ~~~text
 (and (>= (. customer age) minimumAge)
      (. customer isActive))
 ~~~
 
-### Vì sao AST printer hữu ích?
+### Why is an AST printer helpful?
 
-Hai source khác nhau có thể cùng AST. AST printer giúp xác nhận precedence, associativity và nesting mà không bị nhiễu bởi formatting.
+Two different source snippets can yield the same AST. An AST printer verifies precedence, associativity, and nesting without formatting noise.
 
 ### Stable output
 
-Test có thể so sánh AST printer output với expected tree string. Cần giữ format ổn định để test dễ đọc.
+Tests can compare AstPrinter output against an expected tree string. Keep the format stable so tests remain easy to read.
 
 ### Visitor pattern
 
-Với AST lớn, visitor cho phép triển khai printer, evaluator và analyzer mà không đặt logic vào từng node. Có thể dùng pattern matching/switch nếu Java version hỗ trợ.
+For large ASTs, visitors allow implementing printers, evaluators, and analyzers without placing logic inside each node. Pattern matching/switches can be used if the Java version supports them.
 
-## 25. AstVisitor và traversal
+## 25. AstVisitor and traversal
 
-Một visitor interface có thể định nghĩa method cho từng node:
+A visitor interface can define a method per node:
 
 ~~~java
 public interface ExprVisitor<R> {
@@ -1464,7 +1464,7 @@ public interface ExprVisitor<R> {
 }
 ~~~
 
-Expr có thể có method accept:
+Expr can expose an accept method:
 
 ~~~java
 public sealed interface Expr
@@ -1477,25 +1477,25 @@ public sealed interface Expr
 
 ### Printer
 
-AstPrinter implements ExprVisitor<String> và tạo string cho từng node.
+AstPrinter implements `ExprVisitor<String>` and produces a string for each node.
 
 ### Evaluator
 
-Evaluator implements ExprVisitor<Value> và thực thi expression. Đây là phase sau parser, nhưng là cách kiểm tra AST có đủ cấu trúc không.
+Evaluator implements `ExprVisitor<Value>` and executes expressions. This is a post-parser phase, yet serves to check whether the AST captures sufficient structure.
 
 ### Semantic analyzer
 
-Analyzer có thể dùng visitor để resolve name, kiểm tra type và thu thập diagnostic.
+The analyzer can use visitors to resolve names, check types, and collect diagnostics.
 
-### Trade-off visitor
+### Visitor trade-offs
 
-Visitor dễ mở rộng operation mới nhưng thêm node mới yêu cầu cập nhật visitor. Với AST ổn định và nhiều operation, đây thường là lựa chọn tốt.
+Visitors make adding new operations easy, whereas adding new nodes requires updating the visitor. For a stable AST with many operations, this is usually a good choice.
 
-## 26. Kiểm thử lexer
+## 26. Testing the lexer
 
-Lexer test nên kiểm tra token type, lexeme, literal và source span.
+Lexer tests should verify token types, lexemes, literals, and source spans.
 
-Ví dụ input:
+Example input:
 
 ~~~text
 let age = 18 >= 18;
@@ -1514,36 +1514,36 @@ Expected token sequence:
 | 6 | SEMICOLON | ; |
 | 7 | EOF | empty |
 
-### Test nhóm token
+### Test token groups
 
-- Punctuation một ký tự.
-- Operator một/hai ký tự.
-- Keyword và identifier.
-- Integer/decimal literal.
-- String escape.
-- Comment và whitespace.
+- Single-character punctuation.
+- Single/two-character operators.
+- Keywords and identifiers.
+- Integer/decimal literals.
+- String escapes.
+- Comments and whitespace.
 - Unicode.
-- Unexpected character.
-- Unterminated string/comment.
-- Empty source và EOF.
+- Unexpected characters.
+- Unterminated strings/comments.
+- Empty source and EOF.
 
-### Test source span
+### Test source spans
 
-Kiểm tra offset, line và column ở đầu file, sau newline và trong multiline string/comment.
+Check offsets, lines, and columns at the start of the file, after newlines, and inside multiline strings/comments.
 
-### Test keyword boundary
+### Test keyword boundaries
 
-Ví dụ rule và ruleName phải được token hóa khác nhau.
+For example, `rule` and `ruleName` must tokenize differently.
 
 ### Test malformed input
 
-Lexer phải trả diagnostic, không crash hoặc lặp vô hạn.
+The lexer must emit diagnostics without crashing or looping infinitely.
 
-## 27. Kiểm thử parser
+## 27. Testing the parser
 
-Parser test nên so sánh AST structure, không chỉ xác nhận không có exception.
+Parser tests should compare AST structure rather than merely asserting no exceptions were thrown.
 
-### Variable declaration
+### Variable declarations
 
 Input:
 
@@ -1551,11 +1551,11 @@ Input:
 let count = 3;
 ~~~
 
-Kiểm tra root có một VariableDeclaration, tên count và initializer LiteralExpr(3).
+Check that root has one VariableDeclaration named `count` with initializer `LiteralExpr(3)`.
 
-### Rule declaration
+### Rule declarations
 
-Kiểm tra name, condition tree và action statement.
+Check name, condition tree, and action statement.
 
 ### Operator precedence
 
@@ -1565,7 +1565,7 @@ Input:
 1 + 2 * 3
 ~~~
 
-AST phải là:
+The AST must be:
 
 ~~~text
 (+ 1 (* 2 3))
@@ -1579,7 +1579,7 @@ Input:
 10 - 3 - 2
 ~~~
 
-AST phải là:
+The AST must be:
 
 ~~~text
 (- (- 10 3) 2)
@@ -1593,21 +1593,21 @@ Input:
 (1 + 2) * 3
 ~~~
 
-AST phải nhóm phép cộng trước phép nhân.
+The AST must group addition before multiplication.
 
-### Function call/member access
+### Function calls/member access
 
-Kiểm tra approve(customer.id) tạo CallExpr có MemberExpr argument.
+Verify `approve(customer.id)` produces a CallExpr with a MemberExpr argument.
 
 ### Nested blocks
 
-Kiểm tra declaration và statement lồng đúng scope structure.
+Verify nested declarations and statements match the scope structure.
 
 ### Error tests
 
-Kiểm tra missing semicolon, unmatched brace, missing expression, wrong token và EOF.
+Test missing semicolons, unmatched braces, missing expressions, wrong tokens, and EOF.
 
-## 28. JUnit test mẫu
+## 28. Sample JUnit test
 
 ~~~java
 class ParserTest {
@@ -1642,19 +1642,19 @@ class ParserTest {
 }
 ~~~
 
-Ví dụ trên kiểm tra AST structure cụ thể. Test helper có thể giảm boilerplate nhưng không nên che điều kiện đang được xác nhận.
+The example above checks concrete AST structure. Test helpers can reduce boilerplate yet must not obscure the assertion being verified.
 
-### Golden AST test
+### Golden AST tests
 
-Với chương trình lớn, có thể lưu AstPrinter output làm golden file. Khi grammar thay đổi, diff thể hiện tree đã đổi ở đâu.
+For larger programs, save AstPrinter output as a golden file. When the grammar changes, diffs show where the tree changed.
 
-### Test diagnostic
+### Testing diagnostics
 
-Không chỉ kiểm tra diagnostics count. Kiểm tra error code và source span để bảo đảm message gắn đúng token.
+Do not check only diagnostic counts. Check error codes and source spans to ensure messages attach to the right tokens.
 
-## 29. Property-based test cho parser
+## 29. Property-based tests for the parser
 
-Property-based testing có thể sinh AST hợp lệ, format thành source rồi parse lại.
+Property-based testing can generate valid ASTs, format them back to source, and re-parse them.
 
 Property:
 
@@ -1664,95 +1664,95 @@ canonicalize(parse(format(ast))) == canonicalize(ast)
 
 ### AST generator
 
-Sinh literal, name, unary, binary, call và member node với depth giới hạn.
+Generate literal, name, unary, binary, call, and member nodes with bounded depth.
 
 ### Source formatter
 
-Formatter phải thêm ngoặc cần thiết theo precedence để source parse lại cùng tree.
+The formatter must insert necessary parentheses according to precedence so source parses back to the same tree.
 
 ### Shrinking
 
-Nếu round-trip fail, shrinker giảm AST subtree, số argument, nesting và literal để tạo phản ví dụ nhỏ.
+If round-trip fails, the shrinker reduces AST subtrees, argument counts, nesting, and literals to produce a minimal counterexample.
 
 ### Whitespace metamorphic property
 
-Thêm whitespace/comment hợp lệ không được đổi canonical AST.
+Adding valid whitespace/comments must not change the canonical AST.
 
 ### Invalid source property
 
-Sinh source arbitrary trong giới hạn và xác nhận parser không crash, diagnostic span hợp lệ, parse luôn kết thúc.
+Generate arbitrary source within bounds and verify the parser does not crash, diagnostic spans are valid, and parsing always terminates.
 
 ### Differential parser
 
-Nếu có parser reference hoặc grammar-generated parser thứ hai, so sánh canonical AST trên corpus supported.
+If a reference parser or a second grammar-generated parser exists, compare canonical ASTs across the supported corpus.
 
-## 30. Fuzzing và resource limits
+## 30. Fuzzing and resource limits
 
-Parser là boundary xử lý input, vì vậy cần kiểm tra input xấu.
+The parser is an input boundary, so adversarial inputs must be tested.
 
 ### Deep nesting
 
-Sinh hàng nghìn dấu ngoặc hoặc block lồng sâu để tìm StackOverflowError. Đặt max nesting depth hoặc dùng iterative parser khi cần.
+Generate thousands of nested parentheses or blocks to catch StackOverflowError. Enforce a max nesting depth or switch to an iterative parser when needed.
 
-### Long token
+### Long tokens
 
-Sinh identifier/string cực dài để kiểm tra memory/time. Giới hạn source size và literal size.
+Generate extremely long identifiers/strings to check memory/time. Cap source size and literal length.
 
 ### Backtracking
 
-Nếu parser có backtracking, tạo input gây nhiều nhánh thử. Đặt parse budget hoặc dùng grammar/algorithm có worst-case phù hợp.
+If the parser uses backtracking, craft inputs triggering many trial branches. Set a parse budget or use a grammar/algorithm with bounded worst-case complexity.
 
 ### Invalid encoding
 
-Nếu API nhận bytes, kiểm tra UTF-8 malformed input và decoding policy.
+If the API accepts bytes, test malformed UTF-8 input and decoding policy.
 
 ### Cancellation
 
-Parser chạy trong server/editor có thể cần cancellation token. Kiểm tra cancellation không để shared state nửa cập nhật.
+Parsers running inside servers/editors may need a cancellation token. Verify cancellation never leaves shared state half-updated.
 
 ### Fuzz corpus
 
-Lưu mọi crash/hang/minimized counterexample làm regression input.
+Save every crash/hang/minimized counterexample as a regression input.
 
-## 31. Tối ưu sau khi có correctness baseline
+## 31. Optimizing after establishing a correctness baseline
 
-Không nên tối ưu parser trước khi có grammar, AST và test đáng tin cậy.
+Do not optimize the parser before having a reliable grammar, AST, and tests.
 
 ### Measure phases
 
-Đo lexing, parsing, AST construction riêng. Đừng gọi toàn bộ compiler pipeline là parser time.
+Measure lexing, parsing, and AST construction separately. Do not lump the entire compiler pipeline together as parser time.
 
 ### Avoid substring allocation
 
-Token giữ source offsets thay vì copy lexeme cho mọi token nếu source buffer được giữ đủ lâu.
+Tokens can store source offsets instead of copying lexemes for every token if the source buffer lives long enough.
 
 ### Compact AST
 
-Dùng immutable record/node, tránh metadata lặp không cần thiết. Nếu memory là bottleneck, xem flat node array/arena.
+Use immutable records/nodes and avoid unnecessary duplicate metadata. If memory becomes a bottleneck, consider flat node arrays/arenas.
 
-### Avoid repeated list copy
+### Avoid repeated list copies
 
-Dùng mutable builder nội bộ rồi freeze thành immutable list.
+Use mutable builders internally and freeze into immutable lists.
 
 ### Parser reuse
 
-Grammar metadata có thể chia sẻ; cursor/token buffer/diagnostic list phải riêng cho invocation nếu mutable.
+Grammar metadata can be shared; cursor/token buffer/diagnostic lists must be per-invocation if mutable.
 
-### Cache
+### Caching
 
-Cache AST theo source hash, language version và parser version. Cache phải có memory bound và invalidation.
+Cache ASTs keyed by source hash, language version, and parser version. Caches must have memory bounds and invalidation.
 
 ### Parallel file parsing
 
-Dùng bounded executor cho file độc lập. Resolution/semantic phase cần dependency graph và deterministic aggregation.
+Use bounded executors for independent files. Resolution/semantic phases require a dependency graph and deterministic aggregation.
 
 ### Profile before micro-optimization
 
-Dùng CPU/allocation profiler để tìm hotspot. Không thêm object pool hoặc custom data structure chỉ dựa trên suy đoán.
+Use CPU/allocation profilers to locate hotspots. Do not introduce object pools or custom data structures purely on speculation.
 
-## 32. Mở rộng parser sau phiên bản đầu tiên
+## 32. Extending the parser after the first version
 
-Khi core ổn định, có thể thêm:
+Once the core is stable, additions can include:
 
 ### Type syntax
 
@@ -1761,7 +1761,7 @@ let amount: Decimal = 12.50;
 let tags: List<String> = ["new", "priority"];
 ~~~
 
-Cần thêm type AST và parser production.
+Requires adding a type AST and parser productions.
 
 ### If/else
 
@@ -1773,9 +1773,9 @@ if customer.isBlocked {
 }
 ~~~
 
-Cần statement node và grammar branch.
+Requires statement nodes and grammar branches.
 
-### Function declaration
+### Function declarations
 
 ~~~text
 function isAdult(customer: Customer): Boolean {
@@ -1783,130 +1783,129 @@ function isAdult(customer: Customer): Boolean {
 }
 ~~~
 
-Cần parameter list, return type và scope.
+Requires parameter lists, return types, and scoping.
 
-### Import/module
+### Imports/modules
 
 ~~~text
 import commerce.customer as customer;
 ~~~
 
-Cần module resolver và dependency graph.
+Requires a module resolver and dependency graph.
 
 ### Error-tolerant editor mode
 
-Giữ partial AST và error node để IDE có thể hiển thị outline/completion khi source chưa hoàn chỉnh.
+Preserve partial ASTs and error nodes so the IDE can show outlines/completions while source is incomplete.
 
 ### Incremental parsing
 
-Sau khi có source span và stable node identity, có thể tái sử dụng subtree không bị ảnh hưởng bởi edit.
+Once source spans and stable node identities exist, subtrees unaffected by edits can be reused.
 
-### Language version
+### Language versions
 
-Khi grammar tiến hóa, source/project nên pin language version để parse reproducible.
+As the grammar evolves, sources/projects should pin a language version so parsing stays reproducible.
 
-## 33. Quy trình thực hiện project
+## 33. Project execution workflow
 
-Một lộ trình thực tế:
+A practical roadmap:
 
-1. **Chốt language scope:** chọn declaration, statement, literal, operator và function call cần hỗ trợ.
-2. **Viết grammar:** xác định production, precedence và associativity.
-3. **Thiết kế source/token model:** offset, line/column, token type và literal.
-4. **Viết lexer:** punctuation, operator, keyword, identifier, number, string, comment và diagnostics.
-5. **Viết AST:** expression, statement, declaration, program và source span.
-6. **Viết parser skeleton:** cursor helpers, EOF handling và parse loop.
-7. **Parse declaration/statement:** variable, rule, block, print và expression statement.
-8. **Parse expression:** precedence ladder hoặc Pratt parser.
-9. **Thêm error recovery:** synchronization và diagnostic model.
-10. **Viết AstPrinter:** kiểm tra tree và precedence.
-11. **Viết tests:** lexer, parser, AST span, error cases và golden examples.
-12. **Thêm property tests:** round-trip, whitespace invariance và no-crash fuzz property.
-13. **Profile:** đo phase và allocation trên corpus đại diện.
-14. **Mở rộng:** type, function, import, semantic analysis và editor support.
+1. **Lock language scope:** select declarations, statements, literals, operators, and function calls to support.
+2. **Write the grammar:** specify productions, precedence, and associativity.
+3. **Design source/token model:** offsets, line/column, token types, and literals.
+4. **Write the lexer:** punctuation, operators, keywords, identifiers, numbers, strings, comments, and diagnostics.
+5. **Write the AST:** expressions, statements, declarations, program, and source spans.
+6. **Write parser skeleton:** cursor helpers, EOF handling, and parse loop.
+7. **Parse declarations/statements:** variables, rules, blocks, print, and expression statements.
+8. **Parse expressions:** precedence ladder or Pratt parser.
+9. **Add error recovery:** synchronization and diagnostic model.
+10. **Write AstPrinter:** inspect trees and precedence.
+11. **Write tests:** lexer, parser, AST spans, error cases, and golden examples.
+12. **Add property tests:** round-trip, whitespace invariance, and no-crash fuzz properties.
+13. **Profile:** measure phases and allocations on a representative corpus.
+14. **Extend:** types, functions, imports, semantic analysis, and editor support.
 
-## 34. Definition of done cho parser/AST project
+## 34. Definition of done for the parser/AST project
 
-Dự án có thể xem là đạt phiên bản đầu khi:
+The first version of the project can be considered done when:
 
-- Lexer nhận diện đầy đủ token trong grammar đã công bố.
-- Keyword/identifier boundary hoạt động đúng.
-- Literal được decode và validate theo policy.
-- Token và AST node có source span.
-- Parser xử lý toàn bộ declaration/statement/expression trong scope.
-- Operator precedence và associativity được kiểm thử.
-- Parser tạo AST ổn định cho source giống nhau.
-- Syntax error trả diagnostic có code và span.
-- Error recovery không lặp vô hạn.
-- AstPrinter hiển thị cấu trúc dễ kiểm tra.
-- Unit tests bao phủ valid/invalid input.
-- Property test kiểm tra ít nhất một round-trip/invariant.
-- Input size/nesting có giới hạn phù hợp.
-- Main có thể parse file ví dụ và in AST/diagnostics.
+- The lexer recognizes all tokens in the published grammar.
+- Keyword/identifier boundaries work accurately.
+- Literals are decoded and validated according to policy.
+- Tokens and AST nodes carry source spans.
+- The parser handles all declarations/statements/expressions in scope.
+- Operator precedence and associativity are tested.
+- The parser produces deterministic ASTs for identical source.
+- Syntax errors return diagnostics with codes and spans.
+- Error recovery never loops infinitely.
+- AstPrinter displays structures cleanly for inspection.
+- Unit tests cover valid/invalid inputs.
+- Property tests verify at least one round-trip/invariant.
+- Input size/nesting have appropriate bounds.
+- Main can parse example files and print AST/diagnostics.
 
-## 35. Những lỗi thường gặp khi xây parser và AST
+## 35. Common mistakes when building a parser and AST
 
-**Viết parser trước khi có grammar.** Method phát triển theo nhu cầu tức thời và precedence dễ không nhất quán. Viết grammar và test case trước.
+**Writing the parser before the grammar.** Methods grow ad hoc and precedence becomes inconsistent. Write the grammar and test cases first.
 
-**Gộp lexer vào parser.** Khó kiểm tra tokenization, source position và comment. Tách phase để có contract rõ.
+**Folding the lexer into the parser.** Tokenization, source positions, and comments become hard to test. Separate phases for clear contracts.
 
-**Không lưu source span.** Diagnostic không chỉ đúng vị trí và refactoring khó. Gắn span cho token và AST node từ đầu.
+**Not storing source spans.** Diagnostics cannot pinpoint locations and refactoring becomes difficult. Attach spans to tokens and AST nodes from the start.
 
-**Dùng String cho mọi literal.** Mất type/precision và conversion bị lặp. Lưu typed literal value theo semantics.
+**Using Strings for all literals.** Type/precision information is lost and conversions repeat. Store typed literal values matching semantics.
 
-**Parse expression một cách tùy tiện.** Precedence/associativity sai. Dùng precedence ladder hoặc Pratt parser.
+**Parsing expressions ad hoc.** Precedence/associativity break. Use a precedence ladder or Pratt parser.
 
-**AST phản chiếu mọi token.** Compiler phải xử lý quá nhiều punctuation/trivia. Phân biệt CST và AST.
+**Making the AST mirror every token.** The compiler must deal with excessive punctuation/trivia. Distinguish CST and AST.
 
-**AST bỏ quá nhiều thông tin.** Formatter/refactoring không thể giữ comment hoặc source form. Xác định nhu cầu tooling trước khi bỏ trivia.
+**Dropping too much information from the AST.** Formatters/refactorings cannot preserve comments or source form. Assess tooling needs before discarding trivia.
 
-**Throw exception cho mọi lỗi người dùng.** Không thu thập được nhiều diagnostics và IDE experience kém. Trả ParseResult với diagnostic.
+**Throwing exceptions for every user error.** Multiple diagnostics cannot be collected and IDE experience suffers. Return ParseResult with diagnostics.
 
-**Error recovery không tiến triển.** Parser lặp vô hạn ở token sai. Đảm bảo cursor advance hoặc loop kết thúc.
+**Non-advancing error recovery.** The parser loops infinitely on faulty tokens. Guarantee cursor advance or loop termination.
 
-**Resolver chạy bên trong parser.** Parse phụ thuộc symbol table/I/O và khó tái sử dụng. Tách name resolution và semantic analysis.
+**Running the resolver inside the parser.** Parsing becomes coupled to symbol tables/I/O and hard to reuse. Separate name resolution and semantic analysis.
 
-**Dùng parser mutable chung giữa thread.** Cursor và diagnostics bị race. Tạo parser state riêng mỗi invocation.
+**Sharing mutable parser state across threads.** Cursors and diagnostics suffer races. Instantiate fresh parser state per invocation.
 
-**Test chỉ kiểm tra parser không crash.** AST có thể sai mà test vẫn pass. Kiểm tra tree structure và semantic relations.
+**Tests checking only that the parser does not crash.** The AST may be wrong while tests still pass. Verify tree structures and semantic relationships.
 
-**Không giới hạn nesting/input.** Có thể StackOverflow hoặc resource exhaustion. Đặt budget và test adversarial input.
+**Unbounded nesting/input.** Can cause StackOverflow or resource exhaustion. Enforce budgets and test adversarial inputs.
 
-## 36. Checklist review parser và AST
+## 36. Parser and AST review checklist
 
-Khi hoàn thành project, có thể xác nhận:
+Upon completing the project, verify:
 
-- Grammar có tài liệu và không có ambiguity chưa xử lý không?
-- Token set bao phủ terminal trong grammar không?
-- Lexer có longest-match, keyword boundary và Unicode policy không?
-- Source span có đúng ở newline, comment và EOF không?
-- AST có phân biệt expression, statement và declaration không?
-- AST node có bất biến và có source span không?
-- Parser có EOF-safe helper và cursor progress guarantee không?
-- Precedence/associativity có test rõ không?
-- Call/member access có parse chain đúng không?
-- Error recovery có synchronization token phù hợp không?
-- Diagnostic có code, severity, message và span không?
-- AstPrinter giúp kiểm tra cấu trúc tree không?
-- Unit test có valid, invalid, boundary và nested input không?
-- Property test có round-trip hoặc invariant không?
-- Fuzz/resource test có deep nesting và malformed input không?
-- Parser state có thread-safety contract rõ không?
-- Source/AST/cache lifetime có được quản lý không?
+- Is the grammar documented with no unhandled ambiguities?
+- Does the token set cover all terminals in the grammar?
+- Does the lexer enforce longest-match, keyword boundaries, and a Unicode policy?
+- Are source spans accurate across newlines, comments, and EOF?
+- Does the AST distinguish expressions, statements, and declarations?
+- Are AST nodes immutable with source spans?
+- Does the parser have EOF-safe helpers and cursor progress guarantees?
+- Are precedence/associativity clearly tested?
+- Do calls/member accesses parse chains properly?
+- Does error recovery have suitable synchronization tokens?
+- Do diagnostics have codes, severities, messages, and spans?
+- Does AstPrinter make tree inspection easy?
+- Do unit tests cover valid, invalid, boundary, and nested inputs?
+- Do property tests cover round-trip or invariants?
+- Do fuzz/resource tests cover deep nesting and malformed inputs?
+- Does parser state have a clear thread-safety contract?
+- Are source/AST/cache lifetimes managed?
 
-## 37. Kết quả cần có sau khi xây parser và AST
+## 37. Expected deliverables after building the parser and AST
 
-Một front end DSL hoàn chỉnh ở mức dự án đầu tiên thường có:
+A complete first-project DSL front end typically includes:
 
-- **Grammar specification:** declaration, statement, expression, precedence và associativity.
-- **Source model:** source identity, offsets, line/column và source span.
-- **Lexer:** token types, keyword table, literal scanner, comment handling và lexical diagnostics.
-- **AST model:** program, declaration, statement, expression và immutable node hierarchy.
-- **Parser:** recursive descent cho declaration/statement và precedence parser/Pratt cho expression.
-- **Error handling:** parse result, diagnostic codes, synchronization và partial AST policy.
-- **AST tooling:** printer/visitor để debug và hỗ trợ phase sau.
-- **Test suite:** lexer tests, parser tests, AST structure, source span và error recovery.
-- **Property/fuzz suite:** round-trip, metamorphic whitespace, malformed input và resource limits.
-- **Extension path:** name resolution, type checking, formatter, interpreter, compiler và IDE integration.
+- **Grammar specification:** declarations, statements, expressions, precedence, and associativity.
+- **Source model:** source identity, offsets, line/column, and source spans.
+- **Lexer:** token types, keyword table, literal scanner, comment handling, and lexical diagnostics.
+- **AST model:** program, declarations, statements, expressions, and immutable node hierarchy.
+- **Parser:** recursive descent for declarations/statements and precedence parser/Pratt for expressions.
+- **Error handling:** parse result, diagnostic codes, synchronization, and partial AST policy.
+- **AST tooling:** printer/visitor for debugging and downstream phases.
+- **Test suite:** lexer tests, parser tests, AST structure, source spans, and error recovery.
+- **Property/fuzz suite:** round-trip, metamorphic whitespace, malformed inputs, and resource limits.
+- **Extension path:** name resolution, type checking, formatter, interpreter, compiler, and IDE integration.
 
-Xây parser và AST là bước đầu biến một tập quy tắc DSL thành một language có thể xử lý có hệ thống. Bắt đầu bằng grammar nhỏ, token model rõ và source span nhất quán; sau đó tách lexer, parser và AST để mỗi phase có thể kiểm thử độc lập. Recursive descent phù hợp cho declaration/statement có cấu trúc rõ, còn Pratt parser hoặc precedence ladder xử lý expression. AST bất biến giúp các phase sau như name resolution, type checking, formatter và interpreter làm việc an toàn. Khi có diagnostic tốt, error recovery, unit/property tests và resource limits, parser không chỉ xử lý được chương trình hợp lệ mà còn hỗ trợ developer hiểu và sửa source sai một cách đáng tin cậy.
-
+Building a parser and AST is the first step in turning a set of DSL rules into a language that can be processed systematically. Start with a small grammar, a clear token model, and consistent source spans; then separate lexer, parser, and AST so each phase can be tested independently. Recursive descent fits well-structured declarations/statements, while a Pratt parser or precedence ladder handles expressions. An immutable AST lets subsequent phases such as name resolution, type checking, formatters, and interpreters operate safely. With good diagnostics, error recovery, unit/property tests, and resource limits, the parser not only processes valid programs but also reliably helps developers understand and fix erroneous source.

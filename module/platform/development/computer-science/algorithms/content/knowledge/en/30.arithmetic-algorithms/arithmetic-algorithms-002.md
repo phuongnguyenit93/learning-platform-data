@@ -1,77 +1,77 @@
-# Euclid mở rộng và nghiệm Bézout
+# Extended Euclid and Bézout Solutions
 
-> **Chủ đề:** Computer Science Algorithms → **Thuật toán số học** (*Number-Theoretic Algorithms*).  
-> **Đầu ra cần nắm vững:** Từ hai số nguyên a, b, tìm `g = gcd(a,b)` **không âm** và hai hệ số nguyên x, y thỏa **đẳng thức Bézout** `a·x + b·y = g`. Hiểu vì sao thuật toán Euclid mở rộng tạo được x,y; xử lý a/b âm, số 0, tràn số; ứng dụng vào phương trình Diophantine tuyến tính, nghịch đảo modulo, đồng dư tuyến tính và CRT khi môđun không nguyên tố cùng nhau. Có chương trình Java 17 hoàn chỉnh và bộ kiểm chứng độc lập.
+> **Topic:** Computer Science Algorithms → **Number-Theoretic Algorithms**.  
+> **Key takeaways:** Given two integers `a, b`, find the **nonnegative** `g = gcd(a,b)` and two integer coefficients `x, y` satisfying **Bézout's identity** `a·x + b·y = g`. Understand why the extended Euclidean algorithm produces `x,y`; handle negative `a/b`, zero, and overflow; apply it to linear Diophantine equations, modular inverses, linear congruences, and CRT when moduli are not coprime. Includes complete Java 17 programs and independent verification suites.
 
-## 1. Euclid thường, Euclid mở rộng và đẳng thức Bézout
+## 1. Standard Euclid, Extended Euclid, and Bézout's Identity
 
-Thuật toán **Euclid thường** chỉ tìm **ước chung lớn nhất**:
+The **standard Euclidean algorithm** only finds the **greatest common divisor**:
 
 `gcd(a,b)`.
 
-Thuật toán **Euclid mở rộng** (*extended Euclidean algorithm*) còn tìm **hai số nguyên** x,y sao cho:
+The **extended Euclidean algorithm** also finds **two integers** `x,y` such that:
 
 `a·x + b·y = gcd(a,b)`.
 
-Đẳng thức trên được gọi là **đẳng thức Bézout**, và (x,y) là **một cặp hệ số Bézout**.
+The equation above is called **Bézout's identity**, and `(x,y)` is **a pair of Bézout coefficients**.
 
-Ví dụ:
+Example:
 
 `240·(-9) + 46·47 = -2160 + 2162 = 2`.
 
-Do `gcd(240,46)=2`, nên `x=-9`, `y=47` là một cặp hệ số Bézout.
+Since `gcd(240,46)=2`, `x=-9`, `y=47` is a pair of Bézout coefficients.
 
-**Quan trọng:** x,y **không nhất thiết dương**, và **không duy nhất**. Thuật toán trả về **một cặp nghiệm** theo trình tự chia Euclid đã chọn.
+**Important:** `x,y` are **not necessarily positive**, and are **not unique**. The algorithm returns **one solution pair** corresponding to the chosen Euclidean division sequence.
 
-### 1.1. Quy ước về gcd
+### 1.1. Convention for `gcd`
 
-Trong bài học, `gcd(a,b)` luôn **không âm**.
+In this lesson, `gcd(a,b)` is always **nonnegative**.
 
-- Nếu ít nhất một trong a,b khác 0 thì `gcd(a,b)>0`.
+- If at least one of `a,b` is nonzero, then `gcd(a,b)>0`.
 - `gcd(a,0)=|a|`.
 - `gcd(0,b)=|b|`.
-- Quy ước `gcd(0,0)=0`.
+- By convention, `gcd(0,0)=0`.
 
-Khi `(a,b)=(0,0)`, phương trình Bézout có dạng `0·x+0·y=0` và **mọi cặp** (x,y) đều thỏa; chương trình chọn **(0,0)** làm kết quả chuẩn cho trường hợp này.
+When `(a,b)=(0,0)`, Bézout's equation becomes `0·x+0·y=0` and **every pair** `(x,y)` satisfies it; the program chooses **(0,0)** as the canonical result for this case.
 
-Khi a hoặc b âm, không được trả gcd âm chỉ vì phép chia trong ngôn ngữ lập trình dùng số âm.
+When `a` or `b` is negative, never return a negative `gcd` simply because a programming language's division operator operates on negative numbers.
 
-### 1.2. “Mở rộng” không có nghĩa là đi tìm mọi x,y
+### 1.2. "Extended" Does Not Mean Finding All `x,y`
 
-Euclid mở rộng tính một bộ ba:
+Extended Euclid computes a single triple:
 
 `(g,x,y)`.
 
-Từ một cặp `(x0,y0)` mới có thể suy ra **toàn bộ các cặp hệ số Bézout**, nếu a,b không đồng thời bằng 0:
+From one pair `(x0,y0)` you can then derive **all pairs of Bézout coefficients**, provided `a,b` are not both zero:
 
 `x = x0 + (b/g)·t`
 
 `y = y0 − (a/g)·t`,
 
-với mọi `t∈ℤ`. Công thức tổng quát này sẽ được chứng minh sau.
+for all `t∈ℤ`. This general formula will be proved later.
 
-## 2. Vì sao phép chia Euclid giữ nguyên gcd?
+## 2. Why Does Euclidean Division Preserve `gcd`?
 
-Với a,b **không âm** và b>0, tồn tại duy nhất thương q và số dư r sao cho:
+For **nonnegative** `a,b` with `b>0`, there exist a unique quotient `q` and remainder `r` such that:
 
-`a = q·b + r`, với `0 ≤ r < b`.
+`a = q·b + r`, with `0 ≤ r < b`.
 
-Tương đương:
+Equivalently:
 
 `r = a − q·b`.
 
-Một số d chia hết cả a và b khi và chỉ khi d chia hết cả b và r:
+An integer `d` divides both `a` and `b` if and only if `d` divides both `b` and `r`:
 
-- Nếu d|a, d|b thì d|(a−q·b)=r.
-- Nếu d|b, d|r thì d|(q·b+r)=a.
+- If `d|a` and `d|b`, then `d|(a−q·b)=r`.
+- If `d|b` and `d|r`, then `d|(q·b+r)=a`.
 
-Vì hai cặp có cùng tập ước chung:
+Because the two pairs share the same set of common divisors:
 
 `gcd(a,b) = gcd(b,r)`.
 
-Lặp lại phép chia, số dư không âm **giảm nghiêm ngặt** khi khác 0, nên cuối cùng gặp số dư 0. **Số dư khác 0 cuối cùng là gcd**.
+Repeating division, the nonnegative remainder **strictly decreases** whenever nonzero, so it eventually reaches `0`. **The last nonzero remainder is the gcd**.
 
-### 2.1. Ví dụ chuỗi chia với 240 và 46
+### 2.1. Division Chain Example for 240 and 46
 
 ```text
 240 = 5 × 46 + 10
@@ -81,11 +81,11 @@ Lặp lại phép chia, số dư không âm **giảm nghiêm ngặt** khi khác 
   4 = 2 ×  2 +  0
 ```
 
-Số dư khác 0 cuối cùng là 2:
+The last nonzero remainder is `2`:
 
 `gcd(240,46)=2`.
 
-| Lượt | a | b | q = a div b | r = a mod b |
+| Step | a | b | q = a div b | r = a mod b |
 |---:|---:|---:|---:|---:|
 | 1 | 240 | 46 | 5 | 10 |
 | 2 | 46 | 10 | 4 | 6 |
@@ -93,87 +93,87 @@ Số dư khác 0 cuối cùng là 2:
 | 4 | 6 | 4 | 1 | 2 |
 | 5 | 4 | 2 | 2 | 0 |
 
-Thuật toán Euclid thường có thể dừng ở gcd=2. Nhưng nếu cần nghịch đảo modulo hoặc giải phương trình số nguyên, ta cần **x và y**.
+Standard Euclid can stop at `gcd=2`. But if we need modular inverses or integer equation solutions, we also need **x and y**.
 
-## 3. Thế ngược để tìm hệ số Bézout
+## 3. Back-Substitution to Find Bézout Coefficients
 
-Ta sẽ đưa 2 về dạng tổ hợp tuyến tính của **hai số ban đầu** 240 và 46.
+We will express `2` as a linear combination of the **two original numbers** `240` and `46`.
 
-Từ chuỗi chia:
+From the division chain:
 
 `2 = 6 − 1·4`.
 
-Thay `4 = 10 − 1·6`:
+Substitute `4 = 10 − 1·6`:
 
 `2 = 6 − (10−6) = 2·6 − 10`.
 
-Thay `6 = 46 − 4·10`:
+Substitute `6 = 46 − 4·10`:
 
 `2 = 2·(46−4·10) − 10 = 2·46 − 9·10`.
 
-Thay `10 = 240 − 5·46`:
+Substitute `10 = 240 − 5·46`:
 
 `2 = 2·46 − 9·(240−5·46)`.
 
-Rút gọn:
+Simplify:
 
 `2 = (-9)·240 + 47·46`.
 
-Vậy:
+Thus:
 
 `g = 2`, `x = -9`, `y = 47`.
 
-### 3.1. Ý tưởng thuật toán
+### 3.1. Algorithmic Idea
 
-Trong mỗi dòng chia Euclid, nếu đã biết cách viết **số dư kế tiếp** theo hai số ban đầu thì có thể tính ngược hệ số.
+In each Euclidean division step, if we already know how to write the **next remainder** in terms of the two original numbers, we can back-compute the coefficients.
 
-Euclid mở rộng tự động làm phép thế ngược đó bằng **truy hồi hệ số**, không cần lưu rồi thao tác lại toàn bộ các phương trình chia dưới dạng chuỗi.
+Extended Euclid automates that back-substitution via a **coefficient recurrence**, without needing to store and algebraically manipulate the entire chain of division equations.
 
-### 3.2. Bất biến tổ hợp tuyến tính
+### 3.2. Linear Combination Invariant
 
-Nếu tại một bước:
+If at some step:
 
 `a_current = s_a·A + t_a·B`
 
 `b_current = s_b·A + t_b·B`,
 
-với A,B là hai số ban đầu, thì r=`a_current − q·b_current` cũng là tổ hợp của A,B:
+where `A,B` are the two original numbers, then `r = a_current − q·b_current` is also a combination of `A,B`:
 
 `r = (s_a − q·s_b)·A + (t_a − q·t_b)·B`.
 
-Vì vậy mỗi số dư vẫn biểu diễn được bằng tổ hợp tuyến tính **với hệ số nguyên** của A và B. Khi một số dư chính là gcd, các hệ số tương ứng chính là nghiệm Bézout.
+Hence every remainder remains expressible as an **integer** linear combination of `A` and `B`. When a remainder equals the `gcd`, its corresponding coefficients are the Bézout solution.
 
-## 4. Euclid mở rộng dạng đệ quy
+## 4. Recursive Extended Euclid
 
-Giả sử a,b **không âm**. Nếu b=0, ta có:
+Assume `a,b` are **nonnegative**. If `b=0`, we have:
 
-`gcd(a,0)=a` và `a·1 + 0·0 = a`.
+`gcd(a,0)=a` and `a·1 + 0·0 = a`.
 
-Trường hợp cơ sở:
+Base case:
 
 `extended(a,0) = (a,1,0)`.
 
-Nếu b>0, đặt:
+If `b>0`, set:
 
 `q = a div b`, `r = a mod b`.
 
-Gọi đệ quy:
+Recurse:
 
 `extended(b,r) = (g,x1,y1)`.
 
-Theo định nghĩa:
+By definition:
 
 `b·x1 + r·y1 = g`.
 
-Do `r=a−q·b`:
+Since `r=a−q·b`:
 
 `b·x1 + (a−q·b)·y1 = g`.
 
-Sắp xếp lại:
+Rearranging:
 
 `a·y1 + b·(x1−q·y1) = g`.
 
-Vậy kết quả cho (a,b) là:
+Thus the result for `(a,b)` is:
 
 `g = g`
 
@@ -181,7 +181,7 @@ Vậy kết quả cho (a,b) là:
 
 `y = x1 − q·y1`.
 
-Đây là **công thức chuyển hệ số cốt lõi** của Euclid mở rộng.
+This is the **core coefficient transition formula** of Extended Euclid.
 
 ### 4.1. Pseudocode
 
@@ -197,23 +197,23 @@ extendedNonnegative(a, b):      // a >= 0, b >= 0
     return (g, x=y1, y=x1−q*y1)
 ```
 
-**Không nhầm** `x=x1` và `y=y1`: khi đệ quy trở lên, hệ số đổi vai trò và y phải trừ thêm `q*y1`.
+**Do not confuse** `x=x1` and `y=y1`: as recursion unwinds, the coefficients swap roles and `y` additionally subtracts `q*y1`.
 
-### 4.2. Kết quả của đệ quy phụ thuộc thứ tự số
+### 4.2. Recursive Output Depends on Argument Order
 
-Với (240,46), một kết quả là `(-9,47)`. Nếu đổi a,b thành (46,240), hệ số tương ứng là `(47,-9)`.
+For `(240,46)`, one result is `(-9,47)`. Swapping `a,b` to `(46,240)` yields `(47,-9)`.
 
-Không được so x,y theo một “đáp án chuẩn” duy nhất nếu thuật toán dùng thứ tự chia hoặc cách chuẩn hóa khác. Điều bắt buộc là:
+Do not compare `x,y` against a single "canonical answer" if an algorithm uses a different division order or normalization scheme. What is mandatory is:
 
 `a*x+b*y = gcd(a,b)`
 
-và gcd đúng, không âm.
+and that `gcd` is correct and nonnegative.
 
-## 5. Euclid mở rộng dạng lặp và hai cặp hệ số
+## 5. Iterative Extended Euclid and Two Coefficient Pairs
 
-Dạng lặp thường phù hợp khi muốn tránh đệ quy, dễ kiểm tra bất biến.
+The iterative form is often preferable when avoiding recursion and makes invariant checking straightforward.
 
-Khởi tạo với A,B không âm:
+Initialize with nonnegative `A,B`:
 
 ```text
 oldR = A       r = B
@@ -221,13 +221,13 @@ oldS = 1       s = 0
 oldT = 0       t = 1
 ```
 
-Duy trì:
+Maintain:
 
 `oldR = oldS·A + oldT·B`
 
 `r    = s·A + t·B`.
 
-Ở mỗi lượt:
+At each iteration:
 
 ```text
 q = oldR div r
@@ -237,71 +237,71 @@ q = oldR div r
 (oldT, t) = (t, oldT−q*t)
 ```
 
-Khi r=0:
+When `r=0`:
 
 `g = oldR`, `x = oldS`, `y = oldT`.
 
-### 5.1. Tại sao bất biến đúng?
+### 5.1. Why Does the Invariant Hold?
 
-Ban đầu:
+Initially:
 
 `oldR = A = 1·A+0·B`.
 
 `r = B = 0·A+1·B`.
 
-Sau một bước:
+After one step:
 
 `newR = oldR−q*r`
 `= (oldS−q*s)·A + (oldT−q*t)·B`.
 
-Bằng cách cập nhật **cả hai cặp hệ số** đúng công thức, bất biến giữ nguyên. Khi r về 0, oldR là gcd theo Euclid và cũng có biểu diễn Bézout.
+By updating **both coefficient pairs** with the exact same formula, the invariant is preserved. When `r` reaches `0`, `oldR` is the `gcd` by Euclid's algorithm and also carries its Bézout representation.
 
-### 5.2. Bảng hệ số của ví dụ
+### 5.2. Coefficient Trace Table for the Example
 
-Với A=240, B=46:
+For `A=240, B=46`:
 
-| Sau bước | oldR | r | oldS | oldT | s | t |
+| After step | oldR | r | oldS | oldT | s | t |
 |---:|---:|---:|---:|---:|---:|---:|
-| Ban đầu | 240 | 46 | 1 | 0 | 0 | 1 |
+| Initial | 240 | 46 | 1 | 0 | 0 | 1 |
 | q=5 | 46 | 10 | 0 | 1 | 1 | -5 |
 | q=4 | 10 | 6 | 1 | -5 | -4 | 21 |
 | q=1 | 6 | 4 | -4 | 21 | 5 | -26 |
 | q=1 | 4 | 2 | 5 | -26 | -9 | 47 |
 | q=2 | 2 | 0 | -9 | 47 | 23 | -120 |
 
-Cuối cùng `oldR=2`, `oldS=-9`, `oldT=47`.
+Finally, `oldR=2`, `oldS=-9`, `oldT=47`.
 
-Kiểm từng dòng theo invariant, ví dụ dòng có `oldR=6`: `(-4)·240 + 21·46 = -960+966 = 6`.
+Verify each row against the invariant, e.g., the row where `oldR=6`: `(-4)·240 + 21·46 = -960+966 = 6`.
 
-### 5.3. Số âm: vì sao nên chuẩn hóa trước?
+### 5.3. Negative Numbers: Why Normalize First?
 
-Phép chia có dư trên số âm khác nhau tùy ngôn ngữ. Trong Java, phép chia `long /` và remainder `%` với số âm không dùng chung quy ước số dư **không âm** như phép chia Euclid toán học.
+Division with remainder on negative numbers differs across languages. In Java, `long` division `/` and remainder `%` with negative operands do not follow the **nonnegative** remainder convention of mathematical Euclidean division.
 
-Cách an toàn:
+The safe approach:
 
-1. Chạy Euclid mở rộng trên `A=|a|`, `B=|b|`.
-2. Thu `(g,xAbs,yAbs)` sao cho `|a|·xAbs+|b|·yAbs=g`.
-3. Đổi lại hệ số:
+1. Run Extended Euclid on `A=|a|`, `B=|b|`.
+2. Obtain `(g,xAbs,yAbs)` such that `|a|·xAbs+|b|·yAbs=g`.
+3. Restore the signs of the coefficients:
 
    `x = sign(a)·xAbs`
 
    `y = sign(b)·yAbs`.
 
-Với `sign(0)=0`, điều này vẫn hợp lệ cho trường hợp một số bằng 0. Trường hợp cả hai bằng 0 được xử lý riêng.
+With `sign(0)=0`, this remains valid when one operand is `0`. The case where both are `0` is handled separately.
 
-Ví dụ:
+Example:
 
 `(-240)·9 + 46·47 = -2160+2162=2`.
 
-Do đó với a=-240,b=46, một kết quả là `(g=2,x=9,y=47)`.
+Therefore, for `a=-240, b=46`, one solution is `(g=2, x=9, y=47)`.
 
-**Lưu ý:** `Math.abs(Long.MIN_VALUE)` bị tràn vì `|−2^63|=2^63` không thể biểu diễn trong long có dấu. Dùng `BigInteger` tránh lỗi đó.
+**Note:** `Math.abs(Long.MIN_VALUE)` overflows because `|−2^63|=2^63` cannot be represented in a signed `long`. Using `BigInteger` avoids this bug.
 
-## 6. Java 17 — hai bản Euclid mở rộng có kiểm chứng
+## 6. Java 17 — Two Verified Extended Euclid Implementations
 
-Chương trình này cài cả **đệ quy** và **lặp** trên `BigInteger`, thống nhất quy ước `(0,0)→(g=0,x=0,y=0)` và kiểm tra hai phương pháp trả cùng kết quả với cùng quy tắc chia.
+This program implements both **recursive** and **iterative** forms on `BigInteger`, standardizes `(0,0)→(g=0,x=0,y=0)`, and verifies that both methods return the exact same result under the same division rule.
 
-Lưu thành **ExtendedEuclidBezoutDemo.java**:
+Save as **ExtendedEuclidBezoutDemo.java**:
 
 ```java
 import java.math.BigInteger;
@@ -399,13 +399,13 @@ public class ExtendedEuclidBezoutDemo {
         show("0", "-7");
         show("0", "0");
 
-        // |Long.MIN_VALUE| vượt phạm vi long, nhưng BigInteger xử lý được.
+        // |Long.MIN_VALUE| exceeds long range, but BigInteger handles it.
         show("-9223372036854775808", "0");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 ExtendedEuclidBezoutDemo.java
@@ -424,198 +424,198 @@ Stdout:
 (-9223372036854775808, 0) => gcd=9223372036854775808, x=-1, y=0, verified=true
 ```
 
-### 6.1. Tại sao đệ quy và lặp giống nhau trong chương trình?
+### 6.1. Why Do Recursive and Iterative Versions Match in the Program?
 
-Cả hai dùng **cùng phép chia Euclid trên số không âm**, cùng trường hợp cơ sở `(a,0)→(a,1,0)`. Một bản tính hệ số từ đáy truy hồi lên, một bản biến đổi hệ số ở từng vòng. Vì cùng quy tắc, trên các input kiểm thử chúng cho **cùng bộ ba**, không chỉ cùng gcd.
+Both use **the exact same Euclidean division on nonnegative integers** and the same base case `(a,0)→(a,1,0)`. One computes coefficients bottom-up as recursion returns; the other transforms coefficients at each loop iteration. Because they follow the same rules, on test inputs they produce **the exact same triple**, not merely the same `gcd`.
 
-Đừng suy rằng mọi implementation EGCD phải trả cùng x,y: thay cách khởi tạo/chuẩn hóa hoặc dịch nghiệm bằng tham số t có thể cho cặp khác nhưng vẫn đúng.
+Do not infer that every EGCD implementation must return the same `x,y`: changing initialization/normalization or shifting the solution by parameter `t` can produce a different, equally valid pair.
 
-### 6.2. Vì sao BigInteger rất quan trọng?
+### 6.2. Why Is `BigInteger` Important?
 
-Công thức tính hệ số có phép nhân `q·y1` hoặc `q·s`. Nếu dùng `int`, `long`, các phép trung gian có thể tràn; ngay phép lấy giá trị tuyệt đối của `Long.MIN_VALUE` cũng tràn với `Math.abs(long)`.
+The coefficient formula involves multiplications `q·y1` or `q·s`. With `int` or `long`, intermediate operations can overflow; even taking the absolute value of `Long.MIN_VALUE` overflows with `Math.abs(long)`.
 
-`BigInteger` hỗ trợ:
+`BigInteger` provides:
 
 - `abs()`, `signum()`.
 - `divideAndRemainder()`.
 - `multiply()`, `subtract()`, `add()`.
-- `gcd()` để làm **oracle kiểm chứng** (không thay thế việc giải thích thuật toán).
+- `gcd()` to serve as a **verification oracle** (not a substitute for explaining the algorithm).
 
-Bản BigInteger không bị tràn theo miền số nguyên hữu hạn, nhưng vẫn cần đủ bộ nhớ và thời gian cho số rất lớn.
+The `BigInteger` version does not overflow a fixed integer width, though it still requires sufficient memory and time for very large integers.
 
-### 6.3. Không chép `long` vào `BigInteger` rồi cast ngược tùy tiện
+### 6.3. Never Copy `long` to `BigInteger` and Cast Back Carelessly
 
-Với `a=Long.MIN_VALUE,b=0`, gcd bằng **9223372036854775808**, vượt `Long.MAX_VALUE`. Nếu ép về long, mất giá trị đúng. Chỉ chuyển về long bằng `longValueExact()` khi đã chứng minh giá trị nằm trong miền.
+For `a=Long.MIN_VALUE, b=0`, `gcd` equals **9223372036854775808**, exceeding `Long.MAX_VALUE`. Casting back to `long` loses the true value. Only convert back to `long` via `longValueExact()` once you have proved the value fits within range.
 
-### 6.4. Quy tắc `%` với số âm
+### 6.4. The `%` Rule with Negative Numbers
 
-Trong cách cài này, phần đệ quy chỉ nhận `a.abs(), b.abs()` không âm; vì vậy `divideAndRemainder` tạo phần dư không âm. Khi cần tính modulo số âm ở ứng dụng, dùng `BigInteger.mod(m)` với `m>0` để chuẩn hóa số dư trong `[0,m)`.
+In this implementation, the recursive core only receives nonnegative `a.abs(), b.abs()`, so `divideAndRemainder` produces nonnegative remainders. When you need a modulo residue of a negative number in applications, use `BigInteger.mod(m)` with `m>0` to normalize the remainder into `[0,m)`.
 
-## 7. Chứng minh đẳng thức Bézout tồn tại
+## 7. Proof That Bézout's Identity Exists
 
-Định lý Bézout nói rằng, với hai số nguyên a,b không đồng thời bằng 0, tồn tại x,y∈ℤ sao cho:
+Bézout's theorem states that for any two integers `a,b` not both zero, there exist `x,y∈ℤ` such that:
 
 `a·x+b·y=gcd(a,b)`.
 
-### 7.1. Chứng minh bằng Euclid mở rộng
+### 7.1. Proof via Extended Euclid
 
-Làm việc trước với A=|a|, B=|b|.
+Work first with `A=|a|`, `B=|b|`.
 
-- Ở bước cơ sở b=0, `(g,x,y)=(a,1,0)` đúng.
-- Giả sử lời giải đệ quy cho `(b,r)` thỏa `b·x1+r·y1=g`.
-- Thay `r=a−q·b` và chọn `x=y1`, `y=x1−q·y1`, ta được `a·x+b·y=g`.
+- At the base case `b=0`, `(g,x,y)=(a,1,0)` holds.
+- Assume the recursive call on `(b,r)` satisfies `b·x1+r·y1=g`.
+- Substituting `r=a−q·b` and choosing `x=y1`, `y=x1−q·y1` gives `a·x+b·y=g`.
 
-Quy nạp ngược theo số bước của Euclid cho hệ số nguyên ở cặp ban đầu. Đổi dấu hệ số theo dấu của a,b giữ nguyên đẳng thức.
+Backward induction on the number of Euclidean steps produces integer coefficients for the initial pair. Adjusting coefficient signs according to the signs of `a,b` preserves the equality.
 
-Đồng thời Euclid bảo toàn gcd, nên g đúng là gcd của cặp ban đầu.
+At the same time, Euclid's algorithm preserves `gcd`, so `g` is indeed the `gcd` of the initial pair.
 
-### 7.2. Gcd là tổ hợp tuyến tính dương nhỏ nhất
+### 7.2. `gcd` Is the Smallest Positive Linear Combination
 
-Với a,b không đồng thời bằng 0, xét tập:
+For `a,b` not both zero, consider the set:
 
 `S = {a·x+b·y > 0 : x,y∈ℤ}`.
 
-Đẳng thức Bézout cho thấy `g=gcd(a,b)` thuộc S. Mọi tổ hợp `a·x+b·y` đều chia hết cho g vì g chia hết a,b. Do đó mọi phần tử dương của S ít nhất bằng g.
+Bézout's identity shows that `g=gcd(a,b)` belongs to `S`. Every linear combination `a·x+b·y` is divisible by `g` since `g` divides both `a` and `b`. Therefore, every positive element of `S` is at least `g`.
 
-Vậy **g là số nguyên dương nhỏ nhất có thể biểu diễn thành tổ hợp tuyến tính của a,b**.
+Hence **`g` is the smallest positive integer expressible as a linear combination of `a,b`**.
 
-Một hệ quả quan trọng: phương trình `a·x+b·y=c` có nghiệm nguyên **khi và chỉ khi** `g|c` (nếu a,b không đồng thời 0).
+An important corollary: the equation `a·x+b·y=c` has integer solutions **if and only if** `g|c` (when `a,b` are not both `0`).
 
-### 7.3. Không suy ra một cặp hệ số duy nhất
+### 7.3. Existence Does Not Imply a Unique Coefficient Pair
 
-Nếu `(x0,y0)` thỏa Bézout và g>0, mọi cặp:
+If `(x0,y0)` satisfies Bézout's identity and `g>0`, every pair:
 
 `x=x0+(b/g)·t`,
 `y=y0−(a/g)·t`
 
-cũng thỏa:
+also satisfies it:
 
 `a·x+b·y = a·x0+b·y0 + t·(a·b/g−b·a/g) = g`.
 
-Ví dụ với a=240,b=46:
+For example, with `a=240, b=46`:
 
 `x=-9+23t`, `y=47−120t`.
 
-- t=0: `(-9,47)`.
-- t=1: `(14,-73)`.
+- `t=0`: `(-9,47)`.
+- `t=1`: `(14,-73)`.
 
-Kiểm: `240·14+46·(-73)=3360−3358=2`.
+Check: `240·14+46·(-73)=3360−3358=2`.
 
-### 7.4. Vì sao đây là tất cả nghiệm?
+### 7.4. Why Are These All the Solutions?
 
-Giả sử một cặp (x,y) khác cũng cho g. Lấy hiệu với cặp gốc:
+Suppose another pair `(x,y)` also yields `g`. Subtract the base pair:
 
 `a·(x−x0)+b·(y−y0)=0`.
 
-Chia cho g:
+Divide by `g`:
 
 `(a/g)·Δx = −(b/g)·Δy`.
 
-Do `gcd(a/g,b/g)=1`, tính nguyên tố cùng nhau suy ra `b/g` chia hết Δx và `a/g` chia hết Δy với tham số t tương ứng. Thu được chính xác:
+Since `gcd(a/g,b/g)=1`, coprimality implies `b/g` divides `Δx` and `a/g` divides `Δy` with a matching parameter `t`. This gives precisely:
 
 `Δx=(b/g)t`, `Δy=−(a/g)t`.
 
-Lập luận này cũng đúng khi đúng một trong a,b bằng 0 (với quy ước chia g>0); nếu cả hai bằng 0 thì nghiệm phải xét riêng.
+This argument also holds when exactly one of `a,b` is `0` (dividing by `g>0`); if both are `0`, the solutions must be handled separately.
 
-## 8. Phương trình Diophantine tuyến tính
+## 8. Linear Diophantine Equations
 
-**Phương trình Diophantine tuyến tính hai biến**:
+**Two-variable linear Diophantine equation**:
 
-`a·x+b·y=c`, với a,b,c nguyên và yêu cầu x,y **nguyên**.
+`a·x+b·y=c`, with integer `a,b,c` and **integer** `x,y` required.
 
-Nếu `(a,b)≠(0,0)`, đặt `g=gcd(a,b)>0`.
+If `(a,b)≠(0,0)`, let `g=gcd(a,b)>0`.
 
-**Điều kiện có nghiệm:** `c` chia hết cho g.
+**Solvability condition:** `c` is divisible by `g`.
 
-### 8.1. Chứng minh điều kiện cần
+### 8.1. Proof of Necessity
 
-Nếu `a·x+b·y=c`, do g chia cả a và b nên g chia tổng bên trái. Vậy `g|c`.
+If `a·x+b·y=c`, since `g` divides both `a` and `b`, `g` divides the left-hand sum. Thus `g|c`.
 
-### 8.2. Chứng minh điều kiện đủ
+### 8.2. Proof of Sufficiency
 
-Nếu `c=g·k`, từ Bézout có `a·u+b·v=g`. Nhân k:
+If `c=g·k`, Bézout gives `a·u+b·v=g`. Multiply by `k`:
 
 `a·(u·k)+b·(v·k)=c`.
 
-Vậy một nghiệm riêng:
+Thus one particular solution is:
 
 `x0=u·(c/g)`, `y0=v·(c/g)`.
 
-### 8.3. Toàn bộ nghiệm
+### 8.3. All Solutions
 
-Khi g|c:
+When `g|c`:
 
 `x = x0 + (b/g)·t`
 
 `y = y0 − (a/g)·t`
 
-với **mọi t∈ℤ**.
+for **all `t∈ℤ`**.
 
-Mọi nghiệm đều có dạng này theo lập luận lấy hiệu hai nghiệm.
+Every solution has this form by the difference-of-two-solutions argument.
 
-### 8.4. Ví dụ 30x+18y=6
+### 8.4. Example `30x+18y=6`
 
-Ta có:
+We have:
 
 `gcd(30,18)=6`, Bézout: `30·(-1)+18·2=6`.
 
-Nghiệm riêng:
+Particular solution:
 
 `(x0,y0)=(-1,2)`.
 
-Tất cả nghiệm:
+All solutions:
 
 `x=-1+3t`, `y=2−5t`.
 
-Với t=1, được `(x,y)=(2,-3)`:
+For `t=1`, we get `(x,y)=(2,-3)`:
 
 `30·2+18·(-3)=60−54=6`.
 
-Với t=0, cặp (-1,2) cũng thỏa.
+For `t=0`, the pair `(-1,2)` also satisfies the equation.
 
-### 8.5. Ví dụ vô nghiệm
+### 8.5. No-Solution Example
 
 `30x+18y=5`.
 
-Vì gcd=6 **không chia hết 5**, không có nghiệm nguyên, dù có vô số nghiệm thực.
+Because `gcd=6` **does not divide `5`**, there is no integer solution, even though infinitely many real solutions exist.
 
-**Không nhầm:** phương trình hai biến thực có thể có nghiệm dù Diophantine nguyên vô nghiệm.
+**Do not confuse:** a two-variable linear equation over the reals can have solutions even when the integer Diophantine equation has none.
 
-### 8.6. Trường hợp cả a và b bằng 0
+### 8.6. Case Where Both `a` and `b` Are `0`
 
 `0·x+0·y=c`.
 
-- Nếu c=0: **mọi cặp số nguyên (x,y)** là nghiệm.
-- Nếu c≠0: **không có nghiệm**.
+- If `c=0`: **every integer pair `(x,y)`** is a solution.
+- If `c≠0`: **no solution**.
 
-Không áp công thức `c/g` khi g=0; sẽ chia cho 0.
+Never apply the formula `c/g` when `g=0`; that would divide by zero.
 
-### 8.7. Thêm ràng buộc x,y≥0
+### 8.7. Adding the Constraint `x,y≥0`
 
-Nghiệm Diophantine nguyên chưa chắc có nghiệm **không âm**.
+An integer Diophantine solution does not automatically guarantee a **nonnegative** solution.
 
-Trong ví dụ `30x+18y=6`, thay `x=-1+3t`, `y=2−5t`:
+In the example `30x+18y=6`, substituting `x=-1+3t`, `y=2−5t`:
 
-- x≥0 ⇒ t≥1.
-- y≥0 ⇒ t≤0.
+- `x≥0 ⇒ t≥1`.
+- `y≥0 ⇒ t≤0`.
 
-Hai điều kiện mâu thuẫn, nên **không có nghiệm không âm**, dù có vô số nghiệm nguyên.
+These two conditions contradict each other, so there is **no nonnegative solution**, even though infinitely many integer solutions exist.
 
-Với `30x+18y=60`:
+For `30x+18y=60`:
 
-- Nghiệm riêng từ Bézout nhân 10: `(-10,20)`.
+- Particular solution from Bézout multiplied by `10`: `(-10,20)`.
 - `x=-10+3t`, `y=20−5t`.
-- x≥0 ⇒ t≥4; y≥0 ⇒ t≤4.
+- `x≥0 ⇒ t≥4`; `y≥0 ⇒ t≤4`.
 
-Chỉ t=4, cho `(x,y)=(2,0)`.
+Only `t=4` remains, giving `(x,y)=(2,0)`.
 
-Khi gặp giới hạn như `0≤x≤X`, `0≤y≤Y`, hãy chuyển từng bất đẳng thức về khoảng cho t, chú ý **đảo chiều khi chia số âm**, và dùng `floorDiv/ceilDiv` đúng với số âm. Không chọn nghiệm tùy tiện rồi tin nó thỏa giới hạn.
+When given bounds like `0≤x≤X`, `0≤y≤Y`, convert each inequality into an interval for `t`, watch out for **reversing inequality signs when dividing by a negative number**, and use `floorDiv/ceilDiv` correctly with negative numbers. Never pick an arbitrary solution and assume it satisfies the bounds.
 
-## 9. Java 17 — giải Diophantine và tham số hóa
+## 9. Java 17 — Solving and Parameterizing Diophantine Equations
 
-Chương trình này độc lập, sử dụng Euclid mở rộng BigInteger và phân biệt ba trạng thái: **vô nghiệm**, **mọi cặp đều nghiệm**, **họ nghiệm một tham số**.
+This standalone program uses `BigInteger` Extended Euclid and distinguishes three states: **no solution**, **all pairs are solutions**, and **a one-parameter solution family**.
 
-Lưu thành **BezoutDiophantineDemo.java**:
+Save as **BezoutDiophantineDemo.java**:
 
 ```java
 import java.math.BigInteger;
@@ -739,7 +739,7 @@ public class BezoutDiophantineDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 BezoutDiophantineDemo.java
@@ -760,169 +760,169 @@ c=60, t=4: (2,0), nonnegative=true
 -15x + 25y = 5: gcd=5, base=(-2,-1), step=(5,3)
 ```
 
-### 9.1. Tại sao bước dx,dy có thể âm hoặc 0?
+### 9.1. Why Can Steps `dx,dy` Be Negative or Zero?
 
-Theo công thức:
+By formula:
 
 `dx=b/g`, `dy=−a/g`.
 
-Nếu b âm, dx âm. Nếu a=0, dy=0: y cố định và x tự do theo một bước ±1 nếu |b|=g. Ví dụ `0x−7y=14` có y=-2, x tùy ý; chương trình cho `x=0−t`, `y=-2`.
+If `b` is negative, `dx` is negative. If `a=0`, `dy=0`: `y` is fixed and `x` varies freely in steps of `±1` when `|b|=g`. For instance, `0x−7y=14` has `y=-2` and `x` arbitrary; the program outputs `x=0−t`, `y=-2`.
 
-### 9.2. Nghiệm riêng không nhất thiết nhỏ nhất
+### 9.2. A Particular Solution Is Not Necessarily Smallest
 
-`x0,y0` do Euclid trả có thể có giá trị âm hoặc trị tuyệt đối lớn; nó chỉ là một **nghiệm riêng**. Muốn nghiệm x,y không âm, nhỏ nhất theo tổng, hoặc tối thiểu |x|, cần **chọn t** theo ràng buộc/mục tiêu phụ.
+The `x0,y0` returned by Euclid can be negative or large in magnitude; it is only one **particular solution**. If you want nonnegative `x,y`, minimal sum, or minimal `|x|`, you must **choose `t`** according to the extra constraints/objective.
 
-### 9.3. Lỗi chia modulo với c âm
+### 9.3. Modulo Mistake with Negative `c`
 
-Điều kiện g|c kiểm bằng `c.remainder(g).equals(ZERO)` với g>0; dấu của c không ảnh hưởng tính chia hết. Còn **chuẩn hóa số dư modulo** trong một lớp đồng dư dùng `c.mod(m)` với m>0.
+Divisibility `g|c` is checked via `c.remainder(g).equals(ZERO)` with `g>0`; the sign of `c` does not affect divisibility. By contrast, **normalizing a remainder modulo `m`** within a congruence class uses `c.mod(m)` with `m>0`.
 
-## 10. Nghịch đảo modulo từ hệ số Bézout
+## 10. Modular Inverse from Bézout Coefficients
 
-Cho số nguyên a và môđun `m≥2`. **Nghịch đảo nhân modulo m** của a là số nguyên r thỏa:
+Given an integer `a` and modulus `m≥2`, a **modular multiplicative inverse modulo `m`** of `a` is an integer `r` satisfying:
 
 `a·r ≡ 1 (mod m)`.
 
-Một nghịch đảo tồn tại **khi và chỉ khi**:
+An inverse exists **if and only if**:
 
 `gcd(a,m)=1`.
 
-### 10.1. Vì sao điều kiện gcd=1 là cần?
+### 10.1. Why Is `gcd=1` Necessary?
 
-Nếu a·r≡1 mod m, có số nguyên q sao cho:
+If `a·r≡1 mod m`, there exists an integer `q` such that:
 
 `a·r−m·q=1`.
 
-Tức 1 là một tổ hợp nguyên của a và m. Bất kỳ ước chung nào của a,m đều phải chia 1, nên gcd(a,m)=1.
+That is, `1` is an integer combination of `a` and `m`. Any common divisor of `a,m` must divide `1`, so `gcd(a,m)=1`.
 
-### 10.2. Vì sao điều kiện gcd=1 là đủ?
+### 10.2. Why Is `gcd=1` Sufficient?
 
-Euclid mở rộng cho:
+Extended Euclid gives:
 
 `a·x + m·y = 1`.
 
-Lấy modulo m:
+Taking modulo `m`:
 
 `a·x ≡ 1 (mod m)`.
 
-Vậy x là một nghịch đảo. Có thể chuẩn hóa:
+Thus `x` is an inverse. We can normalize:
 
 `inverse = x mod m`
 
-để nhận đại diện chuẩn trong `[0,m)`.
+to obtain the canonical representative in `[0,m)`.
 
-### 10.3. Ví dụ 3 modulo 11
+### 10.3. Example `3` Modulo `11`
 
-Euclid mở rộng:
+Extended Euclid:
 
 `11 = 3·3 + 2`.
 
 `3 = 1·2 + 1`.
 
-Thế ngược:
+Back-substitute:
 
 `1 = 3 − (11−3·3) = 4·3 − 1·11`.
 
-Vậy nghịch đảo của 3 modulo 11 là **4**, vì:
+Hence the inverse of `3` modulo `11` is **4**, because:
 
 `3·4 = 12 ≡ 1 (mod 11)`.
 
-### 10.4. Ví dụ a âm
+### 10.4. Example with Negative `a`
 
-Nghịch đảo của -3 mod11 là **7**:
+The inverse of `-3 mod 11` is **7**:
 
 `(-3)·7 = -21 ≡ 1 (mod 11)`,
 
-vì -21+22=1.
+since `-21+22=1`.
 
-Trong Java, chuẩn hóa bằng `BigInteger.mod(BigInteger.valueOf(11))` giúp số dư **không âm**.
+In Java, normalizing with `BigInteger.mod(BigInteger.valueOf(11))` keeps the remainder **nonnegative**.
 
-### 10.5. Ví dụ không có nghịch đảo
+### 10.5. Example with No Inverse
 
-6 modulo 9 không có nghịch đảo vì `gcd(6,9)=3>1`. Không được dùng lũy thừa `6^(m−2)` theo định lý Fermat nếu m không nguyên tố và cũng không thỏa các giả thiết thích hợp.
+`6` modulo `9` has no inverse because `gcd(6,9)=3>1`. Never compute `6^(m−2)` via Fermat's theorem when `m` is not prime and does not satisfy the required hypotheses.
 
-### 10.6. Môđun bằng 1
+### 10.6. Modulus `1`
 
-Nghịch đảo trong môđun1 không được định nghĩa theo quy ước thông dụng cho nhóm các phần tử khả nghịch với 1 khác 0; chương trình `inverseOrNull` yêu cầu **m≥2**. Phương trình đồng dư modulo1 lại có cách hiểu riêng là mọi số nguyên đồng dư với 0 — sẽ xử lý ở phần tiếp.
+The inverse modulo `1` is not defined under the standard convention for a group of units with `1 != 0`; the `inverseOrNull` method requires **`m≥2`**. Linear congruences modulo `1` have the separate interpretation that every integer is congruent to `0` — handled in the next section.
 
-## 11. Đồng dư tuyến tính a·x ≡ b (mod m)
+## 11. Linear Congruence `a·x ≡ b (mod m)`
 
-Cho m>0, tìm mọi số nguyên x sao cho:
+Given `m>0`, find all integers `x` such that:
 
 `a·x ≡ b (mod m)`.
 
-Tương đương tồn tại y nguyên:
+Equivalently, there exists an integer `y` with:
 
 `a·x − m·y = b`.
 
-Đặt `g=gcd(a,m)` (luôn >0 vì m>0).
+Let `g=gcd(a,m)` (always `>0` because `m>0`).
 
-**Có nghiệm khi và chỉ khi g chia hết b.**
+**A solution exists if and only if `g` divides `b`.**
 
-### 11.1. Khử ước chung
+### 11.1. Canceling the Common Factor
 
-Nếu g|b, chia cả a,b,m cho g:
+If `g|b`, divide `a,b,m` by `g`:
 
 `a' = a/g`, `b'=b/g`, `m'=m/g`.
 
-Khi ấy:
+Then:
 
 `a'·x ≡ b' (mod m')`.
 
-Vì `gcd(a',m')=1`, nếu `m'≥2`, tồn tại nghịch đảo của a' modulo m' và:
+Since `gcd(a',m')=1`, when `m'≥2`, the inverse of `a'` modulo `m'` exists and:
 
 `x0 ≡ b'·(a')^(-1) (mod m')`.
 
-Tất cả nghiệm nguyên:
+All integer solutions:
 
-`x=x0+m'·t`, với t∈ℤ.
+`x=x0+m'·t`, with `t∈ℤ`.
 
-### 11.2. Số lớp nghiệm modulo m
+### 11.2. Number of Solution Classes Modulo `m`
 
-Trong khoảng đại diện `[0,m)`, nếu g|b có **đúng g lớp nghiệm**:
+In the representative range `[0,m)`, if `g|b` there are **exactly `g` solution classes**:
 
 `x0, x0+m', ..., x0+(g−1)m'`.
 
-Nếu g không chia b, số nghiệm bằng 0.
+If `g` does not divide `b`, the number of solutions is `0`.
 
-### 11.3. Ví dụ 6x ≡ 9 (mod 15)
+### 11.3. Example `6x ≡ 9 (mod 15)`
 
-Ta có `gcd(6,15)=3`, 9 chia hết3 nên có nghiệm.
+We have `gcd(6,15)=3`, and `3` divides `9`, so solutions exist.
 
-Chia 3:
+Divide by `3`:
 
 `2x ≡ 3 (mod 5)`.
 
-Nghịch đảo của 2 modulo5 là3, nên:
+The inverse of `2` modulo `5` is `3`, so:
 
 `x ≡ 3·3 ≡ 4 (mod 5)`.
 
-Các lớp nghiệm modulo15 là:
+The solution classes modulo `15` are:
 
 `x ∈ {4,9,14}`.
 
-Kiểm:
+Check:
 
-`6·4=24≡9 mod15`,
-`6·9=54≡9 mod15`,
-`6·14=84≡9 mod15`.
+`6·4=24≡9 mod 15`,
+`6·9=54≡9 mod 15`,
+`6·14=84≡9 mod 15`.
 
-Nếu phương trình là `6x≡8 mod15`, vì 3 không chia8 nên **vô nghiệm**.
+If the equation were `6x≡8 mod 15`, since `3` does not divide `8`, there is **no solution**.
 
-### 11.4. Trường hợp a=0
+### 11.4. Case `a=0`
 
-`0·x≡b mod m` có nghiệm khi và chỉ khi `b≡0 mod m`.
+`0·x≡b mod m` has solutions if and only if `b≡0 mod m`.
 
-Nếu đúng, **mọi số nguyên x** đều là nghiệm. Khi đó g=m, m'=1, biểu diễn thống nhất:
+If so, **every integer `x`** is a solution. In that case `g=m`, `m'=1`, represented uniformly as:
 
 `x≡0 (mod 1)`.
 
-Không được gọi thuật toán nghịch đảo modulo1 trong trường hợp này; trực tiếp chọn x0=0.
+Never invoke the modular inverse algorithm modulo `1` here; set `x0=0` directly.
 
-## 12. Java 17 — nghịch đảo và đồng dư tổng quát
+## 12. Java 17 — General Inverse and Congruence Solver
 
-Chương trình độc lập này dùng `BigInteger` để tránh overflow, hỗ trợ a,b âm, m dương và in số lớp nghiệm theo modulo gốc.
+This standalone program uses `BigInteger` to avoid overflow, supports negative `a,b` and positive `m`, and prints the number of solution classes in the original modulus.
 
-Lưu thành **BezoutModularInverseDemo.java**:
+Save as **BezoutModularInverseDemo.java**:
 
 ```java
 import java.math.BigInteger;
@@ -953,7 +953,7 @@ public class BezoutModularInverseDemo {
                 r.y().multiply(BigInteger.valueOf(b.signum())));
     }
 
-    // null nếu không có nghịch đảo; yêu cầu m >= 2.
+    // null if no inverse exists; requires m >= 2.
     static BigInteger inverseOrNull(BigInteger a, BigInteger m) {
         if (m.compareTo(ONE) <= 0) {
             throw new IllegalArgumentException("Modulus must be >= 2");
@@ -980,7 +980,7 @@ public class BezoutModularInverseDemo {
         BigInteger period = m.divide(g);
         BigInteger residue;
         if (period.equals(ONE)) {
-            // Đồng dư modulo 1: mọi số nguyên x đều hợp lệ.
+            // Congruence modulo 1: every integer x is valid.
             residue = ZERO;
         } else {
             BigInteger reducedA = a.divide(g);
@@ -1044,7 +1044,7 @@ public class BezoutModularInverseDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 BezoutModularInverseDemo.java
@@ -1065,105 +1065,105 @@ inverse(6 mod 9) = none
 -4x ≡ 8 (mod 12): x ≡ 1 (mod 3); classes modulo 12 = 4
 ```
 
-### 12.1. Nghịch đảo phải dùng modulo dương
+### 12.1. Inverse Must Use a Positive Modulus
 
-Java `BigInteger.mod(m)` yêu cầu m>0. Trong `solveLinear`, g=gcd(a,m)>0 vì m>0. Trong `inverseOrNull`, m≥2, nên chuẩn hóa `r.x().mod(m)` luôn nhận đại diện `[0,m)`.
+Java `BigInteger.mod(m)` requires `m>0`. In `solveLinear`, `g=gcd(a,m)>0` since `m>0`. In `inverseOrNull`, `m≥2`, so normalizing `r.x().mod(m)` always yields a representative in `[0,m)`.
 
-### 12.2. Không dùng một nghiệm đại diện để suy hết lớp nghiệm
+### 12.2. Do Not Treat One Representative as the Entire Solution Class Set
 
-Trong `6x≡9 mod15`, `residue=4`, `period=5` nghĩa là:
+In `6x≡9 mod 15`, `residue=4`, `period=5` means:
 
 `x=4+5t`.
 
-Có **3 đại diện** trong modulo15: 4,9,14. In mỗi residue4 mà quên period5 có thể làm người dùng tưởng chỉ có một lớp nghiệm modulo15.
+There are **3 representatives** modulo `15`: `4,9,14`. Printing only residue `4` while omitting `period=5` may mislead readers into thinking there is only one solution class modulo `15`.
 
-### 12.3. Vì sao không lấy `inverse(a,m)` khi gcd>1?
+### 12.3. Why Not Compute `inverse(a,m)` When `gcd>1`?
 
-Không tồn tại số x sao cho `a·x≡1 modm` nếu gcd(a,m)>1. Với đồng dư có vế phải b, ta phải **chia cả a,b,m cho gcd** trước; chỉ sau đó a' mới có nghịch đảo modulo m'.
+No integer `x` satisfies `a·x≡1 mod m` when `gcd(a,m)>1`. For a congruence with right-hand side `b`, we must **divide `a,b,m` by `gcd`** first; only then does `a'` have an inverse modulo `m'`.
 
-## 13. CRT không yêu cầu hai môđun nguyên tố cùng nhau
+## 13. CRT Without Requiring Coprime Moduli
 
-Định lý số dư Trung Hoa (*Chinese Remainder Theorem*, CRT) thường được dạy trong trường hợp các môđun nguyên tố cùng nhau. Với Euclid mở rộng, ta còn có thể hợp nhất **hai đồng dư bất kỳ có môđun dương**:
+The Chinese Remainder Theorem (CRT) is often taught for coprime moduli. With Extended Euclid, we can also merge **any two congruences with positive moduli**:
 
 `x ≡ r1 (mod m1)`,
 
 `x ≡ r2 (mod m2)`.
 
-Đặt `g=gcd(m1,m2)`.
+Let `g=gcd(m1,m2)`.
 
-**Điều kiện có nghiệm:**
+**Solvability condition:**
 
 `g | (r2−r1)`.
 
-Tức **hai residue phải tương thích modulo gcd**.
+That is, **the two residues must be compatible modulo `gcd`**.
 
-### 13.1. Suy ra từ Bézout
+### 13.1. Deriving from Bézout
 
-Viết `x=r1+m1·t`. Thay vào đồng dư thứ hai:
+Write `x=r1+m1·t`. Substitute into the second congruence:
 
 `m1·t ≡ r2−r1 (mod m2)`.
 
-Đây chính là bài đồng dư tuyến tính của phần trước.
+This is precisely the linear congruence problem from the previous section.
 
-Nếu g không chia `r2−r1` ⇒ vô nghiệm.
+If `g` does not divide `r2−r1` ⇒ no solution.
 
-Nếu g chia, đặt:
+If `g` divides it, set:
 
 `m1'=m1/g`, `m2'=m2/g`, `d=(r2−r1)/g`.
 
-Khi ấy:
+Then:
 
 `m1'·t ≡ d (mod m2')`.
 
-Do `gcd(m1',m2')=1`, dùng Euclid mở rộng tìm nghịch đảo của m1' modulo m2' (khi m2'>1), rồi:
+Since `gcd(m1',m2')=1`, use Extended Euclid to find the inverse of `m1'` modulo `m2'` (when `m2'>1`), then:
 
 `t0 ≡ d·inverse(m1',m2') (mod m2')`.
 
-Sau đó:
+Then:
 
 `x0=r1+m1·t0`.
 
-Tất cả nghiệm:
+All solutions:
 
 `x ≡ x0 (mod lcm(m1,m2))`
 
-với:
+with:
 
 `lcm(m1,m2)=m1·(m2/g)`.
 
-Nếu m2'=1, đồng dư rút gọn modulo1 hiển nhiên đúng, chọn t0=0.
+If `m2'=1`, the reduced congruence modulo `1` holds trivially, so pick `t0=0`.
 
-### 13.2. Ví dụ tương thích
+### 13.2. Compatible Example
 
-`x≡2 mod6`, `x≡5 mod9`.
+`x≡2 mod 6`, `x≡5 mod 9`.
 
-gcd(6,9)=3 và (5−2)=3 chia hết3. Nghiệm:
+`gcd(6,9)=3` and `(5−2)=3` is divisible by `3`. Solution:
 
-`x≡14 mod18`,
+`x≡14 mod 18`,
 
-vì 14 mod6=2, 14 mod9=5; lcm(6,9)=18.
+since `14 mod 6=2`, `14 mod 9=5`; `lcm(6,9)=18`.
 
-### 13.3. Ví dụ không tương thích
+### 13.3. Incompatible Example
 
-`x≡2 mod6`, `x≡4 mod9`.
+`x≡2 mod 6`, `x≡4 mod 9`.
 
-gcd=3 nhưng 4−2=2 không chia hết3 ⇒ **không có x** thỏa cả hai.
+`gcd=3` but `4−2=2` is not divisible by `3` ⇒ **no `x`** satisfies both.
 
-### 13.4. Residue âm
+### 13.4. Negative Residue
 
-`x≡−1 mod8`, `x≡5 mod6` có nghiệm:
+`x≡−1 mod 8`, `x≡5 mod 6` has solution:
 
-`x≡23 mod24`.
+`x≡23 mod 24`.
 
-Vì −1 mod8 tương đương7 mod8, và 23 mod8=7, 23 mod6=5.
+Because `−1 mod 8` is equivalent to `7 mod 8`, and `23 mod 8=7`, `23 mod 6=5`.
 
-Luôn chuẩn hóa residue trong `[0,modulus)` trước khi trả.
+Always normalize the residue into `[0,modulus)` before returning.
 
-## 14. Java 17 — hợp nhất hai lớp đồng dư bằng Bézout
+## 14. Java 17 — Merging Two Congruences Using Bézout
 
-Chương trình độc lập dưới sử dụng Euclid mở rộng cho m1,m2 và tránh giả định hai môđun nguyên tố cùng nhau.
+The standalone program below uses Extended Euclid on `m1,m2` and avoids assuming the two moduli are coprime.
 
-Lưu thành **BezoutGeneralizedCrtDemo.java**:
+Save as **BezoutGeneralizedCrtDemo.java**:
 
 ```java
 import java.math.BigInteger;
@@ -1200,7 +1200,7 @@ public class BezoutGeneralizedCrtDemo {
         BigInteger diff = b.residue().subtract(a.residue());
 
         if (!diff.mod(g).equals(ZERO)) {
-            return null; // Hai đồng dư mâu thuẫn modulo gcd.
+            return null; // The two congruences conflict modulo gcd.
         }
 
         BigInteger reducedM2 = m2.divide(g);
@@ -1209,7 +1209,7 @@ public class BezoutGeneralizedCrtDemo {
             t = ZERO;
         } else {
             // eg.x*m1 + eg.y*m2 = g.
-            // => eg.x là nghịch đảo của m1/g modulo m2/g.
+            // => eg.x is the inverse of m1/g modulo m2/g.
             t = eg.x().multiply(diff.divide(g)).mod(reducedM2);
         }
 
@@ -1252,7 +1252,7 @@ public class BezoutGeneralizedCrtDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 BezoutGeneralizedCrtDemo.java
@@ -1269,427 +1269,427 @@ Nested moduli: x ≡ 14 (mod 36)
 Zero residues: x ≡ 0 (mod 12)
 ```
 
-### 14.1. Vì sao dùng hệ số eg.x của `m1,m2`?
+### 14.1. Why Use the Coefficient `eg.x` of `m1,m2`?
 
-Extended Euclid trên (m1,m2) cho:
+Extended Euclid on `(m1,m2)` gives:
 
 `eg.x·m1 + eg.y·m2 = g`.
 
-Chia cho g:
+Divide by `g`:
 
 `eg.x·(m1/g) + eg.y·(m2/g) = 1`.
 
-Nên `eg.x` là nghịch đảo của `m1/g` modulo `m2/g`, khi môđun rút gọn >1. Điều này tránh chạy EGCD thêm một lần trong merge.
+Thus `eg.x` is an inverse of `m1/g` modulo `m2/g`, when the reduced modulus is `>1`. This avoids running EGCD a second time inside `merge`.
 
-### 14.2. Vì sao môđun đáp án là lcm?
+### 14.2. Why Is the Output Modulus the `lcm`?
 
-Nếu x0 thỏa cả hai đồng dư, x0+k·m1 vẫn thỏa đồng dư thứ nhất, nhưng để đồng thời thỏa đồng dư thứ hai, lượng thay đổi phải là bội chung của m1,m2. Chu kỳ dương nhỏ nhất là **lcm(m1,m2)**.
+If `x0` satisfies both congruences, `x0+k·m1` still satisfies the first congruence, but to also satisfy the second congruence the shift must be a common multiple of `m1,m2`. The smallest positive period is **`lcm(m1,m2)`**.
 
-### 14.3. Hợp nhiều đồng dư
+### 14.3. Merging Many Congruences
 
-Để ghép `x≡r_i mod m_i` cho nhiều i, bắt đầu từ một lớp đồng dư hợp lệ, rồi lần lượt gọi `merge`. Nếu một lần trả `null`, cả hệ **vô nghiệm**. Nếu mọi bước thành công, lớp cuối biểu diễn mọi nghiệm theo modulo lcm của toàn bộ môđun.
+To combine `x≡r_i mod m_i` for multiple `i`, start from a valid congruence class and repeatedly call `merge`. If any call returns `null`, the whole system has **no solution**. If all steps succeed, the final class represents all solutions modulo the `lcm` of all moduli.
 
-Không được lạm dụng CRT coprime khi môđun có gcd>1; trường hợp tương thích vẫn có nghiệm, nhưng chu kỳ là lcm chứ không phải tích máy móc.
+Never misuse coprime CRT when moduli have `gcd>1`; compatible cases still have solutions, but the period is the `lcm` rather than the blind product.
 
-## 15. Độ phức tạp và rủi ro số lớn
+## 15. Complexity and Large-Number Risks
 
-### 15.1. Số vòng chia
+### 15.1. Number of Division Iterations
 
-Trong Euclid thường và mở rộng, mỗi bước thay `(a,b)` bằng `(b,a mod b)`, phần dư giảm. Với a,b không âm và b>0, số phép chia là:
+In both standard and Extended Euclid, each step replaces `(a,b)` with `(b,a mod b)`, reducing the remainder. For nonnegative `a,b` with `b>0`, the number of divisions is:
 
-**`O(log min(a,b))`** theo số vòng lặp (trường hợp xấu gắn với các số Fibonacci liên tiếp).
+**`O(log min(a,b))`** in loop iterations (worst cases correspond to consecutive Fibonacci numbers).
 
-Khi một số bằng 0, kết quả gcd và hệ số được xử lý ngay theo quy ước.
+When one argument is `0`, `gcd` and coefficients are handled immediately by convention.
 
-### 15.2. Độ phức tạp bit
+### 15.2. Bit Complexity
 
-Khi a,b là `BigInteger` nhiều chữ số, **một phép chia/nhân không có chi phí O(1)**. Số vòng Euclid vẫn log theo độ lớn số, nhưng chi phí theo bit còn tùy thuật toán số học đa độ chính xác của thư viện.
+When `a,b` are multi-digit `BigInteger` values, **a single division or multiplication is not `O(1)`**. The number of Euclidean iterations remains logarithmic in operand magnitude, but bit-level cost depends on the library's arbitrary-precision arithmetic algorithms.
 
-Nói “Euclid mở rộng O(log min(a,b))” là cách nói về **số vòng chia**, không phải luôn là thời gian thực theo mọi biểu diễn số.
+Saying "Extended Euclid is `O(log min(a,b))`" refers to **the number of division steps**, not always actual wall-clock time across all number representations.
 
-### 15.3. Bộ nhớ
+### 15.3. Memory
 
-Bản lặp giữ một số hằng các biến số lớn ⇒ **O(1) đối tượng trạng thái** nếu bỏ qua kích thước bit của số nguyên.
+The iterative form maintains a constant number of big-integer variables ⇒ **`O(1)` state objects** if ignoring integer bit width.
 
-Bản đệ quy thêm stack với chiều sâu bằng số bước chia ⇒ O(log min(a,b)) frame trong trường hợp số dương.
+The recursive form adds stack depth equal to the number of division steps ⇒ `O(log min(a,b))` frames in positive cases.
 
-Độ lớn bit của các hệ số cũng đáng kể. Với dữ liệu gần giới hạn long, các tích trung gian dùng `q*coefficient` có thể overflow nếu cố dùng `long`.
+The bit size of the coefficients is also significant. For inputs near the `long` limit, intermediate products `q*coefficient` can overflow if you try to use `long`.
 
-### 15.4. Mối liên hệ với Fibonacci
+### 15.4. Connection to Fibonacci Numbers
 
-Các cặp Fibonacci liên tiếp tạo chuỗi Euclid có nhiều phép chia với thương q=1, ví dụ:
+Consecutive Fibonacci pairs produce Euclidean chains with many quotients `q=1`, such as:
 
 `gcd(89,55)`, `gcd(144,89)`.
 
-Chúng thường được dùng để stress test số vòng Euclid, nhưng vẫn có số vòng theo log của kích thước input.
+They are commonly used to stress-test the Euclidean iteration count, yet the iteration count remains logarithmic in the input magnitude.
 
-## 16. Các lỗi triển khai thường gặp
+## 16. Common Implementation Pitfalls
 
-### Lỗi 1 — Chỉ trả gcd mà không trả x,y
+### Pitfall 1 — Returning only `gcd` without `x,y`
 
-Đề yêu cầu **nghiệm Bézout**, không chỉ cần số ước chung lớn nhất. Phải trả `(g,x,y)` và kiểm `a*x+b*y=g`.
+The task asks for **Bézout solutions**, not just the greatest common divisor. Return `(g,x,y)` and verify `a*x+b*y=g`.
 
-### Lỗi 2 — Nhầm hệ số khi quay lui đệ quy
+### Pitfall 2 — Mixing up coefficients when unwinding recursion
 
-Đúng: nếu lời gọi `(b,r)` trả `(g,x1,y1)`, thì lời gọi `(a,b)` trả `x=y1`, `y=x1−q*y1`. Không giữ nguyên x1,y1.
+Correct: if the call `(b,r)` returns `(g,x1,y1)`, then `(a,b)` returns `x=y1`, `y=x1−q*y1`. Do not return `x1,y1` unchanged.
 
-### Lỗi 3 — Không xử lý `(0,0)`
+### Pitfall 3 — Not handling `(0,0)`
 
-`gcd(0,0)=0` theo quy ước; mọi x,y thỏa Bézout. Không được chia cho gcd=0 khi suy nghiệm tổng quát hay giải Diophantine.
+`gcd(0,0)=0` by convention; every `x,y` satisfies Bézout. Never divide by `gcd=0` when deriving general solutions or solving Diophantine equations.
 
-### Lỗi 4 — `Math.abs(Long.MIN_VALUE)` tràn
+### Pitfall 4 — `Math.abs(Long.MIN_VALUE)` overflow
 
-Giá trị dương đối ứng không biểu diễn trong long. Dùng BigInteger hoặc một biểu diễn unsigned có chứng minh riêng.
+Its positive counterpart is not representable in `long`. Use `BigInteger` or an unsigned representation with a separate proof.
 
-### Lỗi 5 — Áp quy tắc số dư dương cho `%` với a âm
+### Pitfall 5 — Assuming positive remainder for `%` when `a` is negative
 
-Java remainder với số âm có thể âm. Chạy Euclid trên trị tuyệt đối rồi đổi dấu hệ số, hoặc dùng một phép chia Euclid nhất quán được chứng minh.
+Java remainder on negative numbers can be negative. Run Euclid on absolute values and adjust coefficient signs, or use a consistent proven Euclidean division.
 
-### Lỗi 6 — Trả gcd âm
+### Pitfall 6 — Returning a negative `gcd`
 
-Gcd chuẩn phải không âm. Với a=-240,b46, g=2, không phải -2.
+Canonical `gcd` must be nonnegative. For `a=-240, b=46`, `g=2`, not `-2`.
 
-### Lỗi 7 — In x,y như thể duy nhất
+### Pitfall 7 — Printing `x,y` as if unique
 
-Tất cả nghiệm Bézout có tham số t; cặp thuật toán chọn chỉ là một cặp đại diện.
+All Bézout solutions form a family parameterized by `t`; the pair produced by the algorithm is just one representative.
 
-### Lỗi 8 — Thiếu kiểm chứng bất biến
+### Pitfall 8 — Missing invariant verification
 
-Một cặp x,y “trông hợp lý” có thể sai. Luôn kiểm `a*x+b*y=gcd(a,b)`, và g là ước chung lớn nhất.
+A "plausible-looking" pair `x,y` can still be wrong. Always check `a*x+b*y=gcd(a,b)` and that `g` is the greatest common divisor.
 
-### Lỗi 9 — Dùng modulo nghịch đảo khi gcd(a,m)>1
+### Pitfall 9 — Using modular inverse when `gcd(a,m)>1`
 
-Khi gcd>1, nghịch đảo không tồn tại. Không dùng một hệ số x từ EGCD khi g>1 và gọi nó là nghịch đảo của a.
+When `gcd>1`, the inverse does not exist. Do not take `x` from EGCD when `g>1` and call it the inverse of `a`.
 
-### Lỗi 10 — Không chuẩn hóa inverse vào `[0,m)`
+### Pitfall 10 — Not normalizing the inverse into `[0,m)`
 
-Hệ số x có thể âm; dùng `x.mod(m)` với m>0 để trả residue chuẩn.
+The coefficient `x` can be negative; use `x.mod(m)` with `m>0` to return the canonical residue.
 
-### Lỗi 11 — Cho m=0 trong modulo
+### Pitfall 11 — Allowing `m=0` in modulo
 
-Modulo 0 không được định nghĩa. Đối với nghịch đảo cần m≥2; đối với congruence/CRT cần m>0 trong mô hình này.
+Modulo `0` is undefined. Modular inverse requires `m≥2`; linear congruences/CRT require `m>0` in this model.
 
-### Lỗi 12 — Bỏ qua m'=1 sau khi chia gcd
+### Pitfall 12 — Skipping `m'=1` after dividing by `gcd`
 
-Đồng dư modulo1 thỏa với mọi x, không cần gọi inverse modulo1. Chọn residue0, period1.
+A congruence modulo `1` holds for all `x`; do not call inverse modulo `1`. Choose `residue=0, period=1`.
 
-### Lỗi 13 — Đếm sai số nghiệm modulo m
+### Pitfall 13 — Miscounting solutions modulo `m`
 
-`a·x≡b modm` có **g=gcd(a,m)** đại diện modulo m nếu g|b, chứ không phải luôn một.
+`a·x≡b mod m` has **`g=gcd(a,m)`** representatives modulo `m` when `g|b`, not always one.
 
-### Lỗi 14 — Diophantine có nghiệm nhưng gọi vô nghiệm vì x0 âm
+### Pitfall 14 — Declaring a Diophantine equation unsolvable because `x0` is negative
 
-Nghiệm Bézout cho phép x,y **âm**. Nếu đề đòi nghiệm không âm, phải chọn t theo bất đẳng thức, không loại nghiệm nguyên tổng quát ngay.
+Bézout solutions allow **negative** `x,y`. If nonnegative solutions are required, solve for `t` using inequalities instead of immediately rejecting the general integer solution.
 
-### Lỗi 15 — Quên nhân c/g
+### Pitfall 15 — Forgetting to multiply by `c/g`
 
-Từ `a*u+b*v=g`, nghiệm cho `a*x+b*y=c` là `(u*c/g,v*c/g)`, không phải luôn `(u,v)`.
+From `a*u+b*v=g`, a solution to `a*x+b*y=c` is `(u*c/g, v*c/g)`, not always `(u,v)`.
 
-### Lỗi 16 — Công thức tham số sai dấu
+### Pitfall 16 — Wrong sign in parametric step formula
 
-Đúng: `dx=b/g`, `dy=−a/g`. Nếu cùng dùng dấu cộng `a/g`, tổng a*x+b*y sẽ thay đổi theo t.
+Correct: `dx=b/g`, `dy=−a/g`. If both use `+`, the sum `a*x+b*y` changes with `t`.
 
-### Lỗi 17 — Kiểm `g|c` khi g=0
+### Pitfall 17 — Checking `g|c` when `g=0`
 
-Trường hợp a=b=0 phải xét riêng trước; không gọi phép chia hay remainder với g=0.
+The case `a=b=0` must be handled separately beforehand; never call division or remainder with `g=0`.
 
-### Lỗi 18 — CRT mặc định môđun nguyên tố cùng nhau
+### Pitfall 18 — Assuming CRT requires coprime moduli
 
-Với m1,m2 không coprime, có nghiệm nếu gcd chia hiệu residue. Chẳng hạn 2 mod6 và 5 mod9 có nghiệm14 mod18.
+When `m1,m2` are not coprime, solutions exist if `gcd` divides the difference of residues. For example, `2 mod 6` and `5 mod 9` have solution `14 mod 18`.
 
-### Lỗi 19 — CRT nhân m1*m2 làm chu kỳ dù gcd>1
+### Pitfall 19 — Using `m1*m2` as the CRT period when `gcd>1`
 
-Chu kỳ đúng là `lcm(m1,m2)`, không phải luôn `m1*m2`. Ví dụ trên lcm=18, tích=54.
+The true period is `lcm(m1,m2)`, not always `m1*m2`. In the example above, `lcm=18`, product `=54`.
 
-### Lỗi 20 — Không chuẩn hóa residue âm
+### Pitfall 20 — Not normalizing negative residues
 
-`x≡−1 mod8` tương đương `x≡7 mod8`; kết quả CRT chuẩn thường trả `[0,lcm)`.
+`x≡−1 mod 8` is equivalent to `x≡7 mod 8`; canonical CRT output normally returns `[0,lcm)`.
 
-### Lỗi 21 — Chỉ kiểm CRT theo một môđun
+### Pitfall 21 — Checking CRT against only one modulus
 
-Một nghiệm hệ phải thỏa **cả hai** đồng dư. Test `x.mod(m1)==r1` và `x.mod(m2)==r2`.
+A system solution must satisfy **both** congruences. Test `x.mod(m1)==r1` and `x.mod(m2)==r2`.
 
-### Lỗi 22 — Số lượng nghiệm modulo khác nghiệm nguyên
+### Pitfall 22 — Confusing modulo solution count with integer solutions
 
-Đồng dư có vô số nghiệm nguyên theo `x=x0+period*t`, nhưng hữu hạn **đại diện trong `[0,m)`**. Nói rõ đang đếm theo modulo nào.
+A congruence has infinitely many integer solutions `x=x0+period*t`, but finitely many **representatives in `[0,m)`**. Clarify which modulus you are counting in.
 
-### Lỗi 23 — Tràn `q*coefficient` trong lặp
+### Pitfall 23 — Overflowing `q*coefficient` in the loop
 
-Cập nhật `oldS−q*s` có phép nhân; kiểu int/long không đủ cho mọi input. Dùng BigInteger hoặc chứng minh miền.
+Updating `oldS−q*s` involves multiplication; `int/long` is insufficient for arbitrary inputs. Use `BigInteger` or prove range bounds.
 
-### Lỗi 24 — Nhầm BigInteger.remainder và BigInteger.mod
+### Pitfall 24 — Confusing `BigInteger.remainder` and `BigInteger.mod`
 
-`remainder` nhận dấu theo số bị chia; `mod(m)` với m>0 trả residue không âm. Dùng đúng mục đích: kiểm chia hết hay chuẩn hóa modulo.
+`remainder` takes the dividend's sign; `mod(m)` with `m>0` returns a nonnegative residue. Use the right one for divisibility checks vs. modular normalization.
 
-### Lỗi 25 — Dùng `BigInteger.divide()` với ước chia 0
+### Pitfall 25 — Calling `BigInteger.divide()` with a zero divisor
 
-Phải xử lý gcd=0, m=0 riêng. `BigInteger` không tự giúp thuật toán giải đúng mọi trường hợp không hợp lệ.
+Handle `gcd=0` and `m=0` explicitly. `BigInteger` does not automatically fix invalid-case algorithm logic.
 
-### Lỗi 26 — Chọn nghiệm thỏa `x>=0` mà quên `y>=0`
+### Pitfall 26 — Picking a solution with `x>=0` while forgetting `y>=0`
 
-Ràng buộc trên t phải lấy **giao tất cả các khoảng**. Với 30x+18y=6, x>=0 đòi t>=1 nhưng y>=0 đòi t<=0 ⇒ không có nghiệm không âm.
+Constraints on `t` must take the **intersection of all intervals**. For `30x+18y=6`, `x>=0` requires `t>=1` while `y>=0` requires `t<=0` ⇒ no nonnegative solution.
 
-### Lỗi 27 — Nhầm phép chia làm tròn trong điều kiện biên
+### Pitfall 27 — Wrong rounding direction in boundary inequalities
 
-Để giải `dx*t ≥ c` khi dx âm, phải đổi chiều, dùng floor/ceil division đúng với số âm. Trong Java BigInteger.divide làm tròn về 0, không tự động là floor cho mọi số.
+To solve `dx*t ≥ c` when `dx` is negative, flip the inequality and use floor/ceil division correctly for negative numbers. In Java, `BigInteger.divide` truncates toward `0`, not automatically floor for all signs.
 
-### Lỗi 28 — Ép BigInteger về long không kiểm
+### Pitfall 28 — Unchecked narrowing from `BigInteger` to `long`
 
-`longValue()` có thể mất bit. Nếu cần chuyển, dùng `longValueExact()` và xử lý lỗi khi vượt miền.
+`longValue()` can drop high bits. When converting, use `longValueExact()` and handle out-of-range errors.
 
-### Lỗi 29 — Dùng Euclid mở rộng trên số thực
+### Pitfall 29 — Using Extended Euclid on floating-point numbers
 
-Chứng minh phụ thuộc phép chia có dư và tính chia hết trong **số nguyên**. Không thay a,b bằng floating point rồi kỳ vọng cùng kết quả.
+The proof relies on Euclidean division and divisibility in **integers**. Do not replace `a,b` with floating-point numbers and expect the same behavior.
 
-### Lỗi 30 — Không kiểm nghiệm thay vào phương trình gốc
+### Pitfall 30 — Not verifying solutions by plugging back into original equations
 
-Sau khi tính nghiệm, nhất là trong CRT và Diophantine, thay lại và đối chiếu chính xác là QA quan trọng để phát hiện lỗi dấu hoặc modulo.
+After computing a solution, especially in CRT and Diophantine problems, substituting back and checking exact equality is vital QA to catch sign or modulo bugs.
 
-## 17. Kiểm thử, kiểm chứng và trường hợp biên
+## 17. Testing, Verification, and Boundary Cases
 
-| Đầu vào | Kỳ vọng |
+| Input | Expected |
 |---|---|
-| EGCD(240,46) | g2, x-9,y47 |
-| EGCD(30,18) | g6, x-1,y2 |
-| EGCD(99,78) | g3, x-11,y14 |
-| EGCD(-240,46) | g2, x9,y47 |
-| EGCD(0,-7) | g7, x0,y-1 |
-| EGCD(0,0) | g0, cặp chuẩn (0,0) |
-| EGCD(Long.MIN_VALUE,0) | g=9223372036854775808, không overflow |
-| `30x+18y=6` | Cơ sở(-1,2), bước(3,-5) |
-| `30x+18y=5` | Vô nghiệm nguyên |
-| `30x+18y=60`, x,y≥0 | Nghiệm duy nhất (2,0) |
-| `0x+0y=0` | Mọi cặp nguyên |
-| `0x+0y=7` | Vô nghiệm |
-| `inv(3 mod11)` | 4 |
-| `inv(-3 mod11)` | 7 |
-| `inv(6 mod9)` | Không có |
-| `6x≡9 mod15` | x≡4 mod5, ba residue mod15 |
-| `6x≡8 mod15` | Vô nghiệm |
-| `0x≡0 mod7` | Mọi x |
-| `x≡2 mod6`, `x≡5 mod9` | x≡14 mod18 |
-| `x≡2 mod6`, `x≡4 mod9` | Vô nghiệm |
-| `x≡−1 mod8`, `x≡5 mod6` | x≡23 mod24 |
-| `x≡14 mod18`, `x≡2 mod4` | x≡14 mod36 |
+| EGCD(240,46) | `g=2, x=-9, y=47` |
+| EGCD(30,18) | `g=6, x=-1, y=2` |
+| EGCD(99,78) | `g=3, x=-11, y=14` |
+| EGCD(-240,46) | `g=2, x=9, y=47` |
+| EGCD(0,-7) | `g=7, x=0, y=-1` |
+| EGCD(0,0) | `g=0`, canonical pair `(0,0)` |
+| EGCD(Long.MIN_VALUE,0) | `g=9223372036854775808`, no overflow |
+| `30x+18y=6` | Base `(-1,2)`, step `(3,-5)` |
+| `30x+18y=5` | No integer solution |
+| `30x+18y=60`, `x,y≥0` | Unique solution `(2,0)` |
+| `0x+0y=0` | All integer pairs |
+| `0x+0y=7` | No solution |
+| `inv(3 mod 11)` | `4` |
+| `inv(-3 mod 11)` | `7` |
+| `inv(6 mod 9)` | None |
+| `6x≡9 mod 15` | `x≡4 mod 5`, three residues mod `15` |
+| `6x≡8 mod 15` | No solution |
+| `0x≡0 mod 7` | All `x` |
+| `x≡2 mod 6`, `x≡5 mod 9` | `x≡14 mod 18` |
+| `x≡2 mod 6`, `x≡4 mod 9` | No solution |
+| `x≡−1 mod 8`, `x≡5 mod 6` | `x≡23 mod 24` |
+| `x≡14 mod 18`, `x≡2 mod 4` | `x≡14 mod 36` |
 
-### 17.1. Randomized differential testing
+### 17.1. Randomized Differential Testing
 
-Một bộ test mạnh dùng các cách tính **độc lập**:
+A strong test suite uses **independent** computations:
 
-1. Sinh a,b nguyên có thể âm hoặc bằng0; chạy Euclid mở rộng cả đệ quy và lặp.
-2. So gcd với `BigInteger.gcd` hoặc phép chia Euclid thường độc lập.
-3. Kiểm `a*x+b*y=g`, g≥0, và g chia a,b khi g>0.
-4. Với Diophantine, sinh c và kiểm điều kiện `g|c` (trừ cả a,b=0).
-5. Khi có nghiệm, chọn nhiều t âm/dương, kiểm thay `x0+dx*t`, `y0+dy*t` vào phương trình.
-6. Với modulus m nhỏ, kiểm inverse bằng cách **duyệt hết residue `[0,m)`** để xác định có nghiệm hay không; nếu có, inverse nhân a phải bằng1 modm.
-7. Với đồng dư tuyến tính, duyệt x=0..m−1 và so danh sách với các lớp từ phương pháp khử gcd.
-8. Với CRT, duyệt x=0..lcm−1 để xác định các residue thật thỏa cả hai; so với `merge`.
-9. Với số lớn như `Long.MIN_VALUE`, tránh ép về long và so bằng BigInteger.
-10. Kiểm cả trường hợp âm, zero, modulus1 ở đồng dư, modulus không coprime, và phương trình vô nghiệm.
+1. Generate integer `a,b` (including negative and `0`); run both recursive and iterative Extended Euclid.
+2. Compare `gcd` against `BigInteger.gcd` or an independent standard Euclid implementation.
+3. Verify `a*x+b*y=g`, `g≥0`, and that `g` divides `a,b` when `g>0`.
+4. For Diophantine equations, generate `c` and check `g|c` (excluding `a=b=0`).
+5. When solvable, pick several positive and negative `t`, plug `x0+dx*t`, `y0+dy*t` back into the equation.
+6. For small modulus `m`, verify inverse by **enumerating all residues `[0,m)`** to confirm existence; if it exists, `inverse * a` must equal `1 mod m`.
+7. For linear congruences, iterate `x=0..m−1` and compare the matching list against the classes produced by `gcd` reduction.
+8. For CRT, iterate `x=0..lcm−1` to find the true residues satisfying both equations; compare against `merge`.
+9. For large numbers like `Long.MIN_VALUE`, avoid casting to `long` and compare using `BigInteger`.
+10. Test negatives, zero, modulus `1` in congruences, non-coprime moduli, and unsolvable equations.
 
-**Đừng chỉ so kết quả x,y với một cặp x,y cụ thể khi đổi cách cài**: khác cặp vẫn có thể đúng nếu giữ đẳng thức Bézout. So invariant và nghiệm thay vào mới là tiêu chuẩn cốt lõi.
+**Do not compare `x,y` against a single hardcoded pair when changing implementations**: different pairs can still be valid as long as Bézout's identity holds. Checking the invariant and substituting solutions back are the core criteria.
 
-## 18. Bài tập có lời giải
+## 18. Exercises with Solutions
 
-### Bài 1 — Gcd bằng Euclid
+### Exercise 1 — `gcd` via Euclid
 
-Tính gcd(240,46).
+Compute `gcd(240,46)`.
 
-**Đáp án:** 2, theo chuỗi chia ở phần 2.
+**Answer:** `2`, from the division chain in Section 2.
 
-### Bài 2 — Bézout
+### Exercise 2 — Bézout
 
-Tìm x,y sao cho 240x+46y=2.
+Find `x,y` such that `240x+46y=2`.
 
-**Đáp án:** x=-9,y=47.
+**Answer:** `x=-9, y=47`.
 
-### Bài 3 — Kiểm nghiệm
+### Exercise 3 — Verification
 
-`240·14+46·(-73)` bằng bao nhiêu?
+What is `240·14+46·(-73)`?
 
-**Đáp án:** 2. Đây là nghiệm Bézout khác nghiệm (-9,47), ứng với t=1.
+**Answer:** `2`. This is another Bézout solution besides `(-9,47)`, corresponding to `t=1`.
 
-### Bài 4 — Công thức đệ quy
+### Exercise 4 — Recursive Formula
 
-Nếu extended(b,r) trả `(g,x1,y1)`, extended(a,b) trả hệ số nào?
+If `extended(b,r)` returns `(g,x1,y1)`, what coefficients does `extended(a,b)` return?
 
-**Đáp án:** `x=y1`, `y=x1−q*y1`, với `q=a div b`.
+**Answer:** `x=y1`, `y=x1−q*y1`, where `q=a div b`.
 
-### Bài 5 — Bất biến lặp
+### Exercise 5 — Iterative Invariant
 
-Các biến oldS,oldT biểu diễn điều gì?
+What do variables `oldS,oldT` represent?
 
-**Đáp án:** `oldR=oldS·A+oldT·B` với A,B là input không âm ban đầu.
+**Answer:** `oldR=oldS·A+oldT·B` where `A,B` are the initial nonnegative inputs.
 
-### Bài 6 — Zero case
+### Exercise 6 — Zero Case
 
-`extended(0,0)` có gcd bao nhiêu theo quy ước?
+What is the `gcd` of `extended(0,0)` by convention?
 
-**Đáp án:** gcd=0; một cặp chuẩn là x=0,y=0, mọi cặp đều thỏa 0=0.
+**Answer:** `gcd=0`; a canonical pair is `x=0, y=0`, while every pair satisfies `0=0`.
 
-### Bài 7 — Số âm
+### Exercise 7 — Negative Numbers
 
-Một cặp Bézout cho (-240,46)?
+A Bézout pair for `(-240,46)`?
 
-**Đáp án:** g2,x9,y47.
+**Answer:** `g=2, x=9, y=47`.
 
-### Bài 8 — Long.MIN_VALUE
+### Exercise 8 — `Long.MIN_VALUE`
 
-Vì sao không dùng Math.abs(long) với Long.MIN_VALUE?
+Why should `Math.abs(long)` not be used with `Long.MIN_VALUE`?
 
-**Đáp án:** |−2^63|=2^63 vượt `Long.MAX_VALUE`, nên `Math.abs` trả giá trị âm do overflow.
+**Answer:** `|−2^63|=2^63` exceeds `Long.MAX_VALUE`, so `Math.abs` returns a negative value due to overflow.
 
-### Bài 9 — Diophantine điều kiện
+### Exercise 9 — Diophantine Condition
 
-`30x+18y=5` có nghiệm nguyên không?
+Does `30x+18y=5` have an integer solution?
 
-**Đáp án:** không, vì gcd6 không chia hết5.
+**Answer:** no, because `gcd=6` does not divide `5`.
 
-### Bài 10 — Diophantine cơ sở
+### Exercise 10 — Diophantine Base Solution
 
-`30x+18y=6` có nghiệm riêng nào?
+What is a particular solution of `30x+18y=6`?
 
-**Đáp án:** (-1,2).
+**Answer:** `(-1,2)`.
 
-### Bài 11 — Toàn bộ nghiệm
+### Exercise 11 — All Solutions
 
-Viết nghiệm tổng quát của `30x+18y=6`.
+Write the general solution of `30x+18y=6`.
 
-**Đáp án:** `x=-1+3t`, `y=2−5t`, t nguyên.
+**Answer:** `x=-1+3t`, `y=2−5t`, for integer `t`.
 
-### Bài 12 — Nghiệm không âm
+### Exercise 12 — Nonnegative Solutions
 
-Có nghiệm x,y≥0 của `30x+18y=6` không?
+Does `30x+18y=6` have a solution with `x,y≥0`?
 
-**Đáp án:** không, vì t≥1 và t≤0 mâu thuẫn.
+**Answer:** no, because `t≥1` and `t≤0` conflict.
 
-### Bài 13 — C=60
+### Exercise 13 — `c=60`
 
-Nghiệm không âm của `30x+18y=60`?
+Nonnegative solution of `30x+18y=60`?
 
-**Đáp án:** (2,0) là nghiệm không âm duy nhất.
+**Answer:** `(2,0)` is the unique nonnegative solution.
 
-### Bài 14 — Điều kiện nghịch đảo
+### Exercise 14 — Inverse Condition
 
-a có nghịch đảo mod m≥2 khi nào?
+When does `a` have an inverse mod `m≥2`?
 
-**Đáp án:** `gcd(a,m)=1`.
+**Answer:** `gcd(a,m)=1`.
 
-### Bài 15 — Inverse(3,11)
+### Exercise 15 — `Inverse(3,11)`
 
-Nghịch đảo của 3 modulo11?
+Inverse of `3` modulo `11`?
 
-**Đáp án:** 4, vì 3·4≡1 mod11.
+**Answer:** `4`, because `3·4≡1 mod 11`.
 
-### Bài 16 — Inverse(-3,11)
+### Exercise 16 — `Inverse(-3,11)`
 
-Nghịch đảo của -3 modulo11?
+Inverse of `-3` modulo `11`?
 
-**Đáp án:** 7, vì -3·7=-21≡1 mod11.
+**Answer:** `7`, because `-3·7=-21≡1 mod 11`.
 
-### Bài 17 — Không nghịch đảo
+### Exercise 17 — No Inverse
 
-6 có nghịch đảo modulo9 không?
+Does `6` have an inverse modulo `9`?
 
-**Đáp án:** không, gcd(6,9)=3.
+**Answer:** no, `gcd(6,9)=3`.
 
-### Bài 18 — Đồng dư tuyến tính
+### Exercise 18 — Linear Congruence
 
-Giải 6x≡9 mod15.
+Solve `6x≡9 mod 15`.
 
-**Đáp án:** x≡4 mod5, đại diện modulo15 là 4,9,14.
+**Answer:** `x≡4 mod 5`; representatives modulo `15` are `4,9,14`.
 
-### Bài 19 — Đồng dư vô nghiệm
+### Exercise 19 — Unsolvable Congruence
 
-6x≡8 mod15 có nghiệm không?
+Does `6x≡8 mod 15` have a solution?
 
-**Đáp án:** không, vì gcd3 không chia8.
+**Answer:** no, because `gcd=3` does not divide `8`.
 
-### Bài 20 — Đồng dư a=0
+### Exercise 20 — Congruence with `a=0`
 
-0x≡0 mod7 có nghiệm nào?
+What are the solutions to `0x≡0 mod 7`?
 
-**Đáp án:** mọi x nguyên; biểu diễn x≡0 mod1.
+**Answer:** all integer `x`; represented as `x≡0 mod 1`.
 
-### Bài 21 — CRT tương thích
+### Exercise 21 — Compatible CRT
 
-Giải x≡2 mod6, x≡5 mod9.
+Solve `x≡2 mod 6`, `x≡5 mod 9`.
 
-**Đáp án:** x≡14 mod18.
+**Answer:** `x≡14 mod 18`.
 
-### Bài 22 — CRT mâu thuẫn
+### Exercise 22 — Conflicting CRT
 
-x≡2 mod6, x≡4 mod9 có nghiệm không?
+Does `x≡2 mod 6`, `x≡4 mod 9` have a solution?
 
-**Đáp án:** không, vì gcd3 không chia hiệu2.
+**Answer:** no, because `gcd=3` does not divide the difference `2`.
 
-### Bài 23 — CRT residue âm
+### Exercise 23 — CRT with Negative Residue
 
-x≡−1 mod8, x≡5 mod6?
+`x≡−1 mod 8`, `x≡5 mod 6`?
 
-**Đáp án:** x≡23 mod24.
+**Answer:** `x≡23 mod 24`.
 
-### Bài 24 — Chu kỳ CRT
+### Exercise 24 — CRT Period
 
-Tại sao chu kỳ của hệ hai đồng dư là lcm(m1,m2) chứ không luôn là tích?
+Why is the period of a two-congruence system `lcm(m1,m2)` rather than always the product?
 
-**Đáp án:** hai nghiệm cùng thỏa phải chênh nhau một bội chung của cả m1,m2; bội chung dương nhỏ nhất là lcm. Nếu gcd>1 thì tích lớn hơn lcm.
+**Answer:** two valid solutions must differ by a common multiple of both `m1,m2`; the smallest positive common multiple is `lcm`. When `gcd>1`, the product is strictly larger than the `lcm`.
 
-### Bài 25 — Điều kiện riêng x,y≥0
+### Exercise 25 — Separate Constraint `x,y≥0`
 
-Một nghiệm Diophantine có x<0 có chứng minh bài toán x,y≥0 vô nghiệm không?
+Does having a Diophantine solution with `x<0` prove that the `x,y≥0` problem has no solution?
 
-**Đáp án:** không. Cần xét **mọi t nguyên** trong họ nghiệm và kiểm giao các ràng buộc.
+**Answer:** no. You must examine **all integer `t`** in the solution family and intersect the constraint intervals.
 
-### Bài 26 — Tính duy nhất của Bézout
+### Exercise 26 — Uniqueness of Bézout
 
-Hệ số x,y trong ax+by=g có nhất thiết duy nhất?
+Are the coefficients `x,y` in `ax+by=g` necessarily unique?
 
-**Đáp án:** không, có họ nghiệm theo tham số t nếu a,b không đồng thời 0.
+**Answer:** no, there is a parametric family in `t` whenever `a,b` are not both `0`.
 
-### Bài 27 — Số vòng chia
+### Exercise 27 — Number of Division Steps
 
-Số vòng Euclid mở rộng tăng theo gì?
+How does the iteration count of Extended Euclid grow?
 
-**Đáp án:** O(log min(|a|,|b|)) phép chia khi cả hai khác0, nhưng chi phí bit của BigInteger phải tính riêng.
+**Answer:** `O(log min(|a|,|b|))` divisions when both are nonzero, though `BigInteger` bit cost must be accounted for separately.
 
-### Bài 28 — Kiểm modulo
+### Exercise 28 — Modulo Check
 
-Khi muốn residue không âm của x mod m trong Java BigInteger với m>0, dùng gì?
+When you want a nonnegative residue of `x mod m` in Java `BigInteger` with `m>0`, what should you use?
 
-**Đáp án:** `x.mod(m)`; không đánh đồng với `remainder` trên số âm.
+**Answer:** `x.mod(m)`; do not conflate it with `remainder` on negative numbers.
 
-## 19. Checklist trước khi nộp
+## 19. Pre-Submission Checklist
 
-1. Gcd có được chuẩn hóa không âm?
-2. Có xử lý `(0,0)` riêng trước khi chia cho g?
-3. Khi một trong a,b bằng0, hệ số dấu có đúng?
-4. Có dùng số học chính xác cho input có thể vượt long?
-5. Công thức đệ quy có đúng `x=y1`, `y=x1−q*y1`?
-6. Bản lặp có cập nhật oldR/r, oldS/s và oldT/t cùng q?
-7. Các phép `q*coefficient` có được bảo vệ khỏi overflow?
-8. Với số âm, có dùng phép chia/số dư nhất quán và đổi dấu hệ số?
-9. Có kiểm `a*x+b*y=gcd(a,b)` bằng chính số nguyên lớn?
-10. Có biết các hệ số Bézout không duy nhất?
-11. Phương trình ax+by=c có kiểm `g|c`?
-12. Khi g=0, có xét c=0 và c≠0 riêng?
-13. Khi có nghiệm, có nhân x,y gốc với c/g?
-14. Bước tổng quát có đúng `(b/g,−a/g)`?
-15. Nếu x,y có ràng buộc, có giải khoảng t thay vì chọn nghiệm tùy ý?
-16. Modulus của inverse có ≥2 và gcd(a,m)=1?
-17. Inverse được chuẩn hóa trong `[0,m)`?
-18. Đồng dư tuyến tính có khử gcd trước khi lấy inverse?
-19. Có xử lý m'=1 (tất cả x) riêng?
-20. Có phân biệt nghiệm nguyên vô hạn với số residue modulo m?
-21. CRT có kiểm gcd chia hiệu hai residue?
-22. Modulus CRT là lcm, không là tích khi hai môđun có ước chung?
-23. Các residue âm có chuẩn hóa bằng mod dương?
-24. Có kiểm nghiệm CRT thỏa **tất cả** đồng dư?
-25. Có thử c âm, a/b âm, zero, modulus1, trường hợp vô nghiệm?
-26. Có đối chiếu recursive/iterative cùng với gcd độc lập?
-27. Có brute-force residue nhỏ cho modular inverse, linear congruence và CRT?
-28. Có chú ý BigInteger.divide/remainder khác floor-mod với input âm?
-29. Nếu cần hiệu năng, có phân biệt số vòng chia với chi phí phép toán BigInteger?
-30. Có dùng `longValueExact()` nếu phải chuyển nghiệm về long?
+1. Is `gcd` normalized to be nonnegative?
+2. Is `(0,0)` handled separately before dividing by `g`?
+3. When one of `a,b` is `0`, are coefficient signs right?
+4. Is exact arithmetic used for inputs that could exceed `long`?
+5. Is the recursive formula exact: `x=y1`, `y=x1−q*y1`?
+6. Does the iterative version update `oldR/r`, `oldS/s`, and `oldT/t` with the same `q`?
+7. Are `q*coefficient` multiplications protected against overflow?
+8. For negatives, are division/remainder rules consistent and coefficient signs restored?
+9. Do you verify `a*x+b*y=gcd(a,b)` using big integers?
+10. Do you remember that Bézout coefficients are not unique?
+11. Does `ax+by=c` check `g|c`?
+12. When `g=0`, are `c=0` and `c≠0` handled separately?
+13. When solvable, are base `x,y` scaled by `c/g`?
+14. Are the general steps `(b/g,−a/g)`?
+15. When `x,y` have bounds, do you solve the interval for `t` rather than picking an arbitrary solution?
+16. For inverse, is modulus `≥2` and `gcd(a,m)=1`?
+17. Is the inverse normalized into `[0,m)`?
+18. Does linear congruence divide out `gcd` before taking an inverse?
+19. Is `m'=1` (all `x`) handled separately?
+20. Do you distinguish infinitely many integer solutions from the number of residue classes modulo `m`?
+21. Does CRT check that `gcd` divides the difference of the two residues?
+22. Is the CRT modulus `lcm`, not the product when two moduli share a factor?
+23. Are negative residues normalized via positive `mod`?
+24. Do you verify that the CRT solution satisfies **all** congruences?
+25. Have you tested negative `c`, negative `a/b`, zero, modulus `1`, and no-solution cases?
+26. Have you cross-checked recursive/iterative versions against an independent `gcd`?
+27. Have you brute-forced small residues for modular inverse, linear congruences, and CRT?
+28. Did you account for `BigInteger.divide/remainder` differing from floor-mod on negative inputs?
+29. For performance analysis, did you distinguish iteration count from `BigInteger` operation cost?
+30. Do you use `longValueExact()` if converting a solution back to `long`?
 
-**Ghi nhớ:** Euclid mở rộng không chỉ trả `gcd(a,b)`, mà trả **một chứng chỉ Bézout** `a*x+b*y=g`. Nhờ đẳng thức ấy, ta giải được `ax+by=c` khi và chỉ khi `g|c`, tìm nghịch đảo modulo m khi và chỉ khi gcd(a,m)=1, giải đồng dư tuyến tính và hợp nhất các đồng dư CRT kể cả khi môđun có ước chung. Luôn chuẩn hóa gcd không âm, xét riêng `(0,0)`, dùng số học chính xác và **kiểm lại đẳng thức gốc**.
+**Takeaway:** Extended Euclid not only returns `gcd(a,b)`, but also **a Bézout certificate** `a*x+b*y=g`. With that identity, we solve `ax+by=c` iff `g|c`, compute modular inverses modulo `m` iff `gcd(a,m)=1`, solve linear congruences, and merge CRT congruences even when moduli share common factors. Always normalize `gcd` to be nonnegative, handle `(0,0)` separately, use exact arithmetic, and **verify against the original equation**.

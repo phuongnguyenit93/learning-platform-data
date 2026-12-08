@@ -1,53 +1,53 @@
-# ZUNION, ZINTER, ZDIFF và kết hợp tập có trọng số
+# ZUNION, ZINTER, ZDIFF, and Weighted Set Combinations
 
-## 1. Khi một bảng xếp hạng không còn đủ để trả lời câu hỏi nghiệp vụ
+## 1. When One Leaderboard Is No Longer Enough to Answer Business Questions
 
-Redis **Sorted Set (ZSet)** là tập hợp các *member* duy nhất, mỗi member gắn với một **score**. Redis tổ chức member theo thứ tự score tăng dần; nếu hai score bằng nhau, Redis dùng thứ tự từ điển theo byte của member để xác định vị trí. ZSet đặc biệt phù hợp cho bảng xếp hạng, điểm hoạt động, phân loại đối tượng có trọng số, lịch ưu tiên và danh sách xét điều kiện.
+Redis **Sorted Set (ZSet)** is a collection of unique *members*, each attached to a **score**. Redis organizes members in ascending score order; if two scores are equal, Redis uses byte-level lexicographical member order to break ties. ZSet is especially well suited for leaderboards, activity scores, weighted object classification, priority schedules, and eligibility lists.
 
-Khi ứng dụng có **nhiều ZSet**, các phép toán tập hợp là cách khai thác sức mạnh của Redis mà không phải tải hết dữ liệu về ứng dụng Java:
+When an application maintains **multiple ZSets**, set operations unlock Redis's power without pulling all data into the Java application:
 
-- **`ZUNION`**: gom những member xuất hiện ở *ít nhất một* tập đầu vào; kết hợp score cho member trùng nhau.
-- **`ZINTER`**: chỉ giữ những member xuất hiện ở *mọi* tập đầu vào; kết hợp score theo quy tắc đã chọn.
-- **`ZDIFF`**: giữ những member thuộc tập **đầu tiên** nhưng không thuộc những tập còn lại; score lấy từ tập đầu tiên.
-- **`WEIGHTS`** và **`AGGREGATE`**: quy định cách nhân và tổng hợp score khi tính hợp/giao; chẳng hạn điểm bài kiểm tra quan trọng gấp đôi điểm dự án.
+- **`ZUNION`**: gathers members appearing in *at least one* input set, combining scores for overlapping members.
+- **`ZINTER`**: keeps only members appearing in *all* input sets, combining scores per the chosen rule.
+- **`ZDIFF`**: keeps members in the **first** set that are absent from the remaining sets, keeping scores from the first set.
+- **`WEIGHTS`** and **`AGGREGATE`**: specify how to scale and aggregate scores during union/intersection—for instance, making quiz scores worth twice project scores.
 
-Ví dụ hệ thống học trực tuyến lưu điểm bài kiểm tra và điểm dự án:
+For example, an online learning system stores quiz and project scores:
 
 ~~~text
 quiz-score    = {alice: 10, bob: 5, cara: 7}
 project-score = {alice:  3, bob:12, diana:9}
 ~~~
 
-Câu hỏi có thể là:
+Questions might include:
 
-1. Ai có điểm ở ít nhất một hoạt động và **tổng điểm** bao nhiêu?
-2. Ai đã tham gia **cả hai** hoạt động?
-3. Ai có điểm bài kiểm tra nhưng **chưa có** điểm dự án?
-4. Nếu điểm quiz có hệ số **2**, dự án hệ số **3**, bảng xếp hạng thay đổi ra sao?
+1. Who has a score in at least one activity and what is their **total score**?
+2. Who participated in **both** activities?
+3. Who has a quiz score but **no** project score yet?
+4. If quiz weight is **2** and project weight is **3**, how does the leaderboard change?
 
-Redis có thể trả lời cả bốn câu hỏi bằng các lệnh ZSet, thay vì `ZRANGE` từng tập, hợp nhất ở JVM rồi ghi lại.
+Redis can answer all four questions via ZSet commands, rather than running `ZRANGE` on each set, merging in the JVM, and writing back.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích chính xác sự khác biệt giữa hợp, giao và hiệu của ZSet.
-2. Đọc và sử dụng cú pháp `ZUNION`, `ZINTER`, `ZDIFF` và ba lệnh `*STORE` tương ứng.
-3. Tính thủ công score khi dùng `WEIGHTS` và `AGGREGATE SUM/MIN/MAX`.
-4. Phân biệt kết quả *đọc tạm thời* với kết quả được ghi vào một khóa đích.
-5. Xử lý trường hợp tập rỗng, member trùng nhau, lỗi kiểu và key ở khác hash slot.
-6. Áp dụng vào xếp hạng có trọng số, cohort, lọc ứng viên, Java Lettuce và chẩn đoán hiệu năng.
+1. Accurately explain the differences between union, intersection, and difference of ZSets.
+2. Read and use the syntax of `ZUNION`, `ZINTER`, `ZDIFF`, and their three corresponding `*STORE` commands.
+3. Manually compute scores under `WEIGHTS` and `AGGREGATE SUM/MIN/MAX`.
+4. Distinguish *transient read* results from results written into a destination key.
+5. Handle empty sets, duplicate members, type errors, and keys across different hash slots.
+6. Apply them to weighted rankings, cohorts, candidate filtering, Java Lettuce, and performance diagnostics.
 
-## 2. Ôn tập ZSet: member là duy nhất, score có thể trùng
+## 2. ZSet Review: Members Are Unique, Scores May Repeat
 
-Tạo các ZSet dùng xuyên suốt:
+Create the ZSets used throughout:
 
 ~~~redis
 ZADD lab:z:quiz 10 alice 5 bob 7 cara
 ZADD lab:z:project 3 alice 12 bob 9 diana
 ~~~
 
-Một số lệnh nền tảng:
+Foundational commands:
 
 ~~~redis
 ZCARD lab:z:quiz
@@ -57,30 +57,30 @@ ZSCORE lab:z:quiz alice
 # "10"
 
 ZSCORE lab:z:quiz diana
-# (nil) - diana không có trong quiz
+# (nil) - diana is not in quiz
 
 ZMSCORE lab:z:quiz alice bob diana
-# Lần lượt có score 10, 5 và nil
+# Returns scores 10, 5, and nil respectively
 
 ZRANGE lab:z:quiz 0 -1 WITHSCORES
-# bob 5, cara 7, alice 10 (hiển thị theo cặp member-score)
+# bob 5, cara 7, alice 10 (displayed as member-score pairs)
 ~~~
 
-Với ZSet:
+For ZSets:
 
-- Một member xuất hiện **tối đa một lần** trong mỗi khóa. `ZADD` cùng member với score mới thông thường cập nhật score chứ không tạo bản sao.
-- Hai member khác nhau **được phép có cùng score**. Đây là lý do không nên dùng mỗi score làm khóa định danh.
-- Thứ tự dùng cho xếp hạng dựa trên **score** (và member khi hòa điểm), không dựa trên thời điểm gọi `ZADD`.
-- `TYPE lab:z:quiz` trả `zset`. Nếu khóa đang là String/Hash/List, các lệnh chỉ chấp nhận ZSet có thể trả `WRONGTYPE`.
-- Score được Redis lưu dưới dạng số thực **double**; không phải bất kỳ số thập phân nào cũng có thể biểu diễn chính xác tuyệt đối.
+- Each member appears **at most once** per key. `ZADD` with an existing member and a new score normally updates the score without creating a duplicate.
+- Two different members **may share the same score**. This is why scores alone should never be used as identifiers.
+- Ranking order relies on **score** (and member on ties), not on `ZADD` call timing.
+- `TYPE lab:z:quiz` returns `zset`. If a key holds String/Hash/List, ZSet-only commands return `WRONGTYPE`.
+- Redis stores scores as **double** floating-point numbers; not every decimal fraction has an exact binary representation.
 
-### Thứ tự của member và phép toán tập hợp là hai khái niệm
+### Member Ordering and Set Operations Are Distinct Concepts
 
-Để biết một member có thuộc tập hay không, xét membership. Để biết kết quả được xếp hạng ra sao, xét score **sau khi tổng hợp**. Ví dụ `bob` có score thấp nhất trong quiz nhưng cao nhất trong project; trong hợp có trọng số, vị trí của `bob` có thể thay đổi hoàn toàn.
+To know whether a member belongs to a result, check set membership. To know how results are ranked, check the score **after aggregation**. For example, `bob` has the lowest quiz score yet the highest project score; in a weighted union, `bob`'s position can change completely.
 
-## 3. Cú pháp chung: numkeys, key và các tùy chọn
+## 3. Common Syntax: numkeys, Keys, and Options
 
-Nhóm lệnh trả trực tiếp kết quả (hỗ trợ từ Redis 6.2):
+Direct-return commands (supported since Redis 6.2):
 
 ~~~text
 ZUNION numkeys key [key ...] [WEIGHTS weight [weight ...]]
@@ -92,38 +92,38 @@ ZINTER numkeys key [key ...] [WEIGHTS weight [weight ...]]
 ZDIFF numkeys key [key ...] [WITHSCORES]
 ~~~
 
-`numkeys` là số khóa đầu vào theo sau. Ví dụ:
+`numkeys` is the count of input keys that follow. Example:
 
 ~~~redis
 ZUNION 2 lab:z:quiz lab:z:project WITHSCORES
 ~~~
 
-`2` nói Redis có **hai khóa đầu vào**. Nó **không** có nghĩa lấy hai member đầu tiên.
+`2` tells Redis there are **two input keys**. It does **not** mean take the first two members.
 
-Nếu chỉ có một đầu vào:
+With a single input:
 
 ~~~redis
 ZUNION 1 lab:z:quiz WITHSCORES
 ~~~
 
-kết quả có cùng membership/score như tập đó. Nếu có ba khóa thì dùng `numkeys=3` và khai báo đủ ba khóa tương ứng. Khi dùng `WEIGHTS`, cần cung cấp **một trọng số cho mỗi khóa**, theo đúng thứ tự key xuất hiện.
+the result has the same membership and scores as that set. With three keys, pass `numkeys=3` followed by all three keys. When `WEIGHTS` is specified, provide **one weight per key**, in the exact order the keys appear.
 
-### Không đánh đồng các tùy chọn
+### Do Not Conflate the Options
 
-| Tùy chọn | Dùng với | Tác dụng |
+| Option | Used With | Effect |
 |---|---|---|
-| `WEIGHTS` | ZUNION, ZINTER và biến thể STORE | Nhân score của từng tập đầu vào với trọng số tương ứng |
-| `AGGREGATE SUM` | ZUNION, ZINTER và STORE | Cộng các score đã nhân trọng số; đây là cách tổng hợp mặc định |
-| `AGGREGATE MIN` | ZUNION, ZINTER và STORE | Chọn score **nhỏ nhất** trong các đóng góp có mặt |
-| `AGGREGATE MAX` | ZUNION, ZINTER và STORE | Chọn score **lớn nhất** trong các đóng góp có mặt |
-| `WITHSCORES` | ZUNION, ZINTER, ZDIFF dạng trả kết quả | Trả thêm score cho từng member |
-| Không có `WITHSCORES` | Các lệnh đọc tương ứng | Chỉ trả member |
+| `WEIGHTS` | ZUNION, ZINTER, and STORE variants | Multiplies each input set's scores by its corresponding weight |
+| `AGGREGATE SUM` | ZUNION, ZINTER, and STORE | Sums weighted scores; this is the default aggregation |
+| `AGGREGATE MIN` | ZUNION, ZINTER, and STORE | Picks the **smallest** score among present contributions |
+| `AGGREGATE MAX` | ZUNION, ZINTER, and STORE | Picks the **largest** score among present contributions |
+| `WITHSCORES` | Direct-return ZUNION, ZINTER, ZDIFF | Includes scores alongside members |
+| Without `WITHSCORES` | Corresponding read commands | Returns members only |
 
-**`ZDIFF` không có `WEIGHTS` và `AGGREGATE`.** Phép hiệu chỉ xét membership của những tập bị trừ; score của member còn lại được giữ từ khóa đầu tiên.
+**`ZDIFF` does not support `WEIGHTS` or `AGGREGATE`.** Difference considers only membership of subtracted sets; remaining members keep their scores from the first key.
 
-## 4. ZUNION: hợp các tập và kết hợp score
+## 4. ZUNION: Combining Sets and Aggregating Scores
 
-Hợp tập hợp giữ mọi member xuất hiện ở ít nhất một input:
+Union keeps every member present in at least one input:
 
 ~~~text
 quiz    = {alice, bob, cara}
@@ -132,22 +132,22 @@ project = {alice, bob, diana}
 union   = {alice, bob, cara, diana}
 ~~~
 
-Chạy:
+Run:
 
 ~~~redis
 ZUNION 2 lab:z:quiz lab:z:project WITHSCORES
 ~~~
 
-Mặc định Redis **cộng** score của cùng một member trên các tập:
+By default, Redis **sums** scores of the same member across sets:
 
-| Member | Quiz | Project | Score hợp mặc định |
+| Member | Quiz | Project | Default Union Score |
 |---|---:|---:|---:|
 | alice | 10 | 3 | 13 |
 | bob | 5 | 12 | 17 |
-| cara | 7 | Không có | 7 |
-| diana | Không có | 9 | 9 |
+| cara | 7 | Absent | 7 |
+| diana | Absent | 9 | 9 |
 
-Kết quả khi nhìn theo **thứ tự score tăng**:
+Result viewed in **ascending score order**:
 
 ~~~text
 cara   7
@@ -156,20 +156,20 @@ alice 13
 bob   17
 ~~~
 
-Member không có mặt trong một tập **không bị loại** khỏi kết quả hợp. Với `AGGREGATE SUM`, chỉ những đóng góp **thực sự hiện diện** mới được cộng; cách tính score của member chỉ nằm trong một tập là score đầu vào của member đó (sau khi áp trọng số nếu có).
+Members missing from one set are **not excluded** from union results. Under `AGGREGATE SUM`, only **actually present** contributions are summed; a member present in only one set takes its score from that input (scaled by weight if specified).
 
-### Có thể hợp nhiều hơn hai tập
+### Unioning More Than Two Sets
 
 ~~~redis
 ZADD lab:z:bonus 2 alice 4 cara 6 erin
 ZUNION 3 lab:z:quiz lab:z:project lab:z:bonus WITHSCORES
 ~~~
 
-Ví dụ, `alice` nhận `10 + 3 + 2 = 15`, `cara` nhận `7 + 4 = 11` và `erin` nhận `6`. Khi thêm nhiều nguồn điểm, cần thống nhất **đơn vị score** trước khi cộng; không nên cộng trực tiếp “điểm 100” với “phần trăm” hoặc “mili giây” rồi coi là cùng đại lượng.
+For example, `alice` receives `10 + 3 + 2 = 15`, `cara` receives `7 + 4 = 11`, and `erin` receives `6`. When combining multiple score sources, standardize **score units** first; never directly add "points out of 100" with "percentages" or "milliseconds" as if they were the same unit.
 
-## 5. ZINTER: giao các tập, chỉ giữ member hiện diện ở tất cả
+## 5. ZINTER: Intersecting Sets to Keep Common Members
 
-Giao tập hợp chỉ giữ member có mặt trong **mọi khóa đầu vào**:
+Intersection keeps only members present in **all input keys**:
 
 ~~~text
 quiz    = {alice, bob, cara}
@@ -182,35 +182,35 @@ inter   = {alice, bob}
 ZINTER 2 lab:z:quiz lab:z:project WITHSCORES
 ~~~
 
-Với tổng hợp mặc định `SUM`:
+With default `SUM` aggregation:
 
 ~~~text
 alice 13   (10 + 3)
 bob   17   ( 5 + 12)
 ~~~
 
-`cara` không có trong project nên **bị loại**, dù quiz có score 7. `diana` không có trong quiz cũng bị loại. Đây là khác biệt căn bản với `ZUNION`.
+`cara` is not in project and is **excluded**, despite scoring 7 in quiz. `diana` is absent from quiz and is also excluded. This is the fundamental difference from `ZUNION`.
 
-### Ví dụ lọc ứng viên đáp ứng hai điều kiện
+### Example: Filtering Candidates Meeting Two Criteria
 
 ~~~text
 skills:java         = {alice, bob, cara}
 skills:redis        = {alice, bob, diana}
-ứng viên biết cả hai = {alice, bob}
+candidates knowing both = {alice, bob}
 ~~~
 
-Nếu điểm trong hai tập biểu thị độ thành thạo, `ZINTER` có thể vừa lọc ứng viên đạt đủ hai điều kiện vừa tính điểm tổng hợp. Nếu các tập chỉ biểu thị membership có/không, **Set** với `SINTER` có thể là lựa chọn nhẹ và rõ hơn; không nhất thiết dùng ZSet khi không cần score.
+If scores in both sets represent proficiency, `ZINTER` both filters qualified candidates and computes combined scores. If sets merely represent yes/no membership, plain **Set** with `SINTER` can be lighter and clearer; do not force ZSet when scores are unneeded.
 
-## 6. ZDIFF: hiệu có hướng và giữ score từ tập đầu tiên
+## 6. ZDIFF: Directional Difference Preserving First-Set Scores
 
-Hiệu tập hợp **không giao hoán**:
+Set difference is **not commutative**:
 
 ~~~text
-A \ B = các member thuộc A nhưng không thuộc B
-B \ A = các member thuộc B nhưng không thuộc A
+A \ B = members in A but not in B
+B \ A = members in B but not in A
 ~~~
 
-Với dữ liệu mẫu:
+With the sample data:
 
 ~~~redis
 ZDIFF 2 lab:z:quiz lab:z:project WITHSCORES
@@ -220,46 +220,46 @@ ZDIFF 2 lab:z:project lab:z:quiz WITHSCORES
 # diana 9
 ~~~
 
-Trong biểu thức đầu, `cara` được giữ cùng score `7` lấy từ `lab:z:quiz`. `ZDIFF` không cộng score, không áp trọng số cho score của phần tử còn lại và không cung cấp `AGGREGATE MIN/MAX`.
+In the first expression, `cara` keeps score `7` from `lab:z:quiz`. `ZDIFF` does not add scores, apply weights to surviving elements, or accept `AGGREGATE MIN/MAX`.
 
-### Hiệu với nhiều tập
+### Difference with Multiple Sets
 
 ~~~redis
 ZDIFF 3 lab:z:quiz lab:z:project lab:z:bonus WITHSCORES
 ~~~
 
-Redis lấy những member từ **tập đầu tiên**, sau đó loại mọi member có mặt trong **bất cứ** tập tiếp theo. Với ví dụ trên, `cara` có trong bonus, còn `alice` và `bob` có trong project, nên kết quả hiệu rỗng.
+Redis takes members from the **first set**, then removes any member present in **any** subsequent set. Above, `cara` is in bonus while `alice` and `bob` are in project, leaving an empty result.
 
-Phép hiệu thích hợp cho các câu hỏi như:
+Difference fits questions such as:
 
-- Ai đã làm bài kiểm tra nhưng chưa hoàn thành bất kỳ bài tập dự án nào?
-- Sản phẩm nào nằm trong tập được đề xuất nhưng đã có trong ít nhất một tập “đã xem/đã mua” cần loại?
-- Thành viên nào thuộc danh sách A mà không thuộc danh sách chặn B?
+- Who completed the quiz but has not submitted any project yet?
+- Which recommended items already appear in at least one "viewed/purchased" exclusion set?
+- Which members belong to list A and not blocklist B?
 
-Nếu mong muốn **giữ membership và tính điểm theo trọng số**, hãy tách hai khâu: phép lọc các member và tính điểm nghiệp vụ; không thêm `WEIGHTS` vào `ZDIFF` vì lệnh không hỗ trợ tùy chọn này.
+If you want to **filter membership and compute weighted scores**, separate the two stages: member filtering and business score computation; do not pass `WEIGHTS` to `ZDIFF`, as it is unsupported.
 
-## 7. WEIGHTS: điều chỉnh đóng góp của mỗi tập
+## 7. WEIGHTS: Scaling Each Set's Contribution
 
-`WEIGHTS` nhân score trong **mỗi tập nguồn** với một hệ số trước khi thực hiện `AGGREGATE`. Cú pháp:
+`WEIGHTS` multiplies scores in **each source set** by a factor before applying `AGGREGATE`. Syntax:
 
 ~~~redis
 ZUNION 2 lab:z:quiz lab:z:project WEIGHTS 2 3 WITHSCORES
 ~~~
 
-Ở đây:
+Here:
 
-- Score trong `lab:z:quiz` nhân **2**.
-- Score trong `lab:z:project` nhân **3**.
-- Tổng hợp mặc định là **SUM**.
+- Scores in `lab:z:quiz` are multiplied by **2**.
+- Scores in `lab:z:project` are multiplied by **3**.
+- Default aggregation is **SUM**.
 
-Công thức cho member `m` trong hợp:
+Formula for member `m` in union:
 
 \[
 \operatorname{score}_{union}(m)
 = \sum_{i:\,m\in K_i} w_i\,s_i(m)
 \]
 
-Trong giao, member phải có mặt ở **mọi** tập:
+In intersection, the member must be in **every** set:
 
 \[
 \operatorname{score}_{inter}(m)
@@ -267,16 +267,16 @@ Trong giao, member phải có mặt ở **mọi** tập:
 \qquad m\in\bigcap_{i=1}^{n} K_i
 \]
 
-Với dữ liệu mẫu:
+With the sample data:
 
-| Member | Quiz × 2 | Project × 3 | Score hợp có trọng số |
+| Member | Quiz × 2 | Project × 3 | Weighted Union Score |
 |---|---:|---:|---:|
 | alice | 10 × 2 = 20 | 3 × 3 = 9 | **29** |
 | bob | 5 × 2 = 10 | 12 × 3 = 36 | **46** |
-| cara | 7 × 2 = 14 | Không có | **14** |
-| diana | Không có | 9 × 3 = 27 | **27** |
+| cara | 7 × 2 = 14 | Absent | **14** |
+| diana | Absent | 9 × 3 = 27 | **27** |
 
-Kết quả `ZUNION ... WEIGHTS 2 3 WITHSCORES` xếp theo điểm tăng:
+`ZUNION ... WEIGHTS 2 3 WITHSCORES` sorted ascending:
 
 ~~~text
 cara   14
@@ -285,7 +285,7 @@ alice  29
 bob    46
 ~~~
 
-Với giao:
+For intersection:
 
 ~~~redis
 ZINTER 2 lab:z:quiz lab:z:project WEIGHTS 2 3 WITHSCORES
@@ -293,29 +293,29 @@ ZINTER 2 lab:z:quiz lab:z:project WEIGHTS 2 3 WITHSCORES
 # bob   46
 ~~~
 
-### Trọng số không bắt buộc là số nguyên dương
+### Weights Do Not Have to Be Positive Integers
 
-Redis dùng score kiểu double; có thể áp các hệ số thập phân hoặc âm khi chúng có **ý nghĩa nghiệp vụ**:
+Redis uses double scores, so fractional or negative weights can be used when **business semantics require them**:
 
 ~~~redis
 ZUNION 2 lab:z:quiz lab:z:project WEIGHTS 0.4 0.6 WITHSCORES
 ~~~
 
-Ví dụ `alice` nhận `10 × 0,4 + 3 × 0,6 = 5,8`. Với trọng số âm, đóng góp của một tập bị trừ khỏi điểm kết quả; có thể dùng cho penalty nếu đã thiết kế công thức rõ ràng.
+For instance, `alice` receives `10 × 0.4 + 3 × 0.6 = 5.8`. With negative weights, a set's contribution is subtracted from the final score; useful for penalties when formulas are clearly specified.
 
-Không tùy tiện dùng trọng số quá lớn/nhỏ hoặc cộng nhiều số thập phân rồi kỳ vọng kết quả có độ chính xác của sổ cái tài chính. Với score kiểu double, có thể có sai số biểu diễn; số nguyên lớn hơn ngưỡng chính xác tuyệt đối của double cũng cần được xem xét riêng.
+Do not arbitrarily pick huge/tiny weights or sum many decimals expecting financial-ledger precision. Double scores can exhibit representation drift; integers above double's exact integer threshold also require special care.
 
-## 8. AGGREGATE SUM, MIN và MAX: cùng membership, score khác nhau
+## 8. AGGREGATE SUM, MIN, and MAX: Same Membership, Different Scores
 
-Sau khi nhân trọng số, Redis cho ba cách tổng hợp:
+After multiplying by weights, Redis offers three aggregation modes:
 
-| Cách | Score kết quả với member có nhiều đóng góp | Ý nghĩa thường gặp |
+| Mode | Resulting Score for Multi-Source Members | Common Meaning |
 |---|---|---|
-| `SUM` (mặc định) | Tổng score đã nhân trọng số | Tổng điểm/đóng góp |
-| `MIN` | Score nhỏ nhất trong các đóng góp | Hiệu năng theo “mắt xích yếu nhất” |
-| `MAX` | Score lớn nhất trong các đóng góp | Chọn đánh giá mạnh nhất |
+| `SUM` (default) | Sum of weighted scores | Total points/contributions |
+| `MIN` | Smallest among present contributions | "Weakest link" performance |
+| `MAX` | Largest among present contributions | Best single evaluation |
 
-### So sánh trên cùng một bộ dữ liệu
+### Comparing on the Same Dataset
 
 ~~~redis
 ZUNION 2 lab:z:quiz lab:z:project WEIGHTS 2 3 AGGREGATE SUM WITHSCORES
@@ -323,16 +323,16 @@ ZUNION 2 lab:z:quiz lab:z:project WEIGHTS 2 3 AGGREGATE MIN WITHSCORES
 ZUNION 2 lab:z:quiz lab:z:project WEIGHTS 2 3 AGGREGATE MAX WITHSCORES
 ~~~
 
-| Member | Đóng góp quiz | Đóng góp project | SUM | MIN | MAX |
+| Member | Quiz Contribution | Project Contribution | SUM | MIN | MAX |
 |---|---:|---:|---:|---:|---:|
 | alice | 20 | 9 | 29 | 9 | 20 |
 | bob | 10 | 36 | 46 | 10 | 36 |
-| cara | 14 | Không có | 14 | 14 | 14 |
-| diana | Không có | 27 | 27 | 27 | 27 |
+| cara | 14 | Absent | 14 | 14 | 14 |
+| diana | Absent | 27 | 27 | 27 | 27 |
 
-**Quan trọng:** `AGGREGATE MIN` trên phép **hợp** không làm member vắng ở một nguồn nhận score bằng `0`. Với `cara` chỉ có trong quiz, nguồn project không đóng góp; kết quả MIN vẫn là `14`, không phải `0`.
+**Important:** `AGGREGATE MIN` on a **union** does not assign score `0` for an absent source. For `cara` (quiz only), project makes no contribution; the MIN result remains `14`, not `0`.
 
-Với phép **giao**, chỉ `alice` và `bob` còn lại:
+For **intersection**, only `alice` and `bob` remain:
 
 ~~~redis
 ZINTER 2 lab:z:quiz lab:z:project WEIGHTS 2 3 AGGREGATE MIN WITHSCORES
@@ -344,17 +344,17 @@ ZINTER 2 lab:z:quiz lab:z:project WEIGHTS 2 3 AGGREGATE MAX WITHSCORES
 # bob   36
 ~~~
 
-Tập hợp membership **không thay đổi khi đổi SUM/MIN/MAX**, chỉ giá trị score của những member được giữ lại thay đổi.
+Resulting **membership does not change when switching SUM/MIN/MAX**; only the score values of retained members change.
 
-### MIN/MAX không biến điểm thành điều kiện lọc
+### MIN/MAX Does Not Turn Scores into a Filter Condition
 
-`AGGREGATE MIN` lấy đóng góp thấp nhất của member **đã thuộc kết quả**, không phải điều kiện “loại member nếu điểm dưới 5”. Nếu cần ngưỡng, sau đó phải lọc theo score bằng `ZRANGEBYSCORE`/`ZRANGE BYSCORE` hoặc thiết kế logic khác; đừng gán một quy tắc nghiệp vụ không có sẵn cho `MIN`.
+`AGGREGATE MIN` picks the smallest contribution among members **already in the result**, not "exclude members scoring below 5". If a threshold filter is needed, filter afterward with `ZRANGEBYSCORE`/`ZRANGE BYSCORE` or separate logic; never attribute an unimplemented filter rule to `MIN`.
 
-## 9. Cách hiểu chính xác khi dùng Set thường làm đầu vào
+## 9. Using Plain Sets as Inputs Correctly
 
-`ZUNION` và `ZINTER` có thể nhận **Sorted Set hoặc Set thường** làm tập đầu vào. Khi một input là Set thường, Redis xem mỗi member của Set ấy có **score mặc định bằng 1** để tính kết hợp.
+`ZUNION` and `ZINTER` can accept **Sorted Sets or plain Sets** as input sets. When an input is a plain Set, Redis treats each member in that Set as having a **default score of 1** during aggregation.
 
-Ví dụ các user được phép tham gia chương trình:
+For example, users eligible for a program:
 
 ~~~redis
 SADD lab:z:eligible alice cara
@@ -362,26 +362,26 @@ SADD lab:z:eligible alice cara
 ZINTER 2 lab:z:quiz lab:z:eligible WEIGHTS 1 100 AGGREGATE SUM WITHSCORES
 ~~~
 
-Với những member có mặt trong cả quiz và eligible:
+For members present in both quiz and eligible:
 
 ~~~text
 alice: 10 × 1 + 1 × 100 = 110
 cara:   7 × 1 + 1 × 100 = 107
 ~~~
 
-Tính toán trên **thực sự cộng 100 điểm** cho mỗi user được phép. Nếu mục tiêu chỉ là **lọc theo membership**, nên dùng:
+That calculation **actually adds 100 points** to each eligible user. If the goal is purely **filtering by membership**, use:
 
 ~~~redis
 ZINTER 2 lab:z:quiz lab:z:eligible WEIGHTS 1 0 AGGREGATE SUM WITHSCORES
 ~~~
 
-Kết quả `alice 10` và `cara 7`, bởi score từ Set được nhân với `0`. Cách này hữu ích khi muốn giữ score xếp hạng gốc và dùng Set thứ hai chỉ như bộ lọc.
+The result is `alice 10` and `cara 7`, because the Set's score is multiplied by `0`. This keeps the original ranking scores while using the second Set purely as a filter.
 
-Khi chỉ cần điều kiện “có nằm trong tập hay không?” mà **không cần score**, `SINTER` giữa các Set thường có thể rõ nghĩa hơn. Khi kết hợp input Set/ZSet, phải chắc chắn client và Redis version hỗ trợ phép toán đang dùng và hiểu rằng giá trị từ Set có score giả định `1`.
+When you only need "is in the set?" **without scores**, `SINTER` across plain Sets can be clearer. When mixing Set/ZSet inputs, ensure your client and Redis version support the command and remember that Set members default to score `1`.
 
-## 10. ZUNIONSTORE và ZINTERSTORE: ghi kết quả thành một khóa ZSet
+## 10. ZUNIONSTORE and ZINTERSTORE: Writing Results to a ZSet Key
 
-Các lệnh `ZUNION`/`ZINTER` trả kết quả trực tiếp cho client, **không tạo khóa mới**. Khi muốn dùng kết quả ở nhiều request tiếp theo, có thể ghi vào ZSet đích:
+`ZUNION`/`ZINTER` return results directly to the client **without creating a new key**. When you want to reuse results across subsequent requests, write them to a destination ZSet:
 
 ~~~text
 ZUNIONSTORE destination numkeys key [key ...]
@@ -391,17 +391,17 @@ ZINTERSTORE destination numkeys key [key ...]
     [WEIGHTS weight [weight ...]] [AGGREGATE SUM|MIN|MAX]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~redis
 ZUNIONSTORE lab:z:result:total 2 lab:z:quiz lab:z:project WEIGHTS 2 3 AGGREGATE SUM
-# (integer) 4 - số member được ghi vào kết quả
+# (integer) 4 - number of members written to destination
 
 ZRANGE lab:z:result:total 0 -1 WITHSCORES
 # cara 14, diana 27, alice 29, bob 46
 ~~~
 
-Giao có trọng số:
+Weighted intersection:
 
 ~~~redis
 ZINTERSTORE lab:z:result:both 2 lab:z:quiz lab:z:project WEIGHTS 2 3
@@ -411,36 +411,36 @@ ZRANGE lab:z:result:both 0 -1 WITHSCORES
 # alice 29, bob 46
 ~~~
 
-### Khác biệt quan trọng giữa dạng đọc và STORE
+### Key Differences Between Read Forms and STORE
 
-| Khía cạnh | `ZUNION` / `ZINTER` | `ZUNIONSTORE` / `ZINTERSTORE` |
+| Aspect | `ZUNION` / `ZINTER` | `ZUNIONSTORE` / `ZINTERSTORE` |
 |---|---|---|
-| Kết quả | Trả member, có thể kèm score | Trả **số member** trong tập đích |
-| Khóa đích | Không tạo | **Tạo hoặc thay thế** ZSet đích |
-| `WITHSCORES` | Có | Không; muốn xem score thì truy vấn khóa đích |
-| Dữ liệu được giữ cho lần sau | Không, nếu không tự lưu ở client | Có, cho đến khi bị thay, xóa, hết hạn hoặc eviction |
-| Rủi ro bộ nhớ | Chủ yếu kết quả trả về/bộ nhớ xử lý | Thêm một ZSet có thể rất lớn |
-| Sử dụng phù hợp | Truy vấn tức thời với kết quả vừa phải | Materialized view/ranking tạm có chủ đích |
+| Return value | Returns members, optionally with scores | Returns **member count** in destination set |
+| Destination key | Not created | **Creates or replaces** destination ZSet |
+| `WITHSCORES` | Supported | Not supported; query destination key to view scores |
+| Persisted for reuse | No, unless cached client-side | Yes, until overwritten, deleted, expired, or evicted |
+| Memory risk | Primarily return payload/processing memory | Creates an additional ZSet that can be huge |
+| Best fit | Ad-hoc queries with moderate results | Materialized views/intentional temporary rankings |
 
-Nếu destination đã tồn tại, các lệnh `*STORE` **ghi đè** nội dung destination. Đừng trỏ vào một khóa dữ liệu chính nếu chưa có kế hoạch thay thế. Giá trị đích mới là ZSet; TTL cũ của destination không được giữ như một chính sách mặc định khi ghi đè.
+If destination already exists, `*STORE` commands **overwrite** destination's contents. Never point them at a primary source key unless replacement is intentional. The new destination value is a ZSet; any prior TTL on destination is not preserved by default on overwrite.
 
 ~~~redis
 EXPIRE lab:z:result:total 300
 TTL lab:z:result:total
-# Gần 300 giây
+# Near 300 seconds
 ~~~
 
-Nên đặt thời hạn cho **tập kết quả cache** khi không cần giữ lâu. Chú ý `ZUNIONSTORE` và `EXPIRE` ở trên là **hai lệnh riêng**; nếu ứng dụng chết giữa hai lệnh, khóa kết quả có thể không có TTL. Với yêu cầu chặt về vòng đời, có thể gộp logic phù hợp bằng Lua/Redis Function.
+Set an expiration on **cached result sets** when long retention is unnecessary. Notice `ZUNIONSTORE` and `EXPIRE` above are **two separate commands**; if the app crashes between them, the result key may remain without a TTL. For strict lifecycle guarantees, combine them appropriately via Lua/Redis Functions.
 
-## 11. ZDIFFSTORE: lưu hiệu tập hợp
+## 11. ZDIFFSTORE: Saving Set Difference
 
-`ZDIFFSTORE` ghi member thuộc tập đầu tiên nhưng không thuộc các tập tiếp theo vào một khóa ZSet:
+`ZDIFFSTORE` writes members belonging to the first set and absent from subsequent sets into a ZSet key:
 
 ~~~text
 ZDIFFSTORE destination numkeys key [key ...]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~redis
 ZDIFFSTORE lab:z:result:quiz-only 2 lab:z:quiz lab:z:project
@@ -450,51 +450,51 @@ ZRANGE lab:z:result:quiz-only 0 -1 WITHSCORES
 # cara 7
 ~~~
 
-Giống `ZUNIONSTORE`/`ZINTERSTORE`:
+Just like `ZUNIONSTORE`/`ZINTERSTORE`:
 
-- Giá trị trả về là **số member được lưu**, không phải score.
-- Destination bị thay bằng kết quả tính được; nên dùng tên khóa tạm rõ ràng.
-- Kết quả rỗng khiến destination không còn Set kết quả để lưu; kiểm tra `EXISTS` nếu cần.
-- Dạng STORE tăng số khóa/bộ nhớ và có thể tạo thêm tải persistence/replication.
+- The return value is the **count of stored members**, not scores.
+- Destination is replaced with the computed result; use clear temporary key names.
+- An empty result leaves no destination key stored; check `EXISTS` if needed.
+- STORE variants add keys/memory and can add persistence/replication load.
 
-`ZDIFFSTORE` **không** nhận `WEIGHTS`, `AGGREGATE` hay `WITHSCORES`. Score của những member còn lại lấy từ tập đầu tiên.
+`ZDIFFSTORE` does **not** accept `WEIGHTS`, `AGGREGATE`, or `WITHSCORES`. Surviving members retain scores from the first set.
 
-## 12. Kiểm tra tình huống không có giao, không có hiệu và khóa thiếu
+## 12. Handling Empty Intersections, Empty Differences, and Missing Keys
 
-### Hai tập không có phần tử chung
+### Two Disjoint Sets
 
 ~~~redis
 ZADD lab:z:disjoint:a 1 x 2 y
 ZADD lab:z:disjoint:b 3 z
 
 ZINTER 2 lab:z:disjoint:a lab:z:disjoint:b WITHSCORES
-# Kết quả rỗng
+# Empty result
 
 ZUNION 2 lab:z:disjoint:a lab:z:disjoint:b WITHSCORES
-# x 1, y 2, z 3 (theo score tăng)
+# x 1, y 2, z 3 (ascending score)
 ~~~
 
-### Khóa đầu vào không tồn tại
+### Non-Existent Input Key
 
-Với các phép tập hợp Redis, khóa thiếu được xem như tập rỗng:
+In Redis set operations, a missing key is treated as an empty set:
 
 ~~~redis
 ZUNION 2 lab:z:quiz lab:z:missing WITHSCORES
-# Giữ các member/score của quiz
+# Keeps quiz members/scores
 
 ZINTER 2 lab:z:quiz lab:z:missing WITHSCORES
-# Rỗng
+# Empty
 
 ZDIFF 2 lab:z:quiz lab:z:missing WITHSCORES
-# Giữ các member/score của quiz
+# Keeps quiz members/scores
 
 ZDIFF 2 lab:z:missing lab:z:quiz WITHSCORES
-# Rỗng
+# Empty
 ~~~
 
-Nếu một phép `*STORE` tạo kết quả rỗng, Redis không duy trì một ZSet rỗng làm khóa đích. Logic phân biệt “chưa tính”, “đã tính rỗng”, “cache vừa hết hạn” cần **metadata riêng** nếu có ý nghĩa nghiệp vụ.
+If a `*STORE` command produces an empty result, Redis does not retain an empty ZSet as the destination key. Logic distinguishing "not yet computed", "computed empty", and "cache just expired" needs **separate metadata** if meaningful to the business.
 
-### Sai kiểu dữ liệu
+### Wrong Data Type
 
 ~~~redis
 SET lab:z:wrongtype "not-a-set"
@@ -502,11 +502,11 @@ ZINTER 2 lab:z:quiz lab:z:wrongtype
 # WRONGTYPE
 ~~~
 
-Các đầu vào phù hợp là ZSet hoặc các kiểu Set thường được phép cho phép toán. Một String không trở thành ZSet chỉ vì nó chứa số.
+Valid inputs are ZSets or allowed plain Set types for the operation. A String does not become a ZSet merely because it holds a number.
 
-## 13. Thứ tự kết quả, hòa điểm và truy vấn top N
+## 13. Output Ordering, Tied Scores, and Top-N Queries
 
-Kết quả ZSet được xếp hạng theo score, nhưng khi **hai member hòa score**, Redis áp dụng thứ tự từ điển theo byte của member. Để kiểm tra thứ tự, dùng một bộ dữ liệu nhỏ:
+ZSet outputs are ranked by score, yet when **two members tie in score**, Redis applies byte-level lexicographical member order. Check ordering with a small dataset:
 
 ~~~redis
 ZADD lab:z:tie 10 alice 10 bob 5 cara
@@ -517,23 +517,23 @@ ZRANGE lab:z:tie 0 2 REV WITHSCORES
 # bob 10, alice 10, cara 5
 ~~~
 
-Khi tổng hợp score, nhiều member trước đây khác điểm có thể trở thành **hòa điểm**. Nếu yêu cầu nghiệp vụ phân thứ tự theo một tiebreaker như “người hoàn thành sớm hơn”, cần thiết kế thêm trường/tập chỉ mục hoặc quy tắc score phụ rõ ràng; không coi thứ tự tên member là thứ tự hoàn thành.
+When aggregating scores, members that previously had different scores can become **tied**. If business rules require tie-breaking by "who finished earlier", store an extra field/index or encode an explicit secondary score rule; never treat member name order as completion order.
 
-### Truy vấn top N
+### Querying Top N
 
-Lệnh dạng trả trực tiếp có thể tạo một **kết quả hợp/giao rất lớn** trước khi client chỉ lấy top 10. Nếu dữ liệu đã được lưu vào khóa đích:
+Direct-return commands can produce a **huge union/intersection output** before the client only keeps the top 10. If results are stored in a destination key:
 
 ~~~redis
 ZRANGE lab:z:result:total 0 9 REV WITHSCORES
 ~~~
 
-trả nhiều nhất 10 member có score cao nhất trong ZSet kết quả.
+returns at most the 10 highest-scoring members in the result ZSet.
 
-**Đánh đổi:** việc tính và lưu `ZUNIONSTORE` vẫn phải xử lý tập nguồn và ghi kết quả; `ZRANGE 0 9` chỉ giảm lượng dữ liệu trả trong **bước đọc top 10**, không xóa chi phí tính hợp ban đầu. Nếu thường xuyên cần top N, cân nhắc duy trì ranking theo sự kiện cập nhật thay vì liên tục hợp lại các ZSet lớn.
+**Trade-off:** computing and storing via `ZUNIONSTORE` still processes all source sets and writes the result; `ZRANGE 0 9` only shrinks payload size during the **top-10 read step**, not the initial union cost. If top-N is queried constantly, consider maintaining rankings incrementally on updates instead of repeatedly unioning huge ZSets.
 
-## 14. Tổng hợp score là đại số tập hợp, không phải phép ghép JSON
+## 14. Score Aggregation Is Set Algebra, Not JSON Merging
 
-Mỗi member được so sánh theo giá trị byte đầy đủ. Nếu một ứng dụng lưu:
+Members are compared by their exact full byte values. If an application stores:
 
 ~~~text
 user:42
@@ -541,102 +541,102 @@ user:42
 {"userId":42}
 ~~~
 
-Redis coi đây là **ba member khác nhau**. Vì vậy, kết quả hợp/giao/hiệu sẽ sai về mặt nghiệp vụ nếu các dịch vụ không thống nhất cách mã hóa ID.
+Redis treats these as **three completely distinct members**. Hence union/intersection/difference results will be wrong for business logic if services do not standardize ID encoding.
 
-Khuyến nghị:
+Recommendations:
 
-- Sử dụng ID ổn định và một quy ước prefix/serialization nhất quán.
-- Không dùng toàn bộ JSON có field thay đổi để đại diện một member.
-- Kiểm tra encoding UTF-8/byte codec giữa các client Java.
-- Xác định score là đơn vị gì: điểm, mili giây, mức ưu tiên hay giá trị quy đổi.
-- Chỉ áp trọng số khi các score thực sự **có thể so sánh và tổng hợp**.
+- Use stable IDs with consistent prefix and serialization conventions.
+- Never use whole JSON blobs with changing fields as members.
+- Verify UTF-8/byte codecs across Java clients.
+- Define what scores measure: points, milliseconds, priority levels, or converted units.
+- Apply weights only when scores are genuinely **comparable and combinable**.
 
-Ví dụ điểm quiz thang 10 và điểm dự án thang 100 có hệ số 2/3 không tương đương nếu chưa chuẩn hóa thang đo. Một bảng xếp hạng “đúng lệnh Redis” vẫn có thể “sai mô hình dữ liệu”.
+For example, a 10-point quiz and a 100-point project weighted 2 and 3 are not normalized properly without rescaling. A leaderboard that is "valid Redis syntax" can still have a "broken data model".
 
-## 15. Lựa chọn phép toán theo nhu cầu thực tế
+## 15. Choosing Operations by Real-World Requirement
 
-| Câu hỏi nghiệp vụ | Phép toán đề xuất | Score kết quả |
+| Business Question | Recommended Operation | Resulting Score |
 |---|---|---|
-| Người xuất hiện ở **ít nhất một** bảng điểm | `ZUNION` | Kết hợp score của các bảng có member |
-| Người xuất hiện ở **mọi** bảng điểm | `ZINTER` | Kết hợp score của tất cả các bảng |
-| Người ở A nhưng **không ở B/C** | `ZDIFF` | Giữ score từ A |
-| Tổng điểm có hệ số cho nhiều hoạt động | `ZUNION ... WEIGHTS ... SUM` | Tổng các score đã nhân hệ số |
-| Chỉ xét người đủ các hoạt động, tính điểm tổng | `ZINTER ... WEIGHTS ... SUM` | Tổng có hệ số của các member chung |
-| Chọn thành tích thấp nhất của mỗi người trong các hoạt động | `ZINTER ... AGGREGATE MIN` | Điểm thấp nhất trong các đóng góp |
-| Ưu tiên điểm tốt nhất của mỗi người qua nhiều nguồn | `ZUNION ... AGGREGATE MAX` | Điểm lớn nhất trong những nguồn có member |
-| Duy trì bảng tổng hợp để đọc nhiều lần | `ZUNIONSTORE` hoặc `ZINTERSTORE` | Lưu ZSet đích |
-| Lưu danh sách người chỉ có ở A | `ZDIFFSTORE` | Lưu hiệu ZSet |
-| Chỉ cần **số lượng** member chung | `ZINTERCARD` trên phiên bản hỗ trợ | Trả số, không trả member/score |
+| Users appearing in **at least one** scoreboard | `ZUNION` | Combined score across sets containing the member |
+| Users appearing in **all** scoreboards | `ZINTER` | Combined score across all sets |
+| Users in A but **not in B/C** | `ZDIFF` | Score preserved from A |
+| Weighted total score across multiple activities | `ZUNION ... WEIGHTS ... SUM` | Sum of weighted scores |
+| Only users completing all activities, weighted total | `ZINTER ... WEIGHTS ... SUM` | Weighted sum of common members |
+| Lowest performance per user across activities | `ZINTER ... AGGREGATE MIN` | Minimum across contributions |
+| Best score per user across multiple sources | `ZUNION ... AGGREGATE MAX` | Maximum across sources containing the member |
+| Keep combined board for repeated reads | `ZUNIONSTORE` or `ZINTERSTORE` | Saves destination ZSet |
+| Save list of users only in A | `ZDIFFSTORE` | Saves difference ZSet |
+| Only need **count** of common members | `ZINTERCARD` on supporting versions | Returns count, not members/scores |
 
-Sử dụng `ZDIFF` để lọc người “chưa hoàn thành B” chỉ có nghĩa **không có member trong B tại thời điểm thực thi**. Nó không chứng minh vì sao người đó vắng mặt: chưa học, dữ liệu chưa đồng bộ, TTL hết hạn hoặc cache bị eviction.
+Using `ZDIFF` to find users who "have not completed B" only shows **member absence from B at execution time**. It does not prove why they are absent: not started, sync lag, expired TTL, or cache eviction.
 
-## 16. ZINTERCARD: chỉ cần đếm thì đừng tải toàn bộ giao
+## 16. ZINTERCARD: Don't Download the Whole Intersection Just to Count
 
-Khi muốn biết “bao nhiêu user có trong cả hai tập?” nhưng không cần member/score, Redis hỗ trợ `ZINTERCARD` (từ Redis 7.0):
+When you want to know "how many users are in both sets?" without needing members or scores, Redis provides `ZINTERCARD` (since Redis 7.0):
 
 ~~~text
 ZINTERCARD numkeys key [key ...] [LIMIT limit]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~redis
 ZINTERCARD 2 lab:z:quiz lab:z:project
 # (integer) 2
 ~~~
 
-Tham số `LIMIT` giúp **ngừng đếm sớm** khi số member giao đạt mức chỉ định:
+The `LIMIT` argument **stops counting early** once the intersection reaches the specified threshold:
 
 ~~~redis
 ZINTERCARD 2 lab:z:quiz lab:z:project LIMIT 1
-# (integer) 1 - đã đạt giới hạn 1, không nhất thiết là tổng giao thực tế
+# (integer) 1 - hit limit 1, not necessarily actual intersection total
 ~~~
 
-`LIMIT 0` có nghĩa không áp giới hạn đếm. Không dùng kết quả có `LIMIT` để báo tổng chính xác nếu có thể có nhiều member giao hơn giới hạn; đây là công cụ hữu ích khi câu hỏi chỉ là “có ít nhất N người chung không?”.
+`LIMIT 0` means no counting cap. Do not report a `LIMIT`-capped count as an exact total if the real intersection may exceed the limit; it is useful when the question is simply "are there at least N common users?".
 
-Với môi trường Redis trước 7.0, cần xem khả năng lệnh tương ứng được hỗ trợ; không nên giả định mọi ZSet API mới đều có sẵn trên phiên bản cũ.
+On Redis versions prior to 7.0, check which commands are supported; never assume every newer ZSet API exists on older servers.
 
-## 17. Độ phức tạp: kết quả trả về và thao tác STORE có thể rất nặng
+## 17. Complexity: Large Outputs and STORE Operations Can Be Heavy
 
-Những phép toán tập hợp phải xem xét **tất cả hoặc nhiều member đầu vào** để tính ra membership và score mới. Chúng không đơn giản có chi phí O(1) như một phép `ZADD` một member hay `ZSCORE`.
+Set operations must inspect **many or all input members** to compute new membership and scores. They are not O(1) like a single-member `ZADD` or `ZSCORE`.
 
-| Phép toán | Công việc nổi bật | Điều cần đo |
+| Operation | Notable Work | What to Measure |
 |---|---|---|
-| `ZUNION` | Hợp member, tổng hợp score, sắp thứ tự kết quả | Tổng số member nguồn, số member khác nhau trong kết quả |
-| `ZINTER` | Tìm member chung, tổng hợp score | Kích thước tập nhỏ nhất, số nguồn và độ lớn giao |
-| `ZDIFF` | Giữ member của tập đầu, loại member có trong các tập sau | Kích thước tập đầu và các tập loại trừ |
-| `*STORE` | Tính kết quả rồi tạo/thay thế ZSet đích | Kích thước đích, RAM tạm, persistence, replication |
-| `... WITHSCORES` | Trả cả member và score | Byte truyền, xử lý response ở Java |
-| `ZRANGE dest 0 9 REV` | Đọc top 10 từ kết quả đã lưu | Chi phí xây dựng/làm mới dest vẫn tồn tại |
+| `ZUNION` | Union members, aggregate scores, sort output | Total source members, distinct output members |
+| `ZINTER` | Find common members, aggregate scores | Smallest set size, number of inputs, intersection size |
+| `ZDIFF` | Keep first-set members, exclude members in other sets | First-set size and excluded-set sizes |
+| `*STORE` | Compute result then create/replace destination ZSet | Destination size, temporary RAM, persistence, replication |
+| `... WITHSCORES` | Return both members and scores | Bytes transferred, Java response decoding |
+| `ZRANGE dest 0 9 REV` | Read top 10 from stored result | Cost of building/refreshing dest still applies |
 
-Redis dùng cấu trúc nội bộ để tối ưu từng trường hợp, nhưng **big key** vẫn có thể gây latency spike. Với ba ZSet mỗi tập hàng triệu member, một phép hợp/truy vấn giao hoàn chỉnh có thể dùng CPU, RAM và băng thông đáng kể trên shard.
+Redis optimizes internal cases, yet **big keys** can still cause latency spikes. With three ZSets of millions of members each, a full union or intersection can consume substantial CPU, RAM, and bandwidth on the shard.
 
-Thực hành vận hành:
+Operational practices:
 
-1. Đo `ZCARD` trước khi nghĩ đến hợp/giao quy mô lớn.
-2. Xác định có thực sự cần **toàn bộ kết quả** hay chỉ top N/đếm.
-3. Dùng giới hạn ở tầng ứng dụng để tránh truy vấn động ghép quá nhiều key.
-4. Tránh gọi phép hợp lớn trên mỗi request web nếu kết quả có thể được cập nhật incrementally.
-5. Theo dõi độ trễ p95/p99, `SLOWLOG`, RAM và kích thước response, không chỉ số lệnh/giây.
+1. Measure `ZCARD` before running large-scale unions/intersections.
+2. Decide whether you really need the **full result** or only top N / cardinality.
+3. Enforce application limits to prevent dynamic queries from combining too many keys.
+4. Avoid running large unions per web request when incremental updates are viable.
+5. Monitor p95/p99 latency, `SLOWLOG`, RAM, and response sizes, not just commands/sec.
 
-### Thận trọng với ZUNIONSTORE trên chính dữ liệu nguồn
+### Caution Running ZUNIONSTORE onto Source Data
 
-Hãy đặt tên destination rõ ràng như `ranking:combined:2026-W48`, không trùng khóa nguồn quan trọng. Một phép STORE ghi đè destination có thể làm mất dữ liệu mà ứng dụng đang coi là nguồn chính; muốn thử hãy dùng khóa `lab:` hoặc một key kết quả độc lập.
+Choose clear destination names like `ranking:combined:2026-W48`, never colliding with important source keys. Overwriting a destination with STORE can wipe data the application treats as primary source data; experiment on `lab:` keys or isolated result keys.
 
-## 18. Redis Cluster: cùng hash slot cho phép toán nhiều khóa
+## 18. Redis Cluster: Same Hash Slot for Multi-Key Operations
 
-`ZUNION`, `ZINTER`, `ZDIFF` và các biến thể `*STORE` đều có thể truy cập **nhiều khóa**. Trong Redis Cluster, các khóa của một phép toán nhiều khóa thông thường phải thuộc **cùng hash slot**, kể cả khóa đích khi dùng `*STORE`.
+`ZUNION`, `ZINTER`, `ZDIFF`, and `*STORE` variants can access **multiple keys**. In Redis Cluster, keys in a multi-key operation must normally belong to the **same hash slot**, including the destination key in `*STORE`.
 
-Hai tên khóa như:
+Two key names like:
 
 ~~~text
 ranking:quiz:42
 ranking:project:42
 ~~~
 
-không mặc định thuộc cùng slot chỉ vì chúng có chung số `42`.
+do not map to the same slot automatically just because they share `42`.
 
-Một cách thiết kế key để cố định cùng slot là **hash tag**:
+One key-design technique to pin them to the same slot is **hash tags**:
 
 ~~~text
 ranking:{course-42}:quiz
@@ -644,57 +644,57 @@ ranking:{course-42}:project
 ranking:{course-42}:combined
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~redis
 ZUNIONSTORE ranking:{course-42}:combined 2 ranking:{course-42}:quiz ranking:{course-42}:project WEIGHTS 2 3
 ~~~
 
-Ba khóa cùng hash tag `{course-42}` được đưa vào cùng hash slot nên phép đa khóa có thể được thực hiện trên node sở hữu slot đó. Nếu các khóa rơi vào slot khác nhau, client có thể nhận lỗi:
+All three keys sharing `{course-42}` hash to the same slot, allowing the multi-key command to execute on the node owning that slot. If keys land in different slots, the client receives an error:
 
 ~~~text
 (error) CROSSSLOT Keys in request don't hash to the same slot
 ~~~
 
-### Đánh đổi khi dồn khóa vào cùng slot
+### Trade-Offs of Co-Locating Keys in One Slot
 
-- **Lợi ích:** hỗ trợ phép toán nhiều khóa nguyên tử trên Redis Cluster.
-- **Chi phí:** tất cả dữ liệu cùng tag tập trung vào một slot/shard. Một khóa học rất lớn có thể tạo **hot shard**.
-- **Giới hạn:** hash tag không thay thế phân quyền, persistence hay giao dịch với database bên ngoài.
+- **Benefit:** enables atomic multi-key operations in Redis Cluster.
+- **Cost:** all data sharing that tag funnels into one slot/shard. A massive course can create a **hot shard**.
+- **Limitation:** hash tags do not replace ACL permissions, persistence, or transactions with external databases.
 
-Nếu cần hợp điểm xuyên nhiều shard, có thể phải tính tổng hợp ở tầng ứng dụng hoặc một dịch vụ aggregator với chính sách consistency rõ ràng. Việc tải ZSet từ nhiều shard về Java để trộn lại có chi phí mạng và bộ nhớ; không được ngầm giả định nó nguyên tử như một lệnh chạy trong một slot.
+When aggregating across shards is necessary, perform aggregation in the application tier or a dedicated aggregator service with explicit consistency rules. Pulling ZSets from multiple shards into Java to merge incurs network and memory cost; never implicitly assume it is atomic like a single-slot command.
 
-## 19. Tính nguyên tử của lệnh và race condition khi nhiều client cùng cập nhật
+## 19. Command Atomicity and Race Conditions Under Concurrent Updates
 
-Một lệnh `ZUNION` hoặc `ZUNIONSTORE` đơn lẻ được Redis xử lý như một thao tác nguyên tử trên server: giữa lúc thực thi lệnh, các lệnh Redis thông thường của client khác không xen ngang vào **phần tính kết quả của lệnh đó**.
+A single `ZUNION` or `ZUNIONSTORE` command is processed by Redis as an atomic server operation: while executing, normal Redis commands from other clients do not interleave into **computing that command's result**.
 
-Nhưng:
+However:
 
-- Sau khi Redis trả kết quả, các ZSet nguồn có thể **đã đổi ngay lập tức** do producer khác.
-- `ZUNIONSTORE` tạo một snapshot tại thời điểm lệnh chạy; destination **không tự cập nhật** khi nguồn đổi.
-- `ZUNIONSTORE` và `EXPIRE destination 300` là hai lệnh riêng, có khoảng trống nếu không gộp.
-- Một ứng dụng đọc `ZCARD` trước, rồi thực thi `ZUNION` sau không được bảo đảm số member nguồn vẫn bằng khi đọc.
-- Kết quả tính trong Redis không tự commit cùng database quan hệ, message broker hay một nguồn bên ngoài.
+- Immediately after Redis returns the result, source ZSets may **change due to other producers**.
+- `ZUNIONSTORE` produces a point-in-time snapshot; destination **does not auto-update** when sources change.
+- `ZUNIONSTORE` and `EXPIRE destination 300` are two separate commands, leaving a gap unless combined.
+- Reading `ZCARD` first and `ZUNION` second does not guarantee source counts stay identical between reads.
+- Computations inside Redis do not automatically commit alongside relational databases, message brokers, or external stores.
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: ZUNIONSTORE ranking:combined ...       -> kết quả phiên bản A
-T1: ZINCRBY ranking:quiz 5 alice            -> nguồn đã thay đổi
-T2: ZRANGE ranking:combined 0 9 REV         -> vẫn đọc kết quả A
+T0: ZUNIONSTORE ranking:combined ...       -> produces version A
+T1: ZINCRBY ranking:quiz 5 alice            -> source changes
+T2: ZRANGE ranking:combined 0 9 REV         -> still reads version A
 ~~~
 
-Đây không phải lỗi Redis mà là **bài toán đồng bộ cache/materialized view**. Muốn kết quả luôn cập nhật, cần tính lại theo sự kiện, duy trì bảng tổng hợp incremental hoặc chấp nhận độ trễ làm mới theo SLA.
+This is not a Redis bug; it is a **cache/materialized-view synchronization problem**. To keep results fresh, recompute on events, maintain incremental totals, or accept refresh lag within your SLA.
 
-### Cập nhật dữ liệu có điều kiện
+### Conditional Recompute
 
-Nếu cần “tính lại chỉ khi phiên bản nguồn vẫn bằng V”, việc `GET version` rồi `ZUNIONSTORE` trong hai lệnh là không đủ. Có thể xem xét `WATCH`/`MULTI/EXEC` hoặc Lua/Redis Function khi dữ liệu và điều kiện nằm trên cùng server/slot, đồng thời thiết kế retry cho các trường hợp có xung đột.
+If you need "recompute only while source version still equals V", two separate commands `GET version` then `ZUNIONSTORE` are insufficient. Consider `WATCH`/`MULTI`/`EXEC` or Lua/Redis Functions when data and conditions reside on the same server/slot, paired with bounded retries on conflicts.
 
-Không nhầm atomicity của một lệnh với **durability**: `ZUNIONSTORE` trả số member không bảo đảm AOF đã fsync hay mọi replica đã nhận thay đổi.
+Do not confuse single-command atomicity with **durability**: `ZUNIONSTORE` returning a member count does not prove AOF has fsynced or every replica has received the update.
 
-## 20. TTL và vòng đời của khóa kết quả
+## 20. TTL and Lifecycle of Result Keys
 
-Tập nguồn và tập đích là các khóa riêng:
+Source sets and destination sets are separate keys:
 
 ~~~redis
 EXPIRE lab:z:quiz 3600
@@ -702,55 +702,55 @@ EXPIRE lab:z:project 1800
 
 ZUNIONSTORE lab:z:result:temporary 2 lab:z:quiz lab:z:project
 TTL lab:z:result:temporary
-# (integer) -1 nếu key kết quả tồn tại và chưa gán TTL
+# (integer) -1 if result key exists with no TTL assigned
 ~~~
 
-`ZUNIONSTORE` **không suy ra TTL của destination** từ các tập nguồn. Destination mới thường không có expiry trừ khi ứng dụng đặt tiếp.
+`ZUNIONSTORE` **does not derive destination TTL** from source sets. New destination keys have no expiry unless the application explicitly sets one.
 
 ~~~redis
 EXPIRE lab:z:result:temporary 300
 ~~~
 
-Nếu kết quả `ZINTERSTORE` rỗng, destination không còn khóa để đặt TTL, nên `EXPIRE` trả `0`. Khi ghi đè một destination đã có TTL, không nên trông chờ TTL cũ được giữ nguyên.
+If `ZINTERSTORE` yields an empty result, no destination key exists to attach a TTL to, so `EXPIRE` returns `0`. When overwriting an existing destination that had a TTL, do not rely on the old TTL being preserved.
 
-### Khi nào cần chính sách làm mới?
+### When Is a Refresh Policy Needed?
 
-Ví dụ cache xếp hạng tổng hợp có SLA tối đa 5 phút chậm:
+For example, a combined ranking cache with a maximum staleness SLA of 5 minutes:
 
 ~~~text
-Nguồn:
+Sources:
   score:{course-42}:quiz
   score:{course-42}:project
 
-Đích:
+Destination:
   ranking:{course-42}:combined
 
-Cứ khi có sự kiện thay đổi hoặc theo lịch:
-  ZUNIONSTORE -> EXPIRE (hoặc cập nhật trạng thái refresh)
+On change events or schedule:
+  ZUNIONSTORE -> EXPIRE (or update refresh state)
 ~~~
 
-Nếu Redis chỉ là cache, cần có cách xây lại bảng xếp hạng sau eviction/restart. Nếu ZSet là nguồn dữ liệu chính, cần đánh giá persistence RDB/AOF, backup và replication; TTL của một bảng tổng hợp không thể thay thế chính sách lưu bền dữ liệu gốc.
+If Redis is only a cache, maintain a rebuild path after eviction or restart. If ZSets are the primary data store, evaluate RDB/AOF persistence, backups, and replication; TTL on a derived summary never substitutes for durable source persistence.
 
-## 21. Bảo mật và quyền truy cập nhiều khóa
+## 21. Security and Multi-Key Access Permissions
 
-Trong Redis có ACL, một tài khoản dùng `ZUNION` cần có quyền đối với **lệnh và các khóa đầu vào**. Với `ZUNIONSTORE`, quyền trên khóa **destination** cũng quan trọng vì lệnh ghi đè khóa đích.
+With Redis ACLs, an account running `ZUNION` needs permission for **the command and all input keys**. With `ZUNIONSTORE`, permission on the **destination** key also matters because the command overwrites it.
 
-Phân biệt lỗi:
+Distinguishing errors:
 
-| Phản hồi | Vấn đề thường gặp | Hướng kiểm tra |
+| Reply | Common Issue | What to Check |
 |---|---|---|
-| `NOAUTH` | Kết nối chưa xác thực | Cấu hình AUTH/HELLO và secret |
-| `NOPERM` | Không được gọi lệnh hoặc truy cập một khóa nguồn/đích | ACL user, key pattern, quyền đọc/ghi |
-| `WRONGTYPE` | Đầu vào có kiểu không phù hợp | `TYPE` từng khóa, quy ước key naming |
-| `CROSSSLOT` | Khóa thuộc nhiều slot trong Cluster | Hash tag/thiết kế slot |
-| Kết quả rỗng | Không có giao/hiệu hoặc khóa thiếu | `ZCARD`, `ZSCORE`, tên khóa, TTL |
-| Score khác kỳ vọng | Nhầm WEIGHTS, AGGREGATE hoặc thứ tự key | Kiểm tra công thức bằng bảng nhỏ |
+| `NOAUTH` | Connection unauthenticated | AUTH/HELLO setup and credentials |
+| `NOPERM` | Disallowed command or key access | ACL user, key patterns, read/write rights |
+| `WRONGTYPE` | Input has incompatible type | `TYPE` of each key, naming conventions |
+| `CROSSSLOT` | Keys span multiple slots in Cluster | Hash tags / slot layout |
+| Empty result | Empty intersection/difference or missing key | `ZCARD`, `ZSCORE`, key names, TTL |
+| Unexpected scores | Wrong WEIGHTS, AGGREGATE, or key order | Verify formula on a small table |
 
-Đừng dùng `DEL`, `FLUSHDB` hoặc cấp `+@all` để sửa tạm lỗi kiểu/ACL trên môi trường thật. Điều đó có thể xóa dữ liệu hoặc mở rộng đặc quyền ngoài phạm vi cần thiết.
+Never run `DEL`, `FLUSHDB`, or grant `+@all` as a quick workaround for type or ACL errors in production. That risks deleting data or over-privileging accounts.
 
-## 22. Java Lettuce: tổng hợp score phía Redis
+## 22. Java Lettuce: Server-Side Score Aggregation in Redis
 
-Với ứng dụng Java, Lettuce cho phép gọi lệnh ZSet và Redis Lua. Ví dụ sau tạo dữ liệu lab, tính **hợp có trọng số**, sau đó đọc kết quả theo score. Script ở đây chỉ gọi một lệnh `ZUNIONSTORE`; nó minh họa cách chuyển tùy chọn mà không phụ thuộc tên builder của từng phiên bản Lettuce. Không cần Lua nếu client đang dùng hỗ trợ `ZUNIONSTORE ... WEIGHTS/AGGREGATE` trực tiếp.
+With Java, Lettuce supports ZSet commands and Redis Lua. The example below creates lab data, computes a **weighted union**, and reads sorted results. The script here invokes a single `ZUNIONSTORE` command to illustrate passing options independently of Lettuce builder versions. No Lua is needed if your client version directly supports `ZUNIONSTORE ... WEIGHTS/AGGREGATE`.
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -770,7 +770,7 @@ public class RedisWeightedSetsDemo {
             String project = "lab:java:zset:project";
             String combined = "lab:java:zset:combined";
 
-            // Chỉ xóa các khóa lab mà ví dụ sở hữu.
+            // Delete only lab keys owned by this example.
             redis.del(quiz, project, combined);
             redis.zadd(quiz, 10, "alice");
             redis.zadd(quiz, 5, "bob");
@@ -804,35 +804,35 @@ public class RedisWeightedSetsDemo {
 }
 ~~~
 
-**Kỳ vọng:** `cara 14`, `diana 27`, `alice 29`, `bob 46` theo thứ tự score tăng.
+**Expected:** `cara 14`, `diana 27`, `alice 29`, `bob 46` in ascending score order.
 
-Lưu ý thiết kế:
+Design notes:
 
-- Kết quả trả về từ `eval` ở đây là **số member của destination**, không phải danh sách score.
-- `redis.expire` sau `eval` vẫn là một lệnh thứ hai; nếu cần tính cùng TTL nguyên tử, có thể đưa `EXPIRE` vào script sau khi `ZUNIONSTORE` thành công với tham số TTL đã kiểm tra.
-- Với Redis Cluster, các khóa `quiz`, `project` và `combined` phải cùng slot; ví dụ trên dùng Redis standalone.
-- Script chỉ minh họa; ứng dụng thực tế cần ACL, TLS, timeout, chiến lược retry, metric và quản lý phiên bản thư viện.
-- Nếu client hỗ trợ trực tiếp API `zunion`/`zinter` và các tùy chọn trọng số, ưu tiên API có kiểu rõ ràng thay vì dùng script cho một lệnh đơn.
+- The `eval` return value here is the **member count in destination**, not the list of scores.
+- `redis.expire` after `eval` is still a second command; if TTL must be applied atomically, include `EXPIRE` inside the script after `ZUNIONSTORE` succeeds with a validated TTL argument.
+- In Redis Cluster, `quiz`, `project`, and `combined` must share the same slot; the example targets standalone Redis.
+- This script is illustrative; real applications need ACLs, TLS, timeouts, retry policies, metrics, and library version management.
+- If your client directly supports typed `zunion`/`zinter` APIs with weight args, prefer typed APIs over wrapping a single command in Lua.
 
-### Tại sao không hợp nhất bằng Java Stream?
+### Why Not Merge Using Java Streams?
 
-Pseudocode sau khiến ứng dụng phải tải toàn bộ hai tập:
+The following pseudocode forces the application to download both full sets:
 
 ~~~text
 ZRANGE quiz 0 -1 WITHSCORES
 ZRANGE project 0 -1 WITHSCORES
-deserialize tất cả member-score tại JVM
-group by member, cộng score có trọng số
-sort toàn bộ tại JVM
+deserialize all member-score pairs in JVM
+group by member, sum weighted scores
+sort everything in JVM
 ~~~
 
-Với vài phần tử, cách làm có thể chấp nhận; nhưng trên tập lớn, nó làm tăng byte truyền, heap/GC và nguy cơ trạng thái nguồn thay đổi giữa các lần đọc. Một lệnh `ZUNION` hoặc `ZUNIONSTORE` trên Redis vừa ngắn gọn vừa có ngữ nghĩa tập hợp/score rõ ràng hơn.
+For a handful of elements, this may be fine; on large sets, it inflates network traffic, heap/GC pressure, and risks source state changing between reads. A single `ZUNION` or `ZUNIONSTORE` on Redis is both more concise and clearer in set/score semantics.
 
-## 23. Các bài thực hành có đáp án
+## 23. Practice Exercises with Answers
 
-Thực hiện với `redis-cli` trên instance thử nghiệm, chỉ dùng khóa `lab:`. Trước khi chạy, xác minh phiên bản Redis hỗ trợ `ZUNION`/`ZINTER`/`ZDIFF`. Các lệnh `*STORE` có thể thay thế key đích, nên không chọn key thuộc dữ liệu quan trọng.
+Run with `redis-cli` on a test instance using `lab:` keys only. Before running, verify your Redis version supports `ZUNION`/`ZINTER`/`ZDIFF`. `*STORE` commands overwrite destination keys, so never choose keys holding important data.
 
-### Bài A — Tính hợp và giao mặc định
+### Exercise A — Default Union and Intersection
 
 ~~~redis
 ZADD lab:quiz:a 2 u1 4 u2 8 u3
@@ -842,37 +842,37 @@ ZUNION 2 lab:quiz:a lab:project:a WITHSCORES
 ZINTER 2 lab:quiz:a lab:project:a WITHSCORES
 ~~~
 
-**Đáp án:** hợp chứa `u1=5`, `u2=4`, `u3=13`, `u4=9`; giao chỉ có `u1=5` và `u3=13`. Khi hiển thị theo score tăng, thứ tự hợp là `u2, u1, u4, u3`.
+**Answer:** union contains `u1=5`, `u2=4`, `u3=13`, `u4=9`; intersection contains only `u1=5` and `u3=13`. Sorted ascending by score, union order is `u2, u1, u4, u3`.
 
-### Bài B — Cộng điểm có hệ số
+### Exercise B — Weighted Score Addition
 
-Giữ nguyên hai tập bài A:
+Keep the two sets from Exercise A:
 
 ~~~redis
 ZUNION 2 lab:quiz:a lab:project:a WEIGHTS 3 2 AGGREGATE SUM WITHSCORES
 ~~~
 
-**Đáp án:** `u1 = 2×3 + 3×2 = 12`, `u2 = 4×3 = 12`, `u3 = 8×3 + 5×2 = 34`, `u4 = 9×2 = 18`. `u1` và `u2` hòa điểm; thứ tự của chúng do member quyết định, không do thời gian thêm.
+**Answer:** `u1 = 2×3 + 3×2 = 12`, `u2 = 4×3 = 12`, `u3 = 8×3 + 5×2 = 34`, `u4 = 9×2 = 18`. `u1` and `u2` tie; their relative order is determined by member bytes, not insertion time.
 
-### Bài C — MIN và MAX
+### Exercise C — MIN and MAX
 
 ~~~redis
 ZINTER 2 lab:quiz:a lab:project:a WEIGHTS 3 2 AGGREGATE MIN WITHSCORES
 ZINTER 2 lab:quiz:a lab:project:a WEIGHTS 3 2 AGGREGATE MAX WITHSCORES
 ~~~
 
-**Đáp án:** giao chỉ có `u1` và `u3`. Với MIN: `u1=6`, `u3=10`. Với MAX: `u1=6`, `u3=24`. Member của giao không thay đổi khi đổi hàm tổng hợp.
+**Answer:** intersection holds only `u1` and `u3`. With MIN: `u1=6`, `u3=10`. With MAX: `u1=6`, `u3=24`. Intersection membership does not change when switching the aggregation function.
 
-### Bài D — Hiệu không giao hoán
+### Exercise D — Non-Commutative Difference
 
 ~~~redis
 ZDIFF 2 lab:quiz:a lab:project:a WITHSCORES
 ZDIFF 2 lab:project:a lab:quiz:a WITHSCORES
 ~~~
 
-**Đáp án:** kết quả đầu là `u2=4`; kết quả sau là `u4=9`. Không truyền `WEIGHTS` vào `ZDIFF` vì cú pháp không hỗ trợ.
+**Answer:** first result is `u2=4`; second result is `u4=9`. Do not pass `WEIGHTS` to `ZDIFF` because the syntax does not support it.
 
-### Bài E — Materialize rồi đọc top
+### Exercise E — Materialize Then Read Top
 
 ~~~redis
 ZUNIONSTORE lab:ranking:a 2 lab:quiz:a lab:project:a WEIGHTS 3 2
@@ -880,18 +880,18 @@ ZRANGE lab:ranking:a 0 1 REV WITHSCORES
 EXPIRE lab:ranking:a 60
 ~~~
 
-**Đáp án:** `ZUNIONSTORE` trả `4` member. Hai member đứng đầu theo score là `u3=34` rồi `u4=18`. TTL thuộc về **khóa kết quả** và phải được quản lý riêng.
+**Answer:** `ZUNIONSTORE` returns `4` members. The top two by score are `u3=34` then `u4=18`. TTL belongs to the **result key** and must be managed separately.
 
-### Bài F — Giao với Set chỉ dùng để lọc
+### Exercise F — Intersecting with a Set Purely for Filtering
 
 ~~~redis
 SADD lab:quiz:eligible u1 u3
 ZINTER 2 lab:quiz:a lab:quiz:eligible WEIGHTS 1 0 WITHSCORES
 ~~~
 
-**Đáp án:** `u1=2`, `u3=8`. Các member trong Set thường có score mặc định 1, nhưng nhân trọng số 0 để membership chỉ đóng vai trò bộ lọc.
+**Answer:** `u1=2`, `u3=8`. Plain Set members carry default score 1, so multiplying by weight 0 lets membership act purely as a filter.
 
-### Bài G — Kiểm tra empty result và key mất
+### Exercise G — Checking Empty Results and Missing Keys
 
 ~~~redis
 ZADD lab:disjoint:left 1 aa
@@ -900,11 +900,11 @@ ZINTERSTORE lab:disjoint:result 2 lab:disjoint:left lab:disjoint:right
 EXISTS lab:disjoint:result
 ~~~
 
-**Đáp án:** lệnh STORE trả `0`; không tồn tại key result vì không có member chung. Nếu hệ thống cần phân biệt kết quả rỗng đã tính và chưa tính, phải có một dấu trạng thái khác.
+**Answer:** STORE returns `0`; no result key exists because there are no common members. If the system must distinguish computed-empty from not-yet-computed, store a separate status flag.
 
-### Bài H — Thiết kế Redis Cluster
+### Exercise H — Redis Cluster Design
 
-Ba khóa:
+Three keys:
 
 ~~~text
 score:quiz:course42
@@ -912,56 +912,56 @@ score:project:course42
 score:total:course42
 ~~~
 
-Hỏi làm sao bảo đảm `ZUNIONSTORE` có thể hoạt động trong Redis Cluster mà vẫn lưu kết quả vào Redis.
+How do you ensure `ZUNIONSTORE` works in Redis Cluster while storing the result in Redis?
 
-**Đáp án gợi ý:** dùng các khóa cùng hash tag, chẳng hạn `score:{course42}:quiz`, `score:{course42}:project`, `score:{course42}:total`; kiểm soát việc dồn dữ liệu lớn vào cùng một shard.
+**Suggested answer:** use keys sharing a hash tag, such as `score:{course42}:quiz`, `score:{course42}:project`, `score:{course42}:total`; monitor large datasets co-located on one shard.
 
-### Bài I — Trường hợp ZDIFF không phù hợp
+### Exercise I — When ZDIFF Is Not Enough
 
-Ứng dụng muốn “giữ những user chỉ tham gia quiz rồi nhân điểm quiz với 2”. Có thể chạy `ZDIFF ... WEIGHTS 2` hay không?
+An application wants to "keep users who only took the quiz and multiply quiz scores by 2". Can you run `ZDIFF ... WEIGHTS 2`?
 
-**Đáp án:** Không. `ZDIFF` không hỗ trợ `WEIGHTS`. Có thể dùng `ZDIFFSTORE` để tạo tập đã lọc rồi `ZUNION` một đầu vào với trọng số 2, hoặc tổ chức công thức phía server/client phù hợp và quản lý chi phí/TTL của kết quả trung gian.
+**Answer:** No. `ZDIFF` does not support `WEIGHTS`. You can use `ZDIFFSTORE` to materialize the filtered set and then run single-input `ZUNION` with weight 2, or structure server/client logic accordingly while managing intermediate key cost and TTL.
 
-## 24. Những nhầm lẫn thường gặp
+## 24. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “ZUNION chỉ ghép các member, không đổi score.” | Member trùng được **tổng hợp score** theo SUM mặc định hoặc MIN/MAX. |
-| “ZINTER trả mọi member từ ít nhất một tập.” | ZINTER chỉ giữ member có trong **tất cả** input. |
-| “ZDIFF có thể trừ score của B khỏi A.” | ZDIFF trừ **membership** của B; score còn lại lấy từ A. |
-| “ZDIFF không phụ thuộc thứ tự key.” | Hiệu có hướng: A \ B thường khác B \ A. |
-| “WEIGHTS áp dụng cho member chứ không cho tập.” | Mỗi trọng số tương ứng một **key đầu vào** theo thứ tự. |
-| “AGGREGATE MIN trên ZUNION coi member vắng mặt là score 0.” | Member không xuất hiện ở nguồn thì **không có đóng góp** để so MIN/MAX. |
-| “AGGREGATE MAX chọn top 1 member.” | Nó chọn **score lớn nhất của từng member** qua các nguồn, không giới hạn số member kết quả. |
-| “ZUNIONSTORE trả danh sách member.” | STORE trả **số member** trong destination. |
-| “WITHSCORES dùng cho ZUNIONSTORE.” | WITHSCORES là tùy chọn dạng đọc; STORE ghi ZSet rồi dùng ZRANGE để xem score. |
-| “Kết quả STORE tự cập nhật mỗi khi nguồn đổi.” | STORE tạo **kết quả tại thời điểm lệnh**, không tạo view live. |
-| “Destination STORE tự giữ TTL của nguồn.” | TTL của khóa kết quả phải quản lý riêng. |
-| “ZSet trả về luôn theo thứ tự thêm member.” | Redis xếp theo **score**, hòa điểm theo thứ tự member. |
-| “Có thể lấy mọi ZSet từ mọi shard bằng một ZUNION.” | Redis Cluster có ràng buộc **cùng hash slot** cho lệnh đa khóa. |
-| “Pipelining xóa chi phí tính hợp/giao nhiều triệu member.” | Pipeline chỉ giảm round trip, không làm biến mất công việc server/bộ nhớ/byte trả về. |
-| “Kết quả từ Redis nghĩa là bền vững trên mọi replica.” | Atomicity khác durability và replication. |
+| "ZUNION only merges members without changing scores." | Overlapping members have **scores aggregated** via default SUM or MIN/MAX. |
+| "ZINTER returns every member from at least one set." | ZINTER keeps only members present in **all** inputs. |
+| "ZDIFF can subtract B's scores from A's." | ZDIFF subtracts **membership** of B; surviving scores come from A. |
+| "ZDIFF does not depend on key order." | Difference is directional: A \ B usually differs from B \ A. |
+| "WEIGHTS applies per member rather than per set." | Each weight corresponds positionally to an **input key**. |
+| "AGGREGATE MIN on ZUNION treats absent members as score 0." | Absent members in a source make **no contribution** to MIN/MAX. |
+| "AGGREGATE MAX picks the top 1 member." | It picks **each member's max score** across sources without limiting output count. |
+| "ZUNIONSTORE returns a list of members." | STORE returns the **member count** in destination. |
+| "WITHSCORES works with ZUNIONSTORE." | WITHSCORES is a read-command option; STORE writes a ZSet, then read with ZRANGE. |
+| "STORE results auto-update when sources change." | STORE captures a **point-in-time result**, not a live view. |
+| "STORE destination inherits TTL from sources." | Result key TTL must be managed independently. |
+| "ZSet always returns members in insertion order." | Redis sorts by **score**, breaking ties by member bytes. |
+| "One ZUNION can combine ZSets across any shards." | Redis Cluster requires **same hash slot** for multi-key commands. |
+| "Pipelining eliminates multi-million-member union/intersection cost." | Pipelining only reduces round trips, not server CPU, memory, or response bytes. |
+| "Success from Redis means durable on all replicas." | Atomicity differs from durability and asynchronous replication. |
 
-## 25. Checklist trước khi dùng phép toán ZSet trong ứng dụng
+## 25. Pre-Application Checklist for ZSet Operations
 
-- [ ] Nhu cầu thật sự là **hợp**, **giao** hay **hiệu**?
-- [ ] Đã xác định đúng **thứ tự key** và `numkeys` chưa?
-- [ ] Score của các nguồn có cùng đơn vị hoặc đã chuẩn hóa thang điểm chưa?
-- [ ] Mỗi `WEIGHTS` tương ứng đúng key theo thứ tự chưa?
-- [ ] Nên cộng điểm (SUM), chọn thấp nhất (MIN) hay cao nhất (MAX)?
-- [ ] Với ZDIFF, đã ghi nhớ rằng score không được tổng hợp/trừ theo trọng số?
-- [ ] Có cần member/score trực tiếp hay chỉ cần **số lượng giao**?
-- [ ] Kết quả có quá lớn để trả nguyên khối cho Java client không?
-- [ ] Có nên lưu bằng `*STORE`, TTL bao lâu và bao lâu phải làm mới?
-- [ ] Nếu khóa đích đã tồn tại, có chấp nhận bị **ghi đè** không?
-- [ ] Nếu kết quả rỗng, ứng dụng có phân biệt được với cache chưa tính không?
-- [ ] Các key nguồn/đích có cùng slot khi dùng Redis Cluster không?
-- [ ] Có kiểm soát quyền ACL trên cả khóa nguồn và đích không?
-- [ ] Có xử lý timeout, retries, replica lag, restart/failover và dữ liệu nguồn thay đổi đồng thời?
-- [ ] Đã đo `ZCARD`, kích thước RAM, phản hồi mạng, p95/p99 latency và số lần tính tổng hợp chưa?
+- [ ] Is the true requirement **union**, **intersection**, or **difference**?
+- [ ] Are **key order** and `numkeys` specified accurately?
+- [ ] Do scores across sources share the same unit or normalized scale?
+- [ ] Does each `WEIGHTS` value match its corresponding input key positionally?
+- [ ] Should scores be summed (`SUM`), minimized (`MIN`), or maximized (`MAX`)?
+- [ ] With `ZDIFF`, have you accounted for scores not being aggregated or weighted?
+- [ ] Do you actually need members/scores directly, or only **intersection cardinality**?
+- [ ] Could the result grow too large to return in one piece to a Java client?
+- [ ] Should results be materialized with `*STORE`, with what TTL, and how often refreshed?
+- [ ] If the destination key already exists, is **overwriting** it acceptable?
+- [ ] On empty results, can the application distinguish empty from uncomputed cache?
+- [ ] Do source and destination keys share the same slot in Redis Cluster?
+- [ ] Are ACL permissions enforced for both source and destination keys?
+- [ ] Have timeouts, retries, replica lag, restarts/failovers, and concurrent source updates been handled?
+- [ ] Have `ZCARD`, RAM footprint, network payload, p95/p99 latency, and aggregation frequency been measured?
 
-## 26. Tổng kết
+## 26. Summary
 
-`ZUNION`, `ZINTER` và `ZDIFF` là ba phép toán quan trọng trên Redis Sorted Set: **hợp**, **giao** và **hiệu có hướng**. `ZUNION`/`ZINTER` có thể kết hợp điểm bằng **`WEIGHTS`** và **`AGGREGATE SUM/MIN/MAX`**, trong khi `ZDIFF` chỉ lọc member và giữ score từ tập đầu tiên. Các lệnh `ZUNIONSTORE`, `ZINTERSTORE` và `ZDIFFSTORE` lưu kết quả vào một khóa ZSet mới hoặc ghi đè khóa đích, thích hợp cho ranking tổng hợp và cache kết quả.
+`ZUNION`, `ZINTER`, and `ZDIFF` are three essential set operations on Redis Sorted Sets: **union**, **intersection**, and **directional difference**. `ZUNION`/`ZINTER` combine scores using **`WEIGHTS`** and **`AGGREGATE SUM/MIN/MAX`**, whereas `ZDIFF` filters membership and preserves scores from the first set. `ZUNIONSTORE`, `ZINTERSTORE`, and `ZDIFFSTORE` persist outputs into a new or overwritten ZSet key, making them useful for combined rankings and cached summaries.
 
-Trong ứng dụng Java và hệ thống Redis nhiều node, việc chọn phép toán phải đi kèm thiết kế **đơn vị score, ID member, kích thước dữ liệu, TTL, chính sách làm mới, phân quyền, tính nguyên tử và hash slot**. Khi ZSet là dữ liệu cache hay dữ liệu chính, cũng cần tách biệt thành công của một lệnh với bảo đảm về replication, persistence và khôi phục. Kết hợp đúng membership và score giúp Redis xử lý bảng xếp hạng có trọng số hiệu quả hơn việc tải tất cả tập hợp sang client rồi tự tổng hợp.
+In Java applications and multi-node Redis deployments, choosing the operation must go hand in hand with designing **score units, member IDs, dataset sizes, TTL, refresh policies, ACL permissions, atomicity, and hash slots**. Whether ZSets serve as caches or primary stores, distinguish command completion from replication, persistence, and recovery guarantees. Combining membership and scores properly enables Redis to compute weighted leaderboards far more efficiently than pulling entire sets to the client to aggregate manually.

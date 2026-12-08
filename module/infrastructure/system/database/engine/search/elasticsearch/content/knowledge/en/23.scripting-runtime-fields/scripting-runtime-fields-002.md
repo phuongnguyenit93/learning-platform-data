@@ -1,91 +1,91 @@
-# Inline script, stored script và truyền tham số an toàn
+# Inline Scripts, Stored Scripts, and Safe Parameter Passing
 
-**Chương:** Script và trường tính toán  
+**Chapter:** Scripting and Computed Fields  
 **Module:** DATABASE_ENGINE_SEARCH_ELASTICSEARCH  
-**Phạm vi:** Viết và chạy Painless inline script; lưu, gọi, cập nhật và xóa stored script; truyền dữ liệu động qua params; sử dụng script trong script_fields, script query, sort, score, aggregation và runtime fields; hiểu compilation cache, bảo mật, kiểm soát đầu vào, REST API và tích hợp Java/Spring Data Elasticsearch.
+**Scope:** Writing and running Painless inline scripts; storing, retrieving, updating, and deleting stored scripts; passing dynamic data via `params`; using scripts in `script_fields`, script queries, sorting, scoring, aggregations, and runtime fields; understanding compilation cache, security, input validation, REST API, and Java/Spring Data Elasticsearch integration.
 
-## 1. Vì sao cần script trong Elasticsearch?
+## 1. Why Are Scripts Needed in Elasticsearch?
 
-Query DSL và aggregation DSL đã giải quyết được phần lớn nhu cầu tìm kiếm, lọc, xếp hạng và thống kê. Tuy nhiên, có những trường hợp cần tính toán theo quy tắc riêng:
+Query DSL and aggregation DSL address most searching, filtering, ranking, and statistical needs. However, there are cases that require custom rule-based calculations:
 
-- Tính lợi nhuận từ giá bán trừ giá vốn.
-- Tính giá sau giảm theo tỷ lệ do người dùng chọn.
-- Tạo điểm xếp hạng từ nhiều tín hiệu.
-- Lọc tài liệu theo một biểu thức nghiệp vụ.
-- Tính trường dẫn xuất mà chưa muốn thay đổi mapping hoặc ingest pipeline.
-- Tái sử dụng cùng một đoạn logic trong nhiều request.
+- Calculating profit by subtracting cost from selling price.
+- Calculating discounted price based on a user-selected discount rate.
+- Building a ranking score from multiple signals.
+- Filtering documents using a business expression.
+- Computing a derived field without modifying the mapping or ingest pipeline yet.
+- Reusing the same piece of logic across multiple requests.
 
-Elasticsearch hỗ trợ scripting, chủ yếu thông qua ngôn ngữ **Painless**. Script có thể chạy ở nhiều context khác nhau như query, score, sort, aggregation, runtime field hoặc script field. Mỗi context có API, biến đầu vào và kiểu kết quả riêng.
+Elasticsearch supports scripting, primarily through the **Painless** language. Scripts can run in different contexts such as query, score, sort, aggregation, runtime field, or script field. Each context has its own API, input variables, and return type.
 
-Có hai cách cung cấp source script:
+There are two ways to supply a script source:
 
-- **Inline script:** gửi source trực tiếp trong request.
-- **Stored script:** lưu source trên cluster với một ID, sau đó request gọi script bằng ID.
+- **Inline script:** sends the source directly inside the request.
+- **Stored script:** stores the source on the cluster under an ID, and requests invoke the script by that ID.
 
-Dù source được gửi inline hay lưu trước, script vẫn được thực thi trong context tương ứng. Stored script giúp quản lý và tái sử dụng source thuận tiện; nó không tự động làm phép tính rẻ hơn hay biến script thành một cơ chế phân quyền.
+Whether the source is sent inline or stored beforehand, the script still executes in the corresponding context. Stored scripts make source management and reuse convenient; they do not automatically make the calculation cheaper or turn scripts into an authorization mechanism.
 
-Một nguyên tắc quan trọng xuyên suốt bài học: **đưa dữ liệu động qua params, giữ source script ổn định**. Không ghép input của người dùng vào chuỗi source để tạo script mới cho mỗi request.
+A core principle throughout this lesson: **pass dynamic data through `params`, and keep the script source stable**. Never concatenate user input into the `source` string to generate a new script for every request.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích Painless và các script context thường dùng.
-- Viết inline script với params.
-- Lưu, đọc, cập nhật và xóa stored script.
-- Gọi stored script từ Search API.
-- Dùng script_fields để bổ sung giá trị vào search hit.
-- Dùng runtime fields khi cần query, sort hoặc aggregate trên giá trị tính toán.
-- Dùng script query, script sort, script_score và scripted metric đúng mục đích.
-- Hiểu script compilation cache và tránh tạo source động không cần thiết.
-- Kiểm tra field thiếu, kiểu dữ liệu và giới hạn tham số.
-- Thiết kế API an toàn, không để người dùng điều khiển source hoặc context tùy ý.
-- Tích hợp script bằng Elasticsearch Java API Client và Spring Data Elasticsearch.
+- Explain Painless and commonly used script contexts.
+- Write inline scripts with `params`.
+- Store, read, update, and delete stored scripts.
+- Invoke stored scripts from the Search API.
+- Use `script_fields` to attach computed values to search hits.
+- Use runtime fields when needing to query, sort, or aggregate on computed values.
+- Use script queries, script sorting, `script_score`, and scripted metrics for their intended purposes.
+- Understand the script compilation cache and avoid unnecessary dynamic source generation.
+- Check for missing fields, validate data types, and enforce parameter bounds.
+- Design secure APIs that prevent users from controlling arbitrary script sources or contexts.
+- Integrate scripts using the Elasticsearch Java API Client and Spring Data Elasticsearch.
 
-## 2. Painless và script context
+## 2. Painless and Script Contexts
 
-Painless là ngôn ngữ scripting được Elasticsearch thiết kế để thực thi trong môi trường có kiểm soát. Nó cung cấp cú pháp gần Java và các API được phép theo từng context.
+Painless is a scripting language designed by Elasticsearch to execute inside a controlled environment. It provides Java-like syntax and APIs permitted per context.
 
-Một đoạn Painless không thể mặc định chạy giống nhau ở mọi vị trí. Ví dụ:
+A Painless snippet cannot be assumed to behave identically everywhere. For example:
 
-- Script field thường trả về một giá trị bằng return.
-- Runtime field thường phát ra giá trị bằng emit(...).
-- Script query trả về boolean.
-- Script score trả về numeric score.
-- Script sort trả về giá trị có kiểu tương ứng với sort.
-- Script trong aggregation có contract riêng của aggregation đó.
+- Script fields typically return a value using `return`.
+- Runtime fields typically emit a value using `emit(...)`.
+- Script queries return a boolean.
+- Script scores return a numeric score.
+- Script sorts return a value whose type matches the sort type.
+- Scripts in aggregations follow the contract of that specific aggregation.
 
-### 2.1. Các context thường gặp
+### 2.1. Common contexts
 
-| Context | Mục đích | Kết quả |
+| Context | Purpose | Result |
 |---|---|---|
-| script_fields | Thêm field tính toán vào mỗi hit | Giá trị hiển thị trong hit |
-| runtime field | Tạo field tính toán lúc query | Có thể query, sort, aggregate và trả về |
-| script query | Lọc document bằng biểu thức | true/false |
-| script sort | Sắp xếp theo giá trị tính toán | Numeric/string sort value |
-| script_score | Điều chỉnh relevance score | Numeric score |
-| metric aggregation script | Tính metric từ field/params | Giá trị metric |
-| update script | Cập nhật document bằng logic | Thay đổi source document |
+| script_fields | Add computed fields to each hit | Value displayed in the hit |
+| runtime field | Create a computed field at query time | Can be queried, sorted, aggregated, and returned |
+| script query | Filter documents using an expression | true/false |
+| script sort | Sort by a computed value | Numeric/string sort value |
+| script_score | Adjust relevance score | Numeric score |
+| metric aggregation script | Compute a metric from fields/params | Metric value |
+| update script | Update a document using logic | Mutates document source |
 
-Không dùng một đoạn script cho context khác mà không kiểm tra API, biến có sẵn và kiểu trả về.
+Do not reuse a script snippet in another context without checking its API, available variables, and return type.
 
-### 2.2. Các biến Painless thường gặp
+### 2.2. Common Painless variables
 
-Tùy context, Painless có thể cung cấp:
+Depending on the context, Painless may provide:
 
-- doc: truy cập field values qua doc values.
-- params: tham số truyền từ request.
-- ctx: context object, thường xuất hiện trong update hoặc ingest contexts.
-- _score: relevance score hiện tại trong một số context.
-- _source: source document trong những context hỗ trợ.
+- `doc`: accesses field values via doc values.
+- `params`: parameters passed from the request.
+- `ctx`: context object, commonly appearing in update or ingest contexts.
+- `_score`: current relevance score in certain contexts.
+- `_source`: source document in supporting contexts.
 
-Với field có doc values, cách đọc thường gặp là:
+For fields with doc values, a common way to read them is:
 
 ~~~java
 doc['price'].value
 ~~~
 
-Nhưng trước khi truy cập .value, cần kiểm tra field có giá trị:
+However, before accessing `.value`, verify the field has a value:
 
 ~~~java
 if (doc['price'].size() == 0) {
@@ -94,15 +94,15 @@ if (doc['price'].size() == 0) {
 return doc['price'].value;
 ~~~
 
-Cách kiểm tra missing và giá trị trả về phải phù hợp context. Một runtime field dùng emit thay cho return; script query cần trả boolean; script_score cần trả số.
+The missing check and return value must fit the context. A runtime field uses `emit` instead of `return`; a script query must return a boolean; `script_score` must return a number.
 
-### 2.3. doc values và _source
+### 2.3. doc values and _source
 
-Ưu tiên doc values khi script cần đọc các field keyword, numeric hoặc date được hỗ trợ. Truy cập qua doc values thường phù hợp cho sort và aggregation.
+Prefer doc values when a script needs to read supported keyword, numeric, or date fields. Accessing via doc values is generally well suited for sorting and aggregations.
 
-_source là bản source document đã lưu. Đọc _source trong script có thể tốn chi phí hơn và có thể không khả dụng trong một số context. Không mặc định dùng _source cho mọi phép tính.
+`_source` is the stored source document. Reading `_source` inside a script can be more expensive and may not be available in some contexts. Do not default to `_source` for every calculation.
 
-Ví dụ đọc numeric doc value:
+Example reading a numeric doc value:
 
 ~~~java
 if (doc['price'].size() != 0) {
@@ -111,11 +111,11 @@ if (doc['price'].size() != 0) {
 return null;
 ~~~
 
-Field kiểu text thường không có doc values mặc định. Nếu cần đọc/sort theo giá trị từ vựng, hãy tạo keyword multi-field hoặc thiết kế mapping phù hợp.
+`text` fields do not have doc values enabled by default. If you need to read/sort by exact term values, create a `keyword` multi-field or design the mapping accordingly.
 
-## 3. Chuẩn bị index lab
+## 3. Preparing the Lab Index
 
-Ta dùng index sản phẩm với giá bán, giá vốn, trạng thái và category.
+We will use a product index containing selling price, cost, status, and category.
 
 ~~~http
 PUT /products-script-lab
@@ -160,7 +160,7 @@ PUT /products-script-lab
 }
 ~~~
 
-Nạp dữ liệu:
+Load the data:
 
 ~~~http
 POST /products-script-lab/_bulk
@@ -178,24 +178,24 @@ POST /products-script-lab/_bulk
 {"product_id":"p-301","name":"Keyboard","category":"keyboard","status":"active","price":90.0,"cost":45.0,"stock":50,"created_at":"2026-11-25T08:00:00Z"}
 ~~~
 
-Kiểm tra Bulk response rồi refresh:
+Check the Bulk response, then refresh:
 
 ~~~http
 POST /products-script-lab/_refresh
 GET /products-script-lab/_count
 ~~~
 
-Kỳ vọng sáu document nếu mọi item Bulk thành công.
+Six documents are expected if all Bulk items succeed.
 
-## 4. Inline script: gửi source trực tiếp trong request
+## 4. Inline Scripts: Sending Source Directly in Requests
 
-Inline script phù hợp khi:
-- Logic ngắn và chỉ dùng trong một số request.
-- Đang thử nghiệm hoặc benchmark.
-- Source được quản lý trong ứng dụng và không cần đăng ký ID trên cluster.
-- Cần thay đổi logic có kiểm soát qua quá trình phát hành ứng dụng.
+Inline scripts are suitable when:
+- The logic is short and used only in a few requests.
+- You are experimenting or benchmarking.
+- The source is managed inside the application and does not need an ID registered on the cluster.
+- Logic changes need to roll out in a controlled manner via application releases.
 
-Ví dụ tính margin:
+Example calculating margin:
 
 ~~~http
 POST /products-script-lab/_search
@@ -223,11 +223,11 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Painless đọc price và cost qua doc values. Nếu một trong hai field thiếu, script trả null; nếu đủ, script trả hiệu giữa giá bán và giá vốn.
+Painless reads `price` and `cost` via doc values. If either field is missing, the script returns `null`; if both exist, it returns the difference between price and cost.
 
-### 4.1. Inline script với params
+### 4.1. Inline script with params
 
-Không nhúng tỷ lệ giảm trực tiếp vào source. Hãy truyền nó qua params:
+Do not embed the discount rate directly into the source. Pass it via `params`:
 
 ~~~http
 POST /products-script-lab/_search
@@ -252,15 +252,15 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Ứng dụng có thể truyền discount 0.05, 0.10 hoặc 0.15 mà không phải thay source script.
+The application can pass discounts of `0.05`, `0.10`, or `0.15` without altering the script source.
 
-Lợi ích:
-- Source giữ ổn định.
-- Tránh ghép chuỗi input vào code.
-- Giúp Elasticsearch tái sử dụng compiled script cache khi source/lang/context giống nhau.
-- Dễ kiểm tra và giới hạn giá trị đầu vào ở tầng ứng dụng.
+Benefits:
+- Keeps the source stable.
+- Avoids concatenating input strings into code.
+- Allows Elasticsearch to reuse the compiled script cache when source/lang/context match.
+- Makes it easy to validate and bound input values at the application layer.
 
-### 4.2. Truyền nhiều params
+### 4.2. Passing multiple params
 
 ~~~http
 POST /products-script-lab/_search
@@ -281,15 +281,15 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Script sử dụng hai giá trị động:
-- discount_amount: số tiền giảm.
-- tax_factor: hệ số thuế.
+The script uses two dynamic values:
+- `discount_amount`: the discount amount.
+- `tax_factor`: the tax multiplier.
 
-Cần kiểm tra discount_amount không âm và không vượt giá trị hợp lệ; tax_factor phải nằm trong miền nghiệp vụ. Painless params không tự xác thực quy tắc domain.
+Validate that `discount_amount` is non-negative and within valid bounds; `tax_factor` must fall within the business domain. Painless `params` do not automatically validate domain rules.
 
-### 4.3. Truyền danh sách params
+### 4.3. Passing a list in params
 
-Painless có thể nhận collection hoặc array trong params:
+Painless can receive collections or arrays in `params`:
 
 ~~~http
 POST /products-script-lab/_search
@@ -312,19 +312,19 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Đây là ví dụ để hiểu cách truyền danh sách; nếu điều kiện chỉ là lọc category, term/terms query thông thường thường hiệu quả và dễ tối ưu hơn script query. Chỉ dùng script khi có logic không thể biểu diễn rõ bằng Query DSL.
+This example illustrates passing a list; if the condition is merely filtering by category, standard `term`/`terms` queries are usually more efficient and easier to optimize than a script query. Use scripts only when logic cannot be cleanly expressed with Query DSL.
 
-## 5. Stored script: lưu source trên cluster và gọi bằng ID
+## 5. Stored Scripts: Saving Source on the Cluster and Calling by ID
 
-Stored script phù hợp khi:
-- Nhiều ứng dụng hoặc request dùng chung một logic.
-- Muốn source có ID ổn định và có thể quản lý tập trung.
-- Muốn giảm payload request.
-- Muốn phát hành script độc lập với code gọi API, có kiểm soát phiên bản.
+Stored scripts are appropriate when:
+- Multiple applications or requests share the same logic.
+- You want a stable script ID managed centrally.
+- You want to reduce request payload size.
+- You want to deploy scripts independently of API-calling code with version control.
 
-### 5.1. Lưu stored script
+### 5.1. Saving a stored script
 
-Tạo script tính giá sau giảm:
+Create a script that calculates discounted price:
 
 ~~~http
 PUT /_scripts/discounted-price
@@ -336,17 +336,17 @@ PUT /_scripts/discounted-price
 }
 ~~~
 
-ID là discounted-price. Source vẫn là Painless và dùng params.discount.
+The ID is `discounted-price`. The source is still Painless and uses `params.discount`.
 
-### 5.2. Đọc stored script
+### 5.2. Reading a stored script
 
 ~~~http
 GET /_scripts/discounted-price
 ~~~
 
-API trả về script đã lưu. Việc đọc giúp kiểm tra ID và source đang được đăng ký trên cluster.
+The API returns the saved script. Reading it helps verify the ID and source registered on the cluster.
 
-### 5.3. Gọi stored script trong Search API
+### 5.3. Invoking a stored script in the Search API
 
 ~~~http
 POST /products-script-lab/_search
@@ -370,11 +370,11 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Request không phải gửi lại source. Nó chỉ gửi ID và các params cụ thể cho lần thực thi.
+The request does not resend the source. It only sends the ID and the specific `params` for this execution.
 
-### 5.4. Cập nhật stored script
+### 5.4. Updating a stored script
 
-Dùng lại PUT với cùng ID để cập nhật source:
+Reuse `PUT` with the same ID to update the source:
 
 ~~~http
 PUT /_scripts/discounted-price
@@ -386,79 +386,79 @@ PUT /_scripts/discounted-price
 }
 ~~~
 
-Ví dụ mới bảo đảm kết quả không âm. Trong môi trường thật, thay đổi stored script cần review, test và rollout có kiểm soát vì mọi caller dùng cùng ID có thể nhận logic mới.
+The updated example guarantees a non-negative result. In production environments, modifying a stored script requires review, testing, and a controlled rollout because every caller sharing that ID will receive the new logic.
 
-Một quy ước tốt là đặt ID có version hoặc quản lý migration rõ ràng, ví dụ discounted-price-v1, discounted-price-v2, rồi chuyển caller theo kế hoạch.
+A good convention is using versioned IDs or explicit migration management, such as `discounted-price-v1` and `discounted-price-v2`, then switching callers according to plan.
 
-### 5.5. Xóa stored script
+### 5.5. Deleting a stored script
 
 ~~~http
 DELETE /_scripts/discounted-price
 ~~~
 
-Chỉ xóa sau khi xác nhận không còn request hoặc ứng dụng nào gọi ID đó. Xóa script đang được sử dụng có thể làm request tương lai thất bại.
+Delete only after confirming no requests or applications still call that ID. Deleting a script currently in use will cause future requests to fail.
 
-### 5.6. Inline và stored: khác nhau ở cách phân phối source
+### 5.6. Inline vs. stored: differing in source distribution
 
-| Tiêu chí | Inline script | Stored script |
+| Criterion | Inline Script | Stored Script |
 |---|---|---|
-| Source nằm ở đâu | Trong request | Được lưu trên cluster |
-| Request thực thi | Gửi source và params | Gửi ID và params |
-| Tái sử dụng | Ứng dụng gửi lại source ổn định | Nhiều caller dùng cùng ID |
-| Quản lý | Theo code/config ứng dụng | Theo lifecycle script trên cluster |
-| Cập nhật | Phát hành source mới từ caller | PUT stored script hoặc ID version mới |
-| Compilation cache | Có thể được cache | Cũng có thể được cache |
-| Bảo mật | Phải kiểm soát source và quyền script | Phải kiểm soát source, quyền quản trị và caller |
-| Hiệu năng phép tính | Phụ thuộc source/context/dữ liệu | Không tự động nhanh hơn inline cùng source |
+| Where source resides | Inside the request | Stored on the cluster |
+| Execution request | Sends source and params | Sends ID and params |
+| Reuse | Application resends stable source | Multiple callers share the same ID |
+| Management | With application code/config | Via script lifecycle on the cluster |
+| Updates | Release new source from caller | PUT stored script or new versioned ID |
+| Compilation cache | Can be cached | Can also be cached |
+| Security | Must control source and script permissions | Must control source, admin permissions, and callers |
+| Computation performance | Depends on source/context/data | Not automatically faster than inline with same source |
 
-Stored script chủ yếu cải thiện quản trị, tái sử dụng và giảm payload. Nó không phải một cơ chế tự động tối ưu mọi phép tính.
+Stored scripts primarily improve governance, reuse, and payload reduction. They are not an automatic optimization mechanism for calculations.
 
-## 6. Params an toàn: quy tắc quan trọng nhất
+## 6. Safe Params: The Most Important Rule
 
-### 6.1. Không ghép input vào source
+### 6.1. Never concatenate input into source
 
-Cách nguy hiểm là tạo source bằng nối chuỗi:
+A dangerous approach is building the source via string concatenation:
 
 ~~~java
 String source = "doc['price'].value * " + userProvidedFactor;
 ~~~
 
-Nếu input không được kiểm soát, ứng dụng có thể vô tình cho phép thay đổi logic script. Việc tạo source mới theo mỗi input cũng làm giảm khả năng tái sử dụng compilation cache và có thể gây áp lực compile.
+If input is uncontrolled, the application may inadvertently allow altering script logic. Generating a new source per input also degrades compilation cache reuse and can cause compilation pressure.
 
-Cách đúng là giữ source cố định và truyền dữ liệu qua params:
+The right way is keeping the source fixed and passing data via `params`:
 
 ~~~java
 String source = "doc['price'].value * params.factor";
 Map<String, Object> params = Map.of("factor", validatedFactor);
 ~~~
 
-### 6.2. Dữ liệu động nên là giá trị, không phải code
+### 6.2. Dynamic data should be values, not code
 
-Params phù hợp với:
-- Số tiền, tỷ lệ, ngưỡng.
-- Danh sách ID hoặc category đã giới hạn.
-- Khoảng thời gian.
-- Cờ bật/tắt một nhánh logic.
-- Các giá trị cấu hình được xác thực.
+`params` are suited for:
+- Monetary amounts, rates, thresholds.
+- Bounded lists of IDs or categories.
+- Time ranges.
+- Flags toggling a logic branch.
+- Validated configuration values.
 
-Không dùng params để:
-- Truyền một đoạn Painless source.
-- Truyền toán tử hoặc biểu thức tùy ý rồi ghép thành code.
-- Bỏ qua kiểm tra quyền truy cập.
-- Chọn field hoặc index bất kỳ mà không allowlist.
+Do not use `params` to:
+- Pass a snippet of Painless source.
+- Pass arbitrary operators or expressions to concatenate into code.
+- Bypass access control checks.
+- Select arbitrary fields or indices without an allowlist.
 
-Nếu ứng dụng cần lựa chọn một trong vài trường tính toán, hãy map lựa chọn bên ngoài thành một script ID hoặc cấu hình đã định nghĩa trước. Không cho client gửi tên script tùy ý nếu endpoint chỉ được phép dùng một tập logic nhất định.
+If the application needs to choose among several computed fields, map the external choice to a predefined script ID or configuration. Do not let clients send arbitrary script names if the endpoint should only allow a fixed set of logic.
 
-### 6.3. Validate kiểu và miền giá trị
+### 6.3. Validate types and value ranges
 
-Ví dụ API nhận discount:
-- Kiểu numeric.
-- Giá trị trong khoảng 0 đến 0.5.
-- Không chấp nhận NaN hoặc Infinity.
-- Không chấp nhận giá trị null.
-- Có giới hạn tần suất gọi nếu request có chi phí cao.
+For example, an API accepting `discount`:
+- Numeric type.
+- Value between 0 and 0.5.
+- Reject `NaN` or `Infinity`.
+- Reject `null`.
+- Enforce rate limits if the request is expensive.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 public record DiscountRequest(double discount) {
@@ -470,19 +470,19 @@ public record DiscountRequest(double discount) {
 }
 ~~~
 
-Painless vẫn nên kiểm tra field missing và các điều kiện cần thiết. Validate ở ứng dụng không thay thế kiểm tra dữ liệu ở script, vì document cũ có thể thiếu field.
+Painless should still check for missing fields and required conditions. Application-side validation does not replace in-script data checks, as older documents may be missing fields.
 
-### 6.4. Params không thay thế authorization
+### 6.4. Params do not replace authorization
 
-Một request có params tenant_id không có nghĩa script đã bảo đảm cách ly tenant. Quyền truy cập phải được áp dụng bằng filter/authorization ở server và mọi đường query phải tuân thủ cùng chính sách.
+A request containing a `tenant_id` param does not mean the script guarantees tenant isolation. Access permissions must be enforced via server-side filters/authorization, and all query paths must adhere to the same policy.
 
-Không cho client truyền script source, script ID, field name hoặc query filter bảo mật tùy ý. Tầng API cần allowlist các thao tác được phép.
+Do not let clients supply arbitrary script sources, script IDs, field names, or security query filters. The API layer must allowlist permitted operations.
 
-## 7. Script trong các context khác nhau
+## 7. Scripts Across Different Contexts
 
-### 7.1. script_fields: thêm giá trị vào từng hit
+### 7.1. script_fields: adding values to each hit
 
-script_fields tính giá trị cho mỗi hit được trả về. Nó phù hợp để hiển thị thông tin dẫn xuất mà không cần sửa document.
+`script_fields` computes a value for each returned hit. It is suitable for displaying derived information without modifying documents.
 
 ~~~http
 POST /products-script-lab/_search
@@ -499,9 +499,9 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Giá trị xuất hiện trong fields của từng hit, không tự trở thành field được index. Không thể dùng kết quả script_fields như một field đã lưu để lọc trước khi hit được chọn.
+The value appears inside `fields` of each hit and does not become an indexed field. `script_fields` results cannot be used as stored fields to filter before hits are selected.
 
-### 7.2. script query: lọc bằng biểu thức
+### 7.2. script query: filtering by expression
 
 ~~~http
 POST /products-script-lab/_search
@@ -521,11 +521,11 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Script query trả true hoặc false cho mỗi document được xét. Nó có thể đắt hơn term/range query thông thường vì phải thực thi biểu thức theo document.
+A script query returns `true` or `false` for each evaluated document. It can be more expensive than regular `term`/`range` queries because it must execute the expression per document.
 
-Nếu có thể biểu diễn bằng bool/filter, term, range, exists hoặc các query native khác, hãy ưu tiên Query DSL để Elasticsearch tận dụng cấu trúc index tốt hơn.
+If a condition can be expressed using `bool`/`filter`, `term`, `range`, `exists`, or other native queries, prefer Query DSL so Elasticsearch can leverage index structures better.
 
-### 7.3. script sort: sắp xếp theo giá trị tính toán
+### 7.3. script sort: sorting by computed value
 
 ~~~http
 POST /products-script-lab/_search
@@ -555,11 +555,11 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Sort theo margin tăng dần, rồi product_id làm tie-break. Dùng giá trị fallback có chủ đích cho document thiếu field; cần hiểu giá trị đó ảnh hưởng vị trí sort như thế nào.
+Sorts by margin ascending, then `product_id` as a tie-breaker. Use an intentional fallback value for documents missing fields; understand how that value affects sort placement.
 
-Script sort chạy trên các document cần xếp hạng. Với workload lớn, nên cân nhắc tính trước và index field dẫn xuất nếu giá trị có thể cập nhật ở ingest/update time.
+Script sort runs over documents requiring ranking. For large workloads, consider precomputing and indexing the derived field if the value can be updated at ingest/update time.
 
-### 7.4. script_score: thay đổi relevance score
+### 7.4. script_score: modifying relevance scores
 
 ~~~http
 POST /products-script-lab/_search
@@ -583,11 +583,11 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Script score lấy score gốc từ query con và nhân với boost. Đây là ví dụ đơn giản; score phải là giá trị số hợp lệ và không âm theo yêu cầu scoring. Không dùng script_score như cách thay thế mọi tính năng relevance đã có sẵn.
+Script score takes the original score from the sub-query and multiplies it by `boost`. This is a simple example; the score must be a valid non-negative numeric value per scoring requirements. Do not use `script_score` as a replacement for all built-in relevance features.
 
-### 7.5. Metric aggregation với script
+### 7.5. Metric aggregations with scripts
 
-Có thể tính metric từ nhiều field:
+Metrics can be computed from multiple fields:
 
 ~~~http
 POST /products-script-lab/_search
@@ -635,13 +635,13 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Filter aggregation loại document thiếu price hoặc cost trước khi script được tính, vì vậy script có thể đọc .value an toàn. Script được đánh giá trên các document còn lại. Nếu công thức đơn giản và có thể tính lúc ingest, lưu field margin thường giúp truy vấn nhanh hơn.
+The `filter` aggregation excludes documents missing `price` or `cost` before the script is evaluated, allowing the script to read `.value` safely. The script is evaluated on the remaining documents. If the formula is simple and computable at ingest, storing a `margin` field generally makes queries faster.
 
-## 8. Runtime fields: trường tính toán có thể query và aggregate
+## 8. Runtime Fields: Computed Fields You Can Query and Aggregate
 
-Runtime field là field được tính khi truy vấn thay vì được lưu thành indexed field thông thường. Script của runtime field dùng emit để đưa giá trị ra runtime field.
+A runtime field is a field computed at query time instead of being stored as a regular indexed field. Runtime field scripts use `emit` to output values for the runtime field.
 
-### 8.1. Khai báo runtime field trong request
+### 8.1. Declaring a runtime field in a request
 
 ~~~http
 POST /products-script-lab/_search
@@ -668,12 +668,12 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Khác biệt cú pháp:
-- script_fields thường return một giá trị.
-- Runtime field dùng emit(value).
-- Runtime field có type được khai báo.
+Syntax differences:
+- `script_fields` typically `return` a value.
+- Runtime fields use `emit(value)`.
+- Runtime fields have a declared `type`.
 
-### 8.2. Query trên runtime field
+### 8.2. Querying on a runtime field
 
 ~~~http
 POST /products-script-lab/_search
@@ -699,9 +699,9 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Runtime field có thể được dùng trong query, sort, aggregation và response fields. Nhưng việc tính runtime field có chi phí lúc query; nó không giống field đã được index với inverted index/doc values thông thường.
+Runtime fields can be used in queries, sorts, aggregations, and response `fields`. However, computing a runtime field carries query-time cost; it is not the same as a field indexed with regular inverted index/doc values.
 
-### 8.3. Aggregation trên runtime field
+### 8.3. Aggregating on a runtime field
 
 ~~~http
 POST /products-script-lab/_search
@@ -725,28 +725,28 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Đây là cách tách phần định nghĩa trường dẫn xuất khỏi aggregation. Runtime field có thể được khai báo trong mapping hoặc trong request; phạm vi và cách quản lý khác nhau.
+This separates the derived field definition from the aggregation. Runtime fields can be declared in the mapping or in the request; their scopes and management approaches differ.
 
-### 8.4. script_fields và runtime fields khác nhau
+### 8.4. Differences between script_fields and runtime fields
 
-| Tiêu chí | script_fields | Runtime field |
+| Criterion | script_fields | Runtime Field |
 |---|---|---|
-| Mục tiêu | Bổ sung giá trị vào hit | Mô phỏng field trong quá trình query |
-| Dùng trong query filter | Không trực tiếp | Có |
-| Dùng trong aggregation | Không trực tiếp | Có |
-| Dùng trong sort | Không như field sort thông thường | Có |
-| Cú pháp output | return | emit |
-| Type | Không khai báo runtime field type | Khai báo type |
-| Chi phí | Tính trên hit được trả | Có thể tính trên tập document query/agg/sort xét đến |
-| Phù hợp | UI cần vài giá trị phụ | Cần query/agg trên field chưa index |
+| Goal | Attach values to hits | Emulate a field during query execution |
+| Use in query filter | Not directly | Yes |
+| Use in aggregation | Not directly | Yes |
+| Use in sort | Not as a normal sortable field | Yes |
+| Output syntax | `return` | `emit` |
+| Type | No runtime field type declared | Declares `type` |
+| Cost | Evaluated on returned hits | May be evaluated over documents examined by query/agg/sort |
+| Best suited for | UI needing a few extra values | Needing to query/agg on an unindexed field |
 
-Đừng chọn runtime field chỉ vì cú pháp tiện. Nếu trường dẫn xuất được dùng thường xuyên trên corpus lớn, cân nhắc materialize khi ingest hoặc cập nhật document.
+Do not pick a runtime field merely for syntax convenience. If a derived field is used frequently over a large corpus, consider materializing it when ingesting or updating documents.
 
-## 9. Stored script cho các context khác nhau
+## 9. Stored Scripts Across Different Contexts
 
-Stored script không chỉ dùng với script_fields. Nó có thể được gọi ở các context hỗ trợ script ID.
+Stored scripts are not limited to `script_fields`. They can be invoked in any context that supports script IDs.
 
-Ví dụ lưu script kiểm tra giá:
+Example storing a price-checking script:
 
 ~~~http
 PUT /_scripts/is-price-below
@@ -758,7 +758,7 @@ PUT /_scripts/is-price-below
 }
 ~~~
 
-Gọi trong script query:
+Invoking in a script query:
 
 ~~~http
 POST /products-script-lab/_search
@@ -776,7 +776,7 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Có thể lưu script dùng trong script_score:
+A script can be stored for use in `script_score`:
 
 ~~~http
 PUT /_scripts/boost-base-score
@@ -788,7 +788,7 @@ PUT /_scripts/boost-base-score
 }
 ~~~
 
-Gọi stored script:
+Invoking the stored script:
 
 ~~~http
 POST /products-script-lab/_search
@@ -811,19 +811,19 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Stored script source vẫn phải tuân theo context. Một script viết cho script_fields có return value không nhất thiết chạy nguyên trạng ở runtime field context cần emit.
+A stored script source must still conform to its context. A script written for `script_fields` with a `return` value will not automatically work as-is in a runtime field context requiring `emit`.
 
-## 10. Compilation cache và hiệu năng
+## 10. Compilation Cache and Performance
 
-### 10.1. Vì sao script compilation có cache?
+### 10.1. Why is script compilation cached?
 
-Elasticsearch biên dịch Painless source thành dạng có thể thực thi. Biên dịch source cho mọi request sẽ tốn chi phí. Elasticsearch có script compilation cache để tái sử dụng compiled script.
+Elasticsearch compiles Painless source into executable form. Compiling source on every request would be costly. Elasticsearch maintains a script compilation cache to reuse compiled scripts.
 
-Một source ổn định với params thay đổi thường có thể tái sử dụng cache tốt hơn nhiều source khác nhau được tạo từ input.
+A stable source with changing `params` generally reuses the cache far better than many different sources generated from inputs.
 
-### 10.2. Params không làm source thay đổi
+### 10.2. Params do not change the source
 
-Hai request:
+Two requests:
 
 ~~~json
 {
@@ -834,7 +834,7 @@ Hai request:
 }
 ~~~
 
-và
+and
 
 ~~~json
 {
@@ -845,103 +845,103 @@ và
 }
 ~~~
 
-dùng cùng source, chỉ khác giá trị runtime param. Đây là cách thiết kế thuận lợi cho cache.
+use the exact same source and only differ in runtime param values. This is a cache-friendly design.
 
-Ngược lại, nếu ứng dụng tạo source mới như:
+Conversely, if an application constructs a new source like:
 
 ~~~java
 String source = "doc['price'].value * " + factor;
 ~~~
 
-mỗi factor có thể tạo source khác nhau, làm tăng compile churn và có nguy cơ chạm compilation rate limit.
+each `factor` can generate a different source, increasing compile churn and risking hitting the compilation rate limit.
 
-### 10.3. Stored script có làm nhanh hơn inline không?
+### 10.3. Are stored scripts faster than inline scripts?
 
-Không nên mặc định như vậy. Với cùng source, ngôn ngữ và context, inline script và stored script có thể dùng compilation cache. Stored script chủ yếu:
-- Giảm kích thước request.
-- Tập trung quản lý source.
-- Cho phép nhiều caller dùng một ID.
-- Tạo quy trình version/release tập trung.
+Do not assume so. With the same source, language, and context, both inline scripts and stored scripts can use the compilation cache. Stored scripts primarily:
+- Reduce request size.
+- Centralize source management.
+- Allow multiple callers to share an ID.
+- Establish a centralized versioning/release process.
 
-Thời gian thực thi script vẫn phụ thuộc số document, context, field access và độ phức tạp logic.
+Script execution time still depends on document count, context, field access, and logic complexity.
 
-### 10.4. Tránh script đắt
+### 10.4. Avoiding expensive scripts
 
-- Không chạy vòng lặp lớn trên mỗi document nếu có thể dùng aggregation/query native.
-- Không truy cập _source khi doc values đáp ứng yêu cầu.
-- Không tạo source động.
-- Không truyền collection quá lớn qua params.
-- Giới hạn số hit và khoảng thời gian.
-- Cân nhắc tính trước field dẫn xuất nếu được dùng liên tục.
-- Benchmark p95/p99 trên dữ liệu gần production.
+- Do not run large loops per document when native aggregations/queries can be used.
+- Do not access `_source` when doc values meet the requirement.
+- Do not generate dynamic sources.
+- Do not pass overly large collections via `params`.
+- Limit hit count and time ranges.
+- Consider precomputing derived fields if used continuously.
+- Benchmark p95/p99 on production-like data.
 
-### 10.5. Theo dõi compilation
+### 10.5. Monitoring compilation
 
-Có thể kiểm tra node script stats:
+Node script stats can be checked with:
 
 ~~~http
 GET /_nodes/stats/script
 ~~~
 
-Quan sát các chỉ số như compilation, cache eviction và compilation limit events nếu phiên bản cluster cung cấp. Nếu compile count/eviction tăng nhanh, kiểm tra source có bị tạo động, có quá nhiều script ID/source khác nhau hoặc cache settings chưa phù hợp.
+Observe metrics such as compilations, cache evictions, and compilation limit events if your cluster version provides them. If compile counts or evictions rise rapidly, check whether sources are generated dynamically, whether there are too many distinct script IDs/sources, or whether cache settings are undersized.
 
-Các setting liên quan script cache và compilation rate là cấu hình node/cluster; thay đổi cần theo quy trình quản trị và đánh giá trên môi trường thử nghiệm. Không tùy tiện tăng compilation rate để che giấu source churn.
+Settings related to the script cache and compilation rate are node/cluster configurations; changes require administrative processes and evaluation in a test environment. Do not arbitrarily raise the compilation rate to mask source churn.
 
-## 11. Bảo mật và quản trị script
+## 11. Script Security and Governance
 
-### 11.1. Painless sandbox không thay thế kiểm soát ứng dụng
+### 11.1. The Painless sandbox does not replace application controls
 
-Painless giới hạn các API được phép và thực thi trong context có kiểm soát. Tuy vậy:
-- Script vẫn tiêu thụ CPU và memory.
-- Script có thể làm query chậm nếu tính toán trên nhiều document.
-- Người có quyền lưu/cập nhật stored script có thể thay đổi logic được ứng dụng gọi.
-- Client không nên được tự do gửi script source.
+Painless restricts allowed APIs and executes in a controlled context. Even so:
+- Scripts still consume CPU and memory.
+- Scripts can slow down queries if evaluated over many documents.
+- Users permitted to save/update stored scripts can alter logic invoked by applications.
+- Clients must not be allowed to submit arbitrary script sources.
 
-### 11.2. Quản lý quyền
+### 11.2. Permission management
 
-Tách quyền:
-- Ứng dụng runtime chỉ cần quyền search/index phù hợp.
-- Pipeline triển khai script cần quyền quản lý stored scripts.
-- Người vận hành cluster quản lý allowed script types/contexts và cluster settings.
-- Không cấp quyền quản trị stored scripts cho mọi client search.
+Separate permissions:
+- Runtime applications only need appropriate search/index permissions.
+- Script deployment pipelines need permissions to manage stored scripts.
+- Cluster operators manage allowed script types/contexts and cluster settings.
+- Do not grant stored script management permissions to every search client.
 
-Các cluster setting như script.allowed_types và script.allowed_contexts có thể giới hạn loại script hoặc context được phép. Tên và khả năng cấu hình phụ thuộc phiên bản Elasticsearch; việc thay đổi thuộc trách nhiệm quản trị cluster.
+Cluster settings such as `script.allowed_types` and `script.allowed_contexts` can restrict permitted script types or contexts. Exact names and configurability depend on the Elasticsearch version; changing them is a cluster administration responsibility.
 
-### 11.3. Allowlist script ID
+### 11.3. Allowlisting script IDs
 
-Nếu API chỉ cần tính giá sau giảm và tính margin, server chỉ nên gọi hai ID đã biết:
-- discounted-price-v1
-- product-margin-v1
+If an API only needs to compute discounted price and margin, the server should invoke only two known IDs:
+- `discounted-price-v1`
+- `product-margin-v1`
 
-Không nhận arbitrary script ID từ client. Tương tự, không nhận source, language hoặc context do người dùng cuối tự định nghĩa.
+Do not accept arbitrary script IDs from clients. Likewise, do not accept source, language, or context defined by end users.
 
-### 11.4. Kiểm soát params
+### 11.4. Controlling params
 
-- Kiểm tra kiểu dữ liệu.
-- Kiểm tra range/min/max.
-- Giới hạn số phần tử của list.
-- Giới hạn độ dài chuỗi.
-- Không cho truyền object lồng sâu không cần thiết.
-- Không cho params điều khiển field/index ngoài allowlist.
-- Không dùng params để xây query vượt tenant/ACL.
-- Có timeout/rate limit cho endpoint có script nặng.
+- Validate data types.
+- Validate range/min/max.
+- Limit list element counts.
+- Limit string lengths.
+- Disallow unnecessarily deeply nested objects.
+- Do not let `params` control fields/indices outside an allowlist.
+- Do not use `params` to construct queries that bypass tenant/ACL boundaries.
+- Enforce timeouts/rate limits for endpoints with heavy scripts.
 
-### 11.5. Stored script là artifact cần review
+### 11.5. Stored scripts are reviewable artifacts
 
-Stored script nên được quản lý như code:
-- Có ID rõ ràng.
-- Có version hoặc release convention.
-- Có review và test.
-- Có quyền update/delete riêng.
-- Có kế hoạch rollback.
-- Có danh sách caller phụ thuộc ID.
-- Không cập nhật source dùng chung mà không đánh giá tác động.
+Stored scripts should be managed like code:
+- Clear IDs.
+- Versioning or release conventions.
+- Code reviews and tests.
+- Dedicated update/delete permissions.
+- Rollback plans.
+- Inventory of callers depending on each ID.
+- Never update a shared source without impact assessment.
 
-## 12. Inline script và stored script trong Java
+## 12. Inline Scripts and Stored Scripts in Java
 
-### 12.1. Params trong Elasticsearch Java API Client
+### 12.1. Params in the Elasticsearch Java API Client
 
-REST JSON là hợp đồng dễ kiểm tra. Với Elasticsearch Java API Client, script có thể được tạo bằng typed builder. Ví dụ khái niệm:
+REST JSON is an easy-to-inspect contract. With the Elasticsearch Java API Client, scripts can be constructed using typed builders. Conceptual example:
 
 ~~~java
 import co.elastic.clients.elasticsearch._types.Script;
@@ -960,28 +960,28 @@ Script inlineScript = Script.of(s -> s.inline(i -> i
 ));
 ~~~
 
-Ví dụ minh họa cách đóng gói source và params. Generated builder/overload có thể khác theo version Elasticsearch Java API Client; kiểm tra dependency thực tế và biên dịch bằng IDE/compiler.
+This illustrates packaging source and `params`. Generated builders/overloads may vary by Elasticsearch Java API Client version; verify against actual dependencies and compile with your IDE/compiler.
 
 ### 12.2. Stored script reference
 
 Pseudocode:
 
 ~~~java
-// PSEUDOCODE: builder stored script phụ thuộc Java API Client version.
+// PSEUDOCODE: stored script builder depends on Java API Client version.
 Script storedScript = Script.of(s -> s.stored(st -> st
     .id("discounted-price")
     .params(params)
 ));
 ~~~
 
-Ứng dụng gửi ID và params, không gửi source. ID cần được server allowlist và script phải tồn tại trên cluster.
+The application sends the ID and `params`, not the source. The ID must be server-allowlisted and the script must exist on the cluster.
 
-### 12.3. Tạo SearchRequest
+### 12.3. Building a SearchRequest
 
 Pseudocode:
 
 ~~~java
-// PSEUDOCODE: phần script_fields builder phụ thuộc client version.
+// PSEUDOCODE: script_fields builder depends on client version.
 SearchRequest request = buildSearchRequest(
     "products-script-lab",
     "discounted_price",
@@ -992,31 +992,31 @@ SearchResponse<ProductDocument> response =
     elasticsearchClient.search(request, ProductDocument.class);
 ~~~
 
-Đoạn trên minh họa kiến trúc, không phải API hoàn chỉnh có thể copy compile. Phần builder của script_fields và response fields thay đổi theo generated client version.
+The snippet illustrates architecture rather than copy-pasteable compiling API code. Builders for `script_fields` and response fields vary across generated client versions.
 
 ### 12.4. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp ElasticsearchOperations, NativeQuery và các abstraction cho search. Với script nâng cao, có thể dùng NativeQuery hoặc Elasticsearch Java API Client trực tiếp tùy version.
+Spring Data Elasticsearch provides `ElasticsearchOperations`, `NativeQuery`, and search abstractions. For advanced scripting, you can use `NativeQuery` or the Elasticsearch Java API Client directly depending on the version.
 
-Một cấu trúc service phù hợp:
+A suitable service structure:
 
-1. Controller nhận request nghiệp vụ, ví dụ discount.
-2. Validator kiểm tra giá trị và quyền.
-3. Service chọn script ID đã allowlist hoặc source cố định từ code.
-4. Query builder truyền params đã validate.
-5. Elasticsearch client thực thi.
-6. Response mapper đọc fields/runtime values.
-7. DTO trả giá trị tính toán cùng dữ liệu nguồn cần thiết.
+1. Controller receives business request, such as `discount`.
+2. Validator checks values and permissions.
+3. Service selects an allowlisted script ID or fixed source from code.
+4. Query builder passes validated `params`.
+5. Elasticsearch client executes the request.
+6. Response mapper reads `fields`/runtime values.
+7. DTO returns computed values along with required source data.
 
-Không để controller nhận Painless source rồi chuyển thẳng xuống Elasticsearch.
+Do not let controllers accept Painless source and forward it straight to Elasticsearch.
 
-## 13. Lab 1 — Inline script và params
+## 13. Lab 1 — Inline Scripts and Params
 
-### Bước 1 — Tạo index và nạp dữ liệu
+### Step 1 — Create index and load data
 
-Chạy mapping và bulk data ở mục 3. Kiểm tra count bằng sáu.
+Run the mapping and bulk data from Section 3. Verify count equals six.
 
-### Bước 2 — Tính margin
+### Step 2 — Calculate margin
 
 ~~~http
 POST /products-script-lab/_search
@@ -1033,27 +1033,27 @@ POST /products-script-lab/_search
 }
 ~~~
 
-Kiểm tra p-101 có margin 400 và p-201 có margin 150.
+Verify `p-101` has margin `400` and `p-201` has margin `150`.
 
-### Bước 3 — Thay đổi discount qua params
+### Step 3 — Vary discount via params
 
-Chạy cùng source với discount 0.05, 0.10 và 0.20. So sánh discounted_price mà không thay source.
+Run the same source with discounts `0.05`, `0.10`, and `0.20`. Compare `discounted_price` without changing the source.
 
-### Bước 4 — Kiểm tra missing field
+### Step 4 — Test missing fields
 
-Index thêm một document lab thiếu cost hoặc tạo dữ liệu thử nghiệm riêng. Xác nhận script trả null theo logic thay vì truy cập .value khi field không có.
+Index an additional lab document missing `cost`, or create separate test data. Confirm the script returns `null` per logic instead of accessing `.value` when the field is absent.
 
-### Bước 5 — So sánh script query với range query
+### Step 5 — Compare script query with range query
 
-Nếu điều kiện chỉ là price nhỏ hơn 500, chạy:
-- script query dùng params.max_price.
-- range query price.lt.
+If the condition is just `price` less than 500, run:
+- a script query using `params.max_price`.
+- a `range` query with `price.lt`.
 
-So sánh kết quả và giải thích vì sao range query native thường là lựa chọn tốt hơn.
+Compare results and explain why a native range query is usually the better choice.
 
-## 14. Lab 2 — Stored script lifecycle
+## 14. Lab 2 — Stored Script Lifecycle
 
-### Bước 1 — Lưu script
+### Step 1 — Save script
 
 ~~~http
 PUT /_scripts/discounted-price-lab
@@ -1065,15 +1065,15 @@ PUT /_scripts/discounted-price-lab
 }
 ~~~
 
-### Bước 2 — Đọc script
+### Step 2 — Read script
 
 ~~~http
 GET /_scripts/discounted-price-lab
 ~~~
 
-Xác nhận ID và source.
+Verify the ID and source.
 
-### Bước 3 — Gọi stored script
+### Step 3 — Invoke stored script
 
 ~~~http
 POST /products-script-lab/_search
@@ -1092,22 +1092,22 @@ POST /products-script-lab/_search
 }
 ~~~
 
-### Bước 4 — Cập nhật có version
+### Step 4 — Versioned update
 
-Tạo ID discounted-price-lab-v2 hoặc cập nhật ID hiện tại theo quy trình đã review. Chạy regression request với cùng params và so sánh kết quả.
+Create ID `discounted-price-lab-v2` or update the existing ID following a reviewed process. Run regression requests with the same `params` and compare results.
 
-### Bước 5 — Xóa script lab
+### Step 5 — Delete lab scripts
 
 ~~~http
 DELETE /_scripts/discounted-price-lab
 DELETE /_scripts/discounted-price-lab-v2
 ~~~
 
-Chỉ xóa ID thứ hai nếu bạn đã tạo nó. Không xóa stored script production hoặc script dùng chung.
+Only delete the second ID if you created it. Never delete production or shared stored scripts.
 
-## 15. Lab 3 — Runtime field và aggregation
+## 15. Lab 3 — Runtime Fields and Aggregations
 
-### Bước 1 — Tạo runtime field margin
+### Step 1 — Create runtime field margin
 
 ~~~http
 POST /products-script-lab/_search
@@ -1132,7 +1132,7 @@ POST /products-script-lab/_search
 }
 ~~~
 
-### Bước 2 — Filter theo margin
+### Step 2 — Filter by margin
 
 ~~~http
 POST /products-script-lab/_search
@@ -1159,107 +1159,106 @@ POST /products-script-lab/_search
 }
 ~~~
 
-### Bước 3 — So sánh với field được materialize
+### Step 3 — Compare with a materialized field
 
-Thiết kế thêm field margin được tính lúc ingest hoặc cập nhật document. So sánh:
-- Chi phí index/update.
-- Chi phí query.
-- Khả năng filter/sort/aggregation.
-- Độ trễ khi thay đổi công thức.
-- Tính nhất quán giữa dữ liệu nguồn và giá trị dẫn xuất.
+Design an additional `margin` field computed at ingest or document update. Compare:
+- Index/update cost.
+- Query cost.
+- Filter/sort/aggregation capabilities.
+- Delay when changing the formula.
+- Consistency between source data and derived values.
 
-Không có lựa chọn tốt nhất cho mọi trường hợp. Runtime field thuận tiện khi logic ít dùng hoặc cần thay đổi nhanh; materialized field phù hợp khi query thường xuyên và cần hiệu năng ổn định.
+There is no single best choice for every scenario. Runtime fields are convenient when logic is rarely used or changes rapidly; materialized fields fit frequent queries needing predictable performance.
 
-## 16. Lỗi thường gặp
+## 16. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Script compile liên tục | Source thay đổi theo mỗi request | Giữ source cố định, dùng params |
-| Compilation rate limit | Quá nhiều source/context khác nhau | Tìm source churn, tái sử dụng script và theo dõi stats |
-| Script lỗi khi field thiếu | Truy cập .value mà không kiểm tra size | Kiểm tra doc[field].size() |
-| Script query chậm | Dùng script cho điều kiện có query native | Dùng term/range/exists/bool khi có thể |
-| script_fields không dùng được trong filter | Giá trị chỉ được thêm vào hit sau query | Dùng runtime field hoặc index field |
-| Runtime field aggregation chậm | Tính trên nhiều document trong mỗi request | Filter sớm hoặc materialize field |
-| Stored script not found | ID sai hoặc chưa deploy trên cluster | GET script và kiểm tra deployment |
-| Caller đột ngột đổi kết quả | Stored script ID bị cập nhật dùng chung | Version ID, review và rollout có kiểm soát |
-| Params gây lỗi kiểu | Giá trị không đúng type/range | Validate ở API và kiểm tra trong script |
-| Dữ liệu người dùng điều khiển script | Ghép chuỗi input vào source | Dùng params, allowlist script ID |
-| Sort sai khi thiếu field | Fallback không phù hợp | Định nghĩa missing behavior rõ ràng |
-| Score không hợp lệ | Script score trả giá trị không hợp lệ/âm | Kiểm tra công thức và miền score |
-| Không truy cập được field text | Field không có doc values | Dùng keyword subfield hoặc mapping phù hợp |
-| Stored script không chạy trong context khác | Script dùng contract return/emit hoặc API context khác | Viết source phù hợp từng context |
-| Script chạy được nhưng tốn CPU | Logic phức tạp trên nhiều document | Tối ưu query, giảm tập document hoặc tính trước |
+| Script compiles repeatedly | Source changes on every request | Keep source fixed, use `params` |
+| Compilation rate limit hit | Too many distinct sources/contexts | Find source churn, reuse scripts, monitor stats |
+| Script fails on missing field | Accessing `.value` without checking size | Check `doc[field].size()` |
+| Slow script query | Using script for conditions with native queries | Use `term`/`range`/`exists`/`bool` when possible |
+| `script_fields` unusable in filter | Values added to hits only after query | Use runtime field or indexed field |
+| Slow runtime field aggregation | Evaluated over many documents per request | Filter early or materialize field |
+| Stored script not found | Wrong ID or not deployed on cluster | GET script and verify deployment |
+| Callers suddenly get different results | Shared stored script ID was updated | Version IDs, review, and roll out cleanly |
+| Params cause type error | Value has invalid type/range | Validate at API and check in script |
+| User data controls script | Concatenated input string into source | Use `params`, allowlist script IDs |
+| Wrong sort on missing field | Improper fallback value | Define explicit missing behavior |
+| Invalid score | Script score returned invalid/negative value | Check formula and score bounds |
+| Cannot access text field | Field lacks doc values | Use `keyword` subfield or suitable mapping |
+| Stored script fails in another context | Script uses different `return`/`emit` contract or context API | Write source fitting each context |
+| Script runs but consumes high CPU | Complex logic over many documents | Optimize query, narrow doc set, or precompute |
 
-## 17. Checklist trước khi đưa vào production
+## 17. Pre-Production Checklist
 
-- [ ] Script dùng Painless và context phù hợp.
-- [ ] Source ổn định, dữ liệu động truyền qua params.
-- [ ] Không ghép input người dùng vào source.
-- [ ] Params được validate kiểu, range, độ dài và số phần tử.
-- [ ] Field access kiểm tra missing trước khi đọc value.
-- [ ] Ưu tiên doc values khi phù hợp.
-- [ ] Dùng script_fields chỉ cho giá trị cần hiển thị trên hit.
-- [ ] Dùng runtime field khi cần query/sort/aggregation trên giá trị tính toán.
-- [ ] Dùng native Query DSL nếu có thể thay script.
-- [ ] Stored script ID được allowlist và version hóa.
-- [ ] Quyền quản lý stored scripts tách khỏi quyền search runtime.
-- [ ] Script không thay thế tenant/ACL authorization.
-- [ ] Đã đo compile/cache stats và tránh source churn.
-- [ ] Đã benchmark latency/CPU/heap trên dữ liệu gần production.
-- [ ] Có review, regression test và rollback cho stored script changes.
-- [ ] Đã cân nhắc materialize field nếu script chạy thường xuyên trên corpus lớn.
+- [ ] Script uses Painless and the appropriate context.
+- [ ] Source is stable; dynamic data is passed via `params`.
+- [ ] User input is never concatenated into source.
+- [ ] Params are validated for type, range, length, and element count.
+- [ ] Field access checks for missing data before reading value.
+- [ ] Doc values are preferred where appropriate.
+- [ ] `script_fields` is used only for display values on hits.
+- [ ] Runtime fields are used when needing query/sort/aggregation on computed values.
+- [ ] Native Query DSL is used whenever it can replace a script.
+- [ ] Stored script IDs are allowlisted and versioned.
+- [ ] Stored script management permissions are separated from runtime search permissions.
+- [ ] Scripts do not replace tenant/ACL authorization.
+- [ ] Compile/cache stats measured and source churn avoided.
+- [ ] Latency/CPU/heap benchmarked on production-like data.
+- [ ] Review, regression tests, and rollback plan exist for stored script changes.
+- [ ] Materializing the field considered if the script runs frequently over a large corpus.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Painless là gì và vì sao Elasticsearch dùng nó?
-2. Inline script khác stored script ở cách phân phối source như thế nào?
-3. Stored script có tự động nhanh hơn inline script cùng source không?
-4. params giúp tái sử dụng compilation cache như thế nào?
-5. Vì sao không nối input người dùng vào source?
-6. script_fields khác runtime field ở khả năng query/aggregation nào?
-7. Vì sao runtime field dùng emit còn script_fields thường dùng return?
-8. doc values khác _source ra sao khi đọc trong script?
-9. Script query phải trả về kiểu giá trị nào?
-10. script_score nhận _score và params như thế nào?
-11. Khi nào native range query tốt hơn script query?
-12. Vì sao phải kiểm tra doc[field].size() trước khi đọc .value?
-13. Stored script ID nên được quản lý và version hóa thế nào?
-14. script.allowed_types và script.allowed_contexts có vai trò gì?
-15. Params có thay thế authorization không?
-16. Khi nào nên materialize field thay vì tính runtime?
-17. Có thể dùng cùng source script cho mọi context không? Vì sao?
-18. Theo dõi compilation/cache stats giúp phát hiện vấn đề gì?
-19. Vì sao stored script update có thể ảnh hưởng nhiều caller?
-20. Thiết kế API nào giúp client không thể gửi Painless source tùy ý?
+1. What is Painless and why does Elasticsearch use it?
+2. How does an inline script differ from a stored script in how source is distributed?
+3. Is a stored script automatically faster than an inline script with the same source?
+4. How do `params` help reuse the compilation cache?
+5. Why should user input never be concatenated into source?
+6. How do `script_fields` differ from runtime fields in query/aggregation capabilities?
+7. Why do runtime fields use `emit` while `script_fields` typically use `return`?
+8. How do doc values differ from `_source` when read inside a script?
+9. What return type must a script query produce?
+10. How does `script_score` receive `_score` and `params`?
+11. When is a native range query better than a script query?
+12. Why must `doc[field].size()` be checked before reading `.value`?
+13. How should stored script IDs be managed and versioned?
+14. What roles do `script.allowed_types` and `script.allowed_contexts` play?
+15. Do `params` replace authorization?
+16. When should a field be materialized instead of computed at runtime?
+17. Can the same script source be used in every context? Why or why not?
+18. What problems can monitoring compilation/cache stats help detect?
+19. Why can updating a stored script affect multiple callers?
+20. What API design prevents clients from sending arbitrary Painless sources?
 
-### Bài tập tình huống
+### Case Study Exercise
 
-Một nền tảng thương mại điện tử cần tính giá sau giảm, margin, điểm ưu tiên sản phẩm và lọc sản phẩm theo công thức riêng. Một số công thức được dùng ở nhiều service; tỷ lệ giảm do request truyền vào. Dữ liệu có thể thiếu cost hoặc stock. Hệ thống có nhiều tenant và yêu cầu không cho client tự thực thi script.
+An e-commerce platform needs to compute discounted price, margin, product priority score, and filter products using custom formulas. Several formulas are shared across services; discount rates are passed per request. Documents may lack `cost` or `stock`. The system is multi-tenant and prohibits clients from executing arbitrary scripts.
 
-Hãy thiết kế:
-1. Mapping cho price, cost, stock, status và các field cần tính.
-2. Inline script cho công thức thử nghiệm và stored script cho logic dùng chung.
-3. Params cho discount, tax factor và ngưỡng stock.
-4. Validation type/range ở API.
-5. script_fields cho giá trị hiển thị và runtime field cho query/aggregation.
-6. Native Query DSL cho các điều kiện có thể biểu diễn trực tiếp.
-7. Script ID allowlist, versioning, deployment và rollback.
-8. Tenant/ACL filter ở server.
-9. Monitoring compilation/cache, latency và CPU.
-10. Quyết định field nào nên materialize khi workload tăng.
+Design:
+1. Mapping for `price`, `cost`, `stock`, `status`, and computed fields.
+2. Inline scripts for experimental formulas and stored scripts for shared logic.
+3. `params` for discount, tax factor, and stock threshold.
+4. Type/range validation at the API layer.
+5. `script_fields` for display values and runtime fields for queries/aggregations.
+6. Native Query DSL for conditions expressible directly.
+7. Script ID allowlisting, versioning, deployment, and rollback.
+8. Server-side tenant/ACL filtering.
+9. Monitoring for compilation/cache, latency, and CPU.
+10. Decisions on which fields to materialize as workload grows.
 
-Giải thích vì sao params an toàn hơn source interpolation, vì sao stored script không phải cơ chế phân quyền và vì sao script_fields không thể thay thế một field đã index trong mọi query.
+Explain why `params` are safer than source interpolation, why stored scripts are not an authorization mechanism, and why `script_fields` cannot replace an indexed field across all queries.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Painless scripting language](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-language-specification) — cú pháp, kiểu dữ liệu và ngôn ngữ Painless.
-- [Scripting](https://www.elastic.co/docs/explore-analyze/scripting/modules-scripting) — tổng quan script, inline và stored scripts.
-- [Run scripts](https://www.elastic.co/docs/explore-analyze/scripting/modules-scripting-using) — cách gọi script trong Search API.
-- [Stored scripts](https://www.elastic.co/docs/explore-analyze/scripting/modules-scripting-stored-scripts) — lưu, đọc, cập nhật và xóa stored script.
-- [Script fields](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrieve-selected-fields#script-fields) — trả giá trị tính toán trong search hits.
-- [Runtime fields](https://www.elastic.co/docs/manage-data/data-store/mapping/runtime-fields) — field tính toán lúc query.
-- [Script settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/script-maximum-compilations-rate) — compilation rate và cấu hình liên quan.
-- [Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) — typed Java client cho Search API.
+- [Painless scripting language](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-language-specification) — Painless syntax, data types, and language specification.
+- [Scripting](https://www.elastic.co/docs/explore-analyze/scripting/modules-scripting) — scripting overview, inline, and stored scripts.
+- [Run scripts](https://www.elastic.co/docs/explore-analyze/scripting/modules-scripting-using) — how to invoke scripts in the Search API.
+- [Stored scripts](https://www.elastic.co/docs/explore-analyze/scripting/modules-scripting-stored-scripts) — saving, reading, updating, and deleting stored scripts.
+- [Script fields](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrieve-selected-fields#script-fields) — returning computed values in search hits.
+- [Runtime fields](https://www.elastic.co/docs/manage-data/data-store/mapping/runtime-fields) — fields computed at query time.
+- [Script settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/script-maximum-compilations-rate) — compilation rate and related configuration.
+- [Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) — typed Java client for the Search API.
 
-**Tiêu chí hoàn thành:** Người học viết được inline Painless script và truyền dữ liệu qua params; lưu, đọc, gọi, version và xóa stored script; chọn đúng context giữa script_fields, runtime field, script query, sort, score và aggregation; giải thích được compilation cache và giới hạn bảo mật; validate dữ liệu đầu vào, không ghép user input vào source; đồng thời tích hợp script request vào Java/Spring Data Elasticsearch theo nguyên tắc allowlist và least privilege.
-
+**Completion Criteria:** Learners can write inline Painless scripts and pass data via `params`; save, read, invoke, version, and delete stored scripts; choose the right context among `script_fields`, runtime fields, script queries, sorting, scoring, and aggregations; explain the compilation cache and security restrictions; validate input data without concatenating user input into source; and integrate script requests into Java/Spring Data Elasticsearch following allowlist and least-privilege principles.

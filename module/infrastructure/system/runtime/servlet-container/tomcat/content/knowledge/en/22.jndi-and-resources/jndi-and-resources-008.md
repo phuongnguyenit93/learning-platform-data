@@ -1,12 +1,12 @@
-# Phát hiện kết nối không được trả lại
+# Detecting Unreturned Connections
 
-Trong Apache Tomcat, ứng dụng Java thường truy cập database bằng **JNDI DataSource** được container cung cấp. DataSource sử dụng **JDBC connection pool** để tái sử dụng các kết nối vật lý. Mỗi HTTP request, scheduler hoặc background task có thể mượn một Connection, thực hiện SQL, rồi gọi **Connection.close()** để trả connection về pool.
+In Apache Tomcat, Java applications commonly access databases using a container-provided **JNDI DataSource**. The DataSource uses a **JDBC connection pool** to reuse physical connections. Each HTTP request, scheduler, or background task borrows a Connection, runs SQL, and then calls **Connection.close()** to return the connection to the pool.
 
-Nếu một đường code không trả connection sau khi dùng, connection vẫn ở trạng thái **borrowed/active**. Nhiều lần như vậy sẽ làm pool cạn, các request tiếp theo phải chờ **getConnection()**, timeout hoặc trả lỗi. Hiện tượng này gọi là **connection leak**; nó khác với việc database còn nhìn thấy những physical connections hợp lệ đang idle do pool giữ lại để tái sử dụng.
+If a code path fails to return a connection after use, that connection remains in the **borrowed/active** state. Repeating this drains the pool, causing subsequent requests to stall on **getConnection()**, time out, or fail. This phenomenon is a **connection leak**; it differs from the database seeing valid physical connections sitting idle inside the pool for reuse.
 
-Bài thuộc chương **JNDI và tài nguyên**, trong module vận hành **Apache Tomcat như servlet container**. Mục tiêu là xác định được dấu hiệu pool exhaustion; phân biệt leak với SQL chậm, transaction dài và pool quá nhỏ; thu thập metrics, stack trace, JMX, DB diagnostics; hiểu hai pool phổ biến **Tomcat DBCP 2** và **Tomcat JDBC Pool**; sửa mã JDBC và kiểm chứng sau triển khai.
+This lesson belongs to the **JNDI and Resources** chapter of the module on operating **Apache Tomcat as a servlet container**. The goal is to recognize signs of pool exhaustion; separate leaks from slow SQL, long transactions, and undersized pools; collect metrics, stack traces, JMX, and DB diagnostics; understand the two common pools **Tomcat DBCP 2** and **Tomcat JDBC Pool**; fix JDBC code; and verify after deployment.
 
-## 1. Vòng đời của một JDBC connection được mượn từ pool
+## 1. Lifecycle of a JDBC connection borrowed from a pool
 
 ~~~mermaid
 flowchart LR
@@ -20,43 +20,43 @@ flowchart LR
     DS -->|"borrow"| Pool
     Pool <--> Conn
     Conn <--> DB
-    Req -->|"close(): trả lại"| Pool
+    Req -->|"close(): return"| Pool
 ~~~
 
-Một lần dùng connection bình thường:
+A normal connection usage cycle:
 
-1. Tomcat khởi tạo JNDI Resource chứa thông tin JDBC pool.
-2. Code ứng dụng lookup hoặc được inject một **javax.sql.DataSource**.
-3. Khi cần SQL, code gọi **dataSource.getConnection()**.
-4. Pool trả một connection handle/wrapper đang **active**.
-5. Ứng dụng thực hiện query, update hoặc transaction.
-6. Ứng dụng đóng ResultSet và Statement, sau đó **connection.close()**.
-7. Pool thu hồi handle, reset/trả connection về danh sách **idle** nếu còn tái sử dụng được, hoặc đóng physical connection theo chính sách.
+1. Tomcat initializes the JNDI Resource containing JDBC pool configuration.
+2. Application code looks up or is injected with a **javax.sql.DataSource**.
+3. When SQL is needed, code calls **dataSource.getConnection()**.
+4. The pool returns an **active** connection handle/wrapper.
+5. The application executes queries, updates, or transactions.
+6. The application closes ResultSet and Statement, followed by **connection.close()**.
+7. The pool reclaims the handle, resets/returns the connection to the **idle** list if still reusable, or closes the physical connection per policy.
 
-**Đóng pooled Connection không nhất thiết đóng socket database.** Nó thường báo cho pool rằng ứng dụng đã sử dụng xong.
+**Closing a pooled Connection does not necessarily close the database socket.** It typically signals to the pool that the application is done with it.
 
-| Đối tượng | Vai trò | Phạm vi sử dụng thông thường |
+| Object | Role | Typical usage scope |
 |---|---|---|
-| javax.sql.DataSource | Nguồn connection, có thể được backing bởi pool | Sống theo ứng dụng/container |
-| java.sql.Connection | Handle mượn được, chứa transaction state | Sống trong một unit of work ngắn |
-| PreparedStatement | Lệnh SQL trên Connection | Sống trong scope thực thi SQL |
-| ResultSet | Dữ liệu kết quả | Đóng khi không cần đọc tiếp |
-| Physical DB session | Kết nối mà pool quản lý | Có thể sống qua nhiều HTTP requests |
+| javax.sql.DataSource | Connection provider, potentially backed by a pool | Lives for application/container lifetime |
+| java.sql.Connection | Borrowed handle holding transaction state | Lives for one short unit of work |
+| PreparedStatement | SQL command on a Connection | Lives within SQL execution scope |
+| ResultSet | Result rows | Closed when reading finishes |
+| Physical DB session | Underlying connection managed by the pool | Can span across many HTTP requests |
 
-### 1.1. Namespace javax.sql vẫn đúng ở Tomcat 10+
+### 1.1. The javax.sql namespace remains valid on Tomcat 10+
 
-**javax.sql.DataSource**, **javax.naming.InitialContext**, **java.sql.Connection** là các API Java SE. Chúng vẫn giữ namespace **javax.sql/javax.naming/java.sql** khi ứng dụng chuyển từ Tomcat 9 sang Tomcat 10.1 hoặc Tomcat 11.
+**javax.sql.DataSource**, **javax.naming.InitialContext**, and **java.sql.Connection** are Java SE APIs. They keep their **javax.sql/javax.naming/java.sql** namespaces when an application upgrades from Tomcat 9 to Tomcat 10.1 or Tomcat 11.
 
-Các thay đổi javax → jakarta liên quan Servlet, JSP và các API Jakarta EE tương ứng; **không có jakarta.sql.DataSource** thay thế javax.sql.DataSource.
+The javax → jakarta changes affect Servlet, JSP, and corresponding Jakarta EE APIs; **there is no jakarta.sql.DataSource** replacing javax.sql.DataSource.
 
-## 2. Connection leak là gì?
+## 2. What is a connection leak?
 
-Một Connection bị leak khi code **vẫn giữ trạng thái đã mượn trong pool dù công việc sở hữu nó đáng lẽ đã kết thúc**.
+A Connection is leaked when code **leaves it marked as borrowed in the pool even though the work that owned it has finished**.
 
-Ví dụ pool có maxTotal 12:
+Example pool with maxTotal 12:
 
 ~~~text
-Thời gian    Active   Idle   Waiting
+Time         Active   Idle   Waiting
 00:00        2        6      0
 00:05        5        3      0
 00:10        9        1      0
@@ -64,68 +64,68 @@ Thời gian    Active   Idle   Waiting
 00:20        12       0      9
 ~~~
 
-Nếu traffic, query duration và số background jobs không tăng đáng kể nhưng active cứ tăng và không giảm sau khi request kết thúc, đây là dấu hiệu nghi leak.
+If traffic, query duration, and background jobs have not grown significantly yet active climbs steadily and never drops after requests complete, suspect a leak.
 
-### 2.1. Những nguyên nhân thường gặp
+### 2.1. Common causes
 
-- Quên gọi close().
-- Return sớm trước đoạn close().
-- SQLException hoặc RuntimeException bỏ qua close().
-- Lưu Connection vào field của Servlet, static map, session hoặc ThreadLocal.
-- Async task dùng Connection nhưng không quản lý lifecycle.
-- Transaction được giữ mở trong khi gọi một dịch vụ bên ngoài.
-- Code trả ResultSet/lazy stream cho caller nhưng không rõ ai sở hữu Connection.
-- Background job hoặc scheduled task không giải phóng connection khi bị cancel.
-- Tự tạo DataSource/pool mà không đóng khi ứng dụng undeploy.
+- Forgetting to call close().
+- Returning early before the close() statement.
+- SQLException or RuntimeException bypassing close().
+- Storing a Connection in a Servlet field, static map, session, or ThreadLocal.
+- Async tasks using a Connection without lifecycle management.
+- Holding a transaction open while calling an external service.
+- Returning a ResultSet/lazy stream to a caller without clear Connection ownership.
+- Background jobs or scheduled tasks failing to release connections when canceled.
+- Creating a DataSource/pool manually and failing to close it when the application undeploys.
 
-**Active lâu chưa đủ để kết luận leak**: một truy vấn hợp lệ hoặc transaction dài cũng đang cần giữ Connection.
+**High active duration alone does not prove a leak**: legitimate long queries or transactions also hold Connections while active.
 
-## 3. Phân biệt active, idle và physical connections
+## 3. Distinguishing active, idle, and physical connections
 
-| Số đo | Ý nghĩa |
+| Measurement | Meaning |
 |---|---|
-| Active/borrowed | Connection đã được cấp cho application code và chưa trả |
-| Idle/available | Connection đang ở pool, sẵn sàng phục vụ lần mượn tiếp theo |
-| Pool size | Tổng số connection đang được pool quản lý theo cách implementation định nghĩa |
-| Max pool | Giới hạn connection của pool |
-| Waiting/borrowers | Số thread đang đợi lấy connection |
-| Borrow latency | Thời gian lấy được Connection từ pool |
-| Borrow timeout/errors | Số lần mượn không thành công do timeout/lỗi |
-| DB session count | Số connection vật lý DB nhìn thấy, không nhất thiết tương đương active |
+| Active/borrowed | Connections issued to application code and not yet returned |
+| Idle/available | Connections sitting in the pool ready for the next borrow |
+| Pool size | Total connections managed by the pool as defined by its implementation |
+| Max pool | Upper connection limit of the pool |
+| Waiting/borrowers | Threads currently waiting to acquire a connection |
+| Borrow latency | Time spent acquiring a Connection from the pool |
+| Borrow timeouts/errors | Failed borrows due to timeout/error |
+| DB session count | Physical connections seen by the DB, not necessarily equal to active |
 
-Ví dụ:
+Example:
 
 ~~~text
 Tomcat pool: active=8, idle=4
-Database: 12 sessions đến từ user orders_app
+Database: 12 sessions from user orders_app
 ~~~
 
-DB có 12 sessions là hợp lý vì cả 8 borrowed và 4 idle có thể vẫn giữ physical connection. Trong DB, một borrowed connection cũng có thể hiện trạng thái **idle** nếu tại thời điểm quan sát nó không chạy SQL.
+Seeing 12 sessions on the DB makes complete sense because both the 8 borrowed and 4 idle connections may hold physical connections. On the DB, even a borrowed connection shows **idle** if no SQL is running at the exact moment of inspection.
 
-### 3.1. Tại sao chỉ quan sát database không đủ?
+### 3.1. Why looking at the database alone is insufficient
 
-Nếu connection đã được trả về pool, database vẫn có thể giữ session mở, chờ truy vấn tiếp theo. Ngược lại, connection bị leak phía JVM nhưng không đang query sẽ trông như idle tại database.
+When a connection returns to the pool, the database may still see an open session awaiting the next query. Conversely, a connection leaked on the JVM side without running SQL appears idle on the database.
 
-Do đó, muốn biết connection có được trả hay chưa phải đọc **pool metrics** hoặc logic ứng dụng, không suy đoán từ trạng thái database đơn lẻ.
+Therefore, knowing whether connections are returned requires reading **pool metrics** or application logic, not guessing solely from database session state.
 
-## 4. Triệu chứng pool cạn trong ứng dụng Tomcat
+## 4. Symptoms of pool exhaustion in Tomcat apps
 
-Những dấu hiệu production:
+Production signs:
 
-- API đọc/ghi database chậm dần, timeout hoặc trả lỗi 500.
-- HTTP worker threads đứng chờ ở DataSource.getConnection().
-- Active chạm max pool và idle gần 0 trong thời gian dài.
-- Waiting threads và thời gian chờ mượn tăng.
-- Các endpoint không dùng DB vẫn trả lời bình thường.
-- Restart Tomcat tạm khôi phục nhưng lỗi lặp lại khi traffic trở lại.
-- Một node trong cụm lỗi, node khác chưa bị ảnh hưởng.
-- Một số job batch cứ chạy lâu hơn dự kiến trong khi các request khác thiếu connection.
+- Database-backed read/write APIs slow down, time out, or return 500 errors.
+- HTTP worker threads block inside DataSource.getConnection().
+- Active stays pinned at pool max with idle near 0 for extended periods.
+- Waiting threads and borrow wait times climb.
+- Non-DB endpoints continue responding normally.
+- Restarting Tomcat restores health briefly before the issue returns with traffic.
+- One node in a cluster fails while others remain healthy.
+- Certain batch jobs take unexpectedly long while other requests starve for connections.
 
-Mỗi triệu chứng chỉ là **tín hiệu**. Ví dụ, DB bị lock có thể làm query kéo dài khiến mọi connection hợp lệ đều đang active. Nếu không so sánh SQL/transaction latency, rất dễ chẩn đoán sai thành leak.
+Each symptom is only a **signal**. For instance, DB lock contention can stall valid queries so all connections legitimately remain active. Without comparing SQL/transaction latency, it is easy to misdiagnose contention as a leak.
 
-## 5. JNDI Resource và DataSource trong Tomcat
+## 5. JNDI Resource and DataSource in Tomcat
 
-Ví dụ resource dùng **Tomcat DBCP 2** trong Context descriptor:
+Example resource using **Tomcat DBCP 2** in a Context descriptor:
 
 ~~~xml
 <Context>
@@ -148,9 +148,9 @@ Ví dụ resource dùng **Tomcat DBCP 2** trong Context descriptor:
 </Context>
 ~~~
 
-**Đây là ví dụ kiến thức**, không phải production configuration dùng nguyên trạng. Password là placeholder; Tomcat không tự thực hiện mọi cú pháp thay thế biến môi trường nếu chưa có cơ chế property source/secret injection phù hợp. Cần cấu hình secrets, kích thước pool và JDBC driver theo môi trường thật.
+**This is an educational example**, not a production configuration to use verbatim. Password is a placeholder; Tomcat does not automatically expand every environment-variable syntax without a configured property source/secret injection mechanism. Configure real secrets, pool sizes, and JDBC drivers for your actual environment.
 
-Ứng dụng lookup DataSource:
+Application lookup of DataSource:
 
 ~~~java
 import javax.naming.InitialContext;
@@ -162,7 +162,7 @@ DataSource ds = (DataSource)
     );
 ~~~
 
-Có thể khai báo tham chiếu ở WEB-INF/web.xml:
+Optional reference in WEB-INF/web.xml:
 
 ~~~xml
 <resource-ref>
@@ -173,59 +173,59 @@ Có thể khai báo tham chiếu ở WEB-INF/web.xml:
 </resource-ref>
 ~~~
 
-### 5.1. JNDI lookup khác mượn Connection
+### 5.1. JNDI lookup is not borrowing a Connection
 
-Lookup DataSource không có nghĩa request đang mượn một connection. **dataSource.getConnection()** mới là thao tác lấy handle từ pool.
+Looking up a DataSource does not mean a request borrowed a connection. **dataSource.getConnection()** is what checks out a handle from the pool.
 
-Có thể cache hoặc inject DataSource dùng lâu dài, nhưng **không cache Connection** theo cách tương tự.
+You can cache or inject a long-lived DataSource, yet **never cache a Connection** in the same way.
 
-### 5.2. JDBC driver trong classloader nào?
+### 5.2. Which classloader holds the JDBC driver?
 
-JNDI Resource được quản lý từ phía Tomcat. JDBC driver phải khả dụng ở classloader phù hợp với factory/pool; nhiều triển khai đặt driver JAR trong **$CATALINA_BASE/lib** hoặc common library được cấu hình.
+A JNDI Resource is managed by Tomcat. The JDBC driver must be available in a classloader visible to the factory/pool; many deployments place the driver JAR in **$CATALINA_BASE/lib** or a configured common library location.
 
-Không giả định driver nằm trong WEB-INF/lib luôn được container-managed pool nhìn thấy; kiểm tra classloader và tài liệu Tomcat version thực tế.
+Never assume a driver in WEB-INF/lib is automatically visible to a container-managed pool; verify the classloader and docs for your exact Tomcat version.
 
-## 6. Xác định pool factory trước khi bật leak detection
+## 6. Identify the pool factory before enabling leak detection
 
-Tomcat có hai họ pool thường gặp:
+Tomcat commonly uses two pool families:
 
-| Thuộc tính | Tomcat DBCP 2 | Tomcat JDBC Pool |
+| Property | Tomcat DBCP 2 | Tomcat JDBC Pool |
 |---|---|---|
 | Factory | org.apache.tomcat.dbcp.dbcp2.BasicDataSourceFactory | org.apache.tomcat.jdbc.pool.DataSourceFactory |
 | Pool maximum | maxTotal | maxActive |
-| Thời gian chờ lấy | maxWaitMillis | maxWait |
+| Borrow wait time | maxWaitMillis | maxWait |
 | Abandoned removal | removeAbandonedOnBorrow / removeAbandonedOnMaintenance | removeAbandoned |
-| Ngưỡng abandoned | removeAbandonedTimeout | removeAbandonedTimeout |
-| Log khi thu hồi | logAbandoned | logAbandoned |
-| Phát hiện suspect không chủ động thu hồi | Metrics/tracing hoặc cơ chế hỗ trợ của phiên bản | suspectTimeout khi cấu hình phù hợp |
-| Quản trị | JMX/MBeans DBCP | JMX của Tomcat JDBC Pool |
+| Abandoned threshold | removeAbandonedTimeout | removeAbandonedTimeout |
+| Log on reclamation | logAbandoned | logAbandoned |
+| Suspect detection without active removal | Metrics/tracing or version-supported tools | suspectTimeout when properly configured |
+| Management | DBCP JMX/MBeans | Tomcat JDBC Pool JMX |
 
-Nếu không khai báo factory, hành vi mặc định phụ thuộc Tomcat Resource factory/version. **Không được sao chép tham số maxActive của JDBC Pool sang DBCP rồi nghĩ nó đang giới hạn maxTotal**.
+If factory is omitted, default behavior depends on the Tomcat Resource factory/version. **Never copy JDBC Pool's maxActive into DBCP expecting it to enforce maxTotal.**
 
-### 6.1. Đơn vị cấu hình cần ghi nhớ
+### 6.1. Configuration units to remember
 
-- **maxWaitMillis** của DBCP 2: mili-giây trong các cấu hình hỗ trợ thuộc tính này.
-- **maxWait** của Tomcat JDBC Pool: mili-giây.
-- **timeBetweenEvictionRunsMillis**: mili-giây.
-- **removeAbandonedTimeout**: giây.
-- **suspectTimeout** của Tomcat JDBC Pool: giây.
+- DBCP 2 **maxWaitMillis**: milliseconds in versions supporting this attribute.
+- Tomcat JDBC Pool **maxWait**: milliseconds.
+- **timeBetweenEvictionRunsMillis**: milliseconds.
+- **removeAbandonedTimeout**: seconds.
+- Tomcat JDBC Pool **suspectTimeout**: seconds.
 
-Cần tra cứu hành vi của **factory và version thực tế**, đặc biệt khi đổi Tomcat hoặc thư viện pool.
+Always check the behavior of the **actual factory and version**, especially across Tomcat or pool library upgrades.
 
-## 7. Thiết lập baseline bằng metrics
+## 7. Establish a baseline with metrics
 
-Trước khi bật các cơ chế tự thu hồi, đo:
+Before enabling any automatic reclamation, measure:
 
-1. Active trung bình và đỉnh theo phút.
-2. Idle trung bình.
+1. Per-minute average and peak active connections.
+2. Average idle connections.
 3. Active/max ratio.
-4. Waiting threads hoặc số request chờ.
-5. Thời gian mượn Connection (p50/p95/p99).
-6. Số borrow timeouts.
-7. SQL execution latency và transaction duration.
-8. Request throughput theo route.
-9. Background jobs đang chạy.
-10. Số connection thực sự đang dùng trên từng Tomcat node.
+4. Waiting threads or queued borrow requests.
+5. Connection borrow duration (p50/p95/p99).
+6. Borrow timeout counts.
+7. SQL execution latency and transaction duration.
+8. Request throughput by route.
+9. Running background jobs.
+10. Real connections used per Tomcat node.
 
 ~~~mermaid
 flowchart LR
@@ -233,7 +233,7 @@ flowchart LR
     B["Request throughput"]
     C["SQL / transaction latency"]
     D["Borrow stack / request trace"]
-    Root["Xác định nguồn cạn pool"]
+    Root["Identify source of pool exhaustion"]
 
     A --> Root
     B --> Root
@@ -241,30 +241,30 @@ flowchart LR
     D --> Root
 ~~~
 
-Một leak chậm thường làm **đường cơ sở active dâng lên qua nhiều chu kỳ traffic**. Một traffic spike bình thường khiến active tăng rồi giảm khi workload kết thúc.
+A slow leak typically causes **the active baseline to creep upward across traffic cycles**. A normal traffic spike pushes active up and then lets it drop once the workload finishes.
 
-### 7.1. Không cảnh báo chỉ vì active sát max trong vài giây
+### 7.1. Do not alert just because active touches max for a few seconds
 
-Một pool có thể hoạt động sát max khi tải cao và mọi Connection vẫn được trả đúng. Cảnh báo tốt kết hợp:
+A pool can sit near max under high load while returning every Connection properly. Good alerts combine:
 
 ~~~text
-active cao kéo dài
-AND idle gần 0
-AND borrow wait tăng hoặc timeout xuất hiện
+sustained high active
+AND idle near 0
+AND rising borrow wait or timeouts occurring
 ~~~
 
-Đối với leak chậm, cũng cần kiểm tra active có giảm sau khi lượng request sụt xuống không.
+For slow leaks, also watch whether active drops back down when request volume subsides.
 
-## 8. DBCP 2: cấu hình abandoned connection detection
+## 8. DBCP 2: configuring abandoned connection detection
 
-Tomcat DBCP 2 có thể đánh giá connection bị coi là abandoned:
+Tomcat DBCP 2 can evaluate whether connections are abandoned:
 
-- **removeAbandonedOnBorrow**: kiểm tra trong hoàn cảnh mượn kết nối khi các điều kiện khan hiếm pool phù hợp.
-- **removeAbandonedOnMaintenance**: kiểm tra trong chu kỳ maintenance/eviction nếu chu kỳ này được kích hoạt.
-- **removeAbandonedTimeout**: ngưỡng thời gian để xét abandoned.
-- **logAbandoned**: ghi thông tin, thường gồm stack trace mượn connection, khi cơ chế abandoned xử lý.
+- **removeAbandonedOnBorrow**: checks during borrow when pool scarcity meets configured conditions.
+- **removeAbandonedOnMaintenance**: checks during the maintenance/eviction cycle when enabled.
+- **removeAbandonedTimeout**: elapsed threshold before considering a connection abandoned.
+- **logAbandoned**: logs details, typically including the borrow stack trace, when abandoned handling triggers.
 
-Ví dụ **chỉ dùng ở staging/điều tra có kiểm soát**:
+Example **for staging / controlled investigation only**:
 
 ~~~xml
 <Context>
@@ -287,33 +287,33 @@ Ví dụ **chỉ dùng ở staging/điều tra có kiểm soát**:
 </Context>
 ~~~
 
-**Quan trọng:** đây là cấu hình có khả năng **thu hồi/đóng connection đang borrowed**, không chỉ ghi log. Cần đo độ dài query/transaction hợp lệ trước khi bật trong production.
+**Important:** this setup can **reclaim/close borrowed connections**, not merely log them. Measure legitimate query/transaction durations before enabling in production.
 
-### 8.1. Vì sao removeAbandonedOnBorrow không log liên tục?
+### 8.1. Why doesn't removeAbandonedOnBorrow log continuously?
 
-Ở nhiều phiên bản DBCP 2, cơ chế removeAbandonedOnBorrow được thực hiện khi pool có mức khan hiếm connection nhất định; không phải mọi connection quá timeout đều được kiểm tra trong mọi lần borrow.
+In many DBCP 2 versions, removeAbandonedOnBorrow triggers only under specific pool scarcity conditions; not every overdue connection is checked on every single borrow.
 
-Vì vậy, không thấy log ngay chưa đủ kết luận không có leak. Cần hiểu điều kiện kích hoạt chính xác theo DBCP version.
+Therefore, seeing no logs immediately does not prove there is no leak. Understand the exact trigger conditions of your DBCP version.
 
-### 8.2. Vì sao maintenance cần timeBetweenEvictionRunsMillis?
+### 8.2. Why does maintenance require timeBetweenEvictionRunsMillis?
 
-Nếu muốn quét abandoned connection qua **removeAbandonedOnMaintenance**, cần chu kỳ maintenance thực sự chạy. Với cấu hình không bật evictor/maintenance, setting có thể không được thực thi theo mong đợi.
+To scan for abandoned connections via **removeAbandonedOnMaintenance**, a maintenance cycle must actually run. Without the evictor/maintenance timer enabled, the setting may not execute as expected.
 
-### 8.3. Nguy cơ thu hồi nhầm connection hợp lệ
+### 8.3. Risk of falsely reclaiming valid connections
 
-Một batch SQL cần 4 phút nhưng timeout là 180 giây có thể bị đánh dấu là abandoned, tùy cách pool xác định last-used. Khi pool đóng connection giữa transaction:
+A 4-minute batch SQL job with a 180-second timeout can be flagged as abandoned depending on how the pool tracks last-used time. Closing a connection mid-transaction can cause:
 
-- SQL có thể thất bại.
-- Transaction bị rollback hoặc xử lý lỗi phức tạp.
-- Request có thể trả 500.
-- Retry có thể làm DB quá tải.
-- Log abandoned có thể là false positive từ workload hợp lệ.
+- SQL failures.
+- Transaction rollbacks or messy error handling.
+- HTTP 500 responses.
+- Retries that overload the DB.
+- False-positive abandoned logs from healthy workloads.
 
-**Abandoned removal chỉ là lưới an toàn bổ sung, không thay thế sửa code và giới hạn transaction đúng.**
+**Abandoned removal is only a secondary safety net, never a substitute for fixing code and bounding transactions.**
 
-## 9. Tomcat JDBC Pool: suspectTimeout và abandoned removal
+## 9. Tomcat JDBC Pool: suspectTimeout and abandoned removal
 
-Để dùng **Tomcat JDBC Pool**, Resource có thể chọn factory:
+To use **Tomcat JDBC Pool**, the Resource selects its factory:
 
 ~~~xml
 <Context>
@@ -337,24 +337,24 @@ Một batch SQL cần 4 phút nhưng timeout là 180 giây có thể bị đánh
 </Context>
 ~~~
 
-Mẫu này cho phép xem xét **suspect connections** với điều kiện pool/cleaner phù hợp, **không bật removeAbandoned**.
+This pattern monitors **suspect connections** given an active pool/cleaner cycle, **without enabling removeAbandoned**.
 
-### 9.1. Sự khác biệt cốt lõi
+### 9.1. Core differences
 
-| Cơ chế | Ý nghĩa |
+| Mechanism | Meaning |
 |---|---|
-| suspectTimeout | Phát hiện/log connection nghi giữ quá lâu; không mặc định thu hồi |
-| removeAbandoned | Cho phép đóng connection bị coi là abandoned |
-| removeAbandonedTimeout | Ngưỡng abandoned removal |
-| logAbandoned | Ghi thông tin/stack liên quan abandoned handling |
-| jmxEnabled | Cung cấp thông tin quản trị qua JMX khi hỗ trợ |
-| timeBetweenEvictionRunsMillis | Chu kỳ pool cleaner theo cấu hình |
+| suspectTimeout | Detects/logs connections suspected of being held too long; does not reclaim by default |
+| removeAbandoned | Permits closing connections considered abandoned |
+| removeAbandonedTimeout | Threshold for abandoned removal |
+| logAbandoned | Logs details/stacks related to abandoned handling |
+| jmxEnabled | Exposes management info via JMX where supported |
+| timeBetweenEvictionRunsMillis | Configured pool cleaner interval |
 
-**Bắt đầu với cơ chế quan sát không chủ động thu hồi** thường an toàn hơn đối với hệ thống có query/transaction dài. Tuy vậy, cần test rằng suspect log và JMX listener thật sự hoạt động trong version bạn dùng.
+**Starting with passive observation rather than active reclamation** is usually safer for systems with long queries/transactions. Still, test that suspect logs and JMX listeners genuinely work in your version.
 
-### 9.2. Nếu cần bật automatic removal
+### 9.2. If automatic removal must be enabled
 
-Ví dụ các attribute cho Tomcat JDBC Pool:
+Example attributes for Tomcat JDBC Pool:
 
 ~~~xml
 removeAbandoned="true"
@@ -362,41 +362,41 @@ removeAbandonedTimeout="240"
 logAbandoned="true"
 ~~~
 
-Không coi những attribute này là cấu hình tương đương một-một với **removeAbandonedOnBorrow/OnMaintenance của DBCP 2**. Điều kiện, chu kỳ và hành vi thu hồi có thể khác.
+Do not treat these attributes as 1:1 equivalents of **DBCP 2's removeAbandonedOnBorrow/OnMaintenance**. Trigger conditions, intervals, and reclamation behavior differ.
 
-Không bật timeout quá thấp chỉ để khiến log xuất hiện sớm. Điều này có thể làm ngắt connection đang xử lý transaction hợp lệ.
+Never set timeouts artificially low just to make logs show up sooner; that risks severing connections running valid transactions.
 
-## 10. JMX/MBeans: quan sát pool trong JVM
+## 10. JMX/MBeans: observing the pool inside the JVM
 
-Tomcat và các pool có thể xuất metrics qua **JMX**. Tên MBean/ObjectName và các thuộc tính tùy pool, Context, phiên bản và cấu hình.
+Tomcat and its pools can expose metrics via **JMX**. Exact MBean/ObjectNames and attributes depend on the pool, Context, version, and config.
 
-Những số liệu cần tìm:
+Values to look for:
 
 - Active/borrowed connections.
 - Idle/available connections.
-- Pool size và giới hạn.
-- Waiters hoặc wait count nếu được hỗ trợ.
-- Borrow timeout/errors.
-- Một số dữ liệu suspect/abandoned của pool phù hợp.
+- Pool size and limits.
+- Waiters or wait count if supported.
+- Borrow timeouts/errors.
+- Pool-specific suspect/abandoned counters where available.
 
-Cách làm:
+Procedure:
 
-1. Xác định Resource JNDI và factory thật.
-2. Kiểm tra JMX đã được pool bật chưa.
-3. Sử dụng công cụ JMX hoặc exporter đã được phép trong mạng quản trị.
-4. Duyệt những MBean hiện có, không đoán ObjectName từ ví dụ Internet.
-5. Mượn/trả một connection trong staging và quan sát active/idle thay đổi.
-6. Xây dashboard theo **Tomcat node, Context và pool name**.
+1. Identify the JNDI Resource and real factory.
+2. Verify JMX is enabled on the pool.
+3. Use an authorized JMX tool or exporter within the management network.
+4. Browse existing MBeans rather than guessing ObjectNames from Internet examples.
+5. Borrow/return a connection in staging and watch active/idle change.
+6. Build dashboards segmented by **Tomcat node, Context, and pool name**.
 
-### 10.1. Không mở JMX remote ra Internet
+### 10.1. Never expose remote JMX to the Internet
 
-JMX/RMI có thể cấp quyền quan sát hoặc thao tác quản trị nhạy cảm. Dùng kết nối có authentication/TLS hoặc exporter chỉ công khai trong mạng quản trị được bảo vệ.
+JMX/RMI can grant sensitive read or administrative control. Require authenticated/TLS connections or expose exporters solely on secured management networks.
 
-Dashboard JDBC không cần đọc password hoặc dump mọi connection string chứa credentials.
+JDBC dashboards have no need to read passwords or dump full connection strings containing credentials.
 
-## 11. Log abandoned: stack trace nói lên điều gì?
+## 11. Abandoned logs: what does the stack trace tell you?
 
-Một log mô phỏng:
+Simulated log:
 
 ~~~text
 WARN abandoned JDBC connection
@@ -407,31 +407,31 @@ Borrow stack:
   com.example.orders.web.OrderServlet.doGet(OrderServlet.java:67)
 ~~~
 
-Đây là **minh họa**, không phải định dạng log cố định.
+This is **illustrative**, not a fixed log format.
 
-Các bước phân tích:
+Analysis steps:
 
-1. Ghi Tomcat node, pool, thời điểm log.
-2. Tìm code path gọi **getConnection()**.
-3. Kiểm tra các nhánh **return/throw/cancel/timeout** từ đó.
-4. Kiểm tra ResultSet, PreparedStatement và Connection có close được không.
-5. Đối chiếu với SQL latency, DB locks và transaction duration.
-6. Đối chiếu request ID hoặc job ID khi có.
-7. Sửa gốc, viết regression test và so sánh metrics trước/sau.
+1. Record the Tomcat node, pool, and timestamp.
+2. Locate the code path calling **getConnection()**.
+3. Trace all **return/throw/cancel/timeout** branches from that point.
+4. Check whether ResultSet, PreparedStatement, and Connection always close.
+5. Cross-check SQL latency, DB locks, and transaction durations.
+6. Correlate with request IDs or job IDs if present.
+7. Fix the root cause, write a regression test, and compare metrics before/after.
 
-### 11.1. Borrow stack không nhất thiết chỉ đúng dòng gây leak
+### 11.1. The borrow stack does not always pinpoint the leaking line
 
-Stack cho biết điểm mượn connection. Lỗi có thể nằm ở service phía trên giữ connection trong lúc gọi mạng, hoặc một exception ở chặng sau không đóng connection.
+The stack shows where the connection was borrowed. The actual bug may sit in an upstream service holding the connection during a network call, or a downstream exception skipping close.
 
-Vì vậy cần hiểu **connection owner** và **thời gian giữ**, không chỉ đọc line number của getConnection().
+Understand **connection ownership** and **hold duration** rather than just staring at the line number of getConnection().
 
-### 11.2. Diagnostic tracing cũng có overhead
+### 11.2. Diagnostic tracing also has overhead
 
-Ghi stack traces tại borrow có thể tăng chi phí CPU, bộ nhớ và dung lượng log. Chỉ bật ở pool bị ảnh hưởng và khoảng thời gian điều tra phù hợp. Không lưu DB password, raw SQL chứa PII hoặc token trong log.
+Capturing stack traces on borrow increases CPU, memory, and log volume. Enable it only on the affected pool during an investigation window. Never record DB passwords, raw SQL containing PII, or tokens in logs.
 
-## 12. Thread dump khi getConnection() bị nghẽn
+## 12. Thread dumps when getConnection() stalls
 
-Một request đang chờ pool có thể xuất hiện dạng:
+A request waiting on the pool may appear as:
 
 ~~~text
 http-nio-8080-exec-27 TIMED_WAITING
@@ -441,27 +441,27 @@ http-nio-8080-exec-27 TIMED_WAITING
   at ...OrderServlet.doGet(...)
 ~~~
 
-Tên class/stack thay đổi theo pool version.
+Exact class/frame names vary by pool version.
 
-**Thread đang chờ borrow chưa chắc là thủ phạm leak.** Nó là request **chưa lấy được connection**, thường là nạn nhân khi pool đã cạn.
+**A thread waiting to borrow is rarely the leaker.** It is a request **blocked from getting a connection**—usually the victim once the pool has drained.
 
-Cần tìm:
+Look instead for:
 
-- Những thread đang thực thi query lâu.
-- Những job đang giữ transaction.
-- Async tasks chưa cleanup.
-- Borrow stack của connection thực sự đang active.
-- Pool metrics và DB wait events.
+- Threads executing slow queries.
+- Jobs holding transactions open.
+- Uncleaned async tasks.
+- Borrow stacks of connections currently active.
+- Pool metrics and DB wait events.
 
-### 12.1. Thread dump có giới hạn
+### 12.1. Limitations of thread dumps
 
-Một leaked connection có thể được mượn trong request đã kết thúc, còn HTTP thread đã quay về worker pool. Thread dump hiện tại sẽ không luôn hiển thị stack của request gây leak.
+A leaked connection may have been borrowed by an already-finished HTTP request whose thread returned to the worker pool. A current thread dump will not always capture the leaking request's stack.
 
-Do đó, **borrow-time stack logging hoặc tracing ứng dụng** là bổ sung quan trọng.
+That is why **borrow-time stack logging or application tracing** is an important complement.
 
-## 13. Database diagnostics: hỗ trợ nhưng không thay pool metrics
+## 13. Database diagnostics: helpful, yet no substitute for pool metrics
 
-Với PostgreSQL, truy vấn có quyền quản trị phù hợp:
+On PostgreSQL, an appropriately privileged query:
 
 ~~~sql
 SELECT
@@ -478,28 +478,28 @@ WHERE datname = 'orders'
 ORDER BY state_change ASC;
 ~~~
 
-Có thể phân biệt:
+Useful distinctions:
 
-- **active**: query đang chạy.
-- **idle**: database session đang chờ lệnh.
-- **idle in transaction**: transaction còn mở dù lúc này không chạy query.
-- **wait_event**: một loại chờ như lock hoặc I/O tùy database.
+- **active**: a query is actively executing.
+- **idle**: database session is awaiting commands.
+- **idle in transaction**: a transaction remains open even though no query is currently running.
+- **wait_event**: wait category such as lock or I/O depending on the database.
 
-**Idle in transaction** là dấu hiệu cần điều tra vì có thể giữ lock và tài nguyên DB. Nhưng pool borrowed/idle ở JVM vẫn phải được xem riêng.
+**Idle in transaction** warrants investigation because it holds locks and DB resources. Even so, JVM-side pool borrowed/idle counts must be inspected separately.
 
-### 13.1. Không KILL database session khi chưa hiểu tác động
+### 13.1. Never KILL database sessions without understanding impact
 
-KILL một session có thể làm rollback transaction hợp lệ, tạo lỗi request và gây retry. Nếu connection leak thật ở code, pool cũng có thể mở session mới và lặp lỗi.
+Killing a session rolls back active transactions, causes request errors, and triggers retries. If application code genuinely leaks connections, the pool simply opens new sessions and repeats the failure.
 
-Chỉ thực hiện khi có quy trình incident response, hiểu owner/transaction và phương án phục hồi.
+Only terminate sessions under an incident response process when you understand the owner/transaction and recovery plan.
 
-### 13.2. Với MySQL/MariaDB hoặc DB khác
+### 13.2. On MySQL/MariaDB or other DBs
 
-Sử dụng processlist/performance_schema hoặc công cụ quan sát do vendor cung cấp. Không mặc định mọi trạng thái **Sleep/idle** là connection leak; pool cố ý giữ các physical connections idle để tái sử dụng.
+Use processlist/performance_schema or vendor diagnostic tools. Never assume every **Sleep/idle** session is a connection leak; pools intentionally hold idle physical connections for reuse.
 
-## 14. Ví dụ gây leak do return sớm
+## 14. Example leak caused by early return
 
-**Ví dụ cố tình sai:**
+**Intentionally flawed example:**
 
 ~~~java
 public boolean exists(DataSource ds, long orderId)
@@ -508,7 +508,7 @@ public boolean exists(DataSource ds, long orderId)
     Connection connection = ds.getConnection();
 
     if (orderId <= 0) {
-        return false; // Sai: connection chưa được close().
+        return false; // Bug: connection is never closed.
     }
 
     boolean found = queryOrder(connection, orderId);
@@ -518,24 +518,24 @@ public boolean exists(DataSource ds, long orderId)
 }
 ~~~
 
-Nếu orderId <= 0, connection không được trả. Nếu queryOrder() ném SQLException hoặc RuntimeException, close() cuối method cũng bị bỏ qua.
+If orderId <= 0, the connection is never returned. If queryOrder() throws SQLException or RuntimeException, the trailing close() is skipped too.
 
-### 14.1. Vì sao close ở cuối method không đủ?
+### 14.1. Why closing at the end of a method is not enough
 
-Các nhánh có thể làm method kết thúc sớm:
+Paths that exit a method early:
 
-- Return.
-- Exception khi prepare statement.
-- Exception khi executeQuery.
-- Exception khi mapping ResultSet.
-- Cancellation, timeout.
-- Thay đổi code mới bổ sung một nhánh khác.
+- Early returns.
+- Exceptions preparing statements.
+- Exceptions in executeQuery.
+- Exceptions mapping ResultSet.
+- Cancellations, timeouts.
+- Future edits introducing another branch.
 
-Không nên vá bằng cách rải thêm close() ở từng nhánh rồi phụ thuộc vào việc lập trình viên luôn nhớ chúng.
+Never patch this by scattering close() across every branch and trusting developers to remember them forever.
 
-## 15. Cách đúng: try-with-resources
+## 15. The right way: try-with-resources
 
-Ví dụ repository:
+Repository example:
 
 ~~~java
 package com.example.orders.repository;
@@ -575,15 +575,15 @@ public class OrderRepository {
 }
 ~~~
 
-Những điểm đúng:
+What this gets right:
 
-1. Validate input trước khi mượn nếu có thể.
-2. DataSource là dependency sống lâu; Connection chỉ sống trong một method scope.
-3. PreparedStatement dùng parameter binding.
-4. ResultSet, Statement và Connection được đóng theo thứ tự ngược.
-5. Dù method return hoặc ném exception trong try, Java vẫn đóng resources đã khởi tạo thành công.
+1. Validates input before borrowing when possible.
+2. DataSource is a long-lived dependency; Connection lives strictly within one method scope.
+3. PreparedStatement uses parameter binding.
+4. ResultSet, Statement, and Connection close in reverse order.
+5. Even on early return or exception inside try, Java closes all successfully opened resources.
 
-### 15.1. Thứ tự close
+### 15.1. Closing order
 
 ~~~text
 try (
@@ -594,17 +594,17 @@ try (
     ...
 }
 
-Khi thoát:
+On exit:
   rs.close()
   ps.close()
-  c.close()  -> trả về pool
+  c.close()  -> returned to pool
 ~~~
 
-Try-with-resources có cơ chế **suppressed exceptions**, giúp giữ thông tin lỗi chính khi close() của một resource cũng thất bại.
+Try-with-resources supports **suppressed exceptions**, preserving the primary exception even if closing a resource also fails.
 
-## 16. Không cache Connection trong Servlet hoặc service singleton
+## 16. Never cache a Connection in a Servlet or service singleton
 
-Một mẫu sai:
+Bad pattern:
 
 ~~~java
 public class OrderServlet extends HttpServlet {
@@ -615,29 +615,29 @@ public class OrderServlet extends HttpServlet {
         sharedConnection = getDataSource().getConnection();
     }
 
-    // Các request sử dụng sharedConnection.
+    // Requests use sharedConnection.
 }
 ~~~
 
-Servlet thường phục vụ nhiều request đồng thời. Việc giữ một Connection chung trong field có thể:
+Servlets handle many concurrent requests. Storing a shared Connection in a field can:
 
-- Giữ borrowed connection cho đến khi Context dừng.
-- Làm lẫn transaction giữa các request.
-- Gây race conditions và hành vi driver không xác định.
-- Khó phục hồi nếu physical connection chết.
-- Cản trở redeploy/garbage collection khi không cleanup.
+- Keep a connection borrowed until the Context stops.
+- Interleave transactions across requests.
+- Cause race conditions and undefined driver behavior.
+- Fail to recover when the physical connection drops.
+- Block redeploy/garbage collection when uncleaned.
 
-**Cache DataSource, không cache Connection**. Mỗi unit of work nên mượn và trả theo scope rõ ràng.
+**Cache the DataSource, never cache a Connection.** Every unit of work should borrow and return within a clear scope.
 
-### 16.1. ThreadLocal<Connection> cũng nguy hiểm
+### 16.1. ThreadLocal<Connection> is dangerous too
 
-HTTP worker threads được Tomcat tái sử dụng. ThreadLocal không được remove có thể giữ connection qua nhiều request, lẫn transaction và giữ classloader cũ.
+Tomcat reuses HTTP worker threads. An unremoved ThreadLocal can retain connections across requests, mix transactions, and pin old classloaders.
 
-Nếu framework transaction manager dùng ThreadLocal bên trong, tuân thủ lifecycle framework; đừng tự giữ Connection dài hạn trong ThreadLocal.
+If a framework transaction manager uses ThreadLocal internally, follow the framework's lifecycle; never stash Connections in your own long-lived ThreadLocal.
 
-## 17. Transaction: commit, rollback và release
+## 17. Transactions: commit, rollback, and release
 
-Khi tắt autoCommit, cần quản lý transaction rõ:
+When disabling autoCommit, manage transactions explicitly:
 
 ~~~java
 public void transfer(DataSource ds, long fromId, long toId)
@@ -663,21 +663,21 @@ public void transfer(DataSource ds, long fromId, long toId)
 }
 ~~~
 
-Ví dụ tập trung vào rollback và close; code production còn cần chính sách **reset autoCommit, isolation, readOnly/schema** khi connection trở về pool, hoặc dùng transaction manager đã được cấu hình đúng.
+This example focuses on rollback and close; production code also needs policies for **resetting autoCommit, isolation, readOnly/schema** upon returning to the pool, or using a properly configured transaction manager.
 
-### 17.1. Close không thay commit
+### 17.1. Close does not replace commit
 
-Không mặc định connection.close() sẽ commit transaction đang mở. Behavior khi còn transaction phụ thuộc driver/pool; cần hoàn tất commit/rollback đúng nghĩa và bảo đảm không để transaction ở trạng thái dở dang.
+Never assume connection.close() commits an open transaction. Behavior when returning with an open transaction depends on the driver/pool; complete commit/rollback properly and never leave transactions dangling.
 
-### 17.2. Transaction dài làm giống connection leak
+### 17.2. Long transactions look like connection leaks
 
-Một transaction đang giữ connection trong lúc gọi REST API ngoài, gửi email hoặc chờ user input có thể làm active tăng dù cuối cùng close.
+A transaction holding a connection while calling external REST APIs, sending email, or awaiting user input keeps active high even if it eventually closes.
 
-Giữ transaction ngắn, giới hạn công việc thực hiện khi Connection còn borrowed và điều chỉnh kiến trúc nghiệp vụ nếu cần.
+Keep transactions short, limit work done while a Connection is borrowed, and adjust architecture where needed.
 
-## 18. Async và background jobs: ownership của Connection
+## 18. Async and background jobs: Connection ownership
 
-Mẫu sai:
+Flawed pattern:
 
 ~~~java
 Connection connection = dataSource.getConnection();
@@ -686,12 +686,12 @@ executor.submit(() -> {
     process(connection);
 });
 
-// Không rõ thread nào, thời điểm nào phải close().
+// Unclear which thread or when close() runs.
 ~~~
 
-Nếu task không chạy, bị cancel hoặc lỗi, connection có thể bị giữ mãi. Chuyển cùng Connection qua nhiều threads cũng tạo rủi ro concurrency.
+If the task fails to run, is canceled, or throws, the connection can remain held forever. Passing a Connection across threads also introduces concurrency hazards.
 
-Mẫu tốt hơn:
+Better pattern:
 
 ~~~java
 executor.submit(() -> {
@@ -703,11 +703,11 @@ executor.submit(() -> {
 });
 ~~~
 
-Task dùng connection **tự mượn và tự trả**. ExecutorService phải được quản lý vòng đời, giới hạn queue, có timeout và shutdown lúc Context dừng.
+The task needing a connection **borrows and returns it itself**. The ExecutorService must have lifecycle management, bounded queues, timeouts, and shutdown on Context stop.
 
-### 18.1. Không giữ JDBC connection khi chờ network call
+### 18.1. Never hold a JDBC connection while waiting on network calls
 
-Không tối ưu:
+Suboptimal:
 
 ~~~java
 try (Connection c = dataSource.getConnection()) {
@@ -717,9 +717,9 @@ try (Connection c = dataSource.getConnection()) {
 }
 ~~~
 
-Nếu remotePricingService chậm, connection vẫn borrowed dù không chạy SQL.
+If remotePricingService slows down, the connection stays borrowed while running zero SQL.
 
-Khi nghiệp vụ cho phép:
+When business logic allows:
 
 ~~~java
 Order order;
@@ -728,68 +728,68 @@ try (Connection c = dataSource.getConnection()) {
     order = loadOrder(c, id);
 }
 
-// Connection đã được trả.
+// Connection has already been returned.
 PricingResult pricing = remotePricingService.call(order);
 return combine(order, pricing);
 ~~~
 
-Không được tách transaction nếu điều đó phá vỡ tính nguyên tử nghiệp vụ. Nhưng khi không cần, hãy **mượn muộn nhất có thể và trả sớm nhất có thể**.
+Never split a transaction if doing so breaks business atomicity. Whenever not required, **borrow as late as possible and return as early as possible**.
 
-## 19. Lazy ResultSet và streaming response
+## 19. Lazy ResultSets and streaming responses
 
-Một lỗi khó thấy là method repository trả **ResultSet, Stream hoặc Iterator** cần Connection còn mở, nhưng caller không được giao trách nhiệm close rõ ràng.
+A subtle bug occurs when a repository method returns a **ResultSet, Stream, or Iterator** requiring an open Connection, without clearly assigning close responsibility to the caller.
 
-Ví dụ tình huống:
+Example scenario:
 
 ~~~text
-Repository mở Connection + executeQuery
-  -> trả lazy iterator
-Controller trả HTTP response dạng streaming
-  -> client mất kết nối giữa chừng
-  -> iterator không được close
-  -> Connection vẫn borrowed
+Repository opens Connection + executeQuery
+  -> returns lazy iterator
+Controller streams HTTP response
+  -> client disconnects mid-stream
+  -> iterator is never closed
+  -> Connection stays borrowed
 ~~~
 
-Để an toàn:
+To stay safe:
 
-- Ưu tiên đọc/mapping dữ liệu đủ dùng trong JDBC scope.
-- Với stream lớn, dùng cấu trúc closeable và lifecycle được quản lý tường minh.
-- Khi client cancel/disconnect, cleanup JDBC resources trong finally/try-with-resources.
-- Không để một slow HTTP consumer giữ DB connection vô hạn khi không cần.
+- Prefer reading/mapping needed data inside the JDBC scope.
+- For large streams, use closeable wrappers with explicit lifecycle management.
+- When clients cancel/disconnect, clean up JDBC resources in finally/try-with-resources.
+- Never let a slow HTTP consumer hold a DB connection indefinitely when avoidable.
 
-## 20. Tính tổng giới hạn pool của toàn cụm Tomcat
+## 20. Summing pool limits across the Tomcat cluster
 
-Ví dụ:
+Example:
 
 ~~~text
 Tomcat A: OrdersDB pool maxTotal=30
 Tomcat B: OrdersDB pool maxTotal=30
 Tomcat C: OrdersDB pool maxTotal=30
 
-Tổng giới hạn danh nghĩa của ba pool: 90 connections
+Combined nominal limit of the three pools: 90 connections
 ~~~
 
-Nếu database còn phục vụ background jobs, analytics, migration, admin console hoặc nhiều application khác, tổng nhu cầu có thể vượt **database max_connections**.
+If the database also serves background jobs, analytics, migrations, admin consoles, or other apps, total demand can exceed **database max_connections**.
 
-### 20.1. Tăng maxTotal không phải sửa leak
+### 20.1. Raising maxTotal is not a leak fix
 
-Nếu mỗi request quên trả một connection, pool 10 connections cạn nhanh; pool 100 connections chỉ chậm cạn hơn và làm DB chịu áp lực lớn hơn.
+If every request drops a connection, a 10-connection pool drains fast; a 100-connection pool merely takes slightly longer to drain while hammering the DB harder.
 
-Chỉ tăng pool khi:
+Raise pool size only when:
 
-- Có bằng chứng rằng code trả connections đúng.
-- Database đủ capacity.
-- Throughput/latency cải thiện trong load test.
-- Tổng mọi pool và service vẫn nằm trong budget.
-- Có giới hạn chờ mượn và cảnh báo.
+- Evidence confirms code returns connections properly.
+- The database has headroom.
+- Load tests show throughput/latency gains.
+- All pools and services fit within the budget.
+- Borrow wait bounds and alerts are in place.
 
-### 20.2. Max wait hữu hạn
+### 20.2. Bounded max wait
 
-Một maxWait/maxWaitMillis hợp lý giúp request thất bại có kiểm soát thay vì chiếm HTTP threads quá lâu. Tuy nhiên, retry hàng loạt từ client có thể làm tình hình xấu thêm; cần chính sách backoff, circuit breaker hoặc load shedding phù hợp.
+A reasonable maxWait/maxWaitMillis lets requests fail predictably instead of tying up HTTP threads endlessly. Still, aggressive client retries can worsen saturation; pair with backoff, circuit breakers, or load shedding.
 
-## 21. Quan sát connection owner bằng tracing
+## 21. Observing connection owners via tracing
 
-Pool metrics cho biết số lượng active nhưng chưa nói **ai giữ connection**. Có thể bổ sung tracing có kiểm soát:
+Pool metrics show active counts without telling you **who holds the connections**. Add controlled tracing:
 
 ~~~text
 Borrow:
@@ -804,103 +804,103 @@ Return:
   returnedAt=10:01:02.053
 ~~~
 
-Thông tin hữu ích:
+Useful details:
 
 - Connection held duration.
-- Route/service/job tương ứng.
+- Corresponding route/service/job.
 - Query duration.
-- Thời gian nằm trong transaction.
+- Time inside transaction.
 - Connection close success/failure.
-- Số connection chưa có return event.
+- Count of borrows missing a return event.
 
-### 21.1. Giữ bí mật khi trace
+### 21.1. Protect secrets while tracing
 
-Không log password, session cookie, raw Authorization header, token, connection string chứa secret hoặc SQL literal nhạy cảm. Không sử dụng traceId làm label metric có cardinality vô hạn.
+Never log passwords, session cookies, raw Authorization headers, tokens, connection strings with secrets, or sensitive SQL literals. Never use traceId as a metric label with unbounded cardinality.
 
-Có thể log tên route template và operation cố định; dùng sampling và thời hạn lưu giữ phù hợp.
+Log route templates and fixed operation names; apply sampling and proper retention limits.
 
-### 21.2. Wrapper tự viết cũng có thể gây leak
+### 21.2. Custom wrappers can leak too
 
-Nếu tự bọc DataSource/Connection để đo borrow/close:
+If wrapping DataSource/Connection yourself to measure borrow/close:
 
-- Bảo đảm close được forward chính xác.
-- Dọn map theo dõi khi close/failure.
-- Không giữ strong reference đến connection đã trả.
-- Tôn trọng exception, unwrap và các API của JDBC.
-- Có thread-safe logic và test concurrency.
+- Ensure close is forwarded accurately.
+- Clean tracking maps on close/failure.
+- Never hold strong references to returned connections.
+- Respect exceptions, unwrapping, and JDBC API contracts.
+- Ensure thread-safe logic and test concurrency.
 
-Ưu tiên instrumentation của pool hoặc thư viện đã được kiểm chứng nếu có.
+Prefer built-in pool instrumentation or proven libraries when available.
 
-## 22. Quy trình chẩn đoán khi production cạn connection
+## 22. Diagnostic workflow when production runs out of connections
 
-### Bước 1: Xác định phạm vi
+### Step 1: Identify scope
 
-Ví dụ:
+Example:
 
 ~~~text
-/orders/api/orders: 500 và latency tăng
-/health/live: vẫn phản hồi
-Tomcat CPU: không quá cao
+/orders/api/orders: 500s and rising latency
+/health/live: still responding
+Tomcat CPU: not excessive
 DataSource: jdbc/OrdersDB
 ~~~
 
-### Bước 2: Chụp metrics theo từng node/pool
+### Step 2: Capture metrics per node/pool
 
-Lưu lại active, idle, max, waiting, borrow timeouts, request rate và SQL latency. Nếu chỉ một pool cạn, không mở rộng điều tra sang mọi tài nguyên JNDI không liên quan.
+Record active, idle, max, waiting, borrow timeouts, request rate, and SQL latency. If only one pool is drained, do not waste time investigating unrelated JNDI resources.
 
-### Bước 3: Thu thập evidence
+### Step 3: Collect evidence
 
-- Abandoned/suspect log nếu có.
+- Abandoned/suspect logs if available.
 - Thread dumps.
-- Application trace từ route/job.
+- Application traces from routes/jobs.
 - DB query/transaction wait state.
-- Thời điểm deploy gần nhất và version WAR.
+- Most recent deploy timestamp and WAR version.
 
-Không restart ngay nếu còn có thể lấy diagnostics quan trọng mà không gây nguy cơ thêm.
+Do not restart immediately if critical diagnostics can be captured safely first.
 
-### Bước 4: Xác định root cause
+### Step 4: Identify root cause
 
-Có thể là:
+Could be:
 
 - Missing close/early return.
-- Một exception path.
-- Async task giữ connection.
-- SQL query chậm hoặc lock.
-- Transaction dài.
-- Pool quá nhỏ hoặc DB max connections.
+- An exception path.
+- Async task holding a connection.
+- Slow SQL query or lock.
+- Long transaction.
+- Undersized pool or DB max connections.
 - Connection validation/network failures.
 
-### Bước 5: Giảm tác động có kiểm soát
+### Step 5: Mitigate under control
 
-- Tạm ngừng workload gây leak nếu được phép.
-- Drain node lỗi khỏi load balancer.
-- Rollback bản release có regression.
-- Chỉ tăng capacity khi DB còn headroom và đã hiểu rủi ro.
-- Cân nhắc abandoned reclamation sau khi đo query/transaction hợp lệ.
-- Restart node theo quy trình khi cần, không coi restart là sửa gốc.
+- Pause the leaking workload if permitted.
+- Drain the failing node from the load balancer.
+- Roll back a regressing release.
+- Raise capacity only when DB headroom exists and risks are understood.
+- Consider abandoned reclamation after measuring valid queries/transactions.
+- Restart nodes per procedure if needed, without treating restarts as a root fix.
 
-### Bước 6: Sửa và xác minh
+### Step 6: Fix and verify
 
-Dùng try-with-resources, transaction scope ngắn, cleanup async, regression tests và load test. Theo dõi active có trở lại baseline, waiting/timeout giảm và không còn stack nghi vấn khi traffic thực chạy.
+Apply try-with-resources, short transaction scopes, async cleanup, regression tests, and load tests. Verify active returns to baseline, waiting/timeouts drop, and suspect stacks vanish under real traffic.
 
-## 23. Thực hành: tái hiện leak trên staging
+## 23. Hands-on: reproducing a leak in staging
 
-**Không cố ý leak trên production.** Dùng Tomcat và DB thử nghiệm độc lập, pool nhỏ để quan sát hiện tượng.
+**Never leak intentionally in production.** Use isolated test Tomcat and DB instances with a small pool to observe behavior.
 
-Quy trình:
+Steps:
 
-1. Tạo JNDI DataSource trong staging với maxTotal nhỏ.
-2. Viết endpoint thử nghiệm có nhánh không close.
-3. Gửi request có kiểm soát tới nhánh lỗi.
-4. Quan sát active tăng, idle giảm.
-5. Xem borrow timeout và log suspect/abandoned khi ngưỡng đến.
-6. Đọc thread dump của thread đang chờ.
-7. Sửa endpoint với try-with-resources.
-8. Reset môi trường test về trạng thái sạch.
-9. Chạy lại cùng workload.
-10. Kiểm tra active trở về baseline sau mỗi chu kỳ.
+1. Create a JNDI DataSource in staging with a small maxTotal.
+2. Write a test endpoint with a branch that omits close.
+3. Send controlled requests to the buggy branch.
+4. Watch active climb and idle fall.
+5. Observe borrow timeouts and suspect/abandoned logs once thresholds trigger.
+6. Inspect thread dumps of waiting threads.
+7. Fix the endpoint with try-with-resources.
+8. Reset the test environment to a clean state.
+9. Rerun the same workload.
+10. Verify active returns to baseline after every cycle.
 
-Mẫu **chỉ dùng trong staging cô lập**:
+Sample **solely for isolated staging**:
 
 ~~~java
 public void brokenHandler(DataSource ds, boolean skip)
@@ -909,7 +909,7 @@ public void brokenHandler(DataSource ds, boolean skip)
     Connection c = ds.getConnection();
 
     if (skip) {
-        return; // Cố tình leak.
+        return; // Intentional leak.
     }
 
     try (PreparedStatement ps =
@@ -923,7 +923,7 @@ public void brokenHandler(DataSource ds, boolean skip)
 }
 ~~~
 
-Bản sửa:
+Fixed version:
 
 ~~~java
 public void fixedHandler(DataSource ds, boolean skip)
@@ -943,127 +943,126 @@ public void fixedHandler(DataSource ds, boolean skip)
 }
 ~~~
 
-### 23.1. Tiêu chí pass
+### 23.1. Pass criteria
 
-| Kiểm tra | Trước sửa | Sau sửa |
+| Check | Before fix | After fix |
 |---|---|---|
-| Active trở về baseline sau request | Không trên nhánh leak | Có |
-| Kẹt tại getConnection dưới tải test nhỏ | Có thể | Không do nhánh leak này |
-| Log abandoned ở nhánh lỗi | Có thể | Không còn sau khi đã xử lý |
-| Resource trả ở early return | Không | Có |
-| Resource trả khi SQLException | Không chắc | Có |
-| Regression test được thêm | Chưa | Có |
+| Active returns to baseline after request | No on leak branch | Yes |
+| Stalls at getConnection under small test load | Possible | Not from this leak branch |
+| Abandoned logs on error branch | Possible | Gone once handled |
+| Resource returned on early return | No | Yes |
+| Resource returned on SQLException | Uncertain | Yes |
+| Regression test added | No | Yes |
 
-## 24. Unit test và integration test cho lifecycle
+## 24. Unit and integration testing for lifecycle
 
-### 24.1. Unit test
+### 24.1. Unit tests
 
-Dùng fake/mock DataSource và Connection wrapper có đếm borrow/close nếu phù hợp:
+Use fake/mock DataSources and Connection wrappers counting borrows/closes where appropriate:
 
-- Success path trả connection.
-- Early return path trả connection.
-- SQLException path trả connection.
-- RuntimeException path trả connection.
-- Statement và ResultSet được đóng.
-- Không giữ Connection vào field/static map.
-- Không có async task chưa cleanup.
+- Success path returns connection.
+- Early return path returns connection.
+- SQLException path returns connection.
+- RuntimeException path returns connection.
+- Statement and ResultSet are closed.
+- Connection never retained in fields/static maps.
+- No uncleaned async tasks remain.
 
-### 24.2. Integration test
+### 24.2. Integration tests
 
-Dùng đúng factory pool cần triển khai:
+Use the actual target pool factory:
 
-- Kiểm tra JNDI lookup.
-- Chạy workload có nhiều request.
-- Đọc active/idle từ pool thật sau mỗi chu kỳ.
-- Chờ một khoảng hợp lý cho async và maintenance rồi assert trở về baseline.
-- Test load có query chậm hợp lệ để detector không thu hồi nhầm.
-- Test pool exhaustion để xác nhận timeout và lỗi xử lý có kiểm soát.
+- Verify JNDI lookup.
+- Execute a multi-request workload.
+- Read active/idle from the real pool after each cycle.
+- Allow reasonable time for async/maintenance and assert return to baseline.
+- Test valid slow queries so detectors do not falsely reclaim them.
+- Test pool exhaustion to confirm controlled timeouts and error handling.
 
-### 24.3. Một node có thể che lỗi trong số liệu tổng
+### 24.3. One node can hide errors in aggregated metrics
 
-Khi nhiều Tomcat nodes, một node có thể leak do chỉ nó chạy job hoặc có bản WAR khác. Dashboard cần nhãn **node, Context, pool**, không chỉ tổng active toàn cụm.
+Across multiple Tomcat nodes, a single node might leak because only it runs a job or holds a different WAR revision. Dashboards need **node, Context, pool** labels, not just cluster-wide active sums.
 
-## 25. Leak khi redeploy và shutdown
+## 25. Leaks on redeploy and shutdown
 
-Ngoài per-request leak, có thể có các vấn đề lifecycle:
+Beyond per-request leaks, lifecycle bugs can arise:
 
-- Application tự tạo pool nhưng không đóng lúc Context bị hủy.
-- Scheduler vẫn chạy khi webapp undeploy.
-- Background listener/broker consumer còn giữ DataSource và Connection.
-- ThreadLocal hoặc static cache giữ tham chiếu classloader cũ.
-- Async request không kết thúc.
-- JDBC driver hoặc worker thread còn sống sai lifecycle.
+- App creates its own pool yet omits closing it on Context destruction.
+- Schedulers keep running after webapp undeploy.
+- Background listeners/broker consumers retain DataSources and Connections.
+- ThreadLocals or static caches pin the old classloader.
+- Async requests never finish.
+- JDBC drivers or worker threads outlive their lifecycle.
 
-### 25.1. Ai sở hữu pool?
+### 25.1. Who owns the pool?
 
-Nếu Tomcat tạo **JNDI Resource** và quản lý pool theo Context, ứng dụng chỉ lookup và sử dụng DataSource. **Không cast DataSource sang pool implementation rồi close toàn pool sau mỗi request.**
+When Tomcat creates a **JNDI Resource** and manages the Context pool, the app only looks up and uses the DataSource. **Never cast DataSource to the pool implementation and close the whole pool per request.**
 
-Nếu ứng dụng tự tạo một pool riêng, chính ứng dụng phải quản lý đóng pool khi shutdown bằng API tương ứng.
+When the application creates its own pool, the application must close it on shutdown using the corresponding API.
 
-### 25.2. Dọn background jobs đúng lúc
+### 25.2. Cleaning up background jobs promptly
 
-Trong shutdown lifecycle:
+In shutdown lifecycle:
 
-1. Ngừng tạo jobs mới.
-2. Đóng subscription/listener.
-3. Chờ/cancel công việc theo giới hạn thời gian.
-4. Đảm bảo mỗi worker trả JDBC connection đang mượn.
-5. Shutdown ExecutorService.
-6. Giải phóng pool do application sở hữu.
-7. Không tạo thêm JDBC request sau khi Context stopped.
+1. Stop scheduling new jobs.
+2. Close subscriptions/listeners.
+3. Wait for/cancel tasks within a time limit.
+4. Ensure every worker returns borrowed JDBC connections.
+5. Shut down ExecutorService.
+6. Release application-owned pools.
+7. Issue no new JDBC requests after Context stops.
 
-## 26. Bảo mật cấu hình JNDI và giám sát
+## 26. Securing JNDI configuration and monitoring
 
-- Giữ DB credentials trong secret store hoặc cơ chế triển khai được bảo vệ.
-- Giới hạn quyền đọc Context XML và keystore.
-- Dùng database user quyền tối thiểu.
-- Không ghi password/token vào abandoned logs hoặc JMX dashboard.
-- Giới hạn quyền JMX/metrics exporter.
-- Không mở database hoặc JMX port ra mạng không tin cậy.
-- Có kế hoạch rotate credentials và kiểm tra pool phục hồi sau rotate.
-- Không KILL database sessions ngoài quy trình ứng phó sự cố.
+- Keep DB credentials in a secret store or protected deployment mechanism.
+- Restrict read permissions on Context XML and keystores.
+- Use least-privilege DB accounts.
+- Never log passwords/tokens into abandoned logs or JMX dashboards.
+- Restrict access to JMX/metrics exporters.
+- Never expose database or JMX ports to untrusted networks.
+- Plan credential rotation and verify pool recovery afterward.
+- Never KILL database sessions outside incident response procedures.
 
-**Bật abandoned removal mà không sửa gốc** có thể làm hạ active tạm thời nhưng gây lỗi transaction và che mất bằng chứng.
+**Enabling abandoned removal without fixing the root cause** can drop active counts briefly while breaking transactions and destroying diagnostic evidence.
 
-## 27. Checklist production
+## 27. Production checklist
 
-- [ ] Xác định đúng JNDI Resource, Context, Tomcat node.
-- [ ] Biết pool factory là DBCP 2 hay Tomcat JDBC Pool.
-- [ ] Không trộn maxTotal và maxActive hoặc maxWaitMillis và maxWait.
-- [ ] Kiểm tra đơn vị thời gian của timeout/maintenance settings.
-- [ ] Theo dõi active, idle, max, waiting và borrow latency.
-- [ ] So sánh active với HTTP throughput và SQL latency.
-- [ ] Không kết luận từ database session idle đơn lẻ.
-- [ ] Có cảnh báo khi pool cạn kéo dài hoặc borrow timeout tăng.
-- [ ] Dùng abandoned/suspect logging có kiểm soát.
-- [ ] Không đặt abandoned timeout thấp hơn workload hợp lệ.
-- [ ] Thu thập borrow stack và tìm nhánh quên close().
-- [ ] Phân biệt thread chờ mượn với task đang giữ Connection.
-- [ ] JDBC code dùng try-with-resources cho Connection/Statement/ResultSet.
-- [ ] Không giữ Connection trong Servlet field, HttpSession, cache, ThreadLocal.
-- [ ] Async/background task tự mượn và tự trả Connection.
-- [ ] Transaction commit/rollback rõ ràng và không giữ connection quá lâu.
-- [ ] Streaming/lazy result có lifecycle giải phóng khi cancel.
-- [ ] Tổng pool limits của mọi node nằm trong DB connection budget.
-- [ ] Không tăng maxTotal để che leak chưa được sửa.
-- [ ] JMX/log được bảo vệ, không để lộ secrets.
-- [ ] Có test early return, SQLException, cancellation, slow query.
-- [ ] Có kế hoạch drain, rollback và restart nếu sự cố nghiêm trọng.
-- [ ] Có metrics theo node/Context/pool và regression test sau sửa.
-- [ ] Resource được cleanup khi ứng dụng redeploy hoặc shutdown.
+- [ ] Identified exact JNDI Resource, Context, and Tomcat node.
+- [ ] Confirmed pool factory is DBCP 2 or Tomcat JDBC Pool.
+- [ ] Never mixed maxTotal with maxActive or maxWaitMillis with maxWait.
+- [ ] Verified time units on timeout/maintenance settings.
+- [ ] Monitored active, idle, max, waiting, and borrow latency.
+- [ ] Correlated active counts with HTTP throughput and SQL latency.
+- [ ] Never concluded solely from idle database sessions.
+- [ ] Alerts configured for sustained pool exhaustion or rising borrow timeouts.
+- [ ] Abandoned/suspect logging used under control.
+- [ ] Abandoned timeout never set below legitimate workload durations.
+- [ ] Captured borrow stacks and located paths missing close().
+- [ ] Separated threads waiting to borrow from tasks holding Connections.
+- [ ] JDBC code uses try-with-resources for Connection/Statement/ResultSet.
+- [ ] Never store Connections in Servlet fields, HttpSession, caches, or ThreadLocal.
+- [ ] Async/background tasks borrow and return Connections themselves.
+- [ ] Explicit transaction commit/rollback without holding connections long.
+- [ ] Streaming/lazy results clean up cleanly on cancellation.
+- [ ] Combined pool limits across all nodes fit within the DB connection budget.
+- [ ] Never raise maxTotal to mask an unfixed leak.
+- [ ] JMX/logs protected without leaking secrets.
+- [ ] Tested early returns, SQLExceptions, cancellations, and slow queries.
+- [ ] Drain, rollback, and restart plans ready for severe incidents.
+- [ ] Per-node/Context/pool metrics and post-fix regression tests exist.
+- [ ] Resources clean up on application redeploy or shutdown.
 
-## 28. Tổng kết
+## 28. Summary
 
-**Phát hiện kết nối không được trả lại** trong Tomcat đòi hỏi hiểu vòng đời **JNDI DataSource → Connection.borrow → SQL/transaction → Connection.close → trả về pool**. Connection active lâu không nhất thiết là leak; nhưng active tăng không trở về baseline, idle giảm và borrowers chờ/timeout là dấu hiệu cần kiểm tra ngay.
+**Detecting unreturned connections** in Tomcat requires understanding the lifecycle **JNDI DataSource → Connection.borrow → SQL/transaction → Connection.close → return to pool**. Long-held active connections do not automatically mean a leak; however, rising active counts that never drop to baseline, falling idle counts, and waiting/timing-out borrowers demand immediate investigation.
 
-Sáu nguyên tắc chính:
+Six core principles:
 
-1. **DataSource dùng lâu dài, Connection dùng trong scope ngắn.** Close pooled Connection thường là trả về pool.
-2. **Quan sát pool trước khi chẩn đoán.** Kết hợp active/idle/borrow wait với query latency, thread dump, DB diagnostics và borrow stack.
-3. **DBCP 2 và Tomcat JDBC Pool có cơ chế abandoned khác nhau.** Đọc đúng factory, timeout và điều kiện kích hoạt.
-4. **Logging và suspect detection tìm bằng chứng; automatic removal có rủi ro làm hỏng transaction hợp lệ.** Không bật ngưỡng thấp một cách tùy tiện.
-5. **Try-with-resources, transaction scope rõ và cleanup async là cách sửa gốc.** Tăng kích thước pool không chữa leak.
-6. **Với nhiều Tomcat node, phải tính connection budget và quan sát từng pool.** Restart chỉ là biện pháp khôi phục tạm nếu code vẫn leak.
+1. **DataSource is long-lived, Connection is short-scoped.** Closing a pooled Connection normally returns it to the pool.
+2. **Observe the pool before diagnosing.** Combine active/idle/borrow wait with query latency, thread dumps, DB diagnostics, and borrow stacks.
+3. **DBCP 2 and Tomcat JDBC Pool have distinct abandoned mechanisms.** Verify exact factory, timeouts, and trigger conditions.
+4. **Logging and suspect detection gather evidence; automatic removal risks breaking valid transactions.** Never set low thresholds recklessly.
+5. **Try-with-resources, clear transaction scopes, and async cleanup are the real fixes.** Enlarging the pool never cures leaks.
+6. **Across multiple Tomcat nodes, budget connections and observe every pool.** Restarting is only temporary recovery if code still leaks.
 
-Một hệ thống Tomcat vận hành tốt không chỉ tránh được **getConnection() timeout**, mà còn **xác định connection được mượn ở đâu, vì sao chưa trả, sửa được đường code gây leak, và chứng minh bằng test rằng mọi connection quay lại pool đúng lúc**.
-
+A well-run Tomcat system not only avoids **getConnection() timeouts**, it can **trace where connections were borrowed, pinpoint why they were not returned, fix the leaking code path, and prove with tests that every connection returns to the pool on time**.

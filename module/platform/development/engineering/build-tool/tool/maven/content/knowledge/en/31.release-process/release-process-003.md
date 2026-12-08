@@ -1,18 +1,18 @@
-# Maven Release Plugin: vai trò của release:prepare và release:perform
+# Maven Release Plugin: Roles of release:prepare and release:perform
 
-## 1. Tại sao Maven cần hai bước phát hành?
+## 1. Why Does Maven Need Two Release Steps?
 
-Trong chủ đề **Quy trình phát hành**, cần phân biệt hai việc thường bị gộp thành một:
+In the **Release Process** topic, you must distinguish two tasks that are often lumped together:
 
-- **Chốt chính xác nguồn phát hành:** kiểm tra trạng thái source control, chọn version phát hành, đổi Maven POM sang version ổn định, chạy kiểm thử, commit và tạo **SCM tag** để đánh dấu một phiên bản source không thay đổi.
-- **Xuất bản artifact của nguồn đã chốt:** lấy đúng source từ SCM tag, build/test/package và **deploy** JAR/POM/attachments vào Maven artifact repository.
+- **Locking down the exact release source:** verifying source control status, choosing the release version, switching the Maven POM to a stable version, running tests, committing, and creating an **SCM tag** to mark an immutable source revision.
+- **Publishing artifacts of the locked source:** taking the exact source from the SCM tag, building/testing/packaging, and **deploying** JAR/POM/attachments to a Maven artifact repository.
 
-**Maven Release Plugin** điều phối hai việc đó bằng hai goal chính:
+**Maven Release Plugin** coordinates those two tasks via two main goals:
 
-1. **`release:prepare`**: chuẩn bị phiên bản phát hành trong SCM; tạo release commits/tag, cập nhật nhánh làm việc sang development version tiếp theo. *Mặc định goal này không deploy artifact lên repository*.
-2. **`release:perform`**: dựa trên tag/SCM information do prepare tạo, checkout source đã gắn tag rồi thực hiện Maven goals phát hành; thường có `deploy` để publish artifacts. *Goal này không đơn giản build trạng thái working tree hiện tại*.
+1. **`release:prepare`**: prepares the release version in SCM; creates release commits/tag and updates the working branch to the next development version. *By default, this goal does not deploy artifacts to a repository*.
+2. **`release:perform`**: using the tag/SCM information created by prepare, checks out the tagged source and executes publishing Maven goals; usually includes `deploy` to publish artifacts. *This goal does not simply build the current working tree state*.
 
-Sơ đồ logic:
+Logical diagram:
 
 ```text
 Working tree, version 1.0.0-SNAPSHOT
@@ -45,62 +45,62 @@ Working tree, version 1.0.0-SNAPSHOT
   Artifact coordinates: dev.course:release-lab:1.0.0
 ```
 
-**Ba đối tượng khác nhau:** SCM tag = mốc source trong Git/SVN; Maven artifact version = tọa độ JAR/POM để consumer tải; `release.properties` = descriptor tạm của phiên release local. Không coi một trong ba là vật thay thế cho hai cái còn lại.
+**Three distinct entities:** SCM tag = source milestone in Git/SVN; Maven artifact version = JAR/POM coordinates for consumers to download; `release.properties` = temporary descriptor for the local release session. Do not treat any one of the three as a substitute for the other two.
 
-Bài này tham chiếu **Maven Release Plugin 3.3.1**, Maven 3.9.x và Java 17. Version được ghim cho ví dụ, không phải tuyên bố bản phát hành mới nhất. Đây là tài liệu kỹ thuật và bài thực hành **trên repository sandbox cục bộ**; không có lệnh nào cần thực hiện trên production SCM hoặc artifact repository.
+This lesson references **Maven Release Plugin 3.3.1**, Maven 3.9.x, and Java 17. Versions are pinned for the examples, not as claims of the latest releases. This is technical documentation and a hands-on lab **on a local sandbox repository**; no command needs to be executed against production SCM or artifact repositories.
 
-## 2. So sánh release:prepare với release:perform
+## 2. Comparing release:prepare with release:perform
 
-| Khía cạnh | `release:prepare` | `release:perform` |
+| Aspect | `release:prepare` | `release:perform` |
 | --- | --- | --- |
-| Mục đích | Chốt POM version, tag source, chuẩn bị nhánh phát triển tiếp | Build và phát hành artifact từ SCM tag |
-| Nguồn code chính | Working copy Git/SVN hiện tại | Checkout riêng của tag đã chốt |
-| Kiểm tra working tree | Kiểm tra thay đổi chưa commit | Dùng checkout của source tag |
-| Xử lý version | `x-SNAPSHOT → x → y-SNAPSHOT` | Giữ release version đã nằm trong tag |
-| SCM side effects | Thông thường commit + tag và push (Git khi cấu hình cho phép) | Thông thường checkout; không cần commit đổi release version |
-| Maven build | Preparation goals, mặc định `clean verify` | Perform goals, mặc định ít nhất `deploy` |
-| Maven artifact publication | **Không phải mục đích mặc định** | **Có**, nếu goals/deploy config cho phép |
-| File hỗ trợ | `release.properties`, POM backups/variants tùy phase | Dùng release descriptor và workspace checkout |
-| Phụ thuộc quan trọng | Clean SCM, SCM write/tag permissions, version/dependency policy | SCM read/checkout, artifact repository write permissions, build environment |
-| Kết quả chính | Một SCM tag + development branch mới | Release artifacts từ tag có thể được tiêu thụ qua repository |
+| Purpose | Lock POM version, tag source, prepare next dev branch | Build and publish artifacts from SCM tag |
+| Primary code source | Current Git/SVN working copy | Clean checkout of the locked tag |
+| Working tree check | Checks for uncommitted changes | Uses checkout of the tagged source |
+| Version handling | `x-SNAPSHOT → x → y-SNAPSHOT` | Keeps the release version already in the tag |
+| SCM side effects | Usually commits + tags and pushes (Git when config allows) | Usually checkout; does not need to commit release version changes |
+| Maven build | Preparation goals, default `clean verify` | Perform goals, default at least `deploy` |
+| Maven artifact publication | **Not its default purpose** | **Yes**, if goals/deploy config allow |
+| Supporting files | `release.properties`, POM backups/variants per phase | Uses release descriptor and checkout workspace |
+| Key dependencies | Clean SCM, SCM write/tag permissions, version/dependency policy | SCM read/checkout, artifact repository write permissions, build environment |
+| Main outcome | An SCM tag + new development branch state | Release artifacts from the tag consumable via repository |
 
-**Cụm từ “prepare thành công” không có nghĩa đã deploy artifact.** Tương tự, build `mvn deploy` thủ công có thể upload JAR nhưng **không tạo release SCM tag** theo cơ chế Release Plugin.
+**"Prepare succeeded" does not mean artifacts were deployed.** Likewise, a manual `mvn deploy` build can upload a JAR yet **does not create a release SCM tag** under the Release Plugin mechanism.
 
-## 3. Bức tranh lifecycle: release plugin không phải một phase
+## 3. The Lifecycle Picture: The Release Plugin Is Not a Phase
 
-Maven có default lifecycle:
+Maven has a default lifecycle:
 
 ```text
 validate -> compile -> test -> package -> verify -> install -> deploy
 ```
 
-Còn `release:prepare`/`release:perform` là **goals của Maven Release Plugin**, điều phối những bước riêng qua SCM và các Maven invocations.
+By contrast, `release:prepare`/`release:perform` are **Maven Release Plugin goals** that orchestrate dedicated steps across SCM and Maven invocations.
 
-- `mvn clean verify` chỉ build/test project theo lifecycle, không tự tag Git.
-- `mvn install` đặt artifact vào local Maven repository, không tự tag hay publish remote.
-- `mvn deploy` đi tới deployment, có thể publish artifact từ current project version; không tự tạo release tag.
-- `mvn release:prepare` chạy quy trình release SCM, trong đó **mặc định fork/chạy `clean verify`** sau khi tạm đổi POM sang release version.
-- `mvn release:perform` checkout release tag và thực thi build release (thường là `deploy`).
+- `mvn clean verify` only builds/tests the project along the lifecycle; it does not tag Git.
+- `mvn install` places artifacts into the local Maven repository; it does not tag or publish remotely.
+- `mvn deploy` runs through deployment and can publish artifacts at the current project version; it does not create a release tag automatically.
+- `mvn release:prepare` executes the SCM release workflow, where **by default it forks/runs `clean verify`** after temporarily changing the POM to the release version.
+- `mvn release:perform` checks out the release tag and executes the release build (typically `deploy`).
 
-Đặc biệt trong Maven Release Plugin 3.3.1, perform goals mặc định là:
+Specifically in Maven Release Plugin 3.3.1, the default perform goals are:
 
-- **`deploy`** khi project không có `distributionManagement/site`.
-- **`deploy site-deploy`** khi có `distributionManagement/site` theo thông số goal của phiên bản này.
+- **`deploy`** when the project has no `distributionManagement/site`.
+- **`deploy site-deploy`** when `distributionManagement/site` is present, per this version's goal parameters.
 
-Nếu pipeline muốn goals khác, cần cấu hình `<goals>` hoặc `-Dgoals` có chủ đích, đảm bảo vừa test vừa publish đúng artifacts. **Không tự động thay perform goals bằng `package`** rồi tuyên bố hoàn tất phát hành; `package` không upload artifact.
+If a pipeline wants different goals, configure `<goals>` or `-Dgoals` intentionally to ensure both tests and the right artifacts are published. **Do not arbitrarily replace perform goals with `package`** and declare the release complete; `package` does not upload artifacts.
 
-### 3.1. Vì sao có thể test hai lần?
+### 3.1. Why Can Tests Run Twice?
 
-Thông thường:
+Typically:
 
-1. Prepare chạy `clean verify` với version phát hành đã chuyển sang release để xác nhận nguồn và POM hợp lệ trước tag.
-2. Perform checkout tag và chạy `deploy`; lifecycle deploy đi qua compile, test, package, verify, install rồi deploy.
+1. Prepare runs `clean verify` with the POM switched to the release version to confirm source and POM are valid before tagging.
+2. Perform checks out the tag and runs `deploy`; the deploy lifecycle runs through compile, test, package, verify, install, and then deploy.
 
-Khi plugin/phases mặc định được giữ, việc tests xuất hiện **hai lần** trong release workflow không phải lỗi. Các executions chạy trên **hai ngữ cảnh khác nhau**: chuẩn bị tại working copy so với build từ release-tagged checkout. Nếu có lý do muốn giảm lặp, hãy cân nhắc caching/staging sau khi hiểu trade-off thay vì tự tắt tests ở perform.
+When default plugin/phases are kept, tests appearing **twice** in a release workflow is not a bug. The executions run in **two different contexts**: preparation in the working copy versus building from the release-tagged checkout. If there is a reason to reduce duplication, consider caching/staging after understanding the trade-offs rather than blindly disabling tests in perform.
 
-## 4. Chuỗi thay đổi SCM và version qua prepare
+## 4. Sequence of SCM and Version Changes Through Prepare
 
-Giả sử source đầu vào:
+Assume input source:
 
 ```xml
 <groupId>dev.course</groupId>
@@ -108,30 +108,30 @@ Giả sử source đầu vào:
 <version>1.0.0-SNAPSHOT</version>
 ```
 
-Version phát hành mong muốn: `1.0.0`.
+Desired release version: `1.0.0`.
 
-Next development version mong muốn: `1.0.1-SNAPSHOT`.
+Desired next development version: `1.0.1-SNAPSHOT`.
 
-Tên tag dự kiến: `release-lab-1.0.0`.
+Planned tag name: `release-lab-1.0.0`.
 
-Trình tự điển hình của `release:prepare`:
+Typical sequence of `release:prepare`:
 
-1. Kiểm tra POM, SCM connection, working tree clean và những yêu cầu chuẩn bị.
-2. Kiểm tra dependency/plugin snapshot chưa được giải quyết theo release policy. Một release không nên phụ thuộc vào một external SNAPSHOT có thể thay đổi; trong multi-module build, plugin có cơ chế điều chỉnh các internal module versions.
-3. Xác định release version, development version và tag name (prompt hoặc tham số non-interactive).
-4. Đổi POM(s) từ `1.0.0-SNAPSHOT` sang `1.0.0`; cập nhật thông tin SCM tag.
-5. Chạy preparation goals (default `clean verify`) với POM release version.
-6. Commit release POM(s).
-7. Tạo tag `release-lab-1.0.0` trong Git/SVN.
-8. Đổi working branch POM(s) thành `1.0.1-SNAPSHOT`.
-9. Commit development POM(s); lưu trạng thái release để perform dùng.
-10. Với Git và cấu hình mặc định phù hợp, plugin có thể push commits/tags lên upstream; cần quyền và branch policy cho việc này.
+1. Checks POM, SCM connection, clean working tree, and preparation requirements.
+2. Checks unresolved snapshot dependencies/plugins per release policy. A release should not depend on a mutable external SNAPSHOT; in multi-module builds, the plugin has mechanisms to adjust internal module versions.
+3. Determines release version, development version, and tag name (via prompts or non-interactive parameters).
+4. Changes POM(s) from `1.0.0-SNAPSHOT` to `1.0.0`; updates SCM tag metadata.
+5. Runs preparation goals (default `clean verify`) against the release-version POM.
+6. Commits release POM(s).
+7. Creates tag `release-lab-1.0.0` in Git/SVN.
+8. Changes working branch POM(s) to `1.0.1-SNAPSHOT`.
+9. Commits development POM(s); saves release state for perform to use.
+10. With Git and appropriate default config, the plugin can push commits/tags upstream; requires permissions and compatible branch policies.
 
-Trạng thái có thể hình dung:
+You can visualize the state:
 
 ```text
 Git branch:
-  commit A: pom version 1.0.0-SNAPSHOT (trước release)
+  commit A: pom version 1.0.0-SNAPSHOT (before release)
        |
   commit B: pom version 1.0.0  <-- tag release-lab-1.0.0
        |
@@ -142,13 +142,13 @@ Release artifact build later:
   source = commit B/tag release-lab-1.0.0
 ```
 
-**Tuyệt đối không dùng working branch HEAD sau prepare để đại diện source release**: HEAD lúc này thường đã chứa **next development version**. Perform phải dùng tag.
+**Never use working branch HEAD after prepare to represent the release source**: HEAD at that point typically already contains the **next development version**. Perform must use the tag.
 
-### 4.1. Tag trong SCM khác artifact version
+### 4.1. SCM Tag vs. Artifact Version
 
-Git tag có thể được chọn theo convention tùy tổ chức (`v1.0.0`, `release-lab-1.0.0`...). Maven artifact GAV không tự biến thành Git tag.
+Git tags can follow an organization's chosen convention (`v1.0.0`, `release-lab-1.0.0`, etc.). A Maven artifact GAV does not automatically become a Git tag.
 
-Ví dụ:
+Example:
 
 ```text
 SCM tag:             release-lab-1.0.0
@@ -159,40 +159,40 @@ release artifact:    release-lab-1.0.0.jar
 next branch version: 1.0.1-SNAPSHOT
 ```
 
-Tại thời điểm prepare, Git tag có thể đã tồn tại **nhưng artifact JAR chưa xuất bản**. Sau perform, cả SCM tag và artifact cần được đối chiếu về version/provenance.
+At prepare time, the Git tag may already exist **while the JAR artifact has not yet been published**. After perform, both the SCM tag and the artifact should be verified for version/provenance.
 
-## 5. release.properties, backup POM và thư mục checkout
+## 5. `release.properties`, Backup POMs, and Checkout Directory
 
-Release Plugin sử dụng một **release descriptor** tên `release.properties` trong working copy để ghi thông tin phase, SCM/tag và các tham số cần thiết cho perform/resume. Các chi tiết keys thay đổi theo plugin version; **không tự tạo hoặc sửa file này bằng tay**.
+The Release Plugin uses a **release descriptor** named `release.properties` in the working copy to record phase info, SCM/tag, and parameters needed for perform/resume. Exact key details vary by plugin version; **do not create or edit this file manually**.
 
-Một số file sinh ra xung quanh prepare/dry-run có thể là:
+Some files generated around prepare/dry-run may include:
 
 ```text
 release.properties
 pom.xml.releaseBackup
 pom.xml.tag
 pom.xml.next
-pom.xml.backup  (tùy tình huống/version)
+pom.xml.backup  (depending on scenario/version)
 target/
     checkout/
 ```
 
-Đây là những **tên/đường dẫn khả dĩ**, không phải cam kết mọi invocation đều tạo đủ những file trên. Trong dry-run, Maven Release Plugin thường tạo các variants POM để kiểm tra preview mà không commit/tag thật.
+These are **possible names/paths**, not a guarantee that every invocation produces all of them. During dry-run, Maven Release Plugin typically creates preview POM variants to verify changes without committing/tagging for real.
 
-Thông tin cần nhớ:
+Key facts to remember:
 
-- `release.properties` quan trọng để `release:perform` biết tag đã prepare.
-- `target/checkout` là checkout mặc định của perform; không phải working tree đã đổi sang next development.
-- Backup POM phục vụ quá trình phục hồi/rollback khi có lỗi.
-- `release:clean` dọn các temporary release files/descriptors, **không thay thế rollback SCM**.
-- **Không chạy `release:clean` giữa prepare thành công và perform** khi perform cần descriptor hiện tại.
-- Descriptor là state local: nếu chạy perform trên máy khác, cần giữ/di chuyển descriptor đúng hoặc cung cấp SCM connection/tag bằng phương án được plugin hỗ trợ.
+- `release.properties` is critical so `release:perform` knows which tag was prepared.
+- `target/checkout` is the default checkout for perform; it is not the working tree that was bumped to next development.
+- Backup POMs support recovery/rollback on failure.
+- `release:clean` cleans temporary release files/descriptors; it **does not replace an SCM rollback**.
+- **Do not run `release:clean` between a successful prepare and perform** when perform needs the current descriptor.
+- The descriptor is local state: if running perform on another machine, preserve/transfer the descriptor properly or supply SCM connection/tag via a plugin-supported mechanism.
 
-Không commit các file temporary release này vào Git. Chúng thường nên được ignore và chỉ tồn tại trong release workspace.
+Do not commit these temporary release files into Git. They should generally be ignored and exist only in the release workspace.
 
-## 6. Cấu hình Maven Release Plugin trong POM
+## 6. Configuring Maven Release Plugin in the POM
 
-Một ứng dụng nhỏ chỉ cần Java source/JUnit, Maven Release Plugin, SCM metadata và distributionManagement để làm thí nghiệm full workflow. POM có thể đặt:
+A small application only needs Java source/JUnit, Maven Release Plugin, SCM metadata, and `distributionManagement` to run the full workflow experiment. The POM can declare:
 
 ```xml
 <plugin>
@@ -207,36 +207,36 @@ Một ứng dụng nhỏ chỉ cần Java source/JUnit, Maven Release Plugin, SC
 </plugin>
 ```
 
-Đây là **plugin snippet**, cần đặt dưới `<build><plugins>` của POM đầy đủ. Dùng tên placeholder `@{project.version}`, **không phải `${project.version}`**, trong `tagNameFormat` để Release Plugin tính version sau khi biến đổi POM. Mục `goals>deploy` là quyết định minh họa: chỉ publish Maven artifact, không cố chạy site-deploy.
+This is a **plugin snippet** to place under `<build><plugins>` in a complete POM. Use the placeholder `@{project.version}`, **not `${project.version}`**, in `tagNameFormat` so the Release Plugin evaluates the version after transforming the POM. `<goals>deploy</goals>` is an illustrative decision: publish only the Maven artifact without attempting `site-deploy`.
 
-### 6.1. Các điều kiện tiên quyết thường gặp
+### 6.1. Common Prerequisites
 
-- Git hoặc SCM provider mà Maven Release Plugin hỗ trợ có trên PATH/đã cấu hình.
-- Source đã commit, không có thay đổi chưa commit gây lỗi prepare.
-- Có `<scm><connection>...` và thường `<developerConnection>...` hợp lệ; CI account có quyền tạo commits/tags/push.
-- Nếu repository manager dùng HTTPS, cần settings credentials riêng với SCM authentication.
-- POM version đang ở dạng phát triển `x-SNAPSHOT`; phiên release dự kiến hợp lệ và chưa trùng tag.
-- Không có external SNAPSHOT dependencies trái policy.
-- Build/test/quality gates sẵn sàng chạy non-interactive.
-- Checkout/tag có thể đọc được bởi máy chạy perform.
-- Đích `distributionManagement/repository` trỏ đến hosted release repository hoặc sandbox file transport, **không phải read-only mirror**.
-- Thiết lập JDK/Maven/plugin versions thống nhất cho prepare và perform.
-- Quy trình release CI có phê duyệt, kiểm soát protected branch/tag và release credentials.
+- Git or an SCM provider supported by Maven Release Plugin is on `PATH`/configured.
+- Source is committed with no uncommitted changes that fail prepare.
+- Valid `<scm><connection>...` and usually `<developerConnection>...`; the CI account has commit/tag/push permissions.
+- If the repository manager uses HTTPS, separate settings credentials for SCM authentication are needed.
+- POM version is in development form `x-SNAPSHOT`; the planned release version is valid and its tag does not collide.
+- No external SNAPSHOT dependencies violate policy.
+- Build/test/quality gates are ready to run non-interactively.
+- The checkout/tag is readable by the machine running perform.
+- `distributionManagement/repository` points to a hosted release repository or sandbox file transport, **not a read-only mirror**.
+- Consistent JDK/Maven/plugin versions configured for prepare and perform.
+- Release CI workflow has approvals, protected branch/tag controls, and release credentials.
 
-**Quan trọng:** Maven Release Plugin **không tự cung cấp toàn bộ security/approval/provenance policy**. Nó giúp tự động hóa chuyển version/tag/build/deploy; trách nhiệm bảo vệ release còn thuộc CI và SCM/repository servers.
+**Important:** Maven Release Plugin **does not provide the entire security/approval/provenance policy by itself**. It automates version transition/tagging/building/deploying; protecting the release also belongs to CI and SCM/repository servers.
 
-## 7. Bài thực hành an toàn: Maven Java 17 + Git local bare remote + file repository
+## 7. Safe Hands-On Lab: Maven Java 17 + Local Git Bare Remote + File Repository
 
-Phần này giúp phân biệt rõ two stages mà **không chạm SCM hoặc Maven repository doanh nghiệp**. Các đường dẫn sandbox là của một ví dụ **POSIX Linux/macOS**; Windows cần thay bằng đường dẫn và file URI hợp lệ theo môi trường.
+This section clearly differentiates the two stages without **touching corporate SCM or Maven repositories**. The sandbox paths belong to a **POSIX Linux/macOS** example; on Windows, replace them with valid environment paths and file URIs.
 
-Chọn workspace dùng riêng:
+Choose a dedicated workspace:
 
 ```text
 /tmp/mvn-release-sandbox/
-├── remote.git/              (bare Git repository, đóng vai remote)
+├── remote.git/              (bare Git repository, acting as remote)
 ├── artifacts/
-│   ├── releases/            (Maven file repository cho release)
-│   └── snapshots/           (Maven file repository cho SNAPSHOT)
+│   ├── releases/            (Maven file repository for releases)
+│   └── snapshots/           (Maven file repository for SNAPSHOTs)
 └── release-lab/             (working Git repository)
     ├── pom.xml
     ├── .gitignore
@@ -248,13 +248,13 @@ Chọn workspace dùng riêng:
             └── ReleaseMessageTest.java
 ```
 
-**Yêu cầu:** JDK 17+, Maven 3.9.x, Git 2.28+ (cho option `--initial-branch`), Bash/zsh, quyền ghi vào `/tmp/mvn-release-sandbox` và khả năng tải Maven plugins/JUnit nếu cache chưa có.
+**Requirements:** JDK 17+, Maven 3.9.x, Git 2.28+ (for `--initial-branch`), Bash/zsh, write access to `/tmp/mvn-release-sandbox`, and ability to download Maven plugins/JUnit if not already cached.
 
-Các lệnh trong phần này là **hướng dẫn người học tự chạy trong sandbox riêng**, không phải thao tác đã được thực thi ở workspace của bạn.
+The commands in this section are **instructions for the learner to run in a separate sandbox**, not actions already executed in your workspace.
 
-### 7.1. Tạo bare remote và working directory
+### 7.1. Create the Bare Remote and Working Directory
 
-Trên Bash/zsh:
+In Bash/zsh:
 
 ```bash
 mkdir -p /tmp/mvn-release-sandbox
@@ -273,13 +273,13 @@ git config user.email "maven-release-lab@example.invalid"
 git remote add origin file:///tmp/mvn-release-sandbox/remote.git
 ```
 
-Đây là Git **local bare remote** để minh họa tác dụng commit/tag/push của prepare; không liên quan tài khoản GitHub/GitLab của tổ chức. Dùng tài khoản Git identity giả định chỉ trong repository lab này; không thay đổi global Git config.
+This is a **local bare Git remote** to demonstrate prepare's commit/tag/push effects; it has nothing to do with corporate GitHub/GitLab accounts. Use a fictional Git identity scoped only to this lab repository; do not alter global Git config.
 
-Đừng lặp lệnh `git init` trong repository làm việc thật. Nếu đã có working copy và remote, hãy dùng một thư mục lab mới để tránh accidental commits/tags.
+Do not re-run `git init` inside a real working repository. If you already have a working copy and remote, use a fresh lab directory to avoid accidental commits/tags.
 
-### 7.2. POM đầy đủ
+### 7.2. Complete POM
 
-Tạo `/tmp/mvn-release-sandbox/release-lab/pom.xml`:
+Create `/tmp/mvn-release-sandbox/release-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -371,23 +371,23 @@ Tạo `/tmp/mvn-release-sandbox/release-lab/pom.xml`:
 </project>
 ```
 
-**Giải thích POM:**
+**POM explanation:**
 
-- `<version>1.0.0-SNAPSHOT</version>`: source đang phát triển, chuẩn bị chuyển thành release `1.0.0`.
-- `<scm>`: Release Plugin biết Git URL để commit/tag/checkout. Đây là **file URL cố định của sandbox**, không phải domain/network repository.
-- `<developerConnection>`: thông tin SCM hỗ trợ thao tác ghi; khác `<distributionManagement>`.
-- `<distributionManagement>`: chứa hai Maven artifact repositories **trên cùng máy**, không chứa remote production.
-- Release Plugin được ghim `3.3.1`; preparation goal là `clean verify`; perform goals là `deploy` để chỉ xuất bản artifact.
-- Maven Deploy Plugin version `3.1.4` dùng file transport tới `artifacts/releases`.
-- Surefire chạy JUnit Jupiter, Compiler dùng Java release 17.
-- Cả `<scm>` lẫn `distributionManagement` **không chứa mật khẩu**.
-- Project là một module JAR. Đa module có các cân nhắc riêng ở mục sau.
+- `<version>1.0.0-SNAPSHOT</version>`: source under development, ready to transition to release `1.0.0`.
+- `<scm>`: tells the Release Plugin the Git URL for commit/tag/checkout. This is a **fixed sandbox file URL**, not a domain/network repository.
+- `<developerConnection>`: SCM information supporting write operations; distinct from `<distributionManagement>`.
+- `<distributionManagement>`: defines two Maven artifact repositories **on the same machine**, not a production remote.
+- Release Plugin is pinned to `3.3.1`; preparation goal is `clean verify`; perform goals is `deploy` to publish only the artifact.
+- Maven Deploy Plugin version `3.1.4` uses file transport to `artifacts/releases`.
+- Surefire runs JUnit Jupiter; Compiler targets Java release 17.
+- Neither `<scm>` nor `distributionManagement` **contains passwords**.
+- The project is a single JAR module. Multi-module considerations appear in a later section.
 
-**Nếu muốn chạy trên Windows**, thay cả hai `scm:git:file:///...` và `file:///...` bằng file URI tuyệt đối hợp lệ như `file:///C:/path/...`, đồng thời thay các lệnh Bash bằng PowerShell/Windows equivalents; không dùng nguyên đường dẫn `/tmp` nếu máy không có POSIX filesystem.
+**To run on Windows**, replace both `scm:git:file:///...` and `file:///...` with valid absolute file URIs such as `file:///C:/path/...`, and replace Bash commands with PowerShell/Windows equivalents; do not use `/tmp` verbatim if the machine lacks a POSIX filesystem.
 
-### 7.3. Java source: ReleaseMessage.java
+### 7.3. Java Source: `ReleaseMessage.java`
 
-Tạo `src/main/java/dev/course/ReleaseMessage.java`:
+Create `src/main/java/dev/course/ReleaseMessage.java`:
 
 ```java
 package dev.course;
@@ -405,11 +405,11 @@ public final class ReleaseMessage {
 }
 ```
 
-Sử dụng Java 17 API `String.isBlank` và `String.strip`, không cần dependency runtime bên ngoài JDK.
+Uses Java 17 APIs `String.isBlank` and `String.strip`, requiring no runtime dependencies outside the JDK.
 
-### 7.4. App.java
+### 7.4. `App.java`
 
-Tạo `src/main/java/dev/course/App.java`:
+Create `src/main/java/dev/course/App.java`:
 
 ```java
 package dev.course;
@@ -425,15 +425,15 @@ public final class App {
 }
 ```
 
-**Stdout chính xác do code Java in:**
+**Exact stdout printed by the Java code:**
 
 ```text
 RELEASE_LAB: Xin chào, Maven!
 ```
 
-### 7.5. ReleaseMessageTest.java
+### 7.5. `ReleaseMessageTest.java`
 
-Tạo `src/test/java/dev/course/ReleaseMessageTest.java`:
+Create `src/test/java/dev/course/ReleaseMessageTest.java`:
 
 ```java
 package dev.course;
@@ -464,11 +464,11 @@ class ReleaseMessageTest {
 }
 ```
 
-Đây là **3 JUnit 5 unit tests**. Release Plugin không làm test framework; nó kích hoạt Maven lifecycle đã cấu hình, trong đó Surefire chịu trách nhiệm chạy tests.
+These are **3 JUnit 5 unit tests**. The Release Plugin is not a test framework; it triggers the configured Maven lifecycle, in which Surefire is responsible for running tests.
 
-### 7.6. .gitignore cho build/release temporary files
+### 7.6. `.gitignore` for Temporary Build/Release Files
 
-Tạo `release-lab/.gitignore`:
+Create `release-lab/.gitignore`:
 
 ```gitignore
 target/
@@ -482,13 +482,13 @@ pom.xml.branch
 *.next
 ```
 
-Mục đích là tránh commit Maven build outputs và release descriptors tạm. Không thêm chính `pom.xml` hoặc `src/` vào ignore.
+The goal is to avoid committing Maven build outputs and temporary release descriptors. Do not add `pom.xml` itself or `src/` to ignore.
 
-Các file tạm có thể khác nhau tùy plugin/SCM/phase; sau dry-run, xem `git status --short` và các files thực. Nếu có file ngoài ý muốn chưa ignore, xem rõ nội dung trước khi chỉnh; đừng dùng `git add -A` mù vào một repository lẫn source với credentials.
+Temporary files can vary by plugin/SCM/phase; after a dry-run, inspect `git status --short` and the actual files. If unexpected untracked files appear, inspect their contents before adjusting; never blindly run `git add -A` in a repository mixing source and credentials.
 
-## 8. Kiểm tra Java và tạo commit ban đầu
+## 8. Verifying Java and Creating the Initial Commit
 
-Ở `/tmp/mvn-release-sandbox/release-lab`:
+In `/tmp/mvn-release-sandbox/release-lab`:
 
 ```bash
 mvn -version
@@ -504,16 +504,16 @@ Expected Java stdout:
 RELEASE_LAB: Xin chào, Maven!
 ```
 
-Kết quả unit tests mong đợi:
+Expected unit test results:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Hai dòng trên chỉ là **các dấu hiệu rút gọn** trong Maven output, không phải log nguyên văn.
+These two lines are only **abbreviated indicators** in Maven output, not a verbatim log.
 
-Sau đó commit và push source demo **tới local bare remote**:
+Then commit and push the demo source **to the local bare remote**:
 
 ```bash
 git add pom.xml .gitignore src
@@ -524,13 +524,13 @@ git status --short
 git log --oneline -1
 ```
 
-`git status --short` kỳ vọng **không in dòng nào** sau commit/push nếu những file tạm đã được ignore đúng. SCM clean là điều kiện quan trọng để `release:prepare` làm việc theo mặc định.
+`git status --short` is expected to **print nothing** after commit/push if temporary files are properly ignored. A clean SCM working tree is a key requirement for `release:prepare` to work by default.
 
-**Git commit/push ở đây là trên repository test riêng**. Trên project thật, chúng là thay đổi SCM có thể ảnh hưởng cộng tác viên; không được thực hiện chỉ để “thử xem release plugin chạy thế nào”.
+**Git commit/push here is on a dedicated test repository**. In a real project, these are SCM changes affecting collaborators; never run them just to "see how the release plugin behaves."
 
-## 9. Bước kiểm tra an toàn nhất: prepare dry-run
+## 9. The Safest Check Step: Prepare Dry-Run
 
-Trước khi tạo tag và push thật, dùng:
+Before creating real tags and pushing, use:
 
 ```bash
 mvn -B -DdryRun=true \
@@ -540,20 +540,20 @@ mvn -B -DdryRun=true \
     release:prepare
 ```
 
-Hoặc dùng một dòng trên shell phù hợp:
+Or as a single line in an appropriate shell:
 
 ```bash
 mvn -B -DdryRun=true -DreleaseVersion=1.0.0 -DdevelopmentVersion=1.0.1-SNAPSHOT -Dtag=release-lab-1.0.0 release:prepare
 ```
 
-- `-B` là Maven batch mode, không hỏi câu hỏi tương tác.
-- `-DreleaseVersion=1.0.0` chọn Maven release version.
-- `-DdevelopmentVersion=1.0.1-SNAPSHOT` chọn version tiếp theo của nhánh làm việc.
-- `-Dtag=release-lab-1.0.0` chỉ định SCM tag, tránh phụ thuộc default naming.
-- `-DdryRun=true` yêu cầu preview các bước release; **không commit/tag SCM và không sửa checkout thực theo nghĩa một release thật**.
-- Prepare vẫn có thể thực hiện preparation goals/kiểm tra và tạo các POM variants/temp files để xem; nó không phải lệnh hoàn toàn không có tác động filesystem.
+- `-B` is Maven batch mode, suppressing interactive prompts.
+- `-DreleaseVersion=1.0.0` sets the Maven release version.
+- `-DdevelopmentVersion=1.0.1-SNAPSHOT` sets the next version for the working branch.
+- `-Dtag=release-lab-1.0.0` specifies the SCM tag, avoiding reliance on default naming.
+- `-DdryRun=true` requests a preview of release steps; **does not commit/tag SCM and does not modify the real checkout as a real release would**.
+- Prepare can still execute preparation goals/checks and generate preview POM variants/temp files; it is not a command completely without filesystem effects.
 
-Kiểm tra:
+Verify:
 
 ```bash
 git status --short
@@ -561,37 +561,37 @@ git tag --list "release-lab-*"
 git log --oneline -3
 ```
 
-Kỳ vọng dry-run **không tạo tag phát hành mới**, không tạo release commits mới trên Git. Lệnh này cũng **không deploy artifact** vào Maven repository. Hãy quan sát những file preview mà plugin tạo ra để hiểu version replacement trước khi release thật.
+Dry-run is expected **not to create new release tags** or new release commits in Git. The command also **does not deploy artifacts** to a Maven repository. Inspect the preview files created by the plugin to understand version replacement before a real release.
 
-Sau khi kiểm tra, có thể dọn file tạm:
+After inspecting, clean up temporary files:
 
 ```bash
 mvn release:clean
 ```
 
-**`release:clean` chỉ dọn release descriptors/backup trong working directory, không hoàn tác các commit/tag SCM của một release thật**. Trong bài, dùng nó sau dry-run để tránh descriptor/preview cũ ảnh hưởng lần prepare thực tế.
+**`release:clean` only cleans release descriptors/backups in the working directory; it does not revert SCM commits/tags of a real release**. In this lesson, use it after dry-run to prevent stale descriptors/previews from affecting the real prepare run.
 
-### 9.1. dry-run không đủ chứng minh perform sẽ deploy được
+### 9.1. Dry-Run Does Not Prove Perform Can Deploy
 
-Dry-run prepare giúp phát hiện:
+Dry-run prepare helps catch:
 
-- Lỗi SCM connection/plugin config ở mức kiểm tra.
-- Version kế tiếp không hợp lý.
-- SNAPSHOT dependency vi phạm policy.
-- Release POM transform không đúng.
-- Build/test ở version phát hành thất bại.
+- SCM connection/plugin config errors at check level.
+- Unreasonable next version.
+- SNAPSHOT dependency policy violations.
+- Incorrect release POM transformation.
+- Build/test failures at the release version.
 
-Nhưng dry-run **không bảo đảm**:
-- Git remote sẽ chấp nhận push tag/commits thật khi protected branch/tag rules có hiệu lực.
-- Artifact repository cho phép publish release và credentials đúng.
-- Perform checkout/build trên môi trường release CI có cùng JDK/plugins/permissions.
-- Artifact sau deploy đã được ký, scan hoặc approved.
+However, dry-run **does not guarantee**:
+- The Git remote will accept real tag/commit pushes when protected branch/tag rules apply.
+- The artifact repository allows release publishing and credentials are valid.
+- Perform checkout/build in the release CI environment has matching JDK/plugins/permissions.
+- The deployed artifact is signed, scanned, or approved.
 
-Vì vậy pipeline vẫn phải có kiểm tra release thật và repository metadata/provenance.
+Therefore the pipeline still needs real release verification and repository metadata/provenance checks.
 
-## 10. release:prepare thật trong sandbox
+## 10. Real `release:prepare` in the Sandbox
 
-**Chỉ chạy phần này trong local Git sandbox**, sau khi đã kiểm tra POM URLs và remote. Lệnh này **có side effects SCM thật** ngay cả khi URLs đều ở local filesystem.
+**Only run this section in the local Git sandbox**, after checking the POM URLs and remote. This command **has real SCM side effects** even when all URLs are on the local filesystem.
 
 ```bash
 mvn -B \
@@ -601,22 +601,22 @@ mvn -B \
     release:prepare
 ```
 
-Lệnh một dòng tương đương:
+Equivalent single-line command:
 
 ```bash
 mvn -B -DreleaseVersion=1.0.0 -DdevelopmentVersion=1.0.1-SNAPSHOT -Dtag=release-lab-1.0.0 release:prepare
 ```
 
-Khi thành công:
+On success:
 
-1. Preparation goals mặc định/config `clean verify` chạy với POM `1.0.0`.
-2. Maven commit release version POM.
-3. SCM tag `release-lab-1.0.0` trỏ tới mã nguồn version `1.0.0`.
-4. Maven cập nhật working branch sang `1.0.1-SNAPSHOT` và commit.
-5. Thông tin thực hiện được lưu trong `release.properties` để perform dùng.
-6. Git provider có thể push commits/tags lên local bare remote đã cấu hình (mặc định pushChanges là true trên Git).
+1. Default/configured preparation goals `clean verify` run against the `1.0.0` POM.
+2. Maven commits the release version POM.
+3. SCM tag `release-lab-1.0.0` points to the version `1.0.0` source.
+4. Maven updates the working branch to `1.0.1-SNAPSHOT` and commits.
+5. Execution info is stored in `release.properties` for perform to use.
+6. The Git provider may push commits/tags to the configured local bare remote (`pushChanges` defaults to true on Git).
 
-Kiểm tra:
+Verify:
 
 ```bash
 git tag --list "release-lab-*"
@@ -626,7 +626,7 @@ git show HEAD:pom.xml
 git status --short
 ```
 
-Điểm cần nhìn:
+What to look for:
 
 ```text
 Tagged pom.xml:
@@ -636,35 +636,35 @@ Current branch HEAD pom.xml:
   <version>1.0.1-SNAPSHOT</version>
 
 Artifact repository:
-  Chưa có release artifact từ riêng bước prepare
+  No release artifact yet from prepare alone
 ```
 
-Bảng trên là **trạng thái kỳ vọng**, không phải Git/Maven raw log. Nếu Maven release plugin fail giữa chừng, không chạy lại ngay bằng một lệnh có thể tạo commit/tag khác; xem trạng thái SCM, descriptor và mục xử lý lỗi bên dưới.
+The block above shows **expected state**, not raw Git/Maven logs. If Maven Release Plugin fails mid-way, do not immediately rerun a command that could create duplicate commits/tags; check SCM state, descriptor, and the failure-handling section below.
 
-### 10.1. Chuẩn bị release không phải publish
+### 10.1. Preparing a Release Is Not Publishing
 
-Sau `release:prepare` thành công, **đừng báo rằng artifact đã available cho consumers** chỉ vì có tag. Tag trong Git là source; JAR/POM phải được build và deploy ở bước perform hoặc một workflow phát hành khác.
+After `release:prepare` succeeds, **do not report that the artifact is available to consumers** just because the tag exists. A Git tag is source; the JAR/POM must be built and deployed in the perform step or another release workflow.
 
-Git tag có thể công khai cho người xem source, nhưng không mặc định làm Maven repository có `release-lab-1.0.0.jar`.
+A Git tag may be visible to source viewers, yet does not make `release-lab-1.0.0.jar` exist in the Maven repository.
 
-## 11. release:perform: checkout tag rồi deploy
+## 11. `release:perform`: Check Out Tag Then Deploy
 
-Sau prepare thành công, từ **cùng working directory** còn `release.properties`:
+After prepare succeeds, from **the same working directory** still holding `release.properties`:
 
 ```bash
 mvn -B release:perform
 ```
 
-Các bước chính:
+Main steps:
 
-1. Plugin đọc descriptor/release tag và SCM connection.
-2. Checkout tag `release-lab-1.0.0` vào working directory mặc định của perform, thường `target/checkout`.
-3. Fork một Maven instance mới để build project **từ tag**, không từ branch HEAD đã tăng version.
-4. Chạy perform goals `deploy` (POM lab đã ghi cụ thể).
-5. Default Maven deploy lifecycle đi qua compile, test, package, verify, install rồi upload artifact tới `distributionManagement/repository` đã nằm trong tagged POM.
-6. Vì tagged version là release `1.0.0`, Maven Deploy Plugin chọn file repository `lab-releases`.
+1. The plugin reads the descriptor/release tag and SCM connection.
+2. Checks out tag `release-lab-1.0.0` into perform's default working directory, usually `target/checkout`.
+3. Forks a new Maven instance to build the project **from the tag**, not from the bumped branch HEAD.
+4. Runs perform goals `deploy` (explicitly set in the lab POM).
+5. The default Maven deploy lifecycle runs through compile, test, package, verify, install, and uploads artifacts to the `distributionManagement/repository` inside the tagged POM.
+6. Because the tagged version is release `1.0.0`, Maven Deploy Plugin selects the file repository `lab-releases`.
 
-Đường dẫn sau perform dự kiến:
+Expected paths after perform:
 
 ```text
 /tmp/mvn-release-sandbox/artifacts/releases/
@@ -674,38 +674,38 @@ Các bước chính:
         ... metadata/checksum files if emitted ...
 ```
 
-Trong sandbox này, file repository không có remote credentials; **đây vẫn là một tác vụ deploy do Maven thực hiện**, nhưng chỉ ghi vào filesystem cục bộ.
+In this sandbox, the file repository has no remote credentials; **this is still a Maven-executed deploy operation**, merely writing to the local filesystem.
 
-Kiểm tra:
+Verify:
 
 ```bash
 find /tmp/mvn-release-sandbox/artifacts/releases -type f
 git show release-lab-1.0.0:pom.xml
 ```
 
-Nếu repository có đúng JAR/POM release và log Maven `Uploading to lab-releases` cho thấy deploy thành công, chứng minh **perform đã dùng tagged release version**.
+If the repository contains the release JAR/POM and the Maven log shows `Uploading to lab-releases` succeeded, that proves **perform used the tagged release version**.
 
-**Không chạy `java -jar release-lab-1.0.0.jar` và kết luận JAR hỏng**: POM mẫu tạo ordinary JAR không khai báo Main-Class. Muốn chạy demo, dùng classes đã compile của working copy, hoặc kiểm tra artifact contents với `jar tf`.
+**Do not run `java -jar release-lab-1.0.0.jar` and conclude the JAR is broken**: the sample POM builds an ordinary JAR without declaring `Main-Class`. To run the demo, use compiled classes from the working copy, or inspect artifact contents with `jar tf`.
 
-### 11.1. Làm thế nào xác minh artifact chứa code từ tag?
+### 11.1. How to Verify the Artifact Contains Code from the Tag
 
-- Xem Git tag SHA, source và POM release version.
-- Kiểm tra SHA/checksum của artifact publish nếu repository xuất thông tin.
-- Nếu cần kiểm tra classes, dùng `jar tf` trên JAR đã download ở staging hoặc local file repo.
-- Khi muốn replay build, checkout tag ở workspace mới và chạy cùng JDK/Maven/plugin config.
-- Không so sánh bytes trong hai builds khác môi trường mà tuyên bố chắc chắn đã reproducible; timestamps/manifest/generated files có thể làm bytes khác dù source giống.
+- Check the Git tag SHA, source, and release POM version.
+- Check SHA/checksum of the published artifact if the repository exposes it.
+- To inspect classes, run `jar tf` on the JAR downloaded from staging or the local file repo.
+- To replay the build, check out the tag in a clean workspace and run the same JDK/Maven/plugin config.
+- Do not compare bytes across two different environments and claim guaranteed reproducibility; timestamps/manifests/generated files can cause bytes to differ despite identical source.
 
-Một workflow release nghiêm túc thường ghi provenance: SCM revision, tag, build run ID, tool versions, artifact GAV, checksums và approvals.
+A serious release workflow records provenance: SCM revision, tag, build run ID, tool versions, artifact GAV, checksums, and approvals.
 
-## 12. release:perform mặc định và cấu hình <goals>
+## 12. Default `release:perform` and Configuring `<goals>`
 
-Theo tài liệu Maven Release Plugin 3.3.1:
+Per Maven Release Plugin 3.3.1 documentation:
 
-- Khi không có cấu hình site deployment, perform thường chạy `deploy`.
-- Nếu project có `distributionManagement/site`, default perform goals có thể là `deploy site-deploy`.
-- Trong POM lab, `<goals>deploy</goals>` **ghi rõ chính sách** không triển khai website/site.
+- When no site deployment is configured, perform typically runs `deploy`.
+- If the project has `distributionManagement/site`, default perform goals may be `deploy site-deploy`.
+- In the lab POM, `<goals>deploy</goals>` **explicitly states the policy** not to deploy a website/site.
 
-Nếu muốn chạy thêm goals:
+To run additional goals:
 
 ```xml
 <plugin>
@@ -719,15 +719,15 @@ Nếu muốn chạy thêm goals:
 </plugin>
 ```
 
-Đây là snippet tùy chọn, không phải POM hoàn chỉnh. `releaseProfiles` chỉ có ý nghĩa nếu bạn **đã định nghĩa Maven profile tên release** với cấu hình mong muốn.
+This is an optional snippet, not a complete POM. `releaseProfiles` is only meaningful if you **have defined a Maven profile named `release`** with the desired configuration.
 
-**Khác biệt phiên bản quan trọng:** Maven Release Plugin **3.x không tự kích hoạt release profile mặc định theo kiểu từng xảy ra ở 2.x**. Nếu tổ chức có bước ký artifact, source/javadoc JAR, site publish hoặc vulnerability check trong release profile, phải kích hoạt profile rõ ràng và xác minh build hiệu lực. Không đặt `releaseProfiles` theo thói quen mà chưa có profile tương ứng.
+**Important version difference:** Maven Release Plugin **3.x does not automatically activate a default `release` profile the way 2.x used to**. If an organization has artifact signing, source/Javadoc JARs, site publishing, or vulnerability checks inside a release profile, activate the profile explicitly and verify the effective build. Do not set `releaseProfiles` out of habit without a matching profile.
 
-Không dùng `-Dgoals=deploy` để vô hiệu hóa required security checks đã được bind trong normal lifecycle; `deploy` vẫn đi qua các phases, nhưng profile/skip flags có thể thay đổi kết quả.
+Do not use `-Dgoals=deploy` to disable required security checks bound in the normal lifecycle; `deploy` still runs through lifecycle phases, though profiles/skip flags can alter the outcome.
 
-## 13. Chạy trong CI non-interactive và vai trò version inputs
+## 13. Non-Interactive CI Execution and Version Inputs
 
-Khi release tự động, Maven cần biết release version, next development version và SCM tag mà không hỏi tương tác:
+When automating releases, Maven needs the release version, next development version, and SCM tag without interactive prompts:
 
 ```bash
 mvn -B \
@@ -737,62 +737,62 @@ mvn -B \
     release:prepare
 ```
 
-Sau đó:
+Then:
 
 ```bash
 mvn -B release:perform
 ```
 
-Nếu SCM/CI policy cho phép, các tham số này làm workflow có thể lặp lại trong cùng cấu hình. Tuy nhiên **lặp lại cùng tag/version trên remote Git hoặc immutable artifact repository không phải lúc nào cũng hợp lệ**. Dùng version chính xác, uniqueness checks, approvals và state reconciliation, không retry mù.
+If SCM/CI policy permits, these parameters make the workflow repeatable with identical configuration. However, **repeating the same tag/version against remote Git or an immutable artifact repository is not always valid**. Use exact versions, uniqueness checks, approvals, and state reconciliation instead of blind retries.
 
-### 13.1. Những tham số nên hiểu
+### 13.1. Parameters You Should Understand
 
-| Parameter/option | Goal | Vai trò |
+| Parameter/Option | Goal | Role |
 | --- | --- | --- |
-| `-B` | Maven CLI | Batch mode; tránh prompts |
-| `releaseVersion` | prepare | Version phát hành sẽ ghi trong POM/tag |
-| `developmentVersion` | prepare | Next development version sau release |
+| `-B` | Maven CLI | Batch mode; avoids prompts |
+| `releaseVersion` | prepare | Release version written into POM/tag |
+| `developmentVersion` | prepare | Next development version after release |
 | `tag` | prepare | SCM tag name |
-| `tagNameFormat` | prepare plugin config | Pattern tên tag với `@{project.version}` |
-| `preparationGoals` | prepare | Goals chạy để kiểm tra release POM; mặc định `clean verify` |
-| `autoVersionSubmodules` | prepare | Giảm số prompts/đồng bộ version multi-module theo parent |
-| `dryRun` | prepare/perform | Preview, không tạo SCM/tag/deploy thật theo goal |
-| `resume` | prepare | Tiếp tục một release attempt đã dừng; mặc định true |
-| `pushChanges` | prepare (Git) | Có push changes lên upstream hay không; mặc định true |
-| `connectionUrl` | perform | Cho SCM URL nếu không lấy được từ descriptor/POM |
-| `workingDirectory` | perform | Checkout dir, mặc định `target/checkout` |
-| `goals` | perform | Goals dùng trong forked Maven release build |
-| `arguments` | forked invocations | Tham số bổ sung cần chuyển xuống Maven build |
-| `releaseProfiles` | perform | Profiles bổ sung cho release build, nếu cấu hình |
-| `localCheckout` | perform | Local checkout mode trong SCM hỗ trợ, không phải default |
-| `maven.repo.local` | Maven | Local artifact cache; không phải release repository đích |
+| `tagNameFormat` | prepare plugin config | Tag naming pattern using `@{project.version}` |
+| `preparationGoals` | prepare | Goals run to verify the release POM; default `clean verify` |
+| `autoVersionSubmodules` | prepare | Reduces prompts/synchronizes multi-module versions with parent |
+| `dryRun` | prepare/perform | Preview without creating real SCM/tags/deploys per goal |
+| `resume` | prepare | Resumes a halted release attempt; default true |
+| `pushChanges` | prepare (Git) | Whether to push changes upstream; default true |
+| `connectionUrl` | perform | Supplies SCM URL if not taken from descriptor/POM |
+| `workingDirectory` | perform | Checkout dir, default `target/checkout` |
+| `goals` | perform | Goals run in the forked Maven release build |
+| `arguments` | forked invocations | Additional arguments forwarded to Maven build |
+| `releaseProfiles` | perform | Extra profiles for release build, if configured |
+| `localCheckout` | perform | Local checkout mode on supported SCMs, not default |
+| `maven.repo.local` | Maven | Local artifact cache; not the target release repository |
 
-**Lưu ý về Git `pushChanges=false`:** nó có thể giữ tag/commits chỉ trên local repository; một perform thực hiện checkout từ upstream sẽ có nguy cơ **không nhìn thấy tag**. Không tắt pushChanges khi chưa tính rõ SCM URL, remote visibility và execution environment.
+**Note on Git `pushChanges=false`:** it can leave tags/commits only in the local repository; a perform checking out from upstream risks **not seeing the tag**. Do not disable `pushChanges` without carefully accounting for SCM URL, remote visibility, and execution environment.
 
-### 13.2. Non-interactive không tự giải quyết authentication
+### 13.2. Non-Interactive Does Not Solve Authentication Automatically
 
-- Git SCM push cần credentials/quyền ghi và tag policies.
-- Checkout ở perform cần quyền đọc Git tag.
-- Maven Deploy Plugin cần quyền ghi artifact repository.
-- Những credentials này có thể nằm ở **các hệ thống khác nhau**.
-- Không nhúng passwords/tokens vào POM, các lệnh hiển thị trên CI logs hoặc `release.properties`.
-- Với Maven repository, `settings.xml/servers/server/id` phải khớp `distributionManagement/repository/id` của tagged POM.
-- CI nên dùng bot account/short-lived token với quyền tối thiểu; release tags/branches cần protected policies phù hợp.
+- Git SCM push needs write credentials/permissions and compatible tag policies.
+- Checkout during perform needs Git tag read access.
+- Maven Deploy Plugin needs write permission to the artifact repository.
+- These credentials may reside in **separate systems**.
+- Do not embed passwords/tokens in POMs, commands printed in CI logs, or `release.properties`.
+- For Maven repositories, `settings.xml/servers/server/id` must match `distributionManagement/repository/id` in the tagged POM.
+- CI should use a bot account/short-lived token with least privilege; release tags/branches require appropriate protection policies.
 
-Ở sandbox file:// lab, không cần network credentials; đây chỉ là một minh họa lifecycle, **không đánh giá được auth policies của production server**.
+In the `file://` sandbox lab, no network credentials are needed; it only demonstrates the lifecycle and **cannot evaluate production server auth policies**.
 
-## 14. SNAPSHOT dependencies và multi-module release
+## 14. SNAPSHOT Dependencies and Multi-Module Releases
 
-Một release có external SNAPSHOT dependencies là rủi ro vì nội dung các dependencies có thể thay đổi theo thời gian, khiến cùng release tag build lại ra kết quả khác.
+A release with external SNAPSHOT dependencies is risky because dependency contents can change over time, causing the same release tag rebuilt later to yield different results.
 
-Theo tài liệu, `release:prepare` kiểm tra SNAPSHOT dependencies và thường yêu cầu chúng được xử lý trước release (có các tùy chọn chuyên biệt cho snapshot resolution). Phân biệt:
+Per documentation, `release:prepare` checks SNAPSHOT dependencies and generally requires resolving them before release (with dedicated options for snapshot resolution). Distinguish:
 
-- **External SNAPSHOT dependencies:** thư viện từ project khác với version mutable. Thường nên chuyển sang release version đã publish trước khi chốt release.
-- **Internal modules trong cùng reactor:** có thể cùng `x-SNAPSHOT` trước release; Release Plugin điều chỉnh version chúng theo release transaction của reactor nếu cấu hình tương thích.
-- **SNAPSHOT plugin/report/extension deps:** có thể cũng bị kiểm tra theo loại, cần xác nhận policy của plugin version.
-- **Timestamped SNAPSHOT:** dù có timestamp cụ thể, vẫn cần cân nhắc tính bất biến, repository retention và policy. Không bật `allowTimestampedSnapshots` để bỏ qua mọi review.
+- **External SNAPSHOT dependencies:** libraries from other projects with mutable versions. Typically must be switched to a published release version before locking the release.
+- **Internal modules in the same reactor:** may share `x-SNAPSHOT` before release; the Release Plugin updates their versions as part of the reactor release transaction if configured compatibly.
+- **SNAPSHOT plugin/report/extension deps:** may also be checked depending on type; verify plugin version policy.
+- **Timestamped SNAPSHOTs:** even with a specific timestamp, consider immutability, repository retention, and policy. Do not enable `allowTimestampedSnapshots` to bypass review.
 
-Ví dụ multi-module:
+Multi-module example:
 
 ```text
 platform-parent 2.0.0-SNAPSHOT
@@ -802,140 +802,140 @@ platform-parent 2.0.0-SNAPSHOT
          +-- dependency platform-api 2.0.0-SNAPSHOT
 ```
 
-Prepare của **reactor root** có thể đồng bộ POM parent/modules và internal dependencies sang release version `2.0.0`, rồi next development `2.0.1-SNAPSHOT` theo version inputs/policy.
+Preparing from the **reactor root** can synchronize parent/module POMs and internal dependencies to release version `2.0.0`, then next development `2.0.1-SNAPSHOT` per version inputs/policy.
 
-Để tránh hàng loạt prompts trong reactor dùng chung version:
+To avoid numerous prompts in a reactor sharing one version:
 
 ```bash
 mvn -B -DautoVersionSubmodules=true -DreleaseVersion=2.0.0 -DdevelopmentVersion=2.0.1-SNAPSHOT -Dtag=platform-2.0.0 release:prepare
 ```
 
-**Ví dụ này dành cho một project multi-module khác**, không phải chạy được trực tiếp bằng single-module POM lab. Phải có root aggregator, parent inheritance, SCM và module dependencies đúng.
+**This example applies to a different multi-module project**, not runnable directly against the single-module lab POM. You need a proper root aggregator, parent inheritance, SCM, and module dependencies.
 
-Khi dùng multi-module:
+When using multi-module:
 
-1. Chạy Release Plugin từ root aggregator theo cấu hình.
-2. Xem effective POM và dependency version references giữa modules.
-3. Đảm bảo internal modules không trở thành external unresolved SNAPSHOT dependencies sau version transition.
-4. Test full reactor ở version release.
-5. Tránh partial deploy: một module thành công và module sau thất bại có thể để lại artifact publish không đồng bộ.
-6. Nếu cần đảm bảo phát hành theo nhóm, ưu tiên staging repository/promotion policy hoặc công cụ release manager tương ứng.
-7. Không cho developer chỉ release một submodule gây khác version lineage nếu cả hệ thống được quản lý theo một release train.
+1. Run the Release Plugin from the root aggregator per configuration.
+2. Inspect effective POMs and inter-module dependency version references.
+3. Ensure internal modules do not become unresolved external SNAPSHOT dependencies after version transition.
+4. Test the full reactor at the release version.
+5. Guard against partial deploy: one module succeeding and a later one failing can leave published artifacts out of sync.
+6. If atomic group publishing is needed, prefer staging repository/promotion policies or appropriate release manager tooling.
+7. Do not let a developer release only a submodule and break version lineage if the whole system is managed as a single release train.
 
-**release:perform không phải transaction atomic.** Ngay cả khi có deployAtEnd ở Deploy Plugin, một loạt upload vẫn có thể bị lỗi giữa chừng và cần staging/cleanup theo chính sách của repository manager.
+**`release:perform` is not an atomic transaction.** Even with `deployAtEnd` in the Deploy Plugin, a batch upload can fail mid-way and require staging/cleanup per repository manager policy.
 
-## 15. Phân biệt SCM <scm> với distributionManagement
+## 15. Distinguishing SCM `<scm>` from `distributionManagement`
 
-Cả prepare và perform có thể cần Git/SCM; chỉ perform theo default goals mới cần artifact deployment.
+Both prepare and perform may need Git/SCM; only perform under default goals needs artifact deployment.
 
-| Cấu hình | Ai sử dụng | Chức năng |
+| Configuration | Used By | Function |
 | --- | --- | --- |
 | `<scm><connection>` | SCM read/check | Repo/branch/tag source |
-| `<scm><developerConnection>` | SCM write khi cần | Commit/tag/push theo quyền |
-| `<scm><tag>HEAD</tag>` | Release SCM metadata | Chỉ dấu development HEAD trước prepare |
+| `<scm><developerConnection>` | SCM write when needed | Commit/tag/push per permissions |
+| `<scm><tag>HEAD</tag>` | Release SCM metadata | Marks development HEAD before prepare |
 | `<distributionManagement><repository>` | Maven Deploy Plugin | Upload release JAR/POM |
 | `<distributionManagement><snapshotRepository>` | Maven Deploy Plugin | Upload development SNAPSHOT |
-| `<repositories>` | Maven dependency resolver | Download dependencies, không phải upload destination |
+| `<repositories>` | Maven dependency resolver | Download dependencies, not an upload destination |
 | `<pluginRepositories>` | Plugin resolver | Download plugins |
-| `settings.xml/servers` | Repository auth | Credentials theo server ID |
-| `release.properties` | Maven Release Plugin | Lưu descriptor thông tin SCM/tag/steps |
+| `settings.xml/servers` | Repository auth | Credentials keyed by server ID |
+| `release.properties` | Maven Release Plugin | Stores descriptor info for SCM/tag/steps |
 
-Maven artifact repository không phải Git repository. Một SCM tag tên `release-lab-1.0.0` được tạo dưới Git remote, không nằm ở `artifacts/releases`; JAR/POM version `1.0.0` được deploy tới artifact repository, không nằm trong Git tag object.
+A Maven artifact repository is not a Git repository. An SCM tag named `release-lab-1.0.0` is created under the Git remote, not inside `artifacts/releases`; the `1.0.0` JAR/POM is deployed to the artifact repository, not stored inside the Git tag object.
 
-### 15.1. Release repo nên immutable
+### 15.1. Release Repositories Should Be Immutable
 
-Trong môi trường thực:
+In real environments:
 
-- Release artifact GAV đã publish nên **không được ghi đè**.
-- SNAPSHOT repository có thể cho nhiều builds/metadata updates nhưng cần retention và rules.
-- Server phải từ chối publishing sai loại artifact (release vs snapshot).
-- Bot CI release nên có quyền ghi riêng, không dùng token thường trực trên pull requests không đáng tin.
-- Release artifacts có thể cần signing, source/Javadoc JAR, SBOM, scans và provenance tùy yêu cầu.
+- Published release artifact GAVs should **not be overwritten**.
+- SNAPSHOT repositories may allow multiple builds/metadata updates but need retention and rules.
+- The server must reject publishing the wrong artifact type (release vs. snapshot).
+- The release CI bot should have dedicated write permissions rather than using permanent tokens on untrusted pull requests.
+- Release artifacts may require signing, source/Javadoc JARs, SBOMs, scans, and provenance depending on requirements.
 
-Maven Release Plugin **không tự bật** tất cả security gates hoặc cryptographic signing. Những bước đó phải được bind vào Maven build/CI/release profiles một cách có kiểm chứng.
+Maven Release Plugin **does not automatically enable** all security gates or cryptographic signing. Those steps must be explicitly bound into Maven build/CI/release profiles and verified.
 
-## 16. Rollback, clean và resume: không đồng nghĩa nhau
+## 16. Rollback, Clean, and Resume Are Not Synonymous
 
-Một release thất bại giữa chừng có thể để lại POM đã sửa, descriptor, tag, SCM commits hoặc artifact đã publish. Cần phân loại lỗi **theo giai đoạn**.
+A release failing mid-way can leave modified POMs, descriptor, tag, SCM commits, or partially published artifacts. Classify the failure **by stage**.
 
-### 16.1. release:rollback
+### 16.1. `release:rollback`
 
-Theo tài liệu Maven Release Plugin 3.3.1, `release:rollback` có thể dùng các POM backups/descriptor để đưa POMs trở lại trạng thái trước release và xử lý rollback các SCM modifications/tags trong phạm vi plugin hỗ trợ.
+Per Maven Release Plugin 3.3.1 documentation, `release:rollback` can use POM backups/descriptor to restore POMs to their pre-release state and roll back SCM modifications/tags within the plugin's supported scope.
 
 ```bash
 mvn release:rollback
 ```
 
-Nhưng:
+However:
 
-- Goal cần state/backup còn tồn tại (không được clean trước).
-- Tùy SCM/version/permission, rollback có thể tác động tag/commits; cần **xem kỹ trạng thái SCM và team policy** trước khi chạy trên repository dùng chung.
-- Nếu artifact đã deploy lên remote repository, rollback SCM **không tự xóa hoặc thu hồi artifact**.
-- Một public release tag đã được tiêu thụ có thể không nên xóa/rewrite tùy ý; đánh giá bằng release governance.
-- Không hứa rollback luôn “tự đảo ngược mọi thứ” sau perform.
+- The goal requires state/backups to still exist (must not have run clean first).
+- Depending on SCM/version/permissions, rollback can affect tags/commits; **inspect SCM state and team policy carefully** before running on a shared repository.
+- If artifacts were already deployed to a remote repository, SCM rollback **does not delete or recall artifacts**.
+- A public release tag already consumed should generally not be deleted/rewritten arbitrarily; evaluate under release governance.
+- Never promise rollback always "undoes everything" after perform.
 
-**Đây không phải nút undo toàn bộ release.**
+**This is not an undo button for the entire release.**
 
-### 16.2. release:clean
+### 16.2. `release:clean`
 
 ```bash
 mvn release:clean
 ```
 
-Clean dọn temporary release descriptor/POM backup. **Nó không xóa artifacts đã deploy và không revert SCM commits/tags**. Không dùng clean khi đang cần rollback state hoặc perform dựa vào descriptor.
+Clean removes temporary release descriptors/POM backups. **It does not delete deployed artifacts and does not revert SCM commits/tags**. Do not run clean while you still need state to roll back or run perform using the descriptor.
 
-### 16.3. prepare resume
+### 16.3. Prepare Resume
 
-Mặc định prepare có thể **resume** từ phase dừng nếu descriptor còn. Vì thế khi job fail:
+By default, prepare can **resume** from the stopped phase if the descriptor remains. So when a job fails:
 
-1. Xác định phase gần nhất thành công trong log.
-2. Kiểm tra Git status, tag/commit đang có và `release.properties`.
-3. Xác nhận release artifact chưa bị publish ở repository ngoài ý muốn.
-4. Nếu muốn tiếp tục cùng attempt, cân nhắc `mvn release:prepare` theo resume policy.
-5. Nếu muốn bắt đầu một attempt hoàn toàn khác, đọc hướng dẫn `-Dresume=false` và xem xét rollback/clean đúng thứ tự.
-6. Không chạy lại mù một prepare có thể tạo tag trùng hoặc commit không mong đợi.
+1. Identify the last succeeded phase in the log.
+2. Check Git status, existing tags/commits, and `release.properties`.
+3. Confirm no release artifact was accidentally published to the repository.
+4. To continue the same attempt, consider `mvn release:prepare` per resume policy.
+5. To start a completely fresh attempt, review `-Dresume=false` documentation and consider rollback/clean in proper order.
+6. Do not blindly rerun prepare, which can create duplicate tags or unwanted commits.
 
-Lệnh `-Dresume=false` không phải công tắc xóa mọi tag cũ hay deployed artifact; nó chỉ ảnh hưởng logic resume của Release Plugin. Cần phối hợp với SCM và repository state thực tế.
+`-Dresume=false` is not a switch that deletes old tags or deployed artifacts; it only affects the Release Plugin's resume logic. Coordinate with actual SCM and repository state.
 
-### 16.4. Phân biệt giai đoạn lỗi
+### 16.4. Distinguishing Failure Stages
 
-| Lỗi phát sinh | Tình trạng có thể đã xảy ra | Hành động đầu tiên |
+| Failure Point | What May Have Happened | First Action |
 | --- | --- | --- |
-| Prepare fail ở dirty working tree | Chưa tag/commit release | Commit/stash hoặc sửa source state rồi thử có kiểm soát |
-| Prepare fail do SNAPSHOT dependency | Chưa chốt release đúng policy | Chuyển external deps sang released versions |
-| Prepare fail ở verify tests | POM đã được biến đổi tạm, chưa tag | Sửa tests/config; kiểm tra backups |
-| Prepare fail khi push | Local commits/tag có thể đã có, remote chưa đồng bộ | Kiểm tra cả local/remote refs, tránh duplicate |
-| Prepare thành công, perform chưa chạy | SCM tag/next dev commit tồn tại; chưa publish artifact từ perform | Kiểm tra descriptor và quyền checkout/deploy |
-| Perform checkout fail | SCM tag không nhìn thấy từ perform environment | Kiểm tra remote, tag, read permissions/connection URL |
-| Perform build/test fail | Tag tồn tại, artifact có thể chưa publish | Không sửa trực tiếp tag; tạo release mới sau fix |
-| Perform deploy fail giữa upload | Có thể đã publish một phần artifacts | Kiểm tra repository manager và staging/cleanup policy |
-| Perform thành công, consumer không tìm thấy | Download repo policy/credentials/GAV sai | Kiểm tra artifact URL, metadata, consumer repositories |
-| Release đã publish bị phát hiện lỗi | Bản release bất biến đã có downstream users | Phát hành version sửa lỗi mới/thu hồi theo quy trình |
+| Prepare fails on dirty working tree | No release tag/commit yet | Commit/stash or fix source state and retry controlled |
+| Prepare fails due to SNAPSHOT dependency | Release not locked per policy | Move external deps to released versions |
+| Prepare fails at verify tests | POM temporarily transformed, no tag yet | Fix tests/config; inspect backups |
+| Prepare fails on push | Local commits/tag may exist, remote out of sync | Inspect both local/remote refs, avoid duplicates |
+| Prepare succeeds, perform not run | SCM tag/next dev commit exist; no artifact published by perform | Check descriptor and checkout/deploy permissions |
+| Perform checkout fails | SCM tag invisible from perform environment | Check remote, tag, read permissions/connection URL |
+| Perform build/test fails | Tag exists, artifact may not be published | Do not edit tag directly; create new release after fix |
+| Perform deploy fails mid-upload | Partial artifacts may be published | Check repository manager and staging/cleanup policy |
+| Perform succeeds, consumer cannot find it | Download repo policy/credentials/GAV wrong | Check artifact URL, metadata, consumer repositories |
+| Published release found buggy | Immutable release already has downstream users | Publish new bugfix version/recall per procedure |
 
-**Không chạy `git reset --hard`, xóa remote tags hoặc xóa repository artifacts như một bước xử lý mặc định**. Những thao tác này có thể phá dữ liệu/công việc của người khác; trước tiên phải đọc state và thông báo người quản trị release.
+**Do not run `git reset --hard`, delete remote tags, or delete repository artifacts as a default recovery step**. Such actions can destroy others' data/work; read state first and notify release owners.
 
-## 17. CI pipeline: hai giai đoạn và điều kiện bảo vệ
+## 17. CI Pipeline: Two Stages and Safeguards
 
-Một pipeline release đáng tin thường cần hai loại trách nhiệm:
+A reliable release pipeline usually separates two responsibilities:
 
 **Prepare job:**
 
-- Chạy trên commit/branch được phê duyệt với Git write permissions thích hợp.
-- Kiểm tra working tree sạch, POM version/version policy và required quality gates.
-- Ghim SCM tag name, releaseVersion, developmentVersion.
-- Có quyền tạo commits/tags; không cấp repository publish token cho các job không cần.
-- Lưu descriptor/tag ID/SCM revision để job perform sử dụng, tránh để state local mất giữa CI workers.
+- Runs on an approved commit/branch with appropriate Git write permissions.
+- Checks clean working tree, POM version/version policy, and required quality gates.
+- Pins SCM tag name, `releaseVersion`, `developmentVersion`.
+- Has permissions to create commits/tags; do not grant repository publish tokens to jobs that do not need them.
+- Persists descriptor/tag ID/SCM revision for the perform job so local state is not lost across CI workers.
 
 **Perform job:**
 
-- Checkout từ release tag đã chốt (không lấy HEAD nhánh phát triển).
-- Dùng release build toolchain và repository credentials phù hợp.
-- Chạy required tests/static analysis/signing/scans tùy policy.
-- Publish tới **staging/release repository** được cấp phép.
-- Xác minh remote artifacts và thông tin GAV/checksums.
-- Báo release complete sau khi upload/verification thật sự thành công.
+- Checks out from the locked release tag (not development branch HEAD).
+- Uses the release build toolchain and appropriate repository credentials.
+- Runs required tests/static analysis/signing/scans per policy.
+- Publishes to an authorized **staging/release repository**.
+- Verifies remote artifacts and GAV/checksum info.
+- Reports release complete only after upload/verification truly succeeds.
 
-Sơ đồ chính sách:
+Policy diagram:
 
 ```text
 Git approved source + version policy
@@ -958,53 +958,53 @@ Git approved source + version policy
                          +-- fail -> reconcile repository state
 ```
 
-Trên CI thật, hai jobs có thể nằm ở runners khác nhau. Nếu không giữ `release.properties`, perform cần đủ SCM URL/tag parameters để lấy đúng source. Không tuyên bố jobs độc lập hoàn toàn khi descriptor/state chưa được truyền.
+In real CI, the two jobs may run on different runners. If `release.properties` is not preserved, perform needs explicit SCM URL/tag parameters to fetch the exact source. Do not claim jobs are completely independent when descriptor/state is not passed across.
 
-### 17.1. Ví dụ command CI, không tự upload production
+### 17.1. CI Command Example (Do Not Auto-Upload to Production)
 
-Ở một môi trường **đã được cấp quyền**, lệnh có thể là:
+In an **authorized** environment, commands may look like:
 
 ```bash
 mvn -B -ntp clean verify
 mvn -B -DdryRun=true -DreleaseVersion=1.0.0 -DdevelopmentVersion=1.0.1-SNAPSHOT -Dtag=release-lab-1.0.0 release:prepare
 ```
 
-Đây là **preflight**, không SCM tag/deploy thật.
+This is **preflight**, not real SCM tagging/deployment.
 
-Chỉ sau approval và xác nhận tags/repositories:
+Only after approval and verifying tags/repositories:
 
 ```bash
 mvn -B -ntp -DreleaseVersion=1.0.0 -DdevelopmentVersion=1.0.1-SNAPSHOT -Dtag=release-lab-1.0.0 release:prepare
 mvn -B -ntp release:perform
 ```
 
-Hai dòng cuối **có side effects thật**: Git commits/tags và artifact deploy. Chúng chỉ được chạy tại sandbox hoặc release pipeline được phê duyệt, tuyệt đối không chạy tự động trong một bài học hay pull request không được tin cậy.
+The last two lines **have real side effects**: Git commits/tags and artifact deployment. Run them only in a sandbox or an approved release pipeline, never automatically during a lesson or on untrusted pull requests.
 
-## 18. Những hiểu lầm thường gặp
+## 18. Common Misconceptions
 
-| Hiểu lầm | Giải thích đúng |
+| Misconception | Accurate Explanation |
 | --- | --- |
-| “`release:prepare` đã upload JAR” | Prepare chủ yếu tạo release SCM state; publish mặc định nằm ở perform |
-| “`release:perform` build branch HEAD” | Perform checkout **SCM tag**, không lấy next development HEAD |
-| “Tag Git và Maven artifact là một” | Tag là SCM ref; artifact là JAR/POM tọa độ GAV |
-| “Chạy `mvn deploy` cũng tự tag” | Deploy không tự làm version/SCM release process |
-| “Chỉ cần `mvn install` để consumer từ máy khác tải” | Install vào local repo; muốn remote consumer cần deploy/publish |
-| “Sau prepare nhánh chính vẫn là release version” | Working branch thường được nâng lên next development `-SNAPSHOT` |
-| “`release:clean` rollback SCM” | Clean chỉ xóa temporary local release files |
-| “`release:rollback` xóa luôn JAR đã deploy” | Không có rollback artifact repository tự động |
-| “Dry-run hoàn toàn không tạo file” | Có thể tạo file preview/temp artifacts trong working directory |
-| “Release Plugin tự bật profile release ở bản 3.x” | Phải kiểm tra/đặt releaseProfiles rõ |
-| “Cứ gọi lại prepare sau lỗi là an toàn” | Resume/tag/commits có trạng thái; phải kiểm tra trước retry |
-| “Test một lần trong prepare là đủ, skip perform” | Perform build từ tag; cần chạy required checks trên code được publish |
-| “POM cần biết username/password của Git” | SCM credentials/CI secrets quản lý riêng, không hardcode POM |
-| “POM repository URL dùng để clone Git” | SCM URL và distributionManagement URL là hai mục riêng |
-| “Git tag đã push nghĩa là Maven Central có artifact” | Repository publication là bước khác |
-| “deployAtEnd khiến multi-module publish atomic” | Không có transaction/rollback toàn bộ theo mặc định |
-| “Bản release có thể ghi đè cùng version tùy ý” | Nên immutable; dùng version mới và approval |
+| "`release:prepare` already uploaded the JAR" | Prepare mainly creates release SCM state; publishing is in perform by default |
+| "`release:perform` builds branch HEAD" | Perform checks out the **SCM tag**, not the next development HEAD |
+| "Git tag and Maven artifact are the same thing" | Tag is an SCM ref; artifact is JAR/POM at GAV coordinates |
+| "Running `mvn deploy` also tags Git" | Deploy does not run the version/SCM release process |
+| "`mvn install` is enough for consumers on other machines" | Install goes to local repo; remote consumers need deploy/publish |
+| "After prepare the main branch stays at the release version" | The working branch is typically bumped to the next development `-SNAPSHOT` |
+| "`release:clean` rolls back SCM" | Clean only deletes temporary local release files |
+| "`release:rollback` deletes the deployed JAR too" | There is no automatic artifact repository rollback |
+| "Dry-run creates zero files at all" | Can create preview/temp artifact files in the working directory |
+| "Release Plugin 3.x enables the release profile automatically" | Must inspect/specify `releaseProfiles` explicitly |
+| "Just rerunning prepare after an error is safe" | Resume/tag/commits hold state; inspect before retrying |
+| "Testing once in prepare is enough, skip perform tests" | Perform builds from the tag; run required checks on published code |
+| "POM needs to know Git username/password" | SCM credentials/CI secrets are managed separately, never hardcoded in POM |
+| "POM repository URL is used to clone Git" | SCM URL and `distributionManagement` URL are separate settings |
+| "Git tag pushed means Maven Central has the artifact" | Repository publication is a separate step |
+| "`deployAtEnd` makes multi-module publishing atomic" | No all-or-nothing transaction/rollback by default |
+| "A release can be overwritten at the same version anytime" | Should be immutable; use a new version and approval |
 
-## 19. Công cụ và lệnh kiểm tra đúng giai đoạn
+## 19. Tools and Commands to Check at Each Stage
 
-Trước prepare (không publish):
+Before prepare (no publishing):
 
 ```bash
 git status --short
@@ -1016,7 +1016,7 @@ mvn help:effective-pom
 mvn clean verify
 ```
 
-Sau prepare:
+After prepare:
 
 ```bash
 git log --oneline --decorate -5
@@ -1025,154 +1025,154 @@ git show release-lab-1.0.0:pom.xml
 git show HEAD:pom.xml
 ```
 
-Sau perform, kiểm tra local file-based release repo của bài:
+After perform, check the lesson's local file-based release repo:
 
 ```bash
 find /tmp/mvn-release-sandbox/artifacts/releases -type f
 jar tf /tmp/mvn-release-sandbox/artifacts/releases/dev/course/release-lab/1.0.0/release-lab-1.0.0.jar
 ```
 
-Nếu chạy trên remote repository thật, dùng repository manager UI/API được cấp phép để xác nhận artifacts, SCM provenance và checksums; không đoán từ `BUILD SUCCESS` nếu deploy goal bị skip hoặc uploads chưa thực hiện đúng URL.
+When running against a real remote repository, use authorized repository manager UI/API to confirm artifacts, SCM provenance, and checksums; do not guess from `BUILD SUCCESS` if the deploy goal was skipped or uploads hit the wrong URL.
 
-### 19.1. Kiểm tra archive không đồng nghĩa chạy executable JAR
+### 19.1. Inspecting the Archive vs. Running an Executable JAR
 
-POM ví dụ tạo ordinary JAR, không khai báo `Main-Class`. Vì vậy:
+The example POM produces an ordinary JAR without declaring `Main-Class`. Therefore:
 
 ```bash
 java -cp target/classes dev.course.App
 ```
 
-là lệnh chạy chắc chắn phù hợp với project source sau `verify`, in:
+is the command guaranteed to work on the project source after `verify`, printing:
 
 ```text
 RELEASE_LAB: Xin chào, Maven!
 ```
 
-Còn:
+Whereas:
 
 ```bash
 java -jar target/release-lab-1.0.0-SNAPSHOT.jar
 ```
 
-không được bảo đảm chạy vì thiếu Main-Class. Khi học release plugin, hãy tách “artifact đã được phát hành đúng” khỏi “artifact đã được đóng executable/fat JAR”. Đó là các cấu hình build khác.
+is not guaranteed to run because `Main-Class` is missing. When learning the Release Plugin, separate "artifact released properly" from "artifact packaged as an executable/fat JAR." Those are different build configurations.
 
-## 20. Hỏi đáp nhanh
+## 20. Quick Q&A
 
-**Q1. Có thể bỏ qua prepare và chỉ chạy perform không?**
+**Q1. Can you skip prepare and run only perform?**
 
-Có một số cách invoke perform với SCM connection URL/tag tường minh theo plugin docs; nhưng **mặc định perform dựa trên descriptor do prepare tạo**. Nếu bỏ prepare, bạn phải tự bảo đảm tag/release POM đã tồn tại đúng cách và cung cấp SCM info phù hợp. Không coi đây là lối tắt an toàn cho release thông thường.
+There are ways to invoke perform with an explicit SCM connection URL/tag per plugin docs; however, **by default perform relies on the descriptor created by prepare**. If you skip prepare, you must ensure the tag/release POM already exists properly and supply appropriate SCM info. Do not treat this as a safe shortcut for routine releases.
 
-**Q2. Khi nào chuẩn bị release được coi là thành công?**
+**Q2. When is release preparation considered successful?**
 
-Khi plugin hoàn thành các checks, version transformations, preparation goals, SCM commits/tag và trạng thái next development cần thiết. Cần kiểm tra remote visibility nếu pushChanges true.
+When the plugin completes checks, version transformations, preparation goals, SCM commits/tag, and the required next development state. Verify remote visibility if `pushChanges` is true.
 
-**Q3. Khi nào perform hoàn tất?**
+**Q3. When is perform complete?**
 
-Khi checkout tag/build/deploy được thực hiện thành công và artifacts ở đúng repository; trong release pipeline nghiêm túc còn có verification/approval sau deploy.
+When tag checkout/build/deploy succeed and artifacts are in the proper repository; in rigorous release pipelines, post-deploy verification/approval also applies.
 
-**Q4. Tại sao release version ở tag khác working tree sau prepare?**
+**Q4. Why does the release version on the tag differ from the working tree after prepare?**
 
-Prepare chốt release tag ở version cố định rồi tăng working copy sang version phát triển kế tiếp, giúp team tiếp tục phát triển mà release artifact vẫn truy vết được về tag cũ.
+Prepare locks the release tag at a fixed version and bumps the working copy to the next development version, allowing the team to continue developing while the release artifact remains traceable to the old tag.
 
-**Q5. Tại sao prepare fail nếu uncommitted changes?**
+**Q5. Why does prepare fail if there are uncommitted changes?**
 
-Vì source chưa rõ ràng để tái lập và tag; mặc định plugin kiểm tra working copy clean. Cần commit/sửa source trước, không tự bypass để “cho qua”.
+Because the source is ambiguous to reproduce and tag; by default the plugin checks for a clean working copy. Commit/fix source first rather than bypassing the check.
 
-**Q6. Vì sao external SNAPSHOT dependency thường không được chấp nhận khi release?**
+**Q6. Why are external SNAPSHOT dependencies usually disallowed in a release?**
 
-Vì nó có thể thay đổi nội dung sau khi release tag được tạo. Cần thay bằng dependency release ổn định hoặc cơ chế policy/version pinning được kiểm chứng.
+Because their contents can change after the release tag is created. Replace them with stable release dependencies or verified pinning/policy mechanisms.
 
-**Q7. Multi-module prepare khác gì single module?**
+**Q7. How does multi-module prepare differ from single-module?**
 
-Nó phải đồng bộ versions/POM dependencies giữa các modules và chốt tag cho source reactor nhất quán; sử dụng autoVersionSubmodules khi thích hợp và review effective POM.
+It must synchronize versions/POM dependencies across modules and lock a consistent tag for the reactor source; use `autoVersionSubmodules` when appropriate and review effective POMs.
 
-**Q8. Có bắt buộc deploy lên Maven Central?**
+**Q8. Is deploying to Maven Central mandatory?**
 
-Không. Release Plugin có thể deploy tới file repository lab, hosted internal repository hoặc staging repository được cấu hình. Central publication là workflow có thêm yêu cầu quyền, chữ ký và policy.
+No. The Release Plugin can deploy to a lab file repository, hosted internal repository, or configured staging repository. Central publication is a workflow with additional authorization, signing, and policy requirements.
 
-**Q9. Có cần chạy `release:clean` trước mọi perform?**
+**Q9. Should `release:clean` be run before every perform?**
 
-Không. Clean có thể xóa descriptor mà perform cần. Chỉ dọn khi hiểu state release và không còn cần thông tin đó.
+No. Clean can delete the descriptor that perform needs. Clean up only when you understand the release state and no longer need that info.
 
-**Q10. Tại sao SCM tag tồn tại nhưng perform vẫn fail?**
+**Q10. Why can an SCM tag exist yet perform still fail?**
 
-Tag có thể chưa push lên remote, SCM URL/credentials sai, code ở tag không build được trên perform runner hoặc artifact repository từ chối deploy. Cần đọc chính xác step fail.
+The tag might not be pushed to the remote, SCM URL/credentials might be wrong, the tagged code might not build on the perform runner, or the artifact repository might reject the deploy. Read the exact failing step.
 
-**Q11. Có thể build trực tiếp từ tag bằng Git + Maven mà không dùng Release Plugin không?**
+**Q11. Can you build directly from a tag using Git + Maven without the Release Plugin?**
 
-Có, nhưng khi đó pipeline tự chịu trách nhiệm version bump, SCM/tag integrity, release.properties/state, tests, deploy và rollback policy. Plugin là một workflow chuẩn hóa, không phải điều kiện bắt buộc để mọi dự án Maven phát hành.
+Yes, but then the pipeline takes responsibility for version bumps, SCM/tag integrity, `release.properties`/state, tests, deploy, and rollback policy. The plugin is a standardized workflow, not a mandatory requirement for every Maven project to release.
 
-**Q12. Các lệnh release của bài có an toàn chạy trên project hiện tại không?**
+**Q12. Are the lesson's release commands safe to run on a current real project?**
 
-Chỉ các lệnh kiểm tra như `mvn clean verify`/`git status` là không chủ động tạo release. `release:prepare` và `release:perform` **có side effects**; chỉ dùng trên sandbox đã chỉ rõ hoặc pipeline đã được cấp quyền.
+Only inspection commands like `mvn clean verify`/`git status` do not actively trigger a release. `release:prepare` and `release:perform` **have side effects**; use them only on the specified sandbox or in an authorized pipeline.
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercises
 
-1. Giải thích tại sao `release:prepare` không đồng nghĩa publish JAR.
-2. Với POM version `1.0.0-SNAPSHOT`, dự đoán tagged POM version và next development version.
-3. So sánh SCM tag, Maven artifact GAV và `release.properties`.
-4. Chạy project Java 17 và xác nhận 3 tests PASS, stdout `RELEASE_LAB: Xin chào, Maven!`.
-5. Chuẩn bị bare Git remote của sandbox, commit/push source lần đầu; xác minh working tree clean.
-6. Chạy prepare dry-run, liệt kê các POM variants hoặc descriptor do plugin tạo. Có Git release tag thật chưa?
-7. Dùng `mvn release:clean` sau dry-run. Vì sao không coi đó là SCM rollback?
-8. Chạy prepare thật trong sandbox, tìm Git tag `release-lab-1.0.0`. Tag trỏ đến POM version nào?
-9. Kiểm tra current branch HEAD sau prepare, version có còn `1.0.0` không?
-10. Trước perform, Maven artifact repository đã chắc có release JAR chưa?
-11. Chạy perform trong sandbox, xem `target/checkout` và `artifacts/releases`. Artifact version là gì?
-12. Vì sao perform không nên build từ working branch HEAD sau prepare?
-13. Xóa thử `release.properties` **chỉ trong sandbox thử nghiệm đã backup**; perform thiếu thông tin gì, có cách explicit SCM URL/tag nào?
-14. Giải thích khác biệt của `preparationGoals=clean verify` với `goals=deploy`.
-15. Theo tài liệu 3.3.1, khi POM có `distributionManagement/site` thì default perform goals có thể thay đổi ra sao?
-16. Tại sao Maven Release Plugin 3.x cần cấu hình releaseProfiles rõ nếu yêu cầu signing/extra release checks?
-17. Một external SNAPSHOT dependency có thể gây rủi ro gì cho release reproducibility?
-18. `autoVersionSubmodules=true` giúp gì trong multi-module release?
-19. Nếu Git push tag fail nhưng local tag đã tồn tại, có nên chạy lại prepare không kiểm tra state?
-20. Nếu perform publish được một JAR rồi fail phần còn lại, rollback SCM có thu hồi JAR đó không?
-21. So sánh `release:rollback`, `release:clean` và `resume=false`.
-22. Khi SCM tag được tạo nhưng artifact repository trả HTTP 403, phần nào đã thành công, phần nào chưa?
-23. Vì sao nên có staging/approval/immutability khi release multi-module?
-24. Tại sao không hardcode Git hoặc repository credentials vào POM?
-25. Nêu checklist tối thiểu để xác nhận một release hoàn tất theo tag, artifact version và repository URL.
+1. Explain why `release:prepare` does not equate to publishing a JAR.
+2. Given POM version `1.0.0-SNAPSHOT`, predict the tagged POM version and next development version.
+3. Compare SCM tag, Maven artifact GAV, and `release.properties`.
+4. Run the Java 17 project and verify 3 tests PASS, stdout `RELEASE_LAB: Xin chào, Maven!`.
+5. Set up the sandbox bare Git remote, commit/push initial source; verify clean working tree.
+6. Run prepare dry-run, list POM variants or descriptor generated by the plugin. Is there a real Git release tag yet?
+7. Run `mvn release:clean` after dry-run. Why is it not considered an SCM rollback?
+8. Run real prepare in the sandbox, locate Git tag `release-lab-1.0.0`. Which POM version does the tag point to?
+9. Check current branch HEAD after prepare; is the version still `1.0.0`?
+10. Before perform, is the release JAR guaranteed to be in the Maven artifact repository?
+11. Run perform in the sandbox, inspect `target/checkout` and `artifacts/releases`. What is the artifact version?
+12. Why should perform not build from working branch HEAD after prepare?
+13. Delete `release.properties` **only in a backed-up test sandbox**; what information does perform lack, and what explicit SCM URL/tag options exist?
+14. Explain the difference between `preparationGoals=clean verify` and `goals=deploy`.
+15. Per 3.3.1 docs, when a POM has `distributionManagement/site`, how can default perform goals change?
+16. Why does Maven Release Plugin 3.x require explicit `releaseProfiles` if signing/extra release checks are needed?
+17. What risk can an external SNAPSHOT dependency pose to release reproducibility?
+18. How does `autoVersionSubmodules=true` help in a multi-module release?
+19. If Git tag push fails while the local tag already exists, should you rerun prepare without inspecting state?
+20. If perform publishes one JAR and fails on the rest, does SCM rollback recall that JAR?
+21. Compare `release:rollback`, `release:clean`, and `resume=false`.
+22. When the SCM tag is created but the artifact repository returns HTTP 403, what succeeded and what did not?
+23. Why should multi-module releases use staging/approval/immutability?
+24. Why must Git or repository credentials not be hardcoded into the POM?
+25. List the minimum checklist to confirm a release is complete across tag, artifact version, and repository URL.
 
-## 22. Checklist trước khi release
+## 22. Pre-Release Checklist
 
-- [ ] Source đã được review, Git working tree sạch và commit được phê duyệt.
-- [ ] SCM URL, developerConnection, branch/tag permissions được xác nhận.
-- [ ] Version đang là development SNAPSHOT; releaseVersion và developmentVersion được chọn có chủ đích.
-- [ ] Không có external SNAPSHOT dependencies không được policy cho phép.
-- [ ] Plugin Maven Release Plugin version được ghim và hiểu hành vi release profiles của phiên bản đó.
-- [ ] JDK, Maven, Compiler/Surefire/Deploy Plugin versions được kiểm soát.
-- [ ] `mvn clean verify` và các quality/security gates bắt buộc PASS.
-- [ ] Artifact repository được cấu hình qua distributionManagement (release hosted/staging URL).
-- [ ] SCM auth và Maven repository auth được tách, không hardcode secrets.
-- [ ] Dry-run đã được xem và không tạo tag/push không chủ đích.
-- [ ] Prepare thật có approval rõ; Git commit/tag/version transitions đúng.
-- [ ] release.properties còn sẵn khi perform cần dùng.
-- [ ] Perform checkout **đúng SCM tag** và build release source.
-- [ ] Perform goals gồm deploy và những kiểm tra/đóng gói cần thiết.
-- [ ] Artifact JAR/POM được publish đúng GAV/repository, không bị skip.
-- [ ] Release repo enforce immutable versions và version policies.
-- [ ] Nếu multi-module, có phương án staging/promotion và partial failure.
-- [ ] Checksums/provenance/tag SHA/CI run ID được ghi nhận.
-- [ ] Consumer resolution từ release repository được kiểm tra khi cần.
-- [ ] Không báo hoàn tất trước khi thực sự xác nhận artifact đã publish.
+- [ ] Source reviewed, Git working tree clean, and commit approved.
+- [ ] SCM URL, `developerConnection`, branch/tag permissions verified.
+- [ ] Current version is development SNAPSHOT; `releaseVersion` and `developmentVersion` intentionally chosen.
+- [ ] No external SNAPSHOT dependencies disallowed by policy.
+- [ ] Maven Release Plugin version pinned and its release profile behavior understood.
+- [ ] JDK, Maven, Compiler/Surefire/Deploy Plugin versions controlled.
+- [ ] `mvn clean verify` and mandatory quality/security gates PASS.
+- [ ] Artifact repository configured via `distributionManagement` (release hosted/staging URL).
+- [ ] SCM auth and Maven repository auth separated, no hardcoded secrets.
+- [ ] Dry-run reviewed and created no unintended tags/pushes.
+- [ ] Real prepare explicitly approved; Git commit/tag/version transitions correct.
+- [ ] `release.properties` available when perform needs it.
+- [ ] Perform checks out **the exact SCM tag** and builds release source.
+- [ ] Perform goals include `deploy` and required checks/packaging.
+- [ ] Artifact JAR/POM published with correct GAV/repository, not skipped.
+- [ ] Release repo enforces immutable versions and version policies.
+- [ ] If multi-module, staging/promotion and partial failure plans exist.
+- [ ] Checksums/provenance/tag SHA/CI run ID recorded.
+- [ ] Consumer resolution from the release repository verified when needed.
+- [ ] Do not announce completion before actually verifying published artifacts.
 
-## 23. Tóm tắt
+## 23. Summary
 
-**`release:prepare` chuẩn bị và đánh dấu phát hành trong SCM:** từ `x-SNAPSHOT` đổi sang version release, chạy validation/test, commit/tag source, rồi chuyển nhánh về next development version.
+**`release:prepare` prepares and marks the release in SCM:** transitions from `x-SNAPSHOT` to the release version, runs validation/tests, commits/tags the source, and switches the branch to the next development version.
 
-**`release:perform` phát hành từ đúng SCM tag:** checkout tag vào workspace riêng, chạy Maven build/deploy goals và publish artifact release JAR/POM tới Maven repository đã cấu hình.
+**`release:perform` publishes from the exact SCM tag:** checks out the tag into a dedicated workspace, runs Maven build/deploy goals, and publishes release JAR/POM artifacts to the configured Maven repository.
 
-Hai bước này là **hai cam kết khác nhau**:
+These two steps represent **two distinct commitments**:
 
-- **Nguồn phát hành được chốt:** tag + release POM + kiểm thử ở prepare.
-- **Artifact đã phát hành thực sự:** build từ tag + deploy + xác minh repository ở perform.
+- **Release source locked:** tag + release POM + tests in prepare.
+- **Artifact actually published:** built from tag + deployed + repository verified in perform.
 
-Không coi SCM tag là artifact, không coi JAR trong `target/` là đã publish, không coi `release:clean` là rollback toàn bộ và không coi `BUILD SUCCESS` là bằng chứng release đã được approval/provenance đầy đủ.
+Do not treat an SCM tag as an artifact, a JAR in `target/` as published, `release:clean` as a full rollback, or `BUILD SUCCESS` as proof of full release approval/provenance.
 
-Trong ví dụ sandbox Java 17, chương trình in chính xác **`RELEASE_LAB: Xin chào, Maven!`**, 3 JUnit tests đi qua lifecycle. Git local bare remote cho phép quan sát release tag mà không đụng source server thật; Maven file repository cho phép quan sát perform publish release mà không upload lên repository doanh nghiệp.
+In the Java 17 sandbox example, the program prints **`RELEASE_LAB: Xin chào, Maven!`** exactly, and 3 JUnit tests run through the lifecycle. A local bare Git remote lets you observe release tags without touching real source servers; a Maven file repository lets you observe perform publishing a release without uploading to corporate repositories.
 
-## 24. Tài liệu tham khảo chính thức
+## 24. Official References
 
 - [Apache Maven Release Plugin — Overview](https://maven.apache.org/maven-release/maven-release-plugin/)
 - [Apache Maven Release Plugin 3.3.1 — Prepare a Release](https://maven.apache.org/maven-release/maven-release-plugin/usage/prepare-release.html)

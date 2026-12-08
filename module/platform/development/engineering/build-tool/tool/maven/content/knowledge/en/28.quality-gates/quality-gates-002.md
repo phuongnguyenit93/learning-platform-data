@@ -1,48 +1,48 @@
-# Kiểm tra phiên bản Maven, Java và các yêu cầu môi trường
+# Checking Maven Version, Java, and Environment Requirements
 
-## 1. Vấn đề: cùng source nhưng build khác nhau
+## 1. The Problem: Same Source, Different Build Results
 
-Một dự án Java có thể build thành công ở laptop nhưng thất bại trên CI không phải vì mã nguồn sai. Những nguyên nhân thường gặp gồm Maven quá cũ, Java chạy Maven không phù hợp, compiler JDK thiếu hoặc chọn nhầm, profile bắt buộc chưa bật, biến môi trường bị thiếu, file cấu hình không tồn tại, proxy/repository không truy cập được, hoặc service integration test chưa sẵn sàng.
+A Java project may build cleanly on a laptop yet fail on CI not because the source code is wrong. Common causes include Maven being too old, the wrong Java runtime launching Maven, a missing or misselected compiler JDK, a required profile not being activated, a missing environment variable, a missing configuration file, an unreachable proxy/repository, or an integration test service not yet being ready.
 
-Một **cổng chất lượng môi trường (environment quality gate)** là tập các điều kiện bắt buộc phải đạt trước khi build được coi là hợp lệ. Nó cần trả lỗi rõ, sớm và làm process Maven có exit code khác 0 khi không đạt.
+An **environment quality gate** is a set of mandatory conditions that must be satisfied before a build is considered valid. It must report clear errors early and cause the Maven process to exit with a non-zero exit code when unmet.
 
-Trong bài này, điều kiện ví dụ là:
+In this lesson, the example conditions are:
 
-- Maven **3.9.x** (từ 3.9.0 đến trước 4.0.0).
-- JVM chạy Maven phải là **Java 17 hoặc mới hơn**.
-- Source Java được biên dịch với `--release 17`.
-- Khi bật profile `ci-gates`: phải có biến `DEMO_CI_READY=yes`, Maven property `deploy.target` bằng `test` hoặc `staging`, và file `ci/quality-gate.txt`.
-- Unit tests JUnit Jupiter phải thực sự được chạy và pass.
-- Không dùng skip flags hay chính sách reactor che lỗi để khiến CI xanh giả.
+- Maven **3.9.x** (from 3.9.0 up to, but excluding, 4.0.0).
+- The JVM running Maven must be **Java 17 or newer**.
+- Java source is compiled with `--release 17`.
+- When the `ci-gates` profile is enabled: environment variable `DEMO_CI_READY=yes`, Maven property `deploy.target` equal to `test` or `staging`, and file `ci/quality-gate.txt` must all be present.
+- JUnit Jupiter unit tests must actually run and pass.
+- No skip flags or reactor policies that mask failures to make CI falsely green.
 
-Công cụ trọng tâm là **Maven Enforcer Plugin 3.6.3**. Các ví dụ còn dùng Maven Compiler Plugin 3.14.1, Surefire 3.5.4, JAR Plugin 3.4.2 và JUnit Jupiter 5.11.4. Đây là các version được ghim để học tập và tái hiện, không phải cam kết chúng luôn mới nhất.
+The central tool is **Maven Enforcer Plugin 3.6.3**. The examples also use Maven Compiler Plugin 3.14.1, Surefire 3.5.4, JAR Plugin 3.4.2, and JUnit Jupiter 5.11.4. These versions are pinned for learning and reproducibility, not promised to remain the latest indefinitely.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài, bạn sẽ biết kiểm tra Maven/Java từ terminal, phân biệt JVM chạy Maven với JDK compiler và target bytecode, dùng Enforcer rules cho Maven/Java/env/property/file, cấu hình profile CI, viết POM/Java/JUnit runnable, chẩn đoán lỗi validate/compile/test, kiểm tra exit code Bash/PowerShell/CMD, sử dụng Maven Wrapper/Toolchains đúng vai trò và triển khai gates trong reactor nhiều module.
+After this lesson, you will know how to check Maven/Java from the terminal, distinguish the JVM running Maven from the compiler JDK and target bytecode, apply Enforcer rules for Maven/Java/env/property/file checks, configure a CI profile, write runnable POM/Java/JUnit code, diagnose validate/compile/test failures, inspect exit codes in Bash/PowerShell/CMD, use Maven Wrapper and Toolchains in their proper roles, and implement gates across a multi-module reactor.
 
 ---
 
-## 2. Tách riêng những thành phần dễ nhầm
+## 2. Separating Easily Confused Components
 
-| Lớp | Kiểm tra | Cách xác minh |
+| Layer | Check | How to Verify |
 | --- | --- | --- |
-| Maven runtime | Maven phiên bản nào được khởi động? | `mvn -version` |
-| JVM chạy Maven | Java version của chính tiến trình Maven | Dòng Java trong `mvn -version`; `requireJavaVersion` |
-| JDK compiler | Compiler có thật và hỗ trợ Java17? | `javac -version`, Compiler Plugin, Toolchains |
-| Bytecode/API target | Build tạo classes theo mức release nào? | `maven.compiler.release`; kiểm tra bytecode nếu cần |
-| Test JVM | Unit tests đang chạy Java nào? | Surefire/JUnit và test `Runtime.version()` |
+| Maven runtime | Which Maven version is launched? | `mvn -version` |
+| JVM running Maven | Java version of the Maven process itself | Java line in `mvn -version`; `requireJavaVersion` |
+| JDK compiler | Does a compiler exist and support Java 17? | `javac -version`, Compiler Plugin, Toolchains |
+| Bytecode/API target | Which release level do compiled classes target? | `maven.compiler.release`; inspect bytecode if needed |
+| Test JVM | Which Java runs the unit tests? | Surefire/JUnit and a `Runtime.version()` test |
 | OS/CPU | Linux, Windows, macOS, x64, ARM64? | `mvn -version`, CI runner, `requireOS` |
-| Maven property | Một giá trị cấu hình có được cung cấp và hợp lệ? | `requireProperty` |
-| Environment variable | Một biến có tồn tại và match regex? | `requireEnvironmentVariable` |
-| File bắt buộc | File có ở đúng đường dẫn trước build? | `requireFilesExist` |
-| External service | DB, API, registry có sẵn sàng? | Health/smoke/integration test |
-| Network/credentials | Repository, proxy, TLS, token đúng? | Resolution/connection checks |
-| Tài nguyên hệ thống | Disk, RAM, permissions đủ không? | CI/OS preflight riêng |
+| Maven property | Is a configuration value supplied and valid? | `requireProperty` |
+| Environment variable | Does a variable exist and match regex? | `requireEnvironmentVariable` |
+| Required file | Is a file at the expected path before build? | `requireFilesExist` |
+| External service | Are DB, API, or registry ready? | Health/smoke/integration tests |
+| Network/credentials | Are repository, proxy, TLS, and token valid? | Resolution/connection checks |
+| System resources | Are disk, RAM, and permissions sufficient? | Separate CI/OS preflight |
 
-**Maven Enforcer không tự kiểm tra mọi thứ trong bảng.** Nó giúp diễn tả các rules có sẵn. Những điều kiện vận hành như database connect được hoặc credentials còn hiệu lực phải xác minh thêm.
+**Maven Enforcer does not automatically verify everything in this table.** It expresses built-in rules. Operational conditions like database connectivity or valid credentials must be verified separately.
 
-### 2.1. Ba thông tin Java khác nhau
+### 2.1. Three Different Java Checks
 
 ~~~bash
 mvn -version
@@ -50,9 +50,9 @@ java -version
 javac -version
 ~~~
 
-`mvn -version` cho biết Java runtime Maven đang dùng. `java -version` cho biết Java launcher trên PATH, có thể khác Java được chọn bởi `JAVA_HOME`/IDE Maven runner. `javac -version` cho biết compiler trên PATH, có thể khác compiler được Toolchains hoặc Compiler Plugin chọn.
+`mvn -version` reports the Java runtime Maven is currently using. `java -version` shows the Java launcher on `PATH`, which may differ from the Java chosen by `JAVA_HOME` or an IDE Maven runner. `javac -version` shows the compiler on `PATH`, which may differ from the compiler chosen by Toolchains or the Compiler Plugin.
 
-Ví dụ logic:
+Logical example:
 
 ~~~text
 Maven process:  Java 21
@@ -60,23 +60,23 @@ PATH javac:     Java 17
 Compiler target: --release 17
 ~~~
 
-Đây không nhất thiết là cấu hình sai. JVM chạy Maven, compiler JDK và target release là ba khái niệm độc lập.
+This is not necessarily a misconfiguration. The JVM running Maven, the compiler JDK, and the target release are three independent concepts.
 
-### 2.2. Source target không tự chọn JDK
+### 2.2. Source Target Does Not Select the JDK
 
-Trong POM:
+In the POM:
 
 ~~~xml
 <maven.compiler.release>17</maven.compiler.release>
 ~~~
 
-yêu cầu compiler sử dụng release17 khi hỗ trợ. Nó không tải JDK17, không bảo đảm Maven chạy trên JDK17 và không xác nhận production runtime đang dùng Java17. Nếu compiler quá cũ, compile có thể báo `release version 17 not supported`.
+instructs the compiler to use release 17 when supported. It does not download JDK 17, does not ensure Maven runs on JDK 17, and does not confirm that production runs Java 17. If the compiler is too old, compilation may fail with `release version 17 not supported`.
 
 ---
 
-## 3. Đặt cổng kiểm tra ở phase validate
+## 3. Placing the Gate in the `validate` Phase
 
-Thứ tự mặc định của Maven lifecycle được rút gọn:
+Abbreviated default Maven lifecycle order:
 
 ~~~text
 validate
@@ -103,7 +103,7 @@ install
 deploy
 ~~~
 
-Khi bind `enforcer:enforce` vào `validate`, yêu cầu tool/environment được kiểm tra **trước compile/test/package**. Đây là cách fail sớm, giúp developer nhận thông báo đúng nguyên nhân.
+When binding `enforcer:enforce` to `validate`, tool/environment requirements are checked **before compile/test/package**. This is fail-fast behavior, giving developers clear root-cause messages early.
 
 Snippet:
 
@@ -134,13 +134,13 @@ Snippet:
 </plugin>
 ~~~
 
-Đây là **trích đoạn plugin**, chưa phải POM độc lập. Goal `enforcer:enforce` thực thi các rules trong cấu hình; chỉ gọi `mvn validate` mà không bind goal thì phase này không tự đoán các điều kiện.
+This is a **plugin snippet**, not a standalone POM. The `enforcer:enforce` goal runs the rules in its configuration; merely invoking `mvn validate` without binding the goal will not guess or check these conditions automatically.
 
-Vẫn cần lưu ý: Maven có thể phải tải Enforcer Plugin hoặc dependencies từ repository trước khi rule chạy. “Fail early” không có nghĩa hệ thống không thực hiện bất kỳ network access nào.
+Keep in mind: Maven may still need to download the Enforcer Plugin or dependencies from a repository before the rules execute. "Fail early" does not mean zero network access occurs beforehand.
 
 ---
 
-## 4. Rule requireMavenVersion
+## 4. The `requireMavenVersion` Rule
 
 ~~~xml
 <requireMavenVersion>
@@ -149,26 +149,26 @@ Vẫn cần lưu ý: Maven có thể phải tải Enforcer Plugin hoặc depende
 </requireMavenVersion>
 ~~~
 
-Ý nghĩa version range:
+Version range meanings:
 
-| Range | Điều kiện |
+| Range | Condition |
 | --- | --- |
-| `[3.9.0,4.0.0)` | Từ 3.9.0 (bao gồm) đến trước 4.0.0 |
-| `[3.9.0,)` | Tối thiểu 3.9.0 |
-| `[3.9.6]` | Chỉ 3.9.6 |
-| `(,4.0.0)` | Thấp hơn 4.0.0 |
+| `[3.9.0,4.0.0)` | From 3.9.0 (inclusive) up to before 4.0.0 |
+| `[3.9.0,)` | Minimum 3.9.0 |
+| `[3.9.6]` | Only 3.9.6 |
+| `(,4.0.0)` | Lower than 4.0.0 |
 
-`[`/`]` gồm biên, `(`/`)` loại biên. Enforcer có quy ước riêng khi chỉ ghi một version, thường hiểu là tối thiểu; dùng range có ngoặc rõ sẽ dễ review hơn.
+`[`/`]` are inclusive bounds; `(`/`)` are exclusive bounds. Enforcer has its own convention when a single bare version is specified, generally treating it as a minimum; using explicit bracketed ranges is easier to review.
 
-Mẫu khóa Maven 3.9.x, **không có nghĩa Maven 4 vĩnh viễn không phù hợp**. Khi đội ngũ đã thử nghiệm Maven 4, có thể nới range theo chính sách thật.
+This example locks Maven 3.9.x, **which does not mean Maven 4 is permanently unsuitable**. Once the team tests Maven 4, the range can be expanded per real policy.
 
-### 4.1. Enforcer khác prerequisites
+### 4.1. Enforcer Differs from `prerequisites`
 
-POM có thể chứa `<prerequisites><maven>...` nhưng trường này không nên được coi là quality gate tổng quát cho library/application Maven projects. Dùng Enforcer để kiểm tra version và các điều kiện môi trường khác một cách tường minh.
+A POM can contain `<prerequisites><maven>...`, but that element should not be treated as a general quality gate for library/application Maven projects. Use Enforcer to check Maven versions and other environmental requirements explicitly.
 
 ---
 
-## 5. Rule requireJavaVersion
+## 5. The `requireJavaVersion` Rule
 
 ~~~xml
 <requireJavaVersion>
@@ -177,15 +177,15 @@ POM có thể chứa `<prerequisites><maven>...` nhưng trường này không n�
 </requireJavaVersion>
 ~~~
 
-Rule kiểm tra **Java VM chạy Maven**, không kiểm JDK mới nhất đã cài trên host hoặc compiler toolchain được chọn riêng.
+This rule checks the **Java VM running Maven**, not the newest JDK installed on the host or a compiler toolchain selected separately.
 
-| Maven JVM | Với `[17,)` |
+| Maven JVM | With `[17,)` |
 | --- | --- |
 | Java 11 | FAIL |
 | Java 17 | PASS |
 | Java 21 | PASS |
 
-Muốn bắt buộc Maven JVM đúng dòng 17, dùng:
+To require the Maven JVM to stay strictly within the 17 family, use:
 
 ~~~xml
 <requireJavaVersion>
@@ -193,26 +193,26 @@ Muốn bắt buộc Maven JVM đúng dòng 17, dùng:
 </requireJavaVersion>
 ~~~
 
-Dòng này loại Maven chạy trên JDK21, dù JDK21 có thể biên dịch Java17-compatible code với `--release 17`. Vì vậy phải chọn range dựa trên yêu cầu thực tế, không khóa cứng vì suy đoán.
+This rejects Maven running on JDK 21, even though JDK 21 can compile Java 17-compatible code with `--release 17`. Therefore, choose the range based on actual requirements rather than guessing.
 
-### 5.1. Java version không chứng minh có javac
+### 5.1. Java Version Does Not Prove `javac` Exists
 
-Có môi trường Java runtime 17 nhưng không có compiler tool `javac`. Rule Java version có thể pass dù build source sẽ fail ở Compiler Plugin. Để kiểm tra, dùng:
+A Java 17 runtime environment may lack the `javac` compiler tool. The Java version rule can pass even though building source will fail at the Compiler Plugin. To verify, run:
 
 ~~~bash
 javac -version
 mvn clean compile
 ~~~
 
-Với Toolchains, compiler được plugin chọn có thể không trùng `javac` trong terminal; khi đó cần xem toolchain logs/configuration.
+With Toolchains, the compiler selected by the plugin may differ from `javac` in the terminal; inspect toolchain logs and configuration in that case.
 
-### 5.2. Java version normalization
+### 5.2. Java Version Normalization
 
-Enforcer rule chuẩn hóa một số chuỗi Java version trước khi so sánh. Khi gặp vendor build string khác thường, xem documentation của `requireJavaVersion` và JVM của `mvn -version`. Không viết script tự so sánh lexicographic chuỗi `17.0.10` với `17.0.9`.
+The Enforcer rule normalizes certain Java version strings before comparison. When encountering unusual vendor build strings, consult the `requireJavaVersion` documentation and check the JVM printed by `mvn -version`. Do not write custom scripts doing lexicographic string comparisons between `17.0.10` and `17.0.9`.
 
 ---
 
-## 6. Rule requireEnvironmentVariable
+## 6. The `requireEnvironmentVariable` Rule
 
 ~~~xml
 <requireEnvironmentVariable>
@@ -222,15 +222,15 @@ Enforcer rule chuẩn hóa một số chuỗi Java version trước khi so sánh
 </requireEnvironmentVariable>
 ~~~
 
-Kiểm tra env var tồn tại và toàn bộ giá trị match regex `yes`. Một biến `DEMO_CI_READY=no` sẽ FAIL, dù đã được set.
+Checks that the environment variable exists and its full value matches the regex `yes`. Setting `DEMO_CI_READY=no` will FAIL, even though the variable is defined.
 
-Đây là **marker ví dụ không chứa secret**. Việc biến tồn tại không chứng minh container đã start, database healthy hay tài khoản cloud hợp lệ.
+This is an **illustrative marker containing no secrets**. The variable's existence does not prove a container has started, a database is healthy, or a cloud account is valid.
 
-Nếu project cần thông tin nhạy cảm, dùng CI secret manager và tránh in token ra terminal/log. Không yêu cầu người dùng lưu secret trong POM hoặc README.
+If a project needs sensitive credentials, use a CI secret manager and avoid printing tokens to terminal/logs. Never instruct users to store secrets in POMs or READMEs.
 
 ---
 
-## 7. Rule requireProperty
+## 7. The `requireProperty` Rule
 
 ~~~xml
 <requireProperty>
@@ -240,21 +240,21 @@ Nếu project cần thông tin nhạy cảm, dùng CI secret manager và tránh 
 </requireProperty>
 ~~~
 
-Rule yêu cầu Maven property `deploy.target` bằng `test` hoặc `staging`. Có thể truyền:
+This rule requires Maven property `deploy.target` to equal `test` or `staging`. It can be passed as:
 
 ~~~bash
 mvn "-Ddeploy.target=test" validate
 ~~~
 
-Lưu ý property có thể đến từ CLI, POM, parent, profile hoặc Maven property resolution. `requireProperty` **không xác minh** người vận hành đã tự gõ một command-line option; nó kiểm resolved value.
+Note that properties can come from the CLI, POM, parent, profiles, or Maven property resolution. `requireProperty` **does not verify** that an operator explicitly typed a CLI flag; it validates the resolved value.
 
-Tên `deploy.target` không tự kích hoạt deploy. Lệnh `mvn verify` không publish artifact chỉ vì property có chữ `deploy`.
+The name `deploy.target` does not trigger deployment by itself. `mvn verify` does not publish artifacts merely because a property contains the word `deploy`.
 
 ---
 
-## 8. Rule requireFilesExist và requireOS
+## 8. The `requireFilesExist` and `requireOS` Rules
 
-### 8.1. Kiểm tra file bắt buộc
+### 8.1. Checking Required Files
 
 ~~~xml
 <requireFilesExist>
@@ -265,11 +265,11 @@ Tên `deploy.target` không tự kích hoạt deploy. Lệnh `mvn verify` không
 </requireFilesExist>
 ~~~
 
-File phải tồn tại khi rule chạy. Nếu rule ở `validate`, không chọn file chỉ được tạo ở phase `package`. Rule không parse file, không xác minh checksum, không kiểm database/service readiness.
+The file must exist when the rule runs. If the rule runs in `validate`, do not check a file that is only created in the `package` phase. The rule does not parse the file, verify checksums, or check database/service readiness.
 
-### 8.2. Kiểm tra hệ điều hành
+### 8.2. Checking the Operating System
 
-Trong project có native tool chỉ chạy Unix có thể dùng:
+In a project with native tools that only run on Unix, you can use:
 
 ~~~xml
 <requireOS>
@@ -277,15 +277,15 @@ Trong project có native tool chỉ chạy Unix có thể dùng:
 </requireOS>
 ~~~
 
-Rule `requireOS` hỗ trợ các lựa chọn `family`, `name`, `arch`, `version`. Đây là **snippet minh họa**, không đưa vào POM runnable vì project Java demo hoạt động trên cả Windows, macOS và Linux.
+`requireOS` supports `family`, `name`, `arch`, and `version`. This is an **illustrative snippet**, excluded from the runnable POM because the demo Java project works across Windows, macOS, and Linux.
 
-Không thêm OS gate quá hẹp nếu thư viện Java portable. Cần phân biệt hệ điều hành của developer với hệ điều hành của CI và runtime production.
+Do not add overly narrow OS gates to portable Java libraries. Distinguish the developer's OS from the CI OS and production runtime OS.
 
 ---
 
-## 9. Dự án Java17/JUnit5 hoàn chỉnh
+## 9. Complete Java 17 / JUnit 5 Project
 
-Tạo cấu trúc:
+Create the structure:
 
 ~~~text
 environment-gate-demo/
@@ -297,12 +297,12 @@ environment-gate-demo/
     └── test/java/vn/example/gates/EnvironmentAppTest.java
 ~~~
 
-Có **4 file** phải tạo. Dự án sử dụng hai tầng gate:
+There are **4 files** to create. The project uses a two-tier gate:
 
-1. **Baseline:** luôn kiểm tra Maven/Java version rồi compile và unit test.
-2. **CI profile:** khi bật `-Pci-gates`, kiểm thêm env var/property/file marker ở `validate`.
+1. **Baseline:** always checks Maven/Java versions, then compiles and runs unit tests.
+2. **CI profile:** when `-Pci-gates` is active, additionally checks env var/property/marker file in `validate`.
 
-### 9.1. pom.xml đầy đủ
+### 9.1. Complete `pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -432,9 +432,9 @@ Có **4 file** phải tạo. Dự án sử dụng hai tầng gate:
 </project>
 ~~~
 
-Đây là **POM hoàn chỉnh**, không phải trích đoạn. Khi profile `ci-gates` được bật, hai executions của cùng Enforcer Plugin có ID khác nhau nên cùng tham gia phase validate. Có thể xem `mvn help:effective-pom -Pci-gates` để kiểm tra cấu hình cuối sau Maven profile merge.
+This is a **complete POM**, not a snippet. When the `ci-gates` profile is enabled, the two executions of the same Enforcer Plugin have distinct IDs so both participate in the `validate` phase. Run `mvn help:effective-pom -Pci-gates` to inspect the final configuration after Maven profile merging.
 
-### 9.2. EnvironmentApp.java
+### 9.2. `EnvironmentApp.java`
 
 File `src/main/java/vn/example/gates/EnvironmentApp.java`:
 
@@ -455,15 +455,15 @@ public final class EnvironmentApp {
 }
 ~~~
 
-`main` in chính xác:
+`main` prints exactly:
 
 ~~~text
 ENVIRONMENT READY
 ~~~
 
-Dòng này là **stdout của chương trình khi gọi Java**, không phải stdout tự sinh trong `mvn verify`.
+This line is **the program's stdout when invoked with Java**, not output generated automatically during `mvn verify`.
 
-### 9.3. EnvironmentAppTest.java
+### 9.3. `EnvironmentAppTest.java`
 
 File `src/test/java/vn/example/gates/EnvironmentAppTest.java`:
 
@@ -491,25 +491,25 @@ class EnvironmentAppTest {
 }
 ~~~
 
-Surefire 3.5.4 có thể khám phá JUnit Jupiter tests qua tên `EnvironmentAppTest`. Kỳ vọng **2 tests PASS**, 0 failures/errors khi JVM test từ Java17 trở lên.
+Surefire 3.5.4 discovers JUnit Jupiter tests via the `EnvironmentAppTest` name. Expect **2 tests PASS**, 0 failures/errors when the test JVM is Java 17 or newer.
 
-Test thứ hai kiểm tra **test JVM**, không nhất thiết cùng JVM chạy Maven nếu project sau này cấu hình Surefire fork/Toolchains khác.
+The second test checks the **test JVM**, which does not necessarily match the JVM running Maven if the project later configures a different Surefire fork/Toolchain.
 
-### 9.4. File quality-gate.txt
+### 9.4. `quality-gate.txt` File
 
-File `ci/quality-gate.txt` chứa một dòng:
+File `ci/quality-gate.txt` contains a single line:
 
 ~~~text
 CI_PREREQUISITES_CONFIRMED
 ~~~
 
-Đây chỉ là file marker để thử rule `requireFilesExist`. Rule chứng minh file tồn tại, **không** chứng minh nội dung đúng, credentials hợp lệ hay external system ready.
+This is purely a marker file to exercise `requireFilesExist`. The rule proves the file exists, **not** that its content is correct, credentials are valid, or external systems are ready.
 
 ---
 
-## 10. Chạy baseline và xác nhận output
+## 10. Running the Baseline and Verifying Output
 
-Tại root của `environment-gate-demo`:
+From the root of `environment-gate-demo`:
 
 ~~~bash
 mvn -version
@@ -517,66 +517,66 @@ javac -version
 mvn clean verify
 ~~~
 
-Nếu Maven3.9.x, JDK17+ và dependencies/plugins khả dụng, quá trình dự kiến:
+If Maven 3.9.x, JDK 17+, and dependencies/plugins are available, the expected flow is:
 
 ~~~text
 validate  -> Enforcer Maven/Java checks PASS
 compile   -> Compiler Plugin --release 17
-test      -> Surefire chạy 2 JUnit tests PASS
-package   -> tạo environment-gate-demo-1.0.0.jar
+test      -> Surefire runs 2 JUnit tests PASS
+package   -> creates environment-gate-demo-1.0.0.jar
 verify    -> BUILD SUCCESS
 ~~~
 
-Đây là tóm tắt, không phải log Maven nguyên văn. Sau build:
+This is a summary, not verbatim Maven logs. After building:
 
 ~~~bash
 java -cp target/classes vn.example.gates.EnvironmentApp
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 ENVIRONMENT READY
 ~~~
 
-Với Maven JAR Plugin đã khai `Main-Class`:
+Since Maven JAR Plugin declares `Main-Class`:
 
 ~~~bash
 java -jar target/environment-gate-demo-1.0.0.jar
 ~~~
 
-Cũng in chính xác `ENVIRONMENT READY`. Ví dụ không có dependency runtime ngoài JDK, nên binary JAR có thể chạy riêng.
+Also prints exactly `ENVIRONMENT READY`. The example has no runtime dependencies outside the JDK, so the binary JAR runs standalone.
 
-**Lưu ý:** `mvn validate` chỉ kiểm tra version rules (khi profile CI chưa bật), **không compile hoặc chạy JUnit**. Một validate pass không phải bằng chứng release đã sẵn sàng.
+**Note:** `mvn validate` only checks version rules (when the CI profile is off); it **does not compile or run JUnit**. A `validate` pass is not proof of release readiness.
 
 ---
 
-## 11. Bật profile CI trên Bash/Linux/macOS
+## 11. Enabling the CI Profile on Bash/Linux/macOS
 
 ~~~bash
 DEMO_CI_READY=yes mvn -Pci-gates "-Ddeploy.target=test" clean verify
 ~~~
 
-Lệnh đáp ứng:
+This command satisfies:
 
-- `requireEnvironmentVariable`: có `DEMO_CI_READY=yes`.
-- `requireProperty`: `deploy.target=test` match regex.
-- `requireFilesExist`: file `ci/quality-gate.txt` đã có.
-- `requireMavenVersion` và `requireJavaVersion`: vẫn phải đạt.
-- Java compiler/tests: chạy sau validate nếu rules pass.
+- `requireEnvironmentVariable`: `DEMO_CI_READY=yes` is set.
+- `requireProperty`: `deploy.target=test` matches the regex.
+- `requireFilesExist`: `ci/quality-gate.txt` exists.
+- `requireMavenVersion` and `requireJavaVersion`: must still pass.
+- Java compiler/tests: run after `validate` once rules pass.
 
-Có thể dùng `staging`:
+You can also use `staging`:
 
 ~~~bash
 export DEMO_CI_READY=yes
 mvn -Pci-gates "-Ddeploy.target=staging" clean verify
 ~~~
 
-Kỳ vọng cả hai Enforcer executions pass, rồi 2 JUnit tests pass; Maven exit code `0`.
+Expect both Enforcer executions to pass, followed by 2 passing JUnit tests; Maven exit code `0`.
 
 ---
 
-## 12. Bật profile CI trên PowerShell và CMD
+## 12. Enabling the CI Profile on PowerShell and CMD
 
 ### PowerShell
 
@@ -587,7 +587,7 @@ $code = $LASTEXITCODE
 Write-Output "exit_code=$code"
 ~~~
 
-Khi build pass, stdout của lệnh cuối:
+When the build passes, stdout of the final line is:
 
 ~~~text
 exit_code=0
@@ -601,25 +601,25 @@ mvn -Pci-gates "-Ddeploy.target=test" clean verify
 echo exit_code=%ERRORLEVEL%
 ~~~
 
-Kết quả build pass:
+When the build passes:
 
 ~~~text
 exit_code=0
 ~~~
 
-Cú pháp đặt biến môi trường giữa Bash, PowerShell và CMD không giống nhau. Biến được set ở một terminal **không tự xuất hiện** ở IDE Maven runner hoặc process CI khác nếu chúng không kế thừa environment ấy.
+Syntax for setting environment variables differs across Bash, PowerShell, and CMD. Variables set in one terminal **do not automatically carry over** into an IDE Maven runner or another CI process unless it inherits that environment.
 
 ---
 
-## 13. Thử failure: sai biến môi trường
+## 13. Testing Failure: Wrong Environment Variable
 
 ~~~bash
 DEMO_CI_READY=no mvn -Pci-gates "-Ddeploy.target=test" clean verify
 ~~~
 
-Rule yêu cầu regex `yes`, nên build **FAIL tại validate**. Process Maven thông thường trả mã thoát **nonzero**. Compiler và Surefire **chưa chạy trong invocation đó**; không được ghi “2 tests PASS”.
+The rule requires regex `yes`, so the build **FAILs at validate**. Maven normally returns a **nonzero** exit code. Compiler and Surefire **did not run in that invocation**; do not report "2 tests PASS."
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:DEMO_CI_READY = "no"
@@ -627,59 +627,59 @@ mvn -Pci-gates "-Ddeploy.target=test" clean verify
 $LASTEXITCODE
 ~~~
 
-Mong đợi giá trị nonzero. Khôi phục `yes` trước khi thực hành bước khác.
+Expect a nonzero value. Restore `yes` before trying other steps.
 
 ---
 
-## 14. Thử failure: property thiếu hoặc sai
+## 14. Testing Failure: Missing or Wrong Property
 
-Sai giá trị:
+Wrong value:
 
 ~~~bash
 DEMO_CI_READY=yes mvn -Pci-gates "-Ddeploy.target=production" clean verify
 ~~~
 
-`requireProperty` cho phép `test` hoặc `staging`, vì vậy `production` không match. Build fail. Tên property không tự deploy chương trình: `mvn verify` không phải `mvn deploy`.
+`requireProperty` only permits `test` or `staging`, so `production` fails to match. The build fails. The property name does not deploy the app on its own: `mvn verify` is not `mvn deploy`.
 
-Thiếu property:
+Missing property:
 
 ~~~bash
 DEMO_CI_READY=yes mvn -Pci-gates clean verify
 ~~~
 
-Vì POM không khai mặc định `deploy.target`, rule cũng fail. Trong project thật, property có thể đến từ parent/profile/settings; hãy kiểm tra **effective POM** thay vì suy đoán chỉ CLI quyết định.
+Because the POM defines no default `deploy.target`, the rule also fails. In real projects, a property might come from a parent, profile, or settings file; inspect the **effective POM** instead of assuming only the CLI sets it.
 
 ---
 
-## 15. Thử failure: thiếu file marker
+## 15. Testing Failure: Missing Marker File
 
-Trong một **bản sao project**, tạm đổi tên `ci/quality-gate.txt`, rồi bật profile CI. `requireFilesExist` tìm đúng đường dẫn `${project.basedir}/ci/quality-gate.txt`; khi thiếu, build fail ở validate.
+In a **copy of the project**, temporarily rename `ci/quality-gate.txt`, then enable the CI profile. `requireFilesExist` looks for `${project.basedir}/ci/quality-gate.txt`; when missing, the build fails at `validate`.
 
-Đổi file về tên cũ sau thử nghiệm. Không xóa project/CI files thật để tạo failure. Một file rỗng vẫn có thể pass existence check; nếu yêu cầu nội dung/schema/checksum phải có **rule hoặc test khác**.
+Restore the file name after testing. Never delete real project/CI files just to induce a failure. An empty file can still pass an existence check; if contents, schemas, or checksums must be validated, add **another rule or test**.
 
 ---
 
-## 16. Thử Maven/Java version mismatch
+## 16. Testing Maven/Java Version Mismatches
 
-Với hai ranges trong POM:
+With the two ranges in the POM:
 
-| Maven | JVM của Maven | Kỳ vọng |
+| Maven | Maven JVM | Expected Result |
 | --- | --- | --- |
-| 3.9.x | Java17 | PASS version rules |
-| 3.9.x | Java21 | PASS version rules |
-| 3.8.x | Java17 | FAIL requireMavenVersion |
-| 4.x | Java17 | FAIL requireMavenVersion |
-| 3.9.x | Java11 | FAIL requireJavaVersion |
+| 3.9.x | Java 17 | PASS version rules |
+| 3.9.x | Java 21 | PASS version rules |
+| 3.8.x | Java 17 | FAIL `requireMavenVersion` |
+| 4.x | Java 17 | FAIL `requireMavenVersion` |
+| 3.9.x | Java 11 | FAIL `requireJavaVersion` |
 
-Bảng giả định Enforcer Plugin đã được resolve và có thể khởi động. Nếu plugin hoặc launcher không tương thích môi trường cũ, lỗi có thể xuất hiện **trước** khi rule trả thông báo range mismatch.
+This table assumes the Enforcer Plugin has been resolved and can start. If the plugin or launcher is incompatible with an older environment, an error may occur **before** the rule returns a range mismatch message.
 
-Để điều tra, chạy `mvn -version` từ cùng terminal/process với command build. Đừng tự hạ JDK thật chỉ để thử trong môi trường production; dùng sandbox/container khi được phép.
+To investigate, run `mvn -version` from the exact same terminal/process as the build command. Do not downgrade a real JDK in a production environment just to test; use a sandbox or container where permitted.
 
 ---
 
-## 17. Maven Wrapper giúp nhất quán Maven, không tự cấp JDK
+## 17. Maven Wrapper Standardizes Maven, Not the JDK
 
-Một project có Maven Wrapper thường có:
+A project with Maven Wrapper typically includes:
 
 ~~~text
 mvnw
@@ -687,7 +687,7 @@ mvnw.cmd
 .mvn/wrapper/maven-wrapper.properties
 ~~~
 
-Khi dự án đã tích hợp wrapper:
+When a project already includes the wrapper:
 
 ~~~bash
 ./mvnw -version
@@ -701,49 +701,49 @@ mvnw.cmd -version
 mvnw.cmd clean verify
 ~~~
 
-Wrapper giúp chọn Maven distribution theo cấu hình repository, giảm sai lệch version giữa developers và CI. Nhưng wrapper **không tự cài JDK** và lần đầu có thể cần network để tải Maven distribution. Enforcer vẫn có tác dụng ngăn một người dùng `mvn` trực tiếp với version không được hỗ trợ.
+The wrapper selects the Maven distribution configured by the repository, reducing version drift between developers and CI. However, the wrapper **does not install a JDK** and may need network access on first run to download the Maven distribution. Enforcer remains useful for preventing someone from invoking `mvn` directly with an unsupported version.
 
-**Bốn file của project runnable không bao gồm Maven Wrapper.** Các lệnh trên chỉ chạy sau khi bạn thêm wrapper theo tài liệu riêng, không phải bước bắt buộc để hoàn thành demo.
+**The four files of the runnable project do not include Maven Wrapper.** The commands above only work after you add the wrapper per separate documentation, and are not required to complete the demo.
 
 ---
 
-## 18. Maven Toolchains và kiểm tra JDK thực thi
+## 18. Maven Toolchains and Verifying the Execution JDK
 
-Maven Toolchains Plugin hỗ trợ chọn một JDK/tool dùng bởi các plugin **toolchain-aware**, độc lập với JVM đang chạy Maven. Chẳng hạn:
+The Maven Toolchains Plugin allows **toolchain-aware** plugins to select a JDK/tool independently of the JVM running Maven. For instance:
 
 ~~~text
-JVM chạy Maven: Java21
-JDK Compiler:   Java17
-Bytecode target: Java17
-Test JVM:       tùy Surefire/Toolchain configuration
+JVM running Maven: Java 21
+Compiler JDK:      Java 17
+Bytecode target:   Java 17
+Test JVM:          depends on Surefire/Toolchain configuration
 ~~~
 
-Enforcer `requireJavaVersion [17,)` kiểm tra Java21 của Maven và PASS, **không tự chứng minh compiler phải JDK17**. Cần đọc Toolchains/Compiler logs và kiểm tra JDK được chọn.
+Enforcer `requireJavaVersion [17,)` checks Maven's Java 21 and PASSes; it **does not by itself prove the compiler must be JDK 17**. Read Toolchains/Compiler logs and inspect which JDK was selected.
 
-Maven Toolchains Plugin 3.2.0 giới thiệu JDK discovery, với các goals như:
+Maven Toolchains Plugin 3.2.0 introduced JDK discovery, with goals such as:
 
 ~~~text
 toolchains:select-jdk-toolchain
 toolchains:display-discovered-jdk-toolchains
 ~~~
 
-Cơ chế truyền thống `~/.m2/toolchains.xml` vẫn có. Chỉ cấu hình toolchain khi thật sự cần tách JVM Maven và JDK build; không nhầm “maven.compiler.release=17” với “đã tìm đúng JDK17”.
+The traditional `~/.m2/toolchains.xml` mechanism remains available. Only configure toolchains when you genuinely need to decouple the Maven JVM from the build JDK; do not confuse `maven.compiler.release=17` with "JDK 17 has been located."
 
 ---
 
-## 19. Các điều kiện không thể được xác nhận chỉ bằng Enforcer rules
+## 19. Conditions That Cannot Be Verified by Enforcer Rules Alone
 
-Dù Maven/Java/env/property/file checks pass, build vẫn có thể lỗi vì:
+Even when Maven/Java/env/property/file checks pass, a build can still fail because:
 
-- Maven repository/mirror/proxy/DNS/TLS không truy cập được.
-- Credentials không hợp lệ, bị thu hồi hoặc thiếu quyền.
-- Compiler/annotation processor/plugin không tương thích.
-- Docker daemon, database hoặc HTTP service không ready.
-- Disk/RAM không đủ, file permission sai, native library không có.
-- Locale, timezone, encoding, OS architecture khác môi trường test.
-- Artifact đã cache bị hỏng hoặc dependency version không được publish.
+- Maven repositories, mirrors, proxies, DNS, or TLS are unreachable.
+- Credentials are invalid, revoked, or lack permissions.
+- Compilers, annotation processors, or plugins are incompatible.
+- Docker daemon, database, or HTTP services are not ready.
+- Disk/RAM is insufficient, file permissions are wrong, or native libraries are missing.
+- Locale, timezone, encoding, or OS architecture differ from the test environment.
+- Cached artifacts are corrupted or a dependency version was never published.
 
-Các lệnh để phân biệt lỗi:
+Commands to isolate failures:
 
 ~~~bash
 mvn -version
@@ -751,23 +751,23 @@ mvn -B -ntp clean verify
 mvn -o validate
 ~~~
 
-`-B` bật batch mode; `-ntp` giảm transfer progress; `-o` là offline mode. Nếu lệnh offline PASS, điều đó chỉ cho thấy plugin/dependency cần đã được cache, **không chứng minh repository mạng đang hoạt động**.
+`-B` enables batch mode; `-ntp` reduces transfer progress noise; `-o` runs offline mode. If the offline command PASSes, that only proves the needed plugins/dependencies are cached locally, **not that the remote repository network works**.
 
-Không xóa cả `~/.m2/repository` mù quáng khi gặp resolution failure. Xác định artifact hoặc metadata cụ thể bị lỗi và xử lý theo policy.
+Do not blindly wipe `~/.m2/repository` on a resolution failure. Identify the specific failing artifact or metadata and handle it per policy.
 
-### 19.1. Biến tồn tại không đồng nghĩa external service healthy
+### 19.1. Variable Presence Does Not Equal a Healthy External Service
 
-`DB_HOST=localhost` có thể được set đúng nhưng database chưa chạy. Một check presence không thay health check có timeout. Đối với integration test, hãy kết nối thử sandbox service, xác minh schema/migration và credentials có quyền đúng, rồi cleanup resource theo lifecycle phù hợp.
+`DB_HOST=localhost` can be properly set while the database is not running. A presence check cannot replace a health check with a timeout. For integration tests, test connectivity against a sandbox service, verify schema/migrations and credential permissions, and clean up resources per lifecycle.
 
-### 19.2. Không in secrets để debug
+### 19.2. Do Not Print Secrets for Debugging
 
-Không đưa API keys, database passwords hoặc tokens vào POM/README hoặc log. Khi kiểm tra env var nhạy cảm, ưu tiên secret manager/CI injection và xác minh hành động được phép thay vì in giá trị. File marker của bài không chứa secret.
+Never place API keys, database passwords, or tokens in POMs, READMEs, or logs. When checking sensitive environment variables, prefer secret managers/CI injection and verify permitted actions rather than echoing values. The lesson's marker file contains no secrets.
 
 ---
 
-## 20. Cách giữ exit code đúng cho CI
+## 20. Preserving Exit Codes Properly for CI
 
-Nếu Enforcer rule FAIL tại validate và `fail=true`, Maven module/build thường FAIL với exit code **khác 0**. Tuy nhiên shell script có thể vô tình nuốt mã ấy.
+If an Enforcer rule FAILs at `validate` with `fail=true`, the Maven module/build typically FAILs with a **non-zero** exit code. However, shell scripts can accidentally swallow that code.
 
 ### Bash
 
@@ -778,9 +778,9 @@ printf 'maven_exit=%s\n' "$status"
 exit "$status"
 ~~~
 
-Sai nếu chèn `echo` giữa Maven và `status=$?`; khi đó `$?` là exit của echo.
+It is a bug to insert `echo` between Maven and `status=$?`; then `$?` captures the exit code of `echo`.
 
-Nếu pipe qua tee:
+If piping through `tee`:
 
 ~~~bash
 set -o pipefail
@@ -789,7 +789,7 @@ status=$?
 exit "$status"
 ~~~
 
-`pipefail` giúp Bash pipeline trả nonzero khi Maven fail. Nếu dùng `set -e` và muốn thu reports trước khi exit, có thể bắt status trong `if`:
+`pipefail` ensures the Bash pipeline returns nonzero when Maven fails. When using `set -e` and wanting to collect reports before exiting, capture the status in an `if` block:
 
 ~~~bash
 if mvn -fae clean verify; then
@@ -797,8 +797,7 @@ if mvn -fae clean verify; then
 else
     status=$?
 fi
-
-# Thu reports nếu CI có công cụ tương ứng.
+# Collect reports if CI has appropriate tools.
 exit "$status"
 ~~~
 
@@ -818,53 +817,53 @@ mvn clean verify
 echo Maven exit=%ERRORLEVEL%
 ~~~
 
-Trong CMD script có khối ngoặc, `%ERRORLEVEL%` có thể được expand trước khi các command bên trong chạy; dùng delayed expansion/cấu trúc phù hợp nếu cần.
+In CMD scripts using parenthesized blocks, `%ERRORLEVEL%` may be expanded before commands inside the block execute; use delayed expansion or an appropriate structure when needed.
 
 ---
 
-## 21. Các cách vô hiệu hóa gate và rủi ro
+## 21. Ways Gates Get Disabled and Their Risks
 
-### 21.1. Enforcer skip
+### 21.1. Enforcer Skip
 
 ~~~bash
 mvn -Denforcer.skip=true clean verify
 ~~~
 
-Enforcer có property `enforcer.skip`. Lệnh có thể bỏ qua version/env constraints; thành công sau khi skip **không phải bằng chứng** điều kiện môi trường đạt. Không dùng skip flags trên release/merge gate khi rules bắt buộc.
+Enforcer exposes the `enforcer.skip` property. This command bypasses version/env constraints; succeeding after skipping **is not proof** that environment conditions were met. Never use skip flags on release/merge gates when rules are mandatory.
 
-### 21.2. Enforcer fail=false
+### 21.2. Enforcer `fail=false`
 
-Enforcer có `fail`/`enforcer.fail`. Khi false, rule violations có thể chỉ được log dưới dạng warnings thay vì làm build fail. Đây là cơ chế khác với “điều kiện đã đạt”. CI phải kiểm tra effective configuration và tránh bypass ngoài ý muốn.
+Enforcer provides `fail`/`enforcer.fail`. When false, rule violations may be logged merely as warnings instead of failing the build. That is fundamentally different from "conditions passed." CI must inspect effective configuration and prevent unintended bypasses.
 
-### 21.3. Reactor fail-never
+### 21.3. Reactor Fail-Never
 
 ~~~bash
 mvn -fn clean verify
 ~~~
 
-`-fn` có thể trả `0` dù một hoặc nhiều module FAIL trong Maven Reactor. Nếu CI chỉ nhìn process exit, nó có thể xanh giả. Đối với reactor nhiều module muốn thu thêm diagnostics nhưng vẫn fail khi có lỗi, ưu tiên:
+`-fn` can return `0` even when one or more modules FAIL in the Maven Reactor. If CI only inspects the process exit code, it can show a false green. For multi-module reactors where you want to gather more diagnostics while still failing on errors, prefer:
 
 ~~~bash
 mvn -fae clean verify
 ~~~
 
-`-fae` tiếp tục modules không bị ảnh hưởng và giữ exit nonzero khi có failure. `-ff` là default, dừng sớm.
+`-fae` continues unaffected modules and preserves a nonzero exit code when failures occur. `-ff` is the default, stopping early.
 
-### 21.4. Enforcer failFast không phải Reactor -ff
+### 21.4. Enforcer `failFast` Is Not Reactor `-ff`
 
-`failFast` của Enforcer quyết định ngừng kiểm tra **rules** sau rule đầu tiên thất bại. Reactor `-ff` quyết định ngừng build **modules** sau project failure. Đừng gộp hai cấp điều khiển này.
+Enforcer's `failFast` stops evaluating **rules** after the first rule failure. Reactor `-ff` stops building **modules** after a project failure. Do not conflate these two levels of control.
 
-### 21.5. Skip tests không tương đương pass
+### 21.5. Skipping Tests Is Not Passing Tests
 
-`-DskipTests` có thể bỏ thực thi tests dù Enforcer PASS. Một build có tests skipped không chứng minh code đã được kiểm thử. Đối với CI, đọc Surefire XML/test count, không chỉ dòng BUILD SUCCESS.
+`-DskipTests` skips test execution even if Enforcer PASSes. A build with skipped tests does not prove the code was tested. In CI, check Surefire XML/test counts rather than looking only at `BUILD SUCCESS`.
 
 ---
 
-## 22. Parent POM và reactor nhiều module
+## 22. Parent POMs and Multi-Module Reactors
 
-Nếu parent khai Enforcer execution trong `build/plugins` và child khai parent relationship, execution có thể được **kế thừa** và chạy ở mỗi module khi đến `validate`. Điều này hợp lý cho rules phiên bản Maven/Java chung.
+If a parent declares an Enforcer execution in `build/plugins` and children declare the parent relationship, the execution can be **inherited** and run for each module at `validate`. This makes sense for shared Maven/Java version rules.
 
-Nhưng rule:
+However, a rule like:
 
 ~~~xml
 <requireFilesExist>
@@ -874,21 +873,21 @@ Nhưng rule:
 </requireFilesExist>
 ~~~
 
-sẽ dùng `project.basedir` của **module hiện tại**. Nếu file chỉ nằm ở root, các child modules không có file tương ứng có thể FAIL.
+uses the `project.basedir` of **the current module**. If the file exists only at the root, child modules lacking their own copy can FAIL.
 
-Giải pháp:
+Solutions:
 
-- Chỉ đặt file/env gate ở đúng module/profile sở hữu yêu cầu.
-- Với rule chỉ dành root, cân nhắc `<inherited>false</inherited>` tại execution phù hợp.
-- Parent `pluginManagement` chỉ quản lý version/config khi plugin được dùng; không mặc nhiên kích hoạt mọi execution ở mỗi child.
-- Xem effective POM của đúng module, không chỉ root POM.
-- Khi dùng `-pl`/`-am`, nhớ rằng modules không nằm trong invocation sẽ không được kiểm chứng.
+- Place file/env gates only in the module or profile that owns the requirement.
+- For root-only rules, consider `<inherited>false</inherited>` on the appropriate execution.
+- Parent `pluginManagement` only manages versions/config when a plugin is used; it does not automatically trigger every execution in every child.
+- Inspect the effective POM of the specific child module, not only the root POM.
+- When using `-pl`/`-am`, remember that modules outside the invocation are not verified.
 
-Không nói “mọi module đã pass” từ một lần `mvn -pl :one-module verify` chỉ chọn một module.
+Do not claim "all modules passed" from a single-module `mvn -pl :one-module verify` run.
 
 ---
 
-## 23. Lệnh kiểm tra effective POM, profile và reports
+## 23. Commands to Inspect Effective POM, Profiles, and Reports
 
 ~~~bash
 mvn help:effective-pom
@@ -898,31 +897,31 @@ mvn help:effective-pom -Pci-gates
 mvn clean verify
 ~~~
 
-Xác nhận:
+Verify:
 
-- Enforcer 3.6.3 có execution `enforce-tool-versions`.
-- Khi bật `ci-gates`, execution `enforce-ci-prerequisites` cũng có hiệu lực.
-- Compiler 3.14.1 dùng release17.
-- Surefire 3.5.4 chạy `EnvironmentAppTest` gồm 2 tests.
-- JAR Plugin 3.4.2 tạo binary JAR đúng tọa độ.
+- Enforcer 3.6.3 has execution `enforce-tool-versions`.
+- When `ci-gates` is enabled, execution `enforce-ci-prerequisites` is also active.
+- Compiler 3.14.1 uses release 17.
+- Surefire 3.5.4 runs `EnvironmentAppTest` with 2 tests.
+- JAR Plugin 3.4.2 produces the binary JAR with the expected coordinates.
 
-Báo cáo kiểm thử thường ở:
+Test reports are typically located at:
 
 ~~~text
 target/surefire-reports/
   TEST-vn.example.gates.EnvironmentAppTest.xml
 ~~~
 
-Trong build pass, cần có **2 tests run, 0 failures/errors**. Nếu Enforcer FAIL ở validate, không coi report cũ từ build trước là test của invocation thất bại.
+In a passing build, expect **2 tests run, 0 failures/errors**. If Enforcer FAILs at `validate`, never treat a stale report from a previous build as the test result of the failed invocation.
 
-Kiểm tra archive và chạy:
+Inspect the archive and run it:
 
 ~~~bash
 jar tf target/environment-gate-demo-1.0.0.jar
 java -jar target/environment-gate-demo-1.0.0.jar
 ~~~
 
-Stdout chương trình:
+Program stdout:
 
 ~~~text
 ENVIRONMENT READY
@@ -930,133 +929,133 @@ ENVIRONMENT READY
 
 ---
 
-## 24. Troubleshooting theo triệu chứng
+## 24. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân điển hình | Hướng xử lý |
+| Symptom | Typical Cause | Resolution |
 | --- | --- | --- |
-| Maven version rule FAIL | Maven ngoài range [3.9,4) | Kiểm tra Maven executable/Wrapper |
-| Java version rule FAIL | JVM chạy Maven dưới Java17 | Kiểm tra JAVA_HOME, Maven runner JDK |
-| Maven Java17 nhưng compiler fail | JDK compiler khác/thiếu | Kiểm tra Toolchains và Compiler Plugin |
-| Java trên PATH khác Maven Java | Launch environment khác | Tin `mvn -version` cho Maven JVM |
-| Env var rule FAIL | Chưa set `DEMO_CI_READY=yes` | Truyền biến vào đúng Maven process |
-| Property rule FAIL | `deploy.target` thiếu hoặc sai | Dùng test/staging đúng policy |
-| Files rule FAIL | `ci/quality-gate.txt` thiếu | Kiểm tra basedir và file source |
-| Profile CI không chạy | Không dùng `-Pci-gates` | Kiểm tra active-profiles |
-| Compiler báo release17 unsupported | Compiler JDK quá cũ | Chọn JDK mới, không bỏ target17 |
-| Plugin resolution FAIL | Repository/proxy/certificate/cache | Chẩn đoán Maven repository |
-| Enforcer PASS nhưng database fail | Env rules không kiểm service health | Thêm integration readiness tests |
-| CI báo xanh dù lỗi rule | Enforcer skip/fail=false hoặc Reactor -fn | Sửa policy, giữ exit nonzero |
-| Test count bằng 0 | Tests bị skip/discovery sai | Xem Surefire reports và naming |
-| Child module báo thiếu file ở root | project.basedir trỏ child | Đổi owner/path của rule |
-| Build local PASS, CI FAIL | Khác JDK/OS/env/secrets/network | So sánh tool/runtime versions |
-| Artifact không chạy dù build PASS | Packaging/launcher/runtime khác | Smoke test trên Java runtime đích |
+| Maven version rule FAIL | Maven outside range `[3.9,4)` | Check Maven executable/Wrapper |
+| Java version rule FAIL | JVM running Maven below Java 17 | Check `JAVA_HOME`, Maven runner JDK |
+| Maven Java 17 but compiler fails | Compiler JDK missing or mismatched | Check Toolchains and Compiler Plugin |
+| Java on PATH differs from Maven Java | Different launch environment | Trust `mvn -version` for Maven JVM |
+| Env var rule FAIL | `DEMO_CI_READY=yes` not set | Pass variable into the exact Maven process |
+| Property rule FAIL | `deploy.target` missing or invalid | Use `test`/`staging` per policy |
+| Files rule FAIL | `ci/quality-gate.txt` missing | Check basedir and source file |
+| CI profile did not run | `-Pci-gates` not passed | Check `active-profiles` |
+| Compiler says `release 17 unsupported` | Compiler JDK too old | Pick newer JDK, do not drop target 17 |
+| Plugin resolution FAIL | Repository/proxy/certificate/cache | Diagnose Maven repository connectivity |
+| Enforcer PASSes but database fails | Env rules do not check service health | Add integration readiness tests |
+| CI reports green despite rule failure | Enforcer skip/`fail=false` or Reactor `-fn` | Fix policy, preserve nonzero exit code |
+| Test count is 0 | Tests skipped or discovery mismatch | Check Surefire reports and naming |
+| Child module reports missing root file | `project.basedir` points to child | Adjust rule owner/path |
+| Local build PASSes, CI FAILs | Different JDK/OS/env/secrets/network | Compare tool and runtime versions |
+| Artifact fails to run despite build PASS | Packaging/launcher/runtime mismatch | Smoke test on target Java runtime |
 
 ---
 
-## 25. Bài tập thực hành
+## 25. Practical Exercises
 
-### Bài A — Ba phiên bản Java
+### Exercise A — Three Java Versions
 
-`mvn -version` báo Java21, `javac -version` báo 17 và POM có `maven.compiler.release=17`. Enforcer kiểm giá trị nào? Compiler Plugin thực sự dùng compiler nào nếu Toolchains được bật?
+`mvn -version` reports Java 21, `javac -version` reports 17, and the POM has `maven.compiler.release=17`. Which value does Enforcer check? Which compiler does the Compiler Plugin actually use if Toolchains is enabled?
 
-### Bài B — Baseline
+### Exercise B — Baseline
 
-Tạo 4 file từ mục 9. Chạy:
+Create the 4 files from Section 9. Run:
 
 ~~~bash
 mvn clean verify
 java -jar target/environment-gate-demo-1.0.0.jar
 ~~~
 
-Chứng minh 2 unit tests PASS và stdout `ENVIRONMENT READY`.
+Verify 2 unit tests PASS and stdout is `ENVIRONMENT READY`.
 
-### Bài C — Bật CI profile
+### Exercise C — Enable the CI Profile
 
 ~~~bash
 DEMO_CI_READY=yes mvn -Pci-gates "-Ddeploy.target=test" clean verify
 ~~~
 
-Nêu tên 2 executions ở validate và từng rule kiểm tra gì.
+Identify the 2 executions in `validate` and what each rule checks.
 
-### Bài D — Sai environment variable
+### Exercise D — Wrong Environment Variable
 
 ~~~bash
 DEMO_CI_READY=no mvn -Pci-gates "-Ddeploy.target=test" clean verify
 ~~~
 
-Tại sao build fail trước compiler? Có được báo tests đã pass khi chúng chưa chạy không?
+Why does the build fail before the compiler? Is it valid to report that tests passed when they never ran?
 
-### Bài E — Sai property
+### Exercise E — Wrong Property
 
 ~~~bash
 DEMO_CI_READY=yes mvn -Pci-gates "-Ddeploy.target=production" clean verify
 ~~~
 
-Giải thích regex và vì sao command không deploy production.
+Explain the regex and why this command does not deploy to production.
 
-### Bài F — Thiếu file
+### Exercise F — Missing File
 
-Trong bản sao project, đổi tên `ci/quality-gate.txt`. Rule nào fail? File tồn tại nhưng nội dung sai có được rule phát hiện không?
+In a copy of the project, rename `ci/quality-gate.txt`. Which rule fails? If the file exists with wrong contents, does the rule catch it?
 
-### Bài G — Maven/Java ranges
+### Exercise G — Maven/Java Ranges
 
-So sánh `[17,)` và `[17,18)`. Tại sao Maven chạy JDK21 có thể compile Java17 bytecode với `--release17` nhưng không pass rule thứ hai?
+Compare `[17,)` and `[17,18)`. Why can Maven running on JDK 21 compile Java 17 bytecode with `--release 17` yet fail the second rule?
 
-### Bài H — Maven Wrapper
+### Exercise H — Maven Wrapper
 
-Khi thêm Wrapper vào project khác, so sánh `mvn -version` với `./mvnw -version`. Wrapper có tự cài JDK không?
+When adding the Wrapper to another project, compare `mvn -version` with `./mvnw -version`. Does the Wrapper install a JDK automatically?
 
-### Bài I — Toolchains
+### Exercise I — Toolchains
 
-Maven chạy JDK21, Compiler Plugin chọn JDK17. Cần logs/cấu hình gì để chứng minh compiler thật và release target đúng?
+Maven runs on JDK 21, Compiler Plugin selects JDK 17. What logs/configuration prove the real compiler and release target are right?
 
-### Bài J — Multi-module
+### Exercise J — Multi-Module
 
-Parent có requireFilesExist sử dụng `project.basedir`. Vì sao child không thấy file ở root? Đề xuất profile/module owner đúng.
+Parent has `requireFilesExist` using `project.basedir`, but the file exists only at root. Why doesn't the child see the root file? Propose the proper profile/module owner.
 
-### Bài K — Bypass Enforcer
+### Exercise K — Bypassing Enforcer
 
-Chạy `-Denforcer.skip=true` trong bản sao thực hành. Vì sao successful build không có nghĩa gate đã pass?
+Run `-Denforcer.skip=true` in a practice copy. Why does a successful build not mean the gate passed?
 
-### Bài L — CI exit code
+### Exercise L — CI Exit Code
 
-Viết Bash script bắt `$?` ngay sau Maven rồi `exit "$status"`. Điều gì xảy ra khi đặt `echo` trước `$?` hoặc pipe `tee` không có `pipefail`?
+Write a Bash script capturing `$?` right after Maven and then `exit "$status"`. What happens if you put `echo` before `$?` or pipe to `tee` without `pipefail`?
 
-### Bài M — Extra requirements
+### Exercise M — Extra Requirements
 
-Một biến DB host đã có nhưng database chưa hoạt động. Thiết kế health check có timeout và integration test để phân biệt presence với readiness.
+A DB host variable is set, but the database is not running. Design a health check with a timeout and an integration test to distinguish presence from readiness.
 
-### Bài N — Khôi phục build
+### Exercise N — Restoring the Build
 
-Đặt env `yes`, property `staging`, file marker đúng, chạy `mvn -Pci-gates ... clean verify`. Xác nhận exit 0, Enforcer PASS, 2 tests PASS.
+Set env to `yes`, property to `staging`, marker file properly, and run `mvn -Pci-gates ... clean verify`. Confirm exit 0, Enforcer PASS, and 2 tests PASS.
 
 ---
 
-## 26. Checklist áp dụng thực tế
+## 26. Practical Adoption Checklist
 
-- [ ] Đã công bố dải Maven/JDK versions hỗ trợ.
-- [ ] Dùng `mvn -version` để xác định Java chạy Maven, không đoán theo PATH.
-- [ ] Kiểm tra compiler JDK và target release riêng.
-- [ ] Enforcer Plugin ghim version, `enforce` bind validate.
-- [ ] Maven/Java rules rõ version ranges, có message dễ xử lý.
-- [ ] Env/property/file rules có phạm vi profile/module hợp lý.
-- [ ] Đã kiểm tra os/arch nếu app dùng native tools.
-- [ ] Không coi env var có mặt là bằng chứng service ready.
-- [ ] Không chứa secrets trong POM/source/log.
-- [ ] Có Maven Wrapper nếu nhóm cần Maven distribution thống nhất.
-- [ ] Toolchains được kiểm chứng khi compiler/test JVM khác Maven JVM.
-- [ ] CI thực thi tests, không chỉ validate.
-- [ ] Không cho bypass bằng enforcer.skip/fail=false, skipTests hoặc -fn nếu trái chính sách.
-- [ ] Đọc reports/test count và giữ numeric Maven exit code.
-- [ ] Với reactor, kiểm tra module coverage và `project.basedir`.
-- [ ] Không phát hành artifact chỉ vì `jar` tồn tại nếu quality gates chưa pass.
+- [ ] Published supported Maven/JDK version ranges.
+- [ ] Used `mvn -version` to verify the Java running Maven rather than guessing from `PATH`.
+- [ ] Checked compiler JDK and target release separately.
+- [ ] Pinned Enforcer Plugin version and bound `enforce` to `validate`.
+- [ ] Defined explicit Maven/Java version ranges with actionable error messages.
+- [ ] Scoped env/property/file rules appropriately by profile/module.
+- [ ] Checked OS/arch when the app uses native tools.
+- [ ] Avoided treating env var presence as proof of service readiness.
+- [ ] Kept secrets out of POMs, source code, and logs.
+- [ ] Adopted Maven Wrapper if the team needs a standardized Maven distribution.
+- [ ] Verified Toolchains when compiler/test JVMs differ from the Maven JVM.
+- [ ] Executed tests in CI rather than stopping at `validate`.
+- [ ] Disallowed bypasses via `enforcer.skip`/`fail=false`, `skipTests`, or `-fn` against policy.
+- [ ] Verified test reports/counts and preserved the numeric Maven exit code.
+- [ ] Checked reactor module coverage and `project.basedir` usage.
+- [ ] Refused to publish an artifact merely because a `jar` exists if quality gates failed.
 
-**Kết luận:** Kiểm tra đúng Maven, Java/JDK và yêu cầu môi trường là bước đầu tiên của cổng chất lượng. Maven Enforcer Plugin giúp thất bại sớm tại `validate`; Compiler/Toolchains, unit/integration tests và CI health checks bổ sung những kiểm chứng khác. Chỉ coi build đạt khi **đúng môi trường, tests thực sự chạy, các module cần thiết đã được kiểm tra và exit code phản ánh chính xác thất bại/thành công**.
+**Conclusion:** Properly checking Maven, Java/JDK, and environment requirements is the first step of a quality gate. The Maven Enforcer Plugin enables failing early at `validate`; Compiler/Toolchains, unit/integration tests, and CI health checks cover the remaining checks. Consider a build passing only when **the environment is right, tests actually run, required modules are checked, and the exit code accurately reflects success or failure**.
 
-## 27. Tài liệu chính thức
+## 27. Official Documentation
 
-- [Apache Maven Enforcer Plugin — Usage](https://maven.apache.org/enforcer/maven-enforcer-plugin/usage.html): bind `enforce`, `fail`, `skip`, `failFast`.
-- [Enforcer Goal — enforcer:enforce](https://maven.apache.org/enforcer/maven-enforcer-plugin/enforce-mojo.html): default phase validate.
+- [Apache Maven Enforcer Plugin — Usage](https://maven.apache.org/enforcer/maven-enforcer-plugin/usage.html): binding `enforce`, `fail`, `skip`, `failFast`.
+- [Enforcer Goal — enforcer:enforce](https://maven.apache.org/enforcer/maven-enforcer-plugin/enforce-mojo.html): default phase `validate`.
 - [Maven Enforcer Built-in Rules](https://maven.apache.org/enforcer/enforcer-rules/index.html).
 - [Require Maven Version](https://maven.apache.org/enforcer/enforcer-rules/requireMavenVersion.html).
 - [Require Java Version](https://maven.apache.org/enforcer/enforcer-rules/requireJavaVersion.html).

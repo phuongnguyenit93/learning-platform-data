@@ -1,18 +1,18 @@
-# Nhận diện mô hình thiếu hành vi và logic rải rác trong lớp dịch vụ
+# Identifying Anemic Models and Logic Scattered in the Service Layer
 
-Trong nhiều hệ thống lâu năm, Entity chủ yếu chứa field, getter và setter; còn các lớp Service quyết định gần như mọi việc: kiểm tra trạng thái, tính giá, xác nhận quyền, thay đổi dữ liệu và điều phối nhiều bước nghiệp vụ. Khi đó, mô hình miền chỉ phản ánh dữ liệu, trong khi ý nghĩa và quy tắc nằm rải rác trong application service, controller, batch job hoặc message handler. Cách tổ chức này thường được gọi là **Anemic Domain Model (mô hình miền thiếu hành vi)**.
+In many long-running systems, Entities mainly contain fields, getters, and setters, while Service classes decide almost everything: checking state, calculating prices, verifying permissions, mutating data, and orchestrating multiple business steps. In this situation, the domain model only reflects data, while meaning and rules are scattered across application services, controllers, batch jobs, or message handlers. This way of organizing code is commonly called an **Anemic Domain Model**.
 
-Anemic Domain Model không đơn giản là một class có ít method. Vấn đề xuất hiện khi các đối tượng miền không bảo vệ được những quy tắc thuộc về chúng, khiến mọi caller phải biết cách thay đổi trạng thái cho đúng. Một quy tắc có thể được lặp lại ở nhiều service; một entry point mới có thể quên kiểm tra invariant; và việc đổi chính sách thường đòi hỏi tìm kiếm nhiều nhánh code không có một chủ sở hữu rõ ràng.
+An Anemic Domain Model is not simply a class with few methods. The problem arises when domain objects cannot protect the rules that belong to them, forcing every caller to know how to mutate state properly. A rule may be duplicated across multiple services; a new entry point may forget to check an invariant; and changing a policy often requires searching many code branches with no clear owner.
 
-Trong DDD, mục tiêu của chuyển đổi là đặt hành vi và invariant vào đúng mô hình: Entity giữ identity và hành vi gắn với vòng đời; Value Object biểu diễn giá trị cùng quy tắc của nó; Aggregate Root bảo vệ tính nhất quán trong ranh giới Aggregate; Domain Service xử lý quy tắc không thuộc tự nhiên về một Entity; Application Service điều phối use case và hạ tầng. Bài này hướng dẫn cách nhận diện vấn đề, lần theo logic nghiệp vụ, phân biệt business rule với orchestration, và chuyển đổi từng lát cắt an toàn trong một hệ thống đang vận hành.
+In DDD, the goal of migration is to place behavior and invariants into the right model elements: Entities hold identity and lifecycle-bound behavior; Value Objects represent values together with their rules; Aggregate Roots protect consistency within the Aggregate boundary; Domain Services handle rules that do not naturally belong to a single Entity; Application Services orchestrate use cases and infrastructure. This article guides how to identify the issue, trace business logic, distinguish business rules from orchestration, and migrate slice by slice safely in a running system.
 
-`DOMAIN_DRIVEN_DESIGN` dùng strategic design qua subdomain, Bounded Context và Context Map; tactical design qua Entity, Value Object, Aggregate, Repository và Domain Event. Khi di chuyển một mô hình thiếu hành vi, trước tiên cần biết quy tắc thuộc context nào và thuật ngữ đang có nghĩa gì ở context đó. Không nên gom mọi logic vào một domain model dùng chung nếu các context có chính sách và vòng đời khác nhau.
+`DOMAIN_DRIVEN_DESIGN` uses strategic design via subdomains, Bounded Contexts, and Context Maps; and tactical design via Entities, Value Objects, Aggregates, Repositories, and Domain Events. When migrating an anemic model, you must first know which context a rule belongs to and what terms mean in that context. Do not lump all logic into a shared domain model if contexts have different policies and lifecycles.
 
-## 1. Mô hình miền thiếu hành vi là gì?
+## 1. What Is an Anemic Domain Model?
 
-### 1.1. Dữ liệu nằm trong Entity, quyết định nằm trong Service
+### 1.1. Data Lives in the Entity, Decisions Live in the Service
 
-Một mô hình thiếu hành vi thường có Entity gần như chỉ là túi dữ liệu:
+An anemic domain model typically has an Entity that is little more than a bag of data:
 
 ```java
 public class Order {
@@ -31,7 +31,7 @@ public class Order {
 }
 ```
 
-Các quy tắc lại nằm trong Service:
+The rules live in the Service instead:
 
 ```java
 @Service
@@ -48,39 +48,39 @@ public class OrderService {
 }
 ```
 
-Service biết quá nhiều về cách thay đổi Order. Một controller, scheduler hoặc listener khác có thể tự viết lại các điều kiện và gọi `setStatus` trực tiếp. Khi đó, Entity không thể bảo đảm rằng mọi thay đổi đều hợp lệ.
+The Service knows too much about how to mutate `Order`. Another controller, scheduler, or listener can rewrite the conditions and call `setStatus` directly. As a result, the Entity cannot guarantee that every change is valid.
 
-### 1.2. Dấu hiệu cốt lõi là thiếu nơi sở hữu quy tắc
+### 1.2. The Core Sign Is Missing Rule Ownership
 
-Anemic Domain Model không được xác định bằng số lượng method. Một class có nhiều getter, formatter hoặc helper vẫn có thể là mô hình giàu hành vi nếu các quy tắc quan trọng được bảo vệ đúng chỗ. Ngược lại, một Entity có vài method đơn giản vẫn có thể thiếu hành vi nếu mọi quyết định thực sự nằm bên ngoài.
+An Anemic Domain Model is not defined by method count. A class with many getters, formatters, or helpers can still be a rich model if critical rules are protected in the right place. Conversely, an Entity with a few simple methods can still be anemic if all real decisions live outside.
 
-Hãy đặt câu hỏi: **nếu một caller mới muốn thay đổi đối tượng này, nó có thể gọi một hành vi có ý nghĩa nghiệp vụ hay phải tự biết thứ tự kiểm tra và các field cần sửa?** Nếu caller phải tự kiểm tra trạng thái, tính toán, thay nhiều field và phát event đúng trình tự, mô hình có thể đang thiếu hành vi.
+Ask: **if a new caller wants to change this object, can it invoke a behavior with business meaning, or must it know the order of checks and which fields to modify?** If callers must check state, perform calculations, update multiple fields, and emit events in the right sequence themselves, the model is likely anemic.
 
-### 1.3. Logic rải rác khiến cùng một quy tắc có nhiều phiên bản
+### 1.3. Scattered Logic Causes Multiple Versions of the Same Rule
 
-Một quy tắc hủy đơn có thể xuất hiện ở:
+An order cancellation rule might appear in:
 
-- `OrderController.cancel()` kiểm tra trạng thái.
-- `OrderService.cancel()` kiểm tra thời hạn.
-- `OrderBatchJob.expireOrders()` tự cập nhật status.
-- `PaymentEventHandler` thay đổi Order khi payment bị từ chối.
-- `AdminOrderService.forceCancel()` bỏ qua một số điều kiện.
+- `OrderController.cancel()` checking status.
+- `OrderService.cancel()` checking the deadline.
+- `OrderBatchJob.expireOrders()` updating status directly.
+- `PaymentEventHandler` modifying `Order` when payment is declined.
+- `AdminOrderService.forceCancel()` bypassing some conditions.
 
-Mỗi đường đi có thể hợp lý trong phạm vi của nó, nhưng nếu không có mô hình và chính sách chung, hành vi sẽ lệch nhau theo thời gian. Một entry point mới dễ bỏ sót quy tắc đã tồn tại ở entry point cũ.
+Each path may make sense in its own scope, but without a shared model and policy, behaviors diverge over time. A new entry point can easily omit a rule that existed in an older entry point.
 
-## 2. Dấu hiệu nhận diện trong codebase
+## 2. Signs to Spot in the Codebase
 
-Không có một dấu hiệu đơn lẻ đủ để kết luận. Hãy tìm một cụm dấu hiệu liên quan đến quyền sở hữu hành vi, tính nhất quán và khả năng thay đổi.
+No single sign is enough to conclude. Look for a cluster of signs related to behavior ownership, consistency, and changeability.
 
-### 2.1. Entity chủ yếu là getter/setter
+### 2.1. Entities Are Mostly Getters and Setters
 
-Các class như `Order`, `Invoice`, `Subscription`, `Account` chỉ có constructor rỗng, getter/setter hoặc builder công khai. Những thao tác như `approve`, `close`, `renew`, `reserve`, `refund` lại không xuất hiện trong model.
+Classes like `Order`, `Invoice`, `Subscription`, or `Account` only have an empty constructor, getters/setters, or a public builder. Operations like `approve`, `close`, `renew`, `reserve`, or `refund` do not appear in the model.
 
-Getter và setter không tự động là sai. Persistence framework, serializer hoặc mapper có thể cần chúng. Dấu hiệu đáng chú ý là caller có thể tùy ý tạo ra trạng thái không hợp lệ bằng cách gọi nhiều setter theo bất kỳ thứ tự nào.
+Getters and setters are not automatically wrong. Persistence frameworks, serializers, or mappers may need them. The notable sign is that callers can arbitrarily create invalid states by calling multiple setters in any order.
 
-### 2.2. Service chứa nhiều nhánh quyết định về cùng một đối tượng
+### 2.2. Services Contain Many Decision Branches About the Same Object
 
-Tìm những method có nhiều điều kiện về trạng thái, quyền, thời gian, hạn mức hoặc loại giao dịch:
+Look for service methods with many conditions on status, permissions, time, limits, or transaction types:
 
 ```java
 if (order.getStatus() == ...)
@@ -89,93 +89,93 @@ if (order.getPaymentStatus() == ...)
 order.setStatus(...)
 ```
 
-Một vài điều kiện ở application service là bình thường, nhất là kiểm tra đầu vào hoặc quyền truy cập. Vấn đề là service phải lặp lại các quy tắc nội tại của Order hoặc thay đổi nhiều field mà không thông qua hành vi của Order.
+Some conditions in an application service are normal, especially input validation or access checks. The problem is when the service repeats intrinsic rules of `Order` or modifies multiple fields without going through `Order`'s behavior.
 
-### 2.3. Cùng một quy tắc xuất hiện ở nhiều entry point
+### 2.3. The Same Rule Appears Across Multiple Entry Points
 
-Đối chiếu controller, REST endpoint, GraphQL resolver, scheduled job, consumer, command handler và batch process. Nếu nhiều nơi cùng kiểm tra `status == ACTIVE`, tính phí hoặc thay đổi trạng thái, cần xác định liệu chúng đang áp dụng cùng một chính sách hay những chính sách khác nhau theo context.
+Cross-check controllers, REST endpoints, GraphQL resolvers, scheduled jobs, consumers, command handlers, and batch processes. If multiple places check `status == ACTIVE`, calculate fees, or mutate status, determine whether they are applying the same policy or different policies across contexts.
 
-### 2.4. Tên Service chung chung và phạm vi quá rộng
+### 2.4. Generic Service Names and Overly Broad Scope
 
-Các lớp `CommonService`, `ManagerService`, `ProcessService`, `Helper`, `Util` hoặc `BusinessService` có thể là nơi tập trung logic mà không thể hiện chủ sở hữu nghiệp vụ. Một `OrderService` có thể chứa tạo đơn, tính giá, phân bổ tồn kho, thu tiền, gửi email và lập hóa đơn.
+Classes such as `CommonService`, `ManagerService`, `ProcessService`, `Helper`, `Util`, or `BusinessService` may centralize logic without showing a business owner. A single `OrderService` might contain order creation, pricing, stock allocation, payment collection, email sending, and invoicing.
 
-Tên lớp không phải bằng chứng quyết định. Hãy xem các method có cùng một lý do thay đổi và cùng một ngôn ngữ nghiệp vụ hay không.
+Class names are not conclusive proof. Check whether methods share a single reason to change and a common business language.
 
-### 2.5. Trạng thái được thay đổi trực tiếp từ nhiều nơi
+### 2.5. State Is Modified Directly from Many Places
 
-Tìm các lệnh như `setStatus`, `status =`, `update status`, SQL update hoặc thao tác repository trực tiếp. Nếu trạng thái có vòng đời nghiệp vụ nhưng có thể bị đổi từ nhiều nơi, hệ thống đang thiếu một cổng chuyển trạng thái có trách nhiệm kiểm tra điều kiện.
+Search for `setStatus`, `status =`, `update status`, SQL updates, or direct repository operations. If a state has a business lifecycle yet can be changed from many places, the system lacks a state-transition gate responsible for checking conditions.
 
-Không phải mọi cập nhật trực tiếp đều đáng lo. Một read model, projection hoặc dữ liệu kỹ thuật có thể không cần hành vi miền. Hãy tập trung vào state transition có ý nghĩa nghiệp vụ.
+Not every direct update is concerning. A read model, projection, or technical data may not need domain behavior. Focus on state transitions with business significance.
 
-### 2.6. Test tập trung vào Service và mock quá nhiều collaborator
+### 2.6. Tests Focus on Services and Mock Too Many Collaborators
 
-Nếu test một quy tắc đơn giản cần mock Repository, Clock, Client, Mapper, Event Publisher và nhiều service khác, có thể logic nghiệp vụ đang phụ thuộc quá nhiều vào điều phối. Domain behavior thường có thể được kiểm thử bằng object thật, dữ liệu rõ và thời gian cố định.
+If testing a simple rule requires mocking Repositories, Clock, Clients, Mappers, Event Publishers, and several other services, business logic may be overly coupled to orchestration. Domain behavior can usually be tested with real objects, explicit data, and fixed time.
 
-Tuy vậy, số lượng mock không tự chứng minh mô hình anemic. Một use case thực sự điều phối nhiều hệ thống vẫn cần nhiều collaborator. Hãy xem test đang xác minh quy tắc miền hay chỉ xác minh thứ tự gọi method.
+Still, mock count alone does not prove an anemic model. A use case that genuinely coordinates multiple systems still needs multiple collaborators. Check whether tests verify domain rules or merely method call ordering.
 
-### 2.7. Invariant chỉ tồn tại trong một đường đi
+### 2.7. Invariants Exist Only on One Path
 
-Ví dụ, Order phải có ít nhất một dòng khi được đặt. Nếu điều kiện chỉ nằm trong `PlaceOrderService`, một batch import hoặc admin endpoint có thể lưu Order rỗng. Invariant thuộc Aggregate phải được bảo vệ ở mọi cách tạo và thay đổi Aggregate, không phụ thuộc caller nhớ kiểm tra.
+For instance, an Order must have at least one line when placed. If this condition only lives in `PlaceOrderService`, a batch import or admin endpoint could save an empty Order. Invariants belonging to an Aggregate must be protected across every way the Aggregate is created and modified, not rely on callers remembering to check.
 
-### 2.8. Thay đổi một chính sách phải sửa nhiều lớp không liên quan
+### 2.8. Changing One Policy Requires Editing Unrelated Classes
 
-Nếu thay đổi quy tắc hủy đơn phải sửa controller, service, batch job, event handler và mapper, có thể logic chưa được gom theo khái niệm miền. Tuy nhiên, thay đổi lan qua nhiều context hoặc adapter đôi khi là đúng; hãy phân biệt coupling do quy tắc bị sao chép với coupling do contract tích hợp.
+If changing the cancellation rule requires modifying controller, service, batch job, event handler, and mapper, logic may not be grouped around domain concepts. However, changes spanning multiple contexts or adapters are sometimes appropriate; distinguish coupling from duplicated rules from coupling due to integration contracts.
 
-## 3. Phân biệt mô hình thiếu hành vi với những trường hợp hợp lý
+## 3. Distinguishing Anemic Models from Legitimate Cases
 
-Không phải mọi class dữ liệu đều cần trở thành domain object giàu hành vi. Chẩn đoán quá mức có thể tạo ra abstraction không cần thiết.
+Not every data class needs to become a behavior-rich domain object. Over-diagnosing can introduce unnecessary abstraction.
 
-| Trường hợp | Có phải Anemic Domain Model? | Cách xử lý phù hợp |
+| Case | Is it an Anemic Domain Model? | Appropriate handling |
 |---|---|---|
-| DTO chỉ vận chuyển dữ liệu qua API | Không | Giữ DTO đơn giản, validate ở boundary |
-| Projection dùng cho màn hình báo cáo | Không | Tối ưu truy vấn và định dạng dữ liệu |
-| Entity cấu hình chỉ chứa vài giá trị độc lập | Chưa chắc | Giữ đơn giản nếu không có quy tắc đáng kể |
-| CRUD đơn giản với ít invariant | Không nhất thiết | Application service và persistence model đơn giản có thể đủ |
-| Aggregate có nhiều state transition nhưng mọi logic nằm trong service | Dấu hiệu mạnh | Chuyển hành vi và invariant vào mô hình miền |
-| Domain model chỉ chứa dữ liệu nhưng service lặp lại cùng chính sách | Dấu hiệu mạnh | Tìm nơi sở hữu quy tắc, gom logic theo domain concept |
+| DTO only transporting data across an API | No | Keep DTO simple, validate at boundary |
+| Projection used for reporting screens | No | Optimize queries and data formatting |
+| Configuration entity with a few independent values | Not necessarily | Keep simple if there are no significant rules |
+| Simple CRUD with few invariants | Not necessarily | Simple application service and persistence model may suffice |
+| Aggregate with many state transitions where all logic is in services | Strong sign | Move behavior and invariants into the domain model |
+| Domain model only holds data while services duplicate the same policy | Strong sign | Find rule owner, group logic by domain concept |
 
-### 3.1. Application Service vẫn cần tồn tại
+### 3.1. Application Services Still Need to Exist
 
-DDD không yêu cầu xóa Service. Application Service là nơi điều phối use case:
+DDD does not require deleting Services. The Application Service orchestrates the use case:
 
-- Nhận command và kiểm tra cấu trúc đầu vào.
-- Tải Aggregate qua Repository.
-- Gọi hành vi miền hoặc Domain Service.
-- Lưu Aggregate.
-- Điều phối transaction, authorization boundary và tích hợp.
-- Gửi hoặc lên lịch xử lý side effect theo cơ chế phù hợp.
+- Receive the command and validate input structure.
+- Load the Aggregate via Repository.
+- Invoke domain behavior or a Domain Service.
+- Save the Aggregate.
+- Coordinate transactions, authorization boundaries, and integrations.
+- Dispatch or schedule side effects using an appropriate mechanism.
 
-Một Application Service mỏng không có nghĩa là không làm gì; nó biểu diễn một use case và điều phối các thành phần có trách nhiệm rõ ràng. Điều cần tránh là để nó trở thành nơi chứa mọi quy tắc về đối tượng miền.
+A thin Application Service does not mean it does nothing; it represents a use case and coordinates components with clear responsibilities. What to avoid is letting it hold all rules about domain objects.
 
-### 3.2. Domain Service cũng là nơi hợp lệ cho một số quy tắc
+### 3.2. Domain Services Are Also Valid Homes for Some Rules
 
-Không phải mọi hành vi đều phải đặt vào Entity. Một quy tắc liên quan tự nhiên đến nhiều Entity hoặc Value Object, không có chủ sở hữu duy nhất, có thể thuộc Domain Service hoặc Domain Policy.
+Not every behavior has to live inside an Entity. A rule that naturally involves multiple Entities or Value Objects without a single natural owner can belong to a Domain Service or Domain Policy.
 
-Ví dụ, `ExchangeRatePolicy` có thể tính số tiền quy đổi từ Money và tỷ giá theo ngày. Domain Service vẫn nên dùng thuật ngữ miền và không phụ thuộc Spring, JPA, HTTP hoặc broker.
+For example, `ExchangeRatePolicy` can calculate converted amounts from `Money` and daily exchange rates. A Domain Service should still use domain terminology and remain independent of Spring, JPA, HTTP, or brokers.
 
-### 3.3. Đừng biến DTO thành Aggregate
+### 3.3. Do Not Turn DTOs into Aggregates
 
-DTO phục vụ giao tiếp; Aggregate bảo vệ invariant và có vòng đời. Thêm method vào mọi DTO chỉ để tránh cảm giác “anemic” không làm mô hình miền tốt hơn.
+DTOs serve communication; Aggregates protect invariants and have lifecycles. Adding methods to every DTO merely to avoid feeling "anemic" does not improve the domain model.
 
-## 4. Lần theo logic nghiệp vụ trước khi thay đổi kiến trúc
+## 4. Trace Business Logic Before Changing Architecture
 
-Trước khi chuyển method, cần biết logic hiện tại nằm ở đâu, được gọi từ đâu và quy tắc nào đang có hiệu lực.
+Before moving methods, know where current logic resides, where it is called from, and which rules are actually in force.
 
-### 4.1. Bắt đầu từ một use case cụ thể
+### 4.1. Start from a Specific Use Case
 
-Chọn một hành vi có ranh giới rõ như:
+Pick a behavior with clear boundaries such as:
 
-- Hủy đơn hàng.
-- Phê duyệt khoản chi.
-- Gia hạn thuê bao.
-- Đóng tài khoản.
-- Giữ chỗ hoặc giải phóng tồn kho.
+- Cancelling an order.
+- Approving an expense.
+- Renewing a subscription.
+- Closing an account.
+- Reserving or releasing inventory.
 
-Không bắt đầu bằng việc đổi toàn bộ `OrderService` hoặc `CustomerService`. Một use case cụ thể giúp nhóm xác định actor, trạng thái đầu vào, quyết định và kết quả.
+Do not start by refactoring the entire `OrderService` or `CustomerService`. A specific use case helps the team identify actors, input states, decisions, and outcomes.
 
-### 4.2. Lập bản đồ entry point và call path
+### 4.2. Map Entry Points and Call Paths
 
-Vẽ các đường đi dẫn đến hành vi:
+Sketch the paths leading to the behavior:
 
 ```mermaid
 flowchart TD
@@ -189,51 +189,51 @@ flowchart TD
     APP --> EXT[External Systems]
 ```
 
-Mục tiêu của sơ đồ là tìm mọi caller và vị trí ra quyết định. Nếu mỗi entry point đi qua một service khác nhau và tự thay đổi Entity, hãy ghi nhận chính sách nào đang bị lặp hoặc bỏ qua.
+The goal of the diagram is to find all callers and decision points. If each entry point goes through a different service and mutates the Entity directly, record which policies are duplicated or skipped.
 
-### 4.3. Tạo bảng kiểm kê quy tắc
+### 4.3. Build a Rule Inventory Table
 
-Ví dụ với hành vi hủy Order:
+Example for cancelling an Order:
 
-| Quy tắc | Nơi tìm thấy | Đối tượng liên quan | Mức tin cậy | Câu hỏi |
+| Rule | Where found | Related object | Confidence | Questions |
 |---|---|---|---|---|
-| Chỉ đơn đã đặt mới được hủy | OrderService | Order | Đã xác nhận | Có ngoại lệ admin không? |
-| Chỉ hủy trong 2 giờ | Controller và Service | Order | Mâu thuẫn | Mốc tính theo lúc đặt hay lúc thanh toán? |
-| Đơn đã giao không thể hủy | Event Handler | Order/Fulfillment | Quan sát | Quy trình trả hàng có khác hủy không? |
-| Hoàn tiền khi đã capture | Payment Service | Payment | Đã xác nhận một phần | Refund đồng bộ hay bất đồng bộ? |
+| Only placed orders can be cancelled | OrderService | Order | Confirmed | Are there admin exceptions? |
+| Cancel only within 2 hours | Controller and Service | Order | Conflicting | Measured from placement or payment time? |
+| Shipped orders cannot be cancelled | Event Handler | Order/Fulfillment | Observed | Does the return flow differ from cancellation? |
+| Refund when already captured | Payment Service | Payment | Partially confirmed | Is refund synchronous or asynchronous? |
 
-Đừng vội kết luận mọi điều kiện thuộc Order. Một số điều kiện có thể thuộc Payment hoặc Fulfillment Context và cần phối hợp qua contract.
+Do not jump to conclusions that all conditions belong to `Order`. Some conditions may belong to the Payment or Fulfillment Context and require coordination via contracts.
 
-### 4.4. Ghi nhận nguồn và mức độ chắc chắn
+### 4.4. Record Source and Confidence Level
 
-Phân biệt:
+Distinguish:
 
-- `CONFIRMED`: domain expert hoặc policy owner đã xác nhận.
-- `OBSERVED`: thấy trong code, log hoặc dữ liệu production nhưng chưa rõ có đúng nghiệp vụ không.
-- `DISPUTED`: các nguồn hoặc stakeholder mâu thuẫn.
-- `UNKNOWN`: chưa đủ thông tin.
+- `CONFIRMED`: confirmed by a domain expert or policy owner.
+- `OBSERVED`: seen in code, logs, or production data, though business correctness is unclear.
+- `DISPUTED`: sources or stakeholders conflict.
+- `UNKNOWN`: insufficient information.
 
-Code hiện tại cho biết hệ thống đang làm gì; nó không tự chứng minh đó là quy tắc đúng. Ticket, audit log và production data là bằng chứng quan sát. Domain expert giúp xác nhận ý nghĩa nghiệp vụ.
+Current code shows what the system does; it does not prove that is the right rule. Tickets, audit logs, and production data are observational evidence. Domain experts confirm business meaning.
 
-### 4.5. Xác định invariant và điều kiện chuyển trạng thái
+### 4.5. Identify Invariants and State-Transition Conditions
 
-Với mỗi Aggregate, hỏi:
+For each Aggregate, ask:
 
-- Trạng thái nào hợp lệ?
-- Hành động nào được phép từ mỗi trạng thái?
-- Những field nào phải thay đổi cùng nhau?
-- Điều gì luôn phải đúng trước và sau hành động?
-- Ai có quyền thực hiện hành động?
-- Quy tắc có phụ thuộc vào thời gian, tenant hoặc chính sách versioned không?
-- Có side effect nào cần được phát ra sau khi state transition thành công?
+- Which states are valid?
+- Which actions are allowed from each state?
+- Which fields must change together?
+- What must always be true before and after an action?
+- Who is authorized to perform the action?
+- Does the rule depend on time, tenant, or a versioned policy?
+- Are there side effects to emit after a successful state transition?
 
-Invariant là điều phải đúng trong ranh giới nhất quán của Aggregate. Một workflow qua nhiều service không tự động là một invariant của một Aggregate.
+An invariant is what must hold within an Aggregate's consistency boundary. A workflow spanning multiple services is not automatically a single Aggregate's invariant.
 
-## 5. Ví dụ: từ Service-centric sang Behavior-centric
+## 5. Example: From Service-Centric to Behavior-Centric
 
-### 5.1. Cách viết cũ: Service quyết định và sửa dữ liệu
+### 5.1. Old Style: Service Decides and Mutates Data
 
-Giả sử hệ thống quản lý thuê bao có Entity chỉ giữ dữ liệu:
+Suppose a subscription management system has an Entity holding only data:
 
 ```java
 public class Subscription {
@@ -251,7 +251,7 @@ public class Subscription {
 }
 ```
 
-Service chứa toàn bộ quy tắc:
+The Service contains all rules:
 
 ```java
 @Service
@@ -274,21 +274,21 @@ public class SubscriptionService {
 }
 ```
 
-Nếu batch job, admin API và message handler cũng hủy thuê bao, mỗi nơi có thể tự thực hiện các phép kiểm tra và set field khác nhau. Mô hình không ngăn được trạng thái `CANCELLED` nhưng `cancelledAt` lại rỗng.
+If a batch job, admin API, and message handler also cancel subscriptions, each place may perform different checks and set different fields. The model does not prevent a `CANCELLED` status with an empty `cancelledAt`.
 
-### 5.2. Xác định khái niệm miền trước khi chuyển code
+### 5.2. Identify Domain Concepts Before Moving Code
 
-Từ use case, có thể nhận diện:
+From the use case, we can identify:
 
-- `SubscriptionId`: identity của thuê bao.
-- `SubscriptionStatus`: trạng thái có ý nghĩa rõ.
-- `SubscriptionPeriod`: thời gian hiệu lực.
-- `Cancellation`: quyết định hủy và thời điểm.
-- `Subscription`: Aggregate Root quản lý vòng đời.
+- `SubscriptionId`: identity of the subscription.
+- `SubscriptionStatus`: clear meaningful status.
+- `SubscriptionPeriod`: validity period.
+- `Cancellation`: cancellation decision and timestamp.
+- `Subscription`: Aggregate Root managing the lifecycle.
 
-Domain expert cần xác nhận các câu hỏi như: thuê bao đã hết hạn có thể hủy không? Hủy có hiệu lực ngay hay cuối chu kỳ? Có hoàn tiền không? Tạm dừng khác hủy như thế nào? Không suy ra các câu trả lời này chỉ từ tên field hoặc nhánh `if` cũ.
+Domain experts must confirm questions such as: can an expired subscription be cancelled? Does cancellation take effect immediately or at the end of the cycle? Is there a refund? How does suspension differ from cancellation? Do not infer these answers solely from field names or old `if` branches.
 
-### 5.3. Đưa state transition vào Aggregate
+### 5.3. Move State Transitions into the Aggregate
 
 ```java
 public enum SubscriptionStatus {
@@ -330,9 +330,9 @@ public final class Subscription {
 }
 ```
 
-Aggregate kiểm soát state transition và bảo đảm các field liên quan thay đổi cùng nhau. `Clock` không cần nằm trong Aggregate; Application Service lấy thời điểm và truyền vào để hành vi có thể kiểm thử xác định. Nếu chính sách hủy phức tạp hơn, Aggregate có thể nhận một quyết định đã được Domain Policy tính toán.
+The Aggregate controls the state transition and ensures related fields change together. `Clock` does not need to reside in the Aggregate; the Application Service reads the timestamp and passes it in so behavior can be tested deterministically. If the cancellation policy is more complex, the Aggregate can receive a decision calculated by a Domain Policy.
 
-### 5.4. Application Service trở thành bộ điều phối
+### 5.4. The Application Service Becomes an Orchestrator
 
 ```java
 @Service
@@ -359,30 +359,30 @@ public class CancelSubscriptionService {
 }
 ```
 
-Controller, batch job và message handler có thể gọi cùng use case hoặc cùng một application command handler. Không cần sao chép quy tắc hủy ở từng adapter. Application Service vẫn chịu trách nhiệm transaction và điều phối Repository; Aggregate quyết định state transition có hợp lệ không.
+Controllers, batch jobs, and message handlers can invoke the same use case or the same application command handler. There is no need to duplicate cancellation rules across adapters. The Application Service remains responsible for transactions and coordinating the Repository; the Aggregate decides whether the state transition is valid.
 
-### 5.5. Side effect thuộc quy trình điều phối
+### 5.5. Side Effects Belong to the Orchestration Process
 
-Hủy thuê bao có thể cần dừng thanh toán định kỳ, thu hồi quyền truy cập và gửi thông báo. Những thao tác này có thể thuộc các context hoặc hệ thống khác. Không nên gọi trực tiếp mọi hệ thống từ Aggregate.
+Cancelling a subscription may require stopping recurring billing, revoking access rights, and sending notifications. These operations may belong to other contexts or systems. Do not call every external system directly from the Aggregate.
 
-Aggregate có thể ghi nhận Domain Event `SubscriptionCancelled`. Application layer hoặc outbox publisher xử lý sự kiện sau khi trạng thái được lưu thành công. Nếu các bước cần tính nhất quán dài hạn, dùng workflow/Saga phù hợp và xác định cách retry, idempotency và bù trừ.
+The Aggregate can record a `SubscriptionCancelled` Domain Event. The application layer or outbox publisher processes the event after state is saved successfully. If steps require long-running consistency, use an appropriate workflow/Saga and define retry, idempotency, and compensation.
 
-## 6. Đặt hành vi vào đúng tactical building block
+## 6. Place Behavior in the Right Tactical Building Block
 
-### 6.1. Entity: hành vi gắn với identity và vòng đời
+### 6.1. Entity: Behavior Tied to Identity and Lifecycle
 
-Entity phù hợp với hành vi làm thay đổi trạng thái của một đối tượng có identity:
+An Entity fits behavior that mutates the state of an object with identity:
 
 - `Subscription.cancel()`.
 - `Order.place()`.
 - `Invoice.issue()`.
 - `Account.block()`.
 
-Hành vi nên được đặt gần state mà nó bảo vệ. Caller yêu cầu hành động bằng ngôn ngữ nghiệp vụ, thay vì tự sửa các field cấu thành trạng thái.
+Behavior should live close to the state it protects. Callers request actions using business language rather than modifying state fields themselves.
 
-### 6.2. Value Object: quy tắc gắn với giá trị
+### 6.2. Value Object: Rules Tied to Values
 
-Một số logic bị rải rác vì dữ liệu nguyên thủy được dùng ở nhiều nơi. Ví dụ, mỗi service tự kiểm tra số tiền âm, currency, rounding hoặc khoảng thời gian.
+Some logic gets scattered because primitives are used in many places. For instance, each service independently checks negative amounts, currencies, rounding, or date ranges.
 
 ```java
 public record Money(BigDecimal amount, Currency currency) {
@@ -403,129 +403,129 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Value Object gom quy tắc về giá trị và equality. Ví dụ trên chỉ phù hợp với miền tiền tệ có precision cố định hai chữ số; domain thực tế có thể cần currency-specific fraction digits và rounding policy. Không sao chép cùng một phép kiểm tra vào nhiều service.
+A Value Object encapsulates value rules and equality. The example above only suits currency domains with fixed two-decimal precision; real domains may require currency-specific fraction digits and rounding policies. Do not copy the same check into multiple services.
 
-### 6.3. Aggregate Root: bảo vệ invariant trong một ranh giới nhất quán
+### 6.3. Aggregate Root: Protecting Invariants Within a Consistency Boundary
 
-Nếu `Order` sở hữu `OrderLine`, root có thể bảo đảm tổng tiền, số lượng và trạng thái đơn được cập nhật nhất quán. Caller không nên lấy child từ Repository rồi sửa trực tiếp ngoài root.
+If `Order` owns `OrderLine`, the root can ensure total price, quantities, and order status are updated consistently. Callers should not load a child from a Repository and modify it directly outside the root.
 
-Aggregate không phải một object graph lớn chứa mọi đối tượng liên quan. Giữ Aggregate đủ nhỏ để transaction và concurrency boundary có ý nghĩa; tham chiếu Aggregate khác bằng ID khi phù hợp.
+An Aggregate is not a huge object graph containing every related object. Keep Aggregates small enough for transaction and concurrency boundaries to be meaningful; reference other Aggregates by ID when appropriate.
 
-### 6.4. Domain Service: quy tắc không có Entity sở hữu tự nhiên
+### 6.4. Domain Service: Rules Without a Natural Entity Owner
 
-Ví dụ, xác định một giao dịch có được phân bổ vào nhiều tài khoản theo một chính sách có thể cần nhiều đối tượng. `AllocationPolicy` có thể là Domain Service nếu đó là quy tắc miền và không thuộc tự nhiên về một Entity cụ thể.
+For example, determining whether a transaction can be allocated across multiple accounts under a policy may involve several objects. `AllocationPolicy` can be a Domain Service if it is a domain rule and does not naturally belong to a specific Entity.
 
-Domain Service nên stateless, dùng tên miền và không phụ thuộc framework. Nếu logic chỉ là gọi API, lưu database hoặc gửi email, đó là trách nhiệm application/infrastructure chứ không phải Domain Service.
+A Domain Service should be stateless, use domain naming, and not depend on frameworks. If the logic is simply calling an API, saving to a database, or sending an email, that is an application/infrastructure responsibility rather than a Domain Service.
 
-### 6.5. Application Service: điều phối, không sao chép quy tắc
+### 6.5. Application Service: Orchestrate, Do Not Duplicate Rules
 
-Application Service thường làm các việc sau:
+An Application Service typically does the following:
 
-1. Nhận command và xác thực cấu trúc dữ liệu.
-2. Xác định actor/tenant và áp dụng authorization boundary.
-3. Tải Aggregate và dữ liệu cần thiết.
-4. Gọi hành vi Entity/Aggregate hoặc Domain Service.
-5. Lưu thay đổi và ghi event/outbox trong transaction phù hợp.
-6. Trả kết quả hoặc điều phối bước tiếp theo.
+1. Receive command and validate data structure.
+2. Identify actor/tenant and apply authorization boundaries.
+3. Load Aggregates and required data.
+4. Call Entity/Aggregate behavior or Domain Service.
+5. Save changes and record events/outbox in the appropriate transaction.
+6. Return results or coordinate next steps.
 
-Application Service không nên tự biết mọi chi tiết của quy tắc như “đổi trạng thái từ A sang B nếu X, Y, Z”; nó nên gọi một hành vi có tên và ý nghĩa rõ.
+An Application Service should not know all details of rules like "change status from A to B if X, Y, Z"; it should invoke a named behavior with clear meaning.
 
-## 7. Phân loại logic đang nằm trong Service
+## 7. Classify Logic Currently Living in Services
 
-Khi xem một method service, tách các đoạn code theo trách nhiệm. Một method có thể chứa nhiều loại logic khác nhau.
+When reviewing a service method, separate code blocks by responsibility. One method may contain multiple types of logic.
 
-| Loại logic | Ví dụ | Nơi thường phù hợp |
+| Logic type | Example | Typical appropriate home |
 |---|---|---|
-| Kiểm tra cấu trúc input | ID không null, field bắt buộc có mặt | API/Application boundary |
-| Authorization | Actor có quyền truy cập tenant/resource không | Security/Application boundary; policy miền nếu quyền là quy tắc nghiệp vụ |
-| Invariant nội tại | Đơn đã giao không thể hủy | Aggregate/Entity |
-| Quy tắc giá trị | Money cùng currency mới cộng được | Value Object |
-| Chính sách nhiều đối tượng | Phân bổ giữa nhiều tài khoản | Domain Service/Policy |
-| Điều phối use case | Tải Order, gọi cancel, lưu | Application Service |
-| Persistence | SQL, JPA mapping, query | Repository Adapter |
-| Tích hợp | Gửi message, gọi Payment API | Application/Infrastructure Adapter |
-| Trình bày | Định dạng ngày, currency cho UI | Presentation/Query layer |
+| Input structure validation | ID non-null, required fields present | API/Application boundary |
+| Authorization | Does actor have access to tenant/resource | Security/Application boundary; domain policy if permission is a business rule |
+| Intrinsic invariant | Shipped order cannot be cancelled | Aggregate/Entity |
+| Value rule | Money can only be added in the same currency | Value Object |
+| Multi-object policy | Allocation across multiple accounts | Domain Service/Policy |
+| Use case orchestration | Load Order, call cancel, save | Application Service |
+| Persistence | SQL, JPA mapping, queries | Repository Adapter |
+| Integration | Send message, call Payment API | Application/Infrastructure Adapter |
+| Presentation | Format dates, currency for UI | Presentation/Query layer |
 
-### 7.1. Authorization không phải lúc nào cũng là invariant của Aggregate
+### 7.1. Authorization Is Not Always an Aggregate Invariant
 
-Kiểm tra người dùng có quyền truy cập tenant hoặc tài nguyên thường nằm ở application/security boundary. Nhưng chính sách như “người tạo khoản chi không được tự phê duyệt” là một quy tắc nghiệp vụ và cần được bảo vệ trong hành vi miền hoặc Domain Policy.
+Checking whether a user has access to a tenant or resource usually belongs at the application/security boundary. However, a policy like "the creator of an expense cannot approve it themselves" is a business rule and needs protection in domain behavior or a Domain Policy.
 
-Không chuyển mọi `if` vào Entity. Hãy hỏi điều kiện đó mô tả quyền truy cập hệ thống hay mô tả điều được phép trong nghiệp vụ.
+Do not move every `if` into the Entity. Ask whether the condition describes system access permission or what is permitted in the business domain.
 
-### 7.2. Validation không phải lúc nào cũng là domain behavior
+### 7.2. Validation Is Not Always Domain Behavior
 
-Kiểm tra JSON đúng định dạng hoặc chuỗi không vượt giới hạn request là validation ở boundary. Kiểm tra một hợp đồng chỉ có thể gia hạn khi còn hiệu lực là quy tắc miền. Cả hai đều quan trọng nhưng có owner khác nhau.
+Checking well-formed JSON or string length limits on a request is boundary validation. Checking that a contract can only be renewed while active is a domain rule. Both are important, but they have different owners.
 
-### 7.3. Side effect không tự động trở thành Domain Service
+### 7.3. Side Effects Do Not Automatically Become Domain Services
 
-Gọi email, HTTP, database hoặc broker là side effect hạ tầng. Domain có thể phát biểu rằng một sự kiện đã xảy ra; application layer quyết định cách thông báo hoặc tích hợp.
+Calling email, HTTP, database, or message brokers are infrastructure side effects. The domain can declare that an event happened; the application layer decides how to notify or integrate.
 
-## 8. Tìm và xử lý logic trùng lặp
+## 8. Finding and Handling Duplicated Logic
 
-### 8.1. Trùng code chưa chắc là trùng quy tắc
+### 8.1. Duplicated Code Is Not Necessarily a Duplicated Rule
 
-Hai context có thể cùng có method `calculateFee`, nhưng một bên tính phí vận chuyển và bên kia tính phí thanh toán. Tên và công thức có thể giống nhau nhưng semantics, owner, thời điểm và quy tắc làm tròn khác nhau.
+Two contexts may both have a `calculateFee` method, yet one calculates shipping fees and the other calculates payment fees. Names and formulas may look similar while semantics, owners, timing, and rounding rules differ.
 
-Đừng gom logic chỉ vì code giống nhau. Hãy so sánh:
+Do not merge logic just because code looks identical. Compare:
 
-- Ngôn ngữ nghiệp vụ.
-- Dữ liệu đầu vào và đơn vị đo.
-- Thời điểm áp dụng.
-- Chính sách versioning.
-- Người sở hữu và lý do thay đổi.
-- Hệ quả nếu một context đổi quy tắc.
+- Business language.
+- Input data and units of measure.
+- Timing of application.
+- Versioning policy.
+- Owner and reason to change.
+- Consequences if one context changes the rule.
 
-### 8.2. Một quy tắc bị sao chép trong cùng context
+### 8.2. A Rule Duplicated Within the Same Context
 
-Nếu nhiều service trong cùng Bounded Context áp dụng cùng một invariant, hãy tìm một mô hình hoặc policy sở hữu quy tắc. Có thể bắt đầu bằng một domain method hoặc policy thuần rồi thay từng caller.
+If multiple services in the same Bounded Context apply the same invariant, find a model element or policy that owns the rule. You can start with a pure domain method or policy and then migrate callers one by one.
 
-### 8.3. Quy tắc khác nhau giữa các context
+### 8.3. Different Rules Across Contexts
 
-Giữ chúng độc lập và trao đổi qua contract, Published Language hoặc Anti-Corruption Layer. Đừng tạo một `CommonDomainService` dùng chung cho nhiều context nếu nó buộc các mô hình có ngôn ngữ và vòng đời khác nhau phải tuân theo một định nghĩa.
+Keep them independent and communicate through contracts, Published Language, or an Anti-Corruption Layer. Do not create a `CommonDomainService` shared across multiple contexts if it forces models with different languages and lifecycles to follow a single definition.
 
-### 8.4. Tạo bảng quyết định thay vì một chuỗi if khó hiểu
+### 8.4. Build a Decision Table Instead of a Confusing Chain of Ifs
 
-Với quy tắc có nhiều tổ hợp, bảng quyết định giúp domain expert xác nhận:
+For rules with many combinations, a decision table helps domain experts confirm:
 
-| Trạng thái | Đã thanh toán? | Trong thời hạn? | Kết quả minh họa |
+| Status | Paid? | Within window? | Illustrative outcome |
 |---|---|---|---|
-| DRAFT | Không | Có | Không cần hủy; có thể xóa nháp |
-| PLACED | Không | Có | Cho phép hủy |
-| PLACED | Có | Có | Hủy đơn và khởi tạo hoàn tiền |
-| PLACED | Bất kỳ | Không | Từ chối hoặc chuyển quy trình hỗ trợ |
-| SHIPPED | Bất kỳ | Bất kỳ | Đi theo quy trình trả hàng |
+| DRAFT | No | Yes | No cancellation needed; draft can be deleted |
+| PLACED | No | Yes | Allow cancellation |
+| PLACED | Yes | Yes | Cancel order and initiate refund |
+| PLACED | Any | No | Reject or route to support workflow |
+| SHIPPED | Any | Any | Follow return workflow |
 
-Kết quả trên chỉ minh họa cấu trúc thảo luận. Chính sách thật phải được xác nhận theo context và quy định kinh doanh.
+These outcomes only illustrate discussion structure. Real policies must be confirmed per context and business regulation.
 
-## 9. Lộ trình chuyển đổi tăng dần trong hệ thống đang chạy
+## 9. Incremental Migration Roadmap in a Running System
 
-Không cần viết lại toàn bộ ứng dụng. Chọn một use case có rủi ro và phạm vi phù hợp, sau đó chuyển trách nhiệm từng bước.
+You do not need to rewrite the entire application. Pick a use case with suitable risk and scope, then transfer responsibilities step by step.
 
-### 9.1. Bước 1: chọn lát cắt có giá trị
+### 9.1. Step 1: Pick a Valuable Slice
 
-Ưu tiên một hành vi:
+Prioritize a behavior that:
 
-- Đang có logic lặp lại hoặc lỗi do entry point khác nhau.
-- Có domain expert/owner xác nhận được.
-- Có test hoặc có thể tạo characterization test.
-- Có ranh giới Aggregate tương đối rõ.
-- Có thể triển khai độc lập mà không phải thay schema lớn ngay.
+- Currently has duplicated logic or bugs across different entry points.
+- Has an identifiable domain expert/owner.
+- Has tests or can have characterization tests added.
+- Has a relatively clear Aggregate boundary.
+- Can be deployed independently without immediate major schema changes.
 
-Không chọn một service quá rộng chỉ vì nó chứa nhiều code. Bắt đầu từ một quy tắc hoặc state transition cụ thể.
+Do not pick an overly broad service simply because it contains lots of code. Start from a specific rule or state transition.
 
-### 9.2. Bước 2: bảo vệ behavior hiện tại
+### 9.2. Step 2: Protect Current Behavior
 
-Viết characterization test cho các tình huống đang quan sát. Sau đó phân loại mỗi kết quả là đúng, bug, ngoại lệ hoặc chưa rõ. Test ghi nhận code cũ không tự trở thành specification của mô hình mới.
+Write characterization tests for observed scenarios. Then classify each outcome as correct, bug, exception, or unclear. Tests recording old code do not automatically become the specification for the new model.
 
-### 9.3. Bước 3: xác nhận ngôn ngữ và quy tắc
+### 9.3. Step 3: Confirm Language and Rules
 
-Thảo luận với domain expert, ghi Given–When–Then, invariant, ngoại lệ và câu hỏi còn mở. Đặt tên hành vi theo ngôn ngữ chung trong đúng Bounded Context.
+Discuss with domain experts, recording Given–When–Then, invariants, exceptions, and open questions. Name behaviors using the ubiquitous language inside the right Bounded Context.
 
-### 9.4. Bước 4: tạo domain behavior và giữ adapter cũ
+### 9.4. Step 4: Create Domain Behavior and Keep the Old Adapter
 
-Tạo method trên Aggregate hoặc Value Object. Có thể để Application Service cũ gọi method mới, nhờ vậy API và caller hiện tại không phải thay đổi cùng lúc.
+Create methods on the Aggregate or Value Object. The legacy Application Service can delegate to the new method so existing APIs and callers do not all have to change at once.
 
-Ví dụ:
+Example:
 
 ```text
 Before:
@@ -537,43 +537,43 @@ Transition:
   BatchJob   -> CancelOrderUseCase -> Order.cancel(...)
 
 Target:
-  mọi command hủy đơn đi qua cùng một hành vi miền
+  all cancellation commands go through a single domain behavior
 ```
 
-Nếu batch job đang dùng SQL update trực tiếp, cần chuyển nó sang command/use case hoặc một đường xử lý có cùng invariant. Một đường ghi lách qua Aggregate sẽ làm mục tiêu chuyển đổi chưa hoàn tất.
+If a batch job is using direct SQL updates, migrate it to the command/use case or a processing path with the same invariants. A write path bypassing the Aggregate leaves the migration incomplete.
 
-### 9.5. Bước 5: chuyển từng caller
+### 9.5. Step 5: Migrate Callers One by One
 
-Chuyển controller, batch job, message handler và admin command sang cùng application use case hoặc cùng domain behavior. Giữ nguyên contract bên ngoài nếu không có yêu cầu thay đổi API.
+Move controllers, batch jobs, message handlers, and admin commands to the same application use case or domain behavior. Keep external contracts unchanged if there is no requirement to change the API.
 
-### 9.6. Bước 6: xóa logic cũ sau khi xác nhận không còn caller
+### 9.6. Step 6: Remove Legacy Logic After Confirming Zero Callers Remain
 
-Tìm reference, route, scheduled task, consumer và script vận hành. Chỉ xóa nhánh legacy khi đã chứng minh không còn đường ghi sử dụng nó và test đã bao phủ behavior mục tiêu.
+Search references, routes, scheduled tasks, consumers, and operational scripts. Only delete legacy branches once you have proven no write path uses them and tests cover the target behavior.
 
-### 9.7. Bước 7: theo dõi sau rollout
+### 9.7. Step 7: Monitor After Rollout
 
-Theo dõi số lượng lỗi state transition, conflict, retry, dữ liệu không hợp lệ và khác biệt giữa các entry point. Nếu có thể, log decision code và correlation ID; không log dữ liệu nhạy cảm không cần thiết.
+Track state transition error counts, conflicts, retries, invalid data, and discrepancies across entry points. If possible, log decision codes and correlation IDs; do not log unnecessary sensitive data.
 
-## 10. Ví dụ refactor một use case theo từng commit
+## 10. Example of Refactoring a Use Case Commit by Commit
 
-Một chuỗi thay đổi dễ review có thể gồm:
+A reviewable sequence of changes might include:
 
-| Commit | Thay đổi | Bằng chứng cần có |
+| Commit | Change | Required evidence |
 |---|---|---|
-| 1 | Thêm characterization tests | Test tái hiện các trường hợp cũ |
-| 2 | Thêm domain type và behavior mới | Unit test cho invariant |
-| 3 | Chuyển service cũ gọi behavior mới | Use case test vẫn pass |
-| 4 | Chuyển batch/message/admin callers | Test mỗi entry point |
-| 5 | Loại bỏ setter hoặc SQL path không còn dùng | Search caller và integration test |
-| 6 | Xóa code legacy, cập nhật tài liệu | Full test và theo dõi rollout |
+| 1 | Add characterization tests | Tests reproducing legacy cases |
+| 2 | Add new domain types and behavior | Unit tests for invariants |
+| 3 | Switch old service to call new behavior | Use case tests still pass |
+| 4 | Migrate batch/message/admin callers | Test each entry point |
+| 5 | Remove unused setters or SQL paths | Caller search and integration tests |
+| 6 | Delete legacy code, update docs | Full test suite and rollout monitoring |
 
-Giữ thay đổi nhỏ giúp tìm nguyên nhân khi test fail và cho phép rollback theo lát cắt. Nếu cần đổi schema, hãy có kế hoạch migration tương thích và rollout theo giai đoạn.
+Keeping changes small makes it easier to pinpoint causes when tests fail and enables slice-level rollback. If schema changes are required, have a compatible migration plan and phased rollout.
 
-## 11. Kiểm thử mô hình mới
+## 11. Testing the New Model
 
-### 11.1. Unit test cho hành vi Aggregate
+### 11.1. Unit Tests for Aggregate Behavior
 
-Test tập trung vào trạng thái đầu vào, hành động và kết quả:
+Tests focus on input state, action, and outcome:
 
 ```java
 @Test
@@ -598,57 +598,57 @@ void suspendedSubscriptionCannotBeCancelledByThisOperation() {
 }
 ```
 
-Thời gian được truyền vào thay vì đọc đồng hồ hệ thống trong Aggregate, giúp test ổn định và thể hiện rõ mốc nghiệp vụ.
+Time is passed in instead of reading the system clock inside the Aggregate, keeping tests deterministic and making business timestamps explicit.
 
-### 11.2. Test Application Service
+### 11.2. Testing the Application Service
 
-Kiểm tra use case tải đúng Aggregate, gọi behavior, lưu và phát event theo contract. Mock Repository có thể hữu ích ở layer này, nhưng không cần mock chính Aggregate.
+Verify that the use case loads the right Aggregate, invokes behavior, saves, and publishes events according to contract. Mocking the Repository can be useful at this layer, but there is no need to mock the Aggregate itself.
 
-### 11.3. Test integration cho Repository và transaction
+### 11.3. Integration Tests for Repositories and Transactions
 
-Xác minh mapping, optimistic locking, transaction rollback, outbox và query thật. Unit test của Aggregate không thể chứng minh JPA adapter lưu đúng hoặc batch job không còn cập nhật SQL trực tiếp.
+Verify mapping, optimistic locking, transaction rollback, outbox, and real queries. Aggregate unit tests cannot prove that a JPA adapter saves properly or that a batch job no longer updates SQL directly.
 
-### 11.4. Test invariant qua mọi entry point
+### 11.4. Test Invariants Across All Entry Points
 
-Nếu REST, batch và message handler đều có thể hủy thuê bao, hãy có test xác nhận chúng đi qua cùng behavior và cùng kết quả. Test không nhất thiết phải lặp toàn bộ rule; có thể kiểm tra mỗi adapter gọi đúng use case và bổ sung integration scenario.
+If REST, batch, and message handlers can all cancel a subscription, have tests confirming they go through the same behavior and produce the same outcome. Tests do not need to repeat every rule; you can verify each adapter invokes the right use case and add integration scenarios.
 
-### 11.5. Kiểm tra kiến trúc
+### 11.5. Architectural Checks
 
-Có thể dùng ArchUnit hoặc module boundary test để ngăn domain package phụ thuộc Spring/JPA và ngăn controller truy cập persistence entity trực tiếp. Đây là guardrail cho dependency direction, không thay thế review về chất lượng mô hình.
+Tools like ArchUnit or module boundary tests can prevent the domain package from depending on Spring/JPA and prevent controllers from accessing persistence entities directly. These are guardrails for dependency direction, not substitutes for reviewing model quality.
 
-## 12. Những rủi ro khi chuyển đổi
+## 12. Migration Risks
 
-### 12.1. Chỉ chuyển code từ Service sang Entity
+### 12.1. Only Moving Code from Service to Entity
 
-Nếu method được copy nguyên vẹn vào Entity nhưng vẫn phụ thuộc Repository, HTTP client và static utility, mô hình chỉ đổi vị trí code. Hãy tách pure domain decision khỏi side effect và orchestration.
+If a method is copied verbatim into the Entity while still depending on Repositories, HTTP clients, and static utilities, the model only moved code locations. Separate pure domain decisions from side effects and orchestration.
 
-### 12.2. Tạo một Aggregate quá lớn
+### 12.2. Creating an Overly Large Aggregate
 
-Đưa mọi đối tượng liên quan vào cùng Aggregate để “đặt hết logic vào model” có thể làm transaction dài, lock nhiều dữ liệu và khó mở rộng. Aggregate chỉ bảo vệ invariant cần nhất quán cùng nhau.
+Putting every related object into one Aggregate to "put all logic in the model" can cause long transactions, heavy data locking, and poor scalability. An Aggregate should only protect invariants that must be consistent together.
 
-### 12.3. Tạo Domain Service cho mọi method
+### 12.3. Creating a Domain Service for Every Method
 
-Nếu mỗi method cũ thành một `XxxDomainService`, domain model vẫn phân tán. Domain Service chỉ phù hợp khi quy tắc không có chủ sở hữu tự nhiên trong Entity/Value Object.
+If every legacy method becomes an `XxxDomainService`, the domain model remains fragmented. Domain Services are only appropriate when a rule has no natural owner in an Entity/Value Object.
 
-### 12.4. Đưa framework vào Domain Layer
+### 12.4. Introducing Frameworks into the Domain Layer
 
-Thêm `@Service`, `@Transactional`, `JpaRepository` hoặc `ApplicationEventPublisher` vào Entity có thể tạo coupling mới. Giữ domain model độc lập; adapter và application layer đảm nhiệm framework.
+Adding `@Service`, `@Transactional`, `JpaRepository`, or `ApplicationEventPublisher` to Entities can create new coupling. Keep the domain model independent; adapters and the application layer handle frameworks.
 
-### 12.5. Quên các đường ghi ngoài ứng dụng chính
+### 12.5. Forgetting Write Paths Outside the Main Application
 
-SQL script, stored procedure, ETL, admin tool, cron job hoặc consumer cũ có thể tiếp tục thay đổi trạng thái mà không qua Aggregate. Kiểm kê mọi writer, không chỉ REST endpoint.
+SQL scripts, stored procedures, ETL jobs, admin tools, cron jobs, or legacy consumers may continue changing state without going through the Aggregate. Inventory all writers, not just REST endpoints.
 
-### 12.6. Dual write trong giai đoạn chuyển tiếp
+### 12.6. Dual Writes During Transition
 
-Không nên để code vừa cập nhật mô hình mới vừa cập nhật bảng/logic cũ mà không có semantics idempotent và transaction rõ. Nếu cần đồng bộ hai mô hình, dùng một chiến lược migration có kiểm soát như outbox, CDC hoặc shadow read; tránh hai nguồn ghi độc lập.
+Do not let code update both the new model and legacy tables/logic without clear idempotent semantics and transactions. If synchronizing two models is required, use a controlled migration strategy such as outbox, CDC, or shadow reads; avoid two independent write sources.
 
-### 12.7. Thay đổi behavior ngoài ý muốn
+### 12.7. Unintended Behavior Changes
 
-Refactor có thể vô tình thay đổi rounding, timezone, thứ tự kiểm tra, exception, audit hoặc event. Giữ characterization tests và specification tests riêng; mọi khác biệt phải được phân loại và phê duyệt.
+Refactoring may inadvertently change rounding, timezones, check ordering, exceptions, audits, or events. Keep characterization tests and specification tests separate; every difference must be classified and approved.
 
-## 13. Dùng Domain Event để nối hành vi với phần còn lại của hệ thống
+## 13. Using Domain Events to Connect Behavior to the Rest of the System
 
-Sau khi Aggregate thực hiện một state transition hợp lệ, Domain Event mô tả điều đã xảy ra:
+After an Aggregate performs a valid state transition, a Domain Event describes what happened:
 
 ```java
 public record SubscriptionCancelled(
@@ -657,107 +657,107 @@ public record SubscriptionCancelled(
 ) {}
 ```
 
-Event không phải lệnh yêu cầu một context khác thay đổi. Nó là sự kiện đã xảy ra trong context sở hữu. Consumer có thể dừng billing, thu hồi quyền hoặc gửi thông báo theo chính sách của context đó.
+An event is not a command telling another context to change. It is a fact that occurred inside the owning context. Consumers can stop billing, revoke access, or send notifications according to that context's policies.
 
-Để tránh mất event khi database commit nhưng broker publish thất bại, có thể lưu outbox record trong cùng transaction. Consumer cần idempotency vì message có thể được giao lại. Nếu các bước liên quan kéo dài và có thể thất bại từng phần, dùng Saga/process manager với trạng thái và hành động bù trừ phù hợp.
+To avoid losing events when the database commits but broker publishing fails, an outbox record can be saved within the same transaction. Consumers require idempotency because messages may be redelivered. If related steps are long-running and can partially fail, use a Saga/process manager with appropriate state and compensating actions.
 
-Không biến Domain Event thành cách gọi mọi service khác từ Entity. Aggregate chỉ ghi nhận sự kiện; Application/Infrastructure điều phối việc phát và xử lý.
+Do not turn Domain Events into a way to call every other service from an Entity. The Aggregate only records the event; Application/Infrastructure coordinates publishing and handling.
 
-## 14. Tiêu chí đánh giá chuyển đổi có hiệu quả
+## 14. Criteria to Evaluate Migration Effectiveness
 
-Không đánh giá bằng số lượng method đã chuyển khỏi Service hoặc số class mới được tạo. Hãy nhìn vào khả năng thay đổi và tính nhất quán:
+Do not judge by the number of methods moved out of Services or the number of new classes created. Look at changeability and consistency:
 
-- Một state transition có một hành vi miền rõ ràng và có owner.
-- Các entry point dùng cùng quy tắc thay vì tự sửa field.
-- Invariant được bảo vệ khi tạo và thay đổi Aggregate.
-- Domain model có thể test mà không khởi động Spring hoặc database.
-- Application Service thể hiện use case và orchestration rõ ràng.
-- Repository chỉ tải/lưu Aggregate và không trở thành nơi chứa policy.
-- Quy tắc của các Bounded Context khác nhau vẫn giữ được ngữ nghĩa riêng.
-- Side effect có retry, idempotency và failure handling rõ.
-- Thay đổi chính sách có thể tìm được test, model element và owner liên quan.
+- Each state transition has a clear domain behavior and owner.
+- Entry points use the same rules instead of mutating fields themselves.
+- Invariants are protected when creating and modifying Aggregates.
+- The domain model can be tested without booting Spring or a database.
+- Application Services clearly express use cases and orchestration.
+- Repositories only load/save Aggregates and do not become policy containers.
+- Rules of different Bounded Contexts preserve their own distinct meanings.
+- Side effects have clear retry, idempotency, and failure handling.
+- Policy changes can be traced to corresponding tests, model elements, and owners.
 
-Một mô hình tốt giúp người đọc hiểu quy tắc bằng tên và hành vi của đối tượng, đồng thời làm giảm khả năng một caller vô tình bỏ qua invariant.
+A good model helps readers understand rules through object names and behaviors while reducing the chance of callers accidentally bypassing invariants.
 
-## 15. Quy trình nhận diện và chuyển đổi
+## 15. Identification and Migration Process
 
 ```mermaid
 flowchart TD
-    A[Chọn use case cụ thể] --> B[Liệt kê mọi entry point và writer]
-    B --> C[Theo dấu call path và logic quyết định]
-    C --> D[Phân loại orchestration, validation, rule, persistence, side effect]
-    D --> E[Đối chiếu ví dụ với domain expert]
-    E --> F[Xác định Bounded Context, Aggregate và invariant]
-    F --> G[Viết characterization và specification tests]
-    G --> H[Đưa behavior vào Entity, Value Object hoặc Domain Service]
-    H --> I[Chuyển caller qua Application Service]
-    I --> J[Kiểm tra mọi đường ghi và rollout]
-    J --> K[Loại bỏ logic legacy đã được thay thế]
+    A[Pick a specific use case] --> B[List all entry points and writers]
+    B --> C[Trace call paths and decision logic]
+    C --> D[Classify orchestration, validation, rules, persistence, side effects]
+    D --> E[Cross-check examples with domain experts]
+    E --> F[Define Bounded Context, Aggregate, and invariants]
+    F --> G[Write characterization and specification tests]
+    G --> H[Move behavior into Entity, Value Object, or Domain Service]
+    H --> I[Route callers through Application Service]
+    I --> J[Verify all write paths and roll out]
+    J --> K[Remove replaced legacy logic]
 ```
 
-Các bước thực hiện:
+Execution steps:
 
-1. Chọn một use case và một Bounded Context.
-2. Liệt kê controller, job, listener, batch và script có thể thay đổi dữ liệu.
-3. Theo dấu nơi kiểm tra điều kiện và nơi sửa trạng thái.
-4. Phân loại logic theo trách nhiệm, không gom tất cả vào domain.
-5. Xác nhận business examples, thuật ngữ, invariant và ngoại lệ.
-6. Xác định Entity, Value Object, Aggregate Root hoặc Domain Service sở hữu hành vi.
-7. Viết characterization tests cho behavior quan sát và specification tests cho behavior mục tiêu.
-8. Thêm domain behavior, giữ Application Service làm orchestration.
-9. Chuyển từng caller sang use case mới và kiểm tra transaction/integration.
-10. Xóa đường ghi cũ sau khi chứng minh không còn caller.
-11. Theo dõi production và cập nhật tài liệu mô hình.
+1. Pick one use case and one Bounded Context.
+2. List controllers, jobs, listeners, batches, and scripts that can mutate data.
+3. Trace where conditions are checked and where state is modified.
+4. Classify logic by responsibility; do not dump everything into the domain.
+5. Confirm business examples, terms, invariants, and exceptions.
+6. Identify the Entity, Value Object, Aggregate Root, or Domain Service owning the behavior.
+7. Write characterization tests for observed behavior and specification tests for target behavior.
+8. Add domain behavior, keeping the Application Service as orchestration.
+9. Migrate each caller to the new use case and verify transactions/integrations.
+10. Remove old write paths after proving no callers remain.
+11. Monitor production and update model documentation.
 
 ## 16. Checklist
 
-Khi đánh giá một mô hình và lập kế hoạch chuyển đổi, hãy kiểm tra:
+When evaluating a model and planning migration, verify:
 
-- [ ] Entity có identity và vòng đời rõ ràng.
-- [ ] Các state transition quan trọng có hành vi miền có tên.
-- [ ] Caller không cần tự sửa nhiều field để hoàn tất một hành động.
-- [ ] Invariant được bảo vệ ở Aggregate Root.
-- [ ] Value Object giữ quy tắc gắn với giá trị.
-- [ ] Domain Service chỉ chứa quy tắc không có Entity sở hữu tự nhiên.
-- [ ] Application Service tập trung vào điều phối use case.
-- [ ] Validation ở boundary được phân biệt với business rule.
-- [ ] Authorization kỹ thuật được phân biệt với policy nghiệp vụ.
-- [ ] Đã kiểm kê controller, job, consumer, batch và direct database writer.
-- [ ] Logic trùng lặp được xác nhận cùng semantics trước khi gom.
-- [ ] Quy tắc của các Bounded Context khác nhau không bị ép dùng chung.
-- [ ] Có characterization test và specification test phù hợp.
-- [ ] Có test cho mọi state transition và invariant quan trọng.
-- [ ] Transaction và concurrency boundary được xác định.
-- [ ] Domain Event và side effect được xử lý ngoài Aggregate.
-- [ ] Có kế hoạch rollout, rollback và loại bỏ code legacy.
-- [ ] Có theo dõi lỗi dữ liệu và state transition sau rollout.
+- [ ] Entities have clear identity and lifecycles.
+- [ ] Key state transitions have named domain behaviors.
+- [ ] Callers do not need to modify multiple fields themselves to complete an action.
+- [ ] Invariants are protected at the Aggregate Root.
+- [ ] Value Objects hold rules tied to values.
+- [ ] Domain Services only contain rules with no natural Entity owner.
+- [ ] Application Services focus on use case orchestration.
+- [ ] Boundary validation is distinguished from business rules.
+- [ ] Technical authorization is distinguished from business policies.
+- [ ] Controllers, jobs, consumers, batches, and direct database writers are inventoried.
+- [ ] Duplicated logic is confirmed to share semantics before merging.
+- [ ] Rules from different Bounded Contexts are not forced to be shared.
+- [ ] Appropriate characterization tests and specification tests exist.
+- [ ] Tests exist for all critical state transitions and invariants.
+- [ ] Transaction and concurrency boundaries are defined.
+- [ ] Domain Events and side effects are handled outside Aggregates.
+- [ ] Plans exist for rollout, rollback, and removing legacy code.
+- [ ] Data errors and state transitions are monitored after rollout.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Anemic Domain Model khác một DTO hoặc projection ở điểm nào?
-2. Vì sao nhiều getter/setter chưa đủ để kết luận một mô hình là anemic?
-3. Dấu hiệu nào cho thấy quy tắc đang bị rải rác trong service layer?
-4. Application Service vẫn cần làm những việc gì trong DDD?
-5. Khi nào một quy tắc nên thuộc Entity/Aggregate và khi nào nên thuộc Domain Service?
-6. Vì sao không nên chuyển mọi điều kiện `if` từ Service vào Entity?
-7. Làm thế nào phân biệt behavior quan sát được với policy nghiệp vụ đã xác nhận?
-8. Vì sao phải kiểm kê batch job và direct database writer khi migration?
-9. Domain Event nên được phát và xử lý ở đâu?
-10. Tiêu chí nào cho thấy refactor đã giảm logic phân tán thực sự?
+1. How does an Anemic Domain Model differ from a DTO or projection?
+2. Why are many getters/setters insufficient to conclude a model is anemic?
+3. What signs indicate rules are scattered in the service layer?
+4. What does an Application Service still need to do in DDD?
+5. When should a rule belong to an Entity/Aggregate versus a Domain Service?
+6. Why should you not move every `if` condition from a Service into an Entity?
+7. How do you distinguish observed behavior from confirmed business policy?
+8. Why must batch jobs and direct database writers be inventoried during migration?
+9. Where should Domain Events be emitted and handled?
+10. What criteria show that refactoring has genuinely reduced scattered logic?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-- Câu 1: DTO/projection có mục đích vận chuyển hoặc đọc dữ liệu, không có trách nhiệm bảo vệ invariant. Anemic Domain Model là mô hình miền mà hành vi nghiệp vụ quan trọng bị đặt bên ngoài trong service.
-- Câu 2: Getter/setter có thể cần cho serialization hoặc persistence. Cần xem caller có phải tự quyết định và sửa trạng thái hay không.
-- Câu 3: Nhiều service lặp cùng điều kiện, nhiều nơi trực tiếp set trạng thái, cùng một hành động cho kết quả khác nhau giữa REST/job/message handler.
-- Câu 4: Nhận command, xác định boundary, tải Aggregate, gọi hành vi miền, lưu, quản lý transaction và điều phối tích hợp.
-- Câu 5: Entity/Aggregate sở hữu hành vi gắn với identity và invariant của nó; Domain Service xử lý quy tắc có ý nghĩa miền nhưng không thuộc tự nhiên về một Entity/Value Object.
-- Câu 6: Vì một số điều kiện là input validation, authorization, orchestration hoặc policy của context khác. Chuyển sai nơi sẽ tạo coupling và Aggregate phình to.
-- Câu 7: Dùng code/log làm bằng chứng observed, sau đó xác nhận với domain expert/owner; ghi rõ confirmed, disputed hoặc unknown.
-- Câu 8: Các đường này có thể thay đổi trạng thái ngoài Aggregate, làm invariant bị bỏ qua dù REST path đã được refactor.
-- Câu 9: Aggregate ghi nhận Domain Event khi hành vi hợp lệ; application/infrastructure lưu outbox và publish/dispatch sau commit.
-- Câu 10: Có hành vi miền sở hữu rõ, mọi entry point đi qua cùng quy tắc, invariant được test và không còn đường ghi cũ lách qua model.
+- Question 1: DTOs/projections serve data transport or reading and are not responsible for protecting invariants. An Anemic Domain Model is a domain model where key business behaviors are placed outside in services.
+- Question 2: Getters/setters may be needed for serialization or persistence. Check whether callers must make decisions and mutate state themselves.
+- Question 3: Multiple services repeating the same conditions, multiple places directly setting status, or the same action yielding different results across REST/job/message handlers.
+- Question 4: Receive commands, establish boundaries, load Aggregates, invoke domain behavior, save, manage transactions, and coordinate integrations.
+- Question 5: Entities/Aggregates own behavior tied to their identity and invariants; Domain Services handle rules with domain meaning that do not naturally belong to a single Entity/Value Object.
+- Question 6: Because some conditions are input validation, authorization, orchestration, or another context's policy. Misplacing them creates coupling and bloated Aggregates.
+- Question 7: Use code/logs as observed evidence, then confirm with domain experts/owners; label as confirmed, disputed, or unknown.
+- Question 8: Those paths can change state outside the Aggregate, causing invariants to be bypassed even if the REST path was refactored.
+- Question 9: The Aggregate records Domain Events when behavior is valid; application/infrastructure saves to outbox and publishes/dispatches after commit.
+- Question 10: Clear domain behavior ownership, all entry points going through the same rules, tested invariants, and no old write paths bypassing the model.
 
-## Kết luận
+## Conclusion
 
-Mô hình thiếu hành vi xuất hiện khi Entity chủ yếu chứa dữ liệu còn các quyết định nghiệp vụ và state transition nằm rải rác trong Service hoặc nhiều entry point. Cách xử lý không phải chuyển mọi method vào Entity, mà là tìm đúng Bounded Context, xác nhận quy tắc, phân biệt invariant với orchestration, rồi đặt hành vi vào Entity, Value Object, Aggregate hoặc Domain Service phù hợp. Application Service vẫn điều phối use case, Repository vẫn xử lý persistence và Domain Event nối các context sau khi hành vi đã xảy ra. Chuyển đổi từng lát cắt cùng characterization tests, specification tests và kiểm tra mọi đường ghi giúp giảm logic trùng lặp mà vẫn bảo toàn behavior đã được xác nhận.
+An anemic model appears when Entities primarily hold data while business decisions and state transitions are scattered across Services or multiple entry points. The solution is not moving every method into Entities, but finding the right Bounded Context, confirming rules, separating invariants from orchestration, and placing behavior into the appropriate Entity, Value Object, Aggregate, or Domain Service. Application Services still orchestrate use cases, Repositories still handle persistence, and Domain Events connect contexts after behavior has occurred. Migrating slice by slice with characterization tests, specification tests, and verification of all write paths reduces duplicated logic while preserving confirmed behavior.

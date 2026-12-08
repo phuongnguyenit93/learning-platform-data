@@ -1,21 +1,21 @@
-# Lắp ráp thành phần tại composition root và quản lý vòng đời
+# Composing Components at the Composition Root and Lifecycle Management
 
-Trong chương **Tổ chức phụ thuộc và lắp ráp ứng dụng**, bài học này giải thích nơi các thành phần được kết nối thành một ứng dụng chạy được và cách quản lý vòng đời của những đối tượng đó. Với module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, mục tiêu là tổ chức phần mềm theo kiến trúc phân tầng: tầng trình bày, ứng dụng, nghiệp vụ và truy cập dữ liệu có trách nhiệm riêng, đồng thời cần được lắp ráp theo một đồ thị phụ thuộc nhất quán.
+In the **Dependency Organization and Application Composition** chapter, this lesson explains where components are connected into a runnable application and how the lifecycles of those objects are managed. For the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, the goal is organizing software with layered architecture: presentation, application, business, and data access layers each have distinct responsibilities and must be wired according to a consistent dependency graph.
 
-Một lớp có thể được thiết kế tốt nhưng ứng dụng vẫn khó thay đổi nếu nó tự tạo các dependency bằng `new`, tự tìm đối tượng qua một service locator hoặc tự quản lý kết nối và thread. Khi cách tạo đối tượng bị phân tán khắp mã nguồn, việc thay triển khai, cấu hình theo môi trường và kiểm thử trở nên khó khăn. **Composition root** là điểm có trách nhiệm lắp ráp đồ thị đối tượng của ứng dụng. Tại đó, các triển khai cụ thể được chọn, dependency được truyền vào consumer và vòng đời được giao cho cơ chế quản lý phù hợp.
+A class can be well-designed, yet the application remains hard to change if it creates dependencies itself with `new`, looks up objects via a service locator, or manages connections and threads itself. When object creation is scattered across the codebase, swapping implementations, configuring per environment, and testing become difficult. The **composition root** is the place responsible for assembling the application's object graph. There, concrete implementations are chosen, dependencies are passed to consumers, and lifecycles are handed to an appropriate management mechanism.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích composition root và vai trò của nó trong kiến trúc phân tầng.
-- Nhận biết đồ thị dependency và xác định nơi nên tạo, cấu hình, kết nối các thành phần.
-- Dùng constructor injection và cấu hình Spring để lắp ráp ứng dụng.
-- Chọn scope và vòng đời phù hợp cho service, adapter và tài nguyên dùng chung.
-- Quản lý khởi tạo, đóng tài nguyên và tránh các lỗi do singleton mutable hoặc dependency vòng.
-- Kiểm thử cấu hình lắp ráp mà không buộc unit test phải khởi động toàn bộ ứng dụng.
+- Explain the composition root and its role in layered architecture.
+- Recognize the dependency graph and determine where components should be created, configured, and connected.
+- Use constructor injection and Spring configuration to compose an application.
+- Choose suitable scopes and lifecycles for services, adapters, and shared resources.
+- Manage initialization, resource closing, and avoid bugs caused by mutable singletons or circular dependencies.
+- Test wiring configuration without forcing unit tests to boot the entire application.
 
-## 1. Từ các lớp riêng lẻ đến một ứng dụng được lắp ráp
+## 1. From Individual Classes to a Composed Application
 
-Một ứng dụng phân tầng thường có nhiều thành phần hợp tác với nhau. Ví dụ, request tạo đơn hàng đi từ controller đến dịch vụ ứng dụng, qua hợp đồng lưu trữ rồi đến adapter JPA:
+A layered application typically has many collaborating components. For example, an order placement request flows from controller to application service, through a storage contract, to a JPA adapter:
 
 ~~~mermaid
 flowchart TD
@@ -25,9 +25,9 @@ flowchart TD
     A --> D[(Database)]
 ~~~
 
-Sơ đồ thể hiện các quan hệ sử dụng. Nhưng khi chương trình khởi động, ai tạo `OrderController`, ai cung cấp `PlaceOrderService`, triển khai nào đáp ứng `OrderRepository` và cấu hình database lấy từ đâu? Những quyết định tạo và nối các đối tượng này thuộc hoạt động **composition** – lắp ráp thành phần.
+The diagram depicts usage relationships. However, when the program starts, who creates `OrderController`, who supplies `PlaceOrderService`, which implementation satisfies `OrderRepository`, and where does database configuration come from? Decisions about creating and connecting these objects belong to **composition** — component assembly.
 
-Đồ thị dependency là tập các đối tượng và quan hệ mà một đối tượng cần để thực hiện trách nhiệm. Nếu `OrderController` cần `PlaceOrder`, và `PlaceOrderService` cần `OrderRepository`, thì đồ thị có dạng:
+The dependency graph is the set of objects and relationships an object needs to carry out its responsibilities. If `OrderController` needs `PlaceOrder`, and `PlaceOrderService` needs `OrderRepository`, the graph looks like:
 
 ~~~text
 OrderController
@@ -37,21 +37,21 @@ OrderController
                 -> DataSource
 ~~~
 
-Một ứng dụng có thể có hàng trăm hoặc hàng nghìn bean, nhưng các lớp nghiệp vụ không nên tự quyết định cách tạo toàn bộ những dependency mà chúng sử dụng. Chúng khai báo nhu cầu qua constructor hoặc một hợp đồng phù hợp; cơ chế lắp ráp chịu trách nhiệm cung cấp đối tượng thực tế.
+An application can have hundreds or thousands of beans, yet business classes should not decide how to construct all dependencies they use. They declare their needs via constructors or an appropriate contract; the composition mechanism is responsible for supplying concrete objects.
 
-## 2. Composition root là gì?
+## 2. What Is a Composition Root?
 
-Composition root là điểm hoặc vùng mã nguồn ở ranh giới khởi động ứng dụng, nơi các thành phần được tạo và kết nối thành đồ thị dependency hoàn chỉnh. Nó là nơi phù hợp để quyết định:
+A composition root is the point or codebase region at the application startup boundary where components are created and connected into a complete dependency graph. It is the right place to decide:
 
-- Dùng triển khai cụ thể nào cho một interface hoặc port.
-- Cung cấp cấu hình, endpoint, thông tin kết nối và các giá trị môi trường.
-- Tạo các đối tượng dùng chung và chọn scope/vòng đời của chúng.
-- Bật hoặc thay thế adapter theo môi trường hay kiểu triển khai.
-- Kết nối framework, logging, metrics, scheduler và các tài nguyên cấp ứng dụng.
+- Which concrete implementation to use for an interface or port.
+- How to supply configuration, endpoints, connection details, and environment values.
+- Creating shared objects and selecting their scopes/lifecycles.
+- Enabling or swapping adapters based on environment or deployment mode.
+- Connecting frameworks, logging, metrics, schedulers, and application-wide resources.
 
-Trong một chương trình Java thuần, composition root có thể là `main` hoặc một lớp bootstrap tạo đối tượng bằng constructor. Với Spring Boot, composition root được hình thành từ lớp khởi động, các lớp `@Configuration`, các phương thức `@Bean`, component scanning và cơ chế auto-configuration. Không nhất thiết chỉ có một file cấu hình; điều cần có là một vùng dễ nhận diện chịu trách nhiệm lắp ráp ứng dụng.
+In a plain Java program, the composition root can be `main` or a bootstrap class instantiating objects via constructors. With Spring Boot, the composition root is formed by the startup class, `@Configuration` classes, `@Bean` methods, component scanning, and auto-configuration. There does not have to be just a single configuration file; what is needed is an easily identifiable region responsible for wiring the application.
 
-Ví dụ Java thuần:
+Plain Java example:
 
 ~~~java
 public final class Application {
@@ -67,13 +67,13 @@ public final class Application {
 }
 ~~~
 
-Đây là mã minh họa, trong đó các hàm và kiểu adapter được rút gọn. Điểm quan trọng là `Application` biết các lớp triển khai cụ thể và kết nối chúng. `PlaceOrderService` không tự tạo `JdbcOrderRepository`; `OrderController` không tự tạo `PlaceOrderService`. Nhờ vậy, quyết định lắp ráp tập trung ở biên ứng dụng.
+This is illustrative code in which helper functions and adapter types are abbreviated. The key point is that `Application` knows concrete implementation classes and connects them. `PlaceOrderService` does not create `JdbcOrderRepository` itself; `OrderController` does not create `PlaceOrderService` itself. Thus, wiring decisions stay concentrated at the application boundary.
 
-Composition root thường phụ thuộc vào nhiều chi tiết cụ thể hơn các module nghiệp vụ. Điều này là bình thường: nó có nhiệm vụ kết nối các chi tiết đó. Các tầng bên trong vẫn giữ hợp đồng và hướng phụ thuộc phù hợp để không bị kéo theo framework hoặc cơ chế lưu trữ.
+The composition root typically depends on more concrete details than business modules. This is normal: its job is precisely connecting those details. Inner layers preserve proper contracts and dependency directions so they are not pulled into frameworks or storage mechanisms.
 
-## 3. Constructor injection làm rõ dependency
+## 3. Constructor Injection Makes Dependencies Explicit
 
-Một đối tượng nên khai báo dependency bắt buộc qua constructor. Cách này làm rõ điều kiện để đối tượng hoạt động, giúp đối tượng được tạo ở trạng thái hợp lệ và dễ thay thế dependency trong kiểm thử.
+An object should declare required dependencies via its constructor. This clarifies the preconditions for the object to operate, ensures it is constructed in a valid state, and makes dependencies easy to swap in tests.
 
 ~~~java
 public interface OrderRepository {
@@ -100,23 +100,23 @@ public final class PlaceOrderService implements PlaceOrder {
 }
 ~~~
 
-Trong ví dụ, `PlaceOrderService` khai báo nó cần `OrderRepository`. Nó không biết repository được triển khai bằng JDBC, JPA hay một fake trong test. Dependency là `final`, do đó không thể bị thay thế tùy tiện sau khi đối tượng đã được tạo.
+In the example, `PlaceOrderService` declares that it needs `OrderRepository`. It does not know whether the repository is implemented with JDBC, JPA, or a test fake. The dependency is `final`, so it cannot be arbitrarily replaced after the object is constructed.
 
-Các kiểu `Order`, `PlaceOrderCommand` và `OrderReceipt` đại diện cho mô hình của ứng dụng. Ví dụ tập trung vào cách tiêm dependency, không nhằm mô tả đầy đủ quy tắc đặt hàng.
+`Order`, `PlaceOrderCommand`, and `OrderReceipt` types represent the application's model. The example focuses on how dependencies are injected rather than describing complete ordering rules.
 
-### Vì sao constructor injection thường là lựa chọn mặc định?
+### Why Is Constructor Injection Usually the Default Choice?
 
-- **Dependency rõ ràng:** nhìn vào constructor là biết đối tượng cần gì.
-- **Trạng thái hợp lệ:** không thể tạo đối tượng thiếu dependency bắt buộc mà không chủ động cung cấp giá trị.
-- **Dễ kiểm thử:** test có thể truyền fake hoặc mock trực tiếp.
-- **Bất biến:** dependency có thể được giữ trong trường `final`.
-- **Phát hiện thiết kế quá tải:** constructor có quá nhiều tham số thường là dấu hiệu lớp đang nhận quá nhiều trách nhiệm hoặc cần gom nhóm dependency có ý nghĩa.
+- **Explicit dependencies:** looking at the constructor reveals what the object needs.
+- **Valid state:** the object cannot be instantiated missing required dependencies without deliberately supplying values.
+- **Easy to test:** tests can pass fakes or mocks directly.
+- **Immutability:** dependencies can be held in `final` fields.
+- **Detecting overloaded design:** a constructor with too many parameters is often a sign the class is taking on too many responsibilities or needs meaningful dependency grouping.
 
-Field injection làm dependency khó nhìn thấy và khiến việc tạo đối tượng ngoài container trở nên bất tiện. Setter injection phù hợp hơn với dependency thật sự tùy chọn hoặc cần thay đổi sau khi tạo, nhưng không nên dùng cho những dependency bắt buộc chỉ để tránh khai báo constructor.
+Field injection obscures dependencies and makes instantiating objects outside a container inconvenient. Setter injection is better suited for genuinely optional dependencies or ones needing changes after creation, yet should not be used for required dependencies just to avoid declaring constructors.
 
-## 4. Lắp ráp bằng Spring Boot
+## 4. Composing with Spring Boot
 
-Spring IoC container quản lý bean và giải quyết dependency dựa trên các bean definition. Một lớp khởi động thường có `@SpringBootApplication`, bao gồm cấu hình, auto-configuration và component scanning trong phạm vi package được chọn.
+The Spring IoC container manages beans and resolves dependencies based on bean definitions. A startup class typically carries `@SpringBootApplication`, which includes configuration, auto-configuration, and component scanning across selected packages.
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -130,9 +130,9 @@ public class OrderApplication {
 }
 ~~~
 
-Spring tìm các thành phần được đăng ký và tạo bean theo dependency graph. Có thể dùng stereotype như `@Service`, `@Repository`, `@Component`, `@RestController` cho các lớp phù hợp. Các lớp cấu hình dùng `@Configuration` và `@Bean` để đăng ký thành phần cần tạo tường minh, đặc biệt khi lớp triển khai nằm trong thư viện ngoài hoặc cần cách khởi tạo có tham số.
+Spring discovers registered components and creates beans following the dependency graph. Stereotypes like `@Service`, `@Repository`, `@Component`, and `@RestController` can be used on suitable classes. Configuration classes use `@Configuration` and `@Bean` to explicitly register components requiring explicit construction, especially when implementation classes live in external libraries or need parameterized instantiation.
 
-Ví dụ cấu hình một port lưu trữ:
+Example configuring a storage port:
 
 ~~~java
 import javax.sql.DataSource;
@@ -154,13 +154,13 @@ class OrderConfiguration {
 }
 ~~~
 
-Ở đây, `OrderConfiguration` là một phần composition root. Nó chọn `JdbcOrderRepository` để triển khai `OrderRepository` và tạo `PlaceOrderService`. Spring cũng có thể tự tạo `DataSource` từ cấu hình nếu dependency và thuộc tính tương ứng đã có.
+Here, `OrderConfiguration` is part of the composition root. It selects `JdbcOrderRepository` to implement `OrderRepository` and creates `PlaceOrderService`. Spring can also create `DataSource` automatically from configuration if the matching dependencies and properties are present.
 
-Trong một dự án dùng component scanning, `PlaceOrderService` có thể được đánh dấu `@Service` và `JdbcOrderRepository` có thể được đánh dấu `@Repository`; khi đó không cần khai báo lại chúng bằng `@Bean`. Hãy chọn một cách đăng ký nhất quán cho từng bean để tránh tạo hai bean cùng vai trò hoặc gây mơ hồ khi inject.
+In a project using component scanning, `PlaceOrderService` can be annotated `@Service` and `JdbcOrderRepository` annotated `@Repository`; in that case, there is no need to re-declare them with `@Bean`. Choose one consistent registration style per bean to avoid creating duplicate beans for the same role or causing injection ambiguity.
 
-### Khi có nhiều triển khai
+### When Multiple Implementations Exist
 
-Nếu có cả `JdbcOrderRepository` và `JpaOrderRepository`, Spring cần biết triển khai nào được chọn cho một injection point. Có thể dùng `@Primary`, `@Qualifier`, profile hoặc cấu hình có điều kiện. Ví dụ:
+If both `JdbcOrderRepository` and `JpaOrderRepository` exist, Spring needs to know which implementation is chosen for an injection point. `@Primary`, `@Qualifier`, profiles, or conditional configuration can be used. For example:
 
 ~~~java
 @Configuration
@@ -174,13 +174,13 @@ class PersistenceConfiguration {
 }
 ~~~
 
-`@Primary` chọn bean ưu tiên khi có nhiều candidate phù hợp. `@Qualifier` hữu ích khi một consumer cần chỉ rõ bean theo tên hoặc qualifier. Profiles và conditional configuration phù hợp để thay adapter theo môi trường, nhưng lựa chọn đó nên được thể hiện tại composition root. Không đưa các nhánh `if (environment == "production")` vào service nghiệp vụ để tự chọn repository.
+`@Primary` picks the preferred bean when multiple candidates match. `@Qualifier` is useful when a consumer needs to specify a bean by name or qualifier. Profiles and conditional configuration suit swapping adapters per environment, yet that selection should be expressed at the composition root. Do not place `if (environment == "production")` branches inside business services to select repositories themselves.
 
-## 5. Cấu hình môi trường và dependency graph
+## 5. Environment Configuration and the Dependency Graph
 
-Composition root cũng là nơi kết hợp cấu hình bên ngoài với thành phần. URL database, kích thước pool, thời gian timeout, endpoint của dịch vụ ngoài và cờ bật adapter nên đến từ cấu hình môi trường hoặc secret manager theo chính sách vận hành.
+The composition root is also where external configuration meets components. Database URLs, pool sizes, timeouts, external service endpoints, and adapter toggle flags should come from environment configuration or a secret manager per operational policy.
 
-Với Spring Boot, có thể gom cấu hình liên quan vào một kiểu `@ConfigurationProperties` thay vì đọc biến môi trường rải rác trong service:
+With Spring Boot, related configuration can be grouped into a `@ConfigurationProperties` type instead of reading environment variables scattered across services:
 
 ~~~java
 import java.time.Duration;
@@ -202,28 +202,28 @@ orders:
     read-timeout: 5s
 ~~~
 
-Ứng dụng cần đăng ký properties bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties` phù hợp. Ví dụ này minh họa cấu trúc cấu hình; giá trị production cần được cung cấp qua hệ thống cấu hình an toàn và không nên commit mật khẩu hay token vào repository.
+The application needs to register properties via `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties` as appropriate. This example illustrates configuration structure; production values should be supplied via secure configuration systems, and passwords or tokens should never be committed to the repository.
 
-Hãy kiểm tra cấu hình bắt buộc ngay lúc khởi động. Nếu endpoint hoặc credential thiếu, ứng dụng nên thất bại sớm với thông báo đủ rõ để vận hành sửa cấu hình. Tránh để một service khởi động thành công nhưng chỉ phát hiện thiếu cấu hình khi request đầu tiên đến.
+Validate required configuration immediately at startup. If an endpoint or credential is missing, the application should fail fast with a message clear enough for operations to fix the configuration. Avoid letting a service start successfully only to discover missing configuration when the first request arrives.
 
-Profiles như `dev`, `test` hoặc `prod` có thể chọn cấu hình và adapter khác nhau. Tuy nhiên, profile không nên trở thành cơ chế để che giấu nhiều kiến trúc khác nhau mà không ai hiểu. Nên giới hạn khác biệt ở những quyết định triển khai hợp lý, như database local so với database dùng chung, hoặc adapter gửi email thật so với adapter giả lập.
+Profiles such as `dev`, `test`, or `prod` can select different configurations and adapters. However, profiles should not become a mechanism for hiding completely different architectures nobody understands. Limit differences to reasonable deployment decisions, such as a local database versus a shared database, or a real email-sending adapter versus a stub adapter.
 
-## 6. Scope và vòng đời bean trong Spring
+## 6. Bean Scopes and Lifecycles in Spring
 
-Tạo đối tượng đúng chưa đủ; cần xác định đối tượng sống trong bao lâu và ai chịu trách nhiệm hủy nó. Scope quyết định container tạo và chia sẻ instance như thế nào.
+Creating objects correctly is not enough; you must determine how long objects live and who is responsible for destroying them. Scope determines how the container creates and shares instances.
 
-| Scope | Cách sống | Ví dụ sử dụng và lưu ý |
+| Scope | Lifespan | Usage Examples and Notes |
 |---|---|---|
-| `singleton` | Một instance cho mỗi bean definition trong một Spring container | Service stateless, repository, adapter dùng chung. Phải an toàn khi nhiều thread cùng gọi. |
-| `prototype` | Container tạo instance mới mỗi lần bean được yêu cầu | Đối tượng có trạng thái riêng theo một lần xử lý; container không tự quản lý đầy đủ bước hủy sau khi giao instance cho consumer. |
-| `request` | Một instance trong vòng đời HTTP request | Context hoặc thành phần thực sự gắn với một request web. Không phù hợp để mặc định dùng trong scheduler hoặc batch. |
-| `session` | Một instance theo HTTP session | Dữ liệu có vòng đời phiên người dùng; cần cân nhắc bộ nhớ, phân tán và tính phù hợp của trạng thái. |
+| `singleton` | One instance per bean definition within one Spring container | Stateless services, repositories, shared adapters. Must be safe when invoked concurrently by multiple threads. |
+| `prototype` | Container creates a new instance each time the bean is requested | Objects holding per-operation state; container does not fully manage destruction steps after handing the instance to the consumer. |
+| `request` | One instance for the lifecycle of an HTTP request | Contexts or components genuinely bound to a web request. Unsuitable as a default for schedulers or batch jobs. |
+| `session` | One instance per HTTP session | User-session-scoped data; requires considering memory, distribution, and state suitability. |
 
-Spring dùng singleton scope làm mặc định. Điều này không có nghĩa đối tượng là singleton toàn JVM; nó là một instance theo bean definition trong từng container. Khi ứng dụng có nhiều tiến trình hoặc container, mỗi container có instance riêng.
+Spring uses singleton scope by default. This does not mean the object is a JVM-wide singleton; it is one instance per bean definition within each container. When an application has multiple processes or containers, each container holds its own instance.
 
-### Singleton phải an toàn với nhiều request
+### Singletons Must Be Safe for Concurrent Requests
 
-Một service singleton thường nên stateless: dữ liệu của một lần gọi nằm trong biến cục bộ hoặc đối tượng đầu vào bất biến, không lưu vào trường mutable dùng chung.
+A singleton service should usually be stateless: per-call data lives in local variables or immutable input objects, not stored in shared mutable fields.
 
 ~~~java
 import java.math.BigDecimal;
@@ -238,11 +238,11 @@ class TaxCalculator {
 }
 ~~~
 
-Trong ví dụ này, `rate` là biến cục bộ nên mỗi lần gọi có giá trị riêng. Trái lại, nếu service lưu `currentOrder` vào một trường instance rồi thay đổi nó ở mỗi request, hai thread có thể ghi đè dữ liệu của nhau. Không nên lưu dữ liệu request, actor hiện tại hoặc kết quả tạm vào field của bean singleton.
+In this example, `rate` is a local variable so each invocation has its own value. Conversely, if a service stores `currentOrder` in an instance field and mutates it per request, two threads can overwrite each other's data. Do not store request data, current actor, or intermediate results in fields of singleton beans.
 
-### Prototype được inject vào singleton
+### Prototype Injected into a Singleton
 
-Nếu một bean prototype được inject trực tiếp vào singleton, dependency đó thường được phân giải tại thời điểm singleton được tạo và cùng instance sẽ được giữ lại. Muốn lấy một instance mới theo từng lần cần dùng, hãy dùng `ObjectProvider`, `Provider` hoặc một factory được tiêm vào:
+If a prototype bean is injected directly into a singleton, that dependency is typically resolved when the singleton is created and the same instance is retained. To obtain a fresh instance each time it is needed, use `ObjectProvider`, `Provider`, or an injected factory:
 
 ~~~java
 import org.springframework.beans.factory.ObjectProvider;
@@ -268,27 +268,27 @@ class ReportCoordinator {
 @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
 class ReportJob {
     void run() {
-        // Thực hiện một lần tạo báo cáo.
+        // Executes a single report generation.
     }
 }
 ~~~
 
-Container tạo một `ReportJob` mới cho mỗi lần `getObject()`. Tuy nhiên, với prototype, Spring không tự gọi đầy đủ callback hủy sau khi đã bàn giao instance cho consumer. Nếu đối tượng cần đóng tài nguyên, consumer hoặc factory phải có quy tắc sở hữu và giải phóng rõ ràng. Không dùng prototype chỉ vì muốn tránh quản lý trạng thái; thiết kế stateless thường đơn giản hơn.
+The container creates a new `ReportJob` on each `getObject()` call. However, for prototype beans, Spring does not automatically invoke full destruction callbacks after handing the instance to the consumer. If the object must close resources, the consumer or factory must have explicit ownership and cleanup rules. Do not use prototype scope merely to avoid managing state; stateless design is usually simpler.
 
-### Request scope và tác vụ nền
+### Request Scope and Background Tasks
 
-Request-scoped bean chỉ có ngữ cảnh hợp lệ khi xử lý web request. Nếu một singleton hoặc scheduled job cần dữ liệu gắn với request, hãy chuyển các giá trị cần thiết thành command/context rõ ràng. Không để job nền phụ thuộc ngầm vào `HttpServletRequest`, session hoặc request-scoped bean.
+Request-scoped beans only have a valid context while handling a web request. If a singleton or scheduled job needs request-derived data, pass required values as an explicit command/context. Do not let background jobs implicitly depend on `HttpServletRequest`, sessions, or request-scoped beans.
 
-## 7. Khởi tạo và giải phóng tài nguyên
+## 7. Initialization and Resource Release
 
-Một số bean chỉ chứa logic thuần, nhưng adapter dữ liệu, client HTTP, scheduler, executor hoặc consumer message có thể sở hữu tài nguyên cần đóng đúng lúc. Vòng đời thường có các giai đoạn:
+Some beans hold only pure logic, whereas data adapters, HTTP clients, schedulers, executors, or message consumers may own resources that must be closed properly. Lifecycles typically have these stages:
 
-1. Tạo đối tượng và inject dependency.
-2. Thực hiện bước khởi tạo sau khi dependency đã sẵn sàng.
-3. Bean phục vụ ứng dụng trong scope đã chọn.
-4. Khi container đóng, thực hiện callback hủy và giải phóng tài nguyên do bean sở hữu.
+1. Construct the object and inject dependencies.
+2. Execute initialization steps once dependencies are ready.
+3. Bean serves the application within its chosen scope.
+4. When the container shuts down, execute destruction callbacks and release resources owned by the bean.
 
-Với bean Spring, có thể dùng `@PostConstruct` cho khởi tạo và `@PreDestroy` cho bước dọn dẹp:
+With Spring beans, `@PostConstruct` can be used for initialization and `@PreDestroy` for cleanup:
 
 ~~~java
 import jakarta.annotation.PostConstruct;
@@ -315,9 +315,9 @@ class MessageConsumer {
 }
 ~~~
 
-Ví dụ giả định `BrokerClient` có các phương thức tương ứng và bean này sở hữu vòng đời kết nối. Nếu client được chia sẻ và quản lý bởi một bean khác, không nên đóng nó từ consumer. Mỗi tài nguyên cần có một chủ sở hữu rõ ràng để tránh đóng hai lần hoặc đóng khi thành phần khác vẫn đang sử dụng.
+The example assumes `BrokerClient` provides the corresponding methods and this bean owns the connection lifecycle. If the client is shared and managed by another bean, it should not be closed from the consumer. Each resource needs one clear owner to avoid double-closing or closing while another component is still using it.
 
-Với đối tượng được tạo bằng `@Bean`, có thể khai báo `destroyMethod` hoặc để Spring suy luận phương thức đóng như `close`/`shutdown` trong các trường hợp được hỗ trợ:
+For objects created with `@Bean`, you can declare `destroyMethod` or let Spring infer closing methods like `close`/`shutdown` in supported cases:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -332,17 +332,17 @@ class ClientConfiguration {
 }
 ~~~
 
-Đối với tài nguyên ngắn hạn như `InputStream`, `ResultSet` hoặc file handle trong một phương thức, dùng `try-with-resources` thường phù hợp hơn callback vòng đời bean. Không giữ một tài nguyên ngắn hạn trong singleton nếu mỗi lần gọi có thể tự mở và đóng nó.
+For short-lived resources like `InputStream`, `ResultSet`, or file handles within a single method, `try-with-resources` is usually better suited than bean lifecycle callbacks. Do not hold a short-lived resource inside a singleton if each invocation can open and close it itself.
 
-### Không làm khởi động ứng dụng phụ thuộc vào tác vụ dài không cần thiết
+### Do Not Make Application Startup Depend on Unnecessarily Long Tasks
 
-`@PostConstruct` nên dành cho khởi tạo nhanh và cần thiết để bean sẵn sàng. Không nên đặt một quá trình import hàng triệu dòng hoặc tác vụ đồng bộ kéo dài trong callback này, vì nó làm chậm startup và khó retry/quan sát. Tác vụ nền dài nên được điều phối bởi job hoặc runner có trạng thái, logging, checkpoint và chính sách lỗi riêng.
+`@PostConstruct` should be reserved for fast initialization needed for the bean to become ready. Do not place a multi-million-row import process or long synchronous task inside this callback, because it slows startup and makes retries/observability hard. Long background tasks should be coordinated by jobs or runners with dedicated state, logging, checkpoints, and error policies.
 
-Nếu một service phải xác minh dependency ngoài khi khởi động, hãy cân nhắc health check và chính sách readiness phù hợp. Không nên âm thầm bỏ qua lỗi kết nối bắt buộc rồi để ứng dụng nhận traffic trong trạng thái không thể phục vụ.
+If a service must verify external dependencies at startup, consider appropriate health checks and readiness policies. Do not silently ignore required connection failures and let the application accept traffic while unable to serve.
 
-## 8. Những lỗi thiết kế thường gặp khi lắp ráp dependency
+## 8. Common Design Mistakes When Wiring Dependencies
 
-### Tự tạo dependency bên trong service
+### Instantiating Dependencies Inside Services
 
 ~~~java
 class PlaceOrderService {
@@ -351,9 +351,9 @@ class PlaceOrderService {
 }
 ~~~
 
-Service tự chọn công nghệ lưu trữ và tự mở kết nối. Điều này trộn logic ứng dụng với cấu hình hạ tầng, khó thay thế và khiến việc quản lý tài nguyên không rõ ràng. Hãy đưa `OrderRepository` vào constructor và tạo adapter tại composition root.
+The service chooses storage technology and opens connections itself. This mixes application logic with infrastructure configuration, is hard to swap, and leaves resource management unclear. Pass `OrderRepository` into the constructor and construct the adapter at the composition root.
 
-### Service locator ẩn dependency
+### Service Locator Hiding Dependencies
 
 ~~~java
 class PlaceOrderService {
@@ -363,69 +363,69 @@ class PlaceOrderService {
 }
 ~~~
 
-Mã nguồn không thể hiện rõ service cần gì; dependency được lấy ngầm trong lúc chạy. Cách này làm test phải thiết lập container và khiến việc đọc constructor không còn cho biết điều kiện hoạt động. Hãy dùng injection trực tiếp hoặc một factory rõ ràng nếu việc tạo dependency thật sự là một phần của use case.
+Source code does not reveal what the service needs; dependencies are fetched implicitly at runtime. This forces tests to set up a container and prevents reading the constructor from showing operating preconditions. Use direct injection or an explicit factory if creating dependencies is genuinely part of the use case.
 
-### Dependency vòng
+### Circular Dependencies
 
-Nếu `OrderService` cần `CustomerService` và `CustomerService` lại cần `OrderService`, đồ thị có chu trình. Spring có thể báo lỗi khởi tạo hoặc một số cơ chế lazy/proxy có thể che giấu vấn đề. Chu trình thường chỉ ra trách nhiệm đang đặt sai hoặc hai thành phần đang phụ thuộc quá chặt. Hãy tách hợp đồng nhỏ hơn, chuyển điều phối lên một service ứng dụng hoặc đặt quy tắc chung vào mô hình phù hợp.
+If `OrderService` needs `CustomerService` and `CustomerService` in turn needs `OrderService`, the graph has a cycle. Spring may report startup failures, or lazy/proxy mechanisms may mask the issue. Cycles usually indicate misplaced responsibilities or two components coupled too tightly. Split smaller contracts, lift orchestration into an application service, or place shared rules into an appropriate model.
 
-Không nên xử lý dependency vòng bằng cách thêm `@Lazy` một cách máy móc. Lazy có thể hữu ích cho một số ranh giới khởi tạo có chủ đích, nhưng nó không sửa được quan hệ trách nhiệm sai.
+Do not resolve circular dependencies by mechanically adding `@Lazy`. Lazy can be useful for intentional initialization boundaries, yet it does not fix broken responsibility relationships.
 
-### Một lớp cấu hình trở thành nơi chứa logic nghiệp vụ
+### A Configuration Class Becomes a Home for Business Logic
 
-Configuration nên tạo và kết nối bean, không nên tính giá đơn hàng, quyết định quyền phê duyệt hoặc thực hiện quy tắc miền. Nếu logic nghiệp vụ nằm trong phương thức `@Bean`, nó khó kiểm thử qua hợp đồng đúng và bị gắn với thời điểm khởi tạo ứng dụng.
+Configuration should construct and wire beans, not calculate order prices, decide approval permissions, or enforce domain rules. If business logic sits inside `@Bean` methods, it becomes hard to test through proper contracts and gets tied to application startup time.
 
-### Scope không phù hợp
+### Inappropriate Scopes
 
-Đưa dữ liệu mutable của một request vào singleton có thể gây race condition. Dùng request scope cho thành phần được scheduler gọi có thể khiến không có scope hoạt động. Dùng prototype mà không đóng tài nguyên có thể gây rò rỉ. Hãy chọn scope theo vòng đời thực của dữ liệu và trách nhiệm sở hữu tài nguyên.
+Putting per-request mutable data in a singleton can cause race conditions. Using request scope for components invoked by a scheduler can fail due to no active scope. Using prototype without closing resources can cause leaks. Choose scopes according to actual data lifecycles and resource ownership responsibilities.
 
-## 9. Kiểm thử composition root và dependency graph
+## 9. Testing the Composition Root and Dependency Graph
 
-Nên tách kiểm thử hành vi của lớp khỏi kiểm thử lắp ráp ứng dụng:
+Testing class behavior should be separated from testing application wiring:
 
-| Phạm vi | Điều cần xác nhận | Cách kiểm thử |
+| Scope | What to Verify | How to Test |
 |---|---|---|
-| Unit test service | Logic ứng dụng hoạt động với hợp đồng dependency | Tạo service trực tiếp, truyền fake repository và kiểm tra kết quả. |
-| Test cấu hình | Bean đúng được đăng ký và dependency được giải quyết | Dùng Spring test context nhỏ để kiểm tra bean của cấu hình cần thiết. |
-| Context smoke test | Ứng dụng khởi động được với tập cấu hình mục tiêu | Dùng `@SpringBootTest` hoặc context runner phù hợp, cung cấp cấu hình test. |
-| Profile/conditional test | Môi trường chọn đúng adapter | Kiểm tra bean được tạo cho profile hoặc property tương ứng. |
-| Lifecycle test | Tài nguyên được khởi tạo và đóng đúng | Dùng fake client ghi nhận callback khởi tạo/hủy khi context đóng. |
-| Architecture test | Hướng phụ thuộc không bị vi phạm | Kiểm tra controller không phụ thuộc adapter persistence hoặc module nghiệp vụ không import Spring web. |
+| Service unit test | Application logic works with dependency contracts | Instantiate service directly, pass fake repository, verify outcome. |
+| Configuration test | Correct beans are registered and dependencies resolve | Use a small Spring test context to check beans of needed configurations. |
+| Context smoke test | Application starts with target configuration set | Use `@SpringBootTest` or an appropriate context runner supplying test config. |
+| Profile/conditional test | Environment selects the right adapter | Verify the bean created for the corresponding profile or property. |
+| Lifecycle test | Resources initialize and close properly | Use a fake client recording init/destroy callbacks when the context closes. |
+| Architecture test | Dependency direction is not violated | Verify controllers do not depend on persistence adapters or business modules do not import Spring Web. |
 
-Không cần khởi động toàn bộ Spring context cho mọi unit test. Test service thuần thường nhanh hơn và chỉ cần fake dependency. Ngược lại, một số lỗi chỉ xuất hiện ở composition root như thiếu bean, nhiều bean cùng loại không có qualifier, component scan sai package hoặc profile cấu hình nhầm; chúng cần context test để phát hiện.
+There is no need to boot the entire Spring context for every unit test. Pure service tests are usually faster and require only fake dependencies. Conversely, certain errors appear only at the composition root—such as missing beans, multiple beans of the same type without qualifiers, wrong component scan packages, or misconfigured profiles—which require context tests to catch.
 
-Với tài nguyên được quản lý bởi Spring, nên kiểm tra context đóng sẽ gọi callback hủy khi phù hợp. Với prototype, hãy kiểm tra chính sách giải phóng do consumer sở hữu vì container không tự hoàn tất vòng đời hủy của instance đã bàn giao.
+For Spring-managed resources, verify that closing the context invokes destruction callbacks when appropriate. For prototypes, test the cleanup policy owned by the consumer because the container does not complete destruction lifecycles of handed-out instances itself.
 
-## 10. Quy trình thiết kế composition root
+## 10. Process for Designing a Composition Root
 
-Khi lắp ráp một ứng dụng phân tầng, có thể đi theo trình tự:
+When composing a layered application, you can follow this sequence:
 
-1. Xác định các điểm khởi động: HTTP server, worker, CLI, batch hoặc test harness.
-2. Xác định hợp đồng mà từng adapter cần gọi và các dependency mà ca sử dụng yêu cầu.
-3. Chọn triển khai cho từng port, chẳng hạn JPA repository, JDBC adapter hoặc fake trong test.
-4. Gom cấu hình theo trách nhiệm và lấy giá trị từ nguồn cấu hình phù hợp.
-5. Chọn scope và xác định ai sở hữu, ai đóng từng tài nguyên.
-6. Đăng ký bean tại bootstrap/configuration, ưu tiên constructor injection.
-7. Kiểm tra dependency graph không có chu trình ngoài ý muốn và không làm lộ chi tiết tầng dưới.
-8. Viết unit test cho hành vi và context test cho việc lắp ráp, profile, lifecycle.
+1. Identify entry points: HTTP server, worker, CLI, batch, or test harness.
+2. Identify contracts each adapter needs to invoke and dependencies required by use cases.
+3. Choose implementations for each port, such as JPA repository, JDBC adapter, or test fake.
+4. Group configuration by responsibility and obtain values from appropriate configuration sources.
+5. Choose scopes and determine who owns and who closes each resource.
+6. Register beans in bootstrap/configuration, preferring constructor injection.
+7. Verify the dependency graph contains no unintended cycles and does not leak lower-layer details.
+8. Write unit tests for behavior and context tests for wiring, profiles, and lifecycles.
 
-Composition root có thể khác nhau giữa ứng dụng web và worker. Một hệ thống Spring Boot có thể có một context chứa cả controller lẫn scheduler; một triển khai khác có thể dùng hai entry point hoặc hai profile để chỉ đăng ký những adapter cần thiết. Hãy chọn cách tổ chức theo cách triển khai thực tế, không cần ép mọi ứng dụng vào một mẫu bootstrap duy nhất.
+The composition root can differ between a web application and a worker. One Spring Boot system might have a single context holding both controllers and schedulers; another deployment might use two entry points or two profiles to register only necessary adapters. Choose an organization matching actual deployment, without forcing every application into a single bootstrap template.
 
-## 11. Tự rà soát thiết kế
+## 11. Design Self-Review
 
-Khi review một thay đổi về dependency hoặc vòng đời, hãy tự hỏi:
+When reviewing a change to dependencies or lifecycles, ask yourself:
 
-1. Dependency bắt buộc có được khai báo rõ trong constructor không?
-2. Đâu là composition root chịu trách nhiệm chọn và tạo triển khai cụ thể?
-3. Có lớp nghiệp vụ nào tự tạo JDBC/JPA client, đọc biến môi trường hoặc truy cập service locator không?
-4. Bean có scope phù hợp với vòng đời dữ liệu và số thread sử dụng không?
-5. Singleton có giữ trạng thái mutable theo request không?
-6. Tài nguyên được tạo ở đâu, ai sở hữu và ai chịu trách nhiệm đóng nó?
-7. Có dependency vòng hoặc cấu hình profile khiến bean không được đăng ký đúng không?
-8. Đã có unit test cho hành vi và context test cho việc lắp ráp quan trọng chưa?
+1. Are required dependencies declared explicitly in constructors?
+2. Where is the composition root responsible for selecting and creating concrete implementations?
+3. Does any business class instantiate JDBC/JPA clients itself, read environment variables, or access a service locator?
+4. Do beans have scopes matching data lifecycles and thread concurrency?
+5. Do any singletons hold per-request mutable state?
+6. Where are resources created, who owns them, and who is responsible for closing them?
+7. Are there circular dependencies or profile configurations preventing beans from registering properly?
+8. Are there unit tests for behavior and context tests for critical wiring?
 
-Nếu một thành phần phải biết cách tạo hoặc tìm các thành phần khác để làm việc, hãy xem liệu việc lắp ráp có thể chuyển về composition root. Nếu một bean giữ tài nguyên, hãy xác định vòng đời và chủ sở hữu trước khi chọn callback. Nếu đồ thị có chu trình, hãy xem lại trách nhiệm và hướng phụ thuộc trước khi thêm cơ chế lazy.
+If a component must know how to create or locate other components to work, examine whether wiring can move back to the composition root. If a bean holds resources, determine lifecycle and ownership before choosing callbacks. If the graph has cycles, review responsibilities and dependency directions before adding lazy mechanisms.
 
-## Kết luận
+## Conclusion
 
-Composition root là nơi ứng dụng chọn triển khai, cung cấp cấu hình và kết nối dependency thành một đồ thị có thể chạy. Trong Spring, vùng này thường gồm bootstrap và các cấu hình bean; các lớp nghiệp vụ khai báo nhu cầu qua constructor và không tự tìm hoặc tạo dependency hạ tầng. Scope phải phù hợp với vòng đời dữ liệu, singleton cần an toàn khi dùng đồng thời và tài nguyên phải có chủ sở hữu chịu trách nhiệm khởi tạo, đóng. Kết hợp composition root rõ ràng, constructor injection và kiểm thử cấu hình giúp ứng dụng phân tầng dễ thay thế, dễ kiểm thử và vận hành ổn định.
+The composition root is where the application selects implementations, supplies configuration, and connects dependencies into a runnable graph. In Spring, this region typically consists of bootstrap and bean configurations; business classes declare needs via constructors and do not look up or create infrastructure dependencies themselves. Scopes must fit data lifecycles, singletons must be concurrency-safe, and resources must have an owner responsible for initialization and closing. Combining a clear composition root, constructor injection, and configuration testing makes a layered application easy to swap, easy to test, and reliable to operate.

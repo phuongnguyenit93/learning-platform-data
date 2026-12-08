@@ -1,384 +1,384 @@
-# Đo mức độ sẵn sàng của tổ chức và nền tảng kỹ thuật khi lựa chọn Microservices
+# Measuring Organizational and Technical Platform Readiness for Microservices
 
-> **Bối cảnh:** Chủ đề thuộc nhóm **Lựa chọn kiến trúc** trong **Software Design Architecture → System Architecture → Microservices**. Mục tiêu là đánh giá một cách có chứng cứ xem tổ chức, đội ngũ và nền tảng vận hành đã đủ khả năng tiếp nhận độ phức tạp phân tán của Microservices hay chưa; từ đó quyết định triển khai, thử nghiệm có giới hạn, đầu tư năng lực nền tảng, hoặc tiếp tục với Modular Monolith.
+> **Context:** This topic belongs to the **Architecture Selection** group under **Software Design Architecture → System Architecture → Microservices**. The goal is to evaluate in an evidence-based manner whether the organization, teams, and operational platform can absorb the distributed complexity of Microservices—and thus decide whether to proceed, run a bounded pilot, invest in platform capabilities, or continue with a Modular Monolith.
 
-## 1. Vì sao phải đo mức độ sẵn sàng?
+## 1. Why Measure Readiness?
 
-Microservices chia một hệ thống thành các dịch vụ có ranh giới nghiệp vụ và vòng đời triển khai tương đối độc lập. Lợi ích tiềm năng gồm: nhiều nhóm phát triển song song, mở rộng từng phần, triển khai từng dịch vụ và cô lập một phần lỗi. Đổi lại, ứng dụng phải xử lý giao tiếp qua mạng, lỗi từng phần, nhất quán dữ liệu liên dịch vụ, kiểm soát phiên bản API, giám sát nhiều thành phần và chi phí vận hành cao hơn.
+Microservices divide a system into services with relatively independent business boundaries and deployment lifecycles. Potential benefits include parallel multi-team development, selective scaling, per-service deployment, and partial fault isolation. In return, the application must handle network communication, partial failures, cross-service data consistency, API versioning, multi-component monitoring, and higher operational costs.
 
-Một kiến trúc có thể đúng về mặt thiết kế nhưng thất bại khi tổ chức chưa có người chịu trách nhiệm vận hành, không tự động hóa triển khai hoặc chưa biết điều tra giao dịch đi qua nhiều dịch vụ. Vì vậy câu hỏi cần trả lời không phải là “Chúng ta có dùng được Docker/Kubernetes không?”, mà là:
+An architecture can be sound on paper yet fail when the organization lacks operational ownership, lacks deployment automation, or cannot trace a transaction across multiple services. Therefore, the question to answer is not "Can we run Docker/Kubernetes?", but rather:
 
-- **Nhu cầu:** Vấn đề kinh doanh và quy mô thay đổi có thực sự cần triển khai, sở hữu, mở rộng độc lập?
-- **Tổ chức:** Có các nhóm đủ quyền quyết định và chịu trách nhiệm xuyên suốt vòng đời dịch vụ?
-- **Kỹ thuật:** Có thể phát hành, giám sát, bảo mật, khôi phục và quản lý dữ liệu trên nhiều dịch vụ một cách lặp lại?
-- **Kinh tế:** Giá trị thu được có lớn hơn chi phí hạ tầng, nền tảng, nhân sự, điều phối và sự cố?
-- **Khả năng tiến hóa:** Có thể chuyển đổi theo từng bước và dừng lại khi bằng chứng cho thấy lợi ích chưa đạt?
+- **Need:** Do business problems and scale of change genuinely demand independent deployment, ownership, and scaling?
+- **Organization:** Do teams have decision-making authority and end-to-end accountability across the service lifecycle?
+- **Technology:** Can releases, monitoring, security, recovery, and data management be executed repeatably across many services?
+- **Economics:** Does the value gained exceed infrastructure, platform, staffing, coordination, and incident costs?
+- **Evolvability:** Can the transition proceed incrementally and stop if evidence shows expected benefits are unmet?
 
-**Đầu ra của đánh giá** phải là quyết định kiến trúc kèm điều kiện và kế hoạch hành động: tiếp tục Modular Monolith; thực hiện một pilot có giới hạn; hoặc áp dụng Microservices theo từng miền nghiệp vụ. Điểm số chỉ là một phần bằng chứng, không thay thế phán đoán kiến trúc.
+**The output of the assessment** must be an architectural decision with conditions and an action plan: continue with a Modular Monolith; execute a bounded pilot; or adopt Microservices by business domain. Scores are only part of the evidence, not a substitute for architectural judgment.
 
-## 2. Định nghĩa phạm vi trước khi chấm
+## 2. Define Scope Before Scoring
 
-Không nên hỏi chung “công ty đã sẵn sàng cho Microservices chưa” nếu từng sản phẩm, nhóm và môi trường có năng lực khác nhau. Viết rõ phạm vi đánh giá:
+Do not ask generically "is the company ready for Microservices?" if different products, teams, and environments have different capabilities. State the assessment scope explicitly:
 
-| Thuộc tính | Cần xác định | Ví dụ |
+| Attribute | What to define | Example |
 |---|---|---|
-| Sản phẩm | Hệ thống/luồng nghiệp vụ được xét | Nền tảng bán hàng trực tuyến |
-| Mục tiêu | Vấn đề cần giải quyết và kết quả mong muốn | Giảm phụ thuộc giữa nhóm Checkout và Catalog |
-| Ranh giới | Những miền nghiệp vụ có thể tách | Catalog, Checkout, Fulfillment |
-| Hiện trạng | Kiến trúc, lưu lượng, tần suất thay đổi, sự cố | Monolith có các module, triển khai chung |
-| Phạm vi vận hành | Production, staging, khu vực, dữ liệu nhạy cảm | Production ở hai vùng |
-| Chân trời | Khi nào phải ra quyết định/đo lại | Đánh giá hiện tại và sau 90 ngày |
-| Người quyết định | Chủ sở hữu sản phẩm, kỹ thuật và rủi ro | Product lead, tech lead, SRE, security, data owner |
+| Product | System/business flow under review | Online retail platform |
+| Objective | Problem to solve and desired outcome | Reduce waiting dependencies between Checkout and Catalog teams |
+| Boundaries | Candidate business domains to extract | Catalog, Checkout, Fulfillment |
+| Current state | Architecture, traffic, change frequency, incidents | Monolith with modules, shared deployment |
+| Operational scope | Production, staging, regions, sensitive data | Production across two regions |
+| Horizon | Decision/re-measurement timeframe | Current assessment and after 90 days |
+| Decision makers | Product, technical, and risk owners | Product lead, tech lead, SRE, security, data owner |
 
-Phân biệt **nhu cầu phân tán** với **sở thích công nghệ**. Ví dụ, ứng dụng có lượng truy cập vừa phải nhưng ba nhóm thường xuyên chờ nhau khi phát hành có thể có nhu cầu tách ranh giới triển khai; ngược lại, tải cao không tự động dẫn đến Microservices vì một Monolith được tối ưu và nhân bản cũng có thể đáp ứng.
+Distinguish **distribution needs** from **technology preferences**. For instance, an application with moderate traffic where three teams constantly block each other on releases may need separate deployment boundaries; conversely, high traffic does not automatically require Microservices since an optimized, replicated Monolith may suffice.
 
-## 3. Thu thập chứng cứ: đo hoạt động thực tế
+## 3. Gathering Evidence: Measure Real Operations
 
-Chấm dựa trên bằng chứng trong khoảng thời gian đủ đại diện, chẳng hạn 4–12 tuần gần nhất, và ghi rõ giai đoạn quan sát. Kết hợp dữ liệu định lượng với phỏng vấn và diễn tập. Dữ liệu lấy từ pipeline triển khai, hệ thống giám sát, incident, kho mã, hồ sơ thay đổi, sơ đồ phụ thuộc và quyền sở hữu hệ thống.
+Score based on evidence over a representative timeframe, such as the past 4–12 weeks, and state the observation period explicitly. Combine quantitative data with interviews and exercises. Pull data from deployment pipelines, monitoring systems, incident logs, repositories, change records, dependency maps, and ownership registries.
 
-**Bốn nhóm chứng cứ nên có:**
+**Four recommended evidence groups:**
 
-1. **Dòng chảy phát triển:** từ merge đến production mất bao lâu, bao nhiêu bước thủ công, tỷ lệ phát hành thất bại và thời gian phục hồi; lấy số liệu theo dịch vụ hoặc sản phẩm, tránh trung bình che giấu nhóm yếu.
-2. **Vận hành và độ tin cậy:** SLI/SLO, cảnh báo có thể hành động, thời gian phát hiện và xử lý sự cố, runbook, nhật ký trực, khả năng truy vết yêu cầu qua nhiều thành phần.
-3. **Cấu trúc tổ chức:** sơ đồ nhóm, quyền quyết định, ai sở hữu code–runtime–dữ liệu, đường đi khi cần thay đổi schema/API, cách xử lý phụ thuộc giữa nhóm.
-4. **Năng lực nền tảng:** hạ tầng dưới dạng mã, pipeline mẫu, quản lý secrets, phân quyền, registry, khôi phục thảm họa, quản lý chi phí, quy ước API và môi trường thử nghiệm.
+1. **Development flow:** how long from merge to production, how many manual steps, change failure rate, and recovery time; break metrics down by service or product so averages do not mask weak areas.
+2. **Operations and reliability:** SLIs/SLOs, actionable alerts, time to detect and resolve incidents, runbooks, on-call logs, and ability to trace requests across components.
+3. **Organizational structure:** team topology, decision authority, who owns code–runtime–data, paths for schema/API changes, and how cross-team dependencies are handled.
+4. **Platform capability:** infrastructure as code, pipeline templates, secrets management, access control, registries, disaster recovery, cost management, API conventions, and test environments.
 
-**Không nhầm việc “có công cụ” với “dùng công cụ thành thạo”.** Một cụm Kubernetes không chứng minh tổ chức có thể vận hành Microservices nếu cấu hình thủ công, không có giới hạn tài nguyên, không tập trung log và không ai phụ trách sự cố. Tương tự, có sơ đồ “mỗi nhóm một service” không chứng minh nhóm đó có quyền triển khai độc lập.
+**Do not confuse "having tools" with "using tools proficiently."** A Kubernetes cluster does not prove an organization can operate Microservices if configured manually without resource limits, centralized logs, or incident owners. Likewise, an org chart showing "one service per team" does not prove teams have independent deployment authority.
 
-Đối với mỗi nhận định, lưu: mô tả, nguồn chứng cứ, giai đoạn, nhóm phụ trách, mức tin cậy và hạn chế. Khi dữ liệu thiếu, ghi rõ **chưa đo được**, không tự chấm tối đa.
+For every finding, record: description, evidence source, timeframe, responsible team, confidence level, and caveats. Where data is missing, mark **not yet measured** instead of awarding maximum marks by assumption.
 
-## 4. Thang trưởng thành 0–4
+## 4. Maturity Scale 0–4
 
-Dùng một thang nhất quán cho từng chiều đánh giá. Đây là **rubric đề xuất cho quyết định nội bộ**, không phải tiêu chuẩn bắt buộc của mọi doanh nghiệp.
+Use a consistent scale for each assessment dimension. This is a **suggested rubric for internal decision-making**, not a mandatory industry standard.
 
-| Mức | Mô tả | Bằng chứng điển hình |
+| Level | Description | Typical evidence |
 |---|---|---|
-| **0 — Chưa có** | Không có năng lực hoặc không xác định được chủ sở hữu | Không có pipeline, không có người trực, không có quy trình |
-| **1 — Thủ công/riêng lẻ** | Một số cá nhân làm được nhưng phụ thuộc kiến thức cá nhân | Release làm tay, một người biết rollback |
-| **2 — Lặp lại được** | Có quy trình được thực hành thường xuyên, nhưng còn nhiều bước thủ công | Pipeline cơ bản, checklist triển khai, dashboard một phần |
-| **3 — Chuẩn hóa/tự động** | Phần lớn nhóm dùng chung một cơ chế, có đo lường và kiểm soát | CI/CD có quality gates, tracing, ownership, rollback đã diễn tập |
-| **4 — Tự phục vụ/cải tiến** | Đội sản phẩm tự chủ trong rào chắn phù hợp và cải tiến dựa trên dữ liệu | Golden path, SLO, tự động hóa phục hồi, xem xét chi phí và rủi ro định kỳ |
+| **0 — None** | Capability does not exist or has no identified owner | No pipeline, no on-call rotation, no process |
+| **1 — Ad hoc / Individual** | Some individuals can perform it, relying on tribal knowledge | Manual releases, only one person knows how to roll back |
+| **2 — Repeatable** | Documented/regular practice exists, but many steps remain manual | Basic pipelines, deployment checklists, partial dashboards |
+| **3 — Standardized / Automated** | Most teams use shared mechanisms with measurement and controls | CI/CD with quality gates, tracing, ownership, rehearsed rollbacks |
+| **4 — Self-service / Optimizing** | Product teams act autonomously within guardrails and improve using data | Golden paths, SLOs, automated recovery, periodic cost and risk reviews |
 
-Một chiều chỉ được mức 3 khi **đa số luồng công việc trong phạm vi đánh giá** thực sự đạt mức đó. Một lần demo thành công chưa đủ để chấm thành năng lực ổn định. Nếu các nhóm lệch nhau nhiều, ghi cả mức điển hình và mức yếu nhất ở các luồng trọng yếu.
+A dimension achieves level 3 only when **the majority of workflows in scope** genuinely operate at that level. One successful demo does not prove stable capability. If teams vary widely, record both the typical level and the weakest level on critical flows.
 
-## 5. Mười chiều cần đánh giá
+## 5. Ten Dimensions to Evaluate
 
-Đề xuất phân bổ 50% cho tổ chức/kinh tế và 50% cho nền tảng kỹ thuật. Trọng số có thể thay đổi khi có lý do và phải được xác định **trước** khi biết kết quả.
+A 50% split for organization/economics and 50% for technical platform is recommended. Weights can be adjusted with rationale and must be locked **before** scores are known.
 
-| Mã | Chiều đánh giá | Trọng số | Câu hỏi trọng tâm |
+| Code | Dimension | Weight | Core question |
 |---|---|---:|---|
-| O1 | Ranh giới nghiệp vụ và mục tiêu sản phẩm | 12 | Có biết vì sao và tách ở đâu? |
-| O2 | Đội tự chủ và sở hữu dịch vụ | 10 | Một nhóm có chịu trách nhiệm trọn vòng đời? |
-| O3 | Năng lực phát triển và vận hành | 10 | Có đủ kỹ năng, thời gian trực và phối hợp? |
-| O4 | Quản trị kiến trúc và quyết định | 8 | Các nhóm có giao ước rõ mà vẫn tự chủ? |
-| O5 | Kinh tế và năng lực đầu tư | 10 | Có ngân sách, chi phí cơ hội và thước đo giá trị? |
-| T1 | CI/CD và phát hành độc lập | 12 | Có thể build–test–deploy–rollback an toàn? |
-| T2 | Hạ tầng, runtime và nền tảng | 10 | Có môi trường nhất quán và tự phục vụ? |
-| T3 | Observability và độ tin cậy | 10 | Có thể thấy, khoanh vùng và xử lý lỗi phân tán? |
-| T4 | Dữ liệu, tích hợp và hợp đồng | 10 | Có ranh giới dữ liệu, API và nhất quán rõ? |
-| T5 | Bảo mật và kiểm soát truy cập | 8 | Có thể kiểm soát danh tính, secrets và audit? |
-| | **Tổng** | **100** | **Tổ chức 50, kỹ thuật 50** |
+| O1 | Business boundaries and product goals | 12 | Do we know why and where to split? |
+| O2 | Autonomous teams and service ownership | 10 | Does one team own the full lifecycle? |
+| O3 | Development and operational skills | 10 | Are skills, on-call capacity, and coordination sufficient? |
+| O4 | Architectural governance and decisions | 8 | Do teams have clear agreements while remaining autonomous? |
+| O5 | Economics and investment capacity | 10 | Are budgets, opportunity costs, and value metrics clear? |
+| T1 | CI/CD and independent releases | 12 | Can we build–test–deploy–roll back safely? |
+| T2 | Infrastructure, runtime, and platform | 10 | Are environments consistent and self-service? |
+| T3 | Observability and reliability | 10 | Can we observe, isolate, and handle distributed failures? |
+| T4 | Data, integration, and contracts | 10 | Are data boundaries, APIs, and consistency models clear? |
+| T5 | Security and access control | 8 | Can we govern identities, secrets, and audits? |
+| | **Total** | **100** | **Organization 50, Technical 50** |
 
-### O1. Ranh giới nghiệp vụ và mục tiêu sản phẩm (12%)
+### O1. Business Boundaries and Product Goals (12%)
 
-**Cần kiểm tra:** các luồng kinh doanh quan trọng, bounded context, mức coupling giữa module, nhịp thay đổi, điểm nghẽn chung khi phát hành. Có thể phân tích domain bằng Event Storming, sơ đồ năng lực nghiệp vụ, bản đồ luồng dữ liệu và lịch sử thay đổi cùng nhau.
+**What to check:** critical business flows, bounded contexts, inter-module coupling, change cadence, shared release bottlenecks. Analyze domains via Event Storming, business capability maps, data-flow diagrams, and co-change history.
 
-**Bằng chứng:** danh sách capability và owner, sơ đồ phụ thuộc, số lần một thay đổi nhỏ phải sửa nhiều module/nhóm, nhu cầu scale khác nhau, mục tiêu đo được như lead time hoặc độ ổn định của một miền.
+**Evidence:** list of capabilities and owners, dependency diagrams, frequency of small changes hitting multiple modules/teams, differing scale demands, measurable targets like lead time or stability of a domain.
 
-**Dấu hiệu chưa sẵn sàng:** ranh giới được chọn theo bảng database hoặc tầng kỹ thuật; nhóm chưa thống nhất ngôn ngữ nghiệp vụ; phải gọi đồng bộ nhiều service chỉ để hoàn thành tác vụ cơ bản. Khi đó nên làm rõ module và hợp đồng bên trong Monolith trước.
+**Signs of unreadiness:** boundaries drawn by database tables or technical layers; teams lack a shared business language; basic tasks require synchronous calls across many services. Clarify modules and contracts inside the Monolith first.
 
-### O2. Đội tự chủ và sở hữu dịch vụ (10%)
+### O2. Autonomous Teams and Service Ownership (10%)
 
-**Cần kiểm tra:** một dịch vụ có nhóm chủ sở hữu rõ ràng từ roadmap đến production, bao gồm kiểm thử, triển khai, cảnh báo và quyết định khắc phục? Có quy tắc khi owner vắng mặt? Nhóm có quyền triển khai trong guardrail đã thỏa thuận?
+**What to check:** does each service have a clear owning team from roadmap to production, including testing, deployment, alerting, and remediation decisions? Is there backup coverage when an owner is away? Can teams deploy within agreed guardrails?
 
-**Bằng chứng:** service catalog, bảng owner/backup owner, trách nhiệm on-call, lịch sử deploy tự chủ, mức phụ thuộc phê duyệt từ nhóm trung tâm, bản đồ phụ thuộc thay đổi giữa nhóm.
+**Evidence:** service catalog, primary/backup owner matrix, on-call duties, history of autonomous deploys, dependency on central approvals, cross-team change dependency maps.
 
-**Dấu hiệu chưa sẵn sàng:** mỗi service đều phải đợi một đội vận hành làm hộ hoặc nhiều nhóm cùng thay đổi dữ liệu của nhau. Cắt code thành nhiều repository không giải quyết được ownership.
+**Signs of unreadiness:** every service waits on an operations team to act on its behalf, or multiple teams mutate each other's data. Splitting code into multiple repositories does not solve ownership.
 
-### O3. Năng lực phát triển và vận hành (10%)
+### O3. Development and Operational Skills (10%)
 
-**Cần kiểm tra:** năng lực về hệ thống phân tán, networking, timeout/retry, idempotency, eventual consistency, event processing, bảo mật, quan sát vận hành và xử lý sự cố. Đo mức phụ thuộc vào cá nhân hoặc nhà cung cấp.
+**What to check:** proficiency in distributed systems, networking, timeouts/retries, idempotency, eventual consistency, event processing, security, operational observability, and incident response. Assess reliance on key individuals or external vendors.
 
-**Bằng chứng:** diễn tập incident, kết quả game day, hướng dẫn vận hành được sử dụng, pair review các ca lỗi phân tán, khả năng tự hoàn thành một release chuẩn của nhóm sản phẩm.
+**Evidence:** incident drills, game day outcomes, actively used runbooks, peer reviews of distributed failure cases, product teams' ability to execute standard releases independently.
 
-**Dấu hiệu chưa sẵn sàng:** không có năng lực trực production; chưa ai từng xử lý retry gây ghi trùng; nhân lực hiện tại chỉ đủ phát triển tính năng và sửa sự cố của Monolith. Cần dành capacity thực cho đào tạo và hỗ trợ nền tảng.
+**Signs of unreadiness:** no production on-call capability; no one has handled retry-induced duplicate writes; current staffing only covers feature delivery and Monolith incident fixes. Allocate real capacity for training and platform support.
 
-### O4. Quản trị kiến trúc và quyết định (8%)
+### O4. Architectural Governance and Decisions (8%)
 
-**Cần kiểm tra:** nguyên tắc ranh giới, phiên bản API/event, tiêu chuẩn tối thiểu về bảo mật, telemetry, ownership, deprecation, ADR và kiểm tra phụ thuộc. Có cơ chế quyết định tranh chấp ranh giới dữ liệu mà không tạo nút cổ chai phê duyệt?
+**What to check:** boundary principles, API/event versioning, baseline standards for security, telemetry, ownership, deprecation, ADRs, and dependency checks. Is there a mechanism to resolve data-boundary disputes without creating approval bottlenecks?
 
-**Bằng chứng:** ADR thực tế, compatibility policy, catalog phiên bản API, review sự kiện thay đổi hợp đồng, kiến trúc tham chiếu và golden path có người duy trì.
+**Evidence:** real ADRs, compatibility policies, API version catalogs, contract-change reviews, maintained reference architectures and golden paths.
 
-**Dấu hiệu chưa sẵn sàng:** mọi nhóm tự chọn giao thức/log/auth không tương thích, hoặc ngược lại mọi quyết định nhỏ đều chờ hội đồng kiến trúc. Quản trị cần giới hạn các rủi ro chung, giữ quyền tự chủ ở chi tiết nội bộ.
+**Signs of unreadiness:** every team invents incompatible protocols/logging/auth, or conversely every minor decision awaits an architecture board. Governance should constrain shared risks while preserving autonomy over internal details.
 
-### O5. Kinh tế và năng lực đầu tư (10%)
+### O5. Economics and Investment Capacity (10%)
 
-**Cần kiểm tra:** tổng chi phí sở hữu gồm hạ tầng, môi trường, log/trace/metric, nền tảng, bảo mật, đường truyền, backup, công sức vận hành và chi phí chuyển đổi. Cần xác định lợi ích kỳ vọng và thời điểm đo lại, gồm cả chi phí cơ hội của việc ngừng phát triển sản phẩm để tách hệ thống.
+**What to check:** total cost of ownership including infrastructure, environments, logs/traces/metrics, platform, security, bandwidth, backups, operational toil, and migration costs. Define expected benefits and re-measurement timing, including the opportunity cost of pausing product work to split the system.
 
-**Bằng chứng:** baseline chi phí hiện tại, dự báo cloud và telemetry, capacity của platform team, ngân sách đào tạo, mục tiêu thay đổi có giá trị kinh doanh và phương án rollback kiến trúc.
+**Evidence:** current cost baseline, cloud and telemetry forecasts, platform team capacity, training budget, business-value targets, and architectural rollback plan.
 
-**Dấu hiệu chưa sẵn sàng:** lý do duy nhất là “giống công ty lớn”; chưa biết chi phí môi trường/service; tách hàng chục dịch vụ nhưng không có nguồn lực duy trì. **Microservices không tự động rẻ hơn, nhanh hơn hoặc đáng tin cậy hơn.**
+**Signs of unreadiness:** the sole rationale is "to look like big tech"; environment/per-service costs are unknown; dozens of services are split without maintenance capacity. **Microservices are not automatically cheaper, faster, or more reliable.**
 
-### T1. CI/CD và phát hành độc lập (12%)
+### T1. CI/CD and Independent Releases (12%)
 
-**Cần kiểm tra:** build, unit/integration/contract test, kiểm tra security, artifact bất biến, pipeline production, triển khai không gián đoạn, feature flag, rollback/roll-forward và tương thích schema. Việc phát hành một dịch vụ có bắt buộc tái triển khai toàn bộ không?
+**What to check:** builds, unit/integration/contract tests, security scans, immutable artifacts, production pipelines, zero-downtime deploys, feature flags, rollback/roll-forward, and schema compatibility. Does releasing one service force redeploying everything?
 
-**Bằng chứng:** chạy thử release từ commit đến production, lịch sử pipeline, tỷ lệ bước thủ công, change failure rate, thời gian phục hồi, nhật ký rollback và quy tắc phê duyệt thay đổi theo mức rủi ro.
+**Evidence:** test release from commit to production, pipeline history, manual step ratio, change failure rate, recovery time, rollback logs, and risk-based change approval rules.
 
-**Dấu hiệu chưa sẵn sàng:** release phụ thuộc thao tác SSH, cấu hình môi trường khác nhau, không kiểm tra hợp đồng và không có cách phục hồi dữ liệu khi đổi schema. Tăng số dịch vụ khi đó làm tăng xác suất và chi phí lỗi phát hành.
+**Signs of unreadiness:** releases depend on SSH steps, environments drift, contracts are untested, and no data recovery path exists for schema changes. Adding services in this state increases release failure probability and cost.
 
-### T2. Hạ tầng, runtime và nền tảng (10%)
+### T2. Infrastructure, Runtime, and Platform (10%)
 
-**Cần kiểm tra:** môi trường được khai báo bằng mã, cấu hình và secrets tách khỏi artifact, provisioning lặp lại, discovery/DNS, ingress, TLS, quota, autoscaling khi cần, registry, policy tài nguyên và vòng đời môi trường. Kubernetes là một lựa chọn, không phải điều kiện bắt buộc.
+**What to check:** infrastructure defined as code, configs and secrets separated from artifacts, repeatable provisioning, discovery/DNS, ingress, TLS, quotas, autoscaling where needed, registries, resource policies, and environment lifecycles. Kubernetes is an option, not a mandatory prerequisite.
 
-**Bằng chứng:** thử tạo môi trường mới từ mã, service template/golden path, dashboard capacity, tài liệu vận hành nền tảng, thời gian tự phục vụ của developer và drift giữa các môi trường.
+**Evidence:** creating a new environment from code, service templates/golden paths, capacity dashboards, platform runbooks, developer self-service lead time, and cross-environment drift.
 
-**Dấu hiệu chưa sẵn sàng:** mỗi service cần cấu hình thủ công rất khác nhau, không có giới hạn tài nguyên, thiếu quản lý hạ tầng hoặc platform team trở thành điểm nghẽn của mọi release.
+**Signs of unreadiness:** every service requires bespoke manual configuration, lacks resource limits, lacks infrastructure management, or the platform team bottlenecks every release.
 
-### T3. Observability và độ tin cậy (10%)
+### T3. Observability and Reliability (10%)
 
-**Cần kiểm tra:** metrics ở mức dịch vụ và trải nghiệm người dùng, log có cấu trúc, correlation/trace ID xuyên biên giới, distributed tracing, alert theo tác động người dùng, SLI/SLO, dashboard, runbook, timeout, circuit breaker, bulkhead, retry có backoff/jitter và quy trình incident.
+**What to check:** service-level and user-experience metrics, structured logs, cross-boundary correlation/trace IDs, distributed tracing, user-impact alerts, SLIs/SLOs, dashboards, runbooks, timeouts, circuit breakers, bulkheads, retries with backoff/jitter, and incident processes.
 
-**Bằng chứng:** chọn một giao dịch lỗi và lần theo được qua các service; xem dashboard đo latency/error rate; kiểm chứng cảnh báo; thử tình huống một dependency chậm hoặc unavailable; review postmortem có hành động cải tiến.
+**Evidence:** pick a failed transaction and trace it across services; inspect latency/error-rate dashboards; verify alerts; simulate a slow or unavailable dependency; review postmortems with follow-up actions.
 
-**Dấu hiệu chưa sẵn sàng:** chỉ thấy HTTP 500 ở gateway mà không biết lỗi nằm ở đâu; retry không giới hạn gây khuếch đại tải; mọi cảnh báo đều gửi cho một người; không có cách xác minh hậu quả đối với nghiệp vụ.
+**Signs of unreadiness:** only seeing HTTP 500 at the gateway without knowing where it failed; unbounded retries amplifying load; all alerts routed to one person; no way to verify business impact.
 
-### T4. Dữ liệu, tích hợp và hợp đồng (10%)
+### T4. Data, Integration, and Contracts (10%)
 
-**Cần kiểm tra:** quyền sở hữu dữ liệu theo miền, tránh truy cập trực tiếp bảng của service khác, cách giao tiếp sync/async, phiên bản API/event, idempotency, xử lý dữ liệu trễ/trùng/sai thứ tự, outbox/inbox khi cần, saga hoặc quy trình bù trừ, khả năng đối soát và khôi phục.
+**What to check:** domain-based data ownership, avoiding direct access to another service's tables, sync/async communication patterns, API/event versioning, idempotency, handling late/duplicate/out-of-order data, outbox/inbox where needed, sagas or compensation workflows, reconciliation, and recovery.
 
-**Bằng chứng:** sơ đồ dữ liệu và owner, danh sách transaction xuyên miền, contract test, tình huống mất kết nối, tài liệu consistency model, kế hoạch migration schema mở rộng–thu hẹp và test khôi phục dữ liệu.
+**Evidence:** data ownership diagrams, list of cross-domain transactions, contract tests, network-partition test scenarios, consistency model docs, expand–migrate–contract schema plans, and data recovery tests.
 
-**Dấu hiệu chưa sẵn sàng:** yêu cầu transaction ACID xuyên nhiều database nhưng không có phương án nghiệp vụ, shared database không giới hạn quyền ghi, consumer bị vỡ khi producer đổi payload. Đây thường là rủi ro lớn hơn việc chạy container.
+**Signs of unreadiness:** requiring ACID transactions across multiple databases with no business alternative, shared databases with unrestricted write permissions, consumers breaking when producers alter payloads. These risks typically outweigh container orchestration concerns.
 
-### T5. Bảo mật và kiểm soát truy cập (8%)
+### T5. Security and Access Control (8%)
 
-**Cần kiểm tra:** xác thực giữa service, phân quyền mức quyền tối thiểu, TLS và bảo vệ dữ liệu trong truyền/lưu, quản lý secrets, xoay vòng khóa, phân tách môi trường, quét dependency/image, audit, phân loại dữ liệu và quy trình xử lý lỗ hổng.
+**What to check:** service-to-service authentication, least-privilege authorization, TLS and encryption in transit/at rest, secrets management, key rotation, environment isolation, dependency/image scanning, auditing, data classification, and vulnerability remediation processes.
 
-**Bằng chứng:** đường đi của identity từ client qua gateway đến service, kiểm tra quyền từng workload, policy truy cập data store, lịch sử secret rotation, scan pipeline, kết quả thử xâm nhập/phân tích threat và diễn tập thu hồi quyền.
+**Evidence:** identity propagation from client through gateway to service, per-workload permission audits, data-store access policies, secret rotation logs, pipeline scans, penetration test/threat analysis results, and credential revocation drills.
 
-**Dấu hiệu chưa sẵn sàng:** shared static credential cho nhiều service, secrets trong source code, service nội bộ được tin cậy mặc định, không kiểm soát ai có thể truy cập dữ liệu nhạy cảm. Phân tán làm tăng số điểm cần bảo vệ.
+**Signs of unreadiness:** shared static credentials across services, secrets in source code, internal services implicitly trusted, lack of controls over who accesses sensitive data. Distribution multiplies the number of endpoints needing protection.
 
-## 6. Chỉ số đo: tránh đánh giá theo cảm nhận
+## 6. Metrics: Avoid Subjective Impressions
 
-Đề xuất tập dữ liệu quan sát đủ nhỏ để duy trì thường xuyên. Chọn chỉ số liên quan đến mục tiêu chuyển đổi và ghi baseline trước khi pilot.
+Maintain an observation dataset small enough to sustain regularly. Choose metrics linked to transformation goals and record baselines before piloting.
 
-| Nhóm | Chỉ số | Cách hiểu và giới hạn |
+| Category | Metric | Interpretation and caveats |
 |---|---|---|
-| Delivery | Tần suất triển khai production | Đo từng đội/miền; tăng số lần deploy chỉ có ý nghĩa khi ổn định |
-| Delivery | Lead time của thay đổi | Từ thay đổi mã được ghi nhận đến chạy trong production; nêu rõ điểm đầu/cuối đo |
-| Delivery | Tỷ lệ thay đổi gây lỗi | Định nghĩa lỗi cần rollback/hotfix/incident; thống nhất mẫu số |
-| Recovery | Thời gian phục hồi sau triển khai lỗi | Đo thực tế bằng log incident; xem cả phân phối thay vì chỉ số trung bình |
-| Reliability | Availability và latency theo SLI/SLO | Đo theo trải nghiệm người dùng, không chỉ trạng thái pod |
-| Reliability | Sự cố liên dịch vụ | Số ca lỗi lan truyền, retry storm, timeout; phân loại theo ảnh hưởng |
-| Operability | Tỷ lệ luồng có trace đầy đủ | Có thể liên kết gateway, service, queue và thao tác dữ liệu |
-| Ownership | Phạm vi có owner/on-call/runbook | Đánh giá khả năng duy trì, không chỉ có tên trong danh sách |
-| Independence | Thay đổi cần phối hợp đa nhóm | Tỷ lệ thay đổi phải chờ release/merge/schema của nhóm khác |
-| Platform | Thời gian cấp môi trường hoặc dịch vụ mới | Từ yêu cầu đến môi trường được dùng và vận hành an toàn |
-| Cost | Chi phí vận hành theo capability/traffic | Bao gồm hạ tầng, telemetry và công sức con người |
-| Data | Lỗi hợp đồng/đối soát dữ liệu | Ghi lỗi do schema, event trùng/thất lạc và thời gian sửa sai |
+| Delivery | Production deployment frequency | Measure per team/domain; higher deploy counts matter only alongside stability |
+| Delivery | Lead time for changes | From code change recorded to running in production; define exact start/end points |
+| Delivery | Change failure rate | Define failures requiring rollback/hotfix/incident; agree on the denominator |
+| Recovery | Failed deployment recovery time | Measure directly from incident logs; examine distributions, not just averages |
+| Reliability | Availability and latency per SLI/SLO | Measure from user experience, not just pod health |
+| Reliability | Cross-service incidents | Count cascading failures, retry storms, and timeouts; classify by impact |
+| Operability | Percentage of flows fully traced | Ability to link gateway, services, queues, and data operations |
+| Ownership | Coverage with owner/on-call/runbook | Evaluate practical maintainability, not merely names on a spreadsheet |
+| Independence | Changes requiring multi-team coordination | Share of changes waiting on another team's release/merge/schema |
+| Platform | Time to provision environment or new service | From request to a usable, safely operated environment |
+| Cost | Operational cost per capability/traffic | Includes infrastructure, telemetry, and engineering effort |
+| Data | Contract/reconciliation errors | Track schema errors, duplicate/lost events, and remediation time |
 
-Ví dụ, SLO khả dụng **99,9%** trong 30 ngày tương ứng error budget khoảng **43,2 phút** không đáp ứng mục tiêu (nếu đo theo thời gian và định nghĩa SLI phù hợp). Con số này minh họa cách tính, không phải SLO bắt buộc. Nếu sản phẩm hiện chưa theo dõi SLI tin cậy, hãy bổ sung đo lường trước khi kết luận rằng hệ thống đã “ổn định”.
+For example, a **99.9%** availability SLO over 30 days corresponds to an error budget of roughly **43.2 minutes** of non-compliance (when measured by time with an appropriate SLI definition). This illustrates the calculation, not a mandatory SLO. If the product does not yet track reliable SLIs, add instrumentation before concluding the system is "stable."
 
-Các chỉ số delivery thường được nhắc đến trong thực hành DevOps/DORA nên được dùng như **tín hiệu vận hành**, không trở thành mục tiêu để tối ưu bằng mọi giá. Một đội release rất thường xuyên nhưng rollback thủ công và gây incident liên tục chưa chứng minh sẵn sàng.
+Delivery metrics commonly cited in DevOps/DORA practices should be used as **operational signals**, not targets to game at all costs. A team releasing frequently with manual rollbacks and constant incidents has not demonstrated readiness.
 
-## 7. Tính điểm có trọng số và cổng bắt buộc
+## 7. Weighted Scoring and Hard Gates
 
-Với mỗi chiều có trọng số w và mức trưởng thành s từ 0 đến 4:
+For each dimension with weight $w$ and maturity level $s$ from 0 to 4:
 
-**Điểm đóng góp = w × s / 4.**
+**Contribution score = $w \times s / 4$.**
 
-**Điểm tổng = tổng điểm đóng góp của 10 chiều, từ 0 đến 100.**
+**Total score = sum of contributions across all 10 dimensions, from 0 to 100.**
 
-Tính thêm **điểm tổ chức (O1–O5, tối đa 50)** và **điểm kỹ thuật (T1–T5, tối đa 50)** để không cho một phía quá mạnh che đi phía còn lại. Kèm **độ tin cậy của bằng chứng** (cao/trung bình/thấp) và ghi rõ những mục chưa đo được.
+Also compute **organizational score (O1–O5, max 50)** and **technical score (T1–T5, max 50)** so strength on one side does not mask weakness on the other. Include **evidence confidence** (high/medium/low) and mark unmeasured items explicitly.
 
-Bảng diễn giải **tham khảo**, cần hiệu chỉnh theo mức rủi ro, quy mô và yêu cầu của sản phẩm:
+**Reference** interpretation table—calibrate to product risk, scale, and requirements:
 
-| Điểm tổng | Định hướng sơ bộ | Điều kiện kèm theo |
+| Total score | Preliminary direction | Accompanying conditions |
 |---:|---|---|
-| 0–39 | Chưa thích hợp để nhân rộng Microservices | Ưu tiên modular hóa, CI/CD, ownership và đo lường |
-| 40–69 | Có thể nghiên cứu/pilot nhỏ với giới hạn rõ | Chỉ thử trong phạm vi cô lập; khắc phục cổng còn thiếu |
-| 70–84 | Có thể tách dần từng capability | Cả tổ chức và kỹ thuật đạt mức chấp nhận, cổng bắt buộc đạt |
-| 85–100 | Có năng lực vận hành đáng kể | Vẫn phải chứng minh lợi ích kinh doanh và ranh giới đúng |
+| 0–39 | Not ready to scale out Microservices | Prioritize modularization, CI/CD, ownership, and instrumentation |
+| 40–69 | Can explore/run a small bounded pilot | Test only in an isolated scope; close missing gate gaps |
+| 70–84 | Can extract capabilities incrementally | Both org and tech reach acceptable levels, all hard gates pass |
+| 85–100 | Substantial operational capability | Must still prove business value and sound boundaries |
 
-Không sử dụng điểm tổng như điều kiện duy nhất. Ví dụ đề xuất thêm điều kiện **mỗi phía đạt ít nhất 30/50** trước khi mở rộng và không có rủi ro trọng yếu chưa xử lý. Đây là ngưỡng quản trị có thể điều chỉnh theo quyết định thực tế.
+Never use the total score as the sole criterion. For instance, add a condition requiring **at least 30/50 on each side** before expanding and zero unresolved critical risks. This is a governance threshold adjustable to practical context.
 
-### Cổng bắt buộc (hard gates)
+### Hard Gates
 
-Đánh dấu **Đạt / Chưa đạt / Chưa có bằng chứng** cho từng cổng. “Chưa có bằng chứng” không được coi là đạt:
+Mark each gate as **Pass / Fail / Insufficient Evidence**. "Insufficient Evidence" must not be treated as passing:
 
-- **G1 — Ownership:** mỗi dịch vụ production có owner, backup, người xử lý incident và quyền dừng triển khai.
-- **G2 — Release an toàn:** có pipeline lặp lại, test tối thiểu theo rủi ro, khả năng rollback/roll-forward và quy trình tương thích schema.
-- **G3 — Quan sát và sự cố:** có log, metrics, truy vết một giao dịch xuyên dịch vụ và runbook cho luồng quan trọng.
-- **G4 — Bảo mật:** secrets không lưu trong mã, quyền tối thiểu, xác thực giữa thành phần và quy trình vá lỗ hổng.
-- **G5 — Dữ liệu:** có owner cho mỗi nhóm dữ liệu, định nghĩa tính nhất quán, chiến lược chống xử lý trùng và cách đối soát/bù trừ.
-- **G6 — Năng lực duy trì:** có thời gian, ngân sách, nhân lực và trách nhiệm rõ để vận hành sau khi pilot thành production.
+- **G1 — Ownership:** every production service has an owner, backup, incident responder, and authority to halt deployments.
+- **G2 — Safe release:** repeatable pipelines, risk-appropriate minimum tests, rollback/roll-forward capability, and schema compatibility procedures.
+- **G3 — Observability and incidents:** logs, metrics, cross-service transaction tracing, and runbooks for critical flows.
+- **G4 — Security:** no secrets in code, least-privilege access, inter-component authentication, and vulnerability patching workflows.
+- **G5 — Data:** designated owner per dataset, defined consistency model, duplicate-handling strategy, and reconciliation/compensation mechanisms.
+- **G6 — Sustainability:** dedicated time, budget, staffing, and clear accountability to operate after a pilot enters production.
 
-Một cổng chưa đạt **không luôn cấm mọi thử nghiệm**. Có thể làm prototype trên dữ liệu giả/môi trường cô lập để học; tuy nhiên không nâng thành service production quan trọng hoặc mở rộng số lượng dịch vụ trước khi giải quyết rủi ro liên quan.
+Failing a gate **does not always forbid all experimentation**. You can build a prototype on synthetic data or in an isolated environment to learn; however, do not promote it to a critical production service or expand service count before resolving the associated risk.
 
-### Ví dụ chấm một sản phẩm
+### Example Scoring of a Product
 
-| Chiều | Trọng số | Mức 0–4 | Điểm đóng góp |
+| Dimension | Weight | Level 0–4 | Contribution score |
 |---|---:|---:|---:|
-| O1 | 12 | 2 | 6,0 |
-| O2 | 10 | 3 | 7,5 |
-| O3 | 10 | 2 | 5,0 |
-| O4 | 8 | 2 | 4,0 |
-| O5 | 10 | 1 | 2,5 |
-| T1 | 12 | 3 | 9,0 |
-| T2 | 10 | 2 | 5,0 |
-| T3 | 10 | 2 | 5,0 |
-| T4 | 10 | 1 | 2,5 |
-| T5 | 8 | 2 | 4,0 |
-| **Tổng** | **100** | | **50,5 / 100** |
+| O1 | 12 | 2 | 6.0 |
+| O2 | 10 | 3 | 7.5 |
+| O3 | 10 | 2 | 5.0 |
+| O4 | 8 | 2 | 4.0 |
+| O5 | 10 | 1 | 2.5 |
+| T1 | 12 | 3 | 9.0 |
+| T2 | 10 | 2 | 5.0 |
+| T3 | 10 | 2 | 5.0 |
+| T4 | 10 | 1 | 2.5 |
+| T5 | 8 | 2 | 4.0 |
+| **Total** | **100** | | **50.5 / 100** |
 
-Điểm tổ chức là **25,0/50**; điểm kỹ thuật là **25,5/50**. Nếu thêm G5 chưa đạt do hai miền đang ghi chung một bảng dữ liệu và không có cơ chế đối soát, kết luận phù hợp là **chưa mở rộng Microservices**. Đội có thể tiếp tục cải thiện tính độc lập bên trong Modular Monolith, bổ sung quản trị dữ liệu và thí điểm một capability có ranh giới rõ.
+The organizational score is **25.0/50**; the technical score is **25.5/50**. If G5 also fails because two domains write to a shared table with no reconciliation mechanism, the sound conclusion is **do not expand Microservices yet**. The team can continue improving independence inside a Modular Monolith, add data governance, and pilot one well-bounded capability.
 
-## 8. Phương pháp đánh giá từng bước
+## 8. Step-by-Step Assessment Method
 
-### Bước 1 — Chốt giả thuyết quyết định
+### Step 1 — Lock the Decision Hypothesis
 
-Viết thành câu có thể kiểm chứng: “Tách capability X thành dịch vụ độc lập sẽ giảm thời gian chờ phát hành từ A xuống B, trong khi vẫn giữ SLO Y và chi phí tăng không vượt ngân sách Z.” Không có giả thuyết rõ thì chấm điểm dễ biến thành hoạt động hợp thức hóa quyết định đã chọn.
+Write a testable statement: "Extracting capability X into an independent service will reduce release wait time from A to B while maintaining SLO Y and keeping cost increases within budget Z." Without a clear hypothesis, scoring easily turns into rubber-stamping a predetermined choice.
 
-Chọn ít nhất một chỉ số giá trị (ví dụ thời gian đưa tính năng ra production), một chỉ số an toàn (ví dụ error rate/incident), một chỉ số chi phí và giới hạn thời gian đo.
+Select at least one value metric (e.g., time to ship features to production), one safety metric (e.g., error rate/incidents), one cost metric, and a measurement timebox.
 
-### Bước 2 — Vẽ bản đồ ranh giới và phụ thuộc
+### Step 2 — Map Boundaries and Dependencies
 
-Liệt kê capability, nhóm chủ quản, module hiện tại, bảng dữ liệu, API/event và dependency. Xác định nơi thay đổi thường đi cùng nhau. Nếu hai phần luôn cần transaction tức thời và cùng thay đổi schema, đó là tín hiệu **chưa có biên phân tách tốt**; có thể giữ chung module hoặc service.
+List capabilities, owning teams, current modules, database tables, APIs/events, and dependencies. Identify what routinely changes together. If two parts always need immediate transactions and co-evolving schemas, that signals **no clean separation boundary yet**; consider keeping them in the same module or service.
 
-Không chỉ vẽ hình hộp dịch vụ. Ghi chú loại phụ thuộc: gọi đồng bộ, tiêu thụ event, cùng DB, cùng release pipeline, cùng credential hay cùng người trực. Những phụ thuộc này quyết định mức tự chủ thực tế.
+Do not just draw service boxes. Annotate dependency types: synchronous calls, event consumption, shared DB, shared release pipeline, shared credentials, or shared on-call. These dependencies dictate real autonomy.
 
-### Bước 3 — Phỏng vấn nhiều vai trò và đối chiếu dữ liệu
+### Step 3 — Interview Multiple Roles and Cross-Check Data
 
-Trao đổi với product owner, developer, QA, SRE/operations, platform, data, security và finance. Yêu cầu mỗi bên đưa một ví dụ gần đây: release thành công, release lỗi, thay đổi schema, incident, thêm môi trường, cấp quyền truy cập. Đối chiếu lời kể với log/pipeline/ticket; nếu lệch nhau thì ghi điều chưa rõ.
+Talk to product owners, developers, QA, SRE/operations, platform, data, security, and finance. Ask each for a recent example: a successful release, a failed release, a schema change, an incident, provisioning an environment, and granting access. Cross-check narratives against logs/pipelines/tickets; flag discrepancies as open questions.
 
-Dùng bảng đánh giá 10 chiều, thu tối thiểu một bằng chứng xác nhận cho mỗi điểm từ mức 2 trở lên. Các phần chưa đo được phải tạo nhiệm vụ thiết lập baseline.
+Use the 10-dimension rubric and require at least one verified piece of evidence for any score of level 2 or higher. Unmeasured areas must generate baseline-establishment tasks.
 
-### Bước 4 — Thực hiện bài kiểm tra thực tế
+### Step 4 — Execute a Practical Verification Test
 
-Chọn một luồng quan trọng nhưng có rủi ro được kiểm soát. Chạy thử theo thứ tự:
+Choose a critical flow with controlled risk. Run through in order:
 
-1. Tạo môi trường từ mã hoặc template tiêu chuẩn.
-2. Thay đổi nhỏ trên một component; build, test và deploy theo pipeline thường dùng.
-3. Ghi lại thời gian, số lần cần người can thiệp và phụ thuộc tổ chức.
-4. Cố ý tạo lỗi đã kiểm soát (timeout dependency, consumer nhận event trùng hoặc instance chết).
-5. Phát hiện qua telemetry, lần theo trace/log, xử lý theo runbook và rollback/khôi phục.
-6. Kiểm tra dữ liệu sau sự cố; xác nhận không có đơn hàng/thanh toán bị nhân đôi hoặc mất trạng thái.
-7. Thu thập evidence và thời gian thực tế, đóng các lỗ hổng đã phát hiện.
+1. Provision an environment from code or a standard template.
+2. Make a small change to one component; build, test, and deploy via the normal pipeline.
+3. Record duration, manual interventions, and organizational dependencies.
+4. Intentionally inject a controlled fault (dependency timeout, duplicate event delivery, or instance termination).
+5. Detect via telemetry, follow trace/logs, resolve using the runbook, and roll back/recover.
+6. Inspect post-incident data; confirm no duplicate orders/payments or lost states.
+7. Gather evidence and actual timings, then close identified gaps.
 
-Bài kiểm tra này có giá trị cao hơn việc chỉ phỏng vấn “đội có biết vận hành Microservices không?”. Mọi thử nghiệm gây lỗi cần thực hiện trong môi trường và phạm vi đã được kiểm soát.
+This test reveals far more than asking in an interview "does the team know how to operate Microservices?". Conduct all fault injection in controlled environments and scopes.
 
-### Bước 5 — Chấm điểm, xác định cổng và rủi ro
+### Step 5 — Score, Verify Gates, and Prioritize Risks
 
-Hai hoặc nhiều vai trò độc lập chấm dựa trên cùng chứng cứ, sau đó giải quyết chênh lệch bằng dữ liệu cụ thể. Chốt tổng điểm, điểm tổ chức/kỹ thuật, trạng thái sáu cổng, rủi ro còn lại và mức tin cậy. Không làm tròn nhằm vượt ngưỡng.
+Have two or more independent roles score from the same evidence, resolving discrepancies with concrete data. Finalize total score, org/tech sub-scores, six gate statuses, residual risks, and confidence level. Do not round up to clear a threshold.
 
-Sắp xếp lỗ hổng theo **xác suất × tác động × phạm vi ảnh hưởng**, đồng thời xét chi phí khắc phục và phụ thuộc. Một lỗ hổng bảo mật hoặc tính nhất quán dữ liệu có thể ưu tiên cao hơn nhiều mục trưởng thành có điểm thấp nhưng ít ảnh hưởng.
+Rank gaps by **likelihood × impact × blast radius**, factoring in remediation cost and dependencies. A security or data-consistency gap may outrank several low-scoring but low-impact maturity items.
 
-### Bước 6 — Ra quyết định, gắn owner và đo lại
+### Step 6 — Decide, Assign Owners, and Re-Measure
 
-Ghi quyết định qua ADR hoặc hồ sơ quyết định có thể tìm lại được: bối cảnh, phương án, chứng cứ, tiêu chí, lợi ích, chi phí, rủi ro, điều kiện go/no-go và ngày đánh giá lại. Mỗi việc khắc phục có owner, thời hạn và tiêu chí hoàn thành có thể đo. Đo lại sau pilot hoặc khi có biến cố đáng kể (thay tổ chức, thay nền tảng, tăng tải, sự cố lớn).
+Record the decision in a discoverable ADR or decision log: context, options, evidence, criteria, benefits, costs, risks, go/no-go conditions, and re-evaluation date. Every remediation item gets an owner, deadline, and measurable completion criteria. Re-measure after the pilot or upon major shifts (org changes, platform shifts, traffic surges, major incidents).
 
-## 9. Bảng quyết định: Microservices hay Modular Monolith?
+## 9. Decision Table: Microservices or Modular Monolith?
 
-Điểm sẵn sàng kỹ thuật chỉ trả lời “có thể vận hành được đến đâu”; vẫn cần hỏi “phân tách có cần thiết không”.
+Technical readiness scores only answer "how well can we operate it"; you must still ask "is splitting necessary?".
 
-| Tình huống | Lựa chọn thường hợp lý | Lý do cần kiểm chứng |
+| Situation | Usually sensible option | Rationale to verify |
 |---|---|---|
-| Một vài nhóm nhỏ, domain còn thay đổi liên tục | Modular Monolith với module boundaries rõ | Đơn giản hóa transaction, debug và deployment khi boundary chưa ổn |
-| Nhiều đội có lifecycle khác nhau, capability tương đối ổn định | Pilot Microservices theo một capability | Kiểm chứng triển khai và ownership độc lập |
-| Một thành phần có profile tải/độ tin cậy đặc biệt | Tách thành service chuyên biệt nếu cost-benefit hợp lý | Có thể scale và xử lý rủi ro riêng |
-| Release chung gây chờ đợi nhưng code phụ thuộc chặt | Giảm coupling và cải thiện pipeline trước | Chia deployment chưa tạo độc lập khi runtime/data còn phụ thuộc |
-| Cần giao dịch nhất quán tức thời xuyên nhiều miền | Cân nhắc giữ trong một boundary | Tránh biến thao tác đơn giản thành workflow phân tán khó phục hồi |
-| Đã có platform, on-call, telemetry và domain ownership mạnh | Tách dần theo mục tiêu sản phẩm | Độ phức tạp phát sinh có nơi chịu trách nhiệm |
+| A few small teams, domain still changing rapidly | Modular Monolith with clear module boundaries | Simplifies transactions, debugging, and deployment while boundaries settle |
+| Multiple teams with different lifecycles, relatively stable capability | Microservices pilot on one capability | Validates independent deployment and ownership |
+| One component with a distinct load or reliability profile | Extract as a specialized service if cost-benefit holds | Enables dedicated scaling and risk isolation |
+| Shared releases cause waiting, yet code is tightly coupled | Reduce coupling and improve pipelines first | Splitting deployments creates no autonomy while runtime/data remain coupled |
+| Immediate consistent transactions needed across multiple domains | Consider keeping within one boundary | Avoid turning simple operations into hard-to-recover distributed workflows |
+| Strong platform, on-call, telemetry, and domain ownership exist | Incremental extraction aligned with product goals | Added complexity has clear accountability |
 
-**Modular Monolith không đồng nghĩa với bước thụt lùi.** Nó cho phép giữ các module, hợp đồng, kiểm thử và quyền sở hữu rõ ràng với một đơn vị triển khai. Nếu nhu cầu thay đổi, các module có boundary tốt là điểm xuất phát hữu ích cho việc tách service. Ngược lại, một Distributed Monolith là tình trạng có nhiều process nhưng vẫn deploy cùng nhau, chia sẻ database và phải phối hợp sửa đổi liên tục.
+**A Modular Monolith is not a step backward.** It preserves clear modules, contracts, tests, and ownership under one deployment unit. If needs shift, well-bounded modules form a strong starting point for service extraction. Conversely, a Distributed Monolith has multiple processes that still deploy together, share databases, and require constant coordinated edits.
 
-## 10. Kịch bản thực hành: hệ thống thương mại điện tử
+## 10. Practice Scenario: E-Commerce System
 
-Giả sử một sản phẩm có các miền **Catalog**, **Checkout**, **Inventory** và **Payment**. Hệ thống hiện là Monolith và có ba nhóm phát triển sản phẩm. Catalog thay đổi thường xuyên; Checkout và Payment đang cập nhật chung vài bảng. Triển khai production đã tự động, nhưng tracing chỉ bao phủ API gateway; không có đội on-call riêng cho payment; mọi thay đổi schema phải phối hợp nhiều nhóm.
+Suppose a product has **Catalog**, **Checkout**, **Inventory**, and **Payment** domains. The current system is a Monolith with three product development teams. Catalog changes frequently; Checkout and Payment both update several shared tables. Production deployments are automated, but tracing only covers the API gateway; there is no dedicated on-call for payments; every schema change requires multi-team coordination.
 
-**Nhu cầu được nêu:** nhóm Catalog muốn phát hành độc lập vì phải đợi lịch release chung, còn nhóm Checkout cần bảo đảm không tạo đơn/thanh toán trùng khi kết nối chập chờn.
+**Stated needs:** the Catalog team wants independent releases because shared schedules delay them, while the Checkout team must guarantee no duplicate orders/payments under flaky connections.
 
-**Cách đọc mức sẵn sàng:**
+**Reading readiness:**
 
-- **T1 tương đối khá:** pipeline đã tự động, nhưng phải kiểm tra khả năng rollback khi đổi schema và contract test trước khi tách.
-- **T3 còn lỗ hổng:** nếu tách Checkout–Payment, lúc yêu cầu timeout sẽ khó biết thanh toán thành công hay thất bại; cần trace/correlation ID và runbook.
-- **T4 có rủi ro cổng:** shared write vào bảng chung khiến ranh giới dữ liệu chưa rõ; cần ownership, hợp đồng và chiến lược idempotency/đối soát.
-- **O2/O3 chưa chắc đạt:** số service tăng nhưng chưa có trực vận hành và nguồn lực xử lý incident cho các service mới.
-- **O1 có cơ hội:** Catalog có ngôn ngữ và vòng đời nghiệp vụ tương đối độc lập, là ứng viên thử nghiệm tốt hơn luồng thanh toán.
+- **T1 is fairly good:** pipelines are automated, though schema-change rollbacks and contract tests must be verified before splitting.
+- **T3 has gaps:** if Checkout–Payment are split, timed-out requests will obscure whether payment succeeded; trace/correlation IDs and runbooks are needed.
+- **T4 poses a gate risk:** shared writes to common tables leave data boundaries unclear; ownership, contracts, and idempotency/reconciliation strategies are required.
+- **O2/O3 are uncertain:** increasing service count without dedicated on-call and incident-response capacity for new services creates risk.
+- **O1 shows opportunity:** Catalog has relatively independent language and lifecycle, making it a safer pilot candidate than the payment flow.
 
-**Quyết định đề xuất:** giữ Checkout–Payment trong boundary vận hành chung ở giai đoạn đầu; làm rõ module và quyền sở hữu bảng dữ liệu; chuẩn hóa tracing, SLO, on-call. Sau đó cân nhắc tách **Catalog read capability** hoặc luồng không chứa giao dịch tài chính làm pilot, nếu đo được lợi ích phát hành/scale. Không tách tất cả các miền cùng lúc chỉ vì sơ đồ mục tiêu có bốn ô dịch vụ.
+**Recommended decision:** keep Checkout–Payment in a shared operational boundary initially; clarify modules and table ownership; standardize tracing, SLOs, and on-call. Then consider extracting **Catalog read capability** or a non-financial flow as a pilot, if release/scaling benefits are measurable. Do not split all four domains simultaneously just because the target diagram shows four service boxes.
 
-**Định nghĩa thành công của pilot (minh họa):** đội Catalog có thể thay đổi và phát hành mà không yêu cầu Checkout deploy; một phiên bản API cũ và mới cùng chạy an toàn trong thời gian chuyển đổi; sự cố giả lập được phát hiện và rollback trong thời gian chấp nhận; chi phí vận hành được đo và có owner chịu trách nhiệm. Ngưỡng cụ thể phải lấy từ baseline/SLO của chính sản phẩm.
+**Pilot success definition (illustrative):** the Catalog team can modify and release without requiring Checkout to deploy; old and new API versions coexist safely during transition; simulated failures are detected and rolled back within acceptable time; operational costs are measured and have an accountable owner. Exact thresholds must come from the product's own baseline/SLOs.
 
-## 11. Lộ trình tăng sẵn sàng theo từng đợt
+## 11. Phased Readiness Roadmap
 
-Một kế hoạch 90 ngày có thể dùng làm ví dụ tổ chức công việc, nhưng không phải cam kết thời gian áp dụng cho mọi đội:
+A 90-day plan illustrates how to organize work, not a universal timeline commitment for every team:
 
-| Giai đoạn minh họa | Việc làm | Tiêu chí hoàn tất có thể kiểm chứng |
+| Illustrative phase | Activities | Verifiable exit criteria |
 |---|---|---|
-| Ngày 1–15: baseline | Lập capability map, owner map, đo delivery/reliability, phỏng vấn | Có số liệu nền và rủi ro trọng yếu được ghi |
-| Ngày 16–30: nền tảng tối thiểu | Chuẩn hóa CI/CD, secrets, template, logs/metrics/trace | Một nhóm tự deploy và truy vết lỗi end-to-end |
-| Ngày 31–45: hợp đồng và dữ liệu | Xác định owner dữ liệu, versioning, contract tests, idempotency | Mô phỏng consumer cũ và event trùng đạt yêu cầu |
-| Ngày 46–70: pilot | Tách capability phù hợp, triển khai canary/feature flag, đo cost/SLI | Có chứng cứ deploy, rollback, incident và quyền sở hữu |
-| Ngày 71–90: quyết định | So với baseline, cập nhật rubric/ADR và roadmap | Quyết định mở rộng, điều chỉnh hoặc dừng có tiêu chí rõ |
+| Days 1–15: Baseline | Build capability map, owner map, measure delivery/reliability, interview | Baseline metrics and critical risks documented |
+| Days 16–30: Minimum platform | Standardize CI/CD, secrets, templates, logs/metrics/traces | One team self-deploys and traces an error end-to-end |
+| Days 31–45: Contracts & data | Assign data owners, versioning, contract tests, idempotency | Old-consumer and duplicate-event simulations pass |
+| Days 46–70: Pilot | Extract suitable capability, run canary/feature flags, measure cost/SLIs | Evidence of deploy, rollback, incident handling, and ownership |
+| Days 71–90: Decision | Compare with baseline, update rubric/ADR and roadmap | Clear decision to expand, adjust, or stop based on criteria |
 
-Không cần chạy đồng loạt tất cả hạng mục. Nên giải quyết trước những thiếu hụt **chặn triển khai an toàn**: ownership/on-call, pipeline, observability, secrets và ranh giới dữ liệu. Những cải tiến ít rủi ro có thể làm ngay trong Monolith và tiếp tục hữu ích dù không chọn Microservices.
+Do not run every workstream in parallel at once. Fix deficiencies that **block safe deployment** first: ownership/on-call, pipelines, observability, secrets, and data boundaries. Low-risk improvements can begin immediately inside the Monolith and remain valuable even if Microservices are never adopted.
 
-### Ví dụ backlog cải thiện năng lực
+### Example Capability Improvement Backlog
 
-| Vấn đề | Hành động cụ thể | Owner khả dĩ | Chứng cứ nghiệm thu |
+| Issue | Concrete action | Potential owner | Acceptance evidence |
 |---|---|---|---|
-| Không tìm được root cause qua nhiều thành phần | Thêm correlation ID, trace context và dashboard theo business transaction | Platform + service team | Truy vết được một giao dịch khi dependency lỗi |
-| Schema gây release đồng bộ | Thiết lập expand–migrate–contract, kiểm thử consumer | Data owner + service teams | Consumer cũ vẫn hoạt động trong cửa sổ chuyển đổi |
-| Rollback phụ thuộc một cá nhân | Chuẩn hóa pipeline và diễn tập roll-forward/rollback | DevOps + product team | Một thành viên trực chạy được theo runbook |
-| Không rõ ai trực service | Service catalog, lịch on-call, escalation, postmortem | Engineering manager | Mỗi service có owner và quy trình được thử |
-| Cost thiếu minh bạch | Gắn nhãn workload, thu thập chi phí infra/telemetry | Platform + FinOps | Báo cáo chi phí theo capability và theo kỳ |
-| Retry gây giao dịch lặp | Thiết lập idempotency key, deduplication và đối soát | Domain team | Test lỗi mạng/trùng thông điệp không tạo tác dụng kép |
+| Cannot find root cause across components | Add correlation IDs, trace context, and business-transaction dashboards | Platform + service teams | Trace a transaction end-to-end when a dependency fails |
+| Schemas force synchronized releases | Establish expand–migrate–contract and consumer tests | Data owner + service teams | Old consumers continue working during transition windows |
+| Rollbacks depend on one individual | Standardize pipelines and rehearse roll-forward/rollback | DevOps + product team | Any on-call member can execute via the runbook |
+| Unclear who is on call per service | Service catalog, on-call rotation, escalation, postmortems | Engineering manager | Every service has an owner and tested escalation path |
+| Costs lack transparency | Tag workloads, collect infra/telemetry costs | Platform + FinOps | Cost report broken down by capability and period |
+| Retries cause duplicate transactions | Implement idempotency keys, deduplication, and reconciliation | Domain team | Network-failure/duplicate-message tests create no double effect |
 
-## 12. Các câu hỏi phỏng vấn và bài kiểm tra sát thực tế
+## 12. Interview Questions and Practical Verification Tests
 
-**Đối với Product/Business:** Capability nào cần thay đổi độc lập và vì sao? Có doanh thu, trải nghiệm người dùng hoặc thời gian ra thị trường nào bị ảnh hưởng bởi release chung? Nếu tách trong sáu tháng mà lead time không đổi, ta có tiếp tục không?
+**For Product/Business:** Which capabilities need independent change and why? What revenue, UX, or time-to-market is harmed by shared releases? If we split for six months and lead time does not improve, do we continue?
 
-**Đối với Engineering:** Lần gần nhất thay đổi một module phải sửa module khác là khi nào? Có thể release một capability mà không đợi nhóm khác không? Khi đổi API/schema, các consumer đang chạy phiên bản cũ sẽ ra sao? Ranh giới nào đã ổn định và ranh giới nào vẫn phải học thêm?
+**For Engineering:** When did changing one module last require editing another? Can a capability release without waiting on another team? When APIs/schemas change, what happens to older consumers? Which boundaries are stable versus still evolving?
 
-**Đối với Operations/SRE:** Nếu một dependency timeout trong 15 phút, ai được cảnh báo và đọc dashboard gì? Có thể phân biệt lỗi network, lỗi business và lỗi dữ liệu? Ai quyết định rollback, và khôi phục dữ liệu ra sao? Có diễn tập vào thời điểm không có chuyên gia chính?
+**For Operations/SRE:** If a dependency times out for 15 minutes, who gets paged and which dashboard do they open? Can you distinguish network, business, and data failures? Who authorizes rollback, and how is data recovered? Have drills run when the primary specialist is absent?
 
-**Đối với Platform/DevOps:** Một nhóm tự tạo service mới và triển khai an toàn cần những bước nào? Service có mặc định logs, metrics, trace, secrets, policy và pipeline không? Có quota/cost guardrail? Mức độ tự phục vụ được đo như thế nào?
+**For Platform/DevOps:** What steps does a team take to create and safely deploy a new service? Do services include logs, metrics, traces, secrets, policies, and pipelines by default? Are quota/cost guardrails enforced? How is self-service measured?
 
-**Đối với Data/Security:** Ai có quyền ghi dữ liệu thuộc miền khác? Làm sao đối soát sự kiện trùng hoặc gửi trễ? Credential giữa service được cấp và xoay vòng thế nào? Nếu một workload bị xâm phạm, phạm vi quyền có được giới hạn không?
+**For Data/Security:** Who has write permissions to another domain's data? How are duplicate or late events reconciled? How are inter-service credentials issued and rotated? If one workload is compromised, is its blast radius contained?
 
-**Bài kiểm tra kỹ thuật gợi ý:** đưa ra yêu cầu “Customer nhấn Thanh toán, Payment xử lý thành công nhưng Checkout không nhận được response”. Nhóm phải mô tả: trạng thái đơn, idempotency, cách tra cứu kết quả thanh toán, timeout/retry, cơ chế đối soát, telemetry và thông điệp hiển thị cho người dùng. Một phương án có thể thực thi và kiểm thử được cho thấy mức sẵn sàng cao hơn câu trả lời chung chung “cứ dùng message queue”.
+**Suggested technical test:** present the scenario "Customer clicks Pay; Payment succeeds, but Checkout never receives the response." The team must specify order states, idempotency, payment-status lookup, timeouts/retries, reconciliation, telemetry, and user-facing messaging. An executable, testable design shows far higher readiness than a generic "just use a message queue."
 
-## 13. Những sai lầm thường gặp khi đánh giá
+## 13. Common Assessment Mistakes
 
-1. **Đếm số công cụ thay cho năng lực:** có Docker, Kafka hoặc Kubernetes không đồng nghĩa có pipeline, ownership, resiliency và vận hành an toàn.
-2. **Dùng một điểm số để che cổng rủi ro:** tổng điểm cao không bù được lỗ hổng bảo mật hoặc không có khả năng khôi phục giao dịch tài chính.
-3. **Bắt mọi đội dùng cùng kiến trúc:** từng miền có nhu cầu và năng lực khác nhau; kiến trúc hỗn hợp có thể là lựa chọn hợp lý.
-4. **Chỉ phỏng vấn lãnh đạo:** tình trạng thực tế của release và incident thường được thấy rõ hơn từ người trực tiếp triển khai và vận hành.
-5. **Dùng demo một lần để chấm mức trưởng thành:** năng lực phải lặp lại qua nhóm, người và tình huống, kể cả khi người chủ chốt vắng mặt.
-6. **Bỏ qua chi phí nhận thức:** nhiều service làm tăng số repository, môi trường, hợp đồng, dashboard, cảnh báo, pipeline và quyết định liên nhóm.
-7. **Xem network như lời gọi hàm nội bộ:** request có thể timeout dù tác vụ đã thành công; retry có thể gây trùng; lỗi có thể lan truyền hoặc kéo dài.
-8. **Tách database trước khi làm rõ ownership:** shared tables và distributed transactions sẽ bộc lộ coupling chưa được giải quyết.
-9. **Chọn boundary theo tổ chức nhất thời:** nhóm có thể đổi tên/cấu trúc; domain boundary cần gắn vào nghiệp vụ và được điều chỉnh bằng bằng chứng thay đổi.
-10. **Không có điều kiện dừng:** pilot thiếu baseline và tiêu chí go/no-go có thể trở thành việc tách toàn hệ thống không có cơ sở kiểm soát.
+1. **Counting tools instead of capability:** having Docker, Kafka, or Kubernetes does not mean having pipelines, ownership, resilience, and safe operations.
+2. **Using a total score to mask gate risks:** a high aggregate score does not excuse a security hole or inability to recover financial transactions.
+3. **Forcing every team into the same architecture:** domains have different needs and capacities; a hybrid architecture can be sensible.
+4. **Interviewing only leadership:** the reality of releases and incidents is usually clearer to those deploying and operating daily.
+5. **Using a one-off demo to score maturity:** capabilities must be repeatable across teams, people, and situations, even when key specialists are away.
+6. **Ignoring cognitive load:** more services multiply repositories, environments, contracts, dashboards, alerts, pipelines, and cross-team decisions.
+7. **Treating network calls like local function calls:** requests can time out after succeeding; retries can duplicate effects; failures can cascade or linger.
+8. **Splitting databases before clarifying ownership:** shared tables and distributed transactions will expose unresolved coupling.
+9. **Drawing boundaries from temporary org charts:** teams rename and reorganize; domain boundaries must anchor to business capabilities and adjust via change evidence.
+10. **Lacking stop criteria:** pilots without baselines and go/no-go gates can turn into uncontrolled full-system splits.
 
-## 14. Mẫu hồ sơ đánh giá có thể tái sử dụng
+## 14. Reusable Assessment Record Template
 
-Dưới đây là cấu trúc một hồ sơ đánh giá cho mỗi sản phẩm hoặc capability:
+Below is an assessment record structure for each product or capability:
 
-**Thông tin đầu vào**
+**Input Information**
 
-- Tên sản phẩm/capability và phiên bản phạm vi:
-- Mục tiêu kinh doanh và vấn đề hiện tại:
-- Người tài trợ, người quyết định, người đánh giá:
-- Giai đoạn lấy số liệu và hệ thống chứng cứ:
-- Ranh giới nghiệp vụ và dependency đáng chú ý:
-- Kiến trúc hiện tại và phương án thay thế:
+- Product/capability name and scope version:
+- Business goal and current problem:
+- Sponsor, decision makers, assessors:
+- Data collection window and evidence systems:
+- Business boundaries and notable dependencies:
+- Current architecture and candidate alternatives:
 
-**Bảng đánh giá**
+**Scoring Table**
 
-| Chiều | Mức 0–4 | Điểm có trọng số | Chứng cứ/đường dẫn | Tin cậy | Lỗ hổng và owner |
+| Dimension | Level 0–4 | Weighted score | Evidence/links | Confidence | Gaps and owner |
 |---|---:|---:|---|---|---|
 | O1 | | | | | |
 | O2 | | | | | |
@@ -391,62 +391,62 @@ Dưới đây là cấu trúc một hồ sơ đánh giá cho mỗi sản phẩm 
 | T4 | | | | | |
 | T5 | | | | | |
 
-**Cổng:** G1 __; G2 __; G3 __; G4 __; G5 __; G6 __ (Đạt/Chưa đạt/Chưa có bằng chứng).
+**Gates:** G1 __; G2 __; G3 __; G4 __; G5 __; G6 __ (Pass / Fail / Insufficient Evidence).
 
-**Kết quả:** Điểm tổ chức __/50; điểm kỹ thuật __/50; tổng __/100; độ tin cậy __; rủi ro trọng yếu __.
+**Results:** Organizational score __/50; Technical score __/50; Total __/100; Confidence __; Critical risks __.
 
-**Quyết định:** Chọn một phương án có lý do: (a) duy trì/chuẩn hóa Modular Monolith; (b) pilot giới hạn; (c) tách dần theo capability. Ghi rõ điều kiện để bắt đầu, phạm vi thử nghiệm, cách rollback, chỉ số cần đạt, chi phí tối đa, người phụ trách và ngày đánh giá lại.
+**Decision:** Select one reasoned option: (a) maintain/standardize Modular Monolith; (b) bounded pilot; (c) incremental extraction by capability. Specify entry conditions, experiment scope, rollback method, target metrics, cost cap, accountable owner, and re-evaluation date.
 
-### Mẫu ADR ngắn
+### Short ADR Template
 
-**ADR: Đánh giá mức sẵn sàng để tách Catalog**
+**ADR: Evaluating readiness to extract Catalog**
 
-- **Trạng thái:** Đề xuất / Được chấp thuận / Bị bác bỏ / Thay thế.
-- **Bối cảnh:** Release chung làm nhóm Catalog chờ nhóm Checkout; cần cải thiện độc lập thay đổi.
-- **Phương án:** (1) Giữ Modular Monolith và tách ownership/module; (2) Tách Catalog thành service có API rõ; (3) Tách đồng thời toàn bộ hệ thống.
-- **Chứng cứ:** lead time và deploy baseline, điểm 10 chiều, trạng thái sáu cổng, phân tích ranh giới dữ liệu, chi phí/khả năng vận hành.
-- **Quyết định và lý do:** nêu lựa chọn theo lợi ích và mức rủi ro đã chứng minh.
-- **Điều kiện:** owner/on-call, hợp đồng API, telemetry, CI/CD, rollback và giới hạn dữ liệu.
-- **Cách đo:** lead time, incident/SLO, số thay đổi cần phối hợp, chi phí hoạt động, phản hồi developer.
-- **Đánh giá lại:** sau pilot hoặc khi điều kiện kinh doanh/kỹ thuật thay đổi.
+- **Status:** Proposed / Accepted / Rejected / Superseded.
+- **Context:** Shared releases make the Catalog team wait on Checkout; need to improve change independence.
+- **Options:** (1) Keep Modular Monolith and separate ownership/modules; (2) Extract Catalog into a service with explicit APIs; (3) Split the entire system at once.
+- **Evidence:** lead time and deploy baseline, 10-dimension scores, six gate statuses, data-boundary analysis, cost/operational capacity.
+- **Decision and rationale:** state the chosen option based on proven benefits and risk level.
+- **Conditions:** owner/on-call, API contracts, telemetry, CI/CD, rollback, and data boundaries.
+- **Measurements:** lead time, incidents/SLOs, changes requiring coordination, operational costs, developer feedback.
+- **Revisit:** after pilot or when business/technical conditions change.
 
-## 15. Checklist sử dụng trước buổi quyết định
+## 15. Pre-Decision Meeting Checklist
 
-### Tổ chức và mục tiêu
+### Organization and Goals
 
-- [ ] Có vấn đề kinh doanh cụ thể mà độc lập triển khai hoặc mở rộng giúp giải quyết.
-- [ ] Có bản đồ capability, bounded context và dependency trọng yếu.
-- [ ] Mỗi candidate service có một owner, backup và kênh escalation.
-- [ ] Các nhóm có quyền triển khai trong phạm vi tiêu chuẩn an toàn chung.
-- [ ] Có khả năng vận hành 24/7 hoặc mức hỗ trợ phù hợp SLO của sản phẩm.
-- [ ] Có ngân sách/timebox cho platform, đào tạo, incident và công cụ.
-- [ ] Có baseline lead time, sự cố, chi phí, phụ thuộc liên nhóm.
-- [ ] Có người ra quyết định và thời điểm đánh giá lại.
+- [ ] A concrete business problem exists that independent deployment or scaling solves.
+- [ ] Capability map, bounded contexts, and critical dependencies are documented.
+- [ ] Each candidate service has a primary owner, backup, and escalation path.
+- [ ] Teams have deployment authority within shared safety guardrails.
+- [ ] 24/7 operational capacity or support matching product SLOs is in place.
+- [ ] Budget/timebox exists for platform, training, incidents, and tooling.
+- [ ] Baselines exist for lead time, incidents, costs, and cross-team dependencies.
+- [ ] Decision makers and a re-evaluation date are assigned.
 
-### Kỹ thuật và vận hành
+### Technical and Operational
 
-- [ ] CI/CD build–test–deploy có thể chạy lặp lại và có phương án rollback.
-- [ ] API/event có chính sách tương thích phiên bản và contract test.
-- [ ] Môi trường/cấu hình/secrets được quản lý nhất quán, có thể tái tạo.
-- [ ] Logs, metrics và traces cho phép theo dấu giao dịch end-to-end.
-- [ ] Có SLI/SLO, alert có thể hành động, runbook và diễn tập incident.
-- [ ] Có timeout, retry có giới hạn, backoff và idempotency ở nơi cần thiết.
-- [ ] Có owner dữ liệu, consistency model, cơ chế bù trừ và đối soát.
-- [ ] Có xác thực/phân quyền giữa service, secrets rotation và audit.
-- [ ] Có kiểm soát tài nguyên, môi trường, traffic và chi phí quan sát.
-- [ ] Có kiểm tra tải, lỗi từng phần, khôi phục và phương án rollback pilot.
+- [ ] CI/CD build–test–deploy runs repeatably and supports rollback.
+- [ ] APIs/events have version compatibility policies and contract tests.
+- [ ] Environments/configs/secrets are managed consistently and reproducibly.
+- [ ] Logs, metrics, and traces allow tracing transactions end-to-end.
+- [ ] SLIs/SLOs, actionable alerts, runbooks, and incident drills exist.
+- [ ] Timeouts, bounded retries, backoff, and idempotency exist where needed.
+- [ ] Data owners, consistency models, compensation, and reconciliation are defined.
+- [ ] Inter-service auth/authz, secret rotation, and auditing are in place.
+- [ ] Resource limits, environments, traffic, and observability costs are controlled.
+- [ ] Load tests, partial-failure tests, recovery checks, and pilot rollback are ready.
 
-### Chứng cứ và quyết định
+### Evidence and Decision
 
-- [ ] Mỗi điểm rubric có bằng chứng và mức tin cậy rõ.
-- [ ] Tổng điểm và hai nhóm điểm được tính từ cùng phiên bản trọng số.
-- [ ] Sáu cổng có trạng thái và kế hoạch khắc phục nếu chưa đạt.
-- [ ] Có so sánh Microservices với Modular Monolith theo mục tiêu thực tế.
-- [ ] Pilot có phạm vi nhỏ, chỉ số go/no-go, owner và ngân sách.
-- [ ] Quyết định được ghi thành ADR và sẽ được đo lại bằng số liệu.
+- [ ] Every rubric score has explicit evidence and confidence level.
+- [ ] Total and sub-scores use the same locked weight version.
+- [ ] All six gates have statuses and remediation plans if failing.
+- [ ] Microservices are compared against Modular Monolith on real goals.
+- [ ] The pilot has a small scope, go/no-go metrics, owner, and budget.
+- [ ] The decision is recorded in an ADR and will be re-measured with data.
 
-## 16. Kết luận thực hành
+## 16. Practical Conclusion
 
-Sẵn sàng cho Microservices là khả năng **đưa nhiều dịch vụ qua toàn bộ vòng đời một cách độc lập, an toàn, có thể quan sát và có chi phí chấp nhận được**. Hãy dùng mục tiêu kinh doanh để quyết định có cần sự độc lập đó, dùng rubric và các cổng để đo khả năng thực hiện, rồi dùng pilot để kiểm chứng giả thuyết.
+Readiness for Microservices is the ability to **take multiple services through their full lifecycle independently, safely, observably, and at an acceptable cost**. Use business goals to decide whether that independence is needed, use the rubric and hard gates to measure execution readiness, and use a bounded pilot to test the hypothesis.
 
-Nếu ranh giới nghiệp vụ chưa ổn định hoặc nền tảng chưa bảo đảm release, dữ liệu, bảo mật và xử lý sự cố, việc củng cố **Modular Monolith, quyền sở hữu module, CI/CD và observability** là tiến bộ thực chất. Khi nhu cầu và năng lực đã đủ rõ, tách từng capability có giá trị và đo kết quả sẽ kiểm soát được rủi ro tốt hơn việc chia hệ thống hàng loạt.
+If business boundaries remain unstable or the platform does not yet guarantee safe releases, data integrity, security, and incident response, strengthening a **Modular Monolith, module ownership, CI/CD, and observability** represents genuine progress. Once needs and capabilities are clear, extracting individual high-value capabilities and measuring outcomes controls risk far better than splitting the entire system wholesale.

@@ -1,45 +1,45 @@
-# Parameter group, charset, collation và múi giờ dữ liệu trên Alibaba Cloud RDS
+# Parameter group, charset, collation, and data time zone on Alibaba Cloud RDS
 
-> **Chương:** Cơ sở dữ liệu quan hệ  
-> **Mô-đun:** `CLOUD_PROVIDERS_ALIBABA`  
-> **Phạm vi:** Cấu hình và vận hành cơ sở dữ liệu quan hệ cho Java/Spring Boot trên Alibaba Cloud, chủ yếu lấy **ApsaraDB RDS for MySQL** làm ví dụ; đồng thời phân biệt một số điểm của **RDS for PostgreSQL**. Nội dung gắn với ECS/ACK/SAE, VPC, RAM, backup/HA, giám sát và kiểm soát chi phí.
+> **Chapter:** Relational Databases  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA`  
+> **Scope:** Configuring and operating relational databases for Java/Spring Boot on Alibaba Cloud, primarily using **ApsaraDB RDS for MySQL** as an example; also distinguishing several specifics of **RDS for PostgreSQL**. Content is tied to ECS/ACK/SAE, VPC, RAM, backup/HA, monitoring, and cost control.
 
-## 1. Tình huống mở đầu: ứng dụng chạy được nhưng dữ liệu sai
+## 1. Opening scenario: the application runs, but the data is wrong
 
-Một hệ thống `order-service` dùng Spring Boot, RDS và OSS được triển khai ở môi trường staging và production. Sau một đợt nâng cấp:
+An `order-service` system using Spring Boot, RDS, and OSS is deployed in staging and production environments. After an upgrade:
 
-- Người dùng nhập tên `Nguyễn Thị Hòa`, nhưng trong database xuất hiện ký tự `?` hoặc chuỗi `Nguyá»…`.
-- Hai tài khoản `Minh` và `minh` không thể cùng tồn tại dù ở staging từng tạo được.
-- Một hóa đơn có ngày lập `2026-11-29 09:00` hiển thị thành `16:00` ở giao diện.
-- Ứng dụng đăng nhập được nhưng connection pool thường xuyên timeout, trong khi CPU database chưa cao.
-- Người vận hành đổi tham số RDS bằng Console; một số kết nối đang mở lại cho thấy giá trị cũ.
-- Sau failover/khôi phục vào instance khác, cách so sánh chuỗi hoặc hiển thị ngày giờ không còn giống trước.
+- A user enters the name `Nguyễn Thị Hòa`, yet `?` characters or the string `Nguyá»…` appear in the database.
+- Two accounts `Minh` and `minh` cannot coexist, even though both could be created in staging.
+- An invoice with an issue timestamp of `2026-11-29 09:00` is displayed as `16:00` in the UI.
+- The application can log in, but the connection pool frequently times out while database CPU is not yet high.
+- An operator changes an RDS parameter via the Console; several already open connections still show the old value.
+- After failover/restoration to another instance, string comparisons or date-time display are no longer the same as before.
 
-Những vấn đề trên thường liên quan tới **nhiều lớp cấu hình**: parameter của engine, charset, collation, time zone, session driver, định dạng dữ liệu ứng dụng và quy trình thay đổi.
+These issues typically involve **multiple configuration layers**: engine parameters, charset, collation, time zone, driver sessions, application data formats, and change procedures.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt cấu hình engine/instance, parameter template/group, session variables, database/table/column defaults và client configuration.
-2. Đọc, đánh giá và thay đổi tham số RDS có kiểm soát, biết rủi ro dynamic/static/restart/failover.
-3. Thiết kế Unicode cho tên người Việt, emoji và dữ liệu đa ngôn ngữ bằng `utf8mb4` khi dùng MySQL tương thích.
-4. Hiểu collation ảnh hưởng **so sánh, sắp xếp, lọc, GROUP BY, DISTINCT, UNIQUE và index**.
-5. Phân biệt **thời điểm tuyệt đối (instant)**, **thời gian địa phương (local date-time)** và **múi giờ (time zone)**; chọn MySQL `TIMESTAMP`/`DATETIME` hoặc PostgreSQL `timestamptz` phù hợp.
-6. Cấu hình Spring Boot/JDBC/Hibernate để tránh dịch chuyển giờ và mất dữ liệu Unicode.
-7. Lập kế hoạch migration, backup, preflight, canary, rollback và kiểm thử trước/sau thay đổi.
-8. Giám sát tác động tới query latency, locking, replication, capacity, chi phí và an toàn dữ liệu.
+1. Distinguish engine/instance configuration, parameter templates/groups, session variables, database/table/column defaults, and client configuration.
+2. Read, evaluate, and modify RDS parameters in a controlled manner, understanding dynamic/static/restart/failover risks.
+3. Design Unicode support for Vietnamese names, emoji, and multilingual data using `utf8mb4` when using MySQL-compatible engines.
+4. Understand how collation affects **comparison, sorting, filtering, GROUP BY, DISTINCT, UNIQUE, and indexes**.
+5. Distinguish **absolute points in time (instant)**, **local date-time**, and **time zone**; choose MySQL `TIMESTAMP`/`DATETIME` or PostgreSQL `timestamptz` appropriately.
+6. Configure Spring Boot/JDBC/Hibernate to prevent time shifts and Unicode data loss.
+7. Plan migrations, backups, preflight checks, canary deployments, rollbacks, and pre-/post-change testing.
+8. Monitor impacts on query latency, locking, replication, capacity, cost, and data safety.
 
-**Lưu ý:** Alibaba Cloud có nhiều engine, phiên bản, edition và Region. Tên tính năng giao diện (ví dụ **parameter settings**, **parameter templates**), tham số cho phép sửa, cách áp dụng, trạng thái pending, quyền, giới hạn và thời gian tác động có thể khác. Các ví dụ SQL được ghi rõ engine/version; không tự áp lên PostgreSQL hoặc MySQL phiên bản khác nếu chưa kiểm chứng.
+**Note:** Alibaba Cloud offers multiple engines, versions, editions, and Regions. UI feature names (for example **parameter settings**, **parameter templates**), modifiable parameters, application mechanisms, pending states, permissions, limits, and effective times may differ. SQL examples explicitly state the engine/version; do not blindly apply them to PostgreSQL or other MySQL versions without verification.
 
-## 2. Bốn lớp cấu hình cần tách biệt
+## 2. Four configuration layers to separate
 
-Không nên gọi tất cả vấn đề về encoding/time zone là “tham số của RDS”. Hãy phân tầng:
+You should not label every encoding/time zone issue as an “RDS parameter”. Layer them separately:
 
-| Lớp | Phạm vi | Ví dụ | Điều cần nhớ |
+| Layer | Scope | Examples | Key point to remember |
 | --- | --- | --- | --- |
-| **RDS instance / database engine** | Một instance hoặc nhóm đối tượng theo tính năng sản phẩm | `character_set_server`, `collation_server`, `max_connections`, `time_zone` | Có thể chịu cơ chế apply/restart riêng |
-| **Database, table, column** | Default/schema và cột cụ thể | `CHARACTER SET utf8mb4`, `COLLATE utf8mb4_...` | Default mới không tự đổi mọi dữ liệu cũ |
-| **Connection/session** | Từng JDBC connection | `@@session.time_zone`, `character_set_connection` | Connection pool có thể giữ trạng thái cũ |
-| **Ứng dụng / API / UI** | Java types, serialization, validation, business rule | `Instant`, `LocalDateTime`, ISO 8601, timezone người dùng | Có thể biến đổi dữ liệu sai ngay cả khi DB đúng |
+| **RDS instance / database engine** | An instance or group of objects according to product features | `character_set_server`, `collation_server`, `max_connections`, `time_zone` | May have its own apply/restart mechanism |
+| **Database, table, column** | Schema/defaults and specific columns | `CHARACTER SET utf8mb4`, `COLLATE utf8mb4_...` | New defaults do not automatically convert existing data |
+| **Connection/session** | Individual JDBC connections | `@@session.time_zone`, `character_set_connection` | The connection pool may retain old state |
+| **Application / API / UI** | Java types, serialization, validation, business rules | `Instant`, `LocalDateTime`, ISO 8601, user timezone | Can transform data incorrectly even when the DB is right |
 
 ```mermaid
 flowchart TD
@@ -52,51 +52,51 @@ flowchart TD
     API --> UI["User timezone / locale"]
 ```
 
-Ví dụ: thay `collation_server` có thể chỉ tác động **mặc định khi tạo object mới** hoặc một phần hành vi theo engine; nó không nhất thiết đổi collation hiện có của hàng trăm cột. Đổi `@@global.time_zone` cũng không đảm bảo mọi session trong connection pool đang sống nhận giá trị mới.
+For example, changing `collation_server` may only affect **the default when creating new objects** or part of engine behavior; it does not necessarily alter the existing collation of hundreds of columns. Changing `@@global.time_zone` also does not guarantee that all live sessions in a connection pool receive the new value.
 
-**Quy tắc vận hành:** luôn ghi rõ *tham số nào, phạm vi nào, engine version nào, thời điểm có hiệu lực nào, cách xác minh nào*.
+**Operational rule:** always record *which parameter, which scope, which engine version, which effective time, and which verification method*.
 
-## 3. Parameter group trong ngữ cảnh Alibaba Cloud RDS
+## 3. Parameter groups in the context of Alibaba Cloud RDS
 
-Trong một số hệ sinh thái cloud, “parameter group” là bộ tham số gắn với DB instance. Trên Alibaba Cloud RDS, tài liệu và Console có thể dùng khái niệm **parameter configuration/settings** và **parameter template** (mẫu tham số); tên thao tác và khả năng áp mẫu thay đổi theo engine/version.
+In some cloud ecosystems, a “parameter group” is a set of parameters attached to a DB instance. On Alibaba Cloud RDS, the documentation and Console may use the concepts **parameter configuration/settings** and **parameter template**; action names and template application capabilities vary by engine/version.
 
-Không giả định Alibaba Cloud RDS cung cấp một đối tượng có toàn bộ hành vi giống “DB parameter group” của cloud provider khác. Cần phân biệt:
+Do not assume Alibaba Cloud RDS provides an object with identical behavior to a “DB parameter group” from another cloud provider. Distinguish:
 
-- **Default parameters:** giá trị mặc định do phiên bản engine/edition xác định.
-- **Current/modified parameters:** giá trị đã đặt cho instance.
-- **Parameter template** khi được hỗ trợ: nhóm thiết lập có thể dùng để tiêu chuẩn hóa nhiều instance theo cách thức mà dịch vụ cho phép.
-- **Pending effective changes:** cấu hình đã lưu nhưng chưa thực sự có hiệu lực, có thể cần restart hoặc maintenance event.
-- **Runtime variables:** giá trị engine trả về qua SQL, có thể khác kỳ vọng nếu session override hoặc chưa áp dụng.
+- **Default parameters:** default values determined by the engine version/edition.
+- **Current/modified parameters:** values currently set for the instance.
+- **Parameter template** when supported: a group of settings that can be used to standardize multiple instances in the manner allowed by the service.
+- **Pending effective changes:** saved configuration that has not yet taken effect, potentially requiring a restart or maintenance event.
+- **Runtime variables:** values returned by the engine via SQL, which may differ from expectations if overridden at the session level or not yet applied.
 
-### 3.1. Ví dụ danh mục tham số MySQL
+### 3.1. Example list of MySQL parameters
 
-| Tham số/nhóm | Vai trò | Rủi ro khi thay |
+| Parameter/Group | Role | Risk when changed |
 | --- | --- | --- |
-| `character_set_server` | Charset mặc định engine cho đối tượng mới trong phạm vi được áp dụng | Không tự chuyển dữ liệu cũ; có thể lệch schema |
-| `collation_server` | Collation mặc định cấp server | So sánh/DDL có thể khác giữa object và connection |
-| `time_zone` | Time zone của server/session theo cách engine áp dụng | Hiển thị/ghi `TIMESTAMP` và hàm ngày giờ |
-| `sql_mode` | Quy tắc chấp nhận và chuyển đổi dữ liệu SQL | Insert lỗi mới hoặc dữ liệu cũ không còn hợp lệ |
-| `max_connections` | Số connection tối đa, theo hạn mức engine | Tăng connections chưa chắc tăng throughput |
-| `wait_timeout` | Timeout idle session | HikariCP connections bị đóng nếu không cấu hình phù hợp |
-| `max_allowed_packet` | Kích thước packet được hỗ trợ | Upload BLOB/SQL lớn lỗi; tăng quá mức có tác động memory |
-| `innodb_*` | Bộ đệm, flushing, logging, durability... | Tác động performance/durability, không nên sửa thiếu căn cứ |
+| `character_set_server` | Default engine charset for new objects within the applicable scope | Does not automatically convert old data; can cause schema mismatch |
+| `collation_server` | Server-level default collation | Comparisons/DDL may differ between objects and connections |
+| `time_zone` | Server/session time zone per engine application rules | Display/writes of `TIMESTAMP` and date-time functions |
+| `sql_mode` | Rules for SQL data acceptance and conversion | New insert errors or existing data no longer valid |
+| `max_connections` | Maximum number of connections, subject to engine limits | Increasing connections does not guarantee higher throughput |
+| `wait_timeout` | Idle session timeout | HikariCP connections get closed if not configured appropriately |
+| `max_allowed_packet` | Supported packet size | Large BLOB/SQL uploads fail; setting too high affects memory |
+| `innodb_*` | Buffer pools, flushing, logging, durability, etc. | Affects performance/durability; should not be modified without evidence |
 
-Danh sách là **ví dụ các biến của MySQL**, không cam kết mọi biến có thể chỉnh trong Alibaba Cloud RDS hoặc cùng cơ chế hiệu lực. Một số giá trị bị khóa/giới hạn bởi engine version, instance specification và nền tảng quản lý.
+This list is an **example of MySQL variables**, not a guarantee that every variable can be edited in Alibaba Cloud RDS or has the same effective mechanism. Some values are locked/restricted by engine version, instance specification, and the management platform.
 
-### 3.2. Dynamic, static và cơ chế apply
+### 3.2. Dynamic, static, and apply mechanisms
 
-Khái niệm vận hành:
+Operational concepts:
 
-- **Dynamic:** tham số có thể áp dụng trong lúc engine đang chạy nếu dịch vụ và engine cho phép; có thể chỉ ảnh hưởng new sessions.
-- **Static/restart-required:** cần restart engine/instance hoặc maintenance operation mới có hiệu lực.
-- **Read-only/managed:** người dùng không được phép đổi trên managed instance.
-- **Session-settable:** có thể `SET SESSION` với đủ quyền hoặc theo thiết kế, dù global parameter không sửa được.
+- **Dynamic:** a parameter that can be applied while the engine is running if permitted by the service and engine; it may only affect new sessions.
+- **Static/restart-required:** requires an engine/instance restart or maintenance operation to take effect.
+- **Read-only/managed:** users are not allowed to modify it on a managed instance.
+- **Session-settable:** can be set with `SET SESSION` given sufficient privileges or by design, even if the global parameter cannot be changed.
 
-**Không suy cơ chế apply chỉ từ tên tham số.** Xem Alibaba Cloud RDS Console/OpenAPI cho *effective time*, *restart requirement*, *parameter range* và *engine version*. Lên maintenance window nếu thay đổi có nguy cơ reset connections hoặc gây failover.
+**Do not infer the apply mechanism solely from the parameter name.** Check the Alibaba Cloud RDS Console/OpenAPI for *effective time*, *restart requirement*, *parameter range*, and *engine version*. Schedule a maintenance window if the change risks resetting connections or triggering failover.
 
-### 3.3. Parameter template và cấu hình chuẩn
+### 3.3. Parameter templates and standard configuration
 
-Một thiết kế quản trị có thể duy trì:
+A governance design can maintain:
 
 ```text
 rds-mysql-prod-baseline/
@@ -110,13 +110,13 @@ rds-mysql-prod-baseline/
   owner: database-platform
 ```
 
-Đây là **mẫu tài liệu nội bộ**, không phải cú pháp parameter template API. Nếu dịch vụ có khả năng tạo/apply templates, chuyển các mục hợp lệ vào tính năng thực tế. Không đưa một template vào hai engine major version nếu có tham số hoặc giá trị không tương thích.
+This is an **internal documentation template**, not parameter template API syntax. If the service supports creating/applying templates, transfer valid entries into the actual feature. Do not apply a single template across two major engine versions if any parameter or value is incompatible.
 
-## 4. Quy tắc ưu tiên: default server, session và schema
+## 4. Precedence rules: server defaults, session, and schema
 
-### 4.1. Kế thừa charset/collation của object MySQL
+### 4.1. Charset/collation inheritance for MySQL objects
 
-Khái niệm kế thừa thường gặp:
+Common inheritance hierarchy:
 
 ```text
 Server defaults
@@ -125,76 +125,76 @@ Server defaults
                 └── column VARCHAR/TEXT ... [CHARACTER SET ... COLLATE ...]
 ```
 
-Một cột có khai báo charset/collation riêng có thể khác defaults của table. Khi tạo database/table mới mà không khai báo, engine dùng giá trị mặc định phù hợp. **Sau khi object tồn tại, thay default của cấp cha không tự động convert dữ liệu/cột cũ.**
+A column with an explicit charset/collation declaration can differ from the table defaults. When creating a new database/table without an explicit declaration, the engine uses the appropriate default value. **Once an object exists, changing the parent level's default does not automatically convert old data/columns.**
 
-Đặc biệt, MySQL có logic chọn default collation cho charset theo version, nên không đoán table collation chỉ từ cấu hình global.
+In particular, MySQL has version-specific logic for choosing the default collation for a charset, so do not guess a table's collation solely from global settings.
 
-### 4.2. Session variables trong connection pool
+### 4.2. Session variables in a connection pool
 
-JDBC connection `A` có thể được tạo trước khi người vận hành đổi global time zone. Connection `B` tạo sau khi đổi. Kết quả `@@session.time_zone` có thể khác. Với pool như HikariCP:
+JDBC connection `A` may have been created before the operator changed the global time zone. Connection `B` is created after the change. Their `@@session.time_zone` values may differ. With a pool like HikariCP:
 
-- Xác định driver handshake và init SQL nếu dùng.
-- Không `SET time_zone` tùy tiện trong một request rồi trả connection về pool mà không reset.
-- Đọc runtime session từ **connection thực đang được dùng**.
-- Khi cần bảo đảm chính sách đồng nhất, lên kế hoạch quay vòng/recreate connections sau thay đổi phù hợp.
-- Kiểm tra transaction boundaries, reconnect behavior, HA failover và connection initialization.
+- Verify driver handshake and init SQL if used.
+- Do not arbitrarily execute `SET time_zone` during a single request and return the connection to the pool without resetting it.
+- Read runtime session state from the **actual connection in use**.
+- When a uniform policy must be enforced, plan to recycle/recreate connections after compatible changes.
+- Verify transaction boundaries, reconnect behavior, HA failover, and connection initialization.
 
-### 4.3. Tham số nào có tác động tới dữ liệu hiện có?
+### 4.3. Which parameters affect existing data?
 
-| Thay đổi | Dữ liệu cũ tự được chuyển? | Công việc cần xem |
+| Change | Is old data converted automatically? | Work to review |
 | --- | --- | --- |
-| `character_set_server` | Thường không | Schema/table/column hiện hữu, client encoding |
-| `collation_server` | Thường không | Collation từng column, index/uniqueness |
-| Default của database | Không tự sửa cột đang tồn tại | DDL cho table/column nếu muốn chuẩn hóa |
-| `@@session.time_zone` | Không rewrite instant đã lưu | Hiển thị và diễn giải insert/read timestamp |
-| `sql_mode` | Không sửa giá trị cũ | DML/DDL bắt đầu bị reject hoặc chuyển đổi khác |
-| `wait_timeout` | Không “fix” pool code | MaxLifetime, idle timeout, reconnect |
-| Collation column qua `ALTER` | Có thể rebuild/đổi phép so sánh/index | Duplicate keys, locks, cost và rollback |
+| `character_set_server` | Usually no | Existing schemas/tables/columns, client encoding |
+| `collation_server` | Usually no | Per-column collation, indexes/uniqueness |
+| Database default | Does not automatically alter existing columns | DDL for tables/columns if standardization is desired |
+| `@@session.time_zone` | Does not rewrite stored instants | Display and interpretation when inserting/reading timestamps |
+| `sql_mode` | Does not modify old values | DML/DDL may start being rejected or converted differently |
+| `wait_timeout` | Does not “fix” pool code | MaxLifetime, idle timeout, reconnect |
+| Column collation via `ALTER` | May rebuild/change comparison/indexes | Duplicate keys, locks, cost, and rollback |
 
-## 5. Quy trình thay đổi parameter an toàn trên RDS
+## 5. Safe parameter change workflow on RDS
 
-Một thay đổi nhỏ vẫn có thể ảnh hưởng toàn bộ workload Spring Boot.
+Even a small change can affect an entire Spring Boot workload.
 
-1. **Inventory:** ghi engine, major/minor version, Region, HA topology, read replicas và trạng thái backup.
-2. **Baseline:** chụp giá trị parameter/template hiện tại, runtime `SHOW VARIABLES`, session JDBC, CPU/IOPS/latency/connections.
-3. **Impact review:** xác định tham số dynamic/static, cần restart không, đối tượng nào bị ảnh hưởng, giá trị hợp lệ.
-4. **Risk assessment:** kết nối đang hoạt động, transaction dài, background jobs, replication delay và maintenance window.
-5. **Staging test:** clone/sandbox tương đương, lưu ý dữ liệu test không dùng PII thật khi chưa được phép.
-6. **Backup/restore:** xác minh backup và phương án phục hồi, không chỉ thấy snapshot “thành công”.
-7. **Approval:** người sở hữu dữ liệu, DBA/SRE và ứng dụng xác nhận thay đổi.
-8. **Apply có kiểm soát:** qua Console/API/IaC/parameter template được hỗ trợ.
-9. **Verify:** kiểm tra cả trạng thái RDS và runtime queries ở new/existing sessions.
-10. **Observe:** 5xx, pool timeouts, slow SQL, replication, lock waits, data correctness, clock behavior.
-11. **Rollback:** nếu cấu hình có thể đảo ngược thì trả về baseline và kiểm tra; nếu DDL chuyển đổi dữ liệu, rollback có thể cần restore/migration ngược có thiết kế.
-12. **Audit:** lưu ticket, thời điểm UTC, người duyệt, giá trị trước/sau và bằng chứng test.
+1. **Inventory:** record the engine, major/minor version, Region, HA topology, read replicas, and backup status.
+2. **Baseline:** capture current parameter/template values, runtime `SHOW VARIABLES`, JDBC session state, and CPU/IOPS/latency/connections.
+3. **Impact review:** identify whether parameters are dynamic/static, require a restart, which objects are affected, and valid value ranges.
+4. **Risk assessment:** active connections, long-running transactions, background jobs, replication delay, and maintenance windows.
+5. **Staging test:** equivalent clone/sandbox; ensure test data does not use real PII without authorization.
+6. **Backup/restore:** verify backups and recovery procedures, not just seeing a snapshot marked “succeeded”.
+7. **Approval:** data owner, DBA/SRE, and application teams confirm the change.
+8. **Controlled apply:** via supported Console/API/IaC/parameter templates.
+9. **Verify:** check both RDS status and runtime queries across new and existing sessions.
+10. **Observe:** 5xx errors, pool timeouts, slow SQL, replication, lock waits, data correctness, and clock behavior.
+11. **Rollback:** if the configuration is reversible, revert to the baseline and verify; if data-converting DDL was run, rollback may require a restore or designed reverse migration.
+12. **Audit:** store the ticket, UTC timestamp, approver, before/after values, and test evidence.
 
-Không đồng thời thay engine version, instance type, charset, collation, timezone và JDBC driver trong một release nếu có thể tách: khi có sự cố, rất khó xác định nguyên nhân.
+Do not change engine version, instance type, charset, collation, timezone, and JDBC driver simultaneously in a single release if they can be separated; when an incident occurs, pinpointing the root cause becomes very difficult.
 
-## 6. Charset là gì, khác collation ra sao?
+## 6. What is a charset, and how does it differ from a collation?
 
-**Character set (charset)** quyết định tập ký tự và cách biểu diễn bằng byte. **Collation** quy định cách hệ quản trị **so sánh và sắp xếp** các chuỗi thuộc charset đó.
+A **character set (charset)** determines the repertoire of characters and how they are represented as bytes. A **collation** specifies how the database system **compares and sorts** strings belonging to that charset.
 
-Ví dụ:
+For example:
 
-- `utf8mb4` cho phép biểu diễn Unicode (bao gồm ký tự ngoài BMP như emoji) trong MySQL.
-- Collation `utf8mb4_0900_ai_ci` (MySQL 8.0 hỗ trợ) sử dụng quy tắc so sánh không phân biệt dấu và không phân biệt hoa/thường theo semantics của nó.
-- Collation kiểu `utf8mb4_bin` so sánh theo quy tắc nhị phân của collation đó; muốn so sánh **byte tuyệt đối** cần đánh giá kiểu binary/VARBINARY/BINARY hoặc hàm phù hợp, không đồng nhất mọi collation `_bin` với so sánh byte trực tiếp.
+- `utf8mb4` allows representing Unicode (including characters outside the BMP such as emoji) in MySQL.
+- The `utf8mb4_0900_ai_ci` collation (supported in MySQL 8.0) uses accent-insensitive and case-insensitive comparison rules according to its semantics.
+- A collation such as `utf8mb4_bin` compares according to the binary rules of that collation; if you need **strict byte-for-byte** comparison, evaluate `BINARY`/`VARBINARY` types or appropriate functions instead of equating every `_bin` collation with direct byte comparison.
 
-| Thành phần | Quyết định | Ví dụ ảnh hưởng |
+| Component | Determines | Impact example |
 | --- | --- | --- |
-| Charset | Lưu được ký tự nào/cách encode | `😊` không lưu được trong một số charset cũ |
-| Collation | Hai chuỗi có được coi bằng nhau, xếp thứ tự thế nào | `Hoa` và `Hòa` có thể bằng nhau ở collation accent-insensitive |
-| Normalization | Dạng code points của Unicode | `é` composed và decomposed có thể khác byte |
-| Application validation | Quy tắc username, locale, business identifiers | Email/username uniqueness, tìm kiếm không dấu |
-| Binary comparison | Byte string có trùng tuyệt đối không | Hash/token/opaque identifier |
+| Charset | Which characters can be stored / how they are encoded | `😊` cannot be stored in some legacy charsets |
+| Collation | Whether two strings are considered equal and how they sort | `Hoa` and `Hòa` may be equal in an accent-insensitive collation |
+| Normalization | Unicode code point form | Composed and decomposed `é` can have different bytes |
+| Application validation | Username rules, locale, business identifiers | Email/username uniqueness, accent-insensitive search |
+| Binary comparison | Whether byte strings match identically | Hashes/tokens/opaque identifiers |
 
-**Đừng nhầm collation và full-text search.** Collation điều khiển so sánh/sắp xếp SQL trong nhiều biểu thức, không tự cung cấp stemming, Vietnamese tokenization hoặc một search engine đầy đủ.
+**Do not confuse collation with full-text search.** Collation governs SQL comparisons/sorting in many expressions; it does not natively provide stemming, Vietnamese tokenization, or a full search engine.
 
-## 7. Vì sao MySQL thường chọn `utf8mb4`?
+## 7. Why does MySQL typically choose `utf8mb4`?
 
-### 7.1. `utf8` trong MySQL không phải lúc nào cũng là UTF-8 đầy đủ
+### 7.1. `utf8` in MySQL is not always full UTF-8
 
-Ở các phiên bản MySQL liên quan, tên `utf8` lịch sử thường là alias của `utf8mb3` (biểu diễn tối đa 3 byte cho một ký tự Unicode), không thể chứa các ký tự 4 byte như nhiều emoji. Để bảo đảm Unicode đầy đủ, ưu tiên khai báo rõ **`utf8mb4`** trong MySQL khi version và workload tương thích.
+In relevant MySQL versions, the historical name `utf8` is often an alias for `utf8mb3` (representing at most 3 bytes per Unicode character), which cannot store 4-byte characters such as many emoji. To ensure full Unicode support, prefer explicitly declaring **`utf8mb4`** in MySQL when the version and workload are compatible.
 
 ```text
 Data examples:
@@ -203,31 +203,31 @@ Data examples:
   Mixed:      "Sản phẩm số 2 — 新品"
 ```
 
-**Lưu ý:** chỉ nói charset server đúng là chưa đủ. Cần kiểm tra charset column, table, connection/session, driver, API input/output, log và các hệ thống downstream.
+**Note:** saying only the server charset is correct is not enough. You must inspect column, table, connection/session, and driver charsets, API input/output, logs, and downstream systems.
 
-### 7.2. Đơn vị ký tự và byte
+### 7.2. Character units and byte units
 
 ```sql
--- MySQL; chạy trên database lab được phê duyệt
+-- MySQL; run on an approved lab database
 SELECT
   CHAR_LENGTH(_utf8mb4'Chào 😊') AS character_count,
   LENGTH(_utf8mb4'Chào 😊')      AS byte_count;
 ```
 
-`CHAR_LENGTH` đếm ký tự theo semantics chuỗi MySQL; `LENGTH` đếm số byte. Một emoji có thể là nhiều code points tùy sequence/combining marks; không giả định một grapheme hiển thị luôn tương đương một ký tự SQL hoặc một ký tự Java.
+`CHAR_LENGTH` counts characters according to MySQL string semantics; `LENGTH` counts bytes. A single emoji can consist of multiple code points depending on sequences/combining marks; do not assume one visual grapheme always equals one SQL character or one Java character.
 
-### 7.3. Lưu ý về VARCHAR và index
+### 7.3. Notes on VARCHAR and indexes
 
-`VARCHAR(255)` thường giới hạn theo số ký tự, nhưng bộ nhớ/index có thể bị chi phối bởi số byte thực. Với `utf8mb4`, một ký tự có thể chiếm đến 4 byte; quy tắc giới hạn index key phụ thuộc InnoDB row format/engine version. Khi đổi charset:
+`VARCHAR(255)` usually limits by character count, but memory/index limits may be governed by actual byte count. With `utf8mb4`, a character can occupy up to 4 bytes; index key limit rules depend on the InnoDB row format/engine version. When changing charsets:
 
-- Kiểm tra index key length và quy tắc prefix index.
-- Kiểm tra tổng row size, varchar/text columns và generated indexes.
-- Không tự rút username xuống 191 ký tự chỉ vì kinh nghiệm MySQL quá cũ; đánh giá đúng engine/version và schema hiện tại.
-- Với tên người Việt, kiểm thử dấu, ký tự kết hợp, emoji và sorting thực tế.
+- Check index key lengths and prefix index rules.
+- Check total row size, varchar/text columns, and generated indexes.
+- Do not blindly shorten usernames to 191 characters just because of outdated MySQL habits; evaluate the actual current engine/version and schema.
+- For Vietnamese names, test diacritics, combining characters, emoji, and actual sorting.
 
-## 8. Bộ lệnh chẩn đoán charset/collation MySQL
+## 8. Diagnostic command set for MySQL charset/collation
 
-**Chỉ đọc metadata**, không sửa global parameter:
+**Read metadata only**, without modifying global parameters:
 
 ```sql
 SELECT VERSION() AS mysql_version;
@@ -254,9 +254,9 @@ SHOW CREATE TABLE customers;
 SHOW FULL COLUMNS FROM customers;
 ```
 
-Bảng `customers` chỉ tồn tại nếu bạn tạo trong lab hoặc có quyền xem schema đó; thay bằng tên table thực tế được phép. Không đăng nhập production bằng admin chỉ để chạy truy vấn kiểm tra.
+The `customers` table only exists if you created it in the lab or have permission to inspect that schema; substitute an actual authorized table name. Do not log into production as admin solely to run diagnostic queries.
 
-### 8.1. Liệt kê cột có collation
+### 8.1. Listing columns with collations
 
 ```sql
 SELECT
@@ -272,9 +272,9 @@ WHERE TABLE_SCHEMA = DATABASE()
 ORDER BY TABLE_NAME, ORDINAL_POSITION;
 ```
 
-Kết quả giúp tìm cột `latin1`, `utf8mb3` hoặc `utf8mb4` có collation khác baseline. Các cột numeric/datetime không có charset và collation nên sẽ không được liệt kê.
+The result helps identify `latin1`, `utf8mb3`, or `utf8mb4` columns whose collation differs from the baseline. Numeric/datetime columns have no charset or collation and therefore will not be listed.
 
-### 8.2. Kiểm tra connection
+### 8.2. Checking the connection
 
 ```sql
 SELECT
@@ -285,20 +285,20 @@ SELECT
   UTC_TIMESTAMP(6) AS now_utc;
 ```
 
-`@@global.time_zone` có thể trả `SYSTEM` hoặc một giá trị cấu hình; không nhầm nó với thời điểm UTC thực. `NOW()` theo session time zone, còn `UTC_TIMESTAMP()` trả thời gian UTC theo engine. Cần lưu timestamp truy vấn và danh tính connection khi điều tra.
+`@@global.time_zone` may return `SYSTEM` or a configured value; do not mistake it for the actual UTC instant. `NOW()` follows the session time zone, whereas `UTC_TIMESTAMP()` returns UTC time according to the engine. Record the query timestamp and connection identity during investigations.
 
-## 9. Chọn collation theo quy tắc nghiệp vụ
+## 9. Choosing a collation based on business rules
 
-Một số hậu tố thường gặp trong MySQL:
+Common suffixes in MySQL:
 
-- **`_ci`:** case-insensitive theo quy tắc collation.
-- **`_cs`:** case-sensitive theo quy tắc collation.
+- **`_ci`:** case-insensitive according to the collation rules.
+- **`_cs`:** case-sensitive according to the collation rules.
 - **`_ai`:** accent-insensitive.
 - **`_as`:** accent-sensitive.
-- **`_bin`:** binary-flavored collation theo semantics cụ thể của engine.
-- **`0900`:** nhóm collation MySQL 8.0 dựa trên phiên bản Unicode Collation Algorithm tương ứng, **không có sẵn trên MySQL 5.7**.
+- **`_bin`:** binary-flavored collation according to engine-specific semantics.
+- **`0900`:** a MySQL 8.0 collation family based on the corresponding Unicode Collation Algorithm version, **not available on MySQL 5.7**.
 
-Một ví dụ MySQL 8.0:
+A MySQL 8.0 example:
 
 ```sql
 SELECT
@@ -311,32 +311,32 @@ SELECT
       AS equal_ignore_accent;
 ```
 
-Đây là thử nghiệm semantics **chỉ cho phiên bản hỗ trợ collation**. Không copy `utf8mb4_0900_ai_ci` vào MySQL 5.7 hoặc một engine khác. Nếu doanh nghiệp cần tiếng Việt và nhiều ngôn ngữ, chọn collation sau khi thử đủ từ, chữ hoa, dấu, ký tự kết hợp và phiên bản database thực.
+This tests semantics **only on versions that support the collation**. Do not copy `utf8mb4_0900_ai_ci` into MySQL 5.7 or another engine. If the business requires Vietnamese and multiple languages, choose a collation after testing enough words, uppercase letters, diacritics, combining characters, and the actual database version.
 
-### 9.1. Cái bẫy “không phân biệt dấu” với tên riêng
+### 9.1. The “accent-insensitive” trap for proper names
 
-Một cột `display_name` dùng collation accent-insensitive có thể thuận tiện cho tìm kiếm gần đúng; nhưng một cột `username` dùng UNIQUE trên cùng collation có thể coi `Hoa`, `hoa`, `Hòa` là cùng giá trị.
+A `display_name` column using an accent-insensitive collation can be convenient for fuzzy searches; however, a `username` column with a UNIQUE constraint using the same collation could treat `Hoa`, `hoa`, and `Hòa` as identical values.
 
-Đây không chỉ là chuyện “sắp xếp đẹp”. **Collation có thể ảnh hưởng tính duy nhất và tính đúng đắn nghiệp vụ**. Tên hiển thị, mã định danh, username, email, SKU và token có thể cần quy tắc so sánh khác nhau.
+This is not just about “nice sorting”. **Collation can affect uniqueness and business correctness.** Display names, identifiers, usernames, emails, SKUs, and tokens may require different comparison rules.
 
-### 9.2. Đừng dùng collation DB để tự định nghĩa danh tính
+### 9.2. Do not rely on DB collation alone to define identity
 
-Một số quy tắc danh tính rất đặc thù:
+Some identity rules are highly specific:
 
-- Email có phần domain thường được chuẩn hóa khác local-part; không tự lower-case toàn bộ mọi địa chỉ và coi luôn hợp lệ.
-- Username có thể yêu cầu case-insensitive nhưng accent-sensitive.
-- Mã SKU/transaction external ID có thể cần exact match.
-- Tên người dùng để hiển thị có thể cần giữ nguyên Unicode và thứ tự sắp xếp theo locale của UI.
+- Emails have a domain part typically normalized differently from the local-part; do not automatically lowercase every address and assume it is always valid.
+- Usernames may require case-insensitive but accent-sensitive matching.
+- SKUs or external transaction IDs may require exact matching.
+- User display names may need to preserve original Unicode and sort according to UI locale.
 
-**Thiết kế tốt:** tách `display_value` gốc khỏi `normalized_key` do ứng dụng quản lý theo quy tắc được version hóa, nếu business identity cần cách normalize rõ ràng. Collation database vẫn cần thống nhất với UNIQUE/index được chọn.
+**Good design:** separate the original `display_value` from an application-managed `normalized_key` governed by versioned rules when business identity requires explicit normalization. Database collation must still align with the chosen UNIQUE constraints/indexes.
 
-## 10. Unique index và nguy cơ collision khi đổi collation
+## 10. Unique indexes and collision risk when changing collation
 
-Giả sử bảng cũ cho phép hai giá trị `Minh` và `minh` vì collation phân biệt hoa/thường. Khi chuyển sang collation không phân biệt hoa/thường, chúng có thể trở thành **duplicate key** nếu cột có UNIQUE.
+Suppose an old table allowed two values `Minh` and `minh` because of a case-sensitive collation. When switching to a case-insensitive collation, they can become a **duplicate key** if the column has a UNIQUE constraint.
 
-### 10.1. Dò va chạm trước migration
+### 10.1. Detecting collisions before migration
 
-Với MySQL 8.0, nếu cột `username` có charset tương thích và collation mục tiêu `utf8mb4_0900_ai_ci`:
+With MySQL 8.0, if the `username` column has a compatible charset and target collation `utf8mb4_0900_ai_ci`:
 
 ```sql
 SELECT
@@ -347,26 +347,26 @@ GROUP BY username COLLATE utf8mb4_0900_ai_ci
 HAVING COUNT(*) > 1;
 ```
 
-`users` là bảng minh họa. Truy vấn cần chạy trên bản sao/lab hoặc trong thời điểm được phép; với bảng lớn có thể tốn CPU và gây scan/sort. Cần kiểm tra cả trailing spaces, Unicode normalization, locale-specific characters và giá trị NULL theo business rule.
+`users` is an illustrative table. The query should be run on a replica/lab or during an authorized window; on large tables it can consume CPU and trigger scans/sorts. You must also check trailing spaces, Unicode normalization, locale-specific characters, and NULL values per business rules.
 
-### 10.2. Thứ tự thay đổi đúng
+### 10.2. The right order of changes
 
-1. Chốt collation mục tiêu và tính năng hỗ trợ theo engine.
-2. Kiểm tra duplicates theo semantics mục tiêu.
-3. Có quyết định nghiệp vụ cho các bản ghi trùng.
-4. Chuẩn hóa dữ liệu theo policy và ghi audit mapping ID.
-5. Backup và thử DDL trên clone/sandbox có dữ liệu tương đương.
-6. Đánh giá tác động tới indexes, query plan và API.
-7. Chỉ migrate khi không còn collision chưa xử lý.
-8. Chạy lại uniqueness/ordering tests sau thay đổi.
+1. Finalize the target collation and verify engine support.
+2. Check for duplicates under the target semantics.
+3. Make business decisions for duplicate records.
+4. Normalize data according to policy and record an audit ID mapping.
+5. Back up and test DDL on a clone/sandbox with comparable data.
+6. Assess impacts on indexes, query plans, and APIs.
+7. Migrate only when no unresolved collisions remain.
+8. Re-run uniqueness/ordering tests after the change.
 
-Không `ALTER TABLE` production để “xem có lỗi duplicate không”; lỗi sau nhiều giờ rebuild có thể gây locking, latency và tốn tài nguyên.
+Do not run `ALTER TABLE` in production just to “see if a duplicate error happens”; failing after hours of rebuilding can cause locking, latency, and wasted resources.
 
-## 11. Charset và collation ở cấp database/table/column
+## 11. Charset and collation at database/table/column levels
 
-Các ví dụ dưới đây dành cho **MySQL 8.0 lab** và cần quyền DDL thích hợp.
+The examples below are for a **MySQL 8.0 lab** and require appropriate DDL privileges.
 
-### 11.1. Tạo bảng mới với collation khai báo rõ
+### 11.1. Creating a new table with explicit collation
 
 ```sql
 CREATE TABLE lab_customers (
@@ -380,35 +380,35 @@ DEFAULT CHARACTER SET utf8mb4
 COLLATE utf8mb4_0900_ai_ci;
 ```
 
-Bảng sẽ dùng collation mục tiêu cho các cột text không override; điều này kéo theo UNIQUE behavior. Nếu username cần exact comparison, định nghĩa collation riêng cho cột hoặc thiết kế key riêng.
+The table will use the target collation for text columns that do not override it; this dictates UNIQUE behavior. If `username` requires exact comparison, define a separate collation for that column or design a separate key.
 
-### 11.2. Thay default của database
+### 11.2. Changing the database default
 
 ```sql
--- Ví dụ; thay <lab_database> bằng tên được phê duyệt.
+-- Example; replace <lab_database> with an approved name.
 ALTER DATABASE lab_db
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_0900_ai_ci;
 ```
 
-**Chú ý:** thay default database không convert tự động mọi table/column hiện có. Nó ảnh hưởng default khi tạo object mới theo luật engine. Cần kiểm tra `SHOW CREATE TABLE` và information_schema để biết các column cũ.
+**Attention:** changing the database default does not automatically convert all existing tables/columns. It affects defaults when creating new objects according to engine rules. Check `SHOW CREATE TABLE` and `information_schema` to inspect existing columns.
 
-### 11.3. Chuyển một table hiện có
+### 11.3. Converting an existing table
 
 ```sql
--- Chỉ là minh họa DDL. KHÔNG chạy trên production khi chưa có
--- backup, collision scan, kiểm thử locking/online DDL và rollback.
+-- DDL illustration only. DO NOT run in production without
+-- backup, collision scan, locking/online DDL testing, and rollback plan.
 ALTER TABLE lab_customers
   CONVERT TO CHARACTER SET utf8mb4
   COLLATE utf8mb4_0900_ai_ci;
 ```
 
-Một `CONVERT TO CHARACTER SET` có thể rebuild table/index, thay đổi kiểu cột trong một số điều kiện, làm phát sinh lock, IO, replication lag và thậm chí lỗi unique collision. Khả năng online/in-place/instant của DDL phụ thuộc engine/version/operation cụ thể; **không hứa zero-downtime chỉ vì dùng managed RDS**.
+A `CONVERT TO CHARACTER SET` statement can rebuild tables/indexes, alter column types under certain conditions, and cause locks, I/O spikes, replication lag, or even unique collision errors. Whether DDL can run online/in-place/instant depends on the specific engine/version/operation; **do not promise zero downtime merely because you use managed RDS**.
 
-### 11.4. Chọn collation ở cột cụ thể
+### 11.4. Choosing collation on a specific column
 
 ```sql
--- Ví dụ thiết kế cho bảng mới, không bắt buộc collation toàn bảng.
+-- Design example for a new table; does not enforce a single table-wide collation.
 CREATE TABLE lab_identifiers (
   id BIGINT PRIMARY KEY,
   display_name VARCHAR(200)
@@ -419,13 +419,13 @@ CREATE TABLE lab_identifiers (
 );
 ```
 
-`utf8mb4_0900_as_cs` cũng là collation MySQL 8.0, cần kiểm tra danh sách được hỗ trợ và semantics thực. Nếu external code là token yêu cầu **byte-exact**, dùng `VARBINARY`/quy tắc dữ liệu phù hợp, không mặc định accent/case sensitive là byte identity.
+`utf8mb4_0900_as_cs` is also a MySQL 8.0 collation; verify the supported list and actual semantics. If `external_code` is a token requiring **byte-exact** matching, use `VARBINARY` or an appropriate data convention rather than assuming accent/case sensitivity equals byte identity.
 
-## 12. Chẩn đoán lỗi mã hóa và mojibake
+## 12. Diagnosing encoding errors and mojibake
 
-Nếu UI hiển thị `Nguyá»…`, có thể dữ liệu UTF-8 bị decode nhầm thành encoding khác **trước khi ghi** hoặc **khi đọc**. Khi bytes đã bị biến đổi sai và ghi thành chuỗi mới, đổi `character_set_server=utf8mb4` sẽ không tự phục hồi tên gốc.
+If the UI displays `Nguyá»…`, UTF-8 data may have been misdecoded as another encoding **before writing** or **when reading**. Once bytes have been corrupted and written as a new string, changing `character_set_server=utf8mb4` will not automatically restore the original name.
 
-### 12.1. Những điểm có thể gây lỗi
+### 12.1. Points where errors can occur
 
 ```mermaid
 flowchart LR
@@ -439,9 +439,9 @@ flowchart LR
     JSON --> UI["UI rendering"]
 ```
 
-Bất kỳ điểm nào có thể gây sai nếu decode/encode không đúng, có middleware chuyển mã hoặc dữ liệu đã hỏng từ thời kỳ trước.
+Any point can introduce corruption if decoding/encoding is mismatched, if middleware transcodes text, or if data was already corrupted previously.
 
-### 12.2. Kiểm tra bytes mà không sửa dữ liệu
+### 12.2. Inspecting bytes without modifying data
 
 ```sql
 SELECT
@@ -454,30 +454,30 @@ FROM lab_customers
 WHERE id = 1;
 ```
 
-So sánh với chuỗi đầu vào chuẩn do Java/HTTP ghi nhận an toàn (không lộ PII ra log chung). HEX giúp điều tra representation nhưng không tự chỉ ra nơi gây hỏng; cần đối chiếu pipeline nhập và phiên bản dữ liệu.
+Compare against a known-good input string safely captured by Java/HTTP (without leaking PII into shared logs). `HEX` helps inspect the representation but does not pinpoint where corruption occurred; cross-check the ingestion pipeline and data versions.
 
-### 12.3. Không sửa mojibake bằng một phép CONVERT hàng loạt vô điều kiện
+### 12.3. Do not fix mojibake with an unconditional bulk CONVERT
 
-Có thể có dữ liệu hỏng một lần, hỏng hai lần, và dữ liệu đúng cùng tồn tại. Phương án:
+Single-corrupted, double-corrupted, and valid data can coexist in the same table. Approach:
 
-1. Phân loại nguồn và khoảng thời gian hỏng.
-2. Lấy sample và xác nhận byte origin hoặc bản backup.
-3. Xây công cụ migration idempotent chỉ trên hàng đủ điều kiện.
-4. Kiểm tra before/after, checksum và khả năng rollback.
-5. Cập nhật bug xử lý encoding tại nguồn rồi mới backfill.
+1. Classify the sources and time ranges of corruption.
+2. Sample rows and verify byte origin or backup copies.
+3. Build an idempotent migration tool targeting only eligible rows.
+4. Verify before/after state, checksums, and rollback capability.
+5. Fix the encoding bug at the source before running backfill.
 
-Không đổi column charset/collation chỉ để “chữa hiển thị” khi byte đã sai; rất dễ phá dữ liệu đang đúng.
+Do not change column charset/collation merely to “fix display” when stored bytes are already wrong; doing so can easily corrupt currently valid data.
 
-## 13. Session charset và JDBC driver
+## 13. Session charset and JDBC driver
 
-MySQL có các biến như:
+MySQL maintains variables such as:
 
-- `character_set_client`: cách server diễn giải bytes client gửi trong ngữ cảnh text protocol.
-- `character_set_connection` và `collation_connection`: xử lý một số biểu thức/string literals.
-- `character_set_results`: cách server trả kết quả text.
-- Server/database/table/column charset: quy tắc lưu và schema.
+- `character_set_client`: how the server interprets bytes sent by the client in text protocol contexts.
+- `character_set_connection` and `collation_connection`: handling of certain expressions/string literals.
+- `character_set_results`: how the server returns text results.
+- Server/database/table/column charset: storage and schema rules.
 
-Có thể xem:
+Inspect them with:
 
 ```sql
 SELECT
@@ -487,68 +487,68 @@ SELECT
   @@collation_connection;
 ```
 
-Với ứng dụng Java, sử dụng **MySQL Connector/J phiên bản được hỗ trợ**, cấu hình datasource/connection phù hợp và để driver đàm phán Unicode đúng. Không tự chèn `SET NAMES latin1` hoặc sửa session encoding một cách ngẫu nhiên sau khi driver đã kết nối.
+For Java applications, use a **supported MySQL Connector/J version**, configure the datasource/connection properly, and let the driver negotiate Unicode correctly. Do not manually inject `SET NAMES latin1` or arbitrarily alter session encoding after the driver has connected.
 
-### 13.1. Có nên thêm `characterEncoding=UTF-8` vào JDBC URL?
+### 13.1. Should `characterEncoding=UTF-8` be added to the JDBC URL?
 
-Một số cấu hình Connector/J theo phiên bản có hỗ trợ tham số charset/connection handling khác nhau. Không copy một URL từ Java 8/MySQL 5.7 sang Java 21/MySQL 8.0 mà không kiểm tra Connector/J docs. **Ưu tiên bảo đảm column là utf8mb4, driver hiện đại tương thích và integration tests chứa ký tự 4 byte.**
+Different Connector/J versions support different charset/connection handling parameters. Do not copy a URL from Java 8/MySQL 5.7 to Java 21/MySQL 8.0 without checking the Connector/J documentation. **Prioritize ensuring columns are `utf8mb4`, using a compatible modern driver, and running integration tests with 4-byte characters.**
 
-### 13.2. SQL literal và prepared statement
+### 13.2. SQL literals and prepared statements
 
-Luôn dùng prepared statements/bind parameters qua JDBC/JPA; vừa tránh SQL injection, vừa tránh lỗi escape/quoting của Unicode và timestamp. Tránh nối SQL string bằng dữ liệu người dùng.
+Always use prepared statements/bind parameters via JDBC/JPA; this prevents SQL injection and avoids Unicode and timestamp escaping/quoting bugs. Avoid concatenating SQL strings with user data.
 
-## 14. Múi giờ: ba loại dữ liệu không được nhầm
+## 14. Time zones: three data concepts not to confuse
 
-**Time zone** không chỉ là “cộng bảy giờ”. Có ít nhất ba loại khái niệm:
+**Time zone** is not merely “add seven hours”. There are at least three distinct concepts:
 
-1. **Instant:** một thời điểm tuyệt đối trên trục UTC, ví dụ `2026-11-29T02:00:00Z`.
-2. **Local date-time:** ngày và giờ theo lịch địa phương **chưa gắn zone/offset**, ví dụ `2026-11-29 09:00`.
-3. **Zoned date-time:** local date-time kèm IANA zone, ví dụ `2026-11-29 09:00 Asia/Ho_Chi_Minh`, từ đó xác định instant khi quy tắc zone đủ rõ.
+1. **Instant:** an absolute point on the UTC timeline, e.g. `2026-11-29T02:00:00Z`.
+2. **Local date-time:** calendar date and wall-clock time **without an attached zone/offset**, e.g. `2026-11-29 09:00`.
+3. **Zoned date-time:** local date-time paired with an IANA zone, e.g. `2026-11-29 09:00 Asia/Ho_Chi_Minh`, from which an instant is determined when zone rules are unambiguous.
 
-Thêm một loại đặc biệt: **LocalDate** cho ngày sinh, kỳ nghỉ, ngày giao dự kiến theo lịch, không nên tự biến thành instant lúc 00:00 UTC.
+Additionally, **LocalDate** represents birth dates, holidays, or scheduled calendar delivery dates, which should not arbitrarily be turned into an instant at 00:00 UTC.
 
-### 14.1. Ví dụ 09:00 tại Việt Nam
+### 14.1. Example of 09:00 in Vietnam
 
 ```text
 Local business wall time: 2026-11-29 09:00
 Zone:                     Asia/Ho_Chi_Minh
-Offset ở thời điểm đó:    +07:00
+Offset at that time:      +07:00
 
 Instant UTC:              2026-11-29T02:00:00Z
 ```
 
-Với thị trường có daylight saving time, offset có thể đổi giữa các ngày. Không lưu `UTC+7` làm thay thế IANA zone cho mọi quốc gia. Cũng không giả định một thời gian địa phương luôn chỉ xác định đúng một instant; ở ngày chuyển DST, một local time có thể không tồn tại hoặc xảy ra hai lần.
+In markets with daylight saving time (DST), offsets change across dates. Do not store `UTC+7` as a substitute for IANA zones globally. Also do not assume a local wall time always maps to exactly one instant; on DST transition days, a local time may not exist or may occur twice.
 
-### 14.2. Lưu gì theo nghiệp vụ?
+### 14.2. What should be stored by business use case?
 
-| Bài toán | Dữ liệu nên giữ | Kiểu Java ví dụ |
+| Use case | Data to retain | Example Java type |
 | --- | --- | --- |
-| Sự kiện “đã thanh toán lúc nào?” | Instant UTC | `Instant` |
-| Hết hạn token | Instant UTC | `Instant` |
-| Lịch cuộc họp lúc 09:00 Hà Nội | Local date-time + IANA zone | `LocalDateTime` + `ZoneId` |
-| Lặp hàng ngày 09:00 theo địa phương | Local time + zone + recurrence rule | `LocalTime` + `ZoneId` |
-| Ngày sinh | Local calendar date | `LocalDate` |
-| Báo cáo cuối tháng theo thị trường | Time range tính từ zone thị trường rồi chuyển UTC | `ZonedDateTime` → `Instant` |
+| Event “when was payment completed?” | UTC instant | `Instant` |
+| Token expiration | UTC instant | `Instant` |
+| Meeting scheduled at 09:00 Hanoi time | Local date-time + IANA zone | `LocalDateTime` + `ZoneId` |
+| Daily recurrence at 09:00 local time | Local time + zone + recurrence rule | `LocalTime` + `ZoneId` |
+| Date of birth | Local calendar date | `LocalDate` |
+| End-of-month market report | Time range computed in market zone then converted to UTC | `ZonedDateTime` → `Instant` |
 
-**Một số hóa đơn có “ngày lập” theo local calendar**, không phải chỉ timestamp; cần ghi rõ quy tắc nghiệp vụ.
+**Some invoices have an “issue date” defined as a local calendar date**, not merely a timestamp; document the business rule explicitly.
 
-## 15. MySQL `TIMESTAMP` và `DATETIME`
+## 15. MySQL `TIMESTAMP` and `DATETIME`
 
-Hai kiểu dễ gây nhầm:
+Two easily confused types:
 
-| Thuộc tính | MySQL `TIMESTAMP` | MySQL `DATETIME` |
+| Property | MySQL `TIMESTAMP` | MySQL `DATETIME` |
 | --- | --- | --- |
-| Cách xử lý time zone | MySQL chuyển đổi theo session time zone khi ghi/đọc | Lưu các thành phần ngày/giờ, không tự diễn giải zone |
-| Có lưu tên IANA zone? | Không | Không |
-| Phù hợp | Instant trong phạm vi biểu diễn khi mapping đúng | Local date-time hoặc UTC-by-convention |
-| Range | Bị giới hạn theo engine/version, truyền thống quanh 1970–2038 | Dải lịch lớn hơn trong MySQL |
-| Sai lầm thường gặp | Đọc từ session zone khác thấy giờ “đổi” | Tưởng cột tự gắn UTC khi chưa có convention |
+| Time zone handling | MySQL converts according to session time zone on write/read | Stores date/time components without interpreting a zone |
+| Stores IANA zone name? | No | No |
+| Best suited for | Instants within supported range when mapped properly | Local date-time or UTC-by-convention |
+| Range | Restricted by engine/version, traditionally around 1970–2038 | Wider calendar range in MySQL |
+| Common mistake | Reading from a different session zone and seeing the hour “shift” | Assuming the column enforces UTC without a convention |
 
-**Không coi `DATETIME` tự lưu UTC.** Nó lưu các thành phần thời gian được cung cấp; nếu app ở `Asia/Ho_Chi_Minh` ghi 09:00 mà hệ thống khác đọc là 09:00 UTC, kết quả lệch 7 giờ. Ngược lại, `TIMESTAMP` chuyển đổi dựa trên session time zone, nhưng driver/ORM có thể thêm quy tắc riêng khi mapping Java types.
+**Do not assume `DATETIME` automatically stores UTC.** It stores the supplied date-time components; if an app in `Asia/Ho_Chi_Minh` writes 09:00 and another system reads it as 09:00 UTC, the result is off by 7 hours. Conversely, `TIMESTAMP` converts based on the session time zone, though drivers/ORMs may apply their own rules when mapping Java types.
 
-### 15.1. Kiểm thử bằng hai session time zone
+### 15.1. Testing with two session time zones
 
-Ví dụ MySQL lab (một connection, thao tác có thứ tự):
+MySQL lab example (single connection, sequential steps):
 
 ```sql
 CREATE TABLE lab_time (
@@ -568,23 +568,23 @@ SET SESSION time_zone = '+07:00';
 
 SELECT id, ts_value, dt_value FROM lab_time;
 
--- Kết thúc lab nên đưa session về trạng thái ban đầu
--- hoặc đóng connection thay vì trả session đã sửa vào pool.
+-- At the end of the lab, restore the session to its initial state
+-- or close the connection instead of returning a modified session to the pool.
 ```
 
-Kỳ vọng: `ts_value` được hiển thị dưới session `+07:00` khoảng `09:00`, còn `dt_value` giữ `02:00`. Điều này minh họa **MySQL session conversion**, không tự chứng minh cách Spring/JDBC serialize ra JSON. Test tiếp qua driver thật.
+Expected behavior: under the `+07:00` session, `ts_value` displays around `09:00`, while `dt_value` remains `02:00`. This demonstrates **MySQL session conversion**, not the full Spring/JDBC-to-JSON serialization behavior. Test further through the actual driver.
 
-### 15.2. Giới hạn năm 2038
+### 15.2. The year 2038 limit
 
-Với MySQL `TIMESTAMP`, dải thời gian có giới hạn hơn `DATETIME` và truyền thống không phù hợp để lưu các mốc nghiệp vụ xa tương lai (chẳng hạn hết hạn hợp đồng năm 2050) trên nhiều phiên bản. Cần xem **giới hạn chính xác theo engine/version**, chọn `DATETIME(6)` hoặc kiểu phù hợp với quy ước UTC khi lưu instant xa hơn dải của `TIMESTAMP`.
+For MySQL `TIMESTAMP`, the supported time range is narrower than `DATETIME` and traditionally unsuitable for far-future business dates (such as contract expiration in 2050) across many versions. Check the **exact range for your engine/version**, and choose `DATETIME(6)` or another suitable type with a UTC convention when storing instants beyond `TIMESTAMP` limits.
 
-### 15.3. Độ chính xác fractional seconds
+### 15.3. Fractional second precision
 
-`TIMESTAMP(6)` và `DATETIME(6)` lưu phần microsecond theo MySQL. Java `Instant` có thể biểu diễn nanosecond; nếu lưu qua column chỉ đến microsecond, giá trị trả về có thể khác phần nanos. Test round-trip và không so sánh nanosecond tuyệt đối nếu database đã làm tròn/truncate theo driver/engine.
+`TIMESTAMP(6)` and `DATETIME(6)` store microseconds in MySQL. Java `Instant` can represent nanoseconds; if stored in a column supporting only microseconds, the returned value may differ in nanoseconds. Test round-trip behavior and avoid exact nanosecond assertions if the database rounds/truncates per driver/engine behavior.
 
 ## 16. RDS MySQL time zone: server, global, session
 
-Chạy:
+Run:
 
 ```sql
 SELECT
@@ -595,47 +595,47 @@ SELECT
   UTC_TIMESTAMP(6) AS now_utc;
 ```
 
-- `@@global.time_zone` là giá trị mặc định liên quan tới new sessions tùy cơ chế engine.
-- `@@session.time_zone` là giá trị của connection hiện tại.
-- `@@system_time_zone` phản ánh system time zone theo engine, không phải nhất thiết business time zone.
-- `NOW()` hiển thị theo session.
-- `UTC_TIMESTAMP()` sử dụng UTC.
+- `@@global.time_zone` is the default value applied to new sessions depending on engine mechanics.
+- `@@session.time_zone` is the value for the current connection.
+- `@@system_time_zone` reflects the engine's system time zone, not necessarily the business time zone.
+- `NOW()` reflects the session time zone.
+- `UTC_TIMESTAMP()` uses UTC.
 
-**Chính sách khuyến nghị cho nhiều hệ thống phân tán:** thống nhất dùng **UTC cho event instants** ở app, database connections, logs và API payload khi khả thi; chỉ đổi sang zone người dùng ở presentation/business layer. Đây là quy ước thiết kế, không có nghĩa mọi field ngày giờ đều phải là UTC instant (ví dụ ngày sinh/lịch lặp địa phương).
+**Recommended policy for distributed systems:** standardize on **UTC for event instants** across apps, database connections, logs, and API payloads wherever feasible; convert to user zones only in the presentation/business layer. This is a design convention and does not mean every date-time field must be a UTC instant (for example birth dates or local recurring schedules).
 
-### 16.1. Thiết lập session cho pool
+### 16.1. Configuring session time zone for a pool
 
-Ví dụ session SQL dành cho MySQL:
+Session SQL example for MySQL:
 
 ```sql
 SET SESSION time_zone = '+00:00';
 ```
 
-Có thể triển khai thông qua connection initialization của HikariCP khi phù hợp, nhưng phải kiểm tra driver, connection reuse/failover và quyền. Offset `+00:00` tránh phụ thuộc named time zone tables cho lệnh này; khi cần tính ngày giờ theo IANA zone (DST), thực hiện trong Java với `ZoneId` và phiên bản timezone database phù hợp.
+This can be applied via HikariCP connection initialization when appropriate, provided you verify driver behavior, connection reuse/failover, and privileges. Using the `+00:00` offset avoids depending on named time zone tables for this command; when computing date-times in an IANA zone (with DST), perform calculations in Java using `ZoneId` and an up-to-date timezone database.
 
-### 16.2. Không sửa session per request một cách ngẫu nhiên
+### 16.2. Do not arbitrarily change session time zone per request
 
-Giả sử request A đặt `+07:00` để chạy một query và trả connection cho pool. Request B có thể mượn cùng connection, tưởng nó đang UTC rồi lưu sai `TIMESTAMP`. Nếu cần xử lý timezone theo user:
+Suppose request A sets `+07:00` to execute a query and returns the connection to the pool. Request B may borrow the same connection, assume it is UTC, and store an incorrect `TIMESTAMP`. If per-user timezone handling is required:
 
-1. Giữ JDBC session ở UTC nhất quán.
-2. Truy vấn theo instant UTC.
-3. Chuyển zone trong Java khi tạo response/lịch.
-4. Nếu buộc thay session, phải đảm bảo reset qua cơ chế được kiểm chứng ngay cả khi exception; thiết kế này phức tạp hơn.
+1. Keep JDBC sessions consistently in UTC.
+2. Query using UTC instants.
+3. Convert zones in Java when building responses/schedules.
+4. If changing the session is unavoidable, guarantee a verified reset mechanism even on exceptions; this design is more complex.
 
-## 17. Java time API: chọn kiểu theo ý nghĩa
+## 17. Java time API: choosing types by meaning
 
-### 17.1. Các loại thường dùng
+### 17.1. Common types
 
-| Java type | Ý nghĩa | Không nên dùng thay |
+| Java type | Meaning | Do not use instead of |
 | --- | --- | --- |
-| `Instant` | Mốc UTC tuyệt đối | Ngày sinh/lịch địa phương chưa gắn zone |
-| `OffsetDateTime` | Local date-time kèm offset | Zone đầy đủ với quy tắc DST trong tương lai |
-| `ZonedDateTime` | Local date-time kèm `ZoneId` | Kiểu DB lưu zone nếu DB không lưu metadata |
-| `LocalDateTime` | Ngày giờ lịch chưa gắn zone | Instant nếu không có convention |
-| `LocalDate` | Ngày theo lịch | Timestamp của một event |
-| `LocalTime` | Giờ trong ngày | Thời điểm tuyệt đối |
+| `Instant` | Absolute UTC point in time | Birth date / local schedule without zone |
+| `OffsetDateTime` | Local date-time with offset | Full zone with future DST rules |
+| `ZonedDateTime` | Local date-time with `ZoneId` | DB column expecting zone storage if DB drops metadata |
+| `LocalDateTime` | Calendar date-time without zone | Instant without an explicit convention |
+| `LocalDate` | Calendar date | Timestamp of an event |
+| `LocalTime` | Time of day | Absolute point in time |
 
-### 17.2. Chuyển đổi ở presentation layer
+### 17.2. Converting in the presentation layer
 
 ```java
 import java.time.Instant;
@@ -650,11 +650,11 @@ public final class TimePresentation {
 }
 ```
 
-Nếu client ở New York, dùng `ZoneId.of("America/New_York")` và quy tắc DST của thời điểm cụ thể. Không hardcode `plusHours(7)` hoặc `minusHours(5)` cho mọi thị trường.
+If the client is in New York, use `ZoneId.of("America/New_York")` and DST rules for that specific instant. Do not hardcode `plusHours(7)` or `minusHours(5)` across markets.
 
-### 17.3. JSON API
+### 17.3. JSON APIs
 
-Ưu tiên truyền instant rõ offset/zone qua ISO 8601, ví dụ:
+Prefer transmitting instants with explicit offset/zone via ISO 8601, for example:
 
 ```json
 {
@@ -666,11 +666,11 @@ Nếu client ở New York, dùng `ZoneId.of("America/New_York")` và quy tắc D
 }
 ```
 
-Một chuỗi `2026-11-29T09:00:00` không có suffix offset/zone là **LocalDateTime**, không được client tự coi là UTC. Khi có business schedule, có thể lưu thêm zone ID; nếu chỉ lưu `+07:00` sẽ mất quy tắc DST cho các ngày khác.
+A string `2026-11-29T09:00:00` without an offset/zone suffix is a **LocalDateTime** and must not be assumed by clients to be UTC. For business schedules, store the zone ID alongside it; storing only `+07:00` loses DST rules for other dates.
 
-## 18. Spring Boot, Hibernate/JPA và Connector/J
+## 18. Spring Boot, Hibernate/JPA, and Connector/J
 
-### 18.1. Cấu hình tham khảo
+### 18.1. Reference configuration
 
 ```properties
 spring.datasource.url=¤{DB_JDBC_URL}
@@ -680,33 +680,33 @@ spring.datasource.password=¤{DB_PASSWORD}
 spring.datasource.hikari.maximum-pool-size=8
 spring.datasource.hikari.connection-timeout=3000
 
-# MySQL: đặt time_zone ở mỗi connection mới, nếu đường JDBC áp dụng được.
+# MySQL: set time_zone on each new connection if applicable over JDBC.
 spring.datasource.hikari.connection-init-sql=SET time_zone = '+00:00'
 
-# Chỉ dùng khi version Hibernate đang chạy hỗ trợ semantics mong muốn.
+# Use only when the running Hibernate version supports the intended semantics.
 spring.jpa.properties.hibernate.jdbc.time_zone=UTC
 
-# Để Flyway/Liquibase quản lý schema thay vì tự đổi trong runtime production.
+# Let Flyway/Liquibase manage the schema instead of auto-changing in production runtime.
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-**Không hiểu đây là cấu hình copy/paste production:** driver version, Hibernate version, database engine và cách mapping Java `Instant/OffsetDateTime` thay đổi. `hibernate.jdbc.time_zone` là một phần của câu chuyện JDBC temporal binding; nó **không thay thế** kiểm soát session time zone, domain type và round-trip tests. Nếu dùng PostgreSQL, không dùng MySQL-specific init SQL mà chưa điều chỉnh cú pháp/behavior.
+**Do not treat this as a copy-paste production configuration:** driver versions, Hibernate versions, database engines, and Java `Instant`/`OffsetDateTime` mapping behavior vary. `hibernate.jdbc.time_zone` is only part of JDBC temporal binding; it **does not replace** session time zone control, domain typing, and round-trip tests. When using PostgreSQL, do not use MySQL-specific init SQL without adjusting syntax/behavior.
 
 ### 18.2. JDBC driver time-zone settings
 
-MySQL Connector/J có những lựa chọn cấu hình time zone (ví dụ các property `connectionTimeZone`, `forceConnectionTimeZoneToSession`, `preserveInstants` ở các phiên bản tương ứng). Các tên và semantics cần đọc theo **Connector/J version đang sử dụng**. Không cộng nhiều property từ những blog khác nhau rồi tin mọi giá trị sẽ tương thích.
+MySQL Connector/J offers time zone configuration options (such as `connectionTimeZone`, `forceConnectionTimeZoneToSession`, `preserveInstants` in corresponding versions). Exact names and semantics must be verified against the **Connector/J version in use**. Do not combine properties copied from disparate blog posts assuming all combinations are compatible.
 
-Một quy trình xác minh:
+Verification procedure:
 
-1. Chốt chính xác Connector/J phiên bản.
-2. Chốt cột DB là `TIMESTAMP(6)` hay `DATETIME(6)`.
-3. Chốt Java type là `Instant` hay `LocalDateTime`.
-4. Kiểm tra `@@session.time_zone` qua đúng datasource/connection.
-5. Ghi một mốc có UTC rõ, đọc lại trên cùng connection và connection mới.
-6. Kiểm tra từ client MySQL khác với session `+07:00`.
-7. Sau failover/pool reconnect, chạy lại.
+1. Pin the exact Connector/J version.
+2. Decide whether the DB column is `TIMESTAMP(6)` or `DATETIME(6)`.
+3. Decide whether the Java type is `Instant` or `LocalDateTime`.
+4. Inspect `@@session.time_zone` through the actual datasource/connection.
+5. Write an instant with a known UTC value, then read it back on the same connection and a new connection.
+6. Verify from another MySQL client with a `+07:00` session.
+7. Re-run after failover/pool reconnect.
 
-### 18.3. Ví dụ Entity cho event instant
+### 18.3. Example Entity for an event instant
 
 ```java
 import jakarta.persistence.Column;
@@ -725,37 +725,37 @@ public class OrderEntity {
     @Column(name = "paid_at_utc")
     private Instant paidAtUtc;
 
-    // Getter/setter/constructors lược bỏ để tập trung vào mapping.
+    // Getters/setters/constructors omitted to focus on mapping.
 }
 ```
 
-Class minh họa JPA, **không phải migration DDL hoặc bảo đảm Hibernate mapping xuống một SQL type duy nhất**. Engine/dialect và Hibernate version có thể chọn JDBC type khác nhau. Production phải dùng migration schema rõ ràng và round-trip test trước khi quyết định column type.
+This is a JPA illustration class, **not migration DDL or a guarantee that Hibernate maps to a single fixed SQL type**. Engine/dialect and Hibernate versions may choose different JDBC types. Production must use explicit schema migrations and round-trip tests before finalizing column types.
 
-### 18.4. UTC không phải JVM default timezone
+### 18.4. UTC is not the JVM default timezone
 
-Trong Java:
+In Java:
 
 ```java
-Instant now = Instant.now(); // instant, độc lập với display zone
+Instant now = Instant.now(); // instant, independent of display zone
 ```
 
-Nhưng `LocalDateTime.now()` dựa vào system default zone của JVM. Một container ở UTC và một laptop ở `Asia/Ho_Chi_Minh` có thể tạo hai local values khác nhau cho cùng instant. Nếu muốn local schedule, phải chỉ định `Clock` và `ZoneId` rõ ràng.
+However, `LocalDateTime.now()` relies on the JVM's system default zone. A container running in UTC and a laptop in `Asia/Ho_Chi_Minh` will generate different local values for the same instant. If a local schedule is needed, specify `Clock` and `ZoneId` explicitly.
 
-## 19. Bài học từ PostgreSQL: không copy cấu hình MySQL
+## 19. Lessons from PostgreSQL: do not copy MySQL configuration
 
-**RDS for PostgreSQL** có cơ chế khác:
+**RDS for PostgreSQL** works differently:
 
-- PostgreSQL dùng **database encoding** (thường chọn UTF8) và collation/locale theo database/cột/biểu thức tùy khả năng.
-- Encoding của một database được xác định lúc tạo và không đơn giản đổi mọi dữ liệu bằng MySQL `ALTER DATABASE CHARACTER SET`.
-- Client có `client_encoding`.
-- `timestamp without time zone` lưu local date-time, không tự lưu zone.
-- `timestamp with time zone` (viết tắt `timestamptz`) biểu diễn instant, hiển thị theo session `TimeZone`; nó **không lưu nguyên tên IANA zone của input**.
-- PostgreSQL có cơ chế locale provider/collation, có thể liên quan ICU và version. Thay đổi collation version có thể cần xem xét rebuild indexes theo hướng dẫn engine.
+- PostgreSQL uses a **database encoding** (typically UTF8) and collations/locales at database/column/expression levels depending on supported capabilities.
+- A database's encoding is set at creation time and cannot simply convert all data via MySQL-style `ALTER DATABASE CHARACTER SET`.
+- Clients have `client_encoding`.
+- `timestamp without time zone` stores local date-time without storing a zone.
+- `timestamp with time zone` (abbreviated `timestamptz`) represents an instant displayed according to session `TimeZone`; it **does not preserve the input's original IANA zone name**.
+- PostgreSQL uses locale providers/collations, which may involve ICU and versions. Changing collation versions may require evaluating index rebuilds per engine guidance.
 
-### 19.1. SQL kiểm tra PostgreSQL
+### 19.1. PostgreSQL diagnostic SQL
 
 ```sql
--- PostgreSQL, không phải MySQL
+-- PostgreSQL, not MySQL
 SHOW server_encoding;
 SHOW client_encoding;
 SHOW TimeZone;
@@ -770,9 +770,9 @@ FROM pg_database
 WHERE datname = current_database();
 ```
 
-Một số câu truy vấn metadata phụ thuộc PostgreSQL version; chạy với quyền đọc phù hợp.
+Some metadata queries depend on the PostgreSQL version; run with appropriate read privileges.
 
-### 19.2. Kiểm thử timestamp trên PostgreSQL
+### 19.2. Testing timestamps on PostgreSQL
 
 ```sql
 -- PostgreSQL lab
@@ -793,26 +793,26 @@ SET TIME ZONE 'Asia/Ho_Chi_Minh';
 SELECT * FROM lab_pg_time;
 ```
 
-Kỳ vọng `instant_at` hiển thị theo zone `Asia/Ho_Chi_Minh`, còn `local_at` vẫn là `02:00`. Đừng dùng `timestamptz` rồi giả định nó lưu lại chuỗi timezone mà user nhập; nếu cần giữ IANA zone cho lịch kinh doanh, lưu thêm column `zone_id`.
+Expect `instant_at` to display in the `Asia/Ho_Chi_Minh` zone while `local_at` remains `02:00`. Do not use `timestamptz` assuming it retains the timezone string entered by the user; if you need the IANA zone for business schedules, store an additional `zone_id` column.
 
-### 19.3. Collation trong PostgreSQL
+### 19.3. Collation in PostgreSQL
 
-Có thể tồn tại khác biệt giữa database default collation, column collation, ICU provider và libc locale; không phải một map 1–1 với `utf8mb4_0900_ai_ci`. Một số collation hỗ trợ các đặc tính khác hoặc nondeterministic comparisons theo phiên bản. Khi migration giữa MySQL và PostgreSQL, phải test lại **ORDER BY, LIKE/ILIKE, UNIQUE, case folding, accent handling và index behavior** theo đúng DB engine.
+Differences can exist between database default collation, column collation, ICU providers, and libc locales; there is no 1-to-1 mapping to `utf8mb4_0900_ai_ci`. Some collations support different features or nondeterministic comparisons depending on version. When migrating between MySQL and PostgreSQL, re-test **ORDER BY, LIKE/ILIKE, UNIQUE, case folding, accent handling, and index behavior** against the target DB engine.
 
-## 20. Múi giờ khi phân tích, báo cáo và truy vấn theo ngày
+## 20. Time zones in analytics, reporting, and daily queries
 
-Giả sử người dùng hỏi: “Đơn hàng của ngày 29/11 theo giờ Việt Nam”.
+Suppose a user asks: “Orders on November 29 in Vietnam time”.
 
-Sai lầm phổ biến:
+Common mistake:
 
 ```sql
--- KHÔNG mặc định đúng nếu created_at_utc được lưu theo UTC
+-- NOT automatically accurate if created_at_utc is stored in UTC
 WHERE DATE(created_at_utc) = '2026-11-29'
 ```
 
-Câu trên chọn ngày theo các thành phần timestamp trong DB/session chứ không theo lịch `Asia/Ho_Chi_Minh` nếu không chuyển đổi. Nó còn có thể làm mất lợi thế index trên column do bọc hàm.
+This filters by the date components of the timestamp in the DB/session rather than the `Asia/Ho_Chi_Minh` calendar without conversion. Wrapping the column in a function can also defeat index usage.
 
-### 20.1. Tính khoảng UTC trong Java rồi query range
+### 20.1. Computing the UTC range in Java and querying by range
 
 ```java
 import java.time.Instant;
@@ -826,40 +826,40 @@ Instant start = businessDate.atStartOfDay(zone).toInstant();
 Instant end = businessDate.plusDays(1).atStartOfDay(zone).toInstant();
 ```
 
-Sau đó dùng query:
+Then execute the query:
 
 ```sql
--- Phần :startUtc và :endUtc do Java bind theo mapping đã kiểm chứng.
+-- :startUtc and :endUtc are bound by Java using verified mapping.
 SELECT id, created_at_utc
 FROM orders
 WHERE created_at_utc >= :startUtc
   AND created_at_utc <  :endUtc;
 ```
 
-Cách dùng **half-open interval** tránh lẫn milliseconds/microseconds và hoạt động tốt với index khi query planner dùng được. Ngày có DST có thể dài 23/25 giờ; tính start và end bằng `ZoneId` thay vì luôn cộng đúng 24 giờ.
+Using a **half-open interval** avoids millisecond/microsecond edge bugs and works well with indexes when the query planner can use them. A DST transition day can be 23 or 25 hours long; compute `start` and `end` via `ZoneId` rather than always adding 24 hours.
 
-### 20.2. Chọn zone cho báo cáo
+### 20.2. Choosing the reporting zone
 
-Cần định nghĩa “ngày” thuộc timezone nào: của user, tenant, cửa hàng, quốc gia, RDS server hay UTC. Ví dụ invoice date theo luật/contract có thể là local date của merchant. Quy tắc này là quyết định nghiệp vụ, không tự lấy `@@system_time_zone` làm chuẩn.
+You must define whose timezone “day” belongs to: the user, tenant, store, country, RDS server, or UTC. For instance, by law/contract an invoice date may be the merchant's local date. This rule is a business decision; do not arbitrarily rely on `@@system_time_zone`.
 
-## 21. Kế hoạch migration trên một hệ thống đang phục vụ thật
+## 21. Migration plan on a live production system
 
-Thay charset, collation hoặc temporal model có thể cần thay **dữ liệu và code cùng nhau**. Chỉ dùng parameter UI không đủ.
+Changing charset, collation, or temporal models may require updating **data and code together**. Clicking in the parameter UI alone is insufficient.
 
-### 21.1. Phase 0 — Khảo sát
+### 21.1. Phase 0 — Discovery
 
-- Liệt kê engine versions, tables, collations, indexes và unique constraints.
-- Đo row count/size và lưu lượng đọc/ghi.
-- Phân loại cột text/identity/search và cột temporal theo ý nghĩa.
-- Kiểm tra sample Unicode Việt, emoji, Unicode normalization và duplicate collision.
-- Xác định nguồn dữ liệu có mojibake/invalid dates.
-- Xem backup/PITR và mục tiêu RPO/RTO được cấu hình, không chỉ ước lượng.
-- Xem read replicas, downstream ETL/CDC/search và các stored procedures.
-- Thống kê câu SQL ảnh hưởng bởi collation hoặc `DATE()`.
+- Inventory engine versions, tables, collations, indexes, and unique constraints.
+- Measure row counts/sizes and read/write throughput.
+- Classify text/identity/search columns and temporal columns by semantic meaning.
+- Sample Vietnamese Unicode, emoji, Unicode normalization, and potential duplicate collisions.
+- Identify data sources containing mojibake or invalid dates.
+- Verify configured backup/PITR and RPO/RTO targets rather than guessing.
+- Check read replicas, downstream ETL/CDC/search pipelines, and stored procedures.
+- Catalog SQL queries affected by collation or `DATE()`.
 
-### 21.2. Phase 1 — Chốt đích
+### 21.2. Phase 1 — Target specification
 
-Ví dụ tiêu chuẩn:
+Example standard:
 
 ```text
 Database engine: approved RDS MySQL version
@@ -871,93 +871,93 @@ Connection session time_zone: +00:00
 Change control: reviewed, tested, rollback plan
 ```
 
-Không chọn một collation chung cho mọi cột mà không xét code/token/username/display_name. Cần ghi rõ semantics của từng cột business-critical.
+Do not pick a single collation for all columns without reviewing codes, tokens, usernames, and `display_name`. Document the exact semantics of each business-critical column.
 
-### 21.3. Phase 2 — Preflight và backup
+### 21.3. Phase 2 — Preflight and backup
 
-- Tạo restore point/backup hợp lệ.
-- Thử restore vào môi trường cô lập; xác nhận data và query có thể chạy.
-- Dò collisions theo collation đích và giải quyết có phê duyệt.
-- Chạy thử DDL trên instance/clone có dữ liệu đủ lớn để ước lượng lock/time/IO.
-- Xác định maintenance window nếu DDL không thể online an toàn.
-- Review replica lag/binlog/CDC consumer compatibility.
-- Đặt giới hạn dừng theo 5xx, p95, lock waits, CPU/IOPS, replication lag.
+- Create a valid restore point/backup.
+- Test restoring into an isolated environment; confirm data and queries work.
+- Scan for collisions under the target collation and resolve them with approval.
+- Dry-run DDL on a sufficiently large clone/instance to estimate lock time, duration, and I/O.
+- Define a maintenance window if DDL cannot safely execute online.
+- Review replica lag and binlog/CDC consumer compatibility.
+- Define abort thresholds based on 5xx errors, p95 latency, lock waits, CPU/IOPS, and replication lag.
 
-### 21.4. Phase 3 — App/schema rollout tương thích
+### 21.4. Phase 3 — Compatible app/schema rollout
 
-- Nếu cần thay temporal type, xem xét thêm cột mới thay vì đổi trực tiếp.
-- Viết cả cột cũ/mới có kiểm soát hoặc thực hiện backfill qua job idempotent.
-- Đọc theo cột mới khi dữ liệu đã đối chiếu đủ.
-- Test với code versions chạy đồng thời trong rolling/canary deployment.
-- Không đổi timezone kết nối cùng lúc với mass update timestamp khi chưa xác định dữ liệu lịch sử đã được diễn giải ra sao.
-- Sau khi ổn định, xóa cột cũ ở giai đoạn contract riêng.
+- If changing temporal types, consider adding a new column instead of modifying in place.
+- Perform controlled dual-writes to old/new columns or backfill via an idempotent job.
+- Switch reads to the new column once data reconciliation is verified.
+- Test with multiple code versions running concurrently during rolling/canary deployments.
+- Do not change connection timezones simultaneously with a mass timestamp update before confirming how historical data was interpreted.
+- After stabilization, drop the old column in a separate contract phase.
 
-### 21.5. Phase 4 — Cutover, quan sát, rollback
+### 21.5. Phase 4 — Cutover, observation, rollback
 
-- Chốt mốc UTC của thay đổi và parameter snapshot.
-- Verify schema metadata và session variables từ application instances.
-- So sánh dữ liệu checksum/sample và query uniqueness/order.
-- Theo dõi error, slow query, connection, locking, replica lag.
-- Rollback code/config trước nếu cần; rollback DDL/dữ liệu phải theo chiến lược riêng.
-- Không restore database cũ vô điều kiện nếu sẽ làm mất các transaction hợp lệ phát sinh sau cutover.
+- Record the UTC timestamp of the change and a parameter snapshot.
+- Verify schema metadata and session variables from application instances.
+- Compare data checksums/samples and uniqueness/ordering queries.
+- Monitor errors, slow queries, connections, locking, and replica lag.
+- Roll back code/config first if needed; DDL/data rollback must follow its own dedicated strategy.
+- Do not unconditionally restore an old database backup if doing so would discard valid transactions committed after cutover.
 
-## 22. Các chỉ số vận hành sau đổi charset/collation
+## 22. Operational metrics after changing charset/collation
 
-Tác động có thể không xuất hiện dưới dạng SQL exception ngay lập tức. Theo dõi:
+Impacts may not surface immediately as SQL exceptions. Monitor:
 
-| Nhóm | Tín hiệu | Vì sao |
+| Group | Signals | Why |
 | --- | --- | --- |
-| API | 4xx/5xx, validation errors, p95/p99 | Dữ liệu cũ và mới có thể bị diễn giải khác |
-| SQL | Slow query count, latency, rows examined | Collation/index/query plan thay đổi |
-| Locks | Metadata locks, row lock waits/deadlocks | DDL/rebuild và migration |
-| Compute | CPU, memory, buffer pool hit, IO | Conversion/index rebuild có thể nặng |
-| Connections | Active connections, pool timeout | Restart/apply parameter có thể cắt connections |
-| Replication | Replica lag, binlog/CDC errors | DDL hoặc data backfill phát sinh tải |
-| Data | Unicode failures, duplicate key, timestamp drift | Tính đúng đắn dữ liệu |
-| HA | Failover/reconnect behavior | Session time zone và driver config sau reconnect |
-| Billing | IOPS/storage/backup/instance-upsize | Migration có thể cần capacity tạm |
+| API | 4xx/5xx, validation errors, p95/p99 | Old and new data may be interpreted differently |
+| SQL | Slow query count, latency, rows examined | Collation/index/query plan changes |
+| Locks | Metadata locks, row lock waits/deadlocks | DDL/rebuilds and migrations |
+| Compute | CPU, memory, buffer pool hit rate, I/O | Conversions/index rebuilds can be heavy |
+| Connections | Active connections, pool timeouts | Parameter apply/restart may drop connections |
+| Replication | Replica lag, binlog/CDC errors | DDL or data backfills generate load |
+| Data | Unicode failures, duplicate keys, timestamp drift | Data correctness |
+| HA | Failover/reconnect behavior | Session time zone and driver config after reconnect |
+| Billing | IOPS/storage/backup/instance upsizing | Migrations may require temporary capacity |
 
-### 22.1. Query plan sau khi đổi collation
+### 22.1. Query plans after changing collation
 
-Nếu cột `VARCHAR` dùng collation khác với literal/parameter hoặc query áp phép chuyển collation/cast không phù hợp, optimizer có thể chọn plan kém hơn. So sánh `EXPLAIN` trước/sau cho truy vấn nghiệp vụ quan trọng. Không suy rằng chuyển từ accent-insensitive sang case-sensitive luôn tăng hoặc giảm hiệu năng; cần đo với index và data distribution thật.
+If a `VARCHAR` column uses a different collation than a literal/parameter, or a query triggers implicit collation conversions/casts, the optimizer may select an inferior plan. Compare `EXPLAIN` before and after for critical business queries. Do not assume switching from accent-insensitive to case-sensitive always improves or degrades performance; measure against actual indexes and data distribution.
 
-### 22.2. Tác động tới read replicas và failover
+### 22.2. Impact on read replicas and failover
 
-Mỗi reader/replica phải có behavior parameter tương thích với topology được RDS hỗ trợ; kiểm tra chính sách propagate settings, replication DDL và session init riêng. Nếu app dùng read/write splitting, cùng một câu SQL sắp xếp/filter có thể gây khác biệt nếu môi trường không đồng nhất. Failover tạo connections mới, vì vậy driver/session config phải được thử khi primary chuyển.
+Each reader/replica must have parameter behavior compatible with the RDS-supported topology; check setting propagation policies, DDL replication, and separate session initialization. If the app uses read/write splitting, identical SQL sorting/filtering queries can yield different results across heterogeneous environments. Failover establishes new connections, so driver/session settings must be tested across primary switches.
 
-## 23. Bảo mật, phân quyền và audit
+## 23. Security, access control, and auditing
 
-Dù chủ đề chính là charset/timezone, cách thay parameter có thể ảnh hưởng bảo mật:
+Although the focus is charset/timezone, parameter changes affect security:
 
-- Quyền thay RDS parameters, restart, clone/backup phải hạn chế theo vai trò.
-- Người phát triển thường chỉ cần quyền đọc diagnostic SQL trên staging, không cần admin RDS production.
-- Audit thay đổi qua cơ chế quản trị Alibaba Cloud phù hợp, lưu ticket và thời điểm UTC.
-- Không log full JDBC URL có password hoặc DB credentials.
-- Không đưa PII Unicode raw vào bug report/tracing chung; dùng dữ liệu giả/synthetic.
-- RDS truy cập private VPC, TLS và user SQL least privilege.
-- DDL/migration role nên tách runtime app user; app không cần `ALTER` production.
-- Trước khi xuất dump/restore để test collation, áp data masking và retention policy.
-- Nếu lưu lịch giao dịch, time zone và timestamp sai có thể tạo hậu quả pháp lý; cần traceable corrections thay vì sửa lặng lẽ.
+- Permissions to modify RDS parameters, restart, or clone/backup must be role-restricted.
+- Developers typically only need read-only diagnostic SQL access in staging, not production RDS admin privileges.
+- Audit changes through appropriate Alibaba Cloud governance mechanisms, recording tickets and UTC timestamps.
+- Never log full JDBC URLs containing passwords or DB credentials.
+- Never include raw Unicode PII in bug reports or shared traces; use synthetic data.
+- Access RDS via private VPC, TLS, and least-privilege SQL users.
+- Separate the DDL/migration role from the runtime app user; the app does not need `ALTER` in production.
+- Before exporting dumps/restores for collation testing, apply data masking and retention policies.
+- For transaction records, wrong time zones and timestamps can create legal/compliance consequences; maintain traceable corrections rather than silent edits.
 
-### 23.1. Chi phí không chỉ là parameter “miễn phí”
+### 23.1. Costs go beyond “free” parameter edits
 
-Đổi tham số bằng Console có thể không trực tiếp tạo một loại phí mới, nhưng quá trình migration/kiểm thử có thể tiêu thụ:
+Changing a parameter in the Console may not create a direct fee line item, but migration and testing can consume:
 
-- RDS compute/IOPS khi rebuild indexes.
-- Dung lượng/bản sao tables, temporary files, binlog và backups.
-- Thời gian chạy clone/staging instance.
-- Replica lag và nhu cầu tạm nâng spec.
-- Network/egress nếu xuất/import dữ liệu hoặc dùng ETL bên ngoài.
+- RDS compute/IOPS during index rebuilds.
+- Storage for duplicated tables, temporary files, binlogs, and backups.
+- Runtime costs for clone/staging instances.
+- Replica lag mitigation and temporary spec upgrades.
+- Network/egress if exporting/importing data or using external ETL.
 - Monitoring/log storage.
-- Độ gián đoạn kinh doanh nếu locking/incorrect results.
+- Business disruption from locking or incorrect results.
 
-Dự toán theo đúng pricing Region/instance type/edition hiện hành thay vì khẳng định một mức giá cố định.
+Estimate using current Region/instance type/edition pricing instead of assuming a flat fixed cost.
 
-## 24. Lab 1 — Lấy baseline parameter và schema
+## 24. Lab 1 — Capturing parameter and schema baselines
 
-**Điều kiện:** RDS MySQL lab được cấp quyền, hoặc MySQL 8.0 sandbox độc lập với dữ liệu giả. Không thực hiện thay đổi global parameter/DDL trên production. Nếu không có quyền truy cập RDS thật, có thể chạy SQL read-only trên môi trường MySQL sandbox tương thích nhưng phải ghi rõ khác biệt với Alibaba Cloud managed behavior.
+**Prerequisites:** an authorized RDS MySQL lab, or an independent MySQL 8.0 sandbox with synthetic data. Do not perform global parameter changes or DDL in production. If you lack access to a real RDS instance, you may run read-only SQL on a compatible MySQL sandbox, noting differences from Alibaba Cloud managed behavior.
 
-### 24.1. Ghi thông tin môi trường
+### 24.1. Recording environment metadata
 
 ```text
 Environment: staging-lab
@@ -970,7 +970,7 @@ Timezone policy: UTC for instants
 Collation policy: approved per business column
 ```
 
-### 24.2. Chạy các truy vấn đọc
+### 24.2. Running diagnostic read queries
 
 ```sql
 SELECT VERSION();
@@ -992,23 +992,23 @@ FROM information_schema.SCHEMATA
 WHERE SCHEMA_NAME = DATABASE();
 ```
 
-Kỳ vọng: người học chỉ ra **server/database/session** khác nhau ở đâu; không chép giá trị `SYSTEM` rồi kết luận mọi timestamp đang lưu “theo system time zone”.
+Expected outcome: learners identify where **server/database/session** differ, rather than copying `SYSTEM` and concluding all timestamps are stored “in the system time zone”.
 
-### 24.3. Kiểm tra RDS configuration
+### 24.3. Inspecting RDS configuration
 
-Trong Console/API theo quyền hợp lệ:
+In the Console/API under valid permissions:
 
-1. Xem cấu hình parameter/template hiện tại của RDS instance.
-2. Ghi những tham số có thể xem/sửa, effective value, default và restart requirement khi thông tin được hiển thị.
-3. Đối chiếu với `SHOW VARIABLES` trên connection thực.
-4. **Không sửa global parameter** trong lab nếu không có phạm vi phê duyệt và rollback.
-5. Đánh giá rủi ro nếu `character_set_server` đổi nhưng schema cũ vẫn là `latin1`.
+1. Inspect the RDS instance's current parameter configuration/template.
+2. Record viewable/editable parameters, effective values, defaults, and restart requirements when shown.
+3. Cross-check with `SHOW VARIABLES` on an actual connection.
+4. **Do not modify global parameters** in the lab without an approved scope and rollback plan.
+5. Assess the risk if `character_set_server` changes while legacy schemas remain `latin1`.
 
-## 25. Lab 2 — Unicode, collation và UNIQUE
+## 25. Lab 2 — Unicode, collation, and UNIQUE
 
-**Chỉ chạy trên database/table lab MySQL 8.0 cho phép DDL**; tránh dữ liệu thật.
+**Run only on a MySQL 8.0 lab database/table where DDL is allowed**; avoid real user data.
 
-### 25.1. Tạo bảng mẫu
+### 25.1. Creating a sample table
 
 ```sql
 CREATE TABLE lab_people (
@@ -1031,7 +1031,7 @@ SELECT
 FROM lab_people;
 ```
 
-### 25.2. Thử sự khác nhau về equality
+### 25.2. Testing equality differences
 
 ```sql
 SELECT
@@ -1042,29 +1042,29 @@ SELECT
     = _utf8mb4'Hòa' COLLATE utf8mb4_0900_ai_ci AS eq_accent;
 ```
 
-Sau đó thử insert `username='minh'`:
+Next, attempt inserting `username='minh'`:
 
 ```sql
--- Dự kiến bị UNIQUE từ chối dưới collation case-insensitive.
+-- Expected to be rejected by UNIQUE under a case-insensitive collation.
 INSERT INTO lab_people (id, display_name, username)
 VALUES (2, 'Người thử 2', 'minh');
 ```
 
-**Không coi lỗi unique là bug của database.** Nó biểu diễn semantics của collation đã chọn; quyết định business phải có chủ đích. Nếu lab engine không hỗ trợ `0900`, không thay tên collation ngẫu nhiên mà hãy chọn bản tương thích, ghi rõ sự khác biệt và kiểm tra kết quả lại.
+**Do not treat the unique error as a database bug.** It demonstrates the semantics of the chosen collation; business decisions must be intentional. If the lab engine does not support `0900`, do not substitute an arbitrary collation name; choose a compatible one, document the difference, and re-verify results.
 
-### 25.3. Kết quả cần ghi
+### 25.3. Expected observations to record
 
-| Test | Kết quả mong đợi |
+| Test | Expected result |
 | --- | --- |
-| Unicode Việt và emoji | Không bị `?`/mojibake |
-| `LENGTH` vs `CHAR_LENGTH` | Có thể khác nhau do đa byte |
-| Case-insensitive comparison | `Minh` và `minh` so sánh bằng nhau ở collation ví dụ |
-| Accent-insensitive comparison | `Hoa` và `Hòa` có thể bằng nhau ở collation ví dụ |
-| UNIQUE username | Từ chối giá trị khác chỉ bởi hoa/thường theo collation |
-| HEX | Cho phép đối chiếu byte lưu |
-| Metadata table/columns | Thể hiện utf8mb4 và collation đã tạo |
+| Vietnamese Unicode and emoji | No `?` or mojibake |
+| `LENGTH` vs `CHAR_LENGTH` | Can differ due to multi-byte encoding |
+| Case-insensitive comparison | `Minh` and `minh` compare equal under the example collation |
+| Accent-insensitive comparison | `Hoa` and `Hòa` can compare equal under the example collation |
+| UNIQUE username | Rejects values differing only by case under the collation |
+| HEX | Enables inspection of stored bytes |
+| Table/column metadata | Shows `utf8mb4` and the created collation |
 
-## 26. Lab 3 — Session time zone và Spring Boot round-trip
+## 26. Lab 3 — Session time zone and Spring Boot round-trip
 
 ### 26.1. MySQL lab
 
@@ -1092,160 +1092,160 @@ SELECT @@session.time_zone, occurred_ts, occurred_dt
 FROM lab_events;
 ```
 
-Kỳ vọng: phần hiển thị `TIMESTAMP` thay theo session offset, `DATETIME` không đổi. Đây là demo engine, **không phải toàn bộ hành vi JDBC driver**.
+Expected: displayed `TIMESTAMP` shifts with the session offset, while `DATETIME` stays unchanged. This is an engine demo, **not the complete JDBC driver behavior**.
 
 ### 26.2. Spring Boot integration test
 
-Tạo test lưu một `Instant.parse("2026-11-29T02:00:00Z")` rồi đọc lại sau khi kết nối MySQL bằng datasource cấu hình UTC. Kiểm tra:
+Create a test that persists `Instant.parse("2026-11-29T02:00:00Z")` and reads it back using a MySQL datasource configured for UTC. Verify:
 
-1. Giá trị epoch hoặc instant trả về khớp ở độ chính xác hỗ trợ.
-2. Connection session time zone đúng, kể cả sau reconnect/pool replacement.
-3. JSON API trả `Z` hoặc offset rõ.
-4. UI hiển thị `09:00` khi chọn `Asia/Ho_Chi_Minh`.
-5. Query báo cáo theo local date dùng UTC boundary, không bọc `DATE(utc_col)` một cách tùy tiện.
-6. Đổi timezone JVM/container trong lab và xác minh app vẫn giữ instant.
-7. Mô phỏng một lịch ở `America/New_York` qua ngày chuyển DST; không dùng fixed offset.
-8. Kiểm tra error path, JDBC reconnect và transaction retry.
+1. Returned epoch or instant matches within supported precision.
+2. Connection session time zone is correct, including after reconnect/pool replacement.
+3. JSON API returns `Z` or an explicit offset.
+4. UI displays `09:00` when `Asia/Ho_Chi_Minh` is selected.
+5. Local-date report queries use UTC boundaries instead of arbitrarily wrapping `DATE(utc_col)`.
+6. Change the JVM/container timezone in the lab and verify the app still preserves the instant.
+7. Simulate a schedule in `America/New_York` across a DST transition day without using a fixed offset.
+8. Test error paths, JDBC reconnects, and transaction retries.
 
-### 26.3. Không phá connection pool
+### 26.3. Protecting the connection pool
 
-Sau khi `SET SESSION time_zone = '+07:00'` trong lab SQL client, đóng client hoặc khôi phục giá trị trước khi sử dụng lại. **Không chạy lệnh trên connection mượn từ HikariCP rồi trả pool khi chưa reset**, vì test sau có thể nhận session bị nhiễm.
+After running `SET SESSION time_zone = '+07:00'` in a lab SQL client, close the client or restore the value before reusing it. **Never run this command on a connection borrowed from HikariCP and return it to the pool without resetting**, or subsequent tests/requests may receive a polluted session.
 
-## 27. Lab 4 — Thử thay parameter và kịch bản rollback
+## 27. Lab 4 — Testing parameter changes and rollback scenarios
 
-Nếu lab RDS cho phép đổi một tham số **không gây rủi ro nghiêm trọng** và đội vận hành phê duyệt:
+If the RDS lab permits changing a **non-destructive** parameter and operations approves:
 
-1. Chọn tham số từ allowlist lab có document về dynamic/static behavior.
-2. Lưu value hiện tại, RDS operation/event ID và timestamp UTC.
-3. Đọc runtime values từ connection cũ/new session.
-4. Apply giá trị theo Console/API chính thức, không dùng superuser SQL nếu managed service không cho.
-5. Đọc trạng thái parameter pending/effective và events.
-6. Nếu cần restart, thực hiện trong maintenance window **chỉ trên lab**, có phương án reconnect/recovery.
-7. Đo application success, RDS connections và query latency.
-8. Rollback value về baseline; xác minh lại server/session/app.
-9. Ghi toàn bộ khác biệt giữa expected và actual.
+1. Select a parameter from the lab allowlist with documented dynamic/static behavior.
+2. Record the current value, RDS operation/event ID, and UTC timestamp.
+3. Read runtime values from both existing and new sessions.
+4. Apply the value via the official Console/API, rather than superuser SQL if disallowed by the managed service.
+5. Inspect pending/effective parameter status and events.
+6. If a restart is required, execute it within a maintenance window **in the lab only**, with a reconnect/recovery plan ready.
+7. Measure application success rates, RDS connections, and query latency.
+8. Roll back the value to baseline; re-verify server, session, and app behavior.
+9. Document all discrepancies between expected and actual behavior.
 
-Không bắt buộc gây restart/failover trong bài lab nếu môi trường không được phép. Mục tiêu là hiểu vòng đời thay đổi và bằng chứng, không phải tạo disruption.
+Do not force a restart/failover in the lab if the environment does not permit it. The goal is understanding the change lifecycle and evidence gathering, not causing disruption.
 
-## 28. Những sự cố thường gặp và hướng xử lý
+## 28. Common incidents and troubleshooting guide
 
-| Triệu chứng | Khả năng nguyên nhân | Kiểm tra trước |
+| Symptom | Likely cause | Check first |
 | --- | --- | --- |
-| Emoji thành `?` | Cột/connection dùng charset không hỗ trợ, conversion sai | Schema, connection charset, input bytes |
-| Chuỗi `Nguyá»…` | UTF-8 decode nhầm hoặc dữ liệu đã hỏng | `HEX`, pipeline nhập/xuất, backup |
-| `Unknown collation: utf8mb4_0900_ai_ci` | MySQL engine không hỗ trợ collation đó | `SELECT VERSION()`, danh sách collations |
-| UNIQUE lỗi sau đổi collation | Các giá trị trước đây khác nhau nay so sánh bằng | Collision scan, business rule |
-| `ORDER BY` khác staging | Collation/engine version/locale hoặc dữ liệu khác | Column metadata và query plan |
-| Query chậm sau conversion | Index/DDL plan/charset/collation thay đổi | `EXPLAIN`, slow query, CPU/IO |
-| Java hiển thị lệch 7 giờ | Session timezone/driver/Java type conversion | `@@session.time_zone`, API payload, round-trip |
-| `TIMESTAMP` đổi giờ khi `SET time_zone` | MySQL chuyển đổi theo session | Phân biệt instant với DATETIME |
-| Hóa đơn 2050 không lưu được | MySQL TIMESTAMP range có giới hạn | Dùng type phù hợp trong engine/version |
-| App restart sau đổi parameter | Parameter apply cần restart/HA event | RDS operation events, JDBC reconnect |
-| Session cũ khác session mới | Global/session value, HikariCP pool reuse | So sánh query từng connection |
-| RDS kết nối lỗi sau scale | Too many connections hoặc timeout | max_connections, Hikari pool × replicas |
-| Báo cáo sai ngày | Lấy ngày UTC thay vì local business zone | Tính start/end UTC theo ZoneId |
-| DST gặp giờ trùng/không tồn tại | LocalDateTime thiếu zone/resolution policy | IANA zone, business disambiguation |
-| Replica cho kết quả khác | Config/schema/version drift | Parameter snapshot, column metadata, replication state |
-| DDL làm API timeout | Metadata lock/index rebuild | Lock waits, online DDL strategy, rollback |
-| Restore lên DB mới sai Unicode | Dump/import encoding hoặc collation khác | Dump metadata, target version, parser flags |
-| Ứng dụng “sửa” bằng đổi server charset nhưng vẫn lỗi | Dữ liệu hiện có đã corrupt | Root cause + controlled backfill |
+| Emoji turns into `?` | Column/connection uses unsupported charset or bad conversion | Schema, connection charset, input bytes |
+| String shows `Nguyá»…` | Misdecoded UTF-8 or already corrupted data | `HEX`, ingest/export pipeline, backups |
+| `Unknown collation: utf8mb4_0900_ai_ci` | MySQL engine version does not support that collation | `SELECT VERSION()`, supported collations list |
+| UNIQUE errors after collation change | Previously distinct values now compare equal | Collision scan, business rules |
+| `ORDER BY` differs from staging | Different collation/engine version/locale or data | Column metadata and query plan |
+| Slow queries after conversion | Changed index/DDL plan/charset/collation | `EXPLAIN`, slow queries, CPU/IO |
+| Java displays time shifted by 7 hours | Session timezone/driver/Java type conversion | `@@session.time_zone`, API payload, round-trip |
+| `TIMESTAMP` hour shifts on `SET time_zone` | MySQL session-based conversion | Distinguish instant vs `DATETIME` |
+| Cannot store 2050 invoice date | MySQL `TIMESTAMP` range limitation | Use an appropriate type for the engine/version |
+| App restarts after parameter change | Parameter apply triggered restart/HA event | RDS operation events, JDBC reconnect |
+| Old sessions differ from new sessions | Global vs session values, HikariCP pool reuse | Query per-connection session state |
+| RDS connection errors after scaling | Too many connections or timeouts | `max_connections`, Hikari pool × replicas |
+| Reports show wrong calendar day | Using UTC date instead of local business zone | Compute UTC start/end via `ZoneId` |
+| Duplicate or missing hours during DST | `LocalDateTime` lacks zone/resolution policy | IANA zone, business disambiguation |
+| Replica returns different results | Config/schema/version drift | Parameter snapshot, column metadata, replication state |
+| DDL causes API timeouts | Metadata locks / index rebuilds | Lock waits, online DDL strategy, rollback |
+| Unicode corrupted after restore to new DB | Different dump/import encoding or collation | Dump metadata, target version, parser flags |
+| “Fixing” by changing server charset still fails | Existing data is already corrupted | Root cause + controlled backfill |
 
-### 28.1. Quy trình phân loại nhanh
+### 28.1. Fast triage workflow
 
-1. Xác nhận **engine, version, Region, instance ID và deployment version**.
-2. Hỏi lỗi nằm ở **lưu ký tự**, **so sánh/sắp xếp**, **giờ hiển thị**, hay **hiệu năng/kết nối**?
-3. Nếu ký tự: xem input/API JSON, JDBC charset, column metadata, HEX stored bytes.
-4. Nếu collation: kiểm tra collation column và biểu thức; scan unique collisions.
-5. Nếu giờ: xác định Java domain type, session time_zone, JSON offset và business zone.
-6. Nếu sau thay parameter: kiểm tra effective/restart/session drift, control plane events.
-7. Đối chiếu production với staging bằng query read-only có thông tin version.
-8. Sửa nguyên nhân nhỏ nhất, chạy round-trip tests, tránh mass update khi chưa có backup.
-9. Ghi quyết định và kết quả để ứng dụng khác không lặp lại lỗi.
+1. Confirm **engine, version, Region, instance ID, and deployment version**.
+2. Ask whether the issue involves **character storage**, **comparison/sorting**, **displayed time**, or **performance/connectivity**?
+3. If characters: inspect input/API JSON, JDBC charset, column metadata, and `HEX` stored bytes.
+4. If collation: check column and expression collations; scan for unique collisions.
+5. If time: identify the Java domain type, session `time_zone`, JSON offset, and business zone.
+6. If post-parameter change: check effective/restart status, session drift, and control plane events.
+7. Compare production against staging using read-only queries that include version info.
+8. Fix the minimal root cause, run round-trip tests, and avoid mass updates without backups.
+9. Document decisions and outcomes so other services avoid repeating the issue.
 
-## 29. Checklist production
+## 29. Production checklist
 
-- [ ] Ghi chính xác Alibaba Cloud RDS engine/version/edition/Region và owner.
-- [ ] Có baseline parameter configuration/template và kế hoạch backup/restore.
-- [ ] Parameter nào dynamic/static/managed đã được kiểm chứng theo phiên bản.
-- [ ] Không đổi charset/timezone/global variables không qua change approval.
-- [ ] Có chiến lược UTF-8 phù hợp; với MySQL dùng utf8mb4 khi tương thích.
-- [ ] Charset/collation của database/table/column đã được inventory, không chỉ kiểm tra server defaults.
-- [ ] Collation được chọn theo semantics display/username/email/SKU/identifier.
-- [ ] Unique collision scan hoàn tất trước khi convert cột có index.
-- [ ] Query ORDER BY/GROUP BY/DISTINCT/LIKE và index được test sau collation change.
-- [ ] Có test tên tiếng Việt, emoji, dấu kết hợp và dữ liệu đa ngôn ngữ.
-- [ ] Không còn mojibake mới; dữ liệu cũ cần backfill có audit/rollback.
-- [ ] JDBC driver và Hibernate version/temporal mapping được chốt.
-- [ ] Connection pool session timezone được kiểm chứng là UTC cho event instants.
-- [ ] Không dùng `LocalDateTime` để diễn đạt instant nếu không có convention rõ.
-- [ ] Business local schedule lưu zone ID khi cần DST/locale.
-- [ ] API JSON gửi offset/zone rõ; không dùng timezone mặc định của JVM vô ý.
-- [ ] Báo cáo theo ngày dùng boundary từ business zone, query range sargable.
-- [ ] Các cột `TIMESTAMP` có range/precision phù hợp với nghiệp vụ.
-- [ ] Có test restart/reconnect/failover và khác biệt existing/new sessions.
-- [ ] Migration DDL có dự toán locking, IO, storage, replica lag và rollback.
-- [ ] RDS role/runtime app không có DDL/admin quyền ngoài nhu cầu.
-- [ ] Dashboard slow SQL, connections, lock waits, replication, data correctness đã sẵn.
-- [ ] Không để secret hoặc dữ liệu cá nhân xuất hiện trong logs/bản sao lab.
-- [ ] Có runbook xử lý sai charset, collation conflict và time zone drift.
-- [ ] Chi phí clone/test/backup/index rebuild được tính theo đúng Region/gói.
+- [ ] Accurately document Alibaba Cloud RDS engine/version/edition/Region and owner.
+- [ ] Baseline parameter configuration/template and backup/restore plan exist.
+- [ ] Dynamic/static/managed behavior of parameters is verified for the engine version.
+- [ ] No charset/timezone/global variable changes occur without change approval.
+- [ ] Appropriate UTF-8 strategy in place; use `utf8mb4` on MySQL when compatible.
+- [ ] Database/table/column charsets and collations are inventoried, not just server defaults.
+- [ ] Collations are chosen per semantics of display names, usernames, emails, SKUs, and identifiers.
+- [ ] Unique collision scan completes before converting indexed columns.
+- [ ] `ORDER BY`/`GROUP BY`/`DISTINCT`/`LIKE` queries and indexes are tested after collation changes.
+- [ ] Vietnamese names, emoji, combining marks, and multilingual data are covered by tests.
+- [ ] No new mojibake occurs; backfills for legacy data include auditing/rollback.
+- [ ] JDBC driver and Hibernate versions/temporal mappings are pinned and verified.
+- [ ] Connection pool session timezone is verified as UTC for event instants.
+- [ ] `LocalDateTime` is not used for instants without an explicit convention.
+- [ ] Business local schedules store a zone ID when DST/locale matters.
+- [ ] JSON APIs send explicit offsets/zones; do not unintentionally rely on the JVM default timezone.
+- [ ] Daily reports compute boundaries from the business zone using sargable range queries.
+- [ ] `TIMESTAMP` columns match business range and precision requirements.
+- [ ] Restart/reconnect/failover and existing vs new session behavior are tested.
+- [ ] DDL migrations estimate locking, I/O, storage, replica lag, and rollback.
+- [ ] RDS runtime app roles have no unnecessary DDL/admin privileges.
+- [ ] Dashboards for slow SQL, connections, lock waits, replication, and data correctness are ready.
+- [ ] No secrets or personal data appear in logs or lab copies.
+- [ ] Runbooks exist for charset errors, collation conflicts, and time zone drift.
+- [ ] Clone/testing/backup/index-rebuild costs are estimated per Region/plan.
 
-## 30. Câu hỏi ôn tập và đồ án
+## 30. Review questions and capstone project
 
-1. Parameter group/template khác runtime `SHOW VARIABLES` như thế nào?
-2. Vì sao thay `character_set_server` không tự chuyển column cũ?
-3. Khi nào một parameter cần restart và tại sao connection pool có thể giữ session cũ?
-4. Charset khác collation ở khía cạnh nào?
-5. Vì sao MySQL `utf8` có thể không lưu đầy đủ emoji?
-6. `LENGTH` và `CHAR_LENGTH` khác nhau thế nào?
-7. `_ai_ci` có thể ảnh hưởng UNIQUE như thế nào đối với `Hoa`/`Hòa`?
-8. Khi nào nên dùng collation khác nhau cho display_name và external_code?
-9. Tại sao không nên chuyển toàn bộ table sang collation khác mà chưa scan collisions?
-10. `ALTER DATABASE ... COLLATE` có chuyển tất cả row hiện có không?
-11. Làm sao phân biệt dữ liệu bị mojibake khi ghi với lỗi hiển thị khi đọc?
-12. Tại sao một câu `CONVERT` hàng loạt có thể làm dữ liệu đang đúng bị hỏng?
-13. Instant khác LocalDateTime và ZonedDateTime ở điểm nào?
-14. MySQL `TIMESTAMP` và `DATETIME` phản ứng khác nhau khi `SET time_zone` như thế nào?
-15. Vì sao cần cân nhắc range của MySQL TIMESTAMP cho hợp đồng năm 2050?
-16. `@@global.time_zone` và `@@session.time_zone` khác nhau như thế nào?
-17. Vì sao đổi session time zone ở một request có thể “nhiễm” HikariCP pool?
-18. Vì sao chỉ đặt `hibernate.jdbc.time_zone=UTC` chưa đủ để bảo đảm mọi mapping đúng?
-19. Với PostgreSQL, `timestamptz` có lưu tên IANA zone của input không?
-20. Tại sao query báo cáo ngày địa phương nên tính half-open UTC range thay vì `DATE(utc_column)`?
-21. Vì sao một ngày chuyển DST có thể không dài đúng 24 giờ?
-22. Collation/charset migration có thể ảnh hưởng performance/index/replication thế nào?
-23. Khi restore RDS sang Region khác, cần kiểm tra parameter/schema/session nhất quán nào?
-24. Chi phí nào phát sinh khi thử conversion trên clone RDS?
-25. Điều kiện nào cho thấy thay parameter đã thành công ở cả control plane và runtime?
+1. How does a parameter group/template differ from runtime `SHOW VARIABLES`?
+2. Why does changing `character_set_server` not automatically convert existing columns?
+3. When does a parameter require a restart, and why can a connection pool hold old session state?
+4. How does a charset differ from a collation?
+5. Why might MySQL `utf8` fail to store certain emoji?
+6. How do `LENGTH` and `CHAR_LENGTH` differ?
+7. How can `_ai_ci` affect a UNIQUE constraint on `Hoa` vs `Hòa`?
+8. When should different collations be used for `display_name` vs `external_code`?
+9. Why should you not convert an entire table to another collation without scanning for collisions first?
+10. Does `ALTER DATABASE ... COLLATE` convert all existing rows?
+11. How do you distinguish mojibake corrupted on write from a display decoding error on read?
+12. Why can a bulk `CONVERT` corrupt already valid data?
+13. How does `Instant` differ from `LocalDateTime` and `ZonedDateTime`?
+14. How do MySQL `TIMESTAMP` and `DATETIME` respond differently to `SET time_zone`?
+15. Why must you consider MySQL `TIMESTAMP` range limits for a contract expiring in 2050?
+16. How do `@@global.time_zone` and `@@session.time_zone` differ?
+17. Why can changing session time zone during one request “pollute” a HikariCP pool?
+18. Why is setting `hibernate.jdbc.time_zone=UTC` alone insufficient to guarantee correct mapping everywhere?
+19. In PostgreSQL, does `timestamptz` store the input's IANA zone name?
+20. Why should local-date reporting queries calculate a half-open UTC range instead of `DATE(utc_column)`?
+21. Why can a DST transition day have a duration other than 24 hours?
+22. How can collation/charset migrations impact performance, indexes, and replication?
+23. When restoring RDS to another Region, what parameter/schema/session consistency checks are needed?
+24. What costs arise when testing conversions on an RDS clone?
+25. What conditions confirm that a parameter change succeeded in both the control plane and runtime?
 
-**Đồ án:** Một nền tảng đặt hàng Java/Spring Boot chạy qua ECS/ACK/SAE trên Alibaba Cloud, metadata ở RDS MySQL, chứng từ ở OSS. Khách hàng nhập tên tiếng Việt và emoji, đăng ký tài khoản qua username, giao dịch phục vụ nhiều thị trường. Production đang có mix `latin1`/`utf8mb3`/`utf8mb4` và nhiều connection timezone không thống nhất. Hãy xây:
+**Capstone project:** A Java/Spring Boot ordering platform runs on ECS/ACK/SAE on Alibaba Cloud, with metadata in RDS MySQL and receipts in OSS. Customers enter Vietnamese names and emoji, register accounts via usernames, and trade across multiple markets. Production currently has a mix of `latin1`/`utf8mb3`/`utf8mb4` and inconsistent connection timezones. Design and deliver:
 
-1. Inventory SQL cho engine/parameter/database/table/column/session.
-2. Chính sách charset/collation cụ thể cho display_name, username, SKU và external ID.
-3. Collision scan trước khi tạo lại unique indexes.
-4. Phương án xử lý dữ liệu mojibake nhưng không làm hỏng dữ liệu đúng.
-5. Chiến lược lưu event instant, business local schedule và invoice date.
-6. Mapping Java time types, JDBC/Hibernate configuration và tests.
-7. Migration roadmap theo phase với backup/restore, canary, observability.
-8. Tác động tới RDS HA/replica, API latency, lock waits và chi phí.
-9. Cách đối chiếu timezone khi hiển thị đơn hàng theo Việt Nam và New York.
-10. Runbook rollback khi DDL/parameter apply làm API lỗi.
+1. Diagnostic inventory SQL for engine/parameters/databases/tables/columns/sessions.
+2. Specific charset/collation policies for `display_name`, `username`, SKU, and external ID.
+3. Collision scan queries prior to rebuilding unique indexes.
+4. A remediation plan for mojibake records that avoids corrupting valid data.
+5. Storage strategies for event instants, business local schedules, and invoice dates.
+6. Java time type mappings, JDBC/Hibernate configuration, and integration tests.
+7. A phased migration roadmap covering backup/restore, canary rollout, and observability.
+8. Impact assessment for RDS HA/replicas, API latency, lock waits, and costs.
+9. Timezone reconciliation logic when displaying orders in Vietnam vs New York.
+10. A rollback runbook if DDL or parameter changes trigger API errors.
 
-**Tiêu chí đạt:** người học phân biệt được **default và effective config**, **encoding và comparison**, **instant và local time**, chứng minh bằng SQL/JDBC tests và có quy trình thay đổi an toàn, không làm mất dữ liệu hoặc nới quyền truy cập bất hợp lý.
+**Passing criteria:** learners clearly distinguish **default vs effective configuration**, **encoding vs comparison**, and **instant vs local time**, prove behavior via SQL/JDBC tests, and establish a safe change process without data loss or excessive access privileges.
 
-## 31. Tài liệu chính thức cần đối chiếu
+## 31. Official documentation to reference
 
-Trước khi làm trên production, ưu tiên tài liệu theo đúng **Alibaba Cloud RDS engine/version/edition/Region**:
+Before touching production, prioritize documentation matching your exact **Alibaba Cloud RDS engine/version/edition/Region**:
 
-- **Alibaba Cloud ApsaraDB RDS for MySQL — Parameters / Parameter Templates:** chỉnh tham số, apply, restart requirement, defaults, giới hạn và audit.
-- **Alibaba Cloud RDS for PostgreSQL — Parameters / Configuration:** các tham số runtime, restart và database encoding/locale.
-- **Alibaba Cloud RDS Backup/Restore/High Availability:** backup, PITR, clone, read replicas, failover và maintenance windows.
-- **MySQL Reference Manual — Character Sets and Collations:** utf8mb3/utf8mb4, defaults, column/table/database metadata, Unicode collations.
-- **MySQL Reference Manual — Date and Time Types / Time Zone Support:** TIMESTAMP, DATETIME, time_zone variables, UTC_TIMESTAMP và ranges.
+- **Alibaba Cloud ApsaraDB RDS for MySQL — Parameters / Parameter Templates:** modifying parameters, apply semantics, restart requirements, defaults, limits, and auditing.
+- **Alibaba Cloud RDS for PostgreSQL — Parameters / Configuration:** runtime parameters, restarts, and database encoding/locale.
+- **Alibaba Cloud RDS Backup/Restore/High Availability:** backups, PITR, clones, read replicas, failover, and maintenance windows.
+- **MySQL Reference Manual — Character Sets and Collations:** `utf8mb3`/`utf8mb4`, defaults, column/table/database metadata, Unicode collations.
+- **MySQL Reference Manual — Date and Time Types / Time Zone Support:** `TIMESTAMP`, `DATETIME`, `time_zone` variables, `UTC_TIMESTAMP`, and ranges.
 - **MySQL Connector/J Reference:** connection-time-zone properties, encoding, session initialization, Java time mappings.
-- **PostgreSQL Documentation — Collation Support / Data Types / Date-Time Functions:** encoding, timestamptz, locales, ICU, timezone config.
-- **Spring Boot / Hibernate / HikariCP Documentation:** datasource, connection initialization, JDBC time zone, schema migration và validation.
-- **Java SE java.time API:** Instant, LocalDate, LocalDateTime, ZoneId, ZonedDateTime, Clock.
-- **Alibaba Cloud CloudMonitor / ActionTrail:** RDS resource monitoring, alarms, configuration changes và audit.
+- **PostgreSQL Documentation — Collation Support / Data Types / Date-Time Functions:** encoding, `timestamptz`, locales, ICU, timezone configuration.
+- **Spring Boot / Hibernate / HikariCP Documentation:** datasource, connection initialization, JDBC time zone, schema migration, and validation.
+- **Java SE java.time API:** `Instant`, `LocalDate`, `LocalDateTime`, `ZoneId`, `ZonedDateTime`, `Clock`.
+- **Alibaba Cloud CloudMonitor / ActionTrail:** RDS resource monitoring, alarms, configuration changes, and auditing.
 
-**Nguyên tắc cuối cùng:** parameter của RDS đặt một phần **mặc định hành vi engine**, charset quyết định **biểu diễn ký tự**, collation quyết định **so sánh và tính duy nhất**, còn timezone và Java types quyết định **cách hiểu thời điểm**. Mọi thay đổi phải được kiểm chứng từ SQL engine qua JDBC đến API/nghiệp vụ; một cấu hình “đã lưu” trong Console chưa phải bằng chứng dữ liệu sẽ đúng ở mọi connection.
+**Final principle:** RDS parameters govern part of **engine default behavior**, charset governs **character representation**, collation governs **comparison and uniqueness**, and timezone alongside Java types governs **how points in time are interpreted**. Every change must be verified end-to-end from the SQL engine through JDBC to the API and business layer; a “saved” setting in the Console is never proof by itself that data is accurate across every connection.

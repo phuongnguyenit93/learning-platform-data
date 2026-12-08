@@ -1,80 +1,80 @@
-# Phản hồi khi nghiệp vụ từ chối thao tác
+# Responding When Business Logic Rejects an Operation
 
-## 1. Từ chối nghiệp vụ là gì?
+## 1. What Is a Business Rejection?
 
-Trong ứng dụng MVC, một request có thể đúng cú pháp, đã được xác thực và đi đến đúng Controller nhưng thao tác vẫn không được phép thực hiện theo quy tắc nghiệp vụ. Đây là tình huống **nghiệp vụ từ chối thao tác**.
+In an MVC application, a request may be syntactically valid, authenticated, and routed to the right Controller, yet the operation still cannot proceed under business rules. This situation is a **business rejection** (business rule rejection).
 
-Ví dụ, người dùng gửi request `POST /orders/42/cancel` để hủy đơn hàng. Request có thể hợp lệ về mặt HTTP, người dùng đã đăng nhập và có quyền truy cập đơn hàng, nhưng đơn đã giao nên không thể hủy. Hệ thống cần từ chối thao tác, giữ trạng thái đơn hàng nhất quán và trả lời rõ ràng để người dùng hiểu điều gì đã xảy ra.
+For example, a user sends `POST /orders/42/cancel` to cancel an order. The request is valid HTTP, the user is logged in and authorized to access the order, but the order has already shipped and therefore cannot be canceled. The system must reject the operation, keep order state consistent, and return a clear response so the user understands what happened.
 
-Từ chối nghiệp vụ là một kết quả có thể dự đoán trong quá trình xử lý. Nó khác với lỗi kỹ thuật như mất kết nối cơ sở dữ liệu, timeout hoặc lỗi lập trình. Cách phân biệt này ảnh hưởng đến mã HTTP, thông báo giao diện, logging và cách người dùng có thể tiếp tục.
+A business rejection is a predictable outcome during processing. It differs from technical failures such as lost database connections, timeouts, or programming bugs. This distinction affects HTTP status codes, UI messages, logging, and how the user can proceed.
 
-Trong MVC, các trách nhiệm thường được phân chia như sau:
+In MVC, responsibilities are typically divided as follows:
 
-- **Model / Domain Model** kiểm tra quy tắc và quyết định thao tác có hợp lệ với trạng thái hiện tại hay không.
-- **Application Service** điều phối use case, quyền truy cập, giao dịch và chuyển kết quả nghiệp vụ đến adapter.
-- **Controller** chuyển kết quả thành phản hồi phù hợp với HTTP và loại client.
-- **View** trình bày lý do từ chối bằng ngôn ngữ dễ hiểu và chỉ ra bước tiếp theo nếu có.
+- **Model / Domain Model** checks rules and decides whether the operation is valid given the current state.
+- **Application Service** orchestrates the use case, access permissions, transactions, and translates business outcomes for the adapter.
+- **Controller** converts the outcome into a response tailored to HTTP and the client type.
+- **View** presents the rejection reason in clear language and indicates next steps if any.
 
-## 2. Phân biệt từ chối nghiệp vụ với các loại lỗi khác
+## 2. Distinguishing Business Rejections from Other Errors
 
-Không phải mọi phản hồi thất bại đều là cùng một loại lỗi. Cần xác định lỗi phát sinh ở lớp nào và có ý nghĩa gì đối với người gọi.
+Not every failed response represents the same kind of error. Identify which layer raised the error and what it means to the caller.
 
-| Loại tình huống | Ví dụ | Nơi xử lý chính | Ý nghĩa |
+| Situation Type | Example | Primary Handler | Meaning |
 |---|---|---|---|
-| Lỗi cú pháp request | Thiếu tham số bắt buộc, ID không chuyển được thành số, JSON sai định dạng | HTTP binding / Controller | Request không thể được hiểu đúng |
-| Lỗi validation đầu vào | Tên rỗng, số lượng âm, lý do vượt giới hạn ký tự | Request DTO / validation layer | Dữ liệu đầu vào không đáp ứng hợp đồng |
-| Từ chối nghiệp vụ | Đơn đã giao nên không thể hủy; tài khoản không đủ số dư để rút | Domain Model / Application Service | Request hiểu được nhưng hành động không hợp lệ theo trạng thái hoặc chính sách |
-| Từ chối quyền truy cập | Người dùng không được phép sửa đơn của người khác | Authorization / Application Service / Security layer | Người gọi không có quyền trên tài nguyên hoặc hành động |
-| Xung đột đồng thời | Dữ liệu đã được người khác cập nhật trước khi lưu | Persistence / Application Service | Trạng thái thay đổi khiến thao tác không còn áp dụng được |
-| Lỗi kỹ thuật | Cơ sở dữ liệu mất kết nối, dịch vụ ngoài timeout | Infrastructure / error handling | Hệ thống không thể hoàn tất xử lý vì sự cố |
+| Request syntax error | Missing required parameter, non-numeric ID, malformed JSON | HTTP binding / Controller | Request cannot be understood properly |
+| Input validation error | Empty name, negative quantity, reason exceeds character limit | Request DTO / validation layer | Input data fails the contract |
+| Business rejection | Order already shipped so cannot cancel; insufficient balance to withdraw | Domain Model / Application Service | Request is understood, but action is invalid per state or policy |
+| Access denial (authorization) | User is not allowed to edit someone else's order | Authorization / Application Service / Security layer | Caller lacks permission for the resource or action |
+| Concurrency conflict | Data was updated by another user before saving | Persistence / Application Service | State changed, making the operation no longer applicable |
+| Technical failure | Database connection lost, external service timeout | Infrastructure / error handling | System cannot finish processing due to a fault |
 
-Phân loại đúng giúp tránh hai vấn đề: trả lỗi 500 cho một tình huống nghiệp vụ bình thường, hoặc che giấu sự cố kỹ thuật dưới một thông báo từ chối chung chung.
+Proper classification prevents two common problems: returning 500 errors for normal business scenarios, or masking technical faults behind generic rejection messages.
 
-## 3. Luồng xử lý khi Model từ chối thao tác
+## 3. Flow When the Model Rejects an Operation
 
-Một luồng điển hình với request hủy đơn hàng:
+A typical flow for an order cancellation request:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant View
     participant Controller
     participant App as Application Service
     participant Model as Order Model
     participant DB as Repository
-    User->>View: Nhấn Hủy đơn
+    User->>View: Click Cancel Order
     View->>Controller: POST /orders/42/cancel
-    Controller->>Controller: Bind và validate request
+    Controller->>Controller: Bind and validate request
     Controller->>App: cancel(orderId, actor, reason)
-    App->>DB: Tải đơn hàng
+    App->>DB: Load order
     DB-->>App: Order
     App->>Model: cancel(reason)
-    Model->>Model: Kiểm tra trạng thái
-    Model-->>App: Từ chối: ORDER_ALREADY_SHIPPED
-    App-->>Controller: Kết quả nghiệp vụ bị từ chối
-    Controller-->>View: Redirect / response lỗi
-    View-->>User: Hiển thị lý do và bước tiếp theo
+    Model->>Model: Check state
+    Model-->>App: Reject: ORDER_ALREADY_SHIPPED
+    App-->>Controller: Rejected business outcome
+    Controller-->>View: Redirect / error response
+    View-->>User: Display reason and next steps
 ```
 
-Các điểm cần bảo đảm:
+Key guarantees:
 
-1. Request được kiểm tra cú pháp và ràng buộc đầu vào trước khi gọi use case.
-2. Quy tắc nghiệp vụ được kiểm tra ở Model hoặc domain policy có thẩm quyền.
-3. Khi từ chối, trạng thái không được cập nhật dở dang.
-4. Application Service trả một kết quả có ý nghĩa ổn định, không buộc Controller phải phân tích câu thông báo tự do.
-5. Controller ánh xạ kết quả sang HTTP response hoặc View phù hợp.
-6. View trình bày thông báo an toàn, không tiết lộ chi tiết nội bộ.
+1. Requests undergo syntax and input constraint checks before invoking the use case.
+2. Business rules are verified in the authoritative Model or domain policy.
+3. On rejection, state is never partially updated.
+4. The Application Service returns a result with stable semantics, avoiding forcing the Controller to parse free-form message strings.
+5. The Controller maps the result to an appropriate HTTP response or View.
+6. The View renders a safe message without disclosing internal details.
 
-## 4. Biểu diễn kết quả từ chối ở tầng nghiệp vụ
+## 4. Representing Rejection Outcomes in the Business Layer
 
-Có hai cách phổ biến để biểu diễn một quy tắc từ chối:
+There are two common approaches to representing a rule rejection:
 
-- **Kết quả có kiểu (result):** phù hợp khi từ chối là nhánh xử lý dự kiến, ví dụ đơn đã giao hoặc hạn mức đã đạt.
-- **Domain exception:** phù hợp khi một thao tác vi phạm hợp đồng hoặc trạng thái mà caller không thể tiếp tục bình thường, và hệ thống có cơ chế chuyển exception thành kết quả.
+- **Typed result:** suits cases where rejection is an expected branch, such as an already shipped order or a reached quota.
+- **Domain exception:** suits cases where an operation violates a contract or state such that the caller cannot continue normally, and the system translates exceptions centrally into responses.
 
-Không nên dùng một chuỗi văn bản tùy ý làm mã lỗi. Controller và View cần một mã ổn định để ánh xạ sang HTTP status, thông báo đã bản địa hóa và cách xử lý tiếp theo.
+Avoid using arbitrary free-text strings as error codes. Controllers and Views need stable codes to map onto HTTP statuses, localized messages, and follow-up handling.
 
-### 4.1. Ví dụ dùng kết quả có kiểu
+### 4.1. Example Using a Typed Result
 
 ```java
 public enum CancelRejection {
@@ -96,7 +96,7 @@ public record CancelDecision(
 }
 ```
 
-Domain Model kiểm tra quy tắc và chỉ thay đổi trạng thái khi thao tác được chấp nhận:
+The Domain Model checks rules and mutates state only when accepted:
 
 ```java
 public class Order {
@@ -120,7 +120,7 @@ public class Order {
 }
 ```
 
-Model không biết HTTP status hay câu chữ trên giao diện. Nó chỉ trả về quyết định thuộc miền nghiệp vụ. Application Service có thể lưu thay đổi khi quyết định được chấp nhận:
+The Model knows nothing about HTTP statuses or UI copy. It returns only a domain decision. The Application Service persists changes when accepted:
 
 ```java
 public record CancelOrderOutcome(
@@ -159,19 +159,19 @@ public class OrderApplicationService {
 }
 ```
 
-Tên phương thức `findByIdForUpdate` ở đây biểu thị một cách khóa dữ liệu trong lúc xử lý; ứng dụng cũng có thể dùng optimistic locking với version. Cần chọn cơ chế phù hợp với cơ sở dữ liệu và mức độ cạnh tranh. Việc chỉ đọc trạng thái rồi cập nhật mà không bảo vệ trước request đồng thời có thể khiến hai thao tác cùng vượt qua một kiểm tra cũ.
+The method name `findByIdForUpdate` here illustrates one way of locking data during processing; the application can also use optimistic locking with a version field. Choose a mechanism suited to the database and concurrency level. Reading state and updating without guarding against concurrent requests can let two operations pass an outdated check simultaneously.
 
-### 4.2. Khi nào dùng exception?
+### 4.2. When to Use Exceptions
 
-Một số hệ thống dùng exception như `OrderCannotBeCancelledException` khi Model phát hiện vi phạm quy tắc. Nếu chọn cách này, hãy dùng loại exception miền cụ thể và chuyển nó thành phản hồi ở một ranh giới tập trung như `@ControllerAdvice`.
+Some systems throw exceptions such as `OrderCannotBeCancelledException` when the Model detects a rule violation. If choosing this approach, use specific domain exception types and translate them into responses at a centralized boundary like `@ControllerAdvice`.
 
-Không nên dùng exception chung chung như `RuntimeException("Không hợp lệ")` cho mọi nhánh. Mã lỗi có kiểu giúp phân biệt nguyên nhân, viết kiểm thử rõ ràng và tránh phụ thuộc vào nội dung câu chữ.
+Avoid generic exceptions like `RuntimeException("Invalid")` across all branches. Typed error codes help distinguish causes, clarify tests, and avoid coupling to prose wording.
 
-Với các kết quả từ chối thường gặp trong quy trình bình thường, result object thường giúp luồng điều khiển dễ đọc. Với lỗi hạ tầng hoặc lỗi không dự kiến, exception vẫn là cơ chế phù hợp. Dù chọn cách nào, quy tắc phải được bảo vệ ở phía nghiệp vụ và trạng thái không được ghi dở dang.
+For expected rejections in routine workflows, result objects often make control flow easier to read. For infrastructure failures or unexpected faults, exceptions remain the right mechanism. Regardless of choice, rules must be enforced on the business side and state must never be left half-written.
 
-## 5. Controller ánh xạ kết quả sang phản hồi HTML
+## 5. Controller Mapping Outcomes to HTML Responses
 
-Với ứng dụng render HTML ở máy chủ, Controller thường dùng Post/Redirect/Get (PRG) sau khi nhận một request POST. Nếu nghiệp vụ từ chối, Controller có thể đưa mã lỗi hoặc thông báo an toàn vào flash attribute rồi redirect về trang chi tiết.
+In server-rendered HTML applications, Controllers commonly use Post/Redirect/Get (PRG) after a POST request. If business logic rejects the operation, the Controller can store an error code or safe message in a flash attribute and redirect back to the detail page.
 
 ```java
 @PostMapping("/{id}/cancel")
@@ -198,23 +198,23 @@ public String cancel(
 }
 ```
 
-Trang chi tiết có thể ánh xạ `errorCode` thành thông báo phù hợp:
+The detail page can map `errorCode` to an appropriate message:
 
-| Mã nghiệp vụ | Thông báo cho người dùng |
+| Business Code | User Message |
 |---|---|
-| `ALREADY_SHIPPED` | Đơn hàng đã được bàn giao cho đơn vị vận chuyển nên không thể hủy tại đây. Hãy liên hệ bộ phận hỗ trợ nếu cần thay đổi. |
-| `ALREADY_CANCELLED` | Đơn hàng đã được hủy trước đó. |
-| `ORDER_NOT_FOUND` | Không tìm thấy đơn hàng hoặc bạn không thể truy cập đơn hàng này. |
+| `ALREADY_SHIPPED` | Order has already been handed over to the carrier and cannot be canceled here. Please contact support if changes are needed. |
+| `ALREADY_CANCELLED` | Order has already been canceled previously. |
+| `ORDER_NOT_FOUND` | Order not found or you do not have access to this order. |
 
-Flash attribute tồn tại qua lần redirect kế tiếp và phù hợp cho thông báo một lần. Không đưa nội dung nhạy cảm hoặc dữ liệu nghiệp vụ đầy đủ vào URL query string.
+Flash attributes survive across the next redirect and fit one-time notifications well. Never pass sensitive content or full business payloads in URL query strings.
 
-Nếu cần hiển thị lỗi gắn với một trường biểu mẫu, Controller có thể trả lại View ngay cùng `BindingResult` và dữ liệu đã nhập. Với từ chối ở cấp toàn thao tác, có thể hiển thị lỗi tổng quát ở đầu biểu mẫu hoặc vùng thông báo. Cần quyết định theo trải nghiệm người dùng và cách ứng dụng quản lý trạng thái form.
+If the rejection needs to appear bound to a specific form field, the Controller can re-render the View directly with `BindingResult` and entered inputs. For action-wide rejections, show a global error banner at the top of the form or notification region. Decide based on UX and how the app manages form state.
 
-## 6. Controller ánh xạ kết quả sang REST API
+## 6. Controller Mapping Outcomes to REST APIs
 
-REST API thường trả mã trạng thái HTTP và một body có cấu trúc. Với lỗi nghiệp vụ, có thể dùng định dạng **Problem Details** theo RFC 9457 (`application/problem+json`) hoặc một hợp đồng lỗi tương đương đã được thống nhất trong API.
+REST APIs typically return an HTTP status code and a structured body. For business errors, **Problem Details** per RFC 9457 (`application/problem+json`) or an equivalent standardized API error contract can be used.
 
-Ví dụ với Spring:
+Example in Spring:
 
 ```java
 @PostMapping("/{id}/cancel")
@@ -226,8 +226,8 @@ public ResponseEntity<ProblemDetail> cancel(
     if (!outcome.accepted()) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.CONFLICT,
-                "Đơn hàng không thể hủy ở trạng thái hiện tại.");
-        problem.setTitle("Không thể hủy đơn hàng");
+                "Order cannot be canceled in its current state.");
+        problem.setTitle("Cannot cancel order");
         problem.setType(URI.create("https://api.example.test/problems/order-cannot-cancel"));
         problem.setProperty("code", outcome.code());
         return ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
@@ -237,135 +237,135 @@ public ResponseEntity<ProblemDetail> cancel(
 }
 ```
 
-Trong sản phẩm thực tế, `type` nên trỏ đến tài liệu lỗi ổn định do tổ chức kiểm soát hoặc dùng URI định danh phù hợp. Không dùng domain ví dụ ở trên làm địa chỉ thật.
+In real products, `type` should point to stable error documentation controlled by the organization or an appropriate URI identifier. Do not use the example domain above as a live address.
 
-Một response Problem Details có thể có các trường chuẩn:
+A Problem Details response can contain standard fields:
 
 ```json
 {
   "type": "https://api.example.test/problems/order-cannot-cancel",
-  "title": "Không thể hủy đơn hàng",
+  "title": "Cannot cancel order",
   "status": 409,
-  "detail": "Đơn hàng không thể hủy ở trạng thái hiện tại.",
+  "detail": "Order cannot be canceled in its current state.",
   "instance": "/api/orders/42/cancel",
   "code": "ALREADY_SHIPPED"
 }
 ```
 
-Client nên dựa vào `status` và mã `code` ổn định để quyết định hành vi; `title` và `detail` dành cho con người. Không nên yêu cầu client phân tích câu thông báo để suy ra mã lỗi.
+Clients should inspect `status` and the stable `code` property to decide behavior; `title` and `detail` are intended for humans. Never require clients to parse prose messages to infer error codes.
 
-## 7. Chọn HTTP status phù hợp
+## 7. Choosing an Appropriate HTTP Status
 
-Mã trạng thái cần phản ánh bản chất vấn đề. Một số lựa chọn thường gặp:
+The status code must reflect the nature of the issue. Common choices:
 
-| HTTP status | Dùng khi | Ví dụ |
+| HTTP Status | When Used | Example |
 |---|---|---|
-| `400 Bad Request` | Request sai cú pháp, thiếu dữ liệu bắt buộc hoặc không thể bind | JSON không hợp lệ, ID sai định dạng |
-| `401 Unauthorized` | Request cần xác thực nhưng chưa có thông tin xác thực hợp lệ | Phiên đăng nhập hết hạn |
-| `403 Forbidden` | Người gọi đã xác thực nhưng không được phép thực hiện hành động | Không có quyền hủy đơn |
-| `404 Not Found` | Tài nguyên không tồn tại hoặc chính sách bảo mật không tiết lộ sự tồn tại | Không tìm thấy đơn hoặc không được phép biết đơn đó |
-| `409 Conflict` | Thao tác xung đột với trạng thái hiện tại của tài nguyên | Đơn đã giao, phiên bản dữ liệu đã thay đổi |
-| `422 Unprocessable Content` | Cú pháp request hợp lệ nhưng nội dung không thể xử lý theo hợp đồng ngữ nghĩa của API | Trường có giá trị không được chấp nhận theo quy ước API |
-| `500 Internal Server Error` | Lỗi không dự kiến phía máy chủ | Null pointer, lỗi lập trình hoặc trạng thái hệ thống bất thường |
-| `503 Service Unavailable` | Dịch vụ tạm thời không sẵn sàng | Phụ thuộc quan trọng đang bảo trì hoặc quá tải |
+| `400 Bad Request` | Malformed request syntax, missing required fields, or binding failure | Invalid JSON, malformed ID |
+| `401 Unauthorized` | Request requires authentication without valid credentials | Expired login session |
+| `403 Forbidden` | Caller is authenticated but lacks permission to act | Not allowed to cancel order |
+| `404 Not Found` | Resource does not exist or security policy conceals existence | Order missing or hidden |
+| `409 Conflict` | Operation conflicts with current resource state | Order already shipped, stale data version |
+| `422 Unprocessable Content` | Request syntax is valid but content violates semantic API contract | Field value unacceptable per API rules |
+| `500 Internal Server Error` | Unexpected server-side fault | Null pointer, bug, abnormal system state |
+| `503 Service Unavailable` | Service temporarily unavailable | Critical dependency under maintenance or overloaded |
 
-Không có một status duy nhất bắt buộc cho mọi từ chối nghiệp vụ. `409` thường phù hợp khi trạng thái tài nguyên khiến hành động không thể thực hiện. `422` có thể phù hợp với lỗi ngữ nghĩa của nội dung request theo hợp đồng API. Hãy giữ quy ước nhất quán giữa các endpoint và mô tả trong tài liệu API.
+No single status code is mandatory for all business rejections. `409` typically fits when resource state prevents the action. `422` can fit semantic payload errors per API contract. Maintain consistent conventions across endpoints and document them in API specs.
 
-Nếu người dùng không có quyền, không được dùng `409` chỉ vì nghiệp vụ không cho phép họ thao tác. Hãy phân biệt quyền truy cập với điều kiện trạng thái. Trong một số hệ thống, trả `404` thay cho `403` là lựa chọn bảo mật để tránh tiết lộ tài nguyên có tồn tại hay không.
+If a user lacks permission, never use `409` merely because business rules disallow them from acting. Distinguish access authorization from state conditions. In some systems, returning `404` instead of `403` is a security choice to avoid disclosing whether a resource exists.
 
-## 8. Thiết kế thông báo từ chối cho View
+## 8. Designing Rejection Messages for the View
 
-Thông báo tốt cần trả lời ba câu hỏi: thao tác có thành công không, vì sao bị từ chối và người dùng có thể làm gì tiếp theo.
+Good messages answer three questions: did the operation succeed, why was it rejected, and what can the user do next?
 
-Một thông báo nên:
+A message should:
 
-- Dùng ngôn ngữ rõ ràng, tránh thuật ngữ nội bộ như tên exception hoặc tên bảng dữ liệu.
-- Nêu đúng điều kiện từ chối mà người dùng cần biết.
-- Đưa ra bước tiếp theo nếu có, chẳng hạn thử lại sau khi cập nhật dữ liệu hoặc liên hệ bộ phận hỗ trợ.
-- Không đổ lỗi cho người dùng và không tiết lộ thông tin của người khác.
-- Có thể bản địa hóa theo ngôn ngữ và vùng của người dùng.
-- Phân biệt thông báo lỗi toàn thao tác với lỗi gắn vào một trường biểu mẫu.
+- Use clear language, avoiding internal terms like exception names or database table names.
+- State the exact rejection condition the user needs to know.
+- Suggest a next step if available, such as retrying after updating data or contacting support.
+- Never blame the user or disclose another person's information.
+- Be localizable to the user's language and region.
+- Distinguish operation-wide error banners from field-specific form errors.
 
-Ví dụ:
+Examples:
 
-| Thông báo kém hữu ích | Thông báo tốt hơn |
+| Less Helpful Message | Better Message |
 |---|---|
-| Thao tác thất bại. | Đơn hàng đã được giao cho đơn vị vận chuyển nên không thể hủy trực tuyến. |
-| Invalid state: SHIPPED | Đơn hàng đã được bàn giao cho đơn vị vận chuyển. Hãy liên hệ hỗ trợ để được tư vấn. |
-| Error 409 | Đơn hàng đã thay đổi trong lúc bạn thao tác. Hãy tải lại trang để xem trạng thái mới nhất. |
+| Operation failed. | Order has already been shipped to the carrier and cannot be canceled online. |
+| Invalid state: SHIPPED | Order has already been handed to the carrier. Please contact support for assistance. |
+| Error 409 | Order changed while you were working on it. Please reload the page to view the latest state. |
 
-Thông báo trên giao diện có thể được ánh xạ từ mã lỗi ổn định qua message bundle hoặc một lớp trình bày. Không nên lưu câu thông báo đã dịch trong Domain Model vì Model cần độc lập với ngôn ngữ và giao diện.
+UI messages can be mapped from stable error codes via a message bundle or presentation layer. Never store translated prose inside the Domain Model, as the Model must stay independent of language and UI.
 
-## 9. Giữ trạng thái nhất quán khi từ chối
+## 9. Keeping State Consistent on Rejection
 
-Một từ chối nghiệp vụ cần bảo đảm không để lại trạng thái nửa chừng. Ví dụ, khi hủy đơn hàng, hệ thống không được cập nhật đơn thành `CANCELLED` rồi thất bại khi giải phóng tồn kho mà không có chiến lược phục hồi.
+A business rejection must guarantee no half-finished state remains. For instance, when canceling an order, the system must not mark the order `CANCELLED` and then fail while releasing inventory without a recovery strategy.
 
-Các nguyên tắc cần cân nhắc:
+Principles to consider:
 
-- Kiểm tra các điều kiện có thể kiểm tra trước khi thay đổi trạng thái.
-- Đặt các thao tác dữ liệu cần tính nguyên tử trong cùng transaction khi chúng cùng một ranh giới lưu trữ.
-- Dùng optimistic locking hoặc pessimistic locking nếu nhiều request có thể cùng thay đổi một tài nguyên.
-- Nếu thao tác liên quan đến hệ thống ngoài, dùng cơ chế nhất quán phù hợp như outbox, saga hoặc quy trình bất đồng bộ; không giả định rollback cơ sở dữ liệu sẽ hoàn tác tác động bên ngoài.
-- Chỉ phát thông báo thành công sau khi thay đổi đã được chấp nhận và lưu theo đúng ngữ nghĩa của use case.
-- Với request có thể gửi lặp, xác định hành vi idempotent hoặc dùng idempotency key cho thao tác quan trọng.
+- Check inspectable preconditions before mutating state.
+- Enclose data operations requiring atomicity inside the same transaction when sharing one storage boundary.
+- Use optimistic locking or pessimistic locking if concurrent requests can mutate the same resource.
+- If an operation involves external systems, use an appropriate consistency mechanism such as outbox, saga, or async workflows; never assume a database rollback undoes external side effects.
+- Emit success notices only after changes are accepted and persisted per use case semantics.
+- For repeatable requests, define idempotent behavior or use idempotency keys for critical actions.
 
-Ví dụ, nếu đơn đã được hủy bởi request trước đó, sản phẩm có thể chọn trả thành công idempotent vì mục tiêu cuối cùng đã đạt; hoặc trả `409` để cho biết trạng thái hiện tại không cho phép thực hiện lại. Quyết định phụ thuộc hợp đồng nghiệp vụ, nhưng phải nhất quán và được ghi rõ.
+For example, if an order was already canceled by an earlier request, a product might return idempotent success since the desired end state is already achieved; or return `409` to indicate current state prohibits re-execution. The choice depends on the business contract, yet must remain consistent and documented.
 
-## 10. Bảo mật khi phản hồi từ chối
+## 10. Security in Rejection Responses
 
-Thông báo lỗi là dữ liệu gửi ra bên ngoài nên cần được kiểm soát:
+Error messages are outbound data and must be controlled:
 
-- Không trả stack trace, câu SQL, tên class nội bộ, đường dẫn máy chủ hoặc thông tin cấu hình.
-- Không tiết lộ dữ liệu của người dùng khác trong phần `detail`.
-- Cân nhắc trả cùng một thông báo cho “không tồn tại” và “không có quyền” nếu cần bảo vệ sự tồn tại của tài nguyên.
-- Không đưa nội dung request không tin cậy vào HTML mà không escape.
-- Không ghi lý do từ chối có chứa dữ liệu nhạy cảm vào log mở rộng hoặc URL.
-- Giữ mã lỗi ổn định nhưng tránh mã hóa thông tin bí mật vào chính mã đó.
+- Never return stack traces, SQL queries, internal class names, server paths, or configuration details.
+- Never leak other users' data inside `detail`.
+- Consider returning the same message for "not found" and "unauthorized" when protecting resource existence.
+- Never inject untrusted request content into HTML without escaping.
+- Never record rejection reasons containing sensitive data in broad logs or URLs.
+- Keep error codes stable while avoiding encoding secrets into the codes themselves.
 
-Ở phía máy chủ, log có thể ghi mã use case, mã lỗi, correlation ID, actor ID theo chính sách dữ liệu và định danh tài nguyên cần thiết. Log phải có kiểm soát truy cập và tránh lưu dữ liệu cá nhân quá mức.
+On the server side, logs can record use case code, error code, correlation ID, actor ID per data policy, and necessary resource identifiers. Logs must have access controls and avoid storing excessive personal data.
 
-## 11. Kiểm thử luồng từ chối nghiệp vụ
+## 11. Testing Business Rejection Flows
 
-Kiểm thử nên xác minh cả quyết định nghiệp vụ, trạng thái lưu trữ và phản hồi được gửi ra ngoài.
+Tests should verify the business decision, persisted state, and outbound response.
 
-| Phạm vi | Trường hợp | Kết quả cần xác minh |
+| Scope | Case | What to Verify |
 |---|---|---|
-| Domain Model | Hủy đơn đang chờ xử lý | Chấp nhận và đổi trạng thái đúng |
-| Domain Model | Hủy đơn đã giao | Từ chối với mã lý do phù hợp; trạng thái không đổi |
-| Application Service | Từ chối nghiệp vụ | Không lưu thay đổi dở dang hoặc phát sự kiện thành công |
-| Application Service | Người dùng không có quyền | Use case bị chặn theo chính sách; không thay đổi dữ liệu |
-| Controller HTML | Kết quả từ chối | Redirect hoặc render đúng View, có thông báo phù hợp |
-| Controller API | Kết quả từ chối | Status code và Problem Details đúng hợp đồng |
-| Concurrent request | Hai request cập nhật cùng tài nguyên | Một request không được ghi đè trạng thái mới bằng dữ liệu cũ |
-| Security | Lỗi có dữ liệu nhạy cảm | Response không làm lộ chi tiết nội bộ |
+| Domain Model | Cancel pending order | Accepted and transitions state accurately |
+| Domain Model | Cancel shipped order | Rejected with proper reason code; state unchanged |
+| Application Service | Business rejection | No partial changes saved or success events emitted |
+| Application Service | Unauthorized user | Use case blocked per policy; data unchanged |
+| HTML Controller | Rejection outcome | Redirects or renders proper View with matching message |
+| API Controller | Rejection outcome | Status code and Problem Details match contract |
+| Concurrent requests | Two requests update same resource | One request does not overwrite newer state with stale data |
+| Security | Error involving sensitive data | Response leaks no internal details |
 
-Ngoài trường hợp bình thường, cần kiểm thử khi repository lỗi, dịch vụ ngoài timeout và transaction rollback. Những trường hợp này là lỗi kỹ thuật hoặc lỗi điều phối, không được trả nhầm thành một từ chối nghiệp vụ thông thường.
+In addition to normal cases, test repository failures, external service timeouts, and transaction rollbacks. These are technical or orchestration failures and must not be mistakenly returned as ordinary business rejections.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-1. **Trả 500 cho mọi từ chối:** khiến client và hệ thống giám sát hiểu nhầm quy tắc nghiệp vụ là sự cố máy chủ.
-2. **Chỉ trả câu “Không thành công”:** người dùng không biết lý do hoặc bước tiếp theo.
-3. **Để View tự quyết định nghiệp vụ:** nút bị ẩn hoặc disabled không bảo vệ được endpoint.
-4. **Đưa thông báo đã dịch vào Model:** làm Domain Model phụ thuộc vào ngôn ngữ và giao diện.
-5. **Dùng chuỗi tự do làm mã lỗi:** khiến client phải phân tích văn bản và dễ hỏng khi đổi câu chữ.
-6. **Ghi một phần trạng thái trước khi từ chối:** tạo dữ liệu không nhất quán hoặc cần thao tác sửa thủ công.
-7. **Dùng cùng một status cho mọi nguyên nhân:** làm mất khác biệt giữa validation, quyền, xung đột trạng thái và lỗi kỹ thuật.
-8. **Tiết lộ chi tiết nội bộ:** response lỗi chứa stack trace, câu SQL hoặc dữ liệu người khác.
+1. **Returning 500 for every rejection:** misleads clients and monitoring into treating normal business rules as server outages.
+2. **Returning only "Operation failed":** leaves users unaware of the reason or next step.
+3. **Letting the View enforce business rules:** hidden or disabled buttons do not protect endpoints.
+4. **Putting translated messages inside the Model:** couples the Domain Model to languages and UI.
+5. **Using free-form strings as error codes:** forces clients to parse text and breaks easily on copy edits.
+6. **Writing partial state before rejecting:** creates inconsistent data requiring manual cleanup.
+7. **Using the same status for every cause:** blurs validation, authorization, state conflicts, and technical faults.
+8. **Disclosing internal details:** error responses contain stack traces, SQL, or another user's data.
 
-## 13. Quy trình thiết kế phản hồi từ chối
+## 13. Process for Designing Rejection Responses
 
-Khi xây dựng một use case có thể bị từ chối, hãy xác định trước các nhánh kết quả:
+When building a use case that may be rejected, define the outcome branches upfront:
 
-1. Liệt kê điều kiện nghiệp vụ có thể khiến thao tác bị từ chối.
-2. Gán mã lỗi ổn định cho từng nguyên nhân có ý nghĩa khác nhau đối với client.
-3. Xác định thành phần có thẩm quyền kiểm tra từng điều kiện: request validation, authorization hay Domain Model.
-4. Bảo đảm trạng thái không đổi nếu thao tác bị từ chối và giao dịch được xử lý đúng.
-5. Định nghĩa cách ánh xạ từng kết quả sang HTTP status và response body hoặc View.
-6. Viết thông báo dễ hiểu, an toàn, có thể bản địa hóa và hướng dẫn bước tiếp theo.
-7. Kiểm thử cả kết quả từ chối, dữ liệu sau xử lý và phản hồi bên ngoài.
+1. List business conditions that can cause the operation to be rejected.
+2. Assign a stable error code to each cause meaningful to clients.
+3. Identify the authoritative component checking each condition: request validation, authorization, or Domain Model.
+4. Ensure state remains unchanged on rejection and transactions are handled cleanly.
+5. Define how each outcome maps to HTTP status and response body or View.
+6. Write clear, safe, localizable messages guiding next steps.
+7. Test rejection outcomes, post-processing state, and external responses.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Khi nghiệp vụ từ chối thao tác, ứng dụng cần xem đó là một kết quả có ý nghĩa thay vì một lỗi kỹ thuật chung. Model hoặc domain policy quyết định quy tắc, Application Service điều phối use case và bảo vệ tính nhất quán, Controller ánh xạ kết quả sang hợp đồng HTTP, còn View trình bày lý do và hướng xử lý tiếp theo.
+When business logic rejects an operation, the application should treat it as a meaningful domain outcome rather than a generic technical error. The Model or domain policy decides the rule, the Application Service orchestrates the use case and preserves consistency, the Controller maps the outcome to the HTTP contract, and the View presents the reason and next steps.
 
-Phân biệt rõ validation, quyền truy cập, từ chối nghiệp vụ, xung đột đồng thời và lỗi kỹ thuật giúp chọn status code đúng, tạo thông báo hữu ích và hỗ trợ kiểm thử. Mã lỗi ổn định, response an toàn và trạng thái dữ liệu nhất quán là nền tảng để luồng tương tác MVC xử lý thất bại một cách đáng tin cậy.
+Clearly distinguishing validation, authorization, business rejection, concurrency conflict, and technical failure leads to accurate status codes, helpful messages, and maintainable tests. Stable error codes, safe responses, and consistent state form the foundation for reliable failure handling in MVC interaction flows.

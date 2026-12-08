@@ -1,260 +1,260 @@
-# Frame embedding: kiểm soát website nào được phép nhúng trang bằng iframe
+# Frame Embedding: Controlling Which Websites Are Allowed to Embed a Page via Iframe
 
-## 1. Frame embedding là gì?
+## 1. What Is Frame Embedding?
 
-**Frame embedding** là việc một trang web hiển thị tài liệu khác bên trong vùng nội dung của mình bằng các phần tử như iframe, frame hoặc object theo những cơ chế tương ứng của browser. Đây là chức năng hợp lệ của web: ứng dụng có thể nhúng bản đồ, video, trang thanh toán, dashboard hoặc một phần giao diện từ hệ thống khác.
+**Frame embedding** is when a web page displays another document inside its content area using elements such as `iframe`, `frame`, or `object` according to the browser's corresponding mechanisms. This is a legitimate web feature: applications can embed maps, videos, payment pages, dashboards, or UI components from other systems.
 
-Tuy nhiên, nếu một trang nhạy cảm cho phép website bất kỳ nhúng nó, kẻ tấn công có thể dùng giao diện của mình để đặt trang thật vào bên dưới một lớp nội dung đánh lừa. Người dùng tưởng đang nhấn một nút bình thường nhưng thực tế click hoặc thao tác chạm trúng nút trên trang được nhúng. Đây là nền tảng của **clickjacking** (UI redressing).
+However, if a sensitive page allows any website to embed it, an attacker can use their own UI to place the real page underneath a deceptive layer of content. The user thinks they are clicking a normal button, but the click or touch interaction actually lands on a button on the embedded page. This is the foundation of **clickjacking** (UI redressing).
 
-Ví dụ, một trang tài khoản có nút “Xác nhận” hoặc “Bật tính năng”. Nếu trang đó cho phép bị nhúng, một website khác có thể đặt iframe trong suốt hoặc căn chỉnh nó dưới một nút giả. Người dùng không nhận ra giao diện thật đang nhận thao tác.
+For example, an account page has a "Confirm" or "Enable feature" button. If that page allows itself to be embedded, another website can place a transparent iframe or align it beneath a fake button. The user does not realize the real UI is receiving the interaction.
 
-**Frame embedding defense** kiểm soát ai có thể đặt trang của ứng dụng vào browsing context lồng nhau. Cơ chế hiện đại là CSP directive **frame-ancestors**; header **X-Frame-Options** là lớp tương thích cũ hơn. Cần cấu hình đúng response của trang cần được bảo vệ, đồng thời phân biệt nó với frame-src, vốn kiểm soát trang hiện tại được phép nhúng những frame nào.
+**Frame embedding defense** controls who can place the application's page inside a nested browsing context. The modern mechanism is the CSP directive **frame-ancestors**; the **X-Frame-Options** header serves as an older compatibility layer. It must be configured correctly on the response of the page to be protected, while distinguishing it from `frame-src`, which controls which frames the current page is allowed to embed.
 
-Bài học thuộc chương **Clickjacking** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Module phân tích ranh giới bảo mật giữa browser, origin, cookie và ứng dụng web, đồng thời thực hành phòng vệ XSS, CSRF và clickjacking bằng CSP, security headers và kiểm chứng hành vi thực tế. Bài này tập trung vào quyền được nhúng một trang, chuỗi ancestor lồng nhau, cách cho phép parent đáng tin và cách kiểm thử trong browser.
+This lesson belongs to the **Clickjacking** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. The module analyzes security boundaries between the browser, origin, cookies, and web applications, while practicing XSS, CSRF, and clickjacking defenses using CSP, security headers, and real-world behavior verification. This lesson focuses on permissions to embed a page, nested ancestor chains, how to allow trusted parents, and how to test in the browser.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích frame embedding và cách nó tạo điều kiện cho clickjacking.
-2. Phân biệt trang được nhúng (framed document) với trang cha (embedding document).
-3. Cấu hình CSP frame-ancestors để chặn hoặc allowlist parent origin.
-4. Phân biệt frame-ancestors với frame-src, child-src và default-src.
-5. Hiểu vai trò, giới hạn và khả năng tương thích của X-Frame-Options.
-6. Phân tích nested frame chain và lý do mọi ancestor phải được cho phép.
-7. Dùng iframe sandbox và các thuộc tính liên quan để giảm quyền của nội dung được nhúng.
-8. Lựa chọn chính sách cho trang công khai, trang đăng nhập, dashboard và luồng tích hợp.
-9. Kiểm tra response header, DevTools Console và hành vi thực tế khi embedding.
+1. Explain frame embedding and how it creates conditions for clickjacking.
+2. Distinguish the embedded page (framed document) from the parent page (embedding document).
+3. Configure CSP `frame-ancestors` to block or allowlist parent origins.
+4. Distinguish `frame-ancestors` from `frame-src`, `child-src`, and `default-src`.
+5. Understand the role, limitations, and compatibility of `X-Frame-Options`.
+6. Analyze nested frame chains and why every ancestor must be allowed.
+7. Use `iframe sandbox` and related attributes to reduce privileges of embedded content.
+8. Select policies for public pages, login pages, dashboards, and integration flows.
+9. Inspect response headers, DevTools Console, and actual behavior during embedding.
 
-## 2. Clickjacking hoạt động như thế nào?
+## 2. How Does Clickjacking Work?
 
-Clickjacking là kỹ thuật đánh lừa người dùng tương tác với một giao diện khác với giao diện họ nghĩ mình đang thao tác. Kẻ tấn công không nhất thiết cần đọc nội dung trang đích. Chỉ cần browser tải trang đó vào iframe và người dùng thực hiện thao tác trên vùng bị che phủ hoặc căn chỉnh sai.
+Clickjacking is a technique that tricks users into interacting with a different UI than the one they think they are operating on. An attacker does not necessarily need to read the target page's content. The browser only needs to load that page into an iframe and have the user perform an action over the overlaid or misaligned area.
 
-Một kịch bản khái quát:
+A general scenario:
 
-1. Người dùng đang đăng nhập vào app.example.test.
-2. attacker.test mở một trang có iframe trỏ tới app.example.test/settings.
-3. Trang tấn công đặt một lớp giao diện giả phía trên iframe.
-4. Người dùng bấm nút giả như “Xem video” hoặc “Nhận quà”.
-5. Thao tác thực tế đi tới control trên trang tài khoản nằm bên dưới.
-6. Nếu ứng dụng không có xác nhận hoặc kiểm tra bổ sung, hành động có thể được thực hiện bằng phiên đang đăng nhập.
+1. The user is logged in to `app.example.test`.
+2. `attacker.test` opens a page with an iframe pointing to `app.example.test/settings`.
+3. The attacking page places a fake UI layer on top of the iframe.
+4. The user clicks a fake button such as "Watch video" or "Claim prize".
+5. The actual interaction goes to a control on the underlying account page.
+6. If the application lacks confirmation or additional checks, the action may be executed under the active logged-in session.
 
-Ví dụ minh họa cấu trúc embedding trong môi trường lab:
+Example illustrating an embedding structure in a lab environment:
 
 ~~~html
 <iframe
   src="https://app.example.test/settings"
-  title="Trang được nhúng"
+  title="Embedded page"
 ></iframe>
 ~~~
 
-Đây chỉ là ví dụ cấu trúc frame. Phòng vệ cần được thực hiện ở response của app.example.test để browser biết trang đó không được phép bị nhúng bởi parent không tin cậy.
+This is only an example of a frame structure. Defense must be implemented in the response of `app.example.test` so the browser knows that the page is not allowed to be embedded by untrusted parents.
 
-### 2.1. Vì sao SOP không chặn clickjacking?
+### 2.1. Why Does SOP Not Block Clickjacking?
 
-Same-Origin Policy hạn chế một trang khác origin đọc DOM và dữ liệu của trang được nhúng. Nhưng SOP không mặc định cấm trang khác tạo iframe hoặc hiển thị trang cross-origin.
+The Same-Origin Policy restricts a cross-origin page from reading the DOM and data of an embedded page. However, SOP does not by default prohibit another page from creating an iframe or displaying a cross-origin page.
 
-Vì vậy hai điều có thể cùng đúng:
+Thus, two things can be true at the same time:
 
-- attacker.test không thể đọc nội dung DOM của app.example.test.
-- browser vẫn có thể hiển thị app.example.test trong iframe và chuyển thao tác chuột/chạm tới vùng đó.
+- `attacker.test` cannot read the DOM content of `app.example.test`.
+- The browser can still render `app.example.test` inside an iframe and forward mouse/touch interactions to that area.
 
-Clickjacking chủ yếu khai thác việc **trang có thể được hiển thị và nhận tương tác**, không đòi hỏi kẻ tấn công đọc response. Cần chính sách framing riêng như frame-ancestors hoặc X-Frame-Options.
+Clickjacking primarily exploits the fact that **a page can be displayed and receive interactions**, without requiring the attacker to read the response. A dedicated framing policy such as `frame-ancestors` or `X-Frame-Options` is needed.
 
-### 2.2. Clickjacking không chỉ là iframe trong suốt
+### 2.2. Clickjacking Is More Than Just Transparent Iframes
 
-Các biến thể có thể dùng:
+Variants may use:
 
-- Iframe trong suốt hoặc opacity rất thấp.
-- Iframe được đặt lệch hoặc cắt một phần.
-- Nội dung giả phủ lên control thật.
-- Nhiều frame lồng nhau.
-- Điều hướng hoặc cửa sổ popup để tạo luồng tương tác gây nhầm lẫn.
-- Giao diện được tối ưu cho thao tác chạm trên thiết bị di động.
+- Transparent or very low-opacity iframes.
+- Offset or partially cropped iframes.
+- Fake content overlaid on real controls.
+- Multiple nested frames.
+- Navigation or popup windows to create a confusing interaction flow.
+- Interfaces optimized for touch interactions on mobile devices.
 
-Do đó chỉ tìm một iframe có opacity bằng 0 không đủ để xác định hoặc phòng vệ clickjacking. Hãy giới hạn quyền framing ở browser và thiết kế xác nhận cho thao tác nhạy cảm.
+Therefore, simply looking for an iframe with opacity 0 is insufficient to detect or defend against clickjacking. Restrict framing permissions in the browser and design confirmations for sensitive actions.
 
-## 3. Vai trò của embedding page và framed page
+## 3. Roles of the Embedding Page and Framed Page
 
-Cần phân biệt hai phía:
+Two sides must be distinguished:
 
-- **Embedding page / parent:** tài liệu chứa iframe và yêu cầu nhúng trang khác.
-- **Framed page / child:** tài liệu được browser tải bên trong iframe.
+- **Embedding page / parent:** the document that contains the iframe and requests embedding another page.
+- **Framed page / child:** the document loaded by the browser inside the iframe.
 
-Ví dụ:
+Example:
 
 ~~~html
-<!-- Trang parent: portal.example.test -->
+<!-- Parent page: portal.example.test -->
 <iframe src="https://billing.example.test/payment"></iframe>
 ~~~
 
-Trong ví dụ, portal.example.test là parent; billing.example.test là framed page.
+In the example, `portal.example.test` is the parent; `billing.example.test` is the framed page.
 
-Nếu billing.example.test muốn chỉ cho portal.example.test nhúng nó, header cần được gửi từ billing.example.test:
+If `billing.example.test` wants to allow only `portal.example.test` to embed it, the header must be sent by `billing.example.test`:
 
 ~~~http
 Content-Security-Policy: frame-ancestors https://portal.example.test
 ~~~
 
-Trang parent không thể tự tuyên bố thay cho child rằng child chỉ được nhúng bởi một số website. Quyết định cho phép hay từ chối embedding thuộc về response của framed page.
+The parent page cannot declare on the child's behalf that the child may only be embedded by certain websites. The decision to allow or deny embedding belongs to the framed page's response.
 
-### 3.1. Quyền framing là chính sách của trang đích
+### 3.1. Framing Permission Is the Target Page's Policy
 
-Cấu hình CSP trên portal.example.test không thể thay thế frame-ancestors của billing.example.test. Nếu portal đặt frame-src để cho phép billing, điều đó chỉ nói portal được phép tải billing vào frame; nó không nói billing được phép xuất hiện bên trong portal.
+A CSP configuration on `portal.example.test` cannot replace `frame-ancestors` on `billing.example.test`. If the portal sets `frame-src` to allow billing, that only states the portal is allowed to load billing in a frame; it does not state that billing is allowed to appear inside the portal.
 
-Cần xem hai hướng độc lập:
+Two independent directions must be considered:
 
-1. Parent có được phép tải child không? Dùng frame-src ở parent.
-2. Child có cho phép parent nhúng mình không? Dùng frame-ancestors ở child.
+1. Is the parent allowed to load the child? Use `frame-src` on the parent.
+2. Does the child allow the parent to embed it? Use `frame-ancestors` on the child.
 
-## 4. CSP frame-ancestors
+## 4. CSP `frame-ancestors`
 
-**frame-ancestors** là CSP directive xác định những ancestor nào được phép nhúng tài liệu hiện tại. Nó kiểm tra các ancestor browsing context trong chuỗi frame, bao gồm parent trực tiếp và các ancestor ở phía trên.
+**`frame-ancestors`** is a CSP directive specifying which ancestors are allowed to embed the current document. It checks the ancestor browsing contexts in the frame chain, including the immediate parent and higher ancestors.
 
-Ví dụ chặn mọi framing:
+Example blocking all framing:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'none'
 ~~~
 
-Chỉ cho phép cùng origin:
+Allowing only the same origin:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'self'
 ~~~
 
-Cho phép cùng origin và một portal cụ thể:
+Allowing the same origin and a specific portal:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'self' https://portal.example.test
 ~~~
 
-Nếu ancestor không khớp source list, browser từ chối tải tài liệu vào frame và ghi nhận CSP violation. Khi truy cập URL trực tiếp ở top-level, không có ancestor cần kiểm tra nên frame-ancestors không chặn việc mở trang trực tiếp.
+If an ancestor does not match the source list, the browser refuses to load the document into the frame and logs a CSP violation. When accessing the URL directly at the top level, there are no ancestors to check, so `frame-ancestors` does not block opening the page directly.
 
-### 4.1. 'none': không cho bất kỳ trang nào nhúng
+### 4.1. `'none'`: Do Not Allow Any Page to Embed
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'none'
 ~~~
 
-Đây là lựa chọn mạnh cho trang tài khoản, quản trị hoặc trang không có nhu cầu tích hợp iframe. Nó ngăn cả same-origin parent nhúng trang.
+This is a strong choice for account pages, admin pages, or pages without iframe integration needs. It prevents even a same-origin parent from embedding the page.
 
-Nếu một sản phẩm có widget cần được nhúng, không dùng none trên widget đó; thiết kế allowlist origin cụ thể.
+If a product has a widget that needs to be embedded, do not use `'none'` on that widget; design a specific origin allowlist instead.
 
-### 4.2. 'self': chỉ cho phép cùng origin
+### 4.2. `'self'`: Allow Only Same Origin
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'self'
 ~~~
 
-self dựa trên origin của framed document. Origin gồm scheme, host và port. Một subdomain khác thường không được coi là cùng origin, kể cả khi cùng registrable domain.
+`'self'` is based on the framed document's origin. An origin consists of scheme, host, and port. A different subdomain is generally not considered the same origin, even when sharing the same registrable domain.
 
-Ví dụ app.example.test và portal.example.test là hai origin khác nhau. Nếu portal cần nhúng app, chỉ self sẽ chặn việc đó.
+For example, `app.example.test` and `portal.example.test` are two different origins. If the portal needs to embed the app, `'self'` alone will block it.
 
-### 4.3. Host source cụ thể
+### 4.3. Specific Host Source
 
 ~~~http
 Content-Security-Policy: frame-ancestors https://portal.example.test
 ~~~
 
-Host source nên được khai báo rõ scheme, host và port nếu cần. Điều này giúp tránh vô tình cho phép nhiều origin hơn dự định.
+A host source should explicitly declare scheme, host, and port if necessary. This helps avoid unintentionally allowing more origins than intended.
 
-Nếu portal có nhiều môi trường:
+If the portal has multiple environments:
 
 ~~~http
 Content-Security-Policy: frame-ancestors https://portal.example.test https://portal-staging.example.test
 ~~~
 
-Chỉ đưa staging vào policy production khi thật sự cần. Tốt hơn là policy được cấu hình theo môi trường và không mang origin thử nghiệm sang production.
+Include staging in a production policy only when strictly necessary. It is better for the policy to be configured per environment and not carry test origins into production.
 
-### 4.4. Wildcard và scheme source
+### 4.4. Wildcards and Scheme Sources
 
-Có thể dùng source expression rộng hơn theo cú pháp CSP, nhưng wildcard làm tăng phạm vi tin cậy. Ví dụ cho phép subdomain:
+Broader source expressions can be used per CSP syntax, but wildcards expand the scope of trust. Example allowing subdomains:
 
 ~~~http
 Content-Security-Policy: frame-ancestors https://*.example.test
 ~~~
 
-Hãy kiểm tra kỹ phạm vi subdomain, tenant host, hệ thống legacy và DNS. Một subdomain bị chiếm quyền có thể trở thành parent được phép nhúng trang nhạy cảm.
+Carefully audit subdomain scope, tenant hosts, legacy systems, and DNS. A compromised subdomain can become an authorized parent allowed to embed a sensitive page.
 
-Không dùng wildcard chỉ để tránh lỗi tích hợp. Ưu tiên allowlist chính xác cho từng parent đã xác minh.
+Do not use wildcards just to avoid integration errors. Prefer exact allowlists for verified parents.
 
-### 4.5. Không dùng 'unsafe-inline' hoặc nonce cho frame-ancestors
+### 4.5. Do Not Use `'unsafe-inline'` or Nonces for `frame-ancestors`
 
-frame-ancestors là source list dành cho ancestor origin. Nó không nhận nonce/hash như script-src và không dùng unsafe-inline để cho phép parent. Hãy khai báo origin source phù hợp.
+`frame-ancestors` is a source list for ancestor origins. It does not accept nonces/hashes like `script-src` and does not use `'unsafe-inline'` to allow a parent. Declare appropriate origin sources instead.
 
-## 5. frame-ancestors không fallback về default-src
+## 5. `frame-ancestors` Does Not Fall Back to `default-src`
 
-Đây là điểm dễ nhầm khi viết CSP.
+This is a common point of confusion when writing CSP.
 
-**frame-ancestors không có fallback về default-src.** Nếu policy chỉ có:
+**`frame-ancestors` does not fall back to `default-src`.** If a policy only has:
 
 ~~~http
 Content-Security-Policy: default-src 'self'
 ~~~
 
-thì điều đó không tự giới hạn website nào được phép nhúng trang hiện tại.
+that does not automatically restrict which websites are allowed to embed the current page.
 
-Muốn cấm hoặc giới hạn embedding, phải khai báo rõ:
+To forbid or restrict embedding, it must be explicitly declared:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; frame-ancestors 'none'
 ~~~
 
-Hoặc:
+Or:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; frame-ancestors 'self' https://portal.example.test
 ~~~
 
-Không suy luận frame-ancestors từ default-src, frame-src hoặc child-src. Chúng điều khiển các hướng khác nhau.
+Do not infer `frame-ancestors` from `default-src`, `frame-src`, or `child-src`. They control different directions.
 
-## 6. Phân biệt frame-ancestors, frame-src và child-src
+## 6. Distinguishing `frame-ancestors`, `frame-src`, and `child-src`
 
-Các directive có tên gần nhau nhưng giải quyết các câu hỏi khác nhau:
+These directives have similar names but address different questions:
 
-| Directive | Được cấu hình trên | Câu hỏi |
+| Directive | Configured On | Question |
 | --- | --- | --- |
-| frame-ancestors | Framed page / child | Website nào được phép nhúng trang hiện tại? |
-| frame-src | Embedding page / parent | Trang hiện tại được phép tải URL nào vào iframe/frame? |
-| child-src | Parent, theo cơ chế fallback cũ | Nguồn nào được phép cho worker/frame trong các browser hỗ trợ; frame-src có thể ghi đè cho frame. |
-| default-src | Document hiện tại | Fallback cho một số fetch directive, không áp dụng cho frame-ancestors. |
+| `frame-ancestors` | Framed page / child | Which websites are allowed to embed the current page? |
+| `frame-src` | Embedding page / parent | Which URLs is the current page allowed to load into an iframe/frame? |
+| `child-src` | Parent, per legacy fallback mechanism | Which sources are allowed for workers/frames in supporting browsers; `frame-src` can override for frames. |
+| `default-src` | Current document | Fallback for certain fetch directives; does not apply to `frame-ancestors`. |
 
-Ví dụ parent portal:
+Example parent portal:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; frame-src https://billing.example.test
 ~~~
 
-Portal được phép tải billing vào frame theo frame-src.
+The portal is allowed to load billing in a frame according to `frame-src`.
 
-Ví dụ child billing:
+Example child billing:
 
 ~~~http
 Content-Security-Policy: frame-ancestors https://portal.example.test
 ~~~
 
-Billing cho phép portal nhúng nó.
+Billing allows the portal to embed it.
 
-Để tích hợp hoạt động, cả hai phía phải cho phép theo chính sách của mình. Parent có thể cho phép child nhưng child vẫn từ chối parent; ngược lại child có thể cho phép parent nhưng parent vẫn chặn URL child.
+For the integration to work, both sides must permit it under their respective policies. A parent may allow a child while the child still rejects the parent; conversely, a child may allow the parent while the parent still blocks the child's URL.
 
-### 6.1. frame-src không bảo vệ child khỏi clickjacking
+### 6.1. `frame-src` Does Not Protect the Child from Clickjacking
 
-Nếu app.example.test chỉ cấu hình:
+If `app.example.test` only configures:
 
 ~~~http
 Content-Security-Policy: frame-src 'self'
 ~~~
 
-thì app chỉ giới hạn những frame mà chính app được phép tải. Điều đó không ngăn attacker.test nhúng app vào iframe của họ. Muốn bảo vệ app khỏi bị nhúng, cần frame-ancestors trên response của app.
+then the app only restricts which frames the app itself is allowed to load. That does not stop `attacker.test` from embedding the app in their iframe. To protect the app from being embedded, `frame-ancestors` is needed on the app's response.
 
-### 6.2. child-src không thay frame-ancestors
+### 6.2. `child-src` Does Not Replace `frame-ancestors`
 
-child-src từng được dùng như fallback cho một số loại tài nguyên frame/worker. Nó không phải directive kiểm soát ancestor nào được phép chứa document hiện tại. Không dùng child-src thay cho frame-ancestors.
+`child-src` was historically used as a fallback for certain frame/worker resource types. It is not a directive controlling which ancestors are allowed to contain the current document. Do not use `child-src` in place of `frame-ancestors`.
 
-## 7. Nested frames: mọi ancestor đều phải được cho phép
+## 7. Nested Frames: Every Ancestor Must Be Allowed
 
-Một framed page có thể nằm trong nhiều lớp iframe:
+A framed page may sit inside multiple layers of iframes:
 
 ~~~text
 top.example.test
@@ -262,84 +262,84 @@ top.example.test
         └── app.example.test
 ~~~
 
-Nếu app.example.test khai báo:
+If `app.example.test` declares:
 
 ~~~http
 Content-Security-Policy: frame-ancestors https://portal.example.test
 ~~~
 
-browser kiểm tra toàn bộ ancestor chain. top.example.test cũng là ancestor; nếu nó không khớp policy, việc nhúng có thể bị chặn dù parent trực tiếp là portal.example.test.
+the browser checks the entire ancestor chain. `top.example.test` is also an ancestor; if it does not match the policy, embedding may be blocked even though the immediate parent is `portal.example.test`.
 
-Nếu cả hai ancestor đều là parent hợp lệ:
+If both ancestors are legitimate parents:
 
 ~~~http
 Content-Security-Policy: frame-ancestors https://portal.example.test https://top.example.test
 ~~~
 
-thì mỗi ancestor trong chain phải khớp một source expression được phép.
+then every ancestor in the chain must match an allowed source expression.
 
-Điểm quan trọng: frame-ancestors không chỉ kiểm tra parent trực tiếp. Nếu một hệ thống tích hợp qua nhiều lớp frame, cần liệt kê và kiểm thử cả chuỗi ancestor thật.
+Key takeaway: `frame-ancestors` does not check only the immediate parent. If a system integrates through multiple frame layers, the entire real ancestor chain must be listed and tested.
 
-### 7.1. Không cho phép một ancestor lạ chỉ vì parent trực tiếp đáng tin
+### 7.1. Do Not Allow an Unknown Ancestor Just Because the Immediate Parent Is Trusted
 
-Giả sử portal.example.test là đối tác hợp lệ nhưng bị nhúng vào attacker.test. Nếu policy child chỉ kiểm tra portal, người ta có thể nghĩ portal đủ tin cậy. Browser kiểm tra cả ancestor chain để tránh việc một frame hợp lệ bị bọc bên trong một trang không được phép.
+Suppose `portal.example.test` is a legitimate partner, but it is embedded inside `attacker.test`. If the child policy only checked the portal, one might assume the portal is trustworthy enough. The browser checks the entire ancestor chain to prevent a valid frame from being wrapped inside an unauthorized page.
 
-Nếu cần cho phép tích hợp nhiều tầng, hãy xác định chính xác mọi origin có thể xuất hiện trong chain và lý do chúng được tin cậy.
+If multi-layer integration must be allowed, identify every exact origin that can appear in the chain and why they are trusted.
 
-## 8. X-Frame-Options: lớp tương thích cũ
+## 8. `X-Frame-Options`: Legacy Compatibility Layer
 
-**X-Frame-Options (XFO)** là HTTP response header được dùng trước CSP frame-ancestors để kiểm soát việc trang có được nhúng vào frame hay không.
+**`X-Frame-Options` (XFO)** is an HTTP response header used prior to CSP `frame-ancestors` to control whether a page may be embedded in a frame.
 
-Hai giá trị phổ biến:
+Two common values:
 
 ~~~http
 X-Frame-Options: DENY
 ~~~
 
-Chặn trang được hiển thị trong frame.
+Blocks the page from being displayed in a frame.
 
 ~~~http
 X-Frame-Options: SAMEORIGIN
 ~~~
 
-Chỉ cho phép framing từ cùng origin theo cách xử lý của browser hỗ trợ.
+Allows framing only from the same origin according to the supporting browser's handling.
 
-Một số hệ thống cũ từng dùng ALLOW-FROM, nhưng giá trị này đã lỗi thời và không được hỗ trợ nhất quán. Không dùng ALLOW-FROM để xây allowlist parent hiện đại.
+Some older systems used `ALLOW-FROM`, but this value is deprecated and not consistently supported. Do not use `ALLOW-FROM` to build a modern parent allowlist.
 
-### 8.1. DENY và SAMEORIGIN
+### 8.1. `DENY` and `SAMEORIGIN`
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| DENY | Không cho nhúng vào frame. |
-| SAMEORIGIN | Cho phép framing khi ancestor đáp ứng quy tắc same-origin của browser. |
-| ALLOW-FROM | Cũ/không tương thích rộng; không dùng cho thiết kế mới. |
+| `DENY` | Disallows embedding in a frame. |
+| `SAMEORIGIN` | Allows framing when ancestors satisfy the browser's same-origin rules. |
+| `ALLOW-FROM` | Legacy/lacks broad compatibility; do not use for new designs. |
 
-Nếu trang không cần được nhúng, DENY là lựa chọn legacy rõ ràng. Nếu cần tích hợp same-origin, SAMEORIGIN có thể hỗ trợ browser cũ.
+If a page does not need to be embedded, `DENY` is the clear legacy choice. If same-origin integration is needed, `SAMEORIGIN` can support older browsers.
 
-### 8.2. CSP frame-ancestors và XFO
+### 8.2. CSP `frame-ancestors` and XFO
 
-CSP frame-ancestors là cơ chế hiện đại, hỗ trợ allowlist nhiều origin. XFO chỉ có các lựa chọn hạn chế và không biểu đạt được danh sách parent tùy ý.
+CSP `frame-ancestors` is the modern mechanism, supporting multi-origin allowlists. XFO has only limited options and cannot express an arbitrary list of parents.
 
-Trong browser hiện đại, CSP frame-ancestors được ưu tiên khi có mặt và XFO không được dùng để ghi đè một policy frame-ancestors hợp lệ. Tuy nhiên, vẫn có thể gửi XFO để hỗ trợ browser cũ nếu giá trị không mâu thuẫn với CSP.
+In modern browsers, CSP `frame-ancestors` takes precedence when present, and XFO is not used to override a valid `frame-ancestors` policy. However, XFO can still be sent to support older browsers as long as its value does not conflict with CSP.
 
-Ví dụ không nên kết hợp:
+Example of a combination to avoid:
 
 ~~~http
 Content-Security-Policy: frame-ancestors https://portal.example.test
 X-Frame-Options: DENY
 ~~~
 
-Browser hiện đại xử lý frame-ancestors theo CSP; browser cũ chỉ hiểu XFO có thể chặn portal. Kết quả là tích hợp không nhất quán. Nếu cần portal embedding và vẫn muốn hỗ trợ browser cũ, XFO SAMEORIGIN cũng không biểu đạt được portal cross-origin; cần quyết định rõ browser support và mức tương thích chấp nhận được.
+Modern browsers evaluate `frame-ancestors` per CSP; older browsers that only understand XFO may block the portal. The result is inconsistent integration. If portal embedding is needed while still supporting older browsers, `XFO SAMEORIGIN` also cannot express a cross-origin portal; you must clearly decide on browser support and acceptable compatibility levels.
 
-### 8.3. Không dùng XFO ALLOW-FROM cho allowlist nhiều origin
+### 8.3. Do Not Use XFO `ALLOW-FROM` for Multi-Origin Allowlists
 
-ALLOW-FROM không phải phương án thay thế frame-ancestors. Browser có thể bỏ qua hoặc xử lý khác nhau. Với nhiều parent origin, dùng CSP frame-ancestors; xác định fallback cho browser cũ theo yêu cầu sản phẩm.
+`ALLOW-FROM` is not a substitute for `frame-ancestors`. Browsers may ignore it or handle it differently. For multiple parent origins, use CSP `frame-ancestors`; determine fallback behavior for older browsers according to product requirements.
 
-## 9. Header phải được gửi từ framed response
+## 9. Headers Must Be Sent from the Framed Response
 
-frame-ancestors và X-Frame-Options là response headers của **tài liệu cần bảo vệ**.
+`frame-ancestors` and `X-Frame-Options` are response headers of the **document to protect**.
 
-Ví dụ response từ app.example.test:
+Example response from `app.example.test`:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -348,23 +348,23 @@ Content-Security-Policy: frame-ancestors 'none'
 X-Frame-Options: DENY
 ~~~
 
-Nếu cấu hình header chỉ trên portal.example.test, nó không thay thế chính sách của app.example.test.
+Configuring headers only on `portal.example.test` does not replace the policy of `app.example.test`.
 
-Cần bảo đảm header xuất hiện trên mọi response HTML nhạy cảm có thể được nhúng:
+Ensure headers appear on all sensitive HTML responses that could be embedded:
 
-- Trang đăng nhập.
-- Trang cài đặt tài khoản.
-- Dashboard quản trị.
-- Trang xác nhận giao dịch.
-- Trang reset password hoặc thay đổi thông tin bảo mật.
-- Error page có nội dung nhạy cảm.
-- Các route trả HTML qua nhiều backend hoặc reverse proxy.
+- Login pages.
+- Account settings pages.
+- Admin dashboards.
+- Transaction confirmation pages.
+- Password reset or security information update pages.
+- Error pages containing sensitive content.
+- Routes returning HTML through multiple backends or reverse proxies.
 
-Một số route có thể được render bởi service khác hoặc đi qua redirect. Kiểm tra response cuối cùng chứa document được browser nhúng, không chỉ response đầu tiên trong chuỗi redirect.
+Some routes may be rendered by a different service or go through redirects. Inspect the final response containing the document embedded by the browser, not just the first response in a redirect chain.
 
-## 10. Frame-ancestors phải dùng HTTP header
+## 10. `frame-ancestors` Must Use an HTTP Header
 
-frame-ancestors không có hiệu lực khi khai báo bằng meta element:
+`frame-ancestors` has no effect when declared via a `<meta>` element:
 
 ~~~html
 <meta
@@ -373,154 +373,154 @@ frame-ancestors không có hiệu lực khi khai báo bằng meta element:
 >
 ~~~
 
-Browser không áp dụng frame-ancestors từ meta CSP. Hãy gửi qua HTTP response header:
+Browsers do not enforce `frame-ancestors` from meta CSP. Send it via an HTTP response header:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'none'
 ~~~
 
-Đây là điểm khác với một số directive CSP khác có thể khai báo trong meta ở phạm vi hỗ trợ. Đối với frame-ancestors, cấu hình ở response header là bắt buộc.
+This differs from some other CSP directives that can be declared in meta tags where supported. For `frame-ancestors`, configuration in the response header is mandatory.
 
-## 11. Nhiều CSP policies và frame-ancestors
+## 11. Multiple CSP Policies and `frame-ancestors`
 
-Một response có thể nhận nhiều CSP enforce policies. Browser áp dụng tất cả policy đang có hiệu lực; một ancestor phải được cho phép bởi từng policy liên quan.
+A response may receive multiple enforcing CSP policies. Browsers apply all active policies; an ancestor must be permitted by each relevant policy.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'self' https://portal.example.test
 Content-Security-Policy: frame-ancestors 'self'
 ~~~
 
-Portal cross-origin bị policy thứ hai chặn. Policy thứ hai không mở rộng quyền mà thu hẹp tập ancestor được phép.
+The cross-origin portal is blocked by the second policy. The second policy does not expand permissions; it narrows the set of allowed ancestors.
 
-Điều này thường xảy ra khi CSP được thêm ở cả ứng dụng, framework, reverse proxy hoặc CDN. Nếu portal hợp lệ vẫn bị chặn, kiểm tra tất cả response headers thay vì chỉ xem một header trong cấu hình source code.
+This commonly happens when CSP is added across the application, framework, reverse proxy, or CDN. If a legitimate portal is still blocked, inspect all response headers rather than looking at only a single header in application source configuration.
 
 ### 11.1. Report-Only
 
-CSP Report-Only có thể dùng để quan sát vi phạm của frame-ancestors mà không chặn embedding theo policy Report-Only đó:
+CSP Report-Only can be used to observe `frame-ancestors` violations without blocking embedding under that Report-Only policy:
 
 ~~~http
 Content-Security-Policy-Report-Only: frame-ancestors 'self' https://portal.example.test
 ~~~
 
-Report-Only không thay policy enforce hiện tại. Nếu trang chưa có policy enforce, Report-Only cũng không tự bảo vệ khỏi clickjacking. Dùng nó để quan sát trước khi triển khai enforcement, không xem nó là lớp phòng vệ đã bật.
+Report-Only does not replace an existing enforcing policy. If the page has no enforcing policy yet, Report-Only also does not protect against clickjacking on its own. Use it to observe before rolling out enforcement, not as an active defense layer.
 
-## 12. Cho phép parent đáng tin: thiết kế allowlist
+## 12. Allowing Trusted Parents: Designing an Allowlist
 
-Nhiều sản phẩm cần được nhúng có kiểm soát, ví dụ:
+Many products require controlled embedding, for example:
 
-- Widget thanh toán trong portal của doanh nghiệp.
-- Dashboard được nhúng trong trang quản trị nội bộ.
-- Ứng dụng đối tác có hợp đồng tích hợp.
-- Trang đăng nhập hoặc nội dung SSO trong một luồng được thiết kế riêng.
+- Payment widgets inside an enterprise portal.
+- Dashboards embedded inside internal admin pages.
+- Partner applications with integration agreements.
+- Login pages or SSO content in a custom-designed flow.
 
-Một allowlist nên dựa trên origin đã xác minh:
+An allowlist should be based on verified origins:
 
 ~~~http
 Content-Security-Policy: frame-ancestors https://portal.example.test https://admin.example.test
 ~~~
 
-Origin bao gồm scheme, host và port. Không chỉ kiểm tra tên miền cấp cao hoặc hậu tố chuỗi. Hai host sau là origin khác nhau:
+An origin includes scheme, host, and port. Do not check only the top-level domain or a string suffix. The following two hosts are different origins:
 
 ~~~text
 https://portal.example.test
 https://portal.example.test.attacker.test
 ~~~
 
-Không dùng wildcard rộng như *.example.test nếu mọi subdomain không cùng mức tin cậy. Nếu cho phép subdomain động, cần quản lý việc tạo, thu hồi và sở hữu subdomain như một phần của threat model.
+Do not use broad wildcards like `*.example.test` if not all subdomains share the same trust level. If allowing dynamic subdomains, manage subdomain creation, revocation, and ownership as part of the threat model.
 
-### 12.1. Không xây allowlist bằng cách phản chiếu Origin tùy ý
+### 12.1. Do Not Build an Allowlist by Reflecting Arbitrary `Origin`
 
-Một anti-pattern là đọc header Origin từ request rồi đưa thẳng vào frame-ancestors response:
+An anti-pattern is reading the `Origin` header from the request and echoing it straight into the `frame-ancestors` response:
 
 ~~~text
-Content-Security-Policy: frame-ancestors <Origin do client gửi>
+Content-Security-Policy: frame-ancestors <client-supplied Origin>
 ~~~
 
-Nếu không xác minh Origin bằng allowlist cố định phía server, attacker có thể tự chọn parent origin và làm chính sách cho phép họ. Hãy parse origin, so khớp với danh sách được cấu hình và chỉ trả policy tương ứng với cấu hình đã phê duyệt.
+Without verifying `Origin` against a server-side static allowlist, an attacker can choose their own parent origin and make the policy allow them. Parse the origin, match it against a configured list, and only return a policy corresponding to approved configurations.
 
-Nếu response thay đổi theo Origin, cần xem xét cache key và Vary để tránh CDN/proxy phục vụ policy của một origin cho origin khác. Cấu hình tĩnh theo route hoặc tenant thường dễ kiểm soát hơn.
+If the response varies by `Origin`, consider cache keys and `Vary` so a CDN/proxy does not serve one origin's policy to another origin. Static configuration per route or tenant is usually easier to control.
 
-### 12.2. Tách route cần embedding và route không cần embedding
+### 12.2. Separate Embeddable Routes from Non-Embeddable Routes
 
-Nếu chỉ widget cần nhúng, hãy cấp frame-ancestors allowlist cho route widget. Các route tài khoản hoặc quản trị khác có thể dùng frame-ancestors 'none'. Không mở quyền framing toàn ứng dụng chỉ vì một trang tích hợp cần iframe.
+If only a widget needs embedding, grant the `frame-ancestors` allowlist to the widget route. Other account or admin routes can use `frame-ancestors 'none'`. Do not open framing permissions application-wide just because one integration page needs an iframe.
 
-## 13. Iframe sandbox: giới hạn quyền của nội dung được nhúng
+## 13. `iframe sandbox`: Restricting Capabilities of Embedded Content
 
-Thuộc tính sandbox trên iframe có thể áp đặt giới hạn bổ sung cho tài liệu con:
+The `sandbox` attribute on an iframe can impose additional restrictions on the child document:
 
 ~~~html
 <iframe
   src="https://widgets.example.test/report"
-  title="Báo cáo"
+  title="Report"
   sandbox
 ></iframe>
 ~~~
 
-Sandbox mặc định áp dụng một tập hạn chế như chặn script và giới hạn một số điều hướng/form theo quy tắc HTML. Có thể mở từng quyền bằng token trong thuộc tính sandbox khi thật sự cần.
+By default, `sandbox` applies a set of restrictions such as blocking scripts and limiting certain navigations/forms per HTML rules. Individual permissions can be enabled using tokens in the `sandbox` attribute when genuinely needed.
 
-Ví dụ:
+Example:
 
 ~~~html
 <iframe
   src="https://widgets.example.test/report"
-  title="Báo cáo"
+  title="Report"
   sandbox="allow-scripts"
 ></iframe>
 ~~~
 
-### 13.1. Chỉ cấp quyền cần thiết
+### 13.1. Grant Only Needed Permissions
 
-Các token thường gặp:
+Common tokens:
 
-| Token | Ý nghĩa khái quát |
+| Token | General Meaning |
 | --- | --- |
-| allow-scripts | Cho phép script trong frame chạy. |
-| allow-forms | Cho phép gửi form. |
-| allow-same-origin | Giữ origin thật của tài liệu thay vì sandbox opaque origin. |
-| allow-popups | Cho phép mở popup theo quy tắc sandbox. |
-| allow-downloads | Cho phép download trong các trường hợp được hỗ trợ. |
-| allow-top-navigation | Cho phép điều hướng top-level; quyền rộng, cần thận trọng. |
-| allow-top-navigation-by-user-activation | Cho phép top navigation khi có user activation theo quy tắc browser. |
+| `allow-scripts` | Allows scripts inside the frame to run. |
+| `allow-forms` | Allows form submission. |
+| `allow-same-origin` | Preserves the document's real origin instead of a sandboxed opaque origin. |
+| `allow-popups` | Allows opening popups according to sandbox rules. |
+| `allow-downloads` | Allows downloads in supported cases. |
+| `allow-top-navigation` | Allows top-level navigation; broad privilege, requires caution. |
+| `allow-top-navigation-by-user-activation` | Allows top navigation with user activation per browser rules. |
 
-Không thêm toàn bộ token chỉ để làm widget hoạt động. Bắt đầu với sandbox không có token rồi chỉ mở quyền đã chứng minh cần thiết.
+Do not add every token just to make a widget work. Start with an empty `sandbox` without tokens and only open permissions proven to be necessary.
 
-### 13.2. allow-scripts kết hợp allow-same-origin
+### 13.2. `allow-scripts` Combined with `allow-same-origin`
 
-Với nội dung same-origin, kết hợp allow-scripts và allow-same-origin có thể làm giảm đáng kể lợi ích sandbox: script trong frame có thể có quyền cùng origin và trong một số tình huống truy cập parent để gỡ thuộc tính sandbox hoặc tương tác với document cha.
+For same-origin content, combining `allow-scripts` and `allow-same-origin` can significantly reduce the benefit of sandboxing: scripts in the frame may have same-origin access and in some scenarios access the parent to remove the `sandbox` attribute or interact with the parent document.
 
-Không dùng cặp này một cách máy móc cho nội dung không tin cậy. Nếu cần script, cân nhắc phục vụ nội dung từ origin riêng và chỉ cấp quyền tối thiểu.
+Do not use this pair mechanically for untrusted content. If scripts are needed, consider serving the content from a separate origin and granting only minimal permissions.
 
-### 13.3. Sandbox không thay frame-ancestors
+### 13.3. Sandbox Does Not Replace `frame-ancestors`
 
-sandbox là chính sách của embedding page đối với frame con mà nó tạo. frame-ancestors là chính sách của framed page về ai được phép nhúng nó. Hai cơ chế bổ sung nhau nhưng không thay thế nhau.
+`sandbox` is the embedding page's policy applied to the child frame it creates. `frame-ancestors` is the framed page's policy regarding who is allowed to embed it. The two mechanisms complement each other but do not replace one another.
 
-## 14. Các thuộc tính iframe khác
+## 14. Other Iframe Attributes
 
-Một số thuộc tính giúp kiểm soát cách frame hoạt động:
+Several attributes help control how a frame behaves:
 
 ~~~html
 <iframe
   src="https://widgets.example.test/report"
-  title="Báo cáo"
+  title="Report"
   loading="lazy"
   referrerpolicy="strict-origin"
   sandbox="allow-scripts"
 ></iframe>
 ~~~
 
-- title giúp công nghệ hỗ trợ tiếp cận mô tả frame.
-- loading="lazy" trì hoãn tải frame ngoài vùng nhìn thấy; không phải security boundary.
-- referrerpolicy kiểm soát thông tin referrer gửi khi tải frame; nó không quyết định ai được phép embed.
-- allow có thể cấp quyền theo Permissions Policy như camera hoặc microphone cho frame; chỉ cấp khi cần.
-- sandbox giới hạn một số khả năng của child document.
+- `title` helps assistive technologies describe the frame.
+- `loading="lazy"` defers loading frames outside the viewport; not a security boundary.
+- `referrerpolicy` controls referrer information sent when loading the frame; it does not decide who is allowed to embed.
+- `allow` can grant Permissions Policy features such as camera or microphone to the frame; grant only when needed.
+- `sandbox` restricts certain capabilities of the child document.
 
-Không nhầm thuộc tính allow với frame-ancestors. allow quản lý quyền tính năng được cấp cho frame; frame-ancestors kiểm soát ancestor nào có thể nhúng framed document.
+Do not confuse the `allow` attribute with `frame-ancestors`. `allow` manages feature permissions granted to the frame; `frame-ancestors` controls which ancestors may embed the framed document.
 
-## 15. JavaScript frame-busting: vì sao không nên là lớp chính
+## 15. JavaScript Frame-Busting: Why It Should Not Be the Primary Layer
 
-Một số ứng dụng cũ dùng JavaScript để phát hiện mình đang ở trong iframe:
+Some legacy applications use JavaScript to detect whether they are inside an iframe:
 
 ~~~js
 if (window.top !== window.self) {
@@ -528,53 +528,53 @@ if (window.top !== window.self) {
 }
 ~~~
 
-Cách này thường được gọi là frame-busting. Nó không phải biện pháp bảo vệ chính đáng tin cậy vì:
+This approach is commonly called frame-busting. It is not a reliable primary defense because:
 
-- Script có thể không chạy hoặc bị chặn trước khi thực thi.
-- Sandbox có thể hạn chế top navigation.
-- Cross-origin restrictions có thể làm hành vi không như mong đợi.
-- Có thể có race condition hoặc logic bị vô hiệu hóa.
-- Một số kỹ thuật UI redressing không phụ thuộc vào việc script frame-busting chạy đúng.
+- Scripts may fail to run or be blocked before execution.
+- `sandbox` can restrict top navigation.
+- Cross-origin restrictions can cause unexpected behavior.
+- Race conditions or logic bypasses may exist.
+- Some UI redressing techniques do not depend on frame-busting scripts running properly.
 
-Hãy dùng frame-ancestors và X-Frame-Options. JavaScript detection chỉ có thể là lớp bổ sung trong một số ứng dụng legacy, không thay response security header.
+Use `frame-ancestors` and `X-Frame-Options`. JavaScript detection can only serve as an auxiliary layer in certain legacy applications, not a replacement for response security headers.
 
-## 16. Clickjacking và các lớp phòng vệ bổ sung
+## 16. Clickjacking and Supplementary Defense Layers
 
-Frame-ancestors/XFO ngăn trang bị nhúng bởi parent không được phép. Nhưng nếu sản phẩm chủ động cho phép một portal nhúng trang nhạy cảm, vẫn cần đánh giá cách thao tác được xác nhận.
+`frame-ancestors`/XFO prevent a page from being embedded by unauthorized parents. However, if a product intentionally allows a portal to embed a sensitive page, you still need to evaluate how actions are confirmed.
 
-Các lớp bổ sung:
+Supplementary layers:
 
-1. **Xác nhận hành động nhạy cảm:** yêu cầu user xác nhận nội dung cụ thể trước khi chuyển tiền, xóa dữ liệu hoặc thay đổi quyền.
-2. **Re-authentication/step-up:** yêu cầu mật khẩu/MFA gần thời điểm thực hiện thao tác quan trọng.
-3. **CSRF defense:** kiểm tra CSRF token và nguồn request cho thao tác thay đổi trạng thái; clickjacking và CSRF là hai vấn đề khác nhau, có thể cùng tồn tại.
-4. **UI rõ ràng:** hiển thị tên tài khoản, số tiền, đích giao dịch và trạng thái trước khi xác nhận.
-5. **Giảm quyền widget:** dùng sandbox và Permissions Policy cho nội dung nhúng.
-6. **Không tin kích thước/opacity của frame:** CSS phía parent có thể thay đổi cách hiển thị; không dựa vào giao diện parent để xác định user đã nhìn thấy gì.
+1. **Confirm sensitive actions:** require the user to confirm specific details before transferring funds, deleting data, or changing permissions.
+2. **Re-authentication/step-up:** require a password/MFA close to the time of critical operations.
+3. **CSRF defense:** verify CSRF tokens and request origin for state-changing operations; clickjacking and CSRF are distinct issues and can coexist.
+4. **Clear UI:** display account name, amount, transaction target, and status before confirmation.
+5. **Reduce widget privileges:** use `sandbox` and Permissions Policy for embedded content.
+6. **Do not trust frame size/opacity:** parent-side CSS can alter how the frame is displayed; do not rely on parent UI to determine what the user actually saw.
 
-Nếu ứng dụng cho phép một parent origin tích hợp, cần bảo vệ cả parent đó và các ancestor có thể bọc nó. Allowlist origin không tự chứng minh nội dung hiển thị trong frame là đúng hoặc không bị parent thao túng.
+If an application allows a parent origin to integrate, both that parent and any ancestors that might wrap it must be protected. An origin allowlist does not automatically prove that content displayed in the frame is accurate or free from parent manipulation.
 
-## 17. Chọn policy theo loại trang
+## 17. Choosing a Policy by Page Type
 
-| Loại trang | Chính sách framing thường phù hợp | Lý do |
+| Page Type | Typically Appropriate Framing Policy | Reason |
 | --- | --- | --- |
-| Tài khoản, hồ sơ cá nhân | frame-ancestors 'none' | Không cần tích hợp iframe; giảm clickjacking. |
-| Quản trị nội bộ | 'none' hoặc parent nội bộ được xác minh | Giao diện có quyền nhạy cảm. |
-| Widget công khai | Allowlist origin đối tác cụ thể | Cần hỗ trợ embedding có kiểm soát. |
-| Trang thanh toán | Chỉ parent tích hợp đã phê duyệt | Cần giữ luồng nhúng rõ và giảm UI redressing. |
-| Nội dung công khai chỉ đọc | Có thể cho phép framing theo yêu cầu sản phẩm | Vẫn cần đánh giá tracking, UI và quyền thao tác. |
-| Trang login/SSO | Theo thiết kế IdP/SP và flow thực tế | Chặn quá chặt có thể làm hỏng luồng đăng nhập; mở rộng quá rộng làm tăng rủi ro. |
+| Account, personal profile | `frame-ancestors 'none'` | No iframe integration needed; reduces clickjacking. |
+| Internal administration | `'none'` or verified internal parent | Interface holds sensitive privileges. |
+| Public widget | Allowlist specific partner origins | Needs controlled embedding support. |
+| Payment page | Approved integration parents only | Keeps embedding flow explicit and reduces UI redressing. |
+| Read-only public content | May allow framing per product requirement | Still needs assessment of tracking, UI, and action permissions. |
+| Login/SSO page | Per IdP/SP design and actual flow | Blocking too strictly may break login flows; opening too broadly increases risk. |
 
-Không dùng một policy chung cho mọi route nếu nhu cầu embedding khác nhau. Đặc biệt, không mở frame-ancestors rộng trên toàn host chỉ vì một widget cần được nhúng.
+Do not use one blanket policy for all routes when embedding needs differ. In particular, do not open `frame-ancestors` broadly across the entire host just because one widget needs to be embedded.
 
-## 18. Thực hành A — Kiểm tra frame-ancestors none
+## 18. Lab A — Testing `frame-ancestors 'none'`
 
-Tạo một trang test parent ở origin A và một framed page ở origin B do bạn kiểm soát. Trên response HTML của B, cấu hình:
+Create a test parent page on origin A and a framed page on origin B under your control. On B's HTML response, configure:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'none'
 ~~~
 
-Parent A chứa:
+Parent A contains:
 
 ~~~html
 <iframe
@@ -583,127 +583,127 @@ Parent A chứa:
 ></iframe>
 ~~~
 
-Mở parent và quan sát:
+Open the parent and observe:
 
-1. Frame không hiển thị document theo policy.
-2. DevTools Console ghi nhận vi phạm frame-ancestors.
-3. Mở trực tiếp child URL ở tab top-level vẫn truy cập được nếu không có chính sách khác chặn.
-4. Kiểm tra response của child có đúng CSP header hay không.
+1. The frame does not display the document per the policy.
+2. DevTools Console records a `frame-ancestors` violation.
+3. Opening the child URL directly in a top-level tab remains accessible unless blocked by another policy.
+4. Inspect the child's response to verify it carries the right CSP header.
 
-**Mục tiêu:** phân biệt chặn embedding với chặn truy cập trực tiếp.
+**Goal:** distinguish blocking embedding from blocking direct access.
 
-## 19. Thực hành B — Allowlist parent origin
+## 19. Lab B — Allowlisting a Parent Origin
 
-Trên framed page, thay policy bằng:
+On the framed page, replace the policy with:
 
 ~~~http
 Content-Security-Policy: frame-ancestors https://portal.example.test
 ~~~
 
-Tạo parent trên đúng origin portal.example.test và một parent khác ở attacker.example.test hoặc origin test không được phép.
+Create a parent on the exact origin `portal.example.test` and another parent on `attacker.example.test` or an unauthorized test origin.
 
-Kiểm tra:
+Verify:
 
-- Parent được allowlist có thể nhúng child.
-- Parent ngoài allowlist bị browser chặn.
-- Thay scheme hoặc port của parent có thể làm origin không còn khớp.
-- Nếu parent được đặt trong một top-level frame khác, ancestor chain cũng phải được cho phép.
+- The allowlisted parent can embed the child.
+- The parent outside the allowlist is blocked by the browser.
+- Changing the parent's scheme or port can cause the origin to no longer match.
+- If the parent is placed inside another top-level frame, the ancestor chain must also be permitted.
 
-Không dùng wildcard chỉ để làm tất cả test parent hoạt động.
+Do not use wildcards just to make all test parents work.
 
-## 20. Thực hành C — Phân biệt frame-src và frame-ancestors
+## 20. Lab C — Distinguishing `frame-src` and `frame-ancestors`
 
-Tạo parent có policy:
+Create a parent with policy:
 
 ~~~http
 Content-Security-Policy: frame-src https://child.example.test
 ~~~
 
-Tạo child có policy:
+Create a child with policy:
 
 ~~~http
 Content-Security-Policy: frame-ancestors https://portal.example.test
 ~~~
 
-Kiểm tra các tình huống:
+Test the scenarios:
 
-1. Parent portal cho phép child nhưng child không cho phép portal: frame bị chặn.
-2. Child cho phép portal nhưng parent không cho phép child qua frame-src: frame bị chặn.
-3. Cả hai policy cho phép: frame có thể tải nếu không có lỗi khác.
+1. Parent portal allows child, but child does not allow portal: frame is blocked.
+2. Child allows portal, but parent does not allow child via `frame-src`: frame is blocked.
+3. Both policies allow: frame can load if there are no other errors.
 
-**Mục tiêu:** xác nhận hai directive bảo vệ hai hướng khác nhau.
+**Goal:** confirm that the two directives protect two different directions.
 
-## 21. Thực hành D — Kiểm tra X-Frame-Options và CSP
+## 21. Lab D — Testing `X-Frame-Options` and CSP
 
-Trên response của child, thử:
+On the child's response, try:
 
 ~~~http
 X-Frame-Options: DENY
 ~~~
 
-Sau đó kiểm tra browser mục tiêu. Thử thêm CSP frame-ancestors và quan sát cách browser hiện đại ưu tiên CSP khi directive này có mặt.
+Then test in target browsers. Try adding CSP `frame-ancestors` and observe how modern browsers prioritize CSP when this directive is present.
 
-Đối chiếu browser cũ hoặc browser không hỗ trợ frame-ancestors nếu tổ chức còn phải hỗ trợ. Không dựa vào ALLOW-FROM; nó không có hỗ trợ tương thích đủ rộng cho thiết kế mới.
+Compare older browsers or browsers lacking `frame-ancestors` support if your organization still needs to support them. Do not rely on `ALLOW-FROM`; it lacks sufficiently broad compatibility for new designs.
 
-Ghi lại:
+Record:
 
-- Response headers thực tế.
+- Actual response headers.
 - Browser/version.
-- Parent origin và ancestor chain.
+- Parent origin and ancestor chain.
 - Console message.
-- Kết quả frame tải hay bị chặn.
+- Whether the frame loaded or was blocked.
 
-## 22. Checklist review frame embedding
+## 22. Frame Embedding Review Checklist
 
-- [ ] Xác định route nào thực sự cần được nhúng.
-- [ ] Với trang không cần embedding, đặt CSP frame-ancestors 'none'.
-- [ ] Với trang cần embedding, allowlist origin cụ thể đã được xác minh.
-- [ ] Gửi frame-ancestors trong HTTP response header; không dùng meta element.
-- [ ] Không giả định frame-ancestors fallback về default-src.
-- [ ] Phân biệt frame-ancestors (ai nhúng trang này) với frame-src (trang này nhúng ai).
-- [ ] Kiểm tra toàn bộ ancestor chain, không chỉ parent trực tiếp.
-- [ ] Kiểm tra tất cả CSP headers; nhiều policy enforce được áp dụng đồng thời.
-- [ ] Nếu dùng X-Frame-Options, chọn DENY hoặc SAMEORIGIN theo nhu cầu tương thích.
-- [ ] Không dựa vào ALLOW-FROM cho allowlist nhiều origin.
-- [ ] Đảm bảo CSP và XFO không tạo hành vi khác nhau ngoài dự kiến ở browser cũ.
-- [ ] Cấu hình trên response của framed page và bao phủ mọi route nhạy cảm.
-- [ ] Không phản chiếu Origin tùy ý vào frame-ancestors.
-- [ ] Nếu policy thay đổi theo Origin, xem xét Vary và cache key.
-- [ ] Tách widget cần nhúng khỏi trang tài khoản/quản trị không cần nhúng.
-- [ ] Dùng iframe sandbox cho nội dung child ít tin cậy và chỉ cấp quyền tối thiểu.
-- [ ] Cân nhắc rủi ro khi kết hợp allow-scripts và allow-same-origin.
-- [ ] Dùng Permissions Policy/allow chỉ cho tính năng frame cần.
-- [ ] Không dùng JavaScript frame-busting làm lớp bảo vệ chính.
-- [ ] Bổ sung CSRF defense, xác nhận giao dịch và re-authentication cho hành động nhạy cảm.
-- [ ] Kiểm thử với parent được phép, parent bị từ chối và nested frame chain.
-- [ ] Kiểm tra DevTools Console và response headers trên browser mục tiêu.
+- [ ] Identify which routes genuinely need to be embedded.
+- [ ] For pages not needing embedding, set CSP `frame-ancestors 'none'`.
+- [ ] For pages needing embedding, allowlist specific verified origins.
+- [ ] Send `frame-ancestors` in an HTTP response header; do not use a `<meta>` element.
+- [ ] Do not assume `frame-ancestors` falls back to `default-src`.
+- [ ] Distinguish `frame-ancestors` (who embeds this page) from `frame-src` (whom this page embeds).
+- [ ] Check the entire ancestor chain, not just the immediate parent.
+- [ ] Check all CSP headers; multiple enforcing policies apply simultaneously.
+- [ ] If using `X-Frame-Options`, choose `DENY` or `SAMEORIGIN` according to compatibility needs.
+- [ ] Do not rely on `ALLOW-FROM` for multi-origin allowlists.
+- [ ] Ensure CSP and XFO do not produce unexpected divergent behavior in older browsers.
+- [ ] Configure on the framed page's response and cover all sensitive routes.
+- [ ] Do not reflect arbitrary `Origin` into `frame-ancestors`.
+- [ ] If the policy varies by `Origin`, review `Vary` and cache keys.
+- [ ] Separate embeddable widgets from account/admin pages that do not need embedding.
+- [ ] Use `iframe sandbox` for less-trusted child content and grant minimal privileges.
+- [ ] Consider the risks when combining `allow-scripts` and `allow-same-origin`.
+- [ ] Use Permissions Policy/`allow` only for features the frame requires.
+- [ ] Do not use JavaScript frame-busting as the primary protection layer.
+- [ ] Add CSRF defense, transaction confirmation, and re-authentication for sensitive actions.
+- [ ] Test with allowed parents, denied parents, and nested frame chains.
+- [ ] Inspect DevTools Console and response headers on target browsers.
 
-## 23. Những ngộ nhận thường gặp
+## 23. Common Misconceptions
 
-| Nhận định | Đánh giá | Giải thích |
+| Statement | Assessment | Explanation |
 | --- | --- | --- |
-| “SOP ngăn website khác nhúng trang của tôi.” | **Sai** | SOP hạn chế đọc dữ liệu; framing vẫn có thể xảy ra. |
-| “frame-src ngăn website khác nhúng trang hiện tại.” | **Sai** | frame-src kiểm soát frame mà document hiện tại tải; frame-ancestors kiểm soát ai nhúng document hiện tại. |
-| “default-src 'none' tự cấm framing.” | **Sai** | frame-ancestors không fallback về default-src. |
-| “Chỉ cần cho phép parent trực tiếp.” | **Sai** | Browser kiểm tra mọi ancestor trong frame chain. |
-| “Có thể đặt frame-ancestors trong meta CSP.” | **Sai** | Directive này cần HTTP response header. |
-| “X-Frame-Options ALLOW-FROM hỗ trợ mọi browser.” | **Sai** | Giá trị cũ và không tương thích rộng. |
-| “CSP frame-ancestors và XFO luôn được cộng lại.” | **Sai** | Browser hiện đại ưu tiên frame-ancestors khi có mặt; browser cũ có thể chỉ hiểu XFO. |
-| “Parent cấu hình frame-src là đủ để bảo vệ child.” | **Sai** | Child phải tự đặt frame-ancestors/XFO. |
-| “Nếu iframe trong suốt bị chặn thì clickjacking đã được giải quyết hoàn toàn.” | **Sai** | Cần bảo vệ framing và thiết kế xác nhận hành động; có nhiều biến thể UI redressing. |
-| “Sandbox thay thế frame-ancestors.” | **Sai** | Sandbox giới hạn quyền child; frame-ancestors giới hạn ancestor. |
-| “JavaScript frame-busting đủ tin cậy.” | **Sai** | Có thể bị vô hiệu hóa hoặc không chạy; dùng response header. |
-| “Cho phép một portal đồng nghĩa mọi ancestor phía trên đều an toàn.” | **Sai** | Toàn bộ chain phải khớp policy và nằm trong threat model. |
-| “CSP chặn clickjacking thì không cần CSRF defense.” | **Sai** | Hai cơ chế xử lý threat khác nhau và có thể cùng cần. |
+| "SOP prevents other websites from embedding my page." | **False** | SOP restricts data reading; framing can still occur. |
+| "`frame-src` prevents other websites from embedding the current page." | **False** | `frame-src` controls frames the current document loads; `frame-ancestors` controls who embeds the current document. |
+| "`default-src 'none'` automatically forbids framing." | **False** | `frame-ancestors` does not fall back to `default-src`. |
+| "You only need to allow the immediate parent." | **False** | Browsers check every ancestor in the frame chain. |
+| "`frame-ancestors` can be placed in meta CSP." | **False** | This directive requires an HTTP response header. |
+| "`X-Frame-Options ALLOW-FROM` is supported by all browsers." | **False** | Legacy value and lacks broad compatibility. |
+| "CSP `frame-ancestors` and XFO are always combined additively." | **False** | Modern browsers prioritize `frame-ancestors` when present; older browsers may only understand XFO. |
+| "The parent configuring `frame-src` is enough to protect the child." | **False** | The child must set its own `frame-ancestors`/XFO. |
+| "If transparent iframes are blocked, clickjacking is completely solved." | **False** | Framing protection and action confirmation design are both needed; there are many UI redressing variants. |
+| "`sandbox` replaces `frame-ancestors`." | **False** | `sandbox` limits child privileges; `frame-ancestors` limits ancestors. |
+| "JavaScript frame-busting is reliable enough." | **False** | Can be disabled or fail to run; use response headers. |
+| "Allowing a portal means all ancestors above it are safe." | **False** | The entire chain must match the policy and fit within the threat model. |
+| "If CSP blocks clickjacking, CSRF defense is unnecessary." | **False** | The two mechanisms address different threats and may both be needed. |
 
-## 24. Tổng kết
+## 24. Summary
 
-Frame embedding là chức năng hữu ích nhưng có thể mở đường cho clickjacking nếu trang nhạy cảm bị website không tin cậy nhúng. CSP **frame-ancestors** là cơ chế hiện đại để quyết định ancestor nào được phép chứa trang hiện tại. **X-Frame-Options** bổ sung khả năng tương thích legacy với các lựa chọn DENY và SAMEORIGIN.
+Frame embedding is a useful feature, but it can pave the way for clickjacking if sensitive pages are embedded by untrusted websites. CSP **`frame-ancestors`** is the modern mechanism for deciding which ancestors are allowed to host the current page. **`X-Frame-Options`** adds legacy compatibility with `DENY` and `SAMEORIGIN` options.
 
-Ba nguyên tắc cần nhớ:
+Three principles to remember:
 
-1. **Bảo vệ ở framed page:** gửi frame-ancestors trên response của trang cần bảo vệ; dùng 'none' nếu không cần embedding và allowlist origin chính xác nếu có tích hợp.
-2. **Phân biệt hướng chính sách:** frame-ancestors trả lời ai được nhúng trang này; frame-src trả lời trang này được nhúng trang nào. Kiểm tra mọi ancestor trong chain.
-3. **Kết hợp các lớp phù hợp:** XFO cho browser cũ, sandbox cho quyền của child, CSRF và xác nhận bổ sung cho hành động nhạy cảm. Không dựa vào frame-busting JavaScript làm lớp chính.
+1. **Protect at the framed page:** send `frame-ancestors` on the response of the page to protect; use `'none'` if embedding is not needed and an exact origin allowlist if integrations exist.
+2. **Distinguish policy directions:** `frame-ancestors` answers who may embed this page; `frame-src` answers which pages this page may embed. Check every ancestor in the chain.
+3. **Combine appropriate layers:** XFO for older browsers, `sandbox` for child privileges, CSRF and additional confirmation for sensitive actions. Do not rely on JavaScript frame-busting as the primary layer.
 
-Khi review một iframe, hãy hỏi: **ai là parent trực tiếp, những ancestor nào nằm phía trên, response child cho phép origin nào, parent có cho phép tải child không, và thao tác nhạy cảm nào vẫn có thể bị đánh lừa trong giao diện được nhúng?** Trả lời rõ các câu hỏi này giúp kiểm soát embedding mà vẫn hỗ trợ những tích hợp thật sự cần thiết.
+When reviewing an iframe, ask: **who is the immediate parent, which ancestors sit above it, which origins does the child response allow, does the parent allow loading the child, and what sensitive actions could still be tricked in the embedded UI?** Clearly answering these questions helps control embedding while still supporting integrations that are genuinely required.

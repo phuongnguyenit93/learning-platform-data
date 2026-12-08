@@ -1,37 +1,37 @@
-# Liên kết dữ liệu nhập (data binding) và lỗi chuyển đổi kiểu
+# Input Data Binding and Type Conversion Errors
 
-Trong ứng dụng MVC web, dữ liệu người dùng gửi lên thường xuất hiện dưới dạng chuỗi trong query parameter hoặc form field. Trong khi đó, mã Java cần làm việc với các kiểu có ý nghĩa như số nguyên, ngày tháng, số tiền, mã định danh và các đối tượng nghiệp vụ. Data binding là quá trình ánh xạ dữ liệu ở ranh giới request vào các tham số hoặc đối tượng Java; conversion là bước chuyển một giá trị từ kiểu nguồn sang kiểu đích.
+In a web MVC application, data sent by users usually arrives as strings in query parameters or form fields. Meanwhile, Java code works with meaningful types such as integers, dates, monetary amounts, identifiers, and domain objects. Data binding is the process of mapping data at the request boundary into Java parameters or objects; conversion is the step of transforming a value from a source type to a target type.
 
-Nếu quá trình binding hoặc chuyển đổi thất bại, Controller cần nhận biết lỗi và trả phản hồi phù hợp. Người dùng có thể sửa biểu mẫu, API client có thể sửa JSON, còn hệ thống vẫn phải bảo vệ dữ liệu và quy tắc nghiệp vụ ở phía máy chủ.
+If binding or conversion fails, the Controller must detect the error and return an appropriate response. Users can fix the form, API clients can fix the JSON, and the system must still protect data and business rules on the server side.
 
-Bài học này tập trung vào data binding và lỗi chuyển đổi kiểu trong Spring MVC, đồng thời làm rõ sự khác nhau giữa binding, conversion và validation.
+This lesson focuses on data binding and type conversion errors in Spring MVC, while clarifying the differences between binding, conversion, and validation.
 
-Các đoạn Java dưới đây là ví dụ theo Spring MVC và Jakarta Bean Validation. Một số import, getter/setter, kiểu phụ trợ và cấu hình ứng dụng được lược bỏ để tập trung vào cơ chế đang giải thích.
+The Java snippets below follow Spring MVC and Jakarta Bean Validation conventions. Some imports, getters/setters, helper types, and application configuration are omitted to focus on the mechanism being explained.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích data binding và vị trí của nó trong vòng đời HTTP request.
-- Phân biệt request parameter, path variable, form object và JSON body.
-- Mô tả vai trò của ConversionService, Converter, Formatter và WebDataBinder.
-- Nhận biết lỗi chuyển đổi kiểu và đọc lỗi từ BindingResult.
-- Xử lý các giá trị thiếu, rỗng, null, khoảng trắng và định dạng sai.
-- Cấu hình binding có kiểm soát để hạn chế mass assignment.
-- Phân biệt lỗi binding của HTML form với lỗi giải mã JSON.
-- Kiểm thử conversion và binding trong Controller.
+- Explain data binding and its place in the HTTP request lifecycle.
+- Distinguish between request parameter, path variable, form object, and JSON body.
+- Describe the roles of ConversionService, Converter, Formatter, and WebDataBinder.
+- Recognize type conversion errors and read errors from BindingResult.
+- Handle missing, empty, null, whitespace-only, and malformed values.
+- Configure controlled binding to mitigate mass assignment.
+- Distinguish HTML form binding errors from JSON deserialization errors.
+- Test conversion and binding in the Controller.
 
-## 2. Data binding là gì?
+## 2. What Is Data Binding?
 
-Data binding là quá trình đưa dữ liệu từ một nguồn bên ngoài vào một kiểu dữ liệu mà ứng dụng có thể làm việc. Trong một request web, nguồn dữ liệu có thể là:
+Data binding is the process of bringing data from an external source into types that the application can work with. In a web request, data sources may include:
 
-- Query parameter trong URL, ví dụ /orders?page=2.
-- Path variable, ví dụ /orders/42.
-- Trường trong HTML form gửi bằng GET hoặc POST.
-- Header hoặc cookie.
-- Nội dung request body, thường là JSON hoặc XML.
+- Query parameters in the URL, e.g. `/orders?page=2`.
+- Path variables, e.g. `/orders/42`.
+- Fields in an HTML form submitted via GET or POST.
+- Headers or cookies.
+- Request body content, typically JSON or XML.
 
-Ví dụ, trình duyệt gửi biểu mẫu với các giá trị:
+For example, the browser submits a form with the following values:
 
 ~~~text
 productCode=BOOK-01
@@ -39,7 +39,7 @@ quantity=3
 arrivalDate=2026-12-15
 ~~~
 
-Ở phía Java, ứng dụng muốn nhận được một đối tượng có cấu trúc:
+On the Java side, the application expects an object structured as:
 
 ~~~java
 public class CreateOrderForm {
@@ -47,67 +47,67 @@ public class CreateOrderForm {
     private Integer quantity;
     private LocalDate arrivalDate;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Framework cần ánh xạ tên trường productCode vào thuộc tính productCode, quantity vào Integer và arrivalDate vào LocalDate. Việc ánh xạ tên và gán giá trị là binding; việc chuyển chuỗi "3" thành Integer hoặc chuỗi ngày thành LocalDate là conversion.
+The framework must map the field name `productCode` to the `productCode` property, `quantity` to `Integer`, and `arrivalDate` to `LocalDate`. Mapping names and assigning values is binding; converting the string `"3"` into `Integer` or the date string into `LocalDate` is conversion.
 
-Data binding giúp Controller không phải tự đọc từng tham số và tự chuyển kiểu. Tuy nhiên, binding không xác nhận rằng người dùng có quyền thực hiện hành động hoặc rằng dữ liệu thỏa mãn quy tắc nghiệp vụ.
+Data binding saves the Controller from manually reading each parameter and converting types. However, binding does not verify that the user is authorized to perform the action or that the data satisfies business rules.
 
-## 3. Vị trí của binding trong luồng MVC
+## 3. Where Binding Fits in the MVC Flow
 
-Một luồng xử lý form thường gồm các bước:
+A typical form-processing flow consists of these steps:
 
-1. Router chọn Controller dựa trên URL và HTTP method.
-2. Spring MVC đọc dữ liệu request.
-3. WebDataBinder tạo hoặc chuẩn bị đối tượng đích và ánh xạ các trường.
-4. ConversionService hoặc PropertyEditor chuyển dữ liệu sang kiểu Java.
-5. Bean Validation kiểm tra các ràng buộc được khai báo nếu được yêu cầu.
-6. Controller đọc kết quả binding và validation.
-7. Controller gọi ca sử dụng khi dữ liệu đầu vào hợp lệ.
-8. Controller chọn View, redirect hoặc response phù hợp.
+1. The router selects the Controller based on URL and HTTP method.
+2. Spring MVC reads the request data.
+3. `WebDataBinder` creates or prepares the target object and maps the fields.
+4. `ConversionService` or `PropertyEditor` converts values into Java types.
+5. Bean Validation checks declared constraints if requested.
+6. The Controller reads binding and validation results.
+7. The Controller invokes the use case when input data is valid.
+8. The Controller chooses an appropriate View, redirect, or response.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Dispatcher as DispatcherServlet
     participant Binder as WebDataBinder
     participant Converter as ConversionService
     participant Validator as Bean Validation
     participant Controller as Controller
 
-    User->>Browser: Gửi biểu mẫu
+    User->>Browser: Submit form
     Browser->>Dispatcher: POST /orders
-    Dispatcher->>Controller: Chọn handler method
-    Dispatcher->>Binder: Chuẩn bị tham số @ModelAttribute
-    Binder->>Converter: Chuyển String sang kiểu đích
-    Converter-->>Binder: Giá trị đã chuyển hoặc lỗi
-    Binder->>Validator: Chạy validation nếu handler yêu cầu
-    Validator-->>Binder: Bổ sung lỗi ràng buộc nếu có
-    Binder-->>Controller: Gọi handler với form và BindingResult
-    Controller-->>Browser: Render form lỗi hoặc redirect thành công
+    Dispatcher->>Controller: Select handler method
+    Dispatcher->>Binder: Prepare @ModelAttribute parameter
+    Binder->>Converter: Convert String to target type
+    Converter-->>Binder: Converted value or error
+    Binder->>Validator: Run validation if handler requests it
+    Validator-->>Binder: Add constraint errors if any
+    Binder-->>Controller: Invoke handler with form and BindingResult
+    Controller-->>Browser: Render error form or redirect on success
 ~~~
 
-Thứ tự chi tiết có thể khác tùy loại tham số và cơ chế xử lý request. Với HTML form dùng @ModelAttribute, Spring sử dụng WebDataBinder để bind các request parameter vào đối tượng. Sau bước bind, validator được gọi nếu handler yêu cầu validation; lỗi conversion đã ghi nhận vẫn nằm trong BindingResult, và validator có thể bổ sung lỗi ràng buộc trên đối tượng đã bind một phần. Với JSON body dùng @RequestBody, HttpMessageConverter đọc và giải mã body trước khi Bean Validation được áp dụng.
+The exact order can vary depending on parameter type and request handling mechanism. For HTML forms using `@ModelAttribute`, Spring uses `WebDataBinder` to bind request parameters into the object. After binding, the validator runs if the handler requests validation; recorded conversion errors remain in `BindingResult`, and the validator may add constraint errors on the partially bound object. For a JSON body using `@RequestBody`, `HttpMessageConverter` reads and deserializes the body before Bean Validation is applied.
 
-## 4. Các cách nhận dữ liệu trong Spring MVC
+## 4. Ways to Receive Data in Spring MVC
 
-Không phải mọi dữ liệu đầu vào đều được bind theo cùng một cách. Chọn annotation theo nguồn và ý nghĩa của dữ liệu.
+Not all input data is bound the same way. Choose the annotation according to the data source and semantics.
 
-| Annotation | Nguồn dữ liệu | Ví dụ |
+| Annotation | Data Source | Example |
 |---|---|---|
-| @RequestParam | Query parameter hoặc form parameter đơn lẻ | page=2, keyword=book |
-| @PathVariable | Một phần của URL path | /orders/42 |
-| @ModelAttribute | Request parameter được bind vào đối tượng form | Form tạo đơn |
-| @RequestHeader | HTTP header | Accept-Language |
-| @CookieValue | Cookie | Session cookie |
-| @RequestBody | Nội dung request body qua HttpMessageConverter | JSON API |
+| `@RequestParam` | Query parameter or single form parameter | `page=2`, `keyword=book` |
+| `@PathVariable` | Part of the URL path | `/orders/42` |
+| `@ModelAttribute` | Request parameters bound into a form object | Order creation form |
+| `@RequestHeader` | HTTP header | `Accept-Language` |
+| `@CookieValue` | Cookie | Session cookie |
+| `@RequestBody` | Request body content via `HttpMessageConverter` | JSON API |
 
-### 4.1. @RequestParam
+### 4.1. `@RequestParam`
 
-Dùng khi Controller cần một hoặc vài tham số riêng lẻ:
+Used when the Controller needs one or a few individual parameters:
 
 ~~~java
 @GetMapping("/orders")
@@ -121,13 +121,13 @@ public String list(
 }
 ~~~
 
-Nếu tham số bắt buộc không có, Spring thường trả lỗi thiếu request parameter trước khi gọi handler method. Nếu tham số có nhưng không chuyển được sang kiểu đích, Spring phát sinh lỗi kiểu tham số không phù hợp.
+If a required parameter is missing, Spring typically throws a missing request parameter error before invoking the handler method. If the parameter is present but cannot be converted to the target type, Spring raises a parameter type mismatch error.
 
-defaultValue có thể được dùng khi tham số không được gửi hoặc giá trị là chuỗi rỗng. Vì vậy, cần chọn default value theo đúng ý nghĩa nghiệp vụ; đừng dùng mặc định 0 hoặc chuỗi rỗng để che giấu dữ liệu bắt buộc bị thiếu.
+`defaultValue` can be used when the parameter is omitted or its value is an empty string. Therefore, choose default values according to business meaning; do not use default `0` or empty string to mask missing required data.
 
-### 4.2. @PathVariable
+### 4.2. `@PathVariable`
 
-Dùng để lấy giá trị từ URL:
+Used to extract values from the URL:
 
 ~~~java
 @GetMapping("/orders/{id}")
@@ -137,26 +137,26 @@ public String detail(@PathVariable UUID id, Model model) {
 }
 ~~~
 
-Nếu đường dẫn chứa một giá trị không thể chuyển thành UUID, handler không thể nhận được kiểu đích. Spring có thể báo MethodArgumentTypeMismatchException. Lỗi này xảy ra ở bước giải quyết tham số, không phải lỗi validation của một form object.
+If the path contains a value that cannot be converted into a `UUID`, the handler cannot receive the target type. Spring may raise `MethodArgumentTypeMismatchException`. This error occurs during argument resolution, not as a validation error of a form object.
 
-### 4.3. @ModelAttribute
+### 4.3. `@ModelAttribute`
 
-Dùng để bind nhiều request parameter vào một đối tượng:
+Used to bind multiple request parameters into an object:
 
 ~~~java
 @PostMapping("/orders")
 public String create(
         @ModelAttribute("form") CreateOrderForm form,
         BindingResult bindingResult) {
-    // Xử lý kết quả binding.
+    // Handle binding result.
 }
 ~~~
 
-Spring tạo hoặc lấy đối tượng form, bind các thuộc tính tương ứng và ghi nhận lỗi chuyển đổi trong BindingResult. Đây là cơ chế thường gặp với form HTML server-rendered.
+Spring creates or retrieves the form object, binds corresponding properties, and records conversion errors in `BindingResult`. This is the common mechanism for server-rendered HTML forms.
 
-### 4.4. @RequestBody
+### 4.4. `@RequestBody`
 
-Dùng khi dữ liệu nằm trong body, thường là JSON:
+Used when data resides in the body, typically JSON:
 
 ~~~java
 @PostMapping(
@@ -165,94 +165,94 @@ Dùng khi dữ liệu nằm trong body, thường là JSON:
 )
 public ResponseEntity<?> createApi(
         @Valid @RequestBody CreateOrderRequest request) {
-    // Gọi use case và trả response DTO.
+    // Invoke use case and return response DTO.
     return ResponseEntity.accepted().build();
 }
 ~~~
 
-Với @RequestBody, Spring dùng HttpMessageConverter, thường là Jackson cho JSON, để giải mã body thành đối tượng Java. Nếu JSON sai cú pháp hoặc giá trị không thể giải mã sang kiểu đích, quá trình đọc body thất bại trước khi Controller nhận được đối tượng hoàn chỉnh.
+With `@RequestBody`, Spring uses an `HttpMessageConverter`—commonly Jackson for JSON—to deserialize the body into a Java object. If the JSON has syntax errors or a value cannot be deserialized to the target type, reading the body fails before the Controller receives a complete object.
 
-Đây là điểm khác biệt quan trọng: lỗi binding của form object thường được ghi vào BindingResult; lỗi giải mã JSON thường được biểu diễn bằng HttpMessageNotReadableException và xử lý qua exception handler.
+This is an important distinction: form object binding errors are typically recorded in `BindingResult`; JSON deserialization errors are typically represented by `HttpMessageNotReadableException` and handled through an exception handler.
 
-## 5. Conversion và các kiểu dữ liệu
+## 5. Conversion and Data Types
 
-Request parameter thường là chuỗi, nhưng đối tượng Java có thể chứa nhiều kiểu khác nhau. Spring MVC sử dụng cơ chế chuyển đổi để chuyển giá trị sang kiểu đích.
+Request parameters are normally strings, whereas Java objects can hold many different types. Spring MVC uses a conversion mechanism to transform values to target types.
 
-### 5.1. Các chuyển đổi phổ biến
+### 5.1. Common Conversions
 
-| Giá trị request | Kiểu Java đích | Ví dụ |
+| Request Value | Target Java Type | Example |
 |---|---|---|
-| "25" | Integer | Số lượng |
-| "true" | Boolean | Trạng thái bật/tắt |
-| "2026-12-15" | LocalDate | Ngày đến |
-| "10:30" | LocalTime | Giờ bắt đầu |
-| "2026-12-15T10:30:00Z" | Instant | Thời điểm |
-| "550e8400-e29b-41d4-a716-446655440000" | UUID | Định danh |
-| "BOOK-01" | Kiểu ProductCode tùy chỉnh | Mã sản phẩm |
+| `"25"` | `Integer` | Quantity |
+| `"true"` | `Boolean` | On/off toggle |
+| `"2026-12-15"` | `LocalDate` | Arrival date |
+| `"10:30"` | `LocalTime` | Start time |
+| `"2026-12-15T10:30:00Z"` | `Instant` | Timestamp |
+| `"550e8400-e29b-41d4-a716-446655440000"` | `UUID` | Identifier |
+| `"BOOK-01"` | Custom `ProductCode` type | Product code |
 
-Các kiểu chuẩn thường có converter hoặc formatter được cung cấp sẵn. Với kiểu miền riêng, ứng dụng có thể đăng ký converter hoặc formatter để mô tả cách chuyển đổi.
+Standard types usually have built-in converters or formatters. For custom domain types, the application can register a converter or formatter to describe how conversion works.
 
-### 5.2. Lỗi chuyển đổi kiểu
+### 5.2. Type Conversion Errors
 
-Giả sử form có trường quantity kiểu Integer, nhưng request gửi:
+Suppose a form has a `quantity` field of type `Integer`, but the request sends:
 
 ~~~text
 quantity=three
 ~~~
 
-Chuỗi "three" không thể chuyển thành Integer. Đây là lỗi binding/conversion, chưa phải lỗi nghiệp vụ như số lượng vượt tồn kho.
+The string `"three"` cannot be converted into an `Integer`. This is a binding/conversion error, not yet a business error such as quantity exceeding inventory.
 
-Các ví dụ khác:
+Other examples:
 
-- Chuỗi ngày không theo định dạng được hỗ trợ.
-- UUID có ký tự sai.
-- Chuỗi rỗng được gửi vào một thuộc tính kiểu số.
-- Một giá trị không thuộc tập enum hợp lệ.
-- Giá trị số vượt phạm vi của kiểu đích.
+- A date string not in a supported format.
+- A UUID with invalid characters.
+- An empty string sent to a numeric property (depending on binder/converter behavior).
+- A value not belonging to a valid enum set.
+- A numeric value outside the range of the target type.
 
-Controller cần phân biệt lỗi chuyển đổi với lỗi validation. Thông báo “Số lượng phải là số nguyên” phù hợp với lỗi chuyển đổi; thông báo “Số lượng phải từ 1 đến 100” phù hợp với lỗi ràng buộc sau khi đã chuyển được thành số.
+The Controller must distinguish conversion errors from validation errors. A message like "Quantity must be an integer" fits a conversion error; a message like "Quantity must be between 1 and 100" fits a constraint error after conversion to a number has succeeded.
 
-### 5.3. Sử dụng kiểu wrapper thay cho primitive khi cần phân biệt thiếu dữ liệu
+### 5.3. Using Wrapper Types Instead of Primitives to Distinguish Missing Data
 
-Với form, Integer thường hữu ích hơn int khi trường có thể không được gửi. Integer có thể là null để biểu diễn chưa có giá trị; int không thể biểu diễn null.
+For forms, `Integer` is often more useful than `int` when a field may not be submitted. `Integer` can be `null` to represent no value provided; `int` cannot represent `null`.
 
 ~~~java
 public class QuantityForm {
-    @NotNull(message = "Vui lòng nhập số lượng.")
-    @Min(value = 1, message = "Số lượng phải lớn hơn 0.")
+    @NotNull(message = "Please enter a quantity.")
+    @Min(value = 1, message = "Quantity must be greater than 0.")
     private Integer quantity;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Nếu dùng int, giá trị mặc định của Java là 0. Khi đó, ứng dụng có thể khó phân biệt trường bị bỏ trống với người dùng thực sự gửi số 0. Kiểu wrapper giúp mô hình hóa trạng thái chưa nhập rõ ràng hơn.
+If `int` is used, Java's default value is `0`. Then the application may struggle to distinguish an omitted field from a user actually submitting `0`. Wrapper types model the unentered state more clearly.
 
-Với JSON, hành vi khi thuộc tính primitive bị thiếu còn phụ thuộc cấu hình giải mã. Dùng kiểu wrapper và ràng buộc phù hợp thường giúp hợp đồng biểu đạt rõ hơn.
+For JSON, behavior when a primitive property is missing also depends on deserialization configuration. Using wrapper types and appropriate constraints generally makes the contract clearer.
 
-## 6. Phân biệt binding, conversion và validation
+## 6. Distinguishing Binding, Conversion, and Validation
 
-Ba khái niệm có liên quan nhưng giải quyết những câu hỏi khác nhau.
+These concepts are related but answer different questions.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Binding | Giá trị request được ánh xạ vào thuộc tính hoặc tham số nào? | productCode vào form.productCode |
-| Conversion | Giá trị có chuyển được sang kiểu Java đích không? | "3" thành Integer |
-| Validation | Giá trị đã chuyển có thỏa mãn ràng buộc không? | quantity phải từ 1 đến 100 |
-| Business rule | Thao tác có được phép trong trạng thái nghiệp vụ hiện tại không? | Còn đủ tồn kho để đặt hàng |
+| Binding | Which property or parameter is the request value mapped to? | `productCode` into `form.productCode` |
+| Conversion | Can the value be converted to the target Java type? | `"3"` to `Integer` |
+| Validation | Does the converted value satisfy constraints? | `quantity` must be between 1 and 100 |
+| Business rule | Is the operation allowed in the current business state? | Sufficient inventory available to place the order |
 
-Ví dụ với quantity:
+Example with `quantity`:
 
-- Request không có trường quantity: thiếu dữ liệu.
-- Request gửi quantity=abc: lỗi chuyển đổi.
-- Request gửi quantity=0: chuyển đổi thành công nhưng vi phạm @Min(1).
-- Request gửi quantity=5: hợp lệ về kiểu và ràng buộc cơ bản, nhưng có thể vẫn không đủ tồn kho.
+- Request lacks `quantity`: missing data.
+- Request sends `quantity=abc`: conversion error.
+- Request sends `quantity=0`: conversion succeeds, but violates `@Min(1)`.
+- Request sends `quantity=5`: valid type and basic constraints, yet inventory may still be insufficient.
 
-Một ứng dụng tốt không coi mọi lỗi đều là “validation error”. Việc phân loại đúng giúp Controller hiển thị thông báo phù hợp và tránh đưa quy tắc nghiệp vụ vào converter.
+A well-designed application does not treat every failure as a "validation error." Proper classification helps the Controller display accurate messages and avoids putting business rules into converters.
 
-## 7. BindingResult và cách đọc lỗi
+## 7. `BindingResult` and Reading Errors
 
-Khi bind form object, Spring có thể lưu các lỗi vào BindingResult. Controller cần đặt BindingResult ngay sau tham số được bind để nhận các lỗi tương ứng.
+When binding a form object, Spring can store errors in `BindingResult`. The Controller must place `BindingResult` immediately after the bound parameter to receive the corresponding errors.
 
 ~~~java
 @PostMapping("/bookings")
@@ -271,14 +271,14 @@ public String create(
 }
 ~~~
 
-BindingResult chứa các loại lỗi khác nhau:
+`BindingResult` contains different kinds of errors:
 
-- FieldError: lỗi gắn với một thuộc tính cụ thể.
-- ObjectError: lỗi áp dụng cho toàn bộ đối tượng.
-- Binding failure: lỗi khi không thể chuyển đổi hoặc bind giá trị.
-- Validation failure: lỗi do constraint hoặc validator phát hiện.
+- `FieldError`: an error attached to a specific property.
+- `ObjectError`: an error applying to the entire object.
+- Binding failure: an error when a value cannot be converted or bound.
+- Validation failure: an error detected by a constraint or validator.
 
-Có thể kiểm tra lỗi:
+Errors can be inspected:
 
 ~~~java
 if (errors.hasFieldErrors("quantity")) {
@@ -290,23 +290,23 @@ if (errors.hasFieldErrors("quantity")) {
 }
 ~~~
 
-Không nên hiển thị rejectedValue một cách tự động. Giá trị bị từ chối có thể chứa dữ liệu nhạy cảm hoặc chuỗi do người dùng kiểm soát. Chỉ sử dụng nó khi cần và phải escape khi render.
+Do not display `rejectedValue` automatically. A rejected value may contain sensitive data or user-controlled strings. Only use it when needed and always escape it when rendering.
 
-### 7.1. Phân biệt lỗi binding và lỗi validation
+### 7.1. Distinguishing Binding Errors from Validation Errors
 
-Một FieldError có thể mang mã typeMismatch khi conversion thất bại. Các mã validation thường phản ánh constraint như NotNull, Min, Size hoặc Email.
+A `FieldError` can carry the `typeMismatch` code when conversion fails. Validation codes typically reflect constraints such as `NotNull`, `Min`, `Size`, or `Email`.
 
-Không nên phụ thuộc cứng vào chuỗi thông báo cuối cùng để phân loại. Dùng message code và cấu trúc lỗi của Spring để ánh xạ nội dung phù hợp.
+Do not hardcode classification logic against the final rendered message text. Use Spring's message codes and error structure to map appropriate content.
 
-### 7.2. Hiển thị lỗi trong View
+### 7.2. Displaying Errors in the View
 
-Trong template Thymeleaf, dùng th:field để liên kết input với thuộc tính của form object và th:errors để trình bày lỗi của trường. Phần tóm tắt lỗi có thể được xây dựng từ các lỗi trong BindingResult. Cần bảo đảm template escape thông báo và giữ lại các giá trị không nhạy cảm khi render lại biểu mẫu.
+In a Thymeleaf template, use `th:field` to bind an input to a form object property and `th:errors` to display field errors. An error summary section can be built from errors in `BindingResult`. Ensure the template escapes messages and retains non-sensitive values when re-rendering the form.
 
-## 8. Cấu hình WebDataBinder
+## 8. Configuring `WebDataBinder`
 
-WebDataBinder là thành phần của Spring MVC hỗ trợ binding request vào đối tượng đích, đăng ký editor, kiểm soát thuộc tính và điều chỉnh hành vi binding.
+`WebDataBinder` is the Spring MVC component that binds requests into target objects, registers editors, controls bindable properties, and adjusts binding behavior.
 
-Có thể cấu hình binder riêng cho một form object bằng @InitBinder:
+A binder can be configured specifically for a form object using `@InitBinder`:
 
 ~~~java
 @InitBinder("form")
@@ -329,21 +329,21 @@ void configureFormBinder(WebDataBinder binder) {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- setAllowedFields tạo allowlist các thuộc tính được phép bind.
-- StringTrimmerEditor loại bỏ khoảng trắng ở đầu và cuối; tham số true yêu cầu chuỗi rỗng sau khi trim trở thành null.
-- setAutoGrowCollectionLimit giới hạn số phần tử mà binder tự mở rộng khi bind các thuộc tính collection có chỉ số.
+- `setAllowedFields` creates an allowlist of properties allowed to bind.
+- `StringTrimmerEditor` strips leading and trailing whitespace; passing `true` turns an empty string after trimming into `null`.
+- `setAutoGrowCollectionLimit` caps the number of elements the binder will automatically grow when binding indexed collection properties.
 
-Tên form trong @InitBinder("form") phải khớp với tên model attribute được bind. Cần chọn giới hạn collection phù hợp với biểu mẫu thực tế.
+The form name in `@InitBinder("form")` must match the bound model attribute name. Choose a collection limit appropriate for the actual form.
 
-Nếu dùng nhiều Controller hoặc nhiều form, có thể đặt @InitBinder trong @ControllerAdvice để áp dụng cấu hình chung có chủ đích. Tránh đăng ký quy tắc quá rộng làm thay đổi hành vi của các form không liên quan.
+When using multiple Controllers or forms, `@InitBinder` can be placed in `@ControllerAdvice` to apply intentional shared rules. Avoid registering overly broad rules that alter the behavior of unrelated forms.
 
-## 9. Bảo vệ khỏi mass assignment
+## 9. Protecting Against Mass Assignment
 
-Mass assignment xảy ra khi ứng dụng bind request vào một đối tượng có nhiều thuộc tính hơn những gì người dùng được phép thay đổi. Kẻ tấn công có thể gửi thêm trường mà giao diện không hiển thị để cố sửa dữ liệu nhạy cảm.
+Mass assignment happens when an application binds a request into an object with more properties than the user is permitted to modify. An attacker can send extra fields hidden from the UI to attempt modifying sensitive data.
 
-Ví dụ, entity có thể chứa:
+For example, an entity might contain:
 
 ~~~java
 public class UserAccount {
@@ -353,99 +353,99 @@ public class UserAccount {
     private boolean active;
     private UUID ownerId;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Nếu Controller bind trực tiếp request vào UserAccount, người dùng có thể gửi thêm role=ADMIN hoặc active=true dù biểu mẫu chỉ hiển thị tên và email.
+If the Controller binds the request directly into `UserAccount`, a user could send `role=ADMIN` or `active=true` even though the form only shows name and email.
 
-Các biện pháp nên áp dụng:
+Recommended safeguards:
 
-1. Dùng request DTO hoặc form object chuyên biệt chỉ chứa trường được phép thay đổi.
-2. Dùng allowlist với WebDataBinder khi property binding được sử dụng.
-3. Không nhận role, ownerId, approvalStatus hoặc giá trị quyền hạn từ client nếu chúng phải do server quyết định.
-4. Lấy danh tính người dùng từ ngữ cảnh xác thực đã được kiểm tra.
-5. Kiểm tra quyền và quy tắc nghiệp vụ ở phía máy chủ.
-6. Không coi hidden field là dữ liệu đáng tin cậy.
+1. Use a dedicated request DTO or form object containing only modifiable fields.
+2. Use an allowlist with `WebDataBinder` when property binding is used.
+3. Do not accept `role`, `ownerId`, `approvalStatus`, or privilege values from the client when they must be determined by the server.
+4. Obtain user identity from the verified authentication context.
+5. Enforce permissions and business rules on the server side.
+6. Do not treat hidden fields as trusted data.
 
-DTO chuyên biệt thường là biện pháp chính; allowlist là lớp kiểm soát bổ sung. Không nên dựa vào danh sách trường bị ẩn trên giao diện để bảo vệ dữ liệu.
+A dedicated DTO is usually the primary defense; an allowlist acts as an additional control layer. Do not rely on which fields are omitted from the UI to protect data.
 
-## 10. Giá trị thiếu, rỗng, null và khoảng trắng
+## 10. Missing, Empty, Null, and Whitespace Values
 
-Những trạng thái này có thể mang ý nghĩa khác nhau và cần được thiết kế rõ.
+These states can carry different meanings and must be designed explicitly.
 
-| Đầu vào | Ý nghĩa có thể gặp | Điều cần quyết định |
+| Input | Possible Meaning | Decision Required |
 |---|---|---|
-| Không có parameter | Người dùng không gửi trường | Có bắt buộc hay có giá trị mặc định? |
-| Chuỗi rỗng | Trường có gửi nhưng không nhập nội dung | Xem là null, chuỗi rỗng hay lỗi? |
-| Chỉ có khoảng trắng | Người dùng nhập khoảng trắng | Có trim trước khi kiểm tra không? |
-| null trong JSON | Client chủ động gửi null | Có cho phép xóa giá trị hiện tại không? |
-| Thuộc tính không có trong JSON | Client không đề cập đến trường | Giữ nguyên, dùng mặc định hay báo thiếu? |
+| Parameter absent | User did not submit the field | Is it required or does it have a default value? |
+| Empty string | Field was submitted without content | Treat as `null`, empty string, or error? |
+| Whitespace only | User entered spaces | Trim before checking? |
+| `null` in JSON | Client explicitly sent `null` | Allow clearing the current value? |
+| Property omitted in JSON | Client did not mention the field | Keep existing, use default, or report missing? |
 
-Đặc biệt với API cập nhật, không có trường và trường có giá trị null có thể mang ý nghĩa khác nhau:
+Especially for update APIs, an omitted field and a field with `null` may mean different things:
 
-- Không có trường có thể có nghĩa là giữ nguyên giá trị hiện tại.
-- Có trường với null có thể có nghĩa là xóa giá trị nếu hợp đồng cho phép.
-- Chuỗi rỗng có thể được xem là một giá trị không hợp lệ hoặc được chuẩn hóa thành null.
+- Omitted field may mean keep the current value.
+- Field with `null` may mean clear the value if the contract permits.
+- An empty string may be considered invalid or normalized to `null`.
 
-Không nên để hành vi này phụ thuộc vào tình cờ của converter. Hãy định nghĩa rõ hợp đồng request và kiểm thử các trường hợp.
+Do not leave this behavior to accidental converter defaults. Define the request contract clearly and test all cases.
 
-### 10.1. Trim chuỗi
+### 10.1. Trimming Strings
 
-Nếu nghiệp vụ không phân biệt khoảng trắng đầu/cuối, có thể chuẩn hóa chuỗi trước khi validation. Tuy nhiên, không phải mọi trường đều nên trim. Mật khẩu, mã token hoặc dữ liệu mà khoảng trắng có ý nghĩa cần được xử lý theo quy tắc riêng.
+If business logic does not distinguish leading/trailing whitespace, strings can be normalized before validation. However, not every field should be trimmed. Passwords, tokens, or data where whitespace is meaningful must follow dedicated rules.
 
-### 10.2. Phân biệt số 0 với chưa nhập
+### 10.2. Distinguishing Zero from Unentered
 
-Với trường số bắt buộc, dùng Integer hoặc BigDecimal để có thể biểu diễn null. Sau đó dùng @NotNull và @Min/@DecimalMin để phân biệt:
+For required numeric fields, use `Integer` or `BigDecimal` so `null` can be represented. Then use `@NotNull` and `@Min`/`@DecimalMin` to distinguish:
 
-- Chưa nhập: null.
-- Nhập 0: giá trị có thật nhưng có thể vi phạm giới hạn.
-- Nhập số âm: giá trị chuyển đổi được nhưng vi phạm quy tắc.
-- Nhập chuỗi chữ: lỗi conversion.
+- Unentered: `null`.
+- Entered `0`: a real value, though it may violate the minimum bound.
+- Entered negative number: successfully converted, yet violates the rule.
+- Entered text: conversion error.
 
-## 11. Ngày tháng, số và locale
+## 11. Dates, Numbers, and Locales
 
-Dữ liệu ngày và số có thể được trình bày khác nhau theo locale. Ví dụ, ngày có thể là 15/12/2026 hoặc 12/15/2026; dấu thập phân có thể là dấu phẩy hoặc dấu chấm.
+Dates and numbers can be formatted differently depending on locale. For example, a date may be `15/12/2026` or `12/15/2026`; the decimal separator may be a comma or a period.
 
-Với HTML form, cần chọn định dạng mà trình duyệt và server thống nhất. Ví dụ dùng ISO date:
+For HTML forms, choose a format agreed upon by browser and server. For example, using an ISO date:
 
 ~~~java
 public class BookingForm {
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
     private LocalDate arrivalDate;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Đầu vào có dạng 2026-12-15 và được chuyển thành LocalDate. LocalDate phù hợp với ngày lịch không có thời gian hoặc múi giờ. Nếu biểu diễn một thời điểm tuyệt đối, cân nhắc Instant hoặc OffsetDateTime và xác định rõ quy tắc múi giờ.
+Input has the form `2026-12-15` and is converted into `LocalDate`. `LocalDate` is suitable for calendar dates without time or time zone. When representing an absolute point in time, consider `Instant` or `OffsetDateTime` and specify time zone rules clearly.
 
-Với số, @NumberFormat có thể được dùng cho form theo locale:
+For numbers, `@NumberFormat` can be used for locale-aware forms:
 
 ~~~java
 public class PriceForm {
     @NumberFormat(style = NumberFormat.Style.NUMBER)
     private BigDecimal amount;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Cần lưu ý:
+Keep in mind:
 
-- Giá trị hiển thị cho người dùng có thể theo locale.
-- Giá trị API nên dùng một định dạng ổn định, thường là số JSON hoặc chuỗi ISO theo hợp đồng.
-- Không dùng double hoặc float cho phép tính tiền cần độ chính xác thập phân; cân nhắc BigDecimal.
-- Không tự đoán locale từ dấu phẩy hoặc dấu chấm nếu hợp đồng chưa quy định.
-- Kiểm thử với locale thực tế mà ứng dụng hỗ trợ.
+- Values displayed to users may follow locale.
+- API values should use a stable format, usually JSON numbers or ISO strings as defined in the contract.
+- Do not use `double` or `float` for monetary calculations requiring decimal precision; consider `BigDecimal`.
+- Do not guess locale from commas or periods if the contract does not specify it.
+- Test with the actual locales supported by the application.
 
-## 12. Tạo Converter hoặc Formatter tùy chỉnh
+## 12. Creating Custom Converters or Formatters
 
-Khi kiểu dữ liệu miền không có chuyển đổi sẵn, có thể đăng ký converter hoặc formatter.
+When a domain type lacks a built-in conversion, a converter or formatter can be registered.
 
-### 12.1. Converter cho kiểu ProductCode
+### 12.1. Converter for `ProductCode`
 
-Giả sử mã sản phẩm được biểu diễn bằng kiểu riêng:
+Suppose product codes are represented by a dedicated type:
 
 ~~~java
 public record ProductCode(String value) {
@@ -457,7 +457,7 @@ public record ProductCode(String value) {
 }
 ~~~
 
-Converter chuyển từ chuỗi request sang kiểu ProductCode:
+A converter transforms the request string into `ProductCode`:
 
 ~~~java
 public class StringToProductCodeConverter
@@ -474,7 +474,7 @@ public class StringToProductCodeConverter
 }
 ~~~
 
-Đăng ký converter với Spring MVC:
+Register the converter with Spring MVC:
 
 ~~~java
 @Configuration
@@ -486,23 +486,23 @@ public class WebConversionConfiguration implements WebMvcConfigurer {
 }
 ~~~
 
-Converter nên thực hiện chuyển đổi đơn giản, có tính xác định. Không nên gọi cơ sở dữ liệu hoặc thực hiện nghiệp vụ phức tạp bên trong converter. Ví dụ, chuyển SKU thành Product bằng cách truy vấn repository nên thuộc application service hoặc ca sử dụng, vì việc tra cứu có thể thất bại do nghiệp vụ hoặc hạ tầng.
+Converters should perform simple, deterministic transformations. Do not call the database or execute complex business logic inside a converter. For instance, resolving a SKU into a `Product` by querying a repository belongs in an application service or use case, because lookup can fail for business or infrastructure reasons.
 
-### 12.2. Converter và Formatter khác nhau thế nào?
+### 12.2. How Do `Converter` and `Formatter` Differ?
 
-| Thành phần | Mục đích | Đặc điểm |
+| Component | Purpose | Characteristics |
 |---|---|---|
-| Converter | Chuyển kiểu nguồn sang kiểu đích | Không nhận locale |
-| Formatter | Parse chuỗi và in giá trị theo locale | Phù hợp dữ liệu người dùng nhập và hiển thị |
-| PropertyEditor | Cơ chế chuyển đổi cũ, thường gắn với một kiểu hoặc thuộc tính | Có trạng thái, nên không dùng tùy tiện làm converter dùng chung |
+| `Converter` | Converts source type to target type | Locale-agnostic |
+| `Formatter` | Parses strings and prints values by locale | Suitable for user input and display |
+| `PropertyEditor` | Legacy conversion mechanism, usually bound to a type or property | Stateful, so avoid using casually as a shared converter |
 
-Dùng Converter khi cách chuyển đổi không phụ thuộc ngôn ngữ. Dùng Formatter khi việc parse và hiển thị chịu ảnh hưởng locale, chẳng hạn ngày, số hoặc tiền tệ.
+Use `Converter` when conversion does not depend on language/locale. Use `Formatter` when parsing and formatting depend on locale, such as dates, numbers, or currencies.
 
-## 13. Lỗi chuyển đổi trong JSON API
+## 13. Conversion Errors in JSON APIs
 
-Đối với JSON, quá trình đọc body khác với binding form.
+For JSON, reading the body works differently from form binding.
 
-Ví dụ client gửi:
+For example, the client sends:
 
 ~~~json
 {
@@ -511,11 +511,11 @@ Ví dụ client gửi:
 }
 ~~~
 
-Nếu thuộc tính quantity là Integer, Jackson không thể giải mã chuỗi "three" thành số nguyên theo cấu hình mặc định thông thường. Spring thường ném HttpMessageNotReadableException trước khi Controller nhận được đối tượng hoàn chỉnh.
+If the `quantity` property is `Integer`, Jackson cannot deserialize `"three"` into an integer under typical default settings. Spring usually throws `HttpMessageNotReadableException` before the Controller receives a complete object.
 
-Nếu JSON hợp lệ về cú pháp và chuyển đổi được, nhưng vi phạm Bean Validation, lỗi có thể được xử lý bằng MethodArgumentNotValidException hoặc BindingResult tùy cách khai báo tham số.
+If the JSON is syntactically valid and deserializable, yet violates Bean Validation, the error can be handled via `MethodArgumentNotValidException` or `BindingResult` depending on parameter declarations.
 
-Ví dụ một exception handler:
+Example of an exception handler:
 
 ~~~java
 @RestControllerAdvice
@@ -527,7 +527,7 @@ public class ApiBindingExceptionHandler {
         return ResponseEntity.badRequest().body(
             new ApiError(
                 "request.body.invalid",
-                "Nội dung request không đúng định dạng hoặc kiểu dữ liệu."
+                "Request body has invalid format or data type."
             )
         );
     }
@@ -538,24 +538,24 @@ public class ApiBindingExceptionHandler {
         return ResponseEntity.badRequest().body(
             new ApiError(
                 "request.parameter.invalid",
-                "Một tham số request có kiểu dữ liệu không hợp lệ."
+                "A request parameter has an invalid data type."
             )
         );
     }
 }
 ~~~
 
-ApiError là DTO do ứng dụng định nghĩa:
+`ApiError` is an application-defined DTO:
 
 ~~~java
 public record ApiError(String code, String message) {}
 ~~~
 
-Trong ứng dụng thực tế, có thể bổ sung handler cho lỗi Bean Validation, binding exception và lỗi nghiệp vụ. Không trả nội dung exception thô cho client vì nó có thể chứa chi tiết nội bộ hoặc dữ liệu request.
+In a real application, handlers can be added for Bean Validation errors, binding exceptions, and business errors. Do not return raw exception messages to clients because they may contain internal details or request data.
 
-### 13.1. Validation JSON sau khi giải mã
+### 13.1. Validating JSON After Deserialization
 
-Khi JSON được giải mã thành DTO, Bean Validation kiểm tra các constraint:
+Once JSON is deserialized into a DTO, Bean Validation checks constraints:
 
 ~~~java
 public record CreateOrderRequest(
@@ -564,42 +564,42 @@ public record CreateOrderRequest(
 ) {}
 ~~~
 
-Một request có quantity là số nguyên 0 đã giải mã thành công nhưng vi phạm @Min(1). Đây là validation error, khác với lỗi giải mã chuỗi "three".
+A request with `quantity` as integer `0` deserializes successfully but violates `@Min(1)`. This is a validation error, distinct from failing to deserialize `"three"`.
 
-Nếu handler method nhận @Valid @RequestBody và không khai báo BindingResult ngay sau tham số, Spring thường ném MethodArgumentNotValidException. Nếu khai báo Errors hoặc BindingResult ngay sau tham số, ứng dụng có thể xử lý lỗi validation trong handler method. Lỗi giải mã body vẫn xảy ra trước đó và cần được xử lý riêng.
+If a handler method accepts `@Valid @RequestBody` without declaring `BindingResult` immediately after it, Spring typically throws `MethodArgumentNotValidException`. If `Errors` or `BindingResult` is declared immediately after the parameter, the application can handle validation errors inside the handler method. Body deserialization errors still occur earlier and must be handled separately.
 
-## 14. Chuyển lỗi binding thành thông báo dễ hiểu
+## 14. Turning Binding Errors into Clear Messages
 
-Thông báo lỗi cần phản ánh đúng loại vấn đề:
+Error messages should accurately reflect the type of issue:
 
-| Mã hoặc loại lỗi | Thông báo hướng đến người dùng |
+| Error Code or Type | User-Facing Message |
 |---|---|
-| typeMismatch | Nhập giá trị theo đúng kiểu dữ liệu |
-| NotNull | Vui lòng nhập trường này |
-| Min / Max | Nhập giá trị trong khoảng được phép |
-| DateTimeFormat | Nhập ngày theo định dạng được hướng dẫn |
-| Mã sản phẩm không tồn tại | Kiểm tra lại mã sản phẩm |
-| Không đủ tồn kho | Chọn số lượng nhỏ hơn |
+| `typeMismatch` | Enter a value with the correct data type |
+| `NotNull` | Please enter this field |
+| `Min` / `Max` | Enter a value within the allowed range |
+| `DateTimeFormat` | Enter a date in the instructed format |
+| Non-existent product code | Check the product code again |
+| Insufficient stock | Choose a smaller quantity |
 
-Có thể định nghĩa message trong messages.properties để hỗ trợ đa ngôn ngữ:
+Messages can be defined in `messages.properties` to support localization:
 
 ~~~properties
-typeMismatch.form.quantity=Vui lòng nhập số lượng bằng số nguyên.
-typeMismatch.form.arrivalDate=Vui lòng nhập ngày theo định dạng năm-tháng-ngày.
-NotNull.form.quantity=Vui lòng nhập số lượng.
-Min.form.quantity=Số lượng phải lớn hơn 0.
-Max.form.quantity=Số lượng không được vượt quá 100.
+typeMismatch.form.quantity=Please enter the quantity as a whole number.
+typeMismatch.form.arrivalDate=Please enter the date in year-month-day format.
+NotNull.form.quantity=Please enter a quantity.
+Min.form.quantity=Quantity must be greater than 0.
+Max.form.quantity=Quantity must not exceed 100.
 ~~~
 
-Tên message code chính xác phụ thuộc object name, field name và cấu hình MessageCodesResolver. Có thể kiểm tra codes trong FieldError khi cần xác định key phù hợp.
+The exact message code depends on object name, field name, and `MessageCodesResolver` configuration. You can inspect `codes` inside `FieldError` when determining the right keys.
 
-Không nên hiển thị nguyên văn lỗi kỹ thuật như "Failed to convert property value" hoặc tên lớp Java. Hãy ánh xạ sang thông báo mà người dùng hiểu được.
+Do not display raw technical messages such as `"Failed to convert property value"` or Java class names. Map them to messages users can understand.
 
-## 15. Kiểm thử binding và conversion
+## 15. Testing Binding and Conversion
 
-Kiểm thử cần bao phủ cả chuyển đổi thành công, chuyển đổi thất bại và validation sau chuyển đổi.
+Tests should cover successful conversion, failed conversion, and post-conversion validation.
 
-### 15.1. Kiểm thử Converter
+### 15.1. Testing a Converter
 
 ~~~java
 class StringToProductCodeConverterTest {
@@ -620,11 +620,11 @@ class StringToProductCodeConverterTest {
 }
 ~~~
 
-Nếu converter được thiết kế để từ chối chuỗi rỗng thay vì trả null, test cần phản ánh đúng chính sách đó. Điều quan trọng là hành vi phải rõ ràng và nhất quán.
+If the converter is designed to reject blank strings rather than returning `null`, tests must reflect that policy. What matters is that behavior is explicit and consistent.
 
-### 15.2. Kiểm thử lỗi chuyển đổi trong Controller
+### 15.2. Testing Conversion Errors in the Controller
 
-Với MockMvc, gửi một giá trị không thể chuyển sang Integer:
+With `MockMvc`, send a value that cannot convert to `Integer`:
 
 ~~~java
 mockMvc.perform(post("/bookings")
@@ -636,9 +636,9 @@ mockMvc.perform(post("/bookings")
     ));
 ~~~
 
-Test này xác nhận Controller trả lại form và có lỗi gắn với trường quantity. Cần thiết lập các dependency và dữ liệu phụ trợ cần thiết cho template trong test thực tế.
+This test verifies that the Controller returns the form and has an error attached to `quantity`. Set up required dependencies and reference data needed by the template in real tests.
 
-### 15.3. Kiểm thử validation sau conversion
+### 15.3. Testing Validation After Conversion
 
 ~~~java
 mockMvc.perform(post("/bookings")
@@ -650,80 +650,79 @@ mockMvc.perform(post("/bookings")
     ));
 ~~~
 
-Cả hai test đều có field error nhưng nguyên nhân khác nhau: "three" không chuyển được thành Integer, còn "0" chuyển được nhưng vi phạm @Min(1). Nếu cần xác nhận chính xác loại lỗi, có thể kiểm tra FieldError code hoặc bindingFailure trong BindingResult.
+Both tests produce a field error, but for different reasons: `"three"` cannot convert to `Integer`, whereas `"0"` converts successfully but violates `@Min(1)`. If you need to verify the exact error type, inspect the `FieldError` code or `bindingFailure` in `BindingResult`.
 
-### 15.4. Kiểm thử JSON
+### 15.4. Testing JSON
 
-Kiểm tra ít nhất ba trường hợp:
+Check at least three scenarios:
 
-- JSON sai cú pháp hoặc sai kiểu: nhận phản hồi lỗi body phù hợp.
-- JSON hợp lệ nhưng vi phạm constraint: nhận lỗi validation theo hợp đồng.
-- JSON hợp lệ và thỏa constraint: ca sử dụng được gọi và trả kết quả đúng.
+- Malformed JSON or wrong type: receives an appropriate body error response.
+- Valid JSON violating constraints: receives validation errors according to contract.
+- Valid JSON satisfying constraints: invokes use case and returns expected result.
 
-Không chỉ kiểm tra status code. Cần kiểm tra mã lỗi, trường liên quan và cấu trúc response để bảo đảm API client có thể xử lý ổn định.
+Do not check only the HTTP status code. Verify error codes, affected fields, and response structure so API clients can handle responses reliably.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-### Coi conversion là validation
+### Treating Conversion as Validation
 
-Chuyển "3" thành Integer thành công không có nghĩa số lượng 3 được phép trong nghiệp vụ. Conversion chỉ xác định kiểu; validation và domain rule quyết định tính hợp lệ.
+Successfully converting `"3"` to `Integer` does not mean a quantity of 3 is allowed by business rules. Conversion determines type; validation and domain rules determine validity.
 
-### Dùng primitive cho mọi trường
+### Using Primitives for All Fields
 
-Primitive không biểu diễn được trạng thái chưa nhập. Với trường có thể thiếu, wrapper type thường giúp phân biệt null với giá trị mặc định.
+Primitives cannot represent an unentered state. For optional or potentially missing fields, wrapper types help distinguish `null` from a default value.
 
-### Bind trực tiếp vào entity
+### Binding Directly into Entities
 
-Điều này mở rộng bề mặt dữ liệu client có thể thay đổi và có thể dẫn đến mass assignment. Dùng form DTO riêng và allowlist.
+This expands the surface of data clients can modify and can lead to mass assignment. Use a dedicated form DTO and an allowlist.
 
-### Viết logic truy vấn trong Converter
+### Writing Query Logic Inside a Converter
 
-Converter nên chuyển đổi biểu diễn, không nên truy cập repository hoặc gọi dịch vụ bên ngoài. Đưa việc tra cứu và kiểm tra nghiệp vụ vào application layer.
+Converters should transform representations, not access repositories or call external services. Keep lookups and business checks in the application layer.
 
-### Chỉ kiểm tra ở trình duyệt
+### Validating Only in the Browser
 
-Request có thể được gửi trực tiếp mà không qua giao diện. Binding và validation phía server luôn cần thiết.
+Requests can be sent directly without going through the UI. Server-side binding and validation are always required.
 
-### Hiển thị lỗi kỹ thuật nguyên văn
+### Displaying Raw Technical Errors
 
-Thông báo conversion nội bộ không giúp người dùng sửa dữ liệu và có thể làm lộ chi tiết hệ thống. Dùng message code để ánh xạ thông báo an toàn.
+Internal conversion messages do not help users fix data and may expose system details. Use message codes to map safe messages.
 
-### Không phân biệt form binding với JSON deserialization
+### Failing to Distinguish Form Binding from JSON Deserialization
 
-BindingResult của @ModelAttribute và lỗi HttpMessageConverter khi đọc @RequestBody đi qua những cơ chế khác nhau. Cần xử lý đúng loại exception và hợp đồng phản hồi.
+`BindingResult` for `@ModelAttribute` and `HttpMessageConverter` errors for `@RequestBody` go through different mechanisms. Handle the right exception types and response contracts.
 
-### Không giới hạn binding collection
+### Not Limiting Collection Binding
 
-Các thuộc tính lồng nhau hoặc collection index có thể tạo cấu trúc dữ liệu rất lớn. Đặt giới hạn hợp lý, kiểm tra số lượng phần tử và tránh cho phép client bind những cấu trúc không cần thiết.
+Nested properties or indexed collections can create huge data structures. Set reasonable limits, validate element counts, and avoid letting clients bind unnecessary structures.
 
-## 17. Quy trình thiết kế binding an toàn
+## 17. Designing Safe Binding Step by Step
 
-Khi tạo form hoặc endpoint mới, hãy thực hiện theo trình tự:
+When creating a new form or endpoint, follow this sequence:
 
-1. **Xác định nguồn dữ liệu.** Query, path, form parameter, header, cookie hay JSON body.
-2. **Định nghĩa kiểu đích.** Dùng wrapper type khi cần biểu diễn giá trị chưa nhập.
-3. **Xác định quy tắc conversion.** Chọn kiểu chuẩn, Converter hoặc Formatter.
-4. **Định nghĩa hợp đồng đầu vào.** Dùng DTO hoặc form object chuyên biệt.
-5. **Giới hạn trường được bind.** Dùng allowlist và tránh bind trực tiếp entity.
-6. **Phân loại lỗi.** Tách binding/conversion, Bean Validation và business rule.
-7. **Thiết kế phản hồi.** Hiển thị lỗi theo trường cho HTML; trả mã lỗi ổn định cho API.
-8. **Kiểm tra bảo mật.** Không tin hidden field, owner ID hoặc trạng thái do client gửi.
-9. **Kiểm thử trường hợp biên.** Bao gồm thiếu, rỗng, khoảng trắng, null, sai kiểu, ngoài phạm vi và collection lớn.
-10. **Rà soát locale và định dạng.** Dùng định dạng phù hợp với người dùng và hợp đồng API.
+1. **Identify data sources.** Query, path, form parameter, header, cookie, or JSON body.
+2. **Define target types.** Use wrapper types when an unentered state needs representation.
+3. **Define conversion rules.** Choose standard types, `Converter`, or `Formatter`.
+4. **Define the input contract.** Use a dedicated DTO or form object.
+5. **Restrict bindable fields.** Use an allowlist and avoid binding directly into entities.
+6. **Classify errors.** Separate binding/conversion, Bean Validation, and business rules.
+7. **Design responses.** Show field-level errors for HTML; return stable error codes for APIs.
+8. **Check security.** Do not trust hidden fields, owner IDs, or client-submitted statuses.
+9. **Test edge cases.** Include missing, empty, whitespace, `null`, wrong type, out-of-range, and large collections.
+10. **Review locales and formats.** Use formats suited to users and the API contract.
 
-Trước khi hoàn thành, hãy tự hỏi:
+Before finishing, ask yourself:
 
-- Dữ liệu đến từ nguồn nào và được bind vào kiểu nào?
-- Chuỗi sai định dạng sẽ được báo lỗi ở đâu?
-- Trường thiếu có khác trường rỗng hoặc null không?
-- Conversion có đang làm thay công việc của validation hoặc nghiệp vụ không?
-- Client có thể bind vào trường nhạy cảm không?
-- Form và JSON có cơ chế xử lý lỗi khác nhau không?
-- Người dùng có nhận được thông báo dễ hiểu mà không lộ chi tiết nội bộ không?
+- Where does each piece of data come from, and what type does it bind to?
+- Where will malformed strings be reported?
+- Is a missing field different from an empty string or `null`?
+- Is conversion doing the work of validation or business rules?
+- Can clients bind sensitive fields?
+- Do forms and JSON use their respective error-handling mechanisms?
+- Do users receive clear messages without leaking internal details?
 
-## 18. Kết luận
+## 18. Conclusion
 
-Data binding giúp Spring MVC ánh xạ dữ liệu từ request vào tham số hoặc đối tượng Java; conversion chuyển biểu diễn bên ngoài sang kiểu dữ liệu đích. Binding và conversion tạo nền tảng để Controller làm việc với dữ liệu có cấu trúc, nhưng không thay thế validation hay quy tắc nghiệp vụ.
+Data binding enables Spring MVC to map request data into Java parameters or objects; conversion transforms external representations into target data types. Binding and conversion establish the foundation for the Controller to work with structured data, but they do not replace validation or business rules.
 
-Khi thiết kế đúng, form object và DTO giới hạn dữ liệu được nhận, WebDataBinder kiểm soát quá trình binding, Converter và Formatter xử lý kiểu dữ liệu, còn BindingResult hoặc exception handler giúp chuyển lỗi thành phản hồi phù hợp. Phân biệt rõ lỗi form với lỗi giải mã JSON, bảo vệ khỏi mass assignment và kiểm thử các trường hợp biên giúp luồng MVC an toàn, dễ hiểu và ổn định hơn.
-
+When designed properly, form objects and DTOs restrict accepted data, `WebDataBinder` controls binding, `Converter` and `Formatter` handle data types, and `BindingResult` or exception handlers turn errors into clear responses. Distinguishing form errors from JSON deserialization errors, protecting against mass assignment, and testing edge cases keep the MVC flow secure, clear, and reliable.

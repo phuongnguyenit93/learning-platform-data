@@ -1,31 +1,31 @@
-# Khai báo liên kiểu (inter-type declaration) trong mô hình AOP phù hợp
+# Inter-Type Declarations (ITD) in Supporting AOP Models
 
-## 1. Khai báo liên kiểu là gì?
+## 1. What is an inter-type declaration?
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming – AOP)**, một *aspect* mô-đun hóa những mối quan tâm cắt ngang nhiều thành phần. Ta thường biết AOP qua **pointcut** và **advice**: một pointcut lựa chọn các **join point**; advice thực hiện hành vi trước, sau hoặc bao quanh những điểm đó.
+In **Aspect-Oriented Programming (AOP)**, an *aspect* modularizes concerns that cut across multiple components. We commonly know AOP through **pointcuts** and **advice**: a pointcut selects **join points**; advice executes behavior before, after, or around those points.
 
-**Khai báo liên kiểu (inter-type declaration, ITD)** là một cơ chế khác: aspect có thể **mô tả phần mở rộng cấu trúc của những kiểu khác**. Khi mô hình/công cụ AOP hỗ trợ, một khai báo nằm trong aspect có thể trở thành thành viên hoặc quan hệ kiểu của một class/interface khác sau khi được xử lý bởi compiler hoặc weaver phù hợp.
+An **inter-type declaration (ITD)** is another mechanism: an aspect can **describe structural extensions of other types**. When supported by the AOP model/tool, a declaration inside an aspect can become a member or type relationship of another class/interface after being processed by an appropriate compiler or weaver.
 
-Những thay đổi cấu trúc có thể gồm:
+Those structural changes can include:
 
-- Thêm **field** vào kiểu đích.
-- Thêm **method** vào kiểu đích.
-- Thêm **constructor** vào class đích, theo các ràng buộc công cụ.
-- Khai báo kiểu đích **implements** thêm interface.
-- Khai báo kiểu đích **extends** một superclass hợp lệ, nếu mô hình ngôn ngữ hỗ trợ và không vi phạm hệ thống kiểu.
+- Adding a **field** to a target type.
+- Adding a **method** to a target type.
+- Adding a **constructor** to a target class, subject to tool constraints.
+- Declaring that the target type **implements** an additional interface.
+- Declaring that the target type **extends** a valid superclass, if the language model supports it and it does not violate the type system.
 
-**Không phải mọi hệ thống AOP đều có ITD.** Một engine chỉ hỗ trợ proxy/advice khi gọi method có thể **không thay đổi được cấu trúc Java class thực tế**. Vì vậy cụm “trong mô hình AOP phù hợp” có ý nghĩa quan trọng: phải xác minh công cụ có hỗ trợ **structural/static crosscutting**, hình thức weaving và giới hạn Java/runtime tương ứng.
+**Not every AOP system has ITD.** An engine that only supports proxies/advice on method calls may **not be able to alter actual Java class structure**. Therefore, the phrase "in supporting AOP models" carries weight: you must verify whether the tool supports **structural/static crosscutting**, the weaving form, and corresponding Java/runtime limits.
 
-Ví dụ trực giác:
+Intuitive example:
 
 ```text
-Trước khi có ITD:
+Before ITD:
 
 Order
   + id()
   + submit()
 
-Sau khi một công cụ hỗ trợ ITD xử lý thành công:
+After a tool supporting ITD processes successfully:
 
 Order
   + id()
@@ -35,65 +35,65 @@ Order
   implements Auditable    [introduced parent interface]
 ```
 
-Đây là mô tả cấu trúc, **không có nghĩa mã `Order.java` gốc phải được sửa trực tiếp**, nhưng artifact dùng để biên dịch/nạp/chạy có thể phải được **woven** thành công.
+This is a structural description; **it does not mean the original `Order.java` source must be edited directly**, though the artifact used for compilation/loading/execution may have to be successfully **woven**.
 
-## 2. Phân biệt ITD với advice: hai chiều cắt ngang
+## 2. Distinguishing ITD from advice: two dimensions of crosscutting
 
-| Câu hỏi | Advice (dynamic crosscutting) | Inter-type declaration (structural/static crosscutting) |
+| Question | Advice (dynamic crosscutting) | Inter-type declaration (structural/static crosscutting) |
 | --- | --- | --- |
-| Can thiệp vào cái gì? | Đường thực thi ở join point | Cấu trúc của kiểu đích |
-| Thêm method mới vào API? | Không tự động | Có thể, nếu được hỗ trợ |
-| Thêm field riêng cho mỗi instance? | Không tự động | Có thể với introduced instance field |
-| Thêm quan hệ implements interface? | Không tự động | Có thể với declaration hỗ trợ |
-| Thay đổi hành vi method hiện hữu? | Có thể qua before/after/around | Có thể gián tiếp do method/hierarchy mới, nhưng không cùng cơ chế |
-| Phụ thuộc call path có qua proxy không? | Với proxy-based advice: thường có | Với ITD đã weave vào class: việc tồn tại thành viên không đòi caller đi qua proxy |
-| Kiểm tra lúc nào? | Matching/dispatch ở compile/load/runtime tùy mô hình | Thường ràng buộc kiểu và cấu trúc ở compile/weave/load |
-| Rủi ro chính | Lỗi thứ tự, bypass, exception, side effects | Xung đột chữ ký, hierarchy, binary compatibility, initialization, access |
+| What does it intervene in? | Execution path at join points | Structure of the target type |
+| Adds a new method to the API? | Not automatically | Possible, if supported |
+| Adds a separate field per instance? | Not automatically | Possible with introduced instance fields |
+| Adds an `implements` interface relation? | Not automatically | Possible with supporting declarations |
+| Changes behavior of an existing method? | Possible via before/after/around | Indirectly possible via new methods/hierarchy, not the same mechanism |
+| Depends on call path going through a proxy? | With proxy-based advice: usually yes | With ITD woven into a class: member existence does not require callers to go through a proxy |
+| When checked? | Matching/dispatch at compile/load/runtime depending on model | Type and structure usually constrained at compile/weave/load |
+| Main risks | Ordering bugs, bypass, exceptions, side effects | Signature collisions, hierarchy, binary compatibility, initialization, access |
 
-**Advice không mặc nhiên là ITD.** Một around advice có thể trả giá trị khác hoặc thực hiện thêm logic nhưng **không biến đối tượng thành subtype của một interface mới** chỉ vì đã bọc method.
+**Advice is not implicitly ITD.** An around advice can return a different value or execute extra logic, but **does not turn the object into a subtype of a new interface** merely by wrapping a method.
 
-**ITD không mặc nhiên là advice.** Thêm method `auditCount()` không có nghĩa mọi lần gọi `submit()` sẽ tự tăng số đếm. Nếu cần tăng đếm khi một join point xảy ra, có thể kết hợp ITD với advice hoặc để logic cập nhật ở method phù hợp.
+**ITD is not implicitly advice.** Adding an `auditCount()` method does not mean every call to `submit()` automatically increments the count. If the count must increment when a join point occurs, you can combine ITD with advice or place the update logic in the appropriate method.
 
-## 3. Khi nào nên cân nhắc ITD?
+## 3. When should ITD be considered?
 
-Một số use case hợp lý:
+Some reasonable use cases:
 
-1. **Gắn vai trò (role) vào các type đã có:** nhiều class không có quan hệ cha-con nghiệp vụ nhưng đều có thể đóng vai trò `Auditable`, `Identifiable` hoặc `Observable`.
-2. **Thêm hành vi chung có trạng thái per-instance:** ví dụ thêm số đếm audit cho một nhóm class khi hệ thống sở hữu được phạm vi weaving.
-3. **Mở rộng một API legacy do mình quản lý** mà không muốn chèn cùng đoạn mã vào nhiều class.
-4. **Xây một mixin/role có tính kiểu tĩnh:** consumer có thể thao tác qua interface được giới thiệu sau khi biên dịch phù hợp.
-5. **Tách chức năng cắt ngang về một module:** ví dụ trạng thái quan sát, một interface hỗ trợ chẩn đoán, hoặc năng lực debug cho đối tượng được chọn.
+1. **Attaching a role to existing types:** multiple classes have no business parent-child relationship yet can all play the role of `Auditable`, `Identifiable`, or `Observable`.
+2. **Adding shared behavior with per-instance state:** e.g., adding an audit counter to a group of classes when the system owns the weaving scope.
+3. **Extending a legacy API you manage** without inserting the same code snippet into many classes.
+4. **Building a statically typed mixin/role:** consumers can operate through the introduced interface after proper compilation.
+5. **Isolating crosscutting capabilities into one module:** e.g., observational state, a diagnostic helper interface, or debug capabilities for selected objects.
 
-Cần thận trọng với những ý tưởng:
+Be cautious with ideas like:
 
-- Thêm dữ liệu bí mật vào object ngoài mục đích ban đầu.
-- Thay đổi parent class hàng loạt.
-- Gắn `Serializable` nhưng chưa thiết kế invariant của object graph.
-- Thêm overload giống API vendor có thể thay đổi overload resolution.
-- Introduce method chỉ để tránh refactor một interface đáng lẽ do ứng dụng tự thiết kế.
-- Dùng ITD để mở khóa class bị hệ thống kiểu Java cố tình hạn chế.
+- Adding hidden data to objects beyond their original purpose.
+- Changing parent classes en masse.
+- Attaching `Serializable` without designing object graph invariants.
+- Adding overloads resembling vendor APIs that may alter overload resolution.
+- Introducing a method just to avoid refactoring an interface that the application itself should design.
+- Using ITD to unlock classes intentionally restricted by the Java type system.
 
-**Chọn ITD khi lợi ích về mô-đun hóa cấu trúc đủ lớn và có thể quản lý được build, weaving, compatibility và ownership.** Không dùng chỉ vì cú pháp ngắn.
+**Choose ITD when the structural modularization benefit is large enough and build, weaving, compatibility, and ownership can be managed.** Do not use it merely for shorter syntax.
 
-## 4. Điều kiện tiên quyết: không phải engine nào cũng hỗ trợ
+## 4. Prerequisites: not every engine supports it
 
-Trước khi sử dụng, hỏi:
+Before using it, ask:
 
-- Công cụ AOP có cho **khai báo member ở kiểu khác** hay chỉ hỗ trợ interception?
-- Có hỗ trợ thêm **field/method/constructor** hay chỉ thêm interface?
-- Có hỗ trợ `declare parents ... implements` / `extends` không?
-- Việc mở rộng được áp dụng ở **source compile-time**, **binary weaving**, **load-time** hay cách khác?
-- Những consumer muốn gọi member mới cần được compile với artifact đã weave hay cần compile riêng theo hướng dẫn của engine?
-- Compiler/IDE có hiểu cú pháp và symbol ITD không?
-- Runtime class loader/module có cho định nghĩa và nạp class sau biến đổi không?
-- Có những kiểu không hỗ trợ như `final`/`sealed`/record, JDK system classes, native types hay class của module bị khóa không?
-- Có cách kiểm tra class thật sau weaving và rollback khi lỗi không?
+- Does the AOP tool allow **declaring members on other types**, or does it only support interception?
+- Does it support adding **fields/methods/constructors**, or only adding interfaces?
+- Does it support `declare parents ... implements` / `extends`?
+- Is the extension applied at **source compile-time**, **binary weaving**, **load-time**, or otherwise?
+- Do consumers wanting to call the new member need to be compiled against the woven artifact or compiled separately per the engine's instructions?
+- Do the compiler/IDE understand ITD syntax and symbols?
+- Will the runtime classloader/module permit defining and loading the class after transformation?
+- Are there unsupported types such as `final`/`sealed`/record, JDK system classes, native types, or classes in locked modules?
+- Is there a way to inspect the real class after weaving and roll back on failure?
 
-Tài liệu và ví dụ dưới đây dùng **AspectJ** làm **một ngôn ngữ hỗ trợ ITD** để nhìn thấy cú pháp cụ thể. Các hệ thống AOP khác có thể dùng annotation, mixin metadata, compiler transform hoặc không có khả năng tương đương.
+The material and examples below use **AspectJ** as **a language that supports ITD** to show concrete syntax. Other AOP systems may use annotations, mixin metadata, compiler transforms, or have no equivalent capability.
 
-## 5. Khái niệm “kiểu đích” và “nơi khai báo”
+## 5. Concepts of "target type" and "declaring aspect"
 
-Trong một khai báo như:
+In a declaration such as:
 
 ```java
 public int Order.auditCount() {
@@ -101,20 +101,20 @@ public int Order.auditCount() {
 }
 ```
 
-đoạn này là **cú pháp inter-type method đặc thù AspectJ**, không phải khai báo method hợp lệ bên trong class Java bình thường.
+this snippet is **AspectJ-specific inter-type method syntax**, not a valid method declaration inside an ordinary Java class.
 
-Hai vai trò:
+Two roles:
 
-- **Declaring aspect:** module chứa khai báo, ví dụ `AuditFeature`.
-- **Target type:** type nhận thành viên khi được weave, ví dụ `Order`.
+- **Declaring aspect:** the module containing the declaration, e.g., `AuditFeature`.
+- **Target type:** the type receiving the member when woven, e.g., `Order`.
 
-Khi triển khai thành công, người dùng có thể nhìn thành viên ấy như năng lực của `Order` theo quy tắc access và compile visibility của công cụ. Tuy nhiên quyền truy cập của ITD không nhất thiết giống việc chèn thủ công một dòng `private` vào class đích; phải xem ngữ nghĩa visibility của ngôn ngữ ITD.
+When successfully deployed, users can view that member as a capability of `Order` per the tool's access and compile visibility rules. However, ITD access permissions are not necessarily identical to manually inserting a `private` line into the target class; you must check the ITD language's visibility semantics.
 
-### 5.1. Receiver `this` bên trong introduced method
+### 5.1. Receiver `this` inside an introduced method
 
-Theo ngữ nghĩa AspectJ, trong body của một **inter-type instance method**, `this` chỉ **đối tượng target type đang chạy method**, không phải instance của declaring aspect.
+Under AspectJ semantics, inside the body of an **inter-type instance method**, `this` refers to **the target-type object executing the method**, not the instance of the declaring aspect.
 
-Ví dụ:
+Example:
 
 ```java
 public String Order.describe() {
@@ -122,11 +122,11 @@ public String Order.describe() {
 }
 ```
 
-Đây là fragment ITD đặc thù AspectJ; `id()` được giả định là method phù hợp của `Order`. Nếu cần truy cập state của chính aspect, phải dùng cơ chế tham chiếu aspect phù hợp; không suy rằng `this` ở đây là aspect instance.
+This is an AspectJ-specific ITD fragment; `id()` is assumed to be an appropriate method on `Order`. If you need to access the aspect's own state, use the appropriate aspect-reference mechanism; do not assume `this` here is the aspect instance.
 
-## 6. Giới thiệu một method mới
+## 6. Introducing a new method
 
-Inter-type method hữu ích khi muốn một role công khai có hành vi mới:
+Inter-type methods are useful when wanting a public role to have new behavior:
 
 ```java
 public int Order.auditCount() {
@@ -134,57 +134,57 @@ public int Order.auditCount() {
 }
 ```
 
-Phát biểu: kiểu `Order` được bổ sung một method public trả `int`.
+Statement: the `Order` type gains a public method returning `int`.
 
-Nhưng production cần hiểu:
+However, production needs to understand:
 
-- Method có va chạm với method cùng chữ ký đã tồn tại không?
-- Có ghi đè hoặc xung đột với method kế thừa không?
-- Có thay đổi overload resolution khi method cùng tên tồn tại?
-- Nếu method mới truy cập field introduced, field đã được khởi tạo đúng chưa?
-- Contract của method mới là gì khi trạng thái target thay đổi?
-- Method có được consumer nhìn thấy ở compile time không?
+- Does the method collide with an existing method of the same signature?
+- Does it override or conflict with an inherited method?
+- Does it alter overload resolution when methods with the same name exist?
+- If the new method accesses an introduced field, is the field initialized properly?
+- What is the contract of the new method when target state changes?
+- Is the method visible to consumers at compile time?
 
-### 6.1. Khác với wrapper method
+### 6.1. Difference from a wrapper method
 
-Một wrapper `OrderView.auditCount()` là method thuộc **wrapper**, không tự biến `Order` thành đối tượng có method đó. Nếu API yêu cầu object thật có thêm member, wrapper không thể được quảng bá là ITD.
+A wrapper `OrderView.auditCount()` is a method belonging to the **wrapper**, and does not turn `Order` into an object with that method. If the API requires the real object to have the added member, a wrapper cannot be promoted as ITD.
 
-### 6.2. Generic methods và overload
+### 6.2. Generic methods and overloads
 
-Một số ngôn ngữ ITD hỗ trợ generic introduced methods. Ví dụ tài liệu AspectJ mô tả cách thêm method generic vào một type theo cú pháp có tham số kiểu trước return type.
+Some ITD languages support generic introduced methods. For instance, AspectJ documentation describes adding a generic method to a type using syntax with type parameters before the return type.
 
-Khi đưa generic vào, cần kiểm tra:
+When bringing generics in, check:
 
 - Type parameter bounds.
-- Java erasure và bridge methods.
-- Overload với method generic/covariant return có sẵn.
-- Checked exceptions được khai báo.
-- Source và binary compatibility.
-- IDE/compiler nhận biết type signature đã weave.
+- Java erasure and bridge methods.
+- Overloads with existing generic/covariant-return methods.
+- Declared checked exceptions.
+- Source and binary compatibility.
+- IDE/compiler recognition of the woven type signature.
 
-Không suy rằng một method có tên khác là chắc chắn tránh xung đột nếu **erased signature** trùng.
+Do not assume a method with a different name definitely avoids conflict if the **erased signature** collides.
 
-## 7. Giới thiệu field: trạng thái thật của target hay state ở aspect?
+## 7. Introducing a field: real target state or aspect state?
 
-Ví dụ cú pháp AspectJ:
+AspectJ syntax example:
 
 ```java
 private int Order.auditMarks = 0;
 ```
 
-Đây là **inter-type instance field** trong mô hình AspectJ: mỗi instance đích hỗ trợ phần state đã introduced. Nó **không phải** một biến singleton trên aspect.
+This is an **inter-type instance field** in the AspectJ model: each target instance supports the introduced state. It is **not** a singleton variable on the aspect.
 
-So sánh:
+Comparison:
 
 ```text
 Aspect-wide counter:
-  one count shared by aspect instance, tùy lifecycle của aspect
+  one count shared by aspect instance, depending on aspect lifecycle
 
 Introduced instance field:
   each Order instance has its own auditMarks state
 ```
 
-Trường hợp nhiều object:
+Case with multiple objects:
 
 ```text
 Order A: auditMarks=1
@@ -192,36 +192,36 @@ Order B: auditMarks=3
 Order C: auditMarks=0
 ```
 
-Đây là ví dụ giá trị sau các lượt cập nhật độc lập, không phải output thực thi.
+This is an example of values after independent updates, not execution output.
 
-### 7.1. Access modifier của introduced field
+### 7.1. Access modifiers of an introduced field
 
-Theo ngữ nghĩa AspectJ, `private` trên inter-type member có nghĩa **riêng với declaring aspect**, khác với việc trực tiếp chèn `private field` vào source của target.
+Per AspectJ semantics, `private` on an inter-type member means **private to the declaring aspect**, which differs from directly inserting a `private` field into the target's source.
 
-- Code bên trong aspect có thể truy cập ITD private phù hợp.
-- Code thông thường của target không đương nhiên có quyền nhìn member private-to-aspect.
-- Introduced member public có thể trở thành một phần API được thấy rộng rãi.
-- Visibility package/default gắn với package của aspect theo quy tắc công cụ, không mặc định là package của target.
-- Theo tài liệu ngôn ngữ AspectJ liên quan, **không có protected inter-type member** cùng ngữ nghĩa với introduced public/private/default.
+- Code inside the aspect can access the appropriate private ITD.
+- Ordinary target code does not automatically have permission to see the private-to-aspect member.
+- A public introduced member can become a widely visible part of the API.
+- Package/default visibility attaches to the aspect's package per tool rules, not by default the target's package.
+- Per the relevant AspectJ language specification, **there is no protected inter-type member** with the same semantics as introduced public/private/default.
 
-Cần đọc chính xác đặc tả access của compiler đang dùng; không đánh đồng với Java source member.
+Read the exact access specification of the compiler in use; do not equate it with Java source members.
 
-### 7.2. Khởi tạo field và side effects
+### 7.2. Field initialization and side effects
 
-Một inter-type field initializer có thể được chạy trong lifecycle tạo object. Theo ngữ nghĩa AspectJ đã công bố, initializer của introduced field chạy trước class-local initializers trong target.
+An inter-type field initializer can run during the object creation lifecycle. Per published AspectJ semantics, initializers of introduced fields run before class-local initializers in the target.
 
-Điều này có hậu quả:
+This has consequences:
 
-- Field introduced có thể chưa nhìn thấy các giá trị target dự kiến.
-- Initialization order phụ thuộc hierarchy và compilation/weaving.
-- Không nên thực hiện I/O hoặc gọi method overridable một cách bừa bãi trong initializer.
-- Không coi đưa thêm field vào object là một thay đổi không ảnh hưởng lifecycle.
+- An introduced field may not yet see expected target values.
+- Initialization order depends on hierarchy and compilation/weaving.
+- Do not indiscriminately perform I/O or call overridable methods in initializers.
+- Do not treat adding a field to an object as a change with no lifecycle impact.
 
-Đặc biệt với **serialization**, object layout và state mới có thể thay đổi cách lưu/khôi phục; phải xem contract serialization cụ thể.
+Especially with **serialization**, object layout and new state can alter how objects are saved/restored; the specific serialization contract must be reviewed.
 
-## 8. Giới thiệu constructor
+## 8. Introducing a constructor
 
-Trong AspectJ có dạng khai báo ITD cho constructor:
+In AspectJ there is an ITD declaration form for constructors:
 
 ```java
 public Point.new(int x, int y) {
@@ -230,57 +230,57 @@ public Point.new(int x, int y) {
 }
 ```
 
-Đây là **mảnh minh họa tool-specific**, giả định `Point` cho phép các truy cập tương ứng và compiler chấp nhận các ràng buộc constructor; không phải code Java chạy trực tiếp bằng `javac`.
+This is a **tool-specific illustrative fragment**, assuming `Point` permits the corresponding accesses and the compiler accepts constructor constraints; it is not Java code directly runnable with `javac`.
 
-Tài liệu AspectJ mô tả introduced constructor làm type đích hỗ trợ thêm constructor, với một số giới hạn quan trọng:
+AspectJ documentation describes an introduced constructor as making the target type support an additional constructor, with several important limitations:
 
-- Không introduce constructor lên interface.
-- Có thể xung đột với constructor được compiler tạo ngầm.
-- **Inter-type constructor không thể gán giá trị cho `final` variable đã khai báo trong target type**, theo hạn chế của AspectJ.
-- Vẫn phải tuân thủ constructor chain và các quy tắc khởi tạo được áp dụng.
-- Constructor side effects/lifecycle không được bỏ qua.
+- Cannot introduce a constructor onto an interface.
+- Can conflict with a compiler-generated implicit constructor.
+- **An inter-type constructor cannot assign values to `final` variables declared in the target type**, per AspectJ restrictions.
+- Must still obey constructor chaining and applicable initialization rules.
+- Constructor side effects/lifecycle must not be ignored.
 
-### 8.1. Bẫy constructor mặc định
+### 8.1. The default constructor trap
 
-Một class Java không khai báo constructor có **implicit no-arg constructor** trong nhiều trường hợp. Thêm một ITD no-arg constructor không chắc là “thêm mới vì source không viết constructor nào”; nó có thể xung đột với constructor ngầm.
+A Java class that declares no constructor has an **implicit no-arg constructor** in many cases. Adding an ITD no-arg constructor is not guaranteed to be "adding a new one because the source didn't write any constructor"; it can collide with the implicit constructor.
 
-### 8.2. Không “vá” bất biến của class bằng constructor bất kỳ
+### 8.2. Do not "patch" class invariants with an arbitrary constructor
 
-Nếu target có final fields, validation bắt buộc hoặc yêu cầu factory riêng, một introduced constructor không tự bảo đảm các invariant ấy. Việc thêm constructor là **thay đổi public construction contract** và cần code review tương đương viết constructor trong class.
+If the target has final fields, mandatory validation, or specific factory requirements, an introduced constructor does not automatically guarantee those invariants. Adding a constructor is a **change to the public construction contract** and requires code review equivalent to writing a constructor in the class.
 
-## 9. Giới thiệu quan hệ implements interface
+## 9. Introducing an `implements` interface relationship
 
-Một trong những ứng dụng rõ nhất là **role introduction**.
+One of the clearest applications is **role introduction**.
 
-Ví dụ AspectJ:
+AspectJ example:
 
 ```java
 declare parents: Order implements Auditable;
 ```
 
-Ý nghĩa: loại `Order` được khai báo triển khai `Auditable` trong mô hình đã được weave. Tất nhiên, hợp đồng interface phải được thực hiện: method có sẵn trên target hoặc được đưa vào bằng ITD (theo quy tắc compiler).
+Meaning: the `Order` type is declared to implement `Auditable` in the woven model. Naturally, the interface contract must be fulfilled: methods already exist on the target or are brought in via ITD (per compiler rules).
 
-Đây là thay đổi **quan hệ kiểu**, không chỉ thêm một object wrapper đang giữ `Order`.
+This is a **type relationship** change, not merely adding a wrapper object holding `Order`.
 
-### 9.1. Khác với Java dynamic proxy
+### 9.1. Difference from Java dynamic proxy
 
-JDK dynamic proxy có thể tạo một instance triển khai interface `Auditable` và giữ `Order` làm target, nhưng **class `Order` gốc không vì vậy implements Auditable**.
+JDK dynamic proxy can create an instance implementing the `Auditable` interface and holding `Order` as target, but **the original `Order` class does not thereby implement `Auditable`**.
 
 ```text
 ITD role:
   Order class (woven) implements Auditable
-  order instanceof Auditable -> có thể true
+  order instanceof Auditable -> can be true
 
 Interface proxy:
   proxy implements Auditable
-  order gốc instanceof Auditable -> không đổi
+  original order instanceof Auditable -> unchanged
 ```
 
-Không được kết luận kết quả của `instanceof` chỉ từ “đã cài AOP”; phải biết class nào đã weave, object nào đang dùng và loader nào định nghĩa type.
+Do not deduce `instanceof` results solely from "AOP is installed"; you must know which class was woven, which object is in use, and which loader defined the type.
 
-### 9.2. Vai trò của interface trong hợp đồng
+### 9.2. Role of the interface in the contract
 
-Nên ưu tiên một interface **có nghĩa nghiệp vụ** và method rõ:
+Prefer an interface with **business meaning** and clear methods:
 
 ```java
 public interface Auditable {
@@ -289,37 +289,37 @@ public interface Auditable {
 }
 ```
 
-Đây là source Java hợp lệ khi lưu trong `Auditable.java`. ITD có thể làm type đích thỏa hợp đồng đó. Đừng thêm một marker interface rỗng chỉ để dễ cast mà không có ngữ nghĩa thực tiễn.
+This is valid Java source when saved in `Auditable.java`. ITD can make the target type satisfy that contract. Do not add an empty marker interface just to ease casting without practical semantics.
 
-## 10. Giới thiệu quan hệ extends class
+## 10. Introducing an `extends` class relationship
 
-Một số ngôn ngữ ITD, như AspectJ, có dạng:
+Some ITD languages, such as AspectJ, have the form:
 
 ```java
 declare parents: SomeType extends NewBaseType;
 ```
 
-Đây là **cú pháp đặc thù ngôn ngữ AOP**, không phải một câu lệnh Java hợp lệ trong thân class thông thường.
+This is **AOP-language-specific syntax**, not a valid Java statement inside an ordinary class body.
 
-Thay đổi superclass thường rủi ro hơn thêm interface vì Java class đã có chuỗi kế thừa và constructor/behavior phụ thuộc superclass.
+Changing a superclass is usually riskier than adding an interface because a Java class already has an inheritance chain and constructors/behavior depending on its superclass.
 
-Cần xác minh:
+You must verify:
 
-- Target và base class có tương thích hệ thống kiểu không?
-- Target có là `final`/record/sealed hierarchy bị giới hạn không?
-- Có làm mất/chồng chéo contract của superclass hiện hữu không?
-- Constructor chain còn hợp lệ không?
-- Có xung đột field/method inherited, overload hoặc override không?
-- Serialization, equals/hashCode và lifecycle có phụ thuộc superclass cũ không?
-- Classloader, module boundary và binary references có chấp nhận hierarchy sau weaving không?
+- Are target and base class compatible in the type system?
+- Is the target a `final`/record/sealed hierarchy that is restricted?
+- Does it lose/overlap existing superclass contracts?
+- Is the constructor chain still valid?
+- Are there inherited field/method, overload, or override conflicts?
+- Do serialization, `equals`/`hashCode`, and lifecycle depend on the old superclass?
+- Do classloaders, module boundaries, and binary references accept the post-weaving hierarchy?
 
-**Không nên coi `declare parents ... extends` là thao tác thay superclass tùy ý, không điều kiện.** Một compiler/weaver nghiêm túc phải kiểm tra nhiều ràng buộc.
+**Do not treat `declare parents ... extends` as an arbitrary, unconditional superclass replacement.** A serious compiler/weaver must enforce many constraints.
 
-## 11. Ví dụ ITD hoàn chỉnh bằng AspectJ (không phải Java thuần)
+## 11. Complete ITD example in AspectJ (not pure Java)
 
-Phần này cho thấy một cách **đúng bản chất structural crosscutting**: class `Order` không tự khai báo `Auditable`, nhưng aspect bổ sung field, methods và quan hệ implements.
+This section shows a **true structural crosscutting** approach: the `Order` class does not declare `Auditable` itself, while the aspect adds a field, methods, and the `implements` relationship.
 
-**Tệp `Order.java`:**
+**File `Order.java`:**
 
 ```java
 public class Order {
@@ -335,7 +335,7 @@ public class Order {
 }
 ```
 
-**Tệp `Auditable.java`:**
+**File `Auditable.java`:**
 
 ```java
 public interface Auditable {
@@ -344,7 +344,7 @@ public interface Auditable {
 }
 ```
 
-**Tệp `AuditIntroduction.aj` – cú pháp AspectJ:**
+**File `AuditIntroduction.aj` – AspectJ syntax:**
 
 ```java
 public aspect AuditIntroduction {
@@ -362,7 +362,7 @@ public aspect AuditIntroduction {
 }
 ```
 
-**Tệp `Demo.java`:**
+**File `Demo.java`:**
 
 ```java
 public class Demo {
@@ -382,31 +382,31 @@ public class Demo {
 }
 ```
 
-### 11.1. Điều cần thấy
+### 11.1. What to observe
 
-- `Order` trong source không viết `implements Auditable`.
-- `AuditIntroduction` khai báo quan hệ implements.
-- Aspect đưa `auditMarks` thành state được gắn với mỗi `Order` instance.
-- Aspect đưa hai method đúng contract của `Auditable` vào target.
-- `Demo` ép chính instance `order` sang `Auditable`; không tạo một wrapper khác.
-- `same:true` minh họa reference qua interface và reference qua class đều chỉ tới cùng object.
+- `Order` in source does not write `implements Auditable`.
+- `AuditIntroduction` declares the `implements` relationship.
+- The aspect introduces `auditMarks` as state attached to each `Order` instance.
+- The aspect introduces two methods matching the `Auditable` contract onto the target.
+- `Demo` casts the `order` instance itself to `Auditable`; no separate wrapper is created.
+- `same:true` illustrates that the interface reference and class reference point to the same object.
 
-### 11.2. Công cụ biên dịch bắt buộc
+### 11.2. Required compilation tools
 
-Không thể biên dịch `AuditIntroduction.aj` bằng `javac` thuần. Cần một bản **AspectJ compiler/weaver hỗ trợ source/target Java 17** cùng runtime phù hợp và phải đưa các class liên quan vào phạm vi compile/weave.
+You cannot compile `AuditIntroduction.aj` with plain `javac`. You need an **AspectJ compiler/weaver supporting Java 17 source/target** along with the appropriate runtime, and must include the relevant classes in the compile/weave scope.
 
-Ví dụ **lệnh tham khảo**, phụ thuộc phiên bản công cụ:
+Example **reference commands**, tool-version dependent:
 
 ```bash
 ajc -17 -d out Order.java Auditable.java AuditIntroduction.aj Demo.java
-java -cp "out:<duong-dan-aspectjrt.jar>" Demo
+java -cp "out:<path-to-aspectjrt.jar>" Demo
 ```
 
-Lệnh thứ hai minh họa classpath trên hệ điều hành dùng dấu `:`. Với Windows, dùng dấu `;` giữa các entry. Đường dẫn đến `aspectjrt.jar` phải thay bằng đường dẫn thật của phiên bản công cụ đang cài. Nếu dùng build tool, cấu hình nguồn Java và weave class theo tài liệu chính thức của toolchain.
+The second command illustrates a classpath on OSes using `:` as separator. On Windows, use `;` between entries. The path to `aspectjrt.jar` must be replaced with the actual path of the installed tool version. If using a build tool, configure the Java source level and weave classes per the toolchain's official documentation.
 
-**Không coi câu lệnh trên là lệnh độc lập có thể chạy trên máy chỉ cài JDK**. Phải có `ajc` và AspectJ runtime thích hợp. Tên flag/source level cần được xác minh với phiên bản compiler thực tế; các bản compiler cũ có thể không hỗ trợ Java 17.
+**Do not treat the commands above as standalone commands runnable on a machine with only a JDK installed.** `ajc` and the appropriate AspectJ runtime are required. Flag names/source levels must be verified against the actual compiler version; older compiler versions may not support Java 17.
 
-Khi toolchain và weaving đúng, **đầu ra logic mong đợi**:
+With proper toolchain and weaving, **expected logical output**:
 
 ```text
 id:A-1
@@ -415,27 +415,27 @@ after:2
 same:true
 ```
 
-Đây là kết quả theo ngữ nghĩa của chương trình minh họa, không phải chứng cứ rằng mọi phiên bản AspectJ/build configuration đã được chạy và kiểm thử ở đây.
+This is the result according to the semantics of the illustrative program, not evidence that every AspectJ version/build configuration was executed and tested here.
 
-### 11.3. Tại sao đây là ITD thay vì advice?
+### 11.3. Why is this ITD rather than advice?
 
-Ví dụ không có `before`, `after` hay `around`. Nó thực hiện **thay đổi cấu trúc**:
+The example has no `before`, `after`, or `around`. It performs **structural changes**:
 
-1. Một quan hệ implements mới.
-2. Một instance field mới.
-3. Hai instance methods mới.
+1. A new `implements` relationship.
+2. A new instance field.
+3. Two new instance methods.
 
-Không có quy tắc tăng counter tự động khi `Order.id()` được gọi. Chỉ `markAudited()` chủ động tăng counter. Muốn tự tăng tại một join point, cần logic advice phù hợp hoặc sửa method body được chọn.
+There is no rule automatically incrementing the counter when `Order.id()` is called. Only `markAudited()` actively increments the counter. To increment automatically at a join point, appropriate advice logic or modifying selected method bodies is required.
 
-## 12. Java 17 standalone: phân biệt adapter/proxy với thay đổi type thật
+## 12. Standalone Java 17: distinguishing adapter/proxy from real type modification
 
-Vì một bài học Java cần thấy chương trình chạy ngay cả khi không có compiler AOP, ví dụ sau dùng **Java 17 thuần** để so sánh:
+Because a Java lesson needs a runnable program even without an AOP compiler, the following example uses **pure Java 17** to compare:
 
-- **Adapter** triển khai interface và **giữ target khác**.
-- **Subclass được viết rõ trong Java source** có quan hệ subtype với target.
-- ITD nếu có sẽ bổ sung khả năng vào type gốc theo mô hình weaving riêng; chương trình Java dưới đây **không thực hiện ITD**.
+- An **adapter** implementing the interface and **holding another target**.
+- A **subclass explicitly written in Java source** having a subtype relationship with the target.
+- ITD, if present, would add capabilities to the original type per its own weaving model; the Java program below **does not perform ITD**.
 
-Tạo file `StructureVsWrapperDemo.java`:
+Create the file `StructureVsWrapperDemo.java`:
 
 ```java
 public class StructureVsWrapperDemo {
@@ -530,14 +530,14 @@ public class StructureVsWrapperDemo {
 }
 ```
 
-Biên dịch/chạy chỉ với JDK 17:
+Compile/run with only JDK 17:
 
 ```bash
 javac StructureVsWrapperDemo.java
 java StructureVsWrapperDemo
 ```
 
-**Stdout xác định:**
+**Deterministic stdout:**
 
 ```text
 raw:type:Order
@@ -552,33 +552,33 @@ extended:count:2
 extended:same-reference:true
 ```
 
-### 12.1. Ý nghĩa của `raw:still:false`
+### 12.1. Meaning of `raw:still:false`
 
-Tạo `new OrderAdapter(raw)` **không sửa type `Order`** và không làm biến `raw` triển khai interface. Chỉ adapter triển khai interface và giữ tham chiếu tới `raw`.
+Creating `new OrderAdapter(raw)` **does not modify the `Order` type** and does not make the `raw` instance implement the interface. Only the adapter implements the interface and holds a reference to `raw`.
 
-Đây là khác biệt quan trọng giữa **wrapper/delegation** và **structural introduction**.
+This is the key difference between **wrapper/delegation** and **structural introduction**.
 
-### 12.2. Ý nghĩa của `extended:auditable:true`
+### 12.2. Meaning of `extended:auditable:true`
 
-`ExtendedOrder` được Java source khai báo `implements Auditable`, nên nó là subtype. Tuy nhiên `Order` gốc vẫn không trở thành Auditable.
+`ExtendedOrder` is declared in Java source as `implements Auditable`, so it is a subtype. However, the original `Order` still does not become `Auditable`.
 
-Một ITD thành công có thể khiến chính `Order` thỏa interface sau weaving, không cần đổi source `Order.java`.
+A successful ITD can make `Order` itself satisfy the interface after weaving, without editing `Order.java` source.
 
-### 12.3. Không nên dùng ví dụ Java thuần để “chứng minh” hành vi của một ITD engine
+### 12.3. Do not use a pure Java example to "prove" an ITD engine's behavior
 
-Java thuần không có cú pháp `public void Order.markAudited()`. Chương trình so sánh **cơ chế thay thế tương tự** về sử dụng object/type, nhưng không thực hiện biến đổi class file. Để kiểm ITD thật, phải xây, weave và chạy ví dụ ở phần trước bằng công cụ tương ứng.
+Pure Java lacks syntax like `public void Order.markAudited()`. The program compares **similar alternative mechanisms** in terms of object/type usage, but performs no class file transformation. To test real ITD, you must build, weave, and run the previous section's example with the appropriate tool.
 
-## 13. Vai trò chung trên nhiều class qua interface
+## 13. Shared roles across multiple classes via interfaces
 
-Giả sử ba kiểu `Point`, `Line` và `Shape` cần có năng lực `HasLabel` nhưng không chia sẻ superclass thích hợp.
+Suppose three types `Point`, `Line`, and `Shape` need the `HasLabel` capability without sharing a suitable superclass.
 
-Một số ngôn ngữ ITD cho phép:
+Some ITD languages allow:
 
-1. Khai báo một interface dùng làm role.
-2. Khai báo nhiều target type implements interface.
-3. Đưa field/method dùng chung vào interface role theo cơ chế ITD của công cụ.
+1. Declaring an interface to serve as the role.
+2. Declaring multiple target types implementing the interface.
+3. Introducing shared fields/methods onto the role interface via the tool's ITD mechanism.
 
-Trong AspectJ, tài liệu minh họa kiểu marker interface được introduced vào nhiều target, sau đó introduce field/method trên interface ấy:
+In AspectJ, documentation illustrates a marker interface introduced onto multiple targets, then introducing fields/methods onto that interface:
 
 ```java
 aspect LabelFeature {
@@ -595,252 +595,252 @@ aspect LabelFeature {
 }
 ```
 
-Đây là **mảnh AspectJ minh họa**, giả định các target types tồn tại; không phải một ứng dụng hoàn chỉnh chạy với `javac`.
+This is an **illustrative AspectJ fragment**, assuming the target types exist; it is not a complete application runnable with `javac`.
 
-Ý nghĩa: mô-đun một role thành **một phần mở rộng dùng chung**, thay vì lặp khai báo field và method cho từng type.
+Meaning: modularize a role into **one shared extension**, instead of repeating field and method declarations for each type.
 
-### 13.1. Đừng nhầm với interface field của Java thuần
+### 13.1. Do not confuse with pure Java interface fields
 
-Trong Java thuần, field khai báo trong interface có quy tắc cố định của ngôn ngữ (`public static final`). Mô hình inter-type member của AspectJ có thể cho phép khai báo **instance field liên quan đến interface role** như một phần khả năng structural weaving.
+In pure Java, fields declared in an interface follow fixed language rules (`public static final`). AspectJ's inter-type member model can allow declaring an **instance field associated with an interface role** as part of its structural weaving capabilities.
 
-Đây là tính năng **ngôn ngữ AOP riêng**, không phải bằng chứng rằng Java source interface thuần có thể chứa mutable instance fields.
+This is an **AOP-language-specific feature**, not proof that pure Java source interfaces can contain mutable instance fields.
 
-### 13.2. Tránh pattern target quá rộng
+### 13.2. Avoid overly broad target patterns
 
-Một type pattern chọn hàng trăm class có thể:
+A type pattern selecting hundreds of classes can:
 
-- Gắn thêm role cho những type không thực sự phù hợp.
-- Tạo xung đột method/field ở class con.
-- Khiến một bản nâng cấp thư viện phát sinh lỗi weave.
-- Tác động serialization hoặc reflection trên diện rộng.
-- Thay đổi biểu hiện API mà đội sở hữu class không được thông báo.
+- Attach roles to types that are not genuinely suitable.
+- Create method/field conflicts in subclasses.
+- Cause a library upgrade to break weaving.
+- Impact serialization or reflection broadly.
+- Alter exposed APIs without notifying the class-owning team.
 
-Ưu tiên target type pattern nhỏ, có review và test compile/weave regression.
+Prefer small target type patterns, reviewed and tested for compile/weave regressions.
 
-## 14. ITD và mô hình kế thừa Java
+## 14. ITD and the Java inheritance model
 
-Java có những ràng buộc cơ bản:
+Java has fundamental constraints:
 
-- Một class chỉ có **một superclass** trực tiếp theo hệ thống kế thừa class Java.
-- Một class có thể implement nhiều interface hợp lệ.
-- `final class` không thể bị subclass trực tiếp bằng cơ chế Java thường.
-- Sealed classes/interfaces giới hạn những subtype được phép.
-- Records là class với ràng buộc cấu trúc riêng, ngầm final và không cho tự thêm instance field thông thường.
-- Một số loại kiểu/binary có giới hạn đặc biệt theo VM, module, compiler hoặc Java language version.
+- A class has only **one direct superclass** in the Java class inheritance system.
+- A class can implement multiple valid interfaces.
+- A `final class` cannot be directly subclassed by ordinary Java mechanisms.
+- Sealed classes/interfaces restrict permitted subtypes.
+- Records are classes with specific structural constraints, implicitly final and disallowing ordinary added instance fields.
+- Certain types/binaries have special restrictions per VM, module, compiler, or Java language version.
 
-ITD không phải “đặc quyền bỏ qua mọi ràng buộc Java”. Một engine phù hợp phải tôn trọng type safety và những quy tắc VM, hoặc công bố chính xác giới hạn biến đổi hỗ trợ.
+ITD is not a "privilege to bypass all Java rules." A proper engine must respect type safety and VM rules, or explicitly document supported transformation limits.
 
-### 14.1. Sealed types và permits
+### 14.1. Sealed types and `permits`
 
-Nếu một sealed interface chỉ permit một số implementation, việc introduce nó làm parent cho một class ngoài tập permitted có thể không hợp lệ. Cần kiểm tra **trạng thái hierarchy sau weave** và sự tương thích với ngữ nghĩa của Java version đang dùng.
+If a sealed interface permits only certain implementations, introducing it as a parent for a class outside the permitted set may be invalid. You must check the **post-weave hierarchy state** and compatibility with the Java version's semantics.
 
-Không giả định ITD có thể tự thêm type vào sealed hierarchy mà không cần compiler và module coherence.
+Do not assume ITD can automatically add a type into a sealed hierarchy without compiler and module coherence.
 
-### 14.2. Record và giá trị bất biến
+### 14.2. Records and immutable values
 
-Một record Java có component fields và các quy tắc construction, equality, serialization riêng. Thêm arbitrary mutable instance field bằng ITD có thể vi phạm giới hạn class-file/ngôn ngữ hoặc không được tool hỗ trợ. Khi cần giữ metadata ngoài record, một **external association map**, event log hoặc wrapper có thể phù hợp hơn, nhưng lại có ownership/GC semantics riêng.
+A Java record has component fields and specific construction, equality, and serialization rules. Adding arbitrary mutable instance fields via ITD may violate class-file/language limits or be unsupported by tools. When external metadata must be held for records, an **external association map**, event log, or wrapper may be more appropriate, though with its own ownership/GC semantics.
 
-### 14.3. Enum, native và JDK types
+### 14.3. Enum, native, and JDK types
 
-Các kiểu đặc biệt hoặc class do hệ thống nạp có thể không thuộc phạm vi weaving. Không suy rằng bất kỳ binary nào cũng biến đổi được chỉ vì có bytecode trên disk. Class loader bootstrap, package/module integrity và ràng buộc JVM có thể ngăn hoặc giới hạn thao tác.
+Special types or system-loaded classes may fall outside weaving scope. Do not infer that any binary can be transformed merely because bytecode sits on disk. Bootstrap classloaders, package/module integrity, and JVM constraints can prevent or limit manipulation.
 
-## 15. Khả năng truy cập và quyền sở hữu module
+## 15. Accessibility and module ownership
 
-Một introduced method công khai có thể thay đổi API consumer nhìn thấy. Nhưng cần phân biệt:
+A public introduced method can change the API seen by consumers. However, distinguish:
 
-- Visibility theo ngôn ngữ ITD.
-- Java visibility/access flags sau weaving.
-- Package chứa aspect và package chứa target.
-- Module export/open, access qua reflection.
-- Classloader defining type.
-- Quyền truy cập field/method private/protected của target.
+- Visibility per the ITD language.
+- Java visibility/access flags after weaving.
+- Package containing the aspect and package containing the target.
+- Module `exports`/`opens`, access via reflection.
+- Classloader defining the type.
+- Access permissions to the target's private/protected fields/methods.
 
-Trong AspectJ, một aspect **privileged** có khả năng truy cập member không public của type khác theo cơ chế công cụ. Đây là lựa chọn có rủi ro bảo trì và quyền truy cập lớn, không phải yêu cầu bắt buộc cho mọi ITD.
+In AspectJ, a **privileged** aspect has the ability to access non-public members of other types via the tool's mechanism. This is an option with high maintenance and privilege risks, not a requirement for every ITD.
 
-### 15.1. Tránh yêu cầu privileged khi có API công khai đủ dùng
+### 15.1. Avoid requiring `privileged` when public APIs suffice
 
-Nếu introduced method chỉ cần gọi `target.id()` public, đừng phụ thuộc private field nội bộ của target khi không cần. Library upgrade có thể đổi field layout nhưng vẫn giữ public API; phụ thuộc vào private details khiến weaving dễ vỡ.
+If an introduced method only needs to call public `target.id()`, do not depend on internal private fields of the target unnecessarily. Library upgrades can alter field layout while keeping public APIs; depending on private details makes weaving brittle.
 
-### 15.2. Không tự nhận định JPMS luôn cho phép
+### 15.2. Do not assume JPMS always permits it
 
-Trong Java Platform Module System, `exports` và `opens` kiểm soát khả năng truy cập/reflective access theo module. Việc weaving hoặc định nghĩa class có thể có yêu cầu riêng. Cần thử với **module graph, class loader và packaging giống production**.
+In the Java Platform Module System, `exports` and `opens` control accessibility/reflective access by module. Weaving or class definition may carry specific requirements. Test against **a production-like module graph, classloader, and packaging**.
 
-Một ví dụ chạy trên classpath đơn giản có thể không đủ chứng minh nó chạy trong named module, plugin loader hay môi trường có signed JAR.
+An example running on a simple classpath may not suffice to prove it works in a named module, plugin loader, or signed-JAR environment.
 
-## 16. Va chạm chữ ký và xung đột member
+## 16. Signature collisions and member conflicts
 
-Các tình huống dễ xảy ra:
+Common situations:
 
-1. Target đã có một method đúng tên/parameter types mà aspect muốn introduce.
-2. Hai aspect cùng introduce method/field công khai có thể nhìn thấy vào cùng type.
-3. Một superclass hoặc interface đã có method khiến introduced method gây ambiguous inheritance.
-4. Method mới ảnh hưởng overload resolution hoặc generic type erasure.
-5. Một field công khai cùng tên tạo mơ hồ khi code truy cập.
-6. Target thay đổi trong phiên bản mới, vô tình thêm method/field trùng ITD cũ.
+1. The target already has a method with the exact name/parameter types the aspect wants to introduce.
+2. Two aspects introduce a visible public method/field onto the same type.
+3. A superclass or interface already has a method causing the introduced method to create ambiguous inheritance.
+4. The new method affects overload resolution or generic type erasure.
+5. A public field with the same name creates ambiguity when code accesses it.
+6. The target changes in a new version, accidentally adding a method/field matching the old ITD.
 
-### 16.1. Không coi compile conflict là lỗi nhỏ để bỏ qua
+### 16.1. Do not treat compile conflicts as minor errors to ignore
 
-Trong Java, một call site có thể được overload resolution quyết định ở compile time. Thêm overload có thể làm mã nguồn cũ **không còn biên dịch** hoặc chọn method khác sau khi biên dịch lại, ngay cả khi binary cũ vẫn còn chạy.
+In Java, a call site can be resolved by overload resolution at compile time. Adding an overload can make old source code **fail to compile** or select a different method upon recompilation, even if old binaries still run.
 
-Vì vậy introduced public members là một **thay đổi API thật** và cần quản lý tương thích.
+Thus, public introduced members are a **real API change** requiring compatibility management.
 
-### 16.2. Tương tác giữa nhiều ITD
+### 16.2. Interactions between multiple ITDs
 
-Theo đặc tả AspectJ, một số xung đột giữa inter-type members có thể được giải quyết theo quy tắc inheritance hoặc precedence của declaring aspects. Tuy nhiên không nên dựa vào precedence mơ hồ để hợp thức hóa hai declaration cùng chủ đích khác nhau.
+Per the AspectJ specification, certain conflicts between inter-type members can be resolved according to inheritance rules or precedence of declaring aspects. However, do not rely on vague precedence to legitimize two declarations with conflicting intents.
 
-Cần:
+You should:
 
-- Chỉ định một owner cho capability.
-- Đánh giá thứ tự/precedence khi thật sự có ý nghĩa.
-- Kiểm tra build error/warning.
-- Thử full compile/weave với tất cả aspect bật.
-- Có test cho lựa chọn overload và dispatch kỳ vọng.
+- Assign one owner per capability.
+- Evaluate order/precedence when genuinely meaningful.
+- Check build errors/warnings.
+- Test full compile/weave with all aspects enabled.
+- Have tests for expected overload selection and dispatch.
 
-**Precedence của advice** và **xử lý xung đột ITD** là hai mảng ngữ nghĩa liên quan nhưng không thể chỉ dựa trên một câu “aspect A chạy trước aspect B” để hiểu.
+**Advice precedence** and **ITD conflict resolution** are related semantic areas, yet cannot be understood solely through "aspect A runs before aspect B."
 
-## 17. Constructor, initialization và invariant
+## 17. Constructors, initialization, and invariants
 
-Một introduced field có default value, nhưng method target có thể quan sát object trong constructor khi state chưa hoàn tất. ITD đặt thêm logic vào initialization chain nên cần kiểm tra:
+An introduced field has a default value, yet a target method can observe the object inside a constructor while state is incomplete. ITD places extra logic into the initialization chain, so check:
 
-- Thứ tự field initializer.
-- Superclass constructor có gọi method overridable không.
-- Target có công bố `this` trước khi hoàn tất init không.
-- Introduced method được gọi ở giai đoạn nào.
-- Field introduced có thread-safe nếu object được chia sẻ không.
-- Có cần idempotent setup hay teardown không.
+- Field initializer ordering.
+- Whether the superclass constructor calls an overridable method.
+- Whether the target publishes `this` before initialization completes.
+- At what stage the introduced method is called.
+- Whether the introduced field is thread-safe if the object is shared.
+- Whether idempotent setup or teardown is needed.
 
-Một invariant ví dụ:
+An example invariant:
 
 ```text
 auditCount >= 0
 owner != null before public business operation
 ```
 
-Nếu introduced field được cập nhật bằng `++` đồng thời trên nhiều thread, **không tự thread-safe**. Java type checking không chứng minh atomicity của phép cập nhật.
+If an introduced field is updated concurrently with `++` across multiple threads, it is **not automatically thread-safe**. Java type checking does not prove atomicity of the update.
 
-### 17.1. Đếm số lần bằng `int++` không phù hợp concurrency nghiêm ngặt
+### 17.1. Counting with `int++` is unsuitable for strict concurrency
 
-`auditMarks++` trong ví dụ đơn luồng là chủ ý đơn giản. Với counter concurrent cần xem atomic operations/synchronization hoặc chọn mô hình thread confinement.
+`auditMarks++` in a single-threaded example is intentionally simple. For concurrent counters, look at atomic operations/synchronization or choose a thread-confinement model.
 
-Không mặc định inter-type instance field “mỗi object có state riêng” đồng nghĩa “state luôn nhất quán trong mọi luồng”.
+Do not assume an inter-type instance field having "per-object state" implies "state is always consistent across all threads."
 
-## 18. Bảo toàn API khi mở rộng cấu trúc
+## 18. Preserving APIs during structural extension
 
-Từ góc nhìn consumer, một thay đổi ITD có thể được xem như:
+From a consumer's perspective, an ITD change can be seen as:
 
-- Thêm method vào concrete type.
-- Thêm interface được triển khai.
-- Thêm constructor công khai.
-- Thêm field quan sát được qua reflection.
-- Thay đổi superclass hoặc inherited methods.
+- Adding a method to a concrete type.
+- Adding an implemented interface.
+- Adding a public constructor.
+- Adding a field observable via reflection.
+- Changing a superclass or inherited methods.
 
-Những thay đổi ấy có thể ảnh hưởng:
+Those changes can affect:
 
-- Source compatibility khi biên dịch lại.
-- Binary compatibility nếu artifact woven và consumer compile với cấu trúc không đồng bộ.
-- Reflection và các thư viện dựa runtime class metadata.
+- Source compatibility when recompiling.
+- Binary compatibility if woven artifacts and consumer compilation are out of sync in structure.
+- Reflection and libraries relying on runtime class metadata.
 - Serialization/deserialization.
-- Dependency injection/lookup theo interface.
-- Logging/JSON mapping dựa trên getter.
-- Method handles, caches theo class hoặc constructor discovery.
+- Dependency injection/lookup by interface.
+- Logging/JSON mapping based on getters.
+- Method handles, class-keyed caches, or constructor discovery.
 
-### 18.1. “Thêm method” có thể là breaking change
+### 18.1. "Adding a method" can be a breaking change
 
-Dù Java thường chấp nhận thêm method, trong hệ thống có nhiều overload, interface inheritance hoặc reflective mapper, một introduced method mới có thể làm call resolution/serialization thay đổi. Đánh giá bằng compiler và integration tests, không chỉ nhìn diff mã gốc.
+Although Java generally allows adding methods, in systems with many overloads, interface inheritance, or reflective mappers, a newly introduced method can alter call resolution/serialization. Evaluate with the compiler and integration tests, not merely by reading the raw source diff.
 
-### 18.2. Có bản weave nhưng consumer dùng bản chưa weave
+### 18.2. Woven version exists while consumer uses unwoven version
 
-Hai module có thể cùng tham chiếu tên `Order` nhưng khác artifact:
+Two modules can reference the same name `Order` yet differ in artifact:
 
 ```text
 Module A compiled against woven Order
 Module B loads original unwoven Order
 ```
 
-Có nguy cơ linkage/typing/runtime error hoặc thiếu method theo ngữ cảnh. Phải bảo đảm **artifact/loader version consistency** và test packaging cuối cùng, đặc biệt khi dùng incremental build, multi-module, shaded JAR hoặc plugin architecture.
+There is risk of linkage/typing/runtime errors or missing methods depending on context. Ensure **artifact/loader version consistency** and test the final packaging, especially with incremental builds, multi-module projects, shaded JARs, or plugin architectures.
 
-## 19. ITD khi biên dịch, weaving và thời điểm nạp class
+## 19. ITD at compile time, weaving time, and class-loading time
 
-Các mô hình triển khai có thể khác nhau:
+Deployment models can vary:
 
 ### 19.1. Compile-time weaving
 
-Compiler thấy source target, aspect và khai báo ITD; nó có thể đưa cấu trúc được khai báo vào binary cuối.
+The compiler sees target source, aspect, and ITD declarations; it can put the declared structure into the final binary.
 
-Ưu điểm:
+Advantages:
 
-- Dễ báo lỗi type conflict khi build.
-- Consumer source có thể kiểm kiểu với model đã kết hợp khi build đúng.
-- Có thể inspect artifact trước deployment.
+- Easy to report type conflicts during build.
+- Consumer source can type-check against the combined model when built properly.
+- Artifacts can be inspected before deployment.
 
-Rủi ro:
+Risks:
 
-- Build config phải đưa đủ nguồn và compiler phù hợp.
-- Multi-module cần quy định dependency và thứ tự compile/weave.
-- IDE không được tích hợp có thể hiểu sai method introduced.
+- Build configuration must supply sufficient sources and the right compiler.
+- Multi-module setups must specify dependencies and compile/weave order.
+- Unintegrated IDEs may misunderstand introduced methods.
 
-### 19.2. Binary weaving/post-compile weaving
+### 19.2. Binary weaving / post-compile weaving
 
-Class files đã được compile trước có thể được một weaver biến đổi thêm.
+Previously compiled class files can be further transformed by a weaver.
 
-Cần xác minh:
+Verify:
 
-- Có được chỉnh sửa artifact đó không?
-- Class file version có hỗ trợ không?
-- Consumer compile dựa trên API nào?
-- Digital signature/JAR integrity có bị ảnh hưởng không?
-- Metadata, debug symbols hoặc tool instrumentation khác có xung đột không?
+- Are we permitted to modify that artifact?
+- Is the class file version supported?
+- Which API do consumers compile against?
+- Are digital signatures/JAR integrity affected?
+- Do metadata, debug symbols, or other instrumentation tools conflict?
 
 ### 19.3. Load-time weaving
 
-Class được xử lý lúc nạp theo cấu hình weaver/loader.
+Classes are processed at load time per weaver/loader configuration.
 
-Các vấn đề:
+Issues:
 
-- Class đã nạp từ trước có được biến đổi kịp không?
-- Parent-first/child-first loader chọn bản nào?
-- Module access và bytecode verification có hợp lệ không?
-- Instrumentation khác có đua nhau biến đổi class không?
-- Nếu consumer đã compile với ITD nhưng runtime không weave class, có lỗi linkage không?
+- Are classes loaded earlier transformed in time?
+- Which version does parent-first/child-first loader pick?
+- Are module access and bytecode verification valid?
+- Are other instrumentations racing to transform the class?
+- If consumers compiled with ITD yet runtime does not weave the class, are there linkage errors?
 
-**Không tự cho rằng mọi biến đổi cấu trúc đều có thể áp dụng bằng retransformation sau khi class đã nạp.** Java instrumentation/redefinition APIs có những giới hạn riêng về thay đổi schema (method/field/hierarchy); công cụ phải thực hiện đúng phạm vi được VM hỗ trợ.
+**Do not assume every structural transformation can be applied via retransformation after a class is loaded.** Java instrumentation/redefinition APIs have specific limits on schema changes (methods/fields/hierarchy); the tool must operate within VM-supported boundaries.
 
-## 20. So sánh với mixin, decorator, composition và extension method
+## 20. Comparison with mixin, decorator, composition, and extension methods
 
-| Kỹ thuật | Method xuất hiện trên target class thật? | Thay đổi instanceof của target? | Cần chú ý |
+| Technique | Does the method appear on the real target class? | Changes `instanceof` of target? | What to watch |
 | --- | --- | --- | --- |
-| ITD được weave thành công | Có thể có | Có thể khi introduce interface | Compiler/weaver và compatibility |
-| Java interface default method | Chỉ khi type triển khai interface theo Java type rules | Chỉ khi type implements interface | Không tự thêm interface vào một type cũ |
-| Java subclass viết thủ công | Trên subclass; target superclass gốc không đổi | Instance của subclass có các subtype hợp lệ | Constructor/final/hierarchy |
-| Adapter/decorator | Trên adapter/decorator | Target gốc không đổi | Reference và identity khác |
-| JDK dynamic proxy | Trên proxy implements interface | Target gốc không đổi | Lời gọi phải qua proxy |
-| Mixin library/runtime | Tùy công cụ | Tùy công cụ | Không mặc định là bytecode ITD |
-| Static utility method | Không | Không | Caller gọi qua utility/facade |
-| Bytecode advice weaving | Không tự thêm member chỉ vì advice chạy | Không tự thay interface | Dynamic vs structural crosscutting |
+| Successfully woven ITD | Possible | Possible when introducing interface | Compiler/weaver and compatibility |
+| Java interface default method | Only when type implements interface per Java type rules | Only when type implements interface | Does not auto-add interface to old type |
+| Manually written Java subclass | On subclass; original superclass unchanged | Subclass instances have valid subtypes | Constructors/final/hierarchy |
+| Adapter/decorator | On adapter/decorator | Original target unchanged | Reference and identity differ |
+| JDK dynamic proxy | On proxy implementing interface | Original target unchanged | Calls must go through proxy |
+| Mixin library/runtime | Tool-dependent | Tool-dependent | Not by default bytecode ITD |
+| Static utility method | No | No | Caller calls via utility/facade |
+| Bytecode advice weaving | Does not auto-add members just because advice runs | Does not auto-change interface | Dynamic vs structural crosscutting |
 
-**Đừng gọi mọi kiểu “thêm hành vi” là ITD.** Nếu dữ liệu được giữ trong `WeakHashMap<Object,State>` bên ngoài target, đó là **association bên ngoài**, không nhất thiết là introduced instance field.
+**Do not call every form of "adding behavior" an ITD.** If data is held in a `WeakHashMap<Object,State>` outside the target, that is an **external association**, not necessarily an introduced instance field.
 
-### 20.1. Khi adapter tốt hơn ITD
+### 20.1. When an adapter is better than ITD
 
-- Ứng dụng không sở hữu JAR vendor.
-- Không thể kiểm soát full compile/weave pipeline.
-- Không muốn thay đổi public type structure.
-- Chỉ cần thêm role ở một ranh giới API do mình sở hữu.
-- Cần dễ gỡ tính năng khi nâng cấp thư viện.
-- Muốn hỗ trợ những class bị hạn chế hierarchy.
+- The application does not own the vendor JAR.
+- Cannot control the full compile/weave pipeline.
+- Does not want to alter public type structure.
+- Only needs to add a role at an API boundary it owns.
+- Wants easy feature removal during library upgrades.
+- Wants to support classes with restricted hierarchies.
 
-### 20.2. Khi ITD có giá trị khác biệt
+### 20.2. When ITD has distinct value
 
-- Các consumer thực sự cần **static type relationship** được introduced.
-- Nhiều target types chia sẻ cùng role nhưng không tiện sửa source.
-- Cần state per-instance được liên kết trực tiếp với target trong phạm vi công cụ cho phép.
-- Build/test/package có thể kiểm soát và xác minh weaving xuyên các module liên quan.
+- Consumers genuinely need the introduced **static type relationship**.
+- Many target types share the same role and editing their sources is impractical.
+- Per-instance state needs direct association with the target within tool-permitted scope.
+- Build/test/packaging can control and verify weaving across relevant modules.
 
-## 21. ITD và aspect lifetime là hai chuyện khác nhau
+## 21. ITD and aspect lifetime are two different things
 
-Một aspect có thể có lifecycle theo singleton, per-object, per-control-flow hoặc mô hình khác tùy engine. Nhưng introduced instance field có ý nghĩa **trạng thái trên target**, không phải mặc định là field trên aspect instance.
+An aspect can have a singleton, per-object, per-control-flow, or other lifecycle depending on the engine. However, an introduced instance field means **state on the target**, not by default a field on the aspect instance.
 
-Ví dụ:
+Example:
 
 ```text
 One aspect instance
@@ -849,81 +849,81 @@ One aspect instance
   +-- Order B has introduced auditMarks=3
 ```
 
-Đừng suy rằng singleton aspect làm tất cả Order cùng một counter. Ngược lại, nếu aspect giữ `static counter` hoặc mutable field của chính aspect thì có thể **chia sẻ** theo lifecycle ấy.
+Do not infer that a singleton aspect makes all `Order`s share one counter. Conversely, if the aspect itself holds a `static counter` or mutable field on the aspect itself, it may be **shared** according to that lifecycle.
 
-Kiểm thử phải tách:
+Testing must separate:
 
-- State riêng từng target.
-- State riêng mỗi aspect instance.
-- State static/shared.
-- State theo thread/invocation.
-- State được lưu ở external registry.
+- State per individual target.
+- State per aspect instance.
+- Static/shared state.
+- Per-thread/per-invocation state.
+- State stored in an external registry.
 
-Các mô hình state khác nhau làm ra kết quả concurrency và serialization khác nhau.
+Different state models yield different concurrency and serialization results.
 
-## 22. ITD và việc gọi method từ mã đã biên dịch
+## 22. ITD and calling methods from compiled code
 
-Một method được introduced có thể được gọi:
+An introduced method can be called:
 
-- Từ source được compile cùng toolchain hỗ trợ ITD.
-- Qua interface introduced sau weaving.
-- Qua reflection sau khi class được load đã có member.
-- Từ code đã compile trước với một API phù hợp khi runtime giữ đúng class contract.
+- From source compiled with an ITD-supporting toolchain.
+- Through an introduced interface after weaving.
+- Via reflection after the class is loaded with the member.
+- From previously compiled code against a suitable API when runtime preserves the right class contract.
 
-Không chắc source được compile hoàn toàn bằng `javac` thuần **trước khi** có ITD sẽ biết member mới trong symbol table.
+Source compiled entirely with plain `javac` **prior to** ITD is unlikely to know the new member in its symbol table.
 
-Một tình huống điển hình:
+A typical scenario:
 
 ```text
 Compile consumer against original Order:
-    order.auditCount()  // compiler Java thuần không thấy method
+    order.auditCount()  // plain Java compiler does not see method
 
 Compile/weave consumer and Order under ITD-aware toolchain:
-    method có thể trở thành symbol hợp lệ
+    method can become a valid symbol
 ```
 
-**Source visibility và runtime classfile visibility là hai pha khác nhau**; phải chỉ rõ compiler nào và artifact nào được consumer dùng. Không chỉ nói “woven class có method nên mọi source Java ở mọi module sẽ tự compile”.
+**Source visibility and runtime classfile visibility are two distinct phases**; you must specify which compiler and which artifact consumers use. Do not just say "the woven class has the method so all Java source in every module will automatically compile."
 
-## 23. Xung đột với private method và encapsulation
+## 23. Conflicts with private methods and encapsulation
 
-ITD cần tôn trọng mô hình access. AspectJ còn cung cấp cơ chế privileged aspect, nhưng đó là khả năng quyền cao và có thể tạo coupling với nội bộ target.
+ITD must respect access models. AspectJ also provides a `privileged aspect` mechanism, yet that is a high-privilege capability that can create coupling to target internals.
 
-Giới hạn thiết kế:
+Design boundaries:
 
-- Không truy cập field private vendor chỉ để tiết kiệm một getter nếu không bắt buộc.
-- Không introduce public method tiết lộ state nhạy cảm.
-- Không tạo method cùng chữ ký nhưng contract khác với API target.
-- Không thay invariants mà đội sở hữu target không biết.
-- Không tạo một role làm tăng quyền thao tác vượt security model.
-- Không coi `private` của ITD có cùng phạm vi với Java private trong target.
+- Do not access vendor private fields just to save a getter unless strictly necessary.
+- Do not introduce public methods that expose sensitive state.
+- Do not create methods with the same signature yet a different contract from the target API.
+- Do not alter invariants unknown to the target-owning team.
+- Do not create a role that escalates operational privileges beyond the security model.
+- Do not assume ITD `private` has the same scope as Java `private` inside the target.
 
-Đây không chỉ là bài toán cú pháp: ITD có thể thay **bề mặt API của class** và do đó cả trust boundary.
+This is not merely a syntax problem: ITD can alter the **API surface of a class** and therefore its trust boundary.
 
-## 24. Serialization và persistence
+## 24. Serialization and persistence
 
-Một introduced field có thể khiến trạng thái bổ sung tồn tại trên object. Nhưng từ đó không thể tự suy rằng:
+An introduced field can cause additional state to exist on an object. However, from that you cannot automatically conclude:
 
-- Java serialization sẽ lưu đúng field theo phiên bản cũ.
-- Thêm interface `Serializable` là đủ để object hợp lệ cho serialization.
-- Khôi phục object bỏ qua constructor luôn khởi tạo introduced field như ý.
-- ORM hoặc JSON mapper sẽ nhìn field/method theo cách bạn mong đợi.
-- Schema persistence tự động cập nhật.
-- Version cũ/phiên bản mới của woven binary trao đổi dữ liệu an toàn.
+- Java serialization will save fields compatibly with old versions.
+- Adding the `Serializable` interface suffices for the object to be valid for serialization.
+- Object restoration bypassing constructors always initializes introduced fields as intended.
+- ORMs or JSON mappers will inspect fields/methods as you expect.
+- Persistence schemas update automatically.
+- Old/new versions of woven binaries exchange data safely.
 
-Cần quy định:
+You must specify:
 
-1. State introduced có cần bền vững không?
-2. Nếu không, có thể coi nó là transient/derived không?
-3. Migration khi version thêm/bớt member sẽ như thế nào?
-4. Giữ invariant ra sao khi deserialization?
-5. Contract của equals/hashCode/toString có phụ thuộc state mới không?
-6. Có phản ánh field qua reflection/introspection ngoài chủ đích không?
+1. Does the introduced state need persistence?
+2. If not, can it be treated as transient/derived?
+3. How will migrations work when versions add/remove members?
+4. How are invariants maintained during deserialization?
+5. Do `equals`/`hashCode`/`toString` contracts depend on the new state?
+6. Will fields be exposed via reflection/introspection unintentionally?
 
-**ITD thay đổi cấu trúc, không tự quản lý migration.**
+**ITD changes structure; it does not manage migration.**
 
-## 25. Nhiều aspect cùng mở rộng một type
+## 25. Multiple aspects extending the same type
 
-Một codebase có thể có:
+A codebase might have:
 
 ```text
 TraceFeature -> Order.traceId
@@ -931,265 +931,265 @@ AuditFeature -> Order.auditMarks
 CacheFeature -> Order.cacheStatus
 ```
 
-Nếu mỗi tính năng độc lập và tên/contract rõ, modularity có thể cải thiện. Nhưng nếu:
+If each feature is independent with clear names/contracts, modularity can improve. However, if:
 
-- Hai aspect introduce cùng public method.
-- Một method của feature A dựa vào field private của feature B.
-- Parent interface tạo phương thức inherited xung đột.
-- Một update thêm method mới vào target và đụng ITD.
-- Một feature bị disable nhưng consumer vẫn compile với API introduced.
+- Two aspects introduce the same public method.
+- A method of feature A relies on a private field of feature B.
+- Parent interfaces produce conflicting inherited methods.
+- An update adds a new method to the target that collides with an old ITD.
+- One feature is disabled while consumers still compile against the introduced API.
 
-thì hệ thống có thể lỗi compile/weave hoặc chạy không tương thích.
+then the system can fail compilation/weaving or run incompatibly.
 
-### 25.1. Thiết kế trách nhiệm sở hữu
+### 25.1. Designing ownership responsibility
 
-Nên có tài liệu:
+Documentation should record:
 
 - Aspect owner.
-- Target type pattern cụ thể.
-- Introduced member signature và visibility.
-- Hợp đồng method/field, initialization.
-- Các feature/aspect phụ thuộc.
-- Tương thích khi tắt tính năng.
-- Điều kiện build/weave cần bật đồng thời.
+- Specific target type pattern.
+- Introduced member signature and visibility.
+- Method/field contract and initialization.
+- Dependent features/aspects.
+- Compatibility when disabling features.
+- Build/weave conditions requiring simultaneous activation.
 
-Không đặt toàn bộ tính đúng đắn vào **thứ tự aspect ngẫu nhiên**.
+Do not stake entire correctness on **accidental aspect ordering**.
 
-### 25.2. Thay đổi API qua một feature toggle
+### 25.2. Changing APIs via a feature toggle
 
-Tắt một before advice có thể chỉ đổi hành vi runtime, nhưng tắt một ITD có thể khiến **member hoặc interface biến mất khỏi class**. Đây là thay đổi type schema lớn hơn.
+Disabling a before advice might only alter runtime behavior, whereas disabling an ITD can cause **members or interfaces to vanish from the class**. This is a larger type-schema change.
 
-Vì vậy ITD không thích hợp cho một feature flag biến động per-request nếu consumer phụ thuộc static type introduced. Hãy xem nó như một phần cấu hình artifact/deployment nhất quán.
+Therefore, ITD is unsuitable for per-request fluctuating feature flags if consumers depend on static introduced types. Treat it as part of a consistent artifact/deployment configuration.
 
-## 26. Kiểm thử ITD ở ba lớp
+## 26. Testing ITD at three layers
 
 ### 26.1. Compile/weave tests
 
-Kiểm thử rằng:
+Test that:
 
-- Aspect và target compile/weave thành công.
-- Interface role được introduced.
-- Method/field/constructor được tạo với signature mong đợi.
-- Không có xung đột inheritance/erasure/visibility.
-- Công cụ báo đúng lỗi với một declaration cố ý không hợp lệ.
-- Build thực tế dùng đúng compiler/weaver version.
+- Aspect and target compile/weave successfully.
+- The interface role is introduced.
+- Methods/fields/constructors are generated with expected signatures.
+- No inheritance/erasure/visibility conflicts exist.
+- The tool reports proper errors for intentionally invalid declarations.
+- The actual build uses the right compiler/weaver version.
 
 ### 26.2. Runtime behavior tests
 
-Kiểm thử:
+Test:
 
-- `instanceof`/cast theo role introduced.
-- Method introduced chạy đúng và giữ invariant.
-- Hai target instances có state introduced độc lập.
-- Exception propagation và side effect đúng contract.
-- Concurrency phù hợp; không mất update khi dùng chung object.
-- Class loader cuối cùng thực sự nạp **woven binary**.
-- Reflection chỉ thấy những member intended.
-- Constructor mới khởi tạo state đúng nếu có dùng.
+- `instanceof`/casts to the introduced role.
+- Introduced methods execute properly and preserve invariants.
+- Two target instances have independent introduced state.
+- Exception propagation and side effects match contracts.
+- Appropriate concurrency; no lost updates on shared objects.
+- The final classloader genuinely loads the **woven binary**.
+- Reflection sees only intended members.
+- New constructors initialize state properly if used.
 
 ### 26.3. Regression/integration tests
 
-Kiểm thử:
+Test:
 
-- Khởi động ứng dụng/module production-like.
-- Consumer compile với exposed APIs.
-- Class/module version giữa producer và consumer nhất quán.
-- Serialized data cũ còn tương thích nếu được yêu cầu.
-- Không xung đột với các aspect khác.
-- Không có đổi behavior ngoài dự kiến ở overload/equals/hashCode.
-- Tắt/bỏ ITD dẫn tới failure rõ thay vì lỗi ngầm muộn.
-- Thư viện vendor nâng cấp không làm type pattern chọn nhầm đối tượng.
+- Starting the application/module in a production-like setup.
+- Consumers compiling against exposed APIs.
+- Consistent class/module versions between producer and consumer.
+- Backward compatibility of old serialized data if required.
+- No conflicts with other aspects.
+- No unintended behavioral shifts in overloads/`equals`/`hashCode`.
+- Disabling/removing ITD causes clear failure rather than silent late bugs.
+- Vendor library upgrades do not cause type patterns to match unintended objects.
 
-## 27. Ma trận kiểm thử nên có
+## 27. Recommended testing matrix
 
-| Ca | Điều muốn chứng minh |
+| Case | What to prove |
 | --- | --- |
-| Chưa áp dụng weaving | Source target nguyên bản không có member mới |
-| Đã weave thành công | Type đúng hỗ trợ member/interface mới |
-| Cast vào interface introduced | Thành công đúng phạm vi |
-| Cast ở type không được chọn | Không tự trở thành role |
-| Gọi method introduced | Kết quả/side effect đúng |
-| Hai instances | Field introduced không lẫn state |
-| Constructor introduced | Chuỗi khởi tạo/invariant phù hợp |
-| Existing method conflict | Compiler/weaver báo lỗi hoặc xử lý đúng đặc tả |
-| Generic erasure clash | Không phát sinh signature trùng ngoài chủ đích |
-| Existing superclass/interface | Không phá luật type hierarchy |
-| Final/sealed/record | Giới hạn được công cụ kiểm đúng |
-| Module/classloader | Artifact nạp đúng ở runtime |
-| Consumer biên dịch bằng compiler khác | Không giả định thấy symbol ITD nếu không có metadata đúng |
-| Serialization | Versioning và state persistence theo hợp đồng |
-| Concurrent updates | Không mất state do race |
-| Multi-aspect ITDs | Không xung đột public member/precedence |
-| Bỏ một ITD | Consumer được báo breaking change rõ |
-| Build sạch vs incremental | Cùng cấu trúc class cuối |
-| Binary weaving trên thư viện ngoài | Có quyền và kiểm tra integrity |
-| Reflection mapping | Không lộ/thêm property ngoài ý muốn |
+| Before weaving applied | Original target source has no new members |
+| Successfully woven | Right types support new members/interfaces |
+| Cast to introduced interface | Succeeds within right scope |
+| Cast on unselected type | Does not automatically assume role |
+| Call introduced method | Result/side effects are correct |
+| Two instances | Introduced fields do not mix state |
+| Introduced constructor | Initialization chain/invariants are proper |
+| Existing method conflict | Compiler/weaver errors or handles per specification |
+| Generic erasure clash | No unintended duplicate signatures produced |
+| Existing superclass/interface | Does not violate type hierarchy rules |
+| Final/sealed/record | Constraints properly checked by tool |
+| Module/classloader | Artifact loads properly at runtime |
+| Consumer compiled by another compiler | Do not assume ITD symbol visibility without right metadata |
+| Serialization | Versioning and state persistence per contract |
+| Concurrent updates | No lost state due to races |
+| Multi-aspect ITDs | No public member/precedence conflicts |
+| Removing an ITD | Consumers receive clear breaking-change notification |
+| Clean vs incremental build | Same final class structure |
+| Binary weaving on external libraries | Permitted and integrity-checked |
+| Reflection mapping | No unintended properties exposed/added |
 
-### 27.1. Kiểm tra giới hạn bằng negative tests
+### 27.1. Checking boundaries with negative tests
 
-Một bộ test chỉ chứng minh ITD hoạt động trên class dễ nhất không đủ. Nên có các ca **không được introduce** vào type ngoài scope, không được bỏ qua conflict, và phải thất bại rõ nếu loader không nạp woven binary.
+A test suite that only proves ITD works on the easiest class is insufficient. Include cases that **must not be introduced** onto out-of-scope types, must not ignore conflicts, and must fail clearly if the loader does not load the woven binary.
 
 ### 27.2. Source vs binary verification
 
-Một số tool có thể hiển thị cấu trúc introduced khác nhau trong decompiler/reflection nhưng ngữ nghĩa vẫn được công cụ bảo đảm. Khi cần xác minh ở mức bytecode, kiểm tra class artifact được đóng gói và chạy thật. Không dựa vào mã Java nguồn chưa weave như bằng chứng cuối.
+Some tools may display introduced structures differently in decompilers/reflection while semantics remain guaranteed by the tool. When bytecode-level verification is needed, inspect the packaged class artifact and run it for real. Do not rely on unwoven Java source as final proof.
 
-## 28. Khi nào không nên dùng ITD?
+## 28. When should ITD not be used?
 
-Không nên mặc định dùng ITD nếu:
+Do not default to using ITD if:
 
-- Chỉ cần ghi log trước/sau method: **advice** có thể phù hợp hơn.
-- Chỉ cần gắn thêm hành vi ở biên API do mình sở hữu: **adapter/decorator** có thể đơn giản hơn.
-- Không kiểm soát compiler/weaver hoặc deployment artifacts.
-- Target là class không thể cấu trúc lại an toàn theo Java type rules.
-- Một SDK vendor thay đổi liên tục và không có hợp đồng binary ổn định.
-- Cần bật/tắt capability từng request nhưng client đã compile phụ thuộc interface introduced.
-- Có rủi ro serialization, ORM mapping hoặc module access lớn hơn lợi ích.
-- ITD chỉ che giấu một vấn đề thiết kế trách nhiệm/ownership đáng lẽ cần refactor.
-- Giải pháp phải dễ hiểu bởi các đội chỉ dùng Java compiler và reflection thông thường.
+- You only need to log before/after methods: **advice** may be better suited.
+- You only need to attach behavior at an API boundary you own: **adapter/decorator** may be simpler.
+- You lack control over compiler/weaver or deployment artifacts.
+- The target is a class that cannot be safely restructured under Java type rules.
+- A vendor SDK changes frequently without a stable binary contract.
+- Per-request toggling is needed while compiled clients depend on the introduced interface.
+- Serialization, ORM mapping, or module access risks outweigh the benefit.
+- ITD merely masks a responsibility/ownership design issue that needs refactoring.
+- The solution must be easily understood by teams using only standard Java compilers and reflection.
 
-**Giải pháp ít xâm lấn hơn thường đáng ưu tiên**, trừ khi vai trò và type structure bổ sung là một nhu cầu thực sự.
+**Less invasive solutions generally deserve priority**, unless an added role and type structure are genuinely required.
 
-## 29. Các hiểu nhầm thường gặp
+## 29. Common misconceptions
 
-**“AOP chỉ có before/after/around.”** Không phải mọi mô hình. Một số ngôn ngữ AOP còn hỗ trợ structural crosscutting, gồm ITD.
+**"AOP only has before/after/around."** Not in every model. Some AOP languages also support structural crosscutting, including ITD.
 
-**“Một around advice có thể làm target implements interface mới.”** Không tự động. Advice không đồng nghĩa thay type schema.
+**"An around advice can make a target implement a new interface."** Not automatically. Advice does not equal changing a type schema.
 
-**“JDK proxy triển khai Auditable nghĩa Order gốc cũng implements Auditable.”** Sai. Proxy và target là những đối tượng/kiểu khác nhau.
+**"A JDK proxy implementing `Auditable` means the original `Order` also implements `Auditable`."** False. Proxy and target are different objects/types.
 
-**“ITD là sửa source code trực tiếp.”** Không nhất thiết. Công cụ có thể weave class từ source/binary mà không sửa file nguồn.
+**"ITD is directly editing source code."** Not necessarily. Tools can weave classes from source/binary without altering source files.
 
-**“ITD dùng được với mọi engine AOP.”** Sai. Phải có ngôn ngữ/compiler/weaver hỗ trợ.
+**"ITD works with every AOP engine."** False. Language/compiler/weaver support is required.
 
-**“Introduced field là field singleton của aspect.”** Không khi nó được khai báo là instance field trên target.
+**"An introduced field is a singleton field of the aspect."** Not when declared as an instance field on the target.
 
-**“`private` trong inter-type member có nghĩa đúng như private field viết trong target source.”** Không thể suy như vậy; theo AspectJ nó private đối với declaring aspect.
+**"`private` in an inter-type member means exactly a private field written in target source."** You cannot infer that; in AspectJ it is private to the declaring aspect.
 
-**“Introduced constructor có thể tùy tiện gán final field của target.”** Không với giới hạn được AspectJ công bố.
+**"An introduced constructor can arbitrarily assign `final` fields of the target."** Not under limitations published by AspectJ.
 
-**“Không viết constructor trong source nghĩa không có constructor để xung đột.”** Sai. Java có quy tắc implicit constructor.
+**"Writing no constructor in source means there is no constructor to collide with."** False. Java has implicit constructor rules.
 
-**“Declare parents extends bỏ qua mọi luật kế thừa Java.”** Không. Type hierarchy vẫn phải hợp lệ.
+**"`declare parents extends` ignores all Java inheritance rules."** No. The type hierarchy must still be valid.
 
-**“Introduce interface là cách bỏ qua sealed permits.”** Không được giả định; cần thỏa quy tắc type/JVM và tool support.
+**"Introducing an interface is a way to bypass sealed `permits`."** Do not assume; type/JVM rules and tool support must be satisfied.
 
-**“ITD chỉ thay đổi behavior, không thay compatibility.”** Sai. Public method/interface/constructor mới là thay đổi cấu trúc API.
+**"ITD only changes behavior, not compatibility."** False. New public methods/interfaces/constructors are structural API changes.
 
-**“Dùng compiler AOP một lần là mọi module tự nhìn thấy ITD.”** Không. Các consumer, classloaders và runtime artifacts phải nhất quán.
+**"Using the AOP compiler once makes every module automatically see ITD."** No. Consumers, classloaders, and runtime artifacts must be consistent.
 
-**“Thêm field là an toàn cho serialization/ORM.”** Không. Có thể đổi layout, reflection, schema và migration.
+**"Adding a field is safe for serialization/ORM."** No. It can alter layout, reflection, schema, and migration.
 
-**“Có role mới nghĩa mọi instance đang chạy đều được biến đổi ngay.”** Không thể mặc định, nhất là class đã load và giới hạn redefinition.
+**"Having a new role means every running instance is immediately transformed."** Never assume that, especially with already-loaded classes and redefinition limits.
 
-**“Mọi introduced member có thể được xác minh chỉ qua test return value.”** Không. Cần type, reflection, binary, initialization và integration tests.
+**"Every introduced member can be verified just by testing return values."** No. Type, reflection, binary, initialization, and integration tests are needed.
 
-## 30. Bài tập thực hành
+## 30. Practice exercises
 
-### Bài 1 — Advice hay ITD?
+### Exercise 1 — Advice or ITD?
 
-Yêu cầu: trước mỗi lần gọi `Order.submit()`, ghi thời gian bắt đầu. Có nhất thiết cần ITD không?
+Requirement: before each call to `Order.submit()`, record the start time. Is ITD necessarily required?
 
-**Đáp án:** Không. Nếu chỉ quan sát thời điểm chạy, before/around advice thường trực tiếp hơn. Chỉ cân nhắc ITD nếu cần cấu trúc/state mới có ý nghĩa trên type.
+**Answer:** No. If only observing execution time, before/around advice is usually more direct. Only consider ITD if meaningful new structure/state is needed on the type.
 
-### Bài 2 — Role cho class legacy
+### Exercise 2 — Role for a legacy class
 
-`Order` không implements `Auditable`; consumer muốn nhận chính instance Order dưới interface Auditable trong artifact woven. Cơ chế nào phù hợp?
+`Order` does not implement `Auditable`; consumers want to receive the `Order` instance itself under the `Auditable` interface in the woven artifact. Which mechanism fits?
 
-**Đáp án:** ITD `declare parents ... implements` cùng method implementations có thể phù hợp nếu engine hỗ trợ và class/weaving hợp lệ. Adapter chỉ làm wrapper implements interface, không đổi type Order.
+**Answer:** ITD `declare parents ... implements` along with method implementations can fit if the engine supports it and the class/weaving is valid. An adapter only makes a wrapper implement the interface without changing the `Order` type.
 
-### Bài 3 — Trạng thái nhiều instance
+### Exercise 3 — State across multiple instances
 
-Introduced field `private int Order.marks`, tạo hai Order và gọi `mark()` hai lần trên object thứ nhất. Object thứ hai có mặc định count bằng 2 không?
+Introduced field `private int Order.marks`; two `Order`s are created and `mark()` is called twice on the first object. Does the second object automatically have a count of 2?
 
-**Đáp án:** Không; introduced **instance field** gắn với từng object theo ngữ nghĩa target state. Các lần cập nhật object thứ nhất không mặc định cập nhật object thứ hai.
+**Answer:** No; an introduced **instance field** attaches per object under target-state semantics. Updates to the first object do not automatically update the second object.
 
-### Bài 4 — Xung đột method
+### Exercise 4 — Method conflict
 
-Sau khi triển khai ITD `Order.auditCount()`, tác giả Order thêm method cùng chữ ký vào version kế tiếp. Điều gì cần làm?
+After deploying ITD `Order.auditCount()`, the `Order` author adds a method with the same signature in the next version. What must be done?
 
-**Đáp án:** Kiểm tra compiler/weaver conflict, quyết định ownership/cấu trúc mới và cập nhật contract; không tùy tiện mặc định hai method cùng tồn tại hay một method luôn thắng.
+**Answer:** Check compiler/weaver conflicts, decide ownership/new structure, and update the contract; do not arbitrarily assume both methods coexist or one always wins.
 
-### Bài 5 — Class final
+### Exercise 5 — Final class
 
-`FinalOrder` là final nhưng có public API cho phép viết adapter. Có nhất thiết biến nó thành subclass để thêm role?
+`FinalOrder` is final but has a public API allowing an adapter. Must it be subclassed to add a role?
 
-**Đáp án:** Không thể subclass final bằng Java thông thường. Adapter là lựa chọn tách biệt; ITD thích hợp đến đâu phụ thuộc loại introduction và giới hạn công cụ, không được đoán rằng final có thể bị bỏ qua.
+**Answer:** A final class cannot be subclassed in standard Java. An adapter is a clean separate choice; how far ITD applies depends on the kind of introduction and tool limits—do not guess that `final` can be ignored.
 
-### Bài 6 — Constructor ngầm
+### Exercise 6 — Implicit constructor
 
-Target source không khai báo constructor. Một ITD muốn introduce no-arg constructor. Có chắc không conflict?
+The target source declares no constructor. An ITD wants to introduce a no-arg constructor. Is it guaranteed not to conflict?
 
-**Đáp án:** Không. Java có implicit default constructor khi điều kiện phù hợp; cần kiểm tra chữ ký và rules của compiler AOP.
+**Answer:** No. Java generates an implicit default constructor under matching conditions; check signatures and AOP compiler rules.
 
-### Bài 7 — Java 17 thuần
+### Exercise 7 — Pure Java 17
 
-Vì sao lệnh `javac Order.java AuditIntroduction.aj` không hợp lệ trong ví dụ ITD?
+Why is the command `javac Order.java AuditIntroduction.aj` invalid in the ITD example?
 
-**Đáp án:** `.aj` chứa cú pháp AspectJ, không phải Java source thuần. Cần compiler/weaver hỗ trợ và đúng build configuration.
+**Answer:** `.aj` contains AspectJ syntax, not pure Java source. A supporting compiler/weaver and proper build configuration are required.
 
-### Bài 8 — Runtime không weave
+### Exercise 8 — Unwoven runtime
 
-Consumer compile thành công với introduced method nhưng runtime nạp `Order.class` nguyên gốc. Hậu quả có thể là gì?
+A consumer compiles successfully against an introduced method, yet the runtime loads the original `Order.class`. What could happen?
 
-**Đáp án:** Runtime type/member thiếu so với contract lúc compile; có thể có linkage hoặc cast/method resolution error tùy call path. Phải kiểm artifact và loader đúng.
+**Answer:** Runtime type/members are missing relative to the compile-time contract; linkage or cast/method resolution errors can happen depending on the call path. Verify the right artifact and loader.
 
-### Bài 9 — Bảo mật
+### Exercise 9 — Security
 
-Một introduced public method trả nội dung token private của target. “Chỉ thêm method” có vô hại không?
+An introduced public method returns the contents of a target's private token. Is "just adding a method" harmless?
 
-**Đáp án:** Không. Nó mở rộng API và có thể làm lộ dữ liệu. Phải đánh giá security/ownership/trust boundary.
+**Answer:** No. It expands the API and can expose data. Evaluate security/ownership/trust boundaries.
 
-### Bài 10 — Concurrent counter
+### Exercise 10 — Concurrent counter
 
-Introduced field `int marks` tăng bằng `marks++` trên cùng Order từ nhiều thread. Có chắc số cuối bằng tổng lượt gọi?
+An introduced field `int marks` is incremented via `marks++` on the same `Order` from multiple threads. Is the final number guaranteed to equal the total call count?
 
-**Đáp án:** Không. `++` không bảo đảm atomic update giữa nhiều thread; phải dùng cơ chế đồng bộ/atomic phù hợp nếu contract đòi đếm chính xác.
+**Answer:** No. `++` does not guarantee atomic updates across multiple threads; appropriate synchronization/atomics must be used if the contract requires an exact count.
 
-## 31. Checklist đánh giá trước khi áp dụng ITD
+## 31. Evaluation checklist before applying ITD
 
-- [ ] Mục tiêu thực sự cần **thay đổi cấu trúc type**, không chỉ can thiệp method invocation.
-- [ ] Công cụ đang dùng hỗ trợ đúng kiểu ITD yêu cầu.
-- [ ] Đã phân biệt cú pháp tool-specific với Java 17 thuần.
-- [ ] Biết declaring aspect và target type, type patterns đủ hẹp.
-- [ ] Đã chỉ rõ fields/methods/constructors/parents cần giới thiệu.
-- [ ] Đã kiểm type/signature, erasure, overload và inheritance conflicts.
-- [ ] Đã kiểm visibility của inter-type member theo ngữ nghĩa công cụ.
-- [ ] Không tiết lộ private state qua introduced public API.
-- [ ] Đã đánh giá initializer order, constructor chain và invariant.
-- [ ] Không tự tin rằng ITD constructor có thể gán final fields target.
-- [ ] Đã kiểm final/sealed/record/enum và hierarchy constraints.
-- [ ] Đã kiểm source/binary/load-time weaving support.
-- [ ] Consumer modules compile với model type đã introduced.
-- [ ] Runtime load đúng woven binary; loader/module cấu hình khớp.
-- [ ] Không giả định structural redefinition áp được lên class đã load.
-- [ ] Có kế hoạch ownership/compatibility khi library upgrade.
-- [ ] Có chính sách với nhiều aspects cùng introduce members.
-- [ ] Giới hạn reflection, serialization/ORM schema và persistence migration đã được xem xét.
-- [ ] Đã kiểm thread safety của introduced mutable state.
-- [ ] Có positive/negative compile-time tests và runtime tests.
-- [ ] Đã thử với deployment/package/profiles gần production.
-- [ ] Đã ghi rõ contract và breaking changes khi thêm/bỏ role.
-- [ ] Có phương án rollback/alternative adapter nếu weaving thất bại.
-- [ ] Không tự coi proxy/decorator là ITD thật.
-- [ ] Đã tham khảo tài liệu chính thức đúng phiên bản compiler đang dùng.
+- [ ] The goal genuinely requires **changing type structure**, not just intercepting method invocations.
+- [ ] The tool in use supports the exact kind of ITD required.
+- [ ] Tool-specific syntax is clearly distinguished from pure Java 17.
+- [ ] Declaring aspect and target types are known, with narrow type patterns.
+- [ ] Fields/methods/constructors/parents to introduce are clearly specified.
+- [ ] Type/signature, erasure, overload, and inheritance conflicts are checked.
+- [ ] Visibility of inter-type members is checked per tool semantics.
+- [ ] No private state is leaked through introduced public APIs.
+- [ ] Initializer order, constructor chains, and invariants are evaluated.
+- [ ] No misplaced confidence that an ITD constructor can assign target `final` fields.
+- [ ] Final/sealed/record/enum and hierarchy constraints are checked.
+- [ ] Source/binary/load-time weaving support is verified.
+- [ ] Consumer modules compile against the introduced type model.
+- [ ] Runtime loads the right woven binary; loader/module configuration matches.
+- [ ] No assumption that structural redefinition applies to already-loaded classes.
+- [ ] Ownership/compatibility plan exists for library upgrades.
+- [ ] Policy exists for multiple aspects introducing members.
+- [ ] Reflection, serialization/ORM schema limits, and persistence migrations are reviewed.
+- [ ] Thread safety of introduced mutable state is verified.
+- [ ] Positive/negative compile-time and runtime tests exist.
+- [ ] Tested with deployment/packaging/profiles close to production.
+- [ ] Contract and breaking changes documented when adding/removing roles.
+- [ ] Rollback/alternative adapter plan exists if weaving fails.
+- [ ] Proxies/decorators are not mistaken for real ITD.
+- [ ] Official documentation for the exact compiler version in use has been consulted.
 
-## 32. Tài liệu đối chiếu
+## 32. Reference materials
 
-Các nguồn sau mô tả **ngữ nghĩa của AspectJ, một công cụ AOP có ITD**. Chúng không làm ITD trở thành tính năng phổ quát của mọi cơ chế AOP:
+The following sources describe **the semantics of AspectJ, an AOP tool with ITD**. They do not make ITD a universal feature of every AOP mechanism:
 
-- [Eclipse AspectJ – Inter-type declarations](https://eclipse.dev/aspectj/doc/released/progguide/language-interType.html): các loại member, `this`, visibility và role introduction.
-- [Eclipse AspectJ – Static crosscutting](https://eclipse.dev/aspectj/doc/released/progguide/semantics-declare.html): grammar và quy tắc method/field/constructor/parent declarations, conflicts, initialization, access modifiers.
-- [Eclipse AspectJ – Quick reference](https://eclipse.dev/aspectj/doc/latest/progguide/quickreference.html): cú pháp ITD và `declare parents`.
-- [Eclipse AspectJ – Roles and views](https://eclipse.dev/aspectj/doc/released/progguide/examples-basic.html): ví dụ role introduction qua các class có sẵn.
-- [Java SE 17 – Proxy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): để đối chiếu dynamic proxy **không thay type của target**.
-- [Java Language Specification 17](https://docs.oracle.com/javase/specs/jls/se17/html/index.html): quy tắc kiểu, inheritance, constructor, final và sealed types.
+- [Eclipse AspectJ – Inter-type declarations](https://eclipse.dev/aspectj/doc/released/progguide/language-interType.html): member kinds, `this`, visibility, and role introduction.
+- [Eclipse AspectJ – Static crosscutting](https://eclipse.dev/aspectj/doc/released/progguide/semantics-declare.html): grammar and rules for method/field/constructor/parent declarations, conflicts, initialization, access modifiers.
+- [Eclipse AspectJ – Quick reference](https://eclipse.dev/aspectj/doc/latest/progguide/quickreference.html): ITD and `declare parents` syntax.
+- [Eclipse AspectJ – Roles and views](https://eclipse.dev/aspectj/doc/released/progguide/examples-basic.html): role introduction examples over existing classes.
+- [Java SE 17 – Proxy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): for contrasting dynamic proxies that **do not alter the target's type**.
+- [Java Language Specification 17](https://docs.oracle.com/javase/specs/jls/se17/html/index.html): rules for types, inheritance, constructors, `final`, and sealed types.
 
-Muốn dùng một compiler/version cụ thể, kiểm tra tài liệu phát hành, hỗ trợ bytecode Java tương ứng và thử compile/weave trên đúng classpath/module path thực tế.
+To use a specific compiler/version, check its release notes, corresponding Java bytecode support, and test compiling/weaving on the actual classpath/module path.
 
-## 33. Kết luận
+## 33. Conclusion
 
-**Inter-type declaration là cách mô-đun hóa một thay đổi về cấu trúc của kiểu, không chỉ chèn thêm lệnh trước/sau lời gọi.** Khi được compiler/weaver hỗ trợ, aspect có thể giới thiệu fields, methods, constructors và quan hệ implements/extends theo quy tắc ngôn ngữ, giúp những type hiện hữu nhận thêm vai trò hoặc năng lực rõ ràng.
+**An inter-type declaration is a way to modularize a change to a type's structure, not merely inserting instructions before/after a call.** When supported by the compiler/weaver, an aspect can introduce fields, methods, constructors, and `implements`/`extends` relationships per language rules, enabling existing types to gain clear roles or capabilities.
 
-Giá trị lớn nhất là **structural crosscutting có chủ đích**. Nhưng hệ quả đi kèm là trách nhiệm lớn hơn với **type safety, constructor/invariant, hierarchy, visibility, source/binary compatibility, serialization và deployment**.
+The greatest value is **intentional structural crosscutting**. Yet along with it comes greater responsibility for **type safety, constructors/invariants, hierarchy, visibility, source/binary compatibility, serialization, and deployment**.
 
-Hãy xác minh ba điều trước khi áp dụng: **có thực sự cần mở rộng type hay chỉ cần advice/adapter; công cụ AOP có hỗ trợ ITD theo đúng ngữ nghĩa mong muốn không; và toàn bộ consumer–compiler–woven artifact–runtime có nhất quán không**. Một ITD tốt phải vừa tiện mô-đun hóa vừa có thể kiểm chứng được, thay vì đưa một cấu trúc mới vào hệ thống mà không có contract hoặc đường nâng cấp an toàn.
+Verify three things before applying: **is extending the type genuinely needed or are advice/adapters sufficient; does the AOP tool support ITD with the exact intended semantics; and is the entire consumer–compiler–woven artifact–runtime chain consistent**. A good ITD should be both convenient to modularize and verifiable, rather than injecting new structure into the system without a contract or a safe upgrade path.

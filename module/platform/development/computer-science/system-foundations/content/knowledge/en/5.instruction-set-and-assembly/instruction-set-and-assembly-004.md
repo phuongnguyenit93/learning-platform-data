@@ -1,49 +1,49 @@
-# Lệnh số học, logic, so sánh và chuyển kiểu dữ liệu
+# Arithmetic, Logic, Comparison, and Type-Conversion Instructions
 
-CPU thực hiện chương trình bằng các lệnh thao tác trên bit: cộng, trừ, nhân, chia, AND, OR, XOR, dịch bit, so sánh và chuyển đổi cách biểu diễn dữ liệu. Các lệnh này là nền tảng của biểu thức trong ngôn ngữ lập trình, phép tính địa chỉ, điều kiện rẽ nhánh, xử lý bit và chuyển dữ liệu giữa các kiểu.
+A CPU executes programs through instructions that manipulate bits: addition, subtraction, multiplication, division, AND, OR, XOR, bit shifts, comparisons, and data representation conversions. These instructions form the foundation of expressions in programming languages, address calculations, branching conditions, bit manipulation, and conversions between types.
 
-Bài học thuộc chương **Tập lệnh và hợp ngữ** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Nội dung kết nối biểu diễn nhị phân, thanh ghi, ALU, tập lệnh và cách trình biên dịch biến biểu thức thành lệnh máy. Khi hiểu các thao tác ở mức bit, bạn có thể đọc hợp ngữ, phát hiện lỗi tràn số, phân biệt phép so sánh có dấu/không dấu và giải thích vì sao cùng một chuỗi bit có thể mang nhiều ý nghĩa tùy kiểu dữ liệu.
+This lesson belongs to the **Instruction Sets and Assembly** chapter of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module. Its contents connect binary representation, registers, the ALU, the instruction set, and how a compiler turns expressions into machine instructions. By understanding bit-level operations, you can read assembly, detect overflow bugs, distinguish signed from unsigned comparisons, and explain why the same bit sequence can carry different meanings depending on the data type.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các nhóm lệnh số học và logic thường gặp.
-- Giải thích cách phép toán số nguyên hoạt động trên độ rộng bit cố định.
-- Phân biệt carry/borrow với signed overflow.
-- Dùng phép AND, OR, XOR và shift để thao tác bit và tạo mặt nạ.
-- Phân biệt so sánh có dấu và không dấu, cùng các cờ trạng thái thường gặp.
-- Giải thích sign extension, zero extension, truncation và chuyển đổi số nguyên/số thực.
-- Đọc ví dụ RISC-V và x86, đồng thời nhận ra khác biệt giữa ISA.
+- Identify common groups of arithmetic and logic instructions.
+- Explain how integer operations work on fixed bit widths.
+- Distinguish carry/borrow from signed overflow.
+- Use AND, OR, XOR, and shifts to manipulate bits and create masks.
+- Distinguish signed and unsigned comparisons, along with common status flags.
+- Explain sign extension, zero extension, truncation, and integer/floating-point conversions.
+- Read RISC-V and x86 examples while recognizing differences between ISAs.
 
-## 1. Toán hạng, độ rộng và ALU
+## 1. Operands, Bit Width, and the ALU
 
-Lệnh máy có opcode và thông tin về toán hạng. Một lệnh số học có thể lấy dữ liệu từ thanh ghi, hằng số immediate hoặc bộ nhớ tùy ISA. Nhiều kiến trúc RISC dùng mô hình load/store: lệnh số học thao tác trên thanh ghi, còn lệnh load/store riêng truy cập bộ nhớ.
+A machine instruction has an opcode and information about its operands. An arithmetic instruction can obtain data from registers, immediate constants, or memory depending on the ISA. Many RISC architectures use a load/store model: arithmetic instructions operate on registers, while dedicated load/store instructions access memory.
 
-Ví dụ ký hiệu tổng quát:
+Generic notation example:
 
 ```text
 ADD R3, R1, R2     ; R3 = R1 + R2
 SUB R4, R3, #5     ; R4 = R3 - 5
-AND R5, R1, R2     ; R5 = R1 AND R2 theo từng bit
+AND R5, R1, R2     ; R5 = R1 AND R2 bitwise
 ```
 
-Tên thanh ghi, thứ tự toán hạng, ký hiệu immediate và cách ghi chú phụ thuộc assembler. Ví dụ trên dùng cú pháp giả lập để giải thích ý tưởng, không phải một ISA cụ thể.
+Register names, operand order, immediate notation, and comment syntax depend on the assembler. The example above uses pseudocode syntax to explain the idea, not a specific ISA.
 
-### 1.1. Độ rộng toán hạng quyết định cách diễn giải
+### 1.1. Operand width determines interpretation
 
-Một thanh ghi 8 bit chỉ chứa được 256 mẫu bit; thanh ghi 32 bit chứa được 2^32 mẫu. Cùng mẫu bit có thể được hiểu là số không dấu, số bù hai có dấu, ký tự hoặc mặt nạ bit.
+An 8-bit register can hold only 256 bit patterns; a 32-bit register holds 2^32 patterns. The same bit pattern can be interpreted as an unsigned number, a two's complement signed number, a character, or a bitmask.
 
-| Độ rộng | Số mẫu bit | Miền không dấu | Miền bù hai có dấu |
+| Width | Number of Bit Patterns | Unsigned Range | Two's Complement Signed Range |
 | ---: | ---: | ---: | ---: |
-| 8 bit | 256 | 0 đến 255 | -128 đến 127 |
-| 16 bit | 65.536 | 0 đến 65.535 | -32.768 đến 32.767 |
-| 32 bit | 2^32 | 0 đến 2^32 - 1 | -2^31 đến 2^31 - 1 |
-| 64 bit | 2^64 | 0 đến 2^64 - 1 | -2^63 đến 2^63 - 1 |
+| 8 bit | 256 | 0 to 255 | -128 to 127 |
+| 16 bit | 65,536 | 0 to 65,535 | -32,768 to 32,767 |
+| 32 bit | 2^32 | 0 to 2^32 - 1 | -2^31 to 2^31 - 1 |
+| 64 bit | 2^64 | 0 to 2^64 - 1 | -2^63 to 2^63 - 1 |
 
-ALU thực hiện phép toán trên các bit với độ rộng do lệnh và kiến trúc quy định. Phần cứng không tự biết một mẫu bit là số âm hay số dương; cách diễn giải phụ thuộc opcode, cờ trạng thái và kiểu dữ liệu mà chương trình sử dụng.
+The ALU performs operations on bits at the width specified by the instruction and architecture. Hardware does not inherently know whether a bit pattern is negative or positive; the interpretation depends on the opcode, status flags, and the data type used by the program.
 
-### 1.2. Cùng phép cộng, khác kiểu dữ liệu
+### 1.2. Same addition, different data types
 
-Với 8 bit:
+With 8 bits:
 
 ```text
   1111 1111
@@ -52,29 +52,29 @@ Với 8 bit:
 1 0000 0000
 ```
 
-Nếu chỉ giữ 8 bit thấp, kết quả là `0000 0000`; bit thứ chín bị loại khỏi kết quả 8 bit. Nếu diễn giải toán hạng là không dấu, phép tính 255 + 1 vượt miền 0..255. Nếu diễn giải theo bù hai có dấu, mẫu đầu vào `1111 1111` là -1, nên phép tính là -1 + 1 = 0 và kết quả 8 bit hoàn toàn hợp lệ.
+If only the low 8 bits are kept, the result is `0000 0000`; the ninth bit is dropped from the 8-bit result. If the operands are interpreted as unsigned, the calculation 255 + 1 exceeds the range 0..255. If interpreted as two's complement signed, the input pattern `1111 1111` is -1, so the calculation is -1 + 1 = 0 and the 8-bit result is completely valid.
 
-Điều này cho thấy phải xét đồng thời độ rộng và cách diễn giải, không chỉ nhìn các bit kết quả.
+This shows that width and interpretation must be considered together, rather than looking solely at the result bits.
 
-## 2. Lệnh số học
+## 2. Arithmetic Instructions
 
-Lệnh số học thực hiện các phép tính số nguyên hoặc số thực. Các nhóm thường gặp gồm cộng, trừ, nhân, chia, tăng/giảm, cộng có carry và các biến thể immediate.
+Arithmetic instructions perform integer or floating-point calculations. Common groups include addition, subtraction, multiplication, division, increment/decrement, add with carry, and immediate variants.
 
-### 2.1. Cộng và trừ
+### 2.1. Addition and subtraction
 
-Các lệnh cơ bản:
+Basic instructions:
 
-| Lệnh tổng quát | Ý nghĩa |
+| Generic Instruction | Meaning |
 | --- | --- |
-| `ADD Rd, Rs1, Rs2` | Rd nhận Rs1 + Rs2 |
-| `ADDI Rd, Rs1, imm` | Rd nhận Rs1 + hằng số immediate |
-| `SUB Rd, Rs1, Rs2` | Rd nhận Rs1 - Rs2 |
-| `INC Rd` | Tăng Rd lên 1 trên ISA có lệnh riêng |
-| `DEC Rd` | Giảm Rd đi 1 trên ISA có lệnh riêng |
+| `ADD Rd, Rs1, Rs2` | Rd receives Rs1 + Rs2 |
+| `ADDI Rd, Rs1, imm` | Rd receives Rs1 + immediate constant |
+| `SUB Rd, Rs1, Rs2` | Rd receives Rs1 - Rs2 |
+| `INC Rd` | Increments Rd by 1 on ISAs with a dedicated instruction |
+| `DEC Rd` | Decrements Rd by 1 on ISAs with a dedicated instruction |
 
-Một số ISA không có INC/DEC hoặc không dùng chúng trong mọi trường hợp; compiler có thể dùng ADD/SUB với immediate. Cần đọc tập lệnh cụ thể để biết lệnh có cập nhật flags hay không.
+Some ISAs do not have INC/DEC or do not use them in all cases; the compiler can use ADD/SUB with an immediate. You must consult the specific instruction set to know whether an instruction updates flags.
 
-Ví dụ:
+Example:
 
 ```text
 R1 = 20
@@ -83,61 +83,61 @@ ADD R3, R1, R2     ; R3 = 27
 SUB R4, R1, R2     ; R4 = 13
 ```
 
-### 2.2. Cộng/trừ nhiều word với carry hoặc borrow
+### 2.2. Multi-word addition/subtraction with carry or borrow
 
-Khi số nguyên rộng hơn thanh ghi, chương trình có thể chia số thành nhiều word. Lệnh cộng có carry (*add with carry*) dùng cờ carry từ phép cộng trước để cộng tiếp word cao. Lệnh trừ có borrow tương tự dùng trạng thái mượn.
+When an integer is wider than a register, a program can split the number into multiple words. An *add with carry* instruction uses the carry flag from the previous addition to add into the next higher word. A subtract with borrow instruction similarly uses borrow state.
 
-Ví dụ cộng hai số 16 bit bằng hai word 8 bit:
+Example of adding two 16-bit numbers using two 8-bit words:
 
 ```text
 A = 0x01FF
 B = 0x0002
 
-Word thấp: 0xFF + 0x02 = 0x01, carry = 1
-Word cao:  0x01 + 0x00 + carry = 0x02
+Low word:  0xFF + 0x02 = 0x01, carry = 1
+High word: 0x01 + 0x00 + carry = 0x02
 
-Kết quả: 0x0201
+Result: 0x0201
 ```
 
-Trên một số ISA có các lệnh như ADC (add with carry) và SBB (subtract with borrow). Cách định nghĩa cờ carry/borrow khác nhau giữa một số kiến trúc, nhất là đối với phép trừ; phải xem tài liệu ISA thay vì suy đoán chỉ từ tên cờ.
+Some ISAs provide instructions like ADC (add with carry) and SBB (subtract with borrow). The exact definition of the carry/borrow flag differs across some architectures, especially for subtraction; consult the ISA documentation rather than guessing from the flag name alone.
 
-### 2.3. Nhân
+### 2.3. Multiplication
 
-Phép nhân hai số n bit có thể tạo kết quả tới 2n bit. ISA có thể cung cấp:
+Multiplying two n-bit numbers can produce a result up to 2n bits wide. An ISA may provide:
 
-- Lệnh trả về phần thấp của tích.
-- Lệnh trả về phần cao của tích.
-- Lệnh nhân có dấu và không dấu riêng.
-- Lệnh nhân immediate hoặc lệnh nhân có toán hạng ngầm định.
+- An instruction returning the low half of the product.
+- An instruction returning the high half of the product.
+- Separate signed and unsigned multiply instructions.
+- Immediate multiply instructions or multiply instructions with implicit operands.
 
-Nếu chỉ giữ phần thấp, kết quả bị cắt theo độ rộng đích. Điều này có thể đúng theo modulo của số học không dấu, nhưng có thể làm mất thông tin nếu chương trình cần toàn bộ tích.
+If only the low half is kept, the result is truncated to the destination width. That can be exact modulo unsigned arithmetic, or it can lose information if the program needs the full product.
 
-Ví dụ:
+Example:
 
 ```text
 12 × 10 = 120
-0xFF × 0x02 = 0x01FE  ; tích đầy đủ của hai giá trị không dấu 8 bit
+0xFF × 0x02 = 0x01FE  ; full product of two 8-bit unsigned values
 ```
 
-Trong ví dụ thứ hai, 0xFE là 8 bit thấp và 0x01 là 8 bit cao.
+In the second example, 0xFE is the low 8 bits and 0x01 is the high 8 bits.
 
-### 2.4. Chia và phần dư
+### 2.4. Division and remainder
 
-Các lệnh chia thường có biến thể signed/unsigned:
+Division instructions typically have signed/unsigned variants:
 
-| Phép toán | Ý nghĩa |
+| Operation | Meaning |
 | --- | --- |
-| RISC-V `div` / `divu` | `div` chia có dấu; `divu` chia không dấu (M extension) |
-| x86 `idiv` / `div` | `idiv` chia có dấu; `div` chia không dấu |
-| RISC-V `rem` / `remu` | Phần dư có dấu / không dấu (M extension) |
+| RISC-V `div` / `divu` | `div` is signed division; `divu` is unsigned division (M extension) |
+| x86 `idiv` / `div` | `idiv` is signed division; `div` is unsigned division |
+| RISC-V `rem` / `remu` | Signed / unsigned remainder (M extension) |
 
-Ví dụ không dấu: 17 chia 5 có thương 3, dư 2. Với số âm, quy tắc làm tròn thương và dấu phần dư cần được xác định theo ISA hoặc ngôn ngữ. Trong C hiện đại, phép chia số nguyên bỏ phần lẻ theo hướng về 0; phần dư thỏa `a == (a / b) * b + a % b` khi phép chia hợp lệ.
+Unsigned example: 17 divided by 5 gives quotient 3, remainder 2. With negative numbers, quotient rounding and remainder sign rules must be determined per the ISA or language. In modern C, integer division truncates the fractional part toward zero; the remainder satisfies `a == (a / b) * b + a % b` when division is valid.
 
-Chia cho 0 không phải một phép tính hợp lệ trong C; hành vi ở mức chương trình là undefined behavior. Ở mức ISA, lệnh có thể phát sinh exception, trap hoặc có kết quả được kiến trúc định nghĩa riêng. Trường hợp số nguyên có dấu nhỏ nhất chia cho -1 cũng cần chú ý vì thương không biểu diễn được trong cùng độ rộng.
+Division by zero is not a valid operation in C; program-level behavior is undefined behavior. At the ISA level, the instruction may raise an exception, trap, or produce an architecturally defined result. The case of dividing the smallest signed integer by -1 also needs attention because the quotient cannot be represented in the same width.
 
-### 2.5. Ví dụ trên RISC-V
+### 2.5. Example on RISC-V
 
-RISC-V cơ bản là kiến trúc load/store. Các phép toán số nguyên cơ bản nằm trong RV32I/RV64I; các lệnh nhân/chia số nguyên nằm trong phần mở rộng M.
+Base RISC-V is a load/store architecture. Basic integer operations reside in RV32I/RV64I; integer multiply/divide instructions reside in the M extension.
 
 ```asm
 addi t0, zero, 20    # t0 = 20
@@ -145,23 +145,23 @@ addi t1, zero, 7     # t1 = 7
 add  t2, t0, t1      # t2 = 27
 sub  t3, t0, t1      # t3 = 13
 
-# Khi có phần mở rộng M:
-mul  t4, t0, t1      # phần thấp của tích
-div  t5, t0, t1      # chia có dấu
-divu t6, t0, t1      # chia không dấu
-rem  a0, t0, t1      # phần dư có dấu
-remu a1, t0, t1      # phần dư không dấu
+# When M extension is present:
+mul  t4, t0, t1      # low half of product
+div  t5, t0, t1      # signed division
+divu t6, t0, t1      # unsigned division
+rem  a0, t0, t1      # signed remainder
+remu a1, t0, t1      # unsigned remainder
 ```
 
-Ví dụ trên dùng cú pháp GNU assembler cho RISC-V. Nếu target chỉ hỗ trợ RV32I/RV64I mà không có M extension, các lệnh nhân/chia trong phần ví dụ sẽ không hợp lệ.
+The example above uses GNU assembler syntax for RISC-V. If the target only supports RV32I/RV64I without the M extension, the multiply/divide instructions in the example will be invalid.
 
-## 3. Carry, borrow và signed overflow
+## 3. Carry, Borrow, and Signed Overflow
 
-Phép toán số nguyên độ rộng cố định có thể tạo ra kết quả toán học nằm ngoài miền biểu diễn. CPU có thể ghi phần kết quả thấp vào thanh ghi và cập nhật các cờ trạng thái để phần mềm biết điều gì đã xảy ra.
+Fixed-width integer operations can produce a mathematical result outside the representable range. The CPU may write the low part of the result to a register and update status flags so software knows what occurred.
 
-### 3.1. Carry và borrow
+### 3.1. Carry and borrow
 
-Với phép cộng không dấu, **carry** cho biết có bit nhớ vượt ra ngoài bit cao nhất. Ví dụ 8 bit:
+For unsigned addition, **carry** indicates that a carry bit propagated past the most significant bit. 8-bit example:
 
 ```text
   255 = 1111 1111
@@ -169,70 +169,70 @@ Với phép cộng không dấu, **carry** cho biết có bit nhớ vượt ra n
 -----------------
   256 = 1 0000 0000
 
-Kết quả 8 bit = 0000 0000
-Carry out      = 1
+8-bit result = 0000 0000
+Carry out    = 1
 ```
 
-Với phép trừ không dấu, có thể cần một **borrow** (mượn) khi số bị trừ nhỏ hơn số trừ. Một số kiến trúc biểu diễn trạng thái này qua carry flag theo quy ước riêng; ví dụ x86 đặt CF khi phép trừ cần borrow.
+For unsigned subtraction, a **borrow** may be needed when the minuend is smaller than the subtrahend. Some architectures represent this state via the carry flag according to their own convention; for example, x86 sets CF when subtraction requires a borrow.
 
 ### 3.2. Signed overflow
 
-Với số bù hai có dấu, **overflow** xảy ra khi kết quả toán học nằm ngoài miền giá trị có dấu của độ rộng đang dùng.
+For two's complement signed numbers, **overflow** occurs when the mathematical result lies outside the signed range of the width being used.
 
-Ví dụ 8 bit:
+8-bit example:
 
 ```text
   127 = 0111 1111
 +   1 = 0000 0001
 -----------------
- -128 = 1000 0000  (mẫu bit sau khi giữ 8 bit)
+ -128 = 1000 0000  (bit pattern after keeping 8 bits)
 ```
 
-Kết quả toán học đúng là 128, nhưng 128 không nằm trong miền -128..127. Mẫu bit kết quả được diễn giải thành -128, nên cờ signed overflow được bật trên các kiến trúc có cờ này.
+The true mathematical result is 128, but 128 is not in the range -128..127. The resulting bit pattern is interpreted as -128, so the signed overflow flag is set on architectures that have this flag.
 
-Carry và signed overflow là hai khái niệm khác nhau:
+Carry and signed overflow are two different concepts:
 
-| Phép tính 8 bit | Carry out | Signed overflow |
+| 8-bit Calculation | Carry out | Signed overflow |
 | --- | --- | --- |
-| 255 + 1 (không dấu) | Có | Không, nếu diễn giải hai mẫu là -1 + 1 |
-| 127 + 1 (có dấu) | Không | Có |
-| 1 + 1 | Không | Không |
+| 255 + 1 (unsigned) | Yes | No, if the two patterns are interpreted as -1 + 1 |
+| 127 + 1 (signed) | No | Yes |
+| 1 + 1 | No | No |
 
-Không thể dùng carry flag thay cho overflow flag hoặc ngược lại. Một phép tính có thể bật một cờ, cả hai cờ hoặc không cờ nào.
+You cannot use the carry flag in place of the overflow flag or vice versa. A calculation can set one flag, both flags, or neither flag.
 
-### 3.3. Các cờ trạng thái thường gặp
+### 3.3. Common status flags
 
-Trên kiến trúc có status flags, một số cờ phổ biến:
+On architectures with status flags, some common flags are:
 
-| Cờ | Ý nghĩa khái quát |
+| Flag | General Meaning |
 | --- | --- |
-| ZF (Zero) | Kết quả bằng 0 |
-| CF (Carry) | Carry trong phép cộng hoặc trạng thái carry/borrow theo quy ước ISA |
-| OF (Overflow) | Tràn theo cách diễn giải số có dấu |
-| SF (Sign) | Sao chép bit dấu của kết quả |
-| PF (Parity) | Chẵn/lẻ số bit 1 trong một phần kết quả trên một số ISA |
+| ZF (Zero) | Result equals 0 |
+| CF (Carry) | Carry in addition or carry/borrow state per ISA convention |
+| OF (Overflow) | Overflow under signed number interpretation |
+| SF (Sign) | Copies the sign bit of the result |
+| PF (Parity) | Even/odd count of 1 bits in part of the result on some ISAs |
 
-Không phải ISA nào cũng có thanh ghi flags. x86 dùng EFLAGS/RFLAGS; RISC-V không có một thanh ghi cờ số học tổng quát như vậy. RISC-V thường tạo kết quả so sánh thành 0/1 trong thanh ghi hoặc dùng branch trực tiếp.
+Not every ISA has a flags register. x86 uses EFLAGS/RFLAGS; RISC-V does not have such a general-purpose arithmetic flags register. RISC-V typically writes a 0/1 comparison result into a register or uses direct branches.
 
-### 3.4. Phần mềm xử lý overflow
+### 3.4. Software handling of overflow
 
-Tùy yêu cầu, chương trình có thể:
+Depending on requirements, a program can:
 
-- Kiểm tra cờ hoặc dùng lệnh có điều kiện để phát hiện overflow.
-- Dùng kiểu số rộng hơn nếu cần chứa kết quả.
-- Dùng số học không dấu modulo khi wraparound là hành vi mong muốn.
-- Kiểm tra giới hạn trước phép tính.
-- Dùng thư viện số nguyên lớn khi cần độ chính xác vượt độ rộng máy.
+- Check flags or use conditional instructions to detect overflow.
+- Use a wider numeric type if needed to hold the result.
+- Use unsigned modulo arithmetic when wraparound is the intended behavior.
+- Check bounds before performing the operation.
+- Use a big-integer library when precision beyond machine width is needed.
 
-Trong C, tràn số nguyên **không dấu** được định nghĩa theo modulo 2^N. Ngược lại, tràn số nguyên **có dấu** là undefined behavior theo chuẩn C; compiler có thể tối ưu dựa trên giả định rằng chương trình không tạo ra signed overflow. Không nên dựa vào việc CPU cụ thể thường giữ phần bit thấp để kết luận chương trình C có kết quả wraparound hợp lệ.
+In C, **unsigned** integer overflow is defined modulo 2^N. By contrast, **signed** integer overflow is undefined behavior under the C standard; the compiler can optimize under the assumption that a program never produces signed overflow. One should not rely on the fact that a particular CPU normally retains the low bits to conclude that a C program has valid wraparound results.
 
-## 4. Lệnh logic và thao tác bit
+## 4. Logic and Bit-Manipulation Instructions
 
-Lệnh logic thao tác độc lập trên từng bit của toán hạng. Chúng thường dùng để bật, tắt, đảo hoặc kiểm tra các bit trong cờ, thanh ghi điều khiển, bitmap, quyền truy cập và trường dữ liệu đóng gói.
+Logic instructions operate independently on each bit of the operands. They are commonly used to set, clear, toggle, or test bits in flags, control registers, bitmaps, access permissions, and packed data fields.
 
-### 4.1. AND, OR, XOR và NOT
+### 4.1. AND, OR, XOR, and NOT
 
-Bảng chân trị cho từng cặp bit:
+Truth table for each bit pair:
 
 | A | B | A AND B | A OR B | A XOR B |
 | ---: | ---: | ---: | ---: | ---: |
@@ -241,12 +241,12 @@ Bảng chân trị cho từng cặp bit:
 | 1 | 0 | 0 | 1 | 1 |
 | 1 | 1 | 1 | 1 | 0 |
 
-- **AND:** kết quả là 1 khi cả hai bit đều bằng 1.
-- **OR:** kết quả là 1 khi ít nhất một bit bằng 1.
-- **XOR:** kết quả là 1 khi hai bit khác nhau.
-- **NOT:** đảo từng bit 0 thành 1 và 1 thành 0 trong độ rộng toán hạng.
+- **AND:** result is 1 when both bits are 1.
+- **OR:** result is 1 when at least one bit is 1.
+- **XOR:** result is 1 when the two bits differ.
+- **NOT:** flips each bit from 0 to 1 and 1 to 0 across the operand width.
 
-Ví dụ 8 bit:
+8-bit example:
 
 ```text
 A = 1100 1010
@@ -258,11 +258,11 @@ A XOR B = 0110 1100
 NOT A  = 0011 0101
 ```
 
-NOT phụ thuộc độ rộng. Nếu chỉ xét 8 bit, NOT của 1100 1010 là 0011 0101; nếu phép toán được thực hiện trên 32 bit sau integer promotion, kết quả có 32 bit và cần mask nếu chỉ muốn giữ 8 bit thấp.
+NOT depends on width. If only 8 bits are considered, NOT of 1100 1010 is 0011 0101; if the operation is performed on 32 bits after integer promotion, the result is 32 bits wide and requires masking if you only want to keep the low 8 bits.
 
-### 4.2. Dùng mask để bật, tắt và đảo bit
+### 4.2. Using masks to set, clear, and toggle bits
 
-Giả sử một byte cấu hình có các cờ:
+Suppose a configuration byte has the following flags:
 
 ```text
 bit 0: enabled
@@ -271,49 +271,49 @@ bit 2: encrypted
 bit 3: reserved
 ```
 
-Các thao tác thường dùng:
+Common operations:
 
-| Mục tiêu | Biểu thức | Ý nghĩa |
+| Goal | Expression | Meaning |
 | --- | --- | --- |
-| Bật bit k | `x = x OR (1 << k)` | Bit k thành 1, các bit khác giữ nguyên |
-| Tắt bit k | `x = x AND NOT (1 << k)` | Bit k thành 0 |
-| Đảo bit k | `x = x XOR (1 << k)` | 0 thành 1, 1 thành 0 |
-| Kiểm tra bit k | `(x AND (1 << k)) != 0` | Kiểm tra bit k có bằng 1 không |
+| Set bit k | `x = x OR (1 << k)` | Bit k becomes 1, other bits remain unchanged |
+| Clear bit k | `x = x AND NOT (1 << k)` | Bit k becomes 0 |
+| Toggle bit k | `x = x XOR (1 << k)` | 0 becomes 1, 1 becomes 0 |
+| Test bit k | `(x AND (1 << k)) != 0` | Checks whether bit k equals 1 |
 
-Ví dụ:
+Example:
 
 ```c
 uint32_t flags = 0;
 const uint32_t ENCRYPTED = 1u << 2;
 const uint32_t VERBOSE   = 1u << 1;
 
-flags |= ENCRYPTED;        // bật bit 2
-flags &= ~VERBOSE;         // tắt bit 1
+flags |= ENCRYPTED;        // set bit 2
+flags &= ~VERBOSE;         // clear bit 1
 if ((flags & ENCRYPTED) != 0) {
-    /* chế độ mã hóa đang bật */
+    /* encryption mode is enabled */
 }
 ```
 
-Với C, nên dùng kiểu unsigned có độ rộng xác định khi thao tác bit và kiểm tra số bit của kiểu trước khi dịch. Biểu thức `1u << k` chỉ hợp lệ khi k nằm trong miền dịch cho kiểu đã được integer promotion.
+In C, use fixed-width unsigned types for bit manipulation and check the bit width of the type before shifting. The expression `1u << k` is valid only when k is within the shift range of the integer-promoted type.
 
-### 4.3. Trích xuất và cập nhật trường bit
+### 4.3. Extracting and updating bit fields
 
-Giả sử byte có trường 3 bit bắt đầu ở bit 4. Để trích xuất:
+Suppose a byte has a 3-bit field starting at bit 4. To extract it:
 
 ```text
 field = (value >> 4) AND 0b111
 ```
 
-Để cập nhật trường mà không làm thay đổi các bit khác:
+To update the field without altering other bits:
 
 ```text
 mask  = 0b111 << 4
 value = (value AND NOT mask) OR ((new_field AND 0b111) << 4)
 ```
 
-Mask giới hạn new_field trong 3 bit trước khi dịch. Cách làm này thường xuất hiện khi đọc/ghi thanh ghi thiết bị, phân tích header giao thức hoặc đóng gói dữ liệu.
+The mask restricts `new_field` to 3 bits before shifting. This technique often appears when reading/writing device registers, parsing protocol headers, or packing data.
 
-### 4.4. Lệnh logic trên RISC-V
+### 4.4. Logic instructions on RISC-V
 
 ```asm
 and  t0, t1, t2
@@ -324,29 +324,29 @@ ori  t6, t1, 8
 xori a0, t1, 1
 ```
 
-Các lệnh này thao tác bit trên thanh ghi; biến thể immediate dùng hằng số được mã hóa trong lệnh theo độ rộng và quy tắc sign-extension của ISA.
+These instructions perform bitwise operations on registers; immediate variants use a constant encoded in the instruction according to the ISA's bit width and sign-extension rules.
 
-## 5. Dịch bit và xoay vòng
+## 5. Bit Shifts and Rotates
 
-Dịch bit di chuyển các bit sang trái hoặc phải. Bit bị đẩy ra ngoài bị loại; các vị trí trống được điền theo loại phép dịch.
+Bit shifts move bits left or right. Bits shifted out are discarded; vacated positions are filled according to the shift type.
 
 ### 5.1. Logical shift left/right
 
-- **Logical shift left (SLL/SHL):** dịch trái, điền 0 ở các bit thấp.
-- **Logical shift right (SRL/SHR):** dịch phải, điền 0 ở các bit cao.
+- **Logical shift left (SLL/SHL):** shifts left, filling 0s into the low bits.
+- **Logical shift right (SRL/SHR):** shifts right, filling 0s into the high bits.
 
-Ví dụ 8 bit:
+8-bit example:
 
 ```text
 0010 1101 << 2 = 1011 0100
 1010 1101 >> 2 = 0010 1011   (logical right)
 ```
 
-Dịch trái một bit tương đương nhân 2 trong số học không dấu nếu không mất bit cao và không vượt độ rộng. Dịch phải logical trên số không dấu tương đương chia nguyên cho lũy thừa 2, làm tròn xuống.
+A 1-bit left shift is equivalent to multiplying by 2 in unsigned arithmetic if no high bits are lost and the width is not exceeded. A logical right shift on an unsigned number is equivalent to integer division by a power of 2, rounded down.
 
 ### 5.2. Arithmetic shift right
 
-**Arithmetic shift right (SRA/SAR)** giữ bit dấu bằng cách sao chép bit cao nhất vào các vị trí trống. Nó thường dùng để dịch phải số bù hai có dấu:
+**Arithmetic shift right (SRA/SAR)** preserves the sign bit by copying the most significant bit into the vacated positions. It is typically used to right-shift two's complement signed numbers:
 
 ```text
 8-bit -44 = 1101 0100
@@ -354,23 +354,23 @@ Arithmetic shift right 2:
              1111 0101
 ```
 
-Kết quả là -11 theo cách diễn giải bù hai 8 bit trong ví dụ này. Logical shift right trên cùng mẫu bit sẽ điền 0 và cho kết quả khác.
+The result is -11 under 8-bit two's complement interpretation in this example. A logical right shift on the same bit pattern would fill 0s and yield a different result.
 
-### 5.3. Shift không phải lúc nào cũng tương đương nhân/chia
+### 5.3. Shifts are not always equivalent to multiplication/division
 
-Dịch trái có thể làm mất bit cao; khi đó kết quả không còn bằng phép nhân toán học trong miền rộng hơn. Dịch phải số âm có thể có quy tắc khác giữa ngôn ngữ và ISA. Trong C, dịch phải số âm theo chuẩn C17 là implementation-defined; hành vi cụ thể cần xem chuẩn/ngôn ngữ và compiler mục tiêu. Shift count âm hoặc lớn hơn hay bằng độ rộng toán hạng sau integer promotion dẫn tới undefined behavior trong C.
+Left shifting can discard high bits; when that happens, the result no longer equals mathematical multiplication in a wider domain. Right shifting negative numbers can have different rules across languages and ISAs. In C, right shifting a negative number under C17 is implementation-defined; the specific behavior depends on the language standard and target compiler. A negative shift count or one greater than or equal to the width of the integer-promoted operand results in undefined behavior in C.
 
 ### 5.4. Rotate
 
-Một số ISA có phép **rotate**: bit bị đẩy ra ở một đầu được đưa vòng lại đầu kia, thay vì bị loại. Rotate hữu ích trong mật mã, checksum và thao tác bit cấp thấp. Rotate khác shift vì không tạo bit 0 mới; không phải ISA nào cũng có lệnh rotate riêng.
+Some ISAs provide **rotate** operations: bits shifted out at one end wrap around to the other end instead of being discarded. Rotate is useful in cryptography, checksums, and low-level bit manipulation. Rotate differs from shift because it does not introduce new 0 bits; not every ISA has dedicated rotate instructions.
 
-## 6. Lệnh so sánh
+## 6. Comparison Instructions
 
-Lệnh so sánh xác định quan hệ giữa hai toán hạng: bằng, khác, nhỏ hơn, lớn hơn hoặc các quan hệ bao hàm bằng. Kết quả thường được dùng để rẽ nhánh, đặt một thanh ghi boolean hoặc chọn dữ liệu.
+Comparison instructions determine the relationship between two operands: equal, not equal, less than, greater than, or inclusive relations. The result is typically used to branch, set a boolean register, or select data.
 
-### 6.1. Compare như phép trừ không lưu kết quả
+### 6.1. Compare as subtraction without saving the result
 
-Trên x86, `CMP A, B` cập nhật flags như phép tính A - B nhưng không ghi kết quả trừ vào toán hạng. Lệnh nhánh có điều kiện đọc flags đó:
+On x86, `CMP A, B` updates flags as if computing A - B without writing the subtraction result into an operand. Conditional jump instructions read those flags:
 
 ```asm
 cmp eax, ebx
@@ -379,168 +379,168 @@ jl  signed_less
 jb  unsigned_below
 ```
 
-`JE` kiểm tra bằng nhau (ZF = 1). `JL` kiểm tra nhỏ hơn có dấu (dựa trên SF và OF). `JB` kiểm tra nhỏ hơn không dấu (dựa trên CF). Các điều kiện này khác nhau vì cùng một mẫu bit có thể được hiểu theo signed hoặc unsigned.
+`JE` tests equality (ZF = 1). `JL` tests signed less-than (based on SF and OF). `JB` tests unsigned less-than (based on CF). These conditions differ because the same bit pattern can be interpreted as signed or unsigned.
 
-### 6.2. So sánh có dấu và không dấu
+### 6.2. Signed and unsigned comparison
 
-Với 8 bit:
+With 8 bits:
 
 ```text
-1111 1111 = 255 nếu unsigned
-1111 1111 = -1  nếu signed
+1111 1111 = 255 if unsigned
+1111 1111 = -1  if signed
 0000 0001 = 1
 ```
 
-Do đó:
+Therefore:
 
-- Không dấu: 255 > 1.
-- Có dấu: -1 < 1.
+- Unsigned: 255 > 1.
+- Signed: -1 < 1.
 
-Nếu dùng nhầm lệnh nhánh signed thay cho unsigned, chương trình có thể rẽ nhánh sai dù các bit đầu vào không đổi.
+If a signed branch instruction is mistakenly used instead of an unsigned one, the program can branch incorrectly even though the input bits are unchanged.
 
-| Ý nghĩa | x86 ví dụ | Ghi chú |
+| Meaning | x86 Example | Notes |
 | --- | --- | --- |
-| Bằng | `JE` / `JZ` | ZF = 1 |
-| Khác | `JNE` / `JNZ` | ZF = 0 |
-| Nhỏ hơn có dấu | `JL` | SF khác OF |
-| Lớn hơn hoặc bằng có dấu | `JGE` | SF bằng OF |
-| Nhỏ hơn không dấu | `JB` / `JC` | CF = 1 |
-| Lớn hơn hoặc bằng không dấu | `JAE` / `JNC` | CF = 0 |
+| Equal | `JE` / `JZ` | ZF = 1 |
+| Not equal | `JNE` / `JNZ` | ZF = 0 |
+| Signed less than | `JL` | SF differs from OF |
+| Signed greater than or equal | `JGE` | SF equals OF |
+| Unsigned less than | `JB` / `JC` | CF = 1 |
+| Unsigned greater than or equal | `JAE` / `JNC` | CF = 0 |
 
-### 6.3. So sánh trên RISC-V
+### 6.3. Comparison on RISC-V
 
-RISC-V không dựa vào một thanh ghi flags tổng quát cho kết quả so sánh. Lệnh `slt` (set less than) và `sltu` ghi 1 hoặc 0 vào thanh ghi đích:
+RISC-V does not rely on a general flags register for comparison results. The `slt` (set less than) and `sltu` instructions write 1 or 0 into a destination register:
 
 ```asm
-slt  t0, t1, t2     # t0 = 1 nếu t1 < t2 theo signed
-sltu t3, t1, t2     # t3 = 1 nếu t1 < t2 theo unsigned
+slt  t0, t1, t2     # t0 = 1 if t1 < t2 (signed)
+sltu t3, t1, t2     # t3 = 1 if t1 < t2 (unsigned)
 beq  t0, zero, not_less
 bne  t0, zero, is_less
 ```
 
-RISC-V cũng có branch trực tiếp như `beq`, `bne`, `blt`, `bge`, `bltu`, `bgeu`. Các biến thể `blt/bge` so sánh có dấu; `bltu/bgeu` so sánh không dấu.
+RISC-V also has direct branches such as `beq`, `bne`, `blt`, `bge`, `bltu`, `bgeu`. The `blt/bge` variants perform signed comparison; `bltu/bgeu` perform unsigned comparison.
 
-### 6.4. So sánh số thực
+### 6.4. Floating-point comparison
 
-So sánh dấu phẩy động có thêm trường hợp NaN (Not a Number). Theo IEEE 754, các phép so sánh có thứ tự như <, <=, >, >= với NaN thường cho kết quả false; phép != cho true. Một phép so sánh có thể có trạng thái unordered. Vì vậy, không thể áp dụng trực tiếp quy tắc so sánh số nguyên cho số thực.
+Floating-point comparisons include the NaN (Not a Number) case. Under IEEE 754, ordered comparisons like <, <=, >, >= with NaN generally evaluate to false; != evaluates to true. A comparison can have an unordered state. Therefore, integer comparison rules cannot be applied directly to floating-point numbers.
 
-## 7. Chuyển kiểu dữ liệu và chuyển độ rộng
+## 7. Type Conversion and Width Conversion
 
-Một phép chuyển kiểu thay đổi cách diễn giải hoặc biểu diễn giá trị. Ở mức máy, điều này có thể chỉ là đổi cách dùng cùng bit, mở rộng độ rộng, cắt bớt bit hoặc chuyển giữa định dạng số nguyên và dấu phẩy động.
+A type conversion changes how a value is interpreted or represented. At the machine level, this may simply mean reusing the same bits differently, extending the width, truncating bits, or converting between integer and floating-point formats.
 
 ### 7.1. Sign extension
 
-Khi mở rộng số bù hai có dấu, CPU sao chép bit dấu vào các bit mới để giữ nguyên giá trị:
+When widening a signed two's complement number, the CPU copies the sign bit into the new upper bits to preserve the value:
 
 ```text
 8-bit:  1111 0100  = -12
 16-bit: 1111 1111 1111 0100 = -12
 ```
 
-Đây là **sign extension**. Nó thường được dùng khi tải một byte/halfword có dấu vào thanh ghi rộng hơn hoặc khi mở rộng immediate có dấu.
+This is **sign extension**. It is commonly used when loading a signed byte/halfword into a wider register or when widening a signed immediate.
 
 ### 7.2. Zero extension
 
-Với số không dấu, mở rộng bằng cách điền 0 vào các bit cao:
+For unsigned numbers, widening fills 0s into the upper bits:
 
 ```text
 8-bit:  1111 0100 = 244 unsigned
 16-bit: 0000 0000 1111 0100 = 244
 ```
 
-Đây là **zero extension**. Chọn sign extension hay zero extension phụ thuộc kiểu toán hạng nguồn và ngữ nghĩa lệnh.
+This is **zero extension**. Choosing sign extension or zero extension depends on the source operand type and instruction semantics.
 
-### 7.3. Narrowing và truncation
+### 7.3. Narrowing and truncation
 
-Khi chuyển từ kiểu rộng sang kiểu hẹp, các bit cao có thể bị loại:
+When converting from a wider type to a narrower type, upper bits may be discarded:
 
 ```text
 16-bit: 0000 0001 0010 1101 = 301
 8-bit:                 0010 1101 = 45
 ```
 
-Kết quả giữ 8 bit thấp là 45. Việc cắt bit có thể làm thay đổi giá trị đáng kể. Một số ISA cung cấp lệnh lấy byte/halfword hoặc ghi thanh ghi con; một số thao tác được thực hiện bằng lệnh mask.
+The result keeps the low 8 bits, which is 45. Truncating bits can change the value substantially. Some ISAs provide instructions to read a byte/halfword or write a sub-register; some operations are performed using a mask instruction.
 
-### 7.4. Chuyển giữa signed và unsigned
+### 7.4. Converting between signed and unsigned
 
-Chuyển signed sang unsigned cùng độ rộng thường giữ nguyên mẫu bit nhưng thay đổi cách diễn giải. Ví dụ 8 bit `1111 1111` là -1 signed và 255 unsigned.
+Converting signed to unsigned of the same width typically preserves the bit pattern while changing interpretation. For example, 8-bit `1111 1111` is -1 signed and 255 unsigned.
 
-Khi đổi độ rộng, phải xác định quy tắc mở rộng:
+When changing width, extension rules must be specified:
 
-| Nguồn | Đích | Cách thường dùng |
+| Source | Destination | Common Method |
 | --- | --- | --- |
-| Signed 8 bit | Signed 32 bit | Sign extension |
-| Unsigned 8 bit | Unsigned 32 bit | Zero extension |
-| Signed 8 bit | Unsigned 32 bit | Chuyển đổi giá trị theo modulo 2^32 trong C |
-| 32 bit | 8 bit | Narrowing, giữ/cắt theo quy tắc ISA hoặc ngôn ngữ |
+| Signed 8-bit | Signed 32-bit | Sign extension |
+| Unsigned 8-bit | Unsigned 32-bit | Zero extension |
+| Signed 8-bit | Unsigned 32-bit | Value conversion modulo 2^32 in C |
+| 32-bit | 8-bit | Narrowing, keeping/truncating per ISA or language rules |
 
-Đặc biệt trong C, khi chuyển một số nguyên sang kiểu unsigned N bit, giá trị được chuyển theo modulo 2^N. Khi chuyển sang kiểu signed mà giá trị không biểu diễn được, quy tắc phụ thuộc chuẩn C và implementation; không nên mặc định mọi compiler đều wrap giống nhau.
+Specifically in C, when converting an integer to an N-bit unsigned type, the value is converted modulo 2^N. When converting to a signed type whose value is not representable, the rule depends on the C standard and implementation; you should not assume all compilers wrap identically.
 
-### 7.5. Chuyển số nguyên sang số dấu phẩy động
+### 7.5. Converting integer to floating-point
 
-Chuyển integer sang float phải mã hóa giá trị vào định dạng dấu phẩy động (ví dụ IEEE 754 binary32/binary64). Số nguyên lớn có thể không biểu diễn chính xác vì float có số bit significand hữu hạn.
+Converting an integer to a float must encode the value into a floating-point format (such as IEEE 754 binary32/binary64). Large integers may not be represented exactly because floats have a finite number of significand bits.
 
-Ví dụ binary32 có 24 bit độ chính xác significand (tính cả bit ẩn với số chuẩn hóa), nên mọi số nguyên liên tiếp chỉ được biểu diễn chính xác tới 2^24; các số nguyên lớn hơn có thể bị làm tròn.
+For example, binary32 has 24 bits of significand precision (including the implicit bit for normalized numbers), so all consecutive integers can be represented exactly only up to 2^24; larger integers may be rounded.
 
-### 7.6. Chuyển số dấu phẩy động sang số nguyên
+### 7.6. Converting floating-point to integer
 
-Chuyển float sang integer cần xử lý phần lẻ và giá trị ngoài miền đích. Nhiều lệnh chuyển đổi phổ biến cắt phần lẻ về 0, nhưng một số lệnh hoặc môi trường có thể dùng rounding mode khác.
+Converting float to integer requires handling the fractional part and values outside the destination range. Many common conversion instructions truncate the fractional part toward zero, though some instructions or environments may use other rounding modes.
 
-Ví dụ:
+Example:
 
 ```text
 int( 3.9) -> 3
 int(-3.9) -> -3
 ```
 
-Nếu giá trị NaN, vô cực hoặc vượt miền số nguyên đích, kết quả phụ thuộc ngôn ngữ, ISA và quy tắc chuyển đổi; một số lệnh có thể báo invalid exception hoặc tạo kết quả chỉ định. Chương trình nên kiểm tra miền giá trị trước khi chuyển đổi nếu đầu vào không được bảo đảm.
+If the value is NaN, infinity, or exceeds the destination integer range, the result depends on the language, ISA, and conversion rules; some instructions may raise an invalid exception or produce a designated sentinel value. Programs should check value bounds before converting if inputs are not guaranteed.
 
-### 7.7. Ví dụ chuyển kiểu trong RISC-V và x86
+### 7.7. Type conversion examples in RISC-V and x86
 
-Trên RISC-V, các lệnh load có biến thể signed/unsigned:
+On RISC-V, load instructions have signed/unsigned variants:
 
 ```asm
-lb  t0, 0(a0)     # tải byte có dấu, sign-extend
-lbu t1, 0(a0)     # tải byte không dấu, zero-extend
-lh  t2, 0(a0)     # tải halfword có dấu
-lhu t3, 0(a0)     # tải halfword không dấu
+lb  t0, 0(a0)     # load signed byte, sign-extend
+lbu t1, 0(a0)     # load unsigned byte, zero-extend
+lh  t2, 0(a0)     # load signed halfword
+lhu t3, 0(a0)     # load unsigned halfword
 ```
 
-Trên x86, các lệnh như `MOVSX` và `MOVZX` mở rộng có dấu/không dấu; các họ lệnh `CVT...` chuyển giữa integer và floating-point:
+On x86, instructions like `MOVSX` and `MOVZX` perform signed/unsigned extension; instruction families like `CVT...` convert between integer and floating-point:
 
 ```asm
-movsx eax, byte ptr [rdi]   ; sign-extend byte lên 32 bit
-movzx ecx, byte ptr [rdi]   ; zero-extend byte lên 32 bit
-cvtsi2ss xmm0, eax          ; integer signed -> float scalar
+movsx eax, byte ptr [rdi]   ; sign-extend byte to 32 bits
+movzx ecx, byte ptr [rdi]   ; zero-extend byte to 32 bits
+cvtsi2ss xmm0, eax          ; signed integer -> scalar float
 cvttss2si edx, xmm0         ; float -> integer, truncate toward zero
 ```
 
-Cú pháp và các điều kiện hợp lệ phụ thuộc chế độ, kích thước toán hạng và assembler. Tên lệnh là ví dụ cụ thể để liên hệ khái niệm; không phải mọi CPU đều hỗ trợ cùng họ lệnh.
+Syntax and valid conditions depend on mode, operand size, and assembler. The instruction names are concrete examples to connect concepts; not all CPUs support the same instruction families.
 
-## 8. Ngôn ngữ C và các phép toán ở mức máy
+## 8. C Language and Machine-Level Operations
 
-Compiler ánh xạ biểu thức C sang lệnh ISA, nhưng ngữ nghĩa C có thể khác với hành vi phần cứng quan sát được. Cần phân biệt điều ngôn ngữ bảo đảm với cách một CPU cụ thể thường thực hiện.
+A compiler maps C expressions onto ISA instructions, yet C language semantics may differ from observed hardware behavior. You must distinguish what the language guarantees from what a specific CPU typically does.
 
-### 8.1. Integer promotions và usual arithmetic conversions
+### 8.1. Integer promotions and usual arithmetic conversions
 
-Trong C, các kiểu integer hẹp như char và short thường được nâng lên int hoặc unsigned int trước nhiều phép toán. Sau đó, **usual arithmetic conversions** xác định kiểu chung cho hai toán hạng.
+In C, narrow integer types such as char and short are usually promoted to int or unsigned int before many operations. Next, **usual arithmetic conversions** determine a common type for two operands.
 
-Ví dụ:
+Example:
 
 ```c
 unsigned int u = 1;
 int s = -2;
 
 if (s < u) {
-    /* có thể không chạy: s được chuyển sang unsigned */
+    /* may not run: s is converted to unsigned */
 }
 ```
 
-Trong ví dụ này, phép so sánh dùng kiểu unsigned chung theo quy tắc chuyển đổi số nguyên thông thường, nên s chuyển thành một giá trị unsigned lớn. Kết quả có thể khác trực giác nếu chỉ đọc dấu của biến nguồn.
+In this example, the comparison uses the common unsigned type under the usual arithmetic conversion rules, so s is converted to a large unsigned value. The result can be counterintuitive if you only read the signs of the source variables.
 
-### 8.2. Phép toán bit nên dùng kiểu unsigned
+### 8.2. Bitwise operations should use unsigned types
 
-Thao tác bit trên kiểu unsigned giúp tránh nhiều vấn đề liên quan dịch bit có dấu và biểu diễn dấu. Ví dụ:
+Performing bit manipulations on unsigned types avoids many issues related to signed bit shifts and sign representations. Example:
 
 ```c
 #include <stdint.h>
@@ -553,17 +553,17 @@ uint32_t set_bit(uint32_t value, unsigned bit) {
 }
 ```
 
-Hàm kiểm tra bit trước khi dịch, tránh shift count bằng hoặc vượt độ rộng kiểu. Với dữ liệu không tin cậy, cần quyết định rõ hành vi khi chỉ số bit ngoài miền: trả lỗi, giữ nguyên hoặc báo trạng thái riêng.
+The function checks `bit` before shifting, avoiding a shift count equal to or exceeding the type's width. With untrusted data, you must clearly decide the behavior when the bit index is out of range: return an error, keep unchanged, or report a separate status.
 
-### 8.3. So sánh và chuyển kiểu phải có chủ ý
+### 8.3. Comparisons and casts must be intentional
 
-Khi trộn signed và unsigned, cần kiểm tra kiểu sau integer promotion. Khi chuyển float sang integer, cần kiểm tra giá trị hữu hạn và miền đích. Khi cộng số nguyên có dấu, cần bảo đảm kết quả nằm trong miền hoặc dùng kiểu rộng hơn/kiểu unsigned theo đúng mục đích.
+When mixing signed and unsigned, check the type after integer promotion. When converting float to integer, check for finite values and destination range. When adding signed integers, ensure the result stays in range or use a wider type/unsigned type as appropriate.
 
-Compiler có thể tối ưu mạnh dựa trên quy tắc ngôn ngữ. Nếu chương trình dựa vào signed overflow, shift âm hoặc ép kiểu ngoài miền mà chuẩn không định nghĩa, kết quả tối ưu hóa có thể khác điều quan sát được khi chạy bản debug.
+Compilers can optimize aggressively based on language rules. If a program relies on signed overflow, negative shifts, or out-of-range casts left undefined by the standard, optimized results may differ from what is observed in a debug build.
 
-## 9. Ví dụ tổng hợp: kiểm tra cờ và rẽ nhánh
+## 9. Combined Example: Checking Flags and Branching
 
-Giả sử thanh ghi status chứa các bit:
+Suppose a status register contains the bits:
 
 ```text
 bit 0: READY
@@ -571,7 +571,7 @@ bit 1: ERROR
 bit 2: BUSY
 ```
 
-Logic giả lập:
+Pseudocode logic:
 
 ```text
 if (READY is set) and (ERROR is clear):
@@ -580,7 +580,7 @@ else:
     wait_or_report()
 ```
 
-Có thể kiểm tra bằng mask:
+Can be tested using masks:
 
 ```text
 READY_MASK = 0000 0001
@@ -590,76 +590,76 @@ ready = (status AND READY_MASK) != 0
 error = (status AND ERROR_MASK) != 0
 ```
 
-Nếu ISA có lệnh test/compare và branch, compiler có thể sinh các lệnh ANDI/BEQ/BNE hoặc TEST/Jcc tùy kiến trúc. Cần xem assembly thực tế để biết compiler giữ kết quả trung gian trong thanh ghi hay dùng flags.
+If the ISA has test/compare and branch instructions, the compiler may emit ANDI/BEQ/BNE or TEST/Jcc depending on the architecture. You must inspect the actual assembly to know whether the compiler keeps intermediate results in registers or uses flags.
 
-## 10. Hiệu năng và các lưu ý khi đọc assembly
+## 10. Performance and Considerations When Reading Assembly
 
-Lệnh số học, logic và so sánh thường có độ trễ thấp, nhưng hiệu năng phụ thuộc vi kiến trúc:
+Arithmetic, logic, and comparison instructions generally have low latency, but performance depends on microarchitecture:
 
-- Phép cộng số nguyên đơn giản có thể có latency thấp và throughput cao.
-- Nhân/chia có thể có latency khác nhau; chia thường đắt hơn cộng/trừ.
-- Phụ thuộc dữ liệu giữa các lệnh có thể buộc pipeline chờ hoặc dùng forwarding.
-- So sánh kết hợp branch có thể chịu branch misprediction penalty.
-- Lệnh chuyển đổi giữa integer và floating-point có thể đi qua execution unit riêng.
-- Truy cập bộ nhớ để lấy toán hạng có thể tốn thời gian hơn thao tác thanh ghi, đặc biệt khi cache miss.
+- Simple integer addition can have low latency and high throughput.
+- Multiplication/division can have varying latencies; division is usually more expensive than addition/subtraction.
+- Data dependencies between instructions can force the pipeline to stall or use forwarding.
+- Comparisons combined with branches can incur branch misprediction penalties.
+- Conversion instructions between integer and floating-point may go through separate execution units.
+- Accessing memory to fetch operands can take longer than register operations, especially on a cache miss.
 
-Khi đọc assembly, hãy xác định:
+When reading assembly, identify:
 
-1. Độ rộng toán hạng và thanh ghi đích.
-2. Toán hạng được hiểu signed hay unsigned.
-3. Lệnh có cập nhật flags hoặc thanh ghi trạng thái không.
-4. Kết quả giữ toàn bộ hay bị cắt theo độ rộng.
-5. Có sign/zero extension hoặc conversion nào xảy ra không.
-6. Lệnh sau dùng kết quả hoặc flags ra sao.
+1. Operand width and destination register.
+2. Whether operands are interpreted as signed or unsigned.
+3. Whether the instruction updates flags or a status register.
+4. Whether the full result is kept or truncated to the width.
+5. Whether any sign/zero extension or conversion occurs.
+6. How subsequent instructions use the result or flags.
 
-Không nên kết luận một lệnh luôn mất một chu kỳ chỉ từ tên opcode. Cần xem tài liệu CPU mục tiêu và đo trên workload thật nếu mục tiêu là tối ưu hiệu năng.
+You should not conclude that an instruction always takes one cycle from its opcode name alone. Consult the target CPU documentation and measure on real workloads if performance optimization is the goal.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Carry và signed overflow là một.” | Carry liên quan bit nhớ/borrow của phép toán không dấu; overflow phản ánh kết quả có dấu vượt miền biểu diễn. |
-| “Cùng bit pattern thì phép so sánh luôn cho cùng kết quả.” | Signed và unsigned có thể cho thứ tự khác nhau với cùng mẫu bit. |
-| “AND/OR/XOR là phép toán logic chỉ trả true/false.” | Lệnh bitwise áp dụng trên từng bit của toán hạng; kết quả có thể là một word nhiều bit. |
-| “Dịch trái luôn tương đương nhân 2.” | Chỉ tương đương khi không mất bit và không vi phạm miền biểu diễn/ngữ nghĩa kiểu. |
-| “NOT trên byte luôn trả về một byte.” | Độ rộng thực tế của phép toán phụ thuộc kiểu toán hạng và integer promotion; có thể cần mask. |
-| “Ép kiểu hẹp luôn giữ nguyên giá trị.” | Narrowing có thể cắt bit hoặc phụ thuộc quy tắc chuyển kiểu của ngôn ngữ. |
-| “CPU có flags nên mọi ISA đều có flags.” | x86 có EFLAGS/RFLAGS; RISC-V dùng kết quả so sánh trong thanh ghi hoặc branch trực tiếp. |
-| “Mọi ISA đều có cùng lệnh DIV hay MUL.” | Tập lệnh phụ thuộc ISA và extension; ví dụ RISC-V đặt nhân/chia số nguyên trong M extension. |
-| “Phép compare đã bảo đảm điều kiện nghiệp vụ.” | Lệnh compare chỉ tạo kết quả điều kiện ở mức máy; logic chương trình phải xác định ý nghĩa nghiệp vụ. |
+| "Carry and signed overflow are the same thing." | Carry relates to carry/borrow of unsigned arithmetic; overflow reflects a signed result exceeding the representable range. |
+| "With the same bit pattern, comparison always gives the same result." | Signed and unsigned comparisons can give different orderings for the same bit pattern. |
+| "AND/OR/XOR are logical operations returning only true/false." | Bitwise instructions apply to each bit of the operands; the result can be a multi-bit word. |
+| "Left shift is always equivalent to multiplying by 2." | Only equivalent when no bits are lost and no range/type-semantics rules are violated. |
+| "NOT on a byte always returns a byte." | The actual width of the operation depends on operand type and integer promotion; a mask may be needed. |
+| "Narrowing casts always preserve the value." | Narrowing can truncate bits or depend on language conversion rules. |
+| "CPUs have flags, so every ISA has flags." | x86 has EFLAGS/RFLAGS; RISC-V uses comparison results in registers or direct branches. |
+| "Every ISA has the same DIV or MUL instructions." | The instruction set depends on the ISA and extensions; e.g., RISC-V places integer multiply/divide in the M extension. |
+| "A compare instruction already guarantees the business condition." | Compare instructions only produce a machine-level condition result; program logic must define business semantics. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Với số nguyên 8 bit không dấu, 255 + 1 cho kết quả 8 bit và carry như thế nào?
+**Question 1.** For 8-bit unsigned integers, what 8-bit result and carry does 255 + 1 produce?
 
-**Trả lời:** Kết quả 8 bit là 0 và carry out bằng 1.
+**Answer:** The 8-bit result is 0 and carry out equals 1.
 
-**Câu 2.** Với số bù hai 8 bit, 127 + 1 tạo mẫu bit nào và có signed overflow không?
+**Question 2.** For 8-bit two's complement numbers, what bit pattern does 127 + 1 produce, and does signed overflow occur?
 
-**Trả lời:** Mẫu bit là 1000 0000, được diễn giải thành -128; signed overflow xảy ra vì 128 nằm ngoài miền -128..127.
+**Answer:** The bit pattern is 1000 0000, interpreted as -128; signed overflow occurs because 128 is outside -128..127.
 
-**Câu 3.** Muốn bật bit thứ 3 (đếm từ 0) của biến unsigned, dùng phép toán nào?
+**Question 3.** To set bit 3 (0-indexed) of an unsigned variable, which operation do you use?
 
-**Trả lời:** OR với mask `1u << 3`, sau khi bảo đảm chỉ số dịch hợp lệ.
+**Answer:** OR with mask `1u << 3`, after ensuring the shift count is valid.
 
-**Câu 4.** Cùng mẫu 8 bit 1111 1111 được so sánh với 0000 0001 theo unsigned và signed cho kết quả thứ tự nào?
+**Question 4.** Comparing the same 8-bit pattern 1111 1111 against 0000 0001 as unsigned and signed yields what ordering results?
 
-**Trả lời:** Unsigned: 255 lớn hơn 1. Signed bù hai: -1 nhỏ hơn 1.
+**Answer:** Unsigned: 255 is greater than 1. Signed two's complement: -1 is less than 1.
 
-**Câu 5.** Sign extension và zero extension khác nhau ở đâu?
+**Question 5.** How do sign extension and zero extension differ?
 
-**Trả lời:** Sign extension lặp bit dấu vào các bit cao để giữ giá trị có dấu; zero extension điền 0 vào bit cao để giữ giá trị không dấu.
+**Answer:** Sign extension replicates the sign bit into upper bits to preserve a signed value; zero extension fills 0s into upper bits to preserve an unsigned value.
 
-**Câu 6.** Vì sao không nên dựa vào wraparound khi cộng hai số nguyên có dấu trong C?
+**Question 6.** Why should you not rely on wraparound when adding two signed integers in C?
 
-**Trả lời:** Signed overflow là undefined behavior theo chuẩn C; compiler có thể tối ưu với giả định không xảy ra overflow. Muốn modulo rõ ràng, dùng kiểu unsigned phù hợp.
+**Answer:** Signed overflow is undefined behavior under the C standard; the compiler may optimize assuming overflow never occurs. For explicit modulo behavior, use an appropriate unsigned type.
 
-**Câu 7.** Khi chuyển số thực -3,9 sang số nguyên theo quy tắc cắt phần lẻ về 0, kết quả là bao nhiêu?
+**Question 7.** When converting the float -3.9 to an integer by truncating the fractional part toward zero, what is the result?
 
-**Trả lời:** -3. Phần lẻ bị bỏ theo hướng về 0, không phải làm tròn xuống -4.
+**Answer:** -3. The fractional part is dropped toward zero, not rounded down to -4.
 
-## Ghi nhớ
+## Key Takeaways
 
-Lệnh **số học** cộng, trừ, nhân, chia và xử lý carry; lệnh **logic** thao tác từng bit; lệnh **so sánh** xác định quan hệ để tạo kết quả hoặc điều khiển nhánh; lệnh **chuyển kiểu** thay đổi độ rộng hoặc cách biểu diễn giá trị. Mỗi thao tác cần được hiểu cùng độ rộng toán hạng, signedness và quy tắc của ISA.
+**Arithmetic** instructions add, subtract, multiply, divide, and handle carries; **logic** instructions manipulate individual bits; **comparison** instructions determine relationships to produce results or control branches; **type-conversion** instructions change width or value representation. Every operation must be understood alongside operand width, signedness, and ISA rules.
 
-Khi phân tích một biểu thức, hãy lần theo mẫu bit đầu vào, phép toán, flags/kết quả và kiểu đích. Phân biệt carry với signed overflow, signed compare với unsigned compare, sign extension với zero extension và chuyển đổi số nguyên với số thực. Đây là nền tảng để đọc mã máy chính xác và tránh các lỗi số học khó phát hiện trong chương trình hệ thống.
+When analyzing an expression, trace the input bit patterns, operation, flags/result, and destination type. Distinguish carry from signed overflow, signed compare from unsigned compare, sign extension from zero extension, and integer conversions from floating-point conversions. This is the foundation for reading machine code accurately and avoiding subtle arithmetic bugs in systems programs.

@@ -1,76 +1,76 @@
-# Xử lý client ngắt kết nối giữa chừng
+# Handling Client Disconnects Mid-Request
 
-Trong một request HTTP, client có thể đóng kết nối trước khi Tomcat xử lý xong hoặc trước khi nhận đủ response. Người dùng có thể đóng tab, chuyển trang, bấm hủy download, mất mạng hoặc ứng dụng mobile hết timeout. Reverse proxy cũng có thể đóng kết nối upstream khi request vượt timeout hoặc client phía trước đã ngắt.
+During an HTTP request, a client can close the connection before Tomcat finishes processing or before receiving the full response. Users close browser tabs, navigate away, cancel downloads, lose connectivity, or hit mobile timeouts. Reverse proxies can also close upstream connections when a request times out or the downstream client disconnects.
 
-Đây là tình huống bình thường trong hệ thống web có lưu lượng thực tế. Ứng dụng cần nhận biết lỗi I/O phù hợp, dừng công việc không còn cần thiết khi có thể, giải phóng tài nguyên và ghi log đủ để điều tra. Đồng thời, cần hiểu rằng việc client rời đi không tự động hủy transaction database hay dừng mọi tác vụ Java đang chạy.
+This is routine in production web traffic. Applications must recognize I/O errors cleanly, halt unnecessary work when appropriate, release resources, and log enough context to diagnose issues. At the same time, understand that a client disconnecting does not automatically roll back database transactions or stop running Java work.
 
-## 1. Client disconnect là gì?
+## 1. What Is a Client Disconnect?
 
-### 1.1. Kết nối có thể bị đóng ở nhiều thời điểm
+### 1.1. Connections Can Close at Any Stage
 
-Một request có thể bị ngắt trong các giai đoạn khác nhau:
+A request can disconnect at different points:
 
-1. Client đang gửi request line hoặc header.
-2. Client đang upload request body.
-3. Tomcat đã nhận request và servlet đang xử lý nghiệp vụ.
-4. Server đang gửi response header.
-5. Server đang truyền response body.
-6. Response đã gửi xong nhưng client đóng connection.
+1. Client is sending the request line or headers.
+2. Client is uploading the request body.
+3. Tomcat has accepted the request and the servlet is running business logic.
+4. Server is sending response headers.
+5. Server is streaming the response body.
+6. Response finished sending and the client closes the connection.
 
-Mỗi giai đoạn có cách biểu hiện khác nhau. Khi client ngắt trong lúc upload, server có thể không đọc đủ request body. Khi client ngắt trong lúc download, lần ghi tiếp theo của server có thể thất bại. Nếu servlet đang chạy CPU hoặc truy vấn database mà chưa đọc/ghi mạng, ứng dụng có thể chưa biết client đã rời đi.
+Each stage surfaces differently. When a client disconnects mid-upload, the server fails to read the full body. When a client disconnects mid-download, the server's next write fails. If a servlet is busy running CPU logic or waiting on a database query without touching the socket, the application may not realize the client has gone.
 
-### 1.2. Những nguyên nhân phổ biến
+### 1.2. Common Causes
 
-| Nguyên nhân | Ví dụ | Hệ quả có thể thấy ở Tomcat |
+| Cause | Examples | Observable effect on Tomcat |
 |---|---|---|
-| Người dùng chủ động hủy | Đóng tab, bấm Stop, hủy download | Socket đóng hoặc reset |
-| Mạng client thay đổi | Wi-Fi mất, chuyển 4G, laptop sleep | Kết nối bị mất hoặc timeout |
-| Client timeout | HTTP client hết thời gian chờ | Client đóng socket |
-| Ứng dụng client bị dừng | Mobile app bị hệ điều hành đóng | Peer không còn đọc hoặc gửi dữ liệu |
-| Reverse proxy timeout | Nginx hoặc load balancer hết upstream timeout | Proxy đóng kết nối tới Tomcat |
-| Mạng trung gian lỗi | Firewall, NAT hoặc gateway loại bỏ connection | Kết nối bị reset hoặc mất phản hồi |
+| User explicitly cancels | Closing tab, clicking Stop, canceling download | Socket closed or reset |
+| Client network changes | Wi-Fi drop, 4G switch, laptop sleep | Connection lost or timed out |
+| Client timeout | HTTP client read/request timeout expires | Client closes socket |
+| Client app terminated | Mobile app suspended/killed by OS | Peer stops reading or writing |
+| Reverse proxy timeout | Nginx or load balancer upstream timeout expires | Proxy closes connection to Tomcat |
+| Intermediary network drop | Firewall, NAT, or gateway drops idle connection | Connection reset or unresponsive |
 
-Không phải mọi trường hợp đều có nguyên nhân là người dùng. Từ góc nhìn Tomcat, peer trực tiếp có thể là reverse proxy hoặc load balancer, chứ không phải browser cuối cùng.
+Not every disconnect originates directly from an end user. From Tomcat's perspective, the direct peer may be a reverse proxy or load balancer rather than the end browser.
 
-### 1.3. FIN, RST và lỗi ghi socket
+### 1.3. FIN, RST, and Socket Write Errors
 
-Ở tầng TCP, một peer có thể đóng kết nối theo quy trình bình thường hoặc reset kết nối. Tùy thời điểm và trạng thái socket, phía server có thể nhận tín hiệu đóng, nhận reset hoặc chỉ phát hiện lỗi khi thực hiện I/O tiếp theo.
+At the TCP layer, a peer can close a connection gracefully or reset it abruptly. Depending on timing and socket state, the server may see an orderly close, a reset, or detect the failure only on the next I/O call.
 
-Một số thông báo thường gặp trong log Java:
+Common Java log messages:
 
-- Broken pipe: server ghi dữ liệu vào socket mà phía bên kia không còn nhận.
-- Connection reset by peer: socket bị peer reset.
-- Connection aborted: kết nối bị hủy trong quá trình truyền.
-- ClientAbortException: Tomcat nhận diện một lỗi I/O do phía remote abort request.
+- `Broken pipe`: server writes to a socket whose peer is no longer reading.
+- `Connection reset by peer`: socket was reset by the peer.
+- `Connection aborted`: connection terminated during transfer.
+- `ClientAbortException`: Tomcat signals an I/O failure caused by the remote peer aborting the request.
 
-Tên thông báo phụ thuộc hệ điều hành, JVM, connector và lớp trung gian. Không nên dùng chuỗi thông báo như Broken pipe hoặc Connection reset by peer làm tiêu chí duy nhất để phân loại lỗi.
+Exact error strings vary by OS, JVM, connector, and network layer. Never classify errors solely by matching message substrings like `"Broken pipe"` or `"Connection reset by peer"`.
 
-## 2. Tomcat nhận biết client disconnect như thế nào?
+## 2. How Does Tomcat Detect Client Disconnects?
 
-### 2.1. Không có callback disconnect chung trong Servlet API
+### 2.1. No Universal Disconnect Callback in the Servlet API
 
-Jakarta Servlet API không cung cấp một phương thức chung như request.isClientConnected() hoặc một listener onDisconnect được gọi cho mọi request khi client đóng socket.
+The Jakarta Servlet API has no universal `request.isClientConnected()` method or general `onDisconnect` listener fired on every request when a client closes its socket.
 
-Ứng dụng thường nhận biết disconnect thông qua hoạt động I/O:
+Applications normally detect disconnects through I/O operations:
 
-- Đọc request body và gặp IOException.
-- Ghi response body hoặc flush và gặp IOException.
-- Xử lý bất đồng bộ và nhận thông báo lỗi qua AsyncListener.
-- Nhận lỗi từ một thư viện HTTP, streaming hoặc upload đang sử dụng.
+- Reading the request body and encountering an `IOException`.
+- Writing or flushing the response body and encountering an `IOException`.
+- Asynchronous processing receiving an error event via `AsyncListener`.
+- Errors surfaced by an HTTP, streaming, or upload library.
 
-Việc kiểm tra kết nối chỉ có thể phản ánh trạng thái tại thời điểm kiểm tra và không bảo đảm lần ghi tiếp theo sẽ thành công. Vì vậy, không nên xây dựng logic nghiệp vụ dựa trên một phép kiểm tra kết nối giả định.
+Any connection check reflects only state at that instant and cannot guarantee the next write will succeed. Do not build business logic around hypothetical pre-write connection checks.
 
-### 2.2. ClientAbortException của Tomcat
+### 2.2. Tomcat's ClientAbortException
 
-Tomcat cung cấp class:
+Tomcat provides:
 
 ~~~java
 org.apache.catalina.connector.ClientAbortException
 ~~~
 
-Class này kế thừa IOException và dùng để nhận diện lỗi do request bị remote client hủy.
+This class extends `IOException` and identifies errors caused by the remote client aborting a request.
 
-Ví dụ xử lý:
+Handling example:
 
 ~~~java
 import org.apache.catalina.connector.ClientAbortException;
@@ -81,7 +81,7 @@ try {
     output.flush();
 } catch (IOException ex) {
     if (ex instanceof ClientAbortException) {
-        // Phía remote đã hủy request.
+        // Remote peer aborted the request.
         return;
     }
 
@@ -89,44 +89,44 @@ try {
 }
 ~~~
 
-ClientAbortException là API riêng của Tomcat, không thuộc Jakarta Servlet API. Ứng dụng cần cân nhắc dependency này nếu muốn nhận diện chính xác exception của Tomcat.
+`ClientAbortException` is a Tomcat-specific API, not part of the Jakarta Servlet API. Weigh that container dependency before referencing it directly in application code.
 
-Trong một số đường xử lý, lỗi có thể được bọc trong exception khác. Nếu cần phân loại theo class, hãy kiểm tra cause chain một cách thận trọng. Không nên phân loại chỉ bằng cách tìm từ khóa trong getMessage(), vì nội dung thông báo có thể thay đổi theo hệ điều hành và phiên bản.
+In some call stacks, the exception may be wrapped inside another exception. If inspecting exception types, traverse the cause chain carefully. Avoid classifying solely by substring checks on `getMessage()`, since message text varies across operating systems and versions.
 
-### 2.3. IOException không phải lúc nào cũng là client disconnect
+### 2.3. Not Every IOException Is a Client Disconnect
 
-IOException có thể xuất phát từ nhiều nguyên nhân:
+An `IOException` can come from many sources:
 
-- Client đóng kết nối.
-- Reverse proxy đóng kết nối.
-- Lỗi mạng hoặc socket.
-- File nguồn không đọc được.
-- Disk đầy hoặc lỗi filesystem.
-- Lỗi ghi vào storage.
-- Lỗi trong một stream hoặc thư viện trung gian.
+- Client closed the connection.
+- Reverse proxy closed the connection.
+- Network or socket error.
+- Unreadable source file.
+- Full disk or filesystem error.
+- Failure writing to storage.
+- Error inside a wrapper stream or helper library.
 
-Chỉ xem lỗi là client abort khi có đủ bằng chứng từ exception, stack trace hoặc trạng thái kết nối. Với IOException chưa xác định nguyên nhân, hãy giữ lại thông tin lỗi và xử lý theo chính sách lỗi I/O của ứng dụng.
+Treat an error as a client abort only when supported by the exception type, stack trace, or connection context. For unclassified `IOException`s, preserve error details and follow your application's I/O error policy.
 
-### 2.4. Lỗi có thể xuất hiện muộn
+### 2.4. Errors May Surface Late
 
-Khi servlet gọi write(), dữ liệu có thể mới được đưa vào buffer của servlet container, TLS layer hoặc hệ điều hành. Lỗi có thể chỉ xuất hiện ở lần ghi tiếp theo hoặc khi flush dữ liệu ra socket.
+When a servlet calls `write()`, bytes may only enter buffers inside the Servlet container, TLS layer, or OS kernel. A write error might surface only on a subsequent write or flush to the socket.
 
-Do đó:
+Therefore:
 
-- Việc write() trả về thành công không chứng minh client đã nhận đủ byte.
-- Một response nhỏ có thể được buffer và hoàn tất trước khi server nhận ra client đã đóng.
-- Một response lớn hoặc streaming thường dễ bộc lộ lỗi hơn khi buffer mạng đầy.
-- Server không thể bảo đảm biết chính xác byte cuối cùng mà client đã nhận.
+- `write()` returning normally does not prove the client received all bytes.
+- A small response may fit in buffers and finish before the server notices the client disconnected.
+- Large or streaming responses surface disconnects more readily once network buffers fill.
+- The server cannot know with certainty the exact last byte received by the client.
 
-Nếu cần xác nhận client đã xử lý một dữ liệu nghiệp vụ, hãy dùng acknowledgement ở tầng ứng dụng, chẳng hạn client gửi một request xác nhận riêng. HTTP response đã được ghi không đồng nghĩa client đã lưu hoặc xử lý thành công nội dung.
+When business logic requires proof that a client processed a payload, use application-level acknowledgements such as a confirmation callback or request. Writing an HTTP response does not prove the client saved or acted on it.
 
-## 3. Client ngắt kết nối khi upload request body
+## 3. Client Disconnects While Uploading a Request Body
 
-### 3.1. Đọc request body có thể thất bại
+### 3.1. Reading the Request Body Can Fail
 
-Khi servlet đọc dữ liệu từ HttpServletRequest.getInputStream(), client có thể đóng kết nối trước khi gửi hết body.
+When a servlet reads from `HttpServletRequest.getInputStream()`, the client may close the connection before finishing the upload.
 
-Ví dụ upload file:
+File upload example:
 
 ~~~java
 protected void doPost(
@@ -165,46 +165,46 @@ protected void doPost(
 }
 ~~~
 
-Ví dụ minh họa việc đóng stream trước khi xử lý file hoàn chỉnh và dọn file tạm nếu bất kỳ bước nào thất bại. LOGGER và processCompletedUpload() thuộc ứng dụng. Trong ứng dụng thực tế, cần phân biệt file upload hoàn chỉnh với file tạm, kiểm tra kích thước và nội dung, đồng thời chỉ chuyển file sang vùng lưu trữ chính thức sau khi upload hoàn tất. Nếu thao tác xóa file tạm cũng thất bại, cần ghi nhận để job dọn file mồ côi có thể xử lý sau.
+This example demonstrates closing streams before processing the completed file and removing the temporary file if any step fails. `LOGGER` and `processCompletedUpload()` belong to the application. In real systems, separate complete files from temp files, validate size and contents, and promote files to permanent storage only after upload finishes. If temp cleanup fails, log it so an orphan-file cleanup job can handle it later.
 
-Nếu request bị ngắt giữa chừng, ứng dụng có thể nhận EOF sớm trong một số tình huống hoặc nhận IOException. Không nên mặc định rằng mọi disconnect đều được biểu diễn bằng cùng một exception.
+If interrupted mid-upload, the application may see premature EOF in some scenarios or `IOException`. Do not assume every disconnect produces the same exception.
 
-### 3.2. Dọn file upload chưa hoàn chỉnh
+### 3.2. Cleaning Up Incomplete Uploads
 
-Với upload lớn, ứng dụng thường ghi dữ liệu vào file tạm hoặc object storage. Khi upload bị hủy:
+Large uploads often stream to temp files or object storage. When an upload aborts:
 
-- Đóng stream và file handle do ứng dụng mở.
-- Xóa file tạm chưa hoàn chỉnh.
-- Hủy multipart upload ở object storage nếu dịch vụ hỗ trợ.
-- Giải phóng quota hoặc reservation đã cấp.
-- Ghi nhận trạng thái upload bị hủy nếu nghiệp vụ cần theo dõi.
+- Close open application streams and file handles.
+- Delete incomplete temporary files.
+- Abort multipart uploads in object storage if supported.
+- Release any allocated quotas or reservations.
+- Record the canceled upload state if required by business tracking.
 
-Không xóa file chỉ dựa trên tên do client gửi. Hãy dùng tên tạm do server sinh ra và kiểm tra đường dẫn nằm trong vùng lưu trữ được phép.
+Never delete files using raw client-supplied names. Use server-generated temp names and verify paths stay inside allowed directories.
 
-Nếu upload được xử lý bởi request.getParts(), parser multipart hoặc framework, lỗi có thể xuất hiện khi parser đọc body hoặc khi ứng dụng lấy Part. Cần xử lý cả lỗi parsing, giới hạn kích thước và lỗi I/O, đồng thời cleanup dữ liệu tạm theo API của thư viện đang dùng.
+When uploads go through `request.getParts()`, a multipart parser, or a framework, errors can arise while the parser reads the body or when the application accesses a `Part`. Handle parse errors, size-limit errors, and I/O errors while cleaning up temp resources per your library's API.
 
-### 3.3. Tomcat xử lý phần request body còn lại như thế nào?
+### 3.3. How Does Tomcat Handle Remaining Request Body Bytes?
 
-Có trường hợp Tomcat quyết định bỏ qua request body, chẳng hạn request vượt giới hạn kích thước hoặc ứng dụng trả về status 413. Nếu client vẫn tiếp tục gửi body, Tomcat có thể đọc bỏ phần dữ liệu còn lại để client có cơ hội nhận response lỗi và để connection có thể được xử lý theo đúng trạng thái giao thức.
+Sometimes Tomcat decides to ignore a request body—for instance, when a request exceeds size limits or the application returns 413. If the client keeps sending body bytes, Tomcat can read and discard remaining data so the client can receive the error response and the connection remains in a valid protocol state.
 
-Hai thuộc tính liên quan:
+Two related attributes:
 
-| Thuộc tính | Phạm vi | Ý nghĩa |
+| Attribute | Scope | Meaning |
 |---|---|---|
-| maxSwallowSize | HTTP Connector | Giới hạn số byte request body (không tính transfer-encoding overhead) Tomcat đọc bỏ khi upload bị hủy và body vẫn tiếp tục được gửi |
-| swallowAbortedUploads | Context | Quyết định Tomcat có tiếp tục đọc phần body còn lại trong một số trường hợp upload bị hủy do giới hạn hay không |
+| `maxSwallowSize` | HTTP Connector | Max request body bytes (excluding transfer-encoding overhead) Tomcat swallows when an upload is aborted yet data keeps arriving |
+| `swallowAbortedUploads` | Context | Controls whether Tomcat keeps reading remaining body bytes in certain limit-triggered upload aborts |
 
-Theo cấu hình Tomcat 11:
+In Tomcat 11 configuration:
 
-- maxSwallowSize mặc định là 2 MiB.
-- Giá trị nhỏ hơn 0 có nghĩa là không áp dụng giới hạn kích thước swallow.
-- swallowAbortedUploads mặc định là true.
-- Đặt swallowAbortedUploads=false khiến Tomcat không đọc thêm body trong các trường hợp được mô tả và thay vào đó đóng kết nối.
-- Khi xử lý lỗi 5xx, phần request data chưa đọc sẽ bị bỏ qua và connection được đóng sau khi response lỗi được ghi.
+- `maxSwallowSize` defaults to 2 MiB.
+- Values below `0` disable the swallow byte limit.
+- `swallowAbortedUploads` defaults to `true`.
+- Setting `swallowAbortedUploads="false"` makes Tomcat stop reading further body bytes in those scenarios and close the connection instead.
+- For 5xx error responses, unread request data is skipped and the connection closes after writing the error response.
 
-swallowAbortedUploads được dùng trong các trường hợp như Tomcat tự parse request body để tạo parameter nhưng vượt maxPostSize, multipart upload chạm giới hạn kích thước, hoặc servlet đặt response status 413. Khi đặt false, Tomcat giải phóng request processing thread sớm hơn nhưng client có thể không đọc được response nếu nó chưa gửi xong request body.
+`swallowAbortedUploads` applies when Tomcat auto-parses request bodies for parameters exceeding `maxPostSize`, multipart uploads exceed size limits, or a servlet sets status 413. Setting it to `false` frees the request-processing thread sooner, though the client may fail to read the response if it is still uploading the body.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~xml
 <Connector
@@ -213,23 +213,23 @@ Ví dụ cấu hình:
     maxSwallowSize="2097152" />
 ~~~
 
-Cấu hình Context có thể đặt trong context descriptor phù hợp:
+Context settings can go in the appropriate context descriptor:
 
 ~~~xml
 <Context swallowAbortedUploads="true" />
 ~~~
 
-Cần hiểu đúng mục đích: swallowAbortedUploads và maxSwallowSize điều khiển cách Tomcat xử lý phần request body còn lại khi container đã quyết định không dùng body nữa. Chúng không phải cơ chế phát hiện một browser đã mất mạng, và cũng không làm cho một upload thực sự bị ngắt có thể tiếp tục từ byte đã gửi.
+Keep their true purpose clear: `swallowAbortedUploads` and `maxSwallowSize` control how Tomcat drains leftover request bodies once it has decided not to process the body. They do not detect whether a browser lost network connectivity, nor do they enable resuming an interrupted upload from the last byte sent.
 
-Không đặt maxSwallowSize=-1 một cách tùy tiện trên endpoint công khai. Nếu Tomcat phải đọc bỏ một lượng body không giới hạn từ client chậm hoặc không đáng tin cậy, request processing thread và tài nguyên kết nối có thể bị giữ lâu hơn.
+Never set `maxSwallowSize="-1"` lightly on public endpoints. Letting untrusted or slow clients force Tomcat to swallow unbounded payloads ties up request threads and connection resources.
 
-## 4. Client ngắt kết nối khi server gửi response
+## 4. Client Disconnects While Server Sends the Response
 
-### 4.1. Lỗi thường xuất hiện lúc write hoặc flush
+### 4.1. Errors Usually Surface During write or flush
 
-Đây là tình huống phổ biến với endpoint trả file lớn, video, export CSV hoặc dữ liệu streaming.
+This is common on endpoints serving large files, videos, CSV exports, or streams.
 
-Ví dụ:
+Example:
 
 ~~~java
 protected void doGet(
@@ -258,13 +258,13 @@ protected void doGet(
 }
 ~~~
 
-Nếu client đóng kết nối trong lúc tải, output.write() hoặc output.flush() có thể ném IOException. Lỗi có thể xảy ra ngay lập tức hoặc sau một khoảng thời gian do buffer.
+If the client disconnects during download, `output.write()` or `output.flush()` can throw `IOException`. The failure may surface immediately or after buffering fills.
 
-Trong ví dụ, InputStream của file là tài nguyên ứng dụng mở nên được đóng bằng try-with-resources. ServletOutputStream được lấy từ response và thuộc vòng đời xử lý response của container; không nên đóng tài nguyên response một cách tùy tiện trước khi container hoàn tất xử lý.
+Here the file's `InputStream` is opened by the application and closed via try-with-resources. `ServletOutputStream` comes from the response and belongs to the container's response lifecycle; avoid closing container response streams prematurely before container finalization.
 
-### 4.2. Không gửi error response sau khi socket đã hỏng
+### 4.2. Do Not Send an Error Response After the Socket Breaks
 
-Một lỗi phổ biến là bắt IOException rồi cố gửi thêm response:
+A common mistake is catching `IOException` and trying to send an error response:
 
 ~~~java
 try {
@@ -274,31 +274,31 @@ try {
 }
 ~~~
 
-Cách này không đáng tin cậy vì:
+This fails reliably because:
 
-- Connection có thể đã bị đóng.
-- Response có thể đã được commit.
-- Header hoặc một phần body có thể đã được gửi.
-- sendError() có thể tiếp tục ném IOException.
-- Client đã rời đi nên không thể nhận được response thay thế.
+- The connection may already be closed.
+- The response may already be committed.
+- Headers or partial body bytes may already have been sent.
+- `sendError()` itself can throw another `IOException`.
+- The client has already disconnected and cannot receive a replacement response.
 
-Nếu response đã commit hoặc connection không còn hoạt động, không thể thay đổi response thành một status khác có ý nghĩa cho client. Hãy dừng việc ghi, cleanup tài nguyên ứng dụng và ghi log phù hợp.
+Once committed or once the socket is dead, you cannot meaningfully replace the response status for the client. Stop writing, clean up application resources, and log appropriately.
 
-### 4.3. Phân biệt client abort và lỗi nguồn dữ liệu
+### 4.3. Separating Client Aborts from Data Source Failures
 
-Giả sử servlet đọc file trên disk rồi gửi ra client:
+Suppose a servlet reads a file from disk and streams it to the client:
 
-- IOException từ Files.newInputStream() có thể là lỗi đọc file.
-- IOException từ response output stream có thể là client/proxy disconnect hoặc lỗi socket.
-- Nếu cả hai cùng xuất hiện trong quá trình xử lý, cần giữ exception gốc và exception cleanup theo đúng thứ tự.
+- An `IOException` from `Files.newInputStream()` indicates a file-read error.
+- An `IOException` from the response output stream points to a client/proxy disconnect or socket failure.
+- If both occur during processing/cleanup, preserve the primary exception and cleanup exception properly.
 
-Không bỏ qua mọi IOException trong một khối try lớn. Tách ranh giới đọc nguồn và ghi response giúp log chỉ ra lỗi xảy ra ở đâu.
+Do not lump all `IOException`s into one broad `try` block. Separating source reads from response writes makes logs clearly show which side failed.
 
-## 5. Xử lý ClientAbortException mà không làm nhiễu log
+## 5. Handling ClientAbortException Without Noisy Logs
 
-### 5.1. Phân loại lỗi tại ranh giới I/O
+### 5.1. Classifying Errors at the I/O Boundary
 
-Nếu ứng dụng phụ thuộc trực tiếp vào Tomcat, có thể phân loại ClientAbortException:
+If the application depends directly on Tomcat, you can catch `ClientAbortException` explicitly:
 
 ~~~java
 try {
@@ -314,56 +314,56 @@ try {
 }
 ~~~
 
-ClientAbortException kế thừa IOException nên có thể được bắt bằng catch IOException. Bắt class riêng trước catch tổng quát giúp tách một trường hợp hủy kết nối thường gặp khỏi lỗi I/O chưa xác định.
+Because `ClientAbortException` extends `IOException`, catching the subclass before the general `IOException` separates routine remote aborts from unknown I/O failures.
 
-Nếu ứng dụng cần chạy trên nhiều servlet container, tránh phụ thuộc class Tomcat trong tầng nghiệp vụ. Có thể để một adapter ở tầng web/container nhận diện lỗi đặc thù rồi chuyển thành một loại kết quả nội bộ như CLIENT_DISCONNECTED.
+If portability across Servlet containers is important, avoid coupling business code to Tomcat classes. A web/container-layer adapter can recognize container-specific disconnect exceptions and map them to an internal outcome such as `CLIENT_DISCONNECTED`.
 
-### 5.2. Không log stack trace ở mức ERROR cho mọi lần hủy
+### 5.2. Avoid Logging ERROR Stack Traces for Routine Aborts
 
-Người dùng đóng tab hoặc hủy download là hành vi bình thường. Nếu mỗi lần như vậy tạo một stack trace ERROR, log production sẽ bị nhiễu và làm khó phát hiện lỗi thật.
+Users closing tabs or canceling downloads are normal events. Emitting an `ERROR` stack trace for every abort floods production logs and buries real outages.
 
-Gợi ý phân loại:
+Suggested log levels:
 
-| Trường hợp | Mức log gợi ý |
+| Scenario | Suggested log level |
 |---|---|
-| ClientAbortException đã xác nhận trong download | DEBUG hoặc FINE |
-| IOException chưa rõ nguyên nhân | WARN hoặc ERROR tùy tác động |
-| Lỗi đọc file/storage | ERROR |
-| Lỗi cleanup file tạm | WARN hoặc ERROR |
-| Client disconnect vượt ngưỡng bất thường | Metric, cảnh báo hoặc log tổng hợp |
+| Confirmed `ClientAbortException` during download | `DEBUG` or `FINE` |
+| Unclassified `IOException` | `WARN` or `ERROR` depending on impact |
+| File/storage read error | `ERROR` |
+| Temp file cleanup failure | `WARN` or `ERROR` |
+| Unusual spike in client disconnects | Metrics, alerts, or aggregated summaries |
 
-Không ghi token, cookie, nội dung file, request body nhạy cảm hoặc thông tin xác thực vào log để chẩn đoán disconnect.
+Never log tokens, cookies, file contents, sensitive request bodies, or credentials when diagnosing disconnects.
 
-### 5.3. Ghi log có ngữ cảnh
+### 5.3. Contextual Logging
 
-Thông tin hữu ích gồm:
+Useful context includes:
 
-- HTTP method và route template.
-- Request ID hoặc trace ID.
-- Tên tác vụ như report-download hoặc upload-document.
-- Số byte đã đọc hoặc ghi thành công tại thời điểm phát hiện lỗi.
-- Thời gian xử lý trước khi lỗi xuất hiện.
-- Loại exception và nguyên nhân gốc.
-- Peer trực tiếp của Tomcat và thông tin proxy đã được xác thực/cấu hình.
+- HTTP method and route template.
+- Request ID or trace ID.
+- Operation name such as `report-download` or `upload-document`.
+- Bytes read or written successfully when the failure occurred.
+- Elapsed duration before failure.
+- Exception class and root cause.
+- Tomcat's direct peer and validated proxy metadata if configured.
 
-Remote address mà Tomcat nhìn thấy có thể là IP của reverse proxy. Chỉ dùng forwarded header cho mục đích quan sát khi proxy tin cậy đã được cấu hình để xử lý header đó; không tin giá trị do client tùy ý gửi.
+The remote address observed by Tomcat may be a reverse proxy IP. Use forwarded headers for observability only when trusted proxies are explicitly configured; never trust raw client-supplied values.
 
-## 6. Client disconnect trong Servlet asynchronous processing
+## 6. Client Disconnects in Servlet Asynchronous Processing
 
-### 6.1. AsyncListener không phải listener disconnect chuyên biệt
+### 6.1. AsyncListener Is Not a Dedicated Disconnect Listener
 
-Khi servlet gọi request.startAsync(), ứng dụng có thể đăng ký AsyncListener để nhận callback:
+When a servlet calls `request.startAsync()`, it can register an `AsyncListener` for lifecycle callbacks:
 
-- onComplete(): asynchronous operation hoàn tất.
-- onTimeout(): asynchronous operation hết thời gian chờ.
-- onError(): asynchronous operation gặp lỗi.
-- onStartAsync(): bắt đầu một asynchronous cycle mới.
+- `onComplete()`: async operation completed.
+- `onTimeout()`: async operation timed out.
+- `onError()`: async operation encountered an error.
+- `onStartAsync()`: a new async cycle started.
 
-AsyncListener là cơ chế chuẩn để quan sát vòng đời xử lý async. onError có thể cung cấp Throwable qua AsyncEvent.getThrowable(), nhưng callback này không phải một tín hiệu chỉ dành riêng cho client disconnect. Lỗi có thể do I/O hoặc nguyên nhân khác.
+`AsyncListener` is the standard lifecycle observer. `onError` exposes a `Throwable` via `AsyncEvent.getThrowable()`, though it is not exclusively a client-disconnect signal—errors may arise from I/O or other causes.
 
-onTimeout cũng không chứng minh client đã ngắt kết nối. Nó chỉ cho biết async operation vượt timeout được cấu hình.
+Similarly, `onTimeout` does not prove the client disconnected; it only reports that the configured async timeout elapsed.
 
-### 6.2. Ví dụ đăng ký AsyncListener
+### 6.2. Example: Registering an AsyncListener
 
 ~~~java
 AsyncContext async = request.startAsync();
@@ -402,15 +402,15 @@ async.addListener(new AsyncListener() {
 });
 ~~~
 
-Đây là ví dụ minh họa. releaseRequestRegistration() và cancelApplicationTask() thuộc ứng dụng. Callback timeout/error chỉ gửi yêu cầu hủy; tài nguyên mà task đang sử dụng phải được giải phóng trong finally của chính task sau khi nó kết thúc. Không đóng các tài nguyên đó đồng thời trong listener khi task có thể vẫn đang chạy. Các thao tác cleanup cần idempotent vì có thể được kích hoạt từ nhiều đường kết thúc khác nhau.
+This example is illustrative. `releaseRequestRegistration()` and `cancelApplicationTask()` are application-specific. Timeout/error callbacks should only signal cancellation; resources held by the background task must be released in the task's own `finally` block once it finishes. Never close resources inside a listener concurrently while the task may still be using them. Make cleanup idempotent since multiple termination paths may fire.
 
-Khi một asynchronous cycle mới bắt đầu, listener cần được đăng ký lại cho cycle mới nếu muốn tiếp tục nhận các callback. Ví dụ trên thực hiện điều đó trong onStartAsync().
+When a new async cycle starts, re-register listeners for the new cycle if you need ongoing callbacks, as shown in `onStartAsync()`.
 
-### 6.3. Hủy tác vụ ứng dụng khi request không còn cần thiết
+### 6.3. Canceling Application Tasks When the Request Is No Longer Needed
 
-Để gắn yêu cầu hủy với Future của tác vụ, có thể đăng ký listener trên AsyncContext:
+To tie cancellation to a task `Future`, bind the `AsyncContext` listener to that `Future`:
 
-Giả sử async là AsyncContext đã được tạo. Có thể giữ Future của tác vụ và yêu cầu hủy khi chu kỳ async gặp timeout hoặc lỗi:
+Suppose `async` is an active `AsyncContext`. You can retain the task's `Future` and request cancellation on async timeout or error:
 
 ~~~java
 Future<?> task = executor.submit(this::generateResponseData);
@@ -438,22 +438,22 @@ async.addListener(new AsyncListener() {
 });
 ~~~
 
-Ví dụ cho thấy cách nối vòng đời AsyncContext với Future của tác vụ. Nếu client disconnect được container nhận diện như một lỗi async, onError có thể yêu cầu task dừng. Timeout cũng có thể hủy task nhưng không chứng minh client đã rời đi. releaseRequestRegistration() chỉ dọn đăng ký hoặc trạng thái request không còn được task sử dụng; tài nguyên riêng của task vẫn cần được đóng trong finally của task.
+This connects the `AsyncContext` lifecycle to the task `Future`. If the container surfaces a client disconnect as an async error, `onError` requests cancellation. Timeout also triggers cancellation, though it does not prove client departure. `releaseRequestRegistration()` cleans up request-scoped registrations no longer used by the task, while task-owned resources remain managed in the task's `finally` block.
 
-Không phải mọi client disconnect đều tự động gọi Future.cancel(). Ứng dụng phải nối sự kiện lỗi/timeout mà nó quan sát được với cơ chế hủy task của chính mình.
+Not every client disconnect triggers `Future.cancel()` automatically; applications must wire observed error/timeout events into their own cancellation mechanisms.
 
-Nếu task đang chạy CPU-bound hoặc gọi API không hỗ trợ interrupt, cancel(true) có thể không dừng nó ngay. Task cần kiểm tra interrupt, sử dụng timeout I/O và cleanup trong finally.
+If a task is CPU-bound or blocked on non-interruptible I/O, `cancel(true)` may not stop it immediately. Tasks should honor interrupts, apply I/O timeouts, and clean up in `finally`.
 
-## 7. Non-blocking I/O và WriteListener
+## 7. Non-Blocking I/O and WriteListener
 
-Servlet API hỗ trợ non-blocking output qua ServletOutputStream.setWriteListener(). Cách này cho phép container thông báo khi output stream có thể ghi mà không block request thread.
+The Servlet API supports non-blocking output via `ServletOutputStream.setWriteListener()`, letting the container notify the application when the stream can accept writes without blocking a thread.
 
-Một WriteListener có hai callback chính:
+`WriteListener` has two callbacks:
 
-- onWritePossible(): stream có thể ghi thêm dữ liệu.
-- onError(Throwable): quá trình ghi bất đồng bộ gặp lỗi.
+- `onWritePossible()`: the stream is ready for additional writes.
+- `onError(Throwable)`: asynchronous output failed.
 
-Ví dụ khung xử lý:
+Skeleton example:
 
 ~~~java
 AsyncContext async = request.startAsync();
@@ -483,55 +483,55 @@ output.setWriteListener(new WriteListener() {
 });
 ~~~
 
-Ví dụ giả định servlet đã được cấu hình asyncSupported=true. nextChunk() trả về null khi hết dữ liệu; các hàm nextChunk() và closeApplicationInput() là logic của ứng dụng. nextChunk() cần lấy dữ liệu từ buffer hoặc nguồn không blocking, không thực hiện đọc file/mạng/database có thể chờ lâu ngay trong callback. Cần bảo đảm trạng thái đọc dữ liệu an toàn khi callback được gọi nhiều lần, gọi complete() đúng một lần và cleanup không thực hiện trùng.
+This assumes the servlet has `asyncSupported=true`. `nextChunk()` returns `null` at EOF; `nextChunk()` and `closeApplicationInput()` represent application logic. `nextChunk()` must pull from non-blocking buffers or sources rather than performing blocking file/network/database reads inside the callback. Ensure read state is safe across multiple callbacks, `complete()` runs once, and cleanup is idempotent.
 
-Trong non-blocking I/O, không được gọi write() khi isReady() trả false. Không thực hiện thao tác block dài trong onWritePossible() hoặc onError(), vì callback được gọi trong cơ chế I/O của container.
+In non-blocking I/O, never call `write()` when `isReady()` returns `false`, and never perform long blocking work inside `onWritePossible()` or `onError()`, as callbacks execute on container I/O threads.
 
-onError() có thể phản ánh client disconnect nhưng cũng có thể là lỗi ghi khác. Hãy kiểm tra Throwable và ngữ cảnh trước khi phân loại.
+`onError()` may reflect a client disconnect or another write failure; inspect the `Throwable` and context before classifying.
 
-## 8. Client disconnect không tự động rollback nghiệp vụ
+## 8. Client Disconnects Do Not Automatically Roll Back Business Work
 
-### 8.1. Request đã ghi database có thể vẫn commit
+### 8.1. Database Writes May Still Commit
 
-Giả sử client gửi POST tạo đơn hàng. Server đã:
+Suppose a client sends a `POST` to place an order. The server:
 
-1. Nhận request.
-2. Kiểm tra dữ liệu.
-3. Ghi đơn hàng vào database.
-4. Commit transaction.
-5. Bắt đầu gửi response.
+1. Receives the request.
+2. Validates the payload.
+3. Writes the order to the database.
+4. Commits the transaction.
+5. Begins sending the response.
 
-Nếu client đóng kết nối ở bước 5, đơn hàng vẫn có thể đã được tạo thành công. Việc browser không nhận được response không chứng minh transaction thất bại.
+If the client disconnects at step 5, the order has still been created. The browser failing to receive the response does not mean the transaction rolled back.
 
-Đây là nguyên nhân phổ biến khiến người dùng bấm gửi lại và tạo giao dịch trùng.
+This is a frequent cause of duplicate submissions when users retry after seeing network errors.
 
-### 8.2. Dùng idempotency key cho thao tác có side effect
+### 8.2. Use Idempotency Keys for Operations with Side Effects
 
-Với các thao tác tạo đơn hàng, thanh toán hoặc tạo tài nguyên, hãy cân nhắc idempotency key:
+For order creation, payments, or resource creation, consider idempotency keys:
 
-- Client gửi một mã duy nhất cho thao tác.
-- Server lưu mã cùng kết quả nghiệp vụ.
-- Nếu client gửi lại cùng mã, server trả kết quả đã có thay vì tạo thao tác mới.
-- Mã cần được kiểm tra trong cùng transaction hoặc cơ chế lưu trữ đảm bảo tính nhất quán.
+- Client sends a unique key per logical operation.
+- Server persists the key alongside the operation's outcome.
+- If the client retries with the same key, the server returns the stored result instead of creating a duplicate operation.
+- Check and store the key inside the same transaction or a consistent store.
 
-Không dùng việc client còn kết nối hay không làm điều kiện quyết định commit/rollback. Quyết định transaction phải dựa trên quy tắc nghiệp vụ và trạng thái thực tế.
+Never decide commit or rollback based on whether the client socket is still open. Transaction outcomes must follow business rules and durable state.
 
-### 8.3. Phân biệt hủy response với hủy công việc
+### 8.3. Distinguish Canceling a Response from Canceling Work
 
-Một client có thể không còn cần response nhưng tác vụ phía server vẫn có giá trị:
+A client may stop waiting for a response while the server work remains important:
 
-- Đơn hàng đã được chấp nhận và cần hoàn tất.
-- Email xác nhận cần được gửi.
-- Job đã được ghi vào message broker.
-- Thanh toán đã qua bước commit.
+- An accepted order that must be fulfilled.
+- A confirmation email that should still be sent.
+- A job already published to a message broker.
+- A payment already committed.
 
-Ngược lại, một báo cáo tạm thời chỉ phục vụ download có thể được hủy khi không còn người nhận.
+Conversely, a temporary report generated solely for an interactive download can safely be canceled when no receiver remains.
 
-Hãy xác định chính sách theo loại công việc. Không hủy một side effect nghiệp vụ chỉ vì response socket bị đóng.
+Define policy per operation type. Never abort durable business side effects solely because the HTTP response socket closed.
 
-## 9. Reverse proxy và load balancer
+## 9. Reverse Proxies and Load Balancers
 
-Trong production, đường đi thường gồm nhiều connection:
+In production, requests traverse multiple connections:
 
 ~~~text
 Browser / Mobile Client
@@ -548,116 +548,116 @@ Tomcat Connector
 Servlet / Application
 ~~~
 
-Khi browser ngắt kết nối, proxy có thể đóng upstream connection ngay, hoặc tiếp tục đọc/ghi dữ liệu trong buffer trước khi Tomcat phát hiện. Hành vi phụ thuộc cấu hình proxy và kiểu streaming.
+When a browser disconnects, a proxy may close the upstream connection right away, or continue draining/sending buffered bytes before Tomcat notices. Exact behavior depends on proxy configuration and streaming mode.
 
-### 9.1. Timeout ở từng chặng
+### 9.1. Timeouts Across Each Hop
 
-Cần xem xét:
+Account for:
 
 - Client timeout.
 - Proxy client-side timeout.
 - Proxy upstream read/send timeout.
 - Load balancer idle timeout.
 - Tomcat upload/read timeout.
-- Timeout của servlet async.
-- Timeout của database hoặc dịch vụ ngoài.
+- Servlet async timeout.
+- Database or external service timeouts.
 
-Một proxy có thể hết timeout và đóng connection trong khi servlet vẫn đang chạy. Tomcat khi đó có thể chỉ phát hiện lỗi khi ghi response tiếp theo.
+A proxy may time out and close the upstream socket while a servlet is still executing. Tomcat may discover the closed socket only when it later attempts to write the response.
 
-### 9.2. Buffering làm chậm thời điểm phát hiện
+### 9.2. Buffering Delays Detection
 
-Nếu proxy buffer request body, Tomcat có thể vẫn nhận dữ liệu từ proxy sau khi browser đã ngắt. Nếu proxy buffer response, Tomcat có thể ghi xong vào proxy mà chưa biết browser đã rời đi.
+If a proxy buffers request bodies, Tomcat can keep receiving bytes from the proxy after the browser disconnected. If the proxy buffers responses, Tomcat can finish writing its response to the proxy without knowing the browser already left.
 
-Vì vậy, log ClientAbortException tại Tomcat thường mô tả lỗi ở connection peer trực tiếp của Tomcat. Nó không phải bằng chứng tuyệt đối rằng browser đã đóng socket tại cùng thời điểm.
+Consequently, a `ClientAbortException` logged by Tomcat describes an abort on Tomcat's direct peer connection; it does not prove the end browser closed its socket at that exact instant.
 
-### 9.3. Xử lý theo đúng peer
+### 9.3. Investigate Per Peer
 
-Khi điều tra:
+When troubleshooting:
 
-1. Xác định peer kết nối trực tiếp tới Tomcat.
-2. Kiểm tra log của proxy tại cùng request ID và thời điểm.
-3. So sánh timeout hai chặng.
-4. Kiểm tra buffering, retry và streaming policy.
-5. Đối chiếu số byte proxy đã nhận với số byte Tomcat đã ghi.
+1. Identify the direct peer connecting to Tomcat.
+2. Inspect proxy logs for the matching request ID and timestamp.
+3. Compare timeouts across both legs.
+4. Inspect proxy buffering, retry, and streaming policies.
+5. Compare bytes received by the proxy against bytes written by Tomcat.
 
-Không mặc định mọi 499, 502 hoặc 504 đều do Tomcat. Các status này có thể được tạo bởi proxy và cần đối chiếu log của từng tầng.
+Do not assume every 499, 502, or 504 came from Tomcat. Proxies generate those statuses themselves; check logs across every tier.
 
-## 10. Streaming, download lớn và long polling
+## 10. Streaming, Large Downloads, and Long Polling
 
-### 10.1. Kiểm tra lỗi theo từng chunk
+### 10.1. Check Errors Chunk by Chunk
 
-Với response lớn, không nên đọc toàn bộ file vào heap rồi mới ghi ra response. Streaming theo chunk giúp giới hạn bộ nhớ và phát hiện lỗi ghi trong quá trình truyền.
+For large responses, never load entire files onto the heap before writing. Stream in chunks to bound memory and detect write failures early during transfer.
 
-Một vòng lặp streaming nên:
+A streaming loop should:
 
-- Đọc chunk từ nguồn.
-- Ghi chunk ra response.
-- Không giữ toàn bộ dữ liệu trong heap.
-- Đóng nguồn dữ liệu khi kết thúc hoặc khi gặp lỗi.
-- Dừng đọc file khi output đã thất bại.
+- Read a chunk from the source.
+- Write the chunk to the response.
+- Avoid buffering the entire payload on the heap.
+- Close the source cleanly on completion or error.
+- Stop reading from the source immediately once output fails.
 
-Nếu ứng dụng nén hoặc transform dữ liệu, hãy kiểm tra lỗi ở từng lớp stream và bảo đảm đóng tài nguyên theo đúng thứ tự.
+When compressing or transforming streams, propagate errors across stream layers and close resources in proper order.
 
-### 10.2. Long polling và SSE
+### 10.2. Long Polling and SSE
 
-Với long polling hoặc Server-Sent Events (SSE), connection có thể tồn tại lâu. Khi client rời đi, lỗi có thể chỉ xuất hiện ở lần ghi event tiếp theo hoặc khi flush.
+With long polling or Server-Sent Events (SSE), connections stay open for extended periods. When a client disconnects, errors may surface only on the next event write or flush.
 
-Nên có:
+Design for:
 
-- Timeout phù hợp ở client, proxy và server.
-- Heartbeat nếu giao thức ứng dụng cần giữ connection hoạt động.
-- Cơ chế dọn subscriber khi output lỗi.
-- Giới hạn số connection và subscriber.
-- Cơ chế hủy subscription khi không còn người nhận.
+- Proper timeouts on client, proxy, and server.
+- Heartbeats if your protocol requires keep-alive probes.
+- Removing subscribers promptly when output writes fail.
+- Caps on open connections and active subscribers.
+- Unsubscribing when no listeners remain.
 
-Heartbeat không bảo đảm phát hiện disconnect ngay lập tức. Nó chỉ tạo thêm cơ hội thực hiện I/O và phát hiện lỗi khi peer không còn nhận dữ liệu.
+Heartbeats do not detect disconnects instantaneously; they simply trigger periodic I/O so dead connections are discovered sooner.
 
-### 10.3. WebSocket
+### 10.3. WebSockets
 
-Sau khi HTTP upgrade thành WebSocket, ứng dụng cần quản lý vòng đời WebSocket session theo API WebSocket đang sử dụng. Khi peer đóng hoặc network lỗi, endpoint có thể nhận callback đóng/error tương ứng.
+After an HTTP upgrade to WebSocket, manage the WebSocket session lifecycle via the WebSocket API. When a peer closes or a network error occurs, the endpoint receives dedicated close and error callbacks.
 
-Không dùng logic ClientAbortException của response HTTP thông thường để thay thế WebSocket lifecycle. Cần phân biệt đóng WebSocket theo giao thức, timeout ping/pong và lỗi TCP.
+Do not apply normal HTTP `ClientAbortException` response logic to WebSocket lifecycles. Distinguish protocol-level WebSocket close frames, ping/pong timeouts, and TCP errors.
 
-## 11. Cleanup tài nguyên khi client rời đi
+## 11. Resource Cleanup When Clients Disconnect
 
-Khi nhận ra một request không thể tiếp tục, ứng dụng nên giải phóng các tài nguyên thuộc quyền sở hữu của nó:
+When a request cannot proceed, release all application-owned resources:
 
-| Tài nguyên | Hành động |
+| Resource | Action |
 |---|---|
-| InputStream đọc file | Đóng stream |
-| File upload tạm | Xóa nếu chưa hoàn chỉnh |
-| Multipart upload ngoài hệ thống | Hủy upload hoặc xóa phần chưa commit |
-| Database cursor/ResultSet | Đóng theo transaction và JDBC resource scope |
-| Transaction | Commit hoặc rollback theo nghiệp vụ và trạng thái transaction |
-| Executor task | Yêu cầu cancel nếu công việc thực sự không còn cần |
-| Subscription/event listener | Gỡ đăng ký |
-| Lock hoặc semaphore | Giải phóng trong finally |
-| Metrics/tracing span | Đóng span với trạng thái lỗi hoặc cancelled phù hợp |
+| File `InputStream` | Close the stream |
+| Temporary upload file | Delete if incomplete |
+| External multipart upload | Abort upload or discard uncommitted parts |
+| Database cursor/`ResultSet` | Close within transaction and JDBC resource scope |
+| Transaction | Commit or roll back per business rules and transaction state |
+| Executor task | Request cancellation if work is genuinely unneeded |
+| Subscription/event listener | Unregister |
+| Lock or semaphore | Release in `finally` |
+| Metrics/tracing span | End span with appropriate error or cancelled status |
 
-Không gọi close() lên resource mà ứng dụng không sở hữu. Với connection pool, thường đóng logical Connection đã mượn để trả về pool, không đóng trực tiếp pool dùng chung.
+Never call `close()` on resources the application does not own. For connection pools, close the borrowed logical `Connection` to return it to the pool rather than shutting down the shared pool.
 
-Cleanup nên idempotent: có thể được gọi từ đường success, error, timeout hoặc disconnect mà không gây lỗi khi thực hiện nhiều lần.
+Make cleanup idempotent so it can run safely across success, error, timeout, or disconnect paths without failing on repeated invocations.
 
-Nếu một tài nguyên vẫn đang được background task sử dụng, hãy chờ task kết thúc hoặc để chính task đóng tài nguyên trong finally. Future.cancel(true) chỉ gửi yêu cầu interrupt và không chứng minh task đã dừng tại thời điểm callback trả về.
+If a background task still uses a resource, wait for the task to finish or let the task itself close the resource inside `finally`. `Future.cancel(true)` only requests interruption and does not guarantee the task has stopped by the time the callback returns.
 
-## 12. Kiểm thử client disconnect
+## 12. Testing Client Disconnects
 
-### 12.1. Kiểm thử download bị hủy
+### 12.1. Testing Aborted Downloads
 
-Tạo endpoint trả một file lớn trong môi trường thử nghiệm. Dùng curl tải chậm:
+Create a test endpoint returning a large file and throttle the download with `curl`:
 
 ~~~bash
 curl --limit-rate 50k -o /dev/null \
   http://localhost:8080/reports/large-file
 ~~~
 
-Sau khi bắt đầu tải, nhấn Ctrl+C để hủy client. Quan sát log Tomcat và log ứng dụng.
+Press `Ctrl+C` mid-transfer and inspect Tomcat and application logs.
 
-Có thể cần tăng kích thước file hoặc giảm tốc độ tải để lỗi xuất hiện trong lúc server đang ghi. Nếu file nhỏ và response đã được buffer hoàn tất trước khi client hủy, server có thể không thấy exception.
+You may need a larger file or slower rate limit so the abort happens while the server is actively writing. Small responses that fit in buffers may complete before the server observes the disconnect.
 
-### 12.2. Kiểm thử upload bị hủy
+### 12.2. Testing Aborted Uploads
 
-Dùng file lớn và giới hạn tốc độ upload:
+Upload a large file with rate limiting:
 
 ~~~bash
 curl --limit-rate 50k \
@@ -666,86 +666,85 @@ curl --limit-rate 50k \
   http://localhost:8080/upload
 ~~~
 
-Hủy tiến trình curl khi đang gửi. Kiểm tra:
+Interrupt `curl` mid-upload and verify:
 
-- Servlet có gặp lỗi đọc request body không.
-- File tạm có được xóa không.
-- Dung lượng vùng upload có được giải phóng không.
-- Có transaction hoặc reservation nào bị bỏ dở không.
-- Tomcat có ghi log liên quan tới socket hoặc request parsing không.
+- The Servlet catches the body read failure.
+- Temporary files are deleted.
+- Upload disk usage returns to normal.
+- No transactions or reservations leak.
+- What Tomcat logs for socket or parsing errors.
 
-### 12.3. Kiểm thử qua reverse proxy
+### 12.3. Testing Through a Reverse Proxy
 
-Chạy cùng bài kiểm thử theo hai đường:
+Run identical tests across two paths:
 
-1. Gọi trực tiếp Tomcat.
-2. Gọi qua reverse proxy hoặc load balancer.
+1. Direct to Tomcat.
+2. Through the reverse proxy or load balancer.
 
-So sánh thời điểm phát hiện lỗi, status ở access log và log upstream. Nếu chỉ lỗi qua proxy, kiểm tra timeout và buffering trước khi thay đổi code servlet.
+Compare detection timing, access log statuses, and upstream error logs. If issues appear only through the proxy, inspect proxy timeouts and buffering before changing servlet code.
 
-### 12.4. Kiểm tra sau sự cố
+### 12.4. Post-Test Checks
 
-Sau khi hủy nhiều request đồng thời, kiểm tra:
+After aborting many concurrent requests, check:
 
-- Số file tạm còn lại.
-- Số task hoặc thread nền còn chạy.
-- Số connection database đang mượn.
-- Số subscriber chưa được gỡ.
-- Heap, direct memory và file descriptor.
-- Tỷ lệ IOException, ClientAbortException, 499/502/504.
-- Thời gian cleanup và số tác vụ bị hủy thành công.
+- Remaining temp file counts.
+- Active background tasks or threads.
+- Borrowed database connections.
+- Registered subscribers not cleaned up.
+- Heap, direct memory, and file descriptors.
+- Rates of `IOException`, `ClientAbortException`, and 499/502/504 responses.
+- Cleanup duration and successful task cancellations.
 
-Kiểm thử cần được thực hiện trong môi trường có thể quan sát log và tài nguyên. Không dùng tải thử phá kết nối trên production nếu chưa có kế hoạch kiểm soát tác động.
+Perform disconnect tests in observable test environments. Never run connection-disruption load tests against production without strict impact controls.
 
 ## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Broken pipe khi ghi response | Client hoặc proxy đã đóng kết nối | Kiểm tra peer, request ID và thời điểm write/flush |
-| ClientAbortException khi download | Remote peer hủy response | Cleanup nguồn dữ liệu và giảm log noise |
-| IOException khi đọc upload | Client ngắt trước khi gửi đủ body hoặc lỗi mạng | Dọn file tạm và kiểm tra upload flow |
-| Response 413 nhưng client không nhận được | Tomcat không đọc hết body hoặc peer đóng kết nối | Kiểm tra swallowAbortedUploads và maxSwallowSize |
-| CPU vẫn cao sau khi browser đóng tab | Servlet đang chạy CPU hoặc tác vụ chưa nhận tín hiệu hủy | Xem thread dump, cancellation policy và task lifecycle |
-| Database vẫn commit sau client disconnect | Transaction đã commit trước khi response bị hủy | Dùng idempotency key và status endpoint |
-| Log 499 ở proxy nhưng Tomcat không có ClientAbortException | Proxy tự xử lý disconnect hoặc buffering | Đối chiếu log proxy và upstream |
-| File tạm còn sau upload lỗi | Cleanup không chạy trên mọi đường exception | Dùng finally và job dọn file mồ côi |
-| Subscriber SSE tăng dần | Không gỡ subscription khi output lỗi | Cleanup trong onError và lifecycle tương ứng |
-| Async task tiếp tục sau timeout | Timeout không nối với Future.cancel hoặc task không hỗ trợ interrupt | Quản lý Future, timeout I/O và interrupt |
+| `Broken pipe` while writing response | Client or proxy closed the connection | Check peer, request ID, and timing of `write`/`flush` |
+| `ClientAbortException` during download | Remote peer aborted response | Clean up data sources and reduce log noise |
+| `IOException` while reading upload | Client disconnected mid-body or network error | Delete temp files and inspect upload flow |
+| Client misses 413 response | Tomcat stopped draining body or peer closed connection | Check `swallowAbortedUploads` and `maxSwallowSize` |
+| High CPU after browser tab closes | Servlet running CPU loop or task ignores cancellation | Take thread dumps; review cancellation policy and task lifecycle |
+| Database commits despite client disconnect | Transaction committed before response failure | Use idempotency keys and status query endpoints |
+| Proxy logs 499 while Tomcat has no `ClientAbortException` | Proxy handled disconnect or buffered response | Correlate proxy and upstream logs |
+| Temp files remain after failed upload | Cleanup missed an exception path | Use `finally` and orphan-cleanup jobs |
+| SSE subscriber count keeps climbing | Subscriptions not removed on output error | Clean up in `onError` and lifecycle callbacks |
+| Async tasks outlive timeout | Timeout not wired to `Future.cancel` or task ignores interrupts | Track `Future`, apply I/O timeouts, and check interrupts |
 
-## 14. Checklist triển khai production
+## 14. Production Implementation Checklist
 
-Trước khi đưa endpoint upload, download hoặc streaming vào production, hãy kiểm tra:
+Before deploying upload, download, or streaming endpoints to production, verify:
 
-1. Ứng dụng có phân biệt lỗi đọc request và lỗi ghi response không?
-2. Có nhận diện ClientAbortException của Tomcat khi cần thiết không?
-3. Có xử lý IOException chưa xác định nguyên nhân như lỗi I/O thật không?
-4. Có tránh gửi sendError sau khi response đã commit hoặc socket đã hỏng không?
-5. File upload chưa hoàn chỉnh có được cleanup không?
-6. maxSwallowSize và swallowAbortedUploads có phù hợp với chính sách upload không?
-7. Có giới hạn kích thước body và thời gian upload không?
-8. AsyncListener hoặc WriteListener có cleanup khi lỗi và timeout không?
-9. Task nền có cơ chế cancellation và timeout I/O không?
-10. Transaction nghiệp vụ có được quyết định độc lập với việc client còn kết nối không?
-11. Có idempotency cho thao tác có side effect không?
-12. Timeout của client, proxy, load balancer và Tomcat đã được đối chiếu không?
-13. Log có phân biệt client abort với lỗi storage hoặc server không?
-14. Có metric cho số byte truyền, abort count và cleanup failure không?
-15. Đã kiểm thử hủy upload/download trực tiếp và qua reverse proxy chưa?
+1. Does the application separate request-read errors from response-write errors?
+2. Is Tomcat's `ClientAbortException` recognized where appropriate?
+3. Are unclassified `IOException`s treated as real I/O failures?
+4. Does code avoid calling `sendError` after response commit or socket failure?
+5. Are incomplete uploaded files reliably cleaned up?
+6. Do `maxSwallowSize` and `swallowAbortedUploads` match your upload policy?
+7. Are body sizes and upload durations bounded?
+8. Do `AsyncListener` or `WriteListener` clean up on errors and timeouts?
+9. Do background tasks support cancellation and I/O timeouts?
+10. Are business transactions decided independently of client socket state?
+11. Are side-effecting operations protected with idempotency?
+12. Are timeouts aligned across client, proxy, load balancer, and Tomcat?
+13. Do logs distinguish client aborts from storage or server errors?
+14. Are metrics tracking transferred bytes, abort counts, and cleanup failures?
+15. Have aborted uploads and downloads been tested both directly and behind the reverse proxy?
 
-## 15. Kết luận
+## 15. Conclusion
 
-Client có thể ngắt kết nối ở bất kỳ giai đoạn nào của HTTP request. Tomcat và ứng dụng thường phát hiện điều đó khi đọc hoặc ghi socket, chứ không qua một callback disconnect chung của Servlet API. ClientAbortException là dấu hiệu riêng của Tomcat; IOException vẫn cần được phân tích theo nguyên nhân thực tế.
+Clients can disconnect at any phase of an HTTP request. Tomcat and applications normally detect disconnects during socket reads or writes rather than through a universal Servlet API disconnect callback. `ClientAbortException` is Tomcat's specific signal, while general `IOException`s still require root-cause analysis.
 
-Với upload, hãy dọn file tạm và hiểu rõ cách Tomcat xử lý phần request body còn lại qua maxSwallowSize và swallowAbortedUploads. Với download và streaming, dừng ghi khi I/O thất bại, giải phóng nguồn dữ liệu và tránh cố gửi response lỗi qua connection đã đóng. Với async, kết hợp AsyncListener hoặc WriteListener với cleanup và cancellation có kiểm soát.
+For uploads, clean up temp files and understand how Tomcat drains leftover bodies via `maxSwallowSize` and `swallowAbortedUploads`. For downloads and streams, stop writing on I/O failure, release data sources, and avoid writing error responses over broken connections. For async endpoints, pair `AsyncListener` or `WriteListener` with controlled cancellation and cleanup.
 
-Quan trọng nhất, client disconnect không tự động hủy transaction hoặc side effect nghiệp vụ. Hãy xác định công việc nào có thể hủy, công việc nào phải hoàn tất, và dùng idempotency hoặc acknowledgement khi client cần biết kết quả chắc chắn.
+Most importantly, a client disconnecting never rolls back committed transactions or side effects automatically. Decide which operations may cancel and which must finish, and rely on idempotency or acknowledgements when clients need certainty.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 11 – ClientAbortException](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/connector/ClientAbortException.html): exception Tomcat dùng để nhận diện request bị remote client abort.
-- [Apache Tomcat 11 – HTTP Connector Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): các thuộc tính maxSwallowSize, connectionTimeout, connectionUploadTimeout và cấu hình Connector.
-- [Apache Tomcat 11 – Context Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/context.html): thuộc tính swallowAbortedUploads và hành vi xử lý upload bị hủy.
-- [Jakarta Servlet API – AsyncListener](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/AsyncListener.html): callback onComplete, onTimeout, onError và onStartAsync.
-- [Jakarta Servlet API – WriteListener](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/WriteListener.html): callback cho non-blocking response output.
-- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html): request/response, asynchronous processing và non-blocking I/O.
-
+- [Apache Tomcat 11 – ClientAbortException](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/connector/ClientAbortException.html): Tomcat exception indicating the remote client aborted the request.
+- [Apache Tomcat 11 – HTTP Connector Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): `maxSwallowSize`, `connectionTimeout`, `connectionUploadTimeout`, and Connector settings.
+- [Apache Tomcat 11 – Context Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/context.html): `swallowAbortedUploads` and aborted-upload handling.
+- [Jakarta Servlet API – AsyncListener](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/AsyncListener.html): `onComplete`, `onTimeout`, `onError`, and `onStartAsync` callbacks.
+- [Jakarta Servlet API – WriteListener](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/WriteListener.html): callbacks for non-blocking response output.
+- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html): request/response processing, async processing, and non-blocking I/O.

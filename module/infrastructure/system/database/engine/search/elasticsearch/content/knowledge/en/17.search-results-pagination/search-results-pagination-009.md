@@ -1,55 +1,55 @@
-# Track total hits, timeout và kiểm soát chi phí phản hồi
+# Track total hits, timeouts, and controlling response cost
 
-## 1. Vì sao cần kiểm soát chi phí của search response?
+## 1. Why control the cost of a search response?
 
-Một trang kết quả tìm kiếm thường cần trả về danh sách document, số lượng kết quả, trạng thái có trang tiếp theo và một số thông tin tổng hợp. Nhưng mỗi phần trong response có chi phí riêng:
+A search results page typically needs to return a list of documents, a result count, whether a next page exists, and some summary information. Yet every part of the response carries its own cost:
 
-- Đếm chính xác tất cả document khớp có thể buộc Elasticsearch tiếp tục đếm trên nhiều shard dù client chỉ hiển thị 20 kết quả.
-- Một query có thể chạy lâu do nhiều shard, filter rộng, aggregation nặng hoặc script scoring.
-- Trả về nhiều document và toàn bộ _source làm tăng lượng dữ liệu truyền qua mạng, parse JSON và bộ nhớ của client.
-- Highlight, explain, profile và các aggregation có thể làm response lớn hoặc tăng đáng kể thời gian xử lý.
-- Khi timeout hoặc shard lỗi, response có thể chỉ chứa kết quả một phần; ứng dụng cần nhận biết điều đó.
+- Accurately counting all matching documents can force Elasticsearch to keep counting across multiple shards even when the client displays only 20 results.
+- A query can run slowly due to many shards, broad filters, heavy aggregations, or script scoring.
+- Returning many documents and full `_source` increases network data transfer, JSON parsing, and client memory usage.
+- Highlighting, explain, profiling, and aggregations can bloat responses or substantially increase processing time.
+- When timeouts or shard errors occur, the response may contain only partial results; the application must recognize that.
 
-Elasticsearch cung cấp các cơ chế để điều chỉnh mức công việc và lượng dữ liệu trả về. Ba tham số thường bị nhầm lẫn là:
+Elasticsearch provides mechanisms to tune the amount of work done and data returned. Three frequently confused parameters are:
 
-- **track_total_hits:** quyết định mức độ theo dõi tổng số document khớp.
-- **timeout:** giới hạn thời gian xử lý search ở phía shard; khi hết hạn, kết quả có thể không đầy đủ.
-- **terminate_after:** dừng thu thập sau một số lượng document khớp trên mỗi shard; kết quả có thể bị cắt sớm.
+- **track_total_hits:** controls the extent to which the total matching document count is tracked.
+- **timeout:** bounds shard-side search processing time; upon expiration, results may be incomplete.
+- **terminate_after:** stops collecting after a set number of matching documents per shard; results may be cut off early.
 
-Chúng giải quyết các vấn đề khác nhau. Giảm số hit trả về không đồng nghĩa giảm chi phí đếm; timeout không bảo đảm kết quả đầy đủ; terminate_after không phải một cách an toàn để lấy top document chính xác.
+They solve different problems. Reducing returned hits does not equal reducing counting cost; `timeout` does not guarantee complete results; `terminate_after` is not a safe way to retrieve exact top documents.
 
-Bài thuộc chương **Kết quả và phân trang** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối Search API, Query DSL, aggregation, shard, response payload, PIT/search_after và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Search Results and Pagination** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It connects the Search API, Query DSL, aggregations, shards, response payloads, PIT/`search_after`, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt số hit trả về với tổng số document khớp.
-2. Chọn track_total_hits false, true hoặc một ngưỡng số nguyên.
-3. Đọc hits.total.value và hits.total.relation đúng ý nghĩa.
-4. Xử lý timeout, shard failures và partial results ở tầng ứng dụng.
-5. Phân biệt timeout với terminate_after và giới hạn size.
-6. Giảm payload bằng _source filtering, fields và response filtering.
-7. Thiết kế API pagination khi không cần tổng số chính xác.
-8. Dùng PIT + search_after với total-hit tracking phù hợp.
-9. Đo ảnh hưởng của exact count, aggregation, fetch phase và shard fan-out.
-10. Xây dựng response contract trung thực khi kết quả chỉ là một phần.
+1. Distinguish returned hit count from total matching documents.
+2. Choose `track_total_hits` `false`, `true`, or an integer threshold.
+3. Read `hits.total.value` and `hits.total.relation` with their exact meanings.
+4. Handle timeouts, shard failures, and partial results at the application layer.
+5. Distinguish `timeout` from `terminate_after` and `size` limits.
+6. Reduce payloads using `_source` filtering, `fields`, and response filtering.
+7. Design paginated APIs when exact totals are unnecessary.
+8. Use PIT + `search_after` with appropriate total-hit tracking.
+9. Measure the impact of exact counts, aggregations, the fetch phase, and shard fan-out.
+10. Build honest response contracts when results are partial.
 
-**Nguyên tắc xuyên suốt:** chỉ tính và trả dữ liệu mà trải nghiệm người dùng thực sự cần. Nếu giao diện chỉ cần biết còn trang tiếp theo hay không, không nhất thiết phải đếm chính xác mọi hit. Nếu hệ thống cần tổng số cho báo cáo hoặc nghiệp vụ, phải chọn cơ chế đếm có chủ đích và xử lý timeout/partial results đúng cách.
+**Guiding principle:** compute and return only the data the user experience genuinely requires. If the UI only needs to know whether a next page exists, counting every hit accurately is unnecessary. If the system needs totals for reporting or business rules, deliberately choose a counting mechanism and handle timeouts/partial results properly.
 
-## 2. Phân biệt hits, total hits và response size
+## 2. Distinguishing hits, total hits, and response size
 
-### 2.1. Một query có ba con số khác nhau
+### 2.1. A query involves three different numbers
 
-Giả sử query khớp 18.420 document, request đặt size là 20:
+Suppose a query matches 18,420 documents, and the request sets `size` to 20:
 
-| Khái niệm | Giá trị | Ý nghĩa |
+| Concept | Value | Meaning |
 |---|---:|---|
-| Matching documents | 18.420 | Tổng document thỏa query trên toàn tập index |
-| Returned hits | 20 | Số document trong mảng hits.hits |
-| Total-hit tracking | Theo cấu hình | Mức độ Elasticsearch theo dõi tổng document khớp |
+| Matching documents | 18,420 | Total documents satisfying the query across the index |
+| Returned hits | 20 | Number of documents in the `hits.hits` array |
+| Total-hit tracking | Per configuration | Extent to which Elasticsearch tracks total matching documents |
 
-size điều khiển số hit trả về. Nó không mặc nhiên giới hạn số document cần xét để xác định thứ hạng, tính tổng hit hoặc aggregation.
+`size` controls the number of returned hits. It does not implicitly limit how many documents are evaluated to determine ranking, total hits, or aggregations.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -62,11 +62,11 @@ Ví dụ:
 }
 ~~~
 
-Request này yêu cầu tối đa 20 document trong response. Nó không có nghĩa chỉ có 20 document được kiểm tra.
+This request asks for at most 20 documents in the response. It does not mean only 20 documents are examined.
 
-### 2.2. Cấu trúc response search
+### 2.2. Search response structure
 
-Một response thường có các phần:
+A response typically contains:
 
 ~~~json
 {
@@ -98,27 +98,27 @@ Một response thường có các phần:
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **took:** thời gian Elasticsearch báo cho quá trình search, tính bằng millisecond; không bao gồm toàn bộ thời gian người dùng chờ ở client.
-- **timed_out:** cho biết search có chạm timeout hay không.
-- **_shards:** số shard tham gia, thành công, bị bỏ qua và thất bại.
-- **hits.total:** tổng hit được theo dõi theo chế độ track_total_hits.
-- **hits.max_score:** score cao nhất trong tập kết quả được trả theo query/sort.
-- **hits.hits:** các document thực tế được trả về, tối đa theo size.
+- **took:** time Elasticsearch reports for the search process, in milliseconds; excludes total client-side wait time.
+- **timed_out:** indicates whether the search hit a timeout.
+- **_shards:** counts of participating, successful, skipped, and failed shards.
+- **hits.total:** total hits tracked according to the `track_total_hits` mode.
+- **hits.max_score:** highest score among returned results per query/sort.
+- **hits.hits:** actual documents returned, up to `size`.
 
-Không diễn giải took thành end-to-end latency. Client còn chịu thời gian queue, network, TLS, deserialize, ứng dụng xử lý và render UI.
+Do not interpret `took` as end-to-end latency. Clients also experience queuing, network, TLS, deserialization, application processing, and UI rendering time.
 
-### 2.3. relation có hai giá trị quan trọng
+### 2.3. relation has two important values
 
-Khi total hits được trả về, relation cho biết giá trị có chính xác hay chỉ là cận dưới:
+When total hits are returned, `relation` indicates whether the value is exact or just a lower bound:
 
-| relation | Ý nghĩa |
+| relation | Meaning |
 |---|---|
-| eq | value là tổng số hit chính xác |
-| gte | Có ít nhất value hit; tổng thực có thể lớn hơn |
+| `eq` | `value` is the exact hit count |
+| `gte` | There are at least `value` hits; the actual total may be higher |
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -131,9 +131,9 @@ Ví dụ:
 }
 ~~~
 
-Điều này có nghĩa là **ít nhất 10.000** document khớp, không có nghĩa tổng số chính xác là 10.000.
+This means **at least 10,000** documents matched, not that the exact total is 10,000.
 
-Nếu relation là eq:
+If `relation` is `eq`:
 
 ~~~json
 {
@@ -146,15 +146,15 @@ Nếu relation là eq:
 }
 ~~~
 
-Có chính xác 732 document khớp theo query và snapshot được search sử dụng.
+There are exactly 732 matching documents for the query and snapshot used by the search.
 
-Ứng dụng phải đọc cả value và relation. Nếu chỉ hiển thị value mà bỏ relation, người dùng có thể hiểu nhầm cận dưới thành tổng số chính xác.
+Applications must read both `value` and `relation`. Displaying only `value` while ignoring `relation` can mislead users into treating a lower bound as an exact total.
 
-## 3. track_total_hits: false, true và ngưỡng số nguyên
+## 3. track_total_hits: false, true, and integer thresholds
 
-### 3.1. Không theo dõi tổng hit
+### 3.1. Not tracking total hits
 
-Nếu giao diện không cần tổng số chính xác:
+If the UI does not need an exact total:
 
 ~~~json
 {
@@ -168,22 +168,22 @@ Nếu giao diện không cần tổng số chính xác:
 }
 ~~~
 
-Cấu hình này cho Elasticsearch biết không cần theo dõi tổng số hit. Tùy phiên bản và response contract, hits.total có thể không được trả về; client cần coi tổng số là **không có sẵn**, không được tự gán bằng 0.
+This tells Elasticsearch not to track total hits. Depending on version and response contract, `hits.total` may be omitted; the client should treat total count as **unavailable**, never defaulting it to 0.
 
-Lợi ích là Elasticsearch có thể tránh một phần công việc cần thiết để đếm chính xác mọi document khớp. Mức cải thiện phụ thuộc query, shard, sort và dữ liệu. track_total_hits=false không làm mọi query trở nên rẻ; script scoring, sort, aggregation hoặc candidate set lớn vẫn có thể tốn tài nguyên.
+The benefit is that Elasticsearch can skip part of the work required to accurately count every matching document. The degree of improvement depends on query, shards, sort, and data. `track_total_hits=false` does not make every query cheap; script scoring, sorting, aggregations, or large candidate sets can still consume heavy resources.
 
-Phù hợp với:
+Suitable for:
 
 - Infinite scroll.
 - Search-as-you-type.
-- Trang kết quả chỉ cần nút “Xem thêm”.
-- API chỉ trả top N.
-- Kết quả đề xuất hoặc feed.
-- Luồng dùng PIT + search_after và không hiển thị tổng số.
+- Result pages needing only a "Show more" button.
+- APIs returning only top N.
+- Recommendations or feeds.
+- Flows using PIT + `search_after` without showing totals.
 
-### 3.2. Đếm chính xác toàn bộ hit
+### 3.2. Counting all hits accurately
 
-Nếu nghiệp vụ cần tổng số chính xác:
+If business logic requires an exact total:
 
 ~~~json
 {
@@ -197,20 +197,20 @@ Nếu nghiệp vụ cần tổng số chính xác:
 }
 ~~~
 
-Elasticsearch theo dõi tổng số document khớp chính xác. Đây có thể là công việc tốn kém trên index lớn hoặc query rộng, đặc biệt khi search phải phối hợp nhiều shard.
+Elasticsearch tracks the exact count of matching documents. This can be expensive on large indices or broad queries, especially when coordinating across many shards.
 
-Chỉ bật true khi sản phẩm thật sự cần con số chính xác, ví dụ:
+Enable `true` only when the product truly needs an exact number, such as:
 
-- Báo cáo số đơn hàng phù hợp với điều kiện lọc.
-- Trang quản trị cần hiển thị tổng record chính xác.
-- Một quy trình nghiệp vụ yêu cầu xác nhận số lượng.
-- Kiểm tra đối soát cần số hit đầy đủ.
+- Reporting counts of orders matching filter conditions.
+- Admin pages requiring exact total record counts.
+- Business workflows requiring quantity verification.
+- Reconciliation checks requiring full hit counts.
 
-Đừng bật true mặc định cho mọi request chỉ vì UI có chỗ hiển thị “10.000 kết quả”. Nếu chỉ cần hiển thị “10.000+”, ngưỡng hoặc cận dưới thường đã đủ.
+Do not enable `true` by default on every request just because the UI displays "10,000 results". If showing "10,000+" suffices, a threshold or lower bound is enough.
 
-### 3.3. Đếm chính xác tới một ngưỡng
+### 3.3. Counting accurately up to a threshold
 
-Có thể truyền số nguyên:
+You can pass an integer:
 
 ~~~json
 {
@@ -224,13 +224,13 @@ Có thể truyền số nguyên:
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Nếu số hit không vượt ngưỡng 1.000, Elasticsearch có thể trả tổng chính xác với relation eq.
-- Nếu số hit vượt ngưỡng, response trả cận dưới với relation gte.
-- Giá trị ngưỡng là giới hạn mức độ đếm chính xác mà ứng dụng yêu cầu.
+- If hits do not exceed the 1,000 threshold, Elasticsearch can return an exact total with `relation: eq`.
+- If hits exceed the threshold, the response returns a lower bound with `relation: gte`.
+- The threshold is the exact counting limit requested by the application.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -243,9 +243,9 @@ Ví dụ:
 }
 ~~~
 
-Có chính xác 843 hit.
+There are exactly 843 hits.
 
-Nếu kết quả lớn hơn ngưỡng:
+If results exceed the threshold:
 
 ~~~json
 {
@@ -258,30 +258,30 @@ Nếu kết quả lớn hơn ngưỡng:
 }
 ~~~
 
-Có ít nhất 1.000 hit. Ứng dụng có thể hiển thị “1.000+ kết quả”.
+There are at least 1,000 hits. The application can display "1,000+ results".
 
-Đây là lựa chọn cân bằng cho nhiều giao diện: con số chính xác khi tập nhỏ, cận dưới khi tập lớn.
+This is a balanced option for many interfaces: exact numbers for small sets, lower bounds for large sets.
 
-### 3.4. Mặc định 10.000 không có nghĩa mọi request đều cần exact count
+### 3.4. Default 10,000 does not mean every request needs an exact count
 
-Search API của Elasticsearch mặc định theo dõi total hits tới một ngưỡng thường là **10.000**. Khi vượt ngưỡng, response có thể báo value 10.000 và relation gte.
+Elasticsearch's Search API defaults to tracking total hits up to a threshold commonly set at **10,000**. Beyond the threshold, responses can report `value` 10,000 and `relation` `gte`.
 
-Nếu API cần hành vi nhất quán, khai báo track_total_hits rõ ràng thay vì dựa vào default. Giá trị mặc định có thể chịu ảnh hưởng phiên bản hoặc cấu hình; hãy kiểm tra đúng cluster đang vận hành.
+If an API needs consistent behavior, declare `track_total_hits` explicitly rather than relying on defaults. Default values can vary by version or configuration; verify against your running cluster.
 
-### 3.5. Bảng chọn cấu hình
+### 3.5. Configuration selection table
 
-| Nhu cầu giao diện/nghiệp vụ | Cấu hình gợi ý | Response cần xử lý |
+| UI / business requirement | Suggested config | Response handling |
 |---|---|---|
-| Không cần tổng số | false | Tổng không có sẵn |
-| Chỉ cần biết có ít nhất N hit | N | eq hoặc gte |
-| Cần tổng chính xác | true | eq nếu request hoàn tất đầy đủ |
-| Hiển thị “N+” | Ngưỡng N | gte khi đạt/vượt ngưỡng |
-| Infinite scroll | false hoặc ngưỡng nhỏ | Dùng has_more/cursor |
-| Báo cáo đối soát | true hoặc Count API | Kiểm tra timeout và shard failures |
+| No total needed | `false` | Total unavailable |
+| Only need to know if at least N hits exist | `N` | `eq` or `gte` |
+| Need exact total | `true` | `eq` if request completed fully |
+| Display "N+" | Threshold `N` | `gte` when reaching/exceeding threshold |
+| Infinite scroll | `false` or small threshold | Use `has_more`/cursor |
+| Reconciliation report | `true` or Count API | Check timeouts and shard failures |
 
-### 3.6. Exact count không giống số hit trả về
+### 3.6. Exact count is not the same as returned hits
 
-Ví dụ request:
+Example request:
 
 ~~~json
 {
@@ -293,9 +293,9 @@ Ví dụ request:
 }
 ~~~
 
-Nếu index có 100.000 document, response có thể trả 5 document trong hits.hits và tổng 100.000 trong hits.total.
+If the index has 100,000 documents, the response can return 5 documents in `hits.hits` and a total of 100,000 in `hits.total`.
 
-Ngược lại:
+Conversely:
 
 ~~~json
 {
@@ -307,13 +307,13 @@ Ngược lại:
 }
 ~~~
 
-Response vẫn có thể trả 5 document, nhưng tổng hit không được theo dõi. Việc tắt đếm tổng không đồng nghĩa tắt tìm kiếm hoặc chỉ tìm 5 document.
+The response can still return 5 documents, while total hits are untracked. Disabling total counting does not disable searching or mean only 5 documents were searched.
 
-## 4. Timeout: giới hạn thời gian xử lý search
+## 4. Timeout: limiting search processing time
 
-### 4.1. Cấu hình timeout
+### 4.1. Configuring timeout
 
-Có thể đặt timeout qua query parameter của Search API:
+You can set a timeout via the Search API query parameter:
 
 ~~~http
 POST /products/_search?timeout=1s
@@ -329,13 +329,13 @@ Content-Type: application/json
 }
 ~~~
 
-Timeout là ngân sách thời gian cho hoạt động search ở phía shard. Mặc định không đặt timeout riêng cho request. Khi một shard chạm timeout, Elasticsearch có thể dừng phần công việc còn lại và trả kết quả một phần, với timed_out=true.
+Timeout is a time budget for shard-side search execution. By default, no per-request timeout is set. When a shard hits the timeout, Elasticsearch can halt remaining work and return partial results with `timed_out=true`.
 
-**Không coi timeout là cam kết hard deadline end-to-end.** Thời gian thực tế phía client còn bao gồm queue, network, coordinating node, serialize response và xử lý ứng dụng. Search timeout cũng không thay thế timeout ở HTTP client, reverse proxy hoặc API gateway.
+**Do not treat timeout as a hard end-to-end deadline.** Real client-side duration also includes queuing, network, coordinating node, response serialization, and application processing. Search timeout also does not replace timeouts in HTTP clients, reverse proxies, or API gateways.
 
-### 4.2. Nhận biết timeout trong response
+### 4.2. Detecting timeouts in the response
 
-Ví dụ response đã timeout:
+Example timed-out response:
 
 ~~~json
 {
@@ -357,13 +357,13 @@ Ví dụ response đã timeout:
 }
 ~~~
 
-Các hit được trả có thể hữu ích nhưng không chứng minh rằng toàn bộ kết quả đã được tìm thấy. Không hiển thị “Không còn kết quả” chỉ vì mảng hits.hits có ít document khi timed_out=true.
+Returned hits may be useful, but they do not prove all matching results were found. Do not display "No more results" simply because `hits.hits` has few documents when `timed_out=true`.
 
-Tùy cách request và shard kết thúc, thông tin shard có thể khác nhau. Luôn kiểm tra cả timed_out và _shards, không chỉ HTTP status hoặc took.
+Depending on how the request and shards terminated, shard information can differ. Always check both `timed_out` and `_shards`, not just HTTP status or `took`.
 
-### 4.3. Timeout và partial results
+### 4.3. Timeout and partial results
 
-Mặc định, Elasticsearch thường cho phép trả partial results khi shard timeout hoặc shard failure. Có thể điều khiển hành vi bằng query parameter allow_partial_search_results:
+By default, Elasticsearch usually allows returning partial results on shard timeouts or failures. You can control this with `allow_partial_search_results`:
 
 ~~~http
 POST /products/_search?timeout=1s&allow_partial_search_results=false
@@ -377,44 +377,44 @@ Content-Type: application/json
 }
 ~~~
 
-Khi không cho phép partial results, request có thể thất bại thay vì trả một kết quả không đầy đủ. Cần thiết kế tầng API để chuyển lỗi này thành trạng thái phù hợp, ví dụ retry có giới hạn, trả lỗi tạm thời hoặc hiển thị thông báo có thể thử lại.
+When partial results are disallowed, the request can fail instead of returning an incomplete result. Design the API layer to translate this error into an appropriate state—such as bounded retries, a transient error response, or a retry prompt.
 
-Nếu cho phép partial results, response có thể hữu ích cho trải nghiệm ưu tiên tốc độ, nhưng API phải đánh dấu trạng thái partial rõ ràng. Không được biến kết quả một phần thành số liệu chính xác trong báo cáo.
+When partial results are allowed, the response can help speed-prioritized UX, yet the API must explicitly mark partial status. Never turn partial results into exact reporting metrics.
 
-### 4.4. Timeout không phải cách chữa query kém hiệu quả
+### 4.4. Timeout is not a cure for inefficient queries
 
-Nếu một query luôn timeout, tăng timeout từ 1 giây lên 30 giây chỉ làm client chờ lâu hơn. Trước tiên cần tìm nguyên nhân:
+If a query consistently times out, raising the timeout from 1 second to 30 seconds just makes clients wait longer. First find the root cause:
 
-- Query match_all hoặc điều kiện quá rộng.
-- Script score chạy trên quá nhiều candidate.
-- Aggregation cardinality cao.
-- Sort trên field không phù hợp hoặc nhiều shard.
-- Quá nhiều shard tham gia.
-- Node đang chịu indexing/merge pressure.
-- Queue, CPU, heap hoặc disk I/O đang quá tải.
-- Highlight hoặc fetch nhiều field lớn.
+- `match_all` or overly broad query conditions.
+- Script scoring running on too many candidates.
+- High-cardinality aggregations.
+- Sorting on unsuitable fields or across many shards.
+- Too many participating shards.
+- Nodes under indexing/merge pressure.
+- Saturated queues, CPU, heap, or disk I/O.
+- Highlighting or fetching many large fields.
 
-Tối ưu query, mapping và shard fan-out trước khi nới timeout.
+Optimize queries, mappings, and shard fan-out before relaxing timeouts.
 
-### 4.5. Tách timeout theo từng tầng
+### 4.5. Separating timeouts per layer
 
-Một hệ thống có thể có nhiều timeout:
+A system may have multiple timeouts:
 
-| Tầng | Ví dụ | Mục đích |
+| Layer | Example | Purpose |
 |---|---|---|
-| Elasticsearch search timeout | timeout=1s | Giới hạn công việc search ở shard |
-| HTTP client timeout | connect/read/request timeout | Giới hạn thời gian chờ từ ứng dụng |
-| API gateway timeout | Gateway deadline | Không giữ kết nối người dùng vô hạn |
-| Application deadline | Request budget | Chia ngân sách giữa các bước nghiệp vụ |
-| Retry budget | Số lần/thời gian retry | Tránh retry vô hạn khi cluster quá tải |
+| Elasticsearch search timeout | `timeout=1s` | Limits search work on shards |
+| HTTP client timeout | connect/read/request timeout | Limits wait time from application |
+| API gateway timeout | Gateway deadline | Prevents holding user connections indefinitely |
+| Application deadline | Request budget | Splits budget across business steps |
+| Retry budget | Retry count/duration | Prevents unbounded retries under cluster overload |
 
-Các timeout cần phối hợp. Nếu gateway timeout sau 2 giây nhưng ứng dụng retry 3 lần, mỗi lần chờ 2 giây, request vẫn có thể vượt deadline của người dùng.
+Timeouts must align. If a gateway times out after 2 seconds while the application retries 3 times waiting 2 seconds each, the request will still breach the user deadline.
 
-## 5. terminate_after: dừng thu thập sớm
+## 5. terminate_after: stopping collection early
 
-### 5.1. Cách hoạt động
+### 5.1. How it works
 
-Search API có tham số terminate_after để giới hạn số document khớp được thu thập trên **mỗi shard**. Ví dụ:
+The Search API provides `terminate_after` to cap matching documents collected **per shard**. Example:
 
 ~~~http
 POST /products/_search?terminate_after=1000
@@ -430,15 +430,15 @@ Content-Type: application/json
 }
 ~~~
 
-Khi shard thu thập đủ số document theo giới hạn, nó có thể dừng phần thu thập tiếp theo. Response có thể có terminated_early=true.
+Once a shard collects the configured number of documents, it can stop further collection. The response may include `terminated_early=true`.
 
-Nếu index có 5 shard và terminate_after=1000, đây không phải giới hạn toàn request là 1.000 document; giới hạn áp dụng theo từng shard. Tổng lượng thu thập tiềm năng có thể lớn hơn nhiều so với con số tham số.
+If an index has 5 shards and `terminate_after=1000`, this is not a global request cap of 1,000 documents; the cap applies per shard. Total potential collection across shards can be much larger than the parameter value.
 
-### 5.2. terminate_after được áp dụng trước sort
+### 5.2. terminate_after applies before sorting
 
-Đây là điểm đặc biệt quan trọng: terminate_after được áp dụng trước bước sort. Vì vậy, nếu query yêu cầu top sản phẩm phổ biến nhất hoặc mới nhất, shard có thể dừng trước khi gặp các document tốt nhất theo sort.
+This is an especially important point: `terminate_after` applies before the sort step. Thus, if a query requests the most popular or newest products, a shard can stop before encountering the best documents according to sort.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -454,40 +454,40 @@ Ví dụ:
 }
 ~~~
 
-Nếu terminate_after dừng thu thập sớm, document có popularity rất cao nhưng được gặp sau ngưỡng có thể không được xem xét. Kết quả không còn đảm bảo là top-N chính xác trên toàn bộ tập khớp.
+If `terminate_after` halts collection early, documents with very high popularity encountered past the threshold may never be evaluated. Results are no longer guaranteed to be the exact top-N across the entire matching set.
 
-### 5.3. Khi nào dùng và khi nào không dùng?
+### 5.3. When to use and when not to use?
 
-Có thể cân nhắc terminate_after cho use case chấp nhận kết quả gần đúng hoặc chỉ cần phát hiện có đủ một lượng document khớp.
+Consider `terminate_after` for use cases accepting approximate results or merely checking whether enough matching documents exist.
 
-Không nên dùng khi cần:
+Do not use it when you need:
 
-- Tổng hit chính xác.
-- Top-N đúng tuyệt đối theo sort.
-- Báo cáo hoặc đối soát.
-- Aggregation phải phản ánh toàn bộ document khớp.
-- Phân trang đầy đủ qua toàn bộ tập kết quả.
+- Exact total hits.
+- Strictly accurate top-N by sort.
+- Reporting or reconciliation.
+- Aggregations reflecting all matching documents.
+- Complete pagination across the entire result set.
 
-Nếu request bị terminate sớm, không dùng total hit hoặc aggregation như thể chúng đại diện toàn bộ tập document. Kiểm tra terminated_early trong response và truyền trạng thái này tới tầng ứng dụng.
+If a request terminates early, do not treat total hits or aggregations as representing the whole document set. Inspect `terminated_early` in the response and propagate that status to the application layer.
 
-### 5.4. So sánh ba cơ chế
+### 5.4. Comparing the mechanisms
 
-| Cơ chế | Kiểm soát điều gì? | Có thể làm kết quả không đầy đủ? | Mục đích |
+| Mechanism | What does it control? | Can make results incomplete? | Purpose |
 |---|---|---|---|
-| track_total_hits=false | Không theo dõi tổng hit | Tổng không có sẵn; hit list vẫn được tìm theo query | Giảm chi phí đếm |
-| timeout | Thời gian search ở shard | Có, khi timeout | Giới hạn thời gian xử lý |
-| terminate_after | Số document thu thập trên mỗi shard | Có, dừng sớm trước sort | Giới hạn thu thập gần đúng |
-| size | Số hit trả về | Không tự làm tổng hit sai | Giới hạn response hits |
-| _source filtering | Field trong _source được trả | Không thay đổi tập hit | Giảm payload |
-| filter_path | Field trong JSON response | Không thay đổi search result nội bộ | Giảm response JSON gửi về |
+| `track_total_hits=false` | Disables total hit tracking | Total unavailable; hit list still queried normally | Reduces counting cost |
+| `timeout` | Search duration on shards | Yes, upon timeout | Caps processing time |
+| `terminate_after` | Documents collected per shard | Yes, stops early before sorting | Caps approximate collection |
+| `size` | Returned hit count | Does not itself invalidate total hits | Limits response hits |
+| `_source` filtering | Fields returned in `_source` | Does not alter hit set | Reduces payload |
+| `filter_path` | Fields in response JSON | Does not alter internal search results | Shrinks returned response JSON |
 
-Không thay cơ chế này bằng cơ chế khác chỉ vì chúng đều làm response ngắn hoặc nhanh hơn.
+Do not substitute one mechanism for another merely because they all make responses shorter or faster.
 
-## 6. Giảm kích thước response
+## 6. Reducing response size
 
-### 6.1. Chỉ trả số hit cần thiết
+### 6.1. Return only needed hits
 
-Nếu UI chỉ hiển thị 20 kết quả, đặt size=20. Không trả hàng trăm document rồi để client tự bỏ phần thừa.
+If the UI renders 20 results, set `size=20`. Do not return hundreds of documents and let the client discard the excess.
 
 ~~~json
 {
@@ -500,11 +500,11 @@ Nếu UI chỉ hiển thị 20 kết quả, đặt size=20. Không trả hàng t
 }
 ~~~
 
-size giới hạn số hit trong response, không thay thế giới hạn candidate hoặc exact count.
+`size` limits hits in the response; it does not replace candidate limits or exact counting.
 
-### 6.2. Lọc _source
+### 6.2. Filtering _source
 
-Nếu UI chỉ cần title, thumbnail và giá:
+If the UI only needs title, thumbnail, and price:
 
 ~~~json
 {
@@ -522,7 +522,7 @@ Nếu UI chỉ cần title, thumbnail và giá:
 }
 ~~~
 
-Có thể dùng includes/excludes:
+You can use `includes`/`excludes`:
 
 ~~~json
 {
@@ -544,11 +544,11 @@ Có thể dùng includes/excludes:
 }
 ~~~
 
-Source filtering giảm dữ liệu được trả về. Tuy nhiên, Elasticsearch có thể vẫn cần nạp và giải mã _source để trích xuất field được chọn; nó không đồng nghĩa chi phí fetch bằng 0. Nếu chỉ cần field có doc values, cân nhắc fields hoặc docvalue_fields.
+Source filtering reduces returned data. However, Elasticsearch may still need to load and decode `_source` to extract selected fields; it does not mean zero fetch cost. If only fields with doc values are needed, consider `fields` or `docvalue_fields`.
 
-### 6.3. Dùng docvalue_fields cho field phù hợp
+### 6.3. Using docvalue_fields for eligible fields
 
-Ví dụ lấy thời gian và giá từ doc values:
+Example reading timestamp and price from doc values:
 
 ~~~json
 {
@@ -569,13 +569,13 @@ Ví dụ lấy thời gian và giá từ doc values:
 }
 ~~~
 
-docvalue_fields phù hợp với các kiểu field hỗ trợ doc values như keyword, numeric và date. Không dùng nó để lấy nội dung text full-text thông thường. Kiểm tra kiểu dữ liệu và response format ở phiên bản Elasticsearch đang chạy.
+`docvalue_fields` fits field types supporting doc values such as `keyword`, numeric, and `date`. Do not use it to retrieve standard full-text content. Verify data types and response formats in your running Elasticsearch version.
 
-### 6.4. Chỉ trả field cần cho client
+### 6.4. Return only fields the client needs
 
-Search response mặc định có thể bao gồm metadata như _index, _id, _score, sort values và _source. Client không cần trường nào thì không nên phụ thuộc vào nó.
+Default search responses can include metadata like `_index`, `_id`, `_score`, sort values, and `_source`. Clients should not depend on fields they do not need.
 
-Nếu cần loại bớt JSON response, có thể dùng filter_path:
+To trim response JSON further, you can use `filter_path`:
 
 ~~~http
 POST /products/_search?filter_path=took,timed_out,hits.total,hits.hits._id,hits.hits._score,hits.hits._source.title
@@ -591,25 +591,25 @@ Content-Type: application/json
 }
 ~~~
 
-filter_path lọc các phần của response JSON ở tầng REST. Nó giảm payload truyền tới client nhưng **không thay thế tối ưu query/fetch bên trong Elasticsearch**. Muốn giảm chi phí thực thi, phải tối ưu query, size, fields, aggregations và các phần fetch.
+`filter_path` filters parts of the JSON response at the REST layer. It shrinks payloads sent to clients but **does not replace optimizing query/fetch work inside Elasticsearch**. To reduce execution cost, optimize queries, `size`, `fields`, aggregations, and fetch work.
 
-### 6.5. Không trả embedding hoặc raw content nếu UI không cần
+### 6.5. Do not return embeddings or raw content if the UI does not need them
 
-Các field như vector embedding, nội dung HTML lớn, log payload, file metadata hoặc full description có thể làm response phình to.
+Fields like vector embeddings, large HTML bodies, log payloads, file metadata, or full descriptions can bloat responses.
 
-Thông thường:
+Typically:
 
-- Dùng vector cho truy vấn nhưng không trả vector trong hits.
-- Chỉ trả snippet hoặc excerpt thay cho toàn văn.
-- Trả URL tham chiếu cho binary/object storage thay vì nhúng base64.
-- Chỉ trả field hiển thị ở trang hiện tại.
-- Dùng endpoint detail riêng nếu người dùng mở một document.
+- Use vectors for querying without returning vectors in hits.
+- Return snippets or excerpts instead of full text.
+- Return reference URLs to binary/object storage rather than embedding base64.
+- Return only fields rendered on the current page.
+- Use a dedicated detail endpoint when the user opens a document.
 
-## 7. Aggregation và exact count
+## 7. Aggregations and exact counts
 
-### 7.1. size=0 khi chỉ cần aggregation
+### 7.1. size=0 when only aggregations are needed
 
-Nếu endpoint chỉ cần số lượng theo category, không cần trả document hits:
+If an endpoint only needs counts by category without returning document hits:
 
 ~~~json
 {
@@ -630,17 +630,17 @@ Nếu endpoint chỉ cần số lượng theo category, không cần trả docum
 }
 ~~~
 
-size=0 loại bỏ hit documents khỏi response, nhưng Elasticsearch vẫn phải chạy aggregation trên tập document phù hợp. Nó không làm aggregation miễn phí.
+`size=0` omits hit documents from the response, yet Elasticsearch still runs aggregations over the matching document set. It does not make aggregations free.
 
-### 7.2. track_total_hits=false không tắt aggregation
+### 7.2. track_total_hits=false does not disable aggregations
 
-track_total_hits điều khiển theo dõi tổng hit, không tắt aggregation. Ví dụ query trên vẫn có thể trả buckets dù hits.total không được theo dõi.
+`track_total_hits` controls total hit tracking, not aggregations. The query above still returns buckets even when `hits.total` is untracked.
 
-Ngược lại, nếu aggregation phải xử lý hàng triệu document hoặc field có cardinality cao, chi phí có thể vẫn lớn. Tối ưu aggregation riêng: filter sớm, chọn field đúng, giới hạn buckets, cân nhắc composite aggregation cho phân trang buckets và theo dõi memory.
+Conversely, if an aggregation processes millions of documents or high-cardinality fields, cost can remain high. Optimize aggregations separately: filter early, pick suitable fields, limit buckets, consider composite aggregations for bucket pagination, and monitor memory.
 
-### 7.3. Khi chỉ cần count, cân nhắc Count API
+### 7.3. When only a count is needed, consider Count API
 
-Nếu endpoint chỉ cần tổng số document khớp, có thể dùng Count API:
+If an endpoint needs only the total matching document count, you can use the Count API:
 
 ~~~http
 POST /orders/_count
@@ -658,55 +658,26 @@ Content-Type: application/json
 }
 ~~~
 
-Count API trả số document khớp mà không phải trả hits hoặc sort chúng như một search request. Nó vẫn phải thực hiện công việc xác định document phù hợp; không được xem là phép tính miễn phí. Nếu cần cả danh sách hits và count chính xác, hãy cân nhắc liệu hai request riêng có thực sự cần thiết hay có thể dùng track_total_hits=true trong cùng search.
+The Count API returns the matching document count without returning or sorting hits like a search request. It still performs work to identify matching documents; do not assume it is free. If both hits and exact counts are needed, evaluate whether two separate requests are truly warranted or if `track_total_hits=true` in a single search makes more sense.
 
-### 7.4. Cardinality aggregation không phải exact count
+### 7.4. Cardinality aggregation is not an exact count
 
-Cardinality aggregation ước lượng số giá trị duy nhất bằng thuật toán HyperLogLog++. Nó phù hợp cho distinct count quy mô lớn khi chấp nhận sai số có kiểm soát; không thay thế exact count khi nghiệp vụ yêu cầu số chính xác.
+The `cardinality` aggregation estimates distinct value counts using HyperLogLog++. It fits large-scale distinct counts where controlled approximation is acceptable; it does not replace exact counts when business logic demands exact numbers.
 
-Phân biệt:
+Distinguish:
 
-- hits.total: số document khớp query.
-- _count API: số document khớp query.
-- cardinality: ước lượng số giá trị duy nhất của một field.
-- terms bucket doc_count: số document trong từng bucket; tổng các bucket có thể không bằng tổng hit nếu chỉ lấy top buckets.
+- `hits.total`: number of documents matching the query.
+- `_count` API: number of documents matching the query.
+- `cardinality`: estimated number of distinct values of a field.
+- `terms` bucket `doc_count`: documents in each bucket; bucket sums may not equal total hits if only top buckets are fetched.
 
-## 8. Phân trang khi không cần total hits chính xác
+## 8. Paginating without needing exact total hits
 
-### 8.1. Dùng size + 1 để xác định has_more
+### 8.1. Using size + 1 to determine has_more
 
-Một giao diện infinite scroll thường chỉ cần biết còn kết quả tiếp theo hay không.
+An infinite scroll UI usually only needs to know whether more results remain.
 
-Nếu page size là 20, request 21 hit:
-
-~~~json
-{
-  "size": 21,
-  "track_total_hits": false,
-  "query": {
-    "match": {
-      "title": "tai nghe bluetooth"
-    }
-  },
-  "sort": [
-    { "_score": "desc" },
-    { "product_id": "asc" }
-  ]
-}
-~~~
-
-Ứng dụng xử lý:
-
-1. Nếu trả 0 đến 20 hit, không có trang kế tiếp theo snapshot/query hiện tại.
-2. Nếu trả 21 hit, trả 20 hit đầu cho client và đặt has_more=true.
-3. Hit thứ 21 chỉ dùng để xác nhận còn dữ liệu.
-4. Cursor trang kế tiếp phải lấy sort values của hit thứ 20 đã trả cho client, không lấy hit thứ 21.
-
-Tại sao cursor lấy từ hit thứ 20? Vì request kế tiếp phải bắt đầu sau document cuối cùng người dùng đã nhận. Nếu lấy sort values của hit thứ 21, document đó sẽ bị bỏ qua.
-
-### 8.2. Kết hợp search_after
-
-Request đầu:
+If page size is 20, request 21 hits:
 
 ~~~json
 {
@@ -724,7 +695,36 @@ Request đầu:
 }
 ~~~
 
-Giả sử ứng dụng trả 20 hit đầu và hit thứ 20 có sort values:
+The application handles it as follows:
+
+1. If 0 to 20 hits return, there is no next page for the current snapshot/query.
+2. If 21 hits return, return the first 20 hits to the client and set `has_more=true`.
+3. The 21st hit serves solely to confirm more data exists.
+4. The next page cursor must take sort values from the 20th hit returned to the client, not the 21st hit.
+
+Why take the cursor from hit 20? Because the next request must resume right after the last document the user received. Using the 21st hit's sort values would skip that document.
+
+### 8.2. Combining with search_after
+
+First request:
+
+~~~json
+{
+  "size": 21,
+  "track_total_hits": false,
+  "query": {
+    "match": {
+      "title": "tai nghe bluetooth"
+    }
+  },
+  "sort": [
+    { "_score": "desc" },
+    { "product_id": "asc" }
+  ]
+}
+~~~
+
+Suppose the application returns the first 20 hits and the 20th hit has sort values:
 
 ~~~json
 {
@@ -732,7 +732,7 @@ Giả sử ứng dụng trả 20 hit đầu và hit thứ 20 có sort values:
 }
 ~~~
 
-Request trang kế tiếp dùng:
+The next page request uses:
 
 ~~~json
 {
@@ -751,49 +751,49 @@ Request trang kế tiếp dùng:
 }
 ~~~
 
-Giá trị trên chỉ là ví dụ. Ứng dụng phải sao chép chính xác sort array từ hit cuối đã trả, giữ nguyên kiểu và thứ tự.
+Values above are illustrative. The application must copy the exact `sort` array from the last returned hit, preserving types and order.
 
-### 8.3. PIT để giữ snapshot
+### 8.3. PIT to hold a snapshot
 
-Khi dữ liệu có thể thay đổi trong lúc người dùng lật trang, dùng PIT cùng search_after. Mỗi request trong cùng phiên cần giữ query và sort nhất quán, gia hạn keep_alive và dùng PIT ID mới nhất nếu response cập nhật ID.
+When data can change while users flip pages, use PIT together with `search_after`. Each request in the session must keep query and sort consistent, extend `keep_alive`, and use the latest PIT ID if the response updates it.
 
-Nếu query có score phụ thuộc thời gian, truyền cùng một now value cho toàn bộ phiên phân trang. Nếu không, thứ hạng có thể thay đổi giữa các trang dù PIT giữ snapshot document.
+If a query has time-dependent scoring, pass the exact same `now` value for the entire pagination session. Otherwise, rankings can change between pages even though PIT preserves document snapshots.
 
-### 8.4. Không có total không có nghĩa không thể hiển thị UX tốt
+### 8.4. Missing total does not preclude good UX
 
-Một số cách hiển thị:
+Some ways to display:
 
-- “Đang hiển thị 20 kết quả” thay vì “Có chính xác 20 kết quả”.
-- “Còn kết quả tiếp theo” khi has_more=true.
-- “Đã tải hết kết quả” khi request hoàn tất và không có hit dư.
-- “Có ít nhất 10.000 kết quả” khi relation là gte.
-- Ẩn tổng số nếu ứng dụng không cần nó.
+- "Showing 20 results" instead of "Exactly 20 results".
+- "More results available" when `has_more=true`.
+- "All results loaded" when the request completed with no extra hit.
+- "At least 10,000 results" when `relation` is `gte`.
+- Hide total counts if the application does not need them.
 
-Đừng biến một cận dưới thành số chính xác hoặc partial response thành “đã tải hết”.
+Do not turn a lower bound into an exact count or a partial response into "all loaded".
 
-## 9. Điều khiển shard fan-out và chi phí điều phối
+## 9. Controlling shard fan-out and coordination cost
 
-### 9.1. Mỗi shard có công việc riêng
+### 9.1. Every shard does its own work
 
-Search request thường được gửi tới các shard phù hợp. Coordinating node thu thập kết quả từ shard, reduce và trả response. Nếu alias trỏ tới nhiều index với hàng trăm shard, một truy vấn nhỏ từ client vẫn có thể tạo nhiều shard request.
+Search requests are typically sent to relevant shards. The coordinating node gathers shard results, reduces them, and returns the response. If an alias points to many indices with hundreds of shards, a small client query can still trigger hundreds of shard requests.
 
-Chi phí có thể đến từ:
+Costs can stem from:
 
-- Query execution trên từng shard.
+- Query execution on each shard.
 - Exact hit counting.
-- Sort và top-N collection.
-- Aggregation.
-- Fetch document và _source.
-- Network giữa node.
-- Reduce kết quả tại coordinating node.
+- Sorting and top-N collection.
+- Aggregations.
+- Fetching documents and `_source`.
+- Inter-node networking.
+- Result reduction on the coordinating node.
 
-Giảm số shard tham gia có thể quan trọng hơn việc giảm vài field trong response.
+Reducing the number of participating shards can matter more than trimming a few response fields.
 
-### 9.2. Routing và filter
+### 9.2. Routing and filters
 
-Nếu dữ liệu được phân vùng theo tenant và ứng dụng biết tenant ID, dùng routing khi index/search theo cùng routing scheme. Điều này có thể giảm số shard được truy vấn.
+If data is partitioned by tenant and the application knows the tenant ID, use routing during indexing and searching under the same routing scheme. This can reduce the number of shards queried.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /orders/_search?routing=tenant-a
@@ -812,29 +812,29 @@ Content-Type: application/json
 }
 ~~~
 
-Routing phải nhất quán với cách document được index. Filter tenant vẫn cần được áp dụng để bảo đảm semantics và authorization. Không tự thêm routing do client không đáng tin cậy cung cấp.
+Routing must align with how documents were indexed. Tenant filters must still be applied to ensure semantics and authorization. Do not pass untrusted client-supplied routing values directly.
 
-### 9.3. Giới hạn số shard request đồng thời
+### 9.3. Limiting concurrent shard requests
 
-Search API có tùy chọn max_concurrent_shard_requests để giới hạn số shard request đồng thời trên mỗi node cho một search request. Nó có thể giúp kiểm soát fan-out và tải đột biến, nhưng đặt quá thấp có thể tăng latency.
+The Search API provides `max_concurrent_shard_requests` to cap concurrent shard requests per node for a single search request. It helps smooth fan-out and traffic bursts, though setting it too low can increase latency.
 
-Đây là núm điều chỉnh cần benchmark theo số shard, node, concurrency và workload. Không tăng đồng thời batch indexing, search concurrency và shard concurrency mà không quan sát CPU, queue và p95/p99.
+This knob must be benchmarked against shard counts, nodes, concurrency, and workload. Never raise batch indexing, search concurrency, and shard concurrency simultaneously without watching CPU, queues, and p95/p99.
 
 ### 9.4. pre_filter_shard_size
 
-Với truy vấn trên nhiều shard, pre_filter_shard_size có thể kích hoạt giai đoạn pre-filter để bỏ qua shard chắc chắn không có kết quả theo điều kiện có thể kiểm tra trước. Tính hữu ích phụ thuộc query, shard count, routing và metadata. Không thay thế filter trong query hoặc schema tốt.
+For multi-shard queries, `pre_filter_shard_size` can trigger a pre-filter phase to skip shards guaranteed to have no matches based on pre-checkable conditions. Effectiveness depends on query, shard count, routing, and metadata. It does not replace query filters or good schema design.
 
 ### 9.5. batched_reduce_size
 
-Khi một request nhận kết quả từ rất nhiều shard, coordinating node phải reduce dữ liệu. batched_reduce_size giới hạn số shard results được reduce cùng lúc để kiểm soát memory. Điều chỉnh có thể làm thay đổi trade-off giữa memory và latency; chỉ thay đổi sau khi đo trên cluster nhiều shard.
+When a request receives results from very many shards, the coordinating node must reduce the data. `batched_reduce_size` caps how many shard results are reduced at once to bound memory. Tuning it trades off between memory and latency; change it only after measuring on multi-shard clusters.
 
-## 10. Request cache và tính ổn định của truy vấn
+## 10. Request cache and query stability
 
 ### 10.1. Search request cache
 
-Request cache có thể hữu ích cho request aggregation lặp lại, đặc biệt khi request không cần hits. Search request cache mặc định thường phù hợp nhất với request có size=0. Cache có thể bị invalidation khi shard refresh và dữ liệu thay đổi.
+The request cache can help repeated aggregation requests, especially when hits are unneeded. By default, the search request cache suits requests with `size=0`. Cached entries are invalidated when shards refresh and data changes.
 
-Một request ví dụ:
+Example request:
 
 ~~~http
 POST /products/_search?request_cache=true
@@ -858,42 +858,42 @@ Content-Type: application/json
 }
 ~~~
 
-Chỉ bật khi request đủ ổn định và có khả năng được gọi lặp lại. Cache không giúp nhiều nếu mọi request có tham số khác nhau hoặc index refresh liên tục.
+Enable only when requests are stable and likely to repeat. Caching helps little if every request carries differing parameters or indices refresh continuously.
 
-### 10.2. now và script params có thể làm cache kém hiệu quả
+### 10.2. now and script params can reduce cache effectiveness
 
-Truy vấn sử dụng now hoặc params thay đổi theo từng request có thể tạo cache key khác nhau hoặc kết quả thay đổi liên tục. Với báo cáo theo ngày đã chốt, tính ranh giới thời gian cố định ở ứng dụng và gửi timestamp cụ thể để truy vấn lặp lại dễ tái sử dụng hơn.
+Queries using `now` or per-request varying parameters generate distinct cache keys or continuously changing results. For reports over closed days, compute fixed time boundaries in the application and pass explicit timestamps so repeated queries are easier to reuse.
 
-Không làm tròn thời gian chỉ để cache nếu nghiệp vụ thực sự yêu cầu rolling window. Đúng dữ liệu quan trọng hơn cache hit rate.
+Do not round timestamps solely for caching if business rules genuinely demand rolling windows. Data accuracy matters more than cache hit rates.
 
-### 10.3. Request cache không thay query cache
+### 10.3. Request cache does not replace query cache
 
-Request cache lưu kết quả search request phù hợp ở cấp shard. Query cache lưu kết quả filter/query context phù hợp theo segment. Hai cache có semantics và điều kiện sử dụng khác nhau; không nên gộp chúng thành một khái niệm.
+The request cache stores eligible search request results at the shard level. The query cache stores eligible filter/query context results per segment. The two caches have distinct semantics and usage conditions; do not conflate them into one concept.
 
-## 11. Những phần response thường làm tăng chi phí
+## 11. Response components that typically drive cost
 
-| Thành phần | Tác động có thể có | Cách kiểm soát |
+| Component | Potential impact | Control measure |
 |---|---|---|
-| Exact total hits | Tiếp tục đếm document khớp | false hoặc threshold nếu phù hợp |
-| size lớn | Fetch và serialize nhiều document | Chỉ lấy số hit UI cần |
-| _source lớn | Tăng I/O, parse và network | Source filtering hoặc docvalue_fields |
-| Highlight | Phân tích field và tạo fragment | Chỉ highlight field cần thiết |
-| Explain | Tính và trả chi tiết score | Chỉ bật cho debug |
-| Profile | Thu thập số liệu chi tiết từng phần query | Dùng tạm thời khi chẩn đoán |
-| Aggregation cardinality cao | Tăng CPU/memory và reduce | Filter sớm, giới hạn bucket, composite |
-| Script score | Chạy script trên candidate | Thu hẹp inner query, dùng function_score nếu đủ |
-| Nested query/inner_hits | Thêm công việc nested và fetch | Giới hạn inner_hits và nested scope |
-| Sort nhiều field | Đọc/so sánh nhiều sort values | Giữ sort keys cần thiết |
-| Nhiều shard | Fan-out, network và reduce | Routing, index design, shard sizing |
-| Large response metadata | JSON và network overhead | Chọn field cần trả, filter_path |
+| Exact total hits | Keeps counting matching documents | `false` or threshold where appropriate |
+| Large `size` | Fetches and serializes many documents | Fetch only hits needed by UI |
+| Large `_source` | Increases I/O, parsing, and network | Source filtering or `docvalue_fields` |
+| Highlighting | Analyzes fields and builds fragments | Highlight only essential fields |
+| Explain | Computes and returns score details | Enable only for debugging |
+| Profile | Collects detailed per-query-part timings | Use temporarily when diagnosing |
+| High-cardinality aggregations | Increases CPU/memory and reduce work | Filter early, cap buckets, composite |
+| Script scoring | Runs scripts over candidates | Narrow inner query, use `function_score` if sufficient |
+| Nested queries / `inner_hits` | Adds nested and fetch work | Cap `inner_hits` and nested scope |
+| Multi-field sorting | Reads/compares multiple sort values | Keep only essential sort keys |
+| Many shards | Fan-out, networking, and reduce | Routing, index design, shard sizing |
+| Large response metadata | JSON and network overhead | Select returned fields, `filter_path` |
 
-Một response nhỏ không chứng minh query rẻ. Ví dụ size=1 có thể vẫn phải xét hàng triệu candidate để tìm document tốt nhất. Ngược lại, query đơn giản có thể chạy nhanh nhưng response lớn do trả nhiều _source.
+A small response does not prove a query was cheap. For example, `size=1` may still evaluate millions of candidates to find the top document. Conversely, a simple query can run quickly while producing a huge response from returning large `_source` payloads.
 
-## 12. Thiết kế response contract cho API ứng dụng
+## 12. Designing response contracts for application APIs
 
-### 12.1. Không dùng một con số cho mọi trạng thái
+### 12.1. Do not use a single number for every state
 
-API có thể trả cấu trúc:
+An API can return a structure like:
 
 ~~~json
 {
@@ -915,35 +915,35 @@ API có thể trả cấu trúc:
 }
 ~~~
 
-Nếu track_total_hits=false, total có thể là null/không có trường theo contract, thay vì value=0. Nếu relation=gte, exact=false. Nếu timed_out hoặc shard failures, execution.partial cần phản ánh trạng thái kết quả.
+If `track_total_hits=false`, `total` can be `null`/omitted per contract rather than `value=0`. If `relation=gte`, `exact=false`. If `timed_out` or shard failures occur, `execution.partial` must reflect result status.
 
-Đây là schema ứng dụng minh họa, không phải response mặc định của Elasticsearch.
+This is an illustrative application schema, not the default Elasticsearch response.
 
-### 12.2. Xử lý các trạng thái
+### 12.2. Handling statuses
 
-| Elasticsearch response | Cách API ứng dụng nên diễn giải |
+| Elasticsearch response | How application API should interpret |
 |---|---|
-| timed_out=false, failed shards=0 | Search hoàn tất theo trạng thái shard được báo |
-| timed_out=true | Kết quả có thể chưa đầy đủ |
-| failed shards > 0 | Có shard không trả kết quả thành công |
-| relation=eq | Total chính xác trong request hoàn tất |
-| relation=gte | Total là cận dưới |
-| total không có sẵn | Không biết tổng số; không gán 0 |
-| terminated_early=true | Thu thập bị dừng sớm; không coi hits/total/aggregations là đầy đủ |
+| `timed_out=false`, failed shards `0` | Search completed per reported shard status |
+| `timed_out=true` | Results may be incomplete |
+| failed shards `> 0` | Some shards failed to return successful results |
+| `relation=eq` | Exact total within a completed request |
+| `relation=gte` | Total is a lower bound |
+| total unavailable | Total count unknown; do not set to `0` |
+| `terminated_early=true` | Collection stopped early; do not treat hits/total/aggregations as complete |
 
-Nếu ứng dụng cho phép partial result, trả cờ rõ ràng và không đưa vào báo cáo chính xác. Nếu nghiệp vụ yêu cầu đầy đủ, cấu hình allow_partial_search_results=false và xử lý lỗi phù hợp.
+If the application permits partial results, return an explicit flag and exclude them from exact reports. If business rules demand completeness, configure `allow_partial_search_results=false` and handle errors appropriately.
 
-### 12.3. Cursor nên được bảo vệ
+### 12.3. Cursors must be protected
 
-Cursor pagination có thể chứa PIT ID, search_after values, query fingerprint, sort definition và thông tin tenant/session. Không nên để client tự sửa các giá trị này.
+Pagination cursors can hold PIT IDs, `search_after` values, query fingerprints, sort definitions, and tenant/session info. Clients should never be able to alter these values directly.
 
-Có thể ký hoặc mã hóa cursor, gắn với user/tenant và thời hạn. Backend phải xác thực quyền ở mỗi request, kể cả khi PIT đang mở. PIT không phải cơ chế authorization.
+Sign or encrypt cursors, binding them to user/tenant and expiration. The backend must verify permissions on every request, even while a PIT is open. PIT is not an authorization mechanism.
 
-## 13. REST lab: track_total_hits, timeout và payload
+## 13. REST lab: track_total_hits, timeout, and payload
 
-Lab dùng index riêng với dữ liệu giả. Cần endpoint HTTPS, API key có quyền tạo index, ghi document và search.
+This lab uses a dedicated index with dummy data. An HTTPS endpoint and API key with permissions to create indices, write documents, and search are required.
 
-### 13.1. Chuẩn bị
+### 13.1. Preparation
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -951,9 +951,9 @@ export ES_API_KEY="your-api-key"
 export INDEX="lab_search_response_009"
 ~~~
 
-Không commit API key vào Git hoặc đưa secret vào URL/log. Nếu index cùng tên đã tồn tại, chọn tên lab khác; không xóa index không rõ quyền sở hữu.
+Do not commit API keys to Git or put secrets in URLs/logs. If an index with the same name exists, choose another lab name; do not delete indices whose ownership is unclear.
 
-### 13.2. Tạo index và mapping
+### 13.2. Create index and mapping
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -976,7 +976,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-### 13.3. Nạp document mẫu
+### 13.3. Load sample documents
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1003,9 +1003,9 @@ curl --fail-with-body --silent --show-error \
 NDJSON
 ~~~
 
-Nếu bulk response không có lỗi và tám thao tác thành công, _count của index dự kiến là 8. Lab dùng ID cố định nên chạy lại sẽ ghi đè cùng document, không tạo thêm bản sao.
+If the bulk response has no errors and eight operations succeed, `_count` of the index is expected to be 8. The lab uses fixed IDs so re-running overwrites the same documents rather than creating duplicates.
 
-### 13.4. Đếm chính xác
+### 13.4. Exact count
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1024,9 +1024,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Có 7 document status=published trong corpus mẫu, nên nếu request hoàn tất và không có shard failure, hits.total dự kiến là value=7, relation=eq. Response chỉ trả tối đa 3 document vì size=3.
+There are 7 documents with `status=published` in the sample corpus, so if the request completes with no shard failures, `hits.total` is expected to be `value=7`, `relation=eq`. The response returns at most 3 documents because `size=3`.
 
-### 13.5. Tắt total-hit tracking
+### 13.5. Disabling total-hit tracking
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1045,9 +1045,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kết quả vẫn trả tối đa ba document phù hợp. Không diễn giải việc total không được trả về thành zero matching documents.
+The result still returns up to three matching documents. Do not interpret an omitted total as zero matching documents.
 
-### 13.6. Đếm chính xác tới ngưỡng
+### 13.6. Counting accurately up to a threshold
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1066,11 +1066,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Với 7 document published, response total dự kiến có value=5, relation=gte. Đây là cận dưới, không phải tổng chính xác.
+With 7 published documents, the response total is expected to be `value=5`, `relation=gte`. This is a lower bound, not an exact total.
 
-Thử thay ngưỡng thành 10: vì số hit là 7, response dự kiến value=7, relation=eq.
+Try changing the threshold to 10: since hits are 7, the response is expected to be `value=7`, `relation=eq`.
 
-### 13.7. Filter tenant và trạng thái trước khi trả kết quả
+### 13.7. Filtering tenant and status before returning results
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1092,9 +1092,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng 6 document của tenant-a có status published. p-004 bị loại vì draft; p-006 bị loại vì thuộc tenant-b. Đây là filter nghiệp vụ và phân quyền ở backend; không dựa vào client tự truyền tenant ID.
+Expect 6 documents belonging to `tenant-a` with `status` published. `p-004` is excluded for being `draft`; `p-006` is excluded for belonging to `tenant-b`. This represents business filtering and backend authorization; never rely on clients passing tenant IDs unchecked.
 
-### 13.8. Giảm payload bằng source filtering
+### 13.8. Shrinking payload with source filtering
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1113,9 +1113,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-So sánh với request không có _source filter. Response không còn description dài. Tập hit và điều kiện match vẫn giữ nguyên.
+Compare with a request without `_source` filtering. The response omits long `description` fields. The hit set and match conditions remain identical.
 
-### 13.9. Chỉ chạy aggregation
+### 13.9. Running aggregations only
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1140,9 +1140,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-hits.hits không có document vì size=0, nhưng aggregation vẫn được tính. Trong corpus mẫu, bucket audio chứa các document published phù hợp; bucket computer-accessories chứa bàn phím cơ. Aggregation doc_count là số document trong bucket, không phải tổng hit response size.
+`hits.hits` has no documents because `size=0`, yet the aggregation still computes. In the sample corpus, the `audio` bucket holds matching published documents; `computer-accessories` holds the mechanical keyboard. Aggregation `doc_count` is the document count in each bucket, not total hit response size.
 
-### 13.10. Thử timeout
+### 13.10. Testing timeout
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1157,11 +1157,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Index lab nhỏ có thể hoàn tất trước 1 ms nên timed_out có thể vẫn là false. Đây không phải bài test bắt buộc phải timeout; mục tiêu là quan sát trường timed_out và hiểu response contract. Không tạo tải cực lớn trên cluster dùng chung chỉ để ép timeout.
+The small lab index may finish within 1 ms so `timed_out` might remain `false`. This is not a test forced to timeout; the goal is observing the `timed_out` field and understanding the response contract. Do not generate massive load on shared clusters just to force a timeout.
 
-Nếu môi trường thử nghiệm có query đủ nặng và timeout xảy ra, ghi nhận timed_out=true và xác minh ứng dụng không đánh dấu kết quả là đầy đủ.
+If a test environment runs a sufficiently heavy query and a timeout occurs, note `timed_out=true` and verify the application does not mark the results complete.
 
-### 13.11. Thử terminate_after
+### 13.11. Testing terminate_after
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1182,11 +1182,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Trong index lab một shard mặc định, Elasticsearch có thể dừng sau khi thu thập một document khớp và response có thể báo terminated_early=true. Do terminate_after áp dụng trước sort, document trả về không được đảm bảo là document có giá thấp nhất trong toàn bộ tập published.
+On a default single-shard lab index, Elasticsearch may stop after collecting one matching document and the response may report `terminated_early=true`. Because `terminate_after` applies before sorting, the returned document is not guaranteed to be the lowest-priced document across the entire published set.
 
-Kết quả thực tế phụ thuộc số shard, thứ tự segment và dữ liệu. Không dùng ví dụ này làm truy vấn production để lấy top-N chính xác.
+Actual results depend on shard count, segment order, and data. Never use this example as a production query for exact top-N retrieval.
 
-### 13.12. Chỉ lấy một phần response bằng filter_path
+### 13.12. Taking part of the response with filter_path
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1205,11 +1205,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-filter_path làm response JSON gọn hơn. Nó không thay thế việc giảm size, source filtering hoặc tối ưu query.
+`filter_path` makes the JSON response smaller. It does not replace reducing `size`, source filtering, or query optimization.
 
-### 13.13. Dọn index lab
+### 13.13. Cleaning up the lab index
 
-Chỉ xóa khi xác nhận index do bạn tạo và không còn cần:
+Delete only once confirmed you created the index and no longer need it:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1217,13 +1217,13 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Lệnh này xóa toàn bộ index. Không chạy trên index nghiệp vụ hoặc index dùng chung.
+This command deletes the entire index. Never run it on business or shared indices.
 
-## 14. Tích hợp Java và Spring Data Elasticsearch
+## 14. Java and Spring Data Elasticsearch integration
 
-### 14.1. Thiết kế API response riêng với Elasticsearch response
+### 14.1. Designing API responses separate from Elasticsearch responses
 
-Không nhất thiết trả nguyên SearchResponse cho frontend. Backend có thể chuyển đổi thành DTO rõ semantics:
+You do not need to pass raw `SearchResponse` objects straight to the frontend. The backend can convert them into DTOs with explicit semantics:
 
 ~~~java
 public record TotalHitsView(
@@ -1247,13 +1247,13 @@ public record ProductSearchResponse<T>(
 ) {}
 ~~~
 
-Nếu track_total_hits=false, total.value nên là null và exact=false. Nếu relation=gte, exact=false. Nếu timed_out hoặc shard failure, execution.partial=true theo chính sách API.
+If `track_total_hits=false`, `total.value` should be `null` and `exact=false`. If `relation=gte`, `exact=false`. If `timed_out` or shard failures occur, `execution.partial=true` per API policy.
 
-Đừng map total không có sẵn thành 0; 0 có nghĩa query hoàn tất và không có document phù hợp, khác hoàn toàn với “không yêu cầu đếm”.
+Never map unavailable totals to `0`; `0` means the query completed and matched zero documents, which differs completely from "counting not requested".
 
-### 14.2. Cấu hình request theo nhu cầu
+### 14.2. Configuring requests by need
 
-Pseudocode Java API Client:
+Java API Client pseudocode:
 
 ~~~java
 SearchRequest request = SearchRequest.of(s -> s
@@ -1270,9 +1270,9 @@ SearchRequest request = SearchRequest.of(s -> s
 );
 ~~~
 
-Builder API thay đổi theo phiên bản Java API Client. Đoạn trên minh họa mục tiêu cấu hình: size giới hạn hits trả về, trackTotalHits tắt exact count và source filtering giới hạn payload. Kiểm tra request JSON được gửi thực tế trong version đang dùng.
+Builder APIs vary by Java API Client version. The snippet illustrates the configuration goals: `size` limits returned hits, `trackTotalHits` disables exact counting, and source filtering bounds payloads. Verify the actual JSON request sent in your dependency version.
 
-### 14.3. Xử lý total relation
+### 14.3. Handling total relation
 
 Pseudocode:
 
@@ -1292,43 +1292,43 @@ TotalHitsView toView(TotalHits totalHits) {
 }
 ~~~
 
-Tên method và enum có thể khác theo version client. Điều cần giữ là:
+Method and enum names can vary across client versions. The invariants to preserve are:
 
-- Không có total: không biết tổng số.
-- relation eq: total chính xác.
-- relation gte: total là cận dưới.
+- Missing total: total count unknown.
+- `relation` `eq`: exact total.
+- `relation` `gte`: total is a lower bound.
 
-### 14.4. Xử lý timeout và shard failures
+### 14.4. Handling timeouts and shard failures
 
-Sau khi nhận response, kiểm tra:
+After receiving a response, inspect:
 
-- timed_out.
-- _shards.failed và failure details.
-- terminated_early.
-- hits.total.relation.
-- took và client elapsed time.
+- `timed_out`.
+- `_shards.failed` and failure details.
+- `terminated_early`.
+- `hits.total.relation`.
+- `took` and client elapsed time.
 
-Nếu request ném exception do allow_partial_search_results=false hoặc transport timeout, chuyển sang error path. Không catch mọi exception rồi trả danh sách rỗng, vì điều đó làm lỗi hạ tầng giống như “không có kết quả”.
+If the request throws an exception due to `allow_partial_search_results=false` or transport timeout, branch to error handling. Never catch all exceptions and return an empty list, as that disguises infrastructure failures as "no results".
 
-### 14.5. Pagination với search_after
+### 14.5. Pagination with search_after
 
-Trong cursor pagination:
+In cursor pagination:
 
-1. Dùng track_total_hits=false nếu không cần total.
-2. Đặt size phù hợp và sort ổn định.
-3. Lấy sort values của hit cuối đã trả cho client.
-4. Ký cursor có chứa query fingerprint, sort, PIT ID và sort values.
-5. Request sau xác minh cursor và dùng search_after.
-6. Khi dùng size+1, cursor lấy từ hit thứ pageSize, không phải hit dư.
-7. Đóng PIT khi hoàn tất hoặc hết phiên.
+1. Use `track_total_hits=false` if totals are unneeded.
+2. Set an appropriate `size` and stable sort.
+3. Extract sort values from the last hit returned to the client.
+4. Sign a cursor containing query fingerprint, sort, PIT ID, and sort values.
+5. Subsequent requests verify the cursor and pass `search_after`.
+6. When using `size+1`, take the cursor from hit `pageSize`, not the extra hit.
+7. Close PIT on completion or session expiration.
 
-Spring Data Elasticsearch có các abstraction Pageable, SearchHits và native query; hỗ trợ PIT/search_after tùy version. Khi cần semantics chi tiết, dùng Java API Client trong adapter hoặc native API được version Spring Data hỗ trợ. Không giả định PageRequest tự động chuyển thành cursor pagination.
+Spring Data Elasticsearch offers `Pageable`, `SearchHits`, and native query abstractions; PIT/`search_after` support varies by version. When granular semantics are needed, use the Java API Client in an adapter or native APIs supported by your Spring Data version. Do not assume `PageRequest` automatically translates to cursor pagination.
 
-## 15. Đo lường và tối ưu theo ngân sách
+## 15. Measuring and optimizing within budgets
 
-### 15.1. Tách query phase, fetch phase và network
+### 15.1. Separating query phase, fetch phase, and network
 
-Một search request có thể tốn ở nhiều giai đoạn:
+A search request can incur costs across multiple stages:
 
 ~~~text
 Client request
@@ -1337,7 +1337,7 @@ Client request
 Queue / coordinating node
    |
    v
-Query phase trên các shard
+Query phase on shards
    |-- Query matching
    |-- Sort / scoring
    |-- Total hit tracking
@@ -1358,144 +1358,144 @@ Serialize response
 Network -> Application -> UI
 ~~~
 
-took chủ yếu phản ánh thời gian Elasticsearch xử lý search, còn client elapsed time bao gồm nhiều phần khác. Đo cả hai để xác định bottleneck.
+`took` primarily reflects Elasticsearch search processing time, whereas client elapsed time covers many additional components. Measure both to pinpoint bottlenecks.
 
-### 15.2. Ma trận benchmark
+### 15.2. Benchmark matrix
 
-| Run | track_total_hits | size | _source | Mục tiêu |
+| Run | track_total_hits | size | _source | Goal |
 |---|---|---:|---|---|
-| A | true | 20 | Toàn bộ | Baseline exact count |
-| B | false | 20 | Toàn bộ | Đo chi phí total-hit tracking |
-| C | 1000 | 20 | Toàn bộ | Đo threshold |
-| D | false | 20 | Chọn 3 field | Đo payload/fetch |
-| E | false | 0 | Không cần hits | Đo aggregation-only |
-| F | false | 21 | Chọn 3 field | Infinite scroll has_more |
+| A | `true` | 20 | Full | Exact count baseline |
+| B | `false` | 20 | Full | Measure total-hit tracking cost |
+| C | `1000` | 20 | Full | Measure threshold |
+| D | `false` | 20 | Select 3 fields | Measure payload/fetch |
+| E | `false` | 0 | No hits needed | Measure aggregation-only |
+| F | `false` | 21 | Select 3 fields | Infinite scroll `has_more` |
 
-Giữ nguyên query, corpus, mapping, shard, concurrency và workload. Chạy warm-up, lặp nhiều lần, ghi median/p95/p99. Đừng thay đồng thời track_total_hits, size, source filtering và shard count rồi kết luận yếu tố nào tạo cải thiện.
+Keep query, corpus, mapping, shards, concurrency, and workload identical. Run warm-ups, repeat multiple times, and record median/p95/p99. Never change `track_total_hits`, `size`, source filtering, and shard counts simultaneously and guess which factor drove an improvement.
 
-### 15.3. Metrics cần theo dõi
+### 15.3. Metrics to monitor
 
-| Metric | Vì sao cần |
+| Metric | Why needed |
 |---|---|
-| Elasticsearch took | Thời gian xử lý search được báo từ cluster |
-| Client end-to-end latency | Thời gian thực tế ứng dụng chờ |
-| timed_out rate | Tỷ lệ search hết thời gian |
-| shard failure rate | Tỷ lệ response thiếu shard |
-| total relation distribution | Tỷ lệ eq/gte/không có total |
-| response bytes | Payload thực truyền qua mạng |
-| hits returned | Số document thực trả |
-| aggregation latency | Chi phí tổng hợp riêng |
-| CPU/heap/GC | Áp lực node |
-| search queue/rejections | Khả năng tiếp nhận tải |
-| PIT open count/lifetime | Chi phí giữ snapshot |
-| has_more ratio | Mức độ người dùng tiếp tục phân trang |
+| Elasticsearch `took` | Search processing time reported by the cluster |
+| Client end-to-end latency | Actual time the application waited |
+| `timed_out` rate | Rate of timed-out searches |
+| Shard failure rate | Rate of responses missing shards |
+| Total relation distribution | Share of `eq`/`gte`/no total |
+| Response bytes | Actual payload transferred over network |
+| Hits returned | Actual documents returned |
+| Aggregation latency | Separate aggregation cost |
+| CPU / heap / GC | Node pressure |
+| Search queue / rejections | Load absorption capacity |
+| PIT open count / lifetime | Snapshot retention cost |
+| `has_more` ratio | How often users continue paginating |
 
-### 15.4. Đặt ngân sách theo endpoint
+### 15.4. Setting per-endpoint budgets
 
-Không có một cấu hình dùng chung cho mọi endpoint:
+No single configuration fits every endpoint:
 
-| Endpoint | Total-hit policy | Response policy | Timeout/partial policy |
+| Endpoint | Total-hit policy | Response policy | Timeout / partial policy |
 |---|---|---|---|
-| Search box | false | size nhỏ, source tối thiểu | Timeout ngắn, UX chịu partial có nhãn |
-| Infinite scroll | false | size+1, cursor | PIT và cleanup |
-| Trang admin | Threshold hoặc true | Field phục vụ bảng | Có thể yêu cầu đầy đủ hơn |
-| Dashboard | false nếu aggregation đủ | size=0, buckets giới hạn | Cache khi phù hợp |
-| Báo cáo đối soát | true hoặc Count API | Chỉ dữ liệu cần thiết | Không chấp nhận partial |
-| Debug endpoint | Tùy mục tiêu | Explain/Profile có giới hạn | Chỉ dùng có kiểm soát |
+| Search box | `false` | Small `size`, minimal source | Short timeout, UX tolerates labeled partial |
+| Infinite scroll | `false` | `size+1`, cursor | PIT and cleanup |
+| Admin table | Threshold or `true` | Table-facing fields | May demand higher completeness |
+| Dashboard | `false` if aggregations suffice | `size=0`, bounded buckets | Cache where appropriate |
+| Reconciliation report | `true` or Count API | Essential data only | Partial unacceptable |
+| Debug endpoint | Per goal | Bounded Explain/Profile | Controlled use only |
 
-Ngân sách nên dựa trên SLA, số shard, kích thước index, concurrency và mức chính xác mà nghiệp vụ yêu cầu.
+Budgets should align with SLAs, shard counts, index sizes, concurrency, and required business precision.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| UI hiển thị 10.000 như tổng chính xác | relation gte bị bỏ qua | Đọc cả value và relation |
-| track_total_hits=false nhưng ứng dụng báo 0 | Không có total bị map thành zero | Biểu diễn total là unknown/null |
-| size=10 mà query vẫn chậm | Candidate rộng, exact count, sort hoặc aggregation | Tối ưu inner query/filter, total tracking và shard |
-| timed_out=true nhưng UI báo hết kết quả | Không kiểm tra timeout flag | Đánh dấu partial, cho retry |
-| HTTP 200 nhưng thiếu shard | Ứng dụng chỉ kiểm tra HTTP status | Kiểm tra _shards.failed và failures |
-| terminate_after trả top hit sai | Dừng trước sort | Không dùng khi cần top-N chính xác |
-| terminate_after không giới hạn toàn request | Nhầm per-shard thành global | Tính theo số shard và chấp nhận semantics |
-| size=0 nhưng aggregation vẫn chậm | Aggregation phải xử lý toàn tập phù hợp | Filter sớm, giới hạn buckets, benchmark |
-| filter_path làm query nhanh hơn nhiều như kỳ vọng | Nhầm response filtering với execution filtering | Giảm payload và tối ưu query riêng |
-| Source filtering giảm payload nhưng fetch vẫn tốn | _source cần giải mã để trích field | Dùng docvalue_fields khi field phù hợp |
-| Count API bị xem là miễn phí | Vẫn phải xác định document khớp | Giới hạn query và theo dõi latency |
-| timeout bị tăng liên tục | Query/shard/node bottleneck chưa xử lý | Profile, giảm fan-out và candidate |
-| PIT giữ tài nguyên quá lâu | Không đóng hoặc keep_alive quá dài | Cleanup và giới hạn phiên |
-| has_more sai ở trang cuối | Không dùng size+1 hoặc cursor sai | Dùng pageSize+1 và cursor của hit cuối đã trả |
+| UI shows 10,000 as an exact total | `relation` `gte` ignored | Read both `value` and `relation` |
+| `track_total_hits=false` yet app reports 0 | Missing total mapped to zero | Represent total as unknown/`null` |
+| `size=10` yet query stays slow | Broad candidates, exact count, sort, or aggregations | Optimize inner query/filters, total tracking, and shards |
+| `timed_out=true` yet UI says no more results | Timeout flag not checked | Mark partial, offer retry |
+| HTTP 200 yet missing shard data | App only checked HTTP status | Inspect `_shards.failed` and `failures` |
+| `terminate_after` returns wrong top hits | Stops before sorting | Do not use when exact top-N is required |
+| `terminate_after` fails to cap whole request | Confused per-shard with global | Account for shard count and semantics |
+| `size=0` yet aggregation stays slow | Aggregation must scan full matching set | Filter early, cap buckets, benchmark |
+| `filter_path` expected to speed queries greatly | Confused response filtering with execution filtering | Reduce payload and optimize queries separately |
+| Source filtering shrinks payload yet fetch stays costly | `_source` still decoded to extract fields | Use `docvalue_fields` when fields qualify |
+| Count API treated as free | Still must identify matching documents | Bound queries and monitor latency |
+| Timeout raised repeatedly | Underlying query/shard/node bottleneck unaddressed | Profile, cut fan-out and candidates |
+| PIT holds resources too long | Unclosed or excessive `keep_alive` | Cleanup and limit sessions |
+| `has_more` wrong on last page | Not using `size+1` or wrong cursor | Use `pageSize+1` and cursor of last returned hit |
 
-### 16.1. Trình tự chẩn đoán
+### 16.1. Diagnostic sequence
 
-1. Kiểm tra request có bật exact total hay không.
-2. Kiểm tra size và số shard tham gia.
-3. Đọc timed_out, _shards.failed và terminated_early.
-4. Xác minh relation của hits.total.
-5. Tách query-only khỏi aggregation và fetch.
-6. Giảm _source, highlight và các field response không cần.
-7. Đo took, client elapsed time và response bytes.
-8. Dùng Profile API tạm thời nếu cần xác định query bottleneck.
-9. Kiểm tra routing, shard fan-out, queue, CPU, heap và disk.
-10. Xác nhận ứng dụng không biến partial/unknown thành complete/zero.
+1. Check whether the request enables exact totals.
+2. Check `size` and the number of participating shards.
+3. Inspect `timed_out`, `_shards.failed`, and `terminated_early`.
+4. Verify `hits.total` `relation`.
+5. Isolate query-only cost from aggregations and fetch.
+6. Trim `_source`, highlights, and unneeded response fields.
+7. Measure `took`, client elapsed time, and response bytes.
+8. Temporarily use the Profile API to isolate query bottlenecks if needed.
+9. Inspect routing, shard fan-out, queues, CPU, heap, and disk.
+10. Confirm the application never turns partial/unknown into complete/zero.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-check exercises
 
-1. Phân biệt số document trong hits.hits với hits.total.
-2. relation=gte có ý nghĩa gì? Vì sao không được hiển thị value như tổng chính xác?
-3. Khi nào chọn track_total_hits=false, true và một số nguyên?
-4. Nếu size=20 và tổng hit là 100.000, response trả bao nhiêu document?
-5. Vì sao track_total_hits=false không làm aggregation miễn phí?
-6. timeout khác terminate_after ở điểm nào?
-7. Vì sao timeout=true không chứng minh query không có kết quả?
-8. allow_partial_search_results=false có ý nghĩa gì với API cần kết quả đầy đủ?
-9. terminate_after áp dụng theo shard hay toàn request?
-10. Vì sao terminate_after có thể làm top-N theo sort không chính xác?
-11. _source filtering khác filter_path thế nào?
-12. Khi nào dùng docvalue_fields?
-13. Vì sao size=0 vẫn có thể chạy aggregation tốn kém?
-14. Count API và cardinality aggregation khác nhau thế nào?
-15. Thiết kế has_more bằng size+1 cho page size 20; cursor lấy từ hit nào?
-16. Vì sao PIT cần thiết khi index thay đổi trong quá trình search_after?
-17. Nếu request timed_out=true nhưng có 10 hits, API nên trả execution state thế nào?
-18. Thiết kế benchmark so sánh exact count, threshold và disabled total tracking trên cùng query.
-19. Những metrics nào cần theo dõi để phân biệt query phase, fetch phase và network bottleneck?
-20. Một dashboard chỉ cần số đơn theo trạng thái; hãy đề xuất search request giảm payload và không đếm total hits không cần thiết.
+1. Distinguish document count in `hits.hits` from `hits.total`.
+2. What does `relation=gte` mean? Why must `value` never be shown as an exact total?
+3. When should you select `track_total_hits=false`, `true`, and an integer?
+4. If `size=20` and total hits are 100,000, how many documents does the response return?
+5. Why does `track_total_hits=false` not make aggregations free?
+6. How does `timeout` differ from `terminate_after`?
+7. Why does `timed_out=true` not prove a query has zero results?
+8. What does `allow_partial_search_results=false` mean for APIs needing complete results?
+9. Does `terminate_after` apply per shard or across the whole request?
+10. Why can `terminate_after` make sorted top-N inaccurate?
+11. How does `_source` filtering differ from `filter_path`?
+12. When should `docvalue_fields` be used?
+13. Why can `size=0` still execute expensive aggregations?
+14. How do the Count API and `cardinality` aggregation differ?
+15. Design `has_more` using `size+1` for page size 20; which hit supplies the cursor?
+16. Why is PIT needed when the index changes during `search_after`?
+17. If a request has `timed_out=true` but returns 10 hits, how should the API report execution state?
+18. Design a benchmark comparing exact count, threshold, and disabled total tracking on the same query.
+19. Which metrics help distinguish query phase, fetch phase, and network bottlenecks?
+20. A dashboard needs only order counts by status; propose a search request that minimizes payload and avoids unnecessary total hit counting.
 
-## 18. Checklist trước khi đưa search response vào production
+## 18. Pre-production checklist for search responses
 
-- [ ] Đã xác định endpoint có thực sự cần tổng hit chính xác hay không.
-- [ ] track_total_hits được đặt rõ: false, true hoặc threshold.
-- [ ] Ứng dụng đọc hits.total.value cùng relation.
-- [ ] Không biến total không có sẵn thành 0.
-- [ ] relation gte được hiển thị như cận dưới.
-- [ ] size chỉ lấy số hit UI cần.
-- [ ] Infinite scroll dùng size+1 hoặc cursor có semantics rõ.
-- [ ] Cursor lấy sort values từ hit cuối đã trả, không phải hit dư.
-- [ ] Deep pagination dùng search_after và PIT khi cần snapshot.
-- [ ] Timeout được cấu hình theo ngân sách endpoint.
-- [ ] Ứng dụng kiểm tra timed_out và shard failures.
-- [ ] Partial results có trạng thái riêng, không giả làm kết quả đầy đủ.
-- [ ] terminate_after chỉ dùng khi chấp nhận semantics dừng sớm.
-- [ ] Không dùng terminate_after cho exact count, top-N chính xác hoặc báo cáo đầy đủ.
-- [ ] _source filtering/fields được giới hạn theo nhu cầu UI.
-- [ ] docvalue_fields chỉ dùng với field hỗ trợ doc values.
-- [ ] filter_path không bị nhầm là tối ưu query execution.
-- [ ] Aggregation có size=0 khi không cần hits và có giới hạn buckets phù hợp.
-- [ ] Count API được dùng cho count-only endpoint khi thích hợp.
-- [ ] Cardinality không bị xem là exact distinct count.
-- [ ] Shard fan-out, routing và concurrency được đo.
-- [ ] Request cache chỉ bật khi request có khả năng tái sử dụng.
-- [ ] Có metrics took, client latency, response bytes, timeout và shard failure.
-- [ ] Có test cho relation eq/gte, total unknown, timeout, partial và terminated_early.
+- [ ] Determined whether the endpoint genuinely requires exact hit totals.
+- [ ] `track_total_hits` explicitly set: `false`, `true`, or threshold.
+- [ ] Application reads `hits.total.value` together with `relation`.
+- [ ] Unavailable totals are never turned into `0`.
+- [ ] `relation` `gte` is displayed as a lower bound.
+- [ ] `size` requests only as many hits as the UI renders.
+- [ ] Infinite scroll uses `size+1` or a cursor with explicit semantics.
+- [ ] Cursors extract sort values from the last returned hit, never the extra hit.
+- [ ] Deep pagination uses `search_after` and PIT when snapshots are needed.
+- [ ] Timeouts configured per endpoint budget.
+- [ ] Application checks `timed_out` and shard failures.
+- [ ] Partial results carry a dedicated status, never masquerading as complete results.
+- [ ] `terminate_after` used only when early-stop semantics are acceptable.
+- [ ] `terminate_after` never used for exact counts, exact top-N, or complete reports.
+- [ ] `_source` filtering/`fields` scoped to UI needs.
+- [ ] `docvalue_fields` used only with doc-values-capable fields.
+- [ ] `filter_path` not mistaken for query execution optimization.
+- [ ] Aggregations use `size=0` when hits are unneeded and enforce bucket limits.
+- [ ] Count API used for count-only endpoints where suitable.
+- [ ] Cardinality not treated as an exact distinct count.
+- [ ] Shard fan-out, routing, and concurrency measured.
+- [ ] Request cache enabled only for reusable requests.
+- [ ] Metrics exist for `took`, client latency, response bytes, timeouts, and shard failures.
+- [ ] Tests cover `relation` `eq`/`gte`, unknown total, timeouts, partial, and `terminated_early`.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official references
 
-- [Elasticsearch — Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search): track_total_hits, timeout, terminate_after, size, routing và các tham số search.
-- [Elasticsearch — Search your data](https://www.elastic.co/docs/solutions/search): query, response và cách tìm kiếm.
-- [Elasticsearch — Paginate search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results): from/size, search_after và PIT.
-- [Elasticsearch — Count API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-count): đếm document khớp query.
-- [Elasticsearch — Search request cache](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/shard-request-cache): điều kiện cache và hành vi invalidation.
-- [Elasticsearch — Doc values](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/doc-values): đọc field dạng cột.
-- [Elasticsearch — Search profile](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile): phân tích chi phí query theo shard.
-- [Elasticsearch — Search settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/search-settings): các setting điều khiển search và partial results.
+- [Elasticsearch — Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search): `track_total_hits`, `timeout`, `terminate_after`, `size`, `routing`, and search parameters.
+- [Elasticsearch — Search your data](https://www.elastic.co/docs/solutions/search): queries, responses, and searching techniques.
+- [Elasticsearch — Paginate search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results): `from/size`, `search_after`, and PIT.
+- [Elasticsearch — Count API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-count): counting documents matching a query.
+- [Elasticsearch — Search request cache](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/shard-request-cache): caching conditions and invalidation behavior.
+- [Elasticsearch — Doc values](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/doc-values): columnar field reading.
+- [Elasticsearch — Search profile](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile): analyzing per-shard query cost.
+- [Elasticsearch — Search settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/search-settings): settings controlling search and partial results.
 
-**Ghi nhớ:** track_total_hits điều khiển mức độ đếm, timeout giới hạn thời gian xử lý và terminate_after dừng thu thập sớm trên từng shard. size chỉ giới hạn số hit trả về; source filtering và filter_path chỉ làm response gọn hơn theo hai tầng khác nhau. Thiết kế API phải giữ nguyên semantics của total, timeout và partial results, đặc biệt khi dùng infinite scroll hoặc PIT + search_after.
+**Takeaway:** `track_total_hits` controls counting depth, `timeout` limits processing duration, and `terminate_after` stops collection early per shard. `size` limits only returned hits; source filtering and `filter_path` trim responses at two different layers. API designs must preserve the semantics of totals, timeouts, and partial results, especially when implementing infinite scroll or PIT + `search_after`.

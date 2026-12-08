@@ -1,49 +1,49 @@
-# So sánh theo tính bắt buộc, tính bất biến và thời điểm sử dụng
+# Comparing by Requiredness, Immutability, and Usage Timing
 
-Trong chương **Các cách truyền phụ thuộc** của module **Dependency Injection**, ta không chỉ hỏi “có những cách inject nào?” mà cần biết **vì sao chọn cách đó**. Một phụ thuộc có thể bắt buộc để đối tượng hoạt động, chỉ là tiện ích tùy chọn, hoặc chỉ xuất hiện trong một lần thực hiện tác vụ. Nó có thể được giữ cố định trong suốt vòng đời đối tượng, được phép thay thế sau khi tạo, hoặc không cần lưu thành field.
+In the **Injection Methods** chapter of the **Dependency Injection** module, we do not merely ask "what injection methods exist?" — we need to know **why to choose each one**. A dependency may be required for an object to function, be an optional utility, or appear only during a single task execution. It may be held fixed throughout the object's lifecycle, allowed to be replaced after creation, or not need to be stored as a field at all.
 
-**Dependency Injection (DI)** là kỹ thuật để thành phần sử dụng nhận phụ thuộc từ bên ngoài, qua đó tách **việc sử dụng** khỏi **việc tạo và lắp ghép** đối tượng. Đây là một cách thực hiện **Inversion of Control (IoC)**. Ta sẽ bắt đầu bằng Java thuần và **constructor injection**, tự lắp ghép các đối tượng tại *composition root*, xét tiếp các vấn đề **scope** và **vòng đời**, rồi mới liên hệ với DI container.
+**Dependency Injection (DI)** is a technique where a consuming component receives dependencies from the outside, thereby separating **usage** from **object creation and wiring**. This is one way of implementing **Inversion of Control (IoC)**. We will start with plain Java and **constructor injection**, wire objects manually at the *composition root*, examine **scope** and **lifecycle** issues, and then relate them to DI containers.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn giữa **constructor injection**, **setter injection**, **field injection** và **method-parameter injection** theo những ràng buộc cụ thể.
-- Giải thích vì sao phụ thuộc bắt buộc nên có mặt khi khởi tạo; phân biệt `final` của **tham chiếu** với tính bất biến của **đối tượng được tham chiếu**.
-- Nhận ra khác biệt giữa phụ thuộc có thời gian sống bằng service và phụ thuộc chỉ dùng cho từng thao tác.
-- Tự lắp ghép và kiểm thử một dịch vụ Java mà không cần DI container; biết khi nào factory/provider có ích.
+- Choose among **constructor injection**, **setter injection**, **field injection**, and **method-parameter injection** according to concrete constraints.
+- Explain why required dependencies should be present at initialization; distinguish `final` on a **reference** from immutability of the **referenced object**.
+- Recognize the difference between a dependency whose lifetime matches the service and a dependency used only for individual operations.
+- Wire and test a Java service manually without a DI container; know when a factory/provider is useful.
 
-## 1. Ba câu hỏi quyết định cách truyền phụ thuộc
+## 1. Three questions that determine the injection method
 
-Hãy hình dung một dịch vụ xuất báo cáo có ba thành phần:
+Imagine a report-export service with three components:
 
-1. `ReportRepository` cung cấp dữ liệu: thiếu nó, dịch vụ không thể xuất báo cáo.
-2. `ExportObserver` nhận thông báo hoàn thành để hiển thị tiến trình: tính năng thông báo có thể không được bật.
-3. `Writer` là đích xuất nội dung: mỗi lần xuất có thể ghi vào tệp, bộ nhớ hoặc một luồng khác nhau.
+1. `ReportRepository` supplies the data: without it, the service cannot export reports.
+2. `ExportObserver` receives completion notifications to display progress: the notification feature may be disabled.
+3. `Writer` is the output destination: each export may write to a file, memory, or a different stream.
 
-Ba thành phần trên đều có thể được **cung cấp từ bên ngoài**. Nhưng thời điểm và trách nhiệm cung cấp có thể khác nhau. Trước khi chọn cú pháp, đặt ba câu hỏi:
+All three components can be **supplied from the outside**. However, the timing and responsibility of providing them may differ. Before choosing syntax, ask three questions:
 
-| Trục quyết định | Câu hỏi cần trả lời | Hệ quả khi thiết kế |
+| Decision axis | Question to answer | Design implication |
 | --- | --- | --- |
-| **Tính bắt buộc** | Nếu thiếu phụ thuộc, đối tượng có còn trạng thái hợp lệ và làm được công việc cốt lõi không? | Nếu **không**, nên yêu cầu ngay lúc xây dựng đối tượng. Nếu **có**, có thể dùng hành vi mặc định hoặc cấu hình tùy chọn. |
-| **Tính bất biến** | Tham chiếu đến phụ thuộc có cần thay đổi sau khi khởi tạo không? | Nếu không, ưu tiên field `final` được gán trong constructor. Nếu có lý do thay đổi, cần giao thức cấu hình lại và bảo đảm nhất quán. |
-| **Thời điểm sử dụng** | Phụ thuộc được dùng qua nhiều lần gọi hay chỉ tồn tại trong một lần thực hiện? | Phụ thuộc ổn định thuộc về constructor; phụ thuộc theo từng thao tác phù hợp hơn với tham số phương thức, hoặc được tạo theo yêu cầu qua factory/provider. |
+| **Requiredness** | Without the dependency, does the object still remain in a valid state and perform its core job? | If **no**, require it right when constructing the object. If **yes**, default behavior or optional configuration can be used. |
+| **Immutability** | Does the reference to the dependency need to change after initialization? | If not, prefer a `final` field assigned in the constructor. If there is a reason to change it, define a reconfiguration protocol and ensure consistency. |
+| **Usage timing** | Is the dependency used across multiple calls or does it only exist for a single execution? | Stable dependencies belong in the constructor; per-operation dependencies fit method parameters better, or are created on demand via a factory/provider. |
 
-Một lớp có thể áp dụng **nhiều cách truyền phụ thuộc cùng lúc**, vì từng thành phần có ràng buộc khác nhau. Không có quy tắc rằng mọi thứ phải được đưa hết vào constructor hoặc mọi dependency phải trở thành một bean trong container.
+A single class can apply **multiple injection methods at the same time**, because individual components have different constraints. There is no rule that everything must go into the constructor or that every dependency must become a bean in a container.
 
-## 2. Bảng so sánh các cách truyền phụ thuộc
+## 2. Comparison table of injection methods
 
-| Cách truyền | Khi nào được cấp? | Phụ thuộc bắt buộc? | Giữ được tham chiếu `final`? | Phù hợp nhất | Rủi ro chính |
+| Injection method | When is it supplied? | Required dependency? | Preserves `final` reference? | Best suited for | Main risk |
 | --- | --- | --- | --- | --- | --- |
-| **Constructor injection** | Trong quá trình `new` đối tượng | **Có**, đặc biệt phù hợp | **Có** | Phụ thuộc thiết yếu, ổn định suốt vòng đời consumer | Constructor dài có thể bộc lộ lớp đang ôm quá nhiều trách nhiệm; khó dùng trực tiếp cho tài nguyên chỉ có khi chạy tác vụ |
-| **Setter injection** | Sau khi tạo; có thể gọi lại | Thường **không**; nên là tùy chọn | **Không**, nếu thay field sau khi tạo | Bật/tắt tính năng phụ, thay cấu hình có chủ đích | Trạng thái chưa cấu hình, thay đổi khi đang dùng, vấn đề đồng thời |
-| **Field injection** | Framework/container gán trực tiếp vào field, thường sau constructor | Không thể hiện chắc qua API constructor | Thông thường **không** | Chủ yếu để đọc, duy trì mã framework cũ | Phụ thuộc bị ẩn, khó khởi tạo bằng `new`, dễ có giai đoạn field chưa được gán |
-| **Method-parameter injection** | Khi caller gọi thao tác | Có thể bắt buộc **cho thao tác đó** | Không cần lưu field | Đích ghi, ngữ cảnh hoặc collaborator thay đổi theo từng lần gọi | API phình to nếu bắt caller truyền cả những dịch vụ ổn định |
-| **Factory/provider được inject** | Factory/provider được cấp trước; đối tượng cần dùng được tạo/lấy sau | Phụ thuộc vào hợp đồng | Tham chiếu factory có thể `final` | Tạo đối tượng theo yêu cầu, chọn triển khai bằng dữ liệu lúc chạy, xử lý khác biệt vòng đời | Che giấu chi phí khởi tạo, quyền sở hữu tài nguyên hoặc tạo nhầm đối tượng trong mỗi lần gọi |
+| **Constructor injection** | During `new` object creation | **Yes**, especially suitable | **Yes** | Essential dependencies stable throughout the consumer's lifecycle | Long constructors can expose a class taking on too many responsibilities; hard to use directly for task-time-only resources |
+| **Setter injection** | After creation; can be called again | Usually **no**; should be optional | **No**, if field is changed after creation | Enabling/disabling secondary features, intentional configuration swaps | Unconfigured state, changes mid-use, concurrency issues |
+| **Field injection** | Framework/container assigns directly to field, typically after constructor | Not reliably expressed via constructor API | Normally **no** | Mostly for reading and maintaining legacy framework code | Hidden dependencies, hard to instantiate with `new`, risk of an unassigned-field phase |
+| **Method-parameter injection** | When the caller invokes the operation | Can be required **for that operation** | No need to store a field | Output sinks, contexts, or collaborators that vary per call | Bloated API if callers are forced to pass stable services as well |
+| **Injected factory/provider** | Factory/provider supplied upfront; needed object created/obtained later | Depends on the contract | Factory reference can be `final` | On-demand creation, selecting implementations from runtime data, handling lifecycle mismatches | Hiding creation cost, resource ownership, or accidentally creating objects per call |
 
-**Ghi nhớ:** Bảng nói về **cách thiết kế**, không phải bảo đảm tuyệt đối. Ví dụ, một setter vẫn có thể được framework yêu cầu gọi, nhưng Java không tự bảo đảm rằng nó đã được gọi trước khi đối tượng được sử dụng. Hoặc một constructor có thể nhận `null` nếu không kiểm tra đầu vào; vì thế chữ “bắt buộc” phải được biến thành bất biến của lớp bằng API và kiểm tra thích hợp.
+**Note:** This table describes **design practices**, not absolute guarantees. For instance, a framework may still enforce calling a setter, yet Java itself does not guarantee it was called before the object is used. Or a constructor might accept `null` if it omits input validation; therefore, "required" must be turned into a class invariant through the API and proper checks.
 
-## 3. Constructor injection: bắt buộc và sẵn sàng sử dụng
+## 3. Constructor injection: required and ready to use
 
-Đây thường là lựa chọn mặc định cho **phụ thuộc cần thiết và có danh tính ổn định** trong suốt đời của consumer.
+This is usually the default choice for **essential dependencies with stable identity** throughout the consumer's lifetime.
 
 ```java
 import java.util.Objects;
@@ -71,25 +71,25 @@ final class ReportService {
 }
 ```
 
-Với API này, `new ReportService()` không biên dịch vì thiếu hai đối số; truyền `null` thì constructor báo lỗi sớm. Mọi instance tạo thành công đều có tham chiếu đến hai phụ thuộc cần thiết. Vì hai field là `final`, mã của `ReportService` không thể gán lại chúng sau constructor.
+With this API, `new ReportService()` does not compile because two arguments are missing; passing `null` makes the constructor fail early. Every successfully created instance holds references to both required dependencies. Because both fields are `final`, code in `ReportService` cannot reassign them after the constructor.
 
-Tuy nhiên, cần phân biệt:
+However, distinguish carefully:
 
 ```java
 private final ReportRepository repository;
 ```
 
-`final` **chỉ ngăn gán lại field**. Nó không làm cho object repository trở thành bất biến, không khiến truy cập đa luồng tự động an toàn và cũng không cho biết khi nào phải đóng kết nối/tài nguyên mà repository quản lý. Một `final List<String>` vẫn có thể bị `add`, `remove` nếu danh sách đó có thể thay đổi.
+`final` **only prevents reassigning the field**. It does not make the repository object immutable, does not make multi-threaded access automatically safe, and does not specify when connections/resources managed by the repository must be closed. A `final List<String>` can still have `add` or `remove` called on it if the list itself is mutable.
 
-Khi dùng constructor injection, ta bảo đảm được một phần quan trọng của trạng thái đối tượng: **các tham chiếu cần thiết được cung cấp trước khi đối tượng bắt đầu phục vụ yêu cầu**. Kiểm tra hợp lệ của cấu hình và hành vi của các dependency vẫn cần được xử lý riêng.
+When using constructor injection, we guarantee an important part of object state: **required references are supplied before the object begins serving requests**. Configuration validation and the behavior of the dependencies themselves still need to be handled separately.
 
-### Khi constructor quá nhiều tham số
+### When a constructor has too many parameters
 
-Đừng vội chuyển sang field injection chỉ để constructor trông ngắn hơn. Sáu, bảy phụ thuộc bắt buộc có thể là dấu hiệu một lớp đang gánh nhiều trách nhiệm, nhưng không có một ngưỡng số học áp dụng cho mọi trường hợp. Hãy hỏi: có nhóm hành vi nào nên chuyển sang một collaborator riêng? Một đối tượng cấu hình có phạm vi rõ có thay thế được nhiều primitive liên quan không? Chỉ thêm abstraction khi nó phản ánh một trách nhiệm thực sự.
+Do not rush to switch to field injection just to make the constructor look shorter. Six or seven required dependencies may signal that a class is carrying too many responsibilities, though there is no single arithmetic threshold for every case. Ask: is there a group of behaviors that should move into a separate collaborator? Can a well-scoped configuration object replace multiple related primitives? Only introduce an abstraction when it reflects a genuine responsibility.
 
-## 4. Setter injection: cấu hình tùy chọn và khả năng thay thế
+## 4. Setter injection: optional configuration and replaceability
 
-Setter phù hợp khi đối tượng vẫn có thể hoạt động có nghĩa **ngay cả khi setter chưa được gọi**. Ví dụ, thông báo tiến trình xuất báo cáo là tiện ích tùy chọn.
+Setters fit when the object can still operate meaningfully **even when the setter has not been called**. For example, notifying export progress is an optional utility.
 
 ```java
 interface ExportObserver {
@@ -98,7 +98,7 @@ interface ExportObserver {
 
 final class ReportServiceWithObserver {
     private final ReportRepository repository;
-    private ExportObserver observer = reportId -> { }; // mặc định: không làm gì
+    private ExportObserver observer = reportId -> { }; // default: do nothing
 
     ReportServiceWithObserver(ReportRepository repository) {
         this.repository = java.util.Objects.requireNonNull(repository);
@@ -116,12 +116,12 @@ final class ReportServiceWithObserver {
 }
 ```
 
-Ở đây, `observer` có một **triển khai mặc định không làm gì** (*no-op*), nên không có trạng thái `null` cần kiểm tra trong mọi lần xuất. Caller có thể truyền một observer tùy chọn qua setter. Đây là một quyết định thiết kế: việc không có observer không được làm sai chức năng cốt lõi.
+Here, `observer` has a **no-op default implementation**, so there is no `null` state to check on every export. Callers can pass an optional observer via the setter. This is a design decision: the absence of an observer must not break core functionality.
 
-Nếu `ReportRepository` lại được cung cấp qua setter, mã phải xử lý khả năng `export()` được gọi **trước khi** setter chạy:
+If `ReportRepository` were instead provided via a setter, the code would have to handle the possibility of `export()` being called **before** the setter runs:
 
 ```java
-// API dễ tạo trạng thái chưa hợp lệ nếu repository là bắt buộc:
+// API prone to invalid state if repository is required:
 final class FragileReportService {
     private ReportRepository repository;
 
@@ -130,22 +130,22 @@ final class FragileReportService {
     }
 
     String export(String id) {
-        return repository.load(id); // có thể NullPointerException
+        return repository.load(id); // possible NullPointerException
     }
 }
 ```
 
-Đó là lý do **không dùng setter như giải pháp mặc định cho phụ thuộc bắt buộc**. Nếu framework yêu cầu tạo đối tượng trước rồi cấu hình sau, phải có cơ chế đảm bảo đầy đủ cấu hình **trước khi công bố hoặc sử dụng** đối tượng; không nên giả định mọi caller sẽ nhớ thứ tự thao tác.
+That is why **you should not use setters as the default for required dependencies**. If a framework requires creating an object first and configuring it afterward, there must be a mechanism ensuring full configuration **before publishing or using** the object; never assume every caller will remember the operation order.
 
-Setter còn làm field có thể đổi sau khi tạo. Trong ứng dụng đa luồng, thay `observer` lúc dịch vụ đang xử lý yêu cầu có thể tạo hành vi khó đoán và vấn đề hiển thị bộ nhớ. Ví dụ này chỉ dành cho cấu hình ban đầu hoặc môi trường đơn luồng; nếu cần cấu hình động thực sự, phải xác định cơ chế đồng bộ, thời điểm chuyển đổi và tính nhất quán. Thêm `volatile` có thể giải quyết một phần việc nhìn thấy tham chiếu mới, nhưng **không tự giải quyết** tất cả yêu cầu về thay đổi trạng thái và vòng đời tài nguyên.
+Setters also make fields mutable after creation. In a multi-threaded application, changing `observer` while the service is processing requests can produce unpredictable behavior and memory visibility issues. This example is only meant for initial configuration or single-threaded environments; if genuine dynamic reconfiguration is needed, you must define synchronization mechanisms, transition timing, and consistency guarantees. Adding `volatile` can partly resolve visibility of the new reference, yet **does not automatically solve** all requirements around state changes and resource lifecycles.
 
-## 5. Field injection: ngắn cú pháp nhưng phụ thuộc ít hiển lộ
+## 5. Field injection: concise syntax but less visible dependencies
 
-Một số framework cho phép viết mã tương tự:
+Some frameworks allow writing code like this:
 
 ```java
-// Minh họa ý tưởng, không phải đoạn Java thuần có thể chạy độc lập.
-// @Inject là annotation do framework/thư viện hỗ trợ.
+// Illustrates the concept, not a standalone runnable plain Java snippet.
+// @Inject is an annotation supported by a framework/library.
 class FrameworkReportService {
     @Inject
     private ReportRepository repository;
@@ -156,15 +156,15 @@ class FrameworkReportService {
 }
 ```
 
-Constructor không thể hiện rằng `ReportRepository` là bắt buộc. Khi dùng `new FrameworkReportService()` bên ngoài container, field `repository` chưa được gán và lời gọi `export` có thể thất bại. Kiểm thử Java thuần cũng phải dựa vào framework, reflection hoặc cơ chế khác để điền field.
+The constructor does not show that `ReportRepository` is required. When calling `new FrameworkReportService()` outside a container, the `repository` field is unassigned and calling `export` may fail. Plain Java testing must also rely on the framework, reflection, or another mechanism to populate the field.
 
-So với constructor injection, field injection thường làm kém rõ hợp đồng khởi tạo của lớp và khó áp dụng tính chất `final` theo cách Java thông thường. Một số framework xử lý injection bằng reflection; chi tiết này **phụ thuộc framework**, không phải tính năng của ngôn ngữ Java. Vì vậy, khi có quyền thiết kế lớp mới, hãy ưu tiên constructor cho phụ thuộc bắt buộc; khi bảo trì mã đã dùng field injection, cần hiểu vòng đời khởi tạo của framework trước khi thay đổi.
+Compared to constructor injection, field injection generally makes the class's creation contract less clear and makes it hard to apply `final` in standard Java fashion. Some frameworks handle injection via reflection; this detail is **framework-dependent**, not a Java language feature. Therefore, when you have control over designing new classes, prefer constructors for required dependencies; when maintaining existing code that uses field injection, understand the framework's initialization lifecycle before making changes.
 
-**Phân biệt với setter injection:** cả hai có thể được thực hiện sau khi constructor chạy, nhưng setter là một API phương thức công khai/được truy cập có kiểm soát, còn field injection để container ghi trực tiếp vào field. Dù được đánh dấu bằng annotation, phụ thuộc không mặc nhiên “an toàn” nếu framework chưa thực hiện giai đoạn inject.
+**Distinguishing from setter injection:** both can be performed after the constructor runs, but a setter is a public/controlled method API, whereas field injection lets the container write directly to a field. Even when marked with an annotation, a dependency is not automatically "safe" if the framework has not executed the injection phase yet.
 
-## 6. Method-parameter injection: cung cấp đúng lúc sử dụng
+## 6. Method-parameter injection: supplying right at usage time
 
-Có những phụ thuộc **chỉ có ý nghĩa trong một lần gọi**. Chẳng hạn, mỗi yêu cầu xuất báo cáo có một `Writer` riêng: lần thứ nhất ghi vào bộ nhớ, lần thứ hai ghi ra tệp. Truyền `Writer` vào constructor của một service có thể được tái sử dụng sẽ ràng buộc nó vào đích xuất của một yêu cầu; đó thường là scope không phù hợp.
+There are dependencies that **only make sense for a single call**. For instance, each report export request has its own `Writer`: the first writes to memory, the second writes to a file. Passing `Writer` into the constructor of a reusable service would bind it to one request's output destination; that is usually the wrong scope.
 
 ```java
 import java.io.IOException;
@@ -184,13 +184,13 @@ final class ReportExporter {
 }
 ```
 
-Ở đây:
+Here:
 
-- `repository` là một collaborator ổn định của `ReportExporter`: constructor injection.
-- `destination` là collaborator **của lần xuất cụ thể**: truyền qua tham số `export`.
-- Caller tạo và **sở hữu** `Writer`, nên caller quyết định đóng nó. Nếu đó là `FileWriter` hoặc writer giữ tài nguyên hệ điều hành, nên dùng `try-with-resources` ở nơi tạo.
+- `repository` is a stable collaborator of `ReportExporter`: constructor injection.
+- `destination` is a collaborator **for the specific export**: passed via the `export` parameter.
+- The caller creates and **owns** the `Writer`, so the caller decides when to close it. If it is a `FileWriter` or a writer holding OS resources, use `try-with-resources` where it is created.
 
-Một cách dùng:
+An example usage:
 
 ```java
 ReportRepository repository = id -> "Bao cao " + id;
@@ -201,13 +201,13 @@ exporter.export("R-01", output);
 System.out.println(output); // Bao cao R-01
 ```
 
-**Lưu ý về thuật ngữ:** “method injection” có thể được dùng theo hai nghĩa. Trong Java thuần, ta thường nói **method-parameter injection** khi caller truyền một collaborator vào phương thức nghiệp vụ cho mỗi lần gọi. Trong tài liệu một số DI framework, “method injection” lại có nghĩa container **gọi một phương thức cấu hình** để cấp dependency, tương tự setter injection, hoặc cung cấp một instance mới khi một phương thức được gọi. Khi đọc tài liệu, hãy xác định **ai gọi phương thức, lúc nào và đối tượng nào được cấp**.
+**Terminology note:** "method injection" can be used in two senses. In plain Java, we usually say **method-parameter injection** when the caller passes a collaborator into a business method on each call. In some DI framework documentation, "method injection" instead means the container **invokes a configuration method** to supply dependencies, similar to setter injection, or supplies a fresh instance when a method is called. When reading documentation, determine **who calls the method, when, and which object is supplied**.
 
-Ngoài ra, không phải **mọi tham số phương thức** đều được xem là dependency injection theo nghĩa thiết kế. `reportId`, `pageSize` hay chuỗi tìm kiếm là **dữ liệu đầu vào**. `Writer` là một đối tượng cộng tác cung cấp hành vi ghi, vì vậy việc truyền nó theo từng lời gọi thể hiện ý tưởng inject phụ thuộc tại thời điểm sử dụng. Nếu một collaborator luôn được dùng trong mọi lần gọi và không thay đổi, truyền lặp lại qua từng method có thể làm API rườm rà; lúc đó constructor hợp lý hơn.
+Furthermore, not **every method parameter** is considered dependency injection in the design sense. `reportId`, `pageSize`, or a search string are **input data**. `Writer` is a collaborating object providing write behavior, so passing it per call expresses the idea of injecting a dependency at usage time. If a collaborator is always used in every call and never changes, passing it repeatedly through every method can make the API verbose; in that case, a constructor makes more sense.
 
-## 7. Ví dụ hoàn chỉnh: kết hợp ba thời điểm trong Java thuần
+## 7. Complete example: combining three timings in plain Java
 
-Ví dụ sau cho thấy một dịch vụ thực tế có thể kết hợp constructor injection, setter injection và method-parameter injection. Lưu mã vào `InjectionMethodsDemo.java` (Java 11 trở lên):
+The following example shows how a realistic service can combine constructor injection, setter injection, and method-parameter injection. Save the code in `InjectionMethodsDemo.java` (Java 11 or later):
 
 ```java
 import java.io.IOException;
@@ -234,11 +234,11 @@ public class InjectionMethodsDemo {
     }
 
     static final class ReportService {
-        // Bắt buộc, ổn định: constructor injection.
+        // Required, stable: constructor injection.
         private final ReportRepository repository;
         private final ReportFormatter formatter;
 
-        // Tùy chọn, được cấu hình trước khi dùng: setter injection.
+        // Optional, configured before use: setter injection.
         private ExportObserver observer = reportId -> { };
 
         ReportService(ReportRepository repository, ReportFormatter formatter) {
@@ -250,7 +250,7 @@ public class InjectionMethodsDemo {
             this.observer = Objects.requireNonNull(observer, "observer");
         }
 
-        // Theo từng lần xuất: method-parameter injection.
+        // Per export: method-parameter injection.
         void export(String reportId, Writer destination) throws IOException {
             if (reportId == null || reportId.isBlank()) {
                 throw new IllegalArgumentException("reportId must not be blank");
@@ -265,22 +265,22 @@ public class InjectionMethodsDemo {
     }
 
     public static void main(String[] args) throws IOException {
-        // Composition root: tạo và nối các phụ thuộc ổn định.
+        // Composition root: create and wire stable dependencies.
         ReportRepository repository = id -> "Noi dung " + id;
         ReportFormatter formatter = raw -> "[" + raw + "]";
         ReportService service = new ReportService(repository, formatter);
 
-        // Chức năng tùy chọn: thiết lập trước khi sử dụng service.
+        // Optional feature: set up before using the service.
         List<String> completed = new ArrayList<>();
         service.setObserver(completed::add);
 
-        // Mỗi lời gọi có một đích ghi khác nhau.
+        // Each call has a different output destination.
         StringWriter first = new StringWriter();
         StringWriter second = new StringWriter();
         service.export("R-01", first);
         service.export("R-02", second);
 
-        // Kiểm thử tối giản bằng Java thuần, không cần container.
+        // Minimal test in plain Java, no container needed.
         if (!first.toString().equals("[Noi dung R-01]")) {
             throw new AssertionError("First export is incorrect");
         }
@@ -295,22 +295,22 @@ public class InjectionMethodsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac InjectionMethodsDemo.java
 java InjectionMethodsDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: [R-01, R-02]
 ```
 
-Trong ví dụ, `ReportService` **không tự tạo** repository, formatter, observer hoặc writer. Mã ở `main` thực hiện lắp ghép và caller của `export` cấp đích ghi cho từng thao tác. Không có DI container nhưng vẫn có DI và IoC: mã sử dụng không nắm trách nhiệm chọn triển khai và tạo các phụ thuộc ấy.
+In the example, `ReportService` **does not create** the repository, formatter, observer, or writer itself. The code in `main` performs the wiring, and the caller of `export` supplies the destination for each operation. Without a DI container, we still have DI and IoC: the consuming code does not hold responsibility for choosing implementations and creating those dependencies.
 
-### Dòng thời gian lắp ghép và sử dụng
+### Timeline of wiring and usage
 
 ```mermaid
 sequenceDiagram
@@ -318,45 +318,45 @@ sequenceDiagram
     participant Service as ReportService
     participant Caller as Caller
     Root->>Service: new ReportService(repository, formatter)
-    Note over Service: Hai tham chiếu bắt buộc được giữ final
-    Root->>Service: setObserver(observer) [tùy chọn]
-    Note over Service: Cấu hình observer trước khi dùng
+    Note over Service: Both required references are kept final
+    Root->>Service: setObserver(observer) [optional]
+    Note over Service: Configure observer before use
     Caller->>Service: export("R-01", writer1)
-    Service-->>Caller: Ghi kết quả vào writer1
+    Service-->>Caller: Write result to writer1
     Caller->>Service: export("R-02", writer2)
-    Service-->>Caller: Ghi kết quả vào writer2
+    Service-->>Caller: Write result to writer2
 ```
 
-Hai lần xuất có thể cùng dùng `repository` và `formatter`, nhưng **không chia sẻ cùng một `Writer`**. Bằng cách đó, service không giữ tham chiếu lâu dài tới tài nguyên thuộc một thao tác ngắn hạn.
+Both exports can share `repository` and `formatter`, yet **do not share the same `Writer`**. That way, the service does not hold a long-lived reference to a resource belonging to a short-lived operation.
 
-Ví dụ cố ý đơn giản và chạy tuần tự. Nếu một `ReportService` được dùng đồng thời, hãy cân nhắc tính an toàn luồng của `repository`, `formatter`, `observer` và `Writer` do mỗi caller truyền vào. Setter chỉ nên gọi trong giai đoạn cấu hình trước khi đưa service vào sử dụng nếu không có giao thức thay đổi động được thiết kế rõ ràng.
+The example is kept intentionally simple and runs sequentially. If a `ReportService` is used concurrently, consider the thread safety of `repository`, `formatter`, `observer`, and the `Writer` passed by each caller. Setters should only be called during the configuration phase before putting the service into use unless an explicit dynamic-change protocol is designed.
 
-## 8. Tính bất biến, scope và vòng đời: ba điều khác nhau
+## 8. Immutability, scope, and lifecycle: three distinct concepts
 
-Một lỗi suy luận phổ biến là “đã inject qua constructor và lưu `final` thì an toàn khi chia sẻ ở mọi nơi”. Thực tế có ba lớp quyết định độc lập:
+A common reasoning mistake is "if it is injected via constructor and stored as `final`, it is safe to share everywhere." In reality, there are three independent layers of decisions:
 
-| Khía cạnh | Mô tả | Ví dụ |
+| Aspect | Description | Example |
 | --- | --- | --- |
-| **Tính ổn định của tham chiếu** | Field có được gán lại không? | `final ReportRepository repository` không thể gán sang repository khác sau constructor. |
-| **Tính bất biến / an toàn của đối tượng** | Trạng thái bên trong collaborator có thể thay đổi không, và nhiều luồng có thể dùng an toàn không? | Một `InMemoryRepository` giữ `ArrayList` vẫn có trạng thái thay đổi và không mặc nhiên thread-safe. |
-| **Scope / vòng đời** | Ai tạo, ai dùng lại, ai đóng đối tượng và nó tồn tại trong bao lâu? | Một `Writer` mỗi lần xuất do caller quản lý; repository có thể được chia sẻ theo ứng dụng nếu thiết kế phù hợp. |
+| **Reference stability** | Can the field be reassigned? | `final ReportRepository repository` cannot be reassigned to another repository after the constructor. |
+| **Object immutability / safety** | Can the collaborator's internal state change, and can multiple threads use it safely? | An `InMemoryRepository` holding an `ArrayList` still has mutable state and is not automatically thread-safe. |
+| **Scope / lifecycle** | Who creates, who reuses, who closes the object, and how long does it exist? | A per-export `Writer` is managed by the caller; a repository may be shared application-wide if designed appropriately. |
 
-**Constructor injection không tự quy định scope**. Hai `ReportService` có thể nhận cùng một repository hoặc hai repository riêng. Cũng như vậy, DI container có thể cung cấp singleton, instance theo request hoặc instance mới, tùy cấu hình container. Scope và vòng đời phải phù hợp với trạng thái, tài nguyên và cách sử dụng thực tế; không có kiểu injection nào tự sửa một lựa chọn scope sai.
+**Constructor injection does not determine scope.** Two `ReportService` instances can receive the same repository or two separate repositories. Likewise, a DI container can supply a singleton, a per-request instance, or a fresh instance depending on container configuration. Scope and lifecycle must match the actual state, resources, and usage; no injection style fixes a wrong scope choice by itself.
 
-Trong Java thuần, nơi tạo và sở hữu tài nguyên nên xác định rõ người đóng tài nguyên:
+In plain Java, the place that creates and owns a resource should clearly specify who closes it:
 
 ```java
-// Ở tầng gọi xuất báo cáo, không nằm trong một service chia sẻ toàn ứng dụng:
+// At the report-export call layer, not inside an application-shared service:
 // try (Writer writer = Files.newBufferedWriter(path)) {
 //     service.export("R-01", writer);
 // }
 ```
 
-Ở đây `Files.newBufferedWriter` tạo `Writer` cần được đóng bằng `try-with-resources`; `service.export(...)` dùng writer trong phạm vi lời gọi mà không tự nhận quyền sở hữu hoặc đóng nó. Với một pool hoặc client giữ tài nguyên lâu dài, composition root hay thành phần quản lý vòng đời tương ứng thường cần đảm nhiệm việc khởi tạo và đóng khi ứng dụng dừng.
+Here `Files.newBufferedWriter` creates a `Writer` that must be closed with `try-with-resources`; `service.export(...)` uses the writer within the scope of the call without claiming ownership or closing it. For a pool or client holding long-lived resources, the composition root or corresponding lifecycle-management component usually needs to handle initialization and closing when the application shuts down.
 
-## 9. Factory/provider: khi phụ thuộc chỉ sẵn có sau này
+## 9. Factory/provider: when a dependency is only available later
 
-Một số tình huống cần **tạo collaborator mới trong quá trình xử lý**, nhưng không muốn consumer biết constructor của một triển khai cụ thể. Khi đó ta có thể inject một **factory** hoặc **provider** qua constructor, rồi yêu cầu nó cung cấp đối tượng đúng lúc cần dùng.
+Some scenarios need to **create a new collaborator during processing**, without letting the consumer know the constructor of a concrete implementation. In that case, you can inject a **factory** or **provider** via the constructor, then ask it to supply the object right when needed.
 
 ```java
 import java.util.Objects;
@@ -382,48 +382,48 @@ final class RenderJob {
 }
 ```
 
-Ở đây, tham chiếu tới factory ổn định (`final`), còn `RenderSession` chỉ được **lấy khi `execute` chạy**, dùng xong thì đóng. Nhưng tên `Supplier` tự nó **không bảo đảm** mỗi `get()` sẽ trả đối tượng mới; factory có thể trả lại instance cũ. Hợp đồng của factory phải nêu rõ quy tắc tạo mới, quyền sở hữu và xử lý lỗi.
+Here, the reference to the factory is stable (`final`), while `RenderSession` is only **obtained when `execute` runs**, used, and closed. Yet the name `Supplier` itself **does not guarantee** that every `get()` returns a fresh object; a factory could return a reused instance. The factory's contract must explicitly state creation rules, ownership, and error handling.
 
-Nên cân nhắc factory/provider khi phụ thuộc cần tham số chỉ biết ở thời điểm chạy, có vòng đời ngắn hơn consumer hoặc tạo ra tốn tài nguyên. Ngược lại, nếu cần một collaborator ổn định từ lúc tạo và không có yêu cầu đặc biệt, constructor injection trực tiếp đơn giản hơn.
+Consider a factory/provider when a dependency needs arguments only known at runtime, has a shorter lifecycle than the consumer, or is expensive to create. Conversely, if a stable collaborator is needed from creation time with no special requirements, direct constructor injection is simpler.
 
-## 10. Chọn cách truyền theo từng tình huống
+## 10. Choosing the injection method by scenario
 
-| Tình huống | Cách nên cân nhắc | Lý do |
+| Scenario | Approach to consider | Reason |
 | --- | --- | --- |
-| Service không thể hoạt động nếu thiếu repository | **Constructor** | Phụ thuộc bắt buộc; lỗi được phát hiện lúc tạo đối tượng. |
-| Một strategy tính giá được chọn tại lúc khởi động và giữ cố định | **Constructor** | Quyết định chọn triển khai nằm ở composition root; tham chiếu có thể `final`. |
-| Bộ lắng nghe tiến trình chỉ bật trong một số môi trường | **Setter** hoặc constructor với no-op mặc định | Có thể thiết kế như tính năng tùy chọn; thiết lập trước khi chia sẻ instance. |
-| Một `Writer` hay `RequestContext` khác nhau theo từng request | **Tham số phương thức** | Dùng trong một thao tác; tránh giữ trạng thái request ở singleton. Lưu ý `RequestContext` chủ yếu là dữ liệu đầu vào, không nhất thiết là service dependency. |
-| Client kết nối hoặc phiên xử lý cần tạo và đóng cho từng công việc | **Factory/provider** hoặc tham số phương thức | Kiểm soát thời điểm tạo và quyền sở hữu tài nguyên. |
-| Một framework đang dùng `@Inject` trực tiếp trên field | **Hiểu vòng đời hiện có**, cân nhắc refactor sang constructor | Field injection hoạt động theo cơ chế framework; hợp đồng khởi tạo và kiểm thử Java thuần kém rõ. |
+| Service cannot operate without a repository | **Constructor** | Required dependency; errors are caught at object creation. |
+| A pricing strategy chosen at startup and kept fixed | **Constructor** | Implementation selection sits at the composition root; reference can be `final`. |
+| Progress listener enabled only in certain environments | **Setter** or constructor with a no-op default | Can be designed as an optional feature; configured before sharing the instance. |
+| A `Writer` or `RequestContext` that differs per request | **Method parameter** | Used in a single operation; avoids keeping request state on a singleton. Note that `RequestContext` is mainly input data, not necessarily a service dependency. |
+| Connection client or processing session that must be created and closed per job | **Factory/provider** or method parameter | Controls creation timing and resource ownership. |
+| A framework currently uses `@Inject` directly on fields | **Understand the existing lifecycle**, consider refactoring to constructor | Field injection relies on framework mechanics; creation contract and plain Java testing are less clear. |
 
-Nếu chỉ nhớ một quy tắc thực hành, hãy dùng: **constructor cho yêu cầu ổn định và bắt buộc; tham số phương thức cho collaborator của từng thao tác; setter khi thật sự cần cấu hình tùy chọn hoặc thay đổi có kiểm soát; factory khi phải tạo/lấy phụ thuộc theo nhu cầu**.
+If you remember only one practical rule, use: **constructor for stable, required requirements; method parameters for per-operation collaborators; setters when optional configuration or controlled replacement is genuinely needed; factories when dependencies must be created/retrieved on demand**.
 
-## 11. Những lỗi lựa chọn thường gặp
+## 11. Common selection mistakes
 
-1. **Dùng setter cho phụ thuộc cốt lõi mà không có trạng thái hợp lệ mặc định.** Consumer có thể bị gọi trước khi cấu hình xong. Dùng constructor hoặc xây dựng cơ chế khởi tạo hai giai đoạn có kiểm soát nếu buộc phải làm vậy.
-2. **Coi `final` là bất biến toàn bộ.** `final` chặn gán lại tham chiếu, không chặn đối tượng bên trong thay đổi. Cần kiểm tra thread-safety và scope riêng.
-3. **Dùng method parameter cho mọi dịch vụ ổn định.** Caller phải truyền nhiều collaborator lặp lại ở mọi lần gọi; API trở nên khó dùng và ranh giới composition root bị phân tán.
-4. **Giữ dữ liệu request trong field của service dùng chung.** Dễ tạo rò rỉ trạng thái và lỗi đồng thời. Chuyển dữ liệu request sang tham số hoặc đối tượng theo scope request.
-5. **Gọi container/service locator ngay trong nghiệp vụ.** Ví dụ `container.get(ReportRepository.class)` trong `ReportService` giấu phụ thuộc và khiến consumer phải biết cơ chế truy xuất. Hãy yêu cầu phụ thuộc qua API rõ ràng.
-6. **Chọn field injection chỉ vì ít dòng mã.** Constructor cho biết chính xác consumer cần gì và hỗ trợ kiểm thử với Java thuần. Hạn chế về cú pháp không phải lý do đủ để làm mờ hợp đồng.
-7. **Inject một tài nguyên có vòng đời không tương thích.** Ví dụ, singleton giữ `Writer` của một request hoặc phiên kết nối đã đóng. Cần xác định nơi sở hữu và thời điểm sử dụng trước khi lắp ghép.
+1. **Using a setter for a core dependency without a valid default state.** The consumer can be called before configuration finishes. Use a constructor or build a controlled two-phase initialization mechanism if forced to do so.
+2. **Treating `final` as full immutability.** `final` prevents reassigning the reference, not mutating the object inside. Check thread safety and scope separately.
+3. **Using method parameters for every stable service.** Callers must pass multiple collaborators repeatedly on every call; the API becomes awkward and composition root boundaries scatter.
+4. **Storing request data in fields of a shared service.** Easily causes state leaks and concurrency bugs. Move request data to parameters or a request-scoped object.
+5. **Calling the container/service locator directly inside business logic.** For example, `container.get(ReportRepository.class)` inside `ReportService` hides dependencies and forces the consumer to know the lookup mechanism. Request dependencies through an explicit API.
+6. **Choosing field injection just for fewer lines of code.** Constructors state precisely what the consumer needs and support plain Java testing. Syntactic brevity is not a sufficient reason to obscure the contract.
+7. **Injecting a resource with an incompatible lifecycle.** For example, a singleton holding a single request's `Writer` or a closed connection session. Determine ownership and usage timing before wiring.
 
-## 12. Bài thực hành và câu hỏi tự kiểm tra
+## 12. Practice exercises and self-check questions
 
-Hãy thực hiện trên `InjectionMethodsDemo.java`:
+Work through `InjectionMethodsDemo.java`:
 
-1. **Bắt buộc:** Thử `new ReportService(null, raw -> raw)` và quan sát lỗi xuất hiện ở **constructor**. Giải thích vì sao lỗi sớm hữu ích hơn lỗi trong `export`.
-2. **Tùy chọn:** Bỏ dòng `service.setObserver(...)`, chạy lại chương trình sau khi điều chỉnh phần assertion của observer. Xác minh xuất báo cáo vẫn thành công với no-op observer.
-3. **Theo từng lời gọi:** Tạo thêm `StringWriter third` và xuất `R-03`. Kiểm tra nội dung chỉ ghi vào writer của chính lượt đó, không ảnh hưởng `first` và `second`.
-4. **Thiết kế API:** Giả sử mỗi tác vụ có `Locale` và `ZoneId` riêng. Bạn sẽ truyền chúng qua constructor dùng chung, qua tham số của `export`, hay gói thành một `ExportRequest`? Giải thích dựa trên scope.
-5. **Vòng đời:** Thay `StringWriter` bằng `Files.newBufferedWriter(...)` trong `try-with-resources` ở caller. Giải thích ai tạo, ai đóng và vì sao `ReportService` không nên tự đóng `Writer` được truyền vào khi hợp đồng quy định caller sở hữu nó.
+1. **Required:** Try `new ReportService(null, raw -> raw)` and observe the error appearing in the **constructor**. Explain why failing early is more helpful than failing inside `export`.
+2. **Optional:** Remove the `service.setObserver(...)` line, adjust the observer assertions, and rerun the program. Verify that report export still succeeds with the no-op observer.
+3. **Per call:** Create another `StringWriter third` and export `R-03`. Verify that the content is written only to that turn's writer without affecting `first` or `second`.
+4. **API design:** Suppose each job has its own `Locale` and `ZoneId`. Would you pass them via the shared constructor, via parameters to `export`, or bundle them into an `ExportRequest`? Explain based on scope.
+5. **Lifecycle:** Replace `StringWriter` with `Files.newBufferedWriter(...)` inside `try-with-resources` at the caller. Explain who creates it, who closes it, and why `ReportService` should not close the passed `Writer` itself when the contract states the caller owns it.
 
-Tự trả lời các câu hỏi sau trước khi học về DI container:
+Answer these questions to yourself before learning about DI containers:
 
-- Vì sao một dependency “bắt buộc” không nên chỉ tồn tại trong một field được gán sau constructor nếu không có cơ chế bảo đảm cấu hình đầy đủ?
-- Vì sao `private final Repository repository` không chứng minh repository là bất biến hoặc thread-safe?
-- Khi nào truyền qua tham số phương thức tốt hơn việc lưu một dependency vào field?
-- Vì sao DI container chỉ **thực hiện việc lắp ghép theo cấu hình**, chứ không thể tự quyết định đâu là trạng thái nghiệp vụ cần cách ly theo request?
+- Why shouldn't a "required" dependency exist merely in a field assigned after the constructor without a mechanism guaranteeing complete configuration?
+- Why doesn't `private final Repository repository` prove that the repository is immutable or thread-safe?
+- When is passing via a method parameter better than storing a dependency in a field?
+- Why does a DI container only **perform wiring according to configuration**, rather than automatically deciding which business state needs per-request isolation?
 
-Khi giải thích được **phụ thuộc nào phải có ngay**, **tham chiếu nào cần cố định** và **phụ thuộc nào chỉ nên xuất hiện đúng lúc dùng**, bạn sẽ chọn được phương thức injection phù hợp ngay bằng Java thuần. Đó cũng là nền tảng để cấu hình constructor injection, scope, lifecycle và factory/provider chính xác khi ứng dụng phát triển đến mức cần DI container.
+Once you can explain **which dependencies must be present immediately**, **which references need to be fixed**, and **which dependencies should only appear right when used**, you will pick the right injection method directly in plain Java. That is also the foundation for configuring constructor injection, scope, lifecycle, and factories/providers accurately when an application grows to need a DI container.

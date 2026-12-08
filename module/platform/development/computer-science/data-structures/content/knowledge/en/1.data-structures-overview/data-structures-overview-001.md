@@ -1,138 +1,138 @@
-# Cấu trúc dữ liệu là gì và vấn đề tổ chức dữ liệu để làm gì?
+# What Is a Data Structure and Why Do We Organize Data?
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; tìm hiểu bất biến, thao tác, độ phức tạp thời gian và bộ nhớ để chọn cấu trúc phù hợp với bài toán.  
-> **Chương:** Tổng quan
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Build data structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; explore invariants, operations, and time and memory complexity to choose the right structure for a problem.  
+> **Chapter:** Overview
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **cấu trúc dữ liệu** là gì, phân biệt dữ liệu, cấu trúc dữ liệu, kiểu dữ liệu trừu tượng và thuật toán.
-2. Chỉ ra vì sao cùng một tập dữ liệu có thể cần nhiều cách tổ chức khác nhau tùy thao tác cần thực hiện.
-3. Mô tả vai trò của **bất biến (invariant)** và các thao tác như truy cập, tìm kiếm, chèn, xóa, duyệt.
-4. Đọc được các đánh đổi cơ bản về **thời gian**, **bộ nhớ** và **thứ tự dữ liệu**, từ đó bước đầu chọn mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap hoặc đồ thị.
+1. Explain what a **data structure** is, and distinguish between data, data structures, abstract data types, and algorithms.
+2. Show why the same dataset may require different organizations depending on the operations to be performed.
+3. Describe the role of **invariants** and operations such as access, search, insertion, deletion, and traversal.
+4. Read basic trade-offs in **time**, **memory**, and **data ordering**, and thereby make an initial choice among arrays, linked lists, stacks, queues, hash tables, trees, heaps, or graphs.
 
-## 1. Có dữ liệu chưa có nghĩa là sử dụng dữ liệu hiệu quả
+## 1. Having Data Does Not Mean Using Data Effectively
 
-Giả sử một hệ thống quản lý 100.000 sản phẩm. Mỗi sản phẩm có mã, tên, giá và trạng thái tồn kho. Lưu tất cả sản phẩm vào một danh sách đã giúp hệ thống **giữ được thông tin**, nhưng các yêu cầu sau lại có tính chất rất khác nhau:
+Suppose a system manages 100,000 products. Each product has an ID, name, price, and stock status. Storing all products in a list already allows the system to **keep the information**, but the following requirements have very different characteristics:
 
-- Hiển thị lần lượt tất cả sản phẩm.
-- Tìm ngay sản phẩm có mã **SP-1042**.
-- Thêm sản phẩm mới hoặc xóa sản phẩm cũ.
-- Lấy sản phẩm có **giá thấp nhất**.
-- Xử lý yêu cầu nhập kho theo **thứ tự đến trước, xử lý trước**.
-- Tìm các sản phẩm có mối liên hệ thay thế hoặc thường được mua cùng nhau.
+- Display all products sequentially.
+- Immediately find the product with ID **SP-1042**.
+- Add a new product or remove an old product.
+- Retrieve the product with the **lowest price**.
+- Process restock requests in **first-come, first-served order**.
+- Find products that have substitute relationships or are frequently bought together.
 
-Nếu chỉ lưu sản phẩm thành một danh sách không có chỉ mục, hệ thống thường phải kiểm tra từng phần tử để tìm mã sản phẩm. Để xử lý nhiều yêu cầu tra cứu mã, ta có thể lập thêm **bảng băm** ánh xạ mã sang sản phẩm. Để liên tục lấy phần tử có độ ưu tiên cao nhất, một **heap** có thể phù hợp. Để biểu diễn quan hệ giữa các sản phẩm, ta có thể dùng **đồ thị**.
+If products are only stored as an unindexed list, the system often has to inspect each element to find a product ID. To handle many ID lookup requests, we can additionally build a **hash table** mapping IDs to products. To continuously retrieve the highest-priority element, a **heap** can be suitable. To represent relationships among products, we can use a **graph**.
 
-Điểm cốt lõi: **tổ chức dữ liệu là quyết định cách truy cập và thay đổi dữ liệu**, không chỉ quyết định nơi cất dữ liệu. Một cách tổ chức thuận lợi cho thao tác này có thể bất tiện cho thao tác khác.
+The core point: **organizing data is deciding how to access and modify data**, not just deciding where to store data. An organization that is convenient for one operation can be inconvenient for another.
 
-## 2. Cấu trúc dữ liệu là gì?
+## 2. What Is a Data Structure?
 
-**Cấu trúc dữ liệu (data structure)** là cách biểu diễn, bố trí và liên kết các phần tử dữ liệu, kèm theo các quy tắc và thao tác để truy cập hoặc cập nhật chúng. Một cấu trúc thường có bốn khía cạnh:
+A **data structure** is a way of representing, laying out, and linking data elements, together with the rules and operations to access or update them. A structure typically has four aspects:
 
-| Khía cạnh | Câu hỏi cần trả lời | Ví dụ |
+| Aspect | Question to answer | Example |
 | --- | --- | --- |
-| **Phần tử** | Ta lưu thông tin gì? | Các đối tượng sản phẩm gồm mã, tên, giá |
-| **Tổ chức/quan hệ** | Các phần tử liên hệ với nhau ra sao? | Theo vị trí, theo khóa, theo liên kết cha–con, theo cạnh |
-| **Thao tác** | Được phép làm gì và làm như thế nào? | Truy cập, tìm, thêm, xóa, duyệt, lấy phần tử ưu tiên |
-| **Bất biến** | Điều gì luôn phải đúng khi cấu trúc ở trạng thái hợp lệ? | Mỗi khóa trong bản đồ ánh xạ là duy nhất; gốc min-heap không lớn hơn các nút con |
+| **Elements** | What information are we storing? | Product objects containing ID, name, price |
+| **Organization / relationships** | How do elements relate to one another? | By position, by key, by parent–child link, by edge |
+| **Operations** | What is allowed and how is it done? | Access, search, insert, delete, traverse, retrieve priority element |
+| **Invariants** | What must always hold when the structure is in a valid state? | Each key in a mapping is unique; the root of a min-heap is no larger than its child nodes |
 
-Ví dụ, danh sách **[10, 20, 30]** là một tập dữ liệu cụ thể. Khi đặt chúng vào **mảng động**, các phần tử được quản lý theo chỉ số và có thể đọc phần tử ở vị trí đã biết nhanh chóng. Khi đặt chúng vào **danh sách liên kết**, mỗi nút còn chứa liên kết đến nút tiếp theo; muốn đến phần tử thứ ba thường phải lần theo các liên kết.
+For example, the list **[10, 20, 30]** is a concrete dataset. When placed in a **dynamic array**, elements are managed by index and an element at a known position can be read quickly. When placed in a **linked list**, each node also holds a link to the next node; reaching the third element typically requires following the links.
 
-### Phân biệt những khái niệm dễ nhầm
+### Distinguishing Commonly Confused Concepts
 
-- **Dữ liệu:** Các giá trị như 10, 20, 30 hoặc một bản ghi khách hàng.
-- **Cấu trúc dữ liệu:** Cách tổ chức các giá trị và hỗ trợ thao tác, chẳng hạn mảng động hoặc bảng băm.
-- **Thuật toán:** Chuỗi bước giải quyết một nhiệm vụ, chẳng hạn tìm khách hàng, sắp xếp giá, duyệt các đỉnh kề của một đỉnh trong đồ thị.
-- **Kiểu dữ liệu trừu tượng (ADT):** Mô tả **hành vi và các thao tác công khai**, chưa bắt buộc chọn cách lưu trữ. Chẳng hạn, stack quy định thêm/lấy phần tử ở đỉnh theo nguyên tắc LIFO; stack có thể được cài đặt bằng mảng động hoặc danh sách liên kết.
+- **Data:** Values such as 10, 20, 30 or a customer record.
+- **Data structure:** A way of organizing values and supporting operations, such as a dynamic array or a hash table.
+- **Algorithm:** A sequence of steps that solves a task, such as finding a customer, sorting prices, or traversing the neighbors of a vertex in a graph.
+- **Abstract Data Type (ADT):** Describes **behavior and public operations**, without mandating a storage representation. For instance, a stack specifies adding/removing elements at the top under the LIFO principle; a stack can be implemented using a dynamic array or a linked list.
 
-Một thuật toán và cấu trúc dữ liệu thường đi cùng nhau: **thuật toán thực hiện công việc, cấu trúc dữ liệu quyết định chi phí của các thao tác mà thuật toán dựa vào**.
+An algorithm and a data structure usually go hand in hand: **the algorithm does the work, while the data structure determines the cost of the operations the algorithm relies on**.
 
-## 3. Vì sao phải tổ chức dữ liệu?
+## 3. Why Organize Data?
 
-Hãy hình dung dữ liệu là sách trong thư viện. Nếu xếp sách ngẫu nhiên thành một đống, thư viện vẫn sở hữu đủ sách, nhưng tìm một cuốn theo mã sẽ chậm. Kệ đánh số giúp đến đúng vị trí; danh mục theo mã giúp tra cứu; hàng chờ trả sách giúp phục vụ đúng lượt. Với phần mềm, tổ chức dữ liệu tạo ra những lợi ích tương tự:
+Imagine data as books in a library. If books are piled randomly in a heap, the library still owns all the books, but finding one by call number will be slow. Numbered shelves let you go straight to a position; an ID catalog supports lookup; a return queue ensures requests are served in order. In software, organizing data yields similar benefits:
 
-1. **Giảm số thao tác để tìm thông tin.** Có chỉ mục theo khóa, ta thường không phải quét toàn bộ tập dữ liệu cho mỗi lần tra cứu.
-2. **Thêm và xóa phù hợp với luồng công việc.** Có cấu trúc chèn/xóa ở đầu hoặc cuối hiệu quả, nhưng không nhất thiết hiệu quả ở vị trí bất kỳ.
-3. **Giữ đúng quy tắc nghiệp vụ.** Stack phục vụ hoàn tác thao tác gần nhất; queue phục vụ công việc đến trước; cây tìm kiếm duy trì quan hệ thứ tự; heap duy trì phần tử ưu tiên ở gốc.
-4. **Biểu diễn quan hệ phức tạp.** Quan hệ cha–con trong cây hoặc nhiều–nhiều trong đồ thị khó diễn đạt tự nhiên chỉ bằng một dãy phẳng.
-5. **Kiểm soát tài nguyên khi dữ liệu tăng.** Cách tổ chức chi phối lượng bộ nhớ phụ trội, số lần di chuyển phần tử, số bước truy vấn và cả mức độ phức tạp khi bảo trì mã.
+1. **Reduce the number of operations to find information.** With a key index, we usually do not need to scan the entire dataset for every lookup.
+2. **Make insertions and deletions fit the workflow.** Some structures insert/delete efficiently at the front or back, though not necessarily at an arbitrary position.
+3. **Enforce business rules.** A stack supports undoing the most recent action; a queue serves earlier tasks first; a search tree maintains ordering; a heap keeps the priority element at the root.
+4. **Represent complex relationships.** Parent–child relationships in a tree or many-to-many relationships in a graph are difficult to express naturally with a flat sequence alone.
+5. **Control resources as data grows.** Organization governs memory overhead, the number of element shifts, the number of query steps, and even code maintenance complexity.
 
-### Một tập dữ liệu, nhiều cách nhìn
+### One Dataset, Multiple Views
 
-Xét hệ thống hỗ trợ khách hàng. Một phiếu hỗ trợ có mã, thời điểm tạo, độ ưu tiên và có thể phụ thuộc vào phiếu khác.
+Consider a customer support system. A support ticket has an ID, creation timestamp, priority, and may depend on another ticket.
 
-| Nhu cầu | Cấu trúc đáng cân nhắc | Lý do |
+| Need | Structure to consider | Reason |
 | --- | --- | --- |
-| Lấy phiếu theo mã | Bảng băm (map/dictionary) | Tra cứu khóa trung bình nhanh |
-| Xử lý theo thứ tự tiếp nhận | Queue | Đảm bảo FIFO: vào trước, ra trước |
-| Lấy phiếu khẩn cấp trước | Heap ưu tiên | Truy cập nhanh phần tử có ưu tiên tốt nhất |
-| Hoàn tác thay đổi mới nhất | Stack | Đảm bảo LIFO: vào sau, ra trước |
-| Duyệt các phiếu phụ thuộc nhau | Đồ thị | Biểu diễn trực tiếp quan hệ phụ thuộc |
+| Retrieve ticket by ID | Hash table (map/dictionary) | Fast key lookup on average |
+| Process in order of receipt | Queue | Guarantees FIFO: first in, first out |
+| Retrieve urgent tickets first | Priority heap | Fast access to the element with highest priority |
+| Undo the most recent change | Stack | Guarantees LIFO: last in, first out |
+| Traverse interdependent tickets | Graph | Directly represents dependency relationships |
 
-**Không nhất thiết chỉ được chọn một cấu trúc.** Một hệ thống thực tế có thể duy trì nhiều biểu diễn hoặc chỉ mục cùng lúc. Khi làm vậy, mọi cập nhật phải giữ chúng đồng bộ; đổi lại là tốc độ xử lý một số loại yêu cầu và chi phí bộ nhớ cao hơn.
+**You do not have to choose only one structure.** A real system may maintain multiple representations or indexes simultaneously. When doing so, every update must keep them synchronized; the trade-off is faster handling of certain request types in exchange for higher memory cost.
 
-## 4. Các họ cấu trúc dữ liệu thường gặp
+## 4. Common Data Structure Families
 
-### 4.1. Mảng và mảng động (array/dynamic array)
+### 4.1. Array and Dynamic Array
 
-Mảng lưu các phần tử theo **vị trí**. Với mảng hỗ trợ truy cập ngẫu nhiên, nếu đã biết chỉ số i thì việc lấy phần tử tại i thường mất **O(1)**. Mảng động còn có thể tăng dung lượng khi cần.
+An array stores elements by **position**. For an array supporting random access, if index `i` is known, retrieving the element at `i` typically takes **O(1)**. A dynamic array can also grow its capacity when needed.
 
 ~~~text
-Chỉ số:    0     1     2     3
-Giá trị: [ 12 |  25 |  40 |  51 ]
+Index:     0     1     2     3
+Value:   [ 12 |  25 |  40 |  51 ]
                    ^
-              Truy cập vị trí 2
+              Access position 2
 ~~~
 
-Mảng động phù hợp khi cần duyệt tuyến tính, truy cập bằng chỉ số hoặc bổ sung phần tử ở cuối. Đổi lại, chèn vào đầu/giữa thường phải dịch chuyển nhiều phần tử: **O(n)**. Trong Python, kiểu **list** được cài đặt bằng mảng động của các tham chiếu đối tượng; không nên hiểu rằng các đối tượng Python nhất thiết nằm liên tiếp trong bộ nhớ.
+Dynamic arrays are suitable when you need linear traversal, index-based access, or appending at the end. On the other hand, inserting at the front or middle typically requires shifting many elements: **O(n)**. In Python, the **list** type is implemented as a dynamic array of object references; you should not assume Python objects themselves necessarily reside contiguously in memory.
 
-### 4.2. Danh sách liên kết (linked list)
+### 4.2. Linked List
 
-Mỗi **nút (node)** chứa dữ liệu và một hoặc nhiều liên kết đến nút khác.
+Each **node** contains data and one or more links to other nodes.
 
 ~~~text
 head -> [12 | next] -> [25 | next] -> [40 | null]
 ~~~
 
-Với danh sách liên kết đơn, thêm một nút vào đầu thường mất **O(1)**. Nếu đã có tham chiếu đến nút đứng trước vị trí cần chỉnh sửa, việc nối/bỏ liên kết có thể mất **O(1)**; nhưng phải đi tìm đúng vị trí thì vẫn có thể tốn **O(n)**. Truy cập phần tử theo chỉ số không nhanh như mảng vì phải lần theo liên kết. Mỗi nút cũng tốn thêm bộ nhớ cho liên kết.
+With a singly linked list, prepending a node at the head typically takes **O(1)**. If you already hold a reference to the node preceding the edit position, linking or unlinking can take **O(1)**; however, finding the right position can still take **O(n)**. Accessing an element by index is not as fast as in an array because you must follow links. Each node also incurs extra memory for its link(s).
 
-### 4.3. Stack và queue
+### 4.3. Stack and Queue
 
-Hai cấu trúc này nổi bật vì **quy tắc lấy phần tử**:
+These two structures stand out for their **element removal rules**:
 
 ~~~text
 Stack (LIFO)                 Queue (FIFO)
 push A, B, C                 enqueue A, B, C
-đỉnh -> [C]                  đầu -> [A] [B] [C] <- cuối
-        [B]                  dequeue -> A trước
-        [A]
-pop -> C trước
+top -> [C]                   front -> [A] [B] [C] <- back
+       [B]                   dequeue -> A first
+       [A]
+pop -> C first
 ~~~
 
-- **Stack:** Thêm (push) và lấy (pop) ở đỉnh; ứng dụng trong hoàn tác, kiểm tra dấu ngoặc, xử lý lời gọi hàm.
-- **Queue:** Thêm (enqueue) ở cuối và lấy (dequeue) ở đầu; ứng dụng trong hàng chờ công việc, duyệt đồ thị theo chiều rộng (BFS).
+- **Stack:** Add (`push`) and remove (`pop`) at the top; used in undo, bracket matching, and handling function calls.
+- **Queue:** Add (`enqueue`) at the back and remove (`dequeue`) at the front; used in job queues and breadth-first graph traversal (BFS).
 
-Đây cũng là hai ví dụ của **ADT**: quy tắc LIFO/FIFO là điều cần đảm bảo, còn cách cài đặt tùy ngôn ngữ và yêu cầu. Chẳng hạn, Python có thể dùng **list** cho stack và **collections.deque** cho queue. Dùng **list.pop(0)** liên tục để giả lập queue sẽ phải dịch chuyển phần tử, dẫn đến **O(n)** cho mỗi lần lấy ở đầu.
+These are also two examples of **ADTs**: the LIFO/FIFO rule is what must be guaranteed, while the implementation depends on language and requirements. For example, Python can use **list** for a stack and **collections.deque** for a queue. Repeatedly calling **list.pop(0)** to simulate a queue shifts elements, resulting in **O(n)** for each removal from the front.
 
-### 4.4. Bảng băm (hash table/map)
+### 4.4. Hash Table / Map
 
-Bảng băm tổ chức phần tử theo **khóa → giá trị**. Hàm băm giúp xác định nơi lưu/tra cứu từ khóa. Nếu phân bố khóa và cơ chế xử lý va chạm phù hợp, thao tác tìm, chèn, xóa theo khóa thường mất **O(1) trung bình**.
+A hash table organizes elements as **key → value**. A hash function helps determine where to store/look up a key. With suitable key distribution and collision resolution, key lookup, insertion, and deletion typically take **O(1) average**.
 
 ~~~text
-"SP-1042" -> {tên: "Bàn phím", giá: ...}
-"SP-1059" -> {tên: "Chuột",    giá: ...}
+"SP-1042" -> {name: "Keyboard", price: ...}
+"SP-1059" -> {name: "Mouse",    price: ...}
 ~~~
 
-Bảng băm rất phù hợp để tra cứu theo mã định danh, đếm số lần xuất hiện và loại bỏ phần tử trùng theo khóa. Nhưng một bảng băm không tự bảo đảm các khóa được **sắp xếp theo giá trị tăng dần**, và chi phí bộ nhớ cho bảng/ô trống có thể đáng kể. **O(1) chỉ là trung bình**: va chạm băm hoặc tình huống bất lợi có thể khiến thao tác tệ hơn.
+Hash tables are very well suited for lookup by identifier, counting occurrences, and deduplicating by key. However, a hash table does not inherently guarantee that keys are **sorted in ascending order**, and memory overhead for the table/empty slots can be significant. **O(1) is only average**: hash collisions or adverse cases can make operations worse.
 
-### 4.5. Cây (tree)
+### 4.5. Tree
 
-Cây biểu diễn quan hệ phân cấp: một **gốc**, các nút **cha–con** và các nhánh. Ví dụ: hệ thống thư mục, cây cú pháp, danh mục nhiều cấp.
+A tree represents hierarchical relationships: a **root**, **parent–child** nodes, and branches. Examples: directory systems, syntax trees, multi-level catalogs.
 
-**Cây tìm kiếm nhị phân (BST)** có quy tắc so sánh khóa: khóa ở nhánh trái nhỏ hơn khóa tại nút, khóa ở nhánh phải lớn hơn (với quy ước xử lý khóa bằng nhau rõ ràng). Nếu cây được **cân bằng**, tìm/chèn/xóa theo khóa thường là **O(log n)**; BST lệch thành một chuỗi có thể phải mất **O(n)**.
+A **Binary Search Tree (BST)** follows a key comparison rule: keys in the left subtree are smaller than the node's key, and keys in the right subtree are larger (with a clear convention for handling equal keys). If the tree is **balanced**, key search/insertion/deletion typically takes **O(log n)**; a BST skewed into a chain can take **O(n)**.
 
 ~~~text
         40
@@ -142,17 +142,17 @@ Cây biểu diễn quan hệ phân cấp: một **gốc**, các nút **cha–con
    10 30  50 70
 ~~~
 
-Điểm mạnh của cây tìm kiếm là hỗ trợ tìm theo khóa **và** duy trì thứ tự để duyệt tăng dần. Đó là nhu cầu khác với tra cứu đúng mã bằng bảng băm.
+The strength of a search tree is supporting key lookup **and** maintaining order for ascending traversal. That is a different requirement from exact-ID lookup with a hash table.
 
-### 4.6. Heap và hàng đợi ưu tiên
+### 4.6. Heap and Priority Queue
 
-**Min-heap** là một cây nhị phân có tính chất: khóa của mỗi nút cha không lớn hơn khóa của các nút con. Vì vậy, phần tử nhỏ nhất nằm ở gốc; **max-heap** đảo chiều quan hệ.
+A **min-heap** is a binary tree with the property: each parent node's key is no greater than its children's keys. Therefore, the smallest element sits at the root; a **max-heap** reverses this relation.
 
-Trong heap nhị phân, xem phần tử cực trị ở gốc là **O(1)**, thêm phần tử và lấy bỏ cực trị thường là **O(log n)**. Heap phù hợp với bộ lập lịch, quản lý công việc ưu tiên, thuật toán đường đi ngắn. **Heap không phải một danh sách đã sắp xếp toàn bộ**: tìm một giá trị tùy ý vẫn có thể phải xem nhiều phần tử.
+In a binary heap, inspecting the extreme element at the root is **O(1)**, while inserting an element and extracting the extreme element typically take **O(log n)**. Heaps suit schedulers, priority job management, and shortest-path algorithms. **A heap is not a fully sorted list**: searching for an arbitrary value may still require inspecting many elements.
 
-### 4.7. Đồ thị (graph)
+### 4.7. Graph
 
-Đồ thị gồm **đỉnh (vertex)** và **cạnh (edge)**, mô tả các quan hệ như đường đi giữa địa điểm, quan hệ bạn bè hoặc phụ thuộc giữa tác vụ. Khác cây, đồ thị tổng quát có thể có chu trình và một đỉnh liên quan đến nhiều đỉnh khác theo nhiều chiều.
+A graph consists of **vertices** and **edges**, describing relationships such as routes between locations, friendships, or task dependencies. Unlike a tree, a general graph can contain cycles, and one vertex can connect to many other vertices in multiple directions.
 
 ~~~text
  A ----- B
@@ -162,30 +162,30 @@ Trong heap nhị phân, xem phần tử cực trị ở gốc là **O(1)**, thê
     --- D
 ~~~
 
-Hai cách biểu diễn thường gặp:
+Two common representations:
 
-- **Danh sách kề:** Với mỗi đỉnh, lưu các đỉnh kề. Thường tiết kiệm bộ nhớ cho đồ thị thưa, dùng khoảng **O(V + E)** bộ nhớ.
-- **Ma trận kề:** Dùng bảng V × V để ghi nhận cạnh. Kiểm tra có cạnh trực tiếp giữa hai đỉnh có thể **O(1)** nhưng cần **O(V²)** bộ nhớ.
+- **Adjacency list:** For each vertex, store its adjacent vertices. Usually saves memory for sparse graphs, using about **O(V + E)** memory.
+- **Adjacency matrix:** Use a `V × V` table to record edges. Checking for a direct edge between two vertices can be **O(1)**, but requires **O(V²)** memory.
 
-Với danh sách kề, duyệt theo chiều rộng (BFS) hoặc chiều sâu (DFS) trên toàn đồ thị có độ phức tạp **O(V + E)**, trong đó V là số đỉnh, E là số cạnh.
+With an adjacency list, breadth-first search (BFS) or depth-first search (DFS) over the whole graph has complexity **O(V + E)**, where `V` is the number of vertices and `E` is the number of edges.
 
-## 5. Bất biến: quy tắc giúp dữ liệu luôn có ý nghĩa
+## 5. Invariants: The Rules That Keep Data Meaningful
 
-Một cấu trúc hữu ích vì các thao tác của nó **bảo toàn bất biến**, tức những điều phải đúng sau mỗi thao tác đã hoàn tất.
+A structure is useful because its operations **preserve invariants**, i.e., conditions that must remain true after each completed operation.
 
-Ví dụ:
+Examples:
 
-- Với **stack**, mỗi lần pop phải lấy đúng phần tử được push gần nhất còn ở trong stack.
-- Với **queue**, nếu các phần tử không bị hủy hoặc đổi thứ tự bởi thao tác khác, dequeue phải lấy phần tử vào sớm nhất còn chờ.
-- Với **map**, mỗi khóa ứng với tối đa một giá trị tại thời điểm tra cứu; cập nhật khóa cũ có thể thay giá trị cũ.
-- Với **min-heap**, giá trị tại mỗi nút cha không lớn hơn giá trị tại nút con; khi thêm/xóa, cấu trúc phải sửa lại vị trí để giữ quy tắc.
-- Với **BST**, quan hệ thứ tự khóa giữa các nhánh phải tiếp tục đúng sau khi chèn/xóa.
+- For a **stack**, each `pop` must return the most recently pushed element still in the stack.
+- For a **queue**, provided elements are not canceled or reordered by other operations, `dequeue` must return the earliest-entered element still waiting.
+- For a **map**, each key corresponds to at most one value at lookup time; updating an existing key can replace the old value.
+- For a **min-heap**, the value at each parent node is no greater than the values at its child nodes; on insertion or deletion, the structure must adjust positions to preserve the rule.
+- For a **BST**, key ordering relationships between subtrees must continue to hold after insertion/deletion.
 
-Tưởng tượng một queue xử lý thanh toán nhưng lại lấy phiếu mới nhất trước: dữ liệu có thể không hỏng về mặt lưu trữ, song **hành vi nghiệp vụ đã sai**. Khi chọn cấu trúc dữ liệu, ta phải hiểu cả **thao tác cho phép** lẫn **quy tắc kết quả**.
+Imagine a payment-processing queue that instead retrieves the newest ticket first: the data might not be corrupted in storage, yet **the business behavior is already wrong**. When choosing a data structure, we must understand both the **permitted operations** and the **result rules**.
 
-## 6. Ví dụ Python: tìm khách hàng bằng danh sách và bảng băm
+## 6. Python Example: Finding a Customer Using a List vs. a Hash Table
 
-Ta lưu bốn khách hàng, mỗi người có một mã duy nhất:
+We store four customers, each with a unique ID:
 
 ~~~python
 customers = [
@@ -195,7 +195,7 @@ customers = [
     {"id": "KH04", "name": "Dũng"},
 ]
 
-# Cách 1: Lưu danh sách và tìm tuần tự.
+# Method 1: Store in a list and search sequentially.
 def find_in_list(items, customer_id):
     for customer in items:
         if customer["id"] == customer_id:
@@ -205,108 +205,108 @@ def find_in_list(items, customer_id):
 print(find_in_list(customers, "KH03"))
 # {'id': 'KH03', 'name': 'Chi'}
 
-# Cách 2: Tạo thêm chỉ mục từ mã khách hàng đến bản ghi.
+# Method 2: Also build an index from customer ID to record.
 customers_by_id = {customer["id"]: customer for customer in customers}
 
 print(customers_by_id.get("KH03"))
 # {'id': 'KH03', 'name': 'Chi'}
 
-# Khi thêm khách hàng, cập nhật cả danh sách và chỉ mục.
+# When adding a customer, update both the list and the index.
 new_customer = {"id": "KH05", "name": "Hà"}
 customers.append(new_customer)
 customers_by_id[new_customer["id"]] = new_customer
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- Tìm trong danh sách: trường hợp xấu nhất phải kiểm tra cả n phần tử → **O(n)** cho một lần tìm.
-- Tạo chỉ mục bảng băm từ n khách hàng: thường tốn **O(n)** thời gian và thêm **O(n)** bộ nhớ.
-- Tìm theo mã trong bảng băm: **O(1) trung bình** cho mỗi lần, nhưng không cam kết O(1) trong mọi trường hợp.
-- Nếu có q truy vấn tra cứu sau khi xây chỉ mục, tổng chi phí tìm tuần tự có thể là **O(qn)**; với chỉ mục, chi phí trung bình là **O(n + q)**, chưa tính cập nhật chỉ mục.
+- Searching in the list: worst case requires checking all `n` elements → **O(n)** per search.
+- Building the hash table index from `n` customers: typically takes **O(n)** time and **O(n)** extra memory.
+- Looking up by ID in the hash table: **O(1) average** per lookup, though O(1) is not guaranteed in every case.
+- If there are `q` lookup queries after building the index, the total cost of sequential search can be **O(qn)**; with the index, the average cost is **O(n + q)**, excluding index updates.
 
-Với dữ liệu rất nhỏ hoặc chỉ tìm một lần, tạo chỉ mục có thể không đáng công. Với nhiều truy vấn theo mã trên tập dữ liệu lớn, chỉ mục thường có lợi. Vì mã là khóa của map, ví dụ giả định **mỗi khách hàng có mã duy nhất**; nếu có mã trùng, phép tạo map sẽ giữ giá trị của lần xuất hiện sau cùng và cần xử lý theo yêu cầu nghiệp vụ.
+For very small datasets or a single search, building an index may not be worthwhile. For many ID queries on a large dataset, an index is usually beneficial. Because the ID is the map key, the example assumes **each customer has a unique ID**; if duplicate IDs exist, constructing the map retains the last occurrence's value and must be handled according to business requirements.
 
-Ví dụ cũng nêu ra trách nhiệm mới: **hai nơi lưu cùng một thông tin phải luôn đồng bộ**. Nếu xóa khách hàng khỏi danh sách nhưng quên xóa khóa tương ứng khỏi map, dữ liệu có thể không nhất quán.
+The example also highlights a new responsibility: **two places storing the same information must always stay synchronized**. If you delete a customer from the list but forget to delete the corresponding key from the map, the data can become inconsistent.
 
-## 7. Đánh giá chi phí bằng thời gian và bộ nhớ
+## 7. Evaluating Cost in Time and Memory
 
-Khi nói một thao tác có độ phức tạp **O(n)**, ta đang mô tả cách số bước tăng theo quy mô đầu vào n, **không khẳng định thời gian chạy chính xác theo giây**. Ký hiệu **O(...)** thường dùng để diễn tả một cận trên tiệm cận; trong bảng dưới đây, các giá trị là chi phí điển hình dưới giả định đã nêu.
+When we say an operation has complexity **O(n)**, we are describing how the step count grows with input size `n`, **not stating exact runtime in seconds**. **O(...)** notation is typically used to express an asymptotic upper bound; in the table below, the values are typical costs under the stated assumptions.
 
-| Cấu trúc / thao tác | Chi phí thời gian thường gặp | Điều kiện, đánh đổi |
+| Structure / operation | Typical time cost | Conditions, trade-offs |
 | --- | --- | --- |
-| Mảng động: truy cập bằng chỉ số | **O(1)** | Đã biết chỉ số hợp lệ |
-| Mảng động: duyệt/tìm giá trị bất kỳ | **O(n)** | Chưa có chỉ mục theo giá trị |
-| Mảng động: thêm cuối | **O(1) trung bình phân bổ** | Đôi khi phải cấp phát lại và sao chép |
-| Mảng động: chèn/xóa đầu hoặc giữa | **O(n)** | Thường phải dịch chuyển phần tử |
-| Danh sách liên kết đơn: thêm đầu | **O(1)** | Đã có tham chiếu đến head |
-| Danh sách liên kết: tìm theo giá trị | **O(n)** | Phải lần theo các nút |
-| Stack: push/pop | **O(1)** | Dùng cách cài đặt phù hợp; push của mảng động có thể phân bổ |
-| Queue: enqueue/dequeue | **O(1)** | Ví dụ cài bằng deque hoặc danh sách liên kết có head/tail |
-| Bảng băm: tìm/chèn/xóa theo khóa | **O(1) trung bình** | Có thể tệ hơn khi nhiều va chạm; tốn bộ nhớ phụ |
-| BST cân bằng: tìm/chèn/xóa | **O(log n)** | Nếu không cân bằng có thể **O(n)** |
-| Min-heap nhị phân: xem phần tử nhỏ nhất | **O(1)** | Chỉ biết chắc phần tử cực trị ở gốc |
-| Min-heap nhị phân: thêm/lấy bỏ nhỏ nhất | **O(log n)** | Phải khôi phục tính chất heap |
-| Đồ thị: BFS/DFS với danh sách kề | **O(V + E)** | Duyệt đỉnh và cạnh; V là đỉnh, E là cạnh |
+| Dynamic array: index access | **O(1)** | Valid index is already known |
+| Dynamic array: traverse/search arbitrary value | **O(n)** | No value index available |
+| Dynamic array: append at end | **O(1) amortized** | Occasionally must reallocate and copy |
+| Dynamic array: insert/delete at front or middle | **O(n)** | Typically requires shifting elements |
+| Singly linked list: insert at head | **O(1)** | Already holds reference to head |
+| Linked list: search by value | **O(n)** | Must traverse nodes |
+| Stack: push/pop | **O(1)** | Using suitable implementation; dynamic array push may be amortized |
+| Queue: enqueue/dequeue | **O(1)** | E.g., implemented with deque or linked list with head/tail |
+| Hash table: lookup/insert/delete by key | **O(1) average** | Can degrade with many collisions; uses extra memory |
+| Balanced BST: search/insert/delete | **O(log n)** | Can be **O(n)** if unbalanced |
+| Binary min-heap: peek minimum | **O(1)** | Only extreme element at root is guaranteed |
+| Binary min-heap: insert/extract minimum | **O(log n)** | Must restore heap property |
+| Graph: BFS/DFS with adjacency list | **O(V + E)** | Visits vertices and edges; `V` vertices, `E` edges |
 
-Một vài khái niệm quan trọng:
+A few important concepts:
 
-- **O(1):** Số bước không tăng theo n theo mô hình đang xét.
-- **O(log n):** Quy mô tăng nhiều lần nhưng số bước chỉ tăng chậm, như tìm trên cây tìm kiếm cân bằng.
-- **O(n):** Có thể cần xem một tỷ lệ lớn các phần tử.
-- **O(n log n), O(n²):** Hay gặp trong một số thuật toán sắp xếp và xử lý cặp phần tử, không phải chi phí mặc định của mọi cấu trúc.
-- **Trung bình, trường hợp xấu nhất, trung bình phân bổ** là ba cách nhìn khác nhau. Chẳng hạn, thêm vào cuối mảng động thường nhanh nhưng đôi lúc phải mở rộng vùng lưu trữ; xét trên một chuỗi dài thao tác, chi phí trung bình phân bổ vẫn là O(1).
+- **O(1):** Step count does not grow with `n` under the model being considered.
+- **O(log n):** Input size grows many times over while step count increases slowly, as in searching a balanced search tree.
+- **O(n):** May need to examine a large fraction of the elements.
+- **O(n log n), O(n²):** Commonly seen in certain sorting algorithms and pairwise processing, not the default cost of every structure.
+- **Average, worst-case, and amortized** are three different perspectives. For instance, appending to a dynamic array is usually fast but occasionally must expand storage; over a long sequence of operations, the amortized average cost remains O(1).
 
-Độ phức tạp không nói hết hiệu năng. Trong thực tế, còn có **lượng bộ nhớ phụ**, tính liên tục của vùng nhớ, chi phí cấp phát, mức độ thân thiện với cache, đặc tính dữ liệu và chi phí duy trì đồng bộ nhiều cấu trúc. Vì vậy, cần chọn dựa trên **thao tác xảy ra thường xuyên nhất** và kiểm thử với dữ liệu đại diện khi hiệu năng thực sự quan trọng.
+Complexity does not tell the whole performance story. In practice, there are also **auxiliary memory**, memory contiguity, allocation overhead, cache friendliness, data characteristics, and the cost of keeping multiple structures synchronized. Therefore, choose based on the **most frequent operations** and benchmark with representative data when performance truly matters.
 
-## 8. Quy trình chọn cấu trúc dữ liệu cho bài toán mới
+## 8. Process for Choosing a Data Structure for a New Problem
 
-**Bước 1 — Xác định thao tác chủ đạo.** Bài toán đọc theo chỉ số, tra cứu theo khóa, chèn giữa, lấy phần tử mới nhất, lấy phần tử đến sớm nhất, lấy cực trị, hay duyệt quan hệ?
+**Step 1 — Identify the dominant operations.** Does the problem read by index, look up by key, insert in the middle, retrieve the newest item, retrieve the earliest item, retrieve an extreme value, or traverse relationships?
 
-**Bước 2 — Làm rõ quy tắc phải giữ.** Có cần sắp xếp không? Cho phép khóa trùng không? Thứ tự FIFO/LIFO có bắt buộc không? Có quan hệ cha–con, quan hệ nhiều–nhiều hoặc phụ thuộc vòng không?
+**Step 2 — Clarify the rules that must hold.** Is sorting needed? Are duplicate keys allowed? Is FIFO/LIFO order mandatory? Are there parent–child relationships, many-to-many relationships, or cyclic dependencies?
 
-**Bước 3 — Ước lượng quy mô và tần suất.** n là bao nhiêu? Đọc nhiều hay ghi nhiều? Một chỉ mục O(n) bộ nhớ thêm có đáng đổi để tiết kiệm thời gian cho hàng nghìn truy vấn không?
+**Step 3 — Estimate scale and frequency.** How large is `n`? Read-heavy or write-heavy? Is an extra O(n) memory index worth trading off to save time across thousands of queries?
 
-**Bước 4 — So sánh thời gian và bộ nhớ.** Không chỉ hỏi cấu trúc nào tìm nhanh nhất, mà còn hỏi cấu trúc nào cập nhật dễ, duyệt đúng thứ tự và dùng bộ nhớ chấp nhận được.
+**Step 4 — Compare time and memory.** Do not only ask which structure searches fastest, but also which updates easily, traverses in the right order, and uses acceptable memory.
 
-**Bước 5 — Chọn cách cài đặt và xác minh bất biến.** Ví dụ, một queue bằng deque có chi phí khác queue bằng list liên tục lấy ở đầu. Kiểm tra hành vi bằng các trường hợp rỗng, một phần tử, trùng khóa, chèn/xóa nhiều lần và dữ liệu lớn.
+**Step 5 — Choose an implementation and verify invariants.** For example, a queue implemented with a deque has a different cost from a queue implemented with a list repeatedly popping from the front. Verify behavior with empty cases, single-element cases, duplicate keys, repeated insertions/deletions, and large datasets.
 
-Ví dụ, xây dựng bộ tiếp nhận tác vụ:
+For example, building a task intake component:
 
-- Nếu mọi tác vụ được xử lý theo thứ tự đến, một **queue** là lựa chọn trực tiếp.
-- Nếu tác vụ có độ khẩn cấp và luôn lấy tác vụ khẩn nhất, dùng **priority queue** cài bằng heap.
-- Nếu còn phải tìm/chỉnh sửa tác vụ nhanh bằng mã, có thể duy trì thêm **map theo ID** và thiết kế cơ chế cập nhật nhất quán với queue/heap.
+- If all tasks are processed in arrival order, a **queue** is the direct choice.
+- If tasks have urgency levels and the most urgent task is always taken next, use a **priority queue** implemented with a heap.
+- If tasks must also be looked up/edited quickly by ID, maintain an additional **map by ID** and design a mechanism to keep it consistent with the queue/heap.
 
-### Những ngộ nhận cần tránh
+### Pitfalls to Avoid
 
-1. **“Mảng truy cập O(1) nên tìm phần tử nào cũng O(1).”** Sai: biết vị trí khác với biết giá trị; tìm giá trị chưa có chỉ mục thường O(n).
-2. **“Bảng băm luôn O(1).”** Sai: O(1) là mức trung bình thông thường trong giả định phù hợp; va chạm và tình huống bất lợi có thể làm chậm.
-3. **“Danh sách liên kết chèn ở đâu cũng O(1).”** Chưa đủ: cần có sẵn tham chiếu đến vị trí phù hợp; tìm vị trí có thể O(n).
-4. **“Heap đã sắp xếp hết các phần tử.”** Sai: heap chỉ bảo đảm quan hệ ưu tiên giữa cha và con.
-5. **“Chỉ cần chọn cấu trúc nhanh nhất.”** Không có cấu trúc nhanh nhất cho mọi thao tác. Còn phải cân nhắc bộ nhớ, quy tắc thứ tự và chi phí bảo trì.
+1. **“Arrays have O(1) access, so finding any element is O(1).”** False: knowing a position is different from knowing a value; searching for an unindexed value is typically O(n).
+2. **“Hash tables are always O(1).”** False: O(1) is the typical average under suitable assumptions; collisions and adverse cases can slow them down.
+3. **“Linked lists insert anywhere in O(1).”** Incomplete: you must already hold a reference to the right position; finding the position can be O(n).
+4. **“A heap has all elements sorted.”** False: a heap only guarantees the priority relation between parent and children.
+5. **“Just pick the fastest structure.”** There is no fastest structure for every operation. You must also weigh memory, ordering rules, and maintenance cost.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Câu 1.** Một ứng dụng cần đọc phần tử thứ i của dãy theo chỉ số hàng triệu lần. Cấu trúc nào là ứng viên đơn giản, phù hợp?
+**Question 1.** An application needs to read the `i`-th element of a sequence by index millions of times. Which structure is a simple, suitable candidate?
 
-**Câu 2.** Một hệ thống lưu 500.000 tài khoản và thường xuyên truy vấn chính xác theo mã tài khoản duy nhất. Vì sao cần cân nhắc map ngoài danh sách?
+**Question 2.** A system stores 500,000 accounts and frequently queries exact matches by unique account ID. Why should a map be considered in addition to a list?
 
-**Câu 3.** Chức năng “Hoàn tác thao tác gần nhất” và hàng chờ in tài liệu lần lượt phù hợp với quy tắc nào?
+**Question 3.** Which principles fit an “Undo most recent action” feature and a document print queue, respectively?
 
-**Câu 4.** Một bộ lập lịch luôn muốn lấy công việc có độ ưu tiên cao nhất. Vì sao heap có thể phù hợp hơn việc mỗi lần đều quét toàn bộ danh sách?
+**Question 4.** A scheduler always wants to pick the job with the highest priority. Why might a heap be better suited than scanning the entire list each time?
 
-**Câu 5.** Nếu thêm chỉ mục bảng băm để tra cứu nhanh, hệ thống phải lưu ý những chi phí và ràng buộc nào?
+**Question 5.** If adding a hash table index for fast lookup, what costs and constraints must the system account for?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer hints</summary>
 
-1. **Mảng/mảng động**, vì truy cập theo chỉ số đã biết thường O(1).
-2. Tra cứu tuần tự có thể O(n) mỗi lần; map theo mã có thể đạt O(1) trung bình mỗi lần sau khi xây chỉ mục, đổi lấy bộ nhớ và công duy trì.
-3. **Stack (LIFO)** cho hoàn tác, **queue (FIFO)** cho hàng chờ in.
-4. Heap đưa phần tử ưu tiên ra gốc (xem O(1), lấy bỏ thường O(log n)); quét danh sách để tìm cực trị thường O(n) mỗi lần.
-5. Cần thêm bộ nhớ, thời gian xây chỉ mục, xử lý khóa trùng/va chạm và đồng bộ các thao tác thêm, xóa, cập nhật giữa các biểu diễn.
+1. **Array / dynamic array**, because accessing by a known index is typically O(1).
+2. Sequential lookup can be O(n) each time; an ID map can achieve O(1) average per lookup after building the index, trading off memory and maintenance work.
+3. **Stack (LIFO)** for undo, **queue (FIFO)** for the print queue.
+4. A heap exposes the priority element at the root (O(1) peek, typically O(log n) extraction); scanning a list to find the extreme value is typically O(n) each time.
+5. Additional memory, index construction time, handling duplicate keys/collisions, and synchronizing insertions, deletions, and updates across representations.
 
 </details>
 
-## Ghi nhớ
+## Takeaways
 
-**Cấu trúc dữ liệu là cách sắp đặt dữ liệu để một nhóm thao tác trở nên đúng đắn và có chi phí hợp lý.** Muốn lựa chọn tốt, hãy bắt đầu từ câu hỏi “hệ thống cần làm gì với dữ liệu, thường xuyên đến mức nào?”, rồi đối chiếu **bất biến**, **thời gian** và **bộ nhớ**. Những bài tiếp theo sẽ đi sâu vào từng cấu trúc, cách cài đặt và cách phân tích độ phức tạp của các thao tác.
+**A data structure is a way of arranging data so that a set of operations becomes correct and reasonably priced.** To make good choices, start with “what does the system need to do with the data, and how often?”, then cross-check **invariants**, **time**, and **memory**. Subsequent lessons will go deeper into each structure, its implementation, and how to analyze operation complexity.

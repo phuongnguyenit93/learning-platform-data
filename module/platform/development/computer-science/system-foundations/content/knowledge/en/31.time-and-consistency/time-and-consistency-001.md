@@ -1,154 +1,154 @@
-# Đồng hồ thời gian thực, đồng hồ đơn điệu và chọn đồng hồ cho đo thời lượng
+# Real-Time Clocks, Monotonic Clocks, and Choosing a Clock for Measuring Duration
 
-Trong module **Computer Science System Foundations**, người học cần hiểu cách hệ thống máy tính biểu diễn và sử dụng thời gian. Thời gian xuất hiện trong lịch chạy của hệ điều hành, timeout mạng, ghi nhật ký, lưu dấu thời điểm tạo dữ liệu, đo hiệu năng và phối hợp giữa các máy trong hệ phân tán. Một lỗi thường gặp là dùng cùng một loại đồng hồ cho mọi mục đích. Trên thực tế, đồng hồ dùng để trả lời “bây giờ là ngày nào, mấy giờ?” có yêu cầu khác với đồng hồ dùng để trả lời “một thao tác đã mất bao lâu?”.
+In the **Computer Science System Foundations** module, learners need to understand how computer systems represent and use time. Time appears in operating system scheduling, network timeouts, logging, recording data creation timestamps, performance measurement, and coordination among machines in distributed systems. A common mistake is using the same type of clock for every purpose. In practice, a clock used to answer "what date and time is it now?" has different requirements from a clock used to answer "how long did an operation take?".
 
-Bài học này phân biệt **đồng hồ thời gian thực** (*real-time or wall clock*) với **đồng hồ đơn điệu** (*monotonic clock*), làm rõ vai trò của đồng hồ thời gian thực phần cứng (RTC), và đưa ra cách chọn nguồn thời gian phù hợp. Nguyên tắc quan trọng là dùng thời gian lịch để biểu diễn một thời điểm có ý nghĩa bên ngoài hệ thống, còn dùng đồng hồ đơn điệu để đo khoảng thời gian và điều khiển timeout.
+This lesson distinguishes a **real-time or wall clock** from a **monotonic clock**, clarifies the role of a hardware real-time clock (RTC), and explains how to choose an appropriate time source. The key principle is to use calendar time to represent an instant that has meaning outside the system, and to use a monotonic clock to measure intervals and control timeouts.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt thời điểm (*instant*), thời lượng (*duration*) và cách hiển thị ngày giờ theo múi giờ.
-- Giải thích vai trò của RTC phần cứng và đồng hồ hệ thống.
-- Mô tả đặc tính của đồng hồ thời gian thực và đồng hồ đơn điệu.
-- Giải thích vì sao đồng hồ thời gian thực có thể nhảy tiến hoặc lùi, còn đồng hồ đơn điệu phù hợp để đo thời lượng.
-- Chọn API đồng hồ thích hợp cho timestamp, benchmark, timeout và lịch chạy.
-- Nhận biết các giới hạn về độ phân giải, độ chính xác, đồng bộ thời gian và sai lệch giữa các máy.
+- Distinguish an *instant*, a *duration*, and calendar date-time display by timezone.
+- Explain the roles of the hardware RTC and the system clock.
+- Describe the characteristics of real-time clocks and monotonic clocks.
+- Explain why a real-time clock can jump forward or backward, while a monotonic clock is suitable for measuring durations.
+- Choose the appropriate clock API for timestamps, benchmarks, timeouts, and scheduling.
+- Recognize limitations in resolution, accuracy, time synchronization, and clock skew across machines.
 
-## 1. Ba khái niệm cần tách biệt: thời điểm, thời lượng và giờ hiển thị
+## 1. Three Concepts to Separate: Instant, Duration, and Display Time
 
-Một hệ thống thường xử lý ba khái niệm liên quan nhưng không giống nhau:
+A system typically handles three related but distinct concepts:
 
-- **Thời điểm** (*instant*) là một vị trí cụ thể trên dòng thời gian, chẳng hạn thời điểm một đơn hàng được tạo hoặc một máy chủ nhận yêu cầu.
-- **Thời lượng** (*duration*) là khoảng cách giữa hai thời điểm, chẳng hạn một yêu cầu mất 120 mili giây để hoàn tất.
-- **Giờ lịch hoặc giờ hiển thị** (*calendar/local time*) là cách diễn đạt thời điểm theo lịch, múi giờ và quy ước của con người, chẳng hạn `09:30 ngày 29-11-2026` tại một địa điểm.
+- **Instant**: a specific point on the timeline, such as when an order is created or when a server receives a request.
+- **Duration**: the distance between two instants, such as a request taking 120 milliseconds to complete.
+- **Calendar/local time**: a way of expressing an instant using a calendar, timezone, and human conventions, such as `09:30 on 29-11-2026` at a given location.
 
-Một timestamp thường dùng để biểu diễn thời điểm. Một bộ đếm thời gian hoặc giá trị duration dùng để biểu diễn khoảng thời gian. Ngày giờ hiển thị được tạo bằng cách chuyển đổi thời điểm sang múi giờ và định dạng phù hợp.
+A timestamp is typically used to represent an instant. A timer or duration value is used to represent a time interval. Display date-time is produced by converting an instant into the appropriate timezone and format.
 
-Ví dụ, hệ thống có thể lưu thời điểm sự kiện dưới dạng Unix timestamp, rồi hiển thị thành giờ Việt Nam cho người dùng. Khi đo thời gian xử lý sự kiện đó, hệ thống nên lấy hai lần đọc từ đồng hồ đơn điệu và tính hiệu giữa chúng. Không nên coi một timestamp lịch là bộ đếm thời lượng ổn định.
+For example, a system can store an event's instant as a Unix timestamp, then render it in Vietnam time for the user. When measuring how long it takes to process that event, the system should take two readings from a monotonic clock and compute their difference. A calendar timestamp should not be treated as a stable duration counter.
 
-### Epoch và múi giờ
+### Epoch and Timezones
 
-Nhiều hệ thống biểu diễn thời điểm bằng số giây hoặc phần nhỏ của giây tính từ một mốc quy ước gọi là **epoch**. Với Unix time, mốc thông dụng là `1970-01-01 00:00:00 UTC`. Giá trị Unix timestamp mô tả một thời điểm theo quy ước thời gian toàn cầu; nó không tự mang theo múi giờ hiển thị của người dùng.
+Many systems represent an instant as the number of seconds or fractions of a second elapsed since a conventional reference point called an **epoch**. For Unix time, the standard epoch is `1970-01-01 00:00:00 UTC`. A Unix timestamp value describes an instant according to a global time convention; it does not carry the user's display timezone on its own.
 
-**UTC** là chuẩn thời gian tham chiếu thường dùng để trao đổi và lưu timestamp. Múi giờ như `Asia/Ho_Chi_Minh` là quy tắc chuyển thời điểm UTC sang giờ địa phương. Một timestamp có thể được hiển thị thành các giờ khác nhau ở những múi giờ khác nhau mà vẫn chỉ cùng một thời điểm.
+**UTC** is the reference time standard commonly used to exchange and store timestamps. A timezone such as `Asia/Ho_Chi_Minh` is a rule for converting a UTC instant into local time. One timestamp can be displayed as different times in different timezones while still referring to the same instant.
 
-Không nên lưu chuỗi như `09:30` mà không có ngày và múi giờ nếu hệ thống cần xác định chính xác một thời điểm. Ngược lại, một lịch hẹn lặp lại lúc 09:30 giờ địa phương có thể cần lưu quy tắc múi giờ, vì giờ địa phương là một phần ý nghĩa của lịch hẹn.
+You should not store a string like `09:30` without a date and timezone if the system needs to pinpoint an exact instant. Conversely, a recurring appointment at 09:30 local time may need to store the timezone rule, because local time is part of the appointment's meaning.
 
-## 2. RTC phần cứng và đồng hồ hệ thống
+## 2. Hardware RTC and System Clock
 
-Máy tính có thể có **đồng hồ thời gian thực phần cứng** (*Real-Time Clock*, RTC). RTC thường là mạch đồng hồ công suất thấp, có nguồn pin hoặc nguồn dự phòng để tiếp tục giữ thời gian khi máy tắt. Khi khởi động, firmware hoặc hệ điều hành có thể đọc RTC để có giá trị thời gian ban đầu.
+A computer may have a **hardware Real-Time Clock (RTC)**. An RTC is typically a low-power clock circuit with a battery or backup power source to keep time when the machine is turned off. At startup, firmware or the operating system can read the RTC to obtain an initial time value.
 
-Sau khi hệ điều hành khởi động, hệ điều hành duy trì các đồng hồ mà chương trình truy cập thông qua API. Đồng hồ hệ thống được cập nhật dựa trên bộ đếm phần cứng, nguồn clock của hệ thống và các cơ chế hiệu chỉnh thời gian. Hệ điều hành cũng có thể đồng bộ thời gian với máy chủ bên ngoài bằng giao thức như NTP.
+Once the operating system boots, it maintains the clocks that programs access through APIs. The system clock is updated based on hardware counters, system clock sources, and time adjustment mechanisms. The operating system may also synchronize time with external servers using a protocol such as NTP.
 
-RTC phần cứng và đồng hồ thời gian thực mà ứng dụng đọc có liên quan nhưng không phải cùng một khái niệm:
+The hardware RTC and the real-time clock read by applications are related, but they are not the same concept:
 
-| Thành phần | Vai trò | Lưu ý |
+| Component | Role | Notes |
 |---|---|---|
-| RTC phần cứng | Giữ ngày giờ khi máy không hoạt động hoặc mất nguồn chính | Có thể sai lệch và cần được hiệu chỉnh; cách lưu UTC hay giờ địa phương phụ thuộc cấu hình hệ thống |
-| Đồng hồ hệ thống (wall clock) | Cung cấp thời điểm hiện tại cho hệ điều hành và ứng dụng | Có thể được điều chỉnh bởi quản trị viên, dịch vụ đồng bộ hoặc môi trường ảo hóa |
-| Đồng hồ đơn điệu | Cung cấp giá trị tăng theo thời gian để đo khoảng cách giữa các lần đọc | Không nhằm biểu diễn ngày giờ lịch; mốc gốc thường không có ý nghĩa với người dùng |
+| Hardware RTC | Keeps date and time when the machine is off or loses main power | Can drift and needs calibration; whether it stores UTC or local time depends on system configuration |
+| System clock (wall clock) | Provides the current instant to the OS and applications | Can be adjusted by administrators, sync services, or virtualization environments |
+| Monotonic clock | Provides an increasing value over time to measure intervals between readings | Not intended to represent calendar date/time; its origin is usually meaningless to users |
 
-RTC thường không phải nguồn mà ứng dụng trực tiếp dùng để đo benchmark. Ứng dụng nên dùng API thời gian của hệ điều hành, vì API đó cung cấp ngữ nghĩa đồng hồ phù hợp với mục đích và che giấu khác biệt phần cứng.
+The RTC is generally not the source applications use directly for benchmarks. Applications should use the operating system's time APIs, because those APIs provide clock semantics suited to the purpose and hide hardware differences.
 
-## 3. Đồng hồ thời gian thực (wall clock)
+## 3. Real-Time Clock (Wall Clock)
 
-**Đồng hồ thời gian thực** (*real-time clock* theo ngữ cảnh API, còn gọi là *system clock* hoặc *wall clock*) biểu diễn thời điểm hiện tại theo lịch. Chương trình dùng nó khi cần ghi timestamp, hiển thị ngày giờ, xử lý thời điểm hết hạn theo lịch hoặc lưu lại thời điểm một sự kiện xảy ra.
+A **real-time clock** (in an API context, also called a *system clock* or *wall clock*) represents the current instant according to the calendar. Programs use it when they need to record timestamps, display date and time, handle calendar-based expirations, or persist when an event occurred.
 
-Ví dụ:
+Examples:
 
-- Ghi `created_at` cho một bản ghi trong cơ sở dữ liệu.
-- Ghi thời điểm một giao dịch được chấp nhận.
-- Hiển thị giờ hiện tại trên giao diện.
-- Kiểm tra một báo cáo đã đến ngày phát hành hay chưa.
-- Lên lịch chạy một tác vụ vào một ngày và giờ cụ thể.
+- Recording `created_at` for a database row.
+- Recording when a transaction was accepted.
+- Displaying the current time in the UI.
+- Checking whether a report has reached its release date.
+- Scheduling a task to run at a specific date and time.
 
-Đồng hồ này có thể được biểu diễn bằng số giây từ epoch hoặc một cấu trúc ngày giờ. Giá trị có ý nghĩa bên ngoài tiến trình vì nó có thể được chuyển thành ngày, giờ và múi giờ.
+This clock can be represented as seconds since the epoch or as a date-time structure. Its value has meaning outside the process because it can be converted into a date, time, and timezone.
 
-### Vì sao wall clock có thể thay đổi?
+### Why Can a Wall Clock Change?
 
-Đồng hồ thời gian thực của hệ thống không nhất thiết tăng đều và liên tục theo đúng từng giây vật lý. Nó có thể bị điều chỉnh vì:
+The system's real-time clock does not necessarily advance smoothly and continuously at exact physical seconds. It can be adjusted because:
 
-- Người quản trị hoặc người dùng thay đổi ngày giờ hệ thống.
-- Dịch vụ đồng bộ thời gian nhận thấy đồng hồ máy đang nhanh hoặc chậm so với nguồn tham chiếu.
-- Máy ảo được khôi phục từ snapshot hoặc được điều chỉnh bởi hypervisor.
-- Hệ thống xử lý bước nhảy hoặc cách biểu diễn giây nhuận theo chính sách của nền tảng.
-- Lỗi cấu hình, pin RTC yếu hoặc nguồn thời gian không đáng tin cậy làm đồng hồ sai lệch.
+- An administrator or user changes the system date and time.
+- A time synchronization service detects that the machine's clock is fast or slow compared to a reference source.
+- A virtual machine is restored from a snapshot or adjusted by the hypervisor.
+- The system handles a step jump or represents a leap second according to platform policy.
+- Misconfiguration, a weak RTC battery, or an unreliable time source causes clock skew.
 
-Một hiệu chỉnh có thể làm đồng hồ nhảy tiến hoặc lùi. Một số cơ chế đồng bộ thay đổi tốc độ đồng hồ dần dần (*slewing*) để giảm bước nhảy, nhưng ứng dụng không nên giả định mọi thay đổi đều diễn ra theo cách đó. Vì vậy, phép tính `end_wall_clock - start_wall_clock` có thể cho kết quả sai khi đồng hồ bị điều chỉnh giữa hai lần đọc.
+An adjustment can make the clock jump forward or backward. Some synchronization mechanisms adjust clock speed gradually (*slewing*) to reduce jumps, but applications should not assume every change happens that way. Therefore, computing `end_wall_clock - start_wall_clock` can yield incorrect results if the clock is adjusted between the two readings.
 
-Ví dụ, một tác vụ bắt đầu lúc 10:00. Sau khi chạy 30 giây, quản trị viên chỉnh đồng hồ lùi 2 phút. Khi tác vụ kết thúc, wall clock có thể cho thấy thời điểm kết thúc sớm hơn thời điểm bắt đầu. Hiệu hai timestamp âm dù tác vụ đã thực sự chạy trong khoảng thời gian dương.
+For example, a task starts at 10:00. After running for 30 seconds, an administrator sets the clock back by 2 minutes. When the task finishes, the wall clock may show an end time earlier than the start time. The difference between the two timestamps is negative even though the task actually ran for a positive duration.
 
-Wall clock vẫn là lựa chọn đúng để lưu thời điểm sự kiện. Điểm cần lưu ý là nó có thể thay đổi theo lịch và chính sách đồng bộ, nên không phù hợp làm thước đo duy nhất cho thời lượng ngắn hoặc timeout đang chạy.
+The wall clock is still the right choice for recording event instants. The caveat is that it can change according to calendar and synchronization policies, so it is unsuitable as the sole measure for short durations or active timeouts.
 
-## 4. Đồng hồ đơn điệu (monotonic clock)
+## 4. Monotonic Clock
 
-**Đồng hồ đơn điệu** (*monotonic clock*) là đồng hồ được thiết kế để giá trị quan sát không giảm theo thời gian. Nó thường dựa trên bộ đếm phần cứng hoặc nguồn thời gian ổn định do hệ điều hành cung cấp. Mốc bắt đầu của đồng hồ không nhất thiết là epoch và thường không có ý nghĩa lịch.
+A **monotonic clock** is a clock designed so that observed values never decrease over time. It is typically backed by a hardware counter or a stable time source provided by the operating system. Its starting epoch is not necessarily the Unix epoch and usually has no calendar meaning.
 
-Ứng dụng quan tâm đến hiệu giữa hai lần đọc:
+Applications care about the difference between two readings:
 
 \[
 \Delta t = C(t_2) - C(t_1)
 \]
 
-Trong đó `C` là giá trị của đồng hồ đơn điệu. Nếu đồng hồ bảo đảm không giảm, hiệu này phù hợp để tính thời lượng đã trôi qua giữa hai lần đọc trong cùng miền đồng hồ.
+Where `C` is the value of the monotonic clock. If the clock guarantees non-decreasing values, this difference is appropriate for computing the elapsed duration between two readings within the same clock domain.
 
-Các trường hợp sử dụng điển hình:
+Typical use cases:
 
-- Đo thời gian thực thi của một hàm hoặc một yêu cầu.
-- Tính thời gian còn lại trước khi timeout.
-- Điều khiển retry với khoảng chờ tăng dần.
-- Đo độ trễ trong một tiến trình hoặc trên cùng một máy.
-- Lập lịch một thao tác sau một khoảng thời gian tương đối.
+- Measuring the execution time of a function or request.
+- Calculating remaining time before a timeout.
+- Controlling retries with increasing wait intervals (backoff).
+- Measuring latency within a process or on the same machine.
+- Scheduling an operation after a relative duration.
 
-Đồng hồ đơn điệu không bị thay đổi mốc bởi việc người dùng chỉnh giờ hệ thống theo cách wall clock bị ảnh hưởng. Tuy nhiên, điều đó không có nghĩa mọi đồng hồ đơn điệu đều có tần số tuyệt đối chính xác. Hệ điều hành có thể hiệu chỉnh tốc độ đồng hồ để bù sai lệch. Điều quan trọng là giá trị không lùi và phù hợp để đo thời lượng.
+A monotonic clock does not have its origin shifted when a user changes the system calendar time the way a wall clock does. However, that does not mean every monotonic clock has an absolutely accurate frequency. The operating system may adjust the clock's rate to compensate for drift. What matters is that values do not go backward and are suitable for measuring durations.
 
-### Mốc gốc không phải timestamp
+### The Origin Is Not a Timestamp
 
-Giá trị đọc từ đồng hồ đơn điệu thường tính từ một mốc nội bộ do hệ điều hành chọn, chẳng hạn lúc khởi động hoặc một mốc không được công bố. Không thể chuyển giá trị đó trực tiếp thành ngày giờ lịch nếu không có một phép ánh xạ được nền tảng hỗ trợ.
+Values read from a monotonic clock are usually measured from an internal origin chosen by the OS, such as boot time or an unspecified epoch. That value cannot be converted directly into a calendar date and time without a platform-supported mapping.
 
-Không nên lưu giá trị monotonic làm timestamp lâu dài, gửi nó sang máy khác để so sánh hoặc dùng nó sau khi khởi động lại máy. Mốc gốc có thể thay đổi qua lần khởi động, và giá trị của hai máy khác nhau không nằm trên cùng một trục thời gian.
+You should not persist monotonic values as long-term timestamps, send them to another machine for comparison, or reuse them across a machine reboot. The origin can change across reboots, and values from two different machines do not lie on the same timeline.
 
-### Đồng hồ đơn điệu và trạng thái tạm ngưng
+### Monotonic Clocks and System Suspend
 
-Một khác biệt giữa các API là cách tính thời gian khi máy tạm ngưng (*suspend*). Có đồng hồ đơn điệu dừng đếm trong lúc hệ thống ngủ; có đồng hồ kiểu boot-time tiếp tục tính cả khoảng thời gian tạm ngưng. Điều này ảnh hưởng đến chính sách timeout.
+One difference across APIs is how time is counted while the machine is suspended (*suspend*). Some monotonic clocks pause during system sleep; boot-time style clocks continue counting through the suspend interval. This affects timeout policies.
 
-Ví dụ, timeout của một tác vụ nền có thể cần tính cả lúc laptop đóng nắp và ngủ. Một phép đo thời gian CPU hoặc thời gian thực thi khi máy đang hoạt động có thể cần ngữ nghĩa khác. Hãy đọc tài liệu API của nền tảng để chọn loại clock có hành vi suspend phù hợp.
+For example, a background task timeout might need to include time spent while a laptop lid is closed and asleep. A measurement of CPU time or active execution time while the machine is awake may need different semantics. Check your platform's API documentation to pick a clock with the appropriate suspend behavior.
 
-## 5. Phân biệt các loại đồng hồ và đại lượng thời gian
+## 5. Distinguishing Clock Types and Time Quantities
 
-Không phải mọi API mang tên “timer” đều đo cùng một loại thời gian. Bảng sau tóm tắt các lựa chọn thường gặp:
+Not every API named "timer" measures the same kind of time. The following table summarizes common options:
 
-| Loại thời gian | Mô tả | Dùng khi |
+| Time type | Description | Use when |
 |---|---|---|
-| Wall clock | Thời điểm hiện tại theo lịch, có thể được hiệu chỉnh | Timestamp, hiển thị giờ, lịch theo ngày giờ |
-| Monotonic clock | Giá trị không giảm, mốc gốc nội bộ | Timeout, đo thời lượng, deadline tương đối |
-| High-resolution performance counter | Nguồn đo thời gian có độ phân giải cao, thường có ngữ nghĩa đơn điệu | Benchmark và đo khoảng thời gian ngắn |
-| CPU time | Thời gian CPU thực sự dành cho tiến trình hoặc luồng | Phân tích mức sử dụng CPU, tách thời gian CPU khỏi thời gian chờ |
+| Wall clock | Current calendar instant; can be adjusted | Timestamps, displaying time, calendar schedules |
+| Monotonic clock | Non-decreasing value with an internal origin | Timeouts, duration measurement, relative deadlines |
+| High-resolution performance counter | High-resolution time source, usually with monotonic semantics | Benchmarks and measuring short intervals |
+| CPU time | Actual CPU time spent on a process or thread | Profiling CPU usage, separating CPU time from wait time |
 
-**Độ phân giải** (*resolution*) mô tả bước nhỏ nhất mà API có thể biểu diễn hoặc quan sát. **Độ chính xác** (*accuracy*) mô tả mức gần đúng với thời gian thực hoặc chuẩn tham chiếu. **Độ ổn định** (*stability*) nói đến mức biến thiên của tốc độ đồng hồ. API trả về nanosecond không có nghĩa phép đo chính xác đến từng nanosecond; đơn vị biểu diễn và độ chính xác vật lý là hai chuyện khác nhau.
+**Resolution** describes the smallest step an API can represent or observe. **Accuracy** describes how close it is to true time or a reference standard. **Stability** refers to how much the clock's rate varies. An API returning nanoseconds does not mean the measurement is accurate to the nanosecond; representation units and physical accuracy are two different things.
 
-Một benchmark đo thời gian thực đã trôi qua thường cần monotonic/performance clock. Nếu cần biết CPU đã thực hiện bao nhiêu công việc, hãy đo CPU time. Một chương trình chờ I/O có thể có wall duration dài nhưng CPU time rất nhỏ.
+A benchmark measuring real elapsed time usually needs a monotonic/performance clock. If you need to know how much work the CPU performed, measure CPU time. An I/O-bound program can have a long wall duration but very small CPU time.
 
-## 6. Chọn đồng hồ theo mục đích
+## 6. Choosing a Clock by Purpose
 
-Quy tắc chọn clock có thể tóm tắt như sau:
+Clock selection rules can be summarized as follows:
 
-| Nhu cầu | Nên dùng | Lý do |
+| Need | Recommended clock | Reason |
 |---|---|---|
-| Ghi thời điểm một sự kiện xảy ra | Wall clock, thường lưu UTC | Có thể trao đổi, hiển thị và đối chiếu theo lịch |
-| Hiển thị ngày giờ hiện tại | Wall clock và chuyển sang múi giờ phù hợp | Người dùng cần giờ lịch có ý nghĩa |
-| Đo thời lượng một hàm hoặc yêu cầu | Monotonic hoặc performance clock | Không bị bước nhảy lịch làm hỏng hiệu thời gian |
-| Đặt timeout 5 giây kể từ bây giờ | Monotonic clock | Cần một khoảng tương đối ổn định |
-| Chạy tác vụ vào 09:00 ngày mai | Wall clock và quy tắc múi giờ | Đây là thời điểm theo lịch |
-| Đo CPU time của một tiến trình | API CPU time | Chỉ tính thời gian CPU được sử dụng |
-| So sánh thời điểm giữa nhiều máy | Wall clock đã đồng bộ, kèm nhận thức về sai số | Các máy cần tham chiếu thời gian chung; timestamp vẫn có sai số |
+| Record when an event occurred | Wall clock, typically stored in UTC | Can be exchanged, displayed, and correlated by calendar |
+| Display current date and time | Wall clock converted to the appropriate timezone | Users need meaningful calendar time |
+| Measure duration of a function or request | Monotonic or performance clock | Calendar jumps will not corrupt the time difference |
+| Set a 5-second timeout from now | Monotonic clock | Needs a stable relative interval |
+| Run a task at 09:00 tomorrow | Wall clock and timezone rules | This is a calendar-based instant |
+| Measure CPU time of a process | CPU time API | Counts only CPU time consumed |
+| Compare instants across multiple machines | Synchronized wall clock, with awareness of error bounds | Machines need a shared time reference; timestamps still have bounded uncertainty |
 
-Trước khi chọn API, hãy tự hỏi: kết quả cần có ý nghĩa trên lịch hay chỉ cần đo một khoảng? Có cần tính thời gian khi máy tạm ngưng không? Giá trị có được lưu lâu dài hoặc truyền sang máy khác không? Những câu hỏi này thường xác định được loại đồng hồ cần dùng.
+Before choosing an API, ask yourself: does the result need calendar meaning or just an interval measurement? Does it need to count time while the machine is suspended? Will the value be persisted long-term or sent to another machine? These questions usually determine which clock type to use.
 
-## 7. Ví dụ đo thời lượng bằng đồng hồ đơn điệu
+## 7. Example: Measuring Duration with a Monotonic Clock
 
-Ví dụ Python dưới đây đo thời gian thực đã trôi qua của một thao tác. `time.perf_counter_ns()` trả về bộ đếm hiệu năng với đơn vị nanosecond; lấy hiệu hai lần đọc để tính thời lượng:
+The Python example below measures the real elapsed time of an operation. `time.perf_counter_ns()` returns a performance counter in nanoseconds; take the difference of two readings to compute duration:
 
 ```python
 import time
@@ -164,13 +164,13 @@ elapsed_ms = elapsed_ns / 1_000_000
 print(f"Elapsed: {elapsed_ms:.3f} ms")
 ```
 
-`perf_counter_ns()` thích hợp cho đo khoảng thời gian vì nó dùng đồng hồ hiệu năng đơn điệu trên các nền tảng Python hỗ trợ. Dùng phiên bản `_ns` giúp tránh mất độ phân giải do chuyển đổi qua số thực khi cần giữ giá trị nguyên nanosecond. Dù vậy, kết quả vẫn chịu ảnh hưởng của bộ lập lịch, tải hệ thống, cache, I/O và các tiến trình khác.
+`perf_counter_ns()` is appropriate for interval measurement because it uses a monotonic performance clock on supported Python platforms. Using the `_ns` variant avoids precision loss from floating-point conversion when integer nanoseconds are needed. Even so, the result is still affected by the scheduler, system load, caches, I/O, and other processes.
 
-Nếu cần đo CPU time thay vì thời gian thực đã trôi qua, có thể dùng `time.process_time()` hoặc API CPU time tương ứng. Hai phép đo có thể rất khác nhau: một hàm chờ phản hồi mạng 500 ms có thể chỉ tiêu thụ một lượng CPU nhỏ.
+If you need to measure CPU time instead of real elapsed time, you can use `time.process_time()` or an equivalent CPU time API. The two measurements can differ greatly: a function waiting 500 ms for a network response may consume only a tiny amount of CPU time.
 
-### Ví dụ timeout dựa trên deadline
+### Example: Deadline-Based Timeout
 
-Một cách dễ gây sai lệch là lặp lại thao tác ngủ một khoảng cố định sau mỗi lần xử lý:
+An error-prone approach is repeatedly sleeping for a fixed interval after each iteration:
 
 ```python
 while not finished:
@@ -178,9 +178,9 @@ while not finished:
     time.sleep(1)
 ```
 
-Thời gian thực tế giữa các lần chạy sẽ dài hơn một giây vì còn có thời gian xử lý và độ trễ của bộ lập lịch. Sai lệch tích lũy qua nhiều vòng lặp.
+Actual elapsed time between runs will be longer than one second because processing time and scheduler latency are added. Drift accumulates over many iterations.
 
-Thay vào đó, tính một deadline từ đồng hồ đơn điệu rồi tính thời gian còn lại mỗi lần:
+Instead, compute a deadline from the monotonic clock and calculate the remaining time on each iteration:
 
 ```python
 import time
@@ -195,16 +195,16 @@ while not finished:
     wait_for_event(timeout=remaining)
 ```
 
-Ví dụ dùng `wait_for_event` như một hàm chờ giả định để minh họa cách tính. Trong mã thực tế, hãy dùng API chờ có timeout của thư viện đang sử dụng và xử lý trường hợp thức dậy giả (*spurious wakeup*) hoặc sự kiện chưa sẵn sàng. Sau mỗi lần thức dậy, cần kiểm tra lại điều kiện và thời gian còn lại. Cách dùng deadline tránh việc mỗi lần chờ lại đặt lại toàn bộ timeout.
+The example uses `wait_for_event` as a hypothetical wait function to illustrate the calculation. In real code, use your library's timeout-capable wait API and handle *spurious wakeups* or unready events. After each wakeup, recheck the condition and the remaining time. Using a deadline avoids resetting the entire timeout on every wait.
 
-## 8. Ví dụ trong C++ và các nền tảng phổ biến
+## 8. Examples in C++ and Common Platforms
 
-Trong C++, thư viện `<chrono>` phân biệt hai kiểu đồng hồ quan trọng:
+In C++, the `<chrono>` library distinguishes two important clock types:
 
-- `std::chrono::system_clock` biểu diễn thời điểm theo đồng hồ hệ thống và có thể được điều chỉnh.
-- `std::chrono::steady_clock` được thiết kế để không đi lùi, phù hợp đo thời lượng.
+- `std::chrono::system_clock` represents instants according to the system clock and can be adjusted.
+- `std::chrono::steady_clock` is designed never to go backward, making it suitable for measuring durations.
 
-Ví dụ:
+Example:
 
 ```cpp
 #include <chrono>
@@ -225,59 +225,59 @@ int main() {
 }
 ```
 
-Tên hàm `perform_work()` trong ví dụ đại diện cho thao tác cần đo. Dùng `steady_clock` đảm bảo phép đo dựa trên đồng hồ đơn điệu. Nếu cần ghi thời điểm sự kiện, có thể dùng `system_clock::now()` và chuyển đổi sang định dạng timestamp thích hợp.
+The function name `perform_work()` in the example represents the operation being measured. Using `steady_clock` ensures the measurement relies on a monotonic clock. If you need to record when an event occurred, you can use `system_clock::now()` and convert it to the appropriate timestamp format.
 
-Một số API thường gặp ở các môi trường khác:
+Some common APIs across other environments:
 
-| Nền tảng | Wall clock | Monotonic hoặc performance clock |
+| Platform | Wall clock | Monotonic or performance clock |
 |---|---|---|
 | Python | `time.time()` | `time.monotonic()`, `time.perf_counter()` |
 | C++ | `std::chrono::system_clock` | `std::chrono::steady_clock` |
-| Java | `Instant.now()` hoặc `System.currentTimeMillis()` | `System.nanoTime()` |
+| Java | `Instant.now()` or `System.currentTimeMillis()` | `System.nanoTime()` |
 | POSIX | `clock_gettime(CLOCK_REALTIME, ...)` | `clock_gettime(CLOCK_MONOTONIC, ...)` |
-| Windows | `GetSystemTimePreciseAsFileTime()` hoặc API system time phù hợp | `QueryPerformanceCounter()` |
+| Windows | `GetSystemTimePreciseAsFileTime()` or an appropriate system time API | `QueryPerformanceCounter()` |
 
-Tên và chi tiết triển khai có thể khác theo phiên bản hệ điều hành hoặc runtime. Cần đọc tài liệu chính thức của API đang dùng, đặc biệt về độ phân giải, việc tính thời gian khi suspend và bảo đảm đơn điệu.
+Exact names and implementation details may vary by OS or runtime version. Read the official documentation for the API you use, especially regarding resolution, suspend time accounting, and monotonicity guarantees.
 
-## 9. Đồng bộ đồng hồ giữa các máy
+## 9. Clock Synchronization Across Machines
 
-Trong một máy, monotonic clock phù hợp để đo thời lượng cục bộ. Nhưng trong hệ phân tán, nhiều máy có đồng hồ riêng và không có một bộ đếm đơn điệu chung. Đồng hồ wall clock của từng máy có thể lệch nhau vì khác nguồn tham chiếu, độ trôi phần cứng, độ trễ mạng hoặc thời điểm hiệu chỉnh.
+On a single machine, a monotonic clock is suitable for measuring local durations. In a distributed system, however, multiple machines have separate clocks and do not share a single monotonic counter. Each machine's wall clock can differ due to different reference sources, hardware drift, network latency, or adjustment timing.
 
-**Clock skew** là độ chênh giữa giá trị đồng hồ của các máy tại cùng một thời điểm thực. **Clock drift** mô tả tốc độ đồng hồ sai khác so với tốc độ tham chiếu, khiến độ lệch có thể tăng theo thời gian. Đồng bộ thời gian qua NTP hoặc PTP giúp giảm sai lệch, nhưng không biến các đồng hồ phân tán thành một nguồn thời gian hoàn toàn chính xác và đồng nhất.
+**Clock skew** is the difference between clock values across machines at the same real instant. **Clock drift** describes how a clock's rate differs from a reference rate, causing the offset to grow over time. Time synchronization via NTP or PTP reduces skew, but it does not turn distributed clocks into a single completely accurate and uniform time source.
 
-Ví dụ, máy A ghi sự kiện lúc `10:00:01.200`, máy B ghi sự kiện lúc `10:00:01.150`. Không thể kết luận chắc chắn sự kiện ở B xảy ra trước sự kiện ở A nếu chưa biết độ lệch và sai số đồng hồ giữa hai máy. Timestamp hữu ích cho quan sát và đối chiếu, nhưng không tự tạo ra thứ tự nhân quả tuyệt đối.
+For example, machine A logs an event at `10:00:01.200`, while machine B logs an event at `10:00:01.150`. You cannot conclude with certainty that the event on B happened before the event on A without knowing the clock offset and error bounds between the two machines. Timestamps are useful for observability and correlation, but they do not establish absolute causal order on their own.
 
-Khi cần xác định thứ tự cập nhật hoặc quan hệ nhân quả trong hệ phân tán, hệ thống có thể cần thêm số thứ tự, log có thứ tự, cơ chế đồng thuận hoặc đồng hồ logic. Những kỹ thuật đó giải quyết một vấn đề khác với việc đo thời lượng trên một máy.
+When you need to determine update ordering or causality in a distributed system, the system may need sequence numbers, ordered logs, consensus mechanisms, or logical clocks. Those techniques solve a different problem from measuring duration on a single machine.
 
-## 10. Những lỗi thường gặp khi sử dụng đồng hồ
+## 10. Common Mistakes When Using Clocks
 
-**Dùng wall clock để đo thời lượng.** Nếu giờ hệ thống bị chỉnh trong lúc đo, hiệu hai lần đọc có thể sai hoặc âm. Hãy dùng monotonic/performance clock.
+**Using a wall clock to measure duration.** If system time is adjusted during measurement, the difference between two readings can be wrong or negative. Use a monotonic/performance clock.
 
-**Dùng monotonic value làm timestamp lưu trữ.** Mốc gốc của đồng hồ không có ý nghĩa lịch và có thể thay đổi qua lần khởi động. Hãy lưu timestamp wall clock cho sự kiện cần tồn tại lâu dài.
+**Using a monotonic value as a persisted timestamp.** The clock's origin has no calendar meaning and can change across reboots. Store wall-clock timestamps for events that must persist long-term.
 
-**Giả định độ phân giải nanosecond đồng nghĩa độ chính xác nanosecond.** API có thể biểu diễn số nanosecond nhưng nguồn clock, hệ điều hành và lịch chạy không bảo đảm sai số nhỏ đến mức đó.
+**Assuming nanosecond resolution means nanosecond accuracy.** An API may represent nanoseconds, but the clock source, OS, and scheduler do not guarantee error bounds that small.
 
-**So sánh monotonic value giữa hai máy.** Hai máy có mốc gốc độc lập. Chỉ so sánh hiệu thời gian từ cùng miền đồng hồ, trừ khi một giao thức cụ thể cung cấp phép ánh xạ đáng tin cậy.
+**Comparing monotonic values across two machines.** Two machines have independent origins. Only compare time differences within the same clock domain, unless a specific protocol provides a reliable mapping.
 
-**Đặt lại timeout sau mỗi lần chờ.** Việc luôn chờ lại toàn bộ khoảng timeout có thể kéo dài thời gian chờ không giới hạn. Hãy tính deadline một lần và cập nhật thời gian còn lại.
+**Resetting the timeout after each wait.** Always waiting for the full timeout interval again can extend the total wait time indefinitely. Compute a deadline once and update the remaining time.
 
-**Nhầm thời gian thực đã trôi qua với CPU time.** Một chương trình có thể mất nhiều thời gian chờ mạng nhưng sử dụng CPU rất ít. Chọn phép đo theo câu hỏi cần trả lời.
+**Confusing real elapsed time with CPU time.** A program may spend a long time waiting on the network while using very little CPU. Choose the measurement that matches the question you need to answer.
 
-**Bỏ qua thời gian máy tạm ngưng.** Các API monotonic khác nhau có thể tính hoặc không tính khoảng suspend. Cần chọn theo chính sách timeout và lịch của ứng dụng.
+**Ignoring machine suspend time.** Different monotonic APIs may or may not count suspend intervals. Choose according to your application's timeout and scheduling policies.
 
-## 11. Quy trình chọn và kiểm tra clock
+## 11. Process for Choosing and Testing a Clock
 
-Khi thiết kế một tính năng liên quan đến thời gian, có thể làm theo trình tự:
+When designing a time-related feature, you can follow this sequence:
 
-1. **Xác định ý nghĩa cần đo:** thời điểm theo lịch, thời lượng đã trôi qua, CPU time hay thời điểm chạy trong tương lai.
-2. **Chọn loại đồng hồ:** wall clock cho thời điểm lịch; monotonic/performance clock cho thời lượng; CPU clock cho thời gian xử lý của CPU.
-3. **Xác định phạm vi:** giá trị chỉ dùng trong một lần chạy, được lưu lâu dài, hay cần trao đổi giữa nhiều máy.
-4. **Kiểm tra hành vi nền tảng:** độ phân giải, tính đơn điệu, cách xử lý suspend và đơn vị trả về.
-5. **Xử lý sai số:** không giả định đồng hồ tuyệt đối chính xác; tính đến scheduler, I/O, đồng bộ mạng và độ lệch nguồn thời gian.
-6. **Kiểm thử tình huống biên:** giờ hệ thống nhảy tiến hoặc lùi, máy ngủ rồi thức dậy, timeout hết hạn, tác vụ bị đánh thức nhiều lần và đồng hồ giữa các máy bị lệch.
+1. **Identify the meaning to measure:** calendar instant, elapsed duration, CPU time, or future execution time.
+2. **Select the clock type:** wall clock for calendar instants; monotonic/performance clock for durations; CPU clock for CPU processing time.
+3. **Determine the scope:** whether the value is used only within a single run, persisted long-term, or exchanged across machines.
+4. **Verify platform behavior:** resolution, monotonicity, suspend handling, and return units.
+5. **Account for error bounds:** do not assume clocks are exact; factor in the scheduler, I/O, network synchronization, and clock source skew.
+6. **Test edge cases:** system time jumping forward or backward, machine sleeping and waking, timeout expiration, spurious wakeups, and clock skew across machines.
 
-Một thiết kế tốt làm rõ ngay trong tên biến và cấu trúc dữ liệu loại thời gian đang lưu. Ví dụ, `created_at_utc` gợi ý timestamp theo lịch, `elapsed_ns` gợi ý duration tính bằng nanosecond, còn `deadline` cần ghi rõ nó được tạo từ monotonic clock hay wall clock.
+Good design makes the type of time stored clear right in variable names and data structures. For example, `created_at_utc` suggests a calendar timestamp, `elapsed_ns` suggests a duration in nanoseconds, and `deadline` should clearly document whether it was created from a monotonic clock or a wall clock.
 
-## Ghi nhớ
+## Key Takeaways
 
-Wall clock trả lời câu hỏi thời điểm lịch hiện tại là gì và phù hợp cho timestamp, hiển thị ngày giờ hoặc lịch chạy. Monotonic clock cung cấp giá trị không giảm và phù hợp cho đo thời lượng, timeout và deadline tương đối. RTC phần cứng giúp giữ thời gian khi máy tắt; đồng hồ hệ thống cung cấp thời điểm cho ứng dụng và có thể được hiệu chỉnh. Độ phân giải cao không đồng nghĩa độ chính xác tuyệt đối, và đồng hồ giữa nhiều máy luôn có thể có sai lệch. Hãy chọn clock theo ý nghĩa của dữ liệu cần biểu diễn: thời điểm, thời lượng hay thời gian CPU.
+A wall clock answers what calendar instant it currently is and is appropriate for timestamps, displaying date-time, or calendar schedules. A monotonic clock provides non-decreasing values and is appropriate for measuring durations, timeouts, and relative deadlines. The hardware RTC keeps time when the machine is off; the system clock provides instants to applications and can be adjusted. High resolution does not imply absolute accuracy, and clocks across multiple machines can always exhibit skew. Choose a clock based on the meaning of the data you need to represent: instant, duration, or CPU time.

@@ -1,66 +1,66 @@
-# Luồng dữ liệu, sự kiện, tín hiệu và các thuật ngữ nền tảng
+# Data streams, events, signals, and foundational terminology
 
-Reactive Programming tổ chức chương trình quanh những luồng dữ liệu và sự kiện có thể xuất hiện theo thời gian. Thay vì luôn gọi một hàm, chờ kết quả rồi mới gọi hàm tiếp theo, ứng dụng mô tả cách dữ liệu được phát ra, biến đổi, kết hợp và tiêu thụ khi chúng sẵn sàng. Trong Java, Reactor cung cấp `Mono` và `Flux`; Reactive Streams định nghĩa hợp đồng trao đổi giữa `Publisher` và `Subscriber`, bao gồm cơ chế subscriber điều tiết lượng dữ liệu cần nhận bằng backpressure.
+Reactive Programming organizes programs around streams of data and events that may appear over time. Instead of always calling a function, waiting for the result, and then calling the next function, the application describes how data is emitted, transformed, combined, and consumed when ready. In Java, Reactor provides `Mono` and `Flux`; Reactive Streams defines the exchange contract between `Publisher` and `Subscriber`, including the mechanism by which a subscriber regulates the amount of data to receive via backpressure.
 
-Để đọc và thiết kế một pipeline reactive, cần phân biệt ba khái niệm gần nhau nhưng không đồng nghĩa: **luồng dữ liệu** là chuỗi giá trị đi qua chương trình; **sự kiện** mô tả một điều đã xảy ra hoặc một thay đổi có ý nghĩa; **tín hiệu** là thông điệp giao thức mà publisher gửi đến subscriber để truyền dữ liệu hoặc thông báo trạng thái của luồng. Nắm được các khái niệm này giúp hiểu `Mono`, `Flux`, vòng đời subscription, demand, hoàn tất và lỗi trước khi sử dụng các toán tử phức tạp.
+To read and design a reactive pipeline, it is necessary to distinguish three closely related but non-synonymous concepts: a **data stream** is a sequence of values flowing through a program; an **event** describes something that has happened or a meaningful change; a **signal** is a protocol message sent by a publisher to a subscriber to deliver data or report stream status. Grasping these concepts helps build an understanding of `Mono`, `Flux`, subscription lifecycle, demand, completion, and errors before using complex operators.
 
-## 1. Luồng dữ liệu là gì?
+## 1. What is a data stream?
 
-Một luồng dữ liệu (data stream) là một chuỗi các phần tử được quan sát theo thứ tự phát ra. Các phần tử có thể là số đo cảm biến, bản ghi đọc từ cơ sở dữ liệu, thông điệp từ message broker, kết quả của một lời gọi HTTP, thay đổi trạng thái đơn hàng hoặc từng đoạn dữ liệu được tải xuống. Luồng có thể hữu hạn và kết thúc, hoặc liên tục trong thời gian dài.
+A data stream is a sequence of elements observed in the order they are emitted. Elements may be sensor readings, records read from a database, messages from a message broker, the result of an HTTP call, order status changes, or downloaded chunks of data. A stream may be finite and terminate, or remain continuous over a long period.
 
-Ví dụ, một dịch vụ nhận các sự kiện thay đổi trạng thái đơn hàng có thể quan sát chuỗi:
+For example, a service receiving order status change events might observe the sequence:
 
 ```text
 OrderCreated -> PaymentReceived -> OrderPacked -> OrderShipped
 ```
 
-Mỗi phần tử đến vào một thời điểm. Consumer có thể xử lý phần tử ngay khi nhận được, thay vì phải chờ toàn bộ chuỗi hoàn tất. Một luồng dữ liệu cũng không nhất thiết phải chứa sự kiện nghiệp vụ; nó có thể chỉ là các giá trị số, dòng văn bản, byte hoặc kết quả truy vấn.
+Each element arrives at a point in time. The consumer can process an element as soon as it is received, instead of waiting for the entire sequence to finish. A data stream also does not have to contain business events; it may simply consist of numeric values, lines of text, bytes, or query results.
 
-Trong Reactive Programming, luồng thường được biểu diễn bằng một `Publisher<T>`. Publisher có khả năng phát ra không, một hoặc nhiều giá trị kiểu `T`, rồi kết thúc bình thường hoặc kết thúc bằng lỗi. Subscriber đăng ký để nhận các giá trị và tín hiệu vòng đời từ publisher. Luồng không chỉ là một collection được duyệt bằng vòng lặp: nó có thể được tạo ra theo thời gian, chịu ảnh hưởng của demand, được hủy và có thể tiếp tục phát trong khi chương trình đang thực hiện các công việc khác.
+In Reactive Programming, a stream is typically represented by a `Publisher<T>`. A publisher can emit zero, one, or many values of type `T`, and then terminate normally or terminate with an error. A subscriber subscribes to receive values and lifecycle signals from the publisher. A stream is not merely a collection traversed with a loop: it can be produced over time, be influenced by demand, be canceled, and continue emitting while the program performs other work.
 
-### Luồng hữu hạn và luồng liên tục
+### Finite streams and continuous streams
 
-| Đặc điểm | Luồng hữu hạn | Luồng liên tục |
+| Characteristic | Finite stream | Continuous stream |
 | --- | --- | --- |
-| Số phần tử | Có điểm kết thúc xác định hoặc có thể đạt tới | Có thể tiếp tục vô thời hạn |
-| Ví dụ | Danh sách kết quả tìm kiếm, đọc một file, truy vấn một trang dữ liệu | Sự kiện đơn hàng, telemetry, cập nhật giá, thông báo trực tiếp |
-| Tín hiệu kết thúc | Thường phát `onComplete` sau phần tử cuối | Chỉ kết thúc khi nguồn hoàn tất, bị lỗi hoặc bị hủy |
-| Cách tiêu thụ | Có thể xử lý đến hết rồi tổng hợp | Thường xử lý từng phần tử và quản lý tốc độ tiêu thụ |
+| Number of elements | Has a defined or reachable endpoint | Can continue indefinitely |
+| Examples | Search result list, reading a file, querying a page of data | Order events, telemetry, price updates, live notifications |
+| Terminal signal | Typically emits `onComplete` after the last element | Only terminates when the source completes, errors, or is canceled |
+| Consumption pattern | Can process to completion and aggregate | Typically processes element by element and manages consumption rate |
 
-Một `Flux` có thể đại diện cho cả hai loại. Việc dùng `Flux` không tự động có nghĩa là dữ liệu liên tục; `Flux.range(1, 5)` là một luồng hữu hạn, trong khi nguồn sự kiện từ broker có thể hoạt động trong thời gian dài.
+A `Flux` can represent both kinds. Using `Flux` does not automatically imply continuous data; `Flux.range(1, 5)` is a finite stream, whereas an event source from a broker may operate over a long duration.
 
-## 2. Phân biệt dữ liệu, sự kiện và tín hiệu
+## 2. Distinguishing data, events, and signals
 
-Ba khái niệm này thường xuất hiện cùng nhau trong một pipeline, nhưng trả lời những câu hỏi khác nhau.
+These three concepts frequently appear together in a pipeline, yet answer different questions.
 
-- **Dữ liệu (data):** giá trị được truyền và xử lý, ví dụ `Order`, `42`, một dòng log hoặc một đoạn byte.
-- **Sự kiện (event):** một điều đã xảy ra có ý nghĩa đối với miền nghiệp vụ hoặc hệ thống, ví dụ `OrderCreated`, `PaymentFailed` hay `TemperatureExceeded`.
-- **Tín hiệu (signal):** thông điệp thuộc giao thức reactive, cho biết có giá trị mới, luồng đã hoàn tất, luồng gặp lỗi hoặc subscriber đã được đăng ký.
+- **Data:** the value being transmitted and processed, such as an `Order`, `42`, a log line, or a chunk of bytes.
+- **Event:** something that has occurred and is meaningful to the business domain or system, such as `OrderCreated`, `PaymentFailed`, or `TemperatureExceeded`.
+- **Signal:** a reactive protocol message indicating that a new value is available, the stream has completed, the stream encountered an error, or a subscriber has been subscribed.
 
-Ví dụ, `OrderCreated` là dữ liệu được biểu diễn bằng một đối tượng sự kiện. Khi publisher phát đối tượng đó, subscriber nhận một tín hiệu `onNext(orderCreated)`. Khi không còn đơn hàng nào cần phát, publisher có thể gửi `onComplete`. `onComplete` là tín hiệu vòng đời, không phải một sự kiện nghiệp vụ như `OrderShipped`.
+For example, `OrderCreated` is data represented by an event object. When the publisher emits that object, the subscriber receives an `onNext(orderCreated)` signal. When there are no more orders to emit, the publisher may send `onComplete`. `onComplete` is a lifecycle signal, not a business event like `OrderShipped`.
 
-Trong kiến trúc hướng sự kiện, một sự kiện thường biểu đạt sự thay đổi đã xảy ra và có thể được nhiều thành phần quan tâm. Reactive Streams cung cấp cách vận chuyển các phần tử và điều phối việc tiêu thụ chúng. Hai cách tiếp cận có thể kết hợp: một `Flux<DomainEvent>` có thể mang sự kiện nghiệp vụ, còn Reactive Streams quy định cách các sự kiện đó được gửi đến subscriber.
+In event-driven architecture, an event typically expresses a change that has occurred and may interest multiple components. Reactive Streams provides a way to transport elements and coordinate their consumption. The two approaches can work together: a `Flux<DomainEvent>` can carry business events, while Reactive Streams governs how those events are delivered to subscribers.
 
-Không nên gọi mọi phần tử của `Flux` là sự kiện. Một `Flux<Integer>` dùng để tính toán có thể chỉ là luồng giá trị. Ngược lại, một sự kiện nghiệp vụ có thể được lưu trong cơ sở dữ liệu hoặc truyền qua một message broker mà không sử dụng Reactor.
+Not every element of a `Flux` should be called an event. A `Flux<Integer>` used for calculation may simply be a stream of values. Conversely, a business event can be stored in a database or transmitted through a message broker without using Reactor.
 
-## 3. Tín hiệu trong Reactive Streams
+## 3. Signals in Reactive Streams
 
-Reactive Streams định nghĩa một giao thức nhỏ để publisher và subscriber phối hợp. Sau khi subscriber đăng ký, publisher gửi `onSubscribe` để cung cấp một `Subscription`. Subscriber dùng subscription để yêu cầu phần tử hoặc hủy việc nhận dữ liệu. Sau đó publisher có thể phát các tín hiệu dữ liệu `onNext`, hoặc một tín hiệu kết thúc `onError` hay `onComplete`.
+Reactive Streams defines a small protocol for publishers and subscribers to coordinate. After a subscriber subscribes, the publisher sends `onSubscribe` to provide a `Subscription`. The subscriber uses the subscription to request elements or cancel data reception. The publisher may then emit `onNext` data signals, or a terminal signal `onError` or `onComplete`.
 
-### Các tín hiệu và thao tác chính
+### Key signals and operations
 
-| Tên | Hướng trao đổi | Ý nghĩa |
+| Name | Direction | Meaning |
 | --- | --- | --- |
-| `onSubscribe(subscription)` | Publisher -> Subscriber | Thông báo đăng ký thành công và trao subscription để điều khiển demand/cancellation |
-| `request(n)` | Subscriber -> Subscription | Yêu cầu publisher phát tối đa thêm `n` phần tử theo demand |
-| `onNext(value)` | Publisher -> Subscriber | Phát một phần tử dữ liệu |
-| `onError(error)` | Publisher -> Subscriber | Kết thúc luồng do lỗi và chuyển nguyên nhân lỗi |
-| `onComplete()` | Publisher -> Subscriber | Kết thúc luồng bình thường |
-| `cancel()` | Subscriber -> Subscription | Hủy subscription, yêu cầu publisher ngừng phát dữ liệu cho subscriber đó |
+| `onSubscribe(subscription)` | Publisher -> Subscriber | Notifies successful subscription and provides the subscription to control demand/cancellation |
+| `request(n)` | Subscriber -> Subscription | Requests the publisher to emit at most `n` more elements according to demand |
+| `onNext(value)` | Publisher -> Subscriber | Emits one data element |
+| `onError(error)` | Publisher -> Subscriber | Terminates the stream due to an error and passes the error cause |
+| `onComplete()` | Publisher -> Subscriber | Terminates the stream normally |
+| `cancel()` | Subscriber -> Subscription | Cancels the subscription, asking the publisher to stop emitting data to that subscriber |
 
-`request` và `cancel` là các phương thức subscriber gọi trên `Subscription`, không phải callback mà publisher gọi trên subscriber. Sự phân biệt này quan trọng khi đọc log hoặc triển khai một subscriber tùy chỉnh.
+`request` and `cancel` are methods the subscriber calls on `Subscription`, not callbacks the publisher invokes on the subscriber. This distinction is important when reading logs or implementing a custom subscriber.
 
-Một vòng đời đơn giản có thể hình dung như sau:
+A simple lifecycle can be visualized as follows:
 
 ```mermaid
 sequenceDiagram
@@ -74,40 +74,40 @@ sequenceDiagram
     P->>S: onComplete()
 ```
 
-Nếu publisher gặp lỗi, `onError(error)` được gửi thay cho `onComplete()`. Nếu subscriber gọi `cancel()` trước khi luồng kết thúc, publisher được yêu cầu dừng phát thêm phần tử cho subscription đó. Việc dừng một tác vụ bên ngoài có thể phụ thuộc vào khả năng hủy của nguồn dữ liệu.
+If the publisher encounters an error, `onError(error)` is sent instead of `onComplete()`. If the subscriber calls `cancel()` before the stream finishes, the publisher is asked to stop emitting further elements for that subscription. Stopping an external task may depend on the data source's cancellation capability.
 
-### Quy tắc vòng đời cần nhớ
+### Lifecycle rules to remember
 
-1. `onSubscribe` là tín hiệu đầu tiên mà subscriber nhận được cho một subscription.
-2. Publisher chỉ phát `onNext` trong phạm vi demand mà subscriber đã yêu cầu.
-3. Một subscription kết thúc bằng `onComplete` hoặc `onError`; hai tín hiệu kết thúc này loại trừ lẫn nhau.
-4. Sau tín hiệu kết thúc, publisher không tiếp tục gửi `onNext` cho subscription đó.
-5. `request(n)` phải dùng `n` dương. Yêu cầu không hợp lệ, chẳng hạn `request(0)` hoặc số âm, dẫn đến lỗi theo hợp đồng Reactive Streams.
-6. Các tín hiệu của một subscription phải được phát tuần tự, không gọi chồng lấn đồng thời lên cùng một subscriber.
+1. `onSubscribe` is the first signal a subscriber receives for a subscription.
+2. The publisher emits `onNext` only within the demand requested by the subscriber.
+3. A subscription terminates with either `onComplete` or `onError`; these two terminal signals are mutually exclusive.
+4. After a terminal signal, the publisher does not continue sending `onNext` for that subscription.
+5. `request(n)` must use a positive `n`. Invalid requests, such as `request(0)` or a negative number, result in an error under the Reactive Streams contract.
+6. Signals for a given subscription must be emitted serially, without concurrent overlapping calls to the same subscriber.
 
-`cancel()` không phải tín hiệu kết thúc được gửi ngược lại cho subscriber. Đó là yêu cầu hủy từ phía subscriber. Sau khi hủy, subscriber không còn muốn nhận dữ liệu; tuy nhiên, tùy nguồn và thời điểm, một thao tác I/O đã được gửi đi có thể không thu hồi được.
+`cancel()` is not a terminal signal sent back to the subscriber. It is a cancellation request from the subscriber's side. After canceling, the subscriber no longer wants to receive data; however, depending on the source and timing, an I/O operation already dispatched might not be retractable.
 
-## 4. Publisher, Subscriber và Subscription
+## 4. Publisher, Subscriber, and Subscription
 
-Ba thành phần này tạo thành nền tảng của Reactive Streams.
+These three components form the foundation of Reactive Streams.
 
 ### Publisher
 
-`Publisher<T>` là nguồn có thể phát các phần tử kiểu `T` cho subscriber. Publisher có thể được tạo từ giá trị có sẵn, một phép tính, callback, message broker hoặc một nguồn I/O. Publisher không nhất thiết phải tạo dữ liệu ngay khi được khởi tạo; nhiều nguồn chỉ bắt đầu công việc khi có subscriber đăng ký.
+`Publisher<T>` is a source capable of emitting elements of type `T` to subscribers. A publisher can be created from existing values, a computation, callbacks, a message broker, or an I/O source. A publisher does not necessarily produce data immediately upon instantiation; many sources only begin work when a subscriber subscribes.
 
-Trong Reactor, `Flux<T>` và `Mono<T>` triển khai vai trò publisher. Một publisher có thể có nhiều subscriber, nhưng việc mỗi subscriber nhận cùng dữ liệu hay nhận một luồng độc lập phụ thuộc vào đặc tính nguồn và cách chia sẻ subscription.
+In Reactor, `Flux<T>` and `Mono<T>` implement the publisher role. A publisher can have multiple subscribers, though whether each subscriber receives the same data or an independent stream depends on the source characteristics and how subscriptions are shared.
 
 ### Subscriber
 
-`Subscriber<T>` là bên nhận tín hiệu. Nó quyết định lượng dữ liệu muốn nhận thông qua demand và có thể hủy khi không còn cần kết quả. Trong ứng dụng, subscriber thường là framework web, một service tiếp tục xử lý pipeline, hoặc một đoạn mã đăng ký consumer.
+`Subscriber<T>` is the party receiving signals. It decides how much data it wants to receive via demand and can cancel when results are no longer needed. In an application, the subscriber is typically a web framework, a service continuing pipeline processing, or code registering a consumer.
 
-Subscriber cần xử lý cả ba kết quả có thể xảy ra: nhận giá trị, hoàn tất bình thường và lỗi. Nếu chỉ cung cấp callback cho giá trị mà không có chính sách xử lý lỗi phù hợp, lỗi có thể bị ghi log hoặc xử lý theo mặc định của thư viện thay vì theo nghiệp vụ mong muốn.
+A subscriber needs to handle all three possible outcomes: receiving values, normal completion, and errors. Providing only a callback for values without an appropriate error-handling policy may cause errors to be logged or handled by library defaults rather than according to desired business logic.
 
 ### Subscription
 
-`Subscription` là liên kết được publisher cấp cho subscriber sau khi đăng ký. Nó cung cấp hai thao tác chính: `request(n)` để điều tiết lượng phần tử và `cancel()` để dừng nhận dữ liệu. Demand được tính tích lũy; một yêu cầu mới bổ sung vào lượng phần tử subscriber còn có thể nhận.
+`Subscription` is the link granted by the publisher to the subscriber upon subscription. It provides two main operations: `request(n)` to regulate element count and `cancel()` to stop receiving data. Demand is cumulative; a new request adds to the number of elements the subscriber can still receive.
 
-Ví dụ dưới đây dùng `BaseSubscriber` của Reactor để yêu cầu hai phần tử ban đầu, sau đó yêu cầu thêm một phần tử sau mỗi lần xử lý:
+The example below uses Reactor's `BaseSubscriber` to request two initial elements, then request one additional element after each processing step:
 
 ```java
 Flux.range(1, 5)
@@ -119,55 +119,55 @@ Flux.range(1, 5)
 
         @Override
         protected void hookOnNext(Integer value) {
-            System.out.println("Đã xử lý: " + value);
+            System.out.println("Processed: " + value);
             request(1);
         }
     });
 ```
 
-Subscriber sẽ nhận lần lượt các giá trị `1` đến `5`. Ví dụ minh họa việc điều khiển demand; trong mã thực tế cần xác định xử lý gì xảy ra nếu thao tác trong `hookOnNext` thất bại và khi nào subscriber nên hủy. Các overload `subscribe` đơn giản của Reactor thường yêu cầu demand không giới hạn, vì vậy chúng tiện dụng nhưng không minh họa rõ cơ chế điều tiết từng phần tử.
+The subscriber will receive values `1` through `5` sequentially. The example illustrates demand control; in production code you must determine what happens if the operation in `hookOnNext` fails and when the subscriber should cancel. Reactor's simpler `subscribe` overloads typically request unbounded demand, so while convenient, they do not clearly illustrate per-element throttling.
 
-## 5. Demand và backpressure
+## 5. Demand and backpressure
 
-Demand là số lượng phần tử subscriber cho biết mình sẵn sàng nhận. Backpressure là cơ chế truyền nhu cầu đó ngược từ consumer về phía publisher để tốc độ phát dữ liệu không vượt quá khả năng tiêu thụ mà subscriber đã công bố.
+Demand is the number of elements a subscriber indicates it is ready to receive. Backpressure is the mechanism of propagating that demand backward from the consumer toward the publisher so the data emission rate does not exceed the consumption capacity declared by the subscriber.
 
-Giả sử một nguồn tạo 10.000 sự kiện mỗi giây nhưng consumer chỉ xử lý được 2.000 sự kiện mỗi giây. Nếu dữ liệu cứ được đẩy vào một hàng đợi không giới hạn, bộ nhớ có thể tăng cho đến khi ứng dụng gặp sự cố. Với một nguồn hỗ trợ backpressure, subscriber có thể yêu cầu dữ liệu theo từng lô hoặc từng phần tử, giúp điều tiết lượng dữ liệu đang được chuyển giao.
+Suppose a source generates 10,000 events per second while the consumer can only process 2,000 events per second. If data keeps getting pushed into an unbounded queue, memory can grow until the application crashes. With a backpressure-aware source, the subscriber can request data in batches or element by element, helping regulate the volume of in-flight data.
 
-Backpressure không có nghĩa là publisher luôn có thể làm chậm nguồn gốc. Một thiết bị cảm biến, callback từ thư viện hoặc nguồn sự kiện bên ngoài có thể không hỗ trợ demand. Khi chuyển nguồn như vậy thành `Flux`, adapter cần chọn chính sách khi consumer chậm, chẳng hạn buffer có giới hạn, bỏ phần tử, giữ giá trị mới nhất hoặc làm chậm nguồn nếu giao thức cho phép. Mỗi lựa chọn có hệ quả khác nhau đối với dữ liệu và nghiệp vụ.
+Backpressure does not mean the publisher can always slow down the underlying origin. A sensor device, library callback, or external event source may not support demand. When adapting such a source into a `Flux`, the adapter must choose a policy for slow consumers, such as bounded buffering, dropping elements, keeping only the latest value, or slowing the source if the protocol permits. Each choice has different consequences for data and business logic.
 
-Ví dụ, với số liệu nhiệt độ, giữ giá trị mới nhất có thể đủ cho màn hình giám sát. Với sự kiện thanh toán, bỏ một phần tử có thể làm sai lệch trạng thái giao dịch. Vì vậy, backpressure cần đi cùng chính sách quá tải, giới hạn bộ nhớ và khả năng quan sát hàng đợi.
+For instance, with temperature readings, keeping the latest value may suffice for a monitoring dashboard. With payment events, dropping an element could corrupt transaction state. Thus, backpressure must be paired with overflow policies, memory limits, and queue observability.
 
-## 6. Mono và Flux trong Reactor
+## 6. Mono and Flux in Reactor
 
-Reactor cung cấp hai kiểu publisher phổ biến để thể hiện số lượng phần tử dự kiến:
+Reactor provides two common publisher types to express expected element cardinality:
 
-| Kiểu | Số phần tử | Trường hợp sử dụng |
+| Type | Number of elements | Use cases |
 | --- | --- | --- |
-| `Mono<T>` | Không hoặc một phần tử | Tìm một người dùng, lấy cấu hình, lưu một đơn hàng và trả về kết quả |
-| `Flux<T>` | Không, một hoặc nhiều phần tử | Danh sách bản ghi, chuỗi sự kiện, dữ liệu đọc theo từng phần hoặc luồng thông báo |
+| `Mono<T>` | Zero or one element | Finding a user, fetching configuration, saving an order and returning the result |
+| `Flux<T>` | Zero, one, or many elements | List of records, event sequence, chunked data reads, or notification stream |
 
-Điểm quan trọng là `Mono` và `Flux` đều có thể hoàn tất hoặc lỗi. Không có giá trị không đồng nghĩa với lỗi:
+An important point is that both `Mono` and `Flux` can either complete or error. Having no value is not synonymous with an error:
 
 ```java
 Mono<String> found = Mono.just("reactive");
 Mono<String> missing = Mono.empty();
-Mono<String> failed = Mono.error(new IllegalStateException("Nguồn dữ liệu lỗi"));
+Mono<String> failed = Mono.error(new IllegalStateException("Data source error"));
 
 Flux<Integer> values = Flux.range(1, 3);
 Flux<Integer> noValues = Flux.empty();
 ```
 
-`found` phát một `onNext` rồi `onComplete`. `missing` không phát `onNext` nhưng vẫn `onComplete`. `failed` phát `onError` và không hoàn tất bình thường. `values` phát ba phần tử rồi hoàn tất; `noValues` hoàn tất mà không phát phần tử nào.
+`found` emits one `onNext` followed by `onComplete`. `missing` emits no `onNext` yet still emits `onComplete`. `failed` emits `onError` and does not complete normally. `values` emits three elements and completes; `noValues` completes without emitting any elements.
 
-Vì vậy, không nên dùng một giá trị `null` để biểu diễn sự vắng mặt trong Reactive Streams. Hợp đồng không cho phép publisher phát `null` qua `onNext`; hãy dùng `Mono.empty()`, một kiểu bao giá trị phù hợp hoặc một sự kiện miền nghiệp vụ thể hiện trạng thái không tìm thấy.
+Therefore, `null` should not be used to represent absence in Reactive Streams. The contract forbids publishers from emitting `null` via `onNext`; use `Mono.empty()`, an appropriate wrapper type, or a domain event representing a not-found state.
 
-## 7. Luồng cold và hot
+## 7. Cold and hot streams
 
-Cold và hot mô tả cách nguồn chia sẻ dữ liệu giữa nhiều subscriber. Đây là các khái niệm thường dùng trong thư viện reactive, không phải hai loại tín hiệu riêng của giao thức Reactive Streams.
+Cold and hot describe how a source shares data across multiple subscribers. These are concepts commonly used in reactive libraries, not two distinct signal types in the Reactive Streams protocol.
 
 ### Cold publisher
 
-Một cold publisher thường bắt đầu tạo dữ liệu riêng cho từng subscriber. Mỗi lần đăng ký có thể kích hoạt lại nguồn và nhận lại chuỗi giá trị từ đầu. Ví dụ:
+A cold publisher typically starts producing data independently for each subscriber. Each subscription can re-trigger the source and receive the sequence of values from the beginning. Example:
 
 ```java
 Flux<Integer> numbers = Flux.range(1, 3);
@@ -176,13 +176,13 @@ numbers.subscribe(value -> System.out.println("A: " + value));
 numbers.subscribe(value -> System.out.println("B: " + value));
 ```
 
-Cả subscriber A và B đều nhận `1`, `2`, `3`. Điều này phù hợp với nguồn có thể tạo lại kết quả, chẳng hạn một phép biến đổi từ dữ liệu có sẵn hoặc một lời gọi được thực hiện cho mỗi subscriber. Với nguồn I/O, đăng ký lại có thể đồng nghĩa với việc thực hiện lại lời gọi bên ngoài.
+Both subscribers A and B receive `1`, `2`, `3`. This suits sources that can regenerate results, such as a transformation over existing data or a call performed per subscriber. With I/O sources, re-subscribing may mean repeating the external call.
 
 ### Hot publisher
 
-Một hot publisher có thể phát dữ liệu độc lập với thời điểm subscriber đăng ký. Các subscriber đang hoạt động cùng quan sát luồng sự kiện đang diễn ra; subscriber đến muộn có thể bỏ lỡ các phần tử đã phát, trừ khi nguồn có cơ chế replay hoặc lưu giữ.
+A hot publisher can emit data independently of when subscribers subscribe. Active subscribers observe the ongoing event stream together; late subscribers may miss already-emitted elements unless the source has a replay or retention mechanism.
 
-Ví dụ dùng `Sinks.Many` để phát sự kiện đến những subscriber hiện tại:
+Example using `Sinks.Many` to broadcast events to current subscribers:
 
 ```java
 Sinks.Many<String> sink = Sinks.many()
@@ -198,17 +198,17 @@ sink.tryEmitNext("PaymentReceived");
 subscription.dispose();
 ```
 
-Trong ví dụ, sink là nguồn chia sẻ và `events` là publisher mà subscriber đăng ký. Cấu hình multicast, replay và buffer quyết định subscriber nào nhận được phần tử nào và hành vi khi consumer chậm. Mã thực tế nên kiểm tra kết quả `tryEmitNext`, xử lý trường hợp phát thất bại và quản lý vòng đời subscription.
+In the example, the sink is the shared source and `events` is the publisher that subscribers subscribe to. Multicast, replay, and buffer configurations determine which subscribers receive which elements and how slow consumers behave. Production code should check the return result of `tryEmitNext`, handle emission failures, and manage the subscription lifecycle.
 
-Cold thường phù hợp với phép tính hoặc nguồn có thể tạo lại cho từng người đăng ký. Hot thường phù hợp với sự kiện trực tiếp được chia sẻ giữa nhiều thành phần. Cần chọn theo yêu cầu về phát lại dữ liệu, số subscriber và ý nghĩa của việc bỏ lỡ sự kiện.
+Cold generally fits computations or sources that can be re-created for each subscriber. Hot generally fits live events shared among multiple components. Choose based on replay requirements, subscriber count, and the impact of missing events.
 
-## 8. Đồng bộ, bất đồng bộ và thời điểm phát tín hiệu
+## 8. Synchronous, asynchronous, and signal emission timing
 
-Reactive thường được dùng cho xử lý bất đồng bộ, nhưng hai khái niệm không đồng nghĩa. **Bất đồng bộ** mô tả việc caller không phải chờ một thao tác hoàn tất theo kiểu gọi hàm đồng bộ. **Reactive** còn mô tả luồng tín hiệu, cách kết hợp publisher, vòng đời subscription và cơ chế demand/backpressure.
+Reactive is frequently used for asynchronous processing, yet the two concepts are not synonymous. **Asynchronous** describes that the caller does not have to wait for an operation to finish in a blocking function-call style. **Reactive** additionally describes signal streams, publisher composition, subscription lifecycle, and demand/backpressure mechanisms.
 
-Một publisher có thể phát tín hiệu đồng bộ ngay trên thread gọi `subscribe`, hoặc phát tín hiệu bất đồng bộ khi dữ liệu từ mạng hay timer sẵn sàng. Chỉ nhìn thấy `Mono` hoặc `Flux` trong chữ ký hàm không đủ để kết luận mã sẽ chạy trên thread khác. Trong Reactor, nhiều toán tử tiếp tục chạy trên thread đang phát tín hiệu cho đến khi pipeline có ranh giới scheduler phù hợp.
+A publisher can emit signals synchronously right on the thread calling `subscribe`, or emit signals asynchronously when network or timer data becomes ready. Simply seeing `Mono` or `Flux` in a method signature is not enough to conclude that code will execute on a different thread. In Reactor, many operators continue running on the thread emitting the signal until the pipeline encounters an appropriate scheduler boundary.
 
-Ví dụ, `publishOn` và `subscribeOn` điều khiển nơi thực thi các phần của pipeline:
+For example, `publishOn` and `subscribeOn` control where parts of a pipeline execute:
 
 ```java
 Flux.range(1, 3)
@@ -218,40 +218,40 @@ Flux.range(1, 3)
     .subscribe(this::sendResult);
 ```
 
-Ví dụ minh họa một ranh giới chuyển scheduler cho các bước phía sau `publishOn`. `subscribeOn` thường được dùng để điều khiển nơi subscription bắt đầu và quá trình upstream được khởi động. Scheduler quyết định nơi công việc chạy; nó không thay đổi ý nghĩa của `onNext`, `onError` hay `onComplete`.
+The example illustrates a scheduler boundary switching execution for steps following `publishOn`. `subscribeOn` is typically used to control where subscription starts and upstream initialization runs. A scheduler determines where work runs; it does not change the semantics of `onNext`, `onError`, or `onComplete`.
 
-Khi kết hợp nhiều nguồn bất đồng bộ, thứ tự phát có thể phụ thuộc vào thời điểm mỗi nguồn hoàn tất. Chẳng hạn `flatMap` có thể xử lý nhiều publisher con đồng thời, vì vậy phần tử từ các luồng con có thể xen kẽ theo thời điểm phát. Nếu nghiệp vụ yêu cầu giữ thứ tự nguồn, cần chọn toán tử như `concatMap` hoặc một cách phối hợp phù hợp. Không nên suy ra thứ tự nghiệp vụ chỉ từ thứ tự đăng ký các tác vụ.
+When combining multiple asynchronous sources, emission order can depend on when each source finishes. For instance, `flatMap` may process multiple inner publishers concurrently, so elements from child streams can interleave according to emission timing. If business logic requires preserving source order, choose an operator like `concatMap` or an appropriate coordination strategy. Do not infer business ordering solely from task subscription order.
 
-## 9. Upstream, downstream và toán tử
+## 9. Upstream, downstream, and operators
 
-Khi đọc pipeline, **upstream** chỉ phía nguồn phát dữ liệu, còn **downstream** chỉ phía nhận và xử lý tiếp. Các toán tử được nối thành chuỗi, mỗi toán tử nhận publisher ở phía upstream và trả về publisher mới cho downstream.
+When reading a pipeline, **upstream** refers to the data-producing side, while **downstream** refers to the receiving and further-processing side. Operators are chained together; each operator takes an upstream publisher and returns a new publisher to downstream.
 
 ```java
-Flux<Integer> result = Flux.range(1, 5)   // nguồn: upstream
-    .filter(number -> number % 2 == 1)   // giữ số lẻ
-    .map(number -> number * 10)          // biến đổi phần tử
-    .take(2);                            // giới hạn số phần tử
+Flux<Integer> result = Flux.range(1, 5)   // source: upstream
+    .filter(number -> number % 2 == 1)   // keep odd numbers
+    .map(number -> number * 10)          // transform elements
+    .take(2);                            // limit number of elements
 ```
 
-Kết quả phát ra `10` và `30`, sau đó hoàn tất. Subscriber ở cuối chuỗi là downstream của các toán tử; `Flux.range` là nguồn upstream. Khi cần điều tra lỗi hoặc demand, cách gọi phía upstream/downstream giúp mô tả rõ tín hiệu đang đi theo hướng nào.
+The result emits `10` and `30`, then completes. The subscriber at the end of the chain is downstream of the operators; `Flux.range` is the upstream source. When investigating errors or demand, referring to upstream/downstream clearly describes the direction signals are flowing.
 
-Một số toán tử cơ bản:
+Some basic operators:
 
-| Toán tử | Tác dụng |
+| Operator | Effect |
 | --- | --- |
-| `map` | Biến đổi từng giá trị đồng bộ thành giá trị khác |
-| `filter` | Chỉ cho các giá trị thỏa điều kiện đi tiếp |
-| `flatMap` | Biến mỗi giá trị thành publisher con và hợp nhất kết quả, có thể chạy đồng thời |
-| `concatMap` | Xử lý publisher con tuần tự và giữ thứ tự theo nguồn |
-| `zip` | Kết hợp giá trị từ nhiều publisher khi có đủ dữ liệu tương ứng |
-| `take(n)` | Chỉ lấy tối đa `n` phần tử rồi kết thúc phần tiêu thụ |
-| `doOnNext` | Quan sát tín hiệu giá trị để logging hoặc đo lường; không dùng để thay thế biến đổi dữ liệu |
+| `map` | Synchronously transforms each value into another value |
+| `filter` | Passes through only values satisfying a predicate |
+| `flatMap` | Transforms each value into an inner publisher and merges results, potentially concurrently |
+| `concatMap` | Processes inner publishers sequentially and preserves source order |
+| `zip` | Combines values from multiple publishers when corresponding data is available |
+| `take(n)` | Takes at most `n` elements and terminates consumption |
+| `doOnNext` | Observes value signals for logging or metrics; not for replacing data transformations |
 
-Toán tử tạo pipeline mới; nó không nhất thiết thực thi công việc ngay khi được gọi. Trong mô hình lazy phổ biến của Reactor, subscription kích hoạt việc phát dữ liệu. Vì vậy, việc tạo biến `Flux` hoặc `Mono` chưa đồng nghĩa với việc nguồn đã được đọc hay request đã được gửi đi.
+An operator constructs a new pipeline; it does not necessarily execute work immediately when called. In Reactor's common lazy model, subscription triggers data emission. Therefore, creating a `Flux` or `Mono` variable does not mean the source has been read or a request has been sent.
 
-## 10. Lỗi và hoàn tất là một phần của luồng
+## 10. Errors and completion are part of the stream
 
-Một pipeline reactive có ba loại kết quả cơ bản: phát ra không hoặc nhiều giá trị rồi hoàn tất, phát ra lỗi, hoặc tiếp tục chưa có tín hiệu kết thúc. Lỗi là một tín hiệu terminal; sau `onError`, subscription đó không tiếp tục phát thêm giá trị. Muốn chuyển lỗi thành một kết quả khác hoặc publisher dự phòng, phải mô tả chính sách đó bằng toán tử.
+A reactive pipeline has three basic outcomes: emit zero or more values and complete, emit an error, or remain ongoing without a terminal signal yet. An error is a terminal signal; after `onError`, that subscription stops emitting further values. To turn an error into another result or a fallback publisher, that policy must be expressed using operators.
 
 ```java
 Flux<Integer> values = Flux.just(10, 5, 0)
@@ -259,52 +259,52 @@ Flux<Integer> values = Flux.just(10, 5, 0)
     .onErrorResume(ArithmeticException.class, error -> Flux.just(-1));
 ```
 
-Trong ví dụ, phép chia cho `0` phát sinh lỗi. `onErrorResume` thay phần còn lại của pipeline bằng publisher dự phòng phát `-1`, do đó subscriber nhận `10`, `20`, `-1` rồi hoàn tất. Cần phân biệt hoàn tất bình thường với lỗi đã được phục hồi: subscriber downstream thấy kết quả thay thế và `onComplete`, trong khi lỗi gốc đã được xử lý ở toán tử.
+In the example, dividing by `0` triggers an error. `onErrorResume` replaces the rest of the pipeline with a fallback publisher emitting `-1`, so the subscriber receives `10`, `20`, `-1`, and then completes. Normal completion should be distinguished from a recovered error: the downstream subscriber sees the replacement result and `onComplete`, while the original error was handled in the operator.
 
-Các toán tử quan sát như `doOnError`, `doOnComplete` và `doFinally` giúp ghi nhận vòng đời. `doFinally` có thể quan sát kết thúc do hoàn tất, lỗi hoặc hủy. Logging các tín hiệu này giúp xác định pipeline kết thúc vì lý do nào, đặc biệt khi request của người dùng bị hủy trước khi nguồn hoàn tất.
+Observation operators such as `doOnError`, `doOnComplete`, and `doFinally` help record lifecycle events. `doFinally` can observe termination due to completion, error, or cancellation. Logging these signals helps determine why a pipeline ended, especially when a user request is canceled before the source finishes.
 
-## 11. Bảng thuật ngữ nền tảng
+## 11. Foundational terminology table
 
-| Thuật ngữ | Cách hiểu trong Reactive Programming |
+| Term | Meaning in Reactive Programming |
 | --- | --- |
-| Data stream | Chuỗi phần tử được phát theo thời gian |
-| Event | Sự kiện hoặc thay đổi có ý nghĩa đối với miền nghiệp vụ/hệ thống |
-| Signal | Tín hiệu giao thức truyền dữ liệu hoặc trạng thái vòng đời |
-| Publisher | Nguồn phát các phần tử đến subscriber |
-| Subscriber | Bên đăng ký và nhận tín hiệu từ publisher |
-| Subscription | Liên kết cho phép yêu cầu demand và hủy đăng ký |
-| Demand | Số phần tử subscriber sẵn sàng nhận |
-| Backpressure | Cơ chế điều tiết phát dữ liệu theo nhu cầu tiêu thụ |
-| Terminal signal | `onComplete` hoặc `onError`, kết thúc luồng |
-| Cancellation | Yêu cầu dừng nhận dữ liệu qua `cancel()` |
-| Cold publisher | Nguồn thường tạo luồng riêng cho mỗi subscriber |
-| Hot publisher | Nguồn chia sẻ luồng đang diễn ra giữa các subscriber |
-| Operator | Phép biến đổi, lọc hoặc kết hợp publisher |
-| Upstream | Phía nguồn của một vị trí trong pipeline |
-| Downstream | Phía tiêu thụ tiếp theo của một vị trí trong pipeline |
-| Scheduler | Cơ chế xác định nơi thực thi một phần pipeline |
-| Context | Dữ liệu ngữ cảnh gắn với quá trình xử lý reactive, ví dụ thông tin tracing |
+| Data stream | Sequence of elements emitted over time |
+| Event | Occurrence or change meaningful to a business domain or system |
+| Signal | Protocol message carrying data or lifecycle state |
+| Publisher | Source emitting elements to a subscriber |
+| Subscriber | Party subscribing and receiving signals from a publisher |
+| Subscription | Link enabling demand requests and subscription cancellation |
+| Demand | Number of elements a subscriber is ready to receive |
+| Backpressure | Mechanism regulating data emission according to consumption demand |
+| Terminal signal | `onComplete` or `onError`, terminating the stream |
+| Cancellation | Request to stop receiving data via `cancel()` |
+| Cold publisher | Source that typically creates an independent stream per subscriber |
+| Hot publisher | Source sharing an ongoing stream among subscribers |
+| Operator | Operation that transforms, filters, or combines publishers |
+| Upstream | The source side relative to a position in a pipeline |
+| Downstream | The subsequent consumption side relative to a position in a pipeline |
+| Scheduler | Mechanism determining where part of a pipeline executes |
+| Context | Contextual data attached to reactive execution, such as tracing info |
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common misconceptions
 
-- **Cho rằng `Flux` luôn là luồng vô hạn:** `Flux.range(1, 10)` là luồng hữu hạn. Số phần tử và thời gian tồn tại phụ thuộc nguồn.
-- **Coi `onNext` là một sự kiện nghiệp vụ:** `onNext` là tín hiệu giao thức mang giá trị; giá trị đó có thể là sự kiện nghiệp vụ, bản ghi hoặc dữ liệu thông thường.
-- **Coi `onComplete` là phần tử cuối:** đây là tín hiệu terminal riêng, không phải một giá trị được phát qua `onNext`.
-- **Cho rằng `Mono.empty()` là lỗi:** publisher này hoàn tất bình thường mà không phát giá trị.
-- **Cho rằng `Mono`/`Flux` luôn chạy bất đồng bộ trên thread khác:** nguồn có thể phát đồng bộ; scheduler và ranh giới chuyển thread phải được cấu hình hoặc được framework cung cấp.
-- **Cho rằng backpressure tự giải quyết mọi quá tải:** nguồn không hỗ trợ demand vẫn cần buffer, drop, sampling hoặc chính sách giới hạn khác.
-- **Cho rằng subscriber nào cũng nhận toàn bộ sự kiện của hot publisher:** subscriber đến muộn có thể bỏ lỡ dữ liệu đã phát nếu nguồn không replay.
-- **Cho rằng gọi toán tử là pipeline đã chạy:** trong Reactor, pipeline thường được kích hoạt khi có subscription.
-- **Cho rằng hủy subscription chắc chắn thu hồi được mọi tác vụ:** cancellation chỉ có thể dừng công việc mà nguồn hoặc adapter hỗ trợ hủy.
+- **Assuming `Flux` is always an infinite stream:** `Flux.range(1, 10)` is a finite stream. Element count and lifetime depend on the source.
+- **Treating `onNext` as a business event:** `onNext` is a protocol signal carrying a value; that value may be a business event, a record, or ordinary data.
+- **Treating `onComplete` as the last element:** this is a distinct terminal signal, not a value emitted via `onNext`.
+- **Assuming `Mono.empty()` is an error:** this publisher completes normally without emitting a value.
+- **Assuming `Mono`/`Flux` always run asynchronously on another thread:** a source may emit synchronously; schedulers and thread-switching boundaries must be configured or provided by a framework.
+- **Assuming backpressure automatically solves all overload:** sources that do not support demand still require buffering, dropping, sampling, or other bounding policies.
+- **Assuming every subscriber receives all events of a hot publisher:** late subscribers can miss previously emitted data if the source does not replay.
+- **Assuming calling an operator means the pipeline has already executed:** in Reactor, pipelines are typically activated upon subscription.
+- **Assuming canceling a subscription guarantees retracting every operation:** cancellation can only stop work that the source or adapter supports canceling.
 
-## 13. Tự kiểm tra cách hiểu
+## 13. Self-check understanding
 
-Hãy xem xét một pipeline `Flux<OrderEvent>` nhận các thay đổi trạng thái đơn hàng. Một subscriber hiển thị trạng thái mới nhất trên màn hình, một subscriber khác ghi lịch sử vào kho lưu trữ. Khi phân tích thiết kế này, cần trả lời được:
+Consider a `Flux<OrderEvent>` pipeline receiving order status changes. One subscriber displays the latest status on screen, while another subscriber writes history to a repository. When analyzing this design, you should be able to answer:
 
-1. `OrderEvent` là giá trị dữ liệu hay tín hiệu Reactive Streams? Nó có thể là giá trị dữ liệu được truyền trong tín hiệu `onNext`.
-2. Điều gì xảy ra khi publisher phát xong tất cả sự kiện? Nó gửi `onComplete`; đây không phải một `OrderEvent`.
-3. Subscriber muốn xử lý chậm hơn nguồn thì điều tiết thế nào? Nó phát demand qua `request(n)`; nếu nguồn không hỗ trợ backpressure thì adapter cần chính sách buffer hoặc quá tải.
-4. Subscriber màn hình đóng kết nối thì điều gì nên xảy ra? Framework có thể hủy subscription tương ứng; publisher và nguồn nên giải phóng công việc không còn cần thiết khi có thể.
-5. Subscriber lưu lịch sử bị lỗi thì subscriber màn hình có nhất thiết phải lỗi theo không? Điều đó phụ thuộc hai subscriber dùng chung một pipeline hay được tách và điều phối riêng; lỗi và chính sách chia sẻ cần được thiết kế rõ ràng.
+1. Is `OrderEvent` a data value or a Reactive Streams signal? It can be a data value carried inside an `onNext` signal.
+2. What happens when the publisher finishes emitting all events? It sends `onComplete`; this is not an `OrderEvent`.
+3. If a subscriber wants to process slower than the source, how does it throttle? It signals demand via `request(n)`; if the source does not support backpressure, the adapter needs a buffer or overflow policy.
+4. When the UI subscriber closes its connection, what should happen? The framework can cancel the corresponding subscription; the publisher and source should release unnecessary work whenever possible.
+5. If the history-saving subscriber errors, must the UI subscriber also error? That depends on whether the two subscribers share one pipeline or are separated and coordinated independently; errors and sharing policies need to be explicitly designed.
 
-Khi đã phân biệt được luồng dữ liệu, sự kiện và tín hiệu; hiểu vòng đời `Publisher`–`Subscriber`–`Subscription`; và nắm demand cùng backpressure, người học có nền tảng để đọc các pipeline `Mono`/`Flux`. Các toán tử, scheduler, xử lý lỗi và kiểm thử ở những phần tiếp theo đều dựa trên các khái niệm này.
+Once you can distinguish data streams, events, and signals; understand the `Publisher`–`Subscriber`–`Subscription` lifecycle; and grasp demand and backpressure, you have the foundation to read `Mono`/`Flux` pipelines. Operators, schedulers, error handling, and testing in subsequent sections all build upon these concepts.

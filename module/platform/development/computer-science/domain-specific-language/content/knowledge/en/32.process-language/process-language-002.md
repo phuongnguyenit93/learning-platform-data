@@ -1,12 +1,12 @@
-# Điều kiện chuyển trạng thái
+# Transition Conditions
 
-## Điều kiện chuyển trạng thái trong DSL quy trình là gì?
+## What are transition conditions in a process DSL?
 
-Ngôn ngữ chuyên miền dùng để mô tả quy trình (workflow DSL) biểu diễn một công việc gồm các trạng thái, sự kiện, bước xử lý và quan hệ điều khiển. Một quy trình có thể mô tả vòng đời đơn hàng, quy trình phê duyệt, xử lý hồ sơ, cấp quyền, triển khai phần mềm hoặc điều phối nhiều dịch vụ.
+A domain-specific language for describing processes (workflow DSL) represents a body of work consisting of states, events, processing steps, and control relationships. A process can describe an order lifecycle, an approval workflow, case processing, permission provisioning, software deployment, or multi-service orchestration.
 
-Trong một workflow, **trạng thái (state)** cho biết đối tượng hoặc tiến trình đang ở giai đoạn nào. **Chuyển trạng thái (state transition)** là việc chuyển từ trạng thái hiện tại sang trạng thái kế tiếp khi một điều kiện được thỏa mãn. Điều kiện đó thường được gọi là guard, transition condition hoặc predicate.
+In a workflow, **state** indicates which stage an object or process is currently in. A **state transition** is the move from the current state to the next state when a condition is satisfied. That condition is commonly called a guard, transition condition, or predicate.
 
-Ví dụ, đơn hàng có thể đi qua các trạng thái:
+For example, an order may pass through the states:
 
 ~~~text
 Draft -> Submitted -> Approved -> Paid -> Fulfilled
@@ -14,9 +14,9 @@ Draft -> Submitted -> Approved -> Paid -> Fulfilled
                      -> Rejected
 ~~~
 
-Không phải đơn hàng nào cũng được chuyển từ Submitted sang Approved. Chỉ khi hồ sơ hợp lệ, người phê duyệt có quyền và giới hạn nghiệp vụ được đáp ứng, transition mới được phép xảy ra.
+Not every order is allowed to move from Submitted to Approved. Only when the record is valid, the approver has authority, and business limits are met is the transition permitted to occur.
 
-Một khai báo trong workflow DSL có thể trông như sau:
+A declaration in a workflow DSL might look like this:
 
 ~~~text
 TRANSITION submitOrder
@@ -28,44 +28,44 @@ TRANSITION submitOrder
   DO validateOrder()
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- FROM xác định trạng thái nguồn.
-- TO xác định trạng thái đích.
-- ON mô tả sự kiện kích hoạt.
-- WHEN mô tả điều kiện cần đúng để transition được phép.
-- DO mô tả hành động gắn với transition.
+- FROM specifies the source state.
+- TO specifies the target state.
+- ON describes the triggering event.
+- WHEN describes the condition that must hold true for the transition to be permitted.
+- DO describes the action attached to the transition.
 
-Cú pháp thực tế tùy DSL. Một ngôn ngữ có thể dùng when, guard, if, condition hoặc biểu thức khai báo khác. Điều quan trọng là semantics phải phân biệt rõ sự kiện, điều kiện, trạng thái và hành động.
+Actual syntax varies by DSL. A language may use `when`, `guard`, `if`, `condition`, or another declarative expression. What matters is that semantics clearly separate events, conditions, states, and actions.
 
-Điều kiện chuyển trạng thái giúp workflow kiểm soát luồng công việc theo dữ liệu và ngữ cảnh thực tế. Nó ngăn một tiến trình đi vào trạng thái không hợp lệ, hỗ trợ phân nhánh, xử lý ngoại lệ và thể hiện quy tắc nghiệp vụ ngay trong mô hình quy trình.
+Transition conditions enable workflows to control execution flow based on real data and context. They prevent a process from entering invalid states, support branching and exception handling, and express business rules directly within the process model.
 
-## Phân biệt state, event, guard, action và invariant
+## Distinguishing state, event, guard, action, and invariant
 
-Các thành phần này liên quan chặt chẽ nhưng có vai trò khác nhau.
+These components are closely related but play distinct roles.
 
-| Thành phần | Câu hỏi trả lời | Ví dụ |
+| Component | Question answered | Example |
 |---|---|---|
-| State | Tiến trình hiện đang ở đâu? | Submitted |
-| Event | Điều gì vừa xảy ra hoặc được yêu cầu? | ApprovalReceived |
-| Guard / condition | Có được phép chuyển tiếp không? | amount <= approvalLimit |
-| Transition | Từ state nào sang state nào? | Submitted -> Approved |
-| Action | Cần làm gì khi transition xảy ra? | recordApproval() |
-| Invariant | Điều gì phải luôn đúng trong state hoặc process? | Approved order phải có approver |
-| Timeout | Khi nào một state hoặc task đã chờ quá lâu? | ApprovalPending quá 2 ngày |
-| Compensation | Làm sao bù trừ một tác động đã xảy ra? | releaseReservedInventory() |
+| State | Where is the process right now? | Submitted |
+| Event | What just happened or was requested? | ApprovalReceived |
+| Guard / condition | Is the transition allowed? | amount <= approvalLimit |
+| Transition | From which state to which state? | Submitted -> Approved |
+| Action | What needs to be done when the transition occurs? | recordApproval() |
+| Invariant | What must always hold in a state or process? | An approved order must have an approver |
+| Timeout | When has a state or task waited too long? | ApprovalPending over 2 days |
+| Compensation | How to offset an effect that has already occurred? | releaseReservedInventory() |
 
 ### State
 
-State mô tả một trạng thái có ý nghĩa trong vòng đời workflow. Nó có thể là Draft, Submitted, Approved, Rejected, Running, Suspended hoặc Completed.
+A state describes a meaningful condition in the workflow lifecycle. It can be Draft, Submitted, Approved, Rejected, Running, Suspended, or Completed.
 
-State nên thể hiện một điều kiện nghiệp vụ ổn định. Ví dụ, PaymentAuthorized có nghĩa thanh toán đã được cấp phép; nó không chỉ có nghĩa một hàm authorizePayment đã được gọi.
+A state should represent a stable business condition. For example, PaymentAuthorized means payment has been authorized; it does not merely mean an `authorizePayment` function was called.
 
 ### Event
 
-Event là tín hiệu khiến workflow xem xét một hoặc nhiều transition. Event có thể đến từ người dùng, timer, message queue, hệ thống bên ngoài hoặc một bước nội bộ.
+An event is a signal that causes the workflow to evaluate one or more transitions. Events can come from users, timers, message queues, external systems, or internal steps.
 
-Ví dụ:
+Examples:
 - SubmitRequested.
 - PaymentCaptured.
 - DocumentVerified.
@@ -73,42 +73,42 @@ Ví dụ:
 - TimeoutElapsed.
 - ExternalServiceFailed.
 
-Event cho biết một điều đã xảy ra hoặc một yêu cầu đã được phát ra. Guard quyết định event đó có đủ điều kiện để làm thay đổi state hay không.
+An event indicates something happened or a request was issued. The guard decides whether that event is eligible to change the state.
 
 ### Guard
 
-Guard là biểu thức Boolean được đánh giá trong một context xác định. Guard không tự thay đổi state và thông thường không nên có side effect.
+A guard is a Boolean expression evaluated in a defined context. Guards do not mutate state themselves and normally should not have side effects.
 
-Ví dụ:
+Example:
 
 ~~~text
 WHEN order.total <= approver.limit
  AND order.riskLevel != "HIGH"
 ~~~
 
-Nếu guard đúng, transition đủ điều kiện được chọn. Nếu guard sai, workflow vẫn ở state hiện tại hoặc xem xét transition khác.
+If the guard is true, an eligible transition is selected. If the guard is false, the workflow stays in its current state or evaluates other transitions.
 
 ### Action
 
-Action là công việc được thực hiện khi transition được chọn hoặc khi vào/rời state. Action có thể cập nhật dữ liệu, gửi thông báo, gọi service, tạo task hoặc phát event.
+An action is work executed when a transition is selected or when entering/leaving a state. Actions can update data, send notifications, call services, create tasks, or emit events.
 
-Action cần có quy tắc thực thi và xử lý lỗi rõ ràng. Không nên dùng action để thay thế guard, vì điều đó khiến quyết định chuyển trạng thái chỉ được biết sau khi đã thực hiện side effect.
+Actions need clear execution and error-handling rules. Actions should not be used to replace guards, because doing so delays knowing the transition decision until after side effects have already occurred.
 
 ### Invariant
 
-Invariant là điều kiện phải luôn đúng trong một phạm vi. State invariant phải đúng khi workflow đang ở state đó; process invariant có thể phải đúng trong toàn bộ vòng đời.
+An invariant is a condition that must always hold within a scope. A state invariant must hold while the workflow is in that state; a process invariant may need to hold throughout the entire lifecycle.
 
-Ví dụ:
-- Một order ở Paid phải có payment reference.
-- Một hồ sơ ở Approved phải có người phê duyệt.
-- Một workflow không thể đồng thời ở Completed và Cancelled.
-- Số tiền hoàn không vượt số tiền đã thu.
+Examples:
+- An order in Paid must have a payment reference.
+- A record in Approved must have an approver.
+- A workflow cannot be simultaneously in Completed and Cancelled.
+- Total refunded amount cannot exceed total captured amount.
 
-Guard quyết định một transition có được phép xảy ra tại thời điểm cụ thể. Invariant xác định tính hợp lệ của trạng thái hoặc dữ liệu sau các thao tác.
+A guard determines whether a transition is allowed at a specific moment. An invariant determines the validity of state or data after operations.
 
-## Cấu trúc của một transition
+## Structure of a transition
 
-Một transition thường cần các thành phần sau:
+A transition typically needs the following fields:
 
 ~~~text
 Transition
@@ -124,38 +124,38 @@ Transition
   metadata
 ~~~
 
-Không phải DSL nào cũng cần tất cả trường. Một transition đơn giản có thể chỉ có source, target, event và guard. Workflow phức tạp có thể cần priority, retry, timeout, compensation và metadata.
+Not every DSL needs all fields. A simple transition may only have source, target, event, and guard. Complex workflows may need priority, retry, timeout, compensation, and metadata.
 
-### Source state và target state
+### Source state and target state
 
-Source state xác định transition chỉ được xét khi process đang ở state nào. Target state xác định state mới nếu transition hoàn tất.
+The source state specifies which state the process must be in for the transition to be considered. The target state specifies the new state if the transition completes.
 
-Một transition có thể là self-transition, tức source và target cùng một state. Self-transition có thể dùng để xử lý event lặp, cập nhật dữ liệu hoặc khởi động lại một phần hoạt động. Cần quy định nó có chạy exit/entry action hay không.
+A transition can be a self-transition, where source and target are the same state. Self-transitions can be used to handle repeated events, update data, or restart part of an activity. It must be specified whether they run exit/entry actions.
 
 ### Trigger
 
-Trigger xác định thời điểm hoặc sự kiện khiến engine đánh giá transition. Có thể là:
-- Event cụ thể.
-- Completion của task.
-- Timer.
-- Message từ hệ thống khác.
-- Điều kiện trở nên đúng.
-- Lệnh do người dùng hoặc API gửi.
+The trigger specifies the timing or event that causes the engine to evaluate the transition. It can be:
+- A specific event.
+- Task completion.
+- A timer.
+- A message from another system.
+- A condition becoming true.
+- A command sent by a user or API.
 
-Trigger và guard nên được tách riêng. Event ApprovalReceived có thể đến nhưng guard amount <= limit vẫn sai; workflow không được tự động phê duyệt chỉ vì event đã xuất hiện.
+Triggers and guards should be kept separate. An `ApprovalReceived` event may arrive while the guard `amount <= limit` is still false; the workflow must not auto-approve just because the event appeared.
 
 ### Guard expression
 
-Guard có thể tham chiếu:
-- Dữ liệu process.
-- Dữ liệu của entity nghiệp vụ.
-- Kết quả task trước.
-- Identity và role của actor.
-- Thời gian và deadline.
-- Context môi trường được phép.
-- Kết quả của các bước xác minh.
+A guard can reference:
+- Process data.
+- Business entity data.
+- Results of previous tasks.
+- Actor identity and roles.
+- Time and deadlines.
+- Permitted environment context.
+- Results of verification steps.
 
-Ví dụ:
+Example:
 
 ~~~text
 WHEN invoice.status == "VALID"
@@ -163,37 +163,37 @@ WHEN invoice.status == "VALID"
  AND actor.hasRole("FINANCE_APPROVER")
 ~~~
 
-### Priority và thứ tự lựa chọn
+### Priority and selection order
 
-Nếu nhiều transition cùng source state và cùng trigger, có thể có nhiều guard đúng. DSL cần xác định cách lựa chọn:
-- Các guard phải loại trừ lẫn nhau.
-- Dùng priority rõ ràng.
-- Dùng thứ tự khai báo.
-- Báo lỗi nếu có nhiều transition cùng hợp lệ.
-- Cho phép nondeterministic choice nếu semantics hỗ trợ.
+If multiple transitions share the same source state and trigger, multiple guards may evaluate to true. The DSL needs to specify how selection works:
+- Guards must be mutually exclusive.
+- Use explicit priorities.
+- Use declaration order.
+- Report an error if multiple transitions are eligible.
+- Allow nondeterministic choice if semantics support it.
 
-Với workflow nghiệp vụ, lựa chọn mơ hồ thường nên bị phát hiện khi validate model hoặc khi chạy, thay vì âm thầm chọn transition đầu tiên.
+For business workflows, ambiguous choices should generally be detected during model validation or execution rather than silently picking the first transition.
 
 ### Transition actions
 
-Action có thể chạy trước, trong hoặc sau khi cập nhật state. DSL cần mô tả thứ tự này và quy tắc rollback nếu action thất bại.
+Actions can run before, during, or after updating the state. The DSL needs to describe this order and rollback rules if an action fails.
 
-Một mô hình có thể phân biệt:
-- prepare: kiểm tra hoặc chuẩn bị tài nguyên.
-- transition action: thực hiện công việc gắn với quyết định.
-- commit: ghi state mới.
-- after-commit action: phát notification hoặc công việc bất đồng bộ.
+A model may distinguish:
+- prepare: validate or prepare resources.
+- transition action: execute work tied to the decision.
+- commit: persist the new state.
+- after-commit action: emit notifications or asynchronous work.
 
-Cách tổ chức phụ thuộc transaction model của engine.
+How this is structured depends on the engine's transaction model.
 
-## Guard và trigger: khác nhau ở thời điểm nào?
+## Guard and trigger: how do they differ in timing?
 
-Trigger và guard thường bị nhập làm một vì cả hai đều có thể xuất hiện trong một câu lệnh when. Tuy nhiên, chúng trả lời hai câu hỏi khác nhau.
+Triggers and guards are often conflated because both can appear in a `when` clause. However, they answer two different questions.
 
-- Trigger: điều gì khiến engine xem xét transition?
-- Guard: khi được xem xét, transition có đủ điều kiện không?
+- Trigger: what causes the engine to evaluate the transition?
+- Guard: once evaluated, is the transition eligible?
 
-Ví dụ:
+Example:
 
 ~~~text
 TRANSITION approve
@@ -204,35 +204,35 @@ TRANSITION approve
    AND actor.canApprove(document)
 ~~~
 
-ApprovalRequested là trigger. document.isComplete và actor.canApprove là guard.
+`ApprovalRequested` is the trigger. `document.isComplete` and `actor.canApprove` form the guard.
 
 ### Event-triggered transition
 
-Engine nhận event rồi tìm transition tương ứng. Event có thể được giữ lại nếu process chưa ở state có thể xử lý nó, hoặc bị từ chối theo policy.
+The engine receives an event and searches for matching transitions. The event may be retained if the process is not yet in a state that can handle it, or rejected per policy.
 
-Cần quy định:
-- Event không phù hợp state hiện tại có bị bỏ qua hay lưu pending?
-- Event có được xử lý lại sau khi state thay đổi không?
-- Duplicate event có được deduplicate không?
-- Event đến sai thứ tự được xử lý ra sao?
-- Event hết hạn có bị loại bỏ không?
+Rules must specify:
+- Is an event incompatible with the current state ignored or stored as pending?
+- Is the event re-evaluated after state changes?
+- Are duplicate events deduplicated?
+- How are out-of-order events handled?
+- Are expired events discarded?
 
 ### Condition-triggered transition
 
-Một số workflow hỗ trợ transition khi một biểu thức trở thành true, không cần event tường minh.
+Some workflows support transitioning when an expression becomes true without an explicit event.
 
-Ví dụ:
+Example:
 
 ~~~text
 WHEN inventory.availableQuantity >= order.quantity
   TRANSITION WaitingForStock -> ReadyToFulfill
 ~~~
 
-Engine phải xác định khi nào đánh giá lại biểu thức: sau mỗi update liên quan, theo polling, theo subscription hoặc tại một checkpoint. Nếu không có cơ chế kích hoạt lại, guard có thể trở thành true nhưng transition không bao giờ được xét.
+The engine must define when to re-evaluate the expression: after every relevant update, via polling, via subscription, or at a checkpoint. Without a re-evaluation mechanism, the guard could become true while the transition is never considered.
 
 ### Timer-triggered transition
 
-Timer có thể kích hoạt timeout hoặc nhắc việc:
+Timers can trigger timeouts or reminders:
 
 ~~~text
 TRANSITION escalateApproval
@@ -242,11 +242,11 @@ TRANSITION escalateApproval
   WHEN approval.status == "PENDING"
 ~~~
 
-Guard vẫn cần kiểm tra trạng thái hiện tại vì approval có thể đã hoàn tất trước khi timer được xử lý. Timer event đến muộn không được tự động làm workflow chuyển sai.
+The guard still needs to check the current state because the approval might have completed before the timer was processed. A late timer event must not automatically transition the workflow incorrectly.
 
 ### Completion-triggered transition
 
-Khi task hoặc subprocess hoàn tất, engine có thể phát event completion. Guard có thể kiểm tra kết quả:
+When a task or subprocess completes, the engine can emit a completion event. A guard can inspect the result:
 
 ~~~text
 ON VerificationCompleted(result)
@@ -254,25 +254,25 @@ WHEN result.score >= requiredScore
   TO Verified
 ~~~
 
-Nếu task thất bại, một transition khác có thể đưa process sang RetryPending hoặc ManualReview.
+If the task fails, another transition can route the process to RetryPending or ManualReview.
 
-## Biểu thức điều kiện trong workflow DSL
+## Conditional expressions in a workflow DSL
 
-Guard thường là biểu thức Boolean nhưng có thể dựa trên một type system và context phong phú.
+Guards are typically Boolean expressions, though they can rely on a rich type system and context.
 
-### So sánh
+### Comparisons
 
-Các toán tử phổ biến:
+Common operators:
 
-- == và !=.
-- <, <=, >, >=.
-- IN và NOT IN.
-- MATCHES hoặc pattern matching.
-- IS NULL và IS NOT NULL.
-- BEFORE và AFTER cho thời gian.
-- CONTAINS cho collection hoặc chuỗi.
+- `==` and `!=`.
+- `<`, `<=`, `>`, `>=`.
+- `IN` and `NOT IN`.
+- `MATCHES` or pattern matching.
+- `IS NULL` and `IS NOT NULL`.
+- `BEFORE` and `AFTER` for time.
+- `CONTAINS` for collections or strings.
 
-Ví dụ:
+Example:
 
 ~~~text
 WHEN order.total >= 1000000
@@ -280,11 +280,11 @@ WHEN order.total >= 1000000
  AND order.items.size() > 0
 ~~~
 
-DSL cần quy định so sánh giữa các kiểu khác nhau, cách xử lý null và phép so sánh chuỗi theo locale/collation.
+The DSL needs to specify cross-type comparisons, null handling, and locale/collation rules for string comparisons.
 
-### Logic Boolean
+### Boolean logic
 
-Guard có thể kết hợp điều kiện bằng AND, OR và NOT:
+Guards can combine conditions using `AND`, `OR`, and `NOT`:
 
 ~~~text
 WHEN customer.isActive
@@ -292,35 +292,35 @@ WHEN customer.isActive
  AND NOT order.isFlagged
 ~~~
 
-Cần xác định precedence của toán tử và hỗ trợ ngoặc để tránh cách hiểu mơ hồ.
+Operator precedence and parenthesization must be defined to avoid ambiguous interpretations.
 
 ### Collection predicates
 
-Một guard có thể kiểm tra phần tử trong collection:
+A guard can inspect elements in a collection:
 
 ~~~text
 WHEN order.items.any(item => item.quantity > 0)
  AND order.items.all(item => item.isValid)
 ~~~
 
-Các phép any, all, none, count và contains cần semantics rõ khi collection rỗng hoặc có phần tử null.
+Operations like `any`, `all`, `none`, `count`, and `contains` need clear semantics when a collection is empty or contains null elements.
 
-Ví dụ, all trên collection rỗng thường có thể trả true theo logic phổ quát, nhưng DSL nên quy định thay vì để người dùng suy đoán.
+For example, `all` on an empty collection normally returns true under universal logic, but the DSL should specify this rather than leaving users to guess.
 
-### Kiểm tra trạng thái và kết quả task
+### Checking task states and results
 
-Guard có thể kiểm tra trạng thái của subprocess hoặc task:
+Guards can inspect the state of a subprocess or task:
 
 ~~~text
 WHEN tasks["identity-check"].status == "COMPLETED"
  AND tasks["identity-check"].result.verified == true
 ~~~
 
-Cần phân biệt task chưa được tạo, đang chạy, hoàn tất, thất bại và bị hủy. Truy cập result của task chưa hoàn tất có thể là lỗi hoặc trả về Optional value tùy DSL.
+Tasks that are not yet created, running, completed, failed, and canceled must be distinguished. Accessing the result of an incomplete task may be an error or return an Optional value depending on the DSL.
 
-### Điều kiện dựa trên actor
+### Actor-based conditions
 
-Workflow có thể phụ thuộc vào người thực hiện:
+Workflows can depend on who is acting:
 
 ~~~text
 WHEN actor.isAuthenticated
@@ -328,69 +328,69 @@ WHEN actor.isAuthenticated
  AND actor.id != invoice.createdBy
 ~~~
 
-Quyền phải được xác thực tại thời điểm thực hiện transition. Không nên chỉ tin một giá trị role do client gửi trong payload.
+Permissions must be authenticated at transition execution time. You should not trust a role value supplied by the client in the payload.
 
-### Điều kiện thời gian
+### Time conditions
 
-Có thể kiểm tra deadline, thời gian làm việc hoặc khoảng thời gian:
+Deadlines, business hours, or intervals can be checked:
 
 ~~~text
 WHEN clock.now() < approval.deadline
  AND calendar.isBusinessDay(clock.today())
 ~~~
 
-Time-dependent guard cần có clock và timezone được xác định rõ để có thể kiểm thử và tái lập. Nếu engine đánh giá lại guard nhiều lần, clock có thể thay đổi giữa các lần đánh giá.
+Time-dependent guards need a well-defined clock and timezone so they are testable and reproducible. If the engine re-evaluates a guard multiple times, the clock might advance between evaluations.
 
-## Ngữ nghĩa Boolean, null và giá trị chưa xác định
+## Boolean semantics, null, and unknown values
 
-Không phải mọi guard đều luôn trả về true hoặc false. Một field có thể chưa được cung cấp, một service chưa trả kết quả hoặc dữ liệu có thể null.
+Not every guard always returns true or false. A field might not be provided yet, a service might not have returned a result, or data might be null.
 
-DSL cần chọn một mô hình rõ ràng.
+The DSL needs to choose a clear model.
 
-### Boolean hai giá trị
+### Two-valued Boolean
 
-Trong mô hình đơn giản, mỗi guard trả true hoặc false. Giá trị thiếu có thể bị chuyển thành false hoặc gây lỗi evaluation.
+In a simple model, every guard returns true or false. Missing values may be coerced to false or trigger an evaluation error.
 
-Ưu điểm là transition selection dễ hiểu. Tuy nhiên, nếu ép mọi giá trị chưa biết thành false, hệ thống có thể che giấu dữ liệu chưa sẵn sàng.
+The advantage is that transition selection is easy to understand. However, forcing all unknown values to false can mask unready data.
 
 ### Three-valued logic
 
-Một số DSL dùng TRUE, FALSE và UNKNOWN. UNKNOWN có thể xuất hiện khi so sánh với null hoặc dữ liệu chưa có.
+Some DSLs use TRUE, FALSE, and UNKNOWN. UNKNOWN can arise when comparing against null or unavailable data.
 
-Một chính sách an toàn thường là chỉ cho phép transition khi guard trả TRUE. FALSE và UNKNOWN đều không cho phép transition, nhưng diagnostics hoặc logs nên phân biệt hai trường hợp.
+A safe policy is to permit the transition only when the guard returns TRUE. Both FALSE and UNKNOWN disallow the transition, though diagnostics or logs should distinguish the two cases.
 
 ### Evaluation error
 
-Lỗi truy cập dữ liệu, chia cho zero hoặc gọi function thất bại có thể được xem là evaluation error. Cần xác định:
-- Transition bị coi là không đủ điều kiện?
-- Process chuyển sang error state?
-- Engine retry evaluation?
-- Lỗi được phát ra cho caller?
-- Có transition xử lý lỗi riêng không?
+Data access errors, division by zero, or failed function calls can be treated as evaluation errors. It must be defined whether:
+- The transition is considered ineligible?
+- The process moves to an error state?
+- The engine retries evaluation?
+- The error is surfaced to the caller?
+- A dedicated error-handling transition exists?
 
-Không nên âm thầm biến mọi evaluation error thành false nếu điều đó khiến workflow mắc kẹt mà không có diagnostics.
+You should not silently turn every evaluation error into false if doing so causes the workflow to stall without diagnostics.
 
-### Optional và missing values
+### Optional and missing values
 
-Có thể dùng phép truy cập an toàn hoặc default:
+Safe navigation or defaults can be used:
 
 ~~~text
 WHEN applicant.address?.country == "VN"
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 WHEN applicant.riskScore ?? 0 < 30
 ~~~
 
-Cú pháp minh họa; DSL phải định nghĩa rõ null coalescing và optional navigation. Default trong guard cần được dùng có chủ đích vì nó có thể làm dữ liệu thiếu trở thành một giá trị hợp lệ giả tạo.
+Illustrative syntax; the DSL must clearly define null coalescing and optional navigation. Defaults in guards should be used deliberately because they can turn missing data into a false positive valid value.
 
-## Điều kiện chuyển trạng thái và invariant
+## Transition conditions and invariants
 
-Guard kiểm tra một transition cụ thể. Invariant bảo vệ tính hợp lệ của state hoặc toàn bộ process.
+Guards validate a specific transition. Invariants protect the validity of a state or the entire process.
 
-Ví dụ workflow thanh toán:
+Payment workflow example:
 
 ~~~text
 STATE Paid {
@@ -399,51 +399,51 @@ STATE Paid {
 }
 ~~~
 
-Transition từ Authorized sang Paid có thể có guard:
+The transition from Authorized to Paid might have the guard:
 
 ~~~text
 WHEN payment.captureResult == "SUCCESS"
  AND payment.capturedAmount == order.total
 ~~~
 
-Guard kiểm tra liệu transition có được thực hiện tại thời điểm đó. Invariant kiểm tra trạng thái Paid sau khi transition xảy ra.
+The guard checks whether the transition can execute at that point. The invariant checks the Paid state after the transition occurs.
 
-### Entry invariant và exit condition
+### Entry invariants and exit conditions
 
-Một state có thể có:
-- Entry condition: điều kiện phải đúng khi vào state.
-- State invariant: phải luôn đúng khi đang ở state.
-- Exit condition: điều kiện cần đúng khi rời state.
+A state can have:
+- Entry condition: condition that must hold upon entering the state.
+- State invariant: must always hold while in the state.
+- Exit condition: condition that must hold when leaving the state.
 
-Ví dụ ApprovalPending yêu cầu có approver được chỉ định. State invariant có thể yêu cầu deadline chưa bị xóa. Exit condition có thể yêu cầu approval decision đã tồn tại.
+For example, ApprovalPending requires an assigned approver. A state invariant may require that the deadline has not been cleared. An exit condition may require that an approval decision exists.
 
-### Process invariant
+### Process invariants
 
-Process invariant áp dụng trên nhiều state:
+Process invariants apply across multiple states:
 
-- Tổng số tiền đã hoàn không vượt số tiền đã thu.
-- Không có hai approval cùng cấp cho cùng một hồ sơ.
-- Mỗi resource được reserve phải được release hoặc consume.
-- Một process chỉ có một kết quả terminal.
-- Tenant của event phải trùng tenant của process.
+- Total refunded amount does not exceed total captured amount.
+- No two approvals at the same level for the same record.
+- Every reserved resource must be released or consumed.
+- A process has only one terminal outcome.
+- The event's tenant must match the process's tenant.
 
-Invariant có thể được kiểm tra khi commit transition hoặc tại các checkpoint. Với invariant quan trọng về bảo mật và tài chính, cần kiểm tra ở server/runtime boundary chứ không chỉ dựa vào editor validation.
+Invariants can be checked on transition commit or at checkpoints. For critical security and financial invariants, checks must occur at the server/runtime boundary rather than relying solely on editor validation.
 
-### Transition invariant
+### Transition invariants
 
-Một số điều kiện chỉ cần đúng trong lúc chuyển:
+Some conditions only need to hold during the transition:
 
-- Actor phải có quyền.
-- Process version phải khớp.
-- Event chưa được xử lý trước đó.
-- Tài nguyên cần thiết đã được reserve.
-- Không có transition cạnh tranh đã commit.
+- Actor must be authorized.
+- Process version must match.
+- Event has not been processed previously.
+- Required resources have been reserved.
+- No competing transition has already committed.
 
-Các điều kiện này thường được kiểm tra ngay trước commit để tránh race condition.
+These conditions are typically checked right before commit to prevent race conditions.
 
-## Ví dụ workflow phê duyệt đơn hàng
+## Example order approval workflow
 
-Giả sử một đơn hàng có các state Draft, Submitted, Approved, Rejected, Paid và Fulfilled.
+Suppose an order has the states Draft, Submitted, Approved, Rejected, Paid, and Fulfilled.
 
 ~~~text
 WORKFLOW OrderApproval {
@@ -492,32 +492,32 @@ WORKFLOW OrderApproval {
 }
 ~~~
 
-Các điều kiện phản ánh nhiều loại quy tắc:
-- submit kiểm tra dữ liệu và trạng thái khách hàng.
-- approve kiểm tra role, separation of duties và hạn mức.
-- reject yêu cầu lý do từ chối.
-- pay kiểm tra trạng thái và số tiền thanh toán.
-- fulfill kiểm tra kết quả giao hàng.
+The conditions reflect multiple rule categories:
+- `submit` checks data and customer status.
+- `approve` checks role, separation of duties, and limits.
+- `reject` requires a rejection reason.
+- `pay` checks payment status and amount.
+- `fulfill` checks delivery outcome.
 
-Một quy trình thực tế còn cần kiểm tra actor identity từ context đáng tin cậy, idempotency của event thanh toán, timeout và xử lý lỗi bên ngoài.
+A production process also needs to verify actor identity from a trusted context, payment event idempotency, timeouts, and external error handling.
 
-### Bảng transition
+### Transition table
 
-| State nguồn | Event | Guard chính | State đích |
+| Source state | Event | Key guard | Target state |
 |---|---|---|---|
-| Draft | SubmitRequested | Có item, khách hàng active | Submitted |
-| Submitted | ApprovalGranted | Có quyền, trong hạn mức | Approved |
-| Submitted | ApprovalDenied | Có quyền, có lý do | Rejected |
-| Approved | PaymentCaptured | Thanh toán thành công, đúng số tiền | Paid |
-| Paid | FulfillmentCompleted | Giao hàng thành công | Fulfilled |
+| Draft | SubmitRequested | Has items, customer active | Submitted |
+| Submitted | ApprovalGranted | Authorized, within limit | Approved |
+| Submitted | ApprovalDenied | Authorized, reason present | Rejected |
+| Approved | PaymentCaptured | Payment succeeded, exact amount | Paid |
+| Paid | FulfillmentCompleted | Delivery succeeded | Fulfilled |
 
-Bảng này có thể dùng làm tài liệu cho người thiết kế, nhưng engine cần một biểu diễn thực thi có type và source mapping.
+This table can serve as documentation for designers, but the engine needs an executable typed representation with source mapping.
 
-## Nhiều transition cùng đủ điều kiện
+## Multiple eligible transitions
 
-Một state có thể có nhiều transition cùng chờ một event hoặc cùng được đánh giá khi điều kiện thay đổi.
+A state can have multiple transitions waiting for the same event or evaluated when conditions change.
 
-Ví dụ:
+Example:
 
 ~~~text
 STATE Submitted {
@@ -528,17 +528,17 @@ STATE Submitted {
 }
 ~~~
 
-Nếu các guard loại trừ nhau, chỉ một transition có thể được chọn. Nếu chúng có thể cùng đúng, cần semantics rõ.
+If the guards are mutually exclusive, only one transition can be selected. If they can simultaneously evaluate to true, clear semantics are required.
 
 ### Guard disjointness
 
-Hai guard là disjoint nếu không thể cùng đúng trong cùng context. Ví dụ amount < 100 và amount >= 100.
+Two guards are disjoint if they cannot both be true in the same context. For example, `amount < 100` and `amount >= 100`.
 
-Một static analyzer có thể chứng minh một số điều kiện đơn giản loại trừ nhau. Với biểu thức phức tạp hoặc function tùy ý, không phải lúc nào cũng chứng minh được.
+A static analyzer can prove mutual exclusivity for some simple conditions. With complex expressions or arbitrary functions, it cannot always be proven.
 
 ### Priority
 
-Có thể đặt priority:
+Priorities can be assigned:
 
 ~~~text
 TRANSITION emergencyReview
@@ -556,23 +556,23 @@ TRANSITION autoApprove
   WHEN riskScore < 80
 ~~~
 
-Engine xét transition có priority cao trước. Cần quy định priority bằng nhau, guard evaluation error và việc guard thấp hơn có được đánh giá nếu guard cao hơn UNKNOWN hay không.
+The engine evaluates higher-priority transitions first. Equal priorities, guard evaluation errors, and whether lower-priority guards are evaluated when a higher-priority guard is UNKNOWN must all be specified.
 
 ### First-match semantics
 
-Một DSL có thể chọn transition đầu tiên có guard đúng theo thứ tự khai báo. Cách này đơn giản nhưng thứ tự file trở thành một phần semantics. Refactor hoặc sắp xếp lại khai báo có thể làm thay đổi hành vi.
+A DSL can choose the first transition whose guard evaluates to true in declaration order. This is simple, but file ordering becomes part of the semantics. Refactoring or reordering declarations can alter behavior.
 
-Nếu dùng first-match, thứ tự cần được thể hiện trong tài liệu và tooling phải giúp người dùng thấy transition nào thắng.
+If first-match is used, ordering must be documented and tooling should show users which transition wins.
 
 ### Ambiguous transition
 
-Nếu nhiều transition cùng hợp lệ và không có priority hoặc ordering rule, engine có thể báo ambiguous transition. Đây thường là hành vi an toàn hơn việc chọn ngẫu nhiên.
+If multiple transitions are eligible and there is no priority or ordering rule, the engine can report an ambiguous transition. This is usually safer than picking randomly.
 
-Diagnostic nên liệt kê các transition cạnh tranh và guard đã đánh giá true, kèm source location.
+Diagnostics should list competing transitions and the guards that evaluated to true, along with source locations.
 
-## Transition theo điều kiện và decision node
+## Conditional transitions and decision nodes
 
-Một số workflow có decision node tách việc đánh giá điều kiện khỏi transition.
+Some workflows have decision nodes that separate condition evaluation from transitions.
 
 ~~~text
 Submitted
@@ -587,64 +587,64 @@ Decision: riskScore?
     +-- >= 80 -----> ManualInvestigation
 ~~~
 
-Decision node có thể có:
-- Một tập branch với guard.
-- Default branch.
-- Priority hoặc ordering.
-- Quy tắc xử lý UNKNOWN.
-- Diagnostic khi không có branch nào phù hợp.
+A decision node can have:
+- A set of branches with guards.
+- A default branch.
+- Priority or ordering.
+- Rules for handling UNKNOWN.
+- Diagnostics when no branch matches.
 
 ### Exclusive gateway
 
-Exclusive gateway chọn đúng một nhánh. Các guard nên loại trừ nhau hoặc có priority rõ. Nếu không có nhánh phù hợp, workflow có thể đi vào default path hoặc error handling.
+An exclusive gateway selects exactly one branch. Guards should be mutually exclusive or have clear priorities. If no branch matches, the workflow can take a default path or error handling.
 
 ### Inclusive gateway
 
-Inclusive gateway có thể chọn nhiều nhánh nếu nhiều guard đúng. Các nhánh được kích hoạt đồng thời hoặc theo một semantics cụ thể. Cần xác định cách đồng bộ khi các nhánh hoàn tất.
+An inclusive gateway can select multiple branches if multiple guards evaluate to true. Selected branches are activated concurrently or according to specific semantics. Synchronization when branches finish must be specified.
 
 ### Parallel gateway
 
-Parallel gateway kích hoạt tất cả nhánh độc lập. Nó không phải là phép lựa chọn theo guard, dù mỗi nhánh sau đó có thể có transition riêng.
+A parallel gateway activates all branches independently. It is not a guard-based choice, though each branch may have subsequent transitions.
 
 ### Default branch
 
-Default branch được dùng khi không guard nào đúng. Nó có thể đưa process đến ManualReview, WaitingForInput hoặc Rejected. Default branch không nên che giấu lỗi dữ liệu hoặc evaluation error trừ khi DSL quy định rõ.
+A default branch is taken when no guard evaluates to true. It can route the process to ManualReview, WaitingForInput, or Rejected. Default branches should not mask data errors or evaluation errors unless the DSL explicitly specifies so.
 
-## Thứ tự đánh giá guard và tính thuần (purity)
+## Guard evaluation order and purity
 
-Guard thường được đánh giá nhiều lần, có thể sau mỗi event hoặc khi process được phục hồi. Vì vậy, guard nên là biểu thức thuần (pure expression): cùng input và cùng context thì cho cùng kết quả, không tạo side effect.
+Guards are frequently evaluated multiple times, potentially after each event or during process recovery. Therefore, guards should be pure expressions: the same input and context produce the same result without creating side effects.
 
-Ví dụ guard phù hợp:
+Example of a proper guard:
 
 ~~~text
 WHEN order.total > approvalLimit
  AND customer.status == "ACTIVE"
 ~~~
 
-Guard không nên thực hiện:
-- Gửi email.
-- Ghi database.
-- Trừ inventory.
-- Gọi API tạo payment.
-- Tăng counter nghiệp vụ.
-- Thay đổi process data.
+A guard should not:
+- Send emails.
+- Write to databases.
+- Deduct inventory.
+- Call payment creation APIs.
+- Increment business counters.
+- Mutate process data.
 
-Những việc đó thuộc action.
+Those belong in actions.
 
-### Vì sao guard cần pure?
+### Why must guards be pure?
 
-Nếu guard gửi request đến service ngoài rồi engine đánh giá lại do retry, side effect có thể xảy ra nhiều lần. Nếu guard phụ thuộc random hoặc thời gian không được kiểm soát, cùng một process snapshot có thể chọn transition khác nhau.
+If a guard sends a request to an external service and the engine re-evaluates it on retry, side effects could happen multiple times. If a guard depends on randomness or uncontrolled time, the same process snapshot could select different transitions.
 
-Pure guard giúp:
-- Dễ kiểm thử.
-- Dễ cache evaluation nếu context không đổi.
-- Dễ khôi phục process.
-- Dễ giải thích vì sao transition được chọn.
-- Tránh side effect khi có nhiều candidate transition.
+Pure guards enable:
+- Easier testing.
+- Easier evaluation caching when context has not changed.
+- Easier process recovery.
+- Easier explanation of why a transition was chosen.
+- Avoiding side effects when evaluating multiple candidate transitions.
 
 ### Function metadata
 
-Nếu DSL cho phép gọi function trong guard, function registry có thể khai báo metadata:
+If a DSL permits calling functions inside guards, the function registry can declare metadata:
 
 ~~~text
 FUNCTION isEligible(customer)
@@ -653,17 +653,17 @@ FUNCTION isEligible(customer)
   RETURNS Boolean
 ~~~
 
-Function gọi dữ liệu bên ngoài có thể được mô hình hóa như task hoặc service activity trước đó, sau đó guard kiểm tra kết quả đã được lưu vào process context.
+Functions that fetch external data can be modeled as preceding tasks or service activities, after which the guard checks the result saved in the process context.
 
-### Time và nondeterminism
+### Time and nondeterminism
 
-Nếu cần kiểm tra deadline, nên dùng một timestamp đã được ghi nhận hoặc clock được inject vào evaluation context. Tránh gọi system clock tùy tiện ở nhiều lần đánh giá khiến kết quả thay đổi không kiểm soát.
+If checking deadlines is needed, use a recorded timestamp or a clock injected into the evaluation context. Avoid calling the system clock arbitrarily across multiple evaluations where changing time alters outcomes unpredictably.
 
-## Transition actions và thứ tự commit
+## Transition actions and commit ordering
 
-Guard xác định transition có hợp lệ hay không; action thực hiện công việc gắn với transition. Thứ tự giữa action và state update ảnh hưởng tính nhất quán.
+Guards determine whether a transition is valid; actions perform the work attached to the transition. The ordering between actions and state updates affects consistency.
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
 1. Receive event
@@ -677,47 +677,47 @@ Một mô hình đơn giản:
 9. Publish outgoing events
 ~~~
 
-Tuy nhiên, nếu action có side effect bên ngoài, transaction database không thể tự rollback toàn bộ. Cần xác định execution model phù hợp.
+However, if actions have external side effects, a database transaction cannot automatically roll everything back. An appropriate execution model is required.
 
-### Prepare trước commit
+### Prepare before commit
 
-Một số action có thể chạy trước commit để kiểm tra hoặc chuẩn bị:
-- Validate external reference.
-- Reserve resource.
-- Calculate quote.
-- Verify signature.
+Some actions can run before commit to validate or prepare:
+- Validate external references.
+- Reserve resources.
+- Calculate quotes.
+- Verify signatures.
 
-Nếu prepare thất bại, transition không commit. Nếu prepare tạo reservation, cần compensation khi commit thất bại.
+If prepare fails, the transition does not commit. If prepare creates a reservation, compensation is needed if commit fails.
 
 ### Commit state
 
-State, process data và event record thường cần được ghi nhất quán. Có thể dùng transaction hoặc optimistic concurrency control. Không nên cập nhật state trước rồi mới ghi dữ liệu bắt buộc nếu điều đó tạo state không hợp lệ.
+State, process data, and event records usually need to be persisted consistently. Transactions or optimistic concurrency control can be used. Do not update state first and only later write required data if that creates an invalid state.
 
 ### After-commit action
 
-Notification, webhook hoặc task không ảnh hưởng tính hợp lệ cốt lõi có thể chạy sau commit. Transactional outbox giúp ghi event cùng transaction với state rồi publish bất đồng bộ.
+Notifications, webhooks, or tasks that do not affect core validity can run after commit. A transactional outbox stores events in the same transaction as the state and publishes them asynchronously.
 
 ### Action failure
 
-Cần quy định khi action thất bại:
-- Giữ state cũ.
-- Retry action.
-- Chuyển sang error state.
-- Thực hiện compensation.
-- Đánh dấu transition pending.
-- Yêu cầu can thiệp thủ công.
+Behavior when an action fails must be specified:
+- Keep the old state.
+- Retry the action.
+- Move to an error state.
+- Execute compensation.
+- Mark the transition pending.
+- Require manual intervention.
 
-Không nên để workflow báo đã chuyển state nếu action bắt buộc chưa hoàn tất mà semantics yêu cầu action đó phải thành công trước commit.
+A workflow should not report that it transitioned states if a mandatory action has not completed when semantics require that action to succeed before commit.
 
-## Tính nguyên tử và race condition
+## Atomicity and race conditions
 
-Hai event có thể đến gần như đồng thời và cùng cố chuyển một process khỏi state hiện tại. Ví dụ, PaymentCaptured và CancelRequested cùng được xử lý trong lúc order đang Approved.
+Two events can arrive nearly simultaneously and both try to transition a process out of its current state. For example, `PaymentCaptured` and `CancelRequested` are processed concurrently while an order is `Approved`.
 
-Nếu cả hai worker cùng đọc state Approved, cả hai có thể đánh giá guard true và cố commit state khác nhau.
+If both workers read `Approved`, both may evaluate their guards as true and try to commit different states.
 
 ### Optimistic concurrency
 
-Process có version tăng sau mỗi commit:
+The process has a version incremented on every commit:
 
 ~~~text
 ProcessSnapshot
@@ -727,29 +727,29 @@ ProcessSnapshot
   data
 ~~~
 
-Transition commit chỉ thành công nếu version hiện tại vẫn bằng version đã đọc. Nếu version thay đổi, worker phải reload và đánh giá lại event theo state mới.
+A transition commit succeeds only if the current version still equals the version that was read. If the version changed, the worker must reload and re-evaluate the event against the new state.
 
 ### Serialization per process
 
-Một cách khác là xử lý event tuần tự theo process ID. Điều này đơn giản hóa state transition nhưng có thể giới hạn throughput nếu một process nhận nhiều event.
+Another approach is processing events sequentially per process ID. This simplifies state transitions but can limit throughput if a single process receives many events.
 
 ### Idempotency
 
-Event có thể được gửi lặp do retry mạng hoặc message broker. Mỗi event nên có ID ổn định; engine ghi nhận event đã xử lý để không commit cùng transition nhiều lần.
+Events can be delivered repeatedly due to network or broker retries. Each event should have a stable ID; the engine records processed events so it does not commit the same transition multiple times.
 
-Action bên ngoài cũng cần idempotency key nếu có thể được retry.
+External actions also need idempotency keys if they can be retried.
 
-### Exactly-once và at-least-once
+### Exactly-once and at-least-once
 
-Trong hệ thống phân tán, bảo đảm exactly-once end-to-end thường khó. Workflow engine thường dùng at-least-once delivery kết hợp idempotent processing, deduplication và transactional state update.
+In distributed systems, guaranteeing end-to-end exactly-once is usually difficult. Workflow engines commonly use at-least-once delivery combined with idempotent processing, deduplication, and transactional state updates.
 
-Không nên dựa vào việc event chỉ đến một lần. Transition condition và action phải an toàn trước duplicate theo contract.
+Do not assume an event arrives only once. Transition conditions and actions must be safe against duplicates by contract.
 
-## Timeout và deadline là điều kiện chuyển trạng thái
+## Timeouts and deadlines as transition conditions
 
-Workflow thường phải phản ứng khi một state hoặc task chờ quá lâu.
+Workflows often need to react when a state or task waits too long.
 
-Ví dụ:
+Example:
 
 ~~~text
 STATE ApprovalPending {
@@ -760,43 +760,43 @@ STATE ApprovalPending {
 }
 ~~~
 
-Timeout có thể:
-- Chuyển sang state Escalated.
-- Tạo reminder.
-- Hủy task.
-- Gửi process đến ManualReview.
-- Đánh dấu SLA breach.
-- Kích hoạt compensation.
+A timeout can:
+- Transition to Escalated.
+- Create a reminder.
+- Cancel a task.
+- Route the process to ManualReview.
+- Flag an SLA breach.
+- Trigger compensation.
 
-### Timeout không phải guard duy nhất
+### Timeout is not the only guard
 
-Timer event chỉ cho biết thời gian chờ đã hết. Guard cần kiểm tra process vẫn ở state liên quan và điều kiện chưa được giải quyết.
+A timer event only indicates that the wait duration expired. A guard must verify that the process is still in the relevant state and the condition has not been resolved.
 
-Ví dụ, timer cho approval có thể đến sau khi approval đã hoàn tất. Nếu engine không kiểm tra current state và version, timer cũ có thể chuyển một process đã Approved sang Escalated.
+For example, an approval timer might arrive after the approval already completed. If the engine does not check the current state and version, a stale timer could transition an `Approved` process to `Escalated`.
 
-### Deadline tuyệt đối và duration
+### Absolute deadlines and durations
 
-Cần phân biệt:
-- Duration: chờ 48 giờ từ lúc vào state.
-- Absolute deadline: phải hoàn tất trước một timestamp.
-- Business duration: 2 ngày làm việc, không tính ngày nghỉ.
-- Calendar event: đến một thời điểm theo timezone.
+Distinguish between:
+- Duration: wait 48 hours from entering the state.
+- Absolute deadline: must complete before a timestamp.
+- Business duration: 2 business days, excluding holidays.
+- Calendar event: until a specific time in a timezone.
 
-Business calendar và timezone cần được xác định để tránh kết quả khác nhau giữa môi trường.
+Business calendars and timezones must be specified to prevent differing outcomes across environments.
 
 ### Timer persistence
 
-Timer cần được lưu bền vững để process vẫn được đánh thức sau restart. Timer event nên gắn với process ID, state instance hoặc token ID để engine nhận diện timer nào còn hiệu lực.
+Timers need to be durably persisted so processes still wake up after restarts. Timer events should be tied to a process ID, state instance, or token ID so the engine knows which timers remain valid.
 
-Nếu process rời state trước hạn, timer cần bị hủy hoặc khi đến hạn phải tự xác minh rằng nó vẫn áp dụng.
+If a process leaves a state early, the timer must be canceled or verify upon firing that it still applies.
 
-## Retry, error transition và compensation
+## Retry, error transitions, and compensation
 
-Một transition có thể thất bại vì service tạm thời không khả dụng, dữ liệu không hợp lệ hoặc điều kiện nghiệp vụ không còn đúng.
+A transition can fail because a service is temporarily unavailable, data is invalid, or business conditions no longer hold.
 
 ### Retry policy
 
-Retry policy có thể quy định:
+A retry policy can specify:
 
 ~~~text
 RETRY
@@ -807,18 +807,18 @@ RETRY
   JITTER true
 ~~~
 
-Retry phù hợp với lỗi tạm thời như timeout hoặc throttling. Không nên retry lỗi vĩnh viễn như invalid input hoặc permission denied.
+Retries suit transient errors like timeouts or throttling. Permanent errors like invalid input or permission denied should not be retried.
 
 ### Error state
 
-Workflow có thể có state riêng:
+Workflows can have dedicated states:
 - Failed.
 - RetryPending.
 - ManualIntervention.
 - CompensationPending.
 - Compensated.
 
-Một transition lỗi có thể được mô tả:
+An error transition can be described as:
 
 ~~~text
 ON PaymentFailed(error)
@@ -826,23 +826,23 @@ ON PaymentFailed(error)
   WHEN error.isPermanent -> PaymentRejected
 ~~~
 
-Cần xác định error taxonomy và mapping từ lỗi connector sang domain error.
+An error taxonomy and mapping from connector errors to domain errors must be defined.
 
 ### Compensation
 
-Trong workflow dài, các bước trước đó có thể đã commit side effect. Nếu bước sau thất bại, transaction rollback không thể hoàn tác mọi hệ thống bên ngoài.
+In long-running workflows, earlier steps may have committed side effects. If a later step fails, transaction rollback cannot undo all external systems.
 
-Compensation là hành động nghiệp vụ bù trừ:
+Compensation is a compensating business action:
 - Release inventory reservation.
 - Cancel shipment request.
 - Refund payment.
 - Revoke temporary access.
 
-Compensation không nhất thiết khôi phục đúng trạng thái vật lý ban đầu. Ví dụ refund tạo một giao dịch mới thay vì xóa payment đã capture.
+Compensation does not necessarily restore the exact initial physical state. For example, a refund creates a new transaction rather than deleting the captured payment.
 
 ### Saga
 
-Một saga gồm các bước có hành động bù trừ tương ứng:
+A saga consists of steps with corresponding compensating actions:
 
 ~~~text
 ReserveInventory
@@ -857,11 +857,11 @@ CreateShipment
 CompleteOrder
 ~~~
 
-Nếu CreateShipment thất bại, workflow có thể refund payment rồi release inventory. Guard quyết định compensation nào phù hợp với trạng thái và kết quả từng bước.
+If CreateShipment fails, the workflow can refund payment and then release inventory. Guards decide which compensation matches the state and outcome of each step.
 
 ### Compensation condition
 
-Không phải mọi lỗi đều cần compensation. Có thể chỉ bù trừ khi side effect đã hoàn tất:
+Not every error requires compensation. Compensation may be needed only when side effects have completed:
 
 ~~~text
 WHEN payment.captureStatus == "CAPTURED"
@@ -869,13 +869,13 @@ WHEN payment.captureStatus == "CAPTURED"
  -> RefundPayment
 ~~~
 
-Cần ghi nhận trạng thái compensation để tránh chạy lặp hoặc bỏ sót.
+Compensation state must be recorded to avoid duplicate execution or omissions.
 
-## State hierarchy và điều kiện chuyển trạng thái lồng nhau
+## State hierarchy and nested transition conditions
 
-Workflow lớn có thể có state lồng nhau để tái sử dụng quy tắc chung.
+Large workflows can have nested states to reuse common rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 STATE OrderProcessing {
@@ -893,28 +893,28 @@ STATE OrderProcessing {
 }
 ~~~
 
-Một transition ở cấp cha có thể áp dụng cho nhiều state con, ví dụ CancelRequested. Cần quy định:
-- Transition ở cấp con hay cấp cha được ưu tiên.
-- Guard của state cha có được đánh giá trước không.
-- Entry/exit action của ancestor chạy thế nào.
-- History state có được khôi phục không.
-- Transition từ state con sang ngoài hierarchy có exit action nào.
+A parent-level transition can apply to multiple child states, such as `CancelRequested`. Rules must specify:
+- Whether child or parent transitions take priority.
+- Whether parent state guards are evaluated first.
+- How ancestor entry/exit actions execute.
+- Whether history states are restored.
+- Which exit actions run when transitioning from a child state outside the hierarchy.
 
-### Internal và external transition
+### Internal and external transitions
 
-External transition rời state rồi vào state đích, có thể chạy exit/entry action. Internal transition xử lý event bên trong state mà không rời state cha.
+External transitions exit a state and enter a target state, potentially running exit/entry actions. Internal transitions handle events inside a state without leaving the parent state.
 
-Cùng source và target có thể tạo semantics khác nhau nếu state hierarchy tồn tại. DSL cần biểu diễn rõ loại transition hoặc định nghĩa một quy tắc mặc định.
+The same source and target can yield different semantics when a state hierarchy exists. A DSL needs to represent transition types explicitly or define a default rule.
 
 ### History state
 
-History state cho phép quay lại state con trước đó khi một composite state được mở lại. Guard có thể quyết định có khôi phục history hay bắt đầu lại từ initial child.
+A history state allows returning to the previous child state when a composite state is reopened. Guards can decide whether to restore history or restart from the initial child.
 
-History cần được lưu bền vững nếu workflow phải phục hồi sau restart.
+History must be persisted durably if the workflow has to recover after restarts.
 
-## Parallel state và điều kiện đồng bộ
+## Parallel states and synchronization conditions
 
-Một workflow có thể chạy nhiều nhánh đồng thời, ví dụ xác minh danh tính, kiểm tra tín dụng và kiểm tra tồn kho.
+A workflow can run multiple branches concurrently, such as identity verification, credit check, and inventory check.
 
 ~~~text
 STATE Review {
@@ -929,32 +929,32 @@ STATE Review {
 }
 ~~~
 
-Điều kiện chuyển tiếp có thể phụ thuộc:
-- Tất cả nhánh hoàn tất.
-- Một nhánh thất bại.
-- Một tập con hoàn tất.
+Transition conditions can depend on:
+- All branches completing.
+- One branch failing.
+- A subset completing.
 - Timeout.
-- Kết quả tổng hợp.
+- Aggregated results.
 
 ### Join condition
 
-Join condition xác định khi nào các nhánh song song được coi là đủ để tiếp tục. Ví dụ all-of, any-of hoặc quorum.
+A join condition defines when parallel branches are considered sufficient to proceed, such as all-of, any-of, or quorum.
 
-Nếu dùng any-of, cần xử lý các nhánh còn lại: hủy, tiếp tục nền hay bù trừ. Nếu dùng quorum, cần xác định kết quả khi không đủ nhánh trước deadline.
+If using any-of, remaining branches must be handled: cancel, continue in the background, or compensate. If using quorum, the outcome when too few branches complete before the deadline must be defined.
 
-### Race giữa nhánh
+### Races between branches
 
-Hai nhánh có thể hoàn tất gần như đồng thời và cùng kích hoạt transition. Engine cần đồng bộ việc join và bảo đảm transition chỉ commit một lần.
+Two branches can finish nearly simultaneously and both trigger transitions. The engine needs to synchronize the join and guarantee the transition commits only once.
 
 ### Partial failure
 
-Một nhánh thất bại không nhất thiết làm toàn workflow thất bại. DSL có thể cho phép fallback hoặc manual review. Guard cần xem trạng thái từng nhánh và policy tổng hợp.
+One branch failing does not necessarily fail the entire workflow. A DSL can permit fallbacks or manual review. Guards need to inspect individual branch states and the aggregation policy.
 
-## Điều kiện chuyển trạng thái dựa trên dữ liệu bên ngoài
+## Transition conditions based on external data
 
-Workflow có thể cần thông tin từ API, message broker hoặc hệ thống khác. Guard nên đọc dữ liệu đã được đưa vào process context qua một activity có kiểm soát.
+Workflows may need information from APIs, message brokers, or other systems. Guards should read data that has been brought into the process context via a controlled activity.
 
-Ví dụ:
+Example:
 
 ~~~text
 TASK verifyCredit
@@ -968,35 +968,35 @@ TRANSITION accept
   WHEN creditResult.score >= 700
 ~~~
 
-Cách này giúp tách side effect và network I/O khỏi guard.
+This separates side effects and network I/O from guards.
 
-### Snapshot của dữ liệu
+### Data snapshots
 
-Nếu guard đọc dữ liệu bên ngoài trực tiếp mỗi lần đánh giá, cùng event có thể cho kết quả khác nhau khi service thay đổi. Nên lưu kết quả hoặc version của dữ liệu đã dùng để quyết định.
+If a guard reads external data directly on every evaluation, the same event could yield different results as the external service changes. The result or version of data used for decisions should be persisted.
 
 ### Staleness
 
-Dữ liệu có thể hết hạn. Guard có thể yêu cầu:
-- Result có timestamp trong giới hạn.
-- Source version khớp.
-- Verification chưa bị revoke.
-- External status vẫn valid.
+Data can expire. Guards can require:
+- Result has a timestamp within limits.
+- Source version matches.
+- Verification has not been revoked.
+- External status is still valid.
 
-Nếu cần refresh, workflow nên chạy activity mới rồi đánh giá guard trên kết quả mới.
+If a refresh is required, the workflow should run a new activity and then evaluate the guard on the fresh result.
 
-### Timeout và service failure
+### Timeouts and service failures
 
-Không nên coi timeout của external service là kết quả nghiệp vụ false. Đó là lỗi kỹ thuật hoặc trạng thái chưa biết. Workflow có thể chuyển sang RetryPending hoặc WaitingForExternalService.
+An external service timeout should not be treated as a business `false` result. It is a technical error or unknown state. The workflow can move to `RetryPending` or `WaitingForExternalService`.
 
 ### Event correlation
 
-Event từ hệ thống ngoài cần được correlate với process ID hoặc business key đã xác thực. Không được để event của một order cập nhật process của order khác chỉ vì payload chứa một ID không được kiểm chứng.
+Events from external systems must be correlated with a verified process ID or business key. An event for one order must never update another order's process just because the payload contains an unverified ID.
 
-## Authorization trong điều kiện chuyển trạng thái
+## Authorization in transition conditions
 
-Một số transition chỉ được thực hiện bởi actor có quyền.
+Some transitions may only be executed by authorized actors.
 
-Ví dụ:
+Example:
 
 ~~~text
 TRANSITION approveInvoice
@@ -1008,41 +1008,41 @@ TRANSITION approveInvoice
    AND actor.id != invoice.createdBy
 ~~~
 
-Authorization guard có thể kiểm tra:
-- Identity đã xác thực.
-- Role hoặc permission.
-- Scope của resource.
+Authorization guards can check:
+- Authenticated identity.
+- Role or permission.
+- Resource scope.
 - Separation of duties.
 - Tenant membership.
-- Giới hạn theo số tiền hoặc loại nghiệp vụ.
-- Trạng thái delegation hoặc approval chain.
+- Amount or business-type limits.
+- Delegation or approval chain state.
 
-### Kiểm tra quyền tại thời điểm commit
+### Checking permissions at commit time
 
-Quyền có thể bị thu hồi giữa lúc guard được đánh giá và transition được commit. Với thao tác nhạy cảm, cần kiểm tra quyền gần thời điểm commit hoặc dùng một authorization decision có version/expiry rõ.
+Permissions can be revoked between guard evaluation and transition commit. For sensitive operations, permissions must be checked near commit time or use an authorization decision with explicit version/expiry.
 
-### Không tin context do client tự khai
+### Do not trust self-declared client context
 
-Actor identity, tenant và permission phải đến từ context đáng tin cậy của runtime hoặc authorization service. Client có thể gửi yêu cầu và metadata, nhưng không được tự xác định mình có role nào.
+Actor identity, tenant, and permissions must come from a trusted runtime context or authorization service. Clients can send requests and metadata, but must never self-assert their roles.
 
-### Audit decision
+### Audit decisions
 
-Đối với transition quan trọng, audit có thể ghi:
+For critical transitions, audits can record:
 - Actor.
 - Transition ID.
 - Process ID.
 - Decision outcome.
 - Policy version.
-- Thời điểm.
+- Timestamp.
 - Correlation ID.
 
-Không nhất thiết ghi toàn bộ dữ liệu nhạy cảm được dùng trong guard.
+It is not necessary to log all sensitive data used in the guard.
 
-## Lựa chọn transition trong engine
+## Transition selection in the engine
 
-Một engine cần một thuật toán xác định để xử lý event và các candidate transition.
+An engine needs a deterministic algorithm to handle events and candidate transitions.
 
-Một pipeline khái quát:
+A general pipeline:
 
 ~~~text
 Receive event
@@ -1080,11 +1080,11 @@ Persist outcome and emit events
 
 ### Candidate selection
 
-Engine trước tiên lọc transition theo source state và trigger. Không cần đánh giá mọi guard của mọi transition trong toàn workflow.
+The engine first filters transitions by source state and trigger. There is no need to evaluate every guard of every transition in the entire workflow.
 
 ### Guard evaluation context
 
-Một context có thể gồm:
+A context can include:
 
 ~~~text
 TransitionContext
@@ -1098,36 +1098,36 @@ TransitionContext
   schemaVersion
 ~~~
 
-Context cần bất biến trong một lần evaluation để các guard được so sánh trên cùng dữ liệu. Nếu dữ liệu thay đổi, engine cần tạo snapshot mới và đánh giá lại.
+The context must be immutable during a single evaluation so guards are compared against the same data. If data changes, the engine must create a new snapshot and re-evaluate.
 
 ### No matching transition
 
-Nếu không transition nào phù hợp, engine có thể:
-- Bỏ qua event theo policy.
-- Lưu event pending.
-- Báo invalid transition.
-- Chuyển sang error handler.
-- Đánh dấu event không liên quan.
-- Đợi một điều kiện hoặc event khác.
+If no transition matches, the engine can:
+- Ignore the event per policy.
+- Buffer the event as pending.
+- Report an invalid transition.
+- Route to an error handler.
+- Mark the event irrelevant.
+- Wait for another condition or event.
 
-Không nên mặc định mọi event không khớp đều là lỗi fatal. Một số event có thể hợp lệ nhưng đến trước thời điểm workflow sẵn sàng.
+Unmatched events should not default to fatal errors. Some events may be valid but arrive before the workflow is ready.
 
 ### Guard evaluation error
 
-Cần phân biệt:
-- Không có candidate.
-- Candidate có guard false.
+Distinguish between:
+- No candidates.
+- Candidate with guard false.
 - Guard unknown.
-- Guard ném lỗi.
-- Nhiều guard cùng true.
-- Transition bị từ chối bởi authorization.
-- Commit thất bại do concurrency.
+- Guard threw an error.
+- Multiple guards true.
+- Transition rejected by authorization.
+- Commit failed due to concurrency.
 
-Diagnostics và logs cần giữ các loại outcome này riêng.
+Diagnostics and logs must keep these outcome categories separate.
 
-## DSL syntax và mô hình dữ liệu cho guard
+## DSL syntax and data model for guards
 
-Một DSL có thể dùng cú pháp khai báo:
+A DSL can use declarative syntax:
 
 ~~~text
 TRANSITION release
@@ -1140,7 +1140,7 @@ TRANSITION release
   DO publishArtifact()
 ~~~
 
-Parser có thể tạo model:
+The parser can produce a model:
 
 ~~~text
 TransitionDeclaration
@@ -1154,7 +1154,7 @@ TransitionDeclaration
   sourceSpan: SourceSpan
 ~~~
 
-Guard expression nên dùng AST riêng với các node có kiểu:
+Guard expressions should use a dedicated AST with typed nodes:
 
 ~~~text
 BooleanExpression
@@ -1171,15 +1171,15 @@ BooleanExpression
 
 ### Static type checking
 
-Compiler cần xác nhận guard có kiểu Boolean hoặc kiểu condition được DSL hỗ trợ. Biểu thức số hoặc string đơn lẻ không nên tự động được coi là truthy nếu ngôn ngữ không định nghĩa coercion.
+The compiler needs to verify that guards have a Boolean type or a DSL-supported condition type. Standalone numeric or string expressions should not be implicitly treated as truthy unless the language defines coercion.
 
-Ví dụ sai:
+Invalid example:
 
 ~~~text
 WHEN order.total
 ~~~
 
-Nếu total là Decimal, guard phải so sánh với một giá trị hoặc dùng predicate rõ:
+If `total` is Decimal, the guard must compare against a value or use an explicit predicate:
 
 ~~~text
 WHEN order.total > 0
@@ -1187,57 +1187,57 @@ WHEN order.total > 0
 
 ### Name resolution
 
-Property access cần resolve theo schema của process context. Nếu order.approvalLimt bị typo, language server có thể báo unknown property trước khi workflow chạy.
+Property accesses must resolve against the process context schema. If `order.approvalLimt` has a typo, the language server can report an unknown property before the workflow runs.
 
 ### Source mapping
 
-Mỗi guard node nên giữ source span để runtime error hoặc explain decision có thể chỉ về biểu thức gốc. Điều này giúp người vận hành biết điều kiện nào đã chặn transition.
+Each guard node should preserve its source span so runtime errors or decision explanations can point back to the original expression. This helps operators identify which condition blocked the transition.
 
 ### Function allowlist
 
-Nếu guard được lưu hoặc gửi từ nguồn không tin cậy, function call phải được resolve qua registry được phép. Không nên cho expression gọi method tùy ý trên object runtime.
+If guards are stored or sent from untrusted sources, function calls must resolve through an allowlisted registry. Expressions should not be able to invoke arbitrary methods on runtime objects.
 
-## Tích hợp với state machine và workflow patterns
+## Integration with state machines and workflow patterns
 
-Điều kiện chuyển trạng thái là nền tảng của state machine. Workflow DSL có thể hỗ trợ các pattern như sequence, choice, parallel split, synchronization, event wait, retry và compensation.
+Transition conditions are the foundation of state machines. A workflow DSL can support patterns such as sequence, choice, parallel split, synchronization, event wait, retry, and compensation.
 
 ### Sequence
 
-Các bước chạy lần lượt. Guard có thể quyết định có tiếp tục bước kế tiếp hay chuyển sang nhánh khác.
+Steps execute one after another. Guards can decide whether to proceed to the next step or branch elsewhere.
 
 ### Choice
 
-Một decision node chọn nhánh dựa trên các guard. Cần xử lý nhiều guard cùng đúng và default branch.
+A decision node chooses a branch based on guards. Multiple simultaneous true guards and default branches must be handled.
 
-### Parallel split và join
+### Parallel split and join
 
-Nhiều nhánh được kích hoạt đồng thời. Join condition quyết định khi nào tiến trình có thể tiếp tục.
+Multiple branches are activated concurrently. Join conditions determine when the process can continue.
 
 ### Event wait
 
-Process chờ event bên ngoài. Trigger và correlation policy quyết định event nào được nhận.
+The process waits for an external event. Triggers and correlation policies determine which events are accepted.
 
 ### Retry loop
 
-Một task có thể quay lại trạng thái retry khi lỗi tạm thời và số lần thử chưa vượt giới hạn. Guard kiểm tra retry count, error class và deadline.
+A task can loop back to a retry state on transient errors when attempts are within limits. Guards check retry count, error class, and deadline.
 
 ### Compensation
 
-Khi một bước sau thất bại, workflow có thể chạy các action bù trừ dựa trên những bước đã commit.
+When a later step fails, the workflow can run compensating actions based on steps that have already committed.
 
 ### Human task
 
-Transition có thể phụ thuộc vào quyết định của người dùng, deadline, quyền và separation of duties. Event từ giao diện cần được xác thực và idempotent.
+Transitions can depend on user decisions, deadlines, permissions, and separation of duties. Events from UIs must be authenticated and idempotent.
 
-## Persistence và phục hồi workflow
+## Persistence and workflow recovery
 
-Workflow dài có thể tồn tại qua nhiều giờ, ngày hoặc tháng. State, process data, timer và event cần được lưu bền vững.
+Long-running workflows can span hours, days, or months. States, process data, timers, and events must be durably persisted.
 
-### Lưu state và version
+### Persisting state and version
 
-Một process record có thể chứa:
+A process record can contain:
 - Process ID.
-- Current state hoặc active tokens.
+- Current state or active tokens.
 - Process data.
 - Version.
 - Last processed event ID.
@@ -1247,58 +1247,58 @@ Một process record có thể chứa:
 
 ### Event history
 
-Event history giúp tái dựng vì sao workflow đến state hiện tại. Có thể lưu:
+Event history helps reconstruct why a workflow reached its current state. It can store:
 - Event received.
 - Candidate transitions.
-- Guard outcomes theo policy.
-- Transition selected.
-- State committed.
+- Guard outcomes per policy.
+- Selected transition.
+- Committed state.
 - Action outcomes.
-- Retry hoặc compensation.
+- Retries or compensations.
 
-Không nhất thiết lưu mọi giá trị guard nếu chúng nhạy cảm. Có thể lưu decision code, policy version và reference đến dữ liệu audit được bảo vệ.
+It is not necessary to store all guard values if they are sensitive. Decision codes, policy versions, and references to protected audit data can be stored instead.
 
 ### Recovery
 
-Sau restart, engine tải process snapshot, khôi phục timer và task, rồi tiếp tục xử lý event. Guard cần được đánh giá trên context đã được persist hoặc dữ liệu được version hóa để không thay đổi kết quả ngoài dự kiến.
+After restart, the engine loads process snapshots, restores timers and tasks, and resumes processing events. Guards need to be evaluated on persisted contexts or versioned data so outcomes do not change unexpectedly.
 
 ### Replay
 
-Replay event có thể hữu ích cho debug và migration. Nhưng replay side effect thực tế là nguy hiểm. Cần chế độ simulation hoặc dry-run, và action bên ngoài phải bị chặn hoặc thay bằng mock.
+Replaying events can be useful for debugging and migration. However, replaying real side effects is dangerous. A simulation or dry-run mode is needed, where external actions are blocked or mocked.
 
 ### Durable timer
 
-Timer phải được lưu cùng state/version hoặc có token riêng. Khi process chuyển state, timer cũ phải bị hủy hoặc trở thành stale. Khi timer event được xử lý, engine xác minh lại state trước khi commit.
+Timers must be persisted alongside state/version or carry a dedicated token. When a process changes states, old timers must be canceled or become stale. When a timer event is processed, the engine re-verifies the state before committing.
 
-## Versioning và thay đổi workflow definition
+## Versioning and workflow definition changes
 
-Workflow definition có thể thay đổi trong khi nhiều process đang chạy. Một process được tạo theo version cũ có thể cần tiếp tục theo semantics cũ.
+A workflow definition can change while many processes are running. A process created under an old version may need to continue under old semantics.
 
-Cần xác định:
-- Process instance có pin definition version không?
-- Có tự động migrate sang version mới không?
-- State cũ bị xóa hoặc đổi tên thì xử lý thế nào?
-- Guard expression thay đổi có ảnh hưởng process đang chờ không?
-- Timer và task đang chạy được ánh xạ ra sao?
-- Event schema có tương thích không?
+Questions to settle:
+- Do process instances pin their definition version?
+- Are instances automatically migrated to new versions?
+- How are removed or renamed states handled?
+- Do changed guard expressions affect waiting processes?
+- How are in-flight timers and tasks mapped?
+- Are event schemas compatible?
 
 ### Definition version pinning
 
-Một cách an toàn là gắn mỗi process instance với workflow definition version tại thời điểm khởi tạo. Process tiếp tục theo version đó cho đến khi hoàn tất hoặc được migrate có chủ đích.
+A safe approach is pinning each process instance to the workflow definition version at creation time. The process continues under that version until completion or deliberate migration.
 
 ### Migration
 
-Migration có thể đổi state mapping, process data hoặc pending activity. Nó cần kiểm tra invariant của workflow đích và lưu audit. Không nên chỉ đổi tên state trong database mà không xử lý timer, task và event đang chờ.
+Migration can change state mappings, process data, or pending activities. It needs to check invariants of the target workflow and log an audit record. You should not simply rename a state in the database without handling pending timers, tasks, and events.
 
 ### Guard semantics version
 
-Nếu function, type system hoặc null semantics thay đổi, cùng guard expression có thể trả kết quả khác. Workflow version cần bao gồm semantics hoặc dependency version có ảnh hưởng đến decision.
+If functions, the type system, or null semantics change, the same guard expression can return different results. Workflow versions need to encompass semantics or dependency versions that affect decisions.
 
-## Diagnostics và giải thích quyết định chuyển trạng thái
+## Diagnostics and explaining transition decisions
 
-Khi transition không xảy ra, người vận hành cần biết nguyên nhân.
+When a transition does not occur, operators need to know why.
 
-Một decision record có thể gồm:
+A decision record can include:
 
 ~~~text
 TransitionDecision
@@ -1315,7 +1315,7 @@ TransitionDecision
   timestamp
 ~~~
 
-Ví dụ explain output:
+Example explain output:
 
 ~~~text
 Event: ApprovalGranted
@@ -1333,20 +1333,20 @@ Selected: approveSenior
 Target state: Approved
 ~~~
 
-### Diagnostic khi guard false
+### Diagnostics when a guard is false
 
-Guard false không nhất thiết là lỗi. Tuy nhiên, nếu event không thể được xử lý vì một điều kiện thiếu, engine có thể cung cấp reason code như:
+A guard evaluating to false is not necessarily an error. However, if an event cannot be processed due to an unmet condition, the engine can provide reason codes such as:
 - MISSING_REQUIRED_DATA.
 - ACTOR_NOT_AUTHORIZED.
 - LIMIT_EXCEEDED.
 - DEADLINE_EXPIRED.
 - EXTERNAL_RESULT_PENDING.
 
-Không nên luôn trả toàn bộ dữ liệu nội bộ ra client. Explain cần tôn trọng quyền truy cập và masking.
+Do not always expose all internal data back to clients. Explanations must respect access permissions and masking.
 
 ### Guard trace
 
-Với workflow phức tạp, có thể ghi cây evaluation:
+For complex workflows, an evaluation tree can be logged:
 
 ~~~text
 AND
@@ -1357,49 +1357,49 @@ AND
   RESULT = true
 ~~~
 
-Guard trace hữu ích khi debug, nhưng có thể chứa dữ liệu nhạy cảm. Cần policy lưu giữ, redaction và quyền xem.
+Guard traces help during debugging, but may contain sensitive data. Retention policies, redaction, and view permissions are required.
 
 ### Observability
 
-Metrics có thể theo dõi:
-- Số transition được xét.
-- Số transition thành công.
-- Guard false/unknown/error count.
+Metrics to track:
+- Transitions evaluated.
+- Transitions succeeded.
+- Guard false/unknown/error counts.
 - Ambiguous decision count.
-- Event không khớp state.
-- Timeout và retry count.
+- Events not matching state.
+- Timeout and retry counts.
 - Transition latency.
-- Compensation failure.
+- Compensation failures.
 - Process stuck duration.
 
-Metric labels nên là transition category hoặc workflow version đã kiểm soát, không phải process ID hay raw business key.
+Metric labels should be controlled transition categories or workflow versions, not process IDs or raw business keys.
 
-## Tích hợp với IDE và Language Server
+## IDE and Language Server integration
 
-Một workflow DSL có thể cung cấp hỗ trợ tĩnh để người thiết kế phát hiện lỗi trước khi chạy.
+A workflow DSL can provide static support so designers catch errors before runtime.
 
-Các tính năng hữu ích:
-- Completion cho state name, event và process property.
-- Hover giải thích kiểu và semantics của guard.
-- Diagnostics cho target state không tồn tại.
-- Kiểm tra guard không trả Boolean.
-- Cảnh báo transition không thể đạt tới.
-- Phát hiện state không có đường thoát.
-- Phát hiện guard luôn false hoặc transition bị che bởi priority cao hơn.
-- Kiểm tra nhiều transition có thể cùng đúng.
-- Go to definition từ state reference.
-- Find references cho event và state.
-- Preview state graph và decision branches.
+Useful features:
+- Completion for state names, events, and process properties.
+- Hover explanations for guard types and semantics.
+- Diagnostics for non-existent target states.
+- Checking that guards return Boolean.
+- Warnings for unreachable transitions.
+- Detecting states with no exit path.
+- Detecting always-false guards or transitions shadowed by higher priorities.
+- Checking if multiple transitions can simultaneously be true.
+- Go to definition from state references.
+- Find references for events and states.
+- Previewing state graphs and decision branches.
 
 ### Static reachability
 
-Compiler có thể xây graph từ state và transition để phát hiện state không thể đạt tới từ initial state. Tuy nhiên, graph reachability không chứng minh guard có thể đúng. Một edge có thể tồn tại nhưng guard luôn false.
+The compiler can build a graph from states and transitions to detect states unreachable from the initial state. However, graph reachability does not prove a guard can be satisfied. An edge may exist while its guard is always false.
 
 ### Guard satisfiability
 
-Với biểu thức đơn giản, analyzer có thể phát hiện mâu thuẫn như amount > 100 AND amount < 50. Với function tùy ý hoặc dữ liệu ngoài, không thể luôn chứng minh.
+For simple expressions, an analyzer can detect contradictions like `amount > 100 AND amount < 50`. With arbitrary functions or external data, it cannot always be proven.
 
-Diagnostics nên phân biệt:
+Diagnostics should distinguish:
 - Definitely unreachable.
 - Possibly unreachable.
 - Unknown because of dynamic data.
@@ -1407,174 +1407,174 @@ Diagnostics nên phân biệt:
 
 ### Visual state graph
 
-Editor có thể hiển thị state graph với:
+The editor can render a state graph with:
 - State nodes.
 - Transition edges.
 - Guard labels.
 - Event triggers.
-- Priority.
+- Priorities.
 - Terminal states.
 - Timeout and error paths.
 
-Chọn một edge có thể mở guard expression trong source. Chọn state có thể hiển thị entry/exit action và invariant.
+Selecting an edge can open the guard expression in source. Selecting a state can display entry/exit actions and invariants.
 
-## Kiểm thử điều kiện chuyển trạng thái
+## Testing transition conditions
 
-Guard và transition cần được kiểm thử độc lập, tích hợp và theo các tình huống cạnh tranh.
+Guards and transitions must be tested independently, in integration, and under concurrent scenarios.
 
-### Unit test cho guard
+### Unit tests for guards
 
-Mỗi guard nên có các trường hợp:
-- Điều kiện đúng.
-- Điều kiện sai.
-- Null hoặc missing data.
-- Boundary value.
-- Kiểu dữ liệu không hợp lệ.
-- Evaluation error.
-- Timezone và deadline boundary.
-- Actor có và không có permission.
+Each guard should have test cases for:
+- Condition true.
+- Condition false.
+- Null or missing data.
+- Boundary values.
+- Invalid data types.
+- Evaluation errors.
+- Timezone and deadline boundaries.
+- Actor with and without permission.
 
-Ví dụ với limit:
+Example with a limit:
 
 ~~~text
 WHEN order.total <= approvalLimit
 ~~~
 
-Cần test total nhỏ hơn, bằng và lớn hơn limit, cùng trường hợp một trong hai giá trị bị thiếu.
+Test `total` less than, equal to, and greater than `limit`, as well as cases where either value is missing.
 
-### Transition test
+### Transition tests
 
-Kiểm tra:
-- State nguồn đúng thì transition được xét.
-- State nguồn sai thì transition không chạy.
-- Event đúng trigger.
-- Guard false giữ nguyên state.
-- Guard true chuyển đúng target.
-- Action chạy đúng thứ tự.
-- Invariant target được kiểm tra.
-- Event duplicate không tạo side effect lặp.
-- No-match xử lý theo policy.
+Verify:
+- Correct source state allows the transition to be evaluated.
+- Wrong source state prevents the transition from running.
+- Correct event triggers it.
+- Guard false preserves the current state.
+- Guard true moves to the right target.
+- Actions run in the right order.
+- Target invariants are verified.
+- Duplicate events do not repeat side effects.
+- No-match is handled according to policy.
 
 ### Decision table testing
 
-Với nhiều điều kiện, decision table giúp bao phủ tổ hợp quan trọng:
+With multiple conditions, a decision table covers important combinations:
 
-| Customer active | Amount within limit | Approver role | Kết quả |
+| Customer active | Amount within limit | Approver role | Outcome |
 |---|---|---|---|
 | Yes | Yes | Yes | Approve |
 | Yes | No | Yes | Senior review |
 | Yes | Yes | No | Reject or wait |
 | No | Any | Any | Block submission |
 
-Không cần kiểm thử mọi tổ hợp nếu số điều kiện rất lớn, nhưng cần bao phủ các nhánh và boundary có ý nghĩa.
+It is not necessary to test every combination if the number of conditions is huge, but meaningful branches and boundaries must be covered.
 
 ### Property-based testing
 
-Có thể sinh process data và event ngẫu nhiên để kiểm tra invariant:
-- Không thể vào Paid nếu payment chưa captured.
-- Không thể vào Approved nếu actor không có quyền.
-- Process không có hai terminal state đồng thời.
-- Một event ID chỉ được commit tối đa một lần.
-- Mọi transition giữ state invariant.
-- Retry count không vượt giới hạn.
+Random process data and events can be generated to verify invariants:
+- Cannot enter Paid if payment is not captured.
+- Cannot enter Approved if the actor lacks permission.
+- A process never has two terminal states simultaneously.
+- An event ID is committed at most once.
+- Every transition preserves state invariants.
+- Retry count does not exceed the limit.
 
-### Concurrency test
+### Concurrency tests
 
-Gửi đồng thời:
-- Hai approval event.
-- PaymentCaptured và CancelRequested.
-- Hai timer event giống nhau.
-- Event cũ và event mới theo thứ tự đảo.
-- Hai worker xử lý cùng process version.
+Concurrently dispatch:
+- Two approval events.
+- `PaymentCaptured` and `CancelRequested`.
+- Two identical timer events.
+- Old and new events in reversed order.
+- Two workers processing the same process version.
 
-Kiểm tra optimistic locking, deduplication, idempotency và state consistency.
+Verify optimistic locking, deduplication, idempotency, and state consistency.
 
-### Recovery và replay test
+### Recovery and replay tests
 
-Restart engine khi process đang chờ timer, task bên ngoài hoặc compensation. Xác nhận process khôi phục đúng state, không mất event và không lặp side effect ngoài policy.
+Restart the engine while a process is waiting for a timer, external task, or compensation. Confirm the process recovers the right state, loses no events, and does not repeat side effects outside policy.
 
-Replay nên chạy trong môi trường mô phỏng và không thực hiện external action thật.
+Replays should run in a simulated environment and must not execute real external actions.
 
 ### Model-based testing
 
-Có thể tạo một state machine tham chiếu đơn giản rồi so sánh execution trace của workflow engine. Cách này giúp phát hiện khác biệt giữa semantics đặc tả và runtime implementation.
+A simple reference state machine can be built and compared against execution traces of the workflow engine. This helps uncover discrepancies between specified semantics and runtime implementation.
 
-## Những lỗi thiết kế thường gặp
+## Common design mistakes
 
-### Nhập trigger và guard làm một
+### Conflating triggers and guards
 
-Event đến không có nghĩa điều kiện nghiệp vụ đã đúng. Tách trigger khỏi guard để decision có thể được kiểm soát và giải thích.
+An event arriving does not mean business conditions are met. Separate triggers from guards so decisions can be controlled and explained.
 
-### Đưa side effect vào guard
+### Putting side effects in guards
 
-Guard có thể được đánh giá nhiều lần. Gửi email hoặc gọi payment trong guard dễ tạo side effect lặp. Giữ guard thuần và đặt công việc vào action/task.
+Guards can be evaluated multiple times. Sending emails or calling payments inside guards easily causes repeated side effects. Keep guards pure and place work in actions/tasks.
 
-### Không định nghĩa hành vi với null
+### Not defining null behavior
 
-Dữ liệu thiếu có thể khiến guard trả kết quả khó đoán hoặc lỗi runtime. Quy định Boolean/three-valued logic và xử lý UNKNOWN.
+Missing data can cause guards to return unpredictable results or runtime errors. Specify Boolean/three-valued logic and UNKNOWN handling.
 
-### Có nhiều transition cùng hợp lệ
+### Multiple transitions eligible at once
 
-Nếu không có priority, disjoint guard hoặc ambiguity error, engine có thể chọn nhánh không ổn định. Cần semantics lựa chọn rõ.
+Without priorities, disjoint guards, or ambiguity errors, the engine may pick branches unstably. Clear selection semantics are needed.
 
-### Chỉ kiểm tra quyền ở UI
+### Checking permissions only in the UI
 
-Client có thể bị giả mạo hoặc quyền bị thu hồi. Authorization phải được xác minh ở runtime và gần thời điểm commit.
+Clients can be spoofed or permissions revoked. Authorization must be verified at runtime and near commit time.
 
-### Không kiểm soát event duplicate
+### Not controlling duplicate events
 
-Message broker có thể gửi lại event. Không có deduplication và idempotency, một transition có thể chạy nhiều lần.
+Message brokers can redeliver events. Without deduplication and idempotency, a transition can run multiple times.
 
-### Không đồng bộ state update
+### Not synchronizing state updates
 
-Hai worker có thể cùng chuyển một process từ state cũ. Dùng version, lock hoặc serialization per process.
+Two workers can simultaneously transition a process from an old state. Use versioning, locks, or per-process serialization.
 
-### Timer không kiểm tra state hiện tại
+### Timers not checking current state
 
-Timer cũ có thể đến sau khi process đã rời state. Khi xử lý timeout, cần xác minh state/version và timer token.
+A stale timer can arrive after a process already left a state. When handling timeouts, verify state/version and timer tokens.
 
-### Không có compensation
+### Missing compensation
 
-Workflow nhiều hệ thống có thể đã tạo side effect trước khi bước sau thất bại. Cần xác định compensation và trạng thái theo dõi.
+Multi-system workflows may have already created side effects before a later step fails. Define compensations and tracking states.
 
-### Thay đổi workflow definition không có versioning
+### Changing workflow definitions without versioning
 
-Process cũ có thể được đánh giá bằng guard mới hoặc state mapping không còn tương thích. Pin version hoặc migrate có kiểm soát.
+Old processes may be evaluated with new guards or incompatible state mappings. Pin versions or migrate in a controlled manner.
 
-### Không giải thích vì sao transition bị chặn
+### Not explaining why a transition was blocked
 
-Người vận hành chỉ thấy process đứng yên mà không biết guard nào false. Cần decision record và diagnostics có kiểm soát quyền.
+Operators only see a stalled process without knowing which guard returned false. Provide decision records and access-controlled diagnostics.
 
-### Kiểm thử chỉ happy path
+### Testing only the happy path
 
-Boundary, null, duplicate event, timeout, concurrency và recovery thường là nơi lỗi nghiêm trọng xuất hiện. Cần test theo decision table và invariant.
+Boundaries, nulls, duplicate events, timeouts, concurrency, and recovery are where critical bugs surface. Test using decision tables and invariants.
 
-## Quy trình thiết kế điều kiện chuyển trạng thái cho workflow DSL
+## Process for designing transition conditions in a workflow DSL
 
-Một quy trình thiết kế có thể đi theo các bước:
+A design process can follow these steps:
 
-1. **Mô hình hóa state:** xác định trạng thái có ý nghĩa nghiệp vụ, initial state và terminal state.
-2. **Liệt kê event và trigger:** xác định nguồn, payload, correlation và thời điểm kích hoạt.
-3. **Định nghĩa guard:** viết predicate thuần trên process context, actor và kết quả task.
-4. **Xác định invariant:** quy định điều gì phải đúng khi vào, ở trong và rời state.
-5. **Định nghĩa action:** tách side effect khỏi guard và xác định thứ tự prepare/commit/after-commit.
-6. **Quy định lựa chọn:** guard disjoint, priority, first-match hoặc ambiguity error.
-7. **Xác định null/error semantics:** Boolean, UNKNOWN, missing data và evaluation failure.
-8. **Bổ sung timeout và retry:** deadline, timer persistence, retryable error và giới hạn thử lại.
-9. **Thiết kế concurrency:** process version, optimistic locking, idempotency và event deduplication.
-10. **Thiết kế compensation:** mô tả hành động bù trừ và điều kiện kích hoạt.
-11. **Kiểm soát authorization:** identity, permission, tenant scope và separation of duties.
-12. **Thiết kế persistence/versioning:** process snapshot, event history, definition version và migration.
-13. **Cung cấp diagnostics:** explain decision, guard outcome, source mapping và audit.
-14. **Tích hợp tooling:** static analysis, state graph, completion và transition preview.
-15. **Kiểm thử:** guard boundary, decision table, invariants, concurrency, recovery và replay.
+1. **Model states:** identify business-meaningful states, initial states, and terminal states.
+2. **List events and triggers:** determine sources, payloads, correlation, and activation timing.
+3. **Define guards:** write pure predicates over process context, actor, and task results.
+4. **Identify invariants:** specify what must hold when entering, staying in, and leaving a state.
+5. **Define actions:** separate side effects from guards and specify prepare/commit/after-commit ordering.
+6. **Specify selection rules:** disjoint guards, priority, first-match, or ambiguity error.
+7. **Define null/error semantics:** Boolean, UNKNOWN, missing data, and evaluation failures.
+8. **Add timeouts and retries:** deadlines, timer persistence, retryable errors, and attempt limits.
+9. **Design concurrency:** process versions, optimistic locking, idempotency, and event deduplication.
+10. **Design compensation:** describe compensating actions and trigger conditions.
+11. **Enforce authorization:** identity, permissions, tenant scope, and separation of duties.
+12. **Design persistence/versioning:** process snapshots, event history, definition versions, and migrations.
+13. **Provide diagnostics:** explain decisions, guard outcomes, source mapping, and audits.
+14. **Integrate tooling:** static analysis, state graphs, completion, and transition previews.
+15. **Test:** guard boundaries, decision tables, invariants, concurrency, recovery, and replay.
 
-Mỗi transition nên có một hợp đồng dễ đọc: state nguồn, trigger, guard, target, priority, action, lỗi có thể xảy ra và hành vi khi không đủ điều kiện. Với transition quan trọng, cần ghi rõ authorization, idempotency và yêu cầu transaction.
+Each transition should have a readable contract: source state, trigger, guard, target, priority, action, possible errors, and behavior when ineligible. For critical transitions, explicitly record authorization, idempotency, and transaction requirements.
 
-## Kết luận
+## Conclusion
 
-Điều kiện chuyển trạng thái quyết định khi nào một workflow được phép đi từ state hiện tại sang state tiếp theo. Trong workflow DSL, transition thường kết hợp state nguồn, trigger, guard, state đích và action. Trigger khiến engine xem xét transition; guard đánh giá dữ liệu và ngữ cảnh; action thực hiện công việc sau khi transition được chọn; invariant bảo vệ tính hợp lệ của state và process.
+Transition conditions decide when a workflow is allowed to move from its current state to the next state. In a workflow DSL, transitions typically combine source state, trigger, guard, target state, and action. Triggers prompt the engine to evaluate a transition; guards evaluate data and context; actions execute work after a transition is chosen; invariants protect state and process validity.
 
-Một thiết kế đáng tin cậy cần định nghĩa rõ kiểu và semantics của guard, xử lý null và UNKNOWN, phân biệt evaluation error, kiểm soát nhiều transition cùng hợp lệ và giữ guard thuần để tránh side effect. Runtime phải xử lý transaction, concurrency, duplicate event, timeout, retry, compensation, authorization, persistence và versioning.
+A reliable design must clearly define guard types and semantics, handle null and UNKNOWN, distinguish evaluation errors, control multiple eligible transitions, and keep guards pure to avoid side effects. The runtime must handle transactions, concurrency, duplicate events, timeouts, retries, compensation, authorization, persistence, and versioning.
 
-Tooling như static analysis, state graph, diagnostics và explain decision giúp người thiết kế hiểu vì sao một transition có thể hoặc không thể xảy ra. Kiểm thử guard, decision table, invariant, race condition và recovery giúp bảo đảm workflow tiếp tục đúng trong cả tình huống bình thường lẫn lỗi. Khi các quy tắc này được đặc tả rõ, workflow DSL có thể mô tả quy trình nghiệp vụ phức tạp theo cách dễ đọc, kiểm tra và vận hành ổn định.
+Tooling such as static analysis, state graphs, diagnostics, and explain decisions helps designers understand why a transition can or cannot occur. Testing guards, decision tables, invariants, race conditions, and recovery ensures workflows continue functioning properly in both normal and failure scenarios. When these rules are clearly specified, a workflow DSL can describe complex business processes in a readable, verifiable, and reliably operable way.

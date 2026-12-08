@@ -1,10 +1,10 @@
-# Chuẩn hóa keyword bằng normalizer
+# Normalizing Keywords with a Normalizer
 
-## 1. Tại sao phải chuẩn hóa trường keyword?
+## 1. Why Normalize a Keyword Field?
 
-Trong chương **Phân tích văn bản** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, chúng ta đã tiếp cận cách Elasticsearch biến dữ liệu document thành cấu trúc có thể tìm kiếm. Khi học mapping, analyzer, Query DSL và relevance scoring, một câu hỏi thường xuất hiện: **nếu trường không phải văn bản toàn phần, Elasticsearch chuẩn hóa giá trị của nó bằng cách nào?**
+In the **Text Analysis** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, we have explored how Elasticsearch turns document data into searchable structures. When studying mappings, analyzers, Query DSL, and relevance scoring, a frequent question arises: **if a field is not full-text prose, how does Elasticsearch normalize its value?**
 
-Hãy xét ba document sản phẩm:
+Consider three product documents:
 
 ```json
 {"sku":"CF-001","brand":"Cà Phê Việt","category":"ĐỒ UỐNG"}
@@ -12,17 +12,17 @@ Hãy xét ba document sản phẩm:
 {"sku":"CF-003","brand":"CÀ PHÊ VIỆT","category":"Đồ Uống"}
 ```
 
-Về mục đích của một hệ thống tìm kiếm sản phẩm, cả ba giá trị `brand` có thể được xem là cùng một nhãn thương hiệu, còn `category` chỉ khác chữ hoa/chữ thường. Nhưng nếu lập chỉ mục các chuỗi bằng `keyword` thông thường, chúng là những giá trị khác nhau:
+For the purposes of a product search system, all three `brand` values represent the same brand label, and `category` differs only in letter case. Yet if indexed as ordinary `keyword` strings, they are distinct values:
 
-- `"Cà Phê Việt"` khác `"Ca Phe Viet"` do dấu tiếng Việt.
-- `"CÀ PHÊ VIỆT"` khác `"Cà Phê Việt"` do chữ hoa/chữ thường.
-- `"ĐỒ UỐNG"` khác `"đồ uống"` nếu so khớp chính xác bằng các byte/term đã được lập chỉ mục.
+- `"Cà Phê Việt"` differs from `"Ca Phe Viet"` because of Vietnamese diacritics.
+- `"CÀ PHÊ VIỆT"` differs from `"Cà Phê Việt"` because of letter case.
+- `"ĐỒ UỐNG"` differs from `"đồ uống"` when matching verbatim against indexed bytes/terms.
 
-Ta muốn lọc theo nhãn chuẩn và gộp thống kê mà **không tách thương hiệu thành các từ độc lập**. Đây là tình huống thích hợp cho **normalizer**.
+We want to filter by canonical label and aggregate statistics **without splitting the brand into separate words**. This is the ideal use case for a **normalizer**.
 
-**Normalizer** là cơ chế chuẩn hóa **một giá trị duy nhất của trường `keyword` thành một token duy nhất** trước khi đưa vào chỉ mục và khi xử lý một số truy vấn tìm kiếm trên trường ấy. Normalizer có thể áp dụng các bước như chuyển chữ thường và bỏ dấu, nhưng **không dùng tokenizer để chia chuỗi thành nhiều token**.
+A **normalizer** is a mechanism that normalizes **a single `keyword` field value into a single token** before indexing and when processing applicable search queries on that field. A normalizer can apply steps such as lowercasing and diacritic folding, but **it does not use a tokenizer to split the string into multiple tokens**.
 
-Trong ví dụ trên, một normalizer có thể biến:
+In the example above, a normalizer can turn:
 
 ```text
 "Cà Phê Việt"  ─┐
@@ -30,110 +30,110 @@ Trong ví dụ trên, một normalizer có thể biến:
 "CÀ PHÊ VIỆT"  ─┘
 ```
 
-Điều đó làm thay đổi cách tìm kiếm chính xác, lọc, bucket aggregation và sort. Đồng thời, nó có thể làm **mất phân biệt** giữa hai giá trị vốn khác nhau trong nghiệp vụ. Vì vậy, normalizer cần được thiết kế như một **quy tắc dữ liệu**, không chỉ là mẹo giảm số lần query lỗi.
+This changes exact matching, filtering, bucket aggregations, and sorting. At the same time, it can **erase distinctions** between two values that are distinct in the business domain. Therefore, a normalizer must be designed as a **data rule**, not just a trick to reduce failed queries.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `analyzer` của trường `text` và `normalizer` của trường `keyword`.
-2. Cấu hình normalizer bằng `analysis.normalizer` và gán vào mapping.
-3. Dùng `lowercase`, `asciifolding` và mapping char filter một cách có chủ đích.
-4. Kiểm tra kết quả normalizer bằng Analyze API.
-5. Quan sát ảnh hưởng lên `term` query, `terms` aggregation, `sort` và multi-fields.
-6. Hiểu sự khác biệt giữa giá trị trong `_source` và giá trị đã được lập chỉ mục.
-7. Nhận biết va chạm dữ liệu, giới hạn tiếng Việt, tác động lên SKU/ID và phương án thay đổi mapping.
-8. Đánh giá normalizer trong thiết kế ứng dụng Java/Spring Data Elasticsearch.
+1. Distinguish an `analyzer` on a `text` field from a `normalizer` on a `keyword` field.
+2. Configure a normalizer under `analysis.normalizer` and attach it in a mapping.
+3. Apply `lowercase`, `asciifolding`, and mapping character filters intentionally.
+4. Test normalizer output with the Analyze API.
+5. Observe the impact on `term` queries, `terms` aggregations, `sort`, and multi-fields.
+6. Understand the difference between the value stored in `_source` and the indexed value.
+7. Recognize data collisions, Vietnamese limitations, impacts on SKUs/IDs, and mapping migration strategies.
+8. Evaluate normalizers in Java/Spring Data Elasticsearch application design.
 
-## 2. Analyzer và normalizer: giống ở mục đích, khác ở đầu ra
+## 2. Analyzers and Normalizers: Similar Purpose, Different Output
 
-Elasticsearch dùng **analysis** để biến chuỗi đầu vào thành những đơn vị có thể tra cứu trong chỉ mục Lucene. Với trường `text`, một analyzer thường gồm các giai đoạn:
+Elasticsearch uses **analysis** to turn input strings into units searchable in the Lucene index. For a `text` field, an analyzer typically consists of these stages:
 
 ```mermaid
 flowchart LR
-    A["Chuỗi đầu vào"] --> B["Character filters"]
+    A["Input string"] --> B["Character filters"]
     B --> C["Tokenizer"]
     C --> D["Token filters"]
-    D --> E["Một hoặc nhiều token"]
+    D --> E["One or more tokens"]
 ```
 
-Ví dụ với chuỗi `"Tai nghe Bluetooth"`, một analyzer dùng cơ chế tách từ có thể sinh ra các token như `tai`, `nghe`, `bluetooth`. Điều này phù hợp với **tìm kiếm toàn văn** bằng `match`, `multi_match` hoặc các truy vấn cần đánh giá mức liên quan của từ.
+For example, with `"Tai nghe Bluetooth"`, an analyzer that splits words can emit tokens such as `tai`, `nghe`, and `bluetooth`. This fits **full-text search** using `match`, `multi_match`, or queries that evaluate word-level relevance.
 
-Normalizer có pipeline ngắn hơn:
+A normalizer has a shorter pipeline:
 
 ```mermaid
 flowchart LR
-    A["Một giá trị keyword"] --> B["Character filters (nếu có)"]
-    B --> C["Token filters phù hợp"]
-    C --> D["Đúng một token chuẩn hóa"]
+    A["Single keyword value"] --> B["Character filters (if any)"]
+    B --> C["Compatible token filters"]
+    C --> D["Exactly one normalized token"]
 ```
 
-Normalizer **không có tokenizer tùy chỉnh** như analyzer: cả giá trị vẫn là một đơn vị. Chuỗi `"Tai nghe Bluetooth"` có thể thành `"tai nghe bluetooth"`, chứ không thành ba token riêng biệt.
+A normalizer **has no custom tokenizer** like an analyzer: the entire value remains one unit. `"Tai nghe Bluetooth"` becomes `"tai nghe bluetooth"`, not three separate tokens.
 
-| Tiêu chí | `analyzer` trên `text` | `normalizer` trên `keyword` |
+| Criterion | `analyzer` on `text` | `normalizer` on `keyword` |
 | --- | --- | --- |
-| Mục đích chính | Chia và chuẩn hóa văn bản để full-text search | Chuẩn hóa toàn bộ giá trị để exact matching và các thao tác keyword |
-| Tokenizer | Có, quyết định cách chia từ | Không khai báo tokenizer; phải giữ đầu ra một token |
-| Số token đầu ra | Có thể 0, 1 hoặc nhiều token | Một token theo thiết kế normalizer hợp lệ |
-| Ví dụ đầu vào | `"Tai nghe Bluetooth"` | `"Tai nghe Bluetooth"` |
-| Ví dụ đầu ra | `tai`, `nghe`, `bluetooth` | `"tai nghe bluetooth"` |
-| Mapping field | `"type": "text"` | `"type": "keyword"` |
-| Truy vấn điển hình | `match`, `multi_match`, phrase query | `term`, `terms`, lọc chính xác, aggregation, sort |
-| Chi phí và tác động | Inverted index theo nhiều token, relevance | Giá trị keyword chuẩn hóa được dùng cho tra cứu và thường cả doc values |
-| Hợp với | Tên/mô tả cần tìm theo từ | Danh mục, thương hiệu, nhãn, trạng thái hoặc chuỗi cần xem như một giá trị |
+| Primary purpose | Split and normalize text for full-text search | Normalize the entire value for exact matching and keyword operations |
+| Tokenizer | Yes, decides how words are split | No tokenizer declared; must output a single token |
+| Output token count | Can be 0, 1, or many tokens | One token for a valid normalizer design |
+| Sample input | `"Tai nghe Bluetooth"` | `"Tai nghe Bluetooth"` |
+| Sample output | `tai`, `nghe`, `bluetooth` | `"tai nghe bluetooth"` |
+| Field mapping | `"type": "text"` | `"type": "keyword"` |
+| Typical queries | `match`, `multi_match`, phrase queries | `term`, `terms`, exact filtering, aggregations, sorting |
+| Cost & impact | Multi-token inverted index, relevance scoring | Normalized keyword value used for lookup and typically doc values |
+| Best suited for | Titles/descriptions searched by word | Categories, brands, tags, statuses, or strings treated as atomic values |
 
-**Không sử dụng normalizer để giải quyết bài toán tách từ tiếng Việt, stemming, stopword hay synonym nhiều token.** Các nhu cầu đó thuộc thiết kế analyzer/full-text search hoặc pipeline chuẩn hóa trước khi lập chỉ mục.
+**Do not use a normalizer to solve Vietnamese word segmentation, stemming, stop words, or multi-token synonyms.** Those requirements belong in full-text analyzer design or pre-indexing normalization pipelines.
 
-### 2.1. Một từ khóa nhiều từ vẫn là một keyword
+### 2.1. A Multi-Word Keyword Is Still One Keyword
 
-Giả sử `brand = "Cà Phê Việt"` được normalizer chuyển thành `"ca phe viet"`:
+Suppose `brand = "Cà Phê Việt"` is normalized to `"ca phe viet"`:
 
-- Query `term` với **toàn chuỗi chuẩn hóa** có thể khớp.
-- Query `term` chỉ với `"phe"` sẽ không khớp toàn bộ keyword.
-- Nếu cần tìm riêng từ “phê”, phải dùng một trường `text` thích hợp hoặc chiến lược khác.
+- A `term` query with the **entire normalized string** can match.
+- A `term` query with only `"phe"` will not match the whole keyword.
+- If you need to match the individual word "phê", you must use an appropriate `text` field or a different strategy.
 
-Sự khác biệt này rất quan trọng: **bỏ dấu không có nghĩa tìm kiếm toàn văn**.
+This distinction is critical: **stripping diacritics does not equal full-text search**.
 
-### 2.2. Một document có thể cần cả hai cách nhìn
+### 2.2. One Document May Need Both Views
 
-Tên sản phẩm `"Tai nghe không dây"` có thể cần:
+A product name `"Tai nghe không dây"` might need:
 
-- `display_name` kiểu `text` để tìm các token liên quan.
-- `display_name.exact` kiểu `keyword` có normalizer để so sánh/gom nhóm toàn chuỗi.
+- `display_name` of type `text` for searching individual tokens.
+- `display_name.exact` of type `keyword` with a normalizer for matching/grouping the whole string.
 
-Đây là lý do Elasticsearch hỗ trợ **multi-fields**: một giá trị trong `_source` được lập chỉ mục bằng nhiều cách tùy nhu cầu truy vấn.
+This is why Elasticsearch supports **multi-fields**: a single value in `_source` is indexed in multiple ways depending on query needs.
 
-## 3. Normalizer hoạt động ở những thời điểm nào?
+## 3. When Does a Normalizer Run?
 
-Với một trường `keyword` có normalizer, quá trình lưu và tìm kiếm có thể hình dung như sau:
+For a `keyword` field with a normalizer, storage and lookup work as follows:
 
 ```mermaid
 flowchart TB
     IN["JSON: brand = Cà Phê Việt"] --> N["Normalizer: ca phe viet"]
     N --> IDX["Lucene indexed term"]
-    N --> DV["Doc values cho keyword"]
-    IN --> SRC["_source: giữ giá trị JSON ban đầu"]
-    Q["term query: CÀ PHÊ VIỆT"] --> N2["Chuẩn hóa giá trị truy vấn"]
+    N --> DV["Doc values for keyword"]
+    IN --> SRC["_source: keeps original JSON value"]
+    Q["term query: CÀ PHÊ VIỆT"] --> N2["Normalize query value"]
     N2 --> IDX
-    IDX --> H["Trả document khớp"]
+    IDX --> H["Return matching documents"]
     SRC --> H
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- **Lúc lập chỉ mục:** normalizer biến giá trị field thành dạng chuẩn để indexing và các cấu trúc giá trị trường tương ứng.
-- **Lúc tìm kiếm:** Elasticsearch cũng có thể chuẩn hóa giá trị truy vấn khi dùng những API/query phù hợp với keyword, chẳng hạn `term` hoặc query parser liên quan.
-- **Trong `_source`:** JSON nguồn vẫn giữ giá trị đã gửi, trừ khi ứng dụng/pipeline đã chủ động biến đổi hoặc cấu hình lưu nguồn thay đổi.
-- **Aggregation và sort:** thường làm việc với giá trị indexed/doc values đã chuẩn hóa của trường keyword.
-- **Không phải mọi query đều có cùng luật chuẩn hóa:** wildcard, regexp, script hoặc xử lý bên ngoài Elasticsearch có semantics riêng. Cần thử trực tiếp trên phiên bản/query sử dụng thay vì suy luận rằng tất cả đều giống `term`.
+- **At index time:** the normalizer converts the field value into canonical form for indexing and field-value structures.
+- **At search time:** Elasticsearch can also normalize the query value for compatible keyword queries, such as `term` or related query parsers.
+- **In `_source`:** the source JSON keeps the value sent by the client, unless an application/ingest pipeline explicitly transforms it or source storage is altered.
+- **Aggregations and sorting:** normally operate on the normalized indexed/doc-value representation of the keyword field.
+- **Not all queries follow identical normalization rules:** wildcard, regexp, scripts, or external client processing have their own semantics. Test directly on your target version and query types rather than assuming all behave like `term`.
 
-Ví dụ: `_source.brand` có thể vẫn là `"CÀ PHÊ VIỆT"` nhưng bucket trong `terms` aggregation trên `brand` có key `"ca phe viet"`. Đây là **hành vi mong đợi**, không phải dấu hiệu Elasticsearch đã làm sai dữ liệu nguồn.
+For example, `_source.brand` may remain `"CÀ PHÊ VIỆT"` while a `terms` aggregation bucket key on `brand` is `"ca phe viet"`. This is **expected behavior**, not a sign that Elasticsearch corrupted source data.
 
-## 4. Các phép chuẩn hóa thường dùng
+## 4. Common Normalization Operations
 
-### 4.1. Chuyển chữ thường bằng `lowercase`
+### 4.1. Lowercasing with `lowercase`
 
-`lowercase` chuyển những chữ cái viết hoa được hỗ trợ thành chữ thường:
+`lowercase` converts supported uppercase letters to lowercase:
 
 ```text
 "Audio"      -> "audio"
@@ -142,11 +142,11 @@ Ví dụ: `_source.brand` có thể vẫn là `"CÀ PHÊ VIỆT"` nhưng bucket 
 "đồ uống"    -> "đồ uống"
 ```
 
-Chuyển chữ thường **không đồng nghĩa bỏ dấu**. `"Cà Phê"` và `"Ca Phe"` vẫn khác nhau nếu chỉ dùng `lowercase`.
+Lowercasing **does not strip diacritics**. `"Cà Phê"` and `"Ca Phe"` remain distinct if you only use `lowercase`.
 
-### 4.2. Bỏ dấu bằng `asciifolding`
+### 4.2. Diacritic Folding with `asciifolding`
 
-`asciifolding` xử lý nhiều ký tự Unicode có dấu hoặc biểu diễn mở rộng để cho dạng gần với ASCII:
+`asciifolding` maps many accented or extended Unicode characters to near-equivalent ASCII forms:
 
 ```text
 "Café"       -> "Cafe"
@@ -154,7 +154,7 @@ Chuyển chữ thường **không đồng nghĩa bỏ dấu**. `"Cà Phê"` và 
 "ÂM THANH"   -> "AM THANH"
 ```
 
-Khi kết hợp với `lowercase`:
+Combined with `lowercase`:
 
 ```text
 "CÀ PHÊ"     -> "ca phe"
@@ -162,22 +162,22 @@ Khi kết hợp với `lowercase`:
 "Café"       -> "cafe"
 ```
 
-**Lưu ý quan trọng với tiếng Việt:** cách chuyển ký tự đặc biệt như `đ`/`Đ` cần được kiểm chứng trên bộ lọc và phiên bản thực tế; không nên mặc định rằng một cấu hình folding bất kỳ sẽ chuyển tất cả chữ cái theo đúng quy ước nghiệp vụ. Nếu muốn quy tắc rõ ràng `đ → d` và `Đ → D`, có thể bổ sung **mapping character filter** như trong ví dụ bên dưới.
+**Important Vietnamese note:** how special letters such as `đ`/`Đ` are converted must be verified against the actual filter and version; do not assume an arbitrary folding setup transforms every letter according to your business conventions. If you want an explicit `đ → d` and `Đ → D` rule, add a **mapping character filter** as shown below.
 
-### 4.3. Character filter để xử lý trường hợp đặc biệt
+### 4.3. Character Filters for Special Cases
 
-Một **mapping char filter** có thể thay một chuỗi ký tự đầu vào bằng chuỗi khác trước token filters:
+A **mapping char filter** replaces specific input character sequences before token filters run:
 
 ```text
 "Đà Nẵng"  ->  "Da Nang"  ->  "da nang"
   mapping       folding      lowercase
 ```
 
-Trong normalizer, char filter cần phù hợp với yêu cầu vẫn tạo ra **một token**. Không phải bất kỳ bộ lọc nào dùng trong analyzer cũng hợp lệ trong normalizer.
+Inside a normalizer, any character filter must still respect the requirement to emit **a single token**. Not every filter usable in an analyzer is valid in a normalizer.
 
-### 4.4. Va chạm sau chuẩn hóa là rủi ro dữ liệu
+### 4.4. Post-Normalization Collisions Are a Data Risk
 
-`asciifolding` có thể làm những từ **khác nghĩa** trùng nhau:
+`asciifolding` can make **words with different meanings** collide:
 
 ```text
 "ma"  ─┐
@@ -186,18 +186,18 @@ Trong normalizer, char filter cần phù hợp với yêu cầu vẫn tạo ra *
 "mạ"  ─┘
 ```
 
-Điều đó có thể hợp lý khi xây bộ lọc tìm kiếm không dấu nhưng **không hợp lý** với mã định danh pháp lý, từ khóa có dấu phân biệt ý nghĩa hoặc giá trị cần tính chính xác tuyệt đối.
+That may be acceptable for an unaccented search filter, **but unacceptable** for legal identifiers, keywords whose accents distinguish meaning, or values requiring strict accuracy.
 
-**Normalizer không phải công cụ kiểm tra một giá trị có hợp lệ về mặt nghiệp vụ.** Trước khi quyết định folding, cần trả lời: hai giá trị chỉ khác dấu/case có thật sự phải được xem là cùng một thực thể hay không?
+**A normalizer is not a business-data validation tool.** Before folding, answer: should two values differing only in diacritics or case genuinely be treated as the exact same entity?
 
-## 5. Tạo custom normalizer trong Elasticsearch
+## 5. Creating a Custom Normalizer in Elasticsearch
 
-Hãy dựng một index thực hành tên `products-normalizer-lab`. Ta định nghĩa hai normalizer để so sánh:
+Let's create a practice index named `products-normalizer-lab`. We define two normalizers for comparison:
 
-- `lower_only`: chỉ chuyển chữ thường.
-- `fold_vi`: thay `đ/Đ` theo quy tắc đã chọn, chuyển chữ thường và bỏ dấu bằng `asciifolding`.
+- `lower_only`: lowercases only.
+- `fold_vi`: maps `đ/Đ` per an explicit rule, lowercases, and folds diacritics with `asciifolding`.
 
-Các normalizer được khai báo dưới `settings.analysis.normalizer`, rồi tham chiếu bởi thuộc tính `normalizer` của trường `keyword` trong mapping.
+Normalizers are declared under `settings.analysis.normalizer` and referenced by the `normalizer` property of a `keyword` field in the mapping.
 
 ```http
 PUT /products-normalizer-lab
@@ -270,37 +270,37 @@ PUT /products-normalizer-lab
 }
 ```
 
-### 5.1. Giải thích thiết kế
+### 5.1. Design Rationale
 
-| Field | Mapping | Ý định |
+| Field | Mapping | Intent |
 | --- | --- | --- |
-| `sku` | `keyword`, không normalizer | Giữ nguyên mã sản phẩm phục vụ khớp chính xác |
-| `brand` | `keyword` với `fold_vi` | Cho phép lọc/gom thương hiệu không phân biệt hoa/thường và nhiều dạng dấu |
-| `brand.case_only` | Multi-field `keyword` với `lower_only` | Bỏ phân biệt hoa/thường nhưng giữ dấu |
-| `brand.verbatim` | Multi-field `keyword` không normalizer | So khớp chính xác giá trị gốc |
-| `category` | `keyword` với `lower_only` | Gom các nhãn danh mục chỉ khác case |
-| `display_name` | `text` | Tìm kiếm toàn văn bằng analyzer |
-| `display_name.exact` | Multi-field `keyword` với `fold_vi` | Lọc/sort theo toàn tên sản phẩm đã chuẩn hóa |
-| `price` | `long` | Lọc và aggregation trên số, không dùng normalizer |
-| `created_at` | `date` | Lọc/sắp xếp thời gian, không dùng normalizer |
+| `sku` | `keyword`, no normalizer | Preserves exact product code for exact lookup |
+| `brand` | `keyword` with `fold_vi` | Enables filtering/grouping brands regardless of case and many diacritic variations |
+| `brand.case_only` | `keyword` multi-field with `lower_only` | Case-insensitive while preserving diacritics |
+| `brand.verbatim` | `keyword` multi-field, no normalizer | Exact match on the raw entered value |
+| `category` | `keyword` with `lower_only` | Groups category labels differing only in case |
+| `display_name` | `text` | Full-text search using an analyzer |
+| `display_name.exact` | `keyword` multi-field with `fold_vi` | Filters/sorts on the full normalized product name |
+| `price` | `long` | Numeric filtering and aggregations; no normalizer |
+| `created_at` | `date` | Time filtering/sorting; no normalizer |
 
-Cùng một chuỗi `brand` được lập chỉ mục theo **ba cách**. Ta không cần gửi thêm ba trường vào `_source`. Đổi lại, mỗi multi-field bổ sung dữ liệu lập chỉ mục và một phần chi phí lưu trữ. Chỉ tạo các biến thể thực sự được truy vấn.
+The same `brand` string is indexed in **three ways**. We do not have to send three separate fields in `_source`. In exchange, each multi-field adds indexed data and storage overhead. Only create variants that are actually queried.
 
-`dynamic: "strict"` chỉ nhằm giữ cấu trúc bài lab rõ ràng: trường mới ngoài mapping sẽ bị từ chối. Nó độc lập với chức năng normalizer.
+`dynamic: "strict"` merely keeps the lab schema clean: unmapped fields are rejected. It is independent of normalizer functionality.
 
-### 5.2. Vì sao normalizer gắn với keyword chứ không phải text?
+### 5.2. Why Do Normalizers Attach to `keyword` Rather Than `text`?
 
-Nếu `display_name` là `text`, thuộc tính `analyzer` mới là cách cấu hình phân tích văn bản. Không khai báo `normalizer` trực tiếp trên `display_name` kiểu `text`.
+If `display_name` is `text`, the `analyzer` property configures text analysis. Do not declare `normalizer` directly on a `text` `display_name`.
 
-Thay vào đó, dùng `display_name.exact` thuộc loại `keyword` và tham chiếu normalizer. Cơ chế này giữ cả hai nhu cầu: tìm theo từ và xử lý chính xác toàn chuỗi.
+Instead, add a `display_name.exact` subfield of type `keyword` and reference the normalizer. This preserves both needs: word search and exact whole-string operations.
 
-### 5.3. Có thể dùng normalizer dựng sẵn không?
+### 5.3. Can Built-In Normalizers Be Used?
 
-Một số cấu hình Elasticsearch có thể dùng normalizer dựng sẵn như `lowercase`. Tuy nhiên, ví dụ này **định nghĩa custom normalizer bằng tên riêng** để bạn nhìn rõ pipeline, có thể thêm char filter và kiểm thử đầu ra. Khi áp dụng phiên bản cụ thể, luôn kiểm tra danh sách normalizer/filter được hỗ trợ, không suy ra rằng mọi token filter của analyzer đều dùng được trong normalizer.
+Some Elasticsearch setups support built-in normalizers such as `lowercase`. However, this example **defines named custom normalizers** so you can clearly see the pipeline, add character filters, and test output. For your specific version, always verify supported normalizers and filters rather than assuming every analyzer token filter works inside a normalizer.
 
-## 6. Kiểm tra bằng Analyze API trước khi ingest
+## 6. Testing with the Analyze API Before Ingestion
 
-`_analyze` là công cụ quan trọng khi học phân tích văn bản. Với normalizer đã khai báo trong index, gọi:
+`_analyze` is essential when working with text analysis. For a normalizer declared on an index, call:
 
 ```http
 POST /products-normalizer-lab/_analyze
@@ -310,7 +310,7 @@ POST /products-normalizer-lab/_analyze
 }
 ```
 
-Kết quả mong đợi là **một token** có dạng:
+The expected result is **one token** shaped like:
 
 ```json
 {
@@ -326,9 +326,9 @@ Kết quả mong đợi là **một token** có dạng:
 }
 ```
 
-Các trường offset/type/position ở trên **chỉ minh họa cấu trúc phản hồi**; giá trị offset phải đọc từ Elasticsearch thực tế và có thể khác ví dụ. Điều cần xác minh là `tokens` chứa **một token**, có giá trị `ca phe viet`.
+The offset/type/position fields above **only illustrate response structure**; exact offset values must be read from your live Elasticsearch response and may differ. What to verify is that `tokens` contains **one token** whose value is `ca phe viet`.
 
-Kiểm tra chế độ chỉ viết thường:
+Check the lowercase-only mode:
 
 ```http
 POST /products-normalizer-lab/_analyze
@@ -338,9 +338,9 @@ POST /products-normalizer-lab/_analyze
 }
 ```
 
-Ở đây token dự kiến là `"cà phê việt"`: chuyển case nhưng **không bỏ dấu**.
+Here the expected token is `"cà phê việt"`: lowercased **without stripping diacritics**.
 
-Kiểm tra ví dụ ký tự `Đ`:
+Test the `Đ` character example:
 
 ```http
 POST /products-normalizer-lab/_analyze
@@ -350,11 +350,11 @@ POST /products-normalizer-lab/_analyze
 }
 ```
 
-Nếu char filter và folding được áp dụng đúng, token dự kiến là `"da nang"`.
+If the character filter and folding apply properly, the expected token is `"da nang"`.
 
-### 6.1. Test theo mapping field
+### 6.1. Testing by Mapped Field
 
-Có thể yêu cầu Analyze API sử dụng cơ chế phân tích của field đã map:
+You can tell the Analyze API to use the analysis configuration of a mapped field:
 
 ```http
 POST /products-normalizer-lab/_analyze
@@ -364,7 +364,7 @@ POST /products-normalizer-lab/_analyze
 }
 ```
 
-`brand` được khai báo `keyword` với `fold_vi` nên kết quả mong đợi vẫn là token `"ca phe viet"`. Tương tự:
+`brand` is mapped as `keyword` with `fold_vi`, so the expected output remains `"ca phe viet"`. Similarly:
 
 ```http
 POST /products-normalizer-lab/_analyze
@@ -374,26 +374,26 @@ POST /products-normalizer-lab/_analyze
 }
 ```
 
-Token mong đợi là `"cà phê việt"`.
+The expected token is `"cà phê việt"`.
 
-**Mẹo kiểm tra:** nếu đầu ra có nhiều token hoặc token khác dự kiến, đừng vội index dữ liệu. Xem lại normalizer, character filter, tên field và phiên bản Elasticsearch. Việc viết một bộ test các cặp `input → expected token` giúp tránh lỗi đồng nhất dữ liệu về sau.
+**Testing tip:** if the output produces multiple tokens or an unexpected token, hold off on indexing data. Inspect the normalizer, character filters, field name, and Elasticsearch version. Maintaining a suite of `input → expected token` test pairs prevents data consistency bugs later.
 
-### 6.2. Bảng ca kiểm thử nên có
+### 6.2. Recommended Test Cases Table
 
-| Đầu vào | `lower_only` | `fold_vi` | Ý nghĩa |
+| Input | `lower_only` | `fold_vi` | Meaning |
 | --- | --- | --- | --- |
-| `AUDIO` | `audio` | `audio` | Đổi case |
-| `CÀ PHÊ VIỆT` | `cà phê việt` | `ca phe viet` | Đổi case và bỏ dấu |
-| `Ca Phe Viet` | `ca phe viet` | `ca phe viet` | Có thể trùng với dạng có dấu |
-| `ĐÀ NẴNG` | `đà nẵng` | `da nang` | Quy tắc riêng cho `Đ/đ` |
-| `ma` và `má` | `ma` và `má` | Cả hai thành `ma` | Va chạm sau folding |
-| `CF-001` | `cf-001` | `cf-001` | Không phù hợp nếu SKU cần phân biệt case |
+| `AUDIO` | `audio` | `audio` | Case conversion |
+| `CÀ PHÊ VIỆT` | `cà phê việt` | `ca phe viet` | Case conversion and diacritic folding |
+| `Ca Phe Viet` | `ca phe viet` | `ca phe viet` | Matches accented form |
+| `ĐÀ NẴNG` | `đà nẵng` | `da nang` | Explicit rule for `Đ/đ` |
+| `ma` and `má` | `ma` and `má` | Both become `ma` | Post-folding collision |
+| `CF-001` | `cf-001` | `cf-001` | Unsuitable if SKUs must remain case-sensitive |
 
-Bảng này là kỳ vọng đối với **cấu hình custom đã định nghĩa**, không phải cam kết rằng normalizer mặc định của mọi bản Elasticsearch đều hoạt động hệt như vậy.
+This table reflects expectations for **the custom configuration defined here**, not a promise that default normalizers across all Elasticsearch versions behave identically.
 
-## 7. Nạp document để quan sát kết quả thực tế
+## 7. Ingesting Documents to Observe Live Results
 
-Sau khi tạo `products-normalizer-lab`, ghi bốn document:
+After creating `products-normalizer-lab`, write four documents:
 
 ```http
 PUT /products-normalizer-lab/_doc/1?refresh=wait_for
@@ -443,30 +443,30 @@ PUT /products-normalizer-lab/_doc/4?refresh=wait_for
 }
 ```
 
-`refresh=wait_for` giúp bài lab chờ tới khi dữ liệu mới được refresh để có thể tìm kiếm, không phải cấu hình tối ưu mặc định cho mọi thao tác ghi production. Khi nhập nhiều document, nên cân nhắc Bulk API và chiến lược refresh phù hợp.
+`refresh=wait_for` makes the lab wait until new writes are refreshed and searchable; it is not the optimal default for all production writes. For large ingestions, consider the Bulk API and an appropriate refresh strategy.
 
-Đếm document:
+Count documents:
 
 ```http
 GET /products-normalizer-lab/_count
 ```
 
-Nếu index mới chỉ có bốn document trên và cả bốn request thành công, `count` dự kiến là **4**.
+If the index is fresh with only these four documents and all four writes succeeded, `count` is expected to be **4**.
 
-### 7.1. `_source` có bị sửa thành chữ không dấu không?
+### 7.1. Is `_source` Rewritten Without Diacritics?
 
 ```http
 GET /products-normalizer-lab/_doc/1
 GET /products-normalizer-lab/_doc/3
 ```
 
-Ở document 1, `_source.brand` vẫn là `"Cà Phê Việt"`. Ở document 3, `_source.brand` vẫn là `"CÀ PHÊ VIỆT"`. Normalizer của field keyword **không mặc định sửa nội dung `_source`**.
+In document 1, `_source.brand` is still `"Cà Phê Việt"`. In document 3, `_source.brand` is still `"CÀ PHÊ VIỆT"`. A `keyword` normalizer **does not modify `_source` content by default**.
 
-Đây là điểm khác biệt giữa **giá trị hiển thị** và **giá trị lập chỉ mục**. Khi dựng giao diện, nên quyết định rõ có hiển thị chuỗi gốc, một nhãn chuẩn do nghiệp vụ quản lý hay một tên ưu tiên từ từ điển thương hiệu.
+This is the distinction between **display value** and **indexed value**. When building the UI, decide clearly whether to display the raw string, a canonical business-managed label, or a preferred name from a brand dictionary.
 
-## 8. Term query: tìm chính xác trên keyword đã chuẩn hóa
+## 8. `term` Queries: Exact Matching on Normalized Keywords
 
-### 8.1. Cùng một `term` có thể tìm ba document
+### 8.1. A Single `term` Query Matches Three Documents
 
 ```http
 GET /products-normalizer-lab/_search
@@ -479,9 +479,9 @@ GET /products-normalizer-lab/_search
 }
 ```
 
-Với mapping `brand` dùng `fold_vi`, các biến thể trong ba document đầu được chuẩn hóa thành cùng keyword `ca phe viet`. Kết quả dự kiến gồm các `_id` **1, 2, 3**; document 4 không khớp vì `"ca phe viet nam"` là chuỗi khác.
+With `brand` mapped to `fold_vi`, the variants in the first three documents are normalized to the same keyword `ca phe viet`. Expected hits are `_id` **1, 2, 3**; document 4 does not match because `"ca phe viet nam"` is a different string.
 
-Thử truy vấn không dấu:
+Try an unaccented query:
 
 ```http
 GET /products-normalizer-lab/_search
@@ -494,11 +494,11 @@ GET /products-normalizer-lab/_search
 }
 ```
 
-Kết quả mong đợi là cùng tập ba document. Ở trường keyword có normalizer, giá trị truy vấn của `term` được xử lý theo cơ chế chuẩn hóa tương ứng.
+The expected result is the same set of three documents. On a `keyword` field with a normalizer, the `term` query value is normalized accordingly.
 
-**Không nhầm với `match` full-text:** `term` không tách `"ca phe viet"` thành ba từ để tìm lẻ; nó tìm giá trị keyword đã chuẩn hóa.
+**Do not confuse with full-text `match`:** `term` does not split `"ca phe viet"` into three separate words; it looks up the whole normalized keyword value.
 
-### 8.2. Chỉ chuyển chữ thường: `brand.case_only`
+### 8.2. Lowercase Only: `brand.case_only`
 
 ```http
 GET /products-normalizer-lab/_search
@@ -511,9 +511,9 @@ GET /products-normalizer-lab/_search
 }
 ```
 
-Dự kiến khớp document 1 và 3, nhưng không khớp document 2 vì `"ca phe viet"` thiếu dấu. Phép này hữu ích nếu nghiệp vụ muốn **không phân biệt case nhưng vẫn phân biệt dấu tiếng Việt**.
+Expected to match documents 1 and 3, but not document 2 because `"ca phe viet"` lacks diacritics. This is useful when business logic wants **case-insensitive matching while preserving Vietnamese diacritics**.
 
-### 8.3. Khớp nguyên bản: `brand.verbatim`
+### 8.3. Verbatim Matching: `brand.verbatim`
 
 ```http
 GET /products-normalizer-lab/_search
@@ -526,22 +526,22 @@ GET /products-normalizer-lab/_search
 }
 ```
 
-Dự kiến chỉ khớp document 3 vì `brand.verbatim` không có normalizer. Ứng dụng có thể dùng trường này khi cần tìm đúng giá trị gốc đã nhập.
+Expected to match only document 3 because `brand.verbatim` has no normalizer. Applications can use this field when matching the exact original input.
 
-### 8.4. Case-insensitive query có thay thế normalizer không?
+### 8.4. Can Case-Insensitive Queries Replace Normalizers?
 
-Một số truy vấn keyword của Elasticsearch hỗ trợ tùy chọn tìm kiếm không phân biệt hoa/thường, ví dụ `case_insensitive` trong các ngữ cảnh và phiên bản hỗ trợ. Tuy nhiên:
+Some Elasticsearch keyword queries support case-insensitive options such as `case_insensitive` in supported contexts and versions. However:
 
-- Nó không đồng nhất với **một quy tắc lưu dữ liệu chuẩn hóa tại index time**.
-- Nó không mặc nhiên bỏ dấu hoặc xử lý `Đ/đ` theo quy tắc nghiệp vụ.
-- Aggregation/sort trên field gốc vẫn có thể nhìn thấy các biến thể khác nhau.
-- Không nên giả định mọi loại query đều có tham số hoặc semantics tương đương.
+- It is not equivalent to **a canonical index-time data normalization rule**.
+- It does not automatically strip diacritics or map `Đ/đ` per business conventions.
+- Aggregations and sorting on the original field will still see distinct unnormalized variants.
+- Do not assume all query types share the same parameter or semantics.
 
-Nếu yêu cầu thống nhất **tìm kiếm, filter, aggregation và sort** theo một dạng chuẩn, normalizer ở mapping thường phù hợp hơn việc thêm logic riêng cho từng câu query.
+If you need **search, filtering, aggregations, and sorting** to agree on a canonical form, a mapping-level normalizer is usually better than adding per-query workarounds.
 
-## 9. Terms aggregation: normalizer làm thay đổi cách gộp bucket
+## 9. `terms` Aggregations: Normalizers Change How Buckets Group
 
-Trên `brand` đã chuẩn hóa:
+On normalized `brand`:
 
 ```http
 GET /products-normalizer-lab/_search
@@ -558,7 +558,7 @@ GET /products-normalizer-lab/_search
 }
 ```
 
-Với bốn document mẫu, bucket mong đợi có dạng:
+With the four sample documents, the expected buckets look like:
 
 ```json
 {
@@ -579,9 +579,9 @@ Với bốn document mẫu, bucket mong đợi có dạng:
 }
 ```
 
-Đây là đoạn kết quả rút gọn, không phải phản hồi đầy đủ; metadata và thứ tự thực tế có thể khác khi dữ liệu thay đổi.
+This is an abbreviated snippet, not the full response; metadata and exact ordering can vary as data changes.
 
-Nếu đổi aggregation sang `brand.verbatim`:
+If we switch the aggregation to `brand.verbatim`:
 
 ```http
 GET /products-normalizer-lab/_search
@@ -598,26 +598,26 @@ GET /products-normalizer-lab/_search
 }
 ```
 
-Các giá trị `"Cà Phê Việt"`, `"Ca Phe Viet"` và `"CÀ PHÊ VIỆT"` sẽ là các bucket khác nhau, vì trường không chuẩn hóa. Đây là một cách đơn giản để kiểm chứng tác động của normalizer lên group-by.
+`"Cà Phê Việt"`, `"Ca Phe Viet"`, and `"CÀ PHÊ VIỆT"` become separate buckets because the field is unnormalized. This is a simple way to verify a normalizer's impact on group-by operations.
 
-### 9.1. Tại sao bucket key có thể không phù hợp để hiển thị?
+### 9.1. Why Bucket Keys May Not Be Suitable for Display
 
-`"ca phe viet"` có thể là khóa thống nhất phù hợp cho filter nhưng không phải nhãn thương hiệu đẹp hoặc đúng văn phong trên giao diện. Đừng mặc định dùng aggregation key làm tên chính thức của thương hiệu.
+`"ca phe viet"` works well as a unified key for filtering, but it is not a polished or properly formatted brand label for a UI. Never assume an aggregation key should be shown directly as the official brand name.
 
-Các cách thiết kế tốt hơn:
+Better design patterns:
 
-- Lưu **brand ID** ổn định làm khóa nhóm và lấy nhãn hiển thị từ dữ liệu quản trị thương hiệu.
-- Giữ một **canonical display name** trong hệ thống nghiệp vụ.
-- Dùng `_source` của một document đại diện chỉ để minh họa, không coi một chuỗi bất kỳ trong dữ liệu là tên chính thức.
-- Nếu phải báo cáo theo các biến thể chính tả, aggregate trên field không chuẩn hóa thay vì field đã folding.
+- Store a stable **brand ID** as the grouping key and look up display labels from master brand data.
+- Maintain a **canonical display name** in the application domain.
+- Use a representative document's `_source` only for illustration, rather than treating an arbitrary string in the data as canonical.
+- If you need to report on spelling variants, aggregate on the unnormalized field instead of the folded field.
 
-### 9.2. Normalizer có thể giảm cardinality nhưng không miễn phí
+### 9.2. Normalizers Can Reduce Cardinality, but Are Not Free
 
-Nếu nhiều chuỗi khác nhau được gộp về một khóa, số unique terms giảm và bucket có thể ít hơn. Tuy nhiên, chuẩn hóa tại index time vẫn có chi phí xử lý; nhiều multi-field làm tăng lượng dữ liệu Lucene/doc values. Với dữ liệu lớn, phải đo cardinality, dung lượng index, latency và độ chính xác nghiệp vụ.
+Merging distinct strings into one key reduces unique terms and bucket counts. However, index-time normalization still has processing cost, and adding multiple multi-fields increases Lucene/doc-values storage. At scale, measure cardinality, index size, latency, and business accuracy.
 
-## 10. Sort và phạm vi áp dụng của chuẩn hóa
+## 10. Sorting and the Scope of Normalization
 
-Thử sắp xếp theo thương hiệu:
+Try sorting by brand:
 
 ```http
 GET /products-normalizer-lab/_search
@@ -633,15 +633,15 @@ GET /products-normalizer-lab/_search
 }
 ```
 
-Với `brand`, việc sort sử dụng giá trị keyword đã chuẩn hóa, nên ba biến thể `"Cà Phê Việt"` nằm ở cùng nhóm giá trị. Trường `sku` làm khóa phụ cho thứ tự ổn định giữa các document có brand bằng nhau.
+On `brand`, sorting uses the normalized keyword value, so all three `"Cà Phê Việt"` variants sit together in the same value group. `sku` acts as a secondary sort key for deterministic ordering among documents with equal brands.
 
-Nếu sắp xếp trên `brand.verbatim`, trật tự sẽ dựa trên các giá trị gốc chưa normalize và có thể khác.
+If you sort on `brand.verbatim`, the order is based on unnormalized raw strings and can differ.
 
-**Không nhầm sort từ điển theo chuỗi chuẩn hóa với sắp xếp ngôn ngữ tự nhiên.** Thứ tự `a, â, b`, quy tắc chữ hoa, dấu tiếng Việt và quy ước locale không mặc nhiên được giải quyết bởi `lowercase + asciifolding`.
+**Do not confuse lexicographical sorting on normalized strings with natural language collation.** `a, â, b` ordering, uppercase rules, Vietnamese diacritics, and locale conventions are not solved by `lowercase + asciifolding`.
 
-Nếu nghiệp vụ đòi hỏi **locale-aware collation** (ví dụ thứ tự theo bảng chữ cái tiếng Việt), cần thiết kế một khóa sort thích hợp hoặc tính năng collation được môi trường Elasticsearch hỗ trợ. Các plugin như ICU, nếu được cung cấp và cài đặt đúng, là một hướng nghiên cứu khác. Không coi bỏ dấu là thuật toán sắp xếp tiếng Việt hoàn chỉnh.
+If business requirements demand **locale-aware collation** (such as Vietnamese alphabetical sorting), design an appropriate sort key or use collation features supported by your Elasticsearch environment. Plugins such as ICU, when available and properly installed, are one option to explore. Do not treat diacritic stripping as a complete Vietnamese sorting algorithm.
 
-### 10.1. Sort trên multi-field đã chuẩn hóa
+### 10.1. Sorting on a Normalized Multi-Field
 
 ```http
 GET /products-normalizer-lab/_search
@@ -653,122 +653,122 @@ GET /products-normalizer-lab/_search
 }
 ```
 
-Câu query sắp xếp theo **toàn chuỗi `display_name` sau khi normalize**, không theo BM25 score. Trường `display_name` kiểu `text` vẫn dùng cho full-text search bằng Query DSL riêng.
+This query sorts by the **entire normalized `display_name` string**, not by BM25 score. The `text` field `display_name` remains available for full-text queries in Query DSL.
 
-## 11. Multi-fields: cách tránh mất thông tin khi cần nhiều kiểu so khớp
+## 11. Multi-Fields: Avoiding Information Loss When Multiple Match Modes Are Needed
 
-Trong ví dụ lab, `brand` có ba biểu diễn:
+In the lab example, `brand` has three representations:
 
 ```text
 _source.brand = "Cà Phê Việt"
         │
-        ├── brand            → "ca phe viet"  (fold dấu + lowercase)
+        ├── brand            → "ca phe viet"  (folded + lowercase)
         ├── brand.case_only  → "cà phê việt"  (lowercase)
-        └── brand.verbatim   → "Cà Phê Việt"  (không normalize)
+        └── brand.verbatim   → "Cà Phê Việt"  (unnormalized)
 ```
 
-Cùng một giá trị đầu vào được ánh xạ đến ba term views, phục vụ ba yêu cầu nghiệp vụ khác nhau. Đây là cách kiểm soát rõ ràng hơn việc ứng dụng tự đoán mỗi truy vấn cần chuyển chuỗi như thế nào.
+The same input value maps to three term views serving three distinct business requirements. This is far cleaner and more predictable than having the application guess how to rewrite strings for every query.
 
-### 11.1. Multi-fields không bổ sung thuộc tính vào `_source`
+### 11.1. Multi-Fields Do Not Add Properties to `_source`
 
-Khi đọc:
+When reading:
 
 ```http
 GET /products-normalizer-lab/_doc/1
 ```
 
-Bạn không nên mong thấy `brand.case_only` hay `brand.verbatim` là các key riêng trong `_source`. Chúng là **các trường lập chỉ mục phụ** được tạo từ `brand`, không phải JSON properties mà người dùng đã gửi.
+do not expect to see `brand.case_only` or `brand.verbatim` as separate keys inside `_source`. They are **secondary indexed subfields** derived from `brand`, not JSON properties submitted by the client.
 
-Nếu cần lấy chính xác giá trị đã được chuẩn hóa trong response để debug, có thể nghiên cứu tham số `fields` cho những field type được hỗ trợ, hoặc trực tiếp chạy `_analyze`. Cách hiển thị và truy xuất doc values phụ thuộc trường và phiên bản; không đồng nhất `_source` với dữ liệu trong inverted index/doc values.
+If you need to inspect the normalized values in a search response for debugging, check the `fields` parameter on supported field types or run `_analyze` directly. Retrieval and display of doc values depend on field types and version; do not conflate `_source` with inverted index/doc-values contents.
 
-### 11.2. Vì sao nên giữ một trường không chuẩn hóa cho ID?
+### 11.2. Why Keep an Unnormalized Field for IDs?
 
-Ví dụ `sku` là mã có tính định danh. Việc bỏ dấu/case có thể làm hai ID khác nhau trùng nhau về mặt tra cứu, nhất là khi mã có quy ước phân biệt chữ hoa/thường.
+For instance, `sku` is an identifier. Folding diacritics or case can make two distinct IDs collide on lookup, especially when codes follow case-sensitive conventions.
 
-Không tự gán normalizer cho:
+Never attach a normalizer by default to:
 
-- `_id` hoặc một khóa nghiệp vụ chỉ vì muốn tìm dễ hơn.
-- Token xác thực, khóa bí mật, giá trị hash.
-- Mã định danh phân biệt case hoặc dấu theo hợp đồng.
-- Trường dùng để kiểm soát quyền truy cập hoặc tenant ID nếu chưa chứng minh normalize không tạo xung đột.
+- `_id` or business keys simply to make manual typing easier.
+- Auth tokens, secret keys, or hashes.
+- Identifiers that are case- or diacritic-sensitive by contract.
+- Access-control fields or tenant IDs unless you have proven normalization cannot cause collisions.
 
-Khi muốn tìm SKU “dễ chịu” với cách người dùng nhập, hãy tạo một **trường tìm kiếm phụ** theo chính sách rõ ràng, trong khi khóa chính thức vẫn được kiểm tra exact.
+If you want forgiving SKU lookup for user input, create a **secondary search field** with explicit rules while keeping the primary key strictly exact.
 
-## 12. Normalizer, analyzer và char filter trong tiếng Việt
+## 12. Normalizers, Analyzers, and Character Filters in Vietnamese
 
-Dữ liệu tiếng Việt có một số trường hợp đặc biệt:
+Vietnamese data introduces specific considerations:
 
-1. **Dấu thanh** tạo khác biệt ngữ nghĩa. Bỏ dấu làm tăng recall nhưng có thể làm giảm precision.
-2. **Chữ `đ` và `Đ`** không nên được xử lý theo giả định thiếu kiểm chứng; nếu muốn quy đổi sang `d/D`, hãy khai báo rõ và test.
-3. **Khoảng trắng** không nhất thiết là ranh giới từ vựng. Normalizer keyword giữ toàn chuỗi, không giải quyết tách từ ghép.
-4. **Unicode normalization (NFC/NFD)**: cùng cách hiển thị có thể được biểu diễn bằng những chuỗi code point khác nhau. Các bước folding hoặc char filter có thể có tác động khác nhau; nên chuẩn hóa Unicode đầu vào theo chính sách ứng dụng và test bộ dữ liệu thực.
-5. **Biến thể chính tả và từ đồng nghĩa** không biến mất khi chỉ lowercase/folding. `"ĐTDĐ"` và `"điện thoại di động"` vẫn là hai keyword khác nhau.
-6. **Vấn đề hợp đồng dữ liệu:** nếu một hệ thống dùng `"TP.HCM"`, hệ thống khác dùng `"Thành phố Hồ Chí Minh"`, normalizer đơn giản không thể tự suy luận chúng là một địa điểm.
+1. **Tone marks** carry semantic differences. Folding diacritics boosts recall at the cost of precision.
+2. **Letters `đ` and `Đ`** should not be handled by unverified assumptions; if converting them to `d/D`, declare the mapping explicitly and test it.
+3. **Spaces** are not necessarily word boundaries. A keyword normalizer keeps the entire string as one unit and does not perform compound word segmentation.
+4. **Unicode normalization (NFC/NFD):** visually identical characters can be encoded as different code point sequences. Folding or character filters may behave differently; normalize input Unicode per application policy and test against real datasets.
+5. **Spelling variants and synonyms** do not vanish with lowercasing and folding alone. `"ĐTDĐ"` and `"điện thoại di động"` remain two completely different keywords.
+6. **Data contract issues:** if one system sends `"TP.HCM"` and another sends `"Thành phố Hồ Chí Minh"`, a simple normalizer cannot infer they denote the same city.
 
-### 12.1. Tránh áp dụng một normalizer cho tất cả field
+### 12.1. Avoid Applying One Normalizer to Every Field
 
-| Field | Chiến lược nên cân nhắc | Lý do |
+| Field | Strategy to Consider | Reason |
 | --- | --- | --- |
-| `brand` | Keyword có normalizer, kèm field raw hoặc brand ID | Gom biến thể chính tả/case trong phạm vi cho phép |
-| `category` | Keyword `lowercase` hoặc mã danh mục chuẩn từ nghiệp vụ | Filter/aggregation ổn định |
-| `name` | `text` với analyzer thích hợp, thêm `name.exact` nếu cần | Full-text và exact match có mục đích khác |
-| `city` | Keyword/ID chuẩn hóa theo danh mục địa giới | Nhiều tên gọi tắt không giải quyết bằng folding |
-| `sku` | Keyword không folding hoặc multi-field phụ | Giữ tính đúng đắn của định danh |
-| `price` | Kiểu số | Không liên quan normalizer |
-| `created_at` | Kiểu date | Không liên quan normalizer |
-| `embedding` | Kiểu vector phù hợp phiên bản | Normalizer keyword không áp dụng cho vector |
+| `brand` | Keyword with normalizer, plus raw field or brand ID | Consolidates spelling/case variants within safe bounds |
+| `category` | `lowercase` keyword or canonical business category code | Stable filtering/aggregations |
+| `name` | `text` with suitable analyzer, plus `name.exact` if needed | Full-text and exact match serve different purposes |
+| `city` | Canonical keyword/ID from a controlled location dictionary | Abbreviations cannot be resolved by folding |
+| `sku` | Unfolded keyword or secondary search subfield | Preserves identifier integrity |
+| `price` | Numeric type | Normalizer not applicable |
+| `created_at` | Date type | Normalizer not applicable |
+| `embedding` | Appropriate vector field type for your version | Keyword normalizers do not apply to vectors |
 
-Normalizer là một thành phần của thiết kế mapping, không thay thế phân tích truy vấn, pipeline chuẩn hóa nghiệp vụ hoặc quản trị danh mục dữ liệu.
+A normalizer is one piece of mapping design; it does not replace query analysis, business normalization pipelines, or master data governance.
 
-## 13. Sai lầm thường gặp và cách chẩn đoán
+## 13. Common Mistakes and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xác minh/sửa |
+| Symptom | Common Cause | How to Verify / Fix |
 | --- | --- | --- |
-| `term` trên `brand` không khớp cách mong đợi | Field không có normalizer hoặc normalizer không xử lý biến thể cụ thể | `GET /_mapping`, `POST /_analyze` |
-| Query `"phe"` không tìm được `"ca phe viet"` | `keyword` vẫn là một token | Dùng `text` field cho full-text |
-| Aggregation xuất hiện nhiều bucket cùng thương hiệu | Dữ liệu khác dấu/case, field agg là raw | Chọn normalized field hoặc brand ID chuẩn |
-| Aggregation gộp hai tên khác nhau | Folding quá mạnh, va chạm ngữ nghĩa | Chuyển sang lowercase-only hoặc phân nhóm theo ID |
-| Sort không giống thứ tự tiếng Việt | Normalizer không cung cấp collation theo locale | Thiết kế sort key/collation riêng |
-| `_source` vẫn còn dấu/chữ hoa | Normalizer chỉ áp dụng ở indexed representation | Đây là hành vi mong đợi; dùng label hiển thị phù hợp |
-| Cố gán normalizer cho `text` | Sai loại field | Dùng analyzer hoặc multi-field keyword |
-| Cố dùng tokenizer trong normalizer | Vi phạm yêu cầu một token | Chỉ dùng char/token filter được hỗ trợ |
-| Thay normalizer nhưng dữ liệu cũ không thay đổi | Index đã được lập chỉ mục với mapping cũ | Tạo index mới và reindex có kiểm soát |
-| `SKU` bị gộp ngoài ý muốn | Normalizer làm mất phân biệt case/dấu | Giữ field khóa gốc, tách field tìm kiếm |
-| Nội dung từ hai client không giống nhau | Unicode input, whitespace hoặc pipeline khác | So sánh bytes/source, Analyze API và dữ liệu trước ingest |
-| Sau khi thêm multi-field, dữ liệu cũ không có giá trị tìm kiếm phụ | Không tự index lại document đã có | Reindex/update-by-query theo kế hoạch phù hợp |
+| `term` on `brand` fails to match as expected | Field has no normalizer or normalizer misses a specific variant | `GET /_mapping`, `POST /_analyze` |
+| Query `"phe"` fails to match `"ca phe viet"` | `keyword` remains a single token | Use a `text` field for full-text search |
+| Aggregation shows multiple buckets for the same brand | Data varies in diacritics/case; agg targets raw field | Target the normalized field or canonical brand ID |
+| Aggregation merges two different names | Folding is too aggressive, causing semantic collision | Switch to lowercase-only or group by ID |
+| Sort order does not follow Vietnamese alphabet | Normalizers do not provide locale-aware collation | Design a dedicated sort key/collation |
+| `_source` still shows accents/uppercase | Normalizers only affect the indexed representation | Expected behavior; use a canonical display label |
+| Tried attaching a normalizer to a `text` field | Wrong field type | Use an analyzer or a `keyword` multi-field |
+| Tried using a tokenizer inside a normalizer | Violates the single-token requirement | Use only supported character/token filters |
+| Changed normalizer, yet old data stays unchanged | Index was already indexed under the old mapping | Create a new index and reindex systematically |
+| `SKU` values collide unexpectedly | Normalizer stripped case/diacritic distinctions | Keep the primary key raw; separate search fields |
+| Input from two clients behaves differently | Differing Unicode forms, whitespace, or ingest pipelines | Inspect source bytes, Analyze API, and pre-ingest data |
+| After adding a multi-field, old docs lack values there | Existing docs are not automatically reindexed | Reindex or run update-by-query as planned |
 
-### 13.1. Đọc lại mapping và settings thực tế
+### 13.1. Reading Back Live Mappings and Settings
 
 ```http
 GET /products-normalizer-lab/_mapping
 GET /products-normalizer-lab/_settings
 ```
 
-Xác minh rằng:
+Verify that:
 
-- `brand.normalizer` là `fold_vi`.
-- `brand.case_only.normalizer` là `lower_only`.
-- `brand.verbatim` là `keyword` không có normalizer.
-- `settings.analysis.normalizer.fold_vi` sử dụng đúng char filter và token filters.
-- Không có dynamic template khác làm thay đổi field ngoài ý muốn.
+- `brand.normalizer` is `fold_vi`.
+- `brand.case_only.normalizer` is `lower_only`.
+- `brand.verbatim` is `keyword` with no normalizer.
+- `settings.analysis.normalizer.fold_vi` uses the expected character and token filters.
+- No dynamic template is altering fields unexpectedly.
 
-### 13.2. Tránh dùng query quá phức tạp để kiểm tra bước normalize đầu tiên
+### 13.2. Avoid Jumping Straight to Complex Queries When Debugging Normalization
 
-Khi debug, nên tách các tầng:
+When debugging, isolate layers sequentially:
 
-1. Chạy `_analyze` để xác minh token đầu ra.
-2. Kiểm tra `_mapping` và `_source`.
-3. Chạy `term` query trực tiếp trên field đang xét.
-4. Chạy `terms` aggregation để quan sát bucket.
-5. Sau đó mới thử `bool`, multi-index search hoặc truy vấn phức tạp hơn.
+1. Run `_analyze` to verify the emitted token.
+2. Check `_mapping` and `_source`.
+3. Run a direct `term` query on the target field.
+4. Run a `terms` aggregation to inspect buckets.
+5. Only then test `bool`, multi-index searches, or complex queries.
 
-Nếu ngay bước 1 đã cho token không mong đợi, thêm boost, script hay đổi query type không giải quyết được nguyên nhân.
+If step 1 already emits an unexpected token, adding boosts, scripts, or changing query types will not fix the root cause.
 
-## 14. Không thể tùy tiện thay normalizer của field đã tồn tại
+## 14. Never Arbitrarily Change a Normalizer on an Existing Populated Field
 
-Mapping xác định cách dữ liệu được lập chỉ mục. Khi một field `keyword` đã có normalizer và dữ liệu đã được index, **không thể coi việc đổi normalizer là một thay đổi cấu hình đơn giản** rồi mặc định toàn bộ indexed terms cũ biến đổi theo.
+Mappings govern how data is indexed. Once a `keyword` field has a normalizer and holds indexed data, **you cannot treat changing the normalizer as a trivial config edit** and assume existing indexed terms update automatically.
 
-Ví dụ, nếu index cũ dùng:
+For example, if an old index uses:
 
 ```json
 {
@@ -778,7 +778,7 @@ Ví dụ, nếu index cũ dùng:
 }
 ```
 
-Mà index mới cần:
+and the new index requires:
 
 ```json
 {
@@ -789,30 +789,30 @@ Mà index mới cần:
 }
 ```
 
-Cách an toàn, dễ kiểm soát là **tạo index mới với settings/mapping đúng và reindex dữ liệu**, chứ không cố thay cách phân tích của trường có dữ liệu ngay tại chỗ.
+the safe, controllable path is to **create a new index with the right settings/mapping and reindex the data**, rather than attempting in-place analysis changes on a populated field.
 
-### 14.1. Quy trình chuyển đổi index
+### 14.1. Index Migration Workflow
 
 ```mermaid
 flowchart LR
-    OLD["products-v1: brand nguyên bản"] --> COPY["_reindex / ingest pipeline"]
-    COPY --> NEW["products-v2: brand normalized"]
-    NEW --> QA["So sánh mapping, counts, term query, buckets"]
-    QA --> SWAP["Chuyển read/write alias theo kế hoạch"]
-    SWAP --> APP["Ứng dụng tìm kiếm"]
+    OLD["products-v1: raw brand"] --> COPY["_reindex / ingest pipeline"]
+    COPY --> NEW["products-v2: normalized brand"]
+    NEW --> QA["Compare mapping, counts, term queries, buckets"]
+    QA --> SWAP["Switch read/write aliases per plan"]
+    SWAP --> APP["Search application"]
 ```
 
-Các bước:
+Steps:
 
-1. **Khảo sát giá trị cũ:** kiểm tra những cặp dữ liệu sẽ bị gộp sau khi folding; xác định có va chạm nguy hiểm không.
-2. **Tạo index mới:** cấu hình analysis normalizer và mapping trước khi ghi document.
-3. **Reindex dữ liệu:** dùng `_reindex` hoặc pipeline ingest tương đương. Kiểm tra thất bại do mapping, kiểu dữ liệu, số document và bộ nhớ/CPU.
-4. **Kiểm thử tìm kiếm:** so sánh truy vấn exact, aggregation, sort, kết quả không dấu và dữ liệu có dấu.
-5. **Xử lý ghi đồng thời:** reindex một lần không tự đồng bộ những update phát sinh sau thời điểm đọc nguồn; cần kế hoạch dual-write, CDC hoặc chốt thời điểm.
-6. **Chuyển alias có kiểm soát:** cập nhật đường đọc/ghi và giám sát chất lượng kết quả, có phương án rollback.
-7. **Chỉ dọn index cũ** khi đã xác nhận tính toàn vẹn và yêu cầu lưu giữ dữ liệu.
+1. **Audit existing values:** identify pairs that will collide after folding and decide if any collision is dangerous.
+2. **Create the new index:** configure normalizers and mappings before writing documents.
+3. **Reindex data:** use `_reindex` or an equivalent ingest pipeline. Monitor mapping/type errors, document counts, and CPU/memory.
+4. **Verify search behavior:** compare exact queries, aggregations, sorting, unaccented queries, and accented data.
+5. **Handle concurrent writes:** a one-shot reindex does not sync updates occurring after the source read snapshot; plan dual-writes, CDC, or a cutover checkpoint.
+6. **Controlled alias switch:** update read/write paths, monitor result quality, and keep a rollback plan.
+7. **Delete the old index only** after confirming integrity and retention requirements.
 
-Ví dụ cơ chế reindex (giả định đã tạo cả hai index, mapping đích đúng):
+Example reindex call (assuming both indexes exist and destination mapping is ready):
 
 ```http
 POST /_reindex
@@ -826,11 +826,11 @@ POST /_reindex
 }
 ```
 
-`_reindex` không tự tạo normalizer `fold_vi` trong đích nếu bạn chưa cấu hình index đích. Nó cũng không bảo đảm hai giá trị trùng nhau sau normalization là cùng một thực thể nghiệp vụ. Reindex có thể tốn nhiều tài nguyên và cần được kiểm soát trên môi trường thật.
+`_reindex` will not create `fold_vi` in the destination if you forgot to configure the destination index. Nor does it verify that two values colliding after normalization actually refer to the same business entity. Reindexing can be resource-intensive and must be controlled in production.
 
-### 14.2. Dùng alias để giảm phụ thuộc vào tên index vật lý
+### 14.2. Using Aliases to Decouple Physical Index Names
 
-Ứng dụng có thể gọi alias `products-read` thay vì gọi trực tiếp `products-v1`. Sau khi chuẩn bị `products-v2` và dữ liệu đạt yêu cầu, dùng Alias API để chuyển alias sang index mới.
+Applications can target an alias `products-read` instead of `products-v1` directly. After preparing `products-v2` and verifying its data, use the Alias API to switch the alias to the new index.
 
 ```http
 POST /_aliases
@@ -852,15 +852,15 @@ POST /_aliases
 }
 ```
 
-Ví dụ giả định alias `products-read` đang tồn tại và trỏ `products-v1`. Với hệ thống đang ghi liên tục, cần thiết kế riêng write alias, đồng bộ thay đổi phát sinh và thời điểm cutover; một lần chuyển alias không tự làm mọi bước migration trở nên nguyên tử ở cấp dữ liệu.
+This assumes `products-read` already exists and points to `products-v1`. For systems under continuous writes, design write aliases, change-capture sync, and the cutover window explicitly; an alias swap alone does not make the whole migration atomic at the data layer.
 
-## 15. Thiết kế cho ứng dụng Java và Spring Data Elasticsearch
+## 15. Designing for Java and Spring Data Elasticsearch Applications
 
-Trong Java/Spring Boot, normalizer nên là một phần của **hợp đồng mapping** được triển khai cùng index template hoặc index initialization. Đừng chỉ lowercase chuỗi trên UI rồi tin rằng server luôn xử lý giống vậy.
+In Java/Spring Boot, normalizers should be part of the **mapping contract** deployed via index templates or index initialization. Do not merely lowercase strings in the UI and assume the server handles everything identically.
 
-### 15.1. Cấp ứng dụng: phân tách dữ liệu chuẩn và dữ liệu hiển thị
+### 15.1. Application Layer: Separating Canonical Data and Display Data
 
-Một mô hình dữ liệu hợp lý có thể gồm:
+A clean data model might look like:
 
 ```json
 {
@@ -872,18 +872,18 @@ Một mô hình dữ liệu hợp lý có thể gồm:
 }
 ```
 
-Trong đó:
+Where:
 
-- `brand_id` và `category_id` là các mã ổn định để lọc, join logic ở ứng dụng hoặc làm aggregation.
-- `brand` là nhãn có thể hiển thị và có thêm normalized multi-field để tìm nhanh.
-- `sku` là định danh chính xác, không tự động folding.
-- `display_name` có thể có text analyzer để full-text và keyword subfield để sort/exact matching.
+- `brand_id` and `category_id` are stable codes for filtering, application-level joins, and aggregations.
+- `brand` is the display label, supplemented with normalized multi-fields for fast lookup.
+- `sku` is an exact identifier without automatic folding.
+- `display_name` has a text analyzer for full-text search and a keyword subfield for sorting/exact matching.
 
-Ưu tiên ID chuẩn khi hệ thống cần **tính nhất quán nghiệp vụ xuyên index, cluster hoặc ngôn ngữ**. Normalizer rất hữu ích cho cách nhập tự do nhưng không thay thế một master data dictionary.
+Prefer canonical IDs when the system requires **business consistency across indexes, clusters, or languages**. Normalizers are great for handling free-form input variations, but they do not replace a master data dictionary.
 
-### 15.2. Spring Data Elasticsearch: ý tưởng mapping
+### 15.2. Spring Data Elasticsearch: Mapping Considerations
 
-Với Spring Data Elasticsearch, loại field `Keyword` và tên normalizer thường được thể hiện thông qua annotation/cấu hình mapping, nhưng **API, tên thuộc tính và cách tạo settings phụ thuộc phiên bản thư viện**. Ví dụ mang tính định hướng:
+In Spring Data Elasticsearch, `Keyword` fields and normalizer names can be expressed via annotations or mapping configuration, though **exact APIs, attribute names, and settings generation depend on the library version**. Illustrative example:
 
 ```java
 @Document(indexName = "products-normalizer-lab")
@@ -895,7 +895,7 @@ public class ProductDocument {
     @Field(type = FieldType.Keyword)
     private String sku;
 
-    // Cần bảo đảm mapping trên server dùng normalizer "fold_vi".
+    // Ensure the server-side mapping attaches the "fold_vi" normalizer.
     @Field(type = FieldType.Keyword)
     private String brand;
 
@@ -908,126 +908,126 @@ public class ProductDocument {
     @Field(type = FieldType.Long)
     private Long price;
 
-    // Constructors/getters/setters theo thiết kế ứng dụng
+    // Constructors/getters/setters per application design
 }
 ```
 
-Đoạn mã trên minh họa kiểu field, **không tự tạo đầy đủ settings normalizer trong Elasticsearch**. Một class annotation đơn giản không đủ để tái tạo toàn bộ cấu hình `char_filter`, `normalizer` và multi-fields ở mục 5. Trong dự án thực, cần:
+The snippet illustrates field types and **does not generate the full normalizer settings in Elasticsearch by itself**. A simple class annotation is not enough to reproduce the full `char_filter`, `normalizer`, and multi-fields configuration from section 5. In real projects:
 
-- Quản lý settings/mapping JSON như một phần của deployment hoặc index template.
-- Kiểm tra mapping thực tế sau khi index được tạo.
-- Không giả định đổi annotation sẽ tự đổi mapping của index đã có dữ liệu.
-- Dùng Query DSL hướng tới đúng field (`brand`, `brand.case_only` hay `brand.verbatim`).
-- Thử với các chuỗi tiếng Việt và các trường hợp va chạm trước khi phát hành.
+- Manage settings/mapping JSON as part of deployment migrations or index templates.
+- Verify the actual mapping after index creation.
+- Do not assume editing an annotation updates mappings on an existing populated index.
+- Target the exact field in Query DSL (`brand`, `brand.case_only`, or `brand.verbatim`).
+- Test with Vietnamese strings and collision cases before release.
 
-### 15.3. Bộ test tích hợp nên kiểm tra điều gì?
+### 15.3. What Should Integration Tests Verify?
 
-Một bộ test với Elasticsearch thật (container/lab, không chỉ mock client) nên xác nhận:
+An integration test suite against real Elasticsearch (container/lab, not just mocked clients) should confirm:
 
-1. Index được tạo với normalizer mong đợi.
-2. `_analyze` cho một token `"ca phe viet"` từ `"CÀ PHÊ VIỆT"`.
-3. `term` trên `brand` khớp đủ ba biến thể thương hiệu.
-4. `term` trên `brand.case_only` không gộp dữ liệu có và không dấu.
-5. `term` trên `brand.verbatim` chỉ khớp đúng chuỗi.
-6. `terms` aggregation gộp thành hai bucket của bốn document mẫu.
-7. `_source.brand` giữ nguyên cách viết ban đầu.
-8. `sku` không bị normalizer vô tình thay đổi.
-9. Với cấu hình tiếng Việt, dữ liệu NFC/NFD và `Đ/đ` được xử lý theo chính sách đã lựa chọn.
+1. The index is created with the expected normalizers.
+2. `_analyze` returns the single token `"ca phe viet"` for `"CÀ PHÊ VIỆT"`.
+3. `term` on `brand` matches all three brand variants.
+4. `term` on `brand.case_only` does not merge accented and unaccented data.
+5. `term` on `brand.verbatim` matches only the exact raw string.
+6. `terms` aggregation merges the four sample documents into two buckets.
+7. `_source.brand` preserves the original spelling.
+8. `sku` is not altered by any unintended normalizer.
+9. With Vietnamese settings, NFC/NFD inputs and `Đ/đ` follow the chosen policy.
 
-Đối với khối lượng dữ liệu lớn, nên đo tác động lên kích thước index, ingest throughput, search latency và cache, thay vì chỉ khẳng định tính đúng đắn theo vài document lab.
+For large data volumes, also measure index size, ingest throughput, search latency, and cache behavior rather than relying solely on correctness over a handful of lab documents.
 
-## 16. Quy trình lựa chọn normalizer trong hệ thống thật
+## 16. Workflow for Choosing a Normalizer in Real Systems
 
-Hãy trả lời tuần tự:
+Answer in order:
 
-1. **Field dùng để làm gì?** Full-text, exact match, filter, sort, aggregation, ID hay nhãn hiển thị?
-2. **Có cần chia token không?** Nếu cần, đó là bài toán `text` analyzer, không phải keyword normalizer.
-3. **Có được phép bỏ phân biệt chữ hoa/thường không?** Nếu có, `lowercase` thường là điểm khởi đầu đơn giản.
-4. **Có được phép bỏ dấu không?** Nếu có, `asciifolding` và các quy tắc Unicode cần được kiểm thử kỹ với dữ liệu thực tế.
-5. **Giá trị có phân biệt danh tính không?** Với SKU, tenant ID, khóa chính hoặc field nhạy cảm, tránh folding nếu chưa chứng minh không va chạm.
-6. **Cần nhiều mức độ so khớp không?** Thiết kế multi-fields, ví dụ `brand` / `brand.case_only` / `brand.verbatim`.
-7. **Có cần nhãn hiển thị chuẩn không?** Duy trì brand ID hoặc từ điển nhãn ở tầng nghiệp vụ, không lấy bucket key làm tên thương hiệu.
-8. **Index đã có dữ liệu chưa?** Nếu cần đổi cách chuẩn hóa đã lập chỉ mục, lập kế hoạch migration/reindex.
-9. **Đang tìm trên nhiều index/cluster?** Đảm bảo mỗi nguồn có cùng quy tắc normalizer nếu muốn gộp kết quả hoặc aggregation một cách nhất quán.
-10. **Đã có kiểm thử tiếng Việt chưa?** Dùng ca có dấu, không dấu, `Đ/đ`, case, Unicode và cặp dễ trùng ngữ nghĩa.
+1. **What is the field used for?** Full-text search, exact match, filtering, sorting, aggregation, ID, or display label?
+2. **Does it need tokenization?** If yes, that is a `text` analyzer problem, not a keyword normalizer.
+3. **Is case-insensitivity allowed?** If yes, `lowercase` is usually the simple starting point.
+4. **Is diacritic stripping allowed?** If yes, `asciifolding` and Unicode rules must be tested thoroughly on real data.
+5. **Does the value define identity?** For SKUs, tenant IDs, primary keys, or sensitive fields, avoid folding unless proven collision-free.
+6. **Are multiple match strictness levels needed?** Design multi-fields, e.g., `brand` / `brand.case_only` / `brand.verbatim`.
+7. **Is a canonical display label needed?** Maintain a brand ID or label dictionary at the business layer rather than using bucket keys as brand names.
+8. **Does the index already hold data?** If indexed normalization must change, plan a migration/reindex.
+9. **Are you querying across multiple indexes/clusters?** Ensure every source applies the same normalizer rules if merging results or aggregations consistently.
+10. **Have you tested Vietnamese cases?** Include accented, unaccented, `Đ/đ`, mixed case, Unicode forms, and collision-prone pairs.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Nhu cầu | Gợi ý |
+| Requirement | Recommendation |
 | --- | --- |
-| Tìm mô tả theo từ và relevance BM25 | `text` + analyzer phù hợp |
-| Lọc danh mục không phân biệt case | `keyword` + `lowercase` normalizer hoặc mã danh mục chuẩn |
-| Gom thương hiệu có/không dấu | `keyword` + folding normalizer, sau khi đánh giá va chạm |
-| Exact match theo chuỗi gốc | `keyword` không normalizer |
-| Sort theo toàn nhãn chuẩn hóa | `keyword` normalizer, chấp nhận thứ tự không phải collation ngôn ngữ |
-| Sort theo quy tắc tiếng Việt | Khóa sort/collation riêng được kiểm chứng |
-| Lọc SKU/ID hoặc field phân quyền | Mã định danh chuẩn, exact comparison, không folding tùy tiện |
-| Có cả tìm theo từ và so khớp toàn chuỗi | Multi-field `text` + `keyword` đã normalizer |
-| Schema thay đổi khi index đã có dữ liệu | Tạo index mới, reindex, kiểm chứng và chuyển alias |
+| Search descriptions by word with BM25 relevance | `text` + appropriate analyzer |
+| Case-insensitive category filtering | `keyword` + `lowercase` normalizer, or canonical category code |
+| Grouping accented/unaccented brand variants | `keyword` + folding normalizer, after collision review |
+| Exact match on raw string | `keyword` without normalizer |
+| Sort by whole normalized label | `keyword` normalizer (accepting non-locale-collated order) |
+| Sort by Vietnamese alphabetical rules | Validated dedicated sort key or collation |
+| Filtering SKUs/IDs or authorization fields | Canonical identifier, exact comparison, no arbitrary folding |
+| Both word search and whole-string matching | Multi-field `text` + normalized `keyword` |
+| Schema change when index already has data | Create new index, reindex, verify, and swap alias |
 
-## 17. Bài tập thực hành và câu hỏi tự kiểm tra
+## 17. Practice Exercises and Self-Check Questions
 
-### Bài tập A — Viết normalizer cho category
+### Exercise A — Writing a Category Normalizer
 
-Tạo index `category-normalizer-lab` với trường `category` kiểu `keyword` chỉ có normalizer `lowercase`. Gửi ba document có giá trị `"Electronics"`, `"ELECTRONICS"`, `"electronics"`.
+Create index `category-normalizer-lab` with a `keyword` field `category` using only the `lowercase` normalizer. Ingest three documents with `"Electronics"`, `"ELECTRONICS"`, and `"electronics"`.
 
-Yêu cầu:
+Tasks:
 
-1. Truy vấn `term` với `"ELECTRONICS"`.
-2. Chạy `terms` aggregation trên `category`.
-3. Đọc `_source` của ba document.
-4. Giải thích vì sao kết quả lọc/aggregation có thể đồng nhất trong khi `_source` vẫn khác nhau.
+1. Run a `term` query with `"ELECTRONICS"`.
+2. Run a `terms` aggregation on `category`.
+3. Inspect `_source` for all three documents.
+4. Explain why filtering and aggregation results agree while `_source` still differs.
 
-### Bài tập B — Thiết kế riêng cho tiếng Việt
+### Exercise B — Custom Design for Vietnamese
 
-Với các giá trị `"Đà Nẵng"`, `"DA NANG"`, `"ĐÀ NẴNG"`, `"Đà NẴng"`, hãy chọn một chính sách giúp gom chúng vào cùng keyword khi nghiệp vụ cho phép.
+Given `"Đà Nẵng"`, `"DA NANG"`, `"ĐÀ NẴNG"`, and `"Đà NẴng"`, design a policy that groups them into the same keyword when business rules allow.
 
-Nêu rõ:
+Specify:
 
-- Các char filter/token filter cần có.
-- Token kỳ vọng sau normalization.
-- Tình huống nào có thể bị gộp ngoài ý muốn.
-- Vì sao không nên dùng cùng chính sách cho mọi field ID.
+- Required character filters and token filters.
+- Expected token after normalization.
+- Cases that could accidentally be merged.
+- Why the same policy should not be applied to all ID fields.
 
-### Bài tập C — Phân biệt term và match
+### Exercise C — Distinguishing `term` and `match`
 
-Bạn lập chỉ mục `display_name = "Tai nghe Bluetooth"` bằng một `text` field và một subfield `keyword` đã chuyển lowercase.
+You index `display_name = "Tai nghe Bluetooth"` with a `text` field and a lowercased `keyword` subfield.
 
-So sánh:
+Compare:
 
-- `match` trên `display_name` với `"Bluetooth"`.
-- `term` trên `display_name.exact` với `"tai nghe bluetooth"`.
-- `term` trên `display_name.exact` với `"bluetooth"`.
+- `match` on `display_name` with `"Bluetooth"`.
+- `term` on `display_name.exact` with `"tai nghe bluetooth"`.
+- `term` on `display_name.exact` with `"bluetooth"`.
 
-Giải thích vì sao kết quả khác nhau, dù normalizer đã giúp không phân biệt chữ hoa/thường.
+Explain why the outcomes differ even though the normalizer provides case-insensitivity.
 
-### Bài tập D — Phát hiện mất phân biệt dữ liệu
+### Exercise D — Detecting Loss of Data Distinction
 
-Một doanh nghiệp có hai nhãn `"ma"` và `"má"` thuộc hai mã sản phẩm hoặc ý nghĩa khác nhau. Nếu cấu hình `asciifolding` cho field nhãn, điều gì xảy ra với `terms` aggregation? Hãy thiết kế mô hình sử dụng một ID ổn định để vừa giữ được phân biệt nghiệp vụ vừa cho phép tìm kiếm dễ nhập.
+A business has two labels `"ma"` and `"má"` representing two distinct product codes or meanings. If `asciifolding` is configured on the label field, what happens to a `terms` aggregation? Design a model using a stable ID that preserves business distinction while still allowing forgiving search input.
 
-### Bài tập E — Migrating normalizer
+### Exercise E — Migrating a Normalizer
 
-Index `products-v1` có `brand` dạng `keyword` không normalizer và đang có dữ liệu. Yêu cầu mới muốn gộp case và dấu khi lọc thương hiệu.
+Index `products-v1` has a `brand` field of type `keyword` with no normalizer and already contains data. A new requirement asks to fold case and diacritics when filtering brands.
 
-Hãy lập kế hoạch:
+Plan the migration:
 
-1. Xác định các cặp dữ liệu sẽ trùng nhau sau normalization.
-2. Tạo `products-v2` và mapping có normalizer.
-3. Reindex, theo dõi lỗi, kiểm tra count và từ khóa.
-4. Đảm bảo những thay đổi phát sinh trong lúc reindex không bị bỏ sót.
-5. Chuyển alias, giám sát và chuẩn bị rollback.
+1. Identify pairs of existing values that will collide after normalization.
+2. Create `products-v2` and a mapping with the normalizer.
+3. Reindex, monitor errors, verify counts and terms.
+4. Ensure updates occurring during reindexing are not lost.
+5. Switch the alias, monitor, and prepare a rollback.
 
-### Câu hỏi ghi nhớ
+### Review Questions
 
-1. Normalizer và analyzer khác nhau quan trọng nhất ở đâu?
-2. Normalizer có hỗ trợ tách một chuỗi thành nhiều từ như tokenizer không?
-3. Vì sao `keyword` có normalizer vẫn không phù hợp tìm riêng một từ trong cụm?
-4. `lowercase` có tự bỏ dấu tiếng Việt không?
-5. Tại sao cần kiểm thử riêng `Đ/đ` khi thiết kế folding?
-6. Giá trị `_source.brand` có tự trở thành chuỗi không dấu sau khi ghi không?
-7. Tại sao bucket `terms` có thể khác nhãn hiển thị trong `_source`?
-8. Dùng case-insensitive query có đồng nghĩa aggregation được gộp theo case không?
-9. Vì sao không nên normalizer toàn bộ các field `sku`/`tenant_id` theo mặc định?
-10. Nếu cần đổi normalizer của field đã có dữ liệu, giải pháp an toàn là gì?
+1. What is the most important difference between a normalizer and an analyzer?
+2. Does a normalizer support splitting a string into multiple words like a tokenizer?
+3. Why is a normalized `keyword` field still unsuitable for searching a single word inside a phrase?
+4. Does `lowercase` automatically strip Vietnamese diacritics?
+5. Why should `Đ/đ` be tested explicitly when designing folding?
+6. Does `_source.brand` automatically become an unaccented string after indexing?
+7. Why can `terms` aggregation buckets differ from display labels in `_source`?
+8. Does using a case-insensitive query automatically merge aggregation buckets by case?
+9. Why should you not normalize all `sku`/`tenant_id` fields by default?
+10. When a normalizer must be changed on a field that already has data, what is the safe solution?
 
-**Ghi nhớ:** `normalizer` dành cho trường `keyword` khi cần chuẩn hóa **toàn bộ giá trị thành một token duy nhất**. Nó hỗ trợ các tình huống lọc chính xác, aggregation và sort nhất quán hơn giữa các biến thể hoa/thường hoặc có dấu, nhưng không thay thế analyzer của trường `text` và không giải quyết mọi quy tắc dữ liệu nghiệp vụ. Hãy chọn mức chuẩn hóa theo ý nghĩa từng field, giữ nguyên dữ liệu gốc khi cần, kiểm thử tiếng Việt và quản lý thay đổi mapping bằng quy trình reindex có kiểm soát.
+**Key takeaway:** A `normalizer` is meant for `keyword` fields when you need to normalize **the entire value into a single token**. It keeps exact filtering, aggregations, and sorting consistent across case or diacritic variations, without replacing `text` analyzers or solving all business data rules. Choose normalization levels per field semantics, keep raw data when needed, test Vietnamese cases, and manage mapping changes through a controlled reindexing workflow.

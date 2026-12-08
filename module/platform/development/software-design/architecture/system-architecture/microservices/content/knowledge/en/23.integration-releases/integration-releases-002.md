@@ -1,15 +1,15 @@
-# Lựa chọn monorepo hoặc polyrepo theo mô hình phối hợp trong microservices
+# Choosing Monorepo or Polyrepo Based on Coordination Models in Microservices
 
-## 1. Bối cảnh: nơi lưu mã nguồn là một quyết định về phối hợp
+## 1. Context: Where Source Code Lives Is a Coordination Decision
 
-Trong hệ thống microservices, mỗi service có thể có vòng đời riêng: nhóm phát triển riêng, pipeline kiểm thử riêng, lịch triển khai riêng, yêu cầu bảo mật riêng và hợp đồng trao đổi dữ liệu riêng. Khi hệ thống tăng từ vài service lên hàng chục service, cách tổ chức repository ảnh hưởng trực tiếp đến việc các nhóm sửa API, cập nhật thư viện chung, review thay đổi, phối hợp migration và phát hành.
+In a microservices system, each service can have its own lifecycle: its own development team, testing pipeline, deployment schedule, security requirements, and data exchange contracts. As a system grows from a few services to dozens, repository organization directly impacts how teams modify APIs, update shared libraries, review changes, coordinate migrations, and release.
 
-Có hai cách tổ chức phổ biến:
+There are two common organizational models:
 
-- **Monorepo:** nhiều service, thư viện và hợp đồng được lưu chung trong một repository Git, có thể dưới các thư mục độc lập.
-- **Polyrepo (multi-repo):** các service và thư viện được chia ra nhiều repository Git; mỗi repository có quy trình quản trị và CI/CD phù hợp.
+- **Monorepo:** multiple services, libraries, and contracts are stored together in a single Git repository, typically under independent directories.
+- **Polyrepo (multi-repo):** services and libraries are split across multiple Git repositories; each repository has its own governance and CI/CD workflow.
 
-Ví dụ:
+Example:
 
 ```text
 MONOREPO                           POLYREPO
@@ -29,36 +29,36 @@ commerce-platform/                 orders-service.git
                                    shared-observability.git
 ```
 
-**Monorepo không đồng nghĩa monolith. Polyrepo không tự bảo đảm tính độc lập của microservices.** Một monorepo vẫn có thể build, test và deploy từng service độc lập; một polyrepo vẫn có thể bị khóa phiên bản và phải phát hành tất cả service cùng lúc nếu kiến trúc có liên kết chặt.
+**Monorepo does not mean monolith. Polyrepo does not automatically guarantee microservice independence.** A monorepo can still build, test, and deploy each service independently; a polyrepo can still become version-locked and require releasing all services together if the architecture is tightly coupled.
 
-Quyết định đúng cần xuất phát từ **mô hình phối hợp thay đổi**: ai thường phải sửa cùng nhau, ai sở hữu phần nào, giới hạn quyền truy cập ra sao, quy trình đảm bảo compatibility thế nào và những thay đổi nào cần nguyên tử trong source control.
+The right decision must stem from the **change coordination model**: who frequently needs to make changes together, who owns which parts, what access boundaries exist, how compatibility is enforced, and which changes require atomicity in source control.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Phân biệt ranh giới repository, ranh giới code module, ranh giới service và ranh giới triển khai.
-2. Đánh giá monorepo/polyrepo dựa trên team ownership, tần suất thay đổi liên service, contract và độc lập phát hành.
-3. Thiết kế CI/CD theo changed paths, dependency graph và contract verification.
-4. Giải thích vì sao commit nguyên tử ở monorepo **không đồng nghĩa** triển khai nguyên tử.
-5. Xử lý shared libraries, versioning, quyền truy cập, kiểm thử chéo và thay đổi database/event schema.
-6. Xây tiêu chí lựa chọn, lộ trình chuyển đổi và guardrail để repository hỗ trợ mô hình tổ chức thực tế.
+After this lesson, you will be able to:
+1. Distinguish repository boundaries, code module boundaries, service boundaries, and deployment boundaries.
+2. Evaluate monorepo vs. polyrepo based on team ownership, cross-service change frequency, contracts, and release independence.
+3. Design CI/CD around changed paths, dependency graphs, and contract verification.
+4. Explain why an atomic commit in a monorepo **does not mean** an atomic deployment.
+5. Handle shared libraries, versioning, access control, cross-testing, and database/event schema changes.
+6. Establish selection criteria, migration paths, and guardrails so the repository supports the real organizational model.
 
-## 2. Bốn ranh giới dễ bị nhầm
+## 2. Four Easily Confused Boundaries
 
-| Ranh giới | Nó quyết định | Nó không tự quyết định |
+| Boundary | What It Determines | What It Does Not Automatically Determine |
 | --- | --- | --- |
-| **Git repository** | Commit, branch, quyền đọc/ghi, review và lịch sử mã nguồn | Service có độc lập runtime hay không |
-| **Build module/package** | Dependency nội bộ, cache, build task, artifact | Service phải deploy chung hay không |
-| **Service/process** | API, dữ liệu, tài nguyên runtime, failure boundary | Phải nằm trong repository riêng |
-| **Deployment/release unit** | Đối tượng có thể deploy/rollback, version, canary | Cấu trúc Git tương ứng một-một |
+| **Git repository** | Commits, branches, read/write permissions, reviews, and source history | Whether services are independent at runtime |
+| **Build module/package** | Internal dependencies, caching, build tasks, artifacts | Whether services must be deployed together |
+| **Service/process** | APIs, data, runtime resources, failure boundaries | Whether it must live in a separate repository |
+| **Deployment/release unit** | Deployable/rollbackable target, version, canary | One-to-one correspondence with Git structure |
 
-Ví dụ một repository Git chứa `orders` và `payments` dưới hai thư mục. Nếu mỗi service có container image riêng, database riêng và pipeline deploy riêng, đó vẫn là hai microservices độc lập ở runtime. Ngược lại, hai repo Git khác nhau nhưng bắt buộc publish đồng thời, dùng chung schema database không kiểm soát và cùng phụ thuộc một snapshot library chưa version hóa thì vẫn liên kết chặt.
+For example, a Git repository contains `orders` and `payments` under two directories. If each service has its own container image, database, and deployment pipeline, they remain two independent microservices at runtime. Conversely, two separate Git repos that require simultaneous publishing, share an uncontrolled database schema, and depend on the same unversioned snapshot library remain tightly coupled.
 
-Quy tắc thực tế: **chọn repository để tối ưu cách cộng tác và kiểm soát mã nguồn; thiết kế boundaries và deployment để giữ độc lập vận hành.** Hai nhóm quyết định có liên hệ nhưng không thay thế nhau.
+Practical rule: **choose repository structure to optimize collaboration and source control; design service boundaries and deployment to preserve operational independence.** The two sets of decisions are related, not interchangeable.
 
-## 3. Monorepo: thuận lợi khi thay đổi cần được nhìn như một tổng thể
+## 3. Monorepo: Advantageous When Changes Need to Be Viewed as a Whole
 
-Monorepo gom những thành phần có liên quan vào một Git history và một bề mặt khám phá mã nguồn.
+A monorepo consolidates related components into a single Git history and a unified code discovery surface.
 
 ```text
 commerce/
@@ -86,30 +86,30 @@ commerce/
 └── .github/workflows/
 ```
 
-### Lợi ích thường gặp
+### Common Benefits
 
-**Thay đổi có thể đi cùng một commit/PR.** Khi thêm trường `reservationId` vào event, các nhóm có thể thấy contract, publisher, consumer và bài kiểm tra tương ứng trong cùng diff. Điều này giảm khoảng mù giữa các repo khi cần một thay đổi đồng bộ ở mức mã nguồn.
+**Changes can travel in a single commit/PR.** When adding a `reservationId` field to an event, teams can see the contract, publisher, consumer, and corresponding tests in the same diff. This reduces blind spots across repos when source-level coordination is needed.
 
-**Khả năng khám phá cao.** Developer có thể tìm nơi gọi endpoint, serializer và shared library mà không phải dò nhiều repository và quyền truy cập. Các quy tắc lint, định dạng, bảo mật và build platform có thể chia sẻ.
+**High discoverability.** Developers can find endpoint callers, serializers, and shared libraries without hunting across multiple repositories and access permissions. Lint, formatting, security, and build platform rules can be shared easily.
 
-**Refactor rộng dễ kiểm soát hơn về mặt source.** Nâng một library hoặc đổi API có thể cập nhật nhiều consumer và kiểm tra tác động trong một PR, nếu build graph được xác định rõ.
+**Large-scale refactoring is easier to control at the source level.** Upgrading a library or changing an API allows updating multiple consumers and verifying impact within a single PR, provided the build graph is well-defined.
 
-**Dễ thiết lập môi trường phát triển nhất quán.** Một tập tooling, wrapper, conventions và môi trường chạy local có thể giảm khác biệt giữa các nhóm.
+**Easy to establish a consistent development environment.** A unified set of tooling, wrappers, conventions, and local runtime setups reduces variance across teams.
 
-### Chi phí và rủi ro
+### Costs and Risks
 
-- Repository lớn làm clone, indexing và tìm kiếm chậm nếu không có công cụ phù hợp.
-- Pipeline “mọi commit chạy mọi test và deploy mọi service” có thể tăng chi phí rất nhanh.
-- Shared branch và global rules có thể tạo xung đột khi nhiều team muốn nhịp thay đổi khác nhau.
-- Một PR sửa nhiều service có thể không rõ ai có quyền approve và ai chịu trách nhiệm rollback.
-- Chính sách đọc code bí mật hoặc yêu cầu cô lập pháp lý khó triển khai nếu mọi thành viên được cấp quyền đọc toàn repo.
-- Lịch sử commit chung không bảo đảm mọi service dùng cùng commit được deploy vào production.
+- Large repositories slow down cloning, indexing, and searching without proper tooling.
+- A "run every test and deploy every service on every commit" pipeline causes costs to skyrocket rapidly.
+- Shared branches and global rules can create friction when multiple teams want different change cadences.
+- A PR modifying multiple services may blur who has approval authority and who owns rollback responsibility.
+- Confidential code reading policies or legal isolation requirements are hard to enforce if every member has read access to the entire repo.
+- Shared commit history does not guarantee that every service runs from the same commit in production.
 
-**Monorepo chỉ thực sự hiệu quả ở quy mô lớn khi có build graph, ownership, quy trình review và CI chọn lọc**. Một Git repo chung nhưng thiếu những thành phần đó thường trở thành nơi các pipeline chờ nhau.
+**A monorepo only truly works at scale with a build graph, ownership rules, review workflows, and selective CI.** A single Git repo lacking these elements quickly becomes a bottleneck where pipelines wait on one another.
 
-## 4. Polyrepo: thuận lợi khi service là đơn vị sở hữu và vận hành độc lập
+## 4. Polyrepo: Advantageous When Services Are Independent Ownership and Operational Units
 
-Trong polyrepo, mỗi service hoặc mỗi nhóm artifact có repository riêng.
+In a polyrepo, each service or artifact group has its own repository.
 
 ```text
 orders-service.git
@@ -135,59 +135,59 @@ commerce-api-contracts.git
   payment-events.avsc
 ```
 
-### Lợi ích thường gặp
+### Common Benefits
 
-**Ownership rõ.** Team Orders quyết định nhịp phát hành, branch protection và quy tắc review của Orders. Những service quan trọng có thể có policy và quyền truy cập riêng.
+**Clear ownership.** The Orders team decides the release cadence, branch protection, and review rules for Orders. Critical services can have distinct policies and access controls.
 
-**Pipeline và lịch sử thay đổi cô lập.** Một commit vào Orders không tự kích hoạt build của Payments nếu không có dependency hay sự kiện contract tương ứng. Team có thể kiểm soát công nghệ và vòng đời một cách độc lập trong giới hạn kiến trúc.
+**Isolated pipelines and change histories.** A commit to Orders does not automatically trigger a Payments build unless there is a corresponding dependency or contract event. Teams can control technology choices and lifecycles independently within architectural boundaries.
 
-**Phạm vi quyền đọc/ghi nhỏ hơn.** Khi có vendor, bên đối tác hoặc mã nguồn nhạy cảm, repo riêng giúp áp dụng access boundary cụ thể hơn.
+**Smaller read/write permission scope.** When working with vendors, partners, or sensitive source code, separate repos allow enforcing granular access boundaries.
 
-**Tăng tính chịu trách nhiệm về API công khai.** Vì không thể tùy tiện sửa mã của consumer cùng lúc, provider có xu hướng coi API/schema version như hợp đồng được publish.
+**Stronger accountability for public APIs.** Because providers cannot arbitrarily edit consumer code at the same time, they tend to treat API/schema versions as published contracts.
 
-### Chi phí và rủi ro
+### Costs and Risks
 
-- Thay đổi liên service cần nhiều PR, thứ tự merge và release được điều phối.
-- Nâng shared library cho 40 repo có thể đòi automation và phụ thuộc version hóa chặt.
-- Khó phát hiện consumer bị ảnh hưởng nếu không có catalog dependency và contract registry.
-- Tooling, bảo mật, pipeline template dễ bị lệch nếu các team sao chép cấu hình rồi quên cập nhật.
-- Một thay đổi cần phối hợp có thể tạm thời ở trạng thái “repo A đã merge, repo B chưa”, cần quy trình compatibility.
-- Tracing và chẩn đoán một lỗi không nên phụ thuộc vào việc ghép thủ công các revision từ từng repo.
+- Cross-service changes require multiple PRs, coordinated merge ordering, and coordinated releases.
+- Upgrading a shared library across 40 repos may require automation and strict versioned dependencies.
+- Discovering affected consumers is difficult without a dependency catalog and contract registry.
+- Tooling, security checks, and pipeline templates easily drift if teams copy configurations and forget to update them.
+- A coordinated change can temporarily sit in a state where "repo A is merged, repo B is not," requiring strict compatibility processes.
+- Tracing and diagnosing a bug must not depend on manually piecing together revisions from individual repos.
 
-**Polyrepo chỉ giúp giảm phối hợp khi ranh giới service và contract đủ ổn định.** Nếu mỗi thay đổi nhỏ phải sửa bốn repo cùng lúc, việc tách repo đang che giấu coupling kiến trúc.
+**Polyrepo only reduces coordination overhead when service boundaries and contracts are sufficiently stable.** If every minor change requires editing four repos simultaneously, splitting repos is merely masking architectural coupling.
 
-## 5. Trục lựa chọn: mô hình phối hợp của nhóm
+## 5. The Decision Axis: Team Coordination Model
 
-Thay vì bắt đầu bằng “repo nào tốt hơn”, hãy nhìn **kiểu thay đổi và quyền ra quyết định** của tổ chức.
+Instead of starting with "which repo model is better," examine the organization's **change patterns and decision-making authority**.
 
-| Mô hình phối hợp | Dấu hiệu | Hướng ưu tiên để cân nhắc |
+| Coordination Model | Indicators | Direction to Prioritize |
 | --- | --- | --- |
-| Một nhóm nhỏ sở hữu nhiều service | Cùng người sửa API và consumer; thay đổi xuyên service thường xuyên | Monorepo có thể giảm chi phí điều phối |
-| Nhiều nhóm nhưng dùng chung platform chuẩn | Cần refactor/lint/security rollout đồng bộ, có công cụ changed-target build | Monorepo với ownership rõ là phương án hợp lý |
-| Nhiều nhóm có quyền phát hành độc lập | Hợp đồng tương đối ổn định; số thay đổi liên service thấp | Polyrepo thường phù hợp |
-| Dịch vụ có dữ liệu hoặc mã nguồn nhạy cảm riêng | Yêu cầu phân quyền đọc/ghi, audit hoặc tách nhà thầu | Polyrepo hoặc repository riêng cho vùng nhạy cảm |
-| Có platform team quản trị toolchain | Team muốn độc lập service nhưng cần chuẩn chung | Cả hai mô hình đều được; tập trung vào template, catalog và policy |
-| Hệ thống chứa nhiều ngôn ngữ/stack | Build cần isolation mạnh, toolchains khác nhau | Polyrepo dễ cô lập; monorepo vẫn khả thi nếu build graph tốt |
-| Các nhóm liên tục phải chỉnh cùng contract | Đang thiếu compatibility policy hoặc domain boundary sai | Cải thiện contract trước; repo không tự chữa coupling |
+| Small team owning multiple services | Same people modify API and consumer; frequent cross-service changes | Monorepo can reduce coordination overhead |
+| Multiple teams sharing a standardized platform | Need synchronized refactor/lint/security rollouts; changed-target build tooling available | Monorepo with clear ownership is reasonable |
+| Multiple teams with independent release authority | Relatively stable contracts; low cross-service change rate | Polyrepo is often suitable |
+| Services with distinct sensitive data or source code | Strict read/write access separation, audit, or contractor isolation required | Polyrepo or dedicated repository for sensitive zones |
+| Dedicated platform team managing toolchains | Teams want service independence but need shared standards | Either model works; focus on templates, catalog, and policies |
+| System spanning multiple languages/stacks | Builds need strong isolation and diverse toolchains | Polyrepo isolates easily; monorepo remains viable with a strong build graph |
+| Teams constantly modifying the same contracts together | Lacking compatibility policies or flawed domain boundaries | Fix contracts first; repository layout alone does not cure coupling |
 
-Đừng dùng **số service** làm tiêu chí duy nhất. Năm service của năm công ty khác nhau có nhu cầu phân quyền khác hẳn năm mươi service do một platform team quản lý với build system mạnh.
+Do not use **service count** as the sole criterion. Five services across five different companies have vastly different permission needs than fifty services managed by one platform team with a strong build system.
 
-### Câu hỏi khảo sát thực tế
+### Practical Assessment Questions
 
-1. Trong 20–50 PR gần nhất, bao nhiêu PR phải sửa nhiều service?
-2. Những thay đổi chéo đó là refactor source thật sự cần đi cùng nhau, hay do coupling hợp đồng cần được cải thiện?
-3. Mỗi service có owner và lịch deploy/rollback riêng không?
-4. Quyền đọc mã nguồn có thống nhất hay có nhóm/đối tác phải bị giới hạn?
-5. Nếu service A thay đổi contract, team B phát hiện và xác nhận tương thích bằng cách nào?
-6. Nếu shared library cần vá bảo mật gấp, cần bao lâu để tất cả consumer sử dụng bản đã vá?
-7. Chi phí CI, thời gian clone/build và tần suất flaky test hiện tại ra sao?
-8. Một ngày làm việc có bao nhiêu lần phải chuyển repository, đồng bộ local scripts hoặc tạo nhiều PR cho một thay đổi?
+1. Out of the last 20–50 PRs, how many required editing multiple services?
+2. Were those cross-cutting changes genuine source refactors that belong together, or symptoms of contract coupling needing improvement?
+3. Does each service have its own owner and deploy/rollback schedule?
+4. Is source read access uniform, or must certain teams/partners be restricted?
+5. When service A changes a contract, how does team B detect and verify compatibility?
+6. When a shared library needs an urgent security patch, how long does it take all consumers to adopt the patched version?
+7. What are the current CI costs, clone/build times, and flaky test rates?
+8. In a typical workday, how often do developers switch repositories, sync local scripts, or open multiple PRs for one change?
 
-Hãy xem dữ liệu về **thời gian phối hợp, lead time và tần suất thay đổi chéo**, thay vì quyết định chỉ từ sở thích Git của từng người.
+Look at data on **coordination time, lead time, and cross-change frequency**, rather than deciding purely from individual Git preferences.
 
-## 6. Atomic commit không phải atomic deployment
+## 6. Atomic Commits Are Not Atomic Deployments
 
-Một ưu điểm của monorepo là có thể commit sửa cả producer và consumer cùng lúc:
+One advantage of a monorepo is the ability to commit changes to both producer and consumer simultaneously:
 
 ```text
 Commit 7f1a:
@@ -196,7 +196,7 @@ Commit 7f1a:
   services/orders/PaymentConsumer.java
 ```
 
-Tuy nhiên production có thể đang chạy:
+However, production may currently be running:
 
 ```text
 Payment Service: revision 7f1a (new)
@@ -204,19 +204,19 @@ Orders Service:  revision 4c2b (old)
 Inventory:       revision a8d0 (unchanged)
 ```
 
-Nếu event mới không tương thích với consumer cũ, monorepo vẫn bị lỗi. Commit nguyên tử chỉ cho thấy **mã nguồn thay đổi trong cùng snapshot**, không bắt các service rollout cùng thời điểm. Rollout phân tán có network delay, canary, retry, rollback độc lập và một khoảng thời gian chạy lẫn phiên bản.
+If the new event is incompatible with the old consumer, the monorepo deployment will still fail. An atomic commit only proves that **source code changed in the same snapshot**, not that services roll out at the exact same instant. Distributed rollouts involve network delays, canaries, retries, independent rollbacks, and windows of mixed-version execution.
 
-Do đó mọi hệ microservices phải thiết kế:
-- **Backward compatibility:** producer mới không phá consumer cũ đang dùng.
-- **Forward compatibility:** consumer mới có thể xử lý dữ liệu từ producer cũ khi cần.
-- **Expand/contract migrations:** thêm khả năng mới trước, chuyển consumer sau, loại bỏ schema/field cũ cuối cùng.
-- **Version-aware deployment:** xác định service nào đang chạy với contract/artifact version nào.
+Therefore, every microservices system must design for:
+- **Backward compatibility:** a new producer does not break existing old consumers.
+- **Forward compatibility:** a new consumer can handle data from an old producer when necessary.
+- **Expand/contract migrations:** add new capabilities first, migrate consumers next, remove old schemas/fields last.
+- **Version-aware deployment:** know which service is running with which contract/artifact version.
 
-Monorepo hỗ trợ review thay đổi đa thành phần; polyrepo buộc biểu diễn nhiều phần qua PR/release riêng. Cả hai vẫn cần kiểm soát compatibility trong runtime.
+A monorepo aids reviewing multi-component changes; polyrepo forces expressing multi-part changes via separate PRs/releases. Both still require runtime compatibility enforcement.
 
-## 7. Thay đổi API và event: phối hợp bằng contract, không bằng vị trí repo
+## 7. Changing APIs and Events: Coordinate via Contracts, Not Repo Location
 
-Ví dụ Orders tiêu thụ event `PaymentSucceeded` có schema:
+For example, Orders consumes a `PaymentSucceeded` event with the schema:
 
 ```json
 {
@@ -227,25 +227,25 @@ Ví dụ Orders tiêu thụ event `PaymentSucceeded` có schema:
 }
 ```
 
-Payment team muốn đổi `orderId` thành `checkoutId`. Xóa field cũ ngay có thể khiến consumer cũ thất bại.
+The Payment team wants to rename `orderId` to `checkoutId`. Dropping the old field immediately can cause old consumers to fail.
 
-Lộ trình **expand → migrate → contract**:
+The **expand → migrate → contract** path:
 
-1. **Expand:** producer bổ sung `checkoutId` mà vẫn giữ `orderId` trong giai đoạn chuyển; xác định quy tắc giá trị/semantics.
-2. **Verify:** contract tests xác nhận consumer cũ vẫn đọc được event mới và consumer mới có thể đọc event cũ nếu điều này cần trong rollout.
-3. **Migrate:** Orders cập nhật đọc trường mới, deploy và quan sát các instance/consumer group chuyển xong.
-4. **Contract:** chỉ bỏ `orderId` khi các consumer hỗ trợ đã chuyển, dữ liệu/event lịch sử được xử lý theo chính sách và registry cho phép.
-5. **Retire:** cập nhật tài liệu, schema compatibility checks và thời hạn ngừng hỗ trợ.
+1. **Expand:** the producer adds `checkoutId` while keeping `orderId` during the transition period; define value/semantics rules.
+2. **Verify:** contract tests confirm the old consumer can still read the new event and the new consumer can read the old event if required during rollout.
+3. **Migrate:** Orders updates to read the new field, deploys, and observes instances/consumer groups completing the switch.
+4. **Contract:** remove `orderId` only when supported consumers have migrated, historical data/events are handled per policy, and the registry permits it.
+5. **Retire:** update documentation, schema compatibility checks, and end-of-support timelines.
 
-Trong monorepo, các sửa đổi source của producer/consumer có thể nằm cùng một PR nhưng vẫn triển khai theo các bước trên. Trong polyrepo, contract version và PR của từng consumer phải được liên kết qua issue/release plan, đồng thời CI provider xác minh những contract được hỗ trợ.
+In a monorepo, producer/consumer source edits may sit in the same PR yet still deploy sequentially through the steps above. In a polyrepo, contract versions and individual consumer PRs must be linked via issues/release plans, while provider CI verifies supported contracts.
 
-Với database, nguyên tắc tương tự: đừng xóa cột đang được version cũ đọc trong lúc service đang rolling deploy. Với gRPC/Protobuf, chú ý field numbers và reserved fields; với event schema registry, áp dụng compatibility mode phù hợp. Đừng chỉ xem đổi tên field là refactor nội bộ nếu dữ liệu đã qua ranh giới service.
+For databases, the same principle applies: never drop a column read by an older version while the service is undergoing a rolling deploy. For gRPC/Protobuf, pay attention to field numbers and reserved fields; for event schema registries, apply appropriate compatibility modes. Never treat a field rename as an internal refactor once data crosses service boundaries.
 
-## 8. Ownership và review: ai có quyền thay đổi phần nào?
+## 8. Ownership and Reviews: Who Can Change What?
 
-### Trong monorepo
+### In a Monorepo
 
-Cần mô tả owner theo đường dẫn, ví dụ GitHub CODEOWNERS:
+You must define owners by path, such as GitHub CODEOWNERS:
 
 ```text
 /services/orders/       @orders-team
@@ -255,33 +255,33 @@ Cần mô tả owner theo đường dẫn, ví dụ GitHub CODEOWNERS:
 /tooling/               @platform-team
 ```
 
-Đây là ví dụ pattern; review bắt buộc còn phụ thuộc branch protection và cấu hình hosting Git. CODEOWNERS không tự thay thế phân quyền đọc Git.
+This is an example pattern; mandatory reviews also depend on branch protection and Git hosting configuration. CODEOWNERS alone does not replace Git read permissions.
 
-Quy tắc có thể gồm:
-- PR sửa một service cần review của nhóm sở hữu.
-- PR đổi contract công khai cần review của provider và đại diện consumer có liên quan.
-- PR sửa build logic hoặc shared libraries cần platform owner.
-- PR sửa nhiều service phải nêu phạm vi rollout và khả năng tương thích.
-- CI chỉ chạy target bị ảnh hưởng, nhưng có trường hợp phải chạy kiểm tra toàn repository.
+Rules may include:
+- A PR modifying a service requires review from its owning team.
+- A PR changing a public contract requires review from the provider and affected consumer representatives.
+- A PR modifying build logic or shared libraries requires platform owner approval.
+- A PR modifying multiple services must state the rollout scope and compatibility guarantees.
+- CI runs only affected targets, though certain cases require repository-wide checks.
 
-Rủi ro cần quản lý: người có quyền merge chung có thể tạo thay đổi sâu ở service họ không sở hữu nếu protections không được cấu hình; mono ownership phải thực thi trong quy trình.
+Risk to manage: users with broad merge privileges can push deep changes to services they do not own if protections are misconfigured; mono-ownership must be enforced in workflow policies.
 
-### Trong polyrepo
+### In a Polyrepo
 
-Mỗi repo áp dụng owner/reviewer và branch protection riêng. Vấn đề chuyển sang **trách nhiệm kết nối**:
-- Provider contract nằm ở đâu và ai quản lý version?
-- Consumer có nhận thông báo khi provider thay breaking change không?
-- Shared library có owner, release notes và lịch deprecation không?
-- Team nào điều phối một change cần merge ba PR?
-- Khi production lỗi, team nào truy vết tổ hợp release thực tế?
+Each repo enforces its own owners/reviewers and branch protection. The challenge shifts to **connective responsibility**:
+- Where do provider contracts live and who manages versioning?
+- Are consumers notified when a provider introduces a breaking change?
+- Do shared libraries have owners, release notes, and deprecation schedules?
+- Which team coordinates a change requiring three PRs to be merged?
+- When production fails, which team traces the actual combination of deployed releases?
 
-Nếu không trả lời được, polyrepo có thể có ownership cục bộ tốt nhưng thiếu owner của **hành trình nghiệp vụ xuyên service**.
+Without clear answers, a polyrepo may exhibit strong local ownership while lacking ownership of **cross-service business journeys**.
 
-## 9. Shared libraries: đừng để “dùng chung” biến thành coupling
+## 9. Shared Libraries: Don't Let "Sharing" Become Coupling
 
-Các service có thể cần dùng chung tracing, authentication helpers, logging conventions hoặc client SDK. Nhưng thư viện chung cần có boundary và versioning.
+Services often need to share tracing, authentication helpers, logging conventions, or client SDKs. However, shared libraries require clear boundaries and versioning.
 
-**Trong monorepo**, library có thể được tham chiếu trực tiếp bằng build graph:
+**In a monorepo**, libraries can be referenced directly via the build graph:
 
 ```text
 commerce/
@@ -290,44 +290,44 @@ commerce/
   services/payments/
 ```
 
-Một thay đổi ở `libraries/observability` có thể cần build/test tất cả consumer bị ảnh hưởng. Điều này giúp kiểm chứng ở cùng revision nhưng cũng có thể làm đổi hàng chục service nếu dependency không được quản lý.
+A change in `libraries/observability` may trigger builds/tests across all affected consumers. This enables verification at the same revision, yet can also force changes across dozens of services if dependencies are poorly managed.
 
-**Trong polyrepo**, thư viện thường được publish thành artifact có version:
+**In a polyrepo**, libraries are typically published as versioned artifacts:
 
 ```text
 com.example.platform:observability-starter:2.4.1
 ```
 
-Mỗi service chủ động nâng version, cần audit consumer còn dùng version cũ và automation tạo PR cập nhật. Tránh phát hành cùng một artifact mutable dưới một version cố định vì làm mất tính tái lập.
+Each service proactively upgrades versions, requiring audits of consumers on older versions and automation to open update PRs. Avoid publishing mutable artifacts under a fixed version, as this destroys reproducibility.
 
-Nên ưu tiên chia sẻ:
-- Cross-cutting concerns ổn định: telemetry conventions, security primitives đã kiểm chứng, build conventions.
-- Client SDK hoặc DTO được sinh từ **contract được version hóa**.
-- Utilities tổng quát có API rõ ràng.
+Prefer sharing:
+- Stable cross-cutting concerns: telemetry conventions, vetted security primitives, build conventions.
+- Client SDKs or DTOs generated from **versioned contracts**.
+- General-purpose utilities with clean APIs.
 
-Nên thận trọng khi chia sẻ:
-- Entity JPA, model database và domain aggregates giữa nhiều bounded context.
-- “Common” module chứa business logic thay đổi liên tục và ép tất cả service nâng version cùng lúc.
-- Cơ chế truy cập trực tiếp database của service khác.
-- Shared library phụ thuộc trực tiếp vào cấu trúc internal implementation của nhiều service.
+Be cautious when sharing:
+- JPA entities, database models, and domain aggregates across multiple bounded contexts.
+- "Common" modules containing rapidly changing business logic that forces every service to upgrade simultaneously.
+- Mechanisms that directly access another service's database.
+- Shared libraries that depend directly on internal implementation structures of multiple services.
 
-Nếu service Orders phải chờ Payments phát hành shared domain model mới để đổi một trạng thái riêng, vấn đề trước tiên là coupling, không đơn thuần là chọn repo chưa tối ưu.
+If the Orders service must wait for Payments to release a new shared domain model just to change an internal status, the primary issue is coupling—not merely a suboptimal repo choice.
 
-## 10. Monorepo CI/CD: chạy đúng những target bị ảnh hưởng
+## 10. Monorepo CI/CD: Run Only Affected Targets
 
-Sai lầm phổ biến:
+Common mistake:
 
 ```text
-Mỗi commit:
-  build tất cả service
-  chạy tất cả unit + integration + E2E
-  build tất cả Docker images
-  deploy tất cả service
+Every commit:
+  build all services
+  run all unit + integration + E2E tests
+  build all Docker images
+  deploy all services
 ```
 
-Với 50 service, cách này dễ khiến thay đổi một file README kích hoạt hàng giờ CI. Monorepo cần **affected-target analysis** và cache đủ tin cậy.
+With 50 services, this easily turns a single README edit into hours of CI. A monorepo requires **affected-target analysis** and reliable caching.
 
-### Mô hình phụ thuộc
+### Dependency Model
 
 ```text
 changed files
@@ -352,34 +352,34 @@ publish immutable artifacts
 deploy selected services only
 ```
 
-Ví dụ:
+Examples:
 
-| File thay đổi | Những việc nên cân nhắc chạy |
+| Changed Files | Actions to Consider Running |
 | --- | --- |
-| `services/orders/src/**` | Orders compile, unit, component, integration liên quan |
+| `services/orders/src/**` | Orders compile, unit, component, and relevant integration tests |
 | `contracts/payment-event.avsc` | Validate schema, provider/consumer contract tests, affected services |
-| `libraries/observability/**` | Tests của library và mọi service thực sự phụ thuộc vào nó |
-| `tooling/build-logic/**` | Kiểm tra build rộng hơn vì rule có thể tác động toàn repo |
-| `infra/gateway/**` | Gateway tests và smoke/route checks liên quan |
-| `docs/**` | Lint docs/link nếu cần; không tự deploy tất cả service |
+| `libraries/observability/**` | Library tests and every service that actually depends on it |
+| `tooling/build-logic/**` | Broader build checks because rules can impact the entire repo |
+| `infra/gateway/**` | Gateway tests and relevant smoke/route checks |
+| `docs/**` | Docs/link linting if needed; do not auto-deploy all services |
 
-Chỉ dùng file path filter là chưa đủ khi có transitive dependencies. Nếu library A thay đổi và Orders phụ thuộc A, Orders phải được đưa vào affected set dù `services/orders` không có file được sửa.
+File path filters alone are insufficient when transitive dependencies exist. If library A changes and Orders depends on A, Orders must enter the affected set even if no file under `services/orders` was edited.
 
-Nếu phân tích thay đổi không thể xác định ảnh hưởng an toàn, fallback hợp lý là chạy phạm vi rộng hơn; **không bỏ qua test vì graph thất bại**.
+If change analysis cannot safely determine impact, the sensible fallback is running a broader scope; **never skip tests because the dependency graph failed**.
 
-### Cache và tính tái lập
+### Caching and Reproducibility
 
-- Cache theo toolchain, dependency lock và input thực sự; tránh cache sai giữa các branch.
-- Phân biệt artifact build của từng service và tag version theo immutable Git SHA hoặc digest.
-- Không dùng mutable `latest` để chứng minh test ở PR khớp image triển khai.
-- Không để một workflow deploy mọi service chỉ vì repository có một revision mới.
-- Khi thư viện build dùng chung thay đổi, tuyên bố rõ downstream target nào bị rebuild.
+- Cache keyed by toolchain, dependency lockfiles, and actual inputs; prevent cross-branch cache poisoning.
+- Separate build artifacts per service and tag versions by immutable Git SHA or digest.
+- Never use a mutable `latest` tag to claim PR tests match the deployed image.
+- Never let a single workflow deploy every service just because the repository has a new revision.
+- When a shared build library changes, explicitly declare which downstream targets are rebuilt.
 
-Một số tổ chức dùng Bazel, Nx, Pants, Turborepo hoặc build orchestration riêng. Với Gradle multi-project, Gradle có project dependency graph, configuration cache/build cache khi cấu hình phù hợp và khả năng gọi task theo project. Công cụ nào cũng cần policy affected-target phù hợp; không nên coi tên tool là bảo đảm CI tối ưu.
+Some organizations use Bazel, Nx, Pants, Turborepo, or custom build orchestration. With Gradle multi-project builds, Gradle provides a project dependency graph, configuration/build caching when properly configured, and project-scoped task invocation. Any tool still requires proper affected-target policies; never treat a tool's name as a guarantee of optimal CI.
 
-## 11. Ví dụ monorepo dùng Gradle multi-project
+## 11. Monorepo Example Using Gradle Multi-Project
 
-Một cấu trúc Java/Spring Boot minh họa:
+An illustrative Java/Spring Boot structure:
 
 ```text
 commerce/
@@ -393,7 +393,7 @@ commerce/
     tracing/build.gradle
 ```
 
-`settings.gradle` có thể khai báo project paths (cần khớp layout thực tế):
+`settings.gradle` can declare project paths (must match actual layout):
 
 ```groovy
 rootProject.name = 'commerce'
@@ -403,7 +403,7 @@ include ':services:payments'
 include ':libraries:tracing'
 ```
 
-Mỗi service có build task riêng:
+Each service has its own build tasks:
 
 ```text
 ./gradlew :services:orders:test
@@ -412,24 +412,24 @@ Mỗi service có build task riêng:
 ./gradlew :services:payments:bootJar
 ```
 
-Các lệnh minh họa cách gọi project task, không phải hướng dẫn chạy trực tiếp trên một repository cụ thể. Trên Windows có thể dùng `gradlew.bat` nếu phù hợp.
+These commands illustrate project task invocation, not literal instructions for a specific repository. On Windows, `gradlew.bat` can be used where appropriate.
 
-Ví dụ Orders phụ thuộc thư viện tracing nhưng không phụ thuộc source code Payments:
+For example, Orders depends on the tracing library but does not depend on Payments source code:
 
 ```groovy
 dependencies {
     implementation project(':libraries:tracing')
-    // Orders tương tác với Payments qua client/protocol contract.
+    // Orders interacts with Payments via client/protocol contracts.
 }
 ```
 
-Nếu Payments triển khai riêng, **không tạo dependency Gradle trực tiếp vào module runtime của Payments** chỉ để dùng vài DTO. Hãy sinh client từ OpenAPI/Protobuf hoặc dùng artifact contract/SDK có version và ownership rõ.
+If Payments deploys separately, **do not create a direct Gradle dependency on Payments' runtime module** just to reuse a few DTOs. Generate clients from OpenAPI/Protobuf or use a contract/SDK artifact with clear versioning and ownership.
 
-Trong mono, Gradle composite hoặc multi-project giúp tái sử dụng build conventions nhưng chỉ tốt khi không tạo vòng dependency và không ép tất cả module chạy chung một tiến trình Spring Boot.
+In a monorepo, Gradle composite or multi-project builds help reuse build conventions, provided they avoid dependency cycles and do not force every module into a single Spring Boot process.
 
-## 12. Polyrepo CI/CD: phiên bản artifact và tương thích là trung tâm
+## 12. Polyrepo CI/CD: Artifact Versioning and Compatibility at the Center
 
-Với polyrepo, mỗi repo có pipeline độc lập:
+In a polyrepo, each repo runs an independent pipeline:
 
 ```text
 orders-service.git
@@ -441,19 +441,19 @@ payments-service.git
 commerce-contracts.git
   PR → schema validation → compatibility verification
                              |
-                             +→ báo consumer/provider cần kiểm tra
+                             +→ notify consumers/providers requiring checks
 ```
 
-Các thực hành quan trọng:
-1. **Mỗi artifact có identity bất biến:** version, commit SHA, image digest, SBOM khi yêu cầu.
-2. **Mỗi contract có version/scheme rõ:** consumer biết cần artifact nào; provider biết các contract còn được hỗ trợ.
-3. **Release notes có tác động:** ghi breaking changes, migration và deprecation window.
-4. **Dependency automation:** bot tạo PR cập nhật SDK, client, shared library và kiểm tra CI ở consumer.
-5. **Cross-repo orchestration:** thay đổi cần nhiều repo có issue/plan liên kết và các mốc “provider compatible”, “consumer migrated”, “old path retired”.
-6. **Service catalog:** ánh xạ owner, repo, runtime service, API schema, topic, database và deployment environment.
-7. **Compatibility gate:** không publish breaking API chỉ vì producer build thành công.
+Key practices:
+1. **Every artifact has an immutable identity:** version, commit SHA, image digest, SBOM when required.
+2. **Every contract has clear versioning/schemes:** consumers know which artifact they need; providers know which contracts remain supported.
+3. **Impactful release notes:** document breaking changes, migrations, and deprecation windows.
+4. **Dependency automation:** bots open PRs to update SDKs, clients, and shared libraries and trigger consumer CI checks.
+5. **Cross-repo orchestration:** multi-repo changes track linked issues/plans with milestones for "provider compatible", "consumer migrated", and "old path retired".
+6. **Service catalog:** maps owners, repos, runtime services, API schemas, topics, databases, and deployment environments.
+7. **Compatibility gate:** never publish a breaking API merely because the producer build succeeded.
 
-Ví dụ luồng publish một library:
+Example library publish flow:
 
 ```text
 shared-security.git
@@ -464,18 +464,18 @@ shared-security.git
    +--> dependency bot opens PR in orders.git
    +--> dependency bot opens PR in payments.git
    |
-   +--> mỗi consumer tự test, review, release
+   +--> each consumer tests, reviews, and releases independently
 ```
 
-Cơ chế này tốn chi phí điều phối, nhưng đổi lại mỗi consumer chọn thời điểm nâng version trong giới hạn deadline bảo mật và compatibility.
+This mechanism carries coordination cost, but in return each consumer chooses when to upgrade within security and compatibility deadlines.
 
-## 13. Contract tests và consumer-driven compatibility
+## 13. Contract Tests and Consumer-Driven Compatibility
 
-**Contract testing** là cơ chế quan trọng trong cả hai chiến lược repo. Một provider “pass unit tests” không chứng minh consumer còn đọc được response hoặc event sau thay đổi.
+**Contract testing** is critical under both repository strategies. A provider "passing unit tests" does not prove consumers can still read responses or events after a change.
 
-### HTTP contract
+### HTTP Contracts
 
-Consumer Orders thực sự cần từ Payments:
+What consumer Orders actually needs from Payments:
 
 ```http
 GET /internal/payments/pay-42
@@ -490,79 +490,79 @@ Content-Type: application/json
 }
 ```
 
-Consumer contract nêu behavior mà Orders dựa vào; provider verification chạy với implementation Payments và các state tương ứng. Nếu provider đổi `status` thành object không tương thích, gate phải bắt được trước release.
+The consumer contract specifies the behavior Orders relies on; provider verification runs against the Payments implementation and corresponding states. If the provider changes `status` into an incompatible object, the gate must catch it before release.
 
-### Event contract
+### Event Contracts
 
-Với Kafka, RabbitMQ hoặc event bus, contract gồm schema, topic, key, partitioning assumptions, semantic của event, versioning, ordering và xử lý event trùng. Schema registry/compatibility checks giúp nhưng không thể bảo đảm mọi thay đổi semantic hợp lệ. Đổi `amount` từ “đơn vị tiền nhỏ nhất” sang “đơn vị tiền nguyên” có thể không đổi kiểu dữ liệu mà vẫn phá nghiệp vụ.
+With Kafka, RabbitMQ, or an event bus, contracts cover schema, topic, key, partitioning assumptions, event semantics, versioning, ordering, and duplicate handling. Schema registries and compatibility checks help, but cannot guarantee every semantic change is valid. Changing `amount` from "minor currency units" to "major currency units" keeps the data type identical while still breaking business logic.
 
-### Liên kết contract với model repo
+### Linking Contracts to the Repo Model
 
-- **Monorepo:** PR có thể sửa provider, consumer và contract cùng lúc; CI kiểm tra tất cả affected consumers trước merge.
-- **Polyrepo:** consumer publish expectation vào broker/registry hoặc artifact; provider CI kiểm tra những consumer versions đang active. Contract có thể ở repo riêng hoặc do từng consumer sở hữu, tùy quy trình.
-- **Cả hai:** runtime có thể chứa nhiều version; cần verification dựa trên môi trường đang triển khai và dự kiến deploy, không chỉ branch mới nhất.
+- **Monorepo:** a PR can modify the provider, consumer, and contract together; CI checks all affected consumers before merge.
+- **Polyrepo:** consumers publish expectations to a broker/registry or artifact; provider CI verifies active consumer versions. Contracts may reside in a dedicated repo or be owned per consumer depending on workflow.
+- **Both:** runtime can host multiple versions simultaneously; verification must target deployed and soon-to-be-deployed environments, not just the latest branch.
 
-Contract test bổ sung cho integration/E2E; không thay thế kiểm tra auth, TLS, network và hành trình nghiệp vụ.
+Contract tests complement integration/E2E tests; they do not replace auth, TLS, networking, and business journey verification.
 
-## 14. Tần suất thay đổi chéo: dấu hiệu nên đo
+## 14. Cross-Service Change Frequency: Signals to Measure
 
-Giả sử nhóm khảo sát 40 thay đổi gần đây:
+Suppose a team audits 40 recent changes:
 
-| Chỉ số ví dụ | Giá trị giả định |
+| Example Metric | Hypothetical Value |
 | --- | ---: |
-| PR chỉ ảnh hưởng một service | 26 |
-| PR cần sửa ít nhất hai service | 10 |
-| PR chỉ sửa tooling/contract/shared library | 4 |
-| Số thay đổi liên service do breaking contract | 7 |
-| Lead time trung vị để phối hợp ba PR ở các repo | 3 ngày |
-| Lead time trung vị cho thay đổi một service | 4 giờ |
+| PRs affecting only a single service | 26 |
+| PRs requiring edits to at least two services | 10 |
+| PRs touching only tooling/contracts/shared libraries | 4 |
+| Cross-service changes caused by breaking contracts | 7 |
+| Median lead time to coordinate three PRs across repos | 3 days |
+| Median lead time for a single-service change | 4 hours |
 
-Đây là **số liệu minh họa, không phải số đo thực tế**. Nếu hầu hết thay đổi chéo do provider phá contract, chuyển về monorepo sẽ giúp review nhưng không giải quyết nguyên nhân thiếu versioning. Nếu thay đổi chéo là nâng một library nền tảng và CI đã có dependency graph tốt, monorepo có thể giảm lặp công việc.
+These are **illustrative figures, not real measurements**. If most cross-service changes occur because providers break contracts, moving to a monorepo aids review but does not fix the lack of versioning. If cross-service changes stem from upgrading a foundational library and CI already has a solid dependency graph, a monorepo can reduce duplicated work.
 
-Nên đo:
-- **Cross-service change rate:** tỷ lệ thay đổi cần sửa từ hai service trở lên.
-- **Coordination lead time:** thời gian đợi approve và merge cross-repo.
-- **Independent deploy rate:** phần trăm release chỉ cập nhật một service.
-- **Change failure rate:** lỗi deployment do tương thích hoặc môi trường.
-- **Mean time to restore:** thời gian rollback/recover sau sự cố.
-- **CI feedback latency:** thời gian từ commit đến kết quả có thể hành động.
-- **Shared dependency lag:** consumer chậm nâng version theo các bản vá quan trọng.
-- **Ownership clarity:** thay đổi hợp đồng có owner/provider/consumer rõ không.
+Measure:
+- **Cross-service change rate:** percentage of changes requiring edits to two or more services.
+- **Coordination lead time:** wait time for cross-repo approvals and merges.
+- **Independent deploy rate:** percentage of releases updating only a single service.
+- **Change failure rate:** deployment failures caused by compatibility or environment issues.
+- **Mean time to restore:** time to roll back/recover after an incident.
+- **CI feedback latency:** time from commit to actionable results.
+- **Shared dependency lag:** consumers lagging behind critical security patches.
+- **Ownership clarity:** whether contract changes have clear owners, providers, and consumers.
 
-Đừng lấy “số repo ít hơn” hoặc “số PR ít hơn” làm mục tiêu cuối. Mục tiêu là giảm thời gian phối hợp **mà vẫn giữ tính đúng đắn và độc lập release**.
+Never make "fewer repos" or "fewer PRs" the end goal. The goal is reducing coordination time **while preserving correctness and release independence**.
 
-## 15. Ma trận lựa chọn dựa trên tiêu chí có trọng số
+## 15. Weighted Criteria Selection Matrix
 
-Một cách ra quyết định có thể cho điểm 1–5 theo thực tế tổ chức:
+One decision approach assigns scores from 1–5 based on organizational reality:
 
-| Tiêu chí | Monorepo thường có lợi khi | Polyrepo thường có lợi khi |
+| Criterion | Monorepo Often Favored When | Polyrepo Often Favored When |
 | --- | --- | --- |
-| Atomic source changes | Nhiều thay đổi cần sửa nhiều service cùng lúc | Hầu hết thay đổi gói trong từng service |
-| Quyền truy cập mã nguồn | Các nhóm có quyền xem source tương tự | Cần phân quyền tách biệt theo team/vendor |
-| Release autonomy | Team chấp nhận repo chung, pipeline tách service | Team muốn pipeline/release governance riêng |
-| Build infrastructure | Có affected-target graph/cache mạnh | Build toolchain khác nhau, không có platform chung |
-| Shared dependency updates | Cần refactor đồng loạt thường xuyên | Library ổn định, publish và version tốt |
-| Compliance/security | Policy repo đồng nhất | Có repository cần audit/retention/secret policy riêng |
-| Developer experience | Cần điều hướng đa service nhanh | Developer thường chỉ làm một hoặc vài service |
-| Cross-team coordination | Một team hoặc nhóm hợp tác rất chặt | Nhiều nhóm có contract rõ và sở hữu độc lập |
+| Atomic source changes | Many changes require editing multiple services simultaneously | Most changes stay encapsulated within individual services |
+| Source code access control | Teams share uniform source visibility | Strict permission boundaries needed per team/vendor |
+| Release autonomy | Teams accept a shared repo with isolated service pipelines | Teams want independent pipeline/release governance |
+| Build infrastructure | Strong affected-target graph/caching exists | Diverse build toolchains without a unified platform |
+| Shared dependency updates | Frequent system-wide refactoring is needed | Libraries are stable, well-published, and well-versioned |
+| Compliance/security | Uniform repository policies | Repositories require distinct audit/retention/secret policies |
+| Developer experience | Rapid cross-service navigation is needed | Developers typically work on one or a few services |
+| Cross-team coordination | One team or tightly collaborating teams | Multiple teams with clear contracts and independent ownership |
 
-Cách dùng:
-1. Chọn tiêu chí quan trọng và đặt trọng số, ví dụ security boundary có trọng số lớn hơn tốc độ local build trong tổ chức được quản lý chặt.
-2. Cho điểm dựa trên số liệu công việc thật, không chỉ dựa vào niềm tin công nghệ.
-3. Chạy thử một kịch bản như nâng shared library, sửa API và hotfix production trong cả phương án khả thi.
-4. Xem lại những giả định khó thay đổi: quyền truy cập, ranh giới team và topology pipeline.
-5. Chọn phương án có chi phí phối hợp thấp **trong các ràng buộc không thương lượng**.
+How to apply:
+1. Pick key criteria and assign weights—for instance, security boundaries outweigh local build speed in tightly regulated organizations.
+2. Score based on actual workflow data, not purely technical beliefs.
+3. Dry-run scenarios like upgrading a shared library, modifying an API, and shipping a production hotfix under viable options.
+4. Review hard-to-change assumptions: access controls, team boundaries, and pipeline topology.
+5. Select the option with the lowest coordination cost **within non-negotiable constraints**.
 
-Không có ngưỡng “trên 20 service phải polyrepo” hay “dưới 10 service phải monorepo”. Điểm số là công cụ làm rõ tradeoff, không phải quyết định thay con người.
+There is no threshold like "over 20 services requires polyrepo" or "under 10 services requires monorepo." Scoring clarifies tradeoffs; it does not make the decision for humans.
 
-## 16. Một ví dụ lựa chọn cho tổ chức phát triển thương mại điện tử
+## 16. Selection Example for an E-Commerce Organization
 
-Giả sử tổ chức có ba nhóm:
-- **Commerce Team:** quản lý Orders, Cart và Inventory; thay đổi chéo thường xuyên vì hành trình checkout.
-- **Payments Team:** xử lý thanh toán, quyền truy cập giới hạn, audit và release riêng.
-- **Platform Team:** xây tracing, build conventions, API guidelines và hạ tầng CI.
+Suppose an organization has three teams:
+- **Commerce Team:** manages Orders, Cart, and Inventory; frequent cross-changes along the checkout journey.
+- **Payments Team:** handles payment processing with restricted access, separate audits, and independent releases.
+- **Platform Team:** builds tracing, build conventions, API guidelines, and CI infrastructure.
 
-Một phương án **hybrid** hợp lý có thể là:
+A reasonable **hybrid** approach could look like:
 
 ```text
 commerce-core.git
@@ -581,90 +581,90 @@ platform-libraries.git
   build-conventions/
 ```
 
-Commerce có thể phối hợp refactor nhanh trong một repo, Payments có quyền và pipeline riêng, Platform publish libraries. Với phương án này, vẫn cần quy trình:
-- Orders ↔ Payments giao tiếp qua versioned APIs/events.
-- Payments không trực tiếp truy cập schema DB của Orders.
-- Mọi shared library publish immutable versions hoặc có cách quản lý compatibility tương đương.
-- Trace/metrics theo dõi hành trình checkout xuyên repository.
-- Có owner chịu trách nhiệm kiểm tra critical E2E checkout và sự cố cross-team.
+Commerce can coordinate fast refactors in one repo, Payments retains isolated access and pipelines, and Platform publishes libraries. Under this model, workflows still enforce:
+- Orders ↔ Payments communicate via versioned APIs/events.
+- Payments never accesses Orders' DB schema directly.
+- All shared libraries publish immutable versions or equivalent compatibility mechanisms.
+- Traces/metrics follow the checkout journey across repositories.
+- Designated owners verify critical E2E checkout flows and handle cross-team incidents.
 
-Hybrid không phải lựa chọn mặc định. Nó có thêm complexity ở ranh giới repo, nhưng có thể phù hợp nếu **các nhóm có điều kiện phối hợp và quyền truy cập khác nhau**. Thay vì ép toàn bộ hệ thống theo một mô hình, có thể nhóm những bounded contexts phối hợp chặt và tách các vùng có governance riêng.
+Hybrid is not the default choice. It adds complexity at repo boundaries, yet fits well when **teams operate under different coordination needs and access rules**. Rather than forcing the entire system into one mold, closely collaborating bounded contexts can be grouped while isolating areas requiring separate governance.
 
-## 17. Ảnh hưởng đến môi trường phát triển nội bộ
+## 17. Impact on Local Development Environments
 
 ### Monorepo
 
-Lợi ích: developer clone một lần, tìm contract và sửa nhiều service ngay trên cùng branch. Nhưng môi trường local có thể nặng nếu cố chạy toàn bộ hệ thống.
+Benefit: developers clone once, locate contracts, and edit multiple services on the same branch. However, local environments become heavy if developers attempt to run the entire system.
 
-Nên cung cấp:
-- Lệnh chạy một service và dependency tối thiểu.
-- Docker Compose hoặc testcontainer profiles cho một nhóm service liên quan.
-- Build cache và task target rõ để tránh khởi động mọi service.
-- Script tạo dữ liệu giả, seed DB theo namespace/tenant test.
-- Documentation về impacted services khi sửa shared contract.
+Provide:
+- Commands to run a single service with minimal dependencies.
+- Docker Compose or Testcontainers profiles for a related group of services.
+- Build caching and explicit task targets to avoid starting every service.
+- Scripts to generate mock data and seed DBs by test namespace/tenant.
+- Documentation identifying impacted services when editing shared contracts.
 
 ### Polyrepo
 
-Developer thường cần checkout một service và 1–2 repo phụ thuộc. Nếu mỗi repo dùng phiên bản tool khác nhau, onboarding có thể phức tạp.
+Developers typically check out one service and 1–2 dependent repos. If every repo uses different tool versions, onboarding becomes cumbersome.
 
-Nên cung cấp:
-- Một developer portal/service catalog để tìm repo, owner, API và môi trường.
-- Bootstrap script có version, không dùng những command copy-paste đã lỗi thời.
-- Contract artifact/sandbox hoặc mock server có hành vi đáng tin.
-- Môi trường ephemeral cho kiểm thử nhiều service.
-- Cơ chế liên kết trace/release version qua nhiều repo.
+Provide:
+- A developer portal/service catalog to locate repos, owners, APIs, and environments.
+- Versioned bootstrap scripts rather than outdated copy-paste commands.
+- Contract artifacts/sandboxes or reliable mock servers.
+- Ephemeral environments for multi-service testing.
+- Mechanisms linking traces/release versions across repositories.
 
-**Không nên đòi developer có thể chạy toàn bộ production topology trên laptop** để sửa một endpoint. Mô hình local tối thiểu có thể khác mô hình repo và runtime production.
+**Never require developers to run the entire production topology on a laptop** just to edit an endpoint. Minimal local setups can differ from repo and production topologies.
 
-## 18. Quyền, bảo mật và supply chain
+## 18. Permissions, Security, and Supply Chain
 
-Repository là ranh giới quyền quản lý Git, nhưng không phải tường bảo mật cho runtime.
+A repository is a Git management boundary, not a runtime security firewall.
 
-**Monorepo cần cân nhắc:**
-- Quyền đọc: nhiều hosting platform cấp quyền đọc toàn repo; CODEOWNERS không chặn đọc source.
-- CI workflow: thay đổi từ một thư mục không nên mặc định được dùng secret deploy của mọi service.
-- Trusted runners và permissions: nguyên tắc least privilege cho từng job/environment.
-- Artifact provenance: biết image nào được build từ path, commit và dependency nào.
-- Thư viện chung: lỗ hổng trong build logic có thể ảnh hưởng nhiều service.
+**Monorepo considerations:**
+- Read access: many hosting platforms grant repo-wide read permissions; CODEOWNERS does not restrict source reads.
+- CI workflows: edits in one directory must not automatically gain access to deploy secrets for every service.
+- Trusted runners and permissions: enforce least privilege per job/environment.
+- Artifact provenance: track which image was built from which path, commit, and dependencies.
+- Shared libraries: vulnerabilities in build logic can affect numerous services.
 
-**Polyrepo cần cân nhắc:**
-- Đồng nhất dependency scanning, SAST, secret scanning và branch protection.
-- Template CI được version hóa; tránh các repo bị bỏ lại trên phiên bản lỗi thời.
-- Danh sách người có quyền publish image/artifact ở từng repo.
-- Chính sách ký artifact, SBOM và phản ứng lỗ hổng trên nhiều repo.
-- Secret/token dùng cho cross-repo automation không được cấp quyền rộng không cần thiết.
+**Polyrepo considerations:**
+- Standardize dependency scanning, SAST, secret scanning, and branch protection.
+- Version CI templates; prevent repos from falling behind on outdated versions.
+- Audit who holds permissions to publish images/artifacts in each repo.
+- Enforce artifact signing, SBOMs, and vulnerability response policies across repos.
+- Secrets/tokens used for cross-repo automation must not hold unnecessarily broad privileges.
 
-**Không lưu secret trong mã nguồn**, dù là monorepo hay polyrepo. Secret Manager, workload identity, môi trường CI và quy trình rotation vẫn thuộc kiến trúc bảo mật riêng. Tách repository không bảo đảm rằng container image hoặc service account sẽ được cô lập đúng.
+**Never store secrets in source code**, whether monorepo or polyrepo. Secret Managers, workload identities, CI environments, and rotation processes remain separate security architecture concerns. Splitting repositories does not guarantee container images or service accounts are properly isolated.
 
-## 19. Mẫu điều phối một thay đổi liên service
+## 19. Coordinating a Cross-Service Change: Pattern
 
-Ví dụ: Payments thêm trạng thái `PENDING_REVIEW`; Orders và Notifications cần hiểu trạng thái mới.
+Example: Payments adds a `PENDING_REVIEW` status; Orders and Notifications must understand the new status.
 
-### Trong monorepo
+### In a Monorepo
 
 ```text
 Ticket: PAYMENT-341
-  1. Cập nhật contract + test compatibility
-  2. Cập nhật Orders consumer xử lý PENDING_REVIEW
-  3. Cập nhật Notifications template/logic
-  4. Cập nhật Payments producer
-  5. CI kiểm tra affected components và provider/consumer contracts
-  6. Merge một PR khi source hợp lệ
-  7. Deploy consumers tương thích trước
-  8. Deploy producer có trạng thái mới
-  9. Quan sát rồi kết thúc migration
+  1. Update contract + compatibility tests
+  2. Update Orders consumer to handle PENDING_REVIEW
+  3. Update Notifications template/logic
+  4. Update Payments producer
+  5. CI verifies affected components and provider/consumer contracts
+  6. Merge one PR once source is valid
+  7. Deploy compatible consumers first
+  8. Deploy producer emitting new state
+  9. Observe and conclude migration
 ```
 
-Bước 7–9 vẫn cần thực hiện tuần tự và có thể chạy qua nhiều deployment, mặc dù source nằm trong cùng commit.
+Steps 7–9 still execute sequentially and may span multiple deployments even though the source lives in a single commit.
 
-### Trong polyrepo
+### In a Polyrepo
 
 ```text
 Ticket: PAYMENT-341
   - contracts.git PR → release contract 1.7
-  - orders.git PR → hỗ trợ PENDING_REVIEW
-  - notifications.git PR → hỗ trợ trạng thái mới
-  - payments.git PR → bắt đầu phát trạng thái mới
+  - orders.git PR → support PENDING_REVIEW
+  - notifications.git PR → support new status
+  - payments.git PR → start emitting new status
 
   Dependency gate:
     consumers deployed compatible
@@ -672,134 +672,134 @@ Ticket: PAYMENT-341
     producer may emit new state
 ```
 
-Nếu provider merge trước nhưng chưa được phép emit new state, dùng feature flag hoặc compatibility mode có owner và deadline rõ ràng. Đừng dùng việc “merge xong” làm tín hiệu tự động phát dữ liệu không tương thích.
+If the provider merges early before it is allowed to emit the new state, use a feature flag or compatibility mode with a clear owner and deadline. Never treat "PR merged" as an automatic signal to emit incompatible data.
 
-Trong cả hai mô hình cần một **release coordination record** chứa owner, contracts, thứ tự deploy, nơi đo usage, rollback và điều kiện bỏ hỗ trợ cũ.
+Both models require a **release coordination record** capturing owners, contracts, deploy order, usage tracking locations, rollback plans, and retirement criteria for legacy behavior.
 
-## 20. Rollback và phát hành độc lập
+## 20. Rollback and Independent Releases
 
-Rollback phải xem xét cả sự tương thích data và message, không chỉ image:
+Rollback must consider data and message compatibility, not merely container images:
 
-- Producer mới đã ghi event schema mới; rollback consumer về bản cũ có còn đọc được không?
-- DB migration đã chạy; schema cũ có bị xóa không? Không nên rollback bằng cách drop dữ liệu mới.
-- Một service đã chuyển contract sang version mới; các service còn lại có giữ được compatibility không?
-- Canary lỗi ở một service có làm hỏng toàn hành trình không?
-- Retry, queue và event lịch sử có thể quay lại sau rollout không?
+- The new producer already emitted events with the new schema; can a rolled-back old consumer still read them?
+- A DB migration ran; was the old schema dropped? Never roll back by dropping newly written data.
+- One service switched to a new contract version; do remaining services maintain compatibility?
+- Does a faulty canary in one service break the entire journey?
+- Can retries, queues, and historical events be replayed after rollout?
 
-Mô hình tốt:
-1. Mỗi service có image digest, revision và deployment record.
-2. Mỗi thay đổi contract có cửa sổ hỗ trợ rõ.
-3. Rollback một service chỉ thực hiện khi version quay về còn tương thích với trạng thái data/producer đang tồn tại.
-4. Test hỗn hợp phiên bản (old/new) được chạy ở mức cần thiết.
-5. Nếu rollback không an toàn do migration dữ liệu, chọn forward fix hoặc cơ chế khôi phục đã định nghĩa.
+Sound practices:
+1. Every service maintains immutable image digests, revisions, and deployment records.
+2. Every contract change defines a clear support window.
+3. Roll back a service only when the target version remains compatible with current data/producer state.
+4. Test mixed-version combinations (old/new) as needed.
+5. If rollback is unsafe due to data migrations, choose a forward fix or a predefined recovery procedure.
 
-**Independent deploy** nghĩa là một service có thể phát hành mà không yêu cầu deploy đồng thời tất cả service khác; không phải không cần thông báo hay kiểm tra hợp đồng. Đây là thuộc tính kiến trúc và quy trình release, không tự sinh từ việc có repo riêng.
+**Independent deploy** means a service can release without requiring simultaneous deployments of all other services; it does not mean skipping notifications or contract checks. It is a property of architecture and release discipline, not an automatic byproduct of separate repositories.
 
-## 21. Chuyển từ monorepo sang polyrepo
+## 21. Migrating from Monorepo to Polyrepo
 
-Khi tổ chức lớn lên và cần quyền/pipeline độc lập, có thể tách một service khỏi monorepo theo thứ tự:
+As an organization grows and needs independent permissions/pipelines, a service can be extracted from a monorepo in sequence:
 
-1. **Làm rõ ranh giới:** service sở hữu dữ liệu, API, deployment và dependencies riêng. Không chuyển nếu vẫn phụ thuộc source nội bộ của service khác.
-2. **Publish contract và shared libraries:** thay dependency source không đúng boundary bằng artifact/version hoặc generated clients.
-3. **Tạo repository đích:** có CI, branch protection, secret scanning, CODEOWNERS và build từ toolchain có thể tái lập.
-4. **Chuyển source/history theo kế hoạch:** có thể giữ lịch sử liên quan bằng Git tooling khi cần audit; không tự ý rewrite nhánh production mà thiếu kế hoạch.
-5. **Thiết lập pipeline độc lập:** build/test/image publish/deploy cho riêng service, có provenance.
-6. **Chạy song song có kiểm soát:** xác minh binary/artifact và contract trong giai đoạn chuyển; tránh hai pipeline cùng deploy một service.
-7. **Chuyển quyền sở hữu:** cập nhật service catalog, runbook, dashboards, incident contacts và quyền CI.
-8. **Ngừng đường build cũ:** sau khi đã xác minh, loại bỏ target và workflow obsolete có kiểm soát.
+1. **Clarify boundaries:** the service owns its data, APIs, deployments, and dependencies. Do not migrate while still depending on internal source of another service.
+2. **Publish contracts and shared libraries:** replace boundary-violating source dependencies with versioned artifacts or generated clients.
+3. **Create the target repository:** configure CI, branch protection, secret scanning, CODEOWNERS, and reproducible toolchain builds.
+4. **Migrate source/history as planned:** preserve relevant history via Git tooling when needed for audit; avoid rewriting production branches without a plan.
+5. **Establish an independent pipeline:** build/test/image publish/deploy dedicated to the service, with provenance.
+6. **Run in parallel under control:** verify binaries/artifacts and contracts during the transition; prevent two pipelines from deploying the same service concurrently.
+7. **Transfer ownership:** update the service catalog, runbooks, dashboards, incident contacts, and CI permissions.
+8. **Decommission old build paths:** once verified, remove obsolete targets and workflows in a controlled manner.
 
-Rủi ro hay gặp: tách thư mục Git thành repo mới nhưng quên service vẫn dùng build logic, version catalog hoặc generated code nội bộ. Đó là coupling phải được xử lý trước.
+Common pitfall: splitting a Git folder into a new repo while forgetting the service still relies on internal build logic, version catalogs, or generated code. Resolve that coupling beforehand.
 
-## 22. Chuyển từ polyrepo sang monorepo
+## 22. Migrating from Polyrepo to Monorepo
 
-Khi nhiều repo phối hợp quá chặt và tooling phân tán, có thể hợp nhất theo các bước:
+When multiple repos coordinate too tightly and tooling fragments, consolidate in steps:
 
-1. Chọn grouping hợp lý theo bounded context/team, không nhất thiết gom tất cả công ty.
-2. Tạo layout đường dẫn rõ để tránh trùng tên package, module và file config.
-3. Chọn cách nhập lịch sử: giữ lịch sử từng repo nếu cần audit, hoặc snapshot có ghi nguồn gốc và mapping rõ ràng.
-4. Chuẩn hóa toolchain/build conventions mà không ép mọi service chạy cùng runtime process.
-5. Tạo CODEOWNERS, path-level CI, dependency graph, policies cho thay đổi shared library.
-6. Giữ image/version/deploy unit riêng cho từng service.
-7. Xác minh artifact trước/sau chuyển và kiểm tra compatibility.
-8. Chuyển pipeline từng service; chỉ tắt workflow repo cũ sau khi deploy từ repo mới hoạt động.
-9. Ghi lại revision mapping để truy vết incident xảy ra trước/sau migration.
+1. Choose logical groupings by bounded context/team rather than blindly merging the entire company.
+2. Design a clean directory layout to prevent package, module, and config file collisions.
+3. Choose how to import history: preserve per-repo history for auditing, or take a snapshot with documented origins and mappings.
+4. Standardize toolchain/build conventions without forcing every service into a single runtime process.
+5. Establish CODEOWNERS, path-level CI, dependency graphs, and policies for shared library changes.
+6. Keep image, version, and deploy units separate per service.
+7. Verify artifacts before/after migration and check compatibility.
+8. Migrate pipelines service by service; disable old repo workflows only after deployments from the new repo succeed.
+9. Record revision mappings to trace incidents spanning pre- and post-migration.
 
-Monorepo không nên trở thành lý do xóa toàn bộ versioning và contract tests. Services vẫn có quyền lifecycle độc lập.
+A monorepo must never become an excuse to discard versioning and contract tests. Services retain independent lifecycle rights.
 
-## 23. Khi nào nên hoãn quyết định đổi repository?
+## 23. When Should You Postpone Changing Repositories?
 
-Một số triệu chứng thường bị quy cho mô hình Git nhưng nguyên nhân nằm ở nơi khác:
+Several symptoms commonly blamed on the Git model actually originate elsewhere:
 
-| Triệu chứng | Nguyên nhân có thể thực sự | Việc nên kiểm tra trước |
+| Symptom | Likely Real Cause | What to Check First |
 | --- | --- | --- |
-| Mỗi release phải deploy 10 service | Breaking API, shared DB hoặc distributed transaction không được kiểm soát | Contract compatibility và domain boundaries |
-| PR monorepo rất chậm | CI chạy tất cả test, thiếu cache/affected graph | Targeted CI, build cache, parallelism |
-| Polyrepo cập nhật security chậm | Thiếu dependency bot và service catalog | Artifact versioning, ownership, upgrade automation |
-| Team thường bị conflict trong một file | Shared configuration hoặc module sở hữu không rõ | Tách config và định nghĩa ownership |
-| Staging E2E flaky | Dữ liệu chung, async timing, environment drift | Test isolation, trace, deterministic waits |
-| Hotfix của service không thể rollback độc lập | DB migration và event không tương thích | Expand/contract, deployment policy |
-| Secret bị lộ chéo giữa các workflow | CI permissions quá rộng | Least privilege và environment secrets |
-| Khó truy vết lỗi cross-service | Thiếu release inventory/observability | Trace, image digest và service catalog |
+| Every release requires deploying 10 services | Breaking APIs, shared DBs, or uncontrolled distributed transactions | Contract compatibility and domain boundaries |
+| Monorepo PRs are painfully slow | CI runs all tests, lacking cache/affected graph | Targeted CI, build cache, parallelism |
+| Polyrepo security updates lag | Missing dependency bots and service catalogs | Artifact versioning, ownership, upgrade automation |
+| Teams constantly hit merge conflicts in one file | Shared configuration or unclear module ownership | Separate configs and define ownership |
+| Staging E2E tests are flaky | Shared test data, async timing, environment drift | Test isolation, tracing, deterministic waits |
+| Service hotfix cannot roll back independently | Incompatible DB migrations and events | Expand/contract, deployment policy |
+| Secrets leak across workflows | Overly broad CI permissions | Least privilege and environment secrets |
+| Hard to trace cross-service bugs | Missing release inventory/observability | Tracing, image digests, and service catalog |
 
-Chuyển monorepo ↔ polyrepo là thay đổi lớn tới quy trình và toolchain. Nếu coupling vẫn nguyên, có thể chỉ chuyển chi phí từ CI sang con người, hoặc từ nhiều PR sang nhiều test toàn repository.
+Switching between monorepo and polyrepo is a major workflow and toolchain disruption. If coupling remains intact, you may simply shift costs from CI to humans, or from many PRs to excessive whole-repo test runs.
 
-## 24. Checklist ra quyết định cho nhóm thiết kế
+## 24. Decision Checklist for Architecture Teams
 
-Trước khi chọn mô hình, thảo luận và ghi rõ:
+Before choosing a model, discuss and document:
 
-- **Team ownership:** mỗi service có owner, reviewer, on-call và quyền deploy không?
-- **Change locality:** phần lớn thay đổi nằm trong một bounded context hay trải qua nhiều?
-- **Deployment autonomy:** có thể phát hành và rollback từng service mà vẫn compatible không?
-- **Contract maturity:** OpenAPI/event schema/consumer-driven tests được version và verify chưa?
-- **Shared libraries:** các dependency chung có version, owner, release process và impact graph không?
-- **CI performance:** chỉ build/test targets bị ảnh hưởng hay luôn chạy tất cả?
-- **Security and access:** có yêu cầu tách quyền đọc code, CI secrets, compliance không?
-- **Developer workflow:** onboarding, local setup, code search và cross-service debugging mất bao lâu?
-- **Operational evidence:** dashboards có biết revision/image digest nào đang chạy?
-- **Migration cost:** nếu đổi repo, ai duy trì history, pipelines, ownership, catalog và rollback?
+- **Team ownership:** does each service have an owner, reviewers, on-call, and deploy permissions?
+- **Change locality:** do most changes stay within one bounded context or span several?
+- **Deployment autonomy:** can individual services release and roll back while staying compatible?
+- **Contract maturity:** are OpenAPI/event schemas/consumer-driven tests versioned and verified?
+- **Shared libraries:** do shared dependencies have versions, owners, release processes, and impact graphs?
+- **CI performance:** do we build/test only affected targets or always run everything?
+- **Security and access:** are there requirements for separate code read permissions, CI secrets, or compliance?
+- **Developer workflow:** how long do onboarding, local setup, code search, and cross-service debugging take?
+- **Operational evidence:** do dashboards show which revision/image digest is running?
+- **Migration cost:** if switching repos, who maintains history, pipelines, ownership, catalogs, and rollback paths?
 
-Câu trả lời cần gắn với **tình huống thực tế**. Ví dụ “chúng tôi triển khai Payments độc lập 20 lần/tháng, chỉ thay contract một lần/quý và cần quyền đọc riêng” là một luận cứ cụ thể để cân nhắc polyrepo. “Commerce Team sửa Orders và Inventory trong cùng hai phần ba tính năng, với CI affected-target tốt” là luận cứ để cân nhắc đặt chúng cùng monorepo.
+Answers must tie back to **real scenarios**. For example, "we deploy Payments independently 20 times a month, change contracts once a quarter, and require isolated read access" is a concrete argument for polyrepo. "Commerce Team modifies Orders and Inventory together in two-thirds of features, backed by strong affected-target CI" is a concrete argument for co-locating them in a monorepo.
 
-## 25. Bài tập và tình huống thực hành
+## 25. Exercises and Practical Scenarios
 
-### Bài tập 1 — Nhận diện boundary
+### Exercise 1 — Identifying Boundaries
 
-Một repository chứa 12 service, mỗi service có Docker image, database và pipeline riêng. Giải thích vì sao đó có thể vẫn là microservices và chỉ ra yếu tố nào sẽ làm độc lập phát hành bị phá dù tất cả service nằm ở repo khác nhau.
+A single repository holds 12 services, each with its own Docker image, database, and pipeline. Explain why these can still be true microservices, and identify what factors would destroy release independence even if all 12 services lived in separate repositories.
 
-### Bài tập 2 — Đề xuất chiến lược cho 3 nhóm
+### Exercise 2 — Proposing a Strategy for 3 Teams
 
-Commerce gồm Orders/Inventory thường xuyên thay đổi cùng nhau; Payments có yêu cầu bảo mật cao và release riêng; Platform xây tracing library. Hãy đề xuất monorepo, polyrepo hoặc hybrid, vẽ layout source, xác định ownership, contract và CI boundary.
+Commerce manages Orders/Inventory which frequently change together; Payments has high security requirements and independent releases; Platform builds a tracing library. Propose monorepo, polyrepo, or hybrid, sketch the source layout, and define ownership, contracts, and CI boundaries.
 
-### Bài tập 3 — Thiết kế affected CI
+### Exercise 3 — Designing Affected-Target CI
 
-Trong monorepo, một PR chỉ sửa `libraries/security-starter`. Orders, Payments và Inventory dùng library này; Search không dùng. Hãy mô tả cách dependency graph chọn target cần kiểm thử và điều kiện buộc full regression thay vì chỉ path filter.
+In a monorepo, a PR modifies only `libraries/security-starter`. Orders, Payments, and Inventory use this library; Search does not. Describe how a dependency graph selects targets to test and specify conditions that must trigger a full regression instead of relying solely on path filters.
 
-### Bài tập 4 — Thay đổi contract không gián đoạn
+### Exercise 4 — Non-Disruptive Contract Change
 
-Payments muốn đổi tên trạng thái `AUTHORIZED` thành `RESERVED`. Hãy lập thứ tự sửa contract, consumer, producer, versioning và rollout sao cho hai phiên bản consumer vẫn có thể chạy trong migration. Thảo luận khả năng rollback sau khi event mới đã được phát.
+Payments wants to rename status `AUTHORIZED` to `RESERVED`. Outline the sequence of updates to the contract, consumers, producer, versioning, and rollout so two consumer versions can operate during migration. Discuss rollback feasibility once new events have been emitted.
 
-### Bài tập 5 — Vượt qua nhiều repository
+### Exercise 5 — Spanning Multiple Repositories
 
-Một thay đổi cần ba PR ở three service repos. Hãy thiết kế release coordination record chứa issue liên kết, owner, dependency gate, kiểm thử, thứ tự deploy và cách xác minh môi trường đã chuyển sang version tương thích.
+One change requires three PRs across three service repos. Design a release coordination record containing linked issues, owners, dependency gates, testing, deploy ordering, and how to verify environments have transitioned to compatible versions.
 
-### Bài tập 6 — Migration không đổi behavior
+### Exercise 6 — Behavior-Preserving Migration
 
-Lập kế hoạch chuyển Orders từ monorepo sang repo riêng. Liệt kê những thứ phải giữ nguyên: API contract, database ownership, image provenance, CI gate, deployment, observability, access và source history mapping.
+Plan the extraction of Orders from a monorepo into its own repository. List everything that must remain unchanged: API contracts, database ownership, image provenance, CI gates, deployments, observability, access controls, and source history mapping.
 
-## 26. Tổng kết và nguyên tắc áp dụng
+## 26. Summary and Application Principles
 
-- **Repository là boundary của source control và phối hợp; service và deployment là boundaries kiến trúc khác.**
-- **Monorepo hữu ích khi thay đổi liên quan có thể được review cùng nhau** và tổ chức có affected-target CI, build graph, owner theo path.
-- **Polyrepo hữu ích khi ownership, access và nhịp phát hành thật sự độc lập**, đồng thời contract, versioning và service catalog đủ trưởng thành.
-- **Commit chung không tạo deployment nguyên tử.** Mọi microservices vẫn cần backward/forward compatibility và expand/contract migration.
-- **Shared code và database coupling phải được quản lý theo boundary**, tránh biến reuse thành vòng dependency.
-- **CI/CD phải phản ánh dependency và rủi ro**, không chạy mọi thứ mù quáng hoặc bỏ sót consumer vì thay đổi chỉ nằm ở contract.
-- **Hybrid có thể là lựa chọn có chủ đích** khi một số bounded contexts phối hợp chặt còn những service khác cần governance riêng.
-- **Chọn dựa trên dữ liệu:** change locality, coordination lead time, independent deploy rate, access constraints và chi phí CI.
+- **A repository is a source control and coordination boundary; service and deployment are separate architectural boundaries.**
+- **Monorepo excels when related changes benefit from joint review** and the organization operates affected-target CI, build graphs, and path-based ownership.
+- **Polyrepo excels when ownership, access, and release cadences are genuinely independent**, supported by mature contracts, versioning, and a service catalog.
+- **Shared commits do not create atomic deployments.** All microservices still require backward/forward compatibility and expand/contract migrations.
+- **Shared code and database coupling must respect boundaries**, avoiding dependency cycles disguised as reuse.
+- **CI/CD must reflect real dependencies and risks**, avoiding blind full builds or missing affected consumers when only contracts change.
+- **Hybrid can be a deliberate choice** when some bounded contexts collaborate tightly while other services require separate governance.
+- **Decide using data:** change locality, coordination lead time, independent deploy rate, access constraints, and CI cost.
 
-Câu hỏi quyết định là: **Cách tổ chức nào giúp những nhóm thật sự phải phối hợp làm việc nhanh và an toàn hơn, trong khi vẫn cho phép từng service phát hành và hồi phục theo hợp đồng của mình?**
+The deciding question is: **Which organization model enables teams that truly must coordinate to work faster and safer, while still allowing each service to release and recover according to its own contracts?**
 
-### Tài liệu để tiếp tục nghiên cứu
+### Further Reading
 
 - GitHub — About code owners: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
 - GitHub Actions — Workflow syntax: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
@@ -809,4 +809,4 @@ Câu hỏi quyết định là: **Cách tổ chức nào giúp những nhóm th�
 - Google SRE Workbook — CI/CD and release engineering: https://sre.google/workbook/release-engineering/
 - Pact — Consumer-driven contract testing: https://docs.pact.io/
 
-Các layout, giá trị đo và workflow trong bài mang tính minh họa. Khi áp dụng, cần dựa trên quyền repository, CI platform, Gradle hoặc build system thực tế, contract hiện hành và chính sách phát hành của từng tổ chức.
+Layouts, metrics, and workflows in this lesson are illustrative. When applying them, adapt to your organization's actual repository permissions, CI platform, Gradle or build system, active contracts, and release policies.

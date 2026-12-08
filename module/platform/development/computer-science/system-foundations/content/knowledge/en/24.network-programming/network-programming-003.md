@@ -1,54 +1,54 @@
-# EOF, half-close, reset và cách nhận biết kết thúc kênh
+# EOF, Half-Close, Reset, and Detecting Channel Termination
 
-## 1. Kết thúc một kênh mạng không chỉ là đóng socket
+## 1. Ending a Network Channel Is More Than Just Closing a Socket
 
-Khi hai chương trình giao tiếp qua mạng, chúng cần biết lúc nào dữ liệu đã kết thúc, lúc nào phía bên kia không còn gửi thêm dữ liệu, và lúc nào kết nối đã bị hủy bất thường. Nếu hiểu sai tín hiệu kết thúc, ứng dụng có thể chờ vô hạn, bỏ sót dữ liệu cuối, xử lý một phản hồi chưa đầy đủ như thể đã hoàn chỉnh hoặc thử gửi thêm dữ liệu trên một kết nối không còn sử dụng được.
+When two programs communicate over a network, they need to know when data has ended, when the other side will send no more data, and when a connection has been aborted abnormally. Misinterpreting termination signals can cause an application to wait forever, miss trailing data, treat an incomplete response as complete, or attempt to send more data over an unusable connection.
 
-Trong lập trình mạng, đặc biệt với TCP, cần phân biệt bốn khái niệm:
+In network programming, especially with TCP, four concepts must be distinguished:
 
-- **EOF (End Of File):** trạng thái mà giao diện đọc cho biết không còn byte nào nữa từ luồng theo chiều đang đọc. Với socket TCP, `recv()` trả về 0 khi phía gửi đã đóng chiều gửi một cách có trật tự và dữ liệu đã gửi trước đó đã được đọc hết.
-- **Half-close:** một đầu kết nối ngừng gửi dữ liệu nhưng vẫn giữ khả năng nhận dữ liệu ở chiều ngược lại.
-- **FIN:** cờ TCP báo rằng phía gửi sẽ không gửi thêm byte nào trên chiều truyền đó. FIN là kết thúc có trật tự của một chiều luồng TCP.
-- **RST (Reset):** tín hiệu TCP hủy kết nối bất thường. Ứng dụng thường nhận lỗi thay vì một EOF có trật tự.
+- **EOF (End Of File):** the state where the read interface indicates no more bytes will come from the stream in the direction being read. With TCP sockets, `recv()` returns 0 when the sender has closed its sending direction in an orderly manner and all previously sent data has been read.
+- **Half-close:** one endpoint stops sending data while keeping the ability to receive data in the reverse direction.
+- **FIN:** a TCP flag indicating that the sender will transmit no more bytes in that direction. FIN is an orderly termination of one direction of a TCP stream.
+- **RST (Reset):** a TCP signal that aborts a connection abnormally. Applications usually receive an error rather than an orderly EOF.
 
-Một kết nối TCP là luồng byte hai chiều. Hai chiều có thể kết thúc ở những thời điểm khác nhau. Vì vậy, nhận EOF khi đọc không nhất thiết có nghĩa socket đã hoàn toàn không thể gửi dữ liệu.
+A TCP connection is a bidirectional byte stream. The two directions can terminate at different times. Therefore, receiving EOF when reading does not necessarily mean the socket is completely unable to send data.
 
-Bài học tập trung vào TCP và API socket dạng luồng. Các giao thức khác như UDP, QUIC hoặc giao thức ứng dụng có quy tắc kết thúc riêng, cần được phân biệt rõ.
+This lesson focuses on TCP and stream socket APIs. Other protocols such as UDP, QUIC, or application-layer protocols have their own termination rules, which must be clearly distinguished.
 
-## 2. EOF trong TCP và API socket
+## 2. EOF in TCP and the Socket API
 
-### 2.1. EOF là kết quả của thao tác đọc
+### 2.1. EOF Is a Result of a Read Operation
 
-TCP cung cấp một luồng byte có thứ tự, tin cậy trong phạm vi kết nối. TCP không đánh dấu ranh giới giữa các lần `send()` hay giữa các thông điệp của ứng dụng. Một lần gửi 100 byte có thể được nhận qua nhiều lần đọc; nhiều lần gửi nhỏ cũng có thể được trả về trong một lần đọc.
+TCP provides an ordered, reliable byte stream within the scope of a connection. TCP does not mark boundaries between `send()` calls or between application messages. A single 100-byte send may be received across multiple reads; multiple small sends may also be returned in a single read.
 
-Khi phía bên kia gọi thao tác đóng chiều gửi một cách có trật tự, TCP truyền FIN. Sau khi dữ liệu đã được nhận trước FIN được ứng dụng đọc hết, thao tác đọc ở phía nhận báo kết thúc luồng bằng giá trị trả về 0.
+When the peer calls an operation to close its sending direction in an orderly way, TCP transmits FIN. Once all data received prior to the FIN has been read by the application, a read operation on the receiving side reports end-of-stream with a return value of 0.
 
-Trong API socket kiểu POSIX:
+In POSIX-style socket APIs:
 
-- `recv(fd, buf, size, 0) > 0`: đã nhận được số byte tương ứng.
-- `recv(fd, buf, size, 0) == 0`: phía gửi đã kết thúc luồng TCP theo chiều đang đọc và không còn dữ liệu nào đang chờ.
-- `recv(fd, buf, size, 0) == -1`: thao tác đọc gặp lỗi; cần kiểm tra `errno`.
+- `recv(fd, buf, size, 0) > 0`: that many bytes were received.
+- `recv(fd, buf, size, 0) == 0`: the sender has terminated the TCP stream in the reading direction and no data remains pending.
+- `recv(fd, buf, size, 0) == -1`: the read operation encountered an error; check `errno`.
 
-Giá trị 0 có ý nghĩa đặc biệt với TCP stream socket. Nó không phải là một byte có giá trị 0 và cũng không có nghĩa “hiện tại chưa có dữ liệu”. Với socket không blocking, chưa có dữ liệu thường được biểu thị bằng `EAGAIN` hoặc `EWOULDBLOCK`, tùy API và nền tảng.
+The value 0 has a special meaning for TCP stream sockets. It is not a byte with value 0, nor does it mean "no data is available right now." For non-blocking sockets, no data currently available is usually indicated by `EAGAIN` or `EWOULDBLOCK`, depending on the API and platform.
 
-### 2.2. EOF không phải một byte đặc biệt
+### 2.2. EOF Is Not a Special Byte
 
-EOF không được gửi như một ký tự hoặc byte nằm trong luồng. FIN là một tín hiệu ở tầng TCP, không phải dữ liệu ứng dụng. Khi TCP đã xử lý FIN và dữ liệu trước đó được đọc hết, API socket mới biểu diễn trạng thái kết thúc bằng giá trị đọc 0.
+EOF is not transmitted as a character or byte inside the stream. FIN is a TCP-layer signal, not application data. Only after TCP has processed FIN and earlier data has been completely read does the socket API represent the end state via a read return value of 0.
 
-Do đó, ứng dụng không thể tìm một byte EOF bên trong dữ liệu TCP. Nếu giao thức ứng dụng cần phân biệt nhiều thông điệp trên cùng một kết nối, nó phải tự định nghĩa cách phân khung (framing), chẳng hạn:
+Consequently, an application cannot scan for an EOF byte inside TCP data. If an application protocol needs to distinguish multiple messages over the same connection, it must define its own framing, such as:
 
-- Trường độ dài ở đầu thông điệp.
-- Dấu phân cách như dòng kết thúc bằng CRLF.
-- Cú pháp chunked hoặc cấu trúc có trường kết thúc.
-- Đóng chiều gửi hoặc đóng kết nối để biểu thị kết thúc nội dung.
+- A length field at the start of the message.
+- A delimiter such as a CRLF-terminated line.
+- Chunked syntax or a structure with an end marker.
+- Closing the sending direction or closing the connection to mark the end of content.
 
-Dùng EOF làm dấu kết thúc nội dung chỉ phù hợp khi giao thức quy định mỗi luồng gửi sẽ kết thúc sau một phần dữ liệu. Nếu cần gửi nhiều thông điệp trên cùng kết nối, đóng chiều gửi sau mỗi thông điệp thường không phù hợp.
+Using EOF as a content delimiter is only suitable when the protocol specifies that each send stream ends after a single piece of data. If multiple messages must be sent over the same connection, closing the sending direction after each message is generally inappropriate.
 
-### 2.3. Đọc dữ liệu theo vòng lặp
+### 2.3. Reading Data in a Loop
 
-Ứng dụng phải xử lý trường hợp một lần đọc trả về ít byte hơn số byte yêu cầu. Ví dụ, nếu giao thức quy định phần đầu thông điệp có độ dài cố định 8 byte, ứng dụng cần lặp cho tới khi nhận đủ 8 byte, gặp EOF hoặc gặp lỗi.
+Applications must handle the case where a single read returns fewer bytes than requested. For example, if a protocol specifies a fixed 8-byte header, the application must loop until it receives 8 bytes, encounters EOF, or hits an error.
 
-Ví dụ C đơn giản với socket blocking:
+Simple C example with a blocking socket:
 
 ```c
 #include <sys/socket.h>
@@ -69,7 +69,7 @@ ssize_t read_exact(int fd, void *buffer, size_t length) {
         }
 
         if (n == 0) {
-            // EOF trước khi nhận đủ length byte
+            // EOF before receiving all length bytes
             return (ssize_t)received;
         }
 
@@ -77,167 +77,167 @@ ssize_t read_exact(int fd, void *buffer, size_t length) {
             continue;
         }
 
-        return -1; // lỗi khác
+        return -1; // other error
     }
 
     return (ssize_t)received;
 }
 ```
 
-Hàm trên minh họa cách tích lũy dữ liệu và xử lý EOF sớm. Trong chương trình thực tế, cần quy định rõ giá trị trả về biểu thị đọc đủ, EOF một phần hay lỗi; đồng thời kiểm tra giới hạn kích thước và xử lý socket non-blocking riêng.
+The function above illustrates accumulating data and handling early EOF. In production code, you must clearly distinguish return values for complete read, partial EOF, and error; also validate size limits and handle non-blocking sockets separately.
 
-Nếu `read_exact()` trả về ít byte hơn độ dài cần thiết, ứng dụng không được tự động coi phần dữ liệu đó là một thông điệp hoàn chỉnh. Nó phải áp dụng quy tắc giao thức: báo thông điệp bị cắt cụt, xử lý phần dữ liệu hợp lệ đã nhận hoặc hủy thao tác.
+If `read_exact()` returns fewer bytes than required, the application must not automatically treat that partial data as a complete message. It must apply protocol rules: report a truncated message, process valid received parts, or abort the operation.
 
-## 3. FIN: kết thúc có trật tự một chiều TCP
+## 3. FIN: Orderly Termination of One TCP Direction
 
-### 3.1. FIN có nghĩa gì?
+### 3.1. What Does FIN Mean?
 
-TCP hỗ trợ truyền dữ liệu theo hai chiều độc lập. Mỗi chiều có số thứ tự byte và trạng thái đóng riêng. Khi một đầu gửi FIN, nó thông báo rằng không còn byte ứng dụng nào được gửi tiếp theo chiều đó.
+TCP supports data transmission in two independent directions. Each direction has its own byte sequence numbers and close state. When one side sends FIN, it announces that no further application bytes will be sent in that direction.
 
-FIN được xác nhận bằng ACK. FIN cũng chiếm một vị trí trong không gian số thứ tự TCP, dù bản thân FIN không mang byte dữ liệu ứng dụng. Dữ liệu đã gửi trước FIN vẫn có thể được chuyển tới ứng dụng nhận theo đúng thứ tự trước khi EOF được báo.
+FIN is acknowledged with ACK. FIN also occupies one position in the TCP sequence number space, even though FIN itself carries no application payload bytes. Data sent before FIN is still delivered to the receiving application in order before EOF is reported.
 
-Một kết nối đóng hoàn toàn thường cần mỗi phía kết thúc chiều gửi của mình. Vì hai phía có thể gửi FIN vào những thời điểm khác nhau, quá trình đóng thường được mô tả bằng bắt tay bốn bước, dù một số gói ACK/FIN có thể được gộp khi điều kiện phù hợp.
+Closing a connection completely typically requires each side to terminate its own sending direction. Because the two sides may send FIN at different times, the closing process is commonly described as a four-way handshake, though some ACK/FIN packets may be combined under suitable conditions.
 
-### 3.2. Trình tự đóng kết nối thông thường
+### 3.2. Normal Connection Teardown Sequence
 
-Giả sử A chủ động kết thúc trước:
+Suppose A initiates closure first:
 
-1. A gửi FIN để báo không gửi thêm dữ liệu.
-2. B xác nhận FIN bằng ACK. B có thể tiếp tục gửi dữ liệu cho A.
-3. Khi B hoàn tất chiều gửi, B gửi FIN.
-4. A xác nhận FIN của B bằng ACK.
-5. TCP ở hai đầu đi qua các trạng thái kết thúc tương ứng; phía chủ động đóng có thể ở TIME_WAIT trong một khoảng thời gian.
+1. A sends FIN to indicate it will send no more data.
+2. B acknowledges the FIN with ACK. B may continue sending data to A.
+3. When B finishes its sending direction, B sends FIN.
+4. A acknowledges B's FIN with ACK.
+5. TCP at both ends transitions through the corresponding closing states; the active closer may remain in TIME_WAIT for a period of time.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
-    A (chủ động đóng)                       B
-          |                                 |
-          |------------- FIN ------------->|
-          |<------------ ACK ---------------|
-          |                                 |
-          |       B vẫn có thể gửi          |
-          |<---------- dữ liệu -------------|
-          |                                 |
-          |<------------ FIN ---------------|
-          |------------- ACK -------------->|
-          |                                 |
-          v                                 v
-       kết thúc                         kết thúc
+    A (active closer)                         B
+          |                                   |
+          |-------------- FIN --------------->|
+          |<------------- ACK ----------------|
+          |                                   |
+          |        B can still send           |
+          |<------------ data ----------------|
+          |                                   |
+          |<------------- FIN ----------------|
+          |-------------- ACK --------------->|
+          |                                   |
+          v                                   v
+        closed                              closed
 
-FIN chỉ kết thúc chiều gửi của bên phát FIN. Bên nhận FIN vẫn có thể gửi dữ liệu ngược lại cho đến khi nó kết thúc chiều gửi của mình.
+FIN only terminates the sending direction of the FIN sender. The recipient of FIN can still send data in the opposite direction until it closes its own sending direction.
 
-### 3.3. EOF xuất hiện khi nào ở phía nhận?
+### 3.3. When Does EOF Appear on the Receiving Side?
 
-Khi TCP nhận FIN, nó biết phía gửi sẽ không gửi thêm byte. Tuy nhiên, nếu trước FIN còn dữ liệu trong receive buffer, ứng dụng phải đọc hết phần dữ liệu đó trước. Sau khi dữ liệu đã được tiêu thụ, lần đọc tiếp theo trả về 0.
+When TCP receives FIN, it knows the sender will transmit no more bytes. However, if data arrived prior to FIN and remains in the receive buffer, the application must read all of that data first. Only after that data has been consumed does the next read return 0.
 
-Điều này quan trọng khi dùng API đọc theo khối. Ứng dụng có thể nhận dữ liệu trong nhiều lần `recv()`, rồi chỉ ở lần cuối mới nhận 0. Không được bỏ qua những byte đã nhận trước khi gặp EOF.
+This matters when using block-oriented read APIs. An application may receive data across multiple `recv()` calls and only receive 0 on the final call. Bytes received before EOF must not be ignored.
 
-### 3.4. FIN khác với RST
+### 3.4. FIN vs. RST
 
-FIN thể hiện đóng có trật tự một chiều: dữ liệu đã gửi trước đó được xử lý theo thứ tự TCP, và phía nhận có thể đọc hết dữ liệu rồi nhận EOF.
+FIN represents an orderly closure of one direction: previously sent data is processed in TCP order, and the receiver can read all of it before seeing EOF.
 
-RST thể hiện kết nối bị reset. Nó thường xảy ra khi một đầu không có trạng thái kết nối phù hợp, ứng dụng đóng kết nối theo cách abortive, hoặc hệ thống gặp điều kiện cần hủy kết nối. Phía nhận thường thấy lỗi như `ECONNRESET` thay vì một EOF bình thường.
+RST represents a connection reset. It typically occurs when one endpoint has no matching connection state, an application performs an abortive close, or the system encounters a condition requiring connection teardown. The receiving side usually sees an error such as `ECONNRESET` rather than a normal EOF.
 
-## 4. Half-close: đóng một chiều, giữ chiều còn lại
+## 4. Half-Close: Closing One Direction While Keeping the Other
 
-### 4.1. Half-close là gì?
+### 4.1. What Is Half-Close?
 
-**Half-close** xảy ra khi một đầu kết nối TCP kết thúc chiều gửi nhưng vẫn tiếp tục nhận dữ liệu từ phía bên kia. Đây là đặc tính tự nhiên của TCP hai chiều, không phải một kết nối mới hay một loại socket khác.
+**Half-close** occurs when one end of a TCP connection finishes its sending direction while continuing to receive data from the other side. This is a natural property of bidirectional TCP, not a new connection or a different socket type.
 
-Trên POSIX, `shutdown(fd, SHUT_WR)` yêu cầu hệ thống ngừng gửi dữ liệu qua socket và thực hiện đóng có trật tự chiều gửi. Phía bên kia sẽ nhận FIN sau khi dữ liệu đã được xếp trước đó được xử lý theo quy tắc TCP. Socket cục bộ vẫn có thể nhận dữ liệu.
+On POSIX, `shutdown(fd, SHUT_WR)` instructs the system to stop sending data over the socket and perform an orderly close of the sending direction. The peer will receive FIN after any previously queued data is processed per TCP rules. The local socket can still receive data.
 
-Ngược lại, `shutdown(fd, SHUT_RD)` tắt việc nhận ở phía cục bộ theo ngữ nghĩa nền tảng; nó không phải cách báo cho peer rằng ta đã gửi xong dữ liệu. `shutdown(fd, SHUT_RDWR)` yêu cầu tắt cả hai hướng ở phía cục bộ.
+Conversely, `shutdown(fd, SHUT_RD)` disables local receiving according to platform semantics; it is not a way to tell the peer that we have finished sending data. `shutdown(fd, SHUT_RDWR)` requests shutting down both directions locally.
 
-### 4.2. Ví dụ: gửi yêu cầu rồi chờ phản hồi đến EOF
+### 4.2. Example: Sending a Request and Reading Response Until EOF
 
-Một giao thức đơn giản có thể quy định client gửi toàn bộ nội dung yêu cầu, sau đó half-close chiều gửi. Server đọc tới EOF để biết request đã hoàn tất, xử lý nội dung rồi gửi phản hồi. Client vẫn giữ chiều nhận để đọc phản hồi.
+A simple protocol might specify that the client sends the entire request body and then half-closes its sending direction. The server reads until EOF to know the request is complete, processes it, and sends back the response. The client keeps its receiving direction open to read the response.
 
 Client:
 
 ```c
 send_all(fd, request, request_length);
-shutdown(fd, SHUT_WR);  // không gửi thêm; vẫn có thể nhận
+shutdown(fd, SHUT_WR);  // send no more; can still receive
 read_response_until_eof(fd);
 ```
 
 Server:
 
 ```c
-read_request_until_eof(fd);  // FIN từ client tạo EOF sau dữ liệu
+read_request_until_eof(fd);  // FIN from client produces EOF after data
 process_request();
 send_all(fd, response, response_length);
-shutdown(fd, SHUT_WR);      // kết thúc chiều phản hồi
+shutdown(fd, SHUT_WR);      // finish response direction
 close(fd);
 ```
 
-Đây là ví dụ khái niệm; cần triển khai kiểm tra lỗi, timeout, giới hạn kích thước và vòng lặp gửi/nhận đầy đủ. Nếu server cần giữ kết nối để trao đổi nhiều yêu cầu, giao thức nên dùng framing riêng thay vì dùng EOF để kết thúc từng request.
+This is a conceptual example; full error checking, timeouts, size limits, and complete send/receive loops must be implemented. If the server needs to keep the connection open to exchange multiple requests, the protocol should use explicit framing instead of relying on EOF to terminate each request.
 
-### 4.3. Vì sao half-close hữu ích?
+### 4.3. Why Is Half-Close Useful?
 
-Half-close phù hợp với giao thức mà một phía cần báo “tôi đã gửi hết dữ liệu đầu vào” nhưng vẫn cần nhận kết quả. Một số lợi ích:
+Half-close fits protocols where one side needs to signal "I have sent all input data" while still needing to receive a result. Benefits include:
 
-- Bên nhận biết nội dung đầu vào đã hoàn tất mà không cần đoán dựa trên thời gian im lặng.
-- Bên gửi không phải đóng hoàn toàn socket nên vẫn đọc được phản hồi.
-- Hai chiều có thể kết thúc độc lập, giúp giao thức biểu đạt rõ vòng đời dữ liệu.
-- Có thể tránh phải dùng dấu kết thúc đặc biệt trong một giao thức mà EOF đã được quy định làm dấu kết thúc.
+- The receiver knows input content is complete without guessing based on idle silence.
+- The sender does not have to close the socket completely, so it can still read the response.
+- Both directions can finish independently, letting the protocol clearly express data lifecycles.
+- It can avoid special end markers in protocols where EOF is already defined as the terminator.
 
-Half-close không thay thế framing nếu một kết nối cần nhiều thông điệp hoặc nhiều request-response. Nó chỉ cho biết một chiều byte stream đã kết thúc.
+Half-close does not replace framing if a connection carries multiple messages or multiple request-response cycles. It only indicates that one direction of the byte stream has ended.
 
-### 4.4. close() khác shutdown()
+### 4.4. close() vs. shutdown()
 
-`close(fd)` giải phóng một file descriptor trong tiến trình. Với socket, khi tham chiếu cuối cùng tới socket được đóng, hệ thống thường bắt đầu quy trình đóng TCP theo cấu hình. Nếu descriptor được nhân bản bằng `dup()` hoặc được kế thừa qua `fork()`, một lần `close()` có thể chỉ giảm số tham chiếu mà socket vẫn còn mở.
+`close(fd)` releases a file descriptor in the process. For a socket, when the last reference to the socket is closed, the system typically begins the TCP teardown sequence as configured. If the descriptor was duplicated via `dup()` or inherited across `fork()`, a single `close()` may only decrement the reference count while the socket remains open.
 
-`shutdown(fd, SHUT_WR)` tác động trực tiếp lên hướng gửi của socket, ngay cả khi các descriptor tham chiếu tới socket còn tồn tại. Nó phù hợp khi cần half-close.
+`shutdown(fd, SHUT_WR)` acts directly on the socket's sending direction, even if other descriptors referencing the socket still exist. It is the right tool when half-close is needed.
 
-Bảng phân biệt:
+Comparison table:
 
-| Thao tác | Tác động chính | Còn nhận được dữ liệu không? |
+| Operation | Primary Effect | Can Data Still Be Received? |
 |---|---|---|
-| `shutdown(SHUT_WR)` | Kết thúc chiều gửi cục bộ | Có, chiều nhận vẫn hoạt động |
-| `shutdown(SHUT_RD)` | Tắt nhận ở phía cục bộ theo API | Không nên dùng để báo peer đã gửi xong |
-| `shutdown(SHUT_RDWR)` | Tắt cả hai chiều ở phía cục bộ | Không |
-| `close(fd)` | Đóng descriptor; socket chỉ hết tham chiếu khi không còn descriptor liên quan | Phụ thuộc các tham chiếu còn lại và trạng thái socket |
+| `shutdown(SHUT_WR)` | Terminates local sending direction | Yes, receiving direction still works |
+| `shutdown(SHUT_RD)` | Disables local receiving per API | Should not be used to tell peer sending is done |
+| `shutdown(SHUT_RDWR)` | Disables both directions locally | No |
+| `close(fd)` | Closes descriptor; socket only loses all references when no descriptors remain | Depends on remaining references and socket state |
 
-Chi tiết đóng socket và linger có thể khác nhau theo hệ điều hành và cấu hình. Không nên suy ra toàn bộ trạng thái TCP chỉ từ việc một descriptor đã được đóng.
+Exact socket closing and linger details vary by operating system and configuration. You should not infer the entire TCP state solely from one descriptor having been closed.
 
-## 5. RST: kết thúc bất thường và lỗi kết nối
+## 5. RST: Abnormal Termination and Connection Errors
 
-### 5.1. RST biểu thị điều gì?
+### 5.1. What Does RST Indicate?
 
-**RST (Reset)** là cờ TCP dùng để từ chối hoặc hủy một kết nối. Nó không biểu thị “đã gửi hết dữ liệu bình thường” như FIN. Một số tình huống có thể tạo RST:
+**RST (Reset)** is a TCP flag used to reject or abort a connection. It does not mean "all data sent normally" like FIN. Situations that can generate RST include:
 
-- Gói tin đến một cổng không có tiến trình lắng nghe.
-- Gói tin đến một kết nối mà hệ thống không còn trạng thái tương ứng.
-- Ứng dụng hoặc hệ điều hành hủy kết nối theo cách abortive.
-- Một số điều kiện lỗi giao thức hoặc trạng thái TCP khiến kết nối phải bị reset.
+- A packet arrives at a port with no listening process.
+- A packet arrives for a connection for which the system no longer has matching state.
+- An application or operating system aborts a connection.
+- Certain protocol errors or TCP state conditions force a connection reset.
 
-Khi nhận RST hợp lệ cho kết nối, TCP báo kết nối bị reset cho ứng dụng. Lần đọc hoặc ghi tiếp theo có thể trả lỗi như `ECONNRESET`, tùy thời điểm và trạng thái dữ liệu đã đệm.
+When a valid RST is received for a connection, TCP reports a connection reset to the application. Subsequent reads or writes may return an error such as `ECONNRESET`, depending on timing and buffered data state.
 
-### 5.2. FIN và RST khác nhau thế nào?
+### 5.2. How Do FIN and RST Differ?
 
-| Tiêu chí | FIN | RST |
+| Criterion | FIN | RST |
 |---|---|---|
-| Ý nghĩa | Kết thúc có trật tự một chiều | Hủy kết nối bất thường |
-| Dữ liệu đã gửi trước đó | Được xử lý theo thứ tự TCP; ứng dụng có thể đọc hết trước EOF | Không có bảo đảm kết thúc ứng dụng theo luồng bình thường |
-| Kết quả đọc phổ biến | Dữ liệu còn lại, sau đó trả về 0 | Lỗi reset như ECONNRESET; chi tiết phụ thuộc trạng thái |
-| Half-close | Có thể tiếp tục chiều ngược lại | Kết nối bị reset, không dùng như half-close |
-| Dùng trong giao thức | Báo không còn byte ở một chiều | Báo kết nối không còn hợp lệ |
+| Meaning | Orderly termination of one direction | Abnormal connection abort |
+| Previously sent data | Processed in TCP order; application can read all before EOF | No guarantee of normal stream-ordered application completion |
+| Common read outcome | Remaining data, then returns 0 | Reset error such as ECONNRESET; details depend on state |
+| Half-close | Reverse direction can continue | Connection is reset; not usable as half-close |
+| Protocol role | Signals no more bytes in one direction | Signals connection is no longer valid |
 
-Không nên xem RST là một dạng EOF khác. Nếu ứng dụng cần phân biệt kết thúc hợp lệ với lỗi truyền thông, nó phải xử lý riêng kết quả đọc 0 và các mã lỗi.
+RST must not be treated as another form of EOF. If an application needs to distinguish valid completion from communication failure, it must handle a read return of 0 separately from error codes.
 
-### 5.3. Abortive close và dữ liệu chưa đọc
+### 5.3. Abortive Close and Unread Data
 
-Nếu một ứng dụng đóng socket khi còn dữ liệu chưa đọc, hoặc cấu hình linger theo chế độ abortive trên một số nền tảng, kết nối có thể bị reset thay vì đóng theo quy trình thông thường. Ngữ nghĩa chính xác của `SO_LINGER`, thời gian chờ và hành vi khi còn dữ liệu phụ thuộc hệ điều hành.
+If an application closes a socket while unread data remains, or configures linger in abortive mode on some platforms, the connection may be reset instead of going through normal teardown. Exact `SO_LINGER` semantics, timeouts, and behavior with pending data depend on the operating system.
 
-Không nên dựa vào việc đóng socket để bảo đảm dữ liệu ứng dụng đã được peer xử lý. `send()` thành công thường chỉ có nghĩa dữ liệu đã được hệ điều hành chấp nhận vào bộ đệm gửi; nó không chứng minh ứng dụng phía bên kia đã đọc, xác thực hoặc lưu bền vững dữ liệu.
+Do not rely on closing a socket to guarantee that application data was processed by the peer. A successful `send()` usually only means the data was accepted into the operating system's send buffer; it does not prove the remote application read, validated, or durably stored the data.
 
-Nếu cần xác nhận xử lý ở tầng ứng dụng, giao thức nên có phản hồi hoặc acknowledgement riêng, chẳng hạn mã giao dịch và trạng thái hoàn tất.
+If application-layer processing confirmation is needed, the protocol should include an explicit response or acknowledgment, such as a transaction ID and completion status.
 
-## 6. Nhận biết kết thúc bằng API socket
+## 6. Detecting Termination via the Socket API
 
-### 6.1. Blocking socket
+### 6.1. Blocking Sockets
 
-Với socket blocking, `recv()` có thể chờ cho tới khi có dữ liệu, EOF hoặc lỗi. Ứng dụng thường đọc trong vòng lặp:
+With a blocking socket, `recv()` waits until data, EOF, or an error arrives. Applications typically read in a loop:
 
 ```c
 for (;;) {
@@ -246,7 +246,7 @@ for (;;) {
     if (n > 0) {
         consume_bytes(buffer, (size_t)n);
     } else if (n == 0) {
-        // EOF có trật tự ở chiều peer -> local
+        // Orderly EOF in peer -> local direction
         finish_input_stream();
         break;
     } else if (errno == EINTR) {
@@ -258,156 +258,155 @@ for (;;) {
 }
 ```
 
-Vòng lặp phải xử lý dữ liệu trước khi xử lý EOF. Nếu ứng dụng đang đọc một thông điệp có độ dài xác định, nó cần so sánh số byte đã nhận với độ dài yêu cầu. EOF đến trước khi đủ byte là thông điệp bị cắt cụt, trừ khi giao thức cho phép nội dung ngắn hơn.
+The loop must process data before handling EOF. If the application is reading a fixed-length message, it must compare the number of bytes received against the expected length. EOF arriving before enough bytes are read indicates a truncated message, unless the protocol permits shorter content.
 
-### 6.2. Non-blocking socket
+### 6.2. Non-Blocking Sockets
 
-Với socket non-blocking, `recv()` có thể trả về `EAGAIN` hoặc `EWOULDBLOCK` khi hiện chưa có dữ liệu. Điều đó không phải EOF. Ứng dụng cần chờ sự kiện tiếp theo qua `poll`, `select`, `epoll`, kqueue hoặc API tương đương.
+With a non-blocking socket, `recv()` may return `EAGAIN` or `EWOULDBLOCK` when no data is currently available. That is not EOF. The application must wait for the next event via `poll`, `select`, `epoll`, kqueue, or an equivalent API.
 
-Khi `recv()` trả 0 trên TCP stream socket, chiều nhận đã đạt EOF. Trạng thái đó là khác với “chưa có dữ liệu ngay lúc này”.
+When `recv()` returns 0 on a TCP stream socket, the receiving direction has reached EOF. That state is distinct from "no data right now."
 
-### 6.3. Readiness event và hangup event
+### 6.3. Readiness Events and Hangup Events
 
-Các API multiplexing có thể báo các sự kiện như readable, hangup hoặc peer half-close. Ví dụ trên Linux:
+Multiplexing APIs can report events such as readable, hangup, or peer half-close. For example, on Linux:
 
-- `EPOLLIN`: có thể đọc mà không cần chờ thêm theo điều kiện hiện tại; vẫn phải gọi `recv()` để lấy dữ liệu và kiểm tra kết quả.
-- `EPOLLRDHUP`: peer đã đóng hoặc đang đóng chiều gửi; dữ liệu đã gửi trước đó vẫn có thể còn trong receive buffer.
-- `EPOLLHUP`: hangup trên đối tượng; vẫn cần đọc phần dữ liệu còn lại nếu API cho phép.
-- `EPOLLERR`: có lỗi cần kiểm tra, thường bằng thao tác đọc trạng thái lỗi hoặc thử I/O phù hợp.
+- `EPOLLIN`: reading can proceed without blocking under current conditions; still must call `recv()` to fetch data and check the result.
+- `EPOLLRDHUP`: peer closed or is closing its sending direction; previously sent data may still remain in the receive buffer.
+- `EPOLLHUP`: hangup on the object; still need to read any remaining data if the API allows.
+- `EPOLLERR`: an error condition requiring inspection, typically by reading the error status or attempting appropriate I/O.
 
-Không nên đóng socket ngay khi nhận HUP hoặc RDHUP mà chưa đọc hết dữ liệu đang chờ. Một sự kiện hangup có thể cùng xuất hiện với khả năng đọc dữ liệu còn lại. Kết quả cuối cùng của `recv()` và trạng thái giao thức mới cho biết luồng đã kết thúc.
+Do not close the socket immediately upon seeing HUP or RDHUP without reading all pending data first. A hangup event can appear alongside readable remaining data. Only the final result of `recv()` and protocol state tell you the stream has finished.
 
-Tên sự kiện và ngữ nghĩa cụ thể khác nhau giữa Linux epoll, BSD kqueue, Windows select/IOCP và các runtime. Cần theo tài liệu của API đang sử dụng.
+Exact event names and semantics differ among Linux epoll, BSD kqueue, Windows select/IOCP, and various runtimes. Follow the documentation of the API you are using.
 
-## 7. EOF ở tầng ứng dụng: framing và giao thức
+## 7. EOF at the Application Layer: Framing and Protocols
 
-### 7.1. TCP không giữ ranh giới thông điệp
+### 7.1. TCP Does Not Preserve Message Boundaries
 
-TCP cung cấp byte stream. Nếu ứng dụng gọi:
+TCP provides a byte stream. If an application calls:
 
 ```c
 send(fd, "HELLO", 5, 0);
 send(fd, "WORLD", 5, 0);
 ```
 
-Phía nhận không được giả định sẽ nhận đúng hai lần, mỗi lần 5 byte. Nó có thể nhận 10 byte trong một lần, 5 byte rồi 5 byte, hoặc các phân đoạn khác. Vì vậy, giao thức phải tự định nghĩa ranh giới thông điệp.
+The receiver must not assume it will receive exactly two reads of 5 bytes each. It may receive 10 bytes in one call, 5 bytes then 5 bytes, or other splits. Therefore, the protocol must define message boundaries itself.
 
-### 7.2. Ba cách framing phổ biến
+### 7.2. Three Common Framing Approaches
 
-**Độ dài cố định hoặc trường độ dài.** Mỗi thông điệp có phần đầu chứa độ dài payload. Bên nhận đọc đủ header, phân tích độ dài, kiểm tra giới hạn rồi đọc đủ payload. EOF trước khi nhận đủ dữ liệu là thông điệp không hoàn chỉnh.
+**Fixed length or length field.** Each message starts with a header containing the payload length. The receiver reads the full header, parses the length, checks limits, and reads the full payload. EOF before receiving all data indicates an incomplete message.
 
-**Dấu phân cách.** Thông điệp kết thúc bằng chuỗi đặc biệt như CRLF. Bên nhận tích lũy dữ liệu tới khi tìm được dấu phân cách. Nếu dữ liệu có thể chứa dấu đó, giao thức cần cơ chế escape hoặc mã hóa phù hợp.
+**Delimiter.** Messages end with a special sequence such as CRLF. The receiver accumulates data until the delimiter is found. If data can contain that sequence, the protocol needs appropriate escaping or encoding.
 
-**EOF/đóng chiều gửi.** Giao thức quy định toàn bộ phần còn lại của chiều gửi là một nội dung. Phía gửi dùng FIN để báo hết dữ liệu; phía nhận đọc đến 0. Cách này đơn giản cho một request hoặc một body đơn lẻ nhưng không hỗ trợ nhiều thông điệp độc lập trong cùng chiều nếu không có framing bổ sung.
+**EOF/closing the sending direction.** The protocol defines the remainder of the sending stream as a single payload. The sender uses FIN to signal end of data; the receiver reads until 0. This is simple for a single request or body, but does not support multiple independent messages in the same direction without additional framing.
 
-### 7.3. Ví dụ HTTP
+### 7.3. HTTP Example
 
-HTTP/1.1 có nhiều cách xác định độ dài phần thân phản hồi, chẳng hạn `Content-Length`, chunked transfer coding hoặc quy tắc kết thúc theo đóng kết nối trong một số trường hợp. Nếu biết `Content-Length`, client phải đọc đủ số byte đã công bố. Nếu dùng chunked, client phải đọc và phân tích các chunk đến chunk kết thúc. Nếu response được định nghĩa kết thúc bằng đóng kết nối, EOF có thể là tín hiệu hoàn tất body.
+HTTP/1.1 has several ways to determine response body length, such as `Content-Length`, chunked transfer coding, or connection-close termination rules in certain cases. If `Content-Length` is known, the client must read the exact number of announced bytes. If chunked encoding is used, the client must read and parse chunks up to the terminating chunk. If a response is defined as ending at connection close, EOF can signal body completion.
 
-Không nên lấy EOF TCP làm dấu kết thúc mặc định cho mọi phản hồi HTTP. Một kết nối HTTP persistent có thể được giữ mở để gửi nhiều request/response.
+Do not treat TCP EOF as the default terminator for every HTTP response. A persistent HTTP connection can stay open to send multiple requests and responses.
 
-### 7.4. TLS close_notify khác với TCP FIN
+### 7.4. TLS close_notify vs. TCP FIN
 
-Với TLS, tầng bảo mật có thông điệp đóng riêng là alert `close_notify`. Nó báo cho peer rằng bên gửi đã kết thúc dữ liệu TLS một cách có trật tự. TCP FIN chỉ báo kết thúc byte stream TCP; nó không thay thế thông điệp đóng của TLS.
+With TLS, the security layer has its own close message: the `close_notify` alert. It informs the peer that the sender has ended TLS data in an orderly way. TCP FIN only signals the end of the TCP byte stream; it does not replace the TLS close message.
 
-Nếu kết nối TLS kết thúc bằng TCP FIN mà không có `close_notify`, thư viện TLS có thể coi đó là kết thúc không sạch hoặc truncation, vì không thể xác định chắc dữ liệu ứng dụng đã được kết thúc có chủ ý hay bị cắt cụt. Hành vi API phụ thuộc phiên bản TLS và thư viện, nhưng ứng dụng cần phân biệt đóng TLS có trật tự với EOF TCP bất ngờ.
+If a TLS connection ends with TCP FIN without `close_notify`, the TLS library may treat it as an unclean close or truncation, because it cannot be sure whether the application data was intentionally ended or cut off. API behavior depends on the TLS version and library, but applications must distinguish an orderly TLS close from an unexpected TCP EOF.
 
-## 8. Xử lý kết thúc kênh an toàn trong ứng dụng
+## 8. Safe Channel Termination Handling in Applications
 
-Một ứng dụng mạng đáng tin cậy nên xác định trước hành vi khi nhận EOF, FIN, RST, timeout và lỗi I/O.
+A reliable network application should predefine its behavior when encountering EOF, FIN, RST, timeouts, and I/O errors.
 
-### 8.1. Xây dựng state machine rõ ràng
+### 8.1. Build a Clear State Machine
 
-Có thể mô hình hóa trạng thái kết nối ở cấp ứng dụng:
+Connection states can be modeled at the application level:
 
-| Trạng thái | Ý nghĩa | Hành động thường gặp |
+| State | Meaning | Typical Action |
 |---|---|---|
-| OPEN | Có thể gửi và nhận | Trao đổi dữ liệu theo giao thức |
-| LOCAL_SEND_CLOSED | Đã half-close chiều gửi | Không gửi thêm; vẫn đọc phản hồi |
-| PEER_SEND_CLOSED | Đã nhận EOF từ peer | Đọc hết dữ liệu, hoàn tất phần nhập; có thể còn gửi |
-| BOTH_SEND_CLOSED | Hai chiều gửi đã kết thúc | Hoàn tất giao thức và giải phóng socket |
-| RESET / FAILED | Kết nối bị reset hoặc lỗi | Hủy thao tác chưa hoàn tất, ghi nhận lỗi |
-| CLOSED | Ứng dụng đã giải phóng socket | Không thực hiện I/O tiếp |
+| OPEN | Can send and receive | Exchange data per protocol |
+| LOCAL_SEND_CLOSED | Half-closed sending direction | Send no more; keep reading response |
+| PEER_SEND_CLOSED | Received EOF from peer | Read remaining data, finish input; may still send |
+| BOTH_SEND_CLOSED | Both sending directions ended | Complete protocol and release socket |
+| RESET / FAILED | Connection reset or errored | Abort incomplete work, record error |
+| CLOSED | Application released socket | Perform no further I/O |
 
-Tên trạng thái chỉ mang tính khái niệm. Một ứng dụng có thể cần trạng thái chi tiết hơn, chẳng hạn đang chờ xác nhận, đang drain dữ liệu hoặc đang timeout.
+State names are conceptual. An application may need finer-grained states, such as waiting for acknowledgment, draining data, or timing out.
 
-### 8.2. Giới hạn thời gian và kích thước
+### 8.2. Time and Size Limits
 
-Nếu ứng dụng đọc tới EOF, peer có thể giữ kết nối mở vô hạn mà không gửi thêm byte. Vì vậy, cần đặt timeout hoặc deadline phù hợp. Đồng thời, cần giới hạn tổng kích thước dữ liệu để tránh một peer gửi nội dung không giới hạn và làm cạn bộ nhớ.
+If an application reads until EOF, a peer might hold the connection open indefinitely without sending more bytes. Therefore, appropriate timeouts or deadlines must be set. At the same time, total data size must be bounded so a peer cannot send unbounded content and exhaust memory.
 
-Với giao thức yêu cầu độ dài cố định, cần từ chối độ dài vượt ngưỡng trước khi cấp phát bộ nhớ. Với framing bằng delimiter, cần giới hạn độ dài tối đa trước khi delimiter xuất hiện.
+For protocols requiring fixed lengths, reject lengths exceeding the threshold before allocating memory. For delimiter-based framing, bound the maximum length before the delimiter appears.
 
-### 8.3. Không nhầm EOF với timeout hoặc lỗi
+### 8.3. Do Not Confuse EOF with Timeouts or Errors
 
-| Kết quả | Ý nghĩa | Cách xử lý |
+| Result | Meaning | Handling |
 |---|---|---|
-| `recv() > 0` | Có dữ liệu | Tiêu thụ số byte đã nhận |
-| `recv() == 0` trên TCP stream | EOF có trật tự ở chiều nhận | Hoàn tất luồng nhập sau khi xử lý dữ liệu còn lại |
-| `EAGAIN` / `EWOULDBLOCK` | Chưa có dữ liệu ngay lúc này trên socket non-blocking | Chờ sự kiện hoặc thử lại sau |
-| Timeout | Quá thời hạn chờ theo chính sách ứng dụng | Hủy, thử lại hoặc chuyển trạng thái theo giao thức |
-| `ECONNRESET` | Kết nối bị reset | Xử lý lỗi; không coi là kết thúc bình thường |
-| `EPIPE` / SIGPIPE khi gửi | Đầu kia không còn nhận hoặc socket đã đóng theo trạng thái liên quan | Ngừng gửi và xử lý lỗi |
+| `recv() > 0` | Data available | Consume received bytes |
+| `recv() == 0` on TCP stream | Orderly EOF in receive direction | Finish input stream after processing remaining data |
+| `EAGAIN` / `EWOULDBLOCK` | No data right now on non-blocking socket | Wait for event or retry later |
+| Timeout | Wait deadline exceeded per application policy | Cancel, retry, or transition state per protocol |
+| `ECONNRESET` | Connection reset | Handle error; do not treat as normal completion |
+| `EPIPE` / SIGPIPE on send | Peer no longer receiving or socket closed per related state | Stop sending and handle error |
 
-Các mã lỗi chính xác phụ thuộc hệ điều hành, thời điểm và trạng thái socket. Ứng dụng cần phân biệt lỗi tạm thời với lỗi kết nối đã hỏng.
+Exact error codes depend on the operating system, timing, and socket state. Applications must distinguish transient conditions from broken connections.
 
-### 8.4. Gửi xong không có nghĩa peer đã xử lý xong
+### 8.4. Sending Everything Does Not Mean the Peer Finished Processing
 
-Một lần `send()` thành công chỉ cho biết dữ liệu đã được chấp nhận vào đường gửi của hệ điều hành ở mức API. Nó không chứng minh dữ liệu đã tới ứng dụng peer hoặc được ghi bền vững.
+A successful `send()` only shows that data was accepted into the operating system's send path at the API level. It does not prove the data reached the peer application or was durably written.
 
-Nếu cần xác nhận xử lý, giao thức cần phản hồi ở tầng ứng dụng, ví dụ:
+If processing confirmation is required, the protocol needs an application-layer response, for example:
 
-- ACK xác nhận đã nhận đủ thông điệp.
-- Response chứa mã giao dịch và kết quả xử lý.
-- Commit acknowledgement xác nhận dữ liệu đã được lưu bền vững theo cam kết của dịch vụ.
+- An ACK confirming a complete message was received.
+- A response containing a transaction ID and processing result.
+- A commit acknowledgment confirming data was durably stored as promised by the service.
 
-FIN không phải ACK nghiệp vụ. Nó chỉ báo kết thúc một chiều byte stream.
+FIN is not a business ACK. It only signals the end of one direction of the byte stream.
 
-## 9. Ví dụ tổng hợp: client gửi tệp và nhận kết quả
+## 9. Synthesis Example: Client Uploads a File and Receives a Result
 
-Giả sử client tải một tệp lên server bằng một kết nối TCP riêng. Giao thức quy định client gửi toàn bộ nội dung rồi half-close chiều gửi; server đọc tới EOF để biết tệp đã được truyền xong.
+Suppose a client uploads a file to a server over a dedicated TCP connection. The protocol specifies that the client sends the entire content and then half-closes its sending direction; the server reads until EOF to know the file transfer is complete.
 
-Quy trình:
+Flow:
 
-1. Client kết nối tới server và gửi metadata như tên tệp, kích thước dự kiến và mã giao dịch.
-2. Client gửi dữ liệu theo từng khối; mỗi lần `send()` có thể gửi ít byte hơn yêu cầu nên cần vòng lặp gửi đủ.
-3. Khi gửi hết, client gọi `shutdown(SHUT_WR)`.
-4. Server tiếp tục đọc dữ liệu còn trong TCP buffer, sau đó `recv()` trả 0 khi nhận hết luồng.
-5. Server kiểm tra kích thước, checksum hoặc chữ ký theo giao thức; nếu dữ liệu hợp lệ, server lưu tệp và tạo kết quả.
-6. Server gửi phản hồi qua chiều gửi còn mở, rồi gọi `shutdown(SHUT_WR)` hoặc đóng socket theo giao thức.
-7. Client đọc phản hồi tới khi hoàn tất, kiểm tra trạng thái và giải phóng socket.
+1. The client connects to the server and sends metadata such as filename, expected size, and transaction ID.
+2. The client sends data in chunks; each `send()` may transmit fewer bytes than requested, so a send loop is required.
+3. Once all bytes are sent, the client calls `shutdown(SHUT_WR)`.
+4. The server continues reading data remaining in the TCP buffer, after which `recv()` returns 0 once the entire stream is read.
+5. The server verifies size, checksum, or signature per protocol; if valid, the server saves the file and generates a result.
+6. The server sends the response over its still-open sending direction, then calls `shutdown(SHUT_WR)` or closes the socket per protocol.
+7. The client reads the response until completion, checks the status, and releases the socket.
 
-Nếu client nhận RST thay vì EOF, nó phải xem kết nối đã bị hủy bất thường và xác định trạng thái tải lên bằng mã giao dịch hoặc truy vấn trạng thái riêng. Không nên tự động gửi lại toàn bộ nội dung như một giao dịch mới nếu server có thể đã lưu tệp.
+If the client receives RST instead of EOF, it must treat the connection as abnormally aborted and determine the upload status via the transaction ID or a separate status query. It should not automatically resend the entire file as a new transaction if the server may already have saved it.
 
-Nếu server không nhận đủ kích thước dự kiến trước EOF, nó có thể đánh dấu tải lên bị cắt cụt và không công bố tệp như một bản hoàn chỉnh.
+If the server fails to receive the expected size before EOF, it can mark the upload as truncated and refrain from publishing the file as complete.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-**“EOF là một byte đặc biệt được gửi qua mạng.”** Không. Với TCP, EOF là kết quả của thao tác đọc sau khi chiều gửi peer đã kết thúc và dữ liệu còn lại đã được đọc hết.
+**"EOF is a special byte sent over the network."** No. With TCP, EOF is the outcome of a read operation after the peer's sending direction has ended and all remaining data has been read.
 
-**“Nhận EOF nghĩa là không thể gửi thêm dữ liệu.”** Không. Peer có thể chỉ đóng chiều gửi của nó. Ứng dụng cục bộ vẫn có thể gửi phản hồi nếu chiều ngược lại còn mở.
+**"Receiving EOF means no more data can be sent."** No. The peer may have only closed its sending direction. The local application can still send responses if the reverse direction remains open.
 
-**“FIN và RST đều chỉ là cách đóng socket.”** FIN là đóng có trật tự một chiều; RST là reset bất thường. Ứng dụng cần xử lý hai kết quả khác nhau.
+**"FIN and RST are both just ways to close a socket."** FIN is an orderly closure of one direction; RST is an abnormal reset. Applications must handle these two outcomes differently.
 
-**“close() và shutdown(SHUT_WR) giống nhau.”** close giải phóng descriptor và chỉ đóng socket khi không còn tham chiếu phù hợp; shutdown tác động lên hướng giao tiếp của socket, hỗ trợ half-close.
+**"close() and shutdown(SHUT_WR) are the same."** close releases a descriptor and only closes the socket when no applicable references remain; shutdown acts on the socket's communication direction, supporting half-close.
 
-**“recv() trả EAGAIN nghĩa là peer đã kết thúc.”** EAGAIN trên socket non-blocking có nghĩa hiện chưa có dữ liệu để đọc. EOF trên TCP stream được biểu diễn bằng kết quả 0.
+**"recv() returning EAGAIN means the peer has finished."** EAGAIN on a non-blocking socket means no data is currently available to read. EOF on a TCP stream is represented by a return value of 0.
 
-**“TCP giữ nguyên ranh giới các lần send().”** Không. TCP là byte stream; ứng dụng phải tự định nghĩa framing.
+**"TCP preserves the boundaries of send() calls."** No. TCP is a byte stream; applications must define their own framing.
 
-**“send() thành công nghĩa server đã xử lý dữ liệu.”** Không. Nó thường chỉ xác nhận dữ liệu được chấp nhận ở phía gửi. Cần acknowledgement ở tầng ứng dụng nếu cần xác nhận xử lý.
+**"A successful send() means the server processed the data."** No. It usually only confirms data was accepted on the sending side. An application-layer acknowledgment is needed to confirm processing.
 
-**“Đóng TCP là đủ để kết thúc TLS an toàn.”** Không. TLS có `close_notify` để báo kết thúc tầng TLS có trật tự; TCP FIN đơn thuần có thể bị thư viện xem là truncation.
+**"Closing TCP is enough to terminate TLS safely."** No. TLS has `close_notify` to signal orderly TLS-layer termination; a bare TCP FIN may be treated by the library as truncation.
 
-## 11. Kết nối với nền tảng hệ thống máy tính
+## 11. Connection to Computer Systems Foundations
 
-EOF, half-close và reset kết nối là điểm giao giữa nhiều lớp:
+EOF, half-close, and connection reset sit at the intersection of multiple layers:
 
-- **Mạng máy tính:** FIN, ACK và RST là các cờ TCP điều khiển vòng đời luồng byte.
-- **Hệ điều hành:** socket API biểu diễn EOF, lỗi, timeout và trạng thái readiness; kernel quản lý buffer gửi/nhận.
-- **Tiến trình và luồng:** ứng dụng có thể block, dùng non-blocking I/O hoặc event loop để xử lý dữ liệu và sự kiện kết thúc.
-- **Thiết bị và I/O:** card mạng, DMA, interrupt và receive queue đưa dữ liệu vào bộ nhớ trước khi ứng dụng đọc.
-- **Mật mã và kênh an toàn:** TLS dùng `close_notify` để phân biệt đóng TLS có trật tự với kết thúc TCP bất ngờ.
-- **Hệ phân tán:** timeout hoặc reset không chứng minh thao tác phía server chưa xảy ra; mã giao dịch và idempotency giúp đối soát, tránh tác dụng phụ lặp.
+- **Computer networking:** FIN, ACK, and RST are TCP flags governing the byte-stream lifecycle.
+- **Operating systems:** the socket API surfaces EOF, errors, timeouts, and readiness states; the kernel manages send/receive buffers.
+- **Processes and threads:** applications can block, use non-blocking I/O, or use an event loop to process data and termination events.
+- **Devices and I/O:** NICs, DMA, interrupts, and receive queues move data into memory before the application reads it.
+- **Cryptography and secure channels:** TLS uses `close_notify` to distinguish orderly TLS closure from unexpected TCP termination.
+- **Distributed systems:** timeouts or resets do not prove server-side operations did not happen; transaction IDs and idempotency enable reconciliation and prevent duplicate side effects.
 
-Khi thiết kế một giao thức, hãy xác định rõ ai có thể kết thúc chiều gửi, bên nhận nhận biết EOF bằng cách nào, thông điệp được đóng khung ra sao, RST và timeout được xử lý thế nào, và ứng dụng cần acknowledgement nào để biết công việc đã thực sự hoàn tất. Những quy tắc đó giúp kênh mạng kết thúc rõ ràng và dữ liệu không bị nhầm là hoàn chỉnh khi thực tế đã bị cắt cụt.
-
+When designing a protocol, clearly define who can close each sending direction, how the receiver detects EOF, how messages are framed, how RST and timeouts are handled, and what acknowledgments the application requires to know work truly completed. Those rules ensure network channels terminate cleanly and truncated data is never mistaken for complete.

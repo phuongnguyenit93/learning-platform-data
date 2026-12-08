@@ -1,46 +1,46 @@
-# Tuần tự hóa đồ thị có chu trình và bảo toàn danh tính nút
+# Serializing Cyclic Graphs While Preserving Node Identity
 
-## 1. Vì sao tuần tự hóa đồ thị cần xử lý danh tính?
+## 1. Why Must Graph Serialization Handle Identity?
 
-Một đồ thị trong chương trình thường được biểu diễn bằng các đối tượng nút có tham chiếu tới những nút khác. Ví dụ, một nút A có thể trỏ tới B và C; cả B lẫn A lại có thể trỏ tới cùng một nút C.
+A graph in a program is often represented by node objects holding references to other nodes. For instance, node A can point to B and C; both B and A can point to the same node C.
 
-Khi lưu đồ thị ra JSON, gửi qua mạng hoặc ghi xuống tệp, ta cần chuyển cấu trúc đối tượng trong bộ nhớ thành dữ liệu có thể truyền tải. Công việc này gọi là **tuần tự hóa (serialization)**. Chiều ngược lại, chuyển dữ liệu đã lưu thành các đối tượng trong bộ nhớ là **giải tuần tự hóa (deserialization)**.
+When saving a graph to JSON, sending it over a network, or writing to a file, we must convert in-memory object structures into transmittable data. This process is **serialization**. The reverse process, turning stored data back into in-memory objects, is **deserialization**.
 
-Đồ thị tạo ra ba tình huống mà cách tuần tự hóa cây đệ quy thông thường không xử lý đúng:
+Graphs introduce three situations that ordinary recursive tree serialization fails to handle properly:
 
-1. **Chu trình (cycle):** A trỏ tới B, B trỏ ngược về A.
-2. **Tham chiếu dùng chung (shared reference):** A và B cùng trỏ tới một đối tượng C.
-3. **Cạnh khuyên (self-loop):** A trỏ tới chính A.
+1. **Cycles:** A points to B, and B points back to A.
+2. **Shared references:** A and B both point to the same object C.
+3. **Self-loops:** A points to A itself.
 
-Nếu cứ lồng đối tượng con bên trong đối tượng cha, chu trình sẽ khiến thuật toán đệ quy vô hạn. Nếu sao chép nội dung của nút dùng chung ở mỗi nơi, sau khi giải mã ta có thể nhận hai đối tượng C khác nhau, làm mất danh tính và cấu trúc ban đầu.
+Simply nesting child objects inside parent objects causes cycles to recurse infinitely. Duplicating a shared node's contents everywhere it appears yields two separate C objects after decoding, losing original identity and structure.
 
-Giải pháp là gán **ID riêng cho từng nút** và lưu cạnh dưới dạng **tham chiếu tới ID**. Khi giải mã, tạo tất cả nút trước rồi mới nối các cạnh. Cách làm này bảo toàn chu trình, self-loop và các tham chiếu dùng chung.
+The solution is assigning **a unique ID per node** and storing edges as **references to IDs**. When decoding, instantiate all nodes first and wire up edges afterward. This preserves cycles, self-loops, and shared references.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Biểu diễn đồ thị** này tập trung vào việc chuyển một đồ thị có tham chiếu vòng thành dữ liệu lưu trữ, đồng thời khôi phục đúng danh tính của từng nút.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, emphasizing invariants, operations, and time/space complexity to choose appropriate structures. This lesson in the **Graph Representations** chapter focuses on turning a graph with circular references into serialized storage while faithfully restoring every node's identity.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt giá trị của nút với danh tính của đối tượng nút.
-2. Giải thích vì sao lồng đối tượng đệ quy không phù hợp với đồ thị có chu trình.
-3. Thiết kế định dạng nút có ID và cạnh tham chiếu bằng ID.
-4. Tuần tự hóa một đồ thị có chu trình bằng cách duyệt có tập đã thăm.
-5. Giải tuần tự hóa theo hai lượt để xử lý tham chiếu tiến và chu trình.
-6. Bảo toàn self-loop, cạnh song song, nhiều gốc và shared subgraph.
-7. Phân tích thời gian và bộ nhớ theo số nút và số tham chiếu cạnh.
-8. Kiểm tra kết quả bằng phép so sánh danh tính đối tượng.
+1. Distinguish a node's value from the node object's identity.
+2. Explain why recursive object nesting fails for cyclic graphs.
+3. Design a node format with IDs and edges referencing by ID.
+4. Serialize a cyclic graph via traversal with a visited map.
+5. Deserialize in two passes to handle forward references and cycles.
+6. Preserve self-loops, parallel edges, multiple roots, and shared subgraphs.
+7. Analyze time and space complexity in terms of node count and edge reference count.
+8. Verify results using object identity comparisons.
 
-## 2. Đồ thị đối tượng khác cây lồng nhau
+## 2. Object Graphs Differ from Nested Trees
 
-Một cây có một đường đi duy nhất từ gốc tới mỗi nút. Nếu biểu diễn cây bằng các đối tượng lồng nhau, mỗi nút con thường chỉ xuất hiện dưới một nút cha.
+A tree has a unique path from the root to every node. When representing a tree as nested objects, each child node typically appears under a single parent node.
 
-Đồ thị tổng quát không có ràng buộc đó:
+General graphs have no such restriction:
 
-- Một nút có thể có nhiều nút đi vào.
-- Một nút có thể trỏ tới chính nó.
-- Có thể đi theo cạnh rồi quay lại nút đã gặp.
-- Nhiều gốc có thể cùng tham chiếu một vùng đồ thị.
+- A node can have multiple incoming nodes.
+- A node can point to itself.
+- Following edges can return to an already-visited node.
+- Multiple roots can share references to the same graph region.
 
-Ví dụ:
+Example:
 
 ~~~text
 A ----> B
@@ -51,11 +51,11 @@ A ----> B
         +----> A
 ~~~
 
-Trong hình, A trỏ tới B và C; B cũng trỏ tới C; C trỏ ngược về A. Đây là đồ thị có chu trình và nút C được dùng chung bởi hai đường đi.
+In the diagram, A points to B and C; B also points to C; C points back to A. This graph contains a cycle and node C is shared by two paths.
 
-### 2.1. Cấu trúc trong bộ nhớ
+### 2.1. In-Memory Structure
 
-Một mô hình đối tượng đơn giản:
+A simple object model:
 
 ~~~python
 class Node:
@@ -64,11 +64,11 @@ class Node:
         self.edges = []
 ~~~
 
-Mỗi phần tử trong edges sẽ tham chiếu tới một đối tượng Node khác. Ta có thể xem value là dữ liệu nghiệp vụ, còn chính đối tượng Node là một thực thể có danh tính riêng.
+Each element in `edges` references another `Node` object. We can view `value` as business data, while the `Node` object itself is an entity with its own identity.
 
-### 2.2. Giá trị bằng nhau không có nghĩa là cùng một nút
+### 2.2. Equal Values Do Not Mean the Same Node
 
-Hai đối tượng có thể chứa cùng giá trị nhưng vẫn là hai nút khác nhau:
+Two objects can carry the same value yet remain two distinct nodes:
 
 ~~~python
 x = Node("user-7")
@@ -78,13 +78,13 @@ assert x.value == y.value
 assert x is not y
 ~~~
 
-Nếu đồ thị có cả x và y, bộ tuần tự hóa phải gán hai ID khác nhau. Dùng value làm ID sẽ gộp nhầm hai nút và thay đổi cấu trúc đồ thị.
+If the graph contains both `x` and `y`, the serializer must assign two different IDs. Using `value` as the ID mistakenly merges two nodes and alters graph structure.
 
-Ngược lại, nếu hai cạnh cùng trỏ tới x, cả hai phải trỏ tới cùng một ID. Khi giải mã, cả hai cạnh phải tham chiếu tới cùng một đối tượng Node.
+Conversely, if two edges point to `x`, both must point to the same ID. Upon decoding, both edges must reference the exact same `Node` object.
 
-## 3. Danh tính đối tượng và ID tuần tự hóa
+## 3. Object Identity and Serialization IDs
 
-**Danh tính (identity)** trả lời câu hỏi “đây có phải chính đối tượng đó không?”. Trong Python, toán tử is kiểm tra danh tính:
+**Identity** answers "is this the exact same object?". In Python, the `is` operator checks identity:
 
 ~~~python
 a = Node("A")
@@ -95,38 +95,38 @@ a.edges.append(b)
 assert a.edges[0] is b
 ~~~
 
-Giá trị b.value có thể được sao chép sang một đối tượng mới, nhưng điều đó không làm đối tượng mới trở thành chính b.
+`b.value` can be copied into a new object, yet doing so does not make the new object `b` itself.
 
-### 3.1. ID là tên tham chiếu trong tài liệu
+### 3.1. IDs Serve as Reference Names in the Document
 
-Khi tuần tự hóa, ta cấp một ID duy nhất cho mỗi đối tượng nút được đưa vào tài liệu:
+During serialization, assign a unique ID to every node object included in the document:
 
 ~~~text
-Đối tượng trong bộ nhớ        ID trong tài liệu
+In-memory object              ID in document
 
 object A -------------------> "n0"
 object B -------------------> "n1"
 object C -------------------> "n2"
 ~~~
 
-ID này được dùng ở hai nơi:
+This ID is used in two places:
 
-- Trường id của bản ghi nút để định nghĩa nút.
-- Trường to của cạnh để tham chiếu tới nút đích.
+- The node record's `id` field to define the node.
+- The edge's `to` field to reference the target node.
 
-Ví dụ, cạnh từ n0 tới n2 được lưu là {"to": "n2"}. Không cần lồng toàn bộ bản ghi của n2 vào bản ghi n0.
+For example, an edge from `n0` to `n2` is stored as `{"to": "n2"}`. There is no need to nest `n2`'s full record inside `n0`.
 
-### 3.2. ID nội bộ và ID ổn định lâu dài
+### 3.2. Internal IDs vs. Long-Term Stable IDs
 
-Một bộ tuần tự hóa có thể tự sinh ID như n0, n1, n2 theo thứ tự duyệt. Các ID này chỉ cần duy nhất trong một tài liệu.
+A serializer can generate IDs like `n0`, `n1`, `n2` in traversal order. These IDs only need to be unique within one document.
 
-Không nên ghi trực tiếp kết quả id(object) của Python vào tệp như ID lâu dài. Giá trị đó chỉ có ý nghĩa trong tiến trình hiện tại và không được thiết kế để ổn định qua lần chạy khác.
+Never write Python's `id(object)` directly to a file as a long-term ID. That value is meaningful only within the current process and is not designed to remain stable across runs.
 
-Nếu ứng dụng cần nhận diện cùng một thực thể qua nhiều lần lưu, hãy dùng khóa nghiệp vụ ổn định như UUID hoặc database primary key. ID tuần tự hóa tạm thời và ID nghiệp vụ có thể là hai trường riêng.
+If an application needs to recognize the same entity across multiple saves, use a stable business key such as a UUID or database primary key. Temporary serialization IDs and business IDs can be kept as two separate fields.
 
-## 4. Vì sao lồng đối tượng đệ quy bị lỗi với chu trình?
+## 4. Why Does Recursive Object Nesting Fail on Cycles?
 
-Một cách ngây thơ là chuyển mỗi nút thành object chứa toàn bộ các nút kề:
+A naive approach converts each node into an object containing all adjacent nodes:
 
 ~~~python
 def naive_encode(node):
@@ -136,7 +136,7 @@ def naive_encode(node):
     }
 ~~~
 
-Với A → B → A:
+With A → B → A:
 
 ~~~text
 naive_encode(A)
@@ -146,9 +146,9 @@ naive_encode(A)
                  -> ...
 ~~~
 
-Thuật toán không có điểm dừng vì cứ quay lại các đối tượng đã gặp.
+The algorithm has no stopping point because it keeps revisiting seen objects.
 
-Ngay cả khi đồ thị không có chu trình, lồng đệ quy vẫn có thể sao chép một nút dùng chung nhiều lần:
+Even when a graph is acyclic, recursive nesting still duplicates shared nodes multiple times:
 
 ~~~text
       A       B
@@ -157,27 +157,27 @@ Ngay cả khi đồ thị không có chu trình, lồng đệ quy vẫn có th�
           C
 ~~~
 
-Nếu serialize C riêng trong A và B, tài liệu sẽ chứa hai bản ghi C. Khi deserialize, hai bản ghi tạo hai đối tượng khác nhau. Đồ thị sau khôi phục không còn shared reference.
+Serializing C separately inside A and B writes two C records into the document. Deserializing creates two separate objects. The restored graph loses the shared reference.
 
-### 4.1. Một tập visited là cần thiết nhưng phải kết hợp với ID
+### 4.1. A Visited Set Is Necessary, Paired with IDs
 
-Tập đã thăm ngăn duyệt một nút nhiều lần. Tuy nhiên, chỉ đánh dấu visited rồi bỏ qua lần gặp lại chưa đủ để tái tạo cạnh. Ta phải lưu ID của nút đã thăm để các cạnh sau có thể tham chiếu tới ID đó.
+A visited set prevents traversing a node repeatedly. However, marking visited and skipping subsequent encounters is not enough to reconstruct edges. You must record the visited node's assigned ID so later edges can reference that ID.
 
-Quy tắc:
+Rules:
 
-1. Khi gặp một đối tượng mới, cấp ID và tạo bản ghi nút.
-2. Khi gặp lại đối tượng đã có ID, dùng lại ID cũ.
-3. Mỗi cạnh luôn được ghi thành một tham chiếu tới ID đích.
+1. On encountering a new object, issue an ID and create a node record.
+2. On encountering an object that already has an ID, reuse the existing ID.
+3. Every edge is always written as a reference to the target ID.
 
-## 5. Định dạng tuần tự hóa: bảng nút và bảng tham chiếu
+## 5. Serialization Format: Node Table and Reference Table
 
-Một định dạng đơn giản có thể gồm ba trường:
+A simple format can consist of three fields:
 
-- version: phiên bản schema.
-- roots: danh sách ID của các nút gốc.
-- nodes: danh sách bản ghi nút; mỗi bản ghi có ID, giá trị và các cạnh.
+- `version`: schema version.
+- `roots`: list of root node IDs.
+- `nodes`: list of node records; each record has an ID, value, and edges.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -203,28 +203,28 @@ Ví dụ:
 }
 ~~~
 
-Tài liệu này định nghĩa:
+This document defines:
 
-- A là n0.
-- B là n1.
-- C là n2.
-- A trỏ tới B và C.
-- B cũng trỏ tới C.
-- C trỏ về A.
+- A is `n0`.
+- B is `n1`.
+- C is `n2`.
+- A points to B and C.
+- B also points to C.
+- C points back to A.
 
-Tham chiếu n2 xuất hiện trong hai cạnh khác nhau nhưng chỉ có một bản ghi nút n2. Đó là cách bảo toàn danh tính của C.
+Reference `n2` appears in two separate edges while only one node record `n2` exists. That is how C's identity is preserved.
 
-### 5.1. Vì sao cần trường roots?
+### 5.1. Why Is the `roots` Field Needed?
 
-Trong một số bài toán, đồ thị có nhiều nút bắt đầu hoặc nhiều thành phần rời nhau. Trường roots xác định những đối tượng nào là entry point của tài liệu.
+In some problems, a graph has multiple start nodes or multiple disconnected components. The `roots` field identifies which objects are the document's entry points.
 
-Nếu chỉ serialize một gốc, roots có thể chứa một ID. Nếu có nhiều gốc, danh sách có thể chứa nhiều ID. Danh sách cũng có thể lặp ID nếu hai vị trí gốc ban đầu cùng tham chiếu một đối tượng và cần bảo toàn điều đó.
+When serializing one root, `roots` holds one ID. With multiple roots, the list holds multiple IDs. The list can also repeat an ID if two initial root slots reference the same object and that needs to be preserved.
 
-Không phải nút nào cũng cần reachable từ một root trong mọi mô hình. Nếu muốn lưu cả một tập nút rời rạc, có thể đưa tất cả các nút đó vào roots hoặc định nghĩa thêm trường liệt kê entry points theo hợp đồng ứng dụng.
+Not every node has to be reachable from a root in every model. If you want to save an arbitrary disconnected set of nodes, pass all of those nodes in `roots` or define an additional field listing entry points per the application contract.
 
-### 5.2. Cạnh có metadata
+### 5.2. Edges with Metadata
 
-Một cạnh có thể lưu thêm trọng số, nhãn hoặc ID cạnh:
+An edge can also store weight, label, or edge ID:
 
 ~~~json
 {
@@ -235,60 +235,60 @@ Một cạnh có thể lưu thêm trọng số, nhãn hoặc ID cạnh:
 }
 ~~~
 
-Danh sách cạnh vẫn là một mảng. Vì vậy, hai cạnh song song cùng đi tới n2 vẫn có thể được lưu thành hai phần tử riêng, kể cả khi metadata giống nhau.
+The edge list remains an array. Therefore, two parallel edges both pointing to `n2` can still be stored as two distinct elements, even if their metadata match.
 
-## 6. Quy trình serialize: duyệt và cấp ID một lần
+## 6. Serialization Workflow: Traverse and Issue IDs Once
 
-Để serialize đồ thị có chu trình, ta dùng một map từ **danh tính đối tượng** sang ID tài liệu:
+To serialize a cyclic graph, maintain a map from **object identity** to document ID:
 
 \[
 id\_by\_identity[id(node)] = node\_id.
 \]
 
-Trong Python, id(node) chỉ được dùng làm khóa tạm trong lúc duyệt. Tài liệu cuối cùng lưu chuỗi ID do bộ tuần tự hóa tự tạo.
+In Python, `id(node)` serves strictly as a temporary key during traversal. The final document stores serializer-generated string IDs.
 
-### 6.1. Thuật toán
+### 6.1. Algorithm
 
-1. Nhận danh sách roots.
-2. Khởi tạo stack chứa các root.
-3. Lấy một nút khỏi stack.
-4. Nếu danh tính nút đã có trong map, không cấp ID mới.
-5. Nếu chưa có, cấp ID mới, lưu nút vào danh sách đã phát hiện.
-6. Đưa các nút đích của cạnh vào stack nếu chưa phát hiện.
-7. Sau khi khám phá xong, tạo bản ghi cho mỗi nút và chuyển từng cạnh thành ID đích.
+1. Accept the list of roots.
+2. Initialize a stack containing the roots.
+3. Pop a node from the stack.
+4. If the node's identity is already in the map, do not issue a new ID.
+5. Otherwise, issue a new ID and append the node to the discovered list.
+6. Push target nodes of outgoing edges onto the stack if undiscovered.
+7. After discovery finishes, emit a record for each node and convert each edge into its target ID.
 
 ~~~text
         roots
           |
           v
-       stack
+        stack
           |
           v
-  Đã có ID cho nút này?
+  ID already issued for this node?
        /       \
-     Có         Không
-     |            |
-     |         Cấp ID
-     |         Lưu nút
-     |         Đưa hàng xóm vào stack
-     \            /
-       Tiếp tục cho tới stack rỗng
+     Yes        No
+     |           |
+     |        Issue ID
+     |        Save node
+     |        Push neighbors onto stack
+     \           /
+       Continue until stack is empty
                 |
                 v
-       Ghi node records và edge references
+       Write node records and edge references
 ~~~
 
-### 6.2. Vì sao không dừng ở lần gặp lại?
+### 6.2. Why Not Stop at Revisits?
 
-Khi một nút đã có ID, ta không cần khám phá nó lần nữa. Nhưng cạnh đang xét vẫn phải được ghi vào bản ghi của nút nguồn với ID đích cũ. Nhờ vậy:
+When a node already has an ID, we do not need to explore it again. However, the edge currently being processed must still be recorded in the source node's record using the existing target ID. Consequently:
 
-- Chu trình trỏ về ID đã có.
-- Shared reference dùng chung ID.
-- Self-loop tham chiếu tới ID của chính nút nguồn.
+- Cycles point back to an existing ID.
+- Shared references share the same ID.
+- Self-loops reference the source node's own ID.
 
-## 7. Cài đặt mô hình Node và serializer bằng Python
+## 7. Python Implementation of Node Model and Serializer
 
-Ví dụ sử dụng danh sách cạnh. Mỗi phần tử là tuple (target, label, weight). Nếu không cần nhãn hoặc trọng số, có thể dùng None.
+This example uses an edge list where each element is a `(target, label, weight)` tuple. If labels or weights are unused, `None` can be passed.
 
 ~~~python
 class Node:
@@ -307,7 +307,7 @@ def serialize_graph(roots):
     ordered_nodes = []
     stack = list(reversed(roots))
 
-    # Khám phá mỗi đối tượng đúng một lần.
+    # Discover each object exactly once.
     while stack:
         node = stack.pop()
         identity = id(node)
@@ -318,12 +318,12 @@ def serialize_graph(roots):
         id_by_identity[identity] = node_id
         ordered_nodes.append(node)
 
-        # Đảo khi push để thứ tự pop gần với thứ tự edges ban đầu.
+        # Push reversed so pop order resembles original edge order.
         for target, _label, _weight in reversed(node.edges):
             if id(target) not in id_by_identity:
                 stack.append(target)
 
-    # Khi đã khám phá xong, mọi đích cạnh đều có ID.
+    # Once discovery completes, every edge target has an ID.
     records = []
     for node in ordered_nodes:
         records.append({
@@ -346,89 +346,89 @@ def serialize_graph(roots):
     }
 ~~~
 
-Hàm nhận một iterable roots và trả về dictionary chỉ chứa giá trị có thể đưa tiếp vào JSON, với điều kiện value, label và weight là dữ liệu JSON-compatible.
+The function takes an iterable `roots` and returns a dictionary containing only JSON-serializable values, assuming `value`, `label`, and `weight` are JSON-compatible.
 
-### 7.1. Đồ thị được serialize chỉ gồm vùng reachable
+### 7.1. Serialized Graph Covers Only the Reachable Region
 
-Thuật toán bắt đầu từ roots, nên nó chỉ ghi các nút có thể đi tới bằng cách lần theo cạnh từ ít nhất một root. Một đối tượng nằm ngoài vùng reachable sẽ không được đưa vào tài liệu.
+Because the algorithm starts from `roots`, it writes only nodes reachable by following edges from at least one root. Objects outside the reachable region are excluded from the document.
 
-Nếu ứng dụng cần lưu mọi nút trong một graph registry, hãy truyền toàn bộ các nút registry như roots hoặc thiết kế đầu vào chứa rõ tập nút cần serialize. Không nên âm thầm kỳ vọng serializer tìm được các đối tượng không có đường đi từ roots.
+If an application needs to save every node in a graph registry, pass all registry nodes as `roots` or design the input to list the exact node set to serialize. Never silently expect the serializer to discover objects unreachable from `roots`.
 
-## 8. Giải tuần tự hóa: tạo nút trước, nối cạnh sau
+## 8. Deserialization: Instantiate Nodes First, Connect Edges Second
 
-Đây là bước quyết định để khôi phục chu trình. Nếu đọc một bản ghi rồi lập tức đệ quy tạo các nút đích, ta lại gặp vấn đề quay vòng khi một cạnh trỏ về nút đang tạo.
+This is the decisive step for restoring cycles. Reading a record and immediately recursing to construct target nodes hits the same circularity issue when an edge points to a node still being constructed.
 
-Thay vào đó, dùng **hai lượt**:
+Instead, use **two passes**:
 
-**Lượt 1 — tạo mọi đối tượng nút**
+**Pass 1 — instantiate every node object**
 
-- Đọc từng bản ghi.
-- Tạo một Node mới từ value.
-- Lưu vào map nodes theo ID.
+- Read each record.
+- Create a new `Node` from `value`.
+- Store it in a `nodes` map by ID.
 
-**Lượt 2 — nối các cạnh**
+**Pass 2 — connect edges**
 
-- Đọc lại từng bản ghi.
-- Tìm đối tượng nguồn trong map.
-- Với mỗi cạnh, tra ID đích trong map.
-- Thêm tham chiếu trực tiếp tới đối tượng đích vào danh sách cạnh nguồn.
+- Re-read each record.
+- Look up the source object in the map.
+- For each edge, look up the target ID in the map.
+- Append a direct reference to the target object into the source's edge list.
 
 ~~~text
-Tài liệu:
+Document:
 n0 -> n1
 n0 -> n2
 n1 -> n2
 n2 -> n0
 
-Lượt 1: cấp phát
+Pass 1: allocate
 nodes["n0"] = Node("A")
 nodes["n1"] = Node("B")
 nodes["n2"] = Node("C")
 
-Lượt 2: nối tham chiếu
+Pass 2: wire references
 A -> B, C
 B -> C
 C -> A
 ~~~
 
-Khi bắt đầu lượt 2, cả A, B và C đã tồn tại. Do đó, cạnh C → A chỉ cần tra nodes["n0"]; không cần tạo lại A hoặc gọi đệ quy.
+By the time Pass 2 starts, A, B, and C all exist. Thus edge C → A simply looks up `nodes["n0"]`; no re-creation or recursion is needed.
 
-### 8.1. Cài đặt deserializer
+### 8.1. Deserializer Implementation
 
 ~~~python
 def deserialize_graph(document):
     if not isinstance(document, dict):
-        raise ValueError("graph document phải là object")
+        raise ValueError("graph document must be an object")
     if document.get("version") != 1:
-        raise ValueError("phiên bản graph format không được hỗ trợ")
+        raise ValueError("unsupported graph format version")
 
     records = document.get("nodes")
     root_ids = document.get("roots")
     if not isinstance(records, list) or not isinstance(root_ids, list):
-        raise ValueError("nodes và roots phải là danh sách")
+        raise ValueError("nodes and roots must be lists")
 
     nodes = {}
 
-    # Lượt 1: tạo đúng một đối tượng cho mỗi ID.
+    # Pass 1: instantiate exactly one object per ID.
     for record in records:
         if not isinstance(record, dict):
-            raise ValueError("node record phải là object")
+            raise ValueError("node record must be an object")
         node_id = record.get("id")
         if not isinstance(node_id, str) or node_id in nodes:
-            raise ValueError("node ID không hợp lệ hoặc bị trùng")
+            raise ValueError("invalid or duplicate node ID")
         if "value" not in record or not isinstance(record.get("edges"), list):
-            raise ValueError("node record thiếu value hoặc edges không hợp lệ")
+            raise ValueError("node record missing value or invalid edges")
         nodes[node_id] = Node(record["value"])
 
-    # Lượt 2: nối cạnh bằng cách tra ID đã cấp phát.
+    # Pass 2: connect edges by looking up allocated IDs.
     for record in records:
         source = nodes[record["id"]]
         for edge in record["edges"]:
             if not isinstance(edge, dict):
-                raise ValueError("edge record phải là object")
+                raise ValueError("edge record must be an object")
             target_id = edge.get("to")
             if not isinstance(target_id, str) or target_id not in nodes:
-                raise ValueError(f"tham chiếu tới node không tồn tại: {target_id}")
+                raise ValueError(f"reference to non-existent node: {target_id}")
 
             target = nodes[target_id]
             source.edges.append((
@@ -437,31 +437,31 @@ def deserialize_graph(document):
                 edge.get("weight"),
             ))
 
-    # Khôi phục đúng thứ tự và cả ID lặp trong danh sách roots.
+    # Restore exact order and any repeated IDs in roots.
     roots = []
     for root_id in root_ids:
         if not isinstance(root_id, str) or root_id not in nodes:
-            raise ValueError(f"root ID không tồn tại: {root_id}")
+            raise ValueError(f"non-existent root ID: {root_id}")
         roots.append(nodes[root_id])
 
     return roots
 ~~~
 
-Mỗi ID chỉ tạo đúng một đối tượng trong map nodes. Mọi cạnh và root cùng tra về map này, nên mọi tham chiếu tới cùng ID đều nhận lại cùng một object.
+Each ID produces exactly one object in `nodes`. All edges and roots look up into this same map, so all references to the same ID receive the exact same object.
 
-### 8.2. Vì sao phải kiểm tra ID trùng và tham chiếu thiếu?
+### 8.2. Why Validate Duplicate IDs and Missing References?
 
-Nếu hai bản ghi cùng dùng ID n0, map có thể ghi đè một nút bằng nút khác. Nếu cạnh tham chiếu tới ID không có trong bảng nodes, đồ thị khôi phục sẽ có cạnh treo. Vì vậy, deserializer nên từ chối tài liệu sai schema thay vì tự đoán.
+If two records share ID `n0`, the map can overwrite one node with another. If an edge references an ID missing from `nodes`, the restored graph will have a dangling edge. Deserializers should therefore reject malformed documents rather than guessing.
 
-## 9. Ví dụ hoàn chỉnh: chu trình, shared reference và self-loop
+## 9. Complete Example: Cycles, Shared References, and Self-Loops
 
-Ta tạo ba nút:
+Create three nodes:
 
-- A trỏ tới B và C.
-- B trỏ tới C.
-- C trỏ về A và tự trỏ tới chính C.
+- A points to B and C.
+- B points to C.
+- C points back to A and self-loops to C itself.
 
-Các cạnh:
+Edges:
 
 ~~~text
 A -> B
@@ -471,7 +471,7 @@ C -> A
 C -> C   (self-loop)
 ~~~
 
-Mô hình Python:
+Python model:
 
 ~~~python
 a = Node("A")
@@ -487,9 +487,9 @@ add_edge(c, c, label="self", weight=0)
 document = serialize_graph([a, b, a])
 ~~~
 
-Danh sách roots có A hai lần. Đây là chủ ý để kiểm tra hai vị trí root cùng giữ một tham chiếu đối tượng.
+The `roots` list contains `a` twice. This intentionally tests that two root slots hold references to the same object.
 
-### 9.1. Chuyển sang JSON và khôi phục
+### 9.1. Round-Trip Through JSON and Restore
 
 ~~~python
 import json
@@ -505,45 +505,45 @@ restored_a_again = restored_roots[2]
 restored_c = restored_a.edges[1][0]
 ~~~
 
-### 9.2. Kiểm tra danh tính, không chỉ kiểm tra giá trị
+### 9.2. Verifying Identity, Not Just Values
 
 ~~~python
-# Hai vị trí root ban đầu cùng trỏ tới A.
+# Both initial root slots point to A.
 assert restored_a is restored_a_again
 
-# A -> B và root thứ hai đều trỏ tới cùng B.
+# A -> B and the second root point to the same B.
 assert restored_a.edges[0][0] is restored_b
 
-# A -> C và B -> C cùng trỏ tới một object C.
+# A -> C and B -> C point to the same C object.
 assert restored_a.edges[1][0] is restored_c
 assert restored_b.edges[0][0] is restored_c
 
-# C -> A khôi phục chu trình.
+# C -> A restores the cycle.
 assert restored_c.edges[0][0] is restored_a
 
-# C -> C khôi phục self-loop.
+# C -> C restores the self-loop.
 assert restored_c.edges[1][0] is restored_c
 ~~~
 
-Nếu chỉ kiểm tra value, một bản sao C khác có cùng value "C" cũng có thể vượt qua test. Phép so sánh danh tính bằng toán tử is chứng minh hai cạnh thật sự tham chiếu cùng một đối tượng.
+Checking only `value` would let a separate duplicate copy of C with value `"C"` pass the test. Identity comparisons with `is` prove that both edges truly reference the exact same object.
 
-## 10. Những cấu trúc được bảo toàn
+## 10. Structures Preserved
 
-Với định dạng node table và ID reference, ta có thể bảo toàn:
+With the node table and ID reference format, we preserve:
 
-| Đặc điểm ban đầu | Cách thể hiện | Điều cần kiểm tra sau decode |
+| Original feature | Representation | Post-decode check |
 | --- | --- | --- |
-| Chu trình A → B → A | Cạnh chứa ID của nút đã có | Lần theo cạnh quay về đúng object ban đầu |
-| Self-loop A → A | Cạnh có to bằng ID của A | target is source |
-| Shared reference A → C, B → C | Hai cạnh cùng có to = ID C | Hai target là cùng object |
-| Hai nút cùng value | Hai bản ghi có hai ID | Hai object khác nhau dù value bằng nhau |
-| Nhiều roots | Danh sách ID roots | Thứ tự và tham chiếu lặp được giữ |
-| Cạnh song song | Nhiều phần tử trong mảng edges | Số lượng và thứ tự cạnh được giữ |
-| Trọng số/nhãn cạnh | Metadata trong từng edge record | Giá trị metadata không bị gắn nhầm cạnh |
+| Cycle A → B → A | Edge contains ID of existing node | Following edges returns to exact original object |
+| Self-loop A → A | Edge has `to` equal to A's ID | `target is source` |
+| Shared reference A → C, B → C | Both edges have `to = ID of C` | Both targets are the same object |
+| Two nodes with same value | Two records with two IDs | Two distinct objects despite equal values |
+| Multiple roots | List of root IDs | Order and repeated references preserved |
+| Parallel edges | Multiple elements in `edges` array | Edge count and order preserved |
+| Edge weights/labels | Metadata in each edge record | Metadata stays attached to the exact edge |
 
-### 10.1. Cạnh song song và thứ tự cạnh
+### 10.1. Parallel Edges and Edge Order
 
-Nếu A có hai cạnh khác nhau cùng trỏ tới B:
+If A has two distinct edges both pointing to B:
 
 ~~~json
 {
@@ -556,151 +556,151 @@ Nếu A có hai cạnh khác nhau cùng trỏ tới B:
 }
 ~~~
 
-Không gộp hai mục chỉ vì chúng có cùng ID đích. Chúng có thể mang ý nghĩa khác nhau, và adjacency list ban đầu có thể phụ thuộc vào thứ tự cạnh.
+Do not merge two entries simply because they share the same target ID. They may carry different meanings, and the original adjacency list may depend on edge order.
 
-### 10.2. Đồ thị vô hướng
+### 10.2. Undirected Graphs
 
-Nếu mô hình trong bộ nhớ lưu mỗi cạnh vô hướng bằng hai tham chiếu đối xứng, ví dụ A có cạnh tới B và B có cạnh tới A, serializer ghi cả hai mục đó. Deserializer khôi phục đúng hai mục.
+If the in-memory model stores each undirected edge via two symmetric references, e.g., A has an edge to B and B has an edge to A, the serializer records both entries. The deserializer restores both entries.
 
-Định dạng này không tự suy luận một cạnh vô hướng từ một tham chiếu. Nếu ứng dụng lưu cạnh vô hướng chỉ một lần trong edge table, hãy định nghĩa schema riêng và tạo hai chiều theo quy tắc của ứng dụng khi giải mã.
+This format does not automatically infer an undirected edge from a single reference. If an application stores an undirected edge once in an edge table, define a separate schema and generate both directions according to application rules during decoding.
 
-## 11. Danh tính khác với giá trị và khóa nghiệp vụ
+## 11. Identity Differs from Value and Business Keys
 
-Ba khái niệm cần tách biệt:
+Three concepts must remain separate:
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| Giá trị | Nút chứa dữ liệu gì? | name = "Lan" |
-| Danh tính đối tượng | Hai tham chiếu có trỏ tới cùng object không? | object A is object B |
-| Khóa nghiệp vụ | Hệ thống nhận diện thực thể nào qua nhiều lần lưu? | user_id = "u-104" |
+| Value | What data does the node hold? | `name = "Lan"` |
+| Object identity | Do two references point to the same object? | `object A is object B` |
+| Business key | Which entity does the system track across saves? | `user_id = "u-104"` |
 
-Hai nút có thể có cùng value nhưng khác identity. Hai đối tượng có thể được giải mã ở hai thời điểm khác nhau nhưng cùng mang khóa nghiệp vụ. ID tuần tự hóa chỉ cần phân biệt nút trong một tài liệu, trừ khi schema quy định dùng khóa nghiệp vụ ổn định.
+Two nodes can share the same value yet have different identities. Two objects can be decoded at different times yet carry the same business key. Serialization IDs need only distinguish nodes within one document, unless the schema prescribes using stable business keys.
 
-### 11.1. Không dùng giá trị làm ID mặc định
+### 11.1. Never Use Values as Default IDs
 
-Ví dụ:
+Example:
 
 ~~~python
 first = Node({"name": "Lan"})
 second = Node({"name": "Lan"})
 ~~~
 
-Hai nút có value bằng nhau nhưng có thể đại diện hai người khác nhau hoặc hai bản ghi khác nhau. Nếu lấy JSON của value làm ID, chúng có thể bị gộp nhầm.
+Both nodes have equal values yet may represent two different people or two different records. Taking the JSON of `value` as the ID can mistakenly merge them.
 
-### 11.2. Khi nào dùng ID nghiệp vụ?
+### 11.2. When to Use Business IDs?
 
-Nếu đồ thị biểu diễn thực thể trong hệ thống, có thể dùng UUID hoặc primary key làm ID nút. Điều kiện là ID đó duy nhất trong phạm vi tài liệu và không xung đột.
+If a graph models system entities, UUIDs or primary keys can serve as node IDs, provided those IDs are unique within the document and collision-free.
 
-Nếu cùng một thực thể có thể xuất hiện nhiều lần trong đồ thị nhưng phải là một nút, ID nghiệp vụ là lựa chọn tốt. Nếu một thực thể có nhiều phiên bản/nút theo ngữ cảnh, hãy tạo ID node riêng và lưu business key trong value hoặc metadata.
+If the same entity may appear multiple times in the graph yet must map to a single node, business IDs are a good fit. If one entity has multiple contextual versions/nodes, issue distinct node IDs and keep the business key inside `value` or metadata.
 
-## 12. Cạnh có hướng, vô hướng và trọng số
+## 12. Directed, Undirected, and Weighted Edges
 
-Serializer không cần hiểu ý nghĩa toán học của cạnh để bảo toàn nó. Nó cần ghi lại chính xác danh sách tham chiếu và metadata của từng cạnh.
+The serializer does not need to understand the mathematical semantics of edges to preserve them. It only needs to record the exact reference list and metadata of each edge.
 
-- Đồ thị có hướng: mỗi edge record là một cung từ nút nguồn tới ID đích.
-- Đồ thị vô hướng lưu đối xứng: mỗi phía có một edge record tương ứng.
-- Đồ thị có trọng số: weight được ghi trong edge record.
-- Multigraph: giữ nhiều edge record, kể cả khi trùng target.
+- Directed graph: each edge record is an arc from source node to target ID.
+- Symmetric undirected graph: each side holds a corresponding edge record.
+- Weighted graph: `weight` is stored in the edge record.
+- Multigraph: retain multiple edge records, even when sharing targets.
 
-Nếu dùng schema tổng quát, có thể thêm các trường như edge_id, label, weight, direction hoặc metadata. Ví dụ Python ở bài này giữ label và weight; nếu thêm edge_id, cần bổ sung trường đó vào mô hình cạnh, serializer và deserializer. Hãy phiên bản hóa schema khi thay đổi hợp đồng dữ liệu.
+For a general schema, additional fields like `edge_id`, `label`, `weight`, `direction`, or `metadata` can be added. This lesson's Python example stores `label` and `weight`; if `edge_id` is added, include it in the edge model, serializer, and deserializer. Version the schema whenever data contracts change.
 
-## 13. Độ phức tạp của serialization và deserialization
+## 13. Complexity of Serialization and Deserialization
 
-Gọi:
+Let:
 
-- V_r: số nút reachable từ danh sách roots.
-- M_r: tổng số mục cạnh được lưu trong các nút reachable.
-- P: tổng kích thước payload của value và metadata.
+- V_r: number of nodes reachable from `roots`.
+- M_r: total number of edge entries stored across reachable nodes.
+- P: total payload size of values and metadata.
 
 ### 13.1. Serialization
 
-Trong lúc khám phá:
+During discovery:
 
-- Mỗi nút được cấp ID một lần: O(V_r) kỳ vọng cho map identity.
-- Mỗi mục cạnh được xét để tìm đích: O(M_r).
-- Tạo các bản ghi và tham chiếu cạnh: O(V_r + M_r + P).
+- Each node is assigned an ID once: expected O(V_r) for the identity map.
+- Each edge entry is inspected to locate its target: O(M_r).
+- Creating node records and edge references: O(V_r + M_r + P).
 
-Tổng thời gian:
+Total time:
 
 \[
 O(V_r+M_r+P).
 \]
 
-Bộ nhớ phụ cho identity map, stack và danh sách nút:
+Auxiliary space for the identity map, stack, and node list:
 
 \[
 O(V_r+M_r)
 \]
 
-Trong cận trên này, stack có thể giữ O(M_r) tham chiếu khi nhiều cạnh cùng đẩy một nút chưa được xử lý. Tài liệu kết quả cần thêm O(V_r+M_r+P) bộ nhớ để chứa node records, edge records và payload.
+In this upper bound, the stack may hold O(M_r) references when multiple edges push the same unprocessed node. The output document needs an additional O(V_r+M_r+P) memory to store node records, edge records, and payloads.
 
 ### 13.2. Deserialization
 
-Lượt 1 tạo V_r nút: O(V_r). Lượt 2 xử lý M_r tham chiếu cạnh: O(M_r) kỳ vọng cho tra cứu dictionary.
+Pass 1 creates V_r nodes: O(V_r). Pass 2 processes M_r edge references: expected O(M_r) for dictionary lookups.
 
-Tổng thời gian:
-
-\[
-O(V_r+M_r+P).
-\]
-
-Bộ nhớ đồ thị khôi phục, tính cả payload:
+Total time:
 
 \[
 O(V_r+M_r+P).
 \]
 
-Chi phí mã hóa JSON thành bytes/text phụ thuộc tổng kích thước tài liệu, thường tuyến tính theo kích thước đầu ra.
+Memory for the restored graph, including payloads:
 
-### 13.3. Đồ thị vô hướng và số mục cạnh
+\[
+O(V_r+M_r+P).
+\]
 
-Nếu một cạnh vô hướng được lưu ở hai đầu trong adjacency list, M_r thường bằng 2E_r (không tính quy ước đặc biệt của self-loop). Khi đó O(V_r+M_r) tương đương O(V_r+E_r), bỏ qua hệ số hằng.
+JSON encoding into bytes/text depends on total document size, typically linear in output size.
 
-Để tránh nhầm lẫn, phân tích serializer nên dùng M là số **tham chiếu cạnh thực sự được ghi**, không mặc định M luôn bằng số cạnh logic E.
+### 13.3. Undirected Graphs and Edge Entry Counts
 
-## 14. ID sinh tự động và tính xác định của tài liệu
+When an undirected edge is stored at both ends in adjacency lists, M_r typically equals 2E_r (excluding special self-loop conventions). Then O(V_r+M_r) is equivalent to O(V_r+E_r), dropping constant factors.
 
-Trong ví dụ, ID được cấp theo thứ tự nút được lấy khỏi stack. Điều này đủ để tham chiếu duy nhất trong một lần serialize.
+To prevent confusion, serializer complexity analyses should use M for **actual edge references written**, rather than assuming M always equals logical edge count E.
 
-Tuy nhiên, nếu thứ tự roots hoặc thứ tự edges thay đổi, thứ tự khám phá có thể thay đổi và ID n0, n1, n2 có thể gắn với các nút khác nhau. Cấu trúc đồ thị vẫn tương đương nhưng văn bản JSON có thể khác.
+## 14. Auto-Generated IDs and Document Determinism
 
-### 14.1. Khi cần output ổn định
+In the example, IDs are issued in the order nodes are popped from the stack. That suffices for unique references within a single serialization.
 
-Một số tình huống cần tài liệu giống nhau qua nhiều lần chạy:
+However, if `roots` order or `edges` order changes, discovery order can shift and IDs `n0`, `n1`, `n2` can bind to different nodes. The graph structure remains isomorphic, yet the JSON text differs.
 
-- Tạo hash hoặc chữ ký số trên tài liệu.
-- So sánh snapshot trong version control.
-- Cache theo nội dung.
-- Đồng bộ dữ liệu giữa các hệ thống.
+### 14.1. When Deterministic Output Is Needed
 
-Có thể cải thiện tính xác định bằng cách:
+Some use cases require identical documents across runs:
 
-1. Dùng thứ tự roots cố định.
-2. Dùng thứ tự edges ổn định hoặc sort theo khóa xác định.
-3. Dùng ID nghiệp vụ/UUID đã lưu sẵn nếu cần ổn định qua lần chạy.
-4. Chuẩn hóa cách mã hóa payload và thứ tự trường JSON theo quy ước.
+- Hashing or digitally signing documents.
+- Diffing snapshots in version control.
+- Content-addressed caching.
+- Cross-system data synchronization.
 
-Không sort cạnh một cách tùy tiện nếu thứ tự cạnh là một phần ngữ nghĩa của ứng dụng. Khi đó, hãy giữ thứ tự gốc và bảo đảm nguồn tạo đồ thị cung cấp thứ tự xác định.
+Determinism can be improved by:
 
-### 14.2. ID ổn định không thay thế identity map
+1. Using a fixed `roots` order.
+2. Using stable edge order or sorting by a deterministic key.
+3. Storing persistent business IDs/UUIDs when stability across runs is needed.
+4. Canonicalizing payload encoding and JSON field ordering by convention.
 
-Nếu hai đối tượng khác nhau có cùng business key do dữ liệu lỗi, serializer phải phát hiện xung đột hoặc dùng ID node riêng. Không được âm thầm gộp chúng chỉ vì ID nghiệp vụ giống nhau.
+Do not sort edges arbitrarily if edge order carries application semantics. In that case, preserve original order and ensure the graph source provides deterministic ordering.
 
-Identity map trả lời “đối tượng Python nào đã được gặp?”. ID tài liệu trả lời “bản ghi nào đại diện cho đối tượng đó?”. Hai lớp này có liên hệ nhưng không nhất thiết là một.
+### 14.2. Stable IDs Do Not Replace the Identity Map
 
-## 15. Phạm vi bảo toàn: node, edge và payload
+If two distinct objects mistakenly carry the same business key due to dirty data, the serializer should detect the conflict or issue separate node IDs. Never silently merge them merely because their business IDs match.
 
-Schema ở bài này bảo toàn danh tính của **đối tượng Node** và các tham chiếu trong edges. Trường value được giả định là dữ liệu có thể tuần tự hóa độc lập.
+The identity map answers "which Python object has been seen?". The document ID answers "which record represents that object?". These two layers are related yet not necessarily identical.
 
-Ví dụ value là chuỗi, số, boolean, null, list hoặc dictionary JSON-compatible thì có thể đưa trực tiếp vào JSON.
+## 15. Preservation Scope: Nodes, Edges, and Payloads
 
-Nếu value chứa một object có tham chiếu vòng hoặc value của hai nút cùng trỏ tới một object dùng chung, schema đơn giản này chưa bảo toàn identity bên trong value. Khi cần, phải mở rộng định dạng để mọi object cần bảo toàn danh tính cũng có ID và reference riêng.
+The schema in this lesson preserves identity of **`Node` objects** and references in `edges`. The `value` field is assumed to be independently serializable data.
 
-### 15.1. Cạnh là đối tượng riêng
+For instance, strings, numbers, booleans, null, lists, or JSON-compatible dicts in `value` serialize directly to JSON.
 
-Trong mô hình tuple (target, label, weight), danh tính cạnh không được bảo toàn như danh tính nút. Ta bảo toàn số lượng, thứ tự và metadata của từng mục cạnh.
+If `value` itself contains an object with circular references, or two nodes' `value` fields point to a shared mutable object, this simple schema does not preserve identity inside `value`. When needed, extend the format so every object requiring identity preservation also gets its own ID and reference.
 
-Nếu cạnh có trạng thái riêng hoặc nhiều đối tượng cùng tham chiếu một Edge object, hãy tạo bảng edge records với edge_id riêng:
+### 15.1. Edges as Separate Objects
+
+In the `(target, label, weight)` tuple model, edge identity is not preserved the way node identity is. We preserve the count, order, and metadata of each edge entry.
+
+If edges hold independent state or multiple objects reference a shared `Edge` object, introduce an `edges` record table with dedicated `edge_id`s:
 
 ~~~json
 {
@@ -710,72 +710,72 @@ Nếu cạnh có trạng thái riêng hoặc nhiều đối tượng cùng tham 
 }
 ~~~
 
-Khi đó có thể bảo toàn identity của cả cạnh bằng quy trình hai lượt tương tự.
+Then edge identities can likewise be preserved using the same two-pass approach.
 
-## 16. Kiểm tra và xác thực tài liệu đầu vào
+## 16. Validating Input Documents
 
-Deserialization thường đọc dữ liệu từ tệp hoặc mạng. Không nên giả định tài liệu luôn đúng. Ít nhất cần xác thực:
+Deserialization typically reads from files or networks. Never assume documents are well-formed. Validate at minimum:
 
-1. Version có được hỗ trợ không?
-2. nodes có phải danh sách bản ghi hợp lệ không?
-3. Mỗi node ID có đúng kiểu và duy nhất không?
-4. Mỗi bản ghi có value và edges theo schema không?
-5. Mỗi edge có ID đích tồn tại không?
-6. Mỗi root ID có tồn tại không?
-7. Metadata cạnh và payload có đúng kiểu ứng dụng yêu cầu không?
-8. Số lượng nút, cạnh và kích thước payload có nằm trong giới hạn không?
+1. Is `version` supported?
+2. Is `nodes` a list of valid records?
+3. Is every node ID properly typed and unique?
+4. Does every record have `value` and `edges` matching schema?
+5. Does every edge target ID exist?
+6. Does every root ID exist?
+7. Do edge metadata and payloads match required application types?
+8. Are node count, edge count, and payload size within safe bounds?
 
-### 16.1. Phân biệt ID chưa khai báo với giá trị null
+### 16.1. Distinguish Undeclared IDs from Null Values
 
-Nếu ID đích không tồn tại, đó là lỗi tham chiếu. Không được tự tạo một nút rỗng hoặc thay bằng None vì như vậy sẽ che giấu dữ liệu hỏng và thay đổi đồ thị.
+If a target ID does not exist, that is a reference error. Never auto-create a dummy empty node or substitute `None`, as doing so masks corrupt data and alters the graph.
 
-### 16.2. Phiên bản schema
+### 16.2. Schema Versioning
 
-Trường version giúp ứng dụng thay đổi cấu trúc về sau. Ví dụ version 2 có thể thêm thuộc tính node, edge ID hoặc kiểu dữ liệu payload. Deserializer nên có nhánh xử lý theo version hoặc từ chối version chưa hỗ trợ.
+The `version` field lets applications evolve formats later. For example, version 2 might add node attributes, edge IDs, or new payload types. Deserializers should dispatch by version or reject unsupported versions.
 
-Không nên thay đổi ý nghĩa của một trường hiện có mà vẫn giữ nguyên version; điều đó có thể khiến các chương trình cũ diễn giải sai dữ liệu.
+Never change the meaning of an existing field without bumping the version; older programs would misinterpret the data.
 
-## 17. JSON, pickle và ranh giới tin cậy
+## 17. JSON, Pickle, and Trust Boundaries
 
-JSON là định dạng văn bản phổ biến, dễ kiểm tra và không tự khôi phục object tùy ý. Schema ID/reference làm cho cấu trúc đồ thị rõ ràng và có thể được xử lý bởi nhiều ngôn ngữ.
+JSON is a ubiquitous text format, easy to inspect, and does not instantiate arbitrary objects automatically. The ID/reference schema keeps graph structure explicit and cross-language portable.
 
-Python pickle có thể lưu nhiều cấu trúc object phức tạp, nhưng **không nên unpickle dữ liệu không đáng tin cậy**: quá trình unpickle có thể thực thi hành vi tùy ý. Với dữ liệu trao đổi giữa dịch vụ hoặc tải từ bên ngoài, định dạng tường minh như JSON cùng validation thường dễ kiểm soát hơn.
+Python's `pickle` can serialize complex object graphs, yet **never unpickle untrusted data**: unpickling can execute arbitrary code. For inter-service interchange or external inputs, explicit formats like JSON with validation are far safer to control.
 
-JSON cũng không tự bảo đảm an toàn. Hệ thống vẫn cần giới hạn kích thước đầu vào, độ sâu/nút/cạnh, xác thực payload và xử lý lỗi parse để tránh tiêu thụ tài nguyên quá mức.
+JSON is not automatically safe either. Systems still need input size caps, depth/node/edge limits, payload validation, and parse-error handling to prevent resource exhaustion.
 
-## 18. Các lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Lồng nút đệ quy mà không có ID | Chu trình gây đệ quy vô hạn | Dùng node table và edge references |
-| Chỉ có visited set, không có ID map | Không biết cạnh phải trỏ tới bản ghi nào | Lưu identity → node ID |
-| Dùng value làm ID | Gộp các nút khác nhau có cùng giá trị | Cấp ID theo identity |
-| Dùng Python id(object) làm ID lâu dài | ID không ổn định qua tiến trình | Sinh ID tài liệu hoặc dùng khóa nghiệp vụ |
-| Cấp một ID mới mỗi lần gặp cạnh | Shared reference bị nhân bản | Cấp ID một lần cho mỗi object |
-| Bỏ cạnh khi đích đã visited | Mất chu trình hoặc cạnh dùng chung | Vẫn ghi edge reference bằng ID cũ |
-| Deserialize và nối cạnh ngay trong một lượt | Tham chiếu tiến/chu trình chưa có object đích | Hai lượt: allocate rồi connect |
-| Không kiểm tra ID trùng | Bản ghi ghi đè nhau | Từ chối ID trùng |
-| Không kiểm tra target ID | Tạo cạnh treo hoặc lỗi khó hiểu | Xác thực mọi tham chiếu |
-| Chỉ lưu một root khi có nhiều entry points | Mất gốc khác hoặc thành phần rời | Lưu danh sách roots |
-| Gộp cạnh song song | Mất cạnh hoặc metadata riêng | Giữ từng edge record |
-| Không giữ thứ tự edges khi thứ tự có ý nghĩa | Thay đổi hành vi ứng dụng | Ghi và khôi phục đúng thứ tự |
-| Nghĩ node value JSON-compatible là đủ cho mọi object | Identity trong payload vẫn có thể mất | Mở rộng schema cho payload cần identity |
-| Không version hóa schema | Khó tương thích dữ liệu cũ | Có trường version và quy tắc migration |
+| Recursively nesting nodes without IDs | Cycles cause infinite recursion | Use node table and edge references |
+| Visited set without ID map | Cannot tell which record an edge should point to | Store `identity → node ID` |
+| Using `value` as ID | Merges distinct nodes sharing equal values | Issue IDs by object identity |
+| Using Python `id(object)` as persistent ID | ID is unstable across processes | Generate document IDs or use business keys |
+| Issuing a new ID on every edge encounter | Shared references get duplicated | Issue one ID per object |
+| Dropping edges when target is already visited | Loses cycles or shared edges | Still emit edge reference with existing ID |
+| Deserializing and wiring edges in one pass | Forward references/cycles lack target object | Two passes: allocate then connect |
+| Not checking duplicate IDs | Records overwrite each other | Reject duplicate IDs |
+| Not checking target IDs | Creates dangling edges or confusing errors | Validate every reference |
+| Saving only one root with multiple entry points | Loses other roots or disconnected parts | Store a `roots` list |
+| Merging parallel edges | Loses edges or per-edge metadata | Preserve each edge record |
+| Ignoring edge list order when order matters | Changes application behavior | Record and restore exact order |
+| Assuming JSON-compatible node values cover all objects | Identity inside payloads can still be lost | Extend schema for payloads needing identity |
+| Not versioning the schema | Breaks backward compatibility | Include `version` field and migration rules |
 
-## 19. Bộ kiểm thử round-trip
+## 19. Round-Trip Test Suite
 
-Một bộ kiểm thử tốt không chỉ so sánh JSON hoặc value. Nó cần xác nhận các quan hệ identity quan trọng:
+A solid test suite does more than compare JSON or values. It verifies key identity invariants:
 
-1. Chu trình quay về đúng nút gốc.
-2. Self-loop trỏ tới chính object nguồn.
-3. Hai cạnh dùng chung đích vẫn trỏ tới cùng object.
-4. Hai nút cùng value vẫn là hai object khác nhau.
-5. Thứ tự và số lượng cạnh được giữ.
-6. Nhiều roots và root lặp được giữ.
-7. Tham chiếu tới ID thiếu bị từ chối.
-8. ID trùng bị từ chối.
+1. Cycles return to the exact original node object.
+2. Self-loops point to the source object itself.
+3. Two edges sharing a target still point to the same object.
+4. Two nodes with equal values remain two distinct objects.
+5. Edge order and counts are preserved.
+6. Multiple roots and repeated roots are preserved.
+7. References to missing IDs are rejected.
+8. Duplicate IDs are rejected.
 
-Ví dụ test riêng cho hai nút có cùng value:
+Dedicated test for two nodes with identical values:
 
 ~~~python
 left = Node("same")
@@ -796,7 +796,7 @@ assert restored_left.value == restored_right.value
 assert restored_left is not restored_right
 ~~~
 
-### 19.1. Test tài liệu lỗi
+### 19.1. Testing Malformed Documents
 
 ~~~python
 bad_document = {
@@ -816,35 +816,35 @@ try:
 except ValueError:
     pass
 else:
-    raise AssertionError("phải từ chối tham chiếu không tồn tại")
+    raise AssertionError("must reject missing target reference")
 ~~~
 
-Trong dự án thực tế, nên dùng framework test và kiểm tra cụ thể loại lỗi, thay vì chỉ bắt mọi ValueError.
+In real projects, use a test framework and assert specific exception messages/types rather than catching every `ValueError` broadly.
 
-## 20. Mini project: lưu và khôi phục sơ đồ dịch vụ
+## 20. Mini Project: Saving and Restoring a Service Dependency Map
 
-**Bối cảnh:** Một hệ thống microservice có các service gọi lẫn nhau. A gọi B và C; B gọi C; C gọi ngược A để gửi callback. Hai service A và B cùng tham chiếu tới một đối tượng cấu hình C. Một service có thể có self-loop khi tự gọi endpoint nội bộ.
+**Scenario:** A microservice system has services calling one another. A calls B and C; B calls C; C calls back to A for callbacks. Services A and B both reference a shared configuration object C. A service can also have a self-loop when calling an internal endpoint.
 
-### 20.1. Yêu cầu
+### 20.1. Requirements
 
-- Mô hình hóa mỗi service bằng một Node.
-- Mỗi cạnh lưu nhãn endpoint và timeout hoặc weight.
-- Serialize từ một hoặc nhiều root.
-- Ghi ra JSON có version, roots và nodes.
-- Deserialize thành object graph mới.
-- Bảo toàn chu trình, self-loop, shared references và cạnh song song.
-- Từ chối ID trùng, root không tồn tại và edge target không tồn tại.
+- Model each service as a `Node`.
+- Each edge stores an endpoint label and timeout or weight.
+- Serialize from one or more roots.
+- Output JSON containing `version`, `roots`, and `nodes`.
+- Deserialize back into a fresh object graph.
+- Preserve cycles, self-loops, shared references, and parallel edges.
+- Reject duplicate IDs, missing roots, and missing edge targets.
 
-### 20.2. Bất biến
+### 20.2. Invariants
 
-- Một object Node chỉ có một ID trong tài liệu.
-- Mọi edge target đều tham chiếu tới ID đã được khai báo.
-- Mỗi ID trong nodes tạo đúng một object khi giải mã.
-- Mọi edge trỏ tới cùng ID phải cùng trỏ tới một object.
-- Thứ tự cạnh và metadata của cạnh được giữ.
-- Danh sách roots giữ thứ tự và phần tử lặp.
+- Each `Node` object has exactly one ID in the document.
+- Every edge target references a declared ID.
+- Every ID in `nodes` instantiates exactly one object upon decoding.
+- All edges pointing to the same ID resolve to the same object.
+- Edge order and metadata are preserved.
+- `roots` preserves order and repeated elements.
 
-### 20.3. Dữ liệu thử
+### 20.3. Test Data
 
 ~~~text
 roots = [A, B, A]
@@ -856,171 +856,170 @@ C -> A  label="callback"
 C -> C  label="health-check"
 ~~~
 
-Sau round-trip, cần xác nhận:
+After a round-trip, verify:
 
-- roots[0] is roots[2].
-- roots[1] is roots[0].edges[0].target.
-- A -> C và B -> C có cùng target object.
-- C -> A quay về đúng A.
-- C -> C là self-loop.
+- `roots[0] is roots[2]`.
+- `roots[1] is roots[0].edges[0].target`.
+- `A -> C` and `B -> C` share the same target object.
+- `C -> A` returns to the exact A.
+- `C -> C` is a self-loop.
 
-### 20.4. Tiêu chí hoàn thành
+### 20.4. Completion Criteria
 
-Project đạt yêu cầu khi tài liệu JSON có schema rõ, thuật toán dùng hai lượt, không đệ quy theo cạnh, bảo toàn tất cả tham chiếu, từ chối dữ liệu lỗi và có test dùng identity comparison.
+The project succeeds when the JSON document has a clear schema, uses two-pass deserialization without edge recursion, preserves all references, rejects malformed data, and passes tests using identity comparisons.
 
-## 21. Bài tập tự luyện và gợi ý
+## 21. Practice Exercises and Hints
 
-### Bài 1 — Chu trình
+### Exercise 1 — Cycles
 
-Đồ thị có A → B và B → A. Vì sao serializer đệ quy lồng object không có điểm dừng?
+A graph has A → B and B → A. Why does a recursive object-nesting serializer fail to terminate?
 
-**Gợi ý:** Khi encode A lại gặp B rồi quay về A; nếu không nhận diện object đã gặp, lời gọi tiếp tục vô hạn.
+**Hint:** Encoding A encounters B which leads back to A; without tracking seen objects, calls continue infinitely.
 
-### Bài 2 — Shared reference
+### Exercise 2 — Shared References
 
-A và B cùng trỏ tới C. Nếu serialize C thành hai bản sao lồng nhau, lỗi gì xuất hiện sau deserialize?
+A and B both point to C. If C is serialized as two nested copies, what error appears after deserialization?
 
-**Gợi ý:** Hai bản sao thành hai object khác nhau; mất shared identity.
+**Hint:** The two copies decode into two different objects; shared identity is lost.
 
-### Bài 3 — Giá trị trùng
+### Exercise 3 — Duplicate Values
 
-Hai nút khác nhau đều có value = "X". Có thể dùng value làm node ID không?
+Two distinct nodes both have `value = "X"`. Can `value` be used as the node ID?
 
-**Gợi ý:** Không; sẽ gộp hai object khác identity.
+**Hint:** No; it would merge two objects with distinct identities.
 
-### Bài 4 — Self-loop
+### Exercise 4 — Self-Loops
 
-Một nút A có cạnh A → A. Tài liệu tham chiếu nên ghi ID đích nào?
+Node A has edge A → A. Which target ID should the reference document record?
 
-**Gợi ý:** Cùng ID của A.
+**Hint:** A's own ID.
 
-### Bài 5 — ID map
+### Exercise 5 — ID Map
 
-Identity map có vai trò gì khi serialize?
+What role does the identity map play during serialization?
 
-**Gợi ý:** Ghi nhớ object đã gặp và ID đã cấp để dùng lại khi có tham chiếu tiếp theo.
+**Hint:** Records seen objects and their assigned IDs for reuse on subsequent references.
 
-### Bài 6 — Hai lượt deserialize
+### Exercise 6 — Two-Pass Deserialization
 
-Vì sao cần tạo tất cả Node trước khi nối cạnh?
+Why must all `Node` objects be created before connecting edges?
 
-**Gợi ý:** Để mọi ID đích, kể cả nút được tham chiếu về phía trước hoặc tạo chu trình, đều đã có object trong map.
+**Hint:** So that every target ID, including forward references and cycle back-edges, already has an object in the map.
 
-### Bài 7 — ID trùng
+### Exercise 7 — Duplicate IDs
 
-Nếu hai node records cùng ID n3, deserializer nên làm gì?
+If two node records share ID `n3`, what should the deserializer do?
 
-**Gợi ý:** Từ chối tài liệu; không ghi đè một object lên object kia.
+**Hint:** Reject the document; never overwrite one object with another.
 
-### Bài 8 — Tham chiếu thiếu
+### Exercise 8 — Missing References
 
-Một cạnh có to = "n9" nhưng nodes không có n9. Vì sao không nên tự tạo Node rỗng?
+An edge has `to = "n9"` while `nodes` has no `n9`. Why shouldn't an empty `Node` be auto-created?
 
-**Gợi ý:** Đó là dữ liệu hỏng; tự tạo sẽ che giấu lỗi và thay đổi graph.
+**Hint:** It is corrupt data; auto-creating masks the error and alters the graph.
 
-### Bài 9 — Nhiều roots
+### Exercise 9 — Multiple Roots
 
-Vì sao schema có roots dạng danh sách thay vì chỉ một root ID?
+Why does the schema use a `roots` list instead of a single root ID?
 
-**Gợi ý:** Đồ thị có thể có nhiều entry points hoặc nhiều thành phần cần lưu.
+**Hint:** A graph can have multiple entry points or multiple components to preserve.
 
-### Bài 10 — Root lặp
+### Exercise 10 — Repeated Roots
 
-Nếu roots ban đầu là [A, B, A], điều gì cần đúng sau deserialize?
+If initial `roots` is `[A, B, A]`, what must hold after deserialization?
 
-**Gợi ý:** roots[0] và roots[2] phải là cùng một object.
+**Hint:** `roots[0]` and `roots[2]` must be the exact same object.
 
-### Bài 11 — Cạnh song song
+### Exercise 11 — Parallel Edges
 
-A có hai cạnh khác nhau cùng tới B với hai label khác nhau. Có thể gộp chúng thành một cạnh không?
+A has two distinct edges to B with different labels. Can they be merged into one edge?
 
-**Gợi ý:** Không nếu cần bảo toàn số lượng và metadata cạnh.
+**Hint:** No, if edge count and per-edge metadata must be preserved.
 
-### Bài 12 — Đồ thị vô hướng
+### Exercise 12 — Undirected Graphs
 
-Nếu adjacency list lưu cạnh vô hướng ở cả hai đầu, serializer có tự thêm chiều ngược không?
+If an adjacency list stores undirected edges at both ends, does the serializer automatically add the reverse direction?
 
-**Gợi ý:** Không; nó ghi đúng các mục cạnh hiện có. Muốn lưu một cạnh một lần thì schema phải định nghĩa quy tắc riêng.
+**Hint:** No; it writes existing edge entries verbatim. Storing each undirected edge once requires its own schema rule.
 
-### Bài 13 — ID Python
+### Exercise 13 — Python IDs
 
-Vì sao không nên lưu id(object) vào JSON để dùng lại ở lần chạy sau?
+Why shouldn't `id(object)` be saved into JSON for reuse in a later run?
 
-**Gợi ý:** Giá trị đó chỉ có ý nghĩa trong tiến trình hiện tại, không phải ID bền vững.
+**Hint:** That value is valid only in the current process, not a persistent ID.
 
-### Bài 14 — ID nghiệp vụ
+### Exercise 14 — Business IDs
 
-Khi nào nên dùng UUID hoặc primary key làm node ID?
+When should UUIDs or primary keys be used as node IDs?
 
-**Gợi ý:** Khi cần nhận diện cùng thực thể qua nhiều lần lưu và ID đó duy nhất trong phạm vi dữ liệu.
+**Hint:** When entities must be recognized across saves and the ID is unique within the dataset.
 
-### Bài 15 — Độ phức tạp
+### Exercise 15 — Complexity
 
-Một đồ thị reachable có V_r nút và M_r mục cạnh. Cận thời gian serialize là gì nếu map tra cứu trung bình O(1)?
+A reachable graph has V_r nodes and M_r edge entries. What is the serialization time bound assuming average O(1) map lookups?
 
-**Gợi ý:** O(V_r + M_r + P), với P là kích thước payload cần encode.
+**Hint:** O(V_r + M_r + P), where P is the payload size to encode.
 
-### Bài 16 — Shared reference và visited
+### Exercise 16 — Shared References and Visited
 
-Vì sao chỉ bỏ qua nút đã visited mà không ghi edge reference là sai?
+Why is skipping a visited node without writing an edge reference wrong?
 
-**Gợi ý:** Cạnh từ nút nguồn tới nút đã thăm sẽ biến mất; phải ghi lại ID cũ.
+**Hint:** The edge from source to the already-visited node vanishes; its existing ID must still be recorded.
 
-### Bài 17 — Payload phức tạp
+### Exercise 17 — Complex Payloads
 
-Nếu value của Node chứa một object có tham chiếu vòng, schema hiện tại có bảo toàn identity bên trong value không?
+If a `Node`'s `value` contains an object with circular references, does the current schema preserve identity inside `value`?
 
-**Gợi ý:** Không; schema chỉ bảo toàn Node và edge references. Cần mở rộng định dạng cho payload đó.
+**Hint:** No; the schema preserves only `Node` and edge references. Format extensions are needed for such payloads.
 
-### Bài 18 — Tính xác định
+### Exercise 18 — Determinism
 
-Vì sao thứ tự roots và edges có thể làm thay đổi ID n0, n1 được sinh tự động?
+Why can `roots` and `edges` order change auto-generated IDs `n0`, `n1`?
 
-**Gợi ý:** Chúng ảnh hưởng thứ tự khám phá. Muốn output ổn định, cần thứ tự đầu vào ổn định hoặc ID bền vững.
+**Hint:** They change discovery order. Deterministic output requires stable input ordering or persistent IDs.
 
-### Bài 19 — Version
+### Exercise 19 — Version
 
-Vì sao tài liệu cần trường version?
+Why does the document need a `version` field?
 
-**Gợi ý:** Để deserializer biết schema nào đang đọc và xử lý tương thích hoặc từ chối version chưa hỗ trợ.
+**Hint:** So deserializers know which schema is being read to handle compatibility or reject unsupported versions.
 
-### Bài 20 — Round-trip
+### Exercise 20 — Round-Trip
 
-Hãy viết test chứng minh A → C và B → C vẫn trỏ tới cùng object sau serialize/deserialize.
+Write a test proving A → C and B → C still point to the same object after serialize/deserialize.
 
-**Gợi ý:** Lấy hai target sau khôi phục rồi assert target_a is target_b.
+**Hint:** Retrieve both restored targets and `assert target_a is target_b`.
 
-## 22. Checklist và tổng kết
+## 22. Checklist and Summary
 
-Trước khi hoàn thiện bộ tuần tự hóa đồ thị, hãy kiểm:
+Before finalizing a graph serializer, check:
 
-1. **Identity:** ID được gán theo object identity hay theo một khóa có chủ đích?
-2. **Uniqueness:** mỗi object có đúng một ID trong tài liệu?
-3. **References:** cạnh lưu ID đích thay vì lồng object đệ quy?
-4. **Visited:** nút đã gặp vẫn được tham chiếu bằng ID cũ?
-5. **Cycles:** có test cạnh quay về nút đã gặp?
-6. **Self-loop:** có test nút trỏ tới chính nó?
-7. **Shared reference:** nhiều cạnh cùng đích có khôi phục cùng object?
-8. **Equal values:** hai object khác nhau có bị gộp nhầm?
-9. **Roots:** có giữ thứ tự, số lượng và ID lặp?
-10. **Two-pass decode:** đã cấp phát toàn bộ nút trước khi nối cạnh?
-11. **Validation:** ID trùng, target thiếu và root thiếu có bị từ chối?
-12. **Edges:** thứ tự, cạnh song song và metadata có được giữ?
-13. **Payload:** value có JSON-compatible và có identity nội bộ cần bảo toàn không?
-14. **Version:** schema có phiên bản và quy tắc tương thích?
-15. **Complexity:** đã phân tích theo số nút và số tham chiếu cạnh?
-16. **Trust boundary:** dữ liệu đầu vào có giới hạn kích thước và được xác thực?
+1. **Identity:** Are IDs assigned by object identity or by an intentional key?
+2. **Uniqueness:** Does every object have exactly one ID in the document?
+3. **References:** Do edges store target IDs instead of recursively nesting objects?
+4. **Visited:** Are revisited nodes still referenced using their existing IDs?
+5. **Cycles:** Are edges pointing back to already-visited nodes tested?
+6. **Self-loop:** Is a node pointing to itself tested?
+7. **Shared reference:** Do multiple edges to the same target restore the exact same object?
+8. **Equal values:** Are distinct objects prevented from merging?
+9. **Roots:** Are root order, count, and repeated IDs preserved?
+10. **Two-pass decode:** Are all nodes allocated before wiring edges?
+11. **Validation:** Are duplicate IDs, missing targets, and missing roots rejected?
+12. **Edges:** Are edge order, parallel edges, and metadata preserved?
+13. **Payload:** Are values JSON-compatible, and is any internal identity handled?
+14. **Version:** Does the schema have versioning and compatibility rules?
+15. **Complexity:** Is complexity analyzed in terms of node count and edge reference count?
+16. **Trust boundary:** Are input size limits and validation enforced?
 
-### Những điểm cần nhớ
+### Key Points to Remember
 
-- Đồ thị tổng quát có thể chứa chu trình, self-loop và shared references; không thể xem nó như cây lồng nhau.
-- Giá trị bằng nhau không có nghĩa hai nút có cùng identity.
-- Serializer cần identity map để cấp ID một lần cho mỗi object và ghi cạnh bằng ID tham chiếu.
-- Deserializer cần hai lượt: tạo tất cả nút, sau đó nối cạnh.
-- Dùng cùng một node map khi nối cạnh và khôi phục roots sẽ bảo toàn danh tính.
-- Giữ từng edge record để không làm mất cạnh song song, thứ tự hoặc metadata.
-- Độ phức tạp là O(V_r + M_r + P) với map tra cứu trung bình O(1).
-- ID tự sinh chỉ ổn định trong một tài liệu; dùng ID nghiệp vụ khi cần nhận diện lâu dài.
+- General graphs can contain cycles, self-loops, and shared references; they cannot be treated as nested trees.
+- Equal values do not mean two nodes share the same identity.
+- Serializers need an identity map to assign an ID once per object and write edges as ID references.
+- Deserializers need two passes: instantiate all nodes, then connect edges.
+- Using one node map for wiring edges and restoring `roots` preserves identity.
+- Keep individual edge records so parallel edges, order, and metadata are never lost.
+- Complexity is O(V_r + M_r + P) with average O(1) map lookups.
+- Auto-generated IDs are stable only within one document; use business IDs for long-term identification.
 
-**Kết luận:** Tuần tự hóa đồ thị có chu trình cần biểu diễn nút và tham chiếu thành hai phần riêng. Mỗi đối tượng nút được gán một ID duy nhất; các cạnh chỉ lưu ID đích. Khi giải mã, tạo toàn bộ đối tượng trước rồi nối các cạnh qua một map ID → object. Quy trình hai lượt này khôi phục được chu trình, self-loop, nhiều gốc và các tham chiếu dùng chung mà không nhân bản nhầm nút. Hãy kiểm tra bằng identity comparison, vì chỉ so sánh giá trị không chứng minh cấu trúc đối tượng đã được bảo toàn.
-
+**Conclusion:** Serializing cyclic graphs requires splitting nodes and references into two separate parts. Each node object is assigned a unique ID; edges store only target IDs. When decoding, instantiate all objects first and connect edges via an `ID → object` map. This two-pass procedure restores cycles, self-loops, multiple roots, and shared references without duplicating nodes. Always test with identity comparisons, because value comparisons alone do not prove object structure was preserved.

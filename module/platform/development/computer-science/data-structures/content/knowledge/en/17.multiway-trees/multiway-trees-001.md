@@ -1,187 +1,187 @@
-# Động cơ gom nhiều khóa và con trỏ trong cùng một nút
+# Motivation for Grouping Multiple Keys and Pointers in a Single Node
 
-## 1. Khi một lần đi xuống cây lại tốn một lần đọc đĩa
+## 1. When Descending a Tree Costs a Disk Read
 
-Một cây tìm kiếm nhị phân thường đặt **một khóa và hai liên kết con** trong mỗi nút. Cách biểu diễn này đơn giản, nhưng nếu có hàng triệu khóa được lưu trên ổ đĩa hoặc trong các trang bộ nhớ, một thao tác tìm kiếm có thể phải đi qua rất nhiều nút.
+A binary search tree typically places **one key and two child links** in each node. This representation is simple, but if millions of keys are stored on disk or across memory pages, a search operation may have to traverse very many nodes.
 
-Trong bộ nhớ chính, một lần đọc con trỏ có thể khá rẻ nếu dữ liệu nằm trong cache. Nhưng với chỉ mục lớn hơn RAM, việc đi từ nút này sang nút khác có thể gây ra một lần đọc trang (*page I/O*) từ thiết bị lưu trữ. Độ trễ của một lần đọc trang thường lớn hơn nhiều so với vài phép so sánh số nguyên.
+In main memory, following a pointer can be relatively cheap if the data resides in cache. However, for an index larger than RAM, moving from one node to another may trigger a page read (*page I/O*) from storage. The latency of a single page read is usually orders of magnitude larger than a few integer comparisons.
 
-Một ý tưởng quan trọng là **gom nhiều khóa phân cách và nhiều con trỏ con vào cùng một nút**. Thay vì mỗi nút chỉ có một khóa và hai hướng đi, nút nhiều nhánh (*multiway node*) có thể chứa một dãy khóa đã sắp xếp và một dãy con trỏ tới nhiều cây con.
+A key idea is to **group multiple separator keys and multiple child pointers into the same node**. Instead of each node having only one key and two branches, a *multiway node* can hold a sorted array of keys and an array of pointers to multiple subtrees.
 
-Khi một nút có nhiều nhánh, mỗi lần đọc nút có thể giúp chọn trong nhiều khoảng khóa. Đường tìm kiếm vì thế có thể ngắn hơn đáng kể. Đây là động cơ nền tảng của các **cây tìm kiếm nhiều nhánh**, đặc biệt là B-tree và B+ tree dùng trong hệ quản trị cơ sở dữ liệu, hệ thống tệp và các chỉ mục lớn.
+When a node has many branches, each node read allows selecting among many key intervals. The search path can therefore become significantly shorter. This is the foundational motivation behind **multiway search trees**, especially B-trees and B+ trees used in database management systems, file systems, and large indexes.
 
-Trong chương **Cây nhiều nhánh** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, bài này giải thích vì sao gom khóa và con trỏ trong cùng nút có lợi, cách các khoảng khóa được phân chia, và đánh đổi giữa số nhánh, kích thước nút, chi phí tìm trong nút và chiều cao cây. Ta cũng liên hệ cách thiết kế này với mảng, danh sách liên kết, stack, queue, bảng băm, cây nhị phân, heap và đồ thị.
+In the **Multiway Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this lesson explains why grouping keys and pointers in the same node is beneficial, how key intervals are partitioned, and the trade-offs among branching factor, node size, in-node search cost, and tree height. We also relate this design to arrays, linked lists, stacks, queues, hash tables, binary trees, heaps, and graphs.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Giải thích giới hạn của cây nhị phân khi dữ liệu nằm trên nhiều trang lưu trữ.
-2. Mô tả một nút nhiều nhánh có `k` khóa phân cách và `k+1` con trỏ con.
-3. Phát biểu bất biến về thứ tự khóa và khoảng giá trị của từng cây con.
-4. Phân tích cách hệ số phân nhánh lớn làm giảm chiều cao và số lần đọc trang.
-5. So sánh tìm kiếm trong nút bằng quét tuyến tính và tìm kiếm nhị phân.
-6. Hiểu vì sao nút đầy cần tách (*split*) và vì sao quy tắc chiếm dụng nút giúp cây cân bằng.
+1. Explain the limitations of binary trees when data spans many storage pages.
+2. Describe a multiway node with `k` separator keys and `k+1` child pointers.
+3. State the invariant regarding key ordering and the value interval of each subtree.
+4. Analyze how a large branching factor reduces height and page reads.
+5. Compare linear scan and binary search inside a node.
+6. Understand why a full node needs to *split* and why node occupancy rules keep the tree balanced.
 
-## 2. Chi phí của cây nhị phân khi dữ liệu lớn
+## 2. The Cost of Binary Trees at Large Data Scale
 
-Trong BST nhị phân, mỗi nút có một khóa, một con trỏ trái và một con trỏ phải. Với cây cân bằng có `n` khóa, chiều cao vào khoảng `O(log₂ n)`. Đó là một bảo đảm tốt về số bước so sánh.
+In a binary BST, each node has one key, one left pointer, and one right pointer. For a balanced tree with `n` keys, the height is roughly `O(log₂ n)`. That is a good guarantee on the number of comparisons.
 
-Tuy nhiên, nếu mỗi nút nằm ở một vị trí rời rạc trên đĩa, một đường tìm kiếm vẫn có thể cần đọc nhiều nút khác nhau. Mỗi nút nhỏ chỉ chứa một khóa, nên một trang đĩa có kích thước cố định có thể chứa được nhiều nút nhưng các con trỏ có thể dẫn tới các trang khác nhau, gây nhiều lần I/O ngẫu nhiên.
+However, if each node resides in a separate location on disk, a search path may still need to read many different nodes. Each small node holds only one key, so although a fixed-size disk page can hold many nodes, pointers can lead to different pages, causing many random I/Os.
 
-Giả sử một chỉ mục có khoảng một triệu khóa:
+Suppose an index has about one million keys:
 
-- Cây nhị phân cân bằng cần khoảng 20 tầng để đi từ gốc tới một lá.
-- Nếu mỗi nút nằm ở một trang riêng và không có cache, một lần tìm có thể cần đọc gần 20 trang.
-- Nếu một nút gom hàng trăm khóa và các con trỏ tương ứng, chiều cao có thể giảm xuống chỉ vài tầng.
+- A balanced binary tree needs about 20 levels to go from the root to a leaf.
+- If each node is on a separate page and there is no cache, a search might need to read nearly 20 pages.
+- If a node groups hundreds of keys and their corresponding pointers, the height can drop to just a few levels.
 
-Con số trên chỉ là minh họa cho độ lớn. Chi phí thực tế phụ thuộc cách bố trí nút, kích thước trang, cache, mức chiếm dụng và số khóa trong mỗi nút.
+The numbers above are only illustrative of scale. Actual cost depends on node layout, page size, cache, occupancy level, and the number of keys per node.
 
-### 2.1. Số phép so sánh không phải lúc nào cũng là chi phí chính
+### 2.1. The Number of Comparisons Is Not Always the Main Cost
 
-Trong phân tích thuật toán trên RAM, ta thường đếm số phép so sánh hoặc phép truy cập phần tử. Với cấu trúc dữ liệu trên đĩa, cần phân biệt:
+In in-RAM algorithm analysis, we usually count comparisons or element accesses. For disk-based data structures, we need to distinguish:
 
-- **CPU work:** so sánh khóa, tính chỉ số, di chuyển phần tử trong nút.
-- **Memory access:** đọc dữ liệu từ RAM hoặc cache.
-- **Page I/O:** đọc/ghi một trang lưu trữ.
+- **CPU work:** comparing keys, computing indices, shifting elements within a node.
+- **Memory access:** reading data from RAM or cache.
+- **Page I/O:** reading/writing a storage page.
 
-Một thiết kế có thêm vài phép so sánh trong một trang nhưng giảm được nhiều lần đọc trang có thể nhanh hơn đáng kể. Đó là lý do các cây nhiều nhánh phù hợp với chỉ mục lưu trữ ngoài.
+A design that performs a few more comparisons within a single page but eliminates many page reads can be significantly faster. That is why multiway trees are well-suited for external-storage indexes.
 
-## 3. Nút nhiều nhánh gồm những gì?
+## 3. What Does a Multiway Node Contain?
 
-Một nút tìm kiếm nhiều nhánh có thể chứa:
+A multiway search node may contain:
 
-- Một dãy khóa phân cách được sắp xếp tăng dần.
-- Một dãy con trỏ tới các cây con.
-- Các trường điều khiển như số khóa đang dùng, cờ nút lá, hoặc thông tin liên kết.
+- An array of separator keys sorted in ascending order.
+- An array of pointers to subtrees.
+- Control fields such as the number of keys currently in use, a leaf flag, or link metadata.
 
-Nếu nút có `k` khóa phân cách, nó có tối đa `k+1` cây con:
+If a node has `k` separator keys, it has at most `k+1` subtrees:
 
 \[
-\boxed{\text{k khóa} \quad\Longleftrightarrow\quad \text{k+1 con trỏ}}
+\boxed{\text{k keys} \quad\Longleftrightarrow\quad \text{k+1 pointers}}
 \]
 
-Ví dụ nút có ba khóa:
+Example of a node with three keys:
 
 ```text
              [ 20 | 40 | 60 ]
              /    |    |    \
             C0   C1   C2    C3
 
-C0: khóa < 20
-C1: 20 < khóa < 40
-C2: 40 < khóa < 60
-C3: khóa > 60
+C0: key < 20
+C1: 20 < key < 40
+C2: 40 < key < 60
+C3: key > 60
 ```
 
-Các khóa trong nút đóng vai trò **mốc phân chia khoảng**. Mỗi con trỏ dẫn tới vùng chứa các khóa thuộc khoảng tương ứng.
+The keys in the node act as **interval boundaries**. Each pointer leads to a region containing keys belonging to the corresponding interval.
 
-Một nút có thể có ít hơn số khóa tối đa cho phép. Trong B-tree, các quy tắc về số khóa tối thiểu/tối đa giúp tránh cây bị thưa quá mức và duy trì cân bằng.
+A node may contain fewer than the maximum allowed number of keys. In a B-tree, minimum/maximum key count rules prevent the tree from becoming overly sparse and maintain balance.
 
-### 3.1. Vì sao `k` khóa cần `k+1` con?
+### 3.1. Why Do `k` Keys Need `k+1` Children?
 
-Một khóa phân chia trục giá trị thành hai khoảng. Hai khóa phân chia tạo ba khoảng; nói chung, `k` mốc đã sắp xếp tạo `k+1` khoảng:
+One key divides the value axis into two intervals. Two keys divide it into three intervals; in general, `k` sorted boundaries create `k+1` intervals:
 
 ```text
-Không có khóa:       1 khoảng
+No keys:             1 interval
 
          20
-       C0  C1         2 khoảng
+       C0  C1         2 intervals
 
       20     40
-     C0 C1  C2       3 khoảng
+     C0 C1  C2       3 intervals
 
    20    40    60
-  C0 C1  C2   C3     4 khoảng
+  C0 C1  C2   C3     4 intervals
 ```
 
-Mỗi khoảng cần một con trỏ để tiếp tục tìm kiếm trong cây con tương ứng. Nếu thiếu một con trỏ, một vùng khóa sẽ không có nơi để lưu.
+Each interval needs one pointer to continue searching in the corresponding subtree. If a pointer is missing, one key region will have nowhere to be stored.
 
-## 4. Bất biến thứ tự trong một nút nhiều nhánh
+## 4. Ordering Invariant in a Multiway Node
 
-Giả sử nút có các khóa:
+Suppose a node has keys:
 
 \[
 k_1 < k_2 < \dots < k_r.
 \]
 
-Nút có các cây con:
+The node has subtrees:
 
 \[
 C_0,C_1,\dots,C_r.
 \]
 
-Bất biến tìm kiếm là:
+The search invariant is:
 
-- Mọi khóa trong `C0` nhỏ hơn `k1`.
-- Với `1 ≤ i < r`, mọi khóa trong `Ci` nằm giữa `ki` và `k(i+1)`.
-- Mọi khóa trong `Cr` lớn hơn `kr`.
+- Every key in `C0` is less than `k1`.
+- For `1 ≤ i < r`, every key in `Ci` lies between `ki` and `k(i+1)`.
+- Every key in `Cr` is greater than `kr`.
 
-Viết ngắn:
+In shorthand:
 
 \[
 C_0 < k_1 < C_1 < k_2 < \dots < k_r < C_r.
 \]
 
-Ký hiệu `Ci < ki` nghĩa là mọi khóa trong cây con `Ci` đều nhỏ hơn khóa `ki`, không phải so sánh một con trỏ với một số.
+The notation `Ci < ki` means every key in subtree `Ci` is smaller than key `ki`, not comparing a pointer to a number.
 
-### 4.1. Ví dụ định tuyến
+### 4.1. Routing Example
 
-Với nút `[20 | 40 | 60]`:
+For the node `[20 | 40 | 60]`:
 
-| Khóa cần tìm | Quyết định |
+| Search key | Decision |
 | ---: | --- |
-| 12 | Đi vào `C0` |
-| 20 | Tìm thấy ngay trong nút |
-| 31 | Đi vào `C1` |
-| 50 | Đi vào `C2` |
-| 60 | Tìm thấy ngay trong nút |
-| 75 | Đi vào `C3` |
+| 12 | Descend into `C0` |
+| 20 | Found directly in the node |
+| 31 | Descend into `C1` |
+| 50 | Descend into `C2` |
+| 60 | Found directly in the node |
+| 75 | Descend into `C3` |
 
-Nếu khóa bằng một khóa phân cách, thuật toán có thể tìm thấy ngay tại nút. Nếu không, nó chọn đúng một cây con để tiếp tục.
+If the key equals a separator key, the algorithm can find it directly at the node. Otherwise, it selects the exact single subtree to continue.
 
-### 4.2. Bất biến áp dụng đệ quy trên toàn cây
+### 4.2. The Invariant Applies Recursively Across the Entire Tree
 
-Mỗi cây con cũng phải tuân thủ quy tắc khoảng khóa do nút cha đặt ra. Không đủ nếu các khóa trong một nút được sắp xếp đúng nhưng một hậu duệ nằm ngoài khoảng của tổ tiên.
+Each subtree must also obey the key interval rules imposed by its parent node. It is not enough for keys within a node to be sorted if a descendant lies outside an ancestor's interval.
 
-Ví dụ, nếu `C1` của nút `[20 | 40 | 60]` chứa khóa `45`, cấu trúc đã sai vì `C1` chỉ được chứa khóa trong khoảng `(20, 40)`, dù `45` có thể được đặt đúng thứ tự tương đối với cha trực tiếp bên dưới.
+For example, if `C1` of `[20 | 40 | 60]` contains key `45`, the structure is invalid because `C1` may only contain keys in `(20, 40)`, even if `45` happens to be ordered relative to its immediate parent below.
 
-## 5. Ví dụ một cây tìm kiếm nhiều nhánh
+## 5. Example of a Multiway Search Tree
 
-Xét một cây tìm kiếm 3 nhánh tối đa, mỗi nút có tối đa hai khóa và ba con:
+Consider a 3-way search tree (at most 3 children), where each node has at most two keys and three children:
 
 ```text
                     [ 30 | 60 ]
                    /     |     \
               [10|20] [40|50] [70|80]
 
-Các khoảng:
-  C0: nhỏ hơn 30
-  C1: từ 30 đến nhỏ hơn 60
-  C2: lớn hơn 60
+Intervals:
+  C0: less than 30
+  C1: from 30 to less than 60
+  C2: greater than 60
 ```
 
-Trong hình, các nút con được rút gọn để dễ nhìn; mỗi nút lá chứa các khóa trong khoảng mà cha quy định. Ví dụ:
+In the diagram, child nodes are simplified for readability; each leaf node holds keys within the interval specified by its parent. For example:
 
-- Tìm `15`: kiểm tra `[30 | 60]`, chọn cây con trái, rồi tìm trong `[10 | 20]`.
-- Tìm `45`: chọn cây con giữa, tìm thấy trong `[40 | 50]`.
-- Tìm `75`: chọn cây con phải, tìm thấy trong `[70 | 80]`.
+- Search `15`: check `[30 | 60]`, choose the left subtree, then search in `[10 | 20]`.
+- Search `45`: choose the middle subtree, found in `[40 | 50]`.
+- Search `75`: choose the right subtree, found in `[70 | 80]`.
 
-Một lần đọc nút gốc giúp chọn **một trong ba khoảng**. Nếu nút có nhiều khóa và nhiều con hơn, một lần đọc có thể chọn trong hàng chục hoặc hàng trăm khoảng.
+One read of the root node selects **one of three intervals**. If a node has more keys and children, a single read can select among dozens or hundreds of intervals.
 
-### 5.1. Nhiều khóa trong một nút không có nghĩa là khóa được lặp
+### 5.1. Multiple Keys in One Node Does Not Mean Duplicate Keys
 
-Trong cây tìm kiếm nhiều nhánh, các khóa phân cách trong cùng một nút thường là **các khóa phân biệt và được sắp xếp**. Quy tắc xử lý khóa trùng vẫn cần được xác định theo ngữ nghĩa:
+In a multiway search tree, separator keys within the same node are typically **distinct and sorted**. Rules for handling duplicate keys still need to be defined according to semantics:
 
-- Có thể từ chối/bỏ qua khóa trùng.
-- Có thể lưu số lần xuất hiện hoặc bucket tại khóa.
-- Với B+ tree, khóa phân cách nội bộ có thể là bản sao khóa nhỏ nhất/lớn nhất của một vùng lá tùy quy ước, trong khi bản ghi thực nằm ở lá.
+- Reject/ignore duplicate keys.
+- Store an occurrence count or bucket at the key.
+- In a B+ tree, an internal separator key may be a copy of the smallest/largest key of a leaf region depending on convention, while the actual record resides in the leaf.
 
-Không được suy ra rằng gom nhiều khóa vào một nút tự động giải quyết mọi trường hợp khóa trùng.
+One must not infer that grouping multiple keys in a node automatically resolves all duplicate-key cases.
 
-## 6. Hệ số phân nhánh (fanout)
+## 6. Branching Factor (Fanout)
 
-**Fanout** là số nhánh con tối đa hoặc số nhánh con trung bình mà một nút có thể mở ra, tùy ngữ cảnh định nghĩa.
+**Fanout** is the maximum or average number of child branches a node can open, depending on the defining context.
 
-Với một nút có tối đa `m` con, nút đầy thường có tối đa `m-1` khóa phân cách. Một cây nhiều nhánh có fanout lớn có thể mở rộng nhanh theo từng tầng:
+For a node with at most `m` children, a full node typically has at most `m-1` separator keys. A multiway tree with large fanout can expand rapidly at each level:
 
 ```text
 Fanout 2:                 Fanout 4:
@@ -190,30 +190,30 @@ Fanout 2:                 Fanout 4:
          / \                     /    |   |   \
         B   C                  C0    C1  C2   C3
        / \ / \                 / \   ...       ...
-      ... ...                 nhiều nút ở tầng tiếp
+      ... ...                 many nodes at next level
 ```
 
-Nếu mọi nút trong một cây đầy đủ có `m` con, số nút tối đa ở tầng `i` là `m^i`. Tổng số nút tối đa đến tầng `h`:
+If every node in a full tree has `m` children, the maximum number of nodes at level `i` is `m^i`. The maximum total number of nodes up to level `h` is:
 
 \[
 1+m+m^2+\dots+m^h=\frac{m^{h+1}-1}{m-1}.
 \]
 
-Một nút nhiều nhánh vì thế có thể làm số tầng cần thiết giảm mạnh so với cây nhị phân.
+A multiway node can therefore sharply reduce the number of levels needed compared to a binary tree.
 
-**Cẩn thận:** fanout tối đa lớn không tự bảo đảm cây có chiều cao logarithm. Một cây nhiều nhánh vẫn có thể bị lệch nếu các nút chỉ có một con trong nhiều tầng. Cần cơ chế cân bằng và quy tắc chiếm dụng tối thiểu như trong B-tree.
+**Caution:** a large maximum fanout does not by itself guarantee logarithmic tree height. A multiway tree can still become skewed if nodes only have one child across many levels. Balancing mechanisms and minimum occupancy rules like those in a B-tree are required.
 
-## 7. Chiều cao giảm khi fanout tăng
+## 7. Height Decreases as Fanout Increases
 
-Để hình dung, giả sử một cây được lấp đầy gần mức tối đa và mỗi nút có khoảng `m` con. Với `n` khóa, số tầng tìm kiếm có xu hướng ở bậc:
+To build intuition, suppose a tree is nearly full and each node has about `m` children. With `n` keys, the number of search levels tends to be on the order of:
 
 \[
 \boxed{h=O(\log_m n)}.
 \]
 
-So sánh cơ số:
+Comparing bases:
 
-| Fanout `m` | Số tầng xấp xỉ để phân nhánh tới 1.000.000 vùng |
+| Fanout `m` | Approximate levels to branch to 1,000,000 regions |
 | ---: | ---: |
 | 2 | 20 |
 | 4 | 10 |
@@ -221,82 +221,82 @@ So sánh cơ số:
 | 64 | 4 |
 | 256 | 3 |
 
-Đây là phép tính trực giác `ceil(log_m n)`, không phải công thức chính xác cho mọi cây. Chiều cao thật còn phụ thuộc số khóa mỗi nút, mức chiếm dụng, ngoại lệ của gốc và cách định nghĩa tầng.
+This is the intuitive calculation `ceil(log_m n)`, not an exact formula for every tree. Actual height also depends on keys per node, occupancy level, root exceptions, and how levels are defined.
 
-### 7.1. Bảo đảm chiều cao của B-tree
+### 7.1. Height Guarantee of B-trees
 
-B-tree kết hợp fanout lớn với các ràng buộc chiếm dụng:
+B-trees combine large fanout with occupancy constraints:
 
-- Một nút không phải gốc phải có ít nhất một số con tối thiểu.
-- Một nút không vượt quá số con tối đa.
-- Các lá nằm cùng độ sâu.
-- Nút gốc có quy tắc ngoại lệ khi cây nhỏ.
+- A non-root node must have at least a minimum number of children.
+- A node must not exceed the maximum number of children.
+- All leaves are at the same depth.
+- The root node has an exception rule when the tree is small.
 
-Nhờ có cả **fanout tối đa** và **fanout tối thiểu**, mỗi tầng của B-tree có mức mở rộng được kiểm soát. Với bậc tối thiểu `t ≥ 2`, chiều cao tăng theo `O(log_t n)` (các chi tiết hằng số phụ thuộc định nghĩa bậc và quy ước chiều cao).
+By enforcing both a **maximum fanout** and a **minimum fanout**, every level of a B-tree has controlled expansion. With minimum degree `t ≥ 2`, height grows as `O(log_t n)` (constant details depend on degree definitions and height conventions).
 
-## 8. Động cơ lưu nhiều khóa và con trỏ cùng nút
+## 8. Motivation for Storing Multiple Keys and Pointers in the Same Node
 
-### 8.1. Tận dụng một lần đọc trang
+### 8.1. Leveraging Each Page Read
 
-Ổ đĩa và nhiều hệ thống lưu trữ truyền dữ liệu theo **khối/trang** có kích thước cố định. Nếu một nút được thiết kế vừa trong một trang, đọc nút có thể đưa toàn bộ các khóa phân cách và con trỏ của nó vào RAM cùng lúc.
+Disks and many storage systems transfer data in fixed-size **blocks/pages**. If a node is designed to fit within a page, reading the node brings all of its separator keys and pointers into RAM at once.
 
-Sau khi đọc trang, CPU so sánh khóa cần tìm với nhiều khóa trong nút và chọn một con trỏ. Như vậy, một lần I/O có thể phân biệt nhiều khoảng thay vì chỉ hai khoảng như một nút BST nhị phân.
+After reading the page, the CPU compares the search key against multiple keys in the node and picks one pointer. Thus, a single I/O distinguishes among many intervals instead of just two intervals like a binary BST node.
 
-### 8.2. Tăng locality
+### 8.2. Increasing Locality
 
-Các khóa trong nút thường được lưu trong mảng liên tiếp. CPU có thể:
+Keys inside a node are typically stored in a contiguous array. The CPU can:
 
-- Đọc nhiều khóa gần nhau trong cache.
-- Dùng tìm kiếm nhị phân hoặc quét tuyến tính.
-- Tránh phải lần theo một con trỏ riêng cho từng khóa nhỏ.
+- Read multiple nearby keys within cache.
+- Use binary search or linear scan.
+- Avoid following a separate pointer for each individual small key.
 
-Đây là **locality of reference**: dữ liệu được dùng cùng nhau nằm gần nhau về vị trí lưu trữ.
+This is **locality of reference**: data used together is located close together in storage.
 
-### 8.3. Giảm số tầng và số lần I/O
+### 8.3. Reducing Levels and I/O Operations
 
-Nếu một trang có thể chứa hàng trăm khóa và con trỏ, cây có thể chỉ cần vài tầng để định tuyến qua một tập dữ liệu rất lớn. Số lần đọc trang trên đường tìm kiếm giảm theo chiều cao.
+If one page can hold hundreds of keys and pointers, the tree may only need a few levels to route across a massive dataset. The number of page reads along a search path decreases with height.
 
-Trong mô hình I/O ngoài (*external-memory model*), ta thường quan tâm số khối/trang phải chuyển giữa lưu trữ và RAM. Một B-tree được thiết kế phù hợp có thể tìm kiếm với số lần I/O logarithm theo cơ số fanout, thường ký hiệu `O(log_m n)`.
+In the *external-memory model*, we typically care about the number of blocks/pages transferred between storage and RAM. A properly designed B-tree can search with a logarithmic number of I/Os in the base of the fanout, often written `O(log_m n)`.
 
-## 9. Đánh đổi: nút càng lớn không phải lúc nào cũng càng tốt
+## 9. Trade-off: Bigger Nodes Are Not Always Better
 
-Gom nhiều khóa và con trỏ đem lại fanout lớn, nhưng cũng làm tăng công việc bên trong nút:
+Grouping many keys and pointers gives high fanout, but it also increases work inside the node:
 
-- Phải so sánh với nhiều khóa hơn.
-- Khi chèn/xóa, có thể phải dịch chuyển một đoạn khóa và con trỏ trong mảng.
-- Nút lớn hơn có thể vượt kích thước trang hoặc cache line.
-- Nếu nút chỉ dùng một phần rất nhỏ dung lượng, bộ nhớ bị lãng phí.
-- Khi nút đầy, phải tách và cập nhật cha.
+- More keys must be compared.
+- During insertion/deletion, a segment of keys and pointers may have to be shifted in the array.
+- Larger nodes can exceed the page size or cache line.
+- If a node uses only a tiny fraction of its capacity, memory is wasted.
+- When a node is full, it must split and update its parent.
 
-Thiết kế cần chọn kích thước nút sao cho **một nút vừa với đơn vị I/O hoặc vùng cache mong muốn**, đồng thời fanout đủ lớn và chi phí thao tác trong nút chấp nhận được.
+The design needs to choose a node size so that **one node fits the desired I/O unit or cache region**, while keeping fanout sufficiently high and in-node operation cost acceptable.
 
-### 9.1. Quét tuyến tính hay tìm kiếm nhị phân trong nút?
+### 9.1. Linear Scan or Binary Search Inside a Node?
 
-Với `k` khóa đã sắp xếp:
+With `k` sorted keys:
 
-- Quét tuyến tính tìm khóa hoặc khoảng phù hợp cần `O(k)` so sánh.
-- Tìm kiếm nhị phân cần `O(log k)` so sánh.
+- Linear scan to find a key or matching interval takes `O(k)` comparisons.
+- Binary search takes `O(log k)` comparisons.
 
-Tuy nhiên, khi `k` nhỏ hoặc dữ liệu nằm trong một cache line, quét tuyến tính có thể nhanh do truy cập tuần tự, ít nhánh rẽ và dễ vector hóa. Không thể kết luận binary search luôn nhanh hơn chỉ từ Big-O.
+However, when `k` is small or the data fits within a cache line, linear scan can be faster due to sequential access, fewer branches, and ease of vectorization. You cannot conclude binary search is always faster solely from Big-O.
 
-Trong mô hình I/O, nếu toàn bộ nút nằm trong một trang đã được đọc, thêm một số phép so sánh CPU thường rẻ hơn đọc thêm trang khác. Đây là lý do fanout cao có thể có lợi ngay cả khi phải so sánh nhiều khóa hơn.
+In the I/O model, if the entire node resides in a page that has already been read, performing extra CPU comparisons is usually cheaper than reading another page. This is why high fanout can be advantageous even when more keys must be compared.
 
-## 10. Ví dụ tính kích thước nút theo trang
+## 10. Example of Computing Node Size Based on a Page
 
-Giả sử một trang minh họa có kích thước `4096` byte. Ta giả định:
+Suppose an illustrative page has size `4096` bytes. Assume:
 
-- Phần header: 32 byte.
-- Mỗi khóa phân cách: 8 byte.
-- Mỗi con trỏ con: 8 byte.
-- Nút đầy có `m` con và `m-1` khóa.
+- Header: 32 bytes.
+- Each separator key: 8 bytes.
+- Each child pointer: 8 bytes.
+- A full node has `m` children and `m-1` keys.
 
-Dung lượng cần dùng:
+Space required:
 
 \[
 32+8(m-1)+8m=16m+24.
 \]
 
-Điều kiện vừa trong một trang:
+Condition to fit in one page:
 
 \[
 16m+24\le4096.
@@ -306,50 +306,50 @@ Dung lượng cần dùng:
 m\le254.5.
 \]
 
-Với giả định đơn giản này, có thể chọn tối đa `m=254` con và `253` khóa phân cách trong một nút đầy.
+Under these simplified assumptions, we can choose at most `m=254` children and `253` separator keys in a full node.
 
-Đây chỉ là **ước lượng minh họa**, không phải cấu hình phổ biến hay khuyến nghị cho mọi hệ thống. Triển khai thực tế còn phải tính kích thước khóa biến độ dài, con trỏ trang, slot directory, metadata, alignment, checksum, phiên bản trang, khoảng trống cho cập nhật và yêu cầu lưu trữ.
+This is only an **illustrative estimate**, not a universal configuration or recommendation for all systems. Real implementations must also account for variable-length keys, page pointers, slot directories, metadata, alignment, checksums, page versions, free space for updates, and storage requirements.
 
-### 10.1. Nếu khóa có độ dài biến đổi
+### 10.1. What If Keys Have Variable Length?
 
-Nếu khóa là chuỗi, mỗi khóa có thể chiếm số byte khác nhau. Khi đó số khóa trong một trang không còn cố định đơn giản theo công thức trên. Hệ thống có thể:
+If keys are strings, each key may occupy a different number of bytes. Then the number of keys in a page is no longer a simple fixed value from the formula above. The system may:
 
-- Dùng slot directory để trỏ tới các vùng dữ liệu trong trang.
-- Lưu khóa tiền tố hoặc separator rút gọn ở nút trong.
-- Giữ bản ghi lớn ở vùng riêng và chỉ lưu khóa/định danh ngắn trong chỉ mục.
-- Tách trang khi không còn đủ chỗ cho một mục mới.
+- Use a slot directory to point to data regions inside the page.
+- Store prefix keys or truncated separators in internal nodes.
+- Keep large records in a separate area and store only short keys/identifiers in the index.
+- Split a page when there is no longer enough space for a new entry.
 
-Điều quan trọng vẫn là **quản lý dung lượng nút**, không phải chỉ đếm số khóa.
+The important point remains **managing node space**, not just counting keys.
 
-## 11. Tìm kiếm trong nút nhiều nhánh
+## 11. Searching Inside a Multiway Node
 
-Giả sử nút lưu `keys = [20, 40, 60]` theo thứ tự tăng:
+Suppose a node stores `keys = [20, 40, 60]` in ascending order:
 
-1. So sánh khóa cần tìm với các khóa trong nút.
-2. Nếu bằng một khóa, trả về vị trí tìm thấy.
-3. Nếu không bằng, xác định khoảng mà khóa thuộc về.
-4. Đi theo con trỏ ở chỉ số khoảng đó.
+1. Compare the search key with the keys in the node.
+2. If equal to a key, return the found position.
+3. If not equal, determine the interval to which the key belongs.
+4. Follow the pointer at that interval's index.
 
-### 11.1. Giả mã
+### 11.1. Pseudocode
 
 ```text
 SEARCH(node, key):
-    i = vị trí đầu tiên có node.keys[i] >= key
+    i = first index where node.keys[i] >= key
 
-    nếu i < số khóa và node.keys[i] == key:
-        trả về FOUND tại node, i
+    if i < key count and node.keys[i] == key:
+        return FOUND at node, i
 
-    nếu node là lá:
-        trả về NOT_FOUND
+    if node is leaf:
+        return NOT_FOUND
 
-    trả về SEARCH(node.children[i], key)
+    return SEARCH(node.children[i], key)
 ```
 
-Chỉ số `i` chính là chỉ số con phù hợp vì `k` khóa tạo `k+1` khoảng. Nếu mọi khóa trong nút đều nhỏ hơn khóa cần tìm, `i=k` và ta đi theo con cuối cùng.
+The index `i` is precisely the appropriate child index because `k` keys form `k+1` intervals. If all keys in the node are smaller than the search key, `i=k` and we follow the last child.
 
-### 11.2. Cài đặt tìm kiếm trong nút bằng Python
+### 11.2. Implementing In-Node Search in Python
 
-Ví dụ dưới đây minh họa cấu trúc nút và cách định tuyến. Nó chưa cài các thao tác split/merge của B-tree.
+The example below illustrates node structure and routing. It does not yet implement B-tree split/merge operations.
 
 ```python
 from bisect import bisect_left
@@ -364,7 +364,7 @@ class MultiwayNode:
 
 def search_multiway(node, key):
     while node is not None:
-        # keys phải được sắp xếp tăng dần.
+        # keys must be sorted in ascending order.
         i = bisect_left(node.keys, key)
 
         if i < len(node.keys) and node.keys[i] == key:
@@ -373,312 +373,312 @@ def search_multiway(node, key):
         if node.leaf:
             return None
 
-        # Nút có r khóa phải có r+1 con.
+        # A node with r keys must have r+1 children.
         if len(node.children) != len(node.keys) + 1:
-            raise ValueError("Nút trong có số con không hợp lệ")
+            raise ValueError("Internal node has invalid number of children")
 
         node = node.children[i]
 
     return None
 ```
 
-`bisect_left` trả chỉ số đầu tiên có khóa không nhỏ hơn `key`. Nếu khóa bằng tại chỉ số đó, ta tìm thấy; nếu không, chỉ số đó cũng là con trỏ của khoảng cần đi xuống.
+`bisect_left` returns the first index whose key is not less than `key`. If the key matches at that index, we found it; otherwise, that index is also the pointer of the interval to descend into.
 
-### 11.3. Điều kiện cấu trúc của nút
+### 11.3. Structural Conditions of a Node
 
-Với mô hình nút nhiều nhánh chuẩn:
+In the standard multiway node model:
 
-- `keys` được sắp xếp tăng dần.
-- Không có khóa trùng trong cùng nút nếu chính sách là khóa duy nhất.
-- Nút trong có `len(children) = len(keys) + 1`.
-- Nút lá không có con.
-- Mỗi cây con thỏa khoảng khóa tương ứng.
+- `keys` are sorted in ascending order.
+- No duplicate keys within the same node if the policy enforces unique keys.
+- Internal nodes have `len(children) = len(keys) + 1`.
+- Leaf nodes have no children.
+- Each subtree satisfies its corresponding key interval.
 
-Một implementation có thể dùng mảng cấp phát cố định với một số slot chưa sử dụng; khi đó cần thêm `key_count` để phân biệt phần tử hợp lệ với slot trống. Ví dụ Python trên dùng list có độ dài đúng bằng số khóa đang dùng nên không cần trường đó.
+An implementation may use a fixed-allocation array with unused slots; in that case, a `key_count` field is needed to distinguish valid elements from empty slots. The Python example above uses lists whose lengths equal the active key count, so that field is not needed.
 
-## 12. Chèn và tách nút khi hết chỗ
+## 12. Insertion and Node Splitting When Out of Space
 
-Nếu một nút có sức chứa tối đa `m-1` khóa, khi chèn thêm khóa làm vượt giới hạn, nút phải được **tách** (*split*).
+If a node has a maximum capacity of `m-1` keys, when an insertion exceeds that limit, the node must be **split**.
 
-Ý tưởng B-tree cơ bản:
+Basic B-tree idea:
 
-1. Chọn khóa trung vị của dãy khóa sau khi chèn hoặc trước khi chèn theo chiến lược triển khai.
-2. Đưa khóa trung vị lên nút cha làm khóa phân cách.
-3. Các khóa nhỏ hơn trung vị ở lại nút trái.
-4. Các khóa lớn hơn trung vị chuyển sang nút phải.
-5. Chia các con tương ứng vào hai nút mới.
-6. Nếu nút cha cũng đầy, tiếp tục tách lên trên.
-7. Nếu gốc bị tách, tạo một gốc mới; chiều cao cây tăng một tầng.
+1. Choose the median key of the sequence after or before insertion depending on the implementation strategy.
+2. Promote the median key up to the parent node as a separator key.
+3. Keys smaller than the median stay in the left node.
+4. Keys larger than the median move to the right node.
+5. Partition the corresponding children across the two new nodes.
+6. If the parent is also full, continue splitting upward.
+7. If the root splits, create a new root; the tree height increases by one level.
 
 ```text
-Trước split:
+Before split:
 
           [ 10 | 20 | 30 | 40 | 50 ]
 
-Chọn khóa giữa 30:
+Choose middle key 30:
 
                  [ 30 ]
                 /     \
            [10 | 20] [40 | 50]
 
-Khóa 30 được đưa lên cha làm separator.
+Key 30 is promoted to the parent as a separator.
 ```
 
-Hình trên là sơ đồ ý tưởng với một nút chứa năm khóa. Chi tiết split thực tế phụ thuộc bậc cây, quy tắc chèn và cách xử lý số khóa lẻ/chẵn. Với B-tree, các khóa trong nút cha là khóa dữ liệu; với B+ tree, khóa separator ở nút trong có thể là bản sao dùng định tuyến, còn bản ghi đầy đủ nằm ở lá.
+The figure above is a conceptual diagram for a node with five keys. Actual split details depend on tree degree/order, insertion rules, and handling even/odd key counts. In a B-tree, keys in parent nodes are data keys; in a B+ tree, separator keys in internal nodes can be routing copies while full records reside at the leaves.
 
-### 12.1. Vì sao split không phá thứ tự?
+### 12.1. Why Doesn't a Split Break Ordering?
 
-Trước khi split, các khóa đã có thứ tự:
+Before the split, keys are already ordered:
 
 \[
 k_1<k_2<\dots<k_r.
 \]
 
-Chọn một khóa giữa làm separator. Tất cả khóa ở nút trái nhỏ hơn separator; tất cả khóa ở nút phải lớn hơn separator. Khi đưa separator lên cha, nó chia khoảng cũ của cha thành hai khoảng con mới. Nếu các con được phân chia đúng theo khoảng, bất biến tìm kiếm vẫn được giữ.
+We choose a middle key as a separator. All keys in the left node are smaller than the separator; all keys in the right node are larger than the separator. Promoting the separator to the parent divides the parent's old interval into two new sub-intervals. If children are partitioned accurately according to intervals, the search invariant is preserved.
 
-### 12.2. Split có thể lan lên gốc
+### 12.2. Splits Can Propagate to the Root
 
-Nếu nút cha đầy khi nhận separator, nó cũng phải split. Chuỗi split có thể đi qua nhiều tầng, nhưng trong cây cân bằng, số tầng là logarithm theo số khóa. Khi gốc split, tạo gốc mới có hai con và chiều cao tăng đúng một.
+If the parent is full when receiving a separator, it must also split. A chain of splits can traverse multiple levels, but in a balanced tree, the number of levels is logarithmic in the number of keys. When the root splits, a new root with two children is created and the height increases by exactly one.
 
-Đây là cơ chế giúp cây nhiều nhánh vừa mở rộng vừa giữ chiều cao được kiểm soát.
+This mechanism allows multiway trees to grow while keeping height controlled.
 
-## 13. Occupancy: vì sao cần số khóa tối thiểu?
+## 13. Occupancy: Why Is a Minimum Key Count Needed?
 
-Nếu chỉ giới hạn số khóa tối đa, thuật toán vẫn có thể tạo ra nhiều nút gần như rỗng. Khi đó fanout thực tế nhỏ, chiều cao tăng và lợi ích gom khóa giảm.
+If only a maximum key count is enforced, an algorithm could still produce many nearly empty nodes. Then the effective fanout drops, height increases, and the benefit of grouping keys diminishes.
 
-B-tree thường đặt quy tắc:
+B-trees typically enforce these rules:
 
-- Mỗi nút không phải gốc có ít nhất một số khóa tối thiểu.
-- Mỗi nút có tối đa số khóa quy định.
-- Gốc có ngoại lệ khi cây nhỏ hoặc chỉ có một nút.
-- Tất cả lá ở cùng độ sâu.
+- Every non-root node has at least a minimum number of keys.
+- Every node has at most a specified maximum number of keys.
+- The root has an exception when the tree is small or has only one node.
+- All leaves are at the same depth.
 
-Khái niệm **occupancy** mô tả mức sử dụng sức chứa của nút. Một nút có thể đầy, nửa đầy hoặc ở mức tối thiểu cho phép.
+The concept of **occupancy** describes how much of a node's capacity is utilized. A node may be full, half-full, or at the minimum allowed level.
 
-Với B-tree có bậc tối thiểu `t`:
+For a B-tree of minimum degree `t`:
 
-- Nút không phải gốc có ít nhất `t-1` khóa.
-- Nút có nhiều nhất `2t-1` khóa.
-- Nút trong không phải gốc có từ `t` tới `2t` con.
+- A non-root node has at least `t-1` keys.
+- A node has at most `2t-1` keys.
+- A non-root internal node has from `t` to `2t` children.
 
-Gốc có quy tắc riêng. Các định nghĩa “order” khác nhau trong tài liệu có thể dùng `m` là số con tối đa hoặc dùng `t` là bậc tối thiểu; phải đọc rõ quy ước trước khi áp dụng công thức.
+The root has its own rules. Different definitions of "order" in the literature may use `m` as the maximum number of children or `t` as the minimum degree; you must read the convention carefully before applying formulas.
 
-### 13.1. Liên hệ occupancy với chiều cao
+### 13.1. Relating Occupancy to Height
 
-Vì mỗi nút không phải gốc có số con tối thiểu, cây không thể kéo dài bằng cách tạo nhiều nút chỉ có một con. Mỗi tầng phải mở rộng ít nhất theo một hệ số nhất định. Cộng với điều kiện mọi lá cùng độ sâu, ta có bảo đảm logarithm theo số khóa.
+Because every non-root node has a minimum number of children, the tree cannot stretch out by creating many single-child nodes. Each level must expand by at least a certain factor. Combined with all leaves being at the same depth, we get a logarithmic guarantee in the number of keys.
 
-**Nút nhiều khóa nhưng không có occupancy/balance rule chưa chắc là cây cân bằng.** Fanout cao chỉ là tiềm năng; quy tắc split, merge và phân phối khóa mới giữ tiềm năng đó trong suốt vòng đời dữ liệu.
+**A node with multiple keys but without occupancy/balance rules is not guaranteed to be a balanced tree.** High fanout is only potential; split, merge, and key-redistribution rules preserve that potential throughout the lifetime of the data.
 
-## 14. Vì sao các hệ thống lưu trữ dùng B-tree và B+ tree?
+## 14. Why Do Storage Systems Use B-trees and B+ Trees?
 
-### 14.1. Chỉ mục cơ sở dữ liệu
+### 14.1. Database Indexes
 
-Một chỉ mục cần định vị bản ghi theo khóa, có thể hỗ trợ:
+An index needs to locate records by key and may support:
 
-- Tìm khóa chính xác.
-- Tìm khóa lớn hơn/nhỏ hơn một mốc.
-- Quét một khoảng khóa theo thứ tự.
-- Duyệt các bản ghi kế tiếp.
+- Exact key lookup.
+- Finding keys greater/less than a threshold.
+- Scanning a key range in order.
+- Traversing consecutive records.
 
-B-tree và B+ tree gom nhiều khóa và con trỏ trong một nút để giảm số lần truy cập trang khi đi từ gốc tới lá.
+B-trees and B+ trees group multiple keys and pointers in a single node to reduce page accesses when descending from root to leaf.
 
-### 14.2. B+ tree và liên kết lá
+### 14.2. B+ Trees and Leaf Links
 
-Trong B+ tree, các nút trong chủ yếu chứa separator và con trỏ định tuyến; dữ liệu hoặc con trỏ tới bản ghi thường nằm ở lá. Các lá thường được liên kết với nhau để quét khoảng tuần tự:
+In a B+ tree, internal nodes mainly hold separators and routing pointers; data or record pointers typically reside in the leaves. Leaves are commonly linked together for sequential range scans:
 
 ```text
               [ 30 | 60 ]
              /     |     \
             ...   ...   ...
 
-Lá:
+Leaves:
 [10, 20] → [30, 40, 50] → [60, 70, 80]
 ```
 
-Đặc điểm liên kết lá hỗ trợ truy vấn khoảng: sau khi tìm được lá bắt đầu, có thể đi tiếp qua các lá lân cận thay vì quay lại gốc cho từng khóa.
+Leaf linking supports range queries: after locating the starting leaf, we can move sequentially across neighboring leaves instead of returning to the root for each key.
 
-B+ tree là một biến thể cụ thể, không phải mọi cây nhiều nhánh đều là B+ tree. Không nên nhầm **ý tưởng nút nhiều khóa** với toàn bộ quy tắc của một biến thể.
+A B+ tree is a specific variant; not every multiway tree is a B+ tree. Do not confuse the **multiway node concept** with the full set of rules of a specific variant.
 
-### 14.3. Hệ thống tệp
+### 14.3. File Systems
 
-Các hệ thống tệp có thể dùng cây nhiều nhánh hoặc cấu trúc chỉ mục tương tự để ánh xạ tên, số inode, vùng dữ liệu hoặc khóa metadata. Mục tiêu vẫn là giới hạn số lần đọc block và hỗ trợ truy vấn theo thứ tự khi cần.
+File systems may use multiway trees or similar index structures to map names, inode numbers, data extents, or metadata keys. The goal remains limiting block reads and supporting ordered queries when needed.
 
-## 15. So sánh nút nhị phân và nút nhiều nhánh
+## 15. Comparing Binary Nodes and Multiway Nodes
 
-| Tiêu chí | Nút BST nhị phân | Nút nhiều nhánh |
+| Criterion | Binary BST Node | Multiway Node |
 | --- | --- | --- |
-| Số khóa trong nút | Thường 1 | Nhiều khóa phân cách |
-| Số con tối đa | 2 | Có thể lớn hơn 2 |
-| Cách định tuyến | So sánh một khóa rồi chọn trái/phải | So sánh nhiều separator rồi chọn một khoảng |
-| Số tầng | Có thể cao nếu `n` lớn | Có thể thấp nhờ fanout lớn |
-| Bộ nhớ nút | Ít khóa, ít con trỏ | Nhiều khóa, nhiều con trỏ và metadata |
-| Tìm trong nút | Một phép so sánh mỗi tầng | Quét hoặc binary search trong dãy khóa |
-| Cập nhật nút | Thay một liên kết | Có thể dịch khóa/con trỏ hoặc split |
-| Ứng dụng điển hình | Cây trong RAM, cấu trúc thứ tự | Chỉ mục trang, lưu trữ ngoài, cơ sở dữ liệu |
+| Keys per node | Usually 1 | Multiple separator keys |
+| Max children | 2 | Can be much greater than 2 |
+| Routing method | Compare one key then go left/right | Compare multiple separators then pick an interval |
+| Number of levels | Can be tall if `n` is large | Can be shallow due to large fanout |
+| Node memory | Few keys, few pointers | Many keys, many pointers, and metadata |
+| In-node search | One comparison per level | Scan or binary search in key array |
+| Node update | Replace one link | May shift keys/pointers or split |
+| Typical applications | In-RAM trees, ordered structures | Paged indexes, external storage, databases |
 
-### 15.1. So sánh với bảng băm
+### 15.1. Comparison with Hash Tables
 
-Bảng băm thường cho tìm kiếm khóa chính xác với thời gian kỳ vọng `O(1)`, nhưng không tự duy trì thứ tự khóa và không thuận tiện cho truy vấn khoảng.
+Hash tables typically offer `O(1)` expected time for exact key lookups, but they do not naturally maintain key ordering and are inconvenient for range queries.
 
-Cây nhiều nhánh như B-tree/B+ tree thường phù hợp khi cần:
+Multiway trees like B-trees/B+ trees are typically suitable when you need:
 
-- Duyệt khóa theo thứ tự.
-- Tìm cận dưới/cận trên.
-- Truy vấn khoảng.
-- Giảm số lần đọc trang cho chỉ mục lớn.
+- Ordered key traversal.
+- Lower-bound / upper-bound lookups.
+- Range queries.
+- Fewer page reads for large indexes.
 
-Không có cấu trúc nào tốt nhất cho mọi workload. Cần chọn theo loại truy vấn, kích thước dữ liệu, bộ nhớ, thiết bị lưu trữ và yêu cầu cập nhật.
+No single structure is best for every workload. Choose based on query types, data size, memory, storage device, and update requirements.
 
-## 16. Phân tích độ phức tạp
+## 16. Complexity Analysis
 
-Gọi:
+Let:
 
-- `n`: số khóa được lưu.
-- `m`: số con tối đa của một nút (fanout tối đa).
-- `h`: chiều cao cây theo số cạnh.
-- `k`: số khóa thực tế trong một nút, với `k ≤ m-1`.
+- `n`: number of stored keys.
+- `m`: maximum number of children of a node (maximum fanout).
+- `h`: tree height measured in edges.
+- `k`: actual number of keys in a node, with `k ≤ m-1`.
 
-### 16.1. Tìm kiếm
+### 16.1. Search
 
-Tìm kiếm đi qua tối đa một nút mỗi tầng, nên số nút được truy cập là `O(h+1)`.
+Search visits at most one node per level, so the number of accessed nodes is `O(h+1)`.
 
-Nếu tìm trong mỗi nút bằng binary search, chi phí so sánh trong nút là `O(log m)`. Tổng số so sánh theo mô hình này:
+If searching inside each node uses binary search, the in-node comparison cost is `O(log m)`. Total comparisons under this model:
 
 \[
 O((h+1)\log m).
 \]
 
-Với cây cân bằng có fanout được giữ ở mức lớn và chiều cao `O(log_m n)`, số lần đọc nút/trang là:
+For a balanced tree with large maintained fanout and height `O(log_m n)`, the number of node/page reads is:
 
 \[
 \boxed{O(\log_m n)}.
 \]
 
-Trong mô hình RAM, nếu xem `m` là hằng số do kích thước nút cố định, các thao tác tìm kiếm vẫn là logarithm theo `n`; lợi thế chính của nút nhiều nhánh trên đĩa là **giảm số lần I/O**.
+In the RAM model, if `m` is treated as a constant due to fixed node size, search operations remain logarithmic in `n`; the main advantage of multiway nodes on disk is **reducing I/O operations**.
 
-### 16.2. Chèn
+### 16.2. Insertion
 
-Chèn cần tìm lá đích, sau đó đặt khóa và con trỏ vào đúng vị trí. Nếu nút chưa đầy, có thể phải dịch chuyển tối đa `O(m)` phần tử trong nút. Nếu nút đầy, split có thể lan lên cha.
+Insertion finds the target leaf, then places the key and pointer in the right position. If the node is not full, it may shift up to `O(m)` elements inside the node. If the node is full, splits can propagate up to the parent.
 
-Với fanout cố định theo kích thước trang và cây cân bằng:
+With fixed fanout based on page size and a balanced tree:
 
-- Số tầng đi qua: `O(log_m n)`.
-- Công việc trong một nút: tối đa `O(m)` nếu dịch mảng tuyến tính, hoặc `O(log m)` để tìm vị trí trước khi dịch.
-- Số split trên một lần chèn: tối đa tỷ lệ với chiều cao `O(log_m n)`.
+- Levels traversed: `O(log_m n)`.
+- Work within a node: up to `O(m)` for linear array shifting, or `O(log m)` to locate the position before shifting.
+- Splits per insertion: at most proportional to height `O(log_m n)`.
 
-Trong mô hình RAM với `m` cố định, thời gian chèn vẫn logarithm theo `n`; trong mô hình I/O, số trang đọc/ghi theo đường đi cũng logarithm theo fanout.
+In the RAM model with fixed `m`, insertion time remains logarithmic in `n`; in the I/O model, the number of pages read/written along the path is also logarithmic in fanout.
 
-### 16.3. Bộ nhớ
+### 16.3. Space
 
-- Các khóa: `O(n)` tổng cộng.
-- Các nút và con trỏ: `O(n)` theo số nút khi occupancy được duy trì.
-- Một nút: `O(m)` dung lượng tối đa.
-- Đường tìm kiếm: `O(h)` nếu lưu stack tổ tiên cho cập nhật.
-- Bộ nhớ phụ khi split: phụ thuộc cách cài; có thể tạo một nút mới và dùng một số biến tạm `O(m)`.
+- Keys: `O(n)` total.
+- Nodes and pointers: `O(n)` by node count when occupancy is maintained.
+- Single node: `O(m)` maximum capacity.
+- Search path: `O(h)` if storing ancestor stack for updates.
+- Auxiliary space on split: implementation-dependent; may allocate one new node and `O(m)` temporary variables.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-### Lỗi 1 — Nghĩ nút nhiều khóa có cùng số con
+### Mistake 1 — Thinking a multi-key node has the same number of children
 
-Với `k` khóa phân cách, nút cần `k+1` khoảng và tối đa `k+1` con. Không phải `k` con.
+With `k` separator keys, a node needs `k+1` intervals and at most `k+1` children. Not `k` children.
 
-### Lỗi 2 — Không sắp xếp khóa trong nút
+### Mistake 2 — Not keeping keys sorted inside a node
 
-Nếu khóa không theo thứ tự, không thể dùng binary search và không thể xác định khoảng con một cách đúng đắn.
+If keys are unsorted, binary search cannot be used and child intervals cannot be determined correctly.
 
-### Lỗi 3 — Chỉ kiểm tra khóa với separator trực tiếp
+### Mistake 3 — Checking keys only against immediate separators
 
-Mọi khóa trong cây con phải thỏa khoảng do **tất cả separator tổ tiên** đặt ra.
+Every key in a subtree must satisfy the intervals imposed by **all ancestor separators**.
 
-### Lỗi 4 — Nghĩ fanout lớn tự động bảo đảm cân bằng
+### Mistake 4 — Thinking large fanout automatically guarantees balance
 
-Một cây nhiều nhánh có thể vẫn lệch. B-tree cần quy tắc occupancy, split/merge và các lá cùng độ sâu.
+A multiway tree can still skew. B-trees require occupancy rules, split/merge, and equal leaf depth.
 
-### Lỗi 5 — Chọn nút lớn hơn kích thước trang
+### Mistake 5 — Choosing a node larger than the page size
 
-Nếu một nút không vừa đơn vị I/O dự kiến, đọc nó có thể cần nhiều trang và mất lợi ích của một lần đọc nút.
+If a node does not fit in the intended I/O unit, reading it may require multiple pages and lose the single-read benefit.
 
-### Lỗi 6 — Bỏ qua chi phí dịch chuyển trong nút
+### Mistake 6 — Ignoring the shifting cost inside a node
 
-Mảng khóa liên tiếp giúp locality tốt nhưng chèn/xóa giữa dãy có thể phải dịch nhiều phần tử.
+Contiguous key arrays provide good locality, but inserting/deleting in the middle may require shifting many elements.
 
-### Lỗi 7 — Nhầm số phép so sánh với số lần đọc trang
+### Mistake 7 — Confusing comparison count with page read count
 
-Binary search trong một nút có thể tốn `O(log m)` phép so sánh nhưng vẫn chỉ dùng dữ liệu của một trang đã đọc.
+Binary search inside a node may take `O(log m)` comparisons while still using data from a single already-read page.
 
-### Lỗi 8 — Không xử lý split lan lên cha
+### Mistake 8 — Failing to propagate splits to the parent
 
-Nút cha cũng có thể đầy. Nếu chỉ split lá mà không cập nhật separator và con trỏ cha, cây sẽ mất cấu trúc tìm kiếm.
+Parent nodes can also be full. Splitting only the leaf without updating parent separators and pointers breaks the search structure.
 
-### Lỗi 9 — Không phân biệt B-tree và B+ tree
+### Mistake 9 — Not distinguishing B-trees from B+ trees
 
-B-tree có thể lưu bản ghi ở nút trong; B+ tree thường lưu bản ghi ở lá và separator ở nút trong. Cách tìm và quét khoảng có chi tiết khác nhau.
+B-trees can store records in internal nodes; B+ trees usually store records in leaves and separators in internal nodes. Search and range scan details differ.
 
-### Lỗi 10 — Không định nghĩa khóa trùng
+### Mistake 10 — Failing to define duplicate-key handling
 
-Các khóa tương đương có thể bị từ chối, đếm, gom bucket hoặc phân biệt bằng khóa phụ. Chính sách phải nhất quán ở chèn, tìm, xóa và split.
+Equivalent keys may be rejected, counted, grouped in buckets, or disambiguated with secondary keys. The policy must be consistent across insert, search, delete, and split.
 
-## 18. Kiểm tra bất biến của nút nhiều nhánh
+## 18. Checking Multiway Node Invariants
 
-Với một nút trong có `k` khóa:
+For an internal node with `k` keys:
 
-1. Các khóa được sắp xếp tăng dần.
-2. Không có khóa trùng nếu chính sách yêu cầu khóa duy nhất.
-3. Có đúng `k+1` con trỏ hợp lệ trong mô hình nút trong chuẩn.
-4. Mỗi cây con nằm trong khoảng được xác định bởi hai separator kề nhau.
-5. Không có cây con bị bỏ sót hoặc trỏ tới hai vị trí sai trong cùng một cây.
-6. Số khóa thực tế không vượt capacity của nút.
-7. Với B-tree, nút không phải gốc đáp ứng occupancy tối thiểu; mọi lá ở cùng độ sâu.
+1. Keys are sorted in ascending order.
+2. No duplicate keys if the policy requires unique keys.
+3. Exactly `k+1` valid child pointers in the standard internal node model.
+4. Every subtree lies within the interval defined by its two adjacent separators.
+5. No subtree is omitted or pointed to from two wrong positions in the same tree.
+6. Actual key count does not exceed node capacity.
+7. For a B-tree, non-root nodes meet minimum occupancy; all leaves are at the same depth.
 
-Khi kiểm thử một cây, ngoài việc tìm thấy các khóa đã chèn, nên xác minh:
+When testing a tree, besides finding inserted keys, verify:
 
-- Inorder (hoặc phép duyệt theo thứ tự tương ứng) cho dãy khóa tăng.
-- Số khóa đếm được khớp metadata.
-- Mỗi khóa nằm đúng khoảng.
-- Mỗi nút không vượt capacity.
-- Chiều cao các lá bằng nhau nếu cấu trúc yêu cầu cân bằng kiểu B-tree.
+- Inorder (or corresponding ordered traversal) yields an ascending key sequence.
+- Counted keys match metadata.
+- Every key lies in the correct interval.
+- No node exceeds capacity.
+- Leaf heights are equal if the structure requires B-tree-style balance.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-**Bài 1 — Số con.** Một nút có 5 khóa phân cách. Nó cần bao nhiêu khoảng và có tối đa bao nhiêu con?
+**Exercise 1 — Child count.** A node has 5 separator keys. How many intervals does it need and what is its maximum number of children?
 
-**Bài 2 — Định tuyến.** Nút có khóa `[20, 40, 60]`. Khóa `55` đi vào cây con nào? Khóa `60` được xử lý ra sao?
+**Exercise 2 — Routing.** A node has keys `[20, 40, 60]`. Which subtree does key `55` enter? How is key `60` handled?
 
-**Bài 3 — Bất biến.** Với nút `[20, 40, 60]`, vì sao khóa `45` không được đặt trong cây con `C1`? Nó thuộc khoảng nào?
+**Exercise 3 — Invariant.** Given node `[20, 40, 60]`, why cannot key `45` be placed in subtree `C1`? Which interval does it belong to?
 
-**Bài 4 — Fanout.** Một cây gần đầy đủ có fanout 16. So với fanout 2, số tầng để phân nhánh tới một triệu vùng giảm như thế nào theo ước lượng logarithm?
+**Exercise 4 — Fanout.** A nearly full tree has fanout 16. Compared to fanout 2, how does the number of levels to branch to one million regions change under the logarithmic estimate?
 
-**Bài 5 — Kích thước trang.** Dùng giả định trang 4.096 byte, header 32 byte, khóa 8 byte, con trỏ 8 byte. Tính số con tối đa theo công thức `32 + 8(m-1) + 8m ≤ 4096`.
+**Exercise 5 — Page size.** Assuming a 4,096-byte page, 32-byte header, 8-byte key, and 8-byte pointer, calculate the maximum number of children using `32 + 8(m-1) + 8m ≤ 4096`.
 
-**Bài 6 — Tìm trong nút.** Với `k` khóa, so sánh số phép so sánh của quét tuyến tính và binary search. Khi nào quét tuyến tính vẫn có thể nhanh hơn?
+**Exercise 6 — In-node search.** For `k` keys, compare the number of comparisons of linear scan and binary search. When might linear scan still be faster?
 
-**Bài 7 — Split.** Một nút chứa `[10, 20, 30, 40, 50]` và phải tách quanh khóa giữa. Khóa nào được đưa lên cha? Các khóa nào nằm ở hai nút mới?
+**Exercise 7 — Split.** A node contains `[10, 20, 30, 40, 50]` and must split around the middle key. Which key is promoted to the parent? Which keys remain in the two new nodes?
 
-**Bài 8 — Occupancy.** Vì sao chỉ giới hạn số khóa tối đa mà không có mức tối thiểu có thể khiến cây cao và lãng phí trang?
+**Exercise 8 — Occupancy.** Why can capping only the maximum keys without a minimum bound lead to tall trees and wasted pages?
 
-**Bài 9 — B-tree và B+ tree.** Nêu khác biệt về nơi lưu bản ghi và lợi ích của liên kết lá trong B+ tree.
+**Exercise 9 — B-tree and B+ tree.** State the difference in where records are stored and the benefit of leaf links in a B+ tree.
 
-**Bài 10 — Mô hình I/O.** Một tìm kiếm đi qua 4 nút, mỗi nút vừa một trang. Số lần đọc trang là bao nhiêu nếu không có cache? Vì sao số phép so sánh trong nút không nhất thiết làm tăng số lần đọc trang?
+**Exercise 10 — I/O model.** A search traverses 4 nodes, each fitting in one page. How many page reads occur if there is no cache? Why does the number of comparisons inside a node not necessarily increase the number of page reads?
 
-**Bài 11 — Chọn cấu trúc.** Một hệ thống cần tìm chính xác và quét mọi khóa trong khoảng `[a,b]` trên tập dữ liệu lớn hơn RAM. Vì sao B+ tree thường phù hợp hơn hash table?
+**Exercise 11 — Structure selection.** A system needs exact lookups and scanning of all keys in `[a,b]` on a dataset larger than RAM. Why is a B+ tree usually better suited than a hash table?
 
-**Bài 12 — Giới hạn fanout.** Vì sao tăng fanout mãi không phải chiến lược tối ưu? Nêu ít nhất ba chi phí tăng theo kích thước nút.
+**Exercise 12 — Fanout limits.** Why isn't increasing fanout indefinitely an optimal strategy? Name at least three costs that grow with node size.
 
-### Gợi ý đáp án chọn lọc
+### Selected Answer Hints
 
-- **Bài 1:** 6 khoảng và tối đa 6 con.
-- **Bài 2:** `55` thuộc `C2` (giữa 40 và 60); `60` được tìm thấy ngay trong nút.
-- **Bài 3:** `C1` chỉ chứa khóa giữa 20 và 40; `45` thuộc `C2`.
-- **Bài 4:** khoảng 20 tầng với fanout 2, khoảng 5 tầng với fanout 16 theo `ceil(log_m 1.000.000)`.
-- **Bài 5:** `16m + 24 ≤ 4096`, nên `m ≤ 254.5`; tối đa 254 con và 253 khóa theo giả định.
-- **Bài 6:** tuyến tính `O(k)`, binary search `O(log k)`; tuyến tính có thể tốt với nút nhỏ, dữ liệu liên tiếp trong cache và ít nhánh rẽ.
-- **Bài 7:** đưa `30` lên cha; nút trái `[10, 20]`, nút phải `[40, 50]`.
-- **Bài 8:** nhiều nút thưa làm fanout thực tế giảm, tăng số tầng và số trang phải đọc.
-- **Bài 9:** B+ tree giữ bản ghi ở lá, nút trong chứa separator; liên kết lá hỗ trợ quét khoảng tuần tự.
-- **Bài 10:** 4 lần đọc trang nếu mỗi nút là một trang và cache không có dữ liệu; so sánh trong một trang không cần đọc trang khác.
-- **Bài 11:** B+ tree duy trì thứ tự và hỗ trợ tìm cận rồi quét lá; hash table không có thứ tự khóa tự nhiên.
-- **Bài 12:** nút lớn tăng số so sánh, chi phí dịch chuyển khóa/con trỏ, áp lực cache, thời gian split và có thể vượt kích thước trang.
+- **Exercise 1:** 6 intervals and at most 6 children.
+- **Exercise 2:** `55` goes to `C2` (between 40 and 60); `60` is found directly in the node.
+- **Exercise 3:** `C1` only holds keys between 20 and 40; `45` belongs to `C2`.
+- **Exercise 4:** about 20 levels with fanout 2, about 5 levels with fanout 16 via `ceil(log_m 1,000,000)`.
+- **Exercise 5:** `16m + 24 ≤ 4096`, so `m ≤ 254.5`; at most 254 children and 253 keys under these assumptions.
+- **Exercise 6:** linear `O(k)`, binary search `O(log k)`; linear can perform well for small nodes, contiguous data in cache, and fewer branch mispredictions.
+- **Exercise 7:** promote `30` to parent; left node `[10, 20]`, right node `[40, 50]`.
+- **Exercise 8:** many sparse nodes reduce effective fanout, increasing tree levels and pages read.
+- **Exercise 9:** B+ trees keep records at leaves and separators in internal nodes; leaf links support sequential range scans.
+- **Exercise 10:** 4 page reads if each node is a page and the cache is cold; comparisons within an already-read page do not require reading another page.
+- **Exercise 11:** B+ trees maintain order and support bound lookup followed by leaf scanning; hash tables have no natural key order.
+- **Exercise 12:** larger nodes increase comparisons, key/pointer shifting cost, cache pressure, split time, and can exceed page size.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-Nút nhiều nhánh gom **nhiều khóa phân cách đã sắp xếp** và **nhiều con trỏ con** vào cùng một đơn vị. Với `k` khóa, có `k+1` khoảng giá trị và tối đa `k+1` cây con; bất biến thứ tự bảo đảm mỗi khóa đi đúng khoảng. Fanout lớn làm cây mở rộng nhanh theo từng tầng, giảm chiều cao và đặc biệt giảm số lần đọc trang khi dữ liệu nằm ngoài RAM. Đổi lại, tìm kiếm phải xử lý nhiều khóa trong nút, chèn/xóa có thể dịch phần tử và nút đầy phải split. Fanout lớn chỉ phát huy lợi ích khi kết hợp kích thước nút phù hợp với trang/cache và quy tắc occupancy, cân bằng như B-tree hoặc B+ tree.
+A multiway node groups **multiple sorted separator keys** and **multiple child pointers** into a single unit. With `k` keys, there are `k+1` value intervals and at most `k+1` subtrees; the ordering invariant ensures every key routes to the right interval. Large fanout expands the tree rapidly per level, reducing height and especially cutting page reads when data resides outside RAM. In return, search must process multiple keys per node, insertions/deletions may shift elements, and full nodes must split. Large fanout delivers its benefits only when paired with a node size tailored to pages/cache and occupancy/balance rules such as in B-trees or B+ trees.

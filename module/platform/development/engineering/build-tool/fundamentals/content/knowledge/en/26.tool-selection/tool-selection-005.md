@@ -1,34 +1,34 @@
-# So sánh mô hình phụ thuộc và cách mở rộng ở mức khái niệm
+# Conceptual Comparison of Dependency Models and Extensibility
 
-Khi lựa chọn công cụ build cho một dự án Java, hai câu hỏi quan trọng là: công cụ mô hình hóa dependency như thế nào và nhóm có thể mở rộng quy trình build đến đâu? Maven và Gradle đều có thể tải thư viện, biên dịch, chạy test, đóng gói và phát hành ứng dụng. Tuy nhiên, cách chúng biểu diễn dependency, lựa chọn phiên bản, tổ chức các bước build và cung cấp điểm mở rộng khác nhau.
+When choosing a build tool for a Java project, two critical questions are: how does the tool model dependencies, and how far can the team extend the build workflow? Both Maven and Gradle can download libraries, compile, run tests, package, and publish applications. However, they differ in how they represent dependencies, select versions, organize build steps, and expose extension points.
 
-Maven xây dựng quy trình quanh mô hình project, lifecycle, phase và plugin goal. Dependency được khai báo trong POM, sau đó Maven giải quyết graph theo scope và quy tắc mediation. Gradle xây dựng quy trình quanh project, plugin, configuration, variant và task graph. Dependency được khai báo trong configuration; Gradle resolve graph dựa trên version constraints, attributes và variant selection. Cả hai đều có hệ sinh thái plugin rộng, nhưng mức độ tùy biến, cách biểu đạt và chi phí bảo trì build logic khác nhau.
+Maven structures its workflow around a project model, lifecycles, phases, and plugin goals. Dependencies are declared in the POM, after which Maven resolves the graph using scopes and mediation rules. Gradle structures its workflow around projects, plugins, configurations, variants, and a task graph. Dependencies are declared in configurations; Gradle resolves the graph using version constraints, attributes, and variant selection. Both have broad plugin ecosystems, yet their flexibility, expressiveness, and build logic maintenance costs differ.
 
-Không có công cụ nào luôn tốt hơn trong mọi dự án. Lựa chọn nên dựa trên mức độ phức tạp của dependency graph, nhu cầu multi-module, yêu cầu tích hợp công cụ, khả năng chuẩn hóa build, kinh nghiệm của nhóm và chi phí duy trì quy trình lâu dài.
+Neither tool is universally better for every project. The choice should be guided by dependency graph complexity, multi-module needs, tooling integration requirements, build standardization goals, team experience, and long-term workflow maintenance cost.
 
-## 1. Dependency model là gì?
+## 1. What is a dependency model?
 
-Dependency model là cách build tool mô tả những thành phần mà một project cần để thực hiện một công việc. Trong Java, dependency có thể là thư viện biên dịch, thư viện runtime, test framework, annotation processor, plugin build hoặc một project khác trong cùng repository.
+A dependency model is how a build tool describes the components a project needs to perform a task. In Java, a dependency may be a compile library, runtime library, test framework, annotation processor, build plugin, or another project in the same repository.
 
-Một dependency model thường phải trả lời các câu hỏi:
+A dependency model typically must answer:
 
-- Module nào được yêu cầu? Ví dụ `group:artifact:version`.
-- Dependency được dùng ở giai đoạn nào: compile, runtime, test hay build logic?
-- Dependency có được truyền cho consumer khi project được dùng như thư viện không?
-- Version được chọn theo quy tắc nào khi nhiều nhánh yêu cầu các version khác nhau?
-- Dependency có biến thể theo JDK, nền tảng, capability hoặc thuộc tính khác không?
-- Nguồn repository nào được phép cung cấp module?
-- Làm thế nào khóa version, xác minh artifact và tái lập kết quả resolution?
+- Which modules are required? For example, `group:artifact:version`.
+- At which stage is the dependency used: compile, runtime, test, or build logic?
+- Is the dependency propagated to consumers when the project is used as a library?
+- By which rules is a version selected when multiple branches request different versions?
+- Does the dependency have variants by JDK, platform, capability, or other attributes?
+- Which repository sources are permitted to supply the module?
+- How are versions locked, artifacts verified, and resolution results reproduced?
 
-Maven và Gradle đều mô hình hóa dependency graph thay vì chỉ tải một danh sách JAR. Tuy nhiên, abstraction và quy tắc resolution của chúng không giống nhau.
+Both Maven and Gradle model a dependency graph rather than simply downloading a flat list of JARs. However, their abstractions and resolution rules are not identical.
 
-## 2. Khai báo dependency: POM và Gradle configuration
+## 2. Declaring dependencies: POM vs. Gradle configurations
 
-### 2.1. Maven: dependency được khai báo trong POM
+### 2.1. Maven: dependencies declared in the POM
 
-Maven sử dụng file `pom.xml` làm mô tả project. Dependency được khai báo trong phần `<dependencies>` với group ID, artifact ID, version và scope.
+Maven uses `pom.xml` as the project descriptor. Dependencies are declared in `<dependencies>` with group ID, artifact ID, version, and scope.
 
-Ví dụ:
+Example:
 
 ```xml
 <dependencies>
@@ -47,13 +47,13 @@ Ví dụ:
 </dependencies>
 ```
 
-Mô hình POM có cấu trúc XML rõ ràng và được chuẩn hóa. Người đọc có thể xác định dependency trực tiếp, scope và version ngay trong file. Các quy tắc dùng chung có thể được đưa vào parent POM hoặc BOM thông qua `dependencyManagement`.
+The POM model has a clear, standardized XML structure. Readers can identify direct dependencies, scopes, and versions right inside the file. Shared rules can be placed in a parent POM or BOM via `dependencyManagement`.
 
-### 2.2. Gradle: dependency được khai báo trong configuration
+### 2.2. Gradle: dependencies declared in configurations
 
-Gradle chia dependency theo configuration. Java Plugin tạo các configuration có vai trò cụ thể, chẳng hạn `implementation`, `api`, `compileOnly`, `runtimeOnly`, `testImplementation` và `testRuntimeOnly`.
+Gradle groups dependencies by configuration. The Java Plugin creates configurations with specific roles, such as `implementation`, `api`, `compileOnly`, `runtimeOnly`, `testImplementation`, and `testRuntimeOnly`.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 dependencies {
@@ -62,7 +62,7 @@ dependencies {
 }
 ```
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ```kotlin
 dependencies {
@@ -71,71 +71,71 @@ dependencies {
 }
 ```
 
-Configuration xác định dependency được dùng cho mục đích nào và có thể mang attributes để tham gia variant selection. Build script Gradle là code cấu hình được thực thi trong quá trình configuration; Kotlin DSL cung cấp kiểm tra kiểu và hỗ trợ IDE tốt hơn ở nhiều tình huống, còn Groovy DSL có cú pháp linh hoạt và ngắn gọn.
+A configuration determines what purpose a dependency serves and can carry attributes to participate in variant selection. Gradle build scripts are configuration code executed during the configuration phase; Kotlin DSL provides static type checking and stronger IDE assistance in many situations, while Groovy DSL offers concise, flexible syntax.
 
-### 2.3. So sánh ở mức khái niệm
+### 2.3. Conceptual comparison
 
-| Khía cạnh | Maven | Gradle |
+| Aspect | Maven | Gradle |
 |---|---|---|
-| Mô tả project | POM XML có schema và cấu trúc chuẩn. | Build script Groovy/Kotlin cùng model project/plugin. |
-| Phân loại dependency | Scope như `compile`, `provided`, `runtime`, `test`. | Configuration như `api`, `implementation`, `compileOnly`, `runtimeOnly`, test configurations. |
-| Mục đích configuration | Scope gắn với lifecycle và classpath theo quy tắc Maven. | Configuration là tập dependency có thể được resolve, kế thừa và mang attributes. |
-| Mở rộng dependency model | Plugin, dependency management, BOM, profile và extension. | Plugin, configuration, attributes, capabilities, constraints, platforms và component metadata rules. |
-| Biểu đạt logic build | POM khai báo project; plugin goals thực hiện công việc. | Build script cấu hình model và task graph; plugin đóng gói logic. |
+| Project description | XML POM with standard schema and structure. | Groovy/Kotlin build script plus project/plugin model. |
+| Dependency classification | Scopes such as `compile`, `provided`, `runtime`, `test`. | Configurations such as `api`, `implementation`, `compileOnly`, `runtimeOnly`, test configurations. |
+| Role of configuration | Scopes tie into lifecycle and classpaths per Maven rules. | Configurations are resolvable, inheritable dependency buckets that can carry attributes. |
+| Extending the dependency model | Plugins, dependency management, BOMs, profiles, and extensions. | Plugins, configurations, attributes, capabilities, constraints, platforms, and component metadata rules. |
+| Expressing build logic | The POM declares the project; plugin goals execute work. | Build scripts configure the model and task graph; plugins encapsulate logic. |
 
-Không nên coi Maven scope và Gradle configuration là hai bộ tên gọi tương đương một-một. Chúng có vai trò gần nhau nhưng quy tắc truyền dependency, variant selection và classpath có thể khác.
+Do not treat Maven scopes and Gradle configurations as one-to-one equivalent names. They play similar roles, yet propagation rules, variant selection, and classpaths can differ.
 
-## 3. Scope của Maven và configuration của Gradle
+## 3. Maven scopes vs. Gradle configurations
 
 ### 3.1. Maven scopes
 
-Maven định nghĩa các scope phổ biến sau:
+Maven defines these common scopes:
 
-| Scope | Compile classpath | Runtime classpath | Test classpath | Ý nghĩa chính |
+| Scope | Compile classpath | Runtime classpath | Test classpath | Primary meaning |
 |---|---|---|---|---|
-| `compile` | Có | Có | Có | Mặc định; dependency cần cho phần lớn hoạt động của project và có thể truyền bắc cầu. |
-| `provided` | Có | Thường không do runtime của project cung cấp | Có | Container/JDK hoặc môi trường triển khai dự kiến cung cấp dependency. |
-| `runtime` | Không cần cho compile chính | Có | Có | Cần khi chạy, ví dụ driver hoặc implementation được nạp lúc runtime. |
-| `test` | Không | Không | Có | Chỉ dùng cho test. |
-| `system` | Có | Không theo cách dependency repository thông thường | Có | Tham chiếu JAR theo đường dẫn local; khó tái lập và thường nên tránh. |
-| `import` | Không phải scope dependency thông thường | Không | Không | Dùng trong `dependencyManagement` để import BOM có `pom` packaging. |
+| `compile` | Yes | Yes | Yes | Default; dependency needed for most project activities and propagated transitively. |
+| `provided` | Yes | Usually not packaged for project runtime | Yes | Container/JDK or deployment environment is expected to supply the dependency. |
+| `runtime` | Not needed for main compilation | Yes | Yes | Needed at runtime, such as drivers or implementations loaded dynamically. |
+| `test` | No | No | Yes | Used only for testing. |
+| `system` | Yes | Not via normal repository dependencies | Yes | References a JAR by local file path; hard to reproduce and usually discouraged. |
+| `import` | Not a regular dependency scope | No | No | Used inside `dependencyManagement` to import a BOM with `pom` packaging. |
 
-Scope ảnh hưởng classpath và cách dependency được truyền qua graph. Ví dụ, một dependency `test` không trở thành dependency runtime của artifact được publish.
+Scope affects classpaths and how dependencies propagate across the graph. For instance, a `test` dependency does not become a runtime dependency of a published artifact.
 
 ### 3.2. Gradle configurations
 
-Với Java Library Plugin, các configuration thường gặp gồm:
+With the Java Library Plugin, common configurations include:
 
-| Configuration | Vai trò |
+| Configuration | Role |
 |---|---|
-| `api` | Dependency thuộc public API mà consumer cần thấy trên compile classpath. |
-| `implementation` | Dependency dùng nội bộ khi biên dịch/chạy module; không được xuất như API compile dependency của consumer. |
-| `compileOnly` | Cần để compile nhưng không được đưa vào runtime theo configuration này. |
-| `runtimeOnly` | Chỉ cần khi chạy. |
-| `testImplementation` | Dependency compile cho mã test. |
-| `testRuntimeOnly` | Dependency chỉ cần khi chạy test. |
-| `annotationProcessor` | Annotation processor chạy trong quá trình compile. |
+| `api` | Dependency belonging to the public API that consumers need on their compile classpath. |
+| `implementation` | Dependency used internally when compiling/running the module; not exposed as a compile API dependency to consumers. |
+| `compileOnly` | Needed to compile, but not placed on the runtime classpath via this configuration. |
+| `runtimeOnly` | Needed only at runtime. |
+| `testImplementation` | Compile dependency for test code. |
+| `testRuntimeOnly` | Dependency needed only when running tests. |
+| `annotationProcessor` | Annotation processors executed during compilation. |
 
-Điểm đáng chú ý là Gradle phân biệt dependency thuộc public API với dependency triển khai nội bộ. Ví dụ một library công khai method nhận kiểu `com.example.types.Money`, thì thư viện chứa `Money` có thể cần được khai báo qua `api` để consumer biên dịch được khi gọi API đó. Nếu chỉ dùng nội bộ trong implementation, `implementation` thường phù hợp.
+Notably, Gradle distinguishes public API dependencies from internal implementation dependencies. For example, if a library exposes a public method accepting `com.example.types.Money`, the library defining `Money` may need to be declared via `api` so consumers can compile against that API. If used only internally in the implementation, `implementation` is usually appropriate.
 
-### 3.3. Vì sao không nên chuyển đổi scope máy móc?
+### 3.3. Why mechanical scope mapping fails
 
-Không nên đổi mọi Maven `compile` thành Gradle `api`, hoặc mọi Maven `provided` thành `compileOnly`, mà không xem cách dependency được dùng và cách artifact được tiêu thụ.
+Do not blindly convert every Maven `compile` to Gradle `api`, or every Maven `provided` to `compileOnly`, without checking how the dependency is used and how the artifact is consumed.
 
-Một số khác biệt:
+Key differences:
 
-- Maven `compile` dependency được truyền bắc cầu theo quy tắc Maven. Trong Gradle Java Library, `api` và `implementation` phân biệt rõ public API với implementation detail.
-- Maven `provided` biểu đạt dependency mà môi trường triển khai cung cấp; Gradle `compileOnly` có thể gần với compile-time visibility nhưng runtime packaging/consumer semantics cần xem riêng.
-- Gradle `runtimeOnly` và Maven `runtime` đều phục vụ dependency cần khi chạy, nhưng variant và graph selection vẫn có khác biệt.
-- Test scope/configuration của mỗi công cụ gắn với lifecycle/task model riêng.
+- Maven `compile` dependencies propagate transitively according to Maven rules. In Gradle Java Library, `api` and `implementation` explicitly separate public API from implementation details.
+- Maven `provided` expresses a dependency supplied by the deployment environment; Gradle `compileOnly` approximates compile-time visibility, but runtime packaging/consumer semantics need separate inspection.
+- Gradle `runtimeOnly` and Maven `runtime` both serve runtime-only dependencies, yet variant and graph selection still differ.
+- Each tool's test scope/configuration ties into its own lifecycle/task model.
 
-Khi chuyển build từ Maven sang Gradle, hãy phân tích classpath của consumer và artifact packaging thay vì đổi tên scope theo bảng tra cứu đơn giản.
+When migrating a build from Maven to Gradle, analyze consumer classpaths and artifact packaging instead of mapping scope names with a simple lookup table.
 
-## 4. Dependency graph và dependency bắc cầu
+## 4. Dependency graph and transitive dependencies
 
-Dependency trực tiếp là module được khai báo bởi project. Dependency bắc cầu (transitive dependency) là module được kéo vào bởi một dependency khác.
+A direct dependency is a module declared by the project. A transitive dependency is a module pulled in by another dependency.
 
-Ví dụ:
+Example:
 
 ```text
 application
@@ -146,21 +146,21 @@ application
     └── json-api:1.5
 ```
 
-Ứng dụng khai báo `web-client` và `metrics-agent`, nhưng graph còn có `http-core` và `json-api`. Build tool phải giải quyết xung đột khi hai nhánh yêu cầu `json-api` khác version.
+The application declares `web-client` and `metrics-agent`, while the graph also includes `http-core` and `json-api`. The build tool must resolve the conflict when two branches request different versions of `json-api`.
 
 ### 4.1. Maven dependency mediation
 
-Maven dùng dependency mediation để chọn một version khi graph có nhiều yêu cầu cho cùng artifact. Quy tắc chính thường được mô tả là nearest definition: dependency được tìm thấy ở độ sâu gần project hơn thường thắng; nếu ở cùng độ sâu, thứ tự khai báo có thể quyết định. `dependencyManagement` có thể quản lý version được áp dụng cho dependency trong phạm vi phù hợp.
+Maven uses dependency mediation to pick one version when the graph has multiple requests for the same artifact. The primary rule is usually described as nearest definition: the dependency found at a shallower depth from the project generally wins; at equal depth, declaration order can decide. `dependencyManagement` can govern which version applies to dependencies within its scope.
 
-Điều này khiến thứ tự và cấu trúc graph có ý nghĩa. Khi thêm một dependency trực tiếp, version được chọn cho một dependency bắc cầu có thể thay đổi do nó trở thành định nghĩa gần hơn.
+This makes graph depth and declaration order significant. Adding a direct dependency can change which version is selected for a transitive dependency because it becomes the nearer definition.
 
 ### 4.2. Gradle conflict resolution
 
-Gradle mặc định giải quyết xung đột version bằng cách chọn version phù hợp theo quy tắc conflict resolution, thường là version cao hơn trong nhóm version có thể so sánh. Tuy nhiên, kết quả còn có thể chịu ảnh hưởng bởi rich version constraints, platforms, strict constraints, resolution rules và variant attributes.
+By default, Gradle resolves version conflicts by selecting an appropriate version according to conflict resolution rules—typically the higher version among comparable versions. However, the outcome can also be influenced by rich version constraints, platforms, strict constraints, resolution rules, and variant attributes.
 
-Gradle không chỉ chọn version cao nhất trong mọi tình huống. Một constraint nghiêm ngặt, platform hoặc rule có thể giới hạn lựa chọn; dynamic version và component metadata cũng tác động đến resolution.
+Gradle does not simply pick the highest version in all situations. A strict constraint, platform, or rule can restrict choices; dynamic versions and component metadata also affect resolution.
 
-### 4.3. Cách xem graph
+### 4.3. Inspecting the graph
 
 Maven:
 
@@ -176,15 +176,15 @@ Gradle:
 ./gradlew dependencyInsight --dependency json-api --configuration runtimeClasspath
 ```
 
-Các lệnh này giúp trả lời dependency nào kéo module vào, version nào được chọn và lý do resolution. Khi điều tra lỗi runtime, cần xem runtime graph chứ không chỉ compile graph.
+These commands explain which dependency pulls a module in, which version was selected, and why resolution picked it. When investigating runtime errors, inspect the runtime graph rather than only the compile graph.
 
-## 5. Quản lý version tập trung: Parent POM, BOM và Version Catalog
+## 5. Centralized version management: Parent POM, BOM, and Version Catalog
 
-Khi có nhiều module, khai báo version lặp lại làm tăng nguy cơ lệch version. Maven và Gradle đều có cơ chế quản lý tập trung, nhưng cách dùng khác nhau.
+Across many modules, repeating versions increases the risk of version drift. Both Maven and Gradle provide centralized management mechanisms, though they work differently.
 
 ### 5.1. Maven `dependencyManagement`
 
-Parent POM có thể định nghĩa version chung:
+A parent POM can define shared versions:
 
 ```xml
 <dependencyManagement>
@@ -198,7 +198,7 @@ Parent POM có thể định nghĩa version chung:
 </dependencyManagement>
 ```
 
-Module con khai báo dependency mà không cần lặp version:
+Child modules declare the dependency without repeating the version:
 
 ```xml
 <dependencies>
@@ -210,11 +210,11 @@ Module con khai báo dependency mà không cần lặp version:
 </dependencies>
 ```
 
-`dependencyManagement` không tự thêm dependency vào module. Nó cung cấp metadata quản lý version/scope/exclusions cho dependency được khai báo hoặc được quản lý theo quy tắc Maven.
+`dependencyManagement` does not add dependencies to a module by itself. It provides version/scope/exclusion management metadata for dependencies declared or managed under Maven rules.
 
 ### 5.2. Maven BOM
 
-BOM (Bill of Materials) là POM packaging dùng để quản lý tập version liên quan. Project có thể import BOM trong `dependencyManagement`:
+A BOM (Bill of Materials) is a `pom`-packaged POM used to manage a related set of versions. Projects can import a BOM in `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -230,11 +230,11 @@ BOM (Bill of Materials) là POM packaging dùng để quản lý tập version l
 </dependencyManagement>
 ```
 
-BOM giúp các module thuộc cùng hệ sinh thái dùng bộ version đã được kiểm thử cùng nhau. Nó không tự khai báo tất cả dependency cho project.
+A BOM helps modules in the same ecosystem use a set of versions tested together. It does not automatically declare all dependencies for the project.
 
 ### 5.3. Gradle Version Catalog
 
-Gradle Version Catalog tập trung alias và version trong `gradle/libs.versions.toml`:
+A Gradle Version Catalog centralizes aliases and versions in `gradle/libs.versions.toml`:
 
 ```toml
 [versions]
@@ -246,7 +246,7 @@ junit = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 commons-text = { module = "org.apache.commons:commons-text", version.ref = "commons-text" }
 ```
 
-Build script dùng alias:
+Build scripts use aliases:
 
 ```kotlin
 dependencies {
@@ -255,11 +255,11 @@ dependencies {
 }
 ```
 
-Version Catalog giúp chuẩn hóa cách tham chiếu dependency và tránh lặp tọa độ/version. Nó không tự đảm bảo version được chọn cuối cùng; constraints, platforms và dependency graph vẫn có thể ảnh hưởng resolution.
+A Version Catalog standardizes dependency references and eliminates duplicated coordinates/versions. It does not by itself guarantee which version wins resolution; constraints, platforms, and the dependency graph still influence resolution.
 
-### 5.4. Gradle platforms và constraints
+### 5.4. Gradle platforms and constraints
 
-Gradle có thể dùng Maven BOM thông qua platform:
+Gradle can consume Maven BOMs via `platform`:
 
 ```kotlin
 dependencies {
@@ -268,33 +268,33 @@ dependencies {
 }
 ```
 
-Platform truyền các dependency constraints vào graph. `enforcedPlatform` áp dụng ràng buộc mạnh hơn và cần thận trọng vì có thể ép version cho consumer. Version Catalog là nơi đặt alias/version dễ dùng; platform/BOM là cơ chế quản lý version trong dependency graph. Hai cơ chế có thể phối hợp nhưng không thay thế nhau.
+A platform propagates dependency constraints into the graph. `enforcedPlatform` applies stronger constraints and requires caution because it can force versions onto consumers. Version Catalogs are a convenient place for aliases/versions; platforms/BOMs govern versions inside the dependency graph. Both mechanisms complement each other rather than replacing one another.
 
-## 6. Variant selection: một khác biệt quan trọng trong Gradle
+## 6. Variant selection: a major difference in Gradle
 
-Dependency không phải lúc nào cũng chỉ có một JAR duy nhất. Một component có thể cung cấp nhiều variant: API/runtime, debug/release, JVM version, operating system, architecture hoặc capability khác nhau.
+A dependency does not always consist of a single JAR. A component can offer multiple variants: API/runtime, debug/release, JVM version, operating system, architecture, or distinct capabilities.
 
-Gradle sử dụng attributes để chọn variant phù hợp với consumer. Ví dụ consumer cần runtime library cho JVM, còn producer cung cấp variant API và runtime với attributes tương ứng.
+Gradle uses attributes to choose the variant matching the consumer. For instance, a consumer requests a JVM runtime library, while a producer publishes API and runtime variants with matching attributes.
 
-Ở mức khái niệm:
+Conceptually:
 
 ```mermaid
 flowchart TD
-    A[Consumer configuration] --> B[Attributes và capabilities yêu cầu]
+    A[Consumer configuration] --> B[Required attributes and capabilities]
     B --> C[Producer component variants]
-    C --> D[Variant phù hợp được chọn]
-    D --> E[Artifacts và transitive dependencies]
+    C --> D[Matching variant selected]
+    D --> E[Artifacts and transitive dependencies]
 ```
 
-Maven dependency model truyền thống chủ yếu dựa vào coordinates, scopes, classifiers và metadata POM. Maven có thể dùng classifier, profile và plugin để phân biệt artifact, nhưng không có variant-aware dependency model tương đương Gradle attributes ở mức cốt lõi theo cùng cách.
+The traditional Maven dependency model relies primarily on coordinates, scopes, classifiers, and POM metadata. Maven can use classifiers, profiles, and plugins to distinguish artifacts, but lacks a core variant-aware dependency model equivalent to Gradle attributes in the same way.
 
-Điều này khiến Gradle hữu ích trong build có nhiều biến thể hoặc component cần công bố nhiều API/runtime/platform variants. Đổi lại, variant selection thêm khái niệm cần hiểu và có thể làm lỗi resolution khó đọc hơn nếu attributes/capabilities không được thiết kế rõ.
+This makes Gradle effective in builds with multiple variants or components publishing distinct API/runtime/platform variants. In return, variant selection introduces extra concepts to understand and can make resolution errors harder to read if attributes/capabilities are poorly designed.
 
-## 7. Dependency exclusions, optional và capability
+## 7. Dependency exclusions, optional dependencies, and capabilities
 
-### 7.1. Exclusion trong Maven
+### 7.1. Exclusions in Maven
 
-Maven cho phép loại dependency bắc cầu theo từng dependency declaration:
+Maven allows excluding transitive dependencies per dependency declaration:
 
 ```xml
 <dependency>
@@ -310,11 +310,11 @@ Maven cho phép loại dependency bắc cầu theo từng dependency declaration
 </dependency>
 ```
 
-Exclusion cần được đặt ở nhánh dependency thích hợp. Nó không nhất thiết loại module đó khỏi mọi nhánh khác trong graph.
+Exclusions must be placed on the appropriate dependency branch. They do not automatically exclude that module from every other branch in the graph.
 
-### 7.2. Exclusion trong Gradle
+### 7.2. Exclusions in Gradle
 
-Gradle cũng hỗ trợ exclusion:
+Gradle also supports exclusions:
 
 ```groovy
 dependencies {
@@ -324,64 +324,64 @@ dependencies {
 }
 ```
 
-Ngoài ra, Gradle có component metadata rules, dependency substitution và capabilities để biểu đạt những tình huống phức tạp hơn. Các cơ chế này nên được dùng khi có yêu cầu rõ ràng, vì rule quá rộng có thể làm graph khó dự đoán.
+Additionally, Gradle offers component metadata rules, dependency substitution, and capabilities to model more complex situations. Use these mechanisms when there is a clear requirement, as overly broad rules can make the graph hard to predict.
 
 ### 7.3. Maven optional dependencies
 
-Dependency có `<optional>true</optional>` không được truyền bắc cầu cho consumer theo cách dependency thông thường. Consumer muốn dùng nó phải khai báo trực tiếp. Optional không có nghĩa dependency không được tải trong project khai báo ban đầu; nó chủ yếu điều khiển propagation.
+A dependency with `<optional>true</optional>` is not propagated transitively to consumers like a normal dependency. Consumers wishing to use it must declare it directly. Optional does not mean the dependency is absent in the declaring project; it primarily controls propagation.
 
 ### 7.4. Gradle capabilities
 
-Capabilities mô tả khả năng mà một component cung cấp. Chúng có thể giúp Gradle nhận diện hai module là các implementation thay thế cùng cung cấp một capability, từ đó xử lý xung đột theo policy. Đây là một công cụ mô hình hóa component, không chỉ là cơ chế loại JAR trùng tên.
+Capabilities describe features a component provides. They help Gradle recognize two modules as alternative implementations offering the same capability, enabling policy-based conflict handling. This is a component-modeling tool, not merely a mechanism for stripping duplicate JAR names.
 
-## 8. Dependency resolution và repository source
+## 8. Dependency resolution and repository sources
 
-Maven và Gradle đều cần repository để tải dependency. Cả hai hỗ trợ nhiều repository, mirror/proxy và chính sách kiểm soát nguồn, nhưng cấu hình nằm ở những scope khác nhau.
+Both Maven and Gradle require repositories to download dependencies. Both support multiple repositories, mirrors/proxies, and source control policies, though configuration lives at different scopes.
 
-Maven thường quản lý repository trong POM và mirror/profile trong `settings.xml`. Tổ chức có thể cấu hình một repository manager nội bộ làm mirror cho các nguồn public và private.
+Maven typically manages repositories in the POM and mirrors/profiles in `settings.xml`. Organizations can configure an internal repository manager as a mirror for public and private sources.
 
-Gradle tách repository cho project dependencies, plugin management và buildscript classpath. `dependencyResolutionManagement` trong settings có thể tập trung repository cho subprojects; `pluginManagement.repositories` kiểm soát nguồn plugin DSL.
+Gradle separates repositories for project dependencies, plugin management, and buildscript classpaths. `dependencyResolutionManagement` in settings can centralize repositories for subprojects; `pluginManagement.repositories` controls sources for the `plugins` DSL.
 
-Không nên coi repository declaration là một phần thay thế cho dependency version management. Một dependency được pin đúng version vẫn có thể đến từ nguồn không đáng tin nếu repository policy không chặt. Ngược lại, repository được kiểm soát không tự bảo đảm version graph tương thích.
+Do not treat repository declarations as a substitute for dependency version management. A strictly pinned dependency version can still come from an untrusted source if repository policies are lax. Conversely, controlled repositories do not guarantee a compatible version graph.
 
-Với cả hai công cụ, nên cân nhắc:
+For both tools, consider:
 
-- Repository manager/mirror được tổ chức phê duyệt.
-- Namespace nội bộ chỉ được cung cấp từ private repository.
-- Version release bất biến; không ghi đè cùng version.
-- Locking hoặc dependency management để giữ version ổn định.
-- Checksum/signature verification để kiểm tra nội dung artifact.
-- Audit log để biết artifact được resolve từ nguồn nào.
+- Organization-approved repository managers/mirrors.
+- Restricting internal namespaces to private repositories only.
+- Immutable release versions; never overwrite the same version.
+- Locking or dependency management to keep versions stable.
+- Checksum/signature verification to validate artifact contents.
+- Audit logs showing which source each artifact resolved from.
 
-## 9. Mô hình mở rộng của Maven
+## 9. Maven's extensibility model
 
-Maven ưu tiên convention và lifecycle chuẩn. Plugin cung cấp goal được gắn vào phase của lifecycle hoặc được gọi trực tiếp.
+Maven favors conventions and standard lifecycles. Plugins provide goals bound to lifecycle phases or invoked directly.
 
-### 9.1. Lifecycle và phase
+### 9.1. Lifecycles and phases
 
-Với packaging `jar`, lifecycle mặc định có các phase như `validate`, `compile`, `test`, `package`, `verify`, `install` và `deploy`. Plugin goal được bind vào phase để thực hiện công việc.
+With `jar` packaging, the default lifecycle includes phases such as `validate`, `compile`, `test`, `package`, `verify`, `install`, and `deploy`. Plugin goals bind to phases to execute work.
 
-Ví dụ, Maven Compiler Plugin gắn compile goal vào phase `compile`; Surefire Plugin chạy unit test ở phase `test`; JAR Plugin đóng gói ở phase `package`.
+For instance, the Maven Compiler Plugin binds compile goals to the `compile` phase; the Surefire Plugin runs unit tests in the `test` phase; the JAR Plugin packages in the `package` phase.
 
-Khi chạy:
+When running:
 
 ```bash
 mvn verify
 ```
 
-Maven thực thi các phase trước `verify` theo thứ tự lifecycle, gồm các goal đã được bind vào những phase đó. Người dùng thường không cần tự nối từng bước compile/test/package.
+Maven executes phases preceding `verify` in lifecycle order, including goals bound to those phases. Users generally do not wire compile/test/package steps manually.
 
 ### 9.2. Plugin goals
 
-Plugin là đơn vị mở rộng chính của Maven. Một plugin có thể cung cấp nhiều goal, mỗi goal có parameters và có thể được bind vào lifecycle phase.
+Plugins are Maven's primary unit of extension. A plugin can provide multiple goals, each with parameters and optional lifecycle phase bindings.
 
-Ví dụ gọi goal trực tiếp:
+Direct goal invocation example:
 
 ```bash
 mvn dependency:tree
 ```
 
-Ví dụ cấu hình plugin trong POM:
+Plugin configuration example in the POM:
 
 ```xml
 <build>
@@ -398,37 +398,37 @@ Ví dụ cấu hình plugin trong POM:
 </build>
 ```
 
-Plugin encapsulate logic, còn POM cấu hình parameters. Đây là cách mở rộng có quy ước và dễ chuẩn hóa trong nhiều module.
+Plugins encapsulate logic while the POM configures parameters. This is a convention-driven extension model that is easy to standardize across many modules.
 
-### 9.3. Extension points khác của Maven
+### 9.3. Other Maven extension points
 
-Maven còn có:
+Maven also offers:
 
-- Build extensions khai báo qua `<extensions>` hoặc `.mvn/extensions.xml` để thay đổi/cung cấp thành phần cho build.
-- Core extensions can thiệp sâu hơn vào Maven runtime/model.
-- Maven profiles để bật cấu hình theo môi trường/property/JDK/OS.
-- Parent POM để chia sẻ plugin management, dependency management, properties và build configuration.
-- Archetypes để tạo project từ template.
-- Custom Maven Plugin để triển khai goal riêng bằng Java.
+- Build extensions declared via `<extensions>` or `.mvn/extensions.xml` to alter or supply build components.
+- Core extensions that hook deeper into the Maven runtime/model.
+- Maven profiles to activate configuration by environment/property/JDK/OS.
+- Parent POMs to share plugin management, dependency management, properties, and build configuration.
+- Archetypes to scaffold projects from templates.
+- Custom Maven Plugins to implement custom goals in Java.
 
-Maven phù hợp khi nhóm muốn lifecycle rõ ràng, convention chuẩn và mở rộng chủ yếu thông qua plugin có goal/parameter xác định. Khi logic build đặc thù tăng lên, có thể viết plugin riêng nhưng cần tuân theo Maven Plugin API và lifecycle model.
+Maven fits when a team wants a clear lifecycle, standard conventions, and extensibility primarily through plugins with defined goals/parameters. As custom build logic grows, teams can write custom plugins, though they must adhere to the Maven Plugin API and lifecycle model.
 
-## 10. Mô hình mở rộng của Gradle
+## 10. Gradle's extensibility model
 
-Gradle có plugin làm điểm mở rộng trung tâm, nhưng plugin thường cấu hình project model và đăng ký task vào task graph. Build script có thể kết hợp DSL, providers, extensions và task dependencies để mô tả quy trình.
+Gradle also uses plugins as its central extension point, but plugins typically configure the project model and register tasks into a task graph. Build scripts combine DSLs, providers, extensions, and task dependencies to describe workflows.
 
-### 10.1. Plugin và task graph
+### 10.1. Plugins and the task graph
 
-Gradle plugin có thể:
+A Gradle plugin can:
 
-- Tạo extension để người dùng cấu hình.
-- Tạo configurations và dependency constraints.
-- Đăng ký task.
-- Kết nối task bằng dependency.
-- Cấu hình task theo plugin hoặc thuộc tính project.
-- Thêm variant/artifact và component metadata.
+- Create extensions for user configuration.
+- Create configurations and dependency constraints.
+- Register tasks.
+- Wire tasks using dependencies.
+- Configure tasks based on plugins or project properties.
+- Add variants/artifacts and component metadata.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```kotlin
 tasks.register("generateVersionInfo") {
@@ -443,11 +443,11 @@ tasks.register("generateVersionInfo") {
 }
 ```
 
-Task là đơn vị công việc trong Gradle. Task graph được tạo từ task được yêu cầu và các dependency giữa task. Gradle chỉ thực thi những task cần thiết cho graph đó, dựa trên dependencies và trạng thái up-to-date/cache.
+Tasks are the unit of work in Gradle. The task graph is built from requested tasks and inter-task dependencies. Gradle executes only the tasks needed for that graph, based on dependencies and up-to-date/cache status.
 
-### 10.2. Extension và DSL
+### 10.2. Extensions and DSL
 
-Plugin có thể tạo extension để build script cấu hình theo ngôn ngữ domain-specific:
+Plugins can create extensions so build scripts configure them using a domain-specific language:
 
 ```kotlin
 abstract class ApiDocsExtension {
@@ -456,41 +456,41 @@ abstract class ApiDocsExtension {
 }
 ```
 
-Người dùng plugin có thể cấu hình extension trong build script. Cách này tạo một API build có tên gọi theo domain, thay vì yêu cầu người dùng sửa trực tiếp task implementation.
+Plugin consumers configure the extension in their build script. This exposes a domain-named build API instead of requiring users to modify task implementations directly.
 
-### 10.3. Convention plugin và included build
+### 10.3. Convention plugins and included builds
 
-Convention plugin đóng gói quy ước của tổ chức, chẳng hạn Java toolchain, test framework, compiler options, coverage và publishing. Có thể đặt plugin trong `build-logic` included build hoặc `buildSrc`.
+Convention plugins package organizational conventions such as Java toolchains, test frameworks, compiler options, coverage, and publishing. Plugins can live in a `build-logic` included build or `buildSrc`.
 
-Điểm mạnh của cách tiếp cận này là build logic có thể được kiểm thử, version hóa và tái sử dụng. Module chỉ cần áp dụng plugin phù hợp với vai trò của nó.
+The strength of this approach is that build logic can be tested, versioned, and reused. Modules simply apply the plugin matching their role.
 
-### 10.4. Custom task types và lazy configuration
+### 10.4. Custom task types and lazy configuration
 
-Gradle cho phép định nghĩa task type riêng với properties có annotation input/output. Provider API và configuration avoidance giúp trì hoãn việc lấy giá trị và cấu hình task cho đến khi cần.
+Gradle allows defining custom task types with input/output annotated properties. The Provider API and configuration avoidance defer reading values and configuring tasks until needed.
 
-Điều này hữu ích khi xây dựng pipeline lớn hoặc task có input/output phức tạp. Tuy nhiên, custom task phải khai báo input/output chính xác để up-to-date checking, incremental execution và build cache hoạt động đúng.
+This helps when building large pipelines or tasks with complex inputs/outputs. However, custom tasks must declare inputs/outputs accurately for up-to-date checking, incremental execution, and the build cache to work properly.
 
-## 11. So sánh cách mở rộng
+## 11. Comparison of extensibility approaches
 
-| Khía cạnh | Maven | Gradle |
+| Aspect | Maven | Gradle |
 |---|---|---|
-| Đơn vị mở rộng chính | Plugin và goal. | Plugin, extension và task. |
-| Mô hình quy trình | Lifecycle/phase với goal được bind. | Task graph được tạo từ task dependencies. |
-| Cấu hình plugin | XML parameters trong POM/settings. | Groovy/Kotlin DSL, extension objects và providers. |
-| Custom build logic | Custom Maven Plugin, build/core extension, profile. | Custom plugin, task type, convention plugin, build logic included build. |
-| Tổ chức quy ước | Parent POM, plugin management, archetype. | Convention plugin, version catalog, settings plugin và build logic. |
-| Tính linh hoạt | Cao trong khuôn khổ lifecycle/plugin model. | Rất linh hoạt nhờ task graph và DSL có thể lập trình. |
-| Rủi ro bảo trì | POM/profile/plugin configuration có thể phức tạp. | Build script có thể trở thành code tùy biến khó quản lý nếu không đóng gói plugin. |
+| Primary unit of extension | Plugins and goals. | Plugins, extensions, and tasks. |
+| Workflow model | Lifecycle/phases with bound goals. | Task graph built from task dependencies. |
+| Plugin configuration | XML parameters in POM/settings. | Groovy/Kotlin DSL, extension objects, and providers. |
+| Custom build logic | Custom Maven Plugins, build/core extensions, profiles. | Custom plugins, task types, convention plugins, build logic included builds. |
+| Organizing conventions | Parent POM, plugin management, archetypes. | Convention plugins, version catalogs, settings plugins, and build logic. |
+| Flexibility | High within the lifecycle/plugin model. | Very flexible due to programmable task graph and DSL. |
+| Maintenance risk | POM/profile/plugin configuration can grow complex. | Build scripts can turn into unruly custom code if not packaged into plugins. |
 
-Gradle linh hoạt hơn trong cách mô hình hóa task graph và viết build logic. Điều đó không tự động khiến mọi Gradle build dễ bảo trì hơn. Một build script chứa nhiều logic tùy tiện, truy cập trạng thái project không kiểm soát hoặc cấu hình chéo project có thể khó hiểu hơn một Maven POM dùng plugin chuẩn.
+Gradle is more flexible in modeling task graphs and writing build logic. That does not automatically make every Gradle build easier to maintain. A build script filled with ad-hoc logic, unchecked project state access, or cross-project configuration can be harder to understand than a Maven POM using standard plugins.
 
-Maven có mô hình convention rõ và lifecycle quen thuộc. Đổi lại, khi cần một workflow không khớp lifecycle hoặc logic build có quan hệ dữ liệu phức tạp, nhóm có thể phải viết plugin hoặc cấu hình nhiều goal/profile hơn.
+Maven offers clear conventions and a familiar lifecycle. In return, when a workflow does not match the lifecycle or build logic has complex data dependencies, teams may need to write custom plugins or configure many goals/profiles.
 
-## 12. Multi-module và chia sẻ quy ước
+## 12. Multi-module builds and sharing conventions
 
-### 12.1. Maven reactor và parent POM
+### 12.1. Maven reactor and parent POM
 
-Maven dùng `<modules>` để đưa các module vào reactor build:
+Maven uses `<modules>` to include modules in the reactor build:
 
 ```xml
 <modules>
@@ -500,18 +500,18 @@ Maven dùng `<modules>` để đưa các module vào reactor build:
 </modules>
 ```
 
-Parent POM có thể chia sẻ version, plugin configuration và properties. Một POM có thể vừa là aggregator vừa là parent, nhưng hai vai trò khác nhau: aggregator xác định module được build cùng nhau; parent biểu đạt quan hệ kế thừa cấu hình.
+A parent POM can share versions, plugin configurations, and properties. One POM can act as both aggregator and parent, though the two roles are distinct: the aggregator defines which modules build together; the parent expresses configuration inheritance.
 
-### 12.2. Gradle multi-project build và convention plugin
+### 12.2. Gradle multi-project builds and convention plugins
 
-Gradle dùng settings để khai báo project:
+Gradle uses settings to declare projects:
 
 ```kotlin
 rootProject.name = "shop-platform"
 include("app", "core", "adapter")
 ```
 
-Module phụ thuộc module khác bằng project dependency:
+Modules depend on other modules via project dependencies:
 
 ```kotlin
 dependencies {
@@ -519,170 +519,170 @@ dependencies {
 }
 ```
 
-Convention plugin có thể chia sẻ compiler/test/publishing rules. Root project có thể định nghĩa aggregate task để điều phối kiểm tra các module. Việc `include` project không tự làm module con kế thừa toàn bộ build script của root.
+Convention plugins can share compiler/test/publishing rules. The root project can define aggregate tasks to coordinate checks across modules. Including a project via `include` does not automatically make subprojects inherit the root's entire build script.
 
-### 12.3. So sánh
+### 12.3. Comparison
 
-| Nhu cầu | Maven | Gradle |
+| Need | Maven | Gradle |
 |---|---|---|
-| Khai báo module | `<modules>` | `include` trong settings. |
-| Chia sẻ dependency version | Parent `dependencyManagement`, BOM. | Version Catalog, platform/BOM, constraints. |
-| Chia sẻ plugin configuration | Parent `pluginManagement`/plugin configuration. | Convention plugin hoặc settings/build logic. |
-| Module dependency | Dependency tọa độ của module khác trong reactor. | `project(":module")` component dependency. |
-| Điều phối build | Reactor và lifecycle. | Task graph và aggregate tasks. |
+| Declaring modules | `<modules>` | `include` in settings. |
+| Sharing dependency versions | Parent `dependencyManagement`, BOM. | Version Catalog, platforms/BOMs, constraints. |
+| Sharing plugin configuration | Parent `pluginManagement`/plugin configuration. | Convention plugins or settings/build logic. |
+| Module dependency | Dependency coordinates of another module in the reactor. | `project(":module")` component dependency. |
+| Build orchestration | Reactor and lifecycle. | Task graph and aggregate tasks. |
 
-## 13. Tính tái lập và kiểm soát dependency
+## 13. Reproducibility and dependency control
 
-Một build đáng tin cần tạo kết quả nhất quán khi chạy lại trong cùng điều kiện. Dependency model và extension model đều ảnh hưởng khả năng này.
+A reliable build must produce consistent results when rerun under identical conditions. Both the dependency model and extensibility model affect this capability.
 
-### 13.1. Version pinning và locking
+### 13.1. Version pinning and locking
 
-Maven có thể quản lý version bằng parent POM, BOM, dependency management và Enforcer rules. Gradle có version catalog, platforms, constraints và dependency locking.
+Maven manages versions using parent POMs, BOMs, dependency management, and Enforcer rules. Gradle provides version catalogs, platforms, constraints, and dependency locking.
 
-Các cơ chế này giúp kiểm soát version được chọn, nhưng không phải cơ chế giống nhau hoàn toàn. Maven mediation và Gradle conflict resolution có quy tắc khác nhau; khi chuyển công cụ cần kiểm tra dependency tree thực tế.
+These mechanisms help control selected versions, though they are not identical. Maven mediation and Gradle conflict resolution follow different rules; when switching tools, inspect the actual resolved dependency trees.
 
 ### 13.2. Dependency verification
 
-Gradle hỗ trợ verification metadata để xác minh checksum/chữ ký artifact. Maven có thể dựa vào checksum/signature policy của repository, repository manager và plugin/tooling bổ sung.
+Gradle supports verification metadata to verify artifact checksums and signatures. Maven relies on repository checksum/signature policies, repository managers, and add-on plugins/tooling.
 
-Version lock không chứng minh artifact có nguồn gốc đáng tin. Cần phân biệt:
+Version locking does not prove an artifact comes from a trusted source. Distinguish:
 
-- Version selection: dependency version nào được chọn.
-- Repository origin: artifact được lấy từ đâu.
-- Integrity/authenticity: nội dung artifact có đúng và có publisher đáng tin không.
+- Version selection: which dependency version is chosen.
+- Repository origin: where the artifact is fetched from.
+- Integrity/authenticity: whether the artifact contents match and come from a trusted publisher.
 
-### 13.3. Build cache và dependency cache
+### 13.3. Build cache and dependency cache
 
-Gradle có task up-to-date checking và build cache dựa trên input/output của task. Maven có local repository để cache dependency/plugin đã tải; output caching tổng quát thường cần plugin hoặc hệ thống bên ngoài.
+Gradle has task up-to-date checking and a build cache based on task inputs/outputs. Maven has a local repository to cache downloaded dependencies/plugins; general output caching usually requires external extensions or systems.
 
-Điều này có thể ảnh hưởng quyết định khi CI cần chia sẻ output giữa runner. Tuy nhiên, không nên so sánh bằng cách cache tùy tiện `target/` của Maven với Gradle Build Cache, vì mức hiểu biết input/output và cơ chế invalidation khác nhau.
+This can affect decisions when CI needs to share outputs across runners. However, do not compare arbitrarily caching Maven's `target/` directory against Gradle's Build Cache, because their understanding of inputs/outputs and invalidation rules differ.
 
-## 14. Hiệu năng và khả năng mở rộng quy mô
+## 14. Performance and scalability
 
-Maven và Gradle đều hỗ trợ multi-module build, parallel execution và cache ở các mức khác nhau. Hiệu năng thực tế phụ thuộc cấu trúc graph, plugin, task, test, I/O, dependency resolution và cách build được sử dụng.
+Both Maven and Gradle support multi-module builds, parallel execution, and caching at different levels. Actual performance depends on graph structure, plugins, tasks, tests, I/O, dependency resolution, and how the build is invoked.
 
-Gradle có task avoidance, incremental execution, build cache và configuration cache. Những cơ chế này hữu ích khi build được mô hình hóa tốt và task khai báo input/output đầy đủ. Gradle build logic quá động hoặc custom task không khai báo input/output đúng có thể làm mất lợi ích.
+Gradle offers task avoidance, incremental execution, build cache, and configuration cache. These help when builds are modeled cleanly and tasks declare complete inputs/outputs. Overly dynamic Gradle build logic or custom tasks with inaccurate inputs/outputs can nullify these gains.
 
-Maven có lifecycle đơn giản, plugin được bind theo phase và local repository giúp tái sử dụng dependency. Parallel reactor build có thể tăng tốc multi-module project khi quan hệ module được khai báo đúng. Với workflow đặc thù, nhóm có thể cần plugin bổ sung hoặc custom plugin.
+Maven offers a straightforward lifecycle, phase-bound plugins, and a local repository for reusing dependencies. Parallel reactor builds can speed up multi-module projects when module relationships are declared accurately. For specialized workflows, teams may need add-on or custom plugins.
 
-Không nên chọn Gradle chỉ vì một benchmark đơn lẻ nhanh hơn, hoặc chọn Maven chỉ vì POM ngắn hơn. Cần benchmark các scenario đại diện: first build, clean build, warm no-change, incremental build, test và CI cache restore.
+Do not pick Gradle merely because one isolated benchmark is faster, or Maven merely because its POM is shorter. Benchmark representative scenarios: first build, clean build, warm no-change, incremental build, tests, and CI cache restore.
 
-## 15. Khả năng mở rộng và chi phí bảo trì
+## 15. Extensibility and maintenance cost
 
-Mở rộng build không chỉ là khả năng viết thêm code. Một build tốt phải giúp người khác hiểu được quy ước, thay đổi có kiểm soát và nâng cấp plugin mà không phá toàn bộ repository.
+Build extensibility is not just the ability to write more code. A good build must remain understandable for conventions, controlled changes, and plugin upgrades without breaking the repository.
 
-### 15.1. Maven: ưu tiên convention và plugin có cấu trúc
+### 15.1. Maven: favoring conventions and structured plugins
 
-Maven thường dễ dự đoán khi project tuân theo lifecycle chuẩn và dùng plugin phổ biến. Parent POM giúp chuẩn hóa cấu hình giữa nhiều module. Plugin goal có parameters rõ, nên người dùng thường cấu hình hơn là viết logic tùy tiện trong POM.
+Maven is usually predictable when projects follow the standard lifecycle and use common plugins. Parent POMs standardize configuration across modules. Plugin goals have explicit parameters, so users mostly configure rather than writing ad-hoc logic in POMs.
 
-Khi cần behavior riêng, nhóm có thể viết custom Maven Plugin bằng Java. Plugin có thể cung cấp goal, parameters, lifecycle binding và metadata. Cách này tạo abstraction tái sử dụng nhưng cần hiểu Maven Plugin API, goal execution và plugin classloader/dependency.
+When custom behavior is required, teams can write a custom Maven Plugin in Java. Plugins supply goals, parameters, lifecycle bindings, and metadata. This creates reusable abstractions, though it requires understanding the Maven Plugin API, goal execution, and plugin classloaders/dependencies.
 
-### 15.2. Gradle: ưu tiên plugin hóa build logic
+### 15.2. Gradle: favoring pluginized build logic
 
-Gradle cho phép bắt đầu với DSL ngắn, sau đó tách logic lặp lại vào convention plugin và task type. Đây là cách giữ build script module nhỏ trong khi vẫn hỗ trợ quy trình phức tạp.
+Gradle lets teams start with a concise DSL and later extract repeated logic into convention plugins and task types. This keeps module build scripts small while supporting complex workflows.
 
-Rủi ro xuất hiện khi build logic nằm rải rác trong `doLast`, `allprojects`, `subprojects`, script plugin không quản lý hoặc truy cập trạng thái project quá nhiều. Khi đó, build trở thành một ứng dụng code khó kiểm thử và khó dùng configuration cache.
+Risk arises when build logic scatters across `doLast`, `allprojects`, `subprojects`, unmanaged script plugins, or excessive project state access. Builds then turn into application code that is difficult to test and incompatible with the configuration cache.
 
-### 15.3. Nguyên tắc chung cho cả hai
+### 15.3. Shared principles for both
 
-- Dùng plugin chính thức hoặc phổ biến trước khi tự viết logic.
-- Tập trung version và policy ở một nơi.
-- Tạo abstraction khi có quy ước lặp lại thực sự, không tạo plugin cho mọi dòng cấu hình nhỏ.
-- Ghi rõ trách nhiệm của custom goal/task.
-- Tránh phụ thuộc vào trạng thái máy developer.
-- Kiểm soát plugin version và nguồn plugin.
-- Tách build logic khỏi code ứng dụng.
-- Kiểm tra behavior khi nâng JDK, build tool hoặc plugin.
-- Giữ pipeline có thể đọc, debug và tái lập.
+- Use official or widely adopted plugins before writing custom logic.
+- Centralize versions and policies in one place.
+- Create abstractions when conventions genuinely repeat, not for every minor config line.
+- Document responsibilities of custom goals/tasks.
+- Avoid depending on developer machine state.
+- Control plugin versions and plugin sources.
+- Separate build logic from application code.
+- Test behavior when upgrading JDKs, build tools, or plugins.
+- Keep pipelines readable, debuggable, and reproducible.
 
-## 16. Khi nào Maven thường là lựa chọn phù hợp?
+## 16. When is Maven typically the right fit?
 
-Maven thường phù hợp khi:
+Maven is often a good fit when:
 
-- Dự án Java chủ yếu theo lifecycle chuẩn compile/test/package/deploy.
-- Nhóm muốn POM XML có cấu trúc rõ và quy ước thống nhất.
-- Hệ sinh thái hiện tại đã có parent POM, BOM và plugin Maven ổn định.
-- Các module có dependency model tương đối đơn giản.
-- Tổ chức đã có repository manager, mirror và pipeline Maven được chuẩn hóa.
-- Thành viên nhóm quen Maven và chi phí chuyển đổi không đem lại lợi ích rõ ràng.
-- Custom build logic chỉ chiếm phần nhỏ và có thể xử lý bằng plugin có sẵn.
+- The Java project primarily follows the standard compile/test/package/deploy lifecycle.
+- The team wants structured XML POMs and uniform conventions.
+- The existing ecosystem already has stable parent POMs, BOMs, and Maven plugins.
+- Modules have relatively straightforward dependency models.
+- The organization already has standardized repository managers, mirrors, and Maven pipelines.
+- Team members know Maven and switching costs bring no clear advantage.
+- Custom build logic is minor and handled by existing plugins.
 
-Maven không chỉ dành cho dự án đơn giản. Các hệ thống enterprise nhiều module có thể được quản lý tốt bằng reactor, parent POM, BOM, plugin management và custom plugin có kỷ luật.
+Maven is not only for simple projects. Large multi-module enterprise systems can be managed effectively with the reactor, parent POMs, BOMs, plugin management, and disciplined custom plugins.
 
-## 17. Khi nào Gradle thường là lựa chọn phù hợp?
+## 17. When is Gradle typically the right fit?
 
-Gradle thường phù hợp khi:
+Gradle is often a good fit when:
 
-- Build cần task graph tùy chỉnh hoặc workflow không khớp hoàn toàn lifecycle chuẩn.
-- Dự án có nhiều loại component/variant theo JDK, platform hoặc capability.
-- Nhóm cần convention plugin để chuẩn hóa nhiều loại module.
-- Build có yêu cầu incremental execution, build cache hoặc configuration cache.
-- Có nhiều build logic nội bộ cần tổ chức thành plugin/testable code.
-- Multi-project hoặc composite build cần điều phối component linh hoạt.
-- Nhóm sẵn sàng đầu tư vào việc thiết kế và duy trì build logic bằng Kotlin/Groovy DSL.
+- The build needs a custom task graph or workflows that do not fit standard lifecycles neatly.
+- The project has multiple component/variant types across JDKs, platforms, or capabilities.
+- The team needs convention plugins to standardize diverse module types.
+- The build benefits from incremental execution, build cache, or configuration cache.
+- Substantial internal build logic needs to be structured as plugins/testable code.
+- Multi-project or composite builds require flexible component coordination.
+- The team is ready to invest in designing and maintaining Kotlin/Groovy DSL build logic.
 
-Gradle không tự động tốt hơn cho mọi dự án. Nếu build chỉ cần lifecycle chuẩn, nhiều logic tùy biến trong script có thể tạo chi phí bảo trì cao hơn lợi ích.
+Gradle is not automatically better for every project. If a build only needs a standard lifecycle, heavy custom script logic can cost more to maintain than it saves.
 
-## 18. Những hiểu nhầm thường gặp
+## 18. Common misconceptions
 
-### 18.1. “Gradle không có quy ước, mọi thứ đều tùy biến”
+### 18.1. "Gradle has no conventions; everything is custom"
 
-Gradle có plugin và lifecycle/task conventions do plugin cung cấp. Java Plugin và Java Library Plugin tạo các task/configuration tiêu chuẩn. Gradle linh hoạt, nhưng một build tốt vẫn nên dùng convention plugin và API chuẩn.
+Gradle provides conventions through plugins and plugin-defined lifecycle tasks. The Java Plugin and Java Library Plugin create standard tasks and configurations. Gradle is flexible, yet well-structured builds still rely on convention plugins and standard APIs.
 
-### 18.2. “Maven không thể mở rộng”
+### 18.2. "Maven cannot be extended"
 
-Maven có hệ thống plugin, custom goal, build extension, core extension, profiles và parent POM. Nó có thể được mở rộng đáng kể, nhưng cách mở rộng gắn với lifecycle và plugin model.
+Maven has plugins, custom goals, build extensions, core extensions, profiles, and parent POMs. It can be extended substantially, though extensibility is anchored to the lifecycle and plugin model.
 
-### 18.3. “Gradle configuration tương đương Maven scope”
+### 18.3. "Gradle configurations are equivalent to Maven scopes"
 
-Một số configuration có mục đích gần scope, nhưng Gradle còn có API/implementation separation, attributes, capabilities và variant-aware resolution. Không thể chuyển đổi tên máy móc.
+Some configurations serve purposes close to scopes, but Gradle also includes API/implementation separation, attributes, capabilities, and variant-aware resolution. Names cannot be converted mechanically.
 
-### 18.4. “BOM hoặc Version Catalog tự thêm dependency”
+### 18.4. "BOMs or Version Catalogs automatically add dependencies"
 
-Maven BOM quản lý version trong `dependencyManagement`; Gradle Version Catalog cung cấp alias/version để tham chiếu. Chúng không tự động thêm tất cả dependency vào project. Gradle platform truyền constraints vào graph, cũng không tương đương việc khai báo mọi dependency trực tiếp.
+A Maven BOM manages versions in `dependencyManagement`; a Gradle Version Catalog provides aliases/versions for reference. Neither automatically adds all dependencies to a project. Gradle platforms propagate constraints into the graph, which is also not equivalent to declaring every dependency directly.
 
-### 18.5. “Version cao nhất luôn là version được chọn”
+### 18.5. "The highest version is always selected"
 
-Gradle default conflict resolution thường chọn version cao hơn, nhưng constraints, platform, strict version và rules có thể thay đổi kết quả. Maven thường dùng nearest definition và dependency management. Cần đọc graph thực tế.
+Gradle's default conflict resolution typically picks the higher version, but constraints, platforms, strict versions, and rules can alter the outcome. Maven typically uses nearest definition and dependency management. Always inspect the actual graph.
 
-### 18.6. “Build script linh hoạt hơn nghĩa là build dễ bảo trì hơn”
+### 18.6. "A more flexible build script means a more maintainable build"
 
-Tính linh hoạt làm tăng khả năng biểu đạt nhưng cũng tăng số cách một nhóm có thể triển khai cùng một việc. Quy ước, convention plugin, review và tài liệu vẫn cần thiết.
+Flexibility increases expressiveness, but it also multiplies the number of ways a team can implement the same task. Conventions, convention plugins, reviews, and documentation remain essential.
 
-## 19. Quy trình đánh giá công cụ cho một dự án cụ thể
+## 19. Tool evaluation process for a concrete project
 
-Có thể đánh giá theo các bước:
+Evaluate systematically:
 
-1. **Lập inventory dependency:** liệt kê thư viện trực tiếp/bắc cầu, plugin, annotation processor, test tool và dependency nội bộ.
-2. **Phân loại usage:** xác định compile, runtime, test, provided, build logic và public API.
-3. **Xem graph và version policy:** kiểm tra conflict, BOM/platform, constraints, lockfile và exclusions.
-4. **Đánh giá variant needs:** xác định có cần artifact khác nhau theo JDK, OS, architecture hoặc capability không.
-5. **Liệt kê workflow build:** compile, test, integration test, code generation, packaging, publishing, deployment.
-6. **Đánh giá extension needs:** xem plugin hiện có đáp ứng không, cần custom goal/task hay convention plugin không.
-7. **Đánh giá multi-module:** xác định cách chia module, chia sẻ quy ước và điều phối build.
-8. **Đánh giá security/reproducibility:** repository policy, dependency locking, verification, plugin source và cache trust.
-9. **Benchmark đại diện:** đo first build, clean, warm no-change, incremental và CI scenario với điều kiện tương đương.
-10. **Đánh giá năng lực nhóm:** tính đến kinh nghiệm, tài liệu, ecosystem, ownership và chi phí vận hành.
+1. **Inventory dependencies:** list direct/transitive libraries, plugins, annotation processors, test tools, and internal dependencies.
+2. **Classify usage:** distinguish compile, runtime, test, provided, build logic, and public API.
+3. **Inspect graph and version policy:** review conflicts, BOMs/platforms, constraints, lockfiles, and exclusions.
+4. **Assess variant needs:** determine whether artifacts vary by JDK, OS, architecture, or capability.
+5. **List build workflows:** compile, test, integration test, code generation, packaging, publishing, deployment.
+6. **Assess extension needs:** check whether existing plugins suffice or custom goals/tasks or convention plugins are needed.
+7. **Assess multi-module structure:** decide module boundaries, convention sharing, and build orchestration.
+8. **Assess security/reproducibility:** repository policies, dependency locking, verification, plugin sources, and cache trust.
+9. **Run representative benchmarks:** measure first build, clean, warm no-change, incremental, and CI scenarios under equivalent conditions.
+10. **Evaluate team capacity:** factor in experience, documentation, ecosystem, ownership, and operational cost.
 
-Không nên quyết định chỉ bằng cú pháp build file. Một POM ngắn có thể phụ thuộc nhiều parent/plugin ẩn; một Gradle script ngắn có thể gọi convention plugin chứa phần lớn logic. Cần xem toàn bộ build model và đường đi của dependency/task.
+Do not decide based solely on build file syntax. A short POM may rely on hidden parent/plugin logic; a short Gradle script may call convention plugins containing most of the logic. Inspect the entire build model and the paths of dependencies and tasks.
 
-## 20. Bảng quyết định khái quát
+## 20. High-level decision table
 
-| Tiêu chí | Maven có lợi thế khi... | Gradle có lợi thế khi... |
+| Criterion | Maven has an edge when... | Gradle has an edge when... |
 |---|---|---|
-| Quy trình chuẩn | Lifecycle Maven đã đáp ứng nhu cầu. | Plugin Gradle tiêu chuẩn đáp ứng và nhóm muốn task avoidance/cache. |
-| Dependency model | Scope và BOM đủ mô tả graph. | Cần API/implementation separation, attributes, capabilities hoặc variants. |
-| Version management | Parent POM/BOM đã được tổ chức chuẩn hóa. | Version Catalog, platforms và constraints phù hợp build logic. |
-| Multi-module | Reactor và parent POM đã đáp ứng cấu trúc. | Cần project/composite build và convention plugin linh hoạt. |
-| Custom workflow | Có plugin Maven phù hợp hoặc custom goal nhỏ. | Cần task graph và custom task/plugin phức tạp. |
-| Tốc độ build | Local repository, parallel reactor và plugin phù hợp là đủ. | Task avoidance, incremental execution, build/configuration cache đem lại lợi ích đo được. |
-| Khả năng tiếp cận | Nhóm quen POM/lifecycle và muốn ít DSL code. | Nhóm có năng lực duy trì Kotlin/Groovy build logic. |
-| Bảo trì lâu dài | Parent/plugin governance đã vững. | Convention plugin/build logic được kiểm thử và quản lý tốt. |
+| Standard workflow | Maven's lifecycle already fits the needs. | Standard Gradle plugins fit and the team wants task avoidance/caching. |
+| Dependency model | Scopes and BOMs suffice to describe the graph. | API/implementation separation, attributes, capabilities, or variants are needed. |
+| Version management | Parent POM/BOM governance is already standardized. | Version Catalogs, platforms, and constraints fit build logic well. |
+| Multi-module | Reactor and parent POMs match the structure. | Flexible project/composite builds and convention plugins are needed. |
+| Custom workflows | Suitable Maven plugins or small custom goals exist. | Complex task graphs and custom tasks/plugins are required. |
+| Build speed | Local repository, parallel reactor, and suitable plugins suffice. | Task avoidance, incremental execution, and build/configuration caches yield measurable gains. |
+| Accessibility | The team knows POM/lifecycle and prefers minimal DSL code. | The team can maintain Kotlin/Groovy build logic. |
+| Long-term maintenance | Parent/plugin governance is already solid. | Convention plugins/build logic are well tested and governed. |
 
-Đây là hướng dẫn định hướng, không phải bảng xếp hạng tuyệt đối. Một tổ chức có thể dùng cả hai công cụ ở các hệ thống khác nhau nếu có lý do vận hành và chính sách dependency thống nhất.
+This is directional guidance, not an absolute ranking. An organization can use both tools across different systems if there are sound operational reasons and unified dependency policies.
 
-## 21. Kết luận lựa chọn
+## 21. Selection conclusion
 
-Maven và Gradle đều giải quyết dependency management và build automation cho Java, nhưng khác nhau ở abstraction trung tâm. Maven đặt POM, scope, lifecycle và plugin goal làm nền tảng. Gradle đặt project model, configuration, variant, plugin và task graph làm nền tảng. Maven thường đem lại quy trình dễ dự đoán khi project phù hợp lifecycle chuẩn; Gradle thường đem lại khả năng biểu đạt linh hoạt hơn khi dependency variants hoặc workflow build phức tạp.
+Both Maven and Gradle solve dependency management and build automation for Java, differing in their core abstractions. Maven builds on POMs, scopes, lifecycles, and plugin goals. Gradle builds on project models, configurations, variants, plugins, and a task graph. Maven often delivers a more predictable process when a project fits standard lifecycles; Gradle often delivers greater expressive flexibility when dependency variants or build workflows are complex.
 
-Khi chọn công cụ, hãy bắt đầu từ dependency graph và công việc thực tế của build. Nếu scope, BOM, parent POM và plugin Maven đã đáp ứng, việc chuyển công cụ có thể không mang lại lợi ích đủ lớn. Nếu cần variant-aware dependency resolution, task graph tùy biến, convention plugin và cache theo input/output, Gradle có thể phù hợp hơn. Dù chọn công cụ nào, chất lượng cuối cùng phụ thuộc vào cách nhóm quản lý version, repository, plugin, build logic, bảo mật và tính tái lập. Một build dễ hiểu, có quy ước và được kiểm soát tốt quan trọng hơn việc sử dụng nhiều tính năng mở rộng nhất có thể.
+When choosing a tool, start from the dependency graph and actual build work. If scopes, BOMs, parent POMs, and Maven plugins already meet requirements, switching tools may not yield enough benefit. If variant-aware dependency resolution, custom task graphs, convention plugins, and input/output caching are needed, Gradle may fit better. Whichever tool you pick, ultimate quality depends on how the team governs versions, repositories, plugins, build logic, security, and reproducibility. A clear, convention-driven, well-controlled build matters far more than using the maximum number of extension features.

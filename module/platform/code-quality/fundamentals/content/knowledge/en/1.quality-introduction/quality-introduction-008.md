@@ -1,56 +1,56 @@
-# Vai trò của thiết kế, kiểm thử, công cụ và rà soát trong chất lượng mã nguồn
+# The Role of Design, Testing, Tooling, and Review in Code Quality
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao chất lượng mã nguồn cần được xây dựng từ khi thiết kế và được kiểm chứng liên tục trong quá trình phát triển.
-2. Phân biệt vai trò của **thiết kế**, **kiểm thử**, **công cụ tự động** và **rà soát mã nguồn (code review)**.
-3. Chọn kỹ thuật phù hợp cho từng loại rủi ro: sai nghiệp vụ, phụ thuộc khó thay đổi, lỗi tích hợp, lỗ hổng bảo mật hoặc thay đổi gây hồi quy.
-4. Áp dụng bốn hoạt động này vào một thay đổi Java nhỏ và xác định tín hiệu cho thấy quy trình đang hiệu quả.
+1. Explain why code quality must be built in from design and verified continuously throughout development.
+2. Distinguish the roles of **design**, **testing**, **automated tooling**, and **code review**.
+3. Choose the right technique for each risk type: wrong business logic, hard-to-change dependencies, integration failures, security vulnerabilities, or change-induced regressions.
+4. Apply these four activities to a small Java change and identify signals showing the process is effective.
 
-Trong học phần **CODE_QUALITY_FUNDAMENTALS**, chất lượng mã nguồn được nhìn nhận qua khả năng chương trình **hoạt động đúng, dễ hiểu, dễ sửa, có thể kiểm chứng và đủ an toàn, tin cậy** cho bối cảnh sử dụng. Mã biên dịch thành công hoặc chạy qua một trường hợp mẫu chưa đủ để khẳng định những thuộc tính này.
+In the **CODE_QUALITY_FUNDAMENTALS** module, code quality is viewed through a program's ability to **work correctly, be understandable, be modifiable, be verifiable, and remain sufficiently secure and reliable** for its usage context. Compiling cleanly or passing a sample input is not enough to assert these attributes.
 
-## 1. Bốn hoạt động giải quyết bốn nhóm câu hỏi khác nhau
+## 1. Four Activities Answer Four Different Sets of Questions
 
-Giả sử nhóm phát triển cần thêm quy tắc miễn phí vận chuyển cho đơn hàng đủ điều kiện. Thay đổi có vẻ nhỏ, nhưng có nhiều câu hỏi: điều kiện miễn phí có được xác định tại một nơi không; đơn hàng ngay dưới ngưỡng sẽ thế nào; có ảnh hưởng đến mã khuyến mại hiện tại không; có ai nhận ra trường hợp ngoại lệ bị bỏ sót không?
+Suppose a team needs to add a free-shipping rule for qualifying orders. The change looks small, yet raises many questions: is the free-shipping condition defined in one place; what happens just below the threshold; does it affect current promo codes; will someone spot missed edge cases?
 
-| Hoạt động | Câu hỏi chính | Đóng góp cho chất lượng | Giới hạn cần nhớ |
+| Activity | Core Question | Contribution to Quality | Limitations to Remember |
 | --- | --- | --- | --- |
-| **Thiết kế (design)** | Nên tổ chức trách nhiệm, dữ liệu và quan hệ phụ thuộc thế nào? | Giảm độ phức tạp, cô lập thay đổi, làm rõ quy tắc và điểm mở rộng | Một thiết kế hợp lý vẫn có thể được triển khai sai |
-| **Kiểm thử (testing)** | Hệ thống có tạo ra hành vi mong đợi ở những tình huống đã chọn không? | Phát hiện sai lệch, bảo vệ hành vi khi sửa mã, cung cấp bằng chứng có thể chạy lại | Không bao phủ mọi đầu vào và không chứng minh tuyệt đối rằng không có lỗi |
-| **Công cụ (tooling)** | Những quy tắc và tín hiệu nào có thể kiểm tra nhất quán, nhanh và lặp lại? | Phát hiện sớm lỗi cơ học, cảnh báo rủi ro, chuẩn hóa phản hồi trong CI | Có thể bỏ sót lỗi ngữ nghĩa hoặc tạo cảnh báo không phù hợp |
-| **Rà soát (review)** | Thay đổi đã đúng ý định, phù hợp ngữ cảnh và dễ bảo trì chưa? | Bổ sung góc nhìn con người về nghiệp vụ, thiết kế, an toàn và tính dễ đọc | Phụ thuộc vào chất lượng ngữ cảnh và sự tập trung của người rà soát |
+| **Design** | How should responsibilities, data, and dependencies be organized? | Reduces complexity, isolates change, clarifies rules and extension points | A sound design can still be implemented wrongly |
+| **Testing** | Does the system produce expected behavior in selected scenarios? | Catches deviations, guards behavior during edits, provides repeatable evidence | Cannot cover all inputs and cannot prove complete absence of bugs |
+| **Tooling** | Which rules and signals can be checked consistently, quickly, and repeatedly? | Catches mechanical issues early, flags risks, standardizes CI feedback | Can miss semantic bugs or produce noisy warnings |
+| **Review** | Does the change match intent, fit context, and stay maintainable? | Adds human judgment on domain, design, security, and readability | Depends on context quality and reviewer focus |
 
-Các hoạt động **bổ trợ**, không thay thế lẫn nhau. Thiết kế làm hệ thống dễ kiểm thử; kiểm thử tạo phản hồi về thiết kế và hiện thực; công cụ giúp kiểm tra thường xuyên; rà soát đánh giá những điều mà kiểm tra tự động khó diễn đạt thành quy tắc.
+These activities **complement** rather than replace one another. Design makes systems testable; testing gives feedback on design and implementation; tooling runs frequent checks; review evaluates nuances hard to codify into automated rules.
 
-### Chất lượng là nhiều thuộc tính, không chỉ một con số
+### Quality Is Multi-Attribute, Not a Single Number
 
-- **Tính đúng đắn:** kết quả đúng quy tắc nghiệp vụ, bao gồm điều kiện biên và lỗi đầu vào.
-- **Khả năng bảo trì:** người khác có thể đọc, xác định nơi sửa và thay đổi mà ít gây hiệu ứng dây chuyền.
-- **Độ tin cậy:** xử lý hợp lý các lỗi, trạng thái bất thường và tương tác với hệ thống khác.
-- **Bảo mật:** kiểm soát dữ liệu đầu vào, quyền truy cập và thông tin nhạy cảm.
-- **Hiệu năng:** đáp ứng nhu cầu thực tế với chi phí tài nguyên chấp nhận được.
+- **Correctness:** results match business rules, including boundary conditions and invalid inputs.
+- **Maintainability:** others can read, locate edit points, and make changes with minimal ripple effects.
+- **Reliability:** sensible handling of errors, abnormal states, and interactions with external systems.
+- **Security:** proper control of input validation, access permissions, and sensitive data.
+- **Performance:** meets practical needs at acceptable resource cost.
 
-Không có kỹ thuật đơn lẻ nào tối ưu tất cả thuộc tính. Ví dụ, trừu tượng hóa thêm nhiều tầng có thể tăng tính thay thế nhưng cũng làm một luồng đơn giản khó theo dõi hơn. Quyết định chất lượng phải dựa trên rủi ro và nhu cầu cụ thể.
+No single technique optimizes every attribute. For example, adding many abstraction layers can increase swappability while making a simple flow harder to trace. Quality choices must rest on specific risks and needs.
 
-## 2. Thiết kế: phòng ngừa sự phức tạp trước khi nó lan rộng
+## 2. Design: Preventing Complexity Before It Spreads
 
-Thiết kế là cách phân chia trách nhiệm, định nghĩa ranh giới, dữ liệu và hợp đồng giữa các phần của chương trình. Mục tiêu không phải tạo nhiều lớp hay áp dụng càng nhiều mẫu thiết kế càng tốt, mà là làm cho ý định rõ và thay đổi có phạm vi dự đoán được.
+Design is how responsibilities, boundaries, data, and contracts are divided across parts of a program. The goal is not creating lots of classes or applying as many design patterns as possible, but making intent clear and change scope predictable.
 
-### Những nguyên tắc thiết kế thực dụng
+### Pragmatic Design Principles
 
-**Trách nhiệm rõ ràng và tính gắn kết cao.** Một thành phần nên có lý do thay đổi tương đối tập trung. Mã tính tiền không cần đồng thời mở kết nối cơ sở dữ liệu, gửi email và định dạng HTML. Khi các trách nhiệm bị trộn lẫn, việc kiểm tra một quy tắc nhỏ kéo theo nhiều cấu hình và tác dụng phụ.
+**Clear responsibility and high cohesion.** A component should have a relatively focused reason to change. Billing code does not need to simultaneously open database connections, send emails, and format HTML. When responsibilities mix, testing a tiny rule drags in heavy configuration and side effects.
 
-**Giảm liên kết không cần thiết.** Đặt phụ thuộc ở ranh giới thích hợp. Ví dụ, logic quyết định phí vận chuyển có thể nhận dữ liệu đơn hàng và chính sách giá, trong khi tầng ứng dụng chịu trách nhiệm truy xuất cơ sở dữ liệu. Nhờ vậy, thay đổi cơ sở dữ liệu ít ảnh hưởng đến quy tắc tính phí.
+**Reduce unnecessary coupling.** Place dependencies at appropriate boundaries. For example, shipping fee logic can receive order data and pricing policies, while the application layer handles database access. Database changes then barely affect fee rules.
 
-**Hợp đồng và bất biến rõ ràng.** Xác định đầu vào hợp lệ, đầu ra mong đợi và hành vi khi dữ liệu sai. Các câu hỏi như “số lượng có được bằng 0 không?” hay “giá có thể âm không?” cần được trả lời ở vị trí gần dữ liệu liên quan.
+**Explicit contracts and invariants.** Define valid inputs, expected outputs, and behavior on bad data. Questions like "can quantity be zero?" or "can price be negative?" should be answered close to the relevant data.
 
-**Đơn giản theo nhu cầu hiện tại.** Đặt tên diễn đạt ý định; tránh nhân bản quy tắc nghiệp vụ; chỉ tạo lớp giao diện hoặc cơ chế mở rộng khi có lợi ích cụ thể. Tách các phép tính thuần khỏi thao tác I/O thường mang lại giá trị rõ ràng hơn việc thêm một tầng trừu tượng chưa cần thiết.
+**Simplicity for current needs.** Name things to express intent; avoid duplicating business rules; add interfaces or extension mechanisms only when concrete benefits exist. Separating pure calculations from I/O operations usually delivers clearer value than adding an unneeded abstraction layer.
 
-### Ví dụ Java: giữ quy tắc tính tiền dễ hiểu và dễ kiểm thử
+### Java Example: Keeping Billing Rules Readable and Testable
 
-Xét thành phần tính thành tiền trước thuế, khuyến mại và phí vận chuyển. Ta muốn từ chối dòng hàng không hợp lệ và không để phép tính phụ thuộc vào cơ sở dữ liệu hoặc thời gian hiện tại.
+Consider a component calculating line-item subtotals before tax, discounts, and shipping. We want to reject invalid lines and keep the math independent of databases or system clocks.
 
 ~~~java
 import java.math.BigDecimal;
@@ -84,37 +84,37 @@ public final class OrderCalculator {
 }
 ~~~
 
-Ở đây, kiểu **Line** bảo vệ các bất biến: mã sản phẩm không rỗng, số lượng dương, đơn giá không âm. **OrderCalculator** chỉ cộng các dòng hợp lệ. Dùng **BigDecimal** tránh sai số biểu diễn nhị phân của **double** trong nhiều phép tính thập phân; quy tắc làm tròn và tỷ lệ chữ số thập phân cần được định nghĩa riêng khi nghiệp vụ yêu cầu.
+Here, the **Line** type protects invariants: non-blank product ID, positive quantity, non-negative unit price. **OrderCalculator** simply sums valid lines. Using **BigDecimal** avoids binary representation errors of **double** in many decimal calculations; rounding rules and decimal scale must be defined separately when business rules require them.
 
-Ví dụ sử dụng Java 17 trở lên (do có **record**). Một hệ thống thực tế còn phải quyết định giá trị trả về khi đơn hàng rỗng, đơn vị tiền tệ và vị trí áp dụng thuế/chiết khấu. Những quyết định đó là một phần của hợp đồng, không nên bị ẩn trong cách viết code.
+This example uses Java 17 or newer (due to **record**). A real system must still decide the return value for an empty order, currency units, and where taxes/discounts apply. Those decisions belong to the contract and should not be hidden in code implementation details.
 
-### Dấu hiệu thiết kế đang gây khó khăn
+### Signs That Design Is Causing Friction
 
-| Dấu hiệu | Hệ quả thường gặp | Hướng cải thiện |
+| Sign | Common Consequence | Improvement Direction |
 | --- | --- | --- |
-| Một phương thức vừa tính toán vừa ghi dữ liệu và gọi API | Kiểm thử chậm, khó cô lập nguyên nhân lỗi | Tách tính toán thuần và các thao tác bên ngoài |
-| Một quy tắc bị sao chép vào nhiều nơi | Sửa sót một nhánh dẫn đến hành vi không nhất quán | Xác định nơi sở hữu quy tắc và tái sử dụng qua giao diện rõ ràng |
-| Nhiều cờ boolean điều khiển các nhánh khó theo dõi | Số tổ hợp tăng, khó hiểu trạng thái | Đặt tên trạng thái hoặc tách trường hợp theo ý nghĩa nghiệp vụ |
-| Trừu tượng hóa sâu cho một tình huống duy nhất | Người đọc phải đi qua nhiều lớp để hiểu luồng | Đơn giản hóa cấu trúc khi chưa có nhu cầu mở rộng cụ thể |
+| One method calculates, writes data, and calls APIs | Slow tests, hard to isolate bug causes | Separate pure computation from external operations |
+| One rule copied across multiple places | Missing one branch during edits causes inconsistent behavior | Assign a clear owner for the rule and reuse via clean interface |
+| Many boolean flags driving tangled branches | Combinatorial explosion, unclear state | Name states explicitly or split cases by domain meaning |
+| Deep abstraction for a single scenario | Readers must traverse many classes to follow flow | Simplify structure until concrete extension needs arise |
 
-## 3. Kiểm thử: cung cấp bằng chứng về hành vi
+## 3. Testing: Providing Evidence of Behavior
 
-Kiểm thử trả lời câu hỏi “với điều kiện này, kết quả có phù hợp hợp đồng không?”. Một bài kiểm thử tốt mô tả hành vi quan sát được và thất bại khi hành vi đó bị phá vỡ. Kiểm thử chỉ xác nhận các tình huống nó bao phủ; vì thế việc chọn tình huống theo rủi ro quan trọng hơn đếm số lượng test.
+Testing answers "under these conditions, does the outcome honor the contract?" A good test describes observable behavior and fails when that behavior breaks. Tests only confirm the scenarios they cover; choosing scenarios by risk matters far more than counting test cases.
 
-### Những mức kiểm thử thường gặp
+### Common Testing Levels
 
-| Mức kiểm thử | Phạm vi | Ví dụ với hệ thống đặt hàng |
+| Test Level | Scope | Example in Order System |
 | --- | --- | --- |
-| **Unit test** | Một đơn vị logic nhỏ, phụ thuộc được cô lập | Tính tổng của các dòng hàng, từ chối số lượng bằng 0 |
-| **Integration test** | Sự phối hợp của các thành phần thực | Ghi và đọc đơn hàng qua repository với cơ sở dữ liệu kiểm thử |
-| **Contract test** | Cam kết giao tiếp giữa bên cung cấp và bên sử dụng | API trả đúng cấu trúc, mã lỗi và trường bắt buộc |
-| **End-to-end test** | Luồng nghiệp vụ xuyên qua nhiều phần hệ thống | Khách đặt hàng, thanh toán thử nghiệm và nhận xác nhận |
+| **Unit test** | A small unit of logic with isolated dependencies | Summing order lines, rejecting quantity 0 |
+| **Integration test** | Collaboration among real components | Writing and reading orders via repository with a test database |
+| **Contract test** | Communication commitment between provider and consumer | API returns expected schema, error codes, and required fields |
+| **End-to-end test** | Business flow spanning multiple system parts | Customer places order, runs test payment, receives confirmation |
 
-Unit test thường nhanh và cho biết vị trí lỗi tương đối rõ. Integration test phát hiện sai sót ở cấu hình, truy vấn, ánh xạ dữ liệu và giao tiếp. End-to-end test xác minh hành trình quan trọng nhưng có thể chậm và dễ chịu ảnh hưởng từ môi trường. Tỷ lệ giữa các mức nên dựa vào kiến trúc và rủi ro của sản phẩm, không phải một công thức cố định.
+Unit tests are usually fast and pinpoint defect locations fairly clearly. Integration tests catch mistakes in configuration, queries, data mapping, and communication. End-to-end tests verify key journeys yet can be slow and sensitive to environment state. Balance across levels based on architecture and product risk rather than a fixed ratio.
 
-### Viết test theo hành vi, điều kiện biên và lỗi đầu vào
+### Writing Tests Around Behavior, Boundaries, and Invalid Inputs
 
-Ví dụ dùng JUnit Jupiter (JUnit 5) để kiểm tra thành phần vừa thiết kế:
+Example using JUnit Jupiter (JUnit 5) to test the component just designed:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -155,44 +155,44 @@ class OrderCalculatorTest {
 }
 ~~~
 
-Nhóm test này kiểm tra trường hợp thông thường, tập rỗng và hai điều kiện không hợp lệ. Các rủi ro tiếp theo có thể là đầu vào **null**, tràn tài nguyên khi danh sách quá lớn, quy tắc làm tròn hoặc tính chiết khấu tại ngưỡng. Chỉ viết thêm test khi đã xác định rõ hợp đồng tương ứng; không biến hành vi tình cờ của chương trình thành yêu cầu nghiệp vụ.
+This test suite covers the normal case, an empty list, and two invalid conditions. Next risks might include **null** inputs, resource exhaustion on huge lists, rounding rules, or threshold discounts. Only write extra tests once the corresponding contract is clear; never turn accidental program behavior into a business requirement.
 
-Một cách tổ chức đơn giản là **Arrange – Act – Assert**: chuẩn bị dữ liệu, thực hiện hành vi, xác nhận kết quả. Tên test nên nói được ý nghĩa khi thất bại. Ví dụ “rejectsZeroQuantity” giúp người sửa mã hiểu ngay quy tắc nào bị phá.
+A simple structure is **Arrange – Act – Assert**: set up data, execute behavior, verify outcome. Test names should explain what went wrong when failing. For example, "rejectsZeroQuantity" immediately tells a modifier which rule broke.
 
-### Coverage không đồng nghĩa chất lượng kiểm thử
+### Coverage Does Not Equal Test Quality
 
-Độ bao phủ dòng hoặc nhánh cho biết phần mã nào đã được thực thi, nhưng không nói rằng kết quả được kiểm tra đúng. Một test chạy qua một phương thức mà không có khẳng định phù hợp có thể tăng coverage nhưng không phát hiện lỗi. Hãy xem coverage như **tín hiệu về khoảng trống**, kết hợp với chất lượng assertion, trường hợp biên, tác dụng phụ và rủi ro nghiệp vụ.
+Line or branch coverage shows which code paths executed, not whether outcomes were asserted properly. A test running through a method without meaningful assertions raises coverage yet catches no bugs. Treat coverage as a **signal for gaps**, combined with assertion quality, boundary cases, side effects, and business risks.
 
-Trong trường hợp lỗi xảy ra ngoài môi trường thật, quy trình hữu ích là: tái hiện lỗi bằng test thất bại, sửa nguyên nhân, sau đó giữ test đó để ngăn hồi quy. Tránh sửa test chỉ để hợp thức hóa kết quả sai.
+When a bug occurs in production, a helpful workflow is: reproduce the bug with a failing test, fix the root cause, and keep the test to prevent regressions. Avoid altering tests merely to legitimize wrong outputs.
 
-## 4. Công cụ: phản hồi nhanh, nhất quán và có thể lặp lại
+## 4. Tooling: Fast, Consistent, Repeatable Feedback
 
-Một nhóm không nên phụ thuộc vào việc người rà soát nhớ từng quy tắc định dạng, lỗi cú pháp, phụ thuộc dễ bị khai thác hay cảnh báo tĩnh. Công cụ tự động hóa các kiểm tra có thể diễn đạt thành quy tắc và chạy lặp lại trên máy lập trình viên cũng như trong CI (continuous integration).
+A team should not rely on reviewers memorizing formatting rules, syntax pitfalls, vulnerable dependencies, or static warnings. Tools automate checks expressible as rules and run repeatedly both locally and in CI (continuous integration).
 
-### Nhóm công cụ và mục đích
+### Tool Categories and Purposes
 
-| Nhóm | Ví dụ trong hệ sinh thái Java | Phát hiện hoặc hỗ trợ |
+| Category | Examples in Java Ecosystem | What It Detects or Supports |
 | --- | --- | --- |
-| Formatter | Spotless, google-java-format | Bố cục mã thống nhất, giảm tranh luận về định dạng |
-| Quy tắc mã nguồn | Checkstyle, PMD | Quy ước đặt tên, cấu trúc và các mẫu mã cần chú ý |
-| Phân tích tĩnh | SpotBugs, Error Prone | Một số mẫu lỗi tiềm ẩn mà không cần chạy chương trình |
-| Kiểm thử và đo lường | JUnit, JaCoCo | Chạy kiểm thử tự động, báo cáo độ bao phủ |
-| Phân tích phụ thuộc và bảo mật | OWASP Dependency-Check, công cụ quét bí mật | Cảnh báo thư viện có vấn đề đã được công bố hoặc nguy cơ lộ thông tin |
-| Tích hợp liên tục | Jenkins, GitHub Actions, GitLab CI | Chạy các bước kiểm tra khi có thay đổi và công bố kết quả |
+| Formatter | Spotless, google-java-format | Consistent code layout, fewer formatting debates |
+| Code rules | Checkstyle, PMD | Naming conventions, structural rules, notable code patterns |
+| Static analysis | SpotBugs, Error Prone | Potential bug patterns without running the program |
+| Testing and metrics | JUnit, JaCoCo | Automated test execution, coverage reporting |
+| Dependency & security analysis | OWASP Dependency-Check, secret scanners | Advisories for known vulnerable libraries or secret leaks |
+| Continuous integration | Jenkins, GitHub Actions, GitLab CI | Runs checks on changes and publishes results |
 
-Danh sách là ví dụ về loại công cụ, không có nghĩa dự án phải dùng tất cả. Mỗi công cụ có phạm vi phát hiện, cấu hình, tốc độ và khả năng cảnh báo sai khác nhau. Một cảnh báo cần được kiểm tra ngữ cảnh; không phải mọi cảnh báo đều tương đương lỗi thực tế.
+This list illustrates tool types, not a mandate to adopt every tool. Each tool differs in detection scope, configuration, speed, and false-positive rate. Warnings require contextual review; not every warning represents a real bug.
 
-### Ví dụ luồng phản hồi cho một pull request
+### Example Feedback Flow for a Pull Request
 
 ~~~mermaid
 flowchart TD
-    A[Thay đổi mã và test] --> B[Formatter và quy tắc mã]
-    B --> C[Build và unit test]
-    C --> D[Phân tích tĩnh và kiểm tra phụ thuộc]
-    D --> E[Integration test phù hợp]
-    E --> F[Rà soát mã nguồn]
-    F --> G[Merge khi đáp ứng tiêu chí]
-    B --> H[Phản hồi sửa lỗi]
+    A[Code and test changes] --> B[Formatter and code rules]
+    B --> C[Build and unit tests]
+    C --> D[Static analysis and dependency checks]
+    D --> E[Appropriate integration tests]
+    E --> F[Code review]
+    F --> G[Merge when criteria are met]
+    B --> H[Fix feedback]
     C --> H
     D --> H
     E --> H
@@ -200,80 +200,80 @@ flowchart TD
     H --> A
 ~~~
 
-Luồng trên minh họa các cổng kiểm tra; trong thực tế, nhiều job độc lập có thể chạy song song để giảm thời gian chờ. Nên chạy kiểm tra nhanh trước hoặc đồng thời với kiểm tra đắt hơn, và đảm bảo thất bại thực sự chặn bước cần bảo vệ. Với lỗi chỉ xuất hiện ở tích hợp thực, test đơn vị dù chạy xanh cũng không đủ.
+The flow above illustrates check gates; in practice, independent jobs can run in parallel to cut wait times. Run fast checks before or alongside slower ones, and ensure failures truly block the protected step. For bugs appearing only in real integrations, passing unit tests alone is insufficient.
 
-### Cách sử dụng công cụ có trách nhiệm
+### Using Tools Responsibly
 
-1. **Đặt quy tắc rõ ràng:** mọi thành viên biết điều gì là lỗi chặn merge, điều gì chỉ là cảnh báo cần xem xét.
-2. **Giữ kết quả có thể tái hiện:** khóa hoặc kiểm soát phiên bản công cụ, phụ thuộc và cấu hình; hạn chế tình trạng máy này xanh, máy khác đỏ.
-3. **Xử lý cảnh báo theo rủi ro:** ưu tiên lỗi có bằng chứng, có tác động lớn hoặc dễ khai thác; ghi rõ lý do nếu chấp nhận ngoại lệ.
-4. **Theo dõi thời gian phản hồi:** một pipeline quá chậm khiến phản hồi đến muộn và tăng chi phí sửa lỗi.
-5. **Không chạy công cụ để tạo điểm số:** sửa nguyên nhân gây vấn đề; không xóa assertion, tắt kiểm tra quan trọng hoặc tăng ngưỡng tùy tiện chỉ để CI xanh.
+1. **Set clear rules:** everyone knows what blocks a merge versus what is an advisory warning.
+2. **Keep results reproducible:** pin or control tool, dependency, and config versions; avoid "green on my machine, red on yours."
+3. **Triage warnings by risk:** prioritize issues with concrete evidence, high impact, or easy exploitability; document rationale when granting exceptions.
+4. **Watch feedback speed:** overly slow pipelines delay feedback and raise fix costs.
+5. **Do not game tool scores:** fix the underlying cause; never delete assertions, disable critical checks, or raise thresholds arbitrarily just to make CI green.
 
-Ví dụ, formatter giúp loại bỏ thay đổi khoảng trắng gây nhiễu trong pull request. Khi phần cơ học đã được tự động hóa, người rà soát có thêm thời gian tập trung vào tính đúng đắn và lựa chọn thiết kế.
+For instance, formatters remove noisy whitespace diffs from pull requests. Once mechanical details are automated, reviewers gain time to focus on correctness and design choices.
 
-## 5. Rà soát mã nguồn: đánh giá ngữ cảnh mà máy khó hiểu
+## 5. Code Review: Evaluating Context That Machines Struggle to Understand
 
-Code review là hoạt động một hoặc nhiều người khác đọc thay đổi, hỏi về ý định và kiểm tra tác động. Một review tốt không chỉ tìm “đoạn code xấu”, mà xác nhận **vấn đề được giải đúng**, các ngoại lệ được xử lý và người bảo trì sau này có thể hiểu quyết định.
+Code review is the activity where one or more peers read a change, question intent, and inspect impact. A good review does not merely hunt for "ugly code," but confirms **the right problem is solved properly**, edge cases are handled, and future maintainers can understand the decisions.
 
-### Người tạo thay đổi nên cung cấp gì?
+### What Should the Change Author Provide?
 
-Một pull request dễ rà soát thường nêu rõ: vấn đề hoặc yêu cầu, hành vi trước/sau, phạm vi thay đổi, cách kiểm chứng, những quyết định thiết kế quan trọng và rủi ro còn lại. Nếu thay đổi ảnh hưởng dữ liệu, API hoặc cấu hình triển khai, hãy diễn giải tác động để người khác không phải suy đoán từ từng dòng mã.
+An easy-to-review pull request typically states: the problem or requirement, before/after behavior, change scope, verification steps, key design decisions, and remaining risks. If the change affects data, APIs, or deployment config, explain the impact so reviewers do not have to guess from raw diffs.
 
-Ví dụ mô tả thay đổi ngắn:
+Example short change description:
 
-> **Yêu cầu:** Dòng đơn hàng phải có số lượng dương. **Trước:** dữ liệu số lượng bằng 0 có thể đi qua hàm tính tổng. **Sau:** tạo dòng hàng không hợp lệ phát sinh IllegalArgumentException. **Kiểm chứng:** bổ sung unit test cho số lượng bằng 0, tổng nhiều dòng và đơn hàng rỗng.
+> **Requirement:** Order lines must have positive quantity. **Before:** data with quantity 0 could pass into subtotal calculation. **After:** creating an invalid line throws IllegalArgumentException. **Verification:** added unit tests for zero quantity, multi-line sums, and empty orders.
 
-### Người rà soát nên hỏi gì?
+### What Should Reviewers Ask?
 
-- **Nghiệp vụ:** kết quả có phù hợp yêu cầu và các trường hợp biên không? Quy tắc có đang bị định nghĩa ở nhiều nơi?
-- **Thiết kế:** thay đổi có đặt đúng trách nhiệm không? Có ràng buộc thêm thành phần khác một cách không cần thiết không?
-- **An toàn:** đầu vào, phân quyền, dữ liệu nhạy cảm, lỗi và thông điệp trả về có được xử lý hợp lý không?
-- **Kiểm thử:** test có thể thất bại trước một lỗi thật không? Có thiếu trường hợp tích hợp hoặc hồi quy quan trọng?
-- **Vận hành:** khi lỗi xảy ra có cách phát hiện, truy vết và khôi phục phù hợp không? Thay đổi có tương thích với dữ liệu cũ không?
-- **Khả năng hiểu:** tên gọi, cách phân tách và tài liệu có giúp người đọc kế tiếp hiểu ý định không?
+- **Domain:** do outputs match requirements and edge cases? Is the rule duplicated elsewhere?
+- **Design:** does the change place responsibilities cleanly? Does it couple components unnecessarily?
+- **Security:** are inputs, permissions, sensitive data, errors, and returned messages handled safely?
+- **Testing:** would tests fail on a real bug? Are critical integration or regression cases missing?
+- **Operations:** if failures occur, are detection, tracing, and recovery adequate? Is the change compatible with existing data?
+- **Understandability:** do names, separation, and docs help the next reader grasp intent?
 
-Phản hồi nên cụ thể và có lý do, ví dụ: “Trường hợp số lượng bằng 0 cần bị từ chối theo hợp đồng của Line; thêm một test cho đầu vào này nhé”, thay vì “Code chưa sạch”. Tách lỗi bắt buộc sửa khỏi gợi ý về phong cách. Tác giả cũng cần phản hồi bằng lý do kỹ thuật khi có đánh đổi hợp lệ. Review là trao đổi hai chiều và là cơ hội chia sẻ hiểu biết về hệ thống.
+Feedback should be specific and reasoned, e.g., "Zero quantity must be rejected per Line's contract; please add a test for this input," rather than "Code isn't clean." Separate mandatory fixes from style suggestions. Authors should also explain valid trade-offs with technical reasoning. Review is a two-way conversation and an opportunity to share system knowledge.
 
-### Review không phải lớp bảo vệ duy nhất
+### Review Is Not the Only Line of Defense
 
-Khi pull request rất lớn, trộn refactor với đổi hành vi hoặc thiếu cách chạy lại kết quả, người rà soát khó đánh giá. Hãy chia thay đổi thành phần có ý nghĩa, dùng kiểm tra tự động để giảm nhiễu và nhấn mạnh vùng rủi ro cao. Một lượt phê duyệt không thay thế cho kiểm thử tích hợp hoặc đo lường hệ thống sau triển khai.
+When a pull request is huge, mixes refactoring with behavioral changes, or lacks reproduction instructions, reviewers struggle to evaluate it. Break changes into meaningful pieces, use automated checks to reduce noise, and highlight high-risk areas. One approval does not replace integration testing or post-deploy monitoring.
 
-## 6. Kết hợp bốn hoạt động trong một thay đổi thực tế
+## 6. Combining the Four Activities in a Real Change
 
-Giả sử cần bổ sung quy tắc: **đơn hàng có tạm tính từ 500.000 đồng được miễn phí vận chuyển**, còn đơn hàng thấp hơn trả 30.000 đồng. Đây là ví dụ giả định để thực hành; quy định thực tế cần do nghiệp vụ xác nhận.
+Suppose we need to add the rule: **orders with a subtotal of 500,000 VND or more get free shipping**, while lower orders pay 30,000 VND. This is a hypothetical practice example; actual rules must be confirmed by business owners.
 
-**Bước 1 — Làm rõ hợp đồng.** “Tạm tính” là trước hay sau khuyến mại? Đơn hàng bằng đúng ngưỡng có được miễn phí không? Trường hợp rỗng, tiền tệ khác hoặc đơn hàng bị hủy xử lý thế nào? Đây là câu hỏi cần làm rõ trước khi code.
+**Step 1 — Clarify the contract.** Is "subtotal" before or after promotions? Do orders equal to the threshold qualify? How are empty orders, foreign currencies, or cancelled orders handled? These questions must be clarified before coding.
 
-**Bước 2 — Thiết kế trách nhiệm.** Đặt phép tính phí vào một thành phần riêng nhận tạm tính và chính sách phí, tránh cho nó trực tiếp gọi cơ sở dữ liệu hay API vận chuyển. Giữ quy tắc điều kiện tại một nơi để màn hình và API không tự tính theo hai cách.
+**Step 2 — Design responsibilities.** Put fee calculation into a separate component receiving subtotal and fee policy, keeping it from calling databases or shipping APIs directly. Keep the threshold rule in one place so UI and API do not calculate differently.
 
-**Bước 3 — Chọn test theo ranh giới.** Ít nhất kiểm tra tạm tính **499.999**, **500.000**, **500.001** đồng; xác nhận dữ liệu không hợp lệ được xử lý theo hợp đồng; thêm integration test khi thay đổi cả phần kết nối đơn hàng và vận chuyển.
+**Step 3 — Pick boundary tests.** Test at least subtotals of **499,999**, **500,000**, and **500,001** VND; confirm invalid inputs follow the contract; add integration tests if touching order-to-shipping wiring.
 
-**Bước 4 — Chạy kiểm tra tự động.** Formatter và build bảo đảm tính nhất quán cơ bản; unit test kiểm tra quy tắc; phân tích tĩnh và quét phụ thuộc phản hồi thêm rủi ro; kiểm tra tích hợp xác nhận hệ thống kết nối được.
+**Step 4 — Run automated checks.** Formatters and builds ensure baseline consistency; unit tests verify the rule; static analysis and dependency scans surface extra risks; integration checks confirm components connect properly.
 
-**Bước 5 — Rà soát thay đổi.** Người review xác nhận ngưỡng, thời điểm áp dụng khuyến mại, vị trí sở hữu quy tắc và tính đủ của test. Nếu phát hiện “tạm tính” đang được hiểu khác nhau giữa các nhóm, phải quay lại làm rõ hợp đồng.
+**Step 5 — Review the change.** Reviewers verify the threshold, promotion timing, rule ownership, and test sufficiency. If review reveals "subtotal" is interpreted differently across teams, go back to clarify the contract.
 
-**Bước 6 — Theo dõi sau tích hợp.** Quan sát tỷ lệ lỗi và tình huống tính phí bất thường; giữ test hồi quy khi đã sửa một lỗi. Phản hồi từ vận hành có thể dẫn tới điều chỉnh thiết kế và bộ test.
+**Step 6 — Monitor after integration.** Watch error rates and unusual fee charges; retain regression tests after fixing any bug. Operational feedback may drive adjustments to design and test suites.
 
-Điểm quan trọng là các bước tạo thành **vòng phản hồi**. Một bài test khó viết có thể cho thấy thiết kế gắn chặt vào I/O; cảnh báo lặp lại có thể gợi ý một quy tắc kiến trúc; nhận xét từ review có thể làm lộ trường hợp nghiệp vụ chưa rõ. Khi xuất hiện thông tin mới, quay lại bước cần thiết thay vì coi quy trình là dây chuyền một chiều.
+Crucially, these steps form a **feedback loop**. A hard-to-write test may expose tight I/O coupling; recurring warnings may suggest an architectural rule; review comments may uncover an unclarified business edge case. When new facts emerge, revisit the relevant step rather than treating the process as a one-way assembly line.
 
-## 7. Lựa chọn mức đầu tư theo rủi ro
+## 7. Choosing Investment Level by Risk
 
-Không phải thay đổi nào cũng cần cùng mức kiểm chứng. Sửa câu chữ trong tài liệu và đổi thuật toán tính tiền có tác động rất khác nhau. Có thể cân nhắc:
+Not every change needs the same verification effort. Fixing typos in docs and changing a billing algorithm carry vastly different stakes. Consider:
 
-| Tình huống | Ưu tiên hợp lý |
+| Situation | Reasonable Priority |
 | --- | --- |
-| Đổi tên biến nội bộ, không đổi hành vi | Formatter, build/test liên quan, review nhanh để xác nhận tính rõ ràng |
-| Thay quy tắc giá, thuế hoặc quyền truy cập | Làm rõ hợp đồng, test biên và nhánh lỗi, review chuyên sâu về nghiệp vụ/an toàn |
-| Đổi truy vấn hoặc ánh xạ cơ sở dữ liệu | Integration test với môi trường đại diện, xem xét tương thích dữ liệu và hiệu năng |
-| Thêm phụ thuộc hoặc cập nhật phiên bản thư viện | Quét lỗ hổng/phụ thuộc, kiểm thử tương thích, kiểm tra giấy phép theo quy định dự án |
-| Thay đổi giao tiếp giữa các dịch vụ | Contract/integration test, xử lý timeout và lỗi, review cách triển khai/khôi phục |
+| Renaming internal variable, no behavioral change | Formatter, build/relevant tests, quick review for clarity |
+| Changing pricing, tax, or access-control rules | Clarify contract, boundary & error-branch tests, deep business/security review |
+| Changing database queries or mappings | Integration tests on representative environment, data compatibility & performance checks |
+| Adding dependencies or upgrading library versions | Vulnerability/dependency scan, compatibility tests, license check per project policy |
+| Changing inter-service communication | Contract/integration tests, timeout & error handling, rollout/recovery review |
 
-Một chỉ số đơn lẻ như coverage cao, không có cảnh báo tĩnh hoặc số người phê duyệt nhiều không phản ánh toàn bộ chất lượng. Nên kết hợp tín hiệu **trước tích hợp** (test thất bại, thời gian phản hồi, lỗi review có giá trị) với tín hiệu **sau triển khai** (lỗi lọt ra ngoài, tỷ lệ thay đổi gây sự cố, thời gian phục hồi) và đọc chúng theo bối cảnh. Tránh thưởng phạt dựa trên một điểm số khiến nhóm tối ưu chỉ số thay vì cải thiện sản phẩm.
+A single metric like high coverage, zero static warnings, or many approvals does not capture full quality. Combine **pre-integration** signals (failing tests, feedback turnaround, valuable review catches) with **post-deploy** signals (escaped defects, change-failure rate, recovery time) and read them in context. Avoid rewarding or penalizing based on one score, which pushes teams to game metrics instead of improving the product.
 
-## 8. Bài tập tự luyện
+## 8. Self-Practice Exercise
 
-Một đồng nghiệp đề xuất viết hàm như sau để tính phí vận chuyển:
+A teammate proposes writing the following method to calculate shipping fees:
 
 ~~~java
 double shippingFee(double subtotal) {
@@ -284,15 +284,15 @@ double shippingFee(double subtotal) {
 }
 ~~~
 
-Hãy tự trả lời:
+Answer on your own:
 
-1. **Thiết kế:** Điều kiện và kiểu dữ liệu nào cần thay đổi nếu yêu cầu là “từ 500.000 đồng”? Nên xử lý đầu vào âm ở đâu? Có nên đưa ngưỡng và phí vào cấu hình/chính sách nếu chúng thường thay đổi?
-2. **Kiểm thử:** Đề xuất ít nhất bốn trường hợp, trong đó có các giá trị ngay dưới, bằng và trên ngưỡng. Nêu kết quả mong đợi.
-3. **Công cụ:** Công cụ nào sẽ giúp phát hiện lỗi cú pháp/kiểu dữ liệu? Công cụ nào có thể chạy tự động các test vừa viết? Công cụ phân tích tĩnh có chắc chắn nhận ra sai quy tắc “từ” với “lớn hơn” không?
-4. **Rà soát:** Bạn sẽ viết một bình luận cụ thể thế nào để người tạo thay đổi hiểu lỗi nghiệp vụ và cách xác nhận bản sửa?
+1. **Design:** Which condition and data type need changing if the rule is "from 500,000 VND"? Where should negative inputs be handled? Should threshold and fee move to config/policy if they change often?
+2. **Testing:** Propose at least four test cases, including values just below, equal to, and above the threshold. State expected outputs.
+3. **Tooling:** Which tool catches syntax/type errors? Which tool automatically runs your tests? Will static analysis reliably catch the mismatch between "from" and "greater than"?
+4. **Review:** How would you write a concrete review comment so the author understands the business bug and how to verify the fix?
 
-**Gợi ý tự kiểm tra:** Trong ví dụ giả định ở mục 6, giá trị bằng đúng 500.000 đồng phải được miễn phí. Vì vậy, điều kiện **>** hiện tại có lỗi ranh giới. Công cụ không hiểu yêu cầu nghiệp vụ sẽ khó phát hiện lỗi này nếu không có test hoặc quy tắc phù hợp. Khi sử dụng số tiền trong Java, nên xem xét **BigDecimal** và quy định rõ đơn vị cùng chính sách làm tròn.
+**Self-check hints:** In the hypothetical rule from Section 6, exactly 500,000 VND must get free shipping. Thus the current **>** condition has a boundary bug. Tools unaware of business requirements struggle to detect this without tests or custom rules. When handling money in Java, consider **BigDecimal** and explicitly define currency units and rounding policies.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Thiết kế** giảm nguy cơ tạo ra hệ thống khó thay đổi; **kiểm thử** cung cấp bằng chứng có thể lặp lại về hành vi; **công cụ** giữ phản hồi nhanh và nhất quán; **rà soát** bổ sung đánh giá ngữ cảnh và chia sẻ hiểu biết. Chất lượng mã nguồn tốt xuất hiện khi bốn hoạt động liên kết thành một quá trình học hỏi và sửa sai liên tục, phù hợp với rủi ro thực tế của hệ thống.
+**Design** lowers the risk of building hard-to-change systems; **testing** provides repeatable evidence of behavior; **tooling** keeps feedback fast and consistent; **review** adds contextual judgment and shared knowledge. Strong code quality emerges when these four activities connect into a continuous learning and error-correction loop matched to real system risk.

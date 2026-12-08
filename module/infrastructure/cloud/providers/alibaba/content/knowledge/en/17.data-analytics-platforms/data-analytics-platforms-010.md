@@ -1,67 +1,69 @@
-# Lineage, chất lượng dữ liệu và phân quyền khai thác trên Alibaba Cloud
+# Lineage, Data Quality, and Access Permissions on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu bài học
+## 1. Context and Lesson Objectives
 
-Một doanh nghiệp thương mại điện tử chạy **Spring Boot trên ECS/ACK**; đơn hàng nằm trong **ApsaraDB RDS for MySQL**, sự kiện ứng dụng nằm trong **OSS/SLS**, dữ liệu phân tích được nạp sang **MaxCompute**, tổng hợp doanh thu được cung cấp qua **Hologres** và dashboard **Quick BI**. Khi báo cáo “Doanh thu hôm nay” giảm bất thường, người phụ trách cần trả lời ba câu hỏi:
+An e-commerce enterprise runs **Spring Boot on ECS/ACK**; orders reside in **ApsaraDB RDS for MySQL**, application events are stored in **OSS/SLS**, analytical data is ingested into **MaxCompute**, and revenue aggregations are served via **Hologres** and **Quick BI** dashboards. When the “Today’s Revenue” report drops abnormally, the person in charge needs to answer three questions:
 
-1. **Lineage — dữ liệu đến từ đâu?** Báo cáo lấy từ bảng nào, qua những phép biến đổi nào, và sẽ ảnh hưởng hệ thống nào nếu sửa một cột nguồn?
-2. **Chất lượng — số liệu có đáng tin?** Có thiếu partition, trùng order_id, currency sai, tổng tiền âm, dữ liệu đến trễ hoặc thay đổi schema không?
-3. **Quyền khai thác — ai được xem hoặc xuất dữ liệu?** Chuyên viên tài chính được đọc tổng doanh thu, nhưng có nên xem số điện thoại hay địa chỉ khách hàng và tải toàn bộ bảng giao dịch không?
+1. **Lineage — where does the data come from?** Which tables does the report read from, through which transformations, and which systems will be impacted if a source column is modified?
+2. **Quality — are the numbers trustworthy?** Are there missing partitions, duplicate `order_id`s, invalid currencies, negative total amounts, late-arriving data, or schema changes?
+3. **Access permissions — who can view or export the data?** Finance specialists are allowed to read total revenue, but should they be able to view customer phone numbers or addresses and download the entire transaction table?
 
-Ba trụ cột này kết hợp thành **quản trị dữ liệu (data governance)**: biết nguồn gốc, xác nhận độ tin cậy và chỉ cho đúng đối tượng sử dụng trong phạm vi cần thiết. Một hệ thống data warehouse chạy nhanh nhưng không có lineage và kiểm tra chất lượng có thể trả lời sai; một kho dữ liệu sạch nhưng phân quyền sai có thể dẫn tới lộ dữ liệu.
+These three pillars combine into **data governance**: knowing the origin, validating trustworthiness, and granting access only to the right principals within the necessary scope. A fast data warehouse without lineage and quality checks can return wrong answers; a clean data warehouse with wrong permissions can cause data leaks.
 
-Bài **“Lineage, chất lượng dữ liệu và phân quyền khai thác”** thuộc chương **Nền tảng dữ liệu và phân tích**, mô-đun **CLOUD_PROVIDERS_ALIBABA**. Bài sử dụng các dịch vụ như **DataWorks, Data Map, Data Quality, Data Security Guard, MaxCompute, Hologres, Data Lake Formation (DLF), OSS, RDS và Quick BI** để minh họa một hệ thống phân tích vận hành an toàn, mở rộng được và có kiểm soát chi phí.
+The lesson **“Lineage, Data Quality, and Access Permissions”** belongs to the **Data & Analytics Platforms** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. It uses services such as **DataWorks, Data Map, Data Quality, Data Security Guard, MaxCompute, Hologres, Data Lake Formation (DLF), OSS, RDS, and Quick BI** to illustrate an analytical system that operates securely, scales effectively, and keeps costs under control.
 
-### 1.1. Sau khi học, bạn có thể
+### 1.1. Learning Outcomes
 
-1. Phân biệt **metadata, catalog, table lineage, column lineage, task dependency và business lineage**.
-2. Dùng **DataWorks Data Map** để tra nguồn, đích, impact analysis và nhận ra những cạnh lineage không thể suy ra tự động.
-3. Thiết kế **hợp đồng dữ liệu (data contract)**, owner, freshness SLO và bộ quy tắc chất lượng cho đơn hàng, sự kiện và tổng hợp.
-4. Cấu hình và giải thích workflow **DataWorks Data Quality**: templates, rules, monitors, scheduling, strong/weak policies, blocking và alert.
-5. Phân biệt **quyền RAM, quyền DataWorks workspace, quyền MaxCompute object, LabelSecurity, Row Access Policy, quyền Hologres/OSS và quyền xem báo cáo**.
-6. Lập kế hoạch bảo vệ dữ liệu nhạy cảm bằng **Data Security Guard**: classification/grading, detection, masking, risk detection và audit.
-7. Thiết kế quyền đọc tối thiểu và quy trình request–approve–expire–revoke cho nhà phân tích hoặc một dashboard.
-8. Xử lý sự cố chất lượng bằng lineage để khoanh vùng downstream, dừng phát hành dữ liệu sai rồi backfill có đối soát.
-9. Thực hành trong sandbox với dữ liệu giả, kiểm thử cảnh báo, quyền truy cập, rollback và cleanup.
-10. Lập bảng lựa chọn DataWorks edition, tài nguyên, compute charges và chi phí governance đúng hoàn cảnh.
+After completing this lesson, you will be able to:
 
-### 1.2. Phạm vi và giới hạn
+1. Distinguish **metadata, catalog, table lineage, column lineage, task dependency, and business lineage**.
+2. Use **DataWorks Data Map** to trace sources, targets, and impact analysis, and recognize lineage edges that cannot be inferred automatically.
+3. Design a **data contract**, owner, freshness SLO, and quality rule set for orders, events, and aggregations.
+4. Configure and explain the **DataWorks Data Quality** workflow: templates, rules, monitors, scheduling, strong/weak policies, blocking, and alerting.
+5. Distinguish **RAM permissions, DataWorks workspace roles, MaxCompute object permissions, LabelSecurity, Row Access Policy, Hologres/OSS permissions, and report viewing permissions**.
+6. Plan sensitive data protection with **Data Security Guard**: classification/grading, detection, masking, risk detection, and auditing.
+7. Design least-privilege read permissions and a request–approve–expire–revoke workflow for analysts or a dashboard.
+8. Handle quality incidents using lineage to isolate downstream impact, halt publication of bad data, and run reconciled backfills.
+9. Practice in a sandbox with synthetic data, testing alerts, access permissions, rollback, and cleanup.
+10. Build a selection table for DataWorks editions, resources, compute charges, and governance costs suited to the context.
 
-- **DataWorks** hỗ trợ phát triển, điều phối, quản lý metadata, chất lượng và quyền tùy phiên bản; **nó không thay thế tài nguyên thực thi/lưu trữ** MaxCompute, Hologres, EMR hoặc OSS.
-- Ví dụ SQL dùng **MaxCompute SQL/SQL phổ biến ở mức minh họa**. Với Hologres (PostgreSQL-compatible), RDS MySQL hoặc Spark SQL, cú pháp, kiểu dữ liệu và permission model có thể khác.
-- Quyền xem **metadata** không đồng nghĩa quyền **SELECT bảng dữ liệu**, và quyền SELECT không nhất thiết bao gồm **download/export**.
-- **Dữ liệu đã được xem/sao chép ra ngoài** không thể được thu hồi bằng cách REVOKE một quyền database.
-- Mọi dashboard và query trong bài dùng dữ liệu giả; không dùng đơn hàng, số điện thoại hay AccessKey production để thực hành.
-- Chức năng có thể thay đổi theo **region, edition, engine version và entitlement** trong năm 2026; cần kiểm tra Console và tài liệu tại thời điểm triển khai.
+### 1.2. Scope and Boundaries
 
-## 2. Bốn khái niệm nền tảng: data asset, metadata, lineage, quality
+- **DataWorks** supports development, orchestration, metadata management, data quality, and permissions depending on the edition; **it does not replace the execution/storage resources** of MaxCompute, Hologres, EMR, or OSS.
+- SQL examples use **common MaxCompute SQL / standard SQL at an illustrative level**. For Hologres (PostgreSQL-compatible), RDS MySQL, or Spark SQL, syntax, data types, and permission models may differ.
+- Permission to view **metadata** is not equivalent to **SELECT permission on the data table**, and SELECT permission does not necessarily include **download/export**.
+- **Data that has already been viewed/copied out** cannot be revoked by issuing a `REVOKE` on a database permission.
+- All dashboards and queries in this lesson use synthetic data; never use production orders, phone numbers, or AccessKeys for practice.
+- Features may change by **region, edition, engine version, and entitlement** in 2026; verify the Console and documentation at implementation time.
 
-| Khái niệm | Định nghĩa | Ví dụ từ ứng dụng bán hàng |
+## 2. Four Foundational Concepts: Data Asset, Metadata, Lineage, Quality
+
+| Concept | Definition | Example from the e-commerce app |
 |---|---|---|
-| **Data asset** | Bảng, file, dataset, API, model hoặc báo cáo có giá trị nghiệp vụ | fact_orders_daily |
-| **Technical metadata** | Schema, kiểu cột, location, partition, owner, lifecycle, storage size | order_id STRING, dt STRING |
-| **Business metadata** | Mô tả, định nghĩa chỉ số, đơn vị, owner/steward, độ nhạy | net_revenue là doanh thu sau hoàn tiền |
-| **Operational metadata** | Lịch chạy, task status, updated time, row counts, cost, SLA | ETL hoàn tất lúc 02:15 |
-| **Data lineage** | Quan hệ nguồn → phép biến đổi → đầu ra và tác động | RDS.orders → ods_orders → dwd_orders → dws_sales |
-| **Data quality** | Tính phù hợp với yêu cầu sử dụng: đầy đủ, hợp lệ, duy nhất, nhất quán, đúng hạn | order_id không trùng, doanh thu >= 0 theo định nghĩa |
-| **Data ownership** | Trách nhiệm ra quyết định và xử lý chất lượng/đặc tả | Finance owner của revenue metric |
-| **Data access policy** | Quyền cho một principal thực hiện hành động trên asset | finance-analyst SELECT view tổng hợp |
-| **Sensitivity classification** | Phân nhóm mức nhạy cảm cho table/column | phone/email = dữ liệu nhạy cảm |
-| **Data contract** | Thỏa thuận producer–consumer về schema, semantics, SLO và quy trình thay đổi | order_status enum, freshness < 2 giờ |
+| **Data asset** | A table, file, dataset, API, model, or report with business value | `fact_orders_daily` |
+| **Technical metadata** | Schema, column types, location, partition, owner, lifecycle, storage size | `order_id STRING`, `dt STRING` |
+| **Business metadata** | Description, metric definitions, units, owner/steward, sensitivity | `net_revenue` is revenue after refunds |
+| **Operational metadata** | Schedule, task status, updated time, row counts, cost, SLA | ETL completed at 02:15 |
+| **Data lineage** | Source → transformation → output and impact relationships | `RDS.orders → ods_orders → dwd_orders → dws_sales` |
+| **Data quality** | Fitness for intended use: complete, valid, unique, consistent, timely | `order_id` non-duplicate, revenue >= 0 per definition |
+| **Data ownership** | Accountability for decisions and handling quality/specifications | Finance owner of the revenue metric |
+| **Data access policy** | Permissions allowing a principal to perform actions on an asset | `finance-analyst` SELECT on aggregate view |
+| **Sensitivity classification** | Grouping tables/columns by sensitivity level | `phone`/`email` = sensitive data |
+| **Data contract** | Producer–consumer agreement on schema, semantics, SLO, and change process | `order_status` enum, freshness < 2 hours |
 
-**Data asset được đặt tên không có nghĩa đã được quản trị.** Cần có chủ sở hữu, mô tả, lineage, tiêu chí chất lượng, phân loại dữ liệu và cách xin quyền.
+**Having a named data asset does not mean it is governed.** It requires an owner, description, lineage, quality criteria, data classification, and a permission request workflow.
 
-### 2.1. Technical lineage khác business lineage
+### 2.1. Technical Lineage vs. Business Lineage
 
-**Technical lineage** mô tả bảng/cột từ task SQL hoặc đồng bộ. **Business lineage** liên kết số liệu dashboard với khái niệm như doanh thu thuần, chiết khấu, số đơn hoàn tất. Một cột tên **amount** có thể là tiền trước giảm giá, sau giảm giá hoặc số đã thanh toán. SQL lineage có thể chỉ ra đường chuyển dữ liệu nhưng không tự định nghĩa ý nghĩa kế toán của cột.
+**Technical lineage** describes tables/columns derived from SQL tasks or synchronization jobs. **Business lineage** links dashboard figures to concepts such as net revenue, discounts, and completed order counts. A column named **amount** might represent pre-discount amount, post-discount amount, or paid amount. SQL lineage can show the data movement path, but it does not automatically define the accounting meaning of a column.
 
-Do đó **business glossary/data dictionary** phải bổ sung định nghĩa metric và stewardship. Một báo cáo có lineage kỹ thuật đầy đủ vẫn có thể sai vì hai phòng ban dùng định nghĩa “đơn hàng thành công” khác nhau.
+Therefore, a **business glossary/data dictionary** must supplement metric definitions and stewardship. A report with complete technical lineage can still be wrong because two departments use different definitions of a “successful order.”
 
-### 2.2. Data dependency không phải data lineage
+### 2.2. Task Dependency Is Not Data Lineage
 
-Task A được scheduler cấu hình chạy trước task B **không chứng minh** B thực sự đọc dữ liệu A. Ngược lại, B có thể đọc bảng C thông qua script/connection ngoài DataWorks mà scheduler không thấy. **Task dependency** dùng để điều phối; **data lineage** nói về dữ liệu thực đi qua table/column/field. Hai đồ thị có thể bổ sung nhưng không thể thay nhau.
+Configuring the scheduler so Task A runs before Task B **does not prove** that Task B actually reads Task A’s data. Conversely, Task B might read Table C via a script or external connection outside DataWorks that the scheduler cannot see. **Task dependency** is for orchestration; **data lineage** describes actual data flowing through tables, columns, and fields. The two graphs complement each other, but they cannot replace each other.
 
-## 3. Kiến trúc tham chiếu từ hệ thống giao dịch đến dashboard
+## 3. Reference Architecture from Transactional System to Dashboard
 
 ~~~mermaid
 flowchart LR
@@ -87,108 +89,108 @@ flowchart LR
     ACL -. "enforce" .-> HOL
 ~~~
 
-### 3.1. Trách nhiệm từng lớp
+### 3.1. Responsibilities by Layer
 
-| Lớp | Dữ liệu/chức năng | Ai kiểm soát? |
+| Layer | Data / Function | Who Controls It? |
 |---|---|---|
-| **RDS/OSS** | Nguồn nghiệp vụ, object và event gốc | App owner, DBA, storage owner |
-| **DataWorks Data Integration** | Batch/CDC synchronization, schema mapping, lịch nạp | Data engineer, platform |
-| **MaxCompute ODS** | Bản sao gần nguồn, partition theo ngày | Data engineering, source steward |
-| **MaxCompute DWD** | Dữ liệu đã làm sạch, chuẩn hóa key/currency/status | Domain data owner |
-| **MaxCompute DWS/ADS** | Aggregates và data mart có hợp đồng metric | Data product owner |
-| **Hologres** | Serving query nhanh/SQL cho BI hoặc ứng dụng | Analytics platform/team |
-| **Quick BI** | Dataset/dashboard/role-level consumption | BI owner và người duyệt khai thác |
-| **Data Map** | Tìm kiếm, mô tả, lineage, impact | Metadata steward |
-| **Data Quality** | Rule checks, alert, block downstream | Producer + data steward |
-| **Data Security Guard** | Phát hiện dữ liệu nhạy cảm, masking, risk audit | Security/data governance |
-| **MaxCompute/OSS/Hologres ACL** | Quyền đọc/ghi/export thật | Resource owner/security admin |
+| **RDS/OSS** | Business source, raw objects, and events | App owner, DBA, storage owner |
+| **DataWorks Data Integration** | Batch/CDC synchronization, schema mapping, ingestion schedule | Data engineer, platform |
+| **MaxCompute ODS** | Near-source copy, partitioned by day | Data engineering, source steward |
+| **MaxCompute DWD** | Cleaned data, standardized keys/currency/status | Domain data owner |
+| **MaxCompute DWS/ADS** | Aggregates and data marts with metric contracts | Data product owner |
+| **Hologres** | Fast query/SQL serving for BI or applications | Analytics platform/team |
+| **Quick BI** | Datasets/dashboards/role-level consumption | BI owner and access approver |
+| **Data Map** | Search, descriptions, lineage, impact | Metadata steward |
+| **Data Quality** | Rule checks, alerts, downstream blocking | Producer + data steward |
+| **Data Security Guard** | Sensitive data discovery, masking, risk audit | Security/data governance |
+| **MaxCompute/OSS/Hologres ACL** | Actual read/write/export permissions | Resource owner/security admin |
 
-### 3.2. Tách data plane với control plane
+### 3.2. Separating the Data Plane from the Control Plane
 
-- **Data plane:** nơi xử lý và lưu dữ liệu (MaxCompute, Hologres, OSS, RDS, EMR).
-- **Control plane:** DataWorks lập lịch/ghi metadata, Data Map tạo đồ thị lineage, Data Quality điều phối checks, Security Guard hỗ trợ kiểm soát dữ liệu.
-- **Enforcement plane:** các quyền **RAM/MaxCompute ACL/LabelSecurity/Row Policy/Hologres GRANT/OSS policy** và cơ chế mask/row filter thực thi tại nguồn hoặc lớp serving phù hợp.
+- **Data plane:** where data is processed and stored (MaxCompute, Hologres, OSS, RDS, EMR).
+- **Control plane:** DataWorks schedules jobs/records metadata, Data Map builds the lineage graph, Data Quality orchestrates checks, and Security Guard assists with data controls.
+- **Enforcement plane:** **RAM/MaxCompute ACL/LabelSecurity/Row Policy/Hologres GRANT/OSS policy** and masking/row-filtering mechanisms enforced at the source or appropriate serving layer.
 
-DataWorks có thể hiển thị nút **Request Permissions**; phê duyệt phải thực sự cấp quyền ở **engine/data asset** tương ứng. Gán vai trò Developer trong DataWorks không đồng nghĩa tài khoản đã có SELECT bất kỳ bảng production nào.
+DataWorks may display a **Request Permissions** button; approval must actually grant permissions on the corresponding **engine/data asset**. Assigning the Developer role in DataWorks does not mean the account has SELECT access to any production table.
 
-### 3.3. Không mặc định toàn bộ pipeline đều hiển thị lineage
+### 3.3. Do Not Assume Every Pipeline Shows Lineage
 
-Lúc thiết kế, phải lập **coverage matrix**. Ví dụ Data Map có thể suy lineage từ DataWorks scheduling, Data Integration và một số SQL jobs, nhưng **SQL chạy ad hoc ngoài scheduler, mã UDF phức tạp, ứng dụng Java tự ghi dữ liệu hoặc tool ngoài Alibaba Cloud** có thể không được tự nhận diện. Khi không có quan hệ lineage cần thiết, phải bổ sung metadata/contract hoặc tích hợp lineage theo phương án được sản phẩm hỗ trợ; không vẽ cạnh giả để đánh lừa impact analysis.
+At design time, build a **coverage matrix**. For example, Data Map can infer lineage from DataWorks scheduling, Data Integration, and certain SQL jobs, whereas **ad-hoc SQL run outside the scheduler, complex UDF code, custom Java applications writing data directly, or tools outside Alibaba Cloud** may not be detected automatically. When a required lineage relationship is missing, supplement it via metadata/contracts or product-supported lineage integration; never draw fake edges that mislead impact analysis.
 
-## 4. DataWorks trong hệ sinh thái analytics: công cụ nào làm gì?
+## 4. DataWorks in the Analytics Ecosystem: Which Tool Does What?
 
-| Dịch vụ | Bản chất | Trong bài này |
+| Service | Nature | Role in This Lesson |
 |---|---|---|
-| **DataWorks Data Map** | Enterprise data catalog, metadata, table/column lineage, impact | Khám phá nguồn và downstream |
-| **DataWorks Data Quality (DQC)** | Rule engine để kiểm tra và chặn/alert dữ liệu sai | Tin cậy dữ liệu đầu ra |
-| **DataWorks Data Security Guard** | Data discovery, classification, masking, audit, risk | Phát hiện và quản trị dữ liệu nhạy cảm |
-| **DataWorks Data Asset Governance** | Quản trị asset, vấn đề tài nguyên/quality/security và health scores | Báo cáo sức khỏe, action items, tối ưu |
-| **DataWorks Approval/Security Center** | Luồng yêu cầu và xét duyệt một số quyền | Request–approve cho data access |
-| **MaxCompute** | Data warehouse/compute engine phân tán | SQL analytics, bảng ODS/DWD/DWS và object ACL |
-| **Hologres** | Real-time analytics/serving trên engine riêng | BI serving và quyền PostgreSQL-style |
-| **DLF + OSS** | Lake metadata/catalog và object storage | Govern tables trên data lake |
-| **EMR / Spark / Flink** | Compute/stream processing | ETL/streaming sources và metadata theo điều kiện |
-| **Quick BI** | BI và visual analytics | Người tiêu dùng cuối, data permission bổ sung |
-| **RAM / ActionTrail / SLS** | Cloud identity/audit/logging | IAM, event log, incident evidence |
+| **DataWorks Data Map** | Enterprise data catalog, metadata, table/column lineage, impact | Discovering sources and downstream dependencies |
+| **DataWorks Data Quality (DQC)** | Rule engine to validate and block/alert on bad data | Trusting output data |
+| **DataWorks Data Security Guard** | Data discovery, classification, masking, audit, risk | Detecting and governing sensitive data |
+| **DataWorks Data Asset Governance** | Asset governance, resource/quality/security issues, and health scores | Health reporting, action items, optimization |
+| **DataWorks Approval/Security Center** | Request and approval workflows for certain permissions | Request–approve for data access |
+| **MaxCompute** | Distributed data warehouse/compute engine | SQL analytics, ODS/DWD/DWS tables, and object ACLs |
+| **Hologres** | Real-time analytics/serving on its own engine | BI serving and PostgreSQL-style permissions |
+| **DLF + OSS** | Lake metadata/catalog and object storage | Governing tables on a data lake |
+| **EMR / Spark / Flink** | Compute/stream processing | ETL/streaming sources and conditional metadata |
+| **Quick BI** | BI and visual analytics | End consumers, additional data permissions |
+| **RAM / ActionTrail / SLS** | Cloud identity/audit/logging | IAM, event logs, incident evidence |
 
-### 4.1. DataWorks edition quyết định gì?
+### 4.1. What Does the DataWorks Edition Determine?
 
-Theo bảng chức năng năm 2026, DataWorks có **Basic, Standard, Professional, Enterprise**:
+According to the 2026 feature matrix, DataWorks offers **Basic, Standard, Professional, and Enterprise**:
 
-- **Data Map metadata search và catalog** có ở các edition, nhưng **table/column lineage** cần **Standard trở lên**.
-- **Data albums** thuộc **Professional trở lên**.
-- **Data Quality** có các rule template/monitor cơ bản; **dynamic threshold, custom quality rule templates, quality reports** là tính năng **Enterprise**.
-- **Data Security Guard** có yêu cầu tối thiểu **Standard**; những kỹ thuật masking/risk và entitlements phụ thuộc edition và nguồn.
-- **Data Asset Governance** đầy đủ yêu cầu **Enterprise**, có giới hạn vùng và tính năng riêng.
-- Một số **custom webhook** cho chất lượng chỉ dành cho **Enterprise**.
-- Dù edition đã mua, resource groups, scheduled instances, quality rule runs và MaxCompute/OSS storage/compute có thể **được tính phí riêng**.
+- **Data Map metadata search and catalog** are available across editions, while **table/column lineage** requires **Standard or higher**.
+- **Data albums** belong to **Professional or higher**.
+- **Data Quality** includes basic rule templates/monitors; **dynamic thresholds, custom quality rule templates, and quality reports** are **Enterprise** features.
+- **Data Security Guard** has a minimum requirement of **Standard**; specific masking/risk techniques and entitlements depend on edition and data source.
+- Full **Data Asset Governance** requires **Enterprise**, subject to regional availability and specific feature limits.
+- Certain **custom webhooks** for quality are only available in **Enterprise**.
+- Regardless of edition purchased, resource groups, scheduled instances, quality rule runs, and MaxCompute/OSS storage/compute may be **billed separately**.
 
-Đừng lập kế hoạch “dùng Basic nhưng mở Data Map lineage, dynamic quality threshold và enterprise audit như nhau”. Trước khi tạo dự án, kiểm tra **Edition Features, region availability, quota và Billing** trong account.
+Do not plan to “use Basic and still get Data Map lineage, dynamic quality thresholds, and enterprise audit identically.” Before creating a project, check **Edition Features, region availability, quotas, and Billing** in your account.
 
-## 5. Data Map: dữ liệu phải tìm được trước khi quản trị
+## 5. Data Map: Data Must Be Discoverable Before It Can Be Governed
 
-Data Map là **data catalog** trong DataWorks. Các chức năng cốt lõi gồm **metadata acquisition**, tìm kiếm assets, xem thông tin table, tagging/category, **table/column lineage**, impact analysis và quyền truy cập metadata theo phạm vi.
+Data Map is the **data catalog** in DataWorks. Its core capabilities include **metadata acquisition**, asset search, table inspection, tagging/categories, **table/column lineage**, impact analysis, and scoped metadata access permissions.
 
-### 5.1. Metadata acquisition
+### 5.1. Metadata Acquisition
 
-| Nguồn | Phương thức thường gặp | Điều kiện/giới hạn |
+| Source | Common Method | Conditions / Limits |
 |---|---|---|
-| **MaxCompute** | Built-in metadata collection | Có project/region/quyền và DataWorks workspace liên kết |
-| **DLF catalog** | Built-in collection | DLF metadata/cấu hình lake đúng |
-| **Hologres, EMR Hive, RDS MySQL, PostgreSQL** | Custom metadata collection theo nguồn | Connector, credentials, resource group và network |
-| **StarRocks, AnalyticDB, Lindorm, Tablestore** | Collection qua tích hợp được hỗ trợ | Coverage metadata khác nhau theo engine |
-| **OSS raw files** | Theo DLF/external tables hoặc metadata tự quản | File trong bucket không tự thành table có column lineage |
-| **Custom Python/Java ETL** | Cần kiểm tra có parser/lineage integration không | Không phải code nào cũng được suy lineage tự động |
+| **MaxCompute** | Built-in metadata collection | Requires project/region/permissions and an associated DataWorks workspace |
+| **DLF catalog** | Built-in collection | Proper DLF metadata/lake configuration |
+| **Hologres, EMR Hive, RDS MySQL, PostgreSQL** | Source-specific custom metadata collection | Connector, credentials, resource group, and network |
+| **StarRocks, AnalyticDB, Lindorm, Tablestore** | Collection via supported integration | Metadata coverage varies by engine |
+| **OSS raw files** | Via DLF/external tables or self-managed metadata | Files in a bucket do not automatically become tables with column lineage |
+| **Custom Python/Java ETL** | Check whether parser/lineage integration is supported | Not all code has lineage inferred automatically |
 
-Data Map **có thể nhìn thấy metadata của một table mà không có đủ lineage**; đây là hai tính năng riêng. Thu thập schema thành công chưa đồng nghĩa biết mọi nguồn đầu vào của table.
+Data Map **can display metadata for a table without having complete lineage**; these are two separate capabilities. Successfully collecting a schema does not mean all upstream inputs to the table are known.
 
-### 5.2. Metadata nào phải có cho một data product?
+### 5.2. What Metadata Should a Data Product Have?
 
-| Trường metadata | Ví dụ |
+| Metadata Field | Example |
 |---|---|
-| Asset name | dws_sales_daily |
-| Business description | Tổng doanh thu thuần theo ngày, currency VND |
+| Asset name | `dws_sales_daily` |
+| Business description | Daily net revenue total, currency VND |
 | Owner / steward | Finance Data Product Owner / Data Engineering |
-| Source of truth | RDS orders/payments |
-| Producer | task aggregate_sales_daily |
-| Consumer | Hologres sales_dashboard, finance API |
-| Freshness SLO | Hoàn tất chậm nhất 07:00 Asia/Ho_Chi_Minh |
+| Source of truth | RDS `orders`/`payments` |
+| Producer | Task `aggregate_sales_daily` |
+| Consumer | Hologres `sales_dashboard`, finance API |
+| Freshness SLO | Completed no later than 07:00 Asia/Ho_Chi_Minh |
 | Data quality policy | completeness, uniqueness, reconciliation |
 | Sensitivity | Internal aggregate; raw customer columns Restricted |
-| Retention | 36 tháng aggregates; raw data theo chính sách |
-| Access method | Published view với SELECT, request approval |
+| Retention | 36 months for aggregates; raw data per policy |
+| Access method | Published view with SELECT, approval request |
 | Lineage status | Verified / Partial / Missing edge |
-| Incident contact | Data on-call và owner rõ ràng |
+| Incident contact | Clear data on-call and owner |
 
-Một quy tắc quản trị hữu ích là **không publish một dataset quan trọng chưa có owner, SLA, mô tả và quyền truy cập hợp lệ**. Tuy nhiên điều đó là **policy doanh nghiệp**, không phải DataWorks tự chặn mọi dataset chưa khai đủ metadata theo mặc định.
-## 6. Data lineage từ table đến column và dashboard
+A useful governance rule is **never publish a critical dataset without an owner, SLA, description, and valid access permissions**. However, that is an **enterprise policy**, not a default block enforced automatically by DataWorks on every incomplete dataset.
+## 6. Data Lineage from Table to Column and Dashboard
 
-### 6.1. Đồ thị lineage của doanh thu
+### 6.1. Revenue Lineage Graph
 
 ~~~mermaid
 flowchart LR
     RDS["RDS.orders\norder_id, amount, status, updated_at"] --> SYNC["Data Integration\nsync_orders"]
-    SYNC --> ODS["MaxCompute.ods_orders\n1 bản ghi/sự kiện nguồn"]
+    SYNC --> ODS["MaxCompute.ods_orders\n1 record per source event"]
     ODS --> CLEAN["SQL clean_orders\nnormalize status/currency"]
     CLEAN --> DWD["MaxCompute.dwd_orders\nfact records"]
     DWD --> AGG["SQL aggregate_sales"]
@@ -200,114 +202,114 @@ flowchart LR
     REF --> AGG
 ~~~
 
-**Table lineage** chỉ ra bảng nguồn/đích, chẳng hạn **dwd_orders → dws_sales_daily**. **Column lineage** mô tả **dws_sales_daily.net_revenue_vnd** nhận dữ liệu từ **dwd_orders.amount_vnd** và **dwd_refunds.refund_amount_vnd** qua phép trừ/tổng hợp. **Impact analysis** trả lời: nếu đổi kiểu hoặc semantics cột **amount_vnd**, những bảng/API downstream nào có thể bị ảnh hưởng?
+**Table lineage** identifies source and target tables, such as **dwd_orders → dws_sales_daily**. **Column lineage** describes how **dws_sales_daily.net_revenue_vnd** derives from **dwd_orders.amount_vnd** and **dwd_refunds.refund_amount_vnd** via subtraction/aggregation. **Impact analysis** answers: if the type or semantics of **amount_vnd** changes, which downstream tables/APIs could be affected?
 
-### 6.2. Ví dụ column lineage
+### 6.2. Column Lineage Example
 
-| Trường đầu ra | Nguồn | Phép biến đổi | Rủi ro thay đổi |
+| Output Field | Source | Transformation | Change Risk |
 |---|---|---|---|
-| dt | orders.paid_at | Chuyển về ngày theo timezone kinh doanh | Lệch ngày khi UTC→Asia/Ho_Chi_Minh |
-| order_count | orders.order_id, status | COUNT DISTINCT của đơn đã thanh toán | Trùng sự kiện làm overcount |
-| gross_amount_vnd | orders.amount, currency | SUM sau chuẩn hóa đơn vị tiền tệ | Decimal overflow hoặc FX rate |
-| refund_amount_vnd | refunds.amount | SUM hoàn tiền hợp lệ cùng kỳ | Hoàn tiền trễ so với ngày gốc |
-| net_revenue_vnd | gross, refund | gross_amount - refund_amount | Định nghĩa finance có thể khác |
-| customer_phone | customers.phone | Copy hoặc mask theo policy | PII, không nên đi tới báo cáo tổng hợp |
+| `dt` | `orders.paid_at` | Convert to date in business timezone | Date shift between UTC → Asia/Ho_Chi_Minh |
+| `order_count` | `orders.order_id`, `status` | `COUNT DISTINCT` of paid orders | Duplicate events causing overcount |
+| `gross_amount_vnd` | `orders.amount`, `currency` | `SUM` after normalizing currency unit | Decimal overflow or FX rate |
+| `refund_amount_vnd` | `refunds.amount` | `SUM` of valid refunds in the same period | Refunds arriving later than the original order date |
+| `net_revenue_vnd` | `gross`, `refund` | `gross_amount - refund_amount` | Finance definition may differ |
+| `customer_phone` | `customers.phone` | Copy or mask per policy | PII, should not flow into aggregate reports |
 
-**Không được suy từ tên field rằng dữ liệu có độ nhạy thấp.** Một field đã được rename, hash hoặc join vẫn có thể chứa thông tin xác định cá nhân. Lineage giúp truy nguyên nguồn nhạy cảm; classification/masking và engine permission mới bảo vệ được đường khai thác.
+**Never infer from a field name that the data has low sensitivity.** A field that has been renamed, hashed, or joined can still contain personally identifiable information. Lineage helps trace sensitive sources; classification/masking and engine permissions actually protect the consumption path.
 
-### 6.3. Đọc đúng đồ thị
+### 6.3. Reading the Graph Correctly
 
-Khi Data Map hiển thị cạnh lineage, cần xác định:
+When Data Map displays lineage edges, verify:
 
-1. **Loại cạnh:** source-to-target table, field derivation hay task dependency?
-2. **Độ mới:** lineage offline có thể cập nhật **T+1**, nên thay đổi vừa deploy có thể chưa phản ánh.
-3. **Phạm vi:** lineage có thể chỉ là một phần đường đi, đặc biệt với script tự viết, UDF, API bên ngoài, ad-hoc SQL.
-4. **Owner:** ai xác nhận phép biến đổi, ai cập nhật hợp đồng khi đổi column?
-5. **Ảnh hưởng:** downstream tables, views, APIs, dashboards nào được ghi nhận; dashboard ngoài DataWorks có xuất hiện tự động không?
+1. **Edge type:** is it source-to-target table, field derivation, or task dependency?
+2. **Freshness:** offline lineage may refresh **T+1**, so newly deployed changes might not yet be reflected.
+3. **Coverage:** lineage may show only part of the path, especially with custom scripts, UDFs, external APIs, or ad-hoc SQL.
+4. **Owner:** who confirms the transformation logic and updates the contract when a column changes?
+5. **Impact:** which downstream tables, views, APIs, and dashboards are recorded; do dashboards outside DataWorks appear automatically?
 
-Theo tài liệu Data Map năm 2026, lineage thường được suy từ **scheduling jobs và data synchronization**, không bao gồm lineage do **SQL chạy thủ công/ad-hoc**. Một trang tài liệu lưu ý offline lineage cập nhật **T+1**; trang chi tiết của MaxCompute mô tả thu lineage từ operation thực tế nhưng vẫn không bao gồm manual operations. Vì vậy luôn kiểm tra **nguồn lineage, thời điểm cập nhật và môi trường cụ thể**, không hứa real-time lineage cho mọi nguồn.
+According to Data Map documentation in 2026, lineage is typically derived from **scheduling jobs and data synchronization**, excluding lineage from **manual/ad-hoc SQL**. One documentation page notes that offline lineage updates **T+1**; the detailed MaxCompute page describes collecting lineage from actual operations while still excluding manual operations. Always verify **the lineage source, update timing, and specific environment**, and do not promise real-time lineage for every source.
 
-### 6.4. Tác vụ có sự phụ thuộc nhưng không đóng góp dữ liệu
+### 6.4. Tasks with Dependencies That Do Not Contribute Data
 
-Ví dụ task **check_source_ready** chạy trước **aggregate_sales** để bảo đảm môi trường đã sẵn sàng. Dependency này không có nghĩa **check_source_ready** là nguồn data cho dws_sales_daily. Ngược lại, một Java job chạy ngoài DataWorks có thể ghi một object OSS được task sau đọc, nhưng Data Map không thấy do thiếu metadata integration. Hãy ghi **untracked edge** trong data contract để lineage không tạo cảm giác phủ hết.
+For example, a task **check_source_ready** runs before **aggregate_sales** to ensure the environment is ready. This dependency does not mean **check_source_ready** is a data source for `dws_sales_daily`. Conversely, a Java job running outside DataWorks might write an OSS object read by a later task, yet Data Map does not see it due to missing metadata integration. Record **untracked edges** in the data contract so lineage does not create a false sense of full coverage.
 
-## 7. Xem và kiểm tra lineage trong DataWorks Data Map
+## 7. Viewing and Verifying Lineage in DataWorks Data Map
 
-### 7.1. Chuẩn bị
+### 7.1. Preparation
 
-1. Đã kích hoạt **DataWorks Standard hoặc cao hơn** cho tính năng lineage.
-2. Workspace đã liên kết tài nguyên tính toán **MaxCompute/Hologres/EMR/DLF** theo nhu cầu và có quyền metadata.
-3. Cấu hình **metadata acquisition** cho nguồn không được collected mặc định.
-4. ETL hoặc sync jobs đã chạy đúng cách và metadata/lineage đã kịp cập nhật.
-5. Có data owner, mô tả và quyền tối thiểu cho người xem metadata.
+1. Enable **DataWorks Standard or higher** for lineage features.
+2. Link the workspace to **MaxCompute/Hologres/EMR/DLF** compute resources as needed with metadata permissions.
+3. Configure **metadata acquisition** for sources not collected by default.
+4. Ensure ETL or sync jobs have run properly and metadata/lineage has refreshed.
+5. Assign a data owner, description, and least-privilege permissions for metadata viewers.
 
-### 7.2. Thao tác theo Console
+### 7.2. Console Walkthrough
 
-1. Mở **DataWorks → Data Map** tại region/workspace đúng.
-2. Tìm asset bằng tên, schema, project hoặc từ khóa mô tả, ví dụ **dws_sales_daily**.
-3. Mở **Table Details → Lineage Information**.
-4. Chọn **Table Lineage** để truy từ đầu vào đến các bảng/downstream.
-5. Chọn **Column/Field Lineage** để xem nguồn cho **net_revenue_vnd**.
-6. Dùng **Impact Analysis**, lọc mức độ sâu/loại object và tải kết quả nếu được cấp quyền.
-7. Xác nhận từng cạnh quan trọng bằng SQL/job configuration; ghi những cạnh **Missing/Unverified**.
-8. Nếu sắp đổi cột, gửi thông báo tới owner/downstream consumers, đánh giá schema contract và làm rehearsal.
-9. Sau deploy, kiểm tra metadata refresh và chạy lại data quality tests liên quan.
-10. Ghi change record: cột sửa, hệ thống ảnh hưởng, người duyệt và bằng chứng test.
+1. Open **DataWorks → Data Map** in the right region/workspace.
+2. Search for the asset by name, schema, project, or description keyword, such as **dws_sales_daily**.
+3. Open **Table Details → Lineage Information**.
+4. Select **Table Lineage** to trace from inputs to downstream tables.
+5. Select **Column/Field Lineage** to inspect the upstream source of **net_revenue_vnd**.
+6. Use **Impact Analysis**, filter by depth/object type, and download results if authorized.
+7. Verify every critical edge against SQL/job configuration; mark **Missing/Unverified** edges.
+8. Before altering a column, notify owners/downstream consumers, review the schema contract, and rehearse the change.
+9. After deployment, verify metadata refresh and rerun relevant data quality tests.
+10. Keep a change record: modified column, impacted systems, approver, and test evidence.
 
-**Lineage view không phải bằng chứng quyền SELECT.** Data Map có thể hiển thị tên bảng/cột mà user chưa được đọc nội dung; nếu không có quyền truy vấn/preview, dùng workflow **Request Permissions** thay vì yêu cầu DBA xuất file tùy tiện.
+**A lineage view is not proof of SELECT permission.** Data Map can show table/column names even when a user cannot read the contents; without query/preview permission, use the **Request Permissions** workflow instead of asking a DBA for ad-hoc file exports.
 
-### 7.3. Giới hạn theo nguồn và parser
+### 7.3. Limits by Source and Parser
 
-| Tình huống | Rủi ro lineage thiếu | Cách kiểm chứng |
+| Scenario | Risk of Missing Lineage | How to Verify |
 |---|---|---|
-| DataWorks SQL tasks + MaxCompute | Có thể phân tích table/column lineage nếu parser hỗ trợ | Chạy task, kiểm tra Data Map sau refresh |
-| Data Integration sync MySQL→MaxCompute | Mapping là nguồn chính của lineage | Kiểm tra columns và mapping rules |
-| EMR Hive | Thiếu **EMR-HOOK** có thể không hiển thị lineage | Xác minh hook và metadata collector |
-| DLF tables | Phụ thuộc DLF metadata và compute engine được liên kết | Kiểm tra DLF, Serverless Spark/Flink/StarRocks integration |
-| Python/PyODPS code | Truy vết có thể cần khai báo scheduling parameters | Đối chiếu SQL thực/metadata và docs PyODPS |
-| Ad-hoc SQL ở Console riêng | Không được Data Map bắt tự động | Bổ sung documentation/lineage integration |
-| UDF biến đổi dữ liệu | Không luôn suy ra logic field-level | Ghi UDF contract và test |
-| External SaaS/dashboard | Dữ liệu tiêu thụ không tự hiển thị đầy đủ | Đăng ký consumer và BI ownership |
+| DataWorks SQL tasks + MaxCompute | Can parse table/column lineage when supported by the parser | Run the task and check Data Map after refresh |
+| Data Integration sync MySQL→MaxCompute | Mapping is the primary lineage source | Check columns and mapping rules |
+| EMR Hive | Without **EMR-HOOK**, lineage may not appear | Verify hook and metadata collector |
+| DLF tables | Depends on DLF metadata and associated compute engine | Check DLF and Serverless Spark/Flink/StarRocks integration |
+| Python/PyODPS code | Tracing may require declaring scheduling parameters | Cross-check actual SQL/metadata and PyODPS docs |
+| Ad-hoc SQL in a separate Console | Not captured automatically by Data Map | Supplement with documentation/lineage integration |
+| Data-transforming UDFs | Field-level logic is not always inferred | Document the UDF contract and test |
+| External SaaS/dashboards | Downstream consumption does not appear completely by itself | Maintain a consumer registry and BI ownership |
 
-**Data Map metadata collection** hỗ trợ nhiều nguồn như MySQL, SQL Server, Hologres, Lindorm, AnalyticDB và Tablestore, nhưng **hỗ trợ metadata** không bảo đảm **end-to-end column lineage** cho mọi connector.
+**Data Map metadata collection** supports many sources including MySQL, SQL Server, Hologres, Lindorm, AnalyticDB, and Tablestore, but **metadata support** does not guarantee **end-to-end column lineage** for every connector.
 
-### 7.4. Impact analysis trước breaking change
+### 7.4. Impact Analysis Before a Breaking Change
 
-Giả sử bảng **dwd_orders** muốn đổi cột **amount_vnd DECIMAL** thành **amount_cents BIGINT**. Các bước an toàn:
+Suppose table **dwd_orders** needs to change column **amount_vnd DECIMAL** to **amount_cents BIGINT**. Safe steps:
 
-1. Tìm downstream ở Data Map theo **table/field lineage**.
-2. Liệt kê query SQL, Hologres materialized view, Quick BI measure và API nếu được quản lý.
-3. Phân loại những consumer dùng **SELECT \***, dùng alias, hoặc có schema contract strict.
-4. Áp chiến lược **expand–migrate–contract**: thêm cột mới, dual produce, kiểm tra số liệu, migrate downstream, chỉ xóa cột cũ sau thời hạn.
-5. Cập nhật business glossary và chất lượng: currency, unit, precision, allowable values.
-6. Kiểm thử finance reconciliation và báo cáo trước/sau với cùng ngày dữ liệu.
-7. Chỉ deploy sau approval, có rollback plan cho ETL và serving layer.
+1. Find downstream dependencies in Data Map via **table/field lineage**.
+2. List SQL queries, Hologres materialized views, Quick BI measures, and managed APIs.
+3. Classify consumers using **`SELECT *`**, aliases, or strict schema contracts.
+4. Apply an **expand–migrate–contract** strategy: add the new column, dual-produce, verify totals, migrate downstream consumers, and drop the old column only after the deprecation window.
+5. Update the business glossary and quality checks: currency, unit, precision, allowable values.
+6. Run finance reconciliation and compare reports before/after on the same business date.
+7. Deploy only after approval, with a rollback plan for ETL and the serving layer.
 
-Một graph thiếu external consumer không cho phép kết luận “không ai bị ảnh hưởng”; cần **consumer registry và owner review**.
+A graph missing external consumers does not justify concluding “nobody is impacted”; you need a **consumer registry and owner review**.
 
-## 8. Thiết kế metadata governance và trách nhiệm sở hữu
+## 8. Designing Metadata Governance and Ownership
 
-### 8.1. Data stewardship và RACI
+### 8.1. Data Stewardship and RACI
 
-| Tác vụ | Data owner | Data steward | Data engineer | Security admin | Analyst |
+| Task | Data Owner | Data Steward | Data Engineer | Security Admin | Analyst |
 |---|---|---|---|---|---|
-| Định nghĩa revenue metric | **Accountable** | Consult | Implement | Review nếu sensitive | Consult |
-| Mô tả asset và glossary | Approve | **Responsible** | Technical metadata | Review | Read |
-| Định nghĩa quality thresholds | Approve | **Responsible** | Implement | Consult | Feedback |
-| Xử lý failed quality gate | Decide accept/reject | Triage | Fix/backfill | Consult | Informed |
-| Phân loại PII | Accountable | Propose | Tag/source list | **Approve policy** | Informed |
-| Cấp quyền SELECT/export | Approve business need | Check purpose | Implement grant | **Review risk** | Request |
-| Thu hồi khi nhân sự đổi vai trò | Approve | Validate owner | Revoke engine access | Audit | No action |
-| Cập nhật lineage sau migration | Notify consumers | Verify graph | **Implement** | Verify classification | Re-test |
+| Define revenue metric | **Accountable** | Consult | Implement | Review if sensitive | Consult |
+| Asset description and glossary | Approve | **Responsible** | Technical metadata | Review | Read |
+| Define quality thresholds | Approve | **Responsible** | Implement | Consult | Feedback |
+| Handle failed quality gate | Decide accept/reject | Triage | Fix/backfill | Consult | Informed |
+| Classify PII | Accountable | Propose | Tag/source list | **Approve policy** | Informed |
+| Grant SELECT/export | Approve business need | Check purpose | Implement grant | **Review risk** | Request |
+| Revoke on role change | Approve | Validate owner | Revoke engine access | Audit | No action |
+| Update lineage post-migration | Notify consumers | Verify graph | **Implement** | Verify classification | Re-test |
 
-Những vai trò là **RACI đề xuất**, không phải tên các role được Alibaba Cloud tự tạo. Cần mapping sang roles **DataWorks Workspace Administrator/Developer/O&M/Data Governance Administrator/Security Administrator**, RAM policies và quyền engine.
+These roles are a **recommended RACI**, not built-in role names auto-created by Alibaba Cloud. Map them to **DataWorks Workspace Administrator/Developer/O&M/Data Governance Administrator/Security Administrator** roles, RAM policies, and engine permissions.
 
-### 8.2. Data product contract tối thiểu
+### 8.2. Minimal Data Product Contract
 
-Một data contract có thể lưu trong repo và được mô tả ở Data Map:
+A data contract can be stored in a repository and referenced in Data Map:
 
 ~~~yaml
-# Ví dụ contract nội bộ, KHÔNG phải schema YAML API DataWorks.
+# Internal contract example, NOT a DataWorks YAML API schema.
 asset: finance.dws_sales_daily
 owner: finance-data-owner
 steward: data-governance
@@ -332,71 +334,71 @@ version: "1.0"
 change_policy: "notify_downstream_and_test_before_breaking_change"
 ~~~
 
-Trong ví dụ trên, **freshness** và **ngưỡng sai lệch** phải do business owner phê duyệt; không phải ai cũng tự đặt ±10% rồi coi là chuẩn. **Số đơn hôm nay bằng 0** có thể hợp lệ trong ngày nghỉ với một doanh nghiệp, nhưng là sự cố nghiêm trọng với hệ thống thanh toán 24/7.
+In this example, **freshness** and **variance thresholds** must be approved by the business owner; nobody should arbitrarily pick ±10% as a universal rule. **Zero orders today** may be normal on a public holiday for one business, yet represent a severe outage for a 24/7 payment system.
 
-### 8.3. Metadata quality cũng cần kiểm thử
+### 8.3. Metadata Quality Must Also Be Measured
 
-Các metric quản trị:
+Governance metrics:
 
-- **Owner coverage:** bao nhiêu phần trăm bảng quan trọng có owner?
-- **Description coverage:** bao nhiêu trường có giải thích business meaning?
-- **Lineage coverage:** bao nhiêu assets có upstream/downstream đã xác minh?
-- **Classification coverage:** bao nhiêu bảng/cột sensitive được phân loại?
-- **Rule coverage:** bao nhiêu critical tables có chất lượng được monitor?
-- **Access review coverage:** tỷ lệ quyền nhạy cảm được rà soát đúng chu kỳ.
+- **Owner coverage:** what percentage of critical tables have an owner?
+- **Description coverage:** what percentage of fields have business meaning documented?
+- **Lineage coverage:** how many assets have verified upstream/downstream links?
+- **Classification coverage:** how many sensitive tables/columns are classified?
+- **Rule coverage:** how many critical tables have quality monitoring?
+- **Access review coverage:** percentage of sensitive permissions reviewed on schedule.
 
-Không nhầm **đếm số bảng có rule** với **chất lượng tốt**: một bảng có 50 rules nhưng tất cả đặt ngưỡng quá lỏng vẫn có thể phát hành dữ liệu bẩn.
+Do not confuse **counting tables with rules** with **good quality**: a table with 50 overly loose rules can still publish dirty data.
 
-## 9. Data Quality: sáu chiều và cách xác nhận dữ liệu đáng tin
+## 9. Data Quality: Six Dimensions and Verifying Trustworthy Data
 
-**DataWorks Data Quality** cho phép định nghĩa rules kiểm tra tables/fields, gắn với scheduling tasks, gửi alert hoặc chặn downstream khi dữ liệu sai theo sức mạnh của rule.
+**DataWorks Data Quality** lets you define rules checking tables/fields, bind them to scheduling tasks, send alerts, or block downstream tasks when data fails based on rule strength.
 
-| Chiều chất lượng | Ý nghĩa | Ví dụ kiểm tra |
+| Quality Dimension | Meaning | Example Check |
 |---|---|---|
-| **Completeness** | Không thiếu dữ liệu phải có | order_id không NULL, partition có đủ đơn |
-| **Uniqueness** | Khóa không bị trùng | COUNT(*) = COUNT(DISTINCT order_id) |
-| **Validity** | Giá trị thuộc domain/format hợp lệ | status in allowed enum, currency = VND |
-| **Accuracy** | Số liệu đúng với chuẩn nghiệp vụ | Total = sum(line items) sau discount theo rule |
-| **Consistency** | Các nguồn/tables phù hợp nhau | dws gross = dwd aggregate, refunds reconcile |
-| **Timeliness/Freshness** | Dữ liệu đến đúng hạn | dt hôm qua hoàn tất trước 07:00 |
-| **Integrity** | References/keys không mồ côi | order_items.order_id phải có order |
-| **Distribution/Anomaly** | Thống kê không lệch bất thường | Số order giảm 70% cần alert |
+| **Completeness** | Required data is not missing | `order_id` not NULL, partition has expected orders |
+| **Uniqueness** | Keys are not duplicated | `COUNT(*) = COUNT(DISTINCT order_id)` |
+| **Validity** | Values belong to valid domain/format | `status` in allowed enum, `currency = VND` |
+| **Accuracy** | Numbers match business truth | Total = sum(line items) after discount per rule |
+| **Consistency** | Sources/tables agree with each other | `dws` gross = `dwd` aggregate, refunds reconcile |
+| **Timeliness/Freshness** | Data arrives on time | Yesterday’s `dt` completes before 07:00 |
+| **Integrity** | References/keys are not orphaned | `order_items.order_id` must have an order |
+| **Distribution/Anomaly** | Statistics do not deviate abnormally | Order count drops 70% triggers alert |
 
-**Một số dimensions mở rộng** như integrity, consistency, freshness được dùng trong ngành data engineering; tên chính thức của rule templates/metrics trong DataWorks có thể khác. Không giả định mọi phép kiểm tra đều là một built-in template: các rule phức tạp có thể cần **custom SQL** hoặc chương trình kiểm thử nghiệp vụ.
+**Some extended dimensions** such as integrity, consistency, and freshness are standard data engineering terms; official names of rule templates/metrics inside DataWorks may differ. Do not assume every check is a built-in template: complex rules may require **custom SQL** or business validation programs.
 
-### 9.1. Data Quality so với monitoring hạ tầng
+### 9.1. Data Quality vs. Infrastructure Monitoring
 
-- **CloudMonitor/MaxCompute runtime:** job có chạy/CPU có lỗi không?
-- **DataWorks Operation Center:** task thành công hay failed, SLA/baseline có bị trễ không?
-- **Data Quality:** dữ liệu mà task vừa ghi **có đúng về nội dung hay không**?
-- **Business reconciliation:** kết quả có đúng định nghĩa kế toán/thanh toán không?
+- **CloudMonitor/MaxCompute runtime:** did the job run / did CPU error out?
+- **DataWorks Operation Center:** did the task succeed or fail, and was the SLA/baseline delayed?
+- **Data Quality:** is the data just written by the task **correct in content**?
+- **Business reconciliation:** do the results match accounting/settlement definitions?
 
-Một job **Succeeded** vẫn có thể tạo partition rỗng vì source query trả 0 rows. Một Data Quality check **Passed** cũng không chứng minh business correctness nếu không có rule đúng.
+A **Succeeded** job can still produce an empty partition because the source query returned 0 rows. A **Passed** Data Quality check also does not prove business correctness without the right rules.
 
-### 9.2. Chọn ngưỡng theo tác động nghiệp vụ
+### 9.2. Choosing Thresholds by Business Impact
 
-| Rule | Ngưỡng gợi ý ban đầu | Sức mạnh |
+| Rule | Initial Suggested Threshold | Strength |
 |---|---|---|
-| order_id null count | **= 0** | Strong |
+| `order_id` null count | **= 0** | Strong |
 | duplicate business order keys | **= 0** | Strong |
-| amount_vnd < 0 với bảng paid-only | **= 0**, nếu finance định nghĩa như vậy | Strong |
-| Reference order_item không có parent | **= 0** | Strong |
-| Row count yesterday | **> 0** khi chắc chắn ngày đó có giao dịch | Strong hoặc Weak theo lịch |
-| DoD revenue change | Cảnh báo khi vượt ngưỡng theo mùa/weekday | Weak |
-| Dữ liệu trễ hơn 07:00 local | Alert/block theo cam kết báo cáo | Strong nếu publish trước giờ bắt buộc |
-| Null discount_code | Có thể hợp lệ | **Không tạo rule 0 null** |
+| `amount_vnd < 0` on paid-only table | **= 0**, if defined so by finance | Strong |
+| `order_item` reference without parent | **= 0** | Strong |
+| Row count yesterday | **> 0** when transactions are guaranteed that day | Strong or Weak per calendar |
+| DoD revenue change | Alert when exceeding seasonal/weekday threshold | Weak |
+| Data delayed past 07:00 local | Alert/block per reporting commitment | Strong if publishing before mandatory cutoff |
+| Null `discount_code` | May be valid | **Do not create a 0-null rule** |
 
-Ngưỡng ví dụ phải được xem như **policy đề xuất để hiệu chỉnh**, không phải default của DataWorks. Không dùng **strong blocking** cho rule có false positives cao, vì có thể làm toàn bộ downstream ngừng chạy trong thời gian dài.
+Example thresholds should be treated as **suggested policies to calibrate**, not DataWorks defaults. Avoid using **strong blocking** for rules with high false-positive rates, as that can stall the entire downstream pipeline for extended periods.
 
-## 10. SQL kiểm tra chất lượng dữ liệu: minh họa trên MaxCompute
+## 10. SQL for Data Quality Checks: MaxCompute Illustrations
 
-Giả sử bảng **dwd_orders** có các cột **dt STRING, order_id STRING, customer_id STRING, order_status STRING, amount_vnd DECIMAL(18,2), currency STRING**. **dt** có thể là partition column hoặc cột thường tùy schema thật.
+Assume table **dwd_orders** has columns **`dt STRING, order_id STRING, customer_id STRING, order_status STRING, amount_vnd DECIMAL(18,2), currency STRING`**. **`dt`** may be a partition column or regular column depending on actual schema.
 
-### 10.1. Completeness, duplication và validity
+### 10.1. Completeness, Duplication, and Validity
 
 ~~~sql
--- Ví dụ SELECT read-only, phù hợp nguyên lý MaxCompute SQL.
--- Thay bảng, partition dt và enum bằng schema thực đã được duyệt.
+-- Read-only SELECT example matching MaxCompute SQL principles.
+-- Replace table, partition dt, and enum with your approved production schema.
 SELECT
   COUNT(*) AS total_rows,
   SUM(CASE WHEN order_id IS NULL OR order_id = '' THEN 1 ELSE 0 END) AS missing_order_ids,
@@ -409,12 +411,12 @@ FROM dwd_orders
 WHERE dt = '20261128';
 ~~~
 
-**Diễn giải:** Nếu mỗi hàng là **một đơn hàng**, COUNT(order_id) − COUNT(DISTINCT order_id) phản ánh số khóa không NULL bị trùng, còn số order_id NULL được đếm riêng ở missing_order_ids. Nếu dữ liệu ở **event-grain** gồm nhiều status updates hợp lệ cho một order, phép kiểm tra này sẽ báo trùng sai; phải định nghĩa grain trước khi đặt rule. Giá trị amount âm đôi khi là business return/refund hợp lệ; rule chỉ đúng cho bảng/metric có contract rõ ràng.
+**Interpretation:** If each row is **one order**, `COUNT(order_id) − COUNT(DISTINCT order_id)` reflects duplicated non-NULL keys, while NULL `order_id`s are counted separately in `missing_order_ids`. If the data is at **event grain** with multiple valid status updates per order, this check will falsely report duplicates; define the grain before setting the rule. Negative `amount` values can sometimes represent valid business returns/refunds; a rule is only right for a table/metric with a clear contract.
 
-### 10.2. Độ mới của partition
+### 10.2. Partition Freshness
 
 ~~~sql
--- Kiểm tra partition có dữ liệu theo ngày, không đại diện SLA tuyệt đối.
+-- Check daily partition row counts; does not represent absolute SLA alone.
 SELECT dt, COUNT(*) AS row_count
 FROM dwd_orders
 WHERE dt IN ('20261127', '20261128')
@@ -422,13 +424,13 @@ GROUP BY dt
 ORDER BY dt;
 ~~~
 
-**COUNT(*) > 0 không chứng minh freshness đến 07:00.** Cần kết hợp **scheduling completion timestamp**, watermark/last source updated_at và thời gian **dữ liệu cuối cùng thực sự được nạp**. Với CDC, freshness tốt hơn khi đo **max source event timestamp so với current time** hoặc replication lag, chứ không chỉ thấy partition có dữ liệu.
+**`COUNT(*) > 0` does not prove 07:00 freshness.** Combine **scheduling completion timestamp**, watermark/last source `updated_at`, and the time **the latest data was actually ingested**. For CDC, freshness is better measured by **max source event timestamp vs. current time** or replication lag, rather than merely seeing rows in a partition.
 
-### 10.3. Đối soát giữa dữ liệu chi tiết và tổng hợp
+### 10.3. Reconciliation Between Detailed and Aggregated Data
 
 ~~~sql
--- Ví dụ so sánh tổng số order PAID giữa DWD và DWS.
--- dws_sales_daily đã được tạo và công thức kinh doanh nhất quán.
+-- Example comparing PAID order counts between DWD and DWS.
+-- Assumes dws_sales_daily exists and business formulas are aligned.
 WITH detailed AS (
   SELECT dt, COUNT(DISTINCT order_id) AS paid_orders
   FROM dwd_orders
@@ -450,12 +452,12 @@ FROM detailed d
 LEFT JOIN aggregated a ON d.dt = a.dt;
 ~~~
 
-Nếu trả **NULL** cho dws_paid_orders, đó có thể là **thiếu partition**, không nên coi NULL = 0 rồi bỏ qua. Nếu DWS phân nhóm theo ngày **business timezone** nhưng DWD dùng UTC, totals có thể lệch gần nửa đêm; phải thống nhất time/grain/status.
+If **`NULL`** is returned for `dws_paid_orders`, it may indicate a **missing partition**—do not treat `NULL = 0` and ignore it. If DWS groups by **business timezone** date while DWD uses UTC, totals can diverge around midnight; align time, grain, and status definitions.
 
-### 10.4. Phát hiện dòng liên kết mồ côi
+### 10.4. Detecting Orphaned Foreign-Key Rows
 
 ~~~sql
--- Hạn chế trên một partition lab thay vì quét toàn bộ lịch sử.
+-- Scope to a lab partition instead of scanning full history.
 SELECT COUNT(*) AS orphan_items
 FROM dwd_order_items i
 LEFT JOIN dwd_orders o
@@ -464,27 +466,27 @@ WHERE i.dt = '20261128'
   AND o.order_id IS NULL;
 ~~~
 
-Đây là một **giả định domain**: order_items và orders cùng dt theo business key. Trong hệ thống thật có thể có **late-arriving dimension/parent**, vì vậy yêu cầu join partition cần xem business contract và watermark. Nếu các bảng rất lớn, join cross-shuffle có thể tốn chi phí đáng kể; dùng sampling/partition pruning hoặc rule engine tối ưu theo engine.
+This reflects a **domain assumption**: `order_items` and `orders` share the same `dt` by business key. Real systems may have **late-arriving dimensions/parents**, so partition-join requirements must account for the business contract and watermarks. On very large tables, cross-shuffle joins can incur significant compute cost; use sampling, partition pruning, or engine-optimized rule checks.
 
-### 10.5. Kết quả SQL không tự thành DataWorks Quality rule
+### 10.5. SQL Results Do Not Automatically Become a DataWorks Quality Rule
 
-Các câu SQL trên là ví dụ để hiểu logic. Để có **alert hoặc block downstream**, cần cấu hình **Data Quality rule/monitor và trigger** tương ứng trong Console hoặc API được hỗ trợ. Chạy SQL thủ công và nhận 0 dòng lỗi **không tạo ra guardrail tự động**; phải gắn rule vào lịch/data-producing task, lưu run records và cảnh báo.
-## 11. DataWorks Data Quality: templates, rules, monitors và blocking
+The SQL statements above illustrate logic. To get **alerts or downstream blocking**, configure the corresponding **Data Quality rule/monitor and trigger** in the Console or supported API. Running SQL manually and seeing 0 error rows **creates no automatic guardrail**; you must bind rules to schedules/data-producing tasks, retain run records, and configure alerts.
+## 11. DataWorks Data Quality: Templates, Rules, Monitors, and Blocking
 
-### 11.1. Bốn khối trong hệ thống Data Quality
+### 11.1. Four Building Blocks in Data Quality
 
-Theo tài liệu DataWorks 2026, quy trình có bốn khái niệm:
+Per DataWorks 2026 documentation, the workflow centers on four concepts:
 
-1. **Template:** logic kiểm tra tái sử dụng, như row count, distinct count, null count, range và custom SQL.
-2. **Monitoring Rule:** instance cụ thể của template gắn với table/column và ngưỡng.
-3. **Monitor:** kế hoạch kiểm tra phạm vi dữ liệu như một partition, gắn rules với data-producing scheduling node.
-4. **Rule strength/action:** **Strong/Weak**, fail/block downstream hoặc chỉ alert theo policy.
+1. **Template:** reusable validation logic, such as row count, distinct count, null count, range, and custom SQL.
+2. **Monitoring Rule:** a specific instance of a template bound to a table/column and threshold.
+3. **Monitor:** a plan checking a data scope such as a partition, associating rules with a data-producing scheduling node.
+4. **Rule strength/action:** **Strong/Weak**, failing/blocking downstream execution or alerting only per policy.
 
 ~~~mermaid
 flowchart TD
     NODE["Data Studio job\nbuild DWD partition dt"] --> SUCCESS{"Task write successful?"}
-    SUCCESS -->|Không| FAIL["Scheduling failure alert"]
-    SUCCESS -->|Có| MON["Data Quality monitor\nscope: dt partition"]
+    SUCCESS -->|No| FAIL["Scheduling failure alert"]
+    SUCCESS -->|Yes| MON["Data Quality monitor\nscope: dt partition"]
     MON --> R1["Strong: duplicate order_id = 0"]
     MON --> R2["Strong: null order_id = 0"]
     MON --> R3["Weak: row count anomaly"]
@@ -495,70 +497,70 @@ flowchart TD
     VERDICT -->|Pass or weak warning| PASS["Continue DWS / serving"]
 ~~~
 
-DataWorks có thể **intercept/stop dirty data propagation** theo cơ chế scheduler/rule đã cấu hình. **Không có nghĩa một quality gate fail sẽ tự rollback transaction ghi DWD**: dữ liệu staging có thể đã tồn tại. Nên xây đường **quarantine** hoặc publish từ verified partition sau khi pass.
+DataWorks can **intercept/stop dirty data propagation** via configured scheduler/rule mechanisms. **A failed quality gate does not automatically roll back writes already committed to DWD**: staging data may already exist. Build a **quarantine** path or publish from verified partitions after checks pass.
 
-### 11.2. Quy trình cấu hình trong Console
+### 11.2. Console Configuration Workflow
 
-1. Vào **DataWorks → Data Quality → Rule List** (hoặc giao diện tương ứng phiên bản).
-2. Chọn datasource/table đã được metadata acquired, ví dụ **MaxCompute.dwd_orders**.
-3. Chọn built-in template **null count, distinct count, row count** hoặc custom SQL.
-4. Đặt threshold/logic, **Strong hoặc Weak**, owner và giải thích business semantics.
-5. Tạo **Monitor**, chọn data scope như partition **dt = business_date_parameter**, dùng đúng cú pháp scheduling parameter được sản phẩm hỗ trợ.
-6. Chọn **Preview** để chứng minh partition thực kiểm tra đúng ngày.
-7. Liên kết monitor với **data-producing scheduling node**.
-8. Cấu hình alert subscription, channel/recipients và escalation.
-9. Chạy thử trên sandbox, đọc **Running Records**, SQL và dữ liệu lỗi.
-10. Deploy theo dev→prod workflow, lưu version và quyền người chỉnh sửa.
+1. Open **DataWorks → Data Quality → Rule List** (or the corresponding interface for your version).
+2. Select a datasource/table with acquired metadata, such as **MaxCompute.dwd_orders**.
+3. Choose a built-in template (**null count, distinct count, row count**) or custom SQL.
+4. Set threshold/logic, **Strong or Weak**, owner, and business semantics description.
+5. Create a **Monitor**, select data scope such as partition **`dt = business_date_parameter`**, using the exact scheduling parameter syntax supported by the product.
+6. Click **Preview** to verify the resolved partition targets the right date.
+7. Associate the monitor with the **data-producing scheduling node**.
+8. Configure alert subscriptions, channels/recipients, and escalation.
+9. Test in sandbox; inspect **Running Records**, generated SQL, and failing records.
+10. Deploy through the dev→prod workflow, preserving versions and edit permissions.
 
-**Một biến tham số lịch sai có thể kiểm tra nhầm partition và tạo false pass.** Thử cả ngày có dữ liệu, ngày thiếu dữ liệu và ngày có business exception.
+**An incorrect scheduling parameter expression can check the wrong partition and produce a false pass.** Test on a day with data, a day missing data, and a day with a business exception.
 
-### 11.3. Quality Monitoring Node trong Data Studio
+### 11.3. Quality Monitoring Node in Data Studio
 
-Theo tài liệu cập nhật 06/2026, **Quality Monitoring Node** có giới hạn:
+Per documentation updated 06/2026, **Quality Monitoring Node** has specific limits:
 
-- Một node giám sát **một bảng**, nhưng chứa được nhiều rules.
-- Với bảng partitioned, phải dùng **partition filter expression**; bảng non-partitioned có thể monitor toàn bảng.
-- Datasource/table phải được **bound vào workspace**.
-- Tính năng yêu cầu **serverless resource group** theo hướng dẫn.
-- Rules được tạo trong Data Studio node có vòng đời riêng; hiển thị trong Data Quality module nhưng không nhất thiết được quản lịch ở nơi khác.
-- Redeploy sau khi sửa rules ở node có thể **thay thế** bộ rules cũ.
+- One node monitors **one table**, though it can contain multiple rules.
+- For partitioned tables, a **partition filter expression** must be specified; non-partitioned tables can be monitored as a whole.
+- The datasource/table must be **bound to the workspace**.
+- The feature requires a **serverless resource group** as documented.
+- Rules created inside a Data Studio node have their own lifecycle; they appear in the Data Quality module, though scheduling management may remain tied to the node.
+- Redeploying after modifying rules in the node can **overwrite** the previous rule set.
 
-Chọn rõ **rule ownership**: cấu hình từ Rule List/Monitor hay Data Studio Quality Monitoring Node. Tránh hai nhóm thay rules ở hai nơi mà không biết cơ chế đồng bộ.
+Clarify **rule ownership**: manage rules either from Rule List/Monitor or from the Data Studio Quality Monitoring Node. Avoid having two teams edit rules in both places without knowing sync behavior.
 
-### 11.4. Giới hạn và lỗi cấu hình
+### 11.4. Limits and Configuration Pitfalls
 
-| Điều kiện | Rủi ro |
+| Condition | Risk |
 |---|---|
-| Chưa acquired metadata | Không chọn được table |
-| Resource group không tới datasource | Quality SQL không thực thi |
-| Virtual/dry-run scheduling node | Không tự trigger quality check |
-| Sai partition expression | Check sai business date |
-| Strong quá nhạy | Chặn toàn bộ downstream do false positive |
-| Không xác minh alert recipient | Dữ liệu lỗi nhưng không ai biết |
-| Chưa deploy rules từ dev sang prod | Guardrail chưa hoạt động |
-| Nhiều rules quét bảng tỷ dòng | Engine compute bill tăng |
-| Thiếu owner | Không ai quyết định cách backfill |
+| Metadata not yet acquired | Unable to select the table |
+| Resource group cannot reach datasource | Quality SQL fails to execute |
+| Virtual/dry-run scheduling node | Does not automatically trigger quality checks |
+| Wrong partition expression | Checks the wrong business date |
+| Overly sensitive Strong rule | Blocks all downstream jobs due to false positives |
+| Unverified alert recipients | Bad data occurs without anyone knowing |
+| Rules not deployed from dev to prod | Guardrails are inactive in production |
+| Many rules scanning billion-row tables | Engine compute bill spikes |
+| Missing owner | Nobody decides how to backfill |
 
-Các nguồn hỗ trợ bao gồm MaxCompute, EMR, Hologres, AnalyticDB và một số RDBMS/Lindorm/StarRocks tùy module. **Hỗ trợ metadata hoặc datasource không đồng nghĩa mọi kiểu monitoring node và rule đều hỗ trợ đầy đủ**: xem compatibility đúng trang tính năng.
+Supported sources include MaxCompute, EMR, Hologres, AnalyticDB, and selected RDBMS/Lindorm/StarRocks depending on module. **Metadata or datasource support does not imply all monitoring node types and rules are fully supported**: verify compatibility on the exact feature page.
 
-## 12. Strong/Weak rule theo hợp đồng chất lượng
+## 12. Strong/Weak Rules Aligned with Quality Contracts
 
-### 12.1. Strength phải dựa trên hậu quả thực tế
+### 12.1. Strength Must Reflect Real Consequences
 
-| Rule | Dataset | Strength gợi ý | Hành động |
+| Rule | Dataset | Suggested Strength | Action |
 |---|---|---|---|
-| Duplicate business order key = 0 | dwd_orders (one row/order) | Strong | Block publish |
-| order_id NULL count = 0 | dwd_orders | Strong | Quarantine |
-| DWD và DWS totals khớp | dws_sales_daily | Strong | Tạm dừng serving |
-| Row count giảm 20% vs yesterday | ods_orders | Weak | Alert và điều tra mùa vụ |
-| Missing all rows ngày hệ thống nghỉ | dws_sales_daily | Weak/không áp dụng | Đối chiếu holiday calendar |
-| Source row count dưới watermark target | ods_orders | Strong nếu contract bắt buộc | Alert/block |
-| Dữ liệu chưa sẵn sàng trước 07:00 | finance.daily_revenue | Strong khi có SLA | Hold dashboard/giữ snapshot cũ |
-| Discount code NULL trong đơn không giảm giá | dwd_orders | Không tạo null=0 | NULL hợp lệ |
+| Duplicate business order key = 0 | `dwd_orders` (one row/order) | Strong | Block publish |
+| `order_id` NULL count = 0 | `dwd_orders` | Strong | Quarantine |
+| DWD and DWS totals match | `dws_sales_daily` | Strong | Pause serving |
+| Row count drops 20% vs yesterday | `ods_orders` | Weak | Alert and investigate seasonality |
+| Missing all rows on system holiday | `dws_sales_daily` | Weak / not applicable | Check holiday calendar |
+| Source row count below target watermark | `ods_orders` | Strong if mandated by contract | Alert/block |
+| Data not ready before 07:00 | `finance.daily_revenue` | Strong when SLA applies | Hold dashboard / keep prior snapshot |
+| Discount code NULL on non-discounted order | `dwd_orders` | Do not enforce null=0 | NULL is valid |
 
-Các ngưỡng **minh họa**, không phải default Alibaba Cloud. **Strong blocking** nên có độ chính xác cao; nếu false positives lớn, hãy điều chỉnh rule/metric đúng, không tùy tiện bật pass-all.
+Thresholds are **illustrative**, not Alibaba Cloud defaults. **Strong blocking** requires high precision; if false positives are high, fix the rule or metric rather than blindly setting everything to pass-all.
 
-### 12.2. Điều gì xảy ra khi Strong fail?
+### 12.2. What Happens When a Strong Rule Fails?
 
 ~~~mermaid
 flowchart LR
@@ -570,48 +572,48 @@ flowchart LR
     PUB --> BI["Hologres / Quick BI"]
 ~~~
 
-Luồng publish có thể cần các bước ETL/permissions riêng; **DataWorks không cung cấp atomic transaction chung** xuyên MaxCompute, Hologres và dashboard. Dữ liệu staging chưa đạt có thể đã hiện diện, nên không cấp cho consumer quyền SELECT vào staging.
+Publishing flows may require separate ETL steps and permissions; **DataWorks does not provide a single atomic transaction** spanning MaxCompute, Hologres, and dashboards. Unvalidated staging data may already exist, so never grant consumers SELECT access on staging.
 
-Khi fail:
+When a failure occurs:
 
-1. Kiểm tra rule scope, partition và business date chính xác.
-2. Xem bản ghi lỗi đã ẩn PII, truy source logs và watermarks.
-3. Dùng lineage để khoanh producer/upstream/downstream.
-4. Phân loại lỗi data, lỗi ETL code, lag, thiếu resource hoặc lỗi rule.
-5. Sửa ở nguồn hoặc ETL rồi backfill/reprocess theo runbook.
-6. Rerun quality checks trên cùng data contract/version.
-7. Promote sau owner approval; thông báo dashboard/consumers.
-8. Ghi incident và phòng ngừa tái diễn.
+1. Verify the exact rule scope, partition, and business date.
+2. Inspect failing rows with PII masked, plus source logs and watermarks.
+3. Use lineage to isolate producer, upstream, and downstream impact.
+4. Classify root cause: data defect, ETL code bug, lag, resource shortage, or rule error.
+5. Fix at the source or ETL, then backfill/reprocess per runbook.
+6. Rerun quality checks under the same data contract/version.
+7. Promote after owner approval; notify dashboards/consumers.
+8. Record the incident and prevention measures.
 
-### 12.3. Freshness phải đo nhiều điểm
+### 12.3. Freshness Must Be Measured at Multiple Checkpoints
 
-Một báo cáo **D-1 sẵn sàng trước 07:00 Asia/Ho_Chi_Minh** có thể yêu cầu:
+A **D-1 report ready before 07:00 Asia/Ho_Chi_Minh** might require:
 
-- 06:30: source CDC/landing đủ dữ liệu theo cutoff đã định.
-- 06:40: transform DWD hoàn tất.
+- 06:30: source CDC/landing has sufficient data up to the agreed cutoff.
+- 06:40: DWD transformation completes.
 - 06:50: quality gates pass.
-- 06:55: DWS/Hologres serving refresh xong.
-- 07:00: Quick BI query và API dùng được bản đã xác nhận.
+- 06:55: DWS/Hologres serving refresh completes.
+- 07:00: Quick BI queries and APIs serve the verified version.
 
-**Partition tồn tại** không đồng nghĩa đủ dữ liệu. Cần **last source event time, ingestion lag và data watermark**; khi event tới trễ sau nửa đêm phải quyết định theo ngày nghiệp vụ, không đổi nghĩa metric tùy ý.
+**Partition existence** does not guarantee complete data. Measure **last source event time, ingestion lag, and data watermark**; when late events arrive past midnight, assign them per the business-date rule rather than arbitrarily altering metric semantics.
 
-### 12.4. Thống kê bất thường
+### 12.4. Anomaly Detection
 
-So với hôm trước có thể báo sai vào ngày lễ/flash sale. Nên so cùng weekday, mùa, campaign và channel. DataWorks **dynamic threshold** thuộc khả năng Enterprise trong feature matrix 2026; ở edition thấp hơn có thể dùng ngưỡng cố định hoặc custom SQL theo thiết kế. Anomaly không luôn là dirty data, thường là Weak rule ban đầu.
+Comparing solely against yesterday can trigger false alarms on holidays or flash sales. Compare against the same weekday, season, campaign, and channel. DataWorks **dynamic thresholds** belong to Enterprise capabilities in the 2026 feature matrix; on lower editions, use fixed thresholds or custom SQL as designed. Anomalies are not always dirty data and typically start as Weak rules.
 
-## 13. Chất lượng từ ingest đến publish
+## 13. Quality from Ingestion to Publication
 
-| Tầng | Rule cần áp dụng | Chủ sở hữu |
+| Layer | Rules to Apply | Owner |
 |---|---|---|
-| **ODS/ingest** | Schema drift, CDC lag, null keys, count source-vs-ODS | Ingestion team |
+| **ODS/ingest** | Schema drift, CDC lag, null keys, source-vs-ODS count | Ingestion team |
 | **DWD/cleaned facts** | Unique grain, enums, currencies, referential integrity | Domain owner |
 | **DWS/aggregates** | Cross-table reconciliation, totals, freshness | Finance analytics |
 | **Hologres/BI serving** | Query readiness, dashboard metric parity, stale reads | BI owner |
-| **Security** | Không PII ngoài hợp đồng, correct masking/ACL/export | Security |
+| **Security** | No out-of-contract PII, correct masking/ACL/export | Security |
 
-### 13.1. Grain quyết định uniqueness
+### 13.1. Grain Determines Uniqueness
 
-Trong ODS dạng event có thể có 3 rows cho cùng một order_id (CREATED, PAID, REFUNDED). Đặt uniqueness(order_id) ở ODS là sai. Sau bước dedupe theo **source transaction version/CDC order**, DWD có thể đạt **one row/order** và kiểm tra uniqueness.
+In an event-oriented ODS table, there may be 3 rows for the same `order_id` (`CREATED`, `PAID`, `REFUNDED`). Enforcing `uniqueness(order_id)` on ODS is wrong. After deduplicating by **source transaction version/CDC ordering**, DWD can achieve **one row/order** and enforce uniqueness.
 
 ~~~mermaid
 flowchart LR
@@ -625,15 +627,15 @@ flowchart LR
     REC -->|Pass| PUB["Approved serving"]
 ~~~
 
-**MAX(updated_at)** không đủ nếu hai events có timestamp giống nhau hoặc client clock lệch; ưu tiên event version/sequence và ordering được bảo đảm khi có.
+**`MAX(updated_at)`** is insufficient if two events share the same timestamp or client clocks skew; prefer event versions/sequences and guaranteed ordering when available.
 
-### 13.2. Một dataset sạch vẫn có thể sai
+### 13.2. A Clean Dataset Can Still Be Wrong
 
-Phép tính **net_revenue = gross − refunds** có thể 0 NULL, 0 duplicate nhưng sai nếu **refund theo ngày gốc hay ngày hoàn** không được thống nhất. Data Quality thực thi công thức; **data steward/finance owner** phải quyết định đúng business semantics và version của metric. Bản thay đổi định nghĩa cần cập nhật lineage, contract, test và thông báo người dùng.
+A calculation **`net_revenue = gross − refunds`** can have 0 NULLs and 0 duplicates yet still be wrong if **whether refunds count against the original order date or refund date** is unaligned. Data Quality enforces the formula; the **data steward/finance owner** must decide the right business semantics and metric version. Definition changes require updating lineage, contracts, tests, and user notifications.
 
-## 14. Phân quyền nhiều lớp: từ IAM đến dashboard
+## 14. Multi-Layer Access Control: From IAM to Dashboard
 
-### 14.1. Khung enforcement
+### 14.1. Enforcement Framework
 
 ~~~mermaid
 flowchart TD
@@ -648,104 +650,104 @@ flowchart TD
     DSG -. "audit and controls" .-> EXP
 ~~~
 
-| Lớp | Quyền cần quyết định | Sai lầm |
+| Layer | Permissions to Decide | Common Mistake |
 |---|---|---|
-| RAM/CloudSSO | Console/API, AssumeRole | Cấp full access để xem một dashboard |
-| DataWorks tenant/workspace | Developer, Analyst, O&M, Deployer, Security Admin | Nghĩ Developer = data SELECT toàn bộ |
-| Data Map | Visibility metadata/project/table, preview | Mở preview nhạy cảm cho mọi member |
-| MaxCompute | Project CreateInstance, table SELECT, labels, rows | Chỉ GRANT SELECT nhưng quên execution permission |
-| Hologres | SQL database/schema/table/view GRANT | Tin MaxCompute ACL áp tự động sang Hologres |
-| OSS/DLF | Bucket/prefix/access policy, DLF lake grants | Public bucket do muốn đọc CSV |
-| Quick BI | Workspace/dataset/report, row/column access | Share dashboard toàn doanh nghiệp |
-| DataService API | API execution, tokens, throttling | Không coi API là một đường truy cập dữ liệu |
-| Export | MaxCompute Tunnel/BI download/copy object | Revoke SELECT nhưng file tải về vẫn tồn tại |
+| RAM/CloudSSO | Console/API, `AssumeRole` | Granting full access just to view one dashboard |
+| DataWorks tenant/workspace | Developer, Analyst, O&M, Deployer, Security Admin | Thinking Developer = SELECT on all data |
+| Data Map | Metadata/project/table visibility, preview | Enabling sensitive preview for all workspace members |
+| MaxCompute | Project `CreateInstance`, table `SELECT`, labels, rows | Granting `SELECT` while forgetting execution permission |
+| Hologres | SQL database/schema/table/view `GRANT` | Assuming MaxCompute ACLs carry over automatically to Hologres |
+| OSS/DLF | Bucket/prefix/access policy, DLF lake grants | Making a bucket public just to read CSVs |
+| Quick BI | Workspace/dataset/report, row/column access | Sharing a dashboard company-wide |
+| DataService API | API execution, tokens, throttling | Ignoring APIs as a data egress path |
+| Export | MaxCompute Tunnel/BI download/object copy | Revoking SELECT while downloaded files still remain |
 
-### 14.2. Các vai trò DataWorks và quyền engine
+### 14.2. DataWorks Roles and Engine Permissions
 
-DataWorks có **Project Owner, Workspace Administrator, Data Analyst, Developer, O&M Engineer, Deployer, Visitor, Security Administrator, Data Governance Administrator** theo workspace. Vai trò giúp dùng chức năng phù hợp, nhưng **quyền dữ liệu nằm ở engine/data source** và có mapping riêng.
+DataWorks provides workspace roles such as **Project Owner, Workspace Administrator, Data Analyst, Developer, O&M Engineer, Deployer, Visitor, Security Administrator, and Data Governance Administrator**. Roles enable appropriate platform features, while **data permissions live on the engine/data source** with separate mappings.
 
-- **Data Analyst** có thể dùng Data Analysis, nhưng cần MaxCompute **Select** cho bảng và quyền thực thi query.
-- **Developer** có thể sửa workflow dev, không tự có quyền deploy production nếu không được cấp O&M/deploy path.
-- **Workspace Administrator** có quyền rộng, chỉ cấp cho platform owners.
-- **Security Administrator** dùng các chức năng Data Security Guard theo scope, không cần có quyền thao tác SQL production ngoài nhiệm vụ.
+- **Data Analyst** can use Data Analysis, but requires MaxCompute **`Select`** on tables plus query execution permission.
+- **Developer** can edit dev workflows, without automatically having permission to deploy to production unless granted via an O&M/deploy path.
+- **Workspace Administrator** carries broad powers and should be restricted to platform owners.
+- **Security Administrator** operates Data Security Guard features within scope and does not need unrelated SQL operations on production data.
 
-### 14.3. Metadata visibility không tự bảo vệ nội dung
+### 14.3. Metadata Visibility Does Not Protect Content
 
-Data Map hỗ trợ quản **module/project/table visibility**, có thể chọn hiển thị cho tenant members, workspace members hoặc private. Theo tài liệu, metadata có thể mặc định khá rộng cho tenant. Nhưng **ẩn bảng khỏi search không thay đổi engine SELECT**. Bật **Data Preview** cho workspace members có thể làm lộ dữ liệu; khi mở preview cần xét PII và entitlement riêng.
+Data Map supports managing **module/project/table visibility**, selectable for tenant members, workspace members, or private. Per documentation, metadata may default broadly within a tenant. However, **hiding a table from search does not change engine `SELECT` permissions**. Enabling **Data Preview** for workspace members can expose data; evaluate PII and separate entitlements before enabling preview.
 
-## 15. MaxCompute permissions: ACL, LabelSecurity và Download
+## 15. MaxCompute Permissions: ACL, LabelSecurity, and Download
 
-### 15.1. Role-based access cho bảng tổng hợp
+### 15.1. Role-Based Access for Aggregate Tables
 
-Trong một MaxCompute project lab, admin đã tạo **finance_reader** role. Lệnh ví dụ:
+In a MaxCompute lab project, the admin creates a **`finance_reader`** role. Example commands:
 
 ~~~sql
--- Chỉ chạy bởi MaxCompute project owner/admin trong SANDBOX.
+-- Run only by MaxCompute project owner/admin in SANDBOX.
 USE analytics_lab;
 
 GRANT Describe, Select
   ON TABLE dws_sales_daily
   TO ROLE finance_reader;
 
--- Thu hồi quyền không còn cần:
+-- Revoke permissions no longer needed:
 REVOKE Describe, Select
   ON TABLE dws_sales_daily
   FROM ROLE finance_reader;
 ~~~
 
-Không giả định gán role trong DataWorks tự động chạy GRANT trên MaxCompute. Để query, principal cần ở trong project và **CreateInstance** ở project thực thi; object Select/Describe phải đúng project/schema. Không cấp Admin để sửa lỗi SELECT khi có thể truy nguyên từng quyền.
+Do not assume assigning a role in DataWorks automatically executes `GRANT` in MaxCompute. To run queries, the principal must belong to the project and have **`CreateInstance`** on the execution project; object `Select`/`Describe` must match the exact project/schema. Never grant Admin to fix a SELECT error when individual permissions can be diagnosed.
 
-### 15.2. LabelSecurity cho dữ liệu nhạy cảm
+### 15.2. LabelSecurity for Sensitive Data
 
-MaxCompute hỗ trợ **Label-based access control**, mặc định **tắt**, với sensitivity/access level **0–9**:
+MaxCompute supports **Label-based access control**, **disabled** by default, with sensitivity/access levels **0–9**:
 
-- Cột **customer_phone** có thể được đặt mức nhạy cảm cao (ví dụ level 4).
-- User/role **finance_reader** chỉ có access level 1 thì dù có SELECT cũng **không được đọc** cột mức 4, trừ explicit authorization theo policy.
-- LabelSecurity hoạt động cùng **ACL/roles**, không thay thế quyền SELECT.
+- Column **`customer_phone`** can be assigned a high sensitivity level (for example, level 4).
+- User/role **`finance_reader`** with access level 1 cannot read level-4 columns even with `SELECT`, unless explicitly authorized per policy.
+- LabelSecurity works alongside **ACLs/roles**, rather than replacing `SELECT` permissions.
 
 ~~~sql
--- Ví dụ lệnh project-wide, chỉ để minh họa trên sandbox.
--- Thực thi phải do owner duyệt vì ảnh hưởng cả project.
+-- Project-wide command example, for sandbox illustration only.
+-- Execution requires owner approval because it affects the entire project.
 SET LabelSecurity=true;
 ~~~
 
-Sau khi bật cần cấu hình labels cho table/column và user/roles bằng lệnh **SET LABEL** theo tài liệu, rồi **test âm tính** truy vấn các cột nhạy cảm. Không bật trên production trước khi khảo sát chính sách **No-ReadUp, Trusted-User**, ảnh hưởng đến views và tools.
+After enabling, configure labels on tables/columns and users/roles using **`SET LABEL`** per documentation, then **run negative tests** querying sensitive columns. Do not enable it in production before reviewing **No-ReadUp, Trusted-User** rules and impacts on views and tools.
 
-### 15.3. Download là quyền riêng khi control được kích hoạt
+### 15.3. Download Is a Separate Permission When Control Is Enabled
 
 ~~~sql
--- Chỉ bởi admin được ủy quyền và khi Download control đã bật.
+-- Only by an authorized admin and when Download control is enabled.
 USE analytics_lab;
 GRANT Download ON TABLE dws_sales_daily TO ROLE finance_exporter;
 
--- Revoke khi quyền xuất hết hạn.
+-- Revoke when export privilege expires.
 REVOKE Download ON TABLE dws_sales_daily FROM ROLE finance_exporter;
 ~~~
 
-**Download control** có tác dụng trên đường MaxCompute Tunnel tương ứng; không tự vô hiệu các kênh xuất qua ứng dụng/API/BI hoặc việc chụp màn hình. Với báo cáo nhạy cảm, phải kiểm soát tất cả data egress paths và watermark/audit theo chính sách.
+**Download control** applies to corresponding MaxCompute Tunnel paths; it does not automatically disable exports via applications, APIs, BI tools, or screenshots. For sensitive reports, govern all data egress paths and enforce watermarking/auditing per policy.
 
-### 15.4. Chia sẻ cross-project bằng packages
+### 15.4. Cross-Project Sharing via Packages
 
-MaxCompute hỗ trợ **packages** để chia sẻ objects qua projects mà không nhất thiết copy raw data. Cần kiểm tra quyền project/role, ACL hoặc LabelSecurity của package, quyền của consumer và lifecycle/region constraints. Không tạo bản sao customer PII trong nhiều projects chỉ vì ngại quy trình phê duyệt truy cập.
-## 16. Row-level access control: chỉ cho xem hàng được phép
+MaxCompute supports **packages** to share objects across projects without copying raw data. Verify project/role permissions, package ACLs or LabelSecurity, consumer privileges, and lifecycle/region constraints. Avoid duplicating customer PII across multiple projects just to bypass access approval workflows.
+## 16. Row-Level Access Control: Show Only Permitted Rows
 
-### 16.1. Khi nào cần row filters?
+### 16.1. When Are Row Filters Needed?
 
-Một bảng **dwd_sales_by_store** chứa giao dịch của mọi chi nhánh. Nhân viên vùng miền Nam chỉ được xem các rows có **sales_region='SOUTH'**. Nếu chỉ GRANT SELECT nguyên bảng, người dùng có thể xem cả vùng khác. Giải pháp có thể là:
+Table **`dwd_sales_by_store`** holds transactions from all branches. Staff in the Southern region may only view rows where **`sales_region='SOUTH'`**. Granting `SELECT` on the whole table exposes other regions. Possible solutions include:
 
-1. **Row Access Policy** trên MaxCompute table để lọc theo role/user.
-2. **View lọc dữ liệu** và chỉ grant SELECT view đó.
-3. **Dataset row-level security** của Quick BI hoặc một serving API để hạn chế theo user context.
-4. Bảng đã được **de-identify/aggregate** nếu consumer không cần cấp row detail.
+1. **Row Access Policy** on the MaxCompute table filtering by role/user.
+2. **Filtered SQL view** granting `SELECT` only on that view.
+3. **Dataset row-level security** in Quick BI or a serving API restricting by user context.
+4. **De-identified/aggregated tables** if consumers do not require row-level detail.
 
-Tùy quy mô và ngữ cảnh, chọn giải pháp phù hợp. Policy ở engine có lợi vì thực thi gần dữ liệu; BI filter giúp trải nghiệm dashboard nhưng **không thay engine ACL** cho người cũng có đường SQL.
+Choose based on scale and context. Engine-level policies enforce close to the data; BI filters improve dashboard experience but **do not replace engine ACLs** if users also have SQL access.
 
 ### 16.2. MaxCompute Row Access Policy
 
-Tài liệu MaxCompute 2026 cung cấp cú pháp **CREATE ROW ACCESS POLICY ... ON ... TO ROLE ... FILTER USING ...**. Ví dụ **minh họa cho bảng sandbox không phải transactional table**:
+MaxCompute 2026 documentation provides the syntax **`CREATE ROW ACCESS POLICY ... ON ... TO ROLE ... FILTER USING ...`**. Illustrative example **for a non-transactional sandbox table**:
 
 ~~~sql
--- Thao tác quản trị; chỉ chạy trong SANDBOX có kiểm soát.
+-- Administrative operation; execute only in controlled SANDBOX.
 USE analytics_lab;
 
 CREATE ROW ACCESS POLICY region_south_policy
@@ -754,23 +756,23 @@ CREATE ROW ACCESS POLICY region_south_policy
   FILTER USING (sales_region = 'SOUTH');
 ~~~
 
-Sau khi tạo phải:
+After creating the policy:
 
-- Bảo đảm role **south_analyst** đã được cấp SELECT bảng và user là member đúng role.
-- Query dưới **principal south_analyst**, xác minh chỉ có rows SOUTH.
-- Test principal không có policy phù hợp **không được vô tình nhìn dữ liệu**.
-- Test các policies khác trên bảng: nhiều rules **PERMISSIVE/RESTRICTIVE** có logic OR/AND theo tài liệu; một rule mới có thể ảnh hưởng các role trước.
-- Xác nhận chi phí: engine có thể **scan nhiều dữ liệu hơn số rows trả về** khi áp filter.
-- Đọc giới hạn: Row Access Policy **không áp trên transactional tables, views, materialized views** theo tài liệu; một số external engines như Hologres **không truy cập trực tiếp dữ liệu được bảo vệ bằng MaxCompute row policy**.
+- Ensure role **`south_analyst`** already has `SELECT` on the table and the user belongs to that role.
+- Query as **`south_analyst`**, verifying only `SOUTH` rows appear.
+- Test that principals without a matching policy **cannot accidentally see data**.
+- Test interactions with other policies on the table: multiple **PERMISSIVE/RESTRICTIVE** rules combine with OR/AND logic per documentation; a new rule can affect prior roles.
+- Check cost impact: the engine may **scan more data than the rows returned** when applying filters.
+- Read limitations carefully: Row Access Policy **does not apply to transactional tables, views, or materialized views** per documentation; certain external engines like Hologres **cannot directly access data protected by a MaxCompute row policy**.
 
-**Cảnh báo:** khi thêm Row Access Policy đầu tiên, tài liệu nêu hành vi access của users khác cũng thay đổi; cần thiết kế default policy/allowlist hợp lệ, không áp thẳng lên shared production table. Chỉ admin/table owner mới được sửa policy.
+**Warning:** when adding the first Row Access Policy, documentation notes that access behavior for other users changes as well; design proper default policies/allowlists and never apply directly to a shared production table. Only admins/table owners may modify policies.
 
-### 16.3. View-level filter và nguồn rò rỉ
+### 16.3. View-Level Filters and Leakage Paths
 
-Ví dụ một SQL view chỉ hiển thị dữ liệu tổng hợp vùng SOUTH:
+Example SQL view showing only Southern region aggregates:
 
 ~~~sql
--- SQL khái niệm, cần điều chỉnh theo engine.
+-- Conceptual SQL; adapt to the target engine.
 CREATE VIEW finance_south_aggregate AS
 SELECT business_date, sales_region, SUM(net_amount_vnd) AS net_amount_vnd
 FROM sales_by_region
@@ -778,13 +780,13 @@ WHERE sales_region = 'SOUTH'
 GROUP BY business_date, sales_region;
 ~~~
 
-Nếu user vẫn có **SELECT bảng gốc**, view lọc không có ý nghĩa bảo vệ. Cần revoke raw SELECT, grant đúng view và kiểm tra việc engine định nghĩa **security definer/invoker** thế nào. Với bài toán nhạy cảm, có thể tạo **materialized aggregate đã loại PII** trong project/serving namespace riêng, dễ kiểm soát hơn row policy phức tạp.
+If the user still has **`SELECT` on the underlying base table**, a filtered view offers no protection. Revoke raw `SELECT`, grant only the view, and verify how the engine handles **security definer/invoker** semantics. For sensitive workloads, building **PII-free materialized aggregates** in a dedicated project/serving namespace is often easier to govern than complex row policies.
 
-## 17. Data Security Guard: nhận diện, phân loại, che dữ liệu và audit
+## 17. Data Security Guard: Discovery, Classification, Masking, and Audit
 
-**Data Security Guard** trong DataWorks hỗ trợ **sensitive data discovery, data classification/grading, dynamic/static masking theo tính năng, risk detection, watermark/tracing và audit**. Đây là lớp **bổ sung** cho IAM và engine permissions, không được dùng thay toàn bộ kiểm soát truy cập.
+**Data Security Guard** in DataWorks supports **sensitive data discovery, data classification/grading, dynamic/static masking per supported features, risk detection, watermarking/tracing, and auditing**. It is a **complementary layer** to IAM and engine permissions, not a replacement for full access control.
 
-### 17.1. Ba pha của quy trình
+### 17.1. Three Phases of the Workflow
 
 ~~~mermaid
 flowchart LR
@@ -794,76 +796,76 @@ flowchart LR
     UPDATE --> INVENTORY
 ~~~
 
-1. **Preparation:** định nghĩa data categories, sensitivity levels và detection rules theo schema/source.
-2. **Active protection:** scan metadata/data theo quyền; phát hiện cột nhạy cảm, cấu hình masking và policy, cảnh báo hành vi bất thường.
-3. **Post-event audit:** xem data operations, query/export histories, risk events và xử lý sự cố.
+1. **Preparation:** define data categories, sensitivity levels, and detection rules by schema/source.
+2. **Active protection:** scan metadata/data with authorized permissions; discover sensitive columns, configure masking and policies, and alert on anomalous behavior.
+3. **Post-event audit:** review data operations, query/export histories, risk events, and handle incidents.
 
-### 17.2. Ví dụ classification ở dữ liệu thương mại điện tử
+### 17.2. E-Commerce Classification Examples
 
-| Cột | Phân loại nội bộ gợi ý | Xử lý |
+| Column | Suggested Internal Classification | Handling |
 |---|---|---|
-| order_id đã ngẫu nhiên hóa | Internal | Chỉ người phục vụ nghiệp vụ, xét rủi ro re-identification |
-| order_total_vnd | Confidential financial | Aggregate khi chia sẻ rộng |
-| customer_phone | Restricted PII | Mask, cấp nguyên bản theo approval ngắn hạn |
-| email / street_address | Restricted PII | Mask/tokenize hoặc loại khỏi DWS |
-| payment_card_token | Restricted/regulated | Không giải mã hoặc lưu PAN nếu không cần |
-| product_category | Public/Internal tùy contract | Cho BI đọc theo mục đích |
-| customer_id đã hash | Pseudonymous, có thể vẫn sensitive | Không mặc nhiên public vì hash có thể join lại |
+| Randomized `order_id` | Internal | Business-need access only; assess re-identification risk |
+| `order_total_vnd` | Confidential financial | Aggregate when sharing broadly |
+| `customer_phone` | Restricted PII | Mask; grant unmasked via short-lived approval |
+| `email` / `street_address` | Restricted PII | Mask/tokenize or exclude from DWS |
+| `payment_card_token` | Restricted/regulated | Do not decrypt or store PAN unless required |
+| `product_category` | Public/Internal per contract | Readable by BI for intended purpose |
+| Hashed `customer_id` | Pseudonymous, potentially still sensitive | Do not treat as public by default since hashes can be joined |
 
-**Sensitivity levels là policy doanh nghiệp**, không mặc định tương ứng chính xác với mức 0–9 của MaxCompute LabelSecurity. Cần có bảng mapping giữa business classification và engine labels.
+**Sensitivity levels are enterprise policy**, not a 1:1 automatic mapping to MaxCompute LabelSecurity levels 0–9. Maintain a mapping table between business classifications and engine labels.
 
-### 17.3. Dynamic masking so với static masking
+### 17.3. Dynamic Masking vs. Static Masking
 
-| Phương thức | Ý nghĩa | Ví dụ |
+| Method | Meaning | Example |
 |---|---|---|
-| **Dynamic masking** | Che giá trị trong **kết quả query/preview** theo người dùng hoặc mô-đun được hỗ trợ | 090******8 |
-| **Static masking** | Biến đổi dữ liệu rồi lưu thành dataset mới | Thay phone bằng token trước chia sẻ |
-| **Hashing** | Tạo dấu vết một chiều nếu thiết kế tốt | HMAC customer ID với secret key |
-| **Redaction** | Loại/che toàn bộ hoặc một phần ký tự | customer_phone = NULL cho analyst |
-| **Format-preserving encryption** | Mã hóa bảo toàn format theo policy hỗ trợ | Giá trị nhạy cảm có pattern |
-| **Rounding/interval** | Giảm độ chính xác số liệu | Tuổi 32 → nhóm 30–39 |
-| **Watermark** | Dấu truy vết trong file/data export khi hỗ trợ | Truy xuất nguồn rò rỉ |
+| **Dynamic masking** | Masks values in **query/preview results** by user or supported module | `090******8` |
+| **Static masking** | Transforms data and persists it into a new dataset | Replace phone with token before sharing |
+| **Hashing** | One-way fingerprint when properly designed | HMAC customer ID with secret key |
+| **Redaction** | Removes or obscures all or part of characters | `customer_phone = NULL` for analysts |
+| **Format-preserving encryption** | Encryption preserving format per supported policy | Patterned sensitive values |
+| **Rounding/interval** | Reduces numeric precision | Age 32 → bracket 30–39 |
+| **Watermark** | Trace marker in exported files/data when supported | Tracing leak origin |
 
-**Dynamic masking không nhất thiết che mọi đường**: nếu user có đường MaxCompute SQL trực tiếp, Hologres query, OSS object copy hoặc third-party connector mà masking ở giao diện DataWorks không áp, họ có thể vẫn xem raw. Do đó phải kiểm tra **masking thực thi ở layer nào**, có phiên bản/edition hỗ trợ ra sao và có bypass nào hay không.
+**Dynamic masking does not necessarily cover every path**: if a user has direct MaxCompute SQL access, Hologres queries, OSS object copies, or third-party connectors where DataWorks UI masking does not apply, they may still see raw values. Verify **at which layer masking executes**, which versions/editions support it, and whether any bypass exists.
 
-Tài liệu Data Security Guard có ghi **một số engine (MaxCompute, EMR, Hologres) hỗ trợ chỉ data detection và dynamic masking** trong phạm vi được nêu; không suy rằng static masking/risk controls đồng nhất ở mọi nguồn.
+Data Security Guard documentation notes that **certain engines (MaxCompute, EMR, Hologres) support only data detection and dynamic masking** within stated boundaries; do not assume static masking or risk controls behave uniformly across every source.
 
-### 17.4. Quy trình bật rule che số điện thoại
+### 17.4. Steps to Enable a Phone-Masking Rule
 
-1. Xác nhận DataWorks edition/role và quyền **Data Security Guard** tại đúng region.
-2. Trong **Data Security → Sensitive Data Management**, tạo category **Customer PII** hoặc dùng template có sẵn.
-3. Định nghĩa detection rule cho column phone/email theo data source và purpose.
-4. Chạy discovery/scan trên **workspace/data source lab được duyệt**, kiểm tra false positives và false negatives.
-5. Gắn classification/grading; data owner phê duyệt.
-6. Cấu hình masking rule theo principal/module/data source được hỗ trợ.
-7. Test **allowed principal** và **denied/masked principal** bằng account riêng.
-8. Test đường DataWorks preview, SQL engine và dashboard/export theo phạm vi bảo vệ.
-9. Ghi security events, policy version và procedure exception có thời hạn.
-10. Đặt lịch review khi schema/lineage thay đổi.
+1. Confirm DataWorks edition/role and **Data Security Guard** entitlement in the target region.
+2. In **Data Security → Sensitive Data Management**, create category **Customer PII** or use an existing template.
+3. Define detection rules for phone/email columns by data source and purpose.
+4. Run discovery/scans on an **approved lab workspace/data source**, checking false positives and false negatives.
+5. Assign classification/grading; obtain data owner approval.
+6. Configure masking rules by supported principal, module, and data source.
+7. Test with separate **allowed principal** and **denied/masked principal** accounts.
+8. Test DataWorks preview, SQL engine queries, and dashboard/export paths within the protection scope.
+9. Record security events, policy version, and time-bound exception procedures.
+10. Schedule reviews whenever schemas or lineage change.
 
-Không sử dụng **dữ liệu PII thật** để debug regex trong public notebook/chat. Dùng mẫu giả có định dạng đại diện, rồi thử với data security team trong môi trường kiểm soát.
+Never use **real PII data** to debug regexes in public notebooks or chats. Use representative synthetic samples, then validate with the data security team in a controlled environment.
 
-### 17.5. Lợi ích và giới hạn của watermark/audit
+### 17.5. Benefits and Limits of Watermarking and Auditing
 
-Audit có thể lưu các sự kiện như **IP, user, timestamp, query/data operations và lineage context** theo sản phẩm. Watermark hỗ trợ truy vết khi dữ liệu bị leak nhưng **không phải biện pháp ngăn copy**, và có thể bị mất khi người dùng thay định dạng/tổng hợp lại dữ liệu. Cần phối hợp **least privilege, download controls, DLP/risk detection, hợp đồng sử dụng và incident response**.
+Auditing can capture events such as **IP, user, timestamp, query/data operations, and lineage context** depending on the product. Watermarks help trace leaked data, but they **do not prevent copying** and can be stripped if a user reformats or re-aggregates data. Combine **least privilege, download controls, DLP/risk detection, usage agreements, and incident response**.
 
-## 18. Quy trình xin quyền: Request → Review → Grant → Revoke
+## 18. Access Request Workflow: Request → Review → Grant → Revoke
 
-### 18.1. Điều kiện để phê duyệt
+### 18.1. Prerequisites for Approval
 
-Người yêu cầu cần nêu:
+Requesters must specify:
 
-- **Who:** RAM principal/role, phòng ban, owner.
-- **What:** table/view/column, environment, project, region, action (SELECT, DOWNLOAD, API).
-- **Why:** mục đích kinh doanh và ticket/contract.
-- **How much:** query pattern, time range, data volume và nơi tiêu thụ.
-- **How long:** expiry date, thời hạn tối đa của quyền.
-- **Security:** mức sensitivity, PII masking, residency và audit.
-- **Approval:** data owner, security reviewer nếu cần, ai triển khai grant/revoke.
+- **Who:** RAM principal/role, department, owner.
+- **What:** table/view/column, environment, project, region, action (`SELECT`, `DOWNLOAD`, `API`).
+- **Why:** business purpose and ticket/contract reference.
+- **How much:** query pattern, time range, data volume, and consumption destination.
+- **How long:** expiry date, maximum grant duration.
+- **Security:** sensitivity level, PII masking, residency, and audit requirements.
+- **Approval:** data owner, security reviewer if required, and implementer for grant/revoke.
 
-Không chấp nhận yêu cầu chung chung “cấp FullAccess cho toàn bộ project để làm báo cáo cuối tháng”.
+Reject vague requests such as “grant FullAccess on the whole project for month-end reporting.”
 
-### 18.2. Luồng chuẩn
+### 18.2. Standard Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -886,84 +888,84 @@ sequenceDiagram
 
 ### 18.3. DataWorks Approval Center
 
-Theo tài liệu 10/2026, **Security Center → Approval Center** có các mục **My Requests**, **To Be Processed**, **Approved by Me**. Người duyệt xem requester, project/table và lịch sử phê duyệt; có thể **Approve hoặc Reject** cùng nhận xét. Một request nhiều bảng có thể tự được tách theo **table owner**.
+Per 10/2026 documentation, **Security Center → Approval Center** provides **My Requests**, **To Be Processed**, and **Approved by Me** tabs. Approvers review the requester, project/table, and approval history, and can **Approve or Reject** with comments. Multi-table requests can be automatically split by **table owner**.
 
-Sau khi phê duyệt, cần **xác minh engine grant thực tế**: scope SELECT không được biến thành UPDATE/DROP, và Download không được cấp nếu không yêu cầu. Đừng giả định workflow có expiration tự động trong mọi loại grant; nếu API/feature không tự expire, phải có **automation hoặc lịch review/revoke** riêng.
+After approval, **verify the actual engine grant**: a `SELECT` scope must never turn into `UPDATE/DROP`, and `Download` must not be granted unless requested. Do not assume workflows enforce automatic expiration across all grant types; if an API/feature lacks auto-expiry, operate separate **automation or scheduled review/revocation**.
 
-### 18.4. Offboarding và revocation
+### 18.4. Offboarding and Revocation
 
-1. Khi user đổi vai trò, kiểm kê **RAM role membership, DataWorks workspaces, MaxCompute roles/ACL, Hologres roles, Quick BI datasets, API tokens, OSS policies và downloads**.
-2. Thu hồi access không còn hợp đồng, test truy cập bị deny.
-3. Xem service accounts không còn owner, rotation/revocation theo quy trình.
-4. Lưu audit record về thời gian thu hồi và người duyệt.
-5. Với dữ liệu đã export trước đó, xử lý theo **retention/data disposal** ở destination; revoke SQL không xóa file người dùng đã tải.
+1. When a user changes roles, inventory **RAM role memberships, DataWorks workspaces, MaxCompute roles/ACLs, Hologres roles, Quick BI datasets, API tokens, OSS policies, and downloads**.
+2. Revoke access no longer covered by a valid contract, and test that access is denied.
+3. Audit service accounts missing owners; rotate or revoke them per procedure.
+4. Keep an audit record showing revocation timestamp and approver.
+5. For previously exported data, handle per **retention/data disposal** policies at the destination; revoking SQL permissions does not delete files already downloaded.
 
-## 19. Hologres, OSS/DLF và Quick BI: nơi cấp quyền phải đúng chỗ
+## 19. Hologres, OSS/DLF, and Quick BI: Granting Permissions in the Right Place
 
-### 19.1. Hologres có permission model riêng
+### 19.1. Hologres Has Its Own Permission Model
 
-Hologres tương thích PostgreSQL trong nhiều tác vụ SQL/role. Nếu dashboard đọc từ Hologres:
+Hologres is PostgreSQL-compatible across many SQL/role operations. When dashboards read from Hologres:
 
-- Tạo **serving schema/view** không chứa PII ngoài mục đích.
-- Cấp **USAGE schema + SELECT view** cho BI service role.
-- Không cấp quyền bảng raw và không để BI dùng superuser.
-- Dùng **Hologres data masking/column policies** khi tính năng và version hỗ trợ.
-- Row-level filtering trong MaxCompute không tự chuyển thành cùng policy trong Hologres.
-- Test truy cập bằng đúng BI runtime identity, không test bằng admin account.
+- Create a **serving schema/view** free of unnecessary PII.
+- Grant **`USAGE` on schema + `SELECT` on view** to the BI service role.
+- Never grant raw table access or run BI as a superuser.
+- Use **Hologres data masking/column policies** when supported by the feature and version.
+- Row-level filtering in MaxCompute does not automatically translate into the same policy in Hologres.
+- Test access using the actual BI runtime identity, not an admin account.
 
-Ví dụ mẫu quyền PostgreSQL-style, chỉ dành cho môi trường đã tạo schema và role:
+PostgreSQL-style permission example, solely for environments where the schema and role already exist:
 
 ~~~sql
 -- Hologres/PostgreSQL-compatible, SANDBOX ONLY.
 GRANT USAGE ON SCHEMA reporting TO bi_reader;
 GRANT SELECT ON reporting.finance_sales_public TO bi_reader;
 
--- Nếu role không cần nữa:
+-- When the role no longer needs access:
 REVOKE SELECT ON reporting.finance_sales_public FROM bi_reader;
 ~~~
 
-Đây là ví dụ minh họa; thực thi cần **object owner/grantor** hợp lệ và phải kiểm tra inheritance/default privileges, group roles, version Hologres. Không đoán tên của raw table hoặc user production.
+This is illustrative; execution requires a valid **object owner/grantor** and checks on inheritance/default privileges, group roles, and Hologres version. Never guess production raw table names or usernames.
 
-### 19.2. DLF và OSS: quản trị dữ liệu lake
+### 19.2. DLF and OSS: Governing Lake Data
 
-Khi bảng analytics nằm trên **OSS** và metadata ở **Data Lake Formation**, lưu ý:
+When analytics tables reside on **OSS** with metadata in **Data Lake Formation**:
 
-- **Metadata table/schema** ở DLF không tự cấp quyền đọc **OSS object bytes**.
-- Có thể tồn tại cả **RAM OSS policy** và **DLF catalog/lake permissions** theo engine/thiết kế; cần kiểm tra effective policy của Spark/EMR/Flink/Hologres connector.
-- Không lưu raw PII ở bucket public hoặc chia sẻ signed URLs vô hạn.
-- Object lifecycle/TTL phải theo compliance, backup/replication và data deletion contract.
-- Data Map chỉ hiển thị lineage cho các jobs/integrations được parser hỗ trợ; không phải mọi file copy giữa OSS prefixes đều có lineage.
-- Audit bao gồm **GetObject/PutObject/ListBucket** và các API query/catalog được hỗ trợ; tránh log nội dung nhạy cảm.
+- **Table/schema metadata** in DLF does not automatically grant permission to read **OSS object bytes**.
+- Both **RAM OSS policies** and **DLF catalog/lake permissions** may apply depending on engine/design; inspect effective policies for Spark/EMR/Flink/Hologres connectors.
+- Never store raw PII in public buckets or share non-expiring signed URLs.
+- Object lifecycle/TTL must align with compliance, backup/replication, and data deletion contracts.
+- Data Map only shows lineage for jobs/integrations supported by its parser; manual file copies between OSS prefixes may lack lineage.
+- Auditing covers **`GetObject`/`PutObject`/`ListBucket`** and supported query/catalog APIs; avoid logging sensitive payload contents.
 
-**Security posture của data lake phụ thuộc storage bytes và engine access cùng lúc.** Đặt view lọc trên catalog không bảo vệ nếu một principal có thể đọc thẳng object path qua OSS API.
+**Data lake security posture depends simultaneously on storage bytes and engine access.** Putting a filtered view in the catalog provides no protection if a principal can read the raw object path directly via the OSS API.
 
-### 19.3. Quick BI là đường khai thác, không phải source of truth
+### 19.3. Quick BI Is a Consumption Path, Not the Source of Truth
 
-Một dashboard cần kiểm soát:
+For every dashboard, verify:
 
-1. Ai được mở **workspace/dashboard**?
-2. Dataset dùng **credential/service role** nào để query Hologres/MaxCompute?
-3. Có **row/column-level access** trong Quick BI hay dataset không?
-4. Có thể **download raw data, export XLSX/CSV/PDF, share public link** không?
-5. Nếu cache/dataset refresh trễ, người xem có biết **data-as-of timestamp** không?
-6. Dashboard định nghĩa net revenue có trùng data contract Finance không?
+1. Who can open the **workspace/dashboard**?
+2. Which **credential/service role** does the dataset use to query Hologres/MaxCompute?
+3. Is **row/column-level access** enforced inside Quick BI or the dataset?
+4. Can users **download raw data, export XLSX/CSV/PDF, or share public links**?
+5. If caching/dataset refresh lags, do viewers see the **data-as-of timestamp**?
+6. Does the dashboard’s net revenue definition match the Finance data contract?
 
-**Không dùng quyền Quick BI thay cho engine ACL** khi người dùng cũng có SQL/OSS/API path. Ngoài ra, chế độ public link/embedded dashboards cần rà riêng authentication, token expiration, rate limits và PII leakage.
+**Never use Quick BI permissions in place of engine ACLs** when users also have SQL/OSS/API paths. Additionally, public links and embedded dashboards require separate reviews of authentication, token expiration, rate limits, and PII leakage.
 
 ### 19.4. DataService API
 
-Khi công bố một metric qua DataWorks DataService hoặc API:
+When exposing a metric through DataWorks DataService or an API:
 
-- Chỉ publish fields đúng hợp đồng (aggregate, không raw phone).
-- Tạo identity/API access riêng, authentication, scopes và quotas.
-- Đặt query timeout, max limit và rate limiting.
-- Theo dõi request logs, service owner, response freshness.
-- Không coi API đã đăng ký metadata là đã tự được phân quyền dữ liệu underlying.
-## 20. Incident runbook: dashboard doanh thu thấp bất thường
+- Publish only fields compliant with the contract (aggregates, no raw phone numbers).
+- Use dedicated API identities/access keys, authentication, scopes, and quotas.
+- Set query timeouts, max limits, and rate limiting.
+- Monitor request logs, service owner, and response freshness.
+- Do not assume registering an API’s metadata automatically governs access to the underlying data.
+## 20. Incident Runbook: Abnormally Low Revenue on the Dashboard
 
-**Tình huống:** lúc 07:15, Finance nhận thấy dashboard doanh thu ngày D-1 giảm 42% so với cùng ngày trong tuần trước. Job DataWorks hiển thị **Succeeded**, nhưng nguồn RDS vẫn hoạt động bình thường.
+**Scenario:** At 07:15, Finance notices that D-1 revenue on the dashboard dropped 42% compared to the same weekday last week. The DataWorks job shows **Succeeded**, and the source RDS database appears healthy.
 
-### 20.1. Đừng sửa dashboard trước khi xác định dữ liệu sai ở đâu
+### 20.1. Do Not Patch the Dashboard Before Locating Where Data Went Wrong
 
 ~~~mermaid
 flowchart TD
@@ -985,113 +987,113 @@ flowchart TD
     PUB --> POST["Incident report and\nupdate contract/rules"]
 ~~~
 
-### 20.2. Điều tra theo từng bước
+### 20.2. Step-by-Step Investigation
 
-1. **Xác nhận số liệu:** dashboard tên gì, business date, currency, filter, phiên bản semantic metric và timestamp của dữ liệu.
-2. **Đọc lineage:** tìm dws_sales_daily, dwd_orders, refund source, ODS sync tasks và báo cáo downstream bị ảnh hưởng.
-3. **Đối chiếu Data Quality:** xem rules đã chạy chưa, kiểm tra strong/weak status và quality scope có đúng partition không.
-4. **So source count:** RDS orders và ODS count theo key/day; nếu CDC lag, kiểm tra watermark và nguồn network.
-5. **So DWD count:** số unique orders, invalid status/currency, dedupe logic, missing joins và late-arriving events.
-6. **So DWS totals:** gross, refunds, tax, discount, timezone và business definition.
-7. **Kiểm tra Hologres:** serving table/view đã refresh chưa, roles/filters có khiến dữ liệu thiếu một số vùng không.
-8. **Kiểm tra Quick BI:** cache, dataset sync, applied row filters và quyền người xem.
-9. **Quyết định hành động:** nếu chưa xác nhận dữ liệu đúng, **hold** phiên bản mới và thông báo “last verified as of ...”.
-10. **Backfill/reconcile:** sửa một nguyên nhân, rerun data/quality gates, publish theo change approval và smoke test dashboard.
-11. **Ghi hậu kiểm:** ảnh hưởng, nguyên nhân gốc, độ trễ, thời gian phục hồi, dữ liệu đã xuất trong cửa sổ lỗi, hành động phòng ngừa.
+1. **Confirm the numbers:** identify dashboard name, business date, currency, filters, semantic metric version, and data timestamp.
+2. **Trace lineage:** inspect `dws_sales_daily`, `dwd_orders`, refund sources, ODS sync tasks, and impacted downstream reports.
+3. **Review Data Quality:** check whether rules executed, Strong/Weak statuses, and whether the monitor targeted the right partition.
+4. **Compare source counts:** compare RDS orders vs. ODS counts by key/day; if CDC lags, inspect watermarks and network sources.
+5. **Compare DWD counts:** check unique orders, invalid status/currency, dedup logic, missing joins, and late-arriving events.
+6. **Compare DWS totals:** verify gross, refunds, tax, discount, timezone, and business definitions.
+7. **Inspect Hologres:** check whether serving tables/views refreshed and whether roles/filters hide specific regions.
+8. **Inspect Quick BI:** check caching, dataset sync, applied row filters, and viewer permissions.
+9. **Decide action:** until correctness is confirmed, **hold** the new version and display “last verified as of ...”.
+10. **Backfill/reconcile:** fix the root cause, rerun data and quality gates, publish per change approval, and smoke-test the dashboard.
+11. **Write postmortem:** document impact, root cause, delay, time to recovery, any data exported during the bad window, and preventive actions.
 
-### 20.3. Failure modes phổ biến
+### 20.3. Common Failure Modes
 
-| Triệu chứng | Dấu hiệu phân biệt | Cách khắc phục |
+| Symptom | Distinguishing Clue | Remediation |
 |---|---|---|
-| Lineage thiếu upstream | Manual SQL/UDF/connector ngoài DataWorks | Bổ sung contract/manual lineage integration |
-| Lineage cũ | Offline refresh T+1 hoặc job chưa cập nhật metadata | Xác minh task mới, chờ/sync collector |
-| Quality check pass nhưng dữ liệu sai | Rule trên sai partition hoặc threshold quá lỏng | Đổi scope, test âm tính, bổ sung business reconciliation |
-| Strong fail nhưng dashboard vẫn cập nhật | Publication không phụ thuộc quality gate | Sửa DAG/serving publish workflow |
-| DQ task không trigger | Virtual node, dry-run hoặc monitor chưa gắn producer | Kiểm tra node type và association |
-| Data Quality SQL timeout | Resource group/network/engine compute quá tải | Query optimization, capacity, partition pruning |
-| Data Map hiển thị bảng nhưng SELECT fail | Metadata visibility khác engine ACL | Request/verify data permission |
-| SELECT fail dù GRANT table | Thiếu CreateInstance, LabelSecurity hoặc role membership | Kiểm tra effective privileges |
-| Analyst thấy dữ liệu sai vùng | Row filter hoặc BI dataset setting sai | Test với principal thật, sửa policy |
-| Dữ liệu PII hiện trên preview | Data Map preview rộng hoặc masking không áp lên path | Thu quyền preview, rà policy và incident |
-| Dashboard tải file bị lộ | Export rights/share public link/role quá rộng | Revoke path, audit, xử lý file đã thoát |
-| MaxCompute bill tăng sau khi thêm rules | Nhiều full-table scans, rules trùng lặp | Partition filter, hợp nhất checks và cadence |
-| DWS trễ dù DWD ổn | Hologres refresh/task scheduler/chứa stale cache | Kiểm tra serving freshness và BI dataset |
-| ODS thiếu một ngày | CDC lag, source credentials, vSwitch/network | Sửa ingest, backfill và so transaction watermark |
+| Missing upstream lineage | Manual SQL/UDF/connector outside DataWorks | Supplement contract/manual lineage integration |
+| Stale lineage | T+1 offline refresh or job metadata not yet updated | Verify latest task, wait/trigger metadata sync |
+| Quality check passes yet data is wrong | Rule ran on wrong partition or threshold too loose | Fix scope, add negative tests, add business reconciliation |
+| Strong rule fails yet dashboard updates | Publication does not depend on the quality gate | Fix DAG / serving publish workflow |
+| DQ task never triggers | Virtual node, dry-run, or monitor not bound to producer | Check node type and association |
+| Data Quality SQL times out | Overloaded resource group / network / engine compute | Optimize query, scale capacity, prune partitions |
+| Data Map shows table yet `SELECT` fails | Metadata visibility differs from engine ACL | Request/verify data permissions |
+| `SELECT` fails despite table `GRANT` | Missing `CreateInstance`, LabelSecurity, or role membership | Inspect effective privileges |
+| Analyst sees wrong region data | Misconfigured row filter or BI dataset setting | Test with actual principal, fix policy |
+| PII exposed in preview | Overly broad Data Map preview or masking bypassed on path | Restrict preview, review policy and incident |
+| Exported dashboard file leaked | Broad export rights / public share link / broad role | Revoke path, audit, handle leaked file |
+| MaxCompute bill spikes after adding rules | Multiple full-table scans, redundant rules | Partition filters, consolidate checks and cadence |
+| DWS delayed despite healthy DWD | Hologres refresh / scheduler / stale cache | Check serving freshness and BI dataset |
+| ODS missing a day | CDC lag, source credentials, vSwitch/network | Fix ingest, backfill, compare transaction watermark |
 
-### 20.4. Lỗi dữ liệu khác lỗi phân quyền
+### 20.4. Data Error vs. Permission Filtering
 
-Một analyst thấy tổng doanh thu vùng SOUTH thấp hơn đồng nghiệp có thể không phải do source dữ liệu sai: **MaxCompute Row Policy, Hologres view, Quick BI row filters** có thể loại các vùng khác theo quyền. Báo cáo nên ghi rõ **scope của người dùng** (tenant, region, role), **as-of timestamp**, timezone và định nghĩa metric để tránh nhầm quyền filtering với anomaly.
+An analyst seeing lower `SOUTH` revenue than a colleague may not indicate broken source data: **MaxCompute Row Policy, Hologres views, or Quick BI row filters** may be filtering out other regions by permission. Reports should explicitly display **user scope** (tenant, region, role), **as-of timestamp**, timezone, and metric definition to avoid mistaking permission filtering for a data anomaly.
 
-## 21. Observability và bằng chứng tuân thủ
+## 21. Observability and Compliance Evidence
 
-### 21.1. Dashboard quản trị cần gì?
+### 21.1. What Does a Governance Dashboard Need?
 
-| Dimension | Chỉ số | Chủ sở hữu |
+| Dimension | Metric | Owner |
 |---|---|---|
-| **Lineage coverage** | % critical assets có upstream/downstream verified | Metadata steward |
-| **Owner coverage** | % tables có owner và business description | Governance |
-| **Quality coverage** | % critical outputs có rules/monitors active | Data QA |
-| **Rule pass rate** | Strong fail count, false positive count, reruns | Data owner |
+| **Lineage coverage** | % critical assets with verified upstream/downstream | Metadata steward |
+| **Owner coverage** | % tables with assigned owner and business description | Governance |
+| **Quality coverage** | % critical outputs with active rules/monitors | Data QA |
+| **Rule pass rate** | Strong fail count, false-positive count, reruns | Data owner |
 | **Freshness** | P95 data delay, watermark vs SLO, late arrivals | Ingestion/BI |
 | **Reconciliation** | DWD vs DWS totals, RDS vs ODS rows | Domain owner |
 | **Security classification** | % sensitive fields identified/classified | Security |
 | **Access approvals** | Open requests, expired grants, high-risk exceptions | Security/data owner |
-| **Data egress** | Exports, Download grants, OSS GET spikes | Security |
+| **Data egress** | Exports, Download grants, OSS `GET` spikes | Security |
 | **Cost** | Quality rule instances, scan bytes, resource group CU | Platform/Finance |
 
-Các metrics có thể phải kết hợp từ **DataWorks Quality Dashboard, Running Records, Data Map, Security Center/Approval Center, ActionTrail/SLS, MaxCompute billing** và dashboard nội bộ. Không giả định một biểu đồ “Governance Score” có sẵn trong tất cả edition.
+Metrics may need to be aggregated from **DataWorks Quality Dashboard, Running Records, Data Map, Security Center/Approval Center, ActionTrail/SLS, MaxCompute billing**, and internal dashboards. Do not assume a single prebuilt “Governance Score” chart exists across all editions.
 
-### 21.2. Chọn SLO cho data product
+### 21.2. Setting SLOs for a Data Product
 
-Ví dụ chính sách cho **finance.daily_revenue**:
+Example policy for **`finance.daily_revenue`**:
 
-- **Freshness:** partition D-1 được xác nhận trước 07:00 giờ Việt Nam ít nhất 99% ngày trong quý (SLO nội bộ).
-- **Completeness:** 100% business order IDs cần thiết có trong window đã chốt; backlog late-arrivals được theo dõi.
-- **Uniqueness:** 0 duplicate key trong DWD one-row-per-order.
-- **Consistency:** sai khác doanh thu nguồn–đích không vượt mức được Finance duyệt.
-- **Accessibility:** đúng role finance_reader SELECT được validated view, role không có phép không đọc được.
-- **Privacy:** không có PII raw trong DWS/Quick BI dataset; restricted column không bypass mask qua SQL/export.
-- **Lineage:** mọi bảng/cột critical có nguồn và owner được xác minh.
+- **Freshness:** D-1 partition verified before 07:00 Vietnam time on at least 99% of days in a quarter (internal SLO).
+- **Completeness:** 100% of required business order IDs present in the closed window; late-arrival backlog tracked.
+- **Uniqueness:** 0 duplicate keys in DWD one-row-per-order.
+- **Consistency:** source–target revenue variance within the Finance-approved tolerance.
+- **Accessibility:** authorized `finance_reader` role can `SELECT` the validated view; unauthorized roles are denied.
+- **Privacy:** no raw PII in DWS/Quick BI datasets; restricted columns cannot bypass masking via SQL/export.
+- **Lineage:** all critical tables/columns have verified sources and owners.
 
-**Đây là mục tiêu ví dụ**, không phải SLA do Alibaba Cloud cung cấp cho business report. Những số 99%, 100% và tolerance phải được data owner xác nhận phù hợp với dữ liệu thực.
+**These are illustrative targets**, not an Alibaba Cloud SLA for your business report. Percentages like 99%, 100%, and tolerances must be confirmed by the data owner based on actual data characteristics.
 
-### 21.3. Audit và quyền riêng tư
+### 21.3. Auditing and Privacy
 
-Lưu bằng chứng: **who/what/when/why, approval record, effective GRANT/REVOKE, query/export event, masking policy version, access review**. Nhưng bản thân audit logs cũng có **metadata sensitive** (IP, user, table names) và có chi phí retention. Chỉ lưu chi tiết cần thiết theo security policy, không ghi raw customer records trong alert payload.
+Retain evidence: **who/what/when/why, approval records, effective `GRANT`/`REVOKE`, query/export events, masking policy versions, and access reviews**. Remember that audit logs themselves contain **sensitive metadata** (IPs, usernames, table names) and incur retention costs. Store only necessary details per security policy, and never dump raw customer records inside alert payloads.
 
-Khi incident lộ dữ liệu, cần xác định:
+During a data leak incident, determine:
 
-1. Người/vai trò, đối tượng và đường access nào đã đọc/export.
-2. Có phải Data Map preview, MaxCompute Tunnel, Quick BI download, DataService hoặc OSS object copy?
-3. Masking đã áp trên đúng path chưa?
-4. Có file nào đã rời vùng kiểm soát; xử lý theo data-loss response và legal retention?
-5. Những consumers downstream theo lineage có bản sao dữ liệu nhạy cảm không?
-6. Quyền nào cần revoke và workflow/cấu hình nào phải sửa?
+1. Which user/role, object, and access path performed the read/export.
+2. Whether it occurred via Data Map preview, MaxCompute Tunnel, Quick BI download, DataService, or OSS object copy.
+3. Whether masking was enforced on that specific path.
+4. Whether any file left controlled boundaries; execute data-loss response and legal retention procedures.
+5. Whether downstream consumers along lineage hold copies of sensitive data.
+6. Which permissions must be revoked and which workflows/configurations need fixing.
 
-## 22. Mô hình chi phí: governance không miễn phí
+## 22. Cost Model: Governance Is Not Free
 
-DataWorks là **lớp phát triển/điều phối và quản trị**, còn SQL thực thi trên **MaxCompute/Hologres/EMR/AnalyticDB** và lưu trữ ở engine/OSS. Cần cộng chi phí cả hai.
+DataWorks is the **development/orchestration and governance layer**, while SQL executes on **MaxCompute/Hologres/EMR/AnalyticDB** and storage resides on those engines/OSS. Account for costs across both layers.
 
-### 22.1. Các hạng mục bill
+### 22.1. Billable Line Items
 
-| Hạng mục | Cách tính/nguồn | Cách kiểm soát |
+| Line Item | How Charged / Source | How to Control |
 |---|---|---|
-| **DataWorks software edition** | Basic/Standard/Professional/Enterprise theo chính sách | Chọn features cần, đừng mua Enterprise chỉ vì tên |
-| **Serverless resource groups** | CU-hours hoặc subscription capacity | Giới hạn task concurrency, autoscale hợp lý |
-| **Scheduled instances** | Số task instances theo billing policy | Gộp jobs, tránh schedule thừa |
-| **Data Quality rule-check instances** | Số lần rule được trigger/hoàn tất, có free quota theo chính sách | Gộp scans, chọn cadence theo data criticality |
-| **MaxCompute SQL** | Bytes scanned/compute units/quotas tùy gói | Partition pruning, tránh full scan |
-| **Hologres** | Compute/storage và serving workload | Materialized aggregates, efficient indexes |
-| **OSS/DLF/EMR** | Storage, requests, jobs và network | Lifecycle/retention, đúng tier |
-| **Data Security Guard** | Edition/feature và tài nguyên phụ thuộc | Phân loại/risk scans theo scope |
-| **Alerts** | SMS/call/webhook theo edition/quota | Tránh alert storms, dùng email khi phù hợp |
-| **Data transfer/egress** | Network cross-region/public hoặc export | Private VPC, ít copies không cần thiết |
-| **Quick BI/API** | Product subscription/requests/export theo gói | Giới hạn share/export và refresh |
-| **O&M/audit** | Nhân sự, log storage, compliance | RACI, automation và retention |
+| **DataWorks software edition** | Basic/Standard/Professional/Enterprise per policy | Pick only needed features; do not buy Enterprise for the name alone |
+| **Serverless resource groups** | CU-hours or subscription capacity | Cap task concurrency, configure sensible autoscale |
+| **Scheduled instances** | Number of task instances per billing policy | Consolidate jobs, avoid redundant schedules |
+| **Data Quality rule-check instances** | Number of triggered/completed rule runs above free quota | Consolidate scans, match cadence to data criticality |
+| **MaxCompute SQL** | Bytes scanned / compute units / quotas depending on plan | Partition pruning, avoid full scans |
+| **Hologres** | Compute/storage and serving workload | Materialized aggregates, efficient indexes |
+| **OSS/DLF/EMR** | Storage, requests, jobs, and network | Lifecycle/retention, right storage tier |
+| **Data Security Guard** | Edition/features and underlying resources | Scope classification/risk scans appropriately |
+| **Alerts** | SMS/call/webhook per edition/quota | Avoid alert storms; use email where suitable |
+| **Data transfer/egress** | Cross-region/public network or exports | Private VPC, minimize unnecessary copies |
+| **Quick BI/API** | Product subscription / requests / exports per plan | Restrict sharing/exports and refreshes |
+| **O&M/audit** | Engineering hours, log storage, compliance | RACI, automation, and retention limits |
 
-Tài liệu billing DataWorks tháng 10/2026 nêu Data Quality tính theo **thành công của rule-check instances** vượt quota miễn phí, và SQL của quality rules trên MaxCompute phát sinh **phí engine riêng**. Không giả định phí Data Quality đã bao gồm compute scan.
+DataWorks billing documentation from 10/2026 states that Data Quality is billed by **successful rule-check instances** exceeding free quotas, and quality-rule SQL running on MaxCompute incurs **separate engine charges**. Never assume Data Quality fees include underlying compute scans.
 
-### 22.2. Công thức tham chiếu
+### 22.2. Reference Cost Formula
 
 \[
 C_{\mathrm{monthly}} =
@@ -1101,76 +1103,76 @@ C_{\mathrm{compute}} + C_{\mathrm{storage}} +
 C_{\mathrm{security/monitoring}} + C_{\mathrm{network}}
 \]
 
-Công thức là mô hình quản trị, không phải API billing. Cần dùng đơn giá thực theo region/edition/account, billing time và discounts.
+This formula is a governance model, not a billing API. Apply real unit prices per region, edition, account, billing period, and discounts.
 
-### 22.3. Ví dụ ước tính số lần quality rule runs
+### 22.3. Estimating Quality Rule Execution Volume
 
-Giả sử doanh nghiệp có **40 critical tables**, mỗi table gắn **5 rules**, kiểm tra **1 lần/ngày** trong 30 ngày:
+Suppose an enterprise has **40 critical tables**, each with **5 rules**, checked **once per day** over 30 days:
 
 \[
-40 \times 5 \times 1 \times 30 = 6.000\ \text{rule-check executions/tháng}
+40 \times 5 \times 1 \times 30 = 6{,}000\ \text{rule-check executions/month}
 \]
 
-Nếu thay thành **24 lần/ngày**, số lượt có thể thành **144.000**. Đây là **bài tập về số lượt chạy**, không phải con số chính xác hóa đơn (thực tế phụ thuộc cách DataWorks định nghĩa billable instance, free quota và run status), chưa cộng SQL compute. Với bảng tỷ dòng, 5 rules đều full scan có thể làm engine bill lớn hơn nhiều so với DataWorks Quality fee.
+Changing the cadence to **24 times/day** yields **144,000 executions**. This is an **execution-count exercise**, not an exact invoice figure (actual billing depends on how DataWorks defines billable instances, free quotas, and run status), before adding SQL compute. On billion-row tables, 5 rules performing full scans can make the engine compute bill far larger than the DataWorks Quality fee.
 
-### 22.4. Tối ưu không làm giảm khả năng bảo vệ
+### 22.4. Optimizing Cost Without Weakening Protection
 
-- **Critical financial tables:** kiểm tra đầy đủ/duy nhất/đối soát trước publish, không bỏ strong rules để giảm phí.
-- **Noncritical log tables:** sampling hoặc kiểm tra thưa hơn nếu contract cho phép.
-- **Partition pruning:** luôn giới hạn ngày/vùng thay vì full history.
-- **Rule composition:** gộp nhiều metrics trong một SQL pass khi rule engine/ownership cho phép, vẫn giữ traceability từng check.
-- **Change-driven checks:** một số checks chỉ cần khi schema/version thay đổi.
-- **Alert dedup:** gom thông báo theo incident, tránh SMS/phone storms.
-- **Metadata acquisition:** thiết kế lịch theo freshness cần, không crawl quá nhiều nguồn không sử dụng.
-- **Retention:** không nhân bản raw PII sang BI datasets nhiều lần, dùng shared approved views/aggregates.
-- **Cost attribution:** tag workspace/project, owner và downstream data product.
+- **Critical financial tables:** check completeness/uniqueness/reconciliation before publishing; never drop strong rules to cut fees.
+- **Noncritical log tables:** use sampling or lower-frequency checks if permitted by contract.
+- **Partition pruning:** always filter by date/region instead of scanning full history.
+- **Rule composition:** combine multiple metrics into a single SQL pass where the rule engine/ownership allows, keeping per-check traceability.
+- **Change-driven checks:** run certain checks only when schema/version changes.
+- **Alert dedup:** group alerts by incident to prevent SMS/phone storms.
+- **Metadata acquisition:** schedule crawls according to required freshness; avoid crawling unused sources.
+- **Retention:** avoid repeatedly cloning raw PII into BI datasets; use shared approved views/aggregates.
+- **Cost attribution:** tag workspaces/projects, owners, and downstream data products.
 
-**Không giảm chi phí bằng cách bỏ phân quyền, xóa audit cần cho tuân thủ hoặc cho analyst dùng admin account**. Một sự cố lộ dữ liệu có thể lớn hơn nhiều tiền compute tiết kiệm được.
+**Never cut costs by removing access controls, deleting required compliance audits, or letting analysts use admin accounts.** A single data breach can cost vastly more than saved compute.
 
-### 22.5. Chọn DataWorks edition theo nhu cầu
+### 22.5. Choosing a DataWorks Edition by Requirement
 
-| Nhu cầu | Edition nên đánh giá | Điều kiện |
+| Need | Edition to Evaluate | Condition |
 |---|---|---|
-| ETL và simple quality check, không cần lineage graph | Basic có thể đủ | Xác minh bảng tính năng/region |
-| Data Map table/column lineage và impact | **Standard hoặc cao hơn** | Feature matrix 2026 |
-| Data albums và một số quyền/phân loại nâng cao | **Professional trở lên** | Tùy module/tính năng |
-| Dynamic quality thresholds, custom quality reports, Data Asset Governance | **Enterprise** | Phí software + resource/engine riêng |
-| Data Security Guard | **Standard trở lên** để bắt đầu | Feature cụ thể theo edition và source |
-| Kết nối DLF/EMR/Hologres | Theo tích hợp/region và metadata acquisition | Không chỉ dựa vào tên edition |
+| ETL and simple quality checks without lineage graph | Basic may suffice | Verify regional feature table |
+| Data Map table/column lineage and impact | **Standard or higher** | 2026 feature matrix |
+| Data albums and selected advanced permissions/classification | **Professional or higher** | Module/feature dependent |
+| Dynamic quality thresholds, custom quality reports, Data Asset Governance | **Enterprise** | Software + separate resource/engine fees |
+| Data Security Guard | **Standard or higher** to start | Specific features vary by edition and source |
+| Connecting DLF/EMR/Hologres | By integration/region and metadata acquisition | Do not rely on edition name alone |
 
-Trước khi dùng, cần chọn account/region, xem **DataWorks Features by Edition** và **Billing Overview** đang áp dụng, sau đó mới mua/enable modules trong môi trường được phê duyệt.
-## 23. Bài thực hành end-to-end: lineage, quality và quyền trên dữ liệu đơn hàng giả
+Before usage, select account/region, review current **DataWorks Features by Edition** and **Billing Overview**, and then purchase/enable modules inside an approved environment.
+## 23. End-to-End Lab: Lineage, Quality, and Permissions on Synthetic Order Data
 
-**Mục tiêu:** xây hai datasets MaxCompute lab, tạo một workflow đọc dữ liệu nguồn, đo và chặn dữ liệu bẩn trước khi publish, xem table/column lineage, và chứng minh rằng một analyst được phép đọc aggregate nhưng không được đọc raw PII. Bài thực hành không yêu cầu tự mua dịch vụ; nếu thiếu quyền/quota, thực hiện **thiết kế trên giấy với SQL và expected results**.
+**Objective:** Build two MaxCompute lab datasets, create a workflow reading source data, measure and block dirty data before publication, inspect table/column lineage, and prove that an analyst can read aggregates while being denied raw PII. The lab does not require self-purchasing services; if permissions/quotas are lacking, complete it as a **paper design with SQL and expected results**.
 
-### 23.1. Điều kiện, quyền và ngân sách
+### 23.1. Prerequisites, Permissions, and Budget
 
-| Thành phần | Yêu cầu |
+| Component | Requirement |
 |---|---|
-| Account | Alibaba Cloud sandbox có owner, budget và quyền được phê duyệt |
-| DataWorks | Workspace dev/test; **Standard trở lên** nếu bắt buộc xem lineage |
-| Compute | MaxCompute project lab, resource group và network nếu cần |
-| Dataset | Chỉ chứa **mã order và số điện thoại giả**; không có PII thật |
-| Quality | Data Quality Rule List/Monitor hoặc Quality Monitoring Node đã được cấp |
-| Security | Có tài khoản analyst thử nghiệm **không phải admin**, role lab được quản lý |
-| Privacy | Nếu Data Security Guard không được cấp, thực hiện phần masking trên giấy |
-| Resource limit | Tối đa một số bảng nhỏ, lịch chạy test giới hạn, tránh full scans production |
-| Cleanup | Chỉ xóa assets do bài lab tạo và sau khi được owner chấp thuận |
+| Account | Approved Alibaba Cloud sandbox with owner, budget, and permissions |
+| DataWorks | Dev/test workspace; **Standard or higher** if lineage inspection is required |
+| Compute | Lab MaxCompute project, resource group, and network if needed |
+| Dataset | **Synthetic order IDs and fake phone numbers only**; zero real PII |
+| Quality | Data Quality Rule List/Monitor or Quality Monitoring Node provisioned |
+| Security | **Non-admin** test analyst account, managed lab role |
+| Privacy | If Data Security Guard is unavailable, complete the masking step on paper |
+| Resource limit | Small tables only, bounded test schedules, avoid scanning production tables |
+| Cleanup | Delete only assets created by the lab and only with owner approval |
 
-**Không đổi các project policies toàn tổ chức để làm lab**. Những thao tác như bật LabelSecurity, tạo Row Access Policy, sửa metadata visibility, GRANT/REVOKE hoặc tạo public OSS endpoint ảnh hưởng security và phải được thực hiện **chỉ trong project được giao**, có xác minh owner. Không dùng tài khoản root.
+**Never alter organization-wide project policies for a lab.** Actions such as enabling LabelSecurity, creating a Row Access Policy, editing metadata visibility, running `GRANT`/`REVOKE`, or exposing OSS endpoints affect security and must be executed **strictly inside the assigned project** with owner confirmation. Never use the root account.
 
-### Phần A — Lập data contract và sơ đồ luồng
+### Part A — Define the Data Contract and Flow Diagram
 
-Giả sử một project **analytics_lab** có bảng **dw_lab_orders_010** (staging), bảng **dw_lab_paid_010** (derived), và báo cáo **lab_daily_paid**. Data contract:
+Assume project **`analytics_lab`** contains table **`dw_lab_orders_010`** (staging), table **`dw_lab_paid_010`** (derived), and report **`lab_daily_paid`**. Data contract:
 
-- Grain nguồn: **một row / order** theo giả định.
-- Primary business key: **order_id**, không được NULL/trùng.
-- Domain: status chỉ nhận **PAID, REFUNDED, CANCELLED**.
-- Amount: số tiền **>= 0** trong staging giả định.
-- Currency: **VND**.
-- Customer phone: dữ liệu **restricted PII**, không được đưa vào published aggregate.
-- Quality acceptance: **0 missing key, 0 duplicate non-null key, 0 negative amount, 0 invalid status**.
-- Freshness: job lab chỉ chạy bằng tay khi được phép; không có SLA 07:00 như production.
+- Source grain: **one row / order** by assumption.
+- Primary business key: **`order_id`**, must not be NULL/duplicate.
+- Domain: `status` accepts only **`PAID`, `REFUNDED`, `CANCELLED`**.
+- Amount: **`>= 0`** in assumed staging.
+- Currency: **`VND`**.
+- Customer phone: **restricted PII**, must never enter published aggregates.
+- Quality acceptance: **0 missing keys, 0 duplicate non-null keys, 0 negative amounts, 0 invalid statuses**.
+- Freshness: lab jobs run manually only when permitted; no production 07:00 SLA.
 
 ~~~mermaid
 flowchart LR
@@ -1183,14 +1185,14 @@ flowchart LR
     GRANT --> TEST["Analyst positive / negative tests"]
 ~~~
 
-**Đồ thị trên là mục tiêu lab**, không phải auto-generated Data Map graph: để Data Map biết lineage, transformation cần chạy qua **DataWorks scheduling/job và parser được hỗ trợ**.
+**The diagram above is the lab target**, not an auto-generated Data Map graph: for Data Map to capture lineage, the transformation must run through a **DataWorks scheduling/job and supported parser**.
 
-### Phần B — Tạo bảng staging chứa dữ liệu giả có lỗi
+### Part B — Create the Staging Table Containing Intentionally Dirty Synthetic Data
 
-Trong **MaxCompute SQL** ở đúng project lab, project owner đã cấp quyền create table/insert:
+In **MaxCompute SQL** within the assigned lab project, where the project owner has granted create-table/insert permissions:
 
 ~~~sql
--- Chỉ thực thi trong analytics_lab SANDBOX, không dùng prod project.
+-- Execute ONLY in analytics_lab SANDBOX, never in a prod project.
 USE analytics_lab;
 
 CREATE TABLE IF NOT EXISTS dw_lab_orders_010 (
@@ -1201,7 +1203,7 @@ CREATE TABLE IF NOT EXISTS dw_lab_orders_010 (
   customer_phone STRING
 ) LIFECYCLE 7;
 
--- Chỉ INSERT một lần khi bảng đang rỗng.
+-- INSERT only once while the table is empty.
 INSERT INTO TABLE dw_lab_orders_010
   (order_id, order_status, amount_vnd, currency, customer_phone)
 VALUES
@@ -1212,11 +1214,11 @@ VALUES
   ('LAB-004','INVALID',CAST(99000.00 AS DECIMAL(18,2)),'VND','0900000005');
 ~~~
 
-Đây là dữ liệu **cố ý sai** để kiểm thử bộ rule. MaxCompute table thường **không tự enforce PRIMARY KEY như RDS**, nên bản ghi trùng vẫn có thể được lưu. **LIFECYCLE 7** ở đây là vòng đời table theo MaxCompute, không phải bảo đảm backup 7 ngày.
+This data is **intentionally dirty** to test the rule set. MaxCompute tables generally **do not enforce `PRIMARY KEY` constraints like RDS**, so duplicate rows can still be stored. **`LIFECYCLE 7`** here is MaxCompute table lifecycle, not a 7-day backup guarantee.
 
-Nếu table đã tồn tại với data từ lần thử trước, **không INSERT lại** vì sẽ làm tăng số bản ghi. Hãy dùng một project/table riêng do lab cấp hoặc nhờ owner dọn theo quy trình; không chạy TRUNCATE/DROP trên shared assets.
+If the table already holds data from a prior run, **do not `INSERT` again**, as that inflates row counts. Use a dedicated lab project/table or ask the owner to clean it per procedure; never run `TRUNCATE`/`DROP` on shared assets.
 
-### Phần C — Chạy SQL kiểm tra độc lập
+### Part C — Run Independent Validation SQL
 
 ~~~sql
 USE analytics_lab;
@@ -1232,35 +1234,35 @@ SELECT
 FROM dw_lab_orders_010;
 ~~~
 
-Kết quả mong đợi **nếu INSERT đúng một lần**:
+Expected output **when inserted exactly once**:
 
 | total_rows | missing_order_id | duplicate_non_null_keys | negative_amount | invalid_status |
 |---:|---:|---:|---:|---:|
 | **5** | **1** | **1** | **1** | **1** |
 
-Các checks trên minh họa **grain one row/order**, không áp dụng nguyên xi cho pipeline **event-grain** trong đó order_id trùng là hợp lệ. Công thức **COUNT(order_id) − COUNT(DISTINCT order_id)** chỉ tính các order_id **không NULL** khi đo duplicates; số khóa NULL được kiểm tra riêng để không đếm lỗi hai lần.
+These checks demonstrate **one-row-per-order grain** and do not apply verbatim to **event-grain** pipelines where duplicate `order_id`s are valid. The expression **`COUNT(order_id) − COUNT(DISTINCT order_id)`** counts only **non-NULL** `order_id`s when measuring duplicates; NULL keys are checked separately to avoid double-counting.
 
-### Phần D — Tạo Data Quality Strong rules
+### Part D — Create Data Quality Strong Rules
 
-1. DataWorks → **Data Quality → Rule List**, chọn **dw_lab_orders_010**.
-2. Tạo Strong rule cho **missing_order_id = 0**.
-3. Tạo Strong rule cho **duplicate_non_null_keys = 0**.
-4. Tạo Strong rule cho **negative_amount = 0**.
-5. Tạo Strong rule cho **invalid_status = 0**.
-6. Chọn Monitor/data scope **toàn bảng non-partitioned** trong lab.
-7. Gắn monitor với một node DataWorks đang sinh dữ liệu lab (nếu có quyền), hoặc chạy manual rule test theo phương thức được hỗ trợ.
-8. Chạy test, xem **Running Records**, xác nhận **4 Strong checks failed** trên 5 rows.
-9. Xác minh downstream node được chặn **chỉ khi workflow đã liên kết Strong blocking**; nếu chỉ test manual rule và chưa gắn scheduler thì không khẳng định downstream tự block.
-10. Ghi ảnh chụp/kết quả rule checks **không hiển thị phone**.
+1. DataWorks → **Data Quality → Rule List**, select **`dw_lab_orders_010`**.
+2. Create a Strong rule for **`missing_order_id = 0`**.
+3. Create a Strong rule for **`duplicate_non_null_keys = 0`**.
+4. Create a Strong rule for **`negative_amount = 0`**.
+5. Create a Strong rule for **`invalid_status = 0`**.
+6. Choose Monitor/data scope as **whole non-partitioned table** in the lab.
+7. Bind the monitor to a DataWorks node generating the lab data (if authorized), or run a manual rule test using the supported method.
+8. Execute the test, open **Running Records**, and verify **4 Strong checks failed** across 5 rows.
+9. Verify downstream node blocking **only when Strong blocking is wired in the workflow**; if you only ran a manual rule test without a scheduler binding, do not claim downstream blocking occurred automatically.
+10. Save screenshots/check outputs **without displaying phone numbers**.
 
-Nếu chỉ hỗ trợ một rule template riêng lẻ, có thể dùng **custom SQL/metric rule** theo bản DataWorks đang dùng. Đừng tự dùng user project admin để chạy cả job production.
+If only an individual rule template is supported, use a **custom SQL/metric rule** supported by your DataWorks edition. Do not use a project admin user to run production jobs.
 
-### Phần E — Sửa dữ liệu bằng một transformation có kiểm chứng
+### Part E — Remediate Data with a Verified Transformation
 
-Trong thực tế, dữ liệu lỗi phải được sửa **ở source hoặc ETL theo data contract**; riêng lab này có thể tạo derived table chỉ chứa rows hợp lệ, dedupe khi thông tin trùng hoàn toàn:
+In production, defective data must be fixed **at the source or ETL per the data contract**; in this lab, you can build a derived table containing only valid rows, deduplicating identical duplicate records:
 
 ~~~sql
--- Đọc dữ liệu giả và tạo kết quả lab riêng; không ghi đè nguồn.
+-- Read synthetic data and write an isolated lab output; do not overwrite source.
 USE analytics_lab;
 
 CREATE TABLE IF NOT EXISTS dw_lab_paid_010 LIFECYCLE 7 AS
@@ -1280,240 +1282,240 @@ FROM dw_lab_paid_010
 ORDER BY order_id;
 ~~~
 
-Kết quả mong đợi: **LAB-001 = 120000**, **LAB-002 = 250000**; rows lỗi bị loại. **Không coi MAX(amount_vnd) là quy tắc deduplication đúng cho production**: một order hợp lệ có thể nhiều line items/tax/discount; đây chỉ là thủ thuật lab khi duplicate rows có nội dung giống nhau.
+Expected result: **`LAB-001 = 120000`**, **`LAB-002 = 250000`**; invalid rows are excluded. **Never treat `MAX(amount_vnd)` as a valid production deduplication rule**: a valid order can have multiple line items, taxes, or discounts; this is strictly a lab shortcut for identical duplicate rows.
 
-**Lưu ý:** dùng **DataWorks SQL task được scheduler hỗ trợ** để chạy transformation thì Data Map có khả năng thu lineage; chạy CTAS ad-hoc trực tiếp trong Console **không bảo đảm** lineage. Với bài lab, code mẫu cần được đưa vào một scheduled node đúng sản phẩm nếu mục tiêu bắt buộc kiểm tra lineage.
+**Note:** running the transformation via a **scheduler-supported DataWorks SQL task** allows Data Map to capture lineage; running ad-hoc CTAS directly in the Console **does not guarantee** lineage. For the lab, place the sample SQL inside a supported scheduled node if lineage verification is required.
 
-### Phần F — Xem lineage và đánh giá tác động
+### Part F — Inspect Lineage and Impact Analysis
 
-1. Đảm bảo DataWorks edition **Standard+** và MaxCompute project đã được metadata collected.
-2. Chạy transformation dưới hình thức **DataWorks scheduled task** phù hợp, không chỉ ad-hoc SQL.
-3. Chờ metadata/lineage refresh theo tài liệu (offline lineage có thể **T+1**).
-4. Trong Data Map, mở **dw_lab_paid_010 → Lineage Information**.
-5. Xác minh upstream **dw_lab_orders_010**, column lineage cho **amount_vnd** nếu parser hỗ trợ.
-6. Ghi những field/cạnh không hiển thị và đối chiếu source SQL.
-7. Dùng **Impact Analysis** để xem nếu xóa/đổi type của amount_vnd sẽ ảnh hưởng derived table nào.
-8. Bổ sung document rằng **customer_phone** không được đưa vào output.
+1. Verify DataWorks edition is **Standard+** and the MaxCompute project has metadata collected.
+2. Run the transformation as an appropriate **DataWorks scheduled task**, not solely as ad-hoc SQL.
+3. Wait for metadata/lineage refresh per documentation (offline lineage may be **T+1**).
+4. In Data Map, open **`dw_lab_paid_010 → Lineage Information`**.
+5. Verify upstream **`dw_lab_orders_010`**, plus column lineage for **`amount_vnd`** if supported by the parser.
+6. Record any fields/edges not displayed and cross-check against source SQL.
+7. Use **Impact Analysis** to see which derived tables would be affected if `amount_vnd` were dropped or changed in type.
+8. Add documentation confirming **`customer_phone`** is excluded from the output.
 
-Nếu graph không xuất hiện dù job đã chạy, ghi lý do có thể **edition, source support, manual SQL, parser hoặc metadata refresh**. Không vẽ graph giả rồi báo “Data Map PASS”.
+If no graph appears even after the job finishes, note possible causes: **edition, source support, manual SQL, parser, or metadata refresh**. Never draw a fake graph and report “Data Map PASS.”
 
-### Phần G — Phân quyền theo nguyên tắc ít nhất
+### Part G — Grant Least-Privilege Permissions
 
-1. Tạo (hoặc nhờ project owner tạo) role **lab_finance_reader** có quyền **Describe/Select** chỉ với **dw_lab_paid_010**, không grant raw table.
-2. Gán role cho **RAM user lab analyst** theo cú pháp user/role MaxCompute thực tế.
-3. Dưới principal analyst, thử **SELECT dw_lab_paid_010**: thành công.
-4. Thử **SELECT dw_lab_orders_010**: phải bị từ chối nếu không có quyền từ role khác.
-5. Thử **Download** raw data qua MaxCompute Tunnel nếu Download control bật: phải bị từ chối nếu chưa cấp.
-6. Kiểm tra bảng derived có **không chứa customer_phone**.
-7. Nếu Data Security Guard được cấp, cấu hình classification/masking cột phone giả và thử cả principal masked/unmasked theo scope phù hợp.
-8. Lưu permission audit/screenshot redacted; sau đó revoke role lab và xác nhận quyền truy cập không còn.
+1. Create (or have the project owner create) role **`lab_finance_reader`** with **`Describe`/`Select`** strictly on **`dw_lab_paid_010`**, with no grant on the raw table.
+2. Assign the role to the **lab analyst RAM user** using actual MaxCompute user/role syntax.
+3. Under the analyst principal, run **`SELECT` on `dw_lab_paid_010`**: succeeds.
+4. Attempt **`SELECT` on `dw_lab_orders_010`**: must be denied unless granted via another role.
+5. Attempt **`Download`** of raw data via MaxCompute Tunnel if Download control is enabled: must be denied unless granted.
+6. Verify the derived table **contains no `customer_phone`**.
+7. If Data Security Guard is provisioned, configure classification/masking on the synthetic phone column and test both masked and unmasked principals within appropriate scope.
+8. Save redacted permission audit/screenshots; then revoke the lab role and confirm access is gone.
 
-**Quan trọng:** test deny phải dùng principal thật không thuộc **Admin, Super_Administrator hoặc role SELECT khác**. Nếu một người có nhiều role, hiệu lực quyền có thể tích lũy; test bằng admin không kiểm chứng được least privilege.
+**Important:** negative deny tests must use a real principal outside **Admin, `Super_Administrator`, or other `SELECT` roles**. When a user holds multiple roles, effective privileges accumulate; testing with an admin account never verifies least privilege.
 
-### Phần H — Lập báo cáo và cleanup
+### Part H — Reporting and Cleanup
 
-Bảng kết quả tối thiểu:
+Minimum results table:
 
-| Kiểm tra | Kỳ vọng | Bằng chứng |
+| Check | Expected | Evidence |
 |---|---|---|
-| Dirty staging | 5 rows, 4 loại lỗi mỗi loại count=1 | SQL kết quả |
-| Strong rules | Fail đúng 4 rules | Data Quality Running Records |
-| Downstream blocking | Fail khi scheduler đã wired | Task dependency/Quality result |
-| Validated output | LAB-001 và LAB-002 | SQL SELECT |
-| Table lineage | Raw→derived khi scheduled job được parser hỗ trợ | Data Map graph hoặc ghi hạn chế |
-| Column lineage | amount_vnd nguồn→đích | Data Map/SQL mapping |
-| Positive access | Analyst SELECT derived thành công | Query result |
-| Negative access | Analyst SELECT raw bị deny | Permission error/audit |
-| Phone privacy | Không xuất hiện ở derived/dashboard | Table schema/query |
-| Chi phí | Rule runs + compute/query + resources | Billing estimate/usage |
-| Cleanup | Không có bảng/job/role thử còn quyền | Owner checklist |
+| Dirty staging | 5 rows, 4 error types each with count=1 | SQL output |
+| Strong rules | Exactly 4 rules fail | Data Quality Running Records |
+| Downstream blocking | Fails when scheduler is wired | Task dependency / Quality result |
+| Validated output | `LAB-001` and `LAB-002` | `SELECT` query |
+| Table lineage | Raw→derived when scheduled job is parsed | Data Map graph or noted limitation |
+| Column lineage | Source→target `amount_vnd` | Data Map / SQL mapping |
+| Positive access | Analyst `SELECT` on derived succeeds | Query result |
+| Negative access | Analyst `SELECT` on raw is denied | Permission error / audit |
+| Phone privacy | Absent from derived/dashboard | Table schema / query |
+| Cost | Rule runs + compute/query + resources | Billing estimate / usage |
+| Cleanup | No test tables/jobs/roles retaining access | Owner checklist |
 
-Cleanup: dừng scheduled tasks/monitors của lab, xóa **chỉ assets lab sở hữu** sau approval, revoke roles/permissions lab, thu hồi temporary resource group nếu được tạo riêng, kiểm tra OSS objects và logs/exports chứa số điện thoại giả. **Không xóa MaxCompute project/Workspace shared, không tắt Data Security Guard toàn tổ chức, không đổi chính sách LabelSecurity ngoài phạm vi được phép**.
+Cleanup: stop lab scheduled tasks/monitors, delete **only lab-owned assets** after approval, revoke lab roles/permissions, release any temporary dedicated resource group, and inspect OSS objects and logs/exports containing synthetic phone numbers. **Do not delete shared MaxCompute projects/workspaces, do not disable org-wide Data Security Guard, and do not modify LabelSecurity policies outside authorized scope.**
 
-## 24. Bốn tình huống áp dụng thực tế
+## 24. Four Real-World Application Scenarios
 
-### 24.1. Công ty A — Chỉnh đơn vị tiền tệ của báo cáo tài chính
+### 24.1. Company A — Changing Currency Precision in Financial Reports
 
-**Bối cảnh:** đội Data Engineering muốn đổi **amount_vnd** từ DECIMAL đồng sang BIGINT cents vì một hệ thống ngoài cần định dạng mới.
+**Context:** Data Engineering wants to change **`amount_vnd`** from `DECIMAL` whole units to `BIGINT` cents because an external system requires the new format.
 
-**Lineage:** Data Map tìm downstream tables/fields Hologres, API và Quick BI có thể bị ảnh hưởng. **Quality:** kiểm tra chuyển đổi unit, rounding, sum reconciliation, schema/null/uniqueness. **Security:** không cấp rộng raw payment fields cho nhóm sửa báo cáo. **Triển khai:** expand–migrate–contract, dual columns, A/B metrics trước khi bỏ cột cũ.
+**Lineage:** Data Map identifies potentially affected Hologres tables/fields, APIs, and Quick BI reports. **Quality:** validate unit conversion, rounding, sum reconciliation, schema/nulls/uniqueness. **Security:** avoid granting raw payment fields broadly to the reporting fix team. **Rollout:** expand–migrate–contract, dual columns, A/B metrics before removing the old column.
 
-**Kết luận:** một câu ALTER schema có thể ảnh hưởng hàng chục consumers; lineage + owner approval giúp hạn chế breaking change.
+**Conclusion:** a single `ALTER` schema change can impact dozens of consumers; lineage + owner approval prevents breaking changes.
 
-### 24.2. Công ty B — CDC đến trễ làm dashboard thiếu đơn
+### 24.2. Company B — Delayed CDC Causes Missing Orders on Dashboard
 
-**Bối cảnh:** RDS vẫn nhận orders, nhưng Data Integration lag 90 phút vì network/throughput. MaxCompute DWD đã có partition và DataWorks task thành công.
+**Context:** RDS continues receiving orders, but Data Integration lags 90 minutes due to network/throughput issues. MaxCompute DWD already has a partition and the DataWorks task succeeded.
 
-**Lineage:** tracing từ Hologres DWS xuống ODS sync, xác định ingest lag. **Quality:** kiểm tra source watermark/freshness, không chỉ row count; Strong rule block publication, giữ dữ liệu đã xác minh hôm trước. **Security:** role Finance chỉ đọc published data, không được tự truy raw để sửa. **Runbook:** repair source sync, backfill, reconcile source counts/amounts và rerun DQ.
+**Lineage:** trace from Hologres DWS back to ODS sync to isolate ingestion lag. **Quality:** check source watermark/freshness rather than row count alone; Strong rules block publication and preserve yesterday’s verified snapshot. **Security:** Finance roles read published data only, never raw tables to manually fix numbers. **Runbook:** repair source sync, backfill, reconcile source counts/amounts, and rerun DQ.
 
-### 24.3. Công ty C — Nhà phân tích cần dữ liệu theo vùng
+### 24.3. Company C — Analysts Need Regional Data Only
 
-**Bối cảnh:** analyst miền Nam chỉ cần báo cáo vùng SOUTH, trong khi fact table chứa mọi vùng, có email/phone.
+**Context:** Southern-region analysts only need `SOUTH` regional reports, while the fact table contains all regions plus email/phone.
 
-**Lineage:** kiểm tra field nào từ bảng raw đi tới dataset BI, bảo đảm phone không được thêm vào aggregate. **Quality:** verify số doanh thu miền Nam so với source. **Security:** cấp SELECT view/vùng theo role, Row Access Policy hoặc Quick BI row filters, hạn chế export. **Audit:** ghi approved scope/expiry và test negative cho vùng khác.
+**Lineage:** verify which raw fields flow into the BI dataset, ensuring phone is excluded from aggregates. **Quality:** reconcile Southern revenue against the source. **Security:** grant `SELECT` on regional views by role, Row Access Policy, or Quick BI row filters, and restrict exports. **Audit:** record approved scope/expiry and run negative tests for other regions.
 
-### 24.4. Công ty D — Data lake OSS chia sẻ chéo phòng ban
+### 24.4. Company D — Cross-Department OSS Data Lake Sharing
 
-**Bối cảnh:** nhiều CSV trong OSS được đăng ký vào DLF, Spark tính toán, Finance dùng dashboard còn Security kiểm tra tài liệu nhạy cảm.
+**Context:** Multiple CSVs on OSS are registered in DLF, Spark processes them, Finance consumes dashboards, and Security inspects sensitive files.
 
-**Lineage:** cần xác định jobs nào được Data Map theo dõi; copy object thủ công có thể là blind spot. **Quality:** checks schema drift, column types, file freshness, duplicates. **Permission:** phối hợp **DLF table permissions, Spark/EMR identity và OSS object policy**; không dựa chỉ vào Data Map metadata visibility. **Cost:** object request/storage, compute scan, resource group và DQ runs.
-## 25. Checklist triển khai governance theo từng giai đoạn
+**Lineage:** identify which jobs Data Map tracks; manual object copies can create blind spots. **Quality:** check schema drift, column types, file freshness, and duplicates. **Permissions:** coordinate **DLF table permissions, Spark/EMR identities, and OSS object policies**; never rely solely on Data Map metadata visibility. **Cost:** object requests/storage, compute scans, resource groups, and DQ runs.
+## 25. Phased Governance Implementation Checklist
 
-### 25.1. Giai đoạn 1 — Inventory và data ownership
+### 25.1. Phase 1 — Inventory and Data Ownership
 
-1. Chọn **5–10 data products quan trọng** với Finance, Customer và Operations.
-2. Xác định **source of truth**, owner, steward, SLA và consumers.
-3. Thu metadata bằng **Data Map**, chuẩn hóa tên, mô tả, business glossary và classification.
-4. Lập danh sách **lineage blind spots**: ad-hoc SQL, Java ETL, SaaS dashboards, OSS copy ngoài hệ thống.
-5. Xác định data contracts: grain, primary business key, event time, currency, version, schema change.
-6. Kiểm tra edition **Standard+** và metadata collection cho những bảng cần lineage.
-7. Đặt owner coverage và lineage coverage thành metrics quản trị.
+1. Select **5–10 critical data products** across Finance, Customer, and Operations.
+2. Identify **source of truth**, owner, steward, SLA, and consumers.
+3. Collect metadata with **Data Map**, standardizing naming, descriptions, business glossary, and classification.
+4. List **lineage blind spots**: ad-hoc SQL, Java ETL, SaaS dashboards, out-of-band OSS copies.
+5. Define data contracts: grain, primary business key, event time, currency, version, schema change policy.
+6. Verify **Standard+** edition and metadata collection for tables needing lineage.
+7. Establish owner coverage and lineage coverage as governance metrics.
 
-**Kết quả:** catalog được owner duyệt, sơ đồ upstream/downstream có chỗ thiếu được đánh dấu, danh sách consumer chịu tác động khi đổi schema.
+**Outcome:** owner-approved catalog, upstream/downstream maps with explicit gaps marked, and an impact list of consumers for schema changes.
 
-### 25.2. Giai đoạn 2 — Chất lượng trước phát hành
+### 25.2. Phase 2 — Pre-Publish Quality Gates
 
-1. Mỗi critical output có **3–7 rules thật sự liên quan**, không tạo nhiều rule trùng lặp chỉ để tăng coverage.
-2. Phân biệt **event-grain với order-grain**, chọn đúng unique key và freshness watermark.
-3. **Strong rules** cho lỗi phá vỡ tính đúng đắn, **Weak** cho anomaly cần điều tra.
-4. Gắn Monitor vào đúng **scheduling node/partition scope**.
-5. Thử một batch **cố ý dirty** trong sandbox để chứng minh downstream bị block.
-6. Thử một batch hợp lệ để không gây false positives.
-7. Cấu hình alert owner, escalation, run records, retention và version.
-8. Rerun/backfill theo quy trình có thể rollback.
+1. Each critical output has **3–7 genuinely relevant rules**; avoid redundant rules merely to inflate coverage.
+2. Distinguish **event-grain vs. order-grain**; choose the right unique key and freshness watermark.
+3. Use **Strong rules** for correctness-breaking errors and **Weak rules** for anomalies requiring investigation.
+4. Bind Monitors to the proper **scheduling node/partition scope**.
+5. Run an **intentionally dirty batch** in sandbox to prove downstream blocking works.
+6. Run a valid batch to confirm zero false positives.
+7. Configure alert owners, escalation, run records, retention, and versioning.
+8. Ensure reruns/backfills follow a rollback-capable procedure.
 
-**Kết quả:** quality dashboard, owner đã xác nhận thresholds, evidence về dirty-data injection và downstream blocking.
+**Outcome:** quality dashboard, owner-signed thresholds, evidence of dirty-data injection and downstream blocking.
 
-### 25.3. Giai đoạn 3 — Least privilege và bảo vệ PII
+### 25.3. Phase 3 — Least Privilege and PII Protection
 
-1. Phân loại data theo business sensitivity, mapping tới **MaxCompute LabelSecurity** hoặc source-specific controls.
-2. Tách RAM, DataWorks workspace roles và **engine permissions**.
-3. Cho analyst dùng **approved aggregate views/datasets** thay vì bảng raw nếu có thể.
-4. Chỉ dùng Row Access Policy/LabelSecurity khi engine/table type hỗ trợ và đã test compatibility.
-5. Dùng Data Security Guard để tìm sensitive data, **mask đúng đường query** và audit hành vi.
-6. Đặt workflow **request–approve–grant–expire/revoke**, review quyền định kỳ.
-7. Test cả **allow/deny**, SELECT/Download/API/OSS/BI export.
-8. Giới hạn Data Map preview và metadata visibility nếu chứa PII/metadata nhạy cảm.
+1. Classify data by business sensitivity, mapping to **MaxCompute LabelSecurity** or source-specific controls.
+2. Separate RAM, DataWorks workspace roles, and **engine permissions**.
+3. Direct analysts to **approved aggregate views/datasets** instead of raw tables whenever possible.
+4. Use Row Access Policy/LabelSecurity only where supported by engine/table type and compatibility-tested.
+5. Use Data Security Guard to discover sensitive data, **mask on the actual query paths**, and audit activity.
+6. Establish a **request–approve–grant–expire/revoke** workflow with periodic access reviews.
+7. Test both **allow/deny** across `SELECT`, Download, API, OSS, and BI export.
+8. Restrict Data Map preview and metadata visibility if they expose PII or sensitive metadata.
 
-**Kết quả:** role matrix, effective grants, permission deny tests và security exception có owner/thời hạn.
+**Outcome:** role matrix, effective grants, negative permission tests, and time-bound owner-approved security exceptions.
 
-### 25.4. Vận hành định kỳ
+### 25.4. Recurring Operations
 
-| Nhịp gợi ý | Hoạt động | Bằng chứng |
+| Suggested Cadence | Activity | Evidence |
 |---|---|---|
-| Mỗi pipeline run | Quality gates, watermark, task/monitor logs | Strong/Weak status, job ID |
-| Hằng ngày | Freshness, DWS reconciliation, missing partitions | Data health dashboard |
-| Hằng tuần | Lineage/metadata checks cho schema mới | Updated catalog/graph |
-| Hằng tháng | Rà quyền mới và bất thường trong download/export | Approval Center, ActionTrail/SLS |
-| Hằng quý | Re-certification quyền, DR tabletop, cost optimization | Review signatures và report |
-| Trước breaking change | Impact analysis, consumer approvals, contract tests | Change ticket, rollback target |
+| Every pipeline run | Quality gates, watermark, task/monitor logs | Strong/Weak status, job ID |
+| Daily | Freshness, DWS reconciliation, missing partitions | Data health dashboard |
+| Weekly | Lineage/metadata checks for new schemas | Updated catalog/graph |
+| Monthly | Review new grants and download/export anomalies | Approval Center, ActionTrail/SLS |
+| Quarterly | Access re-certification, DR tabletop, cost optimization | Review sign-offs and report |
+| Before breaking change | Impact analysis, consumer approvals, contract tests | Change ticket, rollback target |
 
-Đây là **lịch gợi ý của nhóm vận hành**, không phải lịch bắt buộc của DataWorks; nhóm regulated có thể cần kiểm tra thường xuyên hơn.
+This is a **recommended operational cadence**, not a mandatory DataWorks schedule; regulated teams may require more frequent checks.
 
-### 25.5. Tiêu chí nghiệm thu production
+### 25.5. Production Acceptance Criteria
 
-- Owner/data contract/sensitivity đã được đăng ký.
-- Critical lineage đã được xác minh hoặc có blind spots và phương án kiểm soát.
-- Strong quality rules chặn được việc **publish dữ liệu sai**, không chỉ gửi alert.
-- Người dùng chỉ được truy cập dữ liệu theo business role; PII không lọt qua BI/API/export.
-- Data freshness/SLO được kiểm tra bằng ít nhất một chu kỳ representative.
-- Backfill/retry không tạo double counting, dữ liệu được reconciliation.
-- Quota/cost cho scheduler, DQ SQL scans và storage được duyệt.
-- Runbook, incident owner, audit và lịch review quyền có hiệu lực.
+- Owner, data contract, and sensitivity classification are registered.
+- Critical lineage is verified, or blind spots have documented controls.
+- Strong quality rules block **publishing bad data**, not merely send alerts.
+- Users access data strictly per business role; PII cannot leak via BI/API/export.
+- Data freshness/SLO is validated over at least one representative cycle.
+- Backfills/retries avoid double counting and reconcile properly.
+- Quotas/costs for scheduler, DQ SQL scans, and storage are approved.
+- Runbooks, incident owners, auditing, and access review schedules are active.
 
-## 26. Câu hỏi tự đánh giá
+## 26. Self-Assessment Questions
 
-1. Data lineage khác task dependency ở điểm nào?
-2. Technical lineage và business lineage giải quyết các câu hỏi gì khác nhau?
-3. Vì sao đổi tên một field chứa PII không làm nó hết nhạy cảm?
-4. Data Map tự thu lineage của mọi ad-hoc SQL không?
-5. Offline lineage có thể cập nhật sau bao lâu theo một số tài liệu?
-6. Khi nào dùng table lineage và khi nào cần field/column lineage?
-7. Impact analysis giúp ích gì khi đổi amount_vnd sang amount_cents?
-8. Vì sao xem được Data Map metadata nhưng SELECT MaxCompute vẫn bị deny?
-9. Metadata collection thành công có chứng minh lineage end-to-end đầy đủ không?
-10. ODS events có thể có nhiều rows cho cùng order_id; uniqueness(order_id) có đúng không?
-11. COUNT(*) − COUNT(DISTINCT order_id) có đếm nhầm NULL thành duplicate không?
-12. COUNT(order_id) − COUNT(DISTINCT order_id) có ý nghĩa gì?
-13. Khi nào nên đặt Strong và khi nào Weak?
-14. Template, Monitoring Rule và Monitor khác nhau thế nào?
-15. Vì sao Strong fail không tự rollback các row mà ETL đã ghi?
-16. Partition tồn tại có chứng minh dashboard đạt freshness SLO không?
-17. Những điều kiện nào khiến Quality Monitoring Node không trigger?
-18. Khi quality check fail vì timezone/partition sai, cần sửa gì trước?
-19. Vì sao DataWorks Developer role không tự cấp SELECT cho mọi bảng?
-20. MaxCompute CreateInstance permission liên quan gì tới SELECT?
-21. MaxCompute LabelSecurity có chặn cột dù có SELECT bảng không?
-22. Tại sao bật LabelSecurity phải được thử trên sandbox trước?
-23. MaxCompute Row Access Policy có áp dụng được cho transactional table/view không?
-24. PERMISSIVE/RESTRICTIVE policy ảnh hưởng nhiều roles ra sao?
-25. Vì sao GRANT SELECT view vùng SOUTH không đủ nếu user còn SELECT bảng raw?
-26. Download permission có đồng nghĩa với SELECT không?
-27. Thu hồi SELECT có xóa file user đã tải xuống trước đó không?
-28. Dynamic masking khác static masking ở đâu?
-29. Vì sao masking tại DataWorks Preview có thể không che khi query bằng tool khác?
-30. Quy trình xét quyền customer_phone cần những thông tin gì?
-31. Data Security Guard hỗ trợ những biện pháp nào?
-32. Data Map metadata visibility có thay thế MaxCompute ACL được không?
-33. Vì sao phải xét Quick BI dataset freshness, cache và row filters khi báo cáo sai?
-34. DataWorks Data Quality có thể tính phí ở những lớp nào?
-35. Có nên tắt Strong rules để giảm chi phí query không?
-36. Một pipeline Succeeded nhưng business metric sai: bắt đầu từ đâu?
-37. Manual ETL không xuất hiện trong lineage có nghĩa không có upstream không?
-38. Tại sao late arrivals cần watermark/reconciliation?
-39. Khi data owner thay đổi, vì sao cần review quyền/export?
-40. Bài thực hành nào chứng minh được cả quality, lineage và engine-level deny?
+1. How does data lineage differ from task dependency?
+2. What different questions do technical lineage and business lineage answer?
+3. Why does renaming a PII field not make it non-sensitive?
+4. Does Data Map automatically capture lineage for all ad-hoc SQL?
+5. How long can offline lineage take to refresh according to some documentation?
+6. When do you need table lineage vs. field/column lineage?
+7. How does impact analysis help when changing `amount_vnd` to `amount_cents`?
+8. Why can you see metadata in Data Map while MaxCompute `SELECT` is still denied?
+9. Does successful metadata collection prove complete end-to-end lineage?
+10. ODS events can hold multiple rows for one `order_id`; is `uniqueness(order_id)` valid there?
+11. Can `COUNT(*) − COUNT(DISTINCT order_id)` mistakenly count NULLs as duplicates?
+12. What does `COUNT(order_id) − COUNT(DISTINCT order_id)` measure?
+13. When should a rule be Strong vs. Weak?
+14. How do Template, Monitoring Rule, and Monitor differ?
+15. Why does a Strong failure not automatically roll back rows already written by ETL?
+16. Does partition existence prove a dashboard meets its freshness SLO?
+17. What conditions prevent a Quality Monitoring Node from triggering?
+18. When a quality check fails due to timezone/partition mismatch, what should be fixed first?
+19. Why does the DataWorks Developer role not grant `SELECT` on all tables automatically?
+20. How does MaxCompute `CreateInstance` permission relate to `SELECT`?
+21. Can MaxCompute LabelSecurity block columns even when a user has table `SELECT`?
+22. Why must enabling LabelSecurity be tested in a sandbox first?
+23. Can MaxCompute Row Access Policy be applied to transactional tables or views?
+24. How do `PERMISSIVE`/`RESTRICTIVE` policies interact across multiple roles?
+25. Why is granting `SELECT` on a `SOUTH`-region view insufficient if the user still has `SELECT` on the raw table?
+26. Is `Download` permission identical to `SELECT`?
+27. Does revoking `SELECT` delete files a user previously downloaded?
+28. How does dynamic masking differ from static masking?
+29. Why might masking in DataWorks Preview fail to mask queries from external tools?
+30. What details are required in an access request for `customer_phone`?
+31. What capabilities does Data Security Guard support?
+32. Can Data Map metadata visibility replace MaxCompute ACLs?
+33. Why inspect Quick BI dataset freshness, cache, and row filters when a report looks wrong?
+34. At which layers can DataWorks Data Quality incur charges?
+35. Should Strong rules be turned off to save query costs?
+36. A pipeline Succeeded yet a business metric is wrong: where do you start?
+37. If manual ETL is absent from lineage, does that mean it has no upstream sources?
+38. Why do late arrivals require watermarks and reconciliation?
+39. When a data owner changes, why must access and export permissions be reviewed?
+40. What lab exercise demonstrates quality blocking, lineage, and engine-level deny together?
 
-**Gợi ý trả lời:** (1–3) Data flows khác scheduler dependencies, field có nguồn gốc/sensitivity; (4–6) Data Map có giới hạn manual SQL, offline cập nhật T+1 ở một số nguồn; (7–9) truy downstream, metadata visibility khác data SELECT; (10–12) grain quyết định uniqueness, COUNT(order_id) bỏ NULL; (13–16) Strong chặn critical dirty data, Weak alert, monitor gắn producer/partition, không tự rollback; (17–20) resource groups, node type, SQL scope, engine permissions; (21–24) LabelSecurity và Row Policy giới hạn theo loại bảng, role policy logic; (25–29) raw SELECT/export paths có thể bypass view/masking, revoke không xóa bản sao; (30–35) business justification, approval, scope, audit; DQ compute bill riêng; (36–40) trace lineage, quality, serving, quyền, backfill và lab negative tests.
-## 27. Tài liệu chính thức Alibaba Cloud
+**Answer hints:** (1–3) Data flows differ from scheduler dependencies, fields retain origin/sensitivity; (4–6) Data Map has manual SQL limits and T+1 offline refresh on some sources; (7–9) trace downstream impact, metadata visibility differs from data `SELECT`; (10–12) grain governs uniqueness, `COUNT(order_id)` excludes NULLs; (13–16) Strong blocks critical dirty data, Weak alerts, monitors bind to producer/partition without auto-rollback; (17–20) resource groups, node types, SQL scope, engine permissions; (21–24) LabelSecurity and Row Policy table-type limits and role policy logic; (25–29) raw `SELECT`/export paths can bypass views/masking, revoking does not delete local copies; (30–35) business justification, approval, scope, audit; DQ compute bills separately; (36–40) trace lineage, quality, serving, permissions, backfill, and lab negative tests.
+## 27. Official Alibaba Cloud Documentation
 
-Các nguồn dưới đây được đối chiếu để soạn bài, tập trung vào tài liệu cập nhật **năm 2026**. Khi triển khai production cần kiểm tra lại **region, workspace edition, entitlement, API/SQL version, quyền engine và giá** vì tính năng/billing có thể thay đổi.
+The sources below were cross-checked to author this lesson, focusing on documentation updated in **2026**. Before production rollout, re-verify **region, workspace edition, entitlements, API/SQL version, engine permissions, and pricing**, as features and billing can change.
 
-### 27.1. DataWorks: catalog, metadata và lineage
+### 27.1. DataWorks: Catalog, Metadata, and Lineage
 
 - [Data Map Overview](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-map/) — metadata acquisition, catalog, table/column lineage, impact.
-- [Data Lineage Analysis](https://www.alibabacloud.com/help/en/dataworks/user-guide/view-lineages) — xem lineage của tables/APIs, giới hạn manual SQL, EMR/DLF và độ trễ cập nhật.
-- [View MaxCompute Tables in Data Map](https://www.alibabacloud.com/help/en/dataworks/user-guide/maxcompute-table-data) — table lineage, field lineage và impact analysis.
-- [Data Map Permission Management](https://www.alibabacloud.com/help/en/dataworks/user-guide/overview-of-permission-management-in-data-map) — metadata access theo module/project/table.
-- [DataWorks Key Concepts](https://www.alibabacloud.com/help/en/dataworks/user-guide/terms) — metadata, lineage, Data Quality và Data Security Guard.
-- [Cloud Products Integrated with DataWorks](https://www.alibabacloud.com/help/en/dataworks/user-guide/services-that-work-with-dataworks) — MaxCompute, EMR, Hologres, RDBMS và DLF.
+- [Data Lineage Analysis](https://www.alibabacloud.com/help/en/dataworks/user-guide/view-lineages) — viewing lineage of tables/APIs, manual SQL/EMR/DLF limits, and update latency.
+- [View MaxCompute Tables in Data Map](https://www.alibabacloud.com/help/en/dataworks/user-guide/maxcompute-table-data) — table lineage, field lineage, and impact analysis.
+- [Data Map Permission Management](https://www.alibabacloud.com/help/en/dataworks/user-guide/overview-of-permission-management-in-data-map) — metadata access by module/project/table.
+- [DataWorks Key Concepts](https://www.alibabacloud.com/help/en/dataworks/user-guide/terms) — metadata, lineage, Data Quality, and Data Security Guard.
+- [Cloud Products Integrated with DataWorks](https://www.alibabacloud.com/help/en/dataworks/user-guide/services-that-work-with-dataworks) — MaxCompute, EMR, Hologres, RDBMS, and DLF.
 
-### 27.2. DataWorks: Quality và data governance
+### 27.2. DataWorks: Quality and Data Governance
 
-- [Data Quality Overview](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-quality/) — template, rules, monitors, Strong/Weak và blocking.
+- [Data Quality Overview](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-quality/) — templates, rules, monitors, Strong/Weak, and blocking.
 - [Data Quality New Version](https://www.alibabacloud.com/help/en/dataworks/user-guide/new-data-quality) — trigger conditions, supported engines, Data Quality instance fees.
-- [Quality Monitoring Node](https://www.alibabacloud.com/help/en/dataworks/user-guide/quality-monitoring) — một bảng mỗi node, partition filter và serverless resource group.
-- [Configure Monitoring Rules by Table](https://www.alibabacloud.com/help/en/dataworks/user-guide/configure-monitoring-rules-by-table) — rules, metadata prerequisite, thresholds và associations.
-- [Data Quality Rule Configuration](https://www.alibabacloud.com/help/en/dataworks/user-guide/monitoring-rules) — built-in/custom templates và batch configuration.
+- [Quality Monitoring Node](https://www.alibabacloud.com/help/en/dataworks/user-guide/quality-monitoring) — one table per node, partition filters, and serverless resource groups.
+- [Configure Monitoring Rules by Table](https://www.alibabacloud.com/help/en/dataworks/user-guide/configure-monitoring-rules-by-table) — rules, metadata prerequisites, thresholds, and associations.
+- [Data Quality Rule Configuration](https://www.alibabacloud.com/help/en/dataworks/user-guide/monitoring-rules) — built-in/custom templates and batch configuration.
 - [Data Asset Governance](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-asset-governance/) — asset quality, governance plans, health scores, edition limits.
 
-### 27.3. DataWorks: security, roles và approvals
+### 27.3. DataWorks: Security, Roles, and Approvals
 
-- [Data Security Guard Overview](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-security-guard/) — classification, masking, risk monitoring, audit.
-- [Get Started with Data Security Guard](https://www.alibabacloud.com/help/en/dataworks/user-guide/getting-started-with-data-security-guard) — detect sensitive data, grading, masking rules.
+- [Data Security Guard Overview](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-security-guard/) — classification, masking, risk monitoring, auditing.
+- [Get Started with Data Security Guard](https://www.alibabacloud.com/help/en/dataworks/user-guide/getting-started-with-data-security-guard) — sensitive data detection, grading, masking rules.
 - [DataWorks Workspace Default Roles](https://www.alibabacloud.com/help/en/dataworks/user-guide/permissions-of-built-in-workspace-level-roles) — Analyst, Developer, O&M, Security Administrator.
-- [Manage Workspace Permission](https://www.alibabacloud.com/help/en/dataworks/user-guide/manage-permissions-on-workspace-level-services) — role membership và scope.
-- [Approval Center](https://www.alibabacloud.com/help/en/dataworks/approval-center) — My Requests, Pending Approval và lịch sử phê duyệt.
+- [Manage Workspace Permission](https://www.alibabacloud.com/help/en/dataworks/user-guide/manage-permissions-on-workspace-level-services) — role membership and scope.
+- [Approval Center](https://www.alibabacloud.com/help/en/dataworks/approval-center) — My Requests, Pending Approval, and approval history.
 
-### 27.4. MaxCompute: data-plane permissions
+### 27.4. MaxCompute: Data-Plane Permissions
 
-- [MaxCompute Permissions](https://www.alibabacloud.com/help/en/maxcompute/user-guide/maxcompute-permissions) — action/object permissions và yêu cầu CreateInstance.
-- [Authorization Overview](https://www.alibabacloud.com/help/en/maxcompute/user-guide/permissions) — ACL, policies, roles, label control và packages.
+- [MaxCompute Permissions](https://www.alibabacloud.com/help/en/maxcompute/user-guide/maxcompute-permissions) — action/object permissions and `CreateInstance` requirements.
+- [Authorization Overview](https://www.alibabacloud.com/help/en/maxcompute/user-guide/permissions) — ACLs, policies, roles, label control, and packages.
 - [GRANT Statement](https://www.alibabacloud.com/help/en/maxcompute/grant) — table/column-level permissions.
-- [Permission-Related Command Set](https://www.alibabacloud.com/help/en/maxcompute/user-guide/permission-related-command-set) — GRANT/REVOKE role, Download và Label.
-- [Label-Based Access Control](https://www.alibabacloud.com/help/en/maxcompute/user-guide/label-based-access-control) — sensitivity/access level 0–9.
-- [SET LABEL](https://www.alibabacloud.com/help/en/maxcompute/all-statements-set-label) — labels trên tables, columns, users và roles.
-- [Row-Level Access Control](https://www.alibabacloud.com/help/en/maxcompute/user-guide/row-level-access-control) — Row Access Policy syntax, PERMISSIVE/RESTRICTIVE, giới hạn external engines.
-- [Cross-Project Package Access](https://www.alibabacloud.com/help/en/maxcompute/user-guide/access-control-for-packages) — chia sẻ data objects giữa projects.
+- [Permission-Related Command Set](https://www.alibabacloud.com/help/en/maxcompute/user-guide/permission-related-command-set) — `GRANT`/`REVOKE` role, `Download`, and `Label`.
+- [Label-Based Access Control](https://www.alibabacloud.com/help/en/maxcompute/user-guide/label-based-access-control) — sensitivity/access levels 0–9.
+- [SET LABEL](https://www.alibabacloud.com/help/en/maxcompute/all-statements-set-label) — labels on tables, columns, users, and roles.
+- [Row-Level Access Control](https://www.alibabacloud.com/help/en/maxcompute/user-guide/row-level-access-control) — Row Access Policy syntax, `PERMISSIVE`/`RESTRICTIVE`, external engine limits.
+- [Cross-Project Package Access](https://www.alibabacloud.com/help/en/maxcompute/user-guide/access-control-for-packages) — sharing data objects across projects.
 - [MaxCompute CREATE TABLE](https://www.alibabacloud.com/help/en/maxcompute/create-table) — table schema/lifecycle.
-- [MaxCompute VALUES](https://www.alibabacloud.com/help/en/maxcompute/values) — tạo sample data lab qua INSERT INTO VALUES.
-- [Hologres Data Masking](https://www.alibabacloud.com/help/en/hologres/security-and-compliance/data-masking) — che dữ liệu theo cột/user tại serving engine.
+- [MaxCompute VALUES](https://www.alibabacloud.com/help/en/maxcompute/values) — generating sample lab data via `INSERT INTO VALUES`.
+- [Hologres Data Masking](https://www.alibabacloud.com/help/en/hologres/security-and-compliance/data-masking) — column/user masking at the serving engine.
 
-### 27.5. DataWorks editions và giá
+### 27.5. DataWorks Editions and Pricing
 
-- [Features by DataWorks Edition](https://www.alibabacloud.com/help/en/dataworks/user-guide/differences-among-dataworks-editions) — Basic/Standard/Professional/Enterprise và giới hạn.
-- [DataWorks Billing Overview](https://www.alibabacloud.com/help/en/dataworks/billing-overview) — software, resource groups, scheduled instances, Quality và underlying engines.
-- [DataWorks Core Billing Scenarios](https://www.alibabacloud.com/help/en/dataworks/charge-scenario-and-cost-description) — các tầng phí Data Integration, Data Studio và Data Quality.
-- [DataWorks Purchase Guide](https://www.alibabacloud.com/help/en/dataworks/purchase-guide) — chọn edition, resource group và phương thức billing.
+- [Features by DataWorks Edition](https://www.alibabacloud.com/help/en/dataworks/user-guide/differences-among-dataworks-editions) — Basic/Standard/Professional/Enterprise and limits.
+- [DataWorks Billing Overview](https://www.alibabacloud.com/help/en/dataworks/billing-overview) — software, resource groups, scheduled instances, Quality, and underlying engines.
+- [DataWorks Core Billing Scenarios](https://www.alibabacloud.com/help/en/dataworks/charge-scenario-and-cost-description) — billing tiers for Data Integration, Data Studio, and Data Quality.
+- [DataWorks Purchase Guide](https://www.alibabacloud.com/help/en/dataworks/purchase-guide) — choosing edition, resource group, and billing methods.
 
-**Kết luận:** nền tảng dữ liệu đáng tin cậy phải đồng thời **truy được dữ liệu từ nguồn tới người dùng (lineage)**, **chứng minh đầu ra đạt hợp đồng trước khi phát hành (quality)** và **chỉ cho đúng principal khai thác theo mục đích/giới hạn được phê duyệt (permissions)**. Alibaba Cloud DataWorks hỗ trợ cả ba khía cạnh, nhưng correctness của số liệu nghiệp vụ, quyền thực thi ở MaxCompute/Hologres/OSS, việc xử lý blind spots và chất lượng vận hành vẫn cần owner rõ ràng, kiểm thử và giám sát chủ động.
+**Conclusion:** a trustworthy data platform must simultaneously **trace data from source to consumer (lineage)**, **verify outputs meet contract before release (quality)**, and **restrict access to authorized principals within approved purposes and limits (permissions)**. Alibaba Cloud DataWorks supports all three pillars, yet business-metric correctness, enforcement on MaxCompute/Hologres/OSS, handling of blind spots, and operational discipline still depend on clear ownership, testing, and proactive monitoring.

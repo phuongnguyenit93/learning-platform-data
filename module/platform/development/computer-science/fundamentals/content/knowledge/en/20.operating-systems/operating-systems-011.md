@@ -1,213 +1,213 @@
-# Giới hạn tài nguyên, cạn bộ nhớ, cạn dung lượng và các dạng thất bại
+# Resource Limits, Memory Exhaustion, Storage Exhaustion, and Failure Modes
 
-Một nền tảng học trực tuyến vẫn chạy tốt khi có 100 học viên, nhưng đột nhiên chậm hoặc ngừng phục vụ khi 10.000 học viên cùng nộp bài. Trong log có thể xuất hiện `MemoryError`, `OSError: [Errno 28] No space left on device`, `Too many open files` hoặc `Connection refused`. Một container bị kết thúc vì vượt giới hạn RAM dù máy chủ còn bộ nhớ trống; một tiến trình không tạo thêm luồng dù CPU chưa đầy; một lần ghi báo thành công nhưng sau mất điện dữ liệu lại thiếu.
+An online learning platform runs smoothly with 100 learners, yet suddenly slows down or stops serving when 10,000 learners submit assignments simultaneously. Logs may show `MemoryError`, `OSError: [Errno 28] No space left on device`, `Too many open files`, or `Connection refused`. A container gets terminated for exceeding its RAM limit even while the host still has free memory; a process fails to spawn another thread even while CPU is idle; a write reports success, yet after power loss the data is missing.
 
-Những hiện tượng này cùng dẫn tới bài học quan trọng: **tài nguyên của hệ thống là hữu hạn, có nhiều phạm vi giới hạn, và một thao tác có thể thất bại ở bất kỳ ranh giới nào**. Thiết kế đúng không chỉ là “tối ưu để dùng ít tài nguyên”, mà còn là **xác định giới hạn, đo mức sử dụng, bảo toàn dữ liệu khi lỗi và phục hồi có kiểm soát**.
+Together these phenomena teach a vital lesson: **system resources are finite, limits exist at multiple scopes, and an operation can fail at any boundary**. Sound design is not merely "optimizing to use fewer resources," but **identifying limits, measuring usage, preserving data upon failure, and recovering in a controlled way**.
 
-Bài thuộc chương **Hệ điều hành** của module **COMPUTER_SCIENCE_FUNDAMENTALS**. Theo định hướng của module, người học phát triển nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp, đồng thời kết nối với việc chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế. Ta dùng **Python 3.10+**, thuật ngữ hệ điều hành và ví dụ lệnh **Linux** để giải thích; đặc tính khác biệt của Windows/macOS, container và môi trường phân tán được nêu riêng.
+This lesson belongs to the **Operating Systems** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. Following the module's orientation, learners build a computer science foundation through computational thinking, information representation, logic, algorithms, data structures, and complexity, while connecting them to how programs operate on operating systems, networks, databases, and real-world problems. We use **Python 3.10+**, operating-system terminology, and **Linux** command examples for explanation; differing traits on Windows/macOS, containers, and distributed environments are noted separately.
 
-**Phạm vi:** bài cung cấp kiến thức nền, mã minh họa và quy trình chẩn đoán. Những giá trị cấu hình, con số và kịch bản sự cố được ghi là **ví dụ giả định**, không phải kết quả đo trên máy người học. Không chạy thí nghiệm cố tình làm đầy RAM/ổ đĩa hoặc tạo vô hạn tiến trình trên máy đang dùng chung.
+**Scope:** this lesson provides foundational concepts, illustrative code, and diagnostic procedures. Configuration values, numbers, and incident scenarios are **hypothetical examples**, not measurements taken on the learner's machine. Do not run experiments that intentionally fill RAM/disk or spawn unbounded processes on shared machines.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **tài nguyên**, **mức đang dùng**, **giới hạn**, **quota**, **khả năng cấp mới**, **áp lực tài nguyên** và **sự cố cạn kiệt**.
-2. Xác định phạm vi giới hạn: **một lời gọi, process/thread, người dùng, cgroup/container, filesystem, host, dịch vụ hoặc hệ thống phân tán**.
-3. Giải thích khác biệt giữa **thiếu bộ nhớ cấp phát**, **OOM kill**, **RSS tăng**, **swap/thrashing**, **địa chỉ ảo hết chỗ** và **vượt memory limit của container**.
-4. Phân biệt **hết byte trên filesystem**, **hết inode**, **quota**, **filesystem chỉ đọc**, **file quá lớn**, **hết FD** và **lỗi thiết bị I/O**.
-5. Nhận diện lỗi do **số tiến trình/luồng**, **CPU quota**, **connection pool**, **cổng mạng**, **socket buffers**, **I/O bandwidth** hoặc **queue quá tải**.
-6. Hiểu các trường hợp **thao tác thất bại một phần**, **lỗi được báo trễ**, **timeout không chứng minh thao tác chưa hoàn thành**, và **retry tạo trùng**.
-7. Thiết kế xử lý theo nguyên tắc **bounded resource**, **backpressure**, **deadline**, **idempotency**, **cleanup** và **tính nguyên tử trong phạm vi được bảo đảm**.
-8. Sử dụng đúng mục đích các số liệu như `RSS`, `MemAvailable`, `memory.current`, `memory.events`, `df`, `df -i`, `ulimit`, số FD, số task và latency.
-9. Viết mã Python đọc/ghi theo luồng, giới hạn mức đồng thời và xử lý lỗi tài nguyên mà không làm mất dữ liệu âm thầm.
-10. Lập **runbook** chẩn đoán và bài kiểm tra các tình huống lỗi an toàn, phân biệt giải pháp tạm thời với khắc phục nguyên nhân gốc.
+1. Distinguish **resource**, **current usage**, **limit**, **quota**, **allocation capability**, **resource pressure**, and **exhaustion failure**.
+2. Identify limit scopes: **a single call, process/thread, user, cgroup/container, filesystem, host, service, or distributed system**.
+3. Explain differences between **allocation failure**, **OOM kill**, **rising RSS**, **swap/thrashing**, **virtual address space exhaustion**, and **exceeding a container memory limit**.
+4. Distinguish **out of bytes on filesystem**, **out of inodes**, **quota**, **read-only filesystem**, **file too large**, **out of FDs**, and **device I/O errors**.
+5. Recognize failures caused by **process/thread counts**, **CPU quota**, **connection pools**, **network ports**, **socket buffers**, **I/O bandwidth**, or **overloaded queues**.
+6. Understand **partial failure**, **delayed error reporting**, **timeouts not proving an operation never completed**, and **duplicate side effects from retries**.
+7. Design handling around **bounded resources**, **backpressure**, **deadlines**, **idempotency**, **cleanup**, and **atomicity within guaranteed boundaries**.
+8. Properly apply metrics such as `RSS`, `MemAvailable`, `memory.current`, `memory.events`, `df`, `df -i`, `ulimit`, FD counts, task counts, and latency.
+9. Write Python code that streams reads/writes, bounds concurrency, and handles resource errors without silently losing data.
+10. Build a diagnostic **runbook** and safe failure tests, distinguishing temporary workarounds from root-cause fixes.
 
-## 2. Tài nguyên là gì và giới hạn được áp đặt ở đâu?
+## 2. What Is a Resource and Where Are Limits Enforced?
 
-**Tài nguyên** là thứ chương trình cần để làm công việc: thời gian CPU, trang RAM, vùng địa chỉ ảo, dung lượng lưu trữ, inode, file descriptor, socket, kết nối DB, băng thông, thread, process, bộ đệm hoặc thời gian chờ. Chúng thường có một **năng lực hoặc ngưỡng hữu hạn**, nhưng không phải ngưỡng nào cũng là số byte RAM.
+A **resource** is anything a program needs to do work: CPU time, RAM pages, virtual address regions, storage space, inodes, file descriptors, sockets, DB connections, bandwidth, threads, processes, buffers, or wait time. They generally have a **finite capacity or threshold**, though not every threshold is measured in bytes of RAM.
 
-### 2.1. Bốn khái niệm dễ nhầm
+### 2.1. Four Easily Confused Concepts
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Capacity** | Hệ thống có thể cung cấp tối đa bao nhiêu trong điều kiện nhất định? | Dung lượng ổ, số lõi CPU, khả năng xử lý của DB |
-| **Usage** | Đang sử dụng hoặc bị tính phí bao nhiêu? | RSS của process, cgroup `memory.current` |
-| **Limit/quota** | Chính sách cho phép tối đa bao nhiêu? | Memory limit 512 MiB, FD soft limit |
-| **Pressure/contention** | Việc thiếu tài nguyên có khiến hệ thống phải chờ/thu hồi/cạnh tranh không? | CPU throttling, memory PSI, I/O wait |
+| **Capacity** | What maximum can the system provide under given conditions? | Disk size, CPU core count, DB throughput capacity |
+| **Usage** | How much is currently used or accounted/charged? | Process RSS, cgroup `memory.current` |
+| **Limit/quota** | How much does policy allow at maximum? | 512 MiB memory limit, FD soft limit |
+| **Pressure/contention** | Does scarcity force the system to wait, reclaim, or contend? | CPU throttling, memory PSI, I/O wait |
 
-**Usage dưới limit** không bảo đảm thao tác cấp mới thành công: yêu cầu có thể quá lớn, tài nguyên bị phân mảnh, có quota khác, hoặc hệ thống thay đổi trước khi thao tác diễn ra. Ngược lại, **usage cao** không tự nói hệ thống bị lỗi nếu đó là cache có thể thu hồi hoặc workload đúng thiết kế.
+**Usage below limit** does not guarantee a new allocation succeeds: the request may be too large, resources may be fragmented, another quota may apply, or system state may change before execution. Conversely, **high usage** does not automatically indicate an error if it represents reclaimable cache or intentional workload sizing.
 
-### 2.2. Các phạm vi giới hạn
+### 2.2. Limit Scopes
 
 ```mermaid
 flowchart TB
-    HOST["Host: CPU, RAM, thiết bị, filesystem"] --> USER["Người dùng / nhóm / policy"]
+    HOST["Host: CPU, RAM, devices, filesystems"] --> USER["User / group / policy"]
     HOST --> CG["Cgroup / container / VM budget"]
     USER --> PROC["Process / service"]
     CG --> PROC
     PROC --> TH["Threads, handles, mappings"]
-    PROC --> TASK["Request, job, queue, buffer"]
-    HOST --> DB["DB / network / tài nguyên từ xa"]
+    PROC --> TASK["Requests, jobs, queues, buffers"]
+    HOST --> DB["DB / network / remote resources"]
     TASK --> DB
 ```
 
-Ví dụ một request nộp bài có thể đồng thời chịu:
+For example, a single assignment-submission request can simultaneously hit:
 
-- Memory limit của container.
-- Giới hạn số file descriptor của tiến trình.
-- Pool DB tối đa 20 kết nối.
-- Số request đồng thời tối đa 100.
-- Dung lượng phân vùng chứa file tạm.
-- Rate limit từ dịch vụ thông báo bên ngoài.
+- Container memory limit.
+- Process file-descriptor limit.
+- Maximum 20-connection DB pool.
+- Maximum 100 concurrent requests.
+- Free space of the temporary-file partition.
+- Rate limit from an external notification service.
 
-Khi request thất bại, phải xác định **giới hạn thực sự bị chạm**, không chỉ nhìn tài nguyên host.
+When a request fails, you must identify the **exact limit reached**, rather than looking solely at host resources.
 
-### 2.3. Giới hạn cứng và điều tiết
+### 2.3. Hard Limits and Throttling
 
-| Loại | Hành vi thường gặp | Ví dụ |
+| Type | Common behavior | Example |
 | --- | --- | --- |
-| **Hard limit** | Cấp thêm bị từ chối, thao tác lỗi hoặc workload bị kết thúc | FD limit, cgroup `memory.max` |
-| **Soft/administrative limit** | Có thể nâng trong phạm vi policy hoặc cần quyền phù hợp | POSIX `RLIMIT_NOFILE` soft/hard |
-| **Throttling** | Tốc độ xử lý bị hãm, chưa nhất thiết trả lỗi | CPU quota, I/O rate limit |
-| **Backpressure** | Producer phải chờ/từ chối khi consumer không theo kịp | Queue hữu hạn |
-| **Best-effort capacity** | Không có cam kết tài nguyên cố định, phụ thuộc tải | Shared CPU của host |
+| **Hard limit** | Further allocation is rejected, call errors, or workload is terminated | FD limit, cgroup `memory.max` |
+| **Soft/administrative limit** | Can be raised within policy or with suitable privileges | POSIX `RLIMIT_NOFILE` soft/hard |
+| **Throttling** | Processing speed is curbed without necessarily returning an error | CPU quota, I/O rate limit |
+| **Backpressure** | Producer must wait or be rejected when consumer cannot keep up | Bounded queue |
+| **Best-effort capacity** | No fixed resource guarantee; depends on overall load | Shared host CPU |
 
-Không được suy rằng mỗi giới hạn chỉ có một loại biểu hiện. Ví dụ vượt ngưỡng `memory.high` trên cgroup v2 có thể làm tăng reclaim/throttling, còn tình huống chạm `memory.max` có thể tiến tới OOM nếu không thu hồi đủ.
+Never assume each limit has only one symptom. Exceeding `memory.high` on cgroup v2 can increase reclaim/throttling, whereas hitting `memory.max` can trigger OOM if insufficient memory can be reclaimed.
 
-## 3. Phân loại các dạng thất bại
+## 3. Classifying Failure Modes
 
-Một **lỗi tài nguyên** không nhất thiết đồng nghĩa “chương trình crash”. Nó có thể là:
+A **resource failure** does not necessarily mean "the program crashed." It can be:
 
-1. **Thất bại khi yêu cầu cấp thêm:** tạo socket hoặc malloc không được chấp nhận.
-2. **Chậm hoặc treo vì áp lực:** queue dài, swap liên tục, CPU bị throttle.
-3. **Thất bại trong lúc I/O:** ghi một phần rồi `ENOSPC`, kết nối bị reset.
-4. **Thất bại được báo trễ:** buffered write thành công nhưng lỗi xuất hiện khi flush/fsync/close.
-5. **Bị kết thúc từ ngoài:** kernel/cgroup OOM kill, service supervisor dừng vì deadline.
-6. **Dữ liệu sai hoặc thiếu dù chương trình vẫn chạy:** retry tạo tác dụng trùng, bỏ event mà không thông báo.
-7. **Suy giảm lan truyền:** một dependency nghẽn làm cạn thread, FD và queue của cả hệ thống.
+1. **Failure on allocation request:** creating a socket or calling `malloc` is refused.
+2. **Slowness or stalls under pressure:** long queues, heavy swapping, CPU throttling.
+3. **Failure mid-I/O:** partial write followed by `ENOSPC`, or connection reset.
+4. **Delayed error reporting:** buffered writes succeed yet fail during `flush`/`fsync`/`close`.
+5. **External termination:** kernel/cgroup OOM kill, supervisor stopping due to deadline.
+6. **Corrupted or missing data while still running:** retries causing duplicates, events silently dropped.
+7. **Cascading degradation:** one slow dependency exhausts threads, FDs, and queues across the whole system.
 
-### 3.1. Phản ứng phù hợp phụ thuộc loại lỗi
+### 3.1. Appropriate Responses Depend on Failure Type
 
-| Loại | Ví dụ | Hướng xử lý |
+| Type | Example | Handling direction |
 | --- | --- | --- |
-| Có thể thử lại sau, với điều kiện | Hạn mức dịch vụ tạm thời; kết nối mất | Backoff, deadline, kiểm tra idempotency |
-| Sai cấu hình/quyền | `EACCES`, không có quyền ghi | Sửa cấu hình/quyền; không retry vô hạn |
-| Hết nguồn lực bền vững | Hết quota disk, backlog không ngừng tăng | Dọn/giảm tải/cấp dung lượng hợp lệ |
-| Nội dung không hợp lệ | File sai định dạng, input quá lớn | Từ chối đầu vào đúng hợp đồng |
-| Trạng thái không rõ | Timeout sau khi gửi giao dịch | Xác minh trạng thái hoặc retry bằng idempotency key |
-| Bị kill đột ngột | Container OOM kill | Phục hồi từ state bền vững, phân tích peak và giới hạn |
+| Conditionally retryable later | Temporary service quota; transient connection drop | Backoff, deadline, idempotency checks |
+| Misconfiguration/permission error | `EACCES`, missing write permission | Fix config/permissions; do not retry forever |
+| Persistent resource exhaustion | Disk quota full, unbounded backlog growth | Clean/shed load/provision valid capacity |
+| Invalid content | Malformed file, oversized input | Reject input per contract |
+| Unknown outcome | Timeout after submitting transaction | Query state or retry using idempotency key |
+| Abrupt termination | Container OOM kill | Recover from durable state, analyze peak and limits |
 
-**Đừng bắt mọi ngoại lệ rồi tiếp tục như thể đã thành công.** Một hệ thống còn chạy nhưng âm thầm làm mất bài nộp thường nguy hiểm hơn một lỗi được công bố rõ.
+**Never catch every exception and proceed as if the operation succeeded.** A running system that silently drops student submissions is often more dangerous than an explicit failure.
 
-## 4. Nguyên tắc: một request có thể tiêu thụ nhiều tài nguyên
+## 4. Principle: One Request Can Consume Many Resources
 
-Giả sử API nhận một file 50 MiB và xử lý:
+Suppose an API receives a 50 MiB file and processes it:
 
 ```text
-Đọc toàn bộ request body vào RAM
-    -> giải mã / parse dữ liệu
-    -> tạo object trung gian
-    -> tạo bản sao trong hàng đợi
-    -> ghi file tạm
-    -> gọi DB
-    -> gửi thông báo
+Read full request body into RAM
+    -> decode / parse data
+    -> allocate intermediate objects
+    -> copy into queue
+    -> write temp file
+    -> call DB
+    -> send notification
 ```
 
-Nếu có N request đang xử lý, chỉ tính **một buffer B byte cho mỗi request**, ngân sách đã gần:
+With N concurrent requests, counting just **one B-byte buffer per request**, the budget already approaches:
 
 \[
 M_{\text{payload}} \approx N \times B.
 \]
 
-Ví dụ **giả định** N = 100, B = 50 MiB:
+**Hypothetical** example with N = 100, B = 50 MiB:
 
 \[
 M_{\text{payload}} \approx 5{,}000\ \text{MiB}.
 \]
 
-Đây mới là buffer tối thiểu trong mô hình. Có thể còn bản sao khi parse, object, thread stack, TLS buffers, kernel socket buffers và page cache. **Số request đồng thời** có thể tác động tới RAM mạnh ngang với kích thước một request.
+That is only the baseline buffer in this model. There may also be parsing copies, runtime objects, thread stacks, TLS buffers, kernel socket buffers, and page cache. **Concurrent request count** can drive RAM consumption just as strongly as single-request size.
 
-### 4.1. Lỗi lan truyền theo chuỗi
+### 4.1. Cascading Failures
 
 ```mermaid
 flowchart LR
-    DB["DB bị chậm"] --> W["Worker chờ"]
-    W --> Q["Queue tích backlog"]
-    Q --> M["RAM tăng"]
+    DB["DB slows down"] --> W["Workers wait"]
+    W --> Q["Queue builds backlog"]
+    Q --> M["RAM rises"]
     M --> O["OOM / restart"]
-    O --> RET["Client retry"]
+    O --> RET["Clients retry"]
     RET --> Q
 ```
 
-Điều bắt đầu là **DB chậm** có thể kết thúc thành **memory OOM**. Nếu chỉ tăng memory limit mà không sửa backpressure hoặc nguyên nhân DB chậm, sự cố có thể tái diễn ở quy mô lớn hơn.
+What begins as a **slow DB** can end as a **memory OOM**. Raising the memory limit without fixing backpressure or the slow DB can cause the incident to recur at larger scale.
 
-## 5. Bộ nhớ: phải phân biệt cấp phát, địa chỉ ảo và RAM resident
+## 5. Memory: Distinguish Allocation, Virtual Address Space, and Resident RAM
 
-Chương trình thường thấy **không gian địa chỉ ảo**, trong khi hệ điều hành cấp phát và quản lý các trang vật lý; runtime còn có allocator riêng. Vì vậy “hết bộ nhớ” có thể biểu hiện ở nhiều tầng.
+Programs see a **virtual address space**, while the operating system allocates and manages physical pages; language runtimes also maintain their own allocators. Consequently, "out of memory" can manifest across multiple layers.
 
-### 5.1. Những đại lượng liên quan
+### 5.1. Key Metrics
 
-| Thuật ngữ | Ý nghĩa | Không được suy ra |
+| Term | Meaning | Do not infer |
 | --- | --- | --- |
-| **VMS/VSZ** | Dung lượng không gian địa chỉ ảo của process theo API đo | Không phải số byte RAM đã dùng |
-| **RSS** | Các trang của process đang resident trong RAM, có thể gồm shared pages | Không phải chỉ bộ nhớ riêng của process |
-| **USS** | Phần resident riêng của process theo phép đo | Không tự là toàn bộ cgroup usage |
-| **PSS** | Chi phí trang shared chia tỷ lệ giữa process | Không phải số object heap Python |
-| **Heap used** | Bộ nhớ các đối tượng runtime đang dùng theo cách profiler đo | Không bao trùm mọi native allocations |
-| **Commit/committed** | Tài nguyên bộ nhớ ảo đã được cam kết theo policy OS | Không nhất thiết đang resident |
-| **Swap used** | Những trang được quản lý qua cơ chế hoán đổi theo phép đo | Không đồng nghĩa RSS |
-| **Peak memory** | Đỉnh đã được ghi nhận của metric cụ thể | Không phải current |
+| **VMS/VSZ** | Size of process virtual address space per measurement API | Not bytes of physical RAM used |
+| **RSS** | Process pages currently resident in RAM, potentially including shared pages | Not private memory of this process alone |
+| **USS** | Private resident portion of a process per measurement | Not automatically total cgroup usage |
+| **PSS** | Proportional share of shared pages across processes | Not Python heap object count |
+| **Heap used** | Runtime object memory per profiler measurement | Does not cover all native allocations |
+| **Commit/committed** | Virtual memory resources committed per OS policy | Not necessarily resident |
+| **Swap used** | Pages managed via swap mechanism per measurement | Does not equal RSS |
+| **Peak memory** | Recorded maximum of a specific metric | Not current usage |
 
-Hai tiến trình cùng ánh xạ thư viện 100 MiB có thể cùng ghi nhận trang đó trong RSS. Vì thế **cộng thẳng RSS của nhiều worker có thể đếm đôi shared pages**, và không thể dùng tổng RSS như đại lượng chính xác của RAM riêng.
+Two processes mapping the same 100 MiB shared library can both count those pages in their RSS. Therefore, **summing RSS across multiple workers can double-count shared pages**, so raw RSS sums cannot serve as an exact measure of private RAM.
 
-### 5.2. Cấp phát không đồng nghĩa lập tức resident
+### 5.2. Allocation Does Not Immediately Equal Resident RAM
 
-Một runtime có thể reserve vùng địa chỉ nhưng chưa đụng tới mọi trang. Chỉ khi chương trình truy cập, page fault và cơ chế phân trang có thể khiến trang resident. Ngược lại, OS có thể đưa một số trang ra khỏi RAM hoặc thu hồi cache.
+A runtime can reserve address regions without touching every page yet. Only when the program accesses them do page faults and paging mechanisms make pages resident. Conversely, the OS can swap pages out or reclaim cache.
 
-Một mapping 2 GiB với RSS 80 MiB **không nhất thiết là lỗi**; phải xét kiểu mapping, mức truy cập và chính sách commit.
+A 2 GiB mapping with 80 MiB RSS **is not automatically a bug**; check mapping type, access patterns, and commit policies.
 
-### 5.3. Bộ nhớ của ứng dụng không chỉ là heap
+### 5.3. Application Memory Is More Than Just the Heap
 
 ```text
 Process memory
-├── Đối tượng do runtime quản lý
-├── Native malloc/direct buffers
-├── Stack cho các thread
-├── Mã và thư viện được ánh xạ
+├── Runtime-managed objects
+├── Native malloc / direct buffers
+├── Thread stacks
+├── Mapped code and shared libraries
 ├── Memory-mapped files
-└── Allocator pool/cache và metadata
+└── Allocator pools/caches and metadata
 
-Cgroup / host còn có thể tính
-├── Các process khác
-├── File cache được charge
-└── Một phần kernel memory theo accounting
+Cgroup / host may also account for
+├── Other processes
+├── Charged file page cache
+└── Portion of kernel memory per accounting
 ```
 
-Ví dụ `tracemalloc` của Python có thể phẳng khi RSS tăng do native library hoặc mmap; không kết luận “profiler sai” hay “chắc chắn rò rỉ” chỉ từ một cặp biểu đồ.
+For example, Python's `tracemalloc` can stay flat while RSS rises due to native libraries or `mmap`; do not conclude "the profiler is broken" or "it's definitely a leak" from a single pair of charts.
 
-## 6. Hết bộ nhớ trong chương trình: allocation failure
+## 6. Out of Memory Inside a Program: Allocation Failure
 
-Khi xin một vùng bộ nhớ mới, bộ cấp phát của ngôn ngữ hoặc hệ điều hành có thể không đáp ứng yêu cầu theo **giới hạn, policy và trạng thái tại thời điểm đó**.
+When requesting new memory, the language or OS allocator may fail to satisfy the request based on **limits, policies, and current state**.
 
-Trong Python, nhiều yêu cầu cấp phát thất bại có thể phát sinh `MemoryError`. Trong C, `malloc` thường trả con trỏ null khi không thể cấp phát theo hợp đồng; trong C++ `new` có thể ném `std::bad_alloc`. Tuy vậy, những lỗi này **không bảo đảm luôn được thông báo trước mọi dạng thiếu RAM**.
+In Python, many failed allocations raise `MemoryError`. In C, `malloc` normally returns a null pointer when unable to allocate per contract; in C++ `new` can throw `std::bad_alloc`. However, these errors **are not guaranteed to be delivered before every form of RAM exhaustion**.
 
-### 6.1. Vì sao không nên nghĩ “chỉ cần catch MemoryError”?
+### 6.1. Why Shouldn't You Think "Just Catch `MemoryError`"?
 
-1. Có thể **kernel kết thúc process** bằng OOM killer, không ném ngoại lệ Python cho code bắt.
-2. Khi gần cạn bộ nhớ, ngay cả **tạo log, exception object hoặc buffer để phục hồi** cũng có thể thất bại.
-3. Tác vụ có thể đã **thay đổi một phần trạng thái** trước khi allocation mới lỗi.
-4. Native extension hoặc runtime khác có thể có cơ chế lỗi không giống `MemoryError`.
-5. Trên một số hệ, allocation có thể được chấp nhận trước, nhưng trang thật không cấp được khi truy cập sau đó.
+1. The **kernel may terminate the process** via the OOM killer without raising a catchable Python exception.
+2. When nearly out of memory, even **creating logs, exception objects, or recovery buffers** can fail.
+3. The operation may have **partially mutated state** before the final allocation failed.
+4. Native extensions or other runtimes may fail differently than `MemoryError`.
+5. On some systems, allocation succeeds upfront, yet physical backing cannot be supplied later on access.
 
-**Thiết kế phòng tránh bằng giới hạn đầu vào và concurrency thường quan trọng hơn việc bắt ngoại lệ ở phút cuối.**
+**Preventive design via input limits and concurrency caps matters far more than catching exceptions at the last second.**
 
-### 6.2. Một ví dụ cấp phát có kiểm soát
+### 6.2. Example of Bounded Allocation
 
 ```python
 def make_buffer(size: int, *, max_size: int = 8 * 1024 * 1024) -> bytearray:
     if not 0 <= size <= max_size:
-        raise ValueError("Kích thước ngoài giới hạn cho phép")
+        raise ValueError("Size outside allowed limit")
     return bytearray(size)
 
 
@@ -219,161 +219,161 @@ try:
 except ValueError:
     pass
 else:
-    raise AssertionError("Phải từ chối dữ liệu vượt giới hạn")
+    raise AssertionError("Must reject oversized input")
 ```
 
-Đoạn mã đặt **giới hạn nghiệp vụ trước khi cấp phát**; nó không hứa `bytearray` luôn thành công trong mọi hoàn cảnh khi `size` hợp lệ. Một hệ thống thật còn phải xét tổng bộ nhớ **của tất cả request đồng thời**.
+This snippet enforces a **business limit before allocating**; it does not promise `bytearray` succeeds in all conditions even for valid sizes. A real system must also bound aggregate memory **across all concurrent requests**.
 
-### 6.3. Đừng cố bắt chước OOM bằng cách cấp phát vô hạn
+### 6.3. Do Not Try to Trigger OOM by Allocating Unboundedly
 
-Không chạy vòng:
+Never run a loop like:
 
 ```python
-# KHÔNG CHẠY:
+# DO NOT RUN:
 # while True:
 #     chunks.append(bytearray(100_000_000))
 ```
 
-Thao tác như vậy có thể khiến máy treo, container bị kill hoặc ảnh hưởng người khác. Để kiểm tra đường lỗi, hãy **mô phỏng allocator trả lỗi** hoặc dùng **môi trường thử nghiệm cách ly** với giới hạn được cấp phép.
+Doing so can hang the machine, kill the container, or disrupt others. To test error paths, **simulate an allocator returning failure** or use an **isolated test environment** with explicit limits.
 
-## 7. Linux overcommit, page fault và OOM killer
+## 7. Linux Overcommit, Page Faults, and the OOM Killer
 
-Linux có thể chấp nhận một số yêu cầu quản lý vùng nhớ ảo dựa trên **chính sách overcommit**: việc một chương trình yêu cầu địa chỉ ảo hoặc commit không nhất thiết gây cấp phát đầy đủ trang vật lý ngay lập tức.
+Linux can accept certain virtual-memory requests under an **overcommit policy**: asking for virtual address space or commit does not always allocate full physical pages immediately.
 
-### 7.1. Một chuỗi tình huống có thể xảy ra
+### 7.1. Possible Execution Chain
 
 ```text
-Ứng dụng xin vùng nhớ ảo
+Application requests virtual memory
         |
         v
-Kernel/runtime có thể cho phép mapping
+Kernel/runtime may permit mapping
         |
         v
-Ứng dụng ghi vào các trang lần đầu
+Application writes to pages for the first time
         |
         v
-OS cần trang vật lý / thu hồi / swap
+OS needs physical pages / reclaim / swap
         |
-        +-- Có tài nguyên -> tiếp tục
+        +-- Resources available -> proceed
         |
-        +-- Không thể đáp ứng -> lỗi cấp phát / OOM xử lý
+        +-- Cannot satisfy -> allocation error / OOM handling
 ```
 
-Không phải mọi lỗi đều đến qua cùng một đường. Việc một `mmap` thành công không thể dùng để chứng minh **mọi byte sẽ luôn được cấp khi chạm tới** trong mọi cấu hình.
+Not every failure travels the same path. A successful `mmap` does not prove **every byte will succeed on touch** across every configuration.
 
-### 7.2. OOM killer làm gì?
+### 7.2. What Does the OOM Killer Do?
 
-Khi hệ thống hoặc một miền giới hạn không thể phục hồi đủ tài nguyên, kernel có thể chọn kết thúc một hoặc nhiều process theo **chính sách OOM**. Trên Linux, việc chọn nạn nhân có thể liên quan tới phạm vi OOM, điểm đánh giá, chính sách kernel và cấu hình như `oom_score_adj`. Không nên coi một điểm số đơn lẻ là dự đoán chắc chắn process nào sẽ bị kill.
+When the system or a bounded scope cannot reclaim sufficient resources, the kernel can choose to terminate one or more processes per **OOM policy**. On Linux, victim selection depends on OOM scope, scores, kernel policy, and settings such as `oom_score_adj`. Never treat a single score as a deterministic guarantee of which process dies.
 
-**OOM kill không giống `MemoryError`:** process bị kết thúc có thể không ghi log ứng dụng, không gọi `finally` và không chạy shutdown hook bình thường.
+**OOM kill differs from `MemoryError`:** a killed process cannot log an application error, invoke `finally`, or run normal shutdown hooks.
 
-### 7.3. Host OOM khác container OOM
+### 7.3. Host OOM vs Container OOM
 
-Một container có giới hạn 512 MiB có thể bị xử lý OOM khi vượt giới hạn đó dù host còn vài GiB RAM. Ngược lại, host có thể bị pressure do tổng tải hoặc chương trình ngoài container.
+A container limited to 512 MiB can be OOM-killed upon crossing that limit even while the host still has gigabytes of free RAM. Conversely, the host can experience pressure from aggregate load or processes outside the container.
 
-Khi xem log, cần xác định **OOM thuộc cgroup nào, process nào bị kill, khi nào và workload lúc đó là gì**.
+When reviewing logs, identify **which cgroup experienced OOM, which process was killed, when, and under what workload**.
 
-### 7.4. Khi nào allocation trả lỗi sớm?
+### 7.4. When Do Allocations Fail Early?
 
-Trong những chế độ kiểm soát commit chặt hoặc giới hạn không gian địa chỉ, yêu cầu cấp phát có thể thất bại **trước khi toàn bộ trang được truy cập**. Không có quy tắc tổng quát “Linux luôn overcommit” hoặc “malloc thành công chắc chắn chạm mọi trang được”.
+Under strict commit accounting or address-space limits, allocation calls can fail **before pages are ever touched**. There is no universal rule that "Linux always overcommits" or "if `malloc` succeeds you can definitely touch every page."
 
-## 8. Cgroup v2 và giới hạn RAM container
+## 8. Cgroup v2 and Container RAM Limits
 
-Trên Linux dùng cgroup v2, hệ điều hành có thể quản lý bộ nhớ theo nhóm task. Những chỉ số cần phân biệt:
+On Linux using cgroup v2, the OS accounts memory per task group. Important files/metrics to distinguish:
 
-| Tệp/metric | Vai trò |
+| File/metric | Role |
 | --- | --- |
-| `memory.current` | Dung lượng bộ nhớ đang bị charge cho cgroup và con cháu theo kernel |
-| `memory.max` | Giới hạn cứng; có thể là `max` khi không giới hạn |
-| `memory.high` | Ngưỡng điều tiết/reclaim; vượt ngưỡng không tự là OOM |
-| `memory.peak` | Đỉnh mức sử dụng được ghi nhận theo phạm vi accounting |
-| `memory.stat` | Phân loại như anonymous, file, kernel và các trường theo kernel |
-| `memory.events` | Bộ đếm sự kiện ngưỡng, OOM hoặc OOM kill theo kernel |
-| `memory.swap.current` | Bộ nhớ swap bị charge trong cgroup theo cơ chế hỗ trợ |
+| `memory.current` | Memory currently charged to the cgroup and its descendants per kernel accounting |
+| `memory.max` | Hard limit; can be `max` when unlimited |
+| `memory.high` | Throttling/reclaim threshold; exceeding it does not automatically trigger OOM |
+| `memory.peak` | Peak usage recorded within accounting scope |
+| `memory.stat` | Breakdown such as anonymous, file, kernel, and kernel-defined counters |
+| `memory.events` | Event counters for thresholds, OOM, or OOM kills per kernel |
+| `memory.swap.current` | Swap usage charged to the cgroup where supported |
 
-### 8.1. Cách đọc thông tin (chỉ đọc)
+### 8.1. Reading Information (Read-Only)
 
 ```bash
-# Chỉ áp dụng khi /sys/fs/cgroup là đúng cgroup cần xem.
+# Applies only when /sys/fs/cgroup is the specific cgroup to inspect.
 cat /sys/fs/cgroup/memory.current
 cat /sys/fs/cgroup/memory.max
 cat /sys/fs/cgroup/memory.events
 cat /sys/fs/cgroup/memory.stat
 ```
 
-Đường dẫn mount và vị trí cgroup thực tế tùy hệ thống/container. Không nên đọc file ở một cgroup tùy ý rồi giả đó là giới hạn của ứng dụng. Trong cgroup v1, tên và ngữ nghĩa một số tệp khác.
+Mount paths and actual cgroup locations depend on the system/container runtime. Never read files from an arbitrary cgroup path and assume they represent your application's limit. In cgroup v1, file names and semantics differ.
 
-### 8.2. Tại sao `memory.current` không bằng RSS PID chính?
+### 8.2. Why Doesn't `memory.current` Equal the Main PID's RSS?
 
-Cgroup có thể tính:
+A cgroup can account for:
 
-- Bộ nhớ của nhiều process thuộc nhóm.
-- Một phần bộ nhớ cache file và kernel được charge.
-- Những hạng mục khác theo accounting của kernel.
+- Memory across multiple processes inside the group.
+- Portions of charged file page cache and kernel memory.
+- Additional items per kernel accounting.
 
-RSS chỉ là chỉ số resident của **một process**, và có thể gồm trang shared; cách kế toán hai tầng khác nhau. Do vậy **không có công thức đơn giản áp dụng mọi hệ là cgroup usage = tổng RSS**.
+RSS measures only the resident pages of **one process**, and may include shared pages; the two layers use different accounting. Thus **there is no universal formula saying cgroup usage = sum of RSS**.
 
-### 8.3. “Working set” trong dashboard không phải USS
+### 8.3. "Working Set" in Dashboards Is Not USS
 
-Một số dashboard container dùng metric “working set” tính bằng cgroup usage trừ **một phần inactive file cache**. Đây là cách ước lượng bộ nhớ ít dễ thu hồi hơn theo định nghĩa exporter, không đồng nghĩa **USS, RSS hoặc số byte heap live**.
+Some container dashboards report a "working set" metric computed as cgroup usage minus **part of inactive file cache**. This estimates less-reclaimable memory per exporter definitions—it is not synonymous with **USS, RSS, or live heap bytes**.
 
-Khi đồ thị Docker/Kubernetes và lệnh `ps` khác nhau, hãy đối chiếu **nguồn metric, scope, đơn vị, thời gian lấy mẫu và cách tính** trước khi gọi là bất thường.
+When Docker/Kubernetes charts disagree with `ps`, compare **metric source, scope, units, sampling interval, and calculation method** before calling it an anomaly.
 
-### 8.4. `memory.high` và `memory.max` khác nhau
+### 8.4. `memory.high` vs `memory.max`
 
-Vượt `memory.high` có thể gây **reclaim/throttling**, tăng độ trễ mà service chưa bị kết thúc. Khi yêu cầu mới không thể được đáp ứng trong phạm vi `memory.max`, hệ có thể xử lý **cgroup OOM** theo chính sách.
+Exceeding `memory.high` can induce **reclaim/throttling**, increasing latency without killing the service. When new demand cannot fit within `memory.max`, the system may trigger **cgroup OOM** per policy.
 
-Nên quan sát cả **độ trễ, pressure, events và peak**, không chỉ tỷ lệ phần trăm usage so với hard limit.
+Observe **latency, pressure, events, and peak**, not merely current usage percentage relative to the hard limit.
 
-## 9. Swap, reclaim, page fault và memory pressure
+## 9. Swap, Reclaim, Page Faults, and Memory Pressure
 
-OS tận dụng bộ nhớ trống cho cache; khi có nhu cầu, một số trang có thể thu hồi, còn những trang khác cần ghi hoặc swap tùy loại và trạng thái.
+The OS uses free memory for caches; under demand, some pages can be reclaimed directly, while others require writeback or swapping depending on type and state.
 
-### 9.1. MemFree và MemAvailable khác nhau
+### 9.1. `MemFree` vs `MemAvailable`
 
-Trên Linux:
+On Linux:
 
-- `MemFree` nói lượng RAM chưa dùng theo accounting.
-- `MemAvailable` ước lượng lượng RAM có thể cấp cho workload mới **mà không cần swap đáng kể**, có xét những loại cache có thể thu hồi.
+- `MemFree` reports completely unused RAM per accounting.
+- `MemAvailable` estimates RAM available for new workloads **without heavy swapping**, factoring in reclaimable caches.
 
-Do đó **free thấp** chưa tự chứng minh RAM sắp hết. Ngược lại, memory pressure cao, swap I/O tăng và độ trễ tăng có thể chỉ ra thiếu tài nguyên thật ngay cả khi có cache.
+Hence **low `MemFree`** does not by itself prove RAM is nearly exhausted. Conversely, rising memory pressure, swap I/O, and latency can signal real scarcity even when caches exist.
 
-### 9.2. Minor và major page fault
+### 9.2. Minor vs Major Page Faults
 
-**Page fault** là sự kiện CPU cần kernel giải quyết trạng thái truy cập trang, không tự là bug:
+A **page fault** is an event where the CPU asks the kernel to resolve page access state—not automatically a bug:
 
-- **Minor fault:** thường xử lý mà không cần đọc dữ liệu trang từ thiết bị lưu trữ.
-- **Major fault:** thường phải thực hiện hoạt động I/O phù hợp để đưa dữ liệu cần thiết vào RAM.
+- **Minor fault:** typically resolved without reading page contents from storage.
+- **Major fault:** typically requires storage I/O to load needed data into RAM.
 
-Một lượt truy cập đầu vào trang vừa được ánh xạ có thể gây fault bình thường. Chỉ xem tổng page fault tăng từ lúc process khởi động chưa đủ; hãy xét **tốc độ fault, latency và loại fault**.
+The first touch on newly mapped memory causes normal minor faults. Total faults since process start are insufficient on their own; inspect **fault rate, latency, and fault type**.
 
 ### 9.3. Thrashing
 
-**Thrashing** xảy ra khi hệ thống dành quá nhiều thời gian di chuyển/thu hồi trang so với thực hiện công việc hữu ích. Dấu hiệu có thể là swap I/O, major faults, latency và memory pressure tăng, không chỉ là con số swap-used > 0.
+**Thrashing** occurs when the system spends excessive time paging/reclaiming relative to useful work. Symptoms include surging swap I/O, major faults, latency, and memory pressure—not merely `swap used > 0`.
 
-### 9.4. Memory PSI trên Linux
+### 9.4. Memory PSI on Linux
 
-Một số hệ Linux cung cấp **Pressure Stall Information**:
+Many Linux systems expose **Pressure Stall Information**:
 
 ```bash
 cat /proc/pressure/memory
 ```
 
-PSI mô tả **tỷ lệ thời gian tác vụ bị stall** vì pressure theo phạm vi và định nghĩa của kernel. Nó không phải một số byte. Tùy cgroup/host, còn có nguồn PSI tương ứng; nên dùng đúng phạm vi khi giải thích.
+PSI reports the **fraction of time tasks were stalled** due to memory pressure per kernel scope and definitions. It is not a byte count. Depending on cgroup/host setup, per-cgroup PSI files also exist; always use the matching scope when interpreting values.
 
-## 10. Ngăn OOM bằng bộ nhớ hữu hạn thay vì xử lý vô hạn
+## 10. Preventing OOM via Bounded Memory Instead of Unbounded Processing
 
-Cách phòng ngừa cơ bản:
+Fundamental safeguards:
 
-1. Giới hạn **kích thước một input/payload**.
-2. Giới hạn **số request/job đang hoạt động**.
-3. Giới hạn **số event đang chờ trong queue**.
-4. Tránh tạo **bản sao lớn** khi parse hoặc chuyển đổi dữ liệu.
-5. Dùng **streaming/chunk** cho file và dữ liệu lớn.
-6. Có **backpressure hoặc reject** khi không còn ngân sách.
-7. Đo **peak memory trong tải thực tế**, không chỉ trung bình.
+1. Cap **size per input/payload**.
+2. Cap **concurrent active requests/jobs**.
+3. Cap **queued pending events**.
+4. Avoid **large intermediate copies** when parsing or transforming data.
+5. Use **streaming/chunking** for files and large payloads.
+6. Apply **backpressure or rejection** when budget is exhausted.
+7. Measure **peak memory under realistic load**, not only averages.
 
-### 10.1. Đọc một tệp theo từng khối
+### 10.1. Reading a File in Chunks
 
 ```python
 from pathlib import Path
@@ -381,7 +381,7 @@ from pathlib import Path
 
 def count_bytes(path: Path, *, chunk_size: int = 64 * 1024) -> int:
     if chunk_size <= 0 or chunk_size > 1024 * 1024:
-        raise ValueError("chunk_size ngoài giới hạn")
+        raise ValueError("chunk_size out of bounds")
     total = 0
     with path.open("rb") as source:
         while True:
@@ -392,21 +392,21 @@ def count_bytes(path: Path, *, chunk_size: int = 64 * 1024) -> int:
     return total
 ```
 
-Hàm chỉ cần buffer một khối đọc mỗi lượt, thay vì `source.read()` không giới hạn. Tuy nhiên, **tệp có thể thay đổi trong khi đọc**, và tổng byte tăng không ngăn một tệp vô hạn/nguồn chảy vô hạn làm công việc chạy mãi. Nếu cần giới hạn *tổng* dữ liệu cho phép, phải thêm `max_total_bytes` và chính sách từ chối.
+This function buffers only one chunk per iteration instead of an unbounded `source.read()`. Still, **the file can change while being read**, and an increasing byte count alone does not stop an infinite stream from running forever. To bound *total* input allowed, add `max_total_bytes` and a rejection policy.
 
-### 10.2. Streaming không tự giải quyết mọi loại cạn kiệt
+### 10.2. Streaming Does Not Automatically Solve All Exhaustion
 
-Một parser streaming vẫn có thể giữ toàn bộ kết quả trong một list cuối, tạo hàng triệu object hoặc lưu mỗi record vào queue không giới hạn. Phải xét **đường đi toàn bộ của dữ liệu**, không chỉ API đọc.
+A streaming parser can still accumulate every parsed item in a final list, allocate millions of objects, or push records into an unbounded queue. Inspect the **entire data path**, not just the read API.
 
-### 10.3. Concurrency budget
+### 10.3. Concurrency Budget
 
-Nếu một request cần trung bình 4 MiB buffer, 20 request cùng lúc có thể cần khoảng 80 MiB chỉ cho phần đó. Nhưng **dung lượng đỉnh** có thể cao hơn nhiều nếu một số request chứa nội dung không đồng đều hoặc tạo bản sao trung gian.
+If each request uses an average 4 MiB buffer, 20 concurrent requests need roughly 80 MiB for that part alone. Yet **peak usage** can be far higher if payloads vary or create intermediate copies.
 
-Đặt giới hạn đồng thời dựa trên **peak per-request và memory headroom**, không chỉ trung bình.
+Set concurrency limits using **per-request peak and memory headroom**, not averages alone.
 
-## 11. Thất bại trong Python: đừng dựa vào `MemoryError` để dọn hết
+## 11. Failure in Python: Do Not Rely on `MemoryError` to Clean Up Everything
 
-Ví dụ này minh họa **tự bảo vệ trước input lớn**, không cố tạo OOM:
+This example illustrates **guarding against large inputs**, without attempting to force OOM:
 
 ```python
 def parse_bounded_lines(
@@ -416,13 +416,13 @@ def parse_bounded_lines(
     max_line_chars: int = 10_000,
 ) -> list[str]:
     if max_lines <= 0 or max_line_chars <= 0:
-        raise ValueError("Các giới hạn phải dương")
+        raise ValueError("Limits must be positive")
     result: list[str] = []
     for raw_line in lines:
         if len(result) >= max_lines:
-            raise ValueError("Quá số dòng cho phép")
+            raise ValueError("Too many lines")
         if len(raw_line) > max_line_chars:
-            raise ValueError("Dòng vượt giới hạn")
+            raise ValueError("Line exceeds limit")
         result.append(raw_line.rstrip("\n"))
     return result
 
@@ -430,9 +430,9 @@ def parse_bounded_lines(
 assert parse_bounded_lines(["A\n", "B\n"]) == ["A", "B"]
 ```
 
-Giới hạn hai chiều không tự bảo đảm tối đa RAM chính xác: đối tượng Python có overhead, chuỗi có cách biểu diễn tùy runtime, và nguồn đọc có thể đã được tải sẵn. Nhưng nó giúp giảm một lớp nguy cơ đầu vào không giới hạn.
+Two-dimensional bounds do not strictly cap exact RAM bytes: Python objects carry overhead, strings vary in internal representation, and the input iterable might already be loaded in memory. Still, they eliminate an entire class of unbounded-input risks.
 
-### 11.1. `finally` có ích nhưng không là hàng rào trước kill
+### 11.1. `finally` Helps Yet Cannot Shield Against Kill
 
 ```python
 def using_resource(resource) -> None:
@@ -442,122 +442,122 @@ def using_resource(resource) -> None:
         resource.close()
 ```
 
-`finally` giúp cleanup khi **luồng điều khiển Python đi qua ngoại lệ thông thường**. Khi OS **kill -9/OOM kill**, process không có cơ hội chạy `finally`. Với nguồn dữ liệu quan trọng cần phục hồi sau crash, phải sử dụng **trạng thái bền vững/transaction** thích hợp, không chỉ cleanup in-memory.
+`finally` handles cleanup when **Python control flow unwinds through normal exceptions**. Under **OS `kill -9`/OOM kill**, the process gets no chance to run `finally`. Critical data needing crash recovery requires appropriate **durable state/transactions**, not just in-memory cleanup.
 
-### 11.2. Khôi phục sau lỗi khi trạng thái đã thay đổi một phần
+### 11.2. Recovering After Partial State Mutation
 
-Nếu chương trình thêm một item vào danh sách, ghi file rồi lỗi khi cấp phát buffer cuối, rollback toàn bộ tác động **không được bảo đảm** chỉ bằng việc bắt `MemoryError`. Thiết kế tốt:
+If a program appends to a list, writes a file, and then fails allocating a final buffer, catching `MemoryError` does not guarantee rollback of prior effects. Better design:
 
-- Tính/kiểm tra điều kiện trước khi commit nếu có thể.
-- Tạo kết quả mới rồi **thay thế trạng thái tại điểm commit rõ ràng**.
-- Dùng transaction DB hoặc atomic replacement cho file khi phù hợp.
-- Ghi nhận request ID để xử lý lại sau crash mà không tạo trùng.
+- Validate conditions before committing whenever possible.
+- Build new output and **swap state at an explicit commit point**.
+- Use DB transactions or atomic file replacement where appropriate.
+- Persist request IDs so post-crash retries avoid duplication.
 
-## 12. Khi nào RSS tăng là leak, khi nào là cache?
+## 12. When Is Rising RSS a Leak vs a Cache?
 
-**Memory leak** theo nhu cầu ứng dụng là trạng thái bộ nhớ bị giữ quá lâu hoặc không thể thu hồi dù không còn hữu ích. Nhưng RSS cao không tự chứng minh leak:
+An application-level **memory leak** is memory retained longer than needed or uncollectable despite no longer being useful. High RSS alone does not prove a leak:
 
-- Runtime/allocator có thể giữ pool/arena để tái sử dụng.
-- Page cache/mapping vẫn resident.
-- Cache ứng dụng được giữ có chủ đích.
-- Thư viện native cấp phát bộ nhớ ngoài heap tracer.
-- Nhiều thread hoặc buffer làm tăng footprint.
-- Cơ chế copy-on-write có thể tạo private pages khi worker ghi.
+- Allocators/runtimes can hold arenas/pools for reuse.
+- Page cache or mappings remain resident.
+- Application caches may grow intentionally up to a bound.
+- Native libraries allocate outside Python's heap tracer.
+- Added threads or buffers expand baseline footprint.
+- Copy-on-write can materialize private pages as workers mutate data.
 
-### 12.1. Quan sát nhiều chu kỳ cùng workload
+### 12.1. Observing Multiple Cycles Under Identical Workload
 
 ```text
-Ví dụ A:
-  RSS sau từng chu kỳ = 100, 145, 150, 151, 151 MiB
-  -> Có thể warm-up rồi ổn định.
+Example A:
+  RSS after successive cycles = 100, 145, 150, 151, 151 MiB
+  -> Likely warm-up reaching steady state.
 
-Ví dụ B:
-  RSS sau từng chu kỳ = 100, 150, 200, 250, 300 MiB
-  -> Đáng điều tra xu hướng giữ thêm dữ liệu.
+Example B:
+  RSS after successive cycles = 100, 150, 200, 250, 300 MiB
+  -> Warrants investigating monotonic retention growth.
 ```
 
-Đây chỉ là mô hình giả định. Với B, vẫn chưa biết dữ liệu tăng là **có chủ đích** hay leak, nếu workload làm số bản ghi thật tăng. Phải kết hợp **live objects, cache size, USS/PSS, native allocations, số worker và input**.
+These are hypothetical patterns. Even in B, growth might be **intentional** (e.g., valid dataset growth) rather than a leak. Combine **live objects, cache size, USS/PSS, native allocations, worker counts, and input metrics**.
 
-### 12.2. Đỉnh quan trọng hơn số cuối
+### 12.2. Peaks Matter More Than Final Readings
 
-Một batch có thể cần 1,5 GiB trong 200 ms rồi quay về 200 MiB. Dashboard lấy mẫu 15 giây có thể không quan sát đỉnh và báo tình hình “ổn”, trong khi container bị kill tại spike.
+A batch job may spike by 1.5 GiB for 200 ms before dropping back to 200 MiB. A dashboard polling every 15 seconds can miss the spike and report "healthy," right while the container gets OOM-killed during the burst.
 
-Khi đánh giá memory limit nên đo **peak cgroup/process** ở phạm vi và tần suất phù hợp. Các chỉ số “peak” khác nhau (heap peak, peak RSS, cgroup memory.peak) **không đồng nghĩa nhau**.
+When sizing memory limits, measure **process/cgroup peaks** at appropriate scope and resolution. Different "peak" metrics (heap peak, peak RSS, cgroup `memory.peak`) are **not interchangeable**.
 
-## 13. Cạn dung lượng lưu trữ: không chỉ là hết byte
+## 13. Storage Exhaustion: Not Just Running Out of Bytes
 
-Hệ điều hành trừu tượng hóa thiết bị lưu trữ qua **filesystem, file, directory, metadata và namespace**. Một lời gọi tạo/ghi tệp có thể thất bại vì nhiều nguyên nhân khác nhau, dù người dùng thường gọi chung là “đầy ổ”.
+Operating systems abstract storage through **filesystems, files, directories, metadata, and namespaces**. File creation or writes can fail for distinct reasons often lumped together as "disk full."
 
-### 13.1. Những nguyên nhân cần phân biệt
+### 13.1. Causes to Distinguish
 
-| Nguyên nhân | Triệu chứng thông dụng | Giải thích |
+| Cause | Common symptom | Explanation |
 | --- | --- | --- |
-| **Filesystem hết block/byte** | `ENOSPC`, “No space left on device” | Không còn không gian khả dụng theo chính sách filesystem |
-| **Hết inode hoặc metadata** | Có thể cũng báo `ENOSPC` | Không còn tài nguyên để tạo đối tượng/tệp mới |
-| **Quota người dùng/nhóm/dự án** | `EDQUOT` hoặc lỗi hạn mức tương ứng | Toàn filesystem có thể vẫn còn chỗ |
-| **Filesystem read-only** | `EROFS` | Không được ghi, khác với hết dung lượng |
-| **Permission denied** | `EACCES`/`EPERM` | Bị từ chối theo quyền/chính sách |
-| **Giới hạn kích thước file** | `EFBIG` hoặc phản ứng theo OS/API | Vượt giới hạn file hoặc policy |
-| **I/O error** | `EIO` hoặc lỗi tương ứng | Lỗi đường thiết bị/filesystem, không nhất thiết là đầy |
-| **Đường dẫn hoặc thư mục không tồn tại** | `ENOENT` | Sai namespace/path hoặc đối tượng bị xóa |
+| **Filesystem out of blocks/bytes** | `ENOSPC`, "No space left on device" | No usable space left per filesystem policy |
+| **Out of inodes or metadata** | Can also report `ENOSPC` | No metadata slots left to create new entries/files |
+| **User/group/project quota** | `EDQUOT` or quota error | Filesystem as a whole may still have space |
+| **Read-only filesystem** | `EROFS` | Writes disallowed, distinct from being out of space |
+| **Permission denied** | `EACCES`/`EPERM` | Denied by permissions/policy |
+| **File size limit exceeded** | `EFBIG` or OS/API error | Exceeds per-file or policy maximum |
+| **I/O error** | `EIO` or similar error | Device/filesystem failure, not necessarily full |
+| **Missing path or directory** | `ENOENT` | Wrong namespace/path or unlinked target |
 
-**Mã errno phụ thuộc hệ điều hành, API và vị trí lỗi**. Không phải mọi failure storage đều luôn đi qua đúng một mã hoặc cùng loại Python exception.
+**Errno values depend on OS, API, and failure location.** Not every storage failure surfaces through a single code or identical Python exception type.
 
-### 13.2. Vì sao còn “free space” mà vẫn không tạo được file?
+### 13.2. Why Can File Creation Fail Even with "Free Space"?
 
-- Inode/metadata đã hết.
-- Quota riêng đã đạt ngưỡng.
-- Filesystem có vùng dành riêng cho hệ thống hoặc mục đích khác.
-- File đang ghi vào **filesystem/mount khác** với nơi vừa đo.
-- Container có writable layer, volume hoặc tmpfs với giới hạn riêng.
-- Có vấn đề permission, read-only hoặc policy.
-- Không gian có thể bị thay đổi bởi process khác giữa lúc kiểm tra và ghi.
+- Inodes/metadata exhausted.
+- Per-user/project quota reached.
+- Filesystem reserves blocks for system/root use.
+- Writing to a **different mount/filesystem** than the one checked.
+- Container writable layer, volume, or tmpfs has its own limit.
+- Permissions, read-only mount, or security policy.
+- Another process consumed remaining space between check and write.
 
-Không dùng một ảnh chụp `df -h /` để kết luận mọi đường dẫn trên máy đều có thể ghi được.
+Never take one `df -h /` snapshot as proof that every path on the machine is writable.
 
-## 14. Dung lượng filesystem, inode, quota và thư mục tạm
+## 14. Filesystem Capacity, Inodes, Quotas, and Temp Directories
 
-Trên Linux/Unix-like, những lệnh **chỉ đọc** thường giúp phân biệt:
+On Linux/Unix-like systems, **read-only** commands help separate causes:
 
 ```bash
-# Xem filesystem thực sự chứa đường dẫn đích:
+# Inspect the filesystem actually backing the target path:
 df -h /path/to/target
 
-# Xem inode usage trên filesystem tương ứng:
+# Inspect inode usage on that filesystem:
 df -i /path/to/target
 
-# Xem kích thước cây thư mục theo công cụ du:
+# Inspect directory tree size per du:
 du -sh /path/to/directory
 ```
 
-Lệnh ví dụ cần thay đường dẫn bằng đường dẫn thực sự tồn tại. `du` đo kích thước cây tệp theo quy tắc riêng, không phải số byte còn ghi thêm được. Việc có quyền xem quota và lệnh hỗ trợ sẽ phụ thuộc hệ thống.
+Replace placeholder paths with real paths. `du` measures directory tree usage under its rules, not remaining writable space. Commands and visibility into quotas depend on permissions and platform.
 
-### 14.1. Hết inode dù vẫn còn byte
+### 14.1. Inode Exhaustion Despite Free Bytes
 
-Một filesystem truyền thống có thể có dung lượng block chưa dùng nhưng hết số inode cần để tạo thêm file. Ví dụ hệ thống lưu **hàng triệu file cực nhỏ** có thể gặp thất bại khi tạo thêm mục mới dù `df -h` còn dung lượng.
+Traditional filesystems can have plenty of free data blocks while running out of inodes needed to create new files. A service generating **millions of tiny files** can fail to create new entries even when `df -h` shows free capacity.
 
-Giải pháp có thể là giới hạn số file tạm, gom dữ liệu, xóa những file thực sự không cần hoặc điều chỉnh thiết kế filesystem/lưu trữ. Không nên xóa ngẫu nhiên file khi chưa biết ứng dụng khác đang dùng chúng.
+Fixes include bounding temp files, bundling records, deleting genuinely obsolete files, or adjusting filesystem/storage layout. Never randomly delete files without knowing which services own them.
 
-### 14.2. Quota và không gian chung
+### 14.2. Quotas vs Shared Space
 
-Quota có thể gắn theo **user, group, project, volume hoặc chính sách dịch vụ**. Một tài khoản bị `EDQUOT` không có nghĩa cả máy hết chỗ. Tăng dung lượng filesystem **chưa chắc** tự sửa hạn mức của tài khoản nếu quota vẫn giữ nguyên.
+Quotas can apply per **user, group, project, volume, or service policy**. An account hitting `EDQUOT` does not mean the whole disk is full. Expanding the underlying filesystem **may not** automatically raise that account's quota.
 
-### 14.3. `/tmp` không nhất thiết nằm trên cùng disk
+### 14.3. `/tmp` Is Not Necessarily on the Same Disk
 
-Một thư mục tạm có thể nằm trên **tmpfs**, một volume riêng hoặc filesystem của container. Ghi file tạm lớn có thể:
+Temporary directories can live on **tmpfs**, a dedicated volume, or the container's writable layer. Writing large temp files can:
 
-- Chạm giới hạn tmpfs.
-- Tăng memory charge của cgroup theo cơ chế kernel.
-- Làm ứng dụng bị OOM hoặc `ENOSPC` tùy phạm vi.
+- Hit a tmpfs size limit.
+- Increase cgroup memory charges per kernel accounting.
+- Trigger OOM or `ENOSPC` depending on scope.
 
-Do đó “chuyển dữ liệu từ RAM sang `/tmp`” không luôn là cách tránh memory limit, nhất là khi `/tmp` được mount dưới dạng memory-backed filesystem.
+Thus "spilling data from RAM to `/tmp`" does not always avoid memory limits, especially when `/tmp` is memory-backed.
 
-## 15. Ghi file có thể thất bại ở giữa hoặc sau lời gọi
+## 15. File Writes Can Fail Mid-Operation or After the Call
 
-Một người mới học dễ nghĩ `file.write(data)` hoặc `close()` luôn là thao tác toàn vẹn. Thực tế có nhiều tầng:
+Beginners often assume `file.write(data)` or `close()` is an all-or-nothing atomic step. In reality there are multiple layers:
 
 ```text
-Ứng dụng / runtime buffer
+Application / runtime buffer
         |
 write / flush
         |
@@ -565,50 +565,50 @@ Kernel page cache / filesystem
         |
 writeback / journal / device cache
         |
-Thiết bị lưu trữ
+Storage device
 ```
 
-Một số lời gọi có thể chỉ **đưa dữ liệu vào buffer**, không cam kết nó đã bền vững trên thiết bị. Với I/O ở mức thấp, `write` cũng có thể chỉ ghi **một phần** byte được yêu cầu, hoặc lỗi sau khi đã ghi một phần.
+Calls can merely **copy bytes into buffers**, without guaranteeing device persistence. Low-level `write` can also write **fewer** bytes than requested, or fail after writing part of the data.
 
-### 15.1. Một file có thể bị bỏ dở
+### 15.1. A File Can Be Left Half-Written
 
 ```text
-Trước:
-  results.json = bản hợp lệ cũ
+Before:
+  results.json = valid old version
 
-Ứng dụng mở results.json bằng chế độ truncate/ghi đè
-  -> file cũ bị rút ngắn
-  -> ghi một phần nội dung mới
-  -> ENOSPC hoặc process crash
+Application opens results.json in truncate/overwrite mode
+  -> old file truncated
+  -> writes part of new contents
+  -> ENOSPC or process crash
 
-Sau:
-  results.json có thể thiếu hoặc hỏng
+After:
+  results.json may be truncated or corrupted
 ```
 
-Nếu dữ liệu là trạng thái tiến độ học viên, đây có thể là **mất dữ liệu dù ứng dụng đã xử lý lỗi**. Cần một cơ chế **commit** phù hợp thay vì ghi đè trực tiếp.
+If this stores student progress, that constitutes **data loss even if the exception was caught**. Use an explicit **commit** pattern instead of truncating in place.
 
-### 15.2. `flush`, `fsync`, `close` khác nhau
+### 15.2. `flush`, `fsync`, and `close` Differ
 
-- **Flush buffer ngôn ngữ:** đẩy dữ liệu từ buffer của runtime tới tầng OS theo hợp đồng stream.
-- **`fsync`/cơ chế tương đương:** yêu cầu đồng bộ dữ liệu và metadata phù hợp với storage theo bảo đảm API.
-- **`close`:** giải phóng file descriptor/handle; có thể phát hiện một số lỗi chậm.
+- **Runtime buffer flush:** pushes runtime-buffered bytes down to the OS per stream contract.
+- **`fsync`/equivalent:** requests synchronization of data and relevant metadata to storage per API guarantees.
+- **`close`:** releases the file descriptor/handle; may surface delayed write errors.
 
-Không có thao tác nào bảo đảm “sống sót sau mọi lỗi phần cứng và mất điện” một cách vô điều kiện. Tính bền vững còn phụ thuộc **filesystem, thiết bị, cache và môi trường ảo hóa**.
+No single call unconditionally guarantees "survives every hardware fault and power outage." Durability also depends on **filesystem, drive, write caches, and virtualization layers**.
 
-### 15.3. Không tin hoàn toàn vào kiểm tra “còn chỗ trước khi ghi”
+### 15.3. Never Trust Pre-Write "Free Space" Checks Alone
 
-`os.statvfs` hoặc `df` giúp ước lượng chỗ trống tại thời điểm đo, nhưng:
+`os.statvfs` or `df` estimates space at the time of measurement, yet:
 
-1. Một process khác có thể dùng hết chỗ ngay sau đó.
-2. Quota/permissions/metadata có thể áp thêm hạn chế.
-3. Kích thước dữ liệu có thể tăng sau nén/biến đổi và metadata có overhead.
-4. Filesystem có delayed allocation, COW hoặc chính sách dự phòng không hiển thị đầy đủ.
+1. Another process can consume space immediately afterward.
+2. Quotas/permissions/metadata can impose tighter restrictions.
+3. Compression/encoding/metadata overhead alters actual bytes consumed.
+4. Filesystems use delayed allocation, copy-on-write, or reserved blocks not fully visible in simple checks.
 
-Đây là một dạng **TOCTOU** (*time-of-check to time-of-use*). **Kiểm tra trước không thay thế xử lý lỗi của thao tác ghi thật**.
+This is a **TOCTOU** (*time-of-check to time-of-use*) flaw. **Pre-checks never replace error handling on the actual write.**
 
-## 16. Ghi thay thế tệp an toàn hơn bằng tệp tạm
+## 16. Safer File Replacement via Temporary Files
 
-Với một file cấu hình/trạng thái nhỏ, một mẫu thường dùng là **ghi vào file tạm cùng thư mục, flush/fsync file tạm, rồi thay đường dẫn đích bằng một thao tác rename/replace** trên cùng filesystem.
+For small config/state files, a common pattern is **writing to a temp file in the same directory, flushing/`fsync`ing the temp file, and replacing the target path via rename/replace** on the same filesystem.
 
 ```python
 import os
@@ -617,10 +617,10 @@ from pathlib import Path
 
 
 def replace_file_safely(target: Path, data: bytes) -> None:
-    """Minh họa: ghi trọn tệp mới rồi thay tên đích.
+    """Illustrates writing a full new file then replacing the target name.
 
-    Giả định thư mục đích tồn tại; cần quyền ghi, và filesystem hỗ trợ
-    hành vi thay tên phù hợp. Đây không phải transaction nhiều file.
+    Assumes target parent directory exists; requires write permissions and a
+    filesystem supporting appropriate replace semantics. Not a multi-file transaction.
     """
     parent = target.parent
     fd, temporary_name = tempfile.mkstemp(
@@ -638,48 +638,48 @@ def replace_file_safely(target: Path, data: bytes) -> None:
             os.unlink(temporary_name)
 ```
 
-### 16.1. Cách hoạt động
+### 16.1. How It Works
 
-1. Tệp cũ không bị truncate ngay khi mở tệp tạm.
-2. Nếu ghi tệp tạm thất bại **trước replace**, tệp đích cũ thường vẫn còn.
-3. `os.replace` thay đường dẫn đích bằng bản hoàn chỉnh theo ngữ nghĩa rename/replace được OS và filesystem hỗ trợ.
-4. `finally` dọn file tạm còn sót trong đường lỗi **khi Python có cơ hội chạy**.
+1. The existing file is not truncated when opening the temp file.
+2. If writing the temp file fails **before `replace`**, the previous file normally stays intact.
+3. `os.replace` swaps the target path to the complete file per OS/filesystem rename semantics.
+4. `finally` removes leftover temp files on error paths **when Python gets to execute**.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Tệp tạm cần đủ **dung lượng bổ sung** để tồn tại cạnh bản cũ trước khi thay.
-- Tính **atomic visibility** của replace không đồng nghĩa tính **durability sau mất điện**.
-- Trên nhiều filesystem POSIX, để tăng bảo đảm **tính bền vững của tên sau rename**, còn cần `fsync` **thư mục cha** khi hỗ trợ.
-- Trên Windows, mở handle/chính sách chia sẻ file có thể ảnh hưởng khả năng replace.
-- Có thể mất khác biệt quyền/ownership/metadata nếu không chuẩn bị; không coi ví dụ là trình ghi cấu hình an toàn cho mọi hệ.
-- Nếu `os.replace` thành công rồi bước xác nhận sau đó lỗi, không được mặc định trạng thái vẫn là bản cũ.
-- Không dùng thẳng mã này để ghi lên đường dẫn do đối tượng không đáng tin điều khiển trong môi trường có đối thủ thay đổi symlink; cần thiết kế chống race và kiểm soát thư mục.
+- The temp file requires sufficient **additional space** to coexist alongside the old copy before replacement.
+- **Atomic visibility** of replace does not equal **power-loss durability**.
+- On many POSIX filesystems, increasing confidence in **name persistence after rename** also requires `fsync` on the **parent directory** where supported.
+- On Windows, open handles and file-sharing rules can block replacement.
+- Permissions/ownership/metadata may differ if not preserved; do not treat this snippet as a complete universal config writer.
+- If `os.replace` succeeds and a subsequent verification step fails, you cannot assume the old version remains active.
+- Never run this directly against untrusted user-controlled paths vulnerable to symlink races; secure directory permissions and anti-race checks are required.
 
-### 16.2. Về `fsync` thư mục cha
+### 16.2. About `fsync` on the Parent Directory
 
-Trên một số filesystem POSIX, sau khi `os.replace` thành công, chương trình có thể mở thư mục cha và gọi `fsync` cho directory descriptor để yêu cầu đồng bộ cập nhật tên. Hành vi và mức bảo đảm **không đồng nhất trên mọi OS, filesystem hoặc backend lưu trữ**. Nếu dự án đòi hỏi độ bền quan trọng, phải có **đặc tả và thử nghiệm crash/recovery theo nền tảng cụ thể**.
+On certain POSIX filesystems, after `os.replace` succeeds, code may open the parent directory and call `fsync` on the directory descriptor to request persisting the directory-entry update. Exact behavior and guarantees **vary across OSes, filesystems, and storage backends**. When strict durability is required, write **platform-specific specs and crash/recovery tests**.
 
-### 16.3. File nhiều GB cần streaming thay vì giữ toàn bộ `data`
+### 16.3. Multi-GB Files Need Streaming Instead of Holding All `data`
 
-Hàm minh họa nhận `bytes` đã nằm trong RAM. Với upload lớn, nên **đọc từng chunk từ nguồn rồi ghi vào file tạm**, kiểm tra quota kích thước và checksum theo hợp đồng, sau đó commit bằng replace/transaction nếu phù hợp.
+The helper above takes `bytes` already in RAM. For large uploads, **stream chunks into the temp file**, validate size quotas and checksums per contract, then commit via replace/transaction as appropriate.
 
-## 17. File descriptor và handle cũng có thể cạn
+## 17. File Descriptors and Handles Can Also Be Exhausted
 
-Mỗi lần mở file, socket, pipe hoặc tài nguyên tương tự thường cần một **file descriptor (FD)** trên Unix-like, hoặc **handle** trên Windows. Số lượng có giới hạn riêng theo process, hệ thống hoặc policy.
+Every open file, socket, pipe, or similar resource typically consumes a **file descriptor (FD)** on Unix-like systems, or a **handle** on Windows. Quantities are bounded per process, system, or policy.
 
-### 17.1. Hai lỗi Unix-like thường gặp
+### 17.1. Two Common Unix-Like Errors
 
-| Errno | Ý nghĩa thường gặp |
+| Errno | Typical meaning |
 | --- | --- |
-| **`EMFILE`** | Process đã đạt giới hạn FD mở của chính nó |
-| **`ENFILE`** | Giới hạn/khả năng của bảng file mở ở mức hệ thống theo cơ chế OS |
+| **`EMFILE`** | Process has reached its own open-FD limit |
+| **`ENFILE`** | System-wide open-file table limit/capacity reached per OS |
 
-Việc process còn nhiều RAM **không giúp** mở thêm FD nếu đã chạm `RLIMIT_NOFILE`. Một ứng dụng có thể bị `EMFILE` ngay cả khi disk còn trống.
+Having plenty of free RAM **does not help** open more FDs once `RLIMIT_NOFILE` is hit. An application can hit `EMFILE` even with empty disks.
 
-### 17.2. Một ví dụ leak FD
+### 17.2. Example of an FD Leak
 
 ```python
-# Không nên để kết nối mở mãi sau mỗi request:
+# Never leave files open after each request:
 #
 # open_files = []
 # def on_request(path):
@@ -687,10 +687,10 @@ Việc process còn nhiều RAM **không giúp** mở thêm FD nếu đã chạm
 #     open_files.append(f)
 #     return f.read()
 #
-# Danh sách giữ file objects sống -> FD vẫn mở.
+# Keeping file objects in the list keeps FDs open.
 ```
 
-Thay vào đó:
+Instead:
 
 ```python
 from pathlib import Path
@@ -698,53 +698,53 @@ from pathlib import Path
 
 def read_small_file(path: Path, *, max_size: int = 1024 * 1024) -> bytes:
     if max_size <= 0:
-        raise ValueError("max_size phải dương")
+        raise ValueError("max_size must be positive")
     with path.open("rb") as source:
         data = source.read(max_size + 1)
     if len(data) > max_size:
-        raise ValueError("File vượt giới hạn")
+        raise ValueError("File exceeds limit")
     return data
 ```
 
-`with` đóng file qua context manager cả khi đọc gây ngoại lệ thông thường. **Giới hạn đọc** tránh đưa cả một file tùy ý vào RAM, nhưng không chứng minh kích thước file trên disk bằng kết quả đọc nếu file đang thay đổi hoặc nguồn có ngữ nghĩa đặc biệt.
+`with` closes the file via its context manager even on normal read exceptions. **Bounded reading** avoids pulling arbitrary-sized files into RAM, though read size alone does not prove static disk size if the file changes concurrently or represents a special device.
 
-### 17.3. Quan sát FD limit (Linux/POSIX)
+### 17.3. Observing FD Limits (Linux/POSIX)
 
 ```bash
-# Soft limit của shell hiện tại; cú pháp phụ thuộc shell:
+# Soft limit of current shell; exact syntax depends on shell:
 ulimit -n
 
-# Các rlimit của process đang quan sát:
+# Resource limits of the inspected process:
 cat /proc/self/limits
 
-# Danh sách FD của chính process lệnh đang chạy:
+# Open FDs of the command process itself:
 ls -l /proc/self/fd
 ```
 
-**Cẩn thận:** `/proc/self` trong một lệnh shell con có thể trỏ tới process đang thực thi lệnh, **không phải process ứng dụng cần giám sát**. Để xem ứng dụng hãy dùng `/proc/<PID>/fd` và `/proc/<PID>/limits` đúng PID, nếu có quyền.
+**Caution:** `/proc/self` inside a child shell command refers to the command process executing that lookup, **not the target application**. Inspect `/proc/<PID>/fd` and `/proc/<PID>/limits` for the real PID when permitted.
 
-### 17.4. Tăng limit không thay thế sửa leak
+### 17.4. Raising Limits Does Not Fix Leaks
 
-Nếu ứng dụng mở thêm 1.000 socket mỗi phút nhưng không đóng, nâng limit từ 1.024 lên 100.000 chỉ **kéo dài thời gian tới sự cố**. Phải kiểm tra lifecycle, connection pool, trường hợp timeout/error và cleanup.
+If an app opens 1,000 sockets per minute without closing them, bumping the limit from 1,024 to 100,000 only **delays the outage**. Audit lifecycles, connection pools, timeout/error paths, and cleanup.
 
-## 18. Số process, thread và tài nguyên stack
+## 18. Process Counts, Thread Counts, and Stack Resources
 
-OS phải tạo cấu trúc quản lý cho mỗi task và hỗ trợ stack, trạng thái scheduler, không gian địa chỉ hoặc tài nguyên process. Tạo process/thread vì vậy **không miễn phí**.
+The OS allocates control structures for each task along with stacks, scheduler state, address spaces, or process tables. Creating processes/threads is therefore **not free**.
 
-### 18.1. Những giới hạn liên quan
+### 18.1. Related Limits
 
-- Giới hạn số task/process theo user hoặc policy (`RLIMIT_NPROC` trên những POSIX hỗ trợ, với những chi tiết riêng về quyền/tài khoản).
-- Giới hạn PID/task group bằng **cgroup pids** (`pids.max` trên Linux v2).
-- Vùng địa chỉ ảo và bộ nhớ dành cho stack.
-- Các giới hạn triển khai của runtime, thư viện hoặc OS.
+- Per-user/policy task limits (`RLIMIT_NPROC` on supporting POSIX systems, with account/privilege specifics).
+- PID/task-group limits via **cgroup pids** (`pids.max` on Linux v2).
+- Virtual address space and memory allocated for stacks.
+- Runtime, library, or OS implementation limits.
 
-Khi vượt, tạo thread/process có thể trả lỗi như `EAGAIN` hoặc API tương ứng; cũng có trường hợp thiếu tài nguyên bộ nhớ làm việc tạo task thất bại.
+When exceeded, thread/process creation can fail with `EAGAIN` or an equivalent API error; memory exhaustion can also cause task creation to fail.
 
-### 18.2. Mỗi thread có stack riêng
+### 18.2. Each Thread Has Its Own Stack
 
-Giả sử một process có 1.000 thread. Dù mỗi thread đang ngủ, hệ thống vẫn phải quản lý stack và dữ liệu runtime cho từng thread. **Kích thước stack được reserve không đồng nghĩa toàn bộ stack đang resident**, nhưng số thread quá lớn vẫn tăng overhead và áp lực địa chỉ ảo/RAM.
+Suppose a process has 1,000 threads. Even while sleeping, the system manages a stack and runtime metadata for each thread. **Reserved stack size does not mean all stack pages are resident**, yet excessive thread counts increase overhead and virtual/RAM pressure.
 
-### 18.3. Dùng pool thay vì “mỗi request một thread vô hạn”
+### 18.3. Use Pools Instead of "Unbounded Thread Per Request"
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -762,331 +762,331 @@ with ThreadPoolExecutor(max_workers=4) as pool:
 assert result == ["cs-01", "logic-01", "db-01"]
 ```
 
-Pool giới hạn **số thread làm việc cùng lúc**, nhưng không tự giới hạn **số task được submit hoặc lượng dữ liệu đầu vào trong bộ nhớ**. Một số executor có hàng đợi nội bộ không bị ràng buộc dung lượng theo cách người lập trình mong muốn; cần kiểm soát cả **backlog**.
+A pool bounds **active worker threads**, yet does not automatically cap **submitted tasks or buffered input data in memory**. Some executors use internal queues that are unbounded relative to programmer expectations; bound the **backlog** too.
 
-### 18.4. CPU count không nói được quota
+### 18.4. CPU Count Does Not Reveal CPU Quota
 
-`os.cpu_count()` có thể trả số logical CPUs nhìn thấy trong môi trường, không nhất thiết bằng phần CPU quota mà container được cấp. Không nên tăng worker dựa duy nhất vào số CPU host mà bỏ qua **affinity, cgroup CPU quota và đặc tính workload**.
+`os.cpu_count()` can report logical CPUs visible in the environment, which need not match the CPU quota granted to a container. Never scale workers blindly off host CPU count while ignoring **affinity, cgroup CPU quotas, and workload profile**.
 
-## 19. CPU có thể bị giới hạn mà không phát sinh exception
+## 19. CPU Can Be Throttled Without Raising Any Exception
 
-Khi CPU đang bận hoặc một cgroup đã dùng hết ngân sách thời gian trong một chu kỳ, task có thể phải **chờ được lập lịch**. Đây là một dạng **suy giảm hiệu năng**, không nhất thiết trả `OSError`.
+When CPUs are busy or a cgroup consumes its time budget for a period, tasks may have to **wait to be scheduled**. This manifests as **performance degradation**, without necessarily raising `OSError`.
 
-### 19.1. Ba nguyên nhân chậm dễ nhầm
+### 19.1. Three Easily Confused Causes of Slowness
 
-| Hiện tượng | Bản chất | Dấu hiệu cần xem |
+| Symptom | Nature | Metrics to check |
 | --- | --- | --- |
-| **CPU-bound** | Đang chạy tính toán thực sự | CPU time, profiling |
-| **CPU throttling** | Muốn chạy nhưng bị chính sách quota giới hạn | Cgroup `cpu.stat`, thời gian bị throttle |
-| **Waiting/blocked** | Chờ I/O, mutex, DB, network hoặc timer | Thread state, tracing, latency, queue |
+| **CPU-bound** | Executing real computation | CPU time, profiling |
+| **CPU throttling** | Ready to run yet curbed by quota policy | Cgroup `cpu.stat`, throttled time |
+| **Waiting/blocked** | Waiting on I/O, mutexes, DB, network, or timers | Thread states, tracing, latency, queues |
 
-Một request mất 10 giây nhưng chỉ dùng 50 ms CPU có thể đã **chờ DB** hoặc lock rất lâu. Tăng số lõi chưa chắc giúp.
+A request taking 10 seconds while burning only 50 ms of CPU likely spent its time **waiting on a DB** or lock. Adding CPU cores rarely helps.
 
-### 19.2. CPU quota khác priority
+### 19.2. CPU Quota vs Priority
 
-- **Quota** giới hạn tổng thời gian CPU trong khoảng theo policy.
-- **Priority/weight** điều chỉnh cách cạnh tranh hoặc phân phối CPU.
-- **Affinity** quy định task được chạy trên tập CPU nào.
+- **Quota** bounds total CPU time over an interval per policy.
+- **Priority/weight** shapes contention share or CPU distribution.
+- **Affinity** pins tasks to specific CPUs.
 
-Ba cơ chế khác nhau. Một service có priority cao nhưng hard quota thấp vẫn có thể bị throttle khi dùng hết thời gian được cấp.
+These are distinct mechanisms. A high-priority service with a tight hard quota still gets throttled once its time budget is spent.
 
-### 19.3. Đọc cgroup CPU (chỉ đọc)
+### 19.3. Reading Cgroup CPU Metrics (Read-Only)
 
 ```bash
-# Đúng vị trí cgroup v2 cần giám sát mới có ý nghĩa:
+# Meaningful only inside the specific cgroup v2 path being monitored:
 cat /sys/fs/cgroup/cpu.max
 cat /sys/fs/cgroup/cpu.stat
 ```
 
-Tên trường và ý nghĩa có thể khác theo phiên bản kernel. **Đừng so một số %CPU của host với quota container mà chưa chuẩn hóa đơn vị và phạm vi**.
+Field names and meanings can vary across kernel versions. **Never compare raw host %CPU directly against container quotas without normalizing units and scope.**
 
-## 20. I/O có thể nghẽn dù còn dung lượng
+## 20. I/O Can Bottleneck Even with Ample Free Space
 
-Một SSD còn 500 GiB trống vẫn có thể bị **bão hòa IOPS/băng thông**; một máy còn RAM vẫn có thể chậm vì **fsync đồng thời quá nhiều** hoặc thiết bị gặp độ trễ lớn.
+An SSD with 500 GiB free can still saturate **IOPS/bandwidth**; a machine with free RAM can stall under **excessive concurrent `fsync` calls** or high device latency.
 
-### 20.1. Dung lượng, throughput và latency không phải một chỉ số
+### 20.1. Capacity, Throughput, and Latency Are Distinct Metrics
 
-| Đại lượng | Câu hỏi |
+| Quantity | Question |
 | --- | --- |
-| **Capacity** | Còn lưu được bao nhiêu byte/file? |
-| **IOPS** | Xử lý bao nhiêu thao tác I/O mỗi giây? |
-| **Throughput** | Chuyển bao nhiêu byte mỗi giây? |
-| **Latency** | Một thao tác I/O mất bao lâu? |
-| **Queue depth** | Có bao nhiêu yêu cầu I/O đang chờ/đang xử lý? |
-| **Error rate** | Bao nhiêu thao tác thất bại? |
+| **Capacity** | How many more bytes/files can be stored? |
+| **IOPS** | How many I/O operations execute per second? |
+| **Throughput** | How many bytes transfer per second? |
+| **Latency** | How long does a single I/O operation take? |
+| **Queue depth** | How many I/O requests are queued/in flight? |
+| **Error rate** | How many operations fail? |
 
-Đọc hàng triệu file nhỏ khác với đọc một file lớn tuần tự, dù tổng byte tương đương. Một DB cũng có thể bị chậm do **lock contention, transaction hoặc query plan** trước khi chạm giới hạn thiết bị vật lý.
+Reading millions of tiny files behaves completely differently from sequentially reading one large file of identical total bytes. A DB can likewise bottleneck on **lock contention, transactions, or query plans** well before hitting physical device limits.
 
-### 20.2. “I/O wait” không tự đo toàn bộ I/O bị nghẽn
+### 20.2. "I/O Wait" Alone Does Not Measure All I/O Bottlenecks
 
-Chỉ số CPU I/O wait trên Linux liên quan thời gian CPU nhàn rỗi mà có I/O chờ theo kế toán kernel; nó không trực tiếp là “phần trăm SSD đã dùng”, đặc biệt trên máy nhiều lõi. Cần ghép với **độ trễ I/O, queue, request rate và load**.
+Linux CPU I/O wait reflects CPU idle time while I/O is pending per kernel accounting; it is not directly "percent SSD saturation," especially on multicore machines. Combine it with **I/O latency, queue depths, request rates, and load**.
 
-### 20.3. Hàng đợi dài làm lỗi lan truyền
+### 20.3. Deep Queues Amplify Cascading Failures
 
-Nếu tốc độ gửi yêu cầu ổn định lớn hơn tốc độ thiết bị xử lý, backlog tăng; sau đó timeout/retry có thể tăng tải hơn nữa. Chính sách cần có:
+If steady submission rate exceeds device service rate, backlogs grow; timeouts and retries can then pile on even more load. Sound policies include:
 
-- Giới hạn request đồng thời tới storage.
-- Batch khi phù hợp.
+- Bounding concurrent storage requests.
+- Batching where appropriate.
 - Backpressure.
-- Timeout và retry có điều kiện.
-- Cảnh báo trước khi độ trễ vượt SLA.
+- Timeouts and conditional retries.
+- Alerting before latency breaches SLAs.
 
-## 21. Mạng, cổng, socket buffer và các giới hạn kết nối
+## 21. Networks, Ports, Socket Buffers, and Connection Limits
 
-Lỗi mạng có thể do:
+Network failures can stem from:
 
-- Không có kết nối tới dịch vụ hoặc sai địa chỉ/cổng.
-- Firewall, policy hoặc DNS.
-- Connection pool cạn.
-- Socket/FD cạn.
-- Vùng ephemeral ports tạm thời không đủ cho kiểu kết nối hiện tại.
-- Socket buffer/đường truyền bị nghẽn.
-- Đích từ chối, reset hoặc timeout.
+- Unreachable service or wrong address/port.
+- Firewalls, policies, or DNS.
+- Exhausted connection pools.
+- Exhausted sockets/FDs.
+- Ephemeral port range temporarily tight for the connection pattern.
+- Saturated socket buffers/links.
+- Destination refusal, reset, or timeout.
 
-### 21.1. Phân biệt một số errno thường gặp
+### 21.1. Distinguishing Common Errnos
 
-| Lỗi điển hình | Ý nghĩa cần điều tra |
+| Typical error | What to investigate |
 | --- | --- |
-| **`EADDRINUSE`** | Địa chỉ/cổng yêu cầu đã được sử dụng hoặc không thể bind theo chính sách |
-| **`EADDRNOTAVAIL`** | Địa chỉ nguồn yêu cầu không khả dụng trong ngữ cảnh đó; đôi khi liên quan cấp cổng tạm |
-| **`ECONNREFUSED`** | Kết nối bị từ chối theo đường đi/giao thức |
-| **`ECONNRESET`** | Kết nối bị reset bởi peer hoặc mạng |
-| **`ETIMEDOUT`** | Thao tác vượt thời hạn theo định nghĩa API |
-| **`EPIPE`** | Ghi vào pipe/socket ở trạng thái đầu nhận không còn nhận theo cơ chế |
-| **`ENOBUFS`** | Không đủ buffer hệ thống theo ngữ cảnh OS/API |
+| **`EADDRINUSE`** | Requested address/port already bound or cannot bind per policy |
+| **`EADDRNOTAVAIL`** | Requested source address unavailable in context; sometimes tied to ephemeral port allocation |
+| **`ECONNREFUSED`** | Connection refused along path/protocol |
+| **`ECONNRESET`** | Connection reset by peer or network |
+| **`ETIMEDOUT`** | Operation exceeded API-defined timeout |
+| **`EPIPE`** | Writing to a pipe/socket whose peer closed the receiving end |
+| **`ENOBUFS`** | Insufficient system buffers per OS/API context |
 
-Các errno này **không phải sơ đồ một-một hoàn hảo** từ nguyên nhân gốc tới mã lỗi; để chẩn đoán cần context, socket state và log mạng.
+These errnos are **not a strict one-to-one mapping** from root cause to code; diagnosis requires context, socket state, and network logs.
 
-### 21.2. TCP không cung cấp ranh giới thông điệp ứng dụng
+### 21.2. TCP Does Not Preserve Application Message Boundaries
 
-Một lần `send` có thể cần nhiều lần `recv` để nhận đủ payload, hoặc một `recv` có thể nhận dữ liệu của nhiều lần `send`. Một lời gọi gửi thành công cũng **không** bảo đảm nghiệp vụ phía server đã commit.
+One `send` may require multiple `recv` calls to obtain the full payload, or a single `recv` can return data from multiple `send` calls. Moreover, a successful send **does not** prove the server committed business state.
 
-Vì vậy ứng dụng phải có **framing, timeout, xác nhận cấp ứng dụng và idempotency** khi cần.
+Applications therefore need **framing, timeouts, application-level acknowledgments, and idempotency** where required.
 
-### 21.3. Ephemeral port exhaustion và TIME_WAIT
+### 21.3. Ephemeral Port Exhaustion and `TIME_WAIT`
 
-Một client tạo rất nhiều kết nối TCP ngắn có thể chịu áp lực lên **tập cổng nguồn tạm** và các trạng thái kết nối như `TIME_WAIT`. Chi tiết phụ thuộc tổ hợp địa chỉ/port, cơ chế reuse, OS và cấu hình. Không nên giải quyết bằng cách tùy tiện tắt cơ chế bảo vệ TCP.
+A client opening massive numbers of short-lived TCP connections can pressure its **ephemeral source port pool** and connection states like `TIME_WAIT`. Exact details depend on address/port tuples, reuse behavior, OS, and configuration. Avoid fixing this by blindly disabling TCP safety mechanisms.
 
-Những biện pháp thường cần cân nhắc:
+Common remedies to evaluate:
 
-- Tái sử dụng kết nối qua **connection pooling/keep-alive**.
-- Giới hạn concurrency và tốc độ tạo kết nối.
-- Đặt timeout và đóng kết nối đúng vòng đời.
-- Đo socket states và ephemeral range thực tế.
+- Reuse connections via **connection pooling/keep-alive**.
+- Bound concurrency and connection-creation rate.
+- Set timeouts and close connections cleanly per lifecycle.
+- Inspect actual socket states and ephemeral port ranges.
 
-### 21.4. Socket buffer không vô hạn
+### 21.4. Socket Buffers Are Finite
 
-Khi bên nhận chậm, dữ liệu có thể tích tụ ở buffer mạng. Đường gửi có thể **chặn**, trả trạng thái “would block”, báo lỗi hoặc cần backpressure theo API. Việc ứng dụng vô hạn tạo bản tin và giữ trong RAM **không được kernel tự giải quyết giúp**.
+When a receiver lags, data builds up in network buffers. Sending can **block**, return "would block," error out, or require API backpressure. Having an application generate unbounded messages in RAM **is not solved automatically by the kernel**.
 
-## 22. Cơ sở dữ liệu và giới hạn từ xa
+## 22. Databases and Remote Limits
 
-Một dịch vụ có thể còn CPU/RAM/FD nhưng **không lấy được kết nối DB** vì pool đã dùng hết hoặc server đạt số kết nối tối đa.
+A service may have spare CPU/RAM/FDs yet still **fail to acquire a DB connection** because the pool is exhausted or the DB server reached its connection limit.
 
-### 22.1. Connection pool
+### 22.1. Connection Pools
 
-Giả sử pool có tối đa 20 kết nối. Request thứ 21 có thể phải:
+Suppose a pool allows at most 20 connections. The 21st request must:
 
-- Chờ kết nối được trả lại.
-- Hết hạn chờ và trả lỗi.
-- Bị từ chối sớm vì dịch vụ đang quá tải.
+- Wait for a connection to return.
+- Time out waiting and error.
+- Be rejected early for overload.
 
-Đây là **giới hạn cấp ứng dụng/DB**, không nhất thiết là giới hạn TCP của kernel. Nâng pool từ 20 lên 500 có thể làm DB server **quá tải hơn**, chưa chắc tăng throughput.
+This is an **application/DB limit**, not necessarily a kernel TCP limit. Increasing a pool from 20 to 500 can **overload the DB server further** rather than raising throughput.
 
-### 22.2. Lock, transaction và storage
+### 22.2. Locks, Transactions, and Storage
 
-Một truy vấn chậm có thể do:
+A slow query can stem from:
 
-- Row/table lock hoặc deadlock trong DB.
-- Thiếu index hoặc query plan không phù hợp.
+- Row/table locks or deadlocks in the DB.
+- Missing indexes or poor query plans.
 - Storage I/O latency.
-- Memory của DB, cache hoặc buffer pool.
-- Kết nối tới DB bị chậm.
+- DB memory, caches, or buffer pools.
+- Slow network connectivity to the DB.
 
-Không kết luận tất cả đều do “hết RAM” hoặc “disk đã đầy” chỉ từ timeout.
+Never conclude every timeout means "out of RAM" or "disk is full."
 
-### 22.3. Cạn tài nguyên giao dịch
+### 22.3. Exhausting Transaction Resources
 
-Mỗi transaction có thể giữ lock, version, log và kết nối. Một tác vụ mở transaction rồi chờ network quá lâu có thể **kéo dài thời gian giữ tài nguyên**, gây tắc nghẽn các request khác.
+Each transaction holds locks, version state, logs, and connections. Opening a transaction and waiting on slow network calls **extends resource hold times**, blocking other requests.
 
-Quy tắc thực hành: giữ transaction **ngắn nhất theo nhu cầu nhất quán**, đóng/rollback ở đường lỗi, tránh làm tác vụ mạng không cần thiết trong transaction và giám sát wait time.
+Practical rule: keep transactions **as short as consistency allows**, close/roll back on error paths, avoid unnecessary network calls inside transactions, and monitor wait times.
 
-## 23. Queue và backlog: nguồn cạn bộ nhớ gián tiếp
+## 23. Queues and Backlogs: Indirect Memory Exhaustion
 
-Producer tạo 2.000 job/giây; consumer chỉ hoàn thành 1.500 job/giây. Trong 60 giây đầu, bỏ qua các biến động, backlog có thể tăng:
-
-\[
-(2000 - 1500)\times60 = 30{,}000\ \text{job}.
-\]
-
-Nếu mỗi job chiếm trung bình 2 KiB payload chưa tính overhead, chỉ phần dữ liệu đã:
+Producers generate 2,000 jobs/second; consumers complete 1,500 jobs/second. Over the first 60 seconds, ignoring variance, backlog grows by:
 
 \[
-30{,}000\times2\ \text{KiB}\approx58.6\ \text{MiB}.
+(2000 - 1500) \times 60 = 30{,}000\ \text{jobs}.
 \]
 
-Queue và metadata thực tế có thể dùng thêm nhiều bộ nhớ; retry và fan-out còn tăng tải.
+If each job carries an average 2 KiB payload before overhead, payload data alone reaches:
 
-### 23.1. Queue hữu hạn chưa đủ nếu producer tạo task chờ vô hạn
+\[
+30{,}000 \times 2\ \text{KiB} \approx 58.6\ \text{MiB}.
+\]
 
-`asyncio.Queue(maxsize=100)` chỉ giới hạn số **phần tử trong queue**, không tự chặn ứng dụng tạo **một triệu coroutine đang chờ put()**. Những task chờ vẫn chiếm RAM và trạng thái scheduler.
+Real queues and metadata add extra memory; retries and fan-out amplify load further.
 
-Phải giới hạn cả:
+### 23.1. A Bounded Queue Alone Fails If Producers Spawn Unbounded Waiters
 
-- Số request được nhận/đang xử lý.
-- Số producer đồng thời.
-- Số job chờ submit.
-- Số job đang được consumer thực thi.
+`asyncio.Queue(maxsize=100)` caps only **items inside the queue**, not **one million coroutines blocked waiting on `put()`**. Each waiting task still occupies RAM and scheduler state.
 
-### 23.2. Không phải event nào cũng được bỏ
+Bound all layers:
 
-| Loại | Có thể cân nhắc |
+- Accepted/in-flight requests.
+- Concurrent producers.
+- Tasks waiting to submit.
+- Jobs executing in consumers.
+
+### 23.2. Not Every Event Can Be Dropped
+
+| Event type | Reasonable strategy |
 | --- | --- |
-| Vị trí chuột thay đổi liên tục | Giữ mẫu mới nhất, throttle hoặc drop nếu nghiệp vụ cho phép |
-| Telemetry không quan trọng, độ phân giải cao | Sampling với số lượng bị bỏ được theo dõi |
-| Bài nộp đã được API xác nhận bền vững | Không được âm thầm drop; cần queue/recovery đủ tin cậy |
-| Giao dịch đã nhận cam kết xử lý | Bảo toàn dữ liệu, idempotency và log phù hợp |
+| Continuous mouse-position stream | Keep latest sample, throttle, or drop if business logic allows |
+| Non-critical high-res telemetry | Sample while tracking dropped counts |
+| Assignment submission already acknowledged durably by API | Must not drop silently; needs reliable queue/recovery |
+| Committed financial/state transaction | Preserve data, idempotency, and appropriate logs |
 
-**Backpressure là cơ chế biểu đạt năng lực của consumer cho producer**, không chỉ là thủ thuật tăng tốc.
+**Backpressure communicates consumer capacity back to producers**, not merely a throughput tweak.
 
-## 24. Phân loại lỗi trước khi retry
+## 24. Classifying Errors Before Retrying
 
-Một khung tư duy:
+A decision framework:
 
 ```mermaid
 flowchart TD
-    E["Thao tác thất bại"] --> A{"Trạng thái có chắc chưa thực hiện?"}
-    A -->|Không rõ| U["Tra cứu trạng thái / idempotency key"]
-    A -->|Có| B{"Lỗi có thể hồi phục nhờ đợi?"}
-    B -->|Không| X["Báo lỗi và xử lý nguyên nhân"]
-    B -->|Có| D{"Còn retry budget / deadline?"}
-    D -->|Không| X
-    D -->|Có| R["Backoff + jitter; retry có kiểm soát"]
+    E["Operation failed"] --> A{"Certain it did not execute?"}
+    A -->|Unknown| U["Check state / idempotency key"]
+    A -->|Yes| B{"Transient / wait-recoverable error?"}
+    B -->|No| X["Report error and fix root cause"]
+    B -->|Yes| D{"Retry budget / deadline remaining?"}
+    D -->|No| X
+    D -->|Yes| R["Backoff + jitter; controlled retry"]
     U --> D
 ```
 
-Sơ đồ chỉ diễn đạt cách ra quyết định; **không phải mọi trường hợp trạng thái không rõ đều có thể retry**. Nếu operation không idempotent và không có cơ chế kiểm tra, cần **quy trình reconciliation** thay vì phát lại vô điều kiện.
+This flowchart expresses decision logic; **not every unknown-state case can safely retry**. If an operation is non-idempotent and lacks state lookup, use **reconciliation** rather than blind replay.
 
-### 24.1. Ví dụ phân loại
+### 24.1. Classification Examples
 
-| Lỗi | Retry có thể hợp lý? | Lưu ý |
+| Error | Retry reasonable? | Notes |
 | --- | --- | --- |
-| `ENOSPC` trên volume đã đầy | Thường không đến khi có chỗ hoặc đổi storage | Không retry dồn dập |
-| `EDQUOT` | Không đến khi thay quota/usage | Thao tác khác có thể thành công nếu quota khác |
-| `EACCES` | Thường không đến khi sửa quyền/cấu hình | Không che lỗi bảo mật |
-| `EMFILE` | Có thể khi FD được đóng | Sửa leak, giới hạn kết nối; tránh loop vô hạn |
-| Timeout mạng | Chỉ khi có deadline và xử lý trạng thái không rõ | Có thể server đã thực thi |
-| Rate limit 429/503 | Có thể theo server policy, `Retry-After` nếu có | Backoff, jitter và tải toàn cục |
-| DB deadlock victim | Thường có thể thử lại **toàn transaction** | Phải tái lập state và không lặp hiệu ứng ngoài |
-| Input không hợp lệ | Không nếu input không đổi | Trả lỗi rõ cho caller |
-| OOM kill | Không có handler tại process bị kill | Recovery ngoài process; sửa budget |
+| `ENOSPC` on full volume | Generally no until space or different storage available | Do not hammer retries |
+| `EDQUOT` | No until quota/usage changes | Other operations may succeed under other quotas |
+| `EACCES` | Generally no until permissions/config fixed | Do not mask security errors |
+| `EMFILE` | Possibly once FDs close | Fix leak, cap connections; avoid infinite loop |
+| Network timeout | Only with deadline and unknown-state handling | Server may have already executed |
+| Rate limit 429/503 | Possibly per server policy, `Retry-After` if present | Backoff, jitter, and global load awareness |
+| DB deadlock victim | Usually retry **whole transaction** | Re-establish state and avoid repeating external effects |
+| Invalid input | No if input unchanged | Return clear error to caller |
+| OOM kill | No in-process handler runs | Out-of-process recovery; fix memory budget |
 
-### 24.2. Backoff và jitter
+### 24.2. Backoff and Jitter
 
-Thử lại ngay lập tức từ hàng nghìn client có thể tạo **retry storm**. Mẫu thông dụng:
+Immediate retries from thousands of clients trigger **retry storms**. Common pattern:
 
 ```text
-attempt 1 -> chờ một khoảng nhỏ
-attempt 2 -> chờ lâu hơn
-attempt 3 -> chờ lâu hơn, đến mức tối đa
+attempt 1 -> short wait
+attempt 2 -> longer wait
+attempt 3 -> longer wait, capped at maximum
 ...
-thêm jitter để tránh client thức dậy đồng loạt
+add jitter to prevent synchronized client wakeups
 ```
 
-Phải có **giới hạn số lần thử, tổng thời gian và tỷ lệ request**, không lấy “retry có thể giúp” làm lý do tạo tải vô hạn.
+Enforce **caps on retry count, total elapsed time, and request rate**—never use "retrying might help" as an excuse for unbounded load.
 
-## 25. Thao tác thành công một phần và trạng thái không rõ
+## 25. Partial Success and Ambiguous State
 
-Một trong những dạng lỗi nguy hiểm nhất là **caller không biết thao tác có thực sự hoàn tất hay chưa**.
+One of the most hazardous failure modes occurs when **the caller cannot tell whether an operation actually finished**.
 
-Ví dụ:
+Example:
 
 ```text
 Client: POST /submit-assignment
           |
           v
-Server: lưu bài nộp vào DB -> COMMIT thành công
+Server: saves submission to DB -> COMMIT succeeds
           |
-          X mất kết nối trước khi gửi HTTP response
+          X connection drops before HTTP response is sent
           |
           v
 Client: timeout
 ```
 
-**Timeout ở client không chứng minh commit thất bại.** Nếu client gửi lại và server tạo bản ghi mới mỗi lần, một lần nộp có thể thành hai bản ghi hoặc hai tác động phụ.
+**A client timeout does not prove the commit failed.** If the client retries and the server inserts a new row each time, one submission creates two records or duplicate side effects.
 
 ### 25.1. Idempotency
 
-Một thao tác được gọi là **idempotent về trạng thái quan sát** nếu lặp lại cùng yêu cầu không thay đổi kết quả sau lần đầu theo hợp đồng:
+An operation is **idempotent in observable state** if repeating the same request produces no further state change beyond the first execution per contract:
 
 \[
 f(f(S, x), x) = f(S, x).
 \]
 
-Ví dụ “đánh dấu bài đã hoàn thành” bằng phép hợp tập `completed ∪ {lesson_id}` có tính idempotent về tập. “Tăng bộ đếm lượt nộp thêm 1” không idempotent nếu lặp lại cùng yêu cầu.
+For example, "mark lesson complete" via set union `completed ∪ {lesson_id}` is idempotent over the set. "Increment submission counter by 1" is not idempotent on replay.
 
-### 25.2. Idempotency key
+### 25.2. Idempotency Keys
 
-Với request có tác động quan trọng, client có thể gửi **request_id** ổn định cho cùng một thao tác logic. Server:
+For impactful requests, the client sends a stable **`request_id`** representing one logical operation. The server:
 
-1. Kiểm tra ID đã được xử lý chưa.
-2. Nếu đã xử lý, trả trạng thái/kết quả phù hợp từ lần trước.
-3. Nếu mới, thực hiện tác động và **ghi nhận ID trong cùng transaction** khi được kiến trúc hỗ trợ.
-4. Khi retry, không áp dụng tác động lần hai.
+1. Checks whether the ID was already processed.
+2. If processed, returns the recorded outcome/status from before.
+3. If new, executes the effect and **records the ID within the same transaction** where architecture supports it.
+4. On retry, skips re-applying the mutation.
 
-**ID chỉ có tác dụng nếu cơ chế kiểm tra và ghi nhận thực sự nhất quán khi có nhiều request đồng thời.** Một dict trong RAM của từng worker không đủ bảo đảm chống trùng xuyên restart hoặc nhiều instance.
+**An ID works only if checking and recording remain consistent under concurrency.** A per-worker in-memory `dict` cannot prevent duplicates across restarts or multiple instances.
 
-### 25.3. Phân biệt “đã nhận” và “đã hoàn thành”
+### 25.3. Distinguishing "Accepted" from "Completed"
 
-| Trạng thái phản hồi | Ý nghĩa có thể cam kết |
+| Response status | Guaranteed commitment |
 | --- | --- |
-| **Rejected** | Hệ thống không chấp nhận thực hiện theo hợp đồng |
-| **Accepted/queued** | Yêu cầu đã được nhận để xử lý sau theo một cam kết cụ thể |
-| **Committed** | Thay đổi đã được xác nhận ở nguồn sự thật theo transaction |
-| **Completed** | Quy trình và các hiệu ứng được hứa đã hoàn tất |
-| **Unknown** | Không biết kết quả cuối, cần tra cứu/reconciliation |
+| **Rejected** | System refused execution per contract |
+| **Accepted/queued** | Request accepted for deferred execution under a defined guarantee |
+| **Committed** | Change persisted at source of truth via transaction |
+| **Completed** | Promised workflow and effects finished |
+| **Unknown** | Final outcome unknown; lookup/reconciliation required |
 
-API phải công bố **điểm cam kết** của mình. HTTP 202, 200, 201, 500 hay timeout chỉ có ý nghĩa khi biết hợp đồng ứng dụng và cách quản lý tình huống lỗi giữa các bước.
+APIs must document their **commit points**. Status codes like HTTP 202, 200, 201, 500, or timeouts carry exact meaning only alongside the application's failure-handling contract.
 
-### 25.4. Transaction không bao trùm mọi hệ thống
+### 25.4. One Transaction Cannot Encompass Every System
 
-Transaction trong một database không tự bao gồm **gửi email, ghi object storage hoặc cập nhật một dịch vụ khác**. Nếu cần bảo đảm công bố sự kiện sau commit, có thể dùng **transactional outbox**:
+A single database transaction does not automatically span **sending emails, writing object storage, or updating another service**. To publish events reliably after commit, you can use a **transactional outbox**:
 
 ```text
-Trong cùng DB transaction:
-    lưu tiến độ
-    lưu bản ghi outbox
+Inside the same DB transaction:
+    save progress
+    save outbox record
 COMMIT
 
 Relay:
-    đọc outbox, publish message
-    ghi nhận kết quả phát
+    read outbox, publish message
+    mark published
 
 Consumer:
-    chống xử lý trùng và cập nhật state phù hợp
+    deduplicate and update state appropriately
 ```
 
-Relay có thể **phát trùng** khi mất kết nối sau publish nhưng trước khi ghi nhận đã phát. Vì vậy outbox giúp bảo toàn ý định phát, không tự đem lại “đúng một lần” cho mọi tác động ngoài.
+The relay can still **publish twice** if disconnected after publishing yet before marking it sent. An outbox preserves publishing intent, not end-to-end "exactly once" across all external effects.
 
-## 26. Deadline, timeout, cancellation và quyền sở hữu tài nguyên
+## 26. Deadlines, Timeouts, Cancellation, and Resource Ownership
 
-**Timeout** là giới hạn thời gian của **một thao tác** theo API. **Deadline** là mốc cuối mà toàn bộ công việc còn có ích. **Cancellation** là yêu cầu dừng công việc; nó có thể không dừng ngay hoặc không hoàn tác tác động đã xảy ra.
+A **timeout** bounds **a single operation** per API. A **deadline** marks the final cutoff after which the entire unit of work is no longer useful. **Cancellation** requests stopping work; it may not halt immediately or undo already executed effects.
 
-### 26.1. Timeout từng bước có thể vượt deadline tổng
+### 26.1. Per-Step Timeouts Can Exceed the Overall Deadline
 
 ```text
-API budget = 3 giây
+API budget = 3 seconds
 
-DB timeout = 2 giây
-HTTP call timeout = 2 giây
-retry 2 lần
+DB timeout = 2 seconds
+HTTP call timeout = 2 seconds
+retry 2 times
 
-Nếu áp riêng từng timeout mà không trừ ngân sách chung,
-request có thể kéo dài quá 3 giây.
+Applying per-step timeouts independently without subtracting from the shared budget
+can stretch the request well past 3 seconds.
 ```
 
-Nên truyền **deadline/budget còn lại** qua các bước phù hợp, hủy công việc khi không còn hữu ích và dừng retry khi hết ngân sách.
+Propagate the **remaining deadline/budget** across steps, cancel work once no longer useful, and stop retrying once the budget is spent.
 
-### 26.2. Đồng hồ monotonic
+### 26.2. Monotonic Clocks
 
 ```python
 import time
@@ -1100,18 +1100,18 @@ deadline = time.monotonic() + 2.0
 assert remaining_seconds(deadline) >= 0
 ```
 
-`time.monotonic()` hữu ích cho khoảng thời gian và timeout vì không bị điều chỉnh theo giờ dân sự như wall clock trong ngữ cảnh thông thường. Mốc monotonic không dùng làm timestamp lịch để lưu “ngày nộp bài”.
+`time.monotonic()` suits elapsed intervals and timeouts because it is unaffected by wall-clock adjustments in typical environments. Never store monotonic ticks as calendar timestamps such as "submission date."
 
-### 26.3. Hủy tác vụ không đồng nghĩa rollback
+### 26.3. Canceling a Task Does Not Equal Rollback
 
-Một client hủy coroutine sau khi gửi yêu cầu DB có thể không ngăn DB **commit**; một thread bị bỏ chờ không tự biến thao tác remote thành chưa xảy ra. Vì vậy:
+Canceling a coroutine after sending a DB command may not stop the DB from **committing**; abandoning a thread wait does not un-happen a remote operation. Therefore:
 
-- Đặt idempotency key cho tác vụ có thể retry.
-- Truy vấn trạng thái sau timeout khi cần.
-- Dọn tài nguyên local có thể dọn.
-- Không tiếp tục phát hiệu ứng mà người gọi không còn cần nếu hợp đồng cho phép.
+- Attach idempotency keys to retryable work.
+- Query outcome after timeouts when required.
+- Clean up releasable local resources.
+- Avoid dispatching further downstream effects once the caller no longer wants them, if allowed by contract.
 
-### 26.4. Cleanup qua context manager
+### 26.4. Cleanup via Context Managers
 
 ```python
 from contextlib import closing
@@ -1124,97 +1124,97 @@ def consume_memory_stream(data: bytes) -> int:
 assert consume_memory_stream(b"abc") == 3
 ```
 
-Context manager giúp **đóng tài nguyên trên đường thoát bình thường và ngoại lệ Python**, nhưng không xử lý trường hợp process bị kill đột ngột. Cần cả **vòng đời tài nguyên và cơ chế phục hồi bền vững**.
+Context managers **close resources on normal return and Python exceptions**, yet do not cover abrupt process kills. You need both **resource lifecycle management and durable recovery**.
 
-## 27. Suy giảm có kiểm soát thay vì sập dây chuyền
+## 27. Graceful Degradation Instead of Cascading Collapse
 
-Khi năng lực không đủ, một dịch vụ có thể lựa chọn:
+When capacity falls short, a service can choose to:
 
-- **Từ chối sớm** request mới với phản hồi quá tải rõ, tránh nhận rồi làm mất.
-- **Giới hạn đồng thời** để giữ hệ thống ổn định.
-- **Giảm tính năng tùy chọn**, chẳng hạn trì hoãn gợi ý cá nhân hóa.
-- **Ưu tiên công việc quan trọng** theo policy minh bạch.
-- **Dùng cache có giới hạn** hoặc dữ liệu cũ nếu hợp đồng cho phép.
-- **Circuit breaker** tạm ngừng gọi dependency đang lỗi theo policy.
-- **Queue bền vững** cho công việc bắt buộc xử lý sau, với giám sát lag.
+- **Reject early** with a clear overload signal instead of accepting work only to lose it.
+- **Bound concurrency** to keep the core system stable.
+- **Degrade optional features**, such as deferring personalized recommendations.
+- **Prioritize critical work** via transparent policy.
+- **Serve bounded caches** or slightly stale data if allowed by contract.
+- **Trip circuit breakers** to pause calls to failing dependencies per policy.
+- **Persist critical deferred jobs** into durable queues while monitoring lag.
 
-### 27.1. Fail fast và load shedding
+### 27.1. Fail Fast and Load Shedding
 
-**Load shedding** chủ động từ chối hoặc giảm một phần công việc khi vượt ngưỡng năng lực. Nó chỉ an toàn khi hệ thống **không cam kết xử lý thành công những công việc đã bị bỏ**.
+**Load shedding** proactively declines or reduces part of incoming work once capacity thresholds are exceeded. It is safe only when the system **never promises success for dropped work**.
 
-Ví dụ API từ chối yêu cầu với trạng thái quá tải và hướng dẫn thử lại có kiểm soát; không gửi “đã nộp thành công” khi request chưa được lưu bền.
+For instance, return an explicit overload status instructing controlled retry; never reply "submitted successfully" unless the submission was durably stored.
 
-### 27.2. Circuit breaker không tự giải quyết gốc lỗi
+### 27.2. Circuit Breakers Do Not Fix the Root Dependency Failure
 
-Circuit breaker có thể làm giảm số cuộc gọi tới dependency đang thất bại, hạn chế cascade. Nhưng nếu mọi client sau đó retry cùng lúc, dependency có thể bị **thundering herd** khi mở lại. Cần backoff, jitter và giới hạn retry toàn hệ thống.
+A circuit breaker reduces calls to a struggling dependency, limiting cascades. However, if all clients retry simultaneously when it re-opens, the dependency faces a **thundering herd**. Pair with backoff, jitter, and global retry caps.
 
-### 27.3. Những việc không thể bỏ qua
+### 27.3. Non-Droppable Obligations
 
-Trong nền tảng học tập, việc tạo báo cáo phân tích theo thời gian thực có thể là **tính năng tùy chọn**; ghi nhận bài nộp đã được hệ thống xác nhận có thể là **nghĩa vụ dữ liệu**. Phải chia nhóm theo hợp đồng nghiệp vụ thay vì drop mọi event khi queue đầy.
+In a learning platform, real-time analytics dashboards might be **optional**; recording an acknowledged student submission is a **data obligation**. Classify work by business contract instead of dropping events indiscriminately when queues fill.
 
-## 28. Thước đo quan sát: triệu chứng và nguyên nhân
+## 28. Observability Metrics: Symptoms vs Root Causes
 
-Để chẩn đoán, đừng chỉ theo dõi “mức dùng %”. Cần kết hợp **mức dùng, giới hạn, áp lực, tốc độ thay đổi và hậu quả lên người dùng**.
+To diagnose issues, never track only "% used." Combine **usage, limit, pressure, rate of change, and user impact**.
 
-### 28.1. Bộ metric tối thiểu
+### 28.1. Minimal Metric Set
 
-| Nhóm | Metrics thường có ích |
+| Category | Helpful metrics |
 | --- | --- |
-| Bộ nhớ process | RSS, private/PSS khi cần, heap current/peak, count thread |
-| Container | `memory.current`, `memory.peak`, `memory.max`, `memory.events`, restart/OOM |
+| Process memory | RSS, private/PSS where needed, heap current/peak, thread count |
+| Container | `memory.current`, `memory.peak`, `memory.max`, `memory.events`, restarts/OOM |
 | Host memory | `MemAvailable`, swap-in/out, major faults, PSI |
-| CPU | CPU time/usage, throttled periods/time, run queue latency |
-| Storage capacity | Available bytes, inode/quota, free theo mount |
+| CPU | CPU time/usage, throttled periods/time, run-queue latency |
+| Storage capacity | Available bytes, inodes/quota, free space per mount |
 | Storage performance | IOPS, throughput, request latency, queue depth, errors |
-| FD/socket | FD open count, soft/hard limit, connection states |
-| Process/thread | Task count, PID limit, create failure |
+| FD/sockets | Open FD count, soft/hard limits, connection states |
+| Processes/threads | Task count, PID limit, creation failures |
 | DB | Active/idle connections, pool wait time, transaction latency |
-| Queue | Backlog length, oldest age, incoming/completed rates |
-| API/SLA | Request rate, latency p50/p95/p99, timeout, reject, error ratio |
+| Queue | Backlog length, oldest item age, enqueue/completion rates |
+| API/SLA | Request rate, p50/p95/p99 latency, timeouts, rejections, error ratio |
 
-### 28.2. Ba kiểu số liệu không được trộn
+### 28.2. Three Metric Types Never to Mix Up
 
-- **Gauge:** giá trị tại thời điểm đo, ví dụ RSS hiện tại, queue depth.
-- **Counter:** tổng số sự kiện tích lũy, ví dụ OOM kill hoặc lỗi cấp phát; cần tính **tốc độ tăng** khi phân tích theo thời gian.
-- **Histogram/distribution:** phân bố latency, payload sizes hoặc kích thước batch; nhìn **phân vị cao** có thể phát hiện tail latency bị che bởi trung bình.
+- **Gauge:** point-in-time value, e.g., current RSS, queue depth.
+- **Counter:** cumulative event count, e.g., OOM kills or allocation errors; analyze **rate of increase** over time.
+- **Histogram/distribution:** distribution of latency, payload size, or batch size; inspecting **high percentiles** reveals tail latency hidden by averages.
 
-Một counter không giảm sau khi khắc phục lỗi **không chứng minh lỗi vẫn đang xảy ra**; cần xem nó **còn tăng hay không**.
+A counter staying nonzero after a fix **does not prove failures are still happening**; check whether it is **still incrementing**.
 
-### 28.3. Peak và sampling
+### 28.3. Peaks and Sampling
 
-Nếu một request dùng thêm 800 MiB trong 50 ms rồi xong, dashboard lấy mẫu mỗi 15 giây có thể bỏ lỡ toàn bộ spike. Cần high-water mark hoặc profiler/khoảng đo phù hợp.
+If a request spikes RAM by 800 MiB for 50 ms and finishes, 15-second dashboard polling can miss the entire burst. Use high-water marks or profilers/intervals matched to burst timescales.
 
-**Peak RSS** của process khác **peak heap allocations** và **peak cgroup memory**. Báo cáo phải nói rõ đỉnh của đại lượng nào.
+**Peak RSS** of a process differs from **peak heap allocations** and **peak cgroup memory**. Reports must state exactly which quantity's peak was measured.
 
-## 29. Bộ công cụ Linux để quan sát (chỉ đọc)
+## 29. Linux Observation Tooling (Read-Only)
 
-Những lệnh dưới đây là **ví dụ đọc thống kê**, không thay đổi giới hạn và không cố tình làm đầy tài nguyên.
+The commands below are **read-only inspection examples**; they do not modify limits or intentionally fill resources.
 
-### 29.1. Bộ nhớ và OOM
+### 29.1. Memory and OOM
 
 ```bash
 free -h
 grep -E '^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo
 
-# Chỉ đúng nếu /sys/fs/cgroup là cgroup cần xem:
+# Accurate only if /sys/fs/cgroup is the target cgroup:
 cat /sys/fs/cgroup/memory.current
 cat /sys/fs/cgroup/memory.max
 cat /sys/fs/cgroup/memory.events
 cat /sys/fs/cgroup/memory.stat
 ```
 
-### 29.2. File và filesystem
+### 29.2. Files and Filesystems
 
 ```bash
 df -h /path/to/target
 df -i /path/to/target
 du -sh /path/to/directory
 
-# Quan sát giới hạn FD của shell:
+# Inspect shell's FD soft limit:
 ulimit -n
 ```
 
-### 29.3. Process và cgroup
+### 29.3. Processes and Cgroups
 
 ```bash
 ps -eo pid,ppid,stat,comm,rss,vsz
@@ -1222,105 +1222,105 @@ cat /proc/self/limits
 cat /proc/pressure/memory
 cat /proc/pressure/cpu
 
-# cgroup v2, nếu là đúng cgroup:
+# cgroup v2, if pointing at the target cgroup:
 cat /sys/fs/cgroup/cpu.max
 cat /sys/fs/cgroup/cpu.stat
 cat /sys/fs/cgroup/pids.max
 cat /sys/fs/cgroup/pids.current
 ```
 
-### 29.4. Mạng và kết nối
+### 29.4. Networks and Connections
 
 ```bash
 ss -s
 ss -lnt
 ```
 
-Một số lệnh yêu cầu cài công cụ, quyền truy cập, hoặc không tồn tại trong container tối giản. **Đường dẫn có thể khác giữa các hệ thống**. Đừng đưa địa chỉ hoặc đường dẫn giả định vào script giám sát rồi coi dữ liệu thu được là của service thật.
+Some commands require installed utilities, privileges, or may be absent in minimal containers. **Paths can differ across systems.** Never hardcode assumed paths in monitoring scripts and treat whatever data appears as belonging to the target service.
 
-### 29.5. Cách đọc `/proc/<PID>/status`
+### 29.5. Reading `/proc/<PID>/status`
 
 ```bash
-# Thay 12345 bằng PID thực cần xem nếu có quyền:
+# Replace 12345 with an actual permitted PID:
 grep -E '^(Name|Pid|Threads|VmSize|VmRSS|VmHWM|VmSwap):' /proc/12345/status
 ```
 
-Trên Linux, `VmSize` là kích thước ảo, `VmRSS` là resident theo thống kê, `VmHWM` là high-water RSS và `Threads` là số thread theo kernel. Những con số này **không mô tả đầy đủ mức dùng của cả container hoặc toàn dịch vụ nhiều process**.
+On Linux, `VmSize` is virtual size, `VmRSS` is reported resident size, `VmHWM` is high-water RSS, and `Threads` is kernel thread count. These numbers **do not capture total usage of an entire container or multi-process service**.
 
-### 29.6. Lệnh chỉ đọc cũng có chi phí
+### 29.6. Even Read-Only Commands Have Overhead
 
-Đọc `smaps`/`smaps_rollup` liên tục cho hàng nghìn process hoặc duyệt một filesystem khổng lồ bằng `du` có thể tạo overhead. Với môi trường đang sự cố, chọn **phương pháp thu thập vừa đủ**, tránh khiến dịch vụ chậm thêm.
+Repeatedly scanning `smaps`/`smaps_rollup` across thousands of processes or walking huge directory trees with `du` adds real load. During live incidents, gather **just enough telemetry** without compounding slowdowns.
 
-## 30. Windows và macOS có hệ thống tên gọi khác
+## 30. Windows and macOS Use Different Terminology
 
-Không nên chuyển nguyên bảng chỉ số Linux sang Windows/macOS rồi cho là nghĩa hoàn toàn giống nhau.
+Never translate Linux metric tables verbatim onto Windows/macOS assuming identical definitions.
 
 ### 30.1. Windows
 
-Các khái niệm có thể gặp:
+Common concepts:
 
-- **Working Set / Private Working Set:** các trang vật lý theo phép đo của Windows.
-- **Private Bytes / Commit Size:** bộ nhớ private committed, không phải toàn bộ resident.
-- **Handles:** tài nguyên kernel được process giữ, giới hạn và loại khác FD POSIX.
-- **Job Objects:** cơ chế nhóm/giới hạn/quản lý process ở Windows.
-- **Page file / commit limit:** liên quan chính sách cam kết bộ nhớ.
+- **Working Set / Private Working Set:** physical pages per Windows accounting.
+- **Private Bytes / Commit Size:** private committed virtual memory, not necessarily all resident.
+- **Handles:** kernel objects held by a process; limits and types differ from POSIX FDs.
+- **Job Objects:** Windows mechanism for grouping, limiting, and managing processes.
+- **Page file / commit limit:** governs system memory commit policies.
 
-Task Manager, Resource Monitor, Performance Monitor, Event Viewer và công cụ profiler giúp quan sát. Cần chọn **tên cột/metric đúng**, không lấy một số “Memory” mặc định để suy toàn bộ.
+Task Manager, Resource Monitor, Performance Monitor, Event Viewer, and profilers support inspection. Pick the **exact column/counter**, never relying on a generic "Memory" column alone.
 
 ### 30.2. macOS
 
-Các nguồn như Activity Monitor, `top`, `vm_stat` và profiler có thể thể hiện **memory pressure, physical footprint, compressed memory, swap, process memory** theo cách đo của nền tảng. Những từ “Memory” hoặc “footprint” không tự bằng `RSS` Linux.
+Tools like Activity Monitor, `top`, `vm_stat`, and profilers expose **memory pressure, physical footprint, compressed memory, swap, and process memory** using platform-specific accounting. Terms like "Memory" or "footprint" do not directly equal Linux `RSS`.
 
-### 30.3. Sự khác nhau của lỗi và quyền
+### 30.3. Differences in Errors and Permissions
 
-Windows có error code và kiểu ngoại lệ riêng cho storage, file locks, handles và memory. POSIX errno trong ví dụ chủ yếu áp dụng cho API Unix-like. Khi viết ứng dụng đa nền tảng, cần ánh xạ **lỗi theo semantics**, không chỉ so chuỗi thông báo tiếng Anh.
+Windows uses distinct error codes and exception types for storage, file locks, handles, and memory. POSIX errnos in our examples apply mainly to Unix-like APIs. Cross-platform applications should map **errors by semantics**, not by substring-matching English error text.
 
-## 31. Kubernetes: restart, OOMKilled và resource requests/limits
+## 31. Kubernetes: Restarts, OOMKilled, and Resource Requests/Limits
 
-Trong Kubernetes, một container có thể được cấu hình **resource requests** và **limits** theo quy tắc nền tảng; chúng phục vụ những mục đích khác nhau.
+In Kubernetes, containers can specify **resource requests** and **limits** per platform rules; each serves a distinct role.
 
-### 31.1. Requests khác limits
+### 31.1. Requests vs Limits
 
-| Thuật ngữ | Vai trò khái quát |
+| Term | General role |
 | --- | --- |
-| **Resource request** | Tín hiệu năng lực cần để scheduler đặt Pod theo chính sách |
-| **Resource limit** | Giới hạn tiêu thụ được thực thi bằng cơ chế runtime/OS phù hợp |
-| **Usage/working set** | Số đo trong lúc thực thi, định nghĩa tùy exporter |
-| **Restart count** | Số lần container được khởi động lại theo trạng thái ghi nhận |
+| **Resource request** | Capacity hint used by the scheduler to place Pods per policy |
+| **Resource limit** | Consumption cap enforced by runtime/OS mechanisms |
+| **Usage/working set** | Measured runtime consumption, defined by the exporter |
+| **Restart count** | Count of container restarts recorded in Pod status |
 
-**Request không tự là lượng tài nguyên được đặt riêng bất biến trong mọi thời điểm**, và CPU/memory limit có cơ chế vượt khác nhau: CPU thường có thể bị **throttle**; vượt memory limit có thể dẫn tới **OOM kill**.
+**A request is not a permanently isolated reservation in all respects**, and exceeding CPU vs memory limits behaves differently: CPU gets **throttled**, while hitting memory limits can trigger an **OOM kill**.
 
-### 31.2. OOMKilled không đồng nghĩa leak
+### 31.2. OOMKilled Does Not Automatically Mean a Leak
 
-Một process có **peak hợp lệ** cao hơn giới hạn vẫn có thể bị kill. Cần kiểm tra:
+A process with a **legitimate peak** exceeding its limit still gets killed. Check:
 
-1. Peak theo workload đại diện.
-2. Số worker và concurrency.
-3. Memory usage phân rã theo anonymous/file/kernel.
-4. Kích thước input và buffer.
-5. Thời điểm và mức tăng `memory.events`.
-6. Tần suất restart và ảnh hưởng tới request.
+1. Peak under representative workload.
+2. Worker count and concurrency.
+3. Memory breakdown across anonymous/file/kernel.
+4. Input and buffer sizes.
+5. Timing and increments of `memory.events`.
+6. Restart frequency and request impact.
 
-Nâng limit có thể hợp lý nếu nhu cầu peak là thật và hệ thống còn ngân sách; nhưng tăng limit cho một queue không giới hạn chỉ trì hoãn vấn đề.
+Raising limits makes sense when peak demand is legitimate and cluster budget allows; raising limits on an unbounded queue only postpones failure.
 
-### 31.3. Restart không khôi phục bộ nhớ ứng dụng đã mất
+### 31.3. Restarts Do Not Restore Lost In-Memory State
 
-Restart có thể giải phóng tài nguyên process, nhưng **state chỉ giữ trong RAM biến mất**. Những request đã ACK thành công nhưng chưa được lưu bền vững có nguy cơ mất. Kiến trúc phải định nghĩa:
+Restarting clears process memory, meaning **state kept solely in RAM vanishes**. Requests already ACKed yet not persisted risk loss. Architectures must define:
 
-- Dữ liệu nào bắt buộc lưu bền trước ACK.
-- Job nào được retry từ queue/log.
-- Đâu là trạng thái có thể dựng lại.
-- Làm sao tránh gửi hiệu ứng trùng sau restart.
+- Which data must persist before ACK.
+- Which jobs can be retried from queues/logs.
+- Which state is reconstructible.
+- How to prevent duplicate effects after restarts.
 
-### 31.4. Pod nhiều container
+### 31.4. Multi-Container Pods
 
-Nếu Pod có sidecar, hoặc service có nhiều worker/process, nhìn **một container/process** có thể bỏ sót phần sử dụng đáng kể. Hãy đo ở **scope phù hợp** với giới hạn đang được áp đặt và tác vụ đang thất bại.
+If a Pod includes sidecars or runs multiple workers/processes, inspecting **just one container/process** misses substantial usage. Measure at the **scope matching both the enforced limit and the failing task**.
 
-## 32. Xây ngân sách tài nguyên trước khi mở rộng
+## 32. Building a Resource Budget Before Scaling
 
-Để dự báo, cần ước lượng **nhu cầu cơ bản + nhu cầu theo tải + headroom**.
+Forecasting requires estimating **baseline + load-driven demand + headroom**.
 
-### 32.1. Một mô hình đơn giản
+### 32.1. A Simple Budget Model
 
 \[
 M_{\text{required}} \approx
@@ -1328,139 +1328,139 @@ M_{\text{base}} + N \times M_{\text{request,peak}}
 + M_{\text{cache}} + M_{\text{overhead}} + M_{\text{headroom}}.
 \]
 
-Trong đó:
+Where:
 
-- `M_base`: interpreter/runtime, thư viện, worker khởi động.
-- `N`: số request/job thực sự chạy đồng thời.
-- `M_request,peak`: bộ nhớ đỉnh **tăng thêm** mỗi request theo điều kiện đo.
-- `M_cache`: cache có giới hạn.
-- `M_overhead`: allocator, stack, buffers, kernel charges.
-- `M_headroom`: dự phòng cho biến động và spike.
+- `M_base`: interpreter/runtime, loaded libraries, startup workers.
+- `N`: actually concurrent requests/jobs.
+- `M_request,peak`: incremental **peak** memory per request under test conditions.
+- `M_cache`: bounded cache size.
+- `M_overhead`: allocator pools, stacks, buffers, kernel charges.
+- `M_headroom`: buffer for variance and bursts.
 
-**Cảnh báo:** các thành phần trên có thể chia sẻ/đếm trùng, và peak của nhiều request có thể không độc lập. Đây là **mô hình lập ngân sách**, không phải công thức chính xác cho RSS/cgroup trong mọi trường hợp. Cần xác nhận bằng phép đo theo workload.
+**Warning:** components can overlap or share pages, and per-request peaks may not align independently. This is a **budgeting model**, not an exact predictor of RSS/cgroup values in every case. Validate through workload testing.
 
-### 32.2. Ví dụ giả định
+### 32.2. Hypothetical Example
 
 ```text
 M_base                = 120 MiB
 N = 25
-M_request,peak        =  6 MiB
+M_request,peak        =   6 MiB
 M_cache               =  80 MiB
 M_overhead            =  40 MiB
 M_headroom            =  90 MiB
 
-Budget ước lượng = 120 + 25×6 + 80 + 40 + 90
+Estimated budget = 120 + 25×6 + 80 + 40 + 90
                  = 480 MiB.
 ```
 
-Nếu container limit 512 MiB, ngân sách trên chỉ để hình dung **gần ngưỡng**, cần thử tải có cùng profile, đặc biệt phân bố payload lớn và nhiều worker. Không kết luận an toàn chỉ vì phép tính nhỏ hơn limit 32 MiB.
+With a 512 MiB container limit, this budget warns that you are **close to the ceiling** and need load testing matching real payload distributions and worker counts. Never assume safety merely because the arithmetic sits 32 MiB under the cap.
 
-### 32.3. Có thể điều chỉnh những biến nào?
+### 32.3. Which Levers Can You Adjust?
 
-| Biến | Can thiệp |
+| Variable | Intervention |
 | --- | --- |
-| `M_request,peak` | Streaming, chunk, tránh copy không cần thiết |
-| `N` | Semaphore, queue hữu hạn, load shedding |
-| `M_cache` | LRU/TTL, giới hạn dung lượng/số phần tử |
-| `M_base` | Giảm số worker/runtime không cần thiết |
-| `M_overhead` | Giới hạn thread, FD, buffer, native pools |
-| `M_headroom` | Dự phòng theo SLO và độ biến động thực nghiệm |
+| `M_request,peak` | Streaming, chunking, avoiding unnecessary copies |
+| `N` | Semaphores, bounded queues, load shedding |
+| `M_cache` | LRU/TTL, byte/entry limits |
+| `M_base` | Trim unnecessary workers/runtime modules |
+| `M_overhead` | Bound threads, FDs, buffers, native pools |
+| `M_headroom` | Size margin per SLO and observed variance |
 
-### 32.4. Little's Law để nhận diện backlog
+### 32.4. Using Little's Law to Spot Backlogs
 
-Ở trạng thái ổn định, với phạm vi và đơn vị nhất quán:
+In steady state, with consistent scope and units:
 
 \[
 L = \lambda W,
 \]
 
-với L là số công việc trung bình trong hệ, \(\lambda\) là throughput trung bình, W là thời gian trung bình trong hệ. Quan hệ này cho thấy **thời gian chờ dài** có thể làm số request đồng thời tăng, kéo theo áp lực RAM/FD.
+where L is mean concurrent items in the system, \(\lambda\) is mean throughput, and W is mean time spent in the system. This shows **longer wait times** inflate concurrency, pulling RAM and FD demand upward.
 
-Nó **không** nói chỉ cần tăng concurrency thì throughput tăng vô hạn. Khi dependency đã bão hòa, concurrency cao hơn có thể chỉ làm tăng queue và độ trễ.
+It does **not** imply increasing concurrency infinitely scales throughput. Once a dependency saturates, higher concurrency mostly increases queue depth and latency.
 
-## 33. Case study: hệ thống nộp bài bị đầy đĩa và OOM cùng lúc
+## 33. Case Study: Submission System Hits Disk Full and OOM Simultaneously
 
-Giả sử dịch vụ nộp bài của nền tảng học tập có thiết kế ban đầu:
+Suppose a learning platform's submission service initially works like this:
 
 ```text
 HTTP upload 100 MiB
-  -> đọc toàn bộ vào RAM
-  -> ghi /tmp/submission.tmp
-  -> lưu metadata vào DB
-  -> gửi event "AssignmentSubmitted"
-  -> trả 200
+  -> read all into RAM
+  -> write /tmp/submission.tmp
+  -> save metadata to DB
+  -> emit "AssignmentSubmitted" event
+  -> return 200
 ```
 
-Khi 200 học viên nộp cùng lúc:
+When 200 learners submit together:
 
-- Payload trong RAM lý tưởng có thể tới 20 GiB nếu mỗi request giữ 100 MiB, chưa tính bản sao.
-- `/tmp` có thể là tmpfs hoặc volume nhỏ.
-- Pool DB có thể bị cạn.
-- Retry do timeout tạo thêm request.
-- Một số file tạm có thể bị bỏ lại sau crash nếu không có cơ chế thu hồi.
+- Idealized payload RAM alone could reach 20 GiB if each holds 100 MiB, ignoring copies.
+- `/tmp` may be tmpfs or a tiny volume.
+- The DB connection pool can exhaust.
+- Timeout-triggered retries pile up additional requests.
+- Temp files can be left orphaned after crashes without reclamation.
 
-### 33.1. Xác định thứ tự hứa hẹn nghiệp vụ
+### 33.1. Defining the Business Promise Order
 
-Không nên báo “nộp bài thành công” trước khi hệ thống có bằng chứng **bài nộp đã được nhận và lưu theo hợp đồng**.
+Never report "submitted successfully" until the system holds proof that **the submission was received and persisted per contract**.
 
-Một thiết kế khả thi:
+A viable redesign:
 
-1. Xác thực người dùng, quyền và **giới hạn kích thước upload**.
-2. Giới hạn số request upload đồng thời.
-3. **Stream từng chunk** vào vùng lưu trữ có quota và lifecycle rõ.
-4. Ghi checksum/metadata, xác minh đã có đủ dữ liệu.
-5. Tại **điểm commit** được định nghĩa, công bố bản ghi nộp bài.
-6. Ghi yêu cầu phát event bằng outbox hoặc cơ chế đáng tin phù hợp.
-7. Trả trạng thái cho client theo **mức cam kết** đã đạt.
-8. Dọn các file tạm chưa commit bằng chính sách cleanup/reconciliation.
+1. Authenticate user, check permissions, and **enforce upload size limits**.
+2. Cap concurrent uploads.
+3. **Stream chunks** into storage with explicit quotas and lifecycle tracking.
+4. Compute checksum/metadata and verify completeness.
+5. At an explicit **commit point**, record the submission entry.
+6. Enqueue event publication via an outbox or equivalent reliable mechanism.
+7. Return status matching the **achieved commitment level**.
+8. Reap uncommitted temp files via cleanup/reconciliation policies.
 
-Chi tiết commit giữa **object storage/file và DB** cần chiến lược phù hợp vì hai hệ không tự chia sẻ một transaction. Có thể dùng đối tượng lưu trữ tạm có trạng thái, chuyển sang “ready” sau xác minh, cùng cơ chế sửa sai khi một bước lỗi.
+Coordinating commit between **object/file storage and DB** requires explicit strategy since the two do not share one atomic transaction. You can stage temp objects with state, promote to "ready" after verification, and reconcile partial failures.
 
-### 33.2. Bảng thất bại từng giai đoạn
+### 33.2. Failure Matrix by Stage
 
-| Bước lỗi | Rủi ro | Hành vi cần thiết |
+| Failure stage | Risk | Required behavior |
 | --- | --- | --- |
-| Trước khi nhận file | Không có dữ liệu | Từ chối/đề nghị thử lại có kiểm soát |
-| Đang ghi file tạm | File thiếu, disk/tmpfs đầy | Dọn tệp tạm nếu có thể, báo chưa thành công |
-| Đã lưu file, DB commit thất bại | File mồ côi | Ghi dấu/cleanup sau, không báo nộp thành công |
-| DB commit xong, response timeout | Client không rõ trạng thái | Tra cứu request_id / idempotency key |
-| DB commit xong, publish event lỗi | Consumer khác chưa biết | Outbox + relay/retry |
-| Consumer nhận trùng event | Có thể chấm bài/gửi mail lặp | Dedup/idempotency của consumer |
-| Container OOM kill giữa request | Không chạy cleanup trong process | State bền vững, timeout/cleanup bên ngoài |
+| Before upload starts | No data stored | Reject/advise controlled retry |
+| While writing temp file | Incomplete file, disk/tmpfs full | Clean temp file if possible, report failure |
+| File saved, DB commit fails | Orphaned file | Mark/clean later, never report submission success |
+| DB committed, response times out | Client unsure of outcome | Look up by `request_id` / idempotency key |
+| DB committed, event publish fails | Downstream consumers unaware | Outbox + relay/retry |
+| Consumer receives duplicate event | Duplicate grading/emails | Consumer deduplication/idempotency |
+| Container OOM kill mid-request | No in-process cleanup runs | Durable state, external timeout/cleanup |
 
-### 33.3. Không giải quyết bằng “thêm một nút retry”
+### 33.3. Never Try to Fix This by "Adding Another Retry Button"
 
-Một retry không giới hạn khi disk đã đầy hoặc DB đang chậm có thể làm hệ thống **tắc hơn**, tạo nhiều file tạm và khiến OOM đến nhanh hơn. Retry chỉ có ích nếu:
+Unbounded retries when disk is full or the DB is slow make the system **even more congested**, multiply temp files, and accelerate OOMs. Retries help only when:
 
-- Nguyên nhân có thể hồi phục.
-- Mỗi thao tác có idempotency.
-- Có deadline/budget.
-- Producer không vượt năng lực consumer.
+- The failure is transient/recoverable.
+- Operations are idempotent.
+- Deadlines/budgets apply.
+- Producers stay within consumer capacity.
 
-### 33.4. Ưu tiên xử lý sự cố
+### 33.4. Incident Triage Priority
 
-Nếu hệ thống đang từ chối nộp bài:
+If the system is rejecting submissions:
 
-1. **Đóng bớt đường nhận tải** để ngăn mất dữ liệu mới.
-2. Kiểm tra dữ liệu nào đã được **commit/ACK**.
-3. Xác định tài nguyên bị chạm thực sự (`memory.max`, disk quota, FD, DB pool).
-4. Khôi phục năng lực và **xử lý các request còn trạng thái chưa rõ**.
-5. Đo, đặt giới hạn và sửa nguồn gây quá tải trước khi mở hoàn toàn.
+1. **Shed/limit incoming load** to stop new data loss.
+2. Determine which records are **committed/ACKed**.
+3. Identify the exact constrained resource (`memory.max`, disk quota, FDs, DB pool).
+4. Restore capacity and **reconcile requests in unknown state**.
+5. Measure, bound inputs/concurrency, and fix overload triggers before reopening fully.
 
-Không tùy tiện xóa file tạm khi chưa biết file nào chứa upload **đã cam kết với người dùng**.
+Never blindly purge temp files before verifying which ones back **user-committed uploads**.
 
-## 34. Kiểm thử đường lỗi bằng mô phỏng, không gây cạn tài nguyên thật
+## 34. Testing Error Paths via Simulation Without Exhausting Real Resources
 
-Để kiểm tra chương trình phản ứng đúng khi hết đĩa, cạn FD hoặc timeout, **không cần** làm đầy ổ, tạo vô hạn process hay chiếm hết RAM. Ta có thể truyền **adapter giả** và cấu hình nó trả lỗi ở bước đã định.
+To verify how code handles full disks, exhausted FDs, or timeouts, **you do not need** to fill disks, spawn infinite processes, or eat all RAM. Inject a **fake adapter** configured to fail at a chosen step.
 
-### 34.1. Mô phỏng `ENOSPC` giữa hai lần ghi
+### 34.1. Simulating `ENOSPC` Mid-Write
 
 ```python
 import errno
 
 
 class FakeLimitedSink:
-    """Vùng ghi giả có giới hạn byte; không chạm tới disk."""
+    """Simulated byte-limited sink; touches no disk."""
 
     def __init__(self, capacity: int) -> None:
         self.capacity = capacity
@@ -1481,9 +1481,9 @@ def write_all(sink, data: bytes) -> None:
     while offset < len(view):
         count = sink.write(view[offset:])
         if not isinstance(count, int) or count <= 0:
-            raise OSError(errno.EIO, "Không có tiến triển khi ghi")
+            raise OSError(errno.EIO, "No write progress")
         if count > len(view) - offset:
-            raise ValueError("Writer báo số byte vượt dữ liệu")
+            raise ValueError("Writer reported more bytes than provided")
         offset += count
 
 
@@ -1493,14 +1493,14 @@ try:
 except OSError as error:
     assert error.errno == errno.ENOSPC
 else:
-    raise AssertionError("Phải phát hiện hết dung lượng giả lập")
+    raise AssertionError("Simulated out-of-space failure must be caught")
 
-assert fake.content == b"abc"  # Đã ghi được một phần.
+assert fake.content == b"abc"  # Partially written.
 ```
 
-**Bài học:** một thao tác ghi có thể hoàn thành **một phần** rồi mới thất bại. Code phải xử lý điều đó. `write_all` trên chỉ cố gửi đủ bytes vào adapter; nó **không có transaction/rollback**, không thể khôi phục phần đã ghi khi exception. Đây là lý do cần thiết kế **tệp tạm + commit**, hoặc transaction thích hợp cho dữ liệu quan trọng.
+**Takeaway:** a write can succeed **partially** before failing. Code must account for that. `write_all` merely keeps pushing bytes into the adapter; it **has no transaction/rollback** and cannot undo bytes already written when an exception occurs. That is why **temp files + commit** or real transactions are essential for critical data.
 
-### 34.2. Kiểm thử “không báo thành công giả”
+### 34.2. Testing "No False Success Acknowledgment"
 
 ```python
 def save_then_ack(sink, data: bytes, acknowledgements: list[str]) -> None:
@@ -1515,366 +1515,366 @@ try:
 except OSError as error:
     assert error.errno == errno.ENOSPC
 else:
-    raise AssertionError("Lỗi thử nghiệm phải được báo")
+    raise AssertionError("Test error must be raised")
 
-assert ack == []  # Không xác nhận thành công khi ghi thiếu.
+assert ack == []  # Never acknowledge success on incomplete write.
 ```
 
-Hợp đồng `ack` ở đây chỉ là **dữ liệu đã được fake sink chấp nhận đủ bytes**; nó không giả vờ là đã fsync hoặc lưu bền sau mất điện. Muốn nói “đã lưu bền”, adapter thật phải công bố và kiểm chứng ngữ nghĩa commit/durability.
+Here the `ack` contract merely means **the fake sink accepted all bytes**; it does not pretend `fsync` or power-loss persistence occurred. Real adapters claiming "durably stored" must define and verify actual commit/durability semantics.
 
-### 34.3. Các lỗi có thể tiêm theo cách tương tự
+### 34.3. Other Faults Injectable the Same Way
 
-| Lỗi giả | Tác động mong đợi được kiểm tra |
+| Simulated fault | Expected behavior tested |
 | --- | --- |
-| `ENOSPC` ở lần ghi thứ ba | Không tạo status thành công; giữ hoặc dọn bản tạm |
-| `EDQUOT` | Báo quota; không retry ngay vô hạn |
-| `EMFILE` khi mở tệp | Đóng tài nguyên đang sở hữu; giảm concurrency |
-| Allocation adapter báo lỗi | Không giữ trạng thái chuyển tiếp dở dang |
-| DB timeout sau bước commit | Xác minh request ID trước khi retry |
-| HTTP 429/503 | Thực hiện backoff và dừng theo retry budget |
-| Consumer bị hủy | Không ACK thành công khi chưa commit theo hợp đồng |
-| Event được giao hai lần | Không tạo hiệu ứng nghiệp vụ trùng |
+| `ENOSPC` on third write | Never mark success; preserve or clean temp file |
+| `EDQUOT` | Report quota error; do not retry endlessly |
+| `EMFILE` on file open | Close owned resources; reduce concurrency |
+| Allocation adapter fails | Leave no half-transitioned state |
+| DB timeout after commit | Check request ID before retrying |
+| HTTP 429/503 | Apply backoff and stop at retry budget |
+| Consumer canceled | Never ACK before commit per contract |
+| Duplicate event delivery | Produce no duplicate business effect |
 
-### 34.4. Giới hạn của mock test
+### 34.4. Limits of Mock Tests
 
-Fake giúp kiểm tra **logic ứng dụng** trong tình huống được chọn; nó không chứng minh rằng kernel, filesystem, DB và message broker thật sẽ có cùng mọi hành vi khi mất điện, race hoặc OOM kill.
+Fakes verify **application logic** under chosen scenarios; they do not prove the real kernel, filesystem, DB, and message broker behave identically during power loss, races, or OOM kills.
 
-Đối với ứng dụng quan trọng, cần thêm:
+For critical systems, add:
 
-- Integration test trên filesystem/container được **cách ly**.
-- Kiểm thử crash/restart có kiểm soát.
-- Kiểm tra quyền/quota/timeout thật trong môi trường thử.
-- Kiểm tra cgroup throttling, pressure và giám sát.
+- Integration tests on **isolated** filesystems/containers.
+- Controlled crash/restart tests.
+- Real permission/quota/timeout verification in test environments.
+- Cgroup throttling, pressure, and telemetry validation.
 
-Không triển khai thí nghiệm làm đầy tài nguyên trên host sản xuất hoặc máy dùng chung.
+Never run resource-exhaustion stress tests on production hosts or shared machines.
 
-## 35. Runbook: khi hệ thống báo thiếu tài nguyên, bắt đầu từ đâu?
+## 35. Runbook: When Resources Run Out, Where Do You Start?
 
-**Runbook** là chuỗi thao tác có thể lặp lại để nhận diện, giảm thiểu và giải quyết sự cố.
+A **runbook** is a repeatable sequence of steps to identify, mitigate, and resolve an incident.
 
-### 35.1. Bước 1 — Xác định triệu chứng và phạm vi
+### 35.1. Step 1 — Identify Symptoms and Scope
 
-Ghi:
+Record:
 
-- Error code và lời gọi bị lỗi, không chỉ câu thông báo.
-- Thời điểm, request ID, PID, container/cgroup/host.
-- Người dùng nào bị ảnh hưởng, tỷ lệ lỗi và latency.
-- Có restart/OOM kill không, hay request chỉ chậm?
-- Thay đổi gần đây: release, input size, số worker, quota.
+- Error codes and failing calls, not just message prose.
+- Timestamp, request ID, PID, container/cgroup/host.
+- Affected users, error rate, and latency.
+- Were there restarts/OOM kills, or just slow requests?
+- Recent changes: deployments, input sizes, worker counts, quotas.
 
-Không giả định **dịch vụ vừa restart** nghĩa là OOM; cần xem nguyên nhân dừng/restart của runtime và supervisor.
+Never assume a **recent restart** automatically means OOM; check runtime and supervisor termination reasons.
 
-### 35.2. Bước 2 — Phân loại tài nguyên
+### 35.2. Step 2 — Classify the Resource
 
 ```mermaid
 flowchart TD
-    S["Service lỗi hoặc chậm"] --> E{"Có error cụ thể?"}
+    S["Service failing or slow"] --> E{"Specific error present?"}
     E -->|MemoryError/OOM| M["Process RSS, cgroup memory, events, pressure"]
-    E -->|ENOSPC/EDQUOT| D["Mount đích, free bytes, inodes, quota"]
+    E -->|ENOSPC/EDQUOT| D["Target mount, free bytes, inodes, quota"]
     E -->|EMFILE/ENFILE| F["FD count, limits, socket lifecycle"]
-    E -->|EAGAIN tạo task| T["Thread/PID counts, pids limit, memory"]
+    E -->|EAGAIN spawning task| T["Thread/PID counts, pids limit, memory"]
     E -->|Timeout| W["CPU throttling, DB pool, I/O, network, locks"]
-    E -->|Không rõ| O["Tracing, logs, metrics và trạng thái process"]
+    E -->|Unclear| O["Tracing, logs, metrics, and process states"]
 ```
 
-### 35.3. Bước 3 — Bảo toàn dữ liệu trước khi dọn
+### 35.3. Step 3 — Preserve Data Before Cleaning Up
 
-Nếu có file tạm hoặc message đang xử lý:
+If temp files or in-flight messages exist:
 
-1. Xác định trạng thái **đã cam kết** và **chưa cam kết**.
-2. Lưu metadata phục hồi nếu cần.
-3. Giới hạn nhận thêm tải và giảm retry storm.
-4. Không xóa bừa file, queue hoặc log đang chứa dữ liệu chưa được xử lý.
-5. Chỉ làm cleanup sau khi xác minh ownership/vòng đời và khả năng dựng lại.
+1. Separate **committed** state from **uncommitted** state.
+2. Save recovery metadata if needed.
+3. Shed incoming load and curb retry storms.
+4. Never blindly delete files, queues, or logs holding unprocessed data.
+5. Clean up only after verifying ownership, lifecycle, and reconstructibility.
 
-Trong sự cố thật, “giải phóng disk nhanh” bằng cách xóa nhầm file dữ liệu có thể tạo thiệt hại lớn hơn lỗi dung lượng ban đầu.
+In real incidents, "freeing disk quickly" by deleting live data files often inflicts far worse damage than the original outage.
 
-### 35.4. Bước 4 — Khôi phục có kiểm soát
+### 35.4. Step 4 — Controlled Recovery
 
-Tùy nguyên nhân:
+Depending on root cause:
 
-- **Hết đĩa:** xóa/dịch chuyển dữ liệu không còn cần theo quy trình, mở rộng storage nếu hợp lệ, sửa retention.
-- **Memory OOM:** giảm concurrency/batch, sửa leak/cache, điều chỉnh giới hạn theo peak thật.
-- **Hết FD:** đóng leak, giảm số kết nối, chỉnh pool/limit có căn cứ.
-- **CPU bị throttle:** tối ưu CPU-bound work, điều chỉnh quota/scheduling theo năng lực.
-- **DB nghẽn:** giảm concurrency/transaction hold time, phân tích query/lock.
-- **Network timeout:** kiểm tra kết nối, phụ thuộc, request ID, retry có giới hạn.
+- **Out of disk:** remove/move genuinely obsolete data per procedure, expand valid storage, fix retention.
+- **Memory OOM:** cap concurrency/batches, fix leaks/caches, size limits to real peaks.
+- **Out of FDs:** fix leaks, cap connections, tune pools/limits with evidence.
+- **CPU throttling:** optimize CPU-bound paths, adjust quotas/scheduling per capacity.
+- **DB bottleneck:** reduce concurrency/transaction hold time, inspect queries/locks.
+- **Network timeouts:** verify connectivity, dependencies, request IDs, bounded retries.
 
-### 35.5. Bước 5 — Xác nhận sự cố đã hết
+### 35.5. Step 5 — Verify Recovery
 
-Không kết luận chỉ vì một request đã thành công. Theo dõi:
+Do not close an incident just because a single test request succeeded. Monitor:
 
-- Error rate giảm và không tăng lại khi mở tải.
-- Queue lag quay về mức có thể kiểm soát.
-- Số retry và số job lỗi/không rõ trạng thái được giải quyết.
-- Memory peak và budget còn headroom.
-- FD/task count ổn định qua chu kỳ tải.
-- Dung lượng/inode/quota còn dư và retention hoạt động.
-- Latency p95/p99 và throughput trở lại mức mong đợi.
+- Error rate drops and stays low as load returns.
+- Queue lag drains back to healthy bounds.
+- Retries and failed/ambiguous jobs are reconciled.
+- Memory peaks stay comfortably below limits with headroom.
+- FD/task counts remain stable across load cycles.
+- Space/inodes/quotas hold steady with retention active.
+- p95/p99 latency and throughput meet expectations.
 
-Sau đó ghi **root cause**, nguyên nhân lan truyền và guardrail cần bổ sung để tránh lặp lại.
+Document the **root cause**, cascading factors, and guardrails added to prevent recurrence.
 
-## 36. Những hiểu nhầm thường gặp
+## 36. Common Misconceptions
 
-| Hiểu nhầm | Vấn đề | Cách hiểu đúng |
+| Misconception | Issue | Accurate understanding |
 | --- | --- | --- |
-| Hết RAM luôn tạo `MemoryError` | OOM killer có thể kết thúc process | Quan sát OOM kill, cgroup và trạng thái runtime |
-| VMS lớn là đang dùng đúng số đó RAM | VMS gồm vùng ảo chưa resident | Xem RSS/PSS/USS và loại mapping |
-| RSS cao chắc chắn leak | Có cache, allocator, shared pages | Phân tích trend, live objects và scope |
-| `gc.collect()` sẽ trả hết RAM | Allocator có thể giữ pool; native memory ngoài GC | Xác định đúng đối tượng và allocator |
-| Host còn RAM thì container không OOM | Cgroup có hard limit riêng | Xem `memory.max`/`memory.events` |
-| CPU chậm sẽ luôn phát exception | Có thể chỉ bị throttle hoặc chờ scheduler | Đo CPU quota/throttling/latency |
-| Ổ còn byte thì luôn tạo file mới | Hết inode/quota/metadata hoặc read-only | Xem đúng filesystem, `df -i`, quota |
-| `ENOSPC` là hết RAM | Thường thuộc storage/filesystem context | Xác định syscall và mount |
-| Mọi lỗi ghi đều xảy ra lúc `write` | Có buffered/delayed writeback | Xử lý flush/fsync/close và cam kết |
-| `write` thành công nghĩa là bền sau mất điện | Có nhiều tầng cache và thiết bị | Theo hợp đồng durability cụ thể |
-| Kiểm tra `df` trước là đủ | TOCTOU, quota và race | Bắt lỗi thao tác ghi thật |
-| `os.replace` là transaction mọi thứ | Chỉ áp cho namespace theo giới hạn API | Phân biệt atomic visibility, durability, nhiều file |
-| Mở file không hao tài nguyên | FD/handle có limit | Dùng context manager và quản lý vòng đời |
-| Tăng `ulimit -n` sửa được FD leak | Leak vẫn tăng cho tới limit mới | Sửa lifecycle |
-| Thêm thread luôn nhanh hơn | Tốn stack, PID, scheduler, lock | Giới hạn và đo concurrency |
-| Queue giới hạn 100 thì toàn hệ chỉ giữ 100 job | Còn task đang chờ put và request chưa đưa vào queue | Giới hạn tổng pipeline |
-| Tăng connection pool luôn giúp DB | DB có thể nghẽn hơn | Đo DB throughput, locks và wait time |
-| Timeout chứng minh server chưa thực thi | Response có thể mất sau commit | Kiểm tra trạng thái/idempotency |
-| Retry càng nhiều càng chắc thành công | Retry storm và hiệu ứng trùng | Deadline, backoff, jitter, reconciliation |
-| Container restart khôi phục công việc | State in-memory bị mất | Persist, queue/replay, dedup |
-| Đồ thị hiện tại thấp là không có peak | Sampling có thể bỏ qua spike | Đo high-water và peak theo scope |
-| Một error code luôn chỉ ra một nguyên nhân | Ngữ cảnh và API khác nhau | Dùng log, metric và đường gọi |
-| Tất cả lỗi tài nguyên là lỗi kernel | Có quota/pool/cache và policy ở ứng dụng/DB | Xác định tầng chịu trách nhiệm |
+| Out of RAM always raises `MemoryError` | OOM killer can terminate the process | Check OOM kills, cgroups, and runtime status |
+| Large VMS means that much RAM is in use | VMS includes un-resident virtual mappings | Inspect RSS/PSS/USS and mapping types |
+| High RSS guarantees a memory leak | May be caches, allocator arenas, shared pages | Check trends, live objects, and scope |
+| `gc.collect()` returns all RAM | Allocators retain pools; native memory sits outside GC | Identify the real allocator and objects |
+| Host has free RAM so container won't OOM | Cgroup enforces its own hard limit | Inspect `memory.max`/`memory.events` |
+| Slow CPU always raises an exception | May be throttled or waiting in run queue | Measure CPU quota/throttling/latency |
+| Disk has free bytes so file creation always works | Out of inodes/quota/metadata or read-only | Check exact filesystem, `df -i`, quotas |
+| `ENOSPC` means out of RAM | Typically a storage/filesystem context | Check the failing syscall and mount |
+| Every write error happens on `write` | Buffering and delayed writeback exist | Handle `flush`/`fsync`/`close` and commit |
+| `write` returning success means power-loss durable | Multi-tier caches sit below | Follow specific durability contracts |
+| Checking `df` beforehand suffices | TOCTOU, quotas, and races | Handle errors on the real write |
+| `os.replace` is a universal transaction | Applies only to namespace per API bounds | Separate atomic visibility, durability, multi-file |
+| Opening files costs no scarce resources | FDs/handles are bounded | Use context managers and manage lifecycles |
+| Raising `ulimit -n` fixes an FD leak | Leak simply climbs to the new cap | Fix the handle lifecycle |
+| Adding threads always speeds things up | Costs stack, PIDs, scheduling, locks | Bound and measure concurrency |
+| Queue `maxsize=100` bounds total memory to 100 jobs | Waiting `put` tasks and unqueued requests still exist | Bound the entire pipeline |
+| Increasing DB pool size always helps the DB | Can overwhelm the DB further | Measure DB throughput, locks, and wait time |
+| Timeout proves the server never ran the request | Response may drop after commit | Check status/idempotency |
+| Retrying harder guarantees success | Retry storms and duplicate side effects | Deadlines, backoff, jitter, reconciliation |
+| Container restarts restore lost work | In-memory state is wiped | Persist, replay queues/logs, deduplicate |
+| Low current chart means no spike | Coarse polling misses short peaks | Measure high-water marks and scoped peaks |
+| One error code always maps to one cause | Contexts and APIs vary | Combine logs, metrics, and call paths |
+| All resource errors are kernel bugs | App/DB quotas, pools, caches, policies exist | Pinpoint the responsible layer |
 
-## 37. Bài tập vận dụng có đáp án
+## 37. Applied Exercises with Answers
 
-### Bài 1 — Phạm vi giới hạn
+### Exercise 1 — Limit Scope
 
-**Đề:** Host còn 8 GiB RAM có thể cấp, nhưng container bị OOM kill ở memory limit 512 MiB. Có mâu thuẫn không?
+**Problem:** The host still has 8 GiB of available RAM, yet a container is OOM-killed at its 512 MiB memory limit. Is there a contradiction?
 
-**Đáp án:** **Không.** Cgroup/container có giới hạn riêng. Phải xem mức charge và events của đúng cgroup, không lấy RAM khả dụng của host để phủ nhận OOM trong container.
+**Answer:** **No.** Cgroups/containers enforce independent limits. Inspect charges and events for that exact cgroup; never use host free RAM to deny a container OOM.
 
-### Bài 2 — VMS và RSS
+### Exercise 2 — VMS vs RSS
 
-**Đề:** VMS=4 GiB, RSS=120 MiB. Có thể kết luận 4 GiB RAM đang bị chiếm không?
+**Problem:** VMS=4 GiB, RSS=120 MiB. Can you conclude 4 GiB of physical RAM is occupied?
 
-**Đáp án:** Không. VMS bao gồm vùng địa chỉ ảo chưa resident; RSS mới gần với trang resident của process ở thời điểm đo, nhưng có thể bao gồm trang shared.
+**Answer:** No. VMS includes non-resident virtual address mappings; RSS approximates currently resident pages of the process, potentially including shared pages.
 
-### Bài 3 — RSS không giảm
+### Exercise 3 — RSS Does Not Drop
 
-**Đề:** `del big_list; gc.collect()`, lượng object sống giảm nhưng RSS vẫn cao. Có chứng minh leak không?
+**Problem:** After `del big_list; gc.collect()`, live objects drop yet RSS remains high. Does that prove a leak?
 
-**Đáp án:** **Không.** Allocator có thể giữ pool, fragmentations và một số trang vẫn resident. Cần đo live objects, USS/PSS, native memory và xu hướng nhiều chu kỳ.
+**Answer:** **No.** Allocators retain arenas, memory may be fragmented, and pages remain resident. Measure live objects, USS/PSS, native allocations, and trends over multiple cycles.
 
-### Bài 4 — Peak vs current
+### Exercise 4 — Peak vs Current
 
-**Đề:** RAM process lần lượt 100, 900, 150 MiB, nhưng dashboard chỉ lấy mẫu đầu/cuối. Điều gì bị bỏ sót?
+**Problem:** Process RAM moves 100 → 900 → 150 MiB, while a dashboard samples only the start and end. What was missed?
 
-**Đáp án:** Đỉnh **900 MiB** có thể không được quan sát; một container limit 512 MiB có thể thất bại ngay trong spike. Phải có phép đo peak phù hợp.
+**Answer:** The **900 MiB** peak went unobserved; a 512 MiB container would fail mid-spike. Appropriate peak telemetry is required.
 
-### Bài 5 — Allocation failure
+### Exercise 5 — Allocation Failure
 
-**Đề:** Vì sao bắt `MemoryError` không bảo vệ đầy đủ process trước OOM?
+**Problem:** Why does catching `MemoryError` fail to fully protect a process from OOM?
 
-**Đáp án:** Kernel có thể kill process không cho Python chạy handler, cấp phát có thể thất bại sau khi một phần trạng thái đã đổi, và runtime/native library có cơ chế lỗi khác.
+**Answer:** The kernel can kill the process without letting Python run exception handlers, allocation can fail after partial state changes, and native libraries/runtimes report failures differently.
 
-### Bài 6 — Cgroup high và max
+### Exercise 6 — Cgroup High vs Max
 
-**Đề:** Service chậm khi `memory.current` vượt `memory.high` nhưng chưa tới `memory.max`. Có chắc bị OOM kill chưa?
+**Problem:** A service slows down when `memory.current` exceeds `memory.high` while remaining under `memory.max`. Was it definitely OOM-killed?
 
-**Đáp án:** Không. `memory.high` có thể gây reclaim/throttling; cần xem PSI, latency, events và trạng thái process. `memory.max` là giới hạn cứng có cơ chế khác.
+**Answer:** No. `memory.high` triggers reclaim/throttling; inspect PSI, latency, events, and process status. `memory.max` is the hard ceiling with different enforcement.
 
-### Bài 7 — Free space
+### Exercise 7 — Free Space
 
-**Đề:** `df -h` còn 20 GiB nhưng tạo file mới trả `ENOSPC`. Nêu ba nguyên nhân khả dĩ.
+**Problem:** `df -h` shows 20 GiB free, yet creating a new file returns `ENOSPC`. Give three possible reasons.
 
-**Đáp án:** Hết inode/metadata; ghi vào mount khác với mount vừa đo; giới hạn/quota hoặc reserved space. Cần kiểm tra `df -i`, mount đích và quota/policy.
+**Answer:** Exhausted inodes/metadata; writing to a different mount than checked; user/project quotas or reserved space. Inspect `df -i`, the exact target mount, and quotas/policies.
 
-### Bài 8 — Quota
+### Exercise 8 — Quota
 
-**Đề:** Một user nhận `EDQUOT` khi ghi file dù filesystem chung vẫn còn dung lượng. Có nên tăng RAM của process không?
+**Problem:** A user gets `EDQUOT` when writing files even though the shared filesystem has free space. Should you increase the process's RAM?
 
-**Đáp án:** **Không.** Đây là hạn mức storage theo user/group/project; cần điều chỉnh usage/quota hoặc vị trí lưu trữ theo chính sách.
+**Answer:** **No.** That is a per-user/group/project storage quota; adjust usage/quotas or storage destination per policy.
 
-### Bài 9 — Read-only filesystem
+### Exercise 9 — Read-Only Filesystem
 
-**Đề:** Viết file nhận `EROFS`. Có nên retry mỗi 10 ms để chờ disk tự có chỗ?
+**Problem:** File writing fails with `EROFS`. Should the program retry every 10 ms waiting for disk space?
 
-**Đáp án:** Không phù hợp nếu filesystem vẫn read-only. Cần xác định mount/policy và xử lý cấu hình; retry dồn dập không sửa được quyền ghi.
+**Answer:** Not appropriate while the filesystem remains read-only. Inspect mount state/policy and fix configuration; tight retries cannot grant write permission.
 
-### Bài 10 — Partial write
+### Exercise 10 — Partial Write
 
-**Đề:** Adapter ghi 5 trong 10 byte rồi `ENOSPC`. Sau khi handler catch lỗi, có thể nói không byte nào được ghi không?
+**Problem:** An adapter writes 5 of 10 bytes and then raises `ENOSPC`. Once the handler catches the error, can you claim zero bytes were written?
 
-**Đáp án:** **Không.** Ghi đã có **tác động một phần**. Cần cơ chế file tạm/transaction hoặc xử lý rollback cụ thể, không coi exception tự hoàn tác.
+**Answer:** **No.** The write had a **partial effect**. Use temporary files/transactions or explicit rollback instead of assuming exceptions undo I/O.
 
-### Bài 11 — Atomic replacement
+### Exercise 11 — Atomic Replacement
 
-**Đề:** Tại sao ghi file tạm rồi `os.replace` thường an toàn hơn truncate trực tiếp file cấu hình?
+**Problem:** Why is writing a temporary file and calling `os.replace` usually safer than truncating a config file directly?
 
-**Đáp án:** Nếu ghi tệp tạm thất bại trước replace, bản cũ thường không bị truncate. Nhưng atomic replace trong phạm vi filesystem **không đồng nghĩa durability sau mất điện**, không bảo đảm transaction nhiều file và có thể cần fsync thư mục.
+**Answer:** If writing the temp file fails before replace, the old version typically remains un-truncated. Still, filesystem-scoped atomic replace **does not equal power-loss durability**, does not form a multi-file transaction, and may need a parent directory `fsync`.
 
-### Bài 12 — Kiểm tra trước ghi
+### Exercise 12 — Pre-Write Space Check
 
-**Đề:** Vì sao `df` báo còn 1 GiB không chứng minh ghi file 900 MiB sẽ thành công?
+**Problem:** Why doesn't `df` showing 1 GiB free guarantee that writing a 900 MiB file will succeed?
 
-**Đáp án:** Quota, metadata, reserved space, concurrent writers và delayed allocation có thể ảnh hưởng. **TOCTOU:** trạng thái đổi giữa lúc kiểm tra và ghi.
+**Answer:** Quotas, metadata, reserved space, concurrent writers, and delayed allocation can interfere. **TOCTOU:** state changes between check and write.
 
-### Bài 13 — File descriptor
+### Exercise 13 — File Descriptors
 
-**Đề:** Process có `RLIMIT_NOFILE` là 1.024 và đã mở gần hết FD. Mở file mới lỗi `EMFILE`, dù RAM và disk còn nhiều. Giải pháp?
+**Problem:** A process has `RLIMIT_NOFILE` of 1,024 and has nearly all FDs open. Opening another file fails with `EMFILE` despite ample RAM and disk. Solution?
 
-**Đáp án:** Đóng các FD không còn cần, sửa leak, quản lý pool/concurrency. Nâng limit chỉ nếu có căn cứ và chính sách cho phép, không thay sửa vòng đời.
+**Answer:** Close unneeded FDs, fix leaks, manage pools/concurrency. Raise limits only when justified and permitted—never as a substitute for lifecycle management.
 
-### Bài 14 — Hết task
+### Exercise 14 — Task Exhaustion
 
-**Đề:** Một container có `pids.max=256`, ứng dụng tạo thêm thread bị lỗi dù CPU còn rảnh. Có thể vì sao?
+**Problem:** A container has `pids.max=256`, and spawning new threads fails even with idle CPU. Why might this happen?
 
-**Đáp án:** Task/thread có thể bị tính vào giới hạn PID của cgroup; số process/thread hiện hành đã đạt quota, hoặc có giới hạn khác. CPU nhàn rỗi không phủ nhận lỗi task count.
+**Answer:** Threads/tasks count toward the cgroup PID limit; active tasks reached quota, or another limit applies. Idle CPU does not rule out task-limit failure.
 
-### Bài 15 — CPU throttling
+### Exercise 15 — CPU Throttling
 
-**Đề:** Service có request latency tăng nhưng không có exception; cgroup `cpu.stat` cho thấy thời gian throttled tăng. Điều đó gợi ý gì?
+**Problem:** Request latency rises with no exceptions thrown; cgroup `cpu.stat` shows increasing throttled time. What does this suggest?
 
-**Đáp án:** Workload có thể đang **chạm CPU quota**, phải chờ lịch CPU. Cần đối chiếu CPU time, request rate và quota, tối ưu workload hoặc điều chỉnh tài nguyên phù hợp.
+**Answer:** The workload is likely **hitting its CPU quota**, forcing tasks to wait for scheduling slices. Compare CPU time, request rate, and quota; optimize work or resize limits accordingly.
 
-### Bài 16 — Disk throughput
+### Exercise 16 — Disk Throughput
 
-**Đề:** Filesystem còn 1 TB nhưng request ghi DB chậm. Có chắc cần thêm dung lượng ổ?
+**Problem:** A filesystem has 1 TB free, yet DB write requests are slow. Does it definitely need more disk capacity?
 
-**Đáp án:** Không. Có thể do **IOPS, latency, queue depth, locks, fsync hoặc truy vấn**. Phải đo hiệu năng I/O, không chỉ capacity.
+**Answer:** No. The cause may be **IOPS, latency, queue depth, locks, `fsync`, or query behavior**. Measure I/O performance, not just capacity.
 
-### Bài 17 — Port exhaustion
+### Exercise 17 — Port Exhaustion
 
-**Đề:** Client tạo hàng nghìn kết nối TCP rất ngắn, gặp lỗi cấp địa chỉ/cổng tạm. Nêu hai cách giảm áp lực.
+**Problem:** A client opens thousands of ultra-short TCP connections and hits ephemeral address/port errors. Name two ways to ease pressure.
 
-**Đáp án:** Tái sử dụng kết nối/connection pool với keep-alive và giới hạn tốc độ/concurrency. Cần xem ephemeral port range, TIME_WAIT và cơ chế OS trước khi đổi cấu hình.
+**Answer:** Reuse connections via pooling/keep-alive and limit connection rate/concurrency. Inspect ephemeral port ranges, `TIME_WAIT`, and OS settings before tuning parameters.
 
-### Bài 18 — DB pool
+### Exercise 18 — DB Pool
 
-**Đề:** DB pool tối đa 20 connection, 100 request cùng truy vấn lâu. Nâng pool lên 500 có chắc cải thiện?
+**Problem:** A DB pool caps at 20 connections while 100 slow queries arrive concurrently. Will bumping the pool to 500 definitely help?
 
-**Đáp án:** Không. DB có thể không chịu nổi số connection/truy vấn song song; cần đo pool wait, query, lock và throughput, giới hạn request và cải thiện transaction.
+**Answer:** No. The DB may crumble under 500 concurrent queries; measure pool wait time, query plans, locks, and throughput, cap concurrency, and shorten transactions.
 
-### Bài 19 — Queue backlog
+### Exercise 19 — Queue Backlog
 
-**Đề:** Producer 2.000 job/s, consumer 1.500 job/s trong 60 giây. Giả sử không có drop/retry, backlog tăng bao nhiêu?
+**Problem:** Producers generate 2,000 jobs/s and consumers finish 1,500 jobs/s for 60 seconds. Assuming no drops/retries, how much does the backlog grow?
 
-**Đáp án:** `(2.000−1.500)×60 = 30.000 job`. Queue hữu hạn sẽ chạm giới hạn và cần backpressure/reject phù hợp.
+**Answer:** `(2,000 − 1,500) × 60 = 30,000 jobs`. A bounded queue hits capacity and requires appropriate backpressure/rejection.
 
-### Bài 20 — Queue và task chờ
+### Exercise 20 — Queues and Waiting Tasks
 
-**Đề:** Có `asyncio.Queue(maxsize=100)` nhưng ứng dụng tạo 1 triệu task `put` đang chờ. Bộ nhớ hệ thống chắc chắn bị giới hạn chỉ bởi 100 phần tử không?
+**Problem:** With `asyncio.Queue(maxsize=100)`, the app creates 1 million tasks blocked in `put`. Is system memory strictly bounded to 100 items?
 
-**Đáp án:** **Không.** Mỗi task chờ cũng tiêu thụ bộ nhớ. Cần giới hạn producer, số request được nhận và backlog toàn pipeline.
+**Answer:** **No.** Every waiting task consumes memory too. Bound producers, accepted requests, and pipeline-wide backlog.
 
-### Bài 21 — Retry sai
+### Exercise 21 — Misguided Retries
 
-**Đề:** Ghi file trả `ENOSPC`, một worker retry liên tục không chờ. Vì sao nguy hiểm?
+**Problem:** File writes return `ENOSPC`, and a worker retries tight in a loop with no delay. Why is that dangerous?
 
-**Đáp án:** Tạo tải không giúp khôi phục dung lượng, có thể làm nghẽn log/CPU và che sự cố. Cần báo lỗi, khắc phục storage hoặc chuyển luồng công việc theo policy.
+**Answer:** It generates useless load that cannot free disk space, floods logs/CPU, and masks the incident. Surface the failure, remediate storage, or reroute work per policy.
 
-### Bài 22 — Timeout sau commit
+### Exercise 22 — Timeout After Commit
 
-**Đề:** Server DB commit xong nhưng client timeout trước response. Client retry request “tạo lượt nộp”. Rủi ro gì?
+**Problem:** The server commits to the DB yet the client times out before receiving the response. The client retries its "create submission" request. What is the risk?
 
-**Đáp án:** Tạo **bản ghi/hiệu ứng trùng**. Cần request ID/idempotency key, ràng buộc nhất quán và tra cứu trạng thái trước/tại retry.
+**Answer:** Creating **duplicate records/side effects**. Use request IDs/idempotency keys, consistency constraints, and status lookup before/on retry.
 
-### Bài 23 — Outbox
+### Exercise 23 — Outbox
 
-**Đề:** Relay publish event thành công nhưng crash trước khi ghi nhận đã gửi. Nó có thể publish lại không?
+**Problem:** A relay publishes an event successfully yet crashes before marking it sent. Can it publish the event again?
 
-**Đáp án:** **Có.** Outbox giúp bảo toàn ý định phát khi commit, nhưng consumer vẫn cần idempotency để xử lý event có thể bị giao lại.
+**Answer:** **Yes.** An outbox preserves publishing intent at commit time, so consumers still need idempotency for redelivered events.
 
-### Bài 24 — Cancellation
+### Exercise 24 — Cancellation
 
-**Đề:** Coroutine bị hủy ngay sau khi gửi lệnh thanh toán tới dịch vụ khác. Có thể khẳng định giao dịch chưa thực hiện không?
+**Problem:** A coroutine is canceled right after sending a payment command to an external service. Can you conclude the transaction did not execute?
 
-**Đáp án:** Không. Cancellation local không tự hủy thao tác remote đã gửi. Cần idempotency, truy vấn trạng thái hoặc cơ chế reconciliation.
+**Answer:** No. Local cancellation does not un-send or roll back remote operations. You need idempotency, state lookups, or reconciliation.
 
-### Bài 25 — Resource budget
+### Exercise 25 — Resource Budget
 
-**Đề:** `M_base=100 MiB`, 20 request × 5 MiB/request, cache 70 MiB, overhead 40 MiB, headroom 90 MiB. Budget ước lượng?
+**Problem:** `M_base=100 MiB`, 20 concurrent requests × 5 MiB/request, cache 70 MiB, overhead 40 MiB, headroom 90 MiB. Estimated budget?
 
-**Đáp án:** `100 + 20×5 + 70 + 40 + 90 = 400 MiB`. Đây là **mô hình** cần xác thực với peak cgroup và shared memory thực tế, không là số đo.
+**Answer:** `100 + 20×5 + 70 + 40 + 90 = 400 MiB`. This is a **planning model** requiring validation against real cgroup peaks and shared memory, not a direct measurement.
 
-### Bài 26 — Giữ dữ liệu đã cam kết
+### Exercise 26 — Protecting Committed Data
 
-**Đề:** Upload file thành công vào storage nhưng DB transaction thất bại. Có nên gửi event `AssignmentSubmitted` và trả “thành công” không?
+**Problem:** File upload succeeds to storage, yet the DB transaction fails. Should the system emit `AssignmentSubmitted` and return "success"?
 
-**Đáp án:** Không nếu hợp đồng yêu cầu bản ghi DB đã commit. Cần dọn/đánh dấu đối tượng mồ côi, retry/reconciliation thích hợp, và chỉ phát event nghiệp vụ theo điểm commit thực.
+**Answer:** Not if the contract requires a committed DB record. Clean/mark the orphaned object, apply proper retry/reconciliation, and emit business events strictly per actual commit points.
 
-### Bài 27 — Observability
+### Exercise 27 — Observability
 
-**Đề:** Dashboard RSS lấy mẫu mỗi 30 giây, container OOM vì spike trong 100 ms. Cần thêm dữ liệu gì?
+**Problem:** An RSS chart polls every 30 seconds while the container OOMs on a 100 ms spike. What extra telemetry is needed?
 
-**Đáp án:** Peak cgroup/process, `memory.events`, thời điểm OOM kill, workload/payload, phân rã memory.stat và độ phân giải đo phù hợp. **Sample hiện tại** không đủ phủ nhận spike.
+**Answer:** Process/cgroup peak metrics, `memory.events`, OOM kill timestamps, payload/workload context, `memory.stat` breakdown, and finer measurement resolution. **Current snapshots** cannot disprove spikes.
 
-### Bài 28 — Windows Private Bytes
+### Exercise 28 — Windows Private Bytes
 
-**Đề:** Windows báo Private Bytes 600 MiB, Private Working Set 200 MiB. Có mâu thuẫn không?
+**Problem:** Windows reports Private Bytes 600 MiB and Private Working Set 200 MiB. Is that contradictory?
 
-**Đáp án:** Không. Committed private virtual memory và private resident working set là **hai đại lượng khác nhau** theo Windows.
+**Answer:** No. Committed private virtual memory and private resident working set are **two distinct Windows quantities**.
 
-### Bài 29 — Dọn trước khi phân tích
+### Exercise 29 — Cleaning Before Analyzing
 
-**Đề:** Ổ gần đầy, kỹ sư định xóa mọi file tạm của service nộp bài. Rủi ro?
+**Problem:** Disk is nearly full and an engineer plans to delete every temp file belonging to the submission service. What is the risk?
 
-**Đáp án:** Một số file tạm có thể chứa upload đã được cam kết hoặc đang cần phục hồi; xóa không kiểm tra có thể gây **mất dữ liệu**. Phải phân loại ownership, trạng thái commit và chính sách retention trước khi dọn.
+**Answer:** Some temp files may contain committed uploads or items needed for recovery; unchecked deletion can cause **data loss**. Classify ownership, commit state, and retention rules before deleting.
 
-### Bài 30 — Thiết kế phục hồi
+### Exercise 30 — Resilience Design
 
-**Đề:** Một service thường bị kill khi queue lên cao. Nêu ít nhất bốn biện pháp hệ thống thay vì chỉ tăng RAM.
+**Problem:** A service gets killed whenever its queue grows large. Name at least four architectural fixes beyond simply adding RAM.
 
-**Đáp án:** Giới hạn concurrency và queue, backpressure/reject sớm, streaming/batch nhỏ, phân tích consumer/dependency chậm, idempotency/retry budget, cache có giới hạn, lưu bền request được ACK và đo peak/pressure.
+**Answer:** Bound concurrency and queues, apply backpressure/early rejection, stream/use smaller batches, speed up slow consumers/dependencies, enforce idempotency/retry budgets, bound caches, persist ACKed requests, and monitor peaks/pressure.
 
-## 38. Checklist vận hành và thiết kế
+## 38. Operational and Design Checklist
 
-1. **Scope:** lỗi thuộc request, PID, user, cgroup, filesystem, host hay dịch vụ ngoài?
-2. **Resource:** đang thiếu RAM, địa chỉ ảo, CPU, FD, PID, storage bytes, inode, quota, socket hay DB connection?
-3. **Limit:** soft limit, hard limit, cgroup max, pool size hay policy?
-4. **Metric:** current, peak, counter, rate hay latency?
-5. **Đơn vị:** byte, KiB, MiB, MB, pages, file count, CPU time?
-6. **Shared resources:** có đếm trùng RSS/shared memory hoặc bỏ sót worker không?
-7. **Memory:** phân biệt heap, native, RSS, cgroup và swap?
-8. **Disk:** đã xem đúng mount, free bytes, inodes, quota và read-only state?
-9. **FD/tasks:** có leak handle, thread, process hoặc task chờ không?
-10. **CPU:** bận tính toán hay bị quota throttle, blocked trên I/O/lock?
-11. **I/O:** hết capacity hay nghẽn throughput/latency/IOPS?
-12. **Network:** timeout, reset, refused, port range hay buffer?
-13. **DB:** pool, lock, query plan, transaction lifetime hay I/O?
-14. **Input limits:** một request có thể giữ bao nhiêu byte/bản ghi?
-15. **Concurrency:** tổng request/task/queue/in-flight có giới hạn không?
-16. **Partial effects:** thao tác lỗi có thể đã ghi một phần hay commit từ xa?
-17. **ACK:** chỉ báo thành công sau điểm cam kết đúng hợp đồng?
-18. **Retry:** idempotent, deadline, exponential backoff và jitter?
-19. **Durability:** dữ liệu cần tồn tại sau crash đã được lưu theo cơ chế phù hợp?
-20. **Cleanup:** tài nguyên tạm nào có thể dọn, ai sở hữu?
-21. **Security:** quyền tài khoản, sandbox, quota và ranh giới tin cậy?
-22. **Observability:** request ID, metrics, logs và counters lỗi đủ để điều tra?
-23. **Testing:** có tiêm lỗi/timeout một cách an toàn không?
-24. **Recovery:** restart có khôi phục công việc cần thiết và tránh trùng không?
-25. **Verification:** sau khi sửa, đã đo lại peak, latency và error rate theo tải thật chưa?
+1. **Scope:** is the fault at request, PID, user, cgroup, filesystem, host, or remote service level?
+2. **Resource:** RAM, virtual address space, CPU, FDs, PIDs, storage bytes, inodes, quotas, sockets, or DB connections?
+3. **Limit:** soft limit, hard limit, cgroup max, pool size, or policy?
+4. **Metric:** current, peak, counter, rate, or latency?
+5. **Units:** bytes, KiB, MiB, MB, pages, file count, CPU time?
+6. **Shared accounting:** double-counting RSS/shared memory or missing worker processes?
+7. **Memory:** distinguish heap, native, RSS, cgroup, and swap?
+8. **Disk:** checked exact mount, free bytes, inodes, quotas, and read-only state?
+9. **FDs/tasks:** any handle, thread, process, or blocked-task leaks?
+10. **CPU:** actively computing vs quota-throttled vs blocked on I/O/locks?
+11. **I/O:** out of capacity vs bottlenecked on throughput/latency/IOPS?
+12. **Network:** timeouts, resets, refusals, port exhaustion, or buffer saturation?
+13. **DB:** pools, locks, query plans, transaction lifetime, or I/O?
+14. **Input limits:** max bytes/records accepted per request?
+15. **Concurrency:** total requests/tasks/queues/in-flight work bounded?
+16. **Partial effects:** could a failed call leave partial writes or committed remote state?
+17. **ACK:** confirm success only after passing the contractual commit point?
+18. **Retries:** idempotent, deadline-bound, exponential backoff, and jitter?
+19. **Durability:** critical crash-recovery state persisted appropriately?
+20. **Cleanup:** which temp artifacts are safe to reap and who owns them?
+21. **Security:** account privileges, sandboxes, quotas, and trust boundaries?
+22. **Observability:** request IDs, metrics, logs, and error counters sufficient to investigate?
+23. **Testing:** safely injecting faults/timeouts in isolated tests?
+24. **Recovery:** restarts restore needed work without creating duplicates?
+25. **Verification:** re-measured peak, latency, and error rates under realistic load after fixes?
 
-### Bảng tra cứu ngắn: lỗi → kiểm tra đầu tiên
+### Quick Reference Table: Error → First Checks
 
-| Triệu chứng | Kiểm tra trước |
+| Symptom | First check |
 | --- | --- |
-| `MemoryError` | Kích thước yêu cầu, allocator/runtime, giới hạn memory/address space |
-| OOMKilled | Cgroup `memory.max`, `memory.peak`, `memory.events`, số worker |
-| `ENOSPC` | Filesystem đích, `df -h`, `df -i`, metadata/quota |
-| `EDQUOT` | Quota user/group/project/volume |
-| `EROFS` | Mount đang read-only, policy và trạng thái filesystem |
-| `EMFILE` | FD count vs process soft/hard limit, leak socket/file |
-| `ENFILE` | Tài nguyên bảng file mức hệ thống theo OS |
-| Tạo thread/process thất bại | `pids.max`, task limits, stack/virtual memory |
-| CPU chậm nhưng không lỗi | CPU quota/stat, wait state, profiling |
-| Ghi disk chậm | Latency/IOPS, fsync, filesystem, DB locks |
-| Socket không tạo kết nối | Errno, cổng/địa chỉ, FD limit, network policy |
-| Pool DB timeout | Pool wait, active connections, transaction/lock |
-| Queue backlog tăng | Producer rate, consumer rate, capacity, retry |
-| Client timeout sau gửi | Tìm trạng thái commit, idempotency/reconciliation |
+| `MemoryError` | Requested size, allocator/runtime, memory/address-space limits |
+| OOMKilled | Cgroup `memory.max`, `memory.peak`, `memory.events`, worker counts |
+| `ENOSPC` | Target filesystem, `df -h`, `df -i`, metadata/quotas |
+| `EDQUOT` | User/group/project/volume quotas |
+| `EROFS` | Read-only mount status, policies, filesystem health |
+| `EMFILE` | Open FD count vs soft/hard limits, socket/file leaks |
+| `ENFILE` | System-wide open-file resources per OS |
+| Thread/process spawn failure | `pids.max`, task limits, stack/virtual memory |
+| Slow CPU without errors | CPU quota/stat, wait states, profiling |
+| Slow disk writes | Latency/IOPS, `fsync`, filesystem, DB locks |
+| Socket connection failures | Errno, target port/address, FD limits, network policy |
+| DB pool timeouts | Pool wait, active connections, transactions/locks |
+| Growing queue backlog | Producer rate, consumer rate, capacity, retries |
+| Client timeout after send | Lookup commit status, idempotency/reconciliation |
 
-## 39. Kết luận
+## 39. Conclusion
 
-**Giới hạn tài nguyên** không chỉ là số RAM hoặc dung lượng ổ đĩa. Mỗi chương trình còn dùng CPU time, địa chỉ ảo, process/thread, file descriptor, socket, cổng mạng, bộ đệm, inode, connection pool và hàng đợi. Giới hạn có thể nằm ở **process, user, cgroup/container, filesystem, host hoặc một dịch vụ từ xa**. Vì vậy, một request thất bại dù máy “vẫn còn tài nguyên” là tình huống có thể hoàn toàn hợp lý khi **một giới hạn hẹp hơn** đã bị chạm.
+**Resource limits** encompass far more than RAM bytes or disk capacity. Every program also consumes CPU time, virtual address space, processes/threads, file descriptors, sockets, network ports, buffers, inodes, connection pools, and queues. Limits live across **process, user, cgroup/container, filesystem, host, and remote service** boundaries. Consequently, a request failing while the physical host "still looks idle" is completely natural once a **narrower limit** is hit.
 
-**Cạn bộ nhớ** có thể biểu hiện bằng allocation failure, memory pressure, swap/thrashing hoặc **OOM kill không có ngoại lệ ở ứng dụng**. **Cạn dung lượng** có thể là hết byte, inode, quota, giới hạn kích thước file hoặc chỉ là filesystem read-only. Các dạng thất bại khác như **hết FD/task, CPU throttling, nghẽn I/O, cạn socket/connection và queue tăng vô hạn** có thể kéo theo nhau, khiến triệu chứng cuối cùng không phản ánh nguyên nhân gốc ban đầu.
+**Memory exhaustion** can appear as allocation failure, memory pressure, swap/thrashing, or an **OOM kill throwing no in-app exception**. **Storage exhaustion** can mean out of bytes, out of inodes, quotas, file-size limits, or simply a read-only mount. Other failures—such as **FD/task exhaustion, CPU throttling, I/O saturation, socket/connection exhaustion, and unbounded queues**—cascade into one another, hiding the original root cause behind downstream symptoms.
 
-Thiết kế có khả năng phục hồi đòi hỏi **giới hạn tài nguyên trước khi cấp phát, quản lý vòng đời, streaming, concurrency budget, backpressure, error handling rõ ràng, điểm commit bền vững, idempotency và retry có giới hạn**. Khi đo, phải ghi rõ **metric, phạm vi, đơn vị, current/peak và độ phân giải thời gian**, rồi đối chiếu với hậu quả thực tế như latency, error rate và dữ liệu bị ảnh hưởng. Những nguyên tắc này nối trực tiếp tư duy về thuật toán và cấu trúc dữ liệu với thực tế vận hành của hệ điều hành, mạng và cơ sở dữ liệu: **một chương trình đúng không chỉ cho kết quả đúng khi còn tài nguyên, mà còn cần thất bại có kiểm soát và bảo toàn những cam kết đã đưa ra khi tài nguyên không còn đủ.**
+Resilient design demands **bounding resources before allocation, managing lifecycles, streaming, concurrency budgets, backpressure, explicit error handling, durable commit points, idempotency, and bounded retries**. When measuring, always state **metric, scope, unit, current vs peak, and sampling resolution**, then tie numbers to real outcomes like latency, error rate, and affected data. These principles connect algorithm and data-structure thinking straight to real-world operating systems, networks, and databases: **a correct program does not merely produce the right answer when resources are plentiful—it fails gracefully and protects its commitments when resources run out.**

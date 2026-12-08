@@ -1,195 +1,195 @@
-# Giới hạn string, number, array và nested object
+# Bounding strings, numbers, arrays, and nested objects
 
-Trong chương **Input validation API** của module `SECURITY_API_SECURITY`, giới hạn kích thước và miền giá trị của dữ liệu đầu vào là một kiểm soát bảo mật quan trọng. Một request có JSON hợp lệ và token hợp lệ vẫn có thể làm cạn CPU, memory, database connection hoặc quota của dịch vụ ngoài nếu API chấp nhận chuỗi quá dài, số không có giới hạn, mảng hàng triệu phần tử hoặc object lồng nhau quá sâu.
+In the **Input validation API** chapter of module `SECURITY_API_SECURITY`, bounding input sizes and value domains is a critical security control. A request with valid JSON and a valid token can still exhaust CPU, memory, database connections, or external service quotas if the API accepts excessively long strings, unbounded numbers, arrays with millions of elements, or deeply nested objects.
 
-Validation cần được thiết kế ngay trong API contract và thực thi ở server trước khi dữ liệu đi vào nghiệp vụ. Với mỗi endpoint, hãy xác định field nào được nhận, kiểu dữ liệu nào hợp lệ, độ dài/số lượng tối đa, miền giá trị, độ sâu cấu trúc và kích thước toàn request. Mục tiêu là nhận đúng dữ liệu nghiệp vụ cần thiết với chi phí xử lý có thể dự đoán được.
+Validation must be designed right into the API contract and enforced on the server before data enters business logic. For each endpoint, specify which fields are accepted, which data types are valid, maximum lengths/counts, value ranges, structural depth, and total request size. The goal is to accept only the necessary business data with predictable processing costs.
 
-## 1. Vì sao phải giới hạn đầu vào?
+## 1. Why bound inputs?
 
-Không có giới hạn, attacker có thể khai thác các hành vi tưởng như bình thường:
+Without limits, attackers can abuse seemingly normal requests:
 
-- Gửi chuỗi dài hàng trăm MB khiến parser, validator, log hoặc database tốn bộ nhớ.
-- Gửi số có hàng triệu chữ số hoặc exponent rất lớn khiến phép chuyển đổi và tính toán tốn CPU.
-- Gửi mảng có hàng trăm nghìn phần tử khiến server tạo quá nhiều object, truy vấn hoặc message.
-- Gửi object lồng nhau hàng nghìn cấp khiến JSON parser, validator hoặc serializer tràn stack.
-- Gửi nhiều key tùy ý trong object metadata khiến map, index và storage phình to.
-- Gửi chuỗi được thiết kế để regex backtracking kéo dài, làm một request chiếm CPU lâu.
-- Gửi request hợp lệ theo từng field nhưng tổng payload quá lớn, vượt khả năng xử lý của service.
+- Sending strings hundreds of MB long, causing parsers, validators, logs, or databases to consume excessive memory.
+- Sending numbers with millions of digits or huge exponents, causing conversion and computation to spike CPU.
+- Sending arrays with hundreds of thousands of elements, forcing the server to create excessive objects, queries, or messages.
+- Sending objects nested thousands of levels deep, causing stack overflows in JSON parsers, validators, or serializers.
+- Sending arbitrary keys in metadata objects, bloating maps, indexes, and storage.
+- Sending strings crafted to trigger prolonged regex backtracking, keeping a single request occupying CPU.
+- Sending requests valid at the individual field level whose combined payload is too large, exceeding service capacity.
 
-Các trường hợp này có thể dẫn đến denial of service, tăng chi phí, làm chậm tenant khác hoặc tạo dữ liệu không nhất quán. Giới hạn đầu vào cũng bảo vệ các hệ thống downstream: database, search engine, message broker, email provider và third-party API.
+These cases can lead to denial of service, increased costs, degraded performance for other tenants, or inconsistent data. Input limits also protect downstream systems: databases, search engines, message brokers, email providers, and third-party APIs.
 
-### 1.1. Validation không chỉ là kiểm tra kiểu
+### 1.1. Validation is more than type checking
 
-Kiểu dữ liệu trả lời câu hỏi “giá trị này là string hay number?”. Validation cần trả lời thêm:
+A data type answers the question "is this value a string or a number?". Validation must also answer:
 
-- Chuỗi dài tối thiểu/tối đa bao nhiêu? Có chấp nhận khoảng trắng, ký tự điều khiển hoặc Unicode nào?
-- Số nằm trong miền nào? Có bao nhiêu chữ số nguyên và chữ số thập phân?
-- Mảng có tối thiểu/tối đa bao nhiêu phần tử? Phần tử có được trùng nhau không?
-- Object có những property nào? Có cho phép property không khai báo không?
-- Object lồng nhau sâu tối đa bao nhiêu cấp? Có giới hạn tổng số node không?
-- Tổng request, số file và kích thước sau giải nén tối đa là bao nhiêu?
+- What are the minimum and maximum string lengths? Are whitespace, control characters, or specific Unicode ranges accepted?
+- What is the numeric range? How many integer and fractional digits are allowed?
+- What are the minimum and maximum array element counts? Are duplicate elements allowed?
+- Which properties does an object have? Are undeclared properties permitted?
+- How deep can nested objects be? Is there a limit on total node count?
+- What are the maximum total request size, file count, and decompressed size?
 
-Một giá trị có thể đúng kiểu nhưng vẫn không hợp lệ hoặc quá tốn tài nguyên. Ví dụ `pageSize` là integer nhưng giá trị `2000000` không phù hợp; `comment` là string nhưng chứa 10 MB; `items` là array hợp lệ nhưng có 50.000 phần tử.
+A value can have the right type and still be invalid or overly expensive. For example, `pageSize` is an integer, but `2000000` is inappropriate; `comment` is a string, yet it holds 10 MB; `items` is a valid array, yet it contains 50,000 elements.
 
-### 1.2. Phân biệt giới hạn theo field và giới hạn toàn request
+### 1.2. Distinguishing per-field limits from whole-request limits
 
-Giới hạn từng field không thay thế giới hạn toàn request. Một object có 100 field, mỗi field dài 10 KB, có thể tạo payload lớn dù từng field nằm dưới giới hạn riêng.
+Per-field limits do not replace whole-request limits. An object with 100 fields, each 10 KB long, can still create a large payload even though every individual field stays under its own threshold.
 
-| Phạm vi | Ví dụ giới hạn | Mục tiêu |
+| Scope | Example limit | Goal |
 |---|---|---|
-| Một string | `displayName` tối đa 120 ký tự | Giới hạn chi phí xử lý và lưu trữ của field |
-| Một number | `quantity` từ 1 đến 1.000 | Ngăn giá trị tràn hoặc gây tính toán bất thường |
-| Một array | Tối đa 50 dòng hàng | Giới hạn vòng lặp, truy vấn và fan-out |
-| Một object | Tối đa 30 property được khai báo | Giữ schema ổn định và tránh metadata tùy ý |
-| Độ sâu cấu trúc | Tối đa 20 hoặc 32 cấp theo use case | Ngăn parser/validator đệ quy quá sâu |
-| Toàn request | Tối đa 1 MB cho JSON endpoint | Giới hạn body trước khi parse |
-| Upload | Tối đa 20 MB/file và 50 MB/request | Kiểm soát streaming, storage và xử lý file |
+| Single string | `displayName` max 120 characters | Bound processing and storage cost of the field |
+| Single number | `quantity` from 1 to 1,000 | Prevent overflow or abnormal calculations |
+| Single array | Max 50 line items | Bound loops, queries, and fan-out |
+| Single object | Max 30 declared properties | Keep schema stable and avoid arbitrary metadata |
+| Structural depth | Max 20 or 32 levels depending on use case | Prevent overly deep recursion in parsers/validators |
+| Whole request | Max 1 MB for JSON endpoints | Bound body size before parsing |
+| Upload | Max 20 MB/file and 50 MB/request | Control streaming, storage, and file processing |
 
-Các con số trong ví dụ chỉ minh họa. Mỗi endpoint cần chọn ngưỡng dựa trên yêu cầu nghiệp vụ, giới hạn database, hạ tầng và chi phí downstream; không sao chép một mức chung cho mọi API.
+Numbers in these examples are illustrative. Each endpoint must choose thresholds based on business needs, database limits, infrastructure, and downstream costs; do not copy one generic limit across every API.
 
-## 2. Xác định giới hạn trong API contract
+## 2. Defining limits in the API contract
 
-Contract phải là nguồn thống nhất cho frontend, backend, tester và đối tác tích hợp. Với mỗi operation, mô tả rõ schema request, field bắt buộc, field tùy chọn, miền giá trị, giới hạn kích thước và cách xử lý field không được khai báo.
+The contract must be the single source of truth for frontend, backend, testers, and integration partners. For each operation, clearly document the request schema, required fields, optional fields, value domains, size limits, and how undeclared fields are handled.
 
-### 2.1. Những thuộc tính schema thường dùng
+### 2.1. Common schema constraints
 
-| Loại dữ liệu | Ràng buộc | Ý nghĩa |
+| Data type | Constraints | Meaning |
 |---|---|---|
-| String | `minLength`, `maxLength` | Độ dài tối thiểu/tối đa |
-| String | `pattern`, `enum`, `format` | Cấu trúc hoặc tập giá trị được chấp nhận |
-| Number | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` | Biên số |
-| Number | `multipleOf` | Bước giá trị hợp lệ |
-| Integer | `minimum`, `maximum` | Miền số nguyên |
-| Array | `minItems`, `maxItems` | Số phần tử |
-| Array | `uniqueItems` | Không cho phần tử trùng theo semantics của schema |
-| Object | `required`, `properties` | Field bắt buộc và field được khai báo |
-| Object | `minProperties`, `maxProperties` | Số property tối thiểu/tối đa |
-| Object | `additionalProperties` | Chính sách với property ngoài schema |
-| Nested schema | `$ref`, `items`, `properties` | Ràng buộc đệ quy cho cấu trúc con |
+| String | `minLength`, `maxLength` | Minimum/maximum length |
+| String | `pattern`, `enum`, `format` | Accepted structure or set of values |
+| Number | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` | Numeric bounds |
+| Number | `multipleOf` | Valid step increment |
+| Integer | `minimum`, `maximum` | Integer range |
+| Array | `minItems`, `maxItems` | Number of elements |
+| Array | `uniqueItems` | Disallow duplicate elements per schema semantics |
+| Object | `required`, `properties` | Required fields and declared fields |
+| Object | `minProperties`, `maxProperties` | Minimum/maximum property count |
+| Object | `additionalProperties` | Policy for properties outside the schema |
+| Nested schema | `$ref`, `items`, `properties` | Recursive constraints for sub-structures |
 
-`format` như `email`, `date-time` hoặc `uri` có thể chỉ mang ý nghĩa annotation nếu validator không bật format assertion. Không giả định mọi công cụ OpenAPI đều thực thi `format` giống nhau. Với quy tắc bảo mật quan trọng, cần validation server-side rõ ràng và test tương ứng.
+`format` values like `email`, `date-time`, or `uri` may act merely as annotations if the validator does not enable format assertion. Do not assume all OpenAPI tools enforce `format` identically. For security-critical rules, implement explicit server-side validation and corresponding tests.
 
-### 2.2. Contract phải quy định hành vi khi vượt giới hạn
+### 2.2. The contract must define behavior when limits are exceeded
 
-Khi dữ liệu không hợp lệ, API nên từ chối toàn bộ request theo một cấu trúc lỗi ổn định. Không tự động cắt chuỗi, bỏ phần tử dư hoặc ép số về giới hạn mà không được contract công bố. Silent truncation có thể làm thay đổi ý nghĩa dữ liệu, tạo sai lệch giữa client và server hoặc làm thay đổi nội dung được ký.
+When data is invalid, the API should reject the entire request using a consistent error structure. Do not silently truncate strings, drop excess elements, or clamp numbers to bounds unless explicitly stated in the contract. Silent truncation can alter data meaning, create discrepancies between client and server, or corrupt signed content.
 
-Với bulk operation, cần quy định rõ all-or-nothing hay partial success. Nếu một phần tử vượt validation, API có thể từ chối toàn bộ batch hoặc trả kết quả theo từng phần tử theo contract. Không để implementation quyết định ngẫu nhiên theo thứ tự xử lý.
+For bulk operations, explicitly specify all-or-nothing vs. partial success. If one element fails validation, the API can reject the entire batch or return per-element results according to the contract. Never leave implementation behavior dependent on arbitrary processing order.
 
-## 3. Giới hạn string
+## 3. Bounding strings
 
-String là kiểu dữ liệu xuất hiện nhiều nhất trong API: tên, mô tả, mã định danh, email, địa chỉ, filter, token và nội dung ghi chú. Một giới hạn string tốt phải tính đến độ dài, encoding, normalization, ký tự được phép và cách sử dụng downstream.
+Strings are the most common data type in APIs: names, descriptions, identifiers, emails, addresses, filters, tokens, and notes. Effective string limits must account for length, encoding, normalization, allowed characters, and downstream usage.
 
-### 3.1. Đặt minLength và maxLength theo nghiệp vụ
+### 3.1. Set minLength and maxLength per business logic
 
-Không đặt một giới hạn lớn tùy tiện như 1 MB cho mọi string. Hãy đặt theo ý nghĩa field:
+Do not set an arbitrary large limit like 1 MB for every string. Size each limit by field meaning:
 
-| Field | Ví dụ giới hạn | Ghi chú |
+| Field | Example limit | Notes |
 |---|---:|---|
-| Username | 3–40 | Quy tắc ký tự và tính duy nhất cần được định nghĩa |
-| Display name | 1–120 | Có thể cho phép Unicode và khoảng trắng |
-| SKU | 1–32 | Thường dùng allowlist ký tự ASCII |
-| Email | Tối đa theo contract/hệ thống mail | Cần thống nhất giới hạn với database và provider |
-| Search query | 1–200 | Giới hạn thêm số token và độ phức tạp truy vấn |
-| Comment | 0–2.000 | Kiểm tra cả tổng payload và quy tắc lưu trữ |
-| Country code | Đúng 2 ký tự | Có thể dùng enum hoặc pattern theo chuẩn được chọn |
-| URL callback | Giới hạn độ dài riêng | Sau validation cú pháp còn cần policy outbound/SSRF |
+| Username | 3–40 | Character rules and uniqueness must be defined |
+| Display name | 1–120 | May allow Unicode and spaces |
+| SKU | 1–32 | Usually uses an ASCII character allowlist |
+| Email | Max per contract/mail system | Align limits with database and mail provider |
+| Search query | 1–200 | Also bound token count and query complexity |
+| Comment | 0–2,000 | Check total payload and storage rules as well |
+| Country code | Exactly 2 characters | Can use an enum or pattern per chosen standard |
+| Callback URL | Separate length limit | After syntax validation, still enforce outbound/SSRF policy |
 
-`minLength` và `maxLength` cần phản ánh semantics. Với field bắt buộc, kết hợp kiểm tra không rỗng/không chỉ có whitespace. Với field tùy chọn, phân biệt rõ không có field, `null`, chuỗi rỗng và chuỗi chỉ có khoảng trắng.
+`minLength` and `maxLength` must reflect semantics. For required fields, combine with checks for non-empty/non-whitespace-only values. For optional fields, distinguish clearly between an omitted field, `null`, an empty string, and a whitespace-only string.
 
-### 3.2. Ký tự, code point, grapheme và byte không giống nhau
+### 3.2. Characters, code points, graphemes, and bytes are not the same
 
-“Độ dài chuỗi” có thể được đo theo nhiều cách:
+"String length" can be measured in multiple ways:
 
-- Byte sau khi encode UTF-8.
-- Unicode code point.
-- UTF-16 code unit mà một số runtime dùng trong `String.length()`.
-- Grapheme cluster mà người dùng nhìn thấy như một ký tự.
+- Bytes after UTF-8 encoding.
+- Unicode code points.
+- UTF-16 code units, which some runtimes use in `String.length()`.
+- Grapheme clusters, which users perceive as single characters.
 
-Ví dụ một emoji có thể gồm nhiều code point hoặc code unit; một chữ có dấu có thể được biểu diễn bằng ký tự dựng sẵn hoặc ký tự nền cộng combining mark. Vì vậy, giới hạn 120 “ký tự” có thể cho kết quả khác nhau giữa Java, JavaScript, database và validator JSON Schema nếu không thống nhất cách đo.
+For instance, a single emoji may comprise multiple code points or code units; an accented character may be represented as a precomposed character or a base character plus combining mark. Therefore, a limit of 120 "characters" can yield different results across Java, JavaScript, databases, and JSON Schema validators unless the measurement unit is aligned.
 
-Trong API contract, định nghĩa rõ cách đo và kiểm tra nhất quán giữa các thành phần. JSON Schema đo `minLength`/`maxLength` theo Unicode code point; Java `String.length()` đếm UTF-16 code unit. Với giới hạn lưu trữ hoặc truyền tải, nên có giới hạn byte riêng. Với giới hạn hiển thị, cân nhắc grapheme cluster. Không dùng giới hạn ký tự thay cho giới hạn body byte.
+In the API contract, clearly define how length is measured and enforce it consistently across components. JSON Schema measures `minLength`/`maxLength` in Unicode code points; Java's `String.length()` counts UTF-16 code units. For storage or transmission limits, set separate byte limits. For display limits, consider grapheme clusters. Do not substitute character limits for body byte limits.
 
-### 3.3. Chuẩn hóa Unicode và khoảng trắng
+### 3.3. Unicode normalization and whitespace
 
-Hai chuỗi có thể hiển thị giống nhau nhưng có cách mã hóa Unicode khác nhau. Với username, mã tìm kiếm hoặc định danh cần so sánh, hãy xác định normalization form phù hợp (thường xem xét NFC) trước khi kiểm tra tính duy nhất và lưu trữ. Cần kiểm tra sau normalization vì quá trình chuẩn hóa có thể thay đổi độ dài.
+Two strings can look identical yet have different Unicode encodings. For usernames, lookup codes, or identifiers that require comparison, select an appropriate normalization form (commonly NFC) before checking uniqueness and storing. Validate lengths after normalization because normalization can alter length.
 
-Không áp dụng normalization tùy tiện cho password, token, chữ ký hoặc dữ liệu opaque vì điều đó có thể làm thay đổi giá trị mà client đã gửi. Với mật khẩu, không trim hoặc đổi hoa/thường trừ khi chính sách xác thực quy định rõ.
+Do not arbitrarily normalize passwords, tokens, signatures, or opaque data, as doing so can alter the exact value the client sent. For passwords, do not trim or alter casing unless authentication policy explicitly specifies it.
 
-Đối với tên và địa chỉ, tránh loại bỏ mọi dấu hoặc chỉ cho phép ASCII nếu nghiệp vụ cần hỗ trợ tiếng Việt và các ngôn ngữ khác. Với mã kỹ thuật như SKU, mã quốc gia hoặc enum, allowlist hẹp thường phù hợp hơn.
+For names and addresses, avoid stripping all diacritics or restricting to ASCII if the business supports Vietnamese and other languages. For technical codes such as SKUs, country codes, or enums, a narrow allowlist is generally more suitable.
 
-### 3.4. Allowlist ký tự theo mục đích
+### 3.4. Character allowlists by purpose
 
-Không có một regex “chống injection” dùng được cho mọi string. Hãy xác định tập ký tự theo semantics:
+There is no single "anti-injection" regex applicable to every string. Define character sets by semantics:
 
-- SKU hoặc mã nội bộ: chữ hoa, chữ số, `_` và `-` nếu cần.
-- Country code: enum hoặc tập mã được hỗ trợ.
-- Username: quy tắc Unicode/ASCII, khoảng trắng và dấu phân cách được công bố.
-- Free-text: chấp nhận ngôn ngữ tự nhiên nhưng giới hạn độ dài, ký tự điều khiển và cách render.
-- URL: parse bằng thư viện URI, sau đó áp dụng allowlist scheme/host và policy SSRF nếu server sẽ truy cập URL.
+- SKUs or internal codes: uppercase letters, digits, `_`, and `-` if needed.
+- Country codes: enum or supported code set.
+- Usernames: published Unicode/ASCII, space, and separator rules.
+- Free-text: accept natural language, but bound length, control characters, and rendering context.
+- URLs: parse with a URI library, then apply scheme/host allowlists and SSRF policies if the server will access the URL.
 
-Không từ chối toàn bộ dấu nháy, dấu gạch hoặc ký tự `<` như một biện pháp chống SQL injection/XSS chung. Dữ liệu cần được truy vấn bằng parameterized query và encode theo ngữ cảnh khi hiển thị. Validation cú pháp không thay thế output encoding hoặc query parameterization.
+Do not reject all quotes, hyphens, or `<` characters as a generic defense against SQL injection or XSS. Data must be queried with parameterized queries and encoded per output context when rendered. Syntax validation does not replace output encoding or query parameterization.
 
-### 3.5. Cẩn thận với regex và ReDoS
+### 3.5. Beware of regexes and ReDoS
 
-Regex phức tạp có thể có thời gian chạy tăng theo cấp số nhân khi gặp chuỗi được chế tạo đặc biệt (Regular Expression Denial of Service). Tránh nested quantifier và các nhánh mơ hồ như `(a+)+`, `(.*a){n}`. Đặt giới hạn độ dài trước khi chạy regex, ưu tiên pattern đơn giản và kiểm tra bằng input xấu.
+Complex regexes can experience exponential runtime on specially crafted strings (Regular Expression Denial of Service). Avoid nested quantifiers and ambiguous branches such as `(a+)+` or `(.*a){n}`. Enforce length limits before running regexes, prefer simple patterns, and test with adversarial inputs.
 
-Ví dụ pattern mã SKU đơn giản:
+Example simple SKU pattern:
 
 ```regex
 ^[A-Z0-9][A-Z0-9_-]{0,31}$
 ```
 
-Pattern này giới hạn tối đa 32 ký tự theo tập cho phép. Không dùng cùng pattern cho tên người hoặc địa chỉ vì sẽ loại bỏ dữ liệu hợp lệ.
+This pattern limits values to at most 32 characters within the allowed set. Do not reuse this same pattern for personal names or addresses, as it would reject valid data.
 
-### 3.6. Kiểm tra format không đồng nghĩa xác minh thực tế
+### 3.6. Format validation is not real-world verification
 
-`@Email` hoặc `format: email` chỉ kiểm tra một phần cú pháp. Nó không chứng minh mailbox tồn tại, thuộc người dùng hay có thể nhận thư. Tương tự, `format: uri` không chứng minh URL an toàn để server truy cập. Với số điện thoại, parser có thể chuẩn hóa định dạng nhưng không chứng minh số đó thuộc caller.
+`@Email` or `format: email` only checks partial syntax. It does not prove the mailbox exists, belongs to the user, or can receive mail. Likewise, `format: uri` does not prove a URL is safe for the server to fetch. For phone numbers, a parser can normalize formatting, yet it cannot prove the number belongs to the caller.
 
-Tách các bước: validation cú pháp, xác minh quyền sở hữu hoặc quan hệ nghiệp vụ, rồi mới thực hiện side effect như gửi email/SMS hoặc truy cập mạng.
+Separate the steps: syntax validation, ownership or business relationship verification, and only then side effects such as sending email/SMS or making network requests.
 
-## 4. Giới hạn number và integer
+## 4. Bounding numbers and integers
 
-Number cần giới hạn miền giá trị, độ chính xác, scale và cách biểu diễn. Chỉ kiểm tra “là số” có thể để lọt giá trị âm, số quá lớn, số có hàng nghìn chữ số hoặc phép tính gây overflow.
+Numbers require bounds on range, precision, scale, and representation. Checking only "is a number" can allow negative values, huge numbers, numbers with thousands of digits, or calculations that overflow.
 
-### 4.1. Đặt minimum và maximum
+### 4.1. Set minimum and maximum
 
-Với mỗi số, xác định:
+For each number, define:
 
-- Giá trị nhỏ nhất/lớn nhất theo nghiệp vụ.
-- Có chấp nhận số âm, zero hoặc số thập phân không.
-- Đơn vị đo: đồng, cent, byte, giây, phần trăm, mét hay số lượng.
-- Có cho phép số mũ/scientific notation không.
-- Cách xử lý giá trị vượt biên: từ chối, không tự clamp.
+- Minimum and maximum values per business logic.
+- Whether negative numbers, zero, or decimals are accepted.
+- Unit of measurement: VND, cents, bytes, seconds, percent, meters, or count.
+- Whether scientific/exponential notation is allowed.
+- Behavior on out-of-bounds values: reject, never clamp silently.
 
-Ví dụ:
+Examples:
 
-| Field | Kiểu | Miền giá trị ví dụ |
+| Field | Type | Example range |
 |---|---|---|
-| `quantity` | Integer | 1–1.000 |
+| `quantity` | Integer | 1–1,000 |
 | `pageSize` | Integer | 1–100 |
-| `discountPercent` | Decimal | 0–100, tối đa 2 chữ số thập phân |
+| `discountPercent` | Decimal | 0–100, max 2 decimal places |
 | `timeoutSeconds` | Integer | 1–60 |
-| `latitude` | Decimal | -90 đến 90 |
-| `longitude` | Decimal | -180 đến 180 |
-| `fileSizeBytes` | Integer | 0 đến giới hạn upload được công bố |
+| `latitude` | Decimal | -90 to 90 |
+| `longitude` | Decimal | -180 to 180 |
+| `fileSizeBytes` | Integer | 0 to published upload limit |
 
-Các miền trên là ví dụ. Đơn vị phải được ghi rõ trong tên field hoặc schema; không để client gửi `timeout=1000` mà không biết là millisecond hay second.
+These ranges are examples. Units must be explicit in field names or schemas; never let clients send `timeout=1000` without clarity on milliseconds vs. seconds.
 
-### 4.2. Giới hạn precision và scale
+### 4.2. Bound precision and scale
 
-Với decimal, xác định số chữ số nguyên và chữ số thập phân. Ví dụ số tiền có thể giới hạn tối đa 10 chữ số nguyên và 2 chữ số thập phân. Nếu database dùng `DECIMAL(12,2)`, API cần từ chối giá trị vượt precision/scale trước khi insert để tránh bị làm tròn hoặc lỗi muộn.
+For decimals, specify integer digits and fractional digits. For instance, monetary amounts might allow up to 10 integer digits and 2 fractional digits. If the database column is `DECIMAL(12,2)`, the API must reject values exceeding precision/scale before insertion to avoid silent rounding or late failures.
 
-Không dùng binary floating-point cho phép tính tiền. Trong Java, ưu tiên `BigDecimal` với precision/scale và rounding mode được định nghĩa. Có thể dùng số nguyên theo đơn vị nhỏ nhất (ví dụ cents) nếu miền giá trị và currency cho phép. Không để client gửi giá trị có scale tùy ý rồi âm thầm làm tròn.
+Do not use binary floating-point for monetary calculations. In Java, prefer `BigDecimal` with defined precision/scale and rounding modes. Integer minor units (such as cents) can also be used if range and currency rules permit. Never allow clients to submit arbitrary scale and then silently round.
 
-### 4.3. Tránh overflow và số quá lớn
+### 4.3. Prevent overflow and oversized numbers
 
-Giá trị `Integer.MAX_VALUE + 1` có thể tràn khi ép kiểu; phép nhân `quantity * unitPrice` cũng có thể overflow nếu dùng kiểu số không đủ rộng. Kiểm tra biên trước khi tính toán và dùng kiểu phù hợp. Với số nguyên lớn, giới hạn cả số chữ số đầu vào để tránh parse một chuỗi số khổng lồ.
+`Integer.MAX_VALUE + 1` can overflow when cast; `quantity * unitPrice` can also overflow if an insufficiently wide numeric type is used. Check bounds before computation and use appropriate types. For large integers, also limit the number of input digits to avoid parsing huge numeric strings.
 
-JSON chuẩn không biểu diễn `NaN` và `Infinity`, nhưng một số parser hoặc định dạng mở rộng có thể chấp nhận giá trị không hữu hạn. Nếu stack cho phép các giá trị này, từ chối rõ ràng. Không để `NaN` đi vào so sánh vì nhiều phép so sánh với `NaN` không hoạt động như mong đợi.
+Standard JSON does not represent `NaN` or `Infinity`, though some parsers or extended formats may accept non-finite values. If your stack permits them, reject them explicitly. Never let `NaN` enter comparisons, as many comparisons with `NaN` behave unexpectedly.
 
-### 4.4. Dùng integer cho số đếm và tiền theo đơn vị nhỏ
+### 4.4. Use integers for counts and money in minor units
 
-Số lượng, page size, số byte và số lần retry thường nên là integer. Tiền có thể biểu diễn bằng integer theo đơn vị nhỏ nhất:
+Quantities, page sizes, byte counts, and retry counts should generally be integers. Money can be represented as integers in minor units:
 
 ```json
 {
@@ -199,94 +199,94 @@ Số lượng, page size, số byte và số lần retry thường nên là inte
 }
 ```
 
-Tên `unitPriceMinor` cần đi cùng định nghĩa currency và quy tắc đơn vị. Với VND, đơn vị nhỏ nhất theo mô hình ứng dụng có thể là đồng; với currency khác có thể là cent hoặc đơn vị khác. Không giả định mọi currency đều có hai chữ số thập phân.
+The name `unitPriceMinor` must accompany currency definitions and unit rules. For VND, the minor unit in the application model may be dong; for other currencies, it may be cents or another unit. Never assume all currencies have two decimal places.
 
-### 4.5. Tránh ép kiểu hoặc clamp âm thầm
+### 4.5. Avoid silent coercion or clamping
 
-Không chuyển `-1` thành `0`, số quá lớn thành `maximum` hoặc decimal nhiều chữ số thành scale mặc định mà không có contract. Những thay đổi âm thầm có thể làm client hiểu sai kết quả hoặc tạo sai lệch tính tiền. Hãy trả lỗi validation có field path và mã lỗi ổn định.
+Do not turn `-1` into `0`, oversized numbers into `maximum`, or high-scale decimals into a default scale without a contract. Silent changes can mislead clients or cause monetary discrepancies. Return validation errors with field paths and stable error codes.
 
-## 5. Giới hạn array
+## 5. Bounding arrays
 
-Array có thể tạo fan-out lớn trong service: mỗi phần tử có thể sinh truy vấn database, kiểm tra quyền, message hoặc lời gọi provider. Giới hạn array cần tính cả số phần tử, kích thước từng phần tử, tổng kích thước và chi phí xử lý.
+Arrays can create massive fan-out in services: each element may trigger a database query, permission check, message, or provider call. Array bounds must cover element count, per-element size, total size, and processing cost.
 
-### 5.1. Dùng minItems và maxItems
+### 5.1. Use minItems and maxItems
 
-Với mỗi array, định nghĩa số phần tử tối thiểu/tối đa. Ví dụ:
+For every array, define minimum and maximum element counts. Examples:
 
-| Array | Giới hạn ví dụ | Lý do |
-|---|---:|---|
-| `order.items` | 1–50 | Kiểm soát số dòng hàng và phép tính |
-| `recipientIds` | 1–100 | Giới hạn fan-out thông báo |
-| `tags` | 0–20 | Tránh metadata không giới hạn |
-| `sort` | Tối đa 3 điều kiện | Giới hạn query planner và API complexity |
-| `filters` | Tối đa 10 điều kiện | Kiểm soát truy vấn tìm kiếm |
-| `attachmentIds` | 0–10 | Giới hạn file và truy vấn quyền |
+| Array | Example limit | Rationale |
+|---|---|---|
+| `order.items` | 1–50 | Control line items and calculations |
+| `recipientIds` | 1–100 | Bound notification fan-out |
+| `tags` | 0–20 | Prevent unbounded metadata |
+| `sort` | Max 3 criteria | Limit query planner and API complexity |
+| `filters` | Max 10 criteria | Bound search queries |
+| `attachmentIds` | 0–10 | Bound file and permission lookups |
 
-Không cho phép `maxItems` quá lớn chỉ vì database có thể chứa nhiều bản ghi. Với danh sách lớn, dùng pagination, bulk job hoặc streaming protocol có quota thay vì nhận toàn bộ trong một request.
+Do not allow an excessively high `maxItems` merely because the database can store many records. For large lists, use pagination, bulk jobs, or streaming protocols with quotas instead of accepting everything in a single request.
 
-### 5.2. Validate từng phần tử
+### 5.2. Validate every element
 
-`items` có thể có giới hạn số phần tử nhưng từng item vẫn cần schema riêng: field bắt buộc, string length, number range và nested validation. Một array 10 phần tử vẫn có thể nguy hiểm nếu mỗi phần tử chứa object lồng sâu hoặc chuỗi cực lớn.
+`items` may bound the number of elements, yet each item still requires its own schema: required fields, string lengths, numeric ranges, and nested validation. An array of 10 elements can still be dangerous if each element holds deeply nested objects or huge strings.
 
-Với array ID, kiểm tra định dạng và số lượng trước khi truy vấn. Sau đó kiểm tra quyền trên từng đối tượng trong tenant scope. ID hợp lệ về cú pháp không đồng nghĩa caller được thao tác trên đối tượng đó.
+For ID arrays, validate format and count before querying. Then check permissions for every object within the tenant scope. A syntactically valid ID does not mean the caller may act on that object.
 
-### 5.3. Xử lý phần tử trùng nhau
+### 5.3. Handling duplicate elements
 
-Quyết định array có cho phép duplicate không. Nếu không, kiểm tra uniqueness sau khi chuẩn hóa giá trị. `uniqueItems: true` trong JSON Schema so sánh theo semantics JSON; nó không thay thế kiểm tra uniqueness theo business key sau normalization.
+Decide whether an array allows duplicates. If not, check uniqueness after value normalization. `uniqueItems: true` in JSON Schema compares by JSON semantics; it does not replace business-key uniqueness checks after normalization.
 
-Ví dụ `ABC-1` và `abc-1` có thể là cùng một mã nếu hệ thống không phân biệt hoa thường. Tương tự, số điện thoại có thể có nhiều cách viết nhưng cùng một số sau khi chuẩn hóa. Deduplicate theo canonical value trước khi tính quota hoặc fan-out.
+For example, `ABC-1` and `abc-1` may be the same code if the system is case-insensitive. Likewise, phone numbers can be written in multiple ways yet normalize to the same number. Deduplicate on canonical values before counting against quotas or fan-out.
 
-### 5.4. Bulk operation cần giới hạn và semantics rõ
+### 5.4. Bulk operations need clear limits and semantics
 
-Với bulk create/update/delete, cần xác định:
+For bulk create/update/delete, define:
 
-- Số ID tối đa trong một batch.
-- Có cho phép partial success hay all-or-nothing.
-- Một phần tử lỗi có làm rollback toàn bộ không.
-- Response có trả kết quả từng phần tử không.
-- Quota tính theo request hay theo từng phần tử.
-- Retry batch có thể lặp side effect hay không.
+- Maximum number of IDs in a batch.
+- Whether partial success or all-or-nothing applies.
+- Whether one failing element rolls back the entire batch.
+- Whether the response returns per-element results.
+- Whether quotas are billed per request or per element.
+- Whether batch retries can repeat side effects.
 
-Không cho một request chứa hàng chục nghìn ID rồi xử lý đồng bộ. Dùng job bất đồng bộ có trạng thái, giới hạn số job và quota riêng. Worker phải kiểm tra tenant và authorization theo policy tại thời điểm được chọn trong contract.
+Do not accept tens of thousands of IDs in one request and process them synchronously. Use asynchronous jobs with status tracking, job limits, and separate quotas. Workers must enforce tenant and authorization policies at the point specified in the contract.
 
-### 5.5. Pagination là một phần của giới hạn array
+### 5.5. Pagination is part of array bounding
 
-Endpoint list cần giới hạn `pageSize` ở server, ngay cả khi client gửi giá trị lớn. Không tin `limit` hoặc `size` từ client. Cursor phải được ràng buộc với query, tenant và phạm vi quyền; không để cursor cũ bỏ qua filter. Với offset pagination, giới hạn offset hoặc chuyển sang cursor nếu offset lớn gây truy vấn đắt.
+List endpoints must cap `pageSize` on the server, even if the client sends a large value. Do not blindly trust `limit` or `size` from the client. Cursors must be bound to the query, tenant, and permission scope; never allow an old cursor to bypass filters. For offset pagination, cap the offset or switch to cursors if large offsets cause expensive queries.
 
-## 6. Giới hạn object và nested object
+## 6. Bounding objects and nested objects
 
-Object có thể chứa nhiều property, nested object, array hoặc map. Kiểm soát chỉ ở cấp ngoài cùng không đủ nếu cấu trúc con không có giới hạn.
+Objects can contain many properties, nested objects, arrays, or maps. Top-level controls are insufficient if sub-structures lack bounds.
 
-### 6.1. Khai báo field được phép
+### 6.1. Declare allowed fields
 
-Với object request, khai báo `properties` và `required` rõ ràng. Nếu không có nhu cầu mở rộng metadata tùy ý, đặt `additionalProperties: false` hoặc cơ chế tương đương để từ chối field ngoài schema.
+For request objects, explicitly declare `properties` and `required`. If arbitrary metadata expansion is not needed, set `additionalProperties: false` or an equivalent mechanism to reject undeclared fields.
 
-Điều này giúp ngăn mass assignment. Ví dụ endpoint cập nhật hồ sơ chỉ cho phép `displayName` và `phone`; client thêm `role`, `tenantId`, `ownerId` hoặc `isAdmin` phải bị từ chối hoặc bỏ qua đúng theo contract. Với field server-managed, tốt nhất không bind trực tiếp request vào entity persistence.
+This helps prevent mass assignment. For example, a profile update endpoint only allows `displayName` and `phone`; if a client adds `role`, `tenantId`, `ownerId`, or `isAdmin`, it must be rejected or ignored strictly per contract. For server-managed fields, never bind requests directly to persistence entities.
 
-Nếu cần extension field động, hãy đặt nó trong một object riêng có `maxProperties`, giới hạn key length, kiểu giá trị, tổng byte và allowlist namespace. Không cho phép map metadata chứa object tùy ý không giới hạn.
+If dynamic extension fields are needed, place them inside a dedicated object with `maxProperties`, key length limits, value type restrictions, total byte limits, and namespace allowlists. Do not let metadata maps contain arbitrary unbounded objects.
 
-### 6.2. Giới hạn số property và kích thước map
+### 6.2. Limit property counts and map sizes
 
-`maxProperties` giới hạn số key trong một object. Tuy nhiên, nó không giới hạn độ dài từng key hoặc giá trị; cần có ràng buộc riêng cho property name và value. Map động nên giới hạn:
+`maxProperties` bounds the number of keys in an object. However, it does not limit the length of each key or value; separate constraints are needed for property names and values. Dynamic maps should limit:
 
-- Số key tối đa.
-- Độ dài key tối đa và tập ký tự hợp lệ.
-- Kiểu value được chấp nhận.
-- Độ sâu object/value.
-- Tổng kích thước byte sau encoding.
-- Số lượng phần tử trong array value.
+- Maximum number of keys.
+- Maximum key length and valid character set.
+- Accepted value types.
+- Object/value depth.
+- Total encoded byte size.
+- Number of elements inside array values.
 
-Không dùng map tổng quát cho mọi dữ liệu chỉ vì thuận tiện. Schema có cấu trúc rõ giúp kiểm soát quyền, validation, migration và lưu trữ tốt hơn.
+Do not use generic maps for all data simply for convenience. Explicit schemas provide better permission control, validation, migration, and storage safety.
 
-### 6.3. Giới hạn độ sâu nested object
+### 6.3. Limit nested object depth
 
-JSON cho phép object và array lồng nhau. Parser và validator đệ quy có thể tốn stack hoặc CPU khi độ sâu quá lớn. Xác định độ sâu tối đa theo use case, ví dụ 10 cấp cho filter hoặc 20 cấp cho cấu trúc cây. Độ sâu thực tế phải được kiểm tra tại parser hoặc một bước giới hạn trước khi gọi validator đệ quy.
+JSON allows nested objects and arrays. Recursive parsers and validators can exhaust stack or CPU when depth grows too large. Set maximum depth per use case, such as 10 levels for filters or 20 levels for tree structures. Actual depth must be checked in the parser or a pre-check step before invoking recursive validators.
 
-Một schema có `$ref` đệ quy cần có giới hạn rõ. Đừng giả định `maxItems` tự giới hạn độ sâu hoặc `maxLength` tự giới hạn số node.
+Schemas using recursive `$ref` must have explicit depth bounds. Do not assume `maxItems` automatically limits depth or `maxLength` automatically limits node counts.
 
-### 6.4. Giới hạn tổng số node và tổng kích thước cấu trúc
+### 6.4. Bound total node count and total structural size
 
-Một JSON có thể có độ sâu thấp nhưng chứa hàng triệu node ở cùng một cấp. Ngược lại, một object có ít node nhưng mỗi string rất lớn. Vì vậy cần cân nhắc nhiều giới hạn cùng lúc:
+A JSON payload can have shallow depth yet contain millions of nodes at the same level. Conversely, an object can have few nodes yet huge strings. Combine multiple limits simultaneously:
 
 - Max body bytes.
 - Max nesting depth.
@@ -294,50 +294,50 @@ Một JSON có thể có độ sâu thấp nhưng chứa hàng triệu node ở 
 - Max array items.
 - Max string length.
 - Max numeric token length.
-- Max tổng số node/token nếu parser hỗ trợ.
+- Max total nodes/tokens if supported by the parser.
 
-Các giới hạn này tạo thành một ngân sách cấu trúc. Không chỉ giới hạn từng chiều riêng lẻ mà quên tổng mức tiêu thụ.
+Together, these limits form a structural budget. Do not bound individual dimensions while neglecting total resource consumption.
 
-### 6.5. Kiểm tra quan hệ nested và quyền
+### 6.5. Validate nested relationships and permissions
 
-Nested object không chỉ là cấu trúc dữ liệu. Ví dụ request tạo order có `customerId`, `warehouseId` và `items[].productId`. Server cần kiểm tra từng ID thuộc tenant và caller có quyền sử dụng trong nghiệp vụ. Không tin rằng object cha hợp lệ đồng nghĩa mọi object con đều hợp lệ.
+Nested objects are more than data structures. For example, an order creation request has `customerId`, `warehouseId`, and `items[].productId`. The server must verify that each ID belongs to the tenant and the caller is authorized to use it in business operations. Do not assume a valid parent object implies all child objects are valid.
 
-Đối với nested patch, xác định rõ semantics thay thế hay merge. Không cho client gửi object con để cập nhật field không được phép. Dùng request DTO theo use case và kiểm tra property-level authorization cho từng field.
+For nested patches, clarify replace vs. merge semantics. Never let clients send nested objects to update disallowed fields. Use use-case-specific request DTOs and enforce property-level authorization for every field.
 
-## 7. Giới hạn toàn request và parser
+## 7. Whole-request and parser limits
 
-Validation annotation chạy sau khi framework đã đọc và parse body. Nếu body quá lớn hoặc JSON quá sâu, tài nguyên có thể đã bị tiêu thụ trước khi Bean Validation bắt đầu. Vì vậy, giới hạn cần được áp dụng ở nhiều lớp.
+Validation annotations run after the framework has already read and parsed the body. If the body is huge or the JSON is too deep, resources may already be exhausted before Bean Validation starts. Therefore, limits must be enforced across multiple layers.
 
-### 7.1. Giới hạn body ở gateway và application
+### 7.1. Body limits at gateway and application
 
-- Đặt maximum request body size tại API gateway/reverse proxy.
-- Đặt giới hạn tương ứng trong application server và framework.
-- Áp dụng giới hạn riêng cho endpoint JSON, upload và bulk.
-- Từ chối request vượt giới hạn trước khi buffer toàn bộ body nếu hạ tầng hỗ trợ streaming.
-- Giới hạn thời gian nhận body và tốc độ upload để tránh slow request.
-- Không tin `Content-Length` duy nhất; request streaming/chunked vẫn cần đếm byte thực tế.
+- Configure maximum request body size at the API gateway/reverse proxy.
+- Configure matching limits in the application server and framework.
+- Apply tailored limits for JSON, upload, and bulk endpoints.
+- Reject oversized requests before buffering the entire body when infrastructure supports streaming.
+- Limit body read timeouts and upload rates to mitigate slow requests.
+- Do not rely solely on `Content-Length`; streaming/chunked requests still require counting actual bytes.
 
-Giới hạn gateway không thay thế giới hạn trong service vì internal call có thể đi vòng gateway. Ngược lại, giới hạn ở service không ngăn gateway buffer một body quá lớn trước khi chuyển tiếp. Cần cấu hình nhất quán ở các lớp.
+Gateway limits do not replace service limits because internal calls may bypass the gateway. Conversely, service limits do not prevent the gateway from buffering a huge body before forwarding. Configure layers consistently.
 
-### 7.2. Giới hạn JSON parser
+### 7.2. JSON parser limits
 
-Parser cần giới hạn độ sâu nesting, độ dài string token, độ dài numeric token, số token hoặc số node nếu thư viện hỗ trợ. Các giới hạn parser phải được cấu hình cho đúng phiên bản thư viện và áp dụng trên mọi đường parse, kể cả message queue và internal API.
+Parsers should limit nesting depth, string token length, numeric token length, token count, or node count if the library supports them. Parser limits must be configured for the exact library version in use and applied to every parse path, including message queues and internal APIs.
 
-Không chỉ kiểm tra JSON sau khi parse thành `Map` hoặc `JsonNode`, vì lúc đó bộ nhớ đã được cấp cho toàn bộ cấu trúc. Dùng parser streaming hoặc parser constraints để từ chối sớm khi phù hợp.
+Do not inspect JSON only after parsing into a `Map` or `JsonNode`, as memory for the entire structure has already been allocated by then. Use streaming parsers or parser constraints to fail early when appropriate.
 
-### 7.3. Content-Type và content encoding
+### 7.3. Content-Type and content encoding
 
-Chỉ chấp nhận content type mà endpoint hỗ trợ, ví dụ `application/json` cho JSON API. Từ chối content type không phù hợp và không tự đoán kiểu dữ liệu. Nếu hỗ trợ gzip hoặc content encoding khác, giới hạn cả compressed bytes lẫn decompressed bytes để chống decompression bomb.
+Accept only content types supported by the endpoint, such as `application/json` for JSON APIs. Reject unsupported content types and never guess data formats. If gzip or other content encodings are supported, limit both compressed bytes and decompressed bytes to guard against decompression bombs.
 
-Với multipart, giới hạn tổng request, số part, từng file, từng field và kích thước header/filename. File upload cần streaming, kiểm tra magic bytes, loại file cho phép và giới hạn giải nén/preview ở downstream.
+For multipart requests, limit total request size, part count, per-file size, per-field size, and header/filename sizes. File uploads must stream, verify magic bytes, enforce allowed file types, and bound downstream extraction/previewing.
 
-### 7.4. Giới hạn thời gian và độ phức tạp xử lý
+### 7.4. Processing time and complexity limits
 
-Một payload nhỏ vẫn có thể tạo truy vấn rất đắt. Giới hạn số filter, độ sâu biểu thức, số sort condition, số phép join hoặc độ phức tạp GraphQL. Đặt timeout cho validation, database query và downstream call. Không cho client gửi regex hoặc biểu thức tùy ý nếu service sẽ thực thi trực tiếp.
+Even a small payload can trigger a very expensive query. Limit filter count, expression depth, sort conditions, join count, or GraphQL query complexity. Set timeouts for validation, database queries, and downstream calls. Never let clients submit arbitrary regexes or expressions that the service executes directly.
 
-## 8. Ví dụ OpenAPI schema có giới hạn rõ ràng
+## 8. Example OpenAPI schema with explicit limits
 
-Ví dụ sau mô tả request tạo order với string, integer, array và nested object được giới hạn. `unitPriceMinor` là số nguyên theo đơn vị tiền nhỏ nhất do contract định nghĩa, tránh dùng floating-point cho phép tính tiền.
+The example below defines an order creation request with bounded strings, integers, arrays, and nested objects. `unitPriceMinor` is an integer in the smallest currency unit defined by the contract, avoiding floating-point arithmetic for money.
 
 ```yaml
 openapi: 3.1.0
@@ -416,13 +416,13 @@ components:
           pattern: '^[A-Z]{2}$'
 ```
 
-Schema này giới hạn số item và từng field, nhưng vẫn cần giới hạn body bytes, parser depth, tổng số node và quyền trên `productId`. Pattern country code chỉ kiểm tra cấu trúc hai chữ cái; nếu chỉ hỗ trợ một tập quốc gia, dùng enum/allowlist tương ứng. `unitPriceMinor` trong ví dụ phải được xác định theo currency và không nên tin giá do client gửi nếu giá phải lấy từ catalog server.
+This schema bounds item count and individual fields, but body bytes, parser depth, total node count, and permissions on `productId` must still be enforced. The country code pattern only checks two uppercase letters; if only a subset of countries is supported, use an explicit enum/allowlist. `unitPriceMinor` in the example must match the currency definition, and client-supplied prices must not be trusted if prices should come from the server catalog.
 
-`additionalProperties: false` áp dụng cho các object được khai báo. Nếu schema dùng composition như `allOf`, `oneOf` hoặc `$ref`, cần kiểm tra semantics đóng object đúng theo JSON Schema 2020-12/OpenAPI 3.1 và validator đang sử dụng; test thực tế để bảo đảm field ngoài schema không lọt qua.
+`additionalProperties: false` applies to the declared objects. If a schema uses composition like `allOf`, `oneOf`, or `$ref`, verify closed-object semantics under JSON Schema 2020-12/OpenAPI 3.1 and your actual validator; test runtime behavior to ensure out-of-schema fields do not slip through.
 
-## 9. Ví dụ Java/Spring Bean Validation
+## 9. Java/Spring Bean Validation example
 
-Bean Validation giúp đặt ràng buộc ngay trên request DTO. Dùng DTO riêng cho request và không bind JSON trực tiếp vào JPA entity.
+Bean Validation places constraints directly on request DTOs. Use dedicated request DTOs and never bind JSON directly to JPA entities.
 
 ```java
 public record CreateOrderRequest(
@@ -474,7 +474,7 @@ public record ShippingAddressRequest(
 ) {}
 ```
 
-Controller kích hoạt validation:
+Controller triggering validation:
 
 ```java
 @RestController
@@ -496,24 +496,24 @@ public class OrderController {
 }
 ```
 
-`@AuthenticationPrincipal` lấy principal từ security context đã được xác thực; `CurrentPrincipal` là kiểu principal tùy ứng dụng. Ví dụ đã lược bớt import và cấu hình Spring Security. Nếu ứng dụng dùng argument resolver riêng, hãy lấy principal từ resolver đó và không nhận tenant/user identity từ request body.
+`@AuthenticationPrincipal` retrieves the principal from the authenticated security context; `CurrentPrincipal` is an application-specific principal type. Imports and Spring Security configuration are omitted for brevity. If the application uses a custom argument resolver, obtain the principal from that resolver and never accept tenant/user identity from the request body.
 
-Các annotation có ý nghĩa khác nhau:
+These annotations have distinct meanings:
 
-- `@NotNull` từ chối null; với wrapper type như `Integer`, cần dùng nó nếu field bắt buộc.
-- `@NotBlank` từ chối null, chuỗi rỗng và chuỗi chỉ có whitespace.
-- `@Size` giới hạn độ dài `CharSequence`, số phần tử collection, số phần tử array hoặc số entry map; giá trị null vẫn hợp lệ nên cần kết hợp `@NotNull` nếu bắt buộc.
-- `@Pattern` kiểm tra chuỗi theo regex; giá trị null vẫn hợp lệ nên cần kết hợp `@NotBlank` hoặc `@NotNull` nếu bắt buộc. Nó không thay thế giới hạn độ dài hoặc xác minh nghiệp vụ.
-- `@Min`/`@Max` kiểm tra biên số nguyên; với decimal dùng `@DecimalMin`/`@DecimalMax` và có thể thêm `@Digits`.
-- `@Valid` kích hoạt validation cho object lồng nhau và phần tử collection được annotate; nó không tự làm field bắt buộc, vì vậy cần `@NotNull` hoặc `@NotEmpty` phù hợp.
+- `@NotNull` rejects `null`; for wrapper types like `Integer`, use it when the field is required.
+- `@NotBlank` rejects `null`, empty strings, and whitespace-only strings.
+- `@Size` bounds `CharSequence` length, collection element count, array length, or map entry count; `null` remains valid, so pair with `@NotNull` when required.
+- `@Pattern` checks strings against a regex; `null` remains valid, so pair with `@NotBlank` or `@NotNull` when required. It does not replace length limits or business verification.
+- `@Min`/`@Max` check integer bounds; for decimals, use `@DecimalMin`/`@DecimalMax` and optionally `@Digits`.
+- `@Valid` triggers validation for nested objects and annotated collection elements; it does not make fields required on its own, so add `@NotNull` or `@NotEmpty` as appropriate.
 
-`@Size(max = 50)` trên `items` giới hạn số phần tử, không giới hạn tổng byte của JSON hay kích thước nested object. `@Size` trên Java `String` thường dựa vào `CharSequence.length()` (UTF-16 code unit); cần kiểm tra và thống nhất với semantics độ dài của OpenAPI/database nếu hệ thống nhận Unicode.
+`@Size(max = 50)` on `items` limits element count, not total JSON bytes or nested object size. `@Size` on Java `String` typically relies on `CharSequence.length()` (UTF-16 code units); check and align this with OpenAPI/database length semantics if the system accepts Unicode.
 
-### 9.1. Validation tùy chỉnh cho giới hạn không có annotation sẵn
+### 9.1. Custom validation for limits without built-in annotations
 
-Một số yêu cầu cần validator tùy chỉnh, ví dụ giới hạn UTF-8 bytes, tổng số node, tổng kích thước map hoặc quan hệ giữa hai field. Hãy giữ validator đơn giản, có giới hạn đầu vào và tránh regex hoặc đệ quy không giới hạn.
+Some requirements need custom validators, such as UTF-8 byte limits, total node count, total map size, or cross-field relationships. Keep custom validators simple, bound their inputs, and avoid unbounded regexes or recursion.
 
-Ví dụ kiểm tra số byte UTF-8:
+Example UTF-8 byte check:
 
 ```java
 public final class Utf8Length {
@@ -528,50 +528,50 @@ public final class Utf8Length {
 }
 ```
 
-Đoạn helper này minh họa semantics; với chuỗi rất lớn, việc tạo mảng byte mới có thể tốn thêm memory. Trong đường xử lý quan trọng, có thể đếm byte theo streaming hoặc kiểm tra giới hạn trước khi copy/encode. Custom constraint cần có test cho null, Unicode, boundary và input lớn.
+This helper illustrates semantics; for very large strings, allocating a new byte array adds memory overhead. On hot paths, count bytes via streaming or enforce limits before copying/encoding. Custom constraints must be tested for `null`, Unicode, boundaries, and large inputs.
 
-### 9.2. Validation chéo field
+### 9.2. Cross-field validation
 
-Một request có thể có ràng buộc giữa các field: `startDate` phải trước `endDate`, `minPrice` không lớn hơn `maxPrice`, hoặc `currency` phải phù hợp với đơn vị tiền. Dùng class-level constraint hoặc service validation có chủ đích; trả lỗi gắn với field liên quan. Không lặp lại logic nghiệp vụ khác nhau ở nhiều controller.
+A request can have constraints spanning fields: `startDate` must precede `endDate`, `minPrice` must not exceed `maxPrice`, or `currency` must match monetary units. Use intentional class-level constraints or service validation and attach errors to the relevant fields. Do not duplicate divergent business logic across multiple controllers.
 
-## 10. Thứ tự validation trong request pipeline
+## 10. Validation order in the request pipeline
 
-Thứ tự kiểm tra ảnh hưởng đến tài nguyên và khả năng rò dữ liệu. Một pipeline tổng quát:
+Validation order affects resource consumption and data leakage. A general pipeline:
 
 ```mermaid
 flowchart TD
-    A[Nhận request] --> B[Kiểm tra method, Content-Type và header]
-    B --> C[Giới hạn body bytes / upload size]
-    C --> D[Parser constraints: depth, token, string, number]
-    D --> E[Schema validation: type, length, range, count]
-    E --> F[Canonicalization theo semantics]
-    F --> G[Business validation và authorization]
-    G --> H[Quota, cost và concurrency checks]
-    H --> I[Thực hiện nghiệp vụ]
-    I --> J[Response DTO và output encoding]
+    A[Receive request] --> B[Check method, Content-Type, and headers]
+    B --> C[Enforce body bytes / upload size limits]
+    C --> D[Parser constraints: depth, tokens, strings, numbers]
+    D --> E[Schema validation: types, lengths, ranges, counts]
+    E --> F[Canonicalization per semantics]
+    F --> G[Business validation and authorization]
+    G --> H[Quota, cost, and concurrency checks]
+    H --> I[Execute business logic]
+    I --> J[Response DTO and output encoding]
 ```
 
-Thứ tự cụ thể có thể thay đổi theo hệ thống. Một số canonicalization cần thực hiện trước khi so sánh uniqueness; một số bước authorization cần diễn ra trước khi truy vấn chi tiết để tránh lộ dữ liệu. Nguyên tắc là giới hạn rẻ và sớm trước bước tốn tài nguyên, đồng thời không để validation tiết lộ thông tin của đối tượng caller không được phép xem.
+Exact ordering can vary by system. Some canonicalization must happen before uniqueness checks; some authorization checks must occur before querying details to prevent data leakage. The principle is to enforce cheap limits early before expensive steps, while ensuring validation never leaks information about objects the caller is not permitted to view.
 
-### 10.1. Validation ở nhiều lớp
+### 10.1. Multi-layer validation
 
-- **Gateway/reverse proxy:** giới hạn body, header, timeout, upload và một phần rate limit.
-- **Parser/framework:** giới hạn độ sâu, token và kích thước chuỗi/số trước khi tạo object graph.
-- **DTO/schema:** kiểm tra kiểu, field, độ dài, range, số phần tử và unknown properties.
-- **Service/domain:** kiểm tra quy tắc nghiệp vụ, quan hệ dữ liệu, tenant và authorization.
-- **Database:** giữ constraint như NOT NULL, CHECK, UNIQUE và foreign key để bảo vệ tính toàn vẹn.
+- **Gateway/reverse proxy:** bounds on body size, headers, timeouts, uploads, and coarse rate limits.
+- **Parser/framework:** limits on depth, tokens, and string/number sizes before building object graphs.
+- **DTO/schema:** checks on types, fields, lengths, ranges, element counts, and unknown properties.
+- **Service/domain:** checks on business rules, data relationships, tenant, and authorization.
+- **Database:** constraints such as `NOT NULL`, `CHECK`, `UNIQUE`, and foreign keys to protect data integrity.
 
-Không xem validation ở frontend là kiểm soát bảo mật. Client có thể bị sửa hoặc bỏ qua; server phải thực thi lại tất cả điều kiện quan trọng.
+Do not treat frontend validation as a security control. Clients can be modified or bypassed; the server must re-enforce all critical conditions.
 
-### 10.2. Không biến validation thành sanitizer tổng quát
+### 10.2. Do not turn validation into a generic sanitizer
 
-Validation xác định dữ liệu có thuộc contract hay không. Sanitization/encoding xử lý dữ liệu theo ngữ cảnh sử dụng, ví dụ HTML output, SQL parameter hoặc shell argument. Không có hàm “sanitize mọi input” an toàn cho mọi ngữ cảnh.
+Validation determines whether data conforms to the contract. Sanitization/encoding prepares data for a specific usage context, such as HTML output, SQL parameters, or shell arguments. There is no single "sanitize everything" function safe for every context.
 
-Với truy vấn database, dùng prepared statement/ORM parameter binding. Với HTML, encode theo ngữ cảnh output hoặc dùng framework template an toàn. Với URL server truy cập, áp dụng allowlist và SSRF controls. Với log, redaction và giới hạn độ dài. Một string đã qua `@Size` vẫn có thể chứa payload XSS hoặc SQL injection nếu được sử dụng sai cách.
+For database queries, use prepared statements/ORM parameter binding. For HTML, apply context-aware output encoding or safe template engines. For server-fetched URLs, apply allowlists and SSRF controls. For logs, apply redaction and length limits. A string passing `@Size` can still carry XSS or SQL injection payloads if used unsafely.
 
-## 11. Chuẩn hóa lỗi validation
+## 11. Standardizing validation errors
 
-Lỗi nên giúp client sửa request mà không tiết lộ implementation, dữ liệu nhạy cảm hoặc toàn bộ payload. Một cấu trúc có thể dùng:
+Errors should help clients fix requests without revealing implementation details, sensitive data, or full payloads. A structure you can use:
 
 ```json
 {
@@ -583,104 +583,104 @@ Lỗi nên giúp client sửa request mà không tiết lộ implementation, d�
     {
       "field": "items[0].quantity",
       "code": "OUT_OF_RANGE",
-      "message": "Giá trị phải nằm trong khoảng cho phép"
+      "message": "Value must be within the allowed range"
     },
     {
       "field": "items",
       "code": "TOO_MANY_ITEMS",
-      "message": "Danh sách vượt số phần tử tối đa"
+      "message": "List exceeds the maximum number of elements"
     }
   ]
 }
 ```
 
-Quy tắc:
+Rules:
 
-- Dùng mã lỗi ổn định để client không phải parse message tự do.
-- Trả field path và giới hạn có thể công bố.
-- Không phản chiếu toàn bộ giá trị đầu vào, token, password hoặc dữ liệu cá nhân.
-- Không trả stack trace, tên class, SQL, file path hoặc nội dung exception nội bộ.
-- Giới hạn số lỗi trong response; một request có hàng nghìn field lỗi không nên tạo response lỗi khổng lồ.
-- Không phân biệt lỗi theo cách tiết lộ sự tồn tại của user, tenant hoặc object nếu chính sách yêu cầu che giấu.
+- Use stable error codes so clients do not have to parse free-form messages.
+- Return the field path and publishable limits.
+- Do not echo full input values, tokens, passwords, or personal data.
+- Do not return stack traces, class names, SQL, file paths, or internal exception details.
+- Cap the number of errors in the response; a request with thousands of invalid fields must not generate a huge error response.
+- Do not differentiate errors in ways that reveal the existence of users, tenants, or objects if policy requires hiding them.
 
-`400` thường phù hợp cho request schema không hợp lệ; `413` phù hợp khi body vượt giới hạn truyền tải. Lựa chọn mã cần thống nhất trong API contract.
+`400` is typically suitable for invalid request schemas; `413` is suitable when the body exceeds transport limits. Status code choices must remain consistent across the API contract.
 
-## 12. Kiểm thử giới hạn và trường hợp biên
+## 12. Testing limits and boundary cases
 
-Không chỉ test một giá trị hợp lệ và một giá trị quá lớn. Với mỗi giới hạn, test ngay dưới biên, đúng biên và vượt biên. Với string và Unicode, test thêm cách đo độ dài; với array/object, test cả tổng cấu trúc.
+Do not test only one valid value and one oversized value. For every limit, test just below the bound, on the bound, and just above the bound. For strings and Unicode, test length measurement rules; for arrays/objects, test overall structure as well.
 
-### 12.1. Ma trận kiểm thử theo kiểu dữ liệu
+### 12.1. Test matrix by data type
 
-| Loại | Trường hợp cần test | Kết quả mong đợi |
+| Type | Cases to test | Expected result |
 |---|---|---|
-| String | null, rỗng, whitespace-only, min-1, min, max, max+1 | Đúng semantics required/optional và boundary |
-| String | Unicode dựng sẵn/combining mark, emoji, ký tự điều khiển | Độ dài/normalization nhất quán, không lỗi encoding |
-| String | Pattern hợp lệ, pattern sai, regex stress input | Từ chối nhanh, không gây CPU spike |
-| Number | min-1, min, max, max+1 | Từ chối/cho phép đúng biên |
-| Number | số âm, exponent lớn, token quá dài, decimal scale dư | Không overflow, không làm tròn âm thầm |
-| Array | rỗng, min-1, min, max, max+1 | Đúng giới hạn số phần tử |
-| Array | phần tử null, sai schema, duplicate sau normalization | Từ chối hoặc xử lý theo contract |
-| Object | thiếu required, field lạ, quá nhiều property | Từ chối theo schema |
-| Nested | độ sâu tối đa, tối đa+1, nhiều node ở cùng cấp | Parser/validator từ chối trong giới hạn tài nguyên |
-| Request | body đúng max bytes và vượt max bytes | Chấp nhận đúng biên; trả `413` khi vượt |
-| Encoding | gzip nhỏ nhưng giải nén rất lớn | Giới hạn decompressed size |
+| String | `null`, empty, whitespace-only, `min-1`, `min`, `max`, `max+1` | Matches required/optional and boundary semantics |
+| String | Precomposed/combining Unicode, emoji, control characters | Consistent length/normalization, no encoding errors |
+| String | Valid pattern, invalid pattern, regex stress input | Fast rejection, no CPU spike |
+| Number | `min-1`, `min`, `max`, `max+1` | Rejected/accepted right at boundaries |
+| Number | Negatives, large exponents, oversized tokens, excess decimal scale | No overflow, no silent rounding |
+| Array | Empty, `min-1`, `min`, `max`, `max+1` | Exact element count bounds enforced |
+| Array | `null` elements, invalid item schema, duplicates after normalization | Rejected or handled per contract |
+| Object | Missing required fields, unknown fields, too many properties | Rejected per schema |
+| Nested | Max depth, `max+1` depth, many nodes at the same level | Parser/validator rejects within resource limits |
+| Request | Body at exact max bytes and above max bytes | Accepted at bound; returns `413` when exceeded |
+| Encoding | Small gzip expanding to huge output | Decompressed size limit enforced |
 
-### 12.2. Kiểm thử property-based và fuzzing
+### 12.2. Property-based testing and fuzzing
 
-Property-based testing có thể sinh nhiều giá trị trong miền và quanh biên để tìm lỗi mà ví dụ thủ công bỏ sót. Fuzzing parser/schema giúp tìm crash, stack overflow hoặc hành vi khác nhau giữa validator. Giới hạn thời gian và kích thước của test input để bản thân bộ test không gây cạn tài nguyên.
+Property-based testing generates numerous values across domains and around boundaries to catch bugs manual examples miss. Fuzzing parsers/schemas helps uncover crashes, stack overflows, or discrepancies across validators. Bound test runtime and input size so the test suite itself does not exhaust resources.
 
-Với mỗi validator, xác định invariant: nếu request vượt max string length, max array items hoặc max nesting depth thì nó phải bị từ chối trước khi service tạo side effect. Có thể dùng spy/mock ở service/provider để xác minh không có lời gọi downstream khi validation thất bại.
+For every validator, define the invariant: if a request exceeds max string length, max array items, or max nesting depth, it must be rejected before the service triggers any side effects. Use spies/mocks on services/providers to verify no downstream calls occur when validation fails.
 
-### 12.3. Kiểm tra tính nhất quán giữa contract và runtime
+### 12.3. Checking consistency between contract and runtime
 
-Tạo contract test so sánh OpenAPI schema với response lỗi/thành công thực tế. Kiểm tra các khác biệt phổ biến:
+Write contract tests comparing the OpenAPI schema with actual error/success responses. Check for common discrepancies:
 
-- OpenAPI cho phép `null` nhưng DTO không xử lý, hoặc ngược lại.
-- Schema cho `maxLength` khác với `@Size` do semantics Unicode.
-- `format` được khai báo nhưng validator runtime không thực thi.
-- `additionalProperties: false` trong schema nhưng Jackson vẫn bỏ qua field lạ.
-- API gateway và application có body limit khác nhau.
-- Database column ngắn hơn giới hạn API khiến lỗi chỉ xảy ra lúc insert.
+- OpenAPI allows `null` while the DTO does not handle it, or vice versa.
+- Schema `maxLength` differs from `@Size` due to Unicode semantics.
+- `format` is declared, yet the runtime validator does not enforce it.
+- `additionalProperties: false` is in the schema, yet Jackson silently ignores unknown fields.
+- API gateway and application have mismatched body limits.
+- Database columns are shorter than API limits, causing errors only during inserts.
 
-Giữ giới hạn ở gateway, parser, DTO và database tương thích. Nếu một lớp cần ngưỡng thấp hơn vì lý do hạ tầng, công bố và test hành vi nhất quán.
+Keep limits aligned across gateway, parser, DTO, and database. If one layer requires a lower threshold for infrastructure reasons, document and test consistent behavior.
 
-## 13. Lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ kiểm tra kiểu dữ liệu | Chuỗi/mảng/số vẫn có thể rất lớn | Thêm length, range, count, depth và body limits |
-| Dùng một maxLength cho mọi field | Quá lỏng hoặc chặn dữ liệu hợp lệ | Đặt ngưỡng theo use case và storage |
-| Chỉ validate sau khi parse | Parser đã tiêu thụ memory/CPU | Giới hạn body và parser trước DTO validation |
-| Chỉ giới hạn array ngoài cùng | Nested arrays vẫn khổng lồ | Validate đệ quy và giới hạn tổng cấu trúc |
-| Không giới hạn số chữ số | Parse/compute tốn CPU hoặc overflow | Max numeric token, range, precision và scale |
-| Regex phức tạp | ReDoS | Pattern đơn giản, giới hạn length và stress test |
-| Tin `format` tự động được thực thi | Runtime có thể chỉ coi là annotation | Validator rõ ràng và test thực tế |
-| Bind request vào entity | Mass assignment và field nội bộ bị cập nhật | DTO allowlist và mapping tường minh |
-| Tự cắt hoặc clamp giá trị | Sai lệch dữ liệu và chữ ký | Từ chối theo contract, không sửa âm thầm |
-| Tin frontend validation | Client có thể bỏ qua | Server-side validation ở mọi đường truy cập |
-| Bỏ qua unknown properties | Client gửi field không dự kiến | Từ chối hoặc xử lý theo policy được công bố |
-| Trả toàn bộ lỗi và input | Rò dữ liệu, response lớn | Giới hạn lỗi và không echo giá trị nhạy cảm |
+| Checking only data types | Strings/arrays/numbers can still be huge | Add length, range, count, depth, and body limits |
+| Using one `maxLength` for all fields | Too loose or blocks valid data | Set thresholds per use case and storage |
+| Validating only after parsing | Parser has already consumed memory/CPU | Bound body and parser before DTO validation |
+| Bounding only the outer array | Nested arrays remain massive | Validate recursively and bound total structure |
+| Not bounding digit count | Parsing/computing spikes CPU or overflows | Bound max numeric token, range, precision, and scale |
+| Complex regexes | ReDoS | Simple patterns, length limits, and stress tests |
+| Assuming `format` is automatically enforced | Runtime may treat it only as annotation | Explicit validators and real tests |
+| Binding requests to entities | Mass assignment and internal field updates | Field-allowlisted DTOs and explicit mapping |
+| Silently truncating or clamping values | Data corruption and signature mismatches | Reject per contract; do not modify silently |
+| Trusting frontend validation | Clients can bypass checks | Server-side validation on all entry paths |
+| Ignoring unknown properties | Clients send unexpected fields | Reject or handle per published policy |
+| Returning all errors and inputs | Data leakage, oversized responses | Bound error counts and avoid echoing sensitive values |
 
-## 14. Checklist review trước khi phát hành
+## 14. Pre-release review checklist
 
-- [ ] Mỗi field có kiểu, required/optional và miền giá trị được định nghĩa.
-- [ ] String có min/max length, byte limit khi cần, normalization và character policy.
-- [ ] Regex đơn giản, có giới hạn input trước khi chạy và được stress test.
-- [ ] Number có min/max, precision/scale, đơn vị và kiểu lưu trữ phù hợp.
-- [ ] Số đếm dùng integer; tiền không dùng binary floating-point cho tính toán chính xác.
-- [ ] Array có min/max items, validation từng phần tử và uniqueness semantics.
-- [ ] Bulk operation có giới hạn, quota và semantics all-or-nothing/partial rõ ràng.
-- [ ] Object khai báo field allowlist và chính sách unknown property.
-- [ ] Nested object có giới hạn depth, property, node và tổng byte.
-- [ ] Request body, multipart, compressed/decompressed size và parser có giới hạn sớm.
-- [ ] Gateway và application áp dụng giới hạn tương thích.
-- [ ] DTO request tách khỏi persistence entity; có `@Valid` và constraint phù hợp.
-- [ ] Business validation và authorization được thực hiện ở server trước side effect.
-- [ ] Database constraints bảo vệ tính toàn vẹn dữ liệu.
-- [ ] Error response ổn định, không echo secret hoặc payload nhạy cảm.
-- [ ] Test dưới biên, đúng biên, vượt biên, Unicode, nested, concurrency và fuzz input.
-- [ ] Validation failure không gọi provider, không enqueue job và không ghi dữ liệu nghiệp vụ.
+- [ ] Every field has defined type, required/optional status, and value domain.
+- [ ] Strings have min/max lengths, byte limits where needed, normalization, and character policies.
+- [ ] Regexes are simple, input-length-bounded before running, and stress-tested.
+- [ ] Numbers have min/max, precision/scale, units, and appropriate storage types.
+- [ ] Counts use integers; money avoids binary floating-point for exact calculations.
+- [ ] Arrays have min/max items, per-element validation, and uniqueness semantics.
+- [ ] Bulk operations have clear limits, quotas, and all-or-nothing/partial semantics.
+- [ ] Objects declare field allowlists and unknown-property policies.
+- [ ] Nested objects bound depth, property count, node count, and total bytes.
+- [ ] Request bodies, multipart uploads, compressed/decompressed sizes, and parsers have early limits.
+- [ ] Gateway and application enforce compatible limits.
+- [ ] Request DTOs are separated from persistence entities, with `@Valid` and appropriate constraints.
+- [ ] Business validation and authorization run on the server before side effects.
+- [ ] Database constraints protect data integrity.
+- [ ] Error responses are consistent and never echo secrets or sensitive payloads.
+- [ ] Tests cover below-bound, at-bound, over-bound, Unicode, nested, concurrency, and fuzz inputs.
+- [ ] Validation failures never call providers, enqueue jobs, or write business data.
 
-## Kết luận
+## Conclusion
 
-Giới hạn string, number, array và nested object biến API contract thành hàng rào kiểm soát dữ liệu và tài nguyên. Hãy xác định ngưỡng theo nghiệp vụ, công bố rõ trong schema, thực thi ở parser và server-side DTO, rồi kiểm tra lại ở service và database. Kết hợp giới hạn từng field với giới hạn body, độ sâu và tổng cấu trúc giúp ngăn payload gây cạn tài nguyên; kiểm thử boundary và contract bảo đảm các lớp xử lý cùng hiểu một quy tắc.
+Bounding strings, numbers, arrays, and nested objects turns the API contract into a guard rail controlling both data and resources. Define thresholds per business logic, publish them clearly in the schema, enforce them in parsers and server-side DTOs, and re-check them in services and databases. Combining per-field limits with body, depth, and total structure budgets prevents resource-exhaustion payloads; boundary and contract testing ensures every processing layer enforces the same rules.

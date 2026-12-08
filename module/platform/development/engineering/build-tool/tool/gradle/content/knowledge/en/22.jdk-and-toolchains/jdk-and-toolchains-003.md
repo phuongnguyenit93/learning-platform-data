@@ -1,32 +1,32 @@
-# Chọn vendor, phát hiện JDK và cấu hình nơi tìm JDK trong Gradle
+# Selecting Vendors, Detecting JDKs, and Configuring JDK Discovery Paths in Gradle
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Scenario
 
-Một nhóm phát triển Java có thể làm việc trên máy Windows với Microsoft OpenJDK 17, máy Linux có Eclipse Temurin 17 và máy CI có nhiều bản JDK 11, 17, 21. Cùng một repository Gradle cần trả lời những câu hỏi rất cụ thể:
+A Java development team might work on Windows machines with Microsoft OpenJDK 17, Linux machines with Eclipse Temurin 17, and CI runners with multiple JDKs (11, 17, 21). The same Gradle repository needs to answer very specific questions:
 
-- **Dự án cần Java version nào để compile, test và chạy?**
-- **Có yêu cầu vendor JDK cụ thể không**, ví dụ Eclipse Adoptium, Oracle, Amazon Corretto, Azul, Microsoft hay IBM/OpenJ9?
-- **Gradle biết JDK đã cài ở đâu** nếu JDK nằm ngoài đường dẫn chuẩn?
-- Khi máy có nhiều JDK tương thích, **Gradle chọn cái nào**?
-- Khi không có JDK phù hợp, **Gradle tự tải được không**, và cần cấu hình gì?
-- Vì sao `java -version` hoặc `JAVA_HOME` báo Java 21 nhưng `compileJava` vẫn dùng Java 17?
+- **Which Java version does the project need to compile, test, and run?**
+- **Is a specific JDK vendor required**, such as Eclipse Adoptium, Oracle, Amazon Corretto, Azul, Microsoft, or IBM/OpenJ9?
+- **How does Gradle know where installed JDKs live** if they are outside standard locations?
+- When a machine has multiple compatible JDKs, **which one does Gradle pick**?
+- When no matching JDK is present, **can Gradle download one automatically**, and what configuration is required?
+- Why do `java -version` or `JAVA_HOME` report Java 21 while `compileJava` still uses Java 17?
 
-Gradle giải quyết bằng **Java toolchains**: build script khai **yêu cầu** về toolchain, còn Gradle phát hiện, chọn hoặc provision JDK đáp ứng yêu cầu đó. Nhờ vậy không bắt mọi người thay `JAVA_HOME` mỗi khi chuyển project.
+Gradle solves this with **Java toolchains**: the build script declares the toolchain **requirements**, while Gradle detects, selects, or provisions a JDK meeting those requirements. That way, nobody has to switch `JAVA_HOME` every time they switch projects.
 
 ~~~text
 build.gradle: java.toolchain
    |  languageVersion = 17
-   |  vendor = ADOPTIUM (nếu cần)
+   |  vendor = ADOPTIUM (if needed)
    v
 Gradle Java Toolchain Service
    |--- local auto-detection: OS, JAVA_HOME, SDKMAN!, asdf...
    |--- custom locations: paths, fromEnv
-   |--- provisioned JDKs tại Gradle User Home
-   |--- auto-download resolver (nếu được cấu hình)
+   |--- provisioned JDKs in Gradle User Home
+   |--- auto-download resolver (if configured)
    v
-Candidate JDKs phù hợp
-   |--- lọc version / vendor / implementation
-   |--- chọn theo precedence
+Matching Candidate JDKs
+   |--- filter version / vendor / implementation
+   |--- select by precedence
    v
 JavaCompiler / JavaLauncher / JavadocTool
    |
@@ -35,40 +35,40 @@ JavaCompiler / JavaLauncher / JavadocTool
    +--> javadoc
 ~~~
 
-**Mục tiêu hoàn thành bài:**
-1. Phân biệt **JVM chạy Gradle Daemon** và **JDK toolchain được chọn để build/test/run**.
-2. Viết Gradle Groovy DSL chọn `languageVersion`, `JvmVendorSpec` và khi cần `JvmImplementation`.
-3. Hiểu **auto-detection**, `org.gradle.java.installations.paths`, `fromEnv`, `auto-detect` và cách kiểm tra với task `javaToolchains`.
-4. Cấu hình **auto-provisioning** bằng toolchain resolver plugin trong `settings.gradle`, biết khi nào tải JDK không xảy ra.
-5. Dùng Java toolchains ở **project** và **task** level, tránh hard-code đường dẫn `javac`/`java`.
-6. Thực hành Java 17 bằng build hoàn chỉnh, xem stdout đáng tin và giải quyết các lỗi thường gặp trên CI/IDE.
+**Lesson goals:**
+1. Distinguish **the JVM running the Gradle Daemon** from **the JDK toolchain selected to build/test/run**.
+2. Write Gradle Groovy DSL to select `languageVersion`, `JvmVendorSpec`, and when needed `JvmImplementation`.
+3. Understand **auto-detection**, `org.gradle.java.installations.paths`, `fromEnv`, `auto-detect`, and how to inspect them using the `javaToolchains` task.
+4. Configure **auto-provisioning** using a toolchain resolver plugin in `settings.gradle`, and know when JDK downloading does not occur.
+5. Use Java toolchains at both **project** and **task** levels, avoiding hard-coded `javac`/`java` paths.
+6. Practice Java 17 with a complete build, observe reliable stdout, and troubleshoot common CI/IDE issues.
 
-Ví dụ chính dùng Gradle **Groovy DSL** (`build.gradle`/`settings.gradle`), Gradle Wrapper và JDK 17. Linux/macOS chạy `./gradlew`; Windows PowerShell chạy `.\gradlew.bat`. Các đường dẫn JDK trong phần hướng dẫn là **ví dụ**, phải thay bằng vị trí thực tế trước khi sử dụng.
+The primary examples use Gradle **Groovy DSL** (`build.gradle`/`settings.gradle`), the Gradle Wrapper, and JDK 17. On Linux/macOS run `./gradlew`; on Windows PowerShell run `.\gradlew.bat`. JDK paths shown in this guide are **examples** and must be replaced with actual locations before use.
 
-## 2. Bốn thứ thường bị gọi chung là “Java version”
+## 2. Four Things Commonly Lumped Together as “Java Version”
 
-| Thành phần | Dùng để làm gì | Thường được kiểm soát bởi |
+| Component | What it is used for | Typically controlled by |
 | --- | --- | --- |
-| **Gradle client JVM** | Khởi chạy Gradle Wrapper/client | Shell, `JAVA_HOME`, executable `java` |
-| **Gradle Daemon JVM** | Chạy logic Gradle, plugins, configuration và điều phối tasks | Daemon JVM criteria, `org.gradle.java.home`, môi trường khởi chạy theo chính sách |
-| **Java toolchain của project** | Cung cấp compiler/launcher/javadoc tool cho Java tasks | `java { toolchain { ... } }` |
-| **Java toolchain riêng của task** | Chạy `Test`, `JavaExec` hoặc compile bằng JDK đặc biệt | `javaToolchains.launcherFor`/`compilerFor` ở task |
+| **Gradle client JVM** | Launches the Gradle Wrapper/client | Shell, `JAVA_HOME`, `java` executable |
+| **Gradle Daemon JVM** | Runs Gradle logic, plugins, configuration, and task coordination | Daemon JVM criteria, `org.gradle.java.home`, launch environment per policy |
+| **Project Java toolchain** | Provides compiler/launcher/javadoc tools for Java tasks | `java { toolchain { ... } }` |
+| **Task-specific Java toolchain** | Runs `Test`, `JavaExec`, or compiles with a special JDK | `javaToolchains.launcherFor`/`compilerFor` on the task |
 
-Ví dụ thực tế hoàn toàn hợp lệ:
+A completely valid real-world example:
 
 ~~~text
 Gradle Daemon: JDK 21
 Project Java toolchain: JDK 17
 compileJava: javac 17
 run: java 17
-Ứng dụng biên dịch và chạy theo Java 17.
+The application compiles and runs on Java 17.
 ~~~
 
-Đây là **minh họa cấu hình**, không phải output mặc định của Gradle. Build có thể được điều phối bởi Daemon chạy Java 21 nhưng toolchain Java 17 vẫn biên dịch và chạy source code đúng mức yêu cầu. Gradle Daemon JVM **không bắt buộc trùng** toolchain JVM. Dù vậy, phiên bản Java dùng **để chạy Gradle** phải tương thích với **phiên bản Gradle Wrapper** bạn đang sử dụng.
+This is a **configuration illustration**, not default Gradle output. A build can be orchestrated by a Daemon running Java 21 while a Java 17 toolchain still compiles and runs the source code at the requested level. The Gradle Daemon JVM **does not have to match** the toolchain JVM. Even so, the Java version used **to run Gradle** must be compatible with the **Gradle Wrapper version** you are using.
 
-### 2.1. `JAVA_HOME` không phải lệnh “chọn toolchain 17”
+### 2.1. `JAVA_HOME` Is Not a “Select Toolchain 17” Command
 
-Biến môi trường `JAVA_HOME` thường ảnh hưởng Java dùng khởi động Gradle, và Gradle cũng có thể phát hiện nó như một vị trí JDK. Nhưng khi đã khai:
+The `JAVA_HOME` environment variable typically affects which Java starts Gradle, and Gradle can also detect it as a JDK location. However, once you declare:
 
 ~~~groovy
 java {
@@ -78,9 +78,9 @@ java {
 }
 ~~~
 
-Gradle tìm **toolchain Java 17 phù hợp**, không mặc nhiên lấy JDK từ `JAVA_HOME` nếu `JAVA_HOME` trỏ Java 21. Nếu không có Java 17 và không có auto-provisioning khả dụng, build có thể thất bại dù `java -version` trả về Java 21.
+Gradle searches for a **matching Java 17 toolchain** rather than blindly taking the JDK from `JAVA_HOME` if `JAVA_HOME` points to Java 21. If no Java 17 is present and no auto-provisioning is available, the build can fail even though `java -version` returns Java 21.
 
-**Ba lệnh kiểm tra ba câu hỏi khác nhau:**
+**Three commands that answer three different questions:**
 
 ~~~bash
 java -version
@@ -88,27 +88,27 @@ java -version
 ./gradlew -q javaToolchains
 ~~~
 
-- `java -version`: `java` mà shell hiện tại gọi từ PATH (có thể khác `JAVA_HOME/bin/java` nếu PATH cấu hình khác).
-- `./gradlew --version`: thông tin Gradle và JVM đang dùng để thực thi Gradle, tùy Gradle version/client/daemon configuration.
-- `./gradlew -q javaToolchains`: những JVM/JDK Gradle **phát hiện để cân nhắc làm toolchain**, kèm version, vendor, path và “Detected by”.
+- `java -version`: the `java` invoked by the current shell from `PATH` (which can differ from `JAVA_HOME/bin/java` if `PATH` is configured differently).
+- `./gradlew --version`: Gradle information and the JVM executing Gradle, depending on the Gradle version/client/daemon configuration.
+- `./gradlew -q javaToolchains`: the JVMs/JDKs Gradle **detects for consideration as toolchains**, along with version, vendor, path, and “Detected by”.
 
-Không coi ba lệnh phải báo cùng một JDK.
+Do not expect all three commands to report the same JDK.
 
-### 2.2. `org.gradle.java.home` có vai trò khác
+### 2.2. `org.gradle.java.home` Has a Different Role
 
-Trong `gradle.properties` có thể có:
+In `gradle.properties`, you may see:
 
 ~~~properties
 org.gradle.java.home=/opt/gradle-daemon-jdk
 ~~~
 
-Property này chỉ định Java home cho **Gradle build/Daemon JVM** theo Gradle, không phải cách tốt nhất để yêu cầu `compileJava` dùng một JDK theo version/vendor. Nó còn là đường dẫn đặc thù từng máy: không nên commit giá trị thật của developer vào repository.
+This property specifies the Java home for the **Gradle build/Daemon JVM** according to Gradle; it is not the right way to ask `compileJava` to use a JDK by version/vendor. It is also a machine-specific path: never commit a developer's real local value to the repository.
 
-Gradle cũng hỗ trợ **Daemon JVM criteria** để chọn JVM chạy Gradle theo version/vendor. Đây là một cơ chế riêng với **Java toolchain của project**. Ví dụ lệnh chính thức `updateDaemonJvm` có thể thiết lập tiêu chí Daemon JVM trong các Gradle versions hỗ trợ. Đừng nhầm nó với `java.toolchain.languageVersion`.
+Gradle also supports **Daemon JVM criteria** to choose the JVM running Gradle by version/vendor. This is a separate mechanism from the **project Java toolchain**. For example, the official `updateDaemonJvm` command can set Daemon JVM criteria in supported Gradle versions. Do not confuse it with `java.toolchain.languageVersion`.
 
-## 3. Chọn Java version bằng toolchain DSL
+## 3. Selecting a Java Version with the Toolchain DSL
 
-### 3.1. Cấu hình tối thiểu
+### 3.1. Minimal Configuration
 
 **`build.gradle`:**
 
@@ -124,15 +124,15 @@ java {
 }
 ~~~
 
-Khi các tasks do Java plugin cung cấp cần compiler/launcher/javadoc tool, Gradle sẽ dùng toolchain đáp ứng **Java language version 17**. Việc chọn một toolchain không có nghĩa Gradle tự tải bản mới nhất của mọi vendor.
+When tasks provided by the Java plugin need a compiler/launcher/javadoc tool, Gradle uses a toolchain satisfying **Java language version 17**. Selecting a toolchain does not mean Gradle automatically downloads the latest release from every vendor.
 
-`JavaLanguageVersion.of(17)` chỉ định **major Java version**, không pin JDK patch release `17.0.x`, không pin vendor và không nói JVM cụ thể nằm ở directory nào.
+`JavaLanguageVersion.of(17)` specifies the **major Java version**; it does not pin a patch release like `17.0.x`, does not pin a vendor, and does not dictate which directory the JVM lives in.
 
-Nếu có JDK 17 đủ điều kiện từ nhiều vendors, Gradle dùng những quy tắc chọn installation ở phần 7. Muốn hạn chế vendor, xem phần 4.
+If qualifying JDK 17 installations exist from multiple vendors, Gradle applies the installation selection rules in section 7. To restrict the vendor, see section 4.
 
-### 3.2. `--release` và source/target compatibility khác toolchain
+### 3.2. `--release` and Source/Target Compatibility Differ from Toolchains
 
-Một nhiệm vụ thường gặp là **dùng JDK 17 để compile mã tương thích Java 11**:
+A common requirement is **using JDK 17 to compile Java 11-compatible code**:
 
 ~~~groovy
 plugins {
@@ -150,17 +150,17 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Ý nghĩa:
-- Compiler thực tế: **`javac` từ JDK 17**.
-- `--release 11` hướng compiler giới hạn source language level, target bytecode và public Java SE APIs tới Java 11.
-- **Không có nghĩa** task `test` sẽ tự chạy trên Java 11. Nếu cần test trên Java 11, cần launcher/toolchain riêng cho `Test`.
-- Chỉ đặt `sourceCompatibility = JavaVersion.VERSION_11` hoặc `targetCompatibility` không đầy đủ như `--release` trong việc chặn sử dụng API của JDK mới.
+Meaning:
+- Actual compiler: **`javac` from JDK 17**.
+- `--release 11` instructs the compiler to restrict source language level, target bytecode, and public Java SE APIs to Java 11.
+- It **does not mean** the `test` task will automatically run on Java 11. To test on Java 11, you need a separate launcher/toolchain on `Test`.
+- Setting only `sourceCompatibility = JavaVersion.VERSION_11` or `targetCompatibility` is not as complete as `--release` in preventing usage of newer JDK APIs.
 
-**Quy tắc:** `languageVersion` chọn **tool dùng để biên dịch**; `options.release` chọn **mức Java API/bytecode đích**. Chúng giải quyết hai câu hỏi khác nhau.
+**Rule:** `languageVersion` selects **the tool used to compile**; `options.release` selects **the target Java API/bytecode level**. They answer two different questions.
 
-### 3.3. Đừng hard-code đường dẫn `javac`
+### 3.3. Do Not Hard-Code `javac` Paths
 
-**Không nên:**
+**Avoid:**
 
 ~~~groovy
 tasks.register('manualCompile', Exec) {
@@ -169,22 +169,22 @@ tasks.register('manualCompile', Exec) {
 }
 ~~~
 
-Đây là **ví dụ sai về tính di động**: đường dẫn của một người dùng, hard-code output path, thiếu file input/output tracking phù hợp, và không chạy được trên Windows/CI.
+This is a **portability anti-pattern**: a single user's path, hard-coded output path, missing proper file input/output tracking, and broken on Windows/CI.
 
-**Nên:** dùng Java plugin + `java.toolchain` + `JavaCompile` task. Khi thật sự cần custom task dùng JVM, lấy `JavaCompiler`/`JavaLauncher` từ toolchain service bằng Provider thay vì tự nối `JAVA_HOME + '/bin/javac'`.
+**Prefer:** using the Java plugin + `java.toolchain` + the `JavaCompile` task. When a custom task genuinely needs a JVM, obtain `JavaCompiler`/`JavaLauncher` from the toolchain service as a Provider instead of manually concatenating `JAVA_HOME + '/bin/javac'`.
 
-## 4. Chọn vendor cụ thể bằng `JvmVendorSpec`
+## 4. Selecting a Specific Vendor with `JvmVendorSpec`
 
-### 4.1. Vendor có thể là một phần hợp đồng
+### 4.1. Vendor Can Be Part of the Contract
 
-Một dự án có thể cần:
-- Temurin/Adoptium để thống nhất môi trường kiểm thử trong tổ chức.
-- Oracle JDK khi sản phẩm có ràng buộc hỗ trợ cụ thể.
-- Amazon Corretto, Azul Zulu hoặc Microsoft OpenJDK theo chính sách vận hành.
-- IBM/OpenJ9 khi đang kiểm thử JVM implementation khác.
-- GraalVM cho native-image-related build logic.
+A project might need:
+- Temurin/Adoptium to standardize test environments across the organization.
+- Oracle JDK when the product has specific support obligations.
+- Amazon Corretto, Azul Zulu, or Microsoft OpenJDK per operational policy.
+- IBM/OpenJ9 when testing a different JVM implementation.
+- GraalVM for native-image-related build logic.
 
-Nếu có yêu cầu thực, khai vendor:
+When there is a real requirement, declare the vendor:
 
 ~~~groovy
 plugins {
@@ -199,30 +199,30 @@ java {
 }
 ~~~
 
-Gradle chỉ chọn toolchain **thỏa cả version 17 và vendor Adoptium**. Nếu local có Microsoft JDK 17 nhưng không có Temurin 17, Microsoft JDK không được chọn để “thay tạm” vì nó **không thỏa vendor filter**. Khi đó Gradle cần tìm/provision Adoptium 17 phù hợp hoặc báo không tìm được.
+Gradle only selects a toolchain **matching both version 17 and vendor Adoptium**. If the local machine has Microsoft JDK 17 but not Temurin 17, Microsoft JDK will not be chosen as a “temporary substitute” because it **fails the vendor filter**. Gradle must then find/provision a matching Adoptium 17 or fail with no match.
 
-### 4.2. Các vendor constants phổ biến
+### 4.2. Common Vendor Constants
 
-| Constant | JVM distribution thường được nhận dạng |
+| Constant | Typically recognized JVM distribution |
 | --- | --- |
 | `JvmVendorSpec.ADOPTIUM` | Eclipse Temurin / Eclipse Adoptium |
-| `JvmVendorSpec.ADOPTOPENJDK` | AdoptOpenJDK cũ |
+| `JvmVendorSpec.ADOPTOPENJDK` | Legacy AdoptOpenJDK |
 | `JvmVendorSpec.AMAZON` | Amazon Corretto |
 | `JvmVendorSpec.AZUL` | Azul Zulu |
 | `JvmVendorSpec.BELLSOFT` | BellSoft Liberica |
 | `JvmVendorSpec.GRAAL_VM` | GraalVM |
-| `JvmVendorSpec.IBM` | IBM/Semeru theo metadata JVM |
+| `JvmVendorSpec.IBM` | IBM/Semeru per JVM metadata |
 | `JvmVendorSpec.MICROSOFT` | Microsoft OpenJDK |
 | `JvmVendorSpec.ORACLE` | Oracle JDK |
 | `JvmVendorSpec.SAP` | SAPMachine |
-| `JvmVendorSpec.JETBRAINS` | JetBrains Runtime, trên Gradle versions hỗ trợ |
-| `JvmVendorSpec.TENCENT` | Tencent Kona, trên Gradle versions hỗ trợ |
+| `JvmVendorSpec.JETBRAINS` | JetBrains Runtime, on supporting Gradle versions |
+| `JvmVendorSpec.TENCENT` | Tencent Kona, on supporting Gradle versions |
 
-Đây là **ví dụ các constants hỗ trợ trong Gradle hiện hành**, không phải lời khẳng định mọi Gradle version cũ đều nhận đầy đủ chúng. Tra [API `JvmVendorSpec`](https://docs.gradle.org/current/javadoc/org/gradle/jvm/toolchain/JvmVendorSpec.html) nếu cần tương thích một Gradle Wrapper cụ thể.
+These are **examples of constants supported in current Gradle**, not a claim that every older Gradle version recognizes all of them. Check the [`JvmVendorSpec` API](https://docs.gradle.org/current/javadoc/org/gradle/jvm/toolchain/JvmVendorSpec.html) if targeting a specific Gradle Wrapper.
 
-**`ADOPTIUM` không giống `ADOPTOPENJDK`** trong danh sách nhận diện vendor. Khi migrate JDK cũ, kiểm tra trường `Vendor` trong báo cáo `javaToolchains` thay vì chỉ dựa vào folder name chứa chữ `adopt`.
+**`ADOPTIUM` is not the same as `ADOPTOPENJDK`** in vendor recognition. When migrating older JDKs, inspect the `Vendor` field in the `javaToolchains` report instead of relying solely on a folder name containing `adopt`.
 
-### 4.3. Vendor không nằm trong danh sách: `matching(...)`
+### 4.3. Vendors Not in the List: `matching(...)`
 
 ~~~groovy
 java {
@@ -233,9 +233,9 @@ java {
 }
 ~~~
 
-`JvmVendorSpec.matching(String)` khớp **substring không phân biệt chữ hoa/thường** trong `java.vendor` của JVM được phát hiện. `'MyCustomJVM'` là chuỗi giả định, sẽ không match nếu metadata JDK thực tế không chứa nó.
+`JvmVendorSpec.matching(String)` performs a **case-insensitive substring match** against `java.vendor` of the detected JVM. `'MyCustomJVM'` is a hypothetical string and will not match unless actual JDK metadata contains it.
 
-Ví dụ nếu vendor metadata thực sự có `Microsoft`:
+For example, if vendor metadata actually contains `Microsoft`:
 
 ~~~groovy
 java {
@@ -246,13 +246,13 @@ java {
 }
 ~~~
 
-Nếu vendor đã được Gradle nhận dạng bằng constant chính thức (`MICROSOFT`), ưu tiên constant vì nó tránh lệ thuộc cách vendor thể hiện tên ở các bản JDK.
+If a vendor is already recognized by an official Gradle constant (`MICROSOFT`), prefer the constant because it avoids depending on how a vendor formats its name across JDK releases.
 
-**Cảnh báo về cú pháp:** Dùng `JvmVendorSpec.matching('...')`, không dùng `vendor = 'Microsoft'` như một string tùy ý khi property yêu cầu `JvmVendorSpec`.
+**Syntax warning:** Use `JvmVendorSpec.matching('...')`, not `vendor = 'Microsoft'` as an arbitrary string when the property expects `JvmVendorSpec`.
 
-### 4.4. Khi nào không nên ép vendor?
+### 4.4. When Should You Avoid Enforcing a Vendor?
 
-Đối với một ứng dụng Java thuần dùng standard Java 17 APIs, thường chỉ cần:
+For a pure Java application using standard Java 17 APIs, you usually only need:
 
 ~~~groovy
 java {
@@ -262,13 +262,13 @@ java {
 }
 ~~~
 
-Điều này cho phép máy của developer/CI dùng bất kỳ JDK 17 tương thích nào, giảm ma sát cài đặt. Nếu pin vendor chỉ do “đội hiện đang dùng Temurin” nhưng sản phẩm không đòi hỏi Temurin, nhiều máy có JDK 17 hợp lệ sẽ bị loại vô ích.
+This lets developer and CI machines use any compatible JDK 17, reducing setup friction. Pinning a vendor merely because “the team currently uses Temurin” when the product does not require Temurin unnecessarily rejects valid JDK 17 installations on other machines.
 
-Đặt vendor constraint khi có lý do rõ (vendor-specific behavior, license/approval, test matrix, native-image tool), và **ghi lý do** trong README kỹ thuật của dự án.
+Add a vendor constraint only when there is a clear reason (vendor-specific behavior, licensing/approval, test matrix, native-image tools), and **document the reason** in the project's technical README.
 
-## 5. Chọn VM implementation: HotSpot-like, OpenJ9 và Native Image
+## 5. Selecting a VM Implementation: HotSpot-Like, OpenJ9, and Native Image
 
-Ngoài vendor, Gradle hỗ trợ phân biệt **VM implementation** trong `JavaToolchainSpec`.
+Beyond vendor, Gradle supports distinguishing the **VM implementation** in `JavaToolchainSpec`.
 
 ### 5.1. `JvmImplementation`
 
@@ -283,15 +283,15 @@ java {
 }
 ~~~
 
-Mẫu trên yêu cầu Java 17 **J9/OpenJ9 implementation**. Nếu máy không có JDK thích hợp, Gradle không tự đổi sang HotSpot chỉ vì cả hai đều Java 17.
+The sample above requests a Java 17 **J9/OpenJ9 implementation**. If no suitable JDK is on the machine, Gradle will not silently switch to HotSpot just because both are Java 17.
 
-Các giá trị quan trọng:
-- `JvmImplementation.J9`: chỉ những JVM OpenJ9/J9.
-- `JvmImplementation.VENDOR_SPECIFIC`: trong API Gradle đóng vai trò **không hạn chế implementation**, không đồng nghĩa “chọn HotSpot cụ thể” hoặc “chọn vendor đã định”.
+Key values:
+- `JvmImplementation.J9`: only OpenJ9/J9 JVMs.
+- `JvmImplementation.VENDOR_SPECIFIC`: in the Gradle API, acts as **no implementation restriction**, rather than meaning “specifically choose HotSpot” or “choose a predefined vendor”.
 
-**Không nhầm vendor và VM implementation:** vendor có thể cung cấp nhiều runtime implementations; JVM engine và nhà phân phối là hai chiều khác nhau.
+**Do not confuse vendor and VM implementation:** a vendor can ship multiple runtime implementations; the JVM engine and the distributor are two distinct dimensions.
 
-### 5.2. Đặt vendor cùng implementation
+### 5.2. Combining Vendor and Implementation
 
 ~~~groovy
 java {
@@ -303,11 +303,11 @@ java {
 }
 ~~~
 
-Điều này là intersection: JDK phải thỏa **cả** Java 17, IBM vendor và J9. Đây là snippet minh họa có yêu cầu cài đặt tương ứng, không phải cấu hình chạy trên mọi máy.
+This is an intersection: the JDK must satisfy **all** of Java 17, IBM vendor, and J9. This is an illustrative snippet requiring matching installations, not a configuration that runs on every machine.
 
-### 5.3. GraalVM Native Image capability
+### 5.3. GraalVM Native Image Capability
 
-Trong Gradle versions hiện đại có hỗ trợ capability, có thể yêu cầu:
+In modern Gradle versions supporting the capability, you can request:
 
 ~~~groovy
 java {
@@ -318,15 +318,15 @@ java {
 }
 ~~~
 
-Nó giới hạn toolchain tới JDK có Native Image capability khi được phát hiện, khác với chỉ chọn vendor GraalVM. Không nên áp mẫu này vào mọi Java 17 project; nó yêu cầu toolchain/Gradle version và điều kiện tool support phù hợp.
+This restricts the toolchain to JDKs detected as having Native Image capability, which differs from merely selecting the GraalVM vendor. Do not apply this pattern to every Java 17 project; it requires an appropriate toolchain/Gradle version and tool support.
 
-### 5.4. Toolchain spec có quy tắc hợp lệ
+### 5.4. Toolchain Spec Validity Rules
 
-`JavaToolchainSpec` được coi là hợp lệ nếu:
-1. Không có property nào được đặt (empty specification, thường rơi về JVM đang chạy Gradle).
-2. **`languageVersion` đã được đặt**, sau đó có thể thêm vendor, implementation và các yêu cầu phù hợp khác.
+A `JavaToolchainSpec` is considered valid if:
+1. No properties are set (an empty specification, typically falling back to the JVM running Gradle).
+2. **`languageVersion` is set**, after which vendor, implementation, and other supported criteria may be added.
 
-**Sai:**
+**Invalid:**
 
 ~~~groovy
 java {
@@ -336,28 +336,28 @@ java {
 }
 ~~~
 
-Với các Gradle phiên bản mới (kể từ Gradle 8.0), chỉ đặt vendor/implementation mà **không** đặt languageVersion là spec không hợp lệ. Hãy luôn chỉ định major version cùng vendor trong một toolchain request có filter.
+In modern Gradle versions (since Gradle 8.0), setting only vendor/implementation **without** setting `languageVersion` is an invalid spec. Always specify the major version alongside the vendor in a filtered toolchain request.
 
-## 6. Gradle tự phát hiện những JDK nào?
+## 6. Which JDKs Does Gradle Auto-Detect?
 
-Theo cơ chế **auto-detection**, Gradle có thể dò những nguồn phổ biến:
+Through **auto-detection**, Gradle can probe common sources:
 
-- Các thư mục JDK/JRE do hệ điều hành quản lý trên Linux, macOS, Windows.
+- OS-managed JDK/JRE directories on Linux, macOS, and Windows.
 - `JAVA_HOME`.
-- Những công cụ như **SDKMAN!**, **asdf-vm**, **Jabba**.
+- Tools such as **SDKMAN!**, **asdf-vm**, and **Jabba**.
 - Maven Toolchains configuration.
-- Java installations do IntelliJ IDEA quản lý.
-- JDK Gradle đã provision trước đó trong Gradle User Home.
+- Java installations managed by IntelliJ IDEA.
+- JDKs previously provisioned by Gradle in Gradle User Home.
 
-Không phải mọi nguồn đều hiện diện trên mọi OS/phiên bản Gradle. Danh sách thực tế là **những gì Gradle phát hiện** tại thời điểm build, không phải những gì shell đang liệt kê theo PATH.
+Not every source exists on every OS or Gradle version. The actual list is **what Gradle detects** at build time, not whatever the shell lists via `PATH`.
 
-**Trình tự kiểm tra đầu tiên:**
+**First diagnostic command:**
 
 ~~~bash
 ./gradlew -q javaToolchains
 ~~~
 
-Báo cáo có thể hiển thị (đây là **minh họa, không phải stdout cố định**):
+The report may display (this is an **illustration, not fixed stdout**):
 
 ~~~text
 + Eclipse Temurin JDK 17.0.x
@@ -375,98 +375,98 @@ Báo cáo có thể hiển thị (đây là **minh họa, không phải stdout c
     | Detected by:      ...
 ~~~
 
-Dấu ba chấm ở đây có nghĩa **trường phụ thuộc máy và không phải literal để copy khi kiểm thử**. Báo cáo thật còn có thông tin architecture, auto-detection và auto-download settings. Để làm QA, đọc output trên máy của bạn thay vì so khớp nguyên văn với bảng minh họa.
+The ellipsis here means **a machine-dependent field and not a literal to copy when testing**. The real report also includes architecture, auto-detection, and auto-download settings. For QA, inspect the output on your own machine rather than comparing verbatim against the illustrative table.
 
-### 6.1. JDK và JRE khác nhau
+### 6.1. JDK and JRE Differ
 
-- **JDK** chứa compiler `javac` và các công cụ phát triển Java.
-- **JRE** chủ yếu cung cấp runtime để chạy Java; tùy distribution/version, có thể không có `javac`.
+- **JDK** contains the `javac` compiler and Java development tools.
+- **JRE** mainly provides the runtime to execute Java; depending on distribution/version, it may lack `javac`.
 
-Gradle có thể phát hiện **cả JRE/JDK**. Với task compile, cần compiler thích hợp; thông thường Gradle **ưu tiên JDK hơn JRE** giữa những toolchain candidates đủ điều kiện.
+Gradle can detect **both JREs and JDKs**. Compilation tasks require a proper compiler; Gradle normally **prefers a JDK over a JRE** among qualifying toolchain candidates.
 
-Trường `Is JDK: true/false` trong `javaToolchains` rất hữu ích nếu bạn thấy Java 17 tồn tại nhưng `compileJava` vẫn không tìm được Java compiler.
+The `Is JDK: true/false` field in `javaToolchains` is especially helpful if you see Java 17 present yet `compileJava` still cannot find a Java compiler.
 
-### 6.2. JDK có folder nhưng Gradle không nhận
+### 6.2. A JDK Folder Exists, Yet Gradle Does Not Detect It
 
-Một số nguyên nhân:
-- Thư mục đã được move/xóa.
-- Đường dẫn trỏ vào **folder cha** có nhiều JDK, không trực tiếp là JDK home.
-- Folder sai cấp (`bin/java` không ở vị trí Gradle mong đợi).
-- Path bị sai phân cách trên Windows hoặc có khoảng trắng/đọc properties không phù hợp.
-- JDK là bản không tương thích OS/CPU architecture.
-- Gradle Daemon còn cache trạng thái discovery từ trước khi đổi cấu hình.
+Possible reasons:
+- The directory was moved/deleted.
+- The path points to a **parent folder** holding multiple JDKs rather than directly to a JDK home.
+- Wrong directory nesting (`bin/java` is not where Gradle expects it).
+- Wrong path separator on Windows, or spaces/improper property escaping.
+- The JDK is incompatible with the OS/CPU architecture.
+- The Gradle Daemon still caches discovery state from before the configuration change.
 
-Các vị trí không tồn tại hoặc không chứa executable `bin/java` phù hợp có thể bị **bỏ qua kèm warning**, không nhất thiết làm build fail ở bước đọc `gradle.properties`. Lỗi thường xuất hiện muộn hơn khi **không còn candidate nào** đáp ứng request.
+Locations that do not exist or lack a valid `bin/java` executable may be **ignored with a warning**, rather than necessarily failing the build while reading `gradle.properties`. The failure usually surfaces later when **no candidates remain** to satisfy the request.
 
-## 7. Thứ tự ưu tiên khi nhiều toolchain cùng phù hợp
+## 7. Precedence Order When Multiple Toolchains Match
 
-Giả sử có ba JDK 17:
-- Temurin 17.0.10 ở `/opt/jdks/temurin-17`.
-- Microsoft OpenJDK 17.0.12 ở `/opt/jdks/microsoft-17`.
-- Oracle JDK 17.0.9 ở một location khác.
+Suppose three JDK 17 installations exist:
+- Temurin 17.0.10 at `/opt/jdks/temurin-17`.
+- Microsoft OpenJDK 17.0.12 at `/opt/jdks/microsoft-17`.
+- Oracle JDK 17.0.9 at another location.
 
-Nếu toolchain spec chỉ cần `languageVersion=17`, Gradle có thể chọn một candidate theo **installation precedence**, không tự chọn “JDK mới nhất trên toàn máy” theo mọi tiêu chí.
+If the toolchain spec only asks for `languageVersion=17`, Gradle selects a candidate using **installation precedence**, rather than automatically picking “the newest JDK anywhere on the machine” by every metric.
 
-Theo tài liệu Gradle hiện hành, sau khi **lọc candidates hợp lệ**, quy tắc precedence được áp dụng theo thứ tự:
+Per current Gradle documentation, after **filtering valid candidates**, precedence is applied in order:
 
-1. Ưu tiên installation **đang chạy Gradle** nếu nó đáp ứng spec.
-2. Ưu tiên **JDK** hơn JRE.
-3. Ưu tiên một số **vendor** theo thứ tự định sẵn của Gradle.
-4. Ưu tiên version cao hơn (major, minor/patch theo metadata/toolchain list).
-5. Cuối cùng dùng thứ tự đường dẫn (lexicographic) để chọn xác định giữa candidates tương đương.
+1. Prefer the installation **currently running Gradle** if it satisfies the spec.
+2. Prefer a **JDK** over a JRE.
+3. Prefer certain **vendors** according to Gradle's predefined order.
+4. Prefer higher versions (major, minor/patch per metadata/toolchain listing).
+5. Finally, use lexicographic path order for deterministic tie-breaking among equivalent candidates.
 
-**Quan trọng:** Không nên nghĩ Gradle chỉ so sánh patch version trước. Ở bước ưu tiên vendor, một JDK với patch cũ hơn có thể được ưu tiên hơn vendor khác có patch mới hơn. Nếu vendor là tiêu chí nghiệp vụ, hãy khai `vendor` rõ; nếu patch/security level quan trọng, dùng CI-managed JDK installations/verification thay vì giả định `languageVersion=17` tự pin patch.
+**Important:** Do not assume Gradle compares patch versions first. At the vendor-preference step, a JDK with an older patch may outrank another vendor with a newer patch. If vendor matters for business/compliance reasons, declare `vendor` explicitly; if patch/security level matters, use CI-managed JDK installations/verification instead of assuming `languageVersion=17` pins patches.
 
-### 7.1. Custom paths có được ưu tiên hơn auto-detect không?
+### 7.1. Do Custom Paths Outrank Auto-Detection?
 
-**Không.** Cấu hình `org.gradle.java.installations.paths` **bổ sung candidates**, không tự đặt những paths này lên trên các candidates khác. Nếu `auto-detect=true`, Gradle xét cả locations tự dò và locations bạn khai; winner được chọn theo precedence.
+**No.** Setting `org.gradle.java.installations.paths` **adds candidates**; it does not rank those paths above other candidates. While `auto-detect=true`, Gradle considers both auto-detected locations and your declared locations, and the winner is chosen by precedence.
 
-Muốn giới hạn tập candidates trên CI, có thể:
-- Tắt auto-detection.
-- Cấu hình explicit paths/fromEnv thật sự tồn tại.
-- Tắt auto-download nếu policy cần kiểm soát chặt.
-- Giữ JDK versions/vendors được duyệt trên runner.
+To restrict the candidate set on CI, you can:
+- Disable auto-detection.
+- Configure explicit `paths`/`fromEnv` that actually exist.
+- Disable auto-download if policy requires strict control.
+- Keep only approved JDK versions/vendors on the runner.
 
-Nhưng kể cả khi tắt auto-detect, bạn vẫn cần chạy `javaToolchains` để biết những installation sources nào Gradle thực tế dùng.
+Even with auto-detect disabled, still run `javaToolchains` to verify which installation sources Gradle actually uses.
 
-### 7.2. Đổi `JAVA_HOME` có thay ngay toolchain không?
+### 7.2. Does Changing `JAVA_HOME` Immediately Switch the Toolchain?
 
-Không nên chắc chắn. Nếu bạn đang dùng toolchain spec chọn `vendor=ADOPTIUM` và Gradle đã có Temurin 17, đổi `JAVA_HOME` từ JDK 21 sang JDK 22 có thể **không đổi** toolchain compiler. Khi thông tin toolchain/Daemon bị cache sau thay đổi cấu hình hoặc JDK installation, thử:
+Not necessarily. If your toolchain spec requests `vendor=ADOPTIUM` and Gradle already has Temurin 17, changing `JAVA_HOME` from JDK 21 to JDK 22 will **not change** the compiler toolchain. When toolchain/Daemon discovery information is cached after configuration or JDK installation changes, try:
 
 ~~~bash
 ./gradlew --stop
 ./gradlew -q javaToolchains
 ~~~
 
-Dùng `--stop` có chủ đích khi đang chẩn đoán. Không cần dừng Daemon trước mỗi build trong công việc thường ngày.
+Use `--stop` deliberately when diagnosing. There is no need to stop the Daemon before every build in day-to-day work.
 
-## 8. Thêm nơi tìm JDK bằng `gradle.properties`
+## 8. Adding JDK Discovery Locations via `gradle.properties`
 
-Khi Gradle không thấy một JDK đã cài, có ba Gradle properties rất quan trọng.
+When Gradle does not see an installed JDK, three Gradle properties are especially important.
 
-### 8.1. `org.gradle.java.installations.paths`: danh sách đường dẫn trực tiếp
+### 8.1. `org.gradle.java.installations.paths`: Direct Path List
 
-**`gradle.properties` trên một Linux CI runner (ví dụ):**
+**`gradle.properties` on a Linux CI runner (example):**
 
 ~~~properties
 org.gradle.java.installations.paths=/opt/jdks/temurin-17,/opt/jdks/temurin-21
 ~~~
 
-Gradle xét hai **JDK home directories** như candidates. Cú pháp là **comma-separated list**, không phải PATH kiểu `:`/`;`. Các folder này phải **tồn tại thực tế** trên runner; tên chỉ là ví dụ.
+Gradle treats both **JDK home directories** as candidates. The syntax is a **comma-separated list**, not a `:`/`;` PATH style. These folders must **actually exist** on the runner; the names are just examples.
 
-**Ví dụ trên Windows với dấu slash để dễ đọc:**
+**Windows example using forward slashes for readability:**
 
 ~~~properties
 org.gradle.java.installations.paths=C:/Java/temurin-17,C:/Java/microsoft-21
 ~~~
 
-Bạn cần thay bằng location hợp lệ trên máy Windows thực tế. Đừng dùng `C:/Java/temurin-17/bin` vì Gradle cần **installation root** chứa thư mục `bin/`, không phải folder chứa chính executable.
+Replace them with valid locations on the actual Windows machine. Do not use `C:/Java/temurin-17/bin` because Gradle needs the **installation root** containing `bin/`, not the folder containing the executable itself.
 
-**Lưu ý lớn:** Gradle **không tự dò đệ quy** vào mọi folder con của path bạn khai trong `paths`. Nếu `/opt/jdks` chứa `jdk-17` và `jdk-21`, đừng chỉ viết `/opt/jdks` rồi mong Gradle tìm sâu các installations bên trong.
+**Major caveat:** Gradle **does not recursively scan** every subfolder inside a path listed in `paths`. If `/opt/jdks` holds `jdk-17` and `jdk-21`, do not write only `/opt/jdks` expecting Gradle to traverse into the nested installations.
 
-### 8.2. `org.gradle.java.installations.fromEnv`: tên biến môi trường
+### 8.2. `org.gradle.java.installations.fromEnv`: Environment Variable Names
 
-Giả sử CI đã xuất hai biến:
+Suppose CI exports two variables:
 
 ~~~bash
 export JDK17_HOME=/opt/jdks/temurin-17
@@ -479,13 +479,13 @@ export JDK21_HOME=/opt/jdks/temurin-21
 org.gradle.java.installations.fromEnv=JDK17_HOME,JDK21_HOME
 ~~~
 
-Tính chất:
-- Property chứa **tên biến**, không chứa actual path.
-- Gradle đọc **giá trị** của từng biến và coi đó là một candidate JDK installation path.
-- Nếu biến môi trường chưa được set hoặc trỏ sai path, không có candidate hợp lệ từ tên đó.
-- Có thể dùng biến `JAVA_HOME` trong danh sách nếu muốn, nhưng Gradle auto-detection đã thường nhận `JAVA_HOME`; `fromEnv` hữu ích cho những biến **riêng** như `JDK17_HOME` và `JDK21_HOME`.
+Behavior:
+- The property holds **variable names**, not actual paths.
+- Gradle reads the **value** of each variable and treats it as a candidate JDK installation path.
+- If an environment variable is unset or points to a bad path, no valid candidate comes from that name.
+- You can include `JAVA_HOME` in the list if desired, though Gradle auto-detection already inspects `JAVA_HOME`; `fromEnv` is useful for **dedicated** variables such as `JDK17_HOME` and `JDK21_HOME`.
 
-**Windows PowerShell, phiên làm việc hiện tại:**
+**Windows PowerShell, current session:**
 
 ~~~powershell
 $env:JDK17_HOME = 'C:\Java\temurin-17'
@@ -493,34 +493,34 @@ $env:JDK21_HOME = 'C:\Java\microsoft-21'
 .\gradlew.bat -q javaToolchains
 ~~~
 
-Các biến này cần được thiết lập **trước khi** khởi chạy Gradle để Gradle phát hiện. Trên CI hãy cấu hình ở runner/job environment, không hard-code path developer vào repository.
+These variables must be set **before** starting Gradle so Gradle detects them. On CI, configure them in the runner/job environment rather than hard-coding developer paths in the repository.
 
 ### 8.3. `org.gradle.java.installations.auto-detect`
 
-Gradle mặc định **tự phát hiện** JDK/JRE ở những sources hỗ trợ:
+By default, Gradle **auto-detects** JDKs/JREs from supported sources:
 
 ~~~properties
 org.gradle.java.installations.auto-detect=true
 ~~~
 
-Tắt nếu muốn giới hạn việc tìm kiếm:
+Disable it to restrict discovery:
 
 ~~~properties
 org.gradle.java.installations.auto-detect=false
 org.gradle.java.installations.fromEnv=JDK17_HOME
 ~~~
 
-Lúc này, bạn chịu trách nhiệm bảo đảm `JDK17_HOME` hợp lệ hoặc có provisioning nguồn khác. **Tắt auto-detect không tự ép Gradle chọn directory tùy ý**; nó chỉ tắt nhóm sources được auto-scan.
+At this point, you are responsible for ensuring `JDK17_HOME` is valid or another provisioning source exists. **Disabling auto-detect does not force Gradle to pick an arbitrary directory**; it simply turns off the auto-scanned sources.
 
-Có thể bật/tắt cho một invocation với system property:
+You can toggle it for a single invocation with a system property:
 
 ~~~bash
 ./gradlew -Dorg.gradle.java.installations.auto-detect=false -q javaToolchains
 ~~~
 
-`-Dorg.gradle.java.installations.auto-detect=false` là **system property dành cho Gradle**, không phải `-P` project property và không phải Java source compiler option.
+`-Dorg.gradle.java.installations.auto-detect=false` is a **Gradle system property**, not a `-P` project property and not a Java compiler option.
 
-### 8.4. Cấu hình kết hợp paths và fromEnv
+### 8.4. Combining `paths` and `fromEnv`
 
 ~~~properties
 org.gradle.java.installations.auto-detect=false
@@ -529,27 +529,27 @@ org.gradle.java.installations.fromEnv=JDK17_HOME
 org.gradle.java.installations.paths=/opt/approved-jdks/temurin-21
 ~~~
 
-**Đây là policy ví dụ dành cho Linux CI, không thể copy nguyên sang máy khác.** Nó có ý nghĩa:
-- Không dựa vào scan tự động các JDK tùy ý trong môi trường.
-- Không tự provision JDK từ network.
-- Thêm JDK17 từ env nếu có.
-- Thêm JDK21 từ path được approved.
-- Nếu build yêu cầu vendor/version khác không có, build thất bại thay vì tự chuyển sang JDK sai.
+**This is an example policy for Linux CI and cannot be copied verbatim to other machines.** It means:
+- Do not rely on automatic scanning of arbitrary JDKs in the environment.
+- Do not auto-provision JDKs from the network.
+- Add JDK 17 from the environment if set.
+- Add JDK 21 from the approved path.
+- If a build requests another missing vendor/version, fail instead of silently picking the wrong JDK.
 
-**Không nên commit những path đặc thù một máy vào repository**. Nếu build phân phối cho nhiều developers, đặt đường dẫn trong **Gradle User Home `gradle.properties`** của mỗi người hoặc CI-specific environment; commit các property chính sách chung (ví dụ bật/tắt auto-download) nếu cả team thống nhất.
+**Do not commit single-machine paths to the repository.** If a build is shared across multiple developers, put local paths in each person's **Gradle User Home `gradle.properties`** or CI-specific environment; commit shared policy properties (such as enabling/disabling auto-download) only if the whole team agrees.
 
-## 9. Auto-provisioning: khi JDK chưa cài sẵn
+## 9. Auto-Provisioning: When a JDK Is Not Pre-Installed
 
-Gradle có thể tự tải JDK phù hợp, nhưng cần hiểu **hai điều kiện độc lập**:
+Gradle can automatically download a matching JDK, but you must understand **two independent conditions**:
 
-1. **Auto-download được cho phép** (`org.gradle.java.installations.auto-download=true`; mặc định true trong tài liệu hiện hành).
-2. **Một toolchain download repository/resolver thực sự được cấu hình** để Gradle biết lấy JDK từ đâu.
+1. **Auto-download is enabled** (`org.gradle.java.installations.auto-download=true`; defaults to true in current documentation).
+2. **A toolchain download repository/resolver is actually configured** so Gradle knows where to fetch JDKs from.
 
-**Chỉ bật `auto-download=true` không có nghĩa Gradle có sẵn nguồn tải JDK ở mọi bản Gradle hoặc mọi build.** Nếu thiếu resolver, Gradle có thể báo “No locally installed toolchains match and toolchain download repositories have not been configured”.
+**Merely having `auto-download=true` does not mean Gradle has a built-in JDK download source in every Gradle version or build.** Without a resolver, Gradle may report “No locally installed toolchains match and toolchain download repositories have not been configured”.
 
-### 9.1. Thêm Foojay Toolchain Resolver Convention
+### 9.1. Adding the Foojay Toolchain Resolver Convention
 
-Một cách phổ biến trong Gradle versions hiện đại là áp **settings plugin** sau:
+A common approach in modern Gradle versions is applying the following **settings plugin**:
 
 **`settings.gradle`:**
 
@@ -561,9 +561,9 @@ plugins {
 rootProject.name = 'toolchain-provisioning-demo'
 ~~~
 
-Plugin được dùng trong **settings**, không phải `build.gradle`. Version `1.0.0` là phiên bản ví dụ đang được tài liệu Gradle trình bày; khi dùng một Gradle Wrapper cụ thể, hãy kiểm tra compatibility/version plugin theo tài liệu chính thức.
+The plugin is applied in **settings**, not `build.gradle`. Version `1.0.0` is the illustrative version shown in Gradle documentation; when using a specific Gradle Wrapper, verify plugin compatibility/version against official documentation.
 
-Sau đó `build.gradle` có thể khai:
+Then `build.gradle` can declare:
 
 ~~~groovy
 plugins {
@@ -578,11 +578,11 @@ java {
 }
 ~~~
 
-Nếu máy không có JDK17 matching, Gradle **có thể provision** distribution phù hợp qua resolver, nếu có mạng, nguồn tải thực sự hỗ trợ yêu cầu và policy cho phép. Provisioned JDK được cài trong **Gradle User Home**, thường khu vực `jdks/`, để các build sau có thể dùng lại.
+If the machine lacks a matching JDK 17, Gradle **can provision** a suitable distribution via the resolver, provided network access works, the download source supports the request, and policy allows it. Provisioned JDKs are installed under **Gradle User Home**, typically in `jdks/`, so subsequent builds can reuse them.
 
-**Không cam kết** mọi vendor/version/OS/architecture đều có thể tải: resolver phải hỗ trợ yêu cầu cụ thể, repository truy cập được và artifact được phép download.
+**There is no guarantee** every vendor/version/OS/architecture is downloadable: the resolver must support the exact request, the repository must be reachable, and downloading the artifact must be allowed.
 
-### 9.2. Tắt auto-download
+### 9.2. Disabling Auto-Download
 
 **`gradle.properties`:**
 
@@ -590,23 +590,23 @@ Nếu máy không có JDK17 matching, Gradle **có thể provision** distributio
 org.gradle.java.installations.auto-download=false
 ~~~
 
-Hoặc trong một lần chạy:
+Or for a single run:
 
 ~~~bash
 ./gradlew -Dorg.gradle.java.installations.auto-download=false compileJava
 ~~~
 
-Việc tắt provisioning phù hợp khi:
-- CI image đã cung cấp JDK theo danh sách approved.
-- Network không được phép trong build.
-- Tổ chức yêu cầu kiểm soát license, integrity và nguồn phân phối JDK.
-- Cần fail-fast nếu JDK chưa được cài đúng.
+Disabling provisioning is appropriate when:
+- The CI image already provides JDKs from an approved list.
+- Network access is disallowed during builds.
+- The organization requires strict control over JDK licensing, integrity, and distribution sources.
+- You want fail-fast behavior if the right JDK is not properly installed.
 
-Lúc đó phải chắc chắn có candidate JDK đáp ứng spec. Nếu đổi settings nhưng Daemon chưa cập nhật detection, dừng Daemon và kiểm tra lại `javaToolchains`.
+In that case, ensure a candidate JDK satisfying the spec exists. If you changed settings but the Daemon has not refreshed detection, stop the Daemon and re-run `javaToolchains`.
 
-### 9.3. Custom resolver và toolchain repository
+### 9.3. Custom Resolvers and Toolchain Repositories
 
-Tổ chức có repository JDK riêng có thể viết **toolchain resolver plugin** và cấu hình repository của nó trong **`settings.gradle`** qua `toolchainManagement { jvm { javaRepositories { ... } } }`. Một ví dụ cấu trúc:
+An organization with an internal JDK repository can write a **toolchain resolver plugin** and configure its repository in **`settings.gradle`** via `toolchainManagement { jvm { javaRepositories { ... } } }`. Structural example:
 
 ~~~groovy
 toolchainManagement {
@@ -620,36 +620,36 @@ toolchainManagement {
 }
 ~~~
 
-**Đây là snippet kiến trúc, không chạy độc lập:** `com.example.build.InternalJdkResolver` là **class giả định** do plugin nội bộ phải cung cấp và apply trước/đúng phase. `toolchainManagement` không tự tải khi không có resolver implementation thật. Không tự chép snippet này vào build rồi nghĩ đã cấu hình thành công.
+**This is an architectural snippet, not standalone runnable code:** `com.example.build.InternalJdkResolver` is a **hypothetical class** that an internal plugin must supply and apply at the proper phase. `toolchainManagement` does not download anything without a real resolver implementation. Do not copy this snippet into a build assuming it is already configured.
 
-Các resolvers/repositories được xét theo thứ tự cấu hình khi provision. Credentials, kiểm soát nguồn tải và khả năng audit phải được quản lý như một phần supply-chain policy.
+Resolvers/repositories are consulted in configuration order when provisioning. Credentials, download source controls, and auditability should be managed as part of supply-chain policy.
 
-### 9.4. Plugin resolution khác toolchain resolution
+### 9.4. Plugin Resolution Differs from Toolchain Resolution
 
-Để áp Foojay settings plugin, Gradle phải tìm chính plugin đó qua **plugin resolution**. Sau khi plugin hoạt động, nó mới hỗ trợ **toolchain download**.
+To apply the Foojay settings plugin, Gradle must first fetch that plugin via **plugin resolution**. Only after the plugin is active does it support **toolchain downloads**.
 
 ~~~text
 pluginManagement / plugins resolution
-      -> tải settings resolver plugin
-      -> resolver cấu hình toolchain repositories
-      -> Gradle tìm/provision JDK
-      -> JavaCompile/Test/Javadoc sử dụng JDK
+      -> fetch settings resolver plugin
+      -> resolver configures toolchain repositories
+      -> Gradle finds/provisions JDK
+      -> JavaCompile/Test/Javadoc use JDK
 ~~~
 
-Nếu chạy ở mạng nội bộ không truy cập Plugin Portal, lỗi lấy settings plugin có thể xuất hiện **trước** lỗi chọn JDK. Phải xử lý plugin repository/mirror trước. Đừng nhầm Maven Central project dependency repository với JDK download resolver.
+If running in an internal network without access to the Plugin Portal, failures fetching the settings plugin can occur **before** JDK selection even begins. Fix the plugin repository/mirror first. Do not confuse Maven Central project dependency repositories with JDK download resolvers.
 
-## 10. Gradle chọn JDK nào khi yêu cầu vendor?
+## 10. Which JDK Does Gradle Choose When a Vendor Is Requested?
 
-Cân nhắc các installations trên CI giả định:
+Consider these installations on a hypothetical CI runner:
 
-| Installation | Java | Vendor | Được tìm từ |
+| Installation | Java | Vendor | Detected via |
 | --- | --- | --- | --- |
 | `/opt/jdks/temurin-17` | 17 | Eclipse Adoptium | `paths` |
 | `/opt/jdks/microsoft-17` | 17 | Microsoft | OS scan |
 | `/opt/jdks/temurin-21` | 21 | Eclipse Adoptium | env `JDK21_HOME` |
 | `/opt/jdks/ibm-17-j9` | 17 | IBM, J9 | `paths` |
 
-### Trường hợp A — chỉ chọn Java 17
+### Case A — Select Only Java 17
 
 ~~~groovy
 java {
@@ -659,9 +659,9 @@ java {
 }
 ~~~
 
-Candidates là các installations Java 17 có thể phục vụ task. Gradle chọn theo precedence, **không bắt buộc** chọn folder nằm trong `paths` đầu tiên. Nên chạy `javaToolchains` và `compileJava --info` để kiểm chứng lựa chọn thật.
+Candidates are the Java 17 installations capable of serving the task. Gradle selects by precedence, **not necessarily** the folder listed first in `paths`. Run `javaToolchains` and `compileJava --info` to verify the actual choice.
 
-### Trường hợp B — Java 17 + Adoptium
+### Case B — Java 17 + Adoptium
 
 ~~~groovy
 java {
@@ -672,9 +672,9 @@ java {
 }
 ~~~
 
-Trong tập giả định, chỉ Temurin 17 thỏa cả hai. Temurin 21 **không** thay thế được vì version không khớp.
+In this hypothetical set, only Temurin 17 satisfies both. Temurin 21 **cannot** substitute because the version does not match.
 
-### Trường hợp C — Java 17 + IBM/J9
+### Case C — Java 17 + IBM/J9
 
 ~~~groovy
 java {
@@ -686,17 +686,17 @@ java {
 }
 ~~~
 
-Trong tập giả định, `ibm-17-j9` là candidate phù hợp. Nếu chỉ có IBM HotSpot-like 17, nó không tự thỏa J9 filter.
+In this hypothetical set, `ibm-17-j9` is the matching candidate. If only IBM HotSpot-like 17 existed, it would not satisfy the J9 filter.
 
-### Trường hợp D — không có vendor phù hợp
+### Case D — No Matching Vendor
 
-Nếu toolchain yêu cầu Microsoft JDK 17 mà CI chỉ có Temurin 17 và auto-download bị tắt, **build có thể fail** với no matching toolchain. **Không nên** âm thầm bỏ vendor rule nếu yêu cầu vendor là policy quan trọng. Sửa bằng cách provision JDK đúng hoặc điều chỉnh policy có căn cứ.
+If the toolchain asks for Microsoft JDK 17 while CI only has Temurin 17 and auto-download is disabled, **the build will fail** with no matching toolchain. **Do not** silently drop the vendor rule if the vendor requirement is an important policy. Fix it by provisioning the right JDK or revising the policy with justification.
 
-## 11. Bài thực hành hoàn chỉnh: Java 17 application không ràng buộc vendor
+## 11. Complete Hands-On Exercise: Vendor-Unconstrained Java 17 Application
 
-Bài này **chạy được trên nhiều máy** miễn có Java 17 toolchain hợp lệ (đã cài hoặc có resolver provisioning) và Gradle Wrapper tương thích. Chúng ta không ép vendor trong cấu hình chạy mặc định để tránh bài lab thất bại trên máy không có Temurin.
+This exercise **works across many machines** as long as a valid Java 17 toolchain (pre-installed or provisioned by a resolver) and a compatible Gradle Wrapper are present. We intentionally omit a vendor constraint in the default runnable configuration so the lab does not fail on machines without Temurin.
 
-### 11.1. Cấu trúc
+### 11.1. Structure
 
 ~~~text
 jdk-toolchain-lab/
@@ -711,7 +711,7 @@ jdk-toolchain-lab/
     └── gradle-wrapper.properties
 ~~~
 
-Nếu chưa có Wrapper, dùng Gradle đã cài để chạy `gradle wrapper` một lần và commit toàn bộ file Wrapper. Trước khi chạy, kiểm tra máy có JDK 17 trong `./gradlew -q javaToolchains`; nếu không có, xem phần 9 để cấu hình resolver hoặc cài JDK 17 thủ công.
+If there is no Wrapper yet, use an installed Gradle once to run `gradle wrapper` and commit all Wrapper files. Before running, check whether the machine has JDK 17 in `./gradlew -q javaToolchains`; if not, see section 9 to configure a resolver or install JDK 17 manually.
 
 ### 11.2. `settings.gradle`
 
@@ -719,7 +719,7 @@ Nếu chưa có Wrapper, dùng Gradle đã cài để chạy `gradle wrapper` m�
 rootProject.name = 'jdk-toolchain-lab'
 ~~~
 
-### 11.3. `build.gradle` — toàn bộ
+### 11.3. Complete `build.gradle`
 
 ~~~groovy
 plugins {
@@ -742,15 +742,15 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Tại sao cấu hình này hợp lý?
-- Application plugin cũng áp Java plugin, tạo Java extension và các tasks `compileJava`/`run`.
-- `languageVersion=17` yêu cầu JDK/toolchain version 17 cho compile/test/JavaExec tasks thuộc Java model.
-- Không chọn vendor nên Java 17 từ những vendors tương thích đều có thể được dùng.
-- `options.release=17` nêu rõ mức Java SE API/bytecode đích; nó không thay đổi compiler được chọn nhưng củng cố hợp đồng compile Java 17.
-- `UTF-8` giúp source encoding nhất quán.
-- Không hard-code `JAVA_HOME` hay path `javac` trong script.
+Why does this configuration make sense?
+- The Application plugin also applies the Java plugin, creating the Java extension and the `compileJava`/`run` tasks.
+- `languageVersion=17` requests a JDK/toolchain version 17 for compile/test/JavaExec tasks belonging to the Java model.
+- Omitting a vendor allows Java 17 from any compatible vendor to be used.
+- `options.release=17` explicitly sets the target Java SE API/bytecode level; it does not change which compiler is picked, but enforces the Java 17 compile contract.
+- `UTF-8` keeps source encoding consistent.
+- Neither `JAVA_HOME` nor `javac` paths are hard-coded in the script.
 
-### 11.4. `src/main/java/demo/Main.java` — Java 17 hoàn chỉnh
+### 11.4. Complete Java 17 `src/main/java/demo/Main.java`
 
 ~~~java
 package demo;
@@ -766,9 +766,9 @@ public final class Main {
 }
 ~~~
 
-`Runtime.version().feature()` có từ Java 9 và trả về **major feature version của JVM đang chạy chương trình**. Vì bài lab cấu hình `run` dùng Java 17 toolchain, chúng ta kỳ vọng giá trị 17.
+`Runtime.version().feature()` has existed since Java 9 and returns the **major feature version of the JVM running the program**. Because the lab configures `run` to use the Java 17 toolchain, we expect 17.
 
-### 11.5. Các lệnh thực hành
+### 11.5. Practice Commands
 
 ~~~bash
 ./gradlew -q javaToolchains
@@ -776,36 +776,36 @@ public final class Main {
 ./gradlew run --quiet
 ~~~
 
-**Stdout của chính ứng dụng ở cấu hình Java 17 (không tính Gradle logs):**
+**Stdout from the application itself under the Java 17 configuration (excluding Gradle logs):**
 
 ~~~text
 Gradle toolchain: OK
 Java feature: 17
 ~~~
 
-Output này dựa trên yêu cầu `run` dùng Java 17 toolchain được Gradle Application/Java plugin tích hợp. Nếu thực tế báo Java feature khác, kiểm tra có task-level `javaLauncher` override, Gradle/Java plugin bị custom hóa, hoặc script lab không đúng. Không dùng `java -version` của shell làm bằng chứng ứng dụng Gradle `run` dùng JVM đó.
+This output relies on `run` using the Java 17 toolchain integrated by the Gradle Application/Java plugin. If a different Java feature is reported in practice, check for task-level `javaLauncher` overrides, customized Gradle/Java plugins, or an incorrect lab script. Do not use the shell's `java -version` as proof that Gradle `run` used that JVM.
 
-### 11.6. Kiểm chứng bằng `javac`/`java` độc lập
+### 11.6. Independent Verification with `javac`/`java`
 
-Nếu bạn muốn đối chiếu ngoài Gradle, dùng **chính JDK 17 đã cài** và thực hiện từ root:
+To cross-check outside Gradle, use **the installed JDK 17 itself** and run from the project root:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -d out src/main/java/demo/Main.java
 java -cp out demo.Main
 ~~~
 
-Trên máy mà `javac` và `java` trong PATH đều thuộc JDK 17, stdout vẫn:
+On a machine where both `javac` and `java` on `PATH` belong to JDK 17, stdout is still:
 
 ~~~text
 Gradle toolchain: OK
 Java feature: 17
 ~~~
 
-**Cảnh báo:** Lệnh thủ công dùng `javac`/`java` từ PATH, **không tự dùng Gradle toolchain**. Nếu PATH trỏ JDK 21, ứng dụng chạy thủ công có thể in `Java feature: 21` dù Gradle build đúng 17. Khi muốn thực hành chính xác, gọi executable từ JDK17 home hoặc chỉnh shell PATH cho riêng phiên làm việc.
+**Warning:** Manual commands use `javac`/`java` from `PATH`, **not Gradle's toolchain**. If `PATH` points to JDK 21, running the app manually can print `Java feature: 21` even though Gradle builds cleanly for 17. To test accurately, invoke executables from the JDK 17 home or adjust the shell `PATH` for that session only.
 
-## 12. Mở rộng bài lab: chọn vendor và đối chiếu kết quả
+## 12. Lab Extension: Selecting a Vendor and Comparing Results
 
-Khi biết máy có **Eclipse Temurin 17**, hãy thêm vendor vào block `java.toolchain`:
+When you know the machine has **Eclipse Temurin 17**, add the vendor to the `java.toolchain` block:
 
 ~~~groovy
 java {
@@ -816,20 +816,20 @@ java {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew -q javaToolchains
 ./gradlew clean run --info
 ~~~
 
-Nếu Temurin17 được nhận diện, app vẫn in **hai dòng như phần 11**. Vendor selection thay đổi **JDK làm toolchain**, không thay đổi source code.
+If Temurin 17 is detected, the app still prints **the same two lines as in section 11**. Vendor selection changes **the JDK used as the toolchain**, not the source code.
 
-Nếu CI dùng Microsoft OpenJDK17 và không có Temurin, đoạn này có thể thất bại. Hãy thử đổi thành `JvmVendorSpec.MICROSOFT` **chỉ khi** build có quyền dùng vendor ấy và đó là lựa chọn đúng. Đừng dùng vendor string đoán mò; kiểm tra field `Vendor` trong `javaToolchains`.
+If CI has Microsoft OpenJDK 17 and no Temurin, this will fail. Try changing it to `JvmVendorSpec.MICROSOFT` **only if** the build is permitted to use that vendor and it is the right choice. Do not guess vendor strings; check the `Vendor` field in `javaToolchains`.
 
-### 12.1. Dùng task-level toolchain khác project default
+### 12.1. Using a Task-Level Toolchain Different from the Project Default
 
-Giả sử source code được compile bằng Java 17 nhưng bạn muốn kiểm tra một `JavaExec`/`Test` task trên Java 21:
+Suppose source code is compiled with Java 17, but you want to test a `JavaExec`/`Test` task on Java 21:
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -839,9 +839,9 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Đây là **snippet** để thêm trong project có Java/Test tasks và JDK21 (hoặc resolver). Nó yêu cầu tất cả `Test` tasks chạy bằng Java 21, trong khi project `compileJava` vẫn có thể compile bằng JDK17.
+This is a **snippet** to add to a project with Java/Test tasks and JDK 21 (or a resolver). It directs all `Test` tasks to run on Java 21, while project `compileJava` can still compile with JDK 17.
 
-Nếu chỉ một task riêng cần Java21:
+If only a single task needs Java 21:
 
 ~~~groovy
 tasks.named('run', JavaExec) {
@@ -851,15 +851,15 @@ tasks.named('run', JavaExec) {
 }
 ~~~
 
-Khi áp snippet thứ hai vào lab, `run` sẽ dùng Java21 và dòng thứ hai từ `Main` trở thành:
+When applying the second snippet to the lab, `run` uses Java 21 and the second line from `Main` becomes:
 
 ~~~text
 Java feature: 21
 ~~~
 
-Dòng đầu vẫn là `Gradle toolchain: OK`. **Đây là thay đổi có chủ ý** để phân biệt project toolchain với **task override**, không phải một lỗi Gradle.
+The first line stays `Gradle toolchain: OK`. **This is an intentional change** illustrating project toolchains vs. **task overrides**, not a Gradle bug.
 
-### 12.2. Khi một task cần compiler riêng
+### 12.2. When a Task Needs a Dedicated Compiler
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -870,23 +870,23 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Dùng `javaToolchains.compilerFor` để cấp `Provider<JavaCompiler>`. Với `Test` và `JavaExec`, dùng `javaToolchains.launcherFor` để cấp `Provider<JavaLauncher>`. Với `Javadoc` task, Gradle hỗ trợ `javaToolchains.javadocToolFor`.
+Use `javaToolchains.compilerFor` to supply a `Provider<JavaCompiler>`. For `Test` and `JavaExec`, use `javaToolchains.launcherFor` to supply a `Provider<JavaLauncher>`. For `Javadoc` tasks, Gradle supports `javaToolchains.javadocToolFor`.
 
-**Không nên** gọi `javaToolchains.compilerFor { ... }.get().executablePath` trong configuration khi có thể gắn nguyên Provider vào task property; `.get()` có thể làm việc nhận diện/provision toolchain diễn ra sớm không cần thiết.
+**Do not** call `javaToolchains.compilerFor { ... }.get().executablePath` during configuration when you can assign the Provider directly to the task property; `.get()` can trigger toolchain detection/provisioning prematurely.
 
-## 13. Trên CI: chiến lược kiểm soát vendor và JDK source
+## 13. On CI: Strategies for Controlling Vendors and JDK Sources
 
-### 13.1. CI tự quản lý JDK được duyệt
+### 13.1. CI Managing Approved JDKs Itself
 
-Một pipeline quản lý JDK17 qua biến môi trường:
+A pipeline managing JDK 17 via an environment variable:
 
-**Thiết lập ở CI job:**
+**Set in the CI job:**
 
 ~~~bash
 export JDK17_HOME=/opt/approved-jdks/temurin-17
 ~~~
 
-**`gradle.properties` dành cho môi trường này:**
+**`gradle.properties` for this environment:**
 
 ~~~properties
 org.gradle.java.installations.auto-detect=false
@@ -909,11 +909,11 @@ java {
 }
 ~~~
 
-Nếu JDK17 theo env không đáp ứng version/vendor, build phải fail. Đây là **fail-fast có chủ đích**. Không có network provisioning vì `auto-download=false`.
+If the JDK 17 from the env var does not match the version/vendor, the build must fail. This is **intentional fail-fast behavior**. There is no network provisioning because `auto-download=false`.
 
-**Lưu ý:** File `gradle.properties` này có giá trị như CI-specific policy. Nếu commit nguyên vào repository được dùng trên macOS/Windows, những developer không có `JDK17_HOME` có thể không build được. Thường dùng configuration chung trong Git, còn biến env/địa chỉ JDK cụ thể đặt trong CI hoặc Gradle User Home riêng.
+**Note:** This `gradle.properties` serves as a CI-specific policy. Committing it directly to a repository used on macOS/Windows can prevent developers without `JDK17_HOME` from building. Typically, shared configuration lives in Git while machine-specific env vars/JDK locations live in CI or each user's Gradle User Home.
 
-### 13.2. CI cho phép Gradle provision toolchain
+### 13.2. CI Allowing Gradle to Provision Toolchains
 
 **`settings.gradle`:**
 
@@ -929,7 +929,7 @@ plugins {
 org.gradle.java.installations.auto-download=true
 ~~~
 
-**`build.gradle`** có thể dùng:
+**`build.gradle`** can use:
 
 ~~~groovy
 plugins {
@@ -944,11 +944,11 @@ java {
 }
 ~~~
 
-Trong chế độ này, nếu thiếu JDK compatible, Gradle **có thể** tải JDK qua resolver đã cấu hình. CI cần quyền network, tin cậy nguồn download và đủ storage/caching policy. Hãy kiểm soát plugin version/source và môi trường JDK, không coi auto-download là bằng chứng chuỗi cung ứng đã được xác thực toàn bộ.
+In this mode, if a compatible JDK is missing, Gradle **can** download a JDK through the configured resolver. CI needs network access, trust in the download source, and proper storage/caching policy. Control the plugin version/source and JDK environment rather than assuming auto-download alone guarantees full supply-chain verification.
 
-### 13.3. Kiểm chứng đầu pipeline
+### 13.3. Pipeline Verification Commands
 
-Các lệnh có ý nghĩa:
+Useful commands:
 
 ~~~bash
 ./gradlew --version
@@ -957,146 +957,146 @@ Các lệnh có ý nghĩa:
 ./gradlew test
 ~~~
 
-`javaToolchains` mô tả **available candidates**, còn `compileJava --info`/test outcomes cho thấy **task thực tế** được thực thi đúng không. Không cần xóa `~/.gradle/caches` để “ép chọn JDK” khi đang chẩn đoán vendor: hãy kiểm tra toolchain spec, available installations và Daemon state trước.
+`javaToolchains` describes **available candidates**, whereas `compileJava --info`/test outcomes show whether the **actual tasks** ran properly. Do not delete `~/.gradle/caches` to “force JDK selection” when diagnosing vendors: check the toolchain spec, available installations, and Daemon state first.
 
-## 14. Các tình huống dễ nhầm
+## 14. Common Misunderstandings
 
-### 14.1. “Tôi đã set `JAVA_HOME=JDK21`, sao compiler là JDK17?”
+### 14.1. “I Set `JAVA_HOME=JDK21`, Why Is the Compiler JDK 17?”
 
-Vì project có `java.toolchain.languageVersion=17`. Gradle không cần chọn JDK mà shell dùng. Đây là hành vi đúng.
+Because the project sets `java.toolchain.languageVersion=17`. Gradle does not have to use the shell's JDK. This is the intended behavior.
 
-### 14.2. “Tôi đã khai `paths`, sao Gradle vẫn chọn JDK khác?”
+### 14.2. “I Declared `paths`, Why Did Gradle Still Pick Another JDK?”
 
-Vì `paths` **bổ sung địa điểm tìm**, không áp ưu tiên riêng. Nếu auto-detect bật, Gradle còn thấy candidates khác và áp precedence. Nếu cần ràng buộc vendor/implementation, khai trên toolchain spec; nếu cần CI source kiểm soát chặt, tắt auto-detection và đưa candidate hợp lệ vào sources được phép.
+Because `paths` **adds discovery locations**; it does not grant special precedence. With `auto-detect` enabled, Gradle sees other candidates and applies precedence rules. To enforce a vendor/implementation, declare it on the toolchain spec; for strict CI source control, disable auto-detection and supply only approved candidates.
 
-### 14.3. “Tôi đã cài JDK17, sao Gradle báo chưa có matching toolchains?”
+### 14.3. “I Installed JDK 17, Why Does Gradle Say No Matching Toolchains?”
 
-Kiểm tra:
-- `javaToolchains` có hiển thị JDK17 không?
-- Nó là JRE hay JDK?
-- Vendor metadata có match `JvmVendorSpec` được yêu cầu không?
-- Có yêu cầu thêm `JvmImplementation.J9`/native-image không?
-- Gradle đang chạy trên OS/architecture nào?
-- Path có thực sự là JDK home chứ không phải parent folder?
-- Nếu mới thay đổi môi trường/`gradle.properties`, có cần `./gradlew --stop` không?
+Check:
+- Does `javaToolchains` list JDK 17?
+- Is it a JRE or a JDK?
+- Does vendor metadata match the requested `JvmVendorSpec`?
+- Did you also request `JvmImplementation.J9`/native-image?
+- Which OS/architecture is Gradle running on?
+- Does the path point to the actual JDK home rather than a parent folder?
+- If you recently changed environment settings/`gradle.properties`, do you need `./gradlew --stop`?
 
-### 14.4. “Bật auto-download nhưng vẫn fail”
+### 14.4. “Auto-Download Is Enabled, Yet It Still Fails”
 
-Nguyên nhân thường gặp:
-- Không có **toolchain download repository/resolver**.
-- Settings plugin không resolve được từ plugin repository.
-- Network/proxy/TLS/authentication bị chặn.
-- Resolver không cung cấp requested vendor/version/OS/architecture.
-- Không đủ quyền ghi/đĩa tại Gradle User Home.
-- `org.gradle.java.installations.auto-download=false` đang được đặt từ nguồn Gradle property ưu tiên hơn.
-- CI offline policy không cho tải JDK.
+Common causes:
+- No **toolchain download repository/resolver** is configured.
+- The settings plugin could not be resolved from the plugin repository.
+- Network/proxy/TLS/authentication is blocked.
+- The resolver does not provide the requested vendor/version/OS/architecture.
+- Insufficient write permissions or disk space in Gradle User Home.
+- `org.gradle.java.installations.auto-download=false` is set by a higher-precedence Gradle property source.
+- An offline CI policy disallows downloading JDKs.
 
-Cách sửa là xác định **điều kiện nào thiếu**, không xóa vendor rule hoặc đổi `languageVersion` chỉ để build qua.
+Fix it by identifying **which condition is missing**, rather than deleting the vendor rule or changing `languageVersion` just to make the build pass.
 
-### 14.5. “Java 17 compile thành công, chạy ở máy Java11 bị UnsupportedClassVersionError”
+### 14.5. “Java 17 Compiled Cleanly, but Running on a Java 11 Machine Throws `UnsupportedClassVersionError`”
 
-Toolchain Java17 tạo bytecode Java17 trừ khi bạn giới hạn target bằng `options.release` phù hợp. Nếu sản phẩm phải chạy Java11:
-- Compile bằng JDK17 với `options.release=11`.
-- Kiểm thử trên **Java11 launcher** (cần toolchain Java11 cài/provision).
-- Kiểm tra dependencies/bytecode của libraries và các API/runtime constraints khác.
+A Java 17 toolchain emits Java 17 bytecode unless you constrain the target with `options.release`. If the product must run on Java 11:
+- Compile with JDK 17 using `options.release=11`.
+- Test on a **Java 11 launcher** (requires a Java 11 toolchain installed/provisioned).
+- Verify library dependencies/bytecode and other API/runtime constraints.
 
-Toolchain chọn compiler không tự đảm bảo toàn bộ output chạy trên mọi Java version thấp hơn.
+Selecting a compiler toolchain does not automatically make all outputs run on older Java versions.
 
-### 14.6. “Tôi muốn chỉ dùng đúng JDK patch 17.0.13”
+### 14.6. “I Want to Use Strictly JDK Patch 17.0.13”
 
-`JavaLanguageVersion.of(17)` chỉ lọc **major version**. `vendor` cũng không pin patch. Nếu chính sách cần exact security patch/vendor binary, hãy:
-- Dùng CI image/runner cung cấp JDK patch đã kiểm định.
-- Giới hạn nguồn installations được Gradle chọn.
-- Kiểm tra metadata/vendor/JDK binary fingerprint theo quy trình build của tổ chức.
-- Quản lý bản JDK cập nhật an toàn và audit.
+`JavaLanguageVersion.of(17)` filters only by **major version**. `vendor` does not pin patches either. If policy requires an exact security patch/vendor binary:
+- Use a CI image/runner providing the vetted JDK patch.
+- Restrict the installation sources Gradle can pick from.
+- Verify metadata/vendor/JDK binary fingerprints in your organization's build pipeline.
+- Manage JDK updates and audits securely.
 
-Không cố dùng `JavaLanguageVersion.of(17.0.13)`: API nhận Java **major language version**, không nhận patch version như vậy.
+Do not try `JavaLanguageVersion.of(17.0.13)`: the API takes a Java **major language version**, not a patch string like that.
 
-### 14.7. “Toolchain version khác `sourceCompatibility`”
+### 14.7. “Toolchain Version Differs from `sourceCompatibility`”
 
-`sourceCompatibility`/`targetCompatibility` mô tả mức ngôn ngữ/bytecode; toolchain mô tả JDK/compiler thực tế. Nếu muốn hạn chế Java SE API, `options.release` là phương pháp mạnh hơn `sourceCompatibility`/`targetCompatibility` riêng lẻ. Không để chúng mâu thuẫn mà không giải thích.
+`sourceCompatibility`/`targetCompatibility` describe language/bytecode levels; the toolchain describes the actual JDK/compiler. To restrict Java SE APIs, `options.release` is stronger than `sourceCompatibility`/`targetCompatibility` alone. Avoid letting them conflict without clear explanation.
 
-## 15. Bảng sửa lỗi nhanh
+## 15. Quick Troubleshooting Table
 
-| Triệu chứng | Nguồn lỗi hay gặp | Hành động đúng |
+| Symptom | Common error source | Right action |
 | --- | --- | --- |
-| `No matching toolchains found` | Không có JDK đáp ứng version/vendor/implementation | Kiểm tra `javaToolchains`, cài/provision JDK đúng |
-| `No locally installed toolchains match and toolchain download repositories have not been configured` | Thiếu download resolver | Cấu hình settings resolver plugin hoặc cài JDK thủ công |
-| `JAVA_HOME` là Java21 nhưng build đòi 17 | Gradle toolchain spec 17 | Cài JDK17, không cần ép Daemon sang Java17 |
-| JDK đã cài mà không xuất hiện trong `javaToolchains` | Sai path, auto-detect tắt, unsupported installation | Sửa `paths`/`fromEnv`, kiểm tra `bin/java` |
-| Có JDK17 nhưng compiler không có | Có thể chỉ JRE, không phải JDK | Cài JDK đầy đủ, xem `Is JDK` |
-| Có Temurin nhưng ADOPTIUM vẫn không match | Vendor metadata/version khác suy đoán | Xem `Vendor` thật và bản Gradle, xác minh matching |
-| JDK ở `paths` không được chọn | Custom paths không ưu tiên | Xem precedence, vendor filter, running Gradle JVM |
-| `fromEnv` không hoạt động | Dùng path thay vì **tên biến**, hoặc env chưa export | `fromEnv=JDK17_HOME` và thiết lập biến trước lệnh Gradle |
-| `paths` trỏ folder chứa nhiều JDK | Gradle không dò đệ quy trong custom path | Liệt kê từng JDK home |
-| Vừa đổi `gradle.properties` nhưng vẫn JDK cũ | Daemon cache/detection chưa cập nhật | `./gradlew --stop` rồi `javaToolchains` |
-| `javaToolchains` chỉ thấy Java21 | JDK17 chưa cài/không được discover | Cài JDK17 hoặc cấu hình resolver |
-| Java plugin không áp nên `java { toolchain... }` lỗi | Không có Java extension | Áp Java/Application plugin trước |
-| `vendor` được khai mà không có `languageVersion` | Invalid toolchain spec | Thêm `languageVersion` |
-| `java -version` khác `run` | Shell JVM khác launcher của Gradle | Xem `javaLauncher`/project toolchain |
-| `compileJava` chạy với Java17 nhưng `Test` chạy Java21 | Task override hoặc custom toolchain | Kiểm tra `tasks.withType(Test)`/`javaLauncher` |
-| IDE build khác terminal | IDE Gradle JVM khác `JAVA_HOME` hoặc daemon config | Đồng bộ Gradle JVM setting và toolchain discovery |
-| Provision JDK bị chặn | Network/plugin repository/license policy | Dùng approved local JDK hoặc resolver được phép |
-| `UnsupportedClassVersionError` | Target bytecode quá cao cho runtime | Dùng `options.release`/test runtime tương thích |
+| `No matching toolchains found` | No JDK meets version/vendor/implementation | Check `javaToolchains`; install/provision the right JDK |
+| `No locally installed toolchains match and toolchain download repositories have not been configured` | Missing download resolver | Configure a settings resolver plugin or install the JDK manually |
+| `JAVA_HOME` is Java 21 but build demands 17 | Gradle toolchain spec is 17 | Install JDK 17; no need to force the Daemon onto Java 17 |
+| JDK is installed but absent from `javaToolchains` | Wrong path, auto-detect disabled, unsupported installation | Fix `paths`/`fromEnv`; check `bin/java` |
+| JDK 17 is present but no compiler available | Might be a JRE, not a JDK | Install a full JDK; check `Is JDK` |
+| Temurin exists yet `ADOPTIUM` fails to match | Actual vendor metadata/version differs from assumption | Inspect real `Vendor` and Gradle version; verify matching |
+| JDK in `paths` is not selected | Custom paths do not receive higher priority | Check precedence, vendor filter, running Gradle JVM |
+| `fromEnv` does not work | Provided a path instead of **variable names**, or env not exported | Use `fromEnv=JDK17_HOME` and export the variable before running Gradle |
+| `paths` points to a folder holding multiple JDKs | Gradle does not recurse into custom paths | List each JDK home individually |
+| Edited `gradle.properties` yet old JDK persists | Stale Daemon cache/detection | `./gradlew --stop` then `javaToolchains` |
+| `javaToolchains` only shows Java 21 | JDK 17 not installed/discovered | Install JDK 17 or configure a resolver |
+| `java { toolchain... }` fails without Java plugin | Missing Java extension | Apply the Java/Application plugin first |
+| `vendor` declared without `languageVersion` | Invalid toolchain spec | Add `languageVersion` |
+| `java -version` differs from `run` | Shell JVM differs from Gradle launcher | Check `javaLauncher`/project toolchain |
+| `compileJava` uses Java 17 while `Test` uses Java 21 | Task override or custom toolchain | Check `tasks.withType(Test)`/`javaLauncher` |
+| IDE build differs from terminal | IDE Gradle JVM differs from `JAVA_HOME` or daemon config | Align Gradle JVM settings and toolchain discovery |
+| JDK provisioning blocked | Network/plugin repository/license policy | Use an approved local JDK or permitted resolver |
+| `UnsupportedClassVersionError` | Target bytecode is too new for the runtime | Use compatible `options.release`/test runtime |
 
-### 15.1. Quy trình chẩn đoán theo thứ tự
+### 15.1. Ordered Diagnostic Workflow
 
-1. **Xác định lỗi ở Gradle JVM hay toolchain**: `./gradlew --version` và yêu cầu trong build script.
-2. **Xem yêu cầu thật**: `languageVersion`, `vendor`, `implementation`, optional task overrides.
-3. **Xem candidates**: `./gradlew -q javaToolchains` và các cột `Location`, `Vendor`, `Is JDK`, `Detected by`.
-4. **Kiểm tra sources**: auto-detect, `paths`, `fromEnv`, valid JDK home, PATH/JAVA_HOME.
-5. **Kiểm tra provisioning**: `auto-download` và download resolver settings.
-6. **Kiểm tra task**: `compileJava --info`/`run --info`, Java toolchain runtime trong output nếu cần.
-7. **Nếu vừa thay môi trường**: dừng Daemon có chủ đích, chạy lại report.
-8. **Nếu CI và local khác**: so sánh Gradle Wrapper version, Gradle JVM, toolchain list, vendor, OS/architecture và environment sources.
-9. **Nếu đòi tái lập cao**: kiểm soát JDK distro/patch và test matrix, không chỉ major version.
-10. **Chỉ sửa đúng lớp lỗi**: không chuyển mọi task sang `JAVA_HOME` hoặc disable vendor policy khi chưa xác định nguyên nhân.
+1. **Determine whether the error is the Gradle JVM or the toolchain**: `./gradlew --version` and build script requirements.
+2. **Read the actual requirements**: `languageVersion`, `vendor`, `implementation`, and any task overrides.
+3. **Inspect candidates**: `./gradlew -q javaToolchains` and the `Location`, `Vendor`, `Is JDK`, and `Detected by` columns.
+4. **Check sources**: auto-detect, `paths`, `fromEnv`, valid JDK home, `PATH`/`JAVA_HOME`.
+5. **Check provisioning**: `auto-download` and download resolver settings.
+6. **Check tasks**: `compileJava --info`/`run --info`, and Java toolchain runtime output if needed.
+7. **If the environment just changed**: intentionally stop the Daemon and re-run the report.
+8. **If CI and local differ**: compare Gradle Wrapper version, Gradle JVM, toolchain list, vendor, OS/architecture, and environment sources.
+9. **If high reproducibility is required**: control JDK distro/patch and the test matrix, not just the major version.
+10. **Fix only the broken layer**: do not switch every task to `JAVA_HOME` or disable vendor policy before finding the root cause.
 
-## 16. Bài tập có đáp án
+## 16. Exercises with Answers
 
-### Bài 1 — Vendor
+### Exercise 1 — Vendor
 
-Build yêu cầu `JavaLanguageVersion.of(17)` và `JvmVendorSpec.ADOPTIUM`. Máy chỉ có Microsoft JDK17. Gradle có được chọn Microsoft JDK không?
+A build requires `JavaLanguageVersion.of(17)` and `JvmVendorSpec.ADOPTIUM`. The machine only has Microsoft JDK 17. May Gradle select Microsoft JDK?
 
-**Đáp án:** Không. Version phù hợp nhưng vendor không phù hợp. Cần Temurin/Adoptium17, provisioning tương thích hoặc thay policy có chủ đích.
+**Answer:** No. The version matches, but the vendor does not. Temurin/Adoptium 17, compatible provisioning, or an intentional policy change is required.
 
-### Bài 2 — fromEnv
+### Exercise 2 — `fromEnv`
 
-Cho `org.gradle.java.installations.fromEnv=JDK17_HOME,JDK21_HOME`. Hai chuỗi sau dấu bằng là gì?
+Given `org.gradle.java.installations.fromEnv=JDK17_HOME,JDK21_HOME`. What are the two tokens after `=`?
 
-**Đáp án:** **Tên biến môi trường**, không phải paths. Gradle lấy các giá trị của biến đó làm candidate installation directories.
+**Answer:** **Environment variable names**, not paths. Gradle reads the values of those variables as candidate installation directories.
 
-### Bài 3 — Paths
+### Exercise 3 — Paths
 
-`org.gradle.java.installations.paths=/opt/jdks`, nơi này có thư mục con `temurin-17` và `temurin-21`. Gradle có tự dò đệ quy hai JDK không?
+`org.gradle.java.installations.paths=/opt/jdks`, which contains subdirectories `temurin-17` and `temurin-21`. Does Gradle recursively detect both JDKs?
 
-**Đáp án:** Không. Với custom paths, cần liệt kê **từng JDK home trực tiếp** như `/opt/jdks/temurin-17,/opt/jdks/temurin-21`.
+**Answer:** No. For custom paths, list **each JDK home directly**, such as `/opt/jdks/temurin-17,/opt/jdks/temurin-21`.
 
-### Bài 4 — JDK được chọn theo thứ tự nào?
+### Exercise 4 — Which JDK Is Selected First?
 
-`paths` có Java17 nhưng `JAVA_HOME` cũng trỏ Java17 từ vendor khác. `paths` có luôn thắng không?
+`paths` contains Java 17, while `JAVA_HOME` also points to Java 17 from another vendor. Does `paths` always win?
 
-**Đáp án:** Không. Hai nguồn được xét như candidates và Gradle áp precedence (current Daemon JVM, JDK vs JRE, vendor, version, path) sau khi lọc spec.
+**Answer:** No. Both sources are treated as candidates, and Gradle applies precedence (current Daemon JVM, JDK vs. JRE, vendor, version, path) after filtering by the spec.
 
-### Bài 5 — Auto-download
+### Exercise 5 — Auto-Download
 
-`auto-download=true`, không có local JDK matching và cũng không có toolchain resolver. Gradle chắc chắn sẽ tải được JDK mới chứ?
+`auto-download=true`, there is no matching local JDK, and there is no toolchain resolver. Will Gradle definitely download a new JDK?
 
-**Đáp án:** Không. Cần **download repository/resolver đã cấu hình**, không chỉ bật flag.
+**Answer:** No. A **configured download repository/resolver** is required, not just enabling the flag.
 
-### Bài 6 — Gradle JVM vs toolchain
+### Exercise 6 — Gradle JVM vs. Toolchain
 
-`JAVA_HOME` Java21; project `java.toolchain.languageVersion=17`. Task `compileJava` có thể dùng Java17 không?
+`JAVA_HOME` is Java 21; project `java.toolchain.languageVersion=17`. Can `compileJava` still use Java 17?
 
-**Đáp án:** Có, nếu Gradle phát hiện hoặc provision được Java17 matching. Gradle Daemon JVM và toolchain compiler là hai lớp khác nhau.
+**Answer:** Yes, provided Gradle detects or provisions a matching Java 17. The Gradle Daemon JVM and the compiler toolchain are two separate layers.
 
-### Bài 7 — JRE vs JDK
+### Exercise 7 — JRE vs. JDK
 
-Report `javaToolchains` có Java17, `Is JDK: false`. Một JavaCompile task có chắc compile thành công không?
+The `javaToolchains` report shows Java 17 with `Is JDK: false`. Is a `JavaCompile` task guaranteed to compile successfully?
 
-**Đáp án:** Không. JavaCompile cần compiler; nếu chỉ có JRE, có thể không có `javac`. Cần JDK thích hợp.
+**Answer:** No. `JavaCompile` needs a compiler; if it is only a JRE, `javac` may be absent. A proper JDK is required.
 
-### Bài 8 — Toolchain spec invalid
+### Exercise 8 — Invalid Toolchain Spec
 
 ~~~groovy
 java {
@@ -1106,66 +1106,66 @@ java {
 }
 ~~~
 
-**Đáp án:** Không hợp lệ trong Gradle versions hiện đại vì chỉ đặt vendor mà không đặt `languageVersion`. Thêm `languageVersion=JavaLanguageVersion.of(17)` hoặc version thực sự cần.
+**Answer:** Invalid in modern Gradle versions because only `vendor` is set without `languageVersion`. Add `languageVersion=JavaLanguageVersion.of(17)` or the actual required version.
 
-### Bài 9 — Runtime khác compiler
+### Exercise 9 — Runtime Different from Compiler
 
-Project Java17 nhưng task `run` bị override `javaLauncher` sang Java21. App dùng `Runtime.version().feature()` in gì?
+The project is Java 17, but `run` has `javaLauncher` overridden to Java 21. What does `Runtime.version().feature()` print?
 
-**Đáp án:** `21`, vì đó là JVM **thực thi ứng dụng**. Compiler và runtime không nhất thiết trùng khi bạn chủ động override.
+**Answer:** `21`, because that is the JVM **executing the application**. Compiler and runtime do not have to match when explicitly overridden.
 
-### Bài 10 — `--release`
+### Exercise 10 — `--release`
 
-Dùng JDK17 compiler với `options.release=11`. Source code có thể gọi một API chỉ có từ Java17 mà Java11 không có không?
+Using a JDK 17 compiler with `options.release=11`. Can source code call an API introduced in Java 17 that does not exist in Java 11?
 
-**Đáp án:** Compiler sẽ báo lỗi khi API không có trong Java11 API surface, giúp ngăn compile thành công với API mà Java11 runtime không hỗ trợ.
+**Answer:** The compiler will reject APIs absent from the Java 11 API surface, preventing successful compilation with APIs unsupported by a Java 11 runtime.
 
-### Bài 11 — Diagnostic
+### Exercise 11 — Diagnostics
 
-Bạn vừa sửa `JDK17_HOME` nhưng `javaToolchains` vẫn không hiển thị location mới. Nên làm gì trước khi xóa cache?
+You just updated `JDK17_HOME`, yet `javaToolchains` still does not show the new location. What should you do before deleting caches?
 
-**Đáp án:** Xác minh biến được export trong shell/CI, path là JDK home hợp lệ, Gradle property `fromEnv` đúng; khi nghi thông tin Daemon chưa cập nhật, thử `./gradlew --stop` và báo cáo lại.
+**Answer:** Verify the variable is exported in the shell/CI, the path is a valid JDK home, and the `fromEnv` Gradle property is correct; if stale Daemon state is suspected, try `./gradlew --stop` and re-run the report.
 
-### Bài 12 — Thực hành chạy
+### Exercise 12 — Hands-On Run
 
-1. Tạo project phần 11, chạy `javaToolchains` và ghi JDK17 hiện diện từ source nào.
-2. Chạy `./gradlew run --quiet`, kiểm tra output `Gradle toolchain: OK` và `Java feature: 17`.
-3. Thêm `vendor = JvmVendorSpec.ADOPTIUM` khi máy có Temurin17, chạy lại.
-4. Thay `fromEnv` bằng một biến chưa set trong bản lab riêng, tắt auto-download, quan sát Gradle báo no matching toolchains (nếu không còn nguồn hợp lệ).
-5. Khôi phục cấu hình đúng, chạy lại.
-6. Nếu có JDK21, thử `tasks.named('run', JavaExec) { javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) } }` và giải thích output đổi thế nào.
+1. Create the project from section 11, run `javaToolchains`, and note which source detected JDK 17.
+2. Run `./gradlew run --quiet` and check for `Gradle toolchain: OK` and `Java feature: 17`.
+3. Add `vendor = JvmVendorSpec.ADOPTIUM` if Temurin 17 is on the machine, and run again.
+4. Change `fromEnv` to an unset variable in a separate copy of the lab, disable auto-download, and observe Gradle reporting no matching toolchains (assuming no other valid source remains).
+5. Restore the working configuration and re-run.
+6. If JDK 21 is installed, try `tasks.named('run', JavaExec) { javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) } }` and explain how the output changes.
 
-**Tiêu chí đạt:** Bạn phân biệt được Gradle JVM, Java toolchain và JVM của task; khai được version/vendor/implementation; đưa được local JDK vào discovery qua `paths` hoặc `fromEnv`; biết điều kiện auto-provisioning; chẩn đoán được vì sao Gradle không chọn JDK mình mong muốn.
+**Success criteria:** You can distinguish the Gradle JVM, Java toolchain, and task JVM; declare version/vendor/implementation; register local JDKs via `paths` or `fromEnv`; understand auto-provisioning conditions; and diagnose why Gradle did not pick the expected JDK.
 
-## 17. Checklist áp dụng cho nhóm phát triển
+## 17. Team Adoption Checklist
 
-- [ ] Gradle Wrapper version hỗ trợ JDK dùng cho Gradle Daemon.
-- [ ] Project toolchain khai `languageVersion` rõ ràng.
-- [ ] Vendor chỉ pin nếu có requirement; không dùng filter quá chặt không cần thiết.
-- [ ] Nếu vendor/implementation được khai, có `languageVersion`.
-- [ ] Không đặt những absolute local JDK paths vào `build.gradle`.
-- [ ] JDK locations được cung cấp qua user/CI properties hoặc env vars khi cần.
-- [ ] `paths` trỏ đúng JDK home, không phải parent directory.
-- [ ] `fromEnv` khai **tên biến**, mỗi tên có value hợp lệ.
-- [ ] Không nghĩ custom path được ưu tiên hơn auto-detected sources.
-- [ ] Auto-download cần resolver plugin/repository thật và egress policy phù hợp.
-- [ ] Không phụ thuộc `java -version` của shell để phỏng đoán compiler Gradle.
-- [ ] Toolchain cho JavaCompile, Test, JavaExec và Javadoc được cấu hình phù hợp.
-- [ ] `--release` được dùng khi cần chạy trên Java runtime thấp hơn toolchain compiler.
-- [ ] CI ghi nhận Gradle JVM, JDK candidates và vendor/patch khi reproducibility quan trọng.
-- [ ] IDE Gradle JVM setting không bị nhầm với project toolchain.
-- [ ] Không lưu credentials/khóa riêng trong Gradle properties hoặc build scripts được commit.
-- [ ] Có kiểm thử với toolchain và runtime versions thực sự mà sản phẩm phải hỗ trợ.
+- [ ] Gradle Wrapper version supports the JDK used for the Gradle Daemon.
+- [ ] Project toolchain explicitly declares `languageVersion`.
+- [ ] Vendor is pinned only when required; avoid unnecessarily strict filters.
+- [ ] Whenever vendor/implementation is set, `languageVersion` is also set.
+- [ ] No absolute local JDK paths are placed in `build.gradle`.
+- [ ] JDK locations are supplied via user/CI properties or env vars when needed.
+- [ ] `paths` points directly to each JDK home, not a parent directory.
+- [ ] `fromEnv` lists **variable names**, each holding a valid value.
+- [ ] Nobody assumes custom paths outrank auto-detected sources.
+- [ ] Auto-download has a real resolver plugin/repository and suitable egress policy.
+- [ ] Do not rely on shell `java -version` to guess Gradle's compiler.
+- [ ] Toolchains for `JavaCompile`, `Test`, `JavaExec`, and `Javadoc` are configured appropriately.
+- [ ] `--release` is used whenever targeting a Java runtime older than the compiler toolchain.
+- [ ] CI records the Gradle JVM, JDK candidates, and vendor/patch when reproducibility matters.
+- [ ] IDE Gradle JVM setting is not confused with the project toolchain.
+- [ ] Credentials/private keys are never stored in committed Gradle properties or build scripts.
+- [ ] Testing covers the actual toolchain and runtime versions the product must support.
 
-## 18. Tài liệu Gradle chính thức
+## 18. Official Gradle Documentation
 
-- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): toolchain version, vendor, implementation, auto-detection, custom locations, precedence và provisioning.
-- [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): `org.gradle.java.home`, `org.gradle.java.installations.*`, Daemon JVM args và property semantics.
-- [Gradle — Toolchain Resolver Plugins](https://docs.gradle.org/current/userguide/toolchain_plugins.html): tự định nghĩa resolver và toolchain download repositories.
-- [Gradle — Java Toolchains API: `JvmVendorSpec`](https://docs.gradle.org/current/javadoc/org/gradle/jvm/toolchain/JvmVendorSpec.html): vendor constants và `matching`.
-- [Gradle — JavaToolchainSpec API](https://docs.gradle.org/current/javadoc/org/gradle/jvm/toolchain/JavaToolchainSpec.html): languageVersion/vendor/implementation.
-- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): JVM chạy Daemon và Daemon JVM criteria.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): Java tasks, Java extension, compiler/test/javadoc behavior.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): JavaExec `run`, application mainClass.
-- [Gradle — Java Toolchain Service](https://docs.gradle.org/current/javadoc/org/gradle/jvm/toolchain/JavaToolchainService.html): `compilerFor`, `launcherFor`, `javadocToolFor` providers.
-- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): lazy task registration/configuration thay eager realization.
+- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): toolchain version, vendor, implementation, auto-detection, custom locations, precedence, and provisioning.
+- [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): `org.gradle.java.home`, `org.gradle.java.installations.*`, Daemon JVM args, and property semantics.
+- [Gradle — Toolchain Resolver Plugins](https://docs.gradle.org/current/userguide/toolchain_plugins.html): defining custom resolvers and toolchain download repositories.
+- [Gradle — Java Toolchains API: `JvmVendorSpec`](https://docs.gradle.org/current/javadoc/org/gradle/jvm/toolchain/JvmVendorSpec.html): vendor constants and `matching`.
+- [Gradle — JavaToolchainSpec API](https://docs.gradle.org/current/javadoc/org/gradle/jvm/toolchain/JavaToolchainSpec.html): `languageVersion`/`vendor`/`implementation`.
+- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): the JVM running the Daemon and Daemon JVM criteria.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): Java tasks, the Java extension, and compiler/test/javadoc behavior.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): JavaExec `run` and application `mainClass`.
+- [Gradle — Java Toolchain Service](https://docs.gradle.org/current/javadoc/org/gradle/jvm/toolchain/JavaToolchainService.html): `compilerFor`, `launcherFor`, and `javadocToolFor` providers.
+- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): lazy task registration/configuration instead of eager realization.

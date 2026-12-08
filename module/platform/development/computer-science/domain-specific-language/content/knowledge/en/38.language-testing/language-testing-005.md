@@ -1,12 +1,12 @@
-# Golden test
+# Golden Tests
 
-## 1. Golden test trong kiểm thử DSL là gì?
+## 1. What Is a Golden Test in DSL Testing?
 
-Trong một nền tảng ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), **golden test** là kỹ thuật kiểm thử so sánh kết quả thực tế của compiler, parser, formatter, validator hoặc runtime với một kết quả chuẩn đã được lưu và xem xét trước.
+In a Domain-Specific Language (DSL) platform, **golden testing** is a testing technique that compares the actual output of a compiler, parser, formatter, validator, or runtime against a previously saved and reviewed reference output.
 
-Kết quả chuẩn thường được gọi là golden file, expected output, baseline hoặc approved snapshot. Nó ghi lại hành vi được mong đợi cho một input cụ thể.
+The reference output is commonly called a golden file, expected output, baseline, or approved snapshot. It records the expected behavior for a specific input.
 
-Ví dụ, một DSL mô tả chính sách:
+For example, a policy DSL:
 
 ~~~text
 policy "Discount"
@@ -14,15 +14,15 @@ policy "Discount"
   then order.discount = 0.05
 ~~~
 
-Một golden test có thể lưu token stream mà lexer tạo ra, AST hoặc biểu diễn trung gian, diagnostics và source range, kết quả semantic analysis, code hoặc artifact được generate, kết quả formatter hoặc output của runtime.
+A golden test can store the token stream produced by the lexer, the AST or intermediate representation, diagnostics and source ranges, semantic analysis results, generated code or artifacts, formatter output, or runtime output.
 
-Khi test chạy, hệ thống tạo kết quả mới rồi so sánh với file chuẩn. Nếu khác nhau, test báo diff để người phát triển xác định thay đổi là lỗi hay một thay đổi có chủ ý cần cập nhật baseline.
+When the test runs, the system generates new output and compares it against the reference file. If they differ, the test reports a diff so the developer can determine whether the change is a bug or an intentional change requiring a baseline update.
 
-Golden test đặc biệt hữu ích khi output có cấu trúc lớn hoặc nhiều chi tiết cần được kiểm tra cùng lúc, chẳng hạn AST dump, generated source, diagnostics, serialized workflow hoặc report.
+Golden testing is especially useful when output has a large structure or many details that must be verified simultaneously, such as AST dumps, generated source, diagnostics, serialized workflows, or reports.
 
-## 2. Golden test giải quyết vấn đề gì?
+## 2. What Problem Do Golden Tests Solve?
 
-Một DSL thường có nhiều tầng biến đổi:
+A DSL typically has multiple transformation layers:
 
 ~~~text
 DSL source
@@ -52,11 +52,11 @@ Generator or runtime
 Output
 ~~~
 
-Một thay đổi nhỏ trong grammar hoặc generator có thể làm thay đổi nhiều output downstream. Nếu chỉ kiểm tra một vài Boolean assertion, test có thể bỏ sót node AST bị thiếu hoặc sai thứ tự, source range bị lệch, diagnostic mất code hoặc severity, generated code thay đổi ngoài ý muốn, formatter làm mất comment hoặc runtime tạo kết quả khác.
+A small change in a grammar or generator can alter many downstream outputs. If tests check only a few Boolean assertions, they may miss missing or misordered AST nodes, shifted source ranges, missing diagnostic codes or severities, unintended generated code changes, comments stripped by the formatter, or altered runtime outputs.
 
-Golden test lưu lại toàn bộ hoặc một phần kết quả có ý nghĩa để phát hiện regression trên bề mặt rộng hơn.
+Golden tests capture all or a meaningful subset of the output to catch regressions across a broader surface.
 
-### 2.1 Ví dụ so sánh
+### 2.1 Comparison Example
 
 Input:
 
@@ -76,45 +76,45 @@ LetDeclaration
       right: Identifier(quantity)
 ~~~
 
-AST mới được tạo trong lần chạy hiện tại. Nếu parser vô tình đổi precedence hoặc tạo node khác, diff sẽ hiển thị vị trí thay đổi.
+A fresh AST is produced during the current run. If the parser accidentally changes precedence or emits a different node, the diff reveals the exact change.
 
-## 3. Golden test, snapshot test và unit test
+## 3. Golden Tests, Snapshot Tests, and Unit Tests
 
-Các kỹ thuật này có phần giao nhau nhưng mục đích không hoàn toàn giống nhau.
+These techniques overlap, though their purposes are not identical.
 
-| Kỹ thuật | Cách kiểm tra | Phù hợp với |
+| Technique | How it verifies | Best suited for |
 |---|---|---|
-| Unit test | Assertion trên hành vi hoặc giá trị cụ thể | Logic nhỏ, invariant và edge case |
-| Integration test | Kiểm tra nhiều thành phần phối hợp | Compiler pipeline, runtime và host API |
-| Golden test | So sánh output với file chuẩn được duyệt | Output lớn, cấu trúc và diagnostics |
-| Snapshot test | Lưu snapshot rồi so sánh lần chạy sau | UI tree, serialized object, output |
-| Property-based test | Kiểm tra thuộc tính trên nhiều input sinh tự động | Invariant, parser và serializer |
-| Fuzz test | Sinh input bất thường để tìm crash hoặc lỗi | Lexer, parser và runtime boundary |
+| Unit test | Assertions on specific behavior or values | Small logic, invariants, and edge cases |
+| Integration test | Verifies multiple components working together | Compiler pipeline, runtime, and host APIs |
+| Golden test | Compares output against reviewed reference files | Large outputs, structures, and diagnostics |
+| Snapshot test | Saves snapshot then compares in subsequent runs | UI trees, serialized objects, outputs |
+| Property-based test | Checks properties across automatically generated inputs | Invariants, parsers, and serializers |
+| Fuzz test | Generates unusual inputs to find crashes or bugs | Lexer, parser, and runtime boundaries |
 
-Golden test thường là một dạng snapshot hoặc approval testing có quy trình quản lý baseline rõ ràng. Tên gọi có thể khác nhau giữa các framework.
+Golden testing is typically a form of snapshot or approval testing with an explicit baseline management workflow. Terminology varies across frameworks.
 
-### 3.1 Khi nên dùng golden test?
+### 3.1 When to use golden tests?
 
-- Output có nhiều dòng hoặc cấu trúc lồng nhau.
-- Kết quả cần được review trực quan.
-- Một thay đổi có thể ảnh hưởng nhiều phần output.
-- Muốn giữ ví dụ regression lâu dài.
-- Có thể tạo output deterministic hoặc normalize phần không ổn định.
+- Output spans multiple lines or has nested structure.
+- Results require visual inspection during review.
+- One change can affect multiple parts of the output.
+- You want to keep long-term regression examples.
+- Output can be made deterministic or unstable parts normalized.
 
-### 3.2 Khi không nên chỉ dùng golden test?
+### 3.2 When not to rely solely on golden tests?
 
-Golden test không thay thế assertion cho invariant quan trọng. Một snapshot lớn có thể thay đổi đồng thời nhiều dòng nhưng không nói rõ quy tắc nghiệp vụ nào phải đúng.
+Golden tests do not replace assertions for critical invariants. A large snapshot can change across many lines without specifying which business rule must hold.
 
-Ví dụ, kiểm tra một kết quả tính phí nên có assertion rõ về giá trị, rounding và giới hạn. Golden file có thể bổ sung để kiểm tra report đầy đủ.
+For example, testing a fee calculation should include explicit assertions for values, rounding, and limits. Golden files can supplement it to inspect full reports.
 
-## 4. Cấu trúc của một golden test
+## 4. Structure of a Golden Test
 
-Một test thường gồm bốn thành phần:
+A test typically consists of four parts:
 
-1. **Input fixture:** source DSL, configuration hoặc dữ liệu đầu vào.
-2. **Test operation:** compiler, formatter, analyzer hoặc runtime được gọi.
-3. **Expected baseline:** kết quả chuẩn đã được lưu.
-4. **Comparison:** phép so sánh và diff khi có khác biệt.
+1. **Input fixture:** DSL source, configuration, or input data.
+2. **Test operation:** compiler, formatter, analyzer, or runtime invocation.
+3. **Expected baseline:** saved reference output.
+4. **Comparison:** check and diff upon mismatch.
 
 ~~~text
 fixtures/
@@ -125,27 +125,27 @@ fixtures/
     expected.generated.java
 ~~~
 
-Test có thể chỉ dùng một expected file hoặc nhiều file cho từng phase.
+A test can use one expected file or multiple files across phases.
 
-### 4.1 Input phải rõ ràng
+### 4.1 Inputs must be self-contained
 
-Input fixture nên tự chứa hoặc khai báo dependency rõ. Tránh để kết quả phụ thuộc vào file người dùng trong máy, working directory hoặc dữ liệu mạng thay đổi.
+Input fixtures should be self-contained or declare dependencies explicitly. Avoid relying on local user files, working directory specifics, or changing network data.
 
-### 4.2 Baseline là dữ liệu được duyệt
+### 4.2 Baselines are reviewed artifacts
 
-Expected file là một phần của test contract. Nó cần được review như code, có lịch sử version và có lý do khi thay đổi.
+Expected files are part of the test contract. They must be reviewed like code, tracked in version control, and have clear reasons when modified.
 
-### 4.3 Diff phải hữu ích
+### 4.3 Diffs must be actionable
 
-Khi fail, test nên hiển thị file input liên quan, expected và actual, dòng hoặc path khác nhau, cách chạy lại test và cách tạo candidate baseline nếu framework hỗ trợ.
+When failing, tests should show the related input file, expected and actual results, differing lines or paths, how to rerun the test, and how to generate a candidate baseline if supported by the framework.
 
-## 5. Chọn output nào làm golden
+## 5. Choosing Which Outputs to Make Golden
 
-Không phải mọi giá trị nội bộ đều phù hợp để lưu baseline.
+Not every internal value is suitable for storing as a baseline.
 
 ### 5.1 Lexer output
 
-Có thể snapshot token kind, lexeme, channel và source range:
+Token kind, lexeme, channel, and source range can be snapshotted:
 
 ~~~text
 LET           "let"       1:1-1:4
@@ -154,39 +154,39 @@ EQUALS        "="         1:11-1:12
 NUMBER        "10"        1:13-1:15
 ~~~
 
-Hữu ích khi thay đổi lexer, comment handling, escape sequence hoặc Unicode behavior.
+Useful when modifying the lexer, comment handling, escape sequences, or Unicode behavior.
 
 ### 5.2 Parser output
 
-AST dump cho thấy node type, child order, operator precedence và source range.
+AST dumps reveal node types, child order, operator precedence, and source ranges.
 
 ### 5.3 Semantic diagnostics
 
-Golden file có thể chứa code, severity, message, source range và related locations.
+Golden files can store codes, severities, messages, source ranges, and related locations.
 
 ### 5.4 Intermediate representation
 
-IR hoặc execution plan phù hợp khi cần kiểm tra compiler lowering, dependency graph hoặc optimization.
+IR or execution plans fit when testing compiler lowering, dependency graphs, or optimizations.
 
 ### 5.5 Generated code
 
-So sánh source code được sinh ra giúp phát hiện thay đổi template, import, naming, escaping và ordering.
+Comparing generated source code catches changes in templates, imports, naming, escaping, and ordering.
 
 ### 5.6 Formatter output
 
-Formatter thường có output văn bản deterministic, rất phù hợp với golden test.
+Formatters usually have deterministic text output, making them ideal for golden testing.
 
-### 5.7 Runtime result
+### 5.7 Runtime results
 
-Có thể lưu decision, event sequence hoặc serialized output. Cần loại bỏ timestamp và identifier ngẫu nhiên nếu chúng không thuộc contract.
+Decisions, event sequences, or serialized outputs can be saved. Strip timestamps and random identifiers if not part of the contract.
 
-### 5.8 Không snapshot mọi internal detail
+### 5.8 Avoid snapshotting every internal detail
 
-Snapshot quá nhiều chi tiết private khiến refactor vô hại tạo hàng loạt diff. Chỉ golden những output có ý nghĩa ổn định đối với consumer hoặc contract cần bảo vệ.
+Snapshotting too many private details causes harmless refactors to generate hundreds of diffs. Only golden outputs that are stable and meaningful to consumers or protect contracts.
 
-## 6. Tổ chức thư mục fixture
+## 6. Organizing Fixture Directories
 
-Một cấu trúc dễ quản lý:
+A manageable layout:
 
 ~~~text
 src/test/resources/golden/
@@ -212,25 +212,25 @@ src/test/resources/golden/
       expected.java
 ~~~
 
-### 6.1 Đặt tên theo behavior
+### 6.1 Name by behavior
 
-Tên fixture nên mô tả tình huống hoặc quy tắc, chẳng hạn operator-precedence, missing-required-field hoặc unicode-source-range. Tránh tên chung chung như test1, sample2 hoặc output-final.
+Fixture names should describe the scenario or rule, such as `operator-precedence`, `missing-required-field`, or `unicode-source-range`. Avoid generic names like `test1`, `sample2`, or `output-final`.
 
-### 6.2 Một fixture, một mục tiêu rõ
+### 6.2 One fixture, one clear goal
 
-Fixture nhỏ giúp diff dễ đọc và khoanh vùng regression. Một end-to-end fixture lớn vẫn hữu ích, nhưng không nên là cách duy nhất để kiểm tra mọi phase.
+Small fixtures keep diffs readable and isolate regressions. A large end-to-end fixture remains useful, though it should not be the only way to test every phase.
 
-### 6.3 Dùng extension có ý nghĩa
+### 6.3 Use meaningful extensions
 
-Giữ input là .dsl, AST là .ast.txt, generated source là .java và diagnostics là .txt để editor hiển thị đúng cú pháp.
+Keep inputs as `.dsl`, ASTs as `.ast.txt`, generated sources as `.java`, and diagnostics as `.txt` so editors apply appropriate syntax highlighting.
 
-### 6.4 Metadata khi cần
+### 6.4 Metadata when needed
 
-Có thể lưu metadata như test ID, phase, options hoặc schema version trong test code hay file metadata riêng. Không nhúng dữ liệu không cần thiết vào expected output.
+Metadata such as test ID, phase, options, or schema version can live in test code or a separate metadata file. Avoid embedding unnecessary metadata into expected outputs.
 
-## 7. Viết golden test trong Java
+## 7. Writing Golden Tests in Java
 
-Ví dụ đơn giản dùng JUnit:
+Simple JUnit example:
 
 ~~~java
 class ParserGoldenTest {
@@ -249,11 +249,11 @@ class ParserGoldenTest {
 }
 ~~~
 
-Test này dễ hiểu nhưng cần xử lý encoding, newline và diff rõ ràng.
+This test is easy to follow, though it needs explicit encoding, newline, and diff handling.
 
-### 7.1 Tách helper
+### 7.1 Extracting helpers
 
-Một helper có thể đọc UTF-8 và chuẩn hóa line ending theo policy:
+A helper can read UTF-8 and normalize line endings per policy:
 
 ~~~java
 String readFixture(String path) throws IOException {
@@ -267,42 +267,42 @@ String readFixture(String path) throws IOException {
 }
 ~~~
 
-### 7.2 So sánh cấu trúc
+### 7.2 Structural comparison
 
-Nếu output là JSON hoặc tree, có thể parse cả expected và actual rồi so sánh cấu trúc thay vì text thuần. Tuy nhiên, cần quyết định có quan tâm key order, whitespace hoặc serialization details hay không.
+If output is JSON or a tree, you can parse both expected and actual and compare structures instead of raw text. However, decide whether key ordering, whitespace, or serialization details matter.
 
-### 7.3 Failure message
+### 7.3 Failure messages
 
-Dùng assertion library có diff tốt hoặc tạo unified diff để reviewer biết phần nào khác.
+Use an assertion library with clean diffs or generate a unified diff so reviewers see which parts changed.
 
-### 7.4 Tránh test phụ thuộc thứ tự chạy
+### 7.4 Avoid execution-order dependencies
 
-Mỗi test nên tạo parser/runtime state riêng hoặc reset state rõ ràng. Không dùng một registry mutable được chia sẻ giữa các fixture nếu thứ tự chạy có thể làm thay đổi output.
+Each test should instantiate fresh parser/runtime state or reset state explicitly. Do not share a mutable registry across fixtures if execution order could alter output.
 
-## 8. Determinism: điều kiện quan trọng
+## 8. Determinism: A Critical Requirement
 
-Golden test chỉ ổn định khi cùng input và cùng contract tạo ra cùng output.
+Golden tests are stable only when the same input and contract produce identical output.
 
-Các nguồn nondeterminism thường gặp:
+Common sources of nondeterminism:
 
-- Timestamp hiện tại.
-- UUID hoặc random number.
-- Thứ tự iteration của map/set.
-- File system traversal order.
-- Locale và timezone mặc định.
-- Absolute path của máy.
-- Version hoặc metadata môi trường.
+- Current timestamps.
+- UUIDs or random numbers.
+- Map/set iteration order.
+- Filesystem traversal order.
+- Default locale and timezone.
+- Machine-specific absolute paths.
+- Environment versions or metadata.
 - Thread scheduling.
-- Network response.
-- Compiler/JDK version.
+- Network responses.
+- Compiler/JDK versions.
 
 ### 8.1 Stable ordering
 
-Nếu thứ tự output có ý nghĩa, định nghĩa sort key và tie-breaker. Không dựa vào thứ tự iteration không được bảo đảm.
+If output order is significant, define sort keys and tie-breakers. Do not rely on unguaranteed iteration order.
 
-### 8.2 Inject clock
+### 8.2 Inject clocks
 
-Thay vì đọc system clock trực tiếp, truyền Clock cố định trong test:
+Instead of reading the system clock directly, pass a fixed `Clock` in tests:
 
 ~~~java
 Clock fixedClock = Clock.fixed(
@@ -311,78 +311,78 @@ Clock fixedClock = Clock.fixed(
 );
 ~~~
 
-### 8.3 Inject random source
+### 8.3 Inject random sources
 
-Nếu thuật toán cần randomness, dùng seed cố định trong test hoặc inject generator giả lập để tạo kết quả có thể tái lập.
+If an algorithm needs randomness, use a fixed seed in tests or inject a deterministic generator to produce reproducible results.
 
-### 8.4 Isolate network
+### 8.4 Isolate network calls
 
-Không gọi service thật trong golden test. Dùng fake, stub hoặc fixture response được version hóa.
+Do not call live services in golden tests. Use fakes, stubs, or versioned response fixtures.
 
-### 8.5 Pin toolchain khi cần
+### 8.5 Pin toolchains when needed
 
-Nếu output phụ thuộc compiler/JDK version, test environment nên pin version hoặc lưu version trong metadata để giải thích khác biệt.
+If output depends on compiler/JDK versions, test environments should pin versions or record versions in metadata to explain differences.
 
-## 9. Normalize output trước khi so sánh
+## 9. Normalizing Output Before Comparison
 
-Một số khác biệt không mang ý nghĩa đối với contract. Có thể normalize trước khi tạo hoặc so sánh golden:
+Some differences carry no contract meaning. You can normalize before saving or comparing golden files:
 
-- Chuẩn hóa CRLF và LF.
-- Dùng UTF-8 nhất quán.
-- Thay absolute path bằng placeholder.
-- Chuẩn hóa timestamp nếu timestamp không phải output cần kiểm tra.
-- Sắp xếp collection nếu contract không quy định thứ tự.
-- Loại bỏ memory address hoặc process ID.
+- Normalize CRLF and LF.
+- Use UTF-8 consistently.
+- Replace absolute paths with placeholders.
+- Normalize timestamps if timestamps are not the output under test.
+- Sort collections if the contract does not mandate order.
+- Strip memory addresses or process IDs.
 
-### 9.1 Normalization phải có chủ đích
+### 9.1 Normalization must be intentional
 
-Không normalize một khác biệt có ý nghĩa. Nếu thứ tự diagnostics là contract, không được sort diagnostics chỉ để test ổn định.
+Do not normalize away meaningful differences. If diagnostic ordering is part of the contract, do not sort diagnostics just to stabilize tests.
 
 ### 9.2 Path normalization
 
-Trên Windows và Linux, separator khác nhau. Có thể biểu diễn path theo slash chuẩn trong golden nếu path format không phải hành vi đang kiểm thử.
+Windows and Linux use different path separators. Represent paths with standard forward slashes in golden files if path formatting is not the behavior under test.
 
 ### 9.3 Whitespace
 
-Formatter golden test thường cần giữ nguyên whitespace vì đó là output cần kiểm tra. Parser AST golden test có thể bỏ whitespace nguồn nếu nó không liên quan đến source mapping đang được kiểm thử.
+Formatter golden tests typically must preserve whitespace because that is the output under test. Parser AST golden tests may ignore source whitespace if irrelevant to the source mappings being tested.
 
 ### 9.4 Unicode
 
-Không tự động normalize Unicode NFC/NFD nếu DSL có semantics hoặc source offset phụ thuộc chuỗi code point gốc. Quy tắc normalization cần phù hợp với contract.
+Do not automatically normalize Unicode NFC/NFD if DSL semantics or source offsets depend on original code point sequences. Normalization rules must match the contract.
 
 ### 9.5 Redaction
 
-Không ghi secret hoặc dữ liệu thật vào golden file. Dùng fixture giả và placeholder ổn định.
+Never store secrets or real data in golden files. Use synthetic fixtures and stable placeholders.
 
-## 10. Golden test cho lexer và parser
+## 10. Golden Tests for Lexers and Parsers
 
-Lexer và parser là nền tảng của DSL nên golden test giúp phát hiện regression rộng.
+The lexer and parser form the DSL's foundation, so golden tests catch broad regressions.
 
 ### 10.1 Lexer cases
 
-Có thể tạo fixture cho keyword và identifier, số nguyên/decimal/exponent, string escape, comment một dòng và nhiều dòng, Unicode identifier, newline và continuation, token lỗi và source range.
+Create fixtures for keywords and identifiers, integers/decimals/exponents, string escapes, single-line and multiline comments, Unicode identifiers, newlines and continuations, error tokens, and source ranges.
 
 ### 10.2 Parser cases
 
-Fixture nên bao gồm operator precedence, associativity, nested expression, block và scope, optional syntax, error recovery, missing delimiter và ambiguous grammar.
+Fixtures should include operator precedence, associativity, nested expressions, blocks and scopes, optional syntax, error recovery, missing delimiters, and ambiguous grammars.
 
-### 10.3 AST printer ổn định
+### 10.3 Stable AST printers
 
-AST printer nên tạo format deterministic. Không đưa object identity, hash code hoặc memory address vào output.
+The AST printer should produce a deterministic format. Omit object identity, hash codes, or memory addresses from output.
 
-### 10.4 Source range
+### 10.4 Source ranges
 
-Nếu kiểm thử range, golden cần ghi rõ convention: offset zero-based hay one-based, end-exclusive hay end-inclusive, UTF-16 hay code point.
+When testing ranges, golden files must follow clear conventions: zero-based vs. one-based offsets, end-exclusive vs. end-inclusive, UTF-16 vs. code points.
 
 ### 10.5 Error recovery
 
-Parser có thể tiếp tục sau lỗi và tạo partial AST. Golden test giúp ghi lại cả diagnostic lẫn node được giữ lại.
+The parser can continue after errors and build a partial AST. Golden tests capture both diagnostics and preserved nodes.
 
-## 11. Golden test cho diagnostics
+## 11. Golden Tests for Diagnostics
 
-Diagnostics là output quan trọng đối với editor, CLI và build tool.
+Diagnostics are critical output for editors, CLIs, and build tools.
 
-Một diagnostic có thể chứa:
+A diagnostic may contain:
 
 ~~~text
 ERROR DSL1021: Unknown symbol 'custmer'
@@ -390,27 +390,27 @@ ERROR DSL1021: Unknown symbol 'custmer'
   suggestion: customer
 ~~~
 
-Golden test có thể bảo vệ diagnostic code, severity, message, source URI/range, related information, suggested fix và thứ tự diagnostics nếu contract quy định.
+Golden tests can protect diagnostic codes, severities, messages, source URIs/ranges, related information, suggested fixes, and diagnostic ordering if specified by contract.
 
-### 11.1 Message có ổn định không?
+### 11.1 Are messages stable?
 
-Nếu message là văn bản hiển thị cho người dùng, thay đổi câu chữ có thể hợp lệ. Có thể snapshot code/range/arguments riêng và kiểm tra message ở một lớp test khác.
+If messages are user-facing text, wording updates may be valid. Codes, ranges, and arguments can be snapshotted separately while testing message wording in another layer.
 
 ### 11.2 Localization
 
-Nếu diagnostics được dịch, không nên để golden phụ thuộc locale máy. Chọn locale cố định hoặc tách test nội dung và test localization.
+If diagnostics are translated, do not let golden files depend on machine locale. Pin a fixed locale or separate content tests from localization tests.
 
-### 11.3 Không che mất diagnostic
+### 11.3 Do not mask new diagnostics
 
-Normalizer không nên loại bỏ diagnostic mới chỉ vì thứ tự hoặc message thay đổi. Một diagnostic bổ sung có thể báo regression hoặc thay đổi contract cần review.
+Normalizers should not strip newly emitted diagnostics simply because ordering or wording changed. An extra diagnostic can signal a regression or a contract change needing review.
 
-## 12. Golden test cho semantic analysis và IR
+## 12. Golden Tests for Semantic Analysis and IR
 
-Semantic analysis có thể tạo symbol table, type information, dependency graph hoặc execution plan.
+Semantic analysis can produce symbol tables, type information, dependency graphs, or execution plans.
 
-### 12.1 Symbol table
+### 12.1 Symbol tables
 
-Golden output có thể hiển thị:
+Golden output can display:
 
 ~~~text
 Scope: module
@@ -426,27 +426,27 @@ Scope: rule Discount
 
 ### 12.2 Type resolution
 
-Test các trường hợp overload, generic type, nullable type, implicit conversion và type error.
+Test overloading, generic types, nullable types, implicit conversions, and type errors.
 
-### 12.3 Dependency graph
+### 12.3 Dependency graphs
 
-Có thể snapshot graph theo thứ tự node/edge deterministic để phát hiện dependency bị thiếu hoặc cycle mới.
+Graphs can be snapshotted in deterministic node/edge order to detect missing dependencies or new cycles.
 
 ### 12.4 IR
 
-IR golden hữu ích khi compiler có optimization hoặc lowering nhiều bước. Nên snapshot những trường ổn định có ý nghĩa với backend.
+IR golden files are helpful when the compiler has optimizations or multi-step lowering. Snapshot stable fields meaningful to the backend.
 
-### 12.5 Tránh khóa vào implementation
+### 12.5 Avoid locking onto implementation details
 
-Nếu IR chỉ là chi tiết nội bộ có thể thay đổi thường xuyên, ưu tiên test semantic result hoặc public execution plan thay vì toàn bộ object dump.
+If IR is purely an internal detail that changes frequently, prefer testing semantic results or public execution plans over dumping full internal objects.
 
-## 13. Golden test cho code generation
+## 13. Golden Tests for Code Generation
 
-Code generator thường tạo nhiều file và output dài, rất phù hợp với golden test.
+Code generators often emit multiple files and long outputs, making them ideal for golden tests.
 
-### 13.1 Generated source
+### 13.1 Generated sources
 
-Lưu file expected với đúng extension để diff và syntax highlighting dễ đọc.
+Save expected files with matching extensions so diffs and syntax highlighting remain readable.
 
 ~~~text
 generator/
@@ -457,29 +457,29 @@ generator/
       PolicyMetadata.json
 ~~~
 
-### 13.2 Multi-file output
+### 13.2 Multi-file outputs
 
-So sánh tập file theo relative path và nội dung. Cần phát hiện cả file thừa và file bị thiếu.
+Compare file sets by relative path and content. Detect both extra and missing files.
 
-### 13.3 Import và declaration order
+### 13.3 Import and declaration ordering
 
-Nếu generator có thể sắp xếp import hoặc declaration, hãy định nghĩa thứ tự ổn định.
+If the generator orders imports or declarations, define a deterministic ordering rule.
 
 ### 13.4 Escaping
 
-Fixture nên kiểm tra quote, backslash, newline, Unicode và ký tự đặc biệt khi chuyển DSL string thành source code.
+Fixtures should check quotes, backslashes, newlines, Unicode, and special characters when turning DSL strings into target source code.
 
 ### 13.5 Generated comments
 
-Nếu output có timestamp hoặc build ID trong header, inject giá trị cố định hoặc loại bỏ trường không thuộc contract.
+If output headers contain timestamps or build IDs, inject fixed values or strip non-contract fields.
 
 ### 13.6 Compile generated code
 
-Golden comparison xác nhận text giống baseline. Nó không chứng minh code sinh ra compile hoặc chạy đúng. Kết hợp compile/integration test cho các artifact quan trọng.
+Golden comparison confirms text matches the baseline. It does not prove generated code compiles or runs properly. Combine with compilation and integration tests for important artifacts.
 
-## 14. Golden test cho formatter
+## 14. Golden Tests for Formatters
 
-Formatter là trường hợp kinh điển cho golden test vì output chính là văn bản.
+Formatters are a classic use case for golden tests because the output itself is text.
 
 Input:
 
@@ -500,31 +500,31 @@ policy "Discount" {
 
 ### 14.1 Idempotence
 
-Formatter nên thường thỏa mãn:
+Formatters should generally satisfy:
 
 ~~~text
 format(format(source)) == format(source)
 ~~~
 
-Golden test kiểm tra output cụ thể; unit/property test kiểm tra idempotence trên nhiều input.
+Golden tests check specific outputs; unit/property tests verify idempotence across varied inputs.
 
 ### 14.2 Comment preservation
 
-Kiểm tra comment đầu file, trailing comment, comment giữa expression và comment trong block.
+Test leading file comments, trailing comments, inline expression comments, and block comments.
 
-### 14.3 Blank lines và indentation
+### 14.3 Blank lines and indentation
 
-Golden file giúp review chính xác thay đổi về indent, line break và khoảng trắng.
+Golden files allow reviewing exact changes to indentation, line breaks, and spacing.
 
-### 14.4 Format không làm đổi semantics
+### 14.4 Formatting must not alter semantics
 
-Có thể parse source trước và sau formatting rồi so sánh semantic model hoặc AST đã bỏ source trivia.
+Parse source before and after formatting and compare the semantic model or AST stripped of source trivia.
 
-## 15. Golden test cho runtime và workflow
+## 15. Golden Tests for Runtimes and Workflows
 
-Runtime có thể trả kết quả, event sequence hoặc trace.
+Runtimes can return results, event sequences, or traces.
 
-Ví dụ:
+Example:
 
 ~~~text
 Execution result:
@@ -536,93 +536,93 @@ Execution result:
     - GenerateInvoice
 ~~~
 
-### 15.1 Event sequence
+### 15.1 Event sequences
 
-Snapshot event sequence giúp phát hiện thay đổi thứ tự workflow. Chỉ làm vậy khi ordering là một phần contract.
+Snapshotting event sequences catches workflow ordering changes. Do this only when ordering is part of the contract.
 
-### 15.2 Decision output
+### 15.2 Decision outputs
 
-Golden test có thể lưu outcome và reason code cho các rule set đại diện.
+Golden tests can store outcomes and reason codes for representative rule sets.
 
 ### 15.3 Side effects
 
-Không gọi hệ thống thật chỉ để tạo golden. Dùng fake host services và ghi lại các command/event mà runtime yêu cầu.
+Never call live systems just to generate golden outputs. Use fake host services and record commands/events emitted by the runtime.
 
-### 15.4 Time và retry
+### 15.4 Time and retries
 
-Inject clock và scheduler giả lập để output không phụ thuộc thời gian chạy thực tế.
+Inject fake clocks and schedulers so output does not depend on wall-clock execution time.
 
 ### 15.5 Concurrency
 
-Nếu runtime xử lý song song, không snapshot thứ tự hoàn thành ngẫu nhiên trừ khi order đó được bảo đảm. Có thể snapshot dependency graph hoặc tập kết quả đã canonicalize.
+If the runtime processes concurrently, avoid snapshotting arbitrary completion orders unless that order is guaranteed. You can snapshot dependency graphs or canonicalized result sets.
 
-## 16. So sánh văn bản và cấu trúc
+## 16. Text Comparison vs. Structural Comparison
 
-Chọn comparator phù hợp với output.
+Choose a comparator suited to the output.
 
 ### 16.1 Exact text comparison
 
-So sánh từng ký tự. Phù hợp với formatter, generated source và output mà whitespace có ý nghĩa.
+Character-by-character comparison. Fits formatters, generated source, and outputs where whitespace is significant.
 
 ### 16.2 Line-based comparison
 
-So sánh theo dòng, tạo unified diff dễ đọc. Vẫn giữ khác biệt whitespace trong mỗi dòng.
+Line-by-line comparison producing readable unified diffs. Still preserves intra-line whitespace differences.
 
 ### 16.3 Structured comparison
 
-Parse JSON/XML/YAML hoặc AST dump thành cấu trúc rồi so sánh field. Có thể bỏ qua thứ tự object key nếu format không quy định.
+Parse JSON/XML/YAML or AST dumps into structures and compare fields. Object key order can be ignored if the format does not specify order.
 
 ### 16.4 Semantic comparison
 
-So sánh ý nghĩa thay vì serialization. Ví dụ, so sánh hai AST sau khi bỏ source trivia hoặc so sánh tập dependency không quan tâm thứ tự.
+Compare meaning rather than serialization. For instance, compare two ASTs after stripping source trivia, or compare dependency sets regardless of order.
 
 ### 16.5 Canonical serialization
 
-Nếu output cấu trúc cần lưu dưới dạng text, canonical serializer có thể chuẩn hóa key order, number format và whitespace trước khi lưu.
+If structured output must be saved as text, a canonical serializer can normalize key order, number formatting, and whitespace prior to saving.
 
-### 16.6 Không dùng comparator quá rộng
+### 16.6 Avoid overly permissive comparators
 
-Comparator bỏ qua quá nhiều field có thể khiến regression lọt qua. Mọi trường bị bỏ qua cần có lý do rõ.
+Comparators that ignore too many fields let regressions slip through. Every ignored field needs a clear justification.
 
-## 17. Quy trình cập nhật golden file
+## 17. Workflow for Updating Golden Files
 
-Khi test thất bại vì actual khác expected, không nên tự động chấp nhận output mới.
+When a test fails because actual differs from expected, do not automatically accept the new output.
 
-Quy trình cập nhật:
+Update workflow:
 
-1. Chạy lại đúng test để xác nhận diff ổn định.
-2. Xem input fixture và expected hiện tại.
-3. Đọc diff của actual output.
-4. Xác định thay đổi là regression hay hành vi mới có chủ ý.
-5. Nếu là regression, sửa implementation và giữ baseline.
-6. Nếu là thay đổi có chủ ý, cập nhật expected file.
-7. Review toàn bộ diff như một phần của code change.
-8. Chạy các test liên quan để xác nhận thay đổi không làm hỏng behavior khác.
-9. Ghi lý do cập nhật nếu diff lớn hoặc thay đổi contract.
+1. Rerun the specific test to confirm the diff is deterministic.
+2. Inspect the input fixture and current expected output.
+3. Read the diff of the actual output.
+4. Determine whether the change is a regression or an intentional new behavior.
+5. If a regression, fix the implementation and keep the baseline.
+6. If intentional, update the expected file.
+7. Review the entire diff as part of the code change.
+8. Run related tests to confirm no other behavior broke.
+9. Document the update rationale if the diff is large or changes a contract.
 
 ### 17.1 Approval mode
 
-Một số framework tạo candidate snapshot khi test fail và yêu cầu người phát triển approve. Candidate không nên tự động trở thành baseline trong CI.
+Some frameworks generate candidate snapshots on test failure and require developer approval. Candidates should never automatically become baselines in CI.
 
-### 17.2 Không update hàng loạt mù quáng
+### 17.2 Avoid blind batch updates
 
-Lệnh update toàn bộ golden có thể làm mất dấu regression nếu developer chỉ chạy update mà không đọc diff.
+Global update commands can mask regressions if developers run updates without reading diffs.
 
-### 17.3 Review baseline
+### 17.3 Baseline reviews
 
-Reviewer cần thấy cả code thay đổi và golden diff. Một thay đổi generated code lớn cần được giải thích, không chỉ nói rằng snapshot đã được cập nhật.
+Reviewers need to see both code changes and golden diffs. Large generated code changes should be explained, not merely dismissed as updated snapshots.
 
-### 17.4 Xóa fixture cũ
+### 17.4 Removing obsolete fixtures
 
-Khi feature bị loại bỏ, có thể xóa input và expected tương ứng cùng thay đổi code. Không giữ fixture chết làm nhiễu suite.
+When a feature is removed, remove corresponding inputs and expected files alongside the code change. Do not leave dead fixtures cluttering the suite.
 
-## 18. Đọc diff hiệu quả
+## 18. Reading Diffs Effectively
 
-Diff tốt giúp xác định nguyên nhân nhanh.
+Clear diffs help pinpoint root causes quickly.
 
-### 18.1 Unified diff
+### 18.1 Unified diffs
 
-Ví dụ:
+Example:
 
 ~~~diff
 -  discount = 0.05
@@ -631,91 +631,91 @@ Ví dụ:
 
 ### 18.2 Context lines
 
-Hiển thị vài dòng trước và sau khác biệt để hiểu cấu trúc.
+Show a few lines before and after each difference to understand surrounding structure.
 
-### 18.3 Path-level diff
+### 18.3 Path-level diffs
 
-Với generator nhiều file, báo rõ file nào được thêm, xóa hoặc thay đổi.
+For multi-file generators, explicitly report which files were added, deleted, or modified.
 
-### 18.4 Large diff
+### 18.4 Large diffs
 
-Nếu toàn bộ file thay đổi vì newline hoặc serializer, xác định nguyên nhân trước khi review từng dòng.
+If an entire file changes due to newlines or serializer changes, diagnose the root cause before reviewing line-by-line.
 
-### 18.5 Diff có thể gây nhiễu
+### 18.5 Noisy diffs
 
-Một thay đổi formatter có thể tạo nhiều dòng khác biệt. Có thể dùng semantic diff bổ sung, nhưng vẫn giữ exact golden nếu formatting là contract.
+A formatter change can produce many diff lines. Supplement with semantic diffs while retaining exact golden checks when formatting is a contract.
 
-## 19. Quản lý baseline và version control
+## 19. Baseline Management and Version Control
 
-Golden files thường được commit cùng test code.
+Golden files are normally committed alongside test code.
 
-### 19.1 Lịch sử Git
+### 19.1 Git history
 
-Git cho biết baseline thay đổi khi nào, bởi ai và cùng commit nào. Điều này hữu ích khi tìm regression.
+Git tracks when baselines changed, by whom, and in which commit. This aids regression hunting.
 
 ### 19.2 Review ownership
 
-Golden file đại diện contract của compiler/runtime. Thay đổi lớn có thể cần reviewer hiểu grammar, generator hoặc semantics.
+Golden files represent compiler/runtime contracts. Large changes may require reviewers familiar with the grammar, generator, or semantics.
 
-### 19.3 Baseline không phải output tùy ý
+### 19.3 Baselines are not arbitrary outputs
 
-Không cập nhật baseline chỉ để CI xanh. Cần hiểu nguyên nhân và xác nhận output mới đúng.
+Never update baselines just to pass CI. Understand the root cause and confirm the new output is correct.
 
 ### 19.4 Branch consistency
 
-Khi merge branch thay đổi grammar và branch thay đổi formatter, có thể phát sinh conflict trong expected file. Resolve dựa trên behavior cuối cùng và chạy lại test.
+Merging a grammar-change branch with a formatter-change branch can cause conflicts in expected files. Resolve based on final intended behavior and rerun tests.
 
-### 19.5 Binary golden
+### 19.5 Binary golden files
 
-Với image, archive hoặc binary artifact, diff text không hữu ích. Có thể dùng checksum, metadata comparison hoặc specialized visual diff. Không snapshot file binary lớn nếu chỉ cần kiểm tra một số thuộc tính.
+For images, archives, or binary artifacts, text diffs are unhelpful. Use checksums, metadata comparisons, or specialized visual diffs. Avoid snapshotting large binaries when checking a few attributes suffices.
 
-## 20. Golden test và kiểm thử regression
+## 20. Golden Tests and Regression Testing
 
-Golden test là một công cụ regression testing. Nó giúp giữ hành vi đã được chấp nhận qua các lần thay đổi compiler hoặc runtime.
+Golden testing is a regression testing tool. It preserves accepted behavior across compiler or runtime changes.
 
-### 20.1 Regression fixture
+### 20.1 Regression fixtures
 
-Khi phát hiện bug, tạo fixture tái hiện bug và expected output đúng sau khi fix. Fixture giúp bug không quay lại.
+When a bug is discovered, create a fixture reproducing it along with the fixed expected output. The fixture prevents the bug from returning.
 
-### 20.2 Bug phải có assertion phù hợp
+### 20.2 Bugs need proper assertions
 
-Nếu bug liên quan tính toán, hãy có assertion cho kết quả số học hoặc invariant, không chỉ một snapshot chung.
+If a bug involves calculations, add explicit assertions for numeric results or invariants rather than only a broad snapshot.
 
-### 20.3 Tập hợp fixture đại diện
+### 20.3 Representative fixture sets
 
-Chọn input theo ranh giới grammar, type system, diagnostics, backend và các tình huống đã từng lỗi.
+Select inputs covering grammar boundaries, type system rules, diagnostics, backends, and past bug scenarios.
 
-### 20.4 Golden suite không chứng minh tính đúng tuyệt đối
+### 20.4 Golden suites do not prove absolute correctness
 
-Baseline có thể đã chứa bug. Golden test chứng minh output không thay đổi ngoài ý muốn so với baseline; nó không chứng minh baseline là behavior đúng theo đặc tả.
+An existing baseline might itself contain a bug. Golden tests prove output has not changed unexpectedly relative to the baseline; they do not prove the baseline conforms to the specification.
 
-## 21. Tốc độ và khả năng mở rộng của golden suite
+## 21. Speed and Scalability of Golden Suites
 
-Khi số lượng fixture tăng, suite cần được tổ chức để chạy hiệu quả.
+As fixture counts grow, suites must be organized to execute efficiently.
 
-### 21.1 Chia theo phase
+### 21.1 Splitting by phase
 
-Tách lexer, parser, semantic, formatter, generator và runtime để chạy hoặc debug riêng.
+Separate lexer, parser, semantic, formatter, generator, and runtime suites for isolated execution and debugging.
 
 ### 21.2 Parallel execution
 
-Test có thể chạy song song nếu fixture read-only, output tạm riêng và compiler/runtime không dùng shared mutable state.
+Tests can run in parallel if fixtures are read-only, temporary outputs are isolated, and the compiler/runtime uses no shared mutable state.
 
 ### 21.3 Incremental selection
 
-CI có thể chọn suite liên quan khi thay đổi lexer, grammar hoặc generator, nhưng vẫn cần full suite ở checkpoint thích hợp.
+CI can select relevant suites when modifying the lexer, grammar, or generator, while still running the full suite at appropriate checkpoints.
 
-### 21.4 Giới hạn kích thước
+### 21.4 Size limits
 
-Golden file quá lớn khó review và làm repository nặng. Chia fixture theo behavior hoặc dùng structured assertion cho phần không cần snapshot toàn bộ.
+Oversized golden files are hard to review and bloat the repository. Split fixtures by behavior or use structured assertions where full snapshots are unnecessary.
 
-### 21.5 Cache
+### 21.5 Caching
 
-Nếu test cache output, cache key phải bao gồm input, compiler version, options và dependency ảnh hưởng kết quả.
+If tests cache outputs, cache keys must include inputs, compiler version, options, and dependencies affecting results.
 
-## 22. Golden test trong CI/CD
+## 22. Golden Tests in CI/CD
 
-Golden test thường chạy tự động trong pull request và pipeline phát hành.
+Golden tests normally run automatically on pull requests and release pipelines.
 
 ~~~text
 Pull request
@@ -734,120 +734,120 @@ Compare expected / actual
     +---- mismatch --> Publish diff and fail
 ~~~
 
-### 22.1 CI không tự approve
+### 22.1 CI does not auto-approve
 
-Pipeline nên báo mismatch và lưu diff/artifact. Việc cập nhật baseline cần thay đổi code được review.
+Pipelines should report mismatches and save diffs/artifacts. Baseline updates require reviewed code changes.
 
-### 22.2 Môi trường cố định
+### 22.2 Fixed environments
 
-Pin JDK, locale, timezone và các dependency có ảnh hưởng output. Nếu test được thiết kế portable, vẫn cần chạy trên các hệ điều hành được hỗ trợ.
+Pin JDK, locale, timezone, and output-affecting dependencies. If tests are designed to be portable, still run them on all supported operating systems.
 
-### 22.3 Failure artifact
+### 22.3 Failure artifacts
 
-Lưu actual output và diff để developer tải về. Tránh in toàn bộ dữ liệu nhạy cảm vào log CI.
+Save actual outputs and diffs for developers to download. Avoid printing sensitive data into CI logs.
 
-### 22.4 Pull request review
+### 22.4 Pull request reviews
 
-Reviewer cần xem expected changes cùng source changes. Diff golden là một phần của thay đổi behavior.
+Reviewers should inspect expected file changes alongside source changes. Golden diffs are part of the behavioral change.
 
-### 22.5 Release gate
+### 22.5 Release gates
 
-Golden suite có thể là một release gate cho compiler, plugin API hoặc runtime behavior. Cần kết hợp các loại test khác để kiểm tra correctness và security.
+Golden suites can act as a release gate for compiler, plugin API, or runtime behavior. Combine with other test types to verify correctness and security.
 
-## 23. Bảo mật và dữ liệu trong golden fixture
+## 23. Security and Data in Golden Fixtures
 
-Golden file được lưu trong repository và có thể tồn tại lâu.
+Golden files live in the repository and can persist for a long time.
 
-### 23.1 Không dùng dữ liệu production
+### 23.1 Avoid production data
 
-Tạo dữ liệu giả có cùng cấu trúc và edge case. Không copy database dump hoặc payload khách hàng vào fixture.
+Create synthetic data with the same structure and edge cases. Do not copy database dumps or customer payloads into fixtures.
 
 ### 23.2 Secret scanning
 
-Golden file vẫn cần được kiểm tra token, password, private key và credential.
+Golden files still need scanning for tokens, passwords, private keys, and credentials.
 
-### 23.3 Path và environment
+### 23.3 Paths and environments
 
-Không lưu username, home directory hoặc hostname thật nếu không cần. Dùng workspace tương đối và placeholder.
+Avoid saving real usernames, home directories, or hostnames unless needed. Use relative workspaces and placeholders.
 
-### 23.4 Executable output
+### 23.4 Executable outputs
 
-Generated code trong fixture không nên được thực thi tự động chỉ vì nó nằm trong test resource. Test harness cần kiểm soát artifact nào được compile hoặc chạy.
+Generated code inside fixtures should not be automatically executed just because it resides in test resources. The test harness must control which artifacts get compiled or run.
 
-### 23.5 Untrusted fixture
+### 23.5 Untrusted fixtures
 
-Nếu fixture do contributor bên ngoài cung cấp, xử lý như input không tin cậy. Giới hạn tài nguyên và không cho test truy cập hệ thống thật.
+If fixtures come from external contributors, treat them as untrusted input. Enforce resource limits and block access to real systems.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-### Auto-approve mọi snapshot mismatch
+### Auto-approving all snapshot mismatches
 
-Regression bị biến thành baseline mới mà không ai nhận ra.
+Regressions quietly become the new baseline without anyone noticing.
 
-**Cách khắc phục:** review diff và yêu cầu lý do cho thay đổi lớn.
+**Remedy:** review diffs and require justifications for major changes.
 
-### Snapshot toàn bộ object nội bộ
+### Snapshotting entire internal objects
 
-Refactor implementation vô hại làm hàng trăm golden file thay đổi.
+Harmless implementation refactors cause hundreds of golden files to change.
 
-**Cách khắc phục:** chọn boundary và output ổn định có ý nghĩa với consumer.
+**Remedy:** choose stable boundaries and outputs meaningful to consumers.
 
-### Không kiểm soát nondeterminism
+### Failing to control nondeterminism
 
-Test fail ngẫu nhiên do timestamp, path, map order hoặc thread scheduling.
+Tests fail flakily due to timestamps, paths, map order, or thread scheduling.
 
-**Cách khắc phục:** inject clock/random, canonicalize và cô lập môi trường theo contract.
+**Remedy:** inject clocks/randomness, canonicalize, and isolate environments per contract.
 
-### Normalize quá mức
+### Over-normalizing
 
-Comparator bỏ qua khác biệt quan trọng như thứ tự diagnostics hoặc source range.
+Comparators discard critical differences such as diagnostic order or source ranges.
 
-**Cách khắc phục:** chỉ normalize những phần được xác định là không có ý nghĩa.
+**Remedy:** normalize only parts established as non-significant.
 
-### Một fixture kiểm tra quá nhiều thứ
+### One fixture testing too many things
 
-Diff lớn và khó xác định nguyên nhân.
+Diffs are huge and hard to diagnose.
 
-**Cách khắc phục:** tách fixture theo phase hoặc behavior.
+**Remedy:** split fixtures by phase or behavior.
 
-### Golden pass nhưng logic sai
+### Golden passes while logic is wrong
 
-Baseline cũ có thể chứa bug và test chỉ xác nhận output vẫn giống.
+An old baseline may contain a bug, and the test only verifies the output stays unchanged.
 
-**Cách khắc phục:** bổ sung unit, property và integration assertions cho invariant.
+**Remedy:** supplement with unit, property, and integration assertions for invariants.
 
-### Không kiểm tra file thừa hoặc thiếu
+### Failing to check for extra or missing files
 
-Generator tạo đúng nội dung một file nhưng vô tình bỏ một artifact khác.
+The generator emits accurate content for one file while accidentally omitting another artifact.
 
-**Cách khắc phục:** so sánh cả tập relative path và nội dung.
+**Remedy:** compare both the relative path set and file contents.
 
-### Đưa dữ liệu thật vào fixture
+### Putting real data into fixtures
 
-Repository có thể làm lộ dữ liệu cá nhân hoặc secret.
+Repositories may leak personal data or secrets.
 
-**Cách khắc phục:** dùng synthetic data và secret scanning.
+**Remedy:** use synthetic data and secret scanning.
 
-## 25. Quy trình thiết kế golden test cho DSL
+## 25. Workflow for Designing a Golden Test for a DSL
 
-Khi thêm một golden test, có thể thực hiện:
+When adding a golden test, you can follow these steps:
 
-1. **Chọn behavior:** xác định lexer, parser, semantic, diagnostics, formatter, generator hay runtime cần bảo vệ.
-2. **Tạo input nhỏ:** chỉ chứa cú pháp hoặc tình huống cần kiểm tra.
-3. **Xác định output contract:** text, AST, diagnostic, artifact set hoặc decision.
-4. **Kiểm soát môi trường:** clock, locale, timezone, path, random và dependency.
-5. **Tạo baseline:** chạy implementation đúng và lưu expected output.
-6. **Review baseline:** xác nhận output phản ánh đặc tả và behavior mong muốn.
-7. **Viết comparator:** exact, line-based, structured hoặc semantic phù hợp.
-8. **Kiểm tra failure message:** diff phải chỉ rõ fixture và phần khác.
-9. **Thêm regression cases:** bao gồm boundary và bug đã biết.
-10. **Chạy trong CI:** không tự động approve baseline.
-11. **Review thay đổi:** xem golden diff cùng code diff.
-12. **Bảo trì:** xóa fixture chết, chia fixture quá lớn và ghi lý do khi baseline thay đổi.
+1. **Choose behavior:** identify whether lexer, parser, semantics, diagnostics, formatter, generator, or runtime needs protection.
+2. **Create minimal input:** include only the syntax or scenario under test.
+3. **Define the output contract:** text, AST, diagnostics, artifact set, or decision.
+4. **Control the environment:** clock, locale, timezone, paths, randomness, and dependencies.
+5. **Generate baseline:** run the verified implementation and save expected output.
+6. **Review baseline:** confirm output matches the specification and desired behavior.
+7. **Write comparator:** exact, line-based, structured, or semantic as appropriate.
+8. **Check failure messages:** diffs must clearly indicate the fixture and differing parts.
+9. **Add regression cases:** cover boundaries and known bugs.
+10. **Run in CI:** never auto-approve baselines.
+11. **Review changes:** inspect golden diffs alongside code diffs.
+12. **Maintain:** prune dead fixtures, split oversized fixtures, and document rationale when baselines change.
 
-## 26. Ví dụ tổng hợp: golden test cho compiler DSL
+## 26. Comprehensive Example: Golden Test for a DSL Compiler
 
-Giả sử compiler có thể parse, validate và generate Java source.
+Suppose the compiler parses, validates, and generates Java source.
 
 ### 26.1 Fixture
 
@@ -897,37 +897,37 @@ void compilesDiscountPolicy() throws Exception {
 
 ### 26.3 Determinism
 
-Compiler nhận configuration và clock cố định. Generator sắp xếp import và declaration theo quy tắc đã công bố. File path trong diagnostics được biểu diễn tương đối.
+The compiler receives fixed configuration and clock. The generator sorts imports and declarations per documented rules. File paths in diagnostics are represented relatively.
 
-### 26.4 Khi grammar thay đổi
+### 26.4 When the grammar changes
 
-Nếu AST thay đổi có chủ ý, reviewer xem expected.ast.txt. Nếu generated Java thay đổi ngoài dự kiến, test chỉ ra artifact và dòng khác. Không cập nhật tất cả expected files trước khi hiểu nguyên nhân.
+If the AST changes intentionally, reviewers inspect `expected.ast.txt`. If generated Java changes unexpectedly, tests pinpoint the differing artifact and line. Do not update all expected files before understanding the cause.
 
-### 26.5 Kiểm tra bổ sung
+### 26.5 Supplemental checks
 
-Compile generated Java bằng compiler thật và chạy unit test cho behavior của policy. Golden comparison kiểm tra output text; integration test xác nhận artifact có thể dùng được.
+Compile generated Java using a real compiler and run unit tests on policy behavior. Golden comparisons verify text output; integration tests confirm usability of the artifact.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. Golden test là gì và baseline có vai trò gì?
-2. Golden test khác unit test và integration test như thế nào?
-3. Những phase nào trong DSL compiler phù hợp với golden test?
-4. Vì sao baseline phải được review và version hóa?
-5. Khi nào nên so sánh exact text và khi nào nên so sánh cấu trúc?
-6. Nondeterminism thường đến từ những nguồn nào?
-7. Clock injection và random seed giúp test ổn định ra sao?
-8. Vì sao normalization phải có chủ đích?
-9. Golden test cho source range cần quy định những convention nào?
-10. Làm sao snapshot generated code nhiều file?
-11. Vì sao formatter golden test cần giữ whitespace?
-12. Golden test runtime cần xử lý event ordering và side effect như thế nào?
-13. Quy trình cập nhật golden file nên gồm những bước nào?
-14. Vì sao CI không nên tự động approve snapshot mới?
-15. Golden test có chứng minh baseline là behavior đúng tuyệt đối không?
-16. Làm sao giữ suite nhanh khi số lượng fixture tăng?
-17. Vì sao không nên dùng dữ liệu production trong golden file?
-18. Những trường hợp nào cần unit/property/integration test bổ sung?
-19. Làm sao phân biệt regression với thay đổi behavior có chủ ý?
-20. Reviewer cần xem những gì khi một pull request cập nhật golden baseline?
+1. What is a golden test, and what role does the baseline play?
+2. How do golden tests differ from unit tests and integration tests?
+3. Which phases of a DSL compiler suit golden testing?
+4. Why must baselines be reviewed and version-controlled?
+5. When should exact text comparison be used versus structural comparison?
+6. What are common sources of nondeterminism?
+7. How do clock injection and random seeds stabilize tests?
+8. Why must normalization be intentional?
+9. Which conventions must golden tests for source ranges specify?
+10. How do you snapshot multi-file generated code?
+11. Why must formatter golden tests preserve whitespace?
+12. How should runtime golden tests handle event ordering and side effects?
+13. What steps should a golden file update workflow contain?
+14. Why should CI never auto-approve new snapshots?
+15. Do golden tests prove a baseline represents absolutely correct behavior?
+16. How do you keep suites fast as fixture counts grow?
+17. Why should production data never be placed in golden files?
+18. Which scenarios require supplemental unit, property, or integration tests?
+19. How do you distinguish regressions from intentional behavioral changes?
+20. What should reviewers inspect when a pull request updates golden baselines?
 
-Golden test giúp lưu lại và bảo vệ những kết quả quan trọng của DSL qua nhiều lần thay đổi. Khi fixture nhỏ, baseline được duyệt, output deterministic và diff dễ đọc, kỹ thuật này phát hiện regression hiệu quả ở lexer, parser, semantic analysis, diagnostics, formatter, generator và runtime. Baseline cần được xem là một phần của contract kiểm thử, không phải file được cập nhật tự động để làm test xanh.
+Golden testing captures and protects critical DSL outputs across changes. When fixtures are small, baselines are reviewed, outputs are deterministic, and diffs are readable, the technique effectively catches regressions across the lexer, parser, semantic analysis, diagnostics, formatter, generator, and runtime. Baselines must be treated as part of the testing contract, not files automatically overwritten to turn tests green.

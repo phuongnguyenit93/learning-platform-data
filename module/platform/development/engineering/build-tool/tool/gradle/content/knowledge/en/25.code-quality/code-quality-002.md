@@ -1,65 +1,65 @@
-# Cấu hình Checkstyle cho quy tắc mã nguồn Java trong Gradle
+# Configuring Checkstyle for Java Source Rules in Gradle
 
-## 1. Checkstyle giải quyết bài toán gì?
+## 1. What problem does Checkstyle solve?
 
-Một dự án Java có thể **biên dịch thành công và vượt qua unit tests** nhưng vẫn có mã nguồn thiếu nhất quán: sử dụng `import java.util.*`, dòng quá dài, tên biến không theo chuẩn nhóm, thiếu dấu ngoặc nhọn hoặc phần mã được sinh tự động chưa được quản lý rõ ràng. Nếu mỗi reviewer kiểm tra thủ công, quy tắc dễ bị áp dụng khác nhau giữa máy cá nhân và CI.
+A Java project can **compile successfully and pass unit tests** yet still have inconsistent source code: using `import java.util.*`, overly long lines, variable names that violate team conventions, missing curly braces, or auto-generated code that is not clearly managed. If every reviewer checks manually, rules are easily applied inconsistently between local machines and CI.
 
-**Checkstyle** là công cụ phân tích tĩnh mã nguồn Java dựa trên một tập quy tắc cấu hình được bằng XML. **Gradle Checkstyle plugin** (`id("checkstyle")`) tích hợp công cụ này vào task graph, cho phép chạy kiểm tra theo source set, tạo báo cáo và dùng `check`/`build` làm quality gate.
+**Checkstyle** is a static analysis tool for Java source code based on an XML-configurable set of rules. The **Gradle Checkstyle plugin** (`id("checkstyle")`) integrates this tool into the task graph, enabling per-source-set checks, report generation, and using `check`/`build` as a quality gate.
 
-Bài học thuộc nhóm **Chất lượng mã** của **Build Tool Gradle**. Mục tiêu là cấu hình Checkstyle đúng phạm vi Java trong Gradle, hiểu quan hệ với `check` và `build`, tạo policy dễ review, đọc reports, xử lý vi phạm và phát triển dần một bộ quy tắc phù hợp tổ chức.
+This lesson belongs to the **Code Quality** group of **Build Tool Gradle**. The goal is to configure Checkstyle properly for Java scope in Gradle, understand its relationship with `check` and `build`, create reviewable policies, read reports, handle violations, and gradually evolve a ruleset suited to the organization.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Checkstyle, Java compiler warnings, unit tests, PMD, SpotBugs và code formatter.
-2. Áp dụng plugin `checkstyle`, hiểu các task `checkstyleMain`, `checkstyleTest`, `check` và `build`.
-3. Tạo `config/checkstyle/checkstyle.xml` dùng DTD Checkstyle, với các module `Checker`, `TreeWalker`, `AvoidStarImport` và `LineLength`.
-4. Chạy một dự án Java 17 nhỏ: cố ý tạo lỗi style, quan sát quality gate fail, sửa source và xác nhận pass.
-5. Chọn `toolVersion`, `configDirectory`, `configProperties`, `maxErrors`, `maxWarnings`, `ignoreFailures` và `showViolations`.
-6. Bật HTML/XML/SARIF reports và biết giới hạn về phiên bản Checkstyle.
-7. Dùng `suppressions.xml` khi có ngoại lệ được duyệt, tránh tắt toàn bộ quy tắc chỉ để build xanh.
-8. Áp dụng Checkstyle cho nhiều module Java và xử lý generated sources.
-9. Chẩn đoán lỗi XML/DTD, sai đường dẫn, thiếu tool JAR, JDK không tương thích, vi phạm code hoặc cấu hình CI.
-10. Thiết lập quality gate theo lộ trình: kiểm tra được, ít ngoại lệ, có reports và được quản lý cùng source trong Git.
+1. Distinguish Checkstyle, Java compiler warnings, unit tests, PMD, SpotBugs, and code formatters.
+2. Apply the `checkstyle` plugin and understand the `checkstyleMain`, `checkstyleTest`, `check`, and `build` tasks.
+3. Create `config/checkstyle/checkstyle.xml` using the Checkstyle DTD, with the `Checker`, `TreeWalker`, `AvoidStarImport`, and `LineLength` modules.
+4. Run a small Java 17 project: intentionally introduce a style error, observe the quality gate fail, fix the source, and confirm it passes.
+5. Choose `toolVersion`, `configDirectory`, `configProperties`, `maxErrors`, `maxWarnings`, `ignoreFailures`, and `showViolations`.
+6. Enable HTML/XML/SARIF reports and understand Checkstyle version limitations.
+7. Use `suppressions.xml` for approved exceptions, avoiding disabling all rules just to get a green build.
+8. Apply Checkstyle across multiple Java modules and handle generated sources.
+9. Diagnose XML/DTD errors, wrong paths, missing tool JARs, incompatible JDKs, code violations, or CI configuration issues.
+10. Establish a quality gate roadmap: testable, minimal exceptions, with reports, and versioned alongside source code in Git.
 
-Ví dụ chính dùng **Gradle Kotlin DSL**, **Java 17**, Checkstyle **10.24.0** và Gradle Wrapper tương thích. Checkstyle 10.24.0 là một phiên bản dùng để minh họa, **không phải khẳng định đó là bản mới nhất**. Không dùng URL repo hoặc phiên bản trong tài liệu làm nguồn cập nhật bảo mật tự động; phải đối chiếu phiên bản được tổ chức phê duyệt.
+The main examples use **Gradle Kotlin DSL**, **Java 17**, Checkstyle **10.24.0**, and a compatible Gradle Wrapper. Checkstyle 10.24.0 is an illustrative version, **not a claim that it is the latest release**. Do not use repo URLs or versions in documentation as an automatic security update source; verify against versions approved by your organization.
 
-## 2. Checkstyle là gì và không phải là gì?
+## 2. What Checkstyle is and is not
 
-Checkstyle đọc mã nguồn Java và đối chiếu với những **checks** được bật trong XML. Mỗi check có thể phát ra một hoặc nhiều **violations** kèm file, dòng, cột, tên rule và severity.
+Checkstyle reads Java source code and evaluates it against **checks** enabled in XML. Each check can emit one or more **violations** with file, line, column, rule name, and severity.
 
-Ví dụ quy tắc:
+Example rules:
 
-- `AvoidStarImport`: không cho dùng wildcard import như `import java.util.*;`.
-- `LineLength`: giới hạn độ dài dòng.
-- `NeedBraces`: yêu cầu braces trong các cấu trúc điều khiển được rule hỗ trợ.
-- `MethodName`: kiểm tra tên method theo biểu thức quy tắc.
-- `FileTabCharacter`: kiểm tra sự xuất hiện của tab trong source.
-- `JavadocMethod`: kiểm tra một số yêu cầu về tài liệu phương thức.
-- `EmptyBlock`: quản lý empty blocks theo tiêu chí khai báo.
+- `AvoidStarImport`: disallows wildcard imports such as `import java.util.*;`.
+- `LineLength`: limits line length.
+- `NeedBraces`: requires braces in control-flow constructs supported by the rule.
+- `MethodName`: validates method names against a regular expression.
+- `FileTabCharacter`: checks for tab characters in source files.
+- `JavadocMethod`: checks certain method documentation requirements.
+- `EmptyBlock`: governs empty blocks based on declared criteria.
 
-Các rule không tự bật chỉ vì bạn áp dụng Gradle plugin. **Nội dung `checkstyle.xml` quyết định kiểm tra những gì.** Plugin kết nối việc thực thi và báo cáo với build; Checkstyle engine cung cấp các checks.
+Rules are not automatically enabled merely by applying the Gradle plugin. **The contents of `checkstyle.xml` determine what is checked.** The plugin integrates execution and reporting into the build; the Checkstyle engine provides the checks.
 
-### 2.1. Phân biệt các công cụ
+### 2.1. Distinguishing the tools
 
-| Công cụ | Công việc chính | Không nên kỳ vọng |
+| Tool | Primary Job | Should Not Be Expected To |
 | --- | --- | --- |
-| Java compiler (`javac`) | Kiểm tra cú pháp, kiểu dữ liệu, Java API và sinh `.class` | Thực thi toàn bộ quy tắc style của tổ chức |
-| Checkstyle | Kiểm tra style/convention Java source theo XML rules | Đảm bảo runtime đúng hoặc tìm mọi bug |
-| JUnit | Chạy test cases và assertions | Chứng minh import/tên biến tuân chuẩn |
-| PMD | Phân tích code rules/anti-patterns theo ruleset | Thay thế mọi Checkstyle rule |
-| SpotBugs | Tìm các bug patterns, thường dựa trên bytecode | Là Java formatter hay bộ kiểm tra style |
-| Spotless hoặc formatter khác | Tự động format theo quy tắc được cấu hình | Luôn thay được mọi semantic style rule của Checkstyle |
-| JaCoCo | Thu thập và báo cáo test coverage | Kiểm tra quy ước đặt tên mã nguồn |
+| Java compiler (`javac`) | Checks syntax, types, Java APIs, and emits `.class` files | Enforce all organizational style conventions |
+| Checkstyle | Checks Java source style/conventions against XML rules | Guarantee runtime correctness or catch every bug |
+| JUnit | Runs test cases and assertions | Prove imports or variable names follow style standards |
+| PMD | Analyzes code rules/anti-patterns per ruleset | Replace every Checkstyle rule |
+| SpotBugs | Finds bug patterns, usually based on bytecode | Act as a Java formatter or style checker |
+| Spotless or other formatter | Automatically formats according to configured rules | Always replace every semantic style rule of Checkstyle |
+| JaCoCo | Collects and reports test coverage | Check source code naming conventions |
 
-Checkstyle phát hiện các vi phạm nó được thiết kế và **đã cấu hình**, không bảo đảm ứng dụng không có vulnerability hoặc lỗi logic. Một class có style đạt chuẩn vẫn có thể có `NullPointerException`; một class viết đúng chức năng vẫn có thể bị báo `AvoidStarImport`.
+Checkstyle detects violations it is designed and **configured** to find; it does not guarantee an application has no vulnerabilities or logic errors. A class with compliant style can still throw a `NullPointerException`; a functionally correct class can still trigger `AvoidStarImport`.
 
-### 2.2. Static analysis khác auto-format
+### 2.2. Static analysis differs from auto-formatting
 
-Trong phần lớn cấu hình, Checkstyle **báo vi phạm** chứ **không tự sửa source files**. Nếu chạy `./gradlew checkstyleMain` và thấy fail, bạn cần sửa code, cập nhật cấu hình được review hoặc áp dụng formatter phù hợp rồi chạy lại. Không dựa vào Checkstyle như một lệnh tự động format mọi Java file.
+In most configurations, Checkstyle **reports violations** rather than **automatically modifying source files**. If running `./gradlew checkstyleMain` fails, you need to fix the code, update the reviewed configuration, or apply an appropriate formatter, then re-run. Do not rely on Checkstyle as a command to auto-format all Java files.
 
-## 3. Gradle Checkstyle plugin và task graph
+## 3. Gradle Checkstyle plugin and task graph
 
-Để áp dụng trong Kotlin DSL:
+To apply in Kotlin DSL:
 
 ~~~kotlin
 plugins {
@@ -68,7 +68,7 @@ plugins {
 }
 ~~~
 
-Groovy DSL tương đương:
+Equivalent Groovy DSL:
 
 ~~~groovy
 plugins {
@@ -77,15 +77,15 @@ plugins {
 }
 ~~~
 
-Khi có Java plugin, Gradle Checkstyle plugin tạo những task kiểm tra theo source set:
+When the Java plugin is present, the Gradle Checkstyle plugin creates verification tasks per source set:
 
-- **`checkstyleMain`**: kiểm tra Java source thuộc source set `main`; theo Gradle plugin convention có dependency tới `classes`.
-- **`checkstyleTest`**: kiểm tra Java source thuộc source set `test`; theo convention có dependency tới `testClasses`.
-- **`checkstyle<SourceSet>`**: thêm task cho source set khác được plugin quản lý.
-- **`check`**: lifecycle task tập hợp verification, phụ thuộc vào các Checkstyle tasks do plugin cung cấp.
-- **`build`**: lifecycle task phụ thuộc `check` và `assemble` khi dùng Base/Java plugin.
+- **`checkstyleMain`**: checks Java sources belonging to the `main` source set; by Gradle plugin convention, depends on `classes`.
+- **`checkstyleTest`**: checks Java sources belonging to the `test` source set; by convention, depends on `testClasses`.
+- **`checkstyle<SourceSet>`**: adds a task for another source set managed by the plugin.
+- **`check`**: lifecycle task aggregating verification, depending on the Checkstyle tasks provided by the plugin.
+- **`build`**: lifecycle task depending on `check` and `assemble` when using the Base/Java plugin.
 
-Vì Java plugin cũng gắn `test` vào `check`, một project Java đơn giản có sơ đồ:
+Since the Java plugin also attaches `test` to `check`, a simple Java project has this graph:
 
 ~~~text
 :build
@@ -103,11 +103,11 @@ Vì Java plugin cũng gắn `test` vào `check`, một project Java đơn giản
         +-- :checkstyleTest
 ~~~
 
-Sơ đồ là **quan hệ phụ thuộc**, không cam kết `test` luôn chạy trước `checkstyleMain` hoặc ngược lại. Gradle có thể sắp xếp hai nhánh độc lập khác nhau. Các task compile/resources cần thiết cũng có trong graph nhưng được lược bớt ở sơ đồ.
+The diagram shows **dependency relationships**, and does not guarantee `test` always runs before `checkstyleMain` or vice versa. Gradle can schedule independent branches differently. Required compile/resources tasks are also in the graph but omitted from the diagram.
 
-**Điểm quan trọng:** `./gradlew checkstyleMain` kiểm tra source `main`, không phải một lệnh thay thế `./gradlew test`. `./gradlew check` mới là điểm tập hợp nhiều verification tasks. `./gradlew assemble` tạo artifact và không mặc định chạy Checkstyle.
+**Key point:** `./gradlew checkstyleMain` checks `main` sources; it is not a replacement for `./gradlew test`. `./gradlew check` is the aggregation point for multiple verification tasks. `./gradlew assemble` creates artifacts and does not run Checkstyle by default.
 
-### 3.1. Những lệnh phổ biến
+### 3.1. Common commands
 
 ~~~bash
 ./gradlew checkstyleMain --console=plain
@@ -127,13 +127,13 @@ PowerShell:
 .\gradlew.bat build --dry-run --console=plain
 ~~~
 
-`--dry-run` cho thấy tasks được chọn nhưng **không chạy actions**: không thể coi đó là một lần scan Checkstyle đã pass. Khi task `UP-TO-DATE` hoặc được phục hồi từ build cache, Gradle có thể không khởi động Checkstyle engine lần nữa vì kết quả cũ vẫn được coi là hợp lệ theo task inputs/outputs.
+`--dry-run` shows which tasks are selected but **does not run task actions**: it cannot be treated as a passing Checkstyle scan. When a task is `UP-TO-DATE` or restored from the build cache, Gradle may skip launching the Checkstyle engine again because the previous result is still considered valid based on task inputs/outputs.
 
-## 4. Dự án thực hành Java 17 hoàn chỉnh
+## 4. Complete Java 17 hands-on project
 
-Mẫu này có một class Java với wildcard import để tạo vi phạm, một bản sửa hợp lệ và các lệnh kiểm tra. Có cả test JUnit để bạn nhìn được `check` chạy nhiều loại verification.
+This sample includes a Java class with a wildcard import to trigger a violation, a compliant fix, and verification commands. It also includes a JUnit test so you can see `check` running multiple types of verification.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory structure
 
 ~~~text
 gradle-checkstyle-demo/
@@ -159,7 +159,7 @@ gradle-checkstyle-demo/
     └── gradle-wrapper.properties
 ~~~
 
-Yêu cầu: Java 17 có sẵn cho Gradle toolchain, Gradle Wrapper hợp lệ và repository Maven Central (hoặc mirror được cho phép) truy cập được để tải Checkstyle + JUnit. Nếu bạn mới tạo một folder rỗng, phải tạo Wrapper theo cách dự án được phê duyệt trước khi gọi `./gradlew`.
+Requirements: Java 17 available for Gradle toolchains, a valid Gradle Wrapper, and access to Maven Central (or an approved mirror) to download Checkstyle + JUnit. If you start from an empty folder, generate the Wrapper using your project's approved method before calling `./gradlew`.
 
 ### 4.2. settings.gradle.kts
 
@@ -167,7 +167,7 @@ Yêu cầu: Java 17 có sẵn cho Gradle toolchain, Gradle Wrapper hợp lệ v�
 rootProject.name = "gradle-checkstyle-demo"
 ~~~
 
-### 4.3. build.gradle.kts đầy đủ
+### 4.3. Complete build.gradle.kts
 
 ~~~kotlin
 import org.gradle.api.plugins.quality.Checkstyle
@@ -196,20 +196,20 @@ dependencies {
 }
 
 checkstyle {
-    // Pin phiên bản Checkstyle đã được chọn cho bài lab.
+    // Pin the Checkstyle version chosen for the lab.
     toolVersion = "10.24.0"
 
-    // Gradle mặc định tìm config/checkstyle/checkstyle.xml
-    // ở root project; ghi rõ để dễ thấy source-of-truth.
+    // By default Gradle looks for config/checkstyle/checkstyle.xml
+    // in the root project; set explicitly to make the source-of-truth clear.
     configDirectory.set(
         rootProject.layout.projectDirectory.dir("config/checkstyle")
     )
 
-    // Không cho phép lỗi style trong bài lab.
+    // Allow zero style errors in the lab.
     maxErrors = 0
 
-    // Warnings cũng phải được xem xét ở phần chính sách riêng.
-    // Với XML bên dưới, các checks dùng severity mặc định ERROR.
+    // Warnings should also be reviewed in a separate policy section.
+    // With the XML below, checks default to severity ERROR.
     showViolations = true
 }
 
@@ -225,22 +225,22 @@ tasks.withType<Checkstyle>().configureEach {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `java` tạo Java source sets, compiler tasks và `test`.
-2. `checkstyle` tạo Checkstyle tasks rồi nối vào lifecycle `check`.
-3. Gradle dùng `toolVersion` để lấy Checkstyle engine và dependencies tương ứng; **đây không phải version Gradle Wrapper**.
-4. `configDirectory` trỏ đến folder chứa policy XML. Nó cũng tạo biến `${config_loc}` để Checkstyle XML có thể tham chiếu file suppression/phụ trợ.
-5. `maxErrors=0` giữ fail-on-violation ở severity ERROR. Không cần tắt cơ chế fail của plugin.
-6. `showViolations=true` giúp xem vi phạm trên console; reports vẫn là nơi xem đầy đủ.
-7. `tasks.test { useJUnitPlatform() }` dành cho JUnit, tách biệt với Checkstyle.
-8. XML/HTML reports dành cho việc review local và tải lên hệ thống CI. Chúng **không** được commit vào Git như policy XML.
+1. `java` creates Java source sets, compiler tasks, and `test`.
+2. `checkstyle` creates Checkstyle tasks and wires them into the `check` lifecycle.
+3. Gradle uses `toolVersion` to fetch the Checkstyle engine and its dependencies; **this is not the Gradle Wrapper version**.
+4. `configDirectory` points to the folder containing XML policies. It also defines the `${config_loc}` variable so Checkstyle XML can reference suppression/auxiliary files.
+5. `maxErrors=0` preserves fail-on-violation at ERROR severity. Do not disable the plugin's failure mechanism.
+6. `showViolations=true` prints violations to the console; reports remain the place for full details.
+7. `tasks.test { useJUnitPlatform() }` is for JUnit, separate from Checkstyle.
+8. XML/HTML reports are for local review and CI uploads. They are **not** committed to Git like policy XML files.
 
-Plugin Checkstyle không cần khai báo `implementation("com.puppycrawl.tools:checkstyle:...")` trong application dependencies. Nó tự quản lý một configuration **`checkstyle`** chứa engine Checkstyle; `toolVersion` điều khiển engine. Đây là build tool dependency, không phải library phải đóng gói vào app.
+The Checkstyle plugin does not require declaring `implementation("com.puppycrawl.tools:checkstyle:...")` in application dependencies. It manages its own **`checkstyle`** configuration containing the Checkstyle engine; `toolVersion` controls that engine. This is a build tool dependency, not a library packaged into the app.
 
 ### 4.4. config/checkstyle/checkstyle.xml
 
-Tạo file XML **chính xác theo đường dẫn** `config/checkstyle/checkstyle.xml`:
+Create the XML file at the **exact path** `config/checkstyle/checkstyle.xml`:
 
 ~~~xml
 <?xml version="1.0"?>
@@ -251,29 +251,29 @@ Tạo file XML **chính xác theo đường dẫn** `config/checkstyle/checkstyl
 <module name="Checker">
     <property name="charset" value="UTF-8"/>
 
-    <!-- Rule cấp Checker: kiểm tra chiều dài dòng. -->
+    <!-- Checker-level rule: checks line length. -->
     <module name="LineLength">
         <property name="max" value="120"/>
     </module>
 
-    <!-- Các rule AST Java nằm dưới TreeWalker. -->
+    <!-- Java AST rules belong under TreeWalker. -->
     <module name="TreeWalker">
         <module name="AvoidStarImport"/>
     </module>
 </module>
 ~~~
 
-Cấu hình này cố ý nhỏ để dễ học:
+This configuration is intentionally small for learning:
 
-- `Checker` là root module, điều phối kiểm tra files.
-- `charset=UTF-8` khai báo cách Checkstyle giải mã Java source. **Điều này khác với `JavaCompile.options.encoding`** dù trong một dự án nên nhất quán.
-- `LineLength` cấp Checker kiểm tra số ký tự của một dòng; giới hạn trong ví dụ là 120.
-- `TreeWalker` duyệt Java AST, cung cấp context cho nhiều checks, trong đó có `AvoidStarImport`.
-- `AvoidStarImport` báo những wildcard imports như `import java.util.*;`.
+- `Checker` is the root module, coordinating file checks.
+- `charset=UTF-8` tells Checkstyle how to decode Java sources. **This is separate from `JavaCompile.options.encoding`**, though they should match within a project.
+- `LineLength` at the `Checker` level checks the character count of a line; the limit in this example is 120.
+- `TreeWalker` traverses the Java AST, providing context for many checks, including `AvoidStarImport`.
+- `AvoidStarImport` flags wildcard imports like `import java.util.*;`.
 
-**Thứ tự và nơi đặt modules là quan trọng.** Không phải Checkstyle check nào cũng được đặt dưới `TreeWalker`; một số như `LineLength` thuộc `Checker`. Nếu đặt nhầm parent, Checkstyle có thể báo lỗi cấu hình dù Gradle script hoàn toàn hợp lệ.
+**Module hierarchy and placement matter.** Not every Checkstyle check can be placed under `TreeWalker`; some, like `LineLength`, belong directly under `Checker`. Placing a module under the wrong parent can cause Checkstyle to fail with a configuration error even though the Gradle script is completely valid.
 
-DTD trong tài liệu là DTD công khai chính thức của Checkstyle. Gradle Checkstyle plugin **tắt tải external DTD theo mặc định vì lý do an ninh**. Những DTD chuẩn mà Checkstyle nhận diện thường được xử lý bằng cơ chế riêng; không bật tải external DTD tùy tiện để sửa lỗi chưa rõ nguồn.
+The DTD in this document is Checkstyle's official public DTD. The Gradle Checkstyle plugin **disables external DTD loading by default for security reasons**. Standard DTDs recognized by Checkstyle are typically handled by a built-in mechanism; do not arbitrarily enable external DTD loading to work around an undiagnosed error.
 
 ### 4.5. src/main/java/demo/Greeter.java
 
@@ -292,7 +292,7 @@ public final class Greeter {
 }
 ~~~
 
-Ở trạng thái này file không dùng wildcard imports; các dòng không vượt 120 ký tự. Đây là source Java hợp lệ và tuân hai rules chính.
+In this state, the file uses no wildcard imports and no lines exceed 120 characters. This is valid Java source compliant with both rules.
 
 ### 4.6. src/main/java/demo/Main.java
 
@@ -313,7 +313,7 @@ public final class Main {
 }
 ~~~
 
-Nếu compile thành công, chương trình `demo.Main` sẽ in:
+When compiled successfully, `demo.Main` prints:
 
 ~~~text
 Xin chào, Lan và Minh!
@@ -340,9 +340,9 @@ class GreeterTest {
 }
 ~~~
 
-JUnit 5 test có assertion thật, và import được khai báo tường minh. Đây cũng là Java source thuộc `test` source set nên task `checkstyleTest` sẽ quét nó theo XML trên.
+The JUnit 5 test has a real assertion, and imports are declared explicitly. Because this is Java source in the `test` source set, `checkstyleTest` will scan it against the XML above.
 
-### 4.8. Chạy kiểm tra trên bản sạch
+### 4.8. Running checks on a clean build
 
 Linux/macOS:
 
@@ -356,11 +356,11 @@ Windows PowerShell:
 .\gradlew.bat clean check --console=plain
 ~~~
 
-Khi có repository/JDK phù hợp, expected result là **JUnit test pass và không có Checkstyle violation** theo XML tối thiểu. Các task `checkstyleMain`, `checkstyleTest` và `test` sẽ thuộc graph của `check`.
+With a suitable repository/JDK, the expected result is **JUnit tests pass and zero Checkstyle violations** under the minimal XML. The `checkstyleMain`, `checkstyleTest`, and `test` tasks will be part of `check`'s graph.
 
-**Không có một stdout Gradle cố định** vì thông tin task, warning của Gradle và tình trạng cache khác nhau giữa môi trường. Kiểm tra báo cáo và exit code thay vì chép một chuỗi log tưởng tượng.
+**There is no single fixed Gradle stdout** because task info, Gradle warnings, and cache state vary across environments. Inspect reports and exit codes rather than copying an imagined log string.
 
-Để chạy Java main không cần `application` plugin:
+To run the Java main class without the `application` plugin:
 
 ~~~bash
 ./gradlew classes --console=plain
@@ -374,13 +374,13 @@ PowerShell:
 java -cp build\classes\java\main demo.Main
 ~~~
 
-**Stdout chính xác từ Java application:**
+**Exact stdout from the Java application:**
 
 ~~~text
 Xin chào, Lan và Minh!
 ~~~
 
-Nếu muốn đối chiếu Java 17 thuần, trong root directory:
+To cross-check with plain Java 17, from the root directory:
 
 ~~~bash
 mkdir -p out
@@ -390,114 +390,114 @@ javac -encoding UTF-8 -d out \
 java -cp out demo.Main
 ~~~
 
-Đây chỉ compile hai production classes; chạy JUnit bằng `javac`/`java` thuần còn cần JUnit jars và launcher.
+This only compiles the two production classes; running JUnit with plain `javac`/`java` also requires JUnit JARs and the launcher.
 
-## 5. Chủ động tạo một vi phạm Checkstyle
+## 5. Intentionally introducing a Checkstyle violation
 
-Giữ nguyên XML và mọi file khác. Trong `src/main/java/demo/Main.java`, **thay đúng một dòng**:
+Keep the XML and all other files unchanged. In `src/main/java/demo/Main.java`, **replace exactly one line**:
 
 ~~~java
 import java.util.List;
 ~~~
 
-thành:
+with:
 
 ~~~java
 import java.util.*;
 ~~~
 
-Java compiler chấp nhận wildcard import, và `Main` vẫn chạy đúng chức năng. Nhưng **Checkstyle rule `AvoidStarImport`** được bật nên `checkstyleMain` sẽ báo vi phạm.
+The Java compiler accepts wildcard imports, and `Main` still functions correctly. However, **Checkstyle rule `AvoidStarImport`** is enabled, so `checkstyleMain` will report a violation.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew checkstyleMain --console=plain
 ~~~
 
-Kết quả kỳ vọng:
+Expected outcome:
 
-1. Java compilation `compileJava` có thể vẫn thành công.
-2. Checkstyle quét source `Main.java`.
-3. Rule `AvoidStarImport` tìm thấy wildcard import.
-4. Vi phạm được ghi vào report XML/HTML và có thể xuất hiện ở console.
-5. Với `maxErrors=0` và `ignoreFailures` giữ mặc định `false`, **task `checkstyleMain` thất bại**.
-6. Lệnh `./gradlew check` hoặc `./gradlew build` cũng không thành công nếu task vi phạm nằm trong graph, do Checkstyle là một quality gate.
+1. Java compilation `compileJava` may still succeed.
+2. Checkstyle scans `Main.java`.
+3. Rule `AvoidStarImport` detects the wildcard import.
+4. The violation is written to XML/HTML reports and may appear on the console.
+5. With `maxErrors=0` and `ignoreFailures` at its default `false`, **the `checkstyleMain` task fails**.
+6. Running `./gradlew check` or `./gradlew build` also fails while the failing task is in the graph, since Checkstyle acts as a quality gate.
 
-Một dòng diagnostic có thể nhắc đến `AvoidStarImport`, source path và line number; **định dạng chính xác phụ thuộc Checkstyle version, đường dẫn OS và report backend**, nên không dùng văn bản lỗi cụ thể làm stdout cam kết.
+A diagnostic line may mention `AvoidStarImport`, the source path, and line number; **exact formatting depends on Checkstyle version, OS paths, and report backend**, so do not treat specific error text as guaranteed stdout.
 
-Sau đó sửa lại:
+Next, revert to:
 
 ~~~java
 import java.util.List;
 ~~~
 
-và chạy:
+and run:
 
 ~~~bash
 ./gradlew checkstyleMain --console=plain
 ./gradlew check --console=plain
 ~~~
 
-Nếu source được lưu đúng, rule trở lại pass.
+Once the source is saved properly, the check returns to passing.
 
-### 5.1. Vi phạm style khác lỗi biên dịch
+### 5.1. Style violations differ from compilation errors
 
-`import java.util.*;` có thể là **Java code hợp lệ** nhưng vi phạm style của tổ chức. Vì vậy:
+`import java.util.*;` can be **valid Java code** yet violate organizational style. Thus:
 
 ~~~text
-compileJava       -> có thể PASS
-checkstyleMain    -> FAIL do AvoidStarImport
-check            -> FAIL vì phụ thuộc checkstyleMain
-build            -> FAIL vì phụ thuộc check
+compileJava       -> may PASS
+checkstyleMain    -> FAILS due to AvoidStarImport
+check             -> FAILS because it depends on checkstyleMain
+build             -> FAILS because it depends on check
 ~~~
 
-Khi `checkstyleMain` phụ thuộc `classes`, build có thể compile trước khi kiểm tra style. Nếu Java source **không biên dịch được**, Checkstyle task có thể chưa được thực thi vì prerequisite compile thất bại; điều đó không có nghĩa XML rule không phát hiện lỗi style, chỉ là task chưa chạy.
+Because `checkstyleMain` depends on `classes`, the build may compile before checking style. If Java source **fails to compile**, the Checkstyle task might not execute because its compile prerequisite failed; that does not mean the XML rule missed a style error, only that the task never ran.
 
-### 5.2. Thử vi phạm LineLength
+### 5.2. Testing a LineLength violation
 
-Trong `Main.java`, có thể viết một dòng source trên 120 ký tự, ví dụ một Java comment rất dài. `LineLength` báo warning/error tùy severity của rule và cấu hình.
+In `Main.java`, you can write a source line exceeding 120 characters, such as a very long Java comment. `LineLength` reports a warning/error depending on the rule's severity and configuration.
 
-Để thử một cách kiểm soát, thêm một comment Java được viết trên **một dòng thật**, dài hơn giới hạn 120 ký tự trong XML. Sau thử nghiệm, tách dòng ngắn lại để trở về pass.
+To test in a controlled way, add a Java comment written on a **single real line** longer than the 120-character limit in the XML. After testing, wrap the line shorter to return to passing.
 
-Đừng dùng một đoạn string literal kéo dài chỉ để đạt 120 ký tự nếu nó làm code khó đọc; mục tiêu là hiểu cách rule đo độ dài dòng.
+Do not stretch a string literal solely to reach 120 characters if it harms readability; the goal is to understand how the rule measures line length.
 
-## 6. Checkstyle tasks và lifecycle check/build
+## 6. Checkstyle tasks and the `check`/`build` lifecycle
 
-Với Java plugin, những task thông dụng:
+With the Java plugin, common tasks include:
 
-| Lệnh | Kết quả chính | Có chạy các unit tests không? |
+| Command | Primary Result | Does it run unit tests? |
 | --- | --- | --- |
-| `./gradlew checkstyleMain` | Scan production Java source | Không mặc định |
-| `./gradlew checkstyleTest` | Scan test Java source | Không mặc định (có thể biên dịch test) |
-| `./gradlew check` | Run Checkstyle và các verification tasks đã gắn, trong đó có `test` | Có theo Java plugin convention |
-| `./gradlew build` | `assemble` và `check`, bao gồm quality gates | Có theo Java plugin convention |
-| `./gradlew assemble` | Tạo JAR/artifacts | Không mặc định |
-| `./gradlew test` | JUnit Test task | Có, nhưng không mặc định scan Checkstyle |
-| `./gradlew check --continue` | Cố chạy các verification khác không phụ thuộc task fail | Có thể, build vẫn fail khi vi phạm còn tồn tại |
+| `./gradlew checkstyleMain` | Scans production Java sources | Not by default |
+| `./gradlew checkstyleTest` | Scans test Java sources | Not by default (may compile tests) |
+| `./gradlew check` | Runs Checkstyle and attached verification tasks, including `test` | Yes per Java plugin convention |
+| `./gradlew build` | `assemble` and `check`, including quality gates | Yes per Java plugin convention |
+| `./gradlew assemble` | Builds JARs/artifacts | Not by default |
+| `./gradlew test` | JUnit Test task | Yes, but does not scan Checkstyle by default |
+| `./gradlew check --continue` | Attempts other verifications independent of a failed task | Possibly; build still fails while violations remain |
 
-`checkstyleMain` **không cần test pass** mới có quyền phân tích mã production; nhưng plugin có dependency tới `classes`, vì vậy Gradle có thể phải compile các class source tương ứng trước khi scan.
+`checkstyleMain` **does not require tests to pass** in order to analyze production code; however, the plugin adds a dependency on `classes`, so Gradle may have to compile the corresponding classes before scanning.
 
-### 6.1. Tại sao checkstyleTest quan trọng?
+### 6.1. Why is `checkstyleTest` important?
 
-Java test code cũng là code được duy trì trong repository. Nếu bạn chỉ chạy `checkstyleMain`, một wildcard import trong `GreeterTest` **không bị checkstyleMain kiểm tra**. `checkstyleTest` mới quét test sources.
+Java test code is also maintained code in the repository. If you only run `checkstyleMain`, a wildcard import in `GreeterTest` **is not checked by `checkstyleMain`**. `checkstyleTest` is what scans test sources.
 
-Nếu tổ chức chủ động có quy tắc khác cho test (ví dụ cho phép tên method dài), hãy mô tả scope hoặc suppression rõ ràng. Không vô tình loại toàn bộ test source khỏi Checkstyle mà không biết quality gate đang thu hẹp.
+If the organization intentionally has different rules for tests (for example, allowing longer method names), define the scope or suppression explicitly. Do not accidentally drop all test sources from Checkstyle without realizing the quality gate has narrowed.
 
-### 6.2. Source set bổ sung
+### 6.2. Additional source sets
 
-Gradle Checkstyle plugin tạo task theo những Java source sets do plugin quản lý. Nếu bạn khai báo `integrationTest` source set, có thể xuất hiện `checkstyleIntegrationTest` tùy cấu hình source set và version Gradle.
+The Gradle Checkstyle plugin creates tasks for Java source sets managed by the plugin. If you declare an `integrationTest` source set, `checkstyleIntegrationTest` may appear depending on source set configuration and Gradle version.
 
-Nếu team muốn chỉ scan những source sets cụ thể, Gradle extension có `sourceSets`. **Chỉnh sourceSets của Checkstyle có thể thay phạm vi của `check`**, vì vậy cần ghi rõ policy và test task graph.
+If a team wants to scan only specific source sets, the Gradle extension provides `sourceSets`. **Modifying Checkstyle's `sourceSets` can change the scope of `check`**, so document the policy and test the task graph.
 
-## 7. Những file cấu hình Checkstyle và đường dẫn mặc định
+## 7. Checkstyle configuration files and default paths
 
-Gradle Checkstyle plugin mặc định tìm:
+By default, the Gradle Checkstyle plugin looks for:
 
 ~~~text
 <root-project>/config/checkstyle/checkstyle.xml
 ~~~
 
-và những file liên quan có thể ở cùng directory:
+and related files can reside in the same directory:
 
 ~~~text
 config/checkstyle/
@@ -505,11 +505,11 @@ config/checkstyle/
 └── suppressions.xml
 ~~~
 
-`configDirectory` là nơi chứa các file policy, mặc định tính từ **root project**. `config`/`configFile` cho biết file XML chính. Trong Gradle mới, `config` dạng TextResource có thể thay thế `configFile`, nên ưu tiên DSL được tài liệu version-specific khuyến nghị.
+`configDirectory` holds the policy files and defaults relative to the **root project**. `config`/`configFile` specifies the main XML file. In newer Gradle versions, `config` as a `TextResource` can replace `configFile`, so prefer the DSL recommended in version-specific documentation.
 
-### 7.1. Dùng đường dẫn riêng
+### 7.1. Using a custom path
 
-Trong `build.gradle.kts`:
+In `build.gradle.kts`:
 
 ~~~kotlin
 checkstyle {
@@ -521,38 +521,38 @@ checkstyle {
 }
 ~~~
 
-Nếu dùng đoạn này, file chính theo mặc định cần nằm tại:
+With this snippet, the main file defaults to:
 
 ~~~text
 quality/checkstyle/checkstyle.xml
 ~~~
 
-Đây là **mẫu thay thế** cho `configDirectory` trong bài thực hành phần 4, không dùng đồng thời hai đường dẫn.
+This is an **alternative pattern** for `configDirectory` from the hands-on lab in section 4; do not use both paths simultaneously.
 
-Bạn cũng có thể đặt config XML từ resource khác bằng `config` nếu đang dùng shared convention plugin; phải chắc chắn Gradle tracking inputs và Checkstyle runtime nhìn thấy file.
+You can also load the XML config from another resource using `config` in a shared convention plugin; make sure Gradle tracks inputs and the Checkstyle runtime can see the file.
 
-### 7.2. `configDirectory` và `${config_loc}`
+### 7.2. `configDirectory` and `${config_loc}`
 
-Gradle cung cấp biến Checkstyle XML **`${config_loc}`** để trỏ tới directory đã cấu hình. Nó hữu ích khi file XML cần tải `suppressions.xml` bằng đường dẫn nhất quán trên Linux/Windows/CI.
+Gradle provides the Checkstyle XML variable **`${config_loc}`** pointing to the configured directory. It is useful when the XML file needs to load `suppressions.xml` using a path that works consistently across Linux, Windows, and CI.
 
-Không hard-code đường dẫn tuyệt đối kiểu `C:\Users\...` hoặc `/home/name/...` trong Checkstyle XML vì file đó có thể fail trên máy khác.
+Never hard-code absolute paths like `C:\Users\...` or `/home/name/...` inside Checkstyle XML, as that will fail on other machines.
 
-### 7.3. Tại sao không chỉ copy tên file từ IDE?
+### 7.3. Why not just copy settings from the IDE?
 
-IDE có thể chạy plugin Checkstyle của riêng nó, với version, classpath và config file khác Gradle. Nếu IDE cho kết quả khác CI, so:
+An IDE may run its own Checkstyle plugin with a different version, classpath, and config file than Gradle. If the IDE gives different results than CI, compare:
 
-- Gradle `toolVersion` với Checkstyle engine version của IDE.
-- Đúng `checkstyle.xml` (không phải một file Google/Sun style mặc định khác).
-- `configDirectory` và suppressions.
-- JDK dùng chạy Checkstyle.
-- File sources/exclusions và severity.
-- Line ending/encoding.
+- Gradle `toolVersion` vs. the IDE's Checkstyle engine version.
+- The exact `checkstyle.xml` (not a built-in Google/Sun default).
+- `configDirectory` and suppressions.
+- The JDK running Checkstyle.
+- Included/excluded source files and severity.
+- Line endings/encoding.
 
-**Gradle build script + committed Checkstyle XML** nên là source-of-truth để CI tái lập kết quả.
+**The Gradle build script + committed Checkstyle XML** should be the source-of-truth so CI can reproduce results.
 
-## 8. Tìm hiểu các module phổ biến trong Checkstyle XML
+## 8. Understanding common modules in Checkstyle XML
 
-XML là một **cây modules**, không phải một danh sách flags phẳng. Ví dụ:
+The XML is a **tree of modules**, not a flat list of flags. For example:
 
 ~~~text
 Checker
@@ -566,11 +566,11 @@ Checker
     └── EmptyBlock
 ~~~
 
-Khi phát triển policy, thêm rule một cách có chủ đích và xem tài liệu chính thức về **supported parent** của module.
+When expanding a policy, add rules deliberately and check official documentation for each module's **supported parent**.
 
-### 8.1. Ví dụ mở rộng nhiều rules
+### 8.1. Example expanding to multiple rules
 
-`config/checkstyle/checkstyle.xml` có thể được mở rộng như sau, thay thế toàn bộ XML tối thiểu ở phần 4:
+`config/checkstyle/checkstyle.xml` can be expanded as follows, replacing the entire minimal XML from section 4:
 
 ~~~xml
 <?xml version="1.0"?>
@@ -597,11 +597,11 @@ Khi phát triển policy, thêm rule một cách có chủ đích và xem tài l
 </module>
 ~~~
 
-Đây là một bộ rules cơ bản; nó **không tương đương** toàn bộ Google Java Style hoặc Sun Checks. Các rule như `NeedBraces` có thể làm code legacy fail vì cú pháp `if (x) return;`. Thêm từng rule, review tác động và tạo guidelines để developer sửa đúng.
+This is a basic rule set; it is **not equivalent** to full Google Java Style or Sun Checks. Rules like `NeedBraces` can cause legacy code to fail on `if (x) return;`. Add rules incrementally, review their impact, and provide guidelines so developers fix issues properly.
 
-### 8.2. Severity của rule
+### 8.2. Rule severity
 
-Checkstyle cho phép mỗi rule có severity, ví dụ:
+Checkstyle allows each rule to specify a severity, for example:
 
 ~~~xml
 <module name="LineLength">
@@ -610,9 +610,9 @@ Checkstyle cho phép mỗi rule có severity, ví dụ:
 </module>
 ~~~
 
-Đây là một **mảnh XML thay thế cho module LineLength**, không chèn cả hai modules LineLength trùng nhau nếu không có lý do.
+This is a **replacement XML snippet for the LineLength module**; do not insert two duplicate LineLength modules without a reason.
 
-Nếu severity `warning`, kiểm soát việc build fail không chỉ là `maxErrors` mà còn phụ thuộc **`maxWarnings`**. Ngưỡng Gradle mặc định đối với warnings có thể không chặn build; nên nêu rõ chính sách:
+With `warning` severity, whether the build fails depends not only on `maxErrors` but also on **`maxWarnings`**. Gradle's default limit for warnings may not block the build; state the policy explicitly:
 
 ~~~kotlin
 checkstyle {
@@ -621,19 +621,19 @@ checkstyle {
 }
 ~~~
 
-Ở đây, nếu có một warning thực sự, task Checkstyle cũng có thể fail. Nếu policy muốn warnings chỉ để theo dõi mà chưa chặn PR, đặt ngưỡng phù hợp và lưu báo cáo; đừng tuyên bố `maxErrors=0` tự chặn mọi warning severity.
+Here, if a real warning occurs, the Checkstyle task can also fail. If policy intends warnings to be tracked without blocking PRs yet, set an appropriate threshold and archive reports; do not claim `maxErrors=0` automatically blocks warning-severity findings.
 
-### 8.3. Rule càng nhiều không có nghĩa càng tốt
+### 8.3. More rules does not automatically mean better
 
-Một ruleset có hàng trăm checks chưa được team hiểu có thể tạo tiếng ồn, ngoại lệ tràn lan và giảm niềm tin vào CI. Ưu tiên tập rule nhỏ nhưng có giá trị, ví dụ imports, naming, brace style, tabs, line endings, rồi mở rộng khi nhóm đã có khả năng sửa và review.
+A ruleset with hundreds of checks that the team does not understand can create noise, rampant exceptions, and eroded trust in CI. Prefer a small, high-value rule set—such as imports, naming, brace style, tabs, and line endings—and expand as the team has capacity to fix and review.
 
-Không suy luận `GoogleChecks` là một lớp có thể chỉ viết tên file bất kỳ rồi Checkstyle tự tải toàn bộ style. Nếu dùng Google Java Style/Sun Checks, lấy **config XML chính thức phù hợp phiên bản** và quản lý nội dung trong Git để CI ổn định.
+Do not assume `GoogleChecks` is a class where you can write any filename and Checkstyle downloads the entire style automatically. If adopting Google Java Style or Sun Checks, obtain the **official config XML matching your version** and manage its contents in Git for stable CI.
 
-## 9. Báo cáo Checkstyle: Console, XML, HTML và SARIF
+## 9. Checkstyle reports: Console, XML, HTML, and SARIF
 
-Gradle Checkstyle tasks có báo cáo phục vụ developer và CI.
+Gradle Checkstyle tasks produce reports for developers and CI.
 
-Các đường dẫn điển hình của project `gradle-checkstyle-demo`:
+Typical paths in `gradle-checkstyle-demo`:
 
 ~~~text
 build/reports/checkstyle/
@@ -643,9 +643,9 @@ build/reports/checkstyle/
 └── test.html
 ~~~
 
-Đường dẫn thực tế có thể thay đổi nếu `checkstyle.reportsDirectory` hoặc per-task reports destinations bị tùy biến. **HTML là báo cáo để người đọc mở bằng trình duyệt; XML dễ phân tích tự động trong CI**. Nếu một task không có source, report của nó có thể không xuất hiện; kiểm tra task outcome trước khi suy đoán.
+Actual paths can change if `checkstyle.reportsDirectory` or per-task report destinations are customized. **HTML is for humans to open in a browser; XML is easy to parse automatically in CI.** If a task has no sources, its report might not appear; check the task outcome before guessing.
 
-### 9.1. Bật reports cho tất cả Checkstyle tasks
+### 9.1. Enabling reports for all Checkstyle tasks
 
 Kotlin DSL:
 
@@ -660,11 +660,11 @@ tasks.withType<Checkstyle>().configureEach {
 }
 ~~~
 
-Nếu IDE plugin chỉ xem XML, vẫn nên bật HTML để developer review trực quan khi cần.
+Even if an IDE plugin only reads XML, keep HTML enabled so developers can visually inspect violations when needed.
 
-### 9.2. Tùy chỉnh output folder
+### 9.2. Customizing the output folder
 
-Extension cung cấp `reportsDirectory` trong những Gradle versions hỗ trợ:
+The extension provides `reportsDirectory` in supported Gradle versions:
 
 ~~~kotlin
 checkstyle {
@@ -674,13 +674,13 @@ checkstyle {
 }
 ~~~
 
-Đây là **cấu hình thay thế** cho thư mục reports mặc định; phải kiểm tra Gradle Wrapper vì API `reportsDirectory` có thể là incubating ở một số phiên bản.
+This is an **alternative configuration** to the default reports directory; check your Gradle Wrapper since the `reportsDirectory` API can be incubating in some versions.
 
-Không ghi report HTML/XML vào source directory được commit cùng code; để chúng dưới `build/` và lưu artifacts trong CI theo retention policy.
+Do not write HTML/XML reports into source directories committed alongside code; keep them under `build/` and store CI artifacts per your retention policy.
 
-### 9.3. Báo cáo SARIF
+### 9.3. SARIF reports
 
-Checkstyle hỗ trợ SARIF report từ Checkstyle **10.3.3 trở lên** theo Gradle docs. SARIF hữu ích khi muốn tích hợp static analysis với những nền tảng hỗ trợ chuẩn **Static Analysis Results Interchange Format**.
+Checkstyle supports SARIF reports starting from Checkstyle **10.3.3** per Gradle docs. SARIF is useful when integrating static analysis with platforms supporting the **Static Analysis Results Interchange Format**.
 
 Kotlin DSL:
 
@@ -692,50 +692,50 @@ tasks.withType<Checkstyle>().configureEach {
 }
 ~~~
 
-Ví dụ này chỉ nên dùng khi **Checkstyle engine version và Gradle plugin API** hỗ trợ. Với `toolVersion="10.24.0"` ở bài lab, yêu cầu tối thiểu từ Gradle docs được đáp ứng. Không giả định mọi CI/Git service sẽ tự import file SARIF; một bước upload/publish riêng có thể cần quyền và cấu hình.
+Use this example only when **both the Checkstyle engine version and Gradle plugin API** support it. With `toolVersion="10.24.0"` in the lab, the minimum requirement from Gradle docs is met. Do not assume every CI/Git service automatically imports SARIF files; a separate upload/publish step may require permissions and configuration.
 
 ### 9.4. Custom HTML stylesheet
 
-Gradle Checkstyle plugin còn hỗ trợ XSLT để tùy biến HTML report. Đây là nhu cầu nâng cao; chỉ làm khi tổ chức cần format báo cáo riêng và đã kiểm tra stylesheet hợp lệ. Một stylesheet sai có thể làm task report fail dù engine quét source thành công.
+The Gradle Checkstyle plugin also supports XSLT to customize HTML reports. This is an advanced need; only use it when the organization requires a custom report format and the stylesheet has been validated. A broken stylesheet can fail the reporting step even if the engine scanned sources successfully.
 
-Giữ default HTML/XSLT của Gradle thường đơn giản và dễ bảo trì hơn.
+Keeping Gradle's default HTML/XSLT is usually simpler and easier to maintain.
 
-### 9.5. Chạy Checkstyle nhưng không thấy stdout
+### 9.5. Running Checkstyle with no visible stdout
 
-Một task có thể pass mà chỉ in ít log; không đồng nghĩa Checkstyle không làm gì. Xem:
+A task can pass while printing minimal logs; that does not mean Checkstyle did nothing. Inspect:
 
 ~~~bash
 ./gradlew checkstyleMain --console=plain
 ~~~
 
-và đọc report/Gradle task outcome. Nếu cần kiểm tra lần chạy mới:
+and check the report/Gradle task outcome. When you need to verify a fresh run:
 
 ~~~bash
 ./gradlew checkstyleMain --rerun-tasks --console=plain
 ~~~
 
-`--rerun-tasks` làm task được chọn chạy lại thay vì dùng UP-TO-DATE/cache state; **không tự đổi Checkstyle XML hoặc sửa vi phạm**.
+`--rerun-tasks` forces the selected tasks to run again instead of reusing UP-TO-DATE/cache state; **it does not modify Checkstyle XML or fix violations**.
 
-## 10. Severity, maxErrors, maxWarnings và ignoreFailures
+## 10. Severity, `maxErrors`, `maxWarnings`, and `ignoreFailures`
 
-Có ít nhất hai tầng quyết định một vi phạm có làm Gradle build fail hay không:
+At least two layers decide whether a violation fails the Gradle build:
 
-1. **Checkstyle XML** quyết định rule nào bật và severity của vi phạm.
-2. **Gradle Checkstyle plugin** quyết định ngưỡng chấp nhận/error behavior qua `maxErrors`, `maxWarnings` và `ignoreFailures`.
+1. **Checkstyle XML** decides which rules are enabled and each violation's severity.
+2. **The Gradle Checkstyle plugin** decides acceptance thresholds and failure behavior via `maxErrors`, `maxWarnings`, and `ignoreFailures`.
 
-| Thiết lập | Tác động |
+| Setting | Effect |
 | --- | --- |
-| `maxErrors = 0` | Không dung thứ vi phạm severity ERROR trước khi fail |
-| `maxWarnings = 0` | Không dung thứ vi phạm severity WARNING trước khi fail |
-| `showViolations = true` | Hiển thị violation details trên console |
-| `isIgnoreFailures = false` | Giữ Checkstyle vi phạm là lỗi build theo policy |
-| `isIgnoreFailures = true` | Cho phép build tiếp dù có lỗi Checkstyle, thường không phù hợp quality gate bắt buộc |
+| `maxErrors = 0` | Tolerates zero ERROR-severity violations before failing |
+| `maxWarnings = 0` | Tolerates zero WARNING-severity violations before failing |
+| `showViolations = true` | Displays violation details on the console |
+| `isIgnoreFailures = false` | Keeps Checkstyle violations as build failures per policy |
+| `isIgnoreFailures = true` | Allows the build to continue despite Checkstyle errors; usually unsuitable for mandatory quality gates |
 
-Trong Gradle 9.x Checkstyle docs, `maxErrors` mặc định là 0, còn `maxWarnings` mặc định không giới hạn. Vì vậy **một rule severity WARNING không nhất thiết làm CI fail** nếu bạn chưa đặt `maxWarnings=0`.
+In Gradle 9.x Checkstyle docs, `maxErrors` defaults to 0 while `maxWarnings` is unlimited by default. Thus **a WARNING-severity rule does not necessarily fail CI** unless you set `maxWarnings=0`.
 
-### 10.1. Policy nghiêm ngặt
+### 10.1. Strict policy
 
-Mảnh Checkstyle extension thay thế:
+Replacement Checkstyle extension snippet:
 
 ~~~kotlin
 checkstyle {
@@ -747,29 +747,29 @@ checkstyle {
 }
 ~~~
 
-Khi dùng DSL `isIgnoreFailures`, cần đối chiếu property accessors của Gradle Kotlin DSL/version bạn đang dùng; nếu không có lý do đặc biệt, có thể **để mặc định false**, tránh viết một dòng gây nhầm API. Trong Groovy DSL, property thường viết `ignoreFailures = false`.
+When using `isIgnoreFailures`, verify the property accessors for your Gradle Kotlin DSL/version; if there is no special reason, you can **leave it at its default `false`** to avoid API confusion. In Groovy DSL, the property is normally written `ignoreFailures = false`.
 
-### 10.2. Khi nào nên tạm ignoreFailures?
+### 10.2. When is temporarily setting `ignoreFailures` appropriate?
 
-Có thể dùng trong giai đoạn khảo sát code legacy để **thu thập reports** mà chưa chặn toàn bộ build. Nhưng điều này cần ghi rõ là “audit mode”, có deadline, owner và lộ trình giảm vi phạm. Đừng để CI release dùng `ignoreFailures=true` rồi tuyên bố mã đã đạt style standards.
+It can be used when auditing legacy code to **collect reports** without blocking the entire build yet. However, this must be explicitly labeled as "audit mode" with a deadline, owner, and violation-reduction roadmap. Never leave `ignoreFailures=true` in release CI and claim the code meets style standards.
 
-`ignoreFailures=true` không có nghĩa Checkstyle đã pass: báo cáo vẫn có violations. CI phải đọc status/report thật, không chỉ nhìn `BUILD SUCCESSFUL`.
+`ignoreFailures=true` does not mean Checkstyle passed: reports still contain violations. CI must inspect actual status/reports rather than just looking at `BUILD SUCCESSFUL`.
 
-### 10.3. Max warnings khác compiler -Werror
+### 10.3. `maxWarnings` differs from compiler `-Werror`
 
-Javac `-Werror` xử lý **compiler warnings** (deprecated APIs, unchecked conversions...). Checkstyle `maxWarnings` xử lý **Checkstyle violations severity WARNING**. Hai công cụ có thể báo trên cùng file source, nhưng chúng có hệ thống rules/report riêng.
+Javac `-Werror` handles **compiler warnings** (deprecated APIs, unchecked conversions, etc.). Checkstyle `maxWarnings` handles **Checkstyle violations of severity WARNING**. Both tools may report on the same source file, but they have separate rule and reporting systems.
 
-Không đưa `-Werror` vào Gradle Checkstyle XML, và không đặt `maxWarnings=0` rồi mong javac dừng vì một warning generic.
+Do not put `-Werror` inside Gradle Checkstyle XML, and do not set `maxWarnings=0` expecting `javac` to halt on a generic compiler warning.
 
-## 11. Suppressions: ngoại lệ có kiểm soát
+## 11. Suppressions: controlled exceptions
 
-Một số code có thể cần ngoại lệ: generated code, một method có tên bắt buộc do external interface, một file legacy đang được migrate. Checkstyle hỗ trợ **SuppressionFilter** và file `suppressions.xml` để cho phép bỏ qua những violations có phạm vi xác định.
+Some code may require exceptions: generated code, a method name dictated by an external interface, or a legacy file undergoing migration. Checkstyle supports **`SuppressionFilter`** and a `suppressions.xml` file to ignore violations within a defined scope.
 
-**Điều cần tránh:** biến suppression thành cách tắt toàn bộ quy tắc cho cả source tree khi chỉ có một nơi đặc biệt.
+**What to avoid:** turning suppressions into a way to disable rules across the entire source tree when only one specific spot is affected.
 
-### 11.1. Thêm SuppressionFilter trong checkstyle.xml
+### 11.1. Adding `SuppressionFilter` to `checkstyle.xml`
 
-Mảnh XML cần đặt **trực tiếp dưới `Checker`**:
+This XML snippet must be placed **directly under `Checker`**:
 
 ~~~xml
 <module name="SuppressionFilter">
@@ -780,9 +780,9 @@ Mảnh XML cần đặt **trực tiếp dưới `Checker`**:
 </module>
 ~~~
 
-`config_loc` do Gradle plugin cung cấp dựa trên `configDirectory`. `optional=false` báo cấu hình không được tùy ý thiếu suppression file. Không hard-code đường dẫn theo máy cá nhân.
+`config_loc` is supplied by the Gradle plugin based on `configDirectory`. `optional=false` indicates the configuration must not silently tolerate a missing suppression file. Never hard-code paths tied to a personal machine.
 
-### 11.2. File suppressions.xml minh họa
+### 11.2. Illustrative `suppressions.xml` file
 
 **config/checkstyle/suppressions.xml**
 
@@ -799,31 +799,31 @@ Mảnh XML cần đặt **trực tiếp dưới `Checker`**:
 </suppressions>
 ~~~
 
-Ví dụ minh họa nhằm bỏ qua `LineLength` đối với paths chứa directory `generated`, **không bỏ `AvoidStarImport` hoặc mọi rule**. Regular expression được Checkstyle/Java xử lý; separator và path normalization có thể khác nhau giữa hệ điều hành/Checkstyle version, nên **kiểm tra thật trên Linux/Windows** trước khi chốt suppression.
+This illustrative example suppresses `LineLength` only for paths containing a `generated` directory; it **does not suppress `AvoidStarImport` or all rules**. Regular expressions are evaluated by Checkstyle/Java; path separators and normalization can differ across OSes and Checkstyle versions, so **test on both Linux and Windows** before finalizing a suppression.
 
-Nếu generated sources không thuộc Java source sets Checkstyle quét, suppression trên có thể không có tác dụng vì chúng vốn chưa nằm trong scan.
+If generated sources are not in the Java source sets scanned by Checkstyle, the suppression above may have no effect because they are not in the scan to begin with.
 
-### 11.3. Cần thiết lập ownership của exceptions
+### 11.3. Establish ownership for exceptions
 
-Mỗi ngoại lệ nên có:
+Every exception should record:
 
-- Lý do nghiệp vụ hoặc giới hạn của generated code.
-- File/rule cụ thể cần bỏ.
-- Owner chịu trách nhiệm.
-- Điều kiện hoặc thời hạn review lại.
-- Test/CI bảo đảm phần còn lại của mã vẫn được kiểm tra.
+- Business rationale or generator limitation.
+- Specific file/rule to suppress.
+- Responsible owner.
+- Conditions or date for re-review.
+- Tests/CI ensuring the rest of the codebase remains checked.
 
-Với nhóm lớn, một thay đổi `suppressions.xml` cần code review nghiêm túc như thay XML rules, vì nó **thay đổi chất lượng yêu cầu**, không chỉ sửa tài liệu.
+In larger teams, changes to `suppressions.xml` deserve the same rigorous code review as changes to XML rules, because they **alter quality requirements**, not just documentation.
 
-### 11.4. Đừng sửa rule khi chỉ cần sửa code
+### 11.4. Do not modify rules when the code just needs fixing
 
-Với `AvoidStarImport`, sửa `import java.util.*;` thành các imports tường minh thường rất nhanh. Không thêm suppression chỉ vì developer muốn tránh một chỉnh sửa nhỏ. Suppression nên dành cho ngoại lệ khó tránh, có căn cứ.
+With `AvoidStarImport`, replacing `import java.util.*;` with explicit imports is usually very fast. Do not add a suppression simply because a developer wants to avoid a tiny edit. Reserve suppressions for unavoidable, well-justified exceptions.
 
-## 12. ConfigProperties: tái sử dụng XML có tham số
+## 12. `configProperties`: reusing parameterized XML
 
-Khi nhiều module dùng cùng một Checkstyle XML nhưng có một vài giá trị thay đổi có kiểm soát, Gradle cung cấp `configProperties` để truyền biến vào Checkstyle config.
+When multiple modules share the same Checkstyle XML but need a few controlled parameter variations, Gradle provides `configProperties` to pass variables into the Checkstyle config.
 
-Ví dụ XML:
+XML example:
 
 ~~~xml
 <module name="LineLength">
@@ -831,7 +831,7 @@ Ví dụ XML:
 </module>
 ~~~
 
-Trong Kotlin DSL:
+In Kotlin DSL:
 
 ~~~kotlin
 checkstyle {
@@ -841,33 +841,33 @@ checkstyle {
 }
 ~~~
 
-Đây là **hai mảnh cấu hình thay thế cho cách đặt max="120" trực tiếp trong bài lab**. Nếu bạn dùng XML có `${lineLengthLimit}` mà quên khai báo property trong Gradle, Checkstyle có thể fail lúc load XML.
+These are **two replacement snippets for hard-coding `max="120"` in the lab**. If you use `${lineLengthLimit}` in XML and forget to declare the property in Gradle, Checkstyle can fail while loading the XML.
 
-### 12.1. Không thay thế config_loc một cách vô ý
+### 12.1. Do not accidentally overwrite `config_loc`
 
-`config_loc` là biến tích hợp do plugin khai báo để hỗ trợ file paths trong Checkstyle. Nếu bạn tự đặt một property trùng tên hoặc dùng một configProperties map thay thế không bảo toàn biến nội bộ ở Gradle version tương ứng, các đường dẫn suppressions có thể không đúng.
+`config_loc` is a built-in variable declared by the plugin to support file paths in Checkstyle. If you define a property with the same name or replace `configProperties` in a way that drops built-in variables in your Gradle version, suppression paths may break.
 
-Ưu tiên để Gradle quản lý `config_loc`; chỉ đặt những biến tổ chức thực sự cần. Một khi dùng nhiều source sets/modules, hãy kiểm tra cả XML của Checkstyle task main/test.
+Prefer letting Gradle manage `config_loc`; only define variables the organization actually needs. Once multiple source sets/modules are involved, verify the XML across both main and test Checkstyle tasks.
 
-### 12.2. Không dùng configProperties để nhúng secrets
+### 12.2. Do not use `configProperties` to embed secrets
 
-Checkstyle config không cần token/password để kiểm tra Java style. Mọi giá trị trong configProperties có thể xuất hiện trong task inputs, logs hoặc reports khi lỗi; không đặt credentials nội bộ vào đây.
+Checkstyle config does not need tokens or passwords to check Java style. Any value in `configProperties` may appear in task inputs, logs, or error reports; never place internal credentials here.
 
-## 13. Chọn phiên bản Checkstyle phù hợp với JDK
+## 13. Choosing a Checkstyle version compatible with your JDK
 
-Checkstyle là một Java application và có **yêu cầu JDK để chạy**. Project source có thể target Java 8 hoặc Java 17, nhưng Checkstyle engine version mới có thể cần JDK mới hơn.
+Checkstyle is a Java application and has its own **JDK requirement to run**. Project sources might target Java 8 or Java 17, while a newer Checkstyle engine version may require a newer JDK.
 
-Theo Gradle docs tại thời điểm tham khảo:
+Per Gradle docs at the time of reference:
 
-- Checkstyle **10.24.0** là một version hợp lệ cho bài lab, yêu cầu JDK 11+.
-- Checkstyle **13.0.0 trở lên** yêu cầu JDK 21+.
-- Các version khác có compatibility matrix riêng cần xem tài liệu Checkstyle.
+- Checkstyle **10.24.0** is a valid version for the lab, requiring JDK 11+.
+- Checkstyle **13.0.0 and above** require JDK 21+.
+- Other versions have their own compatibility matrices; consult Checkstyle documentation.
 
-**Đừng nhầm JDK chạy Checkstyle với Java release của code đang được phân tích**. Một project có `options.release.set(17)` có thể chạy Checkstyle bằng JDK 21 khi Checkstyle version yêu cầu, mà không buộc bytecode production thành Java 21.
+**Do not confuse the JDK running Checkstyle with the Java release target of the analyzed code.** A project with `options.release.set(17)` can run Checkstyle on JDK 21 when required by the Checkstyle version, without forcing production bytecode to become Java 21.
 
-### 13.1. Cấu hình javaLauncher cho Checkstyle tasks
+### 13.1. Configuring `javaLauncher` for Checkstyle tasks
 
-Mảnh bổ sung khi tổ chức cần dùng Checkstyle engine chạy trên một JDK cụ thể:
+Additional snippet when the organization needs the Checkstyle engine to run on a specific JDK:
 
 ~~~kotlin
 import org.gradle.api.plugins.quality.Checkstyle
@@ -881,11 +881,11 @@ tasks.withType<Checkstyle>().configureEach {
 }
 ~~~
 
-Với Checkstyle 10.24.0, JDK 17 là phù hợp. Nếu nâng engine lên phiên bản yêu cầu JDK 21, phải chọn launcher 21 theo compatibility docs và bảo đảm CI có/provision JDK đó.
+For Checkstyle 10.24.0, JDK 17 is suitable. If upgrading the engine to a version requiring JDK 21, choose a 21 launcher per compatibility docs and ensure CI has/provisions that JDK.
 
-Gradle Checkstyle plugin có thể chọn Java version theo Gradle JVM hoặc project toolchain nếu cấu hình mặc định; `javaLauncher` hữu ích khi cần kiểm soát độc lập.
+The Gradle Checkstyle plugin may select a Java version from the Gradle JVM or project toolchain by default; `javaLauncher` is useful when independent control is needed.
 
-### 13.2. ToolVersion không phải Gradle version
+### 13.2. `toolVersion` is not the Gradle version
 
 ~~~kotlin
 checkstyle {
@@ -893,19 +893,19 @@ checkstyle {
 }
 ~~~
 
-là phiên bản **Checkstyle engine**, không phải `gradle-wrapper.properties` distribution version, Java sourceCompatibility, JUnit version hoặc Maven dependency của app.
+specifies the **Checkstyle engine** version, not the `gradle-wrapper.properties` distribution version, Java `sourceCompatibility`, JUnit version, or an app Maven dependency.
 
-Khi nâng `toolVersion`, một số rule names, module properties, AST support hoặc message texts có thể thay đổi. Cần chạy `checkstyleMain`, `checkstyleTest`, review violation diffs và kiểm tra JDK trước khi merge.
+When upgrading `toolVersion`, some rule names, module properties, AST support, or message texts may change. Run `checkstyleMain` and `checkstyleTest`, review violation diffs, and verify JDK compatibility before merging.
 
-### 13.3. Thiếu Checkstyle dependency
+### 13.3. Missing Checkstyle dependency
 
-Nếu task fail vì không resolve `com.puppycrawl.tools:checkstyle`, nguyên nhân có thể là repository bị chặn, thiếu Maven mirror hoặc version không có artifact. Hãy kiểm tra Gradle plugin `repositories`, `checkstyle` configuration và network, không tự sửa sang `implementation(...)` của ứng dụng.
+If a task fails to resolve `com.puppycrawl.tools:checkstyle`, the cause may be a blocked repository, missing Maven mirror, or a version without artifacts. Inspect Gradle plugin `repositories`, the `checkstyle` configuration, and network access—do not put it into the application's `implementation(...)`.
 
-Trong môi trường khóa chặt repository, có thể phải đưa Checkstyle engine cùng dependencies vào mirror được cho phép. Không tắt verification hoặc chuyển sang HTTP không an toàn để vượt qua lỗi tải.
+In locked-down repository environments, mirror the Checkstyle engine and its dependencies into an approved repository. Do not disable verification or fall back to insecure HTTP to bypass download failures.
 
-## 14. Multi-project Java: chia sẻ Checkstyle policy
+## 14. Multi-project Java: sharing Checkstyle policy
 
-Một monorepo có nhiều modules:
+A monorepo with multiple modules:
 
 ~~~text
 root/
@@ -916,9 +916,9 @@ root/
 └── app/build.gradle.kts
 ~~~
 
-Bạn có thể áp `java` và `checkstyle` cho từng Java subproject cần kiểm tra, rồi cho chúng dùng **cùng một config directory ở root**.
+You can apply `java` and `checkstyle` to each Java subproject that needs checking and point them all to the **same config directory at the root**.
 
-Ví dụ trong mỗi subproject `build.gradle.kts`:
+Example in each subproject's `build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -934,22 +934,22 @@ checkstyle {
 }
 ~~~
 
-**Mảnh này giả định** root thực sự có `config/checkstyle/checkstyle.xml` và project cần Java plugin tương ứng. Nếu một subproject chỉ là BOM platform (`java-platform`) hoặc native project, không nên áp Java/Checkstyle chỉ vì nó có cùng repository.
+**This snippet assumes** the root actually has `config/checkstyle/checkstyle.xml` and the project needs the corresponding Java plugin. If a subproject is only a BOM platform (`java-platform`) or a native project, do not apply Java/Checkstyle merely because it lives in the same repository.
 
-### 14.1. Convention plugin tốt hơn sao chép
+### 14.1. Convention plugins are better than copy-pasting
 
-Khi có 10–50 subprojects, việc copy khối plugin/config vào từng module dễ gây version drift. Nên tạo **convention plugin** ở `build-logic` hoặc `buildSrc` (phù hợp kiến trúc hiện tại), chịu trách nhiệm:
+With 10–50 subprojects, copying plugin/config blocks into every module easily causes version drift. Create a **convention plugin** in `build-logic` or `buildSrc` (matching your architecture) responsible for:
 
-1. Áp dụng Checkstyle cho những Java subprojects phù hợp.
-2. Pin `toolVersion`.
-3. Đặt `configDirectory` về đường dẫn dùng chung.
-4. Cấu hình reports và quality-gate thresholds.
-5. Quản lý rule additions và suppression reviews.
-6. Tạo CI task selection thống nhất.
+1. Applying Checkstyle to appropriate Java subprojects.
+2. Pinning `toolVersion`.
+3. Setting `configDirectory` to the shared path.
+4. Configuring reports and quality-gate thresholds.
+5. Managing rule additions and suppression reviews.
+6. Providing uniform CI task selection.
 
-Đừng viết một root `subprojects { ... }` khổng lồ khi kiến trúc build đã ưu tiên isolated/convention plugins; nó có thể ảnh hưởng configuration cache/isolation trong Gradle hiện đại.
+Avoid writing a giant `subprojects { ... }` block at the root when the build architecture favors isolated/convention plugins; it can interfere with configuration cache/isolation in modern Gradle.
 
-### 14.2. Lệnh có path theo project
+### 14.2. Project-qualified commands
 
 ~~~bash
 ./gradlew :core:checkstyleMain --console=plain
@@ -958,23 +958,23 @@ Khi có 10–50 subprojects, việc copy khối plugin/config vào từng module
 ./gradlew build --console=plain
 ~~~
 
-`./gradlew :app:check` chỉ nhắm quality gate của `:app` và những prerequisites được graph kéo vào, **không tự có nghĩa `:core:checkstyleMain` cũng được quét**. Nếu CI yêu cầu mọi Java module tuân style, phải chọn đúng các module tasks hoặc task aggregation/convention được quản lý.
+`./gradlew :app:check` only targets `:app`'s quality gate and prerequisites pulled into the graph; **it does not automatically mean `:core:checkstyleMain` is also scanned**. If CI requires every Java module to comply with style rules, select the proper module tasks or managed task aggregation/conventions.
 
-### 14.3. Riêng generated Java source
+### 14.3. Handling generated Java sources
 
-Các file `.java` do annotation processor/code generator tạo ra có thể có style khác code thủ công. Checkstyle task mặc định dựa trên source sets nên tùy generator có đăng ký generated sources vào source set và file tree được scan hay không.
+`.java` files produced by annotation processors or code generators may have different styling than handwritten code. Checkstyle tasks use source sets by default, so whether generated sources are scanned depends on whether the generator registers them into a scanned source set or file tree.
 
-Cách xử lý nên theo thứ tự:
+Handle in this order:
 
-1. Xác định generated sources **có thực sự nằm trong Checkstyle source inputs** không.
-2. Nếu không, không cần suppression.
-3. Nếu có, ưu tiên cấu hình generator output đúng `build/generated/...` và kiểm tra khả năng exclude chính xác từ Checkstyle source.
-4. Nếu bắt buộc suppression, giới hạn path và rule cụ thể, kèm lý do.
-5. Không exclude toàn bộ thư mục Java production vì một số generated file.
+1. Determine whether generated sources **are actually in Checkstyle's source inputs**.
+2. If not, no suppression is needed.
+3. If they are, prefer configuring generator output under `build/generated/...` and accurately excluding them from Checkstyle sources.
+4. If suppression is unavoidable, restrict it to the specific path and rule, with a documented rationale.
+5. Never exclude the entire production Java directory because of a few generated files.
 
-## 15. CI: đưa Checkstyle thành quality gate
+## 15. CI: making Checkstyle a quality gate
 
-Một CI job kiểm tra chất lượng Java có thể chạy:
+A Java quality CI job can run:
 
 ~~~bash
 set -e
@@ -982,19 +982,19 @@ set -e
 ./gradlew check --console=plain
 ~~~
 
-Với Java plugin, `check` bao gồm `test`, `checkstyleMain` và `checkstyleTest` (cùng những verification tasks được plugins khác gắn vào). Khi Checkstyle violations vượt ngưỡng và `ignoreFailures` không bị bật, Gradle trả exit code khác 0, giúp CI fail.
+With the Java plugin, `check` includes `test`, `checkstyleMain`, and `checkstyleTest` (along with verification tasks attached by other plugins). When Checkstyle violations exceed thresholds and `ignoreFailures` is not enabled, Gradle returns a non-zero exit code, failing CI.
 
-### 15.1. Vì sao không chỉ gọi assemble?
+### 15.1. Why not just run `assemble`?
 
 ~~~bash
 ./gradlew assemble
 ~~~
 
-Tạo JAR, nhưng theo Java plugin convention **không chạy Checkstyle**. Nếu một job có mục tiêu kiểm tra code quality, gọi `check` hoặc `build`, không chỉ `assemble`.
+This creates the JAR, but by Java plugin convention **does not run Checkstyle**. If a job's purpose is to verify code quality, invoke `check` or `build`, not just `assemble`.
 
-### 15.2. Upload reports lên CI
+### 15.2. Uploading reports in CI
 
-Các file reports như:
+Report files such as:
 
 ~~~text
 build/reports/checkstyle/main.html
@@ -1003,224 +1003,224 @@ build/reports/checkstyle/test.html
 build/reports/checkstyle/test.xml
 ~~~
 
-có thể được giữ làm CI artifacts, giúp reviewer xem vi phạm sau khi job fail. Trên GitHub Actions, GitLab hoặc Jenkins cần cấu hình upload artifacts tương ứng; Gradle Checkstyle plugin **không tự upload** reports lên hệ thống quản lý PR.
+can be preserved as CI artifacts so reviewers can inspect violations after a job fails. On GitHub Actions, GitLab, or Jenkins, configure artifact upload accordingly; the Gradle Checkstyle plugin **does not automatically upload** reports to PR management systems.
 
-**Không publish HTML/XML chứa source paths hoặc tên module nội bộ tới nơi công khai nếu policy tổ chức không cho phép.** Thời gian lưu artifacts cũng cần theo quy định nhóm.
+**Do not publish HTML/XML containing internal source paths or module names publicly if organizational policy forbids it.** Artifact retention periods should also follow team guidelines.
 
-### 15.3. Audit mode và enforced mode
+### 15.3. Audit mode and enforced mode
 
-Với codebase legacy, có thể chia làm hai giai đoạn:
+For legacy codebases, you can split rollout into two phases:
 
-1. **Audit:** chạy Checkstyle và lưu reports, thống kê vi phạm; có thể dùng ignoreFailures tạm thời ở job riêng và đặt milestone.
-2. **Enforced:** sau khi dọn code và exceptions, giữ `maxErrors=0`, kiểm soát warnings, không bật ignoreFailures và chặn PR nếu phát sinh vi phạm mới.
+1. **Audit:** run Checkstyle and archive reports to measure violations; optionally use `ignoreFailures` temporarily in a separate job with a milestone.
+2. **Enforced:** once code and exceptions are cleaned up, keep `maxErrors=0`, control warnings, keep `ignoreFailures` off, and block PRs on new violations.
 
-Dự án lớn có thể áp policy theo module hoặc chọn các rule mới trước khi mở rộng. Tránh ngưỡng vi phạm quá cao làm rule mất ý nghĩa.
+Large projects can roll out policies per module or start with a subset of rules before expanding. Avoid overly high violation thresholds that render rules meaningless.
 
-### 15.4. Không tự sửa XML trong job CI
+### 15.4. Do not modify XML inside a CI job
 
-Một job kiểm tra read-only **không nên** tự nới rule/suppression hoặc đổi threshold để cho build thành công. Những thay đổi policy phải nằm trong PR được review, cùng thay đổi source code nếu cần.
+A read-only verification job **should not** relax rules/suppressions or change thresholds to make a build succeed. Policy changes belong in reviewed PRs alongside any necessary source code changes.
 
-### 15.5. `--continue` để thu thập nhiều báo cáo
+### 15.5. `--continue` to collect multiple reports
 
 ~~~bash
 ./gradlew check --continue --console=plain
 ~~~
 
-Gradle cố chạy những task khác không phụ thuộc task đã fail. Điều này hữu ích để gom reports `checkstyleMain`, `checkstyleTest`, `test` trong một lần, nhưng **build vẫn fail** nếu violations/failing tests còn tồn tại.
+Gradle attempts to run other tasks that do not depend on the failed task. This is helpful for gathering `checkstyleMain`, `checkstyleTest`, and `test` reports in one pass, but **the build still fails** while violations or failing tests exist.
 
-### 15.6. `-x checkstyleMain` bỏ quality gate
+### 15.6. `-x checkstyleMain` bypasses the quality gate
 
 ~~~bash
 ./gradlew build -x checkstyleMain
 ~~~
 
-Lệnh này loại `checkstyleMain` khỏi task graph. Nó có thể hữu ích khi debug packaging, nhưng **không phải bản build đã vượt qua Checkstyle**. Đừng giữ trong release CI hoặc ghi `style pass` chỉ dựa vào `BUILD SUCCESSFUL`.
+This command excludes `checkstyleMain` from the task graph. It can be handy when debugging packaging, but **it is not a build that passed Checkstyle**. Do not keep it in release CI or claim "style passed" solely from `BUILD SUCCESSFUL`.
 
-## 16. Checkstyle reports, cache và task execution
+## 16. Checkstyle reports, caching, and task execution
 
-Gradle có thể đánh dấu Checkstyle task:
+Gradle can mark a Checkstyle task as:
 
-- `UP-TO-DATE`: inputs/outputs vẫn hợp lệ.
-- `FROM-CACHE`: kết quả được restore từ build cache khi task cacheable và input keys khớp.
-- `NO-SOURCE`: source file tree không có files cần scan.
-- `SKIPPED`: task bị bỏ do condition/disable hoặc chế độ đặc biệt.
-- `FAILED`: engine/configuration/violation threshold làm task fail.
+- `UP-TO-DATE`: inputs/outputs remain valid.
+- `FROM-CACHE`: results restored from the build cache when the task is cacheable and input keys match.
+- `NO-SOURCE`: the source file tree contains no files to scan.
+- `SKIPPED`: task skipped by a condition, disabled state, or special mode.
+- `FAILED`: engine, configuration, or violation threshold caused the task to fail.
 
-**Không thấy violations trên console** khi task `UP-TO-DATE` không có nghĩa code không được kiểm tra trước đó; nó có thể dùng output lần chạy thành công. Tuy nhiên CI phải bảo đảm task source inputs, config XML và classpath được track đầy đủ và không có exclusions vô tình.
+**Seeing no violations on the console** when a task is `UP-TO-DATE` does not mean code went unchecked; it may be reusing the output of a previous passing run. However, CI must ensure task source inputs, XML config, and classpath are tracked completely without unintended exclusions.
 
-### 16.1. Vì sao sửa XML làm task cần chạy lại?
+### 16.1. Why does editing XML cause the task to re-run?
 
-Checkstyle XML là **cấu hình đầu vào** của Checkstyle task. Khi rule thay đổi, task output (violations/report) có thể thay; Gradle cần đánh giá lại. Không tự sửa XML trong `doFirst` hoặc task action nếu điều đó khiến Gradle input snapshot không nhận ra.
+Checkstyle XML is a **configuration input** to the Checkstyle task. When rules change, task outputs (violations/reports) can change; Gradle must re-evaluate. Do not modify XML inside `doFirst` or a task action if doing so prevents Gradle's input snapshotting from detecting the change.
 
-### 16.2. Chẩn đoán với --info
+### 16.2. Diagnosing with `--info`
 
 ~~~bash
 ./gradlew checkstyleMain --info --console=plain
 ~~~
 
-Giúp thấy reasons task chạy/skip, process/classpath hoặc vấn đề configuration. Log có thể chứa local paths/internal names; không tự động gửi public log nếu có thông tin nhạy cảm.
+Helps reveal why a task ran or was skipped, process/classpath details, or configuration issues. Logs may contain local paths or internal names; do not publish logs openly if they contain sensitive details.
 
-### 16.3. Chạy lại có chủ đích
+### 16.3. Intentional re-runs
 
 ~~~bash
 ./gradlew checkstyleMain --rerun-tasks --console=plain
 ~~~
 
-Yêu cầu task actions chạy lại thay vì coi up-to-date; thường không cần cho các build phát triển hàng ngày, chỉ dùng khi điều tra cache/config.
+Forces task actions to re-execute instead of treating them as up-to-date; usually unnecessary for daily development builds, only used when investigating cache or configuration issues.
 
-## 17. Những lỗi phổ biến khi thiết lập Checkstyle
+## 17. Common errors when setting up Checkstyle
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `checkstyleMain` không tồn tại | Chưa apply plugin hoặc project không có Java source set | Áp `java` và `checkstyle` đúng module |
-| `checkstyle.xml` not found | File sai path, configDirectory sai | Đặt đúng ở root/config/checkstyle |
-| Checkstyle XML parse error | Sai cấu trúc XML/DTD/escaping | Kiểm tra module tree và XML validator |
-| Cannot initialize module `TreeWalker` | Rule đặt sai parent hoặc version không hỗ trợ property | Đối chiếu Checkstyle rules docs |
-| Unknown property for module | Property đã đổi hoặc module sai version | Pin phiên bản, cập nhật XML phù hợp |
-| External DTD load disabled | Cấu hình tham chiếu DTD/remote resource khác chuẩn | Dùng DTD chuẩn/tài nguyên được tin, không bật DTD ngoại lai bừa |
-| `AvoidStarImport` báo import | Source có `java.util.*` | Chuyển sang explicit imports |
-| LineLength liên tục fail | Limit quá thấp hoặc một số file rất dài | Cập nhật code, review đúng rule/severity |
-| Checkstyle chạy trên generated code | Generated files nằm trong Checkstyle source set | Exclude chính xác hoặc suppression có lý do |
-| `suppressions.xml` không tìm thấy | `${config_loc}` sai hoặc configDirectory khác | Xác nhận file path và property |
-| Suppression không tác dụng | Rule name/path regex không match | Dùng report XML để xác định `source`, file và check name |
-| Cấu hình khác nhau giữa IDE và CI | IDE engine/version/XML/JDK khác | Dùng Gradle build config là source-of-truth |
-| Task fail dù Java compile pass | Style violation không phải compile error | Xem Checkstyle report, sửa code |
-| `check` không quét test Java | Plugin thiếu, test source set không đúng, task bị excluded | Kiểm tra `checkstyleTest` trong graph |
-| `build` thành công khi có warnings | `maxWarnings` chưa bật gate hoặc warnings nằm ngoài scope | Cân nhắc maxWarnings=0, kiểm tra XML severities |
-| `build` thành công dù errors | ignoreFailures=true, task disabled/excluded, project không scan | Review DSL và task graph |
-| Memory OOM khi check | Worker Checkstyle heap không đủ | Cấu hình `maxHeapSize` theo tài nguyên |
-| Unsupported class file / Java version | ToolVersion Checkstyle không hợp JDK hoặc Java syntax mới | Chọn engine/JDK tương thích |
-| File được scan hai lần | Source sets/source collection trùng | Xem sourceSets và Checkstyle task inputs |
-| Checkstyle report không xuất hiện | Task NO-SOURCE, reports disabled hoặc path tùy chỉnh | Xem outcomes và reportsDirectory |
-| Task báo UP-TO-DATE, không thấy lỗi mới | Source/config có thể chưa đổi đúng path hoặc cache | Xác minh paths, chạy --rerun-tasks |
-| Checkstyle JAR resolve fail | Không có repository/network/mirror | Sửa repository và version, không đưa vào app implementation |
-| SARIF output không có | Engine quá cũ hoặc report chưa bật | Check 10.3.3+ và `sarif.required` |
-| Không chạy ở multi-module | Chỉ apply Checkstyle cho root, modules thiếu plugin | Áp convention plugin cho Java modules |
-| Quality gate bị bypass | CI dùng assemble hoặc -x checkstyleMain | Chạy check/build đúng policy |
-| XML có DTD bất thường | Nguy cơ remote external DTD loading | Không bật external DTD load trừ khi được bảo vệ/đánh giá |
+| `checkstyleMain` does not exist | Plugin not applied or project lacks a Java source set | Apply `java` and `checkstyle` to the proper module |
+| `checkstyle.xml` not found | Wrong file path or wrong `configDirectory` | Place correctly at root `config/checkstyle` |
+| Checkstyle XML parse error | Invalid XML structure, DTD, or escaping | Check module tree and XML validator |
+| Cannot initialize module `TreeWalker` | Rule placed under wrong parent or version lacks property | Check Checkstyle rules docs |
+| Unknown property for module | Property changed or wrong module version | Pin version and update XML accordingly |
+| External DTD load disabled | Config references non-standard DTD or remote resource | Use standard DTD/trusted resources; do not blindly enable external DTDs |
+| `AvoidStarImport` flags import | Source contains `java.util.*` | Switch to explicit imports |
+| `LineLength` keeps failing | Limit too low or very long lines | Wrap/update code; review rule/severity |
+| Checkstyle runs on generated code | Generated files sit inside Checkstyle source set | Exclude accurately or add justified suppression |
+| `suppressions.xml` not found | Wrong `${config_loc}` or different `configDirectory` | Verify file path and property |
+| Suppression has no effect | Rule name or path regex does not match | Inspect XML report to verify `source`, file, and check name |
+| Different results between IDE and CI | IDE engine/version/XML/JDK differs | Use Gradle build config as source-of-truth |
+| Task fails while Java compiles | Style violation is not a compile error | Inspect Checkstyle report and fix code |
+| `check` skips test Java sources | Missing plugin, wrong test source set, task excluded | Verify `checkstyleTest` in the graph |
+| `build` succeeds despite warnings | `maxWarnings` gate not set or warnings out of scope | Consider `maxWarnings=0`; check XML severities |
+| `build` succeeds despite errors | `ignoreFailures=true`, task disabled/excluded, project unscanned | Review DSL and task graph |
+| Memory OOM during check | Insufficient Checkstyle worker heap | Configure `maxHeapSize` per resources |
+| Unsupported class file / Java version | Checkstyle `toolVersion` incompatible with JDK or newer Java syntax | Choose compatible engine/JDK |
+| Files scanned twice | Overlapping source sets or source collections | Inspect `sourceSets` and Checkstyle task inputs |
+| Checkstyle report missing | Task `NO-SOURCE`, reports disabled, or custom path | Check outcomes and `reportsDirectory` |
+| Task `UP-TO-DATE`, new errors unseen | Source/config edited at wrong path or cached | Verify paths and run `--rerun-tasks` |
+| Checkstyle JAR resolution fails | Blocked repository, missing network/mirror | Fix repositories and version; do not put in app `implementation` |
+| SARIF output missing | Engine too old or report not enabled | Check 10.3.3+ and `sarif.required` |
+| Not running in multi-module | Applied Checkstyle only at root; modules lack plugin | Apply convention plugin to Java modules |
+| Quality gate bypassed | CI runs `assemble` or `-x checkstyleMain` | Run `check`/`build` per policy |
+| XML has unusual DTD | Risk of remote external DTD loading | Do not enable external DTD loading unless secured and reviewed |
 
-## 18. Một số tình huống phân tích thực tế
+## 18. Real-world troubleshooting scenarios
 
-### 18.1. Vi phạm do imports tự động của IDE
+### 18.1. Violations caused by IDE auto-imports
 
-Một IDE có thể tự đổi nhóm imports thành `import java.util.*;` khi số imports vượt ngưỡng. Với XML bật `AvoidStarImport`, file compile đúng nhưng Checkstyle fail.
+An IDE may automatically collapse imports into `import java.util.*;` once import count crosses a threshold. With `AvoidStarImport` enabled in XML, the file compiles cleanly yet Checkstyle fails.
 
-Hướng xử lý:
+Resolution:
 
-1. Dùng Checkstyle XML ở Git làm source-of-truth.
-2. Cấu hình IDE imports policy để không tự gom thành wildcard imports.
-3. Sửa wildcard imports về explicit imports.
-4. Chạy `./gradlew checkstyleMain`.
-5. Nếu team đổi policy, sửa XML và IDE template **trong cùng PR**.
+1. Use the Checkstyle XML in Git as source-of-truth.
+2. Configure the IDE's import policy not to collapse into wildcard imports.
+3. Replace wildcard imports with explicit imports.
+4. Run `./gradlew checkstyleMain`.
+5. If the team changes policy, update both XML and IDE templates **in the same PR**.
 
-Không disable rule rồi tiếp tục để IDE tự tạo code không nhất quán.
+Do not disable the rule and let the IDE continue generating inconsistent code.
 
-### 18.2. Team đổi maxLineLength từ 120 xuống 100
+### 18.2. Team lowers `maxLineLength` from 120 to 100
 
-Cấu hình mới có thể tạo nhiều violations trong code cũ.
+The new configuration may produce many violations in existing code.
 
-Một cách rollout hợp lý:
+A sensible rollout:
 
-1. Thống kê số violations theo modules.
-2. Ước lượng độ khó sửa và tác động đến code generated.
-3. Quy định cách wrap method calls, constructors và string literals.
-4. Chọn migration theo module hoặc sprint.
-5. Với ngoại lệ không thể sửa, suppression cụ thể kèm lý do.
-6. Sau khi code hợp lệ, đặt maxErrors/maxWarnings phù hợp.
-7. Chạy CI `check` trên toàn bộ phạm vi đã áp.
+1. Count violations per module.
+2. Estimate fix effort and impact on generated code.
+3. Define conventions for wrapping method calls, constructors, and string literals.
+4. Migrate module by module or sprint by sprint.
+5. For unfixable exceptions, add targeted suppressions with rationale.
+6. Once code complies, set appropriate `maxErrors`/`maxWarnings`.
+7. Run CI `check` across the entire enforced scope.
 
-Một “quy tắc stricter” chỉ có ý nghĩa khi team có cách duy trì và không liên tục bỏ qua báo lỗi.
+A "stricter rule" is only meaningful when the team can maintain it without repeatedly ignoring failures.
 
-### 18.3. Mã được sinh tự động có tên không theo style
+### 18.3. Auto-generated code has non-compliant names
 
-Generated code thường không nên bị sửa thủ công vì tool sẽ ghi đè. Trước khi tạo suppression:
+Generated code generally should not be edited by hand because the generator will overwrite it. Before adding a suppression:
 
-- Xác nhận file thực sự generated và tool sinh ra file ấy.
-- Xem có thể cấu hình generator phù hợp rules không.
-- Kiểm tra generated output có nằm ngoài `src/main/java` và Checkstyle source tree không.
-- Nếu buộc loại trừ, giới hạn đúng generated directory hoặc checks, ghi lý do.
-- Chạy lại test/Checkstyle để đảm bảo production Java code vẫn được scan.
+- Verify the file is actually generated and identify the tool generating it.
+- Check whether the generator can be configured to follow the rules.
+- Check whether generated outputs reside outside `src/main/java` and Checkstyle's source tree.
+- If exclusion is unavoidable, restrict it strictly to the generated directory or specific checks, with rationale.
+- Re-run tests/Checkstyle to verify production Java code is still scanned.
 
-### 18.4. Build fail trên CI nhưng local pass
+### 18.4. Build fails on CI but passes locally
 
-Có thể do:
+Possible causes:
 
-- Checkstyle engine version khác vì không pin toolVersion.
-- XML config hoặc suppressions không được commit.
-- Local Gradle task dùng cache, CI thực thi thật.
-- Checkstyle chạy bằng JDK khác.
-- Module CI scan khác local, hoặc CI chạy `check` thay vì chỉ `test`.
-- Source có line endings/encoding khác.
-- IDE chỉ bật một phần rule trong khi Gradle chạy bộ đầy đủ.
+- Different Checkstyle engine version because `toolVersion` was not pinned.
+- XML config or suppressions were not committed.
+- Local Gradle task used cache while CI executed fresh.
+- Checkstyle ran on a different JDK.
+- CI scans different modules than local, or CI runs `check` instead of just `test`.
+- Sources have different line endings or encoding.
+- IDE only enables a subset of rules while Gradle runs the full suite.
 
-Chẩn đoán bằng `./gradlew --version`, `./gradlew checkstyleMain --info`, file reports và so sánh configuration files đã commit. Không dùng `ignoreFailures=true` như “biện pháp sửa” đầu tiên.
+Diagnose with `./gradlew --version`, `./gradlew checkstyleMain --info`, report files, and comparing committed configuration files. Do not use `ignoreFailures=true` as a first "fix".
 
-## 19. Checkstyle có cần build source trước không?
+## 19. Does Checkstyle need to build sources first?
 
-Theo Gradle Checkstyle plugin, `checkstyleMain` phụ thuộc task `classes`, `checkstyleTest` phụ thuộc `testClasses`. Vì vậy Checkstyle analysis có thể yêu cầu **compile source trước**, mặc dù nhiều style rules chỉ cần parse Java source.
+Per the Gradle Checkstyle plugin, `checkstyleMain` depends on `classes` and `checkstyleTest` depends on `testClasses`. Therefore, Checkstyle analysis can require **compiling sources first**, even though many style rules only parse Java sources.
 
-Đây là **task wiring mặc định của plugin**, không đồng nghĩa Checkstyle chạy trên `.class` thay vì `.java`. Nó vẫn phân tích Java source, nhưng classpath/compiled outputs có thể là prerequisites trong Gradle task graph.
+This is the **plugin's default task wiring**, not an indication that Checkstyle analyzes `.class` files instead of `.java` files. It still analyzes Java source code, while compiled outputs/classpath may be prerequisites in the Gradle task graph.
 
-Nếu compile fail, Checkstyle có thể chưa chạy. Đừng chỉnh `dependsOn` hoặc `classpath` để cố scan code không compile được khi chưa hiểu plugin implementation; một số checks cần biết type context và source set model.
+If compilation fails, Checkstyle might not run yet. Do not hack `dependsOn` or `classpath` to scan uncompilable code without understanding plugin internals; some checks require type context and the source set model.
 
-### 19.1. Nếu chỉ muốn style feedback nhanh
+### 19.1. If you only want fast style feedback
 
-Một cách là tích hợp Checkstyle kiểm tra trong IDE và cùng dùng XML với Gradle. Khi dev save file, IDE có thể cảnh báo sớm; sau đó `./gradlew check` là CI source-of-truth. Tránh dùng IDE-only rule mà Gradle CI không có.
+One approach is integrating Checkstyle in the IDE using the exact same XML as Gradle. As developers save files, the IDE warns early; `./gradlew check` then serves as the CI source-of-truth. Avoid IDE-only rules that Gradle CI does not enforce.
 
-### 19.2. Bỏ JavaCompile có được không?
+### 19.2. Can `JavaCompile` be bypassed?
 
-Gradle plugin mặc định wiring Checkstyle tới `classes`/`testClasses` để hỗ trợ classpath. Tự phá dependency có thể khiến reports sai hoặc Checkstyle tasks fail. Nếu thực sự cần source-only static scan độc lập với compile, cân nhắc dùng cách tích hợp Checkstyle CLI/IDE phù hợp và đặt mục tiêu rõ, không sửa task graph bằng workaround thiếu kiểm chứng.
+The Gradle plugin wires Checkstyle to `classes`/`testClasses` by default to provide classpath support. Breaking that dependency manually can produce wrong reports or failing Checkstyle tasks. If you genuinely need source-only static scanning independent of compilation, consider an appropriate Checkstyle CLI/IDE integration with clear goals rather than altering the task graph with untested workarounds.
 
-## 20. Nâng Checkstyle version đúng quy trình
+## 20. Proper workflow for upgrading Checkstyle versions
 
-Checkstyle engine có API và các checks thay đổi theo phiên bản. Khi nâng `toolVersion`, không chỉ thay một số mà nên:
+The Checkstyle engine changes APIs and checks across releases. When upgrading `toolVersion`, do not just bump a number; instead:
 
-1. Đọc release notes của Checkstyle.
-2. Kiểm tra **JDK runtime requirement** của version mới.
-3. Kiểm tra Checkstyle XML có modules/properties bị đổi hoặc deprecate không.
-4. Chạy `checkstyleMain`, `checkstyleTest` hoặc `check`.
-5. Review số lượng vi phạm mới, sự khác biệt severity/messages.
-6. Sửa code hoặc rules có căn cứ.
-7. Kiểm tra suppressions vẫn match.
-8. Review XML/HTML/SARIF reports nếu tích hợp hệ thống khác.
-9. Pin version mới trong build policy hoặc convention plugin.
-10. Commit cùng review, không tự nâng checkstyle dependency transitive bằng tay.
+1. Read Checkstyle release notes.
+2. Check the **JDK runtime requirement** of the new version.
+3. Check Checkstyle XML for renamed/changed or deprecated modules and properties.
+4. Run `checkstyleMain`, `checkstyleTest`, or `check`.
+5. Review new violation counts and differences in severity/messages.
+6. Fix code or adjust rules with justification.
+7. Verify suppressions still match.
+8. Review XML/HTML/SARIF reports if integrated with external systems.
+9. Pin the new version in build policy or convention plugin.
+10. Commit with review; do not manually force transitive Checkstyle dependencies.
 
-**Không suy luận engine version theo Gradle wrapper version.** Gradle plugin chỉ tích hợp Checkstyle; quy tắc và AST behavior phụ thuộc Checkstyle toolVersion.
+**Do not infer the engine version from the Gradle Wrapper version.** The Gradle plugin only integrates Checkstyle; rules and AST behavior depend on Checkstyle's `toolVersion`.
 
-### 20.1. Vì sao cần pin toolVersion?
+### 20.1. Why pin `toolVersion`?
 
-Nếu Gradle default Checkstyle version thay đổi theo Gradle release và team đồng thời nâng Wrapper, số lượng violations có thể đổi dù `checkstyle.xml` không thay. Pin `toolVersion` giúp phân biệt **thay đổi engine có chủ đích** với thay đổi Gradle build engine.
+If Gradle's default Checkstyle version changes across Gradle releases and the team upgrades the Wrapper simultaneously, violation counts can shift even though `checkstyle.xml` stayed the same. Pinning `toolVersion` separates **intentional engine upgrades** from Gradle build engine updates.
 
-### 20.2. Kiểm soát phiên bản rules XML
+### 20.2. Controlling XML rule versions
 
-Rule/check names không luôn ổn định vĩnh viễn. Một Checkstyle XML từ phiên bản quá mới có thể sử dụng property mà engine cũ không hiểu. Hãy chọn **cặp toolVersion + XML** được test cùng nhau thay vì chỉ tải ruleset “mới nhất” từ internet vào CI.
+Rule and check names are not guaranteed stable forever. A Checkstyle XML from too new a version may use a property an older engine does not understand. Choose a **tested `toolVersion` + XML pair** rather than pulling the "latest" ruleset off the internet in CI.
 
-## 21. Bảo mật khi chạy Checkstyle
+## 21. Security when running Checkstyle
 
-Bản chất Checkstyle là công cụ chạy trong JVM riêng/worker của Gradle. Ngoài Java sources, engine còn đọc XML config, suppressions và các classpath artifacts.
+Checkstyle executes in a separate JVM/worker managed by Gradle. Beyond Java sources, the engine reads XML configs, suppressions, and classpath artifacts.
 
-Những điểm cần giữ:
+Practices to maintain:
 
-- Dùng repositories HTTPS/mirror được cho phép.
-- Quản lý Checkstyle engine version và dependencies.
-- Không bật `enableExternalDtdLoad` khi không có yêu cầu cụ thể và review.
-- Không trỏ Checkstyle config vào URL/file remote không tin cậy.
-- Không đưa secrets vào `configProperties`, custom rule properties hoặc diagnostic logs.
-- Nếu dùng custom Checkstyle modules do bên thứ ba viết, đánh giá nguồn và runtime permissions như đối với build plugins.
-- Không chia sẻ report chứa package/class/source paths nội bộ ra nơi công khai khi chính sách không cho phép.
+- Use approved HTTPS repositories/mirrors.
+- Control Checkstyle engine versions and dependencies.
+- Do not enable `enableExternalDtdLoad` without a specific, reviewed requirement.
+- Do not point Checkstyle config to untrusted remote URLs or files.
+- Never put secrets into `configProperties`, custom rule properties, or diagnostic logs.
+- If using third-party custom Checkstyle modules, vet their source and runtime permissions like build plugins.
+- Do not share reports containing internal package/class/source paths publicly when policy forbids it.
 
-### 21.1. DTD và XML external entities
+### 21.1. DTDs and XML external entities
 
-XML có thể tham chiếu DTD. Checkstyle config trong bài dùng Checkstyle DTD chuẩn. Việc bật **external DTD loading** làm mở rộng những nguồn dữ liệu engine có thể đọc; Gradle tắt theo mặc định vì lý do an ninh. Nếu lỗi XML/Dtd, hãy phân tích cụ thể và ưu tiên DTD chuẩn được Checkstyle nhận diện, không bật tải từ URL bất kỳ.
+XML files can reference DTDs. The Checkstyle config in this lesson uses the standard Checkstyle DTD. Enabling **external DTD loading** expands the data sources the engine may read; Gradle disables it by default for security. If an XML/DTD error occurs, diagnose it specifically and prefer standard DTDs recognized by Checkstyle rather than enabling loading from arbitrary URLs.
 
-### 21.2. Cần phân biệt quality gate và security gate
+### 21.2. Distinguishing a quality gate from a security gate
 
-Checkstyle có thể báo việc dùng wildcard imports hoặc naming không nhất quán; nó **không tự phát hiện** toàn bộ lỗ hổng từ dependency versions, JAR bị thay thế, SQL injection hoặc secrets trong Git. Dự án còn cần dependency verification, vulnerability scanning, tests và code review.
+Checkstyle can flag wildcard imports or inconsistent naming; it **does not detect** dependency vulnerabilities, tampered JARs, SQL injection, or secrets committed to Git. Projects still need dependency verification, vulnerability scanning, tests, and code review.
 
-## 22. Groovy DSL tương đương
+## 22. Groovy DSL equivalent
 
-Nếu dùng `build.gradle`, cấu hình tối thiểu:
+If using `build.gradle`, minimal configuration:
 
 ~~~groovy
 plugins {
@@ -1253,110 +1253,110 @@ tasks.withType(Checkstyle).configureEach {
 }
 ~~~
 
-Đây là **mẫu tương đương cho Checkstyle**; nếu copy toàn bộ Java/JUnit lab sang Groovy, cần thêm dependencies và `tasks.test { useJUnitPlatform() }` tương ứng.
+This is the **Checkstyle-equivalent snippet**; if porting the full Java/JUnit lab to Groovy, also add dependencies and `tasks.test { useJUnitPlatform() }`.
 
-Không dùng lẫn syntax `plugins { checkstyle }` của Kotlin DSL với Groovy DSL trong cùng một file mà không điều chỉnh.
+Do not mix Kotlin DSL `plugins { checkstyle }` syntax with Groovy DSL in the same file without adjusting syntax.
 
-### 22.1. Gradle Kotlin DSL và Groovy DSL có cùng cơ chế
+### 22.1. Gradle Kotlin DSL and Groovy DSL share the same mechanics
 
-Cả hai DSL đều áp cùng plugin `checkstyle`, engine và XML rules. Sự khác biệt chủ yếu là syntax cho types/properties, không phải chất lượng kiểm tra. `checkstyle.xml` có thể dùng chung giữa các DSL vì nó là cấu hình Checkstyle, không phải Gradle Kotlin script.
+Both DSLs apply the same `checkstyle` plugin, engine, and XML rules. Differences are primarily syntax for types/properties, not verification quality. `checkstyle.xml` can be shared across DSLs because it is a Checkstyle configuration, not a Gradle Kotlin script.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-check exercises
 
-**Câu 1:** Sau khi áp plugin `checkstyle`, nhưng chưa tạo `checkstyle.xml`, `./gradlew check` có tự dùng Google Java Style không?
+**Q1:** After applying the `checkstyle` plugin without creating `checkstyle.xml`, does `./gradlew check` automatically apply Google Java Style?
 
-**Đáp án:** Không. Gradle mặc định tìm một Checkstyle config file theo đường dẫn, không tự thay thế bằng bộ Google Java Style đầy đủ. Cần cung cấp file cấu hình phù hợp.
+**Answer:** No. Gradle looks for a Checkstyle config file at the default path; it does not substitute full Google Java Style automatically. You must supply a valid configuration file.
 
-**Câu 2:** `checkstyleMain` kiểm tra gì?
+**Q2:** What does `checkstyleMain` inspect?
 
-**Đáp án:** Java source của source set `main`; mặc định Checkstyle plugin gắn task này với `classes` trong graph.
+**Answer:** Java sources of the `main` source set; by default the Checkstyle plugin connects this task to `classes` in the graph.
 
-**Câu 3:** `checkstyleTest` có chạy JUnit assertions không?
+**Q3:** Does `checkstyleTest` execute JUnit assertions?
 
-**Đáp án:** Không. Nó kiểm tra style Java source trong source set test; task `test` mới chạy JUnit tests.
+**Answer:** No. It checks the style of Java sources in the test source set; the `test` task runs JUnit tests.
 
-**Câu 4:** `./gradlew check` có bao gồm Checkstyle khi project áp Java và Checkstyle plugins không?
+**Q4:** Does `./gradlew check` include Checkstyle when a project applies both the Java and Checkstyle plugins?
 
-**Đáp án:** Có theo convention; plugin gắn Checkstyle tasks vào lifecycle `check`. Tuy nhiên cần xem task graph/exclusions và actual task outcomes để biết đã scan source thật hay chưa.
+**Answer:** Yes by convention; the plugin attaches Checkstyle tasks to the `check` lifecycle. Still, inspect the task graph/exclusions and actual task outcomes to verify real sources were scanned.
 
-**Câu 5:** `./gradlew assemble` có đủ để tuyên bố Java code tuân thủ Checkstyle không?
+**Q5:** Is `./gradlew assemble` enough to claim Java code complies with Checkstyle?
 
-**Đáp án:** Không. Assemble tập trung tạo artifacts; không mặc định chạy style analysis.
+**Answer:** No. `assemble` focuses on producing artifacts and does not run style analysis by default.
 
-**Câu 6:** Checkstyle XML có `AvoidStarImport`, file chứa `import java.util.*;`. Java compile thành công nhưng Checkstyle fail. Có mâu thuẫn không?
+**Q6:** Checkstyle XML includes `AvoidStarImport`, and a file has `import java.util.*;`. Java compiles successfully yet Checkstyle fails. Is that a contradiction?
 
-**Đáp án:** Không. Wildcard import hợp lệ trong Java nhưng bị quy tắc style cấm.
+**Answer:** No. Wildcard imports are valid in Java syntax but prohibited by the style rule.
 
-**Câu 7:** `maxErrors=0` có làm mọi violation severity WARNING fail không?
+**Q7:** Does `maxErrors=0` fail on every WARNING-severity violation?
 
-**Đáp án:** Không nhất thiết. Warnings có ngưỡng riêng `maxWarnings`; nếu muốn chặn mọi warning, cân nhắc `maxWarnings=0`.
+**Answer:** Not necessarily. Warnings have their own `maxWarnings` threshold; to block all warnings, consider `maxWarnings=0`.
 
-**Câu 8:** Có nên bật `ignoreFailures=true` để CI report xanh khi code bị vi phạm?
+**Q8:** Should `ignoreFailures=true` be enabled so CI reports green while code has violations?
 
-**Đáp án:** Không nếu Checkstyle là quality gate bắt buộc. Có thể dùng tạm trong audit mode có lộ trình, nhưng phải đọc reports và không nói là style pass.
+**Answer:** No, if Checkstyle is a mandatory quality gate. It may be used temporarily in an audit mode with a roadmap, provided reports are reviewed and it is not misrepresented as passing style checks.
 
-**Câu 9:** Vì sao `LineLength` được đặt dưới Checker còn `AvoidStarImport` nằm trong TreeWalker?
+**Q9:** Why is `LineLength` placed under `Checker` while `AvoidStarImport` sits inside `TreeWalker`?
 
-**Đáp án:** Checkstyle modules có parent constraints; `LineLength` là file-oriented check, `AvoidStarImport` là AST-based check dùng TreeWalker.
+**Answer:** Checkstyle modules have parent constraints; `LineLength` is a file-oriented check, while `AvoidStarImport` is an AST-based check using `TreeWalker`.
 
-**Câu 10:** Thêm `${config_loc}/suppressions.xml` để làm gì?
+**Q10:** Why add `${config_loc}/suppressions.xml`?
 
-**Đáp án:** Để Checkstyle tìm suppression file tương đối với `configDirectory` được Gradle cấu hình, tránh hard-code đường dẫn máy cá nhân.
+**Answer:** So Checkstyle locates the suppression file relative to Gradle's configured `configDirectory`, avoiding hard-coded personal machine paths.
 
-**Câu 11:** `toolVersion="10.24.0"` có quyết định version Gradle Wrapper hay JDK source target không?
+**Q11:** Does `toolVersion="10.24.0"` dictate the Gradle Wrapper version or JDK source target?
 
-**Đáp án:** Không. Nó chọn Checkstyle engine; JDK runtime cần tương thích với Checkstyle và target Java source có cấu hình riêng.
+**Answer:** No. It selects the Checkstyle engine; the runtime JDK must be compatible with Checkstyle, while the target Java source version is configured separately.
 
-**Câu 12:** Checkstyle report thường nằm đâu?
+**Q12:** Where are Checkstyle reports usually located?
 
-**Đáp án:** `build/reports/checkstyle/main.xml`, `main.html`, `test.xml`, `test.html` theo cấu hình mặc định; đường dẫn có thể tùy chỉnh.
+**Answer:** `build/reports/checkstyle/main.xml`, `main.html`, `test.xml`, and `test.html` under default settings; paths can be customized.
 
-**Câu 13:** Khi nào SARIF report được hỗ trợ?
+**Q13:** When are SARIF reports supported?
 
-**Đáp án:** Checkstyle 10.3.3 trở lên theo Gradle docs, đồng thời phải bật `sarif.required` và có Gradle plugin API tương ứng.
+**Answer:** Checkstyle 10.3.3 and above per Gradle docs, provided `sarif.required` is enabled and supported by the Gradle plugin API.
 
-**Câu 14:** Trong multi-project build, gọi `:app:checkstyleMain` có tự scan `:core` không?
+**Q14:** In a multi-project build, does calling `:app:checkstyleMain` automatically scan `:core`?
 
-**Đáp án:** Không. Task path của `:app` nhắm source set main của app, không tự scan các source sets của core. CI cần chọn tasks cho đúng modules.
+**Answer:** No. `:app`'s task path targets the app's `main` source set and does not automatically scan `core` source sets. CI must select tasks for the relevant modules.
 
-**Câu 15:** Một `suppressions.xml` exclude toàn bộ `src/main/java` có phải cách tốt để “dọn nhanh” legacy violations không?
+**Q15:** Is a `suppressions.xml` that excludes all of `src/main/java` a good way to "quickly clean up" legacy violations?
 
-**Đáp án:** Không. Nó loại bỏ phần quan trọng nhất của quality gate; nên sửa code/migrate có kế hoạch, hoặc dùng ngoại lệ hẹp có lý do.
+**Answer:** No. It removes the most important part of the quality gate; instead fix code/migrate on a schedule or use narrow, justified exceptions.
 
-**Câu 16:** Vì sao IDE không báo nhưng CI Gradle báo `AvoidStarImport`?
+**Q16:** Why might the IDE report nothing while Gradle CI reports `AvoidStarImport`?
 
-**Đáp án:** IDE có thể dùng ruleset/engine/JDK/scan scope khác, hoặc không bật Checkstyle. Cần đồng bộ IDE với committed Gradle Checkstyle config.
+**Answer:** The IDE may use a different ruleset, engine, JDK, or scan scope, or lack Checkstyle enabled. Synchronize the IDE with the committed Gradle Checkstyle config.
 
-**Câu 17:** Dùng `./gradlew checkstyleMain --rerun-tasks` để sửa rule vi phạm đúng không?
+**Q17:** Running `./gradlew checkstyleMain --rerun-tasks` fixes rule violations, right?
 
-**Đáp án:** Không. Nó chạy lại task, không tự sửa Java source hay XML.
+**Answer:** No. It re-runs the task without modifying Java sources or XML.
 
-**Câu 18:** Một file generated Java có style khác source do dev viết; cần xử lý thế nào?
+**Q18:** A generated Java file differs in style from developer-written code; how should it be handled?
 
-**Đáp án:** Xác định file có nằm trong Checkstyle source inputs không, ưu tiên generator output đúng vị trí; nếu cần exclude/suppression thì giới hạn chính xác, có owner và review.
+**Answer:** Check whether the file is in Checkstyle's source inputs and prefer placing generator output in an appropriate location; if exclusion/suppression is required, scope it narrowly with an owner and review.
 
-## 24. Checklist triển khai trong dự án Java
+## 24. Implementation checklist for Java projects
 
-1. Dùng Gradle Wrapper và JDK được project hỗ trợ.
-2. Áp `java`/`java-library` và `checkstyle` trong đúng Java modules.
-3. Pin `toolVersion` của Checkstyle engine theo policy.
-4. Tạo `config/checkstyle/checkstyle.xml` được commit và review.
-5. Đặt đúng module hierarchy `Checker`/`TreeWalker`; chọn rules có giá trị.
-6. Giữ source và Checkstyle charset tương thích, ví dụ UTF-8.
-7. Chạy `checkstyleMain`, `checkstyleTest` và `check`.
-8. Bật XML/HTML reports, tùy nhu cầu thêm SARIF.
-9. Chọn thresholds `maxErrors`, `maxWarnings`; không bật ignoreFailures vô thời hạn.
-10. Quản lý suppressions hẹp và có lý do; hạn chế generated code exceptions.
-11. Dùng `configDirectory` + `${config_loc}` thay đường dẫn máy cá nhân.
-12. Với multi-project, dùng convention plugin/shared XML để thống nhất policy.
-13. Duy trì cùng toolVersion/XML/JDK giữa local, IDE và CI.
-14. Khi nâng Checkstyle, review compatibility và violation diff.
-15. Không tắt external DTD protections hoặc bỏ quality gate chỉ để vượt qua CI.
-16. Khi build fail, đọc report trước khi chỉnh flags/rules.
-17. Không nhầm Checkstyle với javac warnings, JUnit tests, PMD, SpotBugs hay formatter.
-18. Kết hợp quality gate với tests, dependency security và code review.
+1. Use the Gradle Wrapper and a project-supported JDK.
+2. Apply `java`/`java-library` and `checkstyle` in the appropriate Java modules.
+3. Pin the Checkstyle engine `toolVersion` per policy.
+4. Create `config/checkstyle/checkstyle.xml`, committed and reviewed.
+5. Maintain proper `Checker`/`TreeWalker` module hierarchy; select high-value rules.
+6. Keep source and Checkstyle charsets consistent, e.g., UTF-8.
+7. Run `checkstyleMain`, `checkstyleTest`, and `check`.
+8. Enable XML/HTML reports, and SARIF if needed.
+9. Configure `maxErrors` and `maxWarnings` thresholds; do not leave `ignoreFailures` enabled indefinitely.
+10. Manage narrow, justified suppressions; minimize exceptions for generated code.
+11. Use `configDirectory` + `${config_loc}` instead of personal machine paths.
+12. For multi-project builds, use convention plugins/shared XML to standardize policy.
+13. Keep `toolVersion`/XML/JDK consistent across local, IDE, and CI.
+14. When upgrading Checkstyle, review compatibility and violation diffs.
+15. Never disable external DTD protections or bypass quality gates merely to pass CI.
+16. On build failure, read reports before tweaking flags/rules.
+17. Do not confuse Checkstyle with `javac` warnings, JUnit tests, PMD, SpotBugs, or formatters.
+18. Combine quality gates with tests, dependency security, and code reviews.
 
-**Ghi nhớ nhanh:**
+**Quick summary:**
 
 ~~~text
 plugins { java; checkstyle }
@@ -1375,11 +1375,11 @@ checkstyleMain + checkstyleTest
             v
 check  ->  build
 
-Vi phạm style: sửa source hoặc thay policy qua review.
-Không đồng nghĩa: compile PASS != Checkstyle PASS.
+Style violation: fix source or change policy via review.
+Do not equate: compile PASS != Checkstyle PASS.
 ~~~
 
-## 25. Tài liệu chính thức
+## 25. Official documentation
 
 1. Gradle — The Checkstyle Plugin: https://docs.gradle.org/current/userguide/checkstyle_plugin.html
 2. Gradle — CheckstyleExtension DSL: https://docs.gradle.org/current/dsl/org.gradle.api.plugins.quality.CheckstyleExtension.html
@@ -1394,4 +1394,4 @@ Không đồng nghĩa: compile PASS != Checkstyle PASS.
 11. Checkstyle — SuppressionFilter: https://checkstyle.sourceforge.io/filters/suppressionfilter.html
 12. Checkstyle — JDK compatibility: https://checkstyle.sourceforge.io/#Requirements
 
-Các liên kết `current` theo tài liệu Gradle đang được công bố tại thời điểm truy cập, không phải phiên bản Wrapper của tất cả dự án. Khi áp dụng thực tế, hãy đối chiếu **Gradle Wrapper**, **Checkstyle toolVersion**, **JDK dùng chạy Checkstyle**, các checks/properties trong XML và convention/CI của tổ chức. Bản XML tối thiểu trong bài là khởi điểm có thể tái tạo, không phải toàn bộ bộ quy tắc cho mọi doanh nghiệp.
+`current` links point to Gradle documentation published at the time of access, not necessarily the Wrapper version of every project. When applying in practice, verify your **Gradle Wrapper**, **Checkstyle `toolVersion`**, **JDK running Checkstyle**, the checks/properties in XML, and organizational conventions/CI. The minimal XML in this lesson is a reproducible starting point, not a complete enterprise ruleset.

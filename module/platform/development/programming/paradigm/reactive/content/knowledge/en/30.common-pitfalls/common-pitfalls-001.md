@@ -1,32 +1,32 @@
-# Quên đăng ký hoặc bỏ qua chuỗi mới do toán tử trả về
+# Forgetting to Subscribe or Discarding the New Chain Returned by an Operator
 
-Một lỗi thường gặp khi viết code Project Reactor là gọi toán tử rồi bỏ qua publisher mà toán tử trả về, hoặc tạo publisher nhưng không có subscription nào tiêu thụ nó. Code nhìn bề ngoài vẫn có `map`, `filter`, `doOnNext` hay `flatMap`, nhưng hành vi mong đợi không xảy ra. Nguyên nhân nằm ở hai quy tắc cốt lõi: publisher được xây dựng theo kiểu bất biến, và phần lớn công việc chỉ bắt đầu khi có subscription.
+A common mistake when writing Project Reactor code is calling an operator and ignoring the publisher it returns, or creating a publisher without any subscription consuming it. On the surface, the code still contains `map`, `filter`, `doOnNext`, or `flatMap`, yet the expected behavior never occurs. The root cause lies in two core rules: publishers are built immutably, and most work only begins when there is a subscription.
 
-Mỗi toán tử như `map`, `filter`, `doOnNext`, `onErrorResume` hoặc `publishOn` tạo một publisher mới mô tả bước xử lý bổ sung. Toán tử không sửa publisher nguồn tại chỗ. Nếu không giữ hoặc compose publisher mới đó vào chuỗi được subscribe, bước xử lý sẽ bị bỏ qua. Tương tự, gọi một service trả `Mono`/`Flux` mà không trả publisher cho caller, không nối nó vào pipeline và không subscribe tại một ranh giới sở hữu rõ ràng thì công việc có thể không chạy.
+Every operator such as `map`, `filter`, `doOnNext`, `onErrorResume`, or `publishOn` creates a new publisher describing the additional processing step. The operator does not mutate the source publisher in place. If you do not retain or compose that new publisher into the subscribed chain, the processing step is skipped. Similarly, calling a service that returns a `Mono`/`Flux` without returning that publisher to the caller, composing it into the pipeline, or subscribing at a clear ownership boundary means the work may never run.
 
-## 1. Publisher là mô tả chuỗi xử lý, không phải lệnh thực thi ngay
+## 1. A Publisher Is a Processing Pipeline Description, Not an Immediate Execution Command
 
-Khi viết:
+When you write:
 
 ```java
 Flux<String> names = Flux.just("an", "binh", "chi");
 ```
 
-ta tạo một publisher mô tả nguồn dữ liệu. Với các nguồn cold thông thường, việc tạo publisher chưa phát dữ liệu và chưa gọi các callback downstream. Subscription mới kích hoạt quá trình phát tín hiệu:
+you create a publisher describing a data source. For typical cold sources, creating a publisher neither emits data nor invokes downstream callbacks. Only a subscription triggers the signal emission process:
 
 ```java
 names.subscribe(System.out::println);
 ```
 
-Các toán tử cũng tạo publisher mô tả thêm bước xử lý. Ví dụ:
+Operators also create publishers describing additional processing steps. For example:
 
 ```java
 Flux<String> upperNames = names.map(String::toUpperCase);
 ```
 
-`upperNames` mô tả một pipeline có bước chuyển chữ hoa. Publisher `names` ban đầu vẫn giữ nguyên hành vi phát các chuỗi chữ thường. Reactor không thay đổi đối tượng nguồn để thêm toán tử vào nó.
+`upperNames` describes a pipeline with an uppercase transformation step. The original `names` publisher retains its behavior of emitting lowercase strings. Reactor does not mutate the source object to attach an operator to it.
 
-Có thể hình dung chuỗi xử lý được lắp ráp trước, sau đó mới chạy khi subscribe:
+You can think of the processing chain as being assembled first, and then executed when subscribed:
 
 ```mermaid
 flowchart LR
@@ -34,23 +34,23 @@ flowchart LR
     D --> E[Signals flow through operators]
 ```
 
-Phân biệt assembly và execution giúp nhận ra vì sao một dòng code có gọi toán tử nhưng callback không được chạy.
+Distinguishing between assembly and execution helps recognize why a line of code calls an operator yet its callback never runs.
 
-## 2. Bỏ qua publisher mới làm toán tử không có tác dụng
+## 2. Ignoring the New Publisher Makes the Operator Have No Effect
 
-Đây là ví dụ điển hình:
+Here is a classic example:
 
 ```java
 Flux<String> names = Flux.just("an", "binh", "chi");
 
-names.map(String::toUpperCase); // Publisher mới bị bỏ qua.
+names.map(String::toUpperCase); // The new publisher is discarded.
 
 names.subscribe(System.out::println);
 ```
 
-Kết quả vẫn là `an`, `binh`, `chi`. `map` đã trả về một `Flux<String>` mới, nhưng code không lưu kết quả đó. Subscription sau cùng được tạo từ `names`, nên nó không biết bước `map` từng được gọi.
+The output is still `an`, `binh`, `chi`. `map` returned a new `Flux<String>`, but the code did not store that result. The final subscription is created from `names`, so it has no knowledge that `map` was ever called.
 
-Giữ publisher trả về và subscribe vào chính publisher đó:
+Keep the returned publisher and subscribe to that publisher:
 
 ```java
 Flux<String> upperNames = names.map(String::toUpperCase);
@@ -58,7 +58,7 @@ Flux<String> upperNames = names.map(String::toUpperCase);
 upperNames.subscribe(System.out::println);
 ```
 
-Hoặc compose trực tiếp thành một chuỗi:
+Or compose directly into a single chain:
 
 ```java
 names
@@ -67,29 +67,29 @@ names
     .subscribe(System.out::println);
 ```
 
-Quy tắc này áp dụng cho mọi operator trả publisher mới, không riêng `map`:
+This rule applies to every operator that returns a new publisher, not just `map`:
 
 ```java
 Flux<Integer> values = Flux.just(1, 2, 3, 4);
 
-values.filter(value -> value % 2 == 0); // Bị bỏ qua.
-values.take(2);                         // Bị bỏ qua.
-values.onErrorResume(error -> Flux.empty()); // Bị bỏ qua.
+values.filter(value -> value % 2 == 0); // Discarded.
+values.take(2);                         // Discarded.
+values.onErrorResume(error -> Flux.empty()); // Discarded.
 
-values.subscribe(System.out::println); // Vẫn phát 1, 2, 3, 4.
+values.subscribe(System.out::println); // Still emits 1, 2, 3, 4.
 ```
 
-Nếu muốn lọc, giới hạn số phần tử hoặc phục hồi lỗi, hãy dùng publisher trả về từ toán tử đó trong chuỗi cuối cùng.
+If you want to filter, limit the number of elements, or recover from errors, use the publisher returned by that operator in the final chain.
 
-## 3. Bỏ qua doOnNext cũng làm mất callback
+## 3. Discarding doOnNext Also Loses the Callback
 
-`doOnNext` thường được dùng để log hoặc ghi nhận metric. Dù callback có tác dụng phụ, toán tử vẫn trả về một publisher được trang trí; callback chỉ chạy khi publisher đó được subscribe và phát `onNext`:
+`doOnNext` is often used for logging or recording metrics. Even though the callback has side effects, the operator still returns a decorated publisher; the callback only runs when that publisher is subscribed to and emits `onNext`:
 
 ```java
 AtomicInteger observed = new AtomicInteger();
 Flux<Integer> source = Flux.just(10, 20, 30);
 
-source.doOnNext(value -> observed.incrementAndGet()); // Bị bỏ qua.
+source.doOnNext(value -> observed.incrementAndGet()); // Discarded.
 
 StepVerifier.create(source)
     .expectNext(10, 20, 30)
@@ -98,9 +98,9 @@ StepVerifier.create(source)
 assertEquals(0, observed.get());
 ```
 
-Publisher được kiểm thử là `source`, không phải publisher trả về từ `doOnNext`. Vì thế callback không được đăng ký vào subscription và bộ đếm vẫn bằng 0.
+The publisher under test is `source`, not the publisher returned by `doOnNext`. Therefore, the callback is not registered in the subscription, and the counter remains 0.
 
-Đúng cách:
+The right way:
 
 ```java
 Flux<Integer> observedSource = source
@@ -113,7 +113,7 @@ StepVerifier.create(observedSource)
 assertEquals(3, observed.get());
 ```
 
-Hoặc nối toán tử ngay tại nơi tạo publisher:
+Or attach the operator directly where the publisher is passed:
 
 ```java
 StepVerifier.create(
@@ -123,11 +123,11 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-`doOnNext` không chạy nếu publisher hoàn tất rỗng vì không có `onNext`. Nếu cần quan sát cả complete/error/cancel, cân nhắc `doFinally` hoặc hook phù hợp với tín hiệu cần theo dõi.
+`doOnNext` does not run if the publisher completes empty because there is no `onNext`. If you need to observe complete/error/cancel as well, consider `doFinally` or a hook suited to the signal you want to monitor.
 
-## 4. Toán tử trả publisher mới vì pipeline được compose theo kiểu bất biến
+## 4. Operators Return New Publishers Because Pipelines Are Composed Immutably
 
-Các operator tạo thành một chuỗi các publisher được liên kết. Cách viết fluent:
+Operators form a chain of linked publishers. The fluent style looks like:
 
 ```java
 Mono<OrderView> view = orderRepository.findById(orderId)
@@ -136,9 +136,9 @@ Mono<OrderView> view = orderRepository.findById(orderId)
     .doOnNext(metrics::recordView);
 ```
 
-Mỗi toán tử nhận publisher trước và trả publisher kế tiếp. Biến `view` tham chiếu tới chuỗi hoàn chỉnh. Khi caller subscribe vào `view`, tín hiệu đi qua các bước theo thứ tự đã lắp ráp.
+Each operator takes the previous publisher and returns the next publisher. The `view` variable references the complete chain. When a caller subscribes to `view`, signals flow through the steps in the assembled order.
 
-Nếu tách các bước ra biến, hãy luôn gán lại kết quả:
+If you split steps into variables, always reassign the result:
 
 ```java
 Mono<Order> pipeline = orderRepository.findById(orderId);
@@ -146,22 +146,22 @@ pipeline = pipeline.filter(Order::isVisible);
 pipeline = pipeline.doOnNext(metrics::recordRead);
 ```
 
-Đoạn code trên hợp lệ vì mỗi lần gán thay biến tham chiếu bằng publisher mới. Nhưng không nên nhầm với việc operator sửa publisher ban đầu. Một biến tham chiếu có thể được cập nhật; đối tượng publisher trước đó vẫn không thay đổi.
+The snippet above is valid because each assignment replaces the variable reference with the new publisher. However, do not confuse this with the operator mutating the original publisher. A reference variable can be reassigned; the previous publisher object remains unchanged.
 
-## 5. Gọi service nhưng không nối publisher vào chuỗi
+## 5. Calling a Service Without Connecting the Returned Publisher to the Chain
 
-Một lỗi tương tự xảy ra khi gọi phương thức service trả `Mono` hoặc `Flux` rồi bỏ kết quả:
+A similar mistake occurs when calling a service method that returns `Mono` or `Flux` and ignoring the result:
 
 ```java
 Mono<Order> create(CreateOrder command) {
-    orderRepository.save(Order.from(command)); // Không được subscribe.
+    orderRepository.save(Order.from(command)); // Not subscribed.
     return Mono.just(Order.from(command));
 }
 ```
 
-`save` trả publisher đại diện cho thao tác ghi. Nếu không compose hoặc subscribe publisher đó, thao tác lưu thường không chạy. Phương thức lại trả một publisher khác chỉ phát đối tượng được tạo trong bộ nhớ, khiến caller tưởng rằng đơn hàng đã được lưu.
+`save` returns a publisher representing the write operation. Without composing or subscribing to that publisher, the save operation usually does not run. Instead, the method returns another publisher that only emits an in-memory object, misleading the caller into thinking the order was saved.
 
-Hãy trả publisher lưu trực tiếp:
+Return the save publisher directly:
 
 ```java
 Mono<Order> create(CreateOrder command) {
@@ -169,7 +169,7 @@ Mono<Order> create(CreateOrder command) {
 }
 ```
 
-Nếu cần biến đổi kết quả lưu, dùng `map`; nếu cần gọi publisher khác dựa trên kết quả, dùng `flatMap`:
+If you need to transform the save result, use `map`; if you need to call another publisher based on the result, use `flatMap`:
 
 ```java
 Mono<OrderView> create(CreateOrder command) {
@@ -180,34 +180,34 @@ Mono<OrderView> create(CreateOrder command) {
 }
 ```
 
-Ở đây, thao tác audit nằm trong cùng chuỗi subscription. Lỗi của audit được truyền tới caller; caller cũng có thể cancel chuỗi theo vòng đời request.
+Here, the audit operation is part of the same subscription chain. Audit errors propagate to the caller; the caller can also cancel the chain according to the request lifecycle.
 
-## 6. Chọn map, flatMap hoặc then theo kiểu kết quả
+## 6. Choosing map, flatMap, or then Based on Return Type
 
-Một nguyên nhân khiến developer bỏ qua publisher là chọn sai toán tử khi hàm trả về publisher khác:
+One reason developers end up ignoring a publisher is choosing the wrong operator when a function returns another publisher:
 
 ```java
 Mono<Mono<Receipt>> nested = orderRepository.save(order)
     .map(saved -> receiptService.create(saved));
 ```
 
-`map` giữ nguyên giá trị được mapper trả về. Vì mapper trả `Mono<Receipt>`, kết quả trở thành `Mono<Mono<Receipt>>`. Publisher bên trong chưa được compose thành công việc của chuỗi ngoài.
+`map` preserves the value returned by the mapper. Because the mapper returns `Mono<Receipt>`, the result becomes `Mono<Mono<Receipt>>`. The inner publisher has not been composed into the outer chain's work.
 
-Dùng `flatMap` để nối publisher con:
+Use `flatMap` to flatten the inner publisher:
 
 ```java
 Mono<Receipt> receipt = orderRepository.save(order)
     .flatMap(receiptService::create);
 ```
 
-Nếu bước tiếp theo chỉ cần chạy sau khi publisher trước hoàn tất và không cần payload của nó, dùng `then`:
+If the next step only needs to run after the previous publisher completes and does not need its payload, use `then`:
 
 ```java
 Mono<Void> workflow = auditRepository.save(entry)
     .then(notificationService.send(notification));
 ```
 
-Nếu cần phát lại một giá trị sau khi thao tác hoàn tất, dùng `thenReturn`:
+If you need to emit a value after the operation completes, use `thenReturn`:
 
 ```java
 Mono<Order> savedOrder = orderRepository.save(order)
@@ -215,19 +215,19 @@ Mono<Order> savedOrder = orderRepository.save(order)
         .thenReturn(saved));
 ```
 
-| Nhu cầu | Toán tử | Kết quả |
+| Need | Operator | Result |
 | --- | --- | --- |
-| Biến đổi một payload đồng bộ | `map` | `Mono<R>` hoặc `Flux<R>` |
-| Từ payload tạo publisher tiếp theo | `flatMap` | Publisher được flatten |
-| Chờ publisher trước hoàn tất rồi chạy publisher khác | `then` | Kiểu của publisher sau |
-| Chờ hoàn tất rồi phát giá trị cố định | `thenReturn` | `Mono<R>` |
-| Chờ hoàn tất rồi chạy luồng nhiều phần tử | `thenMany` | `Flux<R>` |
+| Synchronously transform a payload | `map` | `Mono<R>` or `Flux<R>` |
+| Produce the next publisher from a payload | `flatMap` | Flattened publisher |
+| Wait for the previous publisher to complete, then run another | `then` | Type of the subsequent publisher |
+| Wait for completion, then emit a fixed value | `thenReturn` | `Mono<R>` |
+| Wait for completion, then run a multi-element stream | `thenMany` | `Flux<R>` |
 
-Không cần gọi `subscribe()` để làm phẳng publisher lồng nhau. Hãy chọn operator compose phù hợp để subscription ngoài sở hữu toàn bộ chuỗi.
+You do not need to call `subscribe()` to flatten nested publishers. Choose the appropriate composition operator so the outer subscription owns the entire chain.
 
-## 7. subscribe() là ranh giới thực thi, không phải toán tử biến đổi
+## 7. subscribe() Is an Execution Boundary, Not a Transformation Operator
 
-Gọi `subscribe()` tạo subscription và kích hoạt publisher. Nó là một terminal action ở ranh giới thực thi, không trả về publisher đã biến đổi để tiếp tục compose. Các overload có thể trả về `Disposable` để caller hủy subscription:
+Calling `subscribe()` creates a subscription and activates the publisher. It is a terminal action at an execution boundary, not an operator that returns a transformed publisher for further composition. Its overloads can return a `Disposable` so the caller can cancel the subscription:
 
 ```java
 Disposable disposable = orderService.streamUpdates()
@@ -237,21 +237,21 @@ Disposable disposable = orderService.streamUpdates()
     );
 ```
 
-Đoạn code này tạo một subscription độc lập. Nó phù hợp trong một component sở hữu rõ ràng tác vụ nền, ví dụ một listener được khởi động khi ứng dụng chạy và dispose khi ứng dụng dừng. Nó không phù hợp để gọi giữa các bước của một request service hoặc controller.
+This snippet creates an independent subscription. It is appropriate inside a component that explicitly owns a background task—for example, a listener started when the application runs and disposed when the application stops. It is not appropriate to call in the middle of a request service or controller.
 
-Không viết:
+Do not write:
 
 ```java
 Mono<Order> create(CreateOrder command) {
     Mono<Order> saved = orderRepository.save(Order.from(command));
-    saved.subscribe(); // Subscription thứ nhất chạy độc lập.
-    return saved;      // Framework/caller có thể subscribe lần thứ hai.
+    saved.subscribe(); // First subscription runs independently.
+    return saved;      // Framework/caller may subscribe a second time.
 }
 ```
 
-Với nguồn cold, mỗi subscription thường tạo một lần thực thi mới. Ví dụ trên có thể lưu đơn hàng hai lần: một lần do `saved.subscribe()`, lần thứ hai khi caller subscribe publisher được trả về. Nó còn làm lỗi của subscription thứ nhất không đi theo publisher trả về và caller không thể quản lý cancellation của nó.
+With cold sources, each subscription typically triggers a new execution. The example above could save the order twice: once from `saved.subscribe()`, and a second time when the caller subscribes to the returned publisher. It also prevents errors from the first subscription from flowing through the returned publisher and prevents the caller from managing its cancellation.
 
-Đúng cách là chỉ trả publisher:
+The right approach is to simply return the publisher:
 
 ```java
 Mono<Order> create(CreateOrder command) {
@@ -259,21 +259,21 @@ Mono<Order> create(CreateOrder command) {
 }
 ```
 
-Trong WebFlux, trả `Mono`/`Flux` từ controller để framework sở hữu subscription. Trong service, compose publisher và để tầng gọi quyết định khi nào thực thi.
+In WebFlux, return `Mono`/`Flux` from the controller so the framework owns the subscription. In services, compose publishers and let the calling layer decide when to execute.
 
-## 8. Vì sao subscribe lồng nhau làm mất lỗi và cancellation?
+## 8. Why Nested subscribe() Loses Errors and Cancellation
 
-Khi gọi `subscribe()` bên trong `map`, `doOnNext` hoặc `flatMap`, ta tạo một subscription tách rời khỏi chuỗi chính:
+When you call `subscribe()` inside `map`, `doOnNext`, or `flatMap`, you create a subscription detached from the main chain:
 
 ```java
-// Không nên.
+// Avoid this.
 Mono<Order> result = orderRepository.save(order)
     .doOnSuccess(saved -> notificationService.send(saved).subscribe());
 ```
 
-Publisher `result` có thể complete ngay sau khi `save` xong, trong khi notification vẫn đang chạy độc lập. Nếu notification lỗi, lỗi đó không trở thành lỗi của `result`. Nếu caller cancel `result`, subscription notification cũng không tự động được hủy. Test cũng khó chờ notification hoàn tất vì nó không còn nằm trong publisher được kiểm tra.
+The `result` publisher can complete immediately after `save` finishes while the notification is still running independently. If the notification fails, that error does not become an error of `result`. If the caller cancels `result`, the notification subscription is not automatically cancelled either. Tests also struggle to wait for the notification to finish because it is no longer part of the publisher under test.
 
-Compose publisher notification vào chuỗi:
+Compose the notification publisher into the chain:
 
 ```java
 Mono<Order> result = orderRepository.save(order)
@@ -281,13 +281,13 @@ Mono<Order> result = orderRepository.save(order)
         .thenReturn(saved));
 ```
 
-Giờ đây publisher kết quả chỉ phát `saved` sau khi notification hoàn tất. Nếu notification lỗi, `result` phát lỗi; nếu downstream cancel, cancellation được truyền tới publisher con theo khả năng của nguồn.
+Now the resulting publisher only emits `saved` after the notification completes. If the notification fails, `result` emits an error; if downstream cancels, cancellation propagates to the inner publisher as supported by the source.
 
-Nếu notification không phải điều kiện để trả response và cần xử lý nền, hãy đưa nó tới một thành phần sở hữu tác vụ nền hoặc hàng đợi/outbox có lifecycle và chính sách retry riêng. Đừng giấu subscription độc lập bên trong callback của request.
+If the notification is not required for returning the response and needs background processing, hand it off to a component that owns background tasks or a queue/outbox with its own lifecycle and retry policy. Do not hide an independent subscription inside a request callback.
 
-## 9. Khi nào được subscribe trực tiếp?
+## 9. When Is Direct subscribe() Appropriate?
 
-Ứng dụng vẫn có những điểm cần tự khởi chạy subscription, nhưng cần một owner rõ ràng. Ví dụ một worker nền có thể giữ `Disposable`:
+Applications still have places where a subscription must be started manually, but there must be a clear owner. For example, a background worker can hold a `Disposable`:
 
 ```java
 final class EventWorker implements Disposable {
@@ -302,7 +302,7 @@ final class EventWorker implements Disposable {
     }
 
     private void handle(Event event) {
-        // Xử lý event trong phạm vi worker.
+        // Process event within worker scope.
     }
 
     @Override
@@ -317,13 +317,13 @@ final class EventWorker implements Disposable {
 }
 ```
 
-Đây là ví dụ minh họa ownership: component tạo subscription, định nghĩa xử lý lỗi và có đường dispose. Trong ứng dụng Spring, việc khởi động/dừng worker cần gắn với lifecycle bean như `@PostConstruct`/`@PreDestroy` hoặc cơ chế lifecycle phù hợp. Không tạo worker mới cho mỗi request mà không quản lý số lượng và cleanup.
+This illustrates ownership: the component creates the subscription, defines error handling, and provides a disposal path. In a Spring application, starting/stopping the worker should be tied to bean lifecycle hooks such as `@PostConstruct`/`@PreDestroy` or an appropriate lifecycle mechanism. Do not spawn a new worker per request without managing count and cleanup.
 
-Nếu chỉ cần thực thi một publisher tại top-level, có thể dùng `subscribe` với error handler và giữ `Disposable` khi cần hủy. Nhưng trong controller, service hoặc một pipeline đã có publisher trả về, hãy compose thay vì tự subscribe.
+If you only need to execute a publisher at the top level, you can use `subscribe` with an error handler and retain the `Disposable` if cancellation is needed. However, inside a controller, service, or pipeline that already returns a publisher, compose rather than subscribing yourself.
 
-## 10. Publisher cold có thể chạy lại khi subscribe nhiều lần
+## 10. Cold Publishers Can Re-Run When Subscribed Multiple Times
 
-Một publisher cold thường tạo một execution mới cho mỗi subscriber. Điều này hữu ích khi mỗi caller cần một lần truy vấn riêng, nhưng có thể gây tác dụng phụ lặp nếu cùng publisher được subscribe nhiều lần:
+A cold publisher typically creates a new execution for each subscriber. This is useful when each caller needs its own query execution, but it can cause repeated side effects if the same publisher is subscribed to multiple times:
 
 ```java
 Mono<Order> save = orderRepository.save(order);
@@ -332,22 +332,22 @@ save.subscribe();
 save.subscribe();
 ```
 
-Hai subscription có thể thực hiện hai lần lưu. Không nên coi biến `Mono` là một future đã chạy hoặc một kết quả đã được cache. Nó là mô tả công việc; mỗi subscription có thể kích hoạt công việc mới tùy loại nguồn.
+Two subscriptions can execute two saves. Do not treat a `Mono` variable as an already-running future or a cached result. It is a description of work; each subscription can trigger new work depending on the source type.
 
-Nếu thực sự cần chia sẻ một execution hoặc cache kết quả, dùng cơ chế chia sẻ phù hợp như `cache()` hoặc `share()` sau khi hiểu rõ semantics về lifecycle, lỗi, cancellation và thời điểm subscription. Không dùng chúng chỉ để che lỗi subscribe lặp; trước tiên hãy xác định ai sở hữu subscription và liệu tác dụng phụ có được thiết kế idempotent hay không.
+If you genuinely need to share an execution or cache a result, use an appropriate sharing mechanism such as `cache()` or `share()` after thoroughly understanding their semantics regarding lifecycle, errors, cancellation, and subscription timing. Do not use them merely to mask duplicate subscription bugs; first identify who owns the subscription and whether side effects are designed to be idempotent.
 
-Với hot publisher, subscriber đến muộn có thể bỏ lỡ các sự kiện đã phát trước khi đăng ký. Đây là vấn đề thời điểm subscription và semantics của nguồn hot, khác với việc bỏ qua publisher do operator trả về. Khi chẩn đoán, hãy xác định nguồn là cold hay hot trước khi kết luận dữ liệu bị mất.
+With hot publishers, a late subscriber may miss events already emitted before it subscribed. That is an issue of subscription timing and hot-source semantics, different from discarding a publisher returned by an operator. When diagnosing, determine whether the source is cold or hot before concluding that data was lost.
 
-## 11. Dùng StepVerifier để phát hiện operator bị bỏ qua
+## 11. Using StepVerifier to Detect Discarded Operators
 
-Test nhỏ có thể chứng minh publisher nguồn và publisher sau toán tử có hành vi khác nhau:
+A small test can demonstrate that the source publisher and the post-operator publisher behave differently:
 
 ```java
 @Test
 void ignoredMapDoesNotChangeOriginalPublisher() {
     Flux<String> source = Flux.just("a", "b");
 
-    source.map(String::toUpperCase); // Kết quả bị bỏ qua.
+    source.map(String::toUpperCase); // Result is discarded.
 
     StepVerifier.create(source)
         .expectNext("a", "b")
@@ -365,7 +365,7 @@ void retainedMapPublisherAppliesTransformation() {
 }
 ```
 
-Test cũng nên xác minh callback chỉ chạy khi publisher có subscription:
+Tests should also verify that callbacks only run when the publisher has a subscription:
 
 ```java
 AtomicInteger calls = new AtomicInteger();
@@ -382,20 +382,20 @@ StepVerifier.create(pipeline)
 assertEquals(1, calls.get());
 ```
 
-Trước khi `StepVerifier` subscribe, callback chưa chạy. Sau khi verify, callback được gọi đúng một lần. Nếu test gọi `subscribe()` trước rồi lại truyền cùng publisher cho `StepVerifier`, nguồn cold có thể chạy hai lần; tránh tạo subscription thừa trong test.
+Before `StepVerifier` subscribes, the callback has not run. After verification, the callback has been invoked exactly once. If a test calls `subscribe()` beforehand and then passes the same publisher to `StepVerifier`, a cold source may run twice; avoid creating redundant subscriptions in tests.
 
-## 12. Chẩn đoán một bước không có tác dụng
+## 12. Diagnosing a Step That Appears to Have No Effect
 
-Khi một toán tử hoặc lời gọi service dường như không chạy, hãy lần lượt kiểm tra:
+When an operator or service call appears not to run, check the following in order:
 
-1. **Giá trị trả về có được giữ không?** Tìm các lời gọi `map`, `filter`, `doOnNext`, `onErrorResume`, `publishOn` đứng riêng mà không có assignment hoặc không được return/compose.
-2. **Publisher cuối cùng có chứa bước đó không?** Kiểm tra biến được return hoặc publisher được đưa vào `StepVerifier`/framework có phải chuỗi đã biến đổi không.
-3. **Có subscription không?** Đặt `doOnSubscribe` tại vị trí cần quan sát và xác nhận caller/framework sở hữu publisher.
-4. **Có demand và dữ liệu không?** Dùng `doOnRequest`, `doOnNext`; xem filter có loại mọi phần tử hoặc nguồn có đang chờ I/O không.
-5. **Có subscription độc lập ngoài ý muốn không?** Tìm `subscribe()` hoặc `block()` bên trong service/operator có thể làm công việc chạy hai lần hoặc tách lỗi khỏi caller.
-6. **Nguồn là cold hay hot?** Subscriber muộn trên nguồn hot có thể không nhận sự kiện đã phát trước đó.
+1. **Is the return value retained?** Look for standalone calls to `map`, `filter`, `doOnNext`, `onErrorResume`, or `publishOn` without an assignment or without being returned/composed.
+2. **Does the final publisher include that step?** Check whether the returned variable or the publisher passed to `StepVerifier`/the framework is the transformed chain.
+3. **Is there a subscription?** Place `doOnSubscribe` at the point you want to observe and verify that the caller/framework owns the publisher.
+4. **Are there demand and data?** Use `doOnRequest` and `doOnNext`; check whether a filter drops all elements or the source is waiting on I/O.
+5. **Is there an unintended independent subscription?** Look for `subscribe()` or `block()` inside services/operators that could cause work to run twice or detach errors from the caller.
+6. **Is the source cold or hot?** A late subscriber on a hot source may miss events emitted earlier.
 
-Có thể thêm hook tạm thời:
+You can add temporary hooks:
 
 ```java
 Mono<Order> traced = orderRepository.findById(orderId)
@@ -405,25 +405,25 @@ Mono<Order> traced = orderRepository.findById(orderId)
     .doFinally(signal -> log.debug("order lookup ended: {}", signal));
 ```
 
-Đặt hook ở cả hai phía của operator nghi ngờ để xác định subscription và tín hiệu có đi qua bước đó không. Không ghi dữ liệu nhạy cảm vào log và gỡ các hook chẩn đoán không cần thiết sau khi điều tra.
+Place hooks on both sides of the suspected operator to determine whether subscriptions and signals flow through that step. Do not log sensitive data, and remove unnecessary diagnostic hooks after investigating.
 
-## 13. Những mẫu code cần nhận diện khi review
+## 13. Code Patterns to Spot During Review
 
-| Mẫu code | Vấn đề | Cách sửa |
+| Code Pattern | Problem | Fix |
 | --- | --- | --- |
-| `source.map(this::convert); return source;` | Publisher sau `map` bị bỏ | `return source.map(this::convert);` |
-| `service.save(value); return Mono.just(value);` | Publisher save không được compose | `return service.save(value);` |
-| `mono.doOnNext(this::audit);` | Callback audit không thuộc publisher được subscribe | Return/compose publisher sau `doOnNext` |
-| `mono.map(x -> service.call(x));` | Tạo publisher lồng nhau | Dùng `flatMap` |
-| `mono.doOnSuccess(x -> service.call(x).subscribe());` | Subscription tách rời, mất lỗi/cancel | Dùng `flatMap` hoặc `then` |
-| `saved.subscribe(); return saved;` | Có thể thực thi cold source hai lần | Chỉ return publisher |
-| `source.block();` trong WebFlux | Chặn thread và tạo execution đồng bộ | Compose publisher và return cho framework |
+| `source.map(this::convert); return source;` | Publisher after `map` is discarded | `return source.map(this::convert);` |
+| `service.save(value); return Mono.just(value);` | Save publisher is not composed | `return service.save(value);` |
+| `mono.doOnNext(this::audit);` | Audit callback is not on the subscribed publisher | Return/compose the publisher after `doOnNext` |
+| `mono.map(x -> service.call(x));` | Creates a nested publisher | Use `flatMap` |
+| `mono.doOnSuccess(x -> service.call(x).subscribe());` | Detached subscription, loses errors/cancellation | Use `flatMap` or `then` |
+| `saved.subscribe(); return saved;` | May execute cold source twice | Return only the publisher |
+| `source.block();` in WebFlux | Blocks thread and forces synchronous execution | Compose the publisher and return it to the framework |
 
-Khi review, đừng chỉ tìm xem code có gọi operator hay không. Hãy lần theo giá trị publisher trả về cho tới điểm subscription cuối cùng. Mọi operator cần nằm trên đúng chuỗi mà caller thực sự tiêu thụ.
+During review, do not just check whether the code calls an operator. Trace the returned publisher value all the way to the final subscription point. Every operator must sit on the exact chain that the caller actually consumes.
 
-## 14. Áp dụng trong service và WebFlux
+## 14. Applying This in Services and WebFlux
 
-Trong service, trả publisher đại diện cho toàn bộ nghiệp vụ:
+In a service, return a publisher representing the entire business operation:
 
 ```java
 Mono<OrderView> create(CreateOrder command) {
@@ -434,7 +434,7 @@ Mono<OrderView> create(CreateOrder command) {
 }
 ```
 
-Trong controller, trả publisher cho WebFlux quản lý subscription:
+In a controller, return the publisher so WebFlux manages the subscription:
 
 ```java
 @PostMapping("/orders")
@@ -445,10 +445,10 @@ Mono<ResponseEntity<OrderView>> create(@RequestBody Mono<CreateOrder> body) {
 }
 ```
 
-Framework sẽ subscribe khi xử lý request và truyền cancellation khi client ngắt kết nối theo khả năng của server/transport. Nếu controller tự subscribe, framework có thể trả response trước khi công việc hoàn tất và không còn quản lý lỗi hoặc cancellation của subscription đó.
+The framework subscribes when handling the request and propagates cancellation when the client disconnects, depending on server/transport capabilities. If the controller subscribes itself, the framework may send the response before the work completes and can no longer manage errors or cancellation for that subscription.
 
-## 15. Nguyên tắc giữ chuỗi xử lý không bị đứt
+## 15. Principle for Keeping the Processing Chain Unbroken
 
-Hãy coi kết quả của mọi toán tử Reactor là một publisher mới cần được giữ lại. Nối các bước đồng bộ bằng `map`/`filter`, nối công việc reactive bằng `flatMap` hoặc `then`, và trả publisher hoàn chỉnh tới tầng sở hữu subscription. Dùng `subscribe()` chỉ tại ranh giới thực thi độc lập có lifecycle, error handler và khả năng dispose rõ ràng.
+Treat the result of every Reactor operator as a new publisher that must be retained. Connect synchronous steps with `map`/`filter`, connect reactive work with `flatMap` or `then`, and return the complete publisher to the layer that owns the subscription. Use `subscribe()` only at an independent execution boundary with a clear lifecycle, error handler, and disposal capability.
 
-Khi một bước “không chạy”, kiểm tra publisher cuối cùng có chứa toán tử đó hay không trước khi điều tra scheduler hoặc thread. Khi một thao tác bị chạy hai lần, tìm subscription thừa và nhớ rằng cold publisher thường thực thi một lần cho mỗi subscriber. Khi lỗi hoặc cancellation không tới caller, tìm subscription lồng nhau. Giữ chuỗi publisher liên tục giúp Project Reactor truyền dữ liệu, lỗi, demand và cancellation theo một vòng đời có thể quan sát và kiểm thử.
+When a step "does not run," check whether the final publisher contains that operator before investigating schedulers or threads. When an operation runs twice, look for extra subscriptions and remember that cold publishers typically execute once per subscriber. When errors or cancellations fail to reach the caller, look for nested subscriptions. Keeping the publisher chain continuous allows Project Reactor to propagate data, errors, demand, and cancellation across an observable and testable lifecycle.

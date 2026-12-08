@@ -1,36 +1,36 @@
-# Xây dựng REST API và HTTP client có timeout tường minh
+# Building REST APIs and HTTP Clients with Explicit Timeouts
 
-## 1. Bối cảnh: API đáng tin cậy phải biết khi nào dừng chờ
+## 1. Context: Reliable APIs Must Know When to Stop Waiting
 
-Trong hệ thống Java/Spring, một REST API thường nhận request, kiểm tra dữ liệu, thực hiện nghiệp vụ, gọi database hoặc các dịch vụ khác rồi trả HTTP response. Một endpoint có thể chạy tốt khi mọi dependency khỏe, nhưng bị treo hoặc giữ tài nguyên lâu khi database, payment provider hay service phía sau phản hồi chậm.
+In a Java/Spring system, a REST API typically receives a request, validates data, executes business logic, calls a database or other services, and returns an HTTP response. An endpoint may run well when every dependency is healthy, yet hang or hold resources indefinitely when a database, payment provider, or downstream service responds slowly.
 
-Một lỗi phổ biến là chỉ cấu hình timeout ở gateway hoặc chỉ đặt read timeout cho một HTTP client. Trong thực tế, một request có thể phải chờ ở nhiều giai đoạn:
-- Chờ lấy connection từ pool.
-- Phân giải DNS và thiết lập TCP connection.
-- Thực hiện TLS handshake.
-- Gửi request.
-- Chờ response headers.
-- Đọc response body.
-- Chờ retry hoặc xử lý các bước downstream tiếp theo.
+A common mistake is configuring a timeout only at the gateway or setting only a read timeout on an HTTP client. In reality, a request can wait across multiple stages:
+- Waiting to acquire a connection from the pool.
+- Resolving DNS and establishing a TCP connection.
+- Performing the TLS handshake.
+- Sending the request.
+- Waiting for response headers.
+- Reading the response body.
+- Waiting on retries or executing subsequent downstream steps.
 
-Nếu một giai đoạn không có giới hạn phù hợp, thread, connection, memory hoặc request slot có thể bị giữ lâu. Khi nhiều request cùng chờ, service có thể cạn thread pool hoặc connection pool, khiến cả những request vốn có thể hoàn tất nhanh cũng bị ảnh hưởng.
+If any stage lacks an appropriate bound, threads, connections, memory, or request slots can be held for a long time. When many requests wait simultaneously, the service can exhaust its thread pool or connection pool, impacting even requests that could otherwise finish quickly.
 
-**Timeout tường minh (explicit timeout)** là việc đặt giới hạn thời gian rõ ràng cho các thao tác có thể chờ, dựa trên ngân sách latency của luồng nghiệp vụ. Timeout giúp service ngừng chờ một dependency quá lâu, giải phóng tài nguyên và thực hiện hành vi lỗi có kiểm soát.
+**Explicit timeout** means setting clear time limits on operations that can wait, based on the latency budget of the business flow. Timeouts help a service stop waiting on a dependency for too long, release resources, and execute controlled failure behavior.
 
-Timeout không tự làm dependency nhanh hơn, không bảo đảm request phía server chưa thực hiện side effect và cũng không thay thế retry, circuit breaker, idempotency hay graceful degradation. Một thiết kế tốt phải kết hợp hợp đồng API rõ ràng với timeout ở từng hop và deadline tổng thể.
+Timeouts do not automatically make dependencies faster, do not guarantee the server has not performed a side effect, and do not replace retries, circuit breakers, idempotency, or graceful degradation. A sound design must combine clear API contracts with per-hop timeouts and an overall deadline.
 
-Sau bài học, người học có thể:
-1. Thiết kế REST resource, HTTP method, status code và error response nhất quán.
-2. Xây dựng controller Spring Boot có validation, DTO và exception handling.
-3. Phân biệt connect, connection-pool acquisition, response/read, write và end-to-end timeout.
-4. Cấu hình timeout tường minh cho RestClient, WebClient và JDK HttpClient.
-5. Phân bổ deadline xuyên qua nhiều service để tránh request chờ vô hạn.
-6. Kết hợp timeout với retry có giới hạn, idempotency, circuit breaker và bulkhead.
-7. Kiểm thử timeout và quan sát latency, timeout rate, pool pressure trong production.
+After this lesson, learners can:
+1. Design consistent REST resources, HTTP methods, status codes, and error responses.
+2. Build Spring Boot controllers with validation, DTOs, and exception handling.
+3. Distinguish connect, connection-pool acquisition, response/read, write, and end-to-end timeouts.
+4. Configure explicit timeouts for RestClient, WebClient, and JDK HttpClient.
+5. Allocate deadlines across multiple services to avoid unbounded request waiting.
+6. Combine timeouts with bounded retries, idempotency, circuit breakers, and bulkheads.
+7. Test timeouts and observe latency, timeout rates, and pool pressure in production.
 
-## 2. REST API là hợp đồng tài nguyên
+## 2. REST APIs Are Resource Contracts
 
-REST API nên biểu diễn tài nguyên và trạng thái nghiệp vụ bằng URI và HTTP semantics. Ví dụ một API quản lý đơn hàng:
+A REST API should represent resources and business states using URIs and HTTP semantics. Example of an order management API:
 
 ~~~text
 GET    /api/v1/orders/{orderId}
@@ -41,60 +41,60 @@ DELETE /api/v1/orders/{orderId}
 GET    /api/v1/orders?status=PAID&page=0&size=20
 ~~~
 
-URI nên xác định tài nguyên, còn HTTP method thể hiện hành động. Tránh thiết kế mọi thao tác thành POST với tên động như /getOrder, /updateOrder, /deleteOrder nếu không có lý do về contract hoặc compatibility.
+The URI should identify the resource, while the HTTP method expresses the action. Avoid designing every operation as POST with verb names like /getOrder, /updateOrder, /deleteOrder unless there is a contract or compatibility reason.
 
-Một REST API tốt cần thống nhất:
-- Resource naming và URI hierarchy.
-- Request/response schema.
-- HTTP method và semantics.
-- Status code.
-- Validation và error model.
+A well-designed REST API must standardize:
+- Resource naming and URI hierarchy.
+- Request/response schemas.
+- HTTP methods and semantics.
+- Status codes.
+- Validation and error model.
 - Authentication/authorization.
-- Pagination, filtering và sorting.
-- Idempotency và concurrency.
-- Versioning và compatibility.
-- Timeout/deadline và behavior khi dependency lỗi.
+- Pagination, filtering, and sorting.
+- Idempotency and concurrency.
+- Versioning and compatibility.
+- Timeouts/deadlines and behavior when dependencies fail.
 
-### 2.1. Chọn HTTP method theo semantics
+### 2.1. Choosing HTTP Methods by Semantics
 
-| Method | Mục đích | Idempotent theo HTTP semantics? | Ví dụ |
+| Method | Purpose | Idempotent by HTTP Semantics? | Example |
 | --- | --- | --- | --- |
-| GET | Đọc representation | Có | Lấy chi tiết đơn |
-| HEAD | Đọc metadata headers | Có | Kiểm tra resource |
-| POST | Tạo hoặc thực hiện command | Không mặc định | Tạo đơn hàng |
-| PUT | Thay thế representation tại URI | Có | Cập nhật toàn bộ địa chỉ |
-| PATCH | Thay đổi một phần | Không mặc định; phụ thuộc patch semantics | Cập nhật ghi chú |
-| DELETE | Xóa hoặc yêu cầu xóa | Có theo semantics | Hủy resource nếu contract cho phép |
+| GET | Read representation | Yes | Fetch order details |
+| HEAD | Read metadata headers | Yes | Check resource |
+| POST | Create or execute command | Not by default | Create an order |
+| PUT | Replace representation at URI | Yes | Replace full address |
+| PATCH | Partial modification | Not by default; depends on patch semantics | Update notes |
+| DELETE | Delete or request deletion | Yes by semantics | Cancel resource if contract allows |
 
-Idempotent nghĩa là gửi cùng request nhiều lần có hiệu quả trạng thái dự kiến tương đương một lần, không có nghĩa response phải giống hệt hoặc server không ghi log. POST có thể được thiết kế idempotent bằng idempotency key, đặc biệt với tạo đơn hoặc thanh toán.
+Idempotent means sending the same request multiple times has the same intended state effect as once; it does not mean the response must be identical or the server writes no logs. POST can be designed to be idempotent using an idempotency key, especially for order creation or payments.
 
-### 2.2. Status code thường dùng
+### 2.2. Common Status Codes
 
-| Code | Ý nghĩa thường gặp | Khi sử dụng |
+| Code | Common Meaning | When to Use |
 | --- | --- | --- |
-| 200 OK | Thành công và có response body | Đọc hoặc cập nhật có representation |
-| 201 Created | Tạo tài nguyên thành công | Có thể kèm Location |
-| 202 Accepted | Đã nhận xử lý bất đồng bộ | Chưa khẳng định nghiệp vụ hoàn tất |
-| 204 No Content | Thành công không có body | DELETE hoặc cập nhật không trả representation |
-| 400 Bad Request | Request sai cú pháp/không hợp lệ | JSON lỗi, parameter không hợp lệ |
-| 401 Unauthorized | Chưa xác thực hợp lệ | Thiếu hoặc token không hợp lệ |
-| 403 Forbidden | Đã xác thực nhưng không có quyền | Không được phép thực hiện |
-| 404 Not Found | Không tìm thấy hoặc không được tiết lộ sự tồn tại | Resource không tồn tại theo contract |
-| 409 Conflict | Xung đột trạng thái | Duplicate, optimistic locking conflict |
-| 422 Unprocessable Content | Nội dung hợp cú pháp nhưng vi phạm quy tắc xử lý | Validation nghiệp vụ nếu API chọn semantics này |
-| 429 Too Many Requests | Bị giới hạn tốc độ | Rate limit hoặc quota |
-| 500 Internal Server Error | Lỗi không dự kiến phía server | Exception không được ánh xạ cụ thể |
-| 502 Bad Gateway | Gateway nhận phản hồi không hợp lệ từ upstream | Proxy/gateway |
-| 503 Service Unavailable | Tạm thời không thể phục vụ | Quá tải, maintenance, dependency unavailable |
-| 504 Gateway Timeout | Gateway không nhận được phản hồi kịp thời từ upstream | Timeout tại gateway |
+| 200 OK | Success with response body | Reading or updating with representation |
+| 201 Created | Resource created successfully | Can include Location |
+| 202 Accepted | Accepted for asynchronous processing | Business completion not yet asserted |
+| 204 No Content | Success without body | DELETE or update without returning representation |
+| 400 Bad Request | Syntactically invalid/bad request | Malformed JSON, invalid parameters |
+| 401 Unauthorized | Not validly authenticated | Missing or invalid token |
+| 403 Forbidden | Authenticated but lacking permission | Not permitted to perform action |
+| 404 Not Found | Not found or existence must not be disclosed | Resource does not exist per contract |
+| 409 Conflict | State conflict | Duplicate, optimistic locking conflict |
+| 422 Unprocessable Content | Syntactically valid but violates processing rules | Business validation if API chooses these semantics |
+| 429 Too Many Requests | Rate limited | Rate limit or quota exceeded |
+| 500 Internal Server Error | Unexpected server error | Unmapped specific exception |
+| 502 Bad Gateway | Gateway received invalid response from upstream | Proxy/gateway |
+| 503 Service Unavailable | Temporarily unable to serve | Overload, maintenance, dependency unavailable |
+| 504 Gateway Timeout | Gateway did not receive timely upstream response | Timeout at gateway |
 
-Không trả 200 cho mọi kết quả rồi đưa mã lỗi nghiệp vụ vào body nếu client cần dựa vào HTTP semantics để retry, cache, monitor hoặc xử lý lỗi. Cũng không dùng 500 cho mọi lỗi validation hay quyền truy cập.
+Do not return 200 for every outcome and bury error codes in the body when clients need HTTP semantics for retries, caching, monitoring, or error handling. Likewise, do not use 500 for every validation or authorization failure.
 
-## 3. Thiết kế request và response DTO
+## 3. Designing Request and Response DTOs
 
-Không nên expose trực tiếp JPA entity làm API contract. Entity phản ánh persistence model; DTO phản ánh contract công khai. Nếu trả entity, thay đổi database mapping có thể vô tình làm thay đổi API, lộ field nội bộ hoặc tạo vòng tham chiếu JSON.
+Do not expose JPA entities directly as API contracts. Entities reflect the persistence model; DTOs reflect the public contract. Returning entities can accidentally alter the API when database mappings change, leak internal fields, or cause JSON circular references.
 
-Ví dụ DTO:
+DTO example:
 
 ~~~java
 public record CreateOrderRequest(
@@ -117,7 +117,7 @@ public record OrderResponse(
 ) {}
 ~~~
 
-Controller cần dùng validation phù hợp:
+Controllers must apply appropriate validation:
 
 ~~~java
 @RestController
@@ -144,55 +144,55 @@ public class OrderController {
 }
 ~~~
 
-Các import và domain types được lược bớt để tập trung vào cấu trúc. Trong ứng dụng thực tế, cần xác định rõ validation ở DTO, authorization ở application/service layer và mapping giữa domain model với response.
+Imports and domain types are omitted to focus on structure. In a real application, clearly define DTO validation, authorization in the application/service layer, and mapping between domain models and responses.
 
-### 3.1. Validation cú pháp và validation nghiệp vụ
+### 3.1. Syntactic Validation vs. Business Validation
 
-Validation cú pháp có thể kiểm tra:
-- Field bắt buộc.
-- Độ dài, format, kiểu dữ liệu.
-- Số lượng dương.
-- Danh sách không rỗng.
-- Ngày giờ theo định dạng hợp lệ.
+Syntactic validation can check:
+- Required fields.
+- Length, format, and data types.
+- Positive quantities.
+- Non-empty lists.
+- Valid date/time formats.
 
-Validation nghiệp vụ có thể kiểm tra:
-- Khách hàng đang active.
-- Sản phẩm được phép bán.
-- Số lượng không vượt giới hạn.
-- Đơn hàng có thể chuyển từ trạng thái hiện tại sang trạng thái yêu cầu.
-- Currency được hỗ trợ.
+Business validation can check:
+- Customer is active.
+- Product is sellable.
+- Quantity does not exceed limits.
+- Order can transition from its current state to the requested state.
+- Currency is supported.
 
-Không nên đưa mọi validation vào annotation. Những điều kiện cần truy vấn trạng thái nghiệp vụ hoặc phụ thuộc nhiều thành phần nên nằm ở application/domain service với transaction semantics rõ ràng.
+Do not force all validation into annotations. Conditions requiring business state queries or spanning multiple components belong in the application/domain service with clear transaction semantics.
 
-### 3.2. Pagination, filtering và sorting
+### 3.2. Pagination, Filtering, and Sorting
 
-API list nên giới hạn kích thước trang và có quy tắc sorting ổn định:
+List APIs should cap page sizes and use stable sorting rules:
 
 ~~~http
 GET /api/v1/orders?status=PAID&page=0&size=20&sort=createdAt,desc
 ~~~
 
-Cần:
-- Đặt default và maximum page size.
-- Allowlist field có thể sort; không nối trực tiếp tên field client vào SQL.
-- Có thứ tự phụ ổn định, ví dụ createdAt cùng orderId.
-- Cân nhắc cursor pagination cho dataset lớn hoặc dữ liệu thay đổi liên tục.
-- Áp dụng authorization và tenant scope trước khi trả count/result.
-- Không để page size vô hạn tạo tải lớn.
+You should:
+- Set a default and maximum page size.
+- Allowlist sortable fields; never concatenate client-supplied field names directly into SQL.
+- Have a stable tie-breaker order, such as createdAt plus orderId.
+- Consider cursor pagination for large datasets or continuously changing data.
+- Enforce authorization and tenant scope before returning counts/results.
+- Prevent unbounded page sizes from causing heavy load.
 
-Pagination không chỉ là chi tiết giao diện; nó ảnh hưởng query plan, memory, response size và latency.
+Pagination is not just a UI detail; it affects query plans, memory, response size, and latency.
 
-## 4. Error response thống nhất với Problem Details
+## 4. Consistent Error Responses with Problem Details
 
-Client cần hiểu lỗi mà không phụ thuộc stack trace hoặc tên exception nội bộ. Spring Framework hỗ trợ Problem Details theo RFC 9457 ở các phiên bản hiện đại. Một response có thể có:
-- type: loại lỗi hoặc tài liệu giải thích.
-- title: tiêu đề ngắn.
+Clients need to understand errors without relying on stack traces or internal exception names. Spring Framework supports Problem Details per RFC 9457 in modern versions. A response can contain:
+- type: error category or explanatory documentation.
+- title: short summary title.
 - status: HTTP status.
-- detail: thông tin an toàn cho client.
-- instance: URI của request gây lỗi.
+- detail: client-safe details.
+- instance: URI of the request that errored.
 - extension fields: errorCode, fieldErrors, correlationId.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -212,11 +212,11 @@ Ví dụ:
 }
 ~~~
 
-Không trả SQL, stack trace, host nội bộ, secret hoặc dữ liệu của tenant khác trong error body. Correlation ID giúp client/support liên hệ với logs/traces nhưng không nên dùng nó làm metric label cardinality cao.
+Never return SQL, stack traces, internal hosts, secrets, or another tenant's data in error bodies. Correlation IDs help clients/support correlate with logs/traces, but should not be used as high-cardinality metric labels.
 
-### 4.1. Exception handling tập trung
+### 4.1. Centralized Exception Handling
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ~~~java
 @RestControllerAdvice
@@ -248,84 +248,84 @@ public class ApiExceptionHandler {
 }
 ~~~
 
-Đây là ví dụ rút gọn. Cần thêm handler cho lỗi domain, conflict, authentication/authorization, malformed JSON, upstream timeout và lỗi không mong đợi. Không expose exception message gốc nếu message có thể chứa dữ liệu nhạy cảm.
+This is an abbreviated example. Add handlers for domain errors, conflicts, authentication/authorization, malformed JSON, upstream timeouts, and unexpected errors. Do not expose raw exception messages if they might contain sensitive data.
 
-### 4.2. Timeout trong response contract
+### 4.2. Timeouts in the Response Contract
 
-Nếu service gọi dependency và hết timeout, cần chọn status phù hợp theo vai trò:
-- API trực tiếp phụ thuộc upstream và không thể hoàn thành: thường 503 hoặc 504 theo contract và vị trí gateway.
-- API nhận command bất đồng bộ nhưng đã lưu durable job: có thể trả 202 và operation resource.
-- Request client hết thời gian chờ: client có thể không biết server đã commit hay chưa.
+If a service calls a dependency and hits a timeout, choose the appropriate status based on role:
+- API directly depends on upstream and cannot complete: typically 503 or 504 depending on contract and gateway position.
+- API receives an async command and has persisted a durable job: can return 202 and an operation resource.
+- Client request times out while waiting: the client may not know whether the server committed or not.
 
-Không biến mọi timeout thành 500. Cần phân biệt timeout nội bộ, timeout upstream, caller cancellation và deadline đã hết. Error code ổn định giúp client xử lý mà không phải parse text.
+Do not turn every timeout into 500. Distinguish internal timeouts, upstream timeouts, caller cancellations, and expired deadlines. Stable error codes help clients handle failures without parsing text.
 
-## 5. Timeout là nhiều giới hạn khác nhau
+## 5. Timeouts Are Several Distinct Limits
 
-Một HTTP call có nhiều giai đoạn. Tên gọi trong thư viện có thể khác nhau, nên cần đọc semantics của client và phiên bản đang dùng.
+An HTTP call has multiple stages. Library terminology varies, so read the semantics of the specific client and version in use.
 
-| Timeout | Giới hạn điều gì? | Rủi ro nếu không đặt |
+| Timeout | What It Limits | Risk If Omitted |
 | --- | --- | --- |
-| Pool acquisition | Thời gian chờ lấy connection từ pool | Request xếp hàng vô hạn khi pool cạn |
-| Connect | Thời gian thiết lập kết nối TCP | Chờ lâu khi host/network không thể kết nối |
-| TLS handshake | Thời gian hoàn tất TLS nếu client expose riêng | Kết nối bảo mật bị treo ở handshake |
-| Response/header | Thời gian chờ response hoặc headers từ server | Chờ upstream phản hồi quá lâu |
-| Read/socket | Khoảng chờ dữ liệu tiếp theo từ socket | Body stream có thể dừng giữa chừng |
-| Write | Thời gian gửi request/body | Upload hoặc socket ghi bị kẹt |
-| Request/call deadline | Giới hạn tổng thời gian của một lần gọi theo semantics client | Các giai đoạn riêng lẻ đều có giới hạn nhưng tổng vẫn quá dài |
-| End-to-end deadline | Ngân sách của toàn bộ business request qua nhiều service | Mỗi hop chờ hợp lệ nhưng tổng trải nghiệm vượt SLO |
+| Pool acquisition | Time waiting to borrow a connection from the pool | Requests queue indefinitely when pool is exhausted |
+| Connect | Time to establish TCP connection | Long waits when host/network is unreachable |
+| TLS handshake | Time to complete TLS if exposed separately by client | Secure connections hang during handshake |
+| Response/header | Time waiting for response or headers from server | Waiting too long for upstream to respond |
+| Read/socket | Interval waiting for next data from socket | Body stream can stall midway |
+| Write | Time sending request/body | Uploads or socket writes stall |
+| Request/call deadline | Overall time limit for one call per client semantics | Individual stages are bounded, yet total remains too long |
+| End-to-end deadline | Budget for the entire business request across services | Each hop waits within its limit, yet total violates SLO |
 
-Không phải client nào cũng có một setting riêng cho mọi loại timeout. Một số thư viện dùng response timeout, socket timeout hoặc call timeout với semantics khác nhau. Phải kiểm tra version và tài liệu API thực tế, không copy một cấu hình sang thư viện khác rồi giả định tương đương.
+Not every client exposes a separate setting for every timeout type. Some libraries use response timeout, socket timeout, or call timeout with different semantics. Check actual version docs and APIs—never copy a configuration to another library assuming equivalence.
 
-### 5.1. Connect timeout
+### 5.1. Connect Timeout
 
-Connect timeout giới hạn thời gian thiết lập kết nối. Nó không giới hạn thời gian server xử lý request sau khi kết nối đã thành công.
+Connect timeout limits connection establishment time. It does not limit how long the server takes to process the request after the connection succeeds.
 
-Ví dụ:
-- Service A mở kết nối tới B.
-- TCP connect hoàn thành trong 20 ms.
-- B nhận request nhưng xử lý 10 giây.
-- Connect timeout 300 ms không ngăn A chờ response 10 giây.
+Example:
+- Service A opens a connection to B.
+- TCP connect finishes in 20 ms.
+- B accepts the request but processes for 10 seconds.
+- A 300 ms connect timeout does not stop A from waiting 10 seconds for the response.
 
-### 5.2. Pool acquisition timeout
+### 5.2. Pool Acquisition Timeout
 
-HTTP client thường tái sử dụng connection. Khi mọi connection trong pool đang bận, request mới có thể chờ tới khi có connection rảnh. Đây là một hàng đợi riêng.
+HTTP clients typically reuse connections. When all connections in the pool are busy, a new request waits until one becomes free. This is a separate queue.
 
-Nếu pool tối đa 50 connections và 50 request đều bị upstream giữ 5 giây, request thứ 51 có thể chờ pool dù network và upstream vẫn hoạt động. Cần đặt pending/acquire timeout và giới hạn concurrency.
+If the pool maxes at 50 connections and 50 requests are all held by upstream for 5 seconds, the 51st request can stall waiting for the pool even while network and upstream are functioning. Set a pending/acquire timeout and bound concurrency.
 
-### 5.3. Response/read timeout
+### 5.3. Response/Read Timeout
 
-Response timeout thường giới hạn thời gian chờ response hoặc khoảng chờ dữ liệu, tùy client. Socket read timeout có thể là khoảng thời gian không nhận được dữ liệu; nếu server gửi một ít dữ liệu đều đặn, tổng thời gian stream vẫn có thể dài.
+Response timeout typically bounds waiting for the response or intervals between data, depending on the client. Socket read timeout can be an inactivity interval without receiving bytes; if the server trickles a little data steadily, total stream duration can still be long.
 
-Với streaming response hoặc tải file lớn, cần hiểu rõ semantics giữa idle timeout và total deadline. Một timeout 1 giây cho mỗi lần read không nhất thiết giới hạn toàn bộ download ở 1 giây.
+For streaming responses or large file downloads, understand the semantics between idle timeout and total deadline. A 1-second timeout per read does not necessarily cap the entire download at 1 second.
 
-### 5.4. Request/call timeout
+### 5.4. Request/Call Timeout
 
-Một số client hỗ trợ deadline tổng cho một lần HTTP exchange. Đây là lớp quan trọng để giới hạn cả connect, gửi và nhận theo semantics của thư viện. Tuy nhiên, không được giả định mọi API request timeout bao trùm mọi hoạt động xử lý body hoặc mọi callback; kiểm tra docs và test trên version thực tế.
+Some clients support an overall deadline for a single HTTP exchange. This is a crucial layer to bound connect, send, and receive per library semantics. However, do not assume every request timeout API covers all body processing or callbacks; verify docs and test on the actual version.
 
-### 5.5. End-to-end deadline
+### 5.5. End-to-End Deadline
 
-Một request từ gateway qua order-service, inventory-service và payment-service có thể tiêu thụ thời gian ở nhiều hop. Cần truyền ngân sách deadline hoặc remaining timeout để service con biết thời gian còn lại. Nếu mỗi service tự đặt 5 giây, một call chain nhiều tầng có thể kéo dài vượt xa SLO.
+A request from gateway through order-service, inventory-service, and payment-service consumes time across multiple hops. Propagate a deadline budget or remaining timeout so downstream services know how much time remains. If every service hardcodes 5 seconds, a multi-tier call chain can stretch far beyond the SLO.
 
-## 6. Phân bổ ngân sách thời gian
+## 6. Allocating the Time Budget
 
-Giả sử client có timeout tổng 3 giây. Gateway dành 200 ms cho auth/routing và 2,8 giây cho backend. order-service cần:
-- 150 ms xử lý và truy vấn local.
-- Tối đa 700 ms cho inventory.
-- Tối đa 900 ms cho payment.
-- 250 ms cho ghi order và trả response.
-- Phần còn lại cho network, scheduling và biến động.
+Suppose the client has a 3-second total timeout. The gateway reserves 200 ms for auth/routing and 2.8 seconds for the backend. order-service needs:
+- 150 ms for local processing and queries.
+- At most 700 ms for inventory.
+- At most 900 ms for payment.
+- 250 ms for saving the order and returning the response.
+- Remaining margin for network, scheduling, and variance.
 
-Đây là ví dụ minh họa; các con số phải dựa trên latency baseline, SLO, workload và tail distribution.
+These are illustrative numbers; actual figures must be based on latency baselines, SLOs, workloads, and tail distributions.
 
-Một nguyên tắc quan trọng:
-- Timeout downstream phải nhỏ hơn deadline còn lại của caller.
-- Timeout ở service nên đủ chừa thời gian serialize response và cleanup.
-- Không cộng retry vô hạn vào ngân sách.
-- Không cấu hình mọi hop cùng một timeout lớn.
-- Có safety margin cho queueing, network và scheduler.
-- Phải xem p95/p99, không chỉ average.
+Key principles:
+- Downstream timeouts must be smaller than the caller's remaining deadline.
+- A service's timeout should leave enough time to serialize responses and clean up.
+- Do not add unbounded retries into the budget.
+- Do not configure every hop with the same large timeout.
+- Keep a safety margin for queueing, network, and scheduling.
+- Inspect p95/p99, not just averages.
 
-### 6.1. Ví dụ ngân sách theo tầng
+### 6.1. Layered Budget Example
 
 ~~~text
 Mobile/client deadline:          3.0 s
@@ -338,41 +338,41 @@ Mobile/client deadline:          3.0 s
   gateway/client reserve:         0.2 s
 ~~~
 
-Các bước trong order-service có thể tuần tự hoặc song song; nếu song song, cách tính tổng budget khác nhưng vẫn phải kiểm soát fan-out và cancellation. Không lấy tổng timeout của các nhánh song song rồi cho rằng caller có thể chờ lâu hơn deadline.
+Steps inside order-service can be sequential or parallel; if parallel, total budget calculation differs, yet fan-out and cancellation must still be controlled. Never sum parallel branch timeouts or assume the caller can wait longer than the deadline.
 
-### 6.2. Deadline propagation
+### 6.2. Deadline Propagation
 
-Có thể truyền deadline tuyệt đối hoặc remaining duration qua request context/header nội bộ. Nếu truyền timestamp, các máy phải xử lý clock skew; nếu truyền remaining duration, mỗi hop phải trừ thời gian đã tiêu thụ và không reset về giá trị ban đầu.
+You can pass an absolute deadline or remaining duration via request context/internal headers. When passing timestamps, machines must handle clock skew; when passing remaining duration, each hop must subtract elapsed time and never reset back to the initial value.
 
-Header nội bộ không tự đáng tin chỉ vì tên bắt đầu bằng X. Gateway/service mesh nên xóa hoặc ghi đè header do client gửi, sau đó tạo context đáng tin. Không cho client kéo dài deadline vượt giới hạn policy của server.
+Internal headers are not trustworthy merely because they start with X. Gateways/service meshes should strip or overwrite client-supplied headers, then establish trusted context. Do not allow clients to extend deadlines past server policy limits.
 
-### 6.3. Không chỉ dựa vào client timeout
+### 6.3. Do Not Rely Only on Client Timeouts
 
-Nếu client timeout sau 2 giây, server có thể vẫn tiếp tục chạy và ghi database sau đó. Với request đã bị caller hủy, ứng dụng cần xử lý cancellation/interrupt phù hợp và xác định operation có được phép tiếp tục hay không.
+If a client times out after 2 seconds, the server may still keep running and write to the database afterward. For caller-cancelled requests, the application should handle cancellation/interruption appropriately and decide whether the operation is allowed to continue.
 
-Đối với command ghi dữ liệu:
-- Kiểm tra idempotency key.
-- Có thể lưu trạng thái operation và trả 202.
-- Không giả định timeout nghĩa là transaction rollback.
-- Có endpoint tra cứu kết quả nếu client không biết commit đã xảy ra chưa.
-- Dùng transaction và outbox để bảo đảm side effect nhất quán.
+For state-mutating commands:
+- Check the idempotency key.
+- Persist operation state and return 202 if appropriate.
+- Never assume timeout implies transaction rollback.
+- Provide a status lookup endpoint if the client does not know whether commit occurred.
+- Use transactions and outboxes to keep side effects consistent.
 
-## 7. Cấu hình HTTP client trong Spring: chọn đúng API
+## 7. Configuring HTTP Clients in Spring: Choosing the Right API
 
-Các lựa chọn thường gặp:
-- **RestClient:** API đồng bộ hiện đại của Spring Framework 6.1+, phù hợp request/response blocking.
-- **WebClient:** API reactive/non-blocking, phù hợp streaming và hệ thống reactive.
-- **RestTemplate:** API đồng bộ cũ, vẫn tồn tại trong nhiều codebase; nên xem lộ trình framework và chuẩn của dự án.
-- **JDK HttpClient:** HTTP client của Java, có thể tích hợp qua request factory hoặc dùng trực tiếp.
-- **Apache HttpClient 5 / Jetty client / Reactor Netty:** cung cấp connection pooling và timeout controls theo implementation.
+Common options:
+- **RestClient:** modern synchronous API in Spring Framework 6.1+, suitable for blocking request/response.
+- **WebClient:** reactive/non-blocking API, suitable for streaming and reactive stacks.
+- **RestTemplate:** legacy synchronous API still present in many codebases; review framework roadmap and project standards.
+- **JDK HttpClient:** Java's built-in HTTP client, usable via a request factory or directly.
+- **Apache HttpClient 5 / Jetty client / Reactor Netty:** provide connection pooling and timeout controls per implementation.
 
-Không cần dùng WebClient chỉ vì hệ thống có nhiều service. Nếu application đang dùng Spring MVC và call đồng bộ, RestClient có thể đơn giản hơn. WebClient trong ứng dụng blocking vẫn có thể bị gọi theo cách block, làm mất lợi ích reactive nếu không thiết kế phù hợp.
+Do not use WebClient simply because a system has multiple services. If an application uses Spring MVC and synchronous calls, RestClient can be simpler. Calling WebClient in a blocking manner inside a blocking application loses reactive benefits if not designed appropriately.
 
-Phiên bản Spring Boot/Spring Framework quyết định API khả dụng. RestClient được giới thiệu trong Spring Framework 6.1; các cấu hình request factory và client connector phải tương thích dependency version. Trước khi copy snippet, kiểm tra BOM và phiên bản thư viện đang dùng.
+The Spring Boot/Spring Framework version determines available APIs. RestClient was introduced in Spring Framework 6.1; request factory and client connector configurations must match dependency versions. Before copying snippets, check the BOM and library versions in use.
 
-## 8. RestClient với Apache HttpClient 5: cấu hình pool và timeout
+## 8. RestClient with Apache HttpClient 5: Configuring Pool and Timeouts
 
-Ví dụ dưới đây minh họa Spring Framework 6.1+ và Apache HttpClient 5. Tên method và package có thể thay đổi theo minor version; cần dùng dependency version được Spring Boot BOM quản lý.
+The example below illustrates Spring Framework 6.1+ and Apache HttpClient 5. Method names and packages may vary across minor versions; use dependency versions managed by the Spring Boot BOM.
 
 ~~~java
 @Configuration
@@ -417,18 +417,18 @@ public class PartnerHttpConfiguration {
 }
 ~~~
 
-Các import chính thuộc Apache HttpClient 5 và Spring HTTP client. Ví dụ giả định dependency Apache HttpClient 5 đã được khai báo. Cần kiểm tra constructor và timeout types theo đúng phiên bản Spring/HttpClient trong dự án.
+Main imports belong to Apache HttpClient 5 and Spring HTTP client. The example assumes the Apache HttpClient 5 dependency is declared. Verify constructors and timeout types against the project's exact Spring/HttpClient versions.
 
-Ý nghĩa các giá trị minh họa:
-- Connect 300 ms: giới hạn thiết lập kết nối.
-- Socket 900 ms: giới hạn chờ dữ liệu socket theo semantics của client.
-- Pool acquisition 150 ms: giới hạn chờ connection từ pool.
-- Response 900 ms: giới hạn chờ phản hồi theo RequestConfig.
-- Pool tổng 100, tối đa 30 connection mỗi route: giới hạn concurrency connection.
+Meaning of the illustrative values:
+- Connect 300 ms: limits connection establishment.
+- Socket 900 ms: limits waiting for socket data per client semantics.
+- Pool acquisition 150 ms: limits waiting for a connection from the pool.
+- Response 900 ms: limits waiting for response per RequestConfig.
+- Total pool 100, max 30 connections per route: limits connection concurrency.
 
-Các con số không phải mặc định production. Chọn theo latency distribution, traffic, downstream capacity và tổng deadline. Nếu response body streaming, cần xem socket timeout và response timeout thực tế tương tác ra sao.
+These numbers are not production defaults. Choose them based on latency distribution, traffic, downstream capacity, and total deadline. If streaming response bodies, examine how socket timeout and response timeout interact in practice.
 
-### 8.1. Gọi API qua RestClient
+### 8.1. Calling APIs via RestClient
 
 ~~~java
 @Service
@@ -455,27 +455,27 @@ public class PartnerCatalogClient {
 }
 ~~~
 
-Cần thêm DTO, exception và mapping lỗi tương ứng. Với lỗi 4xx/5xx, RestClient có thể ném exception theo default status handler; custom handler giúp chuẩn hóa lỗi domain. Không nên bắt mọi exception rồi trả null, vì sẽ làm mất thông tin timeout, lỗi giao thức và lỗi nghiệp vụ.
+Add corresponding DTOs, exceptions, and error mappings. For 4xx/5xx errors, RestClient throws exceptions via default status handlers; custom handlers standardize domain errors. Do not catch all exceptions and return null, as this loses timeout, protocol error, and business error information.
 
-### 8.2. Connection pool là tài nguyên có giới hạn
+### 8.2. Connection Pools Are Finite Resources
 
-Pool size quá nhỏ làm request chờ lâu; quá lớn có thể làm upstream quá tải hoặc vượt giới hạn file descriptor/connection. Cần đo:
-- leased/active connections.
-- available/idle connections.
-- pending acquisition.
-- acquisition latency và timeout.
-- connection reuse/eviction.
-- số connection theo route/host.
+Pools that are too small make requests wait longer; pools that are too large can overload upstream or exceed file descriptor/connection limits. Measure:
+- Leased/active connections.
+- Available/idle connections.
+- Pending acquisitions.
+- Acquisition latency and timeouts.
+- Connection reuse/eviction.
+- Connections per route/host.
 
-Đặt maxConnPerRoute theo năng lực dependency, không chỉ theo số thread của ứng dụng. Nếu upstream giới hạn 50 concurrent requests, client pool 500 không tạo ra thêm capacity thật.
+Size maxConnPerRoute according to dependency capacity, not just application thread count. If upstream caps concurrency at 50 requests, a client pool of 500 creates no extra real capacity.
 
-### 8.3. Idle eviction và connection lifetime
+### 8.3. Idle Eviction and Connection Lifetime
 
-Connection có thể bị đóng bởi load balancer hoặc server khi idle. Client cần chiến lược validate/evict connection stale, TTL hoặc connection lifetime phù hợp. Không đặt lifetime tùy tiện thấp đến mức liên tục handshake, cũng không giữ connection mãi bất chấp hạ tầng giữa đường.
+Connections can be closed by load balancers or servers when idle. Clients need strategies to validate/evict stale connections, TTLs, or appropriate connection lifetimes. Do not set lifetimes arbitrarily low causing constant handshakes, nor hold connections forever regardless of intermediate infrastructure.
 
-## 9. RestClient với JDK HttpClient
+## 9. RestClient with JDK HttpClient
 
-Java HttpClient hỗ trợ connect timeout ở cấp client và request timeout ở cấp HttpRequest. Ví dụ:
+Java HttpClient supports connect timeout at the client level and request timeout at the HttpRequest level. Example:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -496,13 +496,13 @@ HttpResponse<String> response = client.send(
 );
 ~~~
 
-Connect timeout giới hạn kết nối; request timeout giới hạn thời gian của request theo semantics JDK HttpClient. Nó không cung cấp đầy đủ các knob quản lý connection-pool acquisition như Apache pool. Nếu cần pool limits, connection reuse policy hoặc socket-specific control chi tiết, hãy cân nhắc implementation client khác.
+Connect timeout bounds connection establishment; request timeout bounds request duration per JDK HttpClient semantics. It does not expose the full set of connection-pool acquisition knobs found in Apache's pool. If detailed pool limits, connection reuse policies, or socket-specific controls are needed, consider another client implementation.
 
-JDK HttpClient có API đồng bộ và bất đồng bộ. Với sendAsync, phải xử lý CompletionStage, cancellation và exception đúng cách. Không chặn event-loop hoặc thread pool dùng chung bằng thao tác blocking không có giới hạn.
+JDK HttpClient has both synchronous and asynchronous APIs. With sendAsync, properly handle CompletionStage, cancellation, and exceptions. Never block event loops or shared thread pools with unbounded blocking operations.
 
-## 10. WebClient với Reactor Netty: timeout và connection pool
+## 10. WebClient with Reactor Netty: Timeouts and Connection Pools
 
-WebClient phù hợp với ứng dụng reactive hoặc khi cần streaming/non-blocking I/O. Reactor Netty cho phép cấu hình connection pool, connect timeout và response timeout.
+WebClient fits reactive applications or when streaming/non-blocking I/O is needed. Reactor Netty lets you configure connection pools, connect timeouts, and response timeouts.
 
 ~~~java
 @Configuration
@@ -529,9 +529,9 @@ public class PartnerWebClientConfiguration {
 }
 ~~~
 
-Đây là cấu hình minh họa cho Reactor Netty. Nếu cần idle read/write timeout riêng, có thể cấu hình handler phù hợp, nhưng cần kiểm tra lifecycle và tác động tới connection reuse. Không thêm ReadTimeoutHandler một cách máy móc cho mọi call mà không hiểu nó đo idle socket hay tổng thời gian.
+This is an illustrative configuration for Reactor Netty. If separate idle read/write timeouts are needed, configure appropriate handlers while checking lifecycle and impact on connection reuse. Do not mechanically add ReadTimeoutHandler to every call without understanding whether it measures idle socket time or total duration.
 
-### 10.1. Gọi WebClient với deadline tổng
+### 10.1. Calling WebClient with an Overall Deadline
 
 ~~~java
 public Mono<PartnerProduct> getProduct(String productId) {
@@ -543,76 +543,76 @@ public Mono<PartnerProduct> getProduct(String productId) {
 }
 ~~~
 
-Toán tử timeout trên publisher giới hạn thời gian chờ ở reactive chain và phát TimeoutException nếu vượt quá. Nó không thay thế cấu hình connect/pool timeout và không bảo đảm server đã dừng xử lý side effect. Cần kiểm tra cancellation có được truyền tới connector và downstream operation theo đúng phiên bản.
+The timeout operator on the publisher limits wait time in the reactive chain and emits TimeoutException if exceeded. It does not replace connect/pool timeout configs and does not guarantee the server stopped processing side effects. Verify how cancellation propagates to the connector and downstream operations in your exact version.
 
-### 10.2. Không trộn blocking và reactive tùy tiện
+### 10.2. Do Not Arbitrarily Mix Blocking and Reactive
 
-Một controller Spring MVC gọi WebClient rồi block có thể giữ servlet thread trong lúc chờ, nên vẫn phải đặt timeout và cân nhắc pool/thread capacity. Một controller WebFlux gọi JDBC blocking trên event-loop có thể làm nghẽn toàn bộ event loop.
+A Spring MVC controller calling WebClient and blocking holds a servlet thread while waiting, so timeouts and pool/thread capacities still matter. A WebFlux controller making blocking JDBC calls on the event loop can stall the entire event loop.
 
-Chọn mô hình đồng bộ hoặc reactive nhất quán với stack. Nếu phải tích hợp blocking dependency trong reactive flow, dùng scheduler phù hợp và giới hạn concurrency; không chỉ đổi RestTemplate thành WebClient rồi cho rằng service đã non-blocking.
+Choose a synchronous or reactive model consistent with your stack. If integrating a blocking dependency inside a reactive flow, use an appropriate scheduler and bound concurrency; do not simply swap RestTemplate for WebClient and assume the service is now non-blocking.
 
-## 11. Read timeout, response timeout và total timeout khác nhau
+## 11. Read Timeout, Response Timeout, and Total Timeout Differ
 
-Ví dụ server gửi response body từng chunk mỗi 500 ms trong 30 giây:
-- Idle read timeout 1 giây có thể không kích hoạt vì luôn có dữ liệu trong khoảng ngắn.
-- Total call deadline 2 giây sẽ giới hạn toàn bộ thời gian chờ theo semantics client.
-- Gateway timeout 3 giây có thể hủy request phía caller, nhưng server/upstream vẫn có thể tiếp tục.
-- Client disconnect có thể không dừng một query hoặc side effect đã chạy ở server.
+Suppose a server sends a response body one chunk every 500 ms for 30 seconds:
+- A 1-second idle read timeout may never trigger because data keeps arriving within short intervals.
+- A 2-second total call deadline limits the total waiting time per client semantics.
+- A 3-second gateway timeout may cancel the caller-side request, while the server/upstream may keep running.
+- Client disconnect may not stop a query or side effect already executing on the server.
 
-Với download/streaming:
-- Đặt idle timeout để phát hiện kết nối đứng.
-- Đặt total deadline nếu nghiệp vụ có giới hạn tổng.
-- Có cơ chế resume/range hoặc chunking nếu file lớn.
-- Giới hạn kích thước và tốc độ.
-- Hủy stream/giải phóng tài nguyên khi caller cancel.
+For downloads/streaming:
+- Set an idle timeout to detect stalled connections.
+- Set a total deadline if the business operation has an overall limit.
+- Support resume/range or chunking for large files.
+- Limit size and throughput.
+- Cancel streams/release resources when the caller cancels.
 
-Với long polling, server-sent events hoặc WebSocket, timeout policy khác request/response ngắn. Không áp dụng cùng một deadline vài giây nếu giao thức yêu cầu kết nối dài; thay vào đó cấu hình heartbeat, idle timeout, reconnect và resource limits.
+For long polling, server-sent events, or WebSockets, timeout policies differ from short request/response calls. Do not apply a few-second deadline when the protocol requires long-lived connections; instead configure heartbeats, idle timeouts, reconnects, and resource limits.
 
-## 12. Timeout cho database và các dependency khác
+## 12. Timeouts for Databases and Other Dependencies
 
-HTTP timeout không đủ nếu service còn gọi:
-- JDBC/database.
-- Redis/cache.
-- Kafka producer/consumer.
+HTTP timeouts are insufficient if a service also calls:
+- JDBC/databases.
+- Redis/caches.
+- Kafka producers/consumers.
 - Object storage.
-- External payment/email.
-- DNS hoặc identity provider.
+- External payment/email providers.
+- DNS or identity providers.
 
-Với JDBC, cần kiểm soát connection acquisition, statement/query timeout, transaction timeout và pool. Với Redis cần connect/command timeout và pool borrow timeout. Với Kafka cần delivery timeout, request timeout và consumer poll settings theo mục tiêu. Các tên config cụ thể phụ thuộc client/version.
+For JDBC, control connection acquisition, statement/query timeout, transaction timeout, and pools. For Redis, configure connect/command timeouts and pool borrow timeouts. For Kafka, configure delivery timeout, request timeout, and consumer poll settings per goals. Exact property names depend on client/version.
 
-Không đặt một timeout duy nhất cho toàn bộ dependency. Query đọc đơn giản, payment authorization và export file có latency profile khác nhau. Timeout cần gắn với operation và business priority.
+Do not set a single timeout across all dependencies. Simple read queries, payment authorizations, and file exports have different latency profiles. Timeouts must align with operations and business priorities.
 
-### 12.1. Timeout và transaction
+### 12.1. Timeouts and Transactions
 
-Nếu một transaction database đang mở trong lúc gọi HTTP downstream, connection/lock có thể bị giữ lâu. Tránh mở transaction rồi gọi một dependency chậm nếu có thể. Cân nhắc tách bước, outbox/saga, optimistic concurrency và commit boundary phù hợp.
+If a database transaction stays open while making downstream HTTP calls, connections/locks can be held for a long time. Avoid opening a transaction and then calling a slow dependency whenever possible. Consider splitting steps, outbox/sagas, optimistic concurrency, and proper commit boundaries.
 
-### 12.2. Cancellation không đồng nghĩa rollback
+### 12.2. Cancellation Does Not Mean Rollback
 
-Client timeout có thể xảy ra sau khi server đã commit. Database statement cancel có thể không được gửi hoặc không thể dừng kịp. Một payment provider có thể đã authorize dù client không nhận response.
+Client timeouts can occur after the server has already committed. Database statement cancellation might not be delivered or stop execution in time. A payment provider might have authorized even though the client never received the response.
 
-Với command có side effect, thiết kế:
-- Idempotency key duy nhất theo business operation.
-- Tra cứu trạng thái giao dịch.
-- Retry cùng key thay vì tạo operation mới.
-- Reconciliation với provider.
-- Outbox và state machine cho quy trình nhiều bước.
+For commands with side effects, design:
+- Unique idempotency keys per business operation.
+- Transaction status lookups.
+- Retrying with the same key rather than creating a new operation.
+- Reconciliation with providers.
+- Outboxes and state machines for multi-step flows.
 
-## 13. Retry: chỉ dùng khi có cơ sở
+## 13. Retries: Use Only with Sound Justification
 
-Timeout là tín hiệu call không hoàn thành trong deadline. Retry có thể giúp khi lỗi tạm thời, nhưng cũng có thể khuếch đại tải và tạo side effect trùng.
+A timeout signals that a call did not complete within its deadline. Retries can help with transient failures, yet they can also amplify load and create duplicate side effects.
 
-Một policy retry cần:
-- Allowlist lỗi có thể retry.
-- Số lần retry nhỏ và giới hạn tổng thời gian.
+A retry policy needs:
+- An allowlist of retryable errors.
+- Small retry count and total time cap.
 - Exponential backoff.
-- Jitter để tránh đồng loạt retry.
-- Retry budget theo service/operation.
-- Idempotency cho write operation.
-- Respect Retry-After với 429/503 khi phù hợp.
-- Không retry lỗi validation, auth hoặc các 4xx không thể phục hồi.
-- Không retry khi deadline đã hết.
+- Jitter to prevent synchronized retry bursts.
+- Per-service/operation retry budgets.
+- Idempotency for write operations.
+- Respect for Retry-After on 429/503 when appropriate.
+- No retries on validation, auth, or unrecoverable 4xx errors.
+- No retries once the deadline has expired.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~text
 deadline = now + 2 seconds
@@ -642,83 +642,83 @@ while attempt < 2:
     attempt += 1
 ~~~
 
-Đây là nguyên lý, không phải mã production. Không dùng Thread.sleep trên servlet/event-loop thread; dùng scheduler hoặc resilience library phù hợp. Cần bảo đảm mỗi attempt không vượt remaining deadline.
+This illustrates the principle, not production code. Do not use Thread.sleep on servlet/event-loop threads; use an appropriate scheduler or resilience library. Ensure each attempt does not exceed the remaining deadline.
 
-### 13.1. Retry storm
+### 13.1. Retry Storms
 
-Giả sử service có 1.000 request/giây, mỗi request retry 3 lần khi dependency chậm. Upstream có thể nhận tới 4.000 request/giây trong khi capacity đang giảm. Nhiều service trong call chain cùng retry sẽ nhân tải lên theo cấp số nhân.
+Suppose a service receives 1,000 requests/second and each retries 3 times when a dependency slows down. Upstream may receive up to 4,000 requests/second right while its capacity is degraded. Multiple services in a call chain retrying together multiplies load exponentially.
 
-Giải pháp:
-- Retry một tầng được chọn, không phải mọi tầng.
-- Giới hạn số attempt và tổng retry budget.
-- Backoff với jitter.
-- Circuit breaker khi lỗi vượt ngưỡng.
-- Bulkhead và admission control.
-- Không retry request đã quá deadline.
-- Dùng idempotency key cho command.
+Mitigations:
+- Retry at one chosen layer, not every layer.
+- Cap attempt counts and total retry budgets.
+- Backoff with jitter.
+- Circuit breakers when error thresholds are crossed.
+- Bulkheads and admission control.
+- Never retry requests past their deadline.
+- Use idempotency keys for commands.
 
-## 14. Circuit breaker, bulkhead và rate limit
+## 14. Circuit Breakers, Bulkheads, and Rate Limits
 
-Timeout giới hạn một call; circuit breaker ngăn liên tục gọi dependency đang lỗi. Bulkhead cách ly tài nguyên của từng dependency hoặc workload. Rate limit giới hạn tốc độ đầu vào.
+Timeouts bound a single call; circuit breakers prevent repeatedly calling a failing dependency. Bulkheads isolate resources per dependency or workload. Rate limits cap incoming request rates.
 
-**Circuit breaker** thường có ba trạng thái:
-- Closed: cho phép call, theo dõi lỗi/latency.
-- Open: chặn call tạm thời và trả lỗi/fallback nhanh.
-- Half-open: cho một số probe thử để xác định dependency đã phục hồi chưa.
+**Circuit breakers** typically have three states:
+- Closed: permits calls while monitoring errors/latency.
+- Open: temporarily blocks calls and returns errors/fallbacks quickly.
+- Half-open: allows a limited number of probes to determine whether the dependency has recovered.
 
-**Bulkhead** có thể giới hạn concurrent calls hoặc tách thread pool/pool connection cho dependency. Nếu payment chậm, nó không nên chiếm hết tài nguyên khiến catalog cũng ngừng phục vụ.
+**Bulkheads** can limit concurrent calls or isolate thread pools/connection pools per dependency. If payment slows down, it should not consume all resources and take down catalog as well.
 
-**Rate limit** bảo vệ cả service và downstream khỏi burst. Cần phân biệt limit theo user, tenant, API key, route và global capacity.
+**Rate limits** protect both the service and downstream from bursts. Distinguish limits by user, tenant, API key, route, and global capacity.
 
-Timeout, breaker và bulkhead bổ trợ nhau:
-- Timeout ngăn call giữ tài nguyên quá lâu.
-- Bulkhead ngăn một dependency chiếm toàn bộ capacity.
-- Breaker giảm call tới dependency đã có dấu hiệu hỏng.
-- Rate limit kiểm soát tải đến.
-- Fallback cho phép degraded response khi nghiệp vụ cho phép.
+Timeouts, breakers, and bulkheads complement one another:
+- Timeouts stop calls from holding resources too long.
+- Bulkheads keep one dependency from exhausting total capacity.
+- Breakers shed calls to dependencies showing signs of failure.
+- Rate limits control incoming load.
+- Fallbacks allow degraded responses when business rules permit.
 
-Không cấu hình fallback trả dữ liệu giả hoặc xác nhận giao dịch thành công khi dependency thanh toán chưa xác minh.
+Never configure a fallback to return fabricated data or confirm a transaction as successful when the payment dependency has not verified it.
 
-## 15. Security khi xây dựng REST API và HTTP client
+## 15. Security When Building REST APIs and HTTP Clients
 
-### 15.1. Authentication và authorization
+### 15.1. Authentication and Authorization
 
-- Xác thực token/certificate theo issuer, audience, signature và expiry.
-- Kiểm tra permission trên từng resource/action.
-- Tenant identity phải được xác minh, không tin header client tự gửi.
-- Không để ID khó đoán thay thế authorization.
-- Giới hạn admin endpoints và Actuator.
-- Không trả thông tin tồn tại resource khác tenant qua lỗi khác biệt không chủ đích.
+- Validate tokens/certificates for issuer, audience, signature, and expiry.
+- Check permissions on every resource/action.
+- Verify tenant identity; never trust client-supplied headers.
+- Do not let hard-to-guess IDs substitute for authorization.
+- Restrict admin endpoints and Actuator.
+- Do not leak the existence of cross-tenant resources via unintended error differences.
 
-### 15.2. Input và output
+### 15.2. Inputs and Outputs
 
-- Validate size, type, format và content.
-- Giới hạn request body và multipart upload.
-- Chặn mass assignment bằng DTO riêng.
-- Không deserialize polymorphic type nguy hiểm tùy tiện.
-- Encode output phù hợp context.
-- Giới hạn page size, filter complexity và sort allowlist.
+- Validate size, type, format, and content.
+- Bound request bodies and multipart uploads.
+- Prevent mass assignment using dedicated DTOs.
+- Do not deserialize dangerous polymorphic types indiscriminately.
+- Encode outputs appropriately for context.
+- Cap page size, filter complexity, and sort allowlists.
 
-### 15.3. HTTP client và SSRF
+### 15.3. HTTP Clients and SSRF
 
-Nếu client nhận URL từ user hoặc cấu hình có thể bị thao túng, có nguy cơ Server-Side Request Forgery. Không cho request tùy ý tới localhost, metadata endpoint, private network hoặc internal admin service. Dùng allowlist host/scheme, DNS/IP validation phù hợp, egress policy và redirect validation.
+If a client accepts URLs from users or manipulable configuration, Server-Side Request Forgery risks arise. Disallow arbitrary requests to localhost, metadata endpoints, private networks, or internal admin services. Use host/scheme allowlists, proper DNS/IP validation, egress policies, and redirect validation.
 
-Không forward Authorization header hoặc cookie sang host khác chỉ vì client follow redirect. Cần xác định chính sách redirect và credential propagation.
+Do not forward Authorization headers or cookies to other hosts simply because a client follows a redirect. Define explicit redirect and credential propagation policies.
 
-### 15.4. Secret và logging
+### 15.4. Secrets and Logging
 
-- Lấy credentials từ secret manager.
-- Không hardcode token/password trong source hoặc YAML commit.
-- Không log Authorization, Cookie, payment data hoặc PII không cần thiết.
-- Redact headers/body trong HTTP wire logging.
-- Giữ correlation ID nhưng không log dữ liệu nhạy cảm cùng ID đó.
-- Xoay credential và giới hạn scope theo dependency.
+- Fetch credentials from a secret manager.
+- Never hardcode tokens/passwords in source or committed YAML.
+- Do not log Authorization, Cookie, payment data, or unnecessary PII.
+- Redact headers/bodies in HTTP wire logging.
+- Keep correlation IDs, but never log sensitive data alongside them.
+- Rotate credentials and scope privileges per dependency.
 
-## 16. Cấu hình timeout bên ngoài code
+## 16. Externalizing Timeout Configuration
 
-Không nên hardcode timeout trong mọi call site. Dùng configuration properties để có thể điều chỉnh theo môi trường, nhưng phải validate giá trị và giới hạn maximum.
+Do not hardcode timeouts at every call site. Use configuration properties so values can be tuned per environment while still validating inputs and enforcing maximum bounds.
 
-Ví dụ YAML:
+YAML example:
 
 ~~~yaml
 clients:
@@ -732,7 +732,7 @@ clients:
     max-connections-per-route: 30
 ~~~
 
-Ví dụ configuration properties:
+Configuration properties example:
 
 ~~~java
 @ConfigurationProperties(prefix = "clients.partner")
@@ -748,42 +748,42 @@ public record PartnerClientProperties(
 ) {}
 ~~~
 
-Đây là model cấu hình minh họa; cần bật configuration properties scanning/registration trong Spring Boot và bổ sung validation như timeout dương, totalTimeout lớn hơn các stage phù hợp, pool-per-route không vượt tổng pool. Không expose secret qua actuator configprops/env endpoints.
+This is an illustrative configuration model; enable configuration properties scanning/registration in Spring Boot and add validations such as positive timeouts, totalTimeout larger than appropriate stages, and per-route pool not exceeding total pool. Do not expose secrets via actuator configprops/env endpoints.
 
-### 16.1. Không để cấu hình môi trường phá vỡ deadline
+### 16.1. Do Not Let Environment Config Break Deadlines
 
-Staging có thể dùng timeout 5 giây vì test server chậm, production lại 1 giây; hoặc một override vô tình tăng lên 60 giây. Nên có policy giới hạn tối đa, log startup các giá trị không nhạy cảm, và dashboard/alert theo timeout configuration version.
+Staging might use a 5-second timeout because test servers are slow while production uses 1 second; or an override might accidentally bump it to 60 seconds. Enforce maximum-limit policies, log non-sensitive config values at startup, and maintain dashboards/alerts tracking timeout configuration versions.
 
-Thay đổi timeout cũng là thay đổi behavior và capacity. Cần review, test và rollout như một config change, không chỉ coi là chỉnh một con số.
+Changing a timeout is a behavior and capacity change. Review, test, and roll it out like a config change rather than treating it as just tweaking a number.
 
-## 17. API versioning và backward compatibility
+## 17. API Versioning and Backward Compatibility
 
-Một API công khai cần chính sách version:
-- URI version như /api/v1/orders.
-- Header/media type version nếu tổ chức có chuẩn.
+A public API needs a versioning policy:
+- URI versioning such as /api/v1/orders.
+- Header/media type versioning if standardized by the organization.
 - Backward-compatible additive changes.
-- Deprecation và sunset notice.
-- Contract tests với consumer.
-- Migration guide.
+- Deprecation and sunset notices.
+- Consumer contract tests.
+- Migration guides.
 
-Không phải mọi field mới đều an toàn. Thêm enum value có thể làm consumer cũ lỗi nếu deserialize nghiêm ngặt. Đổi optional thành required là breaking change. Đổi meaning/status transition có thể phá logic dù JSON schema không đổi.
+Not every new field is safe. Adding an enum value can break old consumers doing strict deserialization. Changing an optional field to required is a breaking change. Altering meaning/status transitions can break logic even if the JSON schema stays identical.
 
-Versioning không thay thế contract compatibility. Ghi rõ consumer nào dùng API, lịch deprecation và owner để tránh endpoint cũ tồn tại vô thời hạn.
+Versioning does not replace contract compatibility. Document which consumers use an API, deprecation schedules, and owners so old endpoints do not persist indefinitely.
 
-## 18. Idempotency cho POST và command API
+## 18. Idempotency for POST and Command APIs
 
-Timeout làm client không biết server đã xử lý xong hay chưa. Với POST tạo đơn, client có thể retry và tạo hai đơn nếu server không có cơ chế idempotency.
+Timeouts leave the client uncertain whether the server finished processing. On order creation POSTs, clients might retry and create two orders if the server lacks idempotency.
 
-Một flow:
-1. Client tạo idempotency key duy nhất cho một business intent.
-2. Gửi key trong header.
-3. Server lưu key cùng tenant, operation và request fingerprint.
-4. Nếu key đã xử lý với cùng payload, trả lại kết quả đã lưu.
-5. Nếu cùng key nhưng payload khác, trả conflict.
-6. Nếu operation đang chạy, trả trạng thái processing hoặc chờ trong deadline có giới hạn.
-7. TTL của idempotency record phải đủ dài theo retry window và nghĩa vụ nghiệp vụ.
+One flow:
+1. Client generates a unique idempotency key for a business intent.
+2. Sends the key in a header.
+3. Server stores the key alongside tenant, operation, and request fingerprint.
+4. If the key was already processed with the same payload, return the stored result.
+5. If the key matches but the payload differs, return conflict.
+6. If the operation is in flight, return a processing status or wait within a bounded deadline.
+7. The idempotency record TTL must cover the retry window and business obligations.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /api/v1/orders
@@ -791,68 +791,68 @@ Idempotency-Key: 7a5b0a4d-...
 Content-Type: application/json
 ~~~
 
-Idempotency key cần scope đúng tenant/user/operation và được lưu bền phù hợp. Chỉ lưu trong local memory hoặc cache dễ mất có thể không đủ bảo vệ khi failover.
+Idempotency keys must be scoped properly to tenant/user/operation and stored durably. Storing only in local memory or volatile caches may not protect across failovers.
 
-## 19. Quan sát REST API và HTTP client
+## 19. Observing REST APIs and HTTP Clients
 
-Một hệ thống timeout tốt cần biết call chậm ở đâu và vì sao. Nên đo:
-- Request rate theo route/method.
-- Success/error rate theo status và outcome.
+A well-timed system needs to know where calls are slow and why. Measure:
+- Request rate by route/method.
+- Success/error rate by status and outcome.
 - Server duration p50/p95/p99.
 - Client dependency duration p50/p95/p99.
-- Connect, pool acquire và response timeout count.
+- Connect, pool acquire, and response timeout counts.
 - Active/idle/pending connections.
-- Retry attempts và retry exhaustion.
+- Retry attempts and retry exhaustion.
 - Circuit breaker state/transitions.
-- Cancellation/deadline exceeded.
-- Request/response size.
-- Trace span cho downstream call.
-- Business completion rate.
+- Cancellations/deadlines exceeded.
+- Request/response sizes.
+- Trace spans for downstream calls.
+- Business completion rates.
 
-### 19.1. Phân biệt timeout ở các lớp
+### 19.1. Distinguishing Timeouts Across Layers
 
-Tên metric nên thể hiện timeout xảy ra ở:
+Metric names should indicate whether a timeout occurred at:
 - Gateway/client deadline.
 - Pool acquisition.
 - TCP connect.
-- TLS handshake nếu instrument được.
+- TLS handshake if instrumentable.
 - Response/read.
 - Application deadline.
 - Database statement/connection.
 - Async message processing deadline.
 
-Nếu chỉ có một counter tên http_timeout, incident responder không biết phải xem pool, network hay upstream.
+If there is only one counter named http_timeout, incident responders will not know whether to investigate pools, network, or upstream.
 
 ### 19.2. Tracing
 
-Một trace checkout có thể cho thấy:
+A checkout trace might show:
 - Gateway: 40 ms.
 - order-service local processing: 100 ms.
 - inventory HTTP call: 700 ms.
-- payment HTTP call: timeout sau 900 ms.
-- Order API trả 503 sau tổng 1,9 giây.
+- payment HTTP call: timeout after 900 ms.
+- Order API returns 503 after 1.9 seconds total.
 
-Span cần gắn dependency name, operation, status và timeout outcome. Không ghi request body chứa thông tin nhạy cảm vào trace. Parent span duration bao gồm child span; không cộng duration lồng nhau thành total latency.
+Spans should carry dependency name, operation, status, and timeout outcome. Do not record request bodies containing sensitive data in traces. Parent span duration includes child spans; do not sum nested durations into total latency.
 
-### 19.3. Cardinality và dữ liệu nhạy cảm
+### 19.3. Cardinality and Sensitive Data
 
-Không dùng orderId, userId, token, raw URL query hoặc exception message làm metric labels. Dùng route template như /orders/{orderId}, status class, dependency và outcome. Correlation ID phù hợp với logs/traces theo access policy hơn là metric labels.
+Never use orderId, userId, tokens, raw URL queries, or exception messages as metric labels. Use route templates like /orders/{orderId}, status class, dependency, and outcome. Correlation IDs belong in access-controlled logs/traces rather than metric labels.
 
-## 20. Kiểm thử timeout và REST contract
+## 20. Testing Timeouts and REST Contracts
 
-### 20.1. Controller tests
+### 20.1. Controller Tests
 
-Dùng MockMvc hoặc WebTestClient theo stack để kiểm tra:
-- HTTP method/route.
+Use MockMvc or WebTestClient depending on the stack to test:
+- HTTP methods/routes.
 - Request validation.
-- Status code.
-- Response schema.
+- Status codes.
+- Response schemas.
 - Problem Details.
 - Authentication/authorization.
-- Pagination/filter behavior.
-- Header và content negotiation.
+- Pagination/filtering behavior.
+- Headers and content negotiation.
 
-Ví dụ MockMvc minh họa:
+Illustrative MockMvc example:
 
 ~~~java
 mockMvc.perform(post("/api/v1/orders")
@@ -865,57 +865,57 @@ mockMvc.perform(post("/api/v1/orders")
         MediaType.APPLICATION_PROBLEM_JSON));
 ~~~
 
-Đoạn test yêu cầu Spring test setup và exception handler phù hợp. Không nên chỉ kiểm status code; kiểm tra errorCode/field errors theo contract.
+This snippet requires proper Spring test setup and exception handlers. Do not check status codes alone; verify errorCode/field errors per contract.
 
-### 20.2. Client timeout tests
+### 20.2. Client Timeout Tests
 
-Dùng mock HTTP server như WireMock hoặc MockWebServer để mô phỏng:
-- Connection không hoàn tất hoặc host không thể kết nối.
-- Response headers chậm.
-- Body đọc chậm theo chunk.
-- Server trả 500/503/429.
-- Connection pool bị giữ hết.
-- Server trả response rồi đóng socket.
-- Redirect tới host khác.
-- Request đã commit side effect nhưng response bị mất.
+Use a mock HTTP server like WireMock or MockWebServer to simulate:
+- Connection stalling or unreachable host.
+- Slow response headers.
+- Slow chunked body reads.
+- Server returning 500/503/429.
+- Exhausted connection pool.
+- Server sending response then closing the socket.
+- Redirects to another host.
+- Request committing side effects while response is lost.
 
-Kiểm tra:
-- Call kết thúc trong giới hạn kỳ vọng.
-- Exception/outcome được map đúng.
-- Connection được giải phóng.
-- Retry count không vượt policy.
-- Không tạo duplicate side effect.
-- Metric/tracing có timeout classification.
-- Thread/pool không bị rò sau nhiều lần test.
+Verify:
+- Call terminates within expected bounds.
+- Exceptions/outcomes are mapped properly.
+- Connections are released.
+- Retry counts do not exceed policy.
+- No duplicate side effects are created.
+- Metrics/traces classify timeouts properly.
+- Threads/pools do not leak after repeated test runs.
 
-### 20.3. Không chỉ test happy path
+### 20.3. Do Not Test Only the Happy Path
 
-Một client timeout cấu hình đúng trong trường hợp server chậm 10 giây nhưng vẫn có thể bị treo khi pool acquisition hoặc TLS handshake. Test cần bao phủ các giai đoạn mà client implementation thực sự cung cấp timeout.
+A client timeout configured properly for a server delaying 10 seconds can still hang during pool acquisition or TLS handshake. Tests must cover all stages where the client implementation actually provides timeout controls.
 
-### 20.4. Load test và saturation
+### 20.4. Load Testing and Saturation
 
-Khi tăng concurrency, đo:
-- Active threads và queue.
-- Pool leased/pending.
-- Timeout rate.
-- p95/p99.
+As concurrency increases, measure:
+- Active threads and queues.
+- Pool leased/pending counts.
+- Timeout rates.
+- p95/p99 latencies.
 - Upstream concurrency.
 - Retry amplification.
-- Memory và GC.
+- Memory and GC.
 
-Nếu timeout tăng khi pending acquisition tăng nhưng connect/response latency bình thường, có thể pool quá nhỏ hoặc downstream giữ connection lâu. Nếu pool không pending nhưng response timeout tăng, cần điều tra upstream/network.
+If timeouts rise alongside pending acquisitions while connect/response latencies look normal, the pool may be too small or downstream is holding connections too long. If the pool has no pending waits yet response timeouts rise, investigate upstream/network.
 
-## 21. Timeout trong async và message-driven API
+## 21. Timeouts in Async and Message-Driven APIs
 
-Không phải mọi thao tác nên giữ HTTP request mở tới khi hoàn tất. Với công việc dài:
-1. API xác thực và nhận command.
-2. Ghi durable job/operation state.
-3. Publish event qua outbox hoặc queue.
-4. Trả 202 Accepted cùng operation ID/Location.
-5. Client poll hoặc nhận webhook/event khi hoàn tất.
-6. Operation có status, deadline, retry policy và terminal state rõ.
+Not every operation should keep an HTTP request open until completion. For long-running work:
+1. API authenticates and accepts the command.
+2. Persists durable job/operation state.
+3. Publishes an event via outbox or queue.
+4. Returns 202 Accepted with an operation ID/Location.
+5. Client polls or receives a webhook/event upon completion.
+6. Operation has clear statuses, deadlines, retry policies, and terminal states.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -929,96 +929,96 @@ Content-Type: application/json
 }
 ~~~
 
-Client có thể gọi GET operation resource. Cần tránh polling quá dày; hỗ trợ backoff, webhook hoặc SSE khi phù hợp. Operation status cần được bảo vệ authorization và tenant scope.
+Clients can call GET on the operation resource. Avoid aggressive polling; support backoff, webhooks, or SSE when appropriate. Operation statuses must be protected by authorization and tenant scoping.
 
-### 21.1. Timeout của consumer
+### 21.1. Consumer Timeouts
 
-Worker cũng cần giới hạn:
+Workers also need limits:
 - Max processing duration.
-- Dependency call deadline.
-- Message visibility/lease/ack timeout.
-- Retry count và DLQ.
+- Dependency call deadlines.
+- Message visibility/lease/ack timeouts.
+- Retry counts and DLQ.
 - Idempotency/deduplication.
-- Heartbeat/lease renewal cho job dài.
-- Shutdown grace period.
+- Heartbeats/lease renewals for long jobs.
+- Shutdown grace periods.
 
-HTTP timeout và consumer processing timeout cần phối hợp để tránh API trả 202 nhưng job bị lặp vô hạn hoặc bị ack trước khi commit.
+HTTP timeouts and consumer processing timeouts must coordinate so APIs do not return 202 while jobs loop endlessly or get acked before commit.
 
-## 22. Xử lý caller cancellation và server shutdown
+## 22. Handling Caller Cancellation and Server Shutdown
 
-Caller có thể đóng kết nối hoặc hủy request. Ứng dụng cần xác định:
-- Có thể hủy downstream call không?
-- Database statement có thể cancel không?
-- Nếu command đã commit, có tiếp tục xử lý outbox không?
-- Có nên trả lỗi hay ghi operation state?
-- Request đang chạy được drain thế nào khi pod shutdown?
+Callers can close connections or cancel requests. Applications must determine:
+- Can downstream calls be cancelled?
+- Can database statements be cancelled?
+- If a command has committed, should outbox processing continue?
+- Should an error be returned or operation state persisted?
+- How are in-flight requests drained during pod shutdown?
 
-Khi rolling deploy, server nên ngừng nhận request mới, chờ request đang chạy trong grace period, rồi đóng connection/pool. Nếu shutdown timeout quá ngắn, các giao dịch đang commit có thể bị gián đoạn; nếu quá dài, rollout và recovery chậm.
+During rolling deployments, the server should stop accepting new requests, wait for in-flight requests within a grace period, and then close connections/pools. If the shutdown timeout is too short, committing transactions may be interrupted; if too long, rollouts and recoveries slow down.
 
-Không coi cancellation từ client là tín hiệu chắc chắn để rollback nghiệp vụ. Side effects cần state machine và idempotency.
+Never treat client cancellation as a guaranteed signal to roll back business state. Side effects require state machines and idempotency.
 
-## 23. Các lỗi cấu hình phổ biến
+## 23. Common Configuration Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đặt connect timeout | Server có thể xử lý rất lâu sau khi kết nối | Thêm response/call deadline |
-| Chỉ đặt read timeout | Pool acquisition hoặc connect vẫn chờ | Cấu hình timeout theo từng stage |
-| Không đặt pool acquisition timeout | Request xếp hàng khi pool cạn | Giới hạn pending wait/count |
-| Mỗi hop đặt 5 giây | Tổng call chain vượt SLO | Propagate deadline/remaining budget |
-| Retry vô hạn | Retry storm và cạn tài nguyên | Max attempts, backoff, jitter, budget |
-| Retry POST không idempotent | Tạo đơn/charge trùng | Idempotency key và status lookup |
-| Timeout = server rollback | Hiểu sai trạng thái transaction | Kiểm tra operation state/reconcile |
-| WebClient nhưng gọi block tùy tiện | Giữ thread và mất lợi ích reactive | Chọn stack và thread model nhất quán |
-| Dùng read timeout làm total timeout | Stream có thể kéo dài vô hạn | Idle timeout + total deadline |
-| Pool quá lớn | Gây quá tải upstream | Align pool với capacity downstream |
-| Pool quá nhỏ | Pending acquisition và latency | Đo pool pressure, tune có kiểm soát |
-| Log toàn bộ HTTP wire data | Lộ token/PII | Redaction và log có chọn lọc |
-| Bắt mọi exception rồi trả null | Mất phân loại lỗi | Map timeout, upstream error, domain error riêng |
-| Không test body chậm | Timeout chỉ đúng ở response header | Test streaming/chunked response |
-| Tin client cancel dừng server | Side effect vẫn có thể commit | Idempotency, cancellation và reconciliation |
+| Setting only connect timeout | Server can process indefinitely after connecting | Add response/call deadlines |
+| Setting only read timeout | Pool acquisition or connect still stalls | Configure timeouts per stage |
+| No pool acquisition timeout | Requests queue when pool saturates | Bound pending wait/count |
+| Setting 5 seconds on every hop | Total call chain exceeds SLO | Propagate deadline/remaining budget |
+| Infinite retries | Retry storms and resource exhaustion | Max attempts, backoff, jitter, budgets |
+| Retrying non-idempotent POST | Duplicate orders/charges | Idempotency keys and status lookups |
+| Assuming timeout = server rollback | Misjudging transaction state | Check operation state/reconcile |
+| Blocking calls with WebClient arbitrarily | Pins threads and loses reactive benefits | Keep stack and thread model consistent |
+| Using read timeout as total timeout | Streams can drag on indefinitely | Idle timeout + total deadline |
+| Pool too large | Overloads upstream | Align pool with downstream capacity |
+| Pool too small | Pending acquisitions and latency | Measure pool pressure, tune deliberately |
+| Logging full HTTP wire data | Leaks tokens/PII | Redaction and selective logging |
+| Catching all exceptions and returning null | Loses error classification | Map timeouts, upstream errors, domain errors separately |
+| Not testing slow bodies | Timeouts work only on response headers | Test streaming/chunked responses |
+| Assuming client cancel stops server | Side effects may still commit | Idempotency, cancellation, and reconciliation |
 
-## 24. Quy trình triển khai REST API và client an toàn
+## 24. Process for Implementing Safe REST APIs and Clients
 
-**Bước 1 — Định nghĩa contract.** Chốt resource, methods, status, DTO, validation, error model, auth, pagination và versioning.
+**Step 1 — Define the contract.** Lock down resources, methods, statuses, DTOs, validation, error models, auth, pagination, and versioning.
 
-**Bước 2 — Xác định latency budget.** Dùng SLO và baseline để xác định deadline caller, budget service và timeout từng dependency.
+**Step 2 — Determine the latency budget.** Use SLOs and baselines to set caller deadlines, service budgets, and per-dependency timeouts.
 
-**Bước 3 — Chọn HTTP client.** RestClient cho call đồng bộ, WebClient cho reactive/streaming, JDK/Apache/Reactor theo pool và timeout requirements.
+**Step 3 — Choose the HTTP client.** RestClient for synchronous calls, WebClient for reactive/streaming, JDK/Apache/Reactor based on pooling and timeout needs.
 
-**Bước 4 — Cấu hình pool và timeout.** Đặt connect, pool acquisition, response/read và total deadline theo semantics của thư viện; giới hạn pool/concurrency.
+**Step 4 — Configure pools and timeouts.** Set connect, pool acquisition, response/read, and total deadlines per library semantics; bound pools/concurrency.
 
-**Bước 5 — Xây dựng resilience policy.** Timeout, retry có giới hạn, idempotency, circuit breaker, bulkhead, rate limit và fallback hợp lệ.
+**Step 5 — Build resilience policies.** Timeouts, bounded retries, idempotency, circuit breakers, bulkheads, rate limits, and valid fallbacks.
 
-**Bước 6 — Bảo vệ API.** Authentication, authorization, validation, input limits, tenant scope, SSRF protection và secret redaction.
+**Step 6 — Secure the API.** Authentication, authorization, validation, input limits, tenant scope, SSRF protection, and secret redaction.
 
-**Bước 7 — Instrument.** Đo API latency/error, dependency latency, timeout stage, pool pending, retry, breaker và business outcome.
+**Step 7 — Instrument.** Measure API latency/errors, dependency latency, timeout stages, pool pending, retries, breakers, and business outcomes.
 
-**Bước 8 — Test.** Contract tests, controller tests, delayed response, pool exhaustion, cancellation, duplicate side effect và load test.
+**Step 8 — Test.** Contract tests, controller tests, delayed responses, pool exhaustion, cancellation, duplicate side effects, and load tests.
 
-**Bước 9 — Rollout.** Thử ở staging với latency injection; rollout có quan sát; điều chỉnh theo evidence thay vì tăng timeout để che lỗi.
+**Step 9 — Roll out.** Test in staging with latency injection; roll out with observability; tune from evidence instead of inflating timeouts to hide bugs.
 
-**Bước 10 — Vận hành.** Runbook cho upstream timeout, pool exhaustion, retry storm, breaker open và dependency recovery.
+**Step 10 — Operate.** Runbooks for upstream timeouts, pool exhaustion, retry storms, open breakers, and dependency recovery.
 
-## 25. Ví dụ xuyên suốt: order-service gọi inventory và payment
+## 25. End-to-End Example: order-service Calling inventory and payment
 
-Giả sử POST checkout có deadline 2,5 giây. order-service gọi:
-- inventory-service để reserve.
-- payment-service để authorize.
-- database để lưu order và outbox.
+Suppose POST checkout has a 2.5-second deadline. order-service calls:
+- inventory-service to reserve.
+- payment-service to authorize.
+- database to save the order and outbox.
 
-Một policy minh họa:
-- Pool acquisition mỗi dependency: tối đa 100 ms.
-- Connect: tối đa 250 ms.
-- Response timeout inventory: 500 ms.
-- Response timeout payment: 800 ms.
-- Local DB/application work: có budget riêng.
-- Tổng order-service deadline: 2,2 giây, chừa thời gian gateway/client.
+Illustrative policy:
+- Pool acquisition per dependency: max 100 ms.
+- Connect: max 250 ms.
+- Inventory response timeout: 500 ms.
+- Payment response timeout: 800 ms.
+- Local DB/application work: dedicated budget.
+- Total order-service deadline: 2.2 seconds, leaving margin for gateway/client.
 
-Các call có thể tuần tự hoặc một phần song song. Nếu inventory reserve thành công nhưng payment timeout, order-service cần release reservation hoặc chuyển saga sang trạng thái pending/reconciliation theo contract. Nếu payment provider đã authorize nhưng response bị mất, retry phải dùng idempotency key và có khả năng tra cứu transaction.
+Calls may be sequential or partially parallel. If inventory reservation succeeds but payment times out, order-service must release the reservation or transition the saga to pending/reconciliation per contract. If the payment provider already authorized yet the response was lost, retries must use the idempotency key and support transaction lookups.
 
-Không được trả 201 Created chỉ vì đã gửi request tới payment provider. Cần xác định chính xác trạng thái đơn hàng và điều kiện tạo resource. Nếu xử lý tiếp tục bất đồng bộ, trả 202 và operation status có thể phù hợp hơn.
+Do not return 201 Created merely because a request was sent to the payment provider. Accurately determine the order status and resource creation conditions. If processing continues asynchronously, returning 202 and an operation status may be more appropriate.
 
-### 25.1. State machine ví dụ
+### 25.1. Example State Machine
 
 ~~~text
 CREATED
@@ -1027,114 +1027,114 @@ CREATED
   → PAYMENT_AUTHORIZED
   → CONFIRMED
 
-Nhánh lỗi:
+Failure branch:
   PAYMENT_PENDING → PAYMENT_UNKNOWN
   PAYMENT_UNKNOWN → RECONCILING
-  RECONCILING → CONFIRMED hoặc PAYMENT_FAILED
+  RECONCILING → CONFIRMED or PAYMENT_FAILED
   PAYMENT_FAILED → INVENTORY_RELEASED
 ~~~
 
-Đây là state machine khái niệm. Trạng thái PAYMENT_UNKNOWN quan trọng khi timeout khiến service không biết provider đã xử lý hay chưa. Không đánh dấu FAILED ngay rồi gửi payment mới nếu giao dịch cũ có thể đã thành công.
+This is a conceptual state machine. The PAYMENT_UNKNOWN state is critical when timeouts leave the service unsure whether the provider processed the request. Do not mark FAILED immediately and send a new payment when the previous transaction might have succeeded.
 
-## 26. Thiết kế API cho thao tác có thể mất kết nối
+## 26. Designing APIs for Operations That Can Lose Connectivity
 
-Đối với command quan trọng, cân nhắc trả một operation resource:
-- POST /orders nhận lệnh và idempotency key.
-- Response 202 cùng operation ID.
-- GET /operations/{id} trả trạng thái.
-- Khi terminal state, operation chứa kết quả hoặc link tới resource.
-- Client retry POST cùng key khi không nhận được response.
-- Server lưu request fingerprint và kết quả để trả nhất quán.
+For critical commands, consider returning an operation resource:
+- POST /orders accepts the command and idempotency key.
+- Responds 202 with an operation ID.
+- GET /operations/{id} returns status.
+- Once in a terminal state, the operation holds the result or a link to the resource.
+- Clients retry POST with the same key when no response is received.
+- The server stores the request fingerprint and result to respond consistently.
 
-Cách này giảm thời gian giữ HTTP connection, nhưng cần lưu state bền, cleanup/retention, authorization và API lifecycle. Không dùng 202 chỉ để tránh đặt timeout cho một tác vụ vốn phải hoàn tất đồng bộ trong thời gian ngắn.
+This avoids holding HTTP connections open long, though it requires durable state storage, cleanup/retention, authorization, and API lifecycle management. Do not use 202 just to avoid setting timeouts on a task that ought to complete synchronously in short order.
 
-## 27. Checklist review trước khi đưa API/client lên production
+## 27. Pre-Production Review Checklist for APIs/Clients
 
-### API contract
-- [ ] URI biểu diễn resource rõ ràng.
-- [ ] HTTP method và idempotency semantics đúng.
-- [ ] Status code có ý nghĩa nhất quán.
-- [ ] DTO tách khỏi persistence entity.
-- [ ] Validation cú pháp và nghiệp vụ rõ.
-- [ ] Error response không lộ nội bộ.
-- [ ] Pagination/filter/sort có giới hạn.
-- [ ] Authentication/authorization/tenant scope được enforce.
-- [ ] OpenAPI hoặc contract được cập nhật.
+### API Contract
+- [ ] URIs represent resources clearly.
+- [ ] HTTP methods and idempotency semantics are accurate.
+- [ ] Status codes have consistent meanings.
+- [ ] DTOs are separated from persistence entities.
+- [ ] Syntactic and business validation are clear.
+- [ ] Error responses do not leak internals.
+- [ ] Pagination/filtering/sorting are bounded.
+- [ ] Authentication/authorization/tenant scoping are enforced.
+- [ ] OpenAPI or contracts are up to date.
 
-### HTTP client
-- [ ] Connect timeout được cấu hình.
-- [ ] Pool acquisition timeout/count được cấu hình nếu có pool.
-- [ ] Response/read timeout được cấu hình.
-- [ ] Total call/deadline được xác định theo semantics client.
-- [ ] Pool size align với downstream capacity.
-- [ ] Retry có max attempts, backoff, jitter và retry budget.
-- [ ] Write operation có idempotency.
-- [ ] Circuit breaker/bulkhead phù hợp.
-- [ ] Redirect, TLS, DNS và credential forwarding được kiểm soát.
-- [ ] Cancellation và response body resource được giải phóng.
+### HTTP Client
+- [ ] Connect timeout is configured.
+- [ ] Pool acquisition timeout/count are configured if pooled.
+- [ ] Response/read timeout is configured.
+- [ ] Total call/deadline is defined per client semantics.
+- [ ] Pool size aligns with downstream capacity.
+- [ ] Retries have max attempts, backoff, jitter, and retry budgets.
+- [ ] Write operations have idempotency.
+- [ ] Circuit breakers/bulkheads are appropriate.
+- [ ] Redirects, TLS, DNS, and credential forwarding are controlled.
+- [ ] Cancellations and response body resources are released.
 
-### Vận hành
-- [ ] Metrics timeout theo stage/outcome.
-- [ ] Dashboard pool active/pending.
-- [ ] Trace dependency call.
-- [ ] Alert theo user impact/SLO.
-- [ ] Test delayed header/body và pool exhaustion.
-- [ ] Runbook có bước xác định dependency và mitigation.
-- [ ] Timeout config có validation và version tracking.
+### Operations
+- [ ] Timeout metrics broken down by stage/outcome.
+- [ ] Dashboards for pool active/pending counts.
+- [ ] Dependency call traces.
+- [ ] Alerts based on user impact/SLO.
+- [ ] Tested delayed headers/bodies and pool exhaustion.
+- [ ] Runbooks include steps to identify dependencies and mitigate.
+- [ ] Timeout configs have validation and version tracking.
 
-## 28. Bài tập thực hành
+## 28. Practical Exercise
 
-Một order-service Spring Boot có API POST /orders. Handler gọi pricing-service, inventory-service và payment-service bằng HTTP client mặc định, không có timeout. Khi payment-service chậm, thread pool của order-service tăng active threads, request latency p99 vượt 8 giây và người dùng bấm tạo đơn nhiều lần.
+A Spring Boot order-service exposes a POST /orders API. The handler calls pricing-service, inventory-service, and payment-service using a default HTTP client without timeouts. When payment-service slows down, order-service's thread pool fills with active threads, p99 request latency exceeds 8 seconds, and users click place order multiple times.
 
-**Yêu cầu A — REST contract:** thiết kế request/response DTO, status code, validation, error response và idempotency key cho POST /orders.
+**Requirement A — REST contract:** design request/response DTOs, status codes, validation, error responses, and idempotency keys for POST /orders.
 
-**Yêu cầu B — Timeout map:** xác định pool acquisition, connect, response/read và total deadline cho từng dependency. Giải thích ngân sách tổng và phần dự phòng cho local work.
+**Requirement B — Timeout map:** specify pool acquisition, connect, response/read, and total deadlines for each dependency. Explain the total budget and reserve for local work.
 
-**Yêu cầu C — Client implementation:** chọn RestClient hoặc WebClient phù hợp với stack hiện tại; cấu hình connection pool, timeout tường minh và properties theo environment.
+**Requirement C — Client implementation:** choose RestClient or WebClient appropriate to the current stack; configure connection pools, explicit timeouts, and environment properties.
 
-**Yêu cầu D — Failure semantics:** mô tả điều gì xảy ra khi inventory reserve thành công nhưng payment timeout; xử lý trạng thái unknown và reconciliation.
+**Requirement D — Failure semantics:** describe what happens when inventory reserve succeeds but payment times out; handle unknown states and reconciliation.
 
-**Yêu cầu E — Retry/resilience:** xác định lỗi được retry, số lần tối đa, backoff, jitter, breaker, bulkhead và giới hạn concurrency.
+**Requirement E — Retry/resilience:** specify retryable errors, max attempts, backoff, jitter, breakers, bulkheads, and concurrency limits.
 
-**Yêu cầu F — Observability:** đề xuất metric và trace để phân biệt pool exhaustion, connect timeout, response timeout và downstream latency.
+**Requirement F — Observability:** propose metrics and traces to distinguish pool exhaustion, connect timeouts, response timeouts, and downstream latency.
 
-**Yêu cầu G — Testing:** viết test cho response chậm, body stream chậm, pool cạn, payment commit nhưng response mất, và duplicate POST cùng idempotency key.
+**Requirement G — Testing:** write tests for slow responses, slow body streams, exhausted pools, payment commit with lost response, and duplicate POSTs with the same idempotency key.
 
-**Yêu cầu H — Rollout:** đề xuất cách triển khai thay đổi timeout ở staging/canary, success criteria và rollback khi error rate tăng.
+**Requirement H — Rollout:** propose how to deploy timeout changes in staging/canary, success criteria, and rollback triggers if error rates increase.
 
-Một lời giải tốt phải chỉ ra **timeout ở tầng nào**, **tổng deadline là bao nhiêu**, **operation có thể đã commit hay chưa**, và **cách bảo đảm retry không tạo side effect trùng**.
+A strong solution must specify **which layer each timeout applies to**, **what the total deadline is**, **whether the operation might already have committed**, and **how retries are prevented from creating duplicate side effects**.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-1. REST API contract cần những thành phần nào ngoài URI?
-2. PUT khác PATCH ở semantics nào?
-3. Vì sao POST timeout có thể tạo giao dịch trùng khi client retry?
-4. 202 Accepted có nghĩa nghiệp vụ đã hoàn tất không?
-5. Connect timeout có giới hạn thời gian server xử lý request không?
-6. Pool acquisition timeout giải quyết tình huống nào?
-7. Read timeout và total request deadline khác nhau ra sao với streaming response?
-8. Vì sao mọi hop không nên đặt cùng timeout 5 giây?
-9. Làm sao truyền remaining deadline mà không reset budget?
-10. Khi nào nên dùng RestClient và khi nào WebClient phù hợp?
-11. JDK HttpClient có cung cấp những timeout controls nào trong ví dụ?
-12. Vì sao WebClient gọi block có thể vẫn giữ servlet thread?
-13. Circuit breaker khác timeout như thế nào?
-14. Retry có thể khuếch đại sự cố ra sao?
-15. Idempotency key cần scope và lưu trữ thế nào?
-16. Vì sao client cancel không chứng minh server đã rollback?
-17. Cần đo metric nào để phát hiện pool exhaustion?
-18. Tại sao không log toàn bộ HTTP headers/body?
-19. Khi nào nên dùng async operation resource thay vì giữ request mở?
-20. Vì sao timeout config phải được review như một thay đổi capacity?
+1. What components does a REST API contract need besides URIs?
+2. How does PUT differ from PATCH semantically?
+3. Why can a POST timeout create duplicate transactions when the client retries?
+4. Does 202 Accepted mean the business process is complete?
+5. Does connect timeout limit server processing time for a request?
+6. What scenario does pool acquisition timeout address?
+7. How do read timeouts and total request deadlines differ for streaming responses?
+8. Why shouldn't every hop share the same 5-second timeout?
+9. How do you propagate remaining deadlines without resetting the budget?
+10. When should RestClient be used vs. when is WebClient appropriate?
+11. What timeout controls does JDK HttpClient provide in the example?
+12. Why can calling block on WebClient still tie up servlet threads?
+13. How does a circuit breaker differ from a timeout?
+14. How can retries amplify an incident?
+15. How should idempotency keys be scoped and stored?
+16. Why does client cancellation not prove the server rolled back?
+17. Which metrics detect pool exhaustion?
+18. Why shouldn't full HTTP headers/bodies be logged?
+19. When should an async operation resource be used instead of keeping a request open?
+20. Why must timeout config changes be reviewed like capacity changes?
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-- REST API là hợp đồng tài nguyên gồm URI, method, status, DTO, validation, security và error model.
-- **Timeout phải tường minh ở nhiều giai đoạn**: chờ pool, connect, response/read và deadline tổng, theo semantics của HTTP client.
-- **End-to-end deadline cần được phân bổ xuyên call chain**; mỗi service chỉ dùng phần ngân sách còn lại.
-- RestClient phù hợp với call đồng bộ trong Spring hiện đại; WebClient phù hợp reactive/streaming; JDK/Apache/Reactor cung cấp các khả năng timeout và pooling khác nhau.
-- Timeout không bảo đảm server chưa commit. Command cần idempotency, operation status và reconciliation.
-- Retry phải có giới hạn, backoff, jitter và retry budget; kết hợp circuit breaker, bulkhead và rate limit để bảo vệ downstream.
-- Test phải bao phủ pool exhaustion, response/body chậm, cancellation và side effect đã commit nhưng response mất.
-- Metrics/traces cần phân biệt timeout stage, dependency, pool pressure và business outcome.
-- Một hệ thống đáng tin cậy biết **khi nào chờ, chờ tối đa bao lâu, khi nào dừng và làm gì khi kết quả của thao tác chưa rõ**.
+- A REST API is a resource contract encompassing URIs, methods, statuses, DTOs, validation, security, and error models.
+- **Timeouts must be explicit across multiple stages**: pool wait, connect, response/read, and overall deadline, per HTTP client semantics.
+- **End-to-end deadlines must be budgeted across the call chain**; each service uses only its remaining budget.
+- RestClient suits synchronous calls in modern Spring; WebClient suits reactive/streaming; JDK/Apache/Reactor offer distinct timeout and pooling capabilities.
+- Timeouts do not guarantee the server has not committed. Commands require idempotency, operation statuses, and reconciliation.
+- Retries need limits, backoff, jitter, and retry budgets; combine with circuit breakers, bulkheads, and rate limits to protect downstream.
+- Tests must cover pool exhaustion, slow responses/bodies, cancellations, and committed side effects with lost responses.
+- Metrics/traces must distinguish timeout stages, dependencies, pool pressure, and business outcomes.
+- A reliable system knows **when to wait, how long at most to wait, when to stop, and what to do when an operation's outcome is unknown**.

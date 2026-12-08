@@ -1,621 +1,621 @@
-# Lựa chọn bằng chứng về chịu lỗi, phục hồi và độ sẵn sàng
+# Selecting Evidence for Fault Tolerance, Recovery, and Availability
 
-Một hệ thống có thể vượt qua kiểm thử chức năng nhưng vẫn không đáp ứng nhu cầu khi một dịch vụ phụ thuộc ngừng hoạt động, mạng bị gián đoạn, dữ liệu bị hỏng hoặc lưu lượng tăng đột biến. Người dùng quan tâm đến việc công việc có tiếp tục được thực hiện hay không, dữ liệu có được bảo toàn không và dịch vụ có trở lại trong thời gian chấp nhận được không. Vì vậy, kiểm thử phi chức năng cần thu thập bằng chứng trực tiếp về khả năng chịu lỗi, phục hồi và độ sẵn sàng.
+A system may pass functional testing yet still fail user needs when a dependency goes down, the network drops, data gets corrupted, or traffic spikes. Users care about whether work can continue, whether data is preserved, and whether the service returns within an acceptable time. Therefore, non-functional testing must collect direct evidence on fault tolerance, recoverability, and availability.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, lựa chọn bằng chứng có nghĩa là xác định thuộc tính cần chứng minh, tình huống lỗi đại diện, tín hiệu quan sát, tiêu chí đạt và giới hạn của kết luận. Một lần khởi động lại thành công chưa chứng minh hệ thống có thể phục hồi sau mất vùng; một dashboard không có cảnh báo đỏ chưa chứng minh người dùng truy cập được dịch vụ. Nhóm cần kết hợp kết quả kiểm thử có kiểm soát với dữ liệu vận hành, thử nghiệm khôi phục và xác nhận hành trình nghiệp vụ.
+Within **VALIDATION_TESTING_STRATEGY**, selecting evidence means defining the property to prove, representative failure scenarios, observable signals, pass criteria, and conclusion boundaries. A single successful restart does not prove a system can recover from a region outage; a dashboard without red alerts does not prove users can reach the service. Teams need to combine controlled test results with operational data, recovery drills, and business journey validation.
 
-## 1. Phân biệt chịu lỗi, phục hồi và độ sẵn sàng
+## 1. Distinguishing Fault Tolerance, Recoverability, and Availability
 
-### Khả năng chịu lỗi
+### Fault Tolerance
 
-Khả năng chịu lỗi (fault tolerance) là khả năng duy trì chức năng được xác định khi một hoặc nhiều thành phần gặp lỗi. Hệ thống có thể tiếp tục đầy đủ chức năng, giảm một phần chức năng hoặc chuyển sang thành phần dự phòng.
+Fault tolerance is the ability to maintain defined functionality when one or more components fail. The system may continue with full functionality, degrade partial functionality, or switch to standby components.
 
-Ví dụ:
+Examples:
 
-- Một instance ứng dụng dừng nhưng request mới được định tuyến đến instance khác.
-- Một node cache không sẵn sàng nhưng ứng dụng vẫn đọc được dữ liệu từ nguồn chính trong giới hạn tải.
-- Một consumer dừng giữa lúc xử lý nhưng thông điệp được giao lại mà không tạo tác dụng phụ trùng.
-- Một vùng triển khai gặp sự cố nhưng lưu lượng được chuyển sang vùng khác theo quy trình đã thiết kế.
+- An application instance stops, and new requests are routed to remaining instances.
+- A cache node becomes unavailable, and the application still reads from the primary source within load limits.
+- A consumer stops mid-processing, and messages are redelivered without creating duplicate side effects.
+- A deployment zone fails, and traffic shifts to another zone per design.
 
-Chịu lỗi không đồng nghĩa mọi lỗi đều vô hình với người dùng. Một hệ thống có thể tạm thời chậm hơn hoặc từ chối một chức năng ít quan trọng để bảo vệ giao dịch cốt lõi. Điều cần xác thực là hành vi suy giảm có kiểm soát và không vi phạm các bất biến quan trọng.
+Fault tolerance does not mean every failure is invisible to users. A system might temporarily slow down or reject a non-critical feature to protect core transactions. What must be validated is controlled degradation and preservation of critical invariants.
 
-### Khả năng phục hồi
+### Recoverability
 
-Khả năng phục hồi (recoverability) là khả năng đưa hệ thống và dữ liệu trở lại trạng thái hoạt động phù hợp sau gián đoạn hoặc hư hỏng. Phục hồi có thể cần khởi động lại, chuyển đổi dự phòng, khôi phục bản sao lưu, phát lại sự kiện, đồng bộ dữ liệu hoặc thực hiện thao tác bù.
+Recoverability is the ability to return the system and data to an appropriate operational state after disruption or corruption. Recovery may require restarts, failovers, backup restores, event replay, data synchronization, or compensating actions.
 
-Ví dụ:
+Examples:
 
-- Khôi phục database từ backup và áp dụng log giao dịch đến thời điểm cần thiết.
-- Khởi động lại worker và tiếp tục xử lý các thông điệp chưa được xác nhận.
-- Phục hồi dịch vụ sau khi cấu hình sai được rollback.
-- Đối soát giao dịch có kết quả không xác định sau khi nhà cung cấp thanh toán gián đoạn.
+- Restoring a database from backup and applying transaction logs up to a target point in time.
+- Restarting workers and resuming unacknowledged messages.
+- Restoring a service after rolling back a bad configuration.
+- Reconciling transactions with indeterminate outcomes after a payment-provider outage.
 
-Phục hồi cần được đánh giá cả về thời gian và tính đúng đắn. Dịch vụ có thể khởi động lại nhanh nhưng dữ liệu thiếu hoặc sai; ngược lại, dữ liệu có thể được bảo toàn nhưng thời gian phục hồi vượt mức mà nghiệp vụ chấp nhận.
+Recovery must be evaluated on both time and correctness. A service may restart rapidly while missing or corrupting data; conversely, data may be preserved while recovery takes longer than the business can tolerate.
 
-### Độ sẵn sàng
+### Availability
 
-Độ sẵn sàng (availability) mô tả mức độ dịch vụ có thể được sử dụng khi cần. Độ sẵn sàng thường được đo trong một khoảng thời gian bằng tỷ lệ thời gian hoặc số yêu cầu đáp ứng điều kiện phục vụ đã thống nhất.
+Availability describes the degree to which a service can be used when needed. Availability is usually measured over a time window by the proportion of time or requests meeting agreed service conditions.
 
-Một dịch vụ có thể có uptime cao ở cấp hạ tầng nhưng vẫn không sẵn sàng với người dùng nếu đăng nhập, thanh toán hoặc truy vấn quan trọng không hoạt động. Vì vậy, cần đo từ góc nhìn hành trình và định nghĩa rõ thế nào là một yêu cầu thành công.
+A service may boast high infrastructure uptime yet still be unavailable to users if login, payment, or key queries fail. Therefore, measure from a journey perspective and clearly define what constitutes a successful request.
 
-### Phân biệt các thuộc tính liên quan
+### Distinguishing Related Attributes
 
-| Thuộc tính | Câu hỏi trọng tâm | Bằng chứng điển hình |
+| Attribute | Core question | Typical evidence |
 |---|---|---|
-| Chịu lỗi | Khi thành phần lỗi, chức năng nào vẫn tiếp tục? | Kiểm thử failover, cô lập lỗi, degraded mode |
-| Phục hồi | Sau sự cố, hệ thống và dữ liệu trở lại trạng thái đúng trong bao lâu? | Diễn tập restore, RTO/RPO, đối soát dữ liệu |
-| Độ sẵn sàng | Người dùng có thể hoàn thành tác vụ khi cần không? | SLI/SLO, synthetic journey, tỷ lệ yêu cầu thành công |
-| Độ tin cậy | Hệ thống có duy trì hành vi đúng theo thời gian không? | Tỷ lệ lỗi, sự cố, tính nhất quán và xu hướng vận hành |
-| Khả năng bảo trì | Nhóm có thể chẩn đoán và sửa đổi hệ thống an toàn không? | Runbook, thời gian khôi phục, chất lượng phát hành và rollback |
+| Fault tolerance | When a component fails, which functions continue? | Failover tests, fault isolation, degraded mode |
+| Recoverability | After an incident, how soon do system and data return to a correct state? | Restore drills, RTO/RPO, data reconciliation |
+| Availability | Can users complete tasks when needed? | SLI/SLO, synthetic journeys, successful request rate |
+| Reliability | Does the system maintain correct behavior over time? | Error rate, incidents, consistency, and operational trends |
+| Maintainability | Can the team diagnose and modify the system safely? | Runbooks, recovery time, release and rollback quality |
 
-Các thuộc tính liên quan nhưng không thay thế nhau. Hệ thống có dự phòng tốt vẫn có thể phục hồi dữ liệu kém; backup tốt vẫn không bảo đảm dịch vụ sẵn sàng trong lúc database chính ngừng hoạt động.
+These attributes are related but not interchangeable. A system with good redundancy can still have poor data recovery; good backups still do not keep the service available while the primary database is down.
 
-## 2. Bắt đầu từ hành trình quan trọng và mục tiêu dịch vụ
+## 2. Starting from Critical Journeys and Service Targets
 
-### Xác định công việc người dùng cần tiếp tục
+### Identifying Work Users Need to Continue
 
-Trước khi chọn bài kiểm thử, hãy xác định chức năng nào cần duy trì khi có lỗi. Một sản phẩm có thể có nhiều mức quan trọng:
+Before choosing tests, identify which functions must keep working during failures. A product often has multiple criticality tiers:
 
-- Đăng nhập và xác thực danh tính.
-- Đọc hoặc cập nhật dữ liệu cốt lõi.
-- Tạo giao dịch, thanh toán hoặc thay đổi trạng thái nghiệp vụ.
-- Xem lịch sử và trạng thái giao dịch.
-- Gửi thông báo hoặc tạo báo cáo.
-- Chức năng phân tích, tìm kiếm hoặc cá nhân hóa.
+- Login and identity authentication.
+- Reading or updating core data.
+- Creating transactions, payments, or business state changes.
+- Viewing transaction history and status.
+- Sending notifications or generating reports.
+- Analytics, search, or personalization features.
 
-Không phải mọi chức năng đều cần cùng mức sẵn sàng. Một báo cáo có thể chấp nhận xử lý trễ; một thao tác ghi nhận thanh toán có thể cần tính đúng đắn và khả năng truy vết nghiêm ngặt hơn khả năng tiếp tục ngay lập tức.
+Not every feature needs the same availability level. A report may tolerate delayed processing; a payment capture operation may demand strict correctness and traceability over immediate continuation.
 
-Với từng hành trình, hãy ghi rõ:
+For each journey, specify:
 
-1. Ai cần sử dụng và vào thời điểm nào?
-2. Hành động nào là cốt lõi?
-3. Kết quả nào phải được bảo toàn khi có lỗi?
-4. Chức năng nào có thể tạm ngừng hoặc suy giảm?
-5. Người dùng cần được thông báo điều gì?
-6. Có thể tiếp tục hoặc hoàn tất công việc sau khi dịch vụ phục hồi không?
+1. Who needs to use it and when?
+2. Which action is core?
+3. Which outcomes must be preserved during failure?
+4. Which features can pause or degrade?
+5. What should users be informed of?
+6. Can work resume or complete once the service recovers?
 
-### Xác định mức dịch vụ cần đạt
+### Defining Target Service Levels
 
-Mục tiêu dịch vụ nên gắn với kết quả có ý nghĩa. Các chỉ tiêu có thể gồm:
+Service targets should connect to meaningful outcomes. Indicators can include:
 
-- Tỷ lệ yêu cầu hợp lệ được xử lý thành công.
-- Tỷ lệ hoàn thành hành trình trong khoảng thời gian xác định.
-- Độ trễ phản hồi ở các phân vị p95 hoặc p99.
-- Thời gian phát hiện sự cố.
-- Thời gian khôi phục dịch vụ.
-- Mức mất dữ liệu tối đa có thể chấp nhận.
-- Thời gian tối đa để đồng bộ hoặc đối soát trạng thái sau phục hồi.
+- Proportion of valid requests processed successfully.
+- Journey completion rate within a defined time.
+- Response latency at p95 or p99 percentiles.
+- Incident detection time.
+- Service recovery time.
+- Maximum acceptable data loss.
+- Maximum time to sync or reconcile state after recovery.
 
-Không nên chọn ngưỡng chỉ vì công nghệ có thể đạt được. Ngưỡng phải xuất phát từ tác động đến người dùng, yêu cầu kinh doanh, cam kết dịch vụ và chi phí vận hành.
+Do not pick thresholds simply because technology can achieve them. Thresholds must come from user impact, business needs, service commitments, and operational cost.
 
-### Phân loại mức quan trọng của dịch vụ
+### Classifying Service Criticality
 
-Một cách đơn giản là nhóm hành trình theo mức hậu quả:
+A simple approach groups journeys by consequence level:
 
-| Mức | Đặc điểm | Ví dụ định hướng |
+| Tier | Characteristics | Illustrative examples |
 |---|---|---|
-| Tới hạn | Gián đoạn gây hậu quả nghiêm trọng hoặc chặn hoạt động thiết yếu | Xác thực giao dịch, ghi nhận thanh toán, truy cập dữ liệu cốt lõi |
-| Cao | Gián đoạn ảnh hưởng đáng kể đến hoạt động hoặc trải nghiệm | Tạo đơn hàng, quản lý thành viên, cập nhật trạng thái công việc |
-| Trung bình | Có thể trì hoãn hoặc dùng quy trình thay thế trong một khoảng thời gian | Báo cáo, đồng bộ tìm kiếm, gửi thông báo không khẩn cấp |
-| Thấp | Có thể tạm ngừng mà ít ảnh hưởng đến hành trình cốt lõi | Phân tích phụ trợ hoặc tính năng tiện ích |
+| Critical | Disruption causes severe consequences or blocks essential operations | Transaction auth, payment capture, core data access |
+| High | Disruption significantly impacts operations or experience | Order creation, member management, work-status updates |
+| Medium | Can be delayed or handled by workaround for a period | Reporting, search syncing, non-urgent notifications |
+| Low | Can pause with minimal impact on core journeys | Auxiliary analytics or convenience features |
 
-Đây là cách phân loại minh họa. Hãy xác định theo bối cảnh sản phẩm, hợp đồng và mức chấp nhận rủi ro. Một chức năng phụ trợ có thể trở thành quan trọng nếu nó là kênh duy nhất để người dùng nhận cảnh báo hoặc hoàn thành nghĩa vụ.
+This classification is illustrative. Define tiers based on product context, contracts, and risk appetite. A secondary feature can become critical if it is the sole channel for users to receive alerts or fulfill obligations.
 
-## 3. Xác định loại bằng chứng cần thu thập
+## 3. Identifying Types of Evidence to Collect
 
-### Bằng chứng về chịu lỗi
+### Fault Tolerance Evidence
 
-Bằng chứng chịu lỗi cho biết hệ thống phản ứng thế nào khi một thành phần không còn hoạt động bình thường. Có thể cần xác minh:
+Fault tolerance evidence shows how the system reacts when a component stops functioning normally. Verification may cover:
 
-- Request được chuyển sang instance hoặc node dự phòng.
-- Thành phần lỗi được cô lập và không làm cạn tài nguyên của các thành phần khác.
-- Retry có giới hạn, có backoff và không tạo tải dây chuyền.
-- Circuit breaker hoặc cơ chế tương đương ngăn request tiếp tục gọi một dịch vụ đang lỗi.
-- Chức năng không thiết yếu được giảm hoặc tạm dừng có kiểm soát.
-- Dữ liệu và giao dịch cốt lõi không bị mất hoặc xử lý trùng.
-- Hệ thống phát tín hiệu để vận hành nhận biết sự suy giảm.
+- Requests route to healthy standby instances or nodes.
+- Failed components are isolated and do not exhaust resources of other components.
+- Retries are bounded, use backoff, and do not cause cascading load.
+- Circuit breakers or equivalent mechanisms stop sending requests to failing services.
+- Non-essential features are reduced or paused cleanly.
+- Core data and transactions are neither lost nor duplicated.
+- The system emits signals so operations recognize degradation.
 
-Kết quả nên bao gồm hành vi quan sát được, thời gian chuyển đổi, số request bị ảnh hưởng và trạng thái dữ liệu sau sự kiện.
+Results should capture observed behavior, failover time, number of affected requests, and post-event data state.
 
-### Bằng chứng về phục hồi
+### Recoverability Evidence
 
-Bằng chứng phục hồi phải cho thấy hệ thống có thể trở lại hoạt động và giữ đúng dữ liệu. Các câu hỏi cần trả lời:
+Recoverability evidence must show the system can return to operation with accurate data. Questions to answer:
 
-- Có thể khởi động lại hoặc thay thế thành phần bị lỗi không?
-- Có thể khôi phục dữ liệu từ backup và log không?
-- Các giao dịch hoặc thông điệp chưa hoàn tất được xử lý ra sao?
-- Có phát hiện và sửa được dữ liệu lệch giữa các hệ thống không?
-- Hành trình có thể tiếp tục mà không yêu cầu người dùng tạo lại giao dịch?
-- Thời gian phục hồi có nằm trong mục tiêu đã thống nhất không?
+- Can failed components be restarted or replaced?
+- Can data be restored from backups and logs?
+- How are in-flight transactions or uncompleted messages handled?
+- Can cross-system data drift be detected and repaired?
+- Can journeys continue without requiring users to re-create transactions?
+- Is recovery time within agreed targets?
 
-Bài kiểm thử phục hồi cần xác minh dữ liệu sau phục hồi bằng các quy tắc nghiệp vụ, không chỉ kiểm tra tiến trình hoặc máy chủ đã chạy lại.
+Recovery tests must validate restored data using business rules—not merely verify that processes or servers restarted.
 
-### Bằng chứng về độ sẵn sàng
+### Availability Evidence
 
-Bằng chứng độ sẵn sàng cần thể hiện dịch vụ có thể thực hiện công việc trong khoảng thời gian đo. Có thể dùng:
+Availability evidence must demonstrate the service can perform useful work during the measurement period. Sources include:
 
-- Synthetic monitoring thực hiện hành trình đại diện.
-- Tỷ lệ request thành công từ log hoặc metric.
-- Tỷ lệ hoàn thành giao dịch hoặc tác vụ.
-- Thời gian phản hồi và tỷ lệ timeout.
-- Tín hiệu từ nhiều vùng hoặc mạng khác nhau khi phù hợp.
-- Báo cáo sự cố và thời gian gián đoạn có ảnh hưởng đến người dùng.
+- Synthetic monitoring executing representative journeys.
+- Successful request ratios from logs or metrics.
+- Transaction or job completion rates.
+- Response time and timeout rates.
+- Signals across multiple regions or networks when relevant.
+- Incident reports and user-facing downtime duration.
 
-Health check của tiến trình chỉ chứng minh một mức rất hẹp. Một endpoint kiểm tra sức khỏe trả về thành công không nhất thiết chứng minh người dùng đăng nhập, đọc dữ liệu hoặc thanh toán được.
+Process health checks prove only a narrow layer. A passing health endpoint does not guarantee users can log in, read data, or complete payments.
 
-### Bằng chứng vận hành
+### Operational Evidence
 
-Khả năng chịu lỗi và phục hồi phụ thuộc vào việc nhóm vận hành có thể phát hiện, chẩn đoán và hành động đúng. Bằng chứng vận hành có thể gồm:
+Fault tolerance and recovery depend on operations teams being able to detect, diagnose, and act properly. Operational evidence can include:
 
-- Cảnh báo được kích hoạt khi SLI vượt ngưỡng.
-- Dashboard thể hiện tình trạng hành trình và phụ thuộc.
-- Log và trace nối được các bước của giao dịch.
-- Runbook có bước xử lý và điều kiện leo thang rõ.
-- Người trực có thể thực hiện failover, rollback hoặc restore theo quyền được cấp.
-- Diễn tập xác nhận các nhóm biết cách phối hợp.
+- Alerts triggered when SLIs breach thresholds.
+- Dashboards displaying journey and dependency health.
+- Logs and traces linking transaction steps.
+- Runbooks with clear remediation steps and escalation criteria.
+- On-call engineers able to execute failovers, rollbacks, or restores under granted permissions.
+- Drills confirming cross-team coordination.
 
-Một hệ thống có cơ chế dự phòng nhưng không ai nhận biết khi dự phòng đã được sử dụng có thể tiếp tục chạy trong trạng thái dễ tổn thương.
+A system with redundancy that fails silently without alerting anyone may continue running in a vulnerable state.
 
-## 4. Chọn tình huống lỗi đại diện
+## 4. Selecting Representative Failure Scenarios
 
-### Lập danh sách theo thành phần và ranh giới
+### Listing by Component and Boundary
 
-Không nên chỉ kiểm thử trường hợp máy chủ dừng. Sự cố có thể xuất phát từ hạ tầng, mạng, dữ liệu, cấu hình, phụ thuộc hoặc quá tải.
+Do not test only server shutdowns. Incidents can stem from infrastructure, network, data, configuration, dependencies, or overload.
 
-| Nhóm lỗi | Ví dụ tình huống | Thuộc tính cần xác thực |
+| Failure category | Scenario example | Properties to validate |
 |---|---|---|
-| Tiến trình hoặc instance | Ứng dụng hoặc worker bị dừng đột ngột | Chịu lỗi, khởi động lại, xử lý công việc dở dang |
-| Hạ tầng hoặc vùng | Node, zone hoặc region không khả dụng | Failover, phân phối lưu lượng, phục hồi vùng |
-| Mạng | Mất kết nối, packet loss, độ trễ cao, DNS lỗi | Timeout, retry, cô lập và kết nối lại |
-| Database | Primary lỗi, replica trễ, connection pool cạn | Failover, tính nhất quán, khôi phục dữ liệu |
-| Cache | Node cache lỗi, eviction tăng hoặc dữ liệu cũ | Fallback, invalidation và giới hạn tải |
-| Queue hoặc broker | Broker ngừng, backlog tăng, consumer dừng | Lưu giữ, giao lại, retry và phát lại |
-| Dịch vụ bên ngoài | Nhà cung cấp xác thực, thanh toán hoặc thông báo lỗi | Degraded mode, đối soát và retry |
-| Cấu hình hoặc phát hành | Secret sai, feature flag sai, phiên bản mới lỗi | Rollback, khôi phục cấu hình và phát hiện |
-| Dữ liệu | Bản ghi hỏng, xóa nhầm hoặc migration sai | Backup, restore, kiểm tra toàn vẹn |
-| Năng lực xử lý | Lưu lượng tăng đột biến hoặc tài nguyên cạn | Điều tiết, mở rộng và duy trì mục tiêu dịch vụ |
+| Process or instance | Application or worker crashes unexpectedly | Fault tolerance, restart, in-flight work handling |
+| Infrastructure or zone | Node, zone, or region unavailable | Failover, traffic distribution, zone recovery |
+| Network | Connection loss, packet loss, high latency, DNS failure | Timeouts, retries, isolation, reconnection |
+| Database | Primary failure, replica lag, exhausted connection pool | Failover, consistency, data recovery |
+| Cache | Cache node failure, high eviction, stale data | Fallback, invalidation, load limiting |
+| Queue or broker | Broker down, growing backlog, stopped consumers | Persistence, redelivery, retries, replay |
+| External services | Auth, payment, or notification provider error | Degraded mode, reconciliation, retries |
+| Configuration or release | Wrong secret, bad feature flag, faulty new version | Rollback, config recovery, detection |
+| Data | Corrupted records, accidental deletion, faulty migration | Backup, restore, integrity checks |
+| Processing capacity | Sudden traffic spike or resource exhaustion | Throttling, scaling, maintaining service targets |
 
-### Chọn lỗi theo khả năng và hậu quả
+### Selecting Failures by Likelihood and Consequence
 
-Ưu tiên các tình huống có một hoặc nhiều đặc điểm:
+Prioritize scenarios with one or more traits:
 
-- Ảnh hưởng hành trình có giá trị cao.
-- Có khả năng xảy ra hoặc đã xuất hiện trong lịch sử.
-- Có thể gây mất dữ liệu hoặc trạng thái không thể đối soát.
-- Khó phát hiện bằng giám sát hiện tại.
-- Có nhiều phụ thuộc hoặc điểm lỗi đơn.
-- Có thể làm sự cố lan rộng qua retry, backlog hoặc cạn tài nguyên.
-- Chưa từng được diễn tập phục hồi.
+- Impacts high-value journeys.
+- Likely to occur or seen in incident history.
+- Could cause data loss or irreconcilable state.
+- Hard to detect with current monitoring.
+- Involves many dependencies or single points of failure.
+- Could cascade via retries, backlogs, or resource exhaustion.
+- Never rehearsed for recovery.
 
-Đừng bỏ qua sự kiện ít xảy ra nhưng có hậu quả nghiêm trọng. Một lỗi vùng hiếm gặp có thể cần kiểm tra kế hoạch DR ngay cả khi kiểm thử thường ngày chưa từng tái hiện.
+Do not ignore rare events with severe consequences. A rare regional failure may require testing the DR plan even if routine testing never encounters it.
 
-### Phân biệt lỗi đơn lẻ và lỗi kết hợp
+### Distinguishing Single Failures from Combined Failures
 
-Kiểm thử một thành phần lỗi giúp hiểu hành vi cơ bản. Sự cố thực tế có thể kết hợp nhiều điều kiện: database failover làm tăng độ trễ, worker retry làm backlog tăng, sau đó cache miss khiến tải database tăng thêm.
+Testing a single failed component establishes baseline behavior. Real incidents often combine conditions: database failover raises latency, worker retries inflate backlog, and cache misses add even more database load.
 
-Sau khi kiểm tra các tình huống đơn lẻ, hãy chọn một số tổ hợp có cơ sở từ kiến trúc và lịch sử sự cố. Không cần tạo mọi tổ hợp có thể; hãy tập trung vào chuỗi lỗi có khả năng khuếch đại tác động hoặc làm mất phương án dự phòng.
+After testing single scenarios, select a few combinations grounded in architecture and incident history. You do not need every possible combination; focus on failure chains likely to amplify impact or disable redundancy.
 
-## 5. Chọn phương pháp kiểm thử phù hợp
+## 5. Choosing Appropriate Testing Methods
 
-### Kiểm thử failover
+### Failover Testing
 
-Failover xác minh hệ thống chuyển sang thành phần dự phòng khi thành phần chính không còn đáp ứng. Có thể áp dụng cho instance ứng dụng, database, broker, vùng triển khai hoặc kết nối mạng.
+Failover verifies that the system shifts to a standby component when the primary becomes unresponsive. Applies to application instances, databases, brokers, deployment zones, or network links.
 
-Bằng chứng cần ghi nhận:
+Evidence to record:
 
-- Điều kiện kích hoạt failover.
-- Thời gian phát hiện và thời gian chuyển đổi.
-- Số request thất bại hoặc bị trì hoãn.
-- Trạng thái phiên, kết nối và giao dịch đang xử lý.
-- Dữ liệu nào được bảo toàn hoặc cần đồng bộ.
-- Hành vi khi thành phần chính trở lại.
-- Cách tránh split-brain hoặc hai phía cùng nhận quyền ghi.
+- Conditions triggering failover.
+- Detection time and switchover time.
+- Requests failed or delayed.
+- State of active sessions, connections, and in-flight transactions.
+- Which data is preserved or needs synchronization.
+- Behavior when the primary returns.
+- Safeguards against split-brain or dual writes.
 
-Failover tự động không phải lúc nào cũng là lựa chọn đúng. Với một số hệ thống, chuyển đổi thủ công có kiểm soát giúp tránh ghi dữ liệu vào node không an toàn. Hãy kiểm tra đúng thiết kế và tiêu chí vận hành.
+Automatic failover is not always the right choice. For some systems, controlled manual switchover prevents writing to unsafe nodes. Test according to the actual design and operational criteria.
 
-### Kiểm thử phục hồi từ backup
+### Backup Restore Testing
 
-Backup chỉ có giá trị khi có thể khôi phục và dữ liệu khôi phục đáp ứng yêu cầu. Một bài kiểm thử restore nên xác minh:
+Backups only hold value when they can be restored and restored data meets requirements. A restore test should verify:
 
-1. Bản backup được tạo đúng lịch và có thể truy cập.
-2. Bản backup có tính toàn vẹn và nguồn gốc rõ.
-3. Quy trình restore có thể thực hiện trong môi trường cô lập.
-4. Log giao dịch hoặc dữ liệu gia tăng được áp dụng đúng nếu cần.
-5. Các ràng buộc, quan hệ và số liệu nghiệp vụ được xác minh sau restore.
-6. Thời gian khôi phục được đo từ lúc bắt đầu đến khi hệ thống có thể phục vụ hành trình mục tiêu.
-7. Quyền truy cập, secret và cấu hình sau restore được thiết lập an toàn.
+1. Backups are created on schedule and accessible.
+2. Backups have verified integrity and clear provenance.
+3. Restore procedures execute cleanly in an isolated environment.
+4. Transaction logs or incremental data apply properly if needed.
+5. Constraints, relationships, and business metrics pass validation after restore.
+6. Recovery duration is measured from start until the system serves target journeys.
+7. Access permissions, secrets, and configs are securely established post-restore.
 
-Không chỉ xác minh file backup tồn tại hoặc công cụ báo lệnh thành công. Cần khôi phục thử và đọc/đối chiếu dữ liệu thực tế.
+Do not stop at verifying that a backup file exists or a backup job reports success. Perform an actual restore and read/reconcile real data.
 
-### Kiểm thử khả năng khởi động lại và tiếp tục công việc
+### Restart and Work Resumption Testing
 
-Dừng hoặc khởi động lại một tiến trình trong môi trường kiểm thử để xác minh:
+Stop or restart a process in a test environment to verify:
 
-- Request đang xử lý có trạng thái rõ ràng.
-- Transaction được commit hoặc rollback theo quy tắc.
-- Thông điệp chưa ack được giao lại.
-- Job có checkpoint hoặc có thể chạy lại an toàn.
-- Tài nguyên và kết nối cũ được giải phóng.
-- Hệ thống không phát sinh tác dụng phụ trùng.
-- Worker có thể bắt kịp backlog sau khi phục hồi.
+- In-flight requests resolve to clear states.
+- Transactions commit or roll back per rules.
+- Unacknowledged messages are redelivered.
+- Jobs have checkpoints or can re-run safely.
+- Old resources and connections are released.
+- No duplicate side effects occur.
+- Workers catch up on backlog after recovery.
 
-Chọn thời điểm dừng có chủ đích, ví dụ trước khi commit, sau commit nhưng trước ack hoặc sau khi gọi nhà cung cấp nhưng trước khi ghi nhận kết quả. Những điểm này thường làm lộ lỗi phục hồi quan trọng.
+Pick deliberate termination points—such as before commit, after commit but before ack, or after calling a provider but before recording the result. These moments frequently uncover critical recovery bugs.
 
-### Kiểm thử chịu tải và suy giảm
+### Load and Degradation Testing
 
-Tải cao có thể làm hệ thống chậm hoặc mất khả năng phục vụ dù không có thành phần nào dừng hoàn toàn. Hãy kiểm tra:
+Heavy load can slow or disable a service even without any component crashing completely. Test:
 
-- Lưu lượng bình thường, cao điểm và đột biến.
-- Hành vi khi một dịch vụ phụ thuộc chậm.
-- Backpressure và giới hạn hàng đợi.
-- Cơ chế từ chối sớm hoặc rate limit.
-- Tự động mở rộng và thời gian để năng lực mới sẵn sàng.
-- Tác động của retry đến tải tổng thể.
-- Khả năng duy trì chức năng cốt lõi khi chức năng phụ trợ bị giảm.
+- Normal, peak, and spike traffic.
+- Behavior when a dependency slows down.
+- Backpressure and queue limits.
+- Early rejection or rate-limiting mechanisms.
+- Autoscaling and time until new capacity is ready.
+- Impact of retries on overall load.
+- Ability to preserve core features while auxiliary features degrade.
 
-Kết quả cần liên hệ với mục tiêu người dùng. Thông lượng cao không có ý nghĩa nếu tỷ lệ giao dịch sai hoặc timeout tăng vượt mức chấp nhận.
+Connect results to user goals. High throughput means nothing if faulty transactions or timeouts rise beyond acceptable levels.
 
-### Chaos engineering và fault injection
+### Chaos Engineering and Fault Injection
 
-Chaos engineering là cách chủ động tạo điều kiện lỗi có kiểm soát để kiểm tra giả thuyết về khả năng chịu lỗi của hệ thống. Fault injection có thể mô phỏng mất kết nối, tăng độ trễ, dừng tiến trình, lỗi DNS hoặc giới hạn tài nguyên.
+Chaos engineering proactively introduces controlled faults to test hypotheses about system fault tolerance. Fault injection can simulate dropped connections, high latency, crashed processes, DNS errors, or resource limits.
 
-Một thử nghiệm nên có:
+An experiment should include:
 
-- Giả thuyết rõ ràng về hành vi mong đợi.
-- Phạm vi tác động nhỏ và được kiểm soát.
-- Baseline trước khi tạo lỗi.
-- Tín hiệu quan sát và tiêu chí dừng.
-- Người chịu trách nhiệm và kênh liên lạc.
-- Quy trình khôi phục và xác minh sau thử nghiệm.
+- A clear hypothesis on expected behavior.
+- Small, controlled blast radius.
+- Baseline captured before fault injection.
+- Observation signals and stop criteria.
+- Assigned owners and communication channels.
+- Recovery and post-test verification procedures.
 
-Không bắt đầu bằng việc gây lỗi diện rộng. Thử nghiệm cần chạy trong môi trường phù hợp, có giới hạn blast radius và được điều phối theo quy trình vận hành của tổ chức.
+Do not start with broad outages. Run experiments in suitable environments, enforce blast-radius limits, and coordinate through organizational operational procedures.
 
-### Diễn tập khôi phục thảm họa
+### Disaster Recovery Drills
 
-Diễn tập DR (disaster recovery) kiểm tra khả năng phục hồi sau sự kiện có phạm vi lớn như mất vùng, mất trung tâm dữ liệu, hỏng dữ liệu hoặc gián đoạn kéo dài của nhà cung cấp.
+DR (disaster recovery) drills test recovery from large-scale events such as zone loss, data center loss, data corruption, or extended provider outages.
 
-Diễn tập có thể ở mức tabletop (thảo luận quy trình), mô phỏng kỹ thuật, khôi phục trong môi trường riêng hoặc chuyển vùng có kiểm soát. Cấp độ càng gần sự cố thật càng cần chuẩn bị, quyền hạn, phương án quay lại và tiêu chí dừng rõ ràng.
+Drills range from tabletop process walkthroughs and technical simulations to restoring in isolated environments or controlled region failovers. The closer a drill gets to a real incident, the more preparation, authority, rollback options, and clear stop criteria it requires.
 
-## 6. Dùng SLI, SLO và SLA để xác định bằng chứng độ sẵn sàng
+## 6. Using SLI, SLO, and SLA to Define Availability Evidence
 
 ### Service Level Indicator (SLI)
 
-SLI là chỉ số đo một khía cạnh cụ thể của dịch vụ. Ví dụ:
+An SLI measures a specific aspect of service behavior. Examples:
 
-- Tỷ lệ request hợp lệ được xử lý thành công.
-- Tỷ lệ hành trình đăng nhập hoàn tất.
-- Độ trễ của thao tác đọc hoặc ghi.
-- Tỷ lệ tác vụ bất đồng bộ hoàn tất trong thời hạn.
-- Tỷ lệ giao dịch được xác nhận và đối soát thành công.
+- Proportion of valid requests handled successfully.
+- Proportion of completed login journeys.
+- Latency of read or write operations.
+- Proportion of async jobs completing within deadline.
+- Proportion of transactions confirmed and reconciled accurately.
 
-SLI phải có định nghĩa rõ về sự kiện được tính, tập request đủ điều kiện, cửa sổ thời gian và nguồn dữ liệu. Nếu mỗi dashboard tính “thành công” theo cách khác nhau, nhóm không thể dùng số liệu để ra quyết định nhất quán.
+An SLI must define counted events, eligible request sets, time windows, and data sources. If each dashboard defines "success" differently, the team cannot make consistent decisions from metrics.
 
-Ví dụ, SLI cho request được tính bằng số request hợp lệ thành công chia cho tổng số request hợp lệ. Cần xác định thế nào là request hợp lệ và thành công. Không nên loại bỏ request lỗi hoặc timeout khỏi mẫu số chỉ vì chúng làm chỉ số xấu đi.
+For example, a request SLI equals successful valid requests divided by total valid requests. Define clearly what makes a request valid and successful. Do not exclude failed or timed-out requests from the denominator merely because they worsen the metric.
 
 ### Service Level Objective (SLO)
 
-SLO là mục tiêu nội bộ cho một SLI trong khoảng thời gian xác định. Ví dụ, nhóm có thể đặt mục tiêu 99,9% request hợp lệ của một hành trình đạt điều kiện thành công trong cửa sổ 30 ngày.
+An SLO is an internal target for an SLI over a defined window. For example, a team might set a target of 99.9% of valid requests in a journey succeeding over a 30-day window.
 
-SLO cần dựa trên nhu cầu và chi phí. Mục tiêu cao hơn có thể yêu cầu dự phòng, giám sát và vận hành tốn kém hơn. Không phải mọi hành trình đều cần cùng một SLO.
+SLOs must balance user needs and cost. Higher targets may require costly redundancy, monitoring, and operations. Not every journey needs the same SLO.
 
 ### Service Level Agreement (SLA)
 
-SLA là cam kết dịch vụ được thống nhất với khách hàng hoặc bên liên quan, thường có điều kiện, cách đo và hậu quả khi không đáp ứng. SLA có thể khác SLO nội bộ. Nhóm thường đặt SLO có khoảng đệm để có thời gian xử lý trước khi vi phạm SLA.
+An SLA is a service commitment agreed upon with customers or stakeholders, typically specifying conditions, measurement, and consequences if missed. SLAs may differ from internal SLOs. Teams often set stricter internal SLOs to provide buffer time before breaching an SLA.
 
-Không dùng thuật ngữ SLI, SLO và SLA thay thế cho nhau. Khi lựa chọn bằng chứng, hãy chỉ rõ chỉ số nào là phép đo, chỉ số nào là mục tiêu nội bộ và chỉ số nào là cam kết bên ngoài.
+Do not use SLI, SLO, and SLA interchangeably. When selecting evidence, distinguish which metric is a measurement, which is an internal goal, and which is an external commitment.
 
-### Tính error budget
+### Calculating Error Budgets
 
-Error budget là phần không đạt mục tiêu được phép trong một cửa sổ SLO. Nếu SLO là 99,9% trong 30 ngày và đo theo thời gian, ngân sách gián đoạn tương ứng là 0,1% của cửa sổ đó.
+An error budget is the allowed margin of failure within an SLO window. If an availability SLO is 99.9% over 30 days measured by time, the outage budget is 0.1% of that window.
 
-Ví dụ minh họa với cửa sổ 30 ngày:
+Illustrative example for a 30-day window:
 
-- Tổng thời gian: 30 × 24 × 60 = 43.200 phút.
-- Mức không sẵn sàng tương ứng 0,1%: 43,2 phút.
+- Total time: 30 × 24 × 60 = 43,200 minutes.
+- Corresponding 0.1% unavailability: 43.2 minutes.
 
-Đây chỉ là phép quy đổi khi SLI đo theo thời gian. Nếu SLI đo theo request, error budget được tính theo tỷ lệ request lỗi, không thể chuyển trực tiếp thành số phút gián đoạn nếu chưa có giả định bổ sung.
+This conversion only holds when the SLI is time-based. If the SLI is request-based, the error budget is calculated as a proportion of failed requests and cannot be converted directly into downtime minutes without additional assumptions.
 
-Error budget giúp quyết định tốc độ phát hành và mức đầu tư ổn định. Khi ngân sách gần cạn, nhóm có thể giảm thay đổi rủi ro, ưu tiên sửa lỗi độ tin cậy và tăng kiểm chứng.
+Error budgets help balance release velocity against stability investment. When the budget nears exhaustion, the team can slow risky changes, prioritize reliability fixes, and increase verification.
 
-## 7. Xác định RTO và RPO cho kế hoạch phục hồi
+## 7. Defining RTO and RPO for Recovery Plans
 
 ### Recovery Time Objective (RTO)
 
-RTO là khoảng thời gian mục tiêu để khôi phục dịch vụ hoặc một quy trình sau gián đoạn. RTO cần được đo theo hành trình và mức chức năng có thể phục vụ, không chỉ theo thời điểm tiến trình khởi động.
+RTO is the target time window to restore a service or process after disruption. RTO must be measured by journey and usable functionality, not merely when a process starts up.
 
-Ví dụ, database có thể đã chạy nhưng người dùng vẫn không thể hoàn tất giao dịch vì cache, queue hoặc xác thực chưa phục hồi. Khi đó dịch vụ chưa thực sự đạt trạng thái phục vụ như RTO yêu cầu.
+For example, a database may be running, yet users still cannot complete transactions because caches, queues, or authentication have not recovered. In that case, the service has not reached the operational state required by RTO.
 
 ### Recovery Point Objective (RPO)
 
-RPO là mức mất dữ liệu tối đa có thể chấp nhận, thường được diễn đạt thành khoảng thời gian dữ liệu có thể bị mất khi khôi phục. RPO bằng 0 có nghĩa mục tiêu không mất dữ liệu trong phạm vi được xác định; điều này đòi hỏi thiết kế và chi phí phù hợp, không nên giả định có thể đạt được trong mọi kiến trúc.
+RPO is the maximum acceptable data loss, typically expressed as the time span of data that may be lost during recovery. An RPO of zero means zero data loss within a defined scope; this requires specific architecture and cost, and cannot be assumed achievable in every design.
 
-Ví dụ, RPO 15 phút nghĩa là sau sự cố, tổ chức chấp nhận khả năng mất tối đa lượng dữ liệu được tạo trong khoảng 15 phút trước thời điểm gián đoạn, theo cách đo đã thống nhất.
+For example, an RPO of 15 minutes means that after an incident, the organization accepts losing at most the data generated in the 15 minutes prior to the disruption timestamp, per the agreed measurement definition.
 
-### Phân biệt RTO, RPO và thời gian phát hiện
+### Distinguishing RTO, RPO, and Detection Time
 
-Các mốc này thường bị nhầm:
+These milestones are frequently confused:
 
-- **Thời gian phát hiện (MTTD):** từ lúc sự cố bắt đầu đến khi được phát hiện.
-- **Thời gian khôi phục (recovery time):** thời gian thực tế để khôi phục chức năng.
-- **RTO:** mục tiêu tối đa cho thời gian khôi phục theo định nghĩa đã thống nhất.
-- **RPO:** giới hạn mất dữ liệu có thể chấp nhận.
+- **Time to detect (MTTD):** from incident start until detection.
+- **Recovery time:** actual duration to restore functionality.
+- **RTO:** maximum target duration for recovery per agreed definition.
+- **RPO:** maximum acceptable data loss limit.
 
-Nếu quy trình chỉ bắt đầu khôi phục sau khi có người phát hiện, thời gian người dùng bị ảnh hưởng có thể gồm cả MTTD và thời gian khôi phục. Hãy xác định cách tổ chức đo tổng thời gian gián đoạn để tránh báo cáo RTO đạt trong khi người dùng vẫn bị ảnh hưởng lâu hơn.
+If recovery begins only after human detection, user-impact duration can include both MTTD and recovery time. Define how the organization measures total disruption time to avoid reporting RTO as met while users endure a much longer outage.
 
-### Đặt mục tiêu theo loại dữ liệu và quy trình
+### Setting Targets by Data Type and Process
 
-Một tổ chức có thể có nhiều RTO/RPO:
+An organization may have multiple RTO/RPO tiers:
 
-| Dịch vụ hoặc dữ liệu | RTO định hướng | RPO định hướng | Lý do cần xem xét |
+| Service or data | Indicative RTO | Indicative RPO | Considerations |
 |---|---|---|---|
-| Ghi nhận giao dịch cốt lõi | Ngắn | Rất thấp | Tránh gián đoạn và mất trạng thái tài chính |
-| Đăng nhập và phân quyền | Ngắn | Thấp | Người dùng cần truy cập an toàn |
-| Báo cáo phân tích | Dài hơn | Có thể cao hơn | Có thể tái tạo từ dữ liệu nguồn |
-| Search index | Theo nhu cầu | Có thể tái tạo | Dữ liệu có thể được xây dựng lại |
-| Thông báo không khẩn cấp | Có thể xử lý trễ | Phụ thuộc hàng đợi và retention | Có thể gửi sau khi phục hồi |
+| Core transaction capture | Short | Very low | Avoid disruption and loss of financial state |
+| Login and authorization | Short | Low | Users need secure access |
+| Analytical reporting | Longer | Can be higher | Can be regenerated from source data |
+| Search index | As needed | Reproducible | Data can be rebuilt |
+| Non-urgent notifications | Can be delayed | Depends on queue and retention | Can be sent after recovery |
 
-Các mức trong bảng chỉ là định hướng, không phải giá trị khuyến nghị phổ quát. Chủ sở hữu nghiệp vụ, kỹ thuật và vận hành cần thống nhất mục tiêu theo hậu quả, nghĩa vụ và chi phí.
+Values in this table are directional only, not universal defaults. Business, technical, and operational owners must align targets with impact, obligations, and cost.
 
-## 8. Đo lường độ sẵn sàng từ góc nhìn người dùng
+## 8. Measuring Availability from the User Perspective
 
-### Định nghĩa yêu cầu thành công
+### Defining a Successful Request
 
-Một request có thể trả HTTP 200 nhưng vẫn không đáp ứng công việc. Ví dụ, trang dashboard tải được nhưng dữ liệu trống hoặc sai tenant. Một SLI hướng người dùng cần xác định điều kiện thành công có ý nghĩa.
+A request can return HTTP 200 and still fail the user's task—for example, a dashboard loads blank data or another tenant's data. A user-centric SLI must define meaningful success conditions.
 
-Có thể đo theo:
+Metrics can track:
 
-- Tỷ lệ người dùng đăng nhập và truy cập được trang cần thiết.
-- Tỷ lệ tạo giao dịch hoàn tất với trạng thái đúng.
-- Tỷ lệ tác vụ bất đồng bộ hoàn thành trong thời hạn.
-- Tỷ lệ truy vấn trả dữ liệu chính xác trong ngưỡng độ trễ.
-- Tỷ lệ người dùng hoàn thành một hành trình trọng yếu.
+- Ratio of users able to log in and reach required pages.
+- Ratio of transactions created with accurate final states.
+- Ratio of async jobs completing within deadlines.
+- Ratio of queries returning accurate data within latency thresholds.
+- Ratio of users completing a critical journey.
 
-Đừng chỉ đo uptime của máy chủ hoặc số lần health check thành công.
+Do not measure only server uptime or passing health check counts.
 
-### Kết hợp metric và synthetic monitoring
+### Combining Metrics and Synthetic Monitoring
 
-Metric tổng hợp từ traffic thật phản ánh trải nghiệm thực tế nhưng có thể bị ảnh hưởng bởi phân bố người dùng, thời gian cao điểm hoặc số lượng request thấp. Synthetic monitoring chủ động chạy hành trình mẫu theo lịch để phát hiện vấn đề ngay cả khi ít người dùng hoạt động.
+Metrics aggregated from real traffic reflect live experience but vary with user distribution, peak hours, or low traffic periods. Synthetic monitoring proactively executes sample journeys on a schedule to catch issues even when few real users are active.
 
-Một chiến lược tốt có thể kết hợp:
+A sound strategy combines:
 
-- Metric từ request thực để hiểu mức độ ảnh hưởng.
-- Synthetic journey để kiểm tra khả năng hoàn thành tác vụ đại diện.
-- Dashboard theo dịch vụ, vùng và phụ thuộc.
-- Log/trace để chẩn đoán nguyên nhân.
-- Báo cáo sự cố để liên hệ metric với tác động thực tế.
+- Real-request metrics to gauge actual impact.
+- Synthetic journeys to test representative task completion.
+- Dashboards broken down by service, region, and dependency.
+- Logs and traces to diagnose root causes.
+- Incident reports to correlate metrics with real user impact.
 
-Synthetic test cần dùng tài khoản và dữ liệu chuyên dụng, có giới hạn tác dụng phụ và được dọn dẹp. Không thực hiện thanh toán hoặc gửi thông báo thật trong phép đo định kỳ nếu không có sandbox phù hợp.
+Synthetic tests must use dedicated accounts and data, limit side effects, and clean up afterward. Never process live payments or send real customer notifications in routine monitoring without an appropriate sandbox.
 
-### Đo độ trễ và phân vị
+### Measuring Latency and Percentiles
 
-Trung bình có thể che khuất một nhóm request rất chậm. Hãy xem xét p50, p95 và p99 cùng tỷ lệ timeout. Ví dụ, p95 là thời gian mà 95% request có độ trễ không vượt quá giá trị đó trong tập đo.
+Averages can hide a subset of very slow requests. Inspect p50, p95, and p99 alongside timeout rates. For example, p95 is the threshold under which 95% of requests in the sample complete.
 
-Đo riêng các bước quan trọng: xác thực, truy vấn dữ liệu, ghi giao dịch, xử lý queue và hoàn tất hành trình. Độ trễ đầu cuối có thể cao dù từng dịch vụ đều nằm trong ngưỡng riêng vì thời gian cộng dồn và chờ bất đồng bộ.
+Measure critical steps separately: authentication, data queries, transaction writes, queue processing, and journey completion. End-to-end latency can exceed limits even when each individual service meets its own threshold due to cumulative time and async waits.
 
-### Xác định cửa sổ đo và loại trừ
+### Defining Measurement Windows and Exclusions
 
-Khi tính độ sẵn sàng, cần xác định:
+When calculating availability, specify:
 
-- Cửa sổ thời gian: ngày, tuần, tháng hoặc chu kỳ hợp đồng.
-- Tập request được tính.
-- Cách xử lý bảo trì đã thông báo.
-- Cách tính lỗi do người dùng gửi dữ liệu không hợp lệ.
-- Cách tính lỗi phụ thuộc và lỗi vùng.
-- Ngưỡng độ trễ được xem là thành công.
-- Cách xử lý khi hệ thống đo lường không hoạt động.
+- Time window: day, week, month, or contract cycle.
+- Set of requests counted.
+- Handling of scheduled maintenance.
+- Handling of invalid user input errors.
+- Handling of dependency and regional failures.
+- Latency threshold required to count as success.
+- Handling of periods when the monitoring system itself is down.
 
-Không nên loại trừ sự cố chỉ vì nguyên nhân nằm ở nhà cung cấp nếu người dùng vẫn không thể dùng dịch vụ. Đối với SLI hướng người dùng, tác động thực tế thường quan trọng hơn ranh giới sở hữu kỹ thuật.
+Do not exclude outages just because the cause lies with a vendor if users still cannot use the service. For user-facing SLIs, real impact usually matters more than technical ownership boundaries.
 
-## 9. Kiểm tra suy giảm có kiểm soát và chức năng dự phòng
+## 9. Testing Controlled Degradation and Fallback Features
 
-### Xác định chức năng nào được phép suy giảm
+### Identifying Which Features Can Degrade
 
-Khi phụ thuộc lỗi, hệ thống có thể cần giảm chức năng để bảo vệ phần cốt lõi. Ví dụ:
+When dependencies fail, the system may shed features to protect core functionality. Examples:
 
-- Tạm ẩn báo cáo phân tích nhưng vẫn cho phép ghi giao dịch.
-- Lưu yêu cầu thông báo vào queue để gửi sau.
-- Hiển thị dữ liệu gần nhất với nhãn thời điểm cập nhật, nếu nghiệp vụ cho phép.
-- Giới hạn tốc độ request hoặc từ chối sớm để bảo vệ database.
-- Chuyển một số thao tác sang xử lý thủ công có kiểm soát.
+- Temporarily hide analytical reports while keeping transaction capture running.
+- Queue notification requests to send later.
+- Display recent cached data with a freshness timestamp, if business rules allow.
+- Rate-limit requests or reject early to protect the database.
+- Route certain operations to controlled manual processing.
 
-Mỗi degraded mode cần nêu rõ chức năng còn hoạt động, chức năng bị hạn chế, dữ liệu có thể cũ đến mức nào và điều kiện quay lại bình thường.
+Each degraded mode must specify which features remain active, which are restricted, how stale data may be, and conditions for returning to normal.
 
-### Kiểm tra fallback có an toàn
+### Verifying Safe Fallbacks
 
-Fallback không được làm suy yếu bảo mật hoặc tính đúng đắn. Ví dụ, không dùng cache quyền cũ khi dịch vụ phân quyền ngừng hoạt động nếu điều đó có thể cấp quyền trái phép. Không đánh dấu thanh toán thành công chỉ vì không liên hệ được nhà cung cấp.
+Fallbacks must not weaken security or correctness. For example, do not rely on stale authorization caches when the permission service is down if doing so risks granting unauthorized access. Do not mark a payment successful simply because the provider is unreachable.
 
-Hãy xác minh:
+Verify:
 
-- Fallback chỉ áp dụng cho loại dữ liệu và hành động được phép.
-- Người dùng nhận được trạng thái trung thực.
-- Hệ thống ghi nhận công việc cần xử lý sau.
-- Khi phụ thuộc phục hồi, dữ liệu được đồng bộ và đối soát.
-- Fallback không tạo tải hoặc backlog vượt khả năng xử lý.
+- Fallbacks apply only to permitted data types and actions.
+- Users see honest status messages.
+- Deferred work is recorded for later processing.
+- Once the dependency recovers, data is synchronized and reconciled.
+- Fallbacks do not generate unmanageable load or backlog.
 
-### Kiểm tra cơ chế bảo vệ khỏi lỗi dây chuyền
+### Testing Mechanisms Against Cascading Failures
 
-Một số cơ chế phổ biến:
+Common safeguards:
 
-- **Timeout:** giới hạn thời gian chờ để giải phóng tài nguyên.
-- **Retry có backoff:** thử lại lỗi tạm thời theo giới hạn.
-- **Circuit breaker:** tạm ngừng gọi phụ thuộc đang lỗi để tránh làm tình trạng xấu hơn.
-- **Bulkhead:** cô lập tài nguyên để một luồng không làm cạn tài nguyên của luồng khác.
-- **Rate limiting:** giới hạn lưu lượng theo người dùng hoặc dịch vụ.
-- **Backpressure:** điều tiết tốc độ nhận công việc theo năng lực xử lý.
-- **Queue buffering:** giữ công việc để xử lý sau khi phụ thuộc phục hồi.
+- **Timeouts:** bound wait times to release resources.
+- **Retries with backoff:** retry transient failures within limits.
+- **Circuit breakers:** temporarily halt calls to failing dependencies to prevent worsening outages.
+- **Bulkheads:** isolate resources so one flow cannot starve others.
+- **Rate limiting:** cap traffic per user or service.
+- **Backpressure:** throttle work acceptance to match processing capacity.
+- **Queue buffering:** hold work for processing after dependencies recover.
 
-Kiểm thử phải xác minh cả cơ chế và trạng thái nghiệp vụ. Circuit breaker mở có thể giảm lỗi dây chuyền nhưng cũng có thể chặn request hợp lệ quá lâu nếu không tự phục hồi theo chính sách.
+Testing must verify both the mechanism and business state. An open circuit breaker stops cascading errors, but it can also block valid requests for too long if recovery policies do not reset properly.
 
-## 10. Thiết kế thử nghiệm chịu lỗi an toàn
+## 10. Designing Safe Fault-Tolerance Experiments
 
-### Viết giả thuyết và kết quả mong đợi
+### Writing Hypotheses and Expected Outcomes
 
-Một thử nghiệm tốt nêu rõ:
+A solid experiment states:
 
-> Khi [thành phần hoặc điều kiện lỗi] xảy ra, chúng tôi kỳ vọng [hành vi chịu lỗi hoặc phục hồi] để [hành trình và dữ liệu quan trọng] vẫn đáp ứng [tiêu chí]. Chúng tôi sẽ quan sát [SLI, log, trace và trạng thái dữ liệu] trong [khoảng thời gian].
+> When [component or fault condition] occurs, we expect [fault-tolerance or recovery behavior] so that [critical journey and data] still meet [criteria]. We will observe [SLIs, logs, traces, and data state] over [time window].
 
-Ví dụ: “Khi một instance ứng dụng bị dừng, lưu lượng mới được xử lý bởi instance còn lại trong vòng mục tiêu đã thống nhất; không có giao dịch đã commit bị mất hoặc ghi nhận trùng.”
+Example: "When an application instance is stopped, new traffic is served by remaining instances within the agreed target; no committed transactions are lost or duplicated."
 
-Giả thuyết giúp nhóm xác định phép đo và giới hạn. Nếu không có tiêu chí quan sát được, thử nghiệm dễ trở thành thao tác gây lỗi mà không tạo bằng chứng.
+A hypothesis defines measurements and boundaries. Without observable criteria, testing turns into blind fault injection without producing useful evidence.
 
-### Kiểm soát phạm vi và blast radius
+### Controlling Scope and Blast Radius
 
-Trước khi tiêm lỗi, xác định:
+Before injecting faults, specify:
 
-- Môi trường và tài nguyên bị ảnh hưởng.
-- Số lượng người dùng hoặc giao dịch có thể chịu tác động.
-- Phụ thuộc dùng chung có thể bị ảnh hưởng.
-- Thời gian thử nghiệm và điều kiện dừng.
-- Người phê duyệt và người điều phối.
-- Cách khôi phục nếu thử nghiệm không diễn ra như dự kiến.
+- Affected environment and resources.
+- Number of users or transactions potentially impacted.
+- Shared dependencies that could be affected.
+- Test duration and stop conditions.
+- Approvers and coordinators.
+- Recovery steps if the experiment behaves unexpectedly.
 
-Bắt đầu với môi trường cô lập hoặc một instance không phục vụ traffic thật. Chỉ mở rộng phạm vi khi đã có bằng chứng và quy trình phù hợp. Thử nghiệm trên production cần được quản lý theo chính sách vận hành, phạm vi và quyền được cấp.
+Start in an isolated environment or a single instance serving no live traffic. Expand scope only once evidence and procedures are established. Production experiments must follow organizational operational policies, scope limits, and approvals.
 
-### Xác định điều kiện dừng
+### Defining Stop Conditions
 
-Dừng thử nghiệm nếu xuất hiện dấu hiệu vượt giới hạn an toàn, ví dụ:
+Stop an experiment if safety boundaries are crossed, for example:
 
-- Tỷ lệ lỗi hoặc độ trễ vượt ngưỡng dừng.
-- Mất dữ liệu hoặc trạng thái không thể đối soát.
-- Tác động lan sang tenant hoặc dịch vụ ngoài phạm vi.
-- Không thể khôi phục thành phần theo quy trình.
-- Cảnh báo hoặc kênh liên lạc cần thiết không hoạt động.
-- Phạm vi thực tế khác phạm vi đã phê duyệt.
+- Error rate or latency breaches stop thresholds.
+- Data loss or irreconcilable state occurs.
+- Impact spreads to out-of-scope tenants or services.
+- Components fail to recover per procedure.
+- Required alerts or communication channels go down.
+- Actual blast radius differs from approved scope.
 
-Điều kiện dừng phải được thống nhất trước khi chạy. Không tiếp tục chỉ để hoàn thành kịch bản khi hệ thống đang có dấu hiệu gây hại ngoài dự kiến.
+Stop conditions must be agreed on prior to execution. Do not push through a scenario just to finish it when signs of unintended harm appear.
 
-### Ghi lại baseline, sự kiện và kết quả
+### Recording Baseline, Events, and Results
 
-Thu thập baseline trước thử nghiệm: tỷ lệ thành công, độ trễ, lưu lượng, backlog, tài nguyên, trạng thái dữ liệu và cảnh báo. Trong khi thử nghiệm, ghi thời điểm tạo lỗi, thời điểm phát hiện, thời điểm chuyển đổi và thời điểm phục hồi.
+Capture a baseline before the experiment: success rate, latency, traffic, backlog, resources, data state, and alerts. During the test, timestamp fault injection, detection, switchover, and recovery.
 
-Sau thử nghiệm, so sánh với baseline và kiểm tra trạng thái nghiệp vụ. Bằng chứng cần có đủ ngữ cảnh để người khác tái hiện hoặc đánh giá kết luận.
+Afterward, compare against the baseline and inspect business state. Evidence must include enough context for others to reproduce or audit conclusions.
 
-## 11. Ví dụ: lựa chọn bằng chứng cho dịch vụ thuê bao SaaS
+## 11. Example: Selecting Evidence for a SaaS Subscription Service
 
-Giả sử một sản phẩm SaaS cung cấp đăng nhập, quản lý không gian làm việc, thanh toán thuê bao và thông báo. Các thành phần gồm ứng dụng đa instance, database có dự phòng, cache, queue, worker và nhà cung cấp thanh toán.
+Suppose a SaaS product offers login, workspace management, subscription billing, and notifications. Components include multi-instance app servers, redundant databases, caches, queues, workers, and a payment provider.
 
-### Xác định hành trình và mức quan trọng
+### Identifying Journeys and Criticality
 
-| Hành trình | Mức quan trọng | Điều cần bảo vệ |
+| Journey | Criticality | What to protect |
 |---|---|---|
-| Đăng nhập và truy cập workspace | Cao | Người dùng hợp lệ có thể truy cập đúng tenant |
-| Ghi nhận thanh toán và kích hoạt thuê bao | Tới hạn | Không mất hoặc ghi trùng giao dịch |
-| Gửi email thông báo | Trung bình | Có thể gửi trễ nhưng không gửi sai hoặc trùng ngoài quy tắc |
-| Báo cáo sử dụng | Thấp đến trung bình | Có thể chậm và tái tạo từ dữ liệu nguồn |
+| Login and workspace access | High | Valid users can access the right tenant |
+| Payment capture and subscription activation | Critical | No lost or duplicate transactions |
+| Email notifications | Medium | May be delayed, must not misdeliver or duplicate outside rules |
+| Usage reporting | Low to medium | May lag and regenerate from source data |
 
-### Ma trận tình huống và bằng chứng
+### Scenario and Evidence Matrix
 
-| Tình huống | Phương pháp | Bằng chứng cần thu thập |
+| Scenario | Method | Evidence to collect |
 |---|---|---|
-| Một instance ứng dụng dừng | Failover có kiểm soát | Request thành công ở instance còn lại; số request bị ảnh hưởng; session và giao dịch |
-| Database primary chuyển đổi | Diễn tập failover | Thời gian chuyển đổi; transaction; dữ liệu đã commit; lỗi kết nối |
-| Cache không khả dụng | Fault injection trong staging | Fallback, tải database, độ trễ và tính đúng của dữ liệu |
-| Queue broker gián đoạn | Dừng broker hoặc chặn kết nối trong môi trường thử nghiệm | Outbox/backlog, khả năng publish lại và tác dụng phụ trùng |
-| Worker dừng giữa xử lý | Restart tại thời điểm xác định | Message được giao lại; trạng thái và idempotency |
-| Nhà cung cấp thanh toán timeout | Sandbox hoặc test double có kiểm soát | Trạng thái không xác định, đối soát và không tạo giao dịch mới ngoài ý muốn |
-| Khôi phục database | Restore backup vào môi trường riêng | RPO thực tế, RTO thực tế, tính toàn vẹn và hành trình đọc/ghi |
-| Mất một vùng triển khai | Diễn tập DR theo phạm vi được phê duyệt | Thời gian chuyển vùng, dữ liệu, truy cập và điều kiện failback |
+| One app instance stops | Controlled failover | Success on remaining instances; affected request count; session and transaction state |
+| Primary database switches | Failover drill | Switchover duration; transactions; committed data; connection errors |
+| Cache unavailable | Fault injection in staging | Fallback behavior, database load, latency, and data accuracy |
+| Queue broker interrupted | Stop broker or block connection in test env | Outbox/backlog state, republish capability, duplicate side effects |
+| Worker stops mid-job | Restart at targeted point | Message redelivery; state and idempotency |
+| Payment provider times out | Controlled sandbox or test double | Indeterminate states, reconciliation, no unintended new charges |
+| Database recovery | Restore backup to isolated env | Actual RPO, actual RTO, integrity, and read/write journeys |
+| Deployment zone outage | DR drill within approved scope | Zone switchover time, data, access, and failback conditions |
 
-### Tiêu chí đánh giá mẫu
+### Sample Evaluation Criteria
 
-Trước khi chạy, chủ sở hữu dịch vụ có thể thống nhất các tiêu chí như:
+Before running, service owners might agree on criteria such as:
 
-- Hành trình đăng nhập vẫn hoạt động trong giới hạn gián đoạn đã định.
-- Giao dịch đã commit không bị mất sau failover hoặc restore.
-- Một event ID không tạo nhiều lần kích hoạt thuê bao.
-- Email có thể gửi trễ trong thời hạn cho phép và không gửi nhầm người nhận.
-- Backup khôi phục được và dữ liệu vượt qua kiểm tra toàn vẹn.
-- RTO/RPO đo được đáp ứng mục tiêu đã phê duyệt.
-- Cảnh báo phát hiện sự cố và runbook giúp nhóm xác định bước xử lý.
+- Login journeys remain functional within defined disruption limits.
+- Committed transactions are not lost after failover or restore.
+- One event ID never triggers multiple subscription activations.
+- Emails may be delayed within allowed limits and are never sent to wrong recipients.
+- Backups restore cleanly and pass integrity checks.
+- Measured RTO/RPO meet approved goals.
+- Incident alerts and runbooks guide the team through response steps.
 
-Các tiêu chí phải được thay bằng mục tiêu thực tế của tổ chức. Không dùng ví dụ này làm SLA hoặc cam kết mặc định.
+Sample criteria must be replaced with the organization's real goals. Do not treat this example as an SLA or default commitment.
 
-## 12. Đánh giá kết quả và xử lý khoảng trống bằng chứng
+## 12. Evaluating Results and Addressing Evidence Gaps
 
-### Phân biệt đạt, không đạt và chưa đủ bằng chứng
+### Distinguishing Pass, Fail, and Insufficient Evidence
 
-Kết quả kiểm thử nên được phân loại:
+Test outcomes should be categorized as:
 
-- **Đạt:** tình huống đã kiểm tra và bằng chứng đáp ứng tiêu chí đã định.
-- **Không đạt:** hệ thống vi phạm tiêu chí hoặc tạo hậu quả không chấp nhận được.
-- **Chưa đủ bằng chứng:** thử nghiệm không bao phủ điều kiện cần, dữ liệu không đáng tin cậy hoặc tín hiệu không đủ để kết luận.
-- **Không áp dụng:** mục tiêu không liên quan đến thành phần hoặc hành trình đã xác định, kèm lý do.
+- **Pass:** scenario tested and evidence meets defined criteria.
+- **Fail:** system violates criteria or produces unacceptable outcomes.
+- **Insufficient evidence:** test did not cover required conditions, data was unreliable, or signals were inadequate to conclude.
+- **Not applicable:** target does not apply to the specified component or journey, with justification.
 
-Không gộp “chưa đủ bằng chứng” vào “đạt”. Nếu không thể kiểm tra mất vùng vì môi trường không hỗ trợ, hãy ghi rõ giới hạn và xác định cách xác minh khác.
+Do not fold "insufficient evidence" into "pass." If a regional outage cannot be tested due to environment limits, record the limitation and define alternative verification.
 
-### Đánh giá rủi ro còn lại
+### Assessing Residual Risk
 
-Sau thử nghiệm, xem xét:
+After testing, review:
 
-- Tình huống nào đã được xác minh?
-- Tình huống nào chưa được thử hoặc chỉ được mô phỏng?
-- Mức tác động và khả năng xảy ra có thay đổi không?
-- Biện pháp chịu lỗi hoặc phục hồi có hoạt động như thiết kế không?
-- Có tác dụng phụ hoặc rủi ro mới được phát hiện không?
-- Ai có thẩm quyền chấp nhận phần rủi ro còn lại?
-- Khi nào cần thử lại?
+- Which scenarios were verified?
+- Which scenarios remain untested or only simulated?
+- Have impact or likelihood changed?
+- Did fault-tolerance or recovery measures operate as designed?
+- Were unexpected side effects or new risks discovered?
+- Who holds authority to accept residual risk?
+- When should re-testing occur?
 
-Một bài failover thành công ở một vùng không tự chứng minh kế hoạch DR cho toàn bộ hệ thống. Hãy giới hạn kết luận theo đúng phạm vi thử nghiệm.
+A successful failover in one region does not automatically prove the entire system's DR plan. Restrict conclusions strictly to the tested scope.
 
-### Chuyển phát hiện thành hành động
+### Turning Findings into Actions
 
-Mỗi phát hiện cần có:
+Each finding should specify:
 
-- Mô tả tình huống và hành trình bị ảnh hưởng.
-- Tiêu chí đã vi phạm hoặc bằng chứng còn thiếu.
-- Tác động đến người dùng, dữ liệu và mục tiêu dịch vụ.
-- Chủ sở hữu xử lý.
-- Biện pháp và thời hạn.
-- Cách xác minh sau khi sửa.
-- Quyết định về phát hành hoặc chấp nhận rủi ro.
+- Scenario description and affected journeys.
+- Violated criteria or missing evidence.
+- Impact on users, data, and service targets.
+- Remediation owner.
+- Action plan and due date.
+- Post-fix verification method.
+- Release or risk-acceptance decision.
 
-Ưu tiên sửa nguyên nhân gốc. Ví dụ, backlog tăng sau khi worker restart có thể do concurrency, retry hoặc partition assignment; chỉ tăng số worker mà không hiểu nguyên nhân có thể làm lỗi cạnh tranh nặng hơn.
+Prioritize fixing root causes. For example, growing backlog after a worker restart may stem from concurrency, retry storms, or partition assignment; merely adding workers without diagnosing the cause can worsen race conditions.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Chỉ kiểm tra uptime của máy chủ:** bỏ qua việc người dùng có hoàn thành được hành trình hay không.
-- **Coi health check là bằng chứng đầy đủ:** endpoint khỏe không chứng minh database, quyền hoặc giao dịch hoạt động đúng.
-- **Chỉ dừng một tiến trình:** chưa bao phủ lỗi vùng, mạng, dữ liệu hoặc phụ thuộc.
-- **Kiểm tra failover mà không kiểm tra trạng thái dữ liệu:** dịch vụ có thể hoạt động lại nhưng mất hoặc ghi trùng giao dịch.
-- **Giả định backup dùng được:** chỉ tạo backup mà không restore thử không chứng minh khả năng phục hồi.
-- **Nhầm RTO với thời gian khởi động máy:** người dùng có thể vẫn không hoàn thành công việc sau khi tiến trình chạy lại.
-- **Đặt RPO/RTO không dựa trên nghiệp vụ:** mục tiêu có thể quá lỏng hoặc tốn kém không cần thiết.
-- **Chỉ đo trung bình:** che giấu nhóm request có độ trễ rất cao.
-- **Không phân biệt SLI, SLO và SLA:** dẫn đến cách đo và cách báo cáo thiếu nhất quán.
-- **Tiêm lỗi không có điều kiện dừng:** có thể làm thử nghiệm lan rộng ngoài phạm vi.
-- **Không kiểm tra degraded mode:** fallback có thể trả dữ liệu cũ, cấp quyền sai hoặc tạo giao dịch không chắc chắn.
-- **Bỏ qua tác dụng phụ bất đồng bộ:** queue và worker có thể tiếp tục xử lý sau khi giao diện đã báo lỗi.
-- **Không diễn tập runbook:** quy trình tồn tại trên tài liệu nhưng nhóm không thể thực hiện khi cần.
-- **Kết luận vượt quá phạm vi thử nghiệm:** một kịch bản thành công không chứng minh mọi dạng sự cố đã được kiểm soát.
+- **Checking only server uptime:** overlooks whether users can complete journeys.
+- **Treating health checks as sufficient evidence:** a healthy endpoint does not prove databases, permissions, or transactions work.
+- **Killing only one process:** misses zone, network, data, and dependency failures.
+- **Testing failover without checking data state:** service may recover while losing or duplicating transactions.
+- **Assuming backups work:** creating backups without restore tests does not prove recoverability.
+- **Confusing RTO with machine startup time:** users still cannot complete work after processes restart.
+- **Setting business-disconnected RPO/RTO:** targets become either too loose or needlessly expensive.
+- **Measuring only averages:** hides very high-latency requests.
+- **Confusing SLI, SLO, and SLA:** leads to inconsistent measurement and reporting.
+- **Injecting faults without stop conditions:** experiments can spill beyond intended boundaries.
+- **Ignoring degraded mode:** fallbacks may serve stale data, grant wrong access, or leave ambiguous transactions.
+- **Overlooking asynchronous side effects:** queues and workers may keep processing after UI reports failure.
+- **Never rehearsing runbooks:** procedures exist on paper but teams cannot execute them under pressure.
+- **Overclaiming beyond tested scope:** one passing scenario does not prove all failure modes are controlled.
 
-## 14. Đầu ra cần có trước khi chốt bằng chứng chịu lỗi và phục hồi
+## 14. Required Outputs Before Finalizing Fault Tolerance and Recovery Evidence
 
-Một kế hoạch kiểm thử đủ dùng nên có:
+A sufficient test plan should include:
 
-1. **Danh sách hành trình quan trọng:** tác nhân, kết quả, mức tác động và chức năng cần duy trì.
-2. **Mục tiêu dịch vụ:** SLI, SLO, SLA liên quan, cửa sổ đo và tiêu chí thành công.
-3. **Mục tiêu phục hồi:** RTO, RPO, phạm vi dữ liệu và cách đo thời gian.
-4. **Danh mục tình huống lỗi:** thành phần, nguyên nhân, tổ hợp lỗi và mức ưu tiên.
-5. **Phương pháp kiểm thử:** failover, restore, restart, load, fault injection, chaos hoặc diễn tập DR.
-6. **Giả thuyết và tiêu chí đạt:** hành vi dự kiến, tín hiệu quan sát và ngưỡng.
-7. **Kiểm soát an toàn:** phạm vi, blast radius, người phê duyệt, điều kiện dừng và cách khôi phục.
-8. **Kế hoạch dữ liệu:** nguồn có thẩm quyền, backup, dữ liệu kiểm thử và kiểm tra toàn vẹn.
-9. **Kế hoạch quan sát:** metric, log, trace, dashboard, cảnh báo và runbook.
-10. **Báo cáo kết quả:** thời gian phát hiện, chuyển đổi, phục hồi, dữ liệu mất hoặc lệch và tác động người dùng.
-11. **Rủi ro còn lại:** giới hạn môi trường, tình huống chưa kiểm tra và người chấp nhận.
-12. **Lịch kiểm chứng lại:** khi thay đổi kiến trúc, phụ thuộc, dữ liệu, mục tiêu dịch vụ hoặc sau sự cố.
+1. **Critical journey list:** actors, outcomes, impact tiers, and functions to preserve.
+2. **Service targets:** relevant SLIs, SLOs, SLAs, measurement windows, and success criteria.
+3. **Recovery targets:** RTO, RPO, data scope, and time measurement rules.
+4. **Failure scenario catalog:** components, causes, combined failures, and priorities.
+5. **Testing methods:** failover, restore, restart, load, fault injection, chaos, or DR drills.
+6. **Hypotheses and pass criteria:** expected behavior, observed signals, and thresholds.
+7. **Safety controls:** scope, blast radius, approvers, stop conditions, and recovery plan.
+8. **Data plan:** authoritative sources, backups, test data, and integrity checks.
+9. **Observability plan:** metrics, logs, traces, dashboards, alerts, and runbooks.
+10. **Results report:** detection, switchover, and recovery times; lost or drifted data; user impact.
+11. **Residual risks:** environment limits, untested scenarios, and risk acceptors.
+12. **Re-verification triggers:** upon architecture, dependency, data, service target changes, or post-incident.
 
-Trước khi chốt, hãy rà soát:
+Before finalizing, review:
 
-- Bằng chứng có gắn với hành trình và kết quả người dùng cần bảo vệ không?
-- Tình huống lỗi có đại diện cho các điểm lỗi quan trọng và phụ thuộc không?
-- Đã kiểm tra cả chịu lỗi tức thời và phục hồi sau gián đoạn chưa?
-- Backup đã được restore và dữ liệu đã được kiểm tra chưa?
-- RTO/RPO có định nghĩa, phạm vi và phép đo rõ không?
-- Độ sẵn sàng có được đo từ hành trình hoặc request có ý nghĩa không?
-- SLI, SLO và SLA có được phân biệt và thống nhất không?
-- Thử nghiệm có baseline, giới hạn tác động và điều kiện dừng không?
-- Cảnh báo, runbook và trách nhiệm vận hành đã được xác minh chưa?
-- Kết luận có nêu đúng phạm vi và những gì chưa được chứng minh không?
+- Is evidence tied to user journeys and outcomes needing protection?
+- Do failure scenarios represent critical points of failure and dependencies?
+- Were both immediate fault tolerance and post-disruption recovery tested?
+- Have backups been restored and data validated?
+- Do RTO/RPO have clear definitions, scopes, and measurements?
+- Is availability measured from meaningful journeys or requests?
+- Are SLI, SLO, and SLA clearly distinguished and aligned?
+- Do experiments have baselines, blast-radius limits, and stop conditions?
+- Have alerts, runbooks, and operational ownership been verified?
+- Do conclusions accurately state scope and what remains unproven?
 
-Lựa chọn đúng bằng chứng giúp nhóm biết hệ thống sẽ ứng xử thế nào khi thành phần lỗi, mất bao lâu để phục hồi và người dùng có tiếp tục hoàn thành công việc được hay không. Hãy xem lại kế hoạch khi kiến trúc, phụ thuộc, tải, dữ liệu hoặc mục tiêu dịch vụ thay đổi, đồng thời đưa bài học từ sự cố và diễn tập trở lại chiến lược xác thực.
+Choosing the right evidence shows teams how a system behaves when components fail, how long recovery takes, and whether users can still complete their work. Revisit the plan whenever architecture, dependencies, load, data, or service targets change, and feed lessons from incidents and drills back into the validation strategy.

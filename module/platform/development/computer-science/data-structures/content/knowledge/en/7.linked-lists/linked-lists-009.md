@@ -1,12 +1,12 @@
-# Nút đầu giả, nút cuối giả và nút canh gác
+# Dummy Head, Dummy Tail, and Sentinel Nodes
 
-## 1. Vấn đề: thao tác ở biên của danh sách liên kết
+## 1. The Problem: Operations at the Boundaries of a Linked List
 
-Trong chương **Danh sách liên kết**, một danh sách gồm những **nút dữ liệu** được nối với nhau bằng tham chiếu hoặc con trỏ. Khác mảng động, các nút không bắt buộc nằm liên tiếp trong bộ nhớ. Khi chèn hoặc xóa, ta cập nhật liên kết; không phải dịch chuyển một đoạn phần tử như ở mảng.
+In the **Linked Lists** chapter, a list consists of **data nodes** connected by references or pointers. Unlike dynamic arrays, nodes do not have to lie contiguously in memory. When inserting or deleting, we update links rather than shifting a slice of elements as in an array.
 
-Tuy vậy, nếu cài đặt danh sách liên kết chỉ bằng các nút dữ liệu, thao tác ở **đầu**, **cuối** và trên **danh sách rỗng** dễ phát sinh nhiều nhánh xử lý khác nhau.
+However, if a linked list is implemented using only data nodes, operations at the **front**, **back**, and on an **empty list** easily sprout multiple distinct branches.
 
-Ví dụ danh sách liên kết đơn không có nút giả:
+Example of a singly linked list without dummy nodes:
 
 ```text
 head
@@ -14,92 +14,92 @@ head
  ▼
 [A|next] ──► [B|next] ──► [C|null]
 
-Danh sách rỗng:
+Empty list:
 head ──► null
 ```
 
-Khi thêm vào đầu, biến `head` có thể phải được cập nhật. Khi xóa phần tử duy nhất, `head` trở về `null`. Với danh sách liên kết đôi, thao tác xóa nút đầu/cuối còn có thể phải kiểm tra cả `prev` hoặc `next` của láng giềng có tồn tại không.
+When inserting at the front, the `head` variable may need updating. When deleting the sole element, `head` returns to `null`. With a doubly linked list, deleting the first or last node can also require checking whether the neighbor's `prev` or `next` exists.
 
-**Nút đầu giả** (*dummy head*), **nút cuối giả** (*dummy tail*) và **nút canh gác** (*sentinel node*) là những kỹ thuật thêm **nút điều khiển không mang phần tử dữ liệu logic** vào cấu trúc. Chúng tạo ra các **điểm mốc ổn định** để quy tắc cập nhật liên kết đơn giản, dễ kiểm chứng hơn.
+**Dummy head**, **dummy tail**, and **sentinel nodes** are techniques that add **control nodes carrying no logical data elements** into the structure. They provide **stable anchor points** so link-update rules become simpler and easier to verify.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, kỹ thuật này minh họa mối liên hệ giữa **bất biến**, thao tác, độ phức tạp thời gian và bộ nhớ. Nó cũng xuất hiện khi cài stack, queue, cấu trúc hỗ trợ bảng băm, LRU cache và những danh sách phụ trợ cho thuật toán trên cây hoặc đồ thị.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this technique illustrates the relationship among **invariants**, operations, time complexity, and memory. It also appears when implementing stacks, queues, hash table helpers, LRU caches, and auxiliary lists for tree or graph algorithms.
 
-Sau bài học, bạn cần giải thích được:
+After this lesson, you should be able to explain:
 
-1. Nút giả khác gì **nút dữ liệu** và khác gì **con trỏ `head`/`tail`**.
-2. Các bất biến của danh sách liên kết đơn có nút đầu giả, danh sách đôi có hai nút giả và danh sách vòng có một sentinel.
-3. Cách chèn/xóa đúng trong từng biểu diễn, kể cả danh sách rỗng và một phần tử.
-4. Lợi ích, giới hạn, chi phí bộ nhớ và các lỗi thường gặp.
-5. Khi nào nên dùng nút canh gác và khi nào có thể chọn cách cài đặt đơn giản hơn.
+1. How a dummy node differs from a **data node** and from **`head`/`tail` pointers**.
+2. The invariants of a singly linked list with a dummy head, a doubly linked list with two dummy nodes, and a circular list with one sentinel.
+3. How to insert/delete properly in each representation, including empty and single-element lists.
+4. Benefits, limitations, memory overhead, and common mistakes.
+5. When to use sentinel nodes and when a simpler representation may be chosen.
 
-## 2. Khái niệm và thuật ngữ
+## 2. Concepts and Terminology
 
-| Thuật ngữ | Vai trò | Có phải phần tử dữ liệu? |
+| Term | Role | Is it a data element? |
 | --- | --- | --- |
-| **Nút dữ liệu** (*data node*) | Chứa giá trị của phần tử và các liên kết | Có |
-| **Nút đầu giả** (*dummy head/head sentinel*) | Luôn đứng trước phần tử đầu tiên; cung cấp một nút trước đầu | Không |
-| **Nút cuối giả** (*dummy tail/tail sentinel*) | Luôn đứng sau phần tử cuối cùng; đánh dấu điểm kết thúc | Không |
-| **Nút canh gác** (*sentinel*) | Nút đặc biệt đại diện cho ranh giới hoặc trạng thái kết thúc, có thể ở đầu, cuối hoặc nối thành vòng | Không |
-| **Con trỏ `head`** | Biến/tham chiếu trỏ đến nút đầu dữ liệu hoặc nút đầu giả, tùy thiết kế | Bản thân nó không phải nút |
-| **Con trỏ `tail`** | Biến/tham chiếu trỏ đến nút cuối dữ liệu hoặc nút cuối giả, tùy thiết kế | Bản thân nó không phải nút |
+| **Data node** | Holds the element's value and links | Yes |
+| **Dummy head / head sentinel** | Always sits before the first element; provides a node before head | No |
+| **Dummy tail / tail sentinel** | Always sits after the last element; marks the end point | No |
+| **Sentinel** | Special node representing a boundary or termination state, at front, back, or in a ring | No |
+| **`head` pointer** | Variable/reference pointing to the first data node or dummy head, by design | Not itself a node |
+| **`tail` pointer** | Variable/reference pointing to the last data node or dummy tail, by design | Not itself a node |
 
-**Dummy node** là cách gọi nhấn mạnh rằng nút không chứa dữ liệu logic. **Sentinel node** nhấn mạnh vai trò làm mốc ranh giới để thuật toán không phải kiểm tra nhiều trạng thái đặc biệt. Trong nhiều tài liệu, hai thuật ngữ được dùng gần như đồng nghĩa; ở bài này, ta mô tả **vai trò cụ thể** của từng nút.
+**Dummy node** emphasizes that the node contains no logical data. **Sentinel node** emphasizes its role as a boundary marker so algorithms avoid checking many special states. In many texts, the two terms are used nearly synonymously; in this lesson, we describe each node's **specific role**.
 
-Một nút đầu giả có thể **đồng thời là sentinel**. Một nút cuối giả cũng có thể là sentinel. Danh sách đôi vòng có thể dùng **một sentinel duy nhất** làm cả ranh giới đầu và cuối.
+A dummy head can **simultaneously act as a sentinel**. A dummy tail can likewise be a sentinel. A circular doubly linked list can use a **single sentinel** serving as both start and end boundary.
 
-### Nút giả có phải phần tử đầu tiên hoặc cuối cùng không?
+### Is a Dummy Node the First or Last Element?
 
-Không. Nếu danh sách chứa `A, B, C`:
+No. If the list contains `A, B, C`:
 
 ```text
 head sentinel         data nodes                  tail sentinel
      H        ──►        A ──► B ──► C       ──►       T
 
-size = 3, không phải 5.
+size = 3, not 5.
 front = H.next = A, back = T.prev = C.
 ```
 
-Giá trị nếu có trong nút giả chỉ phục vụ triển khai; **không trả về khi duyệt**, không được tính vào `size` và không nên dùng phép so sánh giá trị dữ liệu để phân biệt với nút thật. Sự khác biệt an toàn nhất là **danh tính của nút** hoặc loại/vai trò nút.
+Any value stored inside a dummy node exists purely for implementation convenience; **it is never returned during traversal**, never counted in `size`, and should not be distinguished from real nodes by comparing data values. The safest distinction is **node identity** or node type/role.
 
-## 3. Danh sách liên kết đơn với nút đầu giả
+## 3. Singly Linked List with a Dummy Head
 
-### 3.1. Biểu diễn và bất biến
+### 3.1. Representation and Invariants
 
-Với danh sách liên kết đơn, mỗi nút có trường `next`. Đặt một nút giả `H` ở đầu:
+In a singly linked list, each node has a `next` field. Place one dummy node `H` at the front:
 
 ```text
-Danh sách rỗng:
+Empty list:
 head ──► [H | next=null]
 
-Danh sách có ba phần tử:
+List with three elements:
 head ──► [H] ──► [A] ──► [B] ──► [C] ──► null
-          giả      dữ liệu             dữ liệu
+         dummy    data             data
 ```
 
-Các bất biến:
+Invariants:
 
-- `head` luôn trỏ tới cùng nút giả `H` trong suốt vòng đời của danh sách.
-- Khi rỗng, `H.next == null`.
-- Khi không rỗng, `H.next` trỏ tới nút dữ liệu đầu tiên.
-- Đi theo `next` từ `H.next` đến `null` sẽ gặp chính xác `size` nút dữ liệu, theo đúng thứ tự.
-- Nút `H` không bao giờ được trả về như một phần tử và không được xóa bằng thao tác xóa dữ liệu.
+- `head` always points to the same dummy node `H` throughout the list's lifetime.
+- When empty, `H.next == null`.
+- When non-empty, `H.next` points to the first data node.
+- Following `next` from `H.next` to `null` encounters exactly `size` data nodes, in order.
+- Node `H` is never returned as an element and never deleted by data-deletion operations.
 
-**Lợi ích lớn:** muốn thêm hoặc xóa **nút dữ liệu đầu tiên**, ta đã có sẵn **nút đứng trước** nó là `H`. Không cần thay trực tiếp biến `head` của cả cấu trúc.
+**Major benefit:** to insert or delete the **first data node**, we already have its **predecessor**, `H`. We do not need to reassign the structure's `head` variable directly.
 
-### 3.2. Chèn vào đầu
+### 3.2. Inserting at the Front
 
-Giả sử danh sách là `H → A → B → null`. Để thêm `X` vào đầu:
+Suppose the list is `H → A → B → null`. To insert `X` at the front:
 
 ```text
-Trước: H ──► A ──► B ──► null
+Before: H ──► A ──► B ──► null
 
-Bước 1: X.next = H.next   (X.next trỏ A)
-Bước 2: H.next = X
+Step 1: X.next = H.next   (X.next points to A)
+Step 2: H.next = X
 
-Sau:   H ──► X ──► A ──► B ──► null
+After:  H ──► X ──► A ──► B ──► null
 ```
 
-Giả mã:
+Pseudocode:
 
 ```text
 PUSH_FRONT(H, value):
@@ -108,37 +108,37 @@ PUSH_FRONT(H, value):
     H.next = X
 ```
 
-Hai lần gán liên kết không phụ thuộc số phần tử, nên **chèn đầu mất `O(1)` thời gian** sau khi đã tạo nút. Đối với danh sách rỗng, `H.next` ban đầu là `null` và chính hai phép gán trên vẫn hoạt động.
+Two link assignments do not depend on element count, so **front insertion takes `O(1)` time** once the node is created. For an empty list, `H.next` starts as `null` and the exact same two assignments still work.
 
-### 3.3. Xóa nút đầu
+### 3.3. Deleting the Front Node
 
 ```text
-Trước: H ──► A ──► B ──► null
+Before: H ──► A ──► B ──► null
 
 first = H.next
 H.next = first.next
-thu hồi/giải phóng first theo cơ chế ngôn ngữ
+reclaim/free first per language mechanism
 
-Sau:   H ──► B ──► null
+After:  H ──► B ──► null
 ```
 
-Giả mã:
+Pseudocode:
 
 ```text
 POP_FRONT(H):
     if H.next == null:
-        báo lỗi danh sách rỗng
+        report empty list error
     first = H.next
     H.next = first.next
-    first.next = null   // Nếu cần tách liên kết của nút đã xóa
+    first.next = null   // If detaching links of removed node is needed
     return first.value
 ```
 
-**Vẫn phải kiểm tra danh sách rỗng** trước khi xóa; nút giả không cho phép xóa một phần tử không tồn tại. Nó chỉ giảm các nhánh sửa liên kết khi có phần tử.
+**You still must check for an empty list** before deleting; a dummy node does not allow deleting a nonexistent element. It only reduces link-editing branches when elements are present.
 
-### 3.4. Chèn/xóa sau một nút đã biết
+### 3.4. Inserting/Deleting After a Known Node
 
-Nếu đã có tham chiếu đến nút đứng trước vị trí thao tác `prev`, kể cả `prev == H`:
+If you already have a reference to the node preceding the operation site `prev`, including `prev == H`:
 
 ```text
 INSERT_AFTER(prev, X):
@@ -147,46 +147,46 @@ INSERT_AFTER(prev, X):
 
 REMOVE_AFTER(prev):
     if prev.next == null:
-        báo lỗi không có nút dữ liệu sau prev
+        report no data node after prev
     removed = prev.next
     prev.next = removed.next
     return removed
 ```
 
-Với các tham chiếu hợp lệ, thao tác cập nhật liên kết này mất `O(1)`. **Nhưng tìm `prev` theo chỉ số hoặc theo giá trị có thể cần `O(n)` thời gian.** Đây là phân biệt quan trọng khi so sánh với mảng động: việc có nút đầu giả không giúp truy cập ngẫu nhiên trở thành `O(1)`.
+Given valid references, these link updates take `O(1)`. **However, finding `prev` by index or value may take `O(n)` time.** This is a vital distinction when comparing with dynamic arrays: having a dummy head does not make random access `O(1)`.
 
-## 4. Nút cuối giả trong danh sách liên kết đơn
+## 4. Dummy Tail in a Singly Linked List
 
-Ta cũng có thể thêm một nút cuối giả `T`, đặt sau nút dữ liệu cuối:
+We can also add a dummy tail `T`, placed after the last data node:
 
 ```text
-Rỗng:    H ──► T ──► null
+Empty:   H ──► T ──► null
 
-Không rỗng:
+Non-empty:
          H ──► A ──► B ──► C ──► T ──► null
 ```
 
-Các bất biến cơ bản:
+Basic invariants:
 
-- `H` và `T` tồn tại cả khi danh sách rỗng.
-- Khi rỗng, `H.next == T`.
-- Khi không rỗng, đi theo `next` từ `H` cuối cùng phải gặp đúng nút `T`, là **mốc dừng**, không phải dữ liệu.
-- Không trả `T` như phần tử và không xóa `T` bằng thao tác xóa dữ liệu.
+- Both `H` and `T` exist even when the list is empty.
+- When empty, `H.next == T`.
+- When non-empty, following `next` from `H` must eventually hit `T`, which serves as the **stop marker**, not data.
+- Never return `T` as an element and never delete `T` via data deletion.
 
-Để duyệt:
+To traverse:
 
 ```text
 current = H.next
 while current != T:
-    xử lý current.value
+    process current.value
     current = current.next
 ```
 
-Phép so sánh **nút hiện tại có chính là `T` hay không** an toàn hơn so sánh nội dung của nút với một giá trị “đặc biệt”. Giá trị nghiệp vụ như `None`, `0` hoặc chuỗi rỗng vẫn có thể hợp lệ trong nút dữ liệu.
+Comparing **whether the current node is `T` itself** is safer than comparing the node's contents against a "special" value. Business values like `None`, `0`, or empty strings can still be valid in data nodes.
 
-### Nút cuối giả có giúp chèn cuối `O(1)` không?
+### Does a Dummy Tail Make Back Insertion `O(1)`?
 
-**Không tự động.** Trong danh sách liên kết **đơn**, mỗi nút chỉ có `next`. Muốn chèn `X` ngay **trước `T`**, ta phải biết **nút đứng trước `T`**:
+**Not automatically.** In a **singly** linked list, each node only has `next`. To insert `X` right **before `T`**, we must know the **node preceding `T`**:
 
 ```text
 H ──► A ──► B ──► T
@@ -194,22 +194,22 @@ H ──► A ──► B ──► T
           predecessor(T) = B
 ```
 
-Nếu không duy trì con trỏ đến nút trước `T`, ta phải đi từ `H` để tìm nó, mất `O(n)`. Có thể giữ một biến `last_data` và cập nhật nhất quán khi chèn/xóa; khi ấy thêm cuối có thể `O(1)`, nhưng **xóa nút cuối** vẫn cần tìm nút đứng trước trong danh sách đơn nếu chưa có tham chiếu đến nó.
+Without maintaining a pointer to the node before `T`, we must walk from `H` to find it, taking `O(n)`. You can keep a `last_data` variable updated consistently on insert/delete; then appending at the back can be `O(1)`, yet **deleting the last node** still requires finding its predecessor in a singly linked list unless a reference to it is already held.
 
-Phân biệt:
+Distinguish:
 
-- **Dummy tail `T`:** một **nút** đặc biệt đánh dấu hết dữ liệu.
-- **Tail pointer:** một **tham chiếu** thường trỏ đến nút dữ liệu cuối để thêm cuối nhanh.
-- **Danh sách liên kết đôi:** mỗi nút có `prev`, vì vậy `T.prev` cho phép tìm trực tiếp nút dữ liệu cuối.
+- **Dummy tail `T`:** a special **node** marking the end of data.
+- **Tail pointer:** a **reference** usually pointing to the last data node for fast appending.
+- **Doubly linked list:** every node has `prev`, so `T.prev` finds the last data node directly.
 
-Nếu thuật toán chỉ cần điểm bắt đầu ổn định và dùng `null` làm điểm kết thúc, **một nút đầu giả** đã đủ; không cần thêm nút cuối giả nếu nó không giúp thỏa yêu cầu cụ thể.
+If an algorithm only needs a stable starting point and uses `null` as the endpoint, **one dummy head** suffices; do not add a dummy tail if it does not help meet a specific requirement.
 
-## 5. Danh sách liên kết đôi với hai nút canh gác
+## 5. Doubly Linked List with Two Sentinel Nodes
 
-Đây là một cách cài đặt rất phổ biến để tránh nhiều trường hợp biên. Mỗi nút dữ liệu có `prev` và `next`. Ta tạo **nút đầu giả `H`** và **nút cuối giả `T`**, rồi nối chúng với nhau:
+This is a very common implementation to eliminate many edge cases. Every data node has `prev` and `next`. We create a **dummy head `H`** and a **dummy tail `T`**, and link them together:
 
 ```text
-Danh sách rỗng:
+Empty list:
 
             next
       H ──────────► T
@@ -220,41 +220,41 @@ H.next = T, T.prev = H
 H.prev = null, T.next = null
 ```
 
-Khi có các phần tử `A, B, C`:
+When elements `A, B, C` are present:
 
 ```text
      next ──────────────────────────────────►
 H  ⇄  A  ⇄  B  ⇄  C  ⇄  T
      ◄────────────────────────────────── prev
 
-H, T: nút giả        A, B, C: nút dữ liệu
+H, T: dummy nodes    A, B, C: data nodes
 ```
 
-### 5.1. Bất biến của danh sách đôi hai sentinel
+### 5.1. Invariants of a Two-Sentinel Doubly Linked List
 
-1. Hai nút `H` và `T` **luôn tồn tại**, không được tính vào `size`.
-2. `H.prev is None` và `T.next is None` trong **biểu diễn không vòng** đang xét.
-3. `H.next` luôn tồn tại, ít nhất là `T`; `T.prev` luôn tồn tại, ít nhất là `H`.
-4. Với hai nút liền kề `left` và `right`: `left.next is right` và `right.prev is left`.
-5. Khi `size == 0`: `H.next is T` và `T.prev is H`.
-6. Khi `size > 0`: `H.next` là nút dữ liệu đầu; `T.prev` là nút dữ liệu cuối; đi từ `H.next` đến `T` gặp đúng `size` nút dữ liệu.
+1. Both `H` and `T` **always exist** and are not counted in `size`.
+2. `H.prev is None` and `T.next is None` in the **non-circular representation** considered here.
+3. `H.next` always exists, at minimum `T`; `T.prev` always exists, at minimum `H`.
+4. For two adjacent nodes `left` and `right`: `left.next is right` and `right.prev is left`.
+5. When `size == 0`: `H.next is T` and `T.prev is H`.
+6. When `size > 0`: `H.next` is the first data node; `T.prev` is the last data node; walking from `H.next` to `T` encounters exactly `size` data nodes.
 
-Nhờ các bất biến này, **mọi nút dữ liệu hợp lệ đều có hai láng giềng** trong cấu trúc, dù nó là phần tử đầu hoặc cuối. Các láng giềng đó đôi khi là nút canh gác.
+Thanks to these invariants, **every valid data node has two neighbors** in the structure, whether it is the first or last element. Those neighbors are sometimes sentinel nodes.
 
-### 5.2. Chèn một nút giữa hai nút kề nhau
+### 5.2. Inserting a Node Between Two Adjacent Nodes
 
-Cho `left.next is right` và `right.prev is left`, muốn chèn nút `X`:
+Given `left.next is right` and `right.prev is left`, to insert node `X`:
 
 ```text
-Trước: left ⇄ right
-Sau:   left ⇄ X ⇄ right
+Before: left ⇄ right
+After:  left ⇄ X ⇄ right
 ```
 
-Giả mã:
+Pseudocode:
 
 ```text
 INSERT_BETWEEN(left, right, X):
-    yêu cầu left.next == right và right.prev == left
+    require left.next == right and right.prev == left
 
     X.prev = left
     X.next = right
@@ -262,47 +262,47 @@ INSERT_BETWEEN(left, right, X):
     right.prev = X
 ```
 
-Không cần hỏi `left` có phải nút dữ liệu cuối hay `right` có phải nút dữ liệu đầu hay không. Nếu danh sách rỗng, chèn giữa `H` và `T` dùng đúng bốn phép gán đó.
+There is no need to ask whether `left` is the last data node or `right` is the first data node. When the list is empty, inserting between `H` and `T` uses those exact four assignments.
 
-**Thêm đầu:** chèn giữa `H` và `H.next`. **Thêm cuối:** chèn giữa `T.prev` và `T`. Cả hai là `O(1)` khi không tính chi phí tạo nút.
+**Front insertion:** insert between `H` and `H.next`. **Back insertion:** insert between `T.prev` and `T`. Both are `O(1)` excluding node creation cost.
 
-### 5.3. Xóa một nút dữ liệu đã biết
+### 5.3. Deleting a Known Data Node
 
-Cho nút dữ liệu `X` còn ở trong danh sách:
+Given a data node `X` still inside the list:
 
 ```text
-Trước: left ⇄ X ⇄ right
-Sau:   left ⇄ right
+Before: left ⇄ X ⇄ right
+After:  left ⇄ right
 ```
 
 ```text
 UNLINK(X):
-    yêu cầu X là nút dữ liệu thuộc danh sách,
-             không phải H hoặc T
+    require X is a data node belonging to the list,
+            not H or T
     left = X.prev
     right = X.next
     left.next = right
     right.prev = left
-    tách liên kết của X nếu cần
+    clear X's links if needed
 ```
 
-Hai phép cập nhật liên kết là `O(1)` **khi đã có tham chiếu hợp lệ tới nút dữ liệu `X`**. Để xóa theo **giá trị**, việc tìm nút thường vẫn là `O(n)`. Sau khi tách nút, cần quyết định cách hủy, giải phóng hoặc trả về nút theo ngôn ngữ và API.
+These two link updates are `O(1)` **when holding a valid reference to data node `X`**. For deletion by **value**, finding the node generally remains `O(n)`. After unlinking, decide how to destroy, free, or return the node according to the language and API.
 
-### 5.4. Kiểm tra rỗng và thao tác biên
+### 5.4. Empty Check and Boundary Operations
 
-Ta có:
+We have:
 
 ```text
 is_empty()  ⇔  H.next is T
-first_node  =  H.next    (chỉ hợp lệ là dữ liệu khi không rỗng)
-last_node   =  T.prev    (chỉ hợp lệ là dữ liệu khi không rỗng)
+first_node  =  H.next    (valid as data only when non-empty)
+last_node   =  T.prev    (valid as data only when non-empty)
 ```
 
-Nếu gọi `pop_front()` trên danh sách rỗng, `H.next` chính là `T`. **Không được đưa `T` vào `UNLINK`**. Việc có sentinel giảm nhánh sửa liên kết, nhưng API vẫn phải kiểm tra thao tác rỗng và từ chối xóa nút canh gác.
+If `pop_front()` is called on an empty list, `H.next` is `T`. **Never pass `T` into `UNLINK`**. Having sentinels reduces link-update branches, yet the API must still check for empty operations and reject deleting sentinel nodes.
 
-## 6. Cài đặt minh họa bằng Python: danh sách liên kết đôi với H/T
+## 6. Illustrative Python Implementation: Doubly Linked List with H/T
 
-Ví dụ sau thể hiện rõ **nút điều khiển**, **nút dữ liệu**, bất biến và các thao tác. Lớp không tự cài concurrency và không phải phiên bản tối ưu mọi khía cạnh cho sản xuất; mục đích là quan sát chính xác thao tác liên kết.
+The following example clearly shows **control nodes**, **data nodes**, invariants, and operations. The class does not handle concurrency and is not production-optimized in every aspect; its goal is precise observation of link operations.
 
 ```python
 class _Node:
@@ -312,7 +312,7 @@ class _Node:
         self.value = value
         self.prev = None
         self.next = None
-        self.owner = None  # Danh sách đang sở hữu nút dữ liệu
+        self.owner = None  # The list currently owning this data node
 
 
 class DoublyLinkedList:
@@ -330,7 +330,7 @@ class DoublyLinkedList:
         return self._head.next is self._tail
 
     def _insert_between(self, left, right, value):
-        # Hàm nội bộ: left và right là hai nút kề nhau.
+        # Internal helper: left and right are currently adjacent nodes.
         node = _Node(value)
         node.owner = self
         node.prev = left
@@ -347,16 +347,16 @@ class DoublyLinkedList:
         return self._insert_between(self._head, self._head.next, value)
 
     def remove_node(self, node):
-        # Chặn cả sentinel, nút đã xóa và nút của danh sách khác.
+        # Rejects sentinels, already-deleted nodes, and nodes of other lists.
         if not isinstance(node, _Node) or node.owner is not self:
-            raise ValueError("Nút không thuộc danh sách này")
+            raise ValueError("Node does not belong to this list")
 
         left, right = node.prev, node.next
         left.next = right
         right.prev = left
         self._size -= 1
 
-        # Tách hẳn nút cũ khỏi danh sách.
+        # Fully detach the old node from the list.
         node.prev = None
         node.next = None
         node.owner = None
@@ -364,12 +364,12 @@ class DoublyLinkedList:
 
     def popleft(self):
         if self.is_empty():
-            raise IndexError("Lấy đầu từ danh sách rỗng")
+            raise IndexError("Pop front from empty list")
         return self.remove_node(self._head.next)
 
     def pop(self):
         if self.is_empty():
-            raise IndexError("Lấy cuối từ danh sách rỗng")
+            raise IndexError("Pop back from empty list")
         return self.remove_node(self._tail.prev)
 
     def __iter__(self):
@@ -395,18 +395,18 @@ print(items.pop())          # B
 print(items.is_empty())     # True
 ```
 
-Trong ví dụ:
+In the example:
 
-- `append` và `prepend` đều chèn giữa **hai nút kề nhau**, nên không có nhánh chèn đầu/cuối riêng ở phần cập nhật liên kết.
-- `remove_node` từ chối nút không có `owner` tương ứng. Hai nút sentinel có `owner = None` nên không thể bị xóa qua API này.
-- `remove_node(a)` hoạt động trong `O(1)` vì `a` là **tham chiếu trực tiếp đến nút**, không phải một giá trị cần tìm.
-- `None` hoàn toàn có thể là **giá trị dữ liệu hợp lệ**, vì logic phân biệt sentinel bằng **danh tính** và `owner`, không dựa vào `value`.
-- Bộ duyệt `__iter__` dùng `current is not self._tail` để dừng **trước** sentinel. Cách duyệt này không thiết kế để sửa cấu trúc đồng thời trong khi đang lặp; nếu cần, phải thêm chính sách phát hiện sửa đổi hoặc tạo snapshot.
+- `append` and `prepend` both insert between **two adjacent nodes**, so there are no separate head/tail branches in the link-updating logic.
+- `remove_node` rejects any node without matching `owner`. The two sentinel nodes have `owner = None` and thus cannot be deleted through this API.
+- `remove_node(a)` runs in `O(1)` because `a` is a **direct node reference**, not a value to search for.
+- `None` can be a **valid data value**, because the logic distinguishes sentinels by **identity** and `owner`, not by `value`.
+- `__iter__` uses `current is not self._tail` to stop **before** the sentinel. This traversal is not designed for concurrent structural mutation while iterating; if needed, add modification-detection policies or take a snapshot.
 
-### 6.1. Minh họa bất biến qua các trạng thái
+### 6.1. Visualizing Invariants Across States
 
 ```text
-Khởi tạo:
+Initialization:
 H ⇄ T                    size = 0
 
 append(A):
@@ -425,17 +425,17 @@ popleft(), pop():
 H ⇄ T                    size = 0
 ```
 
-Qua mọi trạng thái, hai sentinel vẫn tồn tại và các liên kết `next`/`prev` đối xứng. Đây là cách tư duy **dựa trên bất biến**, giúp chứng minh tính đúng mà không phải liệt kê nhiều nhánh riêng cho mảng rỗng, một phần tử và nhiều phần tử.
+Across every state, both sentinels remain and `next`/`prev` links stay symmetric. This is **invariant-driven thinking**, allowing us to prove correctness without enumerating separate branches for empty, single-element, and multi-element cases.
 
-### 6.2. Phân biệt danh sách *đang chứa nút* và tham chiếu *đến nút đã xóa*
+### 6.2. Distinguishing a List *Containing a Node* from a Reference *to a Removed Node*
 
-Trong Python, sau khi `remove_node(a)`, biến `a` vẫn có thể trỏ đến đối tượng `_Node` cũ; chỉ có **liên kết của nút tới danh sách** đã bị xóa. Trên hệ thống quản lý bộ nhớ thủ công, nếu đã giải phóng nút thì tham chiếu/con trỏ cũ có thể trở thành **dangling pointer** và việc sử dụng lại là lỗi nghiêm trọng. API cần quy định rõ vòng đời, quyền sở hữu và hiệu lực của node/iterator sau khi xóa.
+In Python, after `remove_node(a)`, variable `a` may still point to the old `_Node` object; only the **node's link to the list** has been removed. In manually managed memory systems, if the node has been freed, the old reference/pointer becomes a **dangling pointer** and reusing it is a serious bug. APIs must clearly define lifetime, ownership, and node/iterator validity after deletion.
 
-## 7. Một sentinel duy nhất trong danh sách liên kết đôi vòng
+## 7. A Single Sentinel in a Circular Doubly Linked List
 
-Thay vì hai nút `H`, `T`, có thể dùng **một nút canh gác `S`** nối thành vòng. Đây là biến thể đặc biệt gọn về số nút điều khiển.
+Instead of two nodes `H`, `T`, we can use **one sentinel node `S`** linked in a circle. This variant is especially compact in control-node count.
 
-**Danh sách rỗng:**
+**Empty list:**
 
 ```text
        ┌───────────┐
@@ -446,44 +446,44 @@ S.next is S
 S.prev is S
 ```
 
-**Danh sách có ba phần tử:**
+**List with three elements:**
 
 ```text
-S ⇄ A ⇄ B ⇄ C ⇄ S    (liên kết khép vòng tại cùng một nút S)
+S ⇄ A ⇄ B ⇄ C ⇄ S    (links close into a ring at the same node S)
 
-S.next = A     # phần tử đầu
-S.prev = C     # phần tử cuối
+S.next = A     # first element
+S.prev = C     # last element
 C.next = S
 A.prev = S
 ```
 
-Các bất biến:
+Invariants:
 
-1. `S` luôn tồn tại và không được tính vào số phần tử.
-2. `S.next` và `S.prev` luôn khác `None`.
-3. Khi rỗng, `S.next is S` và `S.prev is S`.
-4. Khi không rỗng, duyệt từ `S.next` theo `next` cuối cùng quay về **chính `S`**; liên kết `prev` phải đối xứng với `next`.
+1. `S` always exists and is not counted in element count.
+2. `S.next` and `S.prev` are never `None`.
+3. When empty, `S.next is S` and `S.prev is S`.
+4. When non-empty, traversing from `S.next` via `next` eventually returns to **`S` itself**; `prev` links must mirror `next`.
 
-Chèn đầu, chèn cuối và xóa nút dữ liệu đã biết đều dùng cùng quy tắc nối láng giềng như danh sách đôi hai sentinel. Ví dụ **thêm đầu** là chèn giữa `S` và `S.next`; **thêm cuối** là chèn giữa `S.prev` và `S`.
+Front insertion, back insertion, and removing a known data node all use the same neighbor-splicing rule as the two-sentinel doubly linked list. For instance, **front insertion** splices between `S` and `S.next`; **back insertion** splices between `S.prev` and `S`.
 
-So sánh hai kiểu:
+Comparing the two styles:
 
-| Tiêu chí | Hai sentinel không vòng | Một sentinel vòng |
+| Criterion | Two non-circular sentinels | One circular sentinel |
 | --- | --- | --- |
-| Rỗng | `H.next is T`, `T.prev is H` | `S.next is S`, `S.prev is S` |
-| Nút điều khiển | 2 | 1 |
-| Đầu/cuối | `H.next`, `T.prev` | `S.next`, `S.prev` |
-| Điểm dừng duyệt | Gặp `T` | Quay lại `S` |
-| Bất biến `next/prev` của sentinel | `H.prev`, `T.next` có thể là `None` | Cả `S.next` và `S.prev` luôn trỏ tới một nút |
-| Chèn/xóa nút đã biết | `O(1)` | `O(1)` |
+| Empty | `H.next is T`, `T.prev is H` | `S.next is S`, `S.prev is S` |
+| Control nodes | 2 | 1 |
+| Front/back | `H.next`, `T.prev` | `S.next`, `S.prev` |
+| Traversal stop point | Encounter `T` | Return to `S` |
+| Sentinel `next/prev` invariant | `H.prev`, `T.next` can be `None` | Both `S.next` and `S.prev` always point to a node |
+| Insert/delete known node | `O(1)` | `O(1)` |
 
-**Đánh đổi:** một sentinel vòng giảm số nút giả và tạo bất biến rất đối xứng, nhưng người cài đặt phải luôn nhớ cấu trúc **có chu trình theo thiết kế**. Điều kiện dừng `current is not S` là bắt buộc; thuật toán duyệt “đến khi gặp `null`” sẽ không hoạt động.
+**Trade-off:** a circular sentinel reduces the number of dummy nodes and creates very symmetric invariants, yet implementers must always remember the structure **has a cycle by design**. The stopping condition `current is not S` is mandatory; traversing "until `null`" will not work.
 
-## 8. Vì sao sentinel làm thuật toán dễ chứng minh hơn?
+## 8. Why Do Sentinels Make Algorithms Easier to Prove?
 
-### 8.1. So sánh xóa nút trong danh sách đôi
+### 8.1. Comparing Node Deletion in a Doubly Linked List
 
-Không có sentinel, hàm xóa thường phải phân biệt nút đầu/cuối:
+Without sentinels, deletion usually has to distinguish front/back nodes:
 
 ```text
 if X.prev == null:
@@ -497,113 +497,113 @@ else:
     X.next.prev = X.prev
 ```
 
-Với **hai sentinel**, khi đã biết `X` là nút dữ liệu hợp lệ:
+With **two sentinels**, once `X` is known to be a valid data node:
 
 ```text
 X.prev.next = X.next
 X.next.prev = X.prev
 ```
 
-**Lợi ích:** số trường hợp phải xét trong phần sửa liên kết ít hơn. Bản thân mỗi phép gán vẫn cần được đặt đúng thứ tự và phải có điều kiện trước đủ mạnh: `X` không được là sentinel, không bị xóa trước đó, và thực sự thuộc danh sách.
+**Benefit:** fewer cases to handle during link modification. Each assignment still needs the proper order and strong preconditions: `X` must not be a sentinel, must not have been previously deleted, and must belong to the list.
 
-### 8.2. Các mệnh đề bất biến hỗ trợ chứng minh
+### 8.2. Invariant Clauses Supporting Proofs
 
-Muốn chứng minh một phép chèn/xóa giữ cấu trúc đúng:
+To prove an insertion/deletion preserves structural validity:
 
-1. **Trước thao tác:** mọi cặp nút kề nhau đáp ứng `a.next is b` và `b.prev is a`; hai sentinel ở ranh giới theo đúng bất biến.
-2. **Trong thao tác chèn:** tạo nút `X` và nối nó với `left`, `right` đang kề; cập nhật các liên kết để cả hai chiều cùng đi qua `X`.
-3. **Trong thao tác xóa:** nối lại `left` với `right`, không còn đường duyệt của danh sách đi qua `X`.
-4. **Sau thao tác:** các liên kết ngoài vị trí thay đổi giữ nguyên; biên vẫn được sentinel bảo vệ; `size` tăng hoặc giảm đúng một.
+1. **Before operation:** every adjacent node pair satisfies `a.next is b` and `b.prev is a`; both sentinels sit at boundaries per invariants.
+2. **During insertion:** create node `X` and connect it with currently adjacent `left`, `right`; update links so both directions pass through `X`.
+3. **During deletion:** reconnect `left` with `right`, leaving no list traversal path passing through `X`.
+4. **After operation:** links outside the modified spot remain intact; boundaries remain guarded by sentinels; `size` increases or decreases by exactly one.
 
-Đây là một cách **giảm số trường hợp biên cần chứng minh**. Sentinel không tự ngăn mọi lỗi con trỏ, nhưng giúp xác định một số điều kiện trước/sau thống nhất cho cả đầu, giữa và cuối.
+This is a way to **reduce the number of edge cases to prove**. Sentinels do not automatically prevent every pointer bug, but they provide uniform preconditions and postconditions across front, middle, and back.
 
-## 9. Sentinel có thay đổi độ phức tạp thời gian không?
+## 9. Do Sentinels Change Time Complexity?
 
-Nút giả chủ yếu cải thiện **đơn giản hóa mã**, **tính nhất quán của bất biến** và xử lý biên. Nó không biến một thao tác cần tìm kiếm tuyến tính thành thao tác hằng số.
+Dummy nodes primarily improve **code simplicity**, **invariant consistency**, and boundary handling. They do not turn an operation requiring linear search into a constant-time operation.
 
-Giả sử danh sách có `n` nút dữ liệu:
+Suppose the list has `n` data nodes:
 
-| Thao tác | Liên kết đơn + nút đầu giả | Liên kết đôi + H/T sentinel | Ghi chú |
+| Operation | Singly linked + dummy head | Doubly linked + H/T sentinels | Notes |
 | --- | --- | --- | --- |
-| Đọc phần tử theo chỉ số `i` | `O(n)` trường hợp xấu nhất | `O(n)` trường hợp xấu nhất | Phải đi qua các nút; đôi có thể duyệt từ đầu/cuối gần hơn |
-| Tìm một giá trị | `O(n)` | `O(n)` | Sentinel không cung cấp chỉ mục |
-| Thêm vào đầu | `O(1)` | `O(1)` | Có sẵn đầu danh sách |
-| Xóa đầu khi không rỗng | `O(1)` | `O(1)` | Cần kiểm tra rỗng |
-| Thêm vào cuối | `O(n)` nếu không có con trỏ cuối; `O(1)` nếu có | `O(1)` với `T.prev` | Con trỏ và bất biến khác nhau |
-| Xóa cuối | Thường `O(n)` nếu chỉ biết nút cuối, chưa biết tiền nhiệm | `O(1)` | Danh sách đôi có `prev` |
-| Chèn sau một nút đã biết | `O(1)` | `O(1)` | Không tính tìm nút |
-| Xóa một nút dữ liệu đã biết | Cần tiền nhiệm, nên có thể phải tìm `O(n)` | `O(1)` | Khác biệt chủ yếu do liên kết `prev` |
-| Duyệt tất cả phần tử | `O(n)` | `O(n)` | Phải bỏ qua nút canh gác |
+| Read element at index `i` | `O(n)` worst case | `O(n)` worst case | Must walk through nodes; doubly can start from closer end |
+| Search for a value | `O(n)` | `O(n)` | Sentinels do not provide an index |
+| Insert at front | `O(1)` | `O(1)` | Front of list readily available |
+| Pop front when non-empty | `O(1)` | `O(1)` | Must check empty |
+| Append at end | `O(n)` without tail pointer; `O(1)` with one | `O(1)` via `T.prev` | Pointers and invariants differ |
+| Remove from back | Usually `O(n)` if only last node known, not predecessor | `O(1)` | Doubly linked list has `prev` |
+| Insert after a known node | `O(1)` | `O(1)` | Excludes locating the node |
+| Delete a known data node | Needs predecessor, so may search `O(n)` | `O(1)` | Difference mainly due to `prev` link |
+| Traverse all elements | `O(n)` | `O(n)` | Must skip sentinel nodes |
 
-**Bộ nhớ:** thêm một hoặc hai sentinel làm tăng **`O(1)` nút trên mỗi danh sách**. Tổng bộ nhớ vẫn là `O(n)` cho `n` nút dữ liệu, nhưng các con trỏ `prev`/`next`, chi phí cấp phát riêng và tính cục bộ cache có thể khiến danh sách đôi tốn nhiều RAM hơn một mảng động lưu cùng các phần tử.
+**Memory:** adding one or two sentinels adds **`O(1)` nodes per list**. Total memory remains `O(n)` for `n` data nodes, though `prev`/`next` pointers, separate allocations, and cache locality can make a doubly linked list use more RAM than a dynamic array holding the same elements.
 
-Với rất nhiều **danh sách nhỏ** (ví dụ hàng triệu bucket, mỗi bucket có vài phần tử), hai nút giả cho mỗi danh sách có thể tạo overhead đáng kể. Có thể cân nhắc sentinel chia sẻ trong những cấu trúc được thiết kế riêng, biểu diễn đầu/cuối bằng chỉ số, hoặc dùng mảng nếu thao tác cho phép. **Không được chia sẻ bừa bãi một nút sentinel khả biến giữa các danh sách độc lập**, vì sẽ làm hỏng liên kết.
+With very many **small lists** (e.g., millions of buckets, each with a few elements), two dummy nodes per list can incur noticeable overhead. You can consider shared sentinels in purpose-built structures, index-based head/tail representations, or arrays if operations allow. **Never carelessly share a mutable sentinel node across independent lists**, as doing so will corrupt links.
 
-## 10. Ví dụ ứng dụng: LRU cache với bảng băm và danh sách đôi
+## 10. Application Example: LRU Cache with Hash Table and Doubly Linked List
 
-Một **LRU cache** (*least recently used*) cần hai khả năng:
+An **LRU (least recently used) cache** needs two capabilities:
 
-- Tìm phần tử theo khóa nhanh.
-- Khi truy cập, chuyển phần tử đó lên đầu danh sách “mới dùng gần đây”; khi đầy, loại phần tử cuối “ít được dùng gần đây nhất”.
+- Fast element lookup by key.
+- On access, move that element to the front of a "most recently used" list; when full, evict the last "least recently used" element.
 
-Một thiết kế thường dùng **bảng băm** `key → node` và **danh sách liên kết đôi** với hai sentinel:
+A common design pairs a **hash table** `key → node` with a **doubly linked list** having two sentinels:
 
 ```text
-Tra cứu nhanh:
-hash_table[key] ──────────────► Node của key
+Fast lookup:
+hash_table[key] ──────────────► Node of key
 
-Danh sách theo thứ tự gần đây:
-H ⇄ [mới dùng nhất] ⇄ ... ⇄ [ít dùng nhất] ⇄ T
+List ordered by recency:
+H ⇄ [most recently used] ⇄ ... ⇄ [least recently used] ⇄ T
 ```
 
-Quy trình cho một lần truy cập khóa đang có:
+Steps for accessing an existing key:
 
-1. Dùng bảng băm để tìm node, thời gian **kỳ vọng `O(1)`** với giả định phân bố hash thích hợp.
-2. **Tách node** ra khỏi vị trí cũ bằng cách nối hai láng giềng, `O(1)`.
-3. **Nối node ngay sau `H`**, `O(1)`.
-4. Khi vượt dung lượng, lấy `T.prev` là node cũ nhất, tách nó và xóa khóa tương ứng khỏi bảng băm.
+1. Use the hash table to find the node, **expected `O(1)`** assuming proper hash distribution.
+2. **Detach the node** from its old position by linking its two neighbors, `O(1)`.
+3. **Attach the node right after `H`**, `O(1)`.
+4. When over capacity, take `T.prev` as the oldest node, detach it, and delete the corresponding key from the hash table.
 
-Ở đây sentinel bảo đảm thao tác “đưa lên đầu” và “loại cuối” dùng chung công thức ngay cả khi cache chỉ có một phần tử. **Tổng thời gian tra cứu và cập nhật thường kỳ vọng `O(1)`**, nhưng vẫn chịu giả định về bảng băm và chi phí cấp phát/quản lý bộ nhớ.
+Here sentinels ensure "move to front" and "evict back" share the exact same formula even when the cache contains only one element. **Total lookup and update time is typically expected `O(1)`**, though still subject to hash table assumptions and memory allocation/management costs.
 
-Thiết kế này cũng minh họa sự phối hợp giữa hai cấu trúc: bảng băm cung cấp **truy cập theo khóa**, còn danh sách đôi cung cấp **thay đổi thứ tự dựa trên node đã biết**. Nếu chỉ dùng danh sách, phải tìm khóa `O(n)`; nếu chỉ dùng bảng băm, không có thứ tự sử dụng gần đây theo cách thuận tiện.
+This design also illustrates combining two structures: the hash table provides **key-based access**, while the doubly linked list provides **reordering given a known node**. Using only a list forces `O(n)` key lookup; using only a hash table provides no convenient LRU ordering.
 
-## 11. Những lỗi phổ biến cần tránh
+## 11. Common Mistakes to Avoid
 
-### 11.1. Coi sentinel là dữ liệu thật
+### 11.1. Treating Sentinels as Real Data
 
-Vòng lặp sai có thể xử lý `H`/`T` như phần tử, làm sai `size` hoặc trả về một giá trị giả. Hãy duyệt từ `H.next` tới **trước `T`**, hoặc từ `S.next` tới **trước `S`** ở danh sách vòng.
+A buggy loop may process `H`/`T` as elements, corrupting `size` or returning a bogus value. Always traverse from `H.next` up to **before `T`**, or from `S.next` up to **before `S`** in a circular list.
 
-### 11.2. Xóa sentinel khi danh sách rỗng
+### 11.2. Deleting a Sentinel When the List Is Empty
 
-Trong danh sách đôi hai sentinel, khi rỗng thì `H.next is T`. Nếu `pop_front` gọi thẳng `UNLINK(H.next)`, nó sẽ xóa nhầm `T`. Luôn kiểm tra `is_empty()` trước khi lấy phần tử; hàm xóa node cũng cần bảo vệ ranh giới.
+In a two-sentinel doubly linked list, when empty `H.next is T`. If `pop_front` blindly calls `UNLINK(H.next)`, it accidentally deletes `T`. Always check `is_empty()` before popping; node deletion functions should also guard boundaries.
 
-### 11.3. Nhầm nút cuối giả với con trỏ tới nút cuối dữ liệu
+### 11.3. Confusing a Dummy Tail with a Pointer to the Last Data Node
 
-Nút `T` là **mốc**. Trong danh sách đơn, muốn chèn trước `T` vẫn phải biết tiền nhiệm; trong danh sách đôi có thể lấy `T.prev`. Không thể suy luận xóa cuối `O(1)` chỉ từ việc “có dummy tail”.
+Node `T` is a **marker**. In a singly linked list, inserting before `T` still requires knowing the predecessor; in a doubly linked list, you can read `T.prev`. Do not deduce `O(1)` tail deletion merely from "having a dummy tail."
 
-### 11.4. Gán sai thứ tự liên kết
+### 11.4. Wrong Order of Link Assignments
 
-Nếu sửa `left.next` trước khi giữ tham chiếu đến `right`, hoặc quên cập nhật `right.prev`, danh sách có thể bị đứt hay xuất hiện hai chiều không nhất quán. Nên lưu trước các tham chiếu cần thiết, rồi cập nhật cả hai chiều và kiểm tra bất biến.
+Modifying `left.next` before saving a reference to `right`, or forgetting to update `right.prev`, can break the list or create inconsistent bidirectional links. Save necessary references first, update both directions, and check invariants.
 
-### 11.5. Phân biệt nút bằng giá trị đặc biệt
+### 11.5. Distinguishing Nodes by a Special Value
 
-Giả sử sentinel có `value = None`. Một phần tử dữ liệu cũng có thể chứa `None`. Kiểm tra `node.value is None` để quyết định dừng sẽ làm kết thúc sớm; hãy kiểm tra **`node is sentinel`**.
+Suppose the sentinel has `value = None`. A data element might also hold `None`. Checking `node.value is None` to decide when to stop causes premature termination; check **`node is sentinel`**.
 
-### 11.6. Dùng lại node đã xóa hoặc thuộc danh sách khác
+### 11.6. Reusing a Deleted Node or a Node from Another List
 
-Sau khi tháo node, con trỏ cũ có thể trở thành tham chiếu không hợp lệ hoặc trỏ tới node không còn ở cấu trúc. Nếu chèn/xóa qua API nhận node, cần quản lý **quyền sở hữu**, trạng thái nút và điều kiện trước. Điều này đặc biệt quan trọng với C/C++ và các mã tự quản lý bộ nhớ.
+After unlinking a node, the old pointer can become invalid or point to a node no longer in the structure. If inserting/deleting through a node-accepting API, manage **ownership**, node state, and preconditions. This is especially crucial in C/C++ and manually memory-managed code.
 
-### 11.7. Duyệt danh sách vòng bằng điều kiện `current != null`
+### 11.7. Traversing a Circular List with `current != null`
 
-Trong danh sách sentinel vòng, thường **không có `null` trên đường duyệt**. Vòng lặp phải dừng khi quay lại **sentinel**, nếu không có thể lặp vô hạn.
+In a circular sentinel list, there is typically **no `null` on the traversal path**. The loop must stop upon returning to the **sentinel**, or it may loop infinitely.
 
-### 11.8. Bỏ qua thao tác đa luồng
+### 11.8. Ignoring Concurrent Operations
 
-Sentinel chỉ là **kỹ thuật biểu diễn**, không phải khóa đồng bộ. Hai luồng sửa cùng lúc có thể làm mất cập nhật liên kết hoặc thấy cấu trúc ở trạng thái trung gian. Nếu cần truy cập đồng thời, phải chọn chiến lược khóa hoặc cấu trúc concurrent phù hợp.
+Sentinels are a **representation technique**, not a synchronization lock. Two threads mutating concurrently can lose link updates or observe intermediate states. If concurrent access is needed, select an appropriate locking strategy or concurrent data structure.
 
-## 12. Cách kiểm tra bất biến trong quá trình phát triển
+## 12. How to Verify Invariants During Development
 
-Với danh sách đôi hai sentinel, có thể thiết kế một hàm kiểm tra (phù hợp dùng trong bài kiểm thử hoặc chế độ debug):
+For a two-sentinel doubly linked list, you can design a checker function (suitable for tests or debug mode):
 
 ```text
 CHECK_LIST(H, T, size):
@@ -621,7 +621,7 @@ CHECK_LIST(H, T, size):
         assert current.prev == previous
         assert previous.next == current
         count = count + 1
-        assert count <= size   // Bắt chu trình/lỗi size trong giới hạn
+        assert count <= size   // Catch cycles/size errors within bound
         previous = current
         current = current.next
 
@@ -630,56 +630,56 @@ CHECK_LIST(H, T, size):
     assert count == size
 ```
 
-Hàm kiểm tra này có chi phí **`O(n)`** khi cấu trúc hợp lệ. Không nên chạy toàn bộ sau mỗi thao tác `O(1)` trong đường thực thi cần hiệu năng cao, trừ khi chấp nhận chi phí để debug. Nếu dữ liệu đã hỏng nặng hoặc tham chiếu không hợp lệ, một số runtime thấp cấp có thể gặp lỗi truy cập trước khi đưa ra thông báo `assert`.
+This checker costs **`O(n)`** when the structure is valid. Do not run the full check after every `O(1)` operation on a performance-critical path unless debugging overhead is acceptable. If data is severely corrupted or references are invalid, low-level runtimes may fault before raising an `assert` message.
 
-**Các kịch bản kiểm thử cần có:**
+**Test scenarios to include:**
 
-1. Khởi tạo rỗng, gọi `is_empty()`, duyệt danh sách rỗng và thử `pop`/`popleft`.
-2. Thêm phần tử duy nhất bằng `append` và bằng `prepend`; kiểm tra cả `H.next` và `T.prev`.
-3. Thêm nhiều phần tử, xóa nút đầu, giữa, cuối rồi quay lại danh sách rỗng.
-4. Chèn và xóa giá trị `None`: sentinel vẫn được nhận diện bằng danh tính.
-5. Xóa hai lần cùng một node, xóa node thuộc danh sách khác và cố xóa sentinel: phải bị từ chối.
-6. Đối với danh sách vòng, kiểm tra `S.next is S` và `S.prev is S` khi rỗng, và duyệt đủ đúng `size` phần tử trước khi trở về `S`.
+1. Initialize empty, call `is_empty()`, iterate the empty list, and attempt `pop`/`popleft`.
+2. Add a single element via `append` and via `prepend`; check both `H.next` and `T.prev`.
+3. Add multiple elements, delete front, middle, and back nodes, returning to an empty list.
+4. Insert and delete `None` values: sentinels remain identified by identity.
+5. Delete the same node twice, delete a node from another list, and attempt to delete a sentinel: all must be rejected.
+6. For circular lists, check `S.next is S` and `S.prev is S` when empty, and traverse all `size` elements before returning to `S`.
 
-## 13. Chọn thiết kế nào cho bài toán?
+## 13. Choosing the Right Design for Your Problem
 
-| Nhu cầu | Thiết kế đáng cân nhắc | Vì sao |
+| Requirement | Design worth considering | Why |
 | --- | --- | --- |
-| Danh sách đơn, thường chèn/xóa đầu | Một nút đầu giả | Ít nhánh sửa `head`, chi phí một nút điều khiển |
-| Danh sách đơn, cần mốc dừng rõ ràng | Nút đầu giả và có thể thêm nút cuối giả | Duyệt tới mốc theo danh tính, nhưng vẫn cần tiền nhiệm cho chèn/xóa |
-| Danh sách đôi, thường chèn/xóa hai đầu | Hai sentinel `H/T` | Đầu/cuối luôn có láng giềng, chung công thức sửa liên kết |
-| Danh sách đôi vòng, muốn một mốc chung | Một sentinel `S` tự trỏ khi rỗng | Bất biến đối xứng và giảm một nút điều khiển |
-| Cần truy cập theo chỉ số nhiều | Mảng động | Thường `O(1)` cho đọc chỉ số, tốt về tính cục bộ bộ nhớ |
-| Chỉ thêm cuối và lấy đầu kiểu FIFO | Queue vòng/deque | Không phải trả chi phí nút rời rạc nếu dùng biểu diễn phù hợp |
-| Cần tìm theo khóa và chuyển node trong `O(1)` | Bảng băm + danh sách đôi có sentinel | Kết hợp tra khóa và thay đổi vị trí node |
+| Singly linked, frequent front insert/delete | One dummy head | Fewer `head` update branches, cost of one control node |
+| Singly linked, need clear stop marker | Dummy head and optionally dummy tail | Traverse to marker by identity, though predecessor is still needed for insert/delete |
+| Doubly linked, frequent both-end insert/delete | Two sentinels `H/T` | Front/back always have neighbors, shared link-update formula |
+| Circular doubly linked, want one common marker | One self-pointing sentinel `S` when empty | Symmetric invariants and one fewer control node |
+| Frequent indexed access | Dynamic array | Usually `O(1)` for indexed reads, good memory locality |
+| Only append back and pop front (FIFO) | Circular queue / deque | Avoids per-node allocation overhead with an appropriate representation |
+| Key lookup and `O(1)` node repositioning | Hash table + doubly linked list with sentinels | Combines key lookup with node reordering |
 
-Không có một biểu diễn tốt nhất cho mọi trường hợp. Nút canh gác mang lại **một hoặc hai nút phụ trợ và quy tắc phải bảo vệ**, đổi lấy các bất biến thống nhất hơn. Với hàng triệu danh sách rất nhỏ, chi phí các nút phụ trợ có thể quan trọng; với thuật toán cập nhật nhiều và nhiều trường hợp biên, lợi ích về độ đơn giản và tính đúng thường đáng giá.
+There is no single best representation for every case. Sentinels trade **one or two auxiliary nodes and rules to protect them** for more uniform invariants. For millions of tiny lists, auxiliary node cost can matter; for update-heavy algorithms with many edge cases, the simplicity and correctness gains are often worthwhile.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài 1 — Nhận diện vai trò.** Xét `H → A → B → T` trong danh sách đơn. Những nút nào được tính vào `size`? `T` khác gì một con trỏ `tail` lưu địa chỉ `B`?
+**Exercise 1 — Identifying roles.** Consider `H → A → B → T` in a singly linked list. Which nodes are counted in `size`? How does `T` differ from a `tail` pointer holding the address of `B`?
 
-**Bài 2 — Danh sách rỗng.** Viết các đẳng thức `next` và `prev` khi danh sách đôi hai sentinel rỗng. Giải thích vì sao `pop_front` không được gọi `UNLINK(H.next)` nếu chưa kiểm tra rỗng.
+**Exercise 2 — Empty list.** Write the `next` and `prev` equalities when a two-sentinel doubly linked list is empty. Explain why `pop_front` must not call `UNLINK(H.next)` without checking emptiness first.
 
-**Bài 3 — Theo dấu thao tác.** Bắt đầu với `H ⇄ T`, lần lượt `append(3)`, `prepend(2)`, `append(5)`, xóa nút chứa `3`, rồi `pop()`. Vẽ cấu trúc sau mỗi thao tác và tính `size` tương ứng.
+**Exercise 3 — Tracing operations.** Start with `H ⇄ T`, then execute `append(3)`, `prepend(2)`, `append(5)`, delete the node containing `3`, and `pop()`. Draw the structure after each operation and compute the corresponding `size`.
 
-**Bài 4 — Độ phức tạp.** Vì sao `remove_node(X)` trong danh sách đôi có `prev` là `O(1)` khi `X` đã biết, nhưng `remove_value(v)` vẫn có thể cần `O(n)`? Nếu dùng danh sách đơn chỉ có nút đầu giả, điều gì thay đổi?
+**Exercise 4 — Complexity.** Why is `remove_node(X)` in a doubly linked list with `prev` `O(1)` when `X` is known, whereas `remove_value(v)` can still require `O(n)`? Using a singly linked list with only a dummy head, what changes?
 
-**Bài 5 — Một sentinel vòng.** Với một nút `S` có `S.next = S.prev = S` khi rỗng, hãy viết giả mã chèn node `X` vào cuối. Điều kiện dừng đúng cho phép duyệt mọi phần tử là gì?
+**Exercise 5 — Circular single sentinel.** Given node `S` with `S.next = S.prev = S` when empty, write pseudocode to append node `X` at the end. What is the correct stopping condition to traverse all elements?
 
-**Bài 6 — Lỗi vô tình dùng chung.** Hai danh sách độc lập dùng **cùng một đối tượng `S`** làm sentinel vòng và đều thay đổi `S.next`, `S.prev`. Vì sao thao tác trên danh sách thứ nhất có thể phá danh sách thứ hai?
+**Exercise 6 — Accidental sharing bug.** Two independent lists share **the exact same `S` object** as a circular sentinel and both modify `S.next` and `S.prev`. Why can operations on the first list corrupt the second list?
 
-**Bài 7 — Thiết kế LRU.** Một cache dùng bảng băm để tra `key → node` và danh sách đôi để theo dõi thứ tự gần đây. Nêu các bước khi truy cập một khóa đã có, các thao tác khi hết dung lượng, và vai trò của `H/T` trong từng bước.
+**Exercise 7 — LRU design.** A cache uses a hash table for `key → node` lookups and a doubly linked list to track recency order. State the steps when accessing an existing key, the steps when capacity is exceeded, and the role of `H/T` in each step.
 
-**Bài 8 — Phân tích đánh đổi.** Một hệ thống tạo hàng triệu danh sách, mỗi danh sách thường chứa từ 0 đến 2 phần tử. So sánh việc dùng hai sentinel với dùng mảng nhỏ hoặc danh sách không sentinel theo RAM, số lần cấp phát, độ đơn giản của thao tác và độ phức tạp cần duy trì.
+**Exercise 8 — Trade-off analysis.** A system creates millions of lists, each typically holding 0 to 2 elements. Compare using two sentinels against using small arrays or sentinel-free lists in terms of RAM, allocation count, operation simplicity, and complexity to maintain.
 
-### Gợi ý đối chiếu một số bài
+### Hints to Check Selected Exercises
 
-- **Bài 1:** chỉ `A` và `B` là dữ liệu, `size = 2`; `T` là nút giả cố định ở cuối, còn `tail` trỏ `B` chỉ là tham chiếu tới nút cuối dữ liệu.
-- **Bài 2:** `H.next is T`, `T.prev is H`; trong biến thể không vòng `H.prev is None` và `T.next is None`. Không được xóa `T` khi rỗng.
-- **Bài 4:** thao tác `UNLINK` sửa số liên kết cố định; còn tìm giá trị phải duyệt trong trường hợp xấu nhất. Danh sách đơn cần biết **tiền nhiệm** để tháo một nút mà không phá liên kết.
-- **Bài 5:** chèn `X` giữa `S.prev` và `S`; duyệt từ `S.next` và dừng khi `current is S`.
+- **Exercise 1:** only `A` and `B` are data, `size = 2`; `T` is a fixed dummy node at the end, whereas `tail` pointing to `B` is merely a reference to the last data node.
+- **Exercise 2:** `H.next is T`, `T.prev is H`; in the non-circular variant `H.prev is None` and `T.next is None`. Never unlink `T` when empty.
+- **Exercise 4:** `UNLINK` modifies a fixed number of links; searching by value must traverse in the worst case. A singly linked list needs the **predecessor** to detach a node without breaking links.
+- **Exercise 5:** insert `X` between `S.prev` and `S`; traverse from `S.next` and stop when `current is S`.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Nút đầu giả** tạo một nút đứng trước phần tử đầu tiên; **nút cuối giả** tạo mốc kết thúc; **nút canh gác** là cách dùng một nút đặc biệt để biểu diễn ranh giới và thống nhất quy tắc cập nhật. Trong danh sách liên kết đôi với hai sentinel, mọi nút dữ liệu hợp lệ đều có `prev` và `next`, nên chèn/xóa ở đầu, giữa, cuối dùng cùng công thức nối láng giềng. Danh sách đôi vòng có thể dùng **một sentinel tự trỏ khi rỗng**. Những nút phụ trợ này giúp giữ bất biến rõ ràng nhưng không tự làm tìm kiếm theo giá trị nhanh hơn; lựa chọn cấu trúc vẫn phụ thuộc vào **mẫu thao tác, chi phí bộ nhớ, số lần cấp phát và tính đúng của chương trình**.
+**A dummy head** creates a node before the first element; **a dummy tail** creates an endpoint marker; **a sentinel node** uses a special node to represent boundaries and unify update rules. In a doubly linked list with two sentinels, every valid data node has both `prev` and `next`, so inserting or deleting at the front, middle, or back uses the same neighbor-splicing formula. A circular doubly linked list can use **a single self-pointing sentinel when empty**. These auxiliary nodes clarify invariants but do not by themselves speed up value search; choosing a structure still depends on **operation patterns, memory overhead, allocation counts, and program correctness**.

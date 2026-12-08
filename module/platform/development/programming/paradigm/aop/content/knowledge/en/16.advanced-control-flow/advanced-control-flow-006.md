@@ -1,74 +1,74 @@
-# Lời gọi đệ quy và ý nghĩa của độ sâu can thiệp trong AOP
+# Recursive Calls and the Meaning of Interception Depth in AOP
 
-## 1. Đệ quy tạo ra nhiều lần thực thi, nhưng có chắc tạo nhiều lần advice?
+## 1. Recursion Creates Many Executions, But Does It Always Create Many Advice Calls?
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming – AOP)**, một **join point** là một vị trí/sự kiện mà mô hình AOP cho phép can thiệp; **pointcut** lựa chọn các join point, còn **advice** thực thi hành vi cắt ngang như tracing, logging, auditing, đo thời gian hoặc kiểm tra chính sách.
+In **Aspect-Oriented Programming (AOP)**, a **join point** is a point/event where the AOP model allows intervention; a **pointcut** selects join points, and **advice** executes cross-cutting behavior such as tracing, logging, auditing, timing, or policy checking.
 
-Đối với một phương thức đệ quy, **cùng một phương thức có thể được gọi nhiều lần trước khi lần gọi trước kết thúc**. Thí dụ:
+For a recursive method, **the same method can be called multiple times before the previous call finishes**. For example:
 
 ```java
-// Mã minh họa ý tưởng.
+// Illustrative code.
 int factorial(int n) {
     if (n <= 1) return 1;
     return n * factorial(n - 1);
 }
 ```
 
-`factorial(4)` tạo chuỗi gọi `factorial(4) → factorial(3) → factorial(2) → factorial(1)` trước khi lần lượt return. Nhưng liệu advice cũng chạy bốn lần? **Không thể trả lời chỉ từ source của method.** Điều đó phụ thuộc:
+`factorial(4)` produces the call chain `factorial(4) → factorial(3) → factorial(2) → factorial(1)` before returning in turn. Yet does advice also run four times? **You cannot answer from the method source alone.** It depends on:
 
-1. **Loại join point** được chọn: *method call*, *method execution* hay loại khác.
-2. **Phạm vi can thiệp**: bytecode caller/callee có được dệt không, hay chỉ lời gọi qua proxy mới được intercept?
-3. **Đường gọi đệ quy**: lời gọi quay qua boundary được intercept hay gọi nội bộ trực tiếp qua `this`?
-4. **Điều kiện pointcut**: có chọn tất cả lần gọi, chỉ lần ngoài cùng, chỉ mức sâu nào đó, hay theo ngữ cảnh luồng điều khiển?
-5. **Hành vi advice**: around advice có gọi `proceed` không, một lần hay nhiều lần, có tự sinh thêm lời gọi không?
-6. **Ngữ nghĩa độ sâu**: đang đếm call stack nghiệp vụ, số advice activation, độ sâu control flow, hay số lần thử lại?
+1. **The join point kind** selected: *method call*, *method execution*, or another kind.
+2. **Interception scope**: is caller/callee bytecode woven, or are only calls through a proxy intercepted?
+3. **Recursive call path**: does the call return across the intercepted boundary or execute directly internally via `this`?
+4. **Pointcut condition**: does it select all calls, only the outermost call, only a certain depth level, or depend on control-flow context?
+5. **Advice behavior**: does around advice invoke `proceed`, once or multiple times, or generate additional calls itself?
+6. **Depth semantics**: are we counting the business call stack, advice activations, control-flow depth, or retry attempts?
 
-**Mệnh đề nền tảng:** *Một call site trong bytecode có thể tạo nhiều sự kiện runtime. Ngược lại, nhiều lần gọi nghiệp vụ không nhất thiết đều đi qua cùng một interception boundary.* Khi nghiên cứu AOP với đệ quy, phải phân biệt **độ sâu thực thi của chương trình** với **độ sâu can thiệp thực tế của advice**.
+**Foundational statement:** *A single call site in bytecode can produce many runtime events. Conversely, multiple business calls do not necessarily pass through the same interception boundary.* When studying AOP with recursion, distinguish **program execution depth** from **actual advice interception depth**.
 
-> Bài này trình bày AOP cơ bản và nâng cao nói chung, không dựa vào một công cụ riêng. Những cách diễn đạt như `cflow`, `cflowbelow`, around/proceed hoặc call/execution là khái niệm/mô hình thường gặp; **cú pháp chính xác và loại join point được hỗ trợ tùy engine**. Ví dụ Java 17+ sử dụng Java Dynamic Proxy để chứng minh những khác biệt quan sát được, không khẳng định proxy là hình thức AOP duy nhất.
+> This article presents general basic and advanced AOP without relying on a single tool. Expressions like `cflow`, `cflowbelow`, around/proceed, or call/execution are common concepts/models; **exact syntax and supported join point kinds depend on the engine**. The Java 17+ example uses Java Dynamic Proxy to demonstrate observable differences, without claiming proxies are the only form of AOP.
 
-## 2. Ba loại độ sâu cần tách biệt
+## 2. Three Types of Depth to Keep Separate
 
-**Độ sâu đệ quy nghiệp vụ (business recursion depth)** phản ánh số tầng gọi lồng nhau của thuật toán. **Độ sâu advice (advice activation depth)** đếm những lần một advice/interceptor cụ thể đang hoạt động trên một đường thực thi. **Độ sâu control-flow (dynamic control-flow depth)** diễn tả mức lồng nhau của các flow được xác định bởi pointcut gốc hoặc phạm vi động.
+**Business recursion depth** reflects the algorithm's nesting levels. **Advice activation depth** counts how many activations of a specific advice/interceptor are currently active on an execution path. **Dynamic control-flow depth** expresses the nesting level of flows defined by a root pointcut or dynamic scope.
 
 ```text
-Call stack logic:              Các advice activation (giả sử có interception):
+Logical call stack:            Advice activations (assuming interception):
 factorial(4)                   advice[factorial(4)]  depth=0
   factorial(3)                   advice[factorial(3)] depth=1
     factorial(2)                   advice[factorial(2)] depth=2
       factorial(1)                   advice[factorial(1)] depth=3
 ```
 
-Sơ đồ bên phải chỉ đúng nếu **mọi bước đệ quy đều được advice quan sát**. Nếu proxy chỉ thấy lời gọi ngoài cùng, cột advice chỉ có một entry với depth 0, dù call stack nghiệp vụ có bốn tầng.
+The diagram on the right is accurate only if **every recursive step is observed by advice**. If a proxy sees only the outermost call, the advice column has just one entry at depth 0, even though the business call stack is four levels deep.
 
-| Khái niệm | Đối tượng đếm | Có luôn bằng số lần đệ quy? |
+| Concept | What is counted | Always equal to recursion count? |
 | --- | --- | --- |
-| Recursion depth | Mức lồng nhau của lời gọi bài toán | Chính là độ sâu theo quy ước nghiệp vụ đã chọn |
-| Advice activation depth | Số lời gọi advice đang chưa kết thúc | **Không**; tùy pointcut, interception và ordering |
-| `cflow`/flow nesting | Số tầng của dynamic flow được định nghĩa | **Không**; tùy join point mở flow và semantics engine |
-| Thread stack depth | Số frame thực thi trên thread | **Không**; còn runtime/internal frames/JIT |
-| Retry attempt count | Số lần around gọi `proceed` | **Không**; retry không đồng nghĩa recursion |
-| Distributed trace depth | Quan hệ span cha–con theo carrier | **Không**; có thể trải qua nhiều thread/process |
+| Recursion depth | Nesting level of problem calls | Is itself the depth per chosen business convention |
+| Advice activation depth | Number of advice calls not yet finished | **No**; depends on pointcut, interception, and ordering |
+| `cflow`/flow nesting | Number of levels of the defined dynamic flow | **No**; depends on flow-opening join point and engine semantics |
+| Thread stack depth | Number of execution frames on the thread | **No**; also includes runtime/internal frames/JIT |
+| Retry attempt count | Number of times around calls `proceed` | **No**; retry does not equal recursion |
+| Distributed trace depth | Parent–child span relationship via carrier | **No**; can span multiple threads/processes |
 
-Đừng dùng một field tên `depth` mà không định nghĩa nó đo **độ sâu của cái gì** và lấy mốc 0 hay 1 ở đâu.
+Never use a field named `depth` without defining **depth of what** and whether it starts at 0 or 1.
 
-## 3. Lời gọi đệ quy trực tiếp và gián tiếp
+## 3. Direct and Indirect Recursive Calls
 
-### 3.1. Đệ quy trực tiếp
+### 3.1. Direct Recursion
 
 ```java
-// Ví dụ minh họa trong class nghiệp vụ.
+// Illustrative example inside a business class.
 int gcd(int a, int b) {
     return b == 0 ? a : gcd(b, a % b);
 }
 ```
 
-Một method gọi chính nó. Nếu execution join point của `gcd` được weave đầy đủ, mỗi lượt thực thi `gcd` có thể sinh một advice activation riêng. Nhưng nếu caller chỉ đi qua proxy ở lần đầu và lời gọi nội bộ bypass, advice của wrapper có thể chỉ chạy một lần.
+A method calls itself. If `gcd`'s execution join point is fully woven, each `gcd` execution can produce its own advice activation. However, if the caller only goes through a proxy the first time and internal calls bypass it, wrapper advice may run only once.
 
-### 3.2. Đệ quy tương hỗ (mutual recursion)
+### 3.2. Mutual Recursion
 
 ```java
-// Đoạn minh họa, không phải tệp hoàn chỉnh.
+// Illustrative snippet, not a complete file.
 boolean even(int n) {
     return n == 0 || odd(n - 1);
 }
@@ -77,11 +77,11 @@ boolean odd(int n) {
 }
 ```
 
-Ở đây flow `even → odd → even → ...`. Pointcut chỉ chọn `even` sẽ thấy **ít activation hơn** tổng số method executions thuộc chuỗi. Một pointcut chọn cả hai có thể thấy tất cả, nếu các join point đều được intercept.
+Here the flow is `even → odd → even → ...`. A pointcut selecting only `even` will see **fewer activations** than the total method executions in the chain. A pointcut selecting both can see all of them, provided the join points are intercepted.
 
-**Recursion không bắt buộc method gọi chính tên của nó.** Điều quan trọng là có đường đi trong call graph quay lại một node đang nằm trên dynamic call stack.
+**Recursion does not require a method to call its own name.** What matters is a path in the call graph returning to a node already on the dynamic call stack.
 
-### 3.3. Recursion qua nhiều object/module
+### 3.3. Recursion Across Multiple Objects/Modules
 
 ```text
 OrderService.process()
@@ -90,55 +90,55 @@ OrderService.process()
           -> OrderService.process()
 ```
 
-Một vòng gọi có thể đi qua nhiều target, class loader hoặc module. Trong AOP:
+A call cycle can cross multiple targets, classloaders, or modules. In AOP:
 
-- Advice chọn execution của `OrderService.process` có thể kích hoạt lại khi flow quay về method ấy.
-- Advice chọn call site ở `BillingService` không nhất thiết thấy call site từ `RetryCoordinator`.
-- Proxy có thể được dùng ở một cạnh của call graph nhưng bỏ qua ở cạnh khác.
-- Một context theo thread hoặc per-target không tự đại diện chính xác mọi vòng lặp trong call graph.
+- Advice selecting execution of `OrderService.process` can trigger again when the flow returns to that method.
+- Advice selecting call sites in `BillingService` does not necessarily see call sites from `RetryCoordinator`.
+- Proxies might be used on one edge of the call graph yet bypassed on another edge.
+- A per-thread or per-target context does not automatically represent every cycle in the call graph accurately.
 
-Khi phân tích độ sâu, cần vẽ **đường gọi thực** thay vì chỉ đếm số câu lệnh gọi hàm trong source.
+When analyzing depth, draw the **actual call path** instead of merely counting function call statements in source code.
 
-## 4. Join point được dệt ở đâu quyết định độ sâu quan sát
+## 4. Where the Join Point Is Woven Determines Observed Depth
 
-Hai loại join point quan trọng:
+Two critical join point kinds:
 
-- **Method call join point:** vị trí phát lời gọi, thường nằm trong bytecode **caller**.
-- **Method execution join point:** thời điểm chạy phần thân phương thức, thường liên quan bytecode **callee**.
+- **Method call join point:** the site issuing the call, typically in **caller** bytecode.
+- **Method execution join point:** the moment running the method body, typically involving **callee** bytecode.
 
 ```text
 callerMethod()
     |
-    | [call join point ở caller]
+    | [call join point at caller]
     v
 targetMethod()
     |
-    | [execution join point ở callee]
+    | [execution join point at callee]
     v
 target body
 ```
 
-Một source call site đệ quy như `factorial(n - 1)` có thể được **thực thi nhiều lần**. Nếu công cụ dệt call site ấy, mỗi lần đi qua instruction có thể tương ứng một call join point occurrence. Nếu chọn method execution và method body được weave, mỗi lần bắt đầu execution của method ấy có thể kích hoạt advice.
+A single recursive source call site like `factorial(n - 1)` can be **executed many times**. If the tool weaves that call site, each traversal of the instruction can correspond to a call join point occurrence. If method execution is selected and the method body is woven, each start of executing that method can trigger advice.
 
-### Lần gọi gốc và lần gọi đệ quy không cùng call site
+### Initial Call and Recursive Call Do Not Share the Same Call Site
 
-Giả sử:
+Suppose:
 
 ```java
-int value = service.factorial(4); // Call site của caller ngoài.
+int value = service.factorial(4); // External caller's call site.
 ```
 
-Trong `factorial` lại có instruction gọi `factorial(n-1)`. Nếu pointcut chỉ chọn **call site từ caller ngoài**, nó không tự chọn **call site bên trong factorial**. Ngược lại, execution pointcut cho `factorial` (nếu đã weave đúng method) có thể thấy mọi execution không phân biệt nguồn caller.
+Inside `factorial`, there is also an instruction calling `factorial(n-1)`. If a pointcut selects only **the call site from the external caller**, it does not automatically select **the call site inside factorial**. Conversely, an execution pointcut for `factorial` (if the method is properly woven) can see every execution regardless of caller origin.
 
-Đừng suy ra “đã chọn method name” nghĩa là engine tự chọn cả call và execution. **Loại join point và scope class weaving phải tường minh**.
+Do not infer that "selecting the method name" means the engine automatically selects both call and execution. **Join point kind and class weaving scope must be explicit**.
 
-### Cùng một join point tĩnh, nhiều occurrence động
+### Same Static Join Point, Multiple Dynamic Occurrences
 
-Một call instruction nằm trong class file chỉ xuất hiện **một vị trí bytecode**, nhưng loop/recursion có thể chạy nó nhiều lần. AOP thường xử lý **những lần xuất hiện ở runtime**, không phải chỉ đếm số vị trí trong source/bytecode.
+A call instruction in a class file appears at **one bytecode location**, yet loops/recursion can execute it many times. AOP typically operates on **runtime occurrences**, not just counting positions in source/bytecode.
 
-## 5. AOP qua proxy: self-invocation có thể làm advice depth thấp hơn recursion depth
+## 5. Proxy-Based AOP: Self-Invocation Can Make Advice Depth Lower Than Recursion Depth
 
-Với một wrapper proxy đặt trước target:
+With a wrapper proxy placed in front of a target:
 
 ```text
 caller -> proxy.factorial(4)
@@ -149,20 +149,20 @@ caller -> proxy.factorial(4)
                           -> this.factorial(1)
 ```
 
-Chỉ lời gọi **đầu tiên** đi qua proxy. Những lời gọi `this.factorial(...)` nội bộ trên raw target **không quay ra wrapper proxy**, vì vậy handler không nhận thêm activation.
+Only the **first** call goes through the proxy. Internal `this.factorial(...)` calls on the raw target **do not exit to the wrapper proxy**, so the handler receives no additional activations.
 
-**Không nên kết luận thuật toán không đệ quy chỉ vì handler log một lần.** Độ sâu advice phụ thuộc đường interception.
+**Do not conclude an algorithm is non-recursive just because the handler logs once.** Advice depth depends on the interception path.
 
-### Đi qua proxy ở mỗi bước
+### Passing Through the Proxy at Every Step
 
-Nếu target giữ một reference `self` trỏ tới proxy và gọi:
+If the target holds a `self` reference pointing to the proxy and calls:
 
 ```java
-// Mã minh họa, không phải chương trình độc lập.
+// Illustrative code, not a standalone program.
 return n * self.factorial(n - 1);
 ```
 
-thì mỗi bước có thể quay vào proxy:
+then each step can re-enter the proxy:
 
 ```text
 proxy.factorial(4) -> advice depth 0
@@ -173,26 +173,26 @@ proxy.factorial(4) -> advice depth 0
           ...
 ```
 
-Đây là một **cách thử nghiệm có chủ đích**, không phải lời khuyên chung nên bắt mọi target giữ self-proxy. Thiết kế self-reference có thể tạo coupling, vòng dependency, khó test và lộ raw/proxy identity. Một phương án thiết kế khác là tách operation thành một component mà những lời gọi thật sự cần interception đi qua một contract công khai.
+This is a **deliberate experimental technique**, not general advice to force every target to hold a self-proxy. Self-reference designs can introduce coupling, dependency cycles, testing difficulty, and raw/proxy identity leakage. Another design approach is extracting the operation into a separate component so calls genuinely needing interception go through a public contract.
 
-### Các loại proxy không hoàn toàn giống nhau
+### Different Proxy Types Are Not Identical
 
-Một subclass proxy có cơ chế override/dispatch khác wrapper proxy. Với một số cách triển khai, `this.method()` có thể dispatch qua override bị intercept; với cách khác, không. Final/private/static methods lại có giới hạn riêng. Vì vậy kết luận **“self-invocation luôn bypass mọi proxy” là quá rộng**. Ví dụ trong bài sử dụng chính xác **Java Dynamic Proxy bao quanh target**.
+A subclass proxy has a different override/dispatch mechanism than a wrapper proxy. In some implementations, `this.method()` may dispatch through an intercepted override; in others, it does not. Final/private/static methods carry their own restrictions. Therefore, claiming **"self-invocation always bypasses every proxy" is too broad**. The example in this article specifically uses a **Java Dynamic Proxy wrapping a target**.
 
-## 6. Ví dụ Java 17+ hoàn chỉnh: một thuật toán, ba độ sâu
+## 6. Complete Java 17+ Example: One Algorithm, Three Depths
 
-Chúng ta sẽ triển khai:
+We will implement:
 
-1. Đệ quy qua `this`: target thực thi ba tầng nhưng advice chỉ kích hoạt một lần.
-2. Đệ quy qua `self` đang trỏ tới proxy: advice kích hoạt ba tầng với độ sâu **0, 1, 2**.
-3. Ném ngoại lệ: advice in dòng throw, khôi phục bộ đếm trong `finally`.
-4. Lời gọi tiếp theo: depth trở về **0**, chứng minh state không rò sang invocation mới.
+1. Recursion via `this`: target executes three levels yet advice triggers only once.
+2. Recursion via `self` pointing to the proxy: advice triggers across three levels with depths **0, 1, 2**.
+3. Throwing an exception: advice prints a throw line and restores the counter in `finally`.
+4. Subsequent call: depth returns to **0**, proving state does not leak into a new invocation.
 
-Proxy handler giữ **ThreadLocal<Integer>` để minh họa việc theo dõi *advice activation depth*** trên cùng thread. Mã có `remove` ở tầng ngoài cùng và `set(d)` để khôi phục depth của tầng ngoài khi inner kết thúc.
+The proxy handler keeps a **`ThreadLocal<Integer>` to illustrate tracking *advice activation depth*** on the same thread. The code calls `remove` at the outermost level and `set(d)` to restore the outer level's depth when an inner level finishes.
 
-**Chú ý:** ThreadLocal ở đây đo **advice nesting synchronous** trong một demo Java SE, không đại diện tự động cho request scope, distributed trace hay mọi mô hình AOP. Một around advice chỉ cần biết depth của chính call có thể dùng local variable; ThreadLocal được chọn để **liên kết các activation lồng nhau**.
+**Note:** ThreadLocal here measures **synchronous advice nesting** in a Java SE demo, not automatically representing request scope, distributed traces, or every AOP model. Around advice needing only the depth of its own call can use local variables; ThreadLocal is chosen to **connect nested activations**.
 
-### 6.1. Tệp `RecursionAspectDepthDemo.java`
+### 6.1. File `RecursionAspectDepthDemo.java`
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -309,16 +309,16 @@ public class RecursionAspectDepthDemo {
 }
 ```
 
-### 6.2. Lệnh biên dịch và chạy
+### 6.2. Compile and Run Commands
 
-Đặt đúng tên file `RecursionAspectDepthDemo.java`, dùng JDK 17 trở lên:
+Name the file strictly `RecursionAspectDepthDemo.java`, using JDK 17 or newer:
 
 ```bash
 javac --release 17 -encoding UTF-8 RecursionAspectDepthDemo.java
 java RecursionAspectDepthDemo
 ```
 
-**Standard output chính xác đã kiểm bằng cách biên dịch/chạy với JDK:**
+**Exact standard output verified by compiling/running with JDK:**
 
 ```text
 == direct self call ==
@@ -360,37 +360,37 @@ advice.cleanup depth=0
 caller result=2
 ```
 
-### 6.3. Phân tích nhánh đệ quy trực tiếp qua `this`
+### 6.3. Analyzing the Direct Self-Call Branch via `this`
 
-Trong trường hợp `throughProxy=false`:
+In the `throughProxy=false` case:
 
-- Caller gọi `direct.factorial(3)` trên proxy, handler chạy ở depth **0**.
-- Target thực hiện `factorial(3)`.
-- Đường gọi `this.factorial(2)` và `this.factorial(1)` chạy trực tiếp trong target.
-- Handler không nhận activation ở hai mức trong.
-- Target trả `6`; handler in exit/cleanup depth 0.
+- Caller invokes `direct.factorial(3)` on the proxy; handler runs at depth **0**.
+- Target executes `factorial(3)`.
+- Calls `this.factorial(2)` and `this.factorial(1)` run directly inside target.
+- Handler receives no activations at the two inner levels.
+- Target returns `6`; handler prints exit/cleanup at depth 0.
 
-Số **target executions = 3**, số **advice activations = 1**.
+Count of **target executions = 3**, count of **advice activations = 1**.
 
-**Kết quả không chứng minh pointcut không hỗ trợ recursion**; nó chứng minh hai recursion calls đã bypass **wrapper proxy boundary**. Nếu method executions của target thực sự được bytecode-weave, coverage có thể khác.
+**This result does not prove pointcuts fail to support recursion**; it proves the two recursive calls bypassed the **wrapper proxy boundary**. If target method executions were actually bytecode-woven, coverage could differ.
 
-### 6.4. Phân tích nhánh mỗi bước quay qua proxy
+### 6.4. Analyzing the Proxy-Reentering Branch
 
-Với `throughProxy=true`:
+With `throughProxy=true`:
 
-- Outer handler lấy `d=0`, lưu `depth=1` trước khi proceed.
-- Target tại `n=3` gọi `self.factorial(2)`, tức gọi **proxy**.
-- Inner handler lấy `d=1`, lưu `depth=2`.
-- Target tại `n=2` gọi `self.factorial(1)`, handler thứ ba lấy `d=2`.
-- Tầng `n=1` trả `1`, advice ở depth 2 in exit/cleanup rồi restore `depth=2`.
-- Tầng `n=2` tính `2*1=2`, advice depth 1 in exit/cleanup, restore `depth=1`.
-- Tầng `n=3` tính `3*2=6`, advice depth 0 in exit/cleanup, `depth.remove()`.
+- Outer handler reads `d=0`, stores `depth=1` before proceeding.
+- Target at `n=3` calls `self.factorial(2)`, which calls the **proxy**.
+- Inner handler reads `d=1`, stores `depth=2`.
+- Target at `n=2` calls `self.factorial(1)`, third handler reads `d=2`.
+- Level `n=1` returns `1`; advice at depth 2 prints exit/cleanup and restores `depth=2`.
+- Level `n=2` computes `2*1=2`; advice depth 1 prints exit/cleanup and restores `depth=1`.
+- Level `n=3` computes `3*2=6`; advice depth 0 prints exit/cleanup and calls `depth.remove()`.
 
-Số **target executions = 3**, số **advice activations = 3**, advice depth theo quy ước **0, 1, 2**.
+Count of **target executions = 3**, count of **advice activations = 3**, advice depth by convention **0, 1, 2**.
 
-### 6.5. Tại sao thứ tự log “đi vào” và “đi ra” ngược nhau?
+### 6.5. Why Are "Enter" and "Exit" Log Orders Reversed?
 
-Đệ quy có dạng **nested LIFO**: đi vào outer → inner → innermost; khi trả về đi ra innermost → inner → outer.
+Recursion follows **nested LIFO**: entering goes outer → inner → innermost; returning unwinds innermost → inner → outer.
 
 ```text
 enter 0
@@ -401,112 +401,112 @@ enter 0
 exit 0
 ```
 
-Nếu một after/finally advice ghi kết quả theo **thứ tự vào** thay vì **thứ tự unwind**, nó có thể đang dùng sai scope hoặc dữ liệu shared bị ghi đè. Tuy vậy, trong đa luồng/async không thể suy từ mọi log toàn cục một trật tự LIFO đơn nhất vì các luồng khác nhau có thể xen kẽ.
+If an after/finally advice logs results in **entry order** instead of **unwind order**, it may be using the wrong scope or overwritten shared data. Nevertheless, in multithreading/async you cannot infer a single global LIFO order across logs because different threads can interleave.
 
-### 6.6. Khi ném lỗi, độ sâu phải được khôi phục
+### 6.6. When an Error Is Thrown, Depth Must Be Restored
 
-`reenter.factorial(-1)` ném `IllegalArgumentException`. Handler:
+`reenter.factorial(-1)` throws `IllegalArgumentException`. The handler:
 
-1. Ghi enter depth 0.
-2. Reflection nhận lỗi target trong `InvocationTargetException`.
-3. Handler mở wrapper, ném đúng cause gốc.
-4. Nhánh catch ghi `advice.throw depth=0` và rethrow.
-5. `finally` gọi `remove()` vì `d==0`.
-6. Caller bắt ngoại lệ.
-7. Lời gọi mới `factorial(2)` lại bắt đầu depth **0**, không phải **1**.
+1. Logs enter depth 0.
+2. Reflection receives the target error wrapped in `InvocationTargetException`.
+3. Handler unwraps it, throwing the original cause.
+4. Catch branch logs `advice.throw depth=0` and rethrows.
+5. `finally` calls `remove()` because `d==0`.
+6. Caller catches the exception.
+7. The new call `factorial(2)` starts at depth **0** again, not **1**.
 
-**Cleanup theo `finally` thiết yếu ngay cả khi target throw.** Nhưng resource exhaustion nghiêm trọng như `StackOverflowError` có thể làm việc cleanup/log không đáng tin cậy; không nên cố dựa vào advice để phục hồi mọi trường hợp cạn kiệt stack.
+**Cleanup via `finally` is essential even when target throws.** However, severe resource exhaustion like `StackOverflowError` can make cleanup/logging unreliable; do not rely on advice to recover from arbitrary stack exhaustion cases.
 
-### 6.7. Ý nghĩa của depth được ghi
+### 6.7. Meaning of the Logged Depth
 
-Biến `d` là **số advice activations đang bao ngoài** của handler cùng đối tượng `TracingHandler` trên thread hiện tại. Nó không phải:
+The variable `d` is the **number of enclosing advice activations** of the handler sharing the same `TracingHandler` instance on the current thread. It is not:
 
-- Số Java stack frames thực tế.
-- Số lần method factorial từng được gọi trong lịch sử.
-- Mức sâu toàn cục của mọi aspect hoặc mọi proxy.
-- Request/trace depth xuyên thread.
-- Một giá trị đảm bảo đúng cho native/async/distributed code.
+- Actual Java stack frame count.
+- Total number of times factorial was ever called historically.
+- Global depth across all aspects or all proxies.
+- Request/trace depth across threads.
+- A value guaranteed accurate for native/async/distributed code.
 
-**Nếu dùng một handler khác hoặc một ThreadLocal khác**, độ sâu quan sát của nó có thể khác dù chạy trong cùng call graph.
+**If using a different handler or a different ThreadLocal**, its observed depth can differ even while running inside the same call graph.
 
-## 7. Control flow trong AOP: `cflow` và `cflowbelow`
+## 7. Control Flow in AOP: `cflow` and `cflowbelow`
 
-Một số mô hình AOP cung cấp biểu thức chọn join point theo **luồng điều khiển động** (dynamic control flow).
+Some AOP models provide expressions selecting join points based on **dynamic control flow**.
 
-Về ý tưởng:
+Conceptually:
 
-- **`cflow(P)`:** chọn join point nằm **trong** dynamic control flow được khởi tạo khi một join point khớp `P` xuất hiện; thông thường bao gồm chính điểm gốc theo semantics của mô hình hỗ trợ.
-- **`cflowbelow(P)`:** chọn join point **bên dưới** một điểm gốc khớp `P` trong dynamic control flow, không lấy **chính điểm gốc đó làm điểm được chọn vì flow của nó**.
+- **`cflow(P)`:** selects join points lying **in** the dynamic control flow initiated when a join point matching `P` occurs; normally includes that root point itself per semantics of supporting models.
+- **`cflowbelow(P)`:** selects join points **below** a root point matching `P` in dynamic control flow, excluding **that root point itself from being selected by its own flow**.
 
-Hai khái niệm này không giống việc lọc dựa vào **call stack text** hay số thread. Chúng yêu cầu engine quản lý/đánh giá ngữ cảnh động theo hợp đồng riêng.
+These two concepts are not the same as filtering by **text call stack** or thread ID. They require the engine to manage/evaluate dynamic context per its own contract.
 
-### Một ví dụ khái niệm
+### A Conceptual Example
 
 ```text
-Root P: Checkout.run()          [điểm mở flow]
+Root P: Checkout.run()          [point opening flow]
   |
-  +-- Validate.check()          [bên dưới P]
+  +-- Validate.check()          [below P]
   |
-  +-- Billing.charge()          [bên dưới P]
+  +-- Billing.charge()          [below P]
        |
-       +-- Retry.execute()      [bên dưới P]
+       +-- Retry.execute()      [below P]
 ```
 
-Với một pointcut Q chọn execution của `Billing.charge`:
+Given a pointcut Q selecting execution of `Billing.charge`:
 
-- `Q && cflow(P)` có thể chọn `Billing.charge` khi nằm trong flow `Checkout.run`.
-- `Q && cflowbelow(P)` cũng có thể chọn `Billing.charge` nếu nó là điểm **phía dưới root P**.
-- Chính `Checkout.run` không được chọn **bởi cflowbelow của lần P làm root**, theo định nghĩa “below”.
+- `Q && cflow(P)` can select `Billing.charge` when inside the `Checkout.run` flow.
+- `Q && cflowbelow(P)` can also select `Billing.charge` as a point **below root P**.
+- `Checkout.run` itself is not selected **by cflowbelow of the P occurrence acting as root**, by the definition of "below."
 
-**Mốc root P được quyết định bởi một pointcut**, không phải mọi method trong chương trình mặc định đều mở flow AOP.
+**Root anchor P is decided by a pointcut**; not every method in a program opens an AOP flow by default.
 
-### Lưu ý khi chính P có recursion
+### Note When P Itself Has Recursion
 
 ```text
-P(3)      [P đầu tiên, root]
+P(3)      [first P, root]
   |
-  +-- P(2)  [bên dưới P(3), đồng thời lại khớp P]
+  +-- P(2)  [below P(3), while also matching P]
         |
-        +-- P(1) [bên dưới P(2) và P(3)]
+        +-- P(1) [below P(2) and P(3)]
 ```
 
-Đây là chi tiết nâng cao dễ nhầm:
+This is an easily confused advanced detail:
 
-- `P(3)` là điểm mở flow đầu tiên ở cấp ngoài.
-- `P(2)` **không phải root P(3)**; nó nằm bên dưới flow của `P(3)`, nên **có thể khớp `cflowbelow(P)` nhờ một ancestor P**.
-- `P(1)` tương tự.
-- Nếu engine có semantics cflowbelow đặc thù, cần xác minh predicate tại các recursive occurrences theo contract của engine.
+- `P(3)` is the first flow-opening point at the outer level.
+- `P(2)` **is not root P(3)**; it lies below `P(3)`'s flow, so it **can match `cflowbelow(P)` thanks to an ancestor P**.
+- `P(1)` similarly.
+- If an engine has specialized cflowbelow semantics, verify the predicate at recursive occurrences per the engine's contract.
 
-Không phát biểu đơn giản **“mọi join point khớp P đều không bao giờ khớp cflowbelow(P)”**. Một recursive occurrence P có thể nằm **bên dưới một occurrence P khác**. Cũng không kết luận `cflow(P)` tự đếm số tầng: predicate Boolean “có nằm trong flow” khác với integer “có bao nhiêu root P đang active”.
+Do not simply state **"any join point matching P never matches cflowbelow(P)."** A recursive occurrence P can lie **below another occurrence P**. Nor conclude `cflow(P)` counts nesting levels automatically: the Boolean predicate "is in flow" differs from the integer "how many P roots are active."
 
-## 8. Chọn mức ngoài cùng và mức bên trong
+## 8. Selecting Outermost Level vs. Inner Levels
 
-Một nhu cầu phổ biến: **chỉ log một lần cho toàn bộ phép đệ quy**, thay vì log từng tầng. Có hai nhóm cách tiếp cận:
+A common need: **log only once for the entire recursion**, instead of logging every level. There are two groups of approaches:
 
-### 8.1. Dựa trên control flow (nếu engine hỗ trợ)
+### 8.1. Based on Control Flow (If Engine Supports It)
 
-Với một pointcut P đủ chính xác cho method recursion, biểu thức kiểu:
+With a sufficiently precise pointcut P for method recursion, an expression like:
 
 ```text
 P AND NOT cflowbelow(P)
 ```
 
-thường được dùng theo ý tưởng để chọn **occurrence P ở tầng ngoài cùng**, tức P không nằm bên dưới một occurrence P khác đang active trong cùng dynamic flow.
+is commonly used conceptually to select **the P occurrence at the outermost level**, i.e., P not lying below another active P occurrence in the same dynamic flow.
 
-Ví dụ `factorial(4)` → `factorial(3)`:
+For example `factorial(4)` → `factorial(3)`:
 
-- `factorial(4)` không có ancestor P, nên phù hợp.
-- `factorial(3)` nằm dưới `factorial(4)`, bị loại.
-- `factorial(2)` cũng bị loại.
+- `factorial(4)` has no ancestor P, so it matches.
+- `factorial(3)` lies below `factorial(4)`, excluded.
+- `factorial(2)` is also excluded.
 
-**Điều kiện rất quan trọng:** engine phải hỗ trợ kiểu pointcut/control-flow đó, P phải match đúng những occurrence cần xét, và scope weaving phải bao phủ chúng. Nếu proxy chỉ thấy outer, kết quả “một advice” không chứng minh cflow filter đã hoạt động.
+**Critical condition:** the engine must support that pointcut/control-flow construct, P must match the exact occurrences in question, and weaving scope must cover them. If a proxy sees only the outer call, observing "one advice" does not prove the cflow filter worked.
 
-### 8.2. Dùng một guard đo advice depth
+### 8.2. Using a Guard Measuring Advice Depth
 
-Trong interceptor custom, có thể:
+In a custom interceptor, you can write:
 
 ```java
-// Pseudocode: d là depth của advice activation hiện tại.
+// Pseudocode: d is the current advice activation depth.
 boolean outermost = (d == 0);
 if (outermost) {
     emitStartEvent();
@@ -520,40 +520,40 @@ try {
 }
 ```
 
-Ở đây điều kiện dựa trên **độ sâu advice thực sự được gọi**, không nhất thiết trên toàn bộ recursion. Nếu inner recursion bypass interception, d vẫn là 0 ở mỗi lời gọi ngoài độc lập; không thể suy từ guard đó rằng toàn bộ business call graph đã được quan sát.
+Here the condition relies on **the depth of advice actually invoked**, not necessarily the entire recursion. If inner recursion bypasses interception, d stays 0 on every independent outer call; you cannot infer from that guard that the full business call graph was observed.
 
-### Khi nào nên quan sát mọi tầng?
+### When Should Every Level Be Observed?
 
-- Cần debug từng bước của thuật toán.
-- Muốn đo duration riêng từng recursive activation.
-- Cần đếm số node visited hoặc số tầng logic.
-- Muốn kiểm chứng stop condition, input mỗi bước, exception propagation.
-- Cần phân tích chi phí hoặc số lần chạm một dependency.
+- Need to debug each step of the algorithm.
+- Want to measure individual durations per recursive activation.
+- Need to count visited nodes or logical levels.
+- Want to verify stopping conditions, per-step inputs, and exception propagation.
+- Need to analyze cost or number of times a dependency is hit.
 
-### Khi nào chỉ log tầng ngoài?
+### When Should Only the Outer Level Be Logged?
 
-- Event audit đại diện **một thao tác business**.
-- Một trace span cấp cao để hạn chế log volume.
-- Muốn đo tổng elapsed time của cả phép đệ quy.
-- Inner event đã có representation khác để tránh log trùng.
+- Audit event represents **one business operation**.
+- A high-level trace span to limit log volume.
+- Want to measure total elapsed time of the entire recursion.
+- Inner events already have another representation to avoid duplicate logs.
 
-**“Chỉ tầng ngoài” là lựa chọn quan sát, không mặc nhiên là lựa chọn security enforcement đúng.** Một kiểm tra bắt buộc ở mỗi execution không nên bị guard depth tắt bừa.
+**"Outer level only" is an observation choice, not automatically the right security enforcement choice.** A check mandatory on every execution must not be carelessly disabled by a depth guard.
 
-## 9. Đếm chiều sâu: quy ước bắt đầu từ 0 hay 1?
+## 9. Counting Depth: Convention Starting from 0 or 1?
 
-Ví dụ demo:
+Demo example:
 
 ```text
-advice.enter depth=0  // không có advice activation cùng handler đang bao ngoài
-advice.enter depth=1  // có một activation bao ngoài
-advice.enter depth=2  // có hai activation bao ngoài
+advice.enter depth=0  // no enclosing advice activations of the same handler
+advice.enter depth=1  // one enclosing activation
+advice.enter depth=2  // two enclosing activations
 ```
 
-Đó là **zero-based nesting depth**. Nếu muốn “mức thứ mấy đang chạy”, có thể hiển thị `level = d + 1`.
+That is **zero-based nesting depth**. If you want "which level is running," you can display `level = d + 1`.
 
-Một số hệ thống định nghĩa depth là **số frame hiện đang active**, nghĩa là lúc vừa vào advice đầu tiên depth=1. Cả hai đều hợp lệ nếu được tài liệu hóa và kiểm tra.
+Some systems define depth as **the number of currently active frames**, meaning upon entering the first advice depth=1. Both are valid if documented and tested.
 
-### Tính depth trước hay sau khi tăng?
+### Compute Depth Before or After Incrementing?
 
 ```java
 int previous = depth.get();
@@ -566,13 +566,13 @@ try {
 }
 ```
 
-Ở đây `previous` là số activation đang bao ngoài. Nếu log `depth.get()` **sau tăng**, log sẽ hiển thị 1,2,3 thay cho 0,1,2. Không phải lỗi, nhưng **khác quy ước**.
+Here `previous` is the number of enclosing activations. If you log `depth.get()` **after incrementing**, logs display 1,2,3 instead of 0,1,2. Not a bug, just a **different convention**.
 
-Nếu nhiều advice cùng dùng một counter chung mà không xác định loại event nào làm tăng, depth có thể phản ánh **advice chain** thay vì **method recursion**.
+If multiple advices share a single counter without specifying which event types increment it, depth can reflect the **advice chain** rather than **method recursion**.
 
-## 10. Reentrancy của advice: đệ quy có thể xảy ra trong chính concern
+## 10. Advice Reentrancy: Recursion Can Occur Inside the Concern Itself
 
-Một aspect logging có thể gọi một helper để ghi audit; helper ấy lại khớp pointcut đang dùng. Khi advice chạy:
+A logging aspect may call a helper to write audits; that helper in turn matches the pointcut in use. When advice runs:
 
 ```text
 advice.before()
@@ -583,70 +583,70 @@ advice.before()
                    |
                    +-- AuditWriter.write()
                            |
-                           +-- ... recursion không mong muốn
+                           +-- ... unintended recursion
 ```
 
-Đó là **advice-induced recursion** hoặc reentrancy do concern tự kích hoạt mình, khác với recursion có chủ đích của thuật toán nghiệp vụ.
+That is **advice-induced recursion** or reentrancy caused by the concern triggering itself, distinct from intentional recursion of a business algorithm.
 
-### Biểu hiện
+### Symptoms
 
-- Stack tăng liên tục và có thể `StackOverflowError`.
-- Event audit/log lặp lại quá nhiều.
-- Latency tăng mạnh, CPU bị tiêu tốn.
-- Advice không bao giờ tới `proceed`.
-- Một exception từ helper làm chuỗi xử lý lỗi lại gọi helper lần nữa.
+- Stack grows continuously and may cause `StackOverflowError`.
+- Audit/log events repeat excessively.
+- Latency spikes sharply, CPU is consumed.
+- Advice never reaches `proceed`.
+- An exception from a helper causes error-handling flow to call the helper again.
 
-### Xử lý đúng: thu hẹp phạm vi can thiệp
+### Proper Fix: Narrow the Interception Scope
 
-Những hướng thiết kế:
+Design approaches:
 
-1. **Loại trừ code runtime của aspect** khỏi pointcut nếu phù hợp.
-2. Chọn **boundary nghiệp vụ thực sự**, thay vì match tất cả method bất kể package/type.
-3. Tránh gọi lại chính API bị instrument từ trong logging sink, hoặc dùng một writer ở boundary không bị match.
-4. Sử dụng **reentrancy guard có cleanup** nếu phải có.
-5. Kiểm chứng exception path và nested calls để không vô tình khóa vĩnh viễn instrumentation.
-6. Không tắt toàn bộ security/audit checks chỉ để giảm log nếu những kiểm tra đó là bắt buộc.
+1. **Exclude the aspect's runtime code** from the pointcut where appropriate.
+2. Select **true business boundaries**, instead of matching every method regardless of package/type.
+3. Avoid calling back into the instrumented API from the logging sink, or use a writer at an unmatched boundary.
+4. Use a **reentrancy guard with cleanup** if necessary.
+5. Verify exception paths and nested calls so instrumentation is not permanently locked off.
+6. Do not disable all security/audit checks merely to reduce logs if those checks are mandatory.
 
-### Guard khác filter control flow
+### Guard Differs from Control-Flow Filtering
 
-Một `ThreadLocal<Boolean> inAdvice` có thể tạm chặn **chính đoạn logic logging** khi reenter, nhưng **không tự phản ánh mọi business recursion**. Nếu guard làm around advice bỏ qua `proceed`, nó còn có thể khiến **target không chạy**. Một guard bảo vệ sink nên giới hạn đúng concern, vẫn giữ hành vi nghiệp vụ theo policy.
+A `ThreadLocal<Boolean> inAdvice` can temporarily block **the logging logic itself** upon re-entry, yet **does not automatically reflect all business recursion**. If a guard makes around advice skip `proceed`, it can also prevent **the target from running**. A sink-protecting guard should constrain only that concern while preserving business behavior per policy.
 
-## 11. Giới hạn recursion: giới hạn nghiệp vụ khác giới hạn advice
+## 11. Recursion Limits: Business Limits Differ from Advice Limits
 
-Một thuật toán có thể có stop condition:
+An algorithm may have a stopping condition:
 
 ```java
 if (n <= 1) return 1;
 ```
 
-Stop condition này liên quan **business recursion**, không phải độ sâu advice. Một guard kiểu:
+This stopping condition belongs to **business recursion**, not advice depth. A guard like:
 
 ```java
 if (adviceDepth > 100) throw new IllegalStateException("too deep");
 ```
 
-chỉ có nghĩa phù hợp khi **adviceDepth phản ánh chính phạm vi cần giới hạn**. Nếu self-call bypass proxy, business depth có thể hàng nghìn trong khi adviceDepth vẫn bằng 0.
+makes sense only when **adviceDepth reflects the exact scope needing bounding**. If self-calls bypass the proxy, business depth can be thousands while adviceDepth remains 0.
 
-### An toàn hơn cho giới hạn nghiệp vụ
+### Safer Approaches for Business Limits
 
-- Thiết kế thuật toán có base case/termination condition đúng.
-- Đặt giới hạn theo **input và domain constraints**.
-- Với dữ liệu không tin cậy, bảo vệ resource bằng budget/visited-state/explicit stack khi cần.
-- Phân biệt recursion bất tận với một bài toán có depth lớn hợp lệ.
-- Không trông cậy vào việc bắt `StackOverflowError` để quản lý depth bình thường.
+- Design algorithms with sound base cases/termination conditions.
+- Set limits based on **inputs and domain constraints**.
+- For untrusted data, protect resources using budgets/visited-state/explicit stacks when needed.
+- Distinguish infinite recursion from a problem with legitimately large depth.
+- Do not rely on catching `StackOverflowError` to manage normal depth.
 
-Một aspect có thể hỗ trợ **đo và cảnh báo** độ sâu ở join point được quan sát; nó không thay cho chứng minh thuật toán luôn dừng hoặc giới hạn tài nguyên thực tế.
+An aspect can help **measure and warn** on depth at observed join points; it does not replace proving termination or real resource limits.
 
-## 12. Around advice, `proceed` và độ sâu không phải lúc nào cũng 1:1
+## 12. Around Advice, `proceed`, and Depth Are Not Always 1:1
 
-Một around advice có thể:
+An around advice can:
 
-- Gọi `proceed` **một lần**: target/inner chain chạy một lần.
-- **Không gọi**: skip target, trả fallback hoặc chặn theo policy.
-- Gọi `proceed` **nhiều lần**: retry hoặc xử lý mô hình đặc biệt, nếu engine cho phép.
-- Chuyển ngữ cảnh, bọc return hay thay Throwable theo contract.
+- Call `proceed` **once**: target/inner chain runs once.
+- **Not call it**: skip target, return fallback, or block per policy.
+- Call `proceed` **multiple times**: retry or special pattern handling, if allowed by engine.
+- Transform context, wrap returns, or translate Throwables per contract.
 
-Do đó:
+Therefore:
 
 ```text
 1 advice activation
@@ -658,20 +658,20 @@ Do đó:
    +-- proceed attempt #3
 ```
 
-Có thể có **một around advice activation** nhưng **ba lần target execution**. Nếu mỗi `proceed` chạm một join point khác lại được instrument, những advice ở bên trong có thể chạy nhiều lần, trong khi around ở ngoài vẫn chỉ có một activation.
+There can be **one around advice activation** yet **three target executions**. If each `proceed` hits another instrumented join point, inner advices can run multiple times while the outer around still has just one activation.
 
-**Đừng dùng retry count làm recursion depth**, cũng đừng suy số lần target chạy từ số lần logging quanh advice.
+**Do not treat retry count as recursion depth**, nor infer target execution count from log counts around advice.
 
-### Khi một around không `proceed`
+### When an Around Advice Does Not `proceed`
 
-Nếu advice ngoài quyết định chặn:
+If outer advice decides to block:
 
-- Advice bên trong có thể không chạy.
-- Method đệ quy có thể không được bắt đầu.
-- Một “độ sâu” ghi trong logging bên ngoài không chứng minh tồn tại bất kỳ recursive target frame nào.
-- Outcome cuối cùng được quy định bởi around advice, không phải body target.
+- Inner advice may not run.
+- Recursive method may never start.
+- A "depth" recorded in outer logging does not prove any recursive target frame exists.
+- Final outcome is determined by the around advice, not the target body.
 
-### Advice ordering
+### Advice Ordering
 
 ```text
 OuterAround
@@ -679,16 +679,16 @@ OuterAround
         -> Target.recursive()
 ```
 
-Nếu OuterAround và InnerAround cùng được áp dụng vào mỗi recursion execution, mỗi một mức nghiệp vụ có thể chứa **hai advice activations ở các layer khác nhau**. Counter đếm mọi interceptor entries có thể là 2× số recursion levels đang active, không bằng mức recursion.
+If OuterAround and InnerAround both apply to every recursive execution, each business level can contain **two advice activations at different layers**. A counter counting every interceptor entry could be 2× the active recursion levels, not equal to the recursion level.
 
-Hãy xác định counter đếm **aspect nào** và **loại join point nào**.
+Specify which **aspect** and **join point kind** a counter counts.
 
-## 13. Thời gian thực thi và đệ quy: inclusive vs exclusive
+## 13. Execution Time and Recursion: Inclusive vs. Exclusive
 
-Một around advice có thể đo thời gian:
+An around advice can measure duration:
 
 ```java
-// Pseudocode: proceed và metric recorder do công cụ/ứng dụng cung cấp.
+// Pseudocode: proceed and metric recorder provided by tool/application.
 long startedAt = System.nanoTime();
 try {
     return proceed();
@@ -697,7 +697,7 @@ try {
 }
 ```
 
-Nếu advice chạy ở **mỗi recursive execution**, duration của outer **bao gồm** thời gian của inner. Đây là **inclusive time**.
+If advice runs at **every recursive execution**, outer duration **includes** inner duration. This is **inclusive time**.
 
 ```text
 factorial(3)  [------------------ outer duration ------------------]
@@ -705,26 +705,26 @@ factorial(3)  [------------------ outer duration ------------------]
     factorial(1)       [---- innermost ----]
 ```
 
-Nếu **cộng tất cả inclusive durations**, tổng có thể lớn hơn elapsed time của cả phép gọi vì thời gian inner bị đếm lại ở outer.
+If you **sum all inclusive durations**, the total can exceed the overall call's elapsed time because inner time is double-counted inside outer.
 
-### Exclusive time cần thiết kế riêng
+### Exclusive Time Requires Dedicated Design
 
-**Exclusive time** là thời gian mà invocation hiện tại sử dụng, trừ thời gian ở những child operations được chọn để loại. Muốn tính đúng thường cần giữ **stack state của từng invocation**, lưu child elapsed và xử lý nested scopes:
+**Exclusive time** is the time spent by the current invocation itself, minus time in selected child operations to exclude. Computing it accurately usually requires maintaining **per-invocation stack state**, recording child elapsed times, and handling nested scopes:
 
 ```text
 outerInclusive = outerEnd - outerStart
 outerExclusive = outerInclusive - sum(selectedChildInclusive)
 ```
 
-Công thức chỉ đúng khi những child durations **không chồng lấn theo cách gây đếm trùng**, semantics selected children phù hợp và đo trên cùng đồng hồ/thời gian. Với async/concurrent subtasks, phép trừ đơn giản có thể sai vì các khoảng thời gian chồng lấp.
+The formula holds only when child durations **do not overlap in a double-counting manner**, selected children semantics fit, and measurements use the same clock. With async/concurrent subtasks, simple subtraction can be wrong because intervals overlap.
 
-### Dùng `System.nanoTime()` đúng mục đích
+### Use `System.nanoTime()` for Its Intended Purpose
 
-`System.nanoTime()` dành cho **elapsed duration**, không phải timestamp lịch hoặc distributed clock. Dữ liệu log có thể mang thêm wall-clock timestamp để đối chiếu, nhưng không trừ tùy tiện timestamps từ hai máy để suy elapsed time với độ chính xác cao.
+`System.nanoTime()` is meant for **elapsed duration**, not calendar timestamps or distributed clocks. Log data may carry wall-clock timestamps for correlation, yet never arbitrarily subtract timestamps from two machines to deduce high-precision elapsed time.
 
-## 14. Độ sâu, sampling và chi phí instrumentation
+## 14. Depth, Sampling, and Instrumentation Cost
 
-Đệ quy sâu có thể khiến advice kích hoạt rất nhiều lần:
+Deep recursion can trigger advice very many times:
 
 ```text
 Recursion levels:      10,000
@@ -732,77 +732,77 @@ One advice per level:  10,000 advice activations
 Three advices/level:   up to 30,000 advice activations
 ```
 
-Đây là mô hình số đếm đơn giản, không phải cam kết mọi join point đều match. Chi phí có thể bao gồm:
+This is a simple counting model, not a guarantee that every join point matches. Costs can include:
 
-- Pointcut dynamic predicate.
-- Tạo context/argument bindings.
-- ThreadLocal read/set/remove.
-- Log formatting và output.
-- Tạo trace span/metric event.
-- Stack trace extraction nếu có.
+- Dynamic pointcut predicates.
+- Creating context/argument bindings.
+- ThreadLocal reads/sets/removes.
+- Log formatting and output.
+- Creating trace spans/metric events.
+- Stack trace extraction if present.
 - Resource/writer contention.
-- GC từ allocation per-invocation.
+- GC from per-invocation allocations.
 
-Một event nhỏ có thể trở nên đắt khi nhân theo recursion depth.
+A tiny event can become expensive when multiplied by recursion depth.
 
-### Chọn chính sách quan sát
+### Choosing an Observation Policy
 
-**Ghi mỗi tầng** khi cần hiểu thuật toán cụ thể.
+**Record every level** when needing to understand a specific algorithm.
 
-**Ghi root và failure** khi chỉ cần outcome của toàn thao tác.
+**Record root and failure** when needing only the outcome of the whole operation.
 
-**Sampling theo depth** khi quá nhiều tầng, ví dụ chọn các mức `0,1,2,4,8,16,...` cho mục tiêu debug — phải tài liệu hóa vì đây không phải số lượng event đầy đủ.
+**Depth-based sampling** when there are too many levels, e.g., selecting levels `0,1,2,4,8,16,...` for debugging — must be documented because this is not a full event count.
 
-**Đếm tổng bằng counter** khi chỉ cần metric aggregate và không muốn tạo log ở mỗi mức.
+**Count totals via a counter** when needing only aggregate metrics and avoiding logs per level.
 
-**Không dùng sampling để tự tắt những enforcement checks bắt buộc**. Sampling nên giới hạn observability phụ trợ, không giới hạn logic an toàn quan trọng.
+**Do not use sampling to automatically turn off mandatory enforcement checks**. Sampling should bound auxiliary observability, not critical safety logic.
 
-## 15. Dynamic control flow khác lexical nesting
+## 15. Dynamic Control Flow Differs from Lexical Nesting
 
-Một method A gọi B nhưng B được gọi từ nơi khác nữa:
+Method A calls B, yet B is also called from elsewhere:
 
 ```text
 Request path 1: Checkout -> Billing -> Storage
 Request path 2: AdminTool ------> Billing -> Storage
 ```
 
-Nếu một pointcut chọn `Billing` **chỉ khi nó nằm trong flow của Checkout**, việc chọn phụ thuộc **đường gọi runtime**, không chỉ vì Billing thuộc một package hoặc có static call graph gần Checkout.
+If a pointcut selects `Billing` **only when in Checkout's flow**, selection depends on the **runtime call path**, not merely because Billing belongs to a package or sits near Checkout in the static call graph.
 
-Đệ quy càng làm rõ điều này: cùng method có thể xuất hiện ở các độ sâu khác nhau dưới các roots khác nhau.
+Recursion makes this even clearer: the same method can appear at different depths under different roots.
 
-- **Lexical/static location:** class/method/call site được biên dịch.
-- **Dynamic control flow:** các join point đang active trong đường thực thi tại thời điểm runtime.
-- **Aspect instance association:** singleton/per-object/per-flow nếu công cụ hỗ trợ.
-- **Control-flow predicate:** cho biết một điểm có nằm trong scope đang mở hay không.
+- **Lexical/static location:** compiled class/method/call site.
+- **Dynamic control flow:** join points active in the execution path at runtime.
+- **Aspect instance association:** singleton/per-object/per-flow if supported by the tool.
+- **Control-flow predicate:** indicates whether a point lies inside an open scope.
 
-Không đồng nhất “một method được gọi trong source” với “một dynamic cflow context cụ thể”.
+Do not equate "a method called in source" with "a specific dynamic cflow context."
 
-## 16. `cflowbelow` và điều kiện chọn root ngoài cùng
+## 16. `cflowbelow` and the Condition Selecting the Outermost Root
 
-Xét một pointcut P chọn execution của một phương thức recursion. Về mặt ý tưởng, ta muốn:
+Consider a pointcut P selecting execution of a recursive method. Conceptually, we want:
 
 ```text
 P and not cflowbelow(P)
 ```
 
-khi có hỗ trợ để chỉ chọn occurrence P **không nằm bên dưới P khác**.
+when supported, to select only P occurrences **not lying below another P**.
 
-Tuy nhiên, hãy chú ý các trường hợp:
+However, watch these cases:
 
-1. **Nested recursion:** inner P có P ancestor → bị loại.
-2. **Mutual recursion:** nếu P chỉ chọn method A, các method B ở giữa không phải P; occurrence A quay lại vẫn có P ancestor.
-3. **Call vs execution:** chọn call site P ở caller ngoài có thể không match các inner call sites; guard kết quả khác.
-4. **Multiple roots:** nếu một flow P được mở bên trong flow P khác, điểm P mới có thể được coi là nested, không phải root độc lập.
-5. **Self-invocation proxy bypass:** inner P execution không được intercept thì cflow predicate không “sửa” coverage thiếu.
-6. **Advice-triggered calls:** logging helper khớp P có thể mở một flow P mới ngoài ý định.
-7. **Thread hop:** task ở thread khác không tự nằm trong cflow đồng bộ của caller.
-8. **Engine-specific semantics:** ký hiệu, khả năng dùng trong advice hay pointcut và chính xác điểm included/excluded phải theo tài liệu engine.
+1. **Nested recursion:** inner P has a P ancestor → excluded.
+2. **Mutual recursion:** if P selects only method A, intermediate method B is not P; returning occurrence of A still has a P ancestor.
+3. **Call vs. execution:** selecting call site P at an external caller may not match inner call sites; resulting guard differs.
+4. **Multiple roots:** if a P flow opens inside another P flow, the new P point may be treated as nested, not an independent root.
+5. **Self-invocation proxy bypass:** if inner P execution is not intercepted, the cflow predicate does not "fix" missing coverage.
+6. **Advice-triggered calls:** a logging helper matching P can unintentionally open a new P flow.
+7. **Thread hops:** tasks on another thread do not automatically lie in the caller's synchronous cflow.
+8. **Engine-specific semantics:** notation, usability in advice vs. pointcuts, and exact included/excluded points must follow engine documentation.
 
-**Kết luận:** `cflowbelow` có thể giúp phân biệt root/inner dynamic context, nhưng **không phải công tắc “giới hạn recursion của Java”**. Nó là tiêu chí chọn join point trong một mô hình AOP có hỗ trợ.
+**Conclusion:** `cflowbelow` can help distinguish root/inner dynamic context, yet **is not a switch for "limiting Java recursion."** It is a join-point selection criterion in a supporting AOP model.
 
-## 17. `per-control-flow` và instance aspect
+## 17. `per-control-flow` and Aspect Instances
 
-Một số mô hình AOP có thể tạo **aspect instance theo flow**: một lượt vào join point gốc tạo scope aspect riêng, các join point bên dưới liên kết với instance đó.
+Some AOP models can create **aspect instances per flow**: entering the root join point creates a separate aspect scope, and join points below associate with that instance.
 
 ```text
 Flow A: start P
@@ -815,29 +815,29 @@ Flow B: start P
      -> recursive P
 ```
 
-Điều này khác shared singleton aspect:
+This differs from a shared singleton aspect:
 
-- Một shared aspect có thể phục vụ cả Flow A và Flow B cùng lúc.
-- Per-flow aspect có thể cô lập state giữa các flows theo semantics engine.
-- Nhưng **một per-flow aspect vẫn có thể được gọi lại đệ quy** trong cùng flow, vì vậy một field `currentMethod` có thể bị ghi đè bởi inner invocation.
+- A shared aspect can serve both Flow A and Flow B simultaneously.
+- A per-flow aspect can isolate state between flows per engine semantics.
+- However, **a per-flow aspect can still be invoked recursively** within the same flow, so a field `currentMethod` can be overwritten by an inner invocation.
 - **Per-flow ≠ per-invocation**.
-- Scope flow cần cleanup và nested-flow handling rõ.
+- Flow scope needs explicit cleanup and nested-flow handling.
 
-### Aspect instance và advice local state
+### Aspect Instance State vs. Advice Local State
 
-Ngay cả khi aspect singleton, mỗi lần around advice chạy vẫn có **local variables riêng**. Một per-flow aspect giúp giữ **state chung của flow**, nhưng state chỉ có ý nghĩa trong một recursive level vẫn cần per-invocation local/scope tương ứng.
+Even when an aspect is a singleton, each around advice execution still has **its own local variables**. A per-flow aspect helps hold **shared flow state**, yet state meaningful only for a single recursive level still needs per-invocation locals/scope.
 
-Ví dụ:
+For example:
 
-- **Flow trace ID:** có thể chia sẻ cho cả chuỗi recursion.
-- **Current argument của một level:** cần riêng cho từng level.
-- **Thời điểm bắt đầu của mỗi level:** cần riêng.
-- **Tổng số node visited trong flow:** có thể gắn per-flow và cập nhật an toàn.
-- **Global metric tổng lượt gọi:** thuộc shared metric sink, không cần per-flow instance.
+- **Flow trace ID:** can be shared across the whole recursion chain.
+- **Current argument of one level:** needed separately per level.
+- **Start timestamp of each level:** needed separately.
+- **Total nodes visited in flow:** can be attached per-flow and updated safely.
+- **Global total call metric:** belongs to a shared metric sink, no per-flow instance needed.
 
-## 18. ThreadLocal stack: khi nào giúp, khi nào sai?
+## 18. ThreadLocal Stack: When Does It Help, When Does It Fail?
 
-Trong demo, `ThreadLocal<Integer>` lưu depth để các advice activations đồng bộ cùng thread nhận biết nhau. Một mô hình cần nhiều dữ liệu hơn có thể dùng `ThreadLocal<Deque<Frame>>`:
+In the demo, `ThreadLocal<Integer>` stores depth so synchronous advice activations on the same thread recognize one another. A model needing more data can use `ThreadLocal<Deque<Frame>>`:
 
 ```text
 enter outer: push Frame(outer)
@@ -846,46 +846,46 @@ exit inner:  pop  Frame(inner)
 exit outer:  pop  Frame(outer)
 ```
 
-Một stack LIFO đúng giúp khôi phục scope khi nested invocation return/throw.
+A proper LIFO stack restores scope when nested invocations return/throw.
 
-### Những bất biến cần kiểm
+### Invariants to Verify
 
-1. Một entry thành công phải có một exit/cleanup tương ứng.
-2. `push` trước khi code có thể gọi join point khác.
-3. `pop` trong `finally` để xử lý return/throw.
-4. Khi stack rỗng, `ThreadLocal.remove()` để tránh giữ state trong thread pool.
-5. Nếu nested, restore outer frame chính xác.
-6. Không phụ thuộc việc một callback chạy trên cùng thread nếu API không bảo đảm.
-7. Khi advice chỉ được áp dụng một phần, stack đếm **những entry đã intercept**, không phải mọi business call.
+1. Every successful entry must have a matching exit/cleanup.
+2. `push` before code can call any other join point.
+3. `pop` in `finally` to handle return/throw.
+4. When the stack is empty, `ThreadLocal.remove()` to avoid retaining state in thread pools.
+5. When nested, restore outer frame accurately.
+6. Do not rely on callbacks running on the same thread unless guaranteed by the API.
+7. When advice applies only partially, the stack counts **intercepted entries**, not all business calls.
 
-### Không thay stack bằng một field duy nhất
+### Do Not Replace the Stack with a Single Field
 
-`ThreadLocal<Frame> current` chỉ giữ một frame cho mỗi thread. Nếu inner ghi đè, outer sẽ bị mất context trừ khi bạn giữ previous và restore. **ThreadLocal cô lập giữa threads, không tự cô lập nested invocations trên cùng thread.**
+`ThreadLocal<Frame> current` holds only one frame per thread. If inner overwrites it, outer loses context unless you save previous and restore. **ThreadLocal isolates between threads; it does not automatically isolate nested invocations on the same thread.**
 
-### Khi thread pool tái sử dụng worker
+### When a Thread Pool Reuses Workers
 
-Nếu một task để lại depth/context trên ThreadLocal, task kế tiếp trên cùng worker có thể bắt đầu ở depth > 0 dù không có outer advice nào của task mới. `finally` và `remove()` ở scope gốc là quan trọng để tránh lỗi logic lẫn memory retention.
+If a task leaves depth/context on ThreadLocal, the next task on the same worker can start at depth > 0 even without any outer advice on the new task. `finally` and `remove()` at the root scope are vital to prevent both logic bugs and memory retention.
 
-## 19. Có nên dùng `StackWalker` hoặc stack trace để đếm depth?
+## 19. Should `StackWalker` or Stack Traces Be Used to Count Depth?
 
-Không nên xem việc đi qua Java stack trace là lời giải chung cho AOP control-flow depth.
+Walking Java stack traces should not be treated as a universal solution for AOP control-flow depth.
 
-- Stack trace có thể gồm proxy, reflection, compiler-generated và helper frames.
-- Việc JIT tối ưu, inlining và lựa chọn runtime có thể ảnh hưởng cách quan sát/chi phí.
-- Cùng method có thể được gọi từ nhiều đường khác nhau.
-- Stack trace extraction có chi phí cao nếu diễn ra ở mọi recursive level.
-- Một pointcut cflow không nhất thiết được triển khai bằng cách đọc stack trace mỗi lần.
-- Async/distributed flows không nằm trên cùng một Java stack.
+- Stack traces can include proxy, reflection, compiler-generated, and helper frames.
+- JIT optimizations, inlining, and runtime choices can affect observability/cost.
+- The same method can be called via multiple paths.
+- Stack trace extraction carries high cost if done at every recursive level.
+- A cflow pointcut is not necessarily implemented by scanning stack traces every time.
+- Async/distributed flows do not reside on a single Java stack.
 
-`StackWalker` là API Java có thể hữu ích cho những tình huống diagnostics, nhưng **không thay thế một semantics AOP cflow đã được định nghĩa**.
+`StackWalker` is a Java API useful for diagnostics, yet **does not replace well-defined AOP cflow semantics**.
 
-### Tail-call optimization
+### Tail-Call Optimization
 
-Java/JVM **không bảo đảm tổng quát việc tối ưu tail calls** như một phần contract mà mọi chương trình có thể dựa vào để đệ quy vô hạn không tốn stack. Đừng kết luận thuật toán an toàn với input không giới hạn chỉ vì một implementation có thể tối ưu một vài trường hợp.
+Java/JVM **does not generally guarantee tail-call optimization** as part of a contract programs can rely on for unbounded stackless recursion. Do not conclude an algorithm is safe for unbounded input simply because one implementation might optimize certain cases.
 
-Một around advice được chèn vào còn có thể thay shape của call stack/performance. **Không dùng call-stack depth quan sát được làm chuẩn duy nhất cho business recursion depth.**
+Injected around advice can also change call-stack shape/performance. **Do not use observed call-stack depth as the sole measure of business recursion depth.**
 
-## 20. Recursion qua async: không còn một stack đồng bộ
+## 20. Recursion Across Async: No Longer a Single Synchronous Stack
 
 ```text
 Thread A:
@@ -902,22 +902,22 @@ Thread C:
   process(1)
 ```
 
-Về nghiệp vụ có một chuỗi công việc đệ quy, nhưng tại runtime nó **không nằm trên một call stack đồng bộ duy nhất**. Một `ThreadLocal` ở A không tự xuất hiện ở B/C. Một `cflow` dựa trên call stack đồng bộ không tự bao phủ continuation qua executor.
+Business-wise there is a recursive chain of work, yet at runtime it **does not reside on a single synchronous call stack**. A `ThreadLocal` on A does not automatically appear on B/C. A synchronous-call-stack `cflow` does not automatically cover continuations across executors.
 
-Muốn nối operations async, cần:
+To connect async operations, you need:
 
-- Correlation/trace ID có contract.
-- Explicit context carrier hoặc propagation phù hợp.
-- Parent/child operation references nếu cần.
-- Cleanup khi complete/cancel/timeout.
-- Chính sách lifecycle khi callback sống lâu hơn request.
-- Quy tắc security đối với context đã được truyền.
+- Contracted correlation/trace IDs.
+- Explicit context carriers or proper propagation.
+- Parent/child operation references if needed.
+- Cleanup on complete/cancel/timeout.
+- Lifecycle policies when callbacks outlive the request.
+- Security rules for propagated context.
 
-**Distributed trace/span depth không đồng nghĩa AOP advice nesting depth.** Một span con có thể chạy đồng thời với span khác mà không có quan hệ LIFO.
+**Distributed trace/span depth does not equal AOP advice nesting depth.** A child span can run concurrently with another span without a LIFO relationship.
 
-## 21. Exception unwinding khi đệ quy
+## 21. Exception Unwinding During Recursion
 
-Nếu exception phát sinh ở tầng sâu:
+If an exception arises at a deep level:
 
 ```text
 level 0 enters
@@ -929,17 +929,17 @@ level 0 enters
 caller receives error
 ```
 
-Tùy loại advice và pointcut, nhiều lớp có thể ghi lỗi **cho cùng một Throwable**. Nếu mỗi tầng ghi full stack trace, số log có thể tăng rất nhanh. Cần phân biệt:
+Depending on advice kind and pointcut, multiple layers can log errors **for the same Throwable**. If each level logs a full stack trace, log volume can grow rapidly. Distinguish:
 
-- **Một exception object** lan qua nhiều advice activations.
-- **Nhiều exception objects** nếu các tầng wrap/translate lỗi.
-- **Một business failure** có thể tạo nhiều error events ở các depth.
-- **Một cleanup failure** có thể che lỗi gốc.
+- **One exception object** propagating across multiple advice activations.
+- **Multiple exception objects** if layers wrap/translate errors.
+- **One business failure** potentially producing multiple error events across depths.
+- **A cleanup failure** potentially masking the original error.
 
-### Preserve lỗi khi unwind
+### Preserving Errors During Unwind
 
 ```java
-// Pseudocode trong around advice.
+// Pseudocode inside around advice.
 try {
     return proceed();
 } catch (Throwable original) {
@@ -950,18 +950,18 @@ try {
 }
 ```
 
-Việc `throw original` giữ loại, cause, identity và trace của lỗi gốc theo Java semantics. Nếu advice tạo wrapper mới ở mỗi recursive level, cause chain có thể tăng theo depth mà không thêm ý nghĩa mới. Hãy map tại boundary thích hợp, không wrap tự động mọi tầng.
+`throw original` preserves type, cause, identity, and trace of the original error per Java semantics. If advice wraps anew at each recursive level, the cause chain grows with depth without adding new meaning. Map at appropriate boundaries rather than automatically wrapping at every level.
 
-### Không suy ra “mỗi advice.throw = một lỗi nghiệp vụ mới”
+### Do Not Infer "Each advice.throw = a New Business Error"
 
-Trong một recursive unwind, cùng một failure có thể được quan sát ở nhiều level. Nếu metric “business failures” tăng ở mọi level, nó có thể **đếm trùng**. Cân nhắc chỉ ghi final failure ở root, còn từng tầng có event kỹ thuật riêng nếu cần debug.
+In a recursive unwind, the same failure can be observed at multiple levels. If a "business failures" metric increments at every level, it can **double-count**. Consider recording only the final failure at the root, with separate technical events per level if needed for debugging.
 
-## 22. Security và recursion: guard không được làm mất kiểm tra bắt buộc
+## 22. Security and Recursion: Guards Must Not Drop Mandatory Checks
 
-Một số advice dùng để kiểm tra quyền, validation hoặc những bất biến nghiệp vụ. Nếu dùng guard:
+Some advice enforces permission checks, validation, or business invariants. If using a guard:
 
 ```java
-// Pseudocode có thể nguy hiểm nếu chặn toàn bộ advice bắt buộc.
+// Potentially dangerous pseudocode if skipping mandatory advice.
 if (depth > 0) {
     return proceed();
 }
@@ -969,129 +969,129 @@ checkPermission();
 return proceed();
 ```
 
-Các recursive executions ở depth > 0 bỏ qua `checkPermission`. Điều này **chỉ hợp lý nếu policy chứng minh kiểm tra một lần ở root là đủ cho toàn bộ những thao tác bên trong**. Nếu inner recursion truy cập đối tượng khác, tenant khác hoặc tài nguyên có quyền khác, cách làm trên có thể vi phạm bảo mật.
+Recursive executions at depth > 0 skip `checkPermission`. This **is valid only if policy proves checking once at the root suffices for all inner operations**. If inner recursion accesses a different object, different tenant, or differently privileged resource, the approach above can violate security.
 
-**Nên phân biệt guard chống log trùng** với **guard tắt một security decision**. Một aspect audit bắt buộc cũng cần kiểm tra coverage của mọi entry point: proxy/self-invocation bypass, load-time weaving scope và async boundaries có thể ảnh hưởng.
+**Distinguish duplicate-log suppression guards** from **guards disabling a security decision**. Mandatory audit aspects must also verify coverage across all entry points: proxy/self-invocation bypass, load-time weaving scope, and async boundaries can affect it.
 
-Một số kiểm tra nên đặt ở boundary không thể bị caller không tin cậy bypass, thay vì chỉ dựa vào giả định “aspect luôn bao phủ mọi đường”.
+Some checks belong at boundaries impossible for untrusted callers to bypass, rather than relying solely on assuming "the aspect always covers every path."
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-1. **“Method đệ quy N mức thì advice luôn chạy N lần.”** Proxy/self-invocation và pointcut có thể khác.
-2. **“Một dòng call site nghĩa là advice chỉ chạy một lần.”** Một call instruction có thể chạy nhiều occurrence.
-3. **“Execution pointcut và call pointcut tương đương.”** Chúng nằm ở hai vị trí khác nhau.
-4. **“`this.recursive()` luôn đi qua wrapper proxy.”** Không với Java Dynamic Proxy bao target riêng.
-5. **“Mọi self-invocation của mọi kiểu proxy đều bypass.”** Quá rộng; còn tùy dispatch/interception model.
-6. **“Depth của advice là depth của thuật toán.”** Chỉ có thể trùng khi coverage và quy ước phù hợp.
-7. **“`cflow` là một bộ đếm nguyên.”** Nó là khái niệm điều kiện luồng điều khiển; nesting count riêng.
-8. **“`cflowbelow(P)` không bao giờ khớp một occurrence P.”** Inner recursive P có thể nằm dưới ancestor P.
-9. **“Chỉ cần `!cflowbelow(P)` là mọi thứ tự động được weave.”** Nó không sửa coverage bị thiếu.
-10. **“Đệ quy chỉ là gọi cùng method.”** Mutual recursion đi qua nhiều method/object.
-11. **“Một ThreadLocal slot tự xử lý nested context.”** Inner có thể ghi đè; cần stack/restore.
-12. **“`volatile depth` đúng cho mọi thread.”** Một global counter không phản ánh nesting riêng từng thread/flow.
-13. **“Tăng depth trong before nhưng không giảm khi exception.”** Dẫn tới depth rò sang lời gọi mới.
-14. **“Một synchronized block sửa được sai scope.”** Lock không tạo invocation state riêng.
-15. **“Per-flow aspect chắc giữ current argument an toàn.”** Nhiều tầng trong flow vẫn dùng cùng instance.
-16. **“Một around advice chạy = một target execution.”** Around có thể skip hoặc gọi proceed nhiều lần.
-17. **“Retry depth và recursion depth giống nhau.”** Số lần thử lại là trục khác.
-18. **“Inclusive time của các tầng cộng lại bằng wall elapsed.”** Inner bị cộng lặp trong outer.
-19. **“Log một lần ở root luôn tốt nhất.”** Debug/per-level accounting có thể cần từng tầng.
-20. **“Log mọi tầng luôn vô hại.”** Deep recursion có thể làm bùng nổ event/chi phí.
-21. **“Advice tự gọi logging helper thì helper không bao giờ bị intercept.”** Có thể tạo recursion trong chính aspect.
-22. **“Guard chống recursion được phép bỏ qua permission check.”** Phải có chứng minh policy.
-23. **“ThreadLocal tự truyền qua executor.”** Thread khác có context riêng.
-24. **“Một recursive call async vẫn là một stack LIFO.”** Nhiều tasks có thể chạy đồng thời.
-25. **“StackWalker luôn cho AOP cflow semantics.”** Diagnostics stack khác model pointcut.
-26. **“JVM chắc luôn tail-call optimize recursion.”** Không có bảo đảm tổng quát.
-27. **“Catch StackOverflowError để chữa thuật toán vô hạn.”** Không phải cơ chế kiểm soát resource đáng tin.
-28. **“Exception ở ba depth là ba failure độc lập.”** Có thể là một Throwable đang unwind.
-29. **“Độ sâu log toàn cục luôn tăng/giảm có trật tự.”** Nhiều thread khiến event interleave.
-30. **“Một test factorial qua proxy chứng minh bytecode weaving của engine khác.”** Chỉ chứng minh cơ chế đã thực thi trong test.
+1. **"A method recursing N levels means advice always runs N times."** Proxy/self-invocation and pointcuts may differ.
+2. **"One call site line means advice runs only once."** A call instruction can execute many occurrences.
+3. **"Execution pointcut and call pointcut are equivalent."** They sit at two different positions.
+4. **"`this.recursive()` always goes through the wrapper proxy."** Not with a Java Dynamic Proxy wrapping a separate target.
+5. **"All self-invocations in every proxy kind bypass."** Too broad; depends on dispatch/interception model.
+6. **"Advice depth is algorithm depth."** They match only when coverage and conventions align.
+7. **"`cflow` is an integer counter."** It is a control-flow condition concept; nesting count is separate.
+8. **"`cflowbelow(P)` never matches a P occurrence."** An inner recursive P can lie below an ancestor P.
+9. **"Just adding `!cflowbelow(P)` automatically weaves everything."** It does not fix missing coverage.
+10. **"Recursion means only calling the same method."** Mutual recursion spans multiple methods/objects.
+11. **"A single ThreadLocal slot handles nested context automatically."** Inner can overwrite; stack/restore is needed.
+12. **"`volatile depth` works across all threads."** One global counter does not reflect per-thread/per-flow nesting.
+13. **"Incrementing depth in before without decrementing on exception."** Leaks depth into future calls.
+14. **"A synchronized block fixes broken scope."** Locks do not create separate invocation state.
+15. **"A per-flow aspect holds the current argument safely."** Multiple levels within a flow still share the same instance.
+16. **"One around advice run = one target execution."** Around can skip or invoke proceed multiple times.
+17. **"Retry depth and recursion depth are the same."** Retry count is a different axis.
+18. **"Summing inclusive times across levels equals wall elapsed time."** Inner time is double-counted inside outer.
+19. **"Logging once at root is always best."** Debugging/per-level accounting may need each level.
+20. **"Logging every level is always harmless."** Deep recursion can explode events/cost.
+21. **"Advice calling a logging helper never gets intercepted."** It can create recursion inside the aspect itself.
+22. **"Recursion-prevention guards are allowed to skip permission checks."** Requires policy proof.
+23. **"ThreadLocal automatically propagates through executors."** Other threads have their own context.
+24. **"An async recursive call remains a LIFO stack."** Multiple tasks can run concurrently.
+25. **"StackWalker always gives AOP cflow semantics."** Diagnostics stacks differ from pointcut models.
+26. **"The JVM always tail-call optimizes recursion."** There is no general guarantee.
+27. **"Catching StackOverflowError cures infinite algorithms."** Not a reliable resource-control mechanism.
+28. **"Exceptions at three depths are three independent failures."** It may be one Throwable unwinding.
+29. **"Global log depth always rises/falls orderly."** Multiple threads cause events to interleave.
+30. **"A factorial test via proxy proves another engine's bytecode weaving."** It only proves the mechanism executed in the test.
 
-## 24. Quy trình kiểm thử độ sâu advice
+## 24. Advice Depth Testing Procedure
 
-**Bước 1 — Chọn nghĩa của depth.** Zero-based active advice count, số business frames, hay số flow roots?
+**Step 1 — Pick the meaning of depth.** Zero-based active advice count, business frames, or flow roots?
 
-**Bước 2 — Xác định loại join point.** Method call hay execution? Caller/callee nào cần được instrument?
+**Step 2 — Identify join point kind.** Method call or execution? Which caller/callee must be instrumented?
 
-**Bước 3 — Xác định object/path.** Lời gọi qua proxy, self-reference, raw target hay execution weaving?
+**Step 3 — Identify object/path.** Calls via proxy, self-reference, raw target, or execution weaving?
 
-**Bước 4 — Test recursion bình thường.** Với `factorial(3)`, dự đoán ba target executions và advice entries tương ứng.
+**Step 4 — Test normal recursion.** For `factorial(3)`, predict three target executions and corresponding advice entries.
 
-**Bước 5 — Test direct self-call.** Khẳng định boundary wrapper proxy không thấy inner `this` calls.
+**Step 5 — Test direct self-call.** Confirm the wrapper proxy boundary does not see inner `this` calls.
 
-**Bước 6 — Test explicit proxy reentry.** Khẳng định nested advice depths 0,1,2.
+**Step 6 — Test explicit proxy re-entry.** Confirm nested advice depths 0,1,2.
 
-**Bước 7 — Test return unwinding.** Thứ tự advice exits theo LIFO, kết quả đúng.
+**Step 7 — Test return unwinding.** Advice exit order follows LIFO, result accurate.
 
-**Bước 8 — Test exception unwinding.** Throwable preserved, `finally` restore, không rò depth sau lỗi.
+**Step 8 — Test exception unwinding.** Throwable preserved, `finally` restores, no depth leak after error.
 
-**Bước 9 — Test mutual recursion.** Chọn điểm A/B khác nhau để quan sát số activation.
+**Step 9 — Test mutual recursion.** Select different A/B points to observe activation counts.
 
-**Bước 10 — Test guard/filter.** Root-only logging không loại bỏ những checks cần thực hiện ở inner.
+**Step 10 — Test guards/filters.** Root-only logging does not drop checks needed at inner levels.
 
-**Bước 11 — Test concurrency.** Hai thread gọi cùng target/proxy không làm mất state của nhau.
+**Step 11 — Test concurrency.** Two threads calling the same target/proxy do not corrupt each other's state.
 
-**Bước 12 — Test async.** Đừng mong ThreadLocal/cflow đồng bộ tự propagate qua executor.
+**Step 12 — Test async.** Do not expect synchronous ThreadLocal/cflow to propagate automatically through executors.
 
-**Bước 13 — Test overhead.** Đo log/metric growth khi depth tăng và tình trạng resource.
+**Step 13 — Test overhead.** Measure log/metric growth as depth rises and resource behavior.
 
-### Ma trận cần có
+### Required Matrix
 
-| Tình huống | Kỳ vọng quan sát |
+| Scenario | Expected observation |
 | --- | --- |
-| Target recursion 3 tầng qua `this`, wrapper proxy | 3 target executions, 1 advice activation |
-| Target recursion 3 tầng quay qua proxy | 3 target executions, 3 advice activations |
-| Execution bytecode weaving đầy đủ 3 tầng | Có thể 3 advice activations nếu pointcut match mọi execution |
-| Pointcut chỉ chọn root call site | Inner call sites không tự được chọn |
-| Root-only flow filter | Chỉ outer P nếu inner P nằm dưới ancestor P |
-| Around skip `proceed` | Target có thể không chạy |
-| Around retry 3 lần | Có thể 3 target attempts với 1 outer around activation |
-| Inner target throw, outer propagates | Một Throwable có thể được quan sát ở nhiều depth |
-| Cleanup trong `finally` | Depth trở về 0 sau root |
-| Nested advice trên cùng thread | Outer context không bị inner ghi đè |
-| Hai threads cùng handler | Thread-local nesting tách theo thread |
-| Thread pool tái sử dụng worker | Không còn ThreadLocal cũ sau scope |
-| Async task tạo trên executor | Không mặc nhiên nằm trong synchronous cflow |
-| Logging helper cũng match pointcut | Phải có scope/exclusion tránh recursion ngoài ý định |
-| Deep recursion | Không bùng log và không dựa vào `StackOverflowError` làm policy |
+| 3-level target recursion via `this`, wrapper proxy | 3 target executions, 1 advice activation |
+| 3-level target recursion re-entering proxy | 3 target executions, 3 advice activations |
+| Full 3-level execution bytecode weaving | Possibly 3 advice activations if pointcut matches all executions |
+| Pointcut selects only root call site | Inner call sites are not automatically selected |
+| Root-only flow filter | Only outer P if inner P lies below ancestor P |
+| Around skips `proceed` | Target may not run |
+| Around retries 3 times | Possibly 3 target attempts with 1 outer around activation |
+| Inner target throws, outer propagates | Single Throwable can be observed at multiple depths |
+| Cleanup in `finally` | Depth returns to 0 after root |
+| Nested advice on same thread | Outer context is not overwritten by inner |
+| Two threads sharing handler | Thread-local nesting separated per thread |
+| Thread pool reuses worker | No stale ThreadLocal remains after scope |
+| Async task created on executor | Not automatically inside synchronous cflow |
+| Logging helper also matches pointcut | Needs scope/exclusion preventing unintended recursion |
+| Deep recursion | No log explosion and no relying on `StackOverflowError` as policy |
 
-### Không test chỉ bằng số dòng log
+### Do Not Test by Log Line Count Alone
 
-Một advice có thể chạy nhưng sampling/filter log không xuất event. Một target có thể chạy nhưng bypass proxy. Một exception được nhìn thấy nhiều lần nhưng vẫn là một failure. Test nên đếm riêng **target entries, advice entries, advice depth, returns, throws, scope cleanup** và kết quả cuối caller.
+Advice may run while log sampling/filtering drops events. A target may run while bypassing a proxy. A single exception may be observed multiple times while remaining one failure. Tests should separately count **target entries, advice entries, advice depth, returns, throws, scope cleanup**, and the caller's final result.
 
-## 25. Bài tập tự luyện
+## 25. Self-Practice Exercises
 
-1. Chạy `RecursionAspectDepthDemo.java` và đối chiếu toàn bộ stdout.
-2. Với `factorial(4)`, dự đoán số dòng `target n=` và `advice.enter` trong hai chế độ.
-3. Vẽ cây/stack của `factorial(4)`: biểu diễn depth 0,1,2,3 và thứ tự unwind.
-4. Vì sao `this.factorial(n-1)` không quay vào Java Dynamic Proxy wrapper trong demo?
-5. Thay `self.factorial(n-1)` bằng `this.factorial(n-1)`, giữ handler; output nào biến mất?
-6. Sửa demo để in `level = d+1`, so sánh quy ước depth với level.
-7. Bỏ `depth.remove()` ở tầng root; suy luận rủi ro giữ state trong thread pool. Chạy lời gọi tiếp theo và xem depth với/không có restore phù hợp.
-8. Cố ý chuyển cleanup ra khỏi `finally`, rồi gây exception; đo depth của invocation sau.
-9. Thêm một method `even` gọi `odd` và ngược lại; pointcut chỉ chọn `even` sẽ quan sát bao nhiêu activation?
-10. Viết pointcut khái niệm cho “chọn P chỉ khi không nằm bên dưới P khác” nếu engine hỗ trợ dynamic control flow.
-11. Giải thích vì sao inner occurrence P có thể khớp `cflowbelow(P)` do ancestor P.
-12. Một method recursive được dệt execution join point: tại sao tạo object bằng `new` chưa chắc loại bỏ advice?
-13. Một pointcut call chỉ dệt caller bên ngoài: tại sao không tự chọn recursive call site bên trong target?
-14. Tạo một advice cố ý gọi lại method cùng pointcut. Quan sát số activation tăng và đề xuất exclusion an toàn.
-15. Tạo guard chỉ log ở depth=0 nhưng vẫn proceed ở inner. Vì sao không dùng guard đó cho authorization bắt buộc mà thiếu chứng minh?
-16. Thêm elapsed-time metric từng level, giải thích vì sao tổng inclusive time lớn hơn root duration.
-17. Tính exclusive time khi có hai child invocations tuần tự và tổng time phù hợp; điều gì thay đổi khi hai child chạy song song?
-18. Cho một around advice gọi `proceed` hai lần, xác định số advice entries bên ngoài và số target executions.
-19. Cho hai advice lồng nhau quanh mỗi recursion level. Phân biệt depth của từng aspect và tổng stack advice frames.
-20. Viết test hai thread dùng cùng `TracingHandler`, xác minh depth mỗi thread đều bắt đầu 0.
-21. Dùng executor cho recursion theo task; tại sao ThreadLocal depth ở thread caller không xuất hiện ở worker?
-22. Một Throwable ném ở depth 3 rồi được rethrow qua depth 2,1,0: làm sao tránh đếm thành bốn business failures?
-23. Đưa ra budget giới hạn input recursion thay vì dựa vào advice depth; tại sao đáng tin cậy hơn khi proxy coverage không đầy đủ?
-24. Thiết kế trace gồm root event, nested events được sample và một final failure event; giải thích cách tránh nhầm số business operations.
-25. Lập checklist kiểm tra call/execution, proxy/weaving scope, `cflow` support, cleanup, concurrency và performance cho một ứng dụng thực.
+1. Run `RecursionAspectDepthDemo.java` and match all stdout lines.
+2. For `factorial(4)`, predict the number of `target n=` and `advice.enter` lines in both modes.
+3. Draw the tree/stack of `factorial(4)`: show depths 0,1,2,3 and unwind order.
+4. Why does `this.factorial(n-1)` not re-enter the Java Dynamic Proxy wrapper in the demo?
+5. Replace `self.factorial(n-1)` with `this.factorial(n-1)`, keeping the handler; which output disappears?
+6. Modify the demo to print `level = d+1`; compare depth vs. level conventions.
+7. Remove `depth.remove()` at the root level; infer the risk of retaining state in a thread pool. Run a subsequent call and inspect depth with/without proper restoration.
+8. Intentionally move cleanup out of `finally`, then trigger an exception; measure depth on the next invocation.
+9. Add a method `even` calling `odd` and vice versa; how many activations will a pointcut selecting only `even` observe?
+10. Write a conceptual pointcut for "select P only when not lying below another P" if the engine supports dynamic control flow.
+11. Explain why an inner P occurrence can match `cflowbelow(P)` due to an ancestor P.
+12. A recursive method has its execution join point woven: why does instantiating with `new` not necessarily eliminate advice?
+13. A call pointcut weaves only the outer caller: why does it not automatically select recursive call sites inside the target?
+14. Create advice intentionally calling back into a method in the same pointcut. Observe rising activation counts and propose a safe exclusion.
+15. Create a guard logging only at depth=0 while still proceeding in inner calls. Why must that guard not be used for mandatory authorization without proof?
+16. Add elapsed-time metrics per level; explain why summing inclusive times exceeds root duration.
+17. Compute exclusive time when there are two sequential child invocations and total times fit; what changes when two children run in parallel?
+18. Given an around advice calling `proceed` twice, determine outer advice entries and target executions.
+19. Given two nested advices around each recursion level. Distinguish each aspect's depth from total advice stack frames.
+20. Write a test with two threads sharing `TracingHandler`, verifying each thread's depth starts at 0.
+21. Use an executor for task-based recursion; why does ThreadLocal depth on the caller thread not appear on the worker?
+22. A Throwable thrown at depth 3 is rethrown through depths 2,1,0: how do you avoid counting it as four business failures?
+23. Propose an input recursion budget instead of relying on advice depth; why is it more reliable when proxy coverage is incomplete?
+24. Design a trace containing a root event, sampled nested events, and a final failure event; explain how to avoid miscounting business operations.
+25. Build a checklist covering call/execution, proxy/weaving scope, `cflow` support, cleanup, concurrency, and performance for a real application.
 
-**Tự kiểm tra:** Recursion depth và advice activation depth khác nhau như thế nào? Vì sao trong demo một thuật toán có ba target executions nhưng có lúc chỉ một advice? Một recursive occurrence P có thể nằm trong `cflowbelow(P)` không? `P && !cflowbelow(P)` cần những điều kiện nào để thật sự chọn root? Khi exception đi ra, vì sao phải khôi phục depth ở `finally`? Có thể dùng `ThreadLocal` làm distributed call depth không? Nếu một around advice retry, số lần `proceed` có bằng số advice activations không?
+**Self-check:** How do recursion depth and advice activation depth differ? Why in the demo did an algorithm have three target executions yet sometimes only one advice? Can a recursive P occurrence be in `cflowbelow(P)`? What conditions does `P && !cflowbelow(P)` need to truly select the root? When an exception exits, why must depth be restored in `finally`? Can `ThreadLocal` serve as distributed call depth? If an around advice retries, does `proceed` count equal advice activations?
 
-## Kết luận
+## Conclusion
 
-**Lời gọi đệ quy làm lộ rõ khác biệt giữa độ sâu của chương trình và độ sâu can thiệp thực tế của AOP.** Một method có thể thực thi nhiều lần nhưng wrapper proxy chỉ quan sát lần đầu nếu inner `this` calls bypass; ngược lại execution weaving hoặc explicit proxy reentry có thể khiến mỗi tầng đệ quy kích hoạt advice. **`cflow`/`cflowbelow`** giúp mô tả vị trí của join point trong dynamic control flow khi engine hỗ trợ, nhưng **không tự bổ sung những join point chưa được weave** và không phải bộ đếm độ sâu universal.
+**Recursive calls expose the difference between program depth and actual AOP interception depth.** A method can execute many times while a wrapper proxy observes only the first call if inner `this` calls bypass; conversely, execution weaving or explicit proxy re-entry can make every recursion level trigger advice. **`cflow`/`cflowbelow`** help describe a join point's position in dynamic control flow when supported by the engine, yet **do not fill in unwoven join points** and are not universal depth counters.
 
-Để thiết kế đúng, hãy xác định **loại join point, đường interception, nghĩa của depth, thứ tự quanh `proceed`, trạng thái riêng mỗi activation và cleanup khi exception**. Quan sát ở root hay mỗi tầng là lựa chọn theo nhu cầu debug, metric và nghiệp vụ; không dùng guard quan sát để bỏ qua kiểm tra bắt buộc. Với recursion có nhiều thread hoặc async, cần context propagation riêng chứ không giả định còn cùng call stack. **Chỉ khi phân biệt các tầng khái niệm ấy, depth mà advice ghi nhận mới có ý nghĩa và đáng tin cậy.**
+To design correctly, specify **join point kind, interception path, depth meaning, ordering around `proceed`, per-activation state, and exception cleanup**. Observing at the root or every level is a choice driven by debugging, metrics, and business needs; do not use observational guards to skip mandatory checks. For recursion spanning multiple threads or async, explicit context propagation is required rather than assuming the same call stack persists. **Only by keeping those conceptual layers distinct does the depth recorded by advice become meaningful and reliable.**

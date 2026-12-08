@@ -1,48 +1,48 @@
-# Điều kiện lặp lại, nhiều nhánh và trạng thái khó theo dõi
+# Repeated Conditions, Excessive Branching, and Hard-to-Track State
 
-Một chức năng có thể chạy đúng trong nhiều tháng nhưng mỗi yêu cầu sửa nhỏ lại khiến lập trình viên mất rất nhiều thời gian đọc những khối `if/else` lồng nhau. Một trạng thái như “đang xử lý” được kiểm tra ở ba phương thức khác nhau; thêm một trạng thái mới phải tìm và cập nhật tất cả. Đôi khi, đối tượng còn chứa nhiều cờ `boolean` có thể kết hợp thành những trạng thái vô lý, chẳng hạn một yêu cầu hỗ trợ vừa “đã đóng” vừa “chưa từng được xử lý”.
+A feature may run properly for months, yet every small modification forces developers to spend a long time reading nested `if/else` blocks. A state such as "in progress" is checked in three different methods; adding a new state requires finding and updating all of them. Sometimes an object also holds multiple `boolean` flags that can combine into nonsensical states, such as a support ticket that is simultaneously "closed" and "never started".
 
-Các dấu hiệu ấy thuộc nhóm **mùi mã (code smells)** liên quan đến **điều kiện lặp lại, nhiều nhánh và trạng thái khó theo dõi**. Chúng không tự động chứng minh mã đang có lỗi, nhưng cảnh báo rằng **ý định nghiệp vụ, quy tắc chuyển trạng thái và tác động của thay đổi** có thể đang bị phân tán trong nhiều nhánh điều kiện.
+Those symptoms belong to the **code smells** group involving **repeated conditions, excessive branching, and hard-to-track state**. They do not automatically prove the code has a bug, yet warn that **business intent, state transition rules, and change impact** may be scattered across many conditional branches.
 
-Trong chương **Mùi mã** của `CODE_QUALITY_FUNDAMENTALS`, bài học này giúp bạn phân tích những cấu trúc điều khiển có nguy cơ làm mã nguồn khó đọc và khó bảo trì. Mục tiêu phù hợp với định hướng của module: hiểu những thuộc tính khiến mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Chúng ta sẽ phân biệt triệu chứng với nguyên nhân, xem ví dụ Java 17 trước–sau, viết kiểm thử JUnit 5 và lựa chọn refactor có căn cứ.
+Within the **Code Smells** chapter of `CODE_QUALITY_FUNDAMENTALS`, this lesson helps you analyze control structures that risk making source code hard to read and maintain. The goal aligns with the module's direction: understanding the properties that make code **reliable, understandable, and easy to change**. We will distinguish symptoms from causes, examine before-and-after Java 17 examples, write JUnit 5 tests, and make justified refactoring choices.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận ra cùng một điều kiện nghiệp vụ đang được sao chép hoặc diễn giải khác nhau ở nhiều nơi.
-- Phân biệt nhiều nhánh **cần thiết** với nhiều nhánh **khó theo dõi** do trách nhiệm hoặc cấu trúc chưa rõ.
-- Chỉ ra rủi ro từ nhiều cờ trạng thái, boolean parameter và các bước gọi phụ thuộc thứ tự.
-- Sử dụng tên có nghĩa, guard clause, phương thức quyết định thuần, kiểu `enum` hoặc state machine khi phù hợp.
-- Viết kiểm thử bảo vệ chuyển trạng thái và đánh giá xem việc giảm nhánh có thật sự cải thiện chất lượng không.
+- Spot the same business condition being copied or interpreted differently in multiple places.
+- Distinguish **necessary** branching from **hard-to-track** branching caused by unclear responsibilities or structure.
+- Point out risks from multiple status flags, boolean parameters, and order-dependent call sequences.
+- Use meaningful names, guard clauses, pure decision methods, `enum` types, or state machines when appropriate.
+- Write tests protecting state transitions and evaluate whether reducing branches genuinely improves quality.
 
-> **Nguyên tắc:** Đừng refactor chỉ vì thấy nhiều `if`. Hãy tìm **quy tắc nào đang khó xác định nơi sở hữu**, những trạng thái nào không hợp lệ, và một thay đổi nghiệp vụ sẽ ảnh hưởng đến bao nhiêu vị trí.
+> **Principle:** Do not refactor just because you see many `if` statements. Look for **which rule lacks a clear owner**, which states are invalid, and how many places a business change will touch.
 
-## 1. Mùi mã là tín hiệu điều tra, không phải phán quyết
+## 1. A Code Smell Is an Investigation Signal, Not a Verdict
 
-**Code smell** là một đặc điểm trong cấu trúc mã cho thấy có thể tồn tại vấn đề thiết kế hoặc bảo trì. Nó không giống một lỗi đã được chứng minh bằng hành vi sai (**defect**).
+A **code smell** is a structural characteristic in code suggesting a design or maintenance problem may exist. It is not the same as a bug proven by wrong behavior (**defect**).
 
-Ví dụ, một phương thức có 12 nhánh có thể là trình phân tích một giao thức với 12 loại bản tin thật sự khác nhau. Các nhánh có thể cần thiết và được kiểm thử đầy đủ. Ngược lại, một phương thức chỉ có ba nhánh nhưng phải phối hợp năm cờ trạng thái và cập nhật dữ liệu qua nhiều đối tượng có thể rất nguy hiểm.
+For example, a 12-branch method might be a parser for a protocol with 12 genuinely distinct message types. Those branches may be necessary and thoroughly tested. Conversely, a method with only three branches that coordinates five status flags and mutates data across multiple objects can be very dangerous.
 
-| Dấu hiệu | Điều có thể ẩn phía sau | Câu hỏi nên hỏi |
+| Symptom | What May Hide Behind It | Questions to Ask |
 | --- | --- | --- |
-| **Cùng điều kiện xuất hiện nhiều nơi** | Một quy tắc được bảo trì ở nhiều chỗ | Hai điều kiện có cùng nguồn quyết định và phải đổi cùng nhau không? |
-| **Nhiều tầng `if/else` lồng nhau** | Người đọc phải giữ nhiều điều kiện trong đầu | Có thể kiểm tra đầu vào sớm, đặt tên điều kiện hoặc tách mức trừu tượng không? |
-| **Nhiều nhánh dựa trên chuỗi/trạng thái** | Quy trình nghiệp vụ chưa được mô hình hóa rõ | Tập trạng thái và các bước chuyển hợp lệ nằm ở đâu? |
-| **Nhiều cờ `boolean`** | Cho phép các tổ hợp trạng thái không có ý nghĩa | Có thể biểu diễn trạng thái bằng một kiểu chuyên biệt không? |
-| **Tham số cờ `true/false`** | Một phương thức đảm nhiệm nhiều chế độ hoặc tên lời gọi khó hiểu | Đây là một lựa chọn có tên hay hai hành vi thực sự độc lập? |
-| **Nhánh đặc biệt tăng liên tục** | Abstraction đang gộp những trách nhiệm khác nhau | Các ngoại lệ có cùng lý do thay đổi không? |
-| **Cùng một kiểm tra trước khi sửa ở nhiều nơi** | Không rõ thành phần nào có quyền thay đổi trạng thái | Có một điểm kiểm tra có thẩm quyền tại ranh giới cập nhật không? |
+| **Same condition appears in many places** | One rule maintained in multiple spots | Do both conditions share the same decision source and have to change together? |
+| **Deeply nested `if/else` levels** | Readers must keep many conditions in mind | Can we validate inputs early, name conditions, or separate abstraction levels? |
+| **Many branches on strings/statuses** | Business workflow is not clearly modeled | Where do the valid state set and transitions live? |
+| **Multiple `boolean` flags** | Allows meaningless state combinations | Can state be represented by a dedicated type? |
+| **Flag `true/false` parameters** | One method handles multiple modes or call sites are hard to read | Is this a named option or two genuinely independent behaviors? |
+| **Special-case branches keep growing** | The abstraction lumps different responsibilities together | Do the exceptions share the same reason to change? |
+| **Same pre-update check in multiple places** | Unclear which component has authority to change state | Is there an authoritative check at the update boundary? |
 
-Điều quan trọng là **ngữ cảnh**: tần suất sửa, khả năng kiểm thử, tác động khi sai và mức độ hiểu của người bảo trì. Không có một con số `if` hoặc một độ sâu lồng nhau áp dụng được cho mọi dự án.
+What matters is **context**: change frequency, testability, impact of errors, and maintainer understanding. There is no single `if` count or nesting depth applicable to every project.
 
-### 1.1. Nhìn mùi mã qua chi phí thay đổi
+### 1.1. Viewing Code Smells Through Cost of Change
 
-Giả sử sản phẩm bổ sung yêu cầu: “Một yêu cầu hỗ trợ đã được đóng không được mở lại”. Nếu quy tắc này nằm ở ba controller, hai service và một job nền, nguy cơ bỏ sót cao. Mùi mã nằm ở việc **một quyết định có nhiều nơi thực thi**, không chỉ nằm ở số nhánh điều kiện.
+Suppose the product adds a requirement: "A closed support ticket cannot be reopened." If this rule sits in three controllers, two services, and one background job, the risk of missing a spot is high. The smell lies in **one decision having multiple enforcement points**, not merely the number of conditional branches.
 
-Nếu một thay đổi chỉ cần sửa một bảng chuyển trạng thái và các test liên quan, người bảo trì dễ xác định tác động hơn. Tuy nhiên, việc tập trung quy tắc cũng phải giữ đúng ranh giới quyền truy cập và đồng thời; chỉ gom câu lệnh thành một helper chưa đủ.
+If a change only requires editing one transition table and related tests, maintainers can determine impact more easily. However, centralizing the rule must also preserve access-control and concurrency boundaries; merely grouping statements into a helper is not enough.
 
-## 2. Điều kiện lặp lại: một quy tắc có nhiều bản sao
+## 2. Repeated Conditions: One Rule with Many Copies
 
-Xem hai phương thức minh họa trong một hệ thống quản lý yêu cầu hỗ trợ:
+Consider two illustrative methods in a support-ticket management system:
 
 ```java
 boolean canResolve(LegacyTicket ticket) {
@@ -63,19 +63,19 @@ void resolve(LegacyTicket ticket) {
 }
 ```
 
-Cả hai đều diễn đạt cùng một quy tắc: **chỉ được hoàn tất yêu cầu đang xử lý và chưa hoàn tất/đóng**. Nếu sau này bổ sung trạng thái “đang chờ khách phản hồi”, việc sửa `canResolve` nhưng quên `resolve` có thể khiến giao diện báo “không được” trong khi API vẫn cho thao tác, hoặc ngược lại.
+Both express the same rule: **only an in-progress, not-yet-resolved/closed ticket can be resolved**. If a "waiting for customer reply" state is added later, updating `canResolve` while forgetting `resolve` can make the UI say "not allowed" while the API still permits the action, or vice versa.
 
-Đây là **lặp tri thức nghiệp vụ**: cùng một điều kiện quyết định được cài đặt hai lần. Nó có thể đồng thời là lặp cú pháp vì các biểu thức trông giống nhau, nhưng hai khái niệm không hoàn toàn trùng nhau.
+This is **business knowledge duplication**: the same decision condition is implemented twice. It may also be syntactic duplication because the expressions look alike, though the two concepts do not completely overlap.
 
-### 2.1. Vì sao hai bản sao dễ lệch?
+### 2.1. Why Do Two Copies Easily Drift?
 
-Một phiên bản có thể viết:
+One version might be written:
 
 ```java
 return ticket.started && !ticket.resolved && !ticket.closed;
 ```
 
-Phiên bản khác viết:
+Another version might be written:
 
 ```java
 if (ticket.closed) {
@@ -87,44 +87,44 @@ if (ticket.resolved) {
 return ticket.started;
 ```
 
-Hai đoạn **tương đương trong trạng thái đã dự kiến** nhưng khác cú pháp. Một công cụ dò lặp dựa trên token có thể không đánh dấu chúng. Nếu cả hai thuộc cùng quy tắc, chúng vẫn cần được đồng bộ khi quy tắc thay đổi.
+Both snippets are **equivalent across expected states** yet syntactically different. A token-based duplicate detector may not flag them. If both belong to the same rule, they still must stay synchronized when the rule changes.
 
-Hãy hỏi:
+Ask:
 
-1. **Có cùng quyết định hay không?** Ví dụ quyền hoàn tất yêu cầu hỗ trợ.
-2. **Có cùng nơi sở hữu quyết định không?** Ví dụ chính sách của workflow hỗ trợ.
-3. **Khi quy tắc đổi, hai chỗ có phải đổi cùng nhau không?**
-4. **Có ngoại lệ khác nhau thật sự không?** Ví dụ một job quản trị có quyền riêng đã được quy định.
-5. **Điều kiện đang được dùng để hiển thị gợi ý, hay để thực thi cập nhật thật?**
+1. **Is it the same decision?** For example, permission to resolve a support ticket.
+2. **Is there the same decision owner?** For example, the support workflow policy.
+3. **When the rule changes, must both places change together?**
+4. **Are there genuinely different exceptions?** For example, an admin job with separate defined authority.
+5. **Is the condition used to display a hint, or to enforce an actual update?**
 
-Nếu chỉ có cùng hình dạng nhưng thuộc **hai quy tắc độc lập**, gom chúng có thể tạo phụ thuộc sai. Ví dụ điều kiện “không quá 20 mục” ở giỏ hàng và “không quá 20 tệp” ở biểu mẫu hỗ trợ có thể trùng con số hôm nay nhưng do hai bộ phận quyết định khác nhau.
+If they only share syntax while belonging to **two independent rules**, merging them can create wrong coupling. For instance, a "maximum 20 items" check in a shopping cart and "maximum 20 files" on a support form happen to share a number today, yet are decided by two different teams.
 
-### 2.2. Đặt tên cho quyết định nhưng vẫn phải giữ một nơi có thẩm quyền
+### 2.2. Naming a Decision While Still Keeping One Authoritative Place
 
-Một phương thức có tên như `canResolve(ticket)` có thể giúp câu lệnh dễ đọc hơn. Tuy nhiên, nếu caller gọi `canResolve` rồi ở nơi khác sửa trường `resolved` trực tiếp, ranh giới trách nhiệm vẫn bị rò rỉ:
+A method named `canResolve(ticket)` can make statements easier to read. However, if a caller calls `canResolve` and then elsewhere mutates the `resolved` field directly, the responsibility boundary still leaks:
 
 ```java
 if (workflow.canResolve()) {
-    // Thời điểm giữa hai thao tác có thể xuất hiện thay đổi trạng thái.
+    // Between these two operations, a state change may occur.
     workflow.markResolvedDirectly();
 }
 ```
 
-Ngay cả khi điều kiện được viết một lần, kiểu **check-then-act** này có thể sai nếu trạng thái được nhiều luồng hoặc tiến trình thay đổi. **Điểm thực thi thao tác** phải kiểm tra lại điều kiện theo cơ chế nguyên tử thích hợp. Các phương thức `can...` dùng cho UI chỉ nên được xem là **gợi ý khả năng hiện tại**, không thay thế quy tắc ở nơi cập nhật.
+Even when the condition is written once, this **check-then-act** pattern can fail if state is modified by multiple threads or processes. **The execution point of the operation** must re-check the condition using an appropriate atomic mechanism. `can...` methods used for UI should only be treated as **a hint of current eligibility**, not a replacement for the rule at the update site.
 
-Trong các mục sau, chúng ta sẽ đưa quy tắc chuyển trạng thái về một nơi duy nhất để tránh phân tán quyết định.
+In the following sections, we will bring transition rules into a single place to avoid scattered decisions.
 
-## 3. Nhiều nhánh và lồng sâu: vấn đề là gánh nặng nhận thức
+## 3. Excessive Branching and Deep Nesting: The Problem Is Cognitive Load
 
-Điều kiện phân nhánh là một phần tự nhiên của chương trình. Mùi mã thường xuất hiện khi:
+Conditional branching is a natural part of programs. Smells usually appear when:
 
-- Nhánh được lồng qua nhiều tầng nên người đọc phải nhớ tất cả tiền điều kiện bên ngoài.
-- Một phương thức trộn kiểm tra dữ liệu, phân quyền, quyết định nghiệp vụ, truy cập dữ liệu và gửi thông báo.
-- Nhiều `else` chứa logic hoàn toàn khác trách nhiệm.
-- Thứ tự kiểm tra quyết định tác dụng phụ nhưng không được nói rõ.
-- Một thay đổi nhỏ đòi hỏi lần theo nhiều điểm `return`, `break` và cập nhật trạng thái ẩn.
+- Branches are nested across many levels so readers must remember all outer preconditions.
+- One method mixes input validation, authorization, business decisions, data access, and notifications.
+- Multiple `else` blocks contain completely different responsibilities.
+- Check order dictates side effects without being stated clearly.
+- A small change requires tracing many `return`, `break`, and hidden state updates.
 
-### 3.1. Ví dụ trước: lồng nhau dù chỉ cần từ chối sớm
+### 3.1. Before Example: Deep Nesting Just to Reject Early
 
 ```java
 record TicketRequest(String title, String requesterId, int priority) {}
@@ -150,9 +150,9 @@ final class NestedTicketRequestValidator {
 }
 ```
 
-Phần lớn thân phương thức nằm trong nhiều lớp điều kiện lồng nhau. Các nhánh không có xử lý riêng; chúng chỉ phục vụ một quyết định: **từ chối request không hợp lệ**.
+Most of the method body sits inside layers of nested conditions. The branches perform no separate handling; they serve a single decision: **reject invalid requests**.
 
-Có thể viết lại bằng **guard clauses**:
+It can be rewritten using **guard clauses**:
 
 ```java
 final class TicketRequestValidator {
@@ -174,19 +174,19 @@ final class TicketRequestValidator {
 }
 ```
 
-Hai phương thức có cùng quy tắc chấp nhận dữ liệu minh họa. Phiên bản sau diễn đạt rõ **mỗi điều kiện đầu vào không hợp lệ dẫn đến việc từ chối**, giảm lồng nhau và cung cấp thông báo lỗi cụ thể hơn.
+Both methods implement the same illustrative input-acceptance rules. The latter clearly expresses **each invalid input condition leading to rejection**, reduces nesting, and gives more specific error messages.
 
-**Điểm cần thận trọng:** Ví dụ này sử dụng cả hai phiên bản validator để so sánh, không bắt buộc thêm cả hai vào ứng dụng. Nếu một API công khai đang cam kết một mã lỗi hoặc kiểu exception cụ thể, thay thông báo/kiểu lỗi cũng có thể là thay đổi hợp đồng; refactor sản phẩm thật cần kiểm tra yêu cầu tương thích.
+**Point of caution:** This example uses both validator versions for comparison; it is not mandatory to add both to an application. If a public API promises a specific error code or exception type, changing the message/error type can also be a contract change; real product refactoring must check compatibility requirements.
 
-### 3.2. Guard clause không phải quy tắc “càng nhiều return càng tốt”
+### 3.2. Guard Clauses Are Not a "More Returns Is Always Better" Rule
 
-Nếu một phương thức đang quản lý transaction, resource hoặc tác dụng phụ, chuyển nhánh thành nhiều `return` có thể bỏ qua bước ghi nhận hoặc giải phóng **nếu mã cũ không được cấu trúc an toàn**. Cần giữ vòng đời bằng `try-with-resources`, `finally` hoặc transaction boundary phù hợp.
+If a method manages a transaction, resource, or side effect, turning branches into multiple `return` statements can skip recording or cleanup **if the old code is not safely structured**. Preserve lifecycles with `try-with-resources`, `finally`, or appropriate transaction boundaries.
 
-Một câu hỏi review hữu ích là: **Sau khi rẽ nhánh, bất biến nào vẫn phải đúng?** Nếu không thể trả lời, việc chỉnh hình dạng `if` chưa đủ.
+A useful review question is: **After branching, which invariants must still hold?** If you cannot answer, adjusting `if` shape alone is not enough.
 
-### 3.3. Điều kiện dài cần tên có nghĩa, không chỉ tách dòng
+### 3.3. Long Conditions Need Meaningful Names, Not Just Line Breaks
 
-Một biểu thức:
+An expression:
 
 ```java
 if ((user.active() && user.verified() && !user.suspended())
@@ -196,7 +196,7 @@ if ((user.active() && user.verified() && !user.suspended())
 }
 ```
 
-có thể khó đọc vì trộn **điều kiện người dùng**, **độ ưu tiên** và **trạng thái yêu cầu**. Khi cùng phục vụ một quyết định, có thể đặt tên rõ cho các phần:
+can be hard to read because it mixes **user conditions**, **priority**, and **ticket status**. When they serve one decision, give clear names to the parts:
 
 ```java
 boolean requesterEligible =
@@ -210,13 +210,13 @@ if (requesterEligible && isHighPriority && ticketInProgress) {
 }
 ```
 
-Ở đây `user`, `request` và `ticket` là các đối tượng minh họa có phương thức tương ứng; đoạn này không phải chương trình Java hoàn chỉnh. Tên biến giúp giải thích *ý định*, nhưng những điều kiện phân quyền quan trọng không được chỉ tính một lần ở UI rồi tin rằng nó vẫn đúng ở bước cập nhật. Quyết định cần được thực thi tại nơi có thẩm quyền.
+Here `user`, `request`, and `ticket` are illustrative objects with corresponding methods; this snippet is not a complete Java program. Variable names help explain *intent*, yet critical authorization conditions must not be evaluated once in the UI and trusted to still hold at the update step. Decisions need enforcement at the authoritative place.
 
-**Không nên tách mọi phép so sánh thành một phương thức** nếu điều đó khiến người đọc phải nhảy nhiều file để hiểu quy tắc đơn giản. Tên và abstraction chỉ có ích nếu làm giảm thông tin phải ghi nhớ.
+**Do not split every comparison into a method** if doing so forces readers to jump across many files to understand a simple rule. Names and abstractions only help if they reduce the information one must keep in mind.
 
-## 4. Nhiều cờ `boolean` làm nổ số tổ hợp trạng thái
+## 4. Multiple `boolean` Flags Cause State-Combination Explosion
 
-Xét một yêu cầu hỗ trợ có ba cờ:
+Consider a support ticket with three flags:
 
 ```java
 final class LegacyTicket {
@@ -226,30 +226,30 @@ final class LegacyTicket {
 }
 ```
 
-Về mặt cấu trúc dữ liệu, ba cờ độc lập có thể tạo:
+In terms of data structure, three independent flags can form:
 
 \[
-2^3 = 8 \text{ tổ hợp giá trị}
+2^3 = 8 \text{ value combinations}
 \]
 
-Trong khi đó, nghiệp vụ minh họa chỉ mong bốn trạng thái:
+Meanwhile, the illustrative domain expects only four states:
 
-| Trạng thái dự kiến | `started` | `resolved` | `closed` |
+| Expected State | `started` | `resolved` | `closed` |
 | --- | --- | --- | --- |
-| Mới tạo (`NEW`) | `false` | `false` | `false` |
-| Đang xử lý (`IN_PROGRESS`) | `true` | `false` | `false` |
-| Đã giải quyết (`RESOLVED`) | `true` | `true` | `false` |
-| Đã đóng (`CLOSED`) | `true` | `true` | `true` |
+| Newly created (`NEW`) | `false` | `false` | `false` |
+| In progress (`IN_PROGRESS`) | `true` | `false` | `false` |
+| Resolved (`RESOLVED`) | `true` | `true` | `false` |
+| Closed (`CLOSED`) | `true` | `true` | `true` |
 
-Bốn tổ hợp còn lại **không có ý nghĩa** theo mô hình này. Ví dụ `started == false` và `closed == true` khiến mã khác phải đoán đây là “yêu cầu đã đóng” hay “yêu cầu lỗi dữ liệu”.
+The remaining four combinations **have no meaning** in this model. For example, `started == false` and `closed == true` forces other code to guess whether this is a "closed ticket" or a "corrupted data ticket".
 
-Khi thêm cờ thứ tư, số tổ hợp có thể tăng lên `2^4 = 16`. Nếu hệ thống cần kiểm tra sự hợp lệ của từng tổ hợp trong nhiều phương thức, chi phí bảo trì tăng rất nhanh.
+Adding a fourth flag can raise combinations to `2^4 = 16`. If the system must check combination validity across many methods, maintenance cost rises rapidly.
 
-**Lưu ý:** Không phải mọi tập boolean đều là một trạng thái duy nhất. Các thuộc tính độc lập thật sự, như `emailOptIn` và `smsOptIn`, có thể hợp lệ ở mọi tổ hợp. Chỉ nên thay bằng một `enum` khi các cờ thực chất đang biểu diễn **một tập trạng thái loại trừ nhau**.
+**Note:** Not every set of booleans represents a single state. Truly independent properties, such as `emailOptIn` and `smsOptIn`, can be valid in all combinations. Replace with an `enum` only when the flags actually represent **a mutually exclusive set of states**.
 
-### 4.1. Tại sao một `enum` có ích?
+### 4.1. Why Does an `enum` Help?
 
-Thay ba cờ bằng:
+Replace the three flags with:
 
 ```java
 enum TicketStatus {
@@ -260,22 +260,22 @@ enum TicketStatus {
 }
 ```
 
-Lúc này, một biến kiểu `TicketStatus` chỉ biểu diễn một trong bốn trạng thái được khai báo, thay vì tám tổ hợp cờ. `enum` còn hỗ trợ `switch` rõ nghĩa và khiến trình biên dịch phát hiện một số trường hợp thiếu khi dùng `switch expression` không có `default`.
+Now a variable of type `TicketStatus` represents only one of the four declared states, instead of eight flag combinations. `enum` also supports clear `switch` statements and lets the compiler catch missing cases when using a `switch expression` without `default`.
 
-Nhưng `enum` **không tự cưỡng chế mọi bước chuyển hợp lệ**: mã vẫn có thể gán `status = CLOSED` trực tiếp ở vị trí không phù hợp nếu trường bị lộ quyền sửa. Cần kiểm soát đường thay đổi trạng thái qua một API có hợp đồng rõ ràng.
+However, an `enum` **does not enforce every valid transition by itself**: code can still assign `status = CLOSED` directly in an inappropriate spot if write access is exposed. State mutation paths must be controlled through an API with a clear contract.
 
-## 5. Ví dụ Java 17: mô hình một quy trình hỗ trợ bằng bảng chuyển trạng thái
+## 5. Java 17 Example: Modeling a Support Workflow with a Transition Table
 
-Giả sử sản phẩm yêu cầu vòng đời:
+Suppose the product requires the lifecycle:
 
-- `NEW`: yêu cầu vừa tạo, có thể bắt đầu xử lý (`START`).
-- `IN_PROGRESS`: đang xử lý, có thể đánh dấu đã giải quyết (`RESOLVE`).
-- `RESOLVED`: có thể mở lại để xử lý thêm (`REOPEN`) hoặc đóng (`CLOSE`).
-- `CLOSED`: kết thúc, không cho thực hiện chuyển trạng thái nữa.
+- `NEW`: newly created ticket, can start work (`START`).
+- `IN_PROGRESS`: being handled, can be marked resolved (`RESOLVE`).
+- `RESOLVED`: can be reopened for further work (`REOPEN`) or closed (`CLOSE`).
+- `CLOSED`: terminal, no further state transitions allowed.
 
-Các quy tắc trên chỉ là **mô hình bài học**, không tự áp dụng cho mọi hệ thống chăm sóc khách hàng. Nếu sản phẩm cho phép đóng ngay từ `NEW` hoặc yêu cầu đã đóng được mở lại, bảng chuyển cần khác.
+These rules are **only a lesson model**, not automatically applicable to every customer-support system. If a product allows closing straight from `NEW` or reopening a closed ticket, the transition table must differ.
 
-### 5.1. Sơ đồ trạng thái
+### 5.1. State Diagram
 
 ```mermaid
 stateDiagram-v2
@@ -287,11 +287,11 @@ stateDiagram-v2
     CLOSED --> [*]
 ```
 
-Sơ đồ đưa ra một tập bước chuyển **được phép**, không chỉ danh sách trạng thái. Nó cho người review thấy nhanh khi nào `CLOSE` hợp lệ và tại sao `RESOLVE` sau `CLOSED` phải bị từ chối.
+The diagram presents the **allowed** transitions, not merely a list of states. It lets reviewers quickly see when `CLOSE` is valid and why `RESOLVE` after `CLOSED` must be rejected.
 
-### 5.2. Tập trung quy tắc vào một bảng
+### 5.2. Centralizing Rules Into One Table
 
-Đây là triển khai Java 17 với `Map.of` bất biến, giữ bảng chuyển tại một nơi:
+Here is a Java 17 implementation with immutable `Map.of`, keeping the transition table in one place:
 
 ```java
 import java.util.Map;
@@ -341,15 +341,15 @@ final class TicketTransitions {
 }
 ```
 
-Ở đây, **một bảng duy nhất** quyết định:
+Here, **a single table** determines:
 
-- Mỗi trạng thái cho phép những hành động nào.
-- Mỗi hành động hợp lệ chuyển đến trạng thái nào.
-- Một hành động không nằm trong bảng phải bị từ chối.
+- Which actions each state permits.
+- Which state each valid action transitions to.
+- That an action absent from the table must be rejected.
 
-`allowedActions` có thể phục vụ UI hoặc tài liệu hiển thị những thao tác hiện có; `next` dùng chính bảng ấy để ra quyết định. Vì vậy, hai phương thức không sao chép những biểu thức kiểm tra riêng.
+`allowedActions` can serve the UI or documentation displaying currently available operations; `next` uses that exact same table to make decisions. Thus the two methods do not duplicate separate check expressions.
 
-### 5.3. Đóng gói nơi cập nhật trạng thái
+### 5.3. Encapsulating the State Update Site
 
 ```java
 final class TicketWorkflow {
@@ -364,10 +364,10 @@ final class TicketWorkflow {
     }
 
     /**
-     * Thực hiện một chuyển trạng thái trên cùng instance.
+     * Performs a state transition on the same instance.
      *
-     * @throws IllegalStateException nếu hành động không hợp lệ
-     *         ở trạng thái hiện tại; trạng thái được giữ nguyên khi bị từ chối
+     * @throws IllegalStateException if the action is not valid
+     *         in the current state; state remains unchanged when rejected
      */
     synchronized TicketStatus apply(TicketAction action) {
         TicketStatus next = TicketTransitions.next(status, action);
@@ -377,24 +377,24 @@ final class TicketWorkflow {
 }
 ```
 
-Phương thức `apply` kiểm tra và gán trong cùng một khối `synchronized` trên **instance hiện tại**. Nếu hành động không hợp lệ, `TicketTransitions.next` ném exception **trước khi** cập nhật `status`, nên trạng thái vẫn giữ nguyên.
+The `apply` method checks and assigns inside the same `synchronized` block on **the current instance**. If the action is invalid, `TicketTransitions.next` throws an exception **before** updating `status`, so state remains unchanged.
 
-Một tác dụng khác của thiết kế là **các nơi sử dụng không được gán trực tiếp trạng thái**. Mã ngoài lớp không thể đặt `status = CLOSED` để đi tắt qua `RESOLVED`.
+Another effect of this design is that **callers cannot assign state directly**. External code cannot set `status = CLOSED` to bypass `RESOLVED`.
 
-Các đoạn Java ở mục 5.2 và 5.3 thuộc **cùng một ví dụ**, nên cần đặt trong cùng package và import `java.util.Set` cho file chứa `TicketWorkflow` nếu tách file. Nếu đặt các loại này cùng trong một file thực hành, chỉ giữ một định nghĩa cho mỗi `enum`/`class` và tổ chức import ở đầu file.
+The Java snippets in sections 5.2 and 5.3 belong to **the same example**, so they should be placed in the same package and `import java.util.Set;` added for the file containing `TicketWorkflow` if split into separate files. If placed together in one practice file, keep only one definition of each `enum`/`class` and place imports at the top of the file.
 
-### 5.4. Điều mà ví dụ chưa bảo đảm
+### 5.4. What the Example Does Not Guarantee
 
-Bảng chuyển trạng thái làm rõ **quy tắc luồng**, nhưng không tự giải quyết mọi vấn đề:
+A transition table clarifies **flow rules**, yet does not solve every problem by itself:
 
-- **Không có lưu bền vững:** `TicketWorkflow` chỉ giữ trạng thái trong bộ nhớ. Khởi động lại ứng dụng sẽ tạo đối tượng mới ở `NEW` nếu không có kho lưu trữ.
-- **Không kiểm tra phân quyền:** `TicketAction.CLOSE` hợp lệ từ `RESOLVED` chưa chứng minh người gọi có quyền đóng. Quyền cần được kiểm tra tại điểm có đủ thông tin xác thực và ngữ cảnh.
-- **Không có giao dịch phân tán:** `synchronized` chỉ bảo vệ các luồng trên cùng instance trong một JVM. Hai server sửa cùng ticket trong database vẫn cần cơ chế đồng bộ/cạnh tranh ở nơi sở hữu trạng thái lưu trữ.
-- **Không có tác dụng phụ bên ngoài:** Các hành động không gửi email, tạo hóa đơn hoặc gọi API ngoài. Nếu bổ sung các thao tác này, phải thiết kế rõ thời điểm commit, xử lý lỗi và retry.
+- **No durability:** `TicketWorkflow` only holds state in memory. Restarting the application creates new objects in `NEW` without a persistence store.
+- **No authorization checks:** `TicketAction.CLOSE` being valid from `RESOLVED` does not prove the caller has permission to close. Authorization must be checked where authentication info and context are available.
+- **No distributed transactions:** `synchronized` only protects threads on the same instance within one JVM. Two servers modifying the same ticket in a database still need concurrency/synchronization at the storage owner.
+- **No external side effects:** Actions do not send emails, create invoices, or call external APIs. Adding such operations requires clearly designing commit timing, error handling, and retries.
 
-Đây là một điểm học quan trọng: **giảm số nhánh và số cờ không đồng nghĩa tự động đạt tính đúng của toàn hệ thống**. Refactor làm quy tắc dễ nhìn hơn, còn tính đúng cần được bảo vệ bằng hợp đồng và kiểm thử ở đúng ranh giới.
+This is an important learning point: **reducing branches and flags does not automatically yield whole-system correctness**. Refactoring makes rules easier to see, while correctness must be protected by contracts and tests at the right boundaries.
 
-### 5.5. Kiểm thử JUnit 5 bảo vệ đường đi hợp lệ và bất biến
+### 5.5. JUnit 5 Tests Protecting Valid Paths and Invariants
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -453,46 +453,46 @@ class TicketWorkflowTest {
 }
 ```
 
-Bộ test xác nhận:
+The test suite verifies:
 
-1. Những bước chuyển hợp lệ tạo đúng trạng thái.
-2. Những bước chuyển bị cấm ném lỗi và **không thay đổi** trạng thái.
-3. Tập hành động được hiển thị và hành động được thực thi xuất phát từ **cùng nguồn quy tắc**.
+1. Valid transitions produce the right state.
+2. Forbidden transitions throw an error and **do not change** state.
+3. Advertised actions and executed actions come from **the same rule source**.
 
-Bộ test này **không** kiểm chứng transaction database, đồng bộ nhiều JVM, quyền tài khoản hay giao tiếp HTTP. Đối với hệ thống thật, các ranh giới ấy cần integration, contract hoặc concurrency tests phù hợp.
+This suite **does not** verify database transactions, multi-JVM synchronization, account permissions, or HTTP communication. For real systems, those boundaries need appropriate integration, contract, or concurrency tests.
 
-## 6. Vì sao một bảng chuyển giúp hơn nhiều `if` — và khi nào thì không?
+## 6. Why a Transition Table Beats Many `if` Statements — and When It Doesn't
 
-Đưa điều kiện vào bảng là một phương án khi **đầu ra của quyết định chủ yếu là trạng thái kế tiếp**. Nó có một số lợi ích:
+Putting conditions into a table is an option when **the decision's output is primarily the next state**. It offers several benefits:
 
-| Trước | Sau khi mô hình hóa đúng ranh giới |
+| Before | After Modeling the Right Boundary |
 | --- | --- |
-| Mỗi phương thức tự kiểm tra `started/resolved/closed` | Một `TicketStatus` biểu diễn trạng thái hợp lệ |
-| Mỗi nơi có một phiên bản `canResolve` | `allowedActions` và `next` dùng chung quy tắc |
-| Có thể gán cờ theo thứ tự gây trạng thái trung gian vô lý | `apply` thực hiện một chuyển trạng thái có kiểm soát |
-| Thêm trạng thái phải tìm nhiều biểu thức logic | Có thể rà soát bảng chuyển và các test theo trạng thái mới |
-| Khó trả lời “từ trạng thái này làm gì được?” | Có thể nhìn trực tiếp vào bảng hoặc sơ đồ trạng thái |
+| Every method checks `started/resolved/closed` itself | One `TicketStatus` represents valid states |
+| Each place has its own version of `canResolve` | `allowedActions` and `next` share the same rule |
+| Flags can be assigned in an order causing invalid intermediate states | `apply` performs one controlled state transition |
+| Adding a state requires searching many logic expressions | You can audit the transition table and tests for the new state |
+| Hard to answer "what can be done from this state?" | You can look directly at the table or state diagram |
 
-Nhưng bảng chuyển không phải phương án bắt buộc. Nếu mỗi nhánh cần:
+Yet a transition table is not a mandatory option. If each branch needs:
 
-- Xác thực quyền theo ngữ cảnh rất khác;
-- Thực thi nhiều bước nghiệp vụ khác nhau;
-- Điều phối transaction hoặc dịch vụ ngoài riêng;
-- Trả về những loại kết quả có ý nghĩa khác nhau;
+- Very different context-dependent authorization checks;
+- Executing multiple distinct business steps;
+- Coordinating separate transactions or external services;
+- Returning meaningfully different result types;
 
-thì một bảng `Map` đơn giản có thể che mất nội dung quan trọng. Có thể cần các **phương thức hành vi riêng** (`resolve`, `close`) hoặc **state pattern/strategy**, miễn là quy tắc chung vẫn có chủ sở hữu rõ.
+then a simple `Map` table can obscure important content. You may need **dedicated behavior methods** (`resolve`, `close`) or **state pattern/strategy**, provided the shared rules still have a clear owner.
 
-**Không nên tạo một engine workflow tổng quát** chỉ để thay cho ba câu lệnh `if`. Mục tiêu là giảm chi phí hiểu quy tắc và tránh trạng thái không hợp lệ, không phải tăng số lớp hay mức trừu tượng.
+**Do not build a generic workflow engine** just to replace three `if` statements. The goal is reducing rule-comprehension cost and preventing invalid states, not increasing class count or abstraction layers.
 
-## 7. Boolean parameter và “mode flag” làm ý nghĩa lời gọi mờ đi
+## 7. Boolean Parameters and "Mode Flags" Blur Call-Site Meaning
 
-Một phương thức có tên như:
+A method call like:
 
 ```java
 sendTicketNotification(ticket, true, false);
 ```
 
-buộc người đọc mở chữ ký mới biết hai giá trị boolean nghĩa là gì. Tệ hơn, nếu chúng điều khiển hai chế độ nghiệp vụ độc lập, phương thức có thể chứa nhiều nhánh như:
+forces readers to open the signature to know what the two boolean values mean. Worse, if they control two independent business modes, the method can accumulate branches such as:
 
 ```java
 void sendTicketNotification(
@@ -511,9 +511,9 @@ void sendTicketNotification(
 }
 ```
 
-Các kiểu `Ticket` và thao tác gửi ở đây chỉ mang tính minh họa. Đoạn này cho thấy **hai cờ đã tạo bốn tổ hợp hành vi**. Với ba cờ độc lập là tám tổ hợp; nhiều tổ hợp có thể chưa được kiểm thử hoặc thậm chí không có ý nghĩa.
+The `Ticket` type and send operation here are illustrative only. This snippet shows **two flags already create four behavior combinations**. With three independent flags there are eight combinations; many may be untested or even meaningless.
 
-Nếu hai cờ là **một lựa chọn loại trừ nhau**, có thể dùng một `enum`:
+If two flags represent **a mutually exclusive choice**, an `enum` can be used:
 
 ```java
 enum NotificationMode {
@@ -523,32 +523,32 @@ enum NotificationMode {
 }
 
 void sendTicketNotification(Ticket ticket, NotificationMode mode) {
-    // Chọn triển khai phù hợp với mode.
+    // Pick the implementation matching mode.
 }
 ```
 
-Lời gọi trở nên có nghĩa:
+The call becomes meaningful:
 
 ```java
 sendTicketNotification(ticket, NotificationMode.URGENT);
 ```
 
-Nếu các thuộc tính thật sự độc lập, một **options object** có tên rõ hoặc những thao tác riêng có thể hợp lý hơn việc ép chúng thành một enum. Điều cần kiểm tra là **các tổ hợp nào thực sự hợp lệ**, ai quyết định và chúng có cùng trách nhiệm thay đổi không.
+If the attributes are genuinely independent, a clearly named **options object** or separate operations may make more sense than forcing them into one enum. What must be checked is **which combinations are truly valid**, who decides, and whether they share the same reason to change.
 
-**Tránh tạo mode chỉ để che một phương thức làm nhiều việc khác nhau.** Nếu `urgent` thay cách gửi tin, còn `silent` thay toàn bộ việc ghi log và audit, có thể cần tách chính sách gửi thông báo và chính sách theo dõi thay vì nhét tất cả vào một hàm.
+**Avoid creating modes just to hide a method doing different things.** If `urgent` changes delivery transport while `silent` alters all logging and auditing, you may need to separate notification policy from tracking policy instead of cramming both into one function.
 
-## 8. Trạng thái ngầm còn nguy hiểm hơn trạng thái boolean
+## 8. Implicit State Is Even More Dangerous Than Boolean State
 
-Không phải lúc nào trạng thái cũng được lưu trong trường `status`. Đôi khi nó được suy từ:
+State is not always stored in a `status` field. Sometimes it is inferred from:
 
-- Một tập cờ như `processed`, `approved`, `sent`.
-- Tham số `null` hoặc đối tượng chưa được khởi tạo.
-- Thứ tự lời gọi `init() → setConfig() → execute()`.
-- Sự hiện diện của một bản ghi trong cache hoặc database.
-- Một callback đã chạy hay chưa.
-- Một danh sách mutable bị nhiều nơi chia sẻ.
+- A set of flags like `processed`, `approved`, `sent`.
+- `null` parameters or uninitialized objects.
+- Call ordering `init() → setConfig() → execute()`.
+- Presence of a record in a cache or database.
+- Whether a callback has run yet.
+- A mutable list shared across multiple places.
 
-Ví dụ một API có dạng:
+For example, an API shaped like:
 
 ```java
 JobRunner runner = new JobRunner();
@@ -557,9 +557,9 @@ runner.setTimeout(timeout);
 runner.execute();
 ```
 
-Nếu gọi `execute()` trước `setRepository()` thì chương trình có thể gặp lỗi lúc chạy. Kiểu Java không tự buộc người gọi phải thực hiện đúng trình tự. Đó là **temporal coupling**: tính hợp lệ của lời gọi phụ thuộc vào thứ tự các thao tác trước đó.
+Calling `execute()` before `setRepository()` can fail at runtime. Java types do not automatically force callers to follow the right sequence. That is **temporal coupling**: call validity depends on the order of prior operations.
 
-Khi thiết kế phù hợp, có thể yêu cầu phụ thuộc ngay từ constructor:
+When design allows, require dependencies right in the constructor:
 
 ```java
 final class JobRunner {
@@ -575,82 +575,82 @@ final class JobRunner {
     }
 
     void execute() {
-        // Có thể dựa vào phụ thuộc đã được khởi tạo hợp lệ.
+        // Can rely on dependencies already validly initialized.
     }
 }
 ```
 
-`Repository` trong ví dụ là một interface giả định của ứng dụng; ví dụ tập trung vào hợp đồng khởi tạo, không định nghĩa toàn bộ job. Việc đưa phụ thuộc bắt buộc vào constructor **giảm số bước hợp lệ mà người gọi phải nhớ**. Nó không tự bảo đảm `execute()` không gặp lỗi I/O hoặc phụ thuộc ngoài.
+`Repository` in the example is an assumed application interface; the example focuses on the initialization contract rather than defining the entire job. Moving required dependencies into the constructor **reduces the valid steps callers must remember**. It does not by itself guarantee `execute()` will not encounter I/O or external dependency errors.
 
-### 8.1. Phân biệt trạng thái vòng đời với trạng thái dữ liệu
+### 8.1. Distinguishing Lifecycle State from Data Attributes
 
-Không nên gom mọi thuộc tính thành một enum khổng lồ. Ví dụ `priority` có thể là mức ưu tiên độc lập, còn `status` mô tả vòng đời; tổ hợp `HIGH + RESOLVED` có thể hoàn toàn hợp lệ. Nếu tạo enum `HIGH_RESOLVED`, `LOW_RESOLVED`, `HIGH_CLOSED`…, ta lại tạo **tích Descartes của các trạng thái độc lập**, khiến số hằng tăng không cần thiết.
+Do not lump every attribute into one giant enum. For example, `priority` can be an independent priority level while `status` describes lifecycle; the combination `HIGH + RESOLVED` can be completely valid. Creating an enum `HIGH_RESOLVED`, `LOW_RESOLVED`, `HIGH_CLOSED`… produces a **Cartesian product of independent states**, bloating constants unnecessarily.
 
-Nguyên tắc tốt là:
+Good principles:
 
-- Dùng **một kiểu trạng thái** cho những lựa chọn **loại trừ nhau** thuộc cùng một vòng đời.
-- Dùng **các thuộc tính riêng** cho chiều dữ liệu thực sự độc lập.
-- Đặt **bất biến liên quan giữa các trường** tại nơi sở hữu dữ liệu.
-- Chỉ tạo **state machine** khi thứ tự chuyển và trạng thái hợp lệ thật sự có ý nghĩa nghiệp vụ.
+- Use **one state type** for **mutually exclusive** choices within the same lifecycle.
+- Use **separate attributes** for genuinely independent data dimensions.
+- Place **cross-field invariants** where the data is owned.
+- Only build a **state machine** when transition order and valid states have real business meaning.
 
-## 9. Dùng `switch` và đa hình đúng lúc
+## 9. Using `switch` and Polymorphism at the Right Time
 
-Khi nhiều nhánh dựa vào **một loại giá trị hữu hạn**, `switch expression` có thể làm rõ tập trường hợp:
+When multiple branches depend on **one finite set of values**, a `switch expression` can make the case set explicit:
 
 ```java
 static String labelOf(TicketStatus status) {
     return switch (status) {
-        case NEW -> "Mới";
-        case IN_PROGRESS -> "Đang xử lý";
-        case RESOLVED -> "Đã giải quyết";
-        case CLOSED -> "Đã đóng";
+        case NEW -> "New";
+        case IN_PROGRESS -> "In progress";
+        case RESOLVED -> "Resolved";
+        case CLOSED -> "Closed";
     };
 }
 ```
 
-Ví dụ cần nằm trong một lớp hoặc `record` để biên dịch khi đưa vào dự án. Vì không có nhánh `default`, khi thêm giá trị mới vào `TicketStatus` rồi **biên dịch lại** switch expression, compiler có thể yêu cầu xử lý trường hợp mới. Đây là lợi ích của một tập trạng thái tường minh.
+The example needs to live inside a class or `record` to compile when placed in a project. Because there is no `default` branch, adding a new value to `TicketStatus` and **recompiling** the switch expression lets the compiler require handling the new case. This is a benefit of an explicit state set.
 
-Tuy nhiên, `switch` không tự biến mã thành tốt. Nếu mỗi `case` dài hàng trăm dòng, gọi database, gửi thông báo và sửa nhiều đối tượng, vấn đề về trách nhiệm và tác dụng phụ vẫn còn.
+However, `switch` does not make code good by itself. If each `case` is hundreds of lines calling the database, sending notifications, and mutating multiple objects, the responsibility and side-effect problems remain.
 
-### 9.1. Khi nào cân nhắc strategy hoặc state pattern?
+### 9.1. When to Consider Strategy or State Pattern?
 
-Các phương án đa hình có ích khi:
+Polymorphic options help when:
 
-- Nhiều nhánh đại diện cho các thuật toán khác nhau có logic đủ lớn.
-- Mỗi thuật toán có trách nhiệm, phụ thuộc và vòng đời thay đổi riêng.
-- Thêm hành vi mới thường làm phải sửa nhiều `switch` trong các thành phần khác nhau.
-- Một interface có thể diễn đạt hợp đồng chung ổn định mà không thêm hàng loạt cờ.
+- Multiple branches represent distinct algorithms with substantial logic.
+- Each algorithm has its own responsibilities, dependencies, and change lifecycle.
+- Adding new behavior routinely forces editing multiple `switch` statements across different components.
+- An interface can express a stable shared contract without adding lots of flags.
 
-Ví dụ trong một hệ thống lớn, các loại thông báo có thể có adapter khác nhau (`EmailSender`, `SmsSender`) cùng triển khai một hợp đồng nhỏ. Nhưng với hai nhánh chỉ trả một nhãn, `switch` có thể rõ hơn việc tạo một hệ phân cấp lớp.
+For instance, in a large system, notification channels may have different adapters (`EmailSender`, `SmsSender`) implementing a small contract. Yet for two branches merely returning a label, `switch` can be clearer than creating a class hierarchy.
 
-**Không có thứ tự “switch kém hơn polymorphism” áp dụng cho mọi bài toán.** Hãy ưu tiên mức trừu tượng mà người bảo trì hiểu được và phù hợp với hướng thay đổi thực tế.
+**There is no universal ranking saying "switch is worse than polymorphism" for every problem.** Favor the level of abstraction maintainers understand and that matches real directions of change.
 
-## 10. Điều kiện lặp trong nhiều tầng: ai là nơi có thẩm quyền?
+## 10. Repeated Conditions Across Layers: Who Has Authority?
 
-Giả sử giao diện chỉ bật nút “Đóng” khi ticket đã `RESOLVED`. Controller cũng kiểm tra, service tiếp tục kiểm tra và repository cập nhật trạng thái. Có phải mọi điều kiện lặp đều nên bị loại bỏ?
+Suppose the UI only enables the "Close" button when a ticket is `RESOLVED`. The controller also checks, the service checks again, and the repository updates the status. Should every repeated condition be eliminated?
 
-Không nhất thiết. Cần phân biệt **mục đích khác nhau của các phép kiểm tra**:
+Not necessarily. Distinguish **the different purposes of those checks**:
 
-| Tầng | Vì sao có thể cần kiểm tra? | Có được là nguồn quyết định cuối? |
+| Layer | Why Might It Check? | Can It Be the Final Decision Source? |
 | --- | --- | --- |
-| **UI** | Hỗ trợ người dùng, ẩn hoặc vô hiệu hóa thao tác không hợp lệ | Không |
-| **Controller/adapter** | Kiểm tra định dạng request, xác thực người gọi, giới hạn tải | Không thay quyền và bất biến nghiệp vụ |
-| **Service/domain** | Thực thi hành động theo quyền và trạng thái nghiệp vụ hiện tại | Có thể là nơi sở hữu quy tắc nghiệp vụ |
-| **Repository/database** | Bảo vệ cập nhật có điều kiện, transaction và cạnh tranh trên trạng thái lưu trữ | Có thể là nơi cưỡng chế nguyên tử cho dữ liệu lưu |
-| **Test** | Kiểm chứng quy tắc và ranh giới qua các ca cụ thể | Không phải nguồn quy tắc production |
+| **UI** | Help users, hide or disable invalid actions | No |
+| **Controller/adapter** | Validate request format, authenticate caller, rate-limit | Does not replace permissions and business invariants |
+| **Service/domain** | Execute action according to current permissions and business state | Can be the owner of business rules |
+| **Repository/database** | Guard conditional updates, transactions, and concurrency on persisted state | Can enforce atomicity for stored data |
+| **Tests** | Verify rules and boundaries via concrete cases | Not a production rule source |
 
-UI và server có thể cùng biết rằng trạng thái `RESOLVED` là điều kiện để hiện nút `CLOSE`. Đó có thể là **một thông tin được phản ánh ở nhiều tầng vì mục đích khác nhau**. Vấn đề phát sinh khi mỗi tầng duy trì một bản chính sách độc lập, không có nguồn có thẩm quyền hoặc hợp đồng kiểm chứng.
+UI and server may both know that `RESOLVED` is required to show the `CLOSE` button. That can be **one piece of information reflected across layers for different purposes**. Problems arise when each layer maintains an independent copy of the policy without an authoritative source or verification contract.
 
-### 10.1. Khi concurrent request làm thay đổi trạng thái
+### 10.1. When Concurrent Requests Alter State
 
-Giả sử hai người cùng mở màn hình ticket lúc nó đang `RESOLVED`:
+Suppose two people open the ticket screen while it is `RESOLVED`:
 
-1. Người A bấm `CLOSE`.
-2. Người B bấm `REOPEN` gần như đồng thời.
+1. Person A clicks `CLOSE`.
+2. Person B clicks `REOPEN` almost simultaneously.
 
-Cả hai UI đều có thể hiển thị thao tác hợp lệ tại thời điểm tải trang. Nếu server xử lý yêu cầu A trước, yêu cầu B có thể phải bị từ chối theo trạng thái đã đổi. **Không thể tin trạng thái đã đọc trước đó vẫn đúng khi cập nhật**.
+Both UIs could show valid actions at page-load time. If the server processes A's request first, B's request may need to be rejected under the changed state. **You cannot trust previously read state to remain valid at update time**.
 
-Nếu trạng thái nằm trong database và nhiều server có thể xử lý cùng ticket, có thể dùng **cập nhật có điều kiện theo trạng thái/version** trong transaction phù hợp:
+If state lives in a database and multiple servers can handle the same ticket, you can use a **state/version-conditional update** inside an appropriate transaction:
 
 ```sql
 UPDATE tickets
@@ -659,188 +659,188 @@ WHERE id = ?
   AND status = 'RESOLVED';
 ```
 
-Đây là SQL minh họa. Ứng dụng cần dùng tham số được bind, kiểm tra số hàng bị tác động và xử lý trường hợp `0 rows affected` như “trạng thái không còn phù hợp” hoặc “không tồn tại”, theo hợp đồng đã công bố. Câu lệnh minh họa chưa bao gồm **kiểm tra quyền người gọi**, ràng buộc tenant hay lưu lịch sử sự kiện; những phần ấy vẫn bắt buộc khi nghiệp vụ yêu cầu.
+This is illustrative SQL. The application must use bound parameters, inspect the affected row count, and handle `0 rows affected` as "state no longer suitable" or "not found" per the published contract. The illustrative statement does not yet include **caller authorization checks**, tenant constraints, or event history recording; those remain mandatory when required by the domain.
 
-**Bài học:** Việc gom điều kiện để dễ đọc chỉ là một nửa. Nơi thực hiện cập nhật phải giữ bất biến an toàn trong phạm vi đồng thời thực tế.
+**Lesson:** Grouping conditions for readability is only half the job. The update execution point must uphold invariants safely under real concurrency scope.
 
-## 11. Đo “nhiều nhánh” thế nào cho có ích?
+## 11. How to Measure "Excessive Branching" Usefully?
 
-Các công cụ chất lượng mã thường hỗ trợ chỉ số liên quan luồng điều khiển:
+Code quality tools commonly provide control-flow metrics:
 
-| Chỉ số hoặc quan sát | Gợi ý điều gì? | Giới hạn |
+| Metric or Observation | What Does It Suggest? | Limitation |
 | --- | --- | --- |
-| **Cyclomatic complexity** | Số đường đi độc lập về luồng điều khiển theo mô hình đo | Không trực tiếp đo mức khó hiểu hoặc số lỗi; cách tính điều kiện phức hợp tùy công cụ |
-| **Cognitive complexity** | Mức khó theo dõi dòng điều khiển, thường phạt lồng nhau và một số cấu trúc | Là heuristic, không phải đo sự hiểu biết của lập trình viên |
-| **Độ sâu lồng nhau** | Bao nhiêu điều kiện phải được giữ đồng thời trong đầu | Có thể giảm bằng guard clause, nhưng chưa chắc sửa được trách nhiệm |
-| **Số nhánh/trạng thái** | Số trường hợp mà hệ thống cần xử lý | Có thể đúng bằng độ phức tạp thật của nghiệp vụ |
-| **Số điều kiện lặp** | Quy tắc có nhiều điểm triển khai hay không | Công cụ cú pháp có thể bỏ sót trùng tri thức khác hình dạng |
-| **Số tổ hợp cờ** | Không gian trạng thái có thể rất lớn | Các cờ độc lập thật sự không nhất thiết là mùi mã |
-| **Phạm vi test/branch coverage** | Những nhánh nào được thực thi trong bộ kiểm thử | Không chứng minh assertion đúng hoặc hành vi nghiệp vụ đúng |
+| **Cyclomatic complexity** | Number of linearly independent control-flow paths under the measurement model | Does not directly measure understandability or bug count; compound condition counting varies by tool |
+| **Cognitive complexity** | Difficulty following control flow, typically penalizing nesting and certain structures | A heuristic, not a measurement of developer comprehension |
+| **Nesting depth** | How many conditions must be held in mind simultaneously | Can be reduced with guard clauses, though it may not fix responsibilities |
+| **Number of branches/states** | Number of cases the system must handle | May simply match the true complexity of the domain |
+| **Number of repeated conditions** | Whether a rule has multiple implementation points | Syntax tools can miss knowledge duplication with different shapes |
+| **Number of flag combinations** | State space may be very large | Truly independent flags are not necessarily a smell |
+| **Test/branch coverage** | Which branches are executed by the test suite | Does not prove assertions are right or business behavior is correct |
 
-Không cần một ngưỡng “phương thức có hơn N nhánh là sai” dùng cho mọi module. Với mã xử lý trạng thái giao dịch, **hai nhánh sai** có thể nguy hiểm hơn mười nhánh đều rõ và được kiểm thử.
+No threshold like "a method with more than N branches is wrong" fits every module. In transaction state-handling code, **two wrong branches** can be riskier than ten clear, well-tested ones.
 
-### 11.1. Đọc con số theo bối cảnh thay đổi
+### 11.1. Reading Numbers in Change Context
 
-Giả sử một phương thức có cyclomatic complexity cao. Trước khi tách, hãy xác định:
+Suppose a method has high cyclomatic complexity. Before splitting it, determine:
 
-- Nó đang diễn đạt **một tập luật có thể liệt kê** hay nhiều trách nhiệm bị trộn?
-- Có bao nhiêu nhánh xử lý lỗi, điều kiện đầu vào hoặc trạng thái thực?
-- Mỗi nhánh có thể kiểm thử trực tiếp không?
-- Người mới sửa một quy tắc có tìm đúng nơi sửa không?
-- Việc tách sẽ giảm sự phụ thuộc hay chỉ di chuyển nhánh sang helper?
-- Có dấu hiệu bug do sửa thiếu một nhánh trong lịch sử không?
+- Does it express **an enumerable set of rules** or mixed responsibilities?
+- How many branches handle errors, input validation, or actual states?
+- Can each branch be tested directly?
+- Can someone new changing a rule find the right place to edit?
+- Will splitting reduce dependencies or merely move branches into helpers?
+- Is there historical evidence of bugs from missing a branch when editing?
 
-Giảm complexity của một phương thức bằng cách chuyển toàn bộ `if` sang ba helper khó đọc có thể khiến metric đẹp hơn mà **chi phí hiểu toàn luồng không giảm**. Đánh giá refactor bằng **hành vi, ranh giới trách nhiệm, khả năng test và tác động của thay đổi**, không chỉ số đo.
+Lowering one method's complexity by moving every `if` into three hard-to-read helpers can improve metrics while **not reducing overall flow comprehension cost**. Evaluate refactoring by **behavior, responsibility boundaries, testability, and change impact**, not numbers alone.
 
-## 12. Refactor theo từng bước và bảo vệ hành vi
+## 12. Step-by-Step Refactoring and Protecting Behavior
 
-Đối với một hệ thống nhiều nhánh có trạng thái đang phục vụ người dùng, không nên viết lại toàn bộ ngay từ đầu. Một tiến trình thận trọng thường gồm:
+For a heavily branched stateful system serving live users, do not rewrite everything from scratch. A cautious progression typically includes:
 
-1. **Vẽ hiện trạng.** Liệt kê những trạng thái đang có, chuyển đổi, điều kiện và tác dụng phụ. Phân biệt quy tắc được yêu cầu với hành vi tình cờ của mã cũ.
-2. **Nhận diện tổ hợp không hợp lệ.** Nếu ba boolean tạo tám tổ hợp nhưng nghiệp vụ chỉ có bốn trạng thái, xác định điều gì phải xảy ra khi dữ liệu cũ chứa trạng thái ngoài dự kiến.
-3. **Xác nhận nguồn quyết định.** Ai có thẩm quyền đặt quy tắc? Có hai nhánh giống nhau vì cùng chính sách hay vì trùng cú pháp?
-4. **Viết test đặc trưng cho hành vi quan trọng.** Bao gồm trạng thái hợp lệ, chuyển bị cấm, dữ liệu biên và đường lỗi. Nếu mã cũ có bug, cần xác định **hành vi mong muốn** thay vì khóa bug vào test vĩnh viễn.
-5. **Cô lập quyết định khỏi tác dụng phụ.** Trích xuất điều kiện có tên, tạo hàm tính trạng thái kế tiếp hoặc bảng chuyển ở nơi có trách nhiệm.
-6. **Thay nơi gọi theo phạm vi nhỏ.** Chuyển các thao tác sang API có thẩm quyền, hạn chế setter hoặc field mutable công khai; cập nhật test.
-7. **Xác minh nhiều tầng.** Unit test cho quyết định, integration test nếu đổi lưu trữ/trạng thái, kiểm thử concurrent nếu có rủi ro tranh chấp, contract test nếu thay phản hồi công khai.
-8. **Đọc lại độ phức tạp tổng thể.** Số nhánh có giảm không, nhưng quan trọng hơn: người mới có biết trạng thái hợp lệ và nơi sửa quy tắc không?
-9. **Dọn mã cũ và cập nhật tài liệu.** Bỏ các đường sửa trạng thái trực tiếp, giữ sơ đồ và comment phù hợp với triển khai.
+1. **Map current state.** List existing states, transitions, conditions, and side effects. Distinguish required rules from accidental behavior of the old code.
+2. **Identify invalid combinations.** If three booleans create eight combinations yet the domain has only four states, decide what must happen when legacy data holds unexpected states.
+3. **Confirm the decision source.** Who has authority over the rule? Are two branches alike due to a shared policy or syntactic coincidence?
+4. **Write characterization tests for key behavior.** Include valid states, forbidden transitions, boundary inputs, and error paths. If old code has a bug, clarify **desired behavior** rather than locking the bug into tests permanently.
+5. **Isolate decisions from side effects.** Extract named conditions, create next-state functions or transition tables at the responsible component.
+6. **Migrate call sites in small scopes.** Switch operations to the authoritative API, restrict public setters or mutable fields; update tests.
+7. **Verify across layers.** Unit tests for decisions, integration tests if persistence/state changed, concurrency tests if contention risks exist, contract tests if public responses changed.
+8. **Re-read overall complexity.** Did branches decrease, and more importantly: do newcomers know valid states and where to edit rules?
+9. **Clean up legacy code and update docs.** Remove direct state-mutation paths; keep diagrams and comments aligned with implementation.
 
-Với refactor nhỏ như guard clause, quá trình có thể ngắn hơn. Với thay đổi mô hình dữ liệu từ nhiều cờ sang enum trong database, cần cân nhắc **migration, dữ liệu lịch sử, tương thích API và triển khai theo giai đoạn**.
+For small refactorings like guard clauses, the process can be shorter. For data-model migrations from multiple flags to an enum in the database, consider **migrations, historical data, API compatibility, and phased rollouts**.
 
-### 12.1. Sơ đồ ra quyết định
+### 12.1. Decision Flowchart
 
 ```mermaid
 flowchart TD
-    A["Phát hiện nhiều nhánh / điều kiện lặp"] --> B{"Đó là cùng một quyết định?"}
-    B -->|"Không / chưa rõ"| C["Làm rõ trách nhiệm, tránh gom sai"]
-    B -->|"Có"| D{"Có trạng thái hoặc tổ hợp sai?"}
-    D -->|"Có"| E["Mô hình trạng thái + bất biến"]
-    D -->|"Không"| F["Tên điều kiện / guard / policy chung"]
-    E --> G["API cập nhật có thẩm quyền"]
+    A["Detect many branches / repeated conditions"] --> B{"Is it the same decision?"}
+    B -->|"No / unclear"| C["Clarify responsibilities, avoid wrong merging"]
+    B -->|"Yes"| D{"Are there invalid states or combinations?"}
+    D -->|"Yes"| E["State model + invariants"]
+    D -->|"No"| F["Named condition / guard / shared policy"]
+    E --> G["Authoritative update API"]
     F --> G
-    G --> H["Test hành vi + ranh giới đồng thời"]
+    G --> H["Behavior tests + concurrency boundary"]
     C --> H
-    H --> I["Review khả năng đọc, coupling, ảnh hưởng thay đổi"]
+    H --> I["Review readability, coupling, change impact"]
 ```
 
-Mục đích của sơ đồ là **đặt câu hỏi đúng trước khi sửa**. Không có yêu cầu mọi trường hợp phải xây state machine hoặc một bộ quy tắc tổng quát.
+The purpose of the flowchart is **asking the right questions before editing**. There is no requirement that every case must build a state machine or generic rule engine.
 
-## 13. Những sai lầm khi xử lý mùi mã
+## 13. Mistakes When Handling This Code Smell
 
-### 13.1. Xem mọi `if` là thiết kế xấu
+### 13.1. Treating Every `if` as Bad Design
 
-Một phép kiểm tra đơn giản có tên rõ, ít nhánh và được dùng ở đúng nơi có thể là cách biểu diễn tốt nhất. Xóa nó để dùng factory, strategy hoặc map phức tạp đôi khi làm mã khó hiểu hơn.
+A simple check with a clear name, few branches, and placed properly may be the best representation. Removing it for a complex factory, strategy, or map can make code harder to understand.
 
-### 13.2. Chỉ tách helper nhưng vẫn để trạng thái bị sửa từ nhiều nơi
+### 13.2. Extracting a Helper While Still Allowing State Mutation From Anywhere
 
-Đổi điều kiện thành `canClose(ticket)` nhưng mọi controller vẫn có thể gán `ticket.closed = true` không tạo ranh giới an toàn. Cần đóng gói điểm thay đổi và bảo vệ bất biến.
+Changing a condition into `canClose(ticket)` while every controller can still set `ticket.closed = true` creates no safe boundary. Encapsulate the mutation point and protect invariants.
 
-### 13.3. Dùng một `enum` cho những chiều dữ liệu độc lập
+### 13.3. Using One `enum` for Independent Data Dimensions
 
-Nếu `priority`, `channel` và `status` thực sự độc lập, gộp thành hàng chục hằng kết hợp có thể làm số trạng thái tăng nhanh hơn. Chỉ gom các cờ biểu diễn **cùng một lựa chọn loại trừ nhau**.
+If `priority`, `channel`, and `status` are genuinely independent, merging them into dozens of combined constants can blow up state count faster. Only combine flags representing **the same mutually exclusive choice**.
 
-### 13.4. Trích xuất helper có quá nhiều cờ chế độ
+### 13.4. Extracting Helpers with Too Many Mode Flags
 
-Một phương thức `process(ticket, isClose, isReopen, isAdmin, skipAudit)` có thể giảm dòng trùng nhưng làm lời gọi khó hiểu và tăng tổ hợp hành vi. Hãy xét những hành động/ngữ cảnh thật sự khác nhau và dùng API có tên.
+A method `process(ticket, isClose, isReopen, isAdmin, skipAudit)` may reduce duplicated lines yet makes calls unreadable and expands behavior combinations. Identify genuinely distinct actions/contexts and use named APIs.
 
-### 13.5. Refactor làm thay đổi thứ tự tác dụng phụ ngoài ý muốn
+### 13.5. Refactoring Unintentionally Alters Side-Effect Order
 
-Chuyển `if` thành guard clause có thể làm một bước ghi dữ liệu hoặc ghi audit không còn được gọi, nếu logic cũ phụ thuộc thứ tự. Phải xác định **điểm có tác dụng phụ**, giữ transaction/resource cleanup và kiểm thử đường lỗi.
+Converting `if` to guard clauses can cause a data write or audit log to be skipped if old logic relied on ordering. Identify **side-effect points**, preserve transaction/resource cleanup, and test error paths.
 
-### 13.6. Bỏ qua dữ liệu lịch sử không hợp lệ
+### 13.6. Ignoring Invalid Historical Data
 
-Nếu database từng lưu được tổ hợp `started=false, closed=true`, chuyển ngay sang `enum` mà không có kế hoạch mapping sẽ khiến không đọc được hoặc đọc sai dữ liệu cũ. Cần quyết định cách phân loại, báo lỗi hoặc sửa dữ liệu theo yêu cầu sản phẩm.
+If the database previously allowed storing `started=false, closed=true`, switching directly to an `enum` without a mapping plan can make old records unreadable or misread. Decide how to classify, report errors, or migrate data per product requirements.
 
-### 13.7. Cho rằng `synchronized` trên một object đã đủ cho mọi server
+### 13.7. Assuming `synchronized` on One Object Suffices Across All Servers
 
-Khóa instance chỉ bảo vệ luồng trên đúng object trong một JVM. Nếu nhiều server xử lý cùng ticket, cần kiểm tra và cập nhật ở nơi sở hữu dữ liệu chung, theo transaction/version phù hợp.
+Instance locks only protect threads on that specific object inside one JVM. If multiple servers handle the same ticket, check and update at the shared data store using appropriate transactions/versioning.
 
-### 13.8. Cho rằng metric giảm là bằng chứng refactor thành công
+### 13.8. Treating Reduced Metrics as Proof of Successful Refactoring
 
-Cyclomatic complexity giảm không đảm bảo test đủ, quyền đúng hoặc không có race. Một abstraction nhiều lớp có thể làm số nhánh trong từng phương thức nhỏ đi nhưng tăng gánh nặng tìm hiểu toàn hệ thống.
+Lower cyclomatic complexity does not guarantee enough tests, right permissions, or freedom from races. A multi-layered abstraction can shrink branches per method while increasing the burden of understanding the whole system.
 
-### 13.9. Biến bảng chuyển trạng thái thành nơi đặt mọi nghiệp vụ
+### 13.9. Turning the State Transition Table Into a Dumping Ground for All Business Logic
 
-Bảng `Map` phù hợp với các chuyển trạng thái đơn giản. Nếu một hành động liên quan tới billing, quyền, I/O và thông báo, không nên nhét mọi tác dụng phụ vào cấu trúc map khó kiểm soát. Hãy dùng bảng cho **quy tắc chuyển**, còn hiệu lực giao dịch ở service/adapter phù hợp.
+A `Map` table suits simple state transitions. If an action involves billing, permissions, I/O, and notifications, do not cram all side effects into an unwieldy map structure. Use the table for **transition rules**, and keep transaction execution in appropriate services/adapters.
 
-## 14. Checklist khi code review
+## 14. Code Review Checklist
 
-Khi gặp phương thức nhiều `if` hoặc đối tượng nhiều cờ, có thể kiểm tra:
+When encountering a method with many `if`s or an object with many flags, you can check:
 
-1. **Đây là một hành vi hay nhiều trách nhiệm?** Có tên gọi và mục tiêu nhất quán không?
-2. **Có điều kiện nghiệp vụ lặp ở nhiều nơi không?** Các chỗ đó có cùng lý do thay đổi không?
-3. **Có thể diễn đạt điều kiện bằng tên rõ ràng không?** Tên có giúp đọc nhanh hơn mà không làm mất bối cảnh?
-4. **Nhiều nhánh có thực sự cần thiết không?** Có thể từ chối đầu vào sớm bằng guard clause không?
-5. **Có tổ hợp trạng thái vô lý không?** Nhiều boolean có đang mô tả một vòng đời loại trừ nhau?
-6. **Ai sở hữu quyền thay đổi trạng thái?** Có setter, field hoặc lối tắt bỏ qua kiểm tra?
-7. **Lời gọi có phụ thuộc thứ tự không?** Có yêu cầu khởi tạo, đóng, commit hoặc hủy?
-8. **Các trường hợp biên và chuyển sai có được test không?** Có test xác nhận không sửa trạng thái khi từ chối?
-9. **Có đồng thời hoặc nhiều tiến trình không?** Check-then-act có được bảo vệ đúng phạm vi?
-10. **Refactor có tăng coupling không?** Có gom những quy tắc độc lập hoặc tạo helper quá tổng quát?
-11. **Tác dụng phụ và hợp đồng lỗi có được bảo toàn không?** Ghi dữ liệu, gửi thông báo, exception, audit?
-12. **Sơ đồ và tài liệu đã theo kịp thay đổi chưa?** Trạng thái mới, thao tác bị cấm và nguồn quy tắc có rõ?
+1. **Is this one behavior or multiple responsibilities?** Does it have a consistent name and goal?
+2. **Are business conditions repeated in multiple places?** Do those spots share the same reason to change?
+3. **Can conditions be expressed with clear names?** Do names aid quick reading without losing context?
+4. **Are all branches truly necessary?** Can invalid inputs be rejected early with guard clauses?
+5. **Are there nonsensical state combinations?** Do multiple booleans describe one mutually exclusive lifecycle?
+6. **Who owns state-mutation authority?** Are there setters, fields, or shortcuts bypassing checks?
+7. **Are calls order-dependent?** Are there required init, close, commit, or cancel steps?
+8. **Are boundaries and invalid transitions tested?** Do tests confirm state is unchanged on rejection?
+9. **Is there concurrency or multiple processes?** Is check-then-act protected at the right scope?
+10. **Did refactoring increase coupling?** Were independent rules merged or overly generic helpers created?
+11. **Are side effects and error contracts preserved?** Data writes, notifications, exceptions, audit?
+12. **Do diagrams and docs reflect the change?** Are new states, forbidden operations, and rule sources clear?
 
-Một nhận xét review hữu ích thường có dạng:
+A useful review comment often reads like:
 
-> “Điều kiện `started && !resolved && !closed` xuất hiện ở hai phương thức thực thi cùng quy tắc. Nếu thêm trạng thái chờ, hai chỗ có thể lệch. Có thể xác định một nơi sở hữu chuyển trạng thái và cho cả UI lẫn lệnh cập nhật tham chiếu cùng quy tắc không?”
+> "The condition `started && !resolved && !closed` appears in two methods enforcing the same rule. If a waiting state is added, the two spots may drift. Can we establish one owner for ticket transitions and have both the UI check and update command reference the same rule?"
 
-Nó chỉ rõ **rủi ro thay đổi** và một phương án cần đánh giá, thay vì kết luận “có ba if nên code xấu”.
+It pinpoints the **change risk** and an option to evaluate, rather than concluding "there are three ifs so the code is bad."
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Câu 1.** Một phương thức có sáu nhánh `switch` nhưng mỗi nhánh chỉ trả một nhãn trạng thái rõ ràng. Có bắt buộc chuyển sang strategy pattern không?
+**Question 1.** A method has a six-branch `switch`, where each branch simply returns a clear status label. Is converting to the strategy pattern mandatory?
 
-*Gợi ý:* Không. Nếu tập trạng thái hữu hạn, code dễ đọc và có test, `switch` có thể là cách biểu diễn phù hợp. Đánh giá theo rủi ro và khả năng thay đổi.
+*Hint:* No. If the state set is finite, the code is easy to read, and tests exist, `switch` can be an appropriate representation. Evaluate by risk and likelihood of change.
 
-**Câu 2.** Hai controller dùng cùng điều kiện `ticket.status() == RESOLVED` để bật nút đóng, nhưng service không kiểm tra trạng thái khi cập nhật. Rủi ro là gì?
+**Question 2.** Two controllers use the same condition `ticket.status() == RESOLVED` to enable the close button, yet the service does not check status when updating. What is the risk?
 
-*Gợi ý:* Người gọi có thể gửi request trực tiếp hoặc trạng thái đã đổi sau khi UI tải. Điều kiện có thẩm quyền phải được kiểm tra tại nơi xử lý cập nhật.
+*Hint:* Callers can send requests directly or state can change after the UI loads. The authoritative condition must be checked where the update is processed.
 
-**Câu 3.** Ba boolean `started`, `resolved` và `closed` tạo bao nhiêu tổ hợp? Tại sao mô hình này có thể khó bảo trì?
+**Question 3.** How many combinations do three booleans `started`, `resolved`, and `closed` create? Why can this model be hard to maintain?
 
-*Gợi ý:* `2^3 = 8`. Nếu nghiệp vụ chỉ cho phép bốn trạng thái, còn bốn tổ hợp không hợp lệ cần được ngăn hoặc xử lý. Một enum với API chuyển trạng thái có thể làm mô hình rõ hơn.
+*Hint:* `2^3 = 8`. If the business only permits four states, the four invalid combinations must be prevented or handled. An enum with a state-transition API can clarify the model.
 
-**Câu 4.** Dùng một `enum` duy nhất cho `status` và `priority` có chắc giảm phức tạp không?
+**Question 4.** Does using a single `enum` for both `status` and `priority` definitely reduce complexity?
 
-*Gợi ý:* Không. Hai thuộc tính có thể độc lập; việc kết hợp chúng thành các hằng duy nhất tạo tích số trạng thái mà không mang thêm lợi ích.
+*Hint:* No. Both properties may be independent; combining them into single constants creates a product of states without adding benefit.
 
-**Câu 5.** `allowedActions()` trả `CLOSE` cho ticket `RESOLVED`. Sau đó một người khác đã `REOPEN`, người dùng đầu tiên bấm đóng. Có nên cho `CLOSE` thành công vì UI từng hiển thị nút không?
+**Question 5.** `allowedActions()` returns `CLOSE` for a `RESOLVED` ticket. Then someone else `REOPEN`s it, and the first user clicks close. Should `CLOSE` succeed because the UI previously displayed the button?
 
-*Gợi ý:* Không. Phải kiểm tra lại trạng thái hiện tại khi xử lý cập nhật. Quy tắc tại UI không phải quyền quyết định cuối.
+*Hint:* No. Current state must be re-checked when processing the update. UI rules are not final decision authority.
 
-**Câu 6.** Một refactor dùng guard clause làm số tầng lồng nhau giảm, nhưng vô tình bỏ qua việc đóng file trên đường lỗi. Có thể coi refactor thành công không?
+**Question 6.** A refactoring using guard clauses lowers nesting depth, yet accidentally skips closing a file on an error path. Can the refactoring be considered successful?
 
-*Gợi ý:* Không. Cải thiện khả năng đọc không được vi phạm vòng đời tài nguyên. Cần dùng `try-with-resources`/`finally` và kiểm thử các đường thoát.
+*Hint:* No. Readability improvements must not violate resource lifecycles. Use `try-with-resources`/`finally` and test exit paths.
 
-**Câu 7.** Hai phương thức đều dùng điều kiện `quantity > 0`. Có nên luôn trích xuất một validator chung?
+**Question 7.** Two methods both use the condition `quantity > 0`. Should a shared validator always be extracted?
 
-*Gợi ý:* Không nhất thiết. Nếu là hai quy tắc độc lập, việc chia sẻ có thể tạo coupling. Nếu điều kiện thuộc cùng một kiểu số lượng được quản lý bởi một miền nghiệp vụ, có thể dùng kiểu giá trị có validation tại constructor.
+*Hint:* Not necessarily. If they are two independent rules, sharing can create coupling. If the condition belongs to a single quantity type managed by one business domain, a value type with constructor validation can be used.
 
-**Câu 8.** Vì sao JUnit test cho `TicketWorkflow` không chứng minh trạng thái đã được lưu đúng khi hai server cùng sửa một ticket?
+**Question 8.** Why do JUnit tests for `TicketWorkflow` not prove state is persisted properly when two servers concurrently modify the same ticket?
 
-*Gợi ý:* Ví dụ chỉ giữ trạng thái trong một instance và khóa chỉ áp dụng trong một JVM. Cần kiểm thử tích hợp với transaction/concurrency trên nơi lưu trữ chung.
+*Hint:* The example only holds state in one instance and locking applies within one JVM. Integration tests with transactions/concurrency on the shared store are required.
 
-**Câu 9.** Thêm trạng thái `WAITING_FOR_CUSTOMER` vào mô hình ticket. Cần xem lại những gì?
+**Question 9.** Adding a `WAITING_FOR_CUSTOMER` state to the ticket model. What needs reviewing?
 
-*Gợi ý:* Các bước chuyển hợp lệ, nơi hiển thị hành động, kiểm thử, quyền truy cập, mapping dữ liệu lưu và những client đang dùng enum/trạng thái qua API.
+*Hint:* Valid transitions, action-advertising sites, tests, access permissions, persistence mappings, and clients consuming the enum/state over APIs.
 
-**Câu 10.** Một helper mới `process(ticket, true, false, true)` làm giảm 20 dòng trùng. Điều gì nên kiểm tra trước khi chấp nhận?
+**Question 10.** A new helper `process(ticket, true, false, true)` eliminates 20 duplicated lines. What should be checked before accepting it?
 
-*Gợi ý:* Ý nghĩa từng cờ, tổ hợp hợp lệ, nơi sở hữu quy tắc, khả năng kiểm thử, coupling giữa các hành vi và liệu một API có tên hoặc các thành phần trách nhiệm riêng có rõ hơn không.
+*Hint:* Meaning of each flag, valid combinations, rule ownership, testability, coupling across behaviors, and whether a named API or separate responsibility components would be clearer.
 
-**Câu 11.** Cyclomatic complexity giảm nhưng những quy tắc cho phép đóng ticket vẫn nằm ở ba service. Mùi mã nào chưa được giải quyết?
+**Question 11.** Cyclomatic complexity decreased, yet the rules allowing a ticket to close still live in three services. Which code smell remains unresolved?
 
-*Gợi ý:* Lặp tri thức và thiếu nơi sở hữu quyết định. Giảm nhánh trong từng phương thức chưa giải quyết nguy cơ chính sách bị cập nhật không đồng bộ.
+*Hint:* Knowledge duplication and lack of a decision owner. Reducing branches inside each method does not eliminate the risk of the policy being updated out of sync.
 
-**Câu 12.** Một đối tượng lưu `status = CLOSED` nhưng `resolvedAt = null`. Có thể kết luận ngay rằng dữ liệu sai không?
+**Question 12.** An object stores `status = CLOSED` while `resolvedAt = null`. Can we immediately conclude the data is wrong?
 
-*Gợi ý:* Chưa đủ. Cần xem hợp đồng dữ liệu: có phải mọi yêu cầu đóng đều phải được giải quyết trước và có thời điểm `resolvedAt` không? Nếu đó là bất biến thật, cần validation/migration và kiểm thử; nếu có đường đóng đặc biệt hợp lệ, mô hình phải thể hiện rõ.
+*Hint:* Not enough evidence. Check the data contract: must every closed ticket be resolved first and have a `resolvedAt` timestamp? If that is a true invariant, validation/migration and tests are needed; if there is a valid special closing path, the model should express it clearly.
 
-## Ghi nhớ
+## Takeaways
 
-**Điều kiện lặp lại, nhiều nhánh và trạng thái khó theo dõi là các dấu hiệu đáng điều tra vì chúng có thể làm quyết định nghiệp vụ bị phân tán, cho phép tổ hợp dữ liệu vô nghĩa và khiến thay đổi nhỏ lan rộng.** Không phải mọi nhánh điều kiện đều xấu; vấn đề là khả năng người bảo trì xác định **quy tắc, nguồn sở hữu, trạng thái hợp lệ và hậu quả của từng bước chuyển**.
+**Repeated conditions, excessive branching, and hard-to-track state are signals worth investigating because they can scatter business decisions, permit meaningless data combinations, and amplify small changes.** Not every conditional branch is bad; what matters is whether maintainers can identify **the rule, its owner, valid states, and the consequences of each transition**.
 
-Khi refactor, hãy ưu tiên làm rõ trách nhiệm, giảm lặp tri thức, đặt tên điều kiện, dùng guard clause phù hợp và mô hình hóa vòng đời bằng kiểu cùng API chuyển trạng thái nếu cần. Đồng thời, giữ nguyên hợp đồng lỗi, xử lý tác dụng phụ và kiểm thử đường thành công/thất bại; không nhầm khóa trong bộ nhớ với đảm bảo khi nhiều server chạy song song.
+When refactoring, prioritize clarifying responsibilities, reducing knowledge duplication, naming conditions, using guard clauses appropriately, and modeling lifecycles with types and transition APIs when warranted. At the same time, preserve error contracts, handle side effects, and test success/failure paths; do not mistake in-memory locks for multi-server concurrency guarantees.
 
-**Thành công không được đo chỉ bằng số `if` đã xóa**, mà bằng việc mã trở nên **dễ hiểu hơn, dễ kiểm chứng hơn và an toàn hơn khi yêu cầu thay đổi**.
+**Success is not measured solely by the number of `if`s removed**, but by code becoming **easier to understand, easier to verify, and safer when requirements change**.

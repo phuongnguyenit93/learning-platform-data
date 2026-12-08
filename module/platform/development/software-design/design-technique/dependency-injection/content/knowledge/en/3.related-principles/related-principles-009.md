@@ -1,22 +1,22 @@
-# Vì sao dùng interface hoặc annotation chưa đủ để chứng minh thiết kế tốt
+# Why Using Interfaces or Annotations Is Not Enough to Prove Good Design
 
-Trong Java, việc thấy nhiều `interface`, `@Inject`, `@Autowired` hoặc `@Component` dễ tạo cảm giác rằng hệ thống đã áp dụng **Dependency Injection (DI)** và **Inversion of Control (IoC)** đúng cách. Tuy nhiên, các dấu hiệu đó mới nói lên **cú pháp hoặc cơ chế cấu hình**. Chúng chưa trả lời những câu hỏi quyết định chất lượng thiết kế: một thành phần có đúng trách nhiệm không, hợp đồng có đủ ý nghĩa không, phụ thuộc có đi đúng hướng không, các triển khai có thay thế an toàn không, và đối tượng được lắp ghép, quản lý vòng đời như thế nào?
+In Java, seeing many `interface` declarations, `@Inject`, `@Autowired`, or `@Component` annotations easily creates the impression that a system has applied **Dependency Injection (DI)** and **Inversion of Control (IoC)** properly. However, those markers only reflect **syntax or configuration mechanisms**. They do not yet answer the questions that determine design quality: does a component have the right responsibility, is its contract meaningful, do dependencies point in the right direction, are implementations safely substitutable, and how are objects wired and lifecycle-managed?
 
-Bài này thuộc chương **Nguyên lý liên quan** của module **DEPENDENCY_INJECTION**. Mục tiêu là học cách đánh giá **hành vi và quan hệ phụ thuộc** thay vì đánh giá thiết kế qua số lượng interface hay annotation. Ta bắt đầu với Java thuần, **constructor injection** và **composition root**, rồi liên hệ đến DI container, scope và vòng đời.
+This lesson belongs to the **Related Principles** chapter of the **DEPENDENCY_INJECTION** module. The goal is to learn how to evaluate **behavior and dependency relationships** rather than judging a design by the count of interfaces or annotations. We start with plain Java, **constructor injection**, and **composition root**, then connect to DI containers, scopes, and lifecycles.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **interface của ngôn ngữ Java** với **hợp đồng hành vi** mà các triển khai phải giữ.
-- Giải thích vì sao một lớp có `@Inject` vẫn có thể phụ thuộc vào chi tiết hạ tầng, giấu phụ thuộc hoặc khó kiểm thử.
-- Xem xét thiết kế qua các nguyên lý liên quan như **DIP**, **SRP**, **ISP**, khả năng **thay thế theo hợp đồng (LSP)** và ranh giới trách nhiệm.
-- Dùng constructor injection trong Java thuần để tạo một object graph rõ ràng, kiểm thử bằng test double và xác định điểm lắp ghép.
-- Đặt câu hỏi về scope, vòng đời, hiệu ứng phụ và khả năng thay thế khi đánh giá hệ thống có DI container.
+- Distinguish a **Java language interface** from the **behavioral contract** that implementations must uphold.
+- Explain why a class with `@Inject` can still depend on infrastructure details, hide dependencies, or be hard to test.
+- Examine a design through related principles such as **DIP**, **SRP**, **ISP**, **contract substitutability (LSP)**, and responsibility boundaries.
+- Use constructor injection in plain Java to build a clear object graph, test with test doubles, and identify the wiring site.
+- Ask critical questions about scope, lifecycle, side effects, and substitutability when evaluating systems using a DI container.
 
-## 2. Interface là công cụ biểu diễn kiểu, không tự tạo ra hợp đồng tốt
+## 2. Interfaces are type-expression tools, not automatic guarantees of good contracts
 
-Một `interface` cho trình biên dịch biết **những phương thức có thể gọi**. Ví dụ:
+An `interface` tells the compiler **which methods can be called**. For example:
 
 ```java
 interface ShippingRateProvider {
@@ -24,44 +24,44 @@ interface ShippingRateProvider {
 }
 ```
 
-Chữ ký cho biết có thao tác nhận điểm đến và trả về một số nguyên kiểu `long`. Nó **không tự định nghĩa** các quy tắc quan trọng, chẳng hạn:
+The signature indicates an operation taking a destination and returning a `long`. It **does not by itself define** crucial rules, such as:
 
-- `destination` là mã vùng, địa chỉ đầy đủ hay mã bưu chính? Giá trị rỗng có hợp lệ không?
-- Số tiền trả về phải không âm hay có thể biểu thị khoản giảm giá?
-- Nếu vùng vận chuyển không hỗ trợ, phương thức trả về giá trị đặc biệt hay ném exception?
-- Khi có lỗi mạng, người gọi được phép thử lại không? Kết quả có ổn định trong cùng một đơn hàng không?
+- Is `destination` a region code, full address, or postal code? Is an empty value valid?
+- Must the returned amount be non-negative, or can it represent a discount?
+- If a shipping zone is unsupported, does the method return a sentinel value or throw an exception?
+- On network error, may the caller retry? Is the result stable within the same order?
 
-Nếu hai triển khai diễn giải các câu hỏi này khác nhau, chúng có thể **cùng biên dịch** mà vẫn **không thay thế an toàn cho nhau**.
+If two implementations interpret these questions differently, they can **both compile** yet still **not be safely substitutable for each other**.
 
-### 2.1. Chữ ký giống nhau, hành vi khác nhau
+### 2.1. Identical signatures, different behaviors
 
 ```java
 interface ShippingRateProvider {
     long feeInCents(String destination);
 }
 
-// Triển khai A: trả về phí, hoặc ném lỗi nếu không hỗ trợ điểm đến.
-// Triển khai B: trả về -1 nếu không hỗ trợ điểm đến.
+// Implementation A: returns the fee, or throws if destination is unsupported.
+// Implementation B: returns -1 if destination is unsupported.
 ```
 
-Giả sử `CheckoutService` cộng thẳng giá trị phí vào tổng tiền. Khi chuyển từ A sang B, một đơn hàng có thể bị tính **giảm 1 cent** thay vì bị từ chối. Việc cả hai lớp `implements ShippingRateProvider` không giải quyết được mâu thuẫn về **ngữ nghĩa lỗi**.
+Suppose `CheckoutService` adds the returned fee directly to the order total. When switching from A to B, an order might get a **1-cent discount** instead of being rejected. Having both classes write `implements ShippingRateProvider` does not resolve the conflict in **error semantics**.
 
-Một hợp đồng đủ tốt cần nêu **ý nghĩa thao tác, điều kiện đầu vào, kết quả, lỗi, hiệu ứng phụ và những bảo đảm quan trọng**. Với ví dụ này, ta có thể chọn quy ước: phí tính bằng cent, luôn không âm; điểm đến không hỗ trợ thì ném một exception được xác định rõ. Đó là một **quyết định thiết kế** phải được ghi lại và kiểm chứng, không phải điều được suy ra tự động từ từ khóa `interface`.
+A sufficiently strong contract needs to state **operation meaning, input conditions, outputs, errors, side effects, and key guarantees**. In this example, we might adopt the convention: fee is in cents, always non-negative; unsupported destinations throw a well-defined exception. That is a **design decision** that must be documented and verified, not something derived automatically from the `interface` keyword.
 
-### 2.2. Interface vẫn có thể phụ thuộc chặt vào một nhà cung cấp
+### 2.2. An interface can still be tightly coupled to a provider
 
-Xem một hợp đồng giả định sau:
+Look at a hypothetical contract below:
 
 ```java
-// Minh họa: VendorQuote và VendorCredentials là kiểu thuộc SDK bên ngoài.
+// Illustrative: VendorQuote and VendorCredentials belong to an external SDK.
 interface ShippingRateProvider {
     VendorQuote calculate(VendorCredentials credentials, String destination);
 }
 ```
 
-Tầng nghiệp vụ sử dụng interface này vẫn phải biết `VendorQuote` và `VendorCredentials` của một SDK. Nếu đổi nhà cung cấp, các lớp dùng hợp đồng có thể phải sửa theo. Ta đã thêm một interface nhưng **chưa tạo được ranh giới độc lập với hạ tầng**.
+The business layer using this interface still must know `VendorQuote` and `VendorCredentials` from one SDK. Switching providers may force edits across classes using the contract. We added an interface yet **failed to create an infrastructure-independent boundary**.
 
-Một hợp đồng gần nhu cầu của bên sử dụng hơn có thể là:
+A contract closer to the consumer's needs might be:
 
 ```java
 interface ShippingRateProvider {
@@ -69,22 +69,22 @@ interface ShippingRateProvider {
 }
 ```
 
-Adapter của nhà cung cấp chịu trách nhiệm chuyển đổi qua lại giữa kiểu SDK và dữ liệu mà nghiệp vụ cần. Ví dụ này cố ý giữ mô hình đơn giản; hệ thống thật có thể cần thêm khối lượng, kích thước, loại dịch vụ và một kiểu `Money` thay cho `long`.
+The provider's adapter takes responsibility for translating between SDK types and the data the business layer needs. This example intentionally keeps the model simple; real systems might also need weight, dimensions, service tier, and a `Money` type instead of `long`.
 
-### 2.3. Interface nhiều chưa chắc coupling thấp
+### 2.3. Many interfaces do not guarantee low coupling
 
-Nếu mỗi lớp đều có một interface sao chép nguyên mọi phương thức của lớp đó, codebase sẽ có nhiều tên kiểu hơn nhưng chưa chắc có **ranh giới thay đổi** rõ hơn. Hai dấu hiệu nên xem xét:
+If every class has an interface copying every method of that class verbatim, the codebase gains more type names without necessarily gaining clearer **boundaries of change**. Two warning signs to check:
 
-1. Interface quá rộng: một service chỉ cần `feeInCents` nhưng phải phụ thuộc hợp đồng bao gồm tạo đơn vận chuyển, in nhãn, quản lý kho và hủy đơn. Điều này đi ngược tinh thần **Interface Segregation Principle (ISP)**.
-2. Interface được viết theo chi tiết triển khai: hợp đồng chứa lệnh, trạng thái hoặc kiểu dữ liệu của một thư viện bên ngoài. Đổi triển khai vẫn lan thay đổi vào nghiệp vụ.
+1. Overly broad interfaces: a service only needs `feeInCents` yet must depend on a contract containing shipment creation, label printing, warehouse management, and order cancellation. This runs counter to the **Interface Segregation Principle (ISP)**.
+2. Interfaces written around implementation details: the contract contains commands, states, or data types from an external library. Swapping implementations still ripples changes into business logic.
 
-Không có quy tắc bắt buộc **mỗi lớp phải có interface** hoặc **phải có từ hai triển khai trở lên mới được tạo interface**. Một hợp đồng dùng bởi duy nhất một adapter vẫn hữu ích ở ranh giới với cơ sở dữ liệu hoặc dịch vụ ngoài, miễn nó thể hiện nhu cầu thực và hạn chế thay đổi lan truyền. Ngược lại, lớp giá trị, thuật toán thuần hoặc thành phần nội bộ ổn định đôi khi không cần trừu tượng bổ sung.
+There is no rule requiring **every class to have an interface** or **having at least two implementations before creating an interface**. A contract used by a single adapter is still valuable at a database or external-service boundary, provided it expresses real needs and limits change propagation. Conversely, value classes, pure algorithms, or stable internal components sometimes need no extra abstraction.
 
-## 3. Annotation mô tả cấu hình, không chứng nhận kiến trúc
+## 3. Annotations describe configuration, not architectural certification
 
-Trong một DI framework, annotation như `@Inject` hay `@Autowired` thường được dùng để đánh dấu điểm nhận phụ thuộc; `@Component` hoặc annotation tương đương hỗ trợ đăng ký thành phần. **Ý nghĩa cụ thể tùy API và framework.** Java thuần không tự xây dựng object graph chỉ vì một lớp có annotation. Cần có mã lắp ghép hoặc container xử lý metadata, đăng ký thành phần và chọn đối tượng thích hợp.
+In a DI framework, annotations like `@Inject` or `@Autowired` are typically used to mark injection points; `@Component` or similar annotations aid component registration. **Exact semantics depend on the API and framework.** Plain Java does not automatically construct an object graph just because a class carries annotations. Wiring code or a container is needed to process metadata, register components, and select appropriate objects.
 
-Ví dụ dưới đây là **mã minh họa ý tưởng**, không phải chương trình Java thuần độc lập:
+The example below is **conceptual illustrative code**, not a standalone plain Java program:
 
 ```java
 final class CheckoutService {
@@ -97,19 +97,19 @@ final class CheckoutService {
 }
 ```
 
-Mặc dù có `@Inject`, thiết kế vẫn tồn tại các vấn đề:
+Despite having `@Inject`, several design issues remain:
 
-- `CheckoutService` phụ thuộc trực tiếp vào `VendorShippingClient`, tức **chi tiết nhà cung cấp**.
-- Phụ thuộc ở trường được thiết lập qua cơ chế ngoài constructor, khiến một lời gọi `new CheckoutService()` không cung cấp được giá trị cho trường đó; khi gọi `total`, chương trình có thể gặp `NullPointerException`.
-- Không thể biết từ constructor rằng `CheckoutService` cần một client vận chuyển để hoạt động.
-- Phép cộng chưa kiểm tra quy tắc tiền tệ, số âm hoặc tràn số; annotation không khắc phục logic nghiệp vụ.
+- `CheckoutService` depends directly on `VendorShippingClient`, i.e., **provider details**.
+- The field dependency is populated via a mechanism outside the constructor, so calling `new CheckoutService()` leaves the field uninitialized; calling `total` can fail with `NullPointerException`.
+- One cannot tell from the constructor that `CheckoutService` requires a shipping client to work.
+- Addition does not check currency rules, negative values, or overflow; annotations do not fix business logic.
 
-Annotation có thể hữu ích để yêu cầu container tiêm phụ thuộc, quản lý transaction, chọn qualifier, đăng ký scope hoặc quản lý vòng đời, nhưng **việc có annotation không chứng minh lựa chọn đó hợp lý**. Một trường được tiêm thành công vẫn có thể tham chiếu kiểu sai, giữ trạng thái không an toàn hoặc che giấu vòng phụ thuộc trong graph.
+Annotations can be useful for asking a container to inject dependencies, manage transactions, choose qualifiers, register scopes, or manage lifecycles, yet **the presence of annotations does not prove those choices are sound**. A successfully injected field can still point to the wrong type, hold unsafe state, or conceal cyclic dependencies in the graph.
 
-### 3.1. DI và DIP là hai câu hỏi khác nhau
+### 3.1. DI and DIP are two different questions
 
 ```java
-// Đây là DI qua constructor, nhưng vẫn gắn với kiểu cụ thể.
+// This is constructor DI, yet still bound to a concrete type.
 final class CheckoutService {
     private final VendorShippingClient client;
 
@@ -119,48 +119,48 @@ final class CheckoutService {
 }
 ```
 
-**Dependency Injection** trả lời *đối tượng nhận phụ thuộc từ đâu*. Ví dụ trên là DI dù không có interface hay annotation. **Dependency Inversion Principle (DIP)** đặt câu hỏi *mã nguồn cấp cao có phụ thuộc vào chi tiết cấp thấp, hay cả hai hướng đến một abstraction phù hợp*. Muốn đạt cả hai mục tiêu trong trường hợp cần tách nhà cung cấp, constructor nên nhận một hợp đồng như `ShippingRateProvider` và quyết định tạo adapter được chuyển ra composition root.
+**Dependency Injection** answers *where an object gets its dependencies*. The example above is DI even without interfaces or annotations. **Dependency Inversion Principle (DIP)** asks *whether high-level source code depends on low-level details, or both point toward an appropriate abstraction*. To achieve both goals when provider decoupling is needed, the constructor should accept a contract like `ShippingRateProvider`, and the decision to instantiate the adapter moves to the composition root.
 
-Ngược lại, một lớp có trường kiểu `ShippingRateProvider` nhưng tự gán `new VendorShippingAdapter()` vẫn tự quyết định triển khai. Có interface **chưa đồng nghĩa** với việc đã tách quá trình sử dụng và quá trình lắp ghép.
+Conversely, a class with a field of type `ShippingRateProvider` that still assigns `new VendorShippingAdapter()` itself still decides the implementation. Having an interface **is not synonymous** with separating usage from wiring.
 
-### 3.2. Khi nào annotation có ích?
+### 3.2. When are annotations helpful?
 
-Một container được cấu hình đúng có thể tự xây dựng nhiều tầng đối tượng, chọn triển khai theo môi trường và quản lý scope. Chẳng hạn, với framework có hỗ trợ constructor injection:
+A properly configured container can assemble multi-layered object graphs, select implementations per environment, and manage scopes. For example, with a framework supporting constructor injection:
 
 ```java
-// Minh họa khi tích hợp framework; không cần dùng trong ví dụ Java thuần.
+// Illustrative with framework integration; unnecessary in plain Java examples.
 @Inject
 CheckoutService(ShippingRateProvider rateProvider) {
     this.rateProvider = rateProvider;
 }
 ```
 
-Giá trị của đoạn mã nằm ở **contract và cách cung cấp dependency qua constructor**; annotation chỉ giúp cơ chế runtime nhận diện điểm tiêm theo cấu hình của framework. Trong một số framework, constructor đơn nhất còn có thể được tiêm mà không cần đánh dấu annotation. Điều cần kiểm tra là graph được tạo ra đúng, các đối tượng hợp lệ và hành vi có thể kiểm thử.
+The value of this snippet lies in the **contract and supplying the dependency via constructor**; the annotation merely helps the runtime mechanism locate the injection point per framework rules. In some frameworks, a single constructor can even be injected without any annotation. What must be verified is that the constructed graph is right, objects are valid, and behavior is testable.
 
-## 4. Đánh giá thiết kế qua các nguyên lý liên quan
+## 4. Evaluating design through related principles
 
-| Lăng kính | Câu hỏi cần trả lời | Dấu hiệu đáng nghi dù có interface/annotation |
+| Lens | Question to answer | Warning signs despite interfaces/annotations |
 | --- | --- | --- |
-| **SRP – Single Responsibility Principle** | Lớp có một lý do thay đổi rõ ràng không? | Service vừa tính giá, gọi SDK, gửi email, ghi log nghiệp vụ và cấu hình kết nối. |
-| **DIP – Dependency Inversion Principle** | Nghiệp vụ có phụ thuộc abstraction theo nhu cầu của nó không? | Interface làm lộ các kiểu dữ liệu riêng của nhà cung cấp. |
-| **ISP – Interface Segregation Principle** | Bên sử dụng có bị buộc biết thao tác không cần thiết không? | Service chỉ cần đọc phí nhưng interface chứa cả API quản trị vận chuyển. |
-| **LSP – Liskov Substitution Principle** | Các triển khai có giữ các bảo đảm của hợp đồng không? | Một adapter trả phí âm khi lỗi, adapter khác ném exception. |
-| **Cohesion và coupling** | Trách nhiệm có tập trung hợp lý và số ranh giới phụ thuộc có được kiểm soát không? | Lớp nhỏ nhưng phải nhận mười interface để chạy một ca sử dụng. |
-| **Composition root** | Quyết định tạo/chọn phụ thuộc nằm ở đâu? | Service tự `new` adapter hoặc tìm nó từ registry toàn cục. |
-| **Lifecycle và scope** | Đối tượng được chia sẻ, tạo mới và đóng tài nguyên đúng lúc không? | Một singleton giữ dữ liệu riêng của request trong trường mutable. |
-| **Testability và observability** | Có thể kiểm tra hành vi và chẩn đoán lỗi ở ranh giới hợp đồng không? | Test phải khởi động toàn bộ framework hoặc gọi dịch vụ thật để kiểm chứng một quy tắc đơn giản. |
+| **SRP – Single Responsibility Principle** | Does the class have one clear reason to change? | A service calculates prices, calls SDKs, sends emails, writes business logs, and configures connections. |
+| **DIP – Dependency Inversion Principle** | Does business logic depend on abstractions shaped by its needs? | Interfaces expose vendor-specific data types. |
+| **ISP – Interface Segregation Principle** | Are consumers forced to know unneeded operations? | A service only reads rates yet its interface also includes shipping admin APIs. |
+| **LSP – Liskov Substitution Principle** | Do implementations uphold the contract's guarantees? | One adapter returns a negative fee on error while another throws an exception. |
+| **Cohesion and coupling** | Are responsibilities coherently focused and dependency boundaries controlled? | A small class must take ten interfaces to run one use case. |
+| **Composition root** | Where do dependency creation and selection decisions live? | Services call `new` on adapters themselves or look them up from a global registry. |
+| **Lifecycle and scope** | Are objects shared, freshly created, and resources closed at the right time? | A singleton holds per-request data in a mutable field. |
+| **Testability and observability** | Can behavior be verified and errors diagnosed at contract boundaries? | Tests must boot the whole framework or call live services to check a simple rule. |
 
-Các nguyên lý này là **công cụ đánh giá lựa chọn**, không phải bộ luật áp dụng máy móc. Tên interface, số lớp, số annotation hoặc khả năng khởi động container **không phải thước đo thay thế** cho hành vi và chi phí thay đổi.
+These principles are **tools for evaluating trade-offs**, not checklists applied mechanically. Interface names, class counts, annotation counts, or container startup success **are not substitutes** for measuring behavior and cost of change.
 
-## 5. Thiết kế lại bằng Java thuần: hợp đồng rõ và nơi lắp ghép rõ
+## 5. Redesigning in plain Java: clear contract and clear wiring site
 
-Giả sử hệ thống báo giá đơn hàng cần cộng phí vận chuyển vào giá hàng. `CheckoutService` chỉ cần biết **phí cho điểm đến**. Adapter có thể lấy phí từ cấu hình cố định, API vận chuyển hoặc một kho dữ liệu. Ta tách quyết định lấy phí khỏi phép tính tổng.
+Suppose an order quoting system needs to add shipping fees to goods price. `CheckoutService` only needs to know the **fee for a destination**. Adapters can fetch rates from static config, a shipping API, or a data store. We separate rate retrieval from total calculation.
 
-Hợp đồng minh họa:
+Illustrative contract:
 
-> `feeInCents(destination)` nhận một mã điểm đến không rỗng và trả về **phí vận chuyển không âm**, tính bằng đơn vị cent. Nếu không xác định được phí, triển khai phải báo lỗi thay vì âm thầm trả một số âm như mã lỗi.
+> `feeInCents(destination)` takes a non-blank destination code and returns a **non-negative shipping fee**, in cents. If the fee cannot be determined, implementations must signal an error rather than silently returning a negative number as an error code.
 
-Ví dụ dưới đây có thể lưu nguyên khối thành **`Main.java`**, chạy với JDK 11 trở lên. Nó không cần DI container, không thực hiện gọi mạng, và dùng `RecordingRateProvider` để kiểm tra việc phối hợp với phụ thuộc.
+The example below can be saved whole as **`Main.java`**, running on JDK 11 or later. It needs no DI container, makes no network calls, and uses `RecordingRateProvider` to verify coordination with its dependency.
 
 ```java
 import java.util.ArrayList;
@@ -169,12 +169,12 @@ import java.util.Objects;
 
 public class Main {
     interface ShippingRateProvider {
-        // Trả về phí tính bằng cent; không trả về số âm.
-        // Không hỗ trợ điểm đến thì ném lỗi thay vì trả mã âm.
+        // Returns fee in cents; must not return negative numbers.
+        // Unsupported destinations must throw rather than return a negative code.
         long feeInCents(String destination);
     }
 
-    // Một adapter đơn giản, được chọn tại nơi lắp ghép.
+    // A simple adapter, chosen at the wiring site.
     static final class FlatRateProvider implements ShippingRateProvider {
         private final long flatFeeCents;
 
@@ -195,7 +195,7 @@ public class Main {
         }
     }
 
-    // Chính sách ứng dụng chỉ nhận hợp đồng nó cần.
+    // Application policy accepts only the contract it needs.
     static final class CheckoutService {
         private final ShippingRateProvider rateProvider;
 
@@ -220,7 +220,7 @@ public class Main {
         }
     }
 
-    // Test double: quan sát tương tác, không gọi dịch vụ thật.
+    // Test double: observes interaction without calling a real service.
     static final class RecordingRateProvider implements ShippingRateProvider {
         private final long feeCents;
         private final List<String> requestedDestinations = new ArrayList<>();
@@ -244,12 +244,12 @@ public class Main {
     }
 
     public static void main(String[] args) {
-        // Composition root: tạo triển khai và lắp ghép service.
+        // Composition root: creates implementation and wires service.
         ShippingRateProvider productionProvider = new FlatRateProvider(15_000);
         CheckoutService production = new CheckoutService(productionProvider);
         System.out.println("Total: " + production.totalInCents(110_000, "HCM") + " cents");
 
-        // Kiểm tra lớp sử dụng bằng test double trong Java thuần.
+        // Verify caller using a test double in plain Java.
         RecordingRateProvider fake = new RecordingRateProvider(2_500);
         CheckoutService underTest = new CheckoutService(fake);
         long total = underTest.totalInCents(90_000, "DN");
@@ -262,64 +262,64 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Total: 125000 cents
 Plain Java check: PASS
 ```
 
-Ba điểm thiết kế có thể quan sát trực tiếp:
+Three design points directly observable:
 
-1. **Hợp đồng định nghĩa nhu cầu và bảo đảm.** `CheckoutService` không cần biết class hoặc SDK lấy phí; nó chỉ yêu cầu một phí không âm.
-2. **Phụ thuộc bắt buộc hiện rõ ở constructor.** Không thể tạo một `CheckoutService` hợp lệ nếu không cung cấp `ShippingRateProvider`; kiểm tra `null` làm lỗi cấu hình bộc lộ sớm.
-3. **Composition root quyết định triển khai.** `main` chọn `FlatRateProvider` cho đường chạy minh họa và `RecordingRateProvider` cho thử nghiệm. `CheckoutService` không biết lựa chọn đó.
+1. **The contract defines needs and guarantees.** `CheckoutService` does not need to know the class or SDK fetching fees; it only requires a non-negative fee.
+2. **Required dependencies are explicit in the constructor.** A valid `CheckoutService` cannot be constructed without providing a `ShippingRateProvider`; `null` checks expose configuration errors early.
+3. **The composition root decides implementations.** `main` selects `FlatRateProvider` for the demo path and `RecordingRateProvider` for verification. `CheckoutService` is unaware of that choice.
 
-Đoạn kiểm thử chứng minh cách `CheckoutService` sử dụng hợp đồng, **không chứng minh** rằng một adapter thực kết nối hãng vận chuyển sẽ trả giá đúng, xử lý timeout tốt hoặc giữ chính sách tính phí trong mọi tình huống. Cần kiểm thử adapter theo hợp đồng và kiểm thử tích hợp tại ranh giới với hệ thống ngoài. Các giá trị tiền và mã vùng trong ví dụ chỉ nhằm dạy DI; ứng dụng thực tế phải thống nhất đơn vị tiền tệ, làm tròn, thuế và dữ liệu đầu vào.
+The check verifies how `CheckoutService` uses the contract; it **does not prove** that a real adapter connecting to a carrier returns accurate rates, handles timeouts well, or upholds pricing policies in every scenario. Contract tests for adapters and integration tests at external-system boundaries are still required. Monetary values and region codes in the example are solely for teaching DI; real applications must standardize currency units, rounding, taxes, and input data.
 
-## 6. Sơ đồ: hướng phụ thuộc và hướng khởi tạo
+## 6. Diagram: dependency direction and instantiation direction
 
 ```mermaid
 flowchart TD
-    Root["Composition root: Main"] -->|"tạo và truyền"| Service["CheckoutService"]
-    Root -->|"khởi tạo"| Adapter["FlatRateProvider"]
-    Service -->|"phụ thuộc ở mã nguồn"| Contract["ShippingRateProvider"]
+    Root["Composition root: Main"] -->|"creates and passes"| Service["CheckoutService"]
+    Root -->|"instantiates"| Adapter["FlatRateProvider"]
+    Service -->|"source-code dependency"| Contract["ShippingRateProvider"]
     Adapter -.->|"implements"| Contract
-    Test["Mã kiểm thử"] -->|"tạo và truyền"| Fake["RecordingRateProvider"]
+    Test["Test code"] -->|"creates and passes"| Fake["RecordingRateProvider"]
     Fake -.->|"implements"| Contract
 ```
 
-Biên dịch `CheckoutService` chỉ cần biết `ShippingRateProvider`, còn `FlatRateProvider` biết nó phải hiện thực hợp đồng này. **Điểm lắp ghép** biết cả lớp sử dụng lẫn lớp triển khai để tạo object graph cụ thể. Không nên nhầm **đảo hướng phụ thuộc mã nguồn** với việc runtime không còn sử dụng lớp cụ thể: khi chạy, luôn có một đối tượng triển khai thực hiện lời gọi.
+Compiling `CheckoutService` only requires knowing `ShippingRateProvider`, while `FlatRateProvider` knows it must implement this contract. **The wiring site** knows both the consumer class and the implementation class to build a concrete object graph. Do not confuse **inverting source-code dependency direction** with runtime no longer using concrete classes: at runtime, a concrete implementation object always executes the call.
 
-## 7. Vì sao DI container vẫn không tự bảo đảm thiết kế tốt?
+## 7. Why doesn't a DI container automatically guarantee good design?
 
-Container có thể tạo, tìm và cung cấp dependency đúng cấu hình, nhưng nó không thể tự xác định đâu là ranh giới nghiệp vụ phù hợp hay hành vi hợp đồng có hợp lý không.
+A container can instantiate, locate, and supply dependencies per configuration, yet it cannot determine on its own where proper business boundaries lie or whether contract behavior makes sense.
 
-### 7.1. Scope và vòng đời phải phù hợp trạng thái
+### 7.1. Scope and lifecycle must match state
 
-Một component **singleton** có thể được dùng đồng thời bởi nhiều request. Nếu nó giữ `currentUserId`, giỏ hàng hoặc trạng thái mutable của từng request trong trường của chính nó, dữ liệu có thể bị chia sẻ sai hoặc gây race condition. Ngược lại, đối tượng có kết nối hoặc tài nguyên đóng được cần người chịu trách nhiệm về thời điểm giải phóng.
+A **singleton** component can be used concurrently by multiple requests. If it holds `currentUserId`, a shopping cart, or per-request mutable state in its own fields, data can be improperly shared or cause race conditions. Conversely, objects holding connections or closeable resources need someone responsible for when they are released.
 
-Một số container hỗ trợ scope như singleton, request, prototype/transient và các proxy/provider để kết nối chúng. Tên và hành vi cụ thể phụ thuộc framework. Khi một đối tượng sống lâu hơn đối tượng mà nó giữ tham chiếu, phải kiểm tra xem scope đó có hợp lệ, đối tượng được tạo và hủy đúng lúc, và có xảy ra **captive dependency** hay không. Annotation đặt scope không tự xử lý được các sai lầm về quyền sở hữu trạng thái.
+Some containers support scopes such as singleton, request, prototype/transient, and proxies/providers to bridge them. Exact names and behavior depend on the framework. Whenever a longer-lived object retains a reference to a shorter-lived object, verify whether that scope combination is valid, whether objects are created and destroyed at the right times, and whether a **captive dependency** occurs. Scope annotations do not fix mistakes in state ownership.
 
-### 7.2. Graph có thể hợp lệ về kiểu nhưng sai về ý nghĩa
+### 7.2. The graph can be type-valid yet semantically wrong
 
-Nếu có hai adapter `ShippingRateProvider`, container có thể yêu cầu qualifier hoặc quy tắc chọn bean. Chọn được một bean không đồng nghĩa nó phù hợp với môi trường hiện tại: adapter tính phí thử nghiệm không được dùng để báo giá thật; adapter trả giá theo loại đơn hàng khác có thể phá chính sách kinh doanh. Điều cần kiểm tra là **cấu hình + điều kiện kinh doanh + hành vi**, không chỉ việc startup thành công.
+If two `ShippingRateProvider` adapters exist, the container may require qualifiers or bean-selection rules. Resolving a bean does not mean it suits the current environment: a test fee adapter must not be used for live quotes; an adapter quoting for another order type can break business policy. What must be verified is **configuration + business conditions + behavior**, not merely startup success.
 
-Tương tự, một dependency được tiêm đúng có thể dẫn đến vòng gọi lặp, retry không kiểm soát, đọc dữ liệu sai transaction hoặc bất đồng bộ hóa thời điểm lỗi. Những vấn đề đó nằm ở **thiết kế cộng tác và vòng đời**, vượt quá khả năng biểu đạt của annotation tiêm đối tượng.
+Similarly, an injected dependency can still lead to call loops, uncontrolled retries, reading data in the wrong transaction, or mismatched error timing. Those problems lie in **collaboration and lifecycle design**, beyond what object-injection annotations can express.
 
-### 7.3. Framework có thể bị lan vào lõi nghiệp vụ
+### 7.3. Framework APIs can leak into business core
 
-Khi service nghiệp vụ cần biết API container để chủ động tìm bean, ví dụ:
+When a business service must know container APIs to actively fetch beans, for example:
 
 ```java
-// Mã khái niệm, không phải API Java chuẩn:
+// Conceptual code, not a standard Java API:
 final class CheckoutService {
     long total(long goodsCents, String destination) {
         ShippingRateProvider provider = GlobalContainer.get(ShippingRateProvider.class);
@@ -328,61 +328,61 @@ final class CheckoutService {
 }
 ```
 
-Dependency của `CheckoutService` bị **ẩn** trong phần thân phương thức. Để chạy unit test, người kiểm thử có thể phải cấu hình global container hoặc thay đổi trạng thái toàn cục. Đây là ví dụ về **Service Locator**. Khi phù hợp, constructor injection giúp thể hiện rõ dependency trong API của lớp và cho phép khởi tạo lớp không cần framework.
+`CheckoutService`'s dependency is **hidden** in the method body. To run unit tests, testers may have to configure the global container or mutate global state. This is an example of **Service Locator**. Where appropriate, constructor injection expresses dependencies clearly in the class API and allows instantiating the class without a framework.
 
-Không phải mọi annotation của framework đều gây coupling không mong muốn: nhiều annotation ở lớp cấu hình hoặc adapter là lựa chọn hợp lý. Câu hỏi là **quyết định nào cần thuộc nghiệp vụ, quyết định nào nên ở rìa tích hợp**, và đổi framework có khiến quy tắc nghiệp vụ phải thay đổi hay không.
+Not every framework annotation causes undesirable coupling: many annotations on configuration classes or adapters are reasonable choices. The question is **which decisions belong in business logic, which belong at the integration edge**, and whether swapping frameworks would force business rules to change.
 
-## 8. Những phản ví dụ thường gặp
+## 8. Common anti-examples
 
-| Nhìn bên ngoài | Vấn đề có thể ẩn bên trong | Cách kiểm tra thực chất |
+| Surface appearance | Problem that may hide underneath | How to check in substance |
 | --- | --- | --- |
-| “Lớp nào cũng implements interface” | Interface chỉ lặp lại API lớp cụ thể; không có nhu cầu thay thế rõ ràng | Đổi một adapter giả định: lớp sử dụng có phải sửa không? |
-| “Service đã có `@Autowired`” | Service phụ thuộc lớp SDK và field injection làm ẩn yêu cầu constructor | Có thể tạo service hợp lệ bằng `new` cùng test double không? |
-| “Dùng `@Inject` trên mọi trường” | Nhiều dependency làm trách nhiệm lớp bị dàn trải | Mỗi dependency có phục vụ cùng một ca sử dụng rõ ràng không? |
-| “Container khởi động thành công” | Bean được chọn có thể sai môi trường, sai scope hoặc sai chính sách | Có kiểm thử cấu hình thực và hành vi quan trọng không? |
-| “Có fake nên chắc chắn dễ test” | Fake có thể chấp nhận hành vi mà adapter thật không đáp ứng | Có kiểm chứng cùng bộ quy tắc hợp đồng cho adapter không? |
-| “Trường hợp lỗi đã trả được một giá trị” | Giá trị đặc biệt như `-1` có thể bị tính như dữ liệu hợp lệ | Hợp đồng có quy định lỗi và xử lý lỗi tương ứng không? |
-| “Singleton giúp tiết kiệm tài nguyên” | Trạng thái theo request bị chia sẻ hoặc tài nguyên sống quá lâu | Đối tượng có mutable state không, ai sở hữu và đóng tài nguyên? |
-| “Đã tách interface vào package riêng” | Interface vẫn import kiểu của hạ tầng hoặc phụ thuộc framework | Hướng import thực tế đi từ đâu đến đâu? |
+| "Every class implements an interface" | Interfaces merely mirror concrete class APIs; no clear substitution need | Swap a hypothetical adapter: must the calling class be edited? |
+| "The service already has `@Autowired`" | Service depends on SDK classes and field injection hides constructor requirements | Can you instantiate a valid service with `new` and test doubles? |
+| "Using `@Inject` on every field" | Numerous dependencies spread the class's responsibility thin | Does each dependency serve one clear use case? |
+| "Container boots successfully" | Selected bean may have wrong environment, wrong scope, or wrong policy | Are real configurations and key behaviors tested? |
+| "We have fakes so it must be testable" | Fakes may accept behaviors real adapters do not uphold | Are adapters verified against the same contract rules? |
+| "Error cases return a value" | Sentinel values like `-1` can get treated as valid data | Does the contract define errors and handle them appropriately? |
+| "Singletons save resources" | Per-request state is shared or resources stay open too long | Does the object have mutable state; who owns and closes resources? |
+| "Interfaces are in a separate package" | Interfaces still import infrastructure types or framework dependencies | Where do actual import arrows point? |
 
-## 9. Cách đánh giá một thiết kế DI trước khi mở rộng container
+## 9. How to evaluate a DI design before scaling up a container
 
-Khi đọc một service có interface hoặc annotation, có thể đi theo trình tự sau:
+When reading a service with interfaces or annotations, you can follow this sequence:
 
-1. **Viết thành một câu nhu cầu nghiệp vụ.** Ví dụ: “Checkout cần phí vận chuyển theo điểm đến để tính tổng”. Nếu không diễn đạt được, hãy xem lại phạm vi trách nhiệm của service.
-2. **Liệt kê dependency bắt buộc.** Kiểm tra constructor, những trường bị tiêm, lời gọi `new`, locator toàn cục và các lời gọi đến framework; đảm bảo không có phụ thuộc quan trọng bị giấu.
-3. **Kiểm tra hợp đồng từ góc nhìn bên dùng.** Tên phương thức, input/output, exception và bảo đảm hành vi có đủ để viết code và test mà không biết adapter không?
-4. **Thử thay một triển khai.** Đổi nguồn dữ liệu từ API sang fake hoặc adapter khác: thay đổi chỉ ở nơi lắp ghép hay phải sửa chính service?
-5. **Kiểm tra hướng phụ thuộc.** Chính sách nghiệp vụ có đang import SDK, thông tin database, lớp UI hoặc container để thực hiện quy tắc của mình không?
-6. **Kiểm tra object graph và vòng đời.** Ai tạo, chia sẻ, đóng từng đối tượng? Có state theo request lọt vào singleton không? Những triển khai được chọn theo môi trường có chính xác không?
-7. **Xác minh hành vi theo mức kiểm thử.** Unit test cho service dùng test double, contract test cho các adapter quan trọng, integration test ở biên với hệ thống ngoài khi cần.
+1. **State the business need in one sentence.** For example: "Checkout needs destination shipping fees to calculate the total." If it cannot be stated clearly, review the service's responsibility scope.
+2. **List required dependencies.** Inspect constructors, injected fields, `new` calls, global locators, and framework calls; ensure no important dependency is hidden.
+3. **Check contracts from the consumer's perspective.** Are method names, inputs/outputs, exceptions, and behavioral guarantees enough to write code and tests without knowing adapters?
+4. **Try swapping an implementation.** Switch a data source from an API to a fake or another adapter: are changes confined to the wiring site or must the service itself change?
+5. **Check dependency direction.** Is business policy importing SDKs, database specifics, UI classes, or container types to execute its rules?
+6. **Inspect the object graph and lifecycles.** Who creates, shares, and closes each object? Does per-request state leak into singletons? Are environment-specific implementations accurate?
+7. **Verify behavior across testing levels.** Unit tests for services using test doubles, contract tests for key adapters, integration tests at external boundaries when needed.
 
-Danh sách này giúp đánh giá **chi phí thay đổi và độ tin cậy** của thiết kế. Một service thuần Java có constructor tốt và hợp đồng rõ ràng có thể đáp ứng các tiêu chí trên dù không dùng bất kỳ annotation nào.
+This checklist evaluates the design's **cost of change and reliability**. A plain Java service with a clean constructor and clear contracts can satisfy these criteria without using any annotations at all.
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-**Tình huống A.** Một nhóm tạo interface `DatabaseOrderRepository` có phương thức `VendorSqlRow find(...)`, rồi tiêm vào `OrderService` bằng `@Inject`. Khi đổi driver hoặc database, `OrderService` phải chỉnh code. Nguyên nhân là gì?
+**Scenario A.** A team creates a `DatabaseOrderRepository` interface with method `VendorSqlRow find(...)`, then injects it into `OrderService` with `@Inject`. When switching drivers or databases, `OrderService` must change code. What is the cause?
 
-**Gợi ý:** Interface làm lộ kiểu của tầng lưu trữ vào tầng sử dụng. Annotation đã tiêm được dependency nhưng chưa giải quyết **hướng và nội dung của coupling**. Nên tạo hợp đồng theo dữ liệu/nghiệp vụ mà `OrderService` cần, để adapter chuyển đổi dữ liệu ở ranh giới.
+**Hint:** The interface leaks persistence-layer types into the calling layer. The annotation injects the dependency yet does not resolve **the direction and content of coupling**. Create a contract in terms of the business data `OrderService` needs, letting the adapter translate data at the boundary.
 
-**Tình huống B.** Hai class `DiscountPolicy` cùng có phương thức `int discountPercent()`. Một class trả 20 nếu không có cấu hình, class kia trả -1. Có thể coi chúng thay thế nhau chỉ vì cùng implements interface không?
+**Scenario B.** Two `DiscountPolicy` classes both have `int discountPercent()`. One returns 20 if unconfigured, the other returns -1. Can they be considered substitutable just because both implement the interface?
 
-**Gợi ý:** Không. Cần quy định miền giá trị hợp lệ, cách diễn giải “không có cấu hình” và hành vi lỗi; sau đó kiểm chứng các triển khai tuân theo hợp đồng chung. Đây là khía cạnh **thay thế hành vi** của LSP.
+**Hint:** No. Define the valid range, how "unconfigured" is interpreted, and error behavior; then verify implementations obey the shared contract. This is the **behavioral substitutability** aspect of LSP.
 
-**Tình huống C.** `CheckoutService` chỉ nhận `ShippingRateProvider` qua constructor, không có annotation nào; `Main` tạo adapter rồi truyền vào service. Cách làm này có phải DI không?
+**Scenario C.** `CheckoutService` only receives `ShippingRateProvider` via constructor, with no annotations; `Main` creates the adapter and passes it to the service. Is this approach DI?
 
-**Gợi ý:** Có. Đó là **constructor injection bằng Java thuần**; DI không đòi hỏi annotation hoặc container. Có thể đánh giá chất lượng qua hợp đồng, vị trí lắp ghép, kiểm thử và vòng đời.
+**Hint:** Yes. That is **constructor injection in plain Java**; DI does not require annotations or a container. Quality can be assessed via contracts, wiring placement, testing, and lifecycles.
 
-**Tình huống D.** Một `@Singleton` giữ `lastCustomerId` trong trường và ghi đè mỗi request. Tại sao điều này vẫn sai dù container quản lý bean thành công?
+**Scenario D.** A `@Singleton` holds `lastCustomerId` in a field and overwrites it on every request. Why is this still wrong even though the container manages the bean successfully?
 
-**Gợi ý:** Dữ liệu của các request có nguy cơ trộn lẫn và có race condition. Phải thiết kế lại luồng dữ liệu hoặc scope; việc container tạo đúng một instance không bảo đảm thread-safety hay cách ly trạng thái.
+**Hint:** Request data risks mixing across requests and encountering race conditions. Redesign the data flow or scope; the container creating exactly one instance does not guarantee thread safety or state isolation.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- **Interface là một phương tiện định nghĩa kiểu; hợp đồng tốt cần ngữ nghĩa và bảo đảm hành vi rõ ràng.** Việc triển khai cùng chữ ký không bảo đảm thay thế an toàn.
-- **Annotation là metadata cho một cơ chế runtime; nó không tự chứng minh DIP, SRP, ISP, LSP hay tính đúng đắn của object graph.**
-- **DI**, **DIP** và **IoC** liên quan nhưng khác vai trò: cung cấp dependency từ ngoài, định hướng quan hệ phụ thuộc mã nguồn và giao quyền điều khiển việc lắp ghép.
-- **Constructor injection và composition root** cho phép luyện cách tạo và kiểm thử thiết kế bằng Java thuần trước khi sử dụng DI container.
-- Thiết kế tốt được đánh giá bằng **trách nhiệm rõ, hợp đồng nhất quán, khả năng thay đổi có kiểm soát, kiểm thử được và quản lý vòng đời đúng** — không qua số lượng interface hoặc annotation.
+- **An interface is a mechanism for defining types; good contracts require clear semantics and behavioral guarantees.** Implementing matching signatures does not guarantee safe substitution.
+- **Annotations are metadata for a runtime mechanism; they do not automatically prove DIP, SRP, ISP, LSP, or object-graph correctness.**
+- **DI**, **DIP**, and **IoC** are related yet play different roles: supplying dependencies from outside, orienting source-code dependency relationships, and delegating wiring control.
+- **Constructor injection and composition roots** allow practicing design creation and testing in plain Java before adopting a DI container.
+- Good design is evaluated by **clear responsibilities, consistent contracts, controlled changeability, testability, and proper lifecycle management** — not by the count of interfaces or annotations.
 
-Khi gặp một hệ thống được giới thiệu là “đã áp dụng DI”, câu hỏi có ích nhất không phải “có bao nhiêu `@Inject`?”, mà là **“nếu thay một phụ thuộc, nghiệp vụ cần sửa những gì, hành vi còn đúng không, và ai chịu trách nhiệm lắp ghép, quản lý đối tượng?”**
+When encountering a system described as "already using DI," the most useful question is not "how many `@Inject`s are there?", but **"if a dependency changes, what must change in business logic, does behavior remain correct, and who is responsible for wiring and managing objects?"**

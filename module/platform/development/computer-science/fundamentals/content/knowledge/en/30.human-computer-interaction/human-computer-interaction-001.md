@@ -1,353 +1,353 @@
-# Người dùng, nhiệm vụ, ngữ cảnh và mục tiêu của giao diện
+# Users, Tasks, Context, and Interface Goals
 
-Một ứng dụng có thể chạy đúng theo đặc tả kỹ thuật nhưng vẫn khiến người dùng thất bại: nút đặt lịch khó tìm, thông báo lỗi không giúp sửa sai, biểu mẫu yêu cầu thông tin mà người dùng không có sẵn, hoặc giao diện chỉ hoạt động tốt trên màn hình lớn. Để thiết kế một hệ thống thực sự hữu ích, chúng ta cần hiểu **ai sử dụng**, **họ cần hoàn thành việc gì**, **họ sử dụng trong hoàn cảnh nào** và **giao diện phải đạt được kết quả gì**.
+An application can run strictly according to its technical specification and still cause users to fail: the booking button is hard to find, error messages do not help fix mistakes, forms ask for information the user does not have on hand, or the interface only works well on large screens. To design a truly useful system, we need to understand **who uses it**, **what they need to accomplish**, **in what circumstances they use it**, and **what results the interface must achieve**.
 
-Đó là trọng tâm của **tương tác người–máy (Human–Computer Interaction, HCI)**. Trong chương **Tương tác người và máy** thuộc `COMPUTER_SCIENCE_FUNDAMENTALS`, chủ đề này kết nối khoa học máy tính với con người: chương trình có thuật toán, cấu trúc dữ liệu và trạng thái nội bộ, còn người dùng có mục tiêu, giới hạn chú ý, kinh nghiệm, điều kiện thiết bị và kỳ vọng. Một giao diện tốt tạo cầu nối rõ ràng giữa **mục tiêu của con người** và **hành vi của chương trình**, đồng thời có thể kiểm tra được bằng dữ liệu và quan sát.
+That is the core of **Human–Computer Interaction (HCI)**. In the **Human-Computer Interaction** chapter of `COMPUTER_SCIENCE_FUNDAMENTALS`, this topic connects computer science with people: a program has algorithms, data structures, and internal state, while a user has goals, attention limits, experience, device constraints, and expectations. A good interface builds a clear bridge between **human goals** and **program behavior**, and can be verified through data and observation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt người dùng trực tiếp, nhóm người dùng khác nhau và những bên liên quan đến hệ thống.
-2. Mô tả nhiệm vụ dựa trên kết quả người dùng muốn đạt, thay vì chỉ liệt kê màn hình hoặc nút bấm.
-3. Phân tích ngữ cảnh sử dụng theo yếu tố vật lý, thiết bị, xã hội, tổ chức và thời điểm.
-4. Chuyển thông tin về người dùng – nhiệm vụ – ngữ cảnh thành mục tiêu và yêu cầu giao diện.
-5. Xây dựng kịch bản sử dụng, luồng nhiệm vụ và tiêu chí thành công có thể kiểm chứng.
-6. Lựa chọn cách nghiên cứu và đánh giá giao diện phù hợp, đồng thời nhận biết các giả định chưa được xác minh.
+1. Distinguish direct users, different user groups, and stakeholders of a system.
+2. Describe tasks based on the outcomes users want to achieve, rather than merely listing screens or buttons.
+3. Analyze the context of use across physical, device, social, organizational, and temporal factors.
+4. Translate information about users, tasks, and context into interface goals and requirements.
+5. Construct usage scenarios, task flows, and verifiable success criteria.
+6. Select appropriate interface research and evaluation methods while recognizing unverified assumptions.
 
-## 2. Khung phân tích: ai – làm gì – ở đâu – để đạt điều gì?
+## 2. Analytical Framework: Who – What – Where – To What End?
 
-Hãy bắt đầu từ ví dụ: một người muốn đặt lịch khám trực tuyến. Họ không có nhu cầu bản chất là «nhấn nút xanh» hay «điền năm ô nhập liệu»; họ cần **chọn được lịch khám phù hợp, biết rằng lịch đã được xác nhận và có thể đến đúng giờ**.
+Let us start with an example: a person wants to book a medical appointment online. Their inherent need is not to "click a green button" or "fill in five input fields"; they need to **choose a suitable appointment slot, know that the appointment is confirmed, and arrive on time**.
 
-| Câu hỏi | Thành phần HCI | Ví dụ đặt lịch khám |
+| Question | HCI Component | Appointment Booking Example |
 |---|---|---|
-| **Ai?** | Người dùng (users) | Người tự đặt lịch, người đặt hộ, nhân viên hỗ trợ |
-| **Làm gì?** | Nhiệm vụ (tasks) | Tìm bác sĩ hoặc chuyên khoa, chọn giờ, xác nhận lịch |
-| **Ở hoàn cảnh nào?** | Ngữ cảnh sử dụng (context of use) | Điện thoại, kết nối không ổn định, đang di chuyển hoặc ở nhà |
-| **Để đạt kết quả gì?** | Mục tiêu giao diện (interface goals) | Đặt đúng lịch, ít sai sót, dễ hiểu, tiếp cận được |
+| **Who?** | Users | People booking for themselves, people booking on behalf of others, support staff |
+| **What?** | Tasks | Finding a doctor or specialty, choosing a time, confirming the appointment |
+| **In what situation?** | Context of use | Mobile phone, unstable connection, on the move or at home |
+| **For what result?** | Interface goals | Booking the right appointment, few errors, easy to understand, accessible |
 
-Các thành phần tác động qua lại. Người dùng hiểu công nghệ nhưng đang vội có thể cần cách thao tác khác với chính họ khi có nhiều thời gian. Một tác vụ đơn giản trên máy tính với bàn phím có thể khó hơn khi thực hiện trên màn hình nhỏ bằng một tay. Cùng một giao diện có thể thành công ở phòng thử nghiệm nhưng thất bại trong môi trường sử dụng thực.
+These components interact with one another. A tech-savvy user who is in a hurry may need a different interaction flow than the same user when they have plenty of time. A task that is simple on a desktop computer with a keyboard can become harder on a small screen using one hand. The same interface may succeed in a test lab yet fail in a real-world usage environment.
 
-Có thể biểu diễn khung tư duy:
+The thinking framework can be represented as:
 
 ~~~text
-Người dùng ── nhu cầu, năng lực, kinh nghiệm ─┐
-Nhiệm vụ   ── kết quả, bước, độ rủi ro ───────┼─> Yêu cầu thiết kế
-Ngữ cảnh   ── nơi, lúc, thiết bị, ràng buộc ───┘          │
-                                                       v
-                                            Giao diện và hành vi hệ thống
-                                                       │
-                                                       v
-                                             Đo hiệu quả thực tế
-                                                       │
-                                                       └──> Cải tiến
+Users    ── needs, abilities, experience ──────┐
+Tasks    ── outcomes, steps, risk level ───────┼─> Design requirements
+Context  ── place, time, device, constraints ──┘          │
+                                                          v
+                                            Interface and system behavior
+                                                          │
+                                                          v
+                                             Measure actual effectiveness
+                                                          │
+                                                          └──> Iterate & improve
 ~~~
 
-Không nên chọn giải pháp như «thêm chatbot» hay «dùng giao diện tối giản» trước khi xác định nhu cầu và cách đánh giá kết quả. Một công nghệ chỉ có giá trị khi phục vụ được nhiệm vụ trong ngữ cảnh cụ thể.
+You should not pick solutions like "add a chatbot" or "use a minimalist interface" before defining the needs and how results will be evaluated. A technology is only valuable when it serves a task in a concrete context.
 
-## 3. Người dùng: không có một người dùng trung bình
+## 3. Users: There Is No Single Average User
 
-**Người dùng** là người trực tiếp hoặc gián tiếp thực hiện công việc nhờ hệ thống. Những người cùng sử dụng một sản phẩm có thể có mục tiêu, quyền hạn, kinh nghiệm, ngôn ngữ và nhu cầu hỗ trợ khác nhau.
+**Users** are the people who directly or indirectly accomplish work through the system. People using the same product may have different goals, permissions, experience, languages, and assistance needs.
 
-### 3.1. Phân biệt nhóm người và bên liên quan
+### 3.1. Distinguishing User Groups and Stakeholders
 
-| Nhóm | Vai trò | Ví dụ trong hệ thống đặt lịch |
+| Group | Role | Example in an Appointment System |
 |---|---|---|
-| Người dùng chính | Thường xuyên thực hiện nhiệm vụ trọng tâm | Người tự đặt lịch khám |
-| Người dùng phụ | Sử dụng ít thường xuyên hoặc xử lý tác vụ hỗ trợ | Người thân đặt lịch hộ |
-| Người dùng vận hành | Quản lý dữ liệu, sửa lỗi hoặc hỗ trợ quy trình | Nhân viên tiếp nhận xác nhận, chuyển lịch |
-| Người chịu ảnh hưởng | Không trực tiếp dùng giao diện nhưng bị ảnh hưởng bởi kết quả | Bác sĩ có danh sách lịch hẹn |
-| Bên liên quan khác | Có mục tiêu, nguồn lực hoặc trách nhiệm với hệ thống | Đơn vị vận hành, bộ phận an toàn dữ liệu |
+| Primary users | Regularly perform core tasks | People booking an appointment for themselves |
+| Secondary users | Use infrequently or handle supporting tasks | Family members booking on someone else's behalf |
+| Operational users | Manage data, fix errors, or support workflows | Reception staff confirming or rescheduling appointments |
+| Affected parties | Do not use the interface directly but are impacted by outcomes | Doctors who receive the appointment schedule |
+| Other stakeholders | Have goals, resources, or responsibilities for the system | Operating organization, data security team |
 
-Đây là những **vai trò trong tình huống**, không phải nhãn cố định cho một con người. Một người có thể vừa là bệnh nhân vừa đặt lịch hộ người thân. Giao diện cần phân biệt hành động «đặt cho bản thân» và «đặt cho người khác» nếu thông tin và quyền sử dụng khác nhau.
+These are **situational roles**, not fixed labels for a person. One person can be both a patient and someone booking on behalf of a relative. The interface needs to distinguish between "booking for myself" and "booking for someone else" if the required data and usage permissions differ.
 
-### 3.2. Các thuộc tính có thể làm thay đổi thiết kế
+### 3.2. Attributes That Can Change the Design
 
-- **Kiến thức và kinh nghiệm:** người mới có thể cần hướng dẫn, người dùng thành thạo có thể muốn thao tác nhanh và ít lặp lại.
-- **Mục tiêu và động cơ:** một người muốn tìm giờ gần nhất; người khác ưu tiên đúng bác sĩ đã khám trước đó.
-- **Ngôn ngữ và thuật ngữ:** từ nội bộ như «phân hệ tiếp nhận» có thể khó hiểu hơn «Đặt lịch khám».
-- **Năng lực và cách tương tác:** người dùng có thể sử dụng bàn phím, trình đọc màn hình, phóng to chữ, điều khiển giọng nói hoặc tương tác chạm.
-- **Khả năng tập trung và trí nhớ làm việc:** tiếng ồn, thông báo và áp lực thời gian ảnh hưởng đến việc đọc hiểu và ra quyết định.
-- **Điều kiện kinh tế, kết nối và thiết bị:** không phải ai cũng có điện thoại đời mới, mạng ổn định hay gói dữ liệu không giới hạn.
-- **Mối quan tâm về quyền riêng tư và mức độ tin tưởng:** người dùng có thể không muốn nhập thông tin nhạy cảm ở nơi công cộng.
+- **Knowledge and experience:** beginners may need guidance, while experienced users may want fast operations with minimal repetition.
+- **Goals and motivations:** one person wants the earliest available slot; another prioritizes the exact doctor they visited previously.
+- **Language and terminology:** internal terms such as "intake subsystem" may be harder to understand than "Book an appointment".
+- **Abilities and interaction modes:** users may use a keyboard, screen reader, text magnification, voice control, or touch interaction.
+- **Attention capacity and working memory:** noise, notifications, and time pressure affect reading comprehension and decision-making.
+- **Economic conditions, connectivity, and devices:** not everyone has a modern phone, stable network, or unlimited data plan.
+- **Privacy concerns and trust levels:** users may not want to enter sensitive information in public places.
 
-Không được suy diễn nhu cầu chỉ từ độ tuổi, nghề nghiệp hoặc tình trạng của một nhóm. Hai người cùng độ tuổi có thể sử dụng công nghệ rất khác nhau. **Nghiên cứu hành vi và rào cản thực tế** đáng tin cậy hơn các khuôn mẫu xã hội.
+Do not infer needs solely from a group's age, occupation, or condition. Two people of the same age can use technology very differently. **Researching actual behavior and barriers** is more reliable than relying on social stereotypes.
 
-### 3.3. Phân nhóm theo sự khác biệt có ý nghĩa
+### 3.3. Segmenting by Meaningful Differences
 
-Một phân khúc có ích là nhóm có **mục tiêu, hành vi hoặc ràng buộc tác động đến cách thiết kế**. Ví dụ:
+A useful segment is a group with **goals, behaviors, or constraints that affect design decisions**. For example:
 
-| Phân nhóm theo tình huống | Khác biệt quan trọng | Hệ quả cần xem xét |
+| Situational Segment | Key Difference | Consequence to Consider |
 |---|---|---|
-| Tự đặt lịch lần đầu | Chưa biết thuật ngữ và quy trình | Giải thích bước hiện tại, cách đổi lịch, kết quả cuối |
-| Đặt lịch lặp lại | Đã biết thông tin và có lịch sử | Gợi ý thông tin đã xác thực, giảm thao tác nhập lại |
-| Đặt hộ người khác | Dữ liệu người được khám khác người thao tác | Xác nhận danh tính/người được đặt, kiểm tra quyền phù hợp |
-| Dùng trình đọc màn hình | Đọc thông tin tuần tự qua cấu trúc ngữ nghĩa | Nhãn rõ, thứ tự focus hợp lý, thông báo trạng thái truy cập được |
+| First-time self-booking | Unfamiliar with terminology and process | Explain current step, how to reschedule, and final outcome |
+| Repeat booking | Already knows information and has history | Suggest verified details, reduce re-entry effort |
+| Booking for someone else | Patient data differs from the operator's | Confirm identity/patient, verify appropriate permissions |
+| Using a screen reader | Reads information sequentially via semantic structure | Clear labels, logical focus order, accessible status announcements |
 
-Một nhóm có thể chồng lấn với nhóm khác: người đặt hộ cũng có thể là người dùng mới và sử dụng công nghệ hỗ trợ. Vì vậy, thiết kế cần kiểm tra các **tổ hợp tình huống quan trọng**, không giả định mỗi người chỉ thuộc đúng một nhóm.
+One group can overlap with another: a person booking on behalf of someone else may also be a first-time user and rely on assistive technology. Therefore, designs must check **important combinations of situations**, rather than assuming each person belongs to strictly one group.
 
-## 4. Nhiệm vụ: mô tả kết quả trước khi liệt kê thao tác
+## 4. Tasks: Describe Outcomes Before Listing Actions
 
-**Nhiệm vụ (task)** là công việc người dùng cần thực hiện để đạt một kết quả. **Hành động giao diện** như nhấn nút, kéo thả hay nhập văn bản là cách hệ thống hiện thực hóa nhiệm vụ, không phải mục tiêu tự thân.
+A **task** is the work a user needs to perform to achieve an outcome. **Interface actions** such as clicking a button, dragging and dropping, or typing text are how the system implements the task, not goals in themselves.
 
-Ví dụ:
+For example:
 
-- **Mục tiêu người dùng:** đặt được lịch gặp bác sĩ phù hợp vào thời gian có thể đến.
-- **Nhiệm vụ:** xem lựa chọn, chọn lịch, cung cấp thông tin cần thiết, xác nhận.
-- **Hành động giao diện:** chạm bộ lọc, chọn khung giờ, điền biểu mẫu, nhấn nút.
-- **Kết quả thành công:** một lịch hẹn hợp lệ được lưu, người dùng nhận mã và thông tin xác nhận chính xác.
+- **User goal:** book an appointment with a suitable doctor at a time they can attend.
+- **Task:** review options, choose a slot, provide required details, confirm.
+- **Interface actions:** tap filters, select a time slot, fill out a form, click a button.
+- **Successful outcome:** a valid appointment is saved, and the user receives an accurate booking code and confirmation details.
 
-Nếu chỉ ghi yêu cầu «màn hình có nút Gửi», ta chưa biết liệu người dùng có đạt mục tiêu hay chưa. Ngược lại, từ nhiệm vụ rõ ràng có thể thiết kế nhiều giao diện tương đương và kiểm thử cách nào hiệu quả hơn.
+If a requirement only states "the screen has a Submit button", we do not yet know whether the user can achieve their goal. Conversely, starting from a clear task allows designing multiple equivalent interfaces and testing which one performs better.
 
-### 4.1. Những thuộc tính cần khảo sát cho mỗi nhiệm vụ
+### 4.1. Attributes to Investigate for Each Task
 
-| Thuộc tính | Câu hỏi nên hỏi |
+| Attribute | Questions to Ask |
 |---|---|
-| Mục tiêu | Người dùng coi điều gì là hoàn thành? |
-| Tần suất | Thực hiện hằng ngày, thỉnh thoảng hay một lần? |
-| Mức độ quan trọng | Thất bại gây bất tiện, tốn tiền hay hậu quả nghiêm trọng? |
-| Điều kiện đầu vào | Cần có dữ liệu, giấy tờ hoặc quyền truy cập nào trước khi bắt đầu? |
-| Trình tự và phụ thuộc | Bước nào bắt buộc trước, bước nào có thể linh hoạt? |
-| Khả năng gián đoạn | Người dùng có thể bị cuộc gọi, mất mạng hoặc phải chuyển thiết bị không? |
-| Lỗi thường gặp | Nhập sai, chọn nhầm, hiểu nhầm, dữ liệu hết hạn? |
-| Cách phục hồi | Có sửa, hủy, làm lại hoặc xác minh trạng thái không? |
-| Kết quả và phản hồi | Người dùng biết chắc thành công bằng cách nào? |
+| Goal | What does the user consider complete? |
+| Frequency | Performed daily, occasionally, or once? |
+| Criticality | Does failure cause inconvenience, financial loss, or severe consequences? |
+| Input preconditions | What data, documents, or access permissions are needed before starting? |
+| Sequence and dependencies | Which steps must come first, and which can be flexible? |
+| Interruptibility | Can the user be interrupted by calls, network loss, or need to switch devices? |
+| Common errors | Mistyping, wrong selection, misunderstanding, expired data? |
+| Recovery path | Can they edit, cancel, retry, or verify status? |
+| Outcome and feedback | How does the user know for certain that it succeeded? |
 
-Tần suất và độ rủi ro thường ảnh hưởng đến thiết kế: tác vụ thường xuyên cần tốc độ và khả năng thao tác lặp; tác vụ hiếm nhưng rủi ro cao cần giải thích, xác nhận và khả năng kiểm tra lại thông tin.
+Frequency and risk often shape design: frequent tasks demand speed and smooth repetition; rare but high-risk tasks require explanation, confirmation, and the ability to double-check details.
 
-### 4.2. Phân rã nhiệm vụ (task analysis)
+### 4.2. Task Analysis (Task Decomposition)
 
-Phân tích nhiệm vụ có thể bắt đầu từ một mục tiêu lớn rồi tách thành các nhiệm vụ con. Đây là mô hình khái niệm để hiểu công việc; không đồng nhất với cấu trúc menu của ứng dụng.
+Task analysis can start from a high-level goal and break it down into subtasks. This is a conceptual model for understanding the work; it is not identical to the application's menu structure.
 
 ~~~text
-Mục tiêu: Có một lịch khám đã được xác nhận
-  1. Xác định nhu cầu khám
-     1.1. Chọn chuyên khoa hoặc bác sĩ phù hợp
-     1.2. Kiểm tra địa điểm, chi phí/thông tin cần biết
-  2. Tìm thời gian khả dụng
-     2.1. Xem khung giờ còn trống
-     2.2. Chọn giờ có thể đến
-  3. Cung cấp thông tin hợp lệ
-     3.1. Xác định người sẽ được khám
-     3.2. Kiểm tra thông tin liên hệ
-  4. Xác nhận và kiểm tra kết quả
-     4.1. Xem lại lịch đã chọn
-     4.2. Xác nhận
-     4.3. Nhận và lưu thông tin lịch hẹn
+Goal: Have a confirmed medical appointment
+  1. Identify medical need
+     1.1. Choose suitable specialty or doctor
+     1.2. Check location, cost / essential information
+  2. Find available time
+     2.1. View open time slots
+     2.2. Select a time the user can attend
+  3. Provide valid information
+     3.1. Specify who will be examined
+     3.2. Verify contact information
+  4. Confirm and verify outcome
+     4.1. Review selected appointment
+     4.2. Confirm
+     4.3. Receive and save appointment details
 ~~~
 
-**Trường hợp khác thường:** khung giờ vừa được người khác đặt, kết nối đứt khi xác nhận, người dùng muốn đổi lịch hoặc thông tin được nhập cho người khác. Mô hình nhiệm vụ tốt cần ghi cả các nhánh này thay vì chỉ mô tả «happy path».
+**Exceptional cases:** the slot was just booked by someone else, connection drops during confirmation, the user wants to reschedule, or details are entered for another person. A good task model records these branches rather than describing only the "happy path".
 
-### 4.3. Tác vụ thực tế khác tác vụ trong bản thiết kế
+### 4.3. Real-World Tasks Differ From Designed Tasks
 
-Một quy trình có vẻ hợp lý trên giấy có thể không phản ánh thực tế. Người dùng có thể:
+A workflow that looks logical on paper may not reflect reality. Users might:
 
-- Hỏi người thân trước khi chốt giờ.
-- Chụp ảnh thông tin để xem sau.
-- Bắt đầu trên điện thoại rồi tiếp tục ở máy tính.
-- Tạm dừng giữa chừng vì cần tìm giấy tờ.
-- Thao tác lại sau khi không chắc yêu cầu vừa rồi đã được gửi hay chưa.
+- Ask a family member before finalizing a time.
+- Take a screenshot of information to view later.
+- Start on a phone and continue on a desktop computer.
+- Pause midway because they need to look up documents.
+- Repeat an action when unsure whether the previous request was actually sent.
 
-Quan sát những tình huống này giúp phát hiện nhu cầu **lưu tiến độ**, **cung cấp trạng thái rõ ràng** hoặc **xác nhận thao tác duy nhất**. Đây là những yêu cầu dễ bị bỏ sót nếu chỉ liệt kê màn hình.
+Observing these situations uncovers needs for **saving progress**, **providing clear status**, or **confirming single-execution actions**. These requirements are easily missed if you only list screens.
 
-## 5. Ngữ cảnh sử dụng: giao diện hoạt động trong đời sống thực
+## 5. Context of Use: Interfaces Operate in Real Life
 
-**Ngữ cảnh sử dụng (context of use)** bao gồm người dùng, nhiệm vụ, trang thiết bị và môi trường vật lý – xã hội – tổ chức mà việc tương tác diễn ra. Ngữ cảnh không chỉ là kích thước màn hình.
+**Context of use** encompasses the users, tasks, equipment, and physical, social, and organizational environments in which interaction takes place. Context is not just screen size.
 
-### 5.1. Năm nhóm yếu tố quan trọng
+### 5.1. Five Important Factor Groups
 
-| Yếu tố ngữ cảnh | Ví dụ | Tác động có thể có |
+| Context Factor | Examples | Potential Impact |
 |---|---|---|
-| **Vật lý** | Ngoài trời chói sáng, phòng chờ đông, tay đang bận | Cần độ tương phản đủ tốt, mục tiêu chạm dễ thao tác, đọc nhanh |
-| **Kỹ thuật** | Màn hình nhỏ, mạng chập chờn, thiết bị cũ, trình đọc màn hình | Cần hiển thị tiến trình, tối ưu tải, hỗ trợ công nghệ hỗ trợ |
-| **Thời gian** | Người dùng vội hoặc bị ngắt quãng | Giảm bước thừa, bảo toàn dữ liệu, xử lý tiếp tục |
-| **Xã hội và riêng tư** | Sử dụng cạnh người lạ; đặt hộ người thân | Hạn chế lộ thông tin, phân biệt tài khoản và người hưởng dịch vụ |
-| **Tổ chức và quy trình** | Quy định xác minh, lịch do nhân viên duyệt, giờ làm việc | Nội dung thông báo và điều kiện hoàn thành phải khớp quy trình thật |
+| **Physical** | Bright outdoor sunlight, crowded waiting room, hands occupied | Needs sufficient contrast, easy-to-hit touch targets, fast readability |
+| **Technical** | Small screen, flaky network, older device, screen reader | Needs progress indicators, optimized loading, assistive technology support |
+| **Temporal** | User is in a hurry or interrupted | Reduce unnecessary steps, preserve data, support resumption |
+| **Social and privacy** | Used around strangers; booking for a family member | Limit exposure of sensitive info, distinguish account holder from service recipient |
+| **Organizational and process** | Verification rules, staff-approved schedules, operating hours | Notification content and completion conditions must match the real process |
 
-Ví dụ, một nút có kích thước tốt vẫn có thể khó sử dụng nếu việc nhấn sẽ thực hiện một thao tác tài chính không thể thu hồi. Khi đó cần xem xét bước xác nhận hoặc khả năng hoàn tác, không chỉ xử lý bố cục.
+For example, a well-sized button can still be problematic if clicking it triggers an irreversible financial operation. In that case, a confirmation step or undo capability must be considered, not just layout tweaks.
 
-### 5.2. Bối cảnh làm thay đổi định nghĩa của «dễ dùng»
+### 5.2. Context Changes the Definition of "Easy to Use"
 
-Cùng là tìm thông tin, trải nghiệm trên máy tính ở bàn làm việc khác với trải nghiệm trên điện thoại trong lúc di chuyển. Trong ngữ cảnh thứ hai, người dùng dễ bị gián đoạn, có thể dùng một tay, mạng không ổn định và khó nhớ nội dung màn hình trước. Hệ quả có thể là:
+Even when performing the same information lookup, the experience on a desktop at a desk differs from using a phone while commuting. In the second context, users are easily interrupted, may use one hand, have unstable connectivity, and struggle to remember content from previous screens. Possible consequences include:
 
-- Cho biết người dùng đang ở bước nào và còn những gì cần làm.
-- Không bắt nhập lại toàn bộ nếu mất kết nối ngắn hạn.
-- Tránh buộc người dùng ghi nhớ mã hoặc giá trị từ màn hình trước.
-- Thông báo đã nhận yêu cầu hay chưa, nhất là với thao tác tạo dữ liệu.
-- Cho phép xem lại thông tin trước khi xác nhận tác vụ có rủi ro.
+- Showing which step the user is on and what remains to be done.
+- Avoiding forcing full re-entry after a brief connection drop.
+- Avoiding forcing users to memorize codes or values from a previous screen.
+- Indicating whether a request has been received, especially for data-creating actions.
+- Allowing users to review information before confirming risky tasks.
 
-Đây là các giả thuyết thiết kế hợp lý dựa trên ngữ cảnh; cần quan sát và thử nghiệm để xác định mức ưu tiên thực tế.
+These are reasonable design hypotheses grounded in context; observation and testing are needed to determine actual priorities.
 
-### 5.3. Khả năng tiếp cận là một phần của ngữ cảnh
+### 5.3. Accessibility Is Part of Context
 
-Người dùng có thể tương tác bằng bàn phím, thao tác chạm, chuột, công nghệ đọc màn hình hoặc phóng to nội dung. Ngoài những nhu cầu hỗ trợ dài hạn, ai cũng có thể gặp **giới hạn tạm thời**: tay bị thương, màn hình dưới nắng, kết nối chậm hoặc môi trường ồn.
+Users may interact using a keyboard, touch gestures, mouse, screen reader, or content magnification. Beyond long-term support needs, anyone can experience **temporary limitations**: an injured hand, a screen in bright sunlight, a slow connection, or a noisy environment.
 
-Thiết kế có tính tiếp cận không chỉ là bổ sung một chế độ đặc biệt. Ngay từ yêu cầu cơ bản, cần suy nghĩ về:
+Accessible design is not merely adding a special mode. Right from baseline requirements, consider:
 
-- Nội dung và nhãn có nghĩa khi đọc bằng trình đọc màn hình.
-- Điều khiển bằng bàn phím và chỉ báo vị trí focus.
-- Thông tin quan trọng không chỉ được biểu thị bằng màu sắc.
-- Tương phản, phóng to chữ và bố cục khi kích thước hiển thị thay đổi.
-- Thông báo lỗi giải thích cách sửa; thời hạn thao tác phù hợp ngữ cảnh.
-- Hạn chế chuyển động gây mất tập trung, hỗ trợ tùy chọn giảm chuyển động khi cần.
+- Meaningful content and labels when read by a screen reader.
+- Keyboard operation and visible focus indicators.
+- Important information not conveyed by color alone.
+- Contrast, text zoom, and layout adaptation when display sizes change.
+- Error messages explaining how to fix issues; context-appropriate time limits.
+- Limiting distracting motion and supporting reduced-motion preferences when needed.
 
-Với sản phẩm web, các hướng dẫn như **WCAG** cung cấp tiêu chí kiểm chứng khả năng tiếp cận. Tuy nhiên, đạt một danh sách tiêu chí kỹ thuật vẫn cần được bổ sung bằng thử nghiệm nhiệm vụ với người sử dụng công nghệ hỗ trợ.
+For web products, guidelines such as **WCAG** provide testable accessibility criteria. However, passing a technical checklist still needs to be supplemented by task testing with people who use assistive technologies.
 
-## 6. Mục tiêu giao diện: từ «đẹp» đến giá trị kiểm chứng được
+## 6. Interface Goals: From "Pretty" to Verifiable Value
 
-Một **mục tiêu giao diện** diễn tả chất lượng mà hệ thống cần hỗ trợ khi người dùng thực hiện nhiệm vụ trong ngữ cảnh xác định. Không nên chỉ ghi «hiện đại», «thân thiện» hoặc «dễ dùng» nếu chưa nêu cách kiểm tra.
+An **interface goal** describes a quality the system must support when users perform a task in a defined context. Avoid writing only "modern", "friendly", or "easy to use" without stating how to verify it.
 
-Trong HCI, **usability (tính khả dụng)** thường được phân tích theo:
+In HCI, **usability** is commonly analyzed along three dimensions:
 
-1. **Effectiveness (hiệu lực):** người dùng đạt mục tiêu chính xác và đầy đủ đến mức nào.
-2. **Efficiency (hiệu suất sử dụng):** họ cần bao nhiêu thời gian, công sức hoặc tài nguyên để đạt kết quả.
-3. **Satisfaction (sự hài lòng):** cảm nhận, mức độ thoải mái và sự chấp nhận của người dùng trong ngữ cảnh đó.
+1. **Effectiveness:** how accurately and completely users achieve their goals.
+2. **Efficiency:** how much time, effort, or resources they need to achieve the result.
+3. **Satisfaction:** the user's perception, comfort, and acceptability in that context.
 
-Ba khía cạnh này gắn với cách nhìn về usability trong **ISO 9241-11**. Bên cạnh đó, tùy sản phẩm còn cần xem xét khả năng học, khả năng ghi nhớ, phòng tránh và phục hồi lỗi, khả năng tiếp cận, tính đáng tin cậy, bảo mật và quyền riêng tư.
+These three dimensions align with the view of usability in **ISO 9241-11**. Additionally, depending on the product, learnability, memorability, error prevention and recovery, accessibility, trustworthiness, security, and privacy should also be considered.
 
-| Mục tiêu | Câu hỏi kiểm tra | Ví dụ chỉ số |
+| Goal | Verification Question | Example Metric |
 |---|---|---|
-| Hoàn thành đúng | Người dùng có đặt đúng bác sĩ, giờ và người được khám? | Tỷ lệ hoàn thành nhiệm vụ chính xác |
-| Làm nhanh và ít nỗ lực | Cần bao lâu và bao nhiêu thao tác có ý nghĩa? | Thời gian hoàn thành, số lần quay lại sửa |
-| Hiểu được trạng thái | Người dùng có biết hồ sơ đang chờ hay đã xác nhận? | Tỷ lệ trả lời đúng câu hỏi trạng thái |
-| Phòng tránh lỗi | Có bao nhiêu lần chọn nhầm hoặc nhập sai? | Số lỗi nghiêm trọng trên mỗi nhiệm vụ |
-| Phục hồi được | Người dùng có sửa lỗi mà không bắt đầu lại? | Tỷ lệ phục hồi thành công |
-| Tiếp cận được | Các cách tương tác cần thiết có thực hiện được nhiệm vụ? | Hoàn thành bằng bàn phím/trình đọc màn hình |
-| Tin cậy và an toàn | Người dùng có hiểu dữ liệu nào được gửi, chia sẻ? | Tỷ lệ hiểu đúng xác nhận/quyền dữ liệu |
-| Hài lòng | Trải nghiệm được đánh giá ra sao, vì sao? | Câu hỏi sau tác vụ và nhận xét định tính |
+| Accurate completion | Did the user book the right doctor, time, and patient? | Accurate task completion rate |
+| Fast with low effort | How long and how many meaningful actions did it take? | Completion time, number of backtracks/edits |
+| Understand status | Does the user know whether the request is pending or confirmed? | Accuracy rate on status comprehension questions |
+| Prevent errors | How many wrong selections or invalid entries occurred? | Critical errors per task |
+| Recoverable | Can the user fix an error without starting over? | Successful recovery rate |
+| Accessible | Can required interaction modes complete the task? | Completion using keyboard/screen reader |
+| Trustworthy and safe | Does the user understand what data is sent or shared? | Comprehension rate for confirmations/data permissions |
+| Satisfaction | How is the experience rated, and why? | Post-task ratings and qualitative feedback |
 
-Không có một chỉ số duy nhất đại diện toàn bộ chất lượng. Thời gian hoàn thành thấp nhưng tỷ lệ chọn nhầm cao không phải thành công; số lượt nhấn ít nhưng người dùng không hiểu trạng thái cũng có vấn đề.
+No single metric represents overall quality. Low completion time with a high rate of wrong selections is not success; fewer clicks while users fail to understand the status is also problematic.
 
-### 6.1. Phân biệt mục tiêu người dùng, mục tiêu tổ chức và mục tiêu kỹ thuật
+### 6.1. Distinguishing User Goals, Organizational Goals, and Technical Goals
 
-Ba loại mục tiêu có liên hệ nhưng không trùng nhau:
+These three goal types are related but do not overlap completely:
 
-- **Mục tiêu người dùng:** đặt được một lịch khám phù hợp và rõ ràng.
-- **Mục tiêu tổ chức:** giảm công việc xác minh thủ công hoặc giảm tỷ lệ không đến khám.
-- **Mục tiêu kỹ thuật:** phản hồi trong giới hạn độ trễ, bảo đảm khả dụng và bảo vệ dữ liệu.
+- **User goal:** book a suitable and clear appointment.
+- **Organizational goal:** reduce manual verification work or lower no-show rates.
+- **Technical goal:** respond within latency limits, ensure availability, and protect data.
 
-Thiết kế cần cân bằng và làm rõ xung đột. Ví dụ, giảm số bước có thể giúp tốc độ nhưng nếu bỏ màn hình xác nhận ở thao tác có rủi ro, tỷ lệ sai có thể tăng. Thêm nhiều trường dữ liệu có thể phục vụ vận hành nhưng làm người dùng không hoàn thành nhiệm vụ.
+Design must balance and make trade-offs explicit. For instance, reducing steps can improve speed, but removing a confirmation screen on a high-risk operation may increase error rates. Adding many data fields may serve operations but prevent users from completing the task.
 
-**Trải nghiệm người dùng (UX)** rộng hơn usability ở một màn hình: nó có thể bao gồm kỳ vọng trước khi dùng, cảm nhận trong quá trình sử dụng, niềm tin và hậu quả sau khi hoàn tất. Một biểu mẫu dùng được vẫn tạo trải nghiệm kém nếu lịch đặt thành công nhưng thông tin đến nơi khám mơ hồ.
+**User experience (UX)** is broader than single-screen usability: it can include expectations before use, perceptions during use, trust, and consequences after completion. A usable form still creates a poor experience if the booking succeeds yet arrival instructions are vague.
 
-### 6.2. Viết mục tiêu có phạm vi và ngưỡng đo
+### 6.2. Writing Scoped Goals With Measurable Thresholds
 
-Thay vì:
+Instead of:
 
-> «Giao diện đặt lịch phải đơn giản, trực quan và nhanh.»
+> "The booking interface must be simple, intuitive, and fast."
 
-Hãy dùng một phát biểu có thể kiểm tra:
+Use a testable statement:
 
-> «Trong bài kiểm thử với người tự đặt lịch lần đầu trên điện thoại, ít nhất 9/10 người tham gia hoàn thành việc đặt đúng ngày, giờ và người được khám mà không cần trợ giúp; thời gian trung vị không quá 4 phút. Khi máy chủ không xác nhận được, giao diện không được hiển thị nhầm là đã đặt lịch thành công.»
+> "In a test with first-time self-booking users on mobile phones, at least 9/10 participants complete booking the right date, time, and patient without assistance; median time does not exceed 4 minutes. When the server cannot confirm, the interface must not falsely display that the booking succeeded."
 
-Các ngưỡng **9/10** và **4 phút** ở đây là **mục tiêu giả định để minh họa cách viết**, không phải tiêu chuẩn phổ quát hay kết quả đo thực tế. Khi triển khai, cần xác định độ khó nhiệm vụ, cách chọn mẫu, dữ liệu gốc và giới hạn kinh doanh để chọn ngưỡng hợp lý.
+The **9/10** and **4 minutes** thresholds here are **hypothetical targets to illustrate how to write goals**, not universal standards or actual test results. In practice, task difficulty, sampling method, baseline data, and business constraints should determine reasonable thresholds.
 
-## 7. Nghiên cứu nhu cầu: quan sát trước khi khẳng định
+## 7. Needs Research: Observe Before Asserting
 
-Giả định của nhóm thiết kế rất dễ khác với hành vi thật. Nghiên cứu người dùng giúp tìm hiểu **vì sao** họ hành động, khó khăn xuất hiện ở đâu, và điều kiện nào làm thay đổi kết quả.
+A design team's assumptions can easily diverge from real behavior. User research helps uncover **why** users act as they do, where difficulties arise, and which conditions change outcomes.
 
-| Phương pháp | Phù hợp khi | Điểm cần lưu ý |
+| Method | Best Used When | Key Caveats |
 |---|---|---|
-| Phỏng vấn | Cần biết mục tiêu, cách hiểu, kinh nghiệm và động cơ | Điều người tham gia kể có thể khác hành vi thực tế |
-| Quan sát tại ngữ cảnh sử dụng | Cần hiểu thao tác, gián đoạn, công cụ phụ và môi trường | Cần sự đồng ý và hạn chế ghi dữ liệu nhạy cảm |
-| Phân tích nhiệm vụ | Cần mô tả các bước, điều kiện, rẽ nhánh và lỗi | Kiểm tra mô hình với người làm việc thực tế |
-| Nhật ký sử dụng (diary study) | Hành vi kéo dài theo ngày/tuần, khó quan sát một lần | Kết quả phụ thuộc mức độ ghi chép và duy trì |
-| Khảo sát | Cần đánh giá phân bố ý kiến hay nhu cầu trên mẫu lớn hơn | Câu hỏi dẫn dắt và mẫu lệch có thể làm kết quả sai |
-| Phân tích dữ liệu sản phẩm | Cần thấy hành vi tổng hợp và điểm rời luồng | Không tự giải thích được động cơ hoặc trải nghiệm bên trong |
-| Kiểm thử khả dụng | Cần biết người dùng có thực hiện được tác vụ trên mẫu giao diện hay không | Nhiệm vụ và điều kiện thử phải giống thực tế ở mức đủ dùng |
+| Interviews | Needing goals, mental models, experience, and motivations | What participants report may differ from actual behavior |
+| Contextual observation | Needing to understand actions, interruptions, external tools, and environment | Requires consent and minimizing capture of sensitive data |
+| Task analysis | Needing to map steps, conditions, branches, and errors | Validate the model with people doing the real work |
+| Diary study | Behavior spans days/weeks, hard to observe in one session | Results depend on participant logging and retention |
+| Surveys | Assessing distribution of opinions or needs across a larger sample | Leading questions and biased samples can skew results |
+| Product analytics | Seeing aggregate behavior and drop-off points | Cannot explain underlying motivations or internal experience alone |
+| Usability testing | Determining whether users can complete tasks on an interface prototype | Tasks and conditions must be realistic enough |
 
-### 7.1. Hỏi về trải nghiệm cụ thể thay vì nhận ý kiến chung
+### 7.1. Ask About Concrete Experiences Rather Than General Opinions
 
-Một số câu hỏi hữu ích:
+Useful questions include:
 
-- «Lần gần nhất bạn đặt lịch khám diễn ra như thế nào, từ lúc bắt đầu đến khi nhận xác nhận?»
-- «Bạn cần biết những gì trước khi quyết định chọn một giờ?»
-- «Có lúc nào bạn không chắc thao tác đã thành công hay chưa? Bạn đã làm gì?»
-- «Trong tình huống mất mạng giữa chừng, bạn thường thử lại hay liên hệ trực tiếp?»
-- «Bạn đã dùng những thông tin hoặc công cụ nào bên ngoài ứng dụng?»
+- "How did the last time you booked an appointment go, from start to receiving confirmation?"
+- "What do you need to know before deciding on a time slot?"
+- "Was there a time you weren't sure whether an action succeeded? What did you do?"
+- "When the connection drops midway, do you usually retry or contact support directly?"
+- "What external information or tools outside the app did you use?"
 
-Hạn chế câu hỏi dẫn dắt như «Bạn có thích một nút đặt lịch lớn màu xanh không?». Câu trả lời thích/không thích chưa cho biết giải pháp ấy có giúp hoàn thành nhiệm vụ hay không.
+Avoid leading questions such as "Would you like a big green booking button?". A like/dislike answer does not tell you whether that solution helps complete the task.
 
-### 7.2. Phân biệt dữ liệu, diễn giải và giả thuyết
+### 7.2. Distinguishing Data, Interpretation, and Hypotheses
 
-Ví dụ sau khi quan sát:
+Example after observation:
 
-- **Quan sát:** 4 trong 6 người tham gia quay lại màn hình chọn giờ để đọc lại địa điểm khám.
-- **Diễn giải khả dĩ:** người dùng cần kiểm tra đồng thời thời gian và địa điểm trước xác nhận.
-- **Giả thuyết thiết kế:** hiển thị địa điểm ngay trên màn hình tóm tắt có thể giảm việc quay lại.
-- **Cách kiểm tra:** so sánh tỷ lệ quay lại và tỷ lệ chọn sai địa điểm trong bài thử tiếp theo.
+- **Observation:** 4 out of 6 participants went back to the time-selection screen to re-read the clinic location.
+- **Possible interpretation:** users need to verify time and location together before confirming.
+- **Design hypothesis:** displaying the location directly on the summary screen may reduce backtracking.
+- **How to test:** compare backtrack rate and wrong-location selection rate in the next test round.
 
-Sáu người tham gia có thể giúp phát hiện vấn đề nhưng không đủ để suy ra một tỷ lệ chính xác cho toàn bộ người dùng. Cần ghi rõ kích thước mẫu, nguồn tuyển chọn và bối cảnh khi báo cáo.
+Six participants can reveal issues, but are not enough to infer an exact rate for the entire user population. Always report sample size, recruitment source, and context.
 
-Khi nghiên cứu, thu thập **tối thiểu dữ liệu cần thiết**, bảo vệ thông tin nhận dạng và thông tin nhạy cảm, xin đồng ý phù hợp và cho phép người tham gia dừng thử nghiệm. Trong lĩnh vực khám chữa bệnh, tránh lưu dữ liệu bệnh án thật vào bản thử nghiệm hoặc bản ghi màn hình nếu không có cơ sở và biện pháp bảo vệ tương ứng.
+During research, collect **the minimum necessary data**, protect personally identifiable and sensitive information, obtain proper consent, and allow participants to stop testing. In healthcare domains, avoid storing real patient records in prototypes or screen recordings without appropriate legal basis and safeguards.
 
-## 8. Từ nghiên cứu đến persona, kịch bản và công việc cần hoàn thành
+## 8. From Research to Personas, Scenarios, and Jobs to Be Done
 
-Thông tin nghiên cứu thường nhiều và rời rạc. Các mô hình như persona, kịch bản và bản đồ hành trình giúp nhóm thiết kế giữ trọng tâm trên tình huống sử dụng.
+Research findings are often voluminous and fragmented. Models such as personas, scenarios, and journey maps help the design team stay focused on real usage situations.
 
-**Persona** là hình mẫu tổng hợp đại diện cho một nhóm nhu cầu/hành vi có bằng chứng; nó không phải một người thật và không nên được tạo chỉ bằng suy đoán.
+A **persona** is a synthesized archetype representing an evidence-backed group of needs/behaviors; it is not a real person and should not be invented purely from guesswork.
 
-Ví dụ persona **minh họa, chưa được xác thực**:
+Example of an **illustrative, unvalidated** persona:
 
-| Thuộc tính | Nội dung |
+| Attribute | Content |
 |---|---|
-| Vai trò | Người dùng tự đặt lịch khám lần đầu |
-| Mục tiêu | Biết chắc bác sĩ, địa điểm và thời gian khám phù hợp |
-| Rào cản | Không quen thuật ngữ chuyên khoa; khó biết lịch đã xác nhận hay chỉ đang chờ |
-| Ngữ cảnh | Điện thoại, có thể đang di chuyển và bị gián đoạn |
-| Hỗ trợ cần thiết | Từ ngữ rõ ràng, tóm tắt lịch, thông báo trạng thái và cách sửa thông tin |
+| Role | First-time self-booking user |
+| Goal | Be certain of the right doctor, location, and appointment time |
+| Barriers | Unfamiliar with specialty terms; unsure whether appointment is confirmed or just pending |
+| Context | Mobile phone, possibly on the move and interrupted |
+| Support needed | Plain wording, booking summary, clear status messages, and a way to edit details |
 
-Persona không nên được hiểu là «mọi người mới đều như vậy». Để tránh thiết kế theo giả định hẹp, cần bổ sung dữ liệu và tình huống trái với persona ban đầu.
+A persona should not be interpreted as "every beginner is like this". To avoid designing around narrow assumptions, supplement it with data and edge cases that challenge the initial persona.
 
-**Kịch bản (scenario)** kể một tình huống có mục tiêu, ngữ cảnh và kết quả:
+A **scenario** tells a story with a goal, context, and outcome:
 
-> «Minh cần đặt lịch cho mẹ vào buổi sáng. Minh đang dùng điện thoại tại nơi làm việc và chỉ có vài phút. Minh cần biết mình đang nhập thông tin cho ai, chọn được giờ còn trống và kiểm tra lại tên người được khám trước khi xác nhận.»
+> "Minh needs to book a morning appointment for her mother. Minh is using her phone at work and only has a few minutes. Minh needs to know whose details she is entering, pick an open slot, and double-check the patient's name before confirming."
 
-**Jobs to be done** mô tả «công việc» người dùng muốn hệ thống giúp hoàn thành, chẳng hạn:
+**Jobs to be done** describe the "job" the user hires the system to accomplish, for example:
 
-> «Khi cần sắp xếp lịch khám giữa lịch làm việc bận rộn, tôi muốn nhìn thấy ngay các khung giờ có thể đến và nhận xác nhận rõ ràng, để chủ động lên kế hoạch mà không phải gọi điện kiểm tra.»
+> "When scheduling a checkup amid a busy workday, I want to immediately see slots I can attend and receive a clear confirmation, so I can plan ahead without calling to verify."
 
-Ba cách mô tả bổ sung cho nhau:
+The three descriptions complement one another:
 
-- Persona: **ai** có kiểu nhu cầu và rào cản nào.
-- Scenario: **điều gì diễn ra** trong hoàn cảnh cụ thể.
-- Job to be done: **tiến bộ/kết quả** người dùng đang cố đạt.
+- Persona: **who** has what kinds of needs and barriers.
+- Scenario: **what happens** in a concrete situation.
+- Job to be done: **progress/outcome** the user is trying to achieve.
 
-Không phải dự án nào cũng cần tạo đủ ba tài liệu; chỉ tạo công cụ mô hình hóa thực sự hỗ trợ ra quyết định.
+Not every project needs all three artifacts; create only the modeling tools that genuinely support decision-making.
 
-## 9. Luồng nhiệm vụ và trạng thái hệ thống
+## 9. Task Flows and System State
 
-Một **task flow** mô tả những bước chính người dùng trải qua để đạt mục tiêu. Khi chuyển từ nhu cầu sang thiết kế, cần mô tả rõ trạng thái hệ thống và ngoại lệ, vì cùng một nút «Xác nhận» có thể dẫn đến nhiều kết quả.
+A **task flow** describes the key steps a user takes to reach a goal. When moving from needs to design, system states and exceptions must be specified clearly, because the same "Confirm" button can lead to multiple outcomes.
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu: cần đặt lịch khám"] --> B["Chọn bác sĩ/chuyên khoa"]
-    B --> C["Xem giờ còn trống"]
-    C --> D["Chọn khung giờ và người được khám"]
-    D --> E["Kiểm tra tóm tắt"]
-    E --> F{"Thông tin đúng?"}
-    F -->|"Chưa đúng"| D
-    F -->|"Đúng"| G["Gửi yêu cầu đặt lịch"]
-    G --> H{"Kết quả xử lý?"}
-    H -->|"Đã xác nhận"| I["Hiển thị mã lịch, giờ, địa điểm"]
-    H -->|"Hết chỗ / lỗi hợp lệ"| J["Giải thích, cho chọn giờ khác"]
+    A["Start: need to book an appointment"] --> B["Choose doctor / specialty"]
+    B --> C["View available slots"]
+    C --> D["Select time slot and patient"]
+    D --> E["Review summary"]
+    E --> F{"Information correct?"}
+    F -->|"Incorrect"| D
+    F -->|"Correct"| G["Submit booking request"]
+    G --> H{"Processing outcome?"}
+    H -->|"Confirmed"| I["Display booking code, time, location"]
+    H -->|"Slot taken / validation error"| J["Explain and allow choosing another slot"]
     J --> C
-    H -->|"Chưa rõ kết quả / timeout"| K["Tra cứu trạng thái yêu cầu"]
-    K --> L{"Đã có kết quả?"}
-    L -->|"Đã xác nhận"| I
-    L -->|"Chưa thể xác định"| M["Thông báo rõ và cách tiếp tục an toàn"]
+    H -->|"Unknown result / timeout"| K["Look up request status"]
+    K --> L{"Result available?"}
+    L -->|"Confirmed"| I
+    L -->|"Cannot determine yet"| M["Clear notice and safe way to continue"]
 ~~~
 
-Sơ đồ bộc lộ hai yêu cầu quan trọng:
+This diagram exposes two critical requirements:
 
-1. Hết chỗ là một **trường hợp nghiệp vụ** cần được giải thích để người dùng chọn phương án khác.
-2. Timeout phía máy khách **không chứng minh** rằng hệ thống chưa ghi lịch. Gửi lại yêu cầu tạo lịch một cách mù quáng có thể làm trùng lịch; cần tra cứu trạng thái hoặc dùng cơ chế định danh yêu cầu phù hợp.
+1. A slot becoming unavailable is a **business case** that must be explained so the user can choose another option.
+2. A client-side timeout **does not prove** the system failed to record the appointment. Blindly resending a creation request can cause duplicate bookings; status lookup or an appropriate request-identification mechanism is required.
 
-Đây là điểm nối HCI với khoa học máy tính: cách thiết kế giao diện phụ thuộc vào **máy trạng thái**, **giao dịch dữ liệu**, **tính nhất quán** và **xử lý lỗi** bên dưới. Một thông báo «Thành công» phải dựa trên trạng thái thực sự được xác nhận, không chỉ dựa vào việc người dùng đã nhấn nút.
+This is where HCI connects to computer science: interface design depends on the underlying **state machine**, **data transactions**, **consistency**, and **error handling**. A "Success" message must rely on genuinely confirmed state, not merely on the user having clicked a button.
 
-### 9.1. Chuyển yêu cầu người dùng thành mô hình trạng thái
+### 9.1. Translating User Requirements Into a State Model
 
-Ví dụ mô hình dữ liệu đơn giản cho một yêu cầu đặt lịch:
+Example simple data model for a booking request:
 
 ~~~json
 {
@@ -359,44 +359,44 @@ Ví dụ mô hình dữ liệu đơn giản cho một yêu cầu đặt lịch:
 }
 ~~~
 
-Các trạng thái có thể gồm `draft`, `pending`, `confirmed`, `rejected`, `cancelled` theo quy trình thực tế. Giao diện phải diễn giải từng trạng thái bằng ngôn ngữ người dùng hiểu, ví dụ «Đang chờ xác nhận» thay cho «Pending». Tên và cấu trúc trường là minh họa, không phải chuẩn chung.
+States may include `draft`, `pending`, `confirmed`, `rejected`, and `cancelled` according to the real workflow. The interface must translate each state into language users understand, such as "Awaiting confirmation" instead of "Pending". Field names and structure are illustrative, not a universal standard.
 
-Một hành động của người dùng có thể cần:
+A user action may require:
 
-- **Kiểm tra đầu vào:** dữ liệu hợp lệ trước khi gửi.
-- **Xác nhận của máy chủ:** biết thao tác có được lưu thành công không.
-- **Phản hồi tiến trình:** tránh người dùng bấm nhiều lần vì không thấy gì xảy ra.
-- **Phục hồi khi lỗi:** giữ dữ liệu đã nhập, cung cấp cách sửa hoặc liên hệ hỗ trợ.
-- **Trạng thái sau tác vụ:** người dùng có mã xác nhận, địa điểm, thời gian, cách đổi/hủy.
+- **Input validation:** data is valid before sending.
+- **Server confirmation:** knowing whether the action was saved successfully.
+- **Progress feedback:** preventing repeated clicks when nothing appears to happen.
+- **Error recovery:** preserving entered data, offering a way to fix it or contact support.
+- **Post-task state:** user has confirmation code, location, time, and how to reschedule/cancel.
 
-Đối với thao tác tạo hay thanh toán, cơ chế chống xử lý trùng và logic phục hồi cần được giải quyết ở **phía hệ thống**, không chỉ bằng cách vô hiệu hóa nút trên giao diện.
+For creation or payment operations, deduplication mechanisms and recovery logic must be solved on the **system side**, not only by disabling a button in the UI.
 
-## 10. Biến thông tin người dùng, nhiệm vụ và ngữ cảnh thành yêu cầu thiết kế
+## 10. Turning User, Task, and Context Information Into Design Requirements
 
-Một yêu cầu tốt có thể truy ngược về bằng chứng hoặc giả thuyết, chỉ ra tình huống áp dụng và có cách xác minh.
+A good requirement can be traced back to evidence or a hypothesis, specifies the applicable situation, and has a verification method.
 
-| Bằng chứng / giả thuyết | Vấn đề cần giải quyết | Yêu cầu giao diện | Cách kiểm tra |
+| Evidence / Hypothesis | Problem to Solve | Interface Requirement | How to Verify |
 |---|---|---|---|
-| Người dùng phải so sánh giờ và địa điểm | Dễ chọn sai địa điểm | Hiển thị giờ, bác sĩ, địa điểm trong một tóm tắt trước xác nhận | Quan sát lỗi chọn sai trong tác vụ |
-| Người dùng có thể mất kết nối | Không biết yêu cầu đã được lưu | Phân biệt đang gửi, đã xác nhận, chưa rõ kết quả | Kiểm thử mô phỏng timeout sau xử lý |
-| Người dùng có thể đặt hộ | Có nguy cơ nhầm thông tin cá nhân | Hiển thị rõ tên người được khám; xác minh quyền hợp lệ | Bài thử đặt hộ, kiểm tra sai danh tính |
-| Người dùng dùng bàn phím | Khó tiếp cận thành phần chỉ hỗ trợ chạm | Thứ tự focus, điều khiển và nhãn đúng ngữ nghĩa | Kiểm thử hoàn thành chỉ với bàn phím |
-| Người dùng có thể bị gián đoạn | Phải nhập lại dữ liệu | Lưu tiến độ an toàn trong thời hạn phù hợp | Kiểm thử tải lại/tiếp tục tác vụ |
+| Users must compare time and location | Easy to pick the wrong clinic location | Display time, doctor, and location in one summary before confirmation | Observe wrong-location errors during task |
+| Users may lose connectivity | Unsure whether request was saved | Distinguish sending, confirmed, and unknown outcome | Simulate timeout after server processing |
+| Users may book for someone else | Risk of mixing up personal details | Clearly display patient name; verify appropriate permissions | Proxy-booking test, check identity mix-ups |
+| Users use a keyboard | Hard to reach touch-only components | Logical focus order, controls, and semantic labels | Keyboard-only completion test |
+| Users may be interrupted | Having to re-enter data | Safely preserve progress within an appropriate time window | Reload/resume task test |
 
-### 10.1. Ví dụ một yêu cầu kiểm chứng được
+### 10.1. Example of a Verifiable Requirement
 
-**Yêu cầu:** «Khi người dùng gửi lịch hẹn, hệ thống phải hiển thị trạng thái đang xử lý, chỉ thông báo xác nhận khi có kết quả xác thực từ máy chủ và cung cấp cơ chế tra cứu nếu yêu cầu bị timeout.»
+**Requirement:** "When a user submits an appointment, the system must display a processing state, show confirmation only upon verified confirmation from the server, and provide a status lookup mechanism if the request times out."
 
-**Kiểm chứng:** gây lỗi mất phản hồi sau khi máy chủ đã tạo lịch; giao diện không hiển thị thất bại chắc chắn khi kết quả còn chưa rõ, không tự tạo lịch thứ hai và hướng dẫn người dùng kiểm tra trạng thái.
+**Verification:** inject a lost-response failure after the server creates the appointment; the interface must not show a definite failure while the outcome is unknown, must not automatically create a second booking, and must guide the user to check status.
 
-Yêu cầu trên kết nối mục tiêu «biết chắc lịch đã đặt» với **thiết kế tương tác** và **tính đúng đắn của trạng thái phía máy chủ**.
+This requirement connects the goal "know for sure the appointment is booked" with **interaction design** and **server-side state correctness**.
 
-### 10.2. Ví dụ từ mục tiêu khả năng tiếp cận đến cấu trúc HTML
+### 10.2. Example From Accessibility Goal to HTML Structure
 
-Với giao diện web, một ô nhập nên có nhãn liên kết tường minh và thông báo lỗi có thể được công nghệ hỗ trợ đọc. Đoạn mã rút gọn:
+For a web interface, an input field should have an explicitly associated label and error messages readable by assistive technology. Abbreviated snippet:
 
 ~~~html
-<label for="appointment-date">Ngày khám</label>
+<label for="appointment-date">Appointment date</label>
 <input
   id="appointment-date"
   name="appointment-date"
@@ -404,189 +404,189 @@ Với giao diện web, một ô nhập nên có nhãn liên kết tường minh 
   required
   aria-describedby="date-help"
 />
-<p id="date-help">Chọn ngày còn nhận lịch.</p>
+<p id="date-help">Select a date with available appointments.</p>
 ~~~
 
-Ví dụ này minh họa **liên hệ giữa nhãn và trường nhập**; nó chưa đủ làm một biểu mẫu hoàn chỉnh. Trong sản phẩm thực, cần bổ sung kiểm tra dữ liệu, thông báo lỗi có liên kết đến trường sai, hỗ trợ bàn phím, quản lý focus và cách thông báo kết quả xác nhận. Tính hữu dụng của kiểu nhập ngày cũng cần thử trên thiết bị và với nhóm người dùng mục tiêu.
+This example illustrates **the association between a label and an input field**; it is not yet sufficient as a complete form. In a real product, add data validation, error messages linked to invalid fields, keyboard support, focus management, and confirmation announcement. The usability of date inputs also needs testing on target devices and with target user groups.
 
-## 11. Đo lường: biết giao diện có đạt mục tiêu hay không
+## 11. Measurement: Knowing Whether the Interface Meets Its Goals
 
-Một thiết kế có thể được đánh giá qua **quan sát định tính** (người dùng lúng túng ở đâu, vì sao) và **dữ liệu định lượng** (bao nhiêu người hoàn thành, mất bao lâu). Hai loại dữ liệu trả lời các câu hỏi khác nhau.
+A design can be evaluated through **qualitative observation** (where users get confused and why) and **quantitative data** (how many complete it, how long it takes). Both types of data answer different questions.
 
-### 11.1. Xác định nhiệm vụ, mẫu thử và cách tính
+### 11.1. Defining Tasks, Test Samples, and Calculations
 
-Giả sử thử nghiệm nhiệm vụ «đặt lịch cho người thân trên điện thoại» với 12 người tham gia. Định nghĩa:
+Suppose we test the task "book an appointment for a relative on a phone" with 12 participants. Definitions:
 
-- **Hoàn thành đúng:** tạo được đúng một lịch hẹn cho đúng người, bác sĩ, ngày và giờ.
-- **Tự hoàn thành:** không cần người điều phối gợi ý vị trí hay bước tiếp theo.
-- **Thời gian:** tính từ khi bắt đầu nhiệm vụ đến khi người dùng nhận ra kết quả đã xác nhận.
-- **Lỗi nghiêm trọng:** tạo sai người được khám, sai giờ hoặc thực hiện trùng mà người dùng không phát hiện.
+- **Accurate completion:** creating exactly one appointment for the right person, doctor, date, and time.
+- **Unassisted completion:** without the facilitator hinting at UI locations or next steps.
+- **Time:** measured from task start until the user recognizes the confirmed outcome.
+- **Critical error:** booking the wrong patient, wrong time, or creating a duplicate without the user noticing.
 
-Ví dụ giả định có 9/12 người tự hoàn thành đúng:
+Hypothetical example where 9/12 participants complete accurately without assistance:
 
 \[
-\text{Tỷ lệ hoàn thành đúng} = \frac{9}{12}\times 100\% = 75\%.
+\text{Accurate completion rate} = \frac{9}{12}\times 100\% = 75\%.
 \]
 
-Con số **75% chỉ minh họa cách tính**, không phải dữ liệu nghiên cứu hay ngưỡng chất lượng mặc định. Với mẫu 12 người, tỷ lệ quan sát có mức bất định cao và không nên dùng một mình để suy ra kết quả toàn bộ khách hàng.
+The figure **75% only illustrates the calculation**, not real research data or a default quality threshold. With a sample of 12 people, observed rates carry high uncertainty and should not be used alone to generalize to all customers.
 
-### 11.2. Các chỉ số đi cùng nhau
+### 11.2. Metrics Work Together
 
-| Chỉ số | Điều nó giúp phát hiện | Giới hạn cần nhớ |
+| Metric | What It Helps Reveal | Limitations to Remember |
 |---|---|---|
-| Tỷ lệ hoàn thành đúng | Nhiệm vụ có đạt mục tiêu hay không | Phải xác định «đúng» từ trước |
-| Thời gian hoàn thành | Mức nỗ lực, tốc độ | Nhanh nhưng sai không phải tốt |
-| Tỷ lệ lỗi và lỗi nghiêm trọng | Điểm dễ nhầm, nguy cơ hậu quả | Không nên đánh đồng mọi lỗi |
-| Tỷ lệ cần trợ giúp | Nơi giao diện thiếu tự giải thích | Người điều phối phải có quy tắc hỗ trợ nhất quán |
-| Số lần quay lại, sửa dữ liệu | Vướng mắc của luồng hoặc thiếu thông tin | Có thể là hành vi kiểm tra hợp lý, cần xem ngữ cảnh |
-| Nhận xét sau nhiệm vụ | Cảm nhận, mức tin tưởng và nguyên nhân khó khăn | Người dùng có thể đánh giá tốt dù vừa thao tác sai |
-| Tỷ lệ bỏ dở trong dữ liệu sản phẩm | Điểm rời luồng thực tế | Không biết lý do nếu thiếu nghiên cứu bổ sung |
+| Accurate completion rate | Whether the task achieves its goal | Must define "accurate" beforehand |
+| Completion time | Effort level, speed | Fast but wrong is not good |
+| Error rate & critical errors | Confusion points, consequence risks | Do not treat all errors as equal |
+| Assistance rate | Where the interface fails to be self-explanatory | Facilitators must follow consistent help rules |
+| Backtracks and edits | Workflow friction or missing information | May be reasonable checking behavior; inspect context |
+| Post-task feedback | Perception, trust, and causes of difficulty | Users may rate positively even after making an error |
+| Drop-off rate in product analytics | Actual abandonment points in the flow | Does not explain why without complementary research |
 
-Không nên dùng riêng **tỷ lệ nhấn nút** hoặc **số lượt xem trang** để khẳng định người dùng thành công. Người dùng có thể nhấn nhiều vì giao diện khó hiểu; tỷ lệ chuyển đổi cũng có thể thay đổi do giá, nguồn truy cập hoặc dịch vụ phía sau.
+Do not rely solely on **click-through rate** or **page views** to claim user success. Users may click repeatedly because the interface is confusing; conversion rates can also fluctuate due to pricing, traffic sources, or backend services.
 
-### 11.3. Viết tiêu chí chấp nhận có điều kiện
+### 11.3. Writing Conditional Acceptance Criteria
 
-Một ví dụ mục tiêu trước thử nghiệm, được đánh dấu là **giả định**:
+Example pre-test goals, marked as **hypothetical**:
 
-| Mục tiêu | Ngữ cảnh kiểm thử | Ngưỡng mục tiêu minh họa |
+| Goal | Test Context | Illustrative Target Threshold |
 |---|---|---|
-| Đặt đúng lịch, tự hoàn thành | Người mới, điện thoại phổ biến | Ít nhất 10/12 người |
-| Không tạo lịch trùng khi mất phản hồi | Giả lập mạng lỗi sau xử lý | 0 lịch trùng trong các trường hợp thử |
-| Đọc được trạng thái xác nhận | Sau khi gửi thành công/chờ xác nhận | Tất cả người thử phân biệt đúng hai trạng thái |
-| Hoàn thành bằng bàn phím | Người dùng điều khiển không cần chuột | Mọi bước cốt lõi đều thực hiện được |
+| Accurate, unassisted booking | New users, common mobile phones | At least 10/12 participants |
+| No duplicate booking on lost response | Simulated network failure after processing | 0 duplicate bookings across test cases |
+| Read confirmation status | After submitting confirmed/pending request | All testers distinguish the two states accurately |
+| Keyboard-only completion | Users operating without a mouse | Every core step can be completed |
 
-Các ngưỡng này nên được điều chỉnh theo mức rủi ro và dữ liệu thực tế. Với vấn đề bảo mật, an toàn hoặc tác động tài chính nghiêm trọng, một tỷ lệ trung bình tốt không bù được lỗi nghiêm trọng chưa được xử lý.
+These thresholds should be adjusted based on risk and real data. For security, safety, or severe financial impact, a good average rate does not compensate for an unresolved critical flaw.
 
-## 12. Một quy trình thiết kế lấy con người làm trung tâm
+## 12. A Human-Centered Design Process
 
-Quy trình dưới đây giúp giữ liên hệ giữa khám phá nhu cầu và đánh giá kết quả:
+The process below keeps needs discovery connected with outcome evaluation:
 
 ~~~mermaid
 flowchart LR
-    A["Hiểu người dùng và ngữ cảnh"] --> B["Mô tả nhiệm vụ thực"]
-    B --> C["Xác định mục tiêu, yêu cầu"]
-    C --> D["Phác thảo giao diện / prototype"]
-    D --> E["Thử với người dùng và đo"]
-    E --> F{"Đạt mục tiêu?"}
-    F -->|"Chưa"| A
-    F -->|"Đạt trong phạm vi thử"| G["Triển khai, theo dõi thực tế"]
+    A["Understand users and context"] --> B["Describe real tasks"]
+    B --> C["Define goals and requirements"]
+    C --> D["Sketch interface / prototype"]
+    D --> E["Test with users and measure"]
+    E --> F{"Goals met?"}
+    F -->|"Not yet"| A
+    F -->|"Met within test scope"| G["Deploy and monitor in practice"]
     G --> A
 ~~~
 
-### Bước 1 — Xác định phạm vi và những điều chưa biết
+### Step 1 — Define Scope and Unknowns
 
-Nêu rõ tác vụ cốt lõi, nhóm người dùng liên quan, rủi ro của sai sót, ràng buộc kỹ thuật và các giả định chưa có bằng chứng. Ví dụ: «Người dùng có thể đọc tóm tắt lịch trước khi xác nhận» là một giả định cần kiểm chứng nếu luồng hiện tại chỉ có một nút gửi.
+State core tasks, relevant user groups, error risks, technical constraints, and unverified assumptions. For example: "Users can read the booking summary before confirming" is an assumption to verify if the current flow only has a single submit button.
 
-### Bước 2 — Thu thập bằng chứng
+### Step 2 — Gather Evidence
 
-Quan sát hoặc phỏng vấn trong tình huống phù hợp. Chú ý các trường hợp ít gặp nhưng rủi ro cao: mất mạng, nhầm người được khám, cần đổi lịch, sử dụng công nghệ hỗ trợ.
+Observe or interview in suitable situations. Pay attention to rare but high-risk cases: network drops, wrong patient selection, rescheduling, and assistive technology usage.
 
-### Bước 3 — Lập nhiệm vụ và tiêu chí thành công
+### Step 3 — Define Tasks and Success Criteria
 
-Định nghĩa mục tiêu người dùng, điều kiện bắt đầu, các bước chính, ngoại lệ, trạng thái cuối và thước đo. Đừng biến phương án giao diện đầu tiên thành định nghĩa của nhiệm vụ.
+Define user goals, starting conditions, main steps, exceptions, end states, and metrics. Do not turn the first UI concept into the definition of the task.
 
-### Bước 4 — Tạo bản phác thảo hoặc prototype
+### Step 4 — Create Sketches or Prototypes
 
-Có thể dùng phác thảo giấy, luồng đơn giản hoặc prototype tương tác. Mức độ chi tiết chỉ cần đủ để giải đáp câu hỏi đang kiểm chứng. Trước khi viết nhiều mã, nên kiểm tra nhãn, thứ tự bước, thông tin xác nhận và cách sửa sai.
+Use paper sketches, simple flows, or interactive prototypes. Detail should only be sufficient to answer the question being tested. Before writing extensive code, check labels, step order, confirmation details, and error recovery paths.
 
-### Bước 5 — Kiểm thử với nhiệm vụ cụ thể
+### Step 5 — Test With Concrete Tasks
 
-Đưa cho người tham gia **mục tiêu**, tránh chỉ cách thực hiện. Ví dụ: «Hãy đặt lịch vào sáng thứ Sáu cho người thân của bạn theo dữ liệu giả định này», không phải «Hãy nhấn nút Đặt lịch ở góc trên». Quan sát điểm dừng, cách hiểu thông báo và kết quả cuối.
+Give participants a **goal**, avoiding instructions on how to operate the UI. For example: "Book a Friday morning appointment for your relative using this sample information", rather than "Click the Book button in the top corner". Observe pauses, how messages are interpreted, and final outcomes.
 
-### Bước 6 — Cải tiến và đo lại
+### Step 6 — Refine and Re-Measure
 
-Ưu tiên các vấn đề cản trở hoàn thành hoặc gây hậu quả nghiêm trọng. Thử lại trên các nhóm và ngữ cảnh quan trọng, sau đó theo dõi dữ liệu khi triển khai thật. Hành vi có thể thay đổi theo thời gian, khối lượng dữ liệu và thiết bị mới.
+Prioritize issues that block completion or cause severe consequences. Re-test across key groups and contexts, then monitor data in live deployment. Behavior can shift over time, with data volume, and on new devices.
 
-**Lưu ý về nghiên cứu:** một vài buổi kiểm thử thường giúp phát hiện lỗi cụ thể; không có một con số người tham gia cố định bảo đảm tìm được mọi vấn đề. Cần chọn cỡ mẫu và phương pháp theo mục tiêu khám phá hay ước lượng định lượng.
+**Note on research:** a few test sessions often uncover concrete defects; no fixed participant count guarantees finding every problem. Choose sample size and methods according to whether your goal is exploratory discovery or quantitative estimation.
 
-## 13. Các đánh đổi phải được diễn giải rõ
+## 13. Trade-Offs Must Be Made Explicit
 
-Không thể tối đa hóa mọi mục tiêu cùng lúc; quyết định tốt là quyết định gắn với nhiệm vụ và hậu quả thực tế.
+You cannot maximize every goal simultaneously; good decisions are grounded in real tasks and consequences.
 
-| Đánh đổi | Câu hỏi cần giải quyết | Hướng cân nhắc |
+| Trade-Off | Question to Resolve | Consideration |
 |---|---|---|
-| Tốc độ và xác nhận | Bỏ bước xác nhận có tăng lỗi nghiêm trọng? | Chỉ thêm xác nhận khi rủi ro đủ lớn; cho phép sửa trước gửi |
-| Cung cấp thông tin và quá tải nhận thức | Cần hiện bao nhiêu thông tin cùng lúc? | Ưu tiên thông tin quyết định, mở rộng chi tiết khi cần |
-| Cá nhân hóa và riêng tư | Lưu những gì để tiết kiệm thao tác? | Thu thập tối thiểu; minh bạch và có kiểm soát |
-| Tự động hóa và quyền chủ động | Hệ thống có nên tự chọn bác sĩ/giờ? | Gợi ý có giải thích, cho người dùng kiểm tra và đổi |
-| Đơn giản hóa và khả năng phục hồi | Luồng nhanh có bỏ qua tình huống lỗi? | Đường đi chính gọn nhưng ngoại lệ vẫn phải được xử lý |
-| Tiêu chuẩn chung và ngữ cảnh đặc thù | Một giao diện có đáp ứng mọi nhóm không? | Dùng nguyên tắc chung, thử nghiệm nhóm và ngữ cảnh quan trọng |
+| Speed vs. confirmation | Does skipping a confirmation step increase critical errors? | Add confirmation only when risk justifies it; allow pre-submit editing |
+| Providing info vs. cognitive overload | How much information should appear at once? | Prioritize decision-critical info, expand details on demand |
+| Personalization vs. privacy | What should be stored to save effort? | Collect the minimum needed; keep transparent and user-controlled |
+| Automation vs. user agency | Should the system auto-select doctor/time? | Suggest with explanation, let users inspect and change |
+| Simplicity vs. recoverability | Does the fast path skip error cases? | Keep the main path concise while still handling exceptions |
+| Common standards vs. specific context | Can one interface serve every group? | Apply common principles, test key groups and contexts |
 
-Ví dụ, tự động chọn «khung giờ sớm nhất» có thể tiết kiệm thao tác, nhưng chọn sai địa điểm hoặc thời gian không thể đến sẽ gây hậu quả. Giải pháp có thể là **đề xuất rõ lý do** và để người dùng xác nhận, thay vì ngầm quyết định.
+For example, automatically picking the "earliest slot" saves clicks, but picking the wrong location or an unavailable time causes trouble. A better solution can be **recommending with a clear reason** and letting the user confirm rather than deciding silently.
 
-## 14. Những sai lầm thường gặp khi xác định mục tiêu giao diện
+## 14. Common Mistakes When Defining Interface Goals
 
-| Sai lầm | Vì sao gây vấn đề | Cách làm tốt hơn |
+| Mistake | Why It Causes Problems | Better Practice |
 |---|---|---|
-| Thiết kế theo sở thích của người làm sản phẩm | Không đại diện mọi người dùng và tình huống | Thu thập bằng chứng từ các nhóm mục tiêu |
-| Gọi người dùng là «tất cả mọi người» | Không thể ưu tiên nhu cầu và xung đột | Xác định vai trò, nhiệm vụ và tình huống cụ thể |
-| Mô tả nhiệm vụ bằng nút và màn hình | Trộn mục tiêu với một cách triển khai | Bắt đầu bằng kết quả người dùng cần |
-| Chỉ khảo sát happy path | Không có cơ chế sửa lỗi hoặc phục hồi | Ghi trường hợp gián đoạn và thất bại |
-| Dựa vào độ tuổi để đoán năng lực | Tạo khuôn mẫu sai, bỏ sót nhu cầu | Hỏi về kinh nghiệm, hành vi và công cụ thực tế |
-| Chỉ kiểm tra giao diện trên máy của nhóm phát triển | Bỏ qua mạng, thiết bị và điều kiện đời thực | Chọn ngữ cảnh thử nghiệm sát thực tế |
-| Đặt mục tiêu «dễ dùng» không có thước đo | Khó biết thay đổi có cải thiện hay không | Định nghĩa nhiệm vụ, cách đo và ngưỡng hợp lý |
-| Dùng một chỉ số chuyển đổi để đánh giá tất cả | Có thể bỏ qua sai sót hoặc trải nghiệm kém | Kết hợp hiệu lực, hiệu suất, lỗi và phản hồi định tính |
-| Xem accessibility là bước làm cuối | Khó sửa cấu trúc tương tác khi đã xây xong | Đưa tiêu chí tiếp cận vào yêu cầu từ đầu |
-| Nhầm số lần click với kết quả | Có thể giảm click nhưng tăng nhầm lẫn | Đo hoàn thành đúng và mức nỗ lực thực tế |
+| Designing by the product team's preferences | Does not represent all users and situations | Gather evidence from target groups |
+| Calling users "everyone" | Cannot prioritize needs or resolve conflicts | Specify concrete roles, tasks, and situations |
+| Describing tasks using buttons and screens | Mixes goals with one implementation | Start with the outcomes users need |
+| Studying only the happy path | Lacks error-fixing or recovery mechanisms | Document interruptions and failure cases |
+| Guessing ability from age | Creates false stereotypes, misses needs | Ask about actual experience, behavior, and tools |
+| Testing only on developers' machines | Ignores real networks, devices, and conditions | Choose realistic test contexts |
+| Setting an unmeasurable "easy to use" goal | Hard to tell if changes improved anything | Define tasks, metrics, and reasonable thresholds |
+| Using one conversion metric for everything | Can miss errors or poor experience | Combine effectiveness, efficiency, errors, and qualitative feedback |
+| Treating accessibility as a final step | Hard to fix interaction structure once built | Bake accessibility criteria into initial requirements |
+| Confusing click count with outcomes | May reduce clicks while increasing confusion | Measure accurate completion and actual effort |
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-### Bài 1 — Phân biệt người dùng, nhiệm vụ, ngữ cảnh và mục tiêu
+### Exercise 1 — Distinguish Users, Tasks, Context, and Goals
 
-Một sinh viên cần nộp bài trong hệ thống học trực tuyến bằng điện thoại khi kết nối mạng yếu. Sau khi nhấn «Nộp», màn hình đứng yên và sinh viên không biết bài đã được nhận hay chưa.
+A student needs to submit an assignment in an online learning system on a phone with a weak connection. After tapping "Submit", the screen freezes and the student does not know whether the work was received.
 
-**Yêu cầu:** Điền bốn thành phần HCI và đề xuất hai thay đổi giao diện.
+**Prompt:** Fill in the four HCI components and propose two interface changes.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
-- Người dùng: sinh viên nộp bài; giảng viên là người nhận và có thể cần xem trạng thái.
-- Nhiệm vụ: gửi đúng tệp bài làm và nhận xác nhận đã nộp trước hạn.
-- Ngữ cảnh: điện thoại, mạng yếu, có thể gấp vì gần thời hạn.
-- Mục tiêu: nhận biết chắc trạng thái, không nộp trùng hoặc mất dữ liệu.
-- Thay đổi: hiển thị tiến trình/trạng thái gửi và phản hồi xác nhận từ máy chủ; cung cấp cách kiểm tra lịch sử nộp hoặc tiếp tục an toàn sau gián đoạn.
+- Users: the student submitting work; the instructor is the recipient and may need to view status.
+- Task: send the right assignment file and receive submission confirmation before the deadline.
+- Context: mobile phone, weak network, possibly rushed near the deadline.
+- Goal: know status reliably, avoid duplicate submissions or lost data.
+- Changes: display sending progress/status and server confirmation feedback; provide a way to check submission history or safely resume after interruption.
 
-### Bài 2 — Viết lại mục tiêu mơ hồ
+### Exercise 2 — Rewrite Vague Goals
 
-Đề bài ghi: «Ứng dụng thanh toán phải đẹp, ít bước và thân thiện».
+A brief states: "The payment app must be pretty, have few steps, and be friendly."
 
-**Yêu cầu:** Viết lại thành ít nhất hai tiêu chí có thể kiểm chứng.
+**Prompt:** Rewrite this into at least two verifiable criteria.
 
-**Gợi ý đáp án:** Định nghĩa nhiệm vụ thanh toán và nhóm người dùng thử nghiệm; đo tỷ lệ hoàn thành đúng và số lỗi nghiêm trọng. Bổ sung yêu cầu sau xác nhận: phải hiển thị trạng thái giao dịch chính xác khi mất phản hồi, tránh thực hiện trùng. Chọn ngưỡng phù hợp sau nghiên cứu, không dùng một số mặc định cho mọi sản phẩm.
+**Suggested answer:** Define the payment task and test user group; measure accurate completion rate and critical error count. Add a post-confirmation requirement: must display accurate transaction status when response is lost, preventing duplicate execution. Choose appropriate thresholds after research rather than using one default number for every product.
 
-### Bài 3 — Xác định nhiệm vụ thay vì thao tác
+### Exercise 3 — Define Tasks Instead of Actions
 
-Nhóm thiết kế viết: «Nhiệm vụ của người dùng là mở menu, nhấn tab Lịch, chọn bộ lọc, rồi nhấn nút màu xanh».
+A design team writes: "The user's task is to open the menu, click the Schedule tab, select a filter, and click the green button."
 
-**Yêu cầu:** Chỉ ra vấn đề và viết lại theo mục tiêu.
+**Prompt:** Point out the issue and rewrite by goal.
 
-**Gợi ý đáp án:** Đây là chuỗi thao tác của giao diện hiện tại, chưa nêu giá trị cần đạt. Có thể viết: «Người dùng cần xem được các lịch hẹn sắp tới và nhận biết chính xác thời gian, địa điểm». Sau đó mới cân nhắc các cách tương tác để đạt mục tiêu đó.
+**Suggested answer:** This is an action sequence for the current UI, not the value to be achieved. It can be written: "The user needs to view upcoming appointments and accurately identify time and location." Only afterward consider interaction designs to achieve that goal.
 
-### Bài 4 — Phân tích trường hợp ngoại lệ
+### Exercise 4 — Analyze an Exception Case
 
-Một hệ thống đặt vé cho phép người dùng nhấn «Mua» và hiện thông báo lỗi khi phản hồi từ máy chủ quá chậm. Sau đó có người bị mua trùng vé.
+A ticketing system lets users click "Buy" and shows an error message when the server responds slowly. Afterward, some users end up purchasing duplicate tickets.
 
-**Yêu cầu:** Giải thích vấn đề HCI và vấn đề hệ thống phía sau.
+**Prompt:** Explain both the HCI issue and the underlying system issue.
 
-**Gợi ý đáp án:** Giao diện khiến người dùng hiểu sai trạng thái chưa xác định thành chắc chắn thất bại, nên họ thử lại. Phía hệ thống cần cơ chế xác minh giao dịch, định danh thao tác và xử lý trùng phù hợp. Giao diện phải phân biệt «đang xử lý», «đã xác nhận» và «chưa xác định», kèm cách tra cứu/tiếp tục an toàn.
+**Suggested answer:** The interface led users to misinterpret an unknown state as a definite failure, so they retried. On the system side, transaction verification, operation identifiers, and proper deduplication are needed. The interface must distinguish "processing", "confirmed", and "unknown", along with safe lookup/continuation paths.
 
-### Bài 5 — Phác thảo kế hoạch nghiên cứu
+### Exercise 5 — Sketch a Research Plan
 
-Bạn thiết kế giao diện đăng ký môn học cho một trường. Nêu ba nhóm người liên quan, hai ngữ cảnh quan trọng, một phương pháp nghiên cứu và ba chỉ số đánh giá.
+You are designing a course registration interface for a school. Name three stakeholder groups, two key contexts, one research method, and three evaluation metrics.
 
-**Gợi ý đáp án:** Người trực tiếp là sinh viên; người quản lý môn và nhân viên học vụ cũng liên quan. Ngữ cảnh có thể là giờ mở đăng ký khi hệ thống đông người và sử dụng trên điện thoại. Quan sát buổi đăng ký thử hoặc phỏng vấn theo trải nghiệm gần nhất để phát hiện khó khăn. Đo tỷ lệ đăng ký đúng, tỷ lệ lỗi xung đột lịch và thời gian hoàn thành; bổ sung đánh giá khi hệ thống quá tải.
+**Suggested answer:** Direct users are students; course managers and academic staff are also involved. Key contexts could be registration opening hour under heavy load and mobile phone usage. Observe a mock registration session or interview about the most recent experience to uncover difficulties. Measure accurate registration rate, schedule-conflict error rate, and completion time; add evaluation under system overload.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao một giao diện hoạt động đúng về mặt lập trình vẫn có thể không đáp ứng nhu cầu người dùng?
-2. Sự khác nhau giữa **mục tiêu người dùng**, **nhiệm vụ** và **thao tác giao diện** là gì?
-3. Một người dùng có thể đồng thời thuộc nhiều nhóm vai trò hoặc nhu cầu không?
-4. Những yếu tố ngữ cảnh nào có thể khiến việc dùng trên điện thoại khác với máy tính ở văn phòng?
-5. Nếu người dùng bấm xác nhận nhưng mất phản hồi, nên hiển thị và xử lý trạng thái như thế nào?
-6. Vì sao tỷ lệ nhấn nút hoặc thời gian hoàn thành thấp không đủ để kết luận giao diện tốt?
-7. Khi một mục tiêu về tốc độ xung đột với an toàn dữ liệu hoặc hạn chế lỗi nghiêm trọng, cần dựa vào đâu để ưu tiên?
+1. Why can an interface that works correctly in code still fail to meet user needs?
+2. What is the difference between a **user goal**, a **task**, and an **interface action**?
+3. Can one user belong to multiple role groups or need profiles at the same time?
+4. Which contextual factors can make phone usage differ from desktop office usage?
+5. If a user clicks confirm and the response is lost, how should state be displayed and handled?
+6. Why are low click counts or short completion times insufficient to conclude an interface is good?
+7. When a speed goal conflicts with data safety or preventing critical errors, what should guide prioritization?
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Thiết kế giao diện bắt đầu từ **người dùng có thật**, **nhiệm vụ có kết quả rõ ràng**, **ngữ cảnh sử dụng cụ thể** và **mục tiêu có thể đánh giá**. Quy trình đó giúp tránh biến những lựa chọn bố cục hay công nghệ thành mục tiêu tự thân. Trong khoa học máy tính, trạng thái chương trình, mạng, dữ liệu và các trường hợp lỗi đều ảnh hưởng trực tiếp đến việc người dùng có hiểu và hoàn thành công việc hay không.
+Interface design begins with **real users**, **tasks with clear outcomes**, **concrete contexts of use**, and **measurable goals**. That process prevents layout or technology choices from becoming ends in themselves. In computer science, program state, networking, data, and failure cases directly determine whether users understand and complete their work.
 
-Khi có thông tin về bốn thành phần này, nhóm phát triển có thể chuyển chúng thành yêu cầu, xây prototype, quan sát người dùng thực hiện nhiệm vụ và lặp lại thiết kế dựa trên bằng chứng. Một giao diện thành công khi người dùng **đạt đúng điều họ cần**, trong điều kiện họ thực sự gặp, với chi phí và rủi ro chấp nhận được.
+Armed with knowledge of these four components, the development team can turn them into requirements, build prototypes, observe users performing tasks, and iterate on the design based on evidence. An interface succeeds when users **achieve exactly what they need**, under the conditions they actually face, at an acceptable cost and risk.

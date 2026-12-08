@@ -1,10 +1,10 @@
-# Chẩn đoán taskdef lỗi, ClassNotFoundException và NoClassDefFoundError trong Apache Ant
+# Diagnosing Failed `taskdef`, `ClassNotFoundException`, and `NoClassDefFoundError` in Apache Ant
 
-## 1. Bối cảnh: vì sao Ant báo thiếu lớp dù JAR vẫn tồn tại?
+## 1. Context: Why Does Ant Report a Missing Class Even When the JAR Exists?
 
-Apache Ant cung cấp nhiều task tích hợp như **javac**, **copy**, **jar** và **mkdir**. Khi cần thao tác chuyên biệt, dự án có thể đăng ký **custom task** bằng phần tử **taskdef** hoặc nhập một thư viện các task (**Antlib**). Ví dụ, để chạy task **verify**, Ant phải nạp được lớp Java có tên đầy đủ **com.example.ant.VerifyTask**.
+Apache Ant provides built-in tasks such as **javac**, **copy**, **jar**, and **mkdir**. When specialized operations are needed, a project can register a **custom task** using the **taskdef** element or import a task library (**Antlib**). For example, to run the **verify** task, Ant must be able to load the Java class whose fully qualified name is **com.example.ant.VerifyTask**.
 
-Một thông báo quen thuộc:
+A familiar error message:
 
 ~~~text
 BUILD FAILED
@@ -12,21 +12,21 @@ build.xml:13: taskdef class com.example.ant.VerifyTask cannot be found
  using the classloader AntClassLoader[...]
 ~~~
 
-File JAR có mặt trong dự án **chưa đủ** để kết luận Ant có thể nạp lớp. JAR phải nằm trong classpath của **đúng classloader**; package và tên lớp phải khớp; các dependency mà JVM cần khi nạp/chạy task cũng phải sẵn có; và bytecode phải tương thích với Java đang chạy Ant.
+Having the JAR file present in the project **is not enough** to conclude Ant can load the class. The JAR must be on the classpath of the **right classloader**; the package and class name must match; dependencies needed by the JVM when loading/running the task must also be available; and the bytecode must be compatible with the Java version running Ant.
 
-Vì thế, khi gặp lỗi, cần phân biệt ba câu hỏi:
+Therefore, when an error occurs, distinguish three questions:
 
-1. **Ant đang tìm lớp nào?** Lớp được khai báo trực tiếp trong taskdef, lớp từ antlib.xml, hay lớp phụ thuộc mà task sử dụng?
-2. **Ant đang tìm ở đâu?** Classpath của task, Ant runtime, thư viện theo người dùng và JVM chạy Ant không nhất thiết trùng classpath của IDE hoặc javac.
-3. **Lớp được tìm thấy có dùng được không?** JVM còn phải liên kết dependency và khởi tạo class. Có class file nhưng vẫn có thể phát sinh lỗi.
+1. **Which class is Ant looking for?** A class declared directly in `taskdef`, a class from `antlib.xml`, or a dependency class used by the task?
+2. **Where is Ant looking?** The task's classpath, Ant runtime, user libraries, and the JVM running Ant do not necessarily match the classpath of an IDE or `javac`.
+3. **Is the located class usable?** The JVM must still link dependencies and initialize the class. Having the `.class` file can still result in errors.
 
-Mục tiêu của chẩn đoán là tìm nguyên nhân trong **task definition, classpath, dependency hoặc runtime**, rồi sửa đúng vị trí để bản build chạy nhất quán trên máy cá nhân và CI.
+The goal of diagnosis is to locate the cause in the **task definition, classpath, dependencies, or runtime**, then fix the right place so the build runs consistently on local machines and CI.
 
-## 2. Hiểu đúng cơ chế nạp custom task
+## 2. Understanding the Custom Task Loading Mechanism
 
-### 2.1. Định nghĩa một task bằng classpath riêng
+### 2.1. Defining a Task with Its Own Classpath
 
-Giả sử dự án có hai JAR:
+Suppose a project has two JARs:
 
 ~~~text
 project/
@@ -36,13 +36,13 @@ project/
     └── verify-core.jar
 ~~~
 
-Trong **verify-task.jar** có lớp:
+Inside **verify-task.jar** is the class:
 
 ~~~text
 com/example/ant/VerifyTask.class
 ~~~
 
-**verify-core.jar** chứa các lớp mà VerifyTask phụ thuộc lúc chạy. Cách khai báo tường minh:
+**verify-core.jar** contains classes that `VerifyTask` depends on at runtime. Explicit declaration:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -62,17 +62,17 @@ com/example/ant/VerifyTask.class
 </project>
 ~~~
 
-**taskdef** gắn tên task **verify** với một Java class. **classpathref** trỏ tới một **path** đã định nghĩa, giúp Ant biết nơi nạp lớp cùng các phụ thuộc của nó. **location** giải các đường dẫn tương đối theo **basedir** của project Ant; nhờ vậy không cần phụ thuộc vào thư mục làm việc tình cờ của terminal.
+**taskdef** binds the task name **verify** to a Java class. **classpathref** points to a defined **path**, telling Ant where to load the class along with its dependencies. **location** resolves relative paths against the Ant project's **basedir**, avoiding reliance on whatever working directory the terminal happened to be in.
 
-Classloader tìm **com.example.ant.VerifyTask** tại đường dẫn **com/example/ant/VerifyTask.class** tính từ **gốc** một thư mục classpath hoặc từ **entry bên trong một JAR**. Với file class có đường dẫn:
+The classloader looks for **com.example.ant.VerifyTask** at the path **com/example/ant/VerifyTask.class** relative to the **root** of a classpath directory or an **entry inside a JAR**. For a class file at path:
 
 ~~~text
 build/task-classes/com/example/ant/VerifyTask.class
 ~~~
 
-classpath đúng phải chứa **build/task-classes**, không phải **build/task-classes/com/example/ant**. Tương tự, khi sử dụng JAR, cần thêm **file JAR**, không chỉ thư mục cha chứa JAR đó.
+the correct classpath must contain **build/task-classes**, not **build/task-classes/com/example/ant**. Likewise, when using JARs, add the **JAR files themselves**, not just the parent directory containing them.
 
-Nếu dự án quản lý nhiều JAR trong một thư mục, có thể dùng:
+If the project manages multiple JARs in one directory, you can use:
 
 ~~~xml
 <path id="verify.task.classpath">
@@ -81,103 +81,103 @@ Nếu dự án quản lý nhiều JAR trong một thư mục, có thể dùng:
 </path>
 ~~~
 
-**fileset** đưa các file khớp mẫu vào path; còn **pathelement location="tools/ant-tasks"** chỉ thêm chính thư mục này, không có nghĩa tự mở mọi JAR nằm trong đó. Với build cần tái lập, tốt hơn nên chốt danh sách và phiên bản dependency thay vì tự động nhận tất cả JAR không rõ nguồn.
+**fileset** includes files matching the pattern in the path; whereas **pathelement location="tools/ant-tasks"** adds only that directory itself and does not automatically open every JAR inside it. For reproducible builds, it is better to pin the dependency list and versions rather than sweeping in all JARs from unknown sources.
 
-### 2.2. Phân biệt compile classpath và runtime classpath
+### 2.2. Distinguishing Compile Classpath from Runtime Classpath
 
-| Loại classpath | Ai dùng? | Vì sao dễ nhầm? |
+| Classpath type | Who uses it? | Why is it easily confused? |
 |---|---|---|
-| **javac classpath** | Compiler khi biên dịch mã Java | Compile thành công không chứng minh task chạy được trong Ant |
-| **java -cp** | JVM của một ứng dụng được khởi chạy riêng | Không tự biến thành classpath của JVM đang chạy Ant |
-| **taskdef classpath/classpathref** | Classloader dùng cho custom task | Đây là vị trí phải thấy task class và dependency runtime phù hợp |
-| **Thư viện Ant runtime** | Ant khi khởi động và xử lý build | JAR trong ANT_HOME/lib hoặc library của người dùng có thể tác động đến task |
-| **-lib của Ant** | Bổ sung library cho lần chạy Ant | Có thể làm lỗi biến mất trên một máy nhưng để lại phụ thuộc môi trường |
+| **javac classpath** | Compiler when compiling Java source | Successful compilation does not prove the task can run in Ant |
+| **java -cp** | JVM of a separately launched application | Does not automatically become the classpath of the JVM running Ant |
+| **taskdef classpath/classpathref** | Classloader used for the custom task | This is where the task class and compatible runtime dependencies must be visible |
+| **Ant runtime libraries** | Ant when starting up and processing builds | JARs in `ANT_HOME/lib` or user libraries can affect the task |
+| **Ant's `-lib`** | Adds libraries for a specific Ant invocation | Can make an error vanish on one machine while leaving an environment dependency |
 
-Một project chạy được trong IDE nhưng lỗi ở terminal hoặc CI rất có thể dùng **hai cấu hình nạp lớp khác nhau**. Không suy ra Ant đang dùng cùng JDK, cùng bản Ant hoặc cùng JAR như IDE.
+A project that works in an IDE yet fails in the terminal or CI very likely uses **two different class-loading configurations**. Do not assume Ant uses the same JDK, the same Ant version, or the same JARs as the IDE.
 
-## 3. Phân biệt chính xác các loại lỗi
+## 3. Distinguishing Error Types Precisely
 
-### 3.1. Lỗi định nghĩa task
+### 3.1. Task Definition Errors
 
-Ví dụ:
+Example:
 
 ~~~text
 taskdef class com.example.ant.VerifyTask cannot be found
  using the classloader AntClassLoader[...]
 ~~~
 
-Ant không thể định nghĩa task từ lớp được chỉ định. Nguyên nhân thường cần kiểm tra là **classname** sai, path sai, JAR không tồn tại vào thời điểm Ant thực thi taskdef, JAR thiếu class tương ứng hoặc một dependency cần cho việc nạp lớp bị thiếu.
+Ant cannot define the task from the specified class. Common causes to check are a wrong **classname**, wrong path, JAR not existing at the moment Ant executes `taskdef`, JAR missing the corresponding class, or a dependency required to load the class being absent.
 
-Một thông báo khác:
+Another message:
 
 ~~~text
 Problem: failed to create task or type verify
 Cause: The name is undefined.
 ~~~
 
-Thông báo này hướng tới việc tên task chưa được đăng ký hoặc không khả dụng trong phạm vi sử dụng. Hãy kiểm tra vị trí taskdef, thứ tự khai báo/thực thi, tên task và namespace Antlib. **Tên task không được nhận diện** không tự động đồng nghĩa với việc **Java class không tồn tại**.
+This message indicates the task name has not been registered or is unavailable in the current scope. Check the `taskdef` location, declaration/execution order, task name, and Antlib namespace. **An unrecognized task name** does not automatically mean the **Java class does not exist**.
 
 ### 3.2. ClassNotFoundException
 
-Ví dụ:
+Example:
 
 ~~~text
 Caused by: java.lang.ClassNotFoundException: com.example.ant.VerifyTask
 ~~~
 
-**java.lang.ClassNotFoundException** là checked exception thường phát sinh khi một đoạn mã yêu cầu classloader tìm lớp **bằng tên** nhưng không nhận được định nghĩa lớp. Các API liên quan gồm **ClassLoader.loadClass(...)** và **Class.forName(...)**.
+**java.lang.ClassNotFoundException** is a checked exception typically thrown when code asks a classloader to find a class **by name** and receives no class definition. Related APIs include **ClassLoader.loadClass(...)** and **Class.forName(...)**.
 
-Ví dụ minh họa một task chủ động tải lớp của plugin:
+Example illustrating a task dynamically loading a plugin class:
 
 ~~~java
 Class<?> pluginType =
     Class.forName("com.example.plugins.ReportWriter");
 ~~~
 
-Nếu runtime classloader không nhìn thấy JAR chứa **ReportWriter**, thao tác có thể ném **ClassNotFoundException**. Với taskdef, Ant cũng có thể báo không tìm thấy lớp được nêu trong **classname** và ghi nguyên nhân tương ứng trong chuỗi stack trace.
+If the runtime classloader cannot see the JAR containing **ReportWriter**, the operation can throw **ClassNotFoundException**. For `taskdef`, Ant can also report that it cannot find the class named in **classname** and record the corresponding cause in the stack trace.
 
-Hướng xử lý: kiểm tra **tên lớp đầy đủ**, vị trí entry trong JAR, path được truyền tới loader có liên quan và các biến thể của cùng class trong nhiều thư viện.
+Resolution path: check the **fully qualified class name**, entry location in the JAR, path passed to the relevant loader, and variants of the same class across multiple libraries.
 
 ### 3.3. NoClassDefFoundError
 
-Ví dụ:
+Example:
 
 ~~~text
 java.lang.NoClassDefFoundError: com/example/codec/JsonCodec
 Caused by: java.lang.ClassNotFoundException: com.example.codec.JsonCodec
 ~~~
 
-**java.lang.NoClassDefFoundError** là một **LinkageError**. JVM đã cần đến một định nghĩa lớp nhưng không thể dùng được định nghĩa đó trong hoàn cảnh runtime hiện tại. Trường hợp phổ biến: task class chính được tìm thấy, nhưng một class mà nó tham chiếu lại **thiếu trong runtime classpath**.
+**java.lang.NoClassDefFoundError** is a **LinkageError**. The JVM needed a class definition at runtime yet could not obtain a usable definition in the current runtime state. Common case: the main task class was found, but a class it references is **missing from the runtime classpath**.
 
-Ví dụ VerifyTask chứa tham chiếu tới **JsonCodec**. Ant nạp được VerifyTask từ **verify-task.jar**, sau đó JVM cần JsonCodec và thất bại do thiếu JAR chứa lớp này. Trong tình huống đó, sao chép thêm **verify-task.jar** không sửa được lỗi; phải cung cấp đúng dependency của JsonCodec ở classpath thích hợp.
+For example, `VerifyTask` holds a reference to **JsonCodec**. Ant loads `VerifyTask` from **verify-task.jar**, then the JVM needs `JsonCodec` and fails because the JAR containing that class is missing. In this scenario, copying **verify-task.jar** again will not fix the error; you must supply `JsonCodec`'s dependency on the appropriate classpath.
 
-Một dạng khác:
+Another form:
 
 ~~~text
 java.lang.NoClassDefFoundError: Could not initialize class com.example.Config
 ~~~
 
-Thông điệp **Could not initialize class** thường cho biết lớp đã từng thất bại khi **khởi tạo tĩnh**. Lần đầu có thể xuất hiện **ExceptionInInitializerError** và nguyên nhân sâu hơn, chẳng hạn file cấu hình thiếu hoặc lỗi của static initializer. Các lần dùng tiếp theo trong cùng classloader có thể chỉ báo **NoClassDefFoundError**, khiến người đọc nhầm thành thiếu JAR.
+The **Could not initialize class** message usually means the class previously failed during **static initialization**. The first attempt may have thrown **ExceptionInInitializerError** with a deeper cause, such as a missing configuration file or a static initializer bug. Subsequent uses in the same classloader may report only **NoClassDefFoundError**, misleading readers into thinking a JAR is missing.
 
-### 3.4. Các lỗi liên quan nhưng khác nguyên nhân
+### 3.4. Related Errors with Different Root Causes
 
-| Thông báo chính | Điều cần nghi ngờ đầu tiên | Nơi điều tra |
+| Primary message | First thing to suspect | Where to investigate |
 |---|---|---|
-| **taskdef class X cannot be found** | Classname/path/JAR hoặc dependency khi nạp task | Taskdef và nested cause |
-| **ClassNotFoundException: X** | Loader không tìm thấy lớp được gọi bằng tên | Package, classpath, JAR và classloader |
-| **NoClassDefFoundError: X** | Thiếu dependency runtime hoặc lỗi liên kết lớp | Lớp bị nêu tên, transitive dependency và cause |
-| **NoClassDefFoundError: Could not initialize class X** | Static initialization đã thất bại | ExceptionInInitializerError đầu tiên |
-| **UnsupportedClassVersionError** | Class biên dịch cho Java mới hơn JVM đang chạy | Java version của Ant và class-file version |
-| **NoSuchMethodError / NoSuchFieldError** | API binary không tương thích, thường do JAR sai version | Dependency trùng, phiên bản compile/runtime |
-| **ClassCastException / LinkageError khác** | Có thể có cùng API ở nhiều loader hoặc bản JAR không tương thích | Thứ tự nạp lớp, Ant/user libraries, JAR |
+| **taskdef class X cannot be found** | Classname/path/JAR or dependency when loading task | `taskdef` and nested cause |
+| **ClassNotFoundException: X** | Loader cannot find class requested by name | Package, classpath, JAR, and classloader |
+| **NoClassDefFoundError: X** | Missing runtime dependency or class linkage error | Named class, transitive dependencies, and cause |
+| **NoClassDefFoundError: Could not initialize class X** | Static initialization failed | First `ExceptionInInitializerError` |
+| **UnsupportedClassVersionError** | Class compiled for newer Java than running JVM | Ant's Java version and class-file version |
+| **NoSuchMethodError / NoSuchFieldError** | Binary API incompatibility, usually wrong JAR version | Duplicate dependencies, compile/runtime versions |
+| **ClassCastException / other LinkageError** | Same API across multiple loaders or incompatible JAR versions | Class-loading order, Ant/user libraries, JARs |
 
-Không kết luận chỉ từ tên exception. Một **NoClassDefFoundError** có thể bao bọc **ClassNotFoundException** trong cùng chuỗi nguyên nhân; cần đọc đầy đủ thông báo và vị trí lỗi.
+Do not conclude from the exception name alone. A **NoClassDefFoundError** can wrap a **ClassNotFoundException** in the same cause chain; read the full message and error location.
 
-## 4. Quy trình chẩn đoán có thứ tự
+## 4. Ordered Diagnostic Workflow
 
-### Bước 1 — Tái hiện bằng một lệnh Ant rõ ràng
+### Step 1 — Reproduce with an Explicit Ant Command
 
-Ghi lại build file, target, tham số truyền vào, JDK và Ant thực sự sử dụng. Các lệnh thường hữu ích:
+Record the buildfile, target, passed arguments, JDK, and Ant actually used. Useful commands:
 
 ~~~bash
 ant -version
@@ -186,31 +186,31 @@ ant -diagnostics
 ant -f build.xml -verbose verify
 ~~~
 
-Nếu chưa đủ dữ liệu, tăng mức log:
+If more data is needed, raise the log level:
 
 ~~~bash
 ant -f build.xml -debug verify
 ~~~
 
-Lưu log trên shell thông dụng:
+Save logs in common shells:
 
 ~~~bash
 ant -f build.xml -debug verify > ant-debug.log 2>&1
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 ant -f build.xml -debug verify *> ant-debug.log
 ~~~
 
-Đọc từ **lỗi đầu tiên liên quan tới việc nạp lớp** và các dòng **Caused by**, rồi đối chiếu dòng **build.xml:line** và tên task. Dòng tổng kết **BUILD FAILED** là kết quả cuối, chưa đủ để phân biệt thiếu task class với thiếu dependency. Nếu có thông báo không tìm thấy **resource antlib.xml**, cần đi theo nhánh tài nguyên Antlib thay vì chỉ tìm class.
+Read from the **first error related to class loading** and the **Caused by** lines, then cross-reference **build.xml:line** and the task name. The **BUILD FAILED** summary line is only the final outcome and is not enough to separate a missing task class from a missing dependency. If a message reports a missing **resource antlib.xml**, follow the Antlib resource branch rather than looking only for classes.
 
-Khi chia sẻ log debug, hãy loại thông tin nhạy cảm được in từ các property hoặc đường dẫn nội bộ.
+When sharing debug logs, strip sensitive information printed from properties or internal paths.
 
-### Bước 2 — Kiểm tra đúng Ant/JDK và môi trường chạy
+### Step 2 — Verify the Exact Ant/JDK and Runtime Environment
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 Get-Command ant
@@ -220,7 +220,7 @@ java -version
 ant -diagnostics
 ~~~
 
-Trên hệ thống Unix:
+On Unix systems:
 
 ~~~bash
 command -v ant
@@ -230,11 +230,11 @@ java -version
 ant -diagnostics
 ~~~
 
-Đối chiếu **JAVA_HOME**, **ANT_HOME**, phiên bản thực thi trong CI/IDE, các library được nạp khi Ant khởi chạy và tham số **-lib** nếu có. Đường dẫn cài Ant trên máy có thể khác phiên bản IDE chọn. Một task biên dịch bằng JDK mới nhưng được Ant nạp dưới JVM cũ có thể tạo lỗi binary compatibility.
+Compare **JAVA_HOME**, **ANT_HOME**, the runtime version in CI/IDE, libraries loaded when Ant starts, and **-lib** flags if any. The local Ant installation path may differ from the version selected by an IDE. A task compiled with a newer JDK yet loaded by Ant under an older JVM can trigger binary compatibility errors.
 
-### Bước 3 — Xem nguyên văn taskdef và path đã giải
+### Step 3 — Inspect the Exact `taskdef` and Resolved Path
 
-Ví dụ:
+Example:
 
 ~~~xml
 <path id="report.task.path">
@@ -246,15 +246,15 @@ Ví dụ:
          classpathref="report.task.path"/>
 ~~~
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-1. **classname** có đúng package và tên lớp, kể cả chữ hoa/thường?
-2. **classpathref** có trỏ đến đúng **id** của path? Path có được khai báo trong phạm vi phù hợp?
-3. JAR/thư mục gốc có tồn tại **trước thời điểm thực thi taskdef**? Có target tải dependency hoặc compile task nhưng chưa chạy?
-4. Đường dẫn tương đối có được giải từ **basedir** mong đợi?
-5. Dependency runtime của task có nằm trong path này hay chỉ trong compile classpath của IDE/javac?
+1. Does **classname** have the exact package and class name, including case?
+2. Does **classpathref** point to the exact **id** of the path? Is the path declared in the right scope?
+3. Do the JAR/root directory exist **before `taskdef` executes**? Is there a target that downloads dependencies or compiles the task that hasn't run yet?
+4. Are relative paths resolved from the expected **basedir**?
+5. Are the task's runtime dependencies included in this path, or only in the IDE/`javac` compile classpath?
 
-Để quan sát đường dẫn Ant tự giải, có thể thêm tạm:
+To observe the path resolved by Ant itself, temporarily add:
 
 ~~~xml
 <pathconvert property="report.task.path.printable"
@@ -262,54 +262,54 @@ Những câu hỏi cần trả lời:
 <echo message="Task path: ${report.task.path.printable}"/>
 ~~~
 
-**pathconvert** hiển thị các phần tử trong path; nó không kiểm tra rằng JAR chứa class cần tìm. Phải tiếp tục kiểm tra nội dung file.
+**pathconvert** displays the entries in the path; it does not verify that a JAR contains the target class. You must still inspect the file contents.
 
-### Bước 4 — Mở JAR để tìm đúng class, đúng package
+### Step 4 — Inspect the JAR for the Exact Class and Package
 
-Với class **com.example.ant.VerifyTask**, entry kỳ vọng là:
+For **com.example.ant.VerifyTask**, the expected entry is:
 
 ~~~text
 com/example/ant/VerifyTask.class
 ~~~
 
-Liệt kê entry:
+List entries:
 
 ~~~bash
 jar tf tools/verify-task.jar
 ~~~
 
-Tìm theo đường dẫn class trong PowerShell:
+Search by class path in PowerShell:
 
 ~~~powershell
 jar tf tools/verify-task.jar |
     Select-String 'com/example/ant/VerifyTask'
 ~~~
 
-Dùng **javap** để kiểm tra lớp mà JDK có thể đọc từ file:
+Use **javap** to verify the class that the JDK can read from the file:
 
 ~~~bash
 javap -classpath tools/verify-task.jar com.example.ant.VerifyTask
 ~~~
 
-Nếu entry không tồn tại, hãy kiểm tra quy trình đóng gói, tên package và JAR đã lấy đúng phiên bản chưa. Nếu entry có nhưng taskdef vẫn thất bại, cần điều tra đường dẫn classpath thực tế, runtime dependency và exception lồng bên trong; không chỉ nhìn tên file JAR.
+If the entry does not exist, check the packaging process, package name, and whether the right JAR version was obtained. If the entry exists yet `taskdef` still fails, investigate the actual classpath, runtime dependencies, and nested exceptions rather than looking only at the JAR filename.
 
-Đối với class directory, cấu trúc đúng là:
+For a classes directory, the right layout is:
 
 ~~~text
 build/task-classes/com/example/ant/VerifyTask.class
 ~~~
 
-Nếu classpath chỉ vào **build/task-classes/com**, JVM sẽ tìm sai gốc package.
+If the classpath points to **build/task-classes/com**, the JVM will search from the wrong package root.
 
-### Bước 5 — Tìm dependency gián tiếp
+### Step 5 — Find Indirect Dependencies
 
-Giả sử **verify-task.jar** thực sự có VerifyTask nhưng log chỉ ra:
+Suppose **verify-task.jar** genuinely contains `VerifyTask`, yet the log reports:
 
 ~~~text
 java.lang.NoClassDefFoundError: com/example/codec/JsonCodec
 ~~~
 
-Hãy xác định JAR chứa **JsonCodec** và đưa nó cùng các dependency thực tế của nó vào runtime path của task. Ví dụ tên minh họa:
+Identify the JAR providing **JsonCodec** and add it along with its actual dependencies to the task's runtime path. Illustrative names:
 
 ~~~xml
 <path id="verify.task.classpath">
@@ -319,19 +319,19 @@ Hãy xác định JAR chứa **JsonCodec** và đưa nó cùng các dependency t
 </path>
 ~~~
 
-Một công cụ JDK có thể giúp quan sát phụ thuộc bytecode:
+A JDK tool that helps inspect bytecode dependencies:
 
 ~~~bash
 jdeps -verbose:class -cp tools/codec-api.jar tools/verify-task.jar
 ~~~
 
-**jdeps** chủ yếu cho biết các phụ thuộc tĩnh mà nó phân tích từ bytecode. Nó không nhất thiết tìm hết các class được nạp động bằng reflection, ServiceLoader hoặc tên lớp lấy từ cấu hình. Vì vậy kết quả jdeps phải đối chiếu thêm với stack trace và cách task chạy thực tế.
+**jdeps** primarily reveals static dependencies analyzed from bytecode. It does not necessarily catch classes loaded dynamically via reflection, `ServiceLoader`, or class names read from configuration. Therefore, cross-check `jdeps` results against the stack trace and how the task actually runs.
 
-Khi khắc phục, cần ghi rõ artifact nào cung cấp dependency và khóa version phù hợp. Chỉ cho thêm vào classpath những dependency cần thiết; việc chép tất cả JAR từ một thư mục khác có thể làm xuất hiện lỗi xung đột API.
+When fixing, document which artifact provides the dependency and pin the appropriate version. Add only the required dependencies to the classpath; copying every JAR from another directory can introduce API conflicts.
 
-### Bước 6 — Phân biệt lớp thiếu với lỗi khởi tạo
+### Step 6 — Distinguish a Missing Class from Initialization Failures
 
-Một static initializer có thể gây:
+A static initializer can cause:
 
 ~~~text
 java.lang.ExceptionInInitializerError
@@ -340,38 +340,38 @@ Caused by: java.lang.IllegalStateException: Missing config
 java.lang.NoClassDefFoundError: Could not initialize class com.example.Config
 ~~~
 
-Vấn đề có thể là config bắt buộc, quyền đọc file hoặc logic khởi tạo; **lớp không nhất thiết bị thiếu**. Cần tìm lần thất bại đầu tiên và nguyên nhân thực sự trước khi thêm JAR.
+The issue may be a required config file, file read permissions, or initialization logic; **the class is not necessarily missing**. Locate the first failure and actual cause before adding JARs.
 
-Với **UnsupportedClassVersionError**, kiểm tra phiên bản JDK mà Ant đang chạy và mức class file:
+For **UnsupportedClassVersionError**, check the JDK version Ant runs on and the class file level:
 
 ~~~bash
 javap -verbose -classpath tools/verify-task.jar com.example.ant.VerifyTask
 ~~~
 
-Trong kết quả, **major version 61** tương ứng Java 17 và **major version 65** tương ứng Java 21. Nếu task được compile cho Java 21 nhưng Ant chạy trên Java 17, cần chạy Ant bằng JDK phù hợp hoặc biên dịch lại task với mức **--release** tương thích. Thêm đường dẫn classpath không thể sửa phiên bản bytecode.
+In the output, **major version 61** corresponds to Java 17 and **major version 65** corresponds to Java 21. If the task was compiled for Java 21 while Ant runs on Java 17, run Ant with a suitable JDK or recompile the task with a compatible **--release** level. Adding classpath entries cannot fix a bytecode version mismatch.
 
-Với **NoSuchMethodError**, **NoSuchFieldError** hoặc xung đột linkage, hãy tìm dependency trùng tên class ở nhiều JAR. Một task compile với phiên bản thư viện mới nhưng Ant nạp bản cũ có thể tìm được lớp song không tìm được method mà bytecode yêu cầu.
+For **NoSuchMethodError**, **NoSuchFieldError**, or linkage conflicts, look for duplicate dependencies containing the same class name across multiple JARs. A task compiled against a newer library version while Ant loads an older version can find the class yet fail to find the method expected by the bytecode.
 
-### Bước 7 — Cô lập tác động thư viện toàn cục
+### Step 7 — Isolate Global Library Effects
 
-Một số cài đặt Ant có JAR bên trong **ANT_HOME/lib** hoặc thư viện cá nhân **~/.ant/lib**; tham số **-lib** cũng bổ sung thư viện lúc chạy. Chúng có thể làm một máy chạy được nhưng CI thất bại, hoặc ngược lại.
+Some Ant installations have JARs inside **ANT_HOME/lib** or personal libraries in **~/.ant/lib**; the **-lib** flag also adds libraries at runtime. These can make one machine pass while CI fails, or vice versa.
 
-Ant cung cấp các tùy chọn hữu ích để so sánh:
+Ant provides useful options for comparison:
 
 ~~~bash
 ant -nouserlib -f build.xml -verbose verify
 ant -noclasspath -f build.xml -verbose verify
 ~~~
 
-**-nouserlib** bỏ qua các thư viện Ant bổ sung theo người dùng; **-noclasspath** bỏ qua biến môi trường **CLASSPATH** khi khởi chạy Ant. Những lệnh này để cô lập nguồn khác biệt. Chúng **không tự cung cấp** JAR mà taskdef thực sự cần.
+**-nouserlib** ignores user-level Ant libraries; **-noclasspath** ignores the **CLASSPATH** environment variable when launching Ant. These commands isolate sources of discrepancy. They **do not automatically supply** JARs that `taskdef` actually needs.
 
-Nếu lỗi chỉ biến mất khi dùng **-nouserlib**, hãy so sánh thư viện trong thư mục người dùng. Nếu thay đổi khi dùng **-noclasspath**, kiểm tra biến CLASSPATH và cơ chế khởi chạy. Không nên đặt giải pháp lâu dài vào việc sửa ngẫu nhiên thư viện của toàn bộ máy.
+If the error disappears only when using **-nouserlib**, compare libraries in the user directory. If behavior changes with **-noclasspath**, check the `CLASSPATH` variable and launcher setup. Do not rely on randomly editing machine-wide libraries as a long-term solution.
 
-## 5. Ví dụ tối thiểu: custom task tự biên dịch và tự nạp
+## 5. Minimal Example: Self-Compiled and Self-Loaded Custom Task
 
-Một ví dụ nhỏ giúp kiểm tra cơ chế trước khi quay lại dự án phức tạp.
+A small example helps verify the mechanism before returning to a complex project.
 
-### Cấu trúc
+### Structure
 
 ~~~text
 ant-task-demo/
@@ -431,31 +431,31 @@ File **build.xml**:
 </project>
 ~~~
 
-Chạy bằng:
+Run with:
 
 ~~~bash
 ant -f build.xml run
 ~~~
 
-Giải thích:
+Explanation:
 
-- **ant.jar** được đưa vào **classpath khi biên dịch** vì custom task kế thừa API của Ant. Đường dẫn mẫu phù hợp với bản phân phối Ant tiêu chuẩn; khi môi trường đóng gói Ant khác, cần xác định JAR chứa API Ant thực tế.
-- **build/task-classes** nằm trong **runtime classpath của taskdef**, vì gốc này chứa package **com/example/ant/**.
-- Target **run** phụ thuộc vào **compile-task**, bảo đảm file class được sinh trước khi taskdef cần nó.
-- Khi HelloTask dùng thêm thư viện khác, phải cung cấp dependency tương ứng cho compiler và cho runtime classloader của task theo nhu cầu thực tế.
+- **ant.jar** is placed on the **compile classpath** because custom tasks extend Ant's API. The example path fits standard Ant distributions; when an environment packages Ant differently, identify the JAR providing the actual Ant API.
+- **build/task-classes** is on **`taskdef`'s runtime classpath** because this root contains the **com/example/ant/** package.
+- The **run** target depends on **compile-task**, ensuring class files are generated before `taskdef` needs them.
+- When `HelloTask` uses additional libraries, supply the corresponding dependencies to both the compiler and the task's runtime classloader as actually needed.
 
-Thử hình dung nếu đổi runtime path từ **build/task-classes** sang **build**: classloader sẽ đi tìm **build/com/example/ant/HelloTask.class**, trong khi file thực nằm ở **build/task-classes/com/example/ant/HelloTask.class**. Đường dẫn chỉ lệch một mức thư mục cũng đủ gây lỗi nạp lớp.
+Imagine changing the runtime path from **build/task-classes** to **build**: the classloader will look for **build/com/example/ant/HelloTask.class**, whereas the real file sits at **build/task-classes/com/example/ant/HelloTask.class**. Being off by just one directory level is enough to cause a class-loading failure.
 
-## 6. Khi task được đóng gói bằng Antlib
+## 6. When Tasks Are Packaged with Antlib
 
-Một Antlib có thể chứa:
+An Antlib can contain:
 
 ~~~text
 org/example/ant/antlib.xml
 org/example/ant/HelloTask.class
 ~~~
 
-Nội dung tài nguyên **org/example/ant/antlib.xml**:
+Contents of resource **org/example/ant/antlib.xml**:
 
 ~~~xml
 <antlib>
@@ -464,7 +464,7 @@ Nội dung tài nguyên **org/example/ant/antlib.xml**:
 </antlib>
 ~~~
 
-Một buildfile có thể đăng ký:
+A buildfile can register it:
 
 ~~~xml
 <project name="antlib-demo"
@@ -484,31 +484,31 @@ Một buildfile có thể đăng ký:
 </project>
 ~~~
 
-Ở đây có **ba mối liên hệ độc lập** cần đúng:
+Here **three independent links** must align:
 
-1. **resource** là đường dẫn tài nguyên XML thực sự nằm bên trong JAR. Nếu thiếu entry **org/example/ant/antlib.xml**, Ant có thể báo không tải được definitions từ resource.
-2. **classname** bên trong XML phải khớp Java class được đóng gói và các dependency runtime.
-3. **uri** của taskdef phải khớp namespace **xmlns:custom** dùng để gọi **custom:hello**; tên **hello** phải được khai báo trong antlib.
+1. **resource** is the actual XML resource path inside the JAR. If **org/example/ant/antlib.xml** is missing, Ant can report it failed to load definitions from the resource.
+2. **classname** inside the XML must match the packaged Java class and its runtime dependencies.
+3. **uri** on `taskdef` must match the **xmlns:custom** namespace used to invoke **custom:hello**; the name **hello** must be declared in `antlib`.
 
-Nếu lỗi là **Could not load definitions from resource ...**, hãy kiểm tra tài nguyên XML trước. Nếu tài nguyên đọc được nhưng không nạp class, quay lại classpath/classname. Nếu class có nhưng Ant báo task name undefined, kiểm tra URI và tên task. Chẩn đoán theo đúng tầng giúp tránh thay đổi cả JAR, XML và buildfile một lúc.
+If the error is **Could not load definitions from resource ...**, inspect the XML resource first. If the resource loads yet the class fails to load, return to classpath/classname. If the class exists yet Ant reports the task name undefined, check the URI and task name. Diagnosing at the right layer prevents changing the JAR, XML, and buildfile all at once.
 
-## 7. Tình huống thực tế và phương án xử lý
+## 7. Real-World Scenarios and Remedies
 
-| Hiện tượng | Gợi ý nguyên nhân | Hành động ưu tiên |
+| Symptom | Suggested cause | Priority action |
 |---|---|---|
-| IDE thành công, terminal lỗi taskdef | IDE có Ant/JDK hoặc thư viện bổ sung khác | So sánh runtime, sửa taskdef classpath rõ ràng |
-| Windows chạy được, CI Linux báo thiếu class | Sai chữ hoa/chữ thường, path, file chưa được tạo hoặc checkout | Kiểm tra tên file, basedir và tồn tại thực tế |
-| JAR có VerifyTask, lỗi NoClassDefFoundError cho JsonCodec | Thiếu dependency runtime gián tiếp | Xác định JAR chứa JsonCodec, khai báo vào path |
-| Lần đầu ExceptionInInitializerError, sau đó Could not initialize class | Static initialization thất bại | Tìm cause đầu tiên, sửa config hoặc logic |
-| Nâng cấp thư viện rồi báo NoSuchMethodError | API compile khác API runtime | Loại JAR trùng/sai version, khóa dependency |
-| Task build bằng JDK 21, Ant chạy bằng Java 17 | Class file version không tương thích | Đổi JDK runtime hoặc compile với release phù hợp |
-| Ant không tìm thấy antlib.xml | Resource không nằm đúng entry trong JAR | Xác minh bằng jar tf và đóng gói lại |
-| Custom task không nhận diện ở tên có prefix | URI namespace hoặc tên task sai | Đối chiếu uri, xmlns và antlib.xml |
-| Chỉ chạy được sau khi thêm -lib | Phụ thuộc thư viện được nạp toàn cục | Chuyển dependency vào classpath cục bộ có kiểm soát |
+| IDE succeeds, terminal fails `taskdef` | IDE has a different Ant/JDK or extra libraries | Compare runtimes; make `taskdef` classpath explicit |
+| Windows passes, Linux CI reports missing class | Case mismatch, path, unbuilt or unchecked-out file | Check filename, `basedir`, and actual file existence |
+| JAR has `VerifyTask`, `NoClassDefFoundError` for `JsonCodec` | Missing indirect runtime dependency | Locate JAR containing `JsonCodec`, declare in path |
+| First `ExceptionInInitializerError`, then `Could not initialize class` | Static initialization failed | Find first cause, fix config or logic |
+| Upgraded library then `NoSuchMethodError` | Compile API differs from runtime API | Remove duplicate/wrong-version JAR, pin dependencies |
+| Task built with JDK 21, Ant runs on Java 17 | Incompatible class-file version | Switch runtime JDK or compile with compatible `--release` |
+| Ant cannot find `antlib.xml` | Resource not at right entry inside JAR | Verify with `jar tf` and repackage |
+| Custom task unrecognized with prefixed name | Wrong namespace URI or task name | Cross-check `uri`, `xmlns`, and `antlib.xml` |
+| Works only after adding `-lib` | Relies on globally loaded library | Move dependency into a controlled local classpath |
 
-### 7.1. JAR chỉ được tải sau khi taskdef chạy
+### 7.1. JAR Is Downloaded Only After `taskdef` Runs
 
-Ví dụ:
+Example:
 
 ~~~xml
 <taskdef name="analyze"
@@ -516,27 +516,27 @@ Ví dụ:
          classpath="build/downloaded/analyze-task.jar"/>
 ~~~
 
-Nếu target tải JAR chưa thực thi khi Ant tới taskdef, đường dẫn chỉ tới một file chưa tồn tại. Cần đảm bảo tác vụ chuẩn bị dependency xảy ra **trước** tác vụ đăng ký custom task, chẳng hạn đặt taskdef trong target có quan hệ phụ thuộc đúng với target chuẩn bị. JAR xuất hiện sau khi classloader thử nạp lớp sẽ không cứu được lần đăng ký đã thất bại.
+If the JAR download target has not run when Ant reaches `taskdef`, the path points to a non-existent file. Ensure the dependency-preparation task runs **before** the custom task registration task—for instance, place `taskdef` inside a target that properly depends on the preparation target. A JAR appearing after the classloader attempts to load the class will not rescue an already-failed registration.
 
-### 7.2. Task được nạp nhưng lỗi chỉ xuất hiện ở một nhánh chạy
+### 7.2. Task Loads, Yet Failure Appears Only on One Execution Branch
 
-Một task có thể khởi tạo và log thông thường bình thường, nhưng khi xuất báo cáo lại gặp:
+A task may initialize and log normally, yet when exporting a report hit:
 
 ~~~text
 java.lang.NoClassDefFoundError: com/example/reports/PdfWriter
 ~~~
 
-Vì JVM có thể chỉ cần liên kết một số class khi nhánh code đó được sử dụng, việc **taskdef thành công không chứng minh mọi phụ thuộc runtime đã đầy đủ**. Hãy tìm lớp được nêu và thư viện thực sự chứa nó, sau đó đối chiếu runtime path.
+Because the JVM may only link certain classes when that code branch executes, **a successful `taskdef` does not prove all runtime dependencies are complete**. Find the named class and the library providing it, then inspect the runtime path.
 
-### 7.3. Hai JAR chứa cùng một class
+### 7.3. Two JARs Contain the Same Class
 
-Giả sử **report-api-v1.jar** và **report-api-v2.jar** cùng có **com.example.report.ReportApi**. Task được biên dịch theo API v2 nhưng runtime nạp API v1. Lúc đó JVM có thể tìm thấy **ReportApi** nên không có ClassNotFoundException, nhưng phương thức mới mà task gọi không tồn tại ở v1, dẫn đến **NoSuchMethodError**.
+Suppose **report-api-v1.jar** and **report-api-v2.jar** both contain **com.example.report.ReportApi**. The task was compiled against API v2, yet runtime loads API v1. The JVM finds **ReportApi** so no `ClassNotFoundException` occurs, but the new method invoked by the task does not exist in v1, causing **NoSuchMethodError**.
 
-Vì thế, khi lớp tồn tại nhưng lỗi còn tiếp diễn, hãy kiểm tra **nhiều bản cùng tên lớp**, thứ tự và cơ chế loader thực tế. Việc bổ sung thêm JAR mới mà vẫn để bản cũ được nạp không bảo đảm giải quyết nguyên nhân gốc.
+Therefore, when a class exists yet errors persist, check for **multiple versions of the same class**, ordering, and the actual classloader behavior. Adding the new JAR while leaving the old version loaded does not guarantee fixing the root cause.
 
-## 8. Ghi nhận bằng chứng để đồng đội tái hiện
+## 8. Recording Evidence for Teammates to Reproduce
 
-Một báo cáo kỹ thuật nên cho biết:
+A technical report should specify:
 
 ~~~text
 Build file       : build.xml
@@ -554,47 +554,47 @@ Class entry      : com/example/ant/VerifyTask.class
 Missing artifact : <JAR expected to provide JsonCodec>
 ~~~
 
-Đây là **mẫu báo cáo**, không phải kết quả chạy thực tế. Nếu lỗi khác nhau giữa môi trường, thêm checksum/version của các JAR để chứng minh hai máy có cùng artifact. Trên PowerShell:
+This is a **report template**, not actual run output. If failures differ across environments, include checksums/versions of the JARs to prove both machines hold the same artifacts. In PowerShell:
 
 ~~~powershell
 Get-FileHash tools/verify-task.jar -Algorithm SHA256
 ~~~
 
-Tên JAR trùng nhau không bảo đảm byte bên trong trùng nhau. Giữ đoạn stack trace có nested cause, nhưng loại thông tin nhạy cảm trước khi chia sẻ log.
+Identical JAR filenames do not guarantee identical bytes inside. Keep the stack trace excerpt with the nested cause, while removing sensitive details before sharing logs.
 
-## 9. Sơ đồ lựa chọn nhánh điều tra
+## 9. Investigation Branching Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Ant báo lỗi taskdef hoặc class loading"] --> B{"Task name undefined?"}
-    B -->|Có| C["Kiểm tra taskdef, Antlib URI và tên task"]
-    B -->|Không| D{"ClassNotFoundException hoặc cannot be found?"}
-    D -->|Có| E["Kiểm tra classname, classpath, basedir và class entry trong JAR"]
-    D -->|Không| F{"NoClassDefFoundError?"}
-    F -->|Có| G{"Could not initialize class?"}
-    G -->|Có| H["Tìm lần ExceptionInInitializerError đầu tiên"]
-    G -->|Không| I["Truy dependency runtime và classloader"]
-    F -->|Không| J["Kiểm tra Java version, linkage và cấu hình task"]
-    C --> K["Đối chiếu JAR, log debug và cấu hình thực tế"]
+    A["Ant reports taskdef or class loading error"] --> B{"Task name undefined?"}
+    B -->|Yes| C["Check taskdef, Antlib URI, and task name"]
+    B -->|No| D{"ClassNotFoundException or cannot be found?"}
+    D -->|Yes| E["Check classname, classpath, basedir, and JAR class entry"]
+    D -->|No| F{"NoClassDefFoundError?"}
+    F -->|Yes| G{"Could not initialize class?"}
+    G -->|Yes| H["Find the first ExceptionInInitializerError"]
+    G -->|No| I["Trace runtime dependencies and classloader"]
+    F -->|No| J["Check Java version, linkage, and task config"]
+    C --> K["Cross-check JARs, debug logs, and actual config"]
     E --> K
     H --> K
     I --> K
     J --> K
-    K --> L["Sửa đúng nguồn lỗi rồi chạy lại tình huống tái hiện"]
+    K --> L["Fix the exact error source and re-run reproduction"]
 ~~~
 
-## 10. Nguyên tắc ghi nhớ
+## 10. Principles to Remember
 
-**taskdef đăng ký task; classpathref giúp Ant tìm bytecode của task và thư viện cần thiết.** Cần khai báo đường dẫn tới đúng classpath root/JAR, có sẵn đúng thời điểm, và kiểm soát dependency runtime tương thích với JDK/Ant.
+**`taskdef` registers the task; `classpathref` helps Ant locate the task bytecode and required libraries.** Declare paths to the exact classpath root/JAR, ensure availability at the right moment, and control runtime dependencies compatible with JDK/Ant.
 
-**ClassNotFoundException** thường liên quan một yêu cầu tải lớp bằng tên không thành công. **NoClassDefFoundError** cho thấy JVM không thể dùng một định nghĩa lớp khi runtime cần nó, hoặc lớp từng bị lỗi khởi tạo. Đọc **nested cause** và lỗi đầu tiên trước khi quyết định thêm JAR.
+**ClassNotFoundException** usually involves a failed by-name class load request. **NoClassDefFoundError** indicates the JVM could not use a class definition when needed at runtime, or the class previously failed initialization. Read the **nested cause** and the first error before deciding to add JARs.
 
-Quy trình có thể áp dụng lặp lại là: **tái hiện lệnh → đọc stack trace → xác định classloader và path → kiểm tra entry JAR → đối chiếu dependency/JDK → cô lập thư viện xung đột → sửa cấu hình trong dự án**. Nó giúp tránh những cách chữa tạm thời chỉ hoạt động trên một máy.
+A repeatable workflow is: **reproduce command → read stack trace → identify classloader and path → inspect JAR entries → check dependencies/JDK → isolate conflicting libraries → fix project configuration**. It avoids temporary fixes that only work on a single machine.
 
-### Tài liệu tham khảo
+### References
 
-- Apache Ant Manual — [Taskdef](https://ant.apache.org/manual/Tasks/taskdef.html): định nghĩa custom task, classname, classpath và resource.
-- Apache Ant Manual — [Typedef](https://ant.apache.org/manual/Tasks/typedef.html): class loading và khai báo type/task trong Ant.
-- Apache Ant Manual — [Running Ant](https://ant.apache.org/manual/running.html): -verbose, -debug, -diagnostics, -lib, -nouserlib và -noclasspath.
-- Apache Ant Manual — [Path-like Structures](https://ant.apache.org/manual/using.html#path): path, pathelement và cách tham chiếu.
-- Java SE API — [ClassNotFoundException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ClassNotFoundException.html) và [NoClassDefFoundError](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NoClassDefFoundError.html): ý nghĩa lỗi nạp lớp trong Java.
+- Apache Ant Manual — [Taskdef](https://ant.apache.org/manual/Tasks/taskdef.html): defining custom tasks, classname, classpath, and resource.
+- Apache Ant Manual — [Typedef](https://ant.apache.org/manual/Tasks/typedef.html): class loading and type/task declarations in Ant.
+- Apache Ant Manual — [Running Ant](https://ant.apache.org/manual/running.html): `-verbose`, `-debug`, `-diagnostics`, `-lib`, `-nouserlib`, and `-noclasspath`.
+- Apache Ant Manual — [Path-like Structures](https://ant.apache.org/manual/using.html#path): path, pathelement, and references.
+- Java SE API — [ClassNotFoundException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ClassNotFoundException.html) and [NoClassDefFoundError](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NoClassDefFoundError.html): meaning of class-loading errors in Java.

@@ -1,24 +1,24 @@
-# Circuit Breaker và điều kiện kiểm tra phục hồi trong Microservices
+# Circuit Breakers and Recovery Verification in Microservices
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Khả năng chịu lỗi.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Fault Tolerance.
 >
-> **Trọng tâm:** Khi một dịch vụ phụ thuộc chậm hoặc hỏng, Circuit Breaker quyết định lúc nào ngừng gọi, lúc nào thử lại một lượng nhỏ lưu lượng và cần bằng chứng gì trước khi cho lưu lượng hoạt động bình thường trở lại.
+> **Focus:** When a dependent service slows down or fails, a Circuit Breaker decides when to stop calling it, when to probe with a small amount of traffic, and what evidence is required before allowing normal traffic to resume.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao sự cố ở một service có thể lan sang thread pool, connection pool và những service còn khỏe.
-2. Mô tả chính xác ba trạng thái **CLOSED**, **OPEN**, **HALF_OPEN** và sự kiện chuyển trạng thái.
-3. Phân biệt lỗi kỹ thuật cần tính vào Circuit Breaker với lỗi nghiệp vụ dự kiến; hiểu ảnh hưởng của timeout, retry và slow call.
-4. Xác định tiêu chí **mở mạch** từ cửa sổ quan sát và tiêu chí **phục hồi** từ những lời gọi thử nghiệm có kiểm soát.
-5. Thiết kế fallback, giám sát, kiểm thử và vận hành Circuit Breaker cho một dependency trong hệ thống microservices.
+1. Explain why a failure in one service can spread to thread pools, connection pools, and healthy services.
+2. Accurately describe the three states **CLOSED**, **OPEN**, and **HALF_OPEN**, along with their state transitions.
+3. Distinguish technical errors that belong in Circuit Breaker accounting from expected business errors; understand the effects of timeouts, retries, and slow calls.
+4. Define **trip** criteria from an observation window and **recovery** criteria from controlled probe calls.
+5. Design fallbacks, observability, testing, and operations for a Circuit Breaker protecting a dependency in a microservices system.
 
-Bài viết tập trung vào hành vi của một Circuit Breaker tại phía **client gọi downstream service**. Một dependency khác có đặc tính tải, yêu cầu chính xác và mức độ quan trọng khác có thể cần cấu hình khác.
+This article focuses on the behavior of a Circuit Breaker on the **client side calling a downstream service**. A different dependency with different load characteristics, correctness requirements, and criticality may require a different configuration.
 
-## 2. Vấn đề: một service hỏng có thể kéo sập các service khác
+## 2. The Problem: One Failing Service Can Take Down Others
 
-Giả sử **Order Service** đồng bộ gọi **Inventory Service** để kiểm tra tồn kho:
+Suppose **Order Service** synchronously calls **Inventory Service** to check stock:
 
 ~~~text
 Client → API Gateway → Order Service → Inventory Service → Inventory DB
@@ -26,276 +26,276 @@ Client → API Gateway → Order Service → Inventory Service → Inventory DB
                            └→ Payment Service
 ~~~
 
-Bình thường, Inventory trả lời sau 40–80 ms. Khi Inventory DB nghẽn, mỗi lời gọi có thể treo đến hết timeout hai giây. Nếu Order nhận 200 request/giây, nhiều request giữ thread, connection và bộ nhớ cùng lúc. Hàng đợi dài hơn khiến chính Order chậm, dù mã xử lý nghiệp vụ Order không có lỗi.
+Normally, Inventory replies in 40–80 ms. When the Inventory DB stalls, each call may hang until a 2-second timeout. If Order receives 200 requests/second, many requests hold threads, connections, and memory simultaneously. Longer queues slow down Order itself, even though Order's business logic has no bugs.
 
-Nếu Order tự động retry hai lần ngay lập tức, một request của người dùng có thể biến thành ba request đến Inventory. Khi upstream đã quá tải, retry đồng loạt làm áp lực tăng thêm. Đây là một dạng **cascading failure**: sự cố ban đầu lan qua những lời gọi đồng bộ và tài nguyên dùng chung.
+If Order automatically retries twice right away, one user request can turn into three requests to Inventory. When upstream/downstream is already overloaded, simultaneous retries add more pressure. This is a form of **cascading failure**: an initial incident spreads through synchronous calls and shared resources.
 
-**Circuit Breaker (CB)** là cơ chế ra quyết định theo tình trạng gần đây của dependency:
+A **Circuit Breaker (CB)** is a decision mechanism based on the recent health of a dependency:
 
-- Khi đường gọi còn khỏe, cho lời gọi đi qua và ghi nhận kết quả.
-- Khi tỷ lệ lỗi hoặc tỷ lệ gọi quá chậm vượt ngưỡng, **mở mạch** và từ chối nhanh những lời gọi tiếp theo.
-- Sau khoảng nghỉ, cho một lượng nhỏ lời gọi thử nghiệm đi qua.
-- Chỉ trở về chế độ bình thường khi dữ liệu từ giai đoạn thử đáp ứng điều kiện phục hồi.
+- When the call path is healthy, allow calls through and record their outcomes.
+- When the failure rate or slow-call rate exceeds thresholds, **open the circuit** and reject subsequent calls fast.
+- After a cooldown period, allow a small number of probe calls through.
+- Return to normal mode only when data from the probe phase satisfies recovery criteria.
 
-CB làm giảm khối lượng lời gọi vô ích và giúp upstream giữ tài nguyên phục vụ công việc khác. CB **không sửa được** dependency, không thay timeout, không tự bảo đảm hệ thống sẽ sẵn sàng khi mở lại, cũng không thay thế việc xử lý lỗi ở cấp nghiệp vụ.
+A CB reduces wasted calls and helps the upstream service preserve resources for other work. A CB **does not fix** the dependency, does not replace timeouts, does not automatically guarantee the system is ready when reopening, and does not replace business-level error handling.
 
-## 3. Mô hình trạng thái và các chuyển tiếp
+## 3. State Model and Transitions
 
-### 3.1. CLOSED — hoạt động bình thường
+### 3.1. CLOSED — Normal Operation
 
-Trong **CLOSED**, lời gọi đến dependency được cho phép. CB thu thập thống kê từ những lời gọi thực sự đi qua: thành công, thất bại, thời gian thực hiện và số lần chậm.
+In **CLOSED**, calls to the dependency are permitted. The CB collects statistics from calls that actually execute: successes, failures, execution durations, and slow-call counts.
 
-Khi đã có đủ mẫu quan sát, CB đánh giá ngưỡng. Nếu tỷ lệ lỗi hoặc tỷ lệ slow call chạm ngưỡng cấu hình thì chuyển sang **OPEN**.
+Once enough observation samples exist, the CB evaluates its thresholds. If the failure rate or slow-call rate hits the configured threshold, it transitions to **OPEN**.
 
-Tên CLOSED dễ gây nhầm: *mạch đóng* có nghĩa đường gọi vẫn thông, không phải đang khóa.
+The name CLOSED can be misleading: a *closed circuit* means current flows (calls pass through), not that access is locked.
 
-### 3.2. OPEN — từ chối nhanh
+### 3.2. OPEN — Fast Rejection
 
-Trong **OPEN**, CB không thực hiện lời gọi downstream thông thường. Caller nhận tín hiệu bị từ chối như **CallNotPermittedException** (trong Resilience4j), sau đó tầng ứng dụng có thể chọn fallback an toàn hoặc trả lỗi rõ nghĩa cho client.
+In **OPEN**, the CB does not execute normal downstream calls. The caller receives a rejection signal such as **`CallNotPermittedException`** (in Resilience4j), after which the application layer can choose a safe fallback or return a meaningful error to the client.
 
-Việc từ chối thường rất nhanh nên giảm nguy cơ giữ thread và connection chờ dependency đang hỏng. Các lời gọi bị từ chối **không phải** là một lần gọi downstream thất bại mới; cần theo dõi chúng bằng metric riêng.
+Rejections are typically very fast, reducing the risk of holding threads and connections waiting on a failing dependency. Rejected calls are **not** new failed downstream calls; track them with dedicated metrics.
 
-CB giữ OPEN ít nhất một khoảng thời gian cấu hình. Hết thời gian này chỉ có nghĩa **đủ điều kiện bắt đầu kiểm tra**, chưa chứng minh dependency đã khỏe.
+The CB stays OPEN for at least a configured wait duration. That time elapsing only means it is **eligible to begin checking**, not that the dependency is healthy.
 
-### 3.3. HALF_OPEN — kiểm tra phục hồi có giới hạn
+### 3.3. HALF_OPEN — Bounded Recovery Testing
 
-Trong **HALF_OPEN**, CB cho phép một số lời gọi thử (probe) và chặn phần lưu lượng vượt giới hạn. Các probe vẫn dùng timeout và phân loại lỗi như lời gọi thực tế; không miễn trừ lỗi chỉ vì đang kiểm tra.
+In **HALF_OPEN**, the CB permits a small number of test calls (probes) and blocks excess traffic. Probes still use real timeouts and error classification; errors are not exempted just because a test is running.
 
-Sau khi thu đủ kết quả cần thiết theo cơ chế thư viện:
+Once enough results are collected per the library's rules:
 
-- Nếu tỷ lệ lỗi hoặc tỷ lệ gọi chậm vẫn vượt ngưỡng, chuyển về **OPEN**.
-- Nếu dữ liệu thử đáp ứng các ngưỡng, chuyển sang **CLOSED** và bắt đầu quan sát lưu lượng bình thường.
+- If failure rate or slow-call rate still exceeds thresholds, transition back to **OPEN**.
+- If probe data satisfies the thresholds, transition to **CLOSED** and resume normal traffic observation.
 
-Một số thư viện có thể quyết định sớm theo kết quả đã có hoặc có giới hạn thời gian chờ các probe hoàn tất. Vì vậy cần hiểu chính xác phiên bản thư viện và cấu hình đang dùng khi thiết kế kiểm thử.
+Some libraries may decide early based on partial probe outcomes or impose timeouts on how long probes can stay in flight. Always verify the exact library version and configuration when designing tests.
 
 ~~~text
-                  lỗi / slow call vượt ngưỡng
+                  failures / slow calls exceed threshold
        ┌──────────────────────────────────────┐
        │                                      ▼
     CLOSED                                  OPEN
-    cho gọi                              từ chối nhanh
+  calls allowed                          fail fast
        ▲                                      │
-       │                    hết thời gian nghỉ và có
-       │                    điều kiện kích hoạt probe
+       │                    wait duration elapsed and
+       │                    probe trigger condition met
        │                                      ▼
        │                                  HALF_OPEN
-       │                              cho N lời gọi thử
+       │                              allow N probe calls
        │                                      │
-       └───────────── probe đạt ngưỡng ───────┤
+       └───────────── probes pass threshold ──┤
                                               │
-                        probe không đạt ──────┘ → OPEN
+                        probes fail ──────────┘ → OPEN
 ~~~
 
-### 3.4. Trạng thái đặc biệt
+### 3.4. Special States
 
-Một số implementation, chẳng hạn Resilience4j, còn có chế độ **FORCED_OPEN**, **DISABLED**, **METRICS_ONLY**. Chúng phục vụ vận hành hoặc quan sát và có hành vi riêng đối với lời gọi/metrics. Không nên đồng nhất chúng với chu trình tự động CLOSED → OPEN → HALF_OPEN.
+Some implementations, such as Resilience4j, also provide **FORCED_OPEN**, **DISABLED**, and **METRICS_ONLY** modes. These serve operational control or observation and behave differently regarding calls and metrics. Do not conflate them with the automatic CLOSED → OPEN → HALF_OPEN cycle.
 
-## 4. Circuit Breaker đo những gì?
+## 4. What Does a Circuit Breaker Measure?
 
-Một CB không nên mở chỉ vì “có một request lỗi”. Nó cần **thước đo**, **cửa sổ quan sát** và **số lượng mẫu tối thiểu**.
+A CB should not trip just because "one request failed." It needs **metrics**, an **observation window**, and a **minimum sample size**.
 
-| Tham số | Ý nghĩa | Câu hỏi cần trả lời |
-| --- | --- | --- |
-| Sliding window | Phạm vi các lời gọi gần đây được dùng để tính thống kê | Quan sát 20 lời gọi hay 30 giây gần nhất? |
-| Minimum number of calls | Số mẫu tối thiểu trước khi xét mở mạch ở CLOSED | Có đủ dữ liệu để tránh phản ứng từ một lỗi lẻ? |
-| Failure rate | Số lời gọi được tính là thất bại / số lời gọi đã xét | Dependency đang lỗi với tỷ lệ bao nhiêu? |
-| Slow-call rate | Số lời gọi lâu hơn ngưỡng chậm / số lời gọi đã xét | Dependency có đang suy giảm dù chưa timeout? |
-| Slow-call duration threshold | Mốc thời gian để gọi là slow | 700 ms có đủ chậm so với ngân sách latency? |
-| Wait duration in OPEN | Khoảng nghỉ trước cơ hội kiểm tra tiếp | Khi nào có thể cho probe? |
-| Permitted calls in HALF_OPEN | Giới hạn số lời gọi thử | Cho bao nhiêu request để đánh giá phục hồi? |
+| Parameter | Meaning | Question to Answer |
+|---|---|---|
+| Sliding window | Scope of recent calls used to compute statistics | Observe the last 20 calls or the last 30 seconds? |
+| Minimum number of calls | Minimum samples before evaluating trip rules in CLOSED | Is there enough data to avoid reacting to an isolated glitch? |
+| Failure rate | Calls classified as failed / evaluated calls | At what rate is the dependency failing? |
+| Slow-call rate | Calls slower than slow threshold / evaluated calls | Is the dependency degrading even before timing out? |
+| Slow-call duration threshold | Duration cutoff to classify a call as slow | Is 700 ms slow enough relative to our latency budget? |
+| Wait duration in OPEN | Cooldown interval before the next test opportunity | When can probing begin? |
+| Permitted calls in HALF_OPEN | Cap on probe calls | How many requests are allowed to evaluate recovery? |
 
-**Cửa sổ theo số lượng (COUNT_BASED):** giữ kết quả N lời gọi đã ghi nhận gần nhất. Phù hợp khi muốn số mẫu cố định, nhưng 20 lời gọi có thể diễn ra trong vài mili giây ở giờ cao điểm hoặc vài phút khi lưu lượng thấp.
+**Count-based window (`COUNT_BASED`):** tracks the outcomes of the last N recorded calls. Useful when you want a fixed sample size, though 20 calls may span a few milliseconds at peak traffic or several minutes at low traffic.
 
-**Cửa sổ theo thời gian (TIME_BASED):** giữ kết quả trong khoảng thời gian gần đây. Phù hợp khi độ mới theo thời gian quan trọng, nhưng ở lưu lượng thấp vẫn cần số mẫu tối thiểu để tránh kết luận quá sớm.
+**Time-based window (`TIME_BASED`):** tracks outcomes over a recent time interval. Useful when recency in wall-clock time matters, though at low traffic you still need a minimum sample count to avoid premature conclusions.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
-- Cửa sổ 20 lời gọi, tối thiểu 10 lời gọi.
+- Window of 20 calls, minimum 10 calls.
 - Failure-rate threshold 50%.
-- Slow-call threshold 700 ms và slow-call-rate threshold 70%.
+- Slow-call threshold 700 ms and slow-call-rate threshold 70%.
 
-Nếu chỉ có 4 lời gọi, trong đó 3 lỗi, CB chưa nên kết luận từ cửa sổ CLOSED theo cấu hình tối thiểu 10 mẫu. Khi đã có 10 lời gọi và 5 lời gọi được phân loại là failure, tỷ lệ 50% đạt ngưỡng mở mạch. Nếu 10 lời gọi đều thành công nhưng 7 lời gọi mất hơn 700 ms, slow-call rate 70% cũng có thể làm mở mạch.
+If only 4 calls occurred and 3 failed, the CB should not yet trip from CLOSED under a minimum-10-samples rule. Once 10 calls have completed and 5 are classified as failures, the 50% rate meets the trip threshold. If all 10 calls succeeded yet 7 took longer than 700 ms, the 70% slow-call rate can also open the circuit.
 
-**Lưu ý:** Một lời gọi có thể vừa **slow** vừa **failed**. Đây là hai phân loại trên cùng mẫu, không phải hai lời gọi riêng. Số liệu không nên bị cộng đúp khi trình bày tổng request.
+**Note:** A single call can be both **slow** and **failed**. Those are two classifications on the same sample, not two separate calls. Do not double-count them when reporting total requests.
 
-## 5. Định nghĩa chính xác “lỗi” trước khi bật CB
+## 5. Defining "Failure" Accurately Before Enabling a CB
 
-CB chỉ hữu ích khi thống kê phản ánh **sức khỏe dependency**. Không phải mọi exception đều chứng minh dependency hỏng.
+A CB is only useful when its stats reflect **dependency health**. Not every exception proves the dependency is broken.
 
-| Tín hiệu | Có nên tính là lỗi CB? | Lý do |
-| --- | --- | --- |
-| Connection refused, lỗi DNS/transport, mất kết nối | Thường có | Không thiết lập được đường giao tiếp đến dependency |
-| Timeout từ dependency | Thường có | Dependency không đáp ứng trong latency budget |
-| HTTP 500, 502, 503, 504 | Thường có | Dịch vụ/chuỗi downstream gặp lỗi kỹ thuật |
-| HTTP 429 | Tùy hợp đồng API | Có thể là bảo vệ quá tải, nhưng cũng có thể là quota dành riêng cho caller |
-| HTTP 404 khi sản phẩm không tồn tại | Thường không | Đây có thể là kết quả nghiệp vụ hợp lệ |
-| HTTP 400 do đầu vào sai, 401/403 do quyền truy cập | Thường không | Việc gửi request sai không cho thấy downstream tạm thời suy sụp |
-| “Hết hàng”, “không đủ hạn mức” | Không, nếu là kết quả nghiệp vụ mong đợi | Không nên mở mạch khi dependency trả lời đúng |
-| Dữ liệu trả về sai schema hoặc không giải mã được | Tùy bối cảnh | Có thể là lỗi tích hợp cần giám sát riêng; phân loại theo hợp đồng |
+| Signal | Count as CB Failure? | Reason |
+|---|---|---|
+| Connection refused, DNS/transport error, dropped connection | Usually yes | Cannot establish communication with the dependency |
+| Timeout from dependency | Usually yes | Dependency did not respond within latency budget |
+| HTTP 500, 502, 503, 504 | Usually yes | Downstream service or chain suffered a technical error |
+| HTTP 429 | Depends on API contract | Could indicate overload protection, or a caller-specific quota breach |
+| HTTP 404 when a product does not exist | Usually no | May be a valid business outcome |
+| HTTP 400 from bad input, 401/403 from authorization | Usually no | Sending an invalid request does not mean downstream is unhealthy |
+| "Out of stock", "insufficient credit" | No, if expected business result | Do not open the breaker when the dependency answered properly |
+| Malformed schema or deserialization error | Context-dependent | May be an integration bug requiring separate monitoring; classify per contract |
 
-Quy tắc quan trọng: **phân biệt lỗi ở ranh giới tích hợp và lỗi trong nghiệp vụ của caller**. Ví dụ, Inventory trả về “SKU không tồn tại” là một phản hồi thành công về mặt vận hành, dù Order không thể tạo đơn hàng.
+Key rule: **distinguish errors at the integration boundary from business errors in the caller**. For example, Inventory returning "SKU does not exist" is an operationally successful response, even though Order cannot place the order.
 
-Với HTTP client, cần bảo đảm 5xx thực sự được ánh xạ thành exception hoặc kết quả mà CB ghi nhận là lỗi. Một client trả về đối tượng response bình thường cho mọi HTTP status có thể khiến CB đếm HTTP 503 là *success* nếu không có logic phân loại.
+With HTTP clients, make sure 5xx responses are actually mapped to exceptions or failure results recognized by the CB. A client that returns a normal response object for every HTTP status could cause the CB to count HTTP 503 as *success* if no classification logic exists.
 
-Có ba cách phân loại thường gặp:
+Three common classification patterns:
 
-1. Gắn **record exception** cho transport failure, timeout và lỗi server.
-2. Gắn **ignore exception** cho lỗi nghiệp vụ đã dự kiến.
-3. Với client trả đối tượng kết quả, dùng predicate đánh giá result hoặc chuyển các trạng thái lỗi kỹ thuật thành exception trước khi CB ghi nhận.
+1. Configure **record exception** for transport failures, timeouts, and server errors.
+2. Configure **ignore exception** for expected business errors.
+3. For clients returning result objects, use a result-evaluation predicate or convert technical error states into exceptions before the CB records them.
 
-Không nên bỏ qua lỗi hàng loạt chỉ để làm tỷ lệ failure đẹp hơn. Ngược lại, đếm mọi 4xx sẽ mở mạch sai khi client liên tục gửi request không hợp lệ.
+Do not ignore errors wholesale just to make failure rates look better. Conversely, counting every 4xx will falsely trip the breaker when clients repeatedly send invalid requests.
 
-## 6. Timeout, Retry, Circuit Breaker và Bulkhead phối hợp thế nào?
+## 6. How Timeout, Retry, Circuit Breaker, and Bulkhead Work Together
 
-Các cơ chế resilience giải quyết những câu hỏi khác nhau:
+Resilience mechanisms answer different questions:
 
-| Cơ chế | Vai trò | Không giải quyết được |
-| --- | --- | --- |
-| **Timeout** | Giới hạn thời gian chờ một lời gọi | Không tự ngăn các lời gọi mới liên tục vào dependency đang lỗi |
-| **Retry** | Thử lại lỗi có khả năng thoáng qua | Có thể tạo retry storm khi dependency đang quá tải |
-| **Circuit Breaker** | Quyết định có cho phép lời gọi downstream dựa trên số liệu gần đây | Không giới hạn trực tiếp số request đồng thời khi CLOSED |
-| **Bulkhead** | Giới hạn tài nguyên/concurrency dành cho dependency | Không tự biết dependency đã hồi phục |
-| **Rate limit** | Giới hạn tần suất request theo chính sách | Không suy ra được tình trạng thực của dependency |
-| **Fallback** | Cung cấp hành vi thay thế sau lỗi/từ chối | Không thể biến dữ liệu cũ thành dữ liệu chính xác |
+| Mechanism | Role | What It Does Not Solve |
+|---|---|---|
+| **Timeout** | Caps wait time for one call | Does not stop new calls from continuously hitting a broken dependency |
+| **Retry** | Re-attempts likely transient errors | Can trigger a retry storm when the dependency is overloaded |
+| **Circuit Breaker** | Decides whether to allow downstream calls based on recent metrics | Does not directly cap concurrent requests while CLOSED |
+| **Bulkhead** | Caps resources/concurrency allocated to a dependency | Does not detect on its own when the dependency has recovered |
+| **Rate limit** | Caps request frequency per policy | Does not infer actual dependency health |
+| **Fallback** | Provides alternative behavior after an error or rejection | Cannot turn stale data into accurate data |
 
-**Thứ tự bao bọc có ý nghĩa.** Ví dụ, retry đặt *bên trong* Circuit Breaker có thể khiến một request người dùng được CB nhìn là một lần gọi sau nhiều lần retry; retry đặt *bên ngoài* có thể khiến CB ghi nhận từng lần thử. Ngoài ra, retry các lỗi “circuit OPEN” là vô nghĩa và có thể làm tăng tải lên caller.
+**Decorator ordering matters.** For example, placing retries *inside* the Circuit Breaker means the CB sees a single logical call after all retries finish; placing retries *outside* means the CB records every individual attempt. Moreover, retrying "circuit OPEN" rejections is pointless and increases load on the caller.
 
-Một chính sách thực dụng cho đọc dữ liệu:
+A pragmatic policy for read operations:
 
-- Đặt connect timeout, response timeout theo latency budget.
-- Chỉ retry lỗi thoáng qua khi request an toàn và còn thời gian trong budget; dùng exponential backoff có jitter, số lần nhỏ.
-- Không retry khi CB từ chối vì OPEN.
-- Dùng Bulkhead cho dependency có nguy cơ làm cạn thread/connection.
-- Đặt fallback theo tính chất nghiệp vụ, không theo mong muốn “luôn trả 200”.
+- Set connect timeout and response timeout to fit the latency budget.
+- Retry only transient errors when safe and budget remains; use exponential backoff with jitter and small attempt counts.
+- Never retry when the CB rejects due to OPEN.
+- Use a Bulkhead for dependencies capable of exhausting threads or connections.
+- Design fallbacks around business semantics, not a desire to "always return 200."
 
-Đối với thao tác thanh toán hoặc tạo đơn, retry chỉ an toàn khi có **idempotency key** và hợp đồng xử lý trùng lặp. Một timeout không chứng minh yêu cầu ở phía downstream chưa được thực hiện.
+For payment or order-creation writes, retries are safe only with an **idempotency key** and deduplication contract. A timeout does not prove the downstream did not execute the request.
 
-## 7. Điều kiện mở mạch: chính sách nhận diện suy giảm
+## 7. Trip Conditions: Policy for Detecting Degradation
 
-Hãy định nghĩa quyết định mở mạch bằng tiêu chí rõ ràng, có thể đo và có thể kiểm thử:
+Define trip decisions with clear, measurable, testable criteria:
 
-**Ví dụ đối với lời gọi đọc tồn kho**:
+**Example for inventory read calls**:
 
-- Quan sát 20 lời gọi gần nhất.
-- Chờ tối thiểu 10 lời gọi trước khi áp dụng thống kê ở CLOSED.
-- Mở nếu failure rate đạt ít nhất 50%.
-- Mở nếu slow-call rate đạt ít nhất 70%, trong đó “slow” nghĩa là lâu hơn 700 ms.
-- Chỉ tính transport, timeout, server failure; bỏ qua lỗi SKU không tồn tại đã được xử lý theo hợp đồng.
+- Observe the last 20 calls.
+- Wait for at least 10 calls before applying CLOSED statistics.
+- Open if failure rate reaches at least 50%.
+- Open if slow-call rate reaches at least 70%, where "slow" means longer than 700 ms.
+- Count only transport, timeout, and server failures; ignore contract-defined non-existent SKU errors.
 
-Ví dụ chuỗi dữ liệu:
+Illustrative data snapshots:
 
-| Mốc quan sát | Số mẫu | Failure | Slow | Quyết định |
-| --- | ---: | ---: | ---: | --- |
-| A | 6 | 4 | 4 | Chưa đủ minimumNumberOfCalls |
-| B | 10 | 3 (30%) | 4 (40%) | Tiếp tục CLOSED |
-| C | 10 | 5 (50%) | 6 (60%) | Chuyển OPEN do failure rate |
-| D | 10 | 1 (10%) | 7 (70%) | Chuyển OPEN do slow-call rate |
+| Observation Point | Samples | Failures | Slow | Decision |
+|---|---|---|---|---|
+| A | 6 | 4 | 4 | Below `minimumNumberOfCalls` |
+| B | 10 | 3 (30%) | 4 (40%) | Remain CLOSED |
+| C | 10 | 5 (50%) | 6 (60%) | Transition to OPEN due to failure rate |
+| D | 10 | 1 (10%) | 7 (70%) | Transition to OPEN due to slow-call rate |
 
-Các dòng là **kịch bản độc lập** nhằm minh họa cách quyết định; không phải chuỗi event thực tế trên cùng một cửa sổ trượt.
+Each row is an **independent scenario** illustrating the decision rule, not a sequential event stream over the same sliding window.
 
-CB không là hệ thống phát hiện mọi outage. Một dependency ít lưu lượng có thể không đủ mẫu để mở mạch nhanh. Ngược lại, cửa sổ quá nhỏ và threshold quá nhạy dễ tạo **flapping**: mở/đóng liên tục vì vài request ngẫu nhiên.
+A CB is not an outage detector for every situation. A low-traffic dependency may not accumulate enough samples to open quickly. Conversely, too small a window with overly sensitive thresholds causes **flapping**: repeatedly opening and closing due to a few random requests.
 
-## 8. Điều kiện kiểm tra phục hồi: OPEN không tự có nghĩa là khỏe
+## 8. Recovery Verification Conditions: OPEN Does Not Mean Healthy
 
-Đây là phần quan trọng nhất của thiết kế. Từ **OPEN** chuyển sang **HALF_OPEN** không có nghĩa đã phục hồi; chỉ có nghĩa đến lúc **kiểm tra giả thuyết dependency đã phục hồi**.
+This is the most critical part of the design. Transitioning from **OPEN** to **HALF_OPEN** does not mean recovery occurred; it only means it is time to **test the hypothesis that the dependency has recovered**.
 
-### 8.1. Điều kiện 1 — đã qua thời gian nghỉ
+### 8.1. Condition 1 — Cooldown Duration Elapsed
 
-Thời gian OPEN giúp dependency giảm tải, restart, scale, hoặc khôi phục connection pool. Ví dụ đặt **waitDurationInOpenState = 20 giây**.
+Time in OPEN lets the dependency shed load, restart, scale, or restore connection pools. Suppose **`waitDurationInOpenState = 20 seconds`**.
 
-Sau 20 giây:
+After 20 seconds:
 
-- Nếu chế độ chuyển tự động đang tắt, thông thường lời gọi đủ điều kiện kế tiếp có thể kích hoạt bước sang HALF_OPEN.
-- Nếu thư viện hỗ trợ chuyển tự động và tính năng đó đang bật, trạng thái có thể chuyển theo lịch nội bộ, nhưng vẫn cần lời gọi thử để có bằng chứng phục hồi.
-- Nếu không có traffic, đừng suy diễn rằng CB đã kiểm tra sức khỏe thành công.
+- If automatic transition is disabled, typically the next eligible call triggers the move to HALF_OPEN.
+- If the library supports automatic transition and it is enabled, state may shift on an internal timer, yet probe calls are still required as proof of recovery.
+- Without traffic, never infer that the CB verified health successfully.
 
-Đây là **backoff giữa các lượt đánh giá** chứ không phải lời cam kết “sau 20 giây dependency phải hoạt động”.
+This is a **backoff between evaluation rounds**, not a guarantee that "after 20 seconds the dependency will work."
 
-### 8.2. Điều kiện 2 — giới hạn probe để không tái tạo sự cố
+### 8.2. Condition 2 — Cap Probes to Avoid Recreating the Incident
 
-HALF_OPEN chỉ cho **N** lời gọi thử đồng thời hoặc trong một đợt theo cơ chế implementation. Với N = 4, những request được phép thử có thể dùng lưu lượng người dùng thật hoặc một cơ chế kiểm tra được thiết kế riêng. Request vượt số permit phải bị từ chối nhanh.
+HALF_OPEN permits only **N** probe calls concurrently or in a trial batch, depending on the implementation. With N = 4, permitted probe requests can come from live user traffic or a dedicated synthetic check. Requests beyond the permit count must be rejected fast.
 
-Probe tốt cần:
+Good probes should:
 
-- Đi qua **đúng đường kết nối** đang được bảo vệ; một health endpoint “UP” không đủ chứng minh truy vấn nghiệp vụ thành công.
-- Có timeout và tiêu chí thành công rõ.
-- Đủ nhẹ, đại diện cho loại workload đã hỏng.
-- An toàn nếu gọi lại; ưu tiên read-only hoặc thao tác có idempotency.
-- Không tạo đột biến tải đúng lúc hệ thống đang hồi phục.
+- Traverse **the exact call path** being protected; an admin health endpoint returning "UP" does not prove business queries work.
+- Have clear timeouts and success criteria.
+- Be lightweight yet representative of the workload that failed.
+- Be safe if repeated; prefer read-only or idempotent operations.
+- Avoid causing a load spike right while the system is recovering.
 
-Đừng dùng một lệnh “tạo thanh toán thử” có side effect làm probe. Với Payment, nên dùng health/authorization check có hợp đồng riêng, hoặc quan sát một lượng nhỏ request thật được bảo vệ an toàn.
+Never use a side-effecting "test payment creation" command as a probe. For Payment, use a contract-defined health/authorization check or observe a small slice of safely guarded live requests.
 
-### 8.3. Điều kiện 3 — kết quả probe đáp ứng chính sách
+### 8.3. Condition 3 — Probe Results Satisfy Policy
 
-Giả sử cấu hình:
+Suppose the configuration is:
 
 - Permitted calls in HALF_OPEN: **4**.
 - Failure-rate threshold: **50%**.
 - Slow-call-rate threshold: **70%**.
 - Slow-call duration threshold: **700 ms**.
 
-Các kết quả minh họa:
+Illustrative outcomes:
 
-| Kết quả 4 probe | Failure rate | Slow-call rate | Quyết định |
-| --- | ---: | ---: | --- |
-| 4 thành công, đều nhanh | 0% | 0% | Đủ điều kiện CLOSED |
-| 3 thành công, 1 lỗi, đều nhanh | 25% | 0% | Có thể CLOSED theo threshold 50% |
-| 2 thành công, 2 lỗi | 50% | Tùy latency | OPEN lại |
-| 4 thành công, 3 lời gọi quá chậm | 0% | 75% | OPEN lại do latency |
+| Outcomes of 4 Probes | Failure Rate | Slow-Call Rate | Decision |
+|---|---:|---:|---|
+| 4 succeeded, all fast | 0% | 0% | Eligible to transition to CLOSED |
+| 3 succeeded, 1 failed, all fast | 25% | 0% | Can close under 50% threshold |
+| 2 succeeded, 2 failed | 50% | Depends on latency | Reopen to OPEN |
+| 4 succeeded, 3 slow | 0% | 75% | Reopen to OPEN due to latency |
 
-Điểm dễ bỏ sót: **“CLOSED trở lại” không nhất thiết đồng nghĩa tất cả probe thành công.** Nếu chính sách là tỷ lệ lỗi nhỏ hơn 50%, 1/4 lỗi có thể vẫn được chấp nhận. Nếu nghiệp vụ yêu cầu *không có lỗi nào* ở giai đoạn thử, phải định nghĩa và cấu hình chính sách khác một cách tường minh; đừng mặc định thư viện bảo đảm 100% success.
+Easy detail to miss: **"Returning to CLOSED" does not necessarily mean all probes succeeded.** If the policy threshold is under 50% failure, 1 failure out of 4 may still pass. If business rules demand *zero failures* during the probe phase, you must define and configure a stricter policy explicitly; never assume a library enforces 100% success by default.
 
-Trong Resilience4j, số probe HALF_OPEN được cấu hình riêng với **minimumNumberOfCalls** dùng cho cửa sổ CLOSED; không dùng minimum của CLOSED để đoán rằng HALF_OPEN cần cùng số mẫu.
+In Resilience4j, the HALF_OPEN probe count is configured separately from **`minimumNumberOfCalls`** used by the CLOSED window; do not look at CLOSED's minimum and assume HALF_OPEN requires the same sample size.
 
-### 8.4. Điều kiện 4 — trả lưu lượng một cách có trách nhiệm
+### 8.4. Condition 4 — Return Traffic Responsibly
 
-CLOSED nghĩa là CB lại cho phép gọi bình thường. Tuy nhiên việc phục hồi có thể còn mong manh nếu:
+CLOSED means the CB allows normal calls again. Yet recovery may still be fragile if:
 
-- Nhiều instance của Order cùng thoát OPEN gần như đồng thời.
-- Inventory vừa restart và cache/connection pool chưa ấm.
-- Backlog được xả dồn, gây spike.
-- DB vừa phục hồi nhưng latency còn cao.
+- Many Order instances exit OPEN nearly simultaneously.
+- Inventory just restarted and caches or connection pools are still cold.
+- Backlogs drain all at once, causing a spike.
+- The DB just recovered but latency remains elevated.
 
-CB mặc định không phải hệ thống **traffic ramp-up**. Nếu dependency nhạy với tải, kết hợp thêm rate limit, concurrency limit, queue control, gradual rollout hoặc điều phối ở service mesh/gateway. Không tự xem một đợt probe thành công là bằng chứng dependency chịu được toàn bộ peak traffic.
+A CB is not by default a **traffic ramp-up** system. If a dependency is load-sensitive, combine it with rate limits, concurrency limits, queue control, gradual rollout, or coordination at the service mesh/gateway. Never treat a single passing probe batch as proof the dependency can handle full peak traffic.
 
-### 8.5. Nếu probe thất bại thì sao?
+### 8.5. What If Probes Fail?
 
-Khi kiểm tra không đạt, CB trở lại OPEN. Có thể tiếp tục thời gian nghỉ cố định hoặc áp dụng chính sách tăng thời gian nghỉ cho các đợt thất bại liên tiếp, tùy thư viện/cách tổ chức. Backoff có giới hạn và jitter có thể giúp các instance không cùng thử lại vào đúng một thời điểm.
+When probes fail the check, the CB returns to OPEN. It may keep a fixed wait duration or apply an increasing cooldown for consecutive failed rounds, depending on the library or orchestration. Bounded backoff with jitter prevents instances from retrying at the exact same instant.
 
-Tránh để OPEN vô thời hạn vì **không có probe** hoặc vì cấu hình vận hành bị ép FORCED_OPEN mà đội vận hành không nhận biết. Giám sát thời gian giữ trạng thái, lần chuyển gần nhất và số probe là cần thiết.
+Avoid leaving a breaker stuck OPEN indefinitely due to **missing probes** or an operational **FORCED_OPEN** left enabled unnoticed. Monitor state duration, last transition timestamp, and probe counts.
 
-## 9. Ví dụ đầy đủ: Inventory phục hồi sau 503
+## 9. End-to-End Example: Inventory Recovering After 503s
 
-Giả sử Order đang gọi Inventory 100 request/giây:
+Suppose Order calls Inventory at 100 requests/second:
 
-**Giai đoạn A — bình thường.** Circuit Breaker CLOSED; latency p95 110 ms; failure rate 0–1%.
+**Phase A — Normal.** Circuit Breaker CLOSED; p95 latency 110 ms; failure rate 0–1%.
 
-**Giai đoạn B — suy giảm.** Inventory DB thiếu connection, HTTP 503 và timeout tăng; trong 10 mẫu đủ điều kiện có 6 thất bại, tỷ lệ 60%. CB chuyển OPEN.
+**Phase B — Degradation.** Inventory DB runs out of connections; HTTP 503s and timeouts climb; across 10 eligible samples, 6 fail (60%). CB trips to OPEN.
 
-**Giai đoạn C — bảo vệ.** Trong 20 giây tiếp theo, lời gọi đến Inventory bị từ chối nhanh. Order chọn hành vi nghiệp vụ phù hợp: hiển thị “chưa xác nhận tồn kho” khi đây là màn hình tham khảo, nhưng **không xác nhận đơn hàng** bằng dữ liệu tồn kho cũ nếu yêu cầu phải giữ hàng thật.
+**Phase C — Protection.** For the next 20 seconds, calls to Inventory are rejected fast. Order applies appropriate business behavior: displays "stock unconfirmed" on browsing screens, yet **does not confirm orders** using stale stock data when actual inventory reservation is required.
 
-**Giai đoạn D — thử phục hồi.** Hết 20 giây, các lời gọi phù hợp đầu tiên kích hoạt HALF_OPEN. Bốn lời gọi được cho qua theo số permit, các lời gọi khác nhận fallback/temporary unavailable.
+**Phase D — Recovery probing.** After 20 seconds, the first eligible calls trigger HALF_OPEN. Four calls pass per the permit count; remaining calls receive fallbacks or temporary unavailability.
 
-**Giai đoạn E — đánh giá.** Nếu cả bốn probe chạy nhanh và không lỗi, chuyển CLOSED. Nếu hai probe gặp 503, failure rate 50% khiến chuyển OPEN lại.
+**Phase E — Evaluation.** If all four probes run fast without errors, CB transitions to CLOSED. If two probes hit 503, the 50% failure rate trips it back to OPEN.
 
-**Giai đoạn F — giám sát sau phục hồi.** Theo dõi tỷ lệ lỗi, p95/p99 latency, số request bị chặn và mức tải của Inventory. Nếu CLOSED rồi lại OPEN liên tục, đây có thể là dấu hiệu tải quay lại quá nhanh hoặc dependency chưa phục hồi bền vững.
+**Phase F — Post-recovery monitoring.** Watch error rate, p95/p99 latency, rejected calls, and Inventory load. If it oscillates between CLOSED and OPEN, traffic may be returning too fast or the dependency has not sustainably recovered.
 
-Một timeline minh họa (thời gian và số liệu giả định, không phải mặc định của thư viện):
+Illustrative timeline (hypothetical times and figures, not library defaults):
 
 ~~~text
-t=00s    CLOSED    Inventory bắt đầu trả 503
-t=03s    OPEN      tỷ lệ lỗi trong cửa sổ chạm ngưỡng
-t=03–23s OPEN      downstream requests bị từ chối nhanh
-t≈23s    HALF_OPEN lời gọi đủ điều kiện đầu tiên bắt đầu đợt probe
-t≈24s    CLOSED    đủ probe hợp lệ, ngưỡng lỗi/chậm không bị vượt
-t>24s    CLOSED    theo dõi vì tải thật đã quay lại
+t=00s    CLOSED    Inventory starts returning 503
+t=03s    OPEN      error rate in window hits threshold
+t=03–23s OPEN      downstream requests fail fast
+t≈23s    HALF_OPEN first eligible call starts probe batch
+t≈24s    CLOSED    enough valid probes pass, error/slow thresholds not breached
+t>24s    CLOSED    monitor closely as real traffic returns
 ~~~
 
-Nếu không có request ở t≈23s thì quá trình kiểm tra có thể bắt đầu muộn hơn. Không nên coi mốc thời gian trên là SLA chính xác.
+If no request arrives around t≈23s, probing starts later. Never treat this timeline as a precise SLA.
 
-## 10. Cấu hình minh họa với Spring Boot và Resilience4j
+## 10. Illustrative Configuration with Spring Boot and Resilience4j
 
-Một cách triển khai phổ biến là dùng Resilience4j trong service Java. Ví dụ này đặt các thông số có chủ đích để dễ diễn giải; giá trị thật phải được chọn theo SLO, lưu lượng và đặc tính dependency.
+A common implementation uses Resilience4j in Java services. This example picks deliberate parameters for clarity; real values must come from SLOs, traffic, and dependency characteristics.
 
 ~~~yaml
 resilience4j:
@@ -313,24 +313,24 @@ resilience4j:
         automaticTransitionFromOpenToHalfOpenEnabled: false
 ~~~
 
-Ý nghĩa thực tế:
+Practical meaning:
 
-- **inventoryRead** là tên breaker cho một nhóm lời gọi có cùng hợp đồng resilience. Không gộp lẫn đọc tồn kho và thanh toán chỉ vì cả hai là HTTP.
-- **slidingWindowType/Size** quy định mẫu để tính tỷ lệ ở CLOSED.
-- **minimumNumberOfCalls** tránh mở quá sớm khi ít traffic.
-- **failureRateThreshold** và **slowCallRateThreshold** là hai đường dẫn độc lập để mở mạch.
-- **slowCallDurationThreshold** phải gắn với yêu cầu latency của lời gọi cụ thể.
-- **waitDurationInOpenState** chỉ điều khiển lúc có thể bắt đầu thử lại.
-- **permittedNumberOfCallsInHalfOpenState** giới hạn probe; kết quả probe quyết định trở về CLOSED hay OPEN.
-- **automaticTransition... = false** nghĩa là không chủ động chuyển sang HALF_OPEN theo lịch khi không có lời gọi kích hoạt.
+- **`inventoryRead`** names a breaker for a call group sharing the same resilience contract. Do not lump inventory reads and payments together just because both use HTTP.
+- **`slidingWindowType/Size`** defines the sample set for calculating CLOSED ratios.
+- **`minimumNumberOfCalls`** avoids opening prematurely under low traffic.
+- **`failureRateThreshold`** and **`slowCallRateThreshold`** are two independent triggers to open the circuit.
+- **`slowCallDurationThreshold`** must match the latency requirement of that specific call.
+- **`waitDurationInOpenState`** only governs when probing may begin.
+- **`permittedNumberOfCallsInHalfOpenState`** limits probes; probe outcomes determine CLOSED vs. OPEN.
+- **`automaticTransition... = false`** means do not actively shift to HALF_OPEN on a schedule when no call triggers it.
 
-Đối với I/O đồng bộ, phải cấu hình **connect timeout và response/read timeout** tại HTTP client. Chỉ khai báo Circuit Breaker không bảo đảm request sẽ bị ngắt đúng hạn. Với tác vụ bất đồng bộ/Reactive, cần chọn TimeLimiter, timeout operator và cách hủy công việc phù hợp.
+For synchronous I/O, configure **connect timeout and response/read timeout** on the HTTP client. Declaring a Circuit Breaker alone does not guarantee requests are aborted on time. For async/Reactive workloads, choose an appropriate `TimeLimiter`, timeout operator, and task cancellation mechanism.
 
-Phần dependency cụ thể (starter của Spring Boot, module core, AOP hoặc Reactor adapter) phụ thuộc stack và phiên bản dự án. Hãy kiểm tra tài liệu API của phiên bản đang dùng khi áp dụng YAML hoặc annotation; ví dụ ở đây tập trung vào contract của CB.
+Exact dependencies (Spring Boot starter, core module, AOP, or Reactor adapter) depend on your project stack and version. Check your version's API docs when applying YAML or annotations; this example focuses on the CB contract.
 
-### 10.1. Mẫu Java đặt CB tại ranh giới gọi downstream
+### 10.1. Java Pattern Placing the CB at the Downstream Call Boundary
 
-Giả sử có interface InventoryClient đã xử lý HTTP status và timeout, trả StockView cho kết quả hợp lệ, ném exception đối với lỗi tích hợp. Ví dụ Java dưới đây dùng API core dạng Supplier để minh họa phạm vi ghi nhận lời gọi:
+Assume an `InventoryClient` interface already handles HTTP statuses and timeouts, returning `StockView` on valid responses and throwing exceptions on integration failures. This Java example uses the core `Supplier` API to illustrate the call-recording scope:
 
 ~~~java
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -341,7 +341,7 @@ import java.util.function.Supplier;
 record StockView(String sku, Integer available, boolean estimated) {}
 
 interface InventoryClient {
-    StockView fetch(String sku); // timeout + ánh xạ HTTP 5xx phải nằm trong client
+    StockView fetch(String sku); // timeout + HTTP 5xx mapping must live inside client
 }
 
 interface StockCache {
@@ -371,7 +371,7 @@ public final class InventoryGateway {
         try {
             return protectedCall.get();
         } catch (CallNotPermittedException openCircuit) {
-            // Chỉ dùng dữ liệu cache khi hợp đồng cho phép hiển thị ước lượng.
+            // Use cached data only when the contract permits showing estimates.
             return cache.findRecent(sku)
                     .map(x -> new StockView(x.sku(), x.available(), true))
                     .orElse(new StockView(sku, null, true));
@@ -380,49 +380,49 @@ public final class InventoryGateway {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. CB bao quanh **đúng lời gọi external**; mã bên ngoài không tự bị đếm như một failure downstream.
-2. Khi CB OPEN hoặc HALF_OPEN đã hết permit, **CallNotPermittedException** được xử lý riêng.
-3. Nếu client thật sự lỗi trong lời gọi được cho phép, lỗi tiếp tục truyền ra để tầng nghiệp vụ/HTTP mapper xử lý. CB vẫn ghi nhận kết quả theo chính sách phân loại.
-4. Cache fallback trả **estimated=true** và có thể trả available=null để biểu đạt “không rõ”. Không được dùng dữ liệu này thay cho giao dịch giữ hàng có yêu cầu tính chính xác.
-5. Instance **breaker** phải đến từ registry/config của ứng dụng theo tên đã định nghĩa, không tạo mới ở mỗi request. Một CB mới trên từng request sẽ mất toàn bộ lịch sử thống kê.
+1. The CB wraps **only the external call**; unrelated surrounding code is not accidentally counted as a downstream failure.
+2. When the CB is OPEN or HALF_OPEN has exhausted permits, **`CallNotPermittedException`** is handled explicitly.
+3. If the client fails during a permitted call, the error propagates to the business/HTTP mapper layer. The CB still records the outcome per its classification policy.
+4. Cache fallback returns **`estimated=true`** and may return `available=null` to express "unknown." Never use this data for reservation transactions requiring exact accuracy.
+5. The **`breaker`** instance must come from the application's named registry/config, never constructed anew per request. A fresh CB per request loses all historical statistics.
 
-Code là minh họa cách phân chia trách nhiệm; InventoryClient, cache, ánh xạ lỗi và chiến lược response cần được hiện thực theo hệ thống thật. Nếu dùng annotation **@CircuitBreaker**, cần lưu ý Spring proxy/AOP: lời gọi nội bộ trong cùng object có thể không đi qua proxy, dẫn đến bảo vệ không hoạt động như dự kiến.
+This code illustrates separation of responsibilities; `InventoryClient`, cache, error mapping, and response strategies must be implemented for the real system. If using **`@CircuitBreaker`** annotations, watch out for Spring proxy/AOP: self-invocation within the same object can bypass the proxy, leaving calls unprotected.
 
-### 10.2. Phân loại lỗi ở tầng HTTP client
+### 10.2. Error Classification at the HTTP Client Layer
 
-Hợp đồng nên viết rõ:
+Make the contract explicit:
 
 ~~~text
-HTTP 200 + stock hợp lệ  → StockView → CB ghi nhận success
-HTTP 404 SKU không có    → Domain NotFound → CB ignore/không tính failure
-HTTP 503/504             → UpstreamUnavailable → CB ghi nhận failure
-Connect timeout          → Timeout/Transport exception → CB ghi nhận failure
-CB OPEN                  → CallNotPermitted → không gọi HTTP client
+HTTP 200 + valid stock   → StockView → CB records success
+HTTP 404 SKU missing     → Domain NotFound → CB ignores / does not count as failure
+HTTP 503/504             → UpstreamUnavailable → CB records failure
+Connect timeout          → Timeout/Transport exception → CB records failure
+CB OPEN                  → CallNotPermitted → HTTP client is not called
 ~~~
 
-Nếu thư viện HTTP tự động retry, cần biết retry đã diễn ra **trước hay bên trong** phạm vi CB, vì điều đó làm thay đổi thống kê và số request thực gửi đi.
+If the HTTP library retries automatically, know whether retries run **outside or inside** the CB's scope, as that changes statistics and actual outbound request counts.
 
-## 11. Phục hồi ở mức hệ thống: một health check có đủ không?
+## 11. System-Level Recovery: Is a Health Check Enough?
 
-**Không đủ.** Health check thường xác nhận process có thể trả lời request cơ bản; một service có thể UP nhưng truy vấn nghiệp vụ vẫn hỏng vì DB pool, partition, cache, quota hoặc dependency khác.
+**No.** Health checks usually confirm a process can answer basic requests; a service can be UP while business queries fail due to DB pools, partitions, caches, quotas, or deeper dependencies.
 
-Phân biệt ba loại tín hiệu:
+Distinguish three types of signals:
 
-| Loại kiểm tra | Chứng minh | Giới hạn |
-| --- | --- | --- |
-| Liveness | Process chưa chết/hung | Không đảm bảo nghiệp vụ chạy được |
-| Readiness | Instance tuyên bố sẵn sàng nhận traffic theo policy | Có thể không bao phủ đúng downstream path |
-| Probe của Circuit Breaker | Lời gọi đã cho phép qua CB đáp ứng tiêu chí lỗi/latency | Mẫu nhỏ, chưa đảm bảo chịu được toàn bộ tải |
+| Check Type | Proves | Limitations |
+|---|---|---|
+| Liveness | Process has not crashed/hung | Does not guarantee business logic works |
+| Readiness | Instance declares readiness for traffic per policy | May not cover the specific downstream path |
+| Circuit Breaker Probe | Calls permitted by the CB meet error/latency criteria | Small sample; does not prove full-load readiness |
 
-Nếu thiết kế probe riêng, cần có quyền truy cập, side-effect safety và latency budget rõ. Một probe trực tiếp gọi endpoint admin có thể bỏ qua auth, routing, connection pool hoặc logic nghiệp vụ nên cho kết luận sai.
+If you design a dedicated probe, ensure proper authorization, side-effect safety, and latency budget. A probe directly hitting an admin endpoint may skip auth, routing, connection pools, or business logic and yield false confidence.
 
-Với dependency có thao tác ghi có side effect, thay vì “tạo dữ liệu thật để thử”, có thể đánh giá endpoint read-only đại diện cộng với các request hợp lệ có idempotency hoặc yêu cầu vận hành xác nhận trước khi nới tải. Bất kỳ cơ chế nào cũng phải ghi rõ **điều được chứng minh** và **điều chưa được chứng minh**.
+For dependencies with side-effecting writes, instead of "creating real data to test," evaluate representative read-only endpoints plus valid idempotent requests, or require operational confirmation before ramping traffic up. Any mechanism must state **what is proven** and **what remains unproven**.
 
-## 12. Multi-instance và vấn đề khôi phục đồng loạt
+## 12. Multi-Instance Deployments and Coordinated Recovery
 
-Trong triển khai nhiều replica:
+In a multi-replica deployment:
 
 ~~~text
                   ┌─ Order A ─ CB A ─┐
@@ -430,203 +430,203 @@ Clients → Gateway ┼─ Order B ─ CB B ─┼→ Inventory
                   └─ Order C ─ CB C ─┘
 ~~~
 
-Một CB cục bộ thường chỉ có dữ liệu của một process. Order A có thể OPEN trong khi Order B vẫn CLOSED; điều này không nhất thiết là lỗi cấu hình. Mỗi instance nhận traffic và thống kê khác nhau.
+A local CB usually holds data for only one process. Order A might be OPEN while Order B stays CLOSED; that is not necessarily a bug. Each instance sees different traffic and statistics.
 
-Các rủi ro:
+Risks:
 
-- Mọi instance cùng đặt wait duration 20 giây, nên cùng thử lại sau khi outage kết thúc.
-- Tổng số probe trên hệ thống bằng tổng permit của các CB, có thể vẫn quá lớn.
-- Instance ít traffic không đủ mẫu để thay đổi trạng thái.
-- Restart service làm lịch sử CB cục bộ mất đi nếu không có giải pháp lưu trạng thái riêng.
+- All instances share a 20-second wait duration, so they probe nearly simultaneously after an outage ends.
+- Total system-wide probes equal the sum of permits across all CBs, which may still be too high.
+- Low-traffic instances lack enough samples to transition states.
+- Service restarts wipe local CB history unless state is externally persisted.
 
-Biện pháp phối hợp: giới hạn concurrency, jitter trong backoff phù hợp, cân bằng tải, cảnh báo theo service/dependency và quy trình khôi phục từng phần. Không chia sẻ trạng thái breaker toàn cụm một cách tùy tiện: trạng thái cục bộ có thể hữu ích khi lỗi chỉ xảy ra với một vùng mạng, một pod hoặc một routing path.
+Coordination measures: concurrency limits, jittered backoff where appropriate, load balancing, service/dependency alerting, and staged recovery procedures. Do not share breaker state cluster-wide indiscriminately: local state can be beneficial when faults affect only one network zone, pod, or routing path.
 
-## 13. Fallback phải trung thực với mức độ chắc chắn của dữ liệu
+## 13. Fallbacks Must Be Honest About Data Certainty
 
-Thiết kế fallback theo ý nghĩa nghiệp vụ, không phải chỉ để tránh HTTP 5xx.
+Design fallbacks around business semantics, not just to suppress HTTP 5xx responses.
 
-| Chức năng | Fallback có thể chấp nhận | Điều cần tránh |
-| --- | --- | --- |
-| Danh sách gợi ý sản phẩm | Cache có TTL + nhãn “dữ liệu có thể chưa cập nhật” | Che giấu dữ liệu cũ như dữ liệu thời gian thực |
-| Hiển thị tồn kho tham khảo | “Chưa thể xác nhận”, cache có cờ estimated nếu được phép | Khẳng định chắc chắn còn hàng từ cache stale |
-| Xác nhận giữ hàng | Từ chối tạm thời, đưa vào quy trình bù trừ nếu có hợp đồng | Tự coi giữ hàng thành công khi Inventory unavailable |
-| Thanh toán | Trạng thái “đang xác minh/không rõ”, kiểm tra transaction bằng idempotency key | Tự động phát sinh thanh toán lần hai vì timeout |
-| Tìm kiếm tài liệu | Kết quả cache hoặc chế độ tìm kiếm hạn chế | Trả kết quả rỗng giả làm “không có tài liệu” |
+| Feature | Acceptable Fallback | What to Avoid |
+|---|---|---|
+| Product recommendations | TTL-bounded cache + "data may be outdated" flag | Disguising stale data as real-time |
+| Reference stock display | "Unable to confirm", cached with `estimated` flag if allowed | Claiming definite availability from stale cache |
+| Stock reservation | Temporary rejection, enter compensation workflow if contracted | Assuming reservation succeeded while Inventory is unavailable |
+| Payment | "Verifying/unknown" status, check transaction via idempotency key | Automatically issuing a second charge on timeout |
+| Document search | Cached results or degraded search mode | Returning empty results pretending "no documents found" |
 
-Một fallback thành công về HTTP chưa chắc là thành công nghiệp vụ. Với response đã suy giảm chất lượng, nên có field/metadata biểu thị estimated/stale/degraded và metric riêng để product lẫn operations có thể nhận biết.
+An HTTP-level fallback success is not necessarily a business success. Degraded responses should include fields/metadata indicating `estimated`/`stale`/`degraded` and emit separate metrics so both product and operations teams have visibility.
 
-## 14. Quan sát và cảnh báo Circuit Breaker
+## 14. Circuit Breaker Observability and Alerting
 
-Ít nhất cần quan sát theo **tên breaker**, **dependency**, **service gọi**, **instance**, và trong phạm vi cho phép là operation.
+Monitor at least by **breaker name**, **dependency**, **calling service**, **instance**, and where feasible, **operation**.
 
-| Tín hiệu | Dùng để biết điều gì |
-| --- | --- |
-| Trạng thái CLOSED/OPEN/HALF_OPEN theo thời gian | Đang bảo vệ hay đang thử phục hồi |
-| Số lần chuyển trạng thái | Có flapping hoặc mở kéo dài không |
-| Failed / slow / successful calls | Vì sao breaker mở |
-| Not permitted calls | Bao nhiêu traffic bị từ chối nhanh |
-| Thời gian và kết quả từng đợt probe | Phục hồi có qua thử nghiệm không |
-| Dependency latency p50/p95/p99 và error rate | Tình trạng thực ngoài breaker |
-| Fallback count, cache age, degraded responses | Người dùng bị ảnh hưởng ở mức nào |
-| Bulkhead concurrency/queue, timeout, retry count | Có nguy cơ quá tải dây chuyền không |
+| Signal | Tells You |
+|---|---|
+| CLOSED/OPEN/HALF_OPEN state over time | Is it protecting or testing recovery? |
+| State transition count | Is there flapping or prolonged opening? |
+| Failed / slow / successful calls | Why did the breaker open? |
+| Not-permitted calls | How much traffic is failing fast? |
+| Timing and outcomes of each probe round | Did recovery pass verification? |
+| Dependency p50/p95/p99 latency and error rate | Real health outside the breaker |
+| Fallback count, cache age, degraded responses | How severely are users impacted? |
+| Bulkhead concurrency/queue, timeouts, retries | Is there a risk of cascading overload? |
 
-Trong hệ thống dùng Micrometer/Resilience4j, có thể xuất các metric như **resilience4j.circuitbreaker.state**, **resilience4j.circuitbreaker.calls** và những metric tương ứng về buffered calls/failure rate khi được bật. Khi xuất sang Prometheus, tên thường được chuẩn hóa thành dạng dấu gạch dưới. **Tên và nhãn thực tế phụ thuộc phiên bản/instrumentation**, cần kiểm tra ngay từ endpoint metrics của ứng dụng.
+With Micrometer/Resilience4j, metrics like **`resilience4j.circuitbreaker.state`**, **`resilience4j.circuitbreaker.calls`**, and buffered-call/failure-rate metrics can be exported when enabled. When scraped by Prometheus, names are typically normalized with underscores. **Exact names and tags depend on version and instrumentation**; verify directly against the application's metrics endpoint.
 
-Cảnh báo hữu ích:
+Useful alerts:
 
-- Breaker OPEN kéo dài hơn khoảng thời gian cho phép của SLO.
-- OPEN ↔ HALF_OPEN lặp lại nhiều lần mà không về CLOSED ổn định.
-- Tỷ lệ not-permitted/fallback cao làm ảnh hưởng request người dùng.
-- Breaker CLOSED nhưng dependency p95/p99 latency tăng mạnh: dấu hiệu sớm trước khi mở mạch.
-- Một số replica luôn OPEN còn số khác khỏe: khả năng lỗi mạng/route/instance cục bộ.
+- Breaker remains OPEN longer than the SLO allows.
+- Repeated OPEN ↔ HALF_OPEN transitions without stabilizing in CLOSED.
+- High not-permitted or fallback rate degrading user requests.
+- Breaker is CLOSED yet dependency p95/p99 latency rises sharply: early warning before tripping.
+- Some replicas stay OPEN while others are healthy: possible local network, routing, or instance fault.
 
-Đừng chỉ alert khi “breaker chuyển OPEN”. Một breaker chuyển OPEN đúng lúc có thể là **cơ chế bảo vệ đang hoạt động chính xác**; nguyên nhân cần xử lý nằm ở dependency hoặc ngưỡng cấu hình không phù hợp.
+Do not alert merely because "breaker transitioned to OPEN." A breaker opening at the right moment may mean **the protection mechanism worked as designed**; the actionable root cause lies in the dependency or misconfigured thresholds.
 
-## 15. Kiểm thử điều kiện chuyển trạng thái và phục hồi
+## 15. Testing State Transitions and Recovery Criteria
 
-Kiểm thử nên điều khiển kết quả downstream một cách xác định (fake client, MockWebServer, WireMock hoặc cơ chế tương đương) và quan sát trạng thái, số lời gọi HTTP thật, kết quả fallback. Không dùng sleep dài, thời gian ngẫu nhiên và môi trường mạng công cộng làm nguồn kỳ vọng chính.
+Tests should control downstream outcomes deterministically (fake client, MockWebServer, WireMock, or equivalent) and inspect state, actual HTTP call counts, and fallback outputs. Avoid long sleeps, random timing, or public networks as primary test assertions.
 
-### Ma trận kiểm thử đề xuất
+### Suggested Test Matrix
 
-| Ca | Thiết lập | Kỳ vọng kỹ thuật |
-| --- | --- | --- |
-| Hoạt động khỏe | Các lời gọi success trong CLOSED | Cho phép traffic; CB vẫn CLOSED |
-| Chưa đủ mẫu | 4 lỗi trong 6 request, minCalls=10 | Chưa mở theo ngưỡng failure rate CLOSED |
-| Vượt failure threshold | 5 lỗi/10 mẫu với threshold 50% | Chuyển OPEN |
-| Vượt slow-call threshold | 7 slow/10 mẫu với threshold 70% | Chuyển OPEN dù có thể không lỗi |
-| OPEN chặn traffic | Gửi thêm request ngay sau khi mở | Downstream không nhận request; caller nhận từ chối/fallback |
-| Chưa hết wait duration | Thử trước mốc nghỉ | Chưa cho probe |
-| Bắt đầu HALF_OPEN | Đủ thời gian, có request kích hoạt | Chỉ cấp số permit cấu hình |
-| HALF_OPEN phục hồi | Probe có kết quả dưới các ngưỡng | Chuyển CLOSED; lưu lượng bình thường được phép |
-| HALF_OPEN thất bại | Probe chạm failure/slow threshold | Trở về OPEN; chặn traffic tiếp |
-| Lỗi nghiệp vụ | HTTP 404 hợp lệ/domain exception | Không bị tính sai thành lỗi sức khỏe |
-| Timeout | Dependency treo quá latency budget | Ghi nhận failure theo classifier; request không treo vô hạn |
-| Fallback | CB OPEN, cache có/không có | Trả degraded/unknown đúng hợp đồng |
-| Nhiều replica | Hai breaker độc lập | Trạng thái được tính theo từng instance |
+| Case | Setup | Technical Expectation |
+|---|---|---|
+| Healthy operation | Successful calls in CLOSED | Traffic flows; CB stays CLOSED |
+| Insufficient samples | 4 errors in 6 requests, `minCalls=10` | Does not trip on CLOSED failure rate yet |
+| Exceeds failure threshold | 5 errors/10 samples at 50% threshold | Transitions to OPEN |
+| Exceeds slow-call threshold | 7 slow/10 samples at 70% threshold | Transitions to OPEN even without errors |
+| OPEN blocks traffic | Send more requests right after opening | Downstream receives zero calls; caller receives rejection/fallback |
+| Wait duration not elapsed | Try before cooldown ends | Probes not yet permitted |
+| Enter HALF_OPEN | Cooldown elapsed, triggering request arrives | Only configured number of permits granted |
+| HALF_OPEN recovers | Probe outcomes stay below thresholds | Transitions to CLOSED; normal traffic resumes |
+| HALF_OPEN fails | Probes hit failure/slow threshold | Returns to OPEN; subsequent traffic blocked |
+| Business error | Valid HTTP 404 / domain exception | Not miscounted as dependency health failure |
+| Timeout | Dependency hangs past latency budget | Recorded as failure per classifier; request does not hang indefinitely |
+| Fallback | CB OPEN, cache hit vs. miss | Returns degraded/unknown response per contract |
+| Multiple replicas | Two independent breakers | State tracked independently per instance |
 
-Các kiểm tra quan trọng:
+Key verification checks:
 
-**A. Đếm lời gọi thực:** Dùng counter ở fake downstream để xác minh khi OPEN không phát sinh thêm HTTP request. Chỉ assert exception ở caller là chưa đủ.
+**A. Count real calls:** Use a counter on the fake downstream to confirm zero HTTP requests arrive while OPEN. Asserting exceptions in the caller alone is insufficient.
 
-**B. Kiểm tra theo state transition:** Quan sát CLOSED → OPEN → HALF_OPEN → CLOSED hoặc HALF_OPEN → OPEN. Với timeout và scheduler, ưu tiên fake clock/timer hoặc cơ chế kiểm soát thời gian mà phiên bản thư viện hỗ trợ.
+**B. Test state transitions:** Verify CLOSED → OPEN → HALF_OPEN → CLOSED and HALF_OPEN → OPEN. For timeouts and wait durations, prefer a fake clock/timer or the library's built-in time controls.
 
-**C. Kiểm tra phân loại:** Một domain validation exception không làm tỷ lệ failure vượt ngưỡng; timeout và HTTP 503 được tính đúng. Nếu client nuốt exception và trả DTO lỗi như success, bài test phải phát hiện sự sai lệch.
+**C. Verify classification:** A domain validation exception must not push failure rate over threshold; timeouts and HTTP 503s must be counted properly. If the client swallows exceptions and returns an error DTO as a success, tests must catch that bug.
 
-**D. Kiểm tra permit:** HALF_OPEN không cho quá số phép đồng thời/đợt đã cấu hình. Kiểm tra xử lý lời gọi đang chạy lâu để tránh trạng thái treo mãi.
+**D. Verify permit bounds:** HALF_OPEN must not allow more concurrent or batch calls than configured. Test slow in-flight calls to ensure state does not hang forever.
 
-**E. Kiểm tra tích hợp:** Cấu hình Spring thật phải tạo đúng CB có tên **inventoryRead**; gateway phải dùng instance này, không dùng object mới sinh mỗi request hoặc bỏ qua proxy vì self-invocation.
+**E. Integration test:** Real Spring config must bind the named CB **`inventoryRead`**; the gateway must use that shared instance, not instantiate new objects per request or bypass proxies via self-invocation.
 
-**F. Kiểm tra nghiệp vụ:** Order không xác nhận giữ hàng khi chỉ có cache stale; Payment không phát sinh giao dịch trùng qua retry; response cho người dùng phản ánh đúng trạng thái degraded.
+**F. Business contract test:** Order must not confirm stock reservation from stale cache; Payment must not duplicate transactions on retry; user responses accurately reflect degraded status.
 
-Những bài test trên kiểm tra **cơ chế resilience và contract nghiệp vụ**. Một bộ load test riêng mới chứng minh được hệ thống chịu mức tải kỳ vọng sau khi traffic quay lại.
+These tests verify **resilience logic and business contracts**. A separate load test is required to prove the system sustains expected traffic once load returns.
 
-## 16. Chọn thông số theo SLO thay vì sao chép cấu hình
+## 16. Choosing Parameters from SLOs Instead of Copying Configs
 
-Không có một bộ threshold tốt cho mọi endpoint. Khi thiết kế, hãy trả lời:
+No single set of thresholds fits every endpoint. During design, answer:
 
-1. **Latency budget của caller là bao nhiêu?** Nếu Order chỉ có 800 ms cho tổng xử lý, timeout Inventory 2 giây là không phù hợp.
-2. **Tải bình thường là bao nhiêu?** Cửa sổ 20 request ở 100 RPS chỉ phản ánh thời gian rất ngắn; ở 1 RPM lại phản ánh thời gian dài.
-3. **Một lỗi có nghiêm trọng không?** Hệ thống kiểm soát thanh toán có thể yêu cầu xử lý khác hệ thống gợi ý sản phẩm.
-4. **Downtime thường kéo dài bao lâu?** Open wait 20 giây có thể quá ngắn với restart database, quá dài với một lỗi mạng thoáng qua.
-5. **Probe có gây side effect không?** Nếu có, phải dùng request idempotent hoặc đổi cách kiểm tra.
-6. **Khi phục hồi tải có tăng đột ngột không?** Phải xét concurrency, retry và nhiều instance, không chỉ mỗi breaker.
-7. **Có fallback nào đúng nghiệp vụ không?** Nếu không, ưu tiên lỗi rõ ràng và bảo vệ tài nguyên.
+1. **What is the caller's latency budget?** If Order has only 800 ms total, a 2-second Inventory timeout makes no sense.
+2. **What is normal traffic?** A 20-request window at 100 RPS spans a fraction of a second; at 1 RPM it spans 20 minutes.
+3. **How severe is a single failure?** Payment processing requires different handling than product recommendations.
+4. **How long do outages typically last?** A 20-second open wait may be too short for a database restart, yet too long for a brief network blip.
+5. **Do probes cause side effects?** If yes, use idempotent requests or change how recovery is verified.
+6. **Will traffic spike upon recovery?** Consider concurrency, retries, and replica counts—not just the breaker.
+7. **Is there a business-valid fallback?** If not, prefer clear errors and resource protection.
 
-Một quy trình hiệu chỉnh:
+A tuning workflow:
 
-- Bắt đầu từ SLO và latency/error baseline của dependency.
-- Đặt timeout để request có giới hạn hoàn thành.
-- Chọn classifier chính xác cho các loại lỗi.
-- Chọn cửa sổ và minimum calls đủ giảm nhiễu.
-- Chọn failure/slow threshold và open wait dựa trên dạng failure thực tế.
-- Mô phỏng outage, recovery và peak load trong môi trường kiểm thử.
-- Theo dõi việc mở nhầm, mở quá muộn, flapping và thời gian degraded trên production.
-- Điều chỉnh bằng thay đổi cấu hình có thể truy vết; mỗi lần đổi nên gắn với số liệu trước/sau.
+- Start from SLOs and dependency latency/error baselines.
+- Set timeouts so requests finish within bounded time.
+- Choose accurate classifiers for error categories.
+- Pick window sizes and minimum calls large enough to filter noise.
+- Pick failure/slow thresholds and open waits based on real failure modes.
+- Simulate outages, recoveries, and peak loads in test environments.
+- Watch for false trips, late trips, flapping, and degraded durations in production.
+- Adjust via traceable configuration changes, pairing each change with before/after metrics.
 
-Đặc biệt với lưu lượng thấp, chỉ dùng failure percentage có thể không đủ. Có thể bổ sung timeout, readiness, synthetic monitoring, manual intervention hoặc policy riêng, nhưng không nên dùng chúng như bằng chứng thay thế vô điều kiện cho probe nghiệp vụ.
+Under low traffic in particular, failure percentage alone may be insufficient. Supplement with timeouts, readiness checks, synthetic monitoring, manual intervention, or custom policies, without treating them as unconditional substitutes for business-path probes.
 
-## 17. Playbook vận hành khi breaker liên tục OPEN
+## 17. Operational Playbook When a Breaker Stays OPEN
 
-Khi thấy hệ thống ghi nhận **Inventory breaker OPEN**:
+When the system reports **`Inventory breaker OPEN`**:
 
-1. **Đo ảnh hưởng phía người dùng:** tỷ lệ order không thể xác nhận, số fallback, thời gian chờ và các chức năng liên quan.
-2. **Kiểm tra nguyên nhân mở:** failure rate, slow-call rate, timeout, loại exception, downstream status. Xác định lỗi thực hay classifier/config sai.
-3. **Kiểm tra dependency:** CPU, memory, thread pool, connection pool, DB, queue, deployment và các dependency sâu hơn.
-4. **Giữ biện pháp bảo vệ đang hiệu quả:** tránh ép CB CLOSED nếu Inventory còn nghẽn; điều đó có thể phát tán outage.
-5. **Quan sát đợt HALF_OPEN:** số probe được phép, latency, lỗi và thời gian giữ trạng thái. Nếu liên tục thất bại, xử lý nguyên nhân trước khi tăng tải.
-6. **Nếu CLOSED rồi OPEN ngay:** kiểm tra retry storm, load spike, cache warm-up, autoscaling và tổng số instance cùng khôi phục. Có thể cần hạ/ramp traffic.
-7. **Xác minh khôi phục nghiệp vụ:** request thật qua được, thông tin trạng thái đúng, không có duplicate side effect, backlog được xử lý.
-8. **Ghi nhận sự cố:** thời điểm mở/đóng, chính sách quyết định, tác động tới SLO và thay đổi cần thử nghiệm.
+1. **Measure user impact:** rate of unconfirmable orders, fallback counts, wait times, and impacted features.
+2. **Inspect trip reason:** failure rate, slow-call rate, timeouts, exception types, and downstream statuses. Determine whether it is a real outage or a classifier/config bug.
+3. **Inspect the dependency:** CPU, memory, thread pools, connection pools, DB, queues, recent deployments, and deeper dependencies.
+4. **Keep effective protection active:** avoid forcing the CB to CLOSED while Inventory is still congested; doing so can spread the outage.
+5. **Observe HALF_OPEN rounds:** permitted probes, latency, errors, and state duration. If probes keep failing, resolve the root cause before increasing load.
+6. **If it closes then immediately reopens:** check for retry storms, load spikes, cold caches, autoscaling surges, and total instances recovering simultaneously. Traffic throttling or ramping may be needed.
+7. **Verify business recovery:** live requests succeed, state data is consistent, no duplicate side effects occurred, and backlogs drain cleanly.
+8. **Document the incident:** open/close timestamps, policy decisions, SLO impact, and configuration improvements to test.
 
-**Không ép mở/đóng mạch thủ công** mà không xác định phạm vi và thời hạn áp dụng. Một trạng thái **FORCED_OPEN** bị quên có thể khiến hệ thống tiếp tục từ chối traffic dù downstream đã phục hồi.
+**Never manually force a circuit open or closed** without defining scope and expiration. A forgotten **`FORCED_OPEN`** state can keep rejecting traffic long after the downstream has recovered.
 
-## 18. Các sai lầm thường gặp
+## 18. Common Mistakes
 
-**Sai lầm 1 — mở mạch theo mọi HTTP 4xx.** Request sai do client gây ra không phải bằng chứng dependency mất khả dụng; classifier phải dựa trên hợp đồng.
+**Mistake 1 — Tripping on all HTTP 4xx.** Client-induced bad requests are not proof of dependency unavailability; classifiers must follow the API contract.
 
-**Sai lầm 2 — không có timeout.** Breaker ở CLOSED vẫn có thể giữ request vô hạn; ở HALF_OPEN, probe treo làm chậm quá trình đánh giá.
+**Mistake 2 — No timeouts.** In CLOSED, the breaker can still hold requests indefinitely; in HALF_OPEN, hanging probes delay recovery evaluation.
 
-**Sai lầm 3 — retry vô hạn trước khi báo lỗi.** Retry có thể tạo tải nhiều lần so với traffic gốc và khiến cả timeout lẫn metrics bị hiểu sai.
+**Mistake 3 — Unbounded retries before reporting failure.** Retries multiply traffic compared to original load and distort both timeouts and metrics.
 
-**Sai lầm 4 — xem thời gian OPEN là dấu hiệu hồi phục.** Đây chỉ là cơ hội thử lại; phải đánh giá dữ liệu probe.
+**Mistake 4 — Treating OPEN wait time as proof of recovery.** It is only an opportunity to probe; probe outcomes must be evaluated.
 
-**Sai lầm 5 — coi một health endpoint UP là đủ.** Đường nghiệp vụ cần DB, network hoặc service khác có thể vẫn lỗi.
+**Mistake 5 — Treating an UP health endpoint as sufficient.** The business path needing DBs, networks, or downstream services may still be broken.
 
-**Sai lầm 6 — tạo CB mới mỗi lần gọi.** Không có lịch sử sliding window, nên ngưỡng không hoạt động như mong muốn.
+**Mistake 6 — Creating a new CB per call.** Without sliding window history, thresholds never work as intended.
 
-**Sai lầm 7 — dùng chung một CB cho mọi dependency.** Một upstream lỗi có thể chặn nhầm service khác; thiết kế breaker theo failure domain và operation.
+**Mistake 7 — Sharing one CB across all dependencies.** One failing upstream blocks healthy services; scope breakers by failure domain and operation.
 
-**Sai lầm 8 — biến fallback thành dữ liệu “thành công” giả.** Cache cũ không được phép xác nhận thanh toán, giữ hàng hay tồn kho thời gian thực.
+**Mistake 8 — Turning fallbacks into fake "success" data.** Stale cache must never confirm payments, stock reservations, or real-time inventory.
 
-**Sai lầm 9 — bỏ qua multi-instance.** Hàng chục breaker phục hồi cùng lúc có thể tạo tổng tải probe đáng kể.
+**Mistake 9 — Ignoring multi-instance behavior.** Dozens of breakers recovering together can generate substantial aggregate probe load.
 
-**Sai lầm 10 — chỉ kiểm tra rằng code không ném exception.** Cần xác nhận downstream thật sự không được gọi khi OPEN, số permit ở HALF_OPEN, trạng thái và chính sách nghiệp vụ.
+**Mistake 10 — Testing only that code does not throw.** Verify downstream truly receives no calls while OPEN, HALF_OPEN permit limits hold, state transitions work, and business rules remain intact.
 
-## 19. Bài tập suy luận
+## 19. Reasoning Exercises
 
-### Bài tập A: đo failure rate
+### Exercise A: Measuring Failure Rate
 
-Một Circuit Breaker dùng COUNT_BASED window 20, minimum 10, failure threshold 50%. Sau 10 lời gọi, có 4 lỗi transport, 1 HTTP 404 hợp lệ được cấu hình ignore, 5 thành công. Có mở mạch không?
+A Circuit Breaker uses a `COUNT_BASED` window of 20, minimum 10, and failure threshold 50%. After 10 calls, there are 4 transport errors, 1 valid HTTP 404 configured as ignored, and 5 successes. Does the circuit open?
 
-**Gợi ý:** Xác định lời gọi bị ignore được tính như thế nào trong tập mẫu đo của implementation, rồi tính lại mẫu hợp lệ và so sánh số lượng tối thiểu. Không tự coi HTTP 404 là failure.
+**Hint:** Determine how ignored calls are accounted for in your implementation's sample window, then recompute valid samples and compare against the minimum call count. Never count HTTP 404 as a failure by default.
 
-### Bài tập B: thiết kế phục hồi
+### Exercise B: Designing Recovery
 
-Một service kiểm tra giá có peak 1.000 RPS, CB OPEN 15 giây, HALF_OPEN cho 3 probe. Cả 3 probe thành công; sau khi CLOSED, toàn bộ traffic quay lại làm downstream quá tải.
+A pricing service peaks at 1,000 RPS; CB stays OPEN for 15 seconds, and HALF_OPEN allows 3 probes. All 3 probes succeed; upon returning to CLOSED, full traffic floods back and overloads the downstream again.
 
-**Câu hỏi:** Phần nào CB đã thực hiện đúng? Cần bổ sung cơ chế gì để bảo vệ giai đoạn ramp-up?
+**Question:** What did the CB do right? What additional mechanisms are needed to protect the ramp-up phase?
 
-**Hướng giải:** CB đã hoàn thành kiểm tra ở quy mô nhỏ. Cần giới hạn concurrency/rate, backpressure hoặc rollout lưu lượng tăng dần và quan sát latency/error trong khi tăng tải.
+**Solution guide:** The CB properly verified health at small scale. You need concurrency/rate limiting, backpressure, or gradual traffic rollout while monitoring latency and errors as load rises.
 
-### Bài tập C: side effect
+### Exercise C: Side Effects
 
-Payment Service timeout sau khi caller gửi yêu cầu thanh toán. CB ghi nhận failure và chuyển OPEN. Caller không biết tiền đã bị trừ hay chưa.
+Payment Service times out after the caller submits a payment request. The CB records a failure and opens. The caller does not know whether funds were captured.
 
-**Câu hỏi:** Có nên retry ngay khi HALF_OPEN? Fallback “payment failed” có đúng không?
+**Question:** Should you retry immediately when entering HALF_OPEN? Is a "payment failed" fallback accurate?
 
-**Hướng giải:** Timeout tạo trạng thái **không xác định**. Cần idempotency key, truy vấn trạng thái giao dịch theo transaction ID và quy trình reconciliation; không tự động kết luận thất bại hay tạo giao dịch mới.
+**Solution guide:** A timeout creates an **unknown** state. You need an idempotency key, transaction status lookup by transaction ID, and a reconciliation workflow; never automatically declare failure or create a fresh transaction.
 
-### Bài tập D: lựa chọn threshold
+### Exercise D: Choosing Thresholds
 
-Giữa một endpoint phân tích nội bộ gọi 2 lần/phút và một endpoint đọc catalog gọi 200 lần/giây, có nên dùng cùng cửa sổ COUNT_BASED 20 request và wait OPEN 20 giây không?
+Between an internal analytics endpoint called twice per minute and a catalog read endpoint called 200 times per second, should both use the same `COUNT_BASED` window of 20 requests and 20-second OPEN wait?
 
-**Hướng giải:** Không nhất thiết. 20 mẫu đại diện cho những khoảng thời gian rất khác nhau; cần cân nhắc độ mới, độ nhiễu, minimum samples, latency budget và số request phục hồi.
+**Solution guide:** Not necessarily. Twenty samples represent vastly different time spans; consider data freshness, noise, minimum samples, latency budgets, and recovery request volume.
 
-## 20. Checklist thiết kế trước khi đưa vào production
+## 20. Pre-Production Design Checklist
 
-- [ ] Breaker gắn với dependency/operation có cùng failure domain.
-- [ ] Timeout ở HTTP/network client được đặt theo ngân sách thời gian của caller.
-- [ ] Có danh sách rõ ràng lỗi nào được count, ignore hoặc chuyển thành result failure.
-- [ ] Sliding window, minimum calls, failure và slow-call thresholds có căn cứ từ traffic/SLO.
-- [ ] Thời gian OPEN được hiểu là khoảng nghỉ trước thử lại, không là chứng nhận phục hồi.
-- [ ] HALF_OPEN có số permit hạn chế và probe đại diện, ít side effect.
-- [ ] Kết quả probe quyết định OPEN/CLOSED theo điều kiện đo lường cụ thể.
-- [ ] Retry có giới hạn, backoff/jitter hợp lý và idempotency cho thao tác ghi.
-- [ ] Fallback đúng nghiệp vụ, thể hiện rõ dữ liệu ước lượng/không chắc chắn.
-- [ ] Có metrics trạng thái, failed/slow/not-permitted calls, fallback và downstream latency.
-- [ ] Đã thử các đường CLOSED → OPEN → HALF_OPEN → CLOSED và HALF_OPEN → OPEN.
-- [ ] Đã xét đa replica, tổng tải khi phục hồi, alerting và playbook vận hành.
+- [ ] Breaker is scoped to dependencies/operations sharing a failure domain.
+- [ ] HTTP/network client timeouts align with the caller's time budget.
+- [ ] Explicit lists define which errors are counted, ignored, or mapped to result failures.
+- [ ] Sliding window, minimum calls, failure, and slow-call thresholds are grounded in traffic/SLOs.
+- [ ] OPEN wait duration is treated as a cooldown before probing, not proof of recovery.
+- [ ] HALF_OPEN enforces bounded permits with representative, low-side-effect probes.
+- [ ] Probe outcomes decide OPEN/CLOSED based on concrete measurable criteria.
+- [ ] Retries are bounded with sensible backoff/jitter and idempotency for writes.
+- [ ] Fallbacks preserve business correctness and explicitly indicate estimated/uncertain data.
+- [ ] Metrics cover state, failed/slow/not-permitted calls, fallbacks, and downstream latency.
+- [ ] Tested both CLOSED → OPEN → HALF_OPEN → CLOSED and HALF_OPEN → OPEN transitions.
+- [ ] Accounted for multi-replica deployments, aggregate recovery load, alerting, and operational playbooks.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-Circuit Breaker bảo vệ ranh giới gọi giữa các microservice bằng quyết định **cho gọi, từ chối nhanh hoặc thử phục hồi có giới hạn**. Điều kiện mở mạch cần dựa trên lỗi và độ chậm được phân loại chính xác. Điều kiện phục hồi phải có **thời gian nghỉ, lượng probe giới hạn và tiêu chí đánh giá kết quả**; một đồng hồ hết hạn hay một health check xanh không đủ chứng minh hệ thống đã khỏe. Khi kết hợp đúng timeout, retry có kiểm soát, bulkhead, fallback trung thực và quan sát vận hành, CB giúp cô lập lỗi và giảm nguy cơ một dependency suy sụp kéo cả hệ thống đi theo.
+A Circuit Breaker protects call boundaries between microservices by deciding **when to allow calls, fail fast, or run bounded recovery probes**. Trip criteria must rely on accurately classified errors and slowness. Recovery verification requires **a cooldown period, bounded probes, and measurable pass criteria**; an expired timer or a green health check alone cannot prove a system is healthy. When properly combined with timeouts, controlled retries, bulkheads, honest fallbacks, and operational observability, a CB isolates faults and reduces the risk of one failing dependency bringing down the entire system.

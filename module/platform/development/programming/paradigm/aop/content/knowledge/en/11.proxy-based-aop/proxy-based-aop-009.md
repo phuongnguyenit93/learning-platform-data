@@ -1,111 +1,111 @@
-# Chẩn đoán tình huống lời gọi không kích hoạt advice trong AOP qua proxy
+# Diagnosing When Calls Fail to Trigger Advice in Proxy-Based AOP
 
-Trong **AOP qua proxy**, advice chỉ có cơ hội chạy khi **lời gọi thực sự đi qua một ranh giới proxy phù hợp**, cơ chế chặn nhận được phương thức, các điều kiện lựa chọn khớp, và đường điều khiển đi đến advice ấy. Khi một chương trình chạy đúng nghiệp vụ nhưng không thấy dòng log `before` hoặc `after`, ta **không thể lập tức kết luận “AOP bị hỏng”**. Có thể caller đang giữ target gốc, một lời gọi nội bộ không qua proxy, pointcut chọn sai chữ ký, interceptor bị tắt, around advice bên ngoài trả sớm, hoặc advice chỉ chạy ở nhánh thành công trong khi nghiệp vụ ném lỗi.
+In **proxy-based AOP**, advice only has a chance to run when **a call actually crosses an appropriate proxy boundary**, the interception mechanism receives the method, selection conditions match, and control flow reaches that advice. When a program performs business logic correctly yet no `before` or `after` log appears, we **cannot immediately conclude “AOP is broken.”** Perhaps the caller holds the original target, an internal call skips the proxy, the pointcut selects the wrong signature, the interceptor is disabled, an outer around advice returns early, or the advice runs only on the success branch while the business method threw an error.
 
-Bài này xây dựng **phương pháp chẩn đoán từ ngoài vào trong**, phân biệt các nguyên nhân của sự kiện “advice không kích hoạt” và cách kiểm chứng bằng Java 17. Các ví dụ tập trung vào **lập trình hướng khía cạnh (Aspect-Oriented Programming – AOP) nói chung**; Java dynamic proxy là phương tiện minh họa có thể chạy độc lập. Khả năng chặn method call, method execution, private/final/static methods, trình tự precedence và cách triển khai proxy có thể khác nhau theo công cụ.
+This lesson builds an **outside-in diagnostic methodology**, distinguishing causes of “advice did not trigger” and how to verify them with Java 17. Examples focus on **Aspect-Oriented Programming (AOP) in general**; Java dynamic proxies serve as a standalone runnable illustration. Support for intercepting method calls, method executions, `private`/`final`/`static` methods, precedence order, and proxy implementation details can vary by tool.
 
-## 1. Trước khi sửa: xác định điều gì thực sự “không chạy”
+## 1. Before Fixing: Identify What Actually “Did Not Run”
 
-Cụm từ “advice không chạy” dễ gom lẫn các hiện tượng rất khác nhau:
+The phrase “advice didn't run” easily lumps together very different phenomena:
 
-1. **Không qua proxy:** caller đi thẳng vào target, nên handler/interceptor không có cơ hội nhận lời gọi.
-2. **Qua proxy nhưng không được chọn:** handler nhận method, song pointcut hoặc bộ lọc method trả false.
-3. **Qua proxy và khớp chữ ký nhưng sai ngữ cảnh:** tham số, target, đối tượng đang gọi hoặc trạng thái runtime không thỏa điều kiện động.
-4. **Advice có tồn tại nhưng không đi tới:** một lớp bên ngoài đã `return`, ném lỗi hoặc short-circuit trước khi gọi continuation.
-5. **Chỉ nhầm thời điểm hoặc loại advice:** `after returning` không chạy khi có ngoại lệ; một `after throwing` không chạy trên nhánh thành công.
-6. **Advice chạy nhưng người quan sát không thấy:** log level tắt, bộ ghi bất đồng bộ bị trì hoãn, trace bị lấy mẫu, sai cửa sổ tìm kiếm hoặc logger bị lỗi.
-7. **Sai phiên bản artifact/cấu hình:** JVM đang dùng proxy/handler hoặc class loader cũ, không phải cấu hình mới vừa build.
-8. **Sai kỳ vọng về phạm vi proxy:** JDK interface proxy không tự biến mọi điểm thực thi bên trong object đích thành một join point chặn được.
+1. **Never crossed the proxy:** the caller went straight to the target, so the handler/interceptor never had a chance to receive the call.
+2. **Crossed the proxy yet unselected:** the handler received the method, yet the pointcut or method filter returned false.
+3. **Crossed the proxy and matched signature yet wrong context:** arguments, target, calling object, or runtime state failed dynamic conditions.
+4. **Advice exists yet never reached:** an outer layer returned, threw, or short-circuited before invoking the continuation.
+5. **Merely confused timing or advice kind:** `after returning` does not run on exceptions; `after throwing` does not run on the success branch.
+6. **Advice ran yet observer missed it:** log level disabled, async logger delayed, traces sampled out, wrong search window, or logger failed.
+7. **Stale artifact/configuration version:** the JVM is running an older proxy/handler or class loader rather than the newly built configuration.
+8. **Misplaced expectations about proxy scope:** JDK interface proxies do not automatically turn every execution point inside the target object into an interceptable join point.
 
-Thay vì thay pointcut ngẫu nhiên, nên xác nhận từng tầng bằng một **dấu hiệu kiểm chứng tạm thời, an toàn về dữ liệu**, từ lời gọi bên ngoài tới advice và target.
+Rather than tweaking pointcuts at random, verify each layer with a **temporary, data-safe diagnostic signal**, working from the external call to the advice and target.
 
-## 2. Cây quyết định chẩn đoán
+## 2. Diagnostic Decision Tree
 
 ~~~text
-Bắt đầu: business method có được gọi?
+Start: Was the business method called?
           |
           v
-Caller đang gọi object nào?
+Which object is the caller invoking?
           |
-          +-- target gốc ---------> không qua proxy -> sửa đường tham chiếu
+          +-- original target -----> bypassed proxy -> fix reference path
           |
           +-- proxy
                  |
                  v
-      Handler có nhận invocation?
+      Did the handler receive the invocation?
                  |
-                 +-- không -------> sai proxy/interface/classloader/
-                 |                  kiểu method hoặc đường dispatch
+                 +-- no ----------> wrong proxy/interface/classloader/
+                 |                  method kind or dispatch path
                  |
-                 +-- có
+                 +-- yes
                         |
                         v
-             Pointcut / filter khớp?
+             Did pointcut / filter match?
                         |
-                        +-- không --> kiểm tra tên, overload, declaring
-                        |            type, annotation, call/execution
+                        +-- no ---> check name, overload, declaring
+                        |           type, annotation, call/execution
                         |
-                        +-- có
+                        +-- yes
                                |
                                v
-                   Runtime condition đúng?
+                   Are runtime conditions true?
                                |
-                               +-- không --> args/target/context/flag
+                               +-- no ---> args/target/context/flag
                                |
-                               +-- có
+                               +-- yes
                                       |
                                       v
-                          Có được gọi tới advice?
+                          Was control passed to advice?
                                       |
-                                      +-- không --> precedence, short-circuit,
-                                      |            nhánh lỗi, interceptor order
+                                      +-- no ---> precedence, short-circuit,
+                                      |           error branch, interceptor order
                                       |
-                                      +-- có
+                                      +-- yes
                                              |
                                              v
-                          Advice có phát tín hiệu?
+                          Did advice emit a signal?
                                              |
-                                             +-- không --> logger, sampling,
-                                             |            async exporter
+                                             +-- no ---> logger, sampling,
+                                             |           async exporter
                                              |
-                                             +-- có --> kiểm tra sink/traces
+                                             +-- yes --> check sink/traces
 ~~~
 
-Đây là cây khái niệm. Một số cơ chế kết hợp pointcut và handler tại nhiều pha khác nhau; vì vậy cần ánh xạ các bước vào pipeline thật, không buộc mọi công cụ phải có đúng các hàm như trong sơ đồ.
+This is a conceptual tree. Some mechanisms combine pointcuts and handlers across multiple phases; map these steps to the real pipeline rather than forcing every tool to have the exact same functions shown in the diagram.
 
-**Một dấu hiệu quan trọng:** nếu target in `BUSINESS` nhưng handler không in `PROXY received`, lỗi không nằm ở câu lệnh bên trong advice. Trước tiên cần kiểm tra **đối tượng được gọi** và phạm vi interception.
+**A crucial sign:** if the target prints `BUSINESS` while the handler never prints `PROXY received`, the bug is not inside the statements of the advice. First inspect **which object is called** and the interception scope.
 
-## 3. Phân biệt target, proxy và tham chiếu thực tế của caller
+## 3. Distinguishing Target, Proxy, and the Caller's Actual Reference
 
-Trong mô hình phổ biến:
+In the common model:
 
 ~~~text
 Client -> Proxy -> Interceptor/handler -> Target
 ~~~
 
-Proxy là **đối tượng trung gian**. Target là **đối tượng nghiệp vụ**. Hai đối tượng có thể cùng triển khai một interface, nhưng **khác identity**. Caller có thể giữ tham chiếu proxy hoặc target gốc; chỉ trường hợp đầu mới chắc chắn đi qua ranh giới proxy này.
+The proxy is the **intermediary object**. The target is the **business object**. Both can implement the same interface yet **have different identities**. A caller can hold a proxy reference or the raw target; only the first reliably crosses this proxy boundary.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ~~~java
 Task original = new TaskImpl();
 Task wrapped = createProxy(original);
 
-wrapped.execute("A");  // Qua proxy: có cơ hội kích hoạt advice.
-original.execute("B"); // Đi thẳng target: bỏ qua advice proxy.
+wrapped.execute("A");  // Through proxy: has chance to trigger advice.
+original.execute("B"); // Straight to target: bypasses proxy advice.
 ~~~
 
-Đây là mảnh minh họa, không phải một chương trình độc lập; `Task`, `TaskImpl`, `createProxy` cần được khai báo tương ứng.
+This is an illustrative snippet, not a standalone program; `Task`, `TaskImpl`, and `createProxy` must be declared accordingly.
 
-### 3.1 Đừng chỉ dựa vào kiểu biến được khai báo
+### 3.1 Do Not Rely Only on Declared Variable Types
 
-Hai biến `Task` có thể trỏ tới object runtime khác nhau. Cần kiểm tra **tham chiếu mà code dùng tại điểm gọi**. Với dynamic proxy Java, `Proxy.isProxyClass(object.getClass())` có thể giúp xác nhận một object thuộc dạng JDK dynamic proxy; kết quả false **không chứng minh** object không phải proxy của cơ chế khác (chẳng hạn subclass proxy).
+Two `Task` variables can point to different runtime objects. Inspect **the reference used at the call site**. With Java dynamic proxies, `Proxy.isProxyClass(object.getClass())` can help confirm whether an object is a JDK dynamic proxy; returning false **does not prove** the object is not a proxy from another mechanism (such as a subclass proxy).
 
-Nếu đang debug production, không in bừa `object.toString()`: toString của proxy có thể lại bị intercept và tạo recursion; toString của target có thể làm lộ secret. Một thông tin kỹ thuật giới hạn như phân loại "proxy/target" và tên thao tác đã duyệt thường đủ.
+When debugging in production, do not blindly print `object.toString()`: a proxy's `toString` may itself be intercepted and cause recursion; a target's `toString` may leak secrets. Bounded technical info such as classifying “proxy/target” and the traversed operation name is usually sufficient.
 
-### 3.2 Có thể proxy đã được tạo nhưng chưa được dùng
+### 3.2 A Proxy May Have Been Created Yet Never Used
 
-Một lỗi lắp ghép phổ biến:
+A common wiring mistake:
 
 ~~~text
 create target
@@ -114,11 +114,11 @@ store target in client
 discard or never use proxy
 ~~~
 
-Build/config vẫn có "proxy enabled" nhưng caller gọi object gốc. Để sửa, cần kiểm tra nơi đối tượng được tạo, nơi nó được truyền hoặc gán vào các thành phần khác, và **đối tượng nào thật sự được trả về** sau bước khởi tạo. Nếu cần một chính sách bắt buộc, không nên phát tán tham chiếu target gốc cho những caller có thể bypass.
+Build/config says “proxy enabled,” yet callers invoke the original object. To fix, inspect where the object is instantiated, where it is passed or assigned to other components, and **which object is actually returned** after initialization. If a mandatory policy is required, do not hand raw target references to callers that might bypass it.
 
-## 4. Self-invocation: gọi từ target vào chính nó
+## 4. Self-Invocation: Calling From the Target Into Itself
 
-Một trường hợp đặc biệt quan trọng:
+A particularly important case:
 
 ~~~java
 class Handler {
@@ -132,113 +132,113 @@ class Handler {
 }
 ~~~
 
-Đây là mảnh minh họa. Giả sử proxy dùng **delegation sang một instance target riêng**:
+This is an illustrative snippet. Suppose the proxy **delegates to a separate target instance**:
 
-1. Client gọi `proxy.outer()`.
-2. Proxy intercept `outer` rồi chuyển tiếp tới `target.outer()`.
-3. Trong `target.outer()`, lời gọi `inner()` thường là `this.inner()` trên **target**, không qua `proxy`.
-4. Nếu advice chỉ được lắp trên proxy đối với `inner`, lời gọi nội bộ có thể **không kích hoạt advice**.
+1. Client calls `proxy.outer()`.
+2. Proxy intercepts `outer` and forwards to `target.outer()`.
+3. Inside `target.outer()`, calling `inner()` is normally `this.inner()` on the **target**, bypassing `proxy`.
+4. If advice is attached only at the proxy for `inner`, the internal call may **not trigger advice**.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Client --outer()--> Proxy --outer()--> Target.outer()
                                        |
                                        +--this.inner()--> Target.inner()
-                                                           (không quay proxy)
+                                                           (does not return to proxy)
 ~~~
 
-Lỗi này thường bị hiểu nhầm thành "pointcut `inner` không khớp". Thực ra có thể **không có join point proxy invocation cho `inner`** trong đường thực thi này.
+This bug is often mistaken for “pointcut `inner` didn't match.” In reality, **there may be no proxy-invocation join point for `inner`** on this execution path.
 
-**Không tuyệt đối hóa self-invocation cho mọi proxy.** Một proxy tạo bằng subclass và thực thi phương thức trên chính instance dẫn xuất có thể có virtual dispatch tới override, khác với mô hình delegation sang target riêng. Ngoài ra, weaver biến đổi bytecode tại method execution có thể quan sát các điểm mà proxy không quan sát. Luôn xác minh mô hình proxy và ranh giới "this" của chính công cụ đang sử dụng.
+**Do not absolutize self-invocation for all proxies.** A proxy created via subclassing that executes methods on the derived instance itself can have virtual dispatch to overrides, differing from delegating to a separate target. Moreover, a weaver transforming bytecode at method execution can observe points a proxy cannot see. Always verify the proxy model and `this` boundaries of the exact tool in use.
 
-### 4.1 Cách khắc phục theo kiến trúc
+### 4.1 Architectural Fixes
 
-- Đưa trách nhiệm cần advice vào một **thành phần được gọi qua proxy riêng**, nếu việc tách tầng phù hợp nghiệp vụ.
-- Đảm bảo caller đi qua **tham chiếu proxy được quản lý** thay vì gọi trực tiếp target.
-- Nếu mô hình cho phép, tổ chức lời gọi nội bộ thông qua một tham chiếu trung gian rõ ràng, nhưng tránh vòng lặp phụ thuộc hoặc lộ object gốc.
-- Với các điểm bắt buộc không thể đi qua proxy, cân nhắc một **cơ chế weaving thích hợp** hoặc đặt bất biến nghiệp vụ ở nơi không phụ thuộc vào advice proxy.
-- Không ép self-invocation quay lại proxy bằng kỹ thuật ẩn làm người đọc khó hiểu, nhất là với chính sách bảo mật; ưu tiên ranh giới thiết kế rõ ràng.
+- Move the responsibility needing advice into a **component invoked through its own proxy**, if layering fits the domain.
+- Ensure callers go through a **managed proxy reference** instead of invoking the target directly.
+- If the model allows, route internal calls through an explicit intermediary reference, while avoiding circular dependencies or leaking the raw object.
+- For mandatory points that cannot cross a proxy, consider a **suitable weaving mechanism** or enforce business invariants where they do not depend on proxy advice.
+- Do not force self-invocation back through the proxy via obscure hidden tricks that hurt readability, especially for security policies; prefer explicit design boundaries.
 
-## 5. Handler nhận lời gọi nhưng pointcut không khớp
+## 5. Handler Receives Call Yet Pointcut Does Not Match
 
-Nếu có bằng chứng `InvocationHandler` đã nhận invocation, bước tiếp theo là **đánh giá chính xác phương thức và điều kiện match**.
+Once there is evidence `InvocationHandler` received the invocation, the next step is **evaluating the exact method and matching rules**.
 
-Các lỗi thường gặp:
+Common causes:
 
-| Nguyên nhân | Ví dụ | Cách kiểm tra |
+| Cause | Example | How to Verify |
 | --- | --- | --- |
-| Sai tên method | Chọn `save` nhưng lời gọi thực tế là `store` | So sánh tên method thật, không đoán theo endpoint |
-| Overload khác | `save(String)` so với `save(Object)` | Xem parameter types và descriptor |
-| Sai declaring type | Handler nhận `Method` của interface, bộ lọc đòi implementation class | Kiểm tra `method.getDeclaringClass()` và target runtime class riêng |
-| Sai loại join point | Pointcut mô tả execution nhưng cơ chế hiện tại chỉ chặn proxy invocation | Xác minh mô hình được hỗ trợ |
-| Annotation không ở chỗ đọc | Annotation khai báo trên implementation, code kiểm tra Method của interface | Đọc metadata đúng method; không mặc định annotation method được kế thừa |
-| Chọn package/type quá hẹp | Lớp target không nằm trong nhóm khai báo | Kiểm tra phạm vi cấu trúc |
-| Regex/biểu thức khác kỳ vọng | Mẫu tên bỏ sót hậu tố, overload hoặc lớp được sinh | Viết kiểm thử tập điểm match/không match |
-| Kiểu động khác kiểu khai báo | Biến interface nhận implementation khác | Phân biệt `Method` tĩnh với `target.getClass()` |
-| Generic erasure/bridge | Descriptor sau compile không giống tham số generic nhìn từ source | Xác minh quy tắc match và cách xử lý synthetic/bridge |
-| Loại trừ chủ ý | Bộ lọc loại generated methods/namespace hạ tầng | Kiểm tra danh sách exclude được công bố |
+| Wrong method name | Selecting `save` when actual call is `store` | Compare actual method name, do not guess from endpoint |
+| Different overload | `save(String)` vs. `save(Object)` | Check parameter types and descriptor |
+| Wrong declaring type | Handler receives interface `Method`, filter checks implementation class | Inspect `method.getDeclaringClass()` and target runtime class separately |
+| Wrong join-point kind | Pointcut describes execution while mechanism only intercepts proxy calls | Verify supported model |
+| Annotation not where read | Annotation placed on implementation, code checks interface `Method` | Read metadata from the right method; do not assume method annotations inherit |
+| Package/type selection too narrow | Target class outside declared group | Check structural scope |
+| Regex/expression unexpected | Name pattern misses suffixes, overloads, or generated classes | Write tests for matched/unmatched point sets |
+| Dynamic type differs from declared type | Interface variable holds a different implementation | Distinguish static `Method` from `target.getClass()` |
+| Generic erasure/bridge | Post-compile descriptor differs from generic parameter seen in source | Verify matching rules and synthetic/bridge handling |
+| Intentional exclusion | Filter excludes generated methods/infrastructure namespaces | Check documented exclusion lists |
 
-### 5.1 Interface Method và implementation Method
+### 5.1 Interface `Method` vs. Implementation `Method`
 
-Trong **JDK dynamic proxy**, handler thường nhận `Method` tương ứng khai báo ở **giao diện proxy**; nó không tự là `Method` khai báo bởi implementation class. Nếu điều kiện viết như sau:
+In **JDK dynamic proxies**, the handler typically receives the `Method` declared on the **proxy interface**; it is not automatically the `Method` declared by the implementation class. If a condition is written as:
 
 ~~~java
 if (method.getDeclaringClass() == RealService.class) {
-    // Có thể không khớp khi method đến từ interface.
+    // May fail to match when method comes from interface.
 }
 ~~~
 
-Đây là mảnh minh họa, giả sử `RealService` đã tồn tại. Với lời gọi `interfaceService.run()` qua JDK proxy, `method.getDeclaringClass()` thường trả interface khai báo `run`. Điều kiện so sánh trực tiếp với `RealService.class` có thể false dù object target là RealService.
+This is an illustrative snippet assuming `RealService` exists. For `interfaceService.run()` through a JDK proxy, `method.getDeclaringClass()` typically returns the interface declaring `run`. Direct comparison with `RealService.class` evaluates to false even when the target object is a `RealService`.
 
-Một chiến lược chẩn đoán đúng hơn là **đọc cả hai** thông tin:
-- `method.getDeclaringClass()` nói về nguồn khai báo của `Method`.
-- `target.getClass()` nói về lớp runtime của đối tượng target mà handler giữ.
-- Nếu cần method implementation thực sự, tra cứu theo tên/parameter types trên lớp thích hợp, lưu ý override, visibility, bridge và metadata.
+A sounder diagnostic strategy is **reading both** pieces of info:
+- `method.getDeclaringClass()` tells the declaring source of `Method`.
+- `target.getClass()` tells the runtime class of the target held by the handler.
+- If the concrete implementation method is needed, look it up by name/parameter types on the appropriate class, accounting for overrides, visibility, bridges, and metadata.
 
-### 5.2 Annotation không phải lúc nào cũng xuất hiện như kỳ vọng
+### 5.2 Annotations Do Not Always Appear Where Expected
 
-Annotation gắn trên **phương thức interface** không tự mặc nhiên xuất hiện khi đọc một `Method` của implementation, và ngược lại. Annotation `@Inherited` của Java chỉ có ngữ nghĩa kế thừa dành cho **class declarations**, không khiến annotation ở method/parameter tự được kế thừa như class annotation.
+An annotation placed on an **interface method** does not automatically appear when inspecting an implementation `Method`, and vice versa. Java's `@Inherited` has inheritance semantics only for **class declarations**, not making method/parameter annotations inherit like class annotations.
 
-Nếu pointcut phụ thuộc annotation:
-1. Xác định metadata được đặt ở interface, base class, implementation hay parameter.
-2. Xác định proxy handler/weaver đọc `Method` nào.
-3. Kiểm tra retention và runtime visibility.
-4. Kiểm tra cơ chế xử lý override/bridge nếu có.
-5. Thêm test cho cả một trường hợp phải match và một trường hợp không match.
+If a pointcut depends on annotations:
+1. Determine whether metadata sits on the interface, base class, implementation, or parameter.
+2. Determine which `Method` the proxy handler/weaver inspects.
+3. Check retention and runtime visibility.
+4. Check override/bridge handling if present.
+5. Add tests for both a positive match case and a non-matching case.
 
-Đừng mở rộng pointcut "bắt tất cả" để che một sai lầm annotation; điều đó có thể làm advice chạy ở những vị trí không mong muốn.
+Do not widen a pointcut to “match everything” to hide an annotation mistake; that can trigger advice in unintended places.
 
-## 6. Giới hạn theo loại proxy: interface, subclass và phương thức đặc biệt
+## 6. Limits by Proxy Kind: Interface, Subclass, and Special Methods
 
-**JDK dynamic proxy** là proxy dựa trên một hoặc nhiều interface. Nó nhận lời gọi tới những phương thức giao diện thích hợp qua `InvocationHandler`; nó **không tự tạo subclass của một concrete class bất kỳ**.
+**JDK dynamic proxy** is a proxy based on one or more interfaces. It receives calls to matching interface methods via `InvocationHandler`; it **does not automatically subclass an arbitrary concrete class**.
 
-Các giới hạn chẩn đoán:
+Diagnostic constraints:
 
-- **Phương thức chỉ tồn tại trên implementation**, không được công bố qua interface proxy: caller không thể gọi nó trực tiếp qua reference giao diện như một method interface.
-- **Private method:** không phải một public instance interface method để JDK dynamic proxy chặn theo cách thông thường.
-- **Static method:** gọi trên lớp, không dispatch thông qua object proxy instance theo nghĩa trên.
-- **Constructor:** gọi `new Target()` không tự kích hoạt JDK proxy handler.
-- **Final class:** vẫn có thể là underlying target của JDK interface proxy nếu nó triển khai interface phù hợp; tính `final` cản **subclassing**, không mặc định cản **interface delegation**.
-- **Final method:** hạn chế override trong subclass proxy; nhưng một interface proxy độc lập vẫn có thể **chuyển tiếp** một lời gọi giao diện tới final method implementation nếu tương thích.
-- **Default method của interface:** cách dispatch và xử lý method có thể phụ thuộc cách handler tiến hành chuyển tiếp; cần kiểm chứng riêng.
-- **`equals`/`hashCode`/`toString`:** những method này có thể được dispatch tới JDK InvocationHandler, nhưng bộ lọc advice có thể chủ động loại chúng.
+- **Methods existing only on the implementation**, not exposed on the proxy interface: callers cannot call them directly through the interface reference as interface methods.
+- **`private` methods:** not public instance interface methods for JDK dynamic proxy to intercept in the usual way.
+- **`static` methods:** called on a class, not dispatched through a proxy object instance in that sense.
+- **Constructors:** calling `new Target()` does not automatically trigger a JDK proxy handler.
+- **`final` classes:** can still serve as the underlying target of a JDK interface proxy if implementing a suitable interface; `final` blocks **subclassing**, not **interface delegation** by default.
+- **`final` methods:** restrict overriding in subclass proxies; yet a standalone interface proxy can still **forward** an interface call to a final implementation method if compatible.
+- **Interface default methods:** dispatch and handling can depend on how the handler performs forwarding; verify separately.
+- **`equals`/`hashCode`/`toString`:** these methods can be dispatched to the JDK `InvocationHandler`, yet advice filters may intentionally exclude them.
 
-Một proxy dựa trên **subclass** có ràng buộc khác đối với `final`, `private`, visibility, module boundaries và dispatch nội bộ. Do đó, câu chẩn đoán phải bắt đầu bằng **“đây là proxy loại nào?”**, chứ không bằng quy tắc chung rằng mọi final method đều không được AOP.
+A **subclass-based** proxy faces different constraints for `final`, `private`, visibility, module boundaries, and internal dispatch. Therefore diagnosis must begin with **“what kind of proxy is this?”**, not a blanket rule that no final method can ever use AOP.
 
-## 7. Điều kiện runtime sai dù chữ ký đúng
+## 7. Runtime Conditions Fail Even When Signatures Match
 
-Một điểm có thể vượt qua bộ chọn cấu trúc nhưng vẫn không thỏa ngữ cảnh:
+A point can pass structural selectors yet still fail context conditions:
 
-- `args` thực tế khác giá trị mong muốn.
-- Target runtime type không thuộc nhóm mà condition chọn.
-- Bộ lọc chỉ bật với một tenant/môi trường/cờ tính năng và hiện đang tắt.
-- Dữ liệu context gắn với thread không có trong thread thực thi hiện tại.
-- Pointcut theo control flow không khớp đường gọi thật.
-- Một validator thu hẹp phạm vi sau khi handler đã tiếp nhận.
-- Điều kiện phụ thuộc một snapshot config cũ hoặc thay đổi không được công bố đúng cách giữa nhiều thread.
+- Actual `args` differ from expected values.
+- Target runtime type falls outside the condition's selected group.
+- Filter is enabled only for a tenant/environment/feature flag currently off.
+- Context data bound to a thread is missing on the executing thread.
+- Control-flow pointcut does not match the actual call path.
+- A validator narrows scope after the handler accepted the call.
+- Condition relies on a stale config snapshot or updates improperly published across threads.
 
-Ví dụ:
+Example:
 
 ~~~text
 matchesStructure = method == "submit(String)"
@@ -247,11 +247,11 @@ matchesContext   = enabled AND level == CRITICAL
 selected = matchesStructure AND matchesContext
 ~~~
 
-Đây là **giả mã**. Dù method submit được gọi qua proxy, advice không chạy khi `enabled=false` hoặc `level != CRITICAL` là hành vi **theo đúng thiết kế**, không phải lỗi weaving.
+This is **pseudocode**. Even when `submit` is called through the proxy, advice not running when `enabled=false` or `level != CRITICAL` is **by-design behavior**, not a weaving bug.
 
-### 7.1 Kiểm tra giá trị mà không làm rò dữ liệu
+### 7.1 Inspecting Values Without Leaking Data
 
-Không mặc định in toàn bộ `args` để debug; tham số có thể chứa token, password, địa chỉ hoặc dữ liệu riêng tư. Thay vào đó, dùng event nhỏ:
+Do not blindly print full `args` for debugging; parameters can contain tokens, passwords, addresses, or private data. Instead, emit a minimal event:
 
 ~~~text
 operation=submit
@@ -261,22 +261,22 @@ runtime_match=false
 reason=DISABLED
 ~~~
 
-Không đưa raw args, response hoặc stack-trace message vào log khi chưa phân loại. Một advice ghi log nhạy cảm có thể tạo sự cố bảo mật nghiêm trọng hơn vấn đề kích hoạt ban đầu.
+Do not log raw args, responses, or unredacted stack-trace messages without classification. Logging sensitive data in advice can create a worse security incident than the original activation bug.
 
-### 7.2 Kiểm tra cờ bật/tắt đúng thời điểm
+### 7.2 Checking Enable/Disable Flags at the Right Time
 
-Nếu proxy đọc cờ một lần **lúc khởi tạo** thay vì ở mỗi invocation, cập nhật config sau đó không nhất thiết có hiệu lực. Ngược lại, một handler đọc `AtomicBoolean` hoặc snapshot bất biến theo lời gọi có thể thay hành vi advice ngay cả khi proxy không tạo lại.
+If the proxy reads a flag once **at initialization** rather than per invocation, later config updates will not take effect. Conversely, a handler reading an `AtomicBoolean` or an immutable per-invocation snapshot can alter advice behavior without recreating the proxy.
 
-Cần phân biệt:
-- **Configuration value mới đã tồn tại ở kho config?**
-- **Proxy hiện tại đã đọc được value mới chưa?**
-- **Điều kiện match hiện tại có dùng snapshot đó chưa?**
+Distinguish:
+- **Is the new configuration value present in the config store?**
+- **Has the current proxy read the new value yet?**
+- **Does the current match condition use that snapshot?**
 
-Không kết luận "reload thành công" chỉ vì tệp cấu hình đã cập nhật.
+Do not conclude “reload succeeded” merely because the config file changed.
 
-## 8. Advice bên ngoài short-circuit hoặc một nhánh khác được chọn
+## 8. Outer Advice Short-Circuits or Another Branch Is Taken
 
-Nhiều proxy/interceptor có thể lồng nhau:
+Multiple proxies/interceptors can be nested:
 
 ~~~text
 Caller
@@ -294,19 +294,19 @@ MetricsInterceptor
 Target
 ~~~
 
-Nếu CacheInterceptor trả kết quả từ cache **mà không gọi tiếp**, Authorization và Metrics bên trong có thể **không chạy**. Khi đó không phải pointcut của chúng sai; **control flow không đi tới chúng**.
+If `CacheInterceptor` returns a cached result **without forwarding**, `Authorization` and `Metrics` inside **may not run**. That is not a wrong pointcut on their part; **control flow never reached them**.
 
-Những nguyên nhân khác:
-- Before advice bên ngoài ném lỗi.
-- Around advice ngoài không gọi `proceed`.
-- Retry interceptor chỉ tiếp tục trong một vài điều kiện.
-- Circuit breaker từ chối ngay khi chưa đi tới target.
-- Fallback trả sớm sau lỗi ở một lớp trước.
-- Handler chỉ tạo một adapter khác và chuyển sang pipeline không mang advice dự kiến.
+Other causes:
+- Outer before-advice throws an error.
+- Outer around-advice skips `proceed`.
+- Retry interceptor proceeds only under certain conditions.
+- Circuit breaker rejects before reaching target.
+- Fallback returns early after an error at an earlier layer.
+- Handler creates another adapter and routes to a pipeline lacking the expected advice.
 
-### 8.1 After-returning không phải finally
+### 8.1 After-Returning Is Not Finally
 
-Giả sử code minh họa:
+Consider illustrative code:
 
 ~~~text
 before()
@@ -321,19 +321,19 @@ finally:
     afterFinally()
 ~~~
 
-Đây là **giả mã cách tổ chức một wrapper**, không phải định nghĩa thứ tự advice phổ quát của mọi công cụ.
+This is **pseudocode showing how a wrapper can be organized**, not a universal advice-ordering definition across all tools.
 
-Nếu target ném ngoại lệ:
-- Before có thể đã chạy.
-- `afterReturning` **không chạy**, vì không có lần trả về bình thường.
-- `afterThrowing` có thể chạy theo hợp đồng.
-- `finally` của phạm vi đã được vào vẫn chạy.
+If the target throws an exception:
+- Before may have run.
+- `afterReturning` **does not run**, because there was no normal return.
+- `afterThrowing` can run per contract.
+- `finally` for entered scopes still runs.
 
-Vì thế, câu “after advice không chạy” phải được xác định rõ là **after-returning, after-throwing hay finally**; một đoạn log chỉ đặt ở nhánh thành công sẽ không xuất hiện khi target lỗi.
+Therefore “after advice didn't run” must clarify **after-returning, after-throwing, or finally**; a log placed solely on the success branch will not appear when the target fails.
 
-### 8.2 Precedence làm advice nằm ở đâu?
+### 8.2 How Does Precedence Place Advice?
 
-Thứ tự thêm wrapper có thể khác thứ tự vào. Ví dụ:
+The order of adding wrappers can differ from entry order. For example:
 
 ~~~text
 chain = Target
@@ -343,20 +343,20 @@ chain = Cache(chain)
 effective = Cache(Metrics(Target))
 ~~~
 
-Cache được thêm **sau** nhưng nằm **ngoài**. Khi cache hit, Metrics bị bỏ qua. Cần quan sát cấu trúc chain có hiệu lực, không suy từ tên file, thứ tự định nghĩa hoặc thứ tự khởi tạo nếu công cụ không bảo đảm.
+`Cache` was added **later** yet sits **outside**. On a cache hit, `Metrics` is skipped. Inspect the effective chain structure rather than inferring from filenames, definition order, or initialization order if the tool does not guarantee them.
 
-## 9. Java 17 hoàn chỉnh: một chương trình, năm nguyên nhân
+## 9. Complete Java 17 Example: One Program, Five Causes
 
-Chương trình sau dùng **JDK dynamic proxy** với:
-- `WorkImpl` là target;
-- `Work` là interface;
-- proxy `InvocationHandler` in dấu **PROXY received** cho mọi lời gọi interface;
-- pointcut minh họa chỉ chọn `submit(String)`;
-- `AtomicBoolean` là điều kiện runtime bật/tắt advice;
-- target có `outer()` gọi `submit()` **trên chính nó**;
-- lời gọi trực tiếp tới target; nhánh success và exception.
+The following program uses a **JDK dynamic proxy** with:
+- `WorkImpl` as target;
+- `Work` as interface;
+- proxy `InvocationHandler` printing **`PROXY received`** for every interface call;
+- an illustrative pointcut selecting only `submit(String)`;
+- `AtomicBoolean` as a dynamic runtime toggle enabling/disabling advice;
+- target having `outer()` calling `submit()` **on itself**;
+- direct call to target; success and exception branches.
 
-Tạo một file duy nhất tên `ProxyAdviceDiagnosticsDemo.java`:
+Create a single file named `ProxyAdviceDiagnosticsDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -385,7 +385,7 @@ public class ProxyAdviceDiagnosticsDemo {
         @Override
         public String outer(String id) {
             System.out.println("BODY outer " + id);
-            // this là target WorkImpl, không phải proxy.
+            // this is target WorkImpl, not the proxy.
             return "outer>" + this.submit(id);
         }
 
@@ -414,7 +414,7 @@ public class ProxyAdviceDiagnosticsDemo {
                     Object[] values =
                             args == null ? new Object[0] : args;
 
-                    // Object methods có hợp đồng riêng.
+                    // Object methods have their own contract.
                     if (method.getDeclaringClass() == Object.class) {
                         return switch (method.getName()) {
                             case "toString" -> "WorkProxy";
@@ -491,14 +491,14 @@ public class ProxyAdviceDiagnosticsDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ~~~bash
 javac ProxyAdviceDiagnosticsDemo.java
 java ProxyAdviceDiagnosticsDemo
 ~~~
 
-Stdout theo logic chương trình:
+Stdout per program logic:
 
 ~~~text
 PROXY_CLASS true
@@ -535,35 +535,35 @@ ADVICE error IllegalArgumentException
 CALLER invalid id
 ~~~
 
-### 9.1 Đọc output như một bằng chứng chẩn đoán
+### 9.1 Reading Output as Diagnostic Evidence
 
-| Ca | Có `PROXY received`? | Điều kiện chọn | Có advice? | Kết luận |
+| Case | Saw `PROXY received`? | Selection condition | Advice ran? | Conclusion |
 | --- | --- | --- | --- | --- |
-| `through-proxy` | Có, cho submit | Match và enabled | Có, before/after | Đường bình thường |
-| `direct-target` | Không | Không được đánh giá tại proxy | Không | Bypass proxy |
-| `self-invocation` | Có cho outer; **không cho submit bên trong** | Outer không match | Không cho submit nội bộ | Self-invocation trên target |
-| `nonmatching-method` | Có, cho status | Sai tên/chữ ký | Không | Pointcut/filter loại method |
-| `dynamic-disabled` | Có, cho submit | Match nhưng cờ false | Không; chỉ dấu disabled | Điều kiện runtime loại advice |
-| `business-failure` | Có, cho submit | Match và enabled | Before và error; không after-success | Nhánh exception |
+| `through-proxy` | Yes, for submit | Matched and enabled | Yes, before/after | Normal path |
+| `direct-target` | No | Never evaluated at proxy | No | Proxy bypass |
+| `self-invocation` | Yes for outer; **no for inner submit** | Outer did not match | No for internal submit | Self-invocation on target |
+| `nonmatching-method` | Yes, for status | Wrong name/signature | No | Pointcut/filter excluded method |
+| `dynamic-disabled` | Yes, for submit | Matched yet flag false | No; only disabled marker | Runtime condition excluded advice |
+| `business-failure` | Yes, for submit | Matched and enabled | Before and error; no after-success | Exception branch |
 
-**Tách ba loại chứng cứ:** `PROXY received` chứng minh handler đã nhận lời gọi; `POINTCUT no match` chứng minh loại trừ cấu trúc; `ADVICE disabled` chứng minh điều kiện động loại trừ. Không có `PROXY received` tại direct-target là dấu hiệu **đường gọi bypass proxy**, chứ không phải chứng minh pointcut không khớp.
+**Separate three kinds of evidence:** `PROXY received` proves the handler received the call; `POINTCUT no match` proves structural exclusion; `ADVICE disabled` proves dynamic exclusion. Missing `PROXY received` in `direct-target` indicates **the call path bypassed the proxy**, not that the pointcut failed to match.
 
-### 9.2 Chương trình mô phỏng điều gì và không mô phỏng điều gì?
+### 9.2 What Does the Program Simulate and What Does It Not?
 
-- **Có:** một proxy interface hoạt động thật trên JDK 17, phương thức target thật, reflection, so khớp chữ ký, cờ runtime, chuyển tiếp kết quả và ngoại lệ.
-- **Không:** một ngôn ngữ pointcut chuẩn dùng cho mọi nền tảng hoặc weaving vào class bytecode.
-- **Không:** lời gọi method-execution join point theo mọi công cụ AOP; đây là lời gọi đi qua JDK dynamic proxy.
-- **Không:** xử lý quyền hoặc giao dịch production. Dòng `ADVICE` là tín hiệu kiểm thử, không phải hàng rào an ninh.
-- **Không:** bảo đảm debug log có thể in mọi tham số. Mã chỉ in ID giả phục vụ bài học; với dữ liệu nhạy cảm thực, không dùng raw args hoặc raw error messages.
-- **Không:** phân biệt mọi kịch bản subclass proxy, bởi final `WorkImpl` vẫn có thể được bọc bằng interface proxy ở đây.
+- **Yes:** a real working interface proxy on JDK 17, real target methods, reflection, signature matching, runtime flags, result/exception forwarding.
+- **No:** a standard pointcut language across platforms or bytecode weaving into classes.
+- **No:** method-execution join points across all AOP tools; this is a call passing through a JDK dynamic proxy.
+- **No:** production authorization or transactions. `ADVICE` lines are test signals, not security walls.
+- **No:** guaranteeing debug logs can print all arguments. Code prints fake IDs solely for illustration; with real sensitive data, never log raw args or raw error messages.
+- **No:** covering every subclass proxy scenario, since final `WorkImpl` can still be wrapped by an interface proxy here.
 
-### 9.3 Giải thích reflection exception
+### 9.3 Explaining Reflection Exceptions
 
-Trong `callTarget`, `Method.invoke` bọc lỗi ném từ thân method bằng `InvocationTargetException`. Nếu không tháo bọc, caller và nhánh error của handler có thể nhìn thấy **loại ngoại lệ khác** với hợp đồng nghiệp vụ. Ví dụ dùng `throw ex.getCause()` để truyền `IllegalArgumentException` gốc. Khi dùng JDK dynamic proxy, checked exceptions không được khai báo trong giao diện còn có thể bị bọc thành `UndeclaredThrowableException`; cần tôn trọng hợp đồng phương thức.
+In `callTarget`, `Method.invoke` wraps errors thrown from the method body in `InvocationTargetException`. Without unwrapping, the caller and the handler's error branch can see a **different exception type** from the business contract. The example uses `throw ex.getCause()` to propagate the original `IllegalArgumentException`. When using JDK dynamic proxies, checked exceptions not declared on the interface may also be wrapped in `UndeclaredThrowableException`; respect method contracts.
 
-## 10. Chẩn đoán “handler có nhận nhưng không có log advice”
+## 10. Diagnosing “Handler Received Call Yet No Advice Logs”
 
-Trong một số hệ thống, handler đi qua nhiều lớp:
+In some systems, calls pass through multiple handler layers:
 
 ~~~text
 Proxy
@@ -584,17 +584,17 @@ Advice chain
 Target
 ~~~
 
-Nếu chỉ thấy event từ dispatcher, cần đánh giá theo trình tự:
-1. Matcher có nhận **đúng Method** không?
-2. Method có cùng tên nhưng sai overload không?
-3. Đây là method của interface hay implementation? Có annotation ở chỗ tương ứng không?
-4. Điều kiện target/this/args/control flow có false không?
-5. Interceptor có bị tắt bằng cấu hình/sampling không?
-6. Có một wrapper khác short-circuit không?
-7. Advice loại **before**, **after-returning**, **after-throwing** hay **finally**?
-8. Trình ghi log có hoạt động/được xem đúng nơi không?
+If only events from the dispatcher appear, evaluate in sequence:
+1. Did the matcher receive **the right `Method`**?
+2. Does the method share a name yet have a different overload?
+3. Is this an interface method or implementation method? Are annotations in the right place?
+4. Did target/this/args/control-flow conditions evaluate to false?
+5. Was the interceptor disabled via config/sampling?
+6. Did another wrapper short-circuit?
+7. Is the advice **before**, **after-returning**, **after-throwing**, or **finally**?
+8. Is the logger working and checked in the right place?
 
-Để xác định rõ, dùng sự kiện với mã nguyên nhân hữu hạn:
+To pinpoint clearly, emit events with finite reason codes:
 
 ~~~text
 invocation-received
@@ -608,142 +608,142 @@ advice-error
 advice-finally
 ~~~
 
-Các nhãn trên là **một schema debug đề xuất**, không phải API chung. Chỉ phát những nhãn thực tế phù hợp và có ràng buộc về chi phí, bảo mật.
+These labels are **a suggested diagnostic schema**, not a universal API. Only emit labels appropriate in cost and security constraints.
 
-### 10.1 Đừng chỉ nhìn log để kết luận advice không chạy
+### 10.1 Do Not Rely Only on Logs to Conclude Advice Did Not Run
 
-Một advice có thể chạy nhưng logger đang ở mức không xuất bản, trace bị sampling hoặc các event được gửi qua một exporter bất đồng bộ. Nếu đây là môi trường thử nghiệm đồng bộ, có thể tạm dùng **counter** hoặc một danh sách sự kiện trong bộ nhớ rồi assert số lần và thứ tự để phân biệt "không chạy" với "đã chạy nhưng không thấy log".
+Advice may have run while the logger level suppresses output, traces are sampled out, or events go through an async exporter. In a synchronous test environment, temporarily use **counters** or an in-memory event list to assert counts and order, separating “did not run” from “ran yet log unseen.”
 
-Không đưa dữ liệu riêng tư vào diagnostic trace. Khi debug xong cần gỡ hoặc hạ mức instrumentation để tránh overhead và rò dữ liệu.
+Do not include private data in diagnostic traces. Remove or lower instrumentation after debugging to avoid overhead and data leaks.
 
-## 11. Sau khi sửa code/cấu hình mà lỗi vẫn còn
+## 11. After Changing Code/Config, the Bug Still Persists
 
-**Thay source advice không tự bảo đảm proxy đang chạy dùng source mới.** Cần xác định:
-- Proxy/handler có được xây dựng **trước khi** đổi cấu hình không?
-- Handler dùng một snapshot cấu hình tại thời điểm khởi tạo hay đọc động theo invocation?
-- Có nhiều instance hoặc nhiều process đang chạy phiên bản khác nhau không?
-- Caller dùng object proxy phiên bản mới hay vẫn giữ tham chiếu cũ?
-- Runtime classpath/class loader có tải nhầm phiên bản interface hoặc target không?
-- Hệ thống có cache matcher/advice chain đã được làm mới khi cấu hình thay đổi chưa?
-- Một bản build cập nhật có được triển khai vào process thực sự phục vụ lời gọi không?
+**Changing advice source code does not guarantee the running proxy uses the new source.** Verify:
+- Was the proxy/handler constructed **before** the configuration changed?
+- Does the handler snapshot config at initialization or read dynamically per invocation?
+- Are multiple instances or processes running different versions?
+- Do callers use the new proxy object or retain an old reference?
+- Did the runtime classpath/class loader load the wrong version of the interface or target?
+- Does the system cache matchers/advice chains that were not refreshed on config change?
+- Was the updated build actually deployed into the process serving the calls?
 
-Nếu một thành phần chỉ sử dụng cấu hình cố định tại lúc khởi tạo, có thể cần **tạo lại proxy hoặc redeploy**. Nếu JVM đang dùng class definition cũ, thay JAR trên đĩa không tự thay định nghĩa class đã nạp. Nhưng nếu advice đã được lắp và chỉ đọc một cờ động thì có thể đổi hành vi mà không tạo proxy mới; ví dụ `AtomicBoolean` trong chương trình minh họa trường hợp đó.
+If a component only uses configuration fixed at startup, you may need to **recreate the proxy or redeploy**. If the JVM holds an old class definition, replacing a JAR on disk does not replace already-loaded classes. Conversely, if advice is already attached and reads a dynamic flag, behavior can change without creating a new proxy; `AtomicBoolean` in the demo illustrates that case.
 
-## 12. Một số bẫy nâng cao
+## 12. Advanced Traps
 
-### 12.1 Generic erasure và bridge
+### 12.1 Generic Erasure and Bridges
 
-Java compiler có thể sinh bridge/synthetic methods để giữ dispatch generic. Một bộ quét `Method[]` có thể thấy nhiều method, nhưng không thể kết luận một bộ AOP sẽ tạo execution join point hoặc chạy advice thêm một lần cho mỗi bridge. Nếu matcher dựa vào kiểu khai báo/source, cần đọc quy tắc xử lý descriptor đã erase và bridge của cơ chế đang dùng.
+The Java compiler can emit bridge/synthetic methods to preserve generic dispatch. Scanning `Method[]` may show multiple methods, yet one cannot assume an AOP engine creates an execution join point or runs advice an extra time per bridge. If a matcher relies on declared/source types, check the active mechanism's rules for erased descriptors and bridges.
 
-### 12.2 Default method, Object methods và dispatch
+### 12.2 Default Methods, Object Methods, and Dispatch
 
-JDK interface proxy nhận `equals`, `hashCode`, `toString` theo quy tắc của InvocationHandler. Nếu pointcut chỉ chọn method nghiệp vụ, việc không thấy advice khi gọi `toString()` có thể là **thiết kế loại trừ có chủ đích**. Trong chương trình mẫu, Object methods được handler xử lý trước logic match.
+JDK interface proxies receive `equals`, `hashCode`, and `toString` per `InvocationHandler` rules. If a pointcut selects only business methods, seeing no advice on `toString()` may be **intentional exclusion**. In the sample program, `Object` methods are handled by the handler before matching logic.
 
-Đừng log `proxy.toString()` bên trong `toString` handler: có thể gọi lại handler và gây vòng lặp. Phương thức mặc định của interface cần được chuyển tiếp đúng ngữ nghĩa nếu muốn xử lý nó; không mọi handler đều tự có quy tắc giống nhau.
+Never log `proxy.toString()` inside the `toString` handler: it can re-enter the handler and loop. Interface default methods must be forwarded with proper semantics if handling them; not every handler uses the same rules.
 
-### 12.3 Phạm vi nhiều class loader và đối tượng nhìn giống nhau
+### 12.3 Multiple Class Loaders and Identical-Looking Objects
 
-Một loader có thể định nghĩa bản riêng của cùng tên class/interface; khi đó có thể gặp lỗi cast, module access hoặc proxy không nhìn đúng interface. Runtime object được tạo từ một class loader khác có thể không phải instance của Class object mà matcher đang dùng dù tên in ra giống nhau. Cần đối chiếu **class identity**, không chỉ class name.
+One loader can define its own copy of the same class/interface name; casting errors, module access issues, or proxies failing to see the right interface can occur. A runtime object created from a different class loader may not be an instance of the `Class` object the matcher uses even when printed names match. Compare **class identity**, not just class names.
 
-### 12.4 Vòng lặp advice và đệ quy
+### 12.4 Advice Loops and Recursion
 
-Nếu trong handler có:
+If inside a handler you write:
 
 ~~~text
 on proxy.method():
     log(proxy.toString())
-    return proxy.method() // tiếp tục qua chính proxy
+    return proxy.method() // continues through the proxy itself
 ~~~
 
-thì rất có thể gọi lại chính handler. Chuyển tiếp đúng thường là target hoặc interceptor **kế tiếp**, không phải proxy hiện tại trừ khi cơ chế cố ý hỗ trợ tái nhập. Thêm breakpoint/event đánh dấu **depth** giúp phát hiện recursion nhưng phải giới hạn log để không làm đầy bộ nhớ.
+it will very likely re-enter the same handler. Proper forwarding usually targets the target or the **next** interceptor, not the current proxy unless reentrancy is intentionally supported. Adding breakpoints/events tracking **depth** helps spot recursion, though cap logs to avoid exhausting memory.
 
-### 12.5 Lỗi không biểu hiện thành exception ở đúng chỗ
+### 12.5 Errors Not Surfacing as Exceptions at the Expected Place
 
-Một phương thức có thể trả `Future`, `CompletionStage` hoặc handle tác vụ khác. Advice `after-returning` trên method tạo handle có thể chạy **khi handle được trả**, trước khi công việc bất đồng bộ hoàn tất. Nếu task lỗi sau đó, không thể mong cùng `after-throwing` đồng bộ tự ghi lỗi của tác vụ, trừ khi advice được gắn đúng vào cơ chế hoàn thành async.
+A method may return a `Future`, `CompletionStage`, or other task handle. `after-returning` advice on the handle-creating method can run **when the handle is returned**, before the async work completes. If the task fails later, the same synchronous `after-throwing` will not automatically catch the task's error unless advice is attached properly to async completion.
 
-### 12.6 Advice bị che do đặc thù logging
+### 12.6 Advice Hidden by Logging Quirks
 
-Một logger dùng mẫu không ổn định có thể lọc/mask mất một dòng, hoặc exporter rơi event vì backpressure. Để kiểm chứng không chạy, tốt nhất dùng test với **đếm invocation đã được chặn** thay vì suy từ một dòng log production.
+An unstable logger pattern can filter/mask lines, or an exporter can drop events under backpressure. To prove non-execution, prefer tests using **intercepted-invocation counters** rather than inferring from a single production log line.
 
-## 13. Ma trận sửa lỗi nhanh
+## 13. Quick Troubleshooting Matrix
 
-| Triệu chứng | Nghi vấn đầu tiên | Cách xác minh | Hướng xử lý |
+| Symptom | First Suspect | How to Verify | Remediation |
 | --- | --- | --- | --- |
-| Target chạy nhưng handler im lặng | Bypass proxy | Kiểm tra object reference tại call site | Gọi qua proxy được quản lý |
-| Proxy tồn tại nhưng caller vẫn có original | Lộ target | Theo dõi nơi cấp phát/gán tham chiếu | Đảm bảo đường vào chuẩn |
-| Handler nhận outer, không nhận inner | Self-invocation trên target | In dấu tại outer/inner và handler | Tách ranh giới hoặc chọn weaving phù hợp |
-| Handler nhận method nhưng advice không chạy | Sai pointcut/filter | So sánh signature, declaring type, annotation | Sửa selector chính xác |
-| Interface method không thấy annotation | Metadata đặt trên implementation | Kiểm tra hai Method | Định nghĩa quy tắc annotation resolution |
-| Advice chạy với overload A, không với B | Match không đủ chữ ký | Xem parameter types và overload | Thêm test cho từng overload |
-| Chạy lúc enabled=true nhưng im khi false | Điều kiện runtime | Đo trạng thái cấu hình tại invocation | Thiết kế/ghi rõ flag semantics |
-| Before chạy, after-success không chạy | Target ném lỗi | Quan sát error/finally branch | Không chờ after-returning trên error |
-| Advice trong không chạy khi cache hit | Short-circuit lớp ngoài | Đối chiếu effective interceptor chain | Đặt advice bắt buộc ở ngoài cache hoặc bảo vệ tương đương |
-| Method private/static/constructor không bị chặn | Ngoài khả năng interface proxy | Phân loại loại method và proxy | Chọn kỹ thuật weaving phù hợp |
-| Final method không override được | Dùng subclass proxy | Kiểm tra final modifier | Thay interface proxy hoặc kiến trúc nếu thích hợp |
-| Đổi pointcut mà runtime vẫn cũ | Handler/chain/cache phiên bản cũ | Kiểm tra artifact/config/loader | Rebuild/recreate/redeploy đúng mô hình |
-| Log không thấy nhưng counter tăng | Sink/level/sampling | Assert sự kiện trong test | Kiểm tra telemetry pipeline |
-| Advice chạy nhiều lần | Proxy lồng nhau/retry/nhiều join point | Đếm layer và invocation | Phân biệt request/attempt, xử lý precedence |
-| Chỉ sai ở async | Sai kỳ vọng thời điểm hoàn tất | Phân biệt returned handle/completion | Gắn xử lý vào completion thích hợp |
+| Target runs yet handler stays silent | Proxy bypass | Check object reference at call site | Route calls through managed proxy |
+| Proxy exists yet caller holds original | Target leak | Trace where references are allocated/assigned | Enforce standard entry path |
+| Handler receives outer, misses inner | Self-invocation on target | Mark outer/inner and handler | Split boundaries or pick appropriate weaving |
+| Handler receives method yet advice skips | Wrong pointcut/filter | Compare signature, declaring type, annotation | Fix selector accurately |
+| Interface method misses annotation | Metadata placed on implementation | Inspect both `Method` objects | Define annotation resolution rules |
+| Advice runs for overload A, misses B | Incomplete signature matching | Inspect parameter types and overloads | Add tests per overload |
+| Runs when enabled=true, silent when false | Runtime condition | Measure config state at invocation | Document/design flag semantics |
+| Before runs, after-success does not | Target threw error | Observe error/finally branches | Do not expect after-returning on errors |
+| Inner advice skipped on cache hit | Outer short-circuit | Inspect effective interceptor chain | Place mandatory advice outside cache or equivalent protection |
+| Private/static/constructor unintercepted | Beyond interface proxy capability | Classify method and proxy kinds | Choose appropriate weaving technique |
+| Final method cannot be overridden | Using subclass proxy | Check `final` modifier | Switch to interface proxy or redesign if appropriate |
+| Changed pointcut yet runtime unchanged | Stale handler/chain/cache | Check artifacts/config/loaders | Rebuild/recreate/redeploy per model |
+| Log missing yet counter rises | Sink/level/sampling | Assert events in tests | Inspect telemetry pipeline |
+| Advice runs multiple times | Nested proxies/retries/multiple join points | Count layers and invocations | Separate requests/attempts, resolve precedence |
+| Fails only on async | Misplaced completion timing | Separate returned handle from completion | Hook into completion appropriately |
 
-## 14. Checklist chẩn đoán thực tế
+## 14. Practical Diagnostic Checklist
 
-Thực hiện theo trình tự để tránh sửa quá rộng:
+Follow in order to avoid overly broad changes:
 
-- [ ] Ghi **method cần quan sát**, loại join point và kết quả kỳ vọng.
-- [ ] Xác định **caller đang giữ proxy hay target** tại chính call site.
-- [ ] Xác minh **loại proxy** (interface, subclass, custom wrapper) và phạm vi method nó có thể chặn.
-- [ ] Thêm dấu vết an toàn, xác nhận **handler đã nhận invocation**.
-- [ ] Nếu handler không nhận, kiểm tra direct call, self-invocation, factory/injection, loader và phiên bản runtime.
-- [ ] Nếu handler nhận, so sánh chữ ký thật: method name, overload, declaring class, parameter types và annotation.
-- [ ] Xác minh điều kiện runtime trên args/target/context và cờ enable/sampling.
-- [ ] Kiểm tra thứ tự interceptor và khả năng short-circuit/exception trước advice.
-- [ ] Phân biệt before, after-success, after-error và finally.
-- [ ] Kiểm tra log level, exporter, sampling, async queue trước khi tuyên bố advice không chạy.
-- [ ] Kiểm thử cả gọi qua proxy, gọi trực tiếp, lời gọi nội bộ, overload, null, exception và async.
-- [ ] Kiểm tra bảo mật: không phát raw token/PII khi thêm diagnostic event.
-- [ ] Sau khi sửa, tạo test regression có assertion rõ **thứ tự**, **số lần** và **kết quả/ngoại lệ**.
-- [ ] Xác minh policy bắt buộc (authorization/audit) không dựa duy nhất vào một đường proxy dễ bypass.
+- [ ] Note the **method to observe**, join-point kind, and expected outcome.
+- [ ] Identify whether the **caller holds proxy or target** at the exact call site.
+- [ ] Verify **proxy type** (interface, subclass, custom wrapper) and which methods it can intercept.
+- [ ] Add safe markers confirming **the handler received the invocation**.
+- [ ] If the handler did not receive it, inspect direct calls, self-invocation, factory/injection, loaders, and runtime versions.
+- [ ] If the handler received it, compare exact signatures: method name, overloads, declaring class, parameter types, and annotations.
+- [ ] Verify runtime conditions on args/target/context and enable/sampling flags.
+- [ ] Inspect interceptor ordering and possible short-circuits/exceptions before advice.
+- [ ] Distinguish before, after-success, after-error, and finally.
+- [ ] Check log levels, exporters, sampling, and async queues before declaring advice unrun.
+- [ ] Test proxied calls, direct calls, internal calls, overloads, nulls, exceptions, and async.
+- [ ] Check security: never emit raw tokens/PII when adding diagnostic events.
+- [ ] After fixing, write regression tests asserting **order**, **counts**, and **results/exceptions**.
+- [ ] Verify mandatory policies (authorization/audit) do not rely solely on an easily bypassed proxy path.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Method `submit` chạy nghiệp vụ nhưng không có log handler. Có thể kết luận pointcut sai không?
+**Question 1.** Method `submit` runs business logic yet produces no handler logs. Can you conclude the pointcut is wrong?
 
-**Đáp:** chưa thể. Trước tiên phải xác minh lời gọi đi qua proxy. Nếu gọi target trực tiếp, matcher chưa từng được đánh giá.
+**Answer:** Not yet. First verify the call crossed the proxy. If the target was called directly, the matcher was never evaluated.
 
-**Câu 2.** Client gọi `proxy.outer()`, bên trong `target.outer()` gọi `this.inner()`. Với proxy delegation riêng, vì sao advice của `inner` có thể không chạy?
+**Question 2.** Client calls `proxy.outer()`, inside which `target.outer()` calls `this.inner()`. With a separate-delegation proxy, why might `inner`'s advice not run?
 
-**Đáp:** lời gọi nội bộ xảy ra trên target, không quay qua proxy; đây là vấn đề đường gọi. Một subtype-based proxy có thể có dispatch khác nên không nên tổng quát máy móc.
+**Answer:** The internal call occurs on the target without going back through the proxy; this is a call-path issue. A subtype-based proxy can dispatch differently, so avoid mechanical generalizations.
 
-**Câu 3.** Handler nhận method của interface nhưng pointcut so `method.getDeclaringClass() == Impl.class`. Kết quả?
+**Question 3.** Handler receives an interface `Method`, while the pointcut checks `method.getDeclaringClass() == Impl.class`. What happens?
 
-**Đáp:** có thể false vì Method trong JDK dynamic proxy thường được khai báo ở interface. Cần tách declared method và target runtime class.
+**Answer:** It can evaluate to false because `Method` in a JDK dynamic proxy is typically declared on the interface. Separate the declared method from the target runtime class.
 
-**Câu 4.** Handler nhận `submit`, pointcut match, nhưng advice im lặng khi flag false. Có phải weaving lỗi?
+**Question 4.** Handler receives `submit`, pointcut matches, yet advice stays silent when the flag is false. Is weaving broken?
 
-**Đáp:** không nhất thiết; điều kiện động loại bỏ advice đúng theo cấu hình.
+**Answer:** Not necessarily; dynamic conditions suppressed the advice per configuration.
 
-**Câu 5.** Before chạy nhưng after-returning không chạy khi target ném `IllegalArgumentException`. Đúng hay sai?
+**Question 5.** Before runs yet after-returning does not when target throws `IllegalArgumentException`. True or false?
 
-**Đáp:** đúng đối với ngữ nghĩa after-returning: không có một lần trả về bình thường. Cần quan sát error/finally branch.
+**Answer:** True under after-returning semantics: there was no normal return. Observe the error/finally branches.
 
-**Câu 6.** Một `Cache` ở ngoài `Authorization` trả hit mà không proceed. Điều gì cần lo?
+**Question 6.** A `Cache` outside `Authorization` returns a hit without proceeding. What is the concern?
 
-**Đáp:** Authorization ở trong có thể không chạy. Nếu mọi lần đọc phải kiểm tra quyền thì đây là rủi ro; cần đặt hàng rào đúng ranh giới.
+**Answer:** The inner `Authorization` may not run. If every read must be authorized, this is a risk; place the guard at the right boundary.
 
-**Câu 7.** Với JDK dynamic proxy, lớp target `final` có tự làm proxy bất khả thi không?
+**Question 7.** With JDK dynamic proxies, does a `final` target class automatically make proxying impossible?
 
-**Đáp:** không khi proxy dựa trên interface được target triển khai; `final` chủ yếu hạn chế subclass proxy.
+**Answer:** No, when the proxy relies on interfaces implemented by the target; `final` mainly constrains subclass proxies.
 
-**Câu 8.** Không thấy một dòng log advice ở production. Làm sao xác minh một cách ít phụ thuộc logger?
+**Question 8.** An advice log line is missing in production. How can you verify execution with minimal reliance on the logger?
 
-**Đáp:** dùng test với counter hoặc danh sách sự kiện tuần tự tại handler/advice; kiểm tra riêng telemetry level/sampling/exporter.
+**Answer:** Write tests with counters or an ordered event list at the handler/advice; inspect telemetry levels/sampling/exporters separately.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Java SE 17 – Dynamic Proxy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): proxy class, giao diện, Object methods và runtime dispatch.
-- [Java SE 17 – InvocationHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationHandler.html): hợp đồng handler, `Method`, `args`, ngoại lệ và Object methods.
-- [Java SE 17 – Method.invoke](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Method.html#invoke(java.lang.Object,java.lang.Object...)): reflection invocation, `InvocationTargetException`.
-- [Java SE 17 – AtomicBoolean](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicBoolean.html): cờ thay đổi động có tính hiển thị giữa thread.
-- [Java Language Specification – Annotations](https://docs.oracle.com/javase/specs/jls/se17/html/jls-9.html#jls-9.6.4.3): ngữ nghĩa `@Inherited` và giới hạn kế thừa annotation.
+- [Java SE 17 – Dynamic Proxy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): proxy classes, interfaces, `Object` methods, and runtime dispatch.
+- [Java SE 17 – InvocationHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationHandler.html): handler contract, `Method`, `args`, exceptions, and `Object` methods.
+- [Java SE 17 – Method.invoke](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Method.html#invoke(java.lang.Object,java.lang.Object...)): reflection invocation and `InvocationTargetException`.
+- [Java SE 17 – AtomicBoolean](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicBoolean.html): dynamically toggled flag with cross-thread visibility.
+- [Java Language Specification – Annotations](https://docs.oracle.com/javase/specs/jls/se17/html/jls-9.html#jls-9.6.4.3): semantics of `@Inherited` and annotation inheritance limits.
 
-**Ghi nhớ:** muốn chẩn đoán **“lời gọi không kích hoạt advice”**, hãy đi từ **đường tham chiếu caller → proxy → handler → pointcut → runtime condition → advice chain → log sink**. Nếu một tầng không được đi qua, những tầng bên trong không thể tự có cơ hội chạy. Việc sửa đúng cần dựa vào **bằng chứng về đường thực thi và phạm vi chặn**, không chỉ thêm `println` vào một advice chưa chắc được gọi.
+**Takeaway:** to diagnose **“call did not trigger advice,”** walk through **caller reference → proxy → handler → pointcut → runtime condition → advice chain → log sink**. If one layer is skipped, inner layers cannot run on their own. Proper fixes rely on **evidence of the execution path and interception scope**, not merely adding `println` inside advice that may never be called.

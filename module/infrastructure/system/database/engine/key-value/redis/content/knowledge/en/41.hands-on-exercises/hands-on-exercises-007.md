@@ -1,48 +1,48 @@
-# Xây rate limiter nguyên tử và đo dưới tải đồng thời
+# Building an Atomic Rate Limiter and Measuring Under Concurrent Load
 
-Một rate limiter phải quyết định cho phép hoặc từ chối khi nhiều request đến cùng lúc từ nhiều instance. Nếu ứng dụng đọc counter, tự so sánh rồi ghi lại bằng các lệnh rời, hai request có thể cùng dùng một lượt cuối. Chạy thử tuần tự thường không làm lộ lỗi này.
+A rate limiter must decide whether to allow or deny when many requests arrive concurrently from multiple instances. If the application reads a counter, compares it itself, and writes back with separate commands, two requests can share the last remaining slot. Sequential testing usually does not expose this bug.
 
-Bài thực hành xây một limiter dùng cửa sổ thời gian cố định, thực thi quyết định trong Lua và đo bằng chương trình Java nhiều worker. Mục tiêu gồm hai phần độc lập: chứng minh quota được tôn trọng theo hợp đồng, rồi đo độ trễ và tốc độ xử lý của cấu hình thử nghiệm. Throughput cao không thay thế được kiểm chứng tính đúng.
+This hands-on exercise builds a fixed-window limiter, enforces decisions in Lua, and measures it with a multi-worker Java program. The goal has two independent parts: proving the quota is respected per contract, and then measuring latency and throughput of the test configuration. High throughput does not replace correctness verification.
 
-Lab dùng Redis 7.0 trở lên, redis-cli, Java 17 và Maven. Redis tại 127.0.0.1:6379 là môi trường thử riêng; không chạy tải này lên dịch vụ dùng chung khi chưa có phạm vi tải phù hợp.
+The lab uses Redis 7.0 or higher, redis-cli, Java 17, and Maven. Redis at 127.0.0.1:6379 is a dedicated test environment; do not run this load against a shared service without an appropriate load scope.
 
-## 1. Chốt hợp đồng trước khi chọn thuật toán
+## 1. Finalize the Contract Before Choosing an Algorithm
 
-Trong bài, mỗi subject có một hạn mức L request **được nhận** trong mỗi cửa sổ W mili giây. Subject có thể đại diện một user và một nhóm API đã được xác định ở service.
+In the exercise, each subject has a limit of L **admitted** requests per window of W milliseconds. A subject can represent a user and an API group identified by the service.
 
 ~~~text
 windowId = floor(serverNowMs / W)
 window   = [windowId × W, (windowId + 1) × W)
 ~~~
 
-Đây là cửa sổ gắn với thời gian server, không bắt đầu lại từ request đầu tiên.
+This is a window tied to server time, not restarted from the first request.
 
-| Quy tắc | Hợp đồng lab |
+| Rule | Lab Contract |
 | --- | --- |
-| Điểm quyết định | Thời gian và thứ tự thực thi script tại Redis |
-| Counter | Đếm lượt được nhận, không đếm mọi lần thử |
-| Request khi còn quota | allowed = 1, counter tăng một |
-| Request khi hết quota | allowed = 0, counter giữ nguyên |
-| Qua cửa sổ mới | Bắt đầu counter của cửa sổ mới |
-| Request ở sát ranh giới | Thuộc cửa sổ do Redis trả về |
-| Lỗi Redis/timeout | Chưa có quyết định đáng tin; khác với bị từ chối do quota |
-| Retry sau timeout | Không tự coi là cùng một lần kiểm tra đã có kết quả |
+| Decision point | Server time and script execution order at Redis |
+| Counter | Counts admitted requests, not every attempt |
+| Request while quota remains | allowed = 1, counter increments by one |
+| Request when quota exhausted | allowed = 0, counter unchanged |
+| Entering a new window | Starts the new window's counter |
+| Request near boundary | Belongs to the window returned by Redis |
+| Redis error/timeout | Indeterminate decision; distinct from quota denial |
+| Retry after timeout | Not automatically treated as the same already-decided check |
 
-Ví dụ L = 37, W = 1000. Trong một window ID, tối đa 37 quyết định allowed. Nếu bài đo đi qua hai window, tổng allowed có thể lớn hơn 37 mà vẫn đúng.
+For example, L = 37, W = 1000. Within one window ID, at most 37 allowed decisions occur. If a measurement run spans two windows, total allowed can exceed 37 and still be valid.
 
-Redis là nơi lưu quota dùng chung giúp các instance không có counter tách rời. Lua có thể gom vòng đọc–quyết định–cập nhật vào một thao tác nguyên tử. Xem [Redis rate limiter](https://redis.io/docs/latest/develop/use-cases/rate-limiter/).
+Redis serves as shared quota storage so instances do not maintain separate counters. Lua can combine the read-decide-update cycle into an atomic operation. See [Redis rate limiter](https://redis.io/docs/latest/develop/use-cases/rate-limiter/).
 
-### Giới hạn vốn có của fixed window
+### Inherent Limitation of Fixed Window
 
-Fixed window có thể nhận gần L request ở cuối một cửa sổ và gần L request ở đầu cửa sổ sau. Trong một khoảng ngắn bao quanh ranh giới, tổng có thể gần 2L.
+A fixed window can admit nearly L requests at the end of one window and nearly L requests at the start of the next window. Over a short interval straddling the boundary, the total can approach 2L.
 
-Vì vậy, “không quá L trong từng window ID” khác “không quá L trong mọi khoảng trượt dài W”. Nếu sản phẩm yêu cầu điều thứ hai hoặc muốn làm phẳng burst, cần thuật toán khác như sliding window hoặc token bucket.
+Therefore, "at most L per window ID" differs from "at most L in any sliding interval of length W". If the product requires the latter or wants to smooth bursts, another algorithm such as sliding window or token bucket is needed.
 
-## 2. Vì sao các cách viết đơn giản có thể sai?
+## 2. Why Can Simple Implementations Fail?
 
-### 2.1. GET rồi SET làm mất cập nhật
+### 2.1. GET Then SET Loses Updates
 
-Giả sử limit là 1 và key chưa có:
+Suppose the limit is 1 and the key does not exist yet:
 
 ~~~mermaid
 sequenceDiagram
@@ -55,57 +55,57 @@ sequenceDiagram
     R-->>B: 0
     A->>R: SET counter = 1
     B->>R: SET counter = 1
-    Note over A,B: Cả hai đều cho phép, nhưng counter cuối chỉ bằng 1
+    Note over A,B: Both allow, yet final counter equals only 1
 ~~~
 
-Nếu chỉ kiểm tra counter cuối <= limit, bài kiểm tra vẫn có thể pass sai. Cần đếm các quyết định cho phép thực sự trả về, không chỉ đọc giá trị cuối.
+If a test only checks `final counter <= limit`, it can still falsely pass. You must count the actual allow decisions returned, not just read the final value.
 
-### 2.2. INCR nguyên tử chưa tự giải quyết mọi bước
+### 2.2. Atomic INCR Alone Does Not Solve Every Step
 
-INCR là một lệnh nguyên tử, dùng 0 làm giá trị khởi đầu nếu key chưa tồn tại. Nhưng nhóm lệnh INCR rồi đặt expiration ở một round trip khác vẫn có khoảng trống nếu client dừng giữa chừng. Xem [INCR và mẫu rate limiter](https://redis.io/docs/latest/commands/incr/).
+INCR is an atomic command, starting from 0 if the key does not exist. However, INCR followed by setting expiration in another round trip still leaves a gap if the client stops midway. See [INCR and rate limiter patterns](https://redis.io/docs/latest/commands/incr/).
 
-Cũng cần phân biệt hai thiết kế:
+Also distinguish two designs:
 
-- INCR mọi request rồi cho phép khi giá trị <= L: counter có thể vượt L nhưng số allowed vẫn đúng.
-- Chỉ tăng counter khi được nhận: counter không vượt L, nhưng điều kiện và tăng phải cùng đơn vị nguyên tử.
+- INCR every request and allow when value <= L: the counter can exceed L while the allowed count remains right.
+- Increment the counter only when admitted: the counter never exceeds L, but the condition and increment must be in the same atomic unit.
 
-Bài chọn thiết kế thứ hai. Không kết luận một limiter sai chỉ vì counter vượt L nếu hợp đồng của nó là đếm mọi lần thử.
+The exercise chooses the second design. Do not declare a limiter broken merely because its counter exceeds L if its contract is to count every attempt.
 
-## 3. Thiết kế key và trạng thái
+## 3. Key and State Design
 
-Một subject dùng một Hash:
+One subject uses one Hash:
 
 ~~~text
 rl:{login_user42}:fixed:v1
 ~~~
 
-Các field:
+Fields:
 
-| Field | Nội dung |
+| Field | Content |
 | --- | --- |
-| windowId | ID cửa sổ đang lưu |
-| used | Số lượt đã được nhận trong cửa sổ đó |
-| limit | Limit được dùng cho trạng thái |
-| windowMs | Độ dài cửa sổ được dùng |
+| windowId | Currently stored window ID |
+| used | Number of admitted requests in that window |
+| limit | Limit used for this state |
+| windowMs | Window length used |
 
-Trong bài đo, key có một run ID riêng để tránh trạng thái từ lần chạy trước. TTL kết thúc ở windowEndMs, không ở “W mili giây kể từ lần request cuối”.
+In measurements, keys carry a unique run ID to avoid state from previous runs. TTL ends at windowEndMs, not "W milliseconds from the last request".
 
-Hash tag trong ví dụ giúp namespace rõ ràng khi mở rộng sang nhiều key liên quan. Hiện script chỉ dùng một key, nên không cần phối hợp nhiều slot. Không đặt mọi subject vào cùng một tag như {global} nếu không muốn dồn tải vào một slot.
+The hash tag in the example clarifies namespacing if extending to multiple related keys. Currently the script uses one key, so multi-slot coordination is not needed. Do not put all subjects under one shared tag like `{global}` unless you intend to concentrate all load onto one slot.
 
-Subject phải được xác định từ danh tính đáng tin ở tầng ứng dụng. Nếu người dùng tự đổi key qua header tùy ý, limiter đúng về nguyên tử vẫn có thể bị vượt bằng cách tạo danh tính mới.
+Subject must be derived from trusted identity at the application layer. If users can change keys via arbitrary headers, an atomically sound limiter can still be bypassed by inventing new identities.
 
-Giữ cùng một policy cho một key trong cửa sổ. Nếu instance khác gọi cùng key với limit hoặc windowMs khác, script trả POLICY_MISMATCH thay vì âm thầm đổi quota.
+Keep the same policy for a key within a window. If another instance calls the same key with a different limit or windowMs, the script returns POLICY_MISMATCH rather than silently altering the quota.
 
-## 4. Lua script thực hiện quyết định nguyên tử
+## 4. Lua Script Executing the Atomic Decision
 
-Tạo file limiter.lua trong thư mục lab:
+Create `limiter.lua` in the lab directory:
 
 ~~~lua
--- KEYS[1] = key Hash của subject
+-- KEYS[1] = subject Hash key
 -- ARGV[1] = limit
 -- ARGV[2] = windowMs
 --
--- Trả về:
+-- Returns:
 -- [allowed, limit, remaining, retryAfterMs,
 --  windowId, serverNowMs, used, windowEndMs]
 
@@ -195,25 +195,25 @@ return {1, limit, limit - used, 0,
         windowId, now, used, windowEnd}
 ~~~
 
-### Các điểm cần hiểu trong script
+### Points to Understand in the Script
 
-TIME dùng thời gian Redis để các instance Java không tự chia cửa sổ theo đồng hồ khác nhau. Nó trả giây và phần microsecond; script chuyển thành mili giây. Xem [TIME](https://redis.io/docs/latest/commands/time/).
+TIME uses Redis time so Java instances do not partition windows by differing clocks. It returns seconds and microseconds; the script converts this to milliseconds. See [TIME](https://redis.io/docs/latest/commands/time/).
 
-PEXPIREAT dùng mốc Unix mili giây. Việc đặt lại cùng windowEnd không kéo dài cửa sổ theo request; request bị từ chối không ghi lại TTL. Xem [PEXPIREAT](https://redis.io/docs/latest/commands/pexpireat/).
+PEXPIREAT uses a Unix millisecond timestamp. Setting the same windowEnd again does not extend the window per request; denied requests do not rewrite TTL. See [PEXPIREAT](https://redis.io/docs/latest/commands/pexpireat/).
 
-Lua thực thi không bị lệnh khác chen giữa, nên hai request không cùng tiêu một lượt cuối. Nhưng script vẫn chặn các hoạt động khác trong thời gian chạy, vì vậy không đặt sleep, vòng quét keyspace hoặc công việc không giới hạn vào nó. Xem [Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+Lua executes without other commands interleaving, so two requests cannot both consume the last slot. However, the script still blocks other operations while running, so do not put sleeps, keyspace scans, or unbounded work inside it. See [Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
 
-Các kiểm tra dự kiến được thực hiện trước ghi. Tính nguyên tử không đồng nghĩa tự rollback mọi lệnh đã chạy nếu gặp lỗi runtime; vẫn cần phân biệt lỗi tài nguyên với quyết định quota.
+Expected checks happen before writing. Atomicity does not mean automatic rollback of already-executed commands if a runtime error occurs; resource errors must still be distinguished from quota decisions.
 
-## 5. Kiểm tra tuần tự trước khi đo tải
+## 5. Sequential Verification Before Load Measurement
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 $limiterSha = (Get-Content -LiteralPath .\limiter.lua -Raw | redis-cli -h 127.0.0.1 -p 6379 --raw -x SCRIPT LOAD).Trim()
 
 if ($limiterSha -notmatch '^[0-9a-f]{40}$') {
-    throw 'Không tải được script; kiểm tra kết nối và quyền.'
+    throw 'Could not load script; check connection and permissions.'
 }
 
 $probeKey = 'rl:{manual-' + [guid]::NewGuid().ToString() + '}:fixed:v1'
@@ -226,15 +226,15 @@ redis-cli -h 127.0.0.1 -p 6379 HGETALL $probeKey
 redis-cli -h 127.0.0.1 -p 6379 PTTL $probeKey
 ~~~
 
-Nếu bốn lời gọi nằm cùng window ID, ba lần đầu allowed = 1 và lần thứ tư allowed = 0. Nếu vô tình đi qua ranh giới phút, đọc window ID rồi giải thích kết quả thay vì sửa kỳ vọng cho khớp.
+If all four calls fall within the same window ID, the first three have allowed = 1 and the fourth has allowed = 0. If you accidentally cross a minute boundary, inspect the window ID and explain the outcome instead of altering expectations to match.
 
-PTTL cần giảm về cuối cửa sổ; -1 là key không có TTL, -2 là key không còn tồn tại. Key hết hạn sau cửa sổ là hành vi mong đợi. Xem [PTTL](https://redis.io/docs/latest/commands/pttl/).
+PTTL should count down toward the end of the window; -1 means no TTL, -2 means key no longer exists. The key expiring after the window is expected behavior. See [PTTL](https://redis.io/docs/latest/commands/pttl/).
 
-Thử cùng key với limit khác khi key còn tồn tại: phải nhận POLICY_MISMATCH. Thử limit 0, window âm hoặc key sai kiểu trong namespace fixture riêng: phải nhận lỗi, không coi là quyết định allowed/denied.
+Try the same key with a different limit while the key still exists: you must receive POLICY_MISMATCH. Try limit 0, negative window, or wrong-type key in a separate fixture namespace: you must receive errors, not treat them as allowed/denied decisions.
 
-## 6. Tạo chương trình Java đo đồng thời
+## 6. Creating the Concurrent Measurement Java Program
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 rate-limit-lab/
@@ -281,11 +281,11 @@ pom.xml:
 </project>
 ~~~
 
-Đây là phiên bản dependency của lab, không phải yêu cầu dùng cùng phiên bản cho mọi dự án. API script thuộc Lettuce; thông tin phát hành có tại [Lettuce releases](https://github.com/redis/lettuce/releases).
+These are the lab's dependency versions, not a requirement to use the same versions in every project. Script APIs belong to Lettuce; release information is at [Lettuce releases](https://github.com/redis/lettuce/releases).
 
-### Mã RateLimitLoad.java
+### RateLimitLoad.java Code
 
-Chương trình dùng nhiều worker nhưng chia sẻ một connection Lettuce thông thường. Nó không dùng lệnh blocking, transaction hoặc thay đổi trạng thái connection giữa các worker.
+The program uses multiple workers yet shares one regular Lettuce connection. It does not use blocking commands, transactions, or mutate connection state across workers.
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -365,7 +365,7 @@ public final class RateLimitLoad {
             RedisCommands<String, String> commands = connection.sync();
             String sha = commands.scriptLoad(lua);
 
-            // Warm-up dùng key khác, không tiêu quota của lần đo.
+            // Warm-up uses another key so it does not consume measurement quota.
             String warmKey = "rl:{warm-" + runId + "}:fixed:v1";
             for (int i = 0; i < 50; i++) {
                 commands.evalsha(sha, ScriptOutputType.MULTI,
@@ -427,8 +427,8 @@ public final class RateLimitLoad {
                                 errors.incrementAndGet();
                                 firstError.compareAndSet(null,
                                         e.getClass().getSimpleName());
-                                // Dừng phát request mới sau lỗi đầu tiên.
-                                // Các request đang bay có thể vẫn hoàn tất.
+                                // Stop issuing new requests after the first error.
+                                // In-flight requests may still complete.
                                 stop.set(true);
                             }
                         }
@@ -533,19 +533,19 @@ public final class RateLimitLoad {
 }
 ~~~
 
-Chương trình không tự retry khi có lỗi và dừng phát thêm request sau lỗi đầu. Một timeout có thể để lại quyết định đã thực hiện nhưng không được ghi vào CSV; lần chạy đó phải là INCONCLUSIVE, không được báo quota đúng chỉ vì số allowed quan sát còn thấp.
+The program does not auto-retry on errors and stops issuing new requests after the first error. A timeout can leave an executed decision unrecorded in the CSV; that run must be INCONCLUSIVE, never reported as quota-correct merely because the observed allowed count is low.
 
-## 7. Chạy và đọc báo cáo
+## 7. Running and Reading the Report
 
-Từ thư mục project trong PowerShell:
+From the project directory in PowerShell:
 
 ~~~powershell
 mvn compile exec:java "-Dexec.mainClass=RateLimitLoad" "-Dexec.args=limiter.lua 5000 32 37 1000"
 ~~~
 
-Các tham số lần lượt là đường Lua, số lần thử, số worker, limit và windowMs. Lần chạy mặc định sinh key riêng.
+The arguments are respectively the Lua path, attempt count, worker count, limit, and windowMs. The default run generates a unique key.
 
-Ví dụ một báo cáo giả định:
+Example of a hypothetical report:
 
 ~~~text
 window=...101 decisions=2400 allowed=37 expected=37 ok=true
@@ -554,68 +554,68 @@ requested=5000 attempted=5000 decisions=5000 errors=0 allowed=74 denied=4926
 status=PASS
 ~~~
 
-Đây là dữ liệu minh họa, không phải kết quả benchmark đã đo cho máy của bạn. Hai window ID giải thích vì sao tổng allowed là 74. Tổng allowed vượt 37 không phải lỗi khi quota được định nghĩa theo cửa sổ.
+This is illustrative data, not benchmark results measured on your machine. Two window IDs explain why total allowed is 74. Total allowed exceeding 37 is not an error when quota is defined per window.
 
-### Điều kiện PASS của một lần chạy độc lập
+### PASS Condition for a Standalone Run
 
-Với key riêng, không có lỗi và không có request bị mất khỏi mẫu:
+With an exclusive key, zero errors, and no requests missing from the sample:
 
 ~~~text
-Với từng window w:
+For each window w:
   0 <= allowed(w) <= L
   allowed(w) = min(L, decisions(w))
 ~~~
 
-Điều kiện thứ hai giúp phát hiện từ chối sai khi chưa hết quota. Nếu key còn được process khác dùng, số decision trong một CSV không đại diện toàn bộ cửa sổ, nên không dùng công thức đó riêng lẻ.
+The second condition catches false denials before quota is exhausted. If the key is also used by another process, the decision count in one CSV does not represent the whole window, so do not use that formula in isolation.
 
-Không dùng giá trị used cuối làm bằng chứng duy nhất. Lỗi GET/SET có thể cho nhiều request vào trong khi counter cuối vẫn nhỏ.
+Do not use the final `used` value as sole evidence. A GET/SET bug can let many requests in while keeping the final counter small.
 
-### Ba tốc độ khác nhau
+### Three Different Rates
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| attemptedPerSec | Số lần thử từ harness chia thời gian chạy |
-| decisionsPerSec | Số quyết định nhận được và parse hợp lệ mỗi giây |
-| admittedPerSec | Số lượt được cho qua mỗi giây |
+| attemptedPerSec | Attempts from the harness divided by run duration |
+| decisionsPerSec | Decisions received and validly parsed per second |
+| admittedPerSec | Admitted requests per second |
 
-429/denied là kết quả nghiệp vụ của limiter, không phải lỗi hạ tầng. Một benchmark có hàng nghìn denied vẫn có thể vận hành đúng. Ngược lại, bỏ qua timeout rồi gọi chúng là denied sẽ làm sai cả thống kê lẫn kết luận an toàn.
+429/denied is a business outcome of the limiter, not an infrastructure error. A benchmark with thousands of denials can still be operating correctly. Conversely, ignoring timeouts and calling them denied corrupts both statistics and safety conclusions.
 
-Percentile trong mã là độ trễ lời gọi client của các decision thành công, đo bằng đồng hồ đơn điệu System.nanoTime. Nó không phải thời gian thực thi Lua thuần phía Redis và không bao gồm mọi thời gian chờ của một HTTP request thực tế.
+Percentiles in the code measure client-side call latency of successful decisions using the monotonic clock `System.nanoTime`. It is not pure Redis-side Lua execution time and does not include all waiting time of a real HTTP request.
 
-## 8. Thiết kế ma trận tải có câu hỏi rõ
+## 8. Designing a Load Matrix with Clear Questions
 
-Giữ số request và policy như nhau, đổi concurrency theo các mức phù hợp lab, ví dụ 1, 8, 32 và 64.
+Keep request count and policy identical while varying concurrency across lab-appropriate levels, for example 1, 8, 32, and 64.
 
-| Run | Request | Worker | Limit/W | Câu hỏi |
+| Run | Requests | Workers | Limit/W | Question |
 | --- | --- | --- | --- | --- |
-| A | 5000 | 1 | 37/1000 ms | Baseline tuần tự của đường client |
-| B | 5000 | 8 | 37/1000 ms | Invariant có còn đúng khi cạnh tranh? |
-| C | 5000 | 32 | 37/1000 ms | p95/p99 và tốc độ decision thay đổi thế nào? |
-| D | 5000 | 64 | 37/1000 ms | Tăng worker còn tăng throughput hay chỉ tăng chờ? |
+| A | 5000 | 1 | 37/1000 ms | Sequential baseline of the client path |
+| B | 5000 | 8 | 37/1000 ms | Does the invariant still hold under contention? |
+| C | 5000 | 32 | 37/1000 ms | How do p95/p99 and decision rate change? |
+| D | 5000 | 64 | 37/1000 ms | Do more workers still raise throughput or only increase waiting? |
 
-Ghi phiên bản Redis/JDK/Lettuce, máy chạy load và Redis, CPU quota, network path, TLS và số connection. Không so sánh hai run khác môi trường rồi quy hết khác biệt cho Lua.
+Record Redis/JDK/Lettuce versions, load generator and Redis hosts, CPU quotas, network path, TLS, and connection count. Do not compare two runs from different environments and attribute all differences to Lua.
 
-Mã dùng một connection chung, nên bao gồm giới hạn của client, connection và mạng. Nó không tự đo công suất tối đa của Redis. Muốn so sánh nhiều connection, thay cấu hình có kiểm soát và ghi số connection; không tạo connection mới mỗi request.
+The code uses a single shared connection, so it reflects client, connection, and network limits. It does not automatically measure Redis's maximum capacity. To compare multiple connections, change configuration deliberately and record the connection count; do not create a new connection per request.
 
-### Mô hình closed loop của harness
+### Closed-Loop Model of the Harness
 
-Mỗi worker chờ phản hồi rồi mới phát request kế tiếp. Khi hệ thống chậm, tốc độ phát tự giảm. Vì vậy đây là closed-loop test, không phải dòng request đến với tốc độ cố định.
+Each worker waits for a response before issuing the next request. When the system slows down, the send rate drops automatically. Thus this is a closed-loop test, not an arrival stream at a fixed rate.
 
-Nếu muốn đánh giá latency dưới tốc độ đến độc lập, cần harness có lịch phát và đo cả độ trễ phát so với lịch. Không dùng p99 của bài này để khẳng định SLA ở mọi mức RPS ngoài thực tế.
+To evaluate latency under independent arrival rates, you need a scheduled-rate harness that also measures schedule lag. Do not use p99 from this exercise to claim SLAs at arbitrary real-world RPS levels.
 
-Warm-up dùng key khác và nằm ngoài khoảng đo, nhưng vẫn ghi nhận môi trường đã có warm-up. Chạy nhiều lần độc lập để quan sát biến động; không chọn riêng run đẹp nhất.
+Warm-up uses a different key and sits outside the measurement window, yet still record that the environment was warmed up. Run multiple independent trials to observe variance; do not cherry-pick only the cleanest run.
 
-## 9. Đo nhiều process cùng một subject
+## 9. Measuring Multiple Processes Sharing One Subject
 
-Mục tiêu của Redis limiter là chia sẻ quota giữa các instance. Để thử, chạy hai process với cùng key trong hai terminal, cùng limit và windowMs:
+The goal of a Redis limiter is sharing quota across instances. To test this, run two processes with the same key in two terminals, with the same limit and windowMs:
 
 ~~~powershell
 mvn compile exec:java "-Dexec.mainClass=RateLimitLoad" "-Dexec.args=limiter.lua 5000 16 37 1000 rl:{shared-run-001}:fixed:v1"
 ~~~
 
-Mỗi process phải trả NEEDS_MERGE nếu không có lỗi. Đây không phải PASS toàn cục. Thu hai CSV, xác nhận cả hai run không có error và có đủ số mẫu dự kiến, rồi ghép theo **key + windowId**.
+Each process must print NEEDS_MERGE when there are no errors. This is not a global PASS. Collect both CSVs, confirm neither run had errors and both have the expected sample counts, then merge by **key + windowId**.
 
-Ví dụ PowerShell sau khi thay đúng hai tên CSV:
+PowerShell example after substituting the exact two CSV filenames:
 
 ~~~powershell
 $rows = @(Import-Csv -LiteralPath @('.\samples-run-a.csv', '.\samples-run-b.csv'))
@@ -623,7 +623,7 @@ $expectedRows = 10000
 $labLimit = 37
 
 if ($rows.Count -ne $expectedRows) {
-    throw 'Thiếu mẫu; chưa thể kết luận.'
+    throw 'Missing samples; cannot conclude.'
 }
 
 $rows | Group-Object -Property key, windowId | ForEach-Object {
@@ -640,130 +640,130 @@ $rows | Group-Object -Property key, windowId | ForEach-Object {
     }
 
     if ($admittedCount -ne $expectedAllowed) {
-        throw 'Invariant toàn cục không đạt hoặc tập mẫu chưa đầy đủ.'
+        throw 'Global invariant failed or sample set incomplete.'
     }
 }
 ~~~
 
-Dùng key shared mới cho mỗi đợt. Nếu có process thứ ba hoặc probe cùng key nhưng không được đưa vào CSV, kết luận exact expected không còn hợp lệ.
+Use a new shared key for each batch. If a third process or probe hits the same key without being included in the CSVs, the exact expected conclusion is no longer valid.
 
-Không cộng quota theo số instance ứng dụng. Hai process cùng subject vẫn chia L, không phải mỗi process L.
+Do not multiply quota by the number of application instances. Two processes sharing a subject still share L, not L per process.
 
-## 10. Ranh giới cửa sổ và TTL là hai phép kiểm tra riêng
+## 10. Window Boundaries and TTL Are Two Separate Checks
 
-### 10.1. Qua ranh giới
+### 10.1. Crossing Boundaries
 
-Dùng limit nhỏ, chẳng hạn 3, và window 1000 ms. Phát đủ request trong một window, tiếp tục qua window kế tiếp và nhóm theo ID server trả về.
+Use a small limit, such as 3, and a 1000 ms window. Send enough requests in one window, continue into the next window, and group by the server-returned ID.
 
-Không chỉ sleep đúng 1000 ms từ phía client rồi giả định chắc chắn đã sang cửa sổ cụ thể. Độ trễ, thời điểm bắt đầu và lịch luồng có thể thay đổi; window ID trong response là bằng chứng của quyết định.
+Do not just sleep for an exact 1000 ms on the client and assume you have definitely entered a specific window. Latency, start times, and thread scheduling can shift; the window ID in the response is the evidence of the decision.
 
-### 10.2. Không kéo dài TTL khi bị từ chối
+### 10.2. Do Not Extend TTL on Denial
 
-Sau khi hết quota, đọc PTTL theo vài mốc và gửi thêm request bị từ chối. TTL phải hướng về cùng windowEnd, không liên tục trở lại W.
+After exhausting quota, read PTTL at several points and send more requests that get denied. TTL must trend toward the same windowEnd, not repeatedly jump back to W.
 
-Nếu key hết hạn ngay trước lần đọc PTTL và trả -2, đối chiếu windowEnd thay vì coi là lỗi. Expiration là cơ chế dọn trạng thái; công thức window ID và kiểm tra trong script mới định nghĩa cửa sổ logic.
+If the key expires right before a PTTL read and returns -2, check against windowEnd instead of treating it as a bug. Expiration is state cleanup; the window ID formula and script checks define the logical window.
 
-### 10.3. Ranh giới không đáp ứng sliding-window
+### 10.3. Boundary Does Not Satisfy Sliding-Window Semantics
 
-Lập một thử nghiệm nhận L lượt sát cuối cửa sổ, rồi L lượt đầu cửa sổ sau. Nếu hai nhóm đều được nhận và không cửa sổ nào vượt L, thuật toán đang làm đúng hợp đồng fixed window.
+Set up an experiment admitting L calls near the end of a window, then L calls at the start of the next window. If both groups are admitted and neither window exceeds L, the algorithm is obeying the fixed-window contract.
 
-Đó có thể là kết quả không phù hợp với mục tiêu sản phẩm. Bài cần ghi cả tính đúng theo hợp đồng và việc hợp đồng có bảo vệ được downstream như mong muốn hay không.
+That outcome may fail to match the product goal. The report must document both contractual correctness and whether the contract protects downstream as intended.
 
-## 11. Ánh xạ vào API và xử lý lỗi
+## 11. Mapping to APIs and Error Handling
 
-Khi allowed = 0 do quota, HTTP 429 là một mã phù hợp; response có thể kèm Retry-After. RFC 6585 định nghĩa ý nghĩa 429 và khả năng gửi Retry-After. Xem [RFC 6585, phần 429](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
+When allowed = 0 due to quota, HTTP 429 is an appropriate status code; the response can include Retry-After. RFC 6585 defines the meaning of 429 and sending Retry-After. See [RFC 6585, section 429](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
 
-Ví dụ tính giây chờ từ mili giây của script:
+Example computing wait seconds from the script's milliseconds:
 
 ~~~java
 long retryAfterSeconds = Math.max(
         1L, (retryAfterMs + 999L) / 1000L);
 ~~~
 
-Đây là thời gian chờ tới cửa sổ kế tiếp tại lúc quyết định, không phải bảo đảm request sau đó chắc chắn được nhận vì subject khác/request khác có thể dùng quota trước.
+This is the wait until the next window at decision time, not a guarantee that a subsequent request will definitely be admitted since other subjects/requests may consume quota first.
 
-Tầng API cần phân biệt:
+The API layer must distinguish:
 
-| Kết quả | Hành vi cần quyết định |
+| Outcome | Behavior to Decide |
 | --- | --- |
-| allowed | Tiếp tục request nghiệp vụ |
-| denied vì quota | Từ chối rõ ràng, không thực hiện tác dụng nghiệp vụ |
-| Redis timeout hoặc không kết nối | Theo chính sách phụ thuộc không sẵn sàng; không giả làm quota đã hết |
-| POLICY_MISMATCH/BAD_STATE | Cảnh báo cấu hình/dữ liệu, không retry vô hạn |
-| NOSCRIPT | Nạp lại theo cơ chế client rồi xử lý trong deadline |
+| allowed | Continue business request |
+| denied due to quota | Reject explicitly, do not execute business side effect |
+| Redis timeout or connection failure | Follow unavailable-dependency policy; do not fake exhausted quota |
+| POLICY_MISMATCH/BAD_STATE | Alert on configuration/data, do not retry infinitely |
+| NOSCRIPT | Reload via client mechanism and handle within deadline |
 
-Chọn fail-open hay fail-closed theo mục tiêu chức năng và hậu quả, rồi đo riêng hành vi suy giảm. Nếu cho qua khi Redis lỗi, quota toàn cục không còn được bảo đảm trong thời gian đó. Nếu từ chối khi phụ thuộc lỗi, mã trả về nên thể hiện tình trạng dịch vụ, không đánh đồng mọi lần với 429.
+Choose fail-open or fail-closed based on functional goals and impact, and measure degraded behavior separately. If allowing through when Redis fails, global quota is no longer enforced during that period. If rejecting when the dependency fails, the status code should reflect service state rather than conflating every failure with 429.
 
-Limiter chỉ đếm quyết định vào cửa. Nếu bước nghiệp vụ sau đó thất bại, bài không hoàn quota. Hoàn quota cần hợp đồng khác vì có thể bị lạm dụng hoặc tạo race giữa hoàn và request mới.
+The limiter only counts admission decisions. If a later business step fails, this exercise does not refund quota. Quota refunds need a separate contract because they can be abused or race with new requests.
 
-## 12. Những giới hạn cần đưa vào kết quả lab
+## 12. Limitations to Include in Lab Results
 
-### Mất trạng thái hoặc eviction
+### State Loss or Eviction
 
-Nếu key bị xóa/evict trong cùng cửa sổ, limiter có thể bắt đầu lại quota. TTL đúng không bảo vệ khỏi mọi kiểu mất dữ liệu. Redis dùng làm quota quan trọng cần bộ nhớ, eviction và mức bảo toàn trạng thái phù hợp.
+If a key is deleted/evicted within the same window, the limiter can restart its quota. Proper TTL does not protect against every kind of data loss. Redis used for critical quotas needs appropriate memory, eviction, and persistence policies.
 
-### Failover và retry
+### Failover and Retries
 
-Replication/persistence và failover có thể ảnh hưởng counter còn lại. Lua nguyên tử trên node đang thực thi không tự là bảo đảm quota tuyệt đối qua mọi lỗi hạ tầng.
+Replication/persistence and failover can affect remaining counters. Lua atomicity on the executing node is not by itself an absolute quota guarantee across all infrastructure failures.
 
-Một timeout có thể xảy ra sau khi script đã nhận một lượt. Retry sẽ là một lần kiểm tra mới trong thiết kế này, có thể tiêu thêm quota. Bài không cung cấp receipt chống trùng theo request ID; nếu cần, phải bổ sung ranh giới lưu giữ và semantics rõ.
+A timeout can occur after the script has already admitted a slot. A retry becomes a new check in this design and may consume additional quota. This exercise does not provide a per-request-ID deduplication receipt; if needed, storage boundaries and explicit semantics must be added.
 
-### Thời gian server
+### Server Time
 
-TIME giảm lệch đồng hồ giữa các client nhưng vẫn dựa trên thời gian server. Bước nhảy đồng hồ hoặc failover sang node có đồng hồ khác có thể ảnh hưởng cửa sổ.
+TIME reduces clock skew across clients yet still relies on server time. Clock jumps or failover to a node with a different clock can affect windows.
 
-Script phát hiện một trường hợp storedWindow lớn hơn window hiện tại khi trạng thái còn tồn tại, nhưng không thể nhận ra mọi gián đoạn thời gian sau khi key đã hết hạn. Đồng bộ thời gian và mô hình lỗi vẫn là điều kiện vận hành.
+The script detects one case where storedWindow exceeds the current window while state still exists, but cannot detect every time jump after keys have expired. Time synchronization and failure modeling remain operational prerequisites.
 
-### Đổi policy trong rollout
+### Policy Changes During Rollouts
 
-Cùng key với hai policy bị từ chối để lộ cấu hình không đồng nhất. Đổi version trong tên key sẽ tạo quota mới và có thể cho thêm lượt trong giai đoạn chuyển đổi. Cần kế hoạch rollout policy, không chỉ thêm hậu tố v2 để làm hết lỗi.
+Calling the same key with two policies is rejected to expose inconsistent configuration. Changing a version suffix in the key name creates a new quota and may grant extra slots during transition. A policy rollout plan is needed, not merely adding a v2 suffix to silence errors.
 
-### Nhiều quota cùng lúc
+### Multiple Quotas Simultaneously
 
-Quota user và quota tenant không tự thành một quyết định nguyên tử nếu nằm trên các key/slot khác nhau. Kiểm tra user thành công rồi tenant thất bại còn đặt câu hỏi có hoàn lượt user không.
+A user quota and a tenant quota do not automatically form one atomic decision if they reside on different keys/slots. Passing the user check and then failing the tenant check also raises the question of whether to refund the user slot.
 
-Đó là bài thiết kế mở rộng riêng. Không ghép nhiều limiter độc lập rồi tuyên bố chúng đã có một transaction toàn cục.
+That is a separate extension design problem. Do not combine multiple independent limiters and claim they form a global transaction.
 
-## 13. Lỗi thực hành thường gặp
+## 13. Common Lab Mistakes
 
-| Biểu hiện | Điều cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Tổng allowed vượt L | Có nhiều window ID hay thật sự vượt trong một window? |
-| Counter cuối nhỏ nhưng nhiều request được nhận | Có dùng GET/SET làm mất cập nhật? |
-| TTL luôn tăng lại gần W | Có gia hạn theo request thay vì mốc windowEnd? |
-| Throughput cao nhưng nhiều timeout | Có đang bỏ lỗi khỏi mẫu hoặc gọi timeout là denied? |
-| 32 worker không nhanh hơn 8 | Client/connection/network có trở thành giới hạn? |
-| Hai instance mỗi bên đều “pass” | Đã ghép quyết định theo cùng key và window chưa? |
-| Mọi request lỗi sau restart | Script cache/NOSCRIPT, cấu hình kết nối và trạng thái cần đối chiếu |
-| Config mới gặp POLICY_MISMATCH | Các instance đang gọi cùng key bằng policy khác nhau? |
-| Kết quả khác khi qua ranh giới | Hợp đồng fixed window và cách chia nhóm có nhất quán không? |
+| Total allowed exceeds L | Are there multiple window IDs or did one window actually exceed L? |
+| Final counter small yet many requests admitted | Was GET/SET used causing lost updates? |
+| TTL always resets near W | Is it extending per request instead of windowEnd? |
+| High throughput yet many timeouts | Are errors being dropped from samples or timeouts called denied? |
+| 32 workers no faster than 8 | Have client/connection/network become the bottleneck? |
+| Two instances each "pass" | Were decisions merged by same key and window? |
+| All requests fail after restart | Check script cache/NOSCRIPT, connection config, and state |
+| New config hits POLICY_MISMATCH | Are instances calling the same key with different policies? |
+| Different results across boundaries | Are fixed-window contract and grouping consistent? |
 
-Không sửa invariant để làm benchmark pass. Trước tiên kiểm tra tập mẫu có đầy đủ, key có riêng và định nghĩa cửa sổ có đúng hay không.
+Do not alter the invariant just to make the benchmark pass. First check whether the sample set is complete, the key is exclusive, and the window definition is accurate.
 
-## 14. Đầu ra cần nộp
+## 14. Required Deliverables
 
-Báo cáo lab cần có:
+The lab report must include:
 
-1. Hợp đồng quota, subject, cửa sổ, cách đếm và chính sách khi phụ thuộc lỗi.
-2. Script và giải thích điểm quyết định nguyên tử.
-3. Kết quả tuần tự, TTL, policy mismatch và input không hợp lệ.
-4. Ma trận tải với phiên bản, topology và số connection.
-5. Số requested/attempted/decision/error/allowed/denied.
-6. Kết quả theo từng window ID và CSV của các run.
-7. p50/p95/p99 cùng mô tả chính xác phạm vi latency.
-8. Một phép đo nhiều process đã ghép mẫu toàn cục.
-9. Giải thích burst ở ranh giới và các giới hạn khi mất trạng thái/failover.
-10. Kết luận riêng về tính đúng và hiệu năng của cấu hình đã thử.
+1. Quota contract, subject, window, counting rules, and dependency-failure policy.
+2. Script and explanation of the atomic decision point.
+3. Results for sequential run, TTL, policy mismatch, and invalid inputs.
+4. Load matrix with versions, topology, and connection counts.
+5. Counts of requested/attempted/decisions/errors/allowed/denied.
+6. Per-window-ID results and CSVs from runs.
+7. p50/p95/p99 with an exact description of latency scope.
+8. A multi-process measurement merged globally.
+9. Explanation of boundary bursts and limits on state loss/failover.
+10. Separate conclusions on correctness and performance of the tested configuration.
 
-Tự trả lời:
+Answer for yourself:
 
-- Vì sao counter <= L chưa đủ chứng minh rate limiter đúng?
-- Tại sao tổng allowed của một lần chạy có thể là 2L mà không có vi phạm?
-- Request bị từ chối có được tính vào counter của bài không?
-- Vì sao timeout làm lần đo chưa đủ bằng chứng, dù số allowed quan sát thấp?
-- Key hết hạn giữa hai request được xử lý thế nào?
-- Một connection với nhiều worker khác nhiều connection ở điểm nào khi diễn giải throughput?
-- Mô hình closed loop có thể che điều gì khi hệ thống chậm?
-- Đổi policy version trong key có thể làm tăng quota tạm thời ra sao?
+- Why is `counter <= L` insufficient to prove a rate limiter is right?
+- Why can total allowed in one run be 2L without any violation?
+- Are denied requests counted in this exercise's counter?
+- Why does a timeout make a run inconclusive even when observed allowed is low?
+- How is a key expiring between two requests handled?
+- How does one connection with many workers differ from multiple connections when interpreting throughput?
+- What can a closed-loop model hide when the system slows down?
+- How can changing the policy version in the key temporarily increase quota?
 
-Một limiter đáng tin cần một hợp đồng có thể kiểm tra, một quyết định nguyên tử và một phép đo không bỏ qua lỗi hoặc ranh giới thời gian. Khi ba phần này khớp nhau, bạn mới có cơ sở đánh giá thuật toán có phù hợp với tải và chức năng đang bảo vệ hay không.
+A trustworthy limiter needs a testable contract, an atomic decision, and measurement that does not hide errors or time boundaries. Only when these three align do you have a sound basis to judge whether the algorithm fits the load and feature it protects.

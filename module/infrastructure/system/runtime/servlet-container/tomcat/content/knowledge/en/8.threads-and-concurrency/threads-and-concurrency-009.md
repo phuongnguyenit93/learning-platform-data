@@ -1,55 +1,55 @@
-# Virtual thread và điều kiện hỗ trợ của bộ phiên bản đang dùng
+# Virtual Threads and Version Stack Support Requirements
 
-Virtual thread là một loại luồng nhẹ được JVM quản lý, được đưa vào Java dưới dạng tính năng chính thức từ JDK 21. Thay vì gắn một luồng Java với một luồng hệ điều hành trong suốt vòng đời, JVM có thể tạm tháo một virtual thread khỏi carrier thread khi tác vụ thực hiện thao tác chờ có khả năng nhường luồng. Nhờ đó, ứng dụng có thể xử lý nhiều tác vụ đồng thời theo phong cách lập trình tuần tự quen thuộc mà không cần duy trì số lượng lớn platform thread.
+Virtual threads are lightweight threads managed by the JVM, introduced as a standard Java feature in JDK 21. Instead of tying a Java thread to an operating system thread for its entire lifetime, the JVM can temporarily unmount a virtual thread from its carrier thread when a task executes a yieldable blocking operation. As a result, applications can handle high concurrency in a familiar sequential programming style without maintaining large numbers of platform threads.
 
-Apache Tomcat hỗ trợ xử lý request bằng virtual thread thông qua executor. Tuy nhiên, chỉ cài JDK 21 là chưa đủ: phiên bản Tomcat phải có triển khai executor tương ứng, cấu hình Connector phải sử dụng đúng executor và ứng dụng phải tương thích với mô hình đồng thời cao hơn. Khi đánh giá một bộ phiên bản, cần kiểm tra riêng phiên bản JDK, nhánh Tomcat, cách cấu hình Connector, framework và thư viện ứng dụng.
+Apache Tomcat supports handling requests with virtual threads via an executor. However, installing JDK 21 alone is not enough: the Tomcat version must include the corresponding executor implementation, the Connector configuration must use the right executor, and the application must be compatible with higher concurrency. When evaluating a version stack, verify the JDK version, Tomcat branch, Connector configuration, frameworks, and application libraries separately.
 
-Bài học thuộc chương Luồng và đồng thời của module RUNTIME_SERVLET_CONTAINER_TOMCAT. Mục tiêu là hiểu virtual thread hoạt động ra sao, xác định điều kiện hỗ trợ theo phiên bản, bật tính năng trong Tomcat, nhận diện giới hạn và kiểm thử trước khi áp dụng production.
+This lesson belongs to the Threads and Concurrency chapter of the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module. The goal is to understand how virtual threads work, determine version support requirements, enable the feature in Tomcat, recognize limitations, and test before adopting in production.
 
-## 1. Virtual thread giải quyết vấn đề gì?
+## 1. What Problem Do Virtual Threads Solve?
 
-Một request web thường đi qua nhiều bước: đọc request, xác thực, truy vấn database, gọi dịch vụ khác, chờ kết quả rồi tạo response. Nhiều bước có thể dành phần lớn thời gian để chờ I/O thay vì sử dụng CPU.
+A web request typically goes through several steps: reading the request, authenticating, querying a database, calling another service, waiting for results, and generating a response. Many steps can spend most of their time waiting on I/O rather than using CPU.
 
-Với mô hình platform thread truyền thống, mỗi request đồng bộ thường chiếm một platform thread trong thời gian xử lý. Platform thread gắn với tài nguyên của hệ điều hành và có chi phí tạo, duy trì stack cũng như chuyển lịch cao hơn. Vì vậy, số lượng platform thread mà một process có thể vận hành hiệu quả là hữu hạn.
+In the traditional platform thread model, each synchronous request typically occupies one platform thread during processing. Platform threads are backed by OS resources and carry higher creation, stack maintenance, and context-switching costs. Thus, the number of platform threads a process can run effectively is finite.
 
-Khi số request đồng thời tăng, hệ thống thường phải lựa chọn giữa:
+As concurrent requests grow, systems historically had to choose among:
 
-- Giới hạn số thread và để request chờ trong hàng đợi.
-- Tăng thread pool, đồng thời chịu thêm chi phí bộ nhớ và scheduling.
-- Chuyển một phần xử lý sang Servlet asynchronous API, callback hoặc reactive programming để giải phóng thread khi chờ I/O.
+- Limiting thread counts and queuing requests.
+- Enlarging thread pools while accepting higher memory and scheduling costs.
+- Moving parts of processing to Servlet asynchronous APIs, callbacks, or reactive programming to release threads during I/O waits.
 
-Virtual thread cho phép tiếp tục viết luồng xử lý theo phong cách blocking, nhưng JVM có thể quản lý số lượng lớn luồng nhẹ hơn. Khi virtual thread chờ ở một thao tác mà JVM có thể tháo nó khỏi carrier, carrier thread được trả về scheduler để chạy virtual thread khác.
+Virtual threads let you continue writing processing flows in a blocking style while the JVM manages a much larger number of lightweight threads. When a virtual thread waits on an operation from which the JVM can unmount it, the carrier thread returns to the scheduler to run another virtual thread.
 
-Điều này đặc biệt hữu ích với ứng dụng có nhiều request đồng thời và thường xuyên chờ database, HTTP client, message broker hoặc I/O khác. Nó không tự làm cho một truy vấn SQL nhanh hơn, không tăng số lõi CPU và không biến một thuật toán CPU-bound thành xử lý song song miễn phí.
+This is particularly helpful for applications with many concurrent requests frequently waiting on databases, HTTP clients, message brokers, or other I/O. It does not automatically make an SQL query faster, add CPU cores, or turn a CPU-bound algorithm into free parallel execution.
 
-## 2. Platform thread, virtual thread và carrier thread
+## 2. Platform Threads, Virtual Threads, and Carrier Threads
 
-### 2.1. Platform thread
+### 2.1. Platform Threads
 
-Platform thread là loại luồng Java truyền thống, được triển khai dựa trên một luồng hệ điều hành. Trong phần lớn thời gian thực thi, một platform thread chiếm một OS thread. OS thread có stack và tài nguyên hệ điều hành riêng, nên việc duy trì số lượng rất lớn platform thread có thể tốn tài nguyên.
+A platform thread is a traditional Java thread implemented on top of an operating system thread. For most of its execution, one platform thread occupies one OS thread. OS threads carry dedicated stacks and OS resources, so maintaining very large numbers of platform threads can be resource-intensive.
 
-### 2.2. Virtual thread
+### 2.2. Virtual Threads
 
-Virtual thread là đối tượng Thread do JVM quản lý. Nó có thể được tạo với chi phí thấp hơn platform thread và không cần một OS thread riêng trong toàn bộ vòng đời. Khi được chạy, virtual thread được mount lên một platform thread để thực thi; khi thực hiện một thao tác chờ có thể unmount, nó nhường carrier cho tác vụ khác.
+A virtual thread is a `Thread` object managed by the JVM. It can be created with lower overhead than a platform thread and does not require a dedicated OS thread for its entire lifetime. When running, a virtual thread is mounted onto a platform thread to execute; when performing an unmount-capable wait operation, it yields the carrier to other tasks.
 
-### 2.3. Carrier thread
+### 2.3. Carrier Threads
 
-Carrier thread là platform thread mà JVM dùng để thực thi virtual thread tại một thời điểm. Một carrier có thể lần lượt chạy nhiều virtual thread. Scheduler của JVM điều phối virtual thread lên các carrier; ứng dụng không cần tự tạo hoặc quản lý carrier.
+A carrier thread is the platform thread the JVM uses to execute a virtual thread at a given moment. One carrier can sequentially run many virtual threads. The JVM scheduler schedules virtual threads onto carriers; applications do not need to create or manage carriers manually.
 
 ~~~text
 Request A -> Virtual thread A ----\
 Request B -> Virtual thread B -----+--> JVM scheduler --> Carrier platform threads
 Request C -> Virtual thread C ----/          |
                                               +--> mount virtual thread
-                                              +--> unmount khi chờ I/O phù hợp
-                                              +--> carrier chạy tác vụ khác
+                                              +--> unmount on eligible I/O wait
+                                              +--> carrier runs another task
 ~~~
 
-Sơ đồ mô tả ý tưởng điều phối, không phải ánh xạ cố định một virtual thread vào một carrier. Một virtual thread có thể chạy trên các carrier khác nhau ở các thời điểm khác nhau.
+The diagram illustrates the scheduling concept, not a fixed mapping of one virtual thread to one carrier. A virtual thread can run on different carriers at different times.
 
-## 3. Điều kiện Java: virtual thread cần JDK 21 trở lên
+## 3. Java Requirement: Virtual Threads Require JDK 21 or Later
 
-Virtual thread được hoàn thiện thành tính năng chính thức trong JDK 21 qua JEP 444. Từ JDK 21, ứng dụng có thể dùng API như:
+Virtual threads were finalized as an official feature in JDK 21 via JEP 444. Starting with JDK 21, applications can use APIs such as:
 
 ~~~java
 Thread.startVirtualThread(() -> {
@@ -57,7 +57,7 @@ Thread.startVirtualThread(() -> {
 });
 ~~~
 
-Hoặc tạo một ExecutorService tạo virtual thread cho từng task:
+Or create an `ExecutorService` that creates a virtual thread per task:
 
 ~~~java
 try (var executor = java.util.concurrent.Executors
@@ -69,62 +69,62 @@ try (var executor = java.util.concurrent.Executors
 }
 ~~~
 
-Các ví dụ trên cần chạy bằng JDK 21 trở lên. Virtual thread không còn là preview feature trong JDK 21, do đó không cần bật cờ preview như các bản thử nghiệm trước đó.
+The examples above require JDK 21 or later to run. Virtual threads are no longer a preview feature in JDK 21, so preview flags from earlier preview releases are not needed.
 
-Hãy phân biệt ba phiên bản Java:
+Distinguish three Java versions:
 
-1. **JDK dùng để build:** compiler và API mà mã nguồn được biên dịch.
-2. **Java target/release:** mức bytecode và API mà build tool cho phép sử dụng.
-3. **JDK chạy Tomcat:** JVM thực tế khởi động tiến trình Tomcat trong staging/production.
+1. **Build JDK:** the compiler and APIs used to compile source code.
+2. **Java target/release:** the bytecode and API level permitted by the build tool.
+3. **Runtime JDK for Tomcat:** the JVM actually starting the Tomcat process in staging/production.
 
-Một project có thể được build trên JDK 21 nhưng chạy Tomcat bằng JDK 17. Trong trường hợp đó, ứng dụng không thể sử dụng API virtual thread của Java 21. Chỉ nâng phiên bản compiler hoặc đặt target không làm runtime cũ có thêm API và khả năng của JDK mới.
+A project may be built on JDK 21 while Tomcat runs on JDK 17. In that case, the application cannot use Java 21 virtual thread APIs. Raising only the compiler version or setting a target does not give an older runtime the APIs and capabilities of a newer JDK.
 
-Kiểm tra runtime của đúng tiến trình Tomcat, không chỉ terminal phát triển:
+Verify the runtime of the actual Tomcat process, not just your development terminal:
 
 ~~~bash
 java -version
 ~~~
 
-Trên máy có nhiều JDK, service manager, container image hoặc script khởi động có thể dùng một đường dẫn Java khác với lệnh java trong shell. Cần xác minh JAVA_HOME và command line của process đang chạy.
+On machines with multiple JDKs, service managers, container images, or startup scripts may invoke a different Java binary than `java` in your interactive shell. Verify `JAVA_HOME` and the command line of the running process.
 
-## 4. Ma trận tương thích Tomcat và JDK
+## 4. Tomcat and JDK Compatibility Matrix
 
-Apache Tomcat bổ sung StandardVirtualThreadExecutor trong các nhánh Tomcat 9 và 10.1 từ những bản phát hành được ghi trong changelog chính thức. Tomcat 11 cũng có triển khai này trong tài liệu cấu hình hiện hành.
+Apache Tomcat added `StandardVirtualThreadExecutor` to the Tomcat 9 and 10.1 branches starting in releases documented in official changelogs. Tomcat 11 also includes this implementation in current configuration documentation.
 
-| Nhánh Tomcat | Bản đầu tiên có StandardVirtualThreadExecutor | JDK tối thiểu của nhánh Tomcat | JDK tối thiểu để dùng virtual thread |
+| Tomcat Branch | First Release with `StandardVirtualThreadExecutor` | Minimum JDK for Tomcat Branch | Minimum JDK to Use Virtual Threads |
 |---|---:|---:|---:|
 | Tomcat 9.0.x | 9.0.76 | Java 8 | Java 21 |
 | Tomcat 10.1.x | 10.1.10 | Java 11 | Java 21 |
-| Tomcat 11.0.x | Có trong nhánh 11.0.x | Java 17 | Java 21 |
+| Tomcat 11.0.x | Included in 11.0.x branch | Java 17 | Java 21 |
 
-Bảng phân biệt yêu cầu chạy Tomcat nói chung với yêu cầu của tính năng virtual thread. Ví dụ, Tomcat 10.1 có thể chạy trên JDK 11, nhưng StandardVirtualThreadExecutor yêu cầu Java 21. Cấu hình executor này trên runtime Java 11 sẽ không hoạt động.
+The table distinguishes the requirement to run Tomcat in general from the requirement for the virtual threads feature. For example, Tomcat 10.1 can run on JDK 11, yet `StandardVirtualThreadExecutor` requires Java 21. Configuring this executor on a Java 11 runtime will fail.
 
-Tại thời điểm biên soạn (28-11-2026), trang Apache Tomcat Which Version liệt kê các nhánh stable 9.0.x, 10.1.x và 11.0.x; phiên bản phát hành mới nhất được liệt kê lần lượt là 9.0.124, 10.1.62 và 11.0.29. Hãy kiểm tra lại trang phát hành trước khi nâng cấp vì bản vá và trạng thái hỗ trợ tiếp tục thay đổi.
+At the time of writing (2026-11-28), the Apache Tomcat *Which Version* page lists stable branches 9.0.x, 10.1.x, and 11.0.x; the latest listed releases are 9.0.124, 10.1.62, and 11.0.29 respectively. Re-check the release page before upgrading because patches and support statuses continue to change.
 
-### 4.1. Điều kiện của từng nhánh
+### 4.1. Requirements per Branch
 
-- **Tomcat 9.0.76 trở lên:** có StandardVirtualThreadExecutor và yêu cầu Java 21 để sử dụng executor này. Tomcat 9 dùng Servlet 4.0 và namespace javax.servlet.
-- **Tomcat 10.1.10 trở lên:** có StandardVirtualThreadExecutor và yêu cầu Java 21. Tomcat 10.1 dùng Servlet 6.0 và namespace jakarta.servlet.
-- **Tomcat 11.0.x:** tài liệu cấu hình nhánh 11 hiện hành có StandardVirtualThreadExecutor; virtual thread vẫn cần Java 21 trở lên. Tomcat 11 dùng Servlet 6.1 và namespace jakarta.servlet.
+- **Tomcat 9.0.76 and later:** includes `StandardVirtualThreadExecutor` and requires Java 21 to use this executor. Tomcat 9 uses Servlet 4.0 and the `javax.servlet` namespace.
+- **Tomcat 10.1.10 and later:** includes `StandardVirtualThreadExecutor` and requires Java 21. Tomcat 10.1 uses Servlet 6.0 and the `jakarta.servlet` namespace.
+- **Tomcat 11.0.x:** current branch 11 configuration docs include `StandardVirtualThreadExecutor`; virtual threads still require Java 21 or later. Tomcat 11 uses Servlet 6.1 and the `jakarta.servlet` namespace.
 
-### 4.2. Nâng Tomcat để có virtual thread có thể kéo theo migration API
+### 4.2. Upgrading Tomcat for Virtual Threads May Entail API Migration
 
-Virtual thread là tính năng của JDK và executor của Tomcat, độc lập với namespace Servlet. Tuy nhiên, nếu nâng từ Tomcat 9 lên Tomcat 10.1 hoặc 11 để đáp ứng một mục tiêu khác, ứng dụng có thể cần chuyển từ javax.servlet sang jakarta.servlet và nâng framework/dependency tương ứng.
+Virtual threads are a JDK feature and Tomcat executor, independent of the Servlet namespace. However, if upgrading from Tomcat 9 to Tomcat 10.1 or 11 for other goals, the application may need to migrate from `javax.servlet` to `jakarta.servlet` and upgrade frameworks/dependencies accordingly.
 
-Không nên gộp migration namespace, nâng JDK, nâng Tomcat và bật virtual thread vào một thay đổi không có giai đoạn kiểm chứng. Tách từng bước sẽ giúp tìm nguyên nhân khi ứng dụng hoặc thư viện chưa tương thích.
+Do not combine namespace migration, JDK upgrade, Tomcat upgrade, and enabling virtual threads into a single unverified change. Separating steps makes it easier to identify causes when an application or library is not yet compatible.
 
-## 5. Hai cách bật virtual thread cho request trong Tomcat
+## 5. Two Ways to Enable Virtual Threads for Requests in Tomcat
 
-Tomcat hỗ trợ hai cách cấu hình phổ biến:
+Tomcat supports two common configuration approaches:
 
-1. Dùng StandardVirtualThreadExecutor như một Executor được khai báo trong Service và gắn vào một hoặc nhiều Connector.
-2. Dùng thuộc tính useVirtualThreads của Connector để yêu cầu Connector sử dụng virtual thread với executor nội bộ.
+1. Use `StandardVirtualThreadExecutor` as an Executor declared in `Service` and attached to one or more Connectors.
+2. Use the Connector's `useVirtualThreads` attribute to tell the Connector to use virtual threads with its internal executor.
 
-Không cấu hình cả hai cách cho cùng một Connector. Nếu Connector đã tham chiếu một Executor riêng, thuộc tính useVirtualThreads bị bỏ qua.
+Do not configure both approaches on the same Connector. If a Connector already references a separate Executor, the `useVirtualThreads` attribute is ignored.
 
-### 5.1. Cách A: StandardVirtualThreadExecutor dùng chung
+### 5.1. Approach A: Shared StandardVirtualThreadExecutor
 
-Ví dụ cấu hình trong server.xml:
+Example configuration in `server.xml`:
 
 ~~~xml
 <Service name="Catalina">
@@ -145,22 +145,22 @@ Ví dụ cấu hình trong server.xml:
 </Service>
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-- Executor được khai báo bên trong Service.
-- Executor phải xuất hiện trước Connector tham chiếu đến nó trong server.xml.
-- className phải là org.apache.catalina.core.StandardVirtualThreadExecutor.
-- Connector tham chiếu executor qua thuộc tính executor.
-- Một Executor có thể được dùng bởi nhiều Connector trong cùng cấu hình phù hợp.
-- namePrefix giúp nhận diện virtual thread trong log, thread dump và công cụ chẩn đoán.
+- The Executor is declared inside `Service`.
+- The Executor must appear before Connectors referencing it in `server.xml`.
+- `className` must be `org.apache.catalina.core.StandardVirtualThreadExecutor`.
+- The Connector references the executor via the `executor` attribute.
+- One Executor can be used by multiple Connectors in a compatible configuration.
+- `namePrefix` helps identify virtual threads in logs, thread dumps, and diagnostic tools.
 
-StandardVirtualThreadExecutor tạo một virtual thread mới cho mỗi task được giao. Tài liệu Tomcat hiện hành chỉ liệt kê namePrefix là thuộc tính cấu hình của triển khai virtual thread này. Không giả định các thuộc tính maxThreads, minSpareThreads hoặc maxIdleTime của StandardThreadExecutor cũng áp dụng cho StandardVirtualThreadExecutor.
+`StandardVirtualThreadExecutor` creates a new virtual thread for each submitted task. Current Tomcat documentation lists only `namePrefix` as a configuration attribute for this virtual thread implementation. Do not assume `StandardThreadExecutor` attributes such as `maxThreads`, `minSpareThreads`, or `maxIdleTime` apply to `StandardVirtualThreadExecutor`.
 
-Khi Connector gắn Executor riêng, các thuộc tính thread pool nội bộ như maxThreads và minSpareThreads không còn điều khiển executor được tham chiếu. Cần quản lý giới hạn đồng thời ở các tầng phù hợp như connection pool, semaphore, rate limit và giới hạn dịch vụ phụ thuộc.
+When a Connector attaches a separate Executor, internal thread pool attributes like `maxThreads` and `minSpareThreads` no longer control the referenced executor. Concurrency limits must be managed at the appropriate layers such as connection pools, semaphores, rate limits, and dependent service limits.
 
-### 5.2. Cách B: useVirtualThreads trên Connector
+### 5.2. Approach B: `useVirtualThreads` on the Connector
 
-Với các phiên bản Tomcat có thuộc tính này trong tài liệu Connector, có thể bật virtual thread cho executor nội bộ:
+In Tomcat versions where this attribute exists in Connector documentation, virtual threads can be enabled for the internal executor:
 
 ~~~xml
 <Connector
@@ -170,110 +170,110 @@ Với các phiên bản Tomcat có thuộc tính này trong tài liệu Connecto
     connectionTimeout="20000" />
 ~~~
 
-Thuộc tính useVirtualThreads có giá trị mặc định false. Khi đặt true, Connector sử dụng virtual thread với executor nội bộ. Nếu Connector có tham chiếu tới Executor riêng, thuộc tính này bị bỏ qua.
+The `useVirtualThreads` attribute defaults to `false`. When set to `true`, the Connector uses virtual threads with its internal executor. If the Connector references an external Executor, this attribute is ignored.
 
-Ưu điểm của cách này là cấu hình gọn khi chỉ cần bật virtual thread cho một Connector. Nếu muốn dùng chung executor hoặc cần quản lý tên executor tập trung trong Service, dùng StandardVirtualThreadExecutor sẽ rõ ràng hơn.
+The advantage of this approach is concise configuration when enabling virtual threads on a single Connector. If you want a shared executor or centralized named executor management inside `Service`, `StandardVirtualThreadExecutor` is clearer.
 
-### 5.3. Chọn cách nào?
+### 5.3. Which Approach to Choose?
 
-| Nhu cầu | Cách nên đánh giá |
+| Need | Approach to Evaluate |
 |---|---|
-| Một Connector cần virtual thread và muốn cấu hình gọn | useVirtualThreads="true" |
-| Nhiều Connector cần dùng chung executor | StandardVirtualThreadExecutor |
-| Cần đặt tên executor rõ ràng trong server.xml | StandardVirtualThreadExecutor |
-| Cần giữ platform thread pool hiện tại | Không bật virtual thread; tiếp tục dùng StandardThreadExecutor hoặc executor đang có |
-| Runtime Java thấp hơn 21 | Không bật virtual thread; nâng JDK trước |
+| Single Connector needing virtual threads with concise config | `useVirtualThreads="true"` |
+| Multiple Connectors needing to share an executor | `StandardVirtualThreadExecutor` |
+| Need explicit named executor in `server.xml` | `StandardVirtualThreadExecutor` |
+| Keep current platform thread pool | Do not enable virtual threads; keep `StandardThreadExecutor` or existing executor |
+| Java runtime below 21 | Do not enable virtual threads; upgrade JDK first |
 
-Hãy kiểm tra tài liệu đúng phiên bản Tomcat đang cài trước khi dùng thuộc tính hoặc class. Không lấy cấu hình từ nhánh Tomcat khác rồi mặc định mọi thuộc tính đều tồn tại.
+Check documentation for the exact Tomcat version installed before using an attribute or class. Do not copy configurations from a different Tomcat branch assuming every attribute exists.
 
-## 6. Virtual thread thay đổi cách xử lý request như thế nào?
+## 6. How Do Virtual Threads Change Request Processing?
 
-Với Connector dùng platform thread pool, request đồng bộ thường được xử lý trên một thread của pool trong thời gian thực thi. Khi ứng dụng chờ I/O blocking, platform thread đó có thể bị giữ lại.
+With a Connector using a platform thread pool, synchronous requests usually execute on a pool thread for the duration of processing. When the application waits on blocking I/O, that platform thread stays occupied.
 
-Với virtual thread executor, Tomcat có thể giao task xử lý request cho virtual thread. Khi mã ứng dụng thực hiện thao tác blocking mà JVM có thể unmount virtual thread, carrier thread có thể chạy tác vụ khác trong thời gian chờ.
+With a virtual thread executor, Tomcat can hand request-processing tasks to virtual threads. When application code performs blocking operations from which the JVM can unmount the virtual thread, the carrier thread can run other tasks while waiting.
 
 ~~~text
 Platform-thread model
-Request A -> platform thread A -> chờ database -> thread A vẫn bị giữ
-Request B -> platform thread B -> xử lý request
-Request C -> chờ thread pool nếu đã hết thread khả dụng
+Request A -> platform thread A -> waits on database -> thread A stays held
+Request B -> platform thread B -> processes request
+Request C -> waits in thread pool if available threads are exhausted
 
 Virtual-thread model
-Request A -> virtual thread A -> chờ database -> unmount khỏi carrier
-Request B -> virtual thread B -> chạy trên carrier
-Request C -> virtual thread C -> chờ hoặc chạy tùy tài nguyên
-Database trả kết quả -> virtual thread A được scheduler tiếp tục
+Request A -> virtual thread A -> waits on database -> unmounts from carrier
+Request B -> virtual thread B -> runs on carrier
+Request C -> virtual thread C -> waits or runs depending on resources
+Database returns result -> virtual thread A is resumed by scheduler
 ~~~
 
-Điểm quan trọng là thao tác blocking phải được triển khai theo cách JVM có thể nhường carrier. Một số thao tác native, thư viện cũ hoặc vùng mã bị pinning có thể giữ carrier thread lâu hơn dự kiến.
+The key requirement is that the blocking operation must be implemented in a way that allows the JVM to yield the carrier. Certain native calls, older libraries, or pinned code regions can hold the carrier thread longer than expected.
 
-## 7. Workload phù hợp và workload ít hưởng lợi
+## 7. Suitable Workloads and Workloads That Benefit Little
 
-### 7.1. Workload thường hưởng lợi
+### 7.1. Workloads That Usually Benefit
 
-Virtual thread phù hợp để thử nghiệm với ứng dụng có nhiều request đồng thời và thời gian chờ I/O lớn:
+Virtual threads are well suited for testing with applications having high concurrency and significant I/O wait times:
 
-- API gọi database bằng JDBC blocking.
-- API gọi dịch vụ HTTP bên ngoài bằng client blocking tương thích.
-- Ứng dụng thực hiện nhiều thao tác đọc/ghi I/O.
-- Tác vụ request có thời gian chờ dài nhưng dùng CPU tương đối ít.
-- Ứng dụng Servlet truyền thống muốn giữ code tuần tự thay vì chuyển toàn bộ sang callback.
+- APIs calling databases via blocking JDBC.
+- APIs calling external HTTP services via compatible blocking clients.
+- Applications performing many I/O read/write operations.
+- Request tasks with long wait times and relatively low CPU usage.
+- Traditional Servlet applications wishing to keep sequential code instead of rewriting everything to callbacks.
 
-Trong những trường hợp này, virtual thread có thể giảm nhu cầu duy trì số lượng lớn platform thread khi request đang chờ.
+In these cases, virtual threads can reduce the need to maintain large numbers of platform threads while requests wait.
 
-### 7.2. Workload không tự nhiên nhanh hơn
+### 7.2. Workloads That Do Not Automatically Get Faster
 
-Virtual thread không phải cơ chế tăng năng lực CPU. Những workload sau có thể không cải thiện đáng kể:
+Virtual threads do not increase CPU capacity. The following workloads may not see noticeable improvement:
 
-- Mã tính toán CPU-bound chiếm phần lớn thời gian.
-- Thuật toán xử lý ảnh, mã hóa hoặc nén nặng.
-- Tác vụ không có thao tác chờ và đã sử dụng hết CPU.
-- Ứng dụng bị giới hạn bởi database connection pool hoặc giới hạn rate của dịch vụ ngoài.
-- Thư viện blocking giữ carrier thread do native call hoặc pinning.
+- CPU-bound computation dominating execution time.
+- Heavy image processing, encryption, or compression algorithms.
+- Tasks without wait operations that already saturate CPU.
+- Applications bottlenecked by database connection pools or external service rate limits.
+- Blocking libraries holding carrier threads due to native calls or pinning.
 
-Nếu mỗi request cần 100 ms CPU, virtual thread không biến 8 lõi CPU thành hàng trăm lõi. Nó giúp quản lý chờ I/O hiệu quả hơn; phần tính toán vẫn cần CPU thực tế.
+If each request requires 100 ms of CPU, virtual threads do not turn 8 CPU cores into hundreds of cores. They help manage I/O waiting more efficiently; actual computation still needs real CPU.
 
-## 8. Virtual thread không loại bỏ giới hạn tài nguyên
+## 8. Virtual Threads Do Not Eliminate Resource Limits
 
-Một sai lầm phổ biến là nghĩ rằng vì virtual thread rẻ nên có thể tạo không giới hạn request. Virtual thread giảm chi phí của thread, nhưng mỗi request vẫn có thể tiêu thụ:
+A common misconception is thinking that because virtual threads are cheap, you can accept unlimited concurrent requests. Virtual threads lower thread overhead, yet each request can still consume:
 
-- Bộ nhớ cho stack và đối tượng gắn với request.
-- Buffer, body upload/download và dữ liệu đã giải mã.
-- Kết nối database, cache, message broker hoặc dịch vụ HTTP.
-- File descriptor, socket và tài nguyên hệ điều hành.
-- CPU khi xử lý logic.
-- Lock, semaphore và vùng tài nguyên dùng chung.
+- Memory for stacks and request-associated objects.
+- Buffers, upload/download bodies, and decoded payloads.
+- Database, cache, message broker, or HTTP service connections.
+- File descriptors, sockets, and OS resources.
+- CPU when executing logic.
+- Locks, semaphores, and shared resource regions.
 
-Ví dụ, nếu database chỉ cho phép 40 kết nối, việc tạo 2.000 virtual thread cùng gọi JDBC không tạo ra 2.000 kết nối database. Phần lớn request sẽ phải chờ pool, làm tăng số tác vụ tồn tại và thời gian phản hồi. Nếu retry không kiểm soát, tải có thể tăng thêm khi database đang chậm.
+For example, if the database only allows 40 connections, creating 2,000 virtual threads calling JDBC simultaneously does not create 2,000 database connections. Most requests will wait for the pool, increasing live tasks and response times. With uncontrolled retries, load can escalate further while the database is slow.
 
-### 8.1. Đặt giới hạn ở đúng tầng
+### 8.1. Put Limits at the Right Layer
 
-Khi bật virtual thread, hãy giữ hoặc thiết kế rõ các giới hạn:
+When enabling virtual threads, maintain or explicitly design limits:
 
-| Tài nguyên | Cơ chế kiểm soát |
+| Resource | Control Mechanism |
 |---|---|
-| Kết nối database | Max pool size, timeout lấy connection, query timeout |
-| Dịch vụ HTTP ngoài | Connection pool, request timeout, concurrency limit, rate limit |
-| Message broker | Giới hạn consumer, prefetch và số message đang xử lý |
-| CPU-bound task | Executor platform thread có giới hạn, semaphore hoặc worker pool |
-| Upload/file processing | Giới hạn body, số file, dung lượng, queue và dung lượng đĩa |
-| Endpoint nhạy cảm | Rate limit, bulkhead, circuit breaker và admission control |
+| Database connections | Max pool size, connection acquisition timeout, query timeout |
+| External HTTP services | Connection pool, request timeout, concurrency limit, rate limit |
+| Message brokers | Consumer limits, prefetch, and in-flight message counts |
+| CPU-bound tasks | Bounded platform thread executor, semaphore, or worker pool |
+| Upload/file processing | Body limits, file count, size limits, queues, and disk quota |
+| Sensitive endpoints | Rate limits, bulkheads, circuit breakers, and admission control |
 
-Virtual thread phù hợp với mô hình tạo một thread cho mỗi task. Điều đó không đồng nghĩa phải bỏ mọi giới hạn của ứng dụng. Hãy dùng pool cho tài nguyên có giới hạn, không dùng pool platform thread chỉ để giới hạn số virtual thread một cách máy móc.
+Virtual threads fit the thread-per-task model. That does not mean removing all application limits. Use pools for scarce resources rather than mechanically using platform thread pools just to cap virtual thread count.
 
-### 8.2. Tránh dùng virtual thread như một hàng đợi không giới hạn
+### 8.2. Avoid Using Virtual Threads as an Unbounded Queue
 
-Nếu hệ thống nhận request nhanh hơn tốc độ xử lý của database hoặc dịch vụ ngoài, số virtual thread chờ có thể tăng rất lớn. Hãy đặt giới hạn concurrency trước khi gọi dependency, trả trạng thái quá tải có kiểm soát hoặc xếp hàng ở một thành phần có giới hạn.
+If the system receives requests faster than the database or external service can process them, waiting virtual threads can pile up heavily. Place concurrency limits in front of dependency calls, return controlled overload statuses, or queue in a bounded component.
 
-## 9. Tác động đến code ứng dụng và thư viện
+## 9. Impact on Application Code and Libraries
 
-Tomcat chuyển task request sang virtual thread không có nghĩa toàn bộ mã ứng dụng tự động trở nên an toàn khi chạy đồng thời. Servlet specification vốn yêu cầu ứng dụng xử lý nhiều request đồng thời. Việc tăng khả năng tạo tác vụ đồng thời làm các lỗi chia sẻ trạng thái có thể xuất hiện thường xuyên hơn.
+Tomcat dispatching request tasks to virtual threads does not automatically make all application code concurrency-safe. The Servlet specification already requires applications to handle concurrent requests. Increasing the capacity to create concurrent tasks can expose shared-state bugs more frequently.
 
-### 9.1. Kiểm tra biến dùng chung
+### 9.1. Audit Shared Variables
 
-Các đối tượng Servlet, Filter, Listener và Spring singleton thường được nhiều request sử dụng đồng thời. Không lưu dữ liệu request vào field mutable dùng chung nếu không có đồng bộ phù hợp.
+Servlets, Filters, Listeners, and Spring singletons are commonly accessed concurrently by multiple requests. Do not store request data in shared mutable fields without proper synchronization.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 public class ReportServlet extends HttpServlet {
@@ -288,7 +288,7 @@ public class ReportServlet extends HttpServlet {
 }
 ~~~
 
-Hai request có thể ghi đè currentUser của nhau. Dùng biến local hoặc truyền dữ liệu qua tham số:
+Two requests can overwrite each other's `currentUser`. Use local variables or pass data via parameters:
 
 ~~~java
 public class ReportServlet extends HttpServlet {
@@ -301,171 +301,171 @@ public class ReportServlet extends HttpServlet {
 }
 ~~~
 
-### 9.2. ThreadLocal và InheritableThreadLocal
+### 9.2. ThreadLocal and InheritableThreadLocal
 
-Virtual thread là một thread Java riêng cho task, nên ThreadLocal vẫn có thể hoạt động theo mô hình của Java. Tuy nhiên, cần rà soát:
+A virtual thread is a distinct Java `Thread` per task, so `ThreadLocal` still functions per Java's model. However, review carefully:
 
-- Không dùng ThreadLocal như kho lưu trữ vô hạn cho dữ liệu lớn.
-- Không giữ connection, request hoặc tài nguyên cần đóng trong ThreadLocal mà thiếu cleanup.
-- Đánh giá chi phí sao chép giá trị qua InheritableThreadLocal.
-- Kiểm tra thư viện giả định thread được tái sử dụng từ pool platform thread.
-- Đảm bảo context như tracing, security principal và transaction được truyền qua executor đúng cách.
+- Do not use `ThreadLocal` as an unbounded cache for large objects.
+- Do not retain connections, requests, or closeable resources in `ThreadLocal` without cleanup.
+- Evaluate the cost of copying values via `InheritableThreadLocal`.
+- Check libraries that assume threads are reused from a platform thread pool.
+- Ensure contexts such as tracing, security principals, and transactions propagate properly across executors.
 
-Với platform thread pool, ThreadLocal có thể tồn tại qua nhiều request nếu không được dọn đúng. Với virtual thread thường tạo mới cho mỗi task, vòng đời giá trị khác đi, nhưng dữ liệu lớn vẫn tiêu tốn bộ nhớ trong suốt vòng đời virtual thread.
+With a platform thread pool, `ThreadLocal` values can persist across requests if not cleared properly. With virtual threads typically created fresh per task, value lifetime differs, yet large objects still consume memory for the virtual thread's lifetime.
 
-### 9.3. Session và dữ liệu người dùng
+### 9.3. Sessions and User Data
 
-Hai request đồng thời của cùng một người dùng có thể cùng đọc hoặc sửa session. Virtual thread không tự tuần tự hóa thao tác trên HttpSession. Hãy bảo đảm cấu trúc dữ liệu trong session an toàn khi truy cập đồng thời và không dùng session như một vùng khóa toàn cục nếu không có thiết kế rõ ràng.
+Two concurrent requests from the same user can read or modify the session simultaneously. Virtual threads do not automatically serialize operations on `HttpSession`. Ensure data structures inside the session are concurrency-safe and do not use the session as a global lock without clear design.
 
-### 9.4. Thư viện blocking và native code
+### 9.4. Blocking Libraries and Native Code
 
-Một thư viện cũ có thể:
+An older library might:
 
-- Giữ lock trong thời gian dài.
-- Thực hiện I/O qua native method.
-- Dùng synchronized bao quanh thao tác chờ.
-- Dựa vào giả định mỗi request có một thread pool thread cố định.
+- Hold locks for extended periods.
+- Perform I/O via native methods.
+- Wrap wait operations in `synchronized`.
+- Rely on assuming each request has a fixed pool thread.
 
-Các hành vi này có thể làm giảm lợi ích của virtual thread hoặc gây pinning. Kiểm tra tài liệu thư viện, cập nhật phiên bản và đo thực tế trước khi triển khai.
+These behaviors can diminish virtual thread benefits or cause pinning. Review library docs, upgrade versions, and measure in practice before deploying.
 
-## 10. Pinning và khác biệt giữa JDK 21-23 với JDK 24+
+## 10. Pinning and Differences Between JDK 21–23 and JDK 24+
 
-Virtual thread chạy trên carrier thread. Trong một số tình huống, virtual thread có thể bị pin vào carrier trong lúc thực hiện thao tác blocking. Khi đó carrier không được trả về scheduler như mong đợi, làm giảm khả năng mở rộng.
+Virtual threads run on carrier threads. In certain situations, a virtual thread can become pinned to its carrier during a blocking operation. When that happens, the carrier is not returned to the scheduler as expected, reducing scalability.
 
-### 10.1. JDK 21 đến JDK 23
+### 10.1. JDK 21 Through JDK 23
 
-Ở các phiên bản này, blocking operation bên trong synchronized block/method có thể pin virtual thread vào carrier. Blocking trong native method hoặc foreign function cũng có thể pin.
+In these versions, a blocking operation inside a `synchronized` block/method can pin the virtual thread to its carrier. Blocking inside a native method or foreign function can also pin.
 
-Nếu ứng dụng có nhiều đoạn synchronized bao quanh JDBC, file I/O hoặc gọi dịch vụ ngoài, cần kiểm tra kỹ trước khi bật virtual thread ở tải lớn.
+If an application has many `synchronized` sections wrapping JDBC, file I/O, or external service calls, inspect thoroughly before enabling virtual threads under heavy load.
 
-### 10.2. JDK 24 trở lên
+### 10.2. JDK 24 and Later
 
-JEP 491 trong JDK 24 cải thiện cách virtual thread tương tác với synchronized method và block. Khi virtual thread bị block trong các cấu trúc synchronized thông thường, JVM có thể giải phóng carrier cho virtual thread khác. Điều này loại bỏ phần lớn trường hợp pinning do monitor.
+JEP 491 in JDK 24 improved how virtual threads interact with `synchronized` methods and blocks. When a virtual thread blocks inside ordinary `synchronized` constructs, the JVM can release the carrier for another virtual thread. This eliminates most monitor-related pinning cases.
 
-JDK 24 không loại bỏ mọi khả năng pinning. Native code, một số tương tác với class loading hoặc các đường I/O đặc thù vẫn cần được quan sát theo JDK và thư viện thực tế.
+JDK 24 does not eliminate every possible pinning case. Native code, certain class loading interactions, or specific I/O paths still need observation against the actual JDK and libraries.
 
-### 10.3. Quan sát pinning
+### 10.3. Observing Pinning
 
-Java Flight Recorder có sự kiện jdk.VirtualThreadPinned để giúp phát hiện virtual thread bị pin trong thời gian đáng kể. Với JDK 21-23, có thể dùng tùy chọn chẩn đoán:
+Java Flight Recorder provides the `jdk.VirtualThreadPinned` event to help detect virtual threads pinned for noticeable durations. On JDK 21–23, a diagnostic option can be used:
 
 ~~~bash
 java -Djdk.tracePinnedThreads=full -jar application.jar
 ~~~
 
-Tùy chọn và chi tiết sự kiện cần đối chiếu với JDK đang dùng. Trong production, ưu tiên JFR có kiểm soát để thu thập dữ liệu và phân tích thời gian pinning, thay vì bật trace quá chi tiết lâu dài gây thêm log.
+Check exact flags and event details against the JDK in use. In production, prefer controlled JFR recording to capture data and analyze pinning duration rather than leaving verbose tracing enabled long-term and inflating logs.
 
-## 11. Cấu hình và giới hạn khi dùng Tomcat
+## 11. Configuration and Scope When Using Tomcat
 
-Virtual thread executor của Tomcat xử lý task được Connector giao cho nó. Nó không tự động chuyển mọi thread do ứng dụng tự tạo, scheduler, background job hoặc thư viện khác sang virtual thread.
+Tomcat's virtual thread executor handles tasks handed to it by the Connector. It does not automatically switch every application-created thread, scheduler, background job, or third-party library thread to virtual threads.
 
-Khi dùng StandardVirtualThreadExecutor, tài liệu Tomcat mô tả triển khai này tạo một virtual thread mới cho mỗi task. Nó không phải StandardThreadExecutor có một pool giới hạn số thread platform. Vì vậy, các giới hạn tài nguyên của ứng dụng và Connector vẫn cần được tính toán.
+When using `StandardVirtualThreadExecutor`, Tomcat documentation notes this implementation creates a new virtual thread per task. It is not `StandardThreadExecutor` with a bounded platform thread pool. Therefore, application and Connector resource limits still must be calculated.
 
-Khi dùng useVirtualThreads trên Connector, giá trị mặc định là false. Nếu Connector đã gắn một executor riêng, thuộc tính này không có hiệu lực. Hãy tránh đặt hai cơ chế cùng lúc rồi suy đoán cơ chế nào đang chạy.
+When using `useVirtualThreads` on the Connector, the default is `false`. If the Connector has a separate executor attached, this attribute has no effect. Avoid setting both mechanisms simultaneously and guessing which one is active.
 
-Với cấu hình nhiều Connector, xác định Connector nào nhận traffic ứng dụng cần virtual thread. Một Connector không được cấu hình không tự động sử dụng executor của Connector khác trừ khi chúng cùng tham chiếu một Executor được khai báo trong Service.
+In multi-Connector setups, identify which Connectors receive application traffic that needs virtual threads. An unconfigured Connector does not automatically use another Connector's executor unless both reference the same Executor declared in `Service`.
 
-## 12. Kiểm tra cấu hình sau khi bật
+## 12. Verifying Configuration After Enabling
 
-Không nên kết luận virtual thread đang hoạt động chỉ vì Tomcat start thành công. Hãy kiểm tra theo nhiều lớp:
+Do not conclude virtual threads are active solely because Tomcat starts cleanly. Verify across multiple layers:
 
-1. **Runtime:** process Tomcat thực sự chạy bằng JDK 21+.
-2. **Tomcat:** phiên bản có StandardVirtualThreadExecutor hoặc thuộc tính Connector tương ứng.
-3. **Configuration:** Executor được đặt đúng trong Service, xuất hiện trước Connector và Connector tham chiếu đúng tên.
-4. **Startup log:** không có lỗi class not found, unsupported class version hoặc lỗi khởi tạo Executor.
-5. **Runtime behavior:** quan sát tên thread, JFR, thread dump hoặc MBean phù hợp.
-6. **Workload:** thử tải đồng thời với dependency thật và kiểm tra tài nguyên phía sau.
+1. **Runtime:** The Tomcat process actually runs on JDK 21+.
+2. **Tomcat:** The version includes `StandardVirtualThreadExecutor` or the corresponding Connector attribute.
+3. **Configuration:** Executor is placed properly inside `Service`, appears before Connectors, and Connectors reference the exact name.
+4. **Startup logs:** No class not found, unsupported class version, or Executor initialization errors.
+5. **Runtime behavior:** Observe thread names, JFR, thread dumps, or appropriate MBeans.
+6. **Workload:** Run concurrent load tests against real dependencies and inspect downstream resources.
 
-Nếu dùng StandardVirtualThreadExecutor nhưng class không tồn tại, thường là Tomcat quá cũ hoặc classpath/runtime đang dùng không đúng bộ cài. Nếu báo unsupported class version, kiểm tra JDK chạy Tomcat. Nếu Tomcat chạy nhưng không thấy virtual thread, kiểm tra Connector có thực sự tham chiếu executor hoặc có đang dùng useVirtualThreads đúng chỗ không.
+If `StandardVirtualThreadExecutor` yields a class-not-found error, Tomcat is usually too old or the runtime classpath uses the wrong installation. If `UnsupportedClassVersionError` appears, check the JDK running Tomcat. If Tomcat starts yet shows no virtual threads, verify whether the Connector actually references the executor or whether `useVirtualThreads` is configured in the right place.
 
-## 13. Ví dụ kiểm thử trước và sau khi bật virtual thread
+## 13. Before-and-After Testing Example for Virtual Threads
 
-Giả sử một API có các bước:
+Suppose an API performs:
 
-1. Đọc thông tin request.
-2. Gọi database qua JDBC.
-3. Gọi một HTTP service nội bộ.
-4. Tổng hợp kết quả và trả JSON.
+1. Read request details.
+2. Call database via JDBC.
+3. Call an internal HTTP service.
+4. Aggregate results and return JSON.
 
-Tạo hai cấu hình staging tương đương:
+Create two equivalent staging configurations:
 
-- Cấu hình A dùng StandardThreadExecutor với platform thread.
-- Cấu hình B dùng StandardVirtualThreadExecutor với JDK 21 hoặc mới hơn.
+- Configuration A using `StandardThreadExecutor` with platform threads.
+- Configuration B using `StandardVirtualThreadExecutor` with JDK 21 or newer.
 
-Giữ nguyên phiên bản ứng dụng, database, số instance, dữ liệu kiểm thử và giới hạn của dịch vụ ngoài. Thay đổi duy nhất là executor xử lý request.
+Keep the application version, database, instance count, test dataset, and external service limits identical. The sole change is the request-processing executor.
 
-Đo các chỉ số:
+Measure these metrics:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Throughput (request/giây) | Xác định năng lực xử lý tổng thể |
-| p50, p95, p99 latency | Đánh giá trải nghiệm và đuôi độ trễ |
-| CPU utilization | Xác định workload có bị giới hạn CPU |
-| Heap và GC | Theo dõi lượng request/object tồn tại đồng thời |
-| Số virtual thread và carrier | Hiểu mức đồng thời và scheduler |
-| JDBC pool active/idle/wait | Xác định database pool có trở thành nút thắt |
-| HTTP client pool và downstream latency | Xác định giới hạn dịch vụ ngoài |
-| JFR pinning events | Phát hiện carrier bị giữ lâu |
-| Error, timeout, rejected task | Đánh giá độ ổn định khi tải tăng |
+| Throughput (requests/second) | Determine overall processing capacity |
+| p50, p95, p99 latency | Evaluate user experience and latency tail |
+| CPU utilization | Identify whether workload is CPU-limited |
+| Heap and GC | Track concurrent live requests/objects |
+| Virtual threads and carriers | Understand concurrency and scheduler behavior |
+| JDBC pool active/idle/wait | Determine if the database pool becomes a bottleneck |
+| HTTP client pool and downstream latency | Identify external service limits |
+| JFR pinning events | Detect carriers held long |
+| Errors, timeouts, rejected tasks | Evaluate stability under rising load |
 
-Tăng tải theo từng nấc và giữ mỗi nấc đủ lâu để hệ thống ổn định. Không chỉ so sánh request/giây ở một thời điểm ngắn. Nếu throughput tăng nhưng p99 latency, pool wait hoặc lỗi timeout tăng mạnh, cấu hình chưa đạt mục tiêu.
+Step load up gradually and hold each step long enough for the system to stabilize. Do not compare requests/second over a brief burst alone. If throughput rises while p99 latency, pool waits, or timeout errors surge, the configuration has not met its target.
 
 ## 14. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Tomcat báo không tìm thấy StandardVirtualThreadExecutor | Tomcat thấp hơn bản hỗ trợ hoặc runtime dùng sai bộ cài | Kiểm tra phiên bản Tomcat và class có trong catalina.jar |
-| UnsupportedClassVersionError | Tomcat chạy bằng JDK thấp hơn 21 | Kiểm tra Java của service process, JAVA_HOME và startup script |
-| Tomcat start nhưng vẫn dùng platform thread | Connector không tham chiếu executor, useVirtualThreads chưa bật hoặc bị executor riêng ghi đè | Đối chiếu server.xml và cấu hình thực tế của từng Connector |
-| Virtual thread nhiều nhưng request chậm | Database pool, downstream, CPU hoặc rate limit bị nghẽn | Đo thời gian chờ ở dependency và giới hạn concurrency |
-| CPU tăng cao sau khi bật | Workload CPU-bound hoặc số request đồng thời tăng làm backend quá tải | Profile CPU, giảm admission/concurrency và kiểm tra thuật toán |
-| Carrier thread bị pin | Blocking trong synchronized trên JDK cũ, native call hoặc thư viện không tương thích | Dùng JFR và cập nhật JDK/thư viện, rút ngắn vùng lock |
-| OutOfMemoryError hoặc GC pressure | Quá nhiều request tồn tại đồng thời, body/buffer/context lớn | Đặt giới hạn request, upload, queue và dependency |
-| Session hoặc dữ liệu dùng chung sai lệch | Race condition trong shared mutable state | Rà soát servlet singleton, session attributes và ThreadLocal |
-| Dừng Tomcat lâu | Task không kết thúc, blocking call không có timeout hoặc background task không được quản lý | Kiểm tra shutdown, timeout và vòng đời executor |
+| Tomcat reports `StandardVirtualThreadExecutor` not found | Tomcat older than supported release or runtime using wrong installation | Check Tomcat version and presence of class in `catalina.jar` |
+| `UnsupportedClassVersionError` | Tomcat running on JDK below 21 | Check Java binary of service process, `JAVA_HOME`, and startup scripts |
+| Tomcat starts but still uses platform threads | Connector does not reference executor, `useVirtualThreads` not enabled, or overridden by separate executor | Inspect `server.xml` and effective config of each Connector |
+| Many virtual threads yet slow requests | Database pool, downstream, CPU, or rate limit bottlenecked | Measure wait time in dependencies and concurrency limits |
+| CPU spikes after enabling | CPU-bound workload or higher concurrency overloading backend | CPU profile, tighten admission/concurrency, inspect algorithms |
+| Carrier threads pinned | Blocking inside `synchronized` on older JDK, native calls, or incompatible libraries | Use JFR, upgrade JDK/libraries, shorten lock scopes |
+| `OutOfMemoryError` or GC pressure | Too many concurrent live requests, large bodies/buffers/contexts | Cap requests, uploads, queues, and dependencies |
+| Corrupted session or shared data | Race conditions in shared mutable state | Audit servlet singletons, session attributes, and `ThreadLocal` |
+| Tomcat takes long to stop | Unfinished tasks, blocking calls without timeouts, or unmanaged background tasks | Check shutdown, timeouts, and executor lifecycles |
 
-## 15. Lộ trình áp dụng production
+## 15. Production Adoption Roadmap
 
-Một kế hoạch nâng cấp có thể chia thành các bước:
+An upgrade plan can be broken into stages:
 
-1. **Kiểm kê phiên bản:** ghi nhận Tomcat, JDK runtime, framework, thư viện JDBC/HTTP client và loại Connector.
-2. **Xác nhận điều kiện:** bảo đảm Tomcat có executor hỗ trợ và runtime là Java 21+.
-3. **Rà soát ứng dụng:** kiểm tra synchronized, ThreadLocal, shared mutable state, native library và dependency có giới hạn.
-4. **Tạo baseline:** đo tải hiện tại với platform thread, lưu throughput, p95/p99, CPU, memory và pool wait.
-5. **Bật trong staging:** cấu hình một Connector hoặc một nhóm instance thử nghiệm.
-6. **Kiểm thử tải và lỗi:** thử dependency chậm, database pool cạn, timeout, burst traffic và shutdown.
-7. **Canary:** chỉ chuyển một phần traffic, theo dõi JFR, metrics và log.
-8. **Mở rộng:** tăng tỷ lệ khi các chỉ số đạt mục tiêu.
-9. **Rollback:** giữ cấu hình platform thread có thể khôi phục nhanh nếu phát sinh pinning, resource exhaustion hoặc lỗi tương thích.
+1. **Inventory versions:** Record Tomcat, JDK runtime, frameworks, JDBC/HTTP client libraries, and Connector types.
+2. **Confirm prerequisites:** Ensure Tomcat has executor support and runtime is Java 21+.
+3. **Audit application:** Inspect `synchronized`, `ThreadLocal`, shared mutable state, native libraries, and bounded dependencies.
+4. **Establish baseline:** Measure current load with platform threads; record throughput, p95/p99, CPU, memory, and pool waits.
+5. **Enable in staging:** Configure one Connector or a test instance group.
+6. **Load and fault testing:** Test slow dependencies, exhausted DB pools, timeouts, burst traffic, and shutdown.
+7. **Canary:** Route only a fraction of traffic; watch JFR, metrics, and logs.
+8. **Expand:** Increase traffic share once metrics meet targets.
+9. **Rollback:** Keep the platform thread configuration ready for quick restoration if pinning, resource exhaustion, or compatibility errors arise.
 
-Không nên đồng thời nâng JDK, đổi major Tomcat, đổi framework và bật virtual thread nếu chưa có bộ kiểm thử đủ tốt. Nếu bắt buộc thay đổi nhiều thành phần, hãy tách thành các release nhỏ và ghi rõ điều kiện quay lại.
+Do not simultaneously upgrade the JDK, change Tomcat major versions, upgrade frameworks, and enable virtual threads without sufficient test coverage. If multiple components must change, split into smaller releases with clear rollback criteria.
 
-## 16. Checklist xác định bộ phiên bản có hỗ trợ
+## 16. Version Support Verification Checklist
 
-Trước khi bật virtual thread, hãy xác nhận:
+Before enabling virtual threads, verify:
 
-- [ ] JDK runtime của Tomcat là Java 21 trở lên.
-- [ ] Tomcat 9 đang dùng ít nhất 9.0.76 nếu cần StandardVirtualThreadExecutor.
-- [ ] Tomcat 10.1 đang dùng ít nhất 10.1.10 nếu cần StandardVirtualThreadExecutor.
-- [ ] Tomcat 11 thuộc nhánh có StandardVirtualThreadExecutor theo tài liệu phiên bản.
-- [ ] Đã kiểm tra tài liệu Connector và Executor của đúng bản Tomcat đang cài.
-- [ ] Executor được khai báo đúng vị trí trong Service và trước Connector tham chiếu.
-- [ ] Connector không cấu hình xung đột giữa executor riêng và useVirtualThreads.
-- [ ] Ứng dụng an toàn với xử lý request đồng thời và không dựa vào thread pool reuse.
-- [ ] ThreadLocal, session, lock và thư viện native đã được đánh giá.
-- [ ] Database, HTTP client, message broker và dependency khác có giới hạn concurrency rõ ràng.
-- [ ] Đã kiểm tra JFR/pinning và đo tải staging.
-- [ ] Có canary, dashboard, tiêu chí dừng rollout và phương án rollback.
+- [ ] Tomcat's JDK runtime is Java 21 or later.
+- [ ] Tomcat 9 is at least 9.0.76 if `StandardVirtualThreadExecutor` is needed.
+- [ ] Tomcat 10.1 is at least 10.1.10 if `StandardVirtualThreadExecutor` is needed.
+- [ ] Tomcat 11 belongs to a branch with `StandardVirtualThreadExecutor` per version docs.
+- [ ] Checked Connector and Executor documentation for the exact installed Tomcat version.
+- [ ] Executor is declared in the proper place inside `Service` and before referencing Connectors.
+- [ ] Connector does not have conflicting `executor` and `useVirtualThreads` configuration.
+- [ ] Application is safe under concurrent request execution and does not rely on thread pool reuse.
+- [ ] `ThreadLocal`, sessions, locks, and native libraries have been evaluated.
+- [ ] Databases, HTTP clients, message brokers, and other dependencies have explicit concurrency limits.
+- [ ] Inspected JFR/pinning and ran staging load tests.
+- [ ] Have canary rollout, dashboards, stop criteria, and a rollback plan.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- [JEP 444 - Virtual Threads](https://openjdk.org/jeps/444): thiết kế virtual thread được hoàn thiện trong JDK 21.
-- [Apache Tomcat 9 - Executor Configuration](https://tomcat.apache.org/tomcat-9.0-doc/config/executor.html): StandardVirtualThreadExecutor và yêu cầu Java 21.
-- [Apache Tomcat 10.1 - Executor Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html): cấu hình Executor và virtual thread implementation.
-- [Apache Tomcat 11 - Executor Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/executor.html): executor trong nhánh Tomcat 11.
-- [Apache Tomcat 10.1 - HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): thuộc tính useVirtualThreads và cách Connector tham chiếu Executor.
-- [Apache Tomcat 9.0.76 Changelog](https://tomcat.apache.org/tomcat-9.0-doc/changelog.html): mốc bổ sung StandardVirtualThreadExecutor cho Tomcat 9.
-- [Apache Tomcat 10.1.10 Changelog](https://tomcat.apache.org/tomcat-10.1-doc/changelog.html): mốc bổ sung StandardVirtualThreadExecutor cho Tomcat 10.1.
-- [Apache Tomcat - Which Version Do I Want?](https://tomcat.apache.org/whichversion): phiên bản stable và ma trận Java được hỗ trợ.
-- [JEP 491 - Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): cải thiện pinning liên quan đến synchronized trong JDK 24.
+- [JEP 444 - Virtual Threads](https://openjdk.org/jeps/444): virtual thread design finalized in JDK 21.
+- [Apache Tomcat 9 - Executor Configuration](https://tomcat.apache.org/tomcat-9.0-doc/config/executor.html): `StandardVirtualThreadExecutor` and Java 21 requirement.
+- [Apache Tomcat 10.1 - Executor Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html): Executor configuration and virtual thread implementation.
+- [Apache Tomcat 11 - Executor Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/executor.html): executors in the Tomcat 11 branch.
+- [Apache Tomcat 10.1 - HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): `useVirtualThreads` attribute and how Connectors reference Executors.
+- [Apache Tomcat 9.0.76 Changelog](https://tomcat.apache.org/tomcat-9.0-doc/changelog.html): milestone adding `StandardVirtualThreadExecutor` to Tomcat 9.
+- [Apache Tomcat 10.1.10 Changelog](https://tomcat.apache.org/tomcat-10.1-doc/changelog.html): milestone adding `StandardVirtualThreadExecutor` to Tomcat 10.1.
+- [Apache Tomcat - Which Version Do I Want?](https://tomcat.apache.org/whichversion): stable releases and supported Java matrix.
+- [JEP 491 - Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): pinning improvements for `synchronized` in JDK 24.
 
-Virtual thread là một công cụ để tăng khả năng quản lý tác vụ đồng thời, đặc biệt với request chờ I/O. Để dùng trong Tomcat, phải đồng thời đáp ứng phiên bản Tomcat có executor hỗ trợ và JDK runtime từ Java 21. Sau khi bật, ứng dụng vẫn cần giới hạn database, dịch vụ ngoài, bộ nhớ và các tài nguyên hữu hạn. Hãy đo tải, quan sát pinning, kiểm tra tính an toàn đồng thời và rollout theo từng bước thay vì xem virtual thread như cách tăng tài nguyên vô hạn.
+Virtual threads are a tool to improve managing concurrent tasks, particularly for I/O-waiting requests. To use them in Tomcat, both a Tomcat version with executor support and a Java 21+ runtime must be satisfied. Once enabled, applications still need limits on databases, external services, memory, and finite resources. Load test, monitor pinning, verify concurrency safety, and roll out incrementally rather than treating virtual threads as unlimited capacity.

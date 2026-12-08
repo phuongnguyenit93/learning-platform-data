@@ -1,36 +1,36 @@
-# Thuộc tính thay thế và cấu hình theo môi trường
+# Property Replacement and Environment-Specific Configuration
 
-Một ứng dụng Tomcat thường chạy ở nhiều môi trường như development, test, staging và production. Mỗi môi trường có thể dùng cổng, hostname, database, thông tin xác thực, giới hạn tài nguyên và mức logging khác nhau. Nếu đóng cứng các giá trị này vào WAR hoặc sao chép rồi sửa mã nguồn cho từng môi trường, việc phát hành dễ sai lệch và khó kiểm soát.
+A Tomcat application typically runs across multiple environments such as development, test, staging, and production. Each environment may use different ports, hostnames, databases, credentials, resource limits, and logging levels. Hardcoding these values into the WAR or copying and modifying source code per environment makes releases error-prone and hard to control.
 
-Tomcat hỗ trợ **property replacement** trong các tệp cấu hình được xử lý bởi bộ phân tích cấu hình của container. Cú pháp `${property.name}` cho phép thay một giá trị bằng Java system property; có thể bật thêm nguồn environment variable bằng `EnvironmentPropertySource`. Ở tầng ứng dụng, framework như Spring có cơ chế externalized configuration riêng. Cần hiểu từng lớp để đặt cấu hình đúng nơi và biết giá trị cuối cùng đến từ đâu.
+Tomcat supports **property replacement** in configuration files processed by the container's configuration parser. The `${property.name}` syntax allows substituting a value with a Java system property; environment variable sources can also be enabled using `EnvironmentPropertySource`. At the application layer, frameworks like Spring have their own externalized configuration mechanisms. Understanding each layer is essential for placing configuration in the right spot and knowing where final values originate.
 
-## 1. Vì sao cần tách cấu hình khỏi ứng dụng?
+## 1. Why Separate Configuration from the Application?
 
-Giả sử cùng một ứng dụng `orders.war` được triển khai ở ba môi trường:
+Suppose the same `orders.war` application is deployed to three environments:
 
-| Thuộc tính | Development | Staging | Production |
+| Property | Development | Staging | Production |
 |---|---|---|---|
 | Base URL | `https://dev.example.internal` | `https://staging.example.com` | `https://api.example.com` |
-| Database | DB dành cho developer | DB kiểm thử tích hợp | DB production |
-| Log level | DEBUG | INFO | WARN/INFO theo nhu cầu |
-| Email | Mail sandbox | Mail test | Mail gateway thật |
-| Feature thử nghiệm | Có thể bật | Bật theo kịch bản | Theo phê duyệt phát hành |
+| Database | Developer DB | Integration test DB | Production DB |
+| Log level | DEBUG | INFO | WARN/INFO as needed |
+| Email | Mail sandbox | Test mail | Real mail gateway |
+| Experimental features | Can be enabled | Enabled per scenario | Per release approval |
 
-Artifact nên được build một lần và chuyển qua các môi trường. Mỗi môi trường cung cấp cấu hình riêng khi triển khai hoặc khởi động. Cách làm này giúp:
+The artifact should be built once and promoted across environments. Each environment provides its own configuration at deployment or startup time. This practice helps:
 
-- Giữ cùng một binary giữa staging và production, giảm rủi ro “build khác nhau”.
-- Thay endpoint, cổng và giới hạn mà không cần sửa mã nguồn.
-- Quản lý quyền truy cập và secret theo môi trường.
-- Khôi phục phiên bản ứng dụng hoặc cấu hình đã biết khi phát hành lỗi.
-- Kiểm tra và ghi nhận rõ cấu hình mà mỗi Tomcat instance đang sử dụng.
+- Keep the exact same binary between staging and production, reducing "different build" risks.
+- Change endpoints, ports, and limits without modifying source code.
+- Manage access permissions and secrets per environment.
+- Roll back to a known application version or configuration when a release fails.
+- Clearly inspect and audit the configuration used by each Tomcat instance.
 
-Không có một thứ tự ưu tiên duy nhất áp dụng cho mọi cấu hình. Tomcat XML, Java system properties, environment variables, JNDI và framework có cơ chế phân giải riêng. Cần xác định thành phần nào đọc giá trị và nguồn nào được thành phần đó ưu tiên.
+There is no single precedence order applying to all configuration. Tomcat XML, Java system properties, environment variables, JNDI, and frameworks each have their own resolution mechanisms. Identify which component reads a value and which source that component prioritizes.
 
-## 2. Property replacement trong cấu hình Tomcat
+## 2. Property Replacement in Tomcat Configuration
 
-### 2.1. Cú pháp `${...}`
+### 2.1. The `${...}` Syntax
 
-Trong các tệp cấu hình Tomcat được container phân tích, có thể đặt placeholder thay cho giá trị cố định. Ví dụ, trong `conf/server.xml`:
+In Tomcat configuration files parsed by the container, placeholders can be placed instead of fixed values. For example, in `conf/server.xml`:
 
 ```xml
 <Server port="${tomcat.shutdown.port}" shutdown="SHUTDOWN">
@@ -48,9 +48,9 @@ Trong các tệp cấu hình Tomcat được container phân tích, có thể đ
 </Server>
 ```
 
-Các placeholder ở đây đại diện cho cổng shutdown, HTTP và HTTPS. Tomcat phải nhận được giá trị tương ứng trước khi đọc cấu hình. Với cơ chế mặc định, Java system properties là nguồn được dùng để thay thế placeholder.
+These placeholders represent the shutdown, HTTP, and HTTPS ports. Tomcat must receive the corresponding values before reading the configuration. By default, Java system properties serve as the source used to replace placeholders.
 
-Ví dụ, khởi động Tomcat với các system properties:
+For example, starting Tomcat with system properties:
 
 ```bash
 CATALINA_OPTS="-Dtomcat.shutdown.port=8005 \
@@ -59,7 +59,7 @@ CATALINA_OPTS="-Dtomcat.shutdown.port=8005 \
 export CATALINA_OPTS
 ```
 
-Trong `setenv.sh`, nên nối thêm tùy chọn vào giá trị có sẵn thay vì vô tình xóa các JVM options đã được cấu hình ở nơi khác:
+In `setenv.sh`, append options to existing values instead of accidentally wiping out JVM options configured elsewhere:
 
 ```bash
 export CATALINA_OPTS="${CATALINA_OPTS:-} \
@@ -68,19 +68,19 @@ export CATALINA_OPTS="${CATALINA_OPTS:-} \
   -Dtomcat.https.port=8443"
 ```
 
-Trên Windows, có thể đặt các system properties trong `setenv.bat`:
+On Windows, system properties can be set in `setenv.bat`:
 
 ```bat
 set "CATALINA_OPTS=%CATALINA_OPTS% -Dtomcat.shutdown.port=8005 -Dtomcat.http.port=8080 -Dtomcat.https.port=8443"
 ```
 
-Các giá trị trong ví dụ là minh họa. Cổng thực tế phải phù hợp với reverse proxy, firewall và các Connector đang bật. Sau khi thay đổi `setenv`, cần restart Tomcat để JVM mới nhận system properties.
+The values in the examples are illustrative. Actual ports must match the reverse proxy, firewall, and active Connectors. After changing `setenv`, restart Tomcat so the new JVM receives the system properties.
 
-### 2.2. Dùng system property làm nguồn cấu hình
+### 2.2. Using System Properties as a Configuration Source
 
-Java system property có dạng `-Dname=value`. Với Tomcat, các tham số này thường được truyền qua `CATALINA_OPTS` trong script `setenv`, hoặc qua cấu hình service manager.
+A Java system property has the form `-Dname=value`. With Tomcat, these parameters are usually passed via `CATALINA_OPTS` in the `setenv` script, or through service manager configuration.
 
-Ví dụ cấu hình `Context`:
+Example `Context` configuration:
 
 ```xml
 <Context>
@@ -91,27 +91,27 @@ Ví dụ cấu hình `Context`:
 </Context>
 ```
 
-Trong `setenv.sh`:
+In `setenv.sh`:
 
 ```bash
 export CATALINA_OPTS="${CATALINA_OPTS:-} \
   -Dorders.public.url=https://orders.example.com"
 ```
 
-Ứng dụng có thể đọc context parameter qua `ServletContext.getInitParameter("orders.publicUrl")`. Placeholder được thay trong lúc Tomcat đọc cấu hình Context; `ServletContext` nhận giá trị đã được cấu hình.
+The application can read the context parameter via `ServletContext.getInitParameter("orders.publicUrl")`. The placeholder is substituted while Tomcat reads the Context configuration; `ServletContext` receives the configured value.
 
-System properties cũng có thể được đọc trực tiếp trong mã Java qua `System.getProperty("orders.public.url")`. Tuy nhiên, không nên phân tán tên property và giá trị mặc định khắp mã nguồn. Hãy gom việc đọc và kiểm tra cấu hình vào một lớp cấu hình hoặc cơ chế externalized configuration của framework.
+System properties can also be read directly in Java code via `System.getProperty("orders.public.url")`. However, do not scatter property names and default values throughout the codebase. Centralize reading and validating configuration in a configuration class or the framework's externalized configuration mechanism.
 
-### 2.3. Bật thay thế từ environment variables
+### 2.3. Enabling Substitution from Environment Variables
 
-Tomcat cung cấp `EnvironmentPropertySource` để dùng environment variables làm nguồn property replacement. Cần khai báo property source này cho Digester trước khi Tomcat phân tích các tệp cấu hình:
+Tomcat provides `EnvironmentPropertySource` to use environment variables as a property replacement source. Declare this property source to the Digester before Tomcat parses configuration files:
 
 ```bash
 export CATALINA_OPTS="${CATALINA_OPTS:-} \
   -Dorg.apache.tomcat.util.digester.PROPERTY_SOURCE=org.apache.tomcat.util.digester.EnvironmentPropertySource"
 ```
 
-Khi đó có thể tham chiếu biến môi trường trong cấu hình Tomcat, ví dụ:
+Environment variables can then be referenced in Tomcat configuration, for example:
 
 ```xml
 <Connector
@@ -120,51 +120,51 @@ Khi đó có thể tham chiếu biến môi trường trong cấu hình Tomcat, 
     connectionTimeout="20000" />
 ```
 
-Môi trường chạy service cần có `TOMCAT_HTTP_PORT` trước khi khởi động Tomcat. Ví dụ trên Linux:
+The service runtime environment must have `TOMCAT_HTTP_PORT` set before starting Tomcat. For example, on Linux:
 
 ```bash
 export TOMCAT_HTTP_PORT=8080
 ```
 
-Với systemd, nên khai báo biến trong unit/drop-in hoặc `EnvironmentFile` dành cho service, vì service không nhất thiết kế thừa môi trường của terminal người vận hành. Trên Windows, đặt biến trong môi trường của service hoặc qua cơ chế quản lý service phù hợp.
+With systemd, declare variables in the unit/drop-in or an `EnvironmentFile` dedicated to the service, since services do not necessarily inherit the operator's terminal environment. On Windows, set variables in the service's environment or via the appropriate service management mechanism.
 
-Ví dụ file `/etc/tomcat/orders.env`:
+Example `/etc/tomcat/orders.env` file:
 
 ```text
 TOMCAT_HTTP_PORT=8080
 ORDERS_DB_PASSWORD=secret-value-injected-by-the-platform
 ```
 
-Unit file có thể nạp file này:
+The unit file can load this file:
 
 ```ini
 [Service]
 EnvironmentFile=/etc/tomcat/orders.env
 ```
 
-Trong production, file chứa secret cần được cấp bởi hệ thống quản lý secret, giới hạn quyền đọc cho tài khoản Tomcat và không commit vào repository. Chuỗi `secret-value-injected-by-the-platform` chỉ là placeholder minh họa, không phải mật khẩu dùng thật.
+In production, files containing secrets must be provisioned by a secret management system, have read permissions restricted to the Tomcat account, and never be committed to a repository. The string `secret-value-injected-by-the-platform` is merely an illustrative placeholder, not a real password.
 
-`EnvironmentPropertySource` là property source của Tomcat Digester. Việc bật nó không tự động biến mọi biến môi trường thành thuộc tính cấu hình của Spring, Jakarta EE hoặc mã Java. Ứng dụng muốn đọc environment variable trực tiếp vẫn phải dùng API hoặc framework tương ứng, ví dụ `System.getenv("ORDERS_PUBLIC_URL")`.
+`EnvironmentPropertySource` is a Tomcat Digester property source. Enabling it does not automatically turn every environment variable into a Spring, Jakarta EE, or Java code configuration property. Applications wanting to read environment variables directly must still use the corresponding API or framework, such as `System.getenv("ORDERS_PUBLIC_URL")`.
 
-### 2.4. Phân biệt ba kiểu tham chiếu
+### 2.4. Distinguishing Three Reference Styles
 
-| Cú pháp | Nơi phân giải | Ví dụ |
+| Syntax | Where resolved | Example |
 |---|---|---|
-| `${tomcat.http.port}` trong `server.xml` | Property replacement của Tomcat; mặc định có Java system properties | `-Dtomcat.http.port=8080` |
-| `${TOMCAT_HTTP_PORT}` trong Tomcat XML khi bật `EnvironmentPropertySource` | Environment variable được property source cung cấp | `TOMCAT_HTTP_PORT=8080` |
-| `${orders.public.url}` trong Spring configuration | Spring Environment/placeholder resolver của ứng dụng | `application.yml`, system property hoặc environment theo quy tắc Spring |
+| `${tomcat.http.port}` in `server.xml` | Tomcat property replacement; defaults include Java system properties | `-Dtomcat.http.port=8080` |
+| `${TOMCAT_HTTP_PORT}` in Tomcat XML when `EnvironmentPropertySource` is enabled | Environment variable supplied by the property source | `TOMCAT_HTTP_PORT=8080` |
+| `${orders.public.url}` in Spring configuration | Application's Spring Environment/placeholder resolver | `application.yml`, system property, or environment per Spring rules |
 
-Cùng có dạng `${...}` nhưng không có nghĩa chúng dùng cùng một bộ phân giải. Placeholder trong `server.xml` được Tomcat xử lý khi khởi động container; placeholder trong `application.yml` thường do Spring xử lý khi ứng dụng khởi tạo. Bật property source của Tomcat không thay thế cấu hình externalized của framework.
+Sharing the `${...}` syntax does not mean they use the same resolver. Placeholders in `server.xml` are processed by Tomcat during container startup; placeholders in `application.yml` are typically processed by Spring when the application initializes. Enabling Tomcat's property source does not replace the framework's externalized configuration.
 
-## 3. Tổ chức cấu hình theo môi trường
+## 3. Organizing Configuration by Environment
 
-### 3.1. Giữ một artifact, thay cấu hình triển khai
+### 3.1. Keep One Artifact, Swap Deployment Configuration
 
-Một cách tổ chức phổ biến là giữ WAR giống nhau và cấp cấu hình theo môi trường qua system properties, environment variables, JNDI hoặc file cấu hình được mount bên ngoài artifact.
+A common organization pattern is keeping the WAR identical and supplying environment-specific configuration via system properties, environment variables, JNDI, or configuration files mounted outside the artifact.
 
 ```mermaid
 flowchart TD
-    A[Build orders.war một lần] --> B[Artifact repository]
+    A[Build orders.war once] --> B[Artifact repository]
     B --> D[Development Tomcat]
     B --> E[Staging Tomcat]
     B --> F[Production Tomcat]
@@ -173,11 +173,11 @@ flowchart TD
     I[Production properties / production DB / secrets] --> F
 ```
 
-Không đóng hostname production, mật khẩu production hoặc private key vào WAR. Khi phát hành, pipeline triển khai cùng artifact nhưng truyền đúng cấu hình và secret của môi trường đích.
+Do not bake production hostnames, production passwords, or private keys into the WAR. During release, the pipeline deploys the same artifact while injecting the target environment's configuration and secrets.
 
-### 3.2. Tách `CATALINA_BASE` theo instance hoặc môi trường
+### 3.2. Separating `CATALINA_BASE` by Instance or Environment
 
-`CATALINA_BASE` là nơi chứa cấu hình và dữ liệu runtime của một Tomcat instance. Có thể dùng các base riêng cho từng môi trường:
+`CATALINA_BASE` holds the configuration and runtime data of a Tomcat instance. Separate bases can be used per environment:
 
 ```text
 /srv/tomcat/
@@ -198,11 +198,11 @@ Không đóng hostname production, mật khẩu production hoặc private key v�
     └── logs/
 ```
 
-Mỗi service trỏ đến đúng `CATALINA_BASE` và có thể dùng cổng, log path, resource và giới hạn JVM riêng. Cách này giúp tách vòng đời và quyền truy cập cấu hình. Nếu nhiều instance cùng máy, vẫn phải tách cổng, thư mục PID, log, temp, work và tài nguyên dùng chung theo đúng thiết kế.
+Each service points to its own `CATALINA_BASE` and can use separate ports, log paths, resources, and JVM limits. This separates lifecycles and configuration access permissions. If multiple instances share a host, you must still separate ports, PID files, logs, temp, work directories, and shared resources by design.
 
-### 3.3. Context descriptor riêng cho ứng dụng
+### 3.3. Dedicated Context Descriptor for the Application
 
-Tomcat cho phép đặt Context descriptor bên ngoài WAR, thường dưới `conf/<Engine>/<Host>/<context>.xml`. Ví dụ `conf/Catalina/localhost/orders.xml` cấu hình Context `/orders`.
+Tomcat allows placing Context descriptors outside the WAR, typically under `conf/<Engine>/<Host>/<context>.xml`. For example, `conf/Catalina/localhost/orders.xml` configures the `/orders` Context.
 
 ```xml
 <Context>
@@ -225,17 +225,17 @@ Tomcat cho phép đặt Context descriptor bên ngoài WAR, thường dưới `c
 </Context>
 ```
 
-Trong ví dụ, `orders.mode`, URL database và username đến từ system properties đã được cấp cho JVM. Ứng dụng tra cứu DataSource qua JNDI theo tên `java:comp/env/jdbc/OrdersDB` nếu resource được cấu hình và liên kết đúng.
+In this example, `orders.mode`, the database URL, and username come from system properties supplied to the JVM. The application looks up the DataSource via JNDI under `java:comp/env/jdbc/OrdersDB` if the resource is configured and bound properly.
 
-Không nên đặt password dạng rõ trong Context descriptor được commit vào Git. Có thể cấp password qua secret store, file quyền hạn chế hoặc cơ chế secret injection của nền tảng; sau đó chuyển giá trị đến Tomcat bằng nguồn property phù hợp. Nếu dùng `-Dorders.db.password=...`, cần hiểu rằng tham số có thể lộ qua process inspection, diagnostics hoặc cấu hình service. Không coi system property hay environment variable là kho bí mật tuyệt đối.
+Do not put plaintext passwords in Context descriptors committed to Git. Passwords can be supplied via a secret store, restricted-permission file, or the platform's secret injection mechanism, and then passed to Tomcat using an appropriate property source. If using `-Dorders.db.password=...`, understand that arguments may be exposed via process inspection, diagnostics, or service configuration. Do not treat system properties or environment variables as absolute secret vaults.
 
-## 4. Cấu hình ứng dụng Java và framework
+## 4. Java Application and Framework Configuration
 
-Tomcat quản lý container và cung cấp môi trường Servlet/JNDI. Ứng dụng chịu trách nhiệm đọc cấu hình nghiệp vụ như URL dịch vụ ngoài, feature flag, timeout, log level và các giới hạn riêng. Hai lớp cấu hình cần phối hợp nhưng không nên nhầm lẫn.
+Tomcat manages the container and provides the Servlet/JNDI environment. The application is responsible for reading business configuration such as external service URLs, feature flags, timeouts, log levels, and custom limits. The two configuration layers must work together without being confused.
 
-### 4.1. Đọc cấu hình qua Servlet API
+### 4.1. Reading Configuration via Servlet API
 
-Nếu khai báo `context-param` trong `web.xml`:
+If `context-param` is declared in `web.xml`:
 
 ```xml
 <context-param>
@@ -244,18 +244,18 @@ Nếu khai báo `context-param` trong `web.xml`:
 </context-param>
 ```
 
-Ứng dụng có thể đọc bằng:
+The application can read it using:
 
 ```java
 String mode = getServletContext()
         .getInitParameter("orders.mode");
 ```
 
-Hoặc dùng `<Parameter>` trong Context descriptor để cấu hình theo Tomcat instance. Cần phân biệt `context-param` của web application với Java system property và environment variable; chúng là các nguồn khác nhau.
+Or use `<Parameter>` in the Context descriptor to configure per Tomcat instance. Distinguish a web application's `context-param` from Java system properties and environment variables; they are distinct sources.
 
-### 4.2. Externalized configuration trong Spring
+### 4.2. Externalized Configuration in Spring
 
-Với Spring Framework hoặc Spring Boot, nên dùng cơ chế cấu hình ngoài của framework. Ví dụ một `application.yml`:
+With Spring Framework or Spring Boot, use the framework's externalized configuration mechanism. Example `application.yml`:
 
 ```yaml
 orders:
@@ -263,13 +263,13 @@ orders:
   request-timeout: ${ORDERS_REQUEST_TIMEOUT:3s}
 ```
 
-Spring có thể lấy giá trị từ environment variable, Java system property, file cấu hình và các nguồn khác theo thứ tự ưu tiên của phiên bản/framework đang sử dụng. Placeholder mặc định `:3s` trong ví dụ là cú pháp của Spring; không được đem cú pháp mặc định này giả định rằng Tomcat Digester cũng hỗ trợ tương tự.
+Spring can pull values from environment variables, Java system properties, config files, and other sources according to the precedence order of the running framework version. The default syntax `:3s` in this example is Spring syntax; do not assume Tomcat Digester supports this same default syntax.
 
-Có thể kích hoạt profile bằng `SPRING_PROFILES_ACTIVE=staging` hoặc `-Dspring.profiles.active=staging`, rồi dùng file cấu hình phù hợp như `application-staging.yml`. Cần kiểm tra chính sách profile và precedence của phiên bản Spring Boot đang chạy. Không phải mọi ứng dụng Servlet đều dùng Spring; ứng dụng Jakarta EE hoặc ứng dụng Java thuần có thể dùng JNDI, MicroProfile Config hoặc cơ chế cấu hình riêng.
+Profiles can be activated via `SPRING_PROFILES_ACTIVE=staging` or `-Dspring.profiles.active=staging`, loading matching files such as `application-staging.yml`. Verify profile policies and precedence for your Spring Boot version. Not every Servlet application uses Spring; Jakarta EE or plain Java applications may use JNDI, MicroProfile Config, or custom configuration mechanisms.
 
-### 4.3. JNDI cho tài nguyên do container quản lý
+### 4.3. JNDI for Container-Managed Resources
 
-DataSource, mail session hoặc tài nguyên dùng chung có thể được khai báo ở cấp Tomcat và đưa vào namespace JNDI của ứng dụng. Ví dụ:
+DataSources, mail sessions, or shared resources can be declared at the Tomcat level and exposed into the application's JNDI namespace. Example:
 
 ```java
 Context context = new InitialContext();
@@ -277,51 +277,51 @@ DataSource dataSource = (DataSource) context.lookup(
         "java:comp/env/jdbc/OrdersDB");
 ```
 
-Thông tin kết nối theo môi trường được đặt ở Context descriptor hoặc cấu hình resource phù hợp, còn mã ứng dụng chỉ tra cứu tên JNDI ổn định. Nhờ đó, WAR không cần biết hostname hay credential của database cụ thể. Cần kiểm tra resource được khai báo đúng phạm vi, `ResourceLink` nếu dùng GlobalNamingResources, driver JDBC có sẵn ở classloader phù hợp và pool size phù hợp với tổng số instance.
+Environment-specific connection details reside in the Context descriptor or resource configuration, while application code only looks up a stable JNDI name. Consequently, the WAR does not need to know specific database hostnames or credentials. Verify the resource is declared at the right scope, `ResourceLink` is present if using `GlobalNamingResources`, the JDBC driver is available in the proper classloader, and the pool size fits total instance count.
 
-## 5. Xác định nguồn và thứ tự ưu tiên của cấu hình
+## 5. Identifying Sources and Precedence Order of Configuration
 
-Không nên áp đặt một precedence chung cho toàn hệ thống. Hãy xác định nguồn theo từng loại cấu hình:
+Do not force a single global precedence across the entire system. Identify sources per configuration type:
 
-| Thành phần đọc cấu hình | Nguồn thường gặp | Cách xác định giá trị cuối |
+| Configuration consumer | Common sources | How to determine final value |
 |---|---|---|
-| Tomcat `server.xml` / Context descriptor | Java system properties; environment nếu bật property source | Kiểm tra `CATALINA_OPTS`, service environment, placeholder và log khởi động |
-| Servlet context parameter | `web.xml`, Context `<Parameter>` | Kiểm tra descriptor và `ServletContext.getInitParameter()` |
-| JNDI Resource | Context descriptor, `server.xml` GlobalNamingResources, ResourceLink | Kiểm tra resource được bind vào namespace của ứng dụng |
-| Spring configuration | File config, profile, environment, system properties và nguồn Spring khác | Dùng Actuator/config diagnostics phù hợp, log an toàn hoặc kiểm tra Spring `Environment` |
-| Mã Java đọc trực tiếp | `System.getProperty()`, `System.getenv()` hoặc file | Kiểm tra đúng API và thứ tự fallback do ứng dụng định nghĩa |
+| Tomcat `server.xml` / Context descriptor | Java system properties; environment if property source enabled | Check `CATALINA_OPTS`, service environment, placeholders, and startup logs |
+| Servlet context parameter | `web.xml`, Context `<Parameter>` | Check descriptors and `ServletContext.getInitParameter()` |
+| JNDI Resource | Context descriptor, `server.xml` `GlobalNamingResources`, `ResourceLink` | Inspect resources bound into the application's namespace |
+| Spring configuration | Config files, profiles, environment, system properties, and other Spring sources | Use Actuator/config diagnostics appropriately, safe logging, or inspect Spring `Environment` |
+| Direct Java reads | `System.getProperty()`, `System.getenv()`, or files | Check the exact API and fallback order defined by the application |
 
-Ví dụ, nếu Connector dùng `${tomcat.http.port}` thì kiểm tra Java system property mà Tomcat Digester đọc được. Nếu Spring dùng `${ORDERS_SERVICE_URL}` thì kiểm tra Spring Environment và các nguồn cấu hình của Spring. Nếu ứng dụng lookup `java:comp/env/jdbc/OrdersDB`, kiểm tra JNDI binding; thay đổi `ORDERS_DB_URL` không có tác dụng nếu resource JNDI không tham chiếu biến đó.
+For example, if a Connector uses `${tomcat.http.port}`, check the Java system property read by Tomcat Digester. If Spring uses `${ORDERS_SERVICE_URL}`, check Spring `Environment` and Spring configuration sources. If the application looks up `java:comp/env/jdbc/OrdersDB`, check the JNDI binding; changing `ORDERS_DB_URL` has no effect if the JNDI resource does not reference that variable.
 
-Nên có một tài liệu cấu hình cho từng key quan trọng, ghi rõ:
+Maintain a configuration reference document for important keys, noting:
 
-- Tên key và ý nghĩa nghiệp vụ/kỹ thuật.
-- Thành phần đọc key (Tomcat, Servlet API, Spring, JNDI hay mã Java).
-- Nguồn cấp giá trị và quy tắc ưu tiên.
-- Có bắt buộc hay không, kiểu dữ liệu và giá trị hợp lệ.
-- Có chứa secret hay dữ liệu nhạy cảm không.
-- Chủ sở hữu, môi trường áp dụng và quy trình thay đổi.
+- Key name and business/technical meaning.
+- Component reading the key (Tomcat, Servlet API, Spring, JNDI, or Java code).
+- Value source and precedence rules.
+- Whether it is required, data type, and valid values.
+- Whether it contains secrets or sensitive data.
+- Owner, applicable environments, and change workflow.
 
-## 6. Quản lý secret và dữ liệu nhạy cảm
+## 6. Managing Secrets and Sensitive Data
 
-Database password, API token, private key và credential không nên nằm trong Git, WAR, image hoặc log. Có thể dùng secret manager của nền tảng, vault, file secret được mount với quyền truy cập hạn chế hoặc cơ chế injection được tổ chức phê duyệt.
+Database passwords, API tokens, private keys, and credentials should not live in Git, WARs, images, or logs. Use the platform's secret manager, vault, secret files mounted with restricted permissions, or organization-approved injection mechanisms.
 
-Một số nguyên tắc thực tế:
+Practical principles:
 
-- Chỉ cấp secret cho service và môi trường cần dùng; không dùng chung credential production với development.
-- Giới hạn quyền đọc file secret cho tài khoản hệ điều hành chạy Tomcat.
-- Tránh ghi secret vào command line `-D...` nếu process list hoặc diagnostics có thể đọc được.
-- Không in toàn bộ system properties, environment variables hoặc DataSource URL có chứa credential vào log.
-- Có quy trình xoay vòng credential và kiểm tra kết nối sau khi thay đổi.
-- Tách quyền quản trị cấu hình khỏi quyền triển khai ứng dụng khi hệ thống yêu cầu kiểm soát chặt.
+- Provision secrets only to the service and environment that need them; do not share production credentials with development.
+- Restrict read permissions on secret files to the OS account running Tomcat.
+- Avoid placing secrets on `-D...` command lines if process lists or diagnostics can read them.
+- Do not print all system properties, environment variables, or DataSource URLs containing credentials to logs.
+- Establish a credential rotation workflow and test connectivity after changes.
+- Separate configuration administration privileges from application deployment privileges where strict controls are required.
 
-Environment variable thuận tiện cho cấu hình container và service manager, nhưng vẫn có thể được đọc bởi người dùng hoặc tiến trình có đủ quyền trên host. Secret file với quyền phù hợp hoặc secret manager thường cung cấp khả năng kiểm soát tốt hơn; lựa chọn cuối cùng phụ thuộc nền tảng triển khai.
+Environment variables are convenient for container and service manager configuration, but can often be read by other users or processes with sufficient privileges on the host. Read-only secret files with tight permissions or fetching directly from a secret manager usually provide better control; the final choice depends on the deployment platform.
 
-## 7. Kiểm tra cấu hình trước khi khởi động
+## 7. Validating Configuration Before Startup
 
-Placeholder thiếu giá trị hoặc sai kiểu có thể khiến Tomcat không phân tích được cấu hình hoặc không khởi động Connector/Resource như mong đợi. Hãy xác thực các biến bắt buộc trước khi restart.
+Placeholders missing values or having invalid types can prevent Tomcat from parsing configuration or starting Connectors/Resources as expected. Validate required variables before restarting.
 
-Ví dụ `setenv.sh` kiểm tra cổng trước khi đưa vào JVM:
+Example `setenv.sh` validating the port before passing it to the JVM:
 
 ```bash
 : "${TOMCAT_HTTP_PORT:?TOMCAT_HTTP_PORT must be set}"
@@ -336,53 +336,53 @@ export CATALINA_OPTS="${CATALINA_OPTS:-} \
   -Dtomcat.http.port=${TOMCAT_HTTP_PORT}"
 ```
 
-Đây là kiểm tra tối thiểu cho ví dụ cổng số. Với cấu hình thực tế, cần xác thực thêm khoảng cổng hợp lệ, hostname, URL, timeout, giới hạn pool và sự hiện diện của file keystore/secret. Tránh dùng giá trị mặc định âm thầm cho cấu hình bắt buộc trong production; thiếu biến quan trọng nên làm deployment thất bại sớm với thông báo rõ ràng.
+This is minimal validation for a numeric port example. In real configurations, also validate valid port ranges, hostnames, URLs, timeouts, pool limits, and the presence of keystore/secret files. Avoid silent defaults for mandatory production settings; missing critical variables should fail deployment early with a clear error message.
 
-Sau khi thay đổi, có thể kiểm tra theo trình tự:
+After making changes, verify in sequence:
 
-1. Xem lại file `setenv`, systemd unit/drop-in hoặc Windows Service configuration.
-2. Kiểm tra biến môi trường và system properties trong đúng tài khoản/service.
-3. Kiểm tra cú pháp XML và đường dẫn file cấu hình.
-4. Restart đúng Tomcat instance.
-5. Đọc log startup để phát hiện placeholder chưa được thay, Connector bind lỗi hoặc JNDI resource khởi tạo thất bại.
-6. Gọi health endpoint và kiểm tra ứng dụng kết nối đúng dependency của môi trường.
-7. Ghi lại cấu hình đã áp dụng (không ghi secret) cùng phiên bản artifact và thời điểm triển khai.
+1. Review `setenv` files, systemd unit/drop-in, or Windows Service configuration.
+2. Check environment variables and system properties under the exact service account/context.
+3. Validate XML syntax and configuration file paths.
+4. Restart the exact Tomcat instance.
+5. Read startup logs for unresolved placeholders, Connector bind failures, or JNDI resource initialization failures.
+6. Hit health endpoints and verify the application connects to the target environment's dependencies.
+7. Record the applied configuration (excluding secrets) alongside the artifact version and deployment timestamp.
 
-## 8. Chẩn đoán các lỗi thường gặp
+## 8. Diagnosing Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Inspection direction |
 |---|---|---|
-| Tomcat không khởi động sau khi thêm `${...}` | Property không tồn tại, property source chưa bật hoặc giá trị không hợp lệ | Kiểm tra JVM options, env service và log parser/configuration |
-| Connector báo port không hợp lệ | Placeholder rỗng, có ký tự không phải số hoặc cổng ngoài phạm vi | Xác thực giá trị trước khi khởi động; kiểm tra `server.xml` đã được phân giải |
-| `Address already in use` | Hai Connector/instance dùng cùng cổng | Kiểm tra port binding, `CATALINA_BASE` và service khác |
-| Chạy ở terminal được nhưng systemd lỗi | Service không nhận biến từ shell profile | Dùng `EnvironmentFile`, unit/drop-in và kiểm tra môi trường service |
-| Environment variable không thay thế trong Tomcat XML | Chưa cấu hình `EnvironmentPropertySource` hoặc tên key sai | Kiểm tra `org.apache.tomcat.util.digester.PROPERTY_SOURCE` và tên biến |
-| Spring placeholder không được phân giải | Cấu hình thuộc Spring nhưng chỉ bật property source của Tomcat | Kiểm tra Spring Environment, profile và file cấu hình ứng dụng |
-| JNDI lookup thất bại | Resource name, scope hoặc ResourceLink sai; resource không khởi tạo | Kiểm tra Context descriptor, GlobalNamingResources và log naming/resource |
-| Ứng dụng kết nối nhầm database | Giá trị theo môi trường sai hoặc nguồn cấu hình khác đang thắng | Kiểm tra URL đã được ứng dụng sử dụng, JNDI binding và cấu hình framework |
-| Secret bị lộ trong log/process list | Ghi cấu hình nhạy cảm vào command line hoặc log | Xoay vòng secret, loại bỏ logging và chuyển sang nguồn secret an toàn hơn |
-| Thay file config nhưng hành vi không đổi | Chưa restart/reload đúng thành phần hoặc sửa nhầm `CATALINA_BASE` | Xác minh PID, `CATALINA_BASE`, thời gian file và log khởi động |
+| Tomcat fails to start after adding `${...}` | Property missing, property source not enabled, or invalid value | Check JVM options, service env, and parser/configuration logs |
+| Connector reports invalid port | Empty placeholder, non-numeric characters, or port out of range | Validate values before startup; inspect resolved `server.xml` |
+| `Address already in use` | Two Connectors/instances use the same port | Check port bindings, `CATALINA_BASE`, and other services |
+| Works in terminal but fails under systemd | Service does not inherit variables from shell profile | Use `EnvironmentFile`, unit/drop-in, and inspect service environment |
+| Environment variable not replaced in Tomcat XML | `EnvironmentPropertySource` not configured or wrong key name | Check `org.apache.tomcat.util.digester.PROPERTY_SOURCE` and variable name |
+| Spring placeholder not resolved | Configuration belongs to Spring while only Tomcat's property source was enabled | Check Spring `Environment`, profiles, and application config files |
+| JNDI lookup fails | Wrong resource name, scope, or `ResourceLink`; resource failed to initialize | Check Context descriptor, `GlobalNamingResources`, and naming/resource logs |
+| Application connects to wrong database | Wrong environment value or another config source wins precedence | Check URL used by the app, JNDI binding, and framework configuration |
+| Secret exposed in logs/process list | Sensitive settings passed on command line or logged | Rotate secret, remove logging, and switch to a safer secret source |
+| Config file edited but behavior unchanged | Target component not restarted/reloaded or wrong `CATALINA_BASE` edited | Verify PID, `CATALINA_BASE`, file timestamps, and startup logs |
 
-Khi kiểm tra cấu hình runtime, không dump toàn bộ environment hoặc system properties vào log production. Chỉ ghi tên key không nhạy cảm, nguồn và trạng thái có/không; với secret, chỉ xác nhận đã được cấp mà không hiển thị giá trị.
+When inspecting runtime configuration, do not dump all environment variables or system properties into production logs. Log only non-sensitive key names, sources, and present/absent status; for secrets, confirm only that they were supplied without displaying their values.
 
-## 9. Quy trình triển khai theo môi trường
+## 9. Environment-Based Deployment Workflow
 
-Một quy trình phù hợp cho ứng dụng Tomcat có thể gồm:
+A suitable workflow for Tomcat applications can include:
 
-1. **Build:** tạo WAR bất biến, gắn version hoặc checksum để nhận diện artifact.
-2. **Chuẩn bị môi trường:** tạo `CATALINA_BASE`, Context descriptor và service configuration cho dev/test/staging/production.
-3. **Cấp cấu hình:** truyền system properties hoặc environment variables cho Tomcat; cấp secret bằng secret manager hoặc file bảo vệ.
-4. **Kiểm tra:** xác thực key bắt buộc, kiểu dữ liệu, endpoint, port, JNDI resource và quyền file.
-5. **Triển khai:** deploy cùng artifact vào môi trường đích, restart/reload theo quy trình vận hành.
-6. **Smoke test:** kiểm tra health endpoint, database, message broker, email sandbox/gateway và các dịch vụ phụ thuộc.
-7. **Quan sát:** theo dõi startup log, error rate, latency, pool usage và log ứng dụng.
-8. **Rollback:** giữ artifact và bản cấu hình trước đó; khôi phục cả hai thành phần khi cần, đồng thời xử lý migration dữ liệu theo kế hoạch riêng.
+1. **Build:** produce an immutable WAR, tagged with version or checksum to identify the artifact.
+2. **Prepare environment:** set up `CATALINA_BASE`, Context descriptors, and service configuration for dev/test/staging/production.
+3. **Supply configuration:** pass system properties or environment variables to Tomcat; supply secrets via a secret manager or protected files.
+4. **Validate:** verify required keys, data types, endpoints, ports, JNDI resources, and file permissions.
+5. **Deploy:** deploy the same artifact to the target environment and restart/reload per operational procedure.
+6. **Smoke test:** verify health endpoints, database, message broker, mail sandbox/gateway, and dependent services.
+7. **Observe:** monitor startup logs, error rates, latency, pool usage, and application logs.
+8. **Rollback:** retain the previous artifact and configuration snapshot; restore both components when needed while handling data migrations under a separate plan.
 
-Thay đổi cấu hình production cũng là một lần thay đổi vận hành. Nên review diff, giới hạn người có quyền sửa, lưu phiên bản cấu hình và ghi nhận ai/when/why. Với thay đổi cần restart, hãy lập kế hoạch drain request hoặc rolling restart để giảm gián đoạn.
+Production configuration changes are also operational changes. Review diffs, restrict edit permissions, version configurations, and record who/when/why. For changes requiring a restart, plan request draining or rolling restarts to minimize disruption.
 
-## 10. Ví dụ tổng hợp: cùng WAR chạy ở staging và production
+## 10. Combined Example: Same WAR Running in Staging and Production
 
-Giả sử ứng dụng dùng Tomcat Context descriptor để khai báo DataSource và Servlet context parameter. Cấu hình Tomcat XML dùng system properties:
+Suppose an application uses a Tomcat Context descriptor to declare its DataSource and Servlet context parameter. Tomcat XML configuration uses system properties:
 
 ```xml
 <Context>
@@ -402,7 +402,7 @@ Giả sử ứng dụng dùng Tomcat Context descriptor để khai báo DataSour
 </Context>
 ```
 
-Trong `setenv.sh` của staging:
+In staging's `setenv.sh`:
 
 ```bash
 export CATALINA_OPTS="${CATALINA_OPTS:-} \
@@ -412,7 +412,7 @@ export CATALINA_OPTS="${CATALINA_OPTS:-} \
   -Dorders.db.username=orders_staging"
 ```
 
-Trong `setenv.sh` của production:
+In production's `setenv.sh`:
 
 ```bash
 export CATALINA_OPTS="${CATALINA_OPTS:-} \
@@ -422,22 +422,22 @@ export CATALINA_OPTS="${CATALINA_OPTS:-} \
   -Dorders.db.username=orders_runtime"
 ```
 
-`ORDERS_DB_PASSWORD` được cấp vào môi trường của service từ secret store hoặc file secret có quyền hạn chế; `EnvironmentPropertySource` đã được bật như phần trước nên Tomcat có thể thay placeholder khi đọc Context descriptor. Không commit file secret vào repository. Ví dụ này không đặt password trong WAR hay file cấu hình version control.
+`ORDERS_DB_PASSWORD` is injected into the service environment from a secret store or restricted secret file; `EnvironmentPropertySource` has been enabled as shown earlier so Tomcat can substitute the placeholder while reading the Context descriptor. Do not commit secret files to the repository. This example keeps passwords out of the WAR and version-controlled configuration files.
 
-Hai môi trường triển khai cùng `orders.war`, nhưng mỗi Tomcat instance đọc Context descriptor và system properties của môi trường mình. Ứng dụng lấy `orders.mode` từ ServletContext và DataSource từ JNDI. Khi điều tra sự cố, có thể xác nhận mode và database host đã được chọn mà không cần in password.
+Both environments deploy the exact same `orders.war`, yet each Tomcat instance reads its own environment's Context descriptor and system properties. The application gets `orders.mode` from `ServletContext` and the DataSource from JNDI. During incident investigation, operators can confirm the selected mode and database host without printing passwords.
 
-## 11. Checklist thiết kế cấu hình
+## 11. Configuration Design Checklist
 
-- [ ] Artifact giống nhau giữa các môi trường và không chứa endpoint/credential đặc thù.
-- [ ] Mỗi key có tên, kiểu dữ liệu, mô tả, nguồn và chủ sở hữu rõ ràng.
-- [ ] Phân biệt placeholder của Tomcat với placeholder của framework.
-- [ ] Chỉ bật `EnvironmentPropertySource` khi cần dùng environment variable trong Tomcat XML.
-- [ ] `CATALINA_BASE` và service environment trỏ đúng môi trường/instance.
-- [ ] Không có secret trong Git, WAR, image, log hoặc command line không được bảo vệ.
-- [ ] Cấu hình bắt buộc được xác thực trước khi khởi động.
-- [ ] JNDI resource và connection pool phù hợp với tổng số instance.
-- [ ] Có smoke test, quan sát sau triển khai và phương án rollback cấu hình.
+- [ ] Artifact is identical across environments and contains no environment-specific endpoints/credentials.
+- [ ] Every key has a clear name, data type, description, source, and owner.
+- [ ] Tomcat placeholders are distinguished from framework placeholders.
+- [ ] `EnvironmentPropertySource` is enabled only when environment variables are needed in Tomcat XML.
+- [ ] `CATALINA_BASE` and service environment point to the right environment/instance.
+- [ ] No secrets exist in Git, WARs, images, logs, or unprotected command lines.
+- [ ] Mandatory configuration is validated prior to startup.
+- [ ] JNDI resources and connection pools fit total instance count.
+- [ ] Smoke tests, post-deploy observation, and a configuration rollback plan are in place.
 
-## Kết luận
+## Conclusion
 
-Property replacement cho phép Tomcat nhận giá trị cấu hình từ Java system properties và, khi bật `EnvironmentPropertySource`, từ environment variables. Cấu hình theo môi trường nên được cấp bên ngoài WAR, gắn với đúng `CATALINA_BASE` và service, còn ứng dụng dùng Servlet API, JNDI hoặc framework để đọc cấu hình nghiệp vụ. Khi phân biệt rõ bộ phân giải của Tomcat với bộ phân giải của framework, quản lý secret đúng cách và xác thực cấu hình trước khi khởi động, cùng một artifact có thể được triển khai nhất quán qua development, test, staging và production.
+Property replacement allows Tomcat to receive configuration values from Java system properties and, when `EnvironmentPropertySource` is enabled, from environment variables. Environment-specific configuration should be supplied outside the WAR, tied to the right `CATALINA_BASE` and service, while applications use the Servlet API, JNDI, or frameworks to read business configuration. By clearly separating Tomcat's resolver from framework resolvers, managing secrets properly, and validating configuration before startup, the exact same artifact can be deployed consistently across development, test, staging, and production.

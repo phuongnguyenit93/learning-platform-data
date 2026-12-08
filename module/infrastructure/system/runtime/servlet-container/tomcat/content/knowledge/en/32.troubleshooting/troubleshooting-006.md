@@ -1,44 +1,44 @@
-# 400 và lỗi phân tích request, mã hóa hoặc header
+# HTTP 400 and Request Parsing, Encoding, or Header Errors
 
-Một HTTP request có thể nhận **400 Bad Request** trước khi bất kỳ Servlet, Filter hay Controller nào của ứng dụng Java được gọi. Trên Apache Tomcat, Connector và bộ phân tích giao thức HTTP (Coyote) phải đọc request line, xác thực tên/giá trị header, phân tích request target và xác định ranh giới message. Nếu dữ liệu đầu vào không hợp lệ hoặc vượt giới hạn được áp dụng, Tomcat có thể từ chối ngay tại tầng giao thức. Ngược lại, một ứng dụng Spring MVC cũng có thể trả chính mã 400 khi JSON sai cú pháp hoặc dữ liệu không đạt validation. Cùng một mã trạng thái nhưng **nguồn gốc, bằng chứng và cách khắc phục hoàn toàn khác nhau**.
+An HTTP request can receive **400 Bad Request** before any Servlet, Filter, or Controller in your Java application is ever invoked. In Apache Tomcat, the Connector and its HTTP protocol parser (Coyote) must parse the request line, validate header names and values, parse the request target, and determine message framing. If incoming bytes are malformed or exceed active limits, Tomcat can reject the request directly at the protocol layer. Conversely, a Spring MVC application can also return status 400 for invalid JSON syntax or failed validation. Although the status code is identical, **the origin, evidence, and remediation are completely different**.
 
-Bài thuộc chương **Chẩn đoán sự cố** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**. Phạm vi tập trung vào 400 khi Tomcat phục vụ ứng dụng Servlet/Jakarta, nhất là lỗi request target, URI percent-encoding, UTF-8/charset, header, Host, cookie, parameter parsing, request body và những trường hợp có reverse proxy hoặc HTTP/2. Kỹ năng liên quan tới kiến trúc Connector, Servlet, WAR, logging và xử lý sự cố production. Các ví dụ dùng Tomcat 10.1 và Java/Jakarta Servlet tương ứng để minh họa; **cấu hình và hành vi cần đối chiếu đúng phiên bản Tomcat, JDK, proxy và framework đang vận hành**. Không có SPECIAL_NOTE bổ sung.
+This lesson belongs to the **Troubleshooting** chapter of the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module. Its scope covers 400 responses when Tomcat serves Servlet/Jakarta applications—specifically request target errors, URI percent-encoding, UTF-8/charset issues, headers, `Host`, cookies, parameter parsing, request bodies, reverse proxies, and HTTP/2. These skills connect Connector architecture, Servlets, WARs, logging, and production incident response. Examples use Tomcat 10.1 and corresponding Java/Jakarta Servlet behavior; **always verify exact settings and behavior against your running Tomcat, JDK, proxy, and framework versions**. There is no additional SPECIAL_NOTE.
 
-**Mục tiêu:** người học có thể xác định tầng phát sinh 400, thu thập request bằng chứng an toàn, phân biệt **malformed bytes** với **mismatched encoding** và **business validation**, nhận diện các giới hạn Connector, khắc phục tại đúng tầng mà không nới lỏng parser một cách thiếu kiểm soát, và kiểm thử các biến thể HTTP/1.1, HTTP/2, proxy, Unicode, header lớn và multipart.
+**Objective:** learners will be able to identify which layer returned 400, gather request evidence safely, distinguish **malformed bytes** from **charset mismatches** and **business validation**, recognize Connector limits, fix issues at the right layer without recklessly loosening parsers, and test variants across HTTP/1.1, HTTP/2, proxies, Unicode, large headers, and multipart uploads.
 
-## 1. Ý nghĩa của HTTP 400 và điều nó không chứng minh
+## 1. Meaning of HTTP 400 and What It Does Not Prove
 
-Theo HTTP Semantics (RFC 9110), **400 Bad Request** biểu thị server không thể hoặc không muốn xử lý request vì một vấn đề được coi là lỗi phía client, ví dụ request syntax không hợp lệ, message framing sai hoặc cách định tuyến request đáng ngờ. Trong thực tế, ứng dụng cũng thường dùng 400 cho validation hoặc JSON malformed.
+According to HTTP Semantics (RFC 9110), **400 Bad Request** indicates that the server cannot or will not process the request due to something perceived to be a client error, such as malformed request syntax, invalid request message framing, or deceptive request routing. In practice, applications also commonly return 400 for validation failures or malformed JSON.
 
-Không thể suy ra từ riêng status 400 rằng:
+From status 400 alone, you cannot conclude that:
 
-- Request **đã vào** Servlet/Filter/Controller.
-- Request body chắc chắn sai JSON.
-- Tomcat chắc chắn là thành phần đã tạo response; reverse proxy, WAF hoặc API gateway cũng có thể trả 400.
-- Hệ thống đã đọc body hoặc đã thực thi nghiệp vụ.
-- Client là nguồn lỗi duy nhất: một proxy có thể tái ghi URL, Host hoặc header sai trước khi gửi tới Tomcat.
-- Việc tăng giới hạn header hay bật relaxed URL characters sẽ chữa được nguyên nhân.
+- The request **reached** any Servlet, Filter, or Controller.
+- The request body definitely has invalid JSON.
+- Tomcat generated the response; a reverse proxy, WAF, or API gateway could have returned 400.
+- The server read the body or executed business logic.
+- The client is the sole culprit: a proxy may have rewritten the URL, `Host`, or headers incorrectly before forwarding to Tomcat.
+- Raising header limits or relaxing URL character rules will cure the root cause.
 
-### So sánh với một số mã gần nhau
+### Comparing Nearby Status Codes
 
-| Mã/triệu chứng | Ý nghĩa gợi ý | Cần phân biệt |
+| Code / symptom | Suggested meaning | What to distinguish |
 |---|---|---|
-| 400 | Request bị coi là không hợp lệ/không thể xử lý | Parser, proxy, app validation |
-| 401 | Cần xác thực, credential thiếu/không hợp lệ | Authentication challenge, WWW-Authenticate |
-| 403 | Bị từ chối vì policy/quyền | Authorization, WAF, CSRF/CORS policy |
-| 404 | Không tìm thấy resource/route | Context path, Servlet mapping, URI đã chuẩn hóa |
-| 405 | Method không được phép cho resource | Method token hợp lệ nhưng route không hỗ trợ |
-| 413 | Request content/payload vượt giới hạn được áp dụng | Proxy body limit, multipart/max request |
-| 414 | Request target/URI quá dài | Request-line limits; behavior tùy server |
-| 415 | Media type không được hỗ trợ | Content-Type và handler |
-| 422 | Nội dung hợp cú pháp nhưng không xử lý được theo semantics | API contract và framework |
-| 431 | Header fields quá lớn | Header size/count; một tầng vẫn có thể dùng 400 |
-| 502/504 từ proxy | Upstream lỗi kết nối/timeout | Không nhầm với HTTP response 400 từ upstream |
-| TLS handshake failure | Chưa hình thành HTTP request hợp lệ | Không phải HTTP 400 trừ khi một tầng khác tự trả response |
+| 400 | Request deemed malformed or unprocessable | Parser, proxy, or app validation |
+| 401 | Authentication required; credentials missing or invalid | Authentication challenge, `WWW-Authenticate` |
+| 403 | Denied by policy or permissions | Authorization, WAF, CSRF/CORS policy |
+| 404 | Resource or route not found | Context path, Servlet mapping, normalized URI |
+| 405 | Method not allowed for target resource | Valid method token unsupported by route |
+| 413 | Request content/payload exceeds active limit | Proxy body limit, multipart/max request |
+| 414 | Request target/URI too long | Request-line limits; exact behavior varies by server |
+| 415 | Unsupported media type | `Content-Type` and handler mismatch |
+| 422 | Syntactically valid content that fails semantic processing | API contract and framework handling |
+| 431 | Request header fields too large | Header size/count; some layers still emit 400 |
+| 502/504 from proxy | Upstream connection failure or timeout | Do not confuse with upstream HTTP 400 |
+| TLS handshake failure | No valid HTTP request ever formed | Not HTTP 400 unless another layer generates a fallback response |
 
-Mã trạng thái được chọn có thể khác theo **implementation và phiên bản**. Ví dụ header quá lớn có thể là 400 hoặc 431 ở các tầng khác nhau; phải xem log/status của từng hop. Không cố sửa một lỗi 400 bằng cách đổi nó thành 200 trong global exception handler.
+Exact status codes chosen can differ by **implementation and version**. For example, oversized headers may yield 400 or 431 at different hops; inspect logs and statuses at each hop. Never fix a 400 error by turning it into 200 in a global exception handler.
 
-## 2. Chuỗi xử lý request và ranh giới chịu trách nhiệm
+## 2. Request Processing Chain and Responsibility Boundaries
 
 ~~~mermaid
 flowchart TD
@@ -48,40 +48,40 @@ flowchart TD
     T --> H["Catalina Engine / Host / Context"]
     H --> F["Valves / Filters / Framework"]
     F --> S["Servlet / Controller / downstream"]
-    E --> EE["400 do edge tạo"]
-    P --> PE["400 do proxy tạo"]
-    T --> TE["400 do HTTP syntax / limits"]
-    F --> FE["400 do security, parameters hoặc framework"]
-    S --> SE["400 do validation / business policy"]
+    E --> EE["400 generated by edge"]
+    P --> PE["400 generated by proxy"]
+    T --> TE["400 from HTTP syntax / limits"]
+    F --> FE["400 from security, parameters, or framework"]
+    S --> SE["400 from validation / business policy"]
 ~~~
 
-**Điểm quan trọng:** nếu request bị từ chối khi Coyote còn đang phân tích request line/header, code trong application Filter/Controller không thể nhìn thấy request đó. Không có log trong Filter không có nghĩa request không đến máy chủ; nó có thể đến socket Tomcat nhưng bị loại trước khi tạo một Servlet request hợp lệ.
+**Key point:** when Coyote rejects a request while parsing the request line or headers, code in an application Filter or Controller never sees that request. Missing logs in a Filter do not mean the request never reached the server; it may have arrived at Tomcat's socket and been rejected before creating a valid Servlet request.
 
-| Tầng | Ví dụ nguồn 400 | Bằng chứng thường có |
+| Layer | Examples of 400 sources | Typical evidence |
 |---|---|---|
-| Client/SDK | Tạo URL với ký tự chưa encode, header sai, JSON thiếu dấu | Request-building code và HTTP wire format |
-| CDN/WAF | Invalid URL/Host/header, policy chống malformed HTTP | Edge logs, request ID, rule ID |
-| Proxy/ingress | Invalid request line/header, header buffer limit, Host rewrite | Access/error log, upstream status |
-| Tomcat Connector | Invalid token ở HTTP method, bad request-target, header name/Host, parse limit | Catalina/Coyote logger và access logs theo connector |
-| Servlet container/Filter | Parameter parsing failure, Multipart parser, security policy | Filter/container logs, request attributes |
-| Spring MVC/app | Không deserialize được JSON, type conversion, Bean Validation, custom check | Exception resolver, structured application logs |
-| Downstream | Upstream trả 400 và app relay/translate | Distributed trace và mapping của app |
+| Client / SDK | Unencoded URL characters, malformed headers, broken JSON | Request-building code and wire format |
+| CDN / WAF | Invalid URL/Host/headers, malformed-HTTP protection rules | Edge logs, request ID, rule ID |
+| Proxy / ingress | Invalid request line/headers, header buffer caps, Host rewrites | Access/error logs, upstream status |
+| Tomcat Connector | Invalid HTTP method token, bad request-target, illegal header name/Host, parse limits | Catalina/Coyote loggers and connector access logs |
+| Servlet container / Filter | Parameter parsing failure, Multipart parser, security policy | Filter/container logs, request attributes |
+| Spring MVC / app | JSON deserialization error, type conversion, Bean Validation, custom checks | Exception resolver, structured application logs |
+| Downstream | Upstream returns 400 and app relays or translates it | Distributed traces and app mapping |
 
-### Cách xác định tầng trước tiên
+### How to Identify the Layer First
 
-Đặt câu hỏi theo thứ tự:
+Ask in order:
 
-1. **Response thực do hop nào tạo?** Có edge/proxy request ID, server-specific body/header hoặc upstream status không?
-2. **Proxy có chuyển request tới Tomcat không?** Xem access log upstream và connect/response fields, không chỉ status từ client.
-3. **Tomcat có nhận và parse được request không?** Tìm parser warning đúng thời điểm/connector; kiểm tra access log (nếu có).
-4. **Filter/Servlet có chạy không?** Tìm application request marker/trace, không cố gắng đọc lại malformed request trong Filter.
-5. **Nếu Controller đã chạy, ai chủ động trả 400?** Exception handler, validation, business rule hay downstream mapping?
+1. **Which hop actually generated the response?** Are there edge/proxy request IDs, server-specific bodies/headers, or upstream statuses?
+2. **Did the proxy forward the request to Tomcat?** Check upstream access logs and connect/response fields rather than client status alone.
+3. **Did Tomcat receive and parse the request?** Search for parser warnings at that timestamp/connector and check access logs (if written).
+4. **Did Filters or Servlets execute?** Look for application request markers/traces rather than trying to re-read a malformed request inside a Filter.
+5. **If the Controller ran, who explicitly returned 400?** An exception handler, validation, business rule, or downstream mapping?
 
-Không dựa vào một trang HTML có tiêu đề “Bad Request” để kết luận tầng phát sinh: error page có thể được proxy hoặc ứng dụng thay thế.
+Never judge which layer returned 400 solely from an HTML “Bad Request” page: proxies and applications often replace default error pages.
 
-## 3. Request HTTP/1.1 được cấu tạo thế nào?
+## 3. How an HTTP/1.1 Request Is Structured
 
-Một request HTTP/1.1 thông thường có **request line**, các **header fields**, dòng trống và phần **message body** tùy method:
+A standard HTTP/1.1 request consists of a **request line**, **header fields**, a blank line, and an optional **message body** depending on the method:
 
 ~~~http
 POST /api/orders?lang=vi HTTP/1.1
@@ -92,24 +92,24 @@ Content-Length: 16
 {"productId":12}
 ~~~
 
-Đoạn trên chỉ nhằm minh họa hình thức; **Content-Length phải bằng số byte thực của body**, không phải số ký tự hoặc giá trị gõ đoán. Khi tạo request thử nghiệm hãy để HTTP client tính Content-Length, đặc biệt với Unicode. Trong ví dụ một request body có đúng byte length không khớp header, parser có thể tiếp tục chờ, cắt body hoặc xử lý như malformed framing.
+This snippet illustrates the wire format; **`Content-Length` must equal the exact byte length of the body**, not character count or an estimate. When crafting test requests, let your HTTP client compute `Content-Length`, especially with Unicode payloads. If a body's byte length mismatches its header, parsers may stall waiting, truncate, or reject as malformed framing.
 
-Các ranh giới quan trọng:
+Important boundaries:
 
-- **Method token** (GET/POST/PUT/...) phải hợp lệ ở mức cú pháp. Method hợp lệ nhưng không được route hỗ trợ là vấn đề khác (thường 405).
-- **Request target** thường là origin-form, ví dụ /orders?q=x; tuyệt đối không được giả định mọi raw character đều hợp lệ.
-- **HTTP version** phải theo cú pháp của giao thức được sử dụng.
-- **Host** là thông tin quan trọng khi định tuyến HTTP/1.1; mismatch hoặc Host không hợp lệ có thể bị từ chối.
-- **Header field-name** phải là token hợp lệ; các ký tự điều khiển hoặc framing mơ hồ có thể bị reject.
-- **Body framing** dựa vào Content-Length, Transfer-Encoding hoặc HTTP/2 frame structure; không thể chỉ “đọc cho tới khi Socket đóng”.
+- **Method token** (`GET`/`POST`/`PUT`/...) must be syntactically valid. A valid method unsupported by a route is a different issue (usually 405).
+- **Request target** is normally origin-form, e.g. `/orders?q=x`; never assume arbitrary raw characters are allowed.
+- **HTTP version** must match protocol grammar.
+- **`Host`** is vital for HTTP/1.1 routing; missing or conflicting `Host` headers can be rejected.
+- **Header field-name** must be a valid token; control characters or ambiguous framing can be rejected.
+- **Body framing** relies on `Content-Length`, `Transfer-Encoding`, or HTTP/2 frame boundaries—never “read until socket close.”
 
-### Browser URL không đồng nghĩa bytes trên đường truyền
+### Browser Address Bar ≠ Wire Bytes
 
-Thanh địa chỉ trình duyệt có thể hiện một URL Unicode thân thiện, nhưng browser chuyển nhiều ký tự thành **percent-encoded UTF-8 bytes** trước khi gửi. Một Java client, proxy hoặc ứng dụng tự nối URL có thể tạo wire format khác. So sánh **URI hiển thị, request target được gửi và giá trị sau decode**; đây là ba mức khác nhau.
+A browser's address bar displays human-friendly Unicode URLs, yet converts characters into **percent-encoded UTF-8 bytes** before transmission. Java HTTP clients, proxies, or manual string concatenation may emit a different wire format. Compare **displayed URI, transmitted request target, and decoded server value**; those are three distinct representations.
 
-## 4. Request line không hợp lệ: method, target và version
+## 4. Invalid Request Lines: Method, Target, and Version
 
-Tomcat HTTP/1.1 parser có thể trả 400 khi request line không theo grammar mà Connector chấp nhận. Dấu hiệu trong Coyote logs thường chứa cụm như:
+Tomcat's HTTP/1.1 parser returns 400 when the request line violates the grammar accepted by the Connector. Coyote logs often contain phrases such as:
 
 ~~~text
 Invalid character found in method name
@@ -118,128 +118,128 @@ Invalid character found in HTTP protocol
 Error parsing HTTP request header
 ~~~
 
-**Thông điệp chính xác tùy bản Tomcat** và có thể được rút gọn/suppressed sau lần đầu. Đừng xây automation chỉ match một chuỗi tiếng Anh cố định.
+**Exact wording varies by Tomcat version** and repeated messages may be suppressed after initial occurrences. Do not build automation that matches only a single fixed English phrase.
 
-### Một số nguồn lỗi
+### Common Sources
 
-- Client gửi plain HTTP vào **cổng HTTPS/TLS**: Tomcat HTTP parser có thể nhìn thấy những bytes không phải HTTP method, nếu giao thức/port bị cấu hình sai.
-- Client gửi request target chứa khoảng trắng chưa encode: khoảng trắng có ý nghĩa phân tách request line.
-- Chuỗi path/query chứa ký tự mà HTTP/1.1 grammar không cho phép ở dạng raw.
-- HTTP client hoặc proxy tạo request line thiếu phần version, bị cắt, hoặc chứa control character.
-- Client dùng một HTTP dialect/protocol khác với đầu vào mà Connector mong đợi.
+- Client sends plain HTTP to an **HTTPS/TLS port**, or HTTPS to HTTP: Tomcat's HTTP parser sees TLS handshake bytes instead of a valid HTTP method when protocol/port configs mismatch.
+- Client sends a request target containing unencoded spaces: spaces delimit tokens in the request line.
+- Path or query contains raw characters disallowed by HTTP/1.1 grammar.
+- Client or proxy emits a truncated request line, missing HTTP version, or embedded control characters.
+- Client speaks a different HTTP dialect/protocol than the Connector expects.
 
-Không sửa lỗi handshake/protocol mismatch bằng cách nới relaxedQueryChars. Nếu gửi HTTPS tới HTTP port, cần sửa **scheme, TLS termination và upstream protocol**.
+Never fix a protocol/port mismatch by loosening `relaxedQueryChars`. If HTTPS traffic hits a plain-HTTP port, fix the **scheme, TLS termination, and upstream protocol**.
 
-### Ví dụ client xây request target
+### Example: Client Building a Request Target
 
 ~~~text
-Ý định của người dùng:   tìm "máy lạnh"
-Query value cần encode:  m%C3%A1y%20l%E1%BA%A1nh  (UTF-8)
-Request target hợp lệ:   /search?q=m%C3%A1y%20l%E1%BA%A1nh
+User intent:             search "máy lạnh"
+Encoded query value:     m%C3%A1y%20l%E1%BA%A1nh  (UTF-8)
+Valid request target:    /search?q=m%C3%A1y%20l%E1%BA%A1nh
 ~~~
 
-Encoding ở đây là percent-encoding của UTF-8; **không tự nối raw user input vào request URL**. Dùng URI builder của HTTP client hoặc API encode đúng từng thành phần. Việc encode toàn bộ URL như một query value cũng sai vì sẽ làm thay đổi dấu phân tách path/query.
+This uses UTF-8 percent-encoding; **never concatenate raw user input directly into request URLs**. Use your HTTP client's URI builder or component-specific encoding APIs. Encoding the entire URL string as a single query value is equally wrong because it corrupts path/query separators.
 
-## 5. Quy tắc percent-encoding và những ký tự dễ gây 400
+## 5. Percent-Encoding Rules and Characters That Trigger 400
 
-Trong URI, dấu phần trăm bắt đầu một escape theo dạng **%HH** với hai ký tự hex. Những ký tự dành riêng (reserved) như slash, dấu hỏi, ampersand, dấu bằng có thể mang **ý nghĩa cấu trúc**; không thể cứ thay toàn bộ hoặc decode tùy ý mà giữ nguyên semantics.
+In URIs, `%` introduces a **`%HH`** hex escape. Reserved characters such as `/`, `?`, `&`, and `=` carry **structural meaning**; you cannot blindly replace or decode them everywhere while preserving semantics.
 
-| Đầu vào/URL | Khả năng xảy ra | Hướng xử lý |
+| Input / URL | Likely outcome | Handling |
 |---|---|---|
-| /items/hello%20world | Khoảng trắng được percent-encode | Bình thường nếu route khớp |
-| /search?q=%7B%22x%22%3A1%7D | JSON value được encode trong query | Tốt hơn dùng query builder hoặc POST JSON |
-| /search?q={"x":1} | Có ký tự raw không hợp lệ theo parser | Encode query value, không nới parser đại trà |
-| /items/%2F | Slash đã encode trong **path** | Phụ thuộc encodedSolidusHandling, có thể 400 |
-| /items/%5C | Backslash đã encode | Phụ thuộc encodedReverseSolidusHandling và platform |
-| /items/%ZZ | Escape không có hex hợp lệ | Từ chối trước hoặc trong URI decode |
-| /items/%25 | Percent literal được encode | Cẩn thận double decode và normalization |
-| /search?q=a%26b | Dấu & là dữ liệu query value | Không nhầm thành separator |
-| /search?q=a+b | Dấu + có thể thành space khi xử lý form-style query | Xác nhận API và parser semantics |
+| `/items/hello%20world` | Space properly percent-encoded | Normal if route matches |
+| `/search?q=%7B%22x%22%3A1%7D` | JSON value encoded in query | Prefer query builder or POST JSON |
+| `/search?q={"x":1}` | Raw characters rejected by strict parser | Encode query value; avoid blanket parser relaxation |
+| `/items/%2F` | Encoded slash inside **path** | Depends on `encodedSolidusHandling`; may return 400 |
+| `/items/%5C` | Encoded backslash | Depends on `encodedReverseSolidusHandling` and platform |
+| `/items/%ZZ` | Invalid hex escape | Rejected before or during URI decoding |
+| `/items/%25` | Encoded literal percent sign | Watch out for double decoding and normalization |
+| `/search?q=a%26b` | `&` as literal query data | Prevents confusion with parameter separator |
+| `/search?q=a+b` | `+` becomes space in form-style query parsing | Verify API and parser semantics |
 
-Hai điểm thường bị nhầm:
+Two common confusions:
 
-1. **Raw character** và **percent-encoded character** không tương đương ở tầng HTTP parser.
-2. **Path** và **query** có ranh giới giải mã khác nhau; %2F trong path nguy hiểm hơn slash như dữ liệu ở query do có thể thay đổi cấu trúc định tuyến.
+1. **Raw characters** and **percent-encoded characters** are not interchangeable at the HTTP parser level.
+2. **Path** and **query** have distinct decoding boundaries; `%2F` in a path is far more sensitive than an encoded slash inside a query parameter because it can alter routing structure.
 
-### Double encoding
+### Double Encoding
 
-Ví dụ client encode phần trăm thêm lần nữa:
+Suppose a client encodes percent signs a second time:
 
 ~~~text
-Ý định:             /docs/a%2Fb  (có encoded slash)
-Encode thêm lần:    /docs/a%252Fb
-Decode lần một:     /docs/a%2Fb
-Decode lần hai:     /docs/a/b
+Intended:           /docs/a%2Fb  (one encoded slash)
+Encoded again:      /docs/a%252Fb
+First decode:       /docs/a%2Fb
+Second decode:      /docs/a/b
 ~~~
 
-Nếu proxy giải mã một lần còn ứng dụng giải mã thêm lần nữa, hai tầng có thể hiểu resource path khác nhau. Điều này không chỉ tạo 400/404 mà còn liên quan tới **path traversal, authorization bypass và cache-key confusion**. Thiết kế một quy tắc decode/normalize nhất quán; tránh “chữa lỗi” bằng cách double decoding trong controller.
+If a proxy decodes once and the app decodes a second time, both layers interpret different resource paths. Beyond 400/404 bugs, this introduces **path traversal, authorization bypass, and cache-key confusion** risks. Enforce one consistent decode/normalize policy; never “fix” path issues by double-decoding inside controllers.
 
-## 6. UTF-8, URIEncoding và useBodyEncodingForURI
+## 6. UTF-8, `URIEncoding`, and `useBodyEncodingForURI`
 
-Tomcat HTTP Connector có thuộc tính **URIEncoding** để chỉ charset dùng khi decode bytes của URI sau percent decoding. Trong tài liệu cấu hình Tomcat 10.1, giá trị mặc định là **UTF-8**. Điều này không có nghĩa mọi HTTP body hoặc file upload tự được decode bằng UTF-8.
+Tomcat's HTTP Connector provides **`URIEncoding`** to specify which charset decodes URI bytes after percent decoding. In Tomcat 10.1 docs, the default is **UTF-8**. That does not mean HTTP request bodies or uploads automatically decode as UTF-8.
 
 ~~~xml
-<!-- Minh họa HTTP Connector; không phải cấu hình đầy đủ để public lên Internet. -->
+<!-- HTTP Connector illustration; not a complete config for public Internet exposure. -->
 <Connector port="8080"
            protocol="HTTP/1.1"
            URIEncoding="UTF-8" />
 ~~~
 
-Thuộc tính **useBodyEncodingForURI** được Tomcat duy trì vì tương thích cũ. Nếu bật, charset từ request body/Request.setCharacterEncoding có thể được dùng cho **query parameters**, không phải cho path; mặc định của Tomcat 10.1 là false. Đa số ứng dụng hiện đại nên xác định rõ UTF-8 cho URI và **không bật compatibility mode chỉ vì thấy chữ tiếng Việt bị sai**.
+**`useBodyEncodingForURI`** exists for legacy compatibility. When enabled, the charset from the request body / `request.setCharacterEncoding` can be applied to **query parameters** (not paths); Tomcat 10.1 defaults to `false`. Most modern applications should keep UTF-8 explicit for URIs and **avoid enabling compatibility mode just because Vietnamese characters appear garbled**.
 
-### Khi chữ tiếng Việt trở thành ký tự lạ
+### When Vietnamese Text Becomes Garbled Characters
 
-Một lỗi phổ biến:
-
-~~~text
-Client gửi UTF-8 bytes của "Đà Nẵng"
-Một tầng diễn giải bytes bằng charset khác
-Kết quả ứng dụng thấy chuỗi bị mojibake
-~~~
-
-Tình trạng này thường là **giá trị bị giải mã sai**, không nhất thiết trả HTTP 400. Nếu bytes không hợp lệ theo charset/parser hoặc tham số có escape lỗi, server có thể reject hoặc đánh dấu parameter parsing failure. Phải tách bạch **400 do malformed syntax** với **200 nhưng dữ liệu sai chữ**.
-
-### Không đổi encoding bằng cách sửa URL ở mọi tầng
-
-Một giải pháp đúng thường gồm:
-
-- Client dùng URI builder encode từng path segment và query parameter.
-- Proxy chuyển request target theo một quy tắc thống nhất, không decode/encode lặp tùy ý.
-- Connector dùng URIEncoding phù hợp với clients.
-- Với form body, Spring/Servlet encoding filter được áp dụng **trước lần đầu gọi getParameter**.
-- Với JSON, Content-Type và JSON library giải mã body đúng charset/API contract.
-- Thử lại Unicode, emoji, percent literal, slash, backslash và invalid UTF-8 trong staging.
-
-## 7. Path segment và query parameter phải được encode khác nhau
-
-Một bản ghi có ID chứa slash hoặc dấu hỏi không nên được gắn thẳng vào route kiểu /items/{id}. Trong path, slash phân cách các segment; trong query, dấu hỏi hoặc ampersand có thể có nghĩa khác tùy vị trí.
-
-Ví dụ:
+A typical bug:
 
 ~~~text
-Sai ý định: GET /items/customer/42
-Muốn ID:    customer/42  (một giá trị duy nhất)
-Giải pháp:  dùng ID URL-safe hoặc truyền ID trong query/body khi phù hợp
+Client sends UTF-8 bytes of "Đà Nẵng"
+A layer interprets those bytes using a different charset
+Application receives mojibake text
 ~~~
 
-Nếu nhất thiết cho encoded slash trong path, **phải đánh giá cùng nhau** proxy normalization, Tomcat encodedSolidusHandling và router/framework security rules. Tomcat 10.1 có encodedSolidusHandling với các lựa chọn như reject, decode hoặc passthrough, trong đó mặc định được tài liệu ghi là reject. Đổi sang decode có thể thay đổi ý nghĩa của đường URL và boundary authorization; **không đặt decode chỉ để một ca 400 biến mất**.
+This is normally **wrong charset decoding**, not necessarily an HTTP 400. If raw bytes violate charset/parser rules or escapes are malformed, the server may reject the request or flag parameter parsing failure. Separate **400 from malformed syntax** from **200 with garbled text**.
 
-Đối với query chứa JSON, thường tốt hơn dùng POST với application/json nếu payload phức tạp. Nếu API bắt buộc dùng query, encode value bằng URL/URI builder; tránh yêu cầu toàn bộ client gửi literal braces và chỉ nới parser phía server.
+### Fix Encoding Without Mutating URLs at Every Hop
 
-## 8. Charset của form body và JSON không phải URIEncoding
+A clean solution involves:
 
-Một POST có thể chứa:
+- Clients using URI builders to encode individual path segments and query parameters.
+- Proxies forwarding request targets consistently without ad-hoc decode/re-encode cycles.
+- Connectors using `URIEncoding` aligned with clients.
+- For form bodies, applying Spring/Servlet encoding filters **before the first `getParameter` call**.
+- For JSON, configuring `Content-Type` and the JSON library to decode bodies per API contract.
+- Regression-testing Unicode, emojis, literal `%`, slashes, backslashes, and invalid UTF-8 in staging.
 
-- **application/x-www-form-urlencoded**: dữ liệu dạng key=value, thường dùng percent-encoding và quy tắc dấu cộng trong form encoding.
-- **application/json**: dữ liệu JSON cần parser và charset phù hợp, thường là UTF-8 trong ứng dụng hiện đại.
-- **multipart/form-data**: mỗi part có headers và content riêng; một phần dữ liệu có thể là file binary, một phần là form field.
-- **application/octet-stream**: bytes thô do API định nghĩa, không mặc nhiên parse thành form fields.
+## 7. Path Segments and Query Parameters Encode Differently
 
-URIEncoding giải quyết decode **URI và query** theo Tomcat Connector. Nó không tự sửa charset của mọi kiểu request body. Cần xác định lỗi xuất hiện ở **HTTP parsing**, **Servlet parameter parsing**, hay **framework message conversion**.
+Record IDs containing slashes or question marks should not be interpolated straight into `/items/{id}` routes. In paths, `/` separates segments; in queries, `?` or `&` carries distinct structural roles depending on position.
 
-### Đặt request character encoding trước khi parse form
+Example:
 
-Ví dụ Servlet Filter (Jakarta API, phiên bản tương thích):
+~~~text
+Wrong intent: GET /items/customer/42
+Desired ID:   customer/42  (a single value)
+Solution:     use URL-safe IDs or pass ID in query/body where appropriate
+~~~
+
+If encoded slashes in paths are strictly unavoidable, **evaluate together** proxy normalization, Tomcat's `encodedSolidusHandling`, and router/framework security rules. Tomcat 10.1 supports `encodedSolidusHandling` options such as `reject`, `decode`, or `passthrough`, with `reject` documented as the default. Switching to `decode` can change URL semantics and authorization boundaries; **never set `decode` just to silence one 400 error**.
+
+For complex query filters such as JSON payloads, `POST` with `application/json` is generally cleaner. If an API must use query parameters, encode values via a URI builder rather than asking clients to send raw braces and relaxing server parsers.
+
+## 8. Form Body and JSON Charsets Are Not `URIEncoding`
+
+A POST request can carry:
+
+- **`application/x-www-form-urlencoded`**: `key=value` pairs using percent-encoding and `+`-as-space form rules.
+- **`application/json`**: JSON payloads requiring an appropriate parser and charset, normally UTF-8 in modern apps.
+- **`multipart/form-data`**: individual parts with their own headers and content; some parts may be binary files while others are text fields.
+- **`application/octet-stream`**: raw binary bytes defined by the API, never parsed as form parameters by default.
+
+`URIEncoding` handles decoding **URIs and query strings** at the Tomcat Connector. It does not fix charsets across every request body format. Pinpoint whether failures occur during **HTTP parsing**, **Servlet parameter parsing**, or **framework message conversion**.
+
+### Setting Request Character Encoding Before Parsing Forms
+
+Example Servlet Filter (Jakarta API, compatible release):
 
 ~~~java
 import jakarta.servlet.Filter;
@@ -261,24 +261,24 @@ public final class Utf8RequestEncodingFilter implements Filter {
 }
 ~~~
 
-Filter cần được **đăng ký ở đúng thứ tự**, trước bất kỳ Filter/Servlet nào gọi getParameter, getParameterMap hoặc kích hoạt việc decode form parameters. Trong Spring Boot, ưu tiên cấu hình encoding/filter do framework cung cấp để tránh trùng filter hoặc thứ tự khó kiểm soát. Nếu request đã được parser/Filter khác tiêu thụ body, việc đổi encoding ở phía sau thường quá muộn.
+The Filter must be **registered in the right order**, before any Filter or Servlet calls `getParameter`, `getParameterMap`, or triggers form parameter decoding. In Spring Boot, prefer framework-provided encoding configuration/filters to avoid duplicate filters or ordering bugs. Once an earlier Filter or parser reads the body, changing encoding downstream is usually too late.
 
-### Khi nào xuất hiện 400?
+### When Does 400 Occur?
 
-| Vấn đề | Dấu hiệu | Có chắc 400? |
+| Issue | Symptom | Guaranteed 400? |
 |---|---|---|
-| Form field tiếng Việt bị giải mã bằng charset khác | Mojibake trong getParameter | Không; thường vẫn parse thành công |
-| Escape percent bị thiếu/sai cú pháp | Parameter parsing error | Có thể, tùy layer/filter |
-| JSON không đóng dấu ngoặc | Message conversion exception trong app | Spring MVC thường trả 400 theo mặc định hoặc handler |
-| JSON đúng nhưng trường tuổi sai kiểu | Jackson type conversion failure | Tùy Spring exception mapping |
-| JSON hợp lệ nhưng business rule không cho phép | Validation/domain rule | Có thể 400/422/409 tùy API contract |
-| multipart part bị cắt/truncated | Parse exception hoặc request body error | Có thể 400/413/500 tùy tầng |
+| Vietnamese form field decoded with wrong charset | Mojibake in `getParameter` | No; usually parses without error |
+| Truncated or malformed percent escape | Parameter parsing error | Possible, depending on layer/filter |
+| Unclosed JSON brace | Message conversion exception in app | Spring MVC typically returns 400 by default or handler |
+| Valid JSON, wrong type for age field | Jackson type conversion failure | Depends on Spring exception mapping |
+| Valid JSON violating business rule | Validation or domain error | May be 400, 422, or 409 per API contract |
+| Truncated multipart part | Parse exception or request body error | May be 400, 413, or 500 depending on layer |
 
-**Không coi cứ thấy Unicode trong request là phải nới relaxedPathChars**. Sửa client encoding và charset ở đúng phần của HTTP message.
+**Never assume Unicode input means you need `relaxedPathChars`.** Fix client encoding and body/URI charsets on the right portion of the HTTP message.
 
-## 9. Header field-name, field-value và ký tự điều khiển
+## 9. Header Field Names, Field Values, and Control Characters
 
-Trong HTTP/1.1, một header field-name phải là token theo HTTP grammar. Các tên có dấu cách, ký tự phân tách không hợp lệ hoặc control characters có thể bị parser từ chối. Field-value cũng bị ràng buộc về cú pháp/framing, và những ký tự như CR/LF tùy ngữ cảnh không thể chèn tùy tiện.
+In HTTP/1.1, a header field-name must be a valid HTTP token. Names containing spaces, invalid delimiters, or control characters can be rejected by the parser. Field-values also obey syntax and framing constraints, and characters like CR/LF cannot be injected arbitrarily.
 
 ~~~http
 GET /health HTTP/1.1
@@ -288,94 +288,94 @@ X-Request-ID: 37b9f0
 
 ~~~
 
-Request trên là ví dụ HTTP/1.1 hợp lệ về cấu trúc. Nếu client tự tạo raw headers, cần để HTTP library chuẩn hóa tên/giá trị và kiểm tra ký tự. Đặc biệt:
+This is a structurally valid HTTP/1.1 request. If a client constructs raw headers, rely on an HTTP library to normalize names/values and validate characters. Watch out for:
 
-- **Newline injection** trong header có thể tạo nguy cơ HTTP response/request splitting.
-- **Whitespace kỳ lạ** trước/sau dấu hai chấm có thể bị proxy/Tomcat xử lý khác nhau theo chuẩn và độ nghiêm ngặt.
-- **Header folding dạng cũ** (obs-fold) không nên được phát sinh bởi client hiện đại.
-- **Non-ASCII bytes** trong những header values nhất định phải dùng cơ chế biểu diễn chuẩn của header đó; không áp URIEncoding để decode tùy ý.
+- **Newline injection** in headers, which introduces HTTP response/request splitting risks.
+- **Unusual whitespace** before or after colons, which proxies and Tomcat may treat differently under strictness rules.
+- **Obsolete line folding** (`obs-fold`), which modern clients must not generate.
+- **Non-ASCII bytes** in specific headers, which require standard header encodings rather than `URIEncoding`.
 
-Tomcat 10.1 có Connector attribute **rejectIllegalHeader**, mặc định true theo tài liệu nhánh này: illegal header name/value có thể khiến request bị trả 400. Ở Tomcat 11, tùy chọn tương thích này được loại bỏ theo hướng kiểm tra nghiêm ngặt. **Không đặt rejectIllegalHeader=false như biện pháp mặc định** để chấp nhận input sai chuẩn; parser lenient ở các tầng khác nhau dễ tạo request desynchronization và vấn đề bảo mật.
+Tomcat 10.1 includes the Connector attribute **`rejectIllegalHeader`**, documented as defaulting to `true` in that branch: illegal header names or values can trigger HTTP 400. In Tomcat 11, this compatibility toggle was removed in favor of strict checking. **Never set `rejectIllegalHeader=false` as a default workaround** to accept malformed input; lenient parsing across mismatched layers leads to request desynchronization and security vulnerabilities.
 
-### Header đặc biệt cần kiểm tra
+### Key Headers to Inspect
 
-| Header | Mục đích | Lỗi/điều cần so |
+| Header | Purpose | Errors / items to compare |
 |---|---|---|
-| Host | Chọn virtual host/authority của request | Missing/invalid/mismatch |
-| Content-Type | Chỉ media type/charset và multipart boundary | Sai khi app parse body |
-| Content-Length | Byte length của message body trong HTTP/1.1 | Trùng/mâu thuẫn với Transfer-Encoding hoặc body |
-| Transfer-Encoding | Cơ chế truyền body, ví dụ chunked | Invalid framing, proxy desync |
-| Cookie | Nhiều cặp name=value cho session/tracking | Header vượt giới hạn, malformed cookie |
-| Authorization | Credential hoặc token | Thường dẫn 401/403, nhưng quá lớn có thể bị parser/edge reject |
-| X-Forwarded-Host / Forwarded | Ngữ cảnh host/proto do proxy đáng tin cung cấp | Không nhầm với Host wire header; proxy trust |
-| Expect | Ví dụ 100-continue | Client/body handling, timeout hoặc policy |
+| `Host` | Selects virtual host / authority | Missing, invalid, or mismatched |
+| `Content-Type` | Declares media type, charset, and multipart boundary | Wrong when app parses body |
+| `Content-Length` | Byte length of HTTP/1.1 body | Duplicate or conflicting with `Transfer-Encoding` or body |
+| `Transfer-Encoding` | Body transfer framing, e.g. `chunked` | Invalid framing, proxy desync |
+| `Cookie` | Multiple `name=value` pairs for session/tracking | Oversized header, malformed cookie |
+| `Authorization` | Credentials or tokens | Usually yields 401/403, yet oversized tokens may be rejected by edge/parser |
+| `X-Forwarded-Host` / `Forwarded` | Original host/proto supplied by trusted proxies | Do not confuse with wire `Host`; verify proxy trust |
+| `Expect` | e.g. `100-continue` | Client/body handling, timeouts, or policy |
 
-Không ghi nguyên Cookie, Authorization hoặc API keys để debug 400. Khi cần kích thước, chỉ ghi **số byte/count**, không phải giá trị.
+Never log raw `Cookie`, `Authorization`, or API keys to debug 400 errors. When size matters, log **byte counts and field counts**, not values.
 
-## 10. Request headers quá lớn và cookie phình to
+## 10. Oversized Request Headers and Cookie Bloat
 
-Tomcat HTTP/1.1 Connector có một số cấu hình giới hạn **khác nhau về ý nghĩa**. Trong tài liệu Tomcat 10.1 hiện hành, các tham số gồm:
+Tomcat's HTTP/1.1 Connector provides several limits with **distinct meanings**. In current Tomcat 10.1 documentation, these include:
 
-| Thuộc tính | Giới hạn tác động | Ghi chú |
+| Attribute | What is capped | Notes |
 |---|---|---|
-| maxHttpRequestHeaderSize | Kích thước bytes của **request line + headers** | Có thể kế thừa maxHttpHeaderSize |
-| maxHttpHeaderSize | Giá trị chung dùng làm mặc định cho request/response size | Không thay thế mọi tham số khác |
-| maxHeaderCount | Số trường header trong request | Count khác total bytes |
-| maxCookieCount | Số cookies mà container cho phép ở request | Không đồng nghĩa giới hạn Cookie bytes |
-| maxParameterCount | Số parameters (kể cả uploaded files theo cơ chế parse) | Không phải giới hạn kích thước HTTP header |
-| maxPartCount / maxPartHeaderSize | Số multipart parts và header bytes/part | Có trong các bản/nhánh hỗ trợ |
+| `maxHttpRequestHeaderSize` | Byte size of **request line + headers** | Can inherit from `maxHttpHeaderSize` |
+| `maxHttpHeaderSize` | Shared default for request/response header size | Does not replace every other parameter |
+| `maxHeaderCount` | Number of header fields in a request | Field count differs from total bytes |
+| `maxCookieCount` | Number of cookies container allows per request | Not a byte limit on `Cookie` |
+| `maxParameterCount` | Number of parsed parameters (including uploaded parts depending on parsing) | Not an HTTP header byte limit |
+| `maxPartCount` / `maxPartHeaderSize` | Max multipart parts and header bytes per part | Available in supporting versions/branches |
 
-Trong Tomcat 10.1, **maxHttpHeaderSize mặc định được tài liệu nêu là 8192 bytes** và maxHttpRequestHeaderSize kế thừa nếu chưa đặt riêng. Giá trị có thể bị override bởi server.xml, Spring Boot, environment hoặc một Connector khác; **không dùng mặc định trên tài liệu thay cho cấu hình đang chạy**.
+In Tomcat 10.1, **`maxHttpHeaderSize` is documented as defaulting to 8192 bytes**, with `maxHttpRequestHeaderSize` inheriting it unless overridden. Actual values may be overridden in `server.xml`, Spring Boot, environment config, or per Connector; **never rely on documented defaults instead of checking active runtime settings**.
 
-### Vì sao một người dùng gặp 400 còn người khác không?
+### Why One User Sees 400 While Others Do Not
 
-Một browser có thể gửi rất nhiều cookies từ nhiều phiên đăng nhập, A/B testing, analytics, tracking hoặc proxy rewriting, trong khi curl không gửi cookies nào. Tổng Cookie header cùng Authorization/Referer/User-Agent có thể vượt giới hạn của edge hoặc Tomcat.
+A browser can accumulate numerous cookies across multiple logins, A/B tests, analytics, tracking, or proxy rewrites, while `curl` sends zero cookies. Combined `Cookie`, `Authorization`, `Referer`, and `User-Agent` headers can exceed edge or Tomcat limits.
 
-Ví dụ tuyến xử lý:
+Example path:
 
 ~~~text
 Browser:
   GET /dashboard
-  Cookie: session=...; pref=...; tracking=... [nhiều dữ liệu]
-  Authorization: Bearer ... [nếu có]
+  Cookie: session=...; pref=...; tracking=... [large payload]
+  Authorization: Bearer ... [if present]
      |
      v
-Nginx/CDN proxy -> có thể reject header quá lớn
+Nginx/CDN proxy -> may reject oversized headers
      |
      v
-Tomcat Connector -> có giới hạn header độc lập
+Tomcat Connector -> enforces independent header limits
 ~~~
 
-### Cách xử lý bền vững
+### Sustainable Remediation
 
-1. Xác định **hop nào** trả 400/431 và kích thước thực của request line + headers.
-2. Tìm nguồn phình cookie/token: lặp cookie cùng tên khác Path/Domain, JWT quá dài, header debug tùy biến hoặc request target có query rất dài.
-3. Sửa thiết kế session/cookie, giảm dữ liệu trong tokens/headers nếu phù hợp.
-4. Nếu cần tăng limit, chọn **giá trị tối thiểu đủ cho workload**, kiểm tra memory/concurrency và proxy limits đồng bộ.
-5. Đặt alert theo lỗi vượt limit thay vì bỏ giới hạn hoàn toàn.
+1. Identify **which hop** returned 400/431 and measure actual request-line + header byte size.
+2. Locate the source of cookie/token bloat: duplicate cookies with differing Path/Domain, oversized JWTs, custom debug headers, or massive query strings in the request line.
+3. Fix session/cookie design and trim excess data from tokens/headers where appropriate.
+4. If limits genuinely need raising, choose the **smallest increase backed by workload data**, evaluate memory/concurrency impact, and align proxy limits too.
+5. Alert on limit-exceeded errors rather than removing caps completely.
 
-Tài liệu Tomcat lưu ý maxHttpRequestHeaderSize cao làm tăng cấp phát bộ đệm cho request processors; có thể gây thêm memory footprint theo số request đồng thời và processor reuse. Tăng từ 8 KiB lên 1 MiB trên hàng nghìn kết nối **không phải thay đổi nhỏ**. Không đặt -1/tắt giới hạn một cách tùy tiện để “chữa 400”.
+Tomcat docs warn that raising `maxHttpRequestHeaderSize` enlarges buffer allocations per request processor, increasing memory footprint across concurrent connections and processor reuse. Bumping 8 KiB to 1 MiB across thousands of connections **is not a free change**. Never set `-1` / unlimited blindly just to “fix 400.”
 
-## 11. Parameter parsing: maxPostSize không phải max request body
+## 11. Parameter Parsing: `maxPostSize` Is Not Max Request Body Size
 
-Một ngộ nhận lớn là **maxPostSize giới hạn kích thước toàn bộ mọi POST body**. Với Tomcat 10.1, thuộc tính này giới hạn số byte body được **container chuyển thành request parameters** trong những tình huống như application/x-www-form-urlencoded hoặc phần dữ liệu form tương ứng của multipart. Một API đọc JSON qua request body không chịu cùng quy tắc theo cách hiểu tổng quát đó.
+A widespread misconception is that **`maxPostSize` limits every POST request body**. In Tomcat 10.1, it limits the body bytes the **container parses into request parameters**—such as `application/x-www-form-urlencoded` or form fields inside multipart requests. APIs reading JSON directly from the request body do not follow that general assumption.
 
-Các thuộc tính có liên quan nhưng khác mục đích:
+Related attributes with distinct scopes:
 
-| Thành phần | Ví dụ | Phạm vi |
+| Setting | Example | Scope |
 |---|---|---|
-| maxPostSize | Giới hạn bytes khi parse body thành parameters | Không phải mọi JSON/binary POST |
-| maxParameterCount | Tổng số parameters được container parse | Có thể bỏ qua phần vượt hạn tùy semantics |
-| maxPartCount | Số multipart parts cho phép | Multipart, không áp cho JSON đơn |
-| maxPartHeaderSize | Header bytes tối đa của một multipart part | Không phải tổng HTTP request headers |
-| Spring servlet multipart.max-file-size | Giới hạn một uploaded file | Phụ thuộc Spring Boot resolver/config |
-| Proxy client_max_body_size hoặc tương đương | Giới hạn body ở proxy | Có thể từ chối trước Tomcat |
+| `maxPostSize` | Max bytes parsed from body into parameters | Not all JSON/binary POSTs |
+| `maxParameterCount` | Max parameters parsed by container | Excess may be ignored depending on semantics |
+| `maxPartCount` | Allowed multipart parts | Multipart only, not plain JSON |
+| `maxPartHeaderSize` | Max header bytes per multipart part | Not total HTTP request headers |
+| Spring `servlet.multipart.max-file-size` | Single uploaded file cap | Managed by Spring Boot resolver/config |
+| Proxy `client_max_body_size` or equivalent | Body cap at proxy | Can reject before Tomcat |
 
-### Không phải lúc nào quá nhiều parameters cũng trả 400 ngay
+### Too Many Parameters May Not Always Trigger 400 Immediately
 
-Một số trường hợp parameter count vượt limit có thể dẫn tới **bị bỏ qua parameters** và request vẫn đi sâu hơn nếu không có cơ chế từ chối tương ứng. Tomcat có **FailedRequestFilter** để chủ động parse và reject request khi phát hiện parameter parsing failure hoặc limits; theo tài liệu có thể trả 400.
+Under certain paths, exceeding parameter counts can result in **excess parameters being ignored** while execution continues unless strict rejection is wired. Tomcat provides **`FailedRequestFilter`** to proactively parse and reject requests upon parameter parsing errors or limit breaches, returning 400 per docs.
 
-Ví dụ đăng ký Filter ở một web.xml phù hợp Jakarta Servlet:
+Example registration in a Jakarta Servlet `web.xml`:
 
 ~~~xml
 <filter>
@@ -388,149 +388,149 @@ Ví dụ đăng ký Filter ở một web.xml phù hợp Jakarta Servlet:
 </filter-mapping>
 ~~~
 
-**Cần kiểm tra khả năng classloading, Filter order và phạm vi áp dụng theo deployment thực tế.** Tomcat lưu ý FailedRequestFilter kích hoạt việc đọc parameters, có thể tiêu thụ body với một số media types; ứng dụng gọi request.getInputStream hoặc getReader trực tiếp cần đánh giá tương tác. Nếu dùng CharacterEncodingFilter, đặt nó trước FailedRequestFilter để charset được thiết lập trước lần parse parameters đầu tiên.
+**Check classloading, Filter ordering, and scope against your real deployment.** Tomcat docs note that `FailedRequestFilter` triggers parameter reading, which can consume the body for certain media types; apps calling `request.getInputStream()` or `getReader()` directly must evaluate interactions. If using `CharacterEncodingFilter`, place it ahead of `FailedRequestFilter` so the charset is set before the first parameter parse.
 
-### Những attributes hỗ trợ chẩn đoán
+### Diagnostic Request Attributes
 
-Tomcat có thể đặt request attributes như:
+Tomcat can populate request attributes such as:
 
 ~~~text
 org.apache.catalina.parameter_parse_failed
 org.apache.catalina.parameter_parse_failed_reason
 ~~~
 
-Chúng chỉ hữu ích khi request đã đi đến phạm vi Servlet mà attributes tồn tại. **Không sử dụng chúng để chẩn đoán một request đã bị Coyote loại bỏ ngay ở request line**. Tên/giá trị attributes và danh sách reason phải theo tài liệu đúng phiên bản.
+These help only once a request reaches Servlet scope where attributes exist. **Do not look for them on requests rejected by Coyote at the request line.** Check exact attribute names and reason values in documentation for your version.
 
-## 12. Body framing: Content-Length, Transfer-Encoding và chunked
+## 12. Body Framing: `Content-Length`, `Transfer-Encoding`, and Chunked
 
-Một lỗi 400 có thể xuất phát từ **HTTP message framing**, không phải ký tự URI hay kích thước header. HTTP/1.1 có quy tắc xác định độ dài body; các tổ hợp mâu thuẫn hoặc sai định dạng có thể làm các tầng hiểu ranh giới request khác nhau.
+A 400 can also stem from **HTTP message framing**, not URI characters or header size. HTTP/1.1 defines strict body-length rules; conflicting or malformed headers cause different hops to disagree on message boundaries.
 
-Ví dụ những nhóm tình huống cần nghĩ đến:
+Scenarios to check:
 
-- Content-Length không hợp lệ hoặc nhiều giá trị mâu thuẫn.
-- Transfer-Encoding dùng cách biểu diễn không hợp lệ.
-- Chunked body có chunk size/terminator sai.
-- Header/body bị cắt giữa chừng do client hoặc proxy.
-- Một proxy đã sửa body nhưng không điều chỉnh framing tương ứng.
-- Hai tầng proxy và backend có cách phân tích request khác nhau, tạo nguy cơ **HTTP request smuggling/desynchronization**.
+- Invalid `Content-Length` or multiple conflicting `Content-Length` values.
+- Malformed `Transfer-Encoding` tokens.
+- Chunked bodies with invalid chunk sizes or terminators.
+- Headers or bodies truncated mid-flight by client or proxy.
+- A proxy rewriting a body without updating framing headers accordingly.
+- Proxy and backend parsing framing differently, creating **HTTP request smuggling/desynchronization** risks.
 
-**Không đưa ví dụ crafted payload để khai thác request smuggling trên môi trường production.** Nếu nghi ngờ desync, giữ giới hạn parser chặt, cập nhật các tầng và thực hiện kiểm thử bảo mật trong staging được cấp phép bằng công cụ phù hợp.
+**Never run crafted smuggling payloads against production.** If desync is suspected, keep parser limits strict, update components across layers, and run authorized security tests in isolated staging using appropriate tools.
 
-### Body đã được gửi hết chưa?
+### Was the Full Body Received?
 
-Để phân biệt body framing và body content:
+To distinguish framing errors from body content errors:
 
-1. Đọc error log ở reverse proxy/Tomcat về truncated request hoặc invalid framing.
-2. Đối chiếu request headers (đã redaction), expected Content-Length **theo bytes** và số bytes thực nhận.
-3. Kiểm tra client streaming library, retries và connection reuse.
-4. Nếu lỗi chỉ ở file lớn, kiểm tra proxy body limit, multipart config, timeout và maxSwallowSize đúng phạm vi.
-5. Nếu lỗi sau nhiều requests trên cùng keep-alive connection, cân nhắc framing/desync thay vì chỉ một JSON validation error.
+1. Check reverse proxy and Tomcat error logs for truncated requests or invalid framing.
+2. Compare redacted request headers, expected `Content-Length` **in bytes**, and actual bytes received.
+3. Inspect client streaming libraries, retries, and connection reuse.
+4. If failures hit only large payloads, check proxy body limits, multipart settings, timeouts, and `maxSwallowSize` in context.
+5. If failures appear mid-way through reused keep-alive connections, investigate framing/desync rather than assuming a JSON validation bug.
 
-Tomcat **maxSwallowSize** liên quan lượng body container cố đọc bỏ đi khi một upload/request bị abort theo điều kiện của Connector; nó không phải general upload size limit. Đặt quá nhỏ có thể khiến client không đọc được response theo một số tình huống; đặt vô hạn cũng có nguy cơ đọc lượng data lớn. Không tăng vô hạn khi chưa hiểu client/proxy behavior.
+Tomcat's **`maxSwallowSize`** controls how much aborted upload/request body the container drains before closing or reusing a connection; it is not a general upload size limit. Setting it too small can prevent clients from reading error responses cleanly; setting it unlimited exposes the server to draining massive streams. Never set it unlimited without understanding client/proxy behavior.
 
-## 13. Host, absolute-form request target và reverse proxy
+## 13. `Host`, Absolute-Form Request Targets, and Reverse Proxies
 
-Một HTTP/1.1 request thường có Host header. Proxy có thể thay Host/authority theo route nội bộ, sử dụng SNI của TLS hoặc forward thông tin host gốc bằng X-Forwarded-Host/Forwarded.
+HTTP/1.1 requests normally include a `Host` header. A proxy may alter `Host`/authority for internal routing, use TLS SNI, or forward original host info via `X-Forwarded-Host`/`Forwarded`.
 
 ~~~text
 Public client:  https://shop.example.test/orders
 Edge:           Host: shop.example.test
 Internal proxy: upstream http://tomcat:8080
-Tomcat:         nhận Host được proxy cấu hình chuyển tiếp
+Tomcat:         receives whichever Host the proxy forwards
 ~~~
 
-Một số request có **absolute-form target** (ví dụ khi client nói chuyện với forward proxy). Nếu host trong request line khác Host header, Tomcat 10.1 có kiểm tra về mismatch; thuộc tính **allowHostHeaderMismatch** mặc định false trong tài liệu nhánh này. Tính tương thích đã được thắt chặt ở các nhánh mới. Không bật allowHostHeaderMismatch=true để che proxy rewrite lỗi mà chưa đánh giá nguy cơ host routing và request smuggling.
+Some requests use an **absolute-form request target** (such as clients speaking to forward proxies). When the host in the request line differs from the `Host` header, Tomcat 10.1 checks for mismatches; **`allowHostHeaderMismatch`** is documented as defaulting to `false` in this branch, reflecting tighter checks in newer releases. Never enable `allowHostHeaderMismatch=true` to mask broken proxy rewrites without evaluating host-routing and request-smuggling risks.
 
-### Host header có nhiều vai trò khác nhau
+### Multiple Roles of the `Host` Header
 
-- Tomcat dùng authority/host để định tuyến virtual Host.
-- Servlet/web framework có thể dùng server name/scheme để tạo absolute URLs.
-- Reverse proxy có thể dùng Host để xác định upstream.
-- App có thể dùng forwarded headers từ **trusted proxy**, không phải tin mọi header do client tự gửi.
-- TLS SNI được xử lý ở handshake/TLS layer; **SNI mismatch không tự tương đương HTTP 400**.
+- Tomcat uses authority/host to select the virtual `Host`.
+- Servlets and web frameworks may use server name and scheme to construct absolute URLs.
+- Reverse proxies may inspect `Host` to route to an upstream.
+- Applications may honor forwarded headers from **trusted proxies**, never from arbitrary client headers.
+- TLS SNI operates during the TLS handshake; **an SNI mismatch does not automatically equal HTTP 400**.
 
-### Khi 400 chỉ xuất hiện qua proxy
+### When 400 Appears Only Through a Proxy
 
-So sánh:
+Compare:
 
-1. URL, method, Host/authority client gửi vào edge.
-2. Proxy upstream request target và Host header thực gửi Tomcat.
-3. Tomcat Connector protocol/port và parser warning.
-4. Framework forwarded-header configuration nếu app đã vào Controller.
+1. URL, method, and Host/authority sent by the client to the edge.
+2. Upstream request target and `Host` header actually sent by the proxy to Tomcat.
+3. Tomcat Connector protocol/port and parser warnings.
+4. Framework forwarded-header config if requests reach Controllers.
 
-**Không bypass WAF/ingress cho Internet client như một workaround.** Direct-to-backend test chỉ làm trong mạng/test được cấp phép, không mở public port mới để “kiểm tra cho nhanh”.
+**Never bypass WAF/ingress for Internet clients as a workaround.** Direct-to-backend tests belong strictly inside authorized private/test networks—never open public backend ports just to “check quickly.”
 
-## 14. HTTP/2: pseudo-headers, header names và lỗi stream
+## 14. HTTP/2: Pseudo-Headers, Header Names, and Stream Errors
 
-Với HTTP/2, requests không được gửi nguyên dạng HTTP/1.1 request line bằng text. Thay vào đó là frames và **pseudo-header fields** như :method, :scheme, :authority, :path, cùng header regular theo quy tắc HTTP/2.
+In HTTP/2, requests do not travel as plain-text HTTP/1.1 request lines. Instead, they use binary frames and **pseudo-header fields** (`:method`, `:scheme`, `:authority`, `:path`) alongside regular headers following HTTP/2 syntax rules.
 
-Những vấn đề có thể gặp:
+Potential issues:
 
-- Header names không hợp lệ hoặc sử dụng uppercase khi protocol yêu cầu lowercase.
-- Pseudo-header thiếu, trùng hoặc xuất hiện sai vị trí.
-- :authority/:path không hợp lệ hoặc host/authority có mâu thuẫn.
-- Request header count/size vượt giới hạn HTTP/2 Connector.
-- Client, proxy và Tomcat chuyển từ HTTP/2 sang HTTP/1.1 sai cách.
-- HTTP/2 frame/protocol error khiến **stream reset hoặc connection error**, không nhất thiết trả response status 400.
+- Invalid header names or uppercase characters where lowercase is mandatory.
+- Missing, duplicate, or out-of-order pseudo-headers.
+- Invalid `:authority`/`:path` or conflicting `host` vs. `:authority`.
+- Request header count/size breaching HTTP/2 Connector limits.
+- Client, proxy, and Tomcat translating between HTTP/2 and HTTP/1.1 inconsistently.
+- HTTP/2 framing/protocol errors triggering **stream resets or connection errors**, without necessarily emitting an HTTP 400 status.
 
-Tomcat HTTP/2 UpgradeProtocol có các giới hạn riêng và **kế thừa một số thuộc tính** từ HTTP Connector, ví dụ maxHttpRequestHeaderSize, maxParameterCount và multipart-related settings theo tài liệu phiên bản. Đừng áp nguyên mô hình raw HTTP/1.1 header bytes cho một HTTP/2 HPACK flow (HTTP/3 mới dùng QPACK); giá trị báo cáo ở tầng HTTP/2 có thể liên quan dạng đã giải nén và cấu trúc stream.
+Tomcat's HTTP/2 `UpgradeProtocol` enforces its own limits while **inheriting several attributes** from the HTTP Connector, such as `maxHttpRequestHeaderSize`, `maxParameterCount`, and multipart settings per version docs. Avoid applying raw HTTP/1.1 header byte math directly to HTTP/2 HPACK flows (HTTP/3 uses QPACK); HTTP/2 header limits typically measure decompressed header structures and stream framing.
 
-### So sánh giao thức để cô lập lỗi
+### Comparing Protocols to Isolate Issues
 
 ~~~bash
-# Trong staging, nếu curl được build với HTTP/2:
+# In staging, if curl is built with HTTP/2 support:
 curl --http1.1 -sv -o /dev/null https://api.example.test/health
 curl --http2   -sv -o /dev/null https://api.example.test/health
 ~~~
 
-Nếu HTTP/1.1 thành công còn HTTP/2 thất bại, kiểm tra ALPN, TLS termination, ingress HTTP/2 config, pseudo-headers và proxy bridging. Không kết luận Tomcat có lỗi chỉ vì browser dùng HTTP/2 còn một curl mặc định dùng HTTP/1.1; có thể **hai đường đi hoặc hai protocol stacks khác nhau**.
+If HTTP/1.1 succeeds while HTTP/2 fails, check ALPN, TLS termination, ingress HTTP/2 settings, pseudo-headers, and proxy protocol translation. Do not blame Tomcat solely because browsers use HTTP/2 while default `curl` uses HTTP/1.1; **different paths or protocol stacks may be involved**.
 
-Nếu TLS handshake thất bại trước khi HTTP request hình thành, không nên gán kết quả đó thành 400; xem certificate, TLS version, ALPN và upstream scheme riêng.
+If the TLS handshake fails before any HTTP request exists, do not misclassify it as 400; inspect certificates, TLS versions, ALPN, and upstream schemes separately.
 
-## 15. Multipart/form-data: boundary, part headers và limit
+## 15. `multipart/form-data`: Boundaries, Part Headers, and Limits
 
-Một multipart request có **Content-Type: multipart/form-data; boundary=...** và body chứa nhiều parts. Mỗi part có thể có Content-Disposition, Content-Type, filename và bytes của file. Khi boundary sai hoặc body bị cắt, multipart parser có thể thất bại **sau khi** Tomcat đã chấp nhận HTTP request line/header.
+A multipart request uses **`Content-Type: multipart/form-data; boundary=...`** with a body split into parts. Each part can carry `Content-Disposition`, `Content-Type`, filename, and binary bytes. If boundaries mismatch or the body truncates, the multipart parser fails **after** Tomcat already accepted the HTTP request line and headers.
 
-Các nhóm lỗi phổ biến:
+Common failures:
 
-- Client tự đặt Content-Type: multipart/form-data nhưng **quên boundary**.
-- Client gửi boundary trong header nhưng body sử dụng marker khác.
-- Client tự đặt Content-Length không tương ứng bytes thực.
-- Proxy cắt/giới hạn request trước Tomcat.
-- Số parts vượt giới hạn hoặc header của một part quá lớn.
-- Multipart size limit của Spring Boot/Servlet thấp hơn kích thước upload.
-- Multipart resolver, Filter hoặc app cố đọc request body nhiều lần.
+- Client manually sets `Content-Type: multipart/form-data` yet **omits the boundary**.
+- Header boundary mismatches the delimiter inside the body.
+- Client hardcodes an inaccurate `Content-Length`.
+- Proxy truncates or rejects the body before Tomcat.
+- Part count exceeds limit or a single part's headers are too large.
+- Spring Boot/Servlet multipart limits are lower than the upload size.
+- A multipart resolver, Filter, or app reads the request body twice.
 
-### Để HTTP client tự dựng boundary
+### Let the HTTP Client Build the Boundary
 
 ~~~bash
-# Chỉ gửi file thử nghiệm không nhạy cảm vào staging được cấp quyền.
+# Send only non-sensitive test files to authorized staging endpoints.
 curl -i \
   -F "name=sample" \
   -F "file=@./sample.txt;type=text/plain" \
   http://127.0.0.1:8080/upload
 ~~~
 
-curl với -F sẽ tự tạo multipart boundary. **Không** bổ sung thủ công Content-Type: multipart/form-data vào lệnh trên, vì có thể làm mất phần boundary do curl cần thiết lập. Nếu framework trả 400, đọc exception và xác minh actual Content-Type, số parts, size, thư mục temp và app-specific validation.
+`curl -F` generates the multipart boundary automatically. **Do not** manually pass `-H 'Content-Type: multipart/form-data'` alongside `-F`, as that drops the boundary parameter `curl` needs to include. If the framework returns 400, read the exception and verify actual `Content-Type`, part count, sizes, temp directory, and app validation.
 
-### Giới hạn độc lập
+### Independent Limits
 
-Tomcat có maxParameterCount, maxPartCount, maxPartHeaderSize và maxPostSize với phạm vi khác nhau; Spring Boot có các multipart options như max-file-size, max-request-size và file-size-threshold theo phiên bản. Ingress cũng có request body max size. Không tăng tất cả các tham số để chữa một ca 400; **xác định tên limit đã bị chạm**.
+Tomcat defines `maxParameterCount`, `maxPartCount`, `maxPartHeaderSize`, and `maxPostSize` with distinct scopes; Spring Boot adds multipart options like `max-file-size`, `max-request-size`, and `file-size-threshold` depending on version. Ingresses impose body size limits too. Never raise every knob blindly to fix a 400; **identify the exact limit that tripped**.
 
-Nếu số parts hoặc parameters bị bỏ qua theo một số đường parse, FailedRequestFilter hoặc validation ở application có thể cần để bảo đảm request bị từ chối thay vì silently thiếu dữ liệu. Hãy xem cả memory impact khi tăng parts/part header sizes và connection concurrency.
+When excess parts or parameters might be silently dropped under some parsing paths, `FailedRequestFilter` or explicit application checks can enforce strict rejection instead of silently missing fields. Also factor in memory overhead when raising part counts, part header limits, and concurrency.
 
-## 16. Spring MVC và application trả 400 dù HTTP request hoàn toàn hợp lệ
+## 16. Spring MVC and Application 400s on Valid HTTP Requests
 
-Khi request line/headers/body framing đã hợp lệ, Spring MVC có thể nhận request và trả 400 vì:
+Even with syntactically valid request lines, headers, and body framing, Spring MVC can return 400 for:
 
-- Request body JSON sai cú pháp (ví dụ dấu phẩy cuối theo parser không hỗ trợ).
-- JSON đúng cú pháp nhưng không map được sang DTO vì type mismatch.
-- Thiếu required request parameter, path variable hoặc header mà handler yêu cầu.
-- Bean Validation không đạt điều kiện @NotNull, @Size, @Min, v.v.
-- Một converter không đọc được media type/content phù hợp, hoặc custom exception handler map thành 400.
-- Business validation được ứng dụng chủ động thiết kế trả 400.
+- Malformed JSON body (e.g. trailing commas unsupported by the parser).
+- Valid JSON that fails DTO deserialization due to type mismatch.
+- Missing required request parameter, path variable, or header expected by the handler.
+- Bean Validation failures (`@NotNull`, `@Size`, `@Min`, etc.).
+- Unreadable media type/converter failures, or custom exception handlers mapping errors to 400.
+- Business validation intentionally designed to return 400.
 
-Ví dụ endpoint:
+Example endpoint:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -550,54 +550,54 @@ public final class OrderController {
     @PostMapping("/api/orders")
     public ResponseEntity<Void> create(
             @Valid @RequestBody CreateOrderRequest input) {
-        // Lưu đơn hàng trong service thực, không phải ví dụ này.
+        // Persist order in a real service, omitted here.
         return ResponseEntity.accepted().build();
     }
 }
 ~~~
 
-Đây là ví dụ cho Spring Boot nhánh Jakarta (ví dụ Boot 3.x) và cần dependency validation tương thích. Method trả 202 vì bài minh họa luồng nhận input, không phải một API orders production. Khi DTO không hợp lệ, lỗi có thể được Spring xử lý thành 400, **nhưng đây là application-layer 400 chứ không phải Coyote parser 400**.
+This targets Jakarta-based Spring Boot (e.g. Boot 3.x) with the validation starter. It returns 202 simply to illustrate input handling rather than a full production orders API. When DTO validation fails, Spring maps it to 400—**an application-layer 400, not a Coyote parser 400**.
 
-### Hai dạng request lỗi cần tách biệt
+### Two Failure Patterns to Separate
 
 ~~~text
-Case A: GET /items?filter={"x":1}  (raw request target không hợp lệ)
-  -> Có thể bị Connector từ chối
-  -> Controller/ExceptionHandler không chạy
+Case A: GET /items?filter={"x":1}  (invalid raw request target)
+  -> Can be rejected by Connector
+  -> Controller/ExceptionHandler never runs
 
-Case B: POST /api/orders với JSON {"quantity": "wrong"}
-  -> HTTP parsing thành công
-  -> Spring MVC body conversion/validation thất bại
-  -> Controller method có thể chưa được gọi, nhưng framework có log exception
+Case B: POST /api/orders with JSON {"quantity": "wrong"}
+  -> HTTP parsing succeeds
+  -> Spring MVC body conversion/validation fails
+  -> Controller method may not execute, yet framework logs the exception
 ~~~
 
-Trong Case B, một servlet Filter có thể thấy request, nhưng Controller method chưa chắc được thực thi vì argument conversion xảy ra trước khi method được gọi.
+In Case B, a Servlet Filter still observes the request, even though the Controller method itself does not run because argument binding fails before method invocation.
 
-### Tránh log dữ liệu bí mật để tìm lỗi JSON
+### Avoid Logging Secrets When Debugging JSON Errors
 
-Structured error nên bao gồm **request ID, safe field name, error code và client guidance**, không trả stack trace hoặc raw body có password. Một global exception handler có thể chuyển lỗi thành Problem Details theo chuẩn API, nhưng không được **nuốt lỗi parser ở Connector** vì những requests đó chưa vào Spring.
+Structured error logs should record **request ID, safe field name, error code, and client guidance**, never raw stack traces or unredacted bodies containing passwords. A global exception handler can emit standard Problem Details responses, yet it can never **intercept Connector parser 400s** because those requests never enter Spring.
 
-## 17. CORS, CSRF, auth và route mismatch thường bị gắn nhầm là 400
+## 17. CORS, CSRF, Auth, and Route Mismatches Misdiagnosed as 400
 
-Không nên mặc định mọi thất bại khi frontend gọi API là invalid request parsing. Ví dụ:
+Do not assume every frontend API failure is request-parsing 400. Examples:
 
-| Tình huống | Thường thể hiện | Kiểm tra |
+| Situation | Typical presentation | Check |
 |---|---|---|
-| Browser preflight OPTIONS không được phép | CORS error trong browser, đôi khi 403/4xx | Origin, allowed methods/headers, proxy OPTIONS |
-| CSRF token thiếu hoặc sai | Thường 403 theo security config | CSRF policy, session/cookies |
-| Authentication token thiếu/hết hạn | 401 hoặc redirect tùy stack | WWW-Authenticate, login filter |
-| Authorization không đủ | 403 | Role/scope/tenant/object policy |
-| Context path hoặc Servlet mapping sai | 404 hoặc application routing error | Host/Context/Servlet mapping |
-| JSON không deserialize được | Thường 400 từ MVC | Exception resolver, DTO |
-| Proxy trả HTML 400 | Có thể edge parser/WAF | Proxy logs, upstream status |
+| Browser preflight `OPTIONS` denied | Browser CORS error, sometimes 403/4xx | Origin, allowed methods/headers, proxy `OPTIONS` |
+| Missing or wrong CSRF token | Usually 403 per security config | CSRF policy, session/cookies |
+| Missing/expired auth token | 401 or redirect depending on stack | `WWW-Authenticate`, login filter |
+| Insufficient authorization | 403 | Role, scope, tenant, object policy |
+| Wrong Context path or Servlet mapping | 404 or application routing error | Host/Context/Servlet mappings |
+| JSON deserialization failure | Usually 400 from MVC | Exception resolver, DTO |
+| Proxy returns HTML 400 | Likely edge parser or WAF | Proxy logs, upstream status |
 
-Một JavaScript client có thể in **CORS error** ngay cả khi underlying response là 400 do proxy và response thiếu Access-Control-Allow-Origin. Khi đó có **hai vấn đề**: nguồn 400 và lỗi trình duyệt không cho script đọc response. Xem network tab và proxy logs, không chỉ thông điệp “blocked by CORS”.
+A JavaScript client can also log a **CORS error** when the underlying response is a proxy-generated 400 lacking `Access-Control-Allow-Origin`. Here **two issues coexist**: the source of the 400 and the browser blocking script access to the error response. Check the browser Network tab and proxy logs rather than stopping at “blocked by CORS.”
 
-## 18. Tomcat logging: parser error có thể bị giới hạn tần suất
+## 18. Tomcat Logging: Parser Errors Can Be Rate-Limited
 
-Khi Coyote thấy malformed request line hoặc header, log thường xuất hiện ở các logger thuộc **org.apache.coyote.http11** hoặc các lớp parsing liên quan. Để hạn chế log flooding từ malformed requests trên Internet, Tomcat có cơ chế **UserDataHelper** điều chỉnh cách log/suppression của một số lỗi do dữ liệu không hợp lệ.
+When Coyote rejects a malformed request line or header, warnings appear under **`org.apache.coyote.http11`** or related parser loggers. To protect logs from Internet-facing malformed-request floods, Tomcat uses **`UserDataHelper`** to throttle or suppress repeated invalid-input warnings.
 
-Ví dụ log minh họa (không phải output bắt buộc của một bản Tomcat):
+Illustrative log (exact output varies by Tomcat version):
 
 ~~~text
 WARN ... Error parsing HTTP request header
@@ -606,25 +606,25 @@ java.lang.IllegalArgumentException:
 Note: further occurrences ... may be logged at DEBUG
 ~~~
 
-**Không dựa vào việc một lỗi chỉ xuất hiện một lần để kết luận nó chỉ xảy ra một lần**; log có thể suppress/sampling. Tomcat có system properties liên quan org.apache.juli.logging.UserDataHelper.* tùy version, nhưng bật verbose logging trong production có thể gây log flood và ghi thông tin request nhạy cảm.
+**Never assume an error happened only once because it appeared once in logs**; subsequent hits may be suppressed or downgraded. Tomcat exposes `org.apache.juli.logging.UserDataHelper.*` system properties depending on version, though enabling verbose parser logs in production risks log flooding and recording sensitive request data.
 
-### Các nguồn tín hiệu nên kết hợp
+### Signals to Combine
 
-- Proxy/access log: response status, upstream status, request time, upstream address và request ID.
-- Tomcat AccessLogValve: status/request processing theo điều kiện logging thực tế.
-- Coyote parser logs: reason invalid method/target/header, header limit hoặc Host.
-- Container/framework logs: parameter parsing, multipart, Spring HttpMessageNotReadableException, validation exception.
-- Metrics: tỉ lệ 400 trên từng instance/protocol/route, số header-limit errors và mốc deploy/proxy change.
+- Proxy/access logs: client status, upstream status, timestamps, upstream address, and request ID.
+- Tomcat `AccessLogValve`: status and request duration as configured.
+- Coyote parser logs: invalid method/target/header reason, header limits, or `Host` errors.
+- Container/framework logs: parameter parsing, multipart, Spring `HttpMessageNotReadableException`, validation exceptions.
+- Metrics: 400 rates per instance/protocol/route, header-limit error counts, and deploy/proxy change markers.
 
-**Nếu Coyote từ chối request trước Servlet**, một Filter tự thêm correlation ID không thể chạy; tạo ID tin cậy sớm ở edge/proxy, kết hợp thời gian, source socket và instance identity để truy dấu. Tránh tin request ID do client tự cung cấp mà không kiểm tra độ dài/ký tự để chống log injection.
+**When Coyote rejects a request before Servlets**, an application Filter that generates correlation IDs never runs; assign trusted IDs early at the edge/proxy and combine timestamps, source sockets, and instance identities for correlation. Never trust arbitrary client-supplied request IDs without length and character sanitization to prevent log injection.
 
-### Vì sao AccessLogValve không luôn có request URI?
+### Why `AccessLogValve` Does Not Always Show a Request URI
 
-Access log của container có thể ghi lỗi nhận được ở mức Connector, nhưng request target có thể chưa parse xong hoặc một trường log không có giá trị đáng tin. Hơn nữa, một request bị WAF/proxy từ chối **không hề đến Tomcat** nên AccessLogValve sẽ không ghi. Không suy “không có URI ở Tomcat” thành “client không gửi request”.
+Container access logs may record a Connector-level error when the request target was never parsed cleanly, leaving URI fields blank or placeholder values. Moreover, requests blocked by WAF/proxy **never reach Tomcat**, so `AccessLogValve` has no record at all. Never interpret “no URI in Tomcat logs” as “the client never sent a request.”
 
-## 19. Thiết kế log cho điều tra 400 mà không rò rỉ dữ liệu
+## 19. Designing Logs for 400 Diagnostics Without Data Leaks
 
-Các trường tối thiểu hữu ích:
+Minimum useful fields:
 
 ~~~text
 timestamp_utc
@@ -632,31 +632,31 @@ edge_request_id / proxy_request_id
 instance_id / pod_name / connector_port
 client_protocol / upstream_protocol
 method
-safe_route_label (nếu biết)
+safe_route_label (if known)
 status (client-facing) / upstream_status
-request_line_length / header_bytes / header_count (nếu thu thập được)
-parser_error_category (không chứa raw credential)
+request_line_length / header_bytes / header_count (if captured)
+parser_error_category (containing no raw credentials)
 duration / upstream_connect_time
 app_trace_present = true/false
 ~~~
 
-Các tên trên là **schema gợi ý**, không phải metrics tự có ở mọi Tomcat/ingress. Đặc biệt, parser_error_category có thể chỉ có trong server logs và không được hiển thị qua request object.
+These field names represent a **suggested schema**, not built-in metrics across every Tomcat or ingress setup. In particular, `parser_error_category` may live only in server logs rather than request attributes.
 
-### Bảo vệ dữ liệu trong logs
+### Protecting Sensitive Data in Logs
 
-- **Không** log đầy đủ Authorization, Cookie, session IDs, private query values hoặc multipart payload.
-- URL path/query cũng có thể chứa PII: chỉ ghi route template và hashed/safe sampled value khi phù hợp.
-- Không bật connector debug vô thời hạn cho toàn bộ traffic.
-- Đặt retention, ACL, masking/redaction và sampling cho log của WAF/proxy/Tomcat.
-- Nếu raw packet capture thực sự cần thiết, chỉ thực hiện trong môi trường được cấp quyền; TLS sẽ mã hóa payload trên wire, và decrypted captures có rủi ro dữ liệu cao.
+- **Never** log full `Authorization`, `Cookie`, session IDs, private query values, or multipart payloads.
+- URL paths and queries can carry PII: log route templates and hashed or safe sampled values when appropriate.
+- Never leave connector debug logging enabled indefinitely across all traffic.
+- Enforce retention, ACLs, masking/redaction, and sampling across WAF, proxy, and Tomcat logs.
+- If raw packet captures are genuinely unavoidable, run them strictly in authorized environments; TLS encrypts wire payloads, and decrypted captures carry high data-exposure risk.
 
-Mục tiêu là đủ bằng chứng để biết **hop, loại lỗi, giới hạn và thời điểm**, không phải lưu toàn bộ nội dung của request bị lỗi.
+The goal is enough evidence to know **hop, error category, limit, and timestamp**—not storing full failing request contents.
 
-## 20. Reproduce 400 an toàn bằng curl
+## 20. Reproducing 400 Safely with `curl`
 
-Các lệnh sau giả định **một môi trường staging/localhost do bạn sở hữu**, endpoint thực có thể khác. Chúng chủ yếu xác minh client encoding và vị trí lỗi; không cố gửi những request giả lập tấn công vào production.
+These commands assume **a staging or localhost environment you control**; actual endpoints vary. They verify client encoding and failure location; never send attack-like payloads to production.
 
-### A. Gửi query value Unicode hoặc JSON đã encode
+### A. Sending Encoded Unicode or JSON Query Values
 
 ~~~bash
 curl -sv --get \
@@ -664,18 +664,18 @@ curl -sv --get \
   'http://127.0.0.1:8080/search'
 ~~~
 
-Tùy chọn --data-urlencode encode query parameter value thay vì tự ghép JSON raw vào URL. Nếu app trả 404 vì không có /search, đó là chuyện routing của demo, không chứng minh parser lỗi. Đối chiếu request target qua verbose output ở môi trường test và application value sau decode.
+`--data-urlencode` encodes the query parameter value instead of splicing raw JSON into the URL. If the app returns 404 because `/search` does not exist, that reflects demo routing rather than a parser error. Compare the transmitted request target in verbose output with the decoded value inside the test app.
 
-### B. Kiểm tra path encoding mà không để client tự chuẩn hóa mất dấu vết
+### B. Testing Path Encoding Without Client-Side Normalization
 
 ~~~bash
 curl -sv --path-as-is \
   'http://127.0.0.1:8080/items/a%2Fb'
 ~~~
 
-Tùy chọn --path-as-is yêu cầu curl không tự loại bỏ một số dot segments như thường lệ; nó **không vô hiệu hóa toàn bộ URL validation/escaping của curl** và không bảo đảm mọi ký tự raw được gửi nguyên vẹn. Request encoded slash có thể bị Tomcat reject theo policy, hoặc được proxy xử lý trước; phải xem cùng route ở các tầng.
+`--path-as-is` tells `curl` not to collapse dot segments automatically; it **does not disable all `curl` URL validation/escaping** and does not guarantee arbitrary raw characters pass verbatim. Encoded slashes may be rejected by Tomcat policy or decoded earlier by a proxy; test the same route at each hop.
 
-### C. Gửi JSON body để xác định lỗi framework
+### C. Sending a JSON Body to Isolate Framework Errors
 
 ~~~bash
 curl -si \
@@ -684,35 +684,35 @@ curl -si \
   'http://127.0.0.1:8080/api/orders'
 ~~~
 
-Nếu JSON hợp lệ được xử lý, tiếp theo có thể thử **DTO validation** bằng giá trị không hợp lệ trên staging và xem exception resolver. Đừng tự sửa Content-Length hoặc Transfer-Encoding khi gửi request từ curl; để HTTP client tạo framing chuẩn.
+Once valid JSON works, test **DTO validation** with invalid field values in staging and inspect the exception resolver. Never hand-craft `Content-Length` or `Transfer-Encoding` in `curl`; let the HTTP client generate valid framing.
 
-### D. So sánh có cookie và không cookie
+### D. Comparing With and Without Cookies
 
 ~~~bash
-# Không có session cookie:
+# Without session cookie:
 curl -sv 'http://127.0.0.1:8080/dashboard'
 
-# Cookie thử nghiệm, không phải credential thực:
+# Test cookie, not a real credential:
 curl -sv -H 'Cookie: test_session=example' \
   'http://127.0.0.1:8080/dashboard'
 ~~~
 
-Không copy cookie thật từ browser vào terminal logs hoặc ticket. Nếu chỉ browser lỗi 400, đo **kích thước Cookie header tại edge** bằng phương pháp instrumentation an toàn; một cookie thử nghiệm nhỏ chưa tái hiện được oversized Cookie header.
+Never copy real browser cookies into terminal history or tickets. If only real browsers hit 400, measure **`Cookie` header byte size at the edge** via safe instrumentation; a tiny test cookie will not reproduce oversized header failures.
 
-### E. Chỉ dùng chế độ trace khi kiểm soát dữ liệu
+### E. Using Trace Mode Only with Controlled Test Data
 
 ~~~bash
-# Trên staging, trace có thể chứa request headers và payload.
+# In staging, traces can record request headers and payloads.
 curl --trace-ascii /tmp/request-trace.txt \
   --get --data-urlencode 'q=demo' \
   'http://127.0.0.1:8080/search'
 ~~~
 
-Trace file cần được bảo vệ và xóa đúng retention; **không dùng lệnh này với login token, cookie thật hoặc dữ liệu cá nhân**. Với HTTPS, curl trace có thể chứa request đã giải mã ở phía client; không coi nó an toàn chỉ vì kết nối TLS được mã hóa khi đi qua mạng.
+Protect trace files and delete them per retention policy; **never run this with real login tokens, real cookies, or personal data**. With HTTPS, `curl` trace output contains decrypted client-side plaintext; never assume it is safe just because TLS encrypts the wire.
 
-## 21. Cách xác nhận proxy hay Tomcat trả 400
+## 21. Confirming Whether the Proxy or Tomcat Returned 400
 
-Đối với Nginx/ingress hoặc reverse proxy tương tự, một access log có thể cung cấp:
+In Nginx/ingress or similar reverse proxies, access logs may show:
 
 ~~~text
 client_status=400
@@ -720,9 +720,9 @@ upstream_status=-
 upstream_addr=-
 ~~~
 
-Các trường trên là **ví dụ minh họa schema**, không phải format sẵn có ở mọi proxy. Giá trị upstream_status rỗng/gạch ngang thường gợi ý proxy chưa nhận response HTTP từ upstream; cần xem proxy version, failure cases và error log trước khi kết luận tuyệt đối.
+These field names are **illustrative schema examples**, not universal built-in defaults. Empty or `-` upstream statuses usually suggest the proxy never received an HTTP response from upstream; confirm proxy version, failure modes, and error logs before concluding.
 
-So sánh với:
+Compare with:
 
 ~~~text
 client_status=400
@@ -730,42 +730,42 @@ upstream_status=400
 upstream_addr=10.2.0.17:8080
 ~~~
 
-Điều này gợi ý upstream đã gửi 400, nhưng upstream có thể là thêm một gateway khác, không nhất thiết Tomcat. Truy dấu **toàn bộ chuỗi hop**, nhất là hệ thống có CDN → WAF → ingress → service mesh → Tomcat.
+This suggests the upstream returned 400, though the immediate upstream could be another gateway rather than Tomcat directly. Trace the **entire hop chain**, especially across CDN → WAF → ingress → service mesh → Tomcat.
 
-### Cách đối chiếu đúng
+### Proper Correlation Steps
 
-1. Lấy cùng một request ID/timestamp và public URL.
-2. Tìm edge/proxy log, client status và upstream status/address.
-3. Tìm log của **đúng Tomcat instance** mà proxy đã gọi; không grep một Pod khác.
-4. Nếu Tomcat có parser warning, kiểm tra loại lỗi và connector port/protocol.
-5. Nếu ứng dụng có request trace, kiểm tra validation/exception resolver.
-6. So sánh request target/Host/headers giữa hop theo **mô hình redacted**, không truyền raw credential.
-7. Thử request tương đương trên staging ở các tầng được phép, không làm bypass security policy trên production.
+1. Grab one request ID/timestamp and public URL.
+2. Check edge/proxy logs for client status and upstream status/address.
+3. Check logs of the **exact Tomcat instance** dialed by the proxy; never grep a different Pod.
+4. If Tomcat logged a parser warning, check error type, connector port, and protocol.
+5. If the app logged a request trace, check validation and exception resolvers.
+6. Compare **redacted** request targets, `Host`, and headers across hops without exposing raw credentials.
+7. Test the equivalent request in staging across authorized layers without bypassing production security controls.
 
-Nếu edge trả 400 và không forward, thay server.xml trên Tomcat sẽ **không có tác dụng**. Nếu Tomcat từ chối trước Filter, sửa @ControllerAdvice cũng **không có tác dụng**. Đây là nguyên tắc tiết kiệm thời gian nhất trong điều tra 400.
+If the edge returns 400 without forwarding, editing Tomcat's `server.xml` **will have zero effect**. If Tomcat rejects before Filters, editing `@ControllerAdvice` **will have zero effect**. That distinction saves more time than any other step in 400 triage.
 
-## 22. Các giới hạn Tomcat nên đọc trước khi sửa cấu hình
+## 22. Tomcat Limits to Check Before Editing Configuration
 
-Đọc đúng **Connector đang phục vụ request**. Một Tomcat instance có thể có Connector HTTP/1.1 8080, HTTPS 8443, AJP hoặc HTTP/2 integration; cấu hình của một Connector không thay thế mọi Connector khác. Với Spring Boot embedded Tomcat, các properties/customizers có thể ghi đè cấu hình gốc.
+Inspect the **exact Connector serving the request**. One Tomcat instance can host HTTP/1.1 8080, HTTPS 8443, AJP, or HTTP/2; changing one Connector does not affect others. In Spring Boot embedded Tomcat, properties or customizers can override defaults.
 
-| Nhóm | Thuộc tính cần kiểm tra | Điều phải xác minh |
+| Category | Attributes to inspect | What to verify |
 |---|---|---|
-| Parser và URL | relaxedPathChars, relaxedQueryChars | Có character nào đang được cho phép ngoài chuẩn? |
-| URI decoding | URIEncoding, useBodyEncodingForURI | Decode đúng path/query/form? |
-| Encoded separators | encodedSolidusHandling, encodedReverseSolidusHandling | Policy cho %2F, %5C và proxy normalization |
-| Header syntax | rejectIllegalHeader (nhánh có hỗ trợ) | Đầu vào illegal bị reject/ignore theo version |
-| Host | allowHostHeaderMismatch (nhánh có hỗ trợ) | Proxy đã sửa Host/authority đúng chưa? |
-| Header size | maxHttpRequestHeaderSize, maxHttpHeaderSize | Byte limit thực và memory impact |
-| Header count | maxHeaderCount, maxCookieCount | Số field/cookies, không phải chỉ bytes |
-| Parameters | maxParameterCount, maxPostSize | Parameter parsing và chính sách FailedRequestFilter |
-| Multipart | maxPartCount, maxPartHeaderSize, MultipartConfig | Part count/header/size, resolver và quota |
-| Body framing | maxSwallowSize, request upload timeout | Tình huống aborted upload, không nhầm JSON body limit |
-| Protocol | HTTP/2 UpgradeProtocol, TLS/ALPN | Có mismatch ở ingress/proxy hay không? |
+| Parser and URLs | `relaxedPathChars`, `relaxedQueryChars` | Are any non-standard raw characters allowed? |
+| URI decoding | `URIEncoding`, `useBodyEncodingForURI` | Are paths/queries/forms decoded properly? |
+| Encoded separators | `encodedSolidusHandling`, `encodedReverseSolidusHandling` | Policy for `%2F`, `%5C`, and proxy normalization |
+| Header syntax | `rejectIllegalHeader` (where supported) | Whether illegal input is rejected/ignored by version |
+| `Host` | `allowHostHeaderMismatch` (where supported) | Does proxy forward matching `Host`/authority? |
+| Header size | `maxHttpRequestHeaderSize`, `maxHttpHeaderSize` | Actual byte cap and memory impact |
+| Header count | `maxHeaderCount`, `maxCookieCount` | Field/cookie counts, not just byte sizes |
+| Parameters | `maxParameterCount`, `maxPostSize` | Parameter parsing and `FailedRequestFilter` policy |
+| Multipart | `maxPartCount`, `maxPartHeaderSize`, `MultipartConfig` | Part counts/headers/sizes, resolver, and quotas |
+| Body framing | `maxSwallowSize`, upload timeouts | Aborted upload handling, distinct from JSON body limits |
+| Protocol | HTTP/2 `UpgradeProtocol`, TLS/ALPN | Mismatch at ingress or proxy? |
 
-### Ví dụ external Tomcat Connector có giới hạn cụ thể
+### External Tomcat Connector Example with Explicit Limits
 
 ~~~xml
-<!-- server.xml ví dụ cho HTTP/1.1 nội bộ, phải đánh giá trước production. -->
+<!-- Example internal HTTP/1.1 server.xml fragment; review before production. -->
 <Connector port="8080"
            protocol="HTTP/1.1"
            URIEncoding="UTF-8"
@@ -775,383 +775,383 @@ Nếu edge trả 400 và không forward, thay server.xml trên Tomcat sẽ **kh�
            maxParameterCount="10000" />
 ~~~
 
-Những con số chỉ minh họa: tăng header limit từ mặc định làm tăng memory overhead; **không đặt các giá trị trên chỉ vì người dùng báo 400**. Proxy vẫn có thể giới hạn 8 KiB và từ chối trước, nên chỉ sửa Tomcat không thay đổi hành vi client-facing.
+These numbers are illustrative: raising header limits above defaults increases per-processor memory footprint; **never apply these numbers blindly just because users report 400**. Proxies may still enforce 8 KiB caps and reject requests upstream, leaving Tomcat-only edits ineffective.
 
-### Khi nào cân nhắc relaxedQueryChars?
+### When to Consider `relaxedQueryChars`
 
-Tomcat 10.1 hỗ trợ relaxedQueryChars/relaxedPathChars cho một tập ký tự raw nhất định, ví dụ bracket, brace và dấu pipe; không phải cơ chế cho phép mọi ký tự hoặc bytes tùy ý. Nếu bạn phải hỗ trợ legacy clients không thể sửa ngay, có thể cân nhắc **allowlist tối thiểu ở query và thử nghiệm bảo mật đầy đủ**. Vẫn nên ưu tiên sửa client gửi percent-encoding đúng chuẩn.
+Tomcat 10.1 allows configuring `relaxedQueryChars`/`relaxedPathChars` for a small set of characters like brackets, braces, and pipes—not arbitrary bytes. If you must temporarily support legacy clients that cannot be patched immediately, consider a **minimal query-only allowlist paired with a full security review**. Fixing clients to percent-encode properly remains the preferred solution.
 
-**Không** dùng relaxedPathChars để cho phép các ký tự nguy hiểm vượt qua normalization và route authorization. Không thể nới parser ở Tomcat rồi mặc định WAF, proxy, cache và framework sẽ hiểu URL theo cùng cách.
+**Never** use `relaxedPathChars` to push unsafe characters past normalization and route authorization. Relaxing Tomcat's parser does not guarantee WAFs, proxies, caches, and frameworks interpret the URL identically.
 
-## 23. Tình huống A: query chứa JSON raw, Connector trả 400
+## 23. Scenario A: Raw JSON in Query String, Connector Returns 400
 
-**Bối cảnh:** Một client legacy gửi filter JSON như một chuỗi raw trong query, ví dụ:
+**Context:** A legacy client sends a JSON filter raw in the query string, e.g.:
 
 ~~~text
 GET /search?filter={"status":"NEW"} HTTP/1.1
 Host: api.example.test
 ~~~
 
-Sau khi nâng cấp Tomcat hoặc thêm proxy chặt hơn, endpoint trả 400, trong khi request dùng query đơn giản vẫn thành công.
+After upgrading Tomcat or tightening proxy rules, this endpoint returns 400 while simple query strings still succeed.
 
-**Các giả thuyết phải phân biệt:**
+**Hypotheses to separate:**
 
-- Ký tự raw như brace/quote không hợp lệ theo HTTP request target grammar được Connector chấp nhận.
-- Proxy đã reject request trước Tomcat.
-- Client mới đang encode khác client cũ.
-- Server trả application-level 400 vì filter JSON không đúng format, **nếu request đã qua parser**.
+- Raw characters like braces/quotes violate the request-target grammar accepted by the Connector.
+- The proxy rejected the request before Tomcat.
+- Newer client builds encode differently than older ones.
+- The app returned an application-level 400 for invalid filter JSON, **if the request passed parsing**.
 
-**Bằng chứng:** nếu Coyote log “Invalid character found in the request target” đúng instance/timestamp và application trace không xuất hiện, 400 nhiều khả năng đến từ Tomcat parser. Nếu edge upstream_status trống, có thể do proxy.
+**Evidence:** if Coyote logs “Invalid character found in the request target” on that exact instance/timestamp and no app trace exists, Tomcat's parser likely generated the 400. If edge `upstream_status` is empty, the proxy blocked it.
 
-**Hướng xử lý:**
+**Resolution:**
 
-1. Thử query bằng URI builder hoặc curl --data-urlencode trên staging.
-2. So sánh request target trước và sau proxy, không log nguyên filter của người dùng.
-3. Sửa SDK/browser code để encode query parameter value.
-4. Với payload phức tạp, thiết kế POST application/json nếu API contract cho phép.
-5. Chỉ cân nhắc relaxedQueryChars tối thiểu như **biện pháp tương thích có hạn**, đi kèm security review và kế hoạch bỏ.
+1. Test the query via a URI builder or `curl --data-urlencode` in staging.
+2. Compare redacted request targets before and after the proxy without logging raw user filters.
+3. Update the SDK/browser code to percent-encode query values properly.
+4. For complex filters, move to `POST` with `application/json` if the API contract allows.
+5. Consider minimal `relaxedQueryChars` strictly as a **time-boxed compatibility measure** with security review and a deprecation plan.
 
-**Không** bật relaxedPathChars và relaxedQueryChars rộng cùng lúc chỉ vì một JSON query. Ký tự raw được nới có thể thay đổi cách proxy và Tomcat normalize request.
+**Never** relax both `relaxedPathChars` and `relaxedQueryChars` broadly for one JSON query. Relaxed raw characters alter how proxies and Tomcat normalize requests.
 
-## 24. Tình huống B: encoded slash trong path ID
+## 24. Scenario B: Encoded Slash in Path ID
 
-**Bối cảnh:** API GET /documents/{id} dùng một ID do hệ thống khác sinh, đôi lúc chứa slash. Client encode thành /documents/a%2Fb, nhưng một số request nhận 400 sau khi nâng bản Tomcat hoặc thay ingress.
+**Context:** `GET /documents/{id}` uses IDs generated by another system that occasionally contain slashes. Clients encode it as `/documents/a%2Fb`, yet requests fail with 400 after upgrading Tomcat or changing ingress.
 
-**Quan sát giả định:**
+**Illustrative observations:**
 
 ~~~text
 /documents/abc       -> 200
-/documents/a%2Fb     -> 400 tại một số node
-/documents/a%252Fb   -> route khác hoặc 404
+/documents/a%2Fb     -> 400 on some nodes
+/documents/a%252Fb   -> wrong route or 404
 ~~~
 
-**Giải thích:** encodedSolidusHandling của Tomcat có thể reject %2F theo chính sách, còn proxy có thể decode/rewrite trước. Double encoding có thể tạo path không khớp hoặc an ninh không nhất quán giữa các tầng.
+**Explanation:** Tomcat's `encodedSolidusHandling` may reject `%2F` by policy, or the proxy may decode/rewrite it upstream. Double encoding shifts routing or creates inconsistent security checks across hops.
 
-**Cách xử lý:**
+**Resolution:**
 
-1. Đọc chính xác public URL và upstream request target (redacted).
-2. Kiểm tra encodedSolidusHandling, ingress normalization và HTTP/2/HTTP/1.1 conversion.
-3. Xác định liệu ID có thực sự cần chứa path separator.
-4. Ưu tiên **URL-safe opaque identifier** (ví dụ base64url/UUID) hoặc query parameter có encoding rõ ràng.
-5. Nếu policy cho phép encoded slash, đánh giá threat model và route authorization cùng proxy; kiểm thử dot segments, backslash, double encoding và cache.
+1. Inspect the exact redacted public URL and upstream request target.
+2. Check `encodedSolidusHandling`, ingress normalization, and HTTP/2-to-HTTP/1.1 translation.
+3. Evaluate whether IDs genuinely need embedded path separators.
+4. Prefer **URL-safe opaque identifiers** (such as base64url or UUIDs) or explicitly encoded query parameters.
+5. If policy permits encoded slashes, review the threat model and route authorization jointly with the proxy; test dot segments, backslashes, double encoding, and caching.
 
-Chuyển sang encodedSolidusHandling=decode có thể biến một segment thành hai segments sau normalization; **đó không phải sửa lỗi thuần túy về hiển thị chữ**, mà là thay đổi ranh giới định tuyến và quyền truy cập.
+Switching to `encodedSolidusHandling=decode` can turn one path segment into two after normalization; **that is not a cosmetic fix**, it alters routing and authorization boundaries.
 
-## 25. Tình huống C: dữ liệu Unicode sai nhưng không phải parser 400
+## 25. Scenario C: Garbled Unicode Text Without Parser 400
 
-**Bối cảnh:** Khách hàng tìm “Đà Nẵng”. Request có %C4%90%C3%A0%20N%E1%BA%B5ng trong query, response 200 nhưng database nhận chuỗi lỗi hiển thị; một số clients khác nhận 400 khi dùng percent escapes không hoàn chỉnh.
+**Context:** Users search for “Đà Nẵng”. Requests carry `%C4%90%C3%A0%20N%E1%BA%B5ng`, return 200, yet store corrupted characters in the database; other clients trigger 400 with incomplete percent escapes.
 
-Có **hai lỗi khác nhau**:
+There are **two distinct bugs**:
 
-1. **Mojibake:** URI/form body được decode bằng charset sai ở một tầng, request vẫn hợp cú pháp.
-2. **Malformed encoding:** một escape %HH sai hoặc byte sequence bị parser từ chối; có thể dẫn tới 400 hoặc parameter parsing failure.
+1. **Mojibake:** a syntactically valid URI/form body was decoded using the wrong charset at some layer.
+2. **Malformed encoding:** broken `%HH` escapes or invalid byte sequences were rejected by the parser, yielding 400 or parameter parsing failure.
 
-**Khắc phục:**
+**Fix:**
 
-- Đối chiếu bytes của URI query đã encode và giá trị sau decode trong ứng dụng test.
-- Kiểm tra URIEncoding ở đúng Connector và useBodyEncodingForURI nếu đang dùng compatibility mode.
-- Với POST form, đặt request encoding trước lần getParameter đầu tiên.
-- Với JSON body, xác minh Content-Type và JSON converter, không đổi URIEncoding để sửa request body.
-- Đặt regression tests cho tiếng Việt, emoji, dấu phần trăm literal và trường hợp invalid percent-encoding.
+- Compare encoded URI query bytes against decoded values inside a test app.
+- Verify `URIEncoding` on the active Connector and `useBodyEncodingForURI` if compatibility mode is set.
+- For POST forms, set request character encoding before the first `getParameter` call.
+- For JSON bodies, check `Content-Type` and the JSON converter rather than editing `URIEncoding`.
+- Add regression tests for Vietnamese text, emojis, literal `%`, and malformed percent-encoding.
 
-**Bài học:** nếu response vẫn 200 nhưng ký tự sai, đổi relaxedQueryChars hoặc tăng header limit không giải quyết. Nếu request trả 400 trước Controller, xem malformed URI/header thay vì chỉ dữ liệu tiếng Việt.
+**Takeaway:** if responses return 200 with garbled text, tweaking `relaxedQueryChars` or header sizes does nothing. If requests return 400 before the Controller, inspect malformed URIs/headers instead of blaming Vietnamese text.
 
-## 26. Tình huống D: browser có nhiều Cookie, curl thì thành công
+## 26. Scenario D: Browser Sends Many Cookies, `curl` Succeeds
 
-**Bối cảnh:** Một nhóm người dùng sau vài tháng sử dụng gặp 400 khi vào dashboard. Mở tab ẩn danh hoặc dùng curl không gửi cookie thì bình thường. Nginx có thể báo header quá lớn, hoặc Tomcat Coyote log “Request header is too large”.
+**Context:** After months of use, a group of users hits 400 loading the dashboard. Incognito tabs and `curl` without cookies succeed. Nginx logs oversized headers, or Tomcat Coyote logs “Request header is too large.”
 
-**Khả năng gây lỗi:** Cookie header phình to do nhiều cookies cùng tên khác Domain/Path, tracking, session persistence không đúng hoặc auth token dài. Tổng request-line/headers vượt limit ở một tầng.
+**Likely cause:** `Cookie` header bloat from duplicate cookies across Domains/Paths, tracking cookies, broken session cleanup, or huge auth tokens pushing request-line + headers over a layer's limit.
 
-**Cách điều tra:**
+**Investigation:**
 
-1. Xác định proxy hay Tomcat tạo 400/431 qua upstream status.
-2. Đo tổng header bytes, số cookies và tên cookie loại nào đang lặp **không thu thập giá trị**.
-3. Kiểm tra Set-Cookie của ứng dụng và domain/path, Max-Age, SameSite, expiration.
-4. Đảm bảo không lưu trạng thái lớn trong cookie hay lặp phiên mới không xóa phiên cũ.
-5. Nếu điều chỉnh maxHttpRequestHeaderSize hoặc proxy buffers, tính memory footprint và đặt giới hạn hợp lý.
-6. Test nhiều browser profiles và các trường hợp Cookie vắng mặt, nhỏ, sát ngưỡng và vượt ngưỡng.
+1. Use upstream status to confirm whether the proxy or Tomcat generated 400/431.
+2. Measure total header bytes, cookie count, and duplicated cookie names **without capturing cookie values**.
+3. Audit `Set-Cookie` attributes (`Domain`, `Path`, `Max-Age`, `SameSite`, expiration).
+4. Stop storing bulky state in cookies or issuing fresh session cookies without clearing old ones.
+5. If adjusting `maxHttpRequestHeaderSize` or proxy buffers, model memory footprint and set bounded caps.
+6. Test across browser profiles with absent, small, near-limit, and over-limit cookie headers.
 
-**Đừng trả lời người dùng rằng họ chỉ cần xóa cookie** rồi kết luận incident đã được xử lý. Xóa cookie là bước khoanh vùng, nhưng **nguồn tạo cookie phình to** cần được sửa để lỗi không tái diễn.
+**Never tell users “just clear your cookies” and close the incident.** Clearing cookies mitigates one session, while **the root cause generating cookie bloat** must be fixed so it does not recur.
 
-## 27. Tình huống E: Host header mismatch sau thay ingress
+## 27. Scenario E: `Host` Header Mismatch After Ingress Change
 
-**Bối cảnh:** Một dịch vụ trả 400 chỉ khi đi qua ingress mới. Cùng route request trực tiếp trong mạng staging tới backend hoạt động. Ingress chuyển absolute-form request target hoặc sửa Host khác authority của target.
+**Context:** A service returns 400 only through a new ingress. Direct staging calls to the backend succeed. The ingress sends an absolute-form request target or rewrites `Host` differently from the target authority.
 
-**Khả năng:** proxy rewrite chưa đúng; Tomcat reject khi Host trong request target không khớp Host header theo kiểm tra cấu hình, hoặc ingress tự trả 400 vì Host sai.
+**Likely cause:** misconfigured proxy rewrite; Tomcat rejects mismatches between the host in the request target and the `Host` header per policy, or the ingress itself rejects an invalid `Host`.
 
-**Cách xử lý:**
+**Resolution:**
 
-1. Xác minh scheme/port/public Host và upstream Host theo cấu hình ingress.
-2. Phân biệt request target origin-form, absolute-form và HTTP/2 :authority.
-3. Kiểm tra proxy forwarding/rewriting, virtual Host mapping, X-Forwarded-Host/Forwarded trust.
-4. Xác định hop trả 400 bằng proxy upstream status và Coyote logs.
-5. Sửa Host/authority ở đúng proxy; không mặc định dùng allowHostHeaderMismatch=true.
-6. Thử host hợp lệ/sai, redirect URL, cookies Domain/Secure và multi-tenant host routing.
+1. Verify public scheme/port/`Host` and upstream `Host` in ingress config.
+2. Distinguish origin-form, absolute-form, and HTTP/2 `:authority`.
+3. Audit proxy forwarding/rewrites, virtual `Host` mappings, and `X-Forwarded-Host`/`Forwarded` trust.
+4. Identify which hop returned 400 via proxy upstream status and Coyote logs.
+5. Fix `Host`/authority at the proxy rather than enabling `allowHostHeaderMismatch=true` blindly.
+6. Test valid/invalid hosts, redirect URLs, cookie `Domain`/`Secure`, and multi-tenant host routing.
 
-**Cảnh báo:** Cho phép client kiểm soát Host hoặc forwarded headers không đáng tin có thể gây host-header injection, redirect poisoning, cache-key confusion và cross-tenant route issues. Không hạ tiêu chuẩn chỉ để làm một test thành công.
+**Warning:** letting clients spoof `Host` or untrusted forwarded headers enables host-header injection, redirect poisoning, cache-key confusion, and cross-tenant routing bugs. Never weaken checks just to make one test pass.
 
-## 28. Tình huống F: Tomcat access log có 400, nhưng Controller không bắt được
+## 28. Scenario F: Tomcat Access Log Shows 400, Controller Never Catches It
 
-**Bối cảnh:** Developer thêm @ControllerAdvice và Filter logging để tìm lỗi JSON. Họ thấy browser nhận 400, application trace không có, nhưng một Tomcat instance có Coyote log invalid method/target.
+**Context:** Developers add `@ControllerAdvice` and Filter logging to debug JSON errors. Browsers receive 400, application traces are absent, yet one Tomcat instance logs Coyote invalid method/target warnings.
 
-**Nguyên nhân:** request bị loại ở **HTTP parser trước khi Servlet application được gọi**, nên ControllerAdvice hoặc @ExceptionHandler của Spring MVC không nhận exception.
+**Root cause:** the request was rejected at the **HTTP parser before the Servlet application ran**, so Spring MVC's `@ControllerAdvice` and `@ExceptionHandler` never execute.
 
-**Quy trình điều tra:**
+**Investigation:**
 
-1. Tìm edge/proxy request ID, upstream server và status.
-2. Xem Tomcat Connector log, chú ý malformed request line/headers.
-3. Phân loại lỗi theo Host, target, method, header size, encoded slash hoặc protocol mismatch.
-4. Kiểm tra URL/client builder, scheme/port, ingress rewrite và SDK version.
-5. Sửa ở client/proxy/Connector đúng tầng; viết test để request hợp lệ đi qua parser.
+1. Locate edge/proxy request ID, upstream server, and status.
+2. Read Tomcat Connector logs for malformed request lines or headers.
+3. Classify the error: `Host`, target, method, header size, encoded slash, or protocol mismatch.
+4. Inspect client URL builders, schemes/ports, ingress rewrites, and SDK versions.
+5. Fix at the responsible client/proxy/Connector layer and write integration tests proving valid requests pass the parser.
 
-Ngược lại, nếu log Spring có **HttpMessageNotReadableException** hoặc method argument validation và Filter request marker xuất hiện, đây là app/framework 400; thay maxHttpRequestHeaderSize thường không giúp gì.
+Conversely, if Spring logs **`HttpMessageNotReadableException`** or method argument validation failures alongside Filter markers, it is an app/framework 400; raising `maxHttpRequestHeaderSize` will not help.
 
-## 29. Tình huống G: multipart form nhiều parts bị từ chối
+## 29. Scenario G: Multi-Part Upload Form Rejected
 
-**Bối cảnh:** Upload một file hoạt động, nhưng upload nhiều ảnh kèm metadata theo form parts trả 400/413 hoặc thiếu một số parameters. Dữ liệu vẫn dưới tổng file-size limit.
+**Context:** Single-file uploads succeed, yet uploading multiple images with form metadata returns 400/413 or drops parameters even though payload size is under the total byte limit.
 
-**Giả thuyết:** đã chạm maxParameterCount/maxPartCount/maxPartHeaderSize hoặc multipart resolver limitation, không nhất thiết tổng body bytes. Một số tổ hợp có thể bỏ qua vượt ngưỡng mà không trả 400 trừ khi có FailedRequestFilter hoặc validation.
+**Hypothesis:** `maxParameterCount`, `maxPartCount`, `maxPartHeaderSize`, or a multipart resolver limit was hit rather than total body bytes. Certain combinations can silently drop excess items unless `FailedRequestFilter` or app validation catches them.
 
-**Cách xử lý:**
+**Resolution:**
 
-1. Ghi số parts, số fields, tổng body bytes và từng file size trong môi trường test.
-2. Đối chiếu Tomcat Connector limits, Servlet MultipartConfig, Spring multipart config và proxy body limits.
-3. Đọc failure reason từ container/framework, không chỉ status cuối.
-4. Để HTTP client tự tạo Content-Type boundary và Content-Length.
-5. Nếu tăng limits, tính memory/disk footprint: many parts × part header sizes × concurrency.
-6. Đặt giới hạn nghiệp vụ về số file trong một request và kiểm tra không bỏ sót fields.
+1. Record part counts, field counts, total body bytes, and per-file sizes in testing.
+2. Compare Tomcat Connector limits, Servlet `MultipartConfig`, Spring multipart settings, and proxy body caps.
+3. Read the exact failure reason from container/framework logs instead of guessing from status alone.
+4. Let the HTTP client generate `Content-Type` boundaries and `Content-Length`.
+5. When raising limits, calculate memory and disk footprint: `parts × part header size × concurrency`.
+6. Enforce business caps on parts per request and verify no fields are silently dropped.
 
-Tham số maxPostSize không phải general size cap cho mọi binary upload. **Không dùng một cấu hình maxPostSize=-1 như nút “bật upload không giới hạn”**; nó bỏ một rào chắn và có thể không giải quyết nguồn 400.
+`maxPostSize` is not a universal cap on all binary uploads. **Never use `maxPostSize=-1` as an “enable unlimited uploads” switch**; it removes a safeguard and often fails to address the true 400 source.
 
-## 30. Tình huống H: HTTP/2 thất bại, HTTP/1.1 vẫn thành công
+## 30. Scenario H: HTTP/2 Fails While HTTP/1.1 Succeeds
 
-**Bối cảnh:** Browser và mobile SDK dùng HTTP/2 qua TLS; curl --http1.1 tới cùng hostname thành công, còn một số HTTP/2 requests bị reset hoặc trả 400 qua ingress.
+**Context:** Browsers and mobile SDKs use HTTP/2 over TLS; `curl --http1.1` against the same hostname succeeds, while HTTP/2 requests reset or return 400 through the ingress.
 
-**Giả thuyết cần phân biệt:**
+**Hypotheses to distinguish:**
 
-- Pseudo-headers của HTTP/2 không hợp lệ hoặc :authority sai.
-- Proxy h2 → h1 chuyển Host hoặc request path khác dự kiến.
-- Header name/value/count/size chạm giới hạn tại HTTP/2 stack.
-- HTTP/2 stream protocol error chứ không phải HTTP 400 response.
-- TLS/ALPN hoặc proxy connection reuse gây lỗi độc lập.
+- Invalid HTTP/2 pseudo-headers or bad `:authority`.
+- `h2 → h1` proxy translation alters `Host` or request path unexpectedly.
+- Header names, values, counts, or sizes exceed HTTP/2 stack limits.
+- HTTP/2 stream protocol error rather than an HTTP 400 response.
+- Independent TLS/ALPN or proxy connection-reuse bug.
 
-**Kiểm tra:**
+**Checks:**
 
-1. Xác nhận protocol thực qua logs/ALPN; không suy từ browser icon.
-2. Chạy cùng một request an toàn bằng curl --http1.1 và --http2 nếu client hỗ trợ.
-3. Đối chiếu edge ingress HTTP/2 errors, upstream HTTP protocol và Tomcat logs.
-4. So sánh Host/:authority và các header values đã redaction.
-5. Kiểm tra h2 limits và HTTP/1.1 Connector tương ứng; cập nhật component cần thiết.
-6. Test lại cả HTTP/2 và HTTP/1.1 với request trên/sát giới hạn.
+1. Confirm the active protocol via logs/ALPN rather than browser UI assumptions.
+2. Run the same safe request with `curl --http1.1` and `curl --http2` if supported.
+3. Compare ingress HTTP/2 errors, upstream HTTP protocol, and Tomcat logs.
+4. Compare `Host`/`:authority` and redacted headers across both runs.
+5. Inspect `h2` limits and HTTP/1.1 Connector settings; fix the offending component.
+6. Retest both HTTP/2 and HTTP/1.1 around boundary limits.
 
-Đừng ép toàn bộ client về HTTP/1.1 vĩnh viễn chỉ để che lỗi ở một proxy mới; đó có thể là mitigation tạm có đánh giá rủi ro, không phải sửa nguyên nhân.
+Do not force all clients onto HTTP/1.1 permanently just to hide an ingress/proxy bug; that is at best a risk-assessed temporary mitigation, not a root fix.
 
-## 31. Tình huống I: một client dùng sai cổng HTTP/HTTPS
+## 31. Scenario I: Client Connects to Wrong HTTP/HTTPS Port
 
-**Bối cảnh:** Có log Coyote “Invalid character found in method name” lặp lại, đôi khi bắt đầu bằng bytes không giống một HTTP method, ngay sau khi đổi proxy backend port.
+**Context:** Coyote repeatedly logs “Invalid character found in method name,” sometimes starting with non-ASCII binary bytes, right after changing a proxy backend port.
 
-**Khả năng:** một health checker, load balancer hoặc client đang **gửi TLS handshake bytes tới cổng HTTP plaintext**, hoặc gửi HTTP plaintext tới cổng HTTPS. Trường hợp đầu có thể khiến HTTP parser từ chối bytes; trường hợp sau thường là lỗi TLS protocol/handshake, không nhất thiết có response HTTP 400.
+**Likely cause:** a health checker, load balancer, or client is **sending TLS handshake bytes to a plain-HTTP port**, or plain HTTP to an HTTPS port. The former triggers HTTP parser rejection; the latter produces TLS handshake errors rather than HTTP 400.
 
-**Các bước:**
+**Steps:**
 
-1. Xác nhận port của Tomcat Connector, TLS termination, upstream scheme và SNI/ALPN nếu cần.
-2. So sánh proxy config trước/sau deploy và actual backend protocol.
-3. Kiểm tra request đến từ health checker/service mesh hay public client.
-4. Dùng curl http:// và https:// đúng cổng **trên staging có quyền**, xem TLS/HTTP negotiation.
-5. Sửa upstream protocol, không nới method token validation.
+1. Verify Tomcat Connector port, TLS termination, upstream scheme, and SNI/ALPN.
+2. Compare proxy configs before/after deployment against actual backend protocols.
+3. Check whether traffic comes from health checks, a service mesh, or public clients.
+4. Run `curl http://` and `https://` against the right ports **in authorized staging** to check protocol negotiation.
+5. Fix the upstream protocol rather than relaxing method-token validation.
 
-**Bài học:** thông điệp “invalid method” không phải lúc nào do một client gõ nhầm GET. Nó còn là tín hiệu **giao thức không khớp tầng**, đặc biệt sau thay đổi ingress/proxy/TLS.
+**Takeaway:** “invalid method” does not always mean a client mistyped `GET`. It is frequently a **cross-layer protocol mismatch**, especially right after ingress/proxy/TLS edits.
 
-## 32. Runbook production: xử lý 400 theo lớp trong 15 phút đầu
+## 32. Production Runbook: Layered 400 Triage in the First 15 Minutes
 
-### Bước 1 — Tập hợp thông tin tối thiểu
+### Step 1 — Gather Minimal Context
 
-Ghi thời gian UTC, public URL dạng đã redaction, method, client type/version, request ID, status, domain, region, cluster/Pod hoặc VM instance, protocol (HTTP/1.1 hay HTTP/2), mốc deployment gần nhất và tỷ lệ lỗi 400.
+Record UTC timestamp, redacted public URL, method, client type/version, request ID, status, domain, region, cluster/Pod or VM instance, protocol (HTTP/1.1 vs. HTTP/2), latest deploy timestamp, and 400 error rate.
 
-Tìm phạm vi:
+Establish scope:
 
-- Một user hay mọi user?
-- Chỉ browser có cookies hay cả curl/mobile?
-- Chỉ query có ký tự đặc biệt hay mọi query?
-- Chỉ một route, một host/ingress, một Connector hoặc một phiên bản client?
-- Lỗi bắt đầu sau thay đổi proxy, WAF rules, Tomcat version, encoding config hoặc application DTO?
+- One user or all users?
+- Only cookie-carrying browsers or also `curl`/mobile clients?
+- Only queries with special characters or all queries?
+- One route, host/ingress, Connector, or client version?
+- Did errors start after proxy, WAF rule, Tomcat version, encoding config, or DTO changes?
 
-Không cần raw Authorization/Cookie/body để làm các bước đầu tiên. **Thu thập bằng chứng tối thiểu trước khi tái hiện bằng request nhạy cảm.**
+You do not need raw `Authorization`, `Cookie`, or bodies for these initial steps. **Collect minimal evidence before reproducing with sensitive requests.**
 
-### Bước 2 — Xác định hop tạo 400
+### Step 2 — Identify the Hop Returning 400
 
 ~~~mermaid
 flowchart TD
-    A["Client nhận 400"] --> B{"Edge/proxy có upstream HTTP response?"}
-    B -->|Không| P["Kiểm tra parser, WAF, header/URI limit tại edge"]
-    B -->|Có| C{"Có Coyote error trên đúng Tomcat?"}
-    C -->|Có| T["Kiểm tra method, request target, Host, headers, framing"]
-    C -->|Không| D{"Application trace/Filter marker có xuất hiện?"}
-    D -->|Có| F["Kiểm tra parameters, multipart, JSON conversion, validation"]
-    D -->|Không| E["Kiểm tra access logs, suppression, middle hop, correlation"]
-    P --> R["Sửa đúng tầng; kiểm thử lại từ client"]
+    A["Client receives 400"] --> B{"Edge/proxy shows an upstream HTTP response?"}
+    B -->|No| P["Check parser, WAF, header/URI limits at edge"]
+    B -->|Yes| C{"Coyote error on the target Tomcat?"}
+    C -->|Yes| T["Check method, request target, Host, headers, framing"]
+    C -->|No| D{"Application trace / Filter marker present?"}
+    D -->|Yes| F["Check parameters, multipart, JSON conversion, validation"]
+    D -->|No| E["Check access logs, log suppression, middle hops, correlation"]
+    P --> R["Fix the right layer; retest from client"]
     T --> R
     F --> R
     E --> R
 ~~~
 
-Sơ đồ là **decision support**, không phải phép chứng minh tuyệt đối: log có thể sampling/suppression, request ID có thể bị mất, một response upstream có thể do service mesh chứ không phải Tomcat. Dùng thêm error logs và packet/protocol evidence được cấp phép nếu cần.
+This flowchart is **decision support**, not absolute proof: logs may suppress or sample events, request IDs may drop, or an upstream response could come from a service mesh rather than Tomcat. Supplement with error logs and authorized protocol evidence where needed.
 
-### Bước 3 — Phân nhóm dấu hiệu, không sửa trước khi phân loại
+### Step 3 — Group Symptoms Before Editing Anything
 
-| Dấu hiệu | Điều tra trước |
+| Symptom | Investigate first |
 |---|---|
-| Invalid character in request target | Raw reserved chars, percent encoding, proxy rewrite |
+| Invalid character in request target | Raw reserved characters, percent-encoding, proxy rewrites |
 | Invalid method name | Plaintext/TLS mismatch, malformed method, protocol/port |
-| Request header is too large | Cookie, Authorization token, request line length, limit từng hop |
-| Illegal header name/value | Client HTTP library, header injection, proxy transform |
-| Invalid Host/mismatch | Host/authority, absolute-form, virtual host, proxy config |
-| Parameter parse failed | maxParameterCount, malformed form/query, charset |
-| Boundary missing or multipart exception | Content-Type, client library, part count/size, truncated body |
-| HttpMessageNotReadableException | Spring MVC JSON body/conversion |
-| 400 chỉ HTTP/2 | Pseudo-headers, ALPN/ingress h2 handling, limits |
-| HTTP status không có nhưng connection reset | TLS/protocol/framing/network; chưa chắc HTTP 400 |
+| Request header is too large | Cookies, `Authorization` tokens, request-line length, per-hop limits |
+| Illegal header name/value | Client HTTP library, header injection, proxy header transforms |
+| Invalid `Host` / mismatch | `Host`/authority, absolute-form, virtual hosts, proxy config |
+| Parameter parse failed | `maxParameterCount`, malformed form/query, charset |
+| Boundary missing or multipart exception | `Content-Type`, client library, part count/sizes, truncated body |
+| `HttpMessageNotReadableException` | Spring MVC JSON body / conversion |
+| 400 on HTTP/2 only | Pseudo-headers, ALPN/ingress `h2` handling, limits |
+| No HTTP status, connection reset | TLS/protocol/framing/network; not necessarily HTTP 400 |
 
-### Bước 4 — Kiểm tra config có hiệu lực
+### Step 4 — Verify Effective Runtime Configuration
 
-Đọc **đúng Connector đang chạy** và phiên bản Tomcat/Boot/ingress hiện tại. Với standalone Tomcat, server.xml có thể định nghĩa nhiều Connectors; với embedded Tomcat, cấu hình có thể được framework customizer override. Đừng suy rằng sửa một file XML không được runtime đọc sẽ có hiệu lực.
+Inspect the **exact running Connector** and active Tomcat/Boot/ingress versions. Standalone `server.xml` can define multiple Connectors; embedded Tomcat configs can be overridden by framework customizers. Never assume editing an unread XML file changes runtime behavior.
 
-Đối chiếu: URIEncoding, useBodyEncodingForURI, encodedSolidusHandling, relaxedQueryChars, maxHttpRequestHeaderSize, maxHeaderCount, maxParameterCount, maxPartCount, Host policies, body/request size limits. Giữ copy cấu hình trước thay đổi theo change management, **không mở rộng parser và security restrictions cùng lúc**.
+Check: `URIEncoding`, `useBodyEncodingForURI`, `encodedSolidusHandling`, `relaxedQueryChars`, `maxHttpRequestHeaderSize`, `maxHeaderCount`, `maxParameterCount`, `maxPartCount`, `Host` policies, and body/request size caps. Save a pre-change backup per change management, and **never relax parsers and security restrictions together**.
 
-### Bước 5 — Mitigate có kiểm soát
+### Step 5 — Controlled Mitigation
 
-- Nếu client gửi raw JSON query, cập nhật SDK/URI builder và kiểm chứng backward compatibility.
-- Nếu proxy sai Host/scheme, sửa route/forwarding trước, không disable Tomcat validation.
-- Nếu cookie phình bất thường, sửa cookie lifecycle; dùng clear-cookie có chủ đích nếu cần.
-- Nếu giới hạn hợp lý thấp hơn workload đã xác minh, tăng **vừa đủ** tại đúng hop, đo memory/security impact.
-- Nếu app JSON validation lỗi, sửa API contract, input hoặc exception mapping; không chỉnh Connector.
-- Nếu lỗi do protocol mismatch, sửa upstream scheme/port/TLS termination.
-- Nếu lỗi xuất hiện sau một rollout, rollback có kiểm soát khi ảnh hưởng nghiêm trọng và đã lưu bằng chứng.
+- If clients send raw JSON queries, update the SDK/URI builder and verify backward compatibility.
+- If the proxy sends wrong `Host`/scheme, fix routing/forwarding instead of disabling Tomcat checks.
+- If cookies bloat unexpectedly, fix cookie lifecycle; use targeted cookie clearing if needed.
+- If a verified workload legitimately exceeds a strict cap, raise **only the necessary limit** at that hop while checking memory and security impact.
+- If JSON validation fails in the app, fix API contract, inputs, or exception mapping—leave the Connector untouched.
+- If protocol mismatch occurs, align upstream scheme/port/TLS termination.
+- If regressions followed a rollout, execute a controlled rollback after preserving evidence when impact warrants.
 
-### Bước 6 — Xác nhận và lưu bài học
+### Step 6 — Verify and Document Lessons Learned
 
-Kiểm tra tỉ lệ 400/431/413 theo instance, route, protocol và client sau thay đổi. So sánh error logs và request trace, xác nhận người dùng không phải **giảm cơ chế bảo mật** để gọi API. Ghi lại test case làm regression, root cause, thay đổi áp dụng, owner và thời hạn xóa workaround.
+Monitor 400/431/413 rates by instance, route, protocol, and client after the change. Compare error logs and request traces to verify clients did not have to **weaken security** to call the API. Record regression tests, root cause, applied fixes, owner, and any workaround expiration date.
 
-## 33. Ma trận kiểm thử hồi quy cho request parser và encoding
+## 33. Regression Test Matrix for Request Parsing and Encoding
 
-Một bộ kiểm thử tốt phải thực hiện trên **artifact và proxy/Connector version thật**, không chỉ gọi Controller bằng mock framework. MockMvc/unit test giúp kiểm tra JSON validation nhưng có thể **không kích hoạt HTTP parser Coyote**; integration test qua cổng Tomcat thật mới kiểm chứng được request line/header parsing.
+Solid regression suites run against **real packaged artifacts and real proxies/Connectors**, not solely controller mocks. MockMvc or unit tests check JSON validation yet **bypass Coyote's HTTP parser**; integration tests hitting real Tomcat sockets verify request-line and header parsing.
 
-| Nhóm test | Request cần thử | Kết quả cần xác minh |
+| Test group | Requests to test | What to verify |
 |---|---|---|
-| Baseline | GET /health với Host hợp lệ | Request được route và phản hồi theo API |
-| Query Unicode | Tiếng Việt, emoji được encode UTF-8 đúng | Chuỗi sau decode khớp input |
-| Raw reserved characters | Client cố gửi braces/brackets raw theo policy | Rejection/allowlist đúng, không bất đồng giữa hop |
-| Percent escape | %20, %25, malformed % escape | Không decode lặp, lỗi được phát hiện |
-| Encoded separators | %2F, %5C trong path | Policy đồng nhất giữa proxy/Tomcat/app |
-| Double encoding | %252F, các chuỗi encode hai lần | Không bypass route/authorization |
-| Form charset | application/x-www-form-urlencoded UTF-8 | Request parameters đúng sau filter |
-| JSON converter | JSON hợp lệ, malformed và DTO sai kiểu | Phân biệt application 400 với parser 400 |
-| Host | Host hợp lệ, sai authority hoặc thiếu theo protocol | Reject/route theo policy, không host injection |
-| Header field syntax | Header hợp lệ và không hợp lệ trong staging | Từ chối input nguy hiểm theo version |
-| Header size | Dưới, sát và vượt limit | Status và limit tại đúng hop, không OOM |
-| Cookie count/size | Ít/nhiều cookies, token dài | Không silent failure, policy rõ |
-| Parameter count | Dưới/sát/vượt maxParameterCount | Không mất dữ liệu âm thầm; filter nếu yêu cầu |
-| Multipart | Một/nhiều parts, boundary đúng/sai | Parser error, quota và cleanup |
-| Body framing | Client có framing đúng; test sai chỉ trong lab | Không desync giữa proxy/Connector |
-| HTTP/1.1 vs HTTP/2 | Cùng endpoint/value qua hai giao thức | Giải mã/route nhất quán hoặc policy có giải thích |
-| TLS termination | HTTP và HTTPS đúng port/scheme | Không gửi nhầm bytes giao thức |
-| Security negative | Traversal, encoded slash, CRLF trong lab | Không vượt normalization/authorization |
+| Baseline | `GET /health` with valid `Host` | Routed and handled per API |
+| Unicode queries | UTF-8 encoded Vietnamese text and emojis | Decoded string matches input |
+| Raw reserved chars | Clients sending raw braces/brackets per policy | Rejections/allowlists consistent across hops |
+| Percent escapes | `%20`, `%25`, malformed `%` escapes | No double decoding; invalid escapes caught |
+| Encoded separators | `%2F`, `%5C` in paths | Uniform policy across proxy, Tomcat, and app |
+| Double encoding | `%252F` and double-encoded strings | No route or authorization bypass |
+| Form charset | UTF-8 `application/x-www-form-urlencoded` | Parameters decoded properly after Filter |
+| JSON converter | Valid JSON, malformed JSON, wrong-type DTOs | Separate app 400 from parser 400 |
+| `Host` | Valid `Host`, mismatched authority, missing per protocol | Reject/route per policy; no host injection |
+| Header syntax | Valid and malformed headers in staging | Dangerous inputs rejected per version |
+| Header size | Below, near, and above limit | Expected status/limit at right hop; no OOM |
+| Cookie count/size | Few/many cookies, long tokens | No silent drops; clear policy |
+| Parameter count | Below/near/above `maxParameterCount` | No silent data loss; reject via filter if required |
+| Multipart | Single/multi-part, valid/invalid boundaries | Parser errors, quotas, temp cleanup |
+| Body framing | Properly framed clients; malformed tests strictly in lab | No proxy/Connector desync |
+| HTTP/1.1 vs. HTTP/2 | Identical endpoints/values over both protocols | Consistent decoding/routing or documented policy |
+| TLS termination | HTTP and HTTPS on matching ports/schemes | No mismatched protocol bytes |
+| Security negative | Traversal, encoded slashes, CRLF in lab | Normalization and auth boundaries intact |
 
-### Đừng kiểm thử malformed framing trên production
+### Never Test Malformed Framing in Production
 
-Những case request smuggling/desync, control characters hoặc HTTP/2 protocol violations có thể gây ảnh hưởng tới connection pools của proxy và người dùng khác. Chỉ thử trên **staging/lab cô lập được cấp phép**, có rate/size caps và giám sát; không dùng payload không rõ tác động trên public endpoint.
+Request smuggling/desync tests, control characters, or HTTP/2 protocol violations can corrupt shared proxy connection pools and impact live users. Run them strictly in **isolated, authorized staging/lab environments** with rate/size caps and monitoring; never send poorly understood probes at public endpoints.
 
-### Chỉ số đạt
+### Success Criteria
 
-1. **Valid requests được xử lý đúng**, bao gồm Unicode, cookies và header trong contract.
-2. **Malformed requests bị reject có dự đoán**, không lọt qua authorization hoặc gây HTTP desync.
-3. **Response status và error code có thể truy vết** về hop và reason.
-4. **Không rò rỉ dữ liệu** vào error page/log/traces khi input chứa credential.
-5. Thay đổi header/parameter limits **không gây memory hoặc CPU spike bất thường** dưới concurrency test.
-6. Những bản app/proxy Tomcat khác nhau trong cụm **không có policy diverge** ngoài thay đổi đã được quản lý.
+1. **Valid requests succeed**, including Unicode, cookies, and contract-compliant headers.
+2. **Malformed requests fail predictably**, never bypassing authorization or triggering HTTP desync.
+3. **Response statuses and error codes trace cleanly** back to a hop and reason.
+4. **No secret leakage** into error pages, logs, or traces when inputs contain credentials.
+5. Adjusted header/parameter limits **cause no abnormal memory or CPU spikes** under concurrency testing.
+6. Tomcat and proxy nodes across the cluster **do not drift out of policy alignment** outside controlled changes.
 
-## 34. Chính sách sửa lỗi mà không làm yếu lớp bảo vệ HTTP
+## 34. Remediation Policy That Preserves HTTP Guardrails
 
-Khi production đang có 400 tăng, giải pháp nhanh nhất dễ bị chọn là **nới mọi giới hạn** hoặc **bỏ kiểm tra**. Đây là những lựa chọn có rủi ro:
+When 400s spike in production, the fastest knee-jerk reaction is **lifting every cap** or **disabling checks**. Those shortcuts carry real risk:
 
-| Cách sửa dễ gây phản tác dụng | Tại sao nguy hiểm | Hướng phù hợp hơn |
+| Counterproductive shortcut | Why it is dangerous | Better approach |
 |---|---|---|
-| maxHttpRequestHeaderSize đặt rất lớn | Cấp phát memory trên request processors tăng theo concurrency | Sửa cookie/token, tăng vừa đủ nếu có bằng chứng |
-| relaxedPathChars với nhiều raw characters | Proxy và app có thể hiểu path khác nhau, khó kiểm soát auth | Encode đúng từng segment hoặc redesign ID |
-| encodedSolidusHandling=decode không đánh giá | Có thể thay đổi routing và authorization | URL-safe IDs hoặc policy nhất quán toàn chuỗi |
-| rejectIllegalHeader=false | Chấp nhận header lỗi và tăng rủi ro parser discrepancy | Sửa client/library, giữ strict parser |
-| allowHostHeaderMismatch=true | Host/authority mismatch có thể gây routing ambiguity | Sửa proxy Host/absolute URI generation |
-| maxParameterCount rất lớn hoặc -1 | CPU/memory abuse khi có quá nhiều parameters | Giới hạn theo API contract + FailedRequestFilter |
-| maxSwallowSize vô hạn | Có thể đọc bỏ body rất lớn dưới tải | Chọn giới hạn theo aborted upload behavior |
-| Bỏ WAF/ingress để gọi thẳng backend | Vượt qua kiểm soát bảo mật/network | Test direct trong staging được cấp phép |
-| Global exception handler đổi mọi lỗi thành 200 | Che lỗi thật, mất semantics và observability | Phân loại rõ parser/framework/validation |
-| Log toàn request headers/body | Có thể lộ token/cookie/PII, gây log flood | Redacted structured metadata và sampling |
+| Huge `maxHttpRequestHeaderSize` | Per-processor buffer memory climbs with concurrency | Fix cookie/token bloat; raise minimally with evidence |
+| Broad `relaxedPathChars` | Proxy and app disagree on paths, weakening auth | Encode segments properly or redesign IDs |
+| Unreviewed `encodedSolidusHandling=decode` | Alters routing and authorization semantics | Use URL-safe IDs or align policies end-to-end |
+| `rejectIllegalHeader=false` | Accepts invalid headers and risks parser discrepancy | Fix client/library; keep strict parsing |
+| `allowHostHeaderMismatch=true` | Host/authority mismatch breeds routing ambiguity | Fix proxy `Host`/absolute URI generation |
+| Massive or `-1` `maxParameterCount` | Exposes CPU/memory abuse via parameter floods | Cap to API contract + `FailedRequestFilter` |
+| Unlimited `maxSwallowSize` | Forces draining huge aborted bodies under load | Size according to aborted upload policy |
+| Bypassing WAF/ingress directly to backend | Bypasses network/security controls | Test direct paths only inside authorized staging |
+| Global exception handler returning 200 | Hides real failures, breaks semantics and observability | Map parser/framework/validation errors cleanly |
+| Logging full request headers/bodies | Leaks tokens/cookies/PII and floods disks | Log redacted structured metadata with sampling |
 
-Khi cần một workaround tương thích tạm thời, ghi rõ **nguyên nhân, phạm vi client/route, thay đổi từng tầng, security review, rollback plan và ngày bỏ workaround**. Không xem việc 400 giảm về 0 là thành công nếu cùng lúc các malformed requests trước đây bị reject nay được chấp nhận mà thiếu validation.
+When a temporary compatibility workaround is unavoidable, document **reason, affected clients/routes, per-layer changes, security review, rollback plan, and removal date**. Dropping 400 counts to zero is not success if malformed requests that should be rejected start slipping through unvalidated.
 
-## 35. Checklist chẩn đoán HTTP 400 trong Tomcat production
+## 35. Production Troubleshooting Checklist for HTTP 400
 
-1. Ghi nhận request ID, timestamp UTC, client type/version, protocol và instance/Pod/Connector.
-2. Xem tỷ lệ 400 và phân bố theo thời điểm triển khai, host, route, region và user cohort.
-3. Phân biệt status 400 **HTTP response thật** với TLS handshake failure, reset hoặc client-side URL parsing error.
-4. Xác định edge/proxy/ingress có tạo 400 hay đã chuyển upstream.
-5. Nếu qua nhiều hops, truy toàn bộ chuỗi CDN/WAF → ingress → Tomcat → application.
-6. So status client-facing với upstream status và source của response; không suy từ HTML error page.
-7. Đọc Coyote/parser logs ở đúng Tomcat, lưu ý UserDataHelper có thể suppress repeated errors.
-8. Kiểm tra request có vào Servlet Filter, framework resolver hoặc Controller hay chưa.
-9. Nếu không vào app, kiểm tra method token, request target, HTTP version và framing.
-10. Xác định URL query đang gửi raw reserved characters hay percent-encoded values.
-11. Kiểm tra percent escapes %HH, invalid bytes và khả năng double-encoding.
-12. Phân biệt path segment, query parameter và form body; encode mỗi thành phần đúng cách.
-13. Xác nhận URIEncoding và useBodyEncodingForURI theo đúng Connector/version.
-14. Nếu form fields sai chữ, kiểm tra charset và filter order trước getParameter.
-15. Nếu JSON body lỗi, kiểm tra Content-Type, Jackson/message converter và DTO validation.
-16. Nếu encoded slash/backslash xuất hiện, kiểm tra policy Tomcat + normalization của proxy/app.
-17. Kiểm tra Host/authority, absolute-form request target và X-Forwarded-Host trust.
-18. Kiểm tra rejectIllegalHeader hoặc strict header validation theo version; không vô cớ tắt.
-19. Đo request-line/header total bytes, header count, Cookie bytes và số cookies.
-20. Phân biệt maxHttpRequestHeaderSize, maxHeaderCount và maxCookieCount.
-21. Nếu chỉ một browser lỗi, kiểm tra Cookie Domain/Path và token lifecycle, không chỉ xóa cookie.
-22. Kiểm tra maxParameterCount/maxPostSize đúng semantics; xem FailedRequestFilter nếu cần reject parse errors.
-23. Với multipart, kiểm tra boundary, part count/part headers, file/request size và temp storage.
-24. Với body framing, kiểm tra Content-Length, Transfer-Encoding và sự đồng nhất giữa proxy/Connector.
-25. Nếu lỗi riêng HTTP/2, kiểm tra ALPN, pseudo-headers, h2 limits và proxy conversion.
-26. Nếu invalid method xuất hiện sau đổi cổng, kiểm tra HTTP/TLS scheme/protocol mismatch.
-27. Không bật raw HTTP debug hoặc packet capture trên production khi chưa có quy trình bảo vệ PII/credential.
-28. Reproduce an toàn bằng curl/HTTP client trên staging, để thư viện tạo Content-Length và multipart boundary.
-29. Xác định chính xác Connector và config runtime; tránh sửa file không được ứng dụng đọc.
-30. Sửa nguyên nhân ở tầng phát sinh thay vì tăng mọi limits hoặc thay global exception handler.
-31. Nếu tăng header/parameter limits, kiểm tra memory/CPU impact dưới concurrency.
-32. Bảo toàn các ranh giới chống traversal, host injection và request smuggling khi chỉnh parser.
-33. Kiểm thử cả HTTP/1.1, HTTP/2, Unicode, cookie lớn, multipart và request malformed trong lab.
-34. Xác minh tỉ lệ 400 giảm **mà không làm tăng 5xx, memory pressure hoặc security regressions**.
-35. Ghi root cause, thay đổi, validation evidence, rollback plan và owner để tránh lặp sự cố.
+1. Capture request ID, UTC timestamp, client type/version, protocol, and instance/Pod/Connector.
+2. Check 400 rates and distributions across deploys, hosts, routes, regions, and client cohorts.
+3. Distinguish true **HTTP 400 responses** from TLS handshake failures, resets, or client-side URL errors.
+4. Determine whether the edge/proxy/ingress generated the 400 or forwarded upstream.
+5. Trace the full CDN/WAF → ingress → Tomcat → application hop chain.
+6. Compare client-facing status against upstream status and origin; do not trust HTML error pages.
+7. Read Coyote/parser logs on the right Tomcat node, keeping `UserDataHelper` suppression in mind.
+8. Check whether requests reached Servlet Filters, framework resolvers, or Controllers.
+9. If blocked before the app, inspect method token, request target, HTTP version, and framing.
+10. Check whether URL queries contain raw reserved characters or percent-encoded values.
+11. Audit `%HH` percent escapes, invalid bytes, and possible double-encoding.
+12. Separate path segments, query parameters, and form bodies; encode each correctly.
+13. Verify `URIEncoding` and `useBodyEncodingForURI` for your exact Connector/version.
+14. For garbled form fields, check charset and Filter ordering ahead of `getParameter`.
+15. For JSON errors, inspect `Content-Type`, Jackson/message converters, and DTO validation.
+16. If encoded slashes/backslashes appear, check Tomcat policy alongside proxy/app normalization.
+17. Verify `Host`/authority, absolute-form targets, and `X-Forwarded-Host` trust boundaries.
+18. Check `rejectIllegalHeader` or strict header validation per version; never disable without cause.
+19. Measure request-line + header total bytes, header count, Cookie bytes, and cookie count.
+20. Distinguish `maxHttpRequestHeaderSize`, `maxHeaderCount`, and `maxCookieCount`.
+21. If only specific browsers fail, audit Cookie Domain/Path and token lifecycles rather than telling users to clear cookies.
+22. Verify `maxParameterCount`/`maxPostSize` semantics; consider `FailedRequestFilter` to reject parse errors.
+23. For multipart uploads, inspect boundaries, part counts/headers, file/request caps, and temp storage.
+24. For framing errors, verify `Content-Length`, `Transfer-Encoding`, and proxy-Connector alignment.
+25. For HTTP/2-only failures, inspect ALPN, pseudo-headers, `h2` limits, and proxy conversion.
+26. If invalid-method warnings follow a port edit, check HTTP vs. TLS scheme/protocol mismatches.
+27. Never turn on raw HTTP debugging or packet captures in production without PII/credential protections.
+28. Reproduce safely in staging using `curl`/HTTP clients that compute `Content-Length` and multipart boundaries.
+29. Confirm the active Connector and runtime config so edits hit the file actually read.
+30. Fix the issue at the originating layer rather than raising all limits or masking errors globally.
+31. Whenever raising header/parameter caps, test memory/CPU overhead under concurrency.
+32. Preserve anti-traversal, host-injection, and request-smuggling boundaries when tuning parsers.
+33. Regression-test HTTP/1.1, HTTP/2, Unicode, oversized cookies, multipart, and malformed inputs in the lab.
+34. Verify 400 rates drop **without triggering 5xx spikes, memory pressure, or security regressions**.
+35. Record root cause, changes, validation evidence, rollback plan, and owner to prevent recurrence.
 
-## 36. Tài liệu tham khảo
+## 36. References
 
-- HTTP Semantics, RFC 9110 (400/4xx và status code semantics): https://www.rfc-editor.org/rfc/rfc9110
+- HTTP Semantics, RFC 9110 (400/4xx and status code semantics): https://www.rfc-editor.org/rfc/rfc9110
 - HTTP/1.1, RFC 9112 (request line, header framing): https://www.rfc-editor.org/rfc/rfc9112
-- HTTP/2, RFC 9113 (pseudo-headers và stream semantics): https://www.rfc-editor.org/rfc/rfc9113
+- HTTP/2, RFC 9113 (pseudo-headers and stream semantics): https://www.rfc-editor.org/rfc/rfc9113
 - URI Generic Syntax, RFC 3986: https://www.rfc-editor.org/rfc/rfc3986
 - UTF-8, RFC 3629: https://www.rfc-editor.org/rfc/rfc3629
-- JSON, RFC 8259 (encoding và cú pháp JSON): https://www.rfc-editor.org/rfc/rfc8259
-- Apache Tomcat 10.1 — HTTP Connector (URIEncoding, encoded slash, relaxed chars, header/parameter limits): https://tomcat.apache.org/tomcat-10.1-doc/config/http.html
+- JSON, RFC 8259 (JSON encoding and grammar): https://www.rfc-editor.org/rfc/rfc8259
+- Apache Tomcat 10.1 — HTTP Connector (`URIEncoding`, encoded slashes, relaxed chars, header/parameter limits): https://tomcat.apache.org/tomcat-10.1-doc/config/http.html
 - Apache Tomcat 10.1 — HTTP/2 UpgradeProtocol: https://tomcat.apache.org/tomcat-10.1-doc/config/http2.html
-- Apache Tomcat 10.1 — Container Provided Filters (FailedRequestFilter, SetCharacterEncodingFilter): https://tomcat.apache.org/tomcat-10.1-doc/config/filter.html
-- Apache Tomcat 10.1 — Runtime Attributes (parameter_parse_failed): https://tomcat.apache.org/tomcat-10.1-doc/config/runtime-attributes.html
-- Apache Tomcat 10.1 — System Properties (UserDataHelper logging): https://tomcat.apache.org/tomcat-10.1-doc/config/systemprops.html
+- Apache Tomcat 10.1 — Container Provided Filters (`FailedRequestFilter`, `SetCharacterEncodingFilter`): https://tomcat.apache.org/tomcat-10.1-doc/config/filter.html
+- Apache Tomcat 10.1 — Runtime Attributes (`parameter_parse_failed`): https://tomcat.apache.org/tomcat-10.1-doc/config/runtime-attributes.html
+- Apache Tomcat 10.1 — System Properties (`UserDataHelper` logging): https://tomcat.apache.org/tomcat-10.1-doc/config/systemprops.html
 - Apache Tomcat 10.1 — Logging: https://tomcat.apache.org/tomcat-10.1-doc/logging.html
 - Jakarta Servlet specification (request parameters, Servlet filtering, multipart): https://jakarta.ee/specifications/servlet/
 - Spring Framework Reference — Spring MVC HTTP message conversion/validation: https://docs.spring.io/spring-framework/reference/web/webmvc.html
 - Spring Boot Reference — Embedded Web Servers: https://docs.spring.io/spring-boot/reference/web/servlet.html
-- curl documentation — URL options, traces and multipart forms: https://curl.se/docs/
+- curl documentation — URL options, traces, and multipart forms: https://curl.se/docs/
 
-Các tài liệu trên dùng để **đối chiếu bản triển khai thực**. Giá trị mặc định và attributes của Tomcat 9, 10.1, 11 có thể khác; Tomcat 9 dùng javax.servlet trong khi nhánh Jakarta tương ứng dùng jakarta.servlet. Spring Boot, ingress controller, WAF, CDN và JDK cũng có phiên bản/config khác nhau. Không sao chép một limit từ tài liệu của bản mới vào bản cũ rồi khẳng định kết quả tương đương.
+Use these references to **verify against your exact deployment versions**. Defaults and attributes vary across Tomcat 9, 10.1, and 11; Tomcat 9 uses `javax.servlet` while Jakarta branches use `jakarta.servlet`. Spring Boot, ingress controllers, WAFs, CDNs, and JDKs also differ by version. Never copy a limit from docs of one version to another and assume identical behavior.
 
-## Kết luận
+## Conclusion
 
-**400 Bad Request là một triệu chứng, không phải vị trí xảy ra lỗi.** Một request có thể bị loại tại CDN/WAF/proxy, Tomcat Connector/Coyote, Servlet parameter/multipart parsing hoặc Spring MVC validation. Cách giải quyết đúng là xác định **hop tạo response** trước, rồi đối chiếu request bytes/cú pháp, charset/percent-encoding, Host/authority, header length/count, body framing và application contract.
+**400 Bad Request is a symptom, not a failure location.** A request can be rejected by a CDN/WAF/proxy, Tomcat Connector/Coyote, Servlet parameter/multipart parsing, or Spring MVC validation. The right workflow first identifies **which hop emitted the response**, then inspects wire bytes/syntax, charset/percent-encoding, `Host`/authority, header size/count, body framing, and the application contract.
 
-Đối với URL, ưu tiên **encode đúng path segment và query value ở client**, sử dụng UTF-8 nhất quán và tránh decode hai lần. Đối với headers, quản lý Cookie/token lifecycle, giới hạn theo workload đã đo và giữ strict parser để ngăn host/header injection hoặc request desync. Đối với form/JSON/multipart, kiểm tra bộ parser và size/count limits riêng, không đánh đồng với header limit. Với HTTP/2 và proxy, điều tra các đường chuyển giao giao thức trước khi chỉnh Connector.
+For URLs, prefer **proper client-side encoding of path segments and query values**, consistent UTF-8, and avoiding double decoding. For headers, manage Cookie/token lifecycles, size limits to measured workloads, and keep strict parsing intact to prevent host/header injection and request desync. For forms, JSON, and multipart uploads, audit dedicated parsers and size/count caps independently from header limits. For HTTP/2 and proxies, trace protocol transitions before tuning Connectors.
 
-Một quy trình production đáng tin cậy phải có **correlation giữa các tầng, logs đã redaction, khả năng tái hiện an toàn trên staging, kiểm thử cả valid/malformed requests và kế hoạch rollback**. Thành công không chỉ là giảm số lần trả 400, mà còn bảo đảm rằng **request hợp lệ được xử lý đúng, request không hợp lệ vẫn bị từ chối an toàn, và các tầng HTTP hiểu nhất quán cùng một request**.
+A reliable production process combines **cross-layer correlation, redacted logs, safe staging reproduction, tests covering both valid and malformed requests, and a rollback plan**. Success means not just lowering 400 counts, but ensuring **valid requests succeed, malformed requests stay safely rejected, and every HTTP layer interprets the same request consistently**.

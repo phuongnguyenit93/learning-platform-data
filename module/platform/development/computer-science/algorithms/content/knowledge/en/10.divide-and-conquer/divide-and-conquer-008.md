@@ -1,178 +1,178 @@
-# Lựa chọn cách chia cân bằng và ảnh hưởng của lệch kích thước
+# Choosing Balanced Splits and the Impact of Size Skew
 
-## 1. Phạm vi: “chia để trị” không đồng nghĩa với “chia đôi”
+## 1. Scope: "Divide and Conquer" Does Not Mean "Split in Half"
 
-**Chia để trị (divide and conquer)** giải bài toán lớn bằng cách chia thành các bài toán con nhỏ hơn, giải chúng rồi tổng hợp kết quả. Ví dụ: merge sort chia mảng thành hai nửa, quicksort phân hoạch theo pivot, binary search chỉ tiếp tục một nửa, quickselect chỉ tiếp tục phần chứa thứ hạng cần tìm.
+**Divide and conquer** solves a large problem by breaking it into smaller subproblems, solving them, and combining their results. Examples: merge sort splits an array into two halves, quicksort partitions around a pivot, binary search continues into only one half, and quickselect continues into only the partition containing the target rank.
 
-Khi phân tích thuật toán, phải phân biệt ba đại lượng:
+When analyzing an algorithm, distinguish three quantities:
 
-1. **Tỷ lệ chia**: một bài toán kích thước n được chia thành các phần có kích thước bao nhiêu?
-2. **Số nhánh thật sự giải**: xử lý cả hai phần, hay chỉ một phần?
-3. **Công việc ngoài đệ quy**: chi phí chọn điểm chia, phân hoạch, trộn hoặc kết hợp kết quả ở mỗi bước là O(1), O(n) hay một hàm khác?
+1. **Split ratio:** what sizes are the parts produced from an input of size `n`?
+2. **Number of branches actually solved:** do we process both parts, or only one?
+3. **Work outside recursion:** does choosing a split point, partitioning, merging, or combining take `O(1)`, `O(n)`, or another function?
 
-Nếu một trong ba yếu tố đổi, độ phức tạp có thể đổi dù sơ đồ cây trông gần giống nhau. Do đó không có quy tắc “hễ cân bằng thì O(n log n)” hoặc “hễ lệch thì O(n²)” áp dụng cho mọi thuật toán.
+Changing any one of these three factors can change the complexity even when the recursion tree looks similar. Thus there is no universal rule that "balanced means `O(n log n)`" or "skewed means `O(n²)`".
 
-**Ba kiểu chia cần phân biệt:**
-- **Gần cân bằng:** hai phần có kích thước xấp xỉ n/2.
-- **Lệch theo tỷ lệ cố định:** chẳng hạn 1:3, hai phần có kích thước khoảng n/4 và 3n/4. Phần lớn nhất vẫn co theo một tỷ lệ nhỏ hơn 1 **không đổi** ở mỗi bước.
-- **Suy biến:** một phần có kích thước O(1), phần còn lại khoảng n−O(1); ví dụ tách 1 phần tử và tiếp tục với n−1 phần tử. Nhánh lớn co rất chậm.
+**Three split shapes to distinguish:**
+- **Near-balanced:** two parts of size roughly `n / 2`.
+- **Constant-ratio skew:** e.g., `1:3`, with sizes roughly `n / 4` and `3n / 4`. The largest branch still shrinks by a **constant factor** strictly less than `1` at every step.
+- **Degenerate:** one part has size `O(1)` and the other roughly `n − O(1)`; e.g., peeling off 1 element and recursing on `n − 1` elements. The large branch shrinks very slowly.
 
-Chia 1:3 và chia 1:(n−1) đều “không đều”, nhưng có thể dẫn tới kết quả hoàn toàn khác nhau.
+Both `1:3` and `1:(n − 1)` splits are "uneven", yet they can lead to completely different complexities.
 
-## 2. Viết truy hồi đúng trước khi đánh giá cân bằng
+## 2. Write the Correct Recurrence Before Judging Balance
 
-Giả sử thuật toán tạo **hai bài toán con và giải cả hai**. Với kích thước a và n−a, một mô hình là:
+Suppose an algorithm creates **two subproblems and solves both**. With sizes `a` and `n − a`, one model is:
 
 \[
 T(n)=T(a)+T(n-a)+M(n),\qquad 1\le a<n,
 \]
 
-trong đó \(M(n)\) là chi phí chia/gộp tại nút hiện tại.
+where \(M(n)\) is the split/combine work at the current node.
 
-Quicksort có một điểm cần lưu ý: pivot sau phân hoạch được đặt đúng vị trí và **không nằm trong hai đoạn đệ quy**. Nếu phía trái có a phần tử thì phía phải có n−1−a phần tử. Truy hồi tương ứng:
+Quicksort has an important detail: after partitioning, the pivot sits in its final spot and is **excluded from both recursive slices**. If the left side has `a` elements, the right side has `n − 1 − a` elements. The recurrence is:
 
 \[
 T(n)=T(a)+T(n-1-a)+\Theta(n),\quad 0\le a<n.
 \]
 
-Việc ghi rõ n−1 giúp đếm chính xác số phần tử và độ sâu; khi phân tích bậc tăng trưởng, chênh lệch một pivot thường không thay đổi kết luận.
+Tracking `n − 1` explicitly keeps element counts and depth exact; asymptotically, omitting one pivot usually does not change the growth rate.
 
-Ngược lại, **binary search và quickselect chỉ tiếp tục một nhánh**, nên truy hồi có dạng:
+By contrast, **binary search and quickselect recurse on only one branch**, so their recurrence takes the form:
 
 \[
 T(n)=T(m)+M(n),
 \]
 
-với m là kích thước nhánh thật sự cần giải. Không được dùng truy hồi hai nhánh chỉ vì ở bước đầu bài toán được chia làm hai phần.
+where `m` is the size of the single branch actually solved. Never write a two-branch recurrence simply because the initial step divides the problem into two regions.
 
-**Điều kiện dừng:** n=0 hoặc n=1 thường là cơ sở của đệ quy. Nếu mã không giảm kích thước bài toán hoặc quên điều kiện dừng, cây có thể đệ quy vô hạn bất kể tỷ lệ chia mong muốn.
+**Base case:** `n = 0` or `n = 1` usually terminates recursion. If the code fails to shrink problem size or omits a base case, recursion can loop infinitely regardless of intended split ratios.
 
-## 3. Hai nhánh với công việc tuyến tính: so sánh ba tỷ lệ chia
+## 3. Two Branches with Linear Work: Comparing Three Split Ratios
 
-Xét lớp bài toán có phần việc chia/gộp kích thước n tốn \(\Theta(n)\), điển hình là mergesort với phép merge hoặc quicksort với phép partition.
+Consider problems whose split/merge work on size `n` costs \(\Theta(n)\), such as mergesort's merge or quicksort's partition.
 
-### 3.1. Cân bằng gần 1:1
+### 3.1. Near 1:1 Balance
 
-Với n là lũy thừa của 2 để dễ hình dung:
+Taking `n` as a power of 2 for clarity:
 
 \[
 T(n)=2T(n/2)+cn,\qquad T(1)=\Theta(1).
 \]
 
-Tại mỗi mức đệ quy, tổng kích thước các đoạn đang xử lý không vượt quá n. Mức đầu có tổng chi phí cn; mức tiếp theo có hai đoạn n/2, tổng vẫn cn; mức kế có bốn đoạn n/4, tổng vẫn cn.
+At every recursion level, the total size of active slices is at most `n`. The top level costs `cn`; the next has two slices of `n/2` totaling `cn`; the next has four slices of `n/4` totaling `cn`.
 
-Số mức chia tới kích thước 1 xấp xỉ \(\log_2 n\). Vì vậy:
+The number of levels down to size 1 is roughly \(\log_2 n\). Hence:
 
 \[
 \boxed{T(n)=\Theta(n\log n)}.
 \]
 
-Độ sâu nhánh lớn nhất \(\Theta(\log n)\). Làm tròn ở các n lẻ không thay đổi kết luận. Lưu ý rằng kết quả này gắn với **việc giải cả hai nhánh** và **chi phí tuyến tính ở mỗi nút**, không phải chỉ với hành động chia đôi.
+Maximum branch depth is \(\Theta(\log n)\). Integer rounding for odd `n` does not alter the bound. Note that this result relies on **solving both branches** and **linear per-node work**, not merely on halving.
 
-### 3.2. Lệch 1:3 nhưng theo tỷ lệ cố định
+### 3.2. Fixed-Ratio 1:3 Skew
 
-Giả sử \(\alpha\) là một hằng số nằm giữa 0 và 1/2, độc lập với n. Hai phần có kích thước gần \(\alpha n\) và \((1-\alpha)n\). Khi \(\alpha=1/4\), tỷ lệ là 1:3:
+Let \(\alpha\) be a constant between `0` and `1/2`, independent of `n`. The two parts have sizes roughly \(\alpha n\) and \((1-\alpha)n\). With \(\alpha = 1/4\), the ratio is `1:3`:
 
 \[
 T(n)=T(\alpha n)+T((1-\alpha)n)+cn.
 \]
 
-Nhánh lớn nhất ở mỗi mức chỉ còn khoảng \((1-\alpha)n\). Sau h mức, nó có kích thước khoảng \(n(1-\alpha)^h\). Vì \(1-\alpha<1\) là hằng số, chiều cao vẫn O(log n).
+The largest branch at each level shrinks to about \((1-\alpha)n\). After `h` levels, its size is roughly \(n(1-\alpha)^h\). Since \(1-\alpha < 1\) is constant, tree height remains `O(log n)`.
 
-Mỗi mức tiêu tốn không quá O(n) công việc. Đồng thời, với tỷ lệ hai phía bị chặn xa khỏi 0 và 1 và mỗi nút có chi phí \(\Theta(\text{kích thước nút})\), có \(\Omega(\log n)\) mức hoạt động đủ lớn để tạo tổng công việc \(\Omega(n\log n)\). Kết luận:
+Each level uses at most `O(n)` work. Meanwhile, because both ratios are bounded away from `0` and `1` and each node costs \(\Theta(\text{node size})\), there are \(\Omega(\log n)\) levels that remain full enough to contribute \(\Omega(n\log n)\) total work. Conclusion:
 
 \[
 \boxed{T(n)=\Theta(n\log n)}.
 \]
 
-**Điểm quan trọng:** Lệch 1:3 **không** tự động làm thuật toán thành O(n²). Tuy cùng bậc với chia đôi, nhánh lớn thường sâu hơn, có thể gây thêm chi phí hằng số, nhiều mức trên đường găng và mất cân bằng tải giữa các worker.
+**Key takeaway:** a `1:3` skew does **not** automatically degrade the algorithm to `O(n²)`. Although it shares the same asymptotic order as halving, the larger branch goes deeper, which can increase constant factors, lengthen the critical path, and create load imbalance across parallel workers.
 
-Câu “theo tỷ lệ cố định” là điều kiện thiết yếu. Nếu tỷ lệ phần nhỏ dần về 0 khi n tăng, kết luận \(\Theta(n\log n)\) không còn tự động đúng.
+The phrase "constant ratio" is essential. If the smaller fraction shrinks toward `0` as `n` grows, \(\Theta(n\log n)\) no longer holds automatically.
 
-### 3.3. Suy biến 1:(n−1)
+### 3.3. Degenerate 1:(n − 1) Split
 
-Nếu mỗi bước chỉ loại một phần tử, phần lớn còn n−1, công việc phân hoạch/gộp tại bước đó tốn cn:
+If every step removes only one element, leaving `n − 1` in the large branch, and partitioning/merging costs `cn`:
 
 \[
 T(n)=T(n-1)+cn+\Theta(1).
 \]
 
-Khai triển tạo tổng \(cn+c(n-1)+\cdots+2c\), tức:
+Expanding yields \(cn + c(n-1) + \cdots + 2c\), meaning:
 
 \[
 \boxed{T(n)=\Theta(n^2)}.
 \]
 
-Độ sâu có thể tới \(\Theta(n)\). Trong quicksort, tình huống này xuất hiện khi pivot liên tục là giá trị nhỏ nhất hoặc lớn nhất của đoạn hiện tại, khiến một phía rỗng và phía kia chứa n−1 phần tử.
+Depth can reach \(\Theta(n)\). In quicksort, this happens when the pivot is repeatedly the minimum or maximum of the current slice, leaving one side empty and the other with `n − 1` elements.
 
-| Cách chia cho bài toán hai nhánh, làm Θ(n) việc ở mỗi nút | Nhánh lớn nhất | Độ sâu | Tổng thời gian |
+| Split Shape (2 Branches, `Θ(n)` Work per Node) | Largest Branch | Depth | Total Time |
 |---|---|---|---|
-| Gần 1:1 | khoảng n/2 | Θ(log n) | Θ(n log n) |
-| Tỷ lệ 1:3 cố định | khoảng 3n/4 | Θ(log n), hằng số cao hơn | Θ(n log n) |
-| Gần 1:(n−1) | n−1 | Θ(n) | Θ(n²) |
+| Near `1:1` | ~`n/2` | `Θ(log n)` | `Θ(n log n)` |
+| Fixed `1:3` ratio | ~`3n/4` | `Θ(log n)`, higher constant | `Θ(n log n)` |
+| Near `1:(n − 1)` | `n − 1` | `Θ(n)` | `Θ(n²)` |
 
-Bảng này mô tả **mô hình hai nhánh với công việc mỗi nút Θ(n)**. Đừng chuyển kết luận sang truy hồi có một nhánh hay chi phí mỗi nút khác.
+This table applies to **two-branch models with `Θ(n)` work per node**. Do not carry its conclusions blindly to single-branch recurrences or different per-node costs.
 
-## 4. Chỉ giải một nhánh: binary search và quickselect
+## 4. Solving Only One Branch: Binary Search and Quickselect
 
-### 4.1. Binary search
+### 4.1. Binary Search
 
-Binary search trên dãy đã sắp so sánh với phần tử giữa rồi chỉ tiếp tục vùng còn có thể chứa khóa. Mỗi bước làm Θ(1) công việc ngoài nhánh đệ quy.
+Binary search on a sorted sequence compares against the middle element and continues only into the region that can still hold the key. Each step does `Θ(1)` work outside recursion.
 
-- Chia cân bằng: \(T(n)=T(\lfloor n/2\rfloor)+\Theta(1)=\Theta(\log n)\).
-- Nếu mỗi bước chỉ bỏ được một phần tử: \(T(n)=T(n-1)+\Theta(1)=\Theta(n)\).
+- Balanced split: \(T(n)=T(\lfloor n/2\rfloor)+\Theta(1)=\Theta(\log n)\).
+- Eliminating only one element per step: \(T(n)=T(n-1)+\Theta(1)=\Theta(n)\).
 
-Đây là lý do vị trí **giữa** phù hợp với binary search: nhánh giữ lại có kích thước tối đa khoảng n/2. Trong Java, với chỉ số hợp lệ không âm, tính midpoint dạng **left + (right − left) / 2** giúp tránh khả năng tràn khi cộng left+right.
+That is why the **middle** position suits binary search: the surviving branch has size at most roughly `n/2`. In Java, for valid non-negative indices, computing the midpoint as **`left + (right − left) / 2`** prevents overflow from `left + right`.
 
 ### 4.2. Quickselect
 
-Quickselect tìm phần tử có thứ hạng k bằng cách phân hoạch theo pivot rồi chỉ tiếp tục **một** phía chứa hạng cần tìm. Mỗi lượt partition cần Θ(n) thao tác theo kích thước đoạn.
+Quickselect finds the `k`-th ranked element by partitioning around a pivot and continuing on only the **one** side containing the target rank. Each partition takes `Θ(n)` work relative to slice length.
 
-- Chia tốt ở mỗi lượt: \(T(n)=T(n/2)+cn=\Theta(n)\) bởi tổng n+n/2+n/4+...=O(n).
-- Suy biến liên tục: \(T(n)=T(n-1)+cn=\Theta(n^2)\).
+- Good splits every step: \(T(n)=T(n/2)+cn=\Theta(n)\) since `n + n/2 + n/4 + ... = O(n)`.
+- Repeated degenerate splits: \(T(n)=T(n-1)+cn=\Theta(n^2)\).
 
-Quickselect với pivot ngẫu nhiên có thời gian **kỳ vọng** tuyến tính trong mô hình chuẩn, nhưng vẫn có trường hợp xấu nhất Θ(n²). Phải phân biệt “kỳ vọng” với “bảo đảm mọi đầu vào”.
+Randomized-pivot quickselect has linear **expected** time in the standard model, yet still has `Θ(n²)` worst-case time. Always distinguish "expected" from "guaranteed on every input".
 
-### 4.3. Hai nhánh nhưng mỗi nút chỉ làm O(1)
+### 4.3. Two Branches with Only `O(1)` Work per Node
 
-Giả sử một thủ tục giải cả hai nhánh với công việc ngoài lời gọi đệ quy Θ(1), mỗi lá xử lý hằng số, và mỗi phép chia tạo hai nhánh không rỗng. Cây có Θ(n) lá/nút, nên tổng thời gian Θ(n) cho cả chia cân bằng lẫn lệch. Dù vậy, **độ sâu** vẫn có thể đổi từ Θ(log n) sang Θ(n).
+Suppose a procedure solves both branches with `Θ(1)` work outside recursive calls, constant work at leaves, and every split produces two non-empty branches. The tree has `Θ(n)` leaves and nodes, so total time is `Θ(n)` for both balanced and skewed splits. Even so, **depth** can still change from `Θ(log n)` to `Θ(n)`.
 
-Điều này cho thấy cây lệch chưa đủ kết luận tổng thời gian xấu hơn bậc; cần xem **chi phí từng nút**.
+This shows a skewed tree does not by itself mean worse asymptotic runtime; you must inspect **per-node cost**.
 
-## 5. Quicksort: thứ hạng pivot quyết định độ cân bằng
+## 5. Quicksort: Pivot Rank Determines Balance
 
-Quicksort chọn pivot, dùng partition đặt pivot vào vị trí cuối cùng trong thứ tự sắp xếp, rồi giải hai đoạn còn lại.
+Quicksort selects a pivot, partitions so the pivot reaches its final sorted index, and recurses on the two remaining slices.
 
-**Cân bằng được xác định bởi kích thước hai phía *sau partition*, không phải vị trí vật lý dùng để lấy pivot.** Chọn phần tử giữa mảng làm pivot không có nghĩa giá trị của nó nằm gần trung vị; nó vẫn có thể là nhỏ nhất hoặc lớn nhất.
+**Balance is determined by the sizes of both sides *after partitioning*, not by the physical index where the pivot was picked.** Picking the middle index of the array does not mean its value is near the median; it can still be the minimum or maximum.
 
-- Pivot có thứ hạng gần giữa: hai phần gần n/2, số lần phân hoạch trên một đường đi khoảng log n.
-- Pivot luôn cực trị: một phía n−1, phía kia rỗng, tạo tổng \(\Theta(n^2)\) phép xử lý phân hoạch.
-- Nhiều phần tử bằng pivot: nếu partition hai phía dùng điều kiện “≤ pivot”, tất cả phần tử bằng nhau có thể đi cùng một phía, gây suy biến dù dữ liệu không được sắp sẵn.
+- Pivot ranked near the middle: both sides are near `n/2`, giving roughly `log n` partitions along any root-to-leaf path.
+- Pivot always an extremum: one side has `n − 1` and the other is empty, producing \(\Theta(n^2)\) total partitioning work.
+- Many values equal to pivot: if a two-way partition uses `<= pivot`, equal elements can all pile onto one side, causing degeneracy even on unsorted inputs.
 
-**Các chiến lược chọn pivot:**
+**Pivot selection strategies:**
 
-| Chiến lược | Lợi ích | Điều không được suy diễn |
+| Strategy | Benefit | What Must Not Be Assumed |
 |---|---|---|
-| Pivot đầu/cuối | Rất dễ cài đặt | Không tránh đầu vào đã sắp |
-| Pivot lấy ở vị trí giữa mảng | Có thể giảm vài mẫu dễ gặp | Không bảo đảm giá trị gần trung vị |
-| Median-of-three (trung vị của đầu, giữa, cuối) | Thường cải thiện trên nhiều dữ liệu thực tế | Không bảo đảm cân bằng trong trường hợp xấu nhất |
-| Pivot ngẫu nhiên | Giảm phụ thuộc vào thứ tự dữ liệu cố định; quicksort có kỳ vọng O(n log n) | Vẫn có trường hợp xấu nhất O(n²) |
-| Phân hoạch ba phía (<, =, >) | Tách riêng nhóm bằng pivot, hữu ích khi nhiều khóa trùng | Không tự bảo đảm mọi phép chia đều cân bằng |
-| Introsort | Đổi chiến lược khi độ sâu vượt ngưỡng, nhằm bảo đảm độ phức tạp xấu nhất phù hợp | Phức tạp hơn quicksort minh họa |
+| First/last element pivot | Very simple to implement | Does not avoid already-sorted inputs |
+| Middle-index pivot | Avoids a few common patterns | Does not guarantee value is near median |
+| Median-of-three (first, middle, last) | Often improves practical inputs | Does not guarantee balance in the worst case |
+| Randomized pivot | Breaks dependence on fixed input order; expected `O(n log n)` | Worst case remains `O(n²)` |
+| Three-way partition (`<`, `=`, `>`) | Isolates equal-to-pivot group, helpful with many duplicates | Does not automatically balance all splits |
+| Introsort | Switches strategy if depth exceeds threshold to guarantee worst-case bound | More complex than textbook quicksort |
 
-**Mergesort chuẩn** khác quicksort ở chỗ chia theo chỉ số gần n/2 **không phụ thuộc giá trị phần tử**. Bất kể mảng ban đầu tăng, giảm hay ngẫu nhiên, hai bài toán con vẫn gần bằng nhau; phép merge tuyến tính dẫn tới Θ(n log n). Bản mergesort dùng bộ đệm trộn thông thường cần O(n) bộ nhớ phụ, ngoài O(log n) stack.
+**Standard mergesort** differs from quicksort in splitting by index near `n/2` **independent of element values**. Whether the array starts ascending, descending, or random, the two subproblems remain nearly equal; linear merging gives `Θ(n log n)`. Standard buffered mergesort requires `O(n)` auxiliary buffer space in addition to `O(log n)` stack.
 
-## 6. Ví dụ Java 17+: cùng giá trị, hai dạng cây đệ quy
+## 6. Java 17+ Example: Same Values, Two Recursion Tree Shapes
 
-Ta dùng **quicksort Lomuto với pivot cuối đoạn** để quan sát số lần so sánh. Một bộ dữ liệu được sắp thứ tự có chủ ý để pivot cuối là **trung vị của đoạn ở mọi mức**; một bộ khác tăng sẵn, khiến pivot cuối liên tục là cực đại.
+We use **Lomuto quicksort with the last element as pivot** to observe comparison counts. One input is deliberately ordered so the last element is the **median of every slice at every level**; another is already sorted ascending, making the last element repeatedly the maximum.
 
-- **Balanced input:** [1,3,2,6,7,5,4]. Pivot đầu là 4; sau partition, hai phía đều dài 3. Phía trái có pivot 2, phía phải có pivot 6, nên đều chia thành hai đoạn dài 1.
-- **Skewed input:** [1,2,3,4,5,6,7]. Pivot là 7 rồi 6 rồi 5..., mỗi lần chỉ loại một phần tử.
-- **All equal input:** [5,5,5,5]. Partition Lomuto dưới đây dùng “≤ pivot”, nên phần tử bằng pivot tập trung về phía trái; thuật toán vẫn đúng nhưng chia suy biến.
+- **Balanced input:** `[1, 3, 2, 6, 7, 5, 4]`. Initial pivot is `4`; after partitioning, both sides have length `3`. The left side has pivot `2` and the right side has pivot `6`, each splitting into two length-1 slices.
+- **Skewed input:** `[1, 2, 3, 4, 5, 6, 7]`. Pivots are `7`, then `6`, then `5`..., peeling off only one element at a time.
+- **All equal input:** `[5, 5, 5, 5]`. Lomuto partition below uses `<= pivot`, so equal elements pile onto the left side; the algorithm remains correct yet splits degenerately.
 
-Bộ đếm chỉ ghi **số lần kiểm tra a[j] ≤ pivot**, số phân hoạch của đoạn có ít nhất hai phần tử, và **mức phân hoạch sâu nhất** bắt đầu từ 1. Không đếm lời gọi đệ quy vào đoạn rỗng hoặc một phần tử trong chỉ số deepestPartitionLevel.
+Counters record only **checks of `a[j] <= pivot`**, the number of partitions on slices of length ≥ 2, and the **deepest partition level** starting from 1. Empty or single-element base calls do not increment `deepestPartitionLevel`.
 
-Lưu tệp **BalancedSplitQuickSortDemo.java**:
+Save as **`BalancedSplitQuickSortDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -193,7 +193,7 @@ public final class BalancedSplitQuickSortDemo {
         a[j] = old;
     }
 
-    // Lomuto partition: pivot là phần tử cuối đoạn.
+    // Lomuto partition: pivot is the last element of the slice.
     private static int partition(int[] a, int left, int right,
                                  Stats stats) {
         int pivot = a[right];
@@ -245,7 +245,7 @@ public final class BalancedSplitQuickSortDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac BalancedSplitQuickSortDemo.java
@@ -261,103 +261,103 @@ All equal: [5, 5, 5, 5] | comparisons=6, partitions=3, deepestPartitionLevel=3
 Empty: [] | comparisons=0, partitions=0, deepestPartitionLevel=0
 ~~~
 
-**Giải thích từng mẫu:**
-- Balanced: đoạn dài 7 tốn 6 lần so sánh; hai đoạn dài 3 tiếp theo tốn 2 lần mỗi đoạn. Tổng là **6+2+2=10**. Có ba lần partition và hai mức có partition.
-- Skewed: các đoạn cần partition có độ dài 7, 6, 5, 4, 3, 2, tương ứng 6+5+4+3+2+1=**21** lần so sánh, sáu lần partition và sáu mức có partition.
-- All equal: độ dài đoạn cần partition lần lượt 4,3,2, nên có 3+2+1=**6** lần so sánh.
-- Empty: điều kiện dừng tác động ngay; không partition và không so sánh.
+**Explanation of each case:**
+- Balanced: length-7 slice uses `6` comparisons; the two length-3 slices use `2` each. Total is **`6 + 2 + 2 = 10`**. Three partitions across two partition levels.
+- Skewed: partitioned slices have lengths `7, 6, 5, 4, 3, 2`, giving `6 + 5 + 4 + 3 + 2 + 1 =` **`21`** comparisons, six partitions across six levels.
+- All equal: partitioned slices have lengths `4, 3, 2`, giving `3 + 2 + 1 =` **`6`** comparisons.
+- Empty: base case triggers immediately; zero partitions and zero comparisons.
 
-Cả hai mẫu Balanced và Skewed đều trả mảng [1,2,3,4,5,6,7]; sự khác biệt nằm ở **cây đệ quy và lượng công việc**. Đây là mô phỏng nhỏ có kiểm soát, không phải bằng chứng mọi dữ liệu ngẫu nhiên đều cân bằng.
+Both Balanced and Skewed produce `[1, 2, 3, 4, 5, 6, 7]`; the difference lies in **recursion tree shape and total work**. This is a small controlled trace, not proof that random data is always balanced.
 
-**Giới hạn chương trình:** phiên bản này cố tình dùng pivot cuối và đệ quy hai nhánh để làm rõ sự suy biến. Với đầu vào lớn bất lợi, stack có thể sâu O(n) và gây StackOverflowError; mã được dùng như ví dụ học thuật, không phải lựa chọn mặc định cho dữ liệu kích thước rất lớn.
+**Program limitation:** this version intentionally uses the last element as pivot and two-way recursion to expose degeneracy. On large adversarial inputs, stack depth can reach `O(n)` and throw `StackOverflowError`; use this code for demonstration rather than as a default on huge inputs.
 
-## 7. Cân bằng còn ảnh hưởng đến bộ nhớ stack và đường găng
+## 7. Balance Also Affects Stack Space and the Critical Path
 
-### 7.1. Độ sâu stack khác với tổng thời gian
+### 7.1. Stack Depth Differs from Total Time
 
-Một lời gọi đệ quy cần khung ngăn xếp chứa tham số, biến cục bộ và địa chỉ quay lại. Trong quicksort đệ quy hai phía:
+A recursive call pushes a stack frame holding parameters, local variables, and the return address. In two-branch recursive quicksort:
 
-- Cây gần cân bằng có độ sâu O(log n).
-- Cây suy biến có độ sâu O(n).
+- A near-balanced tree has `O(log n)` depth.
+- A degenerate tree has `O(n)` depth.
 
-Thời gian thực hiện và stack phải được phân tích độc lập. Một cây có tổng công việc Θ(n) vẫn có thể sâu n, trong khi mergesort chia đôi có stack O(log n) nhưng cần thêm O(n) bộ đệm để trộn.
+Runtime and stack space must be analyzed separately. A tree with `Θ(n)` total work can still be `n` levels deep, while halving mergesort has `O(log n)` stack depth yet needs an `O(n)` merge buffer.
 
-### 7.2. Đệ quy trên nhánh nhỏ, lặp trên nhánh lớn
+### 7.2. Recurse on the Smaller Branch, Loop on the Larger Branch
 
-Trong quicksort, có thể chỉ **gọi đệ quy với nhánh nhỏ hơn**, đồng thời xử lý **nhánh lớn hơn bằng vòng lặp**. Mỗi mức *gọi đệ quy thật sự* khi đó đi vào đoạn có tối đa khoảng một nửa phần tử, giúp bảo đảm **O(log n)** khung stack, kể cả khi một pivot tạo nhánh lớn n−1.
+In quicksort, you can **recurse only on the smaller branch** while handling the **larger branch with a loop**. Every *true recursive call* then enters a slice with at most half the elements, guaranteeing **`O(log n)`** stack frames even when a pivot leaves `n − 1` on one side.
 
-Tuy nhiên, nếu pivot vẫn liên tục là cực trị, tổng công việc phân hoạch vẫn là Θ(n²). Đổi cấu trúc đệ quy **giải quyết vấn đề stack chứ không tự sửa thời gian**.
+However, if pivots keep picking extrema, total partitioning work remains `Θ(n²)`. Restructuring recursion **fixes stack space, not runtime**.
 
-### 7.3. Công việc song song
+### 7.3. Parallel Execution
 
-Nếu hai nhánh độc lập có thể được xử lý song song, chia gần bằng nhau thường giúp phân tải tốt hơn. Một nhánh rất nhỏ và một nhánh rất lớn có thể khiến một worker rảnh trong khi worker khác còn xử lý lâu.
+When two independent branches can run in parallel, near-equal splits usually balance load better. One tiny branch and one huge branch leave one worker idle while the other works much longer.
 
-Nhưng cân bằng theo **số phần tử** chưa chắc bằng cân bằng theo **chi phí thực tế**: một nhánh có thể chứa phần tử khó xử lý hơn, nhiều cạnh đồ thị hơn hoặc nhiều phép kiểm tra hơn. Trong bài toán song song cần xét chi phí tạo tác vụ, đồng bộ, merge, giới hạn tài nguyên và đường găng — không chỉ so sánh kích thước phần tử.
+Yet balance by **element count** does not guarantee balance by **actual work**: one branch may hold harder elements, denser graph edges, or costlier checks. Parallel algorithms must account for task creation, synchronization, merging, resource limits, and the critical path—not merely element counts.
 
-## 8. Cách lựa chọn phép chia khi thiết kế
+## 8. Choosing Splits During Algorithm Design
 
-Trước khi cài đặt thuật toán chia để trị:
+Before implementing a divide-and-conquer algorithm:
 
-1. **Xác định thước đo kích thước:** n là số phần tử, số cạnh, diện tích hay một đại lượng chi phối chi phí?
-2. **Viết truy hồi theo số nhánh thực sự xử lý:** một nhánh hay hai nhánh, mỗi nhánh lớn bao nhiêu?
-3. **Tách phần việc ngoài đệ quy:** O(1), Θ(n) hay phải tính cả bước merge/partition phức tạp hơn?
-4. **Hỏi tỷ lệ chia có được bảo đảm không:** pivot ngẫu nhiên chỉ cho bảo đảm kỳ vọng, còn chia theo chỉ số như mergesort có tỷ lệ gần 1:1 theo thiết kế.
-5. **Dự phòng dữ liệu có trùng khóa:** phân hoạch ba phía có thể phù hợp hơn phân hoạch hai phía khi nhiều giá trị bằng nhau.
-6. **Kiểm tra độ sâu stack và bộ nhớ bổ sung:** tránh suy từ “sắp tại chỗ” rằng stack luôn là O(1).
-7. **Phân biệt tính đúng với tối ưu:** một phép chia lệch có thể vẫn sắp đúng nhưng mất nhiều công việc hơn.
-8. **Xem xét song song hóa:** hai phần cân bằng giúp phân tải, nhưng không bỏ qua overhead.
+1. **Define the size metric:** is `n` elements, edges, area, or another cost-driving measure?
+2. **Write the recurrence for branches actually solved:** one branch or two, and how big is each?
+3. **Isolate non-recursive work:** is it `O(1)`, `Θ(n)`, or a more complex merge/partition step?
+4. **Ask if the split ratio is guaranteed:** random pivots give expected guarantees, whereas index splitting like mergesort enforces near `1:1` by design.
+5. **Plan for duplicate keys:** three-way partitioning can outperform two-way partitioning when duplicates abound.
+6. **Check stack depth and auxiliary space:** never assume "in-place sort" implies `O(1)` stack.
+7. **Separate correctness from optimality:** a skewed split can still sort accurately while doing far more work.
+8. **Consider parallelism:** balanced parts aid load distribution, without ignoring overhead.
 
-**Khi benchmark**, nên đo trên mảng tăng, giảm, ngẫu nhiên, đảo thứ tự, gần sắp, tất cả bằng nhau và nhiều phần tử trùng. Ghi số phần tử hai phía sau partition, số lượt so sánh, độ sâu tối đa và thời gian chạy. Không đánh giá chiến lược pivot chỉ từ một dãy ngẫu nhiên thuận lợi.
+**When benchmarking**, measure across ascending, descending, random, reversed, nearly sorted, all-equal, and duplicate-heavy arrays. Record post-partition side sizes, comparison counts, maximum depth, and runtime. Never judge a pivot policy from one favorable random array.
 
-### Ví dụ các nguyên tắc đối chiếu
+### Summary Comparison Across Standard Algorithms
 
-| Bài toán | Số nhánh được giải | Công việc tại nút | Tác động của chia |
+| Problem | Branches Solved | Work at Node | Effect of Splitting |
 |---|---|---|---|
-| Mergesort | Hai | Θ(n) để merge | Chia gần đôi theo chỉ số tạo Θ(n log n) |
-| Quicksort | Hai sau khi bỏ pivot | Θ(n) để partition | Cân bằng Θ(n log n), suy biến Θ(n²) |
-| Binary search | Một | Θ(1) | Co nửa cho Θ(log n); co một đơn vị cho Θ(n) |
-| Quickselect | Một | Θ(n) | Co nửa cho Θ(n); suy biến cho Θ(n²) |
-| Hai nhánh với việc ngoài nút Θ(1) và lá Θ(1) | Hai | Θ(1) | Tổng có thể Θ(n) dù độ sâu khác nhau |
+| Mergesort | Two | `Θ(n)` to merge | Index near-halving yields `Θ(n log n)` |
+| Quicksort | Two excluding pivot | `Θ(n)` to partition | Balanced `Θ(n log n)`, degenerate `Θ(n²)` |
+| Binary search | One | `Θ(1)` | Halving gives `Θ(log n)`; decrementing by 1 gives `Θ(n)` |
+| Quickselect | One | `Θ(n)` | Halving gives `Θ(n)`; degenerate gives `Θ(n²)` |
+| Two branches with `Θ(1)` node and leaf work | Two | `Θ(1)` | Total can remain `Θ(n)` even across varying depths |
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-1. **Đánh đồng mọi kiểu lệch với n−1:** lệch 1:3 cố định vẫn cho logarithmic depth, khác hoàn toàn 1:(n−1).
-2. **Kết luận chỉ từ chiều cao cây:** phải cộng chi phí của tất cả nút ở mỗi mức.
-3. **Bỏ qua chỉ một nhánh được giải:** binary search và quickselect không có cùng truy hồi với mergesort.
-4. **Quên pivot đã được loại khi viết truy hồi quicksort:** hai đoạn còn lại cộng n−1 phần tử.
-5. **Dùng vị trí giữa làm bằng chứng pivot là trung vị giá trị:** vị trí và thứ hạng không đồng nghĩa.
-6. **Tin rằng random pivot không bao giờ suy biến:** nó có xác suất gây các phép chia xấu; bảo đảm là kỳ vọng, không phải từng lượt.
-7. **Cho rằng median-of-three bảo đảm O(n log n) worst-case:** đây chỉ là heuristic.
-8. **Không xét tất cả phần tử bằng nhau:** Lomuto dùng ≤ có thể liên tục tạo nhánh n−1.
-9. **Bỏ qua dữ liệu rỗng, một phần tử và việc làm tròn:** dễ gây vòng đệ quy không tiến triển.
-10. **Đồng nhất stack với bộ nhớ phụ toàn thuật toán:** mergesort có bộ đệm O(n), quicksort có stack phụ thuộc độ lệch.
-11. **Cho rằng tối ưu stack đồng thời tối ưu thời gian:** đệ quy nhánh nhỏ chỉ giảm stack; phép partition xấu vẫn có thể lặp O(n) tầng.
-12. **So sánh thuật toán chỉ bằng Big O:** cùng Θ(n log n) vẫn có khác biệt hằng số, cache, cấp phát và mức độ song song.
+1. **Equating all skew with `n − 1`:** fixed `1:3` skew still has logarithmic depth, completely unlike `1:(n − 1)`.
+2. **Judging complexity from tree height alone:** you must sum the work across all nodes at every level.
+3. **Ignoring single-branch recursion:** binary search and quickselect do not share mergesort's recurrence.
+4. **Forgetting the excluded pivot in quicksort's recurrence:** the two remaining slices contain `n − 1` elements combined.
+5. **Assuming the middle index holds the median value:** position does not equal rank.
+6. **Believing random pivots can never degenerate:** bad splits remain possible; the guarantee is expected, not per-run.
+7. **Believing median-of-three guarantees `O(n log n)` worst-case:** it is only a heuristic.
+8. **Forgetting all-equal inputs:** Lomuto with `<=` can repeatedly create an `n − 1` branch.
+9. **Ignoring empty arrays, singletons, and rounding:** easily causes non-terminating recursion.
+10. **Equating stack depth with total auxiliary memory:** mergesort has an `O(n)` buffer; quicksort's stack depends on skew.
+11. **Thinking stack optimization automatically optimizes time:** small-branch recursion bounds stack only; poor pivots still yield `O(n)` partition levels.
+12. **Comparing algorithms solely by Big-O:** identical `Θ(n log n)` bounds still differ in constants, cache behavior, allocations, and parallelism.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1.** Với hai nhánh, mỗi nút làm Θ(n) việc, chia đều 1:1 và chia cố định 1:3 có khác bậc thời gian không?
+**Question 1.** With two branches doing `Θ(n)` work per node, do a `1:1` split and a fixed `1:3` split differ in asymptotic time order?
 
-**Đáp án:** Không. Cả hai đều Θ(n log n). Chia 1:3 có nhánh dài hơn và có thể có hằng số chi phí lớn hơn, nhưng tỷ lệ co của nhánh lớn nhất vẫn nhỏ hơn 1 không đổi.
+**Answer:** No. Both are `Θ(n log n)`. A `1:3` split creates deeper branches and may increase constants, yet the largest branch still shrinks by a constant factor `< 1` per step.
 
-**Câu 2.** Vì sao quicksort với pivot cực trị liên tục có thời gian Θ(n²)?
+**Question 2.** Why does quicksort with repeated extremum pivots take `Θ(n²)` time?
 
-**Đáp án:** Sau mỗi lượt phân hoạch Θ(n), chỉ loại được một pivot; phần cần làm tiếp dài n−1. Tổng n+(n−1)+...+2 là Θ(n²).
+**Answer:** After each `Θ(n)` partition pass, only one pivot is eliminated; the remaining slice has length `n − 1`. Summing `n + (n − 1) + ... + 2` gives `Θ(n²)`.
 
-**Câu 3.** Hai công thức \(T(n)=T(n/2)+\Theta(1)\) và \(T(n)=T(n/2)+\Theta(n)\) cho kết quả gì?
+**Question 3.** What do \(T(n)=T(n/2)+\Theta(1)\) and \(T(n)=T(n/2)+\Theta(n)\) solve to?
 
-**Đáp án:** Công thức thứ nhất Θ(log n), như binary search. Công thức thứ hai Θ(n), như quickselect khi nhánh được chọn luôn nhỏ đi gần một nửa.
+**Answer:** The first solves to `Θ(log n)`, like binary search. The second solves to `Θ(n)`, like quickselect when the chosen branch keeps shrinking roughly by half.
 
-**Câu 4.** Tại sao hai mảng chứa cùng các số 1..7 trong Java demo có 10 và 21 phép so sánh?
+**Question 4.** Why do the two arrays containing `1..7` in the Java demo perform `10` and `21` comparisons respectively?
 
-**Đáp án:** Mảng [1,3,2,6,7,5,4] làm pivot cuối có thứ hạng giữa tại ba đoạn cần partition, tổng 6+2+2=10. Mảng [1,2,3,4,5,6,7] luôn lấy cực đại, tổng 6+5+4+3+2+1=21.
+**Answer:** `[1, 3, 2, 6, 7, 5, 4]` makes the last element the median in all three partitioned slices, totaling `6 + 2 + 2 = 10`. `[1, 2, 3, 4, 5, 6, 7]` always picks the maximum, totaling `6 + 5 + 4 + 3 + 2 + 1 = 21`.
 
-**Câu 5.** Nếu chỉ đệ quy nhánh nhỏ và lặp nhánh lớn, quicksort có bảo đảm O(n log n) thời gian không?
+**Question 5.** If quicksort recurses on the smaller branch and loops on the larger branch, does that guarantee `O(n log n)` time?
 
-**Đáp án:** Không. Cải tiến bảo đảm O(log n) khung stack, nhưng với pivot suy biến, tổng công việc vẫn có thể Θ(n²).
+**Answer:** No. That change guarantees `O(log n)` stack frames, yet with degenerate pivots total partitioning work can still be `Θ(n²)`.
 
-**Câu 6.** Khi nào chia gần 1:1 theo số phần tử chưa đủ để cân bằng tải khi chạy song song?
+**Question 6.** When is a near `1:1` split by element count insufficient to balance parallel load?
 
-**Đáp án:** Khi chi phí trên mỗi phần tử không đều, hoặc có khác biệt về chi phí I/O, phân hoạch, đồng bộ và gộp. Cần ước lượng **công việc**, không chỉ số phần tử.
+**Answer:** When per-element work is uneven, or when I/O, partitioning, synchronization, and merging costs differ. Estimate **actual work**, not just element counts.
 
-**Ghi nhớ:** Muốn đánh giá tác động của phép chia, hãy viết đúng **tỷ lệ kích thước**, **số nhánh thật sự giải** và **chi phí mỗi bước**. Chia cân bằng thường giảm chiều sâu và cải thiện hiệu năng, nhưng lệch theo tỷ lệ cố định chưa phải suy biến; việc nhánh lớn chỉ giảm một phần tử qua mỗi lượt mới là trường hợp điển hình gây chi phí bậc hai khi mỗi lượt làm Θ(n) việc.
+**Key takeaway:** To assess a split's impact, write down the exact **size ratio**, **number of branches actually solved**, and **per-step work**. Balanced splits reduce depth and improve performance, yet constant-ratio skew is not degeneracy; shrinking the large branch by only one element per pass is the classic cause of quadratic runtime when each pass costs `Θ(n)`.

@@ -1,53 +1,53 @@
-# Hợp đồng về kết quả, tác dụng phụ và ngoại lệ
+# Contracts for Results, Side Effects, and Exceptions
 
-> **Chương:** Tính đúng đắn  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — Hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Correctness  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — Understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-Một phương thức Java biên dịch thành công và trả về giá trị “có vẻ hợp lý” vẫn có thể sai. Nó có thể lưu nhầm dữ liệu, gửi thông báo hai lần, thay đổi trạng thái trước khi báo lỗi hoặc trả về một giá trị mà người gọi hiểu theo nghĩa khác. Để đánh giá **tính đúng đắn** (*correctness*), cần xác định chính xác hành vi mà mã đã hứa với người gọi.
+A Java method that compiles cleanly and returns a “plausible-looking” value can still be wrong. It might save the wrong data, send a notification twice, mutate state before throwing an error, or return a value the caller interprets differently. To evaluate **correctness**, we must precisely define the behavior the code promises its callers.
 
-**Hợp đồng của phương thức** (*method contract*) mô tả những gì người gọi được phép giả định về **giá trị trả về**, **tác dụng phụ** và **ngoại lệ**, trong các điều kiện đầu vào và trạng thái đã xác định. Hợp đồng là căn cứ để cài đặt, kiểm thử, review và thay đổi mã mà không phá vỡ kỳ vọng của thành phần sử dụng.
+A **method contract** describes what callers may assume about **return values**, **side effects**, and **exceptions**, under specified input and state conditions. The contract serves as the shared reference for implementing, testing, reviewing, and changing code without breaking caller expectations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Diễn đạt tiền điều kiện, hậu điều kiện và bất biến của một thao tác.
-- Phân biệt hợp đồng về kết quả, trạng thái bị thay đổi và cách báo thất bại.
-- Thiết kế hành vi rõ ràng khi phương thức ném ngoại lệ, kể cả trường hợp đã có tác dụng phụ.
-- Viết kiểm thử xác nhận **toàn bộ hành vi quan sát được**, thay vì chỉ kiểm tra giá trị `return`.
+- Express the preconditions, postconditions, and invariants of an operation.
+- Distinguish contracts for results, mutated state, and failure reporting.
+- Design clear behavior when a method throws an exception, including when side effects have occurred.
+- Write tests that verify **all observable behavior**, rather than checking only the `return` value.
 
-## 1. Hợp đồng trả lời những câu hỏi nào?
+## 1. What Questions Does a Contract Answer?
 
-Một phương thức thường có hai khả năng kết thúc: **trả về bình thường** hoặc **kết thúc bằng ngoại lệ**. Trong cả hai trường hợp, mã có thể đã tạo ra tác động quan sát được.
+A method typically has two possible ways to terminate: **returning normally** or **terminating with an exception**. In both cases, the code may already have produced observable effects.
 
-| Khía cạnh | Câu hỏi cần trả lời | Ví dụ với thao tác thêm hàng vào giỏ |
+| Aspect | Question to Answer | Example: Adding Items to a Cart |
 | --- | --- | --- |
-| **Tiền điều kiện** (*precondition*) | Đầu vào và trạng thái nào được chấp nhận? | Số lượng phải dương; đơn giá không âm |
-| **Kết quả** (*result*) | Khi thành công, trả về gì; đơn vị và ý nghĩa là gì? | Tổng tiền mới, tính bằng VND |
-| **Tác dụng phụ** (*side effect*) | Khi thành công, trạng thái hoặc thế giới bên ngoài thay đổi ra sao? | Tổng tiền và số lượng trong giỏ tăng |
-| **Ngoại lệ** (*exception*) | Khi nào thất bại, báo lỗi gì? | Đối số sai hoặc phép tính vượt miền số |
-| **Bảo đảm khi thất bại** | Nếu có ngoại lệ, phần nào đã thay đổi, phần nào vẫn giữ nguyên? | Giỏ hàng không thay đổi nếu thao tác không hoàn tất |
-| **Bất biến** (*invariant*) | Điều gì phải đúng trước và sau mọi thao tác hợp lệ? | Tổng tiền và số lượng không âm |
+| **Precondition** | Which inputs and states are accepted? | Quantity must be positive; unit price non-negative |
+| **Result** | On success, what is returned, in what unit, and with what meaning? | New total amount, in VND |
+| **Side effect** | On success, how do internal state or the external world change? | Cart total amount and item count increase |
+| **Exception** | When does it fail, and what error is reported? | Invalid arguments or numeric overflow |
+| **Failure guarantee** | If an exception occurs, what changed and what stayed unchanged? | Cart remains unchanged if the operation does not complete |
+| **Invariant** | What must hold before and after every valid operation? | Total amount and item count are non-negative |
 
-Có thể diễn đạt hợp đồng ngắn gọn:
+The contract can be summarized concisely:
 
 ```text
-Nếu tiền điều kiện được thỏa mãn
-    và thao tác trả về bình thường:
-        hậu điều kiện phải đúng.
+If preconditions are satisfied
+    and the operation returns normally:
+        postconditions must hold.
 
-Nếu thao tác thất bại:
-    ngoại lệ hoặc kết quả lỗi phải tuân theo quy ước,
-    đồng thời trạng thái sau lỗi phải đáp ứng mức bảo đảm đã công bố.
+If the operation fails:
+    the exception or error result must follow convention,
+    and post-failure state must satisfy the published guarantee.
 ```
 
-**Tiền điều kiện không tự quy định cách xử lý đầu vào sai.** Hợp đồng cần nói rõ phương thức sẽ ném ngoại lệ, trả kết quả lỗi, hay coi đó là hành vi nằm ngoài phạm vi bảo đảm. Với API được sử dụng rộng rãi, nên xác định trường hợp này một cách minh bạch.
+**Preconditions do not themselves dictate how invalid input is handled.** The contract must specify whether the method throws an exception, returns an error result, or treats violations as outside guaranteed behavior. For widely used APIs, handle these cases transparently.
 
-Hợp đồng khác với chi tiết cài đặt: người gọi cần biết *điều gì được bảo đảm*, không nhất thiết cần biết thuật toán sử dụng vòng lặp, stream hay cấu trúc dữ liệu nào.
+A contract differs from implementation details: callers need to know *what is guaranteed*, not necessarily whether the algorithm uses loops, streams, or a particular data structure.
 
-## 2. Hợp đồng về kết quả trả về
+## 2. Contracts for Return Values
 
-### 2.1. Kết quả cần có nghĩa xác định
+### 2.1. Results Must Have Well-Defined Meaning
 
-Xét một phương thức tính số tiền cần thanh toán sau khi áp dụng giảm giá:
+Consider a method computing the payable amount after applying a discount:
 
 ```java
 public static long calculatePayableVnd(long subtotalVnd, long discountVnd) {
@@ -58,42 +58,42 @@ public static long calculatePayableVnd(long subtotalVnd, long discountVnd) {
 }
 ```
 
-Có thể mô tả hợp đồng như sau:
+The contract can be described as:
 
-- **Tiền điều kiện hợp lệ:** `subtotalVnd >= 0` và `0 <= discountVnd <= subtotalVnd`.
-- **Kết quả thành công:** `payableVnd = subtotalVnd - discountVnd`; đơn vị là đồng Việt Nam.
-- **Hậu điều kiện:** `0 <= payableVnd <= subtotalVnd`.
-- **Tác dụng phụ:** không thay đổi trạng thái dùng chung, không ghi dữ liệu, không gọi dịch vụ khác.
-- **Ngoại lệ:** ném `IllegalArgumentException` khi đối số vi phạm điều kiện đã nêu; không có tác dụng phụ trước khi ném.
+- **Valid preconditions:** `subtotalVnd >= 0` and `0 <= discountVnd <= subtotalVnd`.
+- **Success result:** `payableVnd = subtotalVnd - discountVnd`; unit is Vietnamese Dong.
+- **Postcondition:** `0 <= payableVnd <= subtotalVnd`.
+- **Side effects:** mutates no shared state, writes no data, calls no other services.
+- **Exceptions:** throws `IllegalArgumentException` when arguments violate stated conditions; no side effects before throwing.
 
-Với miền đầu vào hợp lệ trên, phép trừ không tràn kiểu `long`: hai toán hạng không âm và số trừ không lớn hơn số bị trừ. Nhưng nhận định này chỉ đúng **trong phạm vi hợp đồng đã nêu**. Nếu sau đó hàm phải xử lý tiền âm để biểu diễn hoàn trả, hợp đồng và cách tính cần được thiết kế lại.
+Within this valid input domain, subtraction never overflows `long`: both operands are non-negative and the subtrahend does not exceed the minuend. Yet this claim holds only **within the stated contract**. If the function later must handle negative amounts to represent refunds, both the contract and calculation must be redesigned.
 
-### 2.2. Giá trị đặc biệt phải được quy định rõ
+### 2.2. Special Values Must Be Specified Explicitly
 
-Một API tìm kiếm người dùng có thể chọn:
+A user-lookup API might choose:
 
 ```java
 Optional<User> findUserById(String userId);
 ```
 
-Trong thiết kế này, `Optional.empty()` có thể được quy ước là **không tìm thấy**, còn lỗi kết nối kho dữ liệu là một thất bại riêng. Nhưng phải công bố quy ước đó; không thể suy ra rằng mọi `Optional.empty()` đều là tình huống bình thường ở mọi API.
+In this design, `Optional.empty()` may mean **not found**, whereas a data-store connection error is a distinct failure. That convention must be published; you cannot assume `Optional.empty()` represents a normal outcome in every API.
 
-Cần xác định rõ ý nghĩa của các trường hợp dễ nhầm:
+Clarify the meaning of easily confused cases:
 
-| Giá trị hoặc tình huống | Câu hỏi hợp đồng phải làm rõ |
+| Value or Case | Question the Contract Must Clarify |
 | --- | --- |
-| `null` | Có được phép trả về không; nếu có, biểu thị điều gì? |
-| Danh sách rỗng | “Không có dữ liệu” hay “không tải được dữ liệu”? |
-| `false` | Từ chối hợp lệ, không tìm thấy, hay lỗi thực thi? |
-| `0` | Số lượng thực sự bằng 0 hay mã báo lỗi? |
-| `Optional.empty()` | Chỉ là không tìm thấy hay còn bao gồm trạng thái khác? |
-| Giá trị tiền hoặc thời gian | Đơn vị, quy tắc làm tròn và giới hạn miền giá trị là gì? |
+| `null` | Is it allowed to be returned; if so, what does it mean? |
+| Empty list | “No data exists” or “failed to load data”? |
+| `false` | Valid rejection, not found, or execution failure? |
+| `0` | Actual quantity of zero or an error code? |
+| `Optional.empty()` | Only not found, or does it cover other states too? |
+| Money or time values | What are the units, rounding rules, and range limits? |
 
-Không có một dạng trả về đúng cho mọi trường hợp. Điều quan trọng là **tránh một giá trị mang nhiều nghĩa không phân biệt được** và giữ nhất quán giữa tài liệu, tên phương thức và hành vi thực tế.
+No single return shape fits all cases. What matters is **avoiding one value carrying multiple indistinguishable meanings** and keeping documentation, method names, and actual behavior aligned.
 
-### 2.3. Thuộc tính của đối tượng trả về cũng là hợp đồng
+### 2.3. Properties of Returned Objects Are Also Part of the Contract
 
-Khi trả về danh sách, bản đồ hoặc đối tượng, cần cân nhắc người gọi có được sửa chúng không. Ví dụ:
+When returning a list, map, or object, consider whether callers are permitted to mutate it. For example:
 
 ```java
 public List<String> getSupportedRegions() {
@@ -101,21 +101,21 @@ public List<String> getSupportedRegions() {
 }
 ```
 
-`List.copyOf(...)` tạo một danh sách không cho phép thêm, xóa hoặc thay thế phần tử qua tham chiếu trả về. Tuy nhiên, tính không thể sửa của **cấu trúc danh sách** không tự động làm các phần tử bên trong bất biến nếu đó là đối tượng có thể thay đổi. Trong ví dụ `String` là bất biến nên rủi ro này không phát sinh theo cách đó.
+`List.copyOf(...)` creates a list disallowing additions, removals, or element replacements through the returned reference. However, immutability of the **list structure** does not automatically make its elements immutable if they are mutable objects. In this example `String` is immutable, so that risk does not arise in that way.
 
-Nếu phương thức trả về tham chiếu trực tiếp đến cấu trúc nội bộ có thể sửa, việc sửa danh sách ở phía người gọi có thể trở thành một tác dụng phụ ngoài ý muốn. Hợp đồng nên nói rõ quyền sở hữu và khả năng thay đổi của dữ liệu trả về.
+If a method returns a direct reference to a mutable internal structure, caller modifications become an unintended side effect. The contract should state ownership and mutability of returned data.
 
-## 3. Hợp đồng về tác dụng phụ
+## 3. Contracts for Side Effects
 
-**Tác dụng phụ** là những thay đổi quan sát được ngoài giá trị trả về: cập nhật trường của đối tượng, sửa collection truyền vào, ghi cơ sở dữ liệu, gửi thông điệp, gọi hệ thống thanh toán, tạo tệp hoặc phát sự kiện.
+**Side effects** are observable changes beyond the return value: updating object fields, mutating passed-in collections, writing to a database, sending messages, calling a payment gateway, creating files, or emitting events.
 
-So sánh:
+Compare:
 
 ```java
 long newTotalVnd = currentTotalVnd + lineAmountVnd;
 ```
 
-với:
+with:
 
 ```java
 order.setTotalVnd(order.getTotalVnd() + lineAmountVnd);
@@ -123,80 +123,80 @@ orderRepository.save(order);
 eventPublisher.publishOrderUpdated(order.getId());
 ```
 
-Đoạn đầu chỉ tính một giá trị trong phạm vi biểu thức. Đoạn sau có thể thay đổi đối tượng `order`, lưu dữ liệu và phát thông điệp. Để xác minh tính đúng đắn của đoạn thứ hai, kiểm tra `order.getTotalVnd()` thôi là chưa đủ.
+The first snippet merely computes a value within an expression. The second can mutate `order`, persist data, and publish a message. To verify correctness of the second snippet, checking `order.getTotalVnd()` alone is insufficient.
 
-### 3.1. Làm rõ cái gì được thay đổi và thay đổi khi nào
+### 3.1. Clarify What Changes and When
 
-Một hợp đồng cho thao tác `confirmOrder(orderId)` có thể phải nói rõ:
+A contract for `confirmOrder(orderId)` may need to specify:
 
-1. Đơn hàng chỉ được chuyển từ `PENDING` sang `CONFIRMED` khi thỏa điều kiện nào.
-2. Có ghi thời điểm xác nhận, giữ chỗ tồn kho hoặc phát sự kiện không.
-3. Nếu gọi hai lần với cùng đơn hàng, lần thứ hai có trả kết quả như lần đầu, bỏ qua, hay báo lỗi.
-4. Nếu lưu trạng thái thành công nhưng phát sự kiện thất bại, hệ thống ghi nhận và xử lý ra sao.
+1. Under what conditions an order transitions from `PENDING` to `CONFIRMED`.
+2. Whether confirmation timestamps, inventory holds, or events are recorded.
+3. If called twice for the same order, whether the second call returns the same result, becomes a no-op, or throws an error.
+4. If persisting state succeeds yet event emission fails, how the system records and handles it.
 
-Ở đây, **thứ tự** và **số lần** tác động có thể quan trọng ngang với giá trị trả về.
+Here, **ordering** and **multiplicity** of effects can matter just as much as the return value.
 
-### 3.2. Phân biệt hàm không có tác dụng phụ và thao tác thay đổi trạng thái
+### 3.2. Pure Functions vs. State-Mutating Operations
 
-Một hàm thuần (*pure function*) cho cùng đầu vào sẽ cho cùng kết quả và không tạo ra tác dụng phụ quan sát được. Các phép tính giá trị thuần thường dễ kiểm thử và suy luận hơn.
+A **pure function** produces the same result for the same inputs and creates no observable side effects. Pure value computations are generally easier to test and reason about.
 
-Tuy nhiên, không phải nghiệp vụ nào cũng có thể hoặc nên viết hoàn toàn thuần. Lưu đơn hàng, gửi email và cập nhật tồn kho đều cần tác dụng phụ. Chất lượng ở đây phụ thuộc vào việc **làm rõ, giới hạn và kiểm soát** tác dụng phụ, thay vì chỉ cố loại bỏ chúng.
+However, not every business operation can or should be pure. Saving orders, sending emails, and updating inventory require side effects. Code quality here depends on **making side effects explicit, bounded, and controlled**, rather than merely trying to eliminate them.
 
-### 3.3. Tính lặp lại an toàn (*idempotency*)
+### 3.3. Idempotency
 
-Một thao tác được gọi là *idempotent* khi thực hiện lại cùng thao tác không làm thay đổi kết quả trạng thái theo cách khác với thực hiện một lần, trong những điều kiện đã xác định. Ví dụ “đặt trạng thái đơn hàng thành `CANCELLED`” có thể được thiết kế idempotent; “trừ thêm 10.000 đồng” thì thông thường không.
+An operation is **idempotent** when repeating the same operation produces no additional state change beyond executing it once, under defined conditions. For example, “set order status to `CANCELLED`” can be designed to be idempotent; “deduct another 10,000 VND” usually is not.
 
-Idempotency đặc biệt quan trọng khi một yêu cầu có thể được gửi lại sau timeout. **Idempotent về trạng thái không nhất thiết đồng nghĩa mọi phản hồi đều giống hệt nhau**; API cần mô tả riêng kết quả trả về và ngoại lệ của lần gọi lặp.
+Idempotency is especially critical when requests may be retried after timeouts. **State idempotency does not necessarily mean every response is identical**; the API must separately specify return values and exceptions for repeated calls.
 
-## 4. Hợp đồng về ngoại lệ
+## 4. Contracts for Exceptions
 
-Ngoại lệ là một phần của giao diện hành vi. Người gọi phải biết **lỗi nào có thể xuất hiện, lỗi đó có nghĩa gì và trạng thái hệ thống còn bảo đảm điều gì**.
+Exceptions are part of the behavioral interface. Callers must know **which errors can occur, what they mean, and what system state guarantees remain**.
 
-Trong Java, có thể gặp:
+In Java, common cases include:
 
-| Tình huống | Cách biểu diễn thường gặp | Điểm cần làm rõ |
+| Situation | Typical Representation | Points to Clarify |
 | --- | --- | --- |
-| Tham số vi phạm điều kiện API | `IllegalArgumentException` | Tham số nào không hợp lệ; có phát sinh tác dụng phụ không |
-| Trạng thái hiện tại không cho phép thao tác | `IllegalStateException` hoặc ngoại lệ nghiệp vụ | Ví dụ đơn hàng đã khóa; thao tác có bị từ chối hoàn toàn không |
-| Tính toán số nguyên vượt giới hạn | `ArithmeticException` | Có thể gây thay đổi một phần dữ liệu trước khi lỗi không |
-| Không tìm thấy bản ghi trong thao tác tìm kiếm | `Optional.empty()` hoặc một lỗi được quy ước | “Không có” có phải một kết quả nghiệp vụ hợp lệ không |
-| I/O hoặc phụ thuộc bên ngoài gặp sự cố | Ngoại lệ phù hợp với API, có thể là checked hoặc unchecked | Có thể thử lại không; yêu cầu trước đó đã được hệ thống ngoài xử lý chưa |
+| Argument violates API precondition | `IllegalArgumentException` | Which argument is invalid; did any side effects occur |
+| Current state forbids operation | `IllegalStateException` or domain exception | E.g., order locked; is the operation rejected completely |
+| Integer arithmetic overflow | `ArithmeticException` | Could partial data mutation happen before failure |
+| Record not found in lookup | `Optional.empty()` or a specified error | Is “absent” a valid business outcome |
+| I/O or external dependency failure | API-appropriate exception, checked or unchecked | Can it be retried; might the external system have processed the prior request |
 
-**Checked exception** (ví dụ `IOException`) phải được khai báo hoặc xử lý theo quy tắc biên dịch Java; **unchecked exception** (ví dụ `IllegalArgumentException`) thì không bắt buộc khai báo trong `throws`. Đây là khác biệt về cơ chế ngôn ngữ, **không phải căn cứ duy nhất** để quyết định cách diễn đạt lỗi. Việc chọn kiểu ngoại lệ phải phù hợp với khả năng người gọi xử lý và phong cách API.
+**Checked exceptions** (such as `IOException`) must be declared or caught per Java compiler rules; **unchecked exceptions** (such as `IllegalArgumentException`) need not be declared in `throws`. This is a language-mechanism difference, **not the sole criterion** for choosing how to represent errors. Exception design should match the caller's ability to handle errors and the API's style.
 
-Một vài nguyên tắc:
+Several principles:
 
-- Không dùng ngoại lệ cho một kết quả bình thường nếu một giá trị kết quả rõ nghĩa sẽ dễ sử dụng hơn; nhưng một lỗi vi phạm hợp đồng vẫn có thể cần ngoại lệ.
-- Không bắt `Exception` rồi âm thầm bỏ qua khi người gọi cần biết thao tác đã thất bại.
-- Không chuyển mọi lỗi về `null` hoặc `false` nếu cách đó xóa mất sự khác biệt giữa các nguyên nhân.
-- Khi bọc ngoại lệ, nên giữ lại nguyên nhân gốc bằng `cause` nếu nó phục vụ việc chẩn đoán, đồng thời không làm lộ chi tiết nhạy cảm qua thông điệp công khai.
-- Không tuyên bố “thất bại thì không có tác dụng phụ” nếu chưa kiểm soát được toàn bộ đường đi của thao tác.
+- Do not use exceptions for ordinary outcomes when a clear return value is easier to use; yet contract violations may still warrant exceptions.
+- Do not catch `Exception` and silently swallow it when the caller needs to know the operation failed.
+- Do not collapse all errors into `null` or `false` if doing so erases distinctions between root causes.
+- When wrapping exceptions, preserve the original `cause` when helpful for diagnostics, without leaking sensitive details in public messages.
+- Do not claim “failure leaves no side effects” unless every execution path is controlled.
 
-## 5. Ba mức bảo đảm về trạng thái khi xảy ra ngoại lệ
+## 5. Three Levels of State Guarantees on Exception
 
-Trong những hệ thống có trạng thái, điều quan trọng không chỉ là *có ném lỗi hay không*, mà còn là *trạng thái sau khi ném lỗi*.
+In stateful systems, what matters is not only *whether an error is thrown*, but also *the state afterward*.
 
-| Kiểu bảo đảm | Ý nghĩa | Ví dụ minh họa |
+| Guarantee Level | Meaning | Illustrative Example |
 | --- | --- | --- |
-| **Không làm hỏng bất biến** (*basic guarantee*) | Đối tượng vẫn hợp lệ và có thể tiếp tục sử dụng, dù một số trạng thái đã thay đổi | Xử lý được một phần lô dữ liệu rồi báo lỗi, các phần đã xử lý vẫn hợp lệ |
-| **Không thay đổi trạng thái khi thất bại** (*strong guarantee*) | Thao tác thất bại có tác động tương đương như chưa thực hiện, trong phạm vi trạng thái đã cam kết | Tính xong tất cả giá trị mới trước khi cập nhật giỏ; nếu tràn số, giỏ giữ nguyên |
-| **Không phát sinh ngoại lệ** (*no-throw guarantee*) | Thao tác theo thiết kế không để ngoại lệ thoát ra trong điều kiện đã nêu | Một phương thức thao tác bộ nhớ đơn giản được thiết kế để luôn hoàn thành trong miền hợp lệ |
+| **Basic guarantee** (*preserves invariants*) | Object remains valid and usable even if some state changed | Processing part of a batch before failing; processed items remain valid |
+| **Strong guarantee** (*no state change on failure*) | A failed operation has the same effect as never having run, within committed state | Computing all new values before updating the cart; on overflow, cart stays unchanged |
+| **No-throw guarantee** | Operation by design allows no exceptions to escape under stated conditions | A simple in-memory operation designed to always complete within valid bounds |
 
-Đây là **những cách mô tả mức bảo đảm**, không phải cơ chế Java tự động cung cấp cho mọi phương thức. Mức bảo đảm phải xét cả tác dụng phụ ngoài đối tượng nếu phương thức có gọi dịch vụ khác.
+These are **ways to describe guarantee levels**, not mechanisms Java automatically provides for every method. Guarantees must also account for external side effects if the method calls other services.
 
-Trong ứng dụng thực tế, việc bảo đảm không ném bất kỳ ngoại lệ nào dưới mọi điều kiện có thể không khả thi (ví dụ lỗi nghiêm trọng của JVM). Vì vậy, không nên hứa một bảo đảm tuyệt đối khi không thể thực hiện hoặc xác minh nó.
+In real applications, guaranteeing zero exceptions under every condition (e.g., severe JVM errors) may be impossible. Therefore, never promise an absolute guarantee you cannot enforce or verify.
 
-## 6. Ví dụ Java hoàn chỉnh: giỏ hàng và hợp đồng nhất quán
+## 6. Complete Java Example: Cart Totals and a Consistent Contract
 
-Giả sử có một lớp lưu tổng tiền và tổng số sản phẩm của giỏ. Quy tắc nghiệp vụ ví dụ:
+Suppose a class tracks total amount and total item count in a cart. Example business rules:
 
-- Đơn giá tính bằng VND và không âm.
-- Số lượng thêm vào phải **lớn hơn 0**.
-- Khi thêm thành công, tổng tiền tăng bằng `unitPriceVnd * quantity` và tổng số sản phẩm tăng bằng `quantity`.
-- Nếu đối số không hợp lệ hoặc phép tính số nguyên vượt phạm vi, **cả hai trường trạng thái đều giữ nguyên**.
-- Các phương thức truy cập trên cùng đối tượng được đồng bộ để tránh xen kẽ giữa các lệnh thêm và đọc trạng thái.
+- Unit price is in VND and non-negative.
+- Added quantity must be **greater than 0**.
+- On success, total amount increases by `unitPriceVnd * quantity` and total items increases by `quantity`.
+- If arguments are invalid or integer arithmetic overflows, **both state fields remain unchanged**.
+- Accessor methods on the same object are synchronized to avoid interleaving between additions and reads.
 
-### 6.1. Một cách viết dễ tạo trạng thái sai
+### 6.1. A Pattern Prone to Corrupt State
 
 ```java
 public long addItem(long unitPriceVnd, int quantity) {
@@ -206,9 +206,9 @@ public long addItem(long unitPriceVnd, int quantity) {
 }
 ```
 
-Đoạn này chưa kiểm tra đầu vào âm, có thể tràn số nguyên âm thầm và có thể tăng số lượng ngay cả khi tính tiền gặp vấn đề. Nó chưa thể hiện hợp đồng rõ ràng cho tình huống thất bại.
+This snippet fails to check negative inputs, can silently overflow integers, and increments `totalItems` even if price computation fails. It lacks a clear failure-path contract.
 
-### 6.2. Tính và kiểm tra trước, cập nhật sau
+### 6.2. Compute and Validate First, Update Afterward
 
 ```java
 public final class CartTotals {
@@ -216,17 +216,17 @@ public final class CartTotals {
     private int totalItems;
 
     /**
-     * Thêm một nhóm sản phẩm và trả về tổng tiền mới (VND).
+     * Adds an item group and returns the new total amount (VND).
      *
-     * <p>Khi thành công, tổng tiền và số lượng sản phẩm được tăng tương ứng.
-     * Nếu phương thức ném một trong các ngoại lệ đã nêu, hai trường trạng thái
-     * không thay đổi.</p>
+     * <p>On success, total amount and item count increase accordingly.
+     * If this method throws one of the documented exceptions, both state
+     * fields remain unchanged.</p>
      *
-     * @param unitPriceVnd đơn giá không âm, tính bằng VND
-     * @param quantity số sản phẩm cần thêm, phải lớn hơn 0
-     * @return tổng tiền mới sau khi thêm thành công
-     * @throws IllegalArgumentException nếu đơn giá âm hoặc số lượng không dương
-     * @throws ArithmeticException nếu phép nhân hoặc cộng vượt miền số nguyên
+     * @param unitPriceVnd non-negative unit price in VND
+     * @param quantity number of items to add, must be greater than 0
+     * @return new total amount after successful addition
+     * @throws IllegalArgumentException if unit price is negative or quantity is non-positive
+     * @throws ArithmeticException if multiplication or addition overflows integer bounds
      */
     public synchronized long addItem(long unitPriceVnd, int quantity) {
         if (unitPriceVnd < 0L || quantity <= 0) {
@@ -237,7 +237,7 @@ public final class CartTotals {
         long updatedTotalVnd = Math.addExact(totalVnd, lineTotalVnd);
         int updatedTotalItems = Math.addExact(totalItems, quantity);
 
-        // Chỉ cập nhật sau khi tất cả phép tính đã thành công.
+        // Update only after all calculations succeed.
         totalVnd = updatedTotalVnd;
         totalItems = updatedTotalItems;
         return updatedTotalVnd;
@@ -253,28 +253,28 @@ public final class CartTotals {
 }
 ```
 
-Tại sao ví dụ này dễ xác minh hợp đồng hơn?
+Why is this example easier to verify against its contract?
 
-1. **Giá trị trả về rõ nghĩa:** `addItem(...)` trả về tổng tiền mới sau thao tác thành công, không phải đơn giá hoặc tổng tiền của một dòng hàng.
-2. **Tác dụng phụ được giới hạn:** chỉ hai trường `totalVnd` và `totalItems` bị thay đổi. Không có ghi cơ sở dữ liệu hay lời gọi ngoài lớp trong ví dụ.
-3. **Các ngoại lệ có chủ đích:** `IllegalArgumentException` cho tham số không hợp lệ và `ArithmeticException` khi phát hiện tràn số bằng `Math.multiplyExact` / `Math.addExact`.
-4. **Thất bại không làm đổi trạng thái:** cả ba phép tính đều hoàn tất trước hai phép gán; không có ngoại lệ thông thường nào được dự kiến trong các phép gán trường nguyên thủy.
-5. **Bất biến được giữ:** từ trạng thái ban đầu 0 và chỉ dùng phương thức trên để cập nhật, tổng tiền và số lượng không âm; kiểm tra tràn số tránh quay vòng thành số âm.
-6. **Đồng bộ nhất quán:** `synchronized` bảo vệ các lời gọi qua cùng đối tượng `CartTotals`, để thao tác thêm và các phương thức đọc không xen kẽ theo cách thấy trạng thái cập nhật dở.
+1. **Clear return value:** `addItem(...)` returns the new total after success, not the unit price or single line total.
+2. **Bounded side effects:** only `totalVnd` and `totalItems` change. No database writes or external calls occur in this example.
+3. **Intentional exceptions:** `IllegalArgumentException` for invalid arguments and `ArithmeticException` when overflow is caught via `Math.multiplyExact` / `Math.addExact`.
+4. **No state mutation on failure:** all three calculations complete before the two assignments; no ordinary exceptions are expected during primitive field assignments.
+5. **Invariants preserved:** starting from 0 and updating only through this method, total amount and item count stay non-negative; overflow checks prevent wraparound to negative values.
+6. **Consistent synchronization:** `synchronized` guards calls on the same `CartTotals` instance so additions and reads cannot interleave to observe half-updated state.
 
-Phạm vi bảo đảm cần được hiểu chính xác: ví dụ không thực hiện giao dịch mạng, không thay đổi trạng thái bên ngoài và không giải quyết nhiều giỏ hàng ở nhiều tiến trình. `synchronized` trên một đối tượng Java **không thay thế** giao dịch cơ sở dữ liệu hay cơ chế đồng bộ phân tán.
+Understand the exact scope of this guarantee: the example performs no network transactions, mutates no external state, and does not handle multiple carts across multiple processes. `synchronized` on a Java object **does not replace** database transactions or distributed synchronization.
 
-### 6.3. Các kịch bản cần kiểm thử
+### 6.3. Scenarios to Test
 
-| Kịch bản | Kết quả | Trạng thái |
+| Scenario | Result | State |
 | --- | --- | --- |
-| Thêm 3 sản phẩm, mỗi sản phẩm 15.000 VND | Trả 45.000 VND | `totalVnd = 45000`, `totalItems = 3` |
-| Sau đó thêm 2 sản phẩm, mỗi sản phẩm 5.000 VND | Trả 55.000 VND | `totalVnd = 55000`, `totalItems = 5` |
-| Đơn giá âm | `IllegalArgumentException` | Giữ nguyên |
-| Số lượng bằng 0 | `IllegalArgumentException` | Giữ nguyên |
-| Nhân hoặc cộng bị tràn số | `ArithmeticException` | Giữ nguyên |
+| Add 3 items at 15,000 VND each | Returns 45,000 VND | `totalVnd = 45000`, `totalItems = 3` |
+| Then add 2 items at 5,000 VND each | Returns 55,000 VND | `totalVnd = 55000`, `totalItems = 5` |
+| Negative unit price | `IllegalArgumentException` | Unchanged |
+| Zero quantity | `IllegalArgumentException` | Unchanged |
+| Multiplication or addition overflow | `ArithmeticException` | Unchanged |
 
-Ví dụ một số kiểm thử bằng JUnit 5:
+Example JUnit 5 tests:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -319,47 +319,47 @@ class CartTotalsTest {
 }
 ```
 
-Các kiểm thử này kiểm tra cả **kết quả thành công**, **ngoại lệ** và **trạng thái sau ngoại lệ**. Chúng là những ví dụ đại diện, chưa chứng minh mọi trường hợp. Nếu triển khai trong dự án thật, cần xét thêm các yêu cầu liên quan đến concurrency, giới hạn nghiệp vụ về số lượng và những thành phần khác sử dụng lớp.
+These tests verify **success results**, **exceptions**, and **post-exception state**. They are representative examples and do not prove every scenario. In a real project, also evaluate concurrency requirements, business quantity caps, and other consumers of the class.
 
-## 7. Ngoại lệ sau tác dụng phụ: trường hợp giao tiếp nhiều hệ thống
+## 7. Exceptions After Side Effects: Multi-System Interactions
 
-Xem luồng đơn giản hóa:
+Consider this simplified flow:
 
 ```java
 paymentGateway.charge(orderId, payableVnd);
 orderRepository.markPaid(orderId);
 ```
 
-Nếu `charge(...)` đã thu tiền thành công nhưng `markPaid(...)` ném ngoại lệ, phương thức bao quanh có thể thất bại trong khi **tiền vẫn đã bị thu**. Nếu `charge(...)` bị timeout, người gọi cũng chưa chắc biết cổng thanh toán đã xử lý yêu cầu hay chưa.
+If `charge(...)` succeeds yet `markPaid(...)` throws an exception, the enclosing method may fail even though **money was already charged**. If `charge(...)` times out, the caller cannot even be sure whether the payment gateway processed the request.
 
-Vì thế, hợp đồng của thao tác thanh toán phải nói rõ:
+Therefore, a payment operation's contract must state clearly:
 
-- Kết quả “thành công” có nghĩa là đã thu tiền, đã ghi đơn hàng hay cả hai?
-- Nếu phương thức ném ngoại lệ, có thể đã thu tiền không?
-- Gọi lại với cùng `orderId` và khóa idempotency có thể tạo giao dịch trùng không?
-- Khi trạng thái thanh toán và đơn hàng không đồng bộ, cơ chế đối soát và phục hồi là gì?
+- Does “success” mean money was charged, the order was marked paid, or both?
+- If the method throws an exception, could money already have been charged?
+- Can retrying with the same `orderId` and idempotency key create a duplicate charge?
+- When payment status and order status diverge, what is the reconciliation and recovery mechanism?
 
-Chỉ đưa hai lệnh trên vào một `try/catch` không khiến chúng trở thành một giao dịch nguyên tử. Transaction của cơ sở dữ liệu cũng không tự hoàn tác tác dụng đã xảy ra tại cổng thanh toán bên ngoài. Tùy hệ thống, có thể cần **khóa idempotency, ghi nhận trạng thái bền vững, đối soát, retry có kiểm soát hoặc thao tác bù**; tất cả phải được thiết kế theo giao thức và rủi ro thực tế.
+Wrapping both statements in a `try/catch` does not make them an atomic transaction. Nor does a database transaction automatically roll back effects already committed at an external payment gateway. Depending on the system, **idempotency keys, durable state recording, reconciliation, controlled retries, or compensating actions** may be required; all must be designed around real protocols and risks.
 
-Đối với API có tác dụng phụ bên ngoài, đôi khi không thể hứa “ném ngoại lệ là chưa làm gì”. **Một hợp đồng trung thực về trạng thái chưa chắc chắn** giúp người gọi lựa chọn bước xử lý an toàn hơn một lời hứa sai.
+For APIs with external side effects, you sometimes cannot promise “throwing an exception means nothing happened.” **An honest contract about uncertain state** helps callers choose safer recovery steps than a false promise.
 
-## 8. Viết tài liệu hợp đồng cho phương thức Java
+## 8. Documenting Contracts for Java Methods
 
-Một hợp đồng thực dụng có thể xuất hiện trong Javadoc, tài liệu API, đặc tả nghiệp vụ hoặc kiểm thử. Điều quan trọng là những nguồn này phải nhất quán.
+A practical contract may appear in Javadoc, API specs, business specifications, or tests. What matters is keeping those sources consistent.
 
-Khi viết Javadoc, có thể dùng cấu trúc:
+When writing Javadoc, you can structure it as:
 
 ```java
 /**
- * Tính số tiền phải trả sau giảm giá, đơn vị VND.
+ * Calculates the payable amount after discount, in VND.
  *
- * <p>Đầu vào hợp lệ khi subtotalVnd >= 0 và
- * 0 <= discountVnd <= subtotalVnd. Không thay đổi trạng thái.</p>
+ * <p>Valid when subtotalVnd >= 0 and 0 <= discountVnd <= subtotalVnd.
+ * Mutates no state.</p>
  *
- * @param subtotalVnd tổng tiền hàng trước khoản giảm đang xét
- * @param discountVnd khoản giảm áp dụng
- * @return subtotalVnd - discountVnd, trong khoảng [0, subtotalVnd]
- * @throws IllegalArgumentException nếu đầu vào không hợp lệ
+ * @param subtotalVnd merchandise subtotal before the discount under consideration
+ * @param discountVnd discount amount applied
+ * @return subtotalVnd - discountVnd, within [0, subtotalVnd]
+ * @throws IllegalArgumentException if inputs are invalid
  */
 public static long calculatePayableVnd(long subtotalVnd, long discountVnd) {
     if (subtotalVnd < 0 || discountVnd < 0 || discountVnd > subtotalVnd) {
@@ -369,59 +369,59 @@ public static long calculatePayableVnd(long subtotalVnd, long discountVnd) {
 }
 ```
 
-Cần bảo đảm mô tả **chỉ hứa những gì mã thực sự làm**. Nếu một phương thức chuyển sang có ghi dữ liệu, trả về `Optional` thay vì `null`, hoặc thay loại ngoại lệ, đây có thể là thay đổi hợp đồng ảnh hưởng đến người gọi. Khi sửa API công khai, nên kiểm tra các nơi sử dụng và quy tắc tương thích trước khi phát hành.
+Ensure the documentation **promises only what the code actually does**. If a method begins writing data, switches from returning `null` to `Optional`, or changes exception types, that can be a breaking contract change for callers. When modifying public APIs, review call sites and compatibility rules before release.
 
-Tài liệu không cần dài cho một phương thức hiển nhiên. Nhưng hợp đồng càng có rủi ro lớn hoặc hành vi thất bại càng khó suy luận, càng cần nói rõ kết quả và tác dụng phụ.
+Documentation need not be long for an obvious method. Yet the higher the risk or the harder failure behavior is to infer, the more clearly results and side effects should be stated.
 
-## 9. Kiểm thử tính đúng đắn theo hợp đồng
+## 9. Contract-Driven Correctness Testing
 
-Một chiến lược kiểm thử tốt phải xuất phát từ **điều được hứa**, thay vì viết bài kiểm tra chỉ vì biết cách cài đặt.
+A solid test strategy derives from **what is promised**, rather than writing checks merely based on how the implementation works.
 
-| Phần hợp đồng | Câu hỏi kiểm thử | Ví dụ |
+| Contract Part | Testing Question | Example |
 | --- | --- | --- |
-| Tiền điều kiện | Đầu vào đúng và sai được xử lý như đã mô tả không? | Số lượng 0 bị từ chối |
-| Kết quả | Giá trị trả về có đúng nghĩa, đơn vị và miền không? | Tổng tiền mới = tổng cũ + tiền dòng hàng |
-| Tác dụng phụ | Chính xác những trạng thái nào thay đổi? | Cả số lượng và tổng tiền cùng được tăng |
-| Ngoại lệ | Kiểu và hoàn cảnh xuất hiện có đúng không? | Tràn số sinh `ArithmeticException` |
-| Trạng thái sau thất bại | Có giữ được mức bảo đảm đã hứa không? | Khi tràn số, giỏ giữ nguyên |
-| Bất biến | Điều kiện cốt lõi có đúng sau mỗi thao tác không? | Không có tổng tiền hoặc số lượng âm |
-| Tương tác | Các hệ thống khác nhìn thấy kết quả phù hợp không? | Tiền thu khớp tiền lưu trong đơn hàng |
+| Preconditions | Are valid and invalid inputs handled as documented? | Quantity 0 is rejected |
+| Result | Do return values have the right meaning, units, and range? | New total = old total + line total |
+| Side effects | Which exact states change? | Both item count and total amount increase |
+| Exceptions | Are exception type and trigger conditions accurate? | Overflow throws `ArithmeticException` |
+| Failure state | Is the promised guarantee preserved? | On overflow, cart stays unchanged |
+| Invariants | Do core conditions hold after every operation? | No negative total amount or item count |
+| Interactions | Do other systems observe consistent outcomes? | Charged amount matches amount saved on order |
 
-Nên kiểm tra trường hợp biên (0, ngưỡng vừa đủ, vượt ngưỡng một đơn vị), trạng thái chuyển tiếp, đầu vào bất thường và tình huống phụ thuộc lỗi khi chúng có liên quan. Với hành vi phụ thuộc môi trường, cần nêu rõ phạm vi bằng chứng: một unit test không chứng minh tính nguyên tử của giao dịch liên dịch vụ.
+Test boundary cases (0, exact threshold, one unit over), state transitions, abnormal inputs, and dependency failures where relevant. For environment-dependent behavior, state the scope of evidence: a unit test does not prove atomicity of cross-service transactions.
 
-### Kiểm thử bất biến qua nhiều thao tác
+### Testing Invariants Across Operation Sequences
 
-Ngoài việc thử từng phương thức độc lập, có thể chạy một chuỗi thao tác hợp lệ rồi kiểm tra bất biến sau mỗi bước. Ví dụ, tổng số lượng trong `CartTotals` không được giảm khi chỉ có thao tác thêm; tổng tiền không âm và không được giảm nếu mọi đơn giá đều không âm. Những thuộc tính này hữu ích khi số lượng kịch bản vượt quá một danh sách ví dụ cố định.
+Beyond testing each method in isolation, run valid operation sequences and check invariants after every step. For example, total item count in `CartTotals` must never decrease during additions alone; total amount is non-negative and non-decreasing whenever all unit prices are non-negative. Such properties are valuable when scenario combinations exceed a fixed list of examples.
 
-## 10. Những ngộ nhận và lỗi thiết kế thường gặp
+## 10. Common Misconceptions and Design Mistakes
 
-### “Có kết quả đúng là phương thức đúng”
+### “Returning the right result means the method is right”
 
-Chưa đủ. Một thao tác có thể trả đúng số tiền nhưng ghi hai bản ghi thanh toán hoặc để đối tượng vào trạng thái mâu thuẫn.
+Not enough. An operation can return the right amount while writing duplicate payment records or leaving the object in an inconsistent state.
 
-### “Ném ngoại lệ nghĩa là chưa có gì xảy ra”
+### “Throwing an exception means nothing happened”
 
-Chỉ đúng khi hợp đồng thực sự bảo đảm điều đó. Một lời gọi mạng có thể thành công ở phía nhận trước khi phía gửi gặp timeout.
+Only true when the contract actually guarantees it. A network call may succeed on the receiver before the sender times out.
 
-### “Bắt tất cả ngoại lệ rồi trả về giá trị mặc định sẽ làm API dễ dùng”
+### “Catching all exceptions and returning a default value makes the API easy to use”
 
-Cách này dễ đánh đồng lỗi với kết quả hợp lệ. Ví dụ trả `0` sau lỗi tính tiền có thể bị hiểu là đơn hàng miễn phí. Cần phân biệt đúng những trạng thái mà người gọi phải xử lý.
+This conflates errors with valid results. Returning `0` after a pricing error, for instance, can be mistaken for a free order. Keep failure states callers must handle distinguishable.
 
-### “Không cần nói rõ tác dụng phụ vì tên phương thức đã đủ”
+### “No need to document side effects because the method name is clear enough”
 
-Tên `saveOrder()` có thể gợi ý ghi dữ liệu, nhưng không nói rõ có phát sự kiện, giữ tồn kho hay có thể ghi một phần khi thất bại. Người gọi cần hợp đồng cho những tác động có ý nghĩa.
+A name like `saveOrder()` hints at persistence, yet says nothing about whether it emits events, reserves stock, or can partially write on failure. Callers need contracts for meaningful effects.
 
-### “Đổi kiểu ngoại lệ chỉ là refactor nội bộ”
+### “Changing an exception type is just an internal refactor”
 
-Người gọi có thể dựa vào loại ngoại lệ để hiển thị thông báo, retry hoặc rollback. Thay đổi cách báo lỗi có thể phá hợp đồng ngay cả khi kết quả thành công không đổi.
+Callers may rely on exception types to display messages, retry, or roll back. Changing error reporting can break the contract even when success results stay identical.
 
-### “Hợp đồng càng chặt càng tốt”
+### “The stricter the contract, the better”
 
-Hợp đồng nên chính xác, nhưng không nên hứa các chi tiết cài đặt không cần thiết. Nếu một API hứa thứ tự phần tử dù nghiệp vụ không đòi hỏi, việc đổi cấu trúc dữ liệu sau này có thể trở thành thay đổi không tương thích. Chỉ cam kết những đặc tính người gọi cần để sử dụng đúng.
+Contracts should be precise without promising unnecessary implementation details. If an API promises element ordering when business logic does not require it, changing data structures later becomes a breaking change. Commit only to guarantees callers need in order to use the API correctly.
 
-## 11. Bài tập: phát hiện vi phạm hợp đồng
+## 11. Exercise: Spotting Contract Violations
 
-Giả sử ví điện tử có số dư không âm. Một phương thức rút tiền được viết như sau:
+Suppose a digital wallet maintains a non-negative balance. A withdrawal method is written as:
 
 ```java
 long withdraw(long amountVnd) {
@@ -433,22 +433,22 @@ long withdraw(long amountVnd) {
 }
 ```
 
-Hãy phân tích:
+Analyze:
 
-1. Khi `amountVnd > balanceVnd` trước khi gọi, phương thức sẽ ném ngoại lệ nhưng trạng thái bị thay đổi ra sao?
-2. Nếu `amountVnd` âm, phép trừ sẽ có ý nghĩa gì? Hợp đồng nên quy định thế nào?
-3. Khi phép trừ kiểu `long` bị tràn số, hành vi có còn đúng không?
-4. Hãy viết lại để **kiểm tra trước khi cập nhật**; nêu rõ kiểu ngoại lệ cho số tiền không hợp lệ và thiếu số dư.
-5. Viết ba nhóm kiểm thử: thành công, đầu vào không hợp lệ, số dư không đủ. Ở hai trường hợp lỗi, kiểm tra số dư giữ nguyên.
+1. When `amountVnd > balanceVnd` before the call, the method throws an exception—yet how was state modified?
+2. If `amountVnd` is negative, what does subtraction do? What should the contract specify?
+3. If `long` subtraction overflows, is behavior still correct?
+4. Rewrite it to **validate before updating**; specify the exception types for invalid amount and insufficient balance.
+5. Write three test groups: success, invalid input, and insufficient balance. In both error cases, assert the balance remains unchanged.
 
-Giả sử đối tượng chỉ được truy cập tuần tự trong bài tập. Nếu hỗ trợ nhiều luồng hoặc lưu số dư ở cơ sở dữ liệu, cần bổ sung hợp đồng đồng thời và bảo đảm cập nhật nguyên tử phù hợp với hệ thống đó.
+Assume sequential single-object access for this exercise. If multi-threading or database-backed balances are supported, add concurrency contracts and ensure atomic updates appropriate to that system.
 
-Một thiết kế hợp đồng có thể phát biểu:
+One possible contract statement:
 
-> Với `amountVnd > 0` và `balanceVnd >= amountVnd`, thao tác trả số dư mới và trừ số tiền đúng một lần. Với số tiền không dương, ném `IllegalArgumentException`; với số dư không đủ, ném `IllegalStateException`. Trong hai tình huống thất bại này, số dư không thay đổi.
+> Given `amountVnd > 0` and `balanceVnd >= amountVnd`, the operation returns the new balance and deducts the amount exactly once. For non-positive amounts, it throws `IllegalArgumentException`; for insufficient balance, it throws `IllegalStateException`. In both failure cases, the balance remains unchanged.
 
-Thông qua bài tập, hãy phân biệt ba câu hỏi: **trả về gì khi thành công**, **thay đổi gì** và **điều gì còn đúng khi thất bại**. Đây là ba mặt phải được kiểm tra cùng nhau.
+Through this exercise, separate three questions: **what is returned on success**, **what changes**, and **what still holds on failure**. These three aspects must be verified together.
 
-## Ghi nhớ
+## Key Takeaways
 
-Tính đúng đắn của một phương thức là sự phù hợp với **toàn bộ hợp đồng quan sát được**: tiền điều kiện, kết quả, tác dụng phụ, ngoại lệ, bất biến và bảo đảm khi thất bại. Hãy viết hợp đồng đủ rõ để người gọi biết cách sử dụng, người review biết điều cần đối chiếu và kiểm thử có thể chứng minh các hành vi quan trọng. Khi thay đổi mã, kiểm tra cả những điều mã trả về **lẫn những điều mã đã làm**.
+Correctness of a method is conformance to its **entire observable contract**: preconditions, results, side effects, exceptions, invariants, and failure guarantees. Write contracts clearly enough for callers to use properly, reviewers to verify against, and tests to prove critical behaviors. Whenever changing code, check both **what the code returns and what the code did**.

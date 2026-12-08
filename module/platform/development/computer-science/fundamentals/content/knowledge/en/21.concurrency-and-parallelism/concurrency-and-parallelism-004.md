@@ -1,149 +1,149 @@
-# Nguyên tử, tính hiển thị và thứ tự bộ nhớ
+# Atomicity, Visibility, and Memory Ordering
 
-Khi hai luồng cùng truy cập một biến, việc chương trình có đúng hay không không chỉ phụ thuộc vào **giá trị** được tính. Nó còn phụ thuộc vào **thao tác có thể bị xen vào giữa hay không**, **các luồng có nhìn thấy những thay đổi của nhau hay không**, và **thứ tự thực thi/quan sát nào được ngôn ngữ cùng phần cứng bảo đảm**.
+When two threads access the same variable, whether a program is correct does not depend solely on the **value** computed. It also depends on **whether operations can be interleaved mid-way**, **whether threads see each other's changes**, and **which execution/observation orders are guaranteed by the language and hardware**.
 
-Ba câu hỏi đó lần lượt dẫn tới ba khái niệm trung tâm: **tính nguyên tử (atomicity)**, **tính hiển thị (visibility)** và **thứ tự bộ nhớ (memory ordering)**. Chúng liên quan chặt chẽ nhưng **không đồng nghĩa**. Một phép ghi 32-bit có thể là nguyên tử trên một nền tảng nhưng không đủ để bảo đảm một luồng khác nhìn thấy cả bộ dữ liệu liên quan ở trạng thái nhất quán. Một biến có thể được đọc lại nhiều lần nhưng không có quan hệ đồng bộ để bảo đảm thứ tự với các thao tác khác. Và một đoạn chương trình nhìn có vẻ thực hiện theo thứ tự trong mã nguồn vẫn có thể có những hành vi liên luồng khác với trực giác khi compiler và CPU được phép tối ưu.
+Those three questions lead directly to three central concepts: **atomicity**, **visibility**, and **memory ordering**. They are closely related yet **not synonymous**. A 32-bit write may be atomic on a platform yet fail to ensure another thread sees the entire related data structure in a consistent state. A variable may be read repeatedly yet lack a synchronization relationship guaranteeing ordering relative to other operations. And code that appears to execute in source order can exhibit cross-thread behaviors counter to intuition when compilers and CPUs are permitted to optimize.
 
-Bài thuộc chương **Đồng thời và song song** của **COMPUTER_SCIENCE_FUNDAMENTALS**: xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; liên hệ việc chương trình chạy trên hệ điều hành, CPU, RAM, mạng, cơ sở dữ liệu và các bài toán thực tế.
+This lesson belongs to the **Concurrency and Parallelism** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**: building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting how programs run on operating systems, CPUs, RAM, networks, databases, and practical problems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **concurrency** và **parallelism**, đồng thời giải thích vì sao interleaving tạo ra lỗi.
-2. Mô tả ba thuộc tính **atomicity – visibility – ordering** bằng ví dụ có nhiều luồng.
-3. Nhận diện **data race**, **race condition** và **lost update**, không đánh đồng mọi lỗi logic đồng thời.
-4. Hiểu vì sao một biểu thức như **counter += 1** thường là thao tác đọc–tính–ghi, không mặc nhiên nguyên tử.
-5. Phân biệt tính nguyên tử của **một thao tác** với tính nguyên tử của **một quy trình nhiều bước**.
-6. Hiểu ý tưởng **compiler/CPU reordering**, **store buffer**, cache coherence và giới hạn của mô hình tuần tự.
-7. Giải thích khái niệm **happens-before**, **synchronizes-with**, **data-race freedom** và công bố dữ liệu an toàn.
-8. So sánh các mức **relaxed, release, acquire, acq_rel, sequentially consistent** ở mức cơ bản theo mô hình C++.
-9. Viết ví dụ **mutex** và **atomic counter** có hợp đồng rõ.
-10. Phân biệt **volatile**, **atomic**, **memory fence**, **lock**, **condition variable** và thời điểm nên dùng.
-11. Hiểu những giới hạn của **GIL trong CPython**, luồng Python, tiến trình và coroutine.
-12. Phân tích race ở cache, hàng đợi công việc, hệ thống ghi danh hoặc cập nhật dữ liệu database.
-13. Đánh giá chi phí **contention**, false sharing và các đặc điểm lock-free/CAS/ABA.
-14. Đưa ra chiến lược kiểm thử, quan sát và thiết kế tránh lỗi đồng thời.
+1. Distinguish **concurrency** from **parallelism**, and explain why interleaving creates bugs.
+2. Describe the three properties **atomicity – visibility – ordering** using multi-threaded examples.
+3. Identify **data races**, **race conditions**, and **lost updates**, without conflating all concurrent logic bugs.
+4. Understand why an expression like **counter += 1** is typically a read–compute–write sequence rather than implicitly atomic.
+5. Distinguish atomicity of **a single operation** from atomicity of **a multi-step workflow**.
+6. Understand the ideas behind **compiler/CPU reordering**, **store buffers**, cache coherence, and limits of sequential models.
+7. Explain **happens-before**, **synchronizes-with**, **data-race freedom**, and safe data publication.
+8. Compare **relaxed, release, acquire, acq_rel, and sequentially consistent** orderings at a foundational level in the C++ model.
+9. Write **mutex** and **atomic counter** examples with clear contracts.
+10. Distinguish **volatile**, **atomic**, **memory fences**, **locks**, and **condition variables**, and when to use each.
+11. Understand the limits of the **CPython GIL**, Python threads, processes, and coroutines.
+12. Analyze races in caches, work queues, enrollment systems, and database updates.
+13. Evaluate **contention**, false sharing, and lock-free/CAS/ABA characteristics.
+14. Propose testing, observability, and design strategies that prevent concurrency bugs.
 
-## 2. Đồng thời và song song không phải một khái niệm
+## 2. Concurrency and Parallelism Are Not the Same Concept
 
-**Đồng thời (concurrency)** nói về nhiều công việc cùng đang được quản lý, tiến triển theo những khoảng thời gian có thể xen kẽ nhau.
+**Concurrency** is about managing multiple jobs making progress over time intervals that may overlap or interleave.
 
-**Song song (parallelism)** nói về việc nhiều thao tác thực sự được thực hiện ở cùng một thời điểm trên những tài nguyên thực thi khác nhau.
+**Parallelism** is about multiple operations actually executing at the exact same moment on different execution resources.
 
 ~~~text
-Đồng thời trên một lõi:
-Thời gian →
-Luồng A: [A1][  ][A2][  ][A3]
-Luồng B: [  ][B1][  ][B2][  ]
+Concurrent on one core:
+Time →
+Thread A: [A1][  ][A2][  ][A3]
+Thread B: [  ][B1][  ][B2][  ]
 
-Song song trên hai lõi:
-Thời gian →
-Lõi 1:   [A1][A2][A3]
-Lõi 2:   [B1][B2][B3]
+Parallel on two cores:
+Time →
+Core 1:   [A1][A2][A3]
+Core 2:   [B1][B2][B3]
 ~~~
 
-Mô hình đồng thời có thể có trên một lõi nhờ hệ điều hành chuyển đổi luồng. Song song thường cần nhiều lõi/đơn vị thực thi hoặc nhiều phần cứng có khả năng hoạt động độc lập.
+Concurrency can exist on a single core via OS thread switching. Parallelism usually requires multiple cores/execution units or hardware capable of independent simultaneous work.
 
-### 2.1. Vì sao cả hai đều có lỗi thứ tự?
+### 2.1. Why Do Both Suffer Ordering Bugs?
 
-Nếu hai công việc truy cập dữ liệu dùng chung, kết quả có thể phụ thuộc vào **thứ tự các thao tác** trong cả trường hợp xen kẽ trên một lõi lẫn thực thi thực sự song song trên nhiều lõi.
+When two tasks access shared data, outcomes can depend on **operation ordering** both under single-core interleaving and under truly parallel multi-core execution.
 
-### 2.2. Đơn vị thực thi thường gặp
+### 2.2. Common Execution Units
 
-- **Thread:** chia sẻ không gian địa chỉ trong cùng tiến trình theo mô hình OS thông dụng.
-- **Process:** thường có không gian địa chỉ cách ly, có thể trao đổi qua IPC/shared memory.
-- **Coroutine/task:** có thể nhường điều khiển khi await/yield.
-- **Thiết bị và dịch vụ ngoài:** hoạt động bất đồng bộ qua mạng/I/O.
+- **Thread:** shares an address space inside the same process under common OS models.
+- **Process:** typically has an isolated address space and communicates via IPC/shared memory.
+- **Coroutine/task:** can yield control at await/yield points.
+- **Devices and external services:** operate asynchronously over networks/I/O.
 
-Không thể chỉ nhìn chữ **async** hay **thread** rồi kết luận mã đang chạy trên bao nhiêu lõi.
+You cannot look only at the words **async** or **thread** and conclude how many cores the code uses.
 
-## 3. Ba thuộc tính cốt lõi
+## 3. Three Core Properties
 
-| Thuộc tính | Câu hỏi cần trả lời | Ví dụ |
+| Property | Question to answer | Example |
 | --- | --- | --- |
-| **Atomicity** | Thao tác có được quan sát như một đơn vị không bị xen giữa ở mức hợp đồng đang xét? | Một atomic fetch_add |
-| **Visibility** | Khi nào một luồng được bảo đảm nhìn thấy thay đổi của luồng khác? | Thấy dữ liệu sau acquire từ release |
-| **Ordering** | Những thao tác nào phải được quan sát theo quan hệ trước–sau? | Ghi payload trước khi công bố ready |
+| **Atomicity** | Is the operation observed as an uninterruptible unit at the contract level? | An atomic fetch_add |
+| **Visibility** | When is one thread guaranteed to see another thread's changes? | Seeing data after acquire from release |
+| **Ordering** | Which operations must be observed in a before–after relationship? | Writing payload before publishing ready |
 
-### 3.1. Không suy thuộc tính này ra thuộc tính khác
+### 3.1. Do Not Infer One Property from Another
 
-Giả sử biến **ready** được cập nhật bằng một atomic store. Một luồng có thể đọc được **ready=true** mà vẫn không được bảo đảm nhìn thấy đúng nội dung của một biến **payload không atomic**, nếu không có quan hệ đồng bộ thích hợp giữa hai luồng.
+Suppose a variable **ready** is updated via an atomic store. Another thread might read **ready=true** yet still lack any guarantee of seeing valid contents of a **non-atomic payload** variable, unless proper synchronization links the two threads.
 
-**Atomic ready** mới bảo vệ bản thân thao tác trên ready; để công bố payload an toàn cần thêm **memory ordering** phù hợp, chẳng hạn release/acquire trong C++.
+**Atomic ready** protects only the operation on `ready` itself; publishing `payload` safely requires appropriate **memory ordering**, such as release/acquire in C++.
 
-### 3.2. Thao tác khác giao dịch
+### 3.2. Operations vs. Transactions
 
-Một cập nhật atomic cho **counter** không làm đồng thời việc kiểm tra quyền, trừ tiền, ghi đơn hàng và gửi email trở thành một giao dịch nguyên tử.
+An atomic update to **counter** does not automatically bundle permission checks, balance deduction, order insertion, and sending an email into one atomic transaction.
 
-Tính nguyên tử luôn phải hỏi: **nguyên tử ở phạm vi thao tác nào, trong mô hình hệ thống nào và đối với những người quan sát nào?**
+For atomicity, always ask: **atomic at what operation scope, in which system model, and to which observers?**
 
-## 4. Race condition: kết quả phụ thuộc lịch thực thi
+## 4. Race Conditions: Outcomes Depend on Execution Schedule
 
-Một **race condition** xảy ra khi hành vi có ý nghĩa của hệ thống phụ thuộc vào thứ tự/thời điểm những công việc đồng thời diễn ra và có thể cho kết quả không mong muốn.
+A **race condition** occurs when meaningful system behavior depends on the order/timing of concurrent jobs and can produce unwanted results.
 
-Ví dụ hai người cùng ghi danh vào khóa học còn một chỗ:
+Example of two learners enrolling in a course with one seat remaining:
 
 ~~~text
-Trạng thái ban đầu: còn 1 chỗ
+Initial state: 1 seat left
 
-Yêu cầu A đọc: còn 1 chỗ
-Yêu cầu B đọc: còn 1 chỗ
-A quyết định: được ghi danh
-B quyết định: được ghi danh
-A ghi kết quả
-B ghi kết quả
+Request A reads: 1 seat left
+Request B reads: 1 seat left
+A decides: enrollment allowed
+B decides: enrollment allowed
+A writes result
+B writes result
 ~~~
 
-Nếu không có bảo vệ ở điểm ghi có thẩm quyền, quy trình có thể vượt sức chứa.
+Without protection at the authoritative write point, the process can exceed capacity.
 
-### 4.1. Race condition rộng hơn data race
+### 4.1. Race Conditions Are Broader Than Data Races
 
-Trong C++ và một số mô hình ngôn ngữ, **data race** có định nghĩa kỹ thuật liên quan các truy cập xung đột không có quan hệ happens-before cần thiết, trong đó có truy cập không atomic.
+In C++ and some language models, **data race** has a technical definition concerning conflicting accesses lacking a required happens-before relation, including non-atomic accesses.
 
-Hai giao dịch database có thể **cùng đọc một trạng thái rồi đưa ra quyết định sai** dù không có “data race C++” theo nghĩa mô hình bộ nhớ của ngôn ngữ.
+Two database transactions can **both read the same state and make wrong decisions** without any "C++ data race" in the language's memory model sense.
 
-### 4.2. Race không phải lúc nào cũng có kết quả sai
+### 4.2. Races Do Not Always Fail
 
-Một lịch chạy có thể vô tình cho kết quả đúng. Đó là lý do lỗi đồng thời thường **không ổn định, khó tái hiện và dễ biến mất khi thêm log hoặc debugger**.
+One execution schedule may happen to yield the right answer. That is why concurrency bugs are often **intermittent, hard to reproduce, and prone to vanishing when adding logs or a debugger**.
 
-## 5. Lost update: minh họa đọc–tính–ghi
+## 5. Lost Update: Illustrating Read–Compute–Write
 
-Giả sử biến chung bắt đầu bằng 0 và hai luồng cùng muốn tăng lên 1.
+Suppose a shared variable starts at 0 and two threads both aim to increment it by 1.
 
 ~~~text
-Luồng A                  Luồng B
+Thread A                 Thread B
 --------                 --------
-Đọc counter = 0
-                         Đọc counter = 0
-Tính 0 + 1 = 1
-                         Tính 0 + 1 = 1
-Ghi counter = 1
-                         Ghi counter = 1
+Read counter = 0
+                         Read counter = 0
+Compute 0 + 1 = 1
+                         Compute 0 + 1 = 1
+Write counter = 1
+                         Write counter = 1
 
-Kết quả cuối: 1
-Mong muốn: 2
+Final result: 1
+Expected: 2
 ~~~
 
-Đây là **lost update**: một lần tăng bị mất vì hai lần cập nhật đều tính trên cùng trạng thái cũ.
+This is a **lost update**: one increment disappears because both updates computed from the same stale state.
 
-### 5.1. “Một dòng code” không đồng nghĩa “một thao tác nguyên tử”
+### 5.1. "One Line of Code" Does Not Mean "One Atomic Operation"
 
 ~~~python
 counter += 1
 ~~~
 
-Ngôn ngữ không tự bảo đảm cả quy trình đọc giá trị, cộng và ghi lại luôn bất khả phân với các thao tác của luồng khác.
+Languages do not automatically guarantee the whole read, add, and write sequence is indivisible against other threads' operations.
 
-### 5.2. Cần xác định mô hình chạy
+### 5.2. Specify the Execution Model
 
-Với chương trình C/C++ truy cập biến không atomic từ nhiều luồng và có xung đột không đồng bộ, vấn đề còn nghiêm trọng hơn “đôi khi mất một lần tăng”: chương trình có thể rơi vào **undefined behavior** theo mô hình bộ nhớ C++.
+In C/C++ programs accessing non-atomic variables across threads with unsynchronized conflicts, the problem is worse than "occasionally losing one increment": the program hits **undefined behavior** under the C++ memory model.
 
-Trong Python, diễn giải phải theo ngôn ngữ/runtime và thao tác cụ thể, không áp dụng nguyên xi quy tắc undefined behavior của C++.
+In Python, interpretation follows the specific language/runtime and operation, rather than copying C++ undefined-behavior rules verbatim.
 
-## 6. Ví dụ Python tái hiện lost update bằng Barrier
+## 6. Python Example Reproducing Lost Update with a Barrier
 
-Để thấy rõ vấn đề mà không dựa vào việc **counter += 1** có bị chuyển luồng đúng ở một bytecode cụ thể hay không, ta chủ động tách đọc và ghi:
+To expose the issue reliably without depending on whether **counter += 1** switches threads at a specific bytecode, we explicitly separate read and write:
 
 ~~~python
 from threading import Barrier, Thread
@@ -153,9 +153,9 @@ both_read = Barrier(2)
 
 def worker():
     global counter
-    snapshot = counter        # Hai luồng đọc trước khi ai ghi.
+    snapshot = counter        # Both threads read before either writes.
     both_read.wait()
-    counter = snapshot + 1    # Cả hai ghi giá trị 1.
+    counter = snapshot + 1    # Both write 1.
 
 a = Thread(target=worker)
 b = Thread(target=worker)
@@ -167,100 +167,100 @@ b.join()
 print(counter)  # 1
 ~~~
 
-**Barrier** bảo đảm hai luồng đã đến mốc sau khi đọc trước khi cùng đi tiếp. Ở ví dụ này, cả hai **snapshot=0**, vì chưa luồng nào thực hiện câu lệnh ghi trước barrier.
+**Barrier** ensures both threads reach the post-read checkpoint before proceeding. Here both get **snapshot=0**, because neither thread executed its write before the barrier.
 
-### 6.1. Tại sao đây là một ví dụ tốt?
+### 6.1. Why Is This a Good Example?
 
-Nó phơi bày lỗi **quy trình cập nhật** thay vì trông chờ scheduler ngắt đúng chỗ trong một biểu thức đơn. Đây là minh họa về **lost update**, không phải khẳng định từng lần chạy CPython của biểu thức += thường xảy ra y hệt.
+It exposes the **update workflow flaw** rather than gambling on the scheduler interrupting mid-expression. This illustrates **lost update**, not a claim about how CPython bytecode scheduling behaves for `+=` on every run.
 
-### 6.2. Vì sao Barrier chưa sửa lỗi?
+### 6.2. Why Does the Barrier Not Fix the Bug?
 
-Barrier chỉ phối hợp **thời điểm hai luồng được đi tiếp**. Nó không làm cho toàn bộ chuỗi **đọc → cộng → ghi** thành một thao tác loại trừ lẫn nhau.
+The barrier only coordinates **when the two threads proceed**. It does not turn the whole **read → add → write** sequence into a mutually exclusive operation.
 
-Muốn bảo vệ counter cần **lock** hoặc **atomic read-modify-write** phù hợp.
+Protecting `counter` requires a **lock** or an appropriate **atomic read-modify-write**.
 
-## 7. Atomicity ở cấp thao tác máy và ngôn ngữ
+## 7. Atomicity at the Machine and Language Levels
 
-**Nguyên tử** nghĩa là thao tác có hiệu ứng như một sự kiện không bị quan sát ở trạng thái trung gian ở phạm vi bảo đảm.
+**Atomic** means an operation takes effect as an event never observed in an intermediate state within its guarantee scope.
 
-Ví dụ trong C++:
+Example in C++:
 
 ~~~cpp
 #include <atomic>
 
 std::atomic<int> counter{0};
 
-// Một atomic read-modify-write:
+// An atomic read-modify-write:
 counter.fetch_add(1, std::memory_order_relaxed);
 ~~~
 
-**fetch_add** là một phép **read-modify-write atomic** theo hợp đồng của std::atomic. Hai luồng đều dùng fetch_add trên cùng counter sẽ không “đọc cùng giá trị cũ rồi ghi đè mất” theo cách của thao tác không được đồng bộ.
+**fetch_add** is an **atomic read-modify-write** under `std::atomic`'s contract. Two threads both calling `fetch_add` on the same `counter` will not "both read the same stale value and overwrite" as unsynchronized operations do.
 
-### 7.1. Atomic không nhất thiết miễn phí hay lock-free
+### 7.1. Atomic Is Not Necessarily Free or Lock-Free
 
-Một kiểu atomic có thể được triển khai bằng chỉ thị phần cứng hoặc cơ chế khóa/hỗ trợ runtime, tùy kiểu, kích thước, căn chỉnh và nền tảng.
+An atomic type may be implemented via hardware instructions or internal locks/runtime support depending on type, size, alignment, and platform.
 
-Hàm **is_lock_free()** trong C++ cho biết đặc điểm triển khai của một đối tượng atomic, chứ không làm phép toán mạnh hơn về tính đúng.
+**is_lock_free()** in C++ reports implementation characteristics of an atomic object; it does not make operations stronger in correctness.
 
-### 7.2. Tính nguyên tử không tự tạo bất biến nhiều trường
+### 7.2. Atomicity Does Not Create Multi-Field Invariants
 
 ~~~text
 balance = 100
 reserved = 0
 ~~~
 
-Ngay cả nếu hai biến riêng lẻ đều atomic, việc cập nhật **balance giảm 20** và **reserved tăng 20** không tự là một giao dịch atomic gồm hai trường. Người đọc có thể quan sát trạng thái giữa hai cập nhật nếu không có cơ chế tổng hợp phù hợp.
+Even if both variables are individually atomic, updating **balance minus 20** and **reserved plus 20** does not automatically form a two-field atomic transaction. A reader can observe the state between the two updates without an enclosing mechanism.
 
-## 8. Atomic load, store và read-modify-write
+## 8. Atomic Load, Store, and Read-Modify-Write
 
-Trong C++:
+In C++:
 
 ~~~cpp
 #include <atomic>
 
 std::atomic<int> value{0};
 
-value.store(3, std::memory_order_relaxed);         // Ghi atomic
-int x = value.load(std::memory_order_relaxed);     // Đọc atomic
+value.store(3, std::memory_order_relaxed);         // Atomic write
+int x = value.load(std::memory_order_relaxed);     // Atomic read
 int old = value.fetch_add(2, std::memory_order_relaxed);
-// Nếu không có luồng khác: x=3, old=3, value=5.
+// Without other threads: x=3, old=3, value=5.
 ~~~
 
-### 8.1. Một atomic store không giống tăng atomic
+### 8.1. An Atomic Store Is Not an Atomic Increment
 
-Nếu làm:
+Doing:
 
 ~~~cpp
 int snapshot = value.load(std::memory_order_relaxed);
 value.store(snapshot + 1, std::memory_order_relaxed);
 ~~~
 
-thì **hai thao tác riêng** vẫn có thể bị thao tác của luồng khác xen vào giữa; đây không phải phép tăng nguyên tử.
+consists of **two separate operations** that another thread can still interleave between; this is not an atomic increment.
 
-### 8.2. Atomic read-modify-write
+### 8.2. Atomic Read-Modify-Write
 
-**fetch_add**, **exchange** và **compare_exchange** là những phép RMW có hợp đồng atomic đối với đối tượng đang xét.
+**fetch_add**, **exchange**, and **compare_exchange** are RMW operations carrying atomic contracts on the target object.
 
-### 8.3. Không trộn atomic và non-atomic tùy ý
+### 8.3. Do Not Arbitrarily Mix Atomic and Non-Atomic Accesses
 
-Trong C++, nếu cùng một vị trí bộ nhớ được truy cập xung đột bởi nhiều luồng mà thiếu đồng bộ, việc “đôi khi dùng atomic, đôi khi dùng con trỏ thường để sửa cùng dữ liệu” có thể tạo data race và undefined behavior.
+In C++, if the same memory location faces conflicting accesses across threads without synchronization, "sometimes using atomic, sometimes using a regular pointer to modify the same data" causes a data race and undefined behavior.
 
-## 9. Tính hiển thị (visibility) là gì?
+## 9. What Is Visibility?
 
-Một luồng ghi một giá trị; một luồng khác cần nhìn thấy thay đổi ấy. Nhưng **khi nào và trong điều kiện nào** nó được bảo đảm nhìn thấy?
+One thread writes a value; another thread needs to see that change. Yet **when and under what conditions** is it guaranteed to be visible?
 
-Trong mô hình lập trình đồng thời, tính hiển thị không nên dựa vào những câu như:
+In concurrent programming models, visibility must never rely on claims like:
 
-- “CPU sẽ cập nhật cache sau vài nanosecond.”
-- “Nếu sleep đủ lâu thì chắc chắn đọc được.”
-- “RAM chung nên mọi giá trị xuất hiện ngay.”
-- “Ghi trước trong mã nguồn thì luồng kia phải thấy trước.”
+- "The CPU will flush caches after a few nanoseconds."
+- "If I sleep long enough it will definitely read it."
+- "RAM is shared so every value appears instantly."
+- "Written earlier in source code means the other thread sees it first."
 
-Thay vào đó, cần dựa vào **cơ chế đồng bộ và mô hình bộ nhớ của ngôn ngữ**.
+Instead, rely on **synchronization mechanisms and the language memory model**.
 
-### 9.1. Công bố một đối tượng
+### 9.1. Publishing an Object
 
-Giả sử luồng A tạo một cấu trúc:
+Suppose thread A prepares a struct:
 
 ~~~text
 payload.name = "Course A"
@@ -268,138 +268,138 @@ payload.capacity = 100
 ready = true
 ~~~
 
-Luồng B thấy ready=true và đọc payload. Cần bảo đảm cả:
+Thread B sees `ready=true` and reads `payload`. Both conditions must hold:
 
-1. B thấy trạng thái công bố.
-2. Các ghi thiết lập payload trước công bố **xảy ra trước** các đọc payload phù hợp ở B.
+1. B sees the publication state.
+2. The writes initializing `payload` before publication **happen-before** the corresponding reads of `payload` in B.
 
-Trong C++, release/acquire là một cách tạo quan hệ ấy.
+In C++, release/acquire is one way to establish that relation.
 
-### 9.2. Tầm nhìn phụ thuộc quan hệ đồng bộ
+### 9.2. Visibility Depends on Synchronization Relations
 
-Không nên hiểu visibility là “một CPU giữ dữ liệu bí mật trong cache mãi”. Hardware cache coherence và language memory model là hai tầng khác nhau; những tối ưu compiler cùng quy tắc thực thi có thể làm kết quả không phù hợp với trực giác nếu thiếu đồng bộ.
+Do not picture visibility as "a CPU hoarding secret data in cache forever." Hardware cache coherence and language memory models are different layers; compiler optimizations and execution rules can yield non-intuitive results when synchronization is absent.
 
-## 10. Thứ tự mã nguồn khác thứ tự quan sát liên luồng
+## 10. Source Order Differs from Cross-Thread Observed Order
 
-Một thread viết:
-
-~~~text
-A: ghi payload = 42
-B: ghi ready = true
-~~~
-
-Về **sequenced-before** trong thread này, A đứng trước B. Nhưng việc một thread khác đọc ready rồi payload có thấy đúng giá trị không phụ thuộc **quan hệ đồng bộ giữa các luồng**.
-
-### 10.1. Vì sao compiler có thể đổi thứ tự?
-
-Trình biên dịch có thể tối ưu và sắp xếp lại các thao tác nếu vẫn đáp ứng hành vi được mô hình ngôn ngữ cho phép. Không được giả định compiler giữ mọi load/store theo đúng thứ tự dòng mã trên máy.
-
-### 10.2. Vì sao phần cứng có thể có hiệu ứng đổi thứ tự?
-
-CPU hiện đại có pipeline, store buffer, cache và thực thi ngoài thứ tự. Mô hình bộ nhớ của ISA quy định **những kết quả liên luồng nào có thể quan sát**.
-
-### 10.3. Không phải “CPU làm mọi thứ ngẫu nhiên”
-
-Cả compiler và CPU bị ràng buộc bởi quy tắc của ngôn ngữ, ISA và các cơ chế đồng bộ. Vấn đề là **những bảo đảm ấy yếu hơn trực giác tuần tự đơn giản** ở một số trường hợp.
-
-## 11. Cache coherence không đồng nghĩa memory ordering
-
-**Cache coherence** giúp các lõi phối hợp các bản sao của cùng một vị trí bộ nhớ theo giao thức của kiến trúc.
-
-Tuy nhiên, coherence của từng vị trí **không tự bảo đảm thứ tự giữa các thao tác trên những vị trí khác nhau** theo mọi mô hình bộ nhớ.
+A thread writes:
 
 ~~~text
-Thread A: ghi data = 42
-          ghi ready = true
-
-Thread B: thấy ready = true
-          đọc data
+A: write payload = 42
+B: write ready = true
 ~~~
 
-Để B đọc data an toàn, cần xem:
+In terms of **sequenced-before** within this thread, A precedes B. Whether another thread reading `ready` and then `payload` observes the intended values depends on **cross-thread synchronization relations**.
 
-- **data có được truy cập đồng bộ đúng không?**
-- **ready có dùng cơ chế công bố phù hợp không?**
-- **Có quan hệ happens-before giữa ghi và đọc data không?**
+### 10.1. Why Can Compilers Reorder?
 
-### 11.1. Vì sao “có chung RAM” chưa đủ?
+Compilers can optimize and reorder operations as long as single-thread observable behavior allowed by the language model holds. Never assume the compiler emits every load/store in exact source-line order.
 
-Chia sẻ địa chỉ/đối tượng là điều kiện để trao đổi, nhưng không là giao thức quy định **thời điểm quan sát và thứ tự toàn bộ biến**.
+### 10.2. Why Can Hardware Have Reordering Effects?
 
-### 11.2. Cache không hiểu quy tắc nghiệp vụ
+Modern CPUs use pipelines, store buffers, caches, and out-of-order execution. The ISA memory model specifies **which cross-thread outcomes may be observed**.
 
-Một cơ chế coherence có thể bảo đảm trạng thái nhất quán của cache line theo mô hình phần cứng nhưng không biết hai trường **balance** và **reserved** cần thay đổi cùng nhau theo quy tắc kế toán.
+### 10.3. Not "CPUs Do Things Randomly"
 
-## 12. Happens-before: cách mô tả quan hệ cần thiết
+Both compilers and CPUs are bound by language rules, ISA rules, and synchronization primitives. The point is that **those guarantees are weaker than naive sequential intuition** in certain cases.
 
-**Happens-before** là quan hệ trong mô hình bộ nhớ dùng để xác định những thao tác nào được bảo đảm xảy ra trước những thao tác khác theo nghĩa có liên quan đến tính đúng.
+## 11. Cache Coherence Does Not Equal Memory Ordering
 
-Trong C++ (mô tả cơ bản):
+**Cache coherence** coordinates copies of the same memory location across cores per the architecture's protocol.
 
-- Các thao tác trong một luồng có quan hệ **sequenced-before** theo quy tắc đánh giá của ngôn ngữ.
-- Một số thao tác đồng bộ giữa hai luồng tạo quan hệ **synchronizes-with**.
-- Kết hợp các quan hệ thích hợp tạo **happens-before** có tính bắc cầu.
+However, per-location coherence **does not automatically guarantee ordering between operations on different locations** across all memory models.
 
-### 12.1. Ví dụ release/acquire
+~~~text
+Thread A: write data = 42
+          write ready = true
+
+Thread B: sees ready = true
+          read data
+~~~
+
+For B to read `data` safely, verify:
+
+- **Is `data` accessed with proper synchronization?**
+- **Does `ready` use a suitable publication mechanism?**
+- **Is there a happens-before relation between writing and reading `data`?**
+
+### 11.1. Why "Sharing RAM" Is Not Enough
+
+Sharing an address/object enables exchange, yet is not a protocol governing **observation timing and global variable ordering**.
+
+### 11.2. Caches Do Not Understand Business Rules
+
+A coherence protocol ensures consistent cache-line states at the hardware level, yet knows nothing about two fields **balance** and **reserved** needing to change together under accounting rules.
+
+## 12. Happens-Before: Expressing Required Ordering
+
+**Happens-before** is a relation in a memory model defining which operations are guaranteed to precede others with respect to correctness guarantees.
+
+In C++ (basic summary):
+
+- Operations in one thread have a **sequenced-before** relation per language evaluation rules.
+- Certain synchronization actions between two threads create a **synchronizes-with** relation.
+- Combining appropriate relations yields transitive **happens-before**.
+
+### 12.1. Release/Acquire Example
 
 ~~~text
 Thread A                         Thread B
 ---------                        --------
 data = 42
-ready.store(true, release)   ->   ready.load(acquire) thấy true
+ready.store(true, release)   ->   ready.load(acquire) sees true
                                   value = data
 ~~~
 
-Nếu load acquire thực sự đọc giá trị do store release phù hợp công bố, quan hệ **synchronizes-with** được thiết lập, kéo theo:
+If the acquire load reads the value published by the matching release store, **synchronizes-with** is established, implying:
 
 ~~~text
-Ghi data = 42
+Write data = 42
    happens-before
-Đọc data ở Thread B
+Read data in Thread B
 ~~~
 
-Điều này hỗ trợ việc chia sẻ **data không atomic** theo mẫu công bố một lần, với điều kiện không có ghi xung đột khác thiếu đồng bộ.
+This supports sharing **non-atomic data** under a publish-once pattern, provided there are no other conflicting unsynchronized writes.
 
-### 12.2. “Thấy true” là điều kiện quan trọng
+### 12.2. "Seeing True" Matters
 
-Một acquire load không tự tạo quan hệ với **mọi release store ở bất cứ đâu**. Quan hệ phụ thuộc vào đúng đối tượng atomic và giá trị/chuỗi release phù hợp mà load đọc từ đó.
+An acquire load does not automatically synchronize with **any release store anywhere**. The relation depends on the specific atomic object and the value/release sequence the load actually reads from.
 
-### 12.3. Mô hình cần được nói rõ
+### 12.3. Always Specify the Model
 
-Happens-before là thuật ngữ kỹ thuật được xác định cụ thể bởi ngôn ngữ như C++/Java. Không áp dụng từng chi tiết C++ nguyên xi cho Python, SQL hay một hệ thống phân tán.
+Happens-before is a technical term defined specifically by languages like C++/Java. Do not transfer C++ details verbatim to Python, SQL, or a distributed system.
 
-## 13. Data race trong C++ và hậu quả
+## 13. Data Races in C++ and Their Consequences
 
-Theo mô hình C++, một **data race** xảy ra khi các hành động từ những thread khác nhau truy cập cùng vị trí bộ nhớ có xung đột (ít nhất một thao tác sửa), không phải đều là thao tác atomic theo quy định, và không có quan hệ happens-before/đồng bộ thích hợp.
+Under the C++ model, a **data race** occurs when actions from different threads access the same memory location with a conflict (at least one modification), not all are designated atomic operations, and there is no appropriate happens-before/synchronization relation.
 
-Một chương trình có data race theo định nghĩa ấy có **undefined behavior**.
+A program containing such a data race has **undefined behavior**.
 
-### 13.1. Ví dụ nguy hiểm
+### 13.1. Dangerous Example
 
 ~~~cpp
 int counter = 0;
 
 void increment() {
-    ++counter;  // Không an toàn nếu nhiều thread gọi đồng thời không đồng bộ.
+    ++counter;  // Unsafe if multiple threads call concurrently without sync.
 }
 ~~~
 
-Hai thread đồng thời gọi increment có thể có xung đột truy cập không atomic.
+Two threads concurrently calling `increment` create conflicting non-atomic accesses.
 
-### 13.2. Tại sao không chỉ nói “kết quả có thể sai một lần cộng”?
+### 13.2. Why Not Say "The Result Might Just Be Off by One"?
 
-Vì **undefined behavior** cho phép compiler tối ưu dựa trên giả định chương trình tuân thủ quy tắc của ngôn ngữ. Không nên hứa rằng kết quả chỉ là 1 hoặc 2 hay chỉ là đọc giá trị cũ.
+Because **undefined behavior** allows the compiler to optimize assuming the program obeys language rules. You cannot promise the outcome is merely 1 or 2 or just a stale read.
 
-### 13.3. Những cách tránh
+### 13.3. Ways to Avoid It
 
-- Dùng **mutex** bảo vệ mọi truy cập tới biến.
-- Dùng **std::atomic<int>** với read-modify-write phù hợp.
-- Phân chia dữ liệu để không có truy cập xung đột.
-- Truyền thông điệp/ownership thay vì chia sẻ mutable state.
+- Use a **mutex** protecting every access to the variable.
+- Use **`std::atomic<int>`** with an appropriate read-modify-write.
+- Partition data so no conflicting accesses exist.
+- Pass messages/ownership instead of sharing mutable state.
 
-## 14. C++ std::atomic: hợp đồng là gì?
+## 14. C++ `std::atomic`: What Is the Contract?
 
-**std::atomic<T>** hỗ trợ những thao tác có ngữ nghĩa atomic theo mô hình C++ cho kiểu được hỗ trợ.
+**`std::atomic<T>`** provides operations with atomic semantics under the C++ model for supported types.
 
 ~~~cpp
 #include <atomic>
@@ -411,48 +411,48 @@ void increment_once() {
 }
 ~~~
 
-Ở đây, các lần **fetch_add** không làm mất cập nhật trên **counter** như mẫu load–store rời rạc, kể cả khi nhiều thread gọi đồng thời.
+Here, **fetch_add** calls never lose updates on **counter** like separate load–store pairs, even under concurrent calls from multiple threads.
 
-### 14.1. Atomicity và ordering là hai lựa chọn
+### 14.1. Atomicity and Ordering Are Two Choices
 
-- **Loại thao tác:** load, store, fetch_add, exchange, compare_exchange.
-- **Memory order:** relaxed, acquire, release, acq_rel, seq_cst tùy thao tác.
+- **Operation kind:** load, store, fetch_add, exchange, compare_exchange.
+- **Memory order:** relaxed, acquire, release, acq_rel, seq_cst depending on operation.
 
-Không phải mọi mức order đều hợp lệ cho mọi thao tác. Chẳng hạn một **store** không dùng memory_order_acquire như memory order của phép store thông thường; một **load** không dùng memory_order_release như order của phép load thông thường.
+Not every order is valid for every operation. For instance, a plain **store** does not take `memory_order_acquire`; a plain **load** does not take `memory_order_release`.
 
-### 14.2. Mặc định là sequential consistency
+### 14.2. Default Is Sequential Consistency
 
-Nhiều API **std::atomic** khi không truyền memory order mặc định dùng **memory_order_seq_cst**.
+Many **`std::atomic`** APIs default to **`memory_order_seq_cst`** when no memory order is passed.
 
-Đó là lựa chọn dễ suy luận hơn ở cấp nhập môn, nhưng vẫn phải thiết kế đúng **quy trình**; seq_cst không biến hai thao tác trên hai atomic khác nhau thành một transaction.
+That is easier to reason about at an introductory level, yet you must still design **workflows** properly; `seq_cst` does not turn two operations on two different atomics into one transaction.
 
-## 15. Các mức memory order: bản đồ khái niệm
+## 15. Memory Order Levels: Conceptual Map
 
-Trong C++:
+In C++:
 
-| Memory order | Ý chính | Trường hợp điển hình |
+| Memory order | Core idea | Typical use case |
 | --- | --- | --- |
-| **relaxed** | Atomicity và thứ tự sửa đổi của chính atomic, không tạo đồng bộ release/acquire cho dữ liệu khác | Bộ đếm thống kê độc lập |
-| **release** | Công bố các thao tác trước đó để bên acquire phù hợp quan sát | Ghi cờ ready |
-| **acquire** | Nhận dữ liệu đã được công bố qua release phù hợp | Đọc cờ ready |
-| **acq_rel** | Cả nhận và công bố, thường cho RMW | Thao tác chuyển giao trạng thái |
-| **seq_cst** | Cung cấp ràng buộc thứ tự toàn cục mạnh hơn cho các thao tác seq_cst | Mẫu đơn giản cần suy luận trực giác |
+| **relaxed** | Atomicity and modification order of the atomic itself; no release/acquire sync for other data | Standalone statistics counter |
+| **release** | Publishes prior operations for observation by a matching acquire | Writing a ready flag |
+| **acquire** | Receives data published via a matching release | Reading a ready flag |
+| **acq_rel** | Both receives and publishes, typically for RMW | State handoff operations |
+| **seq_cst** | Provides a stronger single global total order among seq_cst operations | Simple patterns needing intuitive reasoning |
 
-### 15.1. Thứ tự mạnh hơn không có nghĩa khóa nhiều biến
+### 15.1. Stronger Order Does Not Lock Multiple Variables
 
-Seq_cst là một **memory-order guarantee**, không có nghĩa “mọi lệnh trong hàm chạy như một critical section”.
+`seq_cst` is a **memory-order guarantee**, not "all statements in the function run like a critical section."
 
-### 15.2. Relaxed không đồng nghĩa thao tác có thể bị xé
+### 15.2. Relaxed Does Not Mean Torn Operations
 
-Một phép **atomic store relaxed** vẫn là atomic đối với đối tượng atomic ấy. Nó không tự tạo **happens-before** cho dữ liệu thường được viết ở chỗ khác.
+A **relaxed atomic store** is still atomic for that atomic object. It simply does not establish **happens-before** for ordinary data written elsewhere.
 
-### 15.3. Chọn mức order
+### 15.3. Choosing an Ordering Level
 
-Mới học nên ưu tiên **mutex** hoặc **seq_cst** nếu không có yêu cầu rõ phải dùng mức yếu hơn. Dùng relaxed/release/acquire cần chứng minh **đường đồng bộ** chứ không chỉ dựa vào cảm giác chương trình chạy đúng khi thử.
+Beginners should prefer **mutexes** or **`seq_cst`** unless there is a clear requirement for weaker orderings. Using relaxed/release/acquire requires proving **synchronization paths**, not just guessing because a test run seemed to work.
 
-## 16. Relaxed atomics: đếm nhưng không công bố dữ liệu khác
+## 16. Relaxed Atomics: Counting Without Publishing Other Data
 
-Một ví dụ thống kê số lần xử lý:
+Example tracking completed job count:
 
 ~~~cpp
 #include <atomic>
@@ -464,56 +464,56 @@ void on_job_completed() {
 }
 ~~~
 
-Nếu completed chỉ là **số đếm** và không dùng để bảo đảm dữ liệu của các job khác đã được công bố tới luồng đọc, relaxed có thể đủ cho thuộc tính **không mất lần tăng**.
+If `completed` is purely a **statistic counter** and is not used to signal that other job data is ready for readers, `relaxed` can suffice for **lossless counting**.
 
-### 16.1. Những điều relaxed vẫn bảo đảm
+### 16.1. What Relaxed Still Guarantees
 
-- Các thao tác trên chính atomic có ngữ nghĩa atomic.
-- Có thứ tự sửa đổi của từng đối tượng atomic theo mô hình C++.
-- Một read-modify-write như fetch_add phối hợp cập nhật trên cùng đối tượng.
+- Operations on the atomic itself have atomic semantics.
+- A modification order exists per atomic object under the C++ model.
+- Read-modify-writes like `fetch_add` coordinate updates on the same object.
 
-### 16.2. Những điều relaxed không bảo đảm
+### 16.2. What Relaxed Does Not Guarantee
 
-- Không tự công bố giá trị của một **payload non-atomic**.
-- Không tự tạo thứ tự giữa nhiều atomic khác nhau theo ý định ứng dụng.
-- Không tự làm một **bất biến nhiều trường** nguyên tử.
+- Does not publish values of a **non-atomic payload**.
+- Does not enforce ordering across different atomics per application intent.
+- Does not make a **multi-field invariant** atomic.
 
-### 16.3. Ví dụ sai về suy luận
+### 16.3. Flawed Reasoning Example
 
-Nếu thread A cập nhật dữ liệu của một job rồi tăng counter relaxed, thread B thấy counter tăng **không đủ** để suy rằng B có thể đọc dữ liệu non-atomic của job đó mà không có cơ chế đồng bộ khác.
+If thread A writes job data and then performs a relaxed counter increment, thread B seeing the counter increase **is not sufficient** to safely read that job's non-atomic data without another synchronization mechanism.
 
-## 17. Release và acquire: công bố một trạng thái đã sẵn sàng
+## 17. Release and Acquire: Publishing a Ready State
 
-Một mẫu phổ biến là một thread chuẩn bị dữ liệu, rồi công bố cờ:
+A common pattern has one thread prepare data and then publish a flag:
 
 ~~~text
 Producer:
-  ghi payload
+  write payload
   ready.store(true, release)
 
 Consumer:
-  đợi ready.load(acquire) == true
-  đọc payload
+  wait ready.load(acquire) == true
+  read payload
 ~~~
 
-Nếu consumer đọc được giá trị do release phù hợp ghi, những thao tác trước release trong producer có thể **happens-before** những thao tác sau acquire ở consumer theo mô hình C++.
+If the consumer reads the value written by the matching release, operations before the release in the producer **happen-before** operations after the acquire in the consumer under the C++ model.
 
-### 17.1. Thứ tự đơn hướng
+### 17.1. One-Way Ordering
 
-- **Release** đặt ranh giới để những thao tác có trước không bị quan sát sai so với công bố theo hợp đồng.
-- **Acquire** bảo đảm các thao tác có sau được đặt đúng quan hệ với dữ liệu công bố mà nó nhận.
+- **Release** sets a barrier so prior operations are not observed improperly relative to publication per contract.
+- **Acquire** ensures subsequent operations are properly ordered after the published data received.
 
-Không nên mô tả release là “đẩy toàn bộ RAM ra ổ đĩa” hay acquire là “tải lại mọi cache line”. Chúng là **ngữ nghĩa ordering của mô hình bộ nhớ**, được compiler và phần cứng thực hiện theo cách phù hợp.
+Do not describe release as "flushing all RAM to disk" or acquire as "reloading every cache line." They are **memory-model ordering semantics**, implemented appropriately by compilers and hardware.
 
-### 17.2. Khi không có acquire đúng
+### 17.2. Missing Matching Acquire
 
-Một load relaxed đọc ready=true **không tự tạo synchronizes-with** tương ứng để an toàn đọc payload non-atomic.
+A relaxed load reading `ready=true` **does not establish the corresponding synchronizes-with edge** needed to safely read non-atomic payload.
 
-### 17.3. Khi có thêm người ghi
+### 17.3. When More Writers Exist
 
-Mẫu công bố một lần cần hợp đồng rõ rằng **payload không bị sửa đồng thời** sau công bố theo cách gây xung đột. Nếu nhiều producer tiếp tục sửa payload, cần thiết kế đồng bộ phức tạp hơn.
+Publish-once patterns require a clear contract that **payload is not concurrently mutated** after publication in a conflicting way. If multiple producers keep modifying payload, a richer synchronization design is needed.
 
-## 18. Ví dụ C++ hoàn chỉnh: safe publication
+## 18. Complete C++ Example: Safe Publication
 
 ~~~cpp
 #include <atomic>
@@ -525,7 +525,7 @@ int main() {
     std::atomic<bool> ready{false};
 
     std::thread producer([&]() {
-        payload = 42;  // Ghi thường trước khi công bố.
+        payload = 42;  // Plain write before publication.
         ready.store(true, std::memory_order_release);
     });
 
@@ -534,7 +534,7 @@ int main() {
             std::this_thread::yield();
         }
 
-        // Acquire đọc giá trị do release công bố:
+        // Acquire read the value published by release:
         std::cout << payload << '\n';
     });
 
@@ -543,33 +543,33 @@ int main() {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 42
 ~~~
 
-### 18.1. Vì sao đọc payload không tạo data race ở đây?
+### 18.1. Why Does Reading Payload Cause No Data Race Here?
 
-- Producer ghi payload **trước** release store.
-- Consumer nhận **ready=true** qua acquire load.
-- Store release và load acquire phù hợp tạo **synchronizes-with**.
-- Ghi payload happens-before đọc payload.
-- Không có thread nào sửa payload thêm sau khi công bố.
+- Producer writes `payload` **before** the release store.
+- Consumer observes **`ready=true`** via the acquire load.
+- The matching release store and acquire load create **synchronizes-with**.
+- Writing `payload` happens-before reading `payload`.
+- No thread mutates `payload` further after publication.
 
-### 18.2. Nếu đổi acquire thành relaxed?
+### 18.2. What If Acquire Changes to Relaxed?
 
-Không còn chính quan hệ đồng bộ vừa dùng để chứng minh truy cập payload non-atomic an toàn. Đoạn mã khi ấy không được coi là an toàn chỉ vì thường in 42 trên một CPU cụ thể.
+The synchronization relation used to prove safe access to non-atomic `payload` disappears. The code cannot be deemed safe just because it routinely prints 42 on one specific CPU.
 
-### 18.3. Vì sao ví dụ vẫn không phải mẫu tối ưu cho mọi ứng dụng?
+### 18.3. Why Is This Example Still Not Optimal for All Apps?
 
-Vòng **spin/yield** có thể gây sử dụng CPU hoặc độ trễ không cần thiết nếu phải chờ lâu. Trong ứng dụng thật có thể dùng **condition_variable, semaphore, atomic wait/notify hoặc hàng đợi** phù hợp.
+A **spin/yield** loop can waste CPU or add latency if waiting long. Real applications often use **`condition_variable`, semaphores, atomic wait/notify, or queues**.
 
-Mã tập trung minh họa **ordering**, không phải hướng dẫn xây mọi hệ thống producer–consumer bằng busy waiting.
+This code focuses on illustrating **ordering**, not recommending busy waiting for every producer–consumer system.
 
-## 19. Store buffering litmus test
+## 19. Store Buffering Litmus Test
 
-Hai thread truy cập hai atomic ban đầu bằng 0:
+Two threads access two atomics initialized to 0:
 
 ~~~cpp
 #include <atomic>
@@ -586,25 +586,25 @@ y.store(1, std::memory_order_relaxed);
 int r2 = x.load(std::memory_order_relaxed);
 ~~~
 
-Theo mô hình với relaxed, kết quả **r1=0 và r2=0** có thể được cho phép: mỗi thread không thấy ghi của thread kia ở lần đọc ấy theo các quan hệ ordering được bảo đảm.
+With `relaxed`, the outcome **r1=0 and r2=0** can be allowed: neither thread observes the other's write at its load under the guaranteed ordering rules.
 
-### 19.1. Vì sao gây ngạc nhiên?
+### 19.1. Why Is That Surprising?
 
-Nếu giả định mọi lệnh của hai thread được xếp vào một **thứ tự xen kẽ duy nhất** tôn trọng thứ tự riêng từng thread, ta không thể có cả hai lần đọc đều 0 sau khi mỗi thread đã ghi 1 theo thứ tự mã nguồn của mình.
+If you assume all instructions from both threads fit into a **single interleaved order** respecting each thread's program order, both loads cannot read 0 after both threads already stored 1 in source order.
 
-Relaxed không áp đặt thứ tự tuần tự toàn cục đủ mạnh như vậy.
+Relaxed does not impose such a strong global sequential order.
 
-### 19.2. Nếu tất cả thao tác đều seq_cst?
+### 19.2. What If All Operations Are `seq_cst`?
 
-Trong phiên bản các store/load tương ứng đều **memory_order_seq_cst**, kết quả r1=0 và r2=0 **không được phép** trong litmus test này, vì các thao tác seq_cst có một thứ tự toàn cục nhất quán với những ràng buộc liên quan.
+In the version where all corresponding stores/loads are **`memory_order_seq_cst`**, `r1=0` and `r2=0` is **forbidden** in this litmus test, because `seq_cst` operations share a single total order consistent with the relevant constraints.
 
-### 19.3. Không coi mô hình cho phép là bảo đảm sẽ xảy ra
+### 19.3. "Allowed by the Model" Does Not Mean "Guaranteed to Happen"
 
-Một kết quả **allowed** không đồng nghĩa nó xảy ra trong mọi lần chạy hay trên mọi phần cứng. Phép thử cần lặp rất nhiều lần cũng **không chứng minh** kết quả không thấy được là bị cấm về mặt mô hình.
+An **allowed** outcome does not mean it occurs on every run or every CPU architecture. Repeating a test many times and never observing an outcome **does not prove** the model forbids it.
 
-## 20. Những sai lầm trong release/acquire
+## 20. Mistakes with Release/Acquire
 
-### 20.1. Chỉ đặt release mà thiếu acquire
+### 20.1. Placing Release Without Acquire
 
 ~~~cpp
 // Producer
@@ -613,27 +613,27 @@ ready.store(true, std::memory_order_release);
 
 // Consumer
 if (ready.load(std::memory_order_relaxed)) {
-    // Không có cặp acquire để chứng minh đọc payload thường an toàn.
+    // Missing matching acquire to justify safe plain payload read.
 }
 ~~~
 
-**Release một phía không tạo đủ quan hệ công bố/nhận** cho dữ liệu non-atomic trong ví dụ.
+**A one-sided release does not establish full publish/receive synchronization** for non-atomic data in the example.
 
-### 20.2. Dùng acquire trên biến khác
+### 20.2. Acquiring a Different Variable
 
-Nếu producer release trên **readyA** nhưng consumer acquire một **readyB** không liên quan, không có lý do tự động cho rằng đã đồng bộ payload.
+If the producer releases on **readyA** while the consumer acquires an unrelated **readyB**, there is no automatic reason to assume `payload` was synchronized.
 
-### 20.3. Đọc flag trước rồi đọc payload sau với các loại truy cập trộn lẫn
+### 20.3. Reading Flag Then Reading Payload with Mixed Accesses
 
-Bảo đảm phải xét đúng **atomic object**, **giá trị mà load đọc**, **quan hệ release sequence khi liên quan**, và những thao tác khác trên payload.
+Guarantees require examining the exact **atomic object**, **value read by the load**, **release sequences where relevant**, and any other operations on `payload`.
 
-### 20.4. Dùng memory_order_consume
+### 20.4. Using `memory_order_consume`
 
-C++ có khái niệm **memory_order_consume** với lịch sử và mức hỗ trợ triển khai phức tạp. Trong bài nhập môn, nên tập trung vào acquire/release/seq_cst thay vì xây logic dựa trên consume.
+C++ includes **`memory_order_consume`**, which has a complex history and implementation support story. At an introductory level, focus on acquire/release/seq_cst rather than building logic around `consume`.
 
-## 21. Mutex: giữ bất biến nhiều thao tác
+## 21. Mutexes: Preserving Multi-Operation Invariants
 
-Một **mutex** cho phép chỉ một luồng tại một thời điểm sở hữu khóa, qua đó bảo vệ một **critical section**.
+A **mutex** permits only one thread at a time to own the lock, thereby protecting a **critical section**.
 
 ~~~cpp
 #include <mutex>
@@ -647,15 +647,15 @@ void increment() {
 }
 ~~~
 
-Nếu **mọi truy cập** có thể xung đột với counter đều tuân thủ cùng mutex, việc tăng được thực hiện trong một vùng loại trừ lẫn nhau.
+If **all conflicting accesses** to `counter` follow the same mutex, increments occur inside a mutually exclusive region.
 
-### 21.1. Lock giải quyết những gì?
+### 21.1. What Does a Lock Solve?
 
-- **Mutual exclusion:** không có hai chủ sở hữu cùng vào vùng bảo vệ bởi mutex.
-- **Visibility/ordering:** lock/unlock có ngữ nghĩa đồng bộ phù hợp theo mô hình ngôn ngữ.
-- **Giữ bất biến nhiều thao tác:** có thể kiểm tra rồi cập nhật trong cùng critical section.
+- **Mutual exclusion:** no two owners enter the mutex-protected region at once.
+- **Visibility/ordering:** lock/unlock carry appropriate synchronization semantics per language model.
+- **Multi-operation invariants:** check-then-update can execute within one critical section.
 
-### 21.2. Bảo vệ nhiều biến cùng một mutex
+### 21.2. Protecting Multiple Variables Under One Mutex
 
 ~~~cpp
 #include <mutex>
@@ -674,13 +674,13 @@ bool enroll_one() {
 }
 ~~~
 
-Mã chỉ minh họa **trong một tiến trình có các thread cùng dùng những biến này**. Trong hệ thống nhiều tiến trình/máy chủ, mutex trên một process **không bảo vệ dữ liệu database được mọi server chia sẻ**.
+This illustrates **threads inside one process sharing these variables**. Across multiple processes/servers, an in-process mutex **does not protect shared database records across servers**.
 
-### 21.3. Khóa cần bao phủ toàn bộ quyết định
+### 21.3. The Lock Must Span the Whole Decision
 
-Nếu kiểm tra **enrolled < capacity** ở ngoài lock và chỉ khóa lúc tăng, hai luồng vẫn có thể cùng quyết định được ghi danh trên dữ liệu cũ.
+Checking **`enrolled < capacity`** outside the lock and locking only during increment still lets two threads decide to enroll based on stale data.
 
-## 22. Ví dụ Python: dùng Lock bảo vệ counter
+## 22. Python Example: Using Lock to Protect a Counter
 
 ~~~python
 from threading import Lock, Thread
@@ -708,48 +708,48 @@ for thread in threads:
 print(counter)  # 40000
 ~~~
 
-### 22.1. Vì sao with lock quan trọng?
+### 22.1. Why Does `with lock` Matter?
 
-Mỗi bước tăng nằm trong vùng được **mutual exclusion**. Việc release lock ở cuối khối giúp thread khác tiếp tục và có ngữ nghĩa đồng bộ theo thư viện/runtime.
+Each increment sits inside a **mutually exclusive** region. Releasing the lock at block exit lets other threads continue and provides synchronization semantics per the library/runtime.
 
-### 22.2. Cần bảo vệ mọi đường truy cập
+### 22.2. Protect All Access Paths
 
-Nếu một thread khác đọc hoặc ghi counter không tuân thủ cùng cơ chế khi cần bảo đảm tính nhất quán, lý luận về critical section không còn đủ.
+If another thread reads or writes `counter` outside that mechanism when consistency is needed, critical-section reasoning breaks down.
 
-### 22.3. Lock không làm phép toán nhanh hơn
+### 22.3. Locks Do Not Make Operations Faster
 
-Khóa gây chi phí và có thể làm các thread phải chờ. Mục đích là **đúng trước**, sau đó mới tối ưu nếu profile cho thấy contention đáng kể.
+Locks add overhead and can make threads wait. The goal is **correctness first**, then optimizing if profiling shows significant contention.
 
-## 23. Python và GIL: điều được bảo đảm và điều không được bảo đảm
+## 23. Python and the GIL: What Is Guaranteed and What Is Not
 
-Trong các phiên bản **CPython truyền thống**, **Global Interpreter Lock (GIL)** hạn chế việc nhiều thread cùng thực thi Python bytecode trong một interpreter tại một thời điểm theo mô hình liên quan.
+In **traditional CPython versions**, the **Global Interpreter Lock (GIL)** limits multiple threads from executing Python bytecode concurrently in one interpreter under that model.
 
-Tuy nhiên, **GIL không đồng nghĩa mọi phép toán ở cấp ứng dụng là nguyên tử hoặc không có race condition**.
+However, **the GIL does not mean every application-level operation is atomic or race-free**.
 
-### 23.1. Vì sao không thể dựa vào GIL để bảo vệ quy trình?
+### 23.1. Why You Cannot Rely on the GIL to Protect Workflows
 
-- Một biểu thức cấp cao có thể gồm nhiều bước.
-- Mã có thể gọi thư viện native, I/O hoặc hàm giải phóng GIL trong những điều kiện phù hợp.
-- Thread có thể chuyển đổi giữa các điểm thực thi do runtime quy định.
-- Ngữ nghĩa của các cấu trúc phức hợp và các bản dựng Python có thể khác nhau.
-- Có các cấu hình/runtime **free-threaded** với đặc điểm thực thi khác.
+- High-level expressions can span multiple steps.
+- Code can invoke native libraries, I/O, or functions releasing the GIL under applicable conditions.
+- Threads can switch between execution points defined by the runtime.
+- Semantics of compound structures and Python builds can differ.
+- **Free-threaded** configurations/runtimes have different execution characteristics.
 
-Vì vậy, thiết kế đúng nên dùng **Lock, Queue, Condition** hoặc những cấu trúc đồng bộ có hợp đồng, thay vì dựa vào một chi tiết triển khai của một phiên bản.
+Therefore, sound design uses **Lock, Queue, Condition**, or documented synchronization structures rather than relying on an implementation detail of one build.
 
-### 23.2. GIL khác với lock do ứng dụng giữ
+### 23.2. The GIL Differs from Application-Held Locks
 
-- GIL liên quan cơ chế thực thi của runtime.
-- **threading.Lock** là công cụ ứng dụng sử dụng để bảo vệ **dữ liệu và bất biến cụ thể**.
+- The GIL governs runtime bytecode execution.
+- **`threading.Lock`** is an application tool protecting **specific data and invariants**.
 
-Hai loại khóa phục vụ những mục đích khác nhau.
+The two serve different purposes.
 
-### 23.3. Tránh suy từ một ví dụ chạy đúng
+### 23.3. Avoid Generalizing from One Passing Example
 
-Nếu phép **counter += 1** cho kết quả đúng sau hàng nghìn lần thử ở một bản CPython, điều đó không chứng minh chương trình đúng cho mọi runtime, mọi thao tác hoặc khi có callback/extension khác.
+If **`counter += 1`** returns the right sum over thousands of runs on one CPython build, that does not prove correctness across all runtimes, operations, or when callbacks/extensions exist.
 
-## 24. Asyncio cũng có race condition
+## 24. Asyncio Also Has Race Conditions
 
-Trong mô hình asyncio thường gặp, nhiều coroutine trên cùng event loop được luân phiên chạy. Chúng có thể tạo race ở những điểm **await** nếu cùng thay đổi trạng thái.
+In common asyncio usage, multiple coroutines on the same event loop alternate execution. They can race across **`await`** points when mutating shared state.
 
 ~~~python
 import asyncio
@@ -759,19 +759,19 @@ counter = 0
 async def increment_bad():
     global counter
     snapshot = counter
-    await asyncio.sleep(0)  # Nhường điều khiển.
+    await asyncio.sleep(0)  # Yields control.
     counter = snapshot + 1
 
 async def main():
     await asyncio.gather(increment_bad(), increment_bad())
-    print(counter)  # 1 theo lịch được tạo bởi ví dụ này.
+    print(counter)  # 1 under the schedule produced here.
 
 asyncio.run(main())
 ~~~
 
-Hai coroutine có thể cùng đọc snapshot=0 trước khi cập nhật. Kết quả là một **lost update** dù không cần hai thread Python chạy song song trên hai lõi.
+Both coroutines can read `snapshot=0` before updating. The result is a **lost update** without needing two Python threads running in parallel on two cores.
 
-### 24.1. Khắc phục bằng asyncio.Lock
+### 24.1. Fixing with `asyncio.Lock`
 
 ~~~python
 import asyncio
@@ -791,46 +791,46 @@ async def main_safe():
 asyncio.run(main_safe())
 ~~~
 
-Ví dụ dùng một event loop và lock được tạo/dùng trong ngữ cảnh phù hợp. **asyncio.Lock không phải lock liên tiến trình hay lock cho tùy ý các OS thread**; cần chọn công cụ theo mô hình thực thi.
+The example uses one event loop with the lock created/used in the appropriate context. **`asyncio.Lock` is neither an inter-process lock nor a lock for arbitrary OS threads**; choose tools matching the execution model.
 
-### 24.2. Đừng giữ khóa qua I/O lâu khi không cần
+### 24.2. Avoid Holding Locks Across Long I/O Unnecessarily
 
-Một coroutine dùng **async with lock** rồi await mạng trong vùng khóa có thể chặn những coroutine khác quá lâu. Hãy giữ critical section đủ ngắn nhưng **vẫn bao trọn những thao tác cần bảo vệ**.
+A coroutine using **`async with lock`** and awaiting the network inside the lock blocks other coroutines far longer than needed. Keep critical sections short while **still enclosing all operations requiring protection**.
 
-## 25. Thread, process và shared memory
+## 25. Threads, Processes, and Shared Memory
 
-Một tiến trình thường có **không gian địa chỉ riêng**, còn thread trong tiến trình thường chia sẻ nhiều đối tượng và vùng nhớ.
+A process usually has its **own address space**, whereas threads within a process usually share objects and memory regions.
 
-### 25.1. Process riêng không tự có chung counter
+### 25.1. Separate Processes Do Not Automatically Share a Counter
 
-Hai Python process độc lập có thể có hai biến **counter** cùng tên nhưng không phải cùng đối tượng dữ liệu. Muốn giao tiếp, chúng cần IPC, shared memory, database hoặc một dịch vụ bên ngoài.
+Two independent Python processes can both define a **`counter`** variable without sharing the same data object. Communicating requires IPC, shared memory, a database, or an external service.
 
-### 25.2. Shared memory giữa process cần đồng bộ
+### 25.2. Shared Memory Across Processes Needs Synchronization
 
-Nếu các tiến trình cùng truy cập một vùng được chia sẻ, những thao tác xung đột vẫn cần cơ chế atomic/lock hoặc giao thức phù hợp.
+If processes jointly access a shared region, conflicting operations still require atomic/lock mechanisms or suitable protocols.
 
-### 25.3. Một lock trong một server không bảo vệ các server khác
+### 25.3. A Lock on One Server Does Not Protect Other Servers
 
-Giả sử hai instance của API đang chạy trên hai máy. Mỗi instance có một mutex riêng:
+Suppose two API instances run on two machines. Each instance has its own mutex:
 
 ~~~text
-Server A có mutex_A
-Server B có mutex_B
-Cả hai cùng cập nhật bảng enrollment trong database
+Server A has mutex_A
+Server B has mutex_B
+Both update the enrollment table in the database
 ~~~
 
-Hai mutex **không phối hợp với nhau**. Bất biến dữ liệu chung phải được bảo vệ tại nơi có thẩm quyền chung, như database transaction, ràng buộc duy nhất hoặc cập nhật có điều kiện.
+The two mutexes **do not coordinate with each other**. Shared data invariants must be protected at the shared authority, such as database transactions, unique constraints, or conditional updates.
 
-## 26. Condition variable: đợi điều kiện chứ không liên tục quay
+## 26. Condition Variables: Wait for Conditions Rather Than Spinning
 
-**Condition variable** phối hợp một điều kiện dùng chung với một mutex. Luồng đợi thường:
+A **condition variable** pairs a shared condition with a mutex. A waiting thread typically:
 
-1. Giữ lock và kiểm tra điều kiện.
-2. Nếu chưa thỏa, gọi wait để tạm nhường lock và ngủ.
-3. Khi được đánh thức, lấy lại lock và **kiểm tra điều kiện lần nữa**.
-4. Chỉ tiếp tục khi điều kiện thực sự đúng.
+1. Holds the lock and checks the condition.
+2. If unsatisfied, calls `wait` to temporarily release the lock and sleep.
+3. Upon waking, re-acquires the lock and **rechecks the condition**.
+4. Proceeds only when the condition is actually true.
 
-Ví dụ Python:
+Python example:
 
 ~~~python
 from threading import Condition, Thread
@@ -856,38 +856,38 @@ put_one("job-1")
 consumer.join()
 ~~~
 
-### 26.1. Vì sao phải dùng while?
+### 26.1. Why Use `while`?
 
-- Một luồng có thể được đánh thức dù điều kiện chưa thỏa.
-- Nhiều consumer có thể cạnh tranh sau thông báo.
-- Trạng thái có thể thay đổi trước khi luồng lấy lại lock.
+- A thread can wake even when the condition is unmet.
+- Multiple consumers can compete after a notification.
+- State may change before the thread re-acquires the lock.
 
-**Notification không thay thế predicate**. Chỉ khi predicate còn đúng trong critical section, thao tác mới có thể tiếp tục an toàn.
+**Notification does not replace the predicate**. Only when the predicate holds inside the critical section can execution safely proceed.
 
-### 26.2. Tránh rơi tín hiệu
+### 26.2. Avoiding Lost Wakeups
 
-Cách kiểm tra điều kiện và chờ phải tuân theo giao thức **check–wait với lock**. Nếu kiểm tra ngoài lock rồi mới bắt đầu chờ, một thông báo có thể xảy ra ở khoảng giữa và người đợi có thể ngủ dù công việc đã sẵn sàng.
+Checking the condition and waiting must follow the **check–wait under lock** protocol. Checking outside the lock before starting to wait leaves a window where a notification can arrive in between, causing the waiter to sleep even though work is ready.
 
-### 26.3. Ưu tiên queue có sẵn khi phù hợp
+### 26.3. Prefer Built-In Queues When Appropriate
 
-Với producer–consumer thông thường trong Python thread, **queue.Queue** đã gói nhiều cơ chế đồng bộ và quản lý hàng đợi, thường đơn giản hơn việc tự xây Condition.
+For standard producer–consumer flows across Python threads, **`queue.Queue`** already encapsulates synchronization and queue management, and is usually simpler than rolling a custom Condition.
 
-## 27. Compare-and-swap (CAS): cập nhật có điều kiện
+## 27. Compare-and-Swap (CAS): Conditional Updates
 
-**Compare-and-swap / compare-and-exchange** là một họ thao tác atomic kiểm tra giá trị hiện tại và chỉ cập nhật nếu nó bằng giá trị kỳ vọng.
+**Compare-and-swap / compare-and-exchange** is a family of atomic operations that checks the current value and updates it only if it matches an expected value.
 
-Mô hình:
+Model:
 
 ~~~text
-Đọc giá trị expected
-Nếu giá trị hiện tại == expected:
-    ghi desired như một thao tác atomic
-    báo thành công
-Nếu khác:
-    báo thất bại và cập nhật expected theo giao diện
+Read expected value
+If current value == expected:
+    write desired atomically
+    report success
+Else:
+    report failure and update expected per interface
 ~~~
 
-Một ví dụ C++ đơn giản với biến đếm chỗ ghi danh trong **một tiến trình**:
+A simple C++ example for an enrollment counter inside **one process**:
 
 ~~~cpp
 #include <atomic>
@@ -905,196 +905,196 @@ bool try_enroll() {
                 std::memory_order_relaxed)) {
             return true;
         }
-        // Khi thất bại, current được cập nhật theo API.
+        // On failure, current is updated per API.
     }
 
     return false;
 }
 ~~~
 
-### 27.1. Vì sao tránh vượt sức chứa?
+### 27.1. Why Does This Prevent Exceeding Capacity?
 
-Nhiều thread có thể cùng nhìn **current=99**, nhưng chỉ phép CAS có giá trị kỳ vọng khớp sẽ đổi **99→100** thành công. Phép còn lại thất bại, thấy giá trị mới rồi dừng.
+Multiple threads can observe **`current=99`**, yet only the CAS whose expected value still matches succeeds in flipping **99→100**. The remaining thread fails, observes the updated value, and stops.
 
-### 27.2. Giới hạn của ví dụ
+### 27.2. Limitations of the Example
 
-- **capacity** là hằng số không thay đổi.
-- **enrolled** là một atomic chung, không bị sửa bên ngoài hợp đồng.
-- Mã chỉ giữ **bất biến số lượng** trong một process.
-- Không ghi database, không kiểm tra người học trùng, không có thanh toán.
-- Relaxed đủ để phối hợp giá trị counter, **không phải công bố payload khác**.
+- **capacity** is an unchanging constant.
+- **enrolled** is a shared atomic not modified outside the contract.
+- Code maintains only a **count invariant** inside one process.
+- No DB writes, duplicate-learner checks, or payments.
+- Relaxed suffices for coordinating the counter itself, **not publishing other payloads**.
 
-### 27.3. Vì sao compare_exchange_weak nằm trong vòng lặp?
+### 27.3. Why Is `compare_exchange_weak` in a Loop?
 
-Phiên bản **weak** có thể báo thất bại giả theo hợp đồng của C++. Lặp lại với giá trị kỳ vọng mới là mẫu thường gặp khi dùng CAS.
+The **weak** variant may spuriously fail under the C++ contract. Looping with the updated expected value is standard practice with CAS.
 
-## 28. Vấn đề ABA khi dùng CAS
+## 28. The ABA Problem with CAS
 
-Một CAS có thể chỉ so sánh **giá trị hiện tại** với **expected**.
+CAS may compare only **current value** against **expected**.
 
-Giả sử một thread đọc giá trị A, bị tạm dừng. Trong thời gian đó, thread khác biến trạng thái:
+Suppose a thread reads value A and pauses. Meanwhile another thread transforms the state:
 
 ~~~text
 A -> B -> A
 ~~~
 
-Khi thread đầu tiếp tục, CAS thấy trạng thái lại là A và có thể thành công, dù dữ liệu đã trải qua những thay đổi quan trọng.
+When the first thread resumes, CAS sees state is A again and can succeed, even though data underwent significant changes.
 
-### 28.1. Ví dụ khái niệm
+### 28.1. Conceptual Example
 
-Trong cấu trúc stack liên kết lock-free:
+In a lock-free linked stack:
 
-1. Thread 1 đọc con trỏ head=A.
-2. Thread 2 loại A, loại B rồi đưa A quay lại.
-3. Thread 1 thấy head vẫn bằng A nên CAS có thể không phát hiện cấu trúc phía sau đã thay đổi.
+1. Thread 1 reads pointer `head=A`.
+2. Thread 2 pops A, pops B, then pushes A back.
+3. Thread 1 sees `head` still equals A, so CAS may miss that the underlying structure changed.
 
-### 28.2. Cách xử lý có thể có
+### 28.2. Possible Remedies
 
-- Con trỏ gắn **version/tag counter**.
-- Hazard pointers, epoch-based reclamation hoặc cơ chế an toàn vòng đời phù hợp.
-- Thiết kế thuật toán giữ ownership và điều kiện tái sử dụng node chặt chẽ.
-- Dùng mutex khi cấu trúc lock-free phức tạp không mang lại lợi ích cần thiết.
+- Pointers tagged with **version/tag counters**.
+- Hazard pointers, epoch-based reclamation, or suitable lifetime-safety mechanisms.
+- Designing algorithms with strict node ownership and reuse rules.
+- Using a mutex when complex lock-free structures bring no needed benefit.
 
-**CAS nguyên tử không tự giải quyết vòng đời bộ nhớ hay ABA.**
+**Atomic CAS does not automatically solve memory lifetimes or ABA.**
 
-## 29. Lock-free, wait-free và “không dùng mutex”
+## 29. Lock-Free, Wait-Free, and "Without Mutexes"
 
-Một thuật toán **lock-free** có một bảo đảm về tiến triển của toàn hệ thống theo định nghĩa liên quan: khi có cạnh tranh, không phải tất cả luồng đều bị kẹt vĩnh viễn chỉ vì một luồng dừng ở vùng sở hữu lock.
+A **lock-free** algorithm provides a system-wide progress guarantee under the relevant definition: under contention, not all threads stall permanently merely because one thread stops while holding a lock.
 
-**Wait-free** mạnh hơn: mỗi thao tác có bảo đảm hoàn tất trong số bước hữu hạn theo định nghĩa/giả định của thuật toán.
+**Wait-free** is stronger: every operation is guaranteed to finish in a bounded number of steps per the algorithm's definition/assumptions.
 
-### 29.1. Không nhầm với “không bao giờ phải chờ”
+### 29.1. Do Not Confuse with "Never Has to Wait"
 
-Lock-free không bảo đảm mỗi thread riêng lẻ luôn tiến triển công bằng. Một thread có thể liên tục thất bại CAS và bị **starvation** dù các thread khác tiếp tục hoàn tất thao tác.
+Lock-free does not guarantee individual thread fairness. One thread can repeatedly fail CAS and suffer **starvation** while other threads keep completing operations.
 
-### 29.2. Lock-free không luôn nhanh hơn
+### 29.2. Lock-Free Is Not Always Faster
 
-Chi phí có thể gồm:
+Costs can include:
 
-- Nhiều lần CAS thất bại khi contention cao.
+- Many failed CAS retries under high contention.
 - Cache-line bouncing.
-- Quản lý reclamation và ABA.
-- Logic retry phức tạp.
-- Độ khó kiểm thử và chứng minh tính đúng.
+- Reclamation and ABA management.
+- Complex retry logic.
+- Testing and verification difficulty.
 
-Một mutex đơn giản có thể phù hợp hơn với critical section ngắn và contention thấp.
+A simple mutex can outperform lock-free code when critical sections are short and contention is low.
 
-## 30. Contention, false sharing và cache-line bouncing
+## 30. Contention, False Sharing, and Cache-Line Bouncing
 
-Ngay cả khi hai thread cập nhật **hai biến khác nhau**, hiệu năng có thể giảm nếu các biến nằm trên cùng cache line được nhiều lõi ghi luân phiên.
+Even when two threads update **two separate variables**, performance can drop if those variables sit on the same cache line written alternately by multiple cores.
 
-**False sharing** là trường hợp dữ liệu về mặt logic không dùng chung nhưng lại chia sẻ **đơn vị coherence phần cứng**, gây trao đổi trạng thái cache không cần thiết.
+**False sharing** occurs when logically unshared data shares a **hardware coherence unit**, causing unnecessary cache-state transfers.
 
 ~~~text
 Cache line X:
 | counter_A | counter_B | ... |
 
-Core 1 ghi counter_A
-Core 2 ghi counter_B
-Dù khác biến, cùng cache line cần được phối hợp.
+Core 1 writes counter_A
+Core 2 writes counter_B
+Different variables, yet the same cache line must be coordinated.
 ~~~
 
-### 30.1. Atomic counter chung có thể là điểm nóng
+### 30.1. Shared Atomic Counters Can Become Hotspots
 
-Một counter được hàng chục thread cập nhật liên tục có thể khiến tất cả tranh chấp cùng một cache line.
+A single counter hammered by dozens of threads forces all cores to contend over one cache line.
 
-### 30.2. Giải pháp có thể xét
+### 30.2. Options to Consider
 
-- Đếm cục bộ theo thread rồi gộp định kỳ.
-- Sharding counter.
-- Căn chỉnh/tách bộ nhớ khi đã đo thấy false sharing.
-- Giảm tần suất cập nhật trạng thái toàn cục.
-- Batching các thao tác.
+- Thread-local counters merged periodically.
+- Sharded counters.
+- Aligning/separating memory after measuring false sharing.
+- Lowering frequency of global state updates.
+- Batching operations.
 
-### 30.3. Đánh đổi về kết quả
+### 30.3. Tradeoffs in Results
 
-Gộp counter theo kỳ có thể cho giá trị thống kê **không tức thời tuyệt đối**. Nếu cần đếm chính xác ngay tại một thời điểm, phải nêu rõ giao thức snapshot/đồng bộ.
+Periodic merging yields statistics that are **not strictly instantaneous**. If exact point-in-time counts are needed, specify the snapshot/synchronization protocol.
 
-Không nên đổi ngữ nghĩa chỉ để giảm contention mà không thống nhất yêu cầu.
+Never alter semantics just to reduce contention without agreeing on requirements.
 
-## 31. Deadlock, starvation và thứ tự khóa
+## 31. Deadlock, Starvation, and Lock Ordering
 
-**Deadlock** có thể xảy ra khi hai hoặc nhiều luồng chờ lẫn nhau theo một vòng phụ thuộc tài nguyên.
+**Deadlock** can occur when two or more threads wait on each other in a resource dependency cycle.
 
 ~~~text
-Thread A giữ lock_1, chờ lock_2
-Thread B giữ lock_2, chờ lock_1
-=> Không bên nào tiến triển.
+Thread A holds lock_1, waits for lock_2
+Thread B holds lock_2, waits for lock_1
+=> Neither progresses.
 ~~~
 
-### 31.1. Đặt thứ tự khóa thống nhất
+### 31.1. Enforce Consistent Lock Ordering
 
-Nếu mọi luồng luôn lấy lock_1 trước lock_2, giảm được rủi ro hình thành chu trình giữa chính hai khóa đó.
+If all threads always acquire `lock_1` before `lock_2`, the risk of forming a cycle between those two locks is eliminated.
 
-### 31.2. Giữ critical section ngắn
+### 31.2. Keep Critical Sections Short
 
-Tránh thực hiện I/O mạng dài hoặc thao tác không cần thiết khi giữ mutex, nếu có thể chuyển ra ngoài mà **vẫn giữ đúng bất biến**.
+Avoid slow network I/O or unnecessary operations while holding a mutex if they can move outside while **preserving invariants**.
 
-### 31.3. Starvation và fairness
+### 31.3. Starvation and Fairness
 
-Một luồng có thể bị trì hoãn lâu dù hệ thống vẫn có tiến triển. Mutex không tự bảo đảm mọi luồng được phục vụ theo FIFO; chính sách fairness tùy implementation.
+A thread can be delayed excessively even while the system makes progress. Mutexes do not automatically serve waiting threads in FIFO order; fairness policies depend on implementation.
 
-### 31.4. Priority inversion
+### 31.4. Priority Inversion
 
-Một tác vụ ưu tiên cao cần lock do tác vụ ưu tiên thấp giữ, trong khi tác vụ khác chen vào, có thể tạo **priority inversion**. Hệ thống thời gian thực có thể cần các giao thức như priority inheritance phù hợp.
+A high-priority task needing a lock held by a low-priority task while other tasks preempt the CPU can create **priority inversion**. Real-time systems may need protocols like priority inheritance.
 
-## 32. Volatile, atomic và memory fence không thay thế nhau
+## 32. Volatile, Atomic, and Memory Fences Do Not Replace Each Other
 
-### 32.1. volatile trong C/C++
+### 32.1. `volatile` in C/C++
 
-Từ khóa **volatile** trong C++ có những ý nghĩa liên quan tới truy cập được quan sát theo quy tắc ngôn ngữ, ví dụ một số trường hợp làm việc với thiết bị, nhưng **không biến thao tác thành atomic và không tạo đầy đủ đồng bộ liên luồng**.
+The **`volatile`** keyword in C++ carries semantics for observable accesses per language rules—such as certain hardware/device I/O cases—yet **does not make operations atomic and does not provide complete cross-thread synchronization**.
 
 ~~~cpp
 volatile int shared_counter = 0;
 
-// Không phải giải pháp đúng cho nhiều thread cùng tăng:
+// NOT a valid solution for multi-threaded increments:
 void unsafe_increment() {
     ++shared_counter;
 }
 ~~~
 
-Dùng volatile như “thuốc chữa race” là một sai lầm phổ biến.
+Using `volatile` as a "cure for races" is a common mistake.
 
-### 32.2. volatile trong Java
+### 32.2. `volatile` in Java
 
-**volatile trong Java** có ngữ nghĩa theo **Java Memory Model**, gồm bảo đảm về visibility và ordering/happens-before phù hợp khi ghi–đọc một trường volatile. Điều đó **không đồng nghĩa** biểu thức tăng volatile **x++** là một thao tác read-modify-write atomic.
+**`volatile` in Java** carries semantics defined by the **Java Memory Model**, including visibility and ordering/happens-before guarantees when writing/reading a volatile field. That still **does not mean** **`x++`** on a volatile field is an atomic read-modify-write.
 
-Vì vậy hai ngôn ngữ cùng dùng chữ **volatile** nhưng không được suy rằng hợp đồng giống nhau.
+Thus two languages sharing the keyword **volatile** do not share the same contract.
 
-### 32.3. Memory fence
+### 32.3. Memory Fences
 
-Một **fence** có thể thiết lập ràng buộc thứ tự bộ nhớ, nhưng dùng fence đúng rất dễ sai: cần xét sự tương tác với các atomic operation và đúng mô hình ngôn ngữ.
+A **fence** establishes memory ordering constraints, yet using fences properly is error-prone: you must analyze their interaction with atomic operations and the exact language model.
 
-**Fence không tự tạo mutual exclusion**. Hai thread cùng ghi một biến thường không atomic mà chỉ thêm fence tùy ý vẫn có thể có data race.
+**Fences do not create mutual exclusion.** Two threads concurrently writing a plain non-atomic variable with arbitrary fences still have a data race.
 
-### 32.4. Mức ưu tiên thiết kế
+### 32.4. Design Priority
 
-Nếu chỉ cần bảo vệ một bất biến nghiệp vụ, bắt đầu bằng **mutex hoặc cấu trúc đồng bộ thư viện**. Chỉ dùng low-level fences khi đã có mô hình, chứng minh và nhu cầu hiệu năng rõ.
+If you simply need to protect a business invariant, start with **mutexes or library synchronization structures**. Turn to low-level fences only with an explicit model, proof, and verified performance need.
 
-## 33. Immutability, ownership và message passing
+## 33. Immutability, Ownership, and Message Passing
 
-Một chiến lược giảm race là **giảm chia sẻ mutable state**.
+One strategy to reduce races is **reducing shared mutable state**.
 
-### 33.1. Dữ liệu bất biến
+### 33.1. Immutable Data
 
-Nếu một đối tượng được khởi tạo an toàn rồi không còn được sửa, nhiều luồng có thể đọc mà không cần khóa từng lần đọc trong nhiều mô hình ngôn ngữ (vẫn cần **công bố an toàn** ban đầu).
+If an object is safely initialized and never mutated afterward, multiple threads can read it without locking every read in many language models (initial **safe publication** is still required).
 
 ### 33.2. Ownership
 
-Một worker sở hữu độc quyền một cấu trúc và các worker khác chỉ gửi thông điệp yêu cầu thay đổi có thể giảm nhu cầu nhiều bên cùng sửa object.
+Having one worker exclusively own a structure while other workers send modification request messages reduces direct concurrent mutation.
 
-### 33.3. Message passing
+### 33.3. Message Passing
 
 ~~~text
 Worker A ── message ──> Worker B
-                      (sở hữu trạng thái B)
+                      (owns state B)
 ~~~
 
-Có thể triển khai qua queue, channel, actor hoặc service riêng.
+This can use queues, channels, actors, or separate services.
 
-Nhưng **message passing không tự làm mọi quy trình nhiều bước atomic**, và một hàng đợi có thể cần retry, idempotency hay xử lý trùng theo hợp đồng.
+Still, **message passing does not automatically make multi-step workflows atomic**, and queues may require retries, idempotency, or deduplication per contract.
 
-### 33.4. Ví dụ Python dùng Queue
+### 33.4. Python Queue Example
 
 ~~~python
 from queue import Queue
@@ -1109,7 +1109,7 @@ def worker():
         try:
             if job is None:
                 return
-            # Chỉ một worker trong ví dụ sở hữu results.
+            # Only one worker in this example owns results.
             results.append(job * 2)
         finally:
             jobs.task_done()
@@ -1127,31 +1127,31 @@ consumer.join()
 print(results)  # [2, 4, 6]
 ~~~
 
-Đây là ví dụ có **một consumer**. Nếu tăng số worker và cho tất cả cùng sửa results, cần xem lại ownership/thứ tự kết quả và hợp đồng an toàn đồng thời. Queue đã đồng bộ cơ chế đưa/lấy công việc, **không tự đồng bộ mọi object mà job xử lý**.
+This example has **one consumer**. If you increase workers and let all mutate `results`, re-examine ownership/result order and concurrency contracts. The queue synchronizes putting/getting jobs; **it does not automatically synchronize every object jobs touch**.
 
-## 34. Safe publication và khởi tạo một lần
+## 34. Safe Publication and One-Time Initialization
 
-Một tình huống thường gặp:
+A common scenario:
 
-1. Tạo một cấu trúc cấu hình.
-2. Ghi mọi trường.
-3. Công bố cấu trúc cho thread khác.
-4. Từ đó cấu trúc chỉ được đọc.
+1. Create a configuration structure.
+2. Populate all fields.
+3. Publish the structure to other threads.
+4. Thereafter the structure is read-only.
 
-### 34.1. Vì sao cần công bố an toàn?
+### 34.1. Why Is Safe Publication Needed?
 
-Nếu không có quan hệ đồng bộ, một thread khác có thể không được bảo đảm quan sát việc khởi tạo đúng theo ngữ nghĩa bộ nhớ của ngôn ngữ.
+Without synchronization, another thread is not guaranteed to observe proper initialization under the language's memory semantics.
 
-### 34.2. Hai mẫu phổ biến
+### 34.2. Two Common Patterns
 
-- **Mutex:** thread khởi tạo và công bố trạng thái khi giữ lock, thread khác lấy cùng lock trước khi dùng.
-- **Release/acquire:** công bố qua một atomic flag/pointer với vòng đời dữ liệu và order đúng.
+- **Mutex:** the initializing thread publishes under lock; other threads acquire the same lock before reading.
+- **Release/acquire:** publish via an atomic flag/pointer with proper data lifetime and ordering.
 
-### 34.3. Once initialization
+### 34.3. Once Initialization
 
-Nhiều ngôn ngữ/thư viện có cơ chế **call_once/once flag** hoặc lazy initialization an toàn đồng thời.
+Many languages/libraries offer **`call_once`/once flags** or concurrency-safe lazy initialization.
 
-Trong C++:
+In C++:
 
 ~~~cpp
 #include <mutex>
@@ -1162,40 +1162,40 @@ void initialize_resources();
 
 void use_resources() {
     std::call_once(init_flag, initialize_resources);
-    // Theo hợp đồng call_once, các lời gọi phù hợp đã được đồng bộ.
+    // Per call_once contract, matching calls synchronize properly.
 }
 ~~~
 
-Ví dụ là bộ khung; **initialize_resources** phải được định nghĩa. Ưu tiên cơ chế thư viện được đặc tả thay vì tự cài double-checked locking bằng những biến thường không đồng bộ.
+This snippet is a skeleton; **`initialize_resources`** must be defined. Prefer standardized library mechanisms over rolling double-checked locking with plain unsynchronized variables.
 
-### 34.4. Công bố rồi vẫn sửa thì sao?
+### 34.4. What If Published Data Keeps Changing?
 
-Safe publication của trạng thái ban đầu **không tự cho phép** các thread đọc/ghi tiếp theo mà không có giao thức đồng bộ. Nếu cấu hình hot-reload, cần thiết kế snapshot immutable, lock hoặc atomic pointer với quản lý lifetime phù hợp.
+Safe publication of initial state **does not permit** subsequent concurrent reads/writes without a synchronization protocol. For hot-reloaded configuration, design immutable snapshots, locks, or atomic pointers with proper lifetime management.
 
-## 35. Database: tính nguyên tử ở tầng giao dịch khác CPU atomic
+## 35. Databases: Transaction Atomicity Differs from CPU Atomics
 
-Giả sử nhiều máy chủ cùng xử lý ghi danh khóa học. Vấn đề nghiệp vụ là:
+Suppose multiple servers handle course enrollment. The business rule is:
 
 \[
 0\le enrolled\le capacity.
 \]
 
-Một atomic counter trong process A không bảo vệ dữ liệu trong database khi process B chạy trên máy khác.
+An atomic counter inside process A does not protect data in a database when process B runs on another machine.
 
-### 35.1. Mô hình sai: đọc rồi ghi độc lập
+### 35.1. Wrong Model: Independent Read Then Write
 
 ~~~text
 A: SELECT enrolled, capacity -> 99/100
 B: SELECT enrolled, capacity -> 99/100
 A: UPDATE enrolled = 100
-B: UPDATE enrolled = 100 hoặc tạo hai enrollment
+B: UPDATE enrolled = 100 or creates two enrollments
 ~~~
 
-Tùy mô hình dữ liệu, dữ liệu đếm có thể bị mất cập nhật hoặc số enrollment thực vượt sức chứa.
+Depending on the data model, the counter may lose an update or actual enrollments can exceed capacity.
 
-### 35.2. Cập nhật có điều kiện ở điểm có thẩm quyền
+### 35.2. Conditional Update at the Authority Point
 
-Một dạng câu lệnh PostgreSQL minh họa:
+An illustrative PostgreSQL statement:
 
 ~~~sql
 UPDATE courses
@@ -1204,124 +1204,124 @@ WHERE id = $1 AND enrolled < capacity
 RETURNING enrolled;
 ~~~
 
-Cập nhật có điều kiện trong database có thể bảo vệ ranh giới số đếm đối với các thao tác phù hợp, dựa vào xử lý đồng thời của DBMS và transaction.
+Conditional updates in a database protect count boundaries for applicable operations via DBMS concurrency control and transactions.
 
-**Chỉ cập nhật một con số** chưa đủ cho toàn bộ nghiệp vụ nếu cần đồng thời tạo enrollment, ngăn trùng người học, xử lý thanh toán hoặc phát sự kiện.
+**Updating one number alone** is insufficient for the whole workflow if you must also insert an enrollment, prevent duplicate learners, handle payment, or emit events.
 
-### 35.3. Transaction và constraint
+### 35.3. Transactions and Constraints
 
-Một quy trình đúng có thể cần:
+A sound workflow may need:
 
-- Ràng buộc unique theo (course_id, student_id).
-- Transaction cho cập nhật chỗ và tạo enrollment.
-- Kiểm tra kết quả affected rows.
-- Mức cô lập thích hợp và xử lý retry khi có xung đột.
-- Idempotency key nếu client có thể gửi lại yêu cầu.
+- Unique constraint on `(course_id, student_id)`.
+- Transaction covering seat update and enrollment creation.
+- Checking affected row counts.
+- Appropriate isolation level and conflict retry handling.
+- Idempotency keys if clients can retry requests.
 
-### 35.4. Atomicity của database không phải một memory_order
+### 35.4. Database Atomicity Is Not a `memory_order`
 
-ACID atomicity liên quan việc **giao dịch** được thực hiện toàn bộ hoặc không, theo hợp đồng database. C++ atomicity và memory_order liên quan **thao tác bộ nhớ và quan hệ giữa thread**.
+ACID atomicity concerns whether a **transaction** takes effect all-or-nothing under database contracts. C++ atomicity and `memory_order` concern **memory operations and thread ordering**.
 
-Hai tầng có ý tưởng “không bị quan sát ở trạng thái nửa chừng” nhưng **cơ chế, phạm vi và chi phí rất khác nhau**.
+Both layers share the idea of "not observed half-done," yet **mechanisms, scope, and costs differ vastly**.
 
-## 36. Hệ thống phân tán: visibility và ordering ở tầng mạng
+## 36. Distributed Systems: Visibility and Ordering Over Networks
 
-Giữa các máy chủ, thông điệp có thể bị trễ, mất, lặp hoặc đến theo những thứ tự khác nhau do thiết kế giao thức và mạng.
+Across servers, messages can be delayed, lost, duplicated, or delivered out of order by protocol and network design.
 
-### 36.1. Không có shared-memory happens-before tự động
+### 36.1. No Automatic Shared-Memory Happens-Before
 
-Một thread A release atomic ở máy 1 và một thread B acquire một atomic khác ở máy 2 **không tạo đồng bộ qua mạng** theo cơ chế C++ thông thường.
+Thread A performing an atomic release on machine 1 and thread B performing an atomic acquire on another atomic on machine 2 **do not synchronize over the network** via normal C++ mechanics.
 
-Dữ liệu phân tán cần **giao thức truyền thông, thứ tự phiên bản, consensus hoặc transaction phân tán** tùy yêu cầu.
+Distributed data requires **communication protocols, version ordering, consensus, or distributed transactions** depending on requirements.
 
-### 36.2. Linearizability và eventual consistency
+### 36.2. Linearizability vs. Eventual Consistency
 
-- **Linearizability:** với một đối tượng/hoạt động được xét, các thao tác có thể được hiểu như xảy ra tại những điểm tức thời tôn trọng thứ tự thời gian thực theo định nghĩa.
-- **Eventual consistency:** nếu không còn cập nhật và các giả định hội tụ được đáp ứng, các bản sao có thể tiến về trạng thái thống nhất về lâu dài.
+- **Linearizability:** for a given object/operation, actions behave as if occurring at instantaneous points respecting real-time order per definition.
+- **Eventual consistency:** if updates cease and convergence assumptions hold, replicas drift toward an identical state over the long term.
 
-Một hệ thống phân tán có thể ưu tiên những mức nhất quán khác nhau; không nên đánh đồng **atomic machine instruction** với **linearizable distributed register**.
+Distributed systems trade off consistency levels; never equate an **atomic machine instruction** with a **linearizable distributed register**.
 
-### 36.3. Email và outbox
+### 36.3. Emails and Outboxes
 
-Gửi email sau khi commit database có thể thất bại. Có thể dùng **transactional outbox** ghi sự kiện vào cùng transaction, rồi worker gửi sau với retry và xử lý trùng/idempotency.
+Sending an email after a database commit can fail. A **transactional outbox** records the event inside the same transaction, and a worker delivers it later with retries and deduplication/idempotency.
 
-Tính đúng của hệ thống cần xem cả **tính nguyên tử tại database** và **độ tin cậy của việc truyền/nhận thông điệp**.
+System correctness requires addressing both **database atomicity** and **reliable message delivery**.
 
-## 37. Case study: hệ thống xử lý bài nộp song song
+## 37. Case Study: Parallel Submission Grading System
 
-Một nền tảng học tập nhận nhiều bài nộp và chạy nhiều worker để chấm điểm.
+A learning platform accepts many submissions and runs multiple workers to grade them.
 
 ~~~mermaid
 flowchart TD
-    API["API nhận bài nộp"] --> DB["DB lưu submission"]
-    DB --> Q["Hàng đợi công việc"]
-    Q --> W1["Worker chấm A"]
-    Q --> W2["Worker chấm B"]
-    W1 --> RESULT["Ghi kết quả qua transaction"]
+    API["Submission intake API"] --> DB["DB stores submission"]
+    DB --> Q["Job queue"]
+    Q --> W1["Grading worker A"]
+    Q --> W2["Grading worker B"]
+    W1 --> RESULT["Write result via transaction"]
     W2 --> RESULT
-    RESULT --> EVENT["Outbox / thông báo"]
+    RESULT --> EVENT["Outbox / notification"]
 ~~~
 
-### 37.1. Các cấp độ tính đúng
+### 37.1. Correctness Layers
 
-| Ranh giới | Rủi ro | Cơ chế phù hợp |
+| Boundary | Risk | Suitable mechanism |
 | --- | --- | --- |
-| Trong một worker nhiều thread | Sửa state dùng chung gây race | Mutex/atomic/ownership |
-| Trong hàng đợi | Job trùng hoặc nhận lại | Idempotency, trạng thái job |
-| Trong database | Hai worker cập nhật submission cùng lúc | Transaction, version, conditional update |
-| Trong mạng | Timeout không rõ tác vụ hoàn tất chưa | Retry có idempotency |
-| Khi tạo báo cáo | Đọc state chưa đầy đủ | Snapshot/transaction hoặc trạng thái công bố |
-| Khi phát thông báo | DB commit nhưng gửi lỗi | Outbox và worker |
+| Inside a multithreaded worker | Mutating shared state causes races | Mutex/atomic/ownership |
+| In the job queue | Duplicate or redelivered jobs | Idempotency, job status |
+| In the database | Two workers update the same submission concurrently | Transactions, versions, conditional updates |
+| Over the network | Timeout obscures whether work finished | Idempotent retries |
+| Generating reports | Reading incomplete state | Snapshots/transactions or published state |
+| Sending notifications | DB commits yet send fails | Outbox and workers |
 
-### 37.2. Không dùng một “global lock” cho toàn bộ hệ thống
+### 37.2. Avoid a Single "Global Lock" for the Entire System
 
-Một global lock trong process không phủ nhiều server. Một khóa phân tán cũng có chi phí và những vấn đề như lease hết hạn, worker chậm hoặc split-brain tùy thiết kế. Nên ưu tiên ràng buộc tại **nguồn dữ liệu có thẩm quyền**.
+An in-process global lock does not span servers. Distributed locks carry overhead and issues like lease expiry, paused workers, or split-brain depending on design. Prefer enforcing constraints at the **authoritative data store**.
 
-### 37.3. Phiên bản hóa kết quả
+### 37.3. Versioning Results
 
-Nếu worker chấm lại cùng submission:
+When a worker re-grades the same submission:
 
 ~~~text
-Worker A xử lý version 1
-Worker B xử lý version 2
-A hoàn thành sau B
+Worker A processes version 1
+Worker B processes version 2
+A finishes after B
 ~~~
 
-Nếu chỉ ghi kết quả mới nhất theo **thời điểm hoàn thành**, version 1 có thể ghi đè kết quả version 2. Một **conditional update theo version/epoch** giúp tránh điều này.
+If results simply overwrite by **completion time**, version 1 can overwrite version 2. A **conditional update by version/epoch** prevents stale overwrites.
 
-### 37.4. Atomic và visible ở từng tầng
+### 37.4. Atomic and Visible at Each Layer
 
-- Counter atomic: không mất cập nhật **trong một vùng bộ nhớ phù hợp**.
-- Lock: các thao tác cùng critical section có thứ tự và loại trừ lẫn nhau.
-- DB transaction: các bản ghi được thay đổi theo ranh giới giao dịch.
-- Outbox: sự kiện được ghi có thể được xử lý lại theo chính sách.
+- Atomic counter: lossless increments **inside a suitable memory region**.
+- Lock: operations in the same critical section are ordered and mutually exclusive.
+- DB transaction: records change together across transaction boundaries.
+- Outbox: recorded events can be processed reliably per policy.
 
-Không cơ chế nào một mình giải quyết tất cả ranh giới.
+No single mechanism handles every boundary alone.
 
-## 38. Cách thiết kế critical section đúng
+## 38. Designing Critical Sections Properly
 
-Một critical section tốt nên:
+A good critical section should:
 
-1. Xác định **bất biến** cần giữ.
-2. Xác định chính xác **những dữ liệu** thuộc bất biến.
-3. Xác định **tất cả đường truy cập** có thể xung đột.
-4. Bảo vệ toàn bộ **đọc–kiểm tra–cập nhật** liên quan.
-5. Giữ lock trong phạm vi ngắn nhất **mà vẫn bảo toàn tính đúng**.
-6. Xử lý ngoại lệ để lock được giải phóng.
-7. Có chính sách thứ tự lock nếu cần nhiều khóa.
+1. Identify the **invariant** to preserve.
+2. Identify exactly **which data** belongs to that invariant.
+3. Identify **all access paths** that can conflict.
+4. Protect the full **read–check–update** sequence.
+5. Keep the lock span as short as possible **while preserving correctness**.
+6. Handle exceptions so locks are released.
+7. Establish lock-ordering policies when multiple locks are needed.
 
-### 38.1. Sai: kiểm tra ngoài khóa
+### 38.1. Wrong: Checking Outside the Lock
 
 ~~~python
-# Mô hình sai nếu nhiều thread có thể cùng chạy:
+# Broken pattern if multiple threads can run concurrently:
 if enrolled < capacity:
     with lock:
         enrolled += 1
 ~~~
 
-Một luồng khác có thể thay đổi enrolled giữa bước kiểm tra và bước tăng.
+Another thread can alter `enrolled` between the check and the increment.
 
-### 38.2. Đúng cho trạng thái cục bộ trong process
+### 38.2. Correct for Process-Local State
 
 ~~~python
 with lock:
@@ -1332,320 +1332,319 @@ with lock:
         accepted = False
 ~~~
 
-Đây là đoạn mã minh họa trong phạm vi có **lock, enrolled, capacity** được khai báo và mọi thao tác liên quan tuân thủ cùng lock.
+This snippet assumes **lock, enrolled, and capacity** are declared and all related operations obey the same lock.
 
-### 38.3. Cần phân biệt đọc không khóa
+### 38.3. Distinguish Unlocked Reads
 
-Nếu caller đọc **enrolled** ở nơi khác để hiển thị số chỗ còn lại, phải quyết định giá trị đó cần **nhất quán mạnh tại thời điểm đọc** hay có thể là thống kê gần đúng.
+If a caller reads **`enrolled`** elsewhere to display seats left, decide whether that value requires **strong point-in-time consistency** or can be an approximate statistic.
 
-Đừng cho phép một đường ghi không khóa chỉ vì “đọc thì không sao”.
+Never permit an unlocked write path just because "a read doesn't hurt."
 
-## 39. Kiểm thử lỗi đồng thời
+## 39. Testing Concurrency Bugs
 
-Lỗi concurrency có thể phụ thuộc lịch chạy hiếm gặp, nên không đủ chỉ chạy một testcase rồi thấy thành công.
+Concurrency bugs can depend on rare schedules, so one passing test run is never enough.
 
-### 39.1. Dựng lịch thực thi bằng Barrier
+### 39.1. Constructing Schedules with a Barrier
 
-Ví dụ ở Mục 6 ép hai luồng đọc trước khi ghi, tạo **lost update có kiểm soát**. Công cụ đồng bộ còn có thể giúp đưa nhiều tác vụ tới cùng một thời điểm tranh chấp.
+The Section 6 example forces two threads to read before writing, producing a **controlled lost update**. Synchronization helpers can bring multiple tasks together at contention points.
 
-### 39.2. Stress testing
+### 39.2. Stress Testing
 
-- Tăng số luồng và số vòng.
-- Thay đổi số core, tải nền và cấu hình runtime.
-- Lặp nhiều lần.
-- Dùng dữ liệu biên.
-- Bắt tất cả lỗi/ngoại lệ thay vì nuốt lỗi.
+- Increase thread counts and iterations.
+- Vary core counts, background load, and runtime configurations.
+- Repeat many times.
+- Test boundary inputs.
+- Capture all errors/exceptions instead of swallowing them.
 
-**Stress test không chứng minh không có race**, vì không thể quan sát mọi lịch thực thi có thể có.
+**Stress tests do not prove race freedom**, because they cannot observe every possible execution schedule.
 
-### 39.3. ThreadSanitizer và công cụ phân tích
+### 39.3. ThreadSanitizer and Analysis Tools
 
-Với C/C++ và build/hệ điều hành phù hợp, **ThreadSanitizer** có thể phát hiện nhiều kiểu data race trong những lần chạy được quan sát. Nó không tự phát hiện mọi race condition nghiệp vụ và vẫn có giới hạn về loại đồng bộ/hệ thống.
+For C/C++ with supported builds/OSes, **ThreadSanitizer** detects many memory data races in observed runs. It does not automatically detect all business race conditions and has scope limits across synchronization/system types.
 
-### 39.4. Kiểm tra bất biến
+### 39.4. Checking Invariants
 
-Một ví dụ tốt hơn chỉ kiểm tra “không crash”:
+Better than merely checking "did not crash":
 
 ~~~text
-số lượng enrollment thực <= capacity
-không có hai enrollment active trùng người học/khóa học
-counter cuối == tổng số cập nhật hợp lệ
-state job không quay từ COMPLETED về PROCESSING
+actual enrollments <= capacity
+no two active enrollments share learner/course
+final counter == total valid updates
+job state never transitions from COMPLETED back to PROCESSING
 ~~~
 
-### 39.5. Lập luận happens-before
+### 39.5. Happens-Before Proofs
 
-Với low-level atomics, cần viết được:
+For low-level atomics, explicitly answer:
 
-- Ai ghi dữ liệu?
-- Atomic nào công bố?
-- Load nào nhận giá trị công bố?
-- Quan hệ happens-before nào bảo vệ từng truy cập non-atomic?
-- Vòng đời dữ liệu có kéo dài đủ lâu?
-- Có luồng ghi khác gây xung đột không?
+- Who writes the data?
+- Which atomic publishes it?
+- Which load receives the published value?
+- Which happens-before edge protects every non-atomic access?
+- Does the data lifetime outlast all readers?
+- Can any other writer conflict?
 
-Nếu không thể trả lời, nên dùng **mẫu đồng bộ đơn giản hơn**.
+If you cannot answer these, use a **simpler synchronization pattern**.
 
-## 40. Đánh đổi hiệu năng khi đồng bộ
+## 40. Performance Tradeoffs of Synchronization
 
-Một chương trình dùng lock/atomic có thể đúng nhưng không đạt throughput mong muốn.
+A program using locks/atomics may be correct yet fall short of throughput goals.
 
-### 40.1. Chi phí có thể đến từ
+### 40.1. Costs Can Come From
 
-- Chờ lock.
-- Context switch hoặc sleep/wakeup.
-- Cache-line bouncing và coherence traffic.
-- CAS retry khi contention cao.
-- Memory-order constraints hạn chế một số tối ưu.
-- Tạo thread/task.
-- Cấp phát và thu hồi dữ liệu chia sẻ.
+- Waiting on locks.
+- Context switches or sleep/wakeup.
+- Cache-line bouncing and coherence traffic.
+- CAS retries under high contention.
+- Memory-order constraints limiting certain optimizations.
+- Creating threads/tasks.
+- Allocating and reclaiming shared data.
 
-### 40.2. Không luôn có lợi khi tăng số thread
+### 40.2. Adding Threads Does Not Always Help
 
-Giả sử một công việc có phần tuần tự chiếm tỷ lệ \(s\); với p bộ xử lý lý tưởng, mô hình Amdahl cho giới hạn:
+Suppose a job has serial fraction \(s\); with \(p\) ideal processors, Amdahl's model gives the bound:
 
 \[
 S(p)=\frac{1}{s+(1-s)/p}.
 \]
 
-Với \(s=0.25,p=4\), tăng tốc lý tưởng chỉ:
+With \(s=0.25,p=4\), ideal speedup is only:
 
 \[
 S(4)=\frac{1}{0.25+0.75/4}\approx2.286.
 \]
 
-Contended lock có thể làm hiệu năng thực thấp hơn nữa.
+Contended locks can push real performance even lower.
 
-### 40.3. Batching và sharding
+### 40.3. Batching and Sharding
 
-Nếu nhiều cập nhật thống kê có thể gộp, giảm số lần lấy lock hoặc số lần cập nhật atomic chung có thể giúp. Nhưng cần làm rõ **độ chính xác tức thời**, thời điểm snapshot và khả năng mất dữ liệu khi worker lỗi.
+If statistical updates can be batched, reducing lock acquisitions or shared atomic updates can help. Clarify **instantaneous accuracy**, snapshot timing, and potential data loss if a worker fails.
 
-### 40.4. Ưu tiên đo trước khi dùng relaxed
+### 40.4. Measure Before Choosing Relaxed
 
-Một phép seq_cst hay mutex có thể đủ nhanh; giảm memory order để “tối ưu” mà không đo và không chứng minh tính đúng dễ tạo lỗi nghiêm trọng khó tái hiện.
+`seq_cst` or mutexes are often fast enough; weakening memory orders to "optimize" without measuring and proving correctness easily creates severe, hard-to-reproduce bugs.
 
-## 41. Chọn cơ chế theo loại bài toán
+## 41. Choosing Mechanisms by Problem Type
 
-| Nhu cầu | Cơ chế thường phù hợp | Giới hạn cần nhớ |
+| Need | Suitable mechanism | Limits to remember |
 | --- | --- | --- |
-| Bảo vệ nhiều biến trong một process | Mutex/lock | Chỉ hiệu lực với bên cùng dùng lock |
-| Counter độc lập, cập nhật thường xuyên | Atomic fetch_add | Không công bố object khác nếu order không phù hợp |
-| Công bố dữ liệu một lần | Release/acquire hoặc mutex | Cần đúng cặp đồng bộ và lifetime |
-| Đợi có công việc | Condition/Queue/Semaphore | Dùng predicate và tránh missed wakeup |
-| Producer–consumer | Queue/channel/message passing | Payload dùng chung vẫn cần hợp đồng |
-| Khởi tạo đúng một lần | once flag/call_once | Phải xét lỗi khởi tạo và vòng đời |
-| Cập nhật sức chứa trong database | Transaction/conditional update/constraint | Lock trong một process là chưa đủ |
-| Cập nhật từ nhiều service | Versioning/idempotency/transaction | Đồng bộ memory không đi qua mạng |
-| Dữ liệu chỉ đọc ở nhiều thread | Immutable snapshot + safe publication | Công bố an toàn vẫn quan trọng |
-| Kết cấu lock-free | CAS + reclamation đúng | ABA, starvation, kiểm chứng phức tạp |
+| Protect multiple variables in one process | Mutex/lock | Only binds callers using that lock |
+| Independent, frequently updated counter | Atomic `fetch_add` | Does not publish other objects under weak ordering |
+| Publish data once | Release/acquire or mutex | Needs matching sync pair and lifetime |
+| Wait for work availability | Condition/Queue/Semaphore | Use predicates and avoid missed wakeups |
+| Producer–consumer | Queue/channel/message passing | Shared payloads still need contracts |
+| One-time initialization | Once flag/`call_once` | Account for init errors and lifetimes |
+| Capacity updates in database | Transactions/conditional updates/constraints | In-process locks are insufficient |
+| Updates across multiple services | Versioning/idempotency/transactions | Memory sync does not cross networks |
+| Read-only data across threads | Immutable snapshot + safe publication | Safe publication still matters |
+| Lock-free structures | CAS + proper reclamation | ABA, starvation, complex verification |
 
-**Không có một cơ chế tối ưu tuyệt đối.** Chọn mức bảo đảm tối thiểu đủ cho tính đúng, sau đó kiểm tra hiệu năng thực.
+**No single mechanism is universally optimal.** Choose the minimum guarantee sufficient for correctness, then check real performance.
 
-## 42. Những nhầm lẫn thường gặp
+## 42. Common Confusions
 
-| Nhầm lẫn | Vì sao sai? | Hiểu đúng |
+| Confusion | Why wrong? | Right understanding |
 | --- | --- | --- |
-| “Một dòng code là nguyên tử” | Có thể gồm nhiều bước | Xem hợp đồng thao tác và runtime |
-| “Atomic nghĩa mọi trạng thái liên quan đều nhất quán” | Atomic chỉ trên đối tượng/thao tác được bảo vệ | Bất biến nhiều biến cần cơ chế riêng |
-| “Cache coherence bảo đảm mọi thứ có thứ tự mã nguồn” | Coherence và ordering khác tầng | Dùng đúng memory model |
-| “sleep đủ lâu thì sẽ thấy mọi ghi” | Không tạo quan hệ đồng bộ | Dùng acquire/release hoặc lock |
-| “Relaxed nghĩa không atomic” | Relaxed vẫn atomic trên đối tượng | Chỉ giảm bảo đảm ordering |
-| “Release một phía là đủ” | Cần đường đồng bộ phù hợp | Acquire phải nhận release tương ứng |
-| “Seq_cst biến nhiều thao tác thành transaction” | Các thao tác vẫn là các sự kiện riêng | Cần lock/transaction khi có bất biến nhiều trường |
-| “std::atomic luôn lock-free” | Phụ thuộc kiểu và nền tảng | Xem is_lock_free khi cần |
-| “volatile C++ sửa race condition” | Không cung cấp đồng bộ thread đầy đủ | Dùng atomic/mutex |
-| “GIL làm mọi cập nhật Python an toàn” | Không bảo vệ mọi quy trình/runtime | Dùng lock/queue theo hợp đồng |
-| “Async một thread thì không race” | Có interleaving tại await | Bảo vệ shared state |
-| “Lock Python trên server A bảo vệ database chung” | Server B không dùng cùng lock | Bảo vệ ở database |
-| “Condition.notify nghĩa điều kiện chắc đúng” | Có thể nhiều consumer/spurious wakeup | Kiểm tra predicate trong while |
-| “CAS không thể có lỗi” | Có ABA, lifetime và ordering | Thiết kế vòng đời/giao thức |
-| “Lock-free luôn nhanh” | Có retry/coherence contention | Benchmark theo workload |
-| “Dùng hai atomic là giao dịch hai trường” | Không có atomicity tổng hợp | Mutex hoặc cấu trúc state chung |
-| “Có test pass nghĩa không có race” | Lịch lỗi có thể không xuất hiện | Stress, sanitizer, chứng minh |
-| “Thêm thread luôn tăng throughput” | Có phần tuần tự và contention | Phân tích Amdahl và đo |
+| "One line of code is atomic" | Can consist of multiple steps | Check operation contract and runtime |
+| "Atomic means all related state is consistent" | Atomic applies only to the protected target/op | Multi-variable invariants need separate mechanisms |
+| "Cache coherence ensures source-code ordering" | Coherence and ordering are distinct layers | Follow the memory model |
+| "Sleeping long enough ensures visibility" | Sleep creates no synchronization relation | Use acquire/release or locks |
+| "Relaxed means non-atomic" | Relaxed is still atomic on the object | Only relaxes ordering guarantees |
+| "One-sided release is enough" | Needs a matching synchronization path | Acquire must read matching release |
+| "`seq_cst` turns multiple ops into a transaction" | Operations remain separate events | Use locks/transactions for multi-field invariants |
+| "`std::atomic` is always lock-free" | Depends on type and platform | Check `is_lock_free` if needed |
+| "C++ `volatile` fixes race conditions" | Provides no full thread synchronization | Use atomic/mutex |
+| "The GIL makes all Python updates safe" | Does not protect all workflows/runtimes | Use locks/queues per contract |
+| "Single-threaded async cannot race" | Interleaving happens across `await` | Protect shared state |
+| "Python lock on server A protects shared DB" | Server B does not share that lock | Protect at the database |
+| "`Condition.notify` means condition is true" | Multiple consumers / spurious wakeups | Check predicate in `while` |
+| "CAS can never have bugs" | ABA, lifetimes, and ordering remain | Design lifetimes/protocols |
+| "Lock-free is always fast" | Retries/coherence contention exist | Benchmark per workload |
+| "Two atomics equal a two-field transaction" | No composite atomicity | Mutex or single shared structure |
+| "Passing tests mean no races" | Buggy schedule may not have appeared | Stress, sanitizers, proofs |
+| "More threads always raise throughput" | Serial portions and contention limit scaling | Analyze Amdahl and measure |
 
-## 43. Bài tập thực hành
+## 43. Practice Exercises
 
-### Bài 1 — Phân biệt concurrency và parallelism
+### Exercise 1 — Distinguishing Concurrency and Parallelism
 
-Một hệ thống một lõi xử lý luồng A rồi B luân phiên. Đây là đồng thời hay song song? Khi có hai lõi thực thi A và B cùng lúc, kết luận thay đổi thế nào?
+A single-core system alternates threads A and B. Is this concurrent or parallel? With two cores executing A and B simultaneously, how does the conclusion change?
 
-### Bài 2 — Lost update
+### Exercise 2 — Lost Update
 
-Hai thread cùng đọc counter=10, rồi mỗi thread cộng 1 và ghi. Giá trị cuối nào có thể xuất hiện theo lịch đọc–tính–ghi không đồng bộ? Giá trị đúng theo yêu cầu hai lần tăng là bao nhiêu?
+Two threads read `counter=10`, then each adds 1 and writes. Which final values can appear under an unsynchronized read–compute–write schedule? What is the right value for two increments?
 
-### Bài 3 — Ba thuộc tính
+### Exercise 3 — Three Properties
 
-Giải thích atomicity, visibility, ordering trong trường hợp producer ghi **payload=42** rồi công bố **ready=true**, consumer đợi ready rồi đọc payload.
+Explain atomicity, visibility, and ordering when a producer writes **payload=42** then publishes **ready=true**, and a consumer waits on `ready` before reading `payload`.
 
-### Bài 4 — Atomic store khác RMW
+### Exercise 4 — Atomic Store vs. RMW
 
-Vì sao cặp **load + store** trên một atomic counter không tự là phép tăng atomic? Nêu phép atomic phù hợp trong C++.
+Why is a **load + store** pair on an atomic counter not an atomic increment? Name the suitable atomic operation in C++.
 
-### Bài 5 — Relaxed
+### Exercise 5 — Relaxed
 
-Khi nào **fetch_add(relaxed)** phù hợp? Tại sao consumer thấy số thống kê tăng không tự có quyền đọc dữ liệu non-atomic của job vừa hoàn tất?
+When is **`fetch_add(relaxed)`** appropriate? Why does seeing a statistics counter increase not grant a consumer permission to read non-atomic data of the completed job?
 
-### Bài 6 — Release/acquire
+### Exercise 6 — Release/Acquire
 
-Producer ghi payload thường rồi ready.store(true, release). Consumer dùng ready.load(acquire) đọc true trước khi đọc payload. Nêu quan hệ đồng bộ bảo đảm gì và điều kiện nào không được bỏ qua.
+Producer writes plain `payload` then `ready.store(true, release)`. Consumer uses `ready.load(acquire)` and reads true before reading `payload`. State what synchronization guarantees hold and what conditions cannot be violated.
 
-### Bài 7 — Store buffering
+### Exercise 7 — Store Buffering
 
-Hai thread dùng atomic x/y đều bắt đầu 0; mỗi thread store 1 cho biến của mình rồi load biến kia. Theo mô hình relaxed C++, kết quả cả hai lần load bằng 0 có được phép không? Nếu tất cả thao tác là seq_cst?
+Two threads use atomics `x/y` starting at 0; each stores 1 to its own variable then loads the other. Under the C++ relaxed model, can both loads return 0? What if all operations are `seq_cst`?
 
-### Bài 8 — Data race trong C++
+### Exercise 8 — Data Race in C++
 
-Hai thread cùng tăng một biến int thường bằng ++counter mà không khóa. Đây chỉ là vấn đề “có thể mất một lần cộng” hay có vấn đề mô hình ngôn ngữ nghiêm trọng hơn?
+Two threads increment a plain `int` via `++counter` without locking. Is this just "might lose an increment" or a more severe language-model failure?
 
-### Bài 9 — Python Barrier
+### Exercise 9 — Python Barrier
 
-Vì sao ví dụ hai thread đều đọc snapshot trước Barrier rồi cùng ghi snapshot+1 cho counter ban đầu 0 tạo kết quả cuối 1?
+Why does the example where two threads read `snapshot` before a Barrier and both write `snapshot+1` from initial `counter=0` yield final value 1?
 
-### Bài 10 — GIL
+### Exercise 10 — The GIL
 
-Có nên dùng GIL làm lý do bỏ mọi lock trong chương trình Python nhiều thread không? Nêu ít nhất hai lý do.
+Should the GIL be used to justify omitting all locks in multithreaded Python programs? Give at least two reasons.
 
-### Bài 11 — Async race
+### Exercise 11 — Async Race
 
-Hai coroutine cùng đọc biến total=0, await sleep(0), rồi ghi total=snapshot+1. Có thể bị lost update không dù chạy trên một event loop?
+Two coroutines read `total=0`, `await sleep(0)`, and write `total=snapshot+1`. Can a lost update occur despite running on one event loop?
 
-### Bài 12 — Mutex và bất biến
+### Exercise 12 — Mutex and Invariants
 
-Có 100 chỗ, enrolled=99. Hai thread cùng thử ghi danh. Vì sao kiểm tra điều kiện ngoài lock rồi chỉ khóa bước tăng vẫn có thể vượt giới hạn? Sửa ranh giới khóa.
+Capacity is 100, `enrolled=99`. Two threads attempt to enroll. Why can checking outside the lock and locking only the increment exceed the limit? Fix the lock boundaries.
 
-### Bài 13 — Condition variable
+### Exercise 13 — Condition Variable
 
-Tại sao consumer phải dùng **while not queue: condition.wait()** thay vì chỉ if và vì sao việc kiểm tra phải được bảo vệ bởi cùng lock?
+Why must a consumer use **`while not queue: condition.wait()`** instead of `if`, and why must the check sit under the same lock?
 
-### Bài 14 — CAS
+### Exercise 14 — CAS
 
-Hai thread cùng thấy enrolled=99, capacity=100. Nếu dùng CAS từ 99 sang 100, điều gì xảy ra cho hai thao tác cập nhật? Nêu điểm CAS chưa giải quyết trong database.
+Two threads both see `enrolled=99`, `capacity=100`. Using CAS from 99 to 100, what happens to the two updates? What does in-process CAS fail to solve in a database?
 
-### Bài 15 — ABA
+### Exercise 15 — ABA
 
-Giải thích ngắn gọn trạng thái A→B→A có thể làm CAS hiểu nhầm điều gì. Nêu một hướng xử lý.
+Briefly explain what an A→B→A transition can mislead CAS into assuming. Give one mitigation.
 
-### Bài 16 — Deadlock
+### Exercise 16 — Deadlock
 
-Thread A giữ lock_1 rồi chờ lock_2; thread B giữ lock_2 rồi chờ lock_1. Đây là lỗi gì? Đề xuất nguyên tắc phòng tránh đơn giản.
+Thread A holds `lock_1` and waits for `lock_2`; thread B holds `lock_2` and waits for `lock_1`. What bug is this? Propose a simple prevention rule.
 
-### Bài 17 — False sharing
+### Exercise 17 — False Sharing
 
-Hai thread cập nhật hai biến riêng nằm cùng cache line. Vì sao vẫn có thể chậm? Nêu một phương án giảm ảnh hưởng.
+Two threads update two separate variables sharing the same cache line. Why can performance suffer? Name one way to reduce the effect.
 
-### Bài 18 — DB cập nhật có điều kiện
+### Exercise 18 — Conditional DB Updates
 
-Một hệ thống có ba server API cùng cập nhật chỗ trống khóa học. Vì sao dùng mutex trong từng server không đủ? Nêu một mẫu SQL hoặc transaction thích hợp.
+Three API servers update course seats concurrently. Why are per-server mutexes insufficient? Show a suitable SQL pattern or transaction approach.
 
-### Bài 19 — Hệ thống phân tán
+### Exercise 19 — Distributed Systems
 
-Một worker commit kết quả chấm bài thành công nhưng gửi email thất bại. Memory fence/atomic counter có sửa được tính nhất quán này không? Đề xuất cách xử lý retry.
+A worker commits a grading result successfully yet fails to send an email. Can memory fences or atomic counters fix this consistency gap? Propose a retry design.
 
-### Bài 20 — Kiểm thử và bảo đảm
+### Exercise 20 — Testing and Guarantees
 
-Một chương trình nhiều thread chạy 100.000 lần không thấy sai. Có thể khẳng định không có race không? Nêu ba cách tăng độ tin cậy của kết luận.
+A multithreaded program passes 100,000 runs without error. Can we conclude it is race-free? Name three ways to increase confidence.
 
-## 44. Gợi ý lời giải
+## 44. Suggested Solutions
 
-**Bài 1.** Một lõi luân phiên xử lý nhiều công việc là **concurrency**, không phải hai thao tác CPU thực thi song song trên hai lõi. Hai lõi thực sự xử lý đồng thời A/B là **parallelism**, đồng thời hệ thống vẫn có concurrency.
+**Exercise 1.** One core alternating tasks is **concurrency**, not two CPU instructions running in parallel on two cores. Two cores simultaneously executing A and B is **parallelism**, while the system still exhibits concurrency.
 
-**Bài 2.** Khi cả hai đã đọc 10 trước khi ai ghi, mỗi bên ghi 11 nên kết quả cuối **11**, trong khi yêu cầu hai lần tăng cần **12**. Một lịch thực thi nối tiếp hợp lệ có thể cho 12; vấn đề là không có bảo vệ để bảo đảm mọi lịch đều đúng.
+**Exercise 2.** When both read 10 before either writes, each writes 11 so final value is **11**, whereas two increments require **12**. A valid serial schedule yields 12; the bug is lacking protection ensuring every schedule is valid.
 
-**Bài 3.** Atomicity nói về việc cập nhật mỗi atomic được quan sát như một thao tác không xé; visibility nói về việc consumer nhìn thấy trạng thái đã công bố; ordering bảo đảm thao tác chuẩn bị payload có quan hệ trước các đọc sau khi nhận công bố. Chỉ atomic flag mà không có order đúng chưa đủ cho payload thường.
+**Exercise 3.** Atomicity concerns each atomic update being observed untorn; visibility concerns the consumer seeing the published state; ordering guarantees payload writes precede reads after observing publication. An atomic flag alone without proper ordering is insufficient for plain payload.
 
-**Bài 4.** Load và store là **hai atomic operation riêng**, thread khác có thể chen vào giữa. Dùng **fetch_add(1)** hoặc CAS loop đúng hợp đồng.
+**Exercise 4.** Load and store are **two separate atomic operations**, allowing another thread to interleave between them. Use **`fetch_add(1)`** or a proper CAS loop.
 
-**Bài 5.** Phù hợp khi counter chỉ là thống kê độc lập và không phải tín hiệu để đọc dữ liệu khác. Relaxed không tạo đường release/acquire cho payload non-atomic.
+**Exercise 5.** Appropriate when the counter is merely an independent statistic and not a signal to read other data. Relaxed creates no release/acquire edge for non-atomic payloads.
 
-**Bài 6.** Khi acquire load nhận giá trị do release phù hợp công bố, tạo **synchronizes-with** và quan hệ happens-before từ các ghi payload trước release tới các đọc sau acquire. Payload không được có các cập nhật xung đột khác thiếu đồng bộ và phải còn sống.
+**Exercise 6.** When an acquire load observes the value published by a matching release, **synchronizes-with** and happens-before are established from payload writes before release to reads after acquire. Payload must have no other unsynchronized conflicting updates and must remain alive.
 
-**Bài 7.** Với relaxed, kết quả **r1=0, r2=0 được phép** theo mô hình C++ trong ví dụ. Với tất cả thao tác seq_cst, cặp kết quả đó **không được phép** trong litmus test nêu.
+**Exercise 7.** With `relaxed`, **`r1=0, r2=0` is allowed** under the C++ model in this example. With all operations `seq_cst`, that pair is **forbidden** in this litmus test.
 
-**Bài 8.** Trong C++, truy cập int non-atomic xung đột từ nhiều thread không đồng bộ có thể tạo **data race và undefined behavior**, không chỉ một tập nhỏ kết quả đếm sai.
+**Exercise 8.** In C++, unsynchronized conflicting accesses to a non-atomic `int` across threads cause a **data race and undefined behavior**, not merely a small set of miscounted results.
 
-**Bài 9.** Barrier làm cả hai thread phải đọc snapshot=0 trước khi có thể ghi. Sau barrier, mỗi bên tính 1 rồi ghi 1, nên mất một lần tăng.
+**Exercise 9.** The Barrier forces both threads to read `snapshot=0` before either can write. Past the barrier, both compute 1 and write 1, losing one increment.
 
-**Bài 10.** Không. GIL không làm mọi quy trình nhiều bước nguyên tử; native extension/I/O có thể thay đổi interleaving; các runtime/bản dựng Python có đặc điểm khác nhau. Dùng lock/queue hay ownership khi dữ liệu cần bảo vệ.
+**Exercise 10.** No. The GIL does not make multi-step workflows atomic; native extensions/I/O alter interleavings; Python runtimes/builds differ. Use locks, queues, or ownership when data needs protection.
 
-**Bài 11.** Có. Cả hai coroutine có thể đọc snapshot=0 trước await, sau đó cùng ghi 1. Một event loop không ngăn lỗi logic do xen kẽ ở await.
+**Exercise 11.** Yes. Both coroutines can read `snapshot=0` before `await`, then both write 1. A single event loop does not prevent logic bugs from interleaving across `await`.
 
-**Bài 12.** Hai thread có thể cùng thấy 99 rồi lần lượt tăng lên 100 và 101. Phải đưa **kiểm tra enrolled<capacity và bước tăng** vào cùng critical section bảo vệ bởi một lock được tất cả bên liên quan dùng.
+**Exercise 12.** Two threads can both observe 99 and increment to 100 and 101. Place **both `enrolled < capacity` check and the increment** inside the same critical section protected by a lock used by all participants.
 
-**Bài 13.** Có thể có spurious wakeup hoặc consumer khác lấy mất công việc trước. Phải kiểm tra lại predicate sau khi được đánh thức và lấy lại lock; nếu kiểm tra ngoài lock, thông báo có thể rơi vào khoảng giữa check và wait.
+**Exercise 13.** Spurious wakeups can occur or another consumer can take the work first. Recheck the predicate after waking and re-acquiring the lock; checking outside the lock lets a notify slip between check and wait.
 
-**Bài 14.** Chỉ một CAS với expected=99 có thể thành công đổi 99→100; bên kia thất bại và thấy giá trị mới. Nhưng atomic CAS trong process không tự tạo enrollment ở database, ngăn trùng hay bảo vệ nhiều server độc lập.
+**Exercise 14.** Only one CAS with `expected=99` succeeds from 99→100; the other fails and observes the new value. Still, in-process atomic CAS does not insert DB enrollments, prevent duplicate users, or protect across independent servers.
 
-**Bài 15.** CAS thấy lại A dù trạng thái đã bị thay đổi A→B→A, có thể bỏ sót thay đổi về cấu trúc hoặc lifetime. Có thể dùng version/tag, hazard pointers/epoch reclamation hoặc mutex.
+**Exercise 15.** CAS sees A again despite A→B→A changes, missing structural or lifetime changes. Use version/tag counters, hazard pointers/epoch reclamation, or mutexes.
 
-**Bài 16.** Đây là **deadlock do vòng chờ khóa**. Dùng thứ tự lấy khóa nhất quán (ví dụ luôn lock_1 rồi lock_2), giảm phạm vi lock hoặc công cụ lấy nhiều khóa an toàn thích hợp.
+**Exercise 16.** **Circular-wait deadlock**. Enforce a consistent lock acquisition order (e.g., always `lock_1` then `lock_2`), shrink lock scope, or use safe multi-lock acquisition utilities.
 
-**Bài 17.** Hai biến khác nhau nhưng chung cache line khiến các lõi tranh chấp trạng thái coherence. Có thể tách/cache-line-align dữ liệu sau khi đo, hoặc dùng counter cục bộ rồi gộp.
+**Exercise 17.** Two distinct variables sharing a cache line force cores to contend over coherence states. Separate/cache-line-align data after profiling, or aggregate thread-local counters.
 
-**Bài 18.** Mutex ở ba process/server không đồng bộ lẫn nhau. Dùng **transaction database**, **conditional UPDATE** có kiểm tra sức chứa, unique constraint cho enrollment và xử lý xung đột/retry.
+**Exercise 18.** Mutexes on three processes/servers do not synchronize with one another. Use **DB transactions**, **conditional UPDATEs** checking capacity, unique enrollment constraints, and conflict/retry handling.
 
-**Bài 19.** Không. Atomic/fence trong bộ nhớ không bảo đảm việc gửi email qua mạng sau DB commit. Có thể ghi sự kiện vào **transactional outbox**, worker đọc/gửi với retry và idempotency.
+**Exercise 19.** No. In-memory atomics/fences do not guarantee email delivery across networks after DB commits. Write events to a **transactional outbox** and have a worker deliver with retries and idempotency.
 
-**Bài 20.** Không. Lịch chạy sai có thể chưa được quan sát. Tăng độ tin cậy bằng **test ép interleaving/Barrier**, **stress nhiều cấu hình**, **ThreadSanitizer ở C/C++ khi phù hợp**, và **chứng minh quan hệ happens-before/bất biến**; ba hoặc nhiều cách có thể kết hợp.
+**Exercise 20.** No. Buggy schedules may simply go unobserved. Increase confidence using **barrier/interleaving tests**, **multi-configuration stress runs**, **ThreadSanitizer in C/C++ where applicable**, and **happens-before/invariant proofs**; three or more can be combined.
 
-## 45. Checklist thiết kế và rà soát
+## 45. Design and Review Checklist
 
-### Yêu cầu và mô hình
+### Requirements and Model
 
-- [ ] Đã xác định công việc nào đồng thời, công việc nào thật sự song song?
-- [ ] Có dữ liệu mutable được chia sẻ không?
-- [ ] Bất biến nghiệp vụ cần giữ là gì?
-- [ ] Các luồng/tiến trình/server nào có thể cập nhật cùng dữ liệu?
-- [ ] Cần kết quả **đúng tuyệt đối ngay lập tức** hay thống kê gần đúng?
+- [ ] Have you identified which work is concurrent and which is truly parallel?
+- [ ] Is any mutable data shared?
+- [ ] What business invariants must hold?
+- [ ] Which threads/processes/servers can update the same data?
+- [ ] Is **strict instantaneous accuracy** needed or approximate statistics?
 
-### Tính nguyên tử
+### Atomicity
 
-- [ ] Các thao tác đọc–kiểm tra–ghi đã được bảo vệ trọn vẹn?
-- [ ] Có nhầm atomic load + store với atomic RMW?
-- [ ] Có nhiều biến cần cập nhật như một đơn vị?
-- [ ] Có dùng mutex đúng cho mọi đường truy cập?
-- [ ] Nếu dùng CAS, có xử lý retry, ABA và lifetime?
+- [ ] Are read–check–write sequences fully protected?
+- [ ] Have you avoided confusing atomic load + store with atomic RMW?
+- [ ] Do multiple variables need updating as a single unit?
+- [ ] Is the mutex applied to every access path?
+- [ ] If using CAS, are retries, ABA, and lifetimes handled?
 
-### Visibility và ordering
+### Visibility and Ordering
 
-- [ ] Có biết luồng nào ghi và luồng nào đọc?
-- [ ] Có quan hệ đồng bộ phù hợp giữa ghi và đọc?
-- [ ] Nếu dùng release/acquire, load có nhận đúng công bố không?
-- [ ] Dữ liệu non-atomic được bảo vệ khỏi mọi truy cập xung đột khác?
-- [ ] Có tránh nhầm cache coherence với happens-before?
-- [ ] Có tránh dựa vào sleep, volatile C++ hoặc GIL để thay đồng bộ?
+- [ ] Do you know which threads write and which read?
+- [ ] Is there an appropriate synchronization relation between writes and reads?
+- [ ] If using release/acquire, does the load receive the matching publication?
+- [ ] Is non-atomic data protected from all other conflicting accesses?
+- [ ] Have you avoided confusing cache coherence with happens-before?
+- [ ] Have you avoided relying on sleep, C++ `volatile`, or the GIL for synchronization?
 
-### Công cụ đồng bộ
+### Synchronization Tools
 
-- [ ] Lock có phạm vi vừa đủ và giải phóng khi có ngoại lệ?
-- [ ] Nhiều lock có thứ tự nhất quán để tránh deadlock?
-- [ ] Condition dùng predicate trong vòng while?
-- [ ] Đã xem xét queue/message passing hoặc immutable snapshot?
-- [ ] Có đo contention và false sharing trước khi tối ưu memory order?
+- [ ] Are locks scoped tightly enough and released on exceptions?
+- [ ] Do multiple locks follow a consistent order to avoid deadlocks?
+- [ ] Do conditions check predicates in a `while` loop?
+- [ ] Have you considered queues/message passing or immutable snapshots?
+- [ ] Did you measure contention and false sharing before weakening memory orders?
 
-### Nhiều tầng hệ thống
+### System Layers
 
-- [ ] Có phân biệt lock trong process với transaction database?
-- [ ] Có unique constraint và conditional update khi dữ liệu chung cần giữ bất biến?
-- [ ] Có xử lý request retry, job trùng, version và outbox?
-- [ ] Có hiểu memory fence không đồng bộ qua mạng?
-- [ ] Có giới hạn số job/luồng và backpressure khi hệ thống quá tải?
+- [ ] Do you distinguish in-process locks from database transactions?
+- [ ] Are unique constraints and conditional updates used where shared DB data requires invariants?
+- [ ] Are request retries, duplicate jobs, versions, and outboxes handled?
+- [ ] Do you recognize memory fences do not synchronize across networks?
+- [ ] Are job/thread limits and backpressure configured for overload?
 
-### Kiểm thử
+### Testing
 
-- [ ] Có test lost update và những lịch xen kẽ có chủ đích?
-- [ ] Có kiểm tra bất biến cuối cùng, không chỉ “chương trình không crash”?
-- [ ] Có stress/diagnostic tool phù hợp?
-- [ ] Có phân biệt kết quả được mô hình **cho phép** với kết quả **bắt buộc**?
-- [ ] Có ghi rõ những bảo đảm cụ thể của ngôn ngữ, runtime và DBMS đang dùng?
+- [ ] Do you test lost updates and controlled interleaving schedules?
+- [ ] Do you verify final invariants, not just "no crash"?
+- [ ] Are suitable stress/diagnostic tools used?
+- [ ] Do you distinguish behaviors **permitted** by the model from **mandatory** outcomes?
+- [ ] Have you documented the specific guarantees of your language, runtime, and DBMS?
 
-## 46. Tổng kết
+## 46. Summary
 
-**Nguyên tử (atomicity)** trả lời một thao tác có thể bị quan sát ở trạng thái giữa chừng hay không; **tính hiển thị (visibility)** trả lời những cập nhật nào được bảo đảm nhìn thấy ở luồng khác; **thứ tự bộ nhớ (memory ordering)** trả lời quan hệ trước–sau nào được bảo đảm giữa những thao tác. Ba thuộc tính này liên quan nhưng không thể thay thế cho nhau.
+**Atomicity** answers whether an operation can be observed mid-way; **visibility** answers which updates are guaranteed visible to other threads; **memory ordering** answers which before–after relationships hold across operations. These three properties are related yet cannot substitute for one another.
 
-Trong chương trình nhiều luồng, lỗi **lost update** có thể xuất hiện chỉ vì một quy trình đọc–tính–ghi bị xen giữa. **Mutex** thích hợp khi phải giữ bất biến nhiều bước; **atomic read-modify-write** thích hợp cho một số trạng thái riêng lẻ; **release/acquire** có thể công bố dữ liệu an toàn theo mô hình bộ nhớ C++; còn **seq_cst** cung cấp ordering mạnh hơn nhưng không biến nhiều biến thành một giao dịch duy nhất.
+In multithreaded programs, **lost updates** can arise simply because a read–compute–write sequence gets interleaved. **Mutexes** suit multi-step invariants; **atomic read-modify-writes** suit certain individual states; **release/acquire** safely publishes data under the C++ memory model; and **`seq_cst`** gives stronger ordering without merging multiple variables into a single transaction.
 
-Một hệ thống thực tế còn có các ranh giới khác: **GIL không thay hợp đồng đồng bộ**, coroutine có thể bị race tại await, mutex trong một server không bảo vệ database của nhiều server, và transaction database không tự bảo đảm email được gửi đúng một lần sau commit. Cần chọn công cụ đúng cho **thread, process, database và mạng**.
+Real systems introduce additional boundaries: **the GIL does not replace synchronization contracts**, coroutines can race across `await`, a mutex on one server does not protect a DB shared by multiple servers, and a DB transaction does not automatically ensure an email sends once after commit. Pick the right tool for **threads, processes, databases, and networks**.
 
-Câu hỏi quan trọng khi đọc một đoạn mã đồng thời là: **“Ai được phép ghi dữ liệu này, người đọc nhận được bảo đảm gì, thao tác nào là nguyên tử, thứ tự nào là bắt buộc, và bất biến nào vẫn đúng trong mọi lịch thực thi được cho phép?”** Trả lời được những câu hỏi đó là nền tảng để viết chương trình đồng thời chính xác và có thể mở rộng.
-
+The key question when reading concurrent code is: **"Who is allowed to write this data, what guarantees do readers receive, which operations are atomic, what ordering is mandatory, and which invariants hold across all allowed execution schedules?"** Answering those questions forms the foundation for writing concurrent programs that are accurate and scalable.

@@ -1,16 +1,16 @@
-# Triển khai nhiều tầng logic trong một tiến trình hoặc monolith
+# Deploying Multiple Logical Layers in a Single Process or Monolith
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** — **Học tổ chức phần mềm theo kiến trúc phân tầng**, trong chương **Hiệu năng và triển khai**. Một ứng dụng có thể chia mã nguồn thành presentation, application, domain và data access nhưng vẫn đóng gói, triển khai và chạy như một ứng dụng duy nhất. Các layer khi đó là ranh giới logic bên trong chương trình; chúng không bắt buộc phải trở thành các máy chủ, container hay dịch vụ độc lập.
+This lesson belongs to the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module—**Learning Software Organization with Layered Architecture**, in the **Performance and Deployment** chapter. An application can divide its codebase into presentation, application, domain, and data access while still being packaged, deployed, and executed as a single application. Layers then act as logical boundaries inside the program; they do not have to become separate servers, containers, or services.
 
-Kiểu triển khai này thường được gọi là **monolith** hoặc, khi các module nội bộ được tổ chức và bảo vệ ranh giới rõ ràng, là **modular monolith**. Hiểu đúng cách triển khai giúp nhóm giữ được cấu trúc bên trong, tận dụng lời gọi trong cùng tiến trình và đánh giá chính xác các đánh đổi về phát hành, mở rộng, độ tin cậy và vận hành.
+This deployment style is commonly called a **monolith** or, when internal modules are organized with clearly protected boundaries, a **modular monolith**. Understanding how it deploys helps the team preserve internal structure, leverage in-process calls, and accurately evaluate trade-offs in releasing, scaling, reliability, and operations.
 
-## 1. Layer logic không đồng nghĩa với tier triển khai
+## 1. Logical layers do not equal deployment tiers
 
-**Layer logic** là cách chia trách nhiệm trong mã nguồn. Ví dụ, controller thuộc presentation, application service điều phối use case, domain chứa quy tắc nghiệp vụ và repository adapter thực hiện truy cập dữ liệu.
+A **logical layer** is a division of responsibilities in source code. For instance, controllers belong to presentation, application services orchestrate use cases, domain holds business rules, and repository adapters perform data access.
 
-**Tier triển khai (deployment tier)** là ranh giới thực thi hoặc hạ tầng: tiến trình, máy ảo, container, máy chủ hay nhóm dịch vụ được triển khai riêng. Một tier có thể chứa nhiều layer logic; ngược lại, một layer logic cũng có thể được triển khai trên nhiều instance khi hệ thống được mở rộng.
+A **deployment tier** is an execution or infrastructure boundary: a process, VM, container, server, or separately deployed service group. One tier can host multiple logical layers; conversely, one logical layer can run across multiple instances when the system scales out.
 
-Ví dụ, ứng dụng Spring Boot có thể chứa các package sau:
+For example, a Spring Boot application can contain these packages:
 
 ~~~text
 com.example.shop
@@ -24,9 +24,9 @@ com.example.shop
     └── persistence
 ~~~
 
-Các package này mô tả trách nhiệm trong mã nguồn. Khi build, ứng dụng có thể được đóng gói thành một file JAR thực thi và chạy trong một JVM. Controller gọi application service bằng lời gọi phương thức Java; application gọi domain và repository thông qua object được inject. Các layer không cần giao tiếp với nhau bằng HTTP chỉ vì chúng được chia thành các package riêng.
+These packages describe responsibilities in the codebase. When built, the application can be packaged into a single executable JAR and run inside one JVM. Controllers invoke application services via Java method calls; application services invoke domain and repositories via injected objects. Layers do not need to talk over HTTP just because they reside in separate packages.
 
-**Sơ đồ logic bên trong ứng dụng**
+**Logical diagram inside the application**
 
 ~~~mermaid
 flowchart TD
@@ -37,12 +37,12 @@ flowchart TD
     I --> DB[(Database)]
 ~~~
 
-**Sơ đồ triển khai một monolith**
+**Deployment diagram of a monolith**
 
 ~~~mermaid
 flowchart TB
     U[Browser / Client] -->|HTTP| APP
-    subgraph APP["Một ứng dụng / một tiến trình JVM"]
+    subgraph APP["One application / one JVM process"]
         P[Presentation]
         A[Application]
         D[Domain]
@@ -54,23 +54,23 @@ flowchart TB
     I -->|JDBC / protocol| DB[(Database)]
 ~~~
 
-Trong sơ đồ triển khai, các layer cùng nằm trong một tiến trình ứng dụng. Database vẫn có thể là một hệ thống riêng bên ngoài. Vì vậy, “monolith” không có nghĩa toàn bộ hệ thống, kể cả database, phải nằm trong cùng một process.
+In the deployment diagram, all layers live inside one application process. The database can still be a separate external system. Therefore, "monolith" does not mean the entire system, including the database, must run in the same process.
 
-## 2. Monolith vẫn có thể được phân tầng rõ ràng
+## 2. A monolith can still be clearly layered
 
-Monolith mô tả cách đóng gói và triển khai ứng dụng. Layering mô tả cách tổ chức trách nhiệm và phụ thuộc bên trong. Hai khái niệm này bổ sung cho nhau:
+Monolith describes how an application is packaged and deployed. Layering describes how responsibilities and dependencies are organized internally. The two concepts complement each other:
 
-- Một monolith có thể có ranh giới layer rõ, module nội bộ độc lập về trách nhiệm và hợp đồng.
-- Một monolith cũng có thể trở thành khối mã khó bảo trì nếu mọi package gọi lẫn nhau và quy tắc nghiệp vụ bị phân tán.
-- Chia thành nhiều service không tự động tạo ra kiến trúc tốt; nếu ranh giới không rõ, hệ thống chỉ chuyển sự rối rắm thành các lời gọi mạng và quy trình vận hành phức tạp hơn.
+- A monolith can have crisp layer boundaries and internal modules with independent responsibilities and contracts.
+- A monolith can also devolve into hard-to-maintain code if every package calls every other package and business rules scatter everywhere.
+- Splitting into multiple services does not automatically create good architecture; if boundaries are unclear, the system merely turns entanglement into network calls and harder operations.
 
-Một **modular monolith** thường có một đơn vị triển khai chính nhưng chia thành các module nghiệp vụ hoặc kỹ thuật có API nội bộ rõ ràng. Mỗi module kiểm soát dữ liệu và hành vi mà nó sở hữu. Các module có thể được đóng gói thành nhiều module build hoặc package, nhưng vẫn được lắp ráp vào cùng ứng dụng khi chạy.
+A **modular monolith** generally has one primary deployment unit while dividing into business or technical modules with well-defined internal APIs. Each module controls the data and behavior it owns. Modules may be packaged as multiple build modules or packages, yet assembled into the same application at runtime.
 
-Ví dụ một cửa hàng trực tuyến có thể chia module **orders**, **catalog**, **inventory** và **payments**. Module **orders** cung cấp use case đặt hàng; module **catalog** cung cấp cách tra cứu sản phẩm; module **inventory** quản lý tồn kho. Chúng có thể nằm trong cùng một JVM nhưng không nên truy cập tùy tiện vào bảng hoặc lớp nội bộ của nhau.
+For example, an online store may separate **orders**, **catalog**, **inventory**, and **payments** modules. The **orders** module exposes order placement use cases; **catalog** exposes product lookups; **inventory** manages stock. They can share a JVM while refraining from reaching arbitrarily into one another's internal tables or classes.
 
-### Tổ chức package theo layer hoặc theo năng lực
+### Organizing packages by layer or by capability
 
-Có hai cách sắp xếp phổ biến:
+Two common layouts exist:
 
 ~~~text
 shop/
@@ -80,7 +80,7 @@ shop/
 └── infrastructure/
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 shop/
@@ -99,13 +99,13 @@ shop/
     └── infrastructure/
 ~~~
 
-Tổ chức theo layer có thể dễ hiểu trong ứng dụng nhỏ, nhưng package của một chức năng bị trải rộng ở nhiều nơi. Tổ chức theo module nghiệp vụ giúp giữ các phần liên quan gần nhau và làm rõ quyền sở hữu. Một dự án có thể kết hợp cả hai: module nghiệp vụ là ranh giới lớn, bên trong mỗi module tiếp tục chia layer.
+Organizing by layer can be simple in small apps, though code for one feature spreads across multiple trees. Organizing by business module keeps related code together and clarifies ownership. A project can combine both: business modules form top-level boundaries, and each module subdivides into layers.
 
-Không có một cấu trúc folder duy nhất phù hợp cho mọi dự án. Hãy chọn cách mà nhóm có thể hiểu, kiểm tra và duy trì; sau đó thực thi quy tắc phụ thuộc bằng visibility của package, module build hoặc công cụ kiểm tra kiến trúc.
+No single folder layout fits every project. Pick one the team can understand, verify, and sustain; then enforce dependency rules using package visibility, build modules, or architecture testing tools.
 
-## 3. Luồng xử lý trong cùng một tiến trình
+## 3. Execution flow within a single process
 
-Giả sử khách hàng gửi yêu cầu tạo đơn hàng. Một ứng dụng Spring Boot đơn tiến trình có thể xử lý như sau:
+Suppose a customer submits an order placement request. A single-process Spring Boot application can handle it as follows:
 
 ~~~java
 @RestController
@@ -130,7 +130,7 @@ public class OrderController {
 }
 ~~~
 
-Application service điều phối use case:
+The application service orchestrates the use case:
 
 ~~~java
 @Service
@@ -158,9 +158,9 @@ public class PlaceOrderService implements PlaceOrderUseCase {
 }
 ~~~
 
-Trong ví dụ này, controller và service là các object trong cùng JVM. Controller gọi phương thức handle qua interface; Spring inject implementation PlaceOrderService. Service gọi domain và repository qua các object đã được cung cấp. Không có request HTTP nội bộ giữa presentation và application.
+In this example, the controller and service are objects inside the same JVM. The controller calls `handle` via an interface; Spring injects the `PlaceOrderService` implementation. The service invokes the domain and repository through injected collaborators. There is no internal HTTP request between presentation and application.
 
-Luồng runtime khái quát:
+High-level runtime flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -177,25 +177,25 @@ sequenceDiagram
     D-->>S: Order
     S->>R: save(order)
     R->>DB: INSERT
-    DB-->>R: Kết quả
+    DB-->>R: Result
     R-->>S: OrderId
     S-->>C: PlaceOrderResult
     C-->>Client: HTTP 201
 ~~~
 
-Các layer có thể được kiểm tra và thay đổi độc lập về mặt mã nguồn, nhưng chúng chia sẻ tiến trình, heap, cấu hình và vòng đời triển khai. Một lỗi nghiêm trọng trong bất kỳ layer nào cũng có thể làm hỏng hoặc dừng toàn bộ tiến trình.
+Layers can be tested and modified independently in code, yet they share a process, heap, configuration, and deployment lifecycle. A critical failure in any layer can crash or halt the entire process.
 
-## 4. Đóng gói và triển khai một ứng dụng
+## 4. Packaging and deploying a single application
 
-Một quy trình triển khai đơn giản cho monolith thường gồm:
+A straightforward deployment flow for a monolith typically includes:
 
-1. Build các module mã nguồn thành một ứng dụng có thể chạy.
-2. Đóng gói dependency cần thiết vào executable JAR hoặc image container.
-3. Cung cấp cấu hình môi trường như URL database, thông tin xác thực, giới hạn connection pool và logging.
-4. Khởi động ứng dụng, kiểm tra readiness và kết nối các resource cần thiết.
-5. Đưa instance vào nhận traffic; khi dừng, ngừng nhận request mới và hoàn tất hoặc giới hạn thời gian xử lý request đang chạy.
+1. Build source modules into a runnable application.
+2. Package required dependencies into an executable JAR or container image.
+3. Supply environment configuration such as database URL, credentials, connection pool limits, and logging.
+4. Start the application, verify readiness, and establish required resource connections.
+5. Admit the instance to traffic; on shutdown, stop accepting new requests and complete or bound in-flight requests.
 
-Ví dụ Dockerfile tối giản cho ứng dụng đã build:
+Minimal Dockerfile example for the built application:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -205,11 +205,11 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Container này chạy một artifact chứa nhiều layer logic. Khi triển khai, nhóm thay phiên bản artifact để cập nhật toàn bộ ứng dụng. Các cấu hình môi trường và bí mật nên được cung cấp qua cơ chế quản lý cấu hình/secret của môi trường chạy, không đóng cứng vào source code hoặc image.
+This container runs one artifact holding multiple logical layers. During deployment, the team replaces the artifact version to update the whole application. Environment settings and secrets should come from the runtime's configuration/secret management mechanism rather than being hardcoded in source code or images.
 
-### Một artifact có thể chạy nhiều instance
+### One artifact can run multiple instances
 
-Monolith không đồng nghĩa ứng dụng chỉ có một bản chạy. Có thể triển khai nhiều replica của cùng artifact phía sau load balancer:
+A monolith does not mean only a single running instance. You can deploy multiple replicas of the same artifact behind a load balancer:
 
 ~~~mermaid
 flowchart TD
@@ -222,29 +222,29 @@ flowchart TD
     A3 --> DB
 ~~~
 
-Mỗi instance chứa cùng các layer và thường chạy cùng phiên bản ứng dụng trong một đợt rollout. Đây là mở rộng ngang của monolith. Nó khác với việc mở rộng riêng application layer hoặc data access layer thành các dịch vụ triển khai độc lập.
+Each instance holds the same layers and usually runs the same application version during a rollout. This is horizontal scaling of a monolith. It differs from splitting the application layer or data access layer into independently deployed services.
 
-Nếu ứng dụng giữ session hoặc trạng thái quy trình trong bộ nhớ cục bộ, các request tiếp theo có thể được chuyển sang instance khác và không thấy trạng thái cũ. Có thể dùng session store dùng chung, token stateless hoặc cơ chế định tuyến phù hợp. Với tác vụ nền, cần bảo đảm nhiều replica không cùng xử lý một công việc ngoài dự kiến; dùng queue, distributed lock hoặc cơ chế claim công việc có tính nguyên tử khi thích hợp.
+If the application keeps sessions or workflow state in local memory, subsequent requests may route to another instance and lose that state. Use a shared session store, stateless tokens, or appropriate routing mechanisms. For background jobs, ensure multiple replicas do not execute the same work unexpectedly; use queues, distributed locks, or atomic work-claiming mechanisms when suitable.
 
-## 5. Lợi ích hiệu năng của lời gọi trong cùng tiến trình
+## 5. Performance benefits of in-process calls
 
-Khi các layer ở cùng tiến trình, lời gọi giữa chúng thường là lời gọi phương thức trong bộ nhớ. So với giao tiếp qua mạng, cách này tránh được nhiều chi phí:
+When layers live in the same process, calls between them are usually in-memory method calls. Compared to network communication, this avoids several costs:
 
-- Không cần mở kết nối mạng giữa các layer nội bộ.
-- Không phải serialize và deserialize payload qua HTTP hoặc message protocol cho mỗi lời gọi.
-- Không phải xử lý timeout mạng, retry mạng và discovery giữa các layer chỉ nằm trong cùng ứng dụng.
-- Có thể truyền object hoặc value object trong bộ nhớ theo hợp đồng nội bộ.
-- Một transaction có thể bao phủ nhiều thao tác nếu chúng cùng tham gia một transaction manager và resource phù hợp.
+- No need to open network connections between internal layers.
+- No need to serialize and deserialize payloads over HTTP or a message protocol on every call.
+- No need to handle network timeouts, network retries, and discovery between layers residing in the same application.
+- Objects or value objects can be passed in memory under internal contracts.
+- A single transaction can cover multiple operations when they participate in a compatible transaction manager and resource.
 
-Điều đó thường làm giảm latency và đơn giản hóa luồng điều khiển. Tuy nhiên, lời gọi trong cùng JVM không miễn phí. Một truy vấn database chậm, thuật toán tốn CPU, khóa tranh chấp hoặc xử lý đồng bộ quá lâu vẫn có thể làm request chậm. Chia layer cũng không tự làm ứng dụng nhanh hơn; nó chủ yếu giúp tổ chức trách nhiệm. Hiệu năng cần được đo bằng profiling, tracing, metrics và kiểm tra tải.
+This typically lowers latency and simplifies control flow. However, calls within the same JVM are not free. A slow database query, CPU-heavy algorithm, lock contention, or overly long synchronous processing can still slow requests down. Adding layers does not make an application faster on its own; it primarily organizes responsibilities. Performance should be measured via profiling, tracing, metrics, and load testing.
 
-### Tránh thêm lớp chuyển tiếp không có giá trị
+### Avoid adding pass-through layers without value
 
-Mỗi abstraction hoặc mapping có thể hữu ích để bảo vệ ranh giới, nhưng quá nhiều lớp chỉ chuyển tiếp dữ liệu mà không tạo hợp đồng hay chính sách rõ ràng có thể làm luồng xử lý khó lần theo. Không cần tạo một service, mapper hoặc wrapper cho mọi phương thức một cách máy móc. Hãy thêm ranh giới khi nó biểu đạt trách nhiệm, quy tắc hoặc khả năng thay đổi thực sự.
+Each abstraction or mapping can help protect boundaries, yet too many layers merely forwarding data without clear contracts or policies make execution hard to trace. Do not mechanically create a service, mapper, or wrapper for every method. Add a boundary when it expresses a real responsibility, rule, or axis of change.
 
-## 6. Transaction và tính nhất quán trong monolith
+## 6. Transactions and consistency in a monolith
 
-Một ưu điểm thực tế của monolith là nhiều thao tác nghiệp vụ có thể dùng chung database và transaction manager. Ví dụ, tạo đơn và các dòng đơn có thể được commit cùng nhau:
+A practical advantage of a monolith is that multiple business operations can share a database and transaction manager. For example, creating an order and audit entry can commit together:
 
 ~~~java
 @Transactional
@@ -256,88 +256,88 @@ public OrderId place(PlaceOrderCommand command) {
 }
 ~~~
 
-Nếu các repository tham gia cùng một transaction trên cùng resource, lỗi trong quá trình xử lý có thể khiến các thay đổi rollback như một đơn vị. Điều này giúp một số workflow đơn giản hơn so với việc phối hợp nhiều database độc lập.
+If repositories participate in the same transaction on the same resource, a failure mid-way rolls back changes atomically. This keeps certain workflows simpler than coordinating multiple independent databases.
 
-Tuy nhiên, **cùng một tiến trình không tự động đồng nghĩa cùng một transaction**. Nếu các module dùng database khác nhau, transaction manager khác nhau, gọi HTTP ra ngoài hoặc gửi message đến broker, những tác động đó không tự được rollback cùng transaction của ứng dụng. Cần xem resource nào thực sự tham gia transaction và lựa chọn cơ chế như outbox hoặc quy trình bù trừ nếu workflow vượt qua ranh giới đó.
+However, **same process does not automatically mean same transaction**. If modules use separate databases, separate transaction managers, external HTTP calls, or message broker sends, those side effects do not roll back automatically with the application transaction. Check which resources truly participate in the transaction and adopt patterns like an outbox or compensating workflows when a flow crosses those boundaries.
 
-Một monolith cũng cần tránh để transaction mở quá lâu. Không nên giữ transaction database trong lúc chờ một API bên ngoài nếu có thể tách bước đọc/tra cứu ra trước hoặc dùng workflow bất đồng bộ. Transaction dài làm tăng thời gian giữ lock và có thể giảm throughput.
+A monolith must also avoid keeping transactions open too long. Do not hold a database transaction while waiting on an external API if you can separate read/lookup steps beforehand or use an asynchronous workflow. Long transactions extend lock hold times and can reduce throughput.
 
-## 7. Mở rộng và giới hạn của một đơn vị triển khai
+## 7. Scaling and limits of a single deployment unit
 
-Monolith thường được mở rộng ngang bằng cách chạy thêm replica của toàn ứng dụng. Cách này đơn giản khi tải tăng tương đối đồng đều và mọi instance cần cùng một tập chức năng. Nhưng nếu chỉ một chức năng tiêu thụ nhiều CPU hoặc bộ nhớ, các replica vẫn phải mang theo toàn bộ ứng dụng và thường mở rộng các chức năng khác cùng lúc.
+A monolith usually scales horizontally by running additional replicas of the entire application. This is simple when load grows fairly evenly and every instance needs the same capabilities. Yet if only one feature consumes heavy CPU or memory, replicas still carry the whole application and scale other features simultaneously.
 
-Các giới hạn thường gặp:
+Common limitations:
 
-- **Mở rộng theo toàn ứng dụng:** không thể dễ dàng tăng riêng số instance của một layer logic.
-- **Phát hành cùng nhau:** thay đổi một module thường dẫn đến build và triển khai lại artifact chung; cần quản lý tương thích giữa các module.
-- **Ảnh hưởng chung:** lỗi rò rỉ bộ nhớ, cạn thread pool hoặc lỗi cấu hình có thể tác động mọi chức năng trong process.
-- **Tài nguyên dùng chung:** thread pool, connection pool, heap và CPU có thể bị một chức năng chiếm dụng.
-- **Vòng đời chung:** module khó có thể dùng runtime, phiên bản framework hoặc lịch phát hành hoàn toàn khác với ứng dụng chính.
+- **Whole-app scaling:** cannot easily scale the instance count of one logical layer alone.
+- **Coupled releases:** changing one module typically triggers rebuilding and redeploying the shared artifact; cross-module compatibility must be managed.
+- **Shared blast radius:** memory leaks, thread pool exhaustion, or misconfigurations can impact every feature inside the process.
+- **Shared resources:** thread pools, connection pools, heap, and CPU can be saturated by one feature.
+- **Shared lifecycle:** a module cannot easily adopt a completely different runtime, framework version, or release schedule from the main application.
 
-Có thể giảm một số rủi ro bằng cách tách pool cho workload khác nhau, giới hạn concurrency, đặt timeout, bulkhead, rate limit và theo dõi tài nguyên theo chức năng. Những cơ chế này giúp cô lập tải ở mức logic hoặc tài nguyên trong cùng tiến trình, nhưng không tạo ra ranh giới lỗi mạnh như process độc lập.
+You can mitigate some risks by isolating pools per workload, bounding concurrency, setting timeouts, adding bulkheads, rate limiting, and monitoring resources per feature. These techniques isolate load at the logic or resource level within one process, though they do not provide as strong a fault boundary as separate processes.
 
-## 8. Khi nào nên giữ monolith, khi nào cân nhắc tách service?
+## 8. When to keep a monolith, when to consider splitting services?
 
-Monolith có thể là lựa chọn phù hợp khi:
+A monolith can be the right choice when:
 
-- Sản phẩm còn nhỏ hoặc nhóm phát triển còn ít người.
-- Các chức năng thay đổi cùng nhịp và thường cần phối hợp transaction trên cùng dữ liệu.
-- Việc triển khai một artifact là đủ nhanh và đơn giản.
-- Tải của các chức năng chưa cần mở rộng độc lập.
-- Nhóm muốn giảm chi phí vận hành mạng, discovery, observability và xử lý lỗi phân tán.
+- The product is still small or the development team is small.
+- Features evolve at a similar pace and often require coordinated transactions over shared data.
+- Deploying a single artifact is fast and simple enough.
+- Workloads across features do not yet need independent scaling.
+- The team wants to avoid operational costs of networking, discovery, observability, and distributed failure handling.
 
-Cân nhắc tách một module thành service riêng khi có nhu cầu thực tế như:
+Consider extracting a module into a separate service when real needs emerge, such as:
 
-- Một năng lực cần mở rộng độc lập rõ rệt.
-- Một module cần lịch phát hành hoặc mức độ sẵn sàng khác biệt.
-- Có ranh giới dữ liệu và hợp đồng ổn định, ít phải truy cập trực tiếp dữ liệu nội bộ của module khác.
-- Một nhóm có thể chịu trách nhiệm đầy đủ cho vòng đời, triển khai và vận hành service đó.
-- Cần cô lập tài nguyên, lỗi hoặc yêu cầu bảo mật ở mức process/deployment.
+- A capability has sharply different independent scaling needs.
+- A module requires a distinct release cadence or availability level.
+- Clear data boundaries and stable contracts exist, with minimal need to access another module's internal data directly.
+- A team can own the full lifecycle, deployment, and operations of that service.
+- Process/deployment-level resource, fault, or security isolation is required.
 
-Tách service đem lại tính độc lập triển khai và mở rộng, nhưng cũng thêm chi phí giao tiếp mạng, quản lý contract, versioning, retry, timeout, observability, bảo mật giữa service và nhất quán dữ liệu phân tán. Không nên tách chỉ vì package đã có tên layer hoặc vì muốn mỗi layer nằm trên một máy chủ riêng.
+Splitting services brings deployment and scaling independence, yet also adds network communication overhead, contract management, versioning, retries, timeouts, observability, inter-service security, and distributed data consistency. Do not split simply because packages already bear layer names or to put every layer on its own server.
 
-Một hướng tiến hóa thận trọng là bắt đầu bằng modular monolith: giữ module nội bộ có API và quyền sở hữu dữ liệu rõ; đo tải và tần suất thay đổi; chỉ tách module khi lợi ích vận hành và tổ chức lớn hơn chi phí phân tán.
+A prudent evolutionary path is starting with a modular monolith: keep internal modules with clear APIs and data ownership; measure load and change frequency; split a module only when operational and organizational benefits outweigh distribution costs.
 
-## 9. Kiểm tra ranh giới trong một monolith
+## 9. Enforcing boundaries inside a monolith
 
-Triển khai chung không phải lý do để bỏ qua kiểm soát kiến trúc. Một số cách giữ ranh giới:
+Shared deployment is no excuse to skip architectural governance. Ways to preserve boundaries:
 
-1. Dùng package hoặc module riêng cho từng layer/module nghiệp vụ.
-2. Giới hạn visibility của lớp và constructor để tránh truy cập implementation nội bộ.
-3. Để module khác gọi qua public API hoặc application port đã định nghĩa.
-4. Tránh truy cập trực tiếp repository hoặc bảng dữ liệu thuộc module khác nếu không có hợp đồng rõ ràng.
-5. Dùng ArchUnit hoặc test kiến trúc để phát hiện dependency sai chiều.
-6. Có integration test cho wiring, transaction, persistence và cấu hình thực tế.
+1. Use dedicated packages or modules for each layer or business module.
+2. Restrict class and constructor visibility to prevent accessing internal implementations.
+3. Have other modules call through defined public APIs or application ports.
+4. Avoid accessing another module's repositories or database tables directly without an explicit contract.
+5. Use ArchUnit or architecture tests to catch inverted dependencies.
+6. Write integration tests for wiring, transactions, persistence, and actual configuration.
 
-Ví dụ, có thể quy định domain không phụ thuộc Spring Web và application không import lớp JPA adapter. Một test kiến trúc có thể kiểm tra quy tắc này tự động. Các quy tắc nên phản ánh thiết kế thật của dự án; không cần áp đặt một bộ layer cố định cho mọi module.
+For example, you can enforce that domain does not depend on Spring Web and application does not import JPA adapter classes. An architecture test can verify these rules automatically. Rules should reflect the project's actual design; there is no need to force a rigid identical set of layers on every module.
 
-## 10. Vận hành và triển khai an toàn
+## 10. Safe operations and deployment
 
-Vì toàn ứng dụng được triển khai cùng nhau, cần chú ý các vấn đề vận hành ở cấp process:
+Because the whole application deploys together, pay attention to process-level operational practices:
 
-- **Health và readiness:** phân biệt process đã khởi động với ứng dụng đã sẵn sàng nhận traffic, đặc biệt khi cần kết nối database hoặc hệ thống thiết yếu.
-- **Graceful shutdown:** ngừng nhận request mới, cho request đang chạy thời gian hoàn tất hợp lý và xử lý tác vụ nền đang hoạt động.
-- **Database migration:** thay đổi schema theo trình tự tương thích với phiên bản ứng dụng trong giai đoạn rollout; tránh triển khai code đòi hỏi cột mới trước khi schema sẵn sàng.
-- **Logging và tracing:** gắn request/correlation ID để theo dõi qua các layer; không ghi thông tin bí mật.
-- **Giới hạn tài nguyên:** cấu hình thread pool, connection pool, heap, timeout và concurrency theo tải thực tế.
-- **Triển khai nhiều replica:** bảo đảm scheduler, consumer và tác vụ định kỳ có cơ chế phối hợp để tránh chạy trùng không mong muốn.
-- **Rollback phiên bản:** giữ tương thích schema và message contract đủ lâu để có thể quay về phiên bản trước khi cần.
+- **Health and readiness:** distinguish a started process from an application ready to receive traffic, especially when connections to databases or critical systems are required.
+- **Graceful shutdown:** stop accepting new requests, allow in-flight requests a reasonable window to finish, and close active background tasks cleanly.
+- **Database migrations:** sequence schema changes to remain compatible with running app versions during rollouts; avoid deploying code expecting new columns before the schema is ready.
+- **Logging and tracing:** attach request/correlation IDs to trace across layers; never log secrets.
+- **Resource limits:** size thread pools, connection pools, heap, timeouts, and concurrency based on real load.
+- **Multi-replica coordination:** ensure schedulers, consumers, and periodic tasks coordinate so they do not run duplicate work unexpectedly.
+- **Version rollbacks:** maintain schema and message contract compatibility long enough to roll back to the previous version when necessary.
 
-Khi deploy một phiên bản mới, không phải mọi thay đổi database đều có thể rollback an toàn cùng với artifact. Với thay đổi phá vỡ tương thích, có thể dùng quy trình expand-and-contract: thêm cấu trúc mới tương thích, triển khai code chuyển tiếp, chuyển dữ liệu, rồi mới loại bỏ cấu trúc cũ khi không còn phiên bản nào sử dụng.
+When deploying a new version, not every database change can roll back safely alongside the artifact. For breaking schema changes, use an expand-and-contract workflow: add compatible new structures, deploy transition code, migrate data, and remove old structures only once no running version uses them.
 
-## 11. Checklist thiết kế và triển khai
+## 11. Design and deployment checklist
 
-Trước khi triển khai một ứng dụng phân tầng như monolith, hãy kiểm tra:
+Before deploying a layered application as a monolith, verify:
 
-- Các layer logic có trách nhiệm và hướng phụ thuộc rõ ràng không?
-- Package hoặc module có bảo vệ được ranh giới dù cùng một JVM không?
-- Các layer giao tiếp bằng lời gọi nội bộ hay đang tạo network hop không cần thiết?
-- Artifact triển khai có chứa đúng module và cấu hình runtime cần thiết không?
-- Transaction có thực sự dùng chung resource/transaction manager như thiết kế giả định không?
-- Thread pool, connection pool, timeout và giới hạn concurrency có phù hợp không?
-- Nhiều replica có xử lý session, scheduled job và message consumer an toàn không?
-- Health check, graceful shutdown, migration và rollback đã được tính đến chưa?
-- Có số liệu về latency, throughput, lỗi và mức sử dụng tài nguyên để quyết định mở rộng không?
-- Có lý do cụ thể, dựa trên nhu cầu vận hành, để tách một module thành service riêng không?
+- Do logical layers have clear responsibilities and dependency directions?
+- Do packages or modules protect boundaries despite sharing one JVM?
+- Do layers communicate via internal calls rather than creating unnecessary network hops?
+- Does the deployment artifact package the right modules and runtime configuration?
+- Do transactions truly share a compatible resource/transaction manager as assumed by the design?
+- Are thread pools, connection pools, timeouts, and concurrency limits sized appropriately?
+- Do multiple replicas handle sessions, scheduled jobs, and message consumers safely?
+- Are health checks, graceful shutdown, migrations, and rollbacks accounted for?
+- Are scaling decisions backed by latency, throughput, error, and resource metrics?
+- Is there a concrete, operationally grounded reason before splitting a module into a separate service?
 
-Triển khai nhiều layer logic trong một tiến trình cho phép ứng dụng giữ cấu trúc phân tầng mà vẫn có một artifact và vòng đời triển khai thống nhất. Lợi ích là lời gọi nội bộ đơn giản, độ trễ thấp hơn so với giao tiếp mạng giữa các layer và khả năng dùng transaction cục bộ khi các resource phù hợp. Đổi lại, các module chia sẻ tài nguyên và phát hành cùng nhau, nên cần bảo vệ ranh giới nội bộ, kiểm soát tải và vận hành process cẩn thận. Hãy đánh giá monolith theo quy mô, nhịp thay đổi và nhu cầu cô lập thực tế; số lượng layer logic không quyết định số lượng service phải triển khai.
+Deploying multiple logical layers in one process lets an application keep a layered structure alongside a unified artifact and deployment lifecycle. The benefits are simple internal calls, lower latency compared to cross-layer networking, and local transactions when resources align. In exchange, modules share resources and release together, requiring internal boundary protection, load control, and careful process operations. Evaluate a monolith based on real scale, change cadence, and isolation needs; the number of logical layers does not determine how many services must be deployed.

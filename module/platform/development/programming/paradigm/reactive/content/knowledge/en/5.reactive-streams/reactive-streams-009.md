@@ -1,45 +1,45 @@
-# Bộ kiểm tra tương thích TCK và giới hạn của việc tự cài đặt
+# Compatibility Test Kit (TCK) and Limits of Custom Implementations
 
-Reactive Streams định nghĩa một hợp đồng nhỏ cho việc truyền dữ liệu bất đồng bộ giữa `Publisher`, `Subscriber` và `Subscription`. Một implementation có thể chạy đúng trong vài ví dụ nhưng vẫn vi phạm hợp đồng khi subscriber yêu cầu dữ liệu theo từng đợt, gọi `cancel()` đồng thời với lúc nguồn phát, hoặc gửi một yêu cầu không hợp lệ. Reactive Streams Technology Compatibility Kit (TCK) cung cấp bộ kiểm tra tương thích để phát hiện nhiều lỗi tuân thủ đặc tả như vậy.
+Reactive Streams defines a small contract for asynchronous data transfer between `Publisher`, `Subscriber`, and `Subscription`. An implementation may work correctly in a few examples yet still violate the contract when a subscriber requests data in batches, calls `cancel()` concurrently while the source emits, or sends an invalid request. The Reactive Streams Technology Compatibility Kit (TCK) provides a compatibility test suite to catch many such specification compliance bugs.
 
-TCK đặc biệt hữu ích khi xây thư viện, adapter hoặc một implementation `Publisher`/`Subscriber`/`Processor` mới. Với ứng dụng Java thông thường, Reactor đã cung cấp implementation Reactive Streams; người học thường cần hiểu TCK để biết cách đánh giá một thành phần tích hợp hoặc vì sao không nên tự viết giao thức từ đầu. TCK không chứng minh toàn bộ ứng dụng đúng nghiệp vụ, nhanh, không rò rỉ tài nguyên hay vận hành tốt dưới mọi loại tải. Nó kiểm tra sự phù hợp với các quy tắc giao thức trong phạm vi các test được thực thi.
+The TCK is especially useful when building libraries, adapters, or a new `Publisher`/`Subscriber`/`Processor` implementation. For typical Java applications, Reactor already provides a Reactive Streams implementation; learners usually need to understand the TCK to know how to evaluate an integrated component or why not to write the protocol from scratch. The TCK does not prove that the whole application is business-correct, fast, leak-free, or performs well under every workload. It tests conformance to protocol rules within the scope of the executed tests.
 
-## 1. TCK dùng để kiểm tra điều gì?
+## 1. What Is the TCK Used to Test?
 
-TCK là một bộ kiểm thử tương thích với đặc tả (Technology Compatibility Kit). Trong Reactive Streams, bộ kiểm thử cung cấp các lớp kiểm tra và môi trường hỗ trợ để đánh giá hành vi của các thành phần triển khai giao thức. Thay vì chỉ viết một test cho đường đi thành công, TCK kiểm tra nhiều tình huống biên và tương tác giữa các tín hiệu.
+A TCK is a specification compatibility test suite (Technology Compatibility Kit). In Reactive Streams, the test suite provides test classes and a supporting environment to evaluate the behavior of components implementing the protocol. Instead of writing just one happy-path test, the TCK tests many edge cases and interactions between signals.
 
-Các nhóm hành vi quan trọng gồm:
+Key behavior groups include:
 
-- **Thứ tự tín hiệu:** subscriber nhận `onSubscribe` trước các tín hiệu khác; các tín hiệu `onNext` được tuần tự hóa; sau `onComplete` hoặc `onError` không được phát thêm tín hiệu dữ liệu.
-- **Demand:** publisher không phát nhiều `onNext` hơn số phần tử subscriber đã yêu cầu. Nhu cầu được cộng dồn và cần xử lý đúng các giá trị lớn.
-- **Yêu cầu không hợp lệ:** `request(0)` hoặc `request(n)` với `n` âm vi phạm hợp đồng; publisher phải kết thúc subscription theo quy tắc lỗi tương ứng.
-- **Terminal signal:** hoàn tất bình thường và lỗi là hai kết quả kết thúc loại trừ nhau; lỗi phải được truyền qua `onError` theo hợp đồng.
-- **Cancellation:** publisher phải tôn trọng yêu cầu hủy và dừng phát dữ liệu cho subscription đã bị hủy, kể cả khi cancellation xảy ra gần thời điểm phát tín hiệu.
-- **An toàn khi tương tác đồng thời:** những thao tác request, cancel và phát tín hiệu có thể đến từ các thread khác nhau; implementation phải duy trì các bảo đảm tuần tự mà đặc tả yêu cầu.
-- **Hành vi subscriber:** subscriber phải nhận và xử lý các tín hiệu theo hợp đồng, không giả định dữ liệu sẽ đến ngay hoặc chỉ có một phần tử.
+- **Signal ordering:** subscriber receives `onSubscribe` before other signals; `onNext` signals are serialized; after `onComplete` or `onError`, no further data signals may be emitted.
+- **Demand:** publisher does not emit more `onNext` signals than the elements the subscriber has requested. Demand accumulates and large values must be handled properly.
+- **Invalid requests:** `request(0)` or `request(n)` with negative `n` violates the contract; the publisher must terminate the subscription according to the corresponding error rule.
+- **Terminal signals:** normal completion and error are mutually exclusive terminal outcomes; errors must be delivered via `onError` per contract.
+- **Cancellation:** publisher must respect cancellation requests and stop emitting data for the canceled subscription, even when cancellation occurs close to signal emission.
+- **Safety under concurrent interaction:** request, cancel, and signal emission operations can come from different threads; the implementation must maintain the serialization guarantees required by the specification.
+- **Subscriber behavior:** subscriber must receive and handle signals according to the contract, without assuming data will arrive immediately or consist of only a single element.
 
-TCK kiểm tra hành vi quan sát được ở ranh giới giao thức. Nó không yêu cầu implementation phải dùng một thuật toán hàng đợi, executor hoặc cấu trúc dữ liệu nội bộ cụ thể. Hai implementation có thể có kiến trúc khác nhau nhưng đều tuân thủ cùng một hợp đồng.
+The TCK tests observable behavior at the protocol boundary. It does not require an implementation to use a specific queue algorithm, executor, or internal data structure. Two implementations can have different architectures yet comply with the same contract.
 
-## 2. Những thành phần có thể được kiểm tra
+## 2. Which Components Can Be Tested
 
-Reactive Streams định nghĩa ba abstraction cốt lõi và một abstraction kết hợp:
+Reactive Streams defines three core abstractions and one combined abstraction:
 
-| Thành phần | Trách nhiệm | Hướng kiểm tra |
+| Component | Responsibility | Testing Focus |
 | --- | --- | --- |
-| `Publisher<T>` | Cấp subscription và phát các phần tử cùng tín hiệu kết thúc | Kiểm tra demand, thứ tự, terminal signal, cancellation và hành vi khi lỗi |
-| `Subscriber<T>` | Nhận subscription, yêu cầu dữ liệu và xử lý tín hiệu | Kiểm tra phản ứng với `onSubscribe`, `onNext`, `onError`, `onComplete` và việc quản lý demand |
-| `Subscription` | Cung cấp `request(n)` và `cancel()` cho một lần đăng ký | Kiểm tra số lượng phần tử được yêu cầu, yêu cầu không hợp lệ và hủy |
-| `Processor<T, R>` | Vừa là subscriber ở upstream vừa là publisher ở downstream | Kiểm tra cả hai phía và cách chuyển tiếp dữ liệu, demand, lỗi, hoàn tất, cancellation |
+| `Publisher<T>` | Issues subscriptions and emits elements along with terminal signals | Test demand, ordering, terminal signals, cancellation, and behavior on errors |
+| `Subscriber<T>` | Receives subscription, requests data, and processes signals | Test reactions to `onSubscribe`, `onNext`, `onError`, `onComplete`, and demand management |
+| `Subscription` | Provides `request(n)` and `cancel()` for a single registration | Test requested element counts, invalid requests, and cancellation |
+| `Processor<T, R>` | Both subscriber upstream and publisher downstream | Test both sides and how data, demand, errors, completion, and cancellation propagate |
 
-Trong thực tế, TCK cung cấp các lớp verification tương ứng cho publisher, subscriber và processor. Bộ test cho publisher thường là điểm bắt đầu khi xây một nguồn dữ liệu tùy chỉnh. Với processor, cần kiểm tra cả hành vi nhận dữ liệu từ upstream lẫn hành vi phát dữ liệu cho downstream; chỉ test riêng một phía là chưa đủ.
+In practice, the TCK provides corresponding verification classes for publisher, subscriber, and processor. The publisher test suite is usually the starting point when building a custom data source. For a processor, you must test both receiving data from upstream and emitting data to downstream; testing only one side is insufficient.
 
-Một adapter chuyển callback thành publisher cũng là một thành phần cần được kiểm tra. Adapter phải xử lý việc đăng ký và gỡ callback, chuyển lỗi, giới hạn hoặc xử lý buffer, và phản ánh cancellation nếu API nguồn có hỗ trợ. Chỉ vì adapter có thể phát vài giá trị trong test đơn giản không có nghĩa nó tuân thủ Reactive Streams khi consumer yêu cầu từng phần tử hoặc hủy giữa chừng.
+An adapter that turns callbacks into a publisher is also a component that must be tested. The adapter must handle registering and unregistering callbacks, propagating errors, bounding or handling buffers, and reflecting cancellation if the source API supports it. Just because an adapter emits a few values in a simple test does not mean it complies with Reactive Streams when a consumer requests element by element or cancels mid-stream.
 
-## 3. Thêm Reactive Streams TCK vào dự án
+## 3. Adding the Reactive Streams TCK to a Project
 
-TCK thường được khai báo như dependency chỉ dùng trong test. Hãy chọn phiên bản tương thích với phiên bản Reactive Streams API mà dự án đang sử dụng và quản lý tập trung qua dependency management của dự án.
+The TCK is typically declared as a test-only dependency. Choose a version compatible with the Reactive Streams API version your project uses and manage it centrally through the project's dependency management.
 
-Ví dụ cấu hình Maven:
+Maven configuration example:
 
 ```xml
 <properties>
@@ -56,15 +56,15 @@ Ví dụ cấu hình Maven:
 </dependencies>
 ```
 
-Phiên bản trong ví dụ là một mốc minh họa; hãy kiểm tra version đang được dự án và thư viện nền tảng sử dụng trước khi thêm dependency. TCK cần nằm trong test scope vì mục tiêu của nó là xác minh implementation trong quá trình phát triển và CI, không phải thêm bộ kiểm thử vào runtime của ứng dụng.
+The version in the example is an illustrative baseline; check the version currently used by your project and underlying libraries before adding the dependency. The TCK belongs in test scope because its purpose is verifying implementations during development and CI, not adding a test suite to the application runtime.
 
-Tùy phiên bản TCK và cấu hình dự án, các lớp verification có thể tích hợp với test runner cụ thể. Hãy dùng đúng test framework mà artifact đang yêu cầu và đảm bảo CI thực sự phát hiện các test kế thừa từ lớp verification. Một lớp test biên dịch được nhưng không được test runner thực thi sẽ không cung cấp bằng chứng tương thích.
+Depending on the TCK version and project setup, verification classes may integrate with a specific test runner. Use the exact test framework required by the artifact and make sure CI actually discovers tests extending verification classes. A test class that compiles yet is never executed by the test runner provides no compatibility evidence.
 
-## 4. Kiểm tra Publisher bằng PublisherVerification
+## 4. Testing a Publisher with PublisherVerification
 
-Khi tự triển khai `Publisher<T>`, lớp verification của TCK giúp chạy một tập test chung. Với API TCK phổ biến, `PublisherVerification<T>` yêu cầu implementation cung cấp publisher phát một số lượng phần tử hữu hạn và một publisher kết thúc bằng lỗi.
+When implementing `Publisher<T>` yourself, the TCK verification class runs a common test suite. With the standard TCK API, `PublisherVerification<T>` requires the implementation to supply a publisher emitting a finite number of elements and a publisher terminating with an error.
 
-Ví dụ khung kiểm thử:
+Test skeleton example:
 
 ```java
 public final class CustomPublisherVerification
@@ -86,106 +86,106 @@ public final class CustomPublisherVerification
 }
 ```
 
-`customPublisherOf` và `customPublisherThatFails` đại diện cho implementation của dự án, không phải API có sẵn của TCK. Publisher thứ nhất phải có khả năng phát số phần tử hữu hạn phù hợp với yêu cầu test; publisher thứ hai phải thể hiện lỗi theo đúng giao thức, bao gồm thứ tự đăng ký và tín hiệu lỗi. Các phương thức abstract và constructor cần được xác nhận theo phiên bản TCK cụ thể đang dùng.
+`customPublisherOf` and `customPublisherThatFails` represent project implementations, not built-in TCK APIs. The first publisher must be capable of emitting a finite number of elements matching the test request; the second publisher must represent failure according to the protocol, including subscription ordering and the error signal. Exact abstract methods and constructors must be verified against the specific TCK version in use.
 
-Không nên viết `createFailedPublisher()` bằng cách ném exception ngay khi tạo đối tượng publisher. Việc tạo publisher và việc một subscription nhận tín hiệu lỗi là hai thời điểm khác nhau. Test cần quan sát lỗi được phát theo giao thức khi subscriber đăng ký.
+Do not write `createFailedPublisher()` by throwing an exception immediately upon constructing the publisher object. Constructing a publisher and a subscription receiving an error signal are two distinct moments. The test needs to observe the error emitted per protocol when a subscriber subscribes.
 
-TCK còn có các điểm mở rộng để giới hạn số phần tử, cấu hình môi trường kiểm thử hoặc bỏ qua một số test tùy trường hợp mà API cho phép. Chỉ nên thay đổi các thiết lập này khi có lý do kỹ thuật rõ ràng. Bỏ qua test để làm build xanh không phải là bằng chứng implementation tuân thủ đặc tả.
+The TCK also offers extension points to cap element counts, configure the test environment, or skip certain tests where the API permits. Only alter these settings when there is a clear technical reason. Skipping tests just to turn the build green is not evidence that an implementation complies with the specification.
 
-## 5. Kiểm tra Subscriber và Processor
+## 5. Testing Subscribers and Processors
 
-PublisherVerification tập trung vào publisher. Nếu thư viện của bạn cũng cung cấp subscriber hoặc processor tùy chỉnh, cần dùng các verification phù hợp cho từng vai trò.
+PublisherVerification focuses on the publisher. If your library also provides custom subscribers or processors, use the appropriate verifications for each role.
 
-Với subscriber, test cần xác minh subscriber:
+For a subscriber, tests need to verify that the subscriber:
 
-- Xử lý `onSubscribe` và giữ subscription đúng cách.
-- Không yêu cầu lượng dữ liệu vượt quá chính sách mà nó dự định tiêu thụ.
-- Không giả định `onNext` chỉ được gọi đúng một lần.
-- Phân biệt hoàn tất bình thường với lỗi.
-- Không tiếp tục yêu cầu hoặc xử lý dữ liệu như thể subscription còn hoạt động sau khi đã hủy.
-- Không làm hỏng giao thức khi logic xử lý nội bộ gặp lỗi.
+- Handles `onSubscribe` and retains the subscription properly.
+- Does not request more data than the policy it intends to consume.
+- Does not assume `onNext` is only called once.
+- Distinguishes normal completion from error.
+- Does not keep requesting or processing data as though the subscription were still active after canceling.
+- Does not break the protocol when internal processing logic fails.
 
-TCK có các kiểu kiểm tra subscriber theo cách black-box hoặc white-box. Kiểu black-box đánh giá hành vi qua giao diện công khai. Kiểu white-box có thể dùng probe để quan sát tương tác bên trong theo giao thức kiểm thử. Hãy chọn kiểu verification phù hợp với mức độ kiểm soát implementation và API của phiên bản TCK.
+The TCK provides black-box and white-box subscriber verification modes. Black-box mode evaluates behavior through the public interface. White-box mode can use a probe to observe internal interactions under the test protocol. Choose the verification mode matching your level of implementation control and TCK version API.
 
-Processor vừa nhận tín hiệu upstream vừa cung cấp publisher downstream. Khi kiểm thử processor, cần xác minh demand được truyền đúng hướng, cancellation downstream có được chuyển upstream, và lỗi/hoàn tất được chuyển tiếp đúng cách. Nếu processor biến đổi dữ liệu, ngoài TCK cần có unit test cho phép biến đổi nghiệp vụ; TCK không biết phép biến đổi đó có đúng yêu cầu sản phẩm hay không.
+A processor both receives upstream signals and provides a downstream publisher. When testing a processor, verify that demand propagates in the right direction, downstream cancellation propagates upstream, and errors/completion are forwarded properly. If the processor transforms data, in addition to the TCK you need unit tests for the business transformation; the TCK does not know whether that transformation matches product requirements.
 
-## 6. Những lỗi TCK thường giúp phát hiện
+## 6. Bugs the TCK Commonly Helps Catch
 
-Tự viết một publisher thường có vẻ đơn giản: lưu subscriber, gọi `onSubscribe`, rồi phát `onNext` trong vòng lặp. Nhưng chỉ một vài giả định sai cũng có thể làm hỏng giao thức.
+Writing a publisher yourself often looks simple: store the subscriber, call `onSubscribe`, and emit `onNext` in a loop. Yet just a few wrong assumptions can break the protocol.
 
-### Phát vượt demand
+### Emitting Beyond Demand
 
-Giả sử subscriber chỉ gọi `request(1)`, nhưng publisher phát ngay năm phần tử. Consumer có thể bị quá tải và implementation vi phạm hợp đồng. Publisher cần theo dõi demand và chỉ phát số phần tử được phép. Khi cộng dồn demand, cần xử lý tràn số an toàn; không được để số âm do overflow khiến publisher phát sai hoặc dừng sai.
+Suppose the subscriber only calls `request(1)`, yet the publisher immediately emits five elements. The consumer can be overwhelmed and the implementation violates the contract. The publisher must track demand and emit only the permitted number of elements. When accumulating demand, handle overflow safely; do not let negative numbers from overflow cause the publisher to emit or stop wrongly.
 
-### Phát tín hiệu đồng thời
+### Concurrent Signal Emission
 
-Nếu nhiều thread cùng gọi `onNext` trên một subscriber mà không tuần tự hóa, subscriber có thể nhận callback chồng lấn. Điều đó vi phạm bảo đảm tuần tự tín hiệu. Dùng một hàng đợi và một cơ chế drain tuần tự, hoặc một thiết kế tương đương, để đảm bảo tín hiệu được phát theo thứ tự và không gọi đồng thời lên cùng subscriber.
+If multiple threads call `onNext` on a subscriber without serialization, the subscriber can receive overlapping callbacks. That violates the signal serialization guarantee. Use a queue and a sequential drain mechanism, or an equivalent design, to ensure signals are emitted in order without concurrent calls to the same subscriber.
 
-### Phát sau terminal signal
+### Emitting After a Terminal Signal
 
-Sau `onComplete` hoặc `onError`, publisher không được phát thêm `onNext` hay terminal signal thứ hai. Một cờ trạng thái đơn giản có thể chưa đủ nếu nhiều thread cùng thay đổi trạng thái; cần bảo vệ chuyển trạng thái terminal một cách nguyên tử.
+After `onComplete` or `onError`, the publisher must not emit any further `onNext` or a second terminal signal. A simple status flag may be insufficient if multiple threads modify state concurrently; guard terminal state transitions atomically.
 
-### Xử lý sai request không hợp lệ
+### Mishandling Invalid Requests
 
-`request(0)` và request số âm phải được xử lý theo hợp đồng, thường bằng `onError` với `IllegalArgumentException`. Không được coi chúng là yêu cầu không có dữ liệu rồi tiếp tục bình thường. Đồng thời, publisher phải bảo đảm không phát thêm phần tử sau khi kết thúc do lỗi.
+`request(0)` and negative requests must be handled according to the contract, typically with `onError` passing `IllegalArgumentException`. Do not treat them as zero-data requests and carry on normally. At the same time, the publisher must ensure no further elements are emitted after terminating due to error.
 
-### Bỏ qua cancellation
+### Ignoring Cancellation
 
-Nếu subscriber hủy mà publisher vẫn tiếp tục phát vô hạn, implementation tiêu tốn CPU, I/O hoặc bộ nhớ cho một consumer không còn tồn tại. Hủy cần được kiểm tra ở các ranh giới thích hợp, nguồn callback cần được gỡ khi có thể, và publisher con/tác vụ nội bộ cần được dừng theo khả năng.
+If a subscriber cancels yet the publisher keeps emitting indefinitely, the implementation wastes CPU, I/O, or memory for a consumer that no longer exists. Cancellation must be checked at appropriate boundaries, callback sources must be unregistered when possible, and inner publishers/internal tasks must be stopped as feasible.
 
-### Gửi null hoặc sai thứ tự đăng ký
+### Sending null or Wrong Subscription Order
 
-Reactive Streams không cho phép `null` làm phần tử `onNext`. Publisher cũng phải gửi `onSubscribe` trước các tín hiệu khác. Các lỗi kiểu này có thể không xuất hiện trong test happy path nếu dữ liệu luôn khác null và nguồn luôn phát theo một thứ tự thuận lợi.
+Reactive Streams forbids `null` as an `onNext` element. A publisher must also send `onSubscribe` before other signals. Bugs like this might not appear in happy-path tests if data is always non-null and the source always emits in a favorable order.
 
-## 7. Giới hạn của TCK
+## 7. Limits of the TCK
 
-TCK là một công cụ quan trọng nhưng phạm vi của nó cần được hiểu chính xác.
+The TCK is an important tool, yet its scope must be understood accurately.
 
-| TCK có thể cung cấp bằng chứng về | TCK không tự chứng minh |
+| What the TCK Can Provide Evidence Of | What the TCK Does Not Automatically Prove |
 | --- | --- |
-| Tuân thủ các quy tắc Reactive Streams được test | Đúng nghiệp vụ của ứng dụng |
-| Demand và số lượng phần tử phát ra theo hợp đồng | Hiệu năng tốt ở mọi tải và mọi cấu hình |
-| Thứ tự tín hiệu và terminal signal | Không có memory leak trong toàn bộ ứng dụng |
-| Hành vi cancellation ở ranh giới publisher/subscriber được kiểm tra | Mọi request HTTP hoặc thao tác database bên ngoài đều được thu hồi |
-| Một số tình huống tương tác đồng thời và race được TCK mô phỏng | Không có deadlock hoặc starvation trong mọi đường chạy |
-| Hành vi của component theo test harness | Tính đúng đắn của logic biến đổi, dữ liệu và transaction nghiệp vụ |
+| Compliance with the tested Reactive Streams rules | Business correctness of the application |
+| Demand and emitted element counts per contract | Good performance across all loads and configurations |
+| Signal ordering and terminal signals | Absence of memory leaks across the entire application |
+| Cancellation behavior at the tested publisher/subscriber boundary | That every external HTTP request or database operation is retracted |
+| Certain concurrent interactions and races simulated by the TCK | Absence of deadlocks or starvation on every execution path |
+| Component behavior under the test harness | Correctness of transformation logic, data, and business transactions |
 
-TCK chỉ kiểm tra những hành vi mà bộ test thực thi. Nó không thể bao phủ mọi lịch chạy thread, mọi loại nguồn dữ liệu, mọi adapter hoặc mọi tình huống vận hành. Test pass không phải chứng nhận rằng implementation hoàn toàn không có lỗi. Nó cũng không thay thế unit test, integration test, load test, soak test, kiểm tra leak hoặc quan sát production.
+The TCK only tests behaviors exercised by the test suite. It cannot cover every thread schedule, every type of data source, every adapter, or every operational scenario. Passing tests is not a certification that an implementation is completely bug-free. Nor does it replace unit tests, integration tests, load tests, soak tests, leak checks, or production observability.
 
-Một publisher có thể vượt qua TCK nhưng vẫn có thiết kế bộ nhớ kém, buffer không giới hạn, thuật toán chậm, metric thiếu hoặc xử lý sai dữ liệu nghiệp vụ. Ngược lại, một test TCK thất bại có thể phản ánh implementation không tuân thủ giao thức, hoặc test harness chưa được cấu hình đúng cho nguồn và giới hạn của implementation. Cần đọc nguyên nhân thất bại và stack trace để phân biệt lỗi sản phẩm với lỗi cấu hình test.
+A publisher can pass the TCK yet still have poor memory design, unbounded buffers, slow algorithms, missing metrics, or mishandled business data. Conversely, a failing TCK test may reflect a non-compliant implementation, or a test harness misconfigured for the source and limits of the implementation. Read the failure reason and stack trace to distinguish product bugs from test configuration errors.
 
-## 8. Vì sao tự cài đặt Reactive Streams thường có chi phí cao?
+## 8. Why Custom Reactive Streams Implementations Are Often Expensive
 
-Một implementation publisher nhỏ có thể chỉ cần một subscription và một vòng lặp phát dữ liệu. Nhưng để hoạt động đúng trong môi trường thực tế, nó cần phối hợp nhiều trạng thái cùng lúc:
+A tiny publisher implementation might look like just one subscription and one emission loop. Yet to operate properly in real-world environments, it must coordinate many states simultaneously:
 
-- Demand tích lũy, kể cả khi `request(n)` được gọi đồng thời với phát dữ liệu.
-- Cancellation có thể đến trước, trong hoặc sau một lần phát.
-- Trạng thái terminal chỉ được chuyển một lần và không phát tín hiệu sau đó.
-- Nhiều subscriber có thể có demand, tốc độ tiêu thụ và thời điểm hủy khác nhau.
-- Nguồn có thể là đồng bộ, bất đồng bộ, callback, I/O hoặc một publisher khác.
-- Buffer cần có giới hạn và chính sách quá tải rõ ràng.
-- Tín hiệu phải được tuần tự hóa theo hợp đồng, dù nguồn sử dụng nhiều thread.
-- Tài nguyên và tác vụ bên ngoài cần cleanup khi lỗi hoặc cancellation.
+- Demand accumulates, even when `request(n)` is called concurrently with data emission.
+- Cancellation can arrive before, during, or after an emission.
+- Terminal state transitions only once and no signals are emitted afterward.
+- Multiple subscribers may have different demand, consumption rates, and cancellation times.
+- Sources can be synchronous, asynchronous, callback-based, I/O-driven, or another publisher.
+- Buffers need bounds and explicit overload policies.
+- Signals must be serialized per contract, even when the source uses multiple threads.
+- External resources and tasks need cleanup upon error or cancellation.
 
-Các chi tiết này tương tác với nhau. Ví dụ, khi subscriber gọi `request(1)` ngay bên trong `onNext`, publisher có thể cần xử lý demand mới trong khi drain loop đang chạy. Nếu publisher gọi subscriber trực tiếp từ nhiều thread, việc đồng bộ hóa có thể gây lock contention hoặc deadlock. Nếu giải quyết bằng buffer, buffer có thể tăng không giới hạn khi consumer chậm. Nếu cancellation chỉ đặt một cờ nhưng nguồn callback không được gỡ, công việc bên ngoài vẫn tiếp tục tạo dữ liệu.
+These details interact with one another. For instance, when a subscriber calls `request(1)` right inside `onNext`, the publisher may need to handle new demand while the drain loop is running. If a publisher invokes the subscriber directly from multiple threads, synchronization can cause lock contention or deadlocks. If solved via buffering, the buffer may grow unboundedly when the consumer is slow. If cancellation only sets a flag without unregistering the callback source, external work continues generating data.
 
-Vì vậy, tự cài đặt giao thức chỉ nên được cân nhắc khi bạn đang phát triển thư viện hoặc adapter có yêu cầu đặc biệt mà implementation hiện có không đáp ứng, hoặc khi mục tiêu là học cách hoạt động của giao thức. Với ứng dụng nghiệp vụ, dùng Reactor hoặc một thư viện Reactive Streams đã được kiểm chứng thường giảm đáng kể rủi ro và chi phí bảo trì.
+Therefore, implementing the protocol yourself should only be considered when you are developing a library or adapter with special requirements that existing implementations do not meet, or when the goal is learning how the protocol works. For business applications, using Reactor or a proven Reactive Streams library substantially reduces risk and maintenance cost.
 
-## 9. Nếu buộc phải tự cài đặt, hãy làm theo quy trình
+## 9. If You Must Implement It Yourself, Follow a Process
 
-Một quy trình thận trọng giúp thu hẹp rủi ro:
+A disciplined process helps narrow risk:
 
-1. **Đọc đặc tả trước khi viết code.** Liệt kê các quy tắc về subscription, demand, tín hiệu, terminal state, cancellation và serialization.
-2. **Xác định vai trò cần triển khai.** Chỉ viết `Publisher`, `Subscriber`, `Processor` hoặc adapter thực sự cần thiết; tránh triển khai lại các phần không thuộc phạm vi.
-3. **Thiết kế state machine.** Xác định trạng thái chưa subscribe, active, cancelled, completed và failed; mô tả chuyển trạng thái hợp lệ.
-4. **Thiết kế demand an toàn.** Dùng phép cộng có kiểm soát overflow và bảo đảm chỉ phát trong giới hạn demand.
-5. **Tuần tự hóa tín hiệu.** Đảm bảo `onNext`, `onError` và `onComplete` không được gọi chồng lấn trên cùng subscriber.
-6. **Định nghĩa chính sách buffer và quá tải.** Giới hạn bộ nhớ, xác định khi đầy sẽ báo lỗi, drop, giữ latest hay làm chậm nguồn.
-7. **Liên kết cancellation với nguồn.** Gỡ listener, hủy timer, đóng tài nguyên hoặc dừng publisher con khi API hỗ trợ.
-8. **Chạy TCK trong CI.** Mọi thay đổi liên quan đến giao thức phải chạy lại toàn bộ verification phù hợp.
-9. **Bổ sung test ngoài TCK.** Kiểm tra semantics nghiệp vụ, lỗi tích hợp, tài nguyên, hiệu năng và tải dài hạn.
+1. **Read the specification before writing code.** List the rules on subscription, demand, signals, terminal states, cancellation, and serialization.
+2. **Define the roles to implement.** Write only the `Publisher`, `Subscriber`, `Processor`, or adapter genuinely needed; avoid reimplementing out-of-scope parts.
+3. **Design a state machine.** Define unsubscribed, active, canceled, completed, and failed states; describe valid state transitions.
+4. **Design safe demand.** Use overflow-checked addition and ensure emission stays within demand limits.
+5. **Serialize signals.** Guarantee `onNext`, `onError`, and `onComplete` are never invoked concurrently on the same subscriber.
+6. **Define buffer and overload policies.** Bound memory, specifying whether full means erroring, dropping, keeping latest, or slowing the source.
+7. **Tie cancellation to the source.** Unregister listeners, cancel timers, close resources, or stop inner publishers when APIs support it.
+8. **Run the TCK in CI.** Every protocol-related change must rerun all relevant verifications.
+9. **Add tests beyond the TCK.** Verify business semantics, integration errors, resources, performance, and sustained load.
 
-State machine đơn giản có thể được mô tả như sau:
+A simple state machine can be illustrated as follows:
 
 ```mermaid
 stateDiagram-v2
@@ -199,51 +199,51 @@ stateDiagram-v2
     Failed --> [*]
 ```
 
-Đây là mô hình khái niệm để suy nghĩ về vòng đời. Implementation thực tế còn phải xử lý các thao tác đồng thời, demand bằng không, yêu cầu không hợp lệ và race tại thời điểm terminal/cancel.
+This is a conceptual model for thinking about lifecycle. A real implementation must also handle concurrent operations, zero demand, invalid requests, and races at terminal/cancel moments.
 
-## 10. Tách TCK khỏi các lớp kiểm thử khác
+## 10. Separating the TCK from Other Test Layers
 
-Một thư viện hoặc ứng dụng sử dụng Reactive Streams nên có nhiều lớp kiểm thử với mục tiêu khác nhau:
+A library or application using Reactive Streams should have multiple test layers with distinct goals:
 
-| Loại kiểm thử | Câu hỏi chính | Ví dụ |
+| Test Type | Core Question | Example |
 | --- | --- | --- |
-| TCK | Thành phần có tuân thủ giao thức Reactive Streams không? | Publisher không phát vượt demand, tôn trọng cancel và terminal signal |
-| Unit test | Logic biến đổi có đúng không? | `map`/processor tính đúng tổng hoặc lọc đúng sự kiện |
-| Integration test | Adapter và phụ thuộc có phối hợp đúng không? | HTTP client hủy request, broker acknowledgement đúng semantics |
-| Load test | Hệ thống phản ứng thế nào khi tải tăng? | Throughput, latency, queue depth và heap ở nhiều mức concurrency |
-| Soak test | Hệ thống có ổn định trong thời gian dài không? | Buffer, thread, connection và bộ nhớ có tăng liên tục không |
-| Observability check | Có thể phát hiện sự cố khi vận hành không? | Metric, log và tracing cho timeout, cancellation, retry và lỗi |
+| TCK | Does the component comply with the Reactive Streams protocol? | Publisher does not emit beyond demand, honors cancel and terminal signals |
+| Unit test | Is the transformation logic correct? | `map`/processor computes totals accurately or filters events properly |
+| Integration test | Do adapters and dependencies coordinate properly? | HTTP client cancels request, broker acknowledgements match semantics |
+| Load test | How does the system respond under rising load? | Throughput, latency, queue depth, and heap across concurrency levels |
+| Soak test | Is the system stable over long periods? | Do buffers, threads, connections, and memory grow continuously? |
+| Observability check | Can issues be detected in operations? | Metrics, logs, and tracing for timeouts, cancellations, retries, and errors |
 
-TCK nên chạy sớm trong quá trình phát triển implementation. Unit và integration test xác minh ý nghĩa cụ thể của ứng dụng. Load và soak test cần môi trường cùng dữ liệu đại diện; không thể thay thế chúng bằng việc chạy TCK nhiều lần.
+The TCK should run early during implementation development. Unit and integration tests verify concrete application semantics. Load and soak tests require representative environments and data; they cannot be replaced by running the TCK repeatedly.
 
-## 11. Khi nào nên dùng implementation có sẵn?
+## 11. When Should You Use an Existing Implementation?
 
-Đối với phần lớn ứng dụng Java, mục tiêu là xử lý luồng dữ liệu và I/O reactive, không phải xây một thư viện giao thức mới. Reactor cung cấp `Mono`, `Flux`, toán tử, scheduler, xử lý lỗi và tích hợp Reactive Streams. Spring WebFlux, WebClient và các adapter tương thích có thể sử dụng các kiểu này trong ứng dụng.
+For most Java applications, the goal is processing reactive data streams and I/O, not building a new protocol library. Reactor provides `Mono`, `Flux`, operators, schedulers, error handling, and Reactive Streams integration. Spring WebFlux, WebClient, and compatible adapters can use these types within the application.
 
-Hãy ưu tiên implementation có sẵn khi:
+Prefer an existing implementation when:
 
-- Bài toán chỉ cần compose request, dữ liệu hoặc sự kiện trong ứng dụng.
-- Nhu cầu chủ yếu là `Mono`, `Flux`, backpressure và cancellation ở cấp ứng dụng.
-- Không có yêu cầu đặc biệt buộc phải kiểm soát giao thức ở mức thấp.
-- Đội ngũ muốn tập trung vào nghiệp vụ, test và vận hành thay vì duy trì state machine của publisher.
+- The problem only needs composing requests, data, or events within the application.
+- Primary needs are `Mono`, `Flux`, backpressure, and cancellation at the application level.
+- There is no special requirement forcing low-level protocol control.
+- The team wants to focus on business logic, testing, and operations rather than maintaining a publisher state machine.
 
-Tự triển khai có thể hợp lý khi viết adapter cho một nguồn callback đặc thù, tích hợp thiết bị hoặc giao thức không có thư viện phù hợp, hoặc phát triển thư viện nền tảng. Ngay cả khi đó, nên giới hạn code tự viết ở ranh giới adapter và chuyển dữ liệu sang Reactor càng sớm càng tốt. Adapter cần được kiểm tra kỹ về demand, cancellation, cleanup và chính sách buffer.
+Custom implementation can make sense when writing an adapter for a specialized callback source, integrating hardware or a protocol lacking a suitable library, or developing a foundational library. Even then, confine custom code to the adapter boundary and convert data to Reactor as early as possible. Adapters must be thoroughly tested for demand, cancellation, cleanup, and buffer policies.
 
-## 12. Checklist đánh giá một implementation
+## 12. Checklist for Evaluating an Implementation
 
-Trước khi phát hành một publisher hoặc adapter tùy chỉnh, hãy xác minh:
+Before releasing a custom publisher or adapter, verify:
 
-- [ ] `onSubscribe` được gửi trước các tín hiệu khác.
-- [ ] Không phát `null` qua `onNext`.
-- [ ] Không phát vượt demand đã được yêu cầu.
-- [ ] `request(n)` xử lý đúng cả demand lớn và yêu cầu không hợp lệ.
-- [ ] Các tín hiệu được tuần tự hóa và không chồng lấn trên cùng subscriber.
-- [ ] `onComplete` và `onError` loại trừ lẫn nhau và chỉ xảy ra một lần.
-- [ ] Không phát thêm tín hiệu sau terminal state hoặc sau khi cancellation đã được xử lý.
-- [ ] Cancellation được truyền đến callback, timer, publisher con hoặc I/O khi nguồn hỗ trợ.
-- [ ] Buffer và hàng đợi có giới hạn, cùng chính sách khi quá tải.
-- [ ] Tài nguyên được giải phóng khi complete, error và cancel.
-- [ ] TCK phù hợp đã chạy trong CI và không bị bỏ qua tùy tiện.
-- [ ] Unit, integration, load và soak test bao phủ các rủi ro ngoài phạm vi TCK.
+- [ ] `onSubscribe` is sent before other signals.
+- [ ] `null` is never emitted via `onNext`.
+- [ ] Emission never exceeds requested demand.
+- [ ] `request(n)` properly handles both large demand and invalid requests.
+- [ ] Signals are serialized and do not overlap on the same subscriber.
+- [ ] `onComplete` and `onError` are mutually exclusive and occur only once.
+- [ ] No further signals are emitted after terminal state or once cancellation has been processed.
+- [ ] Cancellation propagates to callbacks, timers, inner publishers, or I/O when the source supports it.
+- [ ] Buffers and queues are bounded, with an explicit overload policy.
+- [ ] Resources are released on completion, error, and cancellation.
+- [ ] Appropriate TCK suites run in CI and are not arbitrarily skipped.
+- [ ] Unit, integration, load, and soak tests cover risks outside the TCK's scope.
 
-TCK cung cấp bằng chứng có hệ thống rằng một thành phần tuân thủ các quy tắc Reactive Streams mà bộ kiểm tra thực thi. Nó đặc biệt quan trọng khi tự viết publisher, subscriber, processor hoặc adapter. Tuy nhiên, một kết quả TCK thành công chỉ là một phần của đánh giá chất lượng: ứng dụng vẫn cần kiểm thử nghiệp vụ, tích hợp, hiệu năng, tài nguyên và khả năng vận hành. Với phần lớn ứng dụng Java, dùng Reactor và các adapter đã được kiểm chứng giúp tập trung vào pipeline `Mono`/`Flux` và tránh gánh nặng duy trì một implementation giao thức riêng.
+The TCK provides systematic evidence that a component complies with the Reactive Streams rules executed by the test suite. It is particularly valuable when writing custom publishers, subscribers, processors, or adapters. However, a passing TCK result is only one part of quality evaluation: applications still need business, integration, performance, resource, and operational testing. For most Java applications, using Reactor and proven adapters helps keep focus on `Mono`/`Flux` pipelines and avoids the burden of maintaining a custom protocol implementation.

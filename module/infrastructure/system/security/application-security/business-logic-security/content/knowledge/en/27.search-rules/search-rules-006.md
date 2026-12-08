@@ -1,146 +1,146 @@
-# Search timing leakage: rò rỉ thông tin qua thời gian tìm kiếm
+# Search timing leakage: leaking information through search timing
 
-## 1. Không trả tài liệu vẫn có thể hé lộ tài liệu tồn tại
+## 1. Withholding documents can still disclose their existence
 
-Một người chỉ được xem hồ sơ của phòng mình. Khi tìm một từ khóa bí mật thuộc phòng khác, API luôn trả danh sách rỗng. Nhưng request chậm hơn rõ rệt vì backend tìm toàn bộ tenant, lấy các candidate rồi gọi kiểm tra quyền cho từng tài liệu bị ẩn.
+A user is permitted to view only records from their own department. When searching for a confidential keyword belonging to another department, the API always returns an empty list. Yet the request runs noticeably slower because the backend searches the entire tenant, fetches candidates, and invokes authorization checks for each hidden document.
 
-Nếu khác biệt đó ổn định và có thể quan sát, người gọi có thể suy đoán có tài liệu khớp dù không nhận được ID, tiêu đề hay nội dung.
+If that difference is stable and observable, the caller can infer that matching documents exist despite receiving no IDs, titles, or contents.
 
-**Search timing leakage** là việc thông tin ngoài quyền được suy ra từ thời gian hoặc các đại lượng hiệu năng có thể quan sát của quá trình tìm kiếm.
+**Search timing leakage** is the inference of out-of-scope information from timing or other observable performance characteristics of the search process.
 
-Đây là một kênh phụ: dữ liệu không nhất thiết xuất hiện trong body, nhưng ảnh hưởng tới công việc server thực hiện và để lại dấu vết trong phản hồi.
+This is a side channel: the data need not appear in the response body, yet it alters the work performed by the server and leaves traces in the response.
 
-Không phải mọi query chậm là một lỗ hổng và không phải mọi chênh lệch là bằng chứng tấn công. Cần chứng minh quan sát giúp phân biệt một trạng thái bí mật mà người gọi không được phép biết.
+Not every slow query is a vulnerability, and not every timing gap is proof of an attack. You must establish that the observation distinguishes a secret condition the caller is not permitted to know.
 
-Trong bảo vệ logic nghiệp vụ, điều này quan trọng khi hệ thống phải che sự tồn tại của hồ sơ, khách hàng, giao dịch, dự án hoặc dữ liệu giữa các tenant/đơn vị.
+In business logic security, this matters whenever the system must conceal the existence of records, customers, transactions, projects, or data across tenants or organizational units.
 
-## 2. Xác định bí mật và mô hình quan sát
+## 2. Define the secret and observation model
 
-### 2.1. Nêu rõ điều người gọi không được biết
+### 2.1. State clearly what the caller must not learn
 
-Các câu hỏi cần làm rõ:
+Questions to clarify:
 
-- Một hồ sơ có tồn tại không?
-- Có tài liệu chứa từ khóa hoặc thuộc tính nhạy cảm không?
-- Một khách hàng/giao dịch có thuộc một nhóm hạn chế không?
-- Có thay đổi nào ở tập dữ liệu riêng tư vừa ảnh hưởng cache hoặc index không?
+- Does a given record exist?
+- Is there any document containing a sensitive keyword or attribute?
+- Does a customer/transaction belong to a restricted group?
+- Did a recent change in a private dataset affect a cache or index?
 
-Nếu người gọi được phép biết một dữ kiện, việc thời gian phụ thuộc dữ kiện đó không tự là rò rỉ ngoài quyền. Scope bảo mật phải được định nghĩa trước khi đánh giá.
+If the caller is permitted to know a fact, timing dependence on that fact is not by itself unauthorized leakage. Security scope must be defined prior to evaluation.
 
-### 2.2. Giữ nguyên phần dữ liệu được phép khi so sánh
+### 2.2. Hold permitted data constant when comparing
 
-Một cách lập luận hữu ích là so hai trạng thái hệ thống:
+A useful reasoning method compares two system states:
 
 ```text
-Giống nhau:
-    actor, tenant, quyền đọc, query và dữ liệu actor được phép biết.
+Identical:
+    actor, tenant, read permissions, query, and data the actor is allowed to know.
 
-Khác nhau:
-    một dữ kiện hoặc tài liệu bí mật ngoài quyền.
+Different:
+    one secret fact or out-of-scope document.
 
-Câu hỏi:
-    quan sát bên ngoài có giúp phân biệt hai trạng thái đó không?
+Question:
+    do external observations distinguish those two states?
 ```
 
-So một từ phổ biến với một chuỗi ngẫu nhiên rồi thấy query khác thời gian chưa chứng minh rò rỉ. Hai từ có thể có đặc tính tìm kiếm khác nhau vì lý do bình thường.
+Comparing a common word against a random string and seeing different query latencies does not prove a leak. Two terms naturally have different search characteristics for ordinary reasons.
 
-Phép so sánh cần loại bớt các nguyên nhân công khai, không chỉ chọn hai request có kết quả khác về độ trễ.
+Comparisons must eliminate public causes rather than simply picking two requests with different latencies.
 
-### 2.3. Quan sát không chỉ có một số thời gian tổng
+### 2.3. Observations extend beyond total wall-clock time
 
-| Kênh quan sát | Ví dụ |
+| Observation channel | Example |
 |---|---|
-| Thời gian đầu cuối | Đến byte đầu, nhận xong response hoặc timeout |
-| Header chẩn đoán | Thời gian DB/index, cache hit/miss, số bước xử lý |
-| Hình dạng response | Status, độ dài, loại lỗi, cursor hoặc cờ có trang sau |
-| Dữ liệu dẫn xuất | Count, facet, score, snippet hoặc gợi ý |
+| End-to-end timing | Time to first byte, full response completion, or timeout |
+| Diagnostic headers | DB/index timing, cache hit/miss, processing step counts |
+| Response shape | Status, length, error type, cursor, or `hasNext` flag |
+| Derived data | Counts, facets, scores, snippets, or suggestions |
 
-Nếu count đã công khai số tài liệu ẩn, đó là rò rỉ trực tiếp cần sửa, không nên chỉ tập trung làm nhiễu thời gian. Đánh giá toàn bộ quan sát, không giới hạn vào body đã bị làm rỗng.
+If a count already exposes the number of hidden documents, that is a direct leak to fix rather than focusing solely on adding timing noise. Evaluate the full set of observations, not just an emptied body.
 
-## 3. Những cơ chế thường tạo timing leakage
+## 3. Mechanisms that commonly cause timing leakage
 
-### 3.1. Tìm rộng rồi lọc quyền từng candidate
-
-```text
-tìm trên tập rộng
-→ nhận N candidate
-→ gọi kiểm tra quyền hoặc nạp ACL cho từng candidate
-→ bỏ hết item ngoài quyền
-→ trả []
-```
-
-Nếu N phụ thuộc số tài liệu bí mật khớp, thời gian có thể trở thành chỉ báo về chúng. Việc xóa mọi hit trước serialize không xóa chi phí đã phát sinh.
-
-Các vòng lặp nạp owner, group, grant hoặc tài liệu gốc riêng lẻ có thể làm khác biệt lớn hơn, nhất là khi phải gọi nguồn khác.
-
-### 3.2. Nhánh tồn tại và không tồn tại có công việc khác nhau
-
-Ví dụ tìm ID chính xác:
+### 3.1. Searching broadly and then checking permissions per candidate
 
 ```text
-không tồn tại → trả ngay
-có tồn tại nhưng ngoài quyền → nạp owner, quan hệ và policy rồi trả cùng 404
+search over a broad set
+→ receive N candidates
+→ invoke permission check or load ACL for each candidate
+→ discard all unauthorized items
+→ return []
 ```
 
-Body giống nhau nhưng đường xử lý khác. Có thể giảm chênh lệch bằng truy vấn scoped và cấu trúc xử lý phù hợp, nhưng một query duy nhất cũng không tự bảo đảm thời gian không phụ thuộc dữ liệu.
+If `N` depends on the number of matching secret documents, latency becomes an indicator of them. Stripping all hits prior to serialization does not erase the work already spent.
 
-### 3.3. Aggregate, highlight hoặc snippet vẫn chạy trên tài liệu ẩn
+Loops loading owners, groups, grants, or full records individually widen the gap further, especially when calling external services.
 
-Engine có thể tính facet, giải thích score hoặc lấy full text trước khi ứng dụng lọc item. Dù các phần đó không được trả, công việc của chúng vẫn có thể ảnh hưởng thời gian.
+### 3.2. Existence and non-existence branches do different work
 
-Không tính dữ liệu nhạy cảm không cần thiết rồi hy vọng việc bỏ khỏi response đã giải quyết mọi kênh rò rỉ.
+Example exact-ID lookup:
 
-### 3.4. Cache và index dùng chung
+```text
+does not exist → return immediately
+exists but unauthorized → load owner, relationships, and policy, then return the same 404
+```
 
-Cache hit có thể nhanh hơn miss; index có thể phải xử lý posting/candidate khác nhau tùy dữ liệu. Nếu trạng thái đó tương quan với bí mật, có thể hình thành tín hiệu.
+The response bodies look identical, yet execution paths differ. Scoped queries and uniform handling can shrink the gap, though a single query does not automatically guarantee data-independent timing.
 
-Tuy nhiên, quan sát cache nhanh/chậm chỉ trực tiếp cho biết khác biệt đường cache theo những giả định nhất định. Không tự kết luận nó chứng minh một tài liệu bí mật cụ thể tồn tại; cần kiểm tra chuỗi suy luận và các nguyên nhân thay thế.
+### 3.3. Aggregations, highlights, or snippets still run on hidden documents
 
-### 3.5. Lọc logic đúng chưa chứng minh chi phí độc lập
+An engine may compute facets, score explanations, or retrieve full text before the application filters items. Even if those parts are withheld, their processing still affects timing.
 
-Predicate tenant/ACL có thể đúng về kết quả, trong khi query plan, index thống kê hoặc shared resource vẫn làm lượng công việc thay đổi theo dữ liệu ngoài quyền.
+Never compute sensitive data needlessly and hope omitting it from the response closes every side channel.
 
-Do đó, không thể chứng minh chống timing leakage chỉ bằng việc nhìn thấy `tenant_id` trong SQL hoặc một filter trong request gửi tới engine. Cần xem cách thực thi và quan sát thực tế theo mô hình đe dọa.
+### 3.4. Shared caches and indexes
 
-## 4. Bắt đầu từ authorization và quyền tìm theo field
+A cache hit can be faster than a miss; an index may traverse different posting lists or candidates depending on data. If that state correlates with a secret, a signal can emerge.
 
-### 4.1. Scope là dữ liệu server quyết định
+However, observing faster/slower cache timing directly indicates only a cache-path difference under certain assumptions. Never jump straight to claiming it proves a specific secret document exists; trace the inference chain and alternative causes.
 
-Actor, tenant, phạm vi owner/phòng ban và grant phải đến từ nguồn có thẩm quyền. Filter người dùng chỉ thu hẹp phạm vi đó, không được thay thế hoặc tạo nhánh OR thoát khỏi nó.
+### 3.5. Correct logical filtering does not prove cost independence
 
-Nếu không đánh giá được scope bắt buộc, không fallback tìm toàn bộ rồi lọc sau. Một lỗi policy không được mở rộng dữ liệu và công việc phụ thuộc tập bí mật.
+Tenant/ACL predicates may yield exact functional results while query plans, index statistics, or shared resources still vary work with out-of-scope data.
 
-### 4.2. Không cho tìm thuộc tính mà policy không cho phép suy ra
+Therefore, seeing `tenant_id` in SQL or a filter in an engine request does not prove immunity to timing leakage. Inspect actual execution and external observability under the threat model.
 
-Ẩn field trong response nhưng cho lọc theo mọi giá trị của nó có thể đã tạo một oracle về thuộc tính. Timing chỉ là một trong nhiều dấu hiệu người gọi có thể quan sát.
+## 4. Start with authorization and field-level search permissions
 
-Cần xét quyền trên field dùng để tìm, lọc, sort, facet và highlight. Có quyền xem tiêu đề không đồng nghĩa được hỏi mọi điều kiện về lương, tài khoản nhận tiền hoặc nhãn điều tra nội bộ.
+### 4.1. Scope is server-determined data
 
-### 4.3. Che sự tồn tại cần hợp đồng phản hồi nhất quán
+Actor, tenant, owner/department boundaries, and grants must come from authoritative sources. User filters only narrow that scope—never replace it or introduce `OR` branches escaping it.
 
-Nếu policy yêu cầu người ngoài quyền không biết tài liệu có tồn tại, chọn cách xử lý không tìm thấy/không được đọc phù hợp, chẳng hạn một phản hồi `404` chung trong phạm vi đó.
+If mandatory scope cannot be evaluated, never fall back to searching everything and filtering afterward. A policy failure must not widen data or make work depend on a secret set.
 
-Không trả cùng status rồi thêm tên owner, loại lỗi đặc biệt hoặc header xác nhận có tài liệu bị ẩn. Đồng thời, status/body giống nhau vẫn chưa là bằng chứng thời gian đã an toàn.
+### 4.2. Never allow searching on attributes policy forbids inferring
 
-### 4.4. Không biến detector thành oracle mới
+Hiding a field from responses while allowing filters over arbitrary values creates an attribute oracle. Timing is only one of several observable signals callers can exploit.
 
-Không trả “query của bạn khớp 12 tài liệu riêng tư” hoặc chỉ yêu cầu xác thực bổ sung khi có hit bí mật, nếu bản thân điều đó bị cấm tiết lộ.
+Evaluate field permissions across searching, filtering, sorting, faceting, and highlighting. Permission to view a title does not grant permission to probe salaries, payee accounts, or internal investigation labels.
 
-Rate limit, challenge và thông báo lỗi cũng là quan sát. Phản ứng dựa trên dữ liệu bí mật cần được đánh giá như một phần của hợp đồng, không chỉ như biện pháp phòng thủ tự động.
+### 4.3. Concealing existence requires a consistent response contract
 
-## 5. Giảm công việc phụ thuộc dữ liệu ngoài quyền
+When policy forbids unauthorized users from learning whether a document exists, choose consistent not-found/unauthorized handling such as a generic `404` within that scope.
 
-### 5.1. Tạo kế hoạch truy vấn trong scope ngay từ đầu
+Never return the same status alongside an owner name, distinct error subtype, or header confirming a hidden record exists. At the same time, identical status codes and bodies do not prove timing is safe.
 
-Ưu tiên áp phạm vi bắt buộc vào tập truy vấn/candidate mà engine thực sự xử lý theo khả năng hỗ trợ, thay vì lấy toàn bộ hit rồi gọi ACL N lần.
+### 4.4. Do not turn detectors into new oracles
 
-Có thể tính phạm vi actor trước, dùng quan hệ đã được biểu diễn phù hợp và batch các kiểm tra cần thiết. Tránh các nhánh không cần thiết như `existsAnywhere` trước khi kiểm tra truy cập trong scope.
+Never return "your query matched 12 private documents" or demand step-up authentication only when secret hits match, if that fact itself must remain confidential.
 
-Điều này giảm một nguồn tín hiệu lớn, không tự hứa mọi truy vấn scoped có thời gian cố định.
+Rate limits, challenges, and error messages are also observations. Reactions triggered by secret data must be evaluated as part of the contract rather than treated as purely automatic defenses.
 
-### 5.2. Minh họa Java về cấu trúc luồng
+## 5. Reduce work dependent on unauthorized data
 
-Các dependency là hợp đồng minh họa của ứng dụng, không phải API engine có sẵn.
+### 5.1. Plan queries within scope from the start
+
+Prefer pushing mandatory scope onto the query/candidate set actually processed by the engine as supported, rather than fetching all hits and calling ACL checks `N` times.
+
+Precompute actor scope, model relationships appropriately, and batch necessary checks. Avoid branches like `existsAnywhere` prior to checking scoped access.
+
+This eliminates a major signal source, though it does not guarantee constant-time execution for all scoped queries.
+
+### 5.2. Java illustration of flow structure
+
+Dependencies represent illustrative application contracts, not built-in engine APIs.
 
 ```java
 SearchResult search(UUID tenantId, SearchInput input) {
@@ -160,132 +160,132 @@ SearchResult search(UUID tenantId, SearchInput input) {
 }
 ```
 
-Các hợp đồng cần được triển khai thật:
+Contracts that must be genuinely implemented:
 
-- `scope` không được ghi đè bởi query client.
-- Repository không bỏ scope ở nhánh exact ID, count, facet hoặc fallback.
-- Những field/metadata không cần hoặc không được phép không được lấy và tính vô hạn.
-- Query budget không cho vòng recheck quét candidate bí mật không giới hạn.
-- Presenter không trả raw timing, candidate count hoặc dữ liệu debug nhạy cảm.
+- `scope` cannot be overridden by client queries.
+- The repository never drops scope in exact-ID, count, facet, or fallback paths.
+- Unneeded or unauthorized fields/metadata are neither fetched nor computed unboundedly.
+- Query budgets prevent unbounded recheck loops scanning secret candidates.
+- The presenter never returns raw timings, candidate counts, or sensitive debug data.
 
-Đoạn code không phải một triển khai constant-time. Kế hoạch thực thi, cache, index và việc dùng nguồn authority vẫn cần được đánh giá riêng.
+This code is not a constant-time implementation. Execution plans, caching, indexing, and authoritative source usage still require dedicated evaluation.
 
-### 5.3. Cân nhắc phân vùng theo ranh giới bảo mật
+### 5.3. Consider partitioning along security boundaries
 
-Index hoặc namespace tách theo tenant có thể giảm công việc chéo tenant và các phụ thuộc dữ liệu không cần thiết. Nhưng tài liệu riêng tư trong cùng tenant vẫn có thể tạo kênh rò rỉ.
+Separate indexes or namespaces per tenant can reduce cross-tenant work and unintended data dependencies. Even so, private documents within the same tenant can still create leakage channels.
 
-Không mặc định phải có một index cho mỗi user; điều đó có chi phí và độ phức tạp lớn. Cần chọn cách phân vùng phù hợp mức isolation thực sự yêu cầu và kiểm chứng trên kiến trúc đó.
+Do not assume every user needs a dedicated index; that carries heavy operational cost and complexity. Choose partitioning suited to the isolation level actually required and verify it on that architecture.
 
-### 5.4. Kiểm tra lớp dữ liệu và đường đi thực tế
+### 5.4. Inspect the data layer and real execution paths
 
-Xem query plan, candidate scan, số lần nạp ACL, request tới dependency và hoạt động tạo snippet/aggregate trong môi trường được phép quan sát.
+Examine query plans, candidate scans, ACL load counts, dependency requests, and snippet/aggregate generation in observable environments.
 
-Các số đo nội bộ giúp giải thích nguyên nhân. Chúng không nên được công khai cho mọi người gọi chỉ vì thuận tiện debug.
+Internal metrics help diagnose root causes. They should not be exposed to arbitrary callers merely for debugging convenience.
 
-## 6. Metadata, cache và index cũ cần được xử lý cùng nhau
+## 6. Metadata, caches, and stale indexes must be handled together
 
-### 6.1. Metadata có thể làm tín hiệu chính xác hơn
+### 6.1. Metadata can sharpen timing signals
 
-Một header như `Server-Timing` hoặc thông tin cache/engine có thể giúp người gọi tách nhiễu mạng khỏi chi phí server. Các field như thời gian tìm trong index, số shard hoặc candidate count cần được đánh giá trước khi trả công khai.
+Headers like `Server-Timing` or cache/engine metadata can help callers strip out network jitter and isolate server cost. Fields such as index lookup time, shard count, or candidate count should be evaluated before public disclosure.
 
-Bỏ header chẩn đoán không loại bỏ thời gian quan sát bên ngoài, nhưng tránh cung cấp thêm chi tiết không cần thiết.
+Removing diagnostic headers does not eliminate external timing observation, but avoids handing callers extra precision needlessly.
 
-### 6.2. Count/facet đã được làm trống vẫn có thể tốn công việc bí mật
+### 6.2. Emptied counts/facets can still perform secret work
 
-Nếu API không trả count nhưng engine vẫn tính count toàn corpus, thời gian của bước đó còn tồn tại. Cần bỏ công việc không cần thiết hoặc thực hiện đúng scope, không chỉ bỏ field response.
+If an API omits counts yet the engine still computes corpus-wide counts, the latency of that step persists. Eliminate unnecessary work or execute it within proper scope rather than merely stripping the response field.
 
-Autocomplete và sửa lỗi từ cũng cần nguồn được phép. Một từ điển công khai có chủ ý khác với bộ gợi ý được dựng từ tiêu đề riêng tư rồi lọc ở cuối.
+Autocomplete and spelling correction also need permitted sources. An intentionally curated public dictionary differs fundamentally from suggestions built over private titles and filtered at the end.
 
-### 6.3. ACL trong index là một bản sao có thể trễ
+### 6.3. Index ACLs are a potentially lagging replica
 
-Sau thu hồi grant hoặc đổi owner, index có thể còn candidate cũ. Một recheck cuối có thể ngăn trả hit, nhưng số lượng recheck và metadata tính trước vẫn phụ thuộc dữ liệu cũ đó.
+After grant revocation or ownership transfer, an index may still hold stale candidates. A final recheck can block returning hits, yet the number of rechecks and precomputed metadata still depend on that stale data.
 
-Cần mức độ mới phù hợp: đồng bộ index, kiểm tra version/watermark theo scope, chọn nguồn khác hoặc dừng khi không đủ căn cứ. Event invalidation bất đồng bộ không tự là thu hồi tức thời.
+Enforce suitable freshness: index synchronization, scope-level version/watermark checks, alternate sources, or failing closed when insufficient evidence exists. Asynchronous invalidation events do not automatically achieve instant revocation.
 
-Không dùng việc đã loại hit khỏi body để tuyên bố mọi kênh quan sát của ACL cũ đã biến mất.
+Never claim all observation channels from stale ACLs vanished merely because hits were stripped from the body.
 
-### 6.4. Cache phải phân vùng đúng quyền và dữ liệu
+### 6.4. Caches must be partitioned by permissions and data
 
-Response cache chỉ theo keyword có thể trả sai dữ liệu trực tiếp. Trước hết phải giữ scope tenant, actor/quyền field, filter và các phiên bản liên quan theo hợp đồng.
+A response cache keyed solely by keyword can directly leak unauthorized data. First and foremost, partition by tenant, actor/field permissions, filters, and relevant versions per contract.
 
-Sau đó mới đánh giá liệu thời gian hit/miss của cache dùng chung có tiết lộ một trạng thái mà policy muốn che hay không. Cache plan và cache kết quả có mục đích khác nhau; không gom mọi chênh lệch cache thành cùng một lỗi.
+Then evaluate whether hit/miss timing on a shared cache discloses a state policy aims to conceal. Plan caches and result caches serve different purposes; do not lump every cache timing gap into the same bug class.
 
-## 7. Vì sao sleep ngẫu nhiên không phải cách sửa đầy đủ?
+## 7. Why random sleeps are not a complete fix
 
-### 7.1. Nhiễu thêm vào có thể bị giảm bằng nhiều quan sát
+### 7.1. Added noise can be averaged out across observations
 
-Nếu đường có tài liệu bí mật luôn làm nhiều công việc hơn, thêm một khoảng trễ ngẫu nhiên không tự xóa quan hệ đó. Người gọi có thể tổng hợp nhiều mẫu nếu còn đủ ngân sách truy vấn.
+If the path with secret documents consistently performs more work, adding random delay does not eliminate that underlying correlation. Callers can aggregate multiple samples as long as their query budget permits.
 
-Nhiễu cũng làm chậm người dùng hợp lệ và có thể tăng thời gian giữ tài nguyên. Không dùng nó thay cho việc sửa scope, nhánh tồn tại hoặc metadata.
+Noise also slows legitimate users and holds resources longer. Never use it instead of fixing scope, existence branches, or metadata.
 
-### 7.2. Thời gian tối thiểu không che được mọi nhánh
+### 7.2. Minimum-latency floors do not mask every branch
 
-Một mức trễ sàn chỉ làm các request đủ nhanh chờ tới cùng mốc. Nhánh chậm hơn sàn, timeout hoặc queueing vẫn có thể khác nhau.
+A latency floor only delays fast requests up to a common mark. Branches slower than the floor, timeouts, or queueing effects can still diverge.
 
-Nếu áp padding như một lớp bổ sung, cần biết giới hạn xử lý, cách xử lý vượt ngân sách, tác động lên đồng thời và quan sát còn lại. Không chỉ chọn một số mili giây rồi ghi “constant-time” trong tài liệu.
+If padding is used as a supplementary layer, understand processing bounds, overrun behavior, concurrency impact, and remaining observables. Do not pick a millisecond number and label the system "constant-time" in docs.
 
-### 7.3. Busy wait tạo chi phí phòng thủ không cần thiết
+### 7.3. Busy waits create unnecessary defensive overhead
 
-Vòng chờ chiếm CPU có thể làm tình trạng quá tải tệ hơn. Trì hoãn bất đồng bộ cũng giữ những tài nguyên khác theo thiết kế, nên không phải chi phí bằng 0.
+CPU-burning wait loops worsen overload conditions. Asynchronous delays also retain other resources depending on design, so they are not zero-cost.
 
-Đánh giá padding trong ngân sách hệ thống và threat model nếu thực sự cần. Các hàng rào loại bỏ công việc bí mật và giảm thông tin đầu ra vẫn là nền tảng.
+Evaluate padding within system budgets and the threat model only if genuinely needed. Eliminating secret work and reducing output exposure remain the foundation.
 
-### 7.4. Constant-time comparison chỉ giải quyết một phép so phù hợp
+### 7.4. Constant-time comparison solves only matching equality checks
 
-Một phép so sánh bí mật có thể cần implementation thích hợp, nhưng đổi cách so một chuỗi không làm toàn bộ search với DB, index, ACL và network trở thành constant-time.
+A secret comparison may need an appropriate implementation, yet swapping string comparison functions does not make an entire search spanning databases, indexes, ACLs, and networks constant-time.
 
-Không dùng một hàm mang tên an toàn để suy ra bảo đảm cho cả request. Bảo đảm phải tương ứng với phạm vi đã được phân tích và kiểm thử.
+Never cite a safely named helper function to extrapolate guarantees to the whole request. Guarantees must match the exact scope analyzed and tested.
 
-## 8. Ngân sách truy vấn và cô lập tài nguyên
+## 8. Query budgets and resource isolation
 
-### 8.1. Giảm khả năng thu thập mẫu không thay việc sửa oracle
+### 8.1. Slowing sample collection does not replace fixing the oracle
 
-Giới hạn tần suất, mức đồng thời và query budget có thể giảm lạm dụng và số quan sát. Chúng cũng bảo vệ tính sẵn sàng.
+Rate limits, concurrency caps, and query budgets curb abuse and sample volume while protecting availability.
 
-Tuy nhiên, một oracle rất mạnh có thể tiết lộ thông tin với ít request. Không tuyên bố rate limit tự loại bỏ timing leakage.
+However, a strong oracle can disclose information in very few requests. Never claim rate limiting alone eliminates timing leakage.
 
-### 8.2. Giới hạn chi phí theo cấu trúc query
+### 8.2. Bound cost via query structure
 
-Có thể giới hạn độ dài, số clause, range, wildcard/prefix, page size, expansion và metadata được yêu cầu theo hợp đồng.
+Cap query length, clause counts, ranges, wildcards/prefixes, page sizes, expansions, and requested metadata per contract.
 
-Ngân sách theo cấu trúc công khai giúp tránh request quá đắt mà không cần phản hồi dựa vào số tài liệu bí mật khớp. Dù vậy, chi phí thực tế vẫn cần quan sát và bảo vệ ở nguồn thực thi.
+Budgets based on public query structure prevent overly expensive requests without reacting to the count of matching secret documents. Even so, actual execution cost must still be monitored and bounded at the source.
 
-### 8.3. Actor/tenant và tài nguyên dùng chung
+### 8.3. Actors/tenants and shared resources
 
-Nhiều người có thể dùng chung IP, và một chủ thể có thể dùng nhiều địa chỉ. Chọn chiều quota phù hợp actor/tenant và loại tác vụ, không dựa vào một tín hiệu mạng duy nhất.
+Multiple users can share one IP, and one principal can use multiple addresses. Align quotas with authenticated actor/tenant and operation class rather than a single network signal.
 
-Queue, connection pool, cache và worker dùng chung có thể tạo phụ thuộc giữa các tác vụ. Nếu yêu cầu bảo mật bao gồm cô lập mạnh các phụ thuộc đó, cần đánh giá kiến trúc tài nguyên, không chỉ sửa query text.
+Shared queues, connection pools, caches, and workers can introduce cross-task dependencies. If security requirements demand strong isolation across those dependencies, evaluate resource architecture rather than editing query text alone.
 
-### 8.4. Lỗi và overload không được mở rộng scope
+### 8.4. Errors and overload must not widen scope
 
-Không tắt ACL hoặc chuyển sang tìm toàn cục khi scope service chậm. Khi không xác lập được điều kiện bắt buộc, dừng theo hợp đồng an toàn.
+Never disable ACLs or switch to global search when the scope service slows down. When mandatory conditions cannot be established, stop under a fail-safe contract.
 
-Response lỗi cũng không nên báo rằng request bị chậm vì có hit riêng tư. Dữ liệu chẩn đoán nhạy cảm ở kênh nội bộ có quyền thích hợp.
+Error responses must also never indicate a request timed out because private hits matched. Sensitive diagnostics belong on internal channels with appropriate access controls.
 
-## 9. Đánh giá thực nghiệm có kiểm soát
+## 9. Controlled empirical evaluation
 
-### 9.1. Thiết kế hai thế giới thử nghiệm
+### 9.1. Design two test worlds
 
-Chuẩn bị hai trạng thái mà actor có cùng dữ liệu được phép thấy và gửi cùng query:
+Prepare two states where the actor sees the exact same authorized data and sends the exact same query:
 
-- Một trạng thái không có dữ kiện bí mật mục tiêu.
-- Một trạng thái có dữ kiện đó nhưng actor vẫn không được phép biết.
+- One state without the target secret fact.
+- One state with that fact present, while the actor remains unauthorized to know it.
 
-Đảm bảo index đã phản ánh trạng thái cần thử theo kịch bản. Nếu index chưa cập nhật, hai trạng thái thực thi có thể vẫn giống nhau và tạo kết luận âm tính giả.
+Ensure the index reflects the intended test state for the scenario. If the index has not updated yet, both executions may look identical and yield a false-negative conclusion.
 
-Không dùng hai môi trường khác hẳn phần cứng, topology hoặc quyền rồi gán mọi chênh lệch cho dữ kiện bí mật.
+Never compare two environments with entirely different hardware, topologies, or permissions and attribute every difference to the secret fact.
 
-### 9.2. Kiểm soát các nguồn nhiễu
+### 9.2. Control noise sources
 
-Cần xét kết nối/TLS, kích thước request, auth path, tải đồng thời, warm/cold cache, kích thước dữ liệu công khai và trạng thái nguồn phụ thuộc.
+Account for connections/TLS, request sizes, auth paths, concurrent load, warm/cold caches, public dataset size, and dependency states.
 
-Đảo hoặc xen kẽ thứ tự có kiểm soát thay vì chạy hết nhóm A trước rồi nhóm B sau trong lúc tải hệ thống thay đổi. Tách các chế độ cache nếu chúng trả lời những câu hỏi khác nhau.
+Alternate or interleave trial order in a controlled manner instead of running all group A then all group B while background load shifts. Separate cache regimes if they answer different questions.
 
-Không cố làm mọi thứ giống nhau đến mức loại bỏ chính cơ chế cache/index đang muốn đánh giá. Cần ghi rõ giả định và biến kiểm soát, không chỉ áp một công thức đo duy nhất.
+Do not flatten everything to the point of disabling the exact cache/index mechanisms under evaluation. Document assumptions and control variables explicitly rather than applying one rigid measurement formula.
 
-### 9.3. Minh họa harness Java trong môi trường kiểm thử
+### 9.3. Java harness illustration in a test environment
 
-Các helper sau là hợp đồng minh họa. Đoạn mã không thực hiện kiểm tra một hệ thống thật trong bài học này.
+These helpers represent illustrative contracts. This snippet does not test a live system inside this lesson.
 
 ```java
 List<TimingObservation> observations = new ArrayList<>();
@@ -307,98 +307,98 @@ for (TrialCase trial : trialPlan.randomizedCases()) {
 }
 ```
 
-Các bước chuẩn bị không nằm trong khoảng đo, nhưng có thể ảnh hưởng cache và tải sau đó. Harness cần thực hiện kế hoạch kiểm soát tương ứng, không chỉ gọi một helper có tên “comparable”.
+Setup steps sit outside the timed window, yet can still affect subsequent cache state and load. The harness must implement the intended control plan rather than merely calling a helper named `comparable`.
 
-Đo tại test client phản ánh đường quan sát của harness đó. Một microbenchmark gọi trực tiếp repository không tự đại diện cho khả năng quan sát qua mạng của người dùng.
+Measure at a test client reflecting that harness's observation path. A microbenchmark calling a repository directly does not automatically represent a user's network-level observability.
 
-### 9.4. Phân tích phân phối, không chỉ một lần nhanh/chậm
+### 9.4. Analyze distributions, not just a single fast/slow sample
 
-Xem các phân phối, độ chồng lấp, mức chênh lệch và độ ổn định dưới điều kiện phù hợp. Median hoặc tail latency riêng lẻ không chứng minh được bí mật có thể suy ra đáng tin.
+Examine distributions, overlap, effect sizes, and stability under realistic conditions. An isolated median or tail latency does not prove a secret is reliably inferable.
 
-Một khác biệt có ý nghĩa thống kê chưa chắc có tác dụng thực tế trong ngân sách truy vấn của actor. Ngược lại, nhiễu ở một môi trường đo không chứng minh mọi môi trường đều an toàn.
+A statistically significant difference may not be practically exploitable within an actor's query budget. Conversely, noise in one test environment does not prove all environments are safe.
 
-Nếu dùng mô hình phân loại để đánh giá khả năng phân biệt, cần dữ liệu đánh giá tách biệt và kiểm soát yếu tố gây nhầm. Không chỉ báo kết quả trên chính các mẫu đã dùng chọn ngưỡng.
+If using a classifier to test distinguishability, evaluate on held-out data while controlling confounders. Never report accuracy solely on the same samples used to tune thresholds.
 
-### 9.5. Kết luận đúng mức bằng chứng
+### 9.5. Draw conclusions proportional to evidence
 
-Một kết luận hữu ích nêu bí mật, quyền actor, điều kiện đo, cơ chế quan sát, mức phân biệt tìm thấy và giới hạn còn lại.
+A sound conclusion states the secret, actor permissions, measurement conditions, observation mechanism, observed distinguishability, and remaining caveats.
 
-Không ghi “không có timing leakage” chỉ vì một lần test nằm dưới một ngưỡng tùy ý. Cũng không kết luận có tài liệu bí mật chỉ vì một query thực tế chậm mà chưa loại các nguyên nhân công khai.
+Never declare "zero timing leakage" just because one test fell below an arbitrary threshold. Nor conclude a secret document exists simply because a production query ran slowly without ruling out public causes.
 
-## 10. Response, audit và xử lý phát hiện
+## 10. Responses, auditing, and handling findings
 
-### 10.1. Giữ hợp đồng không tiết lộ
+### 10.1. Maintain the non-disclosure contract
 
-Response cho đối tượng ngoài quyền cần đúng chính sách về tồn tại, body, metadata và các đường liên quan. Không công khai số candidate bị loại, nhánh ACL hay lý do trễ có liên quan dữ liệu riêng tư.
+Responses for unauthorized objects must match policy on existence, body, metadata, and related paths. Never expose rejected candidate counts, ACL branches, or latency reasons tied to private data.
 
-Các timestamp/metadata về nguồn cũng cần ý nghĩa phù hợp. Không vô tình công bố trạng thái toàn index hoặc thay đổi corpus riêng tư nếu thông tin đó nằm ngoài quyền.
+Source timestamps and metadata also need safe semantics. Never inadvertently expose global index state or private corpus changes if that information is out of scope.
 
-### 10.2. Quan sát nội bộ đủ để tìm nguyên nhân
+### 10.2. Sufficient internal observability for root-cause analysis
 
-Có thể theo dõi thời gian theo stage, số candidate đã xét, số lần gọi quyền, cache regime, index/ACL version và query plan reference trong phạm vi cần thiết.
+Track per-stage timings, candidate counts examined, authorization calls, cache regimes, index/ACL versions, and query plan references within necessary bounds.
 
-Query text và document reference có thể nhạy cảm. Không mặc định lưu nguyên từ khóa, nội dung hit, credential hoặc response riêng tư. Giới hạn quyền xem và vòng đời dữ liệu chẩn đoán.
+Query text and document references can be sensitive. Do not store verbatim keywords, hit contents, credentials, or private responses by default. Restrict viewer access and retention for diagnostics.
 
-### 10.3. Không suy động cơ từ một query đắt
+### 10.3. Do not infer intent from a single expensive query
 
-Một người hợp lệ có thể tìm từ hiếm, dùng bộ lọc được hỗ trợ hoặc gặp nguồn chậm. Chênh lệch timing không tự chứng minh họ đang dò bí mật.
+Legitimate users may search rare terms, apply supported filters, or hit slow dependencies. Timing variance alone does not prove they are probing secrets.
 
-Có thể tổng hợp mẫu lặp, nhiều đối tượng, loại query và ngữ cảnh theo policy để phát hiện lạm dụng. Không để một phản ứng tự động tạo thêm thông tin rằng query đã khớp dữ liệu ẩn.
+Aggregate repeated patterns, target counts, query types, and context per policy to detect abuse. Never let an automated reaction reveal extra information confirming that a query matched hidden data.
 
-### 10.4. Khắc phục theo cơ chế, không chỉ giảm cảnh báo
+### 10.4. Remediate the mechanism rather than muting alerts
 
-Nếu nguyên nhân là post-filter candidate bí mật, sửa kế hoạch/scope và dữ liệu hỗ trợ. Nếu là metadata, loại phần công bố không cần thiết. Nếu là ACL trễ, xử lý độ mới và ranh giới nguồn.
+If the root cause is post-filtering secret candidates, fix the query plan, scope, and supporting data structures. If it is metadata, remove unnecessary disclosures. If it is lagging ACLs, address freshness and source boundaries.
 
-Sau sửa, chạy lại kịch bản chức năng và đánh giá timing có kiểm soát. Không chỉ tăng ngưỡng detector hoặc thêm delay để biểu đồ trông phẳng hơn.
+After fixing, rerun functional scenarios and controlled timing evaluations. Never just raise detector thresholds or inject delays so charts look flatter.
 
-## 11. Kiểm thử và regression
+## 11. Testing and regressions
 
-| Kịch bản | Điều cần kiểm tra |
+| Scenario | What to verify |
 |---|---|
-| Cùng query, dữ liệu được phép giữ nguyên, chỉ thêm tài liệu bí mật | Quan sát không được tiết lộ trực tiếp và timing được đánh giá theo threat model |
-| ID không tồn tại so với ID riêng tư | Không có nhánh response/chi phí tồn tại không cần thiết mà policy muốn che |
-| Nhiều candidate ngoài quyền rồi post-filter | Không có vòng công việc bí mật không kiểm soát; cơ chế khắc phục được đo |
-| Không trả count nhưng engine vẫn tính toàn cục | Kiểm tra cả công việc backend, không chỉ JSON |
-| Snippet/facet/autocomplete dùng corpus hạn chế | Không công bố hoặc thực hiện phần xử lý không cần thiết ngoài scope |
-| Filter theo field không được phép suy ra | Bị chặn theo hợp đồng, không tạo oracle thuộc tính |
-| Cache warm/cold và namespace giữa actor/tenant | Không trả sai dữ liệu; kênh timing được đánh giá riêng |
-| Thu hồi quyền nhưng index còn cũ | Không lộ hit/metadata và không bỏ qua ảnh hưởng recheck |
-| Header timing/cache/debug được bật | Không công khai chẩn đoán vượt policy |
-| Scope source lỗi hoặc query vượt ngân sách | Không fallback tìm rộng hoặc tiết lộ có tài liệu ẩn |
-| Dữ liệu được phép thật sự thay đổi | Query vẫn đúng chức năng; không đánh đồng mọi thay đổi timing với rò rỉ |
-| Actor có quyền tìm tài liệu mục tiêu | Positive case vẫn hoạt động, không chặn tất cả để làm timing giống nhau |
+| Same query, permitted data unchanged, secret document added | Observations disclose nothing directly and timing is evaluated against threat model |
+| Non-existent ID vs. private ID | No unnecessary existence response or cost branch when policy conceals existence |
+| Many unauthorized candidates followed by post-filtering | No unbounded secret work loop; remediation mechanism is measured |
+| Count omitted yet engine still computes globally | Verify backend work, not only JSON payload |
+| Snippets/facets/autocomplete on restricted corpus | No out-of-scope disclosure or unnecessary processing |
+| Filtering on an uninferable field | Blocked per contract, creating no attribute oracle |
+| Warm/cold caches and actor/tenant namespaces | Returns no wrong data; timing channel assessed separately |
+| Permission revoked while index is stale | Leaks no hits/metadata and accounts for recheck impact |
+| Timing/cache/debug headers enabled | Exposes no diagnostics exceeding policy |
+| Scope source fails or query exceeds budget | Never falls back to broad search or reveals hidden hits |
+| Permitted data actually changes | Query remains functionally accurate; do not conflate normal timing shifts with leaks |
+| Actor permitted to search target document | Positive case still succeeds without blocking everything to equalize timing |
 
-### 11.1. Tách chức năng, rò rỉ nội dung và rò rỉ thời gian
+### 11.1. Separate functionality, content leakage, and timing leakage
 
-Đầu tiên kiểm tra item, count, facet, gợi ý và field riêng tư không bị lộ. Sau đó đánh giá timing với dữ liệu/actor/query được kiểm soát.
+First verify items, counts, facets, suggestions, and private fields are never leaked. Then evaluate timing with controlled data, actors, and queries.
 
-Không dùng việc trả ít dữ liệu hơn hoặc luôn lỗi để làm kết quả timing “đạt” trong khi API không còn đáp ứng chức năng hợp lệ.
+Never return less data or always fail requests just to make timing tests "pass" while breaking valid API functionality.
 
-### 11.2. Tránh assertion thời gian quá giòn
+### 11.2. Avoid brittle millisecond assertions
 
-Một test buộc mỗi request phải bằng nhau tới từng mili giây thường phản ánh scheduler và môi trường hơn là một bảo đảm bảo mật có ý nghĩa.
+Tests asserting every request finishes within identical milliseconds typically measure OS scheduling and noise rather than meaningful security guarantees.
 
-Giữ regression chức năng cho các cơ chế như không `exists` toàn cục, scope ở đúng pipeline, metadata bị giới hạn và không N+1 ngoài kiểm soát. Đánh giá phân phối timing cần kế hoạch đo phù hợp và kết luận theo bằng chứng.
+Maintain functional regression tests for mechanisms such as no global `exists`, scope placed properly in the pipeline, bounded metadata, and no uncontrolled N+1 checks. Evaluating timing distributions requires proper measurement plans and evidence-based conclusions.
 
-### 11.3. Lưu khả năng tái hiện
+### 11.3. Preserve reproducibility
 
-Ghi seed/thứ tự trial, cấu hình cache/index, phạm vi dữ liệu, phiên bản code/policy và các giả định cần thiết. Không đưa dữ liệu bí mật thật vào fixture chỉ để tạo một nhãn đo.
+Record seeds/trial ordering, cache/index configuration, data scope, code/policy versions, and key assumptions. Never put real secret data into fixtures solely to create a measurement label.
 
-Khi thay engine, schema ACL, query planner, cache hoặc metadata, xem lại các đường có thể làm công việc phụ thuộc tài liệu ngoài quyền dù policy logic không đổi.
+Whenever changing search engines, ACL schemas, query planners, caches, or metadata, re-evaluate paths that could make work depend on unauthorized documents even if logical policies remain unchanged.
 
-## 12. Tự rà soát search timing leakage
+## 12. Self-review checklist for search timing leakage
 
-Trước khi kết luận một search endpoint giữ được bí mật, hãy trả lời:
+Before concluding a search endpoint preserves confidentiality, answer:
 
-1. Dữ kiện ngoài quyền nào có thể bị suy ra và actor quan sát được những gì?
-2. Đã giữ nguyên dữ liệu được phép khi so sánh hay đang nhầm chi phí query bình thường với bí mật?
-3. Có tìm rộng, kiểm tra ACL từng candidate hoặc nhánh exists trước scope không?
-4. Count, snippet, autocomplete hoặc debug có xử lý/công bố dữ liệu ngoài quyền không?
-5. Scope logic có thực sự giảm công việc ngoài quyền trong engine, hay chỉ lọc response cuối?
-6. Cache/index cũ và nguồn quyền có đáp ứng mức độ mới cần thiết không?
-7. Header và metadata có làm việc đo tín hiệu bí mật dễ hơn không?
-8. Rate limit/padding đang là lớp bổ sung hay bị dùng thay cho sửa cơ chế rò rỉ?
-9. Thực nghiệm có kiểm soát nhiễu, phân phối và khả năng phân biệt ngoài tập đã chọn ngưỡng không?
-10. Các luồng hợp lệ vẫn hoạt động và kết luận có nói đúng giới hạn bằng chứng không?
+1. Which out-of-scope facts could be inferred, and what can the actor observe?
+2. Was permitted data held constant during comparisons, or is normal query cost being confused with secrets?
+3. Is there broad searching, per-candidate ACL checks, or `exists` branching before scope?
+4. Do counts, snippets, autocomplete, or debug paths process or expose out-of-scope data?
+5. Does logical scope actually reduce unauthorized work in the engine, or merely filter the final response?
+6. Do stale caches/indexes and authorization sources meet required freshness?
+7. Do headers and metadata make measuring secret signals easier?
+8. Are rate limits/padding acting as supplementary layers or being used instead of fixing the leak mechanism?
+9. Do experiments control noise, analyze distributions, and measure distinguishability outside threshold-tuning samples?
+10. Do legitimate flows still work, and do conclusions accurately state the limits of the evidence?
 
-Bảo vệ trước search timing leakage cần giảm sự phụ thuộc có thể quan sát giữa dữ liệu bí mật và quá trình trả lời. Scope đúng là nền tảng, nhưng kế hoạch thực thi, cache, metadata và cách đo cũng phải được xem xét; một body rỗng hoặc một khoảng sleep không tự tạo bảo đảm đó.
+Defending against search timing leakage requires minimizing observable dependence between secret data and response execution. Sound scope is foundational, while execution plans, caching, metadata, and measurement rigor must all be addressed; an empty response body or a random sleep never creates that guarantee by itself.

@@ -1,60 +1,60 @@
-# Sao chép bằng Copy, đồng bộ bằng Sync và xóa bằng Delete trong Gradle
+# Copying with Copy, Synchronizing with Sync, and Deleting with Delete in Gradle
 
-## 1. Hiểu đúng ba thao tác trên file và tài nguyên
+## 1. Understanding the Three File and Resource Operations
 
-Trong dự án Java hoặc các ứng dụng khác dùng Gradle, việc build không chỉ gồm biên dịch mã. Ta còn cần gom tài liệu, sao chép tài nguyên, tạo thư mục staging cho bản phát hành, làm mới bản phân phối và dọn output không cần giữ lại. Gradle có ba task tích hợp sẵn thường được dùng cho việc này: `Copy`, `Sync` và `Delete`.
+In a Java project or other Gradle-based applications, building involves more than compiling code. We also need to gather documentation, copy resources, create a staging directory for a release, refresh distribution bundles, and clean up outputs we no longer want to keep. Gradle provides three built-in tasks commonly used for this work: `Copy`, `Sync`, and `Delete`.
 
-- **`Copy`** sao chép những file phù hợp từ nguồn sang đích. Nó không có nhiệm vụ xóa tất cả file cũ chỉ có trong thư mục đích.
-- **`Sync`** sao chép theo bộ quy tắc tương tự `Copy`, sau đó làm cho thư mục đích phản ánh bộ file được đồng bộ: những file thừa trong đích có thể bị xóa.
-- **`Delete`** xóa những file/thư mục được chỉ định. Nó không phải task sao chép; không cần cặp `from`–`into`.
+- **`Copy`** copies matching files from sources to a destination. Its job is not to delete all older files that only exist in the destination directory.
+- **`Sync`** copies according to rules similar to `Copy`, and then makes the destination directory reflect the synchronized set of files: extra files in the destination can be deleted.
+- **`Delete`** deletes specified files/directories. It is not a copy task; it does not use a `from`–`into` pair.
 
-Hãy hình dung file nguồn có `a.txt` và `b.txt`, còn thư mục đích ban đầu có `a.txt` và `old.txt`:
+Imagine the source has `a.txt` and `b.txt`, while the destination initially has `a.txt` and `old.txt`:
 
 ```text
-Nguồn: [a.txt, b.txt]               Đích trước: [a.txt, old.txt]
+Source: [a.txt, b.txt]                 Destination before: [a.txt, old.txt]
 
-Copy -> [a.txt, b.txt, old.txt]      (giữ file dư)
-Sync -> [a.txt, b.txt]               (loại file dư)
-Delete(đích) -> [không còn thư mục]  (xóa mục tiêu)
+Copy -> [a.txt, b.txt, old.txt]        (keeps extra file)
+Sync -> [a.txt, b.txt]                 (removes extra file)
+Delete(destination) -> [folder gone]   (deletes target)
 ```
 
-Mô hình minh họa giả định hai file nguồn đều được bộ lọc chọn, các task thực thi thành công và không có quy tắc đặc biệt can thiệp. Ý nghĩa của `Sync` và `Delete` khiến **đường dẫn đích trở thành quyết định an toàn quan trọng nhất**. Nên giới hạn chúng vào những thư mục output có thể tái tạo, chẳng hạn một nhánh riêng dưới `build/`.
+This illustrative model assumes both source files are selected by filters, the tasks succeed, and no special rules intervene. Because of what `Sync` and `Delete` do, **the destination path is the single most important safety decision**. Restrict them to regenerable output directories, such as a dedicated subtree under `build/`.
 
-## 2. Bảng so sánh để chọn đúng task
+## 2. Comparison Table to Choose the Right Task
 
-| Tiêu chí | `Copy` | `Sync` | `Delete` |
+| Criterion | `Copy` | `Sync` | `Delete` |
 | --- | --- | --- | --- |
-| Nhiệm vụ | Sao chép/cập nhật file | Đồng bộ nội dung thư mục đích | Xóa đường dẫn mục tiêu |
-| Khai báo đầu vào | `from(...)` | `from(...)` | Không dùng `from` theo mô hình copy |
-| Khai báo nơi tác động | `into(...)` | `into(...)` | `delete(...)` |
-| Dùng `include`/`exclude` | Có, qua `CopySpec` | Có, qua `CopySpec` | Không dùng cùng cơ chế CopySpec |
-| File chỉ có ở đích | Thường giữ nguyên | Có thể bị loại bỏ | Bị xóa nếu nằm trong mục tiêu |
-| File nguồn trùng tên file đích | Có thể thay thế bản ở đích | Có thể thay thế bản ở đích | Không liên quan |
-| Rủi ro chính | Ghi đè file, giữ file lỗi thời | Xóa dữ liệu không thuộc tập đồng bộ | Xóa nhầm cả cây thư mục |
-| Trường hợp sử dụng | Gom tài liệu/assets vào staging | Chuẩn bị bản mirror phát hành nhất quán | Dọn một thư mục sinh tự động |
+| Responsibility | Copy/update files | Synchronize destination directory contents | Delete target paths |
+| Input declaration | `from(...)` | `from(...)` | Does not use `from` like copy tasks |
+| Target declaration | `into(...)` | `into(...)` | `delete(...)` |
+| Uses `include`/`exclude` | Yes, via `CopySpec` | Yes, via `CopySpec` | Does not use the same `CopySpec` mechanism |
+| Files only in destination | Typically preserved | Can be removed | Deleted if inside target |
+| Source file matching destination filename | Can overwrite destination version | Can overwrite destination version | Not applicable |
+| Primary risk | Overwriting files, keeping stale files | Deleting data outside the synced set | Accidentally deleting an entire directory tree |
+| Use case | Gathering docs/assets into staging | Preparing a consistent release mirror | Cleaning up a generated directory |
 
-**Không nhầm:** `Copy` “không xóa file thừa” không có nghĩa “không ghi đè file cùng tên”. File nguồn có đường dẫn trùng một file tại đích vẫn có thể cập nhật nội dung của file đích.
+**Do not confuse:** "`Copy` does not delete extra files" does not mean "it does not overwrite files with the same name". A source file whose path matches an existing destination file can still update that destination file's contents.
 
-`Sync` **không phải** công cụ đồng bộ hai chiều như dịch vụ đồng bộ tài liệu: nó lấy **nguồn đã khai báo** làm trạng thái mong muốn của đích. File người dùng sửa trực tiếp trong đích không tự được gửi ngược về nguồn.
+`Sync` is **not** a two-way sync tool like a cloud document sync service: it treats the **declared sources** as the desired state of the destination. Files edited directly in the destination are never sent back to the source.
 
-## 3. CopySpec: mô hình chung của Copy và Sync
+## 3. `CopySpec`: The Common Model Behind `Copy` and `Sync`
 
-Task `Copy` và `Sync` nhận tập quy tắc sao chép thông qua **`CopySpec`**. Bạn sẽ thường gặp:
+`Copy` and `Sync` tasks accept copying rules through **`CopySpec`**. You will commonly encounter:
 
-| API | Tác dụng |
+| API | Effect |
 | --- | --- |
-| `from(source)` | Đặt nguồn là file, thư mục, file collection hoặc nguồn được Gradle hỗ trợ |
-| `into(destination)` | Đặt vị trí thư mục đích |
-| `include('**/*.txt')` | Chọn những file có đường dẫn khớp pattern |
-| `exclude('**/draft-*')` | Loại file khớp pattern khỏi bộ file được chọn |
-| `rename { name -> ... }` | Đổi tên **bản sao** khi đưa vào đích |
-| `eachFile { details -> ... }` | Điều chỉnh cách xử lý từng file |
-| `duplicatesStrategy` | Chọn cách xử lý nhiều nguồn cùng ánh xạ vào một đường dẫn đích |
-| `filter` / `expand` | Tùy chọn biến đổi nội dung văn bản khi sao chép |
+| `from(source)` | Sets the source as a file, directory, file collection, or Gradle-supported source |
+| `into(destination)` | Sets the destination directory location |
+| `include('**/*.txt')` | Selects files whose paths match the pattern |
+| `exclude('**/draft-*')` | Excludes files matching the pattern from the selected set |
+| `rename { name -> ... }` | Renames the **copy** when placing it at the destination |
+| `eachFile { details -> ... }` | Customizes how each file is processed |
+| `duplicatesStrategy` | Chooses how to handle multiple sources mapping to the same destination path |
+| `filter` / `expand` | Optionally transforms text content while copying |
 
-Các pattern thường có ý nghĩa kiểu Ant, không phải regex chung. `**/*.txt` dùng để chọn file `.txt` ở nhiều cấp thư mục. Nguồn là một **thư mục** thì việc copy theo quy ước đưa **nội dung bên trong** thư mục đó vào đích, giữ đường dẫn tương đối nếu không cấu hình đổi tên/chuyển đường dẫn.
+Patterns typically follow Ant-style syntax, not general regex. `**/*.txt` selects `.txt` files across multiple directory levels. When the source is a **directory**, copying conventionally places **the contents inside** that directory into the destination, preserving relative paths unless renaming/relocation rules are configured.
 
-Ví dụ:
+Example:
 
 ```groovy
 tasks.register('copyText', Copy) {
@@ -66,15 +66,15 @@ tasks.register('copyText', Copy) {
 }
 ```
 
-Với `src/handouts/hello.txt` và `src/handouts/notes/steps.txt`, hai file được copy lần lượt thành `build/text/hello.txt` và `build/text/notes/steps.txt`. Nếu có thêm `draft-work.txt`, file này bị loại bởi `exclude` dù có phần mở rộng `.txt`.
+With `src/handouts/hello.txt` and `src/handouts/notes/steps.txt`, those two files are copied to `build/text/hello.txt` and `build/text/notes/steps.txt`, respectively. If `draft-work.txt` also exists, it is excluded by `exclude` despite its `.txt` extension.
 
-Các quy tắc có thể lồng nhau. Một task có nhiều `from`, mỗi nguồn có `include`, `exclude` hoặc `into` con riêng. `into` ở mức task đặt gốc đích; `into` bên trong một khối `from` chỉ điều chỉnh nhóm file thuộc khối ấy.
+Rules can be nested. One task can have multiple `from` blocks, each with its own `include`, `exclude`, or child `into`. Task-level `into` sets the root destination; `into` inside a `from` block only adjusts that block's subset of files.
 
-## 4. Bài thực hành đầy đủ, an toàn và có thể chạy
+## 4. Complete, Safe, and Runnable Hands-On Lab
 
-Ví dụ này dùng **Gradle Groovy DSL**, chỉ tạo output dưới `build/lab/`. Không cần JDK riêng để biên dịch mã Java, vì ba task xử lý file là chức năng của Gradle. Máy vẫn cần JVM và một phiên bản Gradle tương thích để chạy Gradle/Wrapper.
+This example uses **Gradle Groovy DSL** and writes outputs only under `build/lab/`. No separate JDK is required to compile Java code, since these three file-handling tasks are core Gradle features. A JVM and a compatible Gradle version are still required to run Gradle or the Wrapper.
 
-### 4.1. Cây file đầu vào
+### 4.1. Input File Tree
 
 ```text
 file-task-lab/
@@ -88,19 +88,19 @@ file-task-lab/
             └── steps.txt
 ```
 
-**File `settings.gradle`:**
+**`settings.gradle`:**
 
 ```groovy
 rootProject.name = 'file-task-lab'
 ```
 
-**File `src/handouts/welcome.txt`:**
+**`src/handouts/welcome.txt`:**
 
 ```text
 Welcome to Gradle file tasks.
 ```
 
-**File `src/handouts/notes/steps.txt`:**
+**`src/handouts/notes/steps.txt`:**
 
 ```text
 1. Copy
@@ -108,13 +108,13 @@ Welcome to Gradle file tasks.
 3. Delete
 ```
 
-**File `src/handouts/draft-work.txt`:**
+**`src/handouts/draft-work.txt`:**
 
 ```text
 This draft should not be distributed.
 ```
 
-**File `build.gradle` — toàn bộ:**
+**`build.gradle` — complete file:**
 
 ```groovy
 import org.gradle.api.file.DuplicatesStrategy
@@ -127,10 +127,10 @@ def handouts = layout.projectDirectory.dir('src/handouts')
 def copiedDir = layout.buildDirectory.dir('lab/copied')
 def syncedDir = layout.buildDirectory.dir('lab/synced')
 
-// Task Copy: không dọn file thừa đã có trong thư mục đích.
+// Copy task: does not clean up leftover files already in the destination directory.
 tasks.register('copyHandouts', Copy) {
     group = 'learning'
-    description = 'Sao chep cac handout hop le'
+    description = 'Copy eligible handouts'
 
     from(handouts) {
         include '**/*.txt'
@@ -141,10 +141,10 @@ tasks.register('copyHandouts', Copy) {
     duplicatesStrategy = DuplicatesStrategy.FAIL
 }
 
-// Task Sync: đồng bộ một đích riêng, được phép loại file dư.
+// Sync task: synchronizes a dedicated destination, allowed to remove extra files.
 tasks.register('syncHandouts', Sync) {
     group = 'learning'
-    description = 'Dong bo ban mirror handout'
+    description = 'Synchronize handout mirror'
 
     from(handouts) {
         include '**/*.txt'
@@ -155,15 +155,15 @@ tasks.register('syncHandouts', Sync) {
     duplicatesStrategy = DuplicatesStrategy.FAIL
 }
 
-// Task Delete: xóa đúng một nhánh output, không xóa source.
+// Delete task: deletes one specific output branch, not sources.
 tasks.register('deleteCopiedDir', Delete) {
     group = 'learning'
-    description = 'Xoa build/lab/copied'
+    description = 'Delete build/lab/copied'
 
     delete(copiedDir)
 }
 
-// Task tổng hợp: yêu cầu Copy và Sync, không yêu cầu Delete.
+// Aggregate task: requires Copy and Sync, does not require Delete.
 tasks.register('prepareHandouts') {
     group = 'learning'
 
@@ -178,43 +178,43 @@ tasks.register('prepareHandouts') {
 }
 ```
 
-Lựa chọn này có chủ đích:
+These choices are intentional:
 
-1. `src/handouts` là đầu vào do người phát triển quản lý. Không task nào ghi hoặc xóa nó.
-2. `copiedDir` và `syncedDir` khác nhau. Hai task không tranh quyền quản lý cùng một thư mục output.
-3. `deleteCopiedDir` chỉ xóa `build/lab/copied`. Nó không phải dependency của `prepareHandouts`.
-4. `DuplicatesStrategy.FAIL` báo lỗi nếu có hai file nguồn trùng đường dẫn đích trong cùng thao tác copy.
-5. Plugin `base` cung cấp task `clean` để dọn build output chung, nhưng ta còn có Delete chuyên dụng để so sánh phạm vi.
+1. `src/handouts` is developer-managed input. No task writes to or deletes it.
+2. `copiedDir` and `syncedDir` are separate. Two tasks do not compete for ownership of the same output directory.
+3. `deleteCopiedDir` deletes only `build/lab/copied`. It is not a dependency of `prepareHandouts`.
+4. `DuplicatesStrategy.FAIL` fails the build if two source files map to the same destination path during copying.
+5. The `base` plugin provides `clean` to wipe overall build outputs, while we also have a targeted `Delete` task to compare scopes.
 
-### 4.2. Chạy bằng Gradle Wrapper
+### 4.2. Running with the Gradle Wrapper
 
-Nếu project đã có Gradle Wrapper, sử dụng nó. Nếu tạo thư mục mới chỉ có các file trên, cần một bản Gradle tương thích cài sẵn để sinh Wrapper lần đầu:
+If the project already has a Gradle Wrapper, use it. If you created a fresh directory with only the files above, you need a pre-installed compatible Gradle version to generate the Wrapper once:
 
 ```bash
 gradle wrapper
 ```
 
-Sau khi tạo `gradlew`, `gradlew.bat` và `gradle/wrapper`, trên Linux/macOS:
+After generating `gradlew`, `gradlew.bat`, and `gradle/wrapper`, on Linux/macOS:
 
 ```bash
 ./gradlew --console=plain prepareHandouts
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat --console=plain prepareHandouts
 ```
 
-Nếu thành công, dòng do **chính task tổng hợp** in ra là:
+If successful, the line printed by the **aggregate task itself** is:
 
 ```text
 [DONE] Handouts prepared
 ```
 
-Các dòng log Gradle bổ sung như tên task, `UP-TO-DATE` hoặc thời gian xử lý thay đổi theo từng lần chạy. Vì `copyHandouts` và `syncHandouts` là hai dependency độc lập, không nên giả định task nào luôn xuất hiện trước task kia trong log.
+Additional Gradle log lines such as task names, `UP-TO-DATE`, or timing vary across runs. Because `copyHandouts` and `syncHandouts` are two independent dependencies, do not assume one always appears before the other in logs.
 
-Kết quả file mong đợi:
+Expected output file tree:
 
 ```text
 build/
@@ -229,11 +229,11 @@ build/
             └── steps.txt
 ```
 
-`draft-work.txt` không được đưa vào vì quy tắc exclude. Các file `welcome.txt` và `steps.txt` vẫn giữ nội dung gốc.
+`draft-work.txt` is omitted due to the exclude rule. `welcome.txt` and `steps.txt` keep their original contents.
 
-### 4.3. Thử xem Copy và Sync đối xử với file cũ như thế nào
+### 4.3. Testing How `Copy` and `Sync` Treat Stale Files
 
-Thêm một file `old.txt` vào **mỗi đích**, không thêm vào nguồn. Trên Linux/macOS:
+Add an `old.txt` file to **each destination**, without adding it to the source. On Linux/macOS:
 
 ```bash
 mkdir -p build/lab/copied build/lab/synced
@@ -242,7 +242,7 @@ printf 'old\n' > build/lab/synced/old.txt
 ./gradlew --console=plain copyHandouts syncHandouts
 ```
 
-Trên Windows PowerShell, viết hai lệnh tạo thư mục riêng để tránh phụ thuộc cú pháp xuống dòng:
+On Windows PowerShell, write two separate directory creation commands to avoid line-ending syntax issues:
 
 ```powershell
 New-Item -ItemType Directory -Force build/lab/copied | Out-Null
@@ -252,58 +252,58 @@ Set-Content build/lab/synced/old.txt -Value old
 .\gradlew.bat --console=plain copyHandouts syncHandouts
 ```
 
-Sau khi các task thực sự xử lý thành công:
+After the tasks actually execute successfully:
 
-| Đường dẫn | Kỳ vọng | Giải thích |
+| Path | Expected | Explanation |
 | --- | --- | --- |
-| `build/lab/copied/old.txt` | Còn | Copy không dọn file dư |
-| `build/lab/synced/old.txt` | Không còn | Sync loại file không thuộc tập nguồn |
-| `build/lab/copied/welcome.txt` | Còn | Nguồn hợp lệ |
-| `build/lab/synced/notes/steps.txt` | Còn | Nguồn hợp lệ và giữ đường dẫn tương đối |
-| `src/handouts/welcome.txt` | Không đổi | Không task nào ghi vào nguồn |
+| `build/lab/copied/old.txt` | Present | `Copy` does not remove extra files |
+| `build/lab/synced/old.txt` | Removed | `Sync` removes files not in the source set |
+| `build/lab/copied/welcome.txt` | Present | Eligible source |
+| `build/lab/synced/notes/steps.txt` | Present | Eligible source with relative path preserved |
+| `src/handouts/welcome.txt` | Unchanged | No task writes into sources |
 
-Có thể tự kiểm tra trên Linux/macOS:
+You can verify on Linux/macOS:
 
 ```bash
 test -f build/lab/copied/old.txt && echo "Copy kept old.txt"
 test ! -e build/lab/synced/old.txt && echo "Sync removed old.txt"
 ```
 
-Nếu đúng, hai dòng do `echo` in ra là:
+If right, the two lines printed by `echo` are:
 
 ```text
 Copy kept old.txt
 Sync removed old.txt
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Test-Path build/lab/copied/old.txt
 Test-Path build/lab/synced/old.txt
 ```
 
-Kết quả dự kiến lần lượt là `True` và `False`. Nếu bạn đã tùy chỉnh script, hãy đọc đường dẫn nguồn và đích thực tế trước khi so sánh.
+The expected results are `True` and `False`, respectively. If you customized the script, inspect the actual source and destination paths before comparing.
 
-**Đây là khác biệt thực hành quan trọng nhất:** khi yêu cầu “đích chứa đúng tập file vừa chọn”, chọn `Sync` và trao cho nó một thư mục đích chuyên dụng. Nếu chỉ muốn thêm/cập nhật một số file mà không xóa file khác, `Copy` là lựa chọn phù hợp hơn.
+**This is the most important practical difference:** when the requirement is "the destination must contain exactly the selected set of files", choose `Sync` and give it a dedicated destination directory. If you only want to add/update certain files without deleting others, `Copy` is the right choice.
 
-### 4.4. Thử task Delete
+### 4.4. Testing the `Delete` Task
 
-Chạy riêng:
+Run separately:
 
 ```bash
 ./gradlew --console=plain deleteCopiedDir
 ```
 
-Task sẽ xóa nhánh `build/lab/copied` nếu tồn tại. Nó **không** xóa `build/lab/synced` và **không** xóa `src/handouts`. Chạy `./gradlew prepareHandouts` sau đó có thể tạo lại nhánh copied từ source.
+The task deletes the `build/lab/copied` branch if it exists. It **does not** delete `build/lab/synced` and **does not** delete `src/handouts`. Running `./gradlew prepareHandouts` afterward regenerates the copied branch from sources.
 
-Một lệnh Delete chỉ an toàn vì trong ví dụ **đích chính xác đã được cố định dưới `build/lab/copied`**. Không được suy luận rằng Delete an toàn với bất kỳ file nào chỉ vì lệnh Gradle chạy thành công.
+A `Delete` command is safe here only because in this example **the exact target is fixed under `build/lab/copied`**. Never infer that `Delete` is safe for any arbitrary file just because a Gradle command ran cleanly.
 
-## 5. Copy: nguồn, đích, đường dẫn tương đối và file trùng tên
+## 5. `Copy`: Sources, Destinations, Relative Paths, and Duplicate Filenames
 
-### 5.1. Nguồn thư mục không bị đưa nguyên tên thư mục vào đích
+### 5.1. Source Directory Name Is Not Included in the Destination by Default
 
-Ví dụ:
+Example:
 
 ```groovy
 tasks.register('copyAssets', Copy) {
@@ -312,35 +312,35 @@ tasks.register('copyAssets', Copy) {
 }
 ```
 
-Nếu nguồn chứa `src/assets/icon.svg` và `src/assets/theme/dark.css`, đích thường chứa `build/assets/icon.svg` và `build/assets/theme/dark.css` — không phải `build/assets/src/assets/icon.svg`. Gradle bảo toàn **đường dẫn tương đối dưới source root** nếu không có quy tắc chuyển đường dẫn bổ sung.
+If the source contains `src/assets/icon.svg` and `src/assets/theme/dark.css`, the destination typically contains `build/assets/icon.svg` and `build/assets/theme/dark.css` — not `build/assets/src/assets/icon.svg`. Gradle preserves **paths relative to the source root** unless extra path-transformation rules are added.
 
-Khi `from` nhận trực tiếp một file, tên file đó được dùng ở đích. Khi `from` nhận nhiều nguồn, chúng được gom theo copy specs và có thể va chạm tên đích.
+When `from` receives a single file directly, that filename is used at the destination. When `from` receives multiple sources, they are combined via copy specs and destination names can collide.
 
-### 5.2. Hai nguồn cùng đường dẫn đích
+### 5.2. Two Sources Mapping to the Same Destination Path
 
-Giả sử:
+Suppose:
 
 ```text
 src/source-a/config.txt
 src/source-b/config.txt
                 |
                 v
-build/combined/config.txt   (xung đột)
+build/combined/config.txt   (conflict)
 ```
 
-Nếu khai báo hai nguồn mà không đưa vào thư mục con riêng, cả hai có thể muốn chiếm đường dẫn `config.txt` ở đích. Một số chiến lược:
+If you declare both sources without putting them into separate subdirectories, both will try to occupy `config.txt` at the destination. Available strategies:
 
-| `DuplicatesStrategy` | Ý nghĩa |
+| `DuplicatesStrategy` | Meaning |
 | --- | --- |
-| `FAIL` | Báo lỗi khi có file nguồn trùng đường dẫn đích |
-| `EXCLUDE` | Bỏ qua bản trùng xuất hiện sau |
-| `INCLUDE` | Cho phép xử lý các bản cùng đường dẫn, kết quả còn phụ thuộc loại đích/thứ tự |
-| `WARN` | Cho phép xử lý nhưng có cảnh báo trùng |
-| `INHERIT` | Nhận quy tắc từ copy spec cha khi có |
+| `FAIL` | Fails the build when source files collide at a destination path |
+| `EXCLUDE` | Skips subsequent duplicate entries |
+| `INCLUDE` | Allows processing entries with the same path; outcome depends on destination type/order |
+| `WARN` | Allows processing while logging a duplicate warning |
+| `INHERIT` | Inherits the rule from the parent copy spec when available |
 
-Với thư mục chứa file thực, không thể đồng thời lưu **hai file khác nhau ở cùng một đường dẫn**. Vì vậy nên chọn `FAIL` để phát hiện lỗi, hoặc tách nguồn vào các thư mục con có tên ổn định. `duplicatesStrategy` giải quyết xung đột **giữa các mục được copy**, không phải chính sách xóa file stale từ lần build trước.
+On a real filesystem directory, **two different files cannot occupy the exact same path** simultaneously. Therefore, choose `FAIL` to catch bugs early, or separate sources into stably named subdirectories. `duplicatesStrategy` resolves conflicts **among items being copied**, not stale-file deletion from prior builds.
 
-### 5.3. Nhiều nguồn và cấu trúc đích con
+### 5.3. Multiple Sources and Nested Destination Structure
 
 ```groovy
 tasks.register('assembleDocs', Copy) {
@@ -357,13 +357,13 @@ tasks.register('assembleDocs', Copy) {
 }
 ```
 
-File Markdown từ `docs/manual` được đặt dưới gốc `build/assembled-docs`; file `LICENSE.txt` từ `docs/legal` được đặt dưới `build/assembled-docs/legal`. Quy tắc `into('legal')` chỉ áp dụng trong nhánh copy spec của `docs/legal`.
+Markdown files from `docs/manual` are placed directly under `build/assembled-docs`; `LICENSE.txt` from `docs/legal` is placed under `build/assembled-docs/legal`. The `into('legal')` rule applies only within the `docs/legal` copy spec branch.
 
-Không nên coi thứ tự viết hai khối `from` là một hợp đồng đủ mạnh để xử lý trùng tên. Nếu hai nguồn có đường dẫn trùng, sửa cấu trúc hoặc đặt chiến lược rõ ràng.
+Do not rely on the declaration order of two `from` blocks as a strong contract for handling name collisions. If two sources have overlapping paths, fix the layout or specify an explicit strategy.
 
-## 6. Sync: nguy cơ xóa dữ liệu và điều kiện sử dụng
+## 6. `Sync`: Data Deletion Risk and Usage Conditions
 
-Cấu hình Sync tối thiểu:
+Minimal `Sync` configuration:
 
 ```groovy
 tasks.register('syncPackage', Sync) {
@@ -374,29 +374,29 @@ tasks.register('syncPackage', Sync) {
 }
 ```
 
-Nếu đích có `welcome.txt` và `custom.js`, còn bộ nguồn được lọc chỉ có `welcome.txt`, thao tác Sync có thể xóa `custom.js` ở đích. File đó không phải nguồn do task quản lý, dù có thể một người từng chép nó vào bằng tay.
+If the destination contains `welcome.txt` and `custom.js`, while the filtered source set contains only `welcome.txt`, `Sync` can delete `custom.js` at the destination. That file is not managed by the task's sources, even if someone copied it there manually.
 
-**Một thư mục Sync phải là vùng output của riêng task**, hoặc phải có quy tắc bảo toàn file đặc biệt được thiết kế và kiểm tra rõ. Không đưa Sync vào một thư mục dùng chung cho:
+**A `Sync` destination must be an output area owned exclusively by that task**, or else have carefully designed and tested preserve rules. Never point `Sync` at a shared directory containing:
 
-- nguồn trong `src/main/resources`;
-- tài liệu nguồn quản lý bằng Git;
-- file người dùng tải lên hoặc chỉnh sửa thủ công;
-- dữ liệu ngoài phạm vi project;
-- output đang được task khác ghi độc lập.
+- sources in `src/main/resources`;
+- source documentation tracked by Git;
+- user-uploaded or manually edited files;
+- data outside the project scope;
+- outputs written independently by another task.
 
-Nếu nguồn của Sync bị thu hẹp (xóa file nguồn, thay đổi `include`/`exclude`), bản mirror có thể bị thu hẹp tương ứng. Đừng dựa vào giả định “nguồn không có file thì Sync chắc chắn không xóa gì”: điều đúng phải được quyết định từ hợp đồng task và quan sát lần chạy thực tế, không từ suy đoán.
+If the `Sync` source shrinks (source files deleted or `include`/`exclude` changed), the mirror shrinks accordingly. Do not rely on assuming "if the source has no files, Sync definitely won't delete anything": true behavior must be verified against the task contract and observed runs, not guesswork.
 
-**Sync không đồng bộ hai chiều.** Nó không gửi file xuất hiện ở đích về lại nguồn, không giải quyết conflict và không thay thế cơ chế backup cho dữ liệu người dùng.
+**`Sync` is not bidirectional.** It does not push files appearing at the destination back to the source, does not resolve conflicts, and does not replace backups for user data.
 
-### 6.1. Tại sao không nên cho Copy và Sync dùng chung đích?
+### 6.1. Why Should `Copy` and `Sync` Not Share the Same Destination?
 
-Giả sử task Copy đưa `preview.txt` vào `build/site`, còn task Sync đưa các file tài liệu khác vào cùng `build/site`. Nếu `preview.txt` không thuộc bộ file nguồn của Sync, lần Sync kế tiếp có thể xóa nó. Kết quả tùy thứ tự hai task, đặc biệt khó dự đoán khi chúng độc lập.
+Suppose a `Copy` task places `preview.txt` into `build/site`, while a `Sync` task places other documentation files into the same `build/site`. Because `preview.txt` is not part of `Sync`'s source set, the next `Sync` run can delete it. The outcome depends on task execution order, making it especially unpredictable when tasks are independent.
 
-Giải pháp: cho từng task một thư mục output riêng rồi tạo một task lắp ghép kết quả có chủ đích; hoặc chuyển mọi nguồn cần có vào **cùng một Sync task** để nó quản lý trọn bộ file mong muốn.
+Solution: give each task its own output directory and create an intentional assembly task; or move all needed sources into **one single `Sync` task** so it manages the complete desired file set.
 
-## 7. Delete: xóa đúng mục tiêu, không tác động vào lúc configuration
+## 7. `Delete`: Deleting Exact Targets, Not Acting During Configuration
 
-Task `Delete` nhận danh sách mục tiêu từ `delete(...)`:
+The `Delete` task takes target paths via `delete(...)`:
 
 ```groovy
 tasks.register('removeScratch', Delete) {
@@ -404,9 +404,9 @@ tasks.register('removeScratch', Delete) {
 }
 ```
 
-Khi chạy `./gradlew removeScratch`, Gradle xóa đường dẫn `build/scratch` được khai báo (cùng các file con nếu nó là thư mục). Nếu đường dẫn không tồn tại, thông thường việc dọn dẹp vẫn hoàn tất mà không cần tạo dữ liệu nguồn.
+When running `./gradlew removeScratch`, Gradle deletes the declared `build/scratch` path (along with child files if it is a directory). If the path does not exist, cleanup still finishes normally without creating source data.
 
-Có thể xóa nhiều nhánh output rõ ràng:
+Multiple explicit output branches can be deleted:
 
 ```groovy
 tasks.register('removeTemporaryOutputs', Delete) {
@@ -417,7 +417,7 @@ tasks.register('removeTemporaryOutputs', Delete) {
 }
 ```
 
-**Ví dụ nguy hiểm — không thực thi:**
+**Dangerous example — do not execute:**
 
 ```groovy
 tasks.register('unsafeDelete', Delete) {
@@ -425,32 +425,32 @@ tasks.register('unsafeDelete', Delete) {
 }
 ```
 
-`projectDir` là thư mục project chứa source và build script; xóa toàn bộ nó có thể làm mất tài liệu không thể tái tạo. Đoạn trên chỉ để nhận diện lỗi thiết kế, tuyệt đối không thêm task này vào dự án thật.
+`projectDir` is the project directory containing sources and build scripts; deleting all of it can destroy unrecoverable files. The snippet above only illustrates a design error—never add such a task to a real project.
 
-Không viết công việc xóa ở cấp cao nhất của `build.gradle`:
+Do not perform deletion at the top level of `build.gradle`:
 
 ```groovy
-// Không nên: thực hiện ngay khi build script được đánh giá.
+// Discouraged: runs immediately when the build script is evaluated.
 delete(layout.buildDirectory.dir('scratch'))
 ```
 
-Lệnh cấp cao nhất có thể thực hiện ngay cả khi bạn chỉ chạy `help`. Task `Delete` đưa công việc vào giai đoạn xử lý task, chỉ chạy khi được chọn hoặc có quan hệ phụ thuộc phù hợp.
+Top-level calls can execute even when you only run `help`. A `Delete` task puts the work into the task execution phase, running only when selected or required by task dependencies.
 
-### 7.1. `Delete` chuyên dụng khác `clean`
+### 7.1. Targeted `Delete` vs. `clean`
 
-Với plugin `base` hoặc Java plugin, `clean` thường xóa **toàn bộ thư mục build output được project quản lý**. Ngược lại, `removeScratch` chỉ xóa `build/scratch`. Nếu muốn dọn một nhánh tạm mà không làm mất báo cáo và artifact khác, task Delete có phạm vi hẹp dễ kiểm soát hơn.
+With the `base` or Java plugin, `clean` typically deletes **the entire project-managed build output directory**. By contrast, `removeScratch` deletes only `build/scratch`. When you want to clear a temporary branch without wiping reports and other artifacts, a narrowly scoped `Delete` task is easier to control.
 
-Không lưu dữ liệu quan trọng duy nhất bên trong `build`, vì cả `clean` lẫn các task dọn output hợp lệ có thể xóa nội dung đó.
+Never store the only copy of important data inside `build`, because both `clean` and valid cleanup tasks can delete its contents.
 
-### 7.2. Không chọn Delete và Copy cùng đích mà thiếu quan hệ thứ tự
+### 7.2. Do Not Target the Same Destination with `Delete` and `Copy` Without Ordering
 
-Nếu chạy một lệnh chọn cả `deleteCopiedDir` và `copyHandouts`, đừng dựa vào thứ tự các tên task trên dòng lệnh để thiết kế kết quả cuối. Hai task độc lập cùng đụng một đường dẫn là một thiết kế dễ lỗi. Khi muốn “xóa rồi sao chép lại”, hãy dùng một chuỗi công việc có quan hệ hợp lệ hoặc lựa chọn `Sync` trong đích chuyên dụng nếu hợp đồng thật là tạo bản mirror.
+If a command invokes both `deleteCopiedDir` and `copyHandouts`, do not rely on the order of task names on the command line to determine the final result. Two independent tasks touching the same path is an error-prone design. When you need "delete then re-copy", use an explicit dependency chain or choose `Sync` on a dedicated destination if the true contract is maintaining a mirror.
 
-Một task bị gắn `finalizedBy` để xóa output cũng cần thận trọng: nếu report vừa tạo đã bị xóa ngay sau task chính, người dùng không còn file để kiểm tra.
+Attaching a `finalizedBy` task that deletes outputs also requires care: if a newly generated report is deleted immediately after the main task, users have no file left to inspect.
 
-## 8. Các kỹ thuật CopySpec nâng cao
+## 8. Advanced `CopySpec` Techniques
 
-### 8.1. Đổi tên bản sao bằng `rename`
+### 8.1. Renaming Copies with `rename`
 
 ```groovy
 tasks.register('renameHandout', Copy) {
@@ -466,11 +466,11 @@ tasks.register('renameHandout', Copy) {
 }
 ```
 
-File nguồn `src/handouts/notes/steps.txt` được sao chép thành `build/lab/renamed/notes/guide.txt`. Thư mục `notes` được giữ; tên file nguồn trong `src` không bị đổi.
+The source file `src/handouts/notes/steps.txt` is copied as `build/lab/renamed/notes/guide.txt`. The `notes` folder is kept; the original filename under `src` is not changed.
 
-Đây cũng là **thư mục đích thứ ba độc lập**, không chồng lấn với `copied` và `synced` trong ví dụ chính.
+This also uses an **independent third destination directory**, without overlapping `copied` and `synced` from the main example.
 
-### 8.2. Can thiệp từng file bằng `eachFile`
+### 8.2. Per-File Customization with `eachFile`
 
 ```groovy
 tasks.register('copyWithDetails', Copy) {
@@ -488,26 +488,26 @@ tasks.register('copyWithDetails', Copy) {
 }
 ```
 
-`eachFile` phù hợp khi quyết định dựa trên từng mục, ví dụ đổi tên hoặc đường dẫn tương đối. Nếu chỉ muốn đổi tên đơn giản, `rename` dễ đọc hơn. Chỉ cấu hình một chiến lược rõ ràng khi kết hợp `rename`, `eachFile` và `duplicatesStrategy` vì chúng có thể cùng ảnh hưởng một đường dẫn đích.
+`eachFile` is suitable when decisions depend on each entry, such as renaming or changing its relative path. For simple renaming, `rename` is easier to read. Always specify a clear strategy when combining `rename`, `eachFile`, and `duplicatesStrategy`, since they can all affect the same destination path.
 
-### 8.3. Biến đổi nội dung tài nguyên
+### 8.3. Transforming Resource Contents
 
-CopySpec cũng có thể lọc/thay thế nội dung văn bản bằng `filter` hoặc `expand`. Điều này khác với bản sao byte-for-byte: output đã qua biến đổi có thể không còn giống nguồn.
+`CopySpec` can also filter/substitute text contents using `filter` or `expand`. This differs from a byte-for-byte copy: transformed outputs may no longer match the source bytes.
 
-Thực hành an toàn đòi hỏi phân biệt file văn bản và file nhị phân, chỉ rõ encoding khi cần và không nhúng token/mật khẩu thật vào file được đóng gói. Nếu một file mẫu được sinh từ cấu hình, hãy bảo đảm những giá trị cấu hình ảnh hưởng output được Gradle biết đến và xử lý phù hợp.
+Safe practice requires distinguishing text files from binary files, specifying encoding when needed, and never embedding real tokens/passwords into packaged files. If a template file is generated from configuration values, ensure those influencing values are known and properly tracked as task inputs by Gradle.
 
-## 9. Copy và Sync trong quy trình tài nguyên Java
+## 9. `Copy` and `Sync` in the Java Resource Pipeline
 
-Java plugin đã có sẵn task phục vụ sao chép tài nguyên:
+The Java plugin already includes tasks for copying resources:
 
 ```text
 src/main/resources ----> processResources ----> build/resources/main
 src/test/resources ----> processTestResources -> build/resources/test
 ```
 
-Vì thế, với project Java thông thường, không cần tự tạo một task Copy để làm lại toàn bộ hành vi chuẩn của `processResources`. Nếu muốn bổ sung nguồn tài nguyên khác, có thể cấu hình task xử lý resource.
+Thus, in a standard Java project, there is no need to write your own `Copy` task to reimplement all standard behavior of `processResources`. To add another resource source, configure the existing resource-processing task.
 
-Trong **một project Java riêng**, ví dụ có `shared-resources/labels.txt`:
+In **a separate Java project**, for example with `shared-resources/labels.txt`:
 
 ```groovy
 plugins {
@@ -521,11 +521,11 @@ tasks.named('processResources', Copy) {
 }
 ```
 
-Khối này bổ sung các file văn bản từ `shared-resources` vào output resource của `main`; nó không xóa `src/main/resources` theo quy ước. Khi chạy `classes`, resource tương ứng thường nằm ở `build/resources/main/labels.txt`.
+This block adds text files from `shared-resources` into `main`'s resource output; by convention it does not remove `src/main/resources`. When running `classes`, the corresponding resource will typically be at `build/resources/main/labels.txt`.
 
-Java 17 có thể đọc file đó qua classpath:
+Java 17 can read that file from the classpath:
 
-**File `src/main/java/demo/ResourceDemo.java`:**
+**`src/main/java/demo/ResourceDemo.java`:**
 
 ```java
 package demo;
@@ -553,39 +553,39 @@ public final class ResourceDemo {
 }
 ```
 
-**File `shared-resources/labels.txt`:**
+**`shared-resources/labels.txt`:**
 
 ```text
 Gradle resources ready
 ```
 
-Sau khi cấu hình Java plugin, chuẩn bị JDK 17 phù hợp và dùng Gradle Wrapper:
+With the Java plugin configured, a matching JDK 17 ready, and using the Gradle Wrapper:
 
 ```bash
 ./gradlew classes
 java -cp "build/classes/java/main:build/resources/main" demo.ResourceDemo
 ```
 
-Trên Windows PowerShell, ký tự ngăn cách classpath là dấu chấm phẩy:
+On Windows PowerShell, the classpath separator is a semicolon:
 
 ```powershell
 .\gradlew.bat classes
 java -cp "build\classes\java\main;build\resources\main" demo.ResourceDemo
 ```
 
-Stdout do chương trình Java tạo:
+Stdout produced by the Java program:
 
 ```text
 Gradle resources ready
 ```
 
-Cần phân biệt: `processResources` đưa file vào **output của main source set**, còn mã Java đọc theo classpath. Không dựa vào `Path.of("src/main/resources/...")` khi chạy ứng dụng đã đóng gói; resource có thể nằm bên trong JAR.
+Note the distinction: `processResources` places files into **the main source set's output**, while Java code loads them from the classpath. Do not rely on `Path.of("src/main/resources/...")` when running a packaged application; resources may live inside a JAR.
 
-Không dùng task `Sync` để đồng bộ ngược vào `src/main/resources`. Đó là thư mục **nguồn**, không phải thư mục output do task được phép xóa file thừa. Nếu cần sinh resource, nên tạo trong vùng `build/generated` rồi kết nối đầu ra của task tạo file với `processResources` bằng quan hệ input/output phù hợp.
+Never use a `Sync` task to synchronize back into `src/main/resources`. That is a **source** directory, not a task output directory where extra files may be deleted. If you need generated resources, produce them under `build/generated` and connect the generator task's output to `processResources` using proper input/output relationships.
 
-## 10. Task graph, provider và theo dõi file
+## 10. Task Graph, Providers, and File Tracking
 
-Việc khai báo task không tự chạy nó. Khi cấu hình:
+Declaring a task does not run it. When configuring:
 
 ```groovy
 tasks.register('packageHandouts') {
@@ -596,13 +596,13 @@ tasks.register('packageHandouts') {
 }
 ```
 
-task `packageHandouts` yêu cầu Gradle xử lý `copyHandouts` trước. `dependsOn` mô tả **quan hệ công việc**, nhưng không tự mô tả mọi file consumer sử dụng. Nếu `packageHandouts` thật sự đọc một file output, task còn nên khai báo input tương ứng và kết nối với output producer để Gradle theo dõi thay đổi.
+the `packageHandouts` task tells Gradle to execute `copyHandouts` first. `dependsOn` expresses **task ordering/work dependency**, but does not by itself describe all files consumed. If `packageHandouts` actually reads an output file, it should also declare the corresponding input and wire to the producer's output so Gradle tracks changes.
 
-Các giá trị `copiedDir` và `syncedDir` trong ví dụ chính đến từ `layout.buildDirectory.dir(...)`, tức provider của thư mục thuộc build output. Dùng `ProjectLayout` tốt hơn nối chuỗi path tùy ý vì build directory có thể được cấu hình khác mặc định.
+`copiedDir` and `syncedDir` in the main example come from `layout.buildDirectory.dir(...)`, which returns a Provider for a directory under the build output. Using `ProjectLayout` is better than arbitrary string path concatenation because the build directory can be configured to a non-default location.
 
-Để hai task cùng ghi một file hoặc một thư mục mà không có quan hệ rõ ràng là **overlapping output**. Điều này khiến Gradle khó đánh giá up-to-date/cache và có thể sinh kết quả không xác định. Vì vậy các task trong bài thực hành dùng hai output độc lập, còn task đổi tên dùng nhánh `lab/renamed` riêng.
+Letting two tasks write to the same file or directory without a clear ownership boundary creates **overlapping outputs**. This hampers Gradle's up-to-date/cache evaluation and can produce nondeterministic results. That is why the lab tasks use two independent outputs, while the rename task uses its own `lab/renamed` branch.
 
-Các lệnh chẩn đoán:
+Diagnostic commands:
 
 ```bash
 ./gradlew --console=plain tasks --all
@@ -611,73 +611,73 @@ Các lệnh chẩn đoán:
 ./gradlew --console=plain --info syncHandouts
 ```
 
-`--dry-run` chỉ hiển thị kế hoạch task, **không thực hiện copy hoặc xóa**. `--info` giúp tìm nguyên nhân task được chạy/bỏ qua. Việc task báo `UP-TO-DATE` có thể là tối ưu hợp lệ khi input/output không đổi; không nên ép mọi task chạy lại chỉ để thấy dòng log.
+`--dry-run` only prints the task execution plan **without copying or deleting anything**. `--info` helps trace why a task ran or was skipped. A task reporting `UP-TO-DATE` can be a valid optimization when inputs/outputs are unchanged; do not force every task to re-run just to see log lines.
 
-Không nên tự suy ra từ `--build-cache` rằng mọi Copy/Sync đều `FROM-CACHE`: chỉ task hỗ trợ caching và có cache hit theo chính sách phù hợp mới khôi phục được output. Build cache và up-to-date check là hai cơ chế khác nhau.
+Do not assume from `--build-cache` that every `Copy`/`Sync` will report `FROM-CACHE`: only cacheable tasks with a matching cache hit under applicable policies restore outputs from cache. Build cache and up-to-date checks are separate mechanisms.
 
-## 11. Checklist an toàn trước khi dùng Sync và Delete trong dự án thật
+## 11. Safety Checklist Before Using `Sync` and `Delete` in Real Projects
 
-1. **Xác nhận source và output.** Source như `src`, tài liệu và file trong Git không được coi là vùng output có thể xóa tùy tiện.
-2. **Kiểm tra đường dẫn đích.** Đọc `into(...)` hoặc `delete(...)`; bảo đảm đích nằm dưới một nhánh output chuyên dụng và không phải root project, home directory hay nguồn.
-3. **Không đặt dữ liệu không thể phục hồi trong đích Sync.** Mọi file trong đích phải thuộc quyền quản lý của thao tác đồng bộ.
-4. **Kiểm tra pattern.** `include`, `exclude` và `rename` quyết định những file nào được chọn và do đó file nào có nguy cơ bị loại ở đích.
-5. **Kiểm tra các task cùng ghi đích.** Không cho Copy, Sync và Delete độc lập tác động cùng một thư mục trong cùng task graph mà không thiết kế rõ trách nhiệm và thứ tự.
-6. **Thử trên dữ liệu giả.** Vùng `build/lab` của bài thực hành là nơi phù hợp để xác minh hành vi với file `old.txt`.
-7. **Không lạm dụng lệnh dry-run như kiểm chứng dữ liệu.** Dry-run chỉ cho biết kế hoạch; cần chạy thật ở vùng an toàn rồi kiểm tra output.
-8. **Sử dụng backup nếu đích không thể tái tạo.** Tác vụ xóa là thao tác có tác động thực, có thể không khôi phục được qua Gradle.
-9. **Không xóa ở configuration phase.** Tác vụ dọn dẹp phải được đăng ký và xử lý như task, không chạy ngay khi đánh giá build script.
-10. **Cẩn trọng với symlink và đường dẫn do tham số tạo.** Không giả định path có vẻ thuộc `build` luôn được xử lý an toàn khi có liên kết tượng trưng hoặc đường dẫn đã cấu hình lại; xem xét môi trường thực và quyền truy cập.
+1. **Verify sources vs. outputs.** Sources such as `src`, documentation, and Git-tracked files must never be treated as disposable output areas.
+2. **Inspect destination paths.** Check `into(...)` or `delete(...)`; verify the destination sits under a dedicated output branch and is not the project root, home directory, or source folder.
+3. **Never place unrecoverable data in a `Sync` destination.** Every file in the destination must be owned by the sync operation.
+4. **Verify patterns.** `include`, `exclude`, and `rename` determine which files are selected and therefore which files risk being deleted at the destination.
+5. **Check tasks writing to the same destination.** Never allow independent `Copy`, `Sync`, and `Delete` tasks to touch the same directory in the same task graph without clearly designed ownership and ordering.
+6. **Test on dummy data.** The `build/lab` area in the hands-on lab is an appropriate place to verify behavior with `old.txt`.
+7. **Do not treat `--dry-run` as data verification.** Dry-run only shows the plan; execute in a safe area and inspect actual outputs.
+8. **Use backups if the target is not regenerable.** Deletion is a real filesystem mutation that Gradle cannot undo.
+9. **Never delete during the configuration phase.** Cleanup actions must be registered and executed as tasks, not run when the build script is evaluated.
+10. **Watch out for symlinks and parameterized paths.** Do not assume a path looking like it's under `build` is always safe when symlinks or reconfigured paths are involved; check the actual environment and permissions.
 
-## 12. Lỗi phổ biến và hướng khắc phục
+## 12. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| Copy không có file đích | Sai source root hoặc bộ lọc chọn rỗng | Kiểm tra `from`, `include`, `exclude` và file nguồn |
-| File `.png` không được đưa vào output | Chỉ include `**/*.txt` | Bổ sung pattern đúng với nhu cầu |
-| File cũ vẫn còn sau Copy | Copy không dọn file dư | Dùng Sync với thư mục mirror riêng nếu cần |
-| File tự tạo ở đích biến mất sau Sync | Không có trong tập file đồng bộ | Đừng lưu dữ liệu người dùng trong đích Sync |
-| File nguồn bị thay đổi ngoài ý muốn | Task khác đang ghi vào nguồn hoặc đích trùng nguồn | Tách input/output, kiểm tra toàn bộ task graph |
-| Delete không làm gì | Đường dẫn mục tiêu không tồn tại hoặc task không được chọn | Kiểm tra tên task, đường dẫn và trạng thái |
-| Delete xóa quá rộng | Mục tiêu là thư mục cha/root hoặc path bị suy diễn sai | Dùng đường dẫn output hẹp, kiểm tra trước khi chạy |
-| Duplicate path gây lỗi | Nhiều nguồn muốn tạo cùng tên đích | Đặt `FAIL` rồi đổi tên hoặc nested `into` |
-| Chạy `--dry-run` mà không thấy file mới | Chế độ này không thực hiện action | Bỏ dry-run, chạy thật ở vùng thử |
-| Copy và Sync cùng đích cho kết quả không ổn định | Chồng lấn output, thiếu quan hệ task | Tách đích và phân định task sở hữu |
-| Task lần hai `UP-TO-DATE` | Đầu vào/đầu ra vẫn hợp lệ | Đây thường là tối ưu đúng, không phải lỗi |
-| Resource Java đọc được trong IDE nhưng không có trong JAR | Dùng đường dẫn nguồn thay vì classpath hoặc thiếu cấu hình `processResources` | Kiểm tra `build/resources/main` và JAR |
-| `clean` làm mất file cần giữ | Lưu file duy nhất trong `build` | Đưa file nguồn sang nơi quản lý dài hạn |
-| Source bị Sync xóa mất | Đặt `into` nhầm vào thư mục nguồn | Không bao giờ Sync vào `src`; hạn chế đích về build output |
+| `Copy` produces no destination files | Wrong source root or filter selects nothing | Check `from`, `include`, `exclude`, and source files |
+| `.png` files missing from output | Only included `**/*.txt` | Add the needed pattern |
+| Old files remain after `Copy` | `Copy` does not clean extra files | Use `Sync` with a dedicated mirror directory if needed |
+| Manually created file at destination vanishes after `Sync` | Not in the synchronized source set | Do not store user data inside a `Sync` destination |
+| Source files modified unexpectedly | Another task writes into sources or destination overlaps sources | Separate inputs/outputs, inspect the entire task graph |
+| `Delete` does nothing | Target path does not exist or task was not selected | Verify task name, path, and execution state |
+| `Delete` deletes too broadly | Target is a parent/root folder or path was miscomputed | Narrow to a specific output path, verify before running |
+| Duplicate path causes failure | Multiple sources map to the same destination name | Set `FAIL`, then rename or use nested `into` |
+| Running `--dry-run` creates no new files | Dry-run mode does not execute task actions | Remove `--dry-run`, run in a safe test area |
+| `Copy` and `Sync` on the same destination give flaky results | Overlapping outputs, missing task ordering | Separate destinations and define task ownership |
+| Task reports `UP-TO-DATE` on second run | Inputs/outputs are still valid | This is usually the right optimization, not an error |
+| Java resource works in IDE but missing from JAR | Loaded via source path instead of classpath, or missing `processResources` config | Check `build/resources/main` and JAR contents |
+| `clean` deletes files you needed to keep | Stored unique files inside `build` | Move source files to a permanently managed location |
+| Sources wiped out by `Sync` | `into` pointed to a source folder by mistake | Never `Sync` into `src`; restrict destinations to build outputs |
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-**Bài tập A — đọc kết quả file stale.** Sau lần chạy `prepareHandouts`, tạo `old.txt` trong hai thư mục copied và synced như mục 4. Dự đoán kết quả rồi chạy lại hai task. Vì sao không nên đưa file tự viết vào đích Sync?
+**Exercise A — Observing stale files.** After running `prepareHandouts`, create `old.txt` in both the copied and synced directories as in section 4. Predict the outcome, then re-run both tasks. Why should you never put manually authored files inside a `Sync` destination?
 
-**Bài tập B — thay bộ lọc.** Thêm `src/handouts/notes/draft-private.txt`. Chạy `prepareHandouts`. File này có xuất hiện trong output không? Giải thích kết hợp `include '**/*.txt'` và `exclude '**/draft-*'`.
+**Exercise B — Changing filters.** Add `src/handouts/notes/draft-private.txt`. Run `prepareHandouts`. Does this file appear in the outputs? Explain how `include '**/*.txt'` and `exclude '**/draft-*'` interact.
 
-**Bài tập C — thử đổi tên.** Thêm task `renameHandout` ở mục 8 rồi chạy. Tìm `build/lab/renamed/notes/guide.txt`. File nguồn `steps.txt` còn ở đâu, và vì sao?
+**Exercise C — Trying rename.** Add the `renameHandout` task from section 8 and run it. Locate `build/lab/renamed/notes/guide.txt`. Where is the source file `steps.txt` now, and why?
 
-**Bài tập D — phân biệt Delete và clean.** Chạy `deleteCopiedDir`, xác nhận vùng synced còn. Sau đó dùng `clean` và quan sát nhánh output nào còn. Giải thích vì sao `clean` có phạm vi rộng hơn trong ví dụ có plugin `base`.
+**Exercise D — Distinguishing `Delete` and `clean`.** Run `deleteCopiedDir` and verify the synced area remains. Then run `clean` and observe which output branches remain. Explain why `clean` has a broader scope in this example with the `base` plugin.
 
-**Bài tập E — xung đột nhiều nguồn.** Tạo hai nguồn có `config.txt` và một Copy task gom chúng chung vào `build/lab/combined`. Dùng `DuplicatesStrategy.FAIL` để quan sát lỗi, rồi sửa bằng nested `into('source-a')`/`into('source-b')`.
+**Exercise E — Multi-source conflict.** Create two sources containing `config.txt` and a `Copy` task combining both into `build/lab/combined`. Use `DuplicatesStrategy.FAIL` to observe the error, then fix it with nested `into('source-a')`/`into('source-b')`.
 
-**Bài tập F — task graph.** Chạy `prepareHandouts --dry-run`. Vì sao `copyHandouts` và `syncHandouts` đều được chọn nhưng `deleteCopiedDir` không được chọn? Liệu bạn có thể dự đoán chắc chắn thứ tự giữa Copy và Sync chỉ từ script không?
+**Exercise F — Task graph.** Run `prepareHandouts --dry-run`. Why are both `copyHandouts` and `syncHandouts` selected while `deleteCopiedDir` is not? Can you reliably predict the execution order between `Copy` and `Sync` from the script alone?
 
-**Bài tập G — Java resources.** Trong một project Java khác, tạo `shared-resources/labels.txt`, cấu hình `processResources` và chạy `classes`. Kiểm tra file trong `build/resources/main`, rồi chạy lớp Java 17 ở mục 9 và đọc stdout.
+**Exercise G — Java resources.** In a separate Java project, create `shared-resources/labels.txt`, configure `processResources`, and run `classes`. Verify the file in `build/resources/main`, then run the Java 17 class from section 9 and check stdout.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao Copy không đủ khi yêu cầu “đích phải giống chính xác tập file nguồn”?
-2. Sync xử lý file chỉ có ở đích ra sao? Điều gì khiến nó nguy hiểm hơn Copy?
-3. Delete nhận mục tiêu bằng API nào? Có cần khai báo nguồn không?
-4. `from('src/handouts')` có tự đưa tên thư mục `src/handouts` vào đường dẫn output không?
-5. Bộ lọc `include` và `exclude` tương tác thế nào?
-6. `DuplicatesStrategy.FAIL` kiểm tra trùng từ nguồn hay xóa file stale ở đích?
-7. Đặt `into('legal')` trong nested `from` khác gì `into` ở mức task?
-8. `rename` đổi tên bản gốc hay bản sao?
-9. Vì sao không nên sử dụng một thư mục output chung cho nhiều task Copy/Sync độc lập?
-10. `--dry-run` cho biết điều gì và không xác minh được điều gì?
-11. Với Java plugin, task nào xử lý resource của `main`?
-12. Vì sao resource nên đọc từ classpath khi chương trình được đóng gói?
-13. Khi nào dùng Delete hẹp, khi nào dùng `clean`?
-14. Việc xóa output có đồng nghĩa file trong Git hoặc thư mục nguồn cũng bị xóa không? Khi nào cấu hình sai có thể gây ra tình huống đó?
+1. Why is `Copy` insufficient when the requirement is "the destination must match the source file set exactly"?
+2. How does `Sync` treat files that exist only at the destination? What makes it riskier than `Copy`?
+3. Which API does `Delete` use to specify targets? Does it require declaring sources?
+4. Does `from('src/handouts')` automatically include the `src/handouts` folder name in the output path?
+5. How do `include` and `exclude` filters interact?
+6. Does `DuplicatesStrategy.FAIL` detect collisions across sources or delete stale files at the destination?
+7. How does placing `into('legal')` inside a nested `from` differ from `into` at the task level?
+8. Does `rename` rename the original file or the copy?
+9. Why should multiple independent `Copy`/`Sync` tasks not share one output directory?
+10. What does `--dry-run` show and what can it not verify?
+11. With the Java plugin, which task processes `main` resources?
+12. Why should resources be read from the classpath once an application is packaged?
+13. When should you use a targeted `Delete` versus `clean`?
+14. Does deleting build outputs mean files in Git or source directories are also deleted? When can a misconfiguration cause that?
 
-**Ghi nhớ:** `Copy` **thêm/cập nhật file được chọn nhưng giữ file dư**, `Sync` **làm mới thư mục đích chuyên dụng và có thể xóa file dư**, `Delete` **xóa đúng đường dẫn mục tiêu**. Hãy luôn tách nguồn khỏi output, quản lý một đích bằng một trách nhiệm rõ ràng, khai báo bộ lọc và dependency minh bạch, rồi xác minh trên file thực tế trước khi dùng thao tác xóa trong dự án quan trọng.
+**Remember:** `Copy` **adds/updates selected files while keeping extra files**, `Sync` **refreshes a dedicated destination directory and can delete extra files**, and `Delete` **deletes the exact target paths**. Always keep sources separate from outputs, assign each destination a single clear owner, declare filters and dependencies transparently, and verify on real files before running deletion operations in an important project.

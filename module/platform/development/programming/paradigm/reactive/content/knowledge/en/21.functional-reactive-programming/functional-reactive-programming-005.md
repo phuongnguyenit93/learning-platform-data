@@ -1,16 +1,16 @@
-# Đọc đồng thời nhiều giá trị phụ thuộc và lỗi cập nhật trung gian
+# Concurrent Reads of Dependent Values and Intermediate Update Glitches
 
-Trong lập trình phản ứng hàm (Functional Reactive Programming — FRP), một giá trị có thể được xem là kết quả của những giá trị đầu vào thay đổi theo thời gian. Ví dụ, màn hình tổng quan cần thông tin người dùng, quyền truy cập và cấu hình hiển thị; một báo giá phụ thuộc vào giá sản phẩm và mức giảm giá; trạng thái đơn hàng phụ thuộc vào nhiều nguồn sự kiện.
+In Functional Reactive Programming (FRP), a value can be viewed as the result of time-varying inputs. For example, a dashboard needs user profile information, access permissions, and display settings; a quote depends on product price and discount rate; an order's state depends on multiple event sources.
 
-Khi các giá trị đến từ nhiều Publisher, ứng dụng cần kết hợp chúng để tạo một kết quả mới. Project Reactor cung cấp các toán tử như `Mono.zip` và `Flux.combineLatest` cho việc này. Tuy nhiên, cách kết hợp ảnh hưởng trực tiếp đến tính nhất quán của kết quả. Một pipeline có thể phát ra trạng thái trung gian được tính từ một giá trị mới và một giá trị cũ, dù từng nguồn riêng lẻ đều phát dữ liệu đúng.
+When values come from multiple Publishers, an application must combine them to produce a new result. Project Reactor provides operators such as `Mono.zip` and `Flux.combineLatest` for this purpose. However, how they are combined directly affects result consistency. A pipeline can emit an intermediate state computed from one new value and one old value, even though each individual source emits valid data.
 
-Bài học này phân biệt việc đọc đồng thời các nguồn độc lập với việc kết hợp các luồng thay đổi liên tục, giải thích vì sao cập nhật trung gian xuất hiện và trình bày cách giữ tính nhất quán khi nhiều giá trị thuộc cùng một thay đổi nghiệp vụ.
+This lesson distinguishes concurrently reading independent sources from combining continuously changing streams, explains why intermediate updates appear, and shows how to maintain consistency when multiple values belong to the same business change.
 
-Các kiểu `UserProfile`, `Permission`, `Dashboard`, `Price`, `Discount`, `Quote` và các client trong ví dụ là kiểu miền minh họa do ứng dụng định nghĩa.
+The types `UserProfile`, `Permission`, `Dashboard`, `Price`, `Discount`, `Quote`, and the clients in the examples are illustrative domain types defined by the application.
 
-## 1. Kết hợp nhiều nguồn độc lập bằng Mono.zip
+## 1. Combining Independent Sources with Mono.zip
 
-Một trường hợp phổ biến là tải một lần nhiều dữ liệu độc lập để tạo một kết quả tổng hợp. Ví dụ, màn hình tổng quan cần hồ sơ người dùng và danh sách quyền. Hai yêu cầu không phụ thuộc kết quả của nhau nên có thể được đăng ký cùng lúc:
+A common scenario is loading multiple independent pieces of data once to create an aggregated result. For example, a dashboard needs a user profile and a permission set. Since the two requests do not depend on each other's results, they can be subscribed to concurrently:
 
 ~~~java
 record Dashboard(UserProfile profile, Set<Permission> permissions) {}
@@ -23,9 +23,9 @@ Mono<Dashboard> dashboard =
     );
 ~~~
 
-`Mono.zip` đăng ký các nguồn Mono và đợi mỗi nguồn phát một giá trị. Khi đã có đủ giá trị, hàm kết hợp tạo một `Dashboard`. Với các client reactive như WebClient hoặc R2DBC, mỗi yêu cầu thường bắt đầu khi được subscribe và có thể tiến hành bất đồng bộ cùng lúc; pipeline không cần chờ yêu cầu thứ nhất hoàn tất rồi mới bắt đầu yêu cầu thứ hai.
+`Mono.zip` subscribes to the source Monos and waits for each source to emit one value. Once all values are available, the combinator creates a `Dashboard`. With reactive clients such as WebClient or R2DBC, each request typically begins upon subscription and can proceed asynchronously in parallel; the pipeline does not need to wait for the first request to finish before starting the second.
 
-Việc zip subscribe các nguồn không có nghĩa Reactor tự tạo một thread riêng cho từng nguồn. Nếu một nguồn gọi API chặn, nó có thể chặn luồng đang subscribe trước khi nguồn tiếp theo được đăng ký. Hãy chuyển từng lời gọi chặn sang scheduler phù hợp:
+The fact that zip subscribes to sources does not mean Reactor automatically creates a separate thread for each source. If a source makes a blocking call, it can block the subscribing thread before the next source is subscribed. Offload each blocking call to an appropriate scheduler:
 
 ~~~java
 import java.util.Set;
@@ -45,11 +45,11 @@ Mono<Set<Permission>> permissions = Mono.fromCallable(
 Mono<Dashboard> dashboard = Mono.zip(profile, permissions, Dashboard::new);
 ~~~
 
-Với API reactive không chặn, thường không cần thêm scheduler chỉ để gọi zip. Chọn scheduler theo đặc tính của nguồn và công việc, không xem nó là cơ chế tạo tính nhất quán dữ liệu.
+With non-blocking reactive APIs, adding a scheduler just for zip is usually unnecessary. Choose schedulers based on source and workload characteristics, not as a mechanism for creating data consistency.
 
-Hàm kết hợp nên là hàm thuần: nhận các giá trị đầu vào và tạo kết quả, không thực hiện thêm I/O hoặc thay đổi trạng thái dùng chung. Điều này làm kết quả dễ dự đoán và kiểm thử.
+The combinator function should be pure: it accepts input values and produces a result without performing additional I/O or mutating shared state. This makes outcomes predictable and easy to test.
 
-Nếu nguồn thứ hai cần kết quả của nguồn thứ nhất, hai nguồn không độc lập và không nên ghép bằng zip chỉ để biểu diễn quan hệ phụ thuộc. Dùng `flatMap`:
+If the second source needs the result of the first source, the two sources are not independent and should not be joined with zip just to express a dependency. Use `flatMap`:
 
 ~~~java
 Mono<OrderDetails> details =
@@ -60,19 +60,19 @@ Mono<OrderDetails> details =
         );
 ~~~
 
-Ở đây, yêu cầu tải khách hàng chỉ có thể được tạo sau khi đã biết customerId từ đơn hàng. `flatMap` thể hiện đúng quan hệ tuần tự đó.
+Here, the request to load the customer can only be constructed after obtaining customerId from the order. `flatMap` properly expresses that sequential dependency.
 
-### Đọc đồng thời không đồng nghĩa với một snapshot giao dịch
+### Concurrent reads do not imply a transactional snapshot
 
-Dù hai Mono được subscribe cùng lúc, điều đó không bảo đảm chúng đọc cùng một phiên bản dữ liệu ở cơ sở dữ liệu. Ví dụ, hồ sơ người dùng có thể được đọc trước khi một giao dịch cập nhật quyền hoàn tất, trong khi danh sách quyền được đọc sau giao dịch. Kết quả zip khi ấy hợp lệ theo từng nguồn nhưng không nhất thiết là một snapshot nhất quán.
+Even if two Monos are subscribed to concurrently, that does not guarantee they read the same data version in the database. For example, the user profile might be read before a permission-update transaction commits, while the permission list is read after the transaction. The zipped result is then valid per source, yet not necessarily a consistent snapshot.
 
-Nếu nghiệp vụ yêu cầu tất cả giá trị thuộc cùng một snapshot, cần bảo đảm ở tầng dữ liệu: dùng một truy vấn tổng hợp, một transaction với isolation phù hợp, một snapshot/version chung hoặc API trả về toàn bộ trạng thái trong một phản hồi. `Mono.zip` chỉ kết hợp các kết quả; nó không tạo transaction phân tán giữa các nguồn.
+If business rules require all values to belong to the same snapshot, this must be guaranteed at the data layer: use a single combined query, a transaction with appropriate isolation, a shared snapshot/version, or an API returning the full state in one response. `Mono.zip` only combines results; it does not create a distributed transaction across sources.
 
-## 2. Kết hợp các giá trị thay đổi liên tục bằng Flux.combineLatest
+## 2. Combining Continuously Changing Values with Flux.combineLatest
 
-Với các nguồn phát cập nhật liên tục, một lần đọc đơn lẻ không đủ. Ví dụ, giá sản phẩm và mức giảm giá đều thay đổi theo thời gian. Mỗi khi một nguồn phát giá trị mới, ứng dụng muốn tính lại báo giá dựa trên giá trị mới nhất của cả hai nguồn.
+For sources emitting continuous updates, a single read is insufficient. For example, product price and discount rate both change over time. Whenever either source emits a new value, the application wants to recompute the quote based on the latest values of both sources.
 
-`Flux.combineLatest` lưu giá trị gần nhất của từng nguồn. Khi tất cả nguồn đã phát ít nhất một giá trị, mỗi lần một nguồn phát cập nhật mới, toán tử kết hợp giá trị mới đó với giá trị gần nhất của các nguồn còn lại.
+`Flux.combineLatest` stores the latest value from each source. Once all sources have emitted at least one value, whenever a source emits a new update, the operator combines that new value with the most recent values from the remaining sources.
 
 ~~~java
 record Price(BigDecimal amount) {}
@@ -88,27 +88,27 @@ Flux<Quote> quotes = Flux.combineLatest(
 );
 ~~~
 
-Giả sử giá ban đầu là 100 và tỷ lệ giảm là 10%, báo giá là 90. Khi giá thay đổi thành 120, `combineLatest` lập tức tính lại bằng giá mới và mức giảm gần nhất. Khi mức giảm tiếp tục thay đổi thành 15%, toán tử lại tính báo giá với mức giảm mới.
+Suppose the initial price is 100 and the discount rate is 10%, yielding a quote of 90. When the price changes to 120, `combineLatest` immediately recomputes using the new price and the latest discount. When the discount subsequently changes to 15%, the operator recomputes the quote with the new discount.
 
-Đặc điểm quan trọng:
+Key characteristics:
 
-- Toán tử cần ít nhất một giá trị ban đầu từ mỗi nguồn trước khi có thể tạo kết quả.
-- Sau khi đã có giá trị ban đầu, mỗi lần một nguồn phát cập nhật đều có thể tạo một kết quả mới.
-- Giá trị của nguồn không phát cập nhật được giữ làm giá trị mới nhất cho lần kết hợp tiếp theo.
-- Toán tử không yêu cầu các nguồn phát cùng tốc độ hoặc cùng số lượng phần tử.
+- The operator requires at least one initial value from each source before it can produce a result.
+- Once initial values are present, each update emitted by any source can produce a new result.
+- Values from sources that did not emit an update are retained as the latest values for subsequent combinations.
+- The operator does not require sources to emit at the same rate or the same number of elements.
 
-Đây là hành vi phù hợp cho các giá trị trạng thái độc lập, ví dụ nhiệt độ mới nhất và ngưỡng cảnh báo mới nhất. Nó cũng là nguyên nhân khiến trạng thái trung gian xuất hiện khi nhiều nguồn thực ra đang cùng mô tả một thay đổi nghiệp vụ.
+This behavior suits independent state values, such as the latest temperature and the latest alert threshold. It is also the reason intermediate states appear when multiple sources actually describe parts of the same business change.
 
-## 3. Lỗi cập nhật trung gian (glitch)
+## 3. Intermediate Update Glitches
 
-Một glitch xảy ra khi pipeline phát kết quả từ một tổ hợp giá trị chưa nhất quán về mặt nghiệp vụ. Hiện tượng thường xuất hiện khi một thay đổi logic cần cập nhật nhiều nguồn riêng biệt, nhưng các nguồn phát theo những thời điểm khác nhau.
+A glitch occurs when a pipeline emits a result computed from a combination of values that is inconsistent from a business perspective. This phenomenon commonly appears when a single logical change requires updating multiple separate sources, yet the sources emit at different times.
 
-Giả sử một giao dịch cập nhật đồng thời giá sản phẩm và tỷ lệ giảm:
+Suppose a transaction updates both product price and discount rate simultaneously:
 
-- Trạng thái trước giao dịch: giá 100, giảm 10%.
-- Trạng thái sau giao dịch: giá 120, giảm 15%.
+- Pre-transaction state: price 100, discount 10%.
+- Post-transaction state: price 120, discount 15%.
 
-Ứng dụng lưu giá và mức giảm ở hai Publisher độc lập. Khi giá phát phiên bản mới trước, `combineLatest` có thể tính báo giá bằng giá 120 và mức giảm cũ 10%. Sau đó, khi mức giảm phát phiên bản mới, nó tính lại bằng 120 và 15%.
+The application publishes price and discount on two independent Publishers. When price emits the new version first, `combineLatest` may compute a quote using price 120 and the old discount 10%. Then, when discount emits its new version, it recomputes using 120 and 15%.
 
 ~~~mermaid
 sequenceDiagram
@@ -120,20 +120,20 @@ sequenceDiagram
     P->>C: price = 100
     D->>C: discount = 10%
     C->>U: quote = 90
-    Note over P,D: Một giao dịch cập nhật cả hai giá trị
+    Note over P,D: One transaction updates both values
     P->>C: price = 120
-    C->>U: quote = 108 (trạng thái trung gian)
+    C->>U: quote = 108 (intermediate state)
     D->>C: discount = 15%
-    C->>U: quote = 102 (trạng thái cuối)
+    C->>U: quote = 102 (final state)
 ~~~
 
-Báo giá 108 không phải kết quả của giao dịch trước hoặc sau. Nó là kết quả của hai phiên bản khác nhau. Nếu downstream hiển thị ngay, gửi thông báo hoặc ghi kết quả ra hệ thống khác, trạng thái trung gian có thể bị hiểu nhầm là một kết quả nghiệp vụ hợp lệ.
+The quote of 108 is neither the pre-transaction nor the post-transaction result. It is the result of mixing two different versions. If downstream displays it immediately, sends a notification, or writes it to another system, the intermediate state can be mistaken for a valid business outcome.
 
-Đây không phải lỗi tính toán của `combineLatest`. Toán tử thực hiện đúng hợp đồng: mỗi khi một nguồn thay đổi, nó kết hợp giá trị mới với giá trị mới nhất mà nó đang biết từ các nguồn khác. Nó không biết rằng hai cập nhật thuộc cùng một giao dịch và cần được công bố nguyên tử.
+This is not a calculation bug in `combineLatest`. The operator fulfills its contract: whenever a source changes, it combines the new value with the latest known values from the other sources. It does not know that the two updates belong to the same transaction and should be published atomically.
 
-## 4. Mô phỏng glitch bằng TestPublisher
+## 4. Simulating a Glitch with TestPublisher
 
-Có thể tạo tình huống cập nhật riêng lẻ một cách xác định bằng `TestPublisher`:
+Separate update timing can be reproduced deterministically using `TestPublisher`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -190,13 +190,13 @@ void combineLatestCoThePhatTrangThaiTrungGian() {
 }
 ~~~
 
-Phép thử cho thấy lần cập nhật giá tạo ra một candidate mang revision 2 của giá và revision 1 của mức giảm. Khi mức giảm chuyển sang revision 2, candidate tiếp theo mới có hai revision trùng nhau.
+The test shows that the price update produces a candidate carrying price revision 2 and discount revision 1. Only when the discount moves to revision 2 does the next candidate have matching revisions.
 
-Revision giúp phát hiện trạng thái trộn phiên bản. Nó không tự ngăn glitch; ứng dụng cần quyết định candidate nào được phép đi tiếp.
+Revisions help detect mixed-version states. They do not automatically prevent glitches; the application must decide which candidates are allowed to proceed.
 
-## 5. Dùng version để chỉ phát tổ hợp nhất quán
+## 5. Using Versions to Emit Only Consistent Combinations
 
-Nếu mỗi nguồn phát một giá trị cho mọi revision nghiệp vụ, có thể lọc các tổ hợp có cùng revision:
+If each source emits a value for every business revision, combinations with matching revisions can be filtered:
 
 ~~~java
 record VersionedValue<T>(long revision, T value) {}
@@ -223,15 +223,15 @@ Flux<ConsistentQuote> consistentQuotes = Flux.combineLatest(
     .map(candidate -> candidate.orElseThrow());
 ~~~
 
-Khi giá chuyển sang revision 2 nhưng mức giảm vẫn là revision 1, candidate bị loại. Khi mức giảm phát revision 2, tổ hợp mới được phát.
+When price moves to revision 2 while discount is still at revision 1, the candidate is filtered out. Once discount emits revision 2, the new combination is emitted.
 
-Cách này chỉ đúng khi các nguồn đều phát giá trị có revision tương ứng cho mỗi lần cập nhật logic. Nếu mức giảm không thay đổi trong giao dịch mới và vì thế không phát revision mới, bộ lọc có thể loại mọi candidate cho đến khi cả hai nguồn có cùng revision. Trong trường hợp đó, cần phát một snapshot có revision chung hoặc dùng một mô hình cập nhật tổng hợp.
+This approach only works when all sources emit a value with a matching revision for every logical update. If the discount does not change in the new transaction and therefore does not emit a new revision, the filter may drop every candidate until both sources share the same revision. In that case, emit a snapshot with a shared revision or use a unified update model.
 
-Version cũng cần được tạo từ cùng một ranh giới nghiệp vụ. Nếu mỗi service tự tăng revision độc lập, hai số revision bằng nhau không chứng minh rằng dữ liệu thuộc cùng một snapshot. Có thể dùng transaction ID, sequence chung hoặc version của aggregate.
+Versions must also be generated from the same business boundary. If each service increments revisions independently, two equal revision numbers do not prove the data belongs to the same snapshot. A transaction ID, shared sequence, or aggregate version can be used.
 
-## 6. Ưu tiên một luồng snapshot cho thay đổi nguyên tử
+## 6. Prefer a Single Snapshot Stream for Atomic Changes
 
-Nếu nhiều trường phải thay đổi như một đơn vị nghiệp vụ, cách rõ ràng nhất là phát một snapshot bất biến chứa toàn bộ trường liên quan.
+If multiple fields must change as a single business unit, the clearest approach is to emit an immutable snapshot containing all related fields.
 
 ~~~java
 record PricingSnapshot(
@@ -248,31 +248,31 @@ Flux<Quote> quotes = pricingSnapshots
     ));
 ~~~
 
-Một phần tử `PricingSnapshot` chứa cả giá và mức giảm của cùng một revision. Khi có giao dịch mới, nguồn phát một snapshot mới; downstream tính toán một lần từ bộ giá trị nhất quán đó.
+One `PricingSnapshot` element contains both the price and discount of the same revision. When a new transaction occurs, the source emits a new snapshot; downstream computes once from that consistent set of values.
 
-Mô hình này tránh việc downstream quan sát nửa đầu của một cập nhật nhiều trường. Nó cũng giúp log, replay và kiểm thử dễ dàng hơn vì mỗi phần tử thể hiện một trạng thái hoàn chỉnh.
+This model avoids having downstream observe the first half of a multi-field update. It also makes logging, replay, and testing easier because each element represents a complete state.
 
-Nếu nguồn dữ liệu ban đầu chỉ phát các thay đổi riêng lẻ, hãy gom chúng ở ranh giới transaction trước khi phát snapshot. Ví dụ, tầng domain có thể xử lý tất cả thay đổi của một transaction, cập nhật aggregate trong một bước và phát một `PricingSnapshot`. Việc chỉ nối `scan` lên các event rời rạc không tự giải quyết glitch: nếu transaction phát hai event riêng, `scan` vẫn có thể phát trạng thái sau event thứ nhất rồi trạng thái sau event thứ hai.
+If the original data source only emits individual changes, group them at the transaction boundary before emitting a snapshot. For example, the domain layer can process all changes of a transaction, update the aggregate in one step, and emit a `PricingSnapshot`. Simply chaining `scan` over discrete events does not automatically solve glitches: if a transaction emits two separate events, `scan` can still emit the state after the first event and then the state after the second event.
 
-## 7. Khi nào dùng zip thay vì combineLatest?
+## 7. When to Use zip Instead of combineLatest?
 
-`zip` và `combineLatest` đều kết hợp nhiều Publisher, nhưng ý nghĩa khác nhau:
+Both `zip` and `combineLatest` combine multiple Publishers, but their meanings differ:
 
-| Tiêu chí | `zip` | `combineLatest` |
+| Criterion | `zip` | `combineLatest` |
 |---|---|---|
-| Cách ghép | Ghép phần tử thứ nhất với phần tử thứ nhất, thứ hai với thứ hai... | Ghép mỗi cập nhật với giá trị mới nhất của các nguồn còn lại. |
-| Cần mỗi nguồn có giá trị ban đầu? | Cần phần tử tương ứng ở từng nguồn để tạo tuple tiếp theo. | Cần ít nhất một giá trị từ mọi nguồn để tạo kết quả đầu tiên. |
-| Nguồn phát nhanh/chậm khác nhau | Giá trị nhanh hơn có thể phải chờ trong queue để ghép đúng vị trí. | Giá trị mới nhất được thay thế; nguồn khác không cần phát cùng số lượng. |
-| Dùng phù hợp | Ghép các phần tử có quan hệ theo vị trí hoặc theo lượt. | Tạo trạng thái từ các giá trị hiện hành độc lập. |
-| Rủi ro | Ghép sai nếu vị trí thứ n ở các nguồn không đại diện cùng một nghiệp vụ; queue có thể tăng. | Phát trạng thái trộn phiên bản nếu các nguồn cập nhật cùng giao dịch nhưng không nguyên tử. |
+| Pairing method | Pairs 1st with 1st, 2nd with 2nd... | Pairs each update with the latest values of the remaining sources |
+| Requires initial value from each source? | Needs a corresponding element from each source to form the next tuple | Needs at least one value from every source to produce the first result |
+| Sources emitting at different speeds | Faster values may have to wait in a queue to pair by position | Latest value is replaced; other sources do not need to emit the same count |
+| Appropriate use | Pairing elements related by position or turn | Deriving state from independent current values |
+| Risk | Mispairing if the n-th position across sources does not represent the same business item; queues may grow | Emitting mixed-version state if sources update in the same transaction non-atomically |
 
-Ví dụ, hai luồng kết quả của cùng một danh sách công việc theo thứ tự có thể ghép bằng `zip` nếu phần tử thứ n thực sự thuộc cùng một công việc. Hai luồng trạng thái nhiệt độ và ngưỡng cảnh báo thường phù hợp với `combineLatest` vì mỗi thay đổi cần dùng giá trị mới nhất của luồng còn lại.
+For example, two result streams from the same ordered list of tasks can be paired with `zip` if the n-th element truly belongs to the same task. Two streams for current temperature and alert threshold typically fit `combineLatest`, because each change needs the latest value from the other stream.
 
-Không nên dùng `zip` như một cách chữa glitch nếu các luồng cập nhật không có cùng nhịp. Nếu giá phát năm lần nhưng mức giảm chỉ phát một lần, `zip` chỉ ghép được một cặp rồi chờ mức giảm tiếp theo; các giá trị còn lại có thể phải nằm chờ. Quan trọng hơn, ghép theo vị trí không chứng minh hai giá trị thuộc cùng transaction.
+Do not use `zip` as a workaround for glitches if the update streams do not share the same cadence. If price emits five times while discount emits once, `zip` pairs only one pair and waits for the next discount; remaining values may pile up waiting. More importantly, positional pairing does not prove two values belong to the same transaction.
 
-## 8. Xử lý lỗi khi kết hợp nhiều nguồn
+## 8. Error Handling When Combining Multiple Sources
 
-Với `Mono.zip`, nếu một nguồn phát lỗi, phép kết hợp mặc định kết thúc bằng lỗi và hủy các nguồn còn lại đang hoạt động. Nếu một nguồn hoàn tất rỗng trước khi có giá trị, kết quả zip cũng có thể hoàn tất rỗng vì không thể tạo tuple đầy đủ.
+With `Mono.zip`, if one source emits an error, the combination defaults to terminating with an error and canceling remaining active sources. If one source completes empty before emitting a value, the zip result may also complete empty because a complete tuple cannot be formed.
 
 ~~~java
 Mono<Dashboard> dashboard = Mono.zip(
@@ -281,11 +281,11 @@ Mono<Dashboard> dashboard = Mono.zip(
         Dashboard::new
     )
     .onErrorMap(error ->
-        new DashboardLoadException("Không thể tải dữ liệu tổng quan", error)
+        new DashboardLoadException("Unable to load dashboard data", error)
     );
 ~~~
 
-Nếu cần chờ các nguồn khác kết thúc trước khi phát lỗi, có thể dùng `Mono.zipDelayError`:
+If you need to wait for the other sources to finish before emitting the error, `Mono.zipDelayError` can be used:
 
 ~~~java
 Mono<Dashboard> dashboard = Mono.zipDelayError(
@@ -295,7 +295,7 @@ Mono<Dashboard> dashboard = Mono.zipDelayError(
 );
 ~~~
 
-Nếu một nguồn có thể rỗng nhưng nghiệp vụ có giá trị mặc định, hãy xử lý rõ trước khi zip:
+If a source may be empty while business rules define a default value, handle it explicitly before zipping:
 
 ~~~java
 Mono<Preferences> preferences =
@@ -309,15 +309,15 @@ Mono<Dashboard> dashboard = Mono.zip(
 );
 ~~~
 
-Chỉ dùng giá trị mặc định nếu trạng thái thiếu dữ liệu thực sự có nghĩa đó. Nếu hồ sơ người dùng bắt buộc phải tồn tại, nên chuyển empty thành lỗi miền bằng `switchIfEmpty`.
+Only use a default value if the missing-data state genuinely carries that meaning. If a user profile is required to exist, convert empty into a domain error via `switchIfEmpty`.
 
-Với `Flux.combineLatest`, lỗi từ một nguồn làm luồng kết hợp kết thúc bằng lỗi. Có thể phục hồi lỗi ở từng nguồn trước khi kết hợp, nhưng cần xác định giá trị dự phòng có đại diện cho một trạng thái hợp lệ hay không. Dùng một giá trị mặc định giả có thể làm downstream tính toán và phát ra một kết quả trông hợp lệ dù dữ liệu thật đang thiếu.
+With `Flux.combineLatest`, an error from one source causes the combined stream to terminate with an error. Errors can be recovered on individual sources before combining, but you must determine whether the fallback value represents a valid state. Using a dummy default value can cause downstream to compute and emit a seemingly valid result even though real data is missing.
 
-Ví dụ, nếu dịch vụ giảm giá lỗi, có thể phát một trạng thái rõ ràng như `DiscountStatus.unavailable()` thay vì giả định tỷ lệ giảm bằng 0 mà không thông báo. Khi cần phân biệt giá trị, lỗi và trạng thái đang tải, hãy biểu diễn chúng bằng một kiểu kết quả miền thay vì chỉ dùng giá trị số.
+For example, if the discount service fails, an explicit state such as `DiscountStatus.unavailable()` can be emitted instead of silently assuming a 0% discount rate. When values, errors, and loading states must be distinguished, represent them with a domain result type rather than plain numbers alone.
 
-## 9. Đừng nhầm scheduler với tính nguyên tử
+## 9. Do Not Confuse Schedulers with Atomicity
 
-Chuyển mỗi nguồn sang scheduler riêng có thể làm các yêu cầu I/O tiến hành đồng thời, nhưng không bảo đảm các cập nhật được công bố nguyên tử:
+Moving each source onto its own scheduler can allow I/O requests to proceed concurrently, but it does not guarantee atomic publication of updates:
 
 ~~~java
 Flux<Quote> quotes = Flux.combineLatest(
@@ -327,15 +327,15 @@ Flux<Quote> quotes = Flux.combineLatest(
 );
 ~~~
 
-Scheduler quyết định nơi công việc được thực thi. Nó không tạo transaction giữa hai Publisher, không đồng bộ version và không loại bỏ trạng thái trung gian. Thậm chí, việc các nguồn phát trên các thread khác nhau khiến thứ tự cập nhật quan sát được thay đổi theo lịch thực thi.
+A scheduler determines where work executes. It does not create a transaction between two Publishers, does not synchronize versions, and does not eliminate intermediate states. In fact, having sources emit on different threads causes the observed update order to vary with execution scheduling.
 
-Nếu cần một thứ tự cập nhật nhất quán, hãy tuần tự hóa ở ranh giới aggregate hoặc phát snapshot bất biến. Chỉ dùng scheduler để chọn nơi thực hiện công việc phù hợp, chẳng hạn chuyển API chặn sang `boundedElastic` hoặc tách bước tính toán CPU phù hợp; đừng dựa vào scheduler để đảm bảo tính nhất quán dữ liệu.
+If a consistent update order is needed, serialize at the aggregate boundary or emit immutable snapshots. Use schedulers only to choose appropriate execution contexts—such as offloading blocking APIs to `boundedElastic` or separating CPU-bound computations appropriately; do not rely on schedulers to guarantee data consistency.
 
-## 10. Kiểm thử kết quả tổng hợp và lỗi trung gian
+## 10. Testing Aggregated Results and Intermediate Glitches
 
-Kiểm thử cần bao phủ cả kết quả cuối lẫn những trạng thái mà pipeline có thể phát trên đường đi.
+Tests should cover both final outcomes and intermediate states that the pipeline might emit along the way.
 
-Kiểm thử `Mono.zip`:
+Testing `Mono.zip`:
 
 ~~~java
 import java.util.Set;
@@ -360,7 +360,7 @@ void zipKetHopHaiKetQuaDocLap() {
 }
 ~~~
 
-Kiểm thử `combineLatest` cho thấy mỗi nguồn cập nhật đều tạo kết quả mới:
+Testing `combineLatest` shows that each source update produces a new result:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -381,35 +381,34 @@ void combineLatestTinhLaiKhiMotNguonThayDoi() {
 }
 ~~~
 
-Nguồn đầu tiên phát đồng bộ A rồi B trước khi nguồn thứ hai phát 1 và 2. Khi nguồn thứ hai bắt đầu phát, giá trị mới nhất của nguồn đầu tiên là B; vì vậy kết quả là B1 rồi B2. Đây là một minh họa rõ ràng về việc `combineLatest` giữ giá trị mới nhất, không ghép theo vị trí.
+The first source synchronously emits A and then B before the second source emits 1 and 2. When the second source begins emitting, the latest value of the first source is B; therefore the result is B1 and then B2. This clearly illustrates that `combineLatest` retains the latest value rather than pairing by position.
 
-Kiểm thử chính sách revision nên xác nhận candidate có revision không khớp bị loại, còn candidate có revision khớp được phát. Cũng cần kiểm tra trường hợp một nguồn không phát revision mới, một nguồn hoàn tất rỗng và một nguồn phát lỗi để xác minh pipeline không tạo trạng thái giả.
+Tests for revision policies should verify that candidates with mismatched revisions are dropped while candidates with matching revisions are emitted. You should also test cases where one source does not emit a new revision, completes empty, or emits an error, verifying that the pipeline does not produce bogus state.
 
-Các trường hợp nên có trong bộ kiểm thử:
+The test suite should include:
 
-- Các Mono độc lập đều có giá trị và tạo đúng aggregate.
-- Một Mono lỗi làm kết quả zip lỗi theo chính sách đã chọn.
-- Một Mono rỗng được xử lý thành mặc định hoặc lỗi miền.
-- `combineLatest` không phát trước khi mọi nguồn có giá trị ban đầu.
-- Mỗi cập nhật sau đó kết hợp với giá trị mới nhất của các nguồn còn lại.
-- Candidate có version khác nhau không đi đến downstream nếu chính sách yêu cầu cùng revision.
-- Snapshot nguyên tử chỉ tạo một kết quả cho mỗi transaction nghiệp vụ.
-- Cancellation downstream được truyền đến các nguồn đang hoạt động.
+- Independent Monos all have values and form the expected aggregate.
+- One Mono failing causes the zip result to fail according to the chosen policy.
+- An empty Mono is handled as a default or domain error.
+- `combineLatest` does not emit before every source has an initial value.
+- Each subsequent update combines with the latest values of the remaining sources.
+- Candidates with differing versions do not reach downstream if the policy requires matching revisions.
+- Atomic snapshots produce only one result per business transaction.
+- Downstream cancellation is propagated to active sources.
 
-## 11. Quy tắc chọn mô hình kết hợp
+## 11. Rules for Choosing a Combination Model
 
-Trước khi ghép nhiều Publisher, hãy xác định quan hệ giữa dữ liệu:
+Before combining multiple Publishers, identify the relationship among the data:
 
-| Quan hệ giữa các nguồn | Cách tổ chức |
+| Relationship Between Sources | Organization Pattern |
 |---|---|
-| Các lần đọc độc lập, mỗi nguồn trả một kết quả | `Mono.zip` |
-| Giá trị phụ thuộc vào kết quả của nguồn trước | `flatMap` |
-| Nhiều trạng thái thay đổi độc lập, cần dùng giá trị mới nhất | `Flux.combineLatest` |
-| Các phần tử ở cùng vị trí đại diện cho cùng một lượt | `zip` |
-| Nhiều trường phải cập nhật nguyên tử trong một nghiệp vụ | Một Publisher phát snapshot tổng hợp |
-| Nhiều nguồn có version chung và mỗi nguồn phát mọi revision | `combineLatest` kết hợp kiểm tra revision |
+| Independent reads, each source returns one result | `Mono.zip` |
+| Value depends on the result of a prior source | `flatMap` |
+| Multiple states change independently, latest values needed | `Flux.combineLatest` |
+| Elements at the same position represent the same turn | `zip` |
+| Multiple fields must update atomically in one business operation | One Publisher emitting a composite snapshot |
+| Multiple sources share a version and every source emits every revision | `combineLatest` paired with revision check |
 
-Khi dùng `combineLatest`, hãy hỏi liệu mọi tổ hợp giá trị mới nhất đều là trạng thái nghiệp vụ hợp lệ hay không. Nếu câu trả lời là không, cần một ranh giới transaction, snapshot hoặc version chung trước khi phát kết quả. Không nên chỉ lọc hoặc trì hoãn tùy tiện ở downstream mà không xác định rõ chính sách khi thiếu một phần cập nhật.
+When using `combineLatest`, ask whether every combination of latest values is a valid business state. If the answer is no, establish a transaction boundary, snapshot, or shared version before emitting results. Do not arbitrarily filter or delay downstream without defining a clear policy when part of an update is missing.
 
-Kết hợp Publisher là cách xây dựng giá trị từ nhiều nguồn thay đổi. `Mono.zip` phù hợp với các kết quả đơn độc lập; `Flux.combineLatest` phù hợp với trạng thái liên tục được tạo từ các giá trị mới nhất. Lỗi cập nhật trung gian xuất hiện khi một thay đổi logic bị chia thành nhiều lần phát độc lập. Thiết kế snapshot bất biến, version chung và chính sách lỗi rõ ràng giúp pipeline FRP tạo kết quả nhất quán, dễ kiểm thử và đáng tin cậy trong ứng dụng Java reactive.
-
+Combining Publishers is how values are built from multiple changing sources. `Mono.zip` fits independent single results; `Flux.combineLatest` fits continuous state constructed from latest values. Intermediate update glitches appear when a single logical change is split into multiple independent emissions. Designing immutable snapshots, shared versions, and clear error policies helps FRP pipelines produce consistent, testable, and reliable outcomes in reactive Java applications.

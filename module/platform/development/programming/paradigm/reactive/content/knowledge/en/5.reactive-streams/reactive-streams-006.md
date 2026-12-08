@@ -1,41 +1,41 @@
 # Reactive Streams
 
-## Nhu cầu cộng dồn, request không hợp lệ và nhu cầu không giới hạn
+## Cumulative Demand, Invalid Requests, and Unbounded Demand
 
-Trong Reactive Streams, Subscriber kiểm soát lượng dữ liệu muốn nhận bằng cách gọi **Subscription.request(n)**. Một lần gọi không chỉ cho phép Publisher gửi dữ liệu ngay tại thời điểm đó; nó bổ sung nhu cầu vào tổng nhu cầu của subscription. Publisher phải theo dõi số phần tử đã được yêu cầu nhưng chưa gửi, chỉ phát **onNext** trong giới hạn đó và xử lý những yêu cầu không hợp lệ theo hợp đồng.
+In Reactive Streams, a Subscriber controls the amount of data it wants to receive by calling **Subscription.request(n)**. A single call does not only allow the Publisher to send data at that moment; it adds demand to the subscription's total demand. The Publisher must track the number of elements requested but not yet sent, emit **onNext** only within that limit, and handle invalid requests according to the contract.
 
-Ba điểm cần nắm vững là: các lần **request** cộng dồn; **request** với số lượng không dương là vi phạm giao thức; và **Long.MAX_VALUE** biểu thị nhu cầu không giới hạn. Đây là những quy tắc cốt lõi để hiểu backpressure, đọc hành vi của Reactor và tránh vô tình cho phép một pipeline tiêu thụ dữ liệu không giới hạn.
+Three points to master are: **request** calls accumulate; **request** with a non-positive amount violates the protocol; and **Long.MAX_VALUE** represents unbounded demand. These are core rules for understanding backpressure, reading Reactor behavior, and avoiding inadvertently allowing a pipeline to consume data without bound.
 
-### 1. Nhu cầu là số phần tử Subscriber được phép nhận
+### 1. Demand Is the Number of Elements the Subscriber Is Permitted to Receive
 
-Sau khi Publisher gọi **onSubscribe(subscription)**, Subscriber có thể yêu cầu dữ liệu bằng **request(n)**. Tham số **n** là số phần tử mà Subscriber sẵn sàng tiếp nhận thêm. Publisher chỉ được gửi **onNext** khi còn nhu cầu đã được yêu cầu.
+After the Publisher calls **onSubscribe(subscription)**, the Subscriber can request data via **request(n)**. Parameter **n** is the number of additional elements the Subscriber is ready to accept. The Publisher may only send **onNext** when requested demand remains.
 
-Ví dụ, nếu Subscriber gọi **request(3)**, Publisher có thể gửi tối đa ba phần tử theo subscription đó. Nếu nguồn chỉ có hai phần tử, Publisher có thể gửi hai **onNext** rồi kết thúc bằng **onComplete**. Nhu cầu còn dư không buộc Publisher phải tạo thêm dữ liệu.
+For example, if the Subscriber calls **request(3)**, the Publisher may send at most three elements for that subscription. If the source has only two elements, the Publisher can send two **onNext** signals and then terminate with **onComplete**. Remaining demand does not force the Publisher to generate extra data.
 
-Nhu cầu không phải là số byte, thời gian chờ hay số tác vụ đồng thời. Nó đếm số tín hiệu dữ liệu **onNext**. Một phần tử có thể rất nhỏ hoặc chứa một đối tượng lớn; do đó, giới hạn demand giúp kiểm soát số phần tử đang được yêu cầu nhưng không tự động đặt giới hạn chính xác cho bộ nhớ.
+Demand is not a byte count, a timeout, or a concurrency count. It counts **onNext** data signals. One element may be tiny or hold a large object; therefore, bounding demand helps control the number of elements requested, though it does not automatically set an exact memory bound.
 
-### 2. Các lần request được cộng dồn
+### 2. Request Calls Accumulate
 
-Mỗi lần gọi **request(n)** hợp lệ bổ sung **n** vào nhu cầu của subscription. Publisher giảm nhu cầu còn lại đi một đơn vị mỗi khi gửi một **onNext**. Có thể hình dung:
+Each valid **request(n)** call adds **n** to the subscription's demand. The Publisher decrements remaining demand by one unit each time it sends an **onNext**. You can think of it as:
 
 \[
-\text{Nhu cầu còn lại}
+\text{Remaining demand}
 =
-\text{Tổng request hợp lệ}
+\text{Total valid requests}
 -
-\text{Số onNext đã gửi}
+\text{Number of onNext sent}
 \]
 
-Ví dụ:
+Example:
 
-1. Subscriber gọi **request(2)**: Publisher được phép gửi tối đa hai phần tử.
-2. Publisher gửi **onNext(A)** và **onNext(B)**: nhu cầu còn lại bằng không.
-3. Subscriber gọi **request(3)**: Publisher được phép gửi thêm tối đa ba phần tử.
-4. Tổng cộng, subscription đã được yêu cầu năm phần tử qua hai lần gọi.
+1. Subscriber calls **request(2)**: Publisher is permitted to send at most two elements.
+2. Publisher sends **onNext(A)** and **onNext(B)**: remaining demand is zero.
+3. Subscriber calls **request(3)**: Publisher is permitted to send at most three additional elements.
+4. In total, the subscription has requested five elements across two calls.
 
-Nếu Subscriber gọi **request(2)** rồi gọi tiếp **request(3)** trước khi Publisher phát phần tử nào, tổng nhu cầu đang chờ là năm. Nếu Publisher đã gửi hai phần tử trước lần gọi thứ hai, nhu cầu còn lại sau **request(3)** là ba. Vì vậy, cần phân biệt tổng số đã yêu cầu trong suốt vòng đời với nhu cầu còn lại tại một thời điểm.
+If the Subscriber calls **request(2)** and then immediately calls **request(3)** before the Publisher emits any element, total pending demand is five. If the Publisher already sent two elements before the second call, remaining demand after **request(3)** is three. Thus, distinguish total requested over the lifetime from remaining demand at a given moment.
 
-Sơ đồ dưới đây minh họa trường hợp hai phần tử đầu đã được gửi trước khi yêu cầu tiếp:
+The diagram below illustrates the case where the first two elements are sent before the next request:
 
 ~~~text
 request(2) ──> demand = 2
@@ -53,11 +53,11 @@ request(3) ───────────────────────
                                   demand = 0
 ~~~
 
-Các tín hiệu kết thúc **onComplete** và **onError** không tiêu thụ demand. Publisher có thể kết thúc một luồng rỗng mà không cần Subscriber yêu cầu phần tử nào. Ngược lại, Publisher không được gửi **onNext** vượt quá nhu cầu đã nhận.
+Terminal signals **onComplete** and **onError** do not consume demand. A Publisher can terminate an empty stream without the Subscriber needing to request any elements. Conversely, a Publisher must not send **onNext** exceeding received demand.
 
-### 3. Ví dụ yêu cầu theo từng đợt trong Reactor
+### 3. Example of Batch Requesting in Reactor
 
-**BaseSubscriber** cho phép chủ động điều khiển demand. Khi ghi đè **hookOnSubscribe**, Subscriber có thể yêu cầu một lượng ban đầu; sau khi xử lý một phần tử hoặc một nhóm phần tử, nó yêu cầu thêm:
+**BaseSubscriber** lets you actively control demand. By overriding **hookOnSubscribe**, the Subscriber can request an initial amount; after processing an element or group of elements, it requests more:
 
 ~~~java
 import org.reactivestreams.Subscription;
@@ -74,7 +74,7 @@ numbers.subscribe(new BaseSubscriber<Integer>() {
 
     @Override
     protected void hookOnNext(Integer value) {
-        System.out.println("Đã xử lý: " + value);
+        System.out.println("Processed: " + value);
 
         if (value == 2) {
             request(3);
@@ -83,13 +83,13 @@ numbers.subscribe(new BaseSubscriber<Integer>() {
 });
 ~~~
 
-Subscriber yêu cầu hai phần tử đầu tiên. Sau khi nhận phần tử thứ hai, nó bổ sung ba phần tử demand. Với nguồn **Flux.range(1, 5)**, Publisher có thể gửi các giá trị từ 1 đến 5 rồi hoàn tất. Việc gọi **request(3)** trong callback của phần tử thứ hai minh họa rằng Subscriber có thể bổ sung nhu cầu khi đã xử lý xong một phần dữ liệu.
+The Subscriber requests the first two elements. After receiving the second element, it adds three elements of demand. With **Flux.range(1, 5)**, the Publisher can send values 1 through 5 and complete. Calling **request(3)** inside the second element's callback illustrates that the Subscriber can replenish demand once a portion of data has been processed.
 
-Trong Reactor, các dạng **subscribe** tiện lợi nhận lambda thường yêu cầu nhu cầu không giới hạn. Khi cần kiểm soát demand thủ công, hãy dùng **BaseSubscriber** hoặc một Subscriber tự cài đặt và gọi **request** theo chính sách cụ thể. Nếu ghi đè **hookOnSubscribe** của **BaseSubscriber**, cần tự gọi **request(n)**; không yêu cầu dữ liệu thì luồng sẽ không phát **onNext**.
+In Reactor, convenience **subscribe** forms accepting lambdas usually request unbounded demand. When manual demand control is needed, use **BaseSubscriber** or a custom Subscriber and call **request** according to a specific policy. If you override **hookOnSubscribe** on **BaseSubscriber**, you must call **request(n)** yourself; without requesting data, the stream will not emit **onNext**.
 
-### 4. Kiểm thử nhu cầu cộng dồn với StepVerifier
+### 4. Testing Cumulative Demand with StepVerifier
 
-**StepVerifier** có thể thiết lập nhu cầu ban đầu và yêu cầu thêm trong quá trình kiểm thử. Điều này giúp xác nhận Publisher không phát vượt demand:
+**StepVerifier** can set initial demand and request more during the test. This helps verify that the Publisher does not emit beyond demand:
 
 ~~~java
 StepVerifier.create(Flux.range(1, 5), 2)
@@ -99,81 +99,81 @@ StepVerifier.create(Flux.range(1, 5), 2)
     .verifyComplete();
 ~~~
 
-Tham số **2** đặt nhu cầu ban đầu là hai phần tử. Sau khi xác nhận hai giá trị đầu, **thenRequest(3)** yêu cầu thêm ba phần tử. Kiểm thử xác nhận cả năm giá trị được phát đúng theo các đợt yêu cầu và luồng kết thúc bình thường.
+The **2** argument sets initial demand to two elements. After verifying the first two values, **thenRequest(3)** requests three more elements. The test confirms all five values are emitted according to the request batches and the stream terminates normally.
 
-Có thể dùng cùng cách tiếp cận để kiểm tra một pipeline có **limitRate**, **publishOn** hoặc toán tử kết hợp. Cần phân biệt nhu cầu của Subscriber cuối với cách một toán tử trung gian chia nhỏ hoặc đệm nhu cầu trước khi truyền lên upstream. Một toán tử có thể yêu cầu trước một lượng phần tử để hoạt động hiệu quả, nhưng vẫn phải tuân theo hợp đồng và giới hạn đã cấu hình.
+You can use the same approach to test a pipeline with **limitRate**, **publishOn**, or combining operators. Distinguish the final Subscriber's demand from how an intermediate operator splits or buffers demand before forwarding upstream. An operator may prefetch a number of elements to work efficiently, yet must still adhere to the contract and configured limits.
 
-### 5. Request không hợp lệ: số lượng phải lớn hơn không
+### 5. Invalid Request: Amount Must Be Greater Than Zero
 
-Theo hợp đồng Reactive Streams, một yêu cầu chỉ hợp lệ khi **n** lớn hơn không. Nếu Subscriber gọi **request(0)** hoặc **request(-1)**, Publisher phải báo lỗi bằng **onError** với một **IllegalArgumentException**, miễn là subscription chưa bị hủy và chưa kết thúc.
+Under the Reactive Streams contract, a request is only valid when **n** is greater than zero. If a Subscriber calls **request(0)** or **request(-1)**, the Publisher must signal an error via **onError** with an **IllegalArgumentException**, provided the subscription has not been canceled or terminated.
 
-Ví dụ về thao tác vi phạm:
+Example of a violating operation:
 
 ~~~java
-subscription.request(0); // Không hợp lệ: Publisher phải báo onError(IllegalArgumentException)
+subscription.request(0); // Invalid: Publisher must signal onError(IllegalArgumentException)
 ~~~
 
-Yêu cầu không hợp lệ không có nghĩa Publisher được phép bỏ qua rồi tiếp tục phát dữ liệu như bình thường. Subscriber nên xem đây là lỗi giao thức và kiểm tra logic tính toán demand ở phía mình. Một lỗi thường gặp là truyền trực tiếp kết quả của phép tính có thể bằng không hoặc âm, chẳng hạn số lượng phần tử còn lại trong một trang đã xử lý hết.
+An invalid request does not mean the Publisher is allowed to ignore it and continue emitting data as normal. The Subscriber should treat this as a protocol error and check its own demand calculation logic. A common mistake is directly passing the result of a calculation that can become zero or negative, such as the remaining element count in an already exhausted page.
 
-Trước khi gọi **request**, hãy bảo đảm số lượng yêu cầu là số nguyên dương. Nếu số lượng cần yêu cầu được tính từ biến đếm hoặc cấu hình, nên xác thực giá trị trước khi truyền vào subscription. Sau khi subscription đã bị hủy hoặc kết thúc, yêu cầu tiếp theo không thể khởi động lại luồng đó.
+Before calling **request**, ensure the requested amount is a positive integer. If the amount to request is computed from a counter or configuration, validate the value before passing it to the subscription. Once a subscription has been canceled or terminated, subsequent requests cannot restart that stream.
 
-### 6. Nhu cầu cộng dồn và tràn số
+### 6. Cumulative Demand and Overflow
 
-Nhu cầu được biểu diễn bằng kiểu **long**. Khi nhiều lần gọi **request(n)** được cộng lại, tổng có thể vượt giới hạn biểu diễn của **long**. Hợp đồng yêu cầu cách tính demand phải bão hòa ở **Long.MAX_VALUE**, không để phép cộng tràn vòng về số âm.
+Demand is represented using type **long**. When multiple **request(n)** calls are summed, the total can exceed **long**'s representable range. The contract requires demand calculation to saturate at **Long.MAX_VALUE**, preventing addition from wrapping around to a negative number.
 
-Ví dụ, nếu nhu cầu còn lại đang rất lớn và Subscriber tiếp tục yêu cầu thêm, tổng nhu cầu được xem là không giới hạn khi vượt khả năng biểu diễn:
+For example, if remaining demand is already huge and the Subscriber keeps requesting more, total demand is treated as unbounded once it exceeds representable capacity:
 
 ~~~java
 long currentDemand = Long.MAX_VALUE - 2;
 long nextRequest = 10;
 
-// Cộng demand theo kiểu bão hòa, không để tràn thành số âm.
+// Saturating demand addition, preventing overflow into a negative number.
 long updatedDemand =
     currentDemand > Long.MAX_VALUE - nextRequest
         ? Long.MAX_VALUE
         : currentDemand + nextRequest;
 ~~~
 
-Đoạn mã chỉ minh họa phép cộng bão hòa. Một Publisher thực tế còn phải xử lý đồng thời, tín hiệu kết thúc và việc hủy đăng ký; không nên dùng biến **long** thông thường nếu nhiều thread có thể cập nhật demand cùng lúc mà không có đồng bộ thích hợp.
+The snippet only illustrates saturating addition. A real Publisher must also handle concurrency, terminal signals, and cancellation; do not use a plain **long** field if multiple threads can update demand simultaneously without proper synchronization.
 
-### 7. Long.MAX_VALUE biểu thị nhu cầu không giới hạn
+### 7. Long.MAX_VALUE Represents Unbounded Demand
 
-Subscriber có thể gọi:
+A Subscriber can call:
 
 ~~~java
 subscription.request(Long.MAX_VALUE);
 ~~~
 
-Giá trị **Long.MAX_VALUE** được hiểu là nhu cầu không giới hạn (unbounded demand). Publisher không cần chờ Subscriber yêu cầu thêm sau mỗi phần tử và có thể phát tất cả phần tử mà nguồn cung cấp, cho đến khi hoàn tất, lỗi hoặc bị hủy.
+The value **Long.MAX_VALUE** is interpreted as unbounded demand. The Publisher does not need to wait for the Subscriber to request more after each element and can emit all elements the source provides until completion, error, or cancellation.
 
-Không nên hiểu nhu cầu không giới hạn là nguồn có vô hạn dữ liệu. Một **Flux.just(...)** hữu hạn vẫn phát đúng số phần tử trong nguồn rồi hoàn tất. Tương tự, một nguồn vô hạn có thể tiếp tục phát cho đến khi Subscriber hủy hoặc một lỗi xảy ra. **Long.MAX_VALUE** chỉ bỏ giới hạn demand của subscription; nó không thay đổi số dữ liệu thực tế mà nguồn có.
+Unbounded demand should not be confused with the source having infinite data. A finite **Flux.just(...)** still emits exactly the elements in the source and completes. Likewise, an infinite source can keep emitting until the Subscriber cancels or an error occurs. **Long.MAX_VALUE** only removes the subscription's demand cap; it does not alter how much data the source actually has.
 
-Nhu cầu không giới hạn thuận tiện cho các luồng hữu hạn, nhỏ hoặc khi consumer có khả năng xử lý toàn bộ tốc độ phát. Tuy nhiên, với nguồn sự kiện liên tục hoặc tốc độ cao, yêu cầu không giới hạn có thể làm mất lợi ích điều tiết của backpressure. Nếu downstream chậm hoặc có hàng đợi trung gian, bộ nhớ và độ trễ vẫn có thể tăng.
+Unbounded demand is convenient for small, finite streams or when the consumer can handle the full emission rate. However, for continuous or high-rate event sources, unbounded requests eliminate backpressure throttling benefits. If downstream is slow or intermediate queues exist, memory and latency can still grow.
 
-### 8. Phân biệt unbounded demand với buffer và concurrency
+### 8. Distinguishing Unbounded Demand from Buffer and Concurrency
 
-Ba khái niệm này thường xuất hiện cùng nhau nhưng kiểm soát những thứ khác nhau:
+These three concepts often appear together yet control different things:
 
-| Cơ chế | Kiểm soát điều gì? | Ví dụ |
+| Mechanism | What Does It Control? | Example |
 | --- | --- | --- |
-| Demand (**request(n)**) | Số phần tử Publisher được phép gửi | Subscriber yêu cầu thêm 20 phần tử |
-| Buffer / prefetch | Số phần tử được giữ tạm hoặc yêu cầu trước tại một ranh giới | **publishOn** dùng hàng đợi để tách upstream và downstream |
-| Concurrency | Số tác vụ con được xử lý đồng thời | **flatMap(mapper, concurrency)** giới hạn số publisher con đang hoạt động |
+| Demand (**request(n)**) | Number of elements the Publisher is allowed to send | Subscriber requests 20 more elements |
+| Buffer / prefetch | Number of elements held temporarily or prefetched at a boundary | **publishOn** uses a queue to decouple upstream and downstream |
+| Concurrency | Number of subtasks processed concurrently | **flatMap(mapper, concurrency)** limits active inner publishers |
 
-Yêu cầu unbounded demand không tự đặt giới hạn buffer hoặc concurrency. Ngược lại, giới hạn concurrency không nhất thiết có nghĩa subscriber cuối chỉ yêu cầu đúng số phần tử bằng concurrency; toán tử có thể có prefetch và chính sách replenishment riêng.
+Requesting unbounded demand does not automatically set buffer or concurrency limits. Conversely, a concurrency limit does not necessarily mean the final subscriber only requests exact element counts equal to concurrency; operators can have their own prefetch and replenishment policies.
 
-Khi cần kiểm soát tài nguyên, hãy xem toàn bộ pipeline: nguồn phát, toán tử có hàng đợi, prefetch, số tác vụ đồng thời và tốc độ consumer. Chỉ kiểm tra một lệnh **request** ở subscriber cuối là chưa đủ để kết luận tổng lượng dữ liệu đang được giữ trong bộ nhớ.
+When you need to control resources, look at the entire pipeline: emission source, queuing operators, prefetching, concurrent task count, and consumer speed. Inspecting a single **request** call on the final subscriber is not enough to determine total data held in memory.
 
-### 9. Quy tắc thực hành
+### 9. Practical Rules
 
-Khi làm việc với demand trong Reactive Streams và Project Reactor, hãy ghi nhớ:
+When working with demand in Reactive Streams and Project Reactor, remember:
 
-- Mỗi lần **request(n)** hợp lệ bổ sung **n** vào nhu cầu của subscription.
-- Mỗi **onNext** tiêu thụ một đơn vị demand; tín hiệu kết thúc không tiêu thụ demand.
-- Publisher không được phát **onNext** khi không còn nhu cầu.
-- **request(0)** và **request(n)** với **n** âm là lỗi giao thức; Publisher phải báo **IllegalArgumentException** qua **onError** khi subscription còn hoạt động.
-- Nhu cầu cộng dồn phải bão hòa ở **Long.MAX_VALUE** khi vượt giới hạn kiểu **long**.
-- **Long.MAX_VALUE** biểu thị unbounded demand, không có nghĩa nguồn chắc chắn vô hạn.
-- Chỉ dùng nhu cầu không giới hạn khi đã hiểu tốc độ nguồn, khả năng consumer và các vùng đệm trong pipeline.
+- Each valid **request(n)** call adds **n** to the subscription's demand.
+- Each **onNext** consumes one unit of demand; terminal signals do not consume demand.
+- A Publisher must not emit **onNext** when no demand remains.
+- **request(0)** and **request(n)** with negative **n** are protocol errors; the Publisher must signal **IllegalArgumentException** via **onError** while the subscription is active.
+- Cumulative demand must saturate at **Long.MAX_VALUE** when exceeding the **long** type limit.
+- **Long.MAX_VALUE** denotes unbounded demand, not that the source is necessarily infinite.
+- Only use unbounded demand when you understand source rate, consumer capacity, and buffers within the pipeline.
 
-Nắm được cách demand được cộng dồn và xác thực giúp ta đọc đúng hợp đồng Publisher–Subscriber. Đây cũng là cơ sở để hiểu backpressure ở các phần tiếp theo: Subscriber thể hiện khả năng tiếp nhận, Publisher tuân theo nhu cầu, còn các toán tử Reactor phối hợp việc yêu cầu trước, đệm và xử lý dữ liệu trong giới hạn tài nguyên của ứng dụng Java.
+Understanding how demand accumulates and is validated helps you read the Publisher–Subscriber contract accurately. It is also the basis for understanding backpressure in later sections: the Subscriber expresses acceptance capacity, the Publisher honors demand, and Reactor operators coordinate prefetching, buffering, and data processing within the resource limits of a Java application.

@@ -1,29 +1,29 @@
-# Kết hợp đối tượng thay cho kế thừa khi thay đổi thành phần cộng tác
+# Object Composition Instead of Inheritance When Swapping Collaborators
 
-## 1. Vấn đề thiết kế: một lớp phải làm việc với nhiều thành phần có thể thay đổi
+## 1. Design problem: a class must work with multiple changeable components
 
-Trong lập trình hướng đối tượng, **kế thừa** (inheritance) biểu diễn quan hệ *is-a*: một lớp con là một dạng hợp lệ của lớp cha. **Kết hợp đối tượng** (object composition) biểu diễn quan hệ *has-a/uses-a*: một đối tượng giữ tham chiếu đến những đối tượng khác và giao việc cho chúng.
+In object-oriented programming, **inheritance** represents an *is-a* relationship: a subclass is a valid kind of its superclass. **Object composition** represents a *has-a/uses-a* relationship: an object holds references to other objects and delegates work to them.
 
-Nguyên tắc **“ưu tiên kết hợp đối tượng hơn kế thừa”** đặc biệt hữu ích khi thứ cần thay đổi là **thành phần cộng tác** (collaborator), chẳng hạn cách tính phí, nơi lưu dữ liệu, dịch vụ gửi thông báo hoặc cách gọi hệ thống bên ngoài. Khi đó, ta thường muốn thay **đối tượng được sử dụng** mà không phải tạo một **lớp con mới của đối tượng sử dụng**.
+The principle **"favor object composition over inheritance"** is especially useful when what needs to vary is a **collaborator**—such as fee calculation, data storage, notification delivery, or calling an external system. In such cases, we usually want to swap **the object being used** without creating a **new subclass of the object doing the using**.
 
-Trong module Dependency Injection (DI), nguyên tắc này nối trực tiếp với hai ý tưởng:
+In the Dependency Injection (DI) module, this principle connects directly to these ideas:
 
-- **Composition**: lớp nghiệp vụ giữ một hoặc nhiều đối tượng cộng tác qua các trường dữ liệu và ủy quyền công việc cho chúng.
-- **Dependency Injection**: các đối tượng cộng tác được tạo, lựa chọn và **truyền từ bên ngoài** vào lớp nghiệp vụ, thay vì lớp nghiệp vụ tự quyết định cách tạo chúng.
-- **Inversion of Control (IoC)**: quyền điều phối việc khởi tạo, lắp ghép được chuyển đến nơi lắp ráp ứng dụng, thường gọi là **composition root**.
+- **Composition**: a business class holds one or more collaborating objects in fields and delegates work to them.
+- **Dependency Injection**: collaborating objects are created, selected, and **passed from outside** into the business class, rather than the business class deciding how to create them itself.
+- **Inversion of Control (IoC)**: authority over instantiating and wiring is transferred to the application assembly point, commonly called the **composition root**.
 
-DI thường triển khai bằng composition, nhưng chúng không đồng nghĩa: một lớp có thể dùng composition mà vẫn tự `new` cộng tác viên; chỉ khi cộng tác viên được cung cấp từ bên ngoài thì mới có injection. Cả hai kỹ thuật có thể sử dụng bằng Java thuần, không cần DI container.
+DI is usually implemented using composition, yet they are not synonymous: a class can use composition while still calling `new` on its collaborators; only when collaborators are supplied from outside do we have injection. Both techniques can be used in plain Java without a DI container.
 
-**Mục tiêu học tập:** sau bài này, bạn có thể nhận ra lúc nào kế thừa đang bị dùng để thay một dependency, chuyển thiết kế đó sang composition và constructor injection, đồng thời đánh giá chi phí và giới hạn của lựa chọn này.
+**Learning objectives:** after this lesson, you will be able to recognize when inheritance is being used to swap a dependency, refactor that design to composition and constructor injection, and evaluate the costs and limits of that choice.
 
-## 2. Khi dùng kế thừa để đổi collaborator, số lớp tăng nhanh
+## 2. When inheritance is used to swap collaborators, class count grows rapidly
 
-Giả sử hệ thống xử lý đơn hàng có hai lựa chọn độc lập:
+Suppose an order-processing system has two independent choices:
 
-1. **Chính sách phí giao hàng:** phí cố định hoặc miễn phí khi đơn đạt ngưỡng.
-2. **Kênh thông báo:** gửi email hoặc ghi thông báo ra console trong môi trường demo.
+1. **Delivery fee policy:** flat fee or free above an order threshold.
+2. **Notification channel:** send email or log notifications to the console in a demo environment.
 
-Một hướng thiết kế dễ mắc là tạo lớp con cho từng kết hợp:
+An easy-to-fall-into design creates a subclass for each combination:
 
 ```text
 CheckoutService
@@ -33,19 +33,19 @@ CheckoutService
 └── FreeThresholdConsoleCheckoutService
 ```
 
-Mỗi lớp con phải quyết định vừa **tính phí thế nào** vừa **thông báo bằng cách nào**. Nếu có thêm một chính sách phí và một kênh thông báo, số kết hợp có thể tăng từ `2 × 2 = 4` lên `3 × 3 = 9` lớp con. Với `m` chính sách phí và `n` kênh thông báo, cách tạo subclass cho từng kết hợp có nguy cơ tạo đến `m × n` biến thể.
+Each subclass must decide both **how to calculate the fee** and **how to notify**. Adding one more fee policy and one more notification channel can grow combinations from `2 × 2 = 4` to `3 × 3 = 9` subclasses. With `m` fee policies and `n` notification channels, creating a subclass per combination risks producing up to `m × n` variants.
 
-Ví dụ phản ánh mùi thiết kế này:
+An example reflecting this design smell:
 
 ```java
-// Minh họa anti-pattern, không phải chương trình chạy độc lập.
+// Anti-pattern illustration, not a standalone runnable program.
 class CheckoutService {
     long deliveryFee(long subtotalVnd) {
         return 30_000;
     }
 
     void notifyCustomer(String orderId, long totalVnd) {
-        // Gửi email mặc định.
+        // Send default email.
     }
 
     long checkout(String orderId, long subtotalVnd) {
@@ -68,34 +68,34 @@ class FreeThresholdConsoleCheckoutService extends CheckoutService {
 }
 ```
 
-Cách viết này có thể hoạt động, nhưng biến hai cộng tác viên độc lập thành các nhánh của hệ thống phân cấp lớp. Nó gây ra những rủi ro cụ thể:
+This style can work, yet it turns two independent collaborators into branches of a class hierarchy. It introduces concrete risks:
 
-- **Nhân tổ hợp biến thể:** thêm lựa chọn ở một trục buộc tạo thêm lớp cho các trục còn lại.
-- **Gắn lựa chọn vào kiểu lớp:** nơi tạo `CheckoutService` phải biết đúng subclass kết hợp hai chính sách.
-- **Khó kiểm thử từng phần:** muốn kiểm thử phép tính tổng mà không gửi email thật vẫn phải đối phó với hành vi được thừa kế hoặc override.
-- **Phụ thuộc vào chi tiết lớp cha:** lớp con có thể cần biết thứ tự gọi phương thức, trạng thái nội bộ và các “hook” của lớp cha. Sửa lớp cha có thể ảnh hưởng đến nhiều lớp con.
+- **Combinatorial explosion of variants:** adding an option along one axis forces creating additional classes for the other axes.
+- **Binding choices to class types:** the caller creating `CheckoutService` must know the exact subclass combining both policies.
+- **Hard to test in parts:** wanting to test total calculation without sending real emails still requires dealing with inherited or overridden behavior.
+- **Coupling to superclass details:** subclasses may need to know superclass method call order, internal state, and "hooks." Modifying the superclass can affect many subclasses.
 
-**Vấn đề nằm ở trục thay đổi.** Phí giao hàng và kênh thông báo là hai hành vi cộng tác độc lập; chúng không phải là những “loại bản chất” khác nhau của dịch vụ checkout. Tách chúng thành đối tượng riêng sẽ hợp lý hơn khi cần hoán đổi thường xuyên.
+**The issue lies in the axes of change.** Delivery fee and notification channel are two independent collaborating behaviors; they are not inherently different "kinds" of checkout service. Separating them into distinct objects makes more sense when they need to be swapped frequently.
 
-## 3. Đưa hành vi thay đổi thành những cộng tác viên được kết hợp
+## 3. Turning varying behaviors into composed collaborators
 
-Ta định nghĩa hai hợp đồng nhỏ, mỗi hợp đồng mô tả **vai trò mà `CheckoutService` thực sự cần**:
+We define two small contracts, each describing a **role that `CheckoutService` actually needs**:
 
 ```text
                             Composition root
-                              tạo và truyền
-                               /        \
-                              v          v
+                           creates and passes
+                                /        \
+                               v          v
 CheckoutService ----uses----> DeliveryFeePolicy
        |
        +------------uses----> OrderNotifier
 ```
 
-`CheckoutService` giữ tham chiếu đến `DeliveryFeePolicy` và `OrderNotifier`; mỗi hành vi có thể có nhiều implementation. Composition root quyết định **cặp đối tượng cụ thể** trước khi tạo `CheckoutService`.
+`CheckoutService` holds references to `DeliveryFeePolicy` and `OrderNotifier`; each behavior can have multiple implementations. The composition root decides the **concrete pair of objects** before creating `CheckoutService`.
 
-### 3.1. Ví dụ chạy được với Java thuần
+### 3.1. Runnable example in plain Java
 
-Lưu mã sau vào `CheckoutApp.java`:
+Save the following code to `CheckoutApp.java`:
 
 ```java
 import java.util.Objects;
@@ -109,7 +109,7 @@ final class FlatDeliveryFee implements DeliveryFeePolicy {
 
     FlatDeliveryFee(long feeVnd) {
         if (feeVnd < 0) {
-            throw new IllegalArgumentException("Phí không được âm");
+            throw new IllegalArgumentException("Fee must not be negative");
         }
         this.feeVnd = feeVnd;
     }
@@ -126,7 +126,7 @@ final class FreeOverThresholdFee implements DeliveryFeePolicy {
 
     FreeOverThresholdFee(long thresholdVnd, long feeVnd) {
         if (thresholdVnd <= 0 || feeVnd < 0) {
-            throw new IllegalArgumentException("Ngưỡng/phí không hợp lệ");
+            throw new IllegalArgumentException("Invalid threshold/fee");
         }
         this.thresholdVnd = thresholdVnd;
         this.feeVnd = feeVnd;
@@ -145,7 +145,7 @@ interface OrderNotifier {
 final class ConsoleOrderNotifier implements OrderNotifier {
     @Override
     public void notifyConfirmed(String orderId, long totalVnd) {
-        System.out.println("Đã xác nhận " + orderId + ", tổng: " + totalVnd);
+        System.out.println("Confirmed " + orderId + ", total: " + totalVnd);
     }
 }
 
@@ -160,15 +160,15 @@ final class CheckoutService {
 
     long checkout(String orderId, long subtotalVnd) {
         if (orderId == null || orderId.trim().isEmpty()) {
-            throw new IllegalArgumentException("Mã đơn hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order ID");
         }
         if (subtotalVnd <= 0) {
-            throw new IllegalArgumentException("Tạm tính phải dương");
+            throw new IllegalArgumentException("Subtotal must be positive");
         }
 
         long feeVnd = feePolicy.feeFor(subtotalVnd);
         if (feeVnd < 0) {
-            throw new IllegalStateException("Phí giao hàng không được âm");
+            throw new IllegalStateException("Delivery fee must not be negative");
         }
 
         long totalVnd = Math.addExact(subtotalVnd, feeVnd);
@@ -179,57 +179,57 @@ final class CheckoutService {
 
 public class CheckoutApp {
     public static void main(String[] args) {
-        // Composition root của ví dụ: tạo và lắp các đối tượng.
+        // Composition root of the example: creates and wires objects.
         DeliveryFeePolicy policy = new FreeOverThresholdFee(500_000, 30_000);
         OrderNotifier notifier = new ConsoleOrderNotifier();
 
         CheckoutService checkout = new CheckoutService(policy, notifier);
-        checkout.checkout("ORDER-101", 600_000);  // Tổng 600_000 VND
+        checkout.checkout("ORDER-101", 600_000);  // Total 600_000 VND
 
-        // Đổi chính sách chỉ tại nơi lắp ghép; CheckoutService giữ nguyên.
+        // Swap policy only at the wiring site; CheckoutService remains unchanged.
         CheckoutService anotherCheckout = new CheckoutService(
                 new FlatDeliveryFee(25_000),
                 notifier);
-        anotherCheckout.checkout("ORDER-102", 100_000); // Tổng 125_000 VND
+        anotherCheckout.checkout("ORDER-102", 100_000); // Total 125_000 VND
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac CheckoutApp.java
 java CheckoutApp
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
-Đã xác nhận ORDER-101, tổng: 600000
-Đã xác nhận ORDER-102, tổng: 125000
+Confirmed ORDER-101, total: 600000
+Confirmed ORDER-102, total: 125000
 ```
 
-Ở đây, `CheckoutService` không có subclass nào. Nếu cần adapter `EmailOrderNotifier`, chỉ cần triển khai `OrderNotifier` và chọn nó ở composition root. Nếu cần chính sách phí khác, chỉ cần triển khai `DeliveryFeePolicy`. Hai thay đổi độc lập không buộc tạo các lớp checkout mới cho mọi cặp kết hợp.
+Here, `CheckoutService` has no subclasses. If an `EmailOrderNotifier` adapter is needed, simply implement `OrderNotifier` and choose it at the composition root. If another fee policy is needed, simply implement `DeliveryFeePolicy`. Two independent changes do not force creating new checkout classes for every combination.
 
-**Hợp đồng phải đúng nghĩa:** `DeliveryFeePolicy.feeFor` phải trả về số tiền phí không âm tính theo VND cho `subtotalVnd` hợp lệ; `OrderNotifier.notifyConfirmed` là hành vi thông báo và có thể thất bại do I/O với adapter thật. Một interface không thay thế được việc mô tả và kiểm tra semantics của các implementation.
+**Contracts must carry proper semantics:** `DeliveryFeePolicy.feeFor` must return a non-negative fee amount in VND for a valid `subtotalVnd`; `OrderNotifier.notifyConfirmed` is a notification action and can fail due to I/O in a real adapter. An interface does not replace documenting and verifying the semantics of implementations.
 
-### 3.2. So sánh khả năng mở rộng
+### 3.2. Comparing extensibility
 
-| Khía cạnh | Kế thừa để chọn collaborator | Composition + constructor injection |
+| Aspect | Inheritance to choose collaborators | Composition + constructor injection |
 | --- | --- | --- |
-| Thêm chính sách phí | Có thể cần tạo subclass cho từng kênh thông báo. | Thêm một `DeliveryFeePolicy`; chọn ở composition root. |
-| Thêm kênh thông báo | Có thể cần tạo subclass cho từng chính sách phí. | Thêm một `OrderNotifier`; chọn ở composition root. |
-| Lớp xử lý nghiệp vụ | Gắn với điểm mở rộng của lớp cha và subclass. | Gọi vào hợp đồng của các cộng tác viên. |
-| Kiểm thử | Thường phải tạo subclass hoặc vô hiệu hóa hành vi thừa kế. | Truyền fake/stub trực tiếp. |
-| Độ phức tạp còn lại | Nằm ở phân cấp lớp và quy tắc override. | Nằm ở contract, object graph, cấu hình và vòng đời đối tượng. |
+| Adding a fee policy | May require creating a subclass for each notification channel. | Add one `DeliveryFeePolicy`; choose it at the composition root. |
+| Adding a notification channel | May require creating a subclass for each fee policy. | Add one `OrderNotifier`; choose it at the composition root. |
+| Business processing class | Tied to superclass extension points and subclasses. | Calls into collaborator contracts. |
+| Testing | Often requires creating a subclass or disabling inherited behavior. | Pass fakes/stubs directly. |
+| Remaining complexity | Lies in class hierarchy and override rules. | Lies in contracts, object graph, configuration, and object lifecycles. |
 
-Composition giảm nhu cầu **định nghĩa lớp cho từng tổ hợp**; nó không làm biến mất số cấu hình thực tế. Nếu hệ thống hỗ trợ 9 kết hợp, vẫn cần quyết định 9 kết hợp đó có hợp lệ hay không và kiểm thử các kết hợp quan trọng.
+Composition reduces the need to **define classes for each combination**; it does not eliminate the actual number of configurations. If a system supports 9 combinations, we still need to decide whether those 9 combinations are valid and test the important ones.
 
-## 4. Constructor injection giúp kiểm thử mà không cần gọi hệ thống ngoài
+## 4. Constructor injection enables testing without calling external systems
 
-Giả sử adapter thông báo thật sẽ gửi email. Bài test chỉ muốn xác minh nghiệp vụ cộng phí và gọi đúng collaborator, không muốn gửi bất kỳ email nào. Ta truyền một fake đơn giản qua constructor.
+Suppose the real notification adapter sends emails. The test only wants to verify the fee-addition business logic and calling the right collaborator, without sending any emails. We pass a simple fake through the constructor.
 
-Lưu đoạn sau vào `CheckoutAppTest.java`, cùng thư mục với `CheckoutApp.java`:
+Save the following to `CheckoutAppTest.java`, in the same directory as `CheckoutApp.java`:
 
 ```java
 final class RecordingNotifier implements OrderNotifier {
@@ -247,7 +247,7 @@ final class RecordingNotifier implements OrderNotifier {
 
 public class CheckoutAppTest {
     public static void main(String[] args) {
-        // Stub phí cố định 7_000 VND, không cần tạo hệ thống giao hàng.
+        // Fixed 7_000 VND fee stub, no need to construct a delivery system.
         DeliveryFeePolicy feePolicy = subtotalVnd -> 7_000;
         RecordingNotifier fake = new RecordingNotifier();
         CheckoutService checkout = new CheckoutService(feePolicy, fake);
@@ -258,123 +258,123 @@ public class CheckoutAppTest {
                 || fake.callCount != 1
                 || !"ORDER-TEST".equals(fake.orderId)
                 || fake.totalVnd != 107_000) {
-            throw new AssertionError("Checkout xử lý sai cộng tác viên");
+            throw new AssertionError("Checkout handled collaborators incorrectly");
         }
         System.out.println("PASS");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac CheckoutApp.java CheckoutAppTest.java
 java CheckoutAppTest
 ```
 
-Kết quả: `PASS`.
+Result: `PASS`.
 
-Bài test này kiểm tra được **cách `CheckoutService` hợp tác với các dependency** mà không cần DI container hoặc thư viện mocking. Nó **không kiểm tra** kết nối email, độ chính xác khi tính phí ở adapter thực tế, cấu hình hay cách xử lý lỗi của hệ thống ngoài. Những điều đó cần kiểm thử contract hoặc kiểm thử tích hợp phù hợp.
+This test verifies **how `CheckoutService` collaborates with its dependencies** without needing a DI container or mocking library. It **does not test** email connectivity, fee calculation accuracy in real adapters, configuration, or external system error handling. Those require appropriate contract tests or integration tests.
 
-Điểm quan trọng là ta không cần thêm `TestCheckoutService extends CheckoutService` để thay phương thức thông báo: đối tượng fake đã được truyền vào qua một **đường phụ thuộc tường minh**.
+The key point is that we do not need to add `TestCheckoutService extends CheckoutService` to replace the notification method: the fake object is passed in through an **explicit dependency seam**.
 
-## 5. Kết hợp đối tượng, Strategy, DIP và IoC có quan hệ thế nào?
+## 5. How do object composition, Strategy, DIP, and IoC relate?
 
-Các khái niệm thường đi cùng nhau nhưng đảm nhiệm vai trò khác nhau:
+These concepts often appear together yet play distinct roles:
 
-| Khái niệm | Vai trò trong ví dụ |
+| Concept | Role in the example |
 | --- | --- |
-| **Composition** | `CheckoutService` chứa và sử dụng hai đối tượng `feePolicy`, `notifier`. |
-| **Strategy pattern** | `DeliveryFeePolicy` đóng gói các thuật toán tính phí có thể hoán đổi. |
-| **Dependency Injection** | Constructor nhận hai đối tượng đã được tạo bên ngoài. |
-| **Inversion of Control** | `CheckoutApp.main` kiểm soát việc chọn và lắp ghép thay cho `CheckoutService`. |
-| **Dependency Inversion Principle (DIP)** | Nghiệp vụ phụ thuộc vào các hợp đồng `DeliveryFeePolicy`, `OrderNotifier` thay vì adapter cụ thể. |
-| **Open/Closed Principle (OCP)** | Có thể bổ sung một chính sách tính phí bằng implementation mới mà không sửa logic checkout, nếu hợp đồng không đổi. |
+| **Composition** | `CheckoutService` holds and uses two objects: `feePolicy` and `notifier`. |
+| **Strategy pattern** | `DeliveryFeePolicy` encapsulates interchangeable fee calculation algorithms. |
+| **Dependency Injection** | The constructor accepts two objects created outside. |
+| **Inversion of Control** | `CheckoutApp.main` controls selection and wiring instead of `CheckoutService`. |
+| **Dependency Inversion Principle (DIP)** | Business logic depends on the `DeliveryFeePolicy` and `OrderNotifier` contracts rather than concrete adapters. |
+| **Open/Closed Principle (OCP)** | A new fee policy can be added via a new implementation without editing checkout logic, if the contract stays unchanged. |
 
-Không phải mọi composition đều tuân thủ DIP. Ví dụ này **có composition nhưng vẫn gắn với cách tạo phụ thuộc**:
+Not every composition obeys DIP. This example **uses composition yet stays coupled to dependency creation**:
 
 ```java
-// Mã minh họa: lựa chọn phụ thuộc bị cố định bên trong lớp.
+// Illustrative code: dependency choice is fixed inside the class.
 class TightlyCoupledCheckout {
     private final DeliveryFeePolicy feePolicy = new FlatDeliveryFee(30_000);
 }
 ```
 
-Nó giữ một đối tượng cộng tác nhưng vẫn quyết định implementation. DI đưa quyết định tạo và chọn cộng tác viên ra ngoài. Ngược lại, việc truyền thẳng `VendorEmailSdk` vào constructor bằng DI vẫn có thể làm nghiệp vụ gắn với API của một vendor; **DI không tự bảo đảm DIP**.
+It holds a collaborating object yet still decides the implementation. DI moves the creation and collaborator-selection decision outside. Conversely, passing `VendorEmailSdk` directly into a constructor via DI can still couple business logic to a vendor's API; **DI does not automatically guarantee DIP**.
 
-Tương tự, OCP không có nghĩa là không bao giờ sửa lớp cũ. Nếu yêu cầu nghiệp vụ hoặc ý nghĩa của hợp đồng thay đổi, sửa lớp hiện có là bình thường. Lợi ích là những **biến thể dự kiến** có thể thêm ở vị trí mở rộng hợp lý mà không phải sửa logic điều phối.
+Similarly, OCP does not mean never modifying existing classes. If business requirements or contract semantics change, modifying existing classes is normal. The benefit is that **anticipated variations** can be added at sensible extension points without modifying orchestration logic.
 
-## 6. Khi nào kế thừa vẫn là lựa chọn đúng?
+## 6. When is inheritance still the right choice?
 
-Nguyên tắc ưu tiên composition không đồng nghĩa với “cấm `extends`”. Kế thừa có thể phù hợp khi:
+Favoring composition does not mean "banning `extends`." Inheritance can be appropriate when:
 
-- Có quan hệ **is-a** thật sự, và lớp con có thể thay thế lớp cha mà vẫn đáp ứng các giả định, tiền điều kiện và hậu điều kiện liên quan (**Liskov Substitution Principle**).
-- Có một giao thức mở rộng ổn định, được tài liệu hóa và kiểm soát rõ; chẳng hạn framework yêu cầu kế thừa một lớp cơ sở với những hook đã định nghĩa.
-- Các lớp chia sẻ một **abstraction** ổn định, không phải chỉ tình cờ dùng chung vài dòng mã.
+- There is a genuine **is-a** relationship, and the subclass can substitute for the superclass while still satisfying relevant assumptions, preconditions, and postconditions (**Liskov Substitution Principle**).
+- There is a stable, documented, and well-controlled extension protocol; for example, a framework requires extending a base class with defined hooks.
+- Classes share a stable **abstraction**, rather than merely happening to share a few lines of code.
 
-Ví dụ, việc nhiều lớp cùng triển khai `OrderNotifier` thể hiện tính đa hình qua interface. Composition không loại bỏ đa hình hay nhu cầu tổ chức kiểu dữ liệu; nó giảm mức độ phụ thuộc vào **kế thừa implementation** để thay các cộng tác viên.
+For instance, multiple classes implementing `OrderNotifier` demonstrate polymorphism through an interface. Composition does not eliminate polymorphism or the need to organize types; it reduces reliance on **implementation inheritance** for swapping collaborators.
 
-Một quy tắc nhận biết hữu ích:
+A useful rule of thumb:
 
-- Nếu câu mô tả là **“A là một loại B”** và mọi lời gọi hợp lệ trên B cũng phải có nghĩa với A, hãy xem xét phân cấp kiểu.
-- Nếu câu mô tả là **“A cần dùng B để hoàn thành công việc”**, đặc biệt khi B có thể thay đổi độc lập, hãy xem xét composition rồi inject B.
+- If the description is **"A is a kind of B"** and every valid call on B must also make sense on A, consider a type hierarchy.
+- If the description is **"A needs to use B to do its job"**, especially when B can vary independently, consider composition and inject B.
 
-**Ví dụ:** `CheckoutService` “dùng chính sách giao hàng”, không phải “là một chính sách giao hàng”. Vì vậy, dịch vụ nên chứa `DeliveryFeePolicy` hơn là kế thừa nó hoặc tạo subclass chỉ để đổi chính sách.
+**Example:** `CheckoutService` "uses a delivery fee policy," rather than "is a delivery fee policy." Therefore, the service should hold a `DeliveryFeePolicy` rather than extending it or creating subclasses just to swap policies.
 
-## 7. Chọn đúng thời điểm và nơi thay collaborator
+## 7. Choosing the right time and place to swap collaborators
 
-### 7.1. Thay tại startup khác thay ở từng request
+### 7.1. Swapping at startup differs from swapping per request
 
-Constructor injection thường chọn implementation **khi xây dựng object graph**. Với ví dụ trên, một `CheckoutService` giữ chính sách phí đã được truyền vào; nó không tự đổi chính sách sau mỗi request.
+Constructor injection typically selects implementations **when building the object graph**. In the example above, a `CheckoutService` keeps the fee policy passed into it; it does not swap policies by itself on every request.
 
-Nếu chính sách phụ thuộc dữ liệu của từng đơn, chẳng hạn khu vực giao hàng hoặc hạng thành viên, có thể:
+If the policy depends on per-order data, such as delivery zone or membership tier, we can:
 
-- Inject một `DeliveryFeePolicy` biết tự tính dựa vào dữ liệu đầu vào được truyền khi gọi; hoặc
-- Inject một `DeliveryFeePolicyResolver`/factory có nhiệm vụ chọn policy phù hợp theo ngữ cảnh đơn hàng.
+- Inject a `DeliveryFeePolicy` that knows how to compute based on input data passed at call time; or
+- Inject a `DeliveryFeePolicyResolver`/factory tasked with selecting the appropriate policy for the order context.
 
-Việc dùng resolver chỉ nên thực hiện khi sự thay đổi theo request là nhu cầu thật. Không cần biến các lựa chọn cố định thành một registry động khó theo dõi. Tránh để lớp nghiệp vụ gọi thẳng vào một service locator toàn cục như `Container.get(...)` để tìm dependency: điều đó che giấu những gì lớp cần và khiến kiểm thử khó cô lập hơn.
+Using a resolver should only be done when per-request variation is a real requirement. Do not turn fixed choices into a hard-to-trace dynamic registry. Avoid letting business classes call directly into a global service locator like `Container.get(...)` to find dependencies: that hides what the class needs and makes isolated testing harder.
 
-### 7.2. Phạm vi sử dụng và vòng đời phải phù hợp
+### 7.2. Usage scope and lifecycle must match
 
-Composition và DI cho ta khả năng truyền cùng một collaborator cho nhiều dịch vụ hoặc tạo collaborator mới cho từng dịch vụ. Nhưng người thiết kế phải quyết định:
+Composition and DI give us the ability to pass the same collaborator to multiple services or create a new collaborator for each service. However, the designer must decide:
 
-- Một chính sách tính phí **bất biến, không giữ trạng thái request** có thể chia sẻ nếu triển khai của nó an toàn khi dùng đồng thời.
-- Đối tượng giữ trạng thái **riêng cho một request** không nên bị vô tình đưa vào dịch vụ chia sẻ lâu dài khiến dữ liệu giữa các request bị trộn.
-- Collaborator sở hữu kết nối, stream, thread pool hoặc client có tài nguyên phải có quy tắc **ai tạo, ai đóng, đóng lúc nào**. Constructor injection không tự động giải phóng tài nguyên.
+- An **immutable fee policy holding no request state** can be shared if its implementation is safe for concurrent use.
+- An object holding state **specific to one request** must not be accidentally injected into a long-lived shared service, which would mix data across requests.
+- Collaborators owning connections, streams, thread pools, or resource-holding clients must have rules for **who creates, who closes, and when to close**. Constructor injection does not automatically release resources.
 
-DI container có thể giúp cấu hình scope hoặc lifecycle, nhưng không sửa được một đối tượng không thread-safe và không tự làm mọi scope tương thích nhau.
+A DI container can help configure scopes or lifecycles, yet it cannot fix a non-thread-safe object or automatically make mismatched scopes compatible.
 
-### 7.3. Tránh trừu tượng hóa vượt nhu cầu
+### 7.3. Avoid over-abstracting beyond actual needs
 
-Không phải biến thể nào cũng đáng có interface riêng. Một hàm tính toán đơn giản, đối tượng dữ liệu, giá trị tiền tệ hoặc bộ sưu tập tạm thường có thể tạo trực tiếp. Tạo interface cho từng lớp và inject mọi `new` làm số lượng đối tượng cần hiểu tăng lên mà chưa chắc giảm gắn kết.
+Not every variation deserves its own interface. A simple calculation function, data object, monetary value, or temporary collection can usually be instantiated directly. Creating an interface for every class and injecting every `new` increases the number of objects to comprehend without necessarily reducing coupling.
 
-Chi phí của composition gồm nhiều collaborator, constructor dài, mã lắp ráp, contract phải bảo trì và số kết hợp cấu hình phải kiểm tra. Nếu một lớp nhận quá nhiều dependency, nên đánh giá lại trách nhiệm của nó trước khi chỉ thêm container để tự lắp ghép.
+Costs of composition include numerous collaborators, long constructors, assembly code, contracts to maintain, and configuration combinations to test. If a class receives too many dependencies, re-evaluate its responsibilities before merely adding a container to auto-wire them.
 
-## 8. Cách chuyển một hệ thống đang dùng subclass sang composition
+## 8. How to migrate an inheritance-based system to composition
 
-Khi gặp một phân cấp lớp dùng override để thay thành phần cộng tác, có thể đi theo các bước:
+When encountering a class hierarchy using overrides to swap collaborators, follow these steps:
 
-1. **Xác định trục biến thiên:** liệt kê hành vi nào khác nhau giữa các subclass và hành vi nào luôn giống nhau.
-2. **Tách hợp đồng collaborator:** đặt tên theo vai trò cần sử dụng, ví dụ `DeliveryFeePolicy`, thay vì theo chi tiết công nghệ hoặc subclass đang có.
-3. **Chuyển logic từng biến thể:** triển khai các hợp đồng bằng các lớp độc lập, tránh dùng dữ liệu private/protected của lớp gốc.
-4. **Truyền qua constructor:** lớp nghiệp vụ nhận collaborator cần thiết và gọi nó qua hợp đồng; kiểm tra dependency bắt buộc tại điểm tạo.
-5. **Di chuyển việc chọn implementation:** đưa cấu hình và việc tạo đối tượng tới composition root; xác định scope và chủ sở hữu tài nguyên.
-6. **Kiểm thử hành vi và tích hợp:** dùng fake cho nghiệp vụ, kiểm thử thật cho adapter và lắp ghép; cuối cùng bỏ subclass không còn cần thiết.
+1. **Identify axes of variation:** list which behaviors differ across subclasses and which always remain the same.
+2. **Extract collaborator contracts:** name them by the needed role, such as `DeliveryFeePolicy`, rather than by current technology details or existing subclasses.
+3. **Move each variant's logic:** implement the contracts as independent classes, avoiding reliance on private/protected data of the base class.
+4. **Pass via constructor:** the business class accepts required collaborators and invokes them via their contracts; validate required dependencies at construction time.
+5. **Move implementation selection:** relocate configuration and object creation to the composition root; determine scopes and resource ownership.
+6. **Test behavior and integration:** use fakes for business logic, real tests for adapters and wiring; finally remove subclasses that are no longer needed.
 
-Trong một hệ thống thực tế, không nhất thiết thực hiện toàn bộ thay đổi một lần. Có thể chuyển từng trục biến thiên để giữ nguyên hành vi trong khi thu hẹp phân cấp lớp.
+In a real system, the entire change does not have to happen all at once. You can migrate one axis of variation at a time to preserve behavior while shrinking the class hierarchy.
 
-## 9. Bài tập tự luyện
+## 9. Practice exercise
 
-**Bối cảnh:** `ReportService` đang có bốn subclass `CsvFileReportService`, `CsvEmailReportService`, `PdfFileReportService`, `PdfEmailReportService`. Từng lớp override cách **định dạng báo cáo** và **xuất báo cáo**.
+**Context:** `ReportService` currently has four subclasses: `CsvFileReportService`, `CsvEmailReportService`, `PdfFileReportService`, `PdfEmailReportService`. Each class overrides how to **format the report** and **deliver the report**.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Chỉ ra hai trục biến thiên và giải thích vì sao mỗi trục phù hợp với collaborator riêng.
-2. Đề xuất hai hợp đồng, chẳng hạn `ReportFormatter` (đầu vào là dữ liệu báo cáo, đầu ra là nội dung đã định dạng) và `ReportPublisher` (nhận nội dung cùng thông tin đích).
-3. Viết constructor `ReportService(ReportFormatter formatter, ReportPublisher publisher)`; tạo một composition root lắp `CsvFormatter` với `EmailPublisher`.
-4. Viết fake publisher để xác minh báo cáo được xuất đúng một lần; chỉ rõ phần nào vẫn cần kiểm thử tích hợp.
-5. Nêu một trường hợp kế thừa có thể vẫn hợp lý, và một trường hợp không cần thêm interface.
+1. Identify the two axes of variation and explain why each axis suits a separate collaborator.
+2. Propose two contracts, such as `ReportFormatter` (input is report data, output is formatted content) and `ReportPublisher` (takes content along with destination info).
+3. Write the constructor `ReportService(ReportFormatter formatter, ReportPublisher publisher)`; create a composition root wiring `CsvFormatter` with `EmailPublisher`.
+4. Write a fake publisher to verify the report is published exactly once; indicate which parts still require integration testing.
+5. Give one case where inheritance may still be reasonable, and one case where adding an interface is unnecessary.
 
-**Gợi ý đối chiếu:** `ReportService` điều phối tác vụ tạo báo cáo, còn formatter và publisher thay đổi độc lập. Composition root chọn từng implementation; bài test đơn vị nhận fake publisher nên không cần ghi file hay gửi email. Kiểm thử tích hợp vẫn cần xác minh định dạng CSV/PDF và cơ chế xuất thật. Nếu framework có một lớp cơ sở với hợp đồng mở rộng ổn định, kế thừa có thể phù hợp; nếu đang tạo một DTO cho từng báo cáo, không cần đưa DTO đó qua DI.
+**Self-check hint:** `ReportService` orchestrates the report-generation task, while formatter and publisher vary independently. The composition root selects each implementation; unit tests pass a fake publisher and thus do not need file I/O or email sending. Integration tests must still verify CSV/PDF formatting and the real delivery mechanism. If a framework provides a base class with a stable extension contract, inheritance may fit; if creating a DTO for each report, there is no need to pass that DTO through DI.
 
-**Ghi nhớ:** Khi yêu cầu là **thay thành phần mà một lớp sử dụng**, hãy ưu tiên tách thành collaborator và kết hợp bằng quan hệ *has-a/uses-a*. Constructor injection làm các dependency tường minh; composition root kiểm soát việc tạo và lắp ghép. Kế thừa vẫn có vai trò khi có quan hệ *is-a* hợp lệ, còn scope, vòng đời, kiểm thử tích hợp và độ rõ ràng của hợp đồng vẫn phải được thiết kế riêng.
+**Takeaway:** When the requirement is to **swap components that a class uses**, prefer extracting them as collaborators and connecting them via a *has-a/uses-a* relationship. Constructor injection makes dependencies explicit; the composition root controls instantiation and wiring. Inheritance still plays a role when a valid *is-a* relationship exists, while scope, lifecycle, integration testing, and contract clarity still require intentional design.

@@ -1,14 +1,14 @@
-# Đối tượng được truyền từ bên ngoài và giới hạn quyền sở hữu
+# Externally Passed Objects and Ownership Boundaries
 
-Trong một ứng dụng Java dùng **Dependency Injection (DI)**, lớp nghiệp vụ thường nhận repository, HTTP client, nguồn thời gian hoặc đối tượng gửi thông báo qua constructor. Nhưng có một câu hỏi mà chữ ký constructor chưa tự trả lời: **ai có quyền đóng, thay thế hoặc kết thúc vòng đời của đối tượng được truyền vào?**
+In a Java application using **Dependency Injection (DI)**, a business class typically receives a repository, HTTP client, time source, or notification sender through its constructor. Yet there is a question that the constructor signature alone does not answer: **who has the right to close, replace, or end the lifecycle of the passed-in object?**
 
-Nếu một đối tượng được truyền cho hai service cùng sử dụng, service thứ nhất tự gọi `close()` sau khi hoàn thành công việc có thể khiến service thứ hai thất bại. Nếu không bên nào chịu trách nhiệm đóng tài nguyên, ứng dụng có thể giữ kết nối hoặc luồng dữ liệu lâu hơn cần thiết. Hiểu **ranh giới quyền sở hữu** giúp tránh cả hai dạng lỗi.
+If one object is passed to two services that both use it, the first service calling `close()` after finishing its work can cause the second service to fail. If neither side takes responsibility for closing the resource, the application may hold connections or data streams open longer than needed. Understanding **ownership boundaries** helps prevent both kinds of bugs.
 
-Bài học thuộc chương **Sở hữu tài nguyên** của module **DEPENDENCY_INJECTION**. Ta học cách tách việc *sử dụng phụ thuộc* khỏi việc *tạo, lắp ghép, quản lý scope và thu hồi tài nguyên*, thực hành **constructor injection**, **composition root**, **Inversion of Control (IoC)** và kiểm thử bằng Java thuần trước khi mở rộng sang DI container.
+This lesson belongs to the **Resource Ownership** chapter of the **DEPENDENCY_INJECTION** module. We learn to separate *using a dependency* from *creating, wiring, managing scope, and reclaiming resources*, practicing **constructor injection**, **composition root**, **Inversion of Control (IoC)**, and testing in plain Java before extending to a DI container.
 
-## 1. Được tiêm vào không đồng nghĩa với được sở hữu
+## 1. Being Injected Does Not Mean Being Owned
 
-Giả sử một lớp nhận một đối tượng qua constructor:
+Suppose a class receives an object via its constructor:
 
 ```java
 final class ReportService {
@@ -20,69 +20,69 @@ final class ReportService {
 }
 ```
 
-Constructor cho biết `ReportService` **cần sử dụng** một `ReportSender`. Nó chưa cho biết `ReportService` có được phép `close()`, cấu hình lại, lưu trữ vô thời hạn hoặc chuyển giao sender cho đối tượng khác hay không.
+The constructor tells us that `ReportService` **needs to use** a `ReportSender`. It does not tell us whether `ReportService` is permitted to `close()`, reconfigure, store indefinitely, or transfer the sender to another object.
 
-Trong nhiều thiết kế DI, quy ước hợp lý là:
+In many DI designs, a sound convention is:
 
-- **Composition root hoặc chủ thể cấp phụ thuộc** tạo hay tiếp nhận một tài nguyên, quyết định phạm vi sử dụng và chịu trách nhiệm kết thúc vòng đời theo hợp đồng.
-- **Consumer nhận phụ thuộc** chỉ sử dụng những phương thức phù hợp với trách nhiệm nghiệp vụ của nó. Consumer không tự đóng tài nguyên được mượn nếu hợp đồng không chuyển giao quyền sở hữu.
-- **Adapter quản lý tài nguyên bên trong** có thể sở hữu các phần tử con mà chính nó tạo (ví dụ socket, file handle), nhưng phải nhất quán với ai chịu trách nhiệm gọi `close()` trên adapter.
+- **The composition root or dependency provider** creates or acquires a resource, determines its usage scope, and takes responsibility for ending its lifecycle by contract.
+- **The consumer receiving the dependency** only invokes methods suited to its business responsibility. The consumer does not close a borrowed resource unless the contract transfers ownership.
+- **An adapter managing internal resources** may own the child elements it creates itself (such as sockets or file handles), but must remain consistent with who is responsible for calling `close()` on the adapter.
 
-Trong ngữ cảnh này, “mượn dùng” là **quy ước thiết kế về vòng đời**. Java không có hệ thống kiểm tra quyền sở hữu tại thời điểm biên dịch như một số ngôn ngữ khác. `final` trên một trường chỉ ngăn gán lại tham chiếu, **không** bảo đảm đối tượng được tham chiếu còn mở, bất biến hoặc chỉ có một chủ sở hữu.
+In this context, "borrowing" is a **design convention about lifecycle**. Java does not have a compile-time ownership checker like some other languages. `final` on a field only prevents reassigning the reference; it does **not** guarantee that the referenced object remains open, is immutable, or has only a single owner.
 
-> Quy tắc thực hành: nếu không có hợp đồng chuyển giao quyền sở hữu rõ ràng, một lớp nhận phụ thuộc qua constructor nên xem đó là **đối tượng được cấp để sử dụng**, không phải tài nguyên mà nó tự ý hủy.
+> Practical rule: without an explicit ownership transfer contract, a class receiving a dependency via constructor should treat it as **an object provided for use**, not a resource it may dispose of at will.
 
-### 1.1. Phân biệt ba vai trò
+### 1.1. Distinguishing Three Roles
 
-| Vai trò | Trách nhiệm | Ví dụ |
+| Role | Responsibility | Example |
 | --- | --- | --- |
-| **Nơi tạo và lắp ghép (composition root)** | Chọn triển khai, tạo đồ thị, ấn định scope, phối hợp cleanup | `main()` tạo một client rồi cấp cho hai service |
-| **Consumer** | Gọi những hành vi đã được cấp, duy trì quy tắc nghiệp vụ | `OrderService` gửi yêu cầu bằng `MessageSink` |
-| **Chủ sở hữu tài nguyên (owner)** | Quyết định điểm kết thúc sử dụng, gọi cleanup và xử lý lỗi khi đóng | Một object graph được tạo trong `try-with-resources` |
+| **Creator and assembler (composition root)** | Chooses implementations, builds the graph, assigns scopes, coordinates cleanup | `main()` creates one client and provides it to two services |
+| **Consumer** | Invokes the provided behaviors, upholds business rules | `OrderService` sends requests using `MessageSink` |
+| **Resource owner** | Decides when usage ends, invokes cleanup, and handles close errors | An object graph created inside `try-with-resources` |
 
-Các vai trò có thể nằm trong cùng một thành phần hoặc được phân chia. **Không phải lúc nào nơi khởi tạo cũng là owner cuối cùng**: một factory có thể tạo rồi *chuyển giao quyền sở hữu* cho người gọi. Điều quan trọng là hợp đồng phải nêu rõ chuyển giao đó, kể cả trách nhiệm đóng tài nguyên.
+These roles may reside in the same component or be split across components. **The place of instantiation is not always the final owner**: a factory may create a resource and then *transfer ownership* to the caller. What matters is that the contract states that transfer explicitly, including the responsibility for closing the resource.
 
-## 2. Những lựa chọn sở hữu cần xác định
+## 2. Ownership Options to Decide Explicitly
 
-Khi một đối tượng được truyền qua constructor hoặc factory, hãy chọn một trong các kiểu quan hệ sau một cách có chủ đích:
+When an object is passed via a constructor or factory, intentionally choose one of the following relationship types:
 
-| Quan hệ | Ai quyết định kết thúc vòng đời? | Consumer được làm gì? | Tình huống |
+| Relationship | Who Decides When the Lifecycle Ends? | What May the Consumer Do? | Scenario |
 | --- | --- | --- | --- |
-| **Mượn dùng (borrowed)** | Owner bên ngoài | Sử dụng qua hợp đồng, không tự đóng | Hai service dùng chung một client |
-| **Sở hữu riêng (owned)** | Chính đối tượng nhận, **nếu hợp đồng đã chỉ rõ** | Sử dụng và đóng khi hoàn tất | Một component tạo resource riêng cho một tác vụ |
-| **Chuyển giao sở hữu (ownership transfer)** | Bên nhận sau khi chuyển giao | Nhận trách nhiệm đóng; bên cấp không còn sử dụng | Factory trả về một `AutoCloseable` cho caller |
-| **Chia sẻ có quản lý (managed/shared)** | Owner chung hoặc container | Các consumer mượn dùng theo scope | Pool/client dùng chung trong phạm vi ứng dụng |
+| **Borrowed** | External owner | Use through the contract; do not close itself | Two services share one client |
+| **Owned** | The receiving object itself, **if the contract specifies so** | Use and close when done | A component creates its own resource for a task |
+| **Ownership transfer** | The recipient after transfer | Takes closing responsibility; provider stops using it | A factory returns an `AutoCloseable` to the caller |
+| **Managed/shared** | Shared owner or container | Consumers borrow according to scope | Application-wide shared pool/client |
 
-Sự khác biệt không dựa trên cú pháp `new` hay `@Inject`. Một instance có thể được tạo bằng `new` ngay trong factory nhưng **quyền đóng** được giao cho caller. Ngược lại, một client được tạo tại composition root có thể được đưa vào nhiều service; không service nào được coi mình là owner riêng.
+The distinction does not rest on `new` syntax or `@Inject`. An instance may be created with `new` right inside a factory while **closing authority** is handed to the caller. Conversely, a client created at the composition root may be passed into multiple services; none of those services may treat itself as the sole owner.
 
-### 2.1. Scope quyết định khoảng thời gian mượn dùng hợp lệ
+### 2.1. Scope Determines the Valid Borrowing Window
 
-Vòng đời consumer và vòng đời resource cần tương thích. Nếu một singleton giữ trực tiếp đối tượng chỉ hợp lệ trong một request, sau khi request kết thúc, singleton có thể vẫn giữ tham chiếu đến tài nguyên đã hết vòng đời. Ngược lại, một request service mượn client dùng chung của ứng dụng phải **trả quyền sử dụng** khi request kết thúc, nhưng không được đóng client dùng chung.
+The consumer's lifetime and the resource's lifetime must be compatible. If a singleton directly holds an object valid only for a single request, after the request finishes, the singleton may still hold a reference to an expired resource. Conversely, a request service borrowing an application-shared client must **release usage rights** when the request ends, but must not close the shared client.
 
-Hãy phân biệt:
+Distinguish between:
 
-- **Scope của consumer:** khoảng thời gian consumer được sử dụng.
-- **Scope của phụ thuộc:** phạm vi mà một instance được tạo và tái sử dụng.
-- **Quyền sở hữu:** bên chịu trách nhiệm thu hồi tài nguyên.
-- **Thời gian mượn hợp lệ:** khoảng thời gian consumer có thể gọi phụ thuộc an toàn.
+- **Consumer scope:** how long the consumer is used.
+- **Dependency scope:** the boundary within which an instance is created and reused.
+- **Ownership:** the party responsible for reclaiming the resource.
+- **Valid borrowing window:** the period during which the consumer can safely invoke the dependency.
 
-Một phụ thuộc không cần `close()`, ví dụ `Clock` bất biến trong ví dụ này, thường không có cleanup. Nhưng các khái niệm scope và trạng thái chia sẻ vẫn có ý nghĩa đối với mọi đối tượng.
+A dependency that does not require `close()`, such as an immutable `Clock` in this example, usually has no cleanup. Yet the concepts of scope and shared state remain meaningful for every object.
 
-## 3. Lỗi điển hình: consumer tự đóng tài nguyên được tiêm
+## 3. Classic Bug: Consumer Closes an Injected Resource Itself
 
-Giả sử hai service cùng nhận một client có khả năng đóng:
+Suppose two services both receive a closeable client:
 
 ```mermaid
 flowchart TD
     Root["Composition root / owner"] --> Client["Shared MessageClient"]
     Root --> A["OrderService"]
     Root --> B["AuditService"]
-    A -->|"mượn dùng"| Client
-    B -->|"mượn dùng"| Client
-    Root -.->|"đóng khi graph kết thúc"| Client
+    A -->|"borrows"| Client
+    B -->|"borrows"| Client
+    Root -.->|"closes when graph ends"| Client
 ```
 
-Nếu `OrderService` thực hiện:
+If `OrderService` executes:
 
 ```java
 final class BadOrderService {
@@ -94,20 +94,20 @@ final class BadOrderService {
 
     void sendOrder(String id) {
         client.send("order:" + id);
-        client.close(); // Sai nếu client được dùng chung và quyền sở hữu ở bên ngoài.
+        client.close(); // Wrong if the client is shared and owned externally.
     }
 }
 ```
 
-thì lời gọi sau đó của `AuditService` có thể thất bại vì client đã đóng. `MessageClient` ở đoạn này chỉ là một kiểu minh họa cho lỗi thiết kế; không phải lớp JDK hay phần mã chạy ở mục tiếp theo.
+then a subsequent call from `AuditService` may fail because the client is already closed. `MessageClient` in this snippet is only an illustrative type demonstrating the design flaw; it is not a JDK class or part of the runnable code in the next section.
 
-Một biến thể khó phát hiện hơn là consumer không gọi `close()` trực tiếp nhưng lại gọi `shutdown()`, `dispose()` hoặc làm rỗng pool mà các consumer khác đang dùng. **Quyền thay đổi vòng đời** cần được xem là quyền riêng, tách khỏi quyền gửi yêu cầu nghiệp vụ.
+A subtler variant occurs when the consumer does not call `close()` directly, but calls `shutdown()`, `dispose()`, or drains a pool that other consumers are using. **The right to alter lifecycle** should be treated as a separate authority, distinct from the right to send business requests.
 
-## 4. Thiết kế hai hợp đồng: khả năng sử dụng và khả năng đóng
+## 4. Designing Two Contracts: Usage Capability and Closing Capability
 
-Java cung cấp `AutoCloseable` và cú pháp `try-with-resources` cho tài nguyên cần thu hồi. Nhưng một consumer chỉ cần gửi thông điệp thì không nhất thiết phải nhận interface có phương thức `close()`.
+Java provides `AutoCloseable` and `try-with-resources` syntax for resources that need reclamation. However, a consumer that only needs to send messages does not necessarily need to receive an interface with a `close()` method.
 
-Ta có thể tách hai mặt của cùng một adapter:
+We can separate the two facets of the same adapter:
 
 ```java
 interface MessageSink {
@@ -117,25 +117,25 @@ interface MessageSink {
 final class NetworkMessageClient implements MessageSink, AutoCloseable {
     @Override
     public void send(String message) {
-        // Gửi qua mạng: mã thực tế nằm ở adapter.
+        // Send over network: concrete code lives in the adapter.
     }
 
     @Override
     public void close() {
-        // Thu hồi tài nguyên mà adapter sở hữu.
+        // Reclaim resources owned by the adapter.
     }
 }
 ```
 
-`OrderService` nhận **`MessageSink`**, còn composition root giữ tham chiếu **`NetworkMessageClient`** để đóng. Consumer không thấy `close()` trên kiểu `MessageSink`. Đây là cách sử dụng **Interface Segregation** để diễn tả đúng quyền mà mỗi bên cần.
+`OrderService` receives **`MessageSink`**, while the composition root holds the **`NetworkMessageClient`** reference to close it. The consumer does not see `close()` on the `MessageSink` type. This applies **Interface Segregation** to express the exact permissions each side needs.
 
-Lưu ý: Java vẫn cho phép ép kiểu hoặc truy cập cùng instance bằng tham chiếu khác; tách interface không phải cơ chế bảo mật. Nó là **hợp đồng thiết kế rõ ràng** giúp giảm nhầm lẫn trong mã thông thường.
+Note: Java still allows casting or accessing the same instance through another reference; splitting interfaces is not a security mechanism. It is an **explicit design contract** that reduces mistakes in ordinary code.
 
-## 5. Ví dụ Java hoàn chỉnh: owner quản lý resource, service chỉ mượn dùng
+## 5. Complete Java Example: Owner Manages the Resource, Services Only Borrow
 
-Ví dụ sử dụng một “kênh gửi” giả lập bằng danh sách trong bộ nhớ, để có thể quan sát việc gửi và đóng mà không dùng mạng, file hay DI container. `RecordingChannel` đóng vai tài nguyên có vòng đời; hai service dùng chung `MessageSink`; `OwnedGraph` làm owner và đóng kênh khi đồ thị kết thúc.
+This example uses a "sending channel" simulated by an in-memory list, so we can observe sending and closing without using a network, files, or a DI container. `RecordingChannel` plays the role of a resource with a lifecycle; two services share `MessageSink`; `OwnedGraph` acts as the owner and closes the channel when the graph ends.
 
-Lưu đoạn mã vào **`ResourceOwnershipExample.java`**:
+Save the code to **`ResourceOwnershipExample.java`**:
 
 ```java
 import java.time.Clock;
@@ -146,12 +146,12 @@ import java.util.Objects;
 public final class ResourceOwnershipExample {
     private ResourceOwnershipExample() {}
 
-    // Consumer chỉ cần quyền gửi, không cần quyền đóng.
+    // Consumer only needs send capability, not close authority.
     public interface MessageSink {
         void send(String message);
     }
 
-    // Adapter giả lập tài nguyên có thể đóng.
+    // Adapter simulating a closeable resource.
     public static final class RecordingChannel
             implements MessageSink, AutoCloseable {
         private final List<String> delivered = new ArrayList<>();
@@ -180,7 +180,7 @@ public final class ResourceOwnershipExample {
 
         @Override
         public void close() {
-            // Đây là quyết định cụ thể của adapter ví dụ: đóng nhiều lần vẫn an toàn.
+            // Specific decision of this sample adapter: repeated closing is safe.
             if (!closed) {
                 closed = true;
                 closeCount++;
@@ -202,7 +202,7 @@ public final class ResourceOwnershipExample {
                 throw new IllegalArgumentException("orderId is required");
             }
             sink.send("order:" + orderId + "@" + clock.instant());
-            // Không đóng sink ở đây: service chỉ mượn dùng.
+            // Do not close sink here: the service is only borrowing it.
         }
     }
 
@@ -215,11 +215,11 @@ public final class ResourceOwnershipExample {
 
         public void record(String orderId) {
             sink.send("audit:" + orderId);
-            // Cũng không đóng: kênh còn được dùng bởi consumer khác.
+            // Also do not close: the channel is still used by another consumer.
         }
     }
 
-    // Object graph chịu trách nhiệm sở hữu kênh được tạo trong open().
+    // Object graph responsible for owning the channel created in open().
     public static final class OwnedGraph implements AutoCloseable {
         public final OrderService orders;
         public final AuditService audit;
@@ -234,7 +234,7 @@ public final class ResourceOwnershipExample {
         public static OwnedGraph open(Clock clock) {
             Objects.requireNonNull(clock, "clock");
             RecordingChannel channel = new RecordingChannel();
-            // Tạo đúng một channel rồi truyền cho cả hai service.
+            // Create exactly one channel and pass it to both services.
             return new OwnedGraph(channel, clock);
         }
 
@@ -257,7 +257,7 @@ public final class ResourceOwnershipExample {
     }
 
     public static void main(String[] args) {
-        // main() quyết định thời gian tồn tại của object graph.
+        // main() decides the lifetime of the object graph.
         try (OwnedGraph graph = OwnedGraph.open(Clock.systemUTC())) {
             graph.orders.dispatch("OD-001");
             graph.audit.record("OD-001");
@@ -265,50 +265,50 @@ public final class ResourceOwnershipExample {
             for (String message : graph.messages()) {
                 System.out.println(message);
             }
-        } // try-with-resources tự gọi graph.close().
+        } // try-with-resources automatically calls graph.close().
     }
 }
 ```
 
-Chạy bằng **JDK 11 trở lên**:
+Run with **JDK 11 or higher**:
 
 ```bash
 javac ResourceOwnershipExample.java
 java ResourceOwnershipExample
 ```
 
-Kết quả sẽ có dạng:
+The output will look like:
 
 ```text
 order:OD-001@2026-01-10T10:15:30Z
 audit:OD-001
 ```
 
-Thời gian thực tế phụ thuộc lúc chạy; dòng thời gian trên chỉ minh họa định dạng. Hai thông điệp được gửi qua **cùng một `RecordingChannel`**. Khi ra khỏi khối `try`, `OwnedGraph.close()` được gọi và chuyển lệnh đóng đến kênh mà nó sở hữu.
+The actual timestamp depends on runtime; the timestamp line above only illustrates the format. Both messages were sent through **the same `RecordingChannel`**. Upon exiting the `try` block, `OwnedGraph.close()` is invoked and forwards the close call to the channel it owns.
 
-### 5.1. Ai có quyền làm gì?
+### 5.1. Who Has Permission to Do What?
 
-| Thành phần | Có thể gửi? | Có quyền đóng theo hợp đồng? | Lý do |
+| Component | Can Send? | Has Closing Authority by Contract? | Reason |
 | --- | --- | --- | --- |
-| `OrderService` | Có | Không | Chỉ giữ `MessageSink` do bên ngoài cấp |
-| `AuditService` | Có | Không | Cũng chỉ giữ `MessageSink` |
-| `RecordingChannel` | Có | Có khả năng tự thực thi `close()` | Adapter quản lý trạng thái và cleanup của chính nó |
-| `OwnedGraph` | Không trực tiếp gọi nghiệp vụ gửi | **Có trách nhiệm gọi `close()`** | Owner tạo kênh và quản lý vòng đời chung |
-| `main()` | Gọi service qua graph | Quyết định khi nào đóng graph | Sở hữu handle `OwnedGraph` được trả về từ `open()` |
+| `OrderService` | Yes | No | Only holds an externally provided `MessageSink` |
+| `AuditService` | Yes | No | Also only holds a `MessageSink` |
+| `RecordingChannel` | Yes | Capable of executing `close()` itself | Adapter manages its own state and cleanup |
+| `OwnedGraph` | Does not invoke business sending directly | **Responsible for calling `close()`** | Owner creates the channel and manages the shared lifecycle |
+| `main()` | Calls services via the graph | Decides when to close the graph | Owns the `OwnedGraph` handle returned by `open()` |
 
-Ở đây việc “`OwnedGraph` sở hữu kênh” là **quy ước rõ ràng trong API `open()/close()`**. Sau khi trả graph cho caller, caller sở hữu việc đóng **graph**, còn graph đóng các tài nguyên nội bộ. Nếu một ngày `OwnedGraph` còn sở hữu thêm file hay connection, trách nhiệm cleanup phải được mở rộng đồng bộ.
+Here, "`OwnedGraph` owns the channel" is an **explicit convention in the `open()/close()` API**. After returning the graph to the caller, the caller owns closing **the graph**, and the graph closes its internal resources. If `OwnedGraph` one day also owns additional files or connections, its cleanup responsibility must expand accordingly.
 
-### 5.2. Tại sao một channel được chia sẻ không bị đóng sớm?
+### 5.2. Why Is a Shared Channel Not Closed Prematurely?
 
-Giả sử `orders.dispatch(...)` hoàn thành, còn `audit.record(...)` chưa chạy. Nếu `orders` tự đóng kênh, `audit` sẽ gặp lỗi. Thiết kế ở trên trì hoãn việc đóng cho đến **khi toàn bộ scope sử dụng graph kết thúc**. Hai service vẫn có thể được giữ ở bộ nhớ sau thời điểm đó, nhưng không còn được gọi vào kênh đã đóng; **giữ tham chiếu không kéo dài vòng đời resource**.
+Suppose `orders.dispatch(...)` finishes while `audit.record(...)` has not run yet. If `orders` closes the channel itself, `audit` will encounter an error. The design above defers closing until **the entire scope using the graph ends**. Both services may still remain in memory after that point, but they may no longer call into the closed channel; **holding a reference does not extend a resource's lifecycle**.
 
-Điều này cũng giải thích sự khác nhau giữa **scope** và **garbage collection**. `close()` giúp giải phóng tài nguyên theo thời điểm xác định. Java garbage collector thu hồi bộ nhớ của những object không còn được tham chiếu; không nên phụ thuộc vào thời điểm GC để đóng socket, file hoặc kết nối.
+This also explains the difference between **scope** and **garbage collection**. `close()` releases resources at a deterministic time. The Java garbage collector reclaims memory of unreferenced objects; you should not rely on GC timing to close sockets, files, or connections.
 
-## 6. Kiểm tra vòng đời bằng Java thuần
+## 6. Checking Lifecycles in Plain Java
 
-Ta có thể kiểm tra quy tắc sở hữu mà không chạy Spring, không kết nối mạng và không dùng JUnit. Các test quan sát việc service có gọi `close()` sớm hay không, graph có đóng đúng lúc hay không, cùng một resource có được chia sẻ đúng phạm vi không và lỗi nghiệp vụ có ngăn cleanup hay không.
+We can verify ownership rules without running Spring, opening network connections, or using JUnit. The tests observe whether services call `close()` prematurely, whether the graph closes at the right time, whether the same resource is shared within the proper scope, and whether business errors block cleanup.
 
-Lưu đoạn sau thành **`ResourceOwnershipCheck.java`** trong cùng thư mục:
+Save the following as **`ResourceOwnershipCheck.java`** in the same directory:
 
 ```java
 import java.time.Clock;
@@ -342,7 +342,7 @@ public final class ResourceOwnershipCheck {
             check(channel.closeCount() == 0,
                   "No close should happen during dispatch");
         } finally {
-            // Test tạo channel nên test chịu trách nhiệm kết thúc vòng đời.
+            // The test created the channel, so the test is responsible for ending its lifecycle.
             channel.close();
         }
         check(channel.isClosed(), "Test owner must close its channel");
@@ -384,7 +384,7 @@ public final class ResourceOwnershipCheck {
         check(graph.channelCloseCount() == 1,
               "Channel must be closed exactly once");
 
-        // Adapter ví dụ chọn close() có tính idempotent.
+        // The sample adapter chose an idempotent close().
         graph.close();
         check(graph.channelCloseCount() == 1,
               "Repeated close must have no extra effect in this adapter");
@@ -448,45 +448,45 @@ public final class ResourceOwnershipCheck {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ResourceOwnershipExample.java ResourceOwnershipCheck.java
 java ResourceOwnershipCheck
 ```
 
-Khi mọi điều kiện đạt, kết quả:
+When all conditions pass, the output is:
 
 ```text
 PASS: 6 resource ownership checks
 ```
 
-| Phép kiểm | Bất biến (invariant) được xác minh |
+| Check | Verified Invariant |
 | --- | --- |
-| `injectedConsumerDoesNotOwnChannel` | Service mượn dùng không đóng tài nguyên do caller tạo |
-| `sharedChannelSurvivesFirstConsumer` | Một consumer dùng xong không cắt quyền dùng của consumer khác |
-| `graphClosesExactlyOnce` | Owner đóng channel khi scope kết thúc; adapter minh họa đóng lặp an toàn |
-| `exceptionStillClosesGraph` | Khối `try-with-resources` đóng tài nguyên khi thân khối ném lỗi |
-| `separateGraphsOwnSeparateState` | Hai graph có channel và vòng đời riêng |
-| `useAfterOwnerCloseIsRejected` | Tham chiếu consumer còn tồn tại không cho phép dùng resource đã đóng |
+| `injectedConsumerDoesNotOwnChannel` | Borrowing service does not close a resource created by the caller |
+| `sharedChannelSurvivesFirstConsumer` | One consumer finishing does not cut off usage rights for another consumer |
+| `graphClosesExactlyOnce` | Owner closes the channel when scope ends; sample adapter demonstrates safe repeated close |
+| `exceptionStillClosesGraph` | `try-with-resources` block closes the resource when the body throws |
+| `separateGraphsOwnSeparateState` | Two graphs have separate channels and lifecycles |
+| `useAfterOwnerCloseIsRejected` | A still-live consumer reference cannot use a closed resource |
 
-Các kiểm tra dùng `check(...)` ném `AssertionError` nên không phụ thuộc cờ `-ea`. Kênh giả lập **không có tranh chấp luồng** và không mở kết nối thật; bài test chỉ xác minh quy tắc ownership của ví dụ. Cần kiểm thử tích hợp riêng cho cleanup socket, connection, transaction, listener hoặc thread pool trong ứng dụng thực tế.
+The checks use `check(...)` throwing `AssertionError`, so they do not depend on the `-ea` flag. The simulated channel **has no thread contention** and opens no real connections; this test only verifies the ownership rules of the example. Separate integration tests are needed for socket, connection, transaction, listener, or thread pool cleanup in real applications.
 
-## 7. `try-with-resources`, ngoại lệ và thứ tự đóng
+## 7. `try-with-resources`, Exceptions, and Closing Order
 
-Nếu một resource triển khai `AutoCloseable`, cú pháp `try-with-resources` cho phép gọi `close()` tự động khi ra khỏi khối, kể cả khi thân khối ném exception:
+If a resource implements `AutoCloseable`, `try-with-resources` syntax enables automatic `close()` calls upon exiting the block, even if the block body throws an exception:
 
 ```java
 try (ResourceOwnershipExample.OwnedGraph graph =
         ResourceOwnershipExample.OwnedGraph.open(java.time.Clock.systemUTC())) {
     graph.orders.dispatch("OD-200");
     graph.audit.record("OD-200");
-} // graph.close() được gọi.
+} // graph.close() is called.
 ```
 
-Khi khai báo nhiều resource trong một `try`, Java đóng chúng theo **thứ tự ngược với thứ tự khai báo**. Nếu lỗi xảy ra trong thân khối và `close()` cũng ném lỗi, lỗi đóng thường được ghi vào `getSuppressed()` của exception chính. Điều này tránh việc mất dấu nguyên nhân gốc.
+When declaring multiple resources in one `try`, Java closes them in **the reverse order of declaration**. If an error occurs inside the body and `close()` also throws an error, the close error is typically recorded in `getSuppressed()` of the primary exception. This avoids losing track of the root cause.
 
-Đoạn minh họa độc lập sau cho thấy cơ chế đó:
+The following standalone illustration shows that mechanism:
 
 ```java
 final class SuppressedExample {
@@ -510,33 +510,33 @@ final class SuppressedExample {
 }
 ```
 
-Trong ứng dụng thật, không nên tự động bỏ qua lỗi `close()`. Cách xử lý tùy thuộc resource: phải ghi log, bổ sung thông tin chẩn đoán hoặc để exception được lan truyền. **`AutoCloseable` không bắt buộc mọi triển khai có `close()` idempotent**, vì vậy không nên gọi đóng nhiều lần chỉ dựa vào tên interface. `RecordingChannel` trong ví dụ *chủ động* làm `close()` idempotent để việc kiểm tra dễ hiểu.
+In real applications, you should not automatically ignore `close()` errors. How to handle them depends on the resource: you must log them, add diagnostic details, or let the exception propagate. **`AutoCloseable` does not require every implementation to have an idempotent `close()`**, so you should not call close multiple times based solely on the interface name. `RecordingChannel` in the example *deliberately* made `close()` idempotent to make verification easy to follow.
 
-### 7.1. Nếu lắp ghép thất bại giữa chừng thì sao?
+### 7.1. What If Wiring Fails Mid-Way?
 
-Giả sử composition root tạo một connection thành công nhưng khi tạo service tiếp theo, constructor ném lỗi. Nếu resource đã được cấp phát nằm ngoài mọi khối cleanup, nó có thể bị bỏ quên. Cần bảo đảm **phần đã tạo được dọn dẹp ngay cả khi graph chưa lắp xong**.
+Suppose the composition root creates a connection successfully, but when creating the next service, the constructor throws an error. If the already-allocated resource sits outside any cleanup block, it may be left behind. You must ensure **already-created parts are cleaned up even when the graph is not finished assembling**.
 
-Một cấu trúc thường dùng là giữ tài nguyên mới trong vùng `try` trong thời gian cấu hình; chỉ chuyển quyền sở hữu sang graph hoàn chỉnh khi việc lắp ghép thành công. Nếu code phải bắt lỗi rồi đóng thủ công, hãy giữ nguyên exception gây lỗi và bổ sung lỗi cleanup như thông tin phụ thay vì che mất nguyên nhân. Với nhiều resource phụ thuộc nhau, tài nguyên phụ thuộc vào resource khác thường phải được đóng trước tài nguyên mà nó sử dụng.
+A common pattern is to hold newly created resources inside a `try` region during configuration, only transferring ownership to the completed graph once assembly succeeds. If the code must catch errors and close manually, preserve the original exception and attach cleanup errors as suppressed information instead of masking the cause. With multiple interdependent resources, a resource that depends on another typically needs to be closed before the resource it uses.
 
-Trong ví dụ chạy được ở mục 5, `OwnedGraph.open(...)` chỉ tạo một adapter bộ nhớ với constructor đơn giản; nó chưa minh họa quy trình xử lý thất bại khi mở nhiều resource thật. Đây là phần cần mở rộng khi thêm DB, file hoặc network.
+In the runnable example in section 5, `OwnedGraph.open(...)` only creates an in-memory adapter with a simple constructor; it does not yet illustrate failure handling when opening multiple real resources. That is the part you will need to extend when adding DB, file, or network resources.
 
-## 8. Những ranh giới quan trọng khi resource được chia sẻ
+## 8. Important Boundaries When Resources Are Shared
 
-### 8.1. Chia sẻ adapter không đồng nghĩa với chia sẻ quyền đóng
+### 8.1. Sharing an Adapter Does Not Mean Sharing Closing Authority
 
-Một `DataSource` hoặc HTTP client được tạo tại application scope có thể được đưa vào nhiều component. Consumer cần gọi các thao tác nghiệp vụ theo contract; thành phần sở hữu application scope chịu trách nhiệm shutdown khi không còn consumer nào cần.
+A `DataSource` or HTTP client created at application scope can be passed into multiple components. Consumers should call business operations per the contract; the component owning application scope is responsible for shutting it down when no consumers need it anymore.
 
-Ngược lại, một `Connection` hoặc transaction gắn với một tác vụ thường có vòng đời ngắn hơn. Nếu component mượn connection do caller quản lý, nó không nên tự đóng connection khi caller còn cần dùng cho các bước khác trong cùng transaction. Nếu component **tự mở** connection thông qua `DataSource.getConnection()`, nó phải tuân thủ hợp đồng của tầng quản lý transaction và đóng/trả lại connection đúng điểm. Trách nhiệm sở hữu phải xét **instance thực tế và ngữ cảnh transaction**, không suy ra chỉ từ kiểu `Connection`.
+Conversely, a `Connection` or transaction tied to a task usually has a shorter lifecycle. If a component borrows a connection managed by the caller, it should not close that connection while the caller still needs it for other steps in the same transaction. If the component **opens** a connection itself via `DataSource.getConnection()`, it must follow the transaction management layer's contract and close/return the connection at the proper point. Ownership responsibility must consider **the actual instance and transaction context**, rather than being inferred from the `Connection` type alone.
 
-### 8.2. Singleton không tự bảo đảm an toàn luồng
+### 8.2. Singleton Does Not Automatically Guarantee Thread Safety
 
-Một resource dùng chung cho nhiều request có thể bị truy cập đồng thời. Khi lựa chọn scope ứng dụng, phải kiểm tra implementation có thread-safe không, trạng thái nào được phép thay đổi và thao tác nào cần nguyên tử. `RecordingChannel` dùng `ArrayList` và trường boolean thông thường để minh họa tuần tự; **không an toàn cho nhiều luồng gửi/đóng đồng thời**.
+A resource shared across multiple requests can be accessed concurrently. When choosing application scope, you must check whether the implementation is thread-safe, which state is mutable, and which operations must be atomic. `RecordingChannel` uses an `ArrayList` and a plain boolean field for sequential illustration; **it is not safe for multiple threads sending/closing concurrently**.
 
-Việc đóng resource đồng thời với các lời gọi đang xử lý còn cần chính sách riêng: từ chối lời gọi mới, chờ tác vụ đang chạy hoàn tất, timeout hoặc hủy có kiểm soát. Chỉ gom mọi thứ vào một singleton không xử lý được bài toán này.
+Closing a resource concurrently with in-flight calls also requires an explicit policy: rejecting new calls, waiting for running tasks to finish, timing out, or controlled cancellation. Simply putting everything into a singleton does not solve this problem.
 
-### 8.3. Đối tượng sống lâu không nên giữ resource sống ngắn
+### 8.3. Long-Lived Objects Should Not Hold Short-Lived Resources
 
-Ví dụ, một service singleton giữ request-scoped connection trong trường:
+For example, a singleton service holds a request-scoped connection in a field:
 
 ```java
 final class IncorrectLongLivedService {
@@ -548,50 +548,50 @@ final class IncorrectLongLivedService {
 }
 ```
 
-`RequestConnection` là kiểu minh họa. Nếu instance connection kết thúc cùng request đầu tiên nhưng service vẫn sống lâu, các request sau sẽ gặp tài nguyên đã đóng hoặc ngữ cảnh sai. Có thể truyền connection theo từng thao tác hoặc cấp factory/provider truy xuất đúng scope, tùy kiến trúc. **Một provider không xóa trách nhiệm đóng**: vẫn phải biết ai sở hữu đối tượng được tạo và thời điểm release.
+`RequestConnection` is an illustrative type. If the connection instance ends with the first request while the service continues living long-term, subsequent requests will encounter a closed resource or the wrong context. Depending on the architecture, you can pass the connection per operation or provide a factory/provider that resolves the right scope. **A provider does not eliminate closing responsibility**: you still must know who owns the created object and when it is released.
 
-### 8.4. Không đóng resource mà mình không tạo hoặc không được giao sở hữu
+### 8.4. Do Not Close Resources You Neither Created Nor Received Ownership Of
 
-Đọc từ `System.in` hoặc ghi ra `System.out` là ví dụ quen thuộc: code thư viện không nên tự đóng những stream toàn cục này sau một thao tác, vì các phần khác của ứng dụng còn dùng. Tương tự, một phương thức nhận `InputStream` do caller truyền cần mô tả rõ nó chỉ đọc hay sẽ nhận trách nhiệm đóng. Nếu không có lời hứa chuyển giao, giả định “consumer mượn dùng” thường an toàn và dễ phối hợp hơn.
+Reading from `System.in` or writing to `System.out` is a familiar example: library code should not close these global streams after one operation because other parts of the application still use them. Similarly, a method receiving an `InputStream` passed by the caller must state clearly whether it only reads or also takes closing responsibility. Without a promise of transfer, assuming "the consumer borrows" is generally safer and easier to coordinate.
 
-### 8.5. Interface không biểu diễn được toàn bộ quy tắc sở hữu
+### 8.5. Interfaces Cannot Express Every Ownership Rule
 
-`void send(...)`, `AutoCloseable` hoặc `Supplier<Connection>` đều chưa tự nói ai chịu trách nhiệm cho từng instance. Ví dụ, một factory trả về resource mới có thể chuyển trách nhiệm đóng cho caller, trong khi provider cho mượn từ pool có thể đòi caller “trả về pool” thông qua `close()` của wrapper. Phải đọc và ghi rõ hợp đồng. Trong code cần thiết, tên hàm như `openOwnedSession()`, tài liệu Javadoc hoặc kiểu bao `OwnedSession` giúp truyền đạt vòng đời tốt hơn so với các tên như `getSession()` mơ hồ.
+`void send(...)`, `AutoCloseable`, or `Supplier<Connection>` do not by themselves state who is responsible for each instance. For instance, a factory returning a new resource may transfer closing responsibility to the caller, whereas a provider lending from a pool may require the caller to "return to the pool" via a wrapper's `close()`. You must read and document the contract clearly. Where helpful in code, method names like `openOwnedSession()`, Javadoc documentation, or wrapper types like `OwnedSession` communicate lifecycle much better than ambiguous names like `getSession()`.
 
-## 9. DI container giúp gì và vẫn chưa quyết định điều gì?
+## 9. What Does a DI Container Help With and What Remains Undecided?
 
-DI container có thể tạo instance, áp dụng phạm vi như singleton/request/prototype, thực hiện callback khởi tạo và hủy khi container quản lý vòng đời. Tuy nhiên:
+A DI container can instantiate objects, apply scopes such as singleton/request/prototype, and execute initialization and destruction callbacks when the container manages the lifecycle. However:
 
-- Một instance **do container quản lý** thường tuân theo các hook lifecycle và scope của container đó.
-- Một instance **được cấp từ bên ngoài** cho container hoặc do ứng dụng tự tạo có thể có quy tắc cleanup khác, phụ thuộc API và cấu hình; không thể mặc định container sẽ đóng tất cả object thấy được.
-- Nếu một service tự tạo resource trong method, container thường không biết để quản lý tài nguyên tạm đó; method vẫn phải bảo đảm cleanup.
-- Container không tự nhận biết an toàn luồng, tính bất biến, chính sách kết thúc giao dịch hoặc việc một consumer đang còn sử dụng resource khi owner đóng.
+- An instance **managed by the container** typically follows that container's lifecycle hooks and scopes.
+- An instance **supplied externally** to the container or created manually by application code may have different cleanup rules depending on the API and configuration; you cannot assume the container will close every visible object.
+- If a service creates a resource itself inside a method, the container usually has no knowledge of it to manage that temporary resource; the method must still ensure cleanup.
+- The container does not automatically know thread safety, immutability, transaction termination policies, or whether a consumer is still using a resource when the owner closes it.
 
-Do đó, học **DI thủ công** trước giúp ta thấy rõ hợp đồng sở hữu: ai cấp, ai mượn, ai có quyền đóng và scope kết thúc ở đâu. Khi dùng framework, ta chuyển các quyết định đó thành cấu hình và lifecycle phù hợp, thay vì mong annotation tự giải quyết mọi vấn đề.
+Therefore, learning **manual DI** first helps make the ownership contract visible: who provides, who borrows, who has closing authority, and where the scope ends. When using a framework, you translate those decisions into appropriate configuration and lifecycle hooks, rather than expecting annotations to solve everything automatically.
 
-## 10. Quy trình rà soát quyền sở hữu trước khi viết hoặc sửa mã
+## 10. Ownership Review Checklist Before Writing or Modifying Code
 
-1. **Liệt kê các resource thực sự cần cleanup.** Connection, stream, socket, thread pool, subscription hoặc client có `close()/shutdown()`.
-2. **Xác định nơi tạo và hợp đồng chuyển giao.** Resource do main, factory, pool, container hay method tạo? Người nhận đang mượn hay sở hữu?
-3. **Vẽ các consumer cùng chia sẻ instance.** Tìm nguy cơ một consumer đóng làm hỏng phần còn lại của đồ thị.
-4. **So khớp scope.** Owner phải sống đủ lâu để consumer sử dụng, nhưng không giữ resource lâu hơn cần thiết.
-5. **Tách API nghiệp vụ khỏi API đóng nếu phù hợp.** Consumer dùng interface nhỏ; owner giữ handle `AutoCloseable` để cleanup.
-6. **Định nghĩa điểm kết thúc và đường lỗi.** Dùng `try-with-resources`, shutdown hook hoặc lifecycle của container theo ngữ cảnh; xử lý trường hợp lắp ghép một phần.
-7. **Kiểm tra bằng Java thuần.** Fake ghi nhận `close()`, thử hai consumer chia sẻ, thử lỗi giữa luồng và thử dùng sau khi đóng.
-8. **Kiểm tra tích hợp và đồng thời.** Adapter thật có thể có timeout, connection pooling, retry và lệnh đóng không tức thời; xác minh các bảo đảm này trong môi trường phù hợp.
+1. **List the resources that genuinely require cleanup.** Connections, streams, sockets, thread pools, subscriptions, or clients with `close()/shutdown()`.
+2. **Identify the creation site and transfer contract.** Is the resource created by `main`, a factory, a pool, a container, or a method? Is the recipient borrowing or owning?
+3. **Map out consumers sharing the instance.** Look for the risk of one consumer closing and breaking the rest of the graph.
+4. **Match scopes.** The owner must live long enough for consumers to use the resource, without holding the resource longer than needed.
+5. **Separate business APIs from closing APIs where appropriate.** Consumers use a narrow interface; the owner retains the `AutoCloseable` handle for cleanup.
+6. **Define termination points and failure paths.** Use `try-with-resources`, shutdown hooks, or container lifecycles as appropriate; handle partial assembly failures.
+7. **Verify in plain Java.** Use fakes that record `close()`, test two consumers sharing, test mid-flow errors, and test use-after-close.
+8. **Verify integration and concurrency.** Real adapters may have timeouts, connection pooling, retries, and non-instantaneous close commands; verify these guarantees in an appropriate environment.
 
-### Bài tập tình huống
+### Case Study Exercise
 
-Ứng dụng có `EmailClient` implement `AutoCloseable`, được tạo một lần tại composition root rồi truyền vào `InvoiceService` và `ReminderService`. Sau khi gửi hóa đơn đầu tiên, `InvoiceService` gọi `client.close()` để “tránh rò rỉ tài nguyên”. Người dùng sau đó không nhận được email nhắc thanh toán.
+An application has an `EmailClient` implementing `AutoCloseable`, created once at the composition root and passed into `InvoiceService` and `ReminderService`. After sending the first invoice, `InvoiceService` calls `client.close()` to "prevent resource leaks." Users subsequently stop receiving payment reminder emails.
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. **Ai là owner phù hợp** của `EmailClient` trong thiết kế này? Vì sao `InvoiceService` không nên đóng?
-2. Nếu `EmailClient` có cả `send(...)` và `close()`, bạn sẽ tách hợp đồng để consumer chỉ biết khả năng nào?
-3. Nếu hệ thống đổi sang tạo một client **riêng cho mỗi job**, composition root cần đặt việc tạo và đóng ở ranh giới nào?
-4. Test Java thuần cần ghi nhận những sự kiện nào để bắt lỗi “consumer thứ nhất đóng sớm”?
-5. Khi service được dùng chung qua nhiều request, điều kiện nào cần xác minh trước khi chia sẻ client?
+1. **Who is the appropriate owner** of `EmailClient` in this design? Why should `InvoiceService` not close it?
+2. If `EmailClient` has both `send(...)` and `close()`, how would you split the contract so consumers only see which capability?
+3. If the system changes to create a **separate client per job**, at which boundary should the composition root place creation and closing?
+4. Which events must a plain Java test record to catch the "first consumer closes early" bug?
+5. When the service is shared across multiple requests, what condition must be verified before sharing the client?
 
-Một hướng giải là cung cấp `EmailSender` chỉ có phương thức gửi cho hai service; composition root giữ `EmailClient` thật và đóng đúng một lần khi application scope kết thúc. Nếu client tạo theo job, scope job trở thành owner và dùng `try-with-resources` trong phạm vi job. Test double theo dõi thứ tự `send`/`close` và khẳng định consumer thứ hai vẫn gửi được trước cleanup cuối cùng. Với nhiều request đồng thời, phải xác minh thread safety và chính sách shutdown của client thật.
+One solution is to provide an `EmailSender` with only the send method to both services; the composition root keeps the real `EmailClient` and closes it exactly once when application scope ends. If the client is created per job, the job scope becomes the owner and uses `try-with-resources` within the job's boundary. A test double tracks the sequence of `send`/`close` and asserts that the second consumer can still send before final cleanup. With multiple concurrent requests, you must verify thread safety and the shutdown policy of the real client.
 
-**Ghi nhớ:** **Được tiêm phụ thuộc để sử dụng không tự động trao quyền sở hữu phụ thuộc đó.** Constructor injection công bố *cần gì*, composition root quyết định *tạo và lắp ghép thế nào*, còn hợp đồng ownership xác định *ai có quyền đóng và khi nào*. Giữ các trách nhiệm này rõ ràng giúp quản lý vòng đời an toàn từ Java thuần đến ứng dụng dùng DI container.
+**Key takeaway:** **Being injected with a dependency for use does not automatically grant ownership of that dependency.** Constructor injection declares *what is needed*, the composition root decides *how to create and wire*, and the ownership contract defines *who has the right to close and when*. Keeping these responsibilities clear ensures safe lifecycle management from plain Java through DI-container applications.

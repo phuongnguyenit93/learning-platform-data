@@ -1,66 +1,66 @@
-# Keep-alive, kết nối dài và chi phí tài nguyên
+# Keep-Alive, Long-Lived Connections, and Resource Cost
 
-Một dịch vụ Java trên Apache Tomcat có thể xử lý từng request khá nhanh nhưng vẫn bị chậm, mất kết nối hoặc hết tài nguyên khi số client tăng. Nguyên nhân đôi khi không nằm ở mã Servlet hay database, mà ở **cách các kết nối HTTP/TCP được tạo, tái sử dụng, giữ ở trạng thái nhàn rỗi và đóng**. Một cấu hình keep-alive quá ngắn tạo nhiều TCP/TLS handshakes, trong khi keep-alive quá dài có thể giữ hàng nghìn socket, file descriptor và bộ đệm mà không tạo ra request mới.
+A Java service on Apache Tomcat can process individual requests quite quickly yet still become slow, drop connections, or run out of resources as client counts rise. Sometimes the cause lies not in Servlet code or the database, but in **how HTTP/TCP connections are created, reused, kept idle, and closed**. A keep-alive setting that is too short triggers heavy TCP/TLS handshakes, whereas a keep-alive that is too long can hold thousands of sockets, file descriptors, and buffers without serving new requests.
 
-Trong chương **Hiệu năng** của module `RUNTIME_SERVLET_CONTAINER_TOMCAT`, bài học này giải thích HTTP/1.1 persistent connections, cách Tomcat NIO/NIO2 quản lý socket nhàn rỗi, những tham số `keepAliveTimeout`, `connectionTimeout`, `maxKeepAliveRequests`, `maxConnections` và `maxThreads`, cùng sự khác biệt giữa HTTP/2, WebSocket, Servlet async, SSE và TCP keepalive. Bài cũng hướng dẫn đánh giá chi phí tài nguyên, cấu hình reverse proxy, quan sát bằng JMX/OS, kiểm thử tải và xử lý sự cố production.
+Within the **Performance** chapter of module `RUNTIME_SERVLET_CONTAINER_TOMCAT`, this lesson explains HTTP/1.1 persistent connections, how Tomcat NIO/NIO2 manages idle sockets, the parameters `keepAliveTimeout`, `connectionTimeout`, `maxKeepAliveRequests`, `maxConnections`, and `maxThreads`, and how HTTP/2, WebSocket, Servlet async, SSE, and TCP keepalive differ. It also covers estimating resource cost, configuring reverse proxies, observing via JMX/OS, load testing, and production troubleshooting.
 
-**Thông điệp trọng tâm:** giữ kết nối lâu giúp giảm chi phí thiết lập kết nối **khi nó sẽ được tái sử dụng**, nhưng mỗi socket được giữ lại cũng tiêu thụ tài nguyên. Không có một timeout “tốt nhất” cho mọi hệ thống; lựa chọn phụ thuộc vào traffic, protocol, topology, giới hạn tài nguyên và mục tiêu độ trễ.
+**Core message:** keeping connections open reduces connection-setup cost **when those connections will actually be reused**, yet every retained socket also consumes resources. There is no single "best" timeout for every system; the right choice depends on traffic, protocols, topology, resource limits, and latency targets.
 
-Ví dụ dùng **Apache Tomcat 11.0.29**. Các con số mặc định được nêu từ tài liệu phiên bản này; con số trong cấu hình ví dụ là giả định để giải thích và **không phải khuyến nghị universal**. Nếu dùng Tomcat 9/10, HTTP/2, proxy/CDN hoặc JDK khác, cần đối chiếu cấu hình và đo lại.
+Examples use **Apache Tomcat 11.0.29**. Default values are cited from that version's documentation; values inside sample configs are illustrative and **not universal recommendations**. When using Tomcat 9/10, HTTP/2, proxies/CDNs, or different JDKs, verify settings and re-measure.
 
-## 1. Hiểu đúng “keep-alive”: ba khái niệm dễ bị nhầm
+## 1. Understanding "Keep-Alive" Properly: Three Easily Confused Concepts
 
-### 1.1. HTTP persistent connection
+### 1.1. HTTP Persistent Connection
 
-Trong HTTP/1.1, **persistent connection** cho phép nhiều HTTP requests/responses lần lượt dùng **cùng một TCP connection**. Theo RFC 9112, persistence là hành vi mặc định của HTTP/1.1 khi không có `Connection: close` và việc framing thông điệp cho phép tái sử dụng an toàn.
+In HTTP/1.1, a **persistent connection** lets multiple sequential HTTP requests/responses share **the same TCP connection**. Under RFC 9112, persistence is the default HTTP/1.1 behavior when `Connection: close` is absent and message framing allows safe reuse.
 
 ```text
-Không reuse:
+Without reuse:
 Client --TCP/TLS-- GET /a --> Server --close
 Client --TCP/TLS-- GET /b --> Server --close
 Client --TCP/TLS-- GET /c --> Server --close
 
-Có reuse:
+With reuse:
 Client --TCP/TLS-- GET /a --> Server
                   -- GET /b --> Server
                   -- GET /c --> Server
                   -- idle --> eventual close
 ```
 
-Việc tái sử dụng giảm số lần TCP handshake, TLS handshake, tạo socket/SSL state và chi phí xử lý khởi tạo tại client, proxy và Tomcat.
+Reuse cuts down TCP handshakes, TLS handshakes, socket/SSL state allocations, and startup overhead across client, proxy, and Tomcat.
 
-### 1.2. TCP keepalive
+### 1.2. TCP Keepalive
 
-**TCP keepalive** là cơ chế của hệ điều hành giúp gửi probe sau một khoảng thời gian socket không hoạt động để nhận biết peer đã mất. Nó **không** có nghĩa socket HTTP được tái sử dụng cho request mới. Khoảng probe thường do OS cấu hình, có thể khác xa `keepAliveTimeout` của Tomcat.
+**TCP keepalive** is an OS-level mechanism that sends probes after a socket sits idle to detect dead peers. It does **not** mean an HTTP socket is kept open for reusing new requests. OS probe intervals are typically configured at the kernel level and can differ dramatically from Tomcat's `keepAliveTimeout`.
 
-Tương tự, option của `curl --no-keepalive` thường liên quan tới **TCP keepalive probes**, không phải công tắc tắt HTTP/1.1 connection reuse. Muốn yêu cầu không tái sử dụng ở mức HTTP/1.1, dùng header `Connection: close` hoặc cấu hình HTTP client thích hợp.
+Similarly, `curl --no-keepalive` generally controls **TCP keepalive probes**, not disabling HTTP/1.1 connection reuse. To request no HTTP/1.1 connection reuse, send the `Connection: close` header or configure your HTTP client accordingly.
 
-### 1.3. WebSocket, SSE và streaming connection
+### 1.3. WebSocket, SSE, and Streaming Connections
 
-“Long-lived connection” có thể mang ba nghĩa:
+"Long-lived connection" can mean three different things:
 
-- **HTTP keep-alive idle:** request trước đã xong, socket chờ request kế tiếp.
-- **Long-running HTTP response:** một request vẫn đang hoạt động, chẳng hạn SSE, streaming download hoặc Servlet async.
-- **WebSocket upgraded connection:** HTTP 101 Upgrade đã chuyển sang luồng frame hai chiều; không còn chuỗi HTTP/1.1 requests thông thường.
+- **Idle HTTP keep-alive:** the previous request finished, and the socket waits for the next request.
+- **Long-running HTTP response:** one request remains active, such as SSE, streaming downloads, or Servlet async.
+- **Upgraded WebSocket connection:** HTTP 101 Upgrade switched to bidirectional framing; no longer a sequence of ordinary HTTP/1.1 requests.
 
-Ba loại này có timeout, bộ đệm, thread và logic shutdown khác nhau. Không chỉnh `keepAliveTimeout` rồi kỳ vọng giải quyết mọi WebSocket/SSE disconnect.
+These three have different timeouts, buffers, thread usage, and shutdown behavior. Do not tweak `keepAliveTimeout` expecting it to fix WebSocket/SSE disconnects.
 
-### 1.4. Bảng phân biệt nhanh
+### 1.4. Quick Comparison Table
 
-| Khái niệm | Tầng | Mục đích | Tham số/cơ chế chủ yếu |
+| Concept | Layer | Purpose | Main parameters / mechanisms |
 |---|---|---|---|
-| HTTP/1.1 persistent connection | HTTP | Tái sử dụng socket cho nhiều request | `Connection: close`, `keepAliveTimeout`, `maxKeepAliveRequests` |
-| TCP keepalive | TCP/OS | Phát hiện dead peer sau idle | `SO_KEEPALIVE` và OS TCP settings |
-| HTTP/2 connection | HTTP/2 | Multiplex nhiều streams trên một connection | HTTP/2 keepAliveTimeout, stream limits |
-| Servlet async/SSE | Servlet/HTTP | Một request sống lâu, có thể phát dữ liệu nhiều lần | `AsyncContext` timeout, app heartbeat, proxy idle |
-| WebSocket | RFC 6455/Jakarta WebSocket | Gửi nhận message hai chiều trên một connection | WebSocket session idle/read/write timeout, Ping/Pong |
-| TLS session resumption | TLS | Giảm chi phí handshake TLS mới | TLS session tickets/session IDs tùy implementation |
+| HTTP/1.1 persistent connection | HTTP | Reuse a socket across multiple requests | `Connection: close`, `keepAliveTimeout`, `maxKeepAliveRequests` |
+| TCP keepalive | TCP/OS | Detect a dead peer after idle time | `SO_KEEPALIVE` and OS TCP settings |
+| HTTP/2 connection | HTTP/2 | Multiplex multiple streams over one connection | HTTP/2 `keepAliveTimeout`, stream limits |
+| Servlet async/SSE | Servlet/HTTP | One long-lived request, possibly sending data repeatedly | `AsyncContext` timeout, app heartbeat, proxy idle |
+| WebSocket | RFC 6455/Jakarta WebSocket | Bidirectional messaging on one connection | WebSocket session idle/read/write timeouts, Ping/Pong |
+| TLS session resumption | TLS | Lower cost of new TLS handshakes | TLS session tickets/session IDs per implementation |
 
-## 2. HTTP/1.1 persistent connections hoạt động như thế nào?
+## 2. How Do HTTP/1.1 Persistent Connections Work?
 
-### 2.1. HTTP/1.1 mặc định có khả năng keep-alive
+### 2.1. HTTP/1.1 Supports Keep-Alive by Default
 
-Một HTTP/1.1 request không nhất thiết cần header `Connection: keep-alive` để được giữ socket sau response:
+An HTTP/1.1 request does not need a `Connection: keep-alive` header for the socket to stay open after a response:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -68,9 +68,9 @@ Host: orders.example.test
 Accept: application/json
 ```
 
-Nếu server xử lý xong, có thể xác định ranh giới message và không bên nào yêu cầu đóng, client có thể gửi request tiếp theo trên cùng connection.
+Once the server finishes, if message boundaries are well-defined and neither side requests closure, the client can send the next request over the same connection.
 
-Ngược lại:
+Conversely:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -78,17 +78,17 @@ Host: orders.example.test
 Connection: close
 ```
 
-báo đây là request cuối trên connection đó. Server hoàn tất response rồi đóng theo quy tắc giao thức. Không được tiếp tục gửi request mới sau khi đã yêu cầu/nhận `Connection: close`.
+signals this is the final request on that connection. The server completes the response and closes per protocol rules. Do not send further requests after sending or receiving `Connection: close`.
 
-### 2.2. Đóng sau response không đồng nghĩa cắt dữ liệu đang trả
+### 2.2. Closing After a Response Does Not Mean Truncating In-Flight Data
 
-Khi quyết định không giữ connection, Tomcat cần hoàn tất response hợp lệ trước khi đóng. Đóng một socket ngay giữa body có thể khiến client nhận dữ liệu thiếu hoặc TCP reset.
+When deciding not to keep a connection open, Tomcat must finish sending a valid response before closing. Closing a socket mid-body leaves the client with truncated data or a TCP reset.
 
-Theo HTTP/1.1, mọi message muốn tái sử dụng connection phải có cách xác định chính xác độ dài: `Content-Length`, chunked transfer coding hoặc framing thích hợp. Server không được diễn giải phần body request trước thành request tiếp theo; nếu request body chưa được đọc/xử lý đúng, connection có thể phải đóng.
+Under HTTP/1.1, any message on a reusable connection must have unambiguous framing: `Content-Length`, chunked transfer coding, or appropriate framing. The server must never misread leftover bytes from a previous request body as the next request; if a request body cannot be cleanly drained/processed, the connection may have to be closed.
 
-### 2.3. Một connection phục vụ bao nhiêu requests?
+### 2.3. How Many Requests Does One Connection Serve?
 
-Giả sử một browser dùng cùng connection để lần lượt lấy:
+Suppose a browser uses one connection sequentially to fetch:
 
 ```text
 GET /catalog
@@ -97,136 +97,136 @@ POST /cart
 GET /cart
 ```
 
-Với keep-alive, có thể chỉ cần một TCP/TLS connection nếu các request phù hợp điều kiện reuse. Nhưng browser hoặc HTTP client cũng có thể mở nhiều connections song song, đổi origin, thay protocol, hoặc nhận lệnh close từ proxy/server.
+With keep-alive, a single TCP/TLS connection can suffice when reuse conditions hold. However, browsers or HTTP clients may also open multiple parallel connections, switch origins, change protocols, or receive a close instruction from proxies/servers.
 
-**Persistent không có nghĩa “chỉ có một socket trên mỗi user”.**
+**Persistent does not mean "only one socket per user".**
 
-### 2.4. Pipelining khác keep-alive
+### 2.4. Pipelining Differs from Keep-Alive
 
-HTTP/1.1 **pipelining** cho phép gửi nhiều requests liên tiếp mà chưa chờ response trước; các responses phải giữ thứ tự tương ứng. Nó có vấn đề head-of-line blocking và không phổ biến bằng cơ chế multiplexing của HTTP/2.
+HTTP/1.1 **pipelining** sends multiple requests back-to-back without waiting for earlier responses; responses must return in matching order. It suffers from head-of-line blocking and is far less common than HTTP/2 multiplexing.
 
-Tomcat `maxKeepAliveRequests` áp dụng cho số HTTP requests có thể đi qua connection được giữ lại, kể cả trường hợp pipelining. Không tăng giới hạn này vì nghĩ nó làm “nhiều request song song” chạy trên cùng HTTP/1.1 socket; việc xử lý đồng thời phụ thuộc protocol và implementation.
+Tomcat's `maxKeepAliveRequests` caps the total HTTP requests allowed on a kept-alive connection, including pipelined ones. Do not raise this limit thinking it enables "parallel requests" on one HTTP/1.1 socket; concurrency depends on the protocol and implementation.
 
-## 3. Cái lợi của connection reuse và khi nào lợi ích giảm
+## 3. Benefits of Connection Reuse and When Those Benefits Shrink
 
-### 3.1. Chi phí của một connection mới
+### 3.1. Cost of a New Connection
 
-Một HTTPS request qua Tomcat trực tiếp hoặc qua proxy có thể cần:
+An HTTPS request to Tomcat directly or through a proxy may involve:
 
-1. Chọn IP qua DNS nếu cache không có.
-2. TCP three-way handshake hoặc thiết lập transport tương ứng.
-3. TLS handshake, kiểm chứng certificate, tạo key schedule.
-4. Cấp phát socket, connection state, buffer, đăng ký poller.
-5. Parse HTTP headers, định tuyến Context/Servlet.
-6. Xử lý ứng dụng, đọc/ghi response.
-7. Đóng socket và dọn tài nguyên nếu không reuse.
+1. IP lookup via DNS if uncached.
+2. TCP three-way handshake or equivalent transport setup.
+3. TLS handshake, certificate verification, key schedule generation.
+4. Allocating socket, connection state, buffers, poller registration.
+5. Parsing HTTP headers, routing to Context/Servlet.
+6. Application execution, reading/writing response.
+7. Closing socket and reclaiming resources if not reused.
 
-Nếu dùng lại connection, các bước 2–4 thường được giảm đáng kể, và TLS không cần handshake mới trên **chính connection** đó.
+Reusing a connection largely avoids steps 2–4, and TLS needs no fresh handshake on **that existing connection**.
 
-### 3.2. Khi reuse có giá trị lớn
+### 3.2. When Reuse Brings Large Gains
 
-- Client gọi API liên tiếp với khoảng cách ngắn.
-- Microservice gọi downstream bằng HTTP client có connection pool hợp lý.
-- Proxy giữ upstream connections về Tomcat và có traffic đều.
-- TLS handshake hoặc network RTT đáng kể.
-- Ứng dụng có nhiều requests nhỏ mà thời gian thiết lập kết nối chiếm tỷ trọng lớn.
+- Clients call APIs repeatedly at short intervals.
+- Microservices call downstreams with properly pooled HTTP clients.
+- Proxies hold upstream connections to Tomcat under steady traffic.
+- TLS handshakes or network RTT are significant.
+- Apps serve many small requests where setup time dominates request cost.
 
-### 3.3. Khi giữ lâu có thể lãng phí
+### 3.3. When Holding Connections Long Is Wasteful
 
-- Hàng chục nghìn client truy cập một lần rồi rời đi.
-- Traffic burst cao nhưng giữa các burst im lặng lâu.
-- Mobile clients đổi mạng, đi vào chế độ sleep.
-- Proxy mở idle connections tới mọi node nhưng không dùng lại.
-- Các app chạy trên VM/Pod với FD/memory budget nhỏ.
-- Có client độc hại giữ socket idle để chiếm slots.
+- Tens of thousands of clients visit once and leave.
+- Spiky traffic bursts separated by long silent periods.
+- Mobile clients switch networks or go to sleep.
+- Proxies open idle connections to every node without reusing them.
+- Apps run on VMs/Pods with tight FD/memory budgets.
+- Malicious clients hold idle sockets to exhaust slots.
 
-**Connection reuse chỉ có ích nếu xác suất có request kế tiếp trước khi timeout đủ lớn.** Nếu giữ lâu mà không có request mới, server trả “chi phí giữ chỗ” nhưng không nhận “lợi ích tái sử dụng”.
+**Connection reuse pays off only when the probability of another request before timeout is high enough.** Holding idle sockets without new requests makes the server pay "reservation cost" without reaping "reuse benefit".
 
-### 3.4. Ví dụ so chi phí
+### 3.4. Cost Comparison Example
 
-Giả sử một upstream thực hiện 20.000 HTTP requests/phút:
+Suppose an upstream issues 20,000 HTTP requests/minute:
 
 ```text
-Không reuse:
-20.000 TCP connections mới/phút
-≈ 333 TCP connections mới/giây
+Without reuse:
+20,000 new TCP connections/minute
+≈ 333 new TCP connections/second
 
-Nếu mỗi connection xử lý trung bình 20 requests:
-1.000 TCP connections mới/phút
-≈ 16,7 TCP connections mới/giây
+If each connection handles an average of 20 requests:
+1,000 new TCP connections/minute
+≈ 16.7 new TCP connections/second
 ```
 
-Các số chỉ mô tả ý nghĩa của reuse, **không** khẳng định mỗi request tốn cố định bao nhiêu CPU hoặc milliseconds. Còn phụ thuộc RTT, TLS resume, các lớp proxy và TCP behavior.
+These numbers illustrate the concept of reuse; they do **not** claim fixed CPU or millisecond savings per request. Actual savings depend on RTT, TLS resumption, proxy hops, and TCP behavior.
 
-## 4. Tomcat NIO/NIO2 giữ socket nhàn rỗi ra sao?
+## 4. How Does Tomcat NIO/NIO2 Keep Idle Sockets?
 
-### 4.1. NIO không dùng một thread chờ riêng cho mỗi idle socket
+### 4.1. NIO Does Not Dedicate a Waiting Thread to Every Idle Socket
 
-Tomcat HTTP NIO/NIO2 dùng cơ chế I/O bất đồng bộ/non-blocking ở phần network readiness. Khi HTTP request đồng bộ chạy Servlet, thông thường cần thread để xử lý request. Sau khi response hoàn tất, một connection HTTP/1.1 được keep-alive có thể quay về trạng thái **chờ đọc request mới** qua poller/endpoint, không giữ riêng một request worker thread trong suốt thời gian nhàn rỗi.
+Tomcat HTTP NIO/NIO2 uses non-blocking/asynchronous I/O for network readiness. Synchronous Servlet execution normally requires a thread while handling a request. Once the response finishes, a kept-alive HTTP/1.1 connection returns to **waiting for the next request** via the poller/endpoint, without holding a request worker thread while idle.
 
 ```mermaid
 flowchart TD
-    A[Acceptor nhận TCP connection] --> B[Endpoint / poller theo dõi readiness]
-    B --> C{Có request bytes?}
-    C -->|Không| I[Idle keep-alive: giữ socket và state, không giữ riêng request thread]
-    I -->|Có request hoặc timeout| C
-    C -->|Có| P[Parse HTTP request]
-    P --> W[Executor thread xử lý Servlet]
-    W --> R[Hoàn tất response]
-    R --> K{Có thể keep-alive?}
-    K -->|Có| B
-    K -->|Không| X[Đóng socket, thu hồi tài nguyên]
+    A[Acceptor accepts TCP connection] --> B[Endpoint / poller monitors readiness]
+    B --> C{Request bytes available?}
+    C -->|No| I[Idle keep-alive: holds socket and state, not a dedicated request thread]
+    I -->|New request or timeout| C
+    C -->|Yes| P[Parse HTTP request]
+    P --> W[Executor thread runs Servlet]
+    W --> R[Complete response]
+    R --> K{Keep-alive eligible?}
+    K -->|Yes| B
+    K -->|No| X[Close socket, reclaim resources]
     C -->|Timeout| X
 ```
 
-Đây là **sơ đồ khái niệm**, không phải tất cả trạng thái endpoint Tomcat. Các đường xử lý SSL handshake, sendfile, async dispatch và upgraded protocol có thể khác.
+This is a **conceptual diagram**, not every state inside Tomcat endpoints. SSL handshakes, sendfile, async dispatches, and upgraded protocols follow distinct paths.
 
-### 4.2. Chi phí của idle connection không bằng 0
+### 4.2. Idle Connection Cost Is Not Zero
 
-Dù không chiếm một worker thread chuyên dụng, idle socket vẫn có thể giữ:
+Even without tying up a dedicated worker thread, an idle socket can still hold:
 
-- TCP socket và file descriptor/handle.
-- OS socket structures và các buffers.
-- Trạng thái SSL/TLS nếu TLS kết thúc tại Connector đó.
-- Tomcat socket wrapper, protocol/endpoint state và cấu trúc poller.
-- Một phần buffer/processor object tùy phiên bản và cấu hình cache.
-- State ở reverse proxy/LB và NAT trên đường kết nối.
+- TCP socket and file descriptor/handle.
+- OS socket structures and buffers.
+- SSL/TLS state if TLS terminates at that Connector.
+- Tomcat socket wrapper, protocol/endpoint state, and poller structures.
+- Some buffer/processor objects depending on version and cache settings.
+- State on reverse proxies/LBs and NAT devices along the path.
 
-Không coi 10.000 idle sockets là “miễn phí” chỉ vì `currentThreadsBusy` thấp.
+Never treat 10,000 idle sockets as "free" just because `currentThreadsBusy` is low.
 
-### 4.3. NIO không làm logic Servlet tự bất đồng bộ
+### 4.3. NIO Does Not Make Servlet Logic Asynchronous Automatically
 
-Nếu một Servlet gọi JDBC đồng bộ rồi chờ query 3 giây, worker thread vẫn có thể bị giữ trong khoảng chờ. Network NIO chỉ giúp quản lý I/O socket hiệu quả hơn; nó không tự biến JDBC call thành non-blocking.
+If a Servlet runs synchronous JDBC and waits 3 seconds for a query, the worker thread stays held throughout that wait. Network NIO improves socket I/O efficiency; it does not make JDBC calls non-blocking.
 
-Tương tự, Servlet async/virtual threads là **mô hình xử lý task** khác. Không lấy số connection tối đa làm số business requests có thể xử lý đồng thời.
+Likewise, Servlet async and virtual threads are **task-processing models**. Never treat max connection count as the number of concurrent business requests Tomcat can run.
 
-## 5. Cấu hình Tomcat quan trọng nhất với keep-alive
+## 5. Key Tomcat Configuration Settings for Keep-Alive
 
-### 5.1. Các mặc định của HTTP Connector Tomcat 11.0.29
+### 5.1. HTTP Connector Defaults in Tomcat 11.0.29
 
-| Thuộc tính | Mặc định trong tài liệu | Ý nghĩa |
+| Attribute | Documented default | Meaning |
 |---|---|---|
-| `connectionTimeout` | `60000` ms | Chờ request line sau khi accept; `server.xml` mẫu thường set `20000` ms |
-| `keepAliveTimeout` | Bằng `connectionTimeout` nếu không chỉ định | Chờ request HTTP kế tiếp trên connection đang idle |
-| `maxKeepAliveRequests` | `100` | Giới hạn số HTTP requests trên một connection khi giữ lại |
-| `maxConnections` | `8192` | Số connections mà endpoint chấp nhận/xử lý đồng thời theo semantics Connector |
-| `maxThreads` | `200` | Trần request processing threads nếu Connector dùng internal platform-thread pool |
-| `minSpareThreads` | `10` | Số threads tối thiểu trong internal pool |
-| `acceptCount` | `100` | Độ dài mong muốn của OS listen backlog khi limit đã đạt |
-| `processorCache` | `200` | Số processor/request/response-related objects giữ lại để giảm phân bổ |
+| `connectionTimeout` | `60000` ms | Waiting for request line after accept; sample `server.xml` often sets `20000` ms |
+| `keepAliveTimeout` | Equals `connectionTimeout` if unspecified | Waiting for next HTTP request on an idle connection |
+| `maxKeepAliveRequests` | `100` | Maximum HTTP requests on a kept-alive connection |
+| `maxConnections` | `8192` | Connections the endpoint accepts/processes concurrently per Connector semantics |
+| `maxThreads` | `200` | Cap on request-processing threads when using internal platform-thread pool |
+| `minSpareThreads` | `10` | Minimum threads kept in internal pool |
+| `acceptCount` | `100` | Desired OS listen backlog length when limit is reached |
+| `processorCache` | `200` | Number of processor/request/response objects cached to cut allocations |
 | `asyncTimeout` | `30000` ms | Default Servlet async request timeout |
-| `connectionUploadTimeout` | `300000` ms | Timeout upload khi `disableUploadTimeout=false` |
-| `disableUploadTimeout` | `true` | Mặc định không dùng upload timeout riêng |
-| `useVirtualThreads` | `false` | Mặc định internal Executor không dùng virtual threads |
+| `connectionUploadTimeout` | `300000` ms | Upload timeout when `disableUploadTimeout=false` |
+| `disableUploadTimeout` | `true` | By default does not apply a separate upload timeout |
+| `useVirtualThreads` | `false` | By default internal Executor does not use virtual threads |
 
-**Đây là defaults của Tomcat 11.0.29 HTTP Connector Standard Implementation**, không phải settings của HTTP/2, WebSocket, AJP, Nginx hay một service vendor-managed. File `server.xml` của một cài đặt thực tế có thể đã thay đổi.
+**These are defaults for Tomcat 11.0.29 HTTP Connector Standard Implementation**, not HTTP/2, WebSocket, AJP, Nginx, or vendor-managed builds. A real installation's `server.xml` may already override them.
 
-### 5.2. `connectionTimeout` khác `keepAliveTimeout`
+### 5.2. `connectionTimeout` Differs from `keepAliveTimeout`
 
-- `connectionTimeout`: khoảng chờ đầu vào request (đặc biệt request URI line) sau khi kết nối được chấp nhận; còn có tác động tới đọc request body theo điều kiện `disableUploadTimeout`.
-- `keepAliveTimeout`: khoảng chờ **request tiếp theo sau khi request trước đã kết thúc**, trên một HTTP keep-alive connection.
+- `connectionTimeout`: wait window for request arrival (especially the request URI line) after accepting a connection; also affects reading request bodies depending on `disableUploadTimeout`.
+- `keepAliveTimeout`: wait window **for the next request after the previous request finishes** on an HTTP keep-alive connection.
 
-Nếu không đặt riêng, Tomcat lấy `keepAliveTimeout` từ `connectionTimeout`. Vì vậy chỉ sửa `connectionTimeout` có thể vô tình đổi cả thời gian giữ socket idle.
+If unset, Tomcat inherits `keepAliveTimeout` from `connectionTimeout`. Thus changing `connectionTimeout` alone can unintentionally alter idle socket retention.
 
 ```xml
 <Connector
@@ -236,36 +236,36 @@ Nếu không đặt riêng, Tomcat lấy `keepAliveTimeout` từ `connectionTime
     keepAliveTimeout="15000" />
 ```
 
-Ví dụ: 20 giây cho timeout connection/request line theo mô hình đã nói, 15 giây để chờ HTTP request tiếp theo khi idle. Không phải toàn bộ HTTP request đang xử lý sẽ bị hủy sau 15 giây.
+Example: 20 seconds for connection/request-line timeout per the model above, 15 seconds waiting idle for the next HTTP request. An active request executing inside a Servlet is not killed after 15 seconds by this setting.
 
-### 5.3. Vì sao cần phân biệt default code và server.xml mẫu?
+### 5.3. Why Distinguish Code Defaults from Sample `server.xml`?
 
-Tài liệu Tomcat 11 nêu `connectionTimeout` **mặc định là 60.000 ms**, đồng thời ghi chú file `server.xml` phân phối kèm Tomcat đã **đặt tường minh 20.000 ms**. Nếu chỉ trích “default 20 giây” có thể sai với Connector do chính bạn tạo và không set thuộc tính đó.
+Tomcat 11 documentation states `connectionTimeout` **defaults to 60,000 ms**, while noting the `server.xml` shipped with Tomcat **explicitly sets 20,000 ms**. Assuming "20 seconds is the default" fails if you define a Connector yourself without setting that attribute.
 
-Quy tắc vận hành: xem **effective configuration** của đúng Connector/instance, không chỉ xem bảng default hoặc cấu hình copy từ Internet.
+Operational rule: inspect the **effective configuration** of your exact Connector/instance rather than relying on default tables or copied snippets.
 
-### 5.4. `maxKeepAliveRequests` không phải giới hạn người dùng
+### 5.4. `maxKeepAliveRequests` Is Not a User Limit
 
-`maxKeepAliveRequests=100` nghĩa một connection có thể xử lý tới giới hạn request rồi được đóng theo chính sách Tomcat. Nó **không** giới hạn tổng RPS, số clients hay số kết nối đồng thời. Các trường hợp đặc biệt:
+`maxKeepAliveRequests=100` means one connection can handle up to that limit of requests before closing per Tomcat policy. It does **not** cap total RPS, client count, or concurrent connections. Special values:
 
-| Giá trị | Hiệu ứng |
+| Value | Effect |
 |---:|---|
-| `1` | Tắt HTTP/1.0 và HTTP/1.1 keep-alive/pipelining ở Connector |
-| `100` | Default số HTTP requests/connection |
-| `-1` | Không giới hạn số keep-alive/pipelined requests theo thuộc tính này |
-| Giá trị hữu hạn lớn hơn | Cho phép tái sử dụng nhiều hơn trước khi đóng |
+| `1` | Disables HTTP/1.0 and HTTP/1.1 keep-alive/pipelining on the Connector |
+| `100` | Default HTTP requests per connection |
+| `-1` | No limit on keep-alive/pipelined requests under this attribute |
+| Higher finite value | Allows more reuse before closing |
 
-Đặt `-1` có thể giảm churn nếu clients dùng lại nhiều lần nhưng giữ allocation liên quan connection rất lâu. Không coi giá trị vô hạn mặc định là tối ưu; kiểm thử theo workload và memory.
+Setting `-1` reduces churn when clients reuse connections heavily, yet retains connection-associated allocations very long. Do not treat unlimited as optimal by default; benchmark against workload and memory.
 
-### 5.5. Không đặt timeout vô hạn để chữa ngắt kết nối
+### 5.5. Do Not Set Infinite Timeouts to Fix Disconnects
 
-Tomcat cho phép `keepAliveTimeout="-1"` biểu thị chờ vô hạn. Điều này có thể giữ socket không dùng rất lâu, tạo rủi ro exhaustion, làm rolling deployment/drain chậm và gây áp lực memory/FD.
+Tomcat allows `keepAliveTimeout="-1"` to wait indefinitely. That can hold unused sockets for huge periods, risking resource exhaustion, slowing rolling deployments/draining, and adding memory/FD pressure.
 
-**Khuyến nghị phương pháp:** bắt đầu từ timeout hữu hạn, đo reuse/idle ratio/connection churn và thay đổi từng bước. Chỉ dùng vô hạn trong mô hình đặc biệt có ràng buộc tài nguyên, ACL và chiến lược cleanup rõ ràng.
+**Recommended method:** start with finite timeouts, measure reuse/idle ratios/connection churn, and adjust incrementally. Only use infinite timeouts in special topologies with strict resource bounds, ACLs, and explicit cleanup strategies.
 
-## 6. Ví dụ cấu hình HTTP/1.1 Connector có chủ đích
+## 6. Intentional HTTP/1.1 Connector Configuration Example
 
-### 6.1. Mô hình triển khai
+### 6.1. Deployment Topology
 
 ```text
 Clients --HTTPS--> Reverse proxy 10.24.1.10
@@ -278,9 +278,9 @@ Clients --HTTPS--> Reverse proxy 10.24.1.10
                         orders.war
 ```
 
-Giả định cổng Tomcat chỉ nhận traffic từ proxy đáng tin, không mở public; nếu backend đi qua mạng không được bảo vệ, cần dùng TLS/mTLS hoặc bảo vệ đường đi theo chính sách.
+Assumes Tomcat accepts traffic only from the trusted proxy, never exposed publicly; if backend traffic crosses untrusted networks, enforce TLS/mTLS or proper path protection per policy.
 
-### 6.2. Fragment `server.xml`
+### 6.2. `server.xml` Fragment
 
 ```xml
 <Connector
@@ -296,21 +296,21 @@ Giả định cổng Tomcat chỉ nhận traffic từ proxy đáng tin, không m
     acceptCount="100" />
 ```
 
-Các số **mang tính minh họa**. Đặt `keepAliveTimeout=25000` không có nghĩa proxy phải dùng đúng 25 giây. Khi có upstream connection pool, nên cấu hình proxy đóng connection idle **sớm hơn** Tomcat để giảm khả năng proxy chọn một socket mà Tomcat vừa đóng; nhưng mọi idle connection pool vẫn phải xử lý socket stale bằng retry thích hợp.
+Numbers are **illustrative**. Setting `keepAliveTimeout=25000` does not force the proxy to use 25 seconds. With an upstream connection pool, configure the proxy to close idle connections **sooner** than Tomcat to reduce races where the proxy picks a socket Tomcat just closed; even then, every idle pool must handle stale sockets with appropriate retries.
 
-### 6.3. Phải giữ nguyên phần cấu hình đang tồn tại
+### 6.3. Preserve Existing Configuration
 
-Đây không phải `server.xml` hoàn chỉnh. Khi áp dụng:
+This is not a complete `server.xml`. When applying:
 
-- Chọn đúng Connector nhận upstream traffic.
-- Giữ các SSLHostConfig/UpgradeProtocol/Executor đang cần.
-- Không sửa Connector khác chỉ vì copy snippet.
-- Review bind address, firewall và thread pool hiện hữu.
-- Thực hiện rollout staging và có khả năng rollback.
+- Target the right Connector handling upstream traffic.
+- Preserve required `SSLHostConfig`/`UpgradeProtocol`/`Executor` elements.
+- Do not modify unrelated Connectors just from copying snippets.
+- Review bind addresses, firewalls, and existing thread pools.
+- Roll out in staging first with rollback readiness.
 
-Một file có nhiều Connectors có thể có chính sách timeout khác nhau; đừng quy tất cả traffic vào một bộ thông số.
+A file with multiple Connectors may enforce distinct timeout policies; never lump all traffic into one parameter set.
 
-### 6.4. Khi dùng shared Executor
+### 6.4. When Using a Shared Executor
 
 ```xml
 <Service name="Catalina">
@@ -327,153 +327,153 @@ Một file có nhiều Connectors có thể có chính sách timeout khác nhau;
 </Service>
 ```
 
-Đoạn này chỉ minh họa vị trí Executor và Connector trong `Service`; không phải cấu hình triển khai hoàn chỉnh.
+This snippet only shows Executor and Connector placement inside `Service`; it is not a deployable configuration.
 
-Khi Connector tham chiếu Executor hợp lệ, các thuộc tính thread pool riêng của Connector (như `maxThreads`) **không còn quyết định số request threads**. Tomcat có thể báo chúng dưới dạng `-1` qua JMX để cho biết không được dùng. Phải đo/điều chỉnh Executor thực tế.
+When a Connector references a valid Executor, Connector-level thread-pool attributes (such as `maxThreads`) **no longer control request-thread counts**. Tomcat may report them as `-1` via JMX to signal they are unused. Measure and tune the actual Executor instead.
 
-## 7. Ba giới hạn dễ nhầm: maxConnections, maxThreads, acceptCount
+## 7. Three Easily Confused Limits: `maxConnections`, `maxThreads`, `acceptCount`
 
-### 7.1. Mỗi giới hạn nằm ở một tầng
+### 7.1. Each Limit Sits at a Different Layer
 
 ```mermaid
 flowchart TD
-    C[Clients mở TCP] --> OS[OS listen backlog / acceptCount]
+    C[Clients open TCP] --> OS[OS listen backlog / acceptCount]
     OS --> EP[Tomcat endpoint / maxConnections]
     EP --> P[Poller: active & idle connections]
     P --> EX[Executor threads / maxThreads]
     EX --> APP[Servlet/JSP/DB]
-    P -->|Idle keep-alive| IDLE[Giữ socket, không dùng worker riêng]
+    P -->|Idle keep-alive| IDLE[Holds socket, no dedicated worker]
 ```
 
-Sơ đồ giản lược; trình tự chấp nhận/queue cụ thể phụ thuộc implementation, OS và cách Tomcat đạt connection limit.
+Simplified diagram; exact acceptance/queue sequencing varies by implementation, OS, and how Tomcat reaches its connection limit.
 
 ### 7.2. `maxConnections`
 
-`maxConnections` (default 8192) giới hạn số connections Tomcat chấp nhận và xử lý đồng thời theo HTTP Connector implementation. Khi đạt ngưỡng, Tomcat ngừng chấp nhận/xử lý thêm theo cơ chế được tài liệu hóa, trong khi OS có thể giữ những connection attempts trong listen backlog.
+`maxConnections` (default 8192) caps concurrent connections accepted and processed by the HTTP Connector implementation. Once reached, Tomcat pauses accepting/processing more per documented behavior, while the OS may hold pending connection attempts in the listen backlog.
 
-Nếu có 8.000 idle keep-alive sockets và giới hạn 8.192, sẽ còn rất ít headroom cho clients mới, bất kể số threads bận thấp. Số liệu minh họa; bản triển khai cần đo số socket thực tế và trạng thái endpoint.
+With 8,000 idle keep-alive sockets against an 8,192 cap, very little headroom remains for new clients regardless of low busy threads. These are illustrative numbers; measure real sockets and endpoint states in your environment.
 
-Một lưu ý trong tài liệu: khi đạt giới hạn, Tomcat có thể chấp nhận thêm một connection rồi chặn xử lý nó cho tới khi count giảm. Không coi limit là một ranh giới 100% bằng đúng số sockets hiện tại trong mọi thời điểm.
+A documented detail: upon reaching the limit, Tomcat may accept one additional connection and block processing it until the count drops. Do not treat the cap as an exact hard wall equal to socket count at every instant.
 
 ### 7.3. `maxThreads`
 
-Với Connector sử dụng internal platform-thread executor, `maxThreads=200` giới hạn request-processing threads. Một idle HTTP/1.1 keep-alive socket **thường không chiếm một thread** trong toàn bộ thời gian chờ.
+For a Connector using an internal platform-thread executor, `maxThreads=200` caps request-processing threads. An idle HTTP/1.1 keep-alive socket **typically does not occupy a thread** throughout its idle wait.
 
-Ngược lại, Servlet synchronous gọi downstream chậm có thể giữ thread lâu. Vì vậy:
+Conversely, synchronous Servlets calling slow downstreams can hold threads for long spans. Hence:
 
 ```text
 8,000 open connections
-  80 requests đang thực sự xử lý
-  7,920 connections đang chờ
+  80 requests actively processing
+  7,920 connections waiting idle
 
-=> Không có nghĩa 8,000 request-processing threads.
+=> Does NOT imply 8,000 request-processing threads.
 ```
 
-Nếu dùng Executor riêng, cần đọc các thuộc tính Executor thay vì dựa vào Connector `maxThreads`.
+If using a shared Executor, inspect the Executor's attributes instead of relying on Connector `maxThreads`.
 
 ### 7.4. `acceptCount`
 
-`acceptCount=100` là kích thước yêu cầu cho OS-provided listen queue khi connection limit đạt. OS có thể điều chỉnh hoặc bỏ qua kích thước yêu cầu; TCP backlog thực tế còn phụ thuộc `somaxconn`, SYN queue, kernel policy và môi trường container.
+`acceptCount=100` is the requested OS listen queue length when the connection limit is reached. The OS may clamp or ignore the requested size; real TCP backlogs depend on `somaxconn`, SYN queues, kernel policies, and container environments.
 
-Không tăng `acceptCount` vô hạn để sửa một backend thiếu năng lực xử lý. Một backlog lớn có thể chỉ khiến clients chờ lâu hơn trước khi timeout, thay vì tăng throughput.
+Never raise `acceptCount` endlessly to mask an under-provisioned backend. A huge backlog often just makes clients wait longer before timing out without raising throughput.
 
-### 7.5. Minh họa các trạng thái bottleneck
+### 7.5. Illustrative Bottleneck Patterns
 
-| Hiện tượng | Connections | Threads busy | Khả năng |
+| Symptom | Connections | Busy threads | Likely cause |
 |---|---|---|---|
-| Gần maxConnections, threads rảnh | Rất cao, nhiều idle | Thấp | Idle sockets giữ slots quá nhiều |
-| Connections vừa phải, threads bận gần max | Trung bình | Cao | Business thread/DB waits |
-| New connects timeout/refused | Tăng nhanh | Có thể cao/thấp | Backlog/ACL/LB/connection cap |
-| Latency tăng mà RPS không tăng | Thay đổi ít | Có thể cao | Downstream queue, lock, GC |
-| Nhiều TLS handshakes/giây | Churn cao | Không nhất thiết cao | Keep-alive quá ngắn, LB churn, client behavior |
+| Near `maxConnections`, threads idle | Very high, many idle | Low | Idle sockets consuming too many slots |
+| Moderate connections, threads near max | Moderate | High | Business thread/DB waits |
+| New connects time out/refused | Rising fast | Could be high or low | Backlog/ACL/LB/connection cap |
+| Latency climbs while RPS stays flat | Little change | Possibly high | Downstream queues, locks, GC |
+| Many TLS handshakes/second | High churn | Not necessarily high | Too-short keep-alive, LB churn, client behavior |
 
-Cần dùng metrics đồng thời thay vì suy nguyên nhân từ một biểu đồ.
+Use metrics together rather than guessing root cause from one chart.
 
-## 8. Ước lượng chi phí memory và file descriptor
+## 8. Estimating Memory and File Descriptor Costs
 
-### 8.1. Một connection được giữ ở nhiều nơi
+### 8.1. A Connection Occupies Multiple Layers
 
-Tại Tomcat và hệ điều hành:
+In Tomcat and the operating system:
 
 ```text
 TCP connection
 ├── kernel socket state
-├── receive/send buffers (OS, có thể tự điều chỉnh)
+├── receive/send buffers (OS, often auto-tuned)
 ├── file descriptor / handle
 ├── Tomcat SocketWrapper / endpoint bookkeeping
 ├── poller registration / timers
-├── TLS state/buffers (nếu TLS ở Tomcat)
-└── HTTP protocol state, cached Processor tùy lifecycle
+├── TLS state/buffers (if TLS terminates in Tomcat)
+└── HTTP protocol state, cached Processor depending on lifecycle
 ```
 
-Không có con số “mỗi Tomcat keep-alive socket luôn tốn 16 KiB”. Giá trị phụ thuộc kernel TCP autotuning, TLS provider, traffic, Connector, direct buffers và thời điểm đo.
+There is no universal constant like "every Tomcat keep-alive socket always costs 16 KiB". Cost depends on kernel TCP autotuning, TLS provider, traffic, Connector, direct buffers, and timing of measurement.
 
-### 8.2. Mô hình tính budget minh họa
+### 8.2. Illustrative Budget Model
 
-Giả sử ta **đo thực nghiệm** một workload và ước lượng thêm 32 KiB RAM trung bình cho mỗi idle connection trên một host (bao gồm phần chi phí liên quan mà phép đo phản ánh):
+Suppose we **empirically measure** a workload and estimate 32 KiB average RAM per idle connection on a host (covering the associated overhead reflected by the measurement):
 
 \[
 20\,000 \times 32\,\text{KiB} = 640\,000\,\text{KiB} \approx 625\,\text{MiB}
 \]
 
-Đây là **ví dụ toán học**, không phải mức tiêu thụ thực của Tomcat 11. Khoản này có thể nằm ở JVM heap, direct memory, native allocations và kernel; `Runtime.totalMemory()` không thể quan sát đầy đủ tất cả.
+This is a **mathematical example**, not Tomcat 11's actual consumption. That footprint spans JVM heap, direct memory, native allocations, and kernel memory; `Runtime.totalMemory()` cannot observe all of it.
 
-Cần đo cả RSS của process, memory container, OS socket memory, heap/direct memory và số FDs.
+Measure process RSS, container memory, OS socket memory, heap/direct memory, and FD counts together.
 
-### 8.3. Ràng buộc bởi OS và container
+### 8.3. OS and Container Constraints
 
-Một container có thể bị giới hạn bởi:
+A container may be bounded by:
 
-- File descriptors open-file limit (`ulimit -n`/service limits).
-- Container memory/cgroup.
-- Kernel socket memory, network namespace.
-- Conntrack/NAT state nếu có.
-- Limits từ LB/proxy phía trước.
-- CPU và network bandwidth.
+- Open file descriptor limits (`ulimit -n`/service limits).
+- Container memory/cgroup limits.
+- Kernel socket memory and network namespace limits.
+- Conntrack/NAT table limits if present.
+- Upstream LB/proxy limits.
+- CPU and network bandwidth.
 - JVM heap/direct memory/TLS allocations.
 
-Nếu đặt `maxConnections=50000` nhưng process chỉ được mở khoảng 10.000 file descriptors, cấu hình không biến server thành hệ thống chịu được 50.000 sockets.
+Setting `maxConnections=50000` when the process can open only ~10,000 file descriptors does not let the server handle 50,000 sockets.
 
-### 8.4. Kernel state sau khi đóng
+### 8.4. Kernel State After Closure
 
-TCP connection closure có thể để lại các trạng thái như `TIME_WAIT` trong kernel. Rất nhiều **new connections mỗi giây** có thể gây port pressure ở client/proxy, dù Tomcat đã đóng socket. Đặc biệt, reverse proxy dùng source port giới hạn để kết nối tới cùng backend IP:port có thể gặp giới hạn ephemeral ports/NAT.
+Closing TCP connections can leave kernel states like `TIME_WAIT`. High rates of **new connections per second** can cause port exhaustion on clients/proxies even after Tomcat closes sockets. In particular, a reverse proxy connecting from a limited source IP/port pool to the same backend IP:port can hit ephemeral-port or NAT limits.
 
-Không tự điều chỉnh kernel sysctl giảm TIME_WAIT hoặc tái sử dụng ports thiếu kiểm chứng; ưu tiên sửa nguyên nhân connection churn trước.
+Do not blindly tweak kernel sysctls to shorten `TIME_WAIT` or reuse ports aggressively; fix the root cause of connection churn first.
 
-### 8.5. Bộ đệm quá lớn cũng ảnh hưởng memory
+### 8.5. Oversized Buffers Also Consume Memory
 
-Các tham số như `maxHttpRequestHeaderSize`, `maxHttpResponseHeaderSize` hoặc buffer sizes tạo khả năng giữ allocation lớn. Tomcat HTTP Connector docs nêu ví dụ nếu cho request header size tới 1 MiB và có 100 concurrent requests, phần header có thể tiêu thụ 100 MiB heap.
+Parameters like `maxHttpRequestHeaderSize`, `maxHttpResponseHeaderSize`, or buffer sizes can hold large allocations. Tomcat HTTP Connector docs note that allowing 1 MiB request headers with 100 concurrent requests can consume 100 MiB of heap for headers alone.
 
-Đừng tăng giới hạn HTTP headers/body vô hạn để sửa lỗi 400 của client. Kiểm tra payload hợp lệ, cookie/header bloat, reverse proxy và kích thước thực.
+Do not raise HTTP header/body limits arbitrarily just because a client hit a 400 error. Inspect valid payloads, cookie/header bloat, proxy headers, and actual sizes.
 
-## 9. TCP keepalive không thay thế HTTP timeout
+## 9. TCP Keepalive Does Not Replace HTTP Timeouts
 
-### 9.1. TCP SO_KEEPALIVE probe hoạt động ở tầng mạng
+### 9.1. TCP `SO_KEEPALIVE` Probes Operate at the Network Layer
 
-Một OS có thể bắt đầu gửi TCP keepalive probe sau một khoảng idle dài rồi lặp lại để xem peer còn hoạt động. Mục tiêu chủ yếu là phát hiện half-open connections hoặc dead peers.
+An OS can start sending TCP keepalive probes after a long idle period and repeat them to check whether a peer is still reachable. Its primary job is detecting half-open connections or dead peers.
 
-Điều này khác với yêu cầu sản phẩm “giữ HTTP connection chờ request mới tối đa 20 giây”. `keepAliveTimeout` của Tomcat có thể đóng connection sớm hơn nhiều trước khi OS TCP keepalive probe đầu tiên được gửi.
+That differs from a product rule like "keep idle HTTP connections waiting at most 20 seconds for the next request". Tomcat's `keepAliveTimeout` usually closes idle connections long before the first OS TCP keepalive probe ever fires.
 
-### 9.2. Bốn timer không giống nhau
+### 9.2. Four Different Timers
 
-| Timer | Phạm vi | Ý nghĩa |
+| Timer | Scope | Meaning |
 |---|---|---|
-| Tomcat HTTP `keepAliveTimeout` | Idle HTTP/1.1 connection | Chờ request kế tiếp |
-| Tomcat `connectionTimeout` | Connection/request line và body theo cấu hình | Kiểm soát các khoảng đọc request cụ thể |
-| OS TCP keepalive | TCP connection | Probe để phát hiện dead peer |
-| Nginx `proxy_read_timeout` | Giữa hai lần đọc từ upstream response | Phát hiện upstream ngừng gửi dữ liệu |
+| Tomcat HTTP `keepAliveTimeout` | Idle HTTP/1.1 connection | Waiting for next request |
+| Tomcat `connectionTimeout` | Connection/request line and body per config | Controlling specific request read windows |
+| OS TCP keepalive | TCP connection | Probing to detect dead peers |
+| Nginx `proxy_read_timeout` | Between consecutive reads from upstream response | Detecting when upstream stops sending data |
 
-Tương tự, TLS session lifetime/resumption và HTTP/2 stream/connection keepalive cũng có cơ chế riêng. Không đổi ngẫu nhiên một timeout vì tên có chữ “keepalive”.
+Likewise, TLS session lifetime/resumption and HTTP/2 stream/connection keepalives have their own rules. Never change a timeout arbitrarily just because its name includes "keepalive".
 
-### 9.3. Ví dụ lỗi do nhầm loại timeout
+### 9.3. Example Bug from Confusing Timeout Types
 
-Một WebSocket thường bị đóng sau 60 giây im lặng khi đi qua Nginx. Người vận hành tăng Tomcat `keepAliveTimeout` từ 20 giây lên 5 phút nhưng không giải quyết được.
+WebSockets frequently drop after 60 seconds of silence behind Nginx. An operator raises Tomcat `keepAliveTimeout` from 20 seconds to 5 minutes, yet nothing improves.
 
-Vì sau HTTP Upgrade, WebSocket dùng tunnel lâu dài. Thủ phạm có thể là Nginx `proxy_read_timeout` hoặc timeout của CDN/LB, chứ không phải Tomcat HTTP idle keep-alive chờ request kế tiếp.
+After HTTP Upgrade, WebSockets use a long-lived tunnel. The culprit may be Nginx's `proxy_read_timeout` or a CDN/LB idle timeout—not Tomcat's HTTP idle keep-alive waiting for a next request.
 
-## 10. Nginx, HAProxy và load balancer cũng có keep-alive riêng
+## 10. Nginx, HAProxy, and Load Balancers Have Their Own Keep-Alives
 
-### 10.1. Hai hop là hai kết nối khác nhau
+### 10.1. Two Hops Are Two Separate Connections
 
 ```text
 Browser --- HTTPS persistent connection ---> Nginx
@@ -481,16 +481,16 @@ Browser --- HTTPS persistent connection ---> Nginx
                                               +--- HTTP/1.1 upstream keepalive ---> Tomcat
 ```
 
-Nginx có thể duy trì connection pool phía **client-facing** và một pool riêng phía **upstream-facing**. Browser mở 2 connections không đồng nghĩa Nginx mở 2 connections tới Tomcat. Upstream reuse có thể làm số connections backend ít hơn số clients.
+Nginx maintains a **client-facing** connection pool and a separate **upstream-facing** connection pool. A browser opening 2 connections does not mean Nginx opens 2 connections to Tomcat. Upstream reuse can keep backend connections far lower than client counts.
 
-### 10.2. Ví dụ Nginx upstream keepalive
+### 10.2. Nginx Upstream Keepalive Example
 
 ```nginx
 upstream tomcat_backend {
     server 10.24.0.11:8080;
     server 10.24.0.12:8080;
 
-    # Giới hạn cached IDLE connections trên mỗi worker, không phải total opens.
+    # Caps cached IDLE connections per worker, not total opens.
     keepalive 32;
     keepalive_timeout 15s;
     keepalive_requests 1000;
@@ -500,14 +500,14 @@ server {
     listen 443 ssl;
     server_name orders.example.test;
 
-    # TLS certificate và policy được định nghĩa tại config thực.
+    # TLS certificates and policies defined in real config.
     location / {
         proxy_pass http://tomcat_backend;
 
-        # Hữu ích để tương thích Nginx nhiều phiên bản.
+        # Helpful for compatibility across Nginx versions.
         proxy_http_version 1.1;
 
-        # Không phát header Connection: close tới upstream.
+        # Do not forward Connection: close to upstream.
         proxy_set_header Connection "";
 
         proxy_set_header Host orders.example.test;
@@ -519,40 +519,40 @@ server {
 }
 ```
 
-Chỉ là fragment; còn cần SSL/certificate, default server/Host allowlist, mạng backend, error handling và logging. Với proxy đứng sau CDN, `$remote_addr` có thể là IP CDN; phải có proxy-trust config phù hợp nếu cần IP client thật.
+This is a fragment only; production also needs SSL/certificates, default server/Host allowlists, backend network controls, error handling, and logging. Behind a CDN, `$remote_addr` may be the CDN IP; configure trusted-proxy handling if real client IPs are needed.
 
-### 10.3. Thận trọng với thay đổi mặc định theo phiên bản Nginx
+### 10.3. Watch Out for Default Changes Across Nginx Versions
 
-Tài liệu Nginx hiện tại cho biết từ **1.29.7**, upstream keepalive caching có default `32` idle connections per worker, còn phiên bản cũ cần bật thủ công. `proxy_http_version` cũng có default HTTP/1.1 từ nhánh mới đó; nhiều cấu hình cũ phải bật `proxy_http_version 1.1` tường minh.
+Current Nginx documentation notes that starting in **1.29.7**, upstream keepalive caching defaults to `32` idle connections per worker, whereas older versions required enabling it manually. `proxy_http_version` also defaults to HTTP/1.1 in that newer branch; many older configs had to set `proxy_http_version 1.1` explicitly.
 
-**Không giả định** Nginx phiên bản nào cũng có upstream keepalive on/off giống nhau. Đọc tài liệu đúng version và so với cấu hình hiệu lực.
+**Never assume** every Nginx version enables or disables upstream keepalive identically. Read the docs for your exact version and verify the effective config.
 
-### 10.4. `upstream keepalive 32` không giới hạn tổng 32 connections
+### 10.4. `upstream keepalive 32` Does Not Cap Total Connections at 32
 
-Theo Nginx docs, `keepalive 32` giới hạn số **idle cached upstream connections trên mỗi worker**. Nó không phải tổng số active + idle connections mà worker có thể mở tới backend.
+Per Nginx docs, `keepalive 32` caps the number of **idle cached upstream connections per worker**. It is not the total active + idle connections a worker can open to backends.
 
-Ví dụ nếu 16 Nginx worker processes cùng cache 32 idle connections, khả năng số idle upstream sockets cao hơn nhiều so với 32. Và khi có traffic đồng thời, connections active chưa chắc nằm trong quota idle cache này.
+For example, with 16 Nginx worker processes each caching 32 idle connections, idle upstream sockets can far exceed 32. And under concurrent load, active connections are not restricted by this idle-cache quota.
 
-### 10.5. Điều chỉnh thời gian theo từng phía
+### 10.5. Aligning Timers on Both Sides
 
-Ví dụ cấu hình có chủ ý:
+Example intentional configuration:
 
 ```text
 Nginx upstream keepalive_timeout: 15 s
 Tomcat HTTP keepAliveTimeout:     25 s
-Nginx proxy_read_timeout:        60 s (giữa các lần đọc upstream)
-Client-facing keepalive:         theo policy frontend riêng
+Nginx proxy_read_timeout:        60 s (between upstream reads)
+Client-facing keepalive:         per separate frontend policy
 ```
 
-Chọn upstream idle cache timeout **ngắn hơn** Tomcat có thể giảm tình huống Nginx lấy connection từ cache vừa bị backend đóng. Nhưng timeout còn chịu race network và backend restart; HTTP client/proxy phải xử lý stale connections và retry **chỉ khi an toàn theo HTTP/idempotency**.
+Picking an upstream idle cache timeout **shorter** than Tomcat's reduces the chance Nginx grabs a cached socket just closed by the backend. Even so, network races and backend restarts still happen; HTTP clients/proxies must handle stale connections and retry **only when safe per HTTP/idempotency rules**.
 
-Không lấy các số trên làm tuning chung cho HTTP streaming/WebSocket. Đối với chúng, phải thiết kế timeout/hành vi riêng.
+Never apply these numbers directly to HTTP streaming or WebSockets, which need dedicated timeout/behavior designs.
 
-## 11. HTTP/2: một kết nối, nhiều streams
+## 11. HTTP/2: One Connection, Multiple Streams
 
-### 11.1. Điểm khác biệt cơ bản
+### 11.1. Fundamental Difference
 
-HTTP/1.1 thường xử lý request/response theo sequence trên một connection; HTTP/2 hỗ trợ **multiplexing nhiều streams** đồng thời trên một TCP connection. Vì thế:
+HTTP/1.1 typically handles requests/responses sequentially on one connection; HTTP/2 supports **multiplexing multiple concurrent streams** over one TCP connection. Hence:
 
 ```text
 HTTP/1.1:
@@ -566,29 +566,29 @@ One TCP/TLS connection
   +-> Stream 5: Request C / Response C
 ```
 
-Một connection có thể mang nhiều requests đồng thời, nhưng từng stream vẫn cần processing capacity.
+One connection can carry multiple concurrent requests, yet each stream still consumes processing capacity.
 
-### 11.2. Tomcat HTTP/2 UpgradeProtocol có timeout riêng
+### 11.2. Tomcat HTTP/2 `UpgradeProtocol` Has Its Own Timeouts
 
-Tomcat 11 HTTP/2 được cấu hình như một `UpgradeProtocol` bên trong HTTP/1.1 Connector. Các thuộc tính quan trọng:
+Tomcat 11 configures HTTP/2 as an `UpgradeProtocol` inside an HTTP/1.1 Connector. Key attributes:
 
-| HTTP/2 attribute | Mặc định tài liệu Tomcat 11 | Ý nghĩa |
+| HTTP/2 attribute | Tomcat 11 documented default | Meaning |
 |---|---:|---|
-| `keepAliveTimeout` | `20000` ms | Chờ HTTP/2 frames khi không có active stream trước khi đóng connection |
-| `maxConcurrentStreams` | `100` | Giới hạn số active streams mỗi connection |
-| `maxConcurrentStreamExecution` | `20` | Số streams mỗi connection có thể lấy execution threads đồng thời |
-| `initialWindowSize` | `65535` | Flow-control window khởi đầu |
+| `keepAliveTimeout` | `20000` ms | Waiting for HTTP/2 frames with no active streams before closing connection |
+| `maxConcurrentStreams` | `100` | Maximum active streams per connection |
+| `maxConcurrentStreamExecution` | `20` | Streams per connection allowed concurrent execution threads |
+| `initialWindowSize` | `65535` | Initial flow-control window |
 
-**Không lấy `keepAliveTimeout` của HTTP/1.1 Connector làm mặc định của HTTP/2.** Hai thuộc tính cùng tên nhưng khác implementation và scope.
+**Do not treat the HTTP/1.1 Connector's `keepAliveTimeout` as the HTTP/2 default.** Same attribute name, different implementation and scope.
 
-### 11.3. Ví dụ cấu hình HTTP/2
+### 11.3. Example HTTP/2 Configuration
 
 ```xml
 <Connector
     port="8443"
     protocol="org.apache.coyote.http11.Http11NioProtocol"
     SSLEnabled="true">
-    <!-- SSLHostConfig / Certificate cấu hình theo TLS How-To. -->
+    <!-- Configure SSLHostConfig / Certificate per TLS How-To. -->
     <UpgradeProtocol className="org.apache.coyote.http2.Http2Protocol"
                      keepAliveTimeout="20000"
                      maxConcurrentStreams="100"
@@ -596,32 +596,32 @@ Tomcat 11 HTTP/2 được cấu hình như một `UpgradeProtocol` bên trong HT
 </Connector>
 ```
 
-Đây là fragment mô tả vị trí, **không** phải HTTPS Connector chạy được vì chưa có SSLHostConfig/Certificate hợp lệ. HTTP/2 ở edge không đồng nghĩa proxy cũng phải nói HTTP/2 với Tomcat; nhiều triển khai dùng HTTP/2 client-facing, HTTP/1.1 upstream.
+This fragment shows placement only—it is **not** a working HTTPS Connector without valid `SSLHostConfig`/Certificates. HTTP/2 at the edge does not require the proxy to speak HTTP/2 to Tomcat; many setups use client-facing HTTP/2 and upstream HTTP/1.1.
 
-### 11.4. Connection count khác stream count
+### 11.4. Connection Count Is Not Stream Count
 
-Giả sử một HTTP/2 connection có 80 active streams. Nếu chỉ nhìn connection count bằng 1 rồi kết luận tải nhỏ là sai.
+Suppose one HTTP/2 connection carries 80 active streams. Reading connection count = 1 and concluding load is tiny would be completely wrong.
 
-Cần theo dõi request throughput, active streams, executor saturation và bộ đệm/flow control, ngoài số connections.
+Monitor request throughput, active streams, executor saturation, and buffers/flow control alongside connection counts.
 
-### 11.5. HTTP/2 còn có giới hạn CPU/memory và fairness
+### 11.5. HTTP/2 Still Faces CPU/Memory and Fairness Limits
 
-Multiplexing giảm connection overhead nhưng có thể tạo pressure từ:
+Multiplexing reduces connection overhead yet can introduce pressure from:
 
-- Nhiều streams active cùng lúc.
-- Flow control và buffer khi client đọc chậm.
+- Many simultaneously active streams.
+- Flow control and buffering when clients read slowly.
 - Header decompression/HPACK processing.
-- Large headers hoặc quá nhiều control frames.
-- CPU do TLS.
+- Oversized headers or excessive control frames.
+- TLS CPU usage.
 - Stream prioritization/queueing.
 
-Không tăng `maxConcurrentStreams` vô hạn nếu max threads, memory hoặc downstream không đáp ứng. Một client đơn lẻ có thể tạo nhiều parallel work trên cùng socket.
+Do not raise `maxConcurrentStreams` arbitrarily if max threads, memory, or downstreams cannot keep up. A single client can generate heavy parallel work over one socket.
 
-## 12. WebSocket: khác HTTP keep-alive sau Upgrade
+## 12. WebSocket: Different from HTTP Keep-Alive After Upgrade
 
-### 12.1. Khi nhận 101 Switching Protocols
+### 12.1. After Receiving `101 Switching Protocols`
 
-Một WebSocket ban đầu dùng HTTP/1.1 Upgrade, rồi chuyển sang truyền WebSocket frames:
+A WebSocket begins with an HTTP/1.1 Upgrade, then switches to WebSocket frames:
 
 ```http
 GET /chat/ws HTTP/1.1
@@ -632,7 +632,7 @@ Sec-WebSocket-Version: 13
 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==
 ```
 
-Khi handshake thành công:
+Upon successful handshake:
 
 ```http
 HTTP/1.1 101 Switching Protocols
@@ -641,42 +641,42 @@ Connection: Upgrade
 Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
 ```
 
-Đây là **upgraded connection**, không phải idle HTTP connection chờ request mới. Dùng HTTP `maxKeepAliveRequests` để “giới hạn số WebSocket messages” là sai.
+This is an **upgraded connection**, not an idle HTTP connection waiting for a new request. Using HTTP `maxKeepAliveRequests` to "cap WebSocket messages" is wrong.
 
-### 12.2. Timeout WebSocket phù hợp
+### 12.2. Appropriate WebSocket Timeouts
 
-Tomcat WebSocket How-To mô tả:
+The Tomcat WebSocket How-To documents:
 
 - `jakarta.websocket.Session.setMaxIdleTimeout(long)`.
 - `org.apache.tomcat.websocket.READ_IDLE_TIMEOUT_MS`.
 - `org.apache.tomcat.websocket.WRITE_IDLE_TIMEOUT_MS`.
-- `BLOCKING_SEND_TIMEOUT` và thời gian chờ close response.
+- `BLOCKING_SEND_TIMEOUT` and close-response wait duration.
 
-Những thông số này phục vụ liveness/message I/O của WebSocket, không cùng nghĩa với Connector HTTP keepalive.
+These govern WebSocket liveness and message I/O, not Connector HTTP keepalive.
 
-### 12.3. Chi phí tài nguyên của WebSocket
+### 12.3. WebSocket Resource Cost
 
-Mỗi active WebSocket connection có thể giữ:
+Every active WebSocket connection can retain:
 
 - TCP/TLS/socket state.
 - WebSocket Session + endpoint/user properties.
-- Buffers, send queues và event subscriptions.
-- Heartbeat/timers.
-- Connection tại proxy/LB và broker-side state liên quan.
+- Buffers, send queues, and event subscriptions.
+- Heartbeats/timers.
+- Connections on proxies/LBs and broker-side state.
 
-NIO giúp giữ nhiều sockets mà không cần một thread bị chặn trên mỗi idle connection, nhưng message callbacks, send queues và business tasks vẫn tiêu thụ CPU/thread/memory.
+NIO lets Tomcat hold many sockets without dedicating a blocked thread to each idle connection, yet message callbacks, send queues, and business tasks still consume CPU/threads/memory.
 
-### 12.4. Khi backend chết
+### 12.4. When a Backend Node Dies
 
-Load balancer không thể chuyển một WebSocket connection đang mở sang node khác. Client cần reconnect và khôi phục subscriptions/state, có backoff/jitter tránh reconnect storm.
+A load balancer cannot migrate an open WebSocket connection to another node. Clients must reconnect and restore subscriptions/state, using backoff/jitter to prevent reconnect storms.
 
-Không suy luận HTTP sticky session sẽ tự “copy” live socket sang Tomcat khác. Keepalive tối ưu cho HTTP requests không thay thế thiết kế connection draining cho WebSocket.
+Do not assume HTTP sticky sessions automatically "copy" live sockets to another Tomcat node. HTTP keepalive tuning does not replace WebSocket connection draining design.
 
-## 13. SSE, streaming và Servlet async
+## 13. SSE, Streaming, and Servlet Async
 
-### 13.1. Server-Sent Events giữ response đang mở
+### 13.1. Server-Sent Events Keep the Response Open
 
-SSE thường dùng `Content-Type: text/event-stream`; server đẩy từng event trong cùng HTTP response. Nó không phải một chuỗi các HTTP requests trên idle keep-alive connection.
+SSE typically uses `Content-Type: text/event-stream`; the server pushes events inside a single HTTP response. It is not a sequence of HTTP requests on an idle keep-alive connection.
 
 ```http
 HTTP/1.1 200 OK
@@ -690,308 +690,306 @@ data: {"value": 42}
 
 ```
 
-Một dòng comment có thể được dùng làm heartbeat ứng dụng; khi proxy buffering bật, dữ liệu có thể không được flush đúng lúc, làm client/proxy coi stream là im lặng.
+A comment line can act as an application heartbeat; if proxy buffering is enabled, data may not flush promptly, causing clients/proxies to treat the stream as silent.
 
-### 13.2. Servlet async giúp giải phóng request thread khi đang chờ
+### 13.2. Servlet Async Frees Request Threads While Waiting
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 AsyncContext async = request.startAsync();
 async.setTimeout(60_000L);
-// Logic phải complete() khi kết thúc; tạo task bằng managed executor
-// và xử lý error/timeout/cleanup phù hợp.
+// Logic must call complete() on finish; run tasks on a managed executor
+// with proper error/timeout/cleanup handling.
 ```
 
-Đoạn này chỉ minh họa API, không phải servlet hoàn chỉnh. Servlet async có thể giải phóng thread trong lúc request suspended, nhưng vẫn giữ response, connection, timeout state và đối tượng application. Nếu xử lý sai, có thể leak async contexts.
+This snippet illustrates API usage only, not a complete servlet. Servlet async releases the worker thread while suspended, yet still holds the response, connection, timeout state, and application objects. Mishandling it leaks async contexts.
 
-### 13.3. Không dùng `keepAliveTimeout` để điều khiển SSE lifetime
+### 13.3. Do Not Use `keepAliveTimeout` to Control SSE Lifetime
 
-Một SSE response kéo dài 20 phút không có nghĩa Tomcat giữ idle HTTP keep-alive 20 phút. Request vẫn đang hoạt động. Những timeout liên quan:
+An SSE response lasting 20 minutes does not mean Tomcat is holding an idle HTTP keep-alive for 20 minutes; the request is still active. Relevant timeouts:
 
-- Servlet async timeout và application policy.
-- Proxy read/send inactivity timeout.
+- Servlet async timeout and application policy.
+- Proxy read/send inactivity timeouts.
 - Client reconnection handling.
-- Load balancer idle policy.
+- Load balancer idle policies.
 - Heartbeat/flush behavior.
 
-### 13.4. Streaming response có thể gây head-of-line ở HTTP/1.1
+### 13.4. Streaming Responses Can Cause HTTP/1.1 Head-of-Line Blocking
 
-Nếu một HTTP/1.1 connection đang truyền response lớn hoặc SSE stream liên tục, một request khác không nhất thiết được xử lý xen vào cùng connection như HTTP/2 streams. Client có thể mở connection khác.
+While an HTTP/1.1 connection transfers a large response or active SSE stream, another request cannot interleave over that same connection like HTTP/2 streams. Clients may open additional connections.
 
-SSE thường thích hợp với HTTP/2 khi browser/proxy hỗ trợ, nhưng vẫn phải giới hạn active streams và buffers. Không dùng cùng latency SLO cho một REST GET 50 ms và một stream chạy nhiều giờ.
+SSE often fits HTTP/2 well when browsers/proxies support it, yet active streams and buffers still require limits. Never apply the same latency SLO to a 50 ms REST GET and a multi-hour stream.
 
-## 14. Timeout khác nhau trên toàn tuyến có thể gây lỗi khó chẩn đoán
+## 14. Mismatched Timeouts Across Hops Cause Hard-to-Diagnose Failures
 
-### 14.1. Một đường đi có nhiều chặng
+### 14.1. Multi-Hop Paths
 
 ```text
 Browser
   -> CDN: client connection idle
   -> Load balancer: downstream/upstream idle
-  -> Nginx: keepalive_timeout và upstream keepalive_timeout
+  -> Nginx: keepalive_timeout and upstream keepalive_timeout
   -> Tomcat HTTP: keepAliveTimeout
   -> Tomcat app: asyncTimeout / WebSocket session timeout
-  -> JDBC/HTTP client: pool idle/connection/request timeout
+  -> JDBC/HTTP client: pool idle/connection/request timeouts
 ```
 
-Không có “một nút keep-alive” điều khiển tất cả những chặng này.
+There is no "single keep-alive knob" governing all of these hops.
 
-### 14.2. Mismatch thường gặp
+### 14.2. Common Mismatches
 
-| Triệu chứng | Khả năng |
+| Symptom | Likely cause |
 |---|---|
-| Nginx nhận reset khi reuse upstream socket | Tomcat đóng idle trước khi Nginx lấy từ cache |
-| Browser GET lâu lâu thất bại sau idle | Edge/client reuse stale connection hoặc network NAT state mất |
-| WebSocket rớt sau khoảng thời gian cố định | Proxy read timeout/CDN idle/WebSocket session timeout |
-| SSE không có event trong một thời gian rồi đứt | Buffering/heartbeat/proxy inactivity |
-| Một lần POST được xử lý nhưng client retry | Mất response lúc đóng connection hoặc timeout |
-| Rất nhiều TIME_WAIT trên proxy | Connection churn lớn, idle reuse thấp |
+| Nginx hits connection reset reusing upstream socket | Tomcat closed idle socket before Nginx evicted it from cache |
+| Browser GET intermittently fails after idle | Edge/client reused stale connection or network NAT state expired |
+| WebSocket drops after fixed interval | Proxy read timeout / CDN idle / WebSocket session timeout |
+| SSE disconnects after quiet period | Buffering / missing heartbeat / proxy inactivity |
+| A POST succeeded yet client retried | Response lost during connection close or timeout |
+| Huge `TIME_WAIT` count on proxy | Heavy connection churn, low idle reuse |
 
-Không chọn tăng tất cả timeouts lên 5 phút; cần tìm **hop phát sinh disconnect**.
+Never blindly raise every timeout to 5 minutes; isolate **which hop triggered the disconnect**.
 
-### 14.3. Rủi ro stale pooled connection
+### 14.3. Stale Pooled Connection Risk
 
-Giả sử:
+Suppose:
 
 ```text
 Tomcat keepAliveTimeout:        10s
 Nginx upstream idle cache TTL:  30s
 ```
 
-Nếu Nginx chọn lại một socket mà backend đã đóng, lần sử dụng kế tiếp có thể gặp connection reset. Một HTTP client/proxy có thể tự retry **một số loại request an toàn**, nhưng retry POST tạo giao dịch phải có idempotency policy và không tự mặc định an toàn.
+If Nginx selects a socket the backend already closed, the next write can hit a connection reset. An HTTP client/proxy may auto-retry **certain safe requests**, yet retrying non-idempotent writes can cause duplicates. Making proxy idle cache TTL shorter than Tomcat's idle timeout lowers—though never eliminates—this race.
 
-Đặt upstream cache TTL thấp hơn server idle timeout làm giảm rủi ro, nhưng network races/rolling restart vẫn cần được xử lý.
+### 14.4. Do Not Equate `proxy_read_timeout` with `keepalive_timeout`
 
-### 14.4. Đừng đồng nhất proxy_read_timeout với keepalive_timeout
+In Nginx:
 
-Trong Nginx:
+- `keepalive_timeout`: how long an idle HTTP connection stays open in its directive scope.
+- `proxy_read_timeout`: timeout **between two consecutive reads from an upstream response**, not total response duration.
+- `proxy_send_timeout`: timeout between consecutive writes of a request to upstream.
+- `upstream keepalive_timeout`: how long **idle cached upstream** connections are kept.
 
-- `keepalive_timeout`: thời gian giữ một HTTP connection idle trong scope directive.
-- `proxy_read_timeout`: khoảng chờ **giữa các lần đọc response từ upstream**, không phải tổng thời gian response.
-- `proxy_send_timeout`: khoảng chờ giữa các lần ghi request tới upstream.
-- `upstream keepalive_timeout`: khoảng giữ **idle cached upstream** connections.
+If the backend spends 90 seconds building JSON without sending response bytes, `proxy_read_timeout` can trigger a 504 even if upstream keepalive cache timeout is very long.
 
-Nếu backend đang tạo JSON chậm 90 giây mà không gửi response bytes, `proxy_read_timeout` có thể gây 504 dù upstream keepalive cache timeout đủ dài.
+## 15. Optimizing Under Load: Throughput, Concurrency, and Little's Law
 
-## 15. Tối ưu dưới tải: throughput, concurrency và Little's Law
+### 15.1. Measure Request Throughput and Latency First
 
-### 15.1. Đo request throughput và latency trước
+Three minimum metrics:
 
-Ba metric tối thiểu:
+- **RPS:** HTTP requests arriving or completing per second over the same population.
+- **Request latency:** p50/p95/p99 and mean duration per route.
+- **Error rate:** 5xx/timeouts at public edge and backend.
 
-- **RPS:** số HTTP requests hoàn thành hoặc đến trong một giây theo cùng population.
-- **Request latency:** p50/p95/p99 và duration trung bình theo route.
-- **Error rate:** 5xx/timeouts tại public edge và backend.
+Low connection reuse shows up as high new connections/s and TLS handshakes/s even with steady RPS. Conversely, high idle socket counts can bottleneck `maxConnections` even while threads are idle.
 
-Khi connection reuse thấp, có thể thấy new connections/s và TLS handshakes/s cao dù RPS ổn định. Ngược lại, khi idle socket count cao, `maxConnections` có thể nghẽn ngay khi threads còn rảnh.
+### 15.2. Estimating Concurrency with Little's Law
 
-### 15.2. Ước lượng concurrency bằng Little's Law
-
-Trong trạng thái ổn định, với cùng phạm vi đo:
+In steady state, with consistent boundaries:
 
 \[
 L \approx \lambda W
 \]
 
-- `L`: số requests đang ở trong hệ thống trung bình.
+- `L`: average requests inside the system.
 - `λ`: completed throughput (requests/second).
 - `W`: mean response time (seconds).
 
-Ví dụ:
+Example:
 
 ```text
 RPS = 400
 Mean request time = 0.10 s
-In-flight requests trung bình ≈ 400 * 0.10 = 40
+Average in-flight requests ≈ 400 * 0.10 = 40
 ```
 
-Nếu có 5.000 HTTP keep-alive sockets nhưng chỉ 40 request in-flight, không cần 5.000 worker threads. Tuy nhiên vẫn cần đủ connections/FD/memory cho những socket đó.
+With 5,000 HTTP keep-alive sockets and only 40 in-flight requests, you do not need 5,000 worker threads. You do still need sufficient connections/FDs/memory for those sockets.
 
-### 15.3. Little's Law không thay mô hình idle connections
+### 15.3. Little's Law Does Not Replace Idle Connection Modeling
 
-Little's Law có thể áp vào từng hệ thống con nếu định nghĩa đúng. Nếu lấy `W=0.10s` của request processing và dùng để tính 5.000 idle connections, kết quả sai vì lifetime idle khác request response time.
+Little's Law applies to subsystems when boundaries match. Plugging request processing `W=0.10s` to explain 5,000 idle connections is wrong because idle lifetime differs from request response time.
 
-Muốn ước lượng idle connections, phải có arrival/reuse pattern, connection lifetime/timeout và đo socket states. Request RPS không đủ để suy ra connection count khi clients giữ socket qua nhiều request.
+To estimate idle connections, inspect arrival/reuse patterns, connection lifetimes/timeouts, and socket states directly. Request RPS alone cannot determine connection counts when clients keep sockets open across multiple requests.
 
-### 15.4. Capacity model có yếu tố traffic burst
+### 15.4. Capacity Model Including Traffic Bursts
 
-Ví dụ một instance:
+Example instance:
 
 ```text
 MaxConnections (configured):      8192
 Established/active TCP sockets:   7000
 Busy request threads:             110 / 200
-Idle keep-alive sockets:          6500 (ước lượng đo)
+Idle keep-alive sockets:          6500 (measured estimate)
 New connections per second:        300
 HTTP RPS:                         900
 ```
 
-Hệ thống chưa chạm `maxThreads`, nhưng khoảng trống ở connection limit không lớn. Nếu traffic burst tạo nhiều connections mới, có thể gặp backlog/connection failures trước khi worker threads đầy.
+The system has not hit `maxThreads`, yet headroom under `maxConnections` is tight. A burst opening many new connections can hit backlogs/connection failures before worker threads saturate.
 
-**Kết luận hợp lý:** tìm tại sao idle connections quá nhiều, xem proxy pooling và lifecycle, rồi cân nhắc timeout/connection budget. Không mặc nhiên tăng maxThreads để giải quyết.
+**Sound conclusion:** investigate why idle connections are so high, review proxy pooling and lifecycles, and adjust timeouts/connection budgets. Do not blindly raise `maxThreads`.
 
-### 15.5. Khi số node tăng, connection budget cũng tăng
+### 15.5. As Node Counts Grow, Connection Budgets Grow Too
 
-Một reverse proxy có N workers, mỗi worker giữ tối đa M cached idle upstream connections **mỗi upstream group theo cơ chế config**, có thể tạo số socket idle đáng kể trên nhiều Tomcat nodes. Đồng thời client-facing connections và active upstream connections có phân phối khác.
+A reverse proxy with N workers, each caching up to M idle upstream connections **per upstream group per config**, can create substantial idle sockets across multiple Tomcat nodes. Meanwhile client-facing connections and active upstream connections distribute differently.
 
-Cần xem số sockets ở **mỗi Tomcat instance**, không nhân máy móc cấu hình proxy rồi coi đó là con số chính xác vì worker load balancing, connection reuse và topology thực tế tác động.
+Inspect sockets on **each Tomcat instance** rather than mechanically multiplying proxy configs, since worker load balancing, reuse, and topology alter actual counts.
 
-## 16. An toàn: slow clients, request smuggling và resource exhaustion
+## 16. Security: Slow Clients, Request Smuggling, and Resource Exhaustion
 
-### 16.1. Idle keep-alive bình thường khác Slowloris
+### 16.1. Normal Idle Keep-Alive Differs from Slowloris
 
-Một idle keep-alive connection đã **hoàn tất request trước** và đang đợi request mới. Một slow client attack có thể cố mở connections rồi gửi request headers từng byte, hoặc gửi request body rất chậm, nhằm chiếm connection slots/processing resources.
+A normal idle keep-alive connection has **finished its previous request** and waits for the next. A slow-client attack opens connections and drips request headers byte by byte, or trickles request bodies slowly, tying up connection slots/processing resources.
 
-Cơ chế phòng vệ khác nhau:
+Different defenses apply:
 
-- `keepAliveTimeout` giới hạn chờ request kế tiếp.
-- `connectionTimeout` giới hạn một số giai đoạn đọc request line/body theo cấu hình.
-- HTTP header count/size limits kiểm soát tài nguyên parse.
-- Reverse proxy/WAF/rate limits có thể chặn slow/abusive clients sớm.
-- Network ACL giảm rủi ro truy cập trực tiếp backend.
-- OS backlog/FD/memory limits là hàng rào cuối.
+- `keepAliveTimeout` bounds waiting for the next request.
+- `connectionTimeout` bounds certain request-line/body read phases per config.
+- HTTP header count/size limits bound parsing resources.
+- Reverse proxies/WAFs/rate limits stop slow/abusive clients early.
+- Network ACLs reduce direct backend exposure.
+- OS backlog/FD/memory limits act as final guardrails.
 
-Không giả định `keepAliveTimeout=5s` sẽ chặn mọi slow-header/slow-body attack.
+Never assume `keepAliveTimeout=5s` blocks all slow-header or slow-body attacks.
 
-### 16.2. Đọc request body và keep-alive reuse
+### 16.2. Request Body Reading and Keep-Alive Reuse
 
-Theo RFC 9112, muốn giữ connection persistent, thông điệp HTTP phải có framing rõ ràng. Server cần đọc hoặc xử lý đủ request body, hoặc đóng connection, nếu không những byte chưa đọc có thể bị hiểu sai thành request kế tiếp.
+Per RFC 9112, keeping a connection persistent requires unambiguous message framing. The server must read or handle the full request body, or close the connection, lest unread bytes be misinterpreted as the next request.
 
-Tomcat có `maxSwallowSize` để giới hạn lượng request body được nuốt khi request upload bị hủy/trả lỗi trong một số trường hợp. Không set `maxSwallowSize=-1` vô điều kiện vì nó có thể tạo áp lực đọc body lớn.
+Tomcat's `maxSwallowSize` bounds how much unread request body Tomcat swallows when an upload request fails/is rejected in certain cases. Never set `maxSwallowSize=-1` unconditionally, as it invites unbounded body-read pressure.
 
-### 16.3. Bảo vệ parsing và header limits
+### 16.3. Parsing and Header Limits
 
-Các thuộc tính như `maxHttpRequestHeaderSize`, `maxHeaderCount`, `maxParameterCount`, `maxPostSize`, `maxSwallowSize` bảo vệ những bề mặt khác nhau.
+Attributes such as `maxHttpRequestHeaderSize`, `maxHeaderCount`, `maxParameterCount`, `maxPostSize`, and `maxSwallowSize` protect distinct surfaces.
 
-Tăng hàng loạt các giới hạn vì client “thỉnh thoảng gửi cookie quá lớn” có thể làm memory footprint tệ hơn. Đánh giá payload hợp lệ, loại cookie thừa và giới hạn tại edge trước.
+Raising every limit because a client "occasionally sends oversized cookies" worsens memory footprints. Audit valid payloads, trim bloated cookies, and enforce caps at the edge first.
 
-### 16.4. Timeout không thay rate limiting
+### 16.4. Timeouts Do Not Replace Rate Limiting
 
-Một client có thể mở/đóng connections nhanh và gửi requests hợp lệ nhưng với rate gây quá tải. Timeout chỉ giới hạn thời gian chờ, không kiểm soát RPS theo client hoặc service.
+A client can open/close connections rapidly and send valid requests at an overwhelming rate. Timeouts bound wait durations, not per-client or per-service RPS.
 
-Cần phối hợp:
+Combine:
 
-- Connection rate limit tại edge.
-- HTTP request rate limit theo principal/tenant.
-- Quota per user/API key.
-- WAF/bot protection.
+- Edge connection rate limits.
+- Per-principal/tenant HTTP request rate limits.
+- Per-user/API-key quotas.
+- WAF/bot protections.
 - Backpressure/queue limits.
-- Circuit breaker cho downstream.
-- Observability để phát hiện abuse và traffic hợp lệ tăng.
+- Downstream circuit breakers.
+- Observability to distinguish abuse from organic growth.
 
-### 16.5. HTTP request smuggling là vấn đề framing/trust khác
+### 16.5. HTTP Request Smuggling Is a Framing/Trust Boundary Issue
 
-Khi proxy và Tomcat diễn giải khác nhau `Content-Length`, `Transfer-Encoding` hoặc request boundaries, có nguy cơ request desynchronization. Đây không phải lỗi chỉ sửa bằng tăng/giảm keep-alive timeout.
+When proxies and Tomcat disagree on `Content-Length`, `Transfer-Encoding`, or request boundaries, request desynchronization risks arise. This is never fixed by tweaking keep-alive timeouts.
 
-Duy trì Tomcat/proxy được vá, cấu hình HTTP parsing nhất quán, giảm trường hợp traffic trực tiếp bypass proxy, và áp kiểm thử giao thức có kiểm soát. Không tắt parser validation để giữ connection thêm lâu.
+Keep Tomcat/proxies patched, align HTTP parsing configs, block direct proxy-bypass traffic, and run controlled protocol tests. Never disable parser validation just to keep connections alive longer.
 
-## 17. Chu kỳ sống dài hơn của ứng dụng và shutdown/redeploy
+## 17. Longer Application Lifecycles and Shutdown/Redeploy
 
-### 17.1. Keep-alive idle khi drain
+### 17.1. Idle Keep-Alive During Node Draining
 
-Khi muốn gỡ một Tomcat node khỏi load balancer:
+To remove a Tomcat node from a load balancer:
 
-1. Đánh dấu node draining/không ready để không nhận **new traffic**.
-2. Proxy ngừng chọn node cho upstream requests mới.
-3. Những requests đang xử lý được phép hoàn thành trong deadline.
-4. Idle pooled connections tới node được đóng/không tái dùng.
-5. Sau deadline, stop Connector/Tomcat theo quy trình.
-6. Client/proxy reconnect sang node khỏe và retry an toàn khi thích hợp.
+1. Mark the node draining/unready so it stops receiving **new traffic**.
+2. Proxy stops routing new upstream requests to that node.
+3. In-flight requests finish within a deadline.
+4. Pooled idle connections to the node are closed/not reused.
+5. After the deadline, stop Connector/Tomcat per runbook.
+6. Clients/proxies reconnect to healthy nodes and retry safely where appropriate.
 
-Một idle HTTP keep-alive socket không phải business session; có thể đóng khi cần mà không phải migrate state. Nhưng nếu request mới đang đến đúng lúc socket đóng, client/proxy cần xử lý stale connection.
+An idle HTTP keep-alive socket is not a business session; it can close when needed without migrating state. If a new request races with socket closure, clients/proxies must handle stale connections cleanly.
 
-### 17.2. WebSocket và SSE cần drain riêng
+### 17.2. WebSockets and SSE Need Dedicated Draining
 
-Nếu node có hàng nghìn WebSocket connections hoặc SSE streams sống hàng giờ, chỉ gỡ node khỏi LB không khiến chúng tự chuyển đi. Ứng dụng cần deadline, close/reconnect protocol và khôi phục subscriptions/events.
+If a node holds thousands of WebSockets or multi-hour SSE streams, pulling it from the LB does not move existing connections. Apps need deadlines, close/reconnect protocols, and subscription/event resumption.
 
-Đừng đợi mọi socket tự hết hạn vô hạn khi deploy security patch quan trọng.
+Never wait indefinitely for every socket to expire naturally during an urgent security rollout.
 
-### 17.3. HTTP/2 có cơ chế GOAWAY
+### 17.3. HTTP/2 Provides `GOAWAY`
 
-HTTP/2 hỗ trợ frame `GOAWAY` để thông báo ngừng nhận streams mới trên connection, cho phép client mở kết nối mới. Tomcat HTTP/2 có `drainTimeout` liên quan đến quy trình gửi GOAWAY khi graceful close.
+HTTP/2 defines the `GOAWAY` frame to announce a connection will stop accepting new streams, letting clients open fresh connections. Tomcat HTTP/2 exposes `drainTimeout` for `GOAWAY` handling on graceful close.
 
-Không coi HTTP/2 GOAWAY giống `Connection: close` HTTP/1.1; chúng thuộc giao thức khác và client xử lý khác.
+Do not equate HTTP/2 `GOAWAY` with HTTP/1.1 `Connection: close`; they belong to different protocols and clients handle them differently.
 
-### 17.4. Không retry POST vô điều kiện sau connection reset
+### 17.4. Never Retry POST Unconditionally After a Connection Reset
 
-Một client có thể gặp reset khi server đã commit transaction nhưng response chưa tới client. Nếu tự retry non-idempotent operation, có thể tạo giao dịch trùng.
+A client can hit a reset after the server committed a transaction if the response failed in transit. Blindly retrying non-idempotent operations creates duplicate transactions.
 
-Dùng idempotency keys, transaction-state lookup và retry policy theo HTTP semantics. Keep-alive tối ưu không tự giải quyết duplicate business operations.
+Use idempotency keys, transaction-state lookups, and HTTP-compliant retry policies. Keep-alive tuning never eliminates duplicate business operations by itself.
 
-## 18. Quan sát connection reuse và resource cost bằng metrics
+## 18. Observing Connection Reuse and Resource Cost via Metrics
 
-### 18.1. Metrics cần thu thập
+### 18.1. Recommended Metrics
 
-| Nhóm | Metric gợi ý | Lưu ý |
+| Group | Suggested metrics | Notes |
 |---|---|---|
-| HTTP requests | Request/s, p95/p99, 4xx/5xx, bytes/s | Phân theo route/Connector |
-| Connections | Active/established, new connections/s, idle connections | Kiểm tra nguồn đo và semantics |
-| Threads | Current threads, busy threads, executor queue | Shared Executor khác Connector pool |
-| Tomcat limits | Config maxConnections/maxThreads, rejected/new connection failures | Không có counter rejection giống nhau ở mọi exporter |
-| OS networking | FDs, ESTABLISHED, TIME_WAIT, SYN backlog, conntrack | Đếm theo đúng namespace/port |
-| TLS | New vs resumed handshakes, handshake time/failures | Collector/proxy phụ thuộc implementation |
-| Reverse proxy | Upstream active/idle/reuse, 502/504, upstream connect time | Phân biệt traffic edge/backend |
-| JVM | Heap, direct memory, RSS, GC pauses, CPU | Idle socket cost không chỉ heap |
-| Streaming | Open SSE/WebSocket, lifetime, disconnect reasons | Không cộng với idle HTTP requests |
-| Dependencies | JDBC pool wait, outbound HTTP pool, timeout | Backpressure ngoài Tomcat |
+| HTTP requests | Requests/s, p95/p99, 4xx/5xx, bytes/s | Split by route/Connector |
+| Connections | Active/established, new connections/s, idle connections | Verify source and semantics |
+| Threads | Current threads, busy threads, executor queue | Shared Executor differs from Connector pool |
+| Tomcat limits | Configured `maxConnections`/`maxThreads`, rejected/connect failures | Rejection counters vary across exporters |
+| OS networking | FDs, `ESTABLISHED`, `TIME_WAIT`, SYN backlog, conntrack | Scope to the right namespace/port |
+| TLS | New vs. resumed handshakes, handshake time/failures | Collector/proxy dependent |
+| Reverse proxy | Upstream active/idle/reuse, 502/504, upstream connect time | Separate edge vs. backend traffic |
+| JVM | Heap, direct memory, RSS, GC pauses, CPU | Idle socket cost goes beyond heap |
+| Streaming | Open SSE/WebSockets, lifetimes, disconnect reasons | Do not lump with idle HTTP requests |
+| Dependencies | JDBC pool wait, outbound HTTP pool, timeouts | Backpressure outside Tomcat |
 
-Tên metrics ở đây mang tính **gợi ý**, không khẳng định Tomcat 11 mặc định expose toàn bộ ở JMX/Prometheus.
+Metric names here are **suggestions**, not a claim that Tomcat 11 exposes all of them identically via JMX/Prometheus.
 
-### 18.2. JMX trên Tomcat
+### 18.2. Tomcat JMX
 
-Một số MBeans thường quan tâm:
+Commonly inspected MBeans:
 
 ```text
 Catalina:type=ThreadPool,name="http-nio-8080"
 Catalina:type=GlobalRequestProcessor,name="http-nio-8080"
 ```
 
-Tên ObjectName có thể khác theo address, port, protocol hoặc version. Quan sát:
+ObjectNames vary by address, port, protocol, and version. Monitor:
 
-- `currentThreadCount`, `currentThreadsBusy` (nếu dùng thread pool tương ứng).
-- `connectionCount` hoặc connection-related attributes được endpoint expose.
-- `requestCount`, `errorCount` và `processingTime` của GlobalRequestProcessor.
-- Executor metrics nếu có shared Executor.
+- `currentThreadCount`, `currentThreadsBusy` (when using that thread pool).
+- `connectionCount` or endpoint connection attributes.
+- `requestCount`, `errorCount`, and `processingTime` on `GlobalRequestProcessor`.
+- Executor metrics when a shared Executor is configured.
 
-Không coi `requestCount` là số TCP connections hay số keep-alive reuses; đó là request count theo Connector semantics.
+Do not confuse `requestCount` with TCP connections or keep-alive reuses; it counts requests per Connector semantics.
 
-### 18.3. Linux kiểm tra sockets và FDs
+### 18.3. Inspecting Sockets and FDs on Linux
 
-Trên host/staging có quyền:
+On authorized hosts/staging:
 
 ```bash
-# Xem số TCP ESTABLISHED thuộc port backend 8080:
+# View TCP ESTABLISHED sockets on backend port 8080:
 ss -tan state established '( sport = :8080 )'
 
-# Xem socket states tổng quan (rất nhiều process có thể chia sẻ host):
+# View overall socket states (host may run multiple processes):
 ss -s
 
-# Thống kê file descriptors của Tomcat process, chỉ nếu được phép:
+# Count Tomcat process file descriptors, if permitted:
 ls /proc/<TOMCAT_PID>/fd | wc -l
 ```
 
-Ký hiệu `<TOMCAT_PID>` cần thay bằng PID thật. Lệnh đầu chỉ là một hướng lọc OS-level, không cho biết socket nào là keep-alive idle; cần ghép với metric application/endpoint hoặc kết quả profiler/inspection được cho phép. Không chạy command dump trạng thái chi tiết toàn host ra ticket chứa IP/port nhạy cảm nếu chưa sanitize.
+Replace `<TOMCAT_PID>` with the real PID. The first command only filters OS-level sockets and cannot tell which are idle keep-alive; pair it with app/endpoint metrics or authorized inspection. Do not paste full host socket dumps containing sensitive IPs/ports into tickets without sanitizing.
 
-### 18.4. JVM thread dump không hiển thị mỗi idle socket như một blocked thread
+### 18.4. JVM Thread Dumps Do Not Show One Blocked Thread per Idle Socket
 
-Đối với NIO, nhiều idle sockets có thể được poller theo dõi, nên thread dump không có một Java thread chờ riêng cho mỗi socket.
+With NIO, the poller tracks idle sockets, so thread dumps do not show a dedicated Java thread waiting on each socket.
 
-Nếu thấy hàng trăm threads ở trạng thái WAITING trên database/lock, đó là vấn đề request processing; nếu thấy ít threads busy nhưng nhiều sockets, cần điều tra connection budget và timeout. Thread dump chỉ là một nguồn bổ sung, không thay network metrics.
+If hundreds of threads are `WAITING` on DB/locks, that is a request-processing bottleneck; if busy threads are low while sockets are high, check connection budgets and timeouts. Thread dumps supplement network metrics rather than replacing them.
 
-### 18.5. JMX remote phải được bảo vệ
+### 18.5. Protect Remote JMX
 
-Nếu dùng JMX remote để thu metrics, không mở port quản trị ra Internet. Cấu hình authentication, TLS, firewall/bastion và quyền read-only thích hợp. Có thể dùng local agent/exporter thay vì remote JMX công khai.
+If using remote JMX for metrics, never expose admin ports to the Internet. Enforce authentication, TLS, firewall/bastion rules, and read-only access. Prefer local agents/exporters over public remote JMX.
 
-## 19. Kiểm thử HTTP connection reuse bằng curl
+## 19. Testing HTTP Connection Reuse with `curl`
 
-### 19.1. Kiểm chứng reuse trong cùng một tiến trình client
+### 19.1. Verifying Reuse Within One Client Process
 
-`curl` thường có connection cache trong một lần invocation. Ví dụ:
+`curl` maintains a connection cache within a single invocation. Example:
 
 ```bash
-# Trong một tiến trình curl, yêu cầu hai URLs cùng origin qua HTTP/1.1.
-# Dùng -v để quan sát việc chọn/reuse connection.
+# In one curl process, request two URLs on the same origin over HTTP/1.1.
+# Use -v to inspect connection selection/reuse.
 curl --http1.1 --verbose \
   --output /dev/null \
   'https://staging.example.test/api/health' \
@@ -999,9 +997,9 @@ curl --http1.1 --verbose \
   'https://staging.example.test/api/health'
 ```
 
-Trong verbose output, tìm thông báo tương tự “Re-using existing connection”/“Reuse” hoặc connection ID, tùy phiên bản curl. Nếu kết nối tới public edge, kết quả chỉ chứng minh **client ↔ edge** reuse, không tự chứng minh **edge ↔ Tomcat** reuse.
+In verbose output, look for messages like "Re-using existing connection"/"Reuse" or matching connection IDs depending on curl version. When hitting the public edge, this proves **client ↔ edge** reuse only, not **edge ↔ Tomcat** reuse.
 
-### 19.2. So với Connection: close
+### 19.2. Comparing Against `Connection: close`
 
 ```bash
 curl --http1.1 --verbose \
@@ -1012,9 +1010,9 @@ curl --http1.1 --verbose \
   'https://staging.example.test/api/health'
 ```
 
-Với HTTP/1.1, header `Connection: close` yêu cầu đóng connection sau response. Một HTTP client có thể mở connection mới cho transfer kế tiếp. Không dùng `curl --no-keepalive` để test HTTP persistence vì nó nói về TCP probes.
+In HTTP/1.1, `Connection: close` tells the server to close after the response, prompting the HTTP client to open a fresh connection for the second transfer. Do not use `curl --no-keepalive` to test HTTP persistence, since that targets TCP probes.
 
-### 19.3. Đo connection setup time
+### 19.3. Measuring Connection Setup Time
 
 ```bash
 curl --http1.1 --silent --show-error \
@@ -1023,305 +1021,305 @@ curl --http1.1 --silent --show-error \
   'https://staging.example.test/api/health'
 ```
 
-Các giá trị `curl` thường tính từ đầu transfer đến mốc sự kiện (không nhất thiết là từng giai đoạn độc lập); chẳng hạn `time_appconnect` là thời điểm TLS handshake hoàn tất từ đầu transfer. Muốn lấy riêng chi phí TLS, có thể tính chênh lệch mốc phù hợp và chú ý connection reuse.
+`curl` timers generally measure cumulatively from transfer start rather than as isolated phase deltas; e.g., `time_appconnect` is when the TLS handshake finished relative to start. Compute stage differences carefully while accounting for connection reuse.
 
-### 19.4. Không kết luận từ một request
+### 19.4. Never Conclude from One Request
 
-Một request đơn lẻ có thể lệch vì DNS cache, TLS session resumption, CDN, route selection, JVM warm-up hoặc sự kiện GC. Nên:
+A single request varies due to DNS caching, TLS session resumption, CDN hits, route selection, JVM warm-up, or GC. Instead:
 
-- Warm up ứng dụng.
-- Chạy nhiều vòng được kiểm soát.
-- Giữ payload, concurrency và traffic mix tương đương.
-- So histogram p50/p95/p99 và new connections/s.
-- Đo cả endpoint backend và public edge nếu được phép.
-- Xem resource cost trước khi quyết định.
+- Warm up the application.
+- Run multiple controlled rounds.
+- Keep payloads, concurrency, and traffic mix identical.
+- Compare p50/p95/p99 histograms and new connections/s.
+- Measure both backend and public edge endpoints if permitted.
+- Check resource cost before deciding.
 
-## 20. Benchmark keep-alive theo hai kịch bản đối lập
+## 20. Benchmarking Keep-Alive Across Two Contrasting Scenarios
 
-### 20.1. Kịch bản A: traffic liên tục, request nhỏ
+### 20.1. Scenario A: Steady Traffic, Small Requests
 
-Giả định:
+Assumptions:
 
 ```text
 RPS:                   2,000
 Mean payload:          1 KiB
 Client request gap:    < 1 second
-RTT:                   đáng kể
+RTT:                   significant
 TLS endpoint:          Nginx
 Backend:               Tomcat HTTP/1.1
 ```
 
-Trong kịch bản này, upstream keepalive thường có ích vì reuse rate cao. Mục tiêu là giảm new upstream connections/s và connect time mà không giữ quá nhiều idle connections. Tập trung đo CPU proxy/Tomcat, throughput, p95, 5xx, FD và connection churn.
+Here, upstream keepalive usually pays off due to high reuse rates. The goal is cutting new upstream connections/s and connect time without holding excessive idle connections. Measure proxy/Tomcat CPU, throughput, p95, 5xx, FDs, and connection churn.
 
-### 20.2. Kịch bản B: rất nhiều client ít hoạt động
+### 20.2. Scenario B: Many Infrequently Active Clients
 
-Giả định:
+Assumptions:
 
 ```text
-50,000 clients truy cập một lần rồi nghỉ vài phút
+50,000 clients visit once then stay idle for several minutes
 Tomcat backend maxConnections=8192
-Proxy có khả năng pool nhiều connections
+Proxy can pool many connections
 ```
 
-Nếu giữ một socket backend cho mỗi client trong vài phút, Tomcat có thể nhanh chóng chạm connection limit. Nhưng proxy pooling có thể **không** giữ socket backend theo quan hệ một-một với client, nên phải đo số backend sockets thực tế trước khi kết luận.
+Holding a dedicated backend socket per client for minutes would quickly hit Tomcat's connection limit. However, proxy pooling may **not** hold backend sockets one-to-one with clients, so measure actual backend sockets before drawing conclusions.
 
-Với kịch bản ít reuse, timeout ngắn hơn và giới hạn idle pool hợp lý có thể giảm footprint. Nhưng nếu quá ngắn, new connection churn/TLS overhead tăng. Cần tìm điểm cân bằng bằng benchmark.
+With low reuse, shorter timeouts and bounded idle pools reduce footprint. Too short, however, raises connection churn and TLS overhead. Benchmark to locate the sweet spot.
 
-### 20.3. Thiết kế ma trận kiểm thử
+### 20.3. Test Matrix Design
 
-| Thử nghiệm | Biến thay đổi | Metrics cần quan sát |
+| Test | Variable changed | Metrics to watch |
 |---|---|---|
-| Baseline | Config hiện tại | RPS, p95/p99, 5xx, new conns/s |
-| Keepalive ngắn | 5–10 s giả định | Socket idle, churn, CPU |
-| Keepalive vừa | 15–30 s giả định | Reuse, FD, latency |
-| Keepalive dài | 60–120 s giả định | RAM, maxConnections pressure |
-| MaxKeepAliveRequests thấp/cao | 1/100/500 theo lab | New connections/s và throughput |
-| Burst | Tăng arrival rate có giới hạn | Backlog/rejected/latency |
-| Mixed clients | API, browsers, mobile pauses | Idle distribution và stale reuse |
-| Node drain | Dừng nhận new requests, stop node | Reset/502/retry outcome |
+| Baseline | Current config | RPS, p95/p99, 5xx, new conns/s |
+| Short keepalive | 5–10 s hypothetical | Idle sockets, churn, CPU |
+| Medium keepalive | 15–30 s hypothetical | Reuse, FDs, latency |
+| Long keepalive | 60–120 s hypothetical | RAM, `maxConnections` pressure |
+| Low/high `maxKeepAliveRequests` | 1/100/500 in lab | New connections/s and throughput |
+| Burst | Bounded arrival rate surge | Backlog/rejects/latency |
+| Mixed clients | APIs, browsers, mobile pauses | Idle distribution and stale reuse |
+| Node drain | Stop new requests, stop node | Resets/502/retry outcomes |
 
-Các khoảng trên là **tham số benchmark**, không phải recommendation chung. Chạy ở staging có quy mô đủ đại diện và không làm gián đoạn người dùng thật.
+These intervals are **benchmark parameters**, not generic recommendations. Run in representative staging without disrupting real users.
 
-### 20.4. Một thay đổi mỗi vòng
+### 20.4. One Change per Round
 
-Không đồng thời thay `keepAliveTimeout`, `maxConnections`, TLS mode, maxThreads và DB pool rồi cố quy kết kết quả cho keep-alive. Thay một nhóm biến có kiểm soát, so baseline và lưu config/release để rollback.
+Never alter `keepAliveTimeout`, `maxConnections`, TLS mode, `maxThreads`, and DB pools simultaneously and attribute results to keep-alive. Change one variable group under control, compare against baseline, and preserve rollback configs.
 
-## 21. Phân tích một sự cố: nhiều socket idle, request mới timeout
+## 21. Incident Analysis: Many Idle Sockets, New Requests Timing Out
 
-### 21.1. Triệu chứng
+### 21.1. Symptoms
 
-Dịch vụ `orders` qua LB có:
+An `orders` service behind an LB shows:
 
 ```text
-RPS bình thường:                    350
+Normal RPS:                         350
 Tomcat currentThreadsBusy:          35 / 200
-TCP ESTABLISHED tới Tomcat:       ~8100
+TCP ESTABLISHED to Tomcat:        ~8100
 Tomcat maxConnections:             8192
-Proxy new upstream connections/s:    cao
-Client error:                     spikes 502/connection timeout
+Proxy new upstream connections/s:   high
+Client errors:                    502/connection timeout spikes
 ```
 
-Điểm bất thường: threads không bị nghẽn, nhưng connections gần trần.
+Anomaly: threads are unblocked, yet connections are near ceiling.
 
-### 21.2. Các giả thuyết
+### 21.2. Hypotheses
 
-1. Proxy cache giữ nhiều idle upstream sockets không dùng.
-2. Tomcat `keepAliveTimeout` quá dài so với reuse pattern.
-3. Có HTTP clients mở connection rồi không reuse.
-4. Có các long-running streaming/WebSocket sessions bị tính trong số sockets.
-5. Một node bị rút khỏi LB nhưng sockets cũ chưa đóng.
-6. FD/resource state bị rò rỉ trong proxy/app hoặc có clients bất thường.
+1. Proxy caches hold many unused idle upstream sockets.
+2. Tomcat `keepAliveTimeout` is far longer than reuse patterns warrant.
+3. HTTP clients open connections without reusing them.
+4. Long-running streaming/WebSocket sessions count toward socket totals.
+5. A node was pulled from LB without closing old sockets.
+6. FD/resource state leaks in proxy/app, or abusive clients hold sockets.
 
-### 21.3. Quy trình chẩn đoán
+### 21.3. Diagnostic Workflow
 
-**Bước 1:** xác nhận số liệu per-node, không cộng nhầm sockets từ nhiều process.
+**Step 1:** verify per-node figures; never accidentally sum sockets across processes.
 
-**Bước 2:** xác định TCP peers: Nginx/LB hay clients trực tiếp? Nếu có clients trực tiếp ngoài chính sách, khắc phục trust boundary.
+**Step 2:** inspect TCP peers: Nginx/LB or direct clients? If unauthorized direct clients exist, fix the trust boundary.
 
-**Bước 3:** xác định tỷ lệ idle vs active/streaming, tuổi connection và reuse. `ss -tan` chỉ thấy TCP state, không tự cho idle HTTP state.
+**Step 3:** determine idle vs. active/streaming ratios, connection ages, and reuse. `ss -tan` shows TCP state only, not HTTP idle state; pair it with app/endpoint metrics.
 
-**Bước 4:** xem Nginx workers và upstream idle cache settings, phiên bản Nginx.
+**Step 4:** check Nginx worker count, upstream idle cache settings, and Nginx version.
 
-**Bước 5:** đối chiếu `keepAliveTimeout` của Tomcat và `keepalive_timeout` của proxy, cùng maxKeepAliveRequests.
+**Step 5:** compare Tomcat `keepAliveTimeout` with proxy `keepalive_timeout` and `maxKeepAliveRequests`.
 
-**Bước 6:** xem FD, native memory, RSS, conntrack, TIME_WAIT, reset.
+**Step 6:** inspect FDs, native memory, RSS, conntrack, `TIME_WAIT`, and resets.
 
-**Bước 7:** thử điều chỉnh idle pool/timeout **trên staging hoặc canary**.
+**Step 7:** test idle pool/timeout adjustments **in staging or canary**.
 
-**Bước 8:** xác minh p95/5xx/new connections/s sau thay đổi, không chỉ thấy open sockets giảm.
+**Step 8:** verify p95/5xx/new connections/s after changes, not merely fewer open sockets.
 
-### 21.4. Không tăng maxThreads trong trường hợp này
+### 21.4. Do Not Raise `maxThreads` Here
 
-Vì thread busy thấp và số sockets gần maxConnections, tăng `maxThreads` có thể không giúp. Tăng `maxConnections` chỉ có ý nghĩa nếu OS FD, memory và khả năng phục vụ đủ headroom; vẫn cần sửa cách connections tích tụ.
+With low busy threads and sockets near `maxConnections`, raising `maxThreads` helps nothing. Raising `maxConnections` helps only if OS FDs, memory, and serving capacity have headroom—and you still must fix why sockets pile up.
 
-## 22. Phân tích sự cố ngược lại: keep-alive quá ngắn
+## 22. Opposite Incident Analysis: Keep-Alive Too Short
 
-### 22.1. Triệu chứng
+### 22.1. Symptoms
 
-Một cấu hình đặt:
+A configuration sets:
 
 ```text
 Tomcat keepAliveTimeout=1000 ms
 Nginx upstream keepalive_timeout=30s
-Client HTTP RPS ổn định
-TLS handshakes hoặc TCP connects/s tăng mạnh
+Client HTTP RPS steady
+TLS handshakes or TCP connects/s spike sharply
 Nginx upstream prematurely closed/reset errors
 ```
 
-Tomcat đóng idle socket sau 1 giây; proxy có thể thử tái sử dụng một socket đã bị đóng khi ứng dụng gửi request tiếp theo sau 2 giây.
+Tomcat closes idle sockets after 1 second; the proxy tries reusing a closed socket when the next request arrives 2 seconds later.
 
-### 22.2. Cần phân biệt nguyên nhân
+### 22.2. Separate Root Causes
 
-- Có phải stale connection race thật hay backend reset vì deploy/kill?
-- Proxy có tự retry safe request và che lỗi không?
-- TLS terminate ở đâu? Nếu TLS dừng ở Nginx, TCP connect backend tăng nhưng **không nhất thiết** TLS handshake backend tăng.
-- Có deploy mới, DNS/route thay đổi hoặc worker recycle cùng thời điểm không?
-- HTTP/2 ở client nhưng HTTP/1.1 ở upstream có tái sử dụng riêng không?
+- Is it truly a stale-connection race, or backend resets from deploys/kills?
+- Is the proxy silently retrying safe requests and hiding errors?
+- Where does TLS terminate? If TLS terminates at Nginx, backend TCP connects rise without **necessarily** raising backend TLS handshakes.
+- Did a deploy, DNS/route shift, or worker recycle occur concurrently?
+- Does client HTTP/2 vs. upstream HTTP/1.1 have mismatched reuse settings?
 
-### 22.3. Hướng xử lý
+### 22.3. Remediation
 
-1. Đọc effective timeout ở từng hop.
-2. Cho proxy idle TTL ngắn hơn Tomcat một khoảng có ý nghĩa.
-3. Không đặt Tomcat idle timeout quá ngắn so với request gap thật.
-4. Giữ bounded maxKeepAliveRequests và đủ resource budget.
-5. Load test khi backend đóng sockets và khi stop/restart.
-6. Chỉ retry requests đáp ứng idempotency policy.
-7. Theo dõi new connections/s, p95/5xx và CPU của proxy/Tomcat.
+1. Read effective timeouts at every hop.
+2. Make proxy idle TTL meaningfully shorter than Tomcat's.
+3. Avoid setting Tomcat idle timeout shorter than real inter-request gaps.
+4. Keep `maxKeepAliveRequests` bounded within resource budgets.
+5. Load-test backend socket closures and stop/restarts.
+6. Retry only requests meeting idempotency policy.
+7. Monitor new connections/s, p95/5xx, and proxy/Tomcat CPU.
 
-### 22.4. Vì sao không dùng -1?
+### 22.4. Why Not Use `-1`?
 
-Đổi từ 1 giây sang vô hạn có thể che connection resets nhưng sẽ tích lũy idle sockets. Một khoảng hữu hạn được benchmark thường cân bằng tốt hơn.
+Switching from 1 second to infinite can mask connection resets while accumulating idle sockets indefinitely. A benchmarked finite interval strikes a far safer balance.
 
-## 23. Runbook khi connection pressure hoặc timeout tăng
+## 23. Runbook When Connection Pressure or Timeouts Rise
 
-### 23.1. Tình huống: RPS không đổi, connections tăng
+### 23.1. Scenario: Steady RPS, Rising Connections
 
-1. Kiểm tra active vs idle sockets, protocol HTTP/1.1 vs HTTP/2/WebSocket.
-2. So connection age/idle duration; có application streaming không.
-3. Kiểm tra proxy keepalive pools và worker count.
-4. Xem Tomcat `keepAliveTimeout`/`maxKeepAliveRequests`.
-5. Xem OS FD, RSS, GC, direct memory, network states.
-6. Xác nhận không có origin bypass hoặc client abuse.
-7. Canary giảm idle TTL/pool quota hoặc giới hạn connection budget.
-8. Đo lại new connections/s, latency, 502/504.
+1. Check active vs. idle sockets and HTTP/1.1 vs. HTTP/2/WebSocket mix.
+2. Check connection ages/idle times and whether app streaming is running.
+3. Check proxy keepalive pools and worker counts.
+4. Check Tomcat `keepAliveTimeout`/`maxKeepAliveRequests`.
+5. Check OS FDs, RSS, GC, direct memory, and network states.
+6. Rule out origin bypass or client abuse.
+7. Canary a shorter idle TTL/pool quota or tighter connection budget.
+8. Re-measure new connections/s, latency, and 502/504s.
 
-### 23.2. Tình huống: 502/504 tăng sau thay timeout
+### 23.2. Scenario: 502/504 Spikes After Timeout Changes
 
-1. Phân biệt 502 do reset/refused với 504 do upstream response timeout.
-2. So `proxy_read_timeout` với upstream operation duration.
-3. Kiểm tra mismatch Tomcat/proxy idle TTL.
-4. Kiểm tra TCP/TLS handshakes mới và stale retries.
-5. Xem log Connector và proxy upstream error messages.
-6. Rollback nếu thay đổi gây regression.
-7. Kiểm tra PUT/POST retries có tạo duplicate operation không.
+1. Separate 502s (resets/refused) from 504s (upstream response timeouts).
+2. Compare `proxy_read_timeout` against upstream operation duration.
+3. Check for mismatched Tomcat/proxy idle TTLs.
+4. Check new TCP/TLS handshakes and stale retries.
+5. Inspect Connector logs and proxy upstream error messages.
+6. Roll back if the edit caused a regression.
+7. Audit PUT/POST retries for duplicate operations.
 
-### 23.3. Tình huống: CPU TLS tăng
+### 23.3. Scenario: Rising TLS CPU
 
-1. Xác định TLS terminate ở edge hay Tomcat.
-2. Xem new connections/s, TLS handshakes/s, session resumption.
-3. Kiểm tra có bị tắt HTTP keepalive bởi client/proxy config không.
-4. Xem TLS cert/cipher/protocol changes và CPU cost.
-5. Đo network RTT/latency và traffic mix.
-6. Điều chỉnh reuse chính xác hop gây churn, không mặc nhiên tăng maxThreads.
+1. Identify whether TLS terminates at the edge or Tomcat.
+2. Check new connections/s, TLS handshakes/s, and session resumption.
+3. Check whether client/proxy configs disabled HTTP keepalive.
+4. Check TLS cert/cipher/protocol changes and CPU cost.
+5. Check network RTT/latency and traffic mix.
+6. Restore reuse at the exact churning hop rather than raising `maxThreads`.
 
-### 23.4. Tình huống: node không drain xong
+### 23.4. Scenario: Node Fails to Finish Draining
 
-1. Xác định số idle HTTP sockets, active requests, WebSocket/SSE sessions.
-2. Kiểm tra LB đã ngừng gửi connections/requests mới chưa.
-3. Xác nhận connection pool của proxy đã được thu hồi hoặc stopped routing.
-4. Cho requests đang xử lý hoàn tất trong deadline.
-5. Với WS/SSE, dùng application reconnect/close protocol.
-6. Đóng sau graceful deadline và theo dõi client retry/error.
-7. Kiểm tra release mới không tạo reconnect storm.
+1. Inspect idle HTTP sockets, active requests, and WebSocket/SSE sessions.
+2. Verify the LB stopped sending new connections/requests.
+3. Confirm proxy connection pools closed or stopped routing to the node.
+4. Let in-flight requests finish within a deadline.
+5. For WS/SSE, apply app-level reconnect/close protocols.
+6. Close after the graceful deadline and watch client retries/errors.
+7. Ensure the new release does not trigger reconnect storms.
 
-### 23.5. Tình huống: threads bận nhưng connections không cao
+### 23.5. Scenario: Busy Threads High While Connections Stay Low
 
-1. Kiểm tra request latency và downstream spans.
-2. Xem JDBC pool acquisition waits, slow SQL, HTTP client timeouts.
-3. Đo busy threads/Executor queue trên đúng pool.
-4. Phân biệt blocking Servlet vs async request.
-5. Không tăng maxConnections như cách xử lý đầu tiên.
-6. Thêm backpressure, timeout nghiệp vụ, tối ưu DB hoặc tăng capacity khi đo thấy cần.
+1. Check request latency and downstream spans.
+2. Check JDBC pool borrow waits, slow SQL, and HTTP client timeouts.
+3. Measure busy threads/Executor queues on the active pool.
+4. Separate blocking Servlets from async requests.
+5. Do not raise `maxConnections` as a first response.
+6. Add backpressure, business timeouts, DB fixes, or capacity where measurements justify.
 
-## 24. Những sai lầm phổ biến
+## 24. Common Mistakes
 
-| Sai lầm | Vì sao sai? | Cách làm đúng |
+| Mistake | Why wrong? | Right practice |
 |---|---|---|
-| Coi HTTP keep-alive và TCP keepalive là một | Khác tầng và tác dụng | Phân biệt HTTP reuse vs OS probe |
-| Coi `keepAliveTimeout` là thời gian tối đa của mọi request | Chỉ chờ request tiếp theo trên idle socket | Xem request/read/async/proxy timeouts |
-| Coi `connectionTimeout` code default luôn là 20 giây | Tài liệu default 60s, server.xml mẫu set 20s | Đọc effective Connector config |
-| Đặt `maxKeepAliveRequests=1` rồi nghĩ tăng tốc | Tắt reuse HTTP/1.x | Đo kết nối mới và RTT/TLS overhead |
-| Đặt `maxKeepAliveRequests=-1` và `keepAliveTimeout=-1` bất kể load | Giữ tài nguyên không giới hạn theo hai chiều khác nhau | Dùng timeout hữu hạn và benchmark |
-| Coi `maxConnections=maxThreads` | NIO có nhiều idle sockets mà ít threads | Theo dõi cả hai giới hạn |
-| Tăng `maxThreads` để giải quyết socket idle đầy | Sai bottleneck | Xác định maxConnections/FD/pool |
-| Tăng `acceptCount` để tăng throughput | Backlog chỉ giữ connection attempts | Giảm saturation thật |
-| Coi mỗi idle socket tốn đúng một thread | NIO poller xử lý readiness | Đo FD/memory thay vì threads riêng |
-| Coi `keepalive 32` của Nginx là trần active connections | Đây là cache **idle** per worker | Đo active + idle và worker count |
-| Dùng `proxy_read_timeout` để điều khiển cached idle connections | Đó là thời gian chờ upstream response bytes | Dùng đúng upstream keepalive_timeout |
-| Bỏ qua thay đổi defaults Nginx qua version | Config có thể thay behavior | So version docs và runtime |
-| Dùng HTTP/1.1 keepAliveTimeout để sửa HTTP/2 idle | HTTP/2 có setting riêng | Đọc UpgradeProtocol HTTP/2 |
-| Đếm HTTP/2 connections như HTTP requests | Một connection có nhiều streams | Đo streams và requests |
-| Dùng HTTP keepalive để giữ WebSocket | Upgrade thành protocol khác | WS heartbeat/session idle |
-| Dùng keepAliveTimeout để giới hạn SSE stream | SSE response vẫn active | App/async/proxy streaming timers |
-| Giữ socket vô hạn để giảm handshake | Dễ exhaustion | Bounded idle timeout, pool capacity |
-| Thấy FIN/TIME_WAIT thì coi lỗi | TCP closure bình thường có TIME_WAIT | Đo churn và errors tương quan |
-| Tự bật retry cho POST sau stale connection | Có thể tạo giao dịch trùng | Idempotency key và retry policy |
-| Đổi nhiều tuning knobs cùng lúc | Không biết biến nào cải thiện | Baseline, canary, từng thay đổi |
-| Chỉ nhìn heap, bỏ qua kernel/socket memory | Idle sockets tốn off-heap/OS resources | RSS, FD, direct memory, kernel stats |
-| Load test chỉ đo RPS, không đo opens/s | Che handshake churn hoặc idle pressure | Thu throughput, latency, sockets, memory |
-| Coi timeouts càng dài càng ổn định | Có thể giữ kết nối chết, cản drain | Giới hạn hữu hạn theo SLO và traffic |
+| Treating HTTP keep-alive and TCP keepalive as identical | Different layers and purposes | Separate HTTP reuse from OS probes |
+| Treating `keepAliveTimeout` as max duration for every request | Only waits for next request on idle sockets | Check request/read/async/proxy timeouts |
+| Assuming `connectionTimeout` code default is always 20s | Docs default is 60s; sample `server.xml` sets 20s | Read effective Connector config |
+| Setting `maxKeepAliveRequests=1` thinking it speeds things up | Disables HTTP/1.x reuse | Measure new connections and RTT/TLS cost |
+| Setting `maxKeepAliveRequests=-1` and `keepAliveTimeout=-1` regardless of load | Holds resources indefinitely along two axes | Use finite timeouts and benchmark |
+| Equating `maxConnections` with `maxThreads` | NIO holds many idle sockets with few threads | Track both limits separately |
+| Raising `maxThreads` to fix full idle sockets | Wrong bottleneck | Check `maxConnections`/FDs/pools |
+| Raising `acceptCount` to raise throughput | Backlog only holds connection attempts | Relieve actual saturation |
+| Assuming each idle socket costs one dedicated thread | NIO poller handles readiness | Measure FDs/memory instead of dedicated threads |
+| Treating Nginx `keepalive 32` as an active connection cap | It caches **idle** connections per worker | Measure active + idle and worker count |
+| Using `proxy_read_timeout` to manage cached idle connections | It bounds waits between upstream response bytes | Use upstream `keepalive_timeout` |
+| Ignoring Nginx default changes across versions | Config behavior shifts | Check version docs and runtime |
+| Using HTTP/1.1 `keepAliveTimeout` to fix HTTP/2 idle | HTTP/2 has its own setting | Read HTTP/2 `UpgradeProtocol` docs |
+| Counting HTTP/2 connections as HTTP requests | One connection carries many streams | Measure streams and requests |
+| Using HTTP keepalive to keep WebSockets alive | Upgrade switches protocols | Use WS heartbeats/session idle |
+| Using `keepAliveTimeout` to bound SSE streams | SSE responses stay active | Use app/async/proxy streaming timers |
+| Keeping sockets open forever to avoid handshakes | Invites exhaustion | Use bounded idle timeouts and pool caps |
+| Treating `FIN`/`TIME_WAIT` as errors | Normal TCP closure uses `TIME_WAIT` | Correlate churn with errors |
+| Auto-retrying POST after stale connection errors | Risks duplicate transactions | Use idempotency keys and retry policies |
+| Changing multiple tuning knobs at once | Cannot attribute improvement | Baseline, canary, one change at a time |
+| Watching heap only while ignoring kernel/socket memory | Idle sockets consume off-heap/OS resources | Track RSS, FDs, direct memory, kernel stats |
+| Measuring only RPS in load tests, ignoring opens/s | Hides handshake churn or idle pressure | Collect throughput, latency, sockets, memory |
+| Assuming longer timeouts mean higher stability | Holds dead connections, blocks draining | Use finite bounds fit to SLOs and traffic |
 
-## 25. Checklist production
+## 25. Production Checklist
 
-### HTTP Connector và thread/connection budget
+### HTTP Connector and Thread/Connection Budgets
 
-- [ ] Biết Tomcat version, protocol (NIO/NIO2), Connector và Executor thực tế.
-- [ ] `connectionTimeout` được đặt theo nhu cầu request line/body hợp lệ.
-- [ ] `keepAliveTimeout` khác hoặc bằng connectionTimeout theo chủ đích, không để mặc định do quên.
-- [ ] `maxKeepAliveRequests` hữu hạn hoặc -1 theo benchmark và policy.
-- [ ] `maxConnections` phù hợp FD/memory headroom.
-- [ ] `maxThreads`/shared Executor đủ tải đồng bộ, không bị nhầm với sockets.
-- [ ] `acceptCount` phù hợp OS backlog, không dùng để che thiếu capacity.
-- [ ] `processorCache` và HTTP header sizes được review khi memory/GC cao.
-- [ ] Có limit cho upload/request body theo threat model.
-- [ ] Không đặt vô hạn timeouts không có phương án thu hồi.
+- [ ] Know exact Tomcat version, protocol (NIO/NIO2), Connector, and Executor.
+- [ ] `connectionTimeout` sized for valid request lines/bodies.
+- [ ] `keepAliveTimeout` intentionally matches or differs from `connectionTimeout`, never forgotten at default.
+- [ ] `maxKeepAliveRequests` finite or `-1` based on benchmarks and policy.
+- [ ] `maxConnections` fits FD/memory headroom.
+- [ ] `maxThreads`/shared Executor sized for synchronous load, not confused with sockets.
+- [ ] `acceptCount` fits OS backlog without masking missing capacity.
+- [ ] `processorCache` and HTTP header sizes reviewed under high memory/GC.
+- [ ] Upload/request body limits match threat model.
+- [ ] No infinite timeouts without reclamation plans.
 
-### Reverse proxy và LB
+### Reverse Proxy and LB
 
-- [ ] Sơ đồ hop client → CDN → LB → Nginx → Tomcat được cập nhật.
-- [ ] Biết TLS terminate ở đâu và backend có cần TLS/mTLS không.
-- [ ] HTTP upstream reuse được bật/tắt có chủ đích.
-- [ ] Biết Nginx keepalive settings/version chính xác.
-- [ ] Hiểu `keepalive 32` là cached **idle** connections theo worker, không phải connection cap.
-- [ ] Upstream idle TTL và Tomcat idle timeout được kiểm thử khi lệch nhau.
-- [ ] `proxy_read_timeout` được phân biệt với HTTP keepalive idle.
-- [ ] Không có backend port công khai ngoài yêu cầu.
-- [ ] Stale pooled connections và retry chỉ xử lý an toàn theo HTTP semantics.
+- [ ] Client → CDN → LB → Nginx → Tomcat hop map is up to date.
+- [ ] Know where TLS terminates and whether backend TLS/mTLS is required.
+- [ ] HTTP upstream reuse intentionally enabled/disabled.
+- [ ] Know exact Nginx keepalive settings/version.
+- [ ] Understand `keepalive 32` is cached **idle** connections per worker, not a connection cap.
+- [ ] Tested mismatch behavior between upstream idle TTL and Tomcat idle timeout.
+- [ ] `proxy_read_timeout` distinguished from idle HTTP keepalive.
+- [ ] No backend ports exposed publicly unnecessarily.
+- [ ] Stale pooled connections and retries handled safely per HTTP semantics.
 
-### Kết nối dài và giao thức khác
+### Long-Lived Connections and Other Protocols
 
-- [ ] HTTP/2 idle timeout/stream limits được xem riêng với HTTP/1.1.
-- [ ] WebSocket có session idle, heartbeat và reconnect.
-- [ ] SSE/streaming có async timeout và proxy heartbeat/flush phù hợp.
-- [ ] Có giới hạn số active WS/SSE streams và send buffers.
-- [ ] Rolling deployment có draining deadline hữu hạn.
-- [ ] Client có retry/backoff/idempotency theo từng operation.
-- [ ] Đã kiểm tra mobile/NAT/client pause và idle disconnect.
+- [ ] HTTP/2 idle timeouts/stream limits reviewed separately from HTTP/1.1.
+- [ ] WebSockets have session idle timeouts, heartbeats, and reconnect logic.
+- [ ] SSE/streaming has proper async timeouts and proxy heartbeats/flushing.
+- [ ] Active WS/SSE stream counts and send buffers are bounded.
+- [ ] Rolling deployments enforce finite draining deadlines.
+- [ ] Clients use per-operation retries/backoff/idempotency.
+- [ ] Tested mobile/NAT/client pauses and idle disconnects.
 
-### Metrics, bảo mật và thử tải
+### Metrics, Security, and Load Testing
 
-- [ ] Thu RPS, p95/p99, 5xx, new connections/s, active/idle sockets.
-- [ ] Thu Tomcat JMX request/ThreadPool/connection metrics trên đúng Connector.
-- [ ] Theo dõi FDs, RSS, heap/direct memory, TIME_WAIT và CPU TLS.
-- [ ] Có alerts maxConnections pressure, FD exhaustion và reset/502/504 spikes.
-- [ ] Bảo vệ trước slow clients, header/body abuse và connection flood.
-- [ ] Load test đủ cả traffic đều, burst, nhiều idle clients và failover.
-- [ ] Mỗi tuning change có baseline, một biến, canary, rollback.
-- [ ] Có runbook khi keepalive mismatches, threads busy hoặc LB timeout.
-- [ ] Không đọc/ghi logs chứa credentials hay IP nhạy cảm lên kênh ngoài.
+- [ ] Collect RPS, p95/p99, 5xx, new connections/s, active/idle sockets.
+- [ ] Collect Tomcat JMX request/ThreadPool/connection metrics on the right Connector.
+- [ ] Track FDs, RSS, heap/direct memory, `TIME_WAIT`, and TLS CPU.
+- [ ] Alert on `maxConnections` pressure, FD exhaustion, and reset/502/504 spikes.
+- [ ] Protect against slow clients, header/body abuse, and connection floods.
+- [ ] Load tests cover steady traffic, bursts, many idle clients, and failovers.
+- [ ] Every tuning change uses baseline, single variable, canary, and rollback.
+- [ ] Have runbooks for keepalive mismatches, busy threads, and LB timeouts.
+- [ ] Do not log or paste sensitive credentials or internal IPs externally.
 
-## 26. Những điểm cần nhớ
+## 26. Key Points to Remember
 
-- **HTTP/1.1 keep-alive** tái sử dụng TCP connection cho nhiều HTTP requests; đây là mặc định phổ biến của HTTP/1.1 khi không yêu cầu đóng.
-- **TCP keepalive** kiểm tra dead peer ở OS, không phải cơ chế HTTP connection reuse.
-- **Idle keep-alive socket** thường không giữ riêng một Tomcat NIO worker thread, nhưng vẫn tốn FD, OS memory, buffers và endpoint/TLS state.
-- Tomcat 11 default `maxKeepAliveRequests=100`; `1` tắt HTTP/1.x reuse, `-1` bỏ giới hạn số requests per connection.
-- `keepAliveTimeout` mặc định theo `connectionTimeout`; default thuộc tính connectionTimeout là **60s**, còn `server.xml` mẫu Tomcat đặt **20s**.
-- Tomcat HTTP Connector mặc định `maxConnections=8192`, `maxThreads=200` và `acceptCount=100`; các giới hạn có vai trò khác nhau.
-- Shared Executor/virtual threads thay semantics thread budget; luôn xem pool thực tế.
-- Một WebSocket/SSE connection sống lâu không phải idle HTTP/1.1 keep-alive.
-- HTTP/2 có `keepAliveTimeout` và stream limits riêng; một connection có thể mang nhiều concurrent streams.
-- Nginx có keepalive cho client và upstream riêng; `keepalive 32` upstream không giới hạn active connections.
-- Cấu hình proxy idle cache TTL quá dài so với Tomcat idle timeout có thể tạo stale reuse/reset.
-- Connection churn có thể gây nhiều TCP/TLS handshakes, TIME_WAIT và port/CPU pressure; keep-alive quá dài có thể gây resource exhaustion.
-- Không coi `Connection: close` và FIN sau response là bug; phải xem status, reset và request correctness.
-- Cần đo số sockets, RPS, latency, connection opens/s, FD, memory và 502/504 cùng nhau trước khi tuning.
-- Không retry non-idempotent operation khi connection reset mà chưa có idempotency strategy.
-- Chọn keep-alive bằng benchmark có kiểm soát, giới hạn hữu hạn, triển khai canary và rollback.
+- **HTTP/1.1 keep-alive** reuses TCP connections across multiple HTTP requests; it is standard HTTP/1.1 behavior unless closure is requested.
+- **TCP keepalive** probes for dead peers at the OS layer, not HTTP connection reuse.
+- **Idle keep-alive sockets** do not hold dedicated Tomcat NIO worker threads, yet still consume FDs, OS memory, buffers, and endpoint/TLS state.
+- Tomcat 11 defaults to `maxKeepAliveRequests=100`; `1` disables HTTP/1.x reuse, `-1` removes the per-connection request cap.
+- `keepAliveTimeout` defaults to `connectionTimeout`; the `connectionTimeout` attribute default is **60s**, whereas Tomcat's sample `server.xml` sets **20s**.
+- Tomcat's HTTP Connector defaults to `maxConnections=8192`, `maxThreads=200`, and `acceptCount=100`; each bounds a distinct layer.
+- Shared Executors and virtual threads alter thread-budget semantics; always inspect the effective pool.
+- A long-lived WebSocket or SSE connection is not an idle HTTP/1.1 keep-alive.
+- HTTP/2 has its own `keepAliveTimeout` and stream limits; one connection carries multiple concurrent streams.
+- Nginx keeps separate client and upstream keepalive settings; upstream `keepalive 32` does not cap active connections.
+- Setting proxy idle cache TTL longer than Tomcat's idle timeout increases stale-reuse resets.
+- Connection churn drives TCP/TLS handshakes, `TIME_WAIT`, and port/CPU pressure; overly long keep-alive drives resource exhaustion.
+- Do not treat `Connection: close` and post-response `FIN` as bugs; inspect status codes, resets, and request correctness.
+- Measure sockets, RPS, latency, connection opens/s, FDs, memory, and 502/504s together before tuning.
+- Never retry non-idempotent operations on connection resets without an idempotency strategy.
+- Choose keep-alive settings via controlled benchmarks, finite limits, canary rollouts, and rollbacks.
 
-## Tài liệu tham chiếu chính thức
+## Official References
 
-Các mặc định và ngữ nghĩa được đối chiếu với **Apache Tomcat 11.0.29, 09/11/2026**, RFC 9112 và tài liệu Nginx đang được công bố, truy cập ngày **28/11/2026**. Không dùng con số trong bảng mặc định thay cho việc kiểm tra `server.xml`/JMX hiệu lực của instance đang chạy.
+Defaults and semantics were cross-checked against **Apache Tomcat 11.0.29 (Nov 9, 2026)**, RFC 9112, and published Nginx documentation accessed on **Nov 28, 2026**. Never substitute default table numbers for checking the effective `server.xml`/JMX of your running instance.
 
 - [Apache Tomcat 11 — HTTP Connector Configuration Reference](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html)
 - [Apache Tomcat 11 — HTTP/2 Upgrade Protocol Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/http2.html)

@@ -1,41 +1,41 @@
-# Ma trận kề và chi phí theo số đỉnh
+# Adjacency Matrix and Vertex-Count Cost
 
-**Ma trận kề** (*adjacency matrix*) biểu diễn đồ thị bằng một bảng vuông có kích thước V × V, trong đó mỗi ô cho biết có cạnh từ đỉnh i tới đỉnh j hay không, hoặc lưu trọng số của cạnh đó. Vì vị trí của một cạnh được xác định trực tiếp bằng hai chỉ số, ma trận kề kiểm tra cạnh trong O(1), rất phù hợp khi đồ thị dày hoặc chương trình thường xuyên hỏi hai đỉnh có nối trực tiếp hay không. Đổi lại, ma trận luôn cần O(V²) ô nhớ, kể cả khi đồ thị chỉ có rất ít cạnh.
+An **adjacency matrix** represents a graph as a square V × V table where each cell indicates whether an edge exists from vertex i to vertex j, or stores that edge's weight. Because an edge's location is directly determined by two indices, an adjacency matrix checks edge existence in O(1), making it well suited when the graph is dense or a program frequently asks whether two vertices are directly connected. In return, the matrix always requires O(V²) storage cells, even when the graph has very few edges.
 
-Bài thuộc chương **Biểu diễn đồ thị** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta sẽ xây dựng quy ước hàng/cột, phân biệt đồ thị có hướng và vô hướng, biểu diễn đồ thị có trọng số, xử lý cạnh song song và khuyên, phân tích chi phí thao tác theo số đỉnh V và số cạnh E, rồi cài đặt ma trận kề bằng Python. Trọng tâm là hiểu vì sao **nhiều thao tác của ma trận có chi phí phụ thuộc V thay vì E**, và khi nào lượng bộ nhớ O(V²) là một lựa chọn hợp lý.
+This lesson belongs to the **Graph Representations** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We will establish row/column conventions, distinguish directed and undirected graphs, represent weighted graphs, handle parallel edges and self-loops, analyze operation costs in terms of vertex count V and edge count E, and implement an adjacency matrix in Python. The central focus is understanding why **many matrix operations cost in terms of V rather than E**, and when O(V²) memory is a reasonable trade-off.
 
-## 1. Đồ thị và hai đại lượng V, E
+## 1. Graphs and the Two Quantities V, E
 
-Một đồ thị thường được ký hiệu:
+A graph is commonly denoted:
 
 \[
 G=(V,E)
 \]
 
-Trong đó:
+Where:
 
-- **V** là tập đỉnh (*vertices*), đại diện cho đối tượng.
-- **E** là tập cạnh (*edges*), đại diện cho quan hệ giữa các đối tượng.
-- **|V|** là số đỉnh; trong bài ta viết gọn là V khi nói về kích thước.
-- **|E|** là số cạnh; trong bài ta viết gọn là E.
+- **V** is the set of vertices, representing objects.
+- **E** is the set of edges, representing relationships between objects.
+- **|V|** is the number of vertices; throughout this lesson we write V for brevity when referring to size.
+- **|E|** is the number of edges; we write E for brevity.
 
-Ví dụ, trong mạng xã hội, đỉnh có thể là người dùng và cạnh là quan hệ theo dõi. Trong bản đồ, đỉnh là giao lộ và cạnh là đoạn đường nối hai giao lộ. Trong mạng máy tính, đỉnh là thiết bị và cạnh là kết nối.
+For example, in a social network, vertices can be users and edges are follow relationships. In a map, vertices are intersections and edges are road segments connecting two intersections. In a computer network, vertices are devices and edges are connections.
 
-Ma trận kề đặt một hàng và một cột cho mỗi đỉnh. Do đó kích thước ma trận phụ thuộc **V × V**, không phụ thuộc trực tiếp số cạnh E.
+An adjacency matrix allocates one row and one column per vertex. Hence matrix size depends on **V × V**, not directly on the edge count E.
 
-## 2. Ý tưởng của ma trận kề
+## 2. Idea Behind the Adjacency Matrix
 
-Với V đỉnh được đánh số từ 0 đến V − 1, ma trận kề A có V hàng và V cột:
+With V vertices numbered from 0 to V − 1, the adjacency matrix A has V rows and V columns:
 
 \[
 A[i][j]=
 \begin{cases}
-1 & \text{nếu có cạnh từ } i \text{ đến } j,\\
-0 & \text{nếu không có cạnh.}
+1 & \text{if there is an edge from } i \text{ to } j,\\
+0 & \text{if there is no edge.}
 \end{cases}
 \]
 
-Ví dụ đồ thị vô hướng:
+Undirected graph example:
 
 ~~~text
        A ----- B
@@ -46,7 +46,7 @@ Ví dụ đồ thị vô hướng:
                D
 ~~~
 
-Giả sử các cạnh là A—B, A—C, B—D và C—D. Theo thứ tự đỉnh A, B, C, D:
+Suppose the edges are A—B, A—C, B—D, and C—D. Using vertex order A, B, C, D:
 
 | A[i][j] | A | B | C | D |
 | --- | ---: | ---: | ---: | ---: |
@@ -55,28 +55,28 @@ Giả sử các cạnh là A—B, A—C, B—D và C—D. Theo thứ tự đỉn
 | **C** | 1 | 0 | 0 | 1 |
 | **D** | 0 | 1 | 1 | 0 |
 
-Ô ở hàng A, cột B bằng 1 vì có cạnh A—B. Ô hàng B, cột A cũng bằng 1 vì đồ thị vô hướng cho phép đi theo cả hai chiều.
+The cell in row A, column B is 1 because edge A—B exists. The cell in row B, column A is also 1 because an undirected graph allows traversal in both directions.
 
-## 3. Quy ước hàng và cột
+## 3. Row and Column Convention
 
-Ta cần thống nhất một quy ước xuyên suốt:
+We need a consistent convention throughout:
 
-- **Hàng i** là đỉnh nguồn.
-- **Cột j** là đỉnh đích.
-- A[i][j] mô tả cạnh **i → j**.
+- **Row i** is the source vertex.
+- **Column j** is the target vertex.
+- `A[i][j]` describes edge **i → j**.
 
-Với đồ thị vô hướng, i—j tương đương j—i nên:
+For an undirected graph, i—j is equivalent to j—i, so:
 
 \[
 A[i][j]=A[j][i].
 \]
 
-Ma trận vô hướng đối xứng qua đường chéo chính.
+An undirected matrix is symmetric across the main diagonal.
 
-Với đồ thị có hướng, i → j không có nghĩa là j → i. Vì vậy ma trận có thể không đối xứng.
+For a directed graph, i → j does not imply j → i. Therefore, the matrix can be asymmetric.
 
 ~~~text
-Đồ thị có hướng:
+Directed graph:
 
 A ----> B
  \       ^
@@ -84,7 +84,7 @@ A ----> B
    v     |
     C ---+
 
-Các cạnh: A -> B, A -> C, C -> B
+Edges: A -> B, A -> C, C -> B
 
        A  B  C
 A      0  1  1
@@ -92,28 +92,28 @@ B      0  0  0
 C      0  1  0
 ~~~
 
-Nếu đảo quy ước hàng/cột giữa các hàm, chương trình có thể vô tình đảo hướng cạnh. Vì vậy hãy ghi rõ hàng là nguồn và cột là đích trong tài liệu cũng như API.
+Flipping the row/column convention between functions can silently reverse edge directions. Always document row-as-source and column-as-target in both documentation and APIs.
 
-## 4. Ma trận kề cho đồ thị vô hướng
+## 4. Adjacency Matrix for Undirected Graphs
 
-Trong đồ thị vô hướng đơn, mỗi cạnh nối hai đỉnh khác nhau u và v được ghi ở cả hai ô:
+In a simple undirected graph, each edge connecting two distinct vertices u and v is recorded in both cells:
 
 ~~~python
 matrix[u][v] = 1
 matrix[v][u] = 1
 ~~~
 
-Ví dụ thêm cạnh B—D:
+Example adding edge B—D:
 
 ~~~text
-Trước:
+Before:
        A  B  C  D
 A      0  1  1  0
 B      1  0  0  0
 C      1  0  0  1
 D      0  0  1  0
 
-Sau khi thêm B--D:
+After adding B--D:
        A  B  C  D
 A      0  1  1  0
 B      1  0  0  1
@@ -121,22 +121,22 @@ C      1  0  0  1
 D      0  1  1  0
 ~~~
 
-Hai ô đối xứng phải luôn được cập nhật cùng nhau. Nếu chỉ ghi A[u][v] mà quên A[v][u], ma trận không còn biểu diễn đúng đồ thị vô hướng.
+The two symmetric cells must always be updated together. Writing only `A[u][v]` while forgetting `A[v][u]` breaks the undirected graph representation.
 
-## 5. Ma trận kề cho đồ thị có hướng
+## 5. Adjacency Matrix for Directed Graphs
 
-Với đồ thị có hướng, một cạnh u → v chỉ cập nhật ô hàng u, cột v:
+For a directed graph, an edge u → v updates only the cell at row u, column v:
 
 ~~~python
 matrix[u][v] = 1
 ~~~
 
-Không tự động ghi matrix[v][u].
+Do not automatically write `matrix[v][u]`.
 
-Ví dụ:
+Example:
 
 ~~~text
-Các cạnh: 0 -> 1, 0 -> 2, 2 -> 1
+Edges: 0 -> 1, 0 -> 2, 2 -> 1
 
        0  1  2
 0      0  1  1
@@ -144,37 +144,37 @@ Các cạnh: 0 -> 1, 0 -> 2, 2 -> 1
 2      0  1  0
 ~~~
 
-Hàng 0 có hai số 1 nên đỉnh 0 có hai cạnh đi ra. Cột 1 có hai số 1 nên đỉnh 1 có hai cạnh đi vào.
+Row 0 has two 1s, so vertex 0 has two outgoing edges. Column 1 has two 1s, so vertex 1 has two incoming edges.
 
-Ma trận có hướng có thể bất đối xứng; đây là điều bình thường, không phải lỗi.
+A directed matrix may be asymmetric; this is normal, not an error.
 
-## 6. Đường chéo chính và cạnh khuyên
+## 6. Main Diagonal and Self-Loops
 
-Ô A[i][i] biểu diễn cạnh nối đỉnh i với chính nó, gọi là **self-loop** hay cạnh khuyên.
+Cell `A[i][i]` represents an edge connecting vertex i to itself, called a **self-loop**.
 
-- Nếu đồ thị không cho phép khuyên, các ô đường chéo luôn bằng 0 (hoặc giá trị đánh dấu không có cạnh).
-- Nếu cho phép khuyên, A[i][i] biểu diễn khuyên tại i.
-- Trong đồ thị có hướng, khuyên là cạnh i → i.
-- Trong đồ thị vô hướng, khuyên là cạnh nối i với chính nó.
+- If the graph disallows self-loops, diagonal cells remain 0 (or the "no edge" sentinel).
+- If self-loops are allowed, `A[i][i]` represents a self-loop at i.
+- In a directed graph, a self-loop is the edge i → i.
+- In an undirected graph, a self-loop connects i to itself.
 
-Khi tính bậc của đỉnh trong đồ thị vô hướng, một khuyên thường đóng góp **2** vào degree theo quy ước lý thuyết đồ thị. Vì thế nếu ma trận Boolean lưu A[i][i] = 1, công thức degree phải cộng thêm một lần nữa cho ô đường chéo. Nếu ứng dụng dùng quy ước riêng cho khuyên, cần ghi rõ.
+When computing vertex degree in an undirected graph, a self-loop typically contributes **2** to degree by graph theory convention. Thus, if a boolean matrix stores `A[i][i] = 1`, the degree formula must add the diagonal cell one extra time. If an application adopts a custom convention for self-loops, state it clearly.
 
-## 7. Đồ thị có trọng số
+## 7. Weighted Graphs
 
-Nếu mỗi cạnh mang một chi phí hoặc trọng số, thay vì 0/1 ta lưu trọng số:
+If each edge carries a cost or weight, instead of 0/1 we store the weight:
 
 \[
 A[i][j]=
 \begin{cases}
-w(i,j) & \text{nếu có cạnh } i\to j,\\
-\text{không có cạnh} & \text{nếu không có cạnh.}
+w(i,j) & \text{if edge } i\to j \text{ exists,}\\
+\text{no edge} & \text{if no edge exists.}
 \end{cases}
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
-Các cạnh có trọng số:
+Weighted edges:
 A --5-- B
 A --2-- C
 B --4-- D
@@ -187,70 +187,70 @@ C      2  none none   7
 D    none  4    7   none
 ~~~
 
-Trong bảng minh họa, `none` có nghĩa là không có cạnh. Không nên mặc định dùng trọng số 0 để biểu diễn không có cạnh, vì một cạnh có trọng số 0 vẫn có thể hợp lệ.
+In the table above, `none` means no edge. Do not default to using weight 0 to represent "no edge", because an edge with weight 0 may still be valid.
 
-Các lựa chọn sentinel thường gặp:
+Common sentinel choices:
 
-- `None`: không có cạnh; giữ được trọng số 0 và cả giá trị số âm.
-- `math.inf`: thuận tiện cho một số thuật toán đường đi ngắn; cần quy định rõ không dùng vô cực làm trọng số cạnh thực.
-- Một giá trị ngoài miền trọng số đã cam kết, nếu miền đó được kiểm soát chặt.
+- `None`: no edge; preserves weight 0 as well as negative numeric values.
+- `math.inf`: convenient for some shortest-path algorithms; requires explicitly forbidding infinity as a real edge weight.
+- A value outside the guaranteed weight domain, if that domain is strictly enforced.
 
-Trong ví dụ Python của bài, ma trận có trọng số dùng `None` để biểu diễn không có cạnh.
+In this lesson's Python examples, weighted matrices use `None` to represent no edge.
 
-## 8. Đếm bậc từ ma trận
+## 8. Counting Degrees from a Matrix
 
-### Đồ thị vô hướng
+### Undirected Graph
 
-Với đồ thị đơn không có khuyên, degree của đỉnh i bằng tổng hàng i:
+For a simple graph without self-loops, the degree of vertex i equals the sum of row i:
 
 \[
 degree(i)=\sum_{j=0}^{V-1} A[i][j].
 \]
 
-Nếu có khuyên và theo quy ước khuyên đóng góp 2:
+If self-loops exist and each loop contributes 2 by convention:
 
 \[
 degree(i)=\sum_{j\ne i} A[i][j]+2A[i][i].
 \]
 
-### Đồ thị có hướng
+### Directed Graph
 
-- **Out-degree** là tổng hàng i: số cạnh đi ra từ i.
-- **In-degree** là tổng cột i: số cạnh đi vào i.
+- **Out-degree** is the sum of row i: number of edges leaving i.
+- **In-degree** is the sum of column i: number of edges entering i.
 
 \[
 outdegree(i)=\sum_j A[i][j],\qquad
 indegree(i)=\sum_j A[j][i].
 \]
 
-Một khuyên trong đồ thị có hướng đóng góp 1 vào out-degree và 1 vào in-degree của cùng đỉnh.
+A self-loop in a directed graph contributes 1 to out-degree and 1 to in-degree of the same vertex.
 
-Với ma trận trọng số, tổng trọng số hàng/cột được gọi là weighted degree hoặc strength trong một số ngữ cảnh; nó khác số cạnh. Muốn đếm cạnh, phải kiểm tra ô có cạnh hay không thay vì cộng trọng số.
+With a weighted matrix, the row/column weight sum is called weighted degree or strength in some contexts; it differs from edge count. To count edges, check whether each cell contains an edge rather than summing weights.
 
-## 9. Cấu trúc dữ liệu và cách tra cứu
+## 9. Data Structure and Lookup Mapping
 
-Với danh sách đỉnh có thể là chuỗi hoặc đối tượng, ta thường duy trì:
+When vertices are strings or objects, we typically maintain:
 
-- `vertices`: mảng lưu thứ tự đỉnh.
-- `index`: ánh xạ tên đỉnh sang chỉ số 0..V−1.
-- `matrix`: ma trận V × V.
-- `directed`: đồ thị có hướng hay vô hướng.
-- `weighted`: ô ma trận lưu Boolean hay trọng số.
+- `vertices`: an array storing vertex order.
+- `index`: a map from vertex name to index 0..V−1.
+- `matrix`: the V × V matrix.
+- `directed`: whether the graph is directed or undirected.
+- `weighted`: whether matrix cells store Booleans or weights.
 
-Khi gọi `add_edge("A", "B")`, ánh xạ `index` cho biết hai đỉnh nằm ở hàng/cột nào. Sau đó thao tác đọc/ghi ô ma trận là O(1).
+When `add_edge("A", "B")` is called, `index` tells us which row and column correspond to the two vertices. Reading or writing the matrix cell is then O(1).
 
-Nếu đỉnh đã được đánh số nguyên liên tục, có thể bỏ dictionary `index` và dùng trực tiếp chỉ số. Nếu tên đỉnh tùy ý, dictionary giúp tra cứu chỉ số kỳ vọng O(1).
+If vertices are already numbered as contiguous integers, the `index` dictionary can be omitted and indices used directly. With arbitrary vertex names, the dictionary provides expected O(1) index lookup.
 
-## 10. Cài đặt ma trận kề bằng Python
+## 10. Implementing an Adjacency Matrix in Python
 
-Lớp dưới đây hỗ trợ đồ thị có hướng/vô hướng và không trọng số/có trọng số. Đồ thị là **đồ thị đơn**: thêm lại một cạnh sẽ ghi đè trạng thái hoặc trọng số hiện tại, không tạo cạnh song song.
+The class below supports directed/undirected and unweighted/weighted graphs. It models a **simple graph**: re-adding an edge overwrites its current presence or weight rather than creating parallel edges.
 
 ~~~python
 class GraphMatrix:
     def __init__(self, vertices, directed=False, weighted=False):
         self.vertices = list(vertices)
         if len(set(self.vertices)) != len(self.vertices):
-            raise ValueError("Tên đỉnh phải duy nhất")
+            raise ValueError("Vertex names must be unique")
 
         self.index = {
             vertex: i for i, vertex in enumerate(self.vertices)
@@ -269,7 +269,7 @@ class GraphMatrix:
         try:
             return self.index[vertex]
         except KeyError:
-            raise KeyError(f"Đỉnh không tồn tại: {vertex!r}")
+            raise KeyError(f"Vertex does not exist: {vertex!r}")
 
     def _present(self, value):
         return value is not None if self.weighted else bool(value)
@@ -278,7 +278,7 @@ class GraphMatrix:
         i = self._position(source)
         j = self._position(target)
         if self.weighted and weight is None:
-            raise ValueError("None được dành riêng để biểu diễn không có cạnh")
+            raise ValueError("None is reserved to represent no edge")
         value = weight if self.weighted else True
 
         self.matrix[i][j] = value
@@ -331,7 +331,7 @@ class GraphMatrix:
 
     def degree_undirected(self, vertex):
         if self.directed:
-            raise ValueError("degree_undirected chỉ dùng cho đồ thị vô hướng")
+            raise ValueError("degree_undirected is only for undirected graphs")
 
         i = self._position(vertex)
         degree = 0
@@ -354,48 +354,48 @@ assert set(g.neighbors("A")) == {"B", "C"}
 assert g.degree_undirected("A") == 2
 
 weighted = GraphMatrix(["A", "B", "C"], weighted=True)
-weighted.add_edge("A", "B", 0)  # Trọng số 0 vẫn là một cạnh.
+weighted.add_edge("A", "B", 0)  # Weight 0 is still an edge.
 weighted.add_edge("B", "C", 4)
 assert weighted.has_edge("A", "B")
 assert weighted.edge_value("A", "B") == 0
 assert weighted.neighbors("B") == [("A", 0), ("C", 4)]
 ~~~
 
-Ở đồ thị vô hướng, phương thức `degree_undirected` tính khuyên là 2. Với đồ thị có hướng, dùng riêng `out_degree` và `in_degree`. Lớp không tự thêm/xóa đỉnh; phần tiếp theo phân tích chi phí nếu cần thay đổi tập đỉnh.
+For undirected graphs, `degree_undirected` counts a self-loop as 2. For directed graphs, use `out_degree` and `in_degree` separately. The class does not dynamically add or remove vertices; the next section analyzes the cost of changing the vertex set.
 
-## 11. Các thao tác cơ bản và chi phí theo V
+## 11. Basic Operations and Costs in V
 
-Ma trận có sẵn vị trí cho mọi cặp đỉnh. Vì vậy:
+The matrix reserves a slot for every vertex pair. Therefore:
 
-| Thao tác | Chi phí với ma trận kề |
+| Operation | Adjacency matrix cost |
 | --- | --- |
-| Kiểm tra có cạnh u → v | O(1) |
-| Lấy trọng số cạnh u → v | O(1) |
-| Thêm cạnh | O(1) |
-| Xóa cạnh | O(1) |
-| Cập nhật trọng số | O(1) |
-| Liệt kê hàng xóm của u | O(V) |
-| Tính bậc bằng cách quét hàng/cột | O(V) |
-| Duyệt toàn bộ ma trận | O(V²) |
+| Check if edge u → v exists | O(1) |
+| Get weight of edge u → v | O(1) |
+| Add edge | O(1) |
+| Remove edge | O(1) |
+| Update weight | O(1) |
+| List neighbors of u | O(V) |
+| Compute degree by scanning row/column | O(V) |
+| Scan entire matrix | O(V²) |
 
-Tra cứu cạnh là một phép truy cập trực tiếp `matrix[i][j]`. Nhưng để biết tất cả hàng xóm của u, ta phải kiểm tra mọi cột trong hàng u, kể cả khi chỉ có một cạnh đi ra. Đó là lý do liệt kê hàng xóm tốn O(V), không phải O(degree(u)).
+Edge lookup is a direct `matrix[i][j]` access. However, to find all neighbors of u, we must inspect every column in row u, even if only one outgoing edge exists. That is why listing neighbors costs O(V), not O(degree(u)).
 
-Nếu chương trình thường xuyên hỏi một cạnh cụ thể, O(1) là lợi thế rõ ràng. Nếu chương trình thường xuyên duyệt hàng xóm của nhiều đỉnh trong đồ thị thưa, chi phí quét các ô trống có thể rất lớn.
+If a program frequently queries specific edges, O(1) lookup is a clear advantage. If a program frequently iterates neighbors of many vertices in a sparse graph, scanning empty cells can be very expensive.
 
-## 12. Thêm đỉnh và xóa đỉnh
+## 12. Adding and Removing Vertices
 
-Ma trận kề có kích thước gắn với số đỉnh. Khi thay đổi V, phải thay đổi cả hàng và cột:
+An adjacency matrix's size is tied to the vertex count. Changing V requires modifying both rows and columns:
 
-- **Thêm đỉnh:** cần thêm một hàng và một cột mới.
-- **Xóa đỉnh:** cần bỏ hàng và cột tương ứng; chỉ số các đỉnh sau nó có thể phải cập nhật.
+- **Adding a vertex:** requires adding a new row and a new column.
+- **Removing a vertex:** requires removing its row and column; indices of subsequent vertices may need to be updated.
 
-Với mảng hai chiều cấp phát lại thành một khối liên tục, thêm đỉnh có thể phải tạo ma trận mới và sao chép O(V²) ô. Với biểu diễn Python dạng list-of-lists có thể mở rộng từng hàng, ta có thể thêm một ô vào mỗi hàng và thêm hàng mới trong O(V) thao tác trung bình, dù cấp phát lại nội bộ của list vẫn có thể phát sinh. Xóa cột thường phải dịch các phần tử trong từng hàng, tổng cộng O(V²).
+In a contiguous 2D array reallocation, adding a vertex can require allocating a new matrix and copying O(V²) cells. With Python's list-of-lists representation where each row can grow, appending one cell to each row and appending a new row takes O(V) operations on average, though internal list reallocations may still occur. Deleting a column usually shifts elements in every row, totaling O(V²).
 
-Do đó, khi số đỉnh thay đổi liên tục, cần cân nhắc chi phí cấp phát lại và việc ánh xạ tên đỉnh sang chỉ số. Nhiều hệ thống dùng ma trận cho tập đỉnh tương đối ổn định.
+Thus, when vertex count changes constantly, weigh reallocation costs and vertex-to-index remapping. Many systems use matrices for relatively stable vertex sets.
 
-## 13. Duyệt BFS và DFS bằng ma trận
+## 13. BFS and DFS Traversal Using a Matrix
 
-Với danh sách kề, BFS/DFS thường duyệt mỗi đỉnh và mỗi cạnh trong O(V + E). Với ma trận kề, khi xử lý một đỉnh u, ta quét toàn bộ V cột để tìm hàng xóm:
+With an adjacency list, BFS/DFS typically visits each vertex and each edge in O(V + E). With an adjacency matrix, when processing vertex u, we scan all V columns to find neighbors:
 
 ~~~python
 from collections import deque
@@ -432,7 +432,7 @@ def dfs_matrix(graph, start):
     order = []
     visited[start_index] = True
     order.append(graph.vertices[start_index])
-    # Mỗi frame giữ đỉnh hiện tại và cột tiếp theo cần kiểm tra.
+    # Each frame holds the current vertex and the next column to check.
     stack = [(start_index, 0)]
 
     while stack:
@@ -459,152 +459,152 @@ def dfs_matrix(graph, start):
     return order
 ~~~
 
-Mỗi đỉnh được lấy khỏi hàng đợi/ngăn xếp tối đa một lần, nhưng mỗi lần xử lý quét V ô. Trong trường hợp xấu nhất, BFS/DFS bằng ma trận tốn **O(V²)** thời gian và O(V) bộ nhớ phụ cho visited cùng queue/stack.
+Each vertex is popped from the queue/stack at most once, but each processing step scans V cells. In the worst case, BFS/DFS on a matrix takes **O(V²)** time and O(V) auxiliary space for `visited` plus the queue/stack.
 
-Nếu chỉ có một thành phần nhỏ được thăm, chi phí là O(V · V_r) với V_r là số đỉnh được xử lý, vì mỗi hàng được quét vẫn có V ô. Trong phân tích worst-case toàn đồ thị, V_r = V nên là O(V²).
+If only a small component is visited, the cost is O(V · V_r), where V_r is the number of processed vertices, because each scanned row still has V cells. In whole-graph worst-case analysis, V_r = V, giving O(V²).
 
-## 14. Ma trận kề và danh sách kề
+## 14. Adjacency Matrix vs. Adjacency List
 
-Hai biểu diễn phổ biến có trade-off khác nhau:
+The two common representations offer different trade-offs:
 
-| Tiêu chí | Ma trận kề | Danh sách kề |
+| Criterion | Adjacency matrix | Adjacency list |
 | --- | --- | --- |
-| Bộ nhớ | O(V²) | O(V + E) |
-| Kiểm tra cạnh u-v | O(1) | O(degree(u)) thường gặp |
-| Thêm cạnh | O(1) | O(1) amortized nếu thêm đầu/cuối phù hợp |
-| Xóa cạnh | O(1) | O(degree(u)) nếu phải tìm phần tử |
-| Liệt kê hàng xóm | O(V) | O(degree(u)) |
+| Space | O(V²) | O(V + E) |
+| Check edge u-v | O(1) | Typically O(degree(u)) |
+| Add edge | O(1) | O(1) amortized when appending appropriately |
+| Remove edge | O(1) | O(degree(u)) when element must be searched |
+| List neighbors | O(V) | O(degree(u)) |
 | BFS/DFS | O(V²) | O(V + E) |
-| Đồ thị dày | Thường phù hợp | Danh sách có thể chứa gần V² mục |
-| Đồ thị thưa | Lãng phí nhiều ô trống | Thường tiết kiệm hơn |
+| Dense graph | Usually suitable | Lists may hold nearly V² entries |
+| Sparse graph | Wastes many empty cells | Usually more economical |
 
-Danh sách kề lưu trực tiếp các hàng xóm hiện có. Ma trận kề lưu cả những cặp **không có cạnh**. Vì vậy, danh sách kề thường tốt cho đồ thị thưa; ma trận thường hấp dẫn khi đồ thị dày hoặc cần tra cứu cạnh liên tục.
+An adjacency list directly stores existing neighbors. An adjacency matrix also stores **non-edges**. Therefore, adjacency lists usually win for sparse graphs, while matrices are attractive when graphs are dense or edge lookups happen continuously.
 
-## 15. Độ dày của đồ thị và điểm hòa vốn
+## 15. Graph Density and Break-Even Point
 
-Với đồ thị vô hướng đơn không có khuyên, số cạnh tối đa là:
+For a simple undirected graph without self-loops, the maximum number of edges is:
 
 \[
 E_{\max}=\frac{V(V-1)}2.
 \]
 
-Với đồ thị có hướng đơn không có khuyên:
+For a simple directed graph without self-loops:
 
 \[
 E_{\max}=V(V-1).
 \]
 
-Độ dày (density) có thể định nghĩa:
+Density can be defined as:
 
 \[
 \rho=\frac{E}{E_{\max}}.
 \]
 
-Khi \(\rho\) gần 1, phần lớn cặp đỉnh có cạnh; ma trận không lãng phí quá nhiều ô trống và truy cập cạnh O(1) rất tiện. Khi E nhỏ hơn nhiều so với V², ma trận chứa nhiều số 0 hoặc sentinel, còn danh sách kề chỉ lưu các cạnh thực.
+When \(\rho\) is close to 1, most vertex pairs have edges; a matrix wastes few empty cells and O(1) edge access is convenient. When E is much smaller than V², a matrix holds mostly zeros or sentinels, while an adjacency list stores only actual edges.
 
-Không có một ngưỡng density cố định áp dụng cho mọi hệ thống. Điểm hòa vốn phụ thuộc kích thước đỉnh, trọng số, kiểu container, cache, tần suất truy vấn cạnh và cách duyệt.
+There is no single fixed density threshold across all systems. The break-even point depends on vertex count, weights, container type, cache behavior, edge-query frequency, and traversal patterns.
 
-## 16. Phân tích bộ nhớ theo số đỉnh
+## 16. Memory Analysis by Vertex Count
 
-Ma trận luôn chứa V² ô:
+A matrix always contains V² cells:
 
 \[
 Space(V)=O(V^2).
 \]
 
-Điều này đúng cả khi E = 0. Một đồ thị có 10.000 đỉnh cần 100.000.000 ô ma trận theo mô hình một ô cho mỗi cặp có thứ tự.
+This holds even when E = 0. A graph with 10,000 vertices requires 100,000,000 matrix cells under a one-cell-per-ordered-pair model.
 
-Nếu dùng mảng Boolean bit-packed, một ô có thể chỉ cần một bit (bỏ qua metadata và padding), nhưng vẫn cần O(V²) bit. Nếu dùng Python list-of-lists, mỗi ô thường là một tham chiếu đối tượng và mỗi hàng là một list riêng; chi phí thực tế lớn hơn đáng kể so với một ma trận bit.
+With a bit-packed Boolean array, one cell can take just one bit (excluding metadata and padding), yet it still needs O(V²) bits. With Python list-of-lists, each cell is typically an object reference and each row is a separate list; real memory consumption is substantially higher than a bit matrix.
 
-Với ma trận trọng số, mỗi ô cần lưu giá trị số hoặc sentinel. Nếu dùng số thực 64-bit trong một mảng đặc, riêng payload có thể xấp xỉ 8V² byte; nếu dùng Python object, overhead có thể cao hơn nhiều.
+For a weighted matrix, each cell stores a numeric value or sentinel. With 64-bit floats in a dense array, the payload alone is roughly 8V² bytes; with Python objects, overhead can be much higher.
 
-Trước khi chọn ma trận, hãy ước lượng V² ô và kiểu lưu trữ thực tế. Tăng gấp đôi số đỉnh làm số ô tăng gấp bốn.
+Before choosing a matrix, estimate V² cells and actual storage representation. Doubling the number of vertices quadruples the number of cells.
 
-## 17. Một số thuật toán tận dụng ma trận
+## 17. Algorithms That Leverage Matrices
 
-Ma trận kề phù hợp với thuật toán cần truy cập nhiều cặp đỉnh:
+Adjacency matrices suit algorithms that access many vertex pairs:
 
-- **Floyd–Warshall:** thường dùng ma trận khoảng cách V × V, cập nhật qua từng đỉnh trung gian; thời gian O(V³), bộ nhớ O(V²).
-- **Dijkstra bằng ma trận:** nếu chọn đỉnh chưa xử lý tiếp theo bằng quét tuyến tính, có thể đạt O(V²), phù hợp với đồ thị dày.
-- **Tính lũy thừa ma trận kề:** với đại số thích hợp, phần tử của A^k liên quan số đường đi độ dài k giữa hai đỉnh; phép nhân ma trận thông thường có chi phí O(V³) mỗi lần.
-- **Kiểm tra quan hệ trực tiếp:** đọc A[u][v] trong O(1).
+- **Floyd–Warshall:** typically uses a V × V distance matrix updated across intermediate vertices; O(V³) time, O(V²) space.
+- **Matrix-based Dijkstra:** selecting the next unprocessed vertex by linear scan achieves O(V²), fitting dense graphs.
+- **Adjacency matrix exponentiation:** under an appropriate semiring/algebra, entries of A^k relate to paths of length k between two vertices; standard matrix multiplication costs O(V³) per step.
+- **Direct relationship checks:** reading `A[u][v]` in O(1).
 
-Không phải thuật toán nào dùng ma trận cũng nhanh hơn danh sách kề. Dijkstra với heap và danh sách kề thường có lợi trên đồ thị thưa; Floyd–Warshall giải bài toán mọi cặp đỉnh và vốn có chi phí O(V³).
+Not every algorithm runs faster on a matrix than on an adjacency list. Heap-based Dijkstra with an adjacency list typically wins on sparse graphs; Floyd–Warshall solves all-pairs shortest paths and inherently costs O(V³).
 
-## 18. Cạnh song song và đa đồ thị
+## 18. Parallel Edges and Multigraphs
 
-Ma trận Boolean chuẩn chỉ ghi có/không có cạnh. Nếu cùng một cặp đỉnh có nhiều cạnh song song, việc ghi `1` nhiều lần vẫn chỉ cho biết có cạnh; số lượng cạnh bị mất.
+A standard Boolean matrix only records presence/absence of an edge. If the same pair of vertices has multiple parallel edges, writing `1` repeatedly still only says an edge exists; the edge count is lost.
 
-Các lựa chọn:
+Options:
 
-1. **Ma trận đếm:** A[u][v] lưu số cạnh song song.
-2. **Ma trận trọng số tối ưu:** nếu chỉ cần cạnh rẻ nhất giữa hai đỉnh, lưu trọng số nhỏ nhất.
-3. **Ma trận danh sách:** mỗi ô lưu danh sách các cạnh/ID/trọng số.
-4. **Dùng danh sách kề:** thường tự nhiên hơn nếu đa đồ thị có nhiều cạnh song song.
+1. **Count matrix:** `A[u][v]` stores the count of parallel edges.
+2. **Optimal-weight matrix:** if only the cheapest edge between two vertices matters, store the minimum weight.
+3. **List matrix:** each cell stores a list of edges/IDs/weights.
+4. **Use an adjacency list:** usually more natural if a multigraph has many parallel edges.
 
-Với đồ thị vô hướng, ô A[u][v] và A[v][u] phải lưu cùng thông tin đa cạnh. Nếu lưu danh sách cạnh trong từng ô, cần quy định liệu hai ô đối xứng có cùng tham chiếu hay có hai bản sao; tránh cập nhật một phía mà quên phía còn lại.
+For undirected graphs, cells `A[u][v]` and `A[v][u]` must hold the same multi-edge information. If storing an edge list inside each cell, define whether the symmetric cells share a reference or hold separate copies; avoid updating one side while forgetting the other.
 
-## 19. Lỗi thường gặp và cách kiểm tra
+## 19. Common Mistakes and Verification
 
-### Lỗi thường gặp
+### Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Nhầm hàng là đích, cột là nguồn | Đọc sai hướng cạnh | Quy ước hàng nguồn, cột đích |
-| Đồ thị vô hướng chỉ cập nhật một ô | Ma trận mất đối xứng | Ghi cả A[u][v] và A[v][u] |
-| Đồ thị có hướng tự động ghi ô đối xứng | Tạo thêm cạnh ngược không tồn tại | Chỉ ghi A[u][v] |
-| Dùng 0 làm sentinel trong đồ thị trọng số | Không biểu diễn được cạnh trọng số 0 | Dùng None hoặc sentinel ngoài miền |
-| Cộng trọng số để tính degree | Trả tổng trọng số thay vì số cạnh | Đếm ô có cạnh |
-| Không tính khuyên đúng quy ước | Degree vô hướng có thể thiếu 1 | Khuyên đóng góp 2 vào degree vô hướng |
-| Cho rằng liệt kê hàng xóm là O(1) | Đánh giá sai vì phải quét cả hàng | Dùng O(V), trừ khi có chỉ mục phụ |
-| Cho rằng BFS/DFS ma trận là O(V+E) | Bỏ qua việc quét các ô trống | Dùng O(V²) worst-case |
-| Dùng ma trận cho đồ thị rất thưa mà không ước lượng V² | Lãng phí bộ nhớ | Cân nhắc danh sách kề |
-| Cho rằng ma trận Boolean giữ được cạnh song song | Mất số lượng/trọng số từng cạnh | Dùng ma trận đếm hoặc cấu trúc đa cạnh |
-| Coi trọng số âm là cạnh không tồn tại | Làm sai dữ liệu | Dùng sentinel riêng, không dựa vào dấu của trọng số |
-| Đổi thứ tự đỉnh mà không cập nhật hàng/cột | Ánh xạ đỉnh sai | Quản lý vertices và index nhất quán |
+| Confusing row as target, column as source | Reads reversed edge directions | Standardize row as source, column as target |
+| Updating only one cell in undirected graph | Matrix loses symmetry | Write both `A[u][v]` and `A[v][u]` |
+| Automatically writing symmetric cell in directed graph | Adds non-existent reverse edges | Write only `A[u][v]` |
+| Using 0 as sentinel in weighted graph | Cannot represent weight-0 edges | Use `None` or an out-of-domain sentinel |
+| Summing weights to compute degree | Returns total weight instead of edge count | Count cells containing edges |
+| Ignoring self-loop degree convention | Undirected degree can be short by 1 | Self-loops contribute 2 to undirected degree |
+| Assuming listing neighbors is O(1) | Underestimates cost since whole row is scanned | Account for O(V), unless an auxiliary index exists |
+| Assuming matrix BFS/DFS is O(V+E) | Ignores scanning empty cells | Use O(V²) worst-case |
+| Using matrix for very sparse graph without estimating V² | Wastes memory | Consider an adjacency list |
+| Assuming Boolean matrix preserves parallel edges | Loses individual counts/weights | Use a count matrix or multigraph structure |
+| Treating negative weights as non-existent edges | Corrupts data | Use a dedicated sentinel, never rely on weight sign |
+| Reordering vertices without updating rows/columns | Breaks vertex mapping | Manage `vertices` and `index` consistently |
 
-### Checklist xác minh
+### Verification Checklist
 
-Với một ma trận A:
+For a matrix A:
 
-1. Có đúng V hàng và mỗi hàng có đúng V ô.
-2. `vertices` và `index` ánh xạ cùng một thứ tự.
-3. Với đồ thị vô hướng, A[i][j] và A[j][i] biểu diễn cùng một cạnh/trọng số.
-4. Với đồ thị có hướng, mỗi ô chỉ thể hiện đúng hướng hàng → cột.
-5. Sentinel không nhầm với trọng số cạnh hợp lệ, đặc biệt là 0.
-6. Ô đường chéo tuân theo chính sách self-loop.
-7. Hàm degree phân biệt số cạnh và tổng trọng số.
-8. Nếu hỗ trợ đa cạnh, kiểu dữ liệu ô ma trận phải giữ đủ thông tin cần thiết.
+1. Exactly V rows exist and each row has exactly V cells.
+2. `vertices` and `index` map the exact same order.
+3. For undirected graphs, `A[i][j]` and `A[j][i]` represent the same edge/weight.
+4. For directed graphs, each cell reflects strictly the row → column direction.
+5. The sentinel cannot be confused with any valid edge weight, especially 0.
+6. Diagonal cells obey the self-loop policy.
+7. Degree functions distinguish edge count from weight sum.
+8. If multi-edges are supported, the matrix cell data type preserves the required information.
 
-## 20. Quy trình chọn ma trận kề và câu hỏi tự kiểm tra
+## 20. Adjacency Matrix Selection Workflow and Self-Check Questions
 
-Khi quyết định dùng ma trận kề:
+When deciding whether to use an adjacency matrix:
 
-1. **Đếm số đỉnh V:** ước lượng V² ô và dung lượng theo kiểu lưu thực tế.
-2. **Xác định hướng:** đồ thị vô hướng cần đối xứng; đồ thị có hướng không cần đối xứng.
-3. **Xác định trọng số:** dùng Boolean cho đồ thị không trọng số; dùng số cùng sentinel rõ ràng cho đồ thị có trọng số.
-4. **Định nghĩa khuyên và cạnh song song:** quyết định có hỗ trợ không và cách lưu.
-5. **Xác định thao tác chính:** truy vấn cạnh O(1), liệt kê hàng xóm O(V), BFS/DFS O(V²).
-6. **So sánh với danh sách kề:** cân nhắc E, density, bộ nhớ và tần suất thao tác.
-7. **Giữ ánh xạ đỉnh ổn định:** cập nhật cả hàng/cột khi thay đổi tập đỉnh.
-8. **Kiểm tra bất biến:** đối xứng khi vô hướng, đúng hướng khi có hướng, sentinel không xung đột.
+1. **Count vertices V:** estimate V² cells and memory footprint for the actual storage type.
+2. **Determine direction:** undirected graphs require symmetry; directed graphs do not.
+3. **Determine weights:** use Booleans for unweighted graphs; use numbers with an explicit sentinel for weighted graphs.
+4. **Define self-loops and parallel edges:** decide whether they are supported and how they are stored.
+5. **Identify primary operations:** O(1) edge query, O(V) neighbor listing, O(V²) BFS/DFS.
+6. **Compare with adjacency list:** weigh E, density, memory, and operation frequencies.
+7. **Keep vertex mapping stable:** update both rows and columns when modifying the vertex set.
+8. **Verify invariants:** symmetry when undirected, proper direction when directed, non-conflicting sentinel.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao ma trận kề có kích thước V × V?
-2. A[i][j] biểu diễn cạnh nào theo quy ước hàng nguồn, cột đích?
-3. Vì sao ma trận của đồ thị vô hướng đối xứng?
-4. Vì sao ma trận của đồ thị có hướng có thể bất đối xứng?
-5. Ô đường chéo biểu diễn điều gì?
-6. Vì sao không nên dùng 0 làm sentinel cho ma trận trọng số?
-7. Với đồ thị vô hướng không có khuyên, degree(i) được tính từ hàng i như thế nào?
-8. Khuyên đóng góp bao nhiêu vào degree của đồ thị vô hướng?
-9. Vì sao kiểm tra một cạnh O(1) nhưng liệt kê hàng xóm O(V)?
-10. Vì sao BFS/DFS bằng ma trận có worst-case O(V²)?
-11. Ma trận kề và danh sách kề khác nhau thế nào về bộ nhớ?
-12. Độ dày của đồ thị liên quan ra sao tới lựa chọn biểu diễn?
-13. Vì sao thêm đỉnh vào một ma trận có thể cần cấp phát lại nhiều ô?
-14. Ma trận Boolean xử lý cạnh song song như thế nào và thông tin nào bị mất?
-15. Khi nào Dijkstra dùng ma trận là lựa chọn hợp lý?
+1. Why does an adjacency matrix have size V × V?
+2. Which edge does `A[i][j]` represent under the row-source, column-target convention?
+3. Why is the matrix of an undirected graph symmetric?
+4. Why can the matrix of a directed graph be asymmetric?
+5. What do diagonal cells represent?
+6. Why shouldn't 0 be used as a sentinel for a weighted matrix?
+7. For an undirected graph without self-loops, how is `degree(i)` computed from row i?
+8. How much does a self-loop contribute to the degree of an undirected graph?
+9. Why is checking an edge O(1) while listing neighbors is O(V)?
+10. Why does matrix-based BFS/DFS have worst-case O(V²)?
+11. How do an adjacency matrix and an adjacency list differ in memory?
+12. How does graph density relate to choosing a representation?
+13. Why can adding a vertex to a matrix require reallocating many cells?
+14. How does a Boolean matrix handle parallel edges and what information is lost?
+15. When is matrix-based Dijkstra a reasonable choice?
 
-**Ghi nhớ:** ma trận kề lưu một ô cho mỗi cặp đỉnh có thứ tự, nên cần **O(V²) bộ nhớ**. Nó cho phép kiểm tra, thêm, xóa cạnh và đọc trọng số trong **O(1)**; đổi lại, liệt kê hàng xóm và BFS/DFS worst-case tốn **O(V)** cho mỗi hàng được quét và **O(V²)** cho toàn bộ đồ thị. Ma trận phù hợp khi đồ thị dày, tập đỉnh ổn định hoặc cần truy vấn cạnh nhanh; danh sách kề thường tiết kiệm hơn cho đồ thị thưa. Hãy xác định rõ hướng cạnh, sentinel trọng số, khuyên và cạnh song song trước khi cài đặt.
+**Key Takeaway:** An adjacency matrix stores one cell per ordered pair of vertices, thus requiring **O(V²) memory**. It enables checking, adding, removing edges, and reading weights in **O(1)**; in return, listing neighbors and worst-case BFS/DFS take **O(V)** per scanned row and **O(V²)** for the entire graph. Matrices fit dense graphs, stable vertex sets, or workloads needing fast edge queries; adjacency lists are usually more economical for sparse graphs. Define edge direction, weight sentinel, self-loops, and parallel edges clearly before implementing.

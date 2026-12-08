@@ -1,25 +1,25 @@
-# Phân tích lúc lập chỉ mục và lúc tìm kiếm trong Elasticsearch
+# Index-Time and Search-Time Analysis in Elasticsearch
 
-Khi người dùng nhập từ khóa **“laptop”**, ứng dụng mong muốn tìm cả sản phẩm có tiêu đề **“Notebook dành cho sinh viên”**. Ngược lại, với mã SKU `LT-001`, ứng dụng thường cần đối sánh chính xác và không muốn từ khóa bị tách hoặc mở rộng. Sự khác nhau nằm ở **cách Elasticsearch phân tích văn bản** (*text analysis*) và **thời điểm phân tích**.
+When a user enters the keyword **"laptop"**, the application wants to find products titled **"Notebook dành cho sinh viên"** as well. Conversely, for a SKU code `LT-001`, the application usually needs an exact match and does not want the keyword split or expanded. The difference lies in **how Elasticsearch analyzes text** (*text analysis*) and **when that analysis occurs**.
 
-Trong Elasticsearch, phân tích văn bản chủ yếu diễn ra ở hai thời điểm: **index time** (khi document được lập chỉ mục) và **search time** (khi người dùng gửi truy vấn). Một hệ thống tìm kiếm chính xác và có chất lượng cần chủ động thiết kế hai quá trình này, thay vì mặc định dữ liệu gốc và câu truy vấn sẽ được so sánh nguyên chuỗi.
+In Elasticsearch, text analysis primarily happens at two points: **index time** (when a document is indexed) and **search time** (when a user submits a query). An accurate, high-quality search system requires deliberately designing both processes rather than assuming the raw data and query string will be compared verbatim.
 
-Bài thuộc chương **Phân tích văn bản** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Phạm vi module bao gồm lập chỉ mục, tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch. Nội dung dưới đây tập trung vào **phân tích lúc lập chỉ mục và lúc tìm kiếm**, rồi liên hệ với mapping, relevance, cập nhật cấu hình và ứng dụng thực tế.
+This lesson belongs to the **Text Analysis** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module scope covers indexing, full-text search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backups, and integration with Java or Spring Data Elasticsearch. The content below focuses on **index-time and search-time analysis**, then connects it to mappings, relevance, configuration updates, and real-world applications.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả đường đi của văn bản từ JSON đến token trong inverted index, và từ query đến các token dùng để tra cứu.
-2. Phân biệt **character filter**, **tokenizer**, **token filter** và **analyzer**.
-3. Giải thích ý nghĩa của `analyzer`, `search_analyzer`, `search_quote_analyzer` trong mapping kiểu `text`.
-4. Quan sát token, vị trí (*position*), độ lệch ký tự (*offset*) bằng `_analyze` và kiểm tra term của document bằng `_termvectors`.
-5. Phân biệt `match`/`match_phrase` với `term` trên `text` và cách dùng `keyword`/`normalizer` cho định danh.
-6. Cấu hình từ đồng nghĩa **ở search time** bằng `synonym_graph`; hiểu lợi ích và giới hạn của từ đồng nghĩa ở index time.
-7. Nhận diện các vấn đề với tiếng Việt, dấu, stopword, phrase query, zero-token query và thứ tự các bước phân tích.
-8. Chọn chiến lược thay đổi analyzer, thử nghiệm và reindex có kiểm soát khi index đang phục vụ ứng dụng.
+1. Describe the path of text from JSON to tokens in the inverted index, and from a query to the tokens used for lookup.
+2. Distinguish **character filters**, **tokenizers**, **token filters**, and **analyzers**.
+3. Explain the roles of `analyzer`, `search_analyzer`, and `search_quote_analyzer` in a `text` field mapping.
+4. Inspect tokens, positions (*position*), and character offsets (*offset*) using `_analyze`, and inspect a document's terms using `_termvectors`.
+5. Contrast `match`/`match_phrase` with `term` on `text` fields, and explain how to use `keyword`/`normalizer` for identifiers.
+6. Configure **search-time** synonyms with `synonym_graph`; understand the benefits and limitations of index-time synonyms.
+7. Identify issues involving Vietnamese text, diacritics, stop words, phrase queries, zero-token queries, and analysis step ordering.
+8. Choose a strategy for changing analyzers, testing, and performing a controlled reindex when an index is actively serving an application.
 
-## 2. Vì sao không thể chỉ so sánh văn bản gốc?
+## 2. Why Can't We Just Compare Raw Text?
 
 Document:
 
@@ -31,34 +31,34 @@ Document:
 }
 ```
 
-Và truy vấn của người dùng:
+And the user's query:
 
 ```text
 laptop
 ```
 
-Nếu so sánh chuỗi ký tự nguyên vẹn, truy vấn không khớp tiêu đề. Nếu chỉ chuyển sang chữ thường, kết quả vẫn không thay đổi. Hệ thống cần xác định các quy tắc phân tích phù hợp: tách từ, chuẩn hóa, mở rộng từ đồng nghĩa, xử lý dấu, có hay không loại bỏ từ thường gặp.
+If we compare character strings verbatim, the query does not match the title. Even converting to lowercase leaves the result unchanged. The system must define appropriate analysis rules: tokenization, normalization, synonym expansion, diacritic handling, and whether to remove common words.
 
-Không phải trường nào cũng nên làm như nhau:
+Not every field should be treated the same way:
 
-| Trường | Kiểu dữ liệu điển hình | Ý định |
+| Field | Typical Data Type | Intent |
 |---|---|---|
-| `title` | `text` | Tìm theo từ/cụm từ, tính mức độ liên quan |
-| `description` | `text` | Tìm nội dung tự nhiên |
-| `sku` | `keyword` | Khớp nguyên mã sản phẩm |
-| `category` | `keyword` | Lọc theo nhãn có kiểm soát |
-| `price_vnd` | `long` | Lọc/sắp xếp theo số |
-| `created_at` | `date` | Lọc theo thời gian |
+| `title` | `text` | Search by words/phrases, compute relevance |
+| `description` | `text` | Search natural language content |
+| `sku` | `keyword` | Match exact product code |
+| `category` | `keyword` | Filter by controlled labels |
+| `price_vnd` | `long` | Numeric filtering/sorting |
+| `created_at` | `date` | Time-based filtering |
 
-**Text analysis là cơ chế cho trường văn bản phục vụ tìm kiếm**, không phải lý do để chuyển mọi dữ liệu sang `text`. Với mã định danh, ngày, giá hoặc tọa độ, việc tách từ thường không phù hợp.
+**Text analysis is a mechanism for searchable text fields**, not a reason to convert every piece of data into `text`. For identifiers, dates, prices, or coordinates, word splitting is usually inappropriate.
 
-## 3. Cấu tạo analyzer: ba giai đoạn cơ bản
+## 3. Analyzer Anatomy: Three Core Stages
 
-Một custom analyzer có thể gồm:
+A custom analyzer can consist of:
 
-1. **Character filters:** xử lý chuỗi ký tự đầu vào *trước* khi tách token, ví dụ thay thế mẫu ký tự hoặc bỏ markup HTML khi có cấu hình thích hợp.
-2. **Tokenizer:** phân tách chuỗi thành token, gắn thông tin vị trí và offset; ví dụ `standard` tokenizer.
-3. **Token filters:** biến đổi, bổ sung hoặc loại bỏ token *sau* khi tách, chẳng hạn `lowercase`, `asciifolding`, `stop`, `stemmer` và `synonym_graph`.
+1. **Character filters:** process the input string *before* tokenization, such as replacing character patterns or stripping HTML markup when appropriately configured.
+2. **Tokenizer:** splits the string into tokens, attaching position and offset information; for example, the `standard` tokenizer.
+3. **Token filters:** modify, add, or remove tokens *after* splitting, such as `lowercase`, `asciifolding`, `stop`, `stemmer`, and `synonym_graph`.
 
 ```text
                INPUT
@@ -66,7 +66,7 @@ Một custom analyzer có thể gồm:
                   |
                   v
            Character filter
-      (nếu có, chạy theo thứ tự)
+     (if present, runs in order)
                   |
                   v
              Tokenizer
@@ -77,30 +77,30 @@ Một custom analyzer có thể gồm:
      ["notebook","cho","sinh","viên"]
                   |
                   v
-          Token filter bổ sung
-     (ví dụ mở rộng từ đồng nghĩa)
+          Additional token filter
+     (e.g., synonym expansion)
                   |
                   v
            OUTPUT TOKENS
 ```
 
-Không phải mọi analyzer đều có đầy đủ ba loại thành phần: char filter và token filter có thể không được khai báo; tokenizer là thành phần bắt buộc của custom analyzer. Elasticsearch cũng có các analyzer dựng sẵn như `standard` hoặc `whitespace`.
+Not every analyzer includes all three component types: character filters and token filters may be omitted; a tokenizer is the mandatory component of a custom analyzer. Elasticsearch also provides built-in analyzers such as `standard` or `whitespace`.
 
-### 3.1. Token không chỉ là một chuỗi
+### 3.1. A Token Is More Than a String
 
-Trong kết quả phân tích, mỗi token có thể đi kèm:
+In analysis output, each token can include:
 
-- **token:** chuỗi đã được phân tích, ví dụ `notebook`.
-- **position:** vị trí trong chuỗi token; quan trọng khi tìm theo cụm từ.
-- **start_offset / end_offset:** vị trí ký tự trong văn bản đầu vào; hữu ích cho một số cơ chế highlight và phân tích.
-- **type:** phân loại token phụ thuộc tokenizer/filter.
-- **position length:** khi token graph biểu diễn cụm nhiều token, chiều dài vị trí giúp mô tả các đường đi trong graph.
+- **token:** the analyzed string, such as `notebook`.
+- **position:** position in the token stream; important for phrase searches.
+- **start_offset / end_offset:** character positions in the input text; useful for certain highlighting mechanisms and diagnostics.
+- **type:** token classification depending on the tokenizer/filter.
+- **position length:** when a token graph represents a multi-token phrase, position length helps describe paths in the graph.
 
-Hai analyzer có thể tạo cùng tập **chuỗi token** nhưng tạo **vị trí** khác nhau, dẫn tới khác biệt khi chạy phrase query. Vì vậy, khi thử analyzer chỉ nhìn danh sách từ là chưa đủ.
+Two analyzers can produce the same set of **token strings** while assigning different **positions**, leading to differences when running phrase queries. Therefore, looking only at the list of words when testing an analyzer is not enough.
 
-### 3.2. Inverted index nhận gì?
+### 3.2. What Does the Inverted Index Receive?
 
-Với trường `title` kiểu `text`, các token từ index analyzer được ghi vào cấu trúc tìm kiếm của Lucene. Mô hình đơn giản:
+For a `text` field `title`, tokens from the index analyzer are written into Lucene's search structures. Simplified model:
 
 ```text
 Document 1: "Notebook dành cho sinh viên"
@@ -115,19 +115,19 @@ Index analyzer (standard tokenizer + lowercase)
       +--> viên     --> doc 1
 
 Inverted index:
-  term       -> postings (doc IDs và có thể positions/frequencies)
+  term       -> postings (doc IDs and possibly positions/frequencies)
   notebook   -> [doc 1]
   sinh       -> [doc 1]
   viên       -> [doc 1]
 ```
 
-Khi tìm kiếm, query analyzer tạo token dùng để tra vào inverted index. Elasticsearch không nhất thiết đọc toàn bộ `_source` để so sánh từng chuỗi ký tự ở mỗi lượt tìm kiếm.
+At search time, the query analyzer generates tokens used to look up in the inverted index. Elasticsearch does not have to read all of `_source` to compare raw strings on every search request.
 
-## 4. Hai thời điểm phân tích: index time và search time
+## 4. Two Analysis Moments: Index Time and Search Time
 
-### 4.1. Phân tích tại index time
+### 4.1. Index-Time Analysis
 
-Khi nhận một document chứa trường `text`, Elasticsearch dùng **index analyzer** của trường để biến đầu vào thành token được lưu trong chỉ mục.
+When receiving a document containing a `text` field, Elasticsearch uses the field's **index analyzer** to turn the input into tokens stored in the index.
 
 ```text
 PUT /products/_doc/1
@@ -144,14 +144,14 @@ PUT /products/_doc/1
     notebook / cho / sinh / viên ...
              |
              v
-  Lucene postings và vị trí token
+  Lucene postings and token positions
 ```
 
-Đây là **quá trình ghi**. Nếu đã lập chỉ mục term theo một cách, thay đổi cấu hình tìm kiếm sau đó không tự biến các term đã lưu thành cách viết khác.
+This is a **write-time process**. Once terms have been indexed one way, changing the search configuration later does not automatically rewrite the stored terms into another form.
 
-### 4.2. Phân tích tại search time
+### 4.2. Search-Time Analysis
 
-Khi người dùng gọi truy vấn full-text như `match`, Elasticsearch dùng **search analyzer** của trường (hoặc analyzer được chỉ định phù hợp trong query) để tạo các token truy vấn.
+When a user sends a full-text query such as `match`, Elasticsearch uses the field's **search analyzer** (or an analyzer explicitly specified in the query where supported) to generate query tokens.
 
 ```text
 GET /products/_search
@@ -167,41 +167,41 @@ GET /products/_search
        laptop / notebook
              |
              v
-       Tra inverted index
+     Look up inverted index
              |
              v
-     Tập document phù hợp
+     Matching document set
              |
              v
-     Tính _score và trả hits
+   Compute _score and return hits
 ```
 
-Search analyzer có thể khác index analyzer. Ví dụ, ta lưu term `notebook` ở index time và **chỉ mở rộng “laptop” thành “laptop hoặc notebook” khi tìm**, giúp tìm tài liệu cũ bằng từ đồng nghĩa mới mà chưa cần lập chỉ mục lại toàn bộ dữ liệu.
+The search analyzer can differ from the index analyzer. For example, we can store the term `notebook` at index time and **expand "laptop" to "laptop or notebook" only at search time**, allowing old documents to be found with new synonyms without reindexing the entire dataset.
 
-### 4.3. So sánh trực tiếp
+### 4.3. Direct Comparison
 
-| Khía cạnh | Index time | Search time |
+| Aspect | Index Time | Search Time |
 |---|---|---|
-| Khi nào chạy | Khi thêm/thay đổi document và lập chỉ mục lại | Khi thực thi full-text query |
-| Đầu vào | Giá trị trường trong document | Văn bản người dùng gửi trong query |
-| Đầu ra chính | Token được đưa vào cấu trúc tìm kiếm | Token/graph query dùng tra cấu trúc tìm kiếm |
-| Cấu hình chính | `analyzer` | `search_analyzer`, hoặc analyzer query khi được hỗ trợ |
-| Chi phí | Phát sinh khi ghi/reindex | Phát sinh theo lượt tìm |
-| Đổi cấu hình có ảnh hưởng tài liệu cũ? | Muốn thay term đã index thường cần reindex | Có thể đổi cách phân tích query mà không viết lại postings, tùy cách cấu hình |
-| Từ đồng nghĩa | Có thể làm tăng term được ghi và cần reindex khi thay quy tắc | Có thể mở rộng query linh hoạt; cần kiểm soát scoring và graph |
+| When it runs | When adding/updating documents and reindexing | When executing a full-text query |
+| Input | Field value in the document | Text sent by the user in the query |
+| Primary output | Tokens written to search structures | Query tokens/graph used to look up search structures |
+| Primary setting | `analyzer` | `search_analyzer`, or query-level analyzer when supported |
+| Cost | Incurred on write/reindex | Incurred per search |
+| Does changing config affect old documents? | Changing indexed terms usually requires reindexing | Query analysis can change without rewriting postings, depending on configuration |
+| Synonyms | Can increase indexed terms and require reindexing when rules change | Enables flexible query expansion; requires controlling scoring and graph behavior |
 
-**Hai bên phải tương thích về token được sinh.** Nếu index lưu `notebook` nhưng query chỉ sinh `laptop` thì dù hai từ gần nghĩa, postings vẫn không khớp. Ngược lại, index và search analyzer không bắt buộc giống hệt nhau: search-time synonyms là một trường hợp thiết kế khác biệt có chủ đích.
+**Both sides must produce compatible tokens.** If the index stores `notebook` while the query only produces `laptop`, postings will not match even though the two words are close in meaning. Conversely, index and search analyzers do not have to be identical: search-time synonyms are an intentional case where they differ.
 
-## 5. Cấu hình mapping cho hai analyzer riêng
+## 5. Mapping Configuration for Two Separate Analyzers
 
-Ta xây dựng một index thực hành `text_analysis_demo`:
+Let's build a practice index `text_analysis_demo`:
 
-- Index analyzer chỉ tách token và chuyển về chữ thường.
-- Search analyzer làm tương tự, sau đó dùng `synonym_graph` để mở rộng `laptop` và `notebook`.
-- Search quote analyzer giữ cách phân tích cơ bản cho chuỗi được đặt trong dấu nháy kép của `query_string`.
-- Mã SKU vẫn là `keyword` để tra đúng mã.
+- The index analyzer only tokenizes and lowercases.
+- The search analyzer does the same, then uses `synonym_graph` to expand `laptop` and `notebook`.
+- The search quote analyzer keeps basic analysis for strings enclosed in double quotes inside `query_string`.
+- The SKU code remains `keyword` for exact code lookup.
 
-### 5.1. Tạo index
+### 5.1. Creating the Index
 
 ```http
 PUT /text_analysis_demo
@@ -263,19 +263,19 @@ PUT /text_analysis_demo
 }
 ```
 
-Đây là ví dụ trong Elasticsearch hỗ trợ `synonym_graph` và khai báo analyzer tùy chỉnh. Trong bài, quy tắc chỉ có một cặp từ một token nên dễ quan sát. Với tập từ đồng nghĩa lớn, một hệ thống thực tế có thể dùng cơ chế quản lý synonym set phù hợp phiên bản và triển khai.
+This is an example in Elasticsearch supporting `synonym_graph` and custom analyzer declarations. In this lesson, the rule has only a single-token word pair so it is easy to observe. With large synonym sets, real-world systems can use a synonym set management mechanism appropriate to their version and deployment.
 
-**Vai trò của ba thuộc tính:**
+**Role of the three properties:**
 
-| Thuộc tính | Sử dụng |
+| Property | Usage |
 |---|---|
-| `analyzer` | Chỉ định analyzer dùng **khi lập chỉ mục** trường `text`, đồng thời là mặc định cho search nếu không cấu hình override. |
-| `search_analyzer` | Override analyzer dùng cho **truy vấn toàn văn** trên trường đó. |
-| `search_quote_analyzer` | Override riêng cho **văn bản trích dẫn** ở các truy vấn có ngữ nghĩa quote, đặc biệt `query_string` với dấu nháy kép. |
+| `analyzer` | Specifies the analyzer used **when indexing** the `text` field, and also serves as the search default if no override is configured. |
+| `search_analyzer` | Overrides the analyzer used for **full-text queries** on that field. |
+| `search_quote_analyzer` | Separate override for **quoted text** in queries with quote semantics, especially `query_string` with double quotes. |
 
-`search_quote_analyzer` không nên được hiểu là “mọi truy vấn `match_phrase` luôn chạy một analyzer khác”: mỗi loại truy vấn có cách dùng analyzer và ngữ nghĩa riêng. Trong thực hành dưới đây, ta dùng `query_string` để quan sát rõ sự khác biệt.
+`search_quote_analyzer` should not be misunderstood as "every `match_phrase` query always runs a different analyzer": each query type has its own analyzer usage and semantics. In the exercises below, we use `query_string` to clearly observe the difference.
 
-### 5.2. Index ba document
+### 5.2. Indexing Three Documents
 
 ```http
 PUT /text_analysis_demo/_doc/1
@@ -308,13 +308,13 @@ PUT /text_analysis_demo/_doc/3
 POST /text_analysis_demo/_refresh
 ```
 
-`_refresh` cuối cùng chỉ phục vụ việc nhìn thấy document ngay trong bài thực hành. Elasticsearch có cơ chế tìm kiếm gần thời gian thực (*near real-time*); trên hệ thống nhiều ghi, không nên tự động refresh sau từng document vì có chi phí về segment và searcher.
+The final `_refresh` only serves to make the documents immediately visible in the lab. Elasticsearch uses a *near real-time* search model; on write-heavy systems, you should not automatically refresh after every document because of segment and searcher overhead.
 
-## 6. Kiểm chứng bằng Analyze API
+## 6. Verification with the Analyze API
 
-Không cần đoán analyzer đã làm gì. API `_analyze` cho phép quan sát token và các thông tin như vị trí/offset.
+There is no need to guess what an analyzer did. The `_analyze` API lets you observe tokens along with details such as position and offset.
 
-### 6.1. Quan sát index analyzer
+### 6.1. Inspecting the Index Analyzer
 
 ```http
 POST /text_analysis_demo/_analyze
@@ -324,7 +324,7 @@ POST /text_analysis_demo/_analyze
 }
 ```
 
-Với analyzer mẫu, các token kỳ vọng là:
+With the sample analyzer, the expected tokens are:
 
 ```text
 notebook
@@ -333,9 +333,9 @@ sinh
 viên
 ```
 
-Ví dụ minh họa này dùng `standard` tokenizer và `lowercase` filter, vì vậy chữ hoa ở đầu các từ được đưa về chữ thường. Vị trí và offset cần đọc trực tiếp trong response nếu dùng để phân tích phrase query hoặc highlighting.
+This illustrative example uses the `standard` tokenizer and `lowercase` filter, so uppercase initials are converted to lowercase. Positions and offsets should be read directly from the response if used to analyze phrase queries or highlighting.
 
-Có thể dùng `field` để yêu cầu index analyzer đang gắn trên một trường:
+You can use `field` to request the index analyzer attached to a field:
 
 ```http
 POST /text_analysis_demo/_analyze
@@ -345,9 +345,9 @@ POST /text_analysis_demo/_analyze
 }
 ```
 
-Đây là cách kiểm tra cấu hình phân tích gắn với `title` ở index time. Nếu cung cấp trực tiếp một analyzer cụ thể, hãy kiểm tra đúng nó thay vì suy ra từ tên field.
+This checks the analysis configuration bound to `title` at index time. If you pass a specific analyzer directly, verify that analyzer explicitly instead of inferring from the field name.
 
-### 6.2. Quan sát search analyzer
+### 6.2. Inspecting the Search Analyzer
 
 ```http
 POST /text_analysis_demo/_analyze
@@ -357,9 +357,9 @@ POST /text_analysis_demo/_analyze
 }
 ```
 
-Với quy tắc `"laptop, notebook"`, output dự kiến chứa các đường biểu diễn của hai từ tương đương, bao gồm `laptop` và `notebook`. Chúng có thể cùng vị trí logic; chi tiết thứ tự token, thuộc tính type/position length phụ thuộc bộ lọc và phiên bản. Mục tiêu là **quan sát sự mở rộng ở search time**, không dựa vào một đoạn output được hard-code.
+With the `"laptop, notebook"` rule, the output is expected to include paths representing both equivalent words, including `laptop` and `notebook`. They may share the same logical position; exact token ordering and `type`/`positionLength` attributes depend on the filter and version. The goal is to **observe search-time expansion**, not rely on a hard-coded output snippet.
 
-Đối chiếu với:
+Compare with:
 
 ```http
 POST /text_analysis_demo/_analyze
@@ -369,9 +369,9 @@ POST /text_analysis_demo/_analyze
 }
 ```
 
-Index analyzer không có synonym filter, nên chỉ tạo `laptop`. Nếu muốn kiểm tra `notebook`, chạy cùng hai analyzer trên văn bản `"notebook"`.
+The index analyzer has no synonym filter, so it only produces `laptop`. To inspect `notebook`, run both analyzers against the text `"notebook"`.
 
-### 6.3. Quan sát term đã index bằng Term Vectors API
+### 6.3. Inspecting Indexed Terms with the Term Vectors API
 
 ```http
 GET /text_analysis_demo/_termvectors/1
@@ -384,13 +384,13 @@ GET /text_analysis_demo/_termvectors/1
 }
 ```
 
-Response có thể cho thấy những term như `notebook`, `dành`, `cho`, `sinh`, `viên` được liên kết với document 1. Mặc định, term vectors **có thể được tính lại khi được yêu cầu** nếu field không lưu sẵn term vectors; không đồng nghĩa mapping đã bật lưu `term_vector` trên đĩa.
+The response can show that terms such as `notebook`, `dành`, `cho`, `sinh`, and `viên` are associated with document 1. By default, term vectors **can be computed on demand when requested** if the field does not store term vectors; this does not mean the mapping enabled storing `term_vector` on disk.
 
-Đây là điểm quan sát hữu ích: document 1 không cần có term `laptop` trong inverted index để được match query `laptop` **nếu query time tạo thêm nhánh `notebook`**.
+This is a useful observation: document 1 does not need the term `laptop` in the inverted index to match a `laptop` query **if query time adds a `notebook` branch**.
 
-## 7. Thực hành: truy vấn giống nhau nhưng phân tích khác nhau
+## 7. Hands-On: Same Query, Different Analysis
 
-### 7.1. `match` dùng search analyzer của trường
+### 7.1. `match` Uses the Field's Search Analyzer
 
 ```http
 GET /text_analysis_demo/_search
@@ -403,16 +403,16 @@ GET /text_analysis_demo/_search
 }
 ```
 
-Do `title.search_analyzer = catalog_search` và có synonym_graph, truy vấn `laptop` có thể khớp:
+Because `title.search_analyzer = catalog_search` and includes `synonym_graph`, the `laptop` query can match:
 
-- Document 2, vì `title` chứa term `laptop`.
-- Document 1, vì `title` chứa term `notebook` được search analyzer mở rộng từ `laptop`.
+- Document 2, because `title` contains the term `laptop`.
+- Document 1, because `title` contains the term `notebook`, expanded from `laptop` by the search analyzer.
 
-Document 3 không có hai term đó nên không được đưa vào kết quả theo truy vấn minh họa.
+Document 3 has neither term, so it is excluded by this illustrative query.
 
-**Không suy luận thứ tự hoặc điểm `_score` cố định**: relevance còn phụ thuộc BM25, thống kê term, cách viết synonym query, số document, boost và phiên bản. Việc mở rộng query thay đổi tập ứng viên và có thể thay đổi thứ hạng; phải đánh giá bằng bộ test nghiệp vụ.
+**Do not assume fixed ordering or `_score` values:** relevance also depends on BM25, term statistics, synonym query rewriting, document count, boosts, and version. Query expansion changes the candidate set and can change ranking; it must be evaluated with a business test suite.
 
-### 7.2. `term` không phân tích văn bản truy vấn như `match`
+### 7.2. `term` Does Not Analyze Query Text Like `match`
 
 ```http
 GET /text_analysis_demo/_search
@@ -425,11 +425,11 @@ GET /text_analysis_demo/_search
 }
 ```
 
-Với index analyzer mẫu đã lưu token `laptop` cho document 2 và `notebook` cho document 1, truy vấn `term` này chỉ khớp document 2. `term` tìm theo term đầu vào thay vì đi qua search analyzer để mở rộng synonym.
+With the sample index analyzer having stored `laptop` for document 2 and `notebook` for document 1, this `term` query matches only document 2. `term` searches for the exact input term rather than passing through the search analyzer to expand synonyms.
 
-Nếu đổi truy vấn thành `"Laptop"` với chữ hoa, nó có thể không khớp do token trong inverted index đã lowercase. Đây là lý do thông thường không nên dùng `term` để tìm câu/từ tự nhiên trên trường `text`, dù đôi khi nó phù hợp cho một kiểm tra term kỹ thuật có chủ đích.
+If you change the query to `"Laptop"` with an uppercase letter, it may fail to match because tokens in the inverted index were lowercased. This is why `term` should generally not be used to search natural-language words or sentences on a `text` field, though it is occasionally appropriate for an intentional technical term check.
 
-### 7.3. Truy vấn quoted phrase với `query_string`
+### 7.3. Quoted Phrase Query with `query_string`
 
 ```http
 GET /text_analysis_demo/_search
@@ -443,9 +443,9 @@ GET /text_analysis_demo/_search
 }
 ```
 
-Đoạn này đưa chữ `laptop` vào **dấu nháy kép của ngôn ngữ truy vấn `query_string`**. Khi `search_quote_analyzer = catalog_index` được dùng cho phần quoted text, từ đồng nghĩa không mở rộng; truy vấn quoted `"laptop"` dự kiến khớp document 2, không khớp document 1 thông qua synonym.
+This wraps the word `laptop` in **double quotes of the `query_string` query language**. When `search_quote_analyzer = catalog_index` is used for the quoted text portion, synonyms do not expand; the quoted `"laptop"` query is expected to match document 2 and not match document 1 via synonyms.
 
-Đối chiếu với:
+Compare with:
 
 ```http
 GET /text_analysis_demo/_search
@@ -459,11 +459,11 @@ GET /text_analysis_demo/_search
 }
 ```
 
-Ở truy vấn không quote, search analyzer áp dụng quy tắc synonym, nên có thể trả cả hai document. Ví dụ cho thấy sự khác biệt giữa **ngữ nghĩa quote** và **mở rộng query**; nó không chứng minh rằng mọi nơi có dấu nháy đều tự động bỏ synonym.
+In the unquoted query, the search analyzer applies synonym rules, so it can return both documents. The example illustrates the difference between **quote semantics** and **query expansion**; it does not prove that quotes everywhere automatically disable synonyms.
 
-**Cẩn thận:** `query_string` có cú pháp riêng, gồm ký tự điều khiển và toán tử. Với đầu vào tự do của người dùng, thường ưu tiên `match`/`multi_match` hoặc một cấu trúc query được ứng dụng xây dựng, thay vì ghép chuỗi đầu vào chưa được xử lý vào biểu thức `query_string`.
+**Caution:** `query_string` has its own syntax, including control characters and operators. For free-form user input, prefer `match`/`multi_match` or an application-constructed query structure rather than interpolating unsanitized user strings into a `query_string` expression.
 
-### 7.4. `match_phrase` dùng vị trí token
+### 7.4. `match_phrase` Uses Token Positions
 
 ```http
 GET /text_analysis_demo/_search
@@ -476,13 +476,13 @@ GET /text_analysis_demo/_search
 }
 ```
 
-Cả hai mô tả document 1 và 2 đều có cụm `máy tính`. Với analyzer mẫu, các token liên tiếp của cụm này có vị trí phù hợp nên `match_phrase` có thể khớp.
+Both document 1 and document 2 descriptions contain the phrase `máy tính`. With the sample analyzer, consecutive tokens of this phrase have matching positions, so `match_phrase` can match.
 
-`match_phrase` là đối sánh **vị trí token sau phân tích**, không phải phép so sánh toàn bộ chuỗi ký tự hoặc byte. Khi thay đổi tokenizer, stop filter, synonym_graph hoặc tham số `slop`, ý nghĩa và tập kết quả phrase query có thể thay đổi. Với trường yêu cầu khớp nguyên giá trị, cân nhắc `keyword`/multi-field.
+`match_phrase` matches **token positions after analysis**, not a full-string character or byte comparison. When changing the tokenizer, stop filter, `synonym_graph`, or `slop` parameter, the meaning and result set of a phrase query can change. For fields requiring verbatim matching, consider `keyword` or a multi-field.
 
-### 7.5. `operator`, `minimum_should_match` và zero terms
+### 7.5. `operator`, `minimum_should_match`, and Zero Terms
 
-Một truy vấn `match` với nhiều token thường dùng ngữ nghĩa OR mặc định, ví dụ:
+A multi-token `match` query usually uses OR semantics by default, for example:
 
 ```http
 GET /text_analysis_demo/_search
@@ -498,73 +498,73 @@ GET /text_analysis_demo/_search
 }
 ```
 
-`operator: "and"` yêu cầu các thành phần truy vấn phù hợp sau quá trình phân tích; `minimum_should_match` cho phép cấu hình ngưỡng với những kiểu query tương thích. Khi có synonym graph, biểu thức cuối cùng có thể gồm nhiều nhánh đồng nghĩa, vì vậy cách hiểu “AND từng từ thô trong input” không đủ.
+`operator: "and"` requires the analyzed query components to match; `minimum_should_match` lets you configure a threshold on compatible query types. When a synonym graph is present, the final expression may contain multiple synonym branches, so thinking in terms of "AND every raw input word" is insufficient.
 
-Nếu analyzer loại bỏ tất cả token (ví dụ do stopword), `match` mặc định có thể không trả tài liệu nào. Tùy nghiệp vụ có thể cấu hình `zero_terms_query`, nhưng **`zero_terms_query: "all"` có thể biến truy vấn thành match-all**, rất dễ gây bất ngờ và tốn tài nguyên nếu dùng tùy tiện.
+If the analyzer removes all tokens (for example, due to stop words), `match` defaults to returning no documents. Depending on business requirements, you can configure `zero_terms_query`, but **`zero_terms_query: "all"` can turn a query into match-all**, which can easily cause surprises and consume excessive resources if used carelessly.
 
-## 8. Synonyms ở index time và search time
+## 8. Synonyms at Index Time vs. Search Time
 
-Từ đồng nghĩa là ví dụ rõ nhất cho việc index analyzer và search analyzer khác nhau.
+Synonyms are the clearest example of why index analyzers and search analyzers differ.
 
-### 8.1. Index-time synonyms
+### 8.1. Index-Time Synonyms
 
-Nếu mở rộng từ đồng nghĩa **khi lập chỉ mục**, document có `notebook` có thể sinh cả `notebook` lẫn `laptop` để ghi vào inverted index, tùy cấu hình filter và kiểu synonym.
+If synonyms are expanded **at index time**, a document containing `notebook` may emit both `notebook` and `laptop` into the inverted index, depending on filter configuration and synonym type.
 
-Ưu điểm:
+Pros:
 
-- Query time có thể đơn giản hơn cho một số loại từ đồng nghĩa.
-- Có thể phù hợp nếu quy tắc ổn định và muốn tính toán một phần mở rộng khi ingest.
+- Query time can be simpler for certain types of synonyms.
+- May fit when rules are stable and you want to precompute some expansion during ingestion.
 
-Nhược điểm:
+Cons:
 
-- Khi thêm hoặc sửa cặp từ đồng nghĩa, **term cũ không tự thay đổi**; phải reindex dữ liệu bị ảnh hưởng.
-- Tăng số term/postings lưu trữ và có thể thay đổi tín hiệu scoring.
-- Đồng nghĩa nhiều từ dễ làm phức tạp positions/graph ở index time.
+- When adding or editing synonym pairs, **old terms do not automatically change**; affected data must be reindexed.
+- Increases stored terms/postings and can alter scoring signals.
+- Multi-word synonyms complicate positions and graphs at index time.
 
-### 8.2. Search-time synonyms
+### 8.2. Search-Time Synonyms
 
-Nếu mở rộng từ đồng nghĩa **khi tìm kiếm**, dữ liệu được index với token gốc; query được mở rộng để truy cập nhiều cách gọi tương đương.
+If synonyms are expanded **at search time**, data is indexed with the original tokens; the query is expanded to match equivalent expressions.
 
-Ưu điểm:
+Pros:
 
-- Không nhất thiết cần reindex document khi điều chỉnh cách viết truy vấn hoặc từ đồng nghĩa, nếu cơ chế cập nhật analyzer/search synonym được cấu hình và triển khai phù hợp.
-- Có thể tách các quy tắc phục vụ từng chức năng tìm kiếm hoặc từng nhóm người dùng.
-- `synonym_graph` hỗ trợ biểu diễn đồng nghĩa nhiều token ở search time tốt hơn bộ lọc đồng nghĩa không nhận thức graph.
+- Does not necessarily require reindexing documents when adjusting query rewriting or synonyms, provided analyzer/search synonym updates are properly configured and deployed.
+- Rules can be separated for different search features or user groups.
+- `synonym_graph` represents multi-token synonyms better at search time than non-graph-aware synonym filters.
 
-Nhược điểm:
+Cons:
 
-- Query có thể mở rộng thành nhiều nhánh, tốn tài nguyên, làm tăng recall nhưng cũng có thể giảm precision.
-- Một đồng nghĩa quá rộng như “điện thoại = thiết bị” có thể đưa vào nhiều kết quả không mong muốn.
-- Cần kiểm thử scoring và các kiểu query: match, phrase, query_string, autocomplete.
+- Queries can expand into many branches, consuming resources, increasing recall, and potentially reducing precision.
+- Overly broad synonyms like "phone = device" can pull in unwanted results.
+- Requires testing scoring and query types: match, phrase, query_string, autocomplete.
 
-### 8.3. Vì sao `synonym_graph` thường đặt ở search analyzer?
+### 8.3. Why Is `synonym_graph` Usually Placed in the Search Analyzer?
 
-Đồng nghĩa có thể là cụm nhiều từ, chẳng hạn trong ngữ cảnh một ứng dụng bán hàng:
+Synonyms can be multi-word phrases, such as in an e-commerce context:
 
 ```text
 fast charger <=> quick charger
 ```
 
-Hai cụm gồm nhiều token. Một analyzer cần biểu diễn được **các đường đi hợp lệ qua vị trí token**, thay vì chỉ coi mỗi từ là một phần tử độc lập. `synonym_graph` phục vụ loại biểu diễn này ở search time. Không nên đưa `synonym_graph` trực tiếp vào index analyzer và mặc định rằng token graph được Lucene lưu nguyên vẹn để phrase query vận hành như lúc phân tích.
+Both phrases contain multiple tokens. An analyzer must represent **valid paths across token positions** rather than treating each word as an independent item. `synonym_graph` serves this representation at search time. Do not put `synonym_graph` directly into an index analyzer and assume Lucene preserves the token graph intact so phrase queries behave the same as during analysis.
 
-Trong ví dụ của bài, `"laptop, notebook"` gồm từ đơn nên hành vi dễ thấy. Muốn mở rộng sang nhiều từ, hãy kiểm tra Analyze API với `explain` và thử query thực, đặc biệt với phrase và độ liên quan.
+In this lesson's example, `"laptop, notebook"` consists of single words so the behavior is easy to observe. To expand to multi-word phrases, test with the Analyze API using `explain` and run real queries, especially checking phrases and relevance.
 
-### 8.4. Thay đổi tập synonyms mà không phá chỉ mục
+### 8.4. Updating Synonym Sets Without Breaking the Index
 
-Có các cơ chế cấu hình synonyms bằng nội dung inline, file hoặc synonym set API tùy phiên bản/cách triển khai Elasticsearch. Một số cơ chế cho phép **reload search analyzers** hoặc cập nhật synonym set để quy tắc tìm kiếm có hiệu lực mà không reindex. Tuy nhiên:
+Synonyms can be configured inline, via file, or via the Synonym Set API depending on the Elasticsearch version and deployment. Some mechanisms allow **reloading search analyzers** or updating a synonym set so new search rules take effect without reindexing. However:
 
-- Không phải mọi analyzer/filter đều reloadable.
-- Cách đặt synonym filter và cấu hình `updateable`/synonym set khác nhau theo phiên bản.
-- Một quy tắc synonym không hợp lệ có thể làm analyzer hoặc index không khởi tạo như mong muốn; cần validate, triển khai và rollback.
-- Cập nhật synonyms ở search time không thay thế việc reindex nếu **index analyzer đã sinh sai term** hoặc cần thay cách xử lý văn bản gốc.
+- Not all analyzers/filters are reloadable.
+- How synonym filters are configured and how `updateable`/synonym sets work vary by version.
+- An invalid synonym rule can prevent an analyzer or index from initializing as intended; validation, rollout, and rollback are required.
+- Updating search-time synonyms does not replace reindexing if **the index analyzer generated the wrong terms** or source-text processing must change.
 
-Với môi trường production, hãy quản lý phiên bản bộ từ đồng nghĩa, bộ truy vấn đánh giá kết quả và kế hoạch khôi phục cấu hình trước khi triển khai.
+In production, version-control your synonym sets, maintain an evaluation query suite, and prepare a configuration rollback plan before deployment.
 
-## 9. Tiếng Việt: tách từ, dấu và cách viết
+## 9. Vietnamese: Word Segmentation, Diacritics, and Orthography
 
-Tiếng Việt có đặc trưng nhiều từ gồm nhiều âm tiết cách nhau bằng dấu cách, ví dụ **“điện thoại”**, **“máy tính”**, **“công nghệ thông tin”**. Một tokenizer dựa trên dấu cách hoặc quy tắc tổng quát có thể coi các âm tiết là các token riêng, chưa biểu diễn đầy đủ ranh giới từ theo ngữ nghĩa tiếng Việt.
+Vietnamese is characterized by many multi-syllable words separated by spaces, such as **"điện thoại"**, **"máy tính"**, and **"công nghệ thông tin"**. A tokenizer based on spaces or general rules may treat syllables as separate tokens without fully capturing Vietnamese semantic word boundaries.
 
-Ví dụ thử analyzer mặc định:
+Example testing the default analyzer:
 
 ```http
 POST /text_analysis_demo/_analyze
@@ -574,41 +574,41 @@ POST /text_analysis_demo/_analyze
 }
 ```
 
-Trong analyzer mẫu, các token thường tương ứng các âm tiết như `điện`, `thoại`, `thông`, `minh`, `máy`, `tính`, `xách`, `tay`. Điều đó vẫn có thể phục vụ nhiều truy vấn, nhưng cũng có thể tạo false positive hoặc giảm chất lượng scoring khi người dùng mong muốn tìm theo *từ ghép*.
+In the sample analyzer, tokens usually correspond to syllables such as `điện`, `thoại`, `thông`, `minh`, `máy`, `tính`, `xách`, and `tay`. That can still serve many queries, but it can also create false positives or reduce scoring quality when users expect to search by *compound words*.
 
-### 9.1. Không mặc định bỏ dấu là luôn tốt
+### 9.1. Do Not Assume Stripping Diacritics Is Always Good
 
-`asciifolding` có thể chuẩn hóa nhiều ký tự có dấu thành dạng Latin không dấu. Nó hữu ích nếu người dùng thường gõ không dấu, nhưng có thể làm nhập nhằng:
+`asciifolding` can normalize many accented characters to unaccented Latin equivalents. It is helpful when users frequently type without diacritics, but it can introduce ambiguity:
 
-- `ma`, `má`, `mã` có thể liên hệ tới những nghĩa khác nhau.
-- Tên người, tên thương hiệu và địa danh có thể cần giữ dấu.
-- Một số ký tự hoặc quy tắc biến đổi cần được kiểm chứng bằng `_analyze` thay vì giả định chỉ cần bật filter là mọi trường hợp tiếng Việt đều đúng.
+- `ma`, `má`, `mã` correspond to completely different meanings.
+- Personal names, brand names, and place names may need diacritics preserved.
+- Specific characters or transformation rules must be verified with `_analyze` rather than assuming enabling a filter makes all Vietnamese cases work.
 
-Một hướng thiết kế là giữ **trường chính có dấu** để ranking chính xác, đồng thời lập thêm **multi-field** hoặc dùng một nhánh truy vấn có chuẩn hóa dành cho tìm không dấu. Khi đó phải đánh giá precision/recall của hai nhánh và cân nhắc boost, tránh làm trường không dấu lấn át kết quả đúng chính tả.
+One design direction is keeping a **primary accented field** for accurate ranking while adding a **multi-field** or normalized query branch for unaccented search. When doing so, evaluate precision/recall of both branches and tune boosts so the unaccented field does not overpower exact spelling matches.
 
-### 9.2. Từ đồng nghĩa trong ngữ cảnh tiếng Việt
+### 9.2. Synonyms in a Vietnamese Context
 
-Ví dụ “điện thoại” và “smartphone” có thể gần nghĩa trong một số danh mục, nhưng không phải mọi nơi. Một ứng dụng thương mại cần xác định phạm vi synonym theo loại hàng, ngữ cảnh và ý định tìm kiếm. Nếu một synonym áp dụng cho mọi trường, nó có thể làm kết quả sai khi tìm SKU, thương hiệu hoặc tên kỹ thuật.
+For example, "điện thoại" and "smartphone" may be near-synonyms in certain categories, though not everywhere. A commerce application must scope synonyms by product category, context, and search intent. If a synonym applies across all fields, it can corrupt searches for SKUs, brands, or technical names.
 
-Một bộ test tiếng Việt tối thiểu nên bao gồm:
+A minimal Vietnamese test suite should include:
 
-| Nhóm | Ví dụ query | Điều cần quan sát |
+| Group | Example Queries | What to Observe |
 |---|---|---|
-| Có dấu / không dấu | `dien thoai`, `điện thoại` | Recall và precision |
-| Từ ghép | `máy tính xách tay` | Tách token và phrase |
-| Viết hoa / thường | `GALAXY`, `Galaxy` | Lowercase và tên riêng |
-| Đồng nghĩa | `laptop`, `notebook` | Mở rộng hợp lý |
-| Từ ngắn/stopword | `cho`, `của` | Query có bị loại hết token không? |
-| Dấu câu | `USB-C`, `S24/256GB` | Tách mã và ký hiệu kỹ thuật |
-| Sai chính tả | `laptpo` | Cần fuzzy hay gợi ý sửa lỗi riêng |
+| Accented / unaccented | `dien thoai`, `điện thoại` | Recall and precision |
+| Compound words | `máy tính xách tay` | Token splitting and phrases |
+| Uppercase / lowercase | `GALAXY`, `Galaxy` | Lowercasing and proper nouns |
+| Synonyms | `laptop`, `notebook` | Reasonable expansion |
+| Short words / stop words | `cho`, `của` | Are all query tokens stripped? |
+| Punctuation | `USB-C`, `S24/256GB` | Splitting of technical codes and symbols |
+| Typos | `laptpo` | Requires fuzzy matching or dedicated spell suggestion |
 
-**Analyzer không phải mô hình hiểu ngữ nghĩa đầy đủ.** Nếu cần tìm tài liệu diễn đạt khác từ vựng nhưng cùng ý nghĩa, có thể tìm hiểu lexical search kết hợp semantic/vector search; hai kỹ thuật có vai trò bổ sung.
+**An analyzer is not a full semantic understanding model.** If you need to retrieve documents phrased with different vocabulary but the same meaning, explore combining lexical search with semantic/vector search; the two techniques play complementary roles.
 
-## 10. Normalizer cho `keyword`: khác analyzer cho `text`
+## 10. Normalizers for `keyword` vs. Analyzers for `text`
 
-Một trường `keyword` giữ nguyên giá trị để đối sánh và gom nhóm theo giá trị. Đối với các yêu cầu chuẩn hóa chữ hoa/thường nhưng vẫn giữ **một token**, dùng **normalizer** thay vì full-text analyzer.
+A `keyword` field keeps the value intact for matching and grouping by value. For requirements such as case normalization while still keeping **a single token**, use a **normalizer** instead of a full-text analyzer.
 
-Ví dụ một index riêng:
+Example in a separate index:
 
 ```http
 PUT /keyword_normalizer_demo
@@ -648,25 +648,25 @@ GET /keyword_normalizer_demo/_search
 }
 ```
 
-Với normalizer lowercase, `lt-001` có thể khớp `LT-001` do quy tắc chuẩn hóa của trường. Normalizer hoạt động với giá trị nguyên khối kiểu `keyword` và có giới hạn để kết quả vẫn là **một token**, trong khi analyzer của `text` có thể tạo nhiều token.
+With the lowercase normalizer, `lt-001` can match `LT-001` according to the field's normalization rule. A normalizer operates on monolithic `keyword` values and is restricted so the output remains **a single token**, whereas a `text` analyzer can produce multiple tokens.
 
-Trường con `title.raw` ở ví dụ phần 5 vẫn là `keyword` **không khai báo normalizer**; nó dùng để khớp nguyên giá trị hoặc sort. Không nên kỳ vọng truy vấn trên `title.raw` tự dùng synonym của `title`.
+The `title.raw` subfield in section 5 remains a `keyword` **without a normalizer**; it is used for verbatim matching or sorting. Do not expect queries on `title.raw` to automatically use `title`'s synonyms.
 
-## 11. Stopwords, phrase positions và thứ tự filter
+## 11. Stop Words, Phrase Positions, and Filter Order
 
-Thêm hoặc bỏ token không phải chỉnh sửa vô hại. Ví dụ một analyzer có filter loại bỏ từ phổ biến, và câu `"điện thoại cho sinh viên"` được biến thành dãy token ngắn hơn.
+Adding or removing tokens is not a harmless edit. Suppose an analyzer has a filter that removes common words, turning `"điện thoại cho sinh viên"` into a shorter token sequence.
 
-Nếu stop filter bỏ `cho`, cần xem **position increments**: từ còn lại có thể giữ thông tin khoảng trống vị trí. Điều này ảnh hưởng `match_phrase`, `slop` và nhận diện cụm chính xác. Việc loại stopword ở index time và không loại ở search time (hoặc ngược lại) có thể làm truy vấn phrase cho kết quả khó hiểu.
+If a stop filter removes `cho`, watch **position increments**: the remaining words may retain position gap information. This affects `match_phrase`, `slop`, and exact phrase matching. Removing stop words at index time while keeping them at search time (or vice versa) can cause phrase queries to behave confusingly.
 
-Một số nguyên tắc:
+Some guidelines:
 
-- Dùng stopwords theo **ngôn ngữ và ngữ cảnh**; không lấy nguyên danh sách tiếng Anh áp dụng cho mọi nội dung tiếng Việt.
-- Cấu hình filter theo **đúng thứ tự** vì bước trước ảnh hưởng token đầu vào của bước sau. Ví dụ quy tắc synonym dùng chữ thường cần tương thích với lowercase filter.
-- Với synonym nhiều từ và stopword, kiểm tra kết quả graph; loại bỏ một thành phần trong cụm có thể làm quy tắc synonym thay đổi.
-- Giữ một bộ test cho các câu có dấu câu, tên riêng và query chỉ gồm stopword.
-- Với autocomplete hoặc edge n-gram, thường tách analyzer lập chỉ mục và tìm kiếm để query không bị cắt thành nhiều tiền tố một cách không cần thiết.
+- Use stop words tailored to **language and context**; do not take an English stop-word list as-is and apply it to all Vietnamese content.
+- Configure filters in the **right order**, because earlier steps determine the input tokens for later steps. For example, lowercase synonym rules must align with a lowercase filter.
+- With multi-word synonyms and stop words, inspect the resulting graph; dropping a component inside a phrase can alter how synonym rules apply.
+- Maintain a test set for queries with punctuation, proper nouns, and stop-word-only queries.
+- With autocomplete or edge n-grams, typically separate index and search analyzers so queries are not unnecessarily chopped into many prefixes.
 
-Ví dụ thử nhanh:
+Quick test example:
 
 ```http
 POST /_analyze
@@ -677,60 +677,60 @@ POST /_analyze
 }
 ```
 
-Ví dụ trên dùng stop filter mặc định phù hợp để quan sát cơ chế, **không dùng làm quy tắc tiếng Việt**. Hãy xem token và vị trí thực tế trong response để hiểu từ nào bị loại. Việc đổi analyzer có thể cải thiện một nhóm query nhưng làm hỏng nhóm khác; chỉ nên thay dựa trên đánh giá.
+This example uses the default stop filter, suitable for observing the mechanism—**do not use it as a Vietnamese rule**. Inspect the actual tokens and positions in the response to see which words were removed. Changing an analyzer can improve one group of queries while breaking another; only make changes based on evaluation.
 
-## 12. Analyzer và relevance scoring liên hệ ra sao?
+## 12. How Do Analyzers Relate to Relevance Scoring?
 
-Elasticsearch thường dùng **BM25** để xếp hạng kết quả tìm kiếm từ vựng trên trường `text`. Analyzer ảnh hưởng tập term được lưu và term dùng khi truy vấn; từ đó tác động đến:
+Elasticsearch typically uses **BM25** to rank lexical search results on `text` fields. Analyzers determine the set of stored terms and the terms used during querying, thereby affecting:
 
-1. **Recall:** truy vấn có tìm được những document liên quan hay không?
-2. **Precision:** trong những document được tìm, có bao nhiêu kết quả thực sự đúng?
-3. **Term frequency/field length:** tokenization và việc thêm/bớt token có thể thay đổi tín hiệu BM25.
-4. **Document frequency:** mở rộng synonyms hoặc gộp nhiều cách viết có thể thay đổi độ phổ biến của term.
-5. **Phrase proximity:** vị trí token và synonym graph ảnh hưởng việc khớp cụm.
+1. **Recall:** Does the query find the relevant documents?
+2. **Precision:** Among the retrieved documents, how many are truly accurate?
+3. **Term frequency / field length:** Tokenization and adding/removing tokens can change BM25 signals.
+4. **Document frequency:** Expanding synonyms or merging spelling variants can change term prevalence.
+5. **Phrase proximity:** Token positions and synonym graphs affect phrase matching.
 
-Nếu bổ sung synonym rộng hơn, có thể tăng recall nhưng cũng đưa thêm document ít liên quan. Một tìm kiếm **khớp nhiều hơn** chưa chắc **tốt hơn**. Cần đo chất lượng ranking bằng tập query có kỳ vọng rõ ràng, ví dụ:
+Adding broader synonyms can increase recall but also pull in less relevant documents. A search that **matches more** is not necessarily **better**. Measure ranking quality using a query suite with clear expectations, such as:
 
-| Query | Kỳ vọng tối thiểu | Nguy cơ |
+| Query | Minimum Expectation | Risk |
 |---|---|---|
-| `laptop` | Tìm sản phẩm có `laptop` hoặc `notebook` | Synonym quá rộng kéo phụ kiện vào top |
-| `LT-001` | Đúng SKU | Chuỗi bị tách hoặc case làm mất exact match |
-| `tai nghe không dây` | Ưu tiên sản phẩm đúng loại | Bỏ stopword hoặc phrase sai làm match rộng |
-| `máy tính xách tay` | Có kết quả thực sự liên quan | Token hóa âm tiết tạo false positive |
-| `"laptop"` trong query_string | Áp dụng chính sách quoted text rõ ràng | Người dùng nghĩ quote nghĩa là exact string tuyệt đối |
+| `laptop` | Finds products with `laptop` or `notebook` | Overly broad synonyms pull accessories into top results |
+| `LT-001` | Exact SKU | String splitting or case breaks exact match |
+| `tai nghe không dây` | Prioritizes the right product category | Stop word removal or wrong phrase behavior broadens matches |
+| `máy tính xách tay` | Returns genuinely relevant results | Syllable tokenization creates false positives |
+| `"laptop"` in `query_string` | Applies clear quoted-text policy | Users assume quotes mean absolute exact byte matching |
 
-Khi thay analyzer, ghi nhận tập hits, thứ tự kết quả, điểm tương đối và các query có thể bị suy giảm. Có thể dùng `_explain`/`explain: true` để phân tích một hit, nhưng không nên lấy score tuyệt đối làm tiêu chí duy nhất giữa các tập index hoặc cấu hình khác nhau.
+When changing an analyzer, record the hit set, result ordering, relative scores, and any degraded queries. You can use `_explain`/`explain: true` to inspect a hit, but do not treat raw absolute scores as the sole metric across different indexes or configurations.
 
-## 13. Thay analyzer trên index đã có dữ liệu
+## 13. Changing an Analyzer on an Index That Already Has Data
 
-Đây là chỗ cần phân biệt rõ: **thay cách phân tích truy vấn** và **thay token đã được lập chỉ mục** không giống nhau.
+Here a clear distinction is needed: **changing how queries are analyzed** and **changing already-indexed tokens** are not the same.
 
-### 13.1. Thay index analyzer thường cần tạo index mới/reindex
+### 13.1. Changing the Index Analyzer Usually Requires a New Index and Reindexing
 
-Nếu index đã lưu token theo `catalog_index`, thay mapping/analyzer mong muốn cho trường `title` không biến đổi các postings đã tồn tại. Với thay đổi index analyzer thực chất, quy trình an toàn thường là:
+If an index already stored tokens using `catalog_index`, changing the `title` field's desired mapping/analyzer does not transform existing postings. For substantive index-analyzer changes, the safe procedure is usually:
 
-1. Tạo **index phiên bản mới** với analyzer/mapping mục tiêu.
-2. Index lại dữ liệu từ nguồn chuẩn hoặc `_reindex` nếu nguồn có `_source` đầy đủ và logic phù hợp.
-3. Kiểm tra số document, analyzer, kết quả tìm kiếm và regression queries.
-4. Đồng bộ dữ liệu phát sinh trong lúc chuyển đổi.
-5. Chuyển **alias** ứng dụng sang index mới, giữ khả năng rollback.
+1. Create a **new-version index** with the target analyzers and mappings.
+2. Reindex data from the canonical source, or use `_reindex` if `_source` is complete and logic permits.
+3. Verify document counts, analyzers, search results, and regression queries.
+4. Sync any changes occurring during the transition.
+5. Switch the application **alias** to the new index while keeping rollback capability.
 
-### 13.2. Thay search analyzer có thể linh hoạt hơn
+### 13.2. Changing the Search Analyzer Can Be More Flexible
 
-Một số thay đổi `search_analyzer` của field hiện có có thể thực hiện bằng **Update Mapping API** khi analyzer được tham chiếu đã tồn tại và các quy tắc cập nhật mapping cho phép. Một số search-time synonym mechanism có khả năng reload/update theo phiên bản.
+Some `search_analyzer` changes on an existing field can be applied via the **Update Mapping API** when the referenced analyzer already exists and mapping update rules allow it. Certain search-time synonym mechanisms support reloading/updating depending on the version.
 
-Nhưng:
+However:
 
-- Đổi `search_analyzer` không tạo lại index term cũ.
-- Thêm một analyzer mới hoặc sửa một số analyzer/filter setting có thể bị giới hạn bởi trạng thái index và khả năng thay đổi settings.
-- Bộ lọc không reloadable không tự cập nhật chỉ vì file cấu hình bên ngoài đổi.
-- Không nên thay đổi production trực tiếp nếu chưa có regression test và rollback.
+- Changing `search_analyzer` does not regenerate old indexed terms.
+- Adding a new analyzer or modifying certain analyzer/filter settings can be restricted by index state and setting mutability.
+- Non-reloadable filters do not automatically update just because an external file changed.
+- Do not change production directly without regression tests and rollback.
 
-**Nguyên tắc:** nếu muốn thay những term đã index, cần reindex. Nếu chỉ muốn thay cách diễn giải query, có thể xem xét chiến lược search analyzer/synonym linh hoạt, nhưng phải kiểm tra giới hạn phiên bản và triển khai.
+**Rule of thumb:** if you want to change already-indexed terms, reindex. If you only want to change how queries are interpreted, consider flexible search-analyzer/synonym strategies, while verifying version and deployment constraints.
 
-### 13.3. Ví dụ chuyển alias để thử analyzer mới
+### 13.3. Example: Switching an Alias to Test a New Analyzer
 
-Giả sử hệ thống hiện có `catalog-v1` và alias `catalog-search`. Khi cần thay analyzer, tạo `catalog-v2` với mapping mới, chuyển dữ liệu và kiểm tra trước khi đổi alias:
+Suppose the system currently has `catalog-v1` and alias `catalog-search`. When an analyzer change is needed, create `catalog-v2` with the new mapping, copy data, and verify before switching the alias:
 
 ```http
 POST /_reindex
@@ -744,9 +744,9 @@ POST /_reindex
 }
 ```
 
-Lệnh này **chỉ là bước sao chép document**, giả định cả hai index đã tồn tại và index đích có mapping/analyzer đúng. Nó không tự sao chép mapping/settings của index nguồn, không tự điều phối writer đang chạy và không giải quyết chênh lệch sự kiện trong lúc reindex.
+This command **is only the document copy step**, assuming both indexes already exist and the destination index has the right mapping and analyzers. It does not automatically copy the source index's mappings/settings, coordinate active writers, or resolve events occurring during reindexing.
 
-Sau khi kiểm thử và chốt dữ liệu, cập nhật alias trong một request:
+After testing and finalizing data, update the alias in a single request:
 
 ```http
 POST /_aliases
@@ -768,26 +768,26 @@ POST /_aliases
 }
 ```
 
-Trong môi trường thực, cần kiểm tra alias đã tồn tại, quyền, tính đầy đủ của dữ liệu, các ứng dụng dùng concrete index, và kế hoạch rollback. **Không xóa `catalog-v1` ngay** nếu còn cần đối chiếu hoặc khôi phục.
+In real environments, verify the existing alias, permissions, data completeness, applications referencing concrete indexes, and the rollback plan. **Do not delete `catalog-v1` immediately** if you may still need it for comparison or recovery.
 
-## 14. Lỗi thường gặp và cách chẩn đoán
+## 14. Common Mistakes and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra/xử lý |
+| Symptom | Possible Cause | Check / Resolution |
 |---|---|---|
-`match` không tìm được từ đồng nghĩa | Search analyzer không mở rộng, hoặc index lưu term khác | Dùng `_analyze` cho cả hai analyzer; kiểm tra mapping |
-`term` trên `text` trả ít kết quả | Không chạy text analysis trên query input | Dùng `match` hoặc field `keyword` cho exact match |
-Tra SKU bị khớp quá rộng | Dùng field `text` hoặc synonym cho mã định danh | Dùng `keyword`/normalizer theo chính sách mã |
-Truy vấn phrase khớp sai | Token positions, stopword, graph/quote analyzer | Đọc position/position length và thử `match_phrase`/`query_string` |
-Query chỉ có stopword không có kết quả | Analyzer loại sạch token | Kiểm tra `_analyze` và hành vi `zero_terms_query` |
-Thay synonyms nhưng kết quả không đổi | Search analyzer chưa reload, hoặc synonyms nằm ở index time | Kiểm tra cơ chế update/reload và dữ liệu đã index |
-Tìm tiếng Việt không dấu kém | Không có chính sách chuẩn hóa dấu | Thử `_analyze`, multi-field/boost có đo kiểm |
-Từ ghép tiếng Việt bị tách lẻ | Tokenizer tổng quát không hiểu từ ghép | Đánh giá tokenizer/analyzer tiếng Việt và tập query test |
-Thay index analyzer nhưng tài liệu cũ vẫn khác | Token đã nằm trong postings trước đó | Tạo index mới và reindex |
-Kết quả relevance giảm sau mở rộng synonym | Synonym quá rộng, thay query graph/statistics | Chạy bộ đánh giá precision/recall, xét lại quy tắc |
-Query tăng độ trễ | Mở rộng nhiều nhánh term/phrase, quá nhiều clause | Profile query, giới hạn số quy tắc hợp lý |
-Không thể thay mapping analyzer trực tiếp | Ràng buộc field mapping/settings hiện có | Lập kế hoạch index mới và alias cutover |
+| `match` fails to find synonyms | Search analyzer does not expand, or index stores different terms | Run `_analyze` on both analyzers; check mapping |
+| `term` on `text` returns few results | Does not run text analysis on query input | Use `match` or a `keyword` field for exact matching |
+| SKU lookup matches too broadly | Using a `text` field or synonyms for an identifier | Use `keyword`/normalizer per code policy |
+| Phrase query matches incorrectly | Token positions, stop words, graph/quote analyzer | Inspect positions/`positionLength` and test `match_phrase`/`query_string` |
+| Stop-word-only query returns nothing | Analyzer stripped all tokens | Check `_analyze` and `zero_terms_query` behavior |
+| Updated synonyms but results unchanged | Search analyzer not reloaded, or synonyms are at index time | Check update/reload mechanism and indexed data |
+| Poor unaccented Vietnamese search | No diacritic normalization policy | Test `_analyze`, multi-field/boosts with measurement |
+| Vietnamese compound words split apart | General tokenizer does not recognize compound words | Evaluate Vietnamese tokenizer/analyzer and test query suite |
+| Changed index analyzer but old docs differ | Old tokens remain in prior postings | Create a new index and reindex |
+| Relevance drops after synonym expansion | Overly broad synonyms alter query graph/statistics | Run precision/recall evaluation and revise rules |
+| Increased query latency | Many term/phrase branches, too many clauses | Profile query, keep rule count reasonable |
+| Cannot update mapping analyzer in place | Constraints on existing field mappings/settings | Plan a new index and alias cutover |
 
-### 14.1. Bộ ba công cụ chẩn đoán
+### 14.1. Diagnostic Trio
 
 ```http
 GET /text_analysis_demo/_mapping
@@ -809,66 +809,66 @@ GET /text_analysis_demo/_search
 }
 ```
 
-**Mapping** cho biết field đang dùng analyzer nào; **Analyze API** cho biết query/document được tách thành token gì; **explain** giúp xem tại sao một document khớp và được tính điểm. Trong hệ thống lớn, dùng explain có chủ đích vì kết quả dài và có thêm chi phí; không bật tràn lan trong đường nóng production.
+**Mapping** tells you which analyzer a field uses; the **Analyze API** tells you how queries and documents are split into tokens; **explain** helps show why a document matched and how it was scored. In large systems, use explain selectively because responses are verbose and add overhead; do not enable it indiscriminately on hot production paths.
 
-## 15. Thực hành có kiểm chứng
+## 15. Guided Practice Exercises
 
-### Bài 1 — Quan sát hai thời điểm phân tích
+### Exercise 1 — Observing Both Analysis Moments
 
-**Yêu cầu:** với `text_analysis_demo`, chạy `_analyze` cho `catalog_index` và `catalog_search` trên hai chuỗi `laptop`, `notebook`. Ghi lại token, position và những chỗ phát sinh synonym.
+**Task:** Using `text_analysis_demo`, run `_analyze` for `catalog_index` and `catalog_search` on `"laptop"` and `"notebook"`. Record the tokens, positions, and where synonyms appear.
 
-**Kỳ vọng:** index analyzer chỉ lowercase và tách từ; search analyzer còn mở rộng tương đương `laptop/notebook`.
+**Expected:** The index analyzer only lowercases and tokenizes; the search analyzer also expands the `laptop`/`notebook` equivalence.
 
-### Bài 2 — So sánh `match`, `term` và quoted `query_string`
+### Exercise 2 — Comparing `match`, `term`, and Quoted `query_string`
 
-**Yêu cầu:** tìm `laptop` ở `title` bằng ba truy vấn, ghi nhận danh sách `_id` và `_score` (nếu có). Giải thích tại sao document 1 được trả bởi full-text query mở rộng đồng nghĩa nhưng không bởi `term title=laptop`.
+**Task:** Search for `laptop` in `title` using all three queries, recording `_id` lists and `_score` (if present). Explain why document 1 is returned by the synonym-expanding full-text query but not by `term title=laptop`.
 
-**Kỳ vọng:** hiểu cách loại query và analyzer lựa chọn tokens; không dự đoán score bằng một hằng số.
+**Expected:** Understand how query type and analyzer select tokens; do not predict scores as constants.
 
-### Bài 3 — Thử phrase query
+### Exercise 3 — Testing Phrase Queries
 
-**Yêu cầu:** thử `match_phrase` trên `description` với `máy tính`, sau đó đổi thứ tự thành `tính máy` và thử với `slop` khác nhau. Dùng `_analyze` xem positions.
+**Task:** Try `match_phrase` on `description` with `máy tính`, then reverse the order to `tính máy` and experiment with different `slop` values. Use `_analyze` to inspect positions.
 
-**Kỳ vọng:** biết phrase query dựa trên vị trí token sau phân tích và các điều kiện khoảng cách.
+**Expected:** Understand that phrase queries depend on post-analysis token positions and distance constraints.
 
-### Bài 4 — Thiết kế tìm kiếm tiếng Việt không dấu
+### Exercise 4 — Designing Unaccented Vietnamese Search
 
-**Yêu cầu:** đề xuất cách tìm `điện thoại` khi người dùng nhập `dien thoai`, nhưng hạn chế nhầm lẫn đối với tên riêng hoặc từ khác nghĩa. Có thể dùng multi-field chuẩn hóa như một nhánh ranking riêng; so sánh phương án index-time và search-time normalization.
+**Task:** Propose how to find `điện thoại` when a user types `dien thoai`, while limiting confusion with proper nouns or words of different meaning. You can use a normalized multi-field as a separate ranking branch; compare index-time and search-time normalization options.
 
-**Kỳ vọng:** nêu được tác động lên precision, recall, scoring và yêu cầu reindex khi đổi term đã lưu.
+**Expected:** Explain the impact on precision, recall, scoring, and reindexing requirements when stored terms change.
 
-### Bài 5 — Synonym thay đổi theo thời gian
+### Exercise 5 — Synonyms Evolving Over Time
 
-**Yêu cầu:** thêm một cặp synonym kỹ thuật mới vào search analyzer ở **index test riêng/phiên bản mới** (hoặc cơ chế synonym set update nếu môi trường hỗ trợ). Kiểm tra document cũ có thể được tìm bằng từ mới không và trường hợp nào vẫn cần reindex.
+**Task:** Add a new technical synonym pair to the search analyzer in a **separate test index / new version** (or via a synonym set update mechanism if supported by your environment). Check whether old documents can be found using the new term and when reindexing is still required.
 
-**Kỳ vọng:** phân biệt khả năng cập nhật cách diễn giải query với việc thay đổi các term đã lập chỉ mục.
+**Expected:** Distinguish updating query interpretation from changing already-indexed terms.
 
-### Bài 6 — Tạo regression dataset
+### Exercise 6 — Building a Regression Dataset
 
-**Yêu cầu:** xây ít nhất 20 câu tìm kiếm thực tế chia thành nhóm tiếng Việt có dấu, không dấu, từ ghép, mã SKU, quote, đồng nghĩa và lỗi gõ. Với mỗi query, ghi danh sách top hits mong muốn và những kết quả bắt buộc loại trừ. Đánh giá lại trước/sau khi thay analyzer.
+**Task:** Create at least 20 realistic search queries divided into accented Vietnamese, unaccented Vietnamese, compound words, SKU codes, quoted queries, synonyms, and typos. For each query, record the expected top hits and results that must be excluded. Re-evaluate before and after analyzer changes.
 
-**Kỳ vọng:** quyết định thay analyzer dựa trên tập query có thể kiểm chứng thay vì một ví dụ duy nhất.
+**Expected:** Base analyzer changes on a verifiable query suite rather than a single example.
 
-## 16. Câu hỏi ôn tập
+## 16. Review Questions
 
-1. Index analyzer và search analyzer chạy vào thời điểm nào, đầu vào và đầu ra khác nhau ra sao?
-2. Thứ tự character filter, tokenizer, token filter có ý nghĩa gì?
-3. Vì sao `match` có thể tìm `notebook` khi người dùng nhập `laptop` nhưng `term` thì không?
-4. Field `text` khác `keyword` như thế nào trong việc phân tích và đối sánh?
-5. `analyzer`, `search_analyzer` và `search_quote_analyzer` giải quyết ba nhu cầu nào?
-6. Vì sao quoted query không nhất thiết có nghĩa khớp toàn bộ chuỗi byte?
-7. Vị trí token ảnh hưởng thế nào đến `match_phrase`?
-8. Tại sao `synonym_graph` phù hợp với search-time synonyms, đặc biệt khi có cụm nhiều từ?
-9. Tại sao thay synonym ở index time thường đòi reindex tài liệu cũ?
-10. Vì sao bỏ dấu tiếng Việt có thể vừa tăng recall vừa giảm precision?
-11. Với query chỉ gồm stopwords, tại sao `zero_terms_query: "all"` có thể nguy hiểm?
-12. Khi nào dùng normalizer cho `keyword` thay vì analyzer cho `text`?
-13. Analyzer ảnh hưởng BM25 và xếp hạng theo các cách nào?
-14. Bộ API nào giúp kiểm tra mapping, token và lý do match một hit?
-15. Vì sao đổi index analyzer của trường đã có dữ liệu cần kế hoạch index mới, reindex và alias cutover?
+1. When do the index analyzer and search analyzer run, and how do their inputs and outputs differ?
+2. What is the significance of the ordering of character filters, tokenizer, and token filters?
+3. Why can `match` find `notebook` when the user types `laptop`, whereas `term` cannot?
+4. How does a `text` field differ from a `keyword` field in analysis and matching?
+5. What three needs do `analyzer`, `search_analyzer`, and `search_quote_analyzer` address?
+6. Why does a quoted query not necessarily mean a full byte-string match?
+7. How do token positions affect `match_phrase`?
+8. Why is `synonym_graph` suitable for search-time synonyms, especially with multi-word phrases?
+9. Why does changing synonyms at index time usually require reindexing existing documents?
+10. Why can removing Vietnamese diacritics both increase recall and decrease precision?
+11. For a query consisting only of stop words, why can `zero_terms_query: "all"` be dangerous?
+12. When should you use a normalizer on `keyword` instead of an analyzer on `text`?
+13. In what ways do analyzers affect BM25 and ranking?
+14. Which APIs help inspect mappings, tokens, and why a hit matched?
+15. Why does changing the index analyzer of a field that already has data require planning a new index, reindexing, and an alias cutover?
 
-## 17. Ghi nhớ và hướng học tiếp
+## 17. Key Takeaways and Next Steps
 
-**Index time quyết định những term nào được ghi vào chỉ mục; search time quyết định văn bản truy vấn được biến thành những term hay token graph nào để tra cứu.** Chúng có thể dùng cùng analyzer nhưng cũng có thể khác có chủ đích, như trường hợp mở rộng từ đồng nghĩa ở search time. Hiểu analyzer nghĩa là hiểu cả token string, positions và ngữ nghĩa của từng loại Query DSL.
+**Index time decides which terms are written into the index; search time decides which terms or token graphs a query is turned into for lookup.** They can use the same analyzer or differ intentionally, as in the case of search-time synonym expansion. Understanding analyzers means understanding token strings, positions, and the semantics of each Query DSL type.
 
-Khi phát triển tìm kiếm trong Java hoặc Spring Data Elasticsearch, ứng dụng thường chỉ gửi `match`, `multi_match`, `match_phrase` hoặc các filter. Mapping và analyzer ở Elasticsearch quyết định cách các câu query đó được diễn giải. Từ nền tảng này, có thể học sâu hơn về custom analyzer tiếng Việt, synonyms, autocomplete, multi-fields, relevance tuning, BM25, n-gram, semantic/vector search, reindex/alias và kiểm thử chất lượng truy vấn. Việc chọn analyzer nên gắn với **ngôn ngữ dữ liệu, ý định truy vấn và bộ đánh giá kết quả thực tế**.
+When building search in Java or Spring Data Elasticsearch, the application typically sends `match`, `multi_match`, `match_phrase`, or filters. The mappings and analyzers in Elasticsearch determine how those queries are interpreted. From this foundation, you can explore custom Vietnamese analyzers, synonyms, autocomplete, multi-fields, relevance tuning, BM25, n-grams, semantic/vector search, reindex/alias workflows, and query quality testing. Always tie analyzer choices to **data language, query intent, and real result evaluation suites**.

@@ -1,431 +1,431 @@
-# Ưu tiên thay đổi theo tác động, rủi ro và công sức
+# Prioritizing Changes by Impact, Risk, and Effort
 
-Một nhóm bảo trì hệ thống có 30 đề xuất cải tiến: giảm thời gian build, bổ sung test cho luồng thanh toán, cập nhật dependency có cảnh báo bảo mật, tách một service khó hiểu, sửa dashboard, giảm truy vấn chậm và chuẩn hóa log. Mỗi đề xuất đều có lý do hợp lý. Nhưng năng lực của nhóm chỉ đủ thực hiện một vài việc trong chu kỳ hiện tại.
+A maintenance team has 30 improvement proposals: cut build time, add tests for the checkout flow, update a dependency with a security alert, split an unreadable service, fix a dashboard, reduce slow queries, and standardize logging. Every proposal has a reasonable rationale. Yet the team only has capacity to execute a few items in the current cycle.
 
-Nếu chọn theo người đề xuất lớn tiếng nhất, công việc dễ bị chi phối bởi cảm giác cấp bách. Nếu chỉ chọn việc ít tốn công, nhóm có thể liên tục sửa những vấn đề nhỏ trong khi rủi ro lớn vẫn tồn tại. Nếu cộng mọi thứ thành một điểm số duy nhất, một con số trông khách quan có thể che giấu giả định và sự khác biệt giữa các loại tác động.
+If work is chosen by whoever asks loudest, priorities get driven by perceived urgency. If only the lowest-effort items are picked, the team keeps fixing small things while major risks remain. If everything is collapsed into a single score, an objective-looking number can hide assumptions and differences across impact types.
 
-**Ưu tiên thay đổi theo tác động, rủi ro và công sức** là cách so sánh các cơ hội cải tiến bằng bằng chứng, bối cảnh và năng lực thực tế. Nhóm cần hiểu thay đổi có thể tạo ra giá trị gì, điều gì có thể xảy ra nếu trì hoãn, cần bao nhiêu công sức và còn bất định nào cần làm rõ trước khi quyết định.
+**Prioritizing changes by impact, risk, and effort** is how teams compare improvement opportunities using evidence, context, and realistic capacity. The team needs to understand what value a change can create, what happens if delayed, how much effort is required, and what uncertainties must be clarified before deciding.
 
-Bài học thuộc chương **Cải thiện liên tục** của module `CODE_QUALITY_FUNDAMENTALS`. Mục tiêu của module là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ưu tiên tốt giúp nhóm dành thời gian cho những thay đổi làm chất lượng sản phẩm tốt lên một cách có thể quan sát, thay vì chạy theo số lượng task đã đóng.
+This lesson belongs to the **Continuous Improvement** chapter of the `CODE_QUALITY_FUNDAMENTALS` module. The module's goal is understanding the properties that determine whether source code is **reliable, understandable, and easy to change**. Good prioritization ensures teams spend effort on changes that observably improve product quality instead of chasing closed-task counts.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt tác động, rủi ro, công sức, độ khẩn cấp và độ bất định.
-- Xác định ai chịu ảnh hưởng, đường chạy nào bị tác động và hậu quả nếu không thay đổi.
-- So sánh lợi ích của cải tiến với chi phí triển khai, vận hành và cơ hội bị bỏ lỡ.
-- Dùng ma trận tác động–công sức hoặc cách xếp hạng đơn giản mà không tạo cảm giác chính xác giả.
-- Hiểu cách dùng cost of delay và WSJF, cùng các giới hạn của chúng.
-- Ưu tiên rủi ro nghiêm trọng ngay cả khi tần suất thấp hoặc lợi ích khó quy đổi thành tiền.
-- Tách việc điều tra để giảm bất định khỏi việc triển khai giải pháp.
-- Cân bằng cải tiến ngắn hạn, nợ kỹ thuật, độ tin cậy và năng lực dài hạn.
-- Ghi lại lý do chọn, điều kiện xem lại và bằng chứng để cập nhật thứ tự ưu tiên.
+- Distinguish impact, risk, effort, urgency, and uncertainty.
+- Identify who is affected, which execution paths are touched, and consequences of inaction.
+- Compare improvement benefits against implementation, operational, and opportunity costs.
+- Use impact–effort matrices or simple rankings without creating false precision.
+- Understand how to apply cost of delay and WSJF along with their limitations.
+- Prioritize severe risks even when frequency is low or benefits resist monetization.
+- Separate investigation work to reduce uncertainty from solution delivery.
+- Balance short-term improvements, technical debt, reliability, and long-term capability.
+- Document selection rationale, review triggers, and evidence to refresh priority order.
 
-## 1. Ưu tiên là quyết định phân bổ năng lực hữu hạn
+## 1. Prioritization Is Allocating Finite Capacity
 
-Một backlog có thể chứa nhiều việc đúng, nhưng không phải việc nào cũng cần làm ngay. Nhóm có giới hạn về:
+A backlog may hold many valid tasks, yet not all can be done immediately. Teams face constraints on:
 
-- Thời gian của developer, reviewer, QA và vận hành.
-- Kiến thức chuyên môn và người hiểu các thành phần cũ.
-- Cửa sổ triển khai, môi trường test và khả năng phối hợp.
-- Ngân sách, cam kết sản phẩm và thời hạn pháp lý.
-- Khả năng tiếp nhận thay đổi của hệ thống và người dùng.
+- Developer, reviewer, QA, and operations time.
+- Domain knowledge and people familiar with legacy components.
+- Deployment windows, test environments, and coordination bandwidth.
+- Budget, product commitments, and regulatory deadlines.
+- Capacity of the system and users to absorb change.
 
-Chọn một việc đồng nghĩa với việc chưa chọn một số việc khác. Đó là **chi phí cơ hội**: giá trị của lựa chọn tốt nhất bị trì hoãn hoặc bỏ qua.
+Choosing one task means deferring others. That is **opportunity cost**: the value of the best alternative delayed or forgone.
 
-Ví dụ, dành hai tuần giảm thời gian build có thể giúp cả nhóm tiết kiệm nhiều giờ trong các tháng tiếp theo. Nhưng nếu một dependency có lỗ hổng nghiêm trọng đang được khai thác, trì hoãn cập nhật có thể tạo rủi ro lớn hơn. Cùng là công việc kỹ thuật, nhưng tác động và thời điểm khác nhau.
+For example, spending two weeks speeding up builds may save the team many hours over coming months. Yet if a dependency has an actively exploited severe vulnerability, delaying the patch may create far greater risk. Both are technical tasks, yet their impact and timing differ.
 
-Ưu tiên không phải cuộc thi tìm task “hay nhất” theo một tiêu chí. Đó là quyết định **việc nào nên làm trước trong bối cảnh hiện tại, vì sao và điều gì có thể khiến quyết định thay đổi**.
+Prioritization is not a contest to find the "best" task on one axis. It is deciding **what should go first in the current context, why, and what would cause the decision to change**.
 
-## 2. Tách các chiều đánh giá
+## 2. Separate Evaluation Dimensions
 
-Bốn khái niệm thường bị trộn lẫn:
+Four concepts are frequently conflated:
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 | --- | --- | --- |
-| **Tác động (impact)** | Nếu thay đổi thành công, điều gì được cải thiện hoặc bảo vệ? | Giảm lỗi thanh toán, giảm thời gian build |
-| **Rủi ro (risk)** | Điều xấu nào có thể xảy ra nếu không làm hoặc nếu làm sai? | Lộ dữ liệu, mất giao dịch, downtime |
-| **Công sức (effort)** | Cần nguồn lực nào để thực hiện và đưa thay đổi vào sử dụng? | 3 ngày công, phối hợp hai nhóm, migration |
-| **Bất định (uncertainty)** | Ta chưa biết điều gì có thể làm thay đổi ước lượng hoặc quyết định? | Chưa rõ consumer nào dùng API cũ |
+| **Impact** | If the change succeeds, what is improved or protected? | Fewer payment errors, faster build times |
+| **Risk** | What bad outcome could occur if undone or done wrong? | Data exposure, lost transactions, downtime |
+| **Effort** | What resources are needed to build and ship the change? | 3 person-days, two-team coordination, migration |
+| **Uncertainty** | What unknowns could change estimates or decisions? | Unclear which consumers use old API |
 
-Có thể bổ sung:
+You can also factor in:
 
-- **Độ khẩn cấp:** thời điểm trước khi hậu quả xảy ra hoặc cơ hội biến mất.
-- **Độ tin cậy của bằng chứng:** dữ liệu có đủ tốt để hỗ trợ ước lượng không?
-- **Phụ thuộc:** có công việc nào phải hoàn thành trước?
-- **Khả năng đảo ngược:** nếu lựa chọn sai, có thể rollback hoặc đổi hướng dễ không?
+- **Urgency:** deadline before consequences hit or an opportunity closes.
+- **Evidence confidence:** is data strong enough to back estimates?
+- **Dependencies:** must prerequisite work finish first?
+- **Reversibility:** if wrong, can we roll back or pivot easily?
 
-Một task có impact cao chưa chắc khẩn cấp. Một task có effort thấp chưa chắc đáng làm. Một rủi ro xác suất thấp vẫn có thể cần ưu tiên cao nếu hậu quả rất nghiêm trọng.
+A high-impact task is not necessarily urgent. A low-effort task is not necessarily worth doing. A low-probability risk can still demand high priority if its consequences are severe.
 
-## 3. Xác định tác động bằng kết quả, không bằng tên task
+## 3. Define Impact by Outcomes, Not Task Names
 
-Tên task như “refactor checkout”, “clean up service” hoặc “improve logging” mô tả hoạt động, chưa nói rõ giá trị.
+Task names like "refactor checkout," "clean up service," or "improve logging" describe activities without stating value.
 
-Hãy chuyển từ hoạt động sang kết quả:
+Translate activities into outcomes:
 
-| Hoạt động | Kết quả cần làm rõ |
+| Activity | Outcome to clarify |
 | --- | --- |
-| Refactor checkout | Giảm số lỗi khi thay đổi chính sách giá; giảm số nơi phải sửa cùng một quy tắc |
-| Bổ sung test | Phát hiện sớm lỗi ở ngưỡng tính tiền trước khi deploy |
-| Giảm thời gian build | Rút ngắn thời gian phản hồi CI cho mọi PR |
-| Cập nhật dependency | Loại bỏ phiên bản dễ tổn thương khỏi artifact đang triển khai |
-| Tách module | Giảm phụ thuộc chéo và giúp thay đổi một quy tắc không cần build toàn hệ thống |
-| Thêm dashboard | Phát hiện sớm giao dịch bị treo và giảm thời gian điều tra |
+| Refactor checkout | Fewer errors when changing pricing policies; fewer places edited per rule |
+| Add tests | Catch calculation threshold bugs before deployment |
+| Reduce build time | Shorten CI feedback loop for every PR |
+| Update dependency | Remove vulnerable versions from deployed artifacts |
+| Split module | Reduce cross-coupling so changing one rule avoids rebuilding the system |
+| Add dashboard | Spot stuck transactions early and cut investigation time |
 
-Một tác động tốt nên nói rõ:
+A well-stated impact specifies:
 
-1. **Ai hoặc điều gì được hưởng lợi?** Người dùng, developer, nhóm vận hành, hệ thống tích hợp.
-2. **Đường chạy hoặc năng lực nào thay đổi?** Thanh toán, build, deploy, điều tra lỗi.
-3. **Điều gì được cải thiện?** Tần suất lỗi, độ trễ, thời gian phục hồi, chi phí thay đổi.
-4. **Bằng chứng nào xác nhận?** Incident, metric, test, ticket, lịch sử PR hoặc phản hồi người dùng.
-5. **Khi nào lợi ích xuất hiện?** Ngay sau deploy, theo mỗi PR, trong quý tới hoặc chỉ khi tính năng mới được xây dựng.
+1. **Who or what benefits?** Users, developers, operations, integrated systems.
+2. **Which path or capability changes?** Payments, build, deploy, incident diagnosis.
+3. **What improves?** Error frequency, latency, recovery time, change cost.
+4. **What evidence confirms it?** Incidents, metrics, tests, tickets, PR history, or user feedback.
+5. **When does benefit appear?** Immediately after deploy, on every PR, next quarter, or only when building future features.
 
-Tránh nói “code sẽ sạch hơn” như một kết quả duy nhất. Hãy giải thích sự sạch hơn giúp thay đổi nào dễ hơn hoặc rủi ro nào giảm.
+Avoid listing "cleaner code" as the sole outcome. Explain which changes become easier or which risks shrink because the code is cleaner.
 
-## 4. Phân biệt rủi ro với tác động tích cực
+## 4. Distinguish Risk from Positive Impact
 
-Tác động thường nói về lợi ích nếu cải tiến thành công. Rủi ro nói về hậu quả bất lợi và khả năng xảy ra.
+Impact usually describes gains when an improvement succeeds. Risk describes adverse consequences and their likelihood.
 
-Ví dụ, thêm kiểm tra quyền ở endpoint quản trị có thể không làm sản phẩm nhanh hơn, nhưng giảm nguy cơ người không đủ quyền đọc dữ liệu. Đây là thay đổi có giá trị bảo vệ.
+For example, adding permission checks on an admin endpoint does not make the product faster, yet reduces the risk of unauthorized data access. That is protective value.
 
-Đánh giá rủi ro cần xem:
+Risk assessment examines:
 
-- **Hậu quả:** điều gì xảy ra nếu lỗi hoặc lỗ hổng bị kích hoạt?
-- **Khả năng xảy ra:** điều kiện kích hoạt có thể xuất hiện đến đâu?
-- **Exposure:** ai có thể tiếp cận đường chạy hoặc dữ liệu?
-- **Phạm vi ảnh hưởng:** một người dùng, một tenant, nhiều dịch vụ hay toàn hệ thống?
-- **Khả năng phát hiện:** nhóm có biết sự cố đang xảy ra không?
-- **Khả năng phục hồi:** có rollback, backup, idempotency hoặc quy trình xử lý không?
+- **Consequence:** what happens if the bug or flaw triggers?
+- **Likelihood:** how easily can triggering conditions arise?
+- **Exposure:** who can reach the path or data?
+- **Blast radius:** one user, one tenant, multiple services, or the entire system?
+- **Detectability:** would the team know an incident is occurring?
+- **Recoverability:** do rollbacks, backups, idempotency, or recovery procedures exist?
 
-Không nên tự gán xác suất chính xác khi thiếu dữ liệu. Có thể dùng mô tả định tính như “khả năng chưa rõ, hậu quả nghiêm trọng” và quyết định điều tra hoặc giảm thiểu trước.
+Do not invent exact probabilities without data. Use qualitative descriptions like "unknown likelihood, severe consequence" and decide whether to investigate or mitigate first.
 
-### Rủi ro thấp xác suất nhưng hậu quả lớn
+### Low-Probability, High-Consequence Risks
 
-Một lỗi hiếm trong luồng tính tiền có thể ảnh hưởng hàng nghìn giao dịch nếu xảy ra. Một lỗ hổng phân quyền có thể ít được khai thác nhưng hậu quả lộ dữ liệu rất lớn. Tần suất thấp không tự làm rủi ro thấp.
+A rare concurrency bug in billing could affect thousands of transactions if triggered. An authorization flaw might rarely be exploited yet cause massive data exposure. Low frequency does not automatically make risk low.
 
-Với những trường hợp này, dùng điểm trung bình có thể che khuất hậu quả cực đoan. Nên đặt ngưỡng hoặc quy tắc ưu tiên bắt buộc cho một số loại rủi ro như bảo mật, an toàn dữ liệu, tuân thủ và tính toàn vẹn giao dịch.
+For such cases, average scores can obscure extreme consequences. Set mandatory thresholds or priority rules for risk categories like security, data safety, compliance, and transactional integrity.
 
-## 5. Công sức không chỉ là số ngày viết code
+## 5. Effort Is More Than Coding Days
 
-Ước lượng effort cần tính cả các công việc đưa thay đổi tới trạng thái dùng được:
+Effort estimates must include everything needed to reach usable production state:
 
-- Khảo sát và xác nhận giả định.
-- Thiết kế, triển khai và review.
-- Unit, integration, contract hoặc performance test.
-- Migration, backfill và xác minh dữ liệu.
-- Cập nhật tài liệu, cấu hình và dashboard.
-- Phối hợp consumer hoặc nhóm sở hữu phụ thuộc.
-- Triển khai, quan sát, hỗ trợ rollout và rollback.
-- Sửa phát sinh khi phát hiện điều chưa biết.
+- Discovery and assumption verification.
+- Design, implementation, and review.
+- Unit, integration, contract, or performance tests.
+- Migrations, backfills, and data verification.
+- Updating docs, configuration, and dashboards.
+- Coordinating consumers or dependency owners.
+- Deployment, monitoring, rollout support, and rollback readiness.
+- Fixing issues uncovered during unknowns.
 
-Một thay đổi ước tính “hai ngày code” có thể cần thêm nhiều thời gian chờ review, môi trường hoặc cửa sổ migration. Phải phân biệt **ngày công** với **thời gian lịch**.
+A change estimated at "two coding days" can require much more calendar time waiting on reviews, environments, or migration windows. Separate **person-days of effort** from **calendar time**.
 
-### Ước lượng theo khoảng khi còn bất định
+### Estimate in Ranges Under Uncertainty
 
-Ví dụ:
+Example:
 
-| Hạng mục | Effort minh họa |
+| Item | Illustrative effort |
 | --- | ---: |
-| Khảo sát consumer và hợp đồng | 1–2 ngày công |
-| Bổ sung test và adapter tương thích | 2–4 ngày công |
-| Triển khai migration/rollout | 2–5 ngày công |
-| Tổng khoảng sơ bộ | 5–11 ngày công |
+| Survey consumers and contracts | 1–2 person-days |
+| Add tests and compatibility adapters | 2–4 person-days |
+| Execute migration/rollout | 2–5 person-days |
+| Preliminary total range | 5–11 person-days |
 
-Các con số chỉ minh họa. Khoảng rộng cho thấy nhóm chưa biết đủ về consumer và migration. Không nên lấy trung điểm 8 ngày rồi trình bày như lời hứa chính xác.
+Numbers are illustrative only. A wide range signals the team lacks clarity on consumers and migration. Do not take the midpoint of 8 days and present it as an exact commitment.
 
-Cũng không nên cộng ngày công thành ngày lịch bằng cách chia cho số người. Phụ thuộc, review và công việc tuần tự có thể khiến lịch dài hơn.
+Nor should you convert person-days to calendar days simply by dividing by headcount. Dependencies, reviews, and sequential steps often lengthen the schedule.
 
-## 6. Dùng bằng chứng để mô tả tác động
+## 6. Use Evidence to Ground Impact
 
-Một đề xuất cải tiến có thể dựa trên nhiều loại bằng chứng:
+Improvement proposals can rely on several evidence types:
 
-- **Incident và defect:** số lần xảy ra, mức độ nghiêm trọng, thời gian khôi phục.
-- **Metric vận hành:** latency, error rate, queue lag, tỷ lệ retry, tài nguyên.
-- **Dữ liệu delivery:** thời gian build, thời gian chờ review, lead time, tần suất deploy.
-- **Lịch sử thay đổi:** số PR phải sửa cùng một quy tắc, churn, số file bị ảnh hưởng.
-- **Test:** nhánh chưa được kiểm tra, test flaky, thời gian chạy.
-- **Phản hồi người dùng:** điểm gây khó khăn, thao tác lặp, lỗi hiển thị.
-- **Yêu cầu bên ngoài:** deadline, audit, chính sách bảo mật hoặc tương thích.
+- **Incidents and defects:** count, severity, recovery time.
+- **Operational metrics:** latency, error rate, queue lag, retry rate, resource usage.
+- **Delivery data:** build duration, review wait, lead time, deploy frequency.
+- **Change history:** PRs touching the same rule, churn, impacted file count.
+- **Tests:** untested branches, flaky tests, runtime.
+- **User feedback:** friction points, repeated manual steps, display bugs.
+- **External requirements:** deadlines, audits, security policies, or compatibility rules.
 
-Ghi nguồn, khoảng thời gian và giới hạn của dữ liệu. Ví dụ “CI chậm” nên đi kèm thời gian chạy p50/p90, số job, khoảng đo và thay đổi gần đây. Một lần build 20 phút không đủ chứng minh build trung bình chậm 20 phút.
+Note source, timeframe, and data limits. Saying "CI is slow" should include p50/p90 durations, job counts, measurement window, and recent changes. One 20-minute build does not prove builds average 20 minutes.
 
-### Dữ liệu quá khứ không tự dự đoán tương lai
+### Past Data Does Not Automatically Predict the Future
 
-Nếu module ít thay đổi trong sáu tháng, refactor có thể chưa tạo lợi ích ngay. Nhưng roadmap sắp mở rộng module có thể làm chi phí giữ cấu trúc cũ tăng. Dữ liệu lịch sử cần được đọc cùng kế hoạch sắp tới.
+If a module rarely changed over six months, refactoring may not pay off immediately. Yet an upcoming roadmap expanding that module can raise the cost of keeping the old structure. Read historical data alongside upcoming plans.
 
-Ngược lại, roadmap chưa chắc sẽ xảy ra. Hãy phân biệt việc đã cam kết với giả định dự báo.
+Conversely, roadmaps are not guaranteed. Separate committed work from speculative forecasts.
 
-## 7. Ma trận tác động–công sức: công cụ sàng lọc ban đầu
+## 7. Impact–Effort Matrix: An Initial Screening Tool
 
-Một cách đơn giản là đặt các đề xuất lên ma trận:
+A simple approach places proposals on a matrix:
 
 ```text
-Tác động cao
+High impact
      |
-     |  Ưu tiên xem xét      Lập kế hoạch kỹ
-     |  sớm nếu effort thấp  nếu effort lớn
+     |  Prioritize early      Plan carefully
+     |  if effort is low      if effort is high
      |
-     |  Việc nhỏ có ích      Cân nhắc hoãn,
-     |  hoặc quick win       chia nhỏ/điều tra
+     |  Useful small tasks    Consider deferring,
+     |  or quick wins         splitting/investigating
      |
-     +------------------------------------> Công sức
-          Thấp                       Cao
-Tác động thấp
+     +------------------------------------> Effort
+          Low                        High
+Low impact
 ```
 
-Ma trận giúp mở cuộc thảo luận, không tự quyết định thứ tự. Nó không thể hiện rõ urgency, risk, dependency hoặc độ bất định.
+The matrix starts discussion rather than dictating final order. It does not clearly show urgency, risk, dependencies, or uncertainty.
 
-Ví dụ:
+Example:
 
-| Đề xuất | Tác động | Công sức | Nhận định ban đầu |
+| Proposal | Impact | Effort | Initial assessment |
 | --- | --- | --- | --- |
-| Sửa cảnh báo quyền truy cập nghiêm trọng | Rất cao | Thấp–trung bình | Xử lý sớm theo quy trình bảo mật |
-| Tự động cache build artifact | Trung bình–cao | Trung bình | Đo lợi ích và thử nghiệm |
-| Đổi tên một helper ít dùng | Thấp | Thấp | Chờ khi có thay đổi liên quan |
-| Tách module thanh toán lớn | Cao | Cao | Khảo sát, chia giai đoạn |
-| Thêm test cho tính phí ở ngưỡng | Cao | Thấp | Có thể ưu tiên sớm |
+| Fix critical access-control alert | Very high | Low–medium | Handle early via security workflow |
+| Automate build artifact caching | Medium–high | Medium | Measure benefit and pilot |
+| Rename a rarely used helper | Low | Low | Wait for related work |
+| Split large payments module | High | High | Investigate, phase execution |
+| Add threshold fee tests | High | Low | Candidate for early priority |
 
-Các mức là ví dụ định tính. Đừng biến ma trận thành quy tắc “impact cao, effort thấp luôn thắng”: một rủi ro nghiêm trọng hoặc deadline bắt buộc có thể ưu tiên hơn.
+Levels are qualitative examples. Do not turn the matrix into "high impact, low effort always wins": a severe risk or hard deadline can outrank quick wins.
 
-## 8. Không tạo điểm số chính xác giả
+## 8. Avoid Creating Falsely Precise Scores
 
-Nhóm có thể dùng thang 1–5 để hỗ trợ so sánh, nhưng cần nhớ:
+Teams may use a 1–5 scale to support comparison, keeping in mind:
 
-- Điểm 4 không nhất thiết gấp đôi điểm 2.
-- Các người chấm có thể hiểu “impact cao” khác nhau.
-- Một tiêu chí như severity bảo mật không thể cộng tùy tiện với lợi ích trải nghiệm.
-- Dữ liệu đầu vào có thể chỉ là phỏng đoán.
-- Điểm tổng không cho biết điều gì khiến thứ tự thay đổi.
+- A score of 4 is not necessarily twice a score of 2.
+- Raters may interpret "high impact" differently.
+- Security severity cannot be arbitrarily added to UX convenience.
+- Inputs may be pure guesses.
+- A total score hides which factors drove the ranking.
 
-Ví dụ bảng chấm:
+Example scoring table:
 
-| Đề xuất | Impact (1–5) | Risk reduction (1–5) | Effort (1–5) | Bằng chứng |
+| Proposal | Impact (1–5) | Risk reduction (1–5) | Effort (1–5) | Evidence |
 | --- | ---: | ---: | ---: | --- |
-| Thêm test payment retry | 4 | 5 | 2 | Incident retry trùng |
-| Rút ngắn build | 4 | 2 | 3 | CI p90 tăng |
-| Đổi tên helper | 1 | 1 | 1 | Chưa có pain point rõ |
+| Add payment retry tests | 4 | 5 | 2 | Duplicate-retry incidents |
+| Shorten build | 4 | 2 | 3 | CI p90 rising |
+| Rename helper | 1 | 1 | 1 | No clear pain point yet |
 
-Các điểm ở đây chỉ là cách tóm tắt nhận định của nhóm. Không nên cộng 4 + 5 − 2 rồi coi kết quả 7 là đại lượng giá trị khách quan. Trước khi dùng scoring, hãy thống nhất định nghĩa thang điểm và ghi độ tin cậy của bằng chứng.
+These scores only summarize team judgment. Do not compute `4 + 5 - 2 = 7` and treat 7 as an objective value measurement. Before using scoring, align on scale definitions and note evidence confidence.
 
-### Khi nào scoring có ích?
+### When Is Scoring Useful?
 
-- Có nhiều đề xuất tương tự cần sàng lọc.
-- Nhóm dùng cùng định nghĩa và cách chấm.
-- Có dữ liệu đủ nhất quán.
-- Kết quả được dùng để mở thảo luận, không thay thế quyết định chuyên môn.
-- Có thể giải thích vì sao một đề xuất được xếp trên đề xuất khác.
+- Many similar proposals need initial triage.
+- The team shares definitions and rating criteria.
+- Underlying data is reasonably consistent.
+- Output opens discussion rather than replacing engineering judgment.
+- You can explain why one proposal ranks above another.
 
-Nếu hai đề xuất có loại rủi ro rất khác, so sánh trực tiếp bằng một điểm có thể không phù hợp. Hãy dùng ngưỡng bắt buộc hoặc phân loại riêng trước khi xếp phần còn lại.
+When two proposals involve fundamentally different risk classes, comparing them with a single number may be inappropriate. Apply mandatory thresholds or separate buckets before ranking the rest.
 
-## 9. Value versus effort: giá trị so với công sức
+## 9. Value Versus Effort
 
-Một cách xếp hạng khác là so sánh giá trị mong đợi với công sức.
+Another ranking lens compares expected value against effort.
 
-Giá trị có thể bao gồm:
+Value can include:
 
-- Lợi ích trực tiếp cho người dùng.
-- Giảm sự cố và tổn thất.
-- Giảm thời gian phát triển trong tương lai.
-- Giảm chi phí vận hành.
-- Mở khóa một khả năng sản phẩm.
-- Giảm bất định hoặc giúp quyết định tiếp theo tốt hơn.
+- Direct user benefit.
+- Fewer incidents and losses.
+- Faster future development.
+- Lower operational cost.
+- Unlocking a product capability.
+- Reducing uncertainty or improving subsequent decisions.
 
-Effort nên tính tổng công sức để hoàn tất thay đổi, không chỉ số dòng code.
+Effort should include total effort to complete the change, not just lines of code.
 
-Một ma trận value–effort thường giúp nhận ra:
+A value–effort view typically flags:
 
-- Giá trị cao, effort thấp: ứng viên làm sớm.
-- Giá trị cao, effort cao: chia giai đoạn hoặc lập kế hoạch.
-- Giá trị thấp, effort thấp: làm khi có cơ hội hoặc gom cùng việc khác.
-- Giá trị thấp, effort cao: cần lý do mạnh hoặc xem xét bỏ.
+- High value, low effort: early candidates.
+- High value, high effort: phase or plan carefully.
+- Low value, low effort: do opportunistically or bundle with related tasks.
+- Low value, high effort: require strong justification or drop.
 
-Nhưng “giá trị” có thể không quy đổi được thành tiền. Cải thiện bảo mật, tuân thủ hoặc khả năng khôi phục đôi khi là điều kiện cần chứ không phải khoản đầu tư tự nguyện.
+Yet "value" may resist monetization. Security, compliance, or recoverability improvements are sometimes mandatory prerequisites rather than discretionary investments.
 
-## 10. Cost of delay: cái giá của việc chờ đợi
+## 10. Cost of Delay: The Price of Waiting
 
-**Cost of delay** là giá trị bị mất hoặc chi phí/rủi ro tăng thêm do trì hoãn một thay đổi.
+**Cost of delay** is the value lost or extra cost/risk accrued by postponing a change.
 
-Ví dụ:
+Examples:
 
-- Một dependency có lỗ hổng đang bị khai thác: mỗi ngày trì hoãn duy trì exposure.
-- Một tối ưu CI giúp tiết kiệm thời gian cho mọi PR: lợi ích tích lũy theo số lần chạy.
-- Một thay đổi contract phải hoàn thành trước khi đối tác ngừng API cũ: trì hoãn có deadline rõ.
-- Một refactor không liên quan roadmap: chi phí trì hoãn có thể thấp trong ngắn hạn.
+- A dependency with an actively exploited vulnerability: each delayed day extends exposure.
+- A CI optimization saving time on every PR: savings accumulate per run.
+- A contract change required before a partner sunsets an old API: delay hits a hard deadline.
+- A refactor unrelated to the roadmap: short-term delay cost may be low.
 
-Cost of delay giúp hỏi: **nếu không làm trong chu kỳ này, điều gì sẽ mất đi hoặc trở nên đắt hơn?**
+Cost of delay asks: **if we do not do this in the current cycle, what is lost or becomes costlier?**
 
-### Không phải mọi lợi ích đều tăng tuyến tính theo thời gian
+### Not All Benefits Accrue Linearly Over Time
 
-Một số cơ hội có deadline cứng; một số rủi ro tăng theo exposure; một số lợi ích tích lũy theo lượt sử dụng. Không nên nhân một con số lợi ích theo tuần nếu chưa hiểu cách lợi ích biến đổi.
+Some opportunities have hard deadlines; some risks scale with exposure; some benefits accrue per usage. Do not multiply a weekly savings estimate without understanding how value behaves over time.
 
-Hãy ghi:
+Document:
 
-- Mốc thời gian quan trọng.
-- Cơ chế tạo chi phí khi chờ.
-- Bằng chứng về tần suất hoặc mức tăng.
-- Điều gì sẽ thay đổi nếu trì hoãn thêm một chu kỳ.
+- Critical milestones.
+- The mechanism creating cost while waiting.
+- Evidence of frequency or growth rate.
+- What changes if postponed one more cycle.
 
-Ví dụ, nếu CI chạy 300 lần mỗi tuần và tối ưu giúp tiết kiệm trung bình 2 phút mỗi lần, nhóm có thể ước tính khoảng 600 phút CI time tiết kiệm mỗi tuần. Nhưng không thể kết luận nhóm tiết kiệm đúng 10 giờ lao động: build có thể chạy trên máy khác hoặc trong thời gian chờ không trực tiếp chiếm thời gian developer.
+For example, if CI runs 300 times weekly and an optimization saves an average of 2 minutes per run, the team can estimate roughly 600 CI minutes saved per week. Yet you cannot claim the team saved exactly 10 labor hours: builds may run off-machine or during wait periods that do not directly consume developer focus.
 
-## 11. WSJF: một cách so sánh có điều kiện
+## 11. WSJF: A Conditional Comparison Tool
 
-**Weighted Shortest Job First (WSJF)** là cách ưu tiên công việc bằng cách so sánh cost of delay với job size. Một biểu diễn phổ biến:
+**Weighted Shortest Job First (WSJF)** prioritizes work by comparing cost of delay to job size. A common expression is:
 
 \[
 WSJF = \frac{Cost\ of\ Delay}{Job\ Size}
 \]
 
-Trong một số cách triển khai, cost of delay được phân thành business value, time criticality và risk reduction/opportunity enablement. Job size đại diện cho công sức tương đối.
+In some implementations, cost of delay breaks down into business value, time criticality, and risk reduction/opportunity enablement. Job size represents relative effort.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Công việc | Business value | Time criticality | Risk reduction | Job size |
+| Task | Business value | Time criticality | Risk reduction | Job size |
 | --- | ---: | ---: | ---: | ---: |
-| Vá dependency rủi ro cao | 3 | 5 | 5 | 2 |
-| Giảm thời gian CI | 4 | 2 | 2 | 3 |
-| Refactor helper ít dùng | 1 | 1 | 1 | 1 |
+| Patch high-risk dependency | 3 | 5 | 5 | 2 |
+| Cut CI time | 4 | 2 | 2 | 3 |
+| Refactor rarely used helper | 1 | 1 | 1 | 1 |
 
-Nếu các điểm chỉ là thứ bậc do nhóm tự chấm, kết quả WSJF chỉ là **tín hiệu xếp hạng tương đối**. Phép chia không biến điểm thứ bậc thành tỷ lệ đo lường khách quan.
+If scores are ordinal ratings assigned by the team, WSJF yields only a **relative ranking signal**. Division does not turn ordinal ratings into objective measurement ratios.
 
-WSJF có ích khi nhóm hiểu các thành phần, dùng cùng thang và cần so sánh nhiều công việc. Nó không phù hợp để thay thế quyết định bắt buộc về bảo mật, tuân thủ hoặc incident.
+WSJF helps when the team understands each component, applies consistent scales, and compares many items. It should not override mandatory decisions on security, compliance, or active incidents.
 
-### Giới hạn của WSJF
+### Limitations of WSJF
 
-- Kết quả phụ thuộc cách chấm cost of delay và job size.
-- Điểm có thể thay đổi theo người đánh giá.
-- Công việc có dependency hoặc thứ tự bắt buộc không thể xếp độc lập.
-- Một rủi ro có hậu quả nghiêm trọng có thể bị điểm trung bình làm lu mờ.
-- Chất lượng dữ liệu và giả định quyết định kết quả.
-- Tối ưu điểm số có thể khuyến khích chia nhỏ công việc không hợp lý.
+- Outcomes depend on how cost of delay and job size are scored.
+- Scores vary by evaluator.
+- Tasks with dependencies or mandatory ordering cannot be ranked independently.
+- High-consequence risks can be diluted by averaged scores.
+- Data quality and assumptions drive the result.
+- Optimizing the formula can encourage artificial task splitting.
 
-Hãy dùng WSJF như công cụ hỗ trợ hội thoại và kiểm tra độ nhạy: nếu thay đổi một giả định nhỏ mà thứ tự đảo lộn, nhóm cần điều tra thêm.
+Use WSJF as a conversation aid and sensitivity check: if changing one small assumption flips the ranking, investigate further.
 
-## 12. Đặt rủi ro nghiêm trọng qua ngưỡng ưu tiên riêng
+## 12. Put Severe Risks Behind Separate Priority Thresholds
 
-Có những công việc không nên cạnh tranh với quick wins bằng cùng một điểm:
+Certain tasks should not compete with quick wins on the same point scale:
 
-- Lỗ hổng bảo mật đang bị khai thác hoặc có exposure cao.
-- Rủi ro mất hoặc sai dữ liệu tài chính.
-- Vi phạm yêu cầu pháp lý hoặc hợp đồng sắp tới hạn.
-- Khả năng mất dữ liệu hoặc không thể khôi phục.
-- Sự cố production đang diễn ra.
-- Một điểm lỗi có thể làm toàn bộ dịch vụ ngừng hoạt động.
+- Exploited or high-exposure security vulnerabilities.
+- Risk of losing or corrupting financial data.
+- Imminent regulatory or contractual violations.
+- Risk of data loss or inability to recover.
+- Ongoing production incidents.
+- Single points of failure that could take down an entire service.
 
-Nhóm có thể định nghĩa **ngưỡng bắt buộc**: nếu finding đạt điều kiện nhất định, phải kích hoạt quy trình xử lý ngay hoặc có quyết định từ người chịu trách nhiệm rủi ro. Sau khi đáp ứng ngưỡng, các công việc còn lại mới được so sánh bằng ma trận hoặc scoring.
+Teams can define **mandatory thresholds**: if a finding meets specific conditions, trigger immediate remediation or a formal risk-owner decision. Once thresholds are satisfied, remaining tasks can be compared via matrices or scoring.
 
-Ngưỡng cần được xác định theo chính sách tổ chức, không tự đặt chỉ từ một bài học. Ví dụ một CVE Critical không tự động đồng nghĩa mọi môi trường phải dừng toàn bộ công việc; nhưng nó phải được triage theo quy trình bảo mật, exposure và thời hạn cụ thể.
+Thresholds must reflect organizational policy, not be invented from a single lesson. For example, a Critical CVE does not automatically mean every environment halts all work; it must be triaged under security procedures based on reachability, exposure, and SLA timelines.
 
-## 13. Tính đến phụ thuộc và thứ tự thực hiện
+## 13. Account for Dependencies and Execution Order
 
-Một đề xuất có impact cao có thể chưa làm được nếu phụ thuộc chưa hoàn thành.
+A high-impact proposal may be blocked if prerequisites are incomplete.
 
-Ví dụ:
+Example:
 
 ```text
-A. Thêm metric theo dõi payment retry
+A. Add metrics tracking payment retries
           |
           v
-B. Triển khai cơ chế idempotency
+B. Implement idempotency mechanism
           |
           v
-C. Bật retry tự động cho traffic production
+C. Enable automatic retries for production traffic
 ```
 
-Nếu bật retry trước khi có idempotency, nhóm có thể làm tăng giao dịch trùng. Thứ tự công việc là một phần của đánh giá rủi ro.
+Enabling retries before idempotency is in place can increase duplicate transactions. Task ordering is part of risk management.
 
-Khi xem backlog, hỏi:
+When reviewing the backlog, ask:
 
-- Có prerequisite kỹ thuật hoặc nghiệp vụ không?
-- Có thể làm song song hay phải tuần tự?
-- Có nhóm khác sở hữu dependency không?
-- Có thay đổi nào mở khóa nhiều công việc sau?
-- Có thể triển khai từng bước mà vẫn giữ trạng thái an toàn?
-- Có deadline hoặc release train ràng buộc thứ tự?
+- Are there technical or business prerequisites?
+- Can tasks run in parallel or must they be sequential?
+- Does another team own a dependency?
+- Does one change unlock several downstream tasks?
+- Can we deploy incrementally while staying in a safe state?
+- Do deadlines or release trains constrain ordering?
 
-Một việc effort thấp có thể là **enabler** cho nhiều thay đổi lớn hơn. Giá trị của nó không chỉ nằm ở kết quả trực tiếp mà còn ở những công việc được mở khóa.
+A low-effort task can be an **enabler** for larger changes. Its value lies not only in direct output but in the work it unlocks.
 
-## 14. Giá trị của việc giảm bất định
+## 14. The Value of Reducing Uncertainty
 
-Khi chưa rõ effort hoặc impact, đừng ép nhóm chọn một con số duy nhất. Có thể ưu tiên một bước khảo sát nhỏ:
+When effort or impact is unclear, do not force a single point estimate. Prioritize a small discovery step:
 
-- Prototype để kiểm tra khả năng tương thích.
-- Benchmark để xác định bottleneck.
-- Spike để tìm consumer của API cũ.
-- Test characterization để xác nhận hành vi.
-- Threat modeling cho đường dữ liệu nhạy cảm.
-- Kiểm tra dependency tree và artifact thực tế.
+- Prototype to verify compatibility.
+- Benchmark to locate bottlenecks.
+- Spike to find consumers of a legacy API.
+- Characterization tests to confirm existing behavior.
+- Threat modeling for sensitive data paths.
+- Inspect dependency trees and actual deployed artifacts.
 
-Một spike có giá trị khi kết quả có thể thay đổi quyết định. Nếu câu trả lời không ảnh hưởng thứ tự hoặc phạm vi, việc điều tra có thể chưa đáng làm.
+A spike is valuable when its findings could change the decision. If the answer will not alter ordering or scope, investigating may not be worthwhile yet.
 
-Ví dụ:
+Example:
 
 ```text
-Trước khảo sát:
-  Refactor payment module: 10–30 ngày công.
-  Chưa rõ consumer và transaction boundary.
+Before discovery:
+  Refactor payment module: 10–30 person-days.
+  Consumers and transaction boundaries unknown.
 
 Spike:
-  1–2 ngày công để liệt kê consumer, kiểm tra transaction,
-  và chạy prototype với một adapter.
+  1–2 person-days to list consumers, check transactions,
+  and prototype with one adapter.
 
-Sau khảo sát:
-  Có thể chia thành một bước tách policy 4–6 ngày công
-  và một migration riêng 5–9 ngày công.
+After discovery:
+  Can split into a 4–6 person-day policy extraction
+  and a separate 5–9 person-day migration.
 ```
 
-Các con số chỉ minh họa. Spike không phải cam kết hoàn thành refactor; nó mua thêm thông tin để ra quyết định tốt hơn.
+Numbers are illustrative only. A spike is not a commitment to finish the refactor; it buys information for better decisions.
 
-## 15. Cân bằng quick wins và cải tiến nền tảng
+## 15. Balancing Quick Wins and Foundational Improvements
 
-Nếu backlog chỉ có quick wins, nhóm có thể liên tục sửa những việc nhỏ nhưng không giảm các nguyên nhân gốc. Nếu chỉ làm refactor nền tảng, người dùng có thể không thấy giá trị trong thời gian dài và rủi ro thay đổi lớn tích tụ.
+If the backlog contains only quick wins, the team keeps fixing symptoms without reducing root causes. If it contains only foundational refactors, users go long periods without visible value and large-change risk accumulates.
 
-Có thể cân bằng danh mục công việc theo một số nhóm:
+Balance the portfolio across categories:
 
-| Nhóm | Mục tiêu |
+| Category | Goal |
 | --- | --- |
-| **Reliability/security** | Giảm lỗi, exposure và nguy cơ mất dữ liệu |
-| **Delivery flow** | Giảm thời gian phản hồi, build và review |
-| **Maintainability** | Giảm coupling, complexity và chi phí thay đổi |
-| **Product enablement** | Mở khả năng cho roadmap hoặc nhu cầu người dùng |
-| **Operational excellence** | Cải thiện observability, recovery và xử lý sự cố |
-| **Learning/uncertainty reduction** | Xác minh giả định và giảm rủi ro quyết định |
+| **Reliability/security** | Reduce defects, exposure, and data-loss risks |
+| **Delivery flow** | Cut feedback, build, and review times |
+| **Maintainability** | Reduce coupling, complexity, and cost of change |
+| **Product enablement** | Unlock roadmap capabilities or user needs |
+| **Operational excellence** | Improve observability, recovery, and incident handling |
+| **Learning/uncertainty reduction** | Verify assumptions and reduce decision risk |
 
-Không cần chia ngân sách cứng cho từng nhóm nếu dữ liệu không hỗ trợ. Nhưng việc nhìn danh mục giúp nhận ra nhóm đang bỏ quên một chiều chất lượng.
+Rigidly splitting budgets across categories is unnecessary without data support. Yet reviewing the portfolio reveals when a quality dimension is being neglected.
 
-### Không để “nợ kỹ thuật” trở thành nhãn chung cho mọi việc
+### Do Not Let "Technical Debt" Become a Catch-All Label
 
-Mỗi mục nợ nên mô tả:
+Each debt item should describe:
 
-- Tình trạng kỹ thuật quan sát được.
-- Chi phí hoặc rủi ro nó đang tạo.
-- Thành phần và đường chạy bị ảnh hưởng.
-- Thay đổi đề xuất và phạm vi.
-- Effort theo khoảng cùng giả định.
-- Điều kiện khiến việc xử lý trở nên cấp thiết.
+- Observed technical condition.
+- Cost or risk it currently creates.
+- Affected components and execution paths.
+- Proposed change and scope.
+- Effort range with assumptions.
+- Conditions making remediation urgent.
 
-Một mục “dọn code cho sạch” không đủ để cạnh tranh với các việc khác. Hãy nói rõ việc giữ nguyên cấu trúc đang làm chậm thay đổi nào hoặc làm tăng rủi ro gì.
+An item saying "clean up code" cannot compete fairly against other priorities. State clearly which changes the current structure slows down or which risks it increases.
 
-## 16. Chia thay đổi lớn thành các bước tạo giá trị
+## 16. Breaking Large Changes into Value-Delivering Steps
 
-Một cải tiến có effort lớn có thể chia thành bước nhỏ, miễn mỗi bước tạo kết quả có ý nghĩa và không để hệ thống ở trạng thái nguy hiểm.
+A high-effort improvement can be split into smaller steps, provided each step yields meaningful value and avoids leaving the system in an unsafe state.
 
-Ví dụ giảm thời gian build:
+Example for cutting build time:
 
-1. Đo baseline và tìm job chậm nhất.
-2. Cache dependency/artifact có thể tái sử dụng.
-3. Chạy job độc lập song song.
-4. Tách test chậm khỏi feedback loop nhanh nhưng vẫn giữ gate trước merge.
-5. Đo lại p50/p90 và tỷ lệ flaky.
-6. Chỉ xóa bước cũ khi bằng chứng cho thấy thay thế an toàn.
+1. Measure baseline and find slowest jobs.
+2. Cache reusable dependencies/artifacts.
+3. Run independent jobs in parallel.
+4. Separate slow tests from fast feedback loops while keeping pre-merge gates.
+5. Re-measure p50/p90 and flake rates.
+6. Remove old steps only when evidence confirms the replacement is safe.
 
-Chia nhỏ không phải đổi một dự án thành nhiều ticket chỉ để trông có tiến độ. Mỗi bước cần có tiêu chí hoàn thành, rủi ro và cách đo.
+Splitting does not mean turning one project into many tickets merely to look busy. Each step needs completion criteria, risk checks, and measurement.
 
-### Tránh tối ưu cục bộ
+### Avoid Local Optimization
 
-Nếu bỏ integration test khỏi pipeline PR để build nhanh hơn nhưng lỗi chỉ được phát hiện sau deploy, nhóm có thể giảm thời gian CI và tăng chi phí incident. Tối ưu phải nhìn toàn bộ feedback loop, không chỉ một metric.
+Dropping integration tests from PR pipelines to speed up builds while bugs only surface post-deploy may lower CI time yet raise incident cost. Optimize the whole feedback loop, not one isolated metric.
 
-## 17. Ví dụ Java: lưu dữ liệu ứng viên cải tiến
+## 17. Java Example: Storing Improvement Candidate Data
 
-Một nhóm có thể biểu diễn đề xuất bằng dữ liệu rõ ràng để phục vụ thảo luận. Ví dụ Java 17:
+A team can represent proposals with explicit data structures to support discussion. Java 17 example:
 
 ```java
 enum ImprovementArea {
@@ -467,9 +467,9 @@ record ImprovementCandidate(
 }
 ```
 
-Record này chỉ biểu diễn thông tin để nhóm thảo luận. Nó chưa tạo ra một thuật toán ưu tiên đúng. Các score 1–5 vẫn là nhận định thứ bậc, và field `evidence` dạng chuỗi chỉ là chỗ ghi tham chiếu; hệ thống thật có thể dùng link issue, metric hoặc tài liệu.
+This record only captures data for team discussion. It does not implement a true prioritization algorithm. The 1–5 scores remain ordinal judgments, and the string `evidence` field is just a reference placeholder; real systems can link issues, metrics, or documents.
 
-Một hàm điểm đơn giản:
+A simple helper function:
 
 ```java
 int discussionScore(ImprovementCandidate candidate) {
@@ -479,9 +479,9 @@ int discussionScore(ImprovementCandidate candidate) {
 }
 ```
 
-Tên `discussionScore` cố ý nhấn mạnh đây là **điểm hỗ trợ thảo luận**, không phải giá trị kinh tế hoặc xác suất. Không dùng nó để tự động sắp xếp mọi loại công việc nếu chưa kiểm tra ngưỡng bảo mật, deadline và dependency.
+The name `discussionScore` intentionally emphasizes this is a **discussion aid**, not economic value or probability. Never use it to auto-rank all work without checking security thresholds, deadlines, and dependencies.
 
-### Test tính hợp lệ của dữ liệu ứng viên
+### Testing Candidate Data Validation
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -528,228 +528,228 @@ class ImprovementCandidateTest {
 }
 ```
 
-Các test này chỉ kiểm tra tính hợp lệ của record, không kiểm chứng điểm số có phản ánh đúng giá trị. Chất lượng quyết định vẫn phụ thuộc bằng chứng, định nghĩa thang điểm và người chịu trách nhiệm.
+These tests only verify record validation, not whether scores reflect true value. Decision quality still rests on evidence, scale definitions, and accountable owners.
 
-## 18. Ra quyết định bằng bảng so sánh minh bạch
+## 18. Making Decisions via Transparent Comparison Tables
 
-Giả sử nhóm cần chọn trong bốn đề xuất:
+Suppose a team must choose among four proposals:
 
-| Đề xuất | Tác động | Rủi ro nếu trì hoãn | Effort | Bất định | Bước tiếp theo |
+| Proposal | Impact | Risk if delayed | Effort | Uncertainty | Next step |
 | --- | --- | --- | --- | --- | --- |
-| Vá dependency có exposure cao | Bảo vệ dữ liệu và dịch vụ | Cao, có thời hạn | 2–4 ngày công | Thấp–trung bình | Triage security và cập nhật có kiểm thử |
-| Thêm test cho payment retry | Giảm giao dịch trùng | Cao nếu retry đang bật | 2–3 ngày công | Trung bình | Xác nhận behavior hiện tại và idempotency |
-| Giảm thời gian build | Tăng tốc feedback của cả nhóm | Trung bình, tích lũy | 3–6 ngày công | Trung bình | Đo baseline và thử cache |
-| Refactor helper ít thay đổi | Tăng readability cục bộ | Thấp hiện tại | 1–2 ngày công | Thấp | Gom với thay đổi liên quan sau |
+| Patch high-exposure dependency | Protects data and service | High, time-bound | 2–4 person-days | Low–medium | Security triage and tested update |
+| Add payment retry tests | Reduces duplicate charges | High if retries enabled | 2–3 person-days | Medium | Confirm current behavior and idempotency |
+| Reduce build duration | Speeds up team feedback | Medium, cumulative | 3–6 person-days | Medium | Measure baseline and test caching |
+| Refactor stable helper | Improves local readability | Low currently | 1–2 person-days | Low | Bundle with related changes later |
 
-Một quyết định có thể là:
+A plausible decision:
 
-1. Xử lý dependency theo quy trình bảo mật vì exposure và urgency cao.
-2. Khảo sát payment retry song song nếu không xung đột nguồn lực; ưu tiên sửa nếu xác nhận có thể tạo giao dịch trùng.
-3. Đo và thử cải thiện build sau khi có capacity.
-4. Hoãn helper ít thay đổi cho tới khi có nhu cầu thực tế.
+1. Handle the dependency under the security workflow given high exposure and urgency.
+2. Investigate payment retries in parallel if resources allow; prioritize fixing if duplicates are confirmed possible.
+3. Measure and pilot build improvements once capacity opens.
+4. Defer the rarely changed helper until an actual need arises.
 
-Đây không phải thứ tự phổ quát. Nếu dependency không reachable trong artifact triển khai hoặc đã có mitigation được xác minh, thứ tự có thể đổi. Nếu retry đang gây duplicate trong production, nó có thể trở thành incident ưu tiên cao nhất.
+This is not a universal ordering. If the dependency is unreachable in deployed artifacts or already mitigated, order may shift. If retries are actively creating duplicates in production, it becomes the top-priority incident.
 
-**Bảng giúp nhìn thấy lý do; bằng chứng mới quyết định kết luận.**
+**Tables surface reasoning; evidence decides conclusions.**
 
-## 19. Ghi lại quyết định và điều kiện xem lại
+## 19. Recording Decisions and Review Triggers
 
-Một quyết định ưu tiên tốt nên ghi:
+A solid prioritization decision should record:
 
-- Việc được chọn và kết quả mong đợi.
-- Những lựa chọn đã cân nhắc.
-- Bằng chứng và giả định chính.
-- Vì sao việc này đứng trước việc khác.
-- Dependency hoặc điều kiện phải hoàn thành trước.
-- Owner và năng lực dự kiến.
-- Metric hoặc dấu hiệu để xác nhận lợi ích.
-- Ngày hoặc sự kiện khiến nhóm xem lại thứ tự.
+- Selected work and expected outcome.
+- Alternatives considered.
+- Key evidence and assumptions.
+- Why this ranks ahead of others.
+- Prerequisite dependencies or conditions.
+- Owner and expected capacity.
+- Metrics or signals verifying benefit.
+- Date or event triggering reprioritization.
 
-Ví dụ:
+Example:
 
 ```text
-Quyết định:
-  Ưu tiên xử lý retry payment trước tối ưu build.
+Decision:
+  Prioritize payment retry handling ahead of build optimization.
 
-Lý do:
-  Incident gần đây cho thấy request retry có thể tạo
-  hai lần capture; hậu quả trực tiếp tới giao dịch khách hàng.
+Rationale:
+  Recent incidents show retried requests can trigger two captures;
+  direct impact on customer transactions.
 
-Bằng chứng:
-  Incident INC-214, trace mẫu, retry configuration.
+Evidence:
+  Incident INC-214, sample traces, retry configuration.
 
-Giả định:
-  Provider hỗ trợ idempotency key theo contract hiện tại.
+Assumption:
+  Provider supports idempotency keys under the current contract.
 
-Bước đầu:
-  Xác minh contract và viết test cho timeout/duplicate.
+First step:
+  Verify contract and write tests for timeout/duplicate scenarios.
 
-Điều kiện xem lại:
-  Nếu provider không hỗ trợ idempotency như giả định,
-  thiết kế mitigation khác trước khi bật retry.
+Review trigger:
+  If the provider does not support idempotency as assumed,
+  design an alternative mitigation before enabling retries.
 ```
 
-Ghi lại cả giả định sai và lý do đổi thứ tự. Không chỉnh sửa lịch sử để khiến quyết định cũ trông như đã biết trước mọi thứ.
+Record wrong assumptions and reasons for reprioritization as well. Do not rewrite history to make past decisions look omniscient.
 
-## 20. Theo dõi kết quả sau khi triển khai
+## 20. Tracking Results After Deployment
 
-Ưu tiên không kết thúc ở lúc task được merge. Cần xác nhận thay đổi tạo ra tác động mong đợi.
+Prioritization does not end when a task merges. Verify the change delivered expected impact.
 
-Ví dụ:
+Examples:
 
-| Mục tiêu | Chỉ báo trước thay đổi | Chỉ báo sau thay đổi |
+| Goal | Pre-change indicator | Post-change indicator |
 | --- | --- | --- |
-| Giảm lỗi retry trùng | Số giao dịch duplicate, incident | Tỷ lệ duplicate và reconciliation |
-| Tăng tốc CI | p50/p90 thời gian pipeline | p50/p90 sau thay đổi, flaky rate |
-| Giảm chi phí thay đổi | Số file/consumer phải sửa | Phạm vi PR tương tự sau refactor |
-| Cải thiện khả năng phục hồi | Thời gian phát hiện/khôi phục | MTTD/MTTR hoặc thời gian theo dõi phù hợp |
-| Giảm rủi ro dependency | Artifact chứa phiên bản dễ tổn thương | Scan trên artifact mới và trạng thái advisory |
+| Cut duplicate retry bugs | Duplicate count, incidents | Duplicate rate and reconciliation results |
+| Speed up CI | Pipeline p50/p90 | Post-change p50/p90, flake rate |
+| Lower change cost | Files/consumers edited | Scope of comparable PRs post-refactor |
+| Improve recoverability | Detection/recovery times | MTTD/MTTR or appropriate monitoring times |
+| Reduce dependency risk | Artifacts holding vulnerable versions | New artifact scans and advisory status |
 
-Không nên chỉ đo một chỉ số. Ví dụ giảm build time nhưng tăng flaky test hoặc lỗi lọt là một kết quả xấu. Giảm số finding bằng cách tắt rule không phải cải thiện bảo mật.
+Never track a single metric alone. Lowering build time while raising flaky tests or escaped defects is a poor trade. Lowering findings by disabling rules is not a security improvement.
 
-### Chọn baseline và khoảng thời gian hợp lý
+### Choose Sensible Baselines and Timeframes
 
-So sánh trước/sau cần cùng định nghĩa metric và workload tương đương. Nếu traffic, cấu hình hoặc phiên bản scanner thay đổi, cần ghi nhận để tránh gán nhầm nguyên nhân.
+Before/after comparisons require consistent metric definitions and comparable workloads. If traffic, configuration, or scanner versions changed, log them to avoid misattribution.
 
-Một cải tiến maintainability có thể chưa thể hiện ngay qua incident rate. Có thể theo dõi chỉ báo gần hơn như thời gian sửa một quy tắc, số consumer bị ảnh hưởng hoặc số lỗi hồi quy trong các thay đổi tiếp theo.
+A maintainability improvement may not appear immediately in incident rates. Track closer indicators such as time to modify a rule, impacted consumer count, or regressions in subsequent changes.
 
-## 21. Cải thiện thứ tự ưu tiên theo chu kỳ
+## 21. Periodically Refining Priorities
 
-Một backlog không nên được xếp một lần rồi giữ nguyên mãi. Bối cảnh thay đổi:
+A backlog should not be sorted once and frozen. Context shifts:
 
-- Incident mới làm rủi ro tăng.
-- Roadmap mới làm một module sắp được thay đổi nhiều.
-- Dependency phát hành bản vá.
-- Một dự án khác hoàn tất prerequisite.
-- Metric cho thấy giả định về tác động không đúng.
-- Năng lực hoặc nhân sự chủ chốt thay đổi.
-- Một deadline pháp lý hoặc hợp đồng tiến gần.
+- New incidents raise risk.
+- Updated roadmaps bring heavy changes to a module.
+- Dependencies release patches.
+- Another project completes a prerequisite.
+- Metrics show impact assumptions were wrong.
+- Capacity or key personnel change.
+- Regulatory or contractual deadlines approach.
 
-Nhóm có thể xem lại theo chu kỳ hoặc khi có sự kiện quan trọng. Không cần xếp lại toàn bộ backlog mỗi ngày; tập trung vào những mục có bằng chứng mới hoặc nằm gần đầu danh sách.
+Teams can review periodically or upon major triggers. You do not need to re-rank the entire backlog daily; focus on items with new evidence or near the top.
 
-### Một vòng lặp cải tiến
+### An Improvement Loop
 
 ```text
-Quan sát vấn đề và cơ hội
+Observe problems and opportunities
           |
           v
-Thu thập bằng chứng
+Collect evidence
           |
           v
-Đánh giá impact, risk, effort, uncertainty
+Assess impact, risk, effort, uncertainty
           |
           v
-Chọn việc và ghi lý do
+Select work and document rationale
           |
           v
-Thực hiện theo bước có thể xác minh
+Execute in verifiable steps
           |
           v
-Đo kết quả và rủi ro còn lại
+Measure results and residual risk
           |
           v
-Cập nhật backlog và giả định
+Update backlog and assumptions
           |
-          +----------> Lặp lại
+          +----------> Repeat
 ```
 
-Vòng lặp này giữ mối liên hệ giữa ưu tiên và kết quả thực tế. Nếu thay đổi không tạo lợi ích như dự kiến, nhóm có thể học và điều chỉnh thay vì tiếp tục đầu tư chỉ vì đã bắt đầu.
+This loop keeps prioritization anchored to real outcomes. If a change fails to yield expected value, the team learns and adjusts instead of continuing purely due to prior investment.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-**Chọn việc dễ nhất trước.** Quick win hữu ích nhưng không nên lấn át rủi ro nghiêm trọng hoặc cơ hội có cost of delay cao.
+**Picking the easiest tasks first.** Quick wins help, yet should not crowd out severe risks or high cost-of-delay opportunities.
 
-**Chọn việc có người yêu cầu lớn tiếng nhất.** Quyết định nên dựa trên tác động, bằng chứng và trách nhiệm, không chỉ mức độ chú ý.
+**Picking whoever asks loudest.** Decisions belong to impact, evidence, and accountability, not volume of noise.
 
-**Cộng mọi thứ thành một điểm duy nhất.** Điểm có thể che giấu sự khác nhau giữa rủi ro bảo mật, giá trị sản phẩm và maintainability.
+**Collapsing everything into one score.** Totals hide differences between security risk, product value, and maintainability.
 
-**Dùng effort thấp như bằng chứng của giá trị cao.** Một task nhỏ vẫn có thể không tạo ra lợi ích đáng kể.
+**Treating low effort as proof of high value.** A small task can still yield negligible benefit.
 
-**Chỉ đo impact tích cực, bỏ qua rủi ro.** Một thay đổi có thể không tạo feature mới nhưng bảo vệ tính toàn vẹn dữ liệu.
+**Measuring only positive impact while ignoring risk.** A change might add zero features while safeguarding data integrity.
 
-**Xếp hạng mà không xét dependency.** Việc có điểm cao chưa chắc thực hiện được trước prerequisite.
+**Ranking without checking dependencies.** A top-scoring item cannot execute before its prerequisites.
 
-**Dùng P0/P1 cho mọi việc.** Nếu mọi thứ khẩn cấp, nhóm không còn phân biệt được điều gì thực sự cần xử lý ngay.
+**Labeling everything P0/P1.** When everything is urgent, nothing can be distinguished for immediate action.
 
-**Tin số liệu lịch sử mà bỏ qua roadmap.** Hệ thống ít thay đổi trước đây có thể sắp trở thành vùng trọng tâm.
+**Trusting history while ignoring the roadmap.** Quiet areas may soon become active hubs.
 
-**Đánh giá effort chỉ bằng thời gian code.** Test, review, migration, rollout và phối hợp đều tiêu tốn năng lực.
+**Estimating effort solely by coding time.** Testing, reviews, migrations, rollouts, and coordination all consume capacity.
 
-**Dùng WSJF như công thức khách quan.** Kết quả phụ thuộc cách chấm và giả định; nó không thay thế ngưỡng an toàn hoặc quyết định chuyên môn.
+**Treating WSJF as an objective formula.** Output depends on ratings and assumptions; it never replaces safety thresholds or engineering judgment.
 
-**Bỏ qua bất định.** Một ước lượng chưa rõ cần spike hoặc điều tra, không cần ép thành một số chính xác.
+**Ignoring uncertainty.** Unclear estimates need spikes or discovery rather than forced precision.
 
-**Không đo kết quả sau khi làm.** Task đóng không chứng minh mục tiêu cải thiện đã đạt.
+**Not measuring results after shipping.** Closing tasks does not prove improvement goals were met.
 
-**Không cập nhật thứ tự ưu tiên.** Backlog cũ có thể không còn phản ánh rủi ro và cơ hội hiện tại.
+**Leaving priority order stale.** Old backlogs stop reflecting current risks and opportunities.
 
-**Biến nợ kỹ thuật thành lý do chung chung.** Cần nêu chi phí hoặc rủi ro cụ thể mà cấu trúc hiện tại tạo ra.
+**Using technical debt as a vague excuse.** State the specific cost or risk created by the current structure.
 
-## 23. Bài tập tình huống
+## 23. Case-Study Exercises
 
-### Tình huống A — Quick win hay rủi ro bảo mật?
+### Case A — Quick Win or Security Risk?
 
-Nhóm có hai việc: sửa cảnh báo format mất nửa ngày và nâng dependency có advisory bảo mật cần 3–5 ngày công. Dependency được đóng gói trong artifact production nhưng chưa xác định đường khai thác có reachable hay không.
+A team has two items: fixing formatting warnings (half a day) and upgrading a dependency with a security advisory (3–5 person-days). The dependency is packaged in production artifacts, though exploit reachability is not yet verified.
 
-Hãy so sánh impact, risk, effort, uncertainty và urgency. Bằng chứng nào cần có trước khi quyết định thứ tự? Có cần tạo một bước điều tra riêng không?
+Compare impact, risk, effort, uncertainty, and urgency. What evidence is needed before deciding order? Should a separate investigation step be created?
 
-### Tình huống B — Tối ưu CI hay refactor module?
+### Case B — CI Optimization or Module Refactor?
 
-CI p90 mất 24 phút; module checkout thường cần sửa nhiều file cho một thay đổi giá. Nhóm có capacity một tuần.
+CI p90 takes 24 minutes; the checkout module often requires editing multiple files for one pricing change. The team has one week of capacity.
 
-Hãy xác định tác động của mỗi việc, người hưởng lợi, baseline cần đo và cost of delay. Có thể chia một việc thành spike hoặc bước nhỏ nào để giảm bất định?
+Identify each item's impact, beneficiaries, needed baseline, and cost of delay. What spike or small step could reduce uncertainty?
 
-### Tình huống C — Rủi ro hiếm nhưng hậu quả lớn
+### Case C — Rare Risk with Major Consequences
 
-Một luồng hoàn tiền có lỗi concurrency chỉ xuất hiện trong điều kiện hiếm nhưng có thể hoàn tiền hai lần. Trong khi đó, nhóm có nhiều task readability nhỏ.
+A refund flow has a concurrency bug appearing only under rare conditions that can issue duplicate refunds. Meanwhile, the team has many small readability tasks.
 
-Hãy giải thích vì sao tần suất thấp không đủ để xếp rủi ro thấp. Đề xuất ngưỡng ưu tiên, bằng chứng và biện pháp giảm thiểu trước khi có refactor toàn diện.
+Explain why low frequency does not justify low risk ranking. Propose priority thresholds, evidence, and mitigations ahead of a full refactor.
 
-### Tình huống D — WSJF cho kết quả bất ngờ
+### Case D — Unexpected WSJF Ranking
 
-Một đề xuất có business value 5, time criticality 1, risk reduction 1, job size 1; một đề xuất khác có các điểm 3, 4, 5, job size 5. Theo công thức nhóm đang dùng, đề xuất thứ nhất đứng đầu.
+One proposal scores business value 5, time criticality 1, risk reduction 1, job size 1; another scores 3, 4, 5, and job size 5. Under the team's formula, the first ranks higher.
 
-Hãy kiểm tra định nghĩa từng thang, giả định về job size và liệu hai việc có cùng nhóm rủi ro hay không. Khi nào nên dùng ngưỡng bắt buộc thay cho xếp hạng?
+Audit scale definitions, job-size assumptions, and whether both items belong to the same risk tier. When should mandatory thresholds replace ranking?
 
-### Tình huống E — Effort thấp nhưng chưa rõ tác động
+### Case E — Low Effort, Unclear Impact
 
-Một developer đề xuất đổi tên và tách một helper trong module ít thay đổi, ước lượng một ngày. Không có incident hoặc ticket nào liên quan.
+A developer proposes renaming and splitting a helper in a rarely changed module, estimated at one day. No incidents or tickets relate to it.
 
-Hãy xác định evidence nào có thể làm tăng mức ưu tiên, và khi nào nên đợi đến lúc có thay đổi liên quan. Vì sao “dễ làm” không tự động có nghĩa “nên làm ngay”?
+Identify evidence that could raise priority, and when to wait for related work. Why does "easy to do" not automatically mean "do now"?
 
-### Tình huống F — Dependency có deadline
+### Case F — Dependency with a Deadline
 
-Một API đối tác sẽ ngừng hỗ trợ phiên bản hiện tại sau sáu tuần. Việc nâng cấp cần phối hợp hai nhóm, migration và contract test. Nhóm còn một backlog reliability khác.
+A partner API ends support for its current version in six weeks. Upgrading requires two-team coordination, migration, and contract tests. The team also holds another reliability backlog.
 
-Hãy đánh giá cost of delay, dependency, effort theo khoảng và thứ tự rollout. Nêu điều kiện xem lại nếu đối tác thay đổi deadline hoặc cung cấp compatibility layer.
+Assess cost of delay, dependencies, effort range, and rollout order. State review triggers if the partner shifts the deadline or offers a compatibility layer.
 
-### Tình huống G — Lợi ích không xuất hiện sau refactor
+### Case G — Expected Benefits Do Not Appear After Refactor
 
-Nhóm đã đầu tư hai tuần tách một service nhưng thời gian triển khai và số lỗi không thay đổi. Các PR tiếp theo vẫn phải sửa nhiều module.
+The team spent two weeks splitting a service, yet deployment time and bug counts stayed unchanged. Subsequent PRs still touch multiple modules.
 
-Hãy kiểm tra giả định ban đầu, metric được chọn và ranh giới refactor. Nhóm nên tiếp tục, đổi hướng hay dừng? Bằng chứng nào giúp tránh sunk-cost bias?
+Check initial assumptions, chosen metrics, and refactor boundaries. Should the team continue, pivot, or stop? What evidence helps avoid sunk-cost bias?
 
-### Tình huống H — Backlog có 30 đề xuất
+### Case H — A 30-Proposal Backlog
 
-Bạn phải lập kế hoạch chu kỳ tới với các đề xuất về security, reliability, delivery, maintainability và product enablement. Một số có deadline, một số phụ thuộc lẫn nhau, nhiều mục effort chưa rõ.
+You must plan the next cycle with proposals spanning security, reliability, delivery, maintainability, and product enablement. Some carry deadlines, some depend on each other, and many have unclear effort.
 
-Hãy phân nhóm, xác định ngưỡng bắt buộc, chọn cách so sánh phần còn lại, tìm spike giảm bất định và ghi lý do cho những việc được hoãn.
+Group items, identify mandatory thresholds, pick a comparison method for the rest, identify uncertainty-reducing spikes, and document reasons for deferred items.
 
-Với mỗi tình huống, trả lời theo chuỗi: **kết quả mong muốn → bằng chứng → impact/risk → effort/uncertainty → dependency/urgency → quyết định → cách đo sau triển khai**.
+For each case, answer along the chain: **desired outcome → evidence → impact/risk → effort/uncertainty → dependencies/urgency → decision → post-deploy measurement**.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-Ưu tiên thay đổi theo tác động, rủi ro và công sức là quyết định về **nơi nhóm nên đầu tư năng lực tiếp theo và vì sao**.
+Prioritizing changes by impact, risk, and effort is deciding **where the team should invest its next capacity and why**.
 
-- Mô tả kết quả cần đạt thay vì chỉ ghi hoạt động kỹ thuật.
-- Tách impact, risk, effort, urgency và uncertainty; chúng bổ sung cho nhau nhưng không thể thay thế nhau.
-- Dùng bằng chứng từ incident, metric, test, lịch sử thay đổi, roadmap và hợp đồng.
-- Xem cả hậu quả của việc trì hoãn, chi phí cơ hội và phụ thuộc.
-- Ma trận impact–effort, scoring và WSJF là công cụ hỗ trợ thảo luận, không phải phán quyết khách quan.
-- Đặt ngưỡng riêng cho rủi ro nghiêm trọng, bảo mật, dữ liệu và deadline bắt buộc.
-- Dùng spike khi thông tin mới có thể thay đổi quyết định; ghi khoảng và giả định thay vì tạo độ chính xác giả.
-- Cân bằng reliability, security, delivery, maintainability, product và learning.
-- Chia việc lớn thành bước có giá trị và trạng thái tích hợp an toàn.
-- Đo kết quả sau triển khai, cập nhật giả định và xem lại backlog khi bối cảnh thay đổi.
+- Describe desired outcomes rather than listing technical activities alone.
+- Separate impact, risk, effort, urgency, and uncertainty; they complement rather than substitute for one another.
+- Ground choices in evidence from incidents, metrics, tests, change history, roadmaps, and contracts.
+- Factor in cost of delay, opportunity cost, and dependencies.
+- Impact–effort matrices, scoring, and WSJF aid discussion, not replace judgment.
+- Set separate thresholds for severe risks, security, data safety, and hard deadlines.
+- Use spikes when new information could alter decisions; record ranges and assumptions instead of false precision.
+- Balance reliability, security, delivery, maintainability, product, and learning.
+- Split large work into valuable steps with safe integration states.
+- Measure outcomes post-deploy, update assumptions, and revisit priorities as context shifts.
 
-Một quyết định ưu tiên tốt không chỉ nói **làm việc gì trước**. Nó giải thích được **giá trị hoặc rủi ro nào đang được xử lý, bằng chứng nào hỗ trợ lựa chọn, công sức nào cần bỏ ra và điều gì sẽ khiến nhóm đổi quyết định**.
+A good prioritization decision does not merely state **what comes first**. It explains **what value or risk is addressed, what evidence backs the choice, what effort is required, and what would make the team change course**.

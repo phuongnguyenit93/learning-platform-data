@@ -1,101 +1,101 @@
-# Đưa quy ước vào ví dụ và tài liệu dễ tra cứu
+# Turning Conventions Into Examples and Easy-to-Browse Documentation
 
-Một quy ước viết mã chỉ tạo giá trị khi người làm việc với codebase **biết quy ước tồn tại, hiểu lúc nào áp dụng và có thể thực hiện nó đúng cách**. Câu “hãy đặt tên rõ ràng” thường không đủ để hai lập trình viên đưa ra quyết định giống nhau. Ngược lại, một tài liệu ngắn có ví dụ đúng/sai, lý do và đường dẫn đến mã mẫu giúp người mới áp dụng ngay mà không phải đoán ý người review.
+A coding convention creates value only when people working with the codebase **know the convention exists, understand when it applies, and can follow it correctly**. Saying "write clear names" is rarely enough for two developers to make identical choices. Conversely, a short document with right/wrong examples, rationale, and links to sample code lets newcomers apply it right away without guessing what reviewers want.
 
-Bài học thuộc chương **Quy ước và nhất quán** của **CODE_QUALITY_FUNDAMENTALS**. Theo mục tiêu module, các quy ước nên hỗ trợ mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**, chứ không phải chỉ làm mọi tệp giống nhau về hình thức. Chủ đề tập trung vào cách biến quy ước thành **ví dụ thực thi được**, **tài liệu có thể tra cứu tại thời điểm cần dùng**, và **quy trình duy trì nhất quán với mã thực tế**.
+This lesson belongs to the **Conventions and Consistency** chapter of **CODE_QUALITY_FUNDAMENTALS**. Per the module's goal, conventions should support source code that is **reliable, understandable, and changeable**, rather than merely making every file look visually alike. The topic focuses on turning conventions into **executable examples**, **documentation searchable right when needed**, and **processes that stay aligned with real code**.
 
-## 1. Vì sao “đã thống nhất trong nhóm” vẫn chưa đủ?
+## 1. Why "We Agreed in the Team" Is Still Not Enough
 
-Hãy hình dung nhóm đã đồng ý “xử lý lỗi nhất quán”. Khi có yêu cầu mới, ba người có thể thực hiện rất khác:
+Imagine a team agreed on "consistent error handling". When a new requirement arrives, three people might implement it very differently:
 
-- Người thứ nhất bắt mọi ngoại lệ rồi trả `null`.
-- Người thứ hai ném `IllegalArgumentException` cho cả đầu vào không hợp lệ và sự cố database.
-- Người thứ ba trả đối tượng kết quả có trạng thái cụ thể, đồng thời để lỗi I/O lan đến tầng điều phối.
+- The first catches every exception and returns `null`.
+- The second throws `IllegalArgumentException` for both invalid input and database failures.
+- The third returns a result object with an explicit status while letting I/O errors propagate to the orchestrator layer.
 
-Cả ba đều có thể nghĩ mình đang tuân theo “xử lý lỗi nhất quán”, bởi quy ước chưa trả lời **lỗi nào, ở ranh giới nào và cần giữ thông tin gì**.
+All three may believe they follow "consistent error handling", because the agreement never answered **which errors, at which boundary, and what information must be preserved**.
 
-Một quy ước hữu ích phải giải quyết ba vấn đề:
+A useful convention must solve three problems:
 
-1. **Khả năng tìm thấy:** người viết mã biết tìm hướng dẫn ở đâu mà không cần hỏi người quen.
-2. **Khả năng hiểu và thực hiện:** ví dụ cho thấy hành vi được kỳ vọng và trường hợp không áp dụng.
-3. **Khả năng xác minh:** review hoặc công cụ có thể phát hiện sai lệch quan trọng, và người bảo trì biết cách xử lý ngoại lệ có chủ đích.
+1. **Discoverability:** authors know where to find guidance without asking colleagues.
+2. **Understandability and actionability:** examples show expected behavior and when it does not apply.
+3. **Verifiability:** reviews or tools can spot important deviations, and maintainers know how to handle intentional exceptions.
 
-Quy ước không chỉ nhằm giảm tranh luận trong code review. Nó còn là **hợp đồng làm việc** giúp người tiếp quản dự đoán cấu trúc, vị trí logic, cách đặt tên và cách xử lý lỗi.
+Conventions are not just for cutting debates in code reviews. They also serve as a **working contract** helping future maintainers predict structure, logic placement, naming, and error handling.
 
-## 2. Những loại quy ước nên được diễn đạt bằng ví dụ
+## 2. Which Kinds of Conventions Should Be Expressed With Examples?
 
-Không phải mọi quy ước có cùng mức ảnh hưởng.
+Not all conventions have equal impact.
 
-| Loại quy ước | Ví dụ câu hỏi thường gặp | Tác động khi thiếu nhất quán |
+| Convention kind | Common questions | Impact when inconsistent |
 | --- | --- | --- |
-| **Định dạng (formatting)** | Thụt lề, dấu ngoặc, xuống dòng như thế nào? | Diff nhiễu, review mất thời gian |
-| **Đặt tên (naming)** | Tên class, method, hằng số, đơn vị đo và khái niệm miền ra sao? | Khó đọc, dễ hiểu sai ý nghĩa |
-| **Cấu trúc (structure)** | Quy tắc nghiệp vụ đặt ở đâu, adapter I/O thuộc tầng nào? | Phụ thuộc vòng, sửa một việc phải chạm nhiều nơi |
-| **Hợp đồng dữ liệu** | Xử lý `null`, dữ liệu thiếu, giá trị biên và mutable object thế nào? | Sai hành vi, lỗi trạng thái hoặc trùng lặp kiểm tra |
-| **Xử lý lỗi** | Lỗi đầu vào, lỗi nghiệp vụ và lỗi hạ tầng được phân loại thế nào? | Bỏ mất nguyên nhân, retry sai, phản hồi không thống nhất |
-| **Kiểm thử** | Test đặt tên ra sao, phải kiểm tra giá trị biên nào, dùng fake lúc nào? | Test khó hiểu, coverage cao nhưng bỏ lọt lỗi |
-| **Log và bảo mật** | Ghi gì vào log, bí mật nào không được ghi, quyền kiểm tra ở đâu? | Rò dữ liệu, khó chẩn đoán hoặc thiếu kiểm soát |
-| **Tài liệu và quyết định** | Khi đổi quy tắc, cập nhật nơi nào, ghi lý do ở đâu? | Tài liệu cũ mâu thuẫn với code |
+| **Formatting** | How are indentation, braces, and wrapping done? | Noisy diffs, wasted review time |
+| **Naming** | How are classes, methods, constants, units, and domain concepts named? | Hard to read, easy to misread meaning |
+| **Structure** | Where do business rules live; which layer owns I/O adapters? | Circular dependencies, changing one thing touches many places |
+| **Data contracts** | How are `null`, missing data, boundary values, and mutable objects handled? | Wrong behavior, state bugs, or duplicate validation |
+| **Error handling** | How are input errors, business rejections, and infrastructure failures classified? | Lost causes, wrong retries, inconsistent responses |
+| **Testing** | How are tests named, which boundaries must be tested, when to use fakes? | Hard-to-read tests, high coverage that misses bugs |
+| **Logging and security** | What goes in logs, which secrets stay out, where are permissions checked? | Data leaks, hard diagnostics, missing controls |
+| **Docs and decisions** | When rules change, what gets updated and where are reasons recorded? | Stale docs contradicting code |
 
-Với vấn đề **định dạng**, trình formatter thường là nguồn thực thi tốt nhất. Với **quy tắc nghiệp vụ và ranh giới trách nhiệm**, tài liệu cần ví dụ, lý do và kiểm thử; một formatter không thể quyết định khách VIP được giảm giá trong trường hợp nào.
+For **formatting**, a formatter is usually the best enforcement source. For **business rules and responsibility boundaries**, documentation needs examples, rationale, and tests; a formatter cannot decide when VIP customers receive discounts.
 
-**Nguyên tắc:** đầu tư tài liệu và cơ chế kiểm tra tương xứng với hậu quả khi làm sai. Không cần viết hàng trang giải thích từng dấu cách, nhưng phải làm rõ các quy tắc dễ gây lỗi dữ liệu, phân quyền hoặc thay đổi nhầm chức năng.
+**Principle:** invest documentation and checks proportionate to the consequence of getting it wrong. No need for pages explaining every space, yet clarify rules prone to data bugs, authorization gaps, or accidental feature breakage.
 
-## 3. Một mục quy ước tốt nên có những thành phần nào?
+## 3. What Components Should a Good Convention Entry Have?
 
-Ví dụ quy ước: **giá trị tiền trong miền bài toán phải thể hiện đơn vị rõ ràng**.
+Example convention: **money values in the problem domain must state units clearly**.
 
-Một bản ghi có thể ngắn như sau:
+A record can be as brief as:
 
 ~~~markdown
-### JAVA-NAMING-04 — Tên tiền tệ có đơn vị
+### JAVA-NAMING-04 — Currency Names Include Units
 
-Phạm vi:
-- Java code trong các thành phần tính giá và đơn hàng.
+Scope:
+- Java code in pricing and order components.
 
-Quy ước:
-- Với tiền được biểu diễn bằng số nguyên VND, tên chứa hậu tố Vnd.
-- Dùng tên theo ý nghĩa nghiệp vụ: subtotalVnd, shippingFeeVnd.
-- Không dùng amount hoặc price nếu đơn vị và vai trò chưa rõ.
+Convention:
+- For money represented as whole VND integers, names include the Vnd suffix.
+- Use business-meaningful names: subtotalVnd, shippingFeeVnd.
+- Avoid amount or price when unit and role are unclear.
 
-Nên:
+Do:
     long shippingFeeVnd = 30_000L;
 
-Tránh:
+Avoid:
     long fee = 30_000L;
 
-Lý do:
-- Giảm nhầm lẫn giữa VND, xu và các giá trị tiền khác.
-- Người đọc biết đơn vị tại nơi sử dụng.
+Reason:
+- Reduces confusion among VND, cents, and other monetary values.
+- Readers see the unit right at the usage site.
 
-Giới hạn:
-- Không thay thế mô hình Money khi có đa tiền tệ và quy tắc làm tròn.
+Limits:
+- Does not replace a Money model when supporting multiple currencies and rounding rules.
 
-Kiểm tra:
-- Code review và test các ranh giới chuyển đổi đơn vị.
+Verification:
+- Code review and unit-conversion boundary tests.
 
-Chủ sở hữu / thời điểm xem lại:
-- Nhóm sở hữu nghiệp vụ thanh toán, xem lại khi thêm tiền tệ khác.
+Owner / review cadence:
+- Payments domain owning team; revisit when adding another currency.
 ~~~
 
-Đối với phần lớn quy ước, nên có ít nhất:
+For most conventions, include at minimum:
 
-- **Tên và phạm vi:** áp dụng cho ngôn ngữ, module, loại thành phần hoặc tình huống nào.
-- **Quy tắc khẳng định:** nói rõ phải làm gì; tránh chỉ viết “viết code sạch”.
-- **Ví dụ nên làm và nên tránh:** ngắn, có ngữ cảnh và thể hiện đúng điểm khác biệt.
-- **Lý do:** liên hệ đến độ tin cậy, khả năng hiểu, khả năng thay đổi hoặc rủi ro thực tế.
-- **Cách xác minh:** formatter, linter, test, review hoặc kiểm tra kiến trúc.
-- **Ngoại lệ và thời điểm xem lại:** khi nào quy tắc không phù hợp, ai có quyền quyết định.
+- **Title and scope:** which language, module, component kind, or scenario it governs.
+- **Affirmative rule:** state clearly what to do; avoid vague slogans like "write clean code".
+- **Do and avoid examples:** brief, contextual, showing the exact difference.
+- **Reason:** tie to reliability, understandability, changeability, or real risk.
+- **How to verify:** formatter, linter, tests, review, or architecture checks.
+- **Exceptions and review trigger:** when the rule does not fit and who decides.
 
-Đừng bắt buộc mọi mục phải có cùng độ dài. Một quy tắc định dạng có thể chỉ cần liên kết đến cấu hình formatter; một quy tắc phân quyền phải diễn đạt điều kiện nghiệp vụ và ví dụ thử quyền bị từ chối.
+Do not force every entry to have the same length. A formatting rule can simply link to formatter config; an authorization rule must express business conditions and negative test examples.
 
-## 4. Viết ví dụ đối chiếu: cùng một vấn đề, hai cách xử lý
+## 4. Writing Contrastive Examples: One Problem, Two Approaches
 
-Ví dụ tốt cần cho người đọc thấy **tác dụng của quy ước**, không chỉ gắn nhãn “bad” và “good”.
+Good examples show readers **the effect of the convention**, rather than merely slapping "bad" and "good" labels.
 
-### 4.1. Đặt tên theo ý nghĩa và đơn vị
+### 4.1. Naming by Meaning and Unit
 
-Ví dụ chưa rõ:
+Unclear example:
 
 ~~~java
 long p = 500000;
@@ -103,9 +103,9 @@ long x = p / 10;
 return p - x;
 ~~~
 
-Người đọc không biết `p` là giá gốc, tổng tiền hay tiền đặt cọc; cũng không biết đơn vị đo hoặc điều kiện giảm.
+Readers cannot tell whether `p` is list price, total, or deposit; nor do they know the unit or discount rule.
 
-Diễn đạt rõ hơn:
+Clearer expression:
 
 ~~~java
 long subtotalVnd = 500_000L;
@@ -115,11 +115,11 @@ long amountAfterDiscountVnd =
 return amountAfterDiscountVnd;
 ~~~
 
-Cách này không tự giải quyết mọi lỗi nghiệp vụ: vẫn cần kiểm tra **khi nào** khách được giảm 10%, kiểu số có phù hợp và quy tắc làm tròn có được chấp nhận không. Nhưng tên rõ giúp người đọc và người review đặt câu hỏi đúng.
+This alone does not fix all business bugs: you still must check **when** a customer gets 10% off, whether numeric types fit, and whether rounding rules are acceptable. Yet clear names help readers and reviewers ask the right questions.
 
-### 4.2. Quy tắc xử lý dữ liệu không hợp lệ
+### 4.2. Rules for Handling Invalid Data
 
-Ví dụ dễ che lỗi:
+Example that masks errors:
 
 ~~~java
 static long calculateTotal(long amountVnd) {
@@ -130,9 +130,9 @@ static long calculateTotal(long amountVnd) {
 }
 ~~~
 
-Đoạn này tự biến giá trị âm thành 0. Nếu nghiệp vụ không cho phép âm, lỗi đầu vào bị làm mờ và báo cáo có thể sai.
+This snippet silently converts negative values to 0. If business rules forbid negatives, invalid input is obscured and reports may be wrong.
 
-Quy ước minh họa có thể là **“phát hiện đầu vào vi phạm bất biến ở ranh giới miền, không âm thầm thay bằng giá trị có nghĩa nghiệp vụ khác”**:
+An illustrative convention could be **"detect invariant-violating input at the domain boundary; never silently substitute another domain-meaningful value"**:
 
 ~~~java
 static long calculateTotal(long amountVnd) {
@@ -144,11 +144,11 @@ static long calculateTotal(long amountVnd) {
 }
 ~~~
 
-Không phải lúc nào cũng phải ném `IllegalArgumentException`. Một API có thể cần trả lỗi có mã, một batch có thể ghi bản ghi lỗi để xử lý tiếp. Điều cần nhất quán là **chính sách về dữ liệu không hợp lệ**, được diễn đạt tại ranh giới phù hợp; không phải cấm mọi cơ chế phản hồi khác.
+Throwing `IllegalArgumentException` is not mandatory everywhere. An API may return a coded error; a batch job may record an error row and continue. What needs consistency is **the invalid-data policy**, expressed at the right boundary—not banning every other feedback mechanism.
 
-### 4.3. Đặt tên kiểm thử theo hành vi
+### 4.3. Behavioral Test Naming
 
-Tên chưa mang nhiều thông tin:
+Uninformative name:
 
 ~~~java
 @Test
@@ -157,7 +157,7 @@ void testPrice1() {
 }
 ~~~
 
-Tên diễn đạt hành vi:
+Behavior-expressing name:
 
 ~~~java
 @Test
@@ -166,27 +166,27 @@ void waivesShippingAtExactThreshold() {
 }
 ~~~
 
-Người đọc hiểu đây là test **đúng ngưỡng**, vì vậy nếu test thất bại sau khi đổi chính sách sẽ biết trường hợp nào bị ảnh hưởng. Giá trị `500_000L` và kết quả mong đợi phải lấy từ đặc tả, không sao chép từ biểu thức có thể sai trong mã sản xuất.
+Readers immediately see this tests **the exact threshold**, so if it fails after a policy change they know which scenario broke. The value `500_000L` and expected outcome must come from the specification, not copied from a potentially buggy production expression.
 
-### 4.4. Đưa ví dụ “không nên làm” vào đúng phạm vi
+### 4.4. Putting "Avoid" Examples in Proper Scope
 
-Ví dụ cấm `null` tuyệt đối có thể khiến nhóm lúng túng khi làm việc với thư viện hoặc API hợp đồng có giá trị thiếu. Thay vì viết “không dùng null”, hãy viết:
+An absolute ban on `null` can confuse a team working with libraries or contracts that use missing values. Instead of writing "never use null", write:
 
-> Trong các phương thức thuộc lõi miền, đầu vào bắt buộc phải được xác minh; nếu vắng dữ liệu là trạng thái hợp lệ thì mô hình hóa rõ bằng kiểu hoặc kết quả phù hợp. Ở adapter, được phép nhận `null` từ thư viện ngoài nhưng phải ánh xạ sang hợp đồng miền trước khi truyền tiếp.
+> Within core domain methods, required inputs must be validated; when missing data is a valid state, model it explicitly via an appropriate type or result. In adapters, `null` from external libraries may be accepted yet must be mapped to the domain contract before passing inward.
 
-Ví dụ cần thể hiện **điều kiện áp dụng**, **đường dữ liệu** và **nơi xử lý ngoại lệ**. Quy ước càng có phạm vi rõ, người áp dụng càng ít phải đoán.
+Examples should show **applicability conditions**, **data flow**, and **where exceptions live**. The clearer a convention's scope, the less readers have to guess.
 
-## 5. Ví dụ hoàn chỉnh: một quy ước được thể hiện bằng Java và test
+## 5. Complete Example: A Convention Expressed With Java and Tests
 
-Giả sử tài liệu nhóm nêu:
+Suppose team docs state:
 
-> “Dữ liệu dùng để tính tổng tiền phải có tên và đơn vị rõ, bất biến sau khi tiếp nhận; dữ liệu sai được từ chối; phép cộng và nhân tiền phải phát hiện tràn số; logic tính toán không phụ thuộc I/O.”
+> "Data used for order totals must have clear names and units, be immutable after intake; invalid data is rejected; monetary addition and multiplication must detect overflow; calculation logic has no I/O dependencies."
 
-Đây là **quy ước minh họa** cho bài học, không phải chính sách mặc định của mọi dự án. Để người đọc áp dụng được, tài liệu nên có ví dụ thể hiện cả đầu vào, xử lý và kiểm thử.
+This is an **illustrative convention** for the lesson, not a default policy for every project. To make it actionable, documentation should show input, processing, and tests together.
 
-### 5.1. Mô hình dữ liệu
+### 5.1. Data Model
 
-Ví dụ dùng Java 17:
+Java 17 example:
 
 ~~~java
 import java.util.List;
@@ -220,16 +220,16 @@ record OrderDraft(String requestId, List<OrderLine> lines) {
 }
 ~~~
 
-Những lựa chọn thể hiện quy ước:
+Choices reflecting the convention:
 
-- **`unitPriceVnd`:** tên nói rõ vai trò và đơn vị.
-- **`OrderLine`, `OrderDraft`:** dữ liệu nhóm theo khái niệm miền, không theo lớp HTTP hay database.
-- **Compact constructor:** kiểm tra bất biến tại điểm tạo đối tượng.
-- **`List.copyOf`:** ngăn bên gọi thay đổi cấu trúc danh sách sau khi `OrderDraft` được tạo, đồng thời từ chối phần tử `null`.
+- **`unitPriceVnd`:** name states both role and unit.
+- **`OrderLine`, `OrderDraft`:** data grouped by domain concepts rather than HTTP or database classes.
+- **Compact constructors:** enforce invariants at construction time.
+- **`List.copyOf`:** prevents callers from mutating list structure after `OrderDraft` creation while rejecting `null` elements.
 
-Ở đây, `OrderLine` chứa các trường bất biến nên việc sao chép danh sách ở mức cấu trúc phù hợp. Nếu phần tử chứa tham chiếu mutable, **bản sao nông** chưa đủ bảo đảm bất biến sâu. Đồng thời, ví dụ cho phép danh sách rỗng và tổng bằng 0; nghiệp vụ thật phải xác nhận điều kiện này trước khi áp dụng.
+Here `OrderLine` holds immutable fields, so structural list copying is sufficient. If elements held mutable references, a **shallow copy** would not guarantee deep immutability. Also, the example allows an empty list with total 0; real business rules must confirm that condition before adopting it.
 
-### 5.2. Phần tính toán
+### 5.2. Calculation Logic
 
 ~~~java
 import java.util.Objects;
@@ -249,11 +249,11 @@ final class OrderTotalCalculator {
 }
 ~~~
 
-Hàm tính toán không đọc file, gửi mạng hoặc ghi database; kết quả phụ thuộc vào đầu vào. **`Math.multiplyExact`** và **`Math.addExact`** ném `ArithmeticException` khi phép toán tràn giới hạn của `long`, giúp không âm thầm tạo kết quả sai.
+The calculation reads no files, makes no network calls, and writes no database; results depend strictly on inputs. **`Math.multiplyExact`** and **`Math.addExact`** throw `ArithmeticException` on `long` overflow instead of silently producing wrong totals.
 
-Hàm này minh họa **quy ước về ranh giới trách nhiệm và an toàn dữ liệu**, không phải yêu cầu mọi phép tính đều phải là `static`. Nếu có chính sách giá phụ thuộc cấu hình, có thể dùng một đối tượng được cấp chính sách bất biến và nhận dữ liệu rõ ràng.
+This function illustrates **conventions on responsibility boundaries and data safety**, not a requirement that every calculation be `static`. If pricing rules depend on configuration, use an object supplied with an immutable policy and explicit inputs.
 
-### 5.3. Kiểm thử thể hiện ý định của quy ước
+### 5.3. Tests Expressing the Convention's Intent
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -306,15 +306,15 @@ class OrderTotalCalculatorTest {
 }
 ~~~
 
-Bộ test làm rõ **kết quả nghiệp vụ**, **dữ liệu sai**, **tràn số** và **sở hữu danh sách**. Nhờ vậy, ví dụ trong tài liệu không chỉ thể hiện kiểu trình bày mà còn thể hiện **cách kiểm chứng quy tắc**.
+The test suite clarifies **business outcomes**, **invalid data**, **overflow**, and **list ownership**. Thus, documentation examples show not just presentation style, but also **how to verify the rules**.
 
-Đoạn mã minh họa dành cho Java 17 và JUnit 5. Khi đưa vào tài liệu dự án thật, cần xác nhận phiên bản Java, thư viện, cấu trúc package và chính sách nghiệp vụ tương ứng. Không nên chép ví dụ rồi mặc định nó đã đáp ứng mọi ràng buộc như đa tiền tệ, giao dịch hoặc phân quyền.
+This snippet targets Java 17 and JUnit 5. When placing into real project docs, confirm the corresponding Java version, libraries, package layout, and business rules. Never copy an example assuming it automatically covers constraints like multi-currency, transactions, or authorization.
 
-## 6. Tài liệu dễ tra cứu cần trả lời câu hỏi trong ít bước
+## 6. Easy-to-Browse Docs Must Answer Questions in Few Steps
 
-Một quy ước không có ích nếu người đọc phải mở mười trang và hỏi nhiều người mới tìm thấy ví dụ.
+A convention has little value if readers must open ten pages and ask several people just to locate an example.
 
-Một cấu trúc tài liệu **minh họa** cho repository Java:
+An **illustrative** doc structure for a Java repository:
 
 ~~~text
 README.md
@@ -331,128 +331,128 @@ docs/
     ADR-001-sample.md
 ~~~
 
-Đây chỉ là mô hình tổ chức; không yêu cầu dự án phải có đúng tên thư mục và không có nghĩa worker tạo thêm các tệp này. Ý quan trọng là có **đường dẫn vào dễ thấy** và những trang giải quyết câu hỏi của người dùng theo chủ đề.
+This is merely an organizational pattern; projects do not need these exact folder names, nor does it imply workers should create these files. What matters is a **visible entry point** and pages answering reader questions by topic.
 
-### 6.1. Trang nhập môn là bản đồ, không phải sách chép lại
+### 6.1. The Entry Page Is a Map, Not a Copy of Everything
 
-Ví dụ nội dung một `docs/conventions/README.md`:
+Example content of `docs/conventions/README.md`:
 
 ~~~markdown
-# Quy ước phát triển Java
+# Java Development Conventions
 
-Bắt đầu từ:
-- Định dạng và tên: java-style.md
-- Ranh giới logic nghiệp vụ/I-O: domain-boundaries.md
-- Xử lý lỗi và log: errors-and-logging.md
-- Viết test: testing.md
-- Ngoại lệ được chấp nhận: exceptions.md
+Start from:
+- Formatting and naming: java-style.md
+- Domain logic / I/O boundaries: domain-boundaries.md
+- Error handling and logging: errors-and-logging.md
+- Writing tests: testing.md
+- Approved exceptions: exceptions.md
 
-Cách kiểm tra trước PR:
-- Chạy formatter/linter theo lệnh được repository quy định.
-- Chạy kiểm thử liên quan.
-- Dùng checklist PR khi thay quy tắc hoặc public API.
+Pre-PR checks:
+- Run the repository's configured formatter/linter commands.
+- Run relevant tests.
+- Use the PR checklist when modifying rules or public APIs.
 
-Nếu quy tắc không phù hợp:
-- Ghi rõ lý do và đề xuất thay đổi hoặc ngoại lệ có phạm vi.
-- Không tự tắt kiểm tra trên diện rộng.
+If a rule does not fit:
+- State rationale clearly and propose a rule change or scoped exception.
+- Do not disable checks broadly on your own.
 ~~~
 
-Trang này **chỉ dẫn**, không sao chép nội dung chi tiết từ các trang con. Nếu cùng một quy tắc được mô tả độc lập ở README, wiki và tài liệu nhóm, khi cập nhật rất dễ có ba phiên bản mâu thuẫn nhau.
+This page **routes readers**, without duplicating detailed content from child pages. When the same rule is maintained independently in README, wiki, and team docs, updates easily leave three conflicting versions.
 
-### 6.2. Trang chi tiết nên đi từ câu hỏi tới ví dụ
+### 6.2. Detail Pages Should Flow From Question to Example
 
-Một trang hướng dẫn về lỗi có thể tổ chức:
+An error-handling guide might organize as:
 
-1. **Khi nào áp dụng:** tại ranh giới API, use case, miền hoặc adapter.
-2. **Quy tắc chính:** dữ liệu sai, lỗi nghiệp vụ và lỗi hạ tầng được phân loại thế nào.
-3. **Ví dụ nên/không nên:** Java code có thông điệp rõ ràng.
-4. **Cách kiểm tra:** các test cần có, công cụ nào hỗ trợ.
-5. **Trường hợp ngoại lệ:** ví dụ adapter phải ánh xạ lỗi từ thư viện ngoài.
-6. **Liên kết liên quan:** xử lý retry, logging, transaction hoặc ADR.
+1. **When it applies:** at API, use-case, domain, or adapter boundaries.
+2. **Core rules:** how invalid input, business errors, and infrastructure failures are classified.
+3. **Do/avoid examples:** Java code with clear error messages.
+4. **How to verify:** required tests and supporting tools.
+5. **Exceptions:** e.g., an adapter translating external library errors.
+6. **Related links:** retries, logging, transactions, or ADRs.
 
-Một người đang sửa lỗi tại API cần đi thẳng đến **quy tắc xử lý lỗi** thay vì phải đọc toàn bộ tài liệu kiến trúc.
+Someone fixing an API bug should go straight to **error-handling rules** instead of reading the entire architecture manual.
 
-### 6.3. Tên trang và mục lục theo câu hỏi thường gặp
+### 6.3. Page Titles and Tables of Contents Match Common Questions
 
-Ưu tiên tiêu đề như **“Xử lý dữ liệu thiếu”**, **“Đặt tên tiền và thời gian”**, **“Chọn unit test hay integration test”** hơn là `misc-01`, `best-practices-v2` hoặc “Các vấn đề khác”. Người đọc và tính năng tìm kiếm repository sẽ dễ xác định nơi cần xem.
+Prefer titles like **"Handling Missing Data"**, **"Naming Money and Time"**, and **"Choosing Unit vs. Integration Tests"** over `misc-01`, `best-practices-v2`, or "Other Topics". Readers and repository search will find the right spot easily.
 
-Các từ khóa đồng nghĩa cũng hữu ích: “exception”, “lỗi”, “failure”, “`null`”, “Optional”. Nhưng không nên lặp nội dung chỉ để nhồi từ khóa. Có thể tạo một bảng câu hỏi/đường dẫn ở trang đầu.
+Synonyms also help: "exception", "error", "failure", "`null`", "Optional". Still, avoid duplicating content just for keyword stuffing. Put a question/link index on the landing page instead.
 
-## 7. Làm ví dụ ngắn nhưng không gây hiểu sai
+## 7. Keeping Examples Short Without Misleading Readers
 
-Một snippet chỉ có vài dòng dễ sao chép, nhưng nếu bỏ quá nhiều giả thiết thì có thể truyền đạt sai quy tắc.
+A few-line snippet is easy to copy, yet omitting too many assumptions can teach the wrong rule.
 
-Một ví dụ dùng trong tài liệu nên trả lời:
+A documentation example should answer:
 
-- **Ngôn ngữ và phiên bản:** Java 17 hay phiên bản khác?
-- **Đầu vào và hợp đồng:** tham số có thể `null` hay âm không, đơn vị gì?
-- **Hành vi mong đợi:** ví dụ chỉ minh họa formatting hay cũng minh họa nghiệp vụ?
-- **Phụ thuộc:** dùng JDK, JUnit, SLF4J hoặc thư viện khác?
-- **Giới hạn:** code mẫu có bỏ phần xác thực, transaction, giám sát hay xử lý lỗi thực tế không?
-- **Cách xác minh:** có test hay kết quả đầu ra chính xác không?
+- **Language and version:** Java 17 or another version?
+- **Inputs and contract:** can parameters be `null` or negative, and what units apply?
+- **Expected behavior:** does the snippet illustrate formatting only or also business logic?
+- **Dependencies:** JDK only, JUnit, SLF4J, or another library?
+- **Limitations:** does the sample omit auth, transactions, monitoring, or full error handling?
+- **Verification:** are there tests or exact expected outputs?
 
-Một mẫu trình bày hiệu quả là **bối cảnh → ví dụ chưa phù hợp → ví dụ phù hợp → vì sao → giới hạn**.
+An effective presentation pattern is **context -> unsuitable example -> suitable example -> why -> limits**.
 
-### 7.1. Không làm “bad example” quá cực đoan
+### 7.1. Do Not Make the "Bad Example" Overly Extreme
 
-Nếu ví dụ xấu vừa dùng tên sai, vừa có bug, vừa lộ dữ liệu, vừa gọi database không an toàn, người đọc không biết **điều nào là trọng tâm của quy ước**. Hãy thay đổi ít chi tiết nhất có thể để minh họa đúng một ý.
+If a bad example simultaneously uses poor names, has a bug, leaks data, and runs unsafe database queries, readers cannot tell **which issue is the focus of the convention**. Change as few details as possible to highlight one clear point.
 
-Ví dụ để giải thích camelCase trong Java:
+Example explaining camelCase in Java:
 
 ~~~java
-// Tránh nếu quy ước nhóm dùng camelCase cho tên phương thức.
+// Avoid if team convention uses camelCase for method names.
 long calculate_total(long subtotalVnd) {
     return subtotalVnd;
 }
 
-// Nên.
+// Prefer.
 long calculateTotal(long subtotalVnd) {
     return subtotalVnd;
 }
 ~~~
 
-Hai snippet cho thấy khác biệt tên mà không thêm logic nghiệp vụ. Tất nhiên, tên phương thức thực tế vẫn phải diễn tả chức năng đúng; ở đây mục tiêu là **quy tắc đặt tên**, không phải ví dụ kiến trúc.
+Both snippets show the naming difference without extra business logic. Of course, real method names must describe actual behavior; here the goal is **the naming rule**, not an architecture example.
 
-### 7.2. Ví dụ dài nên có điểm vào và kết quả
+### 7.2. Long Examples Need an Entry Point and Outcome
 
-Khi cần ví dụ nhiều lớp, cung cấp sơ đồ và thứ tự đọc:
+When multi-layer examples are needed, supply a diagram and reading order:
 
 ~~~mermaid
 flowchart LR
-    A[Adapter nhận dữ liệu] --> B[Use case điều phối]
-    B --> C[Quy tắc miền bài toán]
+    A[Input-receiving adapter] --> B[Orchestrating use case]
+    B --> C[Domain business rules]
     C --> B
-    B --> D[Adapter lưu hoặc xuất]
+    B --> D[Persistence or output adapter]
 ~~~
 
-Nêu rõ **mũi tên biểu diễn luồng dữ liệu lúc chạy**, không tự động là chiều phụ thuộc mã nguồn. Mục tiêu giúp người mới biết đặt logic vào đâu và cần kiểm thử gì, không phải buộc mọi ứng dụng nhỏ dùng đủ bốn lớp.
+Note explicitly that **arrows show runtime data flow**, not automatically source-code dependency direction. The goal is helping newcomers see where logic belongs and what to test—not forcing every small app into four layers.
 
-### 7.3. Ví dụ kiểm tra bảo mật không được giả vờ là giải pháp đầy đủ
+### 7.3. Security Examples Must Not Pretend to Be Complete Solutions
 
-Một đoạn code chỉ cho thấy việc từ chối đầu vào rỗng **không chứng minh** API an toàn trước injection, lộ dữ liệu hay thiếu phân quyền. Khi minh họa quy ước security, phải phân biệt **hợp đồng nhập liệu**, **parameter binding**, **quyền theo đối tượng** và **cấu hình vận hành**, tránh gộp chúng dưới câu “đã validate”.
+Code showing only blank-input rejection **does not prove** an API is safe against injection, data exposure, or missing authorization. When illustrating security conventions, separate **input contract**, **parameter binding**, **object-level authorization**, and **runtime config** instead of lumping them under "validated".
 
-Tài liệu dễ tra cứu cũng cần trung thực về giới hạn của ví dụ; nếu snippet chỉ diễn đạt ý tưởng, hãy ghi “minh họa, chưa phải triển khai production hoàn chỉnh”.
+Easy-to-browse docs must also stay honest about snippet limits; if code merely conveys an idea, label it "illustrative, not a complete production implementation".
 
-## 8. Kết hợp tài liệu với công cụ tự động
+## 8. Combining Documentation With Automated Tools
 
-Quy ước mạnh nhất thường có cả **lời giải thích cho con người** và **cơ chế kiểm tra phù hợp**.
+The strongest conventions pair **human-readable explanation** with **matching verification mechanisms**.
 
-| Loại quy tắc | Cơ chế hỗ trợ | Đừng kỳ vọng công cụ tự giải quyết |
+| Rule type | Supporting mechanism | Do not expect tools to solve |
 | --- | --- | --- |
-| Định dạng | Formatter theo cấu hình dự án | Ý nghĩa nghiệp vụ hoặc tính đúng đắn |
-| Import, tên, cấu trúc phổ biến | Checkstyle, PMD hoặc linter tương đương nếu đã cấu hình | Mọi tên biến đều có nghĩa, mọi trường hợp ngoại lệ đều hợp lý |
-| Một số lỗi Java và cách dùng API | Static analyzer phù hợp | Mọi rủi ro phụ thuộc dữ liệu thật hoặc hợp đồng ngoài |
-| Quy tắc kiến trúc theo package | Architecture tests hoặc công cụ phân tích phụ thuộc | Bản thân ranh giới đó có đúng với nghiệp vụ không |
-| Hợp đồng hành vi | JUnit 5, integration test, contract test | Mọi đường đi hoặc lỗi chưa được mô hình hóa |
-| Bí mật vô tình đưa vào mã | Secret scanning ở phạm vi được phép | Mọi hình thức rò dữ liệu qua log hoặc runtime |
-| Tài liệu và liên kết | Kiểm tra Markdown/link, review ví dụ và lệnh mẫu | Mọi lời giải thích đều rõ và chính xác |
+| Formatting | Project-configured formatter | Business meaning or correctness |
+| Imports, names, common structure | Checkstyle, PMD, or equivalent linters if configured | That every variable name makes sense or every exception is justified |
+| Selected Java bug and API patterns | Suitable static analyzer | Real-data risks or external contract errors |
+| Package architecture rules | Architecture tests or dependency analyzers | Whether the boundary itself makes business sense |
+| Behavioral contracts | JUnit 5, integration tests, contract tests | Unmodeled paths or failures |
+| Secrets accidentally committed | Secret scanning within permitted scope | Every form of runtime or log data leak |
+| Docs and links | Markdown/link checks, reviewing examples and commands | Whether explanations are clear and accurate |
 
-### 8.1. Ví dụ cấu hình định dạng để giảm tranh luận
+### 8.1. Example Formatting Config to Curb Debates
 
-Một nhóm có thể thống nhất một cấu hình tương tự:
+A team may standardize a config like:
 
 ~~~ini
-# Ví dụ minh họa, không áp dụng tự động cho dự án hiện tại.
+# Illustrative example, not automatically applied to the current project.
 root = true
 
 [*.java]
@@ -463,273 +463,273 @@ end_of_line = lf
 insert_final_newline = true
 ~~~
 
-Đây là một **ví dụ về cách ghi quy tắc định dạng**, không phải khẳng định repository đang dùng cấu hình này. Với Java, formatter chính thức của nhóm có thể quyết định thêm các chi tiết khác như vị trí dấu ngoặc và xuống dòng; không nên sửa bằng tay để “đúng tài liệu” nếu formatter của codebase lại có quy tắc khác.
+This is an **example of recording formatting rules**, not an assertion that this repository uses this config. For Java, the team's official formatter may govern further details like brace placement and wrapping; never hand-edit files to "match docs" when the codebase's formatter follows different rules.
 
-Một khi có công cụ nhất quán, tài liệu chỉ cần nói **lệnh chạy và nơi xem cấu hình**. Đừng bảo người review dành thời gian tranh luận từng khoảng trắng đã có thể tự động xác minh.
+Once tooling is consistent, docs only need **the run command and config location**. Never ask reviewers to spend time debating individual spaces that tools verify automatically.
 
-### 8.2. Quy ước nào phải được kiểm tra bằng test?
+### 8.2. Which Conventions Must Be Verified by Tests?
 
-Các quy tắc về **tính đúng** có thể cần test hành vi, ví dụ:
+Rules about **correctness** often need behavioral tests, such as:
 
-- Giá âm phải bị từ chối.
-- Phí được miễn đúng ở ngưỡng.
-- Dữ liệu của tenant khác không được trả ra.
-- Retry cùng một yêu cầu không tạo giao dịch trùng theo hợp đồng.
+- Negative prices must be rejected.
+- Fees are waived right at the threshold.
+- Another tenant's data must never be returned.
+- Retrying the same request does not create duplicate transactions per contract.
 
-Những quy tắc này không thể được bảo vệ chỉ bằng formatter. Trong ví dụ bài học, `OrderTotalCalculatorTest` không nhằm chứng minh tên biến đẹp, mà chứng minh các **bất biến nghiệp vụ** liên quan đến chuẩn code của nhóm.
+These rules cannot be protected by a formatter alone. In this lesson's example, `OrderTotalCalculatorTest` does not prove variable names look pretty—it proves **business invariants** tied to the team's coding standards.
 
-### 8.3. Kiểm tra chỉ nên chặn khi đủ căn cứ
+### 8.3. Checks Should Only Block With Solid Grounds
 
-Nếu linter đưa ra cảnh báo và nhóm áp dụng chính sách **fail build**, cần phân biệt mức lỗi:
+If a linter warns and the team enforces **fail build**, distinguish error tiers:
 
-- **Bắt buộc:** lỗi rõ ràng, bảo mật, hợp đồng dữ liệu hoặc quy tắc kiến trúc mà nhóm đã thống nhất.
-- **Khuyến nghị:** vấn đề dễ đọc phụ thuộc ngữ cảnh, cần code review và có thể chấp nhận ngoại lệ.
-- **Tự động sửa:** định dạng có thể chuẩn hóa không làm thay đổi ý nghĩa.
+- **Mandatory:** clear bugs, security flaws, data contracts, or agreed architectural rules.
+- **Advisory:** context-dependent readability concerns needing review and allowing exceptions.
+- **Auto-fix:** presentation formatting that preserves meaning.
 
-Dùng ngưỡng chặn quá nặng hoặc quy tắc thiếu căn cứ sẽ khiến người phát triển tìm cách tắt công cụ. Ngược lại, không kiểm tra bất kỳ điều gì khiến tài liệu bị lãng quên. Mục tiêu là **kiểm soát rủi ro và giảm chi phí cộng tác**, không tối đa hóa số cảnh báo.
+Setting blocking thresholds too aggressively or enforcing groundless rules drives developers to disable tools. Conversely, checking nothing lets documentation fall into neglect. The aim is **controlling risk and lowering collaboration cost**, not maximizing warning counts.
 
-## 9. Một nguồn quy ước chính, nhiều đường dẫn đến
+## 9. One Canonical Source of Conventions, Multiple Paths to It
 
-Một codebase có thể có README, wiki, issue, chat, tài liệu onboarding và comment trong code. Vấn đề không phải có nhiều nơi nhắc tới quy ước, mà là **có nhiều nguồn cùng tự nhận là phiên bản chuẩn nhưng nội dung khác nhau**.
+A codebase may have READMEs, wikis, issues, chat threads, onboarding docs, and code comments. The problem is not mentioning conventions in many places, but **having multiple places claim to be the canonical version with conflicting content**.
 
-Một cách quản lý phù hợp:
+A sound management approach:
 
-1. Chọn **nguồn chính** cho quy ước: thường là tài liệu version-controlled gần repository hoặc hệ thống tài liệu có chủ sở hữu và lịch sử chỉnh sửa rõ.
-2. Tại README, onboarding hoặc PR template, **liên kết** đến nguồn chính, không sao chép toàn văn.
-3. Khi một quy tắc ảnh hưởng nhiều module, ghi **phạm vi áp dụng** và nơi cần ngoại lệ.
-4. Cập nhật ví dụ, cấu hình và tài liệu trong **cùng thay đổi** khi hợp đồng thực sự đổi.
-5. Giữ lịch sử quyết định nếu quy tắc mới thay đổi một lựa chọn kiến trúc quan trọng.
+1. Pick **one canonical source** for conventions: usually version-controlled docs near the repo or a doc system with clear owners and edit history.
+2. From READMEs, onboarding guides, or PR templates, **link** to the canonical source instead of copying full text.
+3. When a rule spans multiple modules, document **applicability scope** and where exceptions belong.
+4. Update examples, configs, and docs in the **same change** when contracts genuinely change.
+5. Keep decision history when a new rule reverses a major architectural choice.
 
-Một câu hỏi hữu ích cho người mới là: “Từ README của dự án, có thể tìm quy tắc về xử lý lỗi trong hai hoặc ba lần điều hướng không?” Nếu không, tài liệu có thể đúng nhưng **khó tra cứu**.
+A helpful test for newcomers: "Starting from the project README, can you reach the error-handling convention in two or three clicks?" If not, docs may be accurate yet **hard to look up**.
 
-### 9.1. Ưu tiên khi các nguồn có vẻ mâu thuẫn
+### 9.1. Precedence When Sources Seem to Conflict
 
-Nếu formatter, tài liệu và một file mã cũ không đồng nhất:
+If formatter, docs, and a legacy file disagree:
 
-- Kiểm tra **quy định hiện hành** và cấu hình công cụ đang được dự án dùng.
-- Xác định file cũ là trường hợp di sản, ngoại lệ có chủ đích hay phần chưa được chuyển đổi.
-- Không sao chép một đoạn code chỉ vì nó tồn tại từ lâu.
-- Khi phát hiện xung đột, tạo issue/PR cập nhật tài liệu hoặc cơ chế kiểm tra, ghi rõ quyết định.
+- Check **active rules** and the tool configuration currently enforced in the project.
+- Determine whether the legacy file is heritage code, an intentional exception, or pending migration.
+- Never copy a snippet solely because it has existed for a long time.
+- Upon finding a conflict, open an issue/PR updating docs or checks and record the decision.
 
-Không nên tự đoán rằng “code mới nhất luôn là chuẩn”. Code có thể vừa được merge nhưng chưa được review đầy đủ; tài liệu cũng có thể đã cũ. Cần người sở hữu xác nhận điều đang được coi là quy ước có hiệu lực.
+Do not assume "newest code is always the standard". Recent code may have merged without thorough review; docs may also be outdated. Confirm with owners what counts as active convention.
 
-## 10. Ghi ngoại lệ để vẫn giữ sự nhất quán có lý do
+## 10. Recording Exceptions to Preserve Reasoned Consistency
 
-Quy ước chung không thể bao trùm mọi trường hợp. Một ngoại lệ có thể hợp lý khi:
+General conventions cannot cover every situation. An exception can be reasonable when:
 
-- SDK hoặc framework buộc tên, chữ ký hoặc vòng đời đặc thù.
-- Cần tương thích API đang được nhiều khách hàng sử dụng.
-- Mã sinh tự động có tiêu chuẩn định dạng riêng.
-- Một đường chạy quan trọng đã được đo đạc và tối ưu có cơ sở.
-- Một mô hình nghiệp vụ cần cách biểu diễn khác với hướng dẫn chung.
+- An SDK or framework mandates specific names, signatures, or lifecycles.
+- Compatibility is required for an API used by active customers.
+- Auto-generated code follows its own generator standards.
+- A critical hot path was measured and optimized with evidence.
+- A domain model needs a representation different from general guidelines.
 
-**Ngoại lệ không có nghĩa muốn viết thế nào cũng được.** Có thể ghi ngắn:
+**Exceptions do not mean "anything goes".** Record them briefly:
 
 ~~~markdown
-### Ngoại lệ: LEGACY-API-02
-Quy tắc liên quan: JAVA-NAMING-04
-Phạm vi: phương thức get_customer_id() ở adapter tương thích cũ
-Lý do: giữ chữ ký mà khách hàng của API đang phụ thuộc
-Bằng chứng: hợp đồng phiên bản đang được hỗ trợ
-Người phụ trách: nhóm tích hợp
-Điều kiện xem lại: khi phiên bản API cũ hết thời gian hỗ trợ
-Cách kiểm soát: adapter ánh xạ sang tên camelCase trong miền bài toán
+### Exception: LEGACY-API-02
+Related rule: JAVA-NAMING-04
+Scope: get_customer_id() method in legacy compatibility adapter
+Reason: preserve signature depended upon by API clients
+Evidence: supported version contract
+Owner: integrations team
+Review condition: when legacy API version reaches end of support
+Control: adapter maps into domain camelCase names
 ~~~
 
-Ví dụ này chỉ diễn đạt một **hồ sơ ngoại lệ**, không khẳng định bắt buộc phải dùng đúng tên trường. Nếu phiên bản cũ không còn được hỗ trợ, nhóm có thể loại bỏ ngoại lệ và thống nhất tên.
+This example only illustrates an **exception record**, not a mandate to use those exact field names. Once the legacy version loses support, the team can retire the exception and unify names.
 
-Đối với cảnh báo từ công cụ, chú thích tắt kiểm tra nên có **lý do và phạm vi nhỏ nhất**, không tắt toàn bộ thư mục để né một vấn đề. Với kiểm soát bảo mật bắt buộc, ngoại lệ còn có thể cần quy trình phê duyệt riêng, giới hạn thời gian và biện pháp bù trừ.
+For tool warnings, suppression comments should carry **the smallest scope and reason**, never silencing an entire directory to dodge one issue. For mandatory security controls, exceptions may also need separate approval, time bounds, and compensating controls.
 
-## 11. Duy trì tài liệu cùng vòng đời code
+## 11. Maintaining Documentation Alongside Code Lifecycle
 
-Tài liệu quy ước dễ trở nên lỗi thời vì framework, quy tắc nghiệp vụ và công cụ thay đổi. Việc tạo tài liệu lần đầu chỉ là một phần công việc.
+Convention docs easily drift as frameworks, business rules, and tooling evolve. Writing docs the first time is only part of the work.
 
-### 11.1. Khi thêm hoặc sửa quy ước
+### 11.1. When Adding or Updating a Convention
 
-Một PR thay đổi quy ước nên chỉ rõ:
+A PR changing a convention should specify:
 
-- Vấn đề thực tế nào đang xảy ra: review tranh luận lặp, lỗi hồi quy, thiếu thống nhất hoặc khó onboarding?
-- Quy tắc mới giải quyết điều gì và áp dụng ở đâu?
-- Những ví dụ nào từ code hiện tại cần cập nhật?
-- Công cụ kiểm tra nào được sửa và mức độ chặn có thay đổi không?
-- Có phần mã cũ cần di chuyển dần hay có thể giữ nguyên?
-- Người sử dụng cần biết thay đổi từ thời điểm nào?
-- Có quyết định hoặc ngoại lệ nào bị thay thế?
+- What real issue is happening: repeated review debates, regressions, inconsistency, or onboarding friction?
+- What does the new rule solve and where does it apply?
+- Which existing code examples need updating?
+- Which check tools change and does blocking severity shift?
+- Does legacy code need gradual migration or can it remain as-is?
+- From when do consumers need to know about the change?
+- Which prior decisions or exceptions are superseded?
 
-Cùng một PR cập nhật ví dụ và cơ chế kiểm tra giúp tránh giai đoạn “tài liệu dạy một kiểu, CI yêu cầu kiểu khác”.
+Updating examples and verification in the same PR avoids a gap where "docs teach one style while CI demands another".
 
-### 11.2. Xử lý quy ước đã lỗi thời
+### 11.2. Handling Outdated Conventions
 
-Nếu một hướng dẫn không còn phù hợp, đừng âm thầm xóa dấu vết khi nhóm vẫn cần hiểu code cũ. Có thể:
+When guidance no longer fits, do not erase all traces silently while teams still need to read legacy code. You can:
 
-1. Đánh dấu **đã thay thế** hoặc **chỉ áp dụng cho phiên bản cũ**.
-2. Liên kết tới quy ước mới và lý do.
-3. Ghi phạm vi chuyển đổi và thời điểm kết thúc hỗ trợ nếu có.
-4. Loại bỏ liên kết cũ khỏi trang nhập môn hoặc thêm chuyển hướng rõ.
+1. Mark as **superseded** or **applies to legacy versions only**.
+2. Link to the new convention and rationale.
+3. Note migration scope and end-of-support dates if applicable.
+4. Remove old links from onboarding pages or add clear redirects.
 
-Đặc biệt với cách xử lý lỗi, phân quyền hoặc hợp đồng dữ liệu, việc đổi quy ước có thể đòi hỏi kế hoạch chuyển đổi và kiểm thử tương thích, không chỉ cập nhật Markdown.
+Especially for error handling, authorization, or data contracts, changing conventions may require migration plans and compatibility tests—not just Markdown edits.
 
-### 11.3. Quy ước không được trở thành “luật bất biến”
+### 11.3. Conventions Must Never Become "Immutable Laws"
 
-Tính nhất quán giúp người đọc dự đoán code, nhưng nếu một quy tắc gây chi phí lớn hơn lợi ích, nhóm cần có khả năng xem lại. Việc đánh giá nên dựa trên **khả năng hiểu, mức độ lỗi, tốc độ thay đổi và chi phí phối hợp**, không dựa trên sở thích thẩm mỹ của một người.
+Consistency helps readers predict code, yet when a rule costs more than it returns, the team must be able to revisit it. Base evaluations on **comprehension, defect rates, change velocity, and coordination cost**, not one person's aesthetic taste.
 
-## 12. Quy trình viết tài liệu có thể áp dụng cho một nhóm Java
+## 12. Documentation Workflow Applicable to a Java Team
 
-### Bước 1 — Thu thập câu hỏi có thật
+### Step 1 — Gather Real Questions
 
-Nguồn đầu vào có thể là comment code review, issue lặp lại, câu hỏi onboarding và lỗi sản xuất. Ví dụ: “Khi nào dùng `Optional`?”, “Cần validate ở controller hay domain?”, “Có được log request body không?”.
+Inputs can come from code review comments, recurring issues, onboarding questions, and production incidents. Examples: "When to use `Optional`?", "Validate at controller or domain?", "Can request bodies be logged?".
 
-Không bắt đầu bằng cách viết một cẩm nang dài về tất cả thứ có thể nghĩ ra. Ưu tiên những quy ước đang làm nhóm mất thời gian hoặc có rủi ro lớn.
+Do not start by writing a giant handbook covering every imaginable topic. Prioritize conventions currently costing team time or carrying high risk.
 
-### Bước 2 — Chọn một nguồn chính và cấu trúc tìm kiếm
+### Step 2 — Choose One Canonical Source and Searchable Structure
 
-Đặt liên kết từ README/CONTRIBUTING hoặc điểm vào quen thuộc. Tổ chức theo **tác vụ** hoặc **vấn đề người đọc muốn giải quyết**, kèm bảng mục lục ngắn, từ khóa và liên kết tương đối.
+Link from README/CONTRIBUTING or familiar entry points. Organize by **task** or **problem the reader wants to solve**, with a short index, keywords, and relative links.
 
-### Bước 3 — Viết quy tắc khẳng định và phạm vi
+### Step 3 — Write Affirmative Rules and Scope
 
-Thay “dùng exception hợp lý” bằng “tầng miền từ chối trạng thái bất hợp lệ; adapter chuyển lỗi giao tiếp thành kết quả/lỗi mà use case có thể xử lý; không nuốt lỗi không mong đợi”.
+Replace "use exceptions sensibly" with "the domain layer rejects invalid state; adapters translate transport errors into results/errors the use case can handle; never swallow unexpected errors".
 
-Nếu quy tắc không thể nói rõ điều kiện áp dụng, có thể chưa phải quy tắc đủ chín để bắt buộc áp dụng toàn nhóm.
+If a rule cannot state clear applicability conditions, it may not yet be mature enough for team-wide enforcement.
 
-### Bước 4 — Tạo ví dụ đối chiếu và kiểm thử nếu cần
+### Step 4 — Create Contrastive Examples and Tests Where Needed
 
-Ví dụ nên giải quyết đúng sự mơ hồ, có tên dữ liệu có nghĩa và tránh lẫn nhiều lỗi không liên quan. Với quy tắc bảo mật hoặc tính tiền, bổ sung test hành vi và nêu giới hạn của snippet.
+Examples should resolve the exact ambiguity, use meaningful data names, and avoid mixing unrelated bugs. For security or pricing rules, include behavioral tests and note snippet limits.
 
-### Bước 5 — Đặt cơ chế xác minh phù hợp
+### Step 5 — Pair With Appropriate Verification
 
-Formatter cho hình thức, lint cho các mẫu tĩnh, test cho hợp đồng, architecture test cho một số ranh giới, review cho điều kiện phụ thuộc ngữ nghĩa. Không yêu cầu một công cụ giải quyết vấn đề ngoài phạm vi của nó.
+Formatters for layout, lint for static patterns, tests for contracts, architecture tests for selected boundaries, review for semantic conditions. Never demand a tool solve problems outside its scope.
 
-### Bước 6 — Thử tra cứu cùng người chưa biết quy tắc
+### Step 6 — Test Lookup With Someone Unfamiliar With the Rule
 
-Đưa một tình huống cụ thể: “Tôi cần xử lý đầu vào `null` từ SDK, nên làm gì?” Người thử phải tự tìm tài liệu, chọn ví dụ phù hợp và giải thích trường hợp ngoại lệ. Nếu họ hiểu sai, vấn đề có thể nằm ở tài liệu chứ không chỉ ở người đọc.
+Present a concrete scenario: "I need to handle `null` input from an SDK—what should I do?" The tester should locate the doc independently, pick the matching example, and explain exception cases. If they misinterpret it, the issue may lie in the doc, not just the reader.
 
-### Bước 7 — Kết nối vào PR và onboarding
+### Step 7 — Connect to PRs and Onboarding
 
-Một checklist PR ngắn có thể hỏi:
+A brief PR checklist might ask:
 
-- Có sử dụng quy ước đặt tên và hợp đồng dữ liệu đang áp dụng?
-- Đã chạy công cụ định dạng/kiểm tra được yêu cầu?
-- Có ví dụ hoặc test cho quy tắc mới quan trọng không?
-- Nếu có ngoại lệ, đã ghi rõ phạm vi và lý do chưa?
-- Nếu thay quy ước chung, đã cập nhật tài liệu tại nguồn chính chưa?
+- Are active naming conventions and data contracts followed?
+- Were required formatters/checks executed?
+- Are there examples or tests for significant new rules?
+- If an exception exists, are scope and rationale documented?
+- If a shared convention changed, was the canonical doc updated?
 
-Không biến checklist thành hàng trăm ô khiến mọi người chỉ đánh dấu hình thức.
+Do not turn checklists into hundreds of boxes people check mechanically.
 
-### Bước 8 — Rà soát và giảm nội dung thừa
+### Step 8 — Prune Redundant Content
 
-Khi câu hỏi thường gặp đã được giải quyết bằng một trang tốt, không cần sinh thêm bản gần giống ở chỗ khác. Đánh giá tài liệu dựa trên việc giúp người đọc **tìm và áp dụng đúng**, chứ không phải số lượng trang.
+Once common questions are answered cleanly on one page, avoid spawning near-duplicate copies elsewhere. Judge documentation by whether it helps readers **find and apply the right practice**, not page count.
 
-## 13. Bảng tra cứu nhanh minh họa
+## 13. Illustrative Quick-Lookup Table
 
-Một phần đầu tài liệu có thể đặt bảng như sau để người đọc tìm ngay đúng mục:
+The top of documentation can include a table like this so readers jump straight to the right section:
 
-| Bạn đang làm gì? | Quy ước nên tra | Ví dụ hoặc kiểm tra cần có |
+| What are you doing? | Convention to check | Example or check needed |
 | --- | --- | --- |
-| Viết hàm tính tiền | Tên có đơn vị và bất biến dữ liệu | `subtotalVnd`, kiểm thử overflow và ngưỡng |
-| Nhận dữ liệu từ API/SDK | Kiểm tra hợp đồng ở ranh giới | Giá trị thiếu, sai kiểu, trạng thái mới |
-| Truy cập database | Ranh giới miền/I-O và nguyên tắc truy vấn an toàn | Test mapping, query và phân quyền theo đối tượng |
-| Ghi log sự cố | Log có chọn lọc và bảo vệ dữ liệu | Không log token, mã tương quan có kiểm soát |
-| Thêm phương thức mới | Đặt tên, trách nhiệm và test | Tên thể hiện hành vi, test trường hợp biên |
-| Dùng phụ thuộc mới | Quy tắc version, scope và ranh giới phụ thuộc | Chủ sở hữu, rủi ro, kiểm thử tích hợp |
-| Xử lý ngoại lệ | Phân loại lỗi miền, I/O và thông điệp | Không trả `null` để che lỗi ngoài hợp đồng |
-| Sửa mã cũ khác quy ước | Chính sách di chuyển và ngoại lệ | Giữ tương thích, ghi lý do và lộ trình |
-| Viết hướng dẫn mới | Mẫu ghi quy ước | Phạm vi, nên/tránh, vì sao, cách kiểm chứng |
+| Writing a pricing function | Unit-bearing names and data invariants | `subtotalVnd`, overflow and threshold tests |
+| Receiving data from API/SDK | Boundary contract validation | Missing values, wrong types, new states |
+| Accessing the database | Domain/I/O boundary and safe query rules | Mapping, query, and object-level auth tests |
+| Logging an incident | Selective logging and data protection | No tokens logged; controlled correlation IDs |
+| Adding a new method | Naming, responsibilities, and tests | Behavior-reflecting name, boundary tests |
+| Adding a new dependency | Version, scope, and dependency boundaries | Owner, risks, integration tests |
+| Handling exceptions | Classifying domain, I/O, and error messages | Never return `null` to hide out-of-contract errors |
+| Editing legacy code off-standard | Migration and exception policy | Keep compatibility, record reason and roadmap |
+| Writing a new guide | Convention record template | Scope, do/avoid, why, how to verify |
 
-Bảng này hữu ích khi mỗi hàng có **liên kết thực** đến trang tương ứng trong repository. Không nên đưa đường dẫn giả vào tài liệu chính thức rồi để người đọc nhận lỗi 404.
+This table works best when each row has **real links** to corresponding pages in the repository. Never put broken placeholder paths in official docs where readers hit 404 errors.
 
-## 14. Đánh giá hiệu quả bằng tín hiệu thực tế
+## 14. Evaluating Effectiveness With Real Signals
 
-Có thể dùng các câu hỏi sau để xem tài liệu có giúp nhóm làm việc tốt hơn không:
+Use these questions to judge whether documentation actually helps the team:
 
-| Tín hiệu | Cách diễn giải | Cần thận trọng |
+| Signal | Interpretation | Caution |
 | --- | --- | --- |
-| Câu hỏi lặp lại giảm | Người đọc có thể tự tra quy tắc | Cũng có thể người mới ngại hỏi; cần phỏng vấn |
-| Thời gian onboarding cho tác vụ quen thuộc giảm | Ví dụ và đường dẫn có hiệu quả | Phụ thuộc độ khó tác vụ và kinh nghiệm |
-| Review bớt tranh luận định dạng | Formatter và hướng dẫn nhất quán | Không có nghĩa chất lượng nghiệp vụ đã tăng |
-| Ít lỗi cùng loại tái xuất hiện | Test, quy ước và review có thể đang hiệu quả | Cần đối chiếu số lượng thay đổi và rủi ro |
-| Ít ngoại lệ mơ hồ | Phạm vi quy tắc rõ hơn | Không nên cấm ngoại lệ hợp lý |
-| Cập nhật code và docs đi cùng nhau | Ít nguy cơ tài liệu lỗi thời | Cần kiểm tra nội dung chứ không chỉ số file |
-| Người mới tìm được hướng dẫn không cần hỏi | Khả năng tra cứu được cải thiện | Đừng chỉ đo số lượt mở trang |
+| Repeated questions drop | Readers can look up rules themselves | Newcomers might just hesitate to ask; interview them |
+| Onboarding time on routine tasks drops | Examples and navigation work | Depends on task difficulty and prior experience |
+| Reviews have fewer formatting arguments | Formatter and guides align | Does not automatically mean business quality rose |
+| Fewer recurring bugs of the same class | Tests, conventions, and reviews may be working | Compare against change volume and risk |
+| Fewer vague exceptions | Rule scope is clearer | Do not ban justified exceptions |
+| Code and docs change together | Lower risk of stale docs | Inspect content quality, not just file counts |
+| Newcomers find guidance without asking | Searchability improved | Do not measure page views alone |
 
-Không nên đặt KPI “càng nhiều quy ước càng tốt”. Một bộ quy ước nhỏ, chính xác và dễ tra có thể giá trị hơn một tài liệu dài, trùng lặp và hiếm ai đọc.
+Never set a KPI of "more rules is better". A small, accurate, easy-to-browse convention set beats a long, repetitive document nobody reads.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-**“Đã có style guide là mọi người sẽ làm theo.”** Không. Nếu không có điểm vào, ví dụ và cách kiểm tra, người mới có thể không biết tài liệu tồn tại hoặc không hiểu áp dụng vào tình huống nào.
+**"Once we have a style guide, everyone will follow it."** No. Without entry points, examples, and checks, newcomers may not know it exists or when it applies.
 
-**“Cứ lấy một file đang chạy tốt làm ví dụ chuẩn.”** Không hẳn. File có thể chứa quyết định lịch sử, ngoại lệ hoặc lỗi chưa được phát hiện. Ví dụ chuẩn nên được review theo quy ước hiện hành.
+**"Just pick any working file as the canonical example."** Not necessarily. That file may contain historical decisions, exceptions, or undetected bugs. Canonical examples should be reviewed against current standards.
 
-**“Đưa càng nhiều quy tắc vào một trang càng dễ tìm.”** Không chắc. Một trang dài không có mục lục và từ khóa có thể khó tra hơn vài trang theo tác vụ với điểm vào rõ ràng.
+**"Stuffing everything onto one page makes it easier to find."** Not necessarily. One giant page without an index or keywords can be harder to search than several task-oriented pages with a clear landing map.
 
-**“Ví dụ vài dòng không cần nói giả thiết.”** Sai nếu người đọc có thể sao chép vào hệ thống thật. Ít nhất phải ghi phạm vi và giới hạn khi ví dụ bỏ qua phân quyền, giao dịch, cấu hình hoặc dữ liệu lỗi.
+**"A few-line example doesn't need to state assumptions."** False if readers might copy it into production systems. At minimum note scope and limits when omitting auth, transactions, config, or error handling.
 
-**“Formatter thay thế được code review.”** Không. Formatter xử lý hình thức, không quyết định phương thức tính đúng hay chính sách phân quyền phù hợp.
+**"Formatters can replace code review."** No. Formatters manage appearance; they do not decide whether pricing math or authorization policies are right.
 
-**“Quy ước đặt tên là vấn đề thẩm mỹ.”** Tên và đơn vị giúp hiểu hợp đồng, tránh nhầm nghĩa; song không nên đặt nặng thẩm mỹ hơn tính đúng và bảo mật.
+**"Naming conventions are just aesthetics."** Names and units clarify contracts and prevent semantic mistakes; still, never value aesthetics above correctness and security.
 
-**“Chỉ cần lệnh lint xanh là mã bảo trì tốt.”** Không. Quy tắc tự động chỉ nhìn thấy một phần cấu trúc và không thay thế test, review nghiệp vụ hoặc đánh giá rủi ro.
+**"Green lint means code is maintainable."** No. Automated rules see only slice of structure and never replace tests, business review, or risk assessment.
 
-**“Mọi ngoại lệ đều là vi phạm.”** Không. Một ngoại lệ có thể cần để giữ tương thích hoặc đáp ứng framework; quan trọng là có lý do, phạm vi, người phụ trách và điều kiện xem lại.
+**"Every exception is a violation."** No. Exceptions may be required for compatibility or frameworks; what matters is documented reason, scope, owner, and review trigger.
 
-**“Phải chuyển tất cả mã cũ sang chuẩn mới ngay.”** Không nhất thiết. Thay đổi hàng loạt có thể gây diff nhiễu và rủi ro hồi quy. Có thể áp dụng quy ước trên phần mới/sửa, với kế hoạch di chuyển phù hợp.
+**"All legacy code must convert to the new standard immediately."** Not required. Mass rewrites create noisy diffs and regression risks. Apply rules to new/modified code with a fitting migration plan.
 
-**“Tài liệu càng ít thay đổi càng tốt.”** Không. Khi quy tắc, công cụ hoặc nghiệp vụ đổi, tài liệu cần cập nhật theo. Một tài liệu ổn định nhưng sai còn gây hại hơn tài liệu thay đổi có kiểm soát.
+**"The less documentation changes, the better."** No. As rules, tools, or business logic change, docs must update too. Stable yet wrong docs harm more than controlled updates.
 
-**“Mọi ví dụ nên dùng framework đầy đủ để giống production.”** Không hẳn. Ví dụ tập trung vào một quy ước có thể dùng Java thuần; chỉ cần bổ sung adapter/framework khi muốn minh họa chính ranh giới đó.
+**"Every example must include full frameworks to look like production."** Not necessarily. Examples focused on one convention can use plain Java, adding adapters/frameworks only when illustrating that exact boundary.
 
-## 16. Tình huống thực hành
+## 16. Practice Scenarios
 
-### Tình huống A — Hai người review góp ý trái ngược
+### Scenario A — Two Reviewers Give Contradictory Feedback
 
-Một người yêu cầu mọi service trả `Optional`; người khác muốn ném ngoại lệ khi không tìm thấy bản ghi. Tài liệu nhóm chỉ ghi “tránh null”.
+One insists every service return `Optional`; another wants exceptions thrown when records are missing. Team docs only say "avoid null".
 
-**Câu hỏi:** nên ghi quy ước thế nào để lần sau không tranh luận từ đầu?
+**Question:** How should the convention be written so future reviews do not restart from scratch?
 
-**Gợi ý:** phân biệt trường hợp “không tìm thấy là kết quả nghiệp vụ hợp lệ” với “không tìm thấy vi phạm yêu cầu bắt buộc”. Nêu phạm vi ở tầng repository, use case và API; thêm ví dụ và cách ánh xạ lỗi. Không chọn `Optional` hay exception chỉ vì sở thích cú pháp.
+**Hint:** Distinguish "not found is a valid business outcome" from "not found violates a mandatory precondition". State scope across repository, use-case, and API layers; include examples and error mappings. Never choose `Optional` or exceptions out of syntax taste.
 
-### Tình huống B — CI chấp nhận, nhưng người mới viết mã khó hiểu
+### Scenario B — CI Passes, Yet Newcomer Code Is Hard to Understand
 
-Một phương thức tuân theo formatter và linter nhưng có tên `processData`, gọi nhiều API, sửa trạng thái đơn và ghi tệp; nhóm mới không biết test ở đâu.
+A method passes formatter and linter checks yet is named `processData`, calls multiple APIs, mutates order state, and writes files; newcomers cannot tell where to test.
 
-**Câu hỏi:** còn thiếu quy ước nào?
+**Question:** Which conventions are missing?
 
-**Gợi ý:** cần quy ước về trách nhiệm của phương thức, ranh giới I/O với logic miền, hợp đồng tác dụng phụ và cách kiểm thử. Tự động định dạng không phát hiện hết vấn đề cấu trúc và ngữ nghĩa.
+**Hint:** Conventions on method responsibilities, I/O vs. domain boundaries, side-effect contracts, and testing strategy are missing. Automated formatting does not catch structural and semantic flaws.
 
-### Tình huống C — Tài liệu và code mẫu mâu thuẫn
+### Scenario C — Docs and Sample Code Contradict Each Other
 
-Trang wiki yêu cầu trả `null` khi không tìm thấy, file ví dụ mới lại dùng `Optional`, còn một số service cũ ném exception.
+A wiki page demands returning `null` when missing, new example files use `Optional`, and some legacy services throw exceptions.
 
-**Câu hỏi:** tài liệu nào là nguồn chuẩn?
+**Question:** Which document is the canonical source?
 
-**Gợi ý:** không đoán. Xác định người sở hữu quy ước và hợp đồng đang được áp dụng, chốt nguồn chính, cập nhật liên kết và giải thích trường hợp cũ/ngoại lệ. Không sao chép mâu thuẫn sang một trang thứ tư.
+**Hint:** Do not guess. Identify convention owners and active contracts, establish one canonical source, update links, and explain legacy/exception cases. Never copy the contradiction onto a fourth page.
 
-### Tình huống D — Quy ước mới ảnh hưởng API tương thích cũ
+### Scenario D — New Convention Affects Backward-Compatible APIs
 
-Nhóm đổi sang camelCase nhưng client đang gọi phương thức theo tên cũ qua thư viện được phát hành nhiều phiên bản.
+The team switches to camelCase while external clients call methods under old names across multiple released library versions.
 
-**Câu hỏi:** có nên đổi tên ngay để linter xanh?
+**Question:** Should we rename immediately to make the linter green?
 
-**Gợi ý:** đánh giá hợp đồng công khai và tương thích. Có thể giữ adapter ở ranh giới cũ, chuyển tên nội bộ, ghi ngoại lệ và lộ trình bỏ hỗ trợ; tránh phá API chỉ để thỏa quy tắc trình bày.
+**Hint:** Evaluate public contracts and compatibility. Keep an adapter at the old boundary, switch internal names, document the exception and deprecation schedule; avoid breaking APIs solely to satisfy presentation rules.
 
-### Tình huống E — Tài liệu về log vô tình hướng dẫn ghi bí mật
+### Scenario E — Logging Docs Accidentally Teach Secret Exposure
 
-Một snippet xử lý lỗi HTTP log toàn bộ request header để “dễ debug”. Người mới sao chép vào service thật.
+An HTTP error-handling snippet logs all request headers for "easy debugging". Newcomers copy it into real services.
 
-**Câu hỏi:** ví dụ cần cải thiện gì?
+**Question:** What needs fixing in the example?
 
-**Gợi ý:** thay bằng log các trường có chọn lọc như mã tương quan và loại lỗi; nêu dữ liệu không được ghi và quyền truy cập log. Cần kiểm tra chính sách thông tin nhạy cảm, không chỉ formatter hay tên biến.
+**Hint:** Replace with selective fields like correlation ID and error category; state explicitly which data must never be logged and log access controls. Verify sensitive-data policies, not just formatting or variable names.
 
-## 17. Checklist trước khi công bố một quy ước
+## 17. Checklist Before Publishing a Convention
 
-- **Đúng vấn đề:** quy ước giải quyết lỗi, chi phí đọc hiểu hoặc khó thay đổi cụ thể nào?
-- **Đúng phạm vi:** áp dụng cho module, tầng, ngôn ngữ và phiên bản nào?
-- **Dễ tìm:** có liên kết từ README, trang nhập môn hoặc nơi nhóm thường mở không?
-- **Dễ làm:** có ví dụ nên/tránh, đầu vào, kết quả và lý do rõ ràng?
-- **Trung thực:** ví dụ có nêu giả thiết, giới hạn và phụ thuộc cần thiết?
-- **Đúng cấp kiểm chứng:** formatter/lint, test, architecture check hay review nghiệp vụ?
-- **Nhất quán:** tài liệu có khớp cấu hình công cụ và code mẫu hiện hành?
-- **Có ngoại lệ:** khi quy tắc không phù hợp, ai quyết định và ghi ở đâu?
-- **Có người sở hữu:** ai sửa tài liệu khi framework hoặc yêu cầu đổi?
-- **Có hiệu quả:** người mới có thể tìm và áp dụng mà không phải giải thích lại từ đầu?
+- **Right problem:** which specific bug, comprehension cost, or change friction does it address?
+- **Right scope:** which modules, layers, languages, and versions does it cover?
+- **Discoverable:** is it linked from README, onboarding, or where the team looks first?
+- **Actionable:** does it show clear do/avoid examples, inputs, outputs, and reasons?
+- **Honest:** do examples disclose assumptions, limits, and required dependencies?
+- **Right verification level:** formatter/lint, tests, architecture checks, or business review?
+- **Consistent:** do docs align with active tool configurations and sample code?
+- **Exception path:** when the rule does not fit, who decides and where is it recorded?
+- **Clear owner:** who updates docs when frameworks or requirements change?
+- **Effective:** can a newcomer find and apply it without needing a live walkthrough?
 
-Đưa quy ước vào **ví dụ rõ ràng và tài liệu dễ tra cứu** biến kiến thức ngầm của một vài người thành cách làm việc có thể chia sẻ. Khi quy tắc có phạm vi, lý do, ví dụ đối chiếu và cơ chế xác minh phù hợp, nó giúp nhóm **viết mã đáng tin cậy hơn, đọc hiểu nhanh hơn và thay đổi ít rủi ro hơn**. Trong **CODE_QUALITY_FUNDAMENTALS**, tính nhất quán có giá trị khi phục vụ những mục tiêu đó — không phải khi chỉ làm các tệp trông giống nhau.
+Turning conventions into **clear examples and easy-to-browse documentation** converts tacit knowledge held by a few people into shared team practice. When rules include scope, rationale, contrastive examples, and matching verification, they help teams **write more reliable code, read faster, and change with lower risk**. In **CODE_QUALITY_FUNDAMENTALS**, consistency earns its value when serving those goals—not merely when files look visually similar.

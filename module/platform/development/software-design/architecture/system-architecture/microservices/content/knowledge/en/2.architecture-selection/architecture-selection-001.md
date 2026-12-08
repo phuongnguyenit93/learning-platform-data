@@ -1,31 +1,31 @@
-# So sánh khối đơn thể, khối đơn thể mô-đun và vi dịch vụ
+# Comparing Monolith, Modular Monolith, and Microservices
 
-> **Chủ đề:** Software Design → Architecture → System Architecture → Microservices  
-> **Nhóm:** Lựa chọn kiến trúc  
-> **Mục tiêu:** Phân biệt ba cách tổ chức và triển khai hệ thống; hiểu sự đánh đổi về độ phức tạp, khả năng mở rộng, dữ liệu, độ tin cậy và vận hành; lựa chọn kiến trúc phù hợp với bối cảnh thực tế.
+> **Topic:** Software Design → Architecture → System Architecture → Microservices  
+> **Group:** Architecture Selection  
+> **Goal:** Distinguish three ways of organizing and deploying a system; understand trade-offs in complexity, scalability, data, reliability, and operations; choose an architecture suited to the real-world context.
 
-## 1. Đặt vấn đề: lựa chọn kiến trúc là lựa chọn sự đánh đổi
+## 1. Problem Statement: Choosing an Architecture Is Choosing Trade-Offs
 
-Giả sử xây dựng nền tảng bán hàng với các năng lực: quản lý sản phẩm, giỏ hàng, đặt hàng, tồn kho, thanh toán và thông báo. Có ít nhất ba cách tổ chức hệ thống:
+Suppose you are building an e-commerce platform with the following capabilities: product catalog management, shopping cart, ordering, inventory, payments, and notifications. There are at least three ways to organize the system:
 
-1. **Khối đơn thể (monolith):** toàn bộ ứng dụng thường được xây dựng và triển khai thành một đơn vị; các thành phần có thể gọi nhau trực tiếp trong cùng tiến trình.
-2. **Khối đơn thể mô-đun (modular monolith):** vẫn triển khai thành một đơn vị nhưng bên trong chia thành các mô-đun nghiệp vụ có ranh giới, giao diện và quyền sở hữu dữ liệu rõ ràng.
-3. **Vi dịch vụ (microservices):** chia hệ thống thành nhiều dịch vụ độc lập theo năng lực nghiệp vụ; mỗi dịch vụ có chu kỳ triển khai riêng và giao tiếp qua mạng.
+1. **Monolith:** the entire application is typically built and deployed as a single unit; components can call one another directly within the same process.
+2. **Modular monolith:** still deployed as a single unit, but internally divided into business modules with clear boundaries, interfaces, and data ownership.
+3. **Microservices:** the system is split into multiple independent services by business capability; each service has its own deployment cycle and communicates over the network.
 
-Không có kiến trúc nào mặc nhiên “hiện đại hơn nên tốt hơn”. Kiến trúc phù hợp là kiến trúc đáp ứng yêu cầu hiện tại và dự kiến, đồng thời để nhóm phát triển có thể thay đổi hệ thống với chi phí và rủi ro chấp nhận được.
+No architecture is inherently "more modern and therefore better." The right architecture is one that meets current and anticipated requirements while enabling the development team to evolve the system at an acceptable cost and risk.
 
-**Điểm dễ nhầm:** “Monolith” mô tả chủ yếu ranh giới triển khai; “modular” mô tả chất lượng phân tách bên trong; “microservices” thêm ranh giới tiến trình, mạng, vận hành và quyền tự chủ triển khai. Một monolith được thiết kế tốt hoàn toàn có thể có cấu trúc mô-đun chặt chẽ.
+**Common misconception:** "Monolith" primarily describes the deployment boundary; "modular" describes the quality of internal separation; "microservices" adds process, network, operational, and deployment autonomy boundaries. A well-designed monolith can still have a strict modular structure.
 
-## 2. Ba mô hình và sơ đồ trực quan
+## 2. The Three Models and Visual Diagrams
 
-### 2.1. Khối đơn thể (monolith)
+### 2.1. Monolith
 
-Một ứng dụng chứa mã xử lý giao diện/API, nghiệp vụ và truy cập dữ liệu. Các chức năng có thể chia lớp hoặc gói, nhưng không nhất thiết được cô lập theo miền nghiệp vụ. Một bản build thường tạo ra một artifact và một lần phát hành thường triển khai cả ứng dụng.
+A single application containing UI/API handling, business logic, and data access code. Functions may be organized into layers or packages, but they are not necessarily isolated by business domain. A build typically produces one artifact, and a release typically deploys the entire application.
 
 ~~~mermaid
 flowchart TB
     Client[Web / Mobile] --> App
-    subgraph App[Ứng dụng đơn thể - một đơn vị triển khai]
+    subgraph App[Monolithic Application - Single Deployment Unit]
         API[API / Controller] --> Catalog[Catalog]
         API --> Orders[Orders]
         API --> Stock[Inventory]
@@ -33,45 +33,45 @@ flowchart TB
         Orders --> Stock
         Orders --> Payment
     end
-    App --> DB[(Cơ sở dữ liệu ứng dụng)]
+    App --> DB[(Application Database)]
 ~~~
 
-Ví dụ: một ứng dụng Java Spring Boot gồm các package controller, service, repository, entity; tất cả chạy trong cùng JVM, dùng một cơ sở dữ liệu và được triển khai như một ứng dụng. Việc có nhiều package không tự động làm ứng dụng trở thành modular monolith nếu ranh giới nghiệp vụ không được thực thi.
+For example: a Java Spring Boot application with `controller`, `service`, `repository`, and `entity` packages; everything runs in the same JVM, uses one database, and is deployed as a single application. Having multiple packages does not automatically make an application a modular monolith if business boundaries are not enforced.
 
-**Ưu điểm:** khởi tạo nhanh, chạy và debug đơn giản, dễ dùng transaction trong một database, ít hạ tầng cần vận hành, kiểm thử end-to-end và triển khai giai đoạn đầu thuận tiện.
+**Advantages:** fast startup, simple to run and debug, easy to use transactions within a single database, minimal infrastructure to operate, convenient end-to-end testing and early-stage deployment.
 
-**Hạn chế:** khi mã và đội ngũ lớn lên, phụ thuộc chéo có thể tăng; một thay đổi nhỏ vẫn đòi hỏi build/triển khai cả ứng dụng; lỗi cạn tài nguyên ở một phần có thể ảnh hưởng phần khác; khó mở rộng một năng lực có tải đặc thù mà không nhân bản toàn bộ tiến trình.
+**Limitations:** as the codebase and team grow, cross-dependencies can increase; a small change still requires building/deploying the entire application; a resource-exhaustion bug in one part can affect others; it is difficult to scale a capability with a specific load profile without replicating the entire process.
 
-Lưu ý: một monolith vẫn có thể chạy nhiều replica sau load balancer. “Đơn thể” không đồng nghĩa “chỉ một máy chủ”.
+Note: a monolith can still run multiple replicas behind a load balancer. "Monolith" does not mean "only one server."
 
-### 2.2. Khối đơn thể mô-đun (modular monolith)
+### 2.2. Modular Monolith
 
-Hệ thống vẫn là **một đơn vị chạy và triển khai**, nhưng mã được tổ chức theo các module như Catalog, Orders, Inventory, Payments. Mỗi module công bố một API/contract rõ ràng; thành phần bên ngoài không được truy cập trực tiếp lớp nội bộ hoặc bảng dữ liệu riêng của module.
+The system remains **a single runtime and deployment unit**, but the code is organized into modules such as Catalog, Orders, Inventory, and Payments. Each module exposes a clear API/contract; external components must not directly access a module's internal classes or private data tables.
 
 ~~~mermaid
 flowchart TB
-    Client[Web / Mobile] --> API[Ứng dụng - một lần triển khai]
+    Client[Web / Mobile] --> API[Application - Single Deployment]
     subgraph API
-        subgraph Catalog[Module Catalog]
-            CatalogAPI[Public API] --> CatalogCore[Logic và dữ liệu nội bộ]
+        subgraph Catalog[Catalog Module]
+            CatalogAPI[Public API] --> CatalogCore[Internal Logic and Data]
         end
-        subgraph Orders[Module Orders]
-            OrdersAPI[Public API] --> OrdersCore[Logic và dữ liệu nội bộ]
+        subgraph Orders[Orders Module]
+            OrdersAPI[Public API] --> OrdersCore[Internal Logic and Data]
         end
-        subgraph Inventory[Module Inventory]
-            InvAPI[Public API] --> InvCore[Logic và dữ liệu nội bộ]
+        subgraph Inventory[Inventory Module]
+            InvAPI[Public API] --> InvCore[Internal Logic and Data]
         end
-        subgraph Payments[Module Payments]
-            PayAPI[Public API] --> PayCore[Logic và dữ liệu nội bộ]
+        subgraph Payments[Payments Module]
+            PayAPI[Public API] --> PayCore[Internal Logic and Data]
         end
         OrdersAPI --> InvAPI
         OrdersAPI --> PayAPI
     end
 ~~~
 
-Một modular monolith có thể dùng **chung một database vật lý** nhưng nên tách sở hữu dữ liệu bằng schema, bảng và quyền truy cập phù hợp. “Chung database” không phải giấy phép cho module Orders tự ý sửa bảng Inventory.
+A modular monolith can share **a single physical database** while separating data ownership via schemas, tables, and appropriate access permissions. "Shared database" is not a license for the Orders module to freely modify Inventory tables.
 
-Gợi ý cấu trúc trong Java:
+Suggested structure in Java:
 
 ~~~text
 src/main/java/com/example/shop/
@@ -94,15 +94,15 @@ src/main/java/com/example/shop/
   bootstrap/
 ~~~
 
-Ở đây, các module phụ thuộc vào giao diện công khai của nhau; luật kiến trúc hoặc kiểm tra phụ thuộc có thể ngăn import trực tiếp từ package internal. Có thể triển khai module bằng Java modules, Maven/Gradle subprojects, package visibility, ArchUnit hoặc các quy ước có thể kiểm tra tự động.
+Here, modules depend only on each other's public interfaces; architectural rules or dependency checks can prevent direct imports from `internal` packages. Modules can be implemented using Java modules, Maven/Gradle subprojects, package visibility, ArchUnit, or automatically verifiable conventions.
 
-**Ưu điểm:** giữ phần lớn lợi ích triển khai và transaction của monolith; làm rõ miền nghiệp vụ; giảm thay đổi lan truyền; dễ thay đổi cấu trúc nội bộ; có nền tảng tốt để tách dịch vụ khi thực sự cần.
+**Advantages:** retains most deployment and transaction benefits of a monolith; clarifies business domains; reduces ripple effects of changes; makes internal restructuring easier; provides a solid foundation for extracting services when genuinely needed.
 
-**Hạn chế:** vẫn phải triển khai chung; không đạt cô lập lỗi ở mức tiến trình; khó mở rộng CPU/bộ nhớ riêng cho từng module; ranh giới dễ bị phá vỡ nếu nhóm không duy trì kỷ luật phụ thuộc và quyền sở hữu dữ liệu.
+**Limitations:** still deployed together; does not achieve process-level fault isolation; difficult to scale CPU/memory independently per module; boundaries are easily eroded if the team does not maintain dependency and data ownership discipline.
 
-### 2.3. Vi dịch vụ (microservices)
+### 2.3. Microservices
 
-Mỗi dịch vụ sở hữu một năng lực nghiệp vụ tương đối độc lập, chạy trong tiến trình riêng, có API/event contract và pipeline triển khai riêng. Dịch vụ thường sở hữu dữ liệu của nó; hệ thống dùng giao tiếp đồng bộ (HTTP/gRPC) hoặc bất đồng bộ (message/event) để phối hợp.
+Each service owns a relatively independent business capability, runs in its own process, and has its own API/event contract and deployment pipeline. Services typically own their own data; the system uses synchronous communication (HTTP/gRPC) or asynchronous communication (messages/events) to coordinate.
 
 ~~~mermaid
 flowchart TB
@@ -118,57 +118,57 @@ flowchart TB
     Payment --> PDB[(Payment DB)]
 ~~~
 
-Sơ đồ thể hiện **quyền sở hữu dữ liệu logic**: các DB có thể nằm trên cùng một máy chủ quản trị ở giai đoạn đầu, miễn là mỗi dịch vụ kiểm soát schema và thay đổi của mình. Một “service” dùng chung toàn bộ bảng với service khác và luôn phải release cùng nhau thường chưa có tính độc lập cần thiết.
+The diagram illustrates **logical data ownership**: databases may reside on the same managed server in the early stages, provided each service controls its own schema and changes. A "service" that shares all tables with another service and must always be released together typically lacks the necessary independence.
 
-**Ưu điểm:** có thể triển khai và mở rộng riêng từng dịch vụ; nhóm sở hữu dịch vụ có quyền quyết định và phát hành độc lập; lỗi có thể được khoanh vùng nếu thiết kế cách ly và xử lý lỗi tốt; dễ dùng công nghệ phù hợp cho từng bài toán khi chi phí quản trị cho phép.
+**Advantages:** each service can be deployed and scaled independently; service-owning teams have independent decision-making and release authority; failures can be contained with proper isolation and error handling; easier to choose fit-for-purpose technologies per problem when governance overhead permits.
 
-**Hạn chế:** mạng, độ trễ, timeout, retry và lỗi từng phần trở thành vấn đề thường xuyên; giao dịch liên dịch vụ phức tạp; cần quan sát tập trung, bảo mật service-to-service, quản lý contract, CI/CD, vận hành và kiểm thử phân tán; khó debug một luồng trải qua nhiều dịch vụ.
+**Limitations:** networking, latency, timeouts, retries, and partial failures become routine concerns; cross-service transactions are complex; requires centralized observability, service-to-service security, contract management, CI/CD, operations, and distributed testing; difficult to debug a flow spanning multiple services.
 
-**Điểm quyết định:** microservices có lợi khi **sự tự chủ triển khai và cô lập theo nghiệp vụ** tạo ra giá trị lớn hơn chi phí phân tán.
+**Decision point:** microservices pay off when **deployment autonomy and business-domain isolation** generate more value than the cost of distribution.
 
-## 3. Bảng so sánh theo tiêu chí thiết kế và vận hành
+## 3. Comparison Table by Design and Operational Criteria
 
-| Tiêu chí | Monolith | Modular monolith | Microservices |
+| Criterion | Monolith | Modular monolith | Microservices |
 |---|---|---|---|
-| Đơn vị triển khai | Một ứng dụng | Một ứng dụng | Nhiều dịch vụ, mỗi dịch vụ có thể phát hành riêng |
-| Ranh giới mã nguồn | Có thể mờ hoặc rõ | Rõ theo module nghiệp vụ, nên có kiểm soát phụ thuộc | Rõ theo API/event và ownership của dịch vụ |
-| Giao tiếp thường dùng | Gọi hàm trong tiến trình | Gọi qua giao diện module, có thể dùng sự kiện nội bộ | Gọi qua mạng hoặc message broker |
-| Dữ liệu | Thường chung một DB, truy cập có thể đan xen | Có thể chung DB vật lý, module sở hữu bảng/schema | Khuyến nghị quyền sở hữu dữ liệu riêng của mỗi service |
-| Transaction | ACID trong cùng DB tương đối thuận tiện | ACID trong cùng DB vẫn thuận tiện nếu bảo vệ ranh giới | Giao dịch qua dịch vụ thường cần saga, outbox, bù trừ |
-| Độ trễ giao tiếp | Thấp, không có network hop nội bộ | Thấp cho giao tiếp nội bộ | Có độ trễ mạng, serialize, retry, queue |
-| Scale | Nhân bản cả ứng dụng; có thể scale bằng nhiều replica | Nhân bản cả ứng dụng; tối ưu riêng module trong cùng runtime | Scale độc lập dịch vụ chịu tải cao |
-| Phát hành tính năng | Thường release toàn ứng dụng | Release toàn ứng dụng | Có thể release riêng nếu contract và dependency cho phép |
-| Cô lập lỗi | Rủi ro lỗi lan trong tiến trình | Cùng rủi ro tiến trình, nhưng mã ít đan xen hơn | Có thể cô lập tốt hơn nhưng lỗi mạng và dependency vẫn lan truyền |
-| Debug và tracing | Stack trace/log tập trung hơn | Tương tự monolith; module rõ giúp điều tra | Cần distributed tracing, correlation ID, tập trung log/metrics |
-| Kiểm thử | Tích hợp thường trực tiếp | Unit/module/integration; có thể kiểm tra luật module | Thêm contract testing, resilience, async integration |
-| Chi phí hạ tầng/vận hành | Thường thấp ở giai đoạn đầu | Thường gần monolith | Cao hơn do nhiều runtime, pipeline, network và quan sát |
-| Khả năng tự chủ của nhóm | Có thể bị phụ thuộc release chung | Phân công module tốt nhưng vẫn release chung | Cao nếu ranh giới và trách nhiệm thực sự độc lập |
-| Khả năng thay đổi kiến trúc | Khó khi phụ thuộc chéo lớn | Tương đối dễ nếu module đã tách hợp lý | Dễ thay đổi nội bộ một dịch vụ; khó thay đổi contract và luồng liên dịch vụ |
+| Deployment unit | One application | One application | Multiple services, each independently releasable |
+| Source code boundaries | May be blurry or clear | Clear by business module, ideally with dependency enforcement | Clear by API/event and service ownership |
+| Common communication | In-process function calls | Module interface calls, optionally internal events | Network calls or message broker |
+| Data | Usually one shared DB, access can be intertwined | May share physical DB, modules own tables/schemas | Dedicated data ownership per service recommended |
+| Transactions | ACID within the same DB is relatively convenient | ACID within the same DB remains convenient if boundaries are protected | Cross-service transactions often require sagas, outbox, compensation |
+| Communication latency | Low, no internal network hops | Low for internal communication | Includes network latency, serialization, retries, queuing |
+| Scaling | Replicate the entire application; can scale with multiple replicas | Replicate the entire application; optimize modules within the same runtime | Scale high-load services independently |
+| Feature releases | Usually release the entire application | Release the entire application | Can release independently when contracts and dependencies allow |
+| Fault isolation | Risk of failures propagating within the process | Same process-level risk, though code is less entangled | Better isolation possible, though network and dependency failures still propagate |
+| Debugging and tracing | Centralized stack traces/logs | Similar to monolith; clear modules aid investigation | Requires distributed tracing, correlation IDs, centralized logs/metrics |
+| Testing | Integration is typically straightforward | Unit/module/integration; module rules can be verified | Adds contract testing, resilience, async integration |
+| Infrastructure/operational cost | Usually low initially | Usually close to monolith | Higher due to multiple runtimes, pipelines, networking, and observability |
+| Team autonomy | Can be constrained by shared releases | Good module assignment, but still released together | High if boundaries and responsibilities are truly independent |
+| Architectural evolvability | Difficult when cross-dependencies are large | Relatively easy if modules are well separated | Easy to change internals of one service; harder to change contracts and cross-service flows |
 
-Bảng mô tả **xu hướng phổ biến**, không phải bảo đảm tuyệt đối. Ví dụ, microservices thiết kế sai vẫn có thể triển khai chung và chia sẻ dữ liệu; monolith thiết kế tốt có thể phục vụ lưu lượng rất lớn bằng cache, indexing, queue và horizontal scaling.
+This table describes **common tendencies**, not absolute guarantees. For example, poorly designed microservices can still end up deployed together and sharing data; a well-designed monolith can serve very high traffic using caching, indexing, queues, and horizontal scaling.
 
-## 4. So sánh bằng cùng một nghiệp vụ: đặt hàng
+## 4. Comparing Through the Same Business Flow: Placing an Order
 
-Xét thao tác **Đặt hàng** với các bước: xác thực giỏ hàng, giữ hàng trong kho, ghi đơn, thu tiền và gửi thông báo.
+Consider the **Place Order** operation with the following steps: validate cart, reserve inventory, record order, capture payment, and send notification.
 
-### 4.1. Với monolith
+### 4.1. With a Monolith
 
-OrderService gọi InventoryService và PaymentService trong cùng ứng dụng. Nếu mọi cập nhật dữ liệu đều trong một DB, những phần thích hợp có thể nằm trong cùng transaction ACID. Tuy nhiên, **gọi cổng thanh toán bên ngoài** không thuộc transaction nội bộ: thanh toán thành công nhưng ứng dụng timeout vẫn có thể tạo trạng thái không nhất quán.
+`OrderService` calls `InventoryService` and `PaymentService` within the same application. If all data updates reside in a single DB, the appropriate parts can run within the same ACID transaction. However, **calling an external payment gateway** does not belong to the internal transaction: payment can succeed while an application timeout still leaves an inconsistent state.
 
-Luồng điển hình:
+Typical flow:
 
-1. Kiểm tra yêu cầu và trạng thái giỏ.
-2. Trong transaction DB, tạo đơn và đặt giữ tồn kho.
-3. Commit dữ liệu.
-4. Thực hiện thanh toán qua nhà cung cấp ngoài bằng mã idempotency.
-5. Ghi nhận trạng thái thanh toán; nếu thất bại, giải phóng giữ hàng hoặc chuyển đơn sang trạng thái cần xử lý.
-6. Phát sự kiện để gửi thông báo.
+1. Validate the request and cart state.
+2. Inside a DB transaction, create the order and reserve inventory.
+3. Commit the data.
+4. Execute payment via the external provider using an idempotency key.
+5. Record the payment status; if it fails, release the inventory reservation or transition the order to a status requiring handling.
+6. Emit an event to send the notification.
 
-Đừng đặt lời gọi mạng lâu trong transaction DB chỉ để “mọi bước nguyên tử”: làm vậy giữ lock lâu và vẫn không tạo được ACID xuyên hệ thống ngoài.
+Do not place long network calls inside a DB transaction just to make "all steps atomic": doing so holds locks for too long and still does not provide ACID guarantees across external systems.
 
-### 4.2. Với modular monolith
+### 4.2. With a Modular Monolith
 
-Các bước tương tự, nhưng Orders chỉ được sử dụng giao diện công khai của Inventory và Payments:
+The steps are similar, but Orders may only use the public interfaces of Inventory and Payments:
 
 ~~~java
 public interface InventoryPort {
@@ -181,13 +181,13 @@ public interface PaymentPort {
 }
 ~~~
 
-Module Orders không sửa trực tiếp entity hoặc repository nội bộ của Inventory. Có thể dùng sự kiện nội bộ như OrderPlaced để module Notifications phản ứng. Các module cần quy định rõ sự kiện chạy **trong transaction** hay **sau khi commit**, để tránh phát thông báo cho đơn đã rollback.
+The Orders module does not directly modify internal entities or repositories of Inventory. An internal event such as `OrderPlaced` can be used so the Notifications module reacts to it. Modules must clearly specify whether events execute **within the transaction** or **after commit**, to avoid sending notifications for rolled-back orders.
 
-Giá trị lớn nhất ở đây là **tăng tính độc lập của mã và nghiệp vụ trước khi chịu chi phí phân tán**. Nếu sau này tách Inventory thành dịch vụ riêng, giao diện InventoryPort là điểm có thể thay adapter từ gọi trong tiến trình sang HTTP/gRPC hoặc messaging. Việc tách vẫn phải xử lý dữ liệu, transaction và vận hành; nó không tự động chỉ là đổi transport.
+The greatest value here is **increasing code and business independence before incurring distribution costs**. If Inventory is later extracted into a separate service, the `InventoryPort` interface serves as the seam where the adapter can switch from an in-process call to HTTP/gRPC or messaging. Extraction still requires addressing data, transactions, and operations; it is not automatically just changing the transport.
 
-### 4.3. Với microservices
+### 4.3. With Microservices
 
-Một triển khai bất đồng bộ có thể như sau:
+An asynchronous implementation might look like this:
 
 ~~~mermaid
 sequenceDiagram
@@ -197,167 +197,167 @@ sequenceDiagram
     participant P as Payment Service
     participant E as Event Broker
     C->>O: POST /orders (idempotency key)
-    O->>O: Tạo đơn PENDING
+    O->>O: Create PENDING order
     O->>E: OrderCreated (outbox)
     E->>I: OrderCreated
-    I->>I: Giữ hàng, chống xử lý trùng
+    I->>I: Reserve stock, deduplicate
     I->>E: StockReserved / StockRejected
-    E->>O: Kết quả kho
-    O->>E: PaymentRequested (nếu giữ hàng thành công)
+    E->>O: Inventory result
+    O->>E: PaymentRequested (if stock reserved)
     E->>P: PaymentRequested
-    P->>P: Gọi payment provider có idempotency
+    P->>P: Call payment provider with idempotency
     P->>E: PaymentSucceeded / PaymentFailed
-    E->>O: Kết quả thanh toán
-    O->>O: CONFIRMED hoặc CANCELLED
+    E->>O: Payment result
+    O->>O: CONFIRMED or CANCELLED
 ~~~
 
-Luồng cần một **state machine** rõ ràng: PENDING → STOCK_RESERVED → CONFIRMED, hoặc PENDING → CANCELLED, hoặc trạng thái chờ đối soát khi kết quả thanh toán chưa chắc chắn. Từng consumer phải chịu được **at-least-once delivery**, nên lưu event ID hoặc operation ID để xử lý lặp an toàn.
+The flow needs an explicit **state machine**: `PENDING` → `STOCK_RESERVED` → `CONFIRMED`, or `PENDING` → `CANCELLED`, or a pending-reconciliation state when the payment outcome is uncertain. Every consumer must tolerate **at-least-once delivery**, storing event IDs or operation IDs to handle duplicates safely.
 
-Nếu đã giữ hàng nhưng thu tiền thất bại, một hành động bù trừ (compensation) có thể giải phóng hàng. Nếu đã thu tiền nhưng phải hủy đơn, nghiệp vụ có thể cần hoàn tiền; không thể coi việc đó giống rollback một transaction SQL.
+If stock was reserved but payment fails, a compensating action can release the stock. If payment was captured but the order must be canceled, the business may require a refund; this cannot be treated like rolling back an SQL transaction.
 
-### 4.4. Bài học về nhất quán dữ liệu
+### 4.4. Lessons on Data Consistency
 
-- **Trong một DB:** transaction ACID giúp bảo toàn tính bất biến cục bộ, nhưng không giải quyết sẵn API ngoài hay message broker.
-- **Giữa các dịch vụ:** chấp nhận có những khoảng thời gian trạng thái chưa đồng bộ; thiết kế eventual consistency, retry, timeout, bù trừ và quy trình đối soát.
-- **Transactional outbox:** ghi trạng thái nghiệp vụ và bản ghi sự kiện vào cùng transaction DB của một dịch vụ; tiến trình chuyển tiếp đẩy sự kiện đến broker sau đó. Cách này giảm rủi ro “đã commit nhưng mất event”.
-- **Idempotency:** gửi lại cùng một lệnh không tạo thêm đơn, trừ tiền hai lần hay giữ kho trùng. Cần mã duy nhất và lưu kết quả xử lý.
-- **Read model:** màn hình tổng hợp dữ liệu từ nhiều dịch vụ có thể dùng API composition, projection hoặc CQRS. Tránh join trực tiếp vào DB riêng của dịch vụ khác.
+- **Within a single DB:** ACID transactions help preserve local invariants, but do not inherently cover external APIs or message brokers.
+- **Across services:** accept periods where state is not yet synchronized; design for eventual consistency, retries, timeouts, compensation, and reconciliation processes.
+- **Transactional outbox:** write business state and an event record in the same local DB transaction of a service; a relay process publishes the event to the broker afterward. This reduces the risk of "committed but event lost."
+- **Idempotency:** resending the same command must not create duplicate orders, charge twice, or double-reserve stock. A unique key and persisted processing results are required.
+- **Read model:** screens aggregating data from multiple services can use API composition, projections, or CQRS. Avoid directly joining into another service's private DB.
 
-Việc chọn microservices vì “DB nào cũng tách thì scale tốt” sẽ phản tác dụng nếu nghiệp vụ có hàng chục transaction xuyên ranh giới; đây có thể là dấu hiệu ranh giới dịch vụ chưa phù hợp.
+Choosing microservices because "splitting every DB scales well" backfires if business operations require dozens of cross-boundary transactions; this is often a sign of poorly drawn service boundaries.
 
-## 5. Bốn góc nhìn thường quyết định thành công
+## 5. Four Perspectives That Often Determine Success
 
-### 5.1. Ranh giới nghiệp vụ quan trọng hơn số lượng service
+### 5.1. Business Boundaries Matter More Than Service Count
 
-Nên bắt đầu từ **business capability** và **bounded context**: Catalog định nghĩa sản phẩm; Inventory quản lý tồn kho và giữ hàng; Orders quản lý vòng đời đơn; Payments quản lý thanh toán. Cùng một từ có thể mang nghĩa khác nhau trong hai context (ví dụ “giá hiển thị” ở Catalog và “giá đã chốt” ở Orders).
+Start from **business capabilities** and **bounded contexts**: Catalog defines products; Inventory manages stock and reservations; Orders manages the order lifecycle; Payments manages payment processing. The same term can have different meanings across two contexts (for example, "display price" in Catalog versus "locked-in price" in Orders).
 
-Dấu hiệu ranh giới tốt: có trách nhiệm rõ, dữ liệu do một bên sở hữu, thay đổi nội bộ ít bắt bên khác sửa, API tương đối ổn định và có thể diễn giải được tính bất biến của miền. Một service theo mỗi bảng hoặc mỗi lớp kỹ thuật (controller service, database service) thường tạo giao tiếp chatty và coupling cao.
+Signs of good boundaries: clear responsibility, single-owner data, internal changes rarely forcing other sides to change, relatively stable APIs, and domain invariants that can be enforced locally. A service per table or per technical layer (controller service, database service) usually produces chatty communication and high coupling.
 
-**Nguyên tắc:** chia theo điều cần thay đổi cùng nhau. Các thao tác liên tục cần một transaction hoặc dùng chung bất biến mạnh nên được cân nhắc ở cùng một ranh giới nhất quán.
+**Principle:** group by what needs to change together. Operations that routinely require a single transaction or share strong invariants should be considered for the same consistency boundary.
 
-### 5.2. Phân tán tạo ra lỗi mới
+### 5.2. Distribution Introduces New Failure Modes
 
-Trong cùng tiến trình, gọi một hàm thường hoặc trả về hoặc ném exception. Qua mạng, timeout có thể có nghĩa yêu cầu chưa đến nơi, đã xử lý thành công nhưng phản hồi bị mất, hoặc đang xử lý dở. Vì vậy cần:
+Within the same process, calling a function normally either returns or throws an exception. Over a network, a timeout might mean the request never arrived, succeeded with a lost response, or is still in progress. Therefore, you need:
 
-- Timeout có giới hạn, deadline lan truyền và retry có backoff/jitter khi an toàn.
-- Circuit breaker và bulkhead cho dependency có nguy cơ làm cạn tài nguyên.
-- Idempotency key và định nghĩa hành vi khi client gửi lại.
-- Correlation ID, distributed tracing, log có cấu trúc, metrics về latency/lỗi/queue lag.
-- Contract có versioning và chính sách tương thích trước/sau khi phát hành.
+- Bounded timeouts, deadline propagation, and retries with backoff/jitter when safe.
+- Circuit breakers and bulkheads for dependencies that risk exhausting resources.
+- Idempotency keys and well-defined behavior when clients resend requests.
+- Correlation IDs, distributed tracing, structured logs, and metrics for latency, errors, and queue lag.
+- Versioned contracts with forward/backward compatibility policies around releases.
 
-Đưa ứng dụng vào nhiều container không làm lỗi tự cô lập. Nếu mọi request vẫn gọi đồng bộ chuỗi dài A → B → C → D thì một sự cố tại D có thể làm hỏng nhiều luồng phía trước.
+Putting an application into multiple containers does not isolate faults automatically. If every request still makes long synchronous chains `A → B → C → D`, an incident in D can bring down many upstream flows.
 
-### 5.3. Khả năng mở rộng: đo trước khi tách
+### 5.3. Scalability: Measure Before Splitting
 
-Ví dụ chỉ chức năng tìm kiếm sản phẩm tiêu thụ nhiều CPU, còn tạo đơn cần transaction mạnh. Microservices cho phép scale Catalog Search lên nhiều instance mà không nhân bản Payments. Nhưng monolith cũng có thể tăng replica, thêm cache, index, read replica, worker nền hoặc tách xử lý nặng ra queue.
+For example, only product search consumes heavy CPU, while order creation requires strong transactions. Microservices allow scaling Catalog Search to many instances without replicating Payments. However, a monolith can also add replicas, caching, indexes, read replicas, background workers, or offload heavy work to queues.
 
-Trước khi tách, đo **throughput, CPU/memory, p95/p99 latency, độ dài hàng đợi, chi phí mỗi request, dữ liệu tăng trưởng và kiểu tải theo thời gian**. Nếu nút thắt là một truy vấn SQL chưa có index, chia service thường không sửa được nguyên nhân.
+Before splitting, measure **throughput, CPU/memory, p95/p99 latency, queue depth, cost per request, data growth, and load patterns over time**. If the bottleneck is an unindexed SQL query, splitting services usually will not fix the root cause.
 
-### 5.4. Tổ chức và vận hành
+### 5.4. Organization and Operations
 
-Một đội nhỏ với một repo, một pipeline và yêu cầu phát hành cùng nhịp thường hưởng lợi từ modular monolith. Nhiều đội độc lập có miền sở hữu tương đối ổn định và cần triển khai khác lịch có thể hưởng lợi từ microservices.
+A small team with one repository, one pipeline, and a shared release cadence usually benefits from a modular monolith. Multiple independent teams with relatively stable owned domains and different release schedules can benefit from microservices.
 
-Tuy nhiên, “mỗi đội có một service” chỉ hiệu quả khi đội đó thực sự chịu trách nhiệm xây dựng, vận hành và xử lý sự cố. Nếu vẫn cần họp liên đội để sửa một field và deploy đồng thời năm service thì ranh giới kỹ thuật không mang lại quyền tự chủ thực tế.
+However, "one service per team" only works when that team genuinely owns building, operating, and handling incidents for it. If cross-team meetings are still required to change a field and deploy five services simultaneously, technical boundaries do not deliver real autonomy.
 
-Các năng lực vận hành nên có trước hoặc song hành cùng việc tách: CI/CD tự động, IaC, secrets management, service discovery hoặc định tuyến, quan sát tập trung, on-call/incident response, rollout/rollback và kiểm soát API contract.
+Operational capabilities that should exist beforehand or alongside splitting: automated CI/CD, IaC, secrets management, service discovery or routing, centralized observability, on-call/incident response, rollout/rollback, and API contract governance.
 
-## 6. Chọn theo bối cảnh: ví dụ thực tế
+## 6. Choosing by Context: Practical Examples
 
-| Bối cảnh | Xu hướng phù hợp | Lý do và điều kiện |
+| Context | Suitable direction | Rationale and conditions |
 |---|---|---|
-| MVP, sản phẩm mới, một đội nhỏ, miền nghiệp vụ chưa ổn định | Modular monolith hoặc monolith có tổ chức | Chi phí triển khai thấp, thử nghiệm nhanh; cần giữ các ranh giới đủ rõ để không tích lũy coupling vô hạn |
-| Sản phẩm có nhiều nghiệp vụ nhưng chung lịch release, tải vừa | Modular monolith | Cô lập thay đổi trong mã, giữ transaction và vận hành đơn giản |
-| Nhiều đội sở hữu miền riêng, phát hành khác nhịp, có DevOps trưởng thành | Microservices | Tự chủ triển khai tạo giá trị rõ; phải chấp nhận chi phí điều phối và mạng |
-| Một tác vụ có tải cực lớn và độc lập, ví dụ xử lý ảnh hoặc tìm kiếm | Tách riêng tác vụ/service đó khi cần | Scale phần nóng theo tài nguyên đặc thù; phần còn lại có thể vẫn là modular monolith |
-| Nghiệp vụ đòi hỏi invariant xuyên nhiều thực thể và giao dịch chặt | Ưu tiên cùng ranh giới transaction | Tránh biến nghiệp vụ đơn giản thành saga phức tạp |
-| Hệ thống legacy phụ thuộc chéo dày đặc | Làm rõ module trước, tách dần có đo lường | Cắt thẳng thành service dễ tạo distributed monolith |
+| MVP, new product, small team, unstable business domain | Modular monolith or well-structured monolith | Low deployment cost, fast experimentation; keep boundaries clear enough to avoid unbounded coupling |
+| Product with multiple domains sharing a release schedule, moderate load | Modular monolith | Isolates changes in code while keeping transactions and operations simple |
+| Multiple teams owning distinct domains, different release cadences, mature DevOps | Microservices | Deployment autonomy delivers clear value; must accept coordination and network costs |
+| One independent, very high-load workload, e.g., image processing or search | Extract that specific workload/service when needed | Scale the hot part with specialized resources; the rest can remain a modular monolith |
+| Business logic requiring invariants across multiple entities and tight transactions | Prefer staying within the same transaction boundary | Avoid turning straightforward business logic into complex sagas |
+| Legacy system with dense cross-dependencies | Clarify modules first, extract incrementally with measurement | Cutting straight into services easily creates a distributed monolith |
 
-Ví dụ cụ thể:
+Concrete examples:
 
-**Startup thương mại điện tử có 6 kỹ sư:** chọn modular monolith với các module Catalog, Orders, Inventory, Payments, một pipeline và một DB có bảng thuộc quyền từng module. Chi phí hệ thống phân tán thường vượt giá trị phát hành độc lập ở giai đoạn này.
+**E-commerce startup with 6 engineers:** choose a modular monolith with Catalog, Orders, Inventory, and Payments modules, one pipeline, and one DB with tables owned by each module. Distributed systems overhead typically outweighs independent-release value at this stage.
 
-**Nền tảng phục vụ nhiều quốc gia, 8 đội phát triển:** nếu Catalog, Checkout, Fulfillment và Billing có yêu cầu tải, tốc độ phát hành và trách nhiệm vận hành khác nhau, có thể tách các bounded context thành dịch vụ. Cần chứng minh contract ổn định, ownership rõ, event/observability và tự chủ triển khai thực tế.
+**Multi-country platform, 8 development teams:** if Catalog, Checkout, Fulfillment, and Billing have different load profiles, release speeds, and operational responsibilities, bounded contexts can be extracted into services. Stable contracts, clear ownership, events/observability, and real deployment autonomy must be demonstrated.
 
-**Nền tảng học trực tuyến:** quản lý khóa học, tài khoản và thanh toán có thể ở modular monolith; chuyển mã video là worker/service riêng do CPU, thời gian xử lý và retry khác biệt. Không cần biến mọi module thành microservice đồng loạt.
+**Online learning platform:** course management, accounts, and billing can live in a modular monolith; video transcoding runs as a separate worker/service due to distinct CPU usage, processing duration, and retry needs. There is no need to turn every module into a microservice at once.
 
-## 7. Khung ra quyết định có thể áp dụng
+## 7. An Actionable Decision Framework
 
-Bắt đầu bằng yêu cầu đo được:
+Start with measurable requirements:
 
-1. **Yêu cầu sản phẩm:** số nhóm nghiệp vụ, tốc độ thay đổi, mức ổn định của miền, yêu cầu nhất quán, SLA/SLO.
-2. **Quy mô đội:** số nhóm cần deploy độc lập, mức độ phối hợp giữa nhóm, năng lực on-call và quản trị production.
-3. **Đặc điểm tải:** phần nào là nút thắt, mức biến động tải, nhu cầu scale khác nhau, ngân sách hạ tầng.
-4. **Dữ liệu và tích hợp:** transaction nào cần nguyên tử, số API bên ngoài, cách quản lý identity, báo cáo xuyên miền.
-5. **Mức trưởng thành vận hành:** tự động hóa triển khai, giám sát, tracing, rollback, kiểm soát bảo mật và schema migration.
-6. **Khả năng quay đầu:** nếu chọn modular monolith, liệu có thiết kế được module boundary đủ rõ để sau này tách mà không viết lại toàn bộ?
+1. **Product requirements:** number of business domains, rate of change, domain stability, consistency requirements, SLA/SLO.
+2. **Team scale:** number of teams needing independent deploys, cross-team coordination level, on-call and production management capability.
+3. **Load characteristics:** where bottlenecks lie, load variability, differing scaling needs, infrastructure budget.
+4. **Data and integrations:** which transactions must be atomic, number of external APIs, identity management, cross-domain reporting.
+5. **Operational maturity:** deployment automation, monitoring, tracing, rollback, security controls, and schema migration.
+6. **Reversibility:** if choosing a modular monolith, can module boundaries be designed clearly enough to extract later without a full rewrite?
 
-Có thể chấm tương đối từng phương án theo thang 1–5 và gán trọng số cho từng tiêu chí. Ví dụ một nhóm nhỏ ưu tiên time-to-market và ít vận hành sẽ đặt trọng số cao cho đơn giản và tính linh hoạt nghiệp vụ; một tổ chức lớn đặt nặng tự chủ phát hành và scale từng miền. **Điểm số là công cụ làm rõ lập luận, không thay thế dữ liệu thực tế.**
+You can score each option relatively on a 1–5 scale and assign weights to each criterion. For instance, a small team prioritizing time-to-market and low operational overhead will weight simplicity and domain flexibility higher; a large organization will weight release autonomy and per-domain scaling higher. **Scores are a tool to clarify reasoning, not a substitute for real data.**
 
-### Những câu hỏi cần trả lời trước khi quyết định microservices
+### Questions to Answer Before Deciding on Microservices
 
-- Có service nào cần phát hành độc lập thường xuyên đến mức release chung tạo nút thắt có thể đo được không?
-- Có miền nào cần scale tài nguyên theo một mẫu tải khác hẳn phần còn lại không?
-- Ranh giới dữ liệu và ownership đã rõ chưa, hay các service sẽ cùng sửa một bảng?
-- Hệ thống có chịu được eventual consistency và có quy trình bù trừ/đối soát không?
-- Đội ngũ có xử lý được tracing, sự cố mạng, rollback và contract tương thích không?
-- Chi phí vận hành tăng có nhỏ hơn giá trị kinh doanh thu được không?
+- Is there a service that needs independent releases frequently enough that shared releases create a measurable bottleneck?
+- Is there a domain that must scale resources along a markedly different load pattern from the rest?
+- Are data boundaries and ownership clear, or will services mutate the same tables?
+- Can the system tolerate eventual consistency and does it have compensation/reconciliation processes?
+- Can the team handle tracing, network failures, rollbacks, and compatible contracts?
+- Is the increased operational cost smaller than the business value gained?
 
-Nếu câu trả lời cho phần lớn câu hỏi vẫn là “chưa biết”, việc giữ một modular monolith có ranh giới tốt là lựa chọn hợp lý để thu thập bằng chứng.
+If the answer to most questions is still "unknown," maintaining a well-bounded modular monolith is a sound choice to gather evidence.
 
-## 8. Lộ trình từ monolith sang modular monolith rồi tách có chọn lọc
+## 8. Path from Monolith to Modular Monolith, Then Selective Extraction
 
-Không cần coi ba mô hình là ba giai đoạn bắt buộc. Tuy vậy, khi hệ thống đang là monolith khó thay đổi, lộ trình tăng tính mô-đun trước thường giúp giảm rủi ro:
+Do not treat the three models as three mandatory stages. However, when an existing monolith is hard to change, modularizing first usually reduces risk:
 
-**Bước 1 — Lập bản đồ miền và phụ thuộc.** Xác định ai sở hữu chức năng và dữ liệu; vẽ luồng transaction, lời gọi trực tiếp, các bảng bị truy cập chéo và điểm nóng trong vận hành.
+**Step 1 — Map domains and dependencies.** Identify who owns each function and piece of data; map transaction flows, direct calls, cross-accessed tables, and operational hotspots.
 
-**Bước 2 — Dựng ranh giới module.** Đưa nghiệp vụ vào các package/module theo bounded context; công bố interface rõ; hạn chế import sang internal; bổ sung kiểm tra dependency tự động nếu phù hợp.
+**Step 2 — Establish module boundaries.** Place business logic into packages/modules by bounded context; expose clear interfaces; restrict imports into `internal`; add automated dependency checks where appropriate.
 
-**Bước 3 — Tách quyền sở hữu dữ liệu.** Mỗi module có repository/schema/bảng riêng và không ghi sang dữ liệu của module khác. Thiết kế DTO/query interface hoặc event để cung cấp dữ liệu cần thiết. Thực hiện schema migration có kế hoạch.
+**Step 3 — Separate data ownership.** Each module has its own repository/schema/tables and does not write to another module's data. Design DTO/query interfaces or events to provide needed data. Plan schema migrations carefully.
 
-**Bước 4 — Làm rõ sự kiện và transaction.** Chỉ ra thao tác cần strong consistency, thao tác có thể async và cách khôi phục nếu một bước thất bại. Thiết kế idempotency, outbox và state machine khi ranh giới có thể bị phân tán.
+**Step 4 — Clarify events and transactions.** Identify operations requiring strong consistency, operations that can be async, and recovery paths when a step fails. Design idempotency, outbox, and state machines where boundaries may be distributed.
 
-**Bước 5 — Tách một service có lý do định lượng.** Chọn miền ít phụ thuộc, có nhu cầu triển khai hoặc scale riêng rõ ràng; dùng Strangler Fig để chuyển dần lưu lượng qua adapter/API. Một module có nhiều join xuyên bảng thường là ứng viên tách kém.
+**Step 5 — Extract one service with quantitative justification.** Choose a low-dependency domain with a clear need for separate deployment or scaling; use Strangler Fig to gradually shift traffic via adapters/APIs. A module with heavy cross-table joins is usually a poor extraction candidate.
 
-**Bước 6 — Chạy song song, đo và điều chỉnh.** Áp dụng canary, quan sát latency, tỉ lệ lỗi, chi phí vận hành và mức độc lập release. Chỉ tách tiếp nếu lợi ích được chứng minh; giữ những phần khác trong modular monolith nếu chúng vận hành tốt.
+**Step 6 — Run in parallel, measure, and adjust.** Apply canary releases and observe latency, error rates, operational costs, and release independence. Extract further only when benefits are proven; keep other parts in the modular monolith if they operate well.
 
-### Những thay đổi cần dự trù khi tách dịch vụ
+### Changes to Anticipate When Extracting a Service
 
-| Trước khi tách | Sau khi tách |
+| Before extraction | After extraction |
 |---|---|
-| Gọi hàm nội bộ | API versioned, timeout, lỗi mạng, auth service-to-service |
-| Một transaction DB | Transaction cục bộ + workflow/event + bù trừ nếu cần |
-| Join bảng trực tiếp | API composition, event projection hoặc read model |
-| Một pipeline | Pipeline và rollout riêng, contract compatibility |
-| Debug trong một tiến trình | Trace ID xuyên dịch vụ, logs/metrics phân tán |
-| Một mô hình quyền truy cập DB | Mỗi service kiểm soát truy cập dữ liệu riêng |
-| Refactor đồng thời một repository | Thay đổi schema/contract theo hướng tương thích tiến/lùi |
+| Internal function calls | Versioned APIs, timeouts, network errors, service-to-service auth |
+| Single DB transaction | Local transactions + workflows/events + compensation when needed |
+| Direct table joins | API composition, event projections, or read models |
+| Single pipeline | Separate pipelines and rollouts, contract compatibility |
+| Debugging in a single process | Cross-service trace IDs, distributed logs/metrics |
+| Single DB access model | Each service enforces its own data access controls |
+| Simultaneous refactoring in one repo | Forward/backward-compatible schema/contract evolution |
 
-## 9. Các anti-pattern cần tránh
+## 9. Anti-Patterns to Avoid
 
-**Big Ball of Mud:** monolith có mọi lớp gọi trực tiếp vào nhau, dữ liệu không có owner. Vấn đề ở cấu trúc phụ thuộc; tăng số service không tự sửa được.
+**Big Ball of Mud:** a monolith where every layer calls every other directly and data has no owner. The issue is dependency structure; increasing service count will not fix it on its own.
 
-**Distributed monolith:** nhiều service nhưng phải deploy cùng lúc, gọi chuỗi đồng bộ dài, chia sẻ schema hoặc phá hợp đồng là làm hỏng toàn hệ thống. Hệ thống nhận toàn bộ chi phí phân tán mà thiếu lợi ích tự chủ.
+**Distributed monolith:** multiple services that must be deployed together, rely on long synchronous call chains, share schemas, or break the whole system when a contract changes. The system pays the full cost of distribution without gaining autonomy.
 
-**Service quá nhỏ theo bảng:** dịch vụ ProductService, PriceService, CategoryService,... liên tục gọi nhau cho một yêu cầu đơn giản. Đây là dấu hiệu chia sai theo thực thể/kỹ thuật thay vì khả năng nghiệp vụ.
+**Overly granular table-based services:** `ProductService`, `PriceService`, `CategoryService`, etc., constantly calling one another for a single simple request. This indicates splitting by entity/technical slice rather than business capability.
 
-**Shared database với quyền ghi chéo:** service A cập nhật thẳng bảng của B, khiến schema migration của B cần sự cho phép của A. Nên công bố contract và quản lý data ownership.
+**Shared database with cross-writes:** service A directly updates B's tables, forcing B's schema migrations to require A's approval. Publish contracts and enforce data ownership instead.
 
-**Đồng bộ mọi thứ:** mỗi bước nghiệp vụ gọi HTTP nối tiếp, đẩy p99 latency và rủi ro timeout tăng nhanh. Chỉ đồng bộ những gì người dùng cần kết quả tức thời; cân nhắc xử lý bất đồng bộ cho bước phù hợp.
+**Synchronous everything:** every business step makes chained HTTP calls, rapidly driving up p99 latency and timeout risk. Only keep synchronous what the user needs immediately; consider asynchronous processing where appropriate.
 
-**Eventual consistency không có trạng thái:** phát event rồi giả định mọi thứ sẽ thành công, không ghi trạng thái đang chờ hoặc lỗi. Nên dùng workflow có trạng thái, retry an toàn, dead-letter handling và đối soát.
+**Stateless eventual consistency:** emitting an event and assuming everything will succeed, without recording pending or failure states. Use stateful workflows, safe retries, dead-letter handling, and reconciliation.
 
-**Tách dịch vụ chỉ theo trào lưu:** không có số liệu về chi phí release chung, nút thắt tải hay ownership. Kết quả thường là tăng chi phí mà không cải thiện lead time hay độ tin cậy.
+**Extracting services purely for hype:** having no metrics on shared-release costs, load bottlenecks, or ownership. The usual result is higher cost without improving lead time or reliability.
 
-## 10. Thực hành thiết kế một hệ thống mẫu
+## 10. Practice: Designing a Sample System
 
-Giả sử có yêu cầu:
+Suppose the requirements are:
 
-- 8 kỹ sư, hai nhóm phối hợp chặt, một sản phẩm có 30.000 người dùng hoạt động mỗi ngày.
-- Các module: Accounts, Catalog, Orders, Inventory, Payments, Notifications.
-- Mục tiêu: thay đổi nghiệp vụ nhanh, giữ quy trình đặt hàng nhất quán, ngân sách vận hành hạn chế.
-- Notifications gửi email qua nhà cung cấp ngoài, có thể trễ vài phút; Catalog đọc nhiều, Orders ghi ít hơn.
+- 8 engineers, two closely collaborating teams, one product with 30,000 daily active users.
+- Modules: Accounts, Catalog, Orders, Inventory, Payments, Notifications.
+- Goals: rapid business iteration, consistent ordering flow, limited operational budget.
+- Notifications send emails via an external provider and can tolerate a few minutes of delay; Catalog is read-heavy, while Orders has fewer writes.
 
-Một thiết kế khởi đầu hợp lý là **modular monolith**:
+A sensible starting design is a **modular monolith**:
 
 ~~~text
                         [Web / Mobile]
@@ -374,40 +374,40 @@ Một thiết kế khởi đầu hợp lý là **modular monolith**:
                               |
                         [Email Provider]
 
-     Một artifact triển khai; module giữ ownership rõ.
-     Có thể có queue/worker cho email mà chưa cần tách mọi module.
+     Single deployment artifact; modules maintain clear ownership.
+     A queue/worker can be used for email without splitting every module.
 ~~~
 
-Gợi ý quyết định triển khai:
+Suggested implementation decisions:
 
-1. Tách package/module theo năng lực; không cho Orders truy cập trực tiếp bảng Inventory.
-2. Định nghĩa transaction và invariant cho đơn hàng và giữ kho; tiền thanh toán ngoài cần idempotency và đối soát.
-3. Dùng async cho email; có retry và log trạng thái gửi.
-4. Tối ưu Catalog bằng index/cache, nhân bản ứng dụng nếu tải tăng; đo trước khi tạo Catalog Service riêng.
-5. Theo dõi lead time thay đổi, tần suất release, lỗi triển khai, p95/p99 latency và chi phí vận hành.
-6. Khi một nhóm cần phát hành Catalog thường xuyên mà không ảnh hưởng Checkout, hoặc tải Catalog khác biệt rõ, đánh giá tách Catalog/Search dựa trên bằng chứng.
+1. Separate packages/modules by capability; disallow Orders from directly accessing Inventory tables.
+2. Define transactions and invariants for orders and stock reservations; external payment capture requires idempotency and reconciliation.
+3. Use async processing for emails, with retries and delivery-status logging.
+4. Optimize Catalog with indexes/caching and replicate the application if load grows; measure before creating a separate Catalog Service.
+5. Track change lead time, release frequency, deployment failures, p95/p99 latency, and operational costs.
+6. When one team needs to release Catalog frequently without impacting Checkout, or Catalog load diverges sharply, evaluate extracting Catalog/Search based on evidence.
 
-**Ngược lại:** nếu hệ thống có 10 nhóm độc lập, mỗi nhóm release nhiều lần/ngày, các ranh giới nghiệp vụ ổn định và đầy đủ nền tảng vận hành, xây một số microservices theo bounded context ngay từ đầu có thể hợp lý. Không cần bắt đầu bằng một monolith “cho đúng quy trình”.
+**Conversely:** if the system has 10 independent teams, each releasing multiple times per day, with stable business boundaries and a mature operational platform, building a set of microservices aligned with bounded contexts from the start can make sense. There is no need to start with a monolith "just to follow a rule."
 
-## 11. Cách đánh giá kiến trúc sau khi vận hành
+## 11. Evaluating the Architecture in Production
 
-Không chỉ nhìn số container/service. Hãy xem các thước đo gắn với mục tiêu:
+Do not just count containers/services. Look at metrics tied to goals:
 
-| Mục tiêu | Tín hiệu đo lường |
+| Goal | Measurable signals |
 |---|---|
-| Thay đổi nhanh hơn | Lead time từ commit đến production; tần suất phát hành; số đội phải phối hợp cho một thay đổi |
-| Độ tin cậy cao hơn | SLO đạt/không đạt; error budget; tỉ lệ lỗi request; thời gian phát hiện và phục hồi sự cố |
-| Hiệu năng tốt hơn | p95/p99 latency theo hành trình người dùng; throughput; bão hòa CPU/memory/connection |
-| Scale kinh tế hơn | Chi phí hạ tầng trên giao dịch; phần tài nguyên nhàn rỗi; số replica phải tăng cho mỗi tải tăng |
-| Dữ liệu chính xác hơn | Số giao dịch cần đối soát; sự kiện xử lý trùng; độ trễ đồng bộ; số tình huống bù trừ thất bại |
-| Quyền tự chủ thực tế | Tỉ lệ deploy độc lập; số lần thay đổi contract gây vỡ; mức độ ownership của đội |
+| Faster changes | Commit-to-production lead time; release frequency; number of teams coordinating per change |
+| Higher reliability | SLO attainment; error budget; request error rate; incident detection and recovery time |
+| Better performance | p95/p99 latency by user journey; throughput; CPU/memory/connection saturation |
+| More economical scaling | Infrastructure cost per transaction; idle resource share; replicas needed per load increase |
+| More accurate data | Transactions needing reconciliation; duplicate event processing; sync lag; failed compensations |
+| Real autonomy | Independent deploy rate; breaking contract changes; team ownership level |
 
-Nếu sau khi tách dịch vụ, lead time không giảm, incident tăng và các đội vẫn phải phát hành đồng thời, hãy xem lại ranh giới và kiểu phụ thuộc thay vì tiếp tục tách nhỏ.
+If after extracting services, lead time has not decreased, incidents increase, and teams still must release together, revisit boundaries and dependency patterns instead of splitting further.
 
-## 12. Kết luận và nguyên tắc ghi nhớ
+## 12. Conclusion and Key Takeaways
 
-- **Monolith** tối ưu cho sự đơn giản triển khai và giao tiếp nội bộ; dễ bắt đầu nhưng cần kiểm soát coupling khi hệ thống lớn.
-- **Modular monolith** dùng ranh giới nghiệp vụ rõ ràng trong cùng ứng dụng; thường cân bằng tốt giữa khả năng thay đổi và độ phức tạp vận hành.
-- **Microservices** phát huy giá trị ở độc lập triển khai, scale và quyền sở hữu của các nhóm; đổi lại phải giải quyết các vấn đề cố hữu của hệ thống phân tán.
+- **Monolith** optimizes for deployment simplicity and internal communication; easy to start, but requires controlling coupling as the system grows.
+- **Modular monolith** enforces clear business boundaries within the same application; often balances evolvability and operational complexity well.
+- **Microservices** deliver value through deployment independence, scaling, and team ownership; in return, you must solve the inherent challenges of distributed systems.
 
-Lựa chọn tốt bắt đầu từ **ranh giới nghiệp vụ, yêu cầu nhất quán, số liệu tải, cấu trúc đội ngũ và năng lực vận hành**. Hãy tối ưu sự dễ thay đổi của toàn hệ thống, không tối ưu số lượng dịch vụ. Khi chưa có bằng chứng đủ mạnh để phân tán, một modular monolith có module API, data ownership và kiểm soát phụ thuộc là nền tảng vững chắc; khi có nhu cầu rõ ràng, tách từng dịch vụ với dữ liệu và vận hành được thiết kế phù hợp.
+A sound choice starts from **business boundaries, consistency requirements, load metrics, team structure, and operational capability**. Optimize for ease of change across the whole system, not for the number of services. When there is not yet strong evidence for distribution, a modular monolith with module APIs, data ownership, and dependency checks is a solid foundation; when the need is clear, extract individual services with properly designed data and operations.

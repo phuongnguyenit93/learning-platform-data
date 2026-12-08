@@ -1,28 +1,28 @@
-# Thiết kế automation idempotent và chịu được API throttling
+# Designing Idempotent Automation Resilient to API Throttling
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản và RAM, VPC, ECS, OSS, RDS đến ACK/container, serverless và tích hợp sự kiện. Khi hạ tầng được quản lý bằng Infrastructure as Code (IaC), một lệnh triển khai có thể gọi hàng chục hoặc hàng nghìn API. Nếu yêu cầu tạo ECS instance bị timeout sau khi server đã nhận lệnh, chạy lại vô điều kiện có thể tạo **hai máy và hai khoản chi phí**. Nếu nhiều pipeline cùng chạy, API có thể bị **throttling** khiến cả tác vụ đọc trạng thái lẫn thay đổi cấu hình gặp lỗi.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate Alibaba Cloud applications spanning accounts and RAM, VPC, ECS, OSS, and RDS through ACK/containers, serverless, and event integration. When infrastructure is managed via Infrastructure as Code (IaC), a single deployment can invoke dozens or thousands of API calls. If an ECS creation request times out after the server already accepted it, retrying unconditionally can spin up **two instances and double the bill**. If multiple pipelines run concurrently, API **throttling** can fail both status queries and configuration changes.
 
-Một automation đáng tin cậy phải có hai đặc tính:
+Reliable automation requires two properties:
 
-1. **Idempotent:** chạy lại cùng một *ý định* (desired state) không tạo thêm tác động ngoài ý muốn. Ví dụ, yêu cầu “một ECS được quản lý bởi service A” chạy nhiều lần vẫn hội tụ về đúng một tài nguyên mong muốn.
-2. **Chịu được API throttling:** nhận diện hạn mức gọi API, chủ động điều tiết tần suất, retry có giới hạn khi thích hợp và chấp nhận dừng có kiểm soát thay vì làm tăng tải lên Alibaba Cloud.
+1. **Idempotency:** re-running the same *intent* (desired state) creates no unintended extra side effects. For example, requesting “one ECS managed by service A” multiple times still converges on that single desired resource.
+2. **Resilience to API throttling:** recognizing API rate limits, proactively pacing call rates, retrying with bounded backoff when appropriate, and halting cleanly instead of amplifying load on Alibaba Cloud.
 
-Hai đặc tính hỗ trợ nhau nhưng khác nhau. Retry có backoff giải quyết lỗi tạm thời; **idempotency và reconciliation** giải quyết rủi ro lặp lại tác động sau timeout, retry hoặc chạy lại pipeline. Bài này áp dụng cho các pipeline dùng **Alibaba Cloud Resource Orchestration Service (ROS)**, Terraform/Ansible, Alibaba Cloud SDK và công cụ tự động hóa nội bộ.
+These properties reinforce each other without being identical. Retries with backoff handle transient failures; **idempotency and reconciliation** eliminate duplicate side effects after timeouts, retries, or pipeline reruns. This lesson applies to pipelines using **Alibaba Cloud Resource Orchestration Service (ROS)**, Terraform/Ansible, Alibaba Cloud SDKs, and custom automation tools.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt idempotency ở mức **API request**, **workflow** và **desired state**; hiểu khi nào một thao tác được chạy lại an toàn.
-- Phân tích khác biệt giữa lỗi transient, lỗi quota/throttling, lỗi tham số/quyền và trạng thái **không rõ đã thực hiện hay chưa**.
-- Dùng `ClientToken` đúng cách ở các API Alibaba Cloud hỗ trợ, cùng cơ chế tìm lại tài nguyên và lưu checkpoint để tránh tạo trùng.
-- Thiết kế retry theo exponential backoff có jitter, budget thời gian, adaptive rate limiting và concurrency control.
-- Kết hợp ROS/Terraform với state, change set, drift detection, vận hành đa region và quản trị chi phí.
-- Xây dựng kiểm thử lỗi giả lập cho timeout, HTTP 429, ECS API `Throttling`, partial failure, eventual consistency và nhiều worker đồng thời.
+- Distinguish idempotency at the **API request**, **workflow**, and **desired state** levels, and determine when an operation can be safely retried.
+- Differentiate transient errors, quota/throttling errors, invalid-parameter/permission errors, and **uncertain execution outcomes**.
+- Use `ClientToken` properly on supported Alibaba Cloud APIs alongside resource lookup and checkpoint persistence to prevent duplicates.
+- Implement exponential backoff with full jitter, time budgets, adaptive rate limiting, and concurrency controls.
+- Combine ROS/Terraform with state, change sets, drift detection, multi-region operations, and cost governance.
+- Design fault-injection tests simulating timeouts, HTTP 429, ECS API `Throttling`, partial failures, eventual consistency, and concurrent workers.
 
-## 1. Kịch bản thực tế: pipeline mở rộng hệ thống Alibaba Cloud
+## 1. Real-World Scenario: Alibaba Cloud Scaling Pipeline
 
-Một nền tảng thương mại điện tử có VPC và vSwitch, ECS instance làm worker, OSS lưu artifact, ApsaraDB RDS phục vụ giao dịch và ACK chạy các dịch vụ Spring Boot. Hệ thống có pipeline IaC để đưa thêm worker khi nhu cầu tăng.
+An e-commerce platform runs a VPC and vSwitch, ECS worker instances, OSS for artifacts, ApsaraDB RDS for transactions, and ACK for Spring Boot microservices. An IaC pipeline provisions extra worker capacity when demand spikes.
 
 ~~~mermaid
 flowchart LR
@@ -32,69 +32,69 @@ flowchart LR
     D --> E[VPC, ECS, RDS, OSS, ACK]
     C --> F[(State / Operation Journal)]
     D -. Throttling / Timeout .-> C
-    C --> G[Giám sát log, metrics<br/>và cảnh báo]
+    C --> G[Monitoring: logs, metrics,<br/>and alerts]
 ~~~
 
-Một chuỗi hành động có thể gồm: đọc VPC, kiểm tra vSwitch, tạo Security Group, tạo ECS instance, đợi instance có trạng thái mong đợi, gắn tags rồi đăng ký hệ thống. Có ít nhất bốn trường hợp lỗi:
+A single workflow might inspect the VPC, verify the vSwitch, create a Security Group, launch an ECS instance, wait for it to enter the expected state, attach tags, and register it with the system. At least four failure modes arise:
 
-| Tình huống | Điều automation nhìn thấy | Rủi ro nếu retry mù quáng |
+| Scenario | What automation observes | Risk of blind retries |
 |---|---|---|
-| **Lỗi trước khi gửi request** | Không kết nối được endpoint, không có phản hồi. | Có thể chưa xảy ra tác động; nhưng nếu không xác định thời điểm đứt kết nối, vẫn không nên suy đoán chắc chắn. |
-| **Timeout sau khi server nhận** | Không có response; ECS có thể đang tạo. | Gửi lệnh tạo bằng token mới có thể tạo instance thứ hai. |
-| **HTTP 429 hoặc mã `Throttling`** | Hết hạn mức API trong cửa sổ hiện tại. | Retry đồng loạt ngay gây retry storm, tăng lỗi và kéo chậm cả pipeline khác. |
-| **Có response thành công nhưng tài nguyên đang chuyển trạng thái** | API trả `InstanceId`, instance có thể đang `Pending` / `Starting`. | Lặp lại thao tác thay vì chờ trạng thái có thể gây xung đột hoặc hao quota. |
+| **Failure before request arrives** | Cannot reach endpoint; no response received. | Likely no side effect yet, though without knowing exact disconnect point you cannot be certain. |
+| **Timeout after server receives request** | No response; ECS creation may already be underway. | Retrying with a new token can launch a second instance. |
+| **HTTP 429 or `Throttling` code** | API rate limit exhausted in current window. | Immediate concurrent retries trigger retry storms, worsening failures across pipelines. |
+| **Success response while resource transitions** | API returns `InstanceId`, yet instance is `Pending` / `Starting`. | Re-invoking creation instead of polling status causes conflicts or wastes quota. |
 
-Do nhiều lệnh thay đổi hạ tầng là **bất đồng bộ**, “API trả thành công” chỉ có thể là **đã chấp nhận yêu cầu**. Automation phải có giai đoạn kiểm tra trạng thái thực tế sau đó.
+Because many infrastructure mutations are **asynchronous**, “API returned success” often means only **request accepted**. Automation must follow up by verifying actual final state.
 
-## 2. Idempotency: từ phép toán đến hệ thống quản lý tài nguyên
+## 2. Idempotency: From Math to Resource Management
 
-Về mặt toán học, thao tác \(f\) có tính idempotent khi:
+Mathematically, an operation $f$ is idempotent when:
 
 \[
 f(f(x)) = f(x)
 \]
 
-Trong IaC, \(x\) là trạng thái hạ tầng, còn \(f\) cố gắng đưa hạ tầng về cấu hình mong muốn. Chạy nhiều lần với cùng cấu hình và điều kiện môi trường tương đương nên cho kết quả quan sát được nhất quán, dù mỗi lần vẫn có thể phát sinh các request đọc trạng thái, timestamp hay log khác nhau.
+In IaC, $x$ is infrastructure state and $f$ converges infrastructure toward the desired configuration. Running the same configuration repeatedly under equivalent conditions should yield consistent observable infrastructure state, even if each run generates fresh read calls, timestamps, or log entries.
 
-### 2.1. Ba lớp idempotency cần thiết
+### 2.1. Three Necessary Layers of Idempotency
 
-| Lớp | Mục tiêu | Cơ chế điển hình |
+| Layer | Goal | Typical mechanisms |
 |---|---|---|
-| **Request/API** | Gửi lại cùng yêu cầu không tạo thêm resource. | `ClientToken` ở API hỗ trợ, giữ nguyên tham số nghiệp vụ. |
-| **Workflow** | Job bị restart tiếp tục đúng bước, không tạo lặp. | Job ID, lưu operation journal/checkpoint, khóa theo tài nguyên, state machine. |
-| **Desired state / IaC** | Chạy lại cấu hình hội tụ về cùng tài nguyên mong muốn. | ROS stack / Terraform state, plan và apply, tra cứu trạng thái và phát hiện drift. |
+| **Request/API** | Re-sending the same request creates no extra resources. | `ClientToken` on supported APIs while keeping business parameters identical. |
+| **Workflow** | Restarted jobs resume the exact step without duplicating actions. | Job IDs, persistent operation journals/checkpoints, resource locks, state machines. |
+| **Desired state / IaC** | Re-applying config converges on the same target resources. | ROS stacks / Terraform state, plan and apply, state lookup, and drift detection. |
 
-**Request idempotency không thay thế workflow idempotency.** Một API tạo VM có thể an toàn khi retry cùng `ClientToken`, nhưng workflow vẫn có thể tạo hai VM nếu worker mới không biết token cũ và khởi tạo operation mới. Ngược lại, Terraform có state chuẩn vẫn có thể gặp vấn đề nếu state bị mất, có hai pipeline apply đồng thời hoặc API operation bên dưới không hỗ trợ idempotency.
+**Request idempotency does not replace workflow idempotency.** A VM creation API may safely handle retries with the same `ClientToken`, yet a workflow still creates two VMs if a restarted worker forgets the prior token and starts a fresh operation. Conversely, Terraform with clean state still breaks if state is lost, two pipelines apply concurrently, or an underlying API operation lacks idempotency.
 
-### 2.2. Phân loại thao tác trước khi thiết kế retry
+### 2.2. Classifying Operations Before Designing Retries
 
-| Loại thao tác | Ví dụ | Có thể lặp lại vô điều kiện? | Hướng xử lý |
+| Operation class | Examples | Safe to repeat unconditionally? | Handling strategy |
 |---|---|---|---|
-| Đọc trạng thái | `DescribeInstances`, `ListStacks` | Thường an toàn về tác động, nhưng có thể tiêu hao quota. | Rate limit, cache, backoff. |
-| “Đặt trạng thái” | Cập nhật tag theo bộ giá trị chuẩn, đồng bộ policy theo desired state | Có thể hội tụ, nhưng phụ thuộc semantics và các thay đổi đồng thời. | Đọc hiện trạng, tính diff và áp dụng có điều kiện. |
-| Tạo tài nguyên mới | `RunInstances`, `CreateStack` | **Không** nếu thiếu cơ chế bảo vệ. | `ClientToken`, danh tính tài nguyên ổn định, journal. |
-| Hành động thay đổi vòng đời | Restart VM, rotate secret, resize disk, gửi SMS | Thường **không**; có tác động lặp lại. | Chỉ retry khi API hỗ trợ; theo dõi operation riêng. |
-| Xóa tài nguyên | `DeleteInstance`, `DeleteStack` | Phụ thuộc precondition và trạng thái đã bị xóa. | Xác minh ID/owner, phân biệt `NotFound` với lỗi quyền, kiểm tra final state. |
-| Giao dịch tính phí | Mua reservation, gia hạn, thay billing | Không được coi là vô hại khi lặp. | Dùng idempotency được API xác nhận, approval và kiểm soát ngân sách. |
+| Read state | `DescribeInstances`, `ListStacks` | Usually side-effect-safe, yet consumes API quota. | Rate limits, caching, backoff. |
+| “Set state” | Sync tags to desired map, reconcile policy to desired state | Can converge, though sensitive to semantics and concurrent edits. | Read current state, compute diff, apply conditionally. |
+| Create new resource | `RunInstances`, `CreateStack` | **No** without explicit protection. | `ClientToken`, stable resource identity, persistent journal. |
+| Lifecycle actions | Reboot VM, rotate secret, resize disk, send SMS | Usually **no**; repeats side effects. | Retry only if API guarantees safety; track per operation. |
+| Delete resource | `DeleteInstance`, `DeleteStack` | Depends on preconditions and already-deleted status. | Verify ID/owner, distinguish `NotFound` from permission errors, check final state. |
+| Billable transactions | Buy reservations, renewals, billing changes | Never assume harmless on repeat. | API-backed idempotency, approvals, budget controls. |
 
-**“HTTP PUT idempotent” không đủ để kết luận cloud API idempotent.** Phải đọc tài liệu của từng API và kiểm tra token, tham số, scope, trạng thái chấp nhận và các hiệu ứng phụ. Không tự thêm `ClientToken` vào API không hỗ trợ rồi giả định server sẽ xử lý.
+**“HTTP PUT is idempotent” is insufficient proof that a cloud API is idempotent.** Read each API's docs to verify token support, parameter matching, scope, accepted states, and side effects. Never invent a `ClientToken` on an unsupported API and assume the server honors it.
 
-### 2.3. “Exactly once” hiếm khi đạt ở lớp mạng
+### 2.3. “Exactly Once” Is Rarely Guaranteed at the Network Layer
 
-Một client gọi API và bị timeout không phân biệt được hai tình huống: server chưa nhận request, hoặc server đã thực hiện nhưng response bị mất. Vì vậy, trong hệ thống phân tán, **gửi ít nhất một lần + xử lý idempotent + kiểm tra hậu điều kiện** thường là thiết kế thực dụng hơn việc giả định mạng bảo đảm “chỉ thực hiện đúng một lần”.
+A timed-out API client cannot distinguish two cases: the server never received the request, or the server executed it and the response got lost. In distributed systems, **at-least-once delivery + idempotent processing + postcondition verification** is far more practical than pretending the network delivers “exactly once.”
 
-Thiết kế phải chịu được cả:
-- **Replay:** cùng một job chạy lại sau khi CI runner khởi động lại.
-- **At-least-once delivery:** message sự kiện kích hoạt nhiều lần.
-- **Concurrent execution:** hai worker nhận cùng mục tiêu hạ tầng.
-- **Partial completion:** ECS đã tạo, nhưng bước tag/log/ghi state thất bại.
-- **Eventual consistency:** response đã thành công, API đọc chưa hiển thị tài nguyên mới.
+Designs must withstand:
+- **Replay:** the same job restarts after a CI runner crash.
+- **At-least-once delivery:** an event message fires multiple times.
+- **Concurrent execution:** two workers pick up the same infrastructure target.
+- **Partial completion:** ECS launched, yet tagging, logging, or state persistence failed.
+- **Eventual consistency:** creation returned success, yet read APIs do not immediately list the new resource.
 
-## 3. ClientToken của Alibaba Cloud: chống tạo trùng khi retry
+## 3. Alibaba Cloud `ClientToken`: Preventing Duplicates on Retry
 
-Alibaba Cloud **ECS** và **ROS** có các API hỗ trợ tham số `ClientToken`. Theo tài liệu ECS cập nhật tháng 4/2026, token là chuỗi ASCII tối đa 64 ký tự, phân biệt chữ hoa/thường. Retry **cùng token với cùng tham số nghiệp vụ** trả về kết quả của request ban đầu thay vì tạo thêm ECS. Nếu dùng cùng token nhưng thay tham số, ECS báo lỗi `IdempotentParameterMismatch`.
+Alibaba Cloud **ECS** and **ROS** offer APIs supporting `ClientToken`. Per ECS docs updated April 2026, the token is a case-sensitive ASCII string of up to 64 characters. Retrying with **the exact same token and identical business parameters** returns the original request's result instead of launching another ECS instance. Reusing the same token with altered parameters causes ECS to reject the call with `IdempotentParameterMismatch`.
 
-Ví dụ tạo ECS instance (tham số và ID chỉ minh họa):
+Example launching an ECS instance (illustrative parameters and IDs):
 
 ~~~text
 RunInstances:
@@ -107,139 +107,139 @@ RunInstances:
   ClientToken: "d4911a60-6d13-42ba-9987-d9d1a5290d27"
 ~~~
 
-Nếu lần đầu không trả response, retry với **chính token và chính các giá trị nghiệp vụ** trên. Không sinh UUID mới cho từng lần retry; việc đổi token biến retry thành **ý định tạo mới**. Nếu thay loại máy/image/vSwitch, đó là một yêu cầu mới; cần đánh giá kết quả trước đó rồi tạo operation/token mới khi phù hợp.
+If the initial call returns no response, retry with **that exact token and exact business values**. Never generate a fresh UUID on every retry; changing the token turns a retry into a **new creation intent**. If you change instance type, image, or vSwitch, treat it as a new intent: inspect prior outcomes first, then issue a new operation/token if needed.
 
-Không cần tự tái sử dụng `SignatureNonce` và `Timestamp` đã dùng khi ký API. Tài liệu ECS yêu cầu **nonce, thời gian và chữ ký request thay đổi** khi gửi lại; SDK chính thức xử lý ký request theo từng lần gọi. `ClientToken` phục vụ idempotency nghiệp vụ, không phải chữ ký chống replay.
+Do not reuse request-signing `SignatureNonce` and `Timestamp` values across retries. ECS docs require **fresh nonce, timestamp, and signature** per HTTP attempt; official SDKs handle signing automatically on each call. `ClientToken` guards business idempotency, not signature replay protection.
 
-### 3.1. Vòng đời của token
+### 3.1. Token Lifecycle
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PLANNED: Tạo logical operation
-    PLANNED --> SUBMITTING: Lưu token + params hash
-    SUBMITTING --> UNCERTAIN: Timeout / mất response
-    SUBMITTING --> ACCEPTED: API thành công
-    UNCERTAIN --> SUBMITTING: Retry cùng token
-    UNCERTAIN --> RECONCILING: Query tài nguyên/job
-    ACCEPTED --> WAITING: Poll trạng thái
-    WAITING --> COMPLETED: Đạt hậu điều kiện
-    WAITING --> RECONCILING: Job restart / lỗi
-    RECONCILING --> WAITING: Đã tồn tại đúng tài nguyên
-    RECONCILING --> FAILED: Mâu thuẫn hoặc hết budget
+    [*] --> PLANNED: Create logical operation
+    PLANNED --> SUBMITTING: Persist token + params hash
+    SUBMITTING --> UNCERTAIN: Timeout / lost response
+    SUBMITTING --> ACCEPTED: API succeeded
+    UNCERTAIN --> SUBMITTING: Retry with same token
+    UNCERTAIN --> RECONCILING: Query resource/job
+    ACCEPTED --> WAITING: Poll status
+    WAITING --> COMPLETED: Postconditions met
+    WAITING --> RECONCILING: Job restart / error
+    RECONCILING --> WAITING: Target resource already exists
+    RECONCILING --> FAILED: Mismatch or budget exhausted
     FAILED --> [*]
     COMPLETED --> [*]
 ~~~
 
-**Quy tắc thực thi:**
+**Execution rules:**
 
-1. Cấp token **một lần cho một logical operation**, lưu bền vững trước khi gửi API.
-2. Lưu thêm `operation_id`, account/region, loại API, tập tham số đã chuẩn hóa hoặc hash, resource ID nếu biết, desired state version và trạng thái.
-3. Khi retry hoặc worker restart, tải bản ghi đó thay vì tạo token mới.
-4. Sau response thành công, lưu resource ID và chuyển sang **wait/reconcile**, không lặp lại tạo tài nguyên.
-5. Nếu dữ liệu request thay đổi, dừng và điều tra `IdempotentParameterMismatch`. Không tự khắc phục bằng token mới cho cùng job khi chưa biết resource cũ tồn tại hay không.
-6. Khi người dùng thực sự yêu cầu một resource mới, tạo operation mới với token mới và ghi rõ phiên bản cấu hình.
+1. Generate the token **once per logical operation** and persist it before calling the API.
+2. Persist `operation_id`, account/region, API operation, normalized parameters or hash, resource ID once known, desired state version, and status.
+3. On retries or worker restarts, reload that record rather than minting a new token.
+4. Once a success response arrives, save the resource ID and move to **wait/reconcile** instead of repeating creation.
+5. If request parameters change, halt and investigate `IdempotentParameterMismatch`. Never quietly swap tokens for the same job without confirming whether the earlier resource exists.
+6. When a user genuinely requests another resource, start a new operation with a fresh token and config version.
 
-**Lưu ý:** token chỉ bảo vệ những API đã triển khai cơ chế idempotency. Không mặc định token có hiệu lực vô hạn hoặc mọi API dùng cùng scope; tham khảo tài liệu từng thao tác trước khi thiết kế vòng đời journal.
+**Note:** tokens protect only APIs that implement server-side idempotency. Never assume infinite token retention or uniform scoping across all APIs; inspect individual operation docs when designing journal lifecycles.
 
-### 3.2. Vì sao chỉ tìm theo tên/tag vẫn chưa đủ?
+### 3.2. Why Lookup by Name or Tag Alone Is Not Enough
 
-Giả sử hệ thống kiểm tra `DescribeInstances` chưa thấy instance tên `shop-worker-3` rồi gọi `CreateInstance`. Hai worker cùng kiểm tra có thể đều thấy “chưa tồn tại” và đồng thời tạo hai VM. Đây là lỗi **check-then-act race**. Ngoài ra, tài nguyên mới có thể chưa xuất hiện ngay vì tính nhất quán cuối cùng.
+Suppose automation queries `DescribeInstances`, sees no `shop-worker-3`, and calls `CreateInstance`. Two concurrent workers can both observe “not found” and launch two VMs simultaneously—a classic **check-then-act race**. Furthermore, newly created resources may lag briefly behind read APIs due to eventual consistency.
 
-Nếu API có `ClientToken`, dùng token như lớp đầu tiên. Phía automation vẫn cần **khóa theo logical resource**, state store có compare-and-swap/transaction hoặc cơ chế orchestration chỉ cho phép một apply trên một state. Tags/tên giúp discovery và hậu kiểm nhưng không thay thế khóa hay token.
+Where supported, use `ClientToken` as the first line of defense. Automation still needs **locking per logical resource**, compare-and-swap/transactional state storage, or pipeline orchestration guaranteeing one writer per state. Tags and names help discovery and verification, never replacing locks or tokens.
 
-## 4. API throttling trên Alibaba Cloud: nguyên nhân và nhận diện
+## 4. API Throttling on Alibaba Cloud: Causes and Detection
 
-**Throttling** là việc Alibaba Cloud giới hạn tốc độ gọi API để bảo vệ dịch vụ và phân phối tài nguyên. Nó khác với **quota tài nguyên** (ví dụ không còn quyền tạo thêm ECS hoặc hết số lượng IP/instance được cấp). Throttling có thể xảy ra ngay cả khi tài khoản vẫn đủ tiền và resource quota.
+**Throttling** is Alibaba Cloud limiting API call rates to protect service stability and fair sharing. It differs from **resource quotas** (such as running out of ECS vCPUs or IP allocations). Throttling can trigger even when your account has ample balance and resource quota.
 
-Theo tài liệu ECS cập nhật tháng 6/2026:
+Per ECS documentation updated June 2026:
 
-- Hạn mức thay đổi theo **API operation, region** và được tính trên lưu lượng cùng **Alibaba Cloud account**; cuộc gọi từ console, RAM user, Terraform và Ansible cùng ảnh hưởng đến ngưỡng tương ứng.
-- Một API đang bị throttling có thể không làm API khác hoặc cùng API ở region khác bị hạn chế trong cùng điều kiện.
-- Có thể tra API Rate Limits trong **Quota Center**, nhưng chỉ một số ngưỡng được công bố; không nên tự suy ra QPS cố định cho mọi dịch vụ.
+- Limits vary by **API operation and region** and accumulate across the **Alibaba Cloud account**—calls from the console, RAM users, Terraform, and Ansible all count toward the shared limit.
+- Throttling on one API does not necessarily throttle other APIs or the same API in another region.
+- Some limits appear under **Quota Center → API Rate Limits**, though not all thresholds are published; never guess fixed QPS across every service.
 
-| Tín hiệu | Ý nghĩa thường gặp | Cần xử lý thế nào? |
+| Signal | Common meaning | Required handling |
 |---|---|---|
-| HTTP 429 | Quá nhiều request với một endpoint/service. | Giảm tốc độ; xem header server nếu có; bounded retry. |
-| Mã Alibaba Cloud `Throttling`, `Throttling.Api`, `Throttling.User` | Vượt giới hạn API hoặc caller theo cơ chế cụ thể của service. | Rate limit/backoff theo operation, account và region; kiểm tra Quota Center. |
-| HTTP 500/502/503/504 | Lỗi phía dịch vụ/gateway có thể tạm thời. | Retry có điều kiện và idempotency; giới hạn budget. |
-| Timeout, I/O exception | Không rõ API đã được nhận/thực hiện hay chưa. | Giữ nguyên token và reconcile, tránh lặp thao tác không idempotent. |
-| `InvalidParameter`, `Forbidden`, `NoPermission` | Tham số hoặc quyền không hợp lệ. | Dừng, sửa cấu hình/RAM; không retry theo chu kỳ. |
-| `QuotaExceeded` / thiếu capacity | Giới hạn tài nguyên hoặc thiếu inventory. | Thay thiết kế/region/type hoặc xin quota; retry theo lỗi cụ thể, không tăng tải liên tục. |
-| `IdempotentParameterMismatch` | Token cũ đang được dùng với tham số khác. | Dừng, đối soát bản ghi operation; không đổi token tùy tiện. |
+| HTTP 429 | Too many requests to an endpoint/service. | Slow down; inspect server headers if present; bounded retry. |
+| Alibaba Cloud codes `Throttling`, `Throttling.Api`, `Throttling.User` | Caller or API rate cap exceeded per service policy. | Rate limit and back off per operation, account, and region; check Quota Center. |
+| HTTP 500/502/503/504 | Potentially transient gateway or backend error. | Conditional retry with idempotency and bounded budget. |
+| Timeout, I/O exception | Unclear whether server received/executed the call. | Keep the same token and reconcile; avoid blind non-idempotent retries. |
+| `InvalidParameter`, `Forbidden`, `NoPermission` | Invalid inputs or missing authorization. | Halt and fix configuration/RAM; do not retry in loops. |
+| `QuotaExceeded` / insufficient capacity | Resource quota limit or stock shortage. | Change design/region/instance type or request quota; do not hammer retries. |
+| `IdempotentParameterMismatch` | Old token sent with altered parameters. | Halt and inspect operation journal; never rotate token casually. |
 
-**Phải phân loại cả status code và error code thực tế.** Không mặc định mọi lỗi 4xx đều không retry: HTTP 429 là tín hiệu giảm tải. Cũng không retry tự động mọi 5xx đối với một thao tác có side effect nếu không có bảo đảm idempotency hoặc phương án reconcile.
+**Inspect both HTTP status codes and exact error codes.** Never treat every `4xx` as non-retryable: HTTP `429` signals backpressure. Conversely, never blindly retry `5xx` on side-effecting calls without idempotency or reconciliation.
 
-### 4.1. Nhận biết nguồn làm tăng QPS
+### 4.1. Common Sources of QPS Spikes
 
-Một pipeline có thể tạo hàng trăm request ngay cả khi chỉ sửa vài dòng IaC:
+Even a small IaC edit can trigger hundreds of API calls:
 
-- Nhiều `terraform plan/refresh` chạy song song đọc cùng dịch vụ.
-- Phần mềm inventory quét liên tục `DescribeInstances`, `DescribeVpcs`, `ListStacks` theo nhiều account.
-- Poll trạng thái ECS/ROS quá dày, hoặc poll mọi tài nguyên cùng thời điểm.
-- Một CI workflow retry đồng loạt ngay sau 429; nhiều worker cùng dùng một backoff cố định.
-- Bật concurrency quá lớn cho thao tác tạo/xóa/update.
-- SDK có retry nội bộ, lớp wrapper cũng retry, rồi orchestrator ở ngoài tiếp tục retry ⇒ số lần gọi hiệu dụng tăng mạnh.
+- Multiple `terraform plan`/`refresh` jobs running concurrently against the same service.
+- Inventory scanners polling `DescribeInstances`, `DescribeVpcs`, and `ListStacks` across accounts continuously.
+- Tight polling loops on ECS/ROS status, or polling all resources simultaneously.
+- CI workflows retrying immediately on `429`, or workers sharing identical fixed delays.
+- Excessive concurrency on create/update/delete batches.
+- Stacked retries: SDK retries internally, wrapper retries around SDK, and outer orchestrator retries around wrapper ⇒ exponential call amplification.
 
-Nếu mỗi trong ba lớp đều retry 3 lần **ngoài lần gọi đầu**, một logical operation có thể phát sinh tới \(4^3 = 64\) request trong trường hợp xấu. Do đó, quản lý **retry ở một lớp có kiểm soát** hoặc tính chung ngân sách giữa các lớp.
+If each of three layers retries 3 times **beyond the initial call**, one logical operation can emit up to $4^3 = 64$ requests in the worst case. Consolidate **retries at one controlled layer** or share a single overall retry budget.
 
-## 5. Backoff, jitter, deadline và điều tiết tốc độ
+## 5. Backoff, Jitter, Deadlines, and Rate Limiting
 
-Khi gọi API bị từ chối vì throttling, retry ngay lập tức có thể làm tình hình tệ hơn. Hệ thống cần **hai lớp điều khiển bổ sung nhau**:
+When throttled, retrying immediately worsens congestion. Systems need **two complementary control layers**:
 
-1. **Rate limiting trước khi gửi request:** giảm xác suất chạm ngưỡng; chia sẻ hạn mức cho các worker cùng account/region/API.
-2. **Backoff sau lỗi transient:** giảm tần suất retry, tạo khoảng nghỉ để phía dịch vụ phục hồi.
+1. **Pre-request rate limiting:** lowers the odds of hitting limits and shares budgets across workers hitting the same account/region/API.
+2. **Post-failure backoff:** spaces retries out so the service can recover.
 
-### 5.1. Exponential backoff có jitter
+### 5.1. Exponential Backoff with Jitter
 
-Giả sử thời gian cơ sở là \(b=200\) ms, mức trần là \(c=20\,000\) ms. Delay tối đa trước lần retry thứ \(k\), tính từ 1, là:
+With base delay $b = 200\text{ ms}$ and cap $c = 20{,}000\text{ ms}$, the maximum delay before retry $k$ (starting at 1) is:
 
 \[
 d_k = \min(c,\ b \cdot 2^{k-1})
 \]
 
-Để tránh mọi worker cùng retry ở cùng mốc thời gian, có thể dùng **full jitter**:
+To prevent workers from retrying in lockstep, apply **full jitter**:
 
 \[
 \operatorname{sleep}_k \sim \mathrm{Uniform}(0,d_k)
 \]
 
-Ví dụ với \(b = 200\) ms:
+Example with $b = 200\text{ ms}$:
 
-| Lần retry | Trần exponential | Khoảng full jitter |
+| Retry attempt | Exponential ceiling | Full jitter range |
 |---|---:|---:|
 | 1 | 200 ms | 0–200 ms |
 | 2 | 400 ms | 0–400 ms |
 | 3 | 800 ms | 0–800 ms |
-| 4 | 1.600 ms | 0–1.600 ms |
-| 5 | 3.200 ms | 0–3.200 ms |
-| 6 | 6.400 ms | 0–6.400 ms |
-| 7 | 12.800 ms | 0–12.800 ms |
-| 8+ | 20.000 ms | 0–20.000 ms |
+| 4 | 1,600 ms | 0–1,600 ms |
+| 5 | 3,200 ms | 0–3,200 ms |
+| 6 | 6,400 ms | 0–6,400 ms |
+| 7 | 12,800 ms | 0–12,800 ms |
+| 8+ | 20,000 ms | 0–20,000 ms |
 
-Đây là **giá trị ví dụ**, không phải hạn mức Alibaba Cloud quy định. Không nên chờ vô hạn: mỗi operation cần có **max attempts**, **max elapsed time/deadline** và policy khi vượt budget.
+These are **illustrative numbers**, not Alibaba Cloud quotas. Never wait indefinitely: enforce **max attempts**, **max elapsed time/deadline**, and failure policies when the budget expires.
 
-Đặt retry delay theo header do server cung cấp nếu có: chẳng hạn `Retry-After` hoặc các thông tin hạn mức được SDK hỗ trợ. Nếu header yêu cầu đợi lâu hơn delay ngẫu nhiên, tôn trọng thông tin hợp lệ của server trong giới hạn deadline. Không suy đoán mọi API Alibaba Cloud đều trả cùng một header hoặc đơn vị thời gian.
+Honor server-supplied hints when present, such as `Retry-After` or SDK-parsed rate headers. If the server asks to wait longer than your jittered sleep, respect the valid server delay within your overall deadline. Never assume every Alibaba Cloud API returns identical headers or units.
 
-### 5.2. Throttling của ECS và thông tin hạn mức
+### 5.2. ECS Throttling and Rate-Limit Headers
 
-Tài liệu chính thức về **ECS API throttling** mô tả việc giới hạn được áp dụng trên tập (API operation, account, region). Ví dụ, việc Terraform, script SDK và console cùng gọi `DescribeInstances` có thể cộng dồn vào một ngưỡng. Điều này giải thích vì sao một pipeline vẫn bị lỗi dù riêng nó không phát sinh nhiều request.
+Official **ECS API throttling** docs explain that limits apply per `(API operation, account, region)` tuple. Terraform, SDK scripts, and console calls to `DescribeInstances` share one bucket—explaining why an isolated pipeline can hit throttling despite low standalone volume.
 
-Với **Alibaba Cloud Java SDK gốc** dùng thư viện `aliyun-java-sdk-core` từ **4.6.0**, tài liệu cập nhật tháng 9/2026 giới thiệu cơ chế backoff nâng cao dựa trên chính sách throttling. Khi bật `enableAliyunThrottlingControl(true)` cho API có hỗ trợ, SDK có thể sử dụng thông tin hạn mức từ response để điều chỉnh delay theo **EqualJitter** và tạm ngăn request trong cửa sổ bị throttling. Các header được tài liệu nhắc đến gồm `X-RateLimit-User-API` và `X-RateLimit-User`; một số giá trị biểu thị lượt còn lại và thời gian của cửa sổ hạn mức.
+For the **legacy Alibaba Cloud Java SDK** (`aliyun-java-sdk-core` **4.6.0+**), docs updated September 2026 describe policy-driven backoff. Enabling `enableAliyunThrottlingControl(true)` on supported APIs lets the SDK read response rate headers, compute **EqualJitter** delays, and temporarily gate calls during throttled windows. Documented headers include `X-RateLimit-User-API` and `X-RateLimit-User`, conveying remaining quota and window duration.
 
-Lưu ý:
+Notes:
 
-- **Không phải API nào cũng hỗ trợ** chính sách nâng cao. Kiểm tra mục *Quotas Info* của API cụ thể trước khi áp dụng.
-- Đây là cơ chế của **SDK Java gốc và phiên bản lõi nêu trên**; không gán mặc định hành vi ấy cho mọi SDK V2.0, Terraform provider hoặc client tự viết.
-- Chỉ bật retry theo các lỗi tạm thời phù hợp; vẫn theo dõi request thất bại dù SDK đã có backoff.
-- Đối với API không hỗ trợ header hạn mức, cần dùng rate limiter ở phía automation và backoff có jitter.
+- **Not every API supports** advanced throttling policies; check each API's *Quotas Info* first.
+- This behavior belongs to the **legacy Java SDK and core version noted above**; never assume identical defaults in SDK V2.0, Terraform providers, or custom HTTP clients.
+- Retry only appropriate transient failures and monitor failed calls even when SDK backoff is enabled.
+- For APIs without rate headers, rely on client-side rate limiters and jittered backoff.
 
-### 5.3. Ví dụ cấu hình retry trong hai nhánh Java SDK
+### 5.3. Retry Configuration Examples Across Both Java SDK Branches
 
-**Ví dụ A — Alibaba Cloud Java SDK gốc (core 4.6.0+):** đây là phần cấu hình gắn trên một request, không phải toàn bộ chương trình khởi tạo client.
+**Example A — Legacy Alibaba Cloud Java SDK (core 4.6.0+):** per-request configuration fragment (excludes full client setup):
 
 ~~~java
-// Đoạn minh họa cấu hình theo tài liệu aliyun-java-sdk-core >= 4.6.0.
-// Các import và kiểu request cụ thể phụ thuộc bộ SDK dịch vụ đang dùng.
+// Illustrative configuration per aliyun-java-sdk-core >= 4.6.0 docs.
+// Imports and concrete request types depend on the service SDK in use.
 RetryPolicy policy = RetryPolicy.builder()
     .maxNumberOfRetries(3)
     .maxDelayTimeMillis(20_000)
@@ -249,9 +249,9 @@ RetryPolicy policy = RetryPolicy.builder()
 request.setSysRetryPolicy(policy);
 ~~~
 
-Với API hỗ trợ thông tin throttling nâng cao, SDK tính delay từ **EqualJitter** cùng thông tin cửa sổ hạn mức. Đọc lỗi thực tế và kiểm tra resource state sau khi có request tạo resource bất đồng bộ; cấu hình retry không tự làm một business operation không idempotent trở thành an toàn.
+On APIs returning throttling headers, the SDK calculates **EqualJitter** delays from window metadata. Always inspect actual errors and check asynchronous resource state; retry policies never make a non-idempotent business action safe.
 
-**Ví dụ B — Alibaba Cloud SDK V2.0 cho Java, `RuntimeOptions`:** tài liệu của nhánh này mô tả retry network exception có thể cấu hình bằng tham số runtime.
+**Example B — Alibaba Cloud SDK V2.0 for Java (`RuntimeOptions`):** documents retrying network exceptions via runtime options:
 
 ~~~java
 com.aliyun.teautil.models.RuntimeOptions runtimeOptions =
@@ -259,15 +259,15 @@ com.aliyun.teautil.models.RuntimeOptions runtimeOptions =
 runtimeOptions.autoretry = true;
 runtimeOptions.maxAttempts = 3;
 
-// Truyền runtimeOptions vào phương thức ...WithOptions
-// tương ứng của client đã khởi tạo bằng credential provider.
+// Pass runtimeOptions into the corresponding ...WithOptions method
+// on a client initialized with a credential provider.
 ~~~
 
-**Lưu ý quan trọng:** tên tham số `maxAttempts` của SDK V2.0 và `maxNumberOfRetries` của SDK gốc **không nhất thiết cùng cách đếm**. Kiểm tra từng tài liệu API/SDK trước khi xác định tổng số lần gọi và cấu hình ngân sách retry. Không cấu hình nhiều tầng retry độc lập mà không tính số request tối đa.
+**Important note:** `maxAttempts` in SDK V2.0 and `maxNumberOfRetries` in the legacy SDK **do not necessarily count identically** (total attempts vs. retries). Verify exact docs before setting retry budgets, and never stack independent retry layers blindly.
 
-### 5.4. Rate limiter và concurrency budget
+### 5.4. Rate Limiters and Concurrency Budgets
 
-Một design phù hợp cho tổ chức có nhiều worker cần giới hạn theo khóa:
+Multi-worker architectures should key limits across three dimensions:
 
 ~~~text
 rate_key = <account-id> + <region-id> + <api-operation>
@@ -275,18 +275,18 @@ concurrency_key = <account-id> + <region-id> + <resource-kind>
 logical_lock_key = <environment> + <resource-logical-id>
 ~~~
 
-- **Token bucket / leaky bucket:** phát hạn mức truy cập API theo tốc độ an toàn; có thể dùng bucket riêng cho API đọc/ghi và ưu tiên một phần budget cho query khôi phục sau lỗi.
-- **Global concurrency:** giới hạn số lệnh tạo/sửa/xóa đang chạy; không chỉ giới hạn QPS trung bình. Dùng semaphore/queue chung nếu nhiều pipeline chia sẻ cùng tài khoản.
-- **Adaptive throttling:** giảm tốc khi thấy 429/`Throttling` liên tục, hồi phục có kiểm soát khi không còn lỗi. Đừng tăng tốc đột ngột sau một lần thành công.
-- **Coalescing và caching:** nhiều consumer muốn cùng danh sách ECS có thể chia sẻ kết quả đọc ngắn hạn; pagination và batch API phù hợp giúp giảm request.
-- **Scheduled polling:** chờ trước khi poll lần đầu; với thao tác bất đồng bộ, bắt đầu khoảng cách lớn hơn rồi tiến tới tần suất được khuyến nghị cho API cụ thể. Không poll hàng nghìn VM mỗi 100 ms.
-- **Fairness:** khi nhiều nhóm dùng chung API quota, phân bổ rate budget theo workload, tránh pipeline ít quan trọng chiếm hết QPS của tác vụ phục hồi sự cố.
+- **Token bucket / leaky bucket:** pace requests smoothly; consider separate read/write buckets and reserving headroom for incident-recovery queries.
+- **Global concurrency:** cap simultaneous create/modify/delete calls rather than averaging QPS alone; share semaphores/queues across pipelines sharing an account.
+- **Adaptive throttling:** slow down on repeated `429`/`Throttling` responses and ramp back up gradually—never spike immediately after one success.
+- **Coalescing and caching:** share short-lived `Describe` results across consumers, and use pagination/batch APIs to reduce calls.
+- **Scheduled polling:** pause before the first poll; for async operations, back off polling intervals per API recommendations instead of polling thousands of VMs every 100 ms.
+- **Fairness:** partition rate budgets across workloads so low-priority batch jobs never starve urgent incident recovery.
 
-Khi API bị throttling kéo dài dù đã giảm tốc và batch tốt, xem **Quota Center → API Rate Limits** và quy trình yêu cầu tăng giới hạn của dịch vụ. Tăng quota chỉ hợp lý nếu code đã tránh request thừa.
+If throttling persists after pacing and batching, check **Quota Center → API Rate Limits** and follow official limit-increase processes—only after eliminating wasteful calls.
 
-## 6. Mẫu Java 17: retry có giới hạn cho request đã được bảo vệ idempotency
+## 6. Java 17 Pattern: Bounded Retries for Idempotency-Protected Requests
 
-Ví dụ sau cung cấp cơ chế retry **thuần Java**, độc lập với phiên bản Alibaba Cloud SDK. Adapter `callAlibabaApi` trong ứng dụng thực tế sẽ chuyển exception của SDK thành `ApiFailure`; **caller chỉ bật retry khi operation thật sự có bảo vệ idempotency** (ví dụ `ClientToken`) hoặc chỉ là thao tác đọc trạng thái.
+This **pure-Java** helper is independent of any specific Alibaba Cloud SDK version. In real apps, `callAlibabaApi` translates SDK exceptions into `ApiFailure`; **callers enable retries only when the operation is idempotency-protected** (e.g., via `ClientToken`) or purely read-only.
 
 ~~~java
 import java.time.Duration;
@@ -295,7 +295,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 public final class CloudRetry {
-    private static final int MAX_ATTEMPTS = 4; // Tổng lần gọi, gồm lần đầu.
+    private static final int MAX_ATTEMPTS = 4; // Total calls including the first attempt.
     private static final long BASE_MS = 200;
     private static final long CAP_MS = 20_000;
 
@@ -369,7 +369,7 @@ public final class CloudRetry {
                 long remaining = TimeUnit.NANOSECONDS.toMillis(
                         expiresAtNanos - System.nanoTime());
                 if (remaining <= delay) {
-                    throw error; // Deadline không còn đủ cho retry.
+                    throw error; // Remaining deadline insufficient for another retry.
                 }
                 Thread.sleep(delay);
             }
@@ -382,61 +382,61 @@ public final class CloudRetry {
 }
 ~~~
 
-Sử dụng (pseudocode mô tả adapter SDK và journal):
+Usage (pseudocode illustrating SDK adapter and persistent journal):
 
 ~~~java
-// token phải được lưu trong operation journal TRƯỚC lần gọi đầu.
-// request đã cố định các tham số (ngoại trừ thông số ký request).
+// Token must be persisted in the operation journal BEFORE the first call.
+// Request parameters remain fixed (aside from per-request signing fields).
 String clientToken = operationJournal.loadOrCreateToken(operationId);
 
 var created = CloudRetry.execute(
     () -> callAlibabaCreateInstanceWithToken(clientToken, fixedParams),
-    true,                       // Chỉ vì API hỗ trợ ClientToken!
+    true,                       // Only because this API supports ClientToken!
     Duration.ofSeconds(60));
 
 operationJournal.recordInstanceId(operationId, created.instanceId());
 waitForExpectedInstanceState(created.instanceId());
 ~~~
 
-**Giới hạn của mẫu:**
+**Limitations of this pattern:**
 
-1. Đây là **utility minh họa**; `callAlibabaCreateInstanceWithToken` và `operationJournal` thuộc ứng dụng người học, không phải method có sẵn của SDK Alibaba Cloud.
-2. Lớp adapter phải nhận biết lỗi network **không rõ kết quả**; với API không có idempotency token, đi vào trạng thái `UNCERTAIN` và thực hiện đối soát trước khi có quyết định gửi lại.
-3. `deadline` chỉ giới hạn vòng retry; trong production còn phải đặt **connect/read timeout cho mỗi request**, cấu hình SDK và theo dõi deadline end-to-end.
-4. Khi thread bị interrupt, phương thức ném `InterruptedException` để caller dừng phù hợp. Không nuốt tín hiệu cancel.
-5. Không để một outer orchestrator tự động retry toàn hàm bằng token khác; journal phải sống qua restart.
-6. Đối với async/reactive service, dùng scheduler và backpressure thay cho `Thread.sleep` trên event loop.
-7. Cần bổ sung tracing/logging an toàn: operation ID, request ID từ Alibaba Cloud, lỗi, số lần thử và delay, **không** ghi AccessKey Secret hoặc token xác thực.
+1. This is an **illustrative utility**; `callAlibabaCreateInstanceWithToken` and `operationJournal` represent application components, not built-in Alibaba Cloud SDK methods.
+2. The adapter must surface **ambiguous network errors**; for APIs without idempotency tokens, enter `UNCERTAIN` and reconcile before deciding whether to resubmit.
+3. `deadline` bounds the retry loop only; production also needs **per-request connect/read timeouts**, SDK settings, and end-to-end deadlines.
+4. On thread interruption, the method propagates `InterruptedException` so callers cancel cleanly—never swallow interrupts.
+5. Do not let an outer orchestrator retry the whole function with a new token; the journal must survive restarts.
+6. In async/reactive services, replace `Thread.sleep` with non-blocking schedulers and backpressure.
+7. Add safe structured logging/tracing: operation ID, Alibaba Cloud request ID, error code, attempt count, and delay—**never** AccessKey Secrets or auth tokens.
 
-Mẫu nêu bật ranh giới quan trọng: **retry có giới hạn là cần thiết nhưng không bảo đảm trạng thái cuối**. Sau khi nhận thành công, vẫn phải chờ/poll đến khi tài nguyên đạt trạng thái mong muốn.
+This pattern underscores a key boundary: **bounded retries are necessary yet never guarantee final state**. Even after a success response, poll until the resource enters the desired operational state.
 
-## 7. Reconciliation và checkpoint: automation tự phục hồi sau crash
+## 7. Reconciliation and Checkpoints: Crash-Resilient Automation
 
-Một *reconciler* liên tục so sánh **desired state** với **observed state**, rồi chỉ thực hiện thay đổi cần thiết. Đây là cơ sở của nhiều công cụ IaC và controller trong Kubernetes.
+A *reconciler* continuously compares **desired state** against **observed state** and applies only the delta needed—the foundation of IaC engines and Kubernetes controllers.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận desired state + version] --> B[Đọc operation journal và khóa logic]
-    B --> C[Query trạng thái tài nguyên]
-    C --> D{Đã đạt desired state?}
-    D -->|Có| E[Ghi COMPLETED và giải phóng khóa]
-    D -->|Chưa| F{Có operation đang chạy?}
-    F -->|Có| G[Wait / query job ID]
-    F -->|Không| H[Plan thay đổi]
+    A[Receive desired state + version] --> B[Read operation journal and logical lock]
+    B --> C[Query resource state]
+    C --> D{Desired state reached?}
+    D -->|Yes| E[Record COMPLETED and release lock]
+    D -->|No| F{Operation already in flight?}
+    F -->|Yes| G[Wait / query job ID]
+    F -->|No| H[Plan change]
     H --> I[Persist token + parameters hash]
-    I --> J[Rate limit + gửi API]
-    J --> K{Phản hồi}
+    I --> J[Rate limit + call API]
+    J --> K{Response}
     K -->|OK| G
     K -->|Throttling| L[Backoff + jitter + budget]
-    K -->|Timeout / kết quả mơ hồ| M[Reconcile và retry cùng token nếu an toàn]
+    K -->|Timeout / uncertain outcome| M[Reconcile and retry with same token if safe]
     L --> J
     M --> C
     G --> C
 ~~~
 
-### 7.1. Operation journal tối thiểu
+### 7.1. Minimal Operation Journal
 
-Ví dụ schema logic, không gắn với một DB cụ thể:
+Conceptual schema (not tied to a specific DB):
 
 ~~~yaml
 operation_id: "shop-prod:ecs-worker-03:v17"
@@ -455,44 +455,44 @@ lease_owner: "pipeline-run-815"
 lease_expires_at: "2026-11-29T08:15:00Z"
 ~~~
 
-Các trường `ClientToken`, `parameters_sha256` và `operation_id` phải được lưu atomically trước khi gọi API khi có thể. Nếu process chết sau khi gọi API nhưng trước khi ghi response, lần chạy tiếp theo tải đúng token. Không dùng timestamp “thời điểm hiện tại” làm một tham số nghiệp vụ thay đổi vô tình giữa các lần retry.
+Persist `ClientToken`, `parameters_sha256`, and `operation_id` atomically prior to calling the API whenever possible. If the process crashes after calling the API but before saving the response, the restarted worker loads the exact same token. Never embed “current wall-clock time” as a business parameter that shifts inadvertently across retries.
 
-**Lưu ý về journal và concurrency:** lưu trữ bền vững phải hỗ trợ cập nhật có điều kiện/transaction hoặc cơ chế lease đáng tin cậy. Một lease hết hạn không tự bảo đảm worker cũ đã dừng; để tránh **split brain**, thêm fencing/version check trước khi commit kết quả và ưu tiên API idempotency bên server.
+**Journal concurrency note:** persistent storage must support conditional updates/transactions or reliable leases. An expired lease alone does not prove the prior worker stopped; to avoid **split brain**, pair fencing/version checks on commits with server-side API idempotency.
 
-### 7.2. Reconcile sau response mơ hồ
+### 7.2. Reconciling After an Ambiguous Response
 
-1. Đọc bản ghi journal và token của operation cũ.
-2. Nếu biết resource ID thì query trực tiếp ID; nếu không biết, xem khả năng replay cùng token của API, tra cứu operation ID hoặc dùng tag/metadata đủ đặc trưng.
-3. Nếu tài nguyên đang tạo, chuyển sang đợi. Nếu đã tồn tại đúng desired state, ghi thành công và không tạo thêm.
-4. Nếu chưa thấy tài nguyên vì eventual consistency, đợi và đối chiếu sau khoảng thời gian hợp lý. **Không coi `NotFound` tức thời là bằng chứng tài nguyên chưa được tạo**.
-5. Chỉ gửi lại request đã được chứng minh an toàn, giữ đúng `ClientToken` và tham số; dừng ở `UNCERTAIN` để xử lý thủ công khi không thể xác minh.
-6. Nếu phát hiện hai tài nguyên, xác định chính xác resource owner và tác động billing trước khi rollback/xóa trùng; tránh tự ý xóa tài nguyên có thể thuộc workload khác.
+1. Load the journal record and prior operation's token.
+2. If the resource ID is known, query it directly; otherwise check whether the API supports replaying the same token, querying an operation ID, or matching distinctive tags/metadata.
+3. If the resource is still provisioning, wait. If it already matches desired state, mark success without creating another.
+4. If the resource is temporarily invisible due to eventual consistency, wait and re-check over a sensible window. **Never treat an immediate `NotFound` as proof no resource was created.**
+5. Resubmit only proven-safe requests keeping the exact `ClientToken` and parameters; halt in `UNCERTAIN` for human triage when verification is impossible.
+6. If duplicates are ever found, verify resource owners and billing impact before deleting—never blindly delete assets that could belong to another workload.
 
-### 7.3. Thao tác từng phần không có giao dịch đa dịch vụ
+### 7.3. Multi-Step Workflows Lack Cross-Service Transactions
 
-Alibaba Cloud OpenAPI không cung cấp một giao dịch nguyên tử bao trùm ECS, VPC, OSS, RDS và các dịch vụ khác. Một workflow hoàn thành 4/5 bước không thể mặc định rollback toàn bộ.
+Alibaba Cloud OpenAPI does not provide a distributed atomic transaction spanning ECS, VPC, OSS, RDS, and other services. Completing 4 of 5 steps cannot automatically roll back the earlier 4.
 
-Dùng **state machine hoặc saga/compensation có kiểm soát**:
+Use **state machines or controlled sagas/compensation**:
 
-| Bước | Desired state | Nếu bước sau thất bại |
+| Step | Desired state | If a later step fails |
 |---|---|---|
-| Tạo Security Group | Đã có group và rule được phê duyệt | Đối soát group còn được dùng không trước khi cân nhắc xóa. |
-| Tạo ECS | Có đúng số instance với tag, vSwitch và image chuẩn | Không retry tạo tùy tiện; dùng ID/token cũ, chờ trạng thái. |
-| Gắn tags | Mỗi instance có tags cho owner/cost-center | Retry theo cơ chế cập nhật và kiểm tra lại; không tạo máy mới. |
-| Đăng ký backend | Instance thuộc pool phù hợp | Xem lại health check và load balancing; không thêm trùng target. |
-| Ghi hoàn thành | Journal ở `COMPLETED` với resource IDs | Nếu crash, reconcile từ state server và journal thay vì chạy lại toàn bộ. |
+| Create Security Group | Approved group and rules exist | Verify nothing else uses the group before considering deletion. |
+| Create ECS | Exact instance count with standard tags, vSwitch, image | Do not carelessly retry creation; reuse ID/token and wait. |
+| Attach tags | Instances carry owner/cost-center tags | Retry tag updates cleanly; never spawn a new VM. |
+| Register backend | Instance sits in target pool | Re-check health checks and LB state; avoid duplicate registration. |
+| Record completion | Journal marked `COMPLETED` with resource IDs | On crash, reconcile from cloud state and journal instead of rerunning everything. |
 
-Không dùng compensation tự động đối với resource có dữ liệu hoặc billing cao nếu chưa có chính sách phê duyệt cụ thể. Đặc biệt, xóa RDS/OSS/ECS có thể là hành động không đảo ngược.
+Avoid automatic deletion compensation on stateful or high-cost resources without explicit approval policies—dropping RDS, OSS, or ECS can be irreversible.
 
-## 8. Dùng ROS, Terraform và CI/CD để đạt desired state
+## 8. Converging to Desired State with ROS, Terraform, and CI/CD
 
-Một pipeline tự viết phải tự quản lý journal, idempotency token và state. Nếu có thể mô tả tài nguyên bằng IaC chuẩn, nên sử dụng **ROS hoặc Terraform** để giảm lượng logic orchestration tự xây.
+Custom scripts must maintain their own journals, idempotency tokens, and state. Whenever infrastructure fits standard IaC, use **ROS or Terraform** to minimize custom orchestration code.
 
 ### 8.1. Alibaba Cloud Resource Orchestration Service (ROS)
 
-ROS quản lý một **stack** gồm nhiều resource dưới một template. Khi thay đổi template/parameter, ROS lập kế hoạch update các resource theo quan hệ phụ thuộc. Đối với pipeline CI/CD, thiết kế nên là “**một stack được quản lý**, nhiều lần reconcile” thay vì mỗi lần chạy tạo stack tên mới.
+ROS manages a **stack** of resources under one template. When templates or parameters change, ROS computes dependency-ordered updates. CI/CD pipelines should follow “**one managed stack, repeated reconciliations**” instead of spawning a newly named stack per run.
 
-Ví dụ ROS YAML rất nhỏ:
+Minimal ROS YAML example:
 
 ~~~yaml
 ROSTemplateFormatVersion: '2015-09-01'
@@ -515,24 +515,24 @@ Outputs:
         - SecurityGroupId
 ~~~
 
-Ví dụ giả định VPC đã tồn tại; khi triển khai thật phải dùng một `VpcId` hợp lệ ở region mục tiêu, cấu hình đầy đủ yêu cầu bảo mật và tags. Template không trực tiếp chứa AccessKey Secret. Nếu stack đã tồn tại, pipeline nên thực hiện thao tác **update/plan theo stack ID** và kiểm tra sự khác biệt, không gọi `CreateStack` lần nữa với token mới.
+This assumes the VPC already exists; real deployments must pass a valid `VpcId` in the target region plus complete security rules and tags, with zero embedded AccessKeys. When the stack already exists, pipelines must **update/plan against the existing stack ID** rather than calling `CreateStack` again with a new token.
 
-Các cơ chế cần sử dụng:
+Mechanisms to leverage:
 
-- **`ClientToken` trên API ROS được hỗ trợ:** tài liệu ROS nêu `CreateStack` có thể được retry bằng cùng token và cùng tham số để tránh tạo nhiều stack sau timeout. Lưu token gắn với một lần tạo stack, không làm mới token mỗi retry.
-- **Change set:** tạo thay đổi để xem tài nguyên nào thêm/sửa/xóa/replace trước khi thực thi. Change set được áp dụng **chỉ sau khi execute**; đối với hạ tầng quan trọng nên có bước review trước hành động phá hủy.
-- **Drift detection:** dùng tính năng phát hiện cấu hình thực tế khác template, nhưng **chỉ một số loại resource và trạng thái stack được hỗ trợ**. Kết quả “không có drift” cần đọc cùng phạm vi hỗ trợ.
-- **Events và resource list:** khi update thất bại, xem stack events/resource state để biết resource nào đã hoàn tất. Không đoán rằng toàn bộ thay đổi đã rollback hoàn toàn.
-- **Stack policy / guardrails:** giới hạn sửa/xóa tài nguyên quan trọng theo khả năng ROS hỗ trợ và quy trình quyền hạn của tổ chức.
-- **Cleanup:** tài nguyên có dữ liệu cần xác nhận deletion policy, snapshot, backup và quyền chủ sở hữu trước khi xóa stack.
+- **`ClientToken` on supported ROS APIs:** ROS docs note `CreateStack` can be retried with the same token and parameters to prevent duplicate stacks after timeouts; persist that token per stack creation instead of rotating it per retry.
+- **Change sets:** preview additions, modifications, deletions, and replacements before execution, gating destructive updates on human review.
+- **Drift detection:** detect live divergence from templates, remembering **only documented resource types and stack states are supported**. Read “no drift” strictly within supported coverage.
+- **Events and resource lists:** on update failures, inspect stack events and individual resource states rather than assuming everything rolled back cleanly.
+- **Stack policies / guardrails:** restrict updates/deletes on critical resources alongside organizational RBAC.
+- **Cleanup:** verify deletion policies, snapshots, backups, and owners before deleting stateful stacks.
 
-**Tình huống rollback:** ROS stack `UPDATE_FAILED` không tự đồng nghĩa “mọi resource đã trở về đúng cấu hình ban đầu”. Pipeline phải đọc stack event, xác định resource và xử lý theo state được công bố. Tài liệu ROS về change set cập nhật tháng 9/2026 cũng nêu sau khi execute một change set, các change set khác cùng stack có thể bị vô hiệu; khi update thất bại phải tạo change set mới.
+**Rollback caveat:** `UPDATE_FAILED` in ROS does not automatically mean “every resource reverted to its exact prior state.” Inspect stack events and published states. ROS change-set docs (updated September 2026) also note that executing one change set invalidates other change sets on that stack; failed updates require creating a new change set.
 
-### 8.2. Terraform với Alibaba Cloud Provider
+### 8.2. Terraform with the Alibaba Cloud Provider
 
-Terraform dùng **state** để ánh xạ resource logic trong code tới resource ID trên Alibaba Cloud. Idempotency ở mức workflow phụ thuộc tính chính xác của state và việc **chỉ có một writer áp dụng lên cùng state tại một thời điểm**.
+Terraform tracks HCL-to-cloud mappings in **state**. Workflow idempotency relies on accurate state and **at most one active writer per state**.
 
-Ví dụ HCL đơn giản:
+Minimal HCL example:
 
 ~~~hcl
 terraform {
@@ -563,22 +563,22 @@ resource "alicloud_security_group" "worker" {
 }
 ~~~
 
-Không để AccessKey trong file HCL: dùng phương án credential provider chain và **RAM role/STS** thích hợp cho runner. Pin phiên bản Terraform/provider theo chính sách dự án và thử plan sau khi nâng phiên bản để tránh thay đổi semantics.
+Never hardcode AccessKeys in HCL: use standard credential chains and **RAM roles/STS** for runners. Pin Terraform and provider versions per project standards and inspect plans after upgrades to catch semantic shifts.
 
-**Luồng CI/CD khuyến nghị:**
+**Recommended CI/CD flow:**
 
 ~~~text
-1. Validate IaC và policy/security scan.
-2. Acquire deployment lock cho environment + state.
-3. Refresh/read observed state, phân tích drift.
-4. Plan dựa trên cùng input, region và phiên bản provider.
-5. Review/approval nếu có resource delete/replace hoặc thay IAM/VPC.
-6. Apply đúng plan đã phê duyệt với parallelism phù hợp.
-7. Kiểm tra hậu điều kiện, publish resource IDs, giám sát chi phí.
-8. Release lock trong finally; ghi trạng thái và evidence.
+1. Validate IaC and run policy/security scans.
+2. Acquire deployment lock for environment + state.
+3. Refresh/read observed state and inspect drift.
+4. Generate plan with consistent inputs, region, and provider version.
+5. Require review/approval for delete/replace or IAM/VPC edits.
+6. Apply the exact approved plan with controlled parallelism.
+7. Verify postconditions, publish resource IDs, and monitor costs.
+8. Release lock in finally; archive state and evidence.
 ~~~
 
-Các lệnh minh họa khi backend và quyền đã cấu hình:
+Illustrative commands once backend and permissions are configured:
 
 ~~~bash
 terraform init
@@ -588,54 +588,54 @@ terraform apply approved.tfplan
 terraform plan -detailed-exitcode
 ~~~
 
-Lệnh cuối dùng kiểm tra phát sinh diff sau apply: exit code **0** thường nghĩa là không có thay đổi, **2** có thay đổi và **1** báo lỗi. Nếu chạy trong shell/CI, phải xử lý các exit code tương ứng; không nhầm mã 2 thành lỗi command. Plan có thể chứa dữ liệu nhạy cảm dù giao diện che giá trị; lưu artifact `approved.tfplan` an toàn và không đưa vào repository công khai.
+The last command checks post-apply diffs: exit code **`0`** means no changes, **`2`** means pending changes exist, and **`1`** indicates an error. Scripts/CI must branch on all three rather than treating `2` as a failure. Saved plans can hold sensitive values even when masked in UI; store `approved.tfplan` securely and never commit it publicly.
 
-**Các lưu ý thực tế:**
+**Practical notes:**
 
-- Dùng **remote state có cơ chế locking được kiểm chứng** cho backend lựa chọn, phân quyền đọc/ghi state và mã hóa tại nơi lưu. Không giả định mọi backend OSS hoặc mọi phiên bản Terraform tự hỗ trợ khóa theo cùng cơ chế.
-- `-parallelism=4` giới hạn parallel graph walk của một Terraform invocation nhưng **không kiểm soát tổng QPS** từ nhiều runner, console hoặc ứng dụng khác. Cần giới hạn concurrency toàn môi trường và API nếu quy mô lớn.
-- **State drift / state loss:** nếu resource thực sự tồn tại nhưng state đã mất, không “apply lại cho nhanh”. Điều tra rồi **import/adopt** resource khi được hỗ trợ và được owner duyệt.
-- **Partial apply:** khi provider báo lỗi, xem state mới, resource thực tế, journal và thông báo API. Không tự xóa state file để “khởi động sạch”.
-- **Credential và policy:** runner nên dùng IAM/RAM quyền tối thiểu và không để secrets trong CLI args hay log debug.
+- Use a **remote backend with verified state locking** (encryption and tight read/write access); never assume all OSS setups or Terraform versions enforce identical locking out of the box.
+- `-parallelism=4` caps concurrent graph nodes in one Terraform invocation, **not aggregate QPS** across multiple runners, consoles, or apps. Enforce environment- and API-level concurrency limits at scale.
+- **State drift / state loss:** if resources live in the cloud yet vanished from state, never “just re-apply.” Investigate and **`import`/adopt** with owner approval where supported.
+- **Partial apply:** on provider failure, inspect updated state, live resources, journals, and API errors—never delete state files “for a clean start.”
+- **Credentials and policies:** keep runner RAM roles least-privilege and exclude secrets from CLI arguments and debug logs.
 
-### 8.3. Không để nhiều pipeline thay đổi cùng một tập tài nguyên
+### 8.3. Never Let Multiple Pipelines Mutate the Same Resource Set
 
-Nếu môi trường `shop-prod` có hai Merge Request cùng cập nhật Security Group, cả hai có thể plan từ state cũ, rồi apply chồng nhau. Locking phải bảo vệ **toàn bộ critical section từ plan đáng tin cậy đến apply** theo cách mà công cụ và pipeline hỗ trợ, tránh phê duyệt một plan đã lỗi thời.
+If two Merge Requests edit the Security Group in `shop-prod` simultaneously, both can plan against stale state and apply conflicting changes. Locking must protect **the entire critical section from trusted plan through apply** per tool and pipeline capabilities so stale plans are never applied.
 
-Các phương án thông dụng:
+Common patterns:
 
-- **CI concurrency group:** chỉ một job được apply trên mỗi environment/state.
-- **State lock:** dùng cơ chế lock của ROS/terraform/backend phù hợp; có timeout hợp lý và cảnh báo khi kẹt.
-- **Deployment queue:** serialize thao tác cập nhật mạng/IAM hoặc database ở cấp dự án/account.
-- **Optimistic version check:** phát hiện resource version hoặc desired-state version đã đổi và yêu cầu plan lại.
-- **Emergency changes:** nếu on-call sửa trực tiếp trên console, phải ghi nhận và hòa giải drift vào IaC sau sự cố.
+- **CI concurrency groups:** permit only one `apply` job per environment/state.
+- **State locks:** rely on ROS/Terraform/backend locking with sensible timeouts and stuck-lock alerts.
+- **Deployment queues:** serialize network, IAM, or database updates per project/account.
+- **Optimistic version checks:** detect changed resource or desired-state versions and require re-planning.
+- **Emergency changes:** record console hotfixes immediately and reconcile drift back into IaC afterward.
 
-Không tùy tiện **force unlock** khi chưa xác minh chủ sở hữu của lock và tiến trình cũ. Một pipeline đang timeout vẫn có thể tiếp tục thực hiện API.
+Never **force-unlock** without verifying the lock owner and confirming the old process terminated; a timed-out runner may still be issuing live API calls.
 
-## 9. Kiểm thử khả năng chịu lỗi và tính idempotent
+## 9. Testing Fault Tolerance and Idempotency
 
-Trước khi triển khai tự động ở production, hãy tạo test trong môi trường giả lập hoặc sandbox, đặt tình huống gây lỗi vào **một adapter API mock**. Tránh cố tình gây throttling trên tài khoản production để kiểm thử.
+Before production rollout, build sandbox or unit tests injecting faults into a **mock API adapter**. Never deliberately trigger throttling on production accounts for testing.
 
-### 9.1. Ma trận lỗi cần kiểm chứng
+### 9.1. Failure Matrix to Verify
 
-| Kịch bản | Cách mô phỏng | Hậu điều kiện bắt buộc |
+| Scenario | How to simulate | Required postcondition |
 |---|---|---|
-| **Retry cùng token** | Lần đầu tạo instance thành công ở mock server nhưng phản hồi bị mất. | Lần retry giữ `ClientToken` và tham số; chỉ có **một** instance thực tế. |
-| **Token sai** | Cùng token nhưng `InstanceType` khác. | Dừng ở lỗi mismatch; không âm thầm phát token mới trong operation cũ. |
-| **Throttling ngắn hạn** | Adapter trả 429/`Throttling.User` 2–3 lần rồi thành công. | Delay có jitter, đúng max attempts và operation hoàn thành một lần. |
-| **Throttling kéo dài** | Tất cả request trả 429. | Hết deadline/budget thì dừng, ghi lỗi có thể điều tra; không retry vô hạn. |
-| **Lỗi không retry được** | Trả `InvalidParameter`, `Forbidden`. | Không retry; trả thông tin đủ sửa tham số/quyền. |
-| **Lost state journal** | Runner crash ngay sau khi gửi request nhưng trước khi lưu response. | Restart tải token cũ, reconcile và không tạo trùng. |
-| **Hai worker** | Worker A và B cùng nhận `resource_key`. | Chỉ một operation có quyền submit; worker còn lại đợi hoặc đọc kết quả. |
-| **Eventual consistency** | Tạo thành công nhưng `DescribeInstances` trả `NotFound` trong vài lần. | Wait/reconcile trong budget; không tạo máy thứ hai. |
-| **Bất đồng bộ lâu** | API accepted nhưng ECS chưa `Running`. | Không coi accepted là ready; chờ theo timeout riêng. |
-| **Lỗi một bước giữa workflow** | SG và ECS thành công, gắn tag thất bại. | Retry bước tag theo chính sách, không chạy lại tạo ECS. |
-| **Mất quyền/secret hết hạn** | SDK trả `Forbidden` hoặc credential hết hạn. | Không retry thành bão; làm mới STS theo cơ chế hợp lệ rồi xử lý đúng ranh giới. |
-| **Canary cost** | Một request định tạo nhiều VM vượt budget lab. | Preflight/approval chặn trước API tạo tài nguyên. |
+| **Retry with same token** | First instance create succeeds on mock server, response dropped. | Retry keeps exact `ClientToken` and parameters; **one** instance exists. |
+| **Parameter mismatch** | Same token, different `InstanceType`. | Halts with mismatch error; never silently swaps tokens inside old operation. |
+| **Short-lived throttling** | Adapter returns `429`/`Throttling.User` 2–3 times then succeeds. | Jittered delays, bounded attempts, operation completes once. |
+| **Sustained throttling** | All calls return `429`. | Stops cleanly at deadline/budget with diagnostic error; no infinite retries. |
+| **Non-retryable errors** | Returns `InvalidParameter` or `Forbidden`. | Zero retries; surfaces actionable config/permission error. |
+| **Lost journal state** | Runner crashes right after sending request, before saving response. | Restart reloads persisted token, reconciles, creates no duplicates. |
+| **Two concurrent workers** | Workers A and B pick up the same `resource_key`. | Only one submits; the other waits or reads the result. |
+| **Eventual consistency** | Create succeeds, yet `DescribeInstances` returns `NotFound` initially. | Waits/reconciles within budget; never spawns a second VM. |
+| **Slow async provisioning** | API returns accepted, ECS not yet `Running`. | Does not treat accepted as ready; polls within separate timeout. |
+| **Mid-workflow failure** | SG and ECS succeed, tagging fails. | Retries tagging per policy without re-running ECS creation. |
+| **Expired credentials / lost rights** | SDK returns `Forbidden` or expired credentials. | No retry storm; refreshes STS cleanly or halts within boundary. |
+| **Cost canary** | Request tries to spawn VMs exceeding lab budget. | Preflight/approval gate blocks prior to creation APIs. |
 
-### 9.2. Ví dụ logic test một operation
+### 9.2. Example Operation Test Logic
 
-Pseudocode kiểm chứng một logical request chỉ tạo tài nguyên tối đa một lần:
+Pseudocode asserting a logical request creates at most one resource:
 
 ~~~text
 given:
@@ -658,119 +658,119 @@ then:
   request_attempts <= configured_budget
 ~~~
 
-Trong test thực, thêm assertion về **không phát sinh bản ghi billing thứ hai**, quyền RAM không bị mở rộng, resource ID trùng nhau sau retry, và các log có request ID/error code để truy vết. Số lượng request có thể lớn hơn một nhưng số lượng hiệu ứng tạo resource phải bằng một.
+In real test suites, also assert **no duplicate billing records**, no expanded RAM scope, matching resource IDs after retries, and logged request IDs/error codes for tracing. Request count may exceed one while resource-creation side effects remain strictly one.
 
-### 9.3. Đánh giá hiệu quả rate limiting
+### 9.3. Evaluating Rate-Limiting Efficiency
 
-Với một API giả định có giới hạn \(q=10\) request/giây (số chỉ để tính toán, **không phải** QPS mặc định của ECS), hệ thống có 100 worker cùng thực hiện 1 request. Nếu rate limiter cho phép trung bình 8 request/giây và không có burst quá ngưỡng, thời gian phục vụ tối thiểu xấp xỉ \(100/8 = 12{,}5\) giây, chưa tính latency và hàng đợi.
+Suppose an API allows $q = 10$ requests/second (purely illustrative—**not** an ECS default) and 100 workers each need 1 call. If a rate limiter paces traffic to 8 requests/second without excess bursts, minimum completion time is roughly $100 / 8 = 12.5$ seconds before latency and queuing.
 
-**Đánh đổi:** giảm concurrency có thể làm tổng thời gian triển khai dài hơn, nhưng giảm retry storm, request lỗi và rủi ro vượt quota. Tối ưu hóa phải đo theo **thời gian hoàn thành thành công**, không chỉ số request/giây.
+**Trade-off:** lowering concurrency can lengthen best-case duration while eliminating retry storms, failed calls, and quota breaches. Optimize **successful end-to-end completion time**, not raw requests/second.
 
-Các metric nên xem:
+Key metrics to watch:
 
-- `api_requests_total{service,operation,region,result}` và `api_throttled_total`.
-- `api_retry_attempts_total`, `retry_delay_seconds`, `retry_budget_exhausted_total`.
-- `automation_inflight_operations`, `queue_depth`, `operation_duration_seconds`.
-- `journal_uncertain_operations`, `reconciliation_failures_total`, `duplicate_resource_detected_total`.
-- `resource_drift_detected_total`, thời gian thực tế/plan, chi phí theo tags và alert ngân sách.
+- `api_requests_total{service,operation,region,result}` and `api_throttled_total`.
+- `api_retry_attempts_total`, `retry_delay_seconds`, and `retry_budget_exhausted_total`.
+- `automation_inflight_operations`, `queue_depth`, and `operation_duration_seconds`.
+- `journal_uncertain_operations`, `reconciliation_failures_total`, and `duplicate_resource_detected_total`.
+- `resource_drift_detected_total`, plan vs. actual durations, tag-based costs, and budget alerts.
 
-Không gắn `ClientToken`, raw resource ID nhạy cảm hoặc AccessKey Secret làm metric label có cardinality cao; đưa identifiers cần điều tra vào log bảo vệ với retention phù hợp.
+Never put `ClientToken`, sensitive raw resource IDs, or AccessKey Secrets into high-cardinality metric labels; log diagnostic identifiers securely with controlled retention.
 
-## 10. Vận hành, bảo mật và kiểm soát chi phí
+## 10. Operations, Security, and Cost Control
 
-Thiết kế chịu lỗi chỉ đáng tin khi có quy trình khai thác và giới hạn tác động.
+Fault-tolerant code is trustworthy only alongside disciplined operations and blast-radius limits.
 
-| Khía cạnh | Biện pháp | Lý do |
+| Aspect | Control | Rationale |
 |---|---|---|
-| **RAM / Identity** | Dùng RAM role/STS cho pipeline, quyền tối thiểu theo API/resource và region. | Giảm phạm vi nếu runner/secret bị lộ. |
-| **Credential** | Không hardcode AccessKey trong HCL, YAML, source hoặc log; đặt vào secret manager nếu cần. | Tránh rò rỉ từ repository, state, artifact. |
-| **Network** | Chỉ sử dụng endpoint/region đã duyệt, cân nhắc private endpoint khi hỗ trợ. | Giảm rủi ro sai vùng và mở kết nối không cần thiết. |
-| **Change review** | Preview plan/change set, approval cho IAM, public access, delete/replace, database. | Ngăn lỗi phá hủy ngoài ý muốn. |
-| **Backup** | Kiểm tra snapshot/backup và khôi phục trước thao tác xóa/chuyển đổi dữ liệu. | Automation lặp lại không giúp khôi phục dữ liệu đã xóa. |
-| **State** | State và journal bền vững, sao lưu, quyền hẹp, encryption và locking. | Tránh mất identity mapping dẫn tới tạo trùng. |
-| **Observability** | Trace/job ID, API error code, request ID, throttling ratio, cost và drift. | Chẩn đoán nguyên nhân và điều chỉnh rate. |
-| **Cost guardrail** | Giới hạn số VM, loại instance, region, tags owner/cost-center và ngân sách. | Một vòng retry sai có thể tạo tài nguyên tính phí. |
-| **Quota guardrail** | Cảnh báo quota và API limit, phân bổ global rate budget. | Giữ khả năng vận hành trong đợt triển khai cao điểm. |
-| **Incident response** | Có runbook cho `UNCERTAIN`, stuck state, throttling kéo dài, provider outage. | Dừng an toàn và khôi phục có bằng chứng. |
+| **RAM / Identity** | Pipeline RAM roles/STS scoped minimally by API, resource, and region. | Shrinks exposure if a runner or token leaks. |
+| **Credentials** | Never hardcode AccessKeys in HCL, YAML, source, or logs; use secret managers. | Prevents repository, state, and artifact leaks. |
+| **Network** | Allow only approved endpoints/regions; prefer private endpoints where supported. | Reduces cross-region mistakes and exposure. |
+| **Change review** | Preview plans/change sets; require approvals for IAM, public access, delete/replace, DBs. | Stops accidental destructive edits. |
+| **Backups** | Verify snapshots/backups and restore paths prior to data changes or deletes. | Retrying automation cannot restore deleted data. |
+| **State** | Durable, backed-up, least-privilege, encrypted, locked state and journals. | Prevents lost mappings from spawning duplicates. |
+| **Observability** | Trace/job IDs, API error codes, request IDs, throttling ratios, costs, drift. | Speeds root-cause analysis and rate tuning. |
+| **Cost guardrails** | Cap VM counts, instance types, regions, owner/cost-center tags, and budgets. | Prevents buggy loops from racking up bills. |
+| **Quota guardrails** | Alert on quotas and API limits; allocate global rate budgets. | Preserves headroom during peak deployments. |
+| **Incident response** | Runbooks for `UNCERTAIN`, stuck state, sustained throttling, provider outages. | Ensures safe stops and evidence-backed recovery. |
 
-**Quy trình sự cố throttling:** kiểm tra xem lỗi xuất phát từ một operation hay nhiều API, xem Quota Center, tổng request đang đến từ những runner nào, giảm concurrency và tắt retry ngoài kiểm soát; sau đó mới cân nhắc yêu cầu điều chỉnh hạn mức. Đừng cùng lúc khởi động lại tất cả pipeline bị lỗi.
+**Throttling incident response:** determine whether throttling hits one operation or many APIs, check Quota Center, tally requests across all active runners, lower concurrency and stop runaway retries—only then consider limit increases. Never restart all failed pipelines simultaneously.
 
-**Quy trình sự cố duplicate resource:** tạm ngừng mọi pipeline ghi vào cùng resource key; chụp trạng thái journal/state, xác minh owner, account/region và lịch sử request ID; nếu xác định được tài nguyên trùng, lập plan xử lý tài nguyên tính phí và rủi ro mất dữ liệu trước khi xóa.
+**Duplicate resource incident response:** freeze all pipelines targeting that resource key; snapshot journal/state, verify owners, account/region, and request IDs; before deleting duplicates, evaluate active billing and data-loss risks.
 
-## 11. Bài thực hành: worker ECS và ROS stack chống timeout/throttling
+## 11. Lab: Timeout- and Throttling-Resilient ECS Worker & ROS Stack
 
-**Bối cảnh:** một nền tảng bán hàng trên Alibaba Cloud cần chạy `shop-worker` trong cùng một VPC, gắn Security Group và tags. Pipeline phải an toàn khi được chạy lại hoặc khi gặp API limit.
+**Context:** An Alibaba Cloud e-commerce platform needs `shop-worker` instances inside one VPC with Security Groups and tags. The pipeline must remain safe across reruns and API rate limits.
 
-### Yêu cầu
+### Requirements
 
-1. **Thiết kế desired state:** mô tả một ROS stack hoặc Terraform config cho Security Group và một resource ECS lab; định nghĩa region, network, tags, image và budget được phê duyệt.
-2. **Phân loại API:** lập bảng các lệnh tạo, mô tả, sửa và xóa; chỉ rõ API hỗ trợ `ClientToken`, hậu điều kiện cần kiểm tra và lỗi có thể retry.
-3. **Tạo journal:** mô hình hóa `operation_id`, `resource_key`, `ClientToken`, params hash, status, instance ID và thời hạn lease. Đảm bảo restart không phát sinh token mới.
-4. **Xử lý timeout:** giả lập phản hồi tạo instance bị mất sau khi server commit; chạy lại workflow và chứng minh chỉ có một resource.
-5. **Xử lý throttling:** mock API lần lượt trả `Throttling.User` rồi thành công; cấu hình exponential backoff có jitter, deadline và metric retry.
-6. **Kiểm tra concurrency:** cho hai worker cùng nhận một resource key; chứng minh lock/lease hoặc IaC state locking ngăn hai thao tác ghi cạnh tranh.
-7. **Chạy plan/change set:** trình bày chính xác resource thêm/sửa/xóa khi thay desired state; đặt approval cho replace/destroy.
-8. **Kiểm tra hậu điều kiện:** xác nhận resource đúng loại, tag, SG, vSwitch; đối chiếu stack events/terraform state và không còn operation `UNCERTAIN`.
-9. **Giám sát chi phí:** thống kê resources, QPS, throttling, retry và mức chi phí lab. Xóa những tài nguyên thử nghiệm sau khi đã xác nhận không chứa dữ liệu cần giữ.
+1. **Design desired state:** write a ROS stack or Terraform configuration for a Security Group and one lab ECS resource specifying approved region, network, tags, image, and budget.
+2. **Classify APIs:** tabulate create, describe, modify, and delete calls, noting `ClientToken` support, postconditions, and retryable errors.
+3. **Design journal:** model `operation_id`, `resource_key`, `ClientToken`, params hash, status, instance ID, and lease expiration, ensuring restarts reuse the original token.
+4. **Handle timeouts:** simulate a dropped creation response after server commit; rerun the workflow and prove only one resource exists.
+5. **Handle throttling:** mock sequential `Throttling.User` errors followed by success; implement exponential backoff with jitter, deadline, and retry metrics.
+6. **Test concurrency:** point two workers at the same resource key; demonstrate locking/leases or IaC state locking prevents competing writes.
+7. **Run plan/change set:** clearly present added/modified/deleted resources on desired-state updates; require approval for replace/destroy.
+8. **Verify postconditions:** confirm resource type, tags, SG, and vSwitch match, check stack events/Terraform state, and leave zero `UNCERTAIN` operations.
+9. **Monitor cost:** summarize resources, QPS, throttling, retries, and lab cost, deleting test resources once confirmed free of needed data.
 
-### Tiêu chí đạt
+### Pass Criteria
 
-- Retry sau timeout **không tạo thêm ECS instance hoặc ROS stack**; token ổn định trong cùng logical operation.
-- Cùng token với tham số khác dẫn đến dừng và điều tra, không tự đổi token để ép thành công.
-- Throttling giảm dần khi điều tiết đúng, không có vòng lặp retry vô hạn và không vượt ngân sách đề ra.
-- Kết quả `COMPLETED` được xác nhận bằng **observed state** chứ không chỉ code response 200.
-- Hai worker cùng target không gây split brain hoặc thay đổi chồng chéo.
-- Bài làm nêu được trường hợp rollback không an toàn, drift và giới hạn của cơ chế idempotency từng API.
-- Có bằng chứng log/metric và báo cáo rủi ro, chi phí, phương án dừng an toàn.
+- Retrying after timeout **never creates a second ECS instance or ROS stack**; tokens stay stable per logical operation.
+- Changing parameters with an existing token halts for investigation rather than rotating tokens to force success.
+- Throttling subsides under proper pacing with zero infinite loops or budget overruns.
+- `COMPLETED` is recorded only from **observed state**, never merely HTTP `200`.
+- Two workers on the same target never cause split brain or overlapping mutations.
+- Submission explains unsafe rollbacks, drift, and per-API idempotency limits.
+- Includes log/metric evidence plus risk, cost, and safe-stop reporting.
 
-## 12. Các sai lầm phổ biến
+## 12. Common Pitfalls
 
-**“Có retry là tự an toàn.”** Retry xử lý thất bại tạm thời, nhưng một request tạo tài nguyên đã được server xử lý vẫn có thể mất response. Phải dùng idempotency token, state và reconciliation.
+**“Adding retries makes it safe.”** Retries handle transient drops, yet a creation call processed by the server can still lose its response. You need idempotency tokens, persistent state, and reconciliation.
 
-**“Mỗi lần retry tạo một UUID mới.”** Với API hỗ trợ `ClientToken`, hành vi này phá cơ chế chống tạo trùng. Token mới chỉ thuộc về ý định mới sau khi đã đối soát operation cũ.
+**“Generate a new UUID on every retry.”** For APIs using `ClientToken`, this defeats duplicate protection. Mint a new token only for a genuinely new intent after reconciling the prior operation.
 
-**“Tất cả lỗi đều có thể retry.”** `Forbidden`, `InvalidParameter` và thiếu quyền không tự hết sau vài giây; retry vô hạn làm tăng tải và che nguyên nhân. Một số lỗi 409/404 lại cần xử lý theo trạng thái resource, không thể gom chung.
+**“Every error can be retried.”** `Forbidden`, `InvalidParameter`, and missing permissions will not heal in a few seconds; endless retries amplify load and hide root causes. Errors like `409`/`404` depend on resource state rather than generic retry rules.
 
-**“Cứ giảm sleep là tăng throughput.”** Sleep cố định và hàng trăm worker đồng bộ có thể tạo thêm burst ở cùng giây. Rate limiting chia sẻ và jitter hiệu quả hơn.
+**“Shorter sleeps increase throughput.”** Fixed sleeps across hundreds of synchronized workers worsen bursts on the exact same second. Shared rate limiting and jitter yield higher effective throughput.
 
-**“Terraform plan sạch tức là resource không có drift.”** Phụ thuộc refresh, state, phạm vi resource, quyền truy cập và hành vi provider. Với ROS, drift detection chỉ hỗ trợ các loại resource được công bố.
+**“A clean Terraform plan means zero drift.”** Accuracy depends on refresh behavior, state completeness, scope, read permissions, and provider schemas. In ROS, drift detection covers only documented resource types.
 
-**“Đã có state nên không cần lock.”** Hai writer có thể cùng đọc state cũ và áp dụng thay đổi mâu thuẫn. State phải được bảo vệ bởi locking/concurrency control và quy trình review.
+**“We have state, so we do not need locks.”** Two writers can still read stale state and overwrite each other. Protect state with locking, concurrency controls, and change reviews.
 
-**“Không cần đối soát sau API 200.”** Với operation bất đồng bộ, API thành công có thể chỉ có nghĩa yêu cầu đã được chấp nhận, chưa đạt trạng thái cuối cùng.
+**“No need to reconcile after HTTP 200.”** For async cloud APIs, `200` often means accepted—not finished.
 
-**“Tăng QPS quota là giải pháp chính.”** Khi request thừa đến từ polling không kiểm soát, retries lồng nhiều tầng hoặc repeated plan, tăng hạn mức chỉ trì hoãn sự cố.
+**“Raising QPS quotas is the primary fix.”** When excess traffic stems from tight polling, stacked retries, or redundant plans, higher quotas merely postpone outages.
 
-## 13. Checklist thiết kế automation production
+## 13. Production Automation Design Checklist
 
-- [ ] Desired state có nguồn quản lý, version và owner rõ ràng.
-- [ ] Mỗi resource có logical key ổn định; state/journal được bảo vệ và sao lưu.
-- [ ] Mỗi API có phân loại side effects, token/idempotency support và postcondition rõ ràng.
-- [ ] Token được tạo **một lần trước request đầu tiên** và được giữ nguyên khi retry đúng operation.
-- [ ] Có xử lý response mơ hồ sau timeout và eventual consistency.
-- [ ] Retry chỉ áp dụng cho lỗi transient theo service; có backoff jitter, max attempts và deadline.
-- [ ] Tổng retry budget giữa SDK/wrapper/orchestrator được hiểu và giới hạn.
-- [ ] Có rate limiting theo account/region/API, giới hạn concurrency và fairness giữa các job.
-- [ ] CI có plan/change set, approval cho thao tác phá hủy và concurrency lock.
-- [ ] State/drift và chi phí được theo dõi; tránh hardcode AccessKey.
-- [ ] Log có operation ID, API error code và request ID nhưng không chứa credential/secret.
-- [ ] Đã thử lost response, duplicate trigger, throttling, partial failure, worker restart và 2 worker tranh chấp.
-- [ ] Có runbook cho operation `UNCERTAIN` và procedure khôi phục an toàn.
+- [ ] Desired state has a versioned, owned source of truth.
+- [ ] Every resource uses a stable logical key; state and journals are protected and backed up.
+- [ ] Every API call documents side effects, token/idempotency support, and postconditions.
+- [ ] Tokens are generated **once before the first request** and preserved across retries of that operation.
+- [ ] Ambiguous post-timeout responses and eventual consistency are explicitly reconciled.
+- [ ] Retries target only service-appropriate transient errors with jittered backoff, max attempts, and deadlines.
+- [ ] Combined retry budgets across SDK, wrappers, and orchestrators are bounded and understood.
+- [ ] Rate limiting per account/region/API, concurrency caps, and workload fairness are enforced.
+- [ ] CI enforces plans/change sets, destructive-action approvals, and concurrency locks.
+- [ ] State/drift and costs are monitored; AccessKeys are never hardcoded.
+- [ ] Logs capture operation IDs, API error codes, and request IDs without credentials or secrets.
+- [ ] Tests cover lost responses, duplicate triggers, throttling, partial failures, worker restarts, and competing workers.
+- [ ] Runbooks exist for `UNCERTAIN` operations and safe recovery.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-Các hướng dẫn dưới đây cần được đối chiếu với phiên bản SDK/provider và từng API trong môi trường thực tế:
+Cross-check these guides against your actual SDK/provider versions and live APIs:
 
-1. [Alibaba Cloud ECS – How to ensure idempotence](https://www.alibabacloud.com/help/en/ecs/developer-reference/how-to-ensure-idempotence), cập nhật 10/04/2026: `ClientToken`, giữ tham số khi retry và lỗi `IdempotentParameterMismatch`.
-2. [Alibaba Cloud ECS – API call throttling](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-throttling), cập nhật 25/06/2026: giới hạn theo operation/account/region, Quota Center, batch và polling.
-3. [Alibaba Cloud SDK – Advanced backoff mechanism based on the throttling policy](https://www.alibabacloud.com/help/en/sdk/developer-reference/advanced-backoff-mechanism-based-on-the-throttling-policy), cập nhật 09/09/2026: SDK Java gốc 4.6.0+, EqualJitter và rate headers.
-4. [Alibaba Cloud SDK – Retry mechanism for Java SDK](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries-1), cập nhật 16/06/2026: điều kiện retry, cấu hình retry policy và giới hạn.
-5. [Alibaba Cloud SDK V2.0 – Retry mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries), cập nhật 14/10/2025: `RuntimeOptions`, `autoretry`, `maxAttempts`.
-6. [Alibaba Cloud Java asynchronous SDK – Retry policy configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/configure-retry-policy), cập nhật 04/06/2026: full jitter và các điều kiện 408/429/5xx.
-7. [Alibaba Cloud ROS – Ensure idempotence](https://www.alibabacloud.com/help/en/ros/developer-reference/ensure-idempotence): `CreateStack` và `ClientToken` để tránh tạo stack trùng.
-8. [Alibaba Cloud ROS – Update stack by using a change set](https://www.alibabacloud.com/help/en/ros/user-guide/create-a-change-set), cập nhật 26/08/2026: xem trước tài nguyên sẽ bị thay đổi.
-9. [Alibaba Cloud ROS – Execute a change set](https://www.alibabacloud.com/help/en/ros/user-guide/execute-a-change-set), cập nhật 07/09/2026: hành vi khi execute và khi update thất bại.
-10. [Alibaba Cloud ROS – Detect drift on a stack](https://www.alibabacloud.com/help/en/ros/user-guide/detect-drift-on-a-stack), cập nhật 04/06/2026: cách kiểm tra và giới hạn loại resource hỗ trợ.
-11. [Alibaba Cloud Cloud Control API – Troubleshooting](https://www.alibabacloud.com/help/en/cloud-control-api/support/troubleshooting): cách diễn giải `Throttling`, `Throttling.Api`, `Throttling.User` và lỗi điều kiện.
-12. [HashiCorp Terraform – Apply command](https://developer.hashicorp.com/terraform/cli/commands/apply): plan, apply, state locking và các tùy chọn triển khai.
-13. [HashiCorp Terraform – State](https://developer.hashicorp.com/terraform/language/state): mapping giữa tài nguyên cấu hình và resource thực tế.
+1. [Alibaba Cloud ECS – How to ensure idempotence](https://www.alibabacloud.com/help/en/ecs/developer-reference/how-to-ensure-idempotence), updated 2026-04-10: `ClientToken`, parameter consistency on retries, and `IdempotentParameterMismatch`.
+2. [Alibaba Cloud ECS – API call throttling](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-throttling), updated 2026-06-25: limits by operation/account/region, Quota Center, batching, and polling.
+3. [Alibaba Cloud SDK – Advanced backoff mechanism based on the throttling policy](https://www.alibabacloud.com/help/en/sdk/developer-reference/advanced-backoff-mechanism-based-on-the-throttling-policy), updated 2026-09-09: legacy Java SDK 4.6.0+, EqualJitter, and rate headers.
+4. [Alibaba Cloud SDK – Retry mechanism for Java SDK](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries-1), updated 2026-06-16: retry conditions, policy setup, and limits.
+5. [Alibaba Cloud SDK V2.0 – Retry mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries), updated 2025-10-14: `RuntimeOptions`, `autoretry`, `maxAttempts`.
+6. [Alibaba Cloud Java asynchronous SDK – Retry policy configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/configure-retry-policy), updated 2026-06-04: full jitter and 408/429/5xx conditions.
+7. [Alibaba Cloud ROS – Ensure idempotence](https://www.alibabacloud.com/help/en/ros/developer-reference/ensure-idempotence): `CreateStack` and `ClientToken` to avoid duplicate stacks.
+8. [Alibaba Cloud ROS – Update stack by using a change set](https://www.alibabacloud.com/help/en/ros/user-guide/create-a-change-set), updated 2026-08-26: previewing resource changes.
+9. [Alibaba Cloud ROS – Execute a change set](https://www.alibabacloud.com/help/en/ros/user-guide/execute-a-change-set), updated 2026-09-07: execution behavior and update failure handling.
+10. [Alibaba Cloud ROS – Detect drift on a stack](https://www.alibabacloud.com/help/en/ros/user-guide/detect-drift-on-a-stack), updated 2026-06-04: checking drift and supported resource types.
+11. [Alibaba Cloud Cloud Control API – Troubleshooting](https://www.alibabacloud.com/help/en/cloud-control-api/support/troubleshooting): interpreting `Throttling`, `Throttling.Api`, `Throttling.User`, and condition errors.
+12. [HashiCorp Terraform – Apply command](https://developer.hashicorp.com/terraform/cli/commands/apply): plan, apply, state locking, and execution options.
+13. [HashiCorp Terraform – State](https://developer.hashicorp.com/terraform/language/state): mapping between configured resources and live infrastructure.

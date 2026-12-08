@@ -1,34 +1,34 @@
-# Khuyên, cạnh song song và yêu cầu biểu diễn đa đồ thị
+# Self-Loops, Parallel Edges, and Multigraph Representation Requirements
 
-Một đồ thị đơn chỉ cho phép tối đa một cạnh giữa một cặp đỉnh và không cho phép khuyên. Nhưng nhiều bài toán thực tế cần biểu diễn nhiều quan hệ khác nhau giữa cùng hai đỉnh, hoặc một quan hệ nối một đỉnh với chính nó. Ví dụ, hai thành phố có thể được nối bởi nhiều chuyến tàu khác nhau; một máy chủ có thể có nhiều kết nối độc lập tới chính nó; một mạng giao thông có thể có nhiều tuyến đường trùng hai đầu mút nhưng khác chi phí hoặc hãng khai thác.
+A simple graph allows at most one edge between a pair of vertices and forbids self-loops. However, many real-world problems need to represent multiple distinct relationships between the same two vertices, or a relationship connecting a vertex to itself. For instance, two cities may be linked by multiple distinct train routes; a server may have multiple independent connections to itself; a transportation network may have multiple routes sharing the same endpoints but differing in cost or operator.
 
-Một cấu trúc dữ liệu chỉ lưu tập đỉnh kề thường làm mất thông tin này. Nếu lưu láng giềng bằng set hoặc một ma trận boolean, các cạnh song song bị gộp thành một quan hệ duy nhất. Muốn biểu diễn đúng **đa đồ thị**, ta phải quyết định mỗi cạnh có định danh riêng hay không, khuyên được tính bậc thế nào, và mỗi kiểu biểu diễn lưu multiplicity ra sao.
+A data structure that only stores a set of adjacent vertices loses this information. If neighbors are stored in a set or a boolean matrix, parallel edges get collapsed into a single relationship. To properly represent a **multigraph**, we must decide whether each edge has a distinct identifier, how self-loops contribute to degree, and how each representation preserves multiplicity.
 
-Bài thuộc chương **Biểu diễn đồ thị** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Bài này phân biệt đồ thị đơn với đa đồ thị, định nghĩa khuyên và cạnh song song, phân tích bậc đỉnh, so sánh edge list, adjacency list, adjacency matrix và incidence matrix, rồi trình bày cách thiết kế API giữ nguyên từng cạnh.
+This lesson belongs to the **Graph Representations** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, emphasizing **invariants, operations, and time/space complexity**. This lesson contrasts simple graphs and multigraphs, defines self-loops and parallel edges, analyzes vertex degrees, compares edge lists, adjacency lists, adjacency matrices, and incidence matrices, and explains how to design an API that preserves individual edges.
 
-## 1. Đồ thị đơn và đa đồ thị
+## 1. Simple Graphs and Multigraphs
 
-Đồ thị có tập đỉnh V và tập cạnh E. Mỗi cạnh liên kết một hoặc hai đầu mút tùy đồ thị có hướng hay vô hướng.
+A graph has a vertex set V and an edge set E. Each edge links one or two endpoints depending on whether the graph is directed or undirected.
 
-**Đồ thị đơn (simple graph)** có hai hạn chế:
+A **simple graph** has two restrictions:
 
-- Không có khuyên.
-- Giữa hai đỉnh không có nhiều hơn một cạnh.
+- No self-loops.
+- No more than one edge between any two vertices.
 
-Trong đồ thị vô hướng, cạnh nối u và v là cặp không thứ tự {u,v}. Vì vậy {u,v} và {v,u} là cùng một cạnh.
+In an undirected graph, an edge connecting u and v is an unordered pair {u,v}. Thus {u,v} and {v,u} are the same edge.
 
-Trong đồ thị có hướng, cạnh là cung có thứ tự (u,v), đi từ u tới v. Cung (u,v) và (v,u) là hai cung khác nhau; đồ thị đơn có hướng vẫn không cho phép lặp lại cùng một cung và không cho phép khuyên nếu dùng định nghĩa simple digraph phổ biến.
+In a directed graph, an edge is an ordered arc (u,v), going from u to v. Arcs (u,v) and (v,u) are two different arcs; a simple directed graph still disallows duplicate identical arcs and disallows self-loops under the common simple digraph definition.
 
-**Đa đồ thị (multigraph)** cho phép nhiều cạnh cùng nối một cặp đầu mút. Một số tài liệu dành thuật ngữ *pseudograph* cho đồ thị cho phép cả khuyên; quy ước tên gọi có thể khác nhau. Trong bài này, mô hình cần hỗ trợ rõ ràng cả:
+A **multigraph** allows multiple edges connecting the same pair of endpoints. Some texts reserve the term *pseudograph* for graphs that also allow self-loops; naming conventions vary. In this lesson, the model explicitly needs to support both:
 
-- **Cạnh song song (parallel edges):** nhiều cạnh riêng biệt có cùng cặp đầu mút.
-- **Khuyên (self-loop):** cạnh có hai đầu mút là cùng một đỉnh.
+- **Parallel edges:** multiple distinct edges sharing the same pair of endpoints.
+- **Self-loops:** an edge whose two endpoints are the same vertex.
 
-Do thuật ngữ thay đổi giữa các giáo trình, khi thiết kế API hãy ghi trực tiếp hai khả năng mà mô hình hỗ trợ thay vì chỉ dựa vào tên multigraph.
+Because terminology varies across textbooks, when designing an API, document directly which of the two capabilities the model supports rather than relying solely on the name multigraph.
 
-### 1.1. Ví dụ cạnh song song
+### 1.1. Parallel Edges Example
 
-Hai đỉnh A và B có ba cạnh khác nhau:
+Two vertices A and B have three distinct edges:
 
 ~~~text
        e1
@@ -39,11 +39,11 @@ Hai đỉnh A và B có ba cạnh khác nhau:
        e3
 ~~~
 
-Ba cạnh có cùng đầu mút nhưng có thể khác định danh, trọng số, nhãn, thời gian hoặc năng lực truyền tải. Nếu chỉ lưu rằng A kề B, ta không thể biết có ba cạnh.
+The three edges share the same endpoints but can differ in identifier, weight, label, time, or transmission capacity. If we only store that A is adjacent to B, we cannot tell there are three edges.
 
-### 1.2. Ví dụ khuyên
+### 1.2. Self-Loop Example
 
-Khuyên tại đỉnh A:
+A self-loop at vertex A:
 
 ~~~text
        .----.
@@ -52,52 +52,52 @@ Khuyên tại đỉnh A:
       \______/
 ~~~
 
-Khuyên vẫn là một cạnh. Trong đồ thị vô hướng, nó có hai đầu mút trùng nhau và đóng góp hai vào bậc của A theo quy ước bậc chuẩn.
+A self-loop is still an edge. In an undirected graph, its two endpoints coincide, and it contributes two to the degree of A under standard degree conventions.
 
-### 1.3. Khi nào cần đa đồ thị?
+### 1.3. When Is a Multigraph Needed?
 
-- Mạng giao thông: nhiều chuyến bay hoặc tuyến tàu giữa cùng hai địa điểm.
-- Mạng máy tính: nhiều liên kết vật lý độc lập giữa hai thiết bị.
-- Mạng xã hội: hai người có thể có nhiều loại quan hệ.
-- Lịch sử giao dịch: nhiều giao dịch riêng giữa cùng hai tài khoản.
-- Mô hình phụ thuộc: nhiều cung có cùng cặp nguồn/đích nhưng khác loại sự kiện.
-- Mạng điện: nhiều đường dây song song hoặc phần tử tự nối trong mô hình mạch.
+- Transportation networks: multiple flights or train lines between the same two places.
+- Computer networks: multiple independent physical links between two devices.
+- Social networks: two people having multiple types of relationships.
+- Transaction history: multiple separate transactions between the same two accounts.
+- Dependency models: multiple arcs sharing the same source/target pair but representing different event types.
+- Electrical networks: multiple parallel lines or self-connected elements in circuit models.
 
-Nếu bài toán chỉ quan tâm hai đỉnh có kết nối hay không, đồ thị đơn có thể đủ. Nếu cần đếm, phân biệt, xóa hoặc tính trọng số của từng cạnh, phải giữ multiplicity hoặc edge identity.
+If a problem only cares whether two vertices are connected, a simple graph may suffice. If you need to count, distinguish, delete, or compute weights for individual edges, multiplicity or edge identity must be preserved.
 
-## 2. Khuyên và cạnh song song là hai khái niệm khác nhau
+## 2. Self-Loops and Parallel Edges Are Distinct Concepts
 
-Cạnh song song có hai đầu mút phân biệt nhưng trùng cặp đầu mút với một cạnh khác. Khuyên có hai đầu mút trùng nhau.
+Parallel edges have two distinct endpoints (usually) that coincide as an endpoint pair with another edge. A self-loop has two coinciding endpoints.
 
-| Thuộc tính | Cạnh song song | Khuyên |
+| Property | Parallel edges | Self-loop |
 | --- | --- | --- |
-| Hai đầu mút | u và v, thường u khác v | Cùng một đỉnh u |
-| Có cạnh khác cùng đầu mút? | Có, ít nhất hai cạnh | Không cần |
-| Đồ thị đơn cho phép? | Không | Không |
-| Có edge ID riêng? | Nên có | Nên có |
-| Bậc trong đồ thị vô hướng | Mỗi cạnh đóng góp 1 cho mỗi đầu mút | Mỗi khuyên đóng góp 2 cho đỉnh |
+| Two endpoints | u and v, usually u != v | The same vertex u |
+| Another edge with same endpoints? | Yes, at least two edges | Not required |
+| Allowed in simple graph? | No | No |
+| Separate edge ID? | Should have | Should have |
+| Degree in undirected graph | Each edge contributes 1 to each endpoint | Each loop contributes 2 to the vertex |
 
-Một cặp đỉnh có thể có cả cạnh song song và khuyên ở một đầu. Ví dụ A-B có hai cạnh, đồng thời A có một khuyên. Đây là ba cạnh riêng biệt trong tập E.
+A pair of vertices can have both parallel edges and a self-loop at one end. For instance, A-B has two edges while A has one self-loop. These are three distinct edges in E.
 
-## 3. Bậc đỉnh khi có khuyên và cạnh song song
+## 3. Vertex Degree with Self-Loops and Parallel Edges
 
-Bậc đỉnh phải đếm **cạnh**, không chỉ đếm số láng giềng phân biệt.
+Vertex degree must count **edges**, not merely the number of distinct neighbors.
 
-### 3.1. Đồ thị vô hướng
+### 3.1. Undirected Graph
 
-Với đỉnh v:
+For vertex v:
 
-- Mỗi cạnh thường nối v với một đỉnh khác đóng góp 1 vào degree(v).
-- Mỗi cạnh song song được đếm riêng.
-- Mỗi khuyên tại v đóng góp 2 vào degree(v).
+- Each ordinary edge connecting v to another vertex contributes 1 to degree(v).
+- Each parallel edge is counted separately.
+- Each self-loop at v contributes 2 to degree(v).
 
-Do đó:
+Therefore:
 
 \[
-degree(v)=\text{số cạnh không phải khuyên kề v}+2\cdot \text{số khuyên tại v}.
+degree(v)=\text{number of non-loop edges incident to } v + 2\cdot \text{number of self-loops at } v.
 \]
 
-Ví dụ A có hai cạnh song song nối A-B, một cạnh A-C và một khuyên tại A:
+Example where A has two parallel edges to A-B, one edge A-C, and one self-loop at A:
 
 ~~~text
        e1
@@ -106,50 +106,50 @@ Ví dụ A có hai cạnh song song nối A-B, một cạnh A-C và một khuyê
      \
       \ e3
        C
-    (loop tại A)
+    (loop at A)
 ~~~
 
-Khi tính degree(A):
+Computing degree(A):
 
-- e1 đóng góp 1.
-- e2 đóng góp 1.
-- e3 đóng góp 1.
-- Khuyên đóng góp 2.
+- e1 contributes 1.
+- e2 contributes 1.
+- e3 contributes 1.
+- Self-loop contributes 2.
 
-Vậy degree(A) = 5. Số láng giềng phân biệt của A chỉ là 3? Thực tế các láng giềng phân biệt gồm A (do khuyên), B và C, tức 3; con số này không phải bậc.
+Thus degree(A) = 5. How many distinct neighbors does A have? Actually, the distinct neighbors are A (via the loop), B, and C, which is 3; that number is not the degree.
 
-### 3.2. Định lý bắt tay
+### 3.2. Handshaking Lemma
 
-Với đồ thị vô hướng có khuyên và cạnh song song, nếu mỗi khuyên được tính hai vào bậc:
+For an undirected graph with self-loops and parallel edges, when each self-loop counts as two toward degree:
 
 \[
 \sum_{v\in V} degree(v)=2|E|.
 \]
 
-Mỗi cạnh không phải khuyên đóng góp một ở mỗi đầu mút, tổng là 2. Mỗi khuyên đóng góp 2 tại cùng một đỉnh, tổng vẫn là 2. Cạnh song song được tính như các cạnh riêng nên công thức không đổi.
+Each non-loop edge contributes one at each endpoint, summing to 2. Each self-loop contributes 2 at the same vertex, still summing to 2. Parallel edges are counted as separate edges, so the formula remains unchanged.
 
-Định lý này là phép kiểm tra tốt cho một implementation: tổng bậc của tất cả đỉnh phải bằng hai lần số cạnh.
+This theorem is a great sanity check for an implementation: the sum of degrees of all vertices must equal twice the edge count.
 
-### 3.3. Đồ thị có hướng
+### 3.3. Directed Graph
 
-Với cung u -> v:
+For arc u -> v:
 
-- Tăng out-degree(u) thêm 1.
-- Tăng in-degree(v) thêm 1.
-- Nếu u = v, đó là khuyên có hướng; nó tăng cả in-degree(u) và out-degree(u) thêm 1.
+- Increments out-degree(u) by 1.
+- Increments in-degree(v) by 1.
+- If u = v, it is a directed self-loop; it increments both in-degree(u) and out-degree(u) by 1.
 
-Vì vậy:
+Therefore:
 
 \[
 \sum_v indegree(v)=|E|,\qquad
 \sum_v outdegree(v)=|E|.
 \]
 
-Một khuyên có hướng đóng góp 1 vào mỗi đại lượng tại cùng đỉnh. Nếu định nghĩa total degree là in-degree + out-degree, khuyên đóng góp 2.
+A directed self-loop contributes 1 to each quantity at the same vertex. If total degree is defined as in-degree + out-degree, a loop contributes 2.
 
-## 4. Vì sao lưu láng giềng bằng set có thể làm mất cạnh?
+## 4. Why Storing Neighbors in a Set Can Lose Edges
 
-Giả sử adjacency của A được lưu bằng set:
+Suppose A's adjacency is stored in a set:
 
 ~~~python
 adj = {
@@ -158,32 +158,32 @@ adj = {
 }
 ~~~
 
-Dù trong dữ liệu đầu vào có ba cạnh A-B, set chỉ giữ một giá trị B trong tập láng giềng của A. Ta đã mất multiplicity.
+Even if the input data has three A-B edges, the set keeps only one entry `"B"` in A's neighbor set. Multiplicity is lost.
 
-Nếu chỉ cần kiểm tra reachability, mất multiplicity có thể không ảnh hưởng câu trả lời. Nhưng nó làm sai các tác vụ cần thông tin cạnh:
+If only reachability checks are needed, losing multiplicity might not affect the answer. However, it breaks tasks requiring edge-level information:
 
-- Đếm số cạnh giữa A và B.
-- Xóa đúng một trong ba cạnh.
-- Tính bậc có tính cạnh song song.
-- Tính tổng hoặc thống kê trọng số cạnh.
-- Tìm bridge trong đa đồ thị.
-- Liệt kê mọi tuyến đường hoặc giao dịch riêng.
+- Counting edges between A and B.
+- Deleting a specific one of the three edges.
+- Computing degree including parallel edges.
+- Summing or aggregating edge weights.
+- Finding bridges in a multigraph.
+- Listing all individual routes or transactions.
 
-Dùng set chỉ phù hợp khi chủ ý xây dựng **đồ thị đơn hóa** hoặc chỉ quan tâm quan hệ kề phân biệt.
+Using a set is appropriate only when intentionally constructing a **simplified graph** or when only distinct adjacency relationships matter.
 
-### 4.1. Dictionary một láng giềng – một trọng số cũng chưa đủ
+### 4.1. A One-Neighbor–One-Weight Dictionary Is Also Insufficient
 
-Cách lưu:
+Storing:
 
 ~~~python
 adj["A"]["B"] = 12
 ~~~
 
-chỉ có thể giữ một trọng số cho cặp A-B. Nếu thêm cạnh thứ hai với trọng số 7, giá trị cũ có thể bị ghi đè. Muốn giữ đa cạnh, cần danh sách các cạnh cho mỗi cặp hoặc danh sách incidence có edge ID.
+can hold only a single weight for the pair A-B. Adding a second edge with weight 7 can overwrite the old value. To keep multiple edges, you need a list of edges per pair or an incidence list with edge IDs.
 
-## 5. Edge list: biểu diễn tự nhiên nhất cho cạnh riêng biệt
+## 5. Edge List: The Most Natural Representation for Distinct Edges
 
-Edge list lưu mỗi cạnh thành một bản ghi riêng:
+An edge list stores each edge as a separate record:
 
 ~~~text
 id   source   target   weight
@@ -193,28 +193,28 @@ id   source   target   weight
 3      B        C         9
 ~~~
 
-Cạnh 0 và 1 song song nhưng có ID khác nhau. Cạnh 2 là khuyên tại A.
+Edges 0 and 1 are parallel yet have different IDs. Edge 2 is a self-loop at A.
 
-Ưu điểm:
+Advantages:
 
-- Mỗi cạnh có định danh riêng.
-- Cạnh song song và khuyên được giữ tự nhiên.
-- Dễ sắp xếp cạnh theo trọng số cho Kruskal.
-- Dễ lưu nhãn, timestamp, capacity hoặc metadata theo cạnh.
-- Bộ nhớ O(V+E), nếu lưu thêm danh sách đỉnh.
+- Every edge has its own identifier.
+- Parallel edges and self-loops are preserved naturally.
+- Easy to sort edges by weight for Kruskal's algorithm.
+- Easy to store per-edge labels, timestamps, capacities, or metadata.
+- O(V+E) space, if the vertex list is also stored.
 
-Nhược điểm:
+Disadvantages:
 
-- Tìm tất cả cạnh đi ra từ một đỉnh cần quét edge list O(E).
-- Kiểm tra có cạnh giữa một cặp đỉnh cần O(E) nếu không có index phụ.
+- Finding all outgoing edges from a vertex requires an O(E) scan of the edge list.
+- Checking whether an edge exists between a pair of vertices takes O(E) without an auxiliary index.
 
-Edge list là nguồn dữ liệu chuẩn tốt khi danh tính từng cạnh quan trọng. Có thể xây thêm adjacency list để tăng tốc truy vấn theo đỉnh.
+An edge list is a solid canonical data source when individual edge identity matters. An adjacency list can be built on top to accelerate per-vertex queries.
 
-## 6. Adjacency list giữ cạnh song song bằng edge ID
+## 6. Adjacency List Preserving Parallel Edges with Edge IDs
 
-Trong adjacency list của đa đồ thị, mỗi phần tử nên mô tả một **incidence**: đỉnh kề và edge ID. Với đồ thị có trọng số, trọng số được tra từ bảng cạnh hoặc lưu kèm incidence.
+In a multigraph's adjacency list, each element should describe an **incidence**: adjacent vertex and edge ID. For weighted graphs, weights are looked up from the edge table or stored alongside the incidence.
 
-Ví dụ vô hướng:
+Undirected example:
 
 ~~~text
 edges:
@@ -228,40 +228,40 @@ adj[B] = [(A,e0), (A,e1), (C,e3)]
 adj[C] = [(B,e3)]
 ~~~
 
-Trong quy ước này, khuyên e2 được ghi hai lần trong adjacency[A], một lần cho mỗi đầu mút incidence. Hai entry có cùng edge ID vì chúng thuộc cùng một cạnh.
+Under this convention, self-loop `e2` is recorded twice in `adjacency[A]`, once per incidence endpoint. Both entries carry the same edge ID because they belong to the same edge.
 
-Cách lưu này giúp degree(v) = len(adj[v]) trong đồ thị vô hướng, bao gồm đúng hai incidence cho mỗi khuyên.
+This layout ensures `degree(v) = len(adj[v])` in an undirected graph, including exactly two incidences per self-loop.
 
-### 6.1. Một quy ước khác cho khuyên
+### 6.1. An Alternative Convention for Self-Loops
 
-Một số implementation chỉ lưu khuyên một lần trong adjacency list và cộng thêm 1 khi tính degree. Cách đó cũng hợp lệ nếu được áp dụng nhất quán. Nhưng không thể vừa lưu khuyên một lần vừa dùng len(adj[v]) làm degree chuẩn mà không điều chỉnh.
+Some implementations store a self-loop only once in the adjacency list and add 1 when computing degree. That is also valid if applied consistently. However, you cannot store a loop once and also use `len(adj[v])` directly as the standard degree without adjustment.
 
-Bài này chọn quy ước **lưu hai incidence cho khuyên vô hướng** để công thức degree = len(adj[v]) đúng trực tiếp.
+This lesson adopts the convention of **storing two incidences for an undirected self-loop** so that `degree = len(adj[v])` holds directly.
 
-### 6.2. Đồ thị có hướng
+### 6.2. Directed Graphs
 
-Với đồ thị có hướng, thường tách:
+For directed graphs, we typically separate:
 
-- out_adj[u]: các cung đi ra từ u.
-- in_adj[v]: các cung đi vào v.
+- `out_adj[u]`: arcs leaving u.
+- `in_adj[v]`: arcs entering v.
 
-Mỗi cung u -> v có một entry trong out_adj[u] và một entry trong in_adj[v]. Khuyên u -> u xuất hiện một lần trong mỗi danh sách; do đó in-degree và out-degree đều tăng một.
+Each arc u -> v has one entry in `out_adj[u]` and one entry in `in_adj[v]`. A self-loop u -> u appears once in each list; thus both in-degree and out-degree increase by one.
 
-## 7. Adjacency matrix: phải lưu multiplicity thay vì boolean
+## 7. Adjacency Matrix: Must Store Multiplicity Instead of Booleans
 
-Với đồ thị có n đỉnh, adjacency matrix A có n x n ô.
+For a graph with n vertices, adjacency matrix A has n x n cells.
 
-Nếu A[u][v] là boolean, nó chỉ trả lời có hay không có cạnh u-v. Khi có hai cạnh song song, cả hai vẫn chỉ cho giá trị true. Vì vậy ma trận boolean đã đơn giản hóa đa đồ thị thành quan hệ kề đơn.
+If A[u][v] is boolean, it only answers whether an edge u-v exists. When there are two parallel edges, writing true twice still yields true. A boolean matrix thus collapses a multigraph into simple adjacency.
 
-Để giữ multiplicity, dùng số nguyên:
+To preserve multiplicity, use integers:
 
 \[
-A[u][v]=\text{số cạnh từ u tới v}.
+A[u][v]=\text{number of edges from } u \text{ to } v.
 \]
 
-Với đồ thị vô hướng, A đối xứng. Với đồ thị có hướng, A[u][v] đếm cung u -> v.
+For an undirected graph, A is symmetric. For a directed graph, A[u][v] counts arcs u -> v.
 
-Ví dụ vô hướng với hai cạnh A-B và một khuyên tại A:
+Undirected example with two A-B edges and one self-loop at A:
 
 ~~~text
        A  B  C
@@ -270,38 +270,38 @@ B      2  0  1
 C      0  1  0
 ~~~
 
-Ô A[A][A] = 1 cho biết có một khuyên. Hai cạnh song song A-B được thể hiện bằng giá trị 2.
+Cell `A[A][A] = 1` indicates one self-loop. The two parallel A-B edges are represented by the value 2.
 
-### 7.1. Tính bậc từ ma trận vô hướng
+### 7.1. Computing Degree from an Undirected Matrix
 
-Nếu đường chéo A[v][v] lưu **số khuyên** (mỗi khuyên ghi một lần), thì:
+If the diagonal `A[v][v]` stores the **number of self-loops** (each loop counted once), then:
 
 \[
 degree(v)=\sum_u A[v][u]+A[v][v].
 \]
 
-Tổng hàng đã đếm mỗi khuyên một lần; cộng thêm đường chéo một lần nữa để khuyên đóng góp tổng cộng 2.
+The row sum already counted each self-loop once; adding the diagonal once more ensures each loop contributes 2 in total.
 
-Nếu thay vào đó ma trận lưu incidence multiplicity với mỗi khuyên được ghi giá trị 2 trên đường chéo, degree(v) chỉ là tổng hàng. Phải chọn một quy ước và ghi rõ.
+If instead the matrix stores incidence multiplicity with each self-loop recorded as 2 on the diagonal, `degree(v)` is simply the row sum. Pick one convention and document it clearly.
 
-### 7.2. Trọng số của cạnh song song
+### 7.2. Weights of Parallel Edges
 
-Một ô ma trận trọng số không thể giữ nhiều trọng số riêng nếu chỉ là một scalar. Có vài lựa chọn:
+A single weighted matrix cell cannot hold multiple distinct weights if it is just a scalar. Options include:
 
-- Lưu số cạnh và dùng edge list để giữ từng trọng số.
-- Lưu danh sách trọng số cho mỗi cặp đỉnh.
-- Lưu trọng số tổng hợp như minimum, maximum hoặc sum nếu bài toán chỉ cần aggregate đó.
-- Dùng ma trận nhiều lớp theo loại cạnh.
+- Storing edge counts in the matrix and using an edge list for individual weights.
+- Storing a list of weights for each vertex pair.
+- Storing an aggregated weight such as minimum, maximum, or sum if the problem only needs that aggregate.
+- Using a multi-layered matrix indexed by edge type.
 
-Chọn minimum weight là đủ cho một số bài toán đường đi ngắn nhất nếu các cạnh song song khác nhau chỉ ở trọng số và không có ràng buộc edge-specific. Nó không đủ nếu cần liệt kê chuyến đi, đếm đường đi, xóa một cạnh cụ thể hoặc giữ danh tính tuyến.
+Keeping the minimum weight suffices for some shortest-path problems when parallel edges differ only in weight and have no edge-specific constraints. It is insufficient when listing trips, counting paths, deleting a specific edge, or preserving route identities.
 
-## 8. Incidence matrix: mỗi cạnh có một cột riêng
+## 8. Incidence Matrix: A Separate Column per Edge
 
-Incidence matrix có một hàng cho mỗi đỉnh và một cột cho mỗi cạnh. Do mỗi cạnh có cột riêng, cạnh song song vẫn được phân biệt.
+An incidence matrix has one row per vertex and one column per edge. Because each edge gets its own column, parallel edges remain distinct.
 
-Với đồ thị vô hướng không có khuyên, cột của một cạnh có hai giá trị 1 tại hai đầu mút. Với khuyên, một quy ước phổ biến ghi giá trị 2 tại hàng của đỉnh đó để phản ánh bậc đóng góp hai.
+For an undirected graph without self-loops, an edge's column has two 1s at its two endpoints. For a self-loop, a common convention writes 2 in that vertex's row to reflect its degree contribution of two.
 
-Ví dụ cạnh e0 và e1 cùng nối A-B, e2 là khuyên tại A:
+Example where edges e0 and e1 both connect A-B, and e2 is a self-loop at A:
 
 ~~~text
        e0  e1  e2
@@ -310,34 +310,34 @@ B       1   1   0
 C       0   0   0
 ~~~
 
-Hai cột e0 và e1 giống nhau về đầu mút nhưng vẫn là hai cột khác nhau, nên giữ được hai cạnh song song.
+Columns e0 and e1 have identical endpoints yet remain two separate columns, preserving both parallel edges.
 
-Với đồ thị có hướng, một quy ước thường dùng là -1 ở đỉnh nguồn và +1 ở đỉnh đích. Cột của khuyên có thể thành cột 0 vì nguồn và đích trùng nhau; khi đó incidence matrix một mình không phân biệt được khuyên nếu không bổ sung quy ước hoặc edge list.
+For a directed graph, a common convention puts -1 at the source vertex and +1 at the target vertex. A self-loop's column can collapse to all 0s because source and target coincide; in that case, an incidence matrix alone cannot distinguish a self-loop without an extra convention or edge list.
 
-Incidence matrix hữu ích trong đại số đồ thị, luồng mạng và mô hình tuyến tính, nhưng thường tốn O(VE) ô nếu lưu dạng ma trận đặc.
+Incidence matrices are useful in algebraic graph theory, network flows, and linear models, but generally consume O(VE) cells if stored densely.
 
-## 9. So sánh các cách biểu diễn đa đồ thị
+## 9. Comparing Multigraph Representations
 
-| Biểu diễn | Cạnh song song | Khuyên | Bộ nhớ thường dùng | Truy vấn kề |
+| Representation | Parallel edges | Self-loops | Typical space | Neighbor query |
 | --- | --- | --- | --- | --- |
-| Edge list có edge ID | Giữ tự nhiên | Giữ tự nhiên | O(V+E) | Quét O(E) nếu không có index |
-| Adjacency list có edge ID | Giữ từng incidence | Giữ theo quy ước 1 hoặc 2 incidence | O(V+E) | O(degree) |
-| Adjacency matrix boolean | Mất multiplicity | Chỉ biết có/không khuyên | O(V²) | O(1) kiểm tra kề |
-| Adjacency matrix đếm cạnh | Giữ số lượng | Giữ số khuyên theo quy ước | O(V²) | O(1) đọc số cạnh |
-| Incidence matrix | Mỗi cạnh một cột | Cần quy ước riêng | O(VE) dạng đặc | Phân tích qua cột/hàng |
+| Edge list with edge IDs | Preserved naturally | Preserved naturally | O(V+E) | O(E) scan without index |
+| Adjacency list with edge IDs | Preserved per incidence | Preserved via 1 or 2 incidences | O(V+E) | O(degree) |
+| Boolean adjacency matrix | Loses multiplicity | Only knows loop presence | O(V²) | O(1) adjacency check |
+| Edge-count adjacency matrix | Preserves counts | Preserves loop count by convention | O(V²) | O(1) edge count lookup |
+| Incidence matrix | One column per edge | Requires special convention | O(VE) dense | Column/row analysis |
 
-Nếu cần phân biệt từng cạnh, edge ID trong edge list hoặc adjacency list là cách rõ ràng. Ma trận đếm cạnh giữ multiplicity nhưng không tự giữ danh tính riêng của từng cạnh.
+When individual edges must be distinguished, edge IDs in an edge list or adjacency list are clear and direct. An edge-count matrix preserves multiplicity without inherently preserving each edge's separate identity.
 
-## 10. Thiết kế edge ID và API đồ thị
+## 10. Designing Edge IDs and Graph APIs
 
-Một API đa đồ thị nên phân biệt **vertex ID** và **edge ID**.
+A multigraph API should distinguish **vertex ID** and **edge ID**.
 
-- Vertex ID định danh một đỉnh.
-- Edge ID định danh một cạnh cụ thể, kể cả khi có cạnh khác cùng đầu mút.
-- Cạnh có thể mang weight, label, type, timestamp hoặc capacity.
-- Hai cạnh cùng đầu mút không được tự động coi là cùng một object.
+- Vertex ID identifies a vertex.
+- Edge ID identifies a specific edge, even when other edges share the same endpoints.
+- Edges can carry weight, label, type, timestamp, or capacity.
+- Two edges with the same endpoints must not be automatically treated as the same object.
 
-Ví dụ:
+Example:
 
 ~~~python
 edge_a = graph.add_edge("A", "B", weight=12)
@@ -346,35 +346,35 @@ edge_b = graph.add_edge("A", "B", weight=7)
 assert edge_a != edge_b
 ~~~
 
-Nếu API chỉ trả true/false từ add_edge và từ chối cạnh trùng, đó là semantics của simple graph. Với multigraph, add_edge thường tạo cạnh mới và trả edge ID.
+If an API only returns true/false from `add_edge` and rejects duplicate edges, that is simple-graph semantics. For a multigraph, `add_edge` typically creates a new edge and returns its edge ID.
 
-### 10.1. Xóa đúng một cạnh
+### 10.1. Deleting Exactly One Edge
 
-Giả sử A-B có ba cạnh e0, e1, e2. Lệnh remove_edge(A,B) mơ hồ: xóa cạnh nào?
+Suppose A-B has three edges e0, e1, e2. A call `remove_edge(A,B)` is ambiguous: which edge should be removed?
 
-API rõ hơn:
+Clearer API methods:
 
-- remove_edge_by_id(e1): xóa đúng cạnh e1.
-- remove_all_edges(A,B): xóa tất cả cạnh giữa hai đỉnh.
-- find_edges(A,B): trả danh sách edge ID tương ứng.
+- `remove_edge_by_id(e1)`: removes specifically edge e1.
+- `remove_all_edges(A,B)`: removes all edges between two vertices.
+- `find_edges(A,B)`: returns the list of matching edge IDs.
 
-Không nên dùng một lệnh remove_edge(u,v) mà không quy định cạnh được chọn khi có nhiều cạnh song song.
+Avoid a `remove_edge(u,v)` method without defining which edge is chosen when multiple parallel edges exist.
 
-### 10.2. Tính đối xứng trong đồ thị vô hướng
+### 10.2. Symmetry in Undirected Graphs
 
-Nếu cạnh e nối u và v, adjacency list phải có incidence ở cả hai đầu. Khi xóa e, phải loại đúng hai incidence mang cùng edge ID. Với khuyên u-u theo quy ước hai incidence, phải loại hai entry tại cùng adjacency[u].
+If edge e connects u and v, the adjacency list must hold incidences at both ends. When deleting e, both incidences carrying that edge ID must be removed. For a self-loop u-u under the two-incidence convention, both entries at `adjacency[u]` must be removed.
 
-Nếu chỉ xóa một entry của khuyên, degree sẽ giảm sai một đơn vị và cấu trúc không còn nhất quán.
+Deleting only one entry of a self-loop wrongly decrements degree by one and leaves the structure inconsistent.
 
-## 11. Cài đặt Python đa đồ thị có hướng/vô hướng
+## 11. Python Implementation for Directed/Undirected Multigraphs
 
-Ví dụ dưới đây dùng:
+The example below uses:
 
-- Edge list làm nơi lưu từng cạnh và trọng số.
-- Adjacency list lưu cặp (đỉnh kề, edge ID).
-- Với cạnh vô hướng, thêm hai incidence.
-- Với khuyên vô hướng, hai incidence được thêm vào cùng một danh sách.
-- Với đồ thị có hướng, tách out_adj và in_adj.
+- An edge list as the store for each edge and its weight.
+- Adjacency lists storing `(adjacent_vertex, edge_id)` pairs.
+- For undirected edges, adding two incidences.
+- For undirected self-loops, adding both incidences to the same list.
+- For directed graphs, separating `out_adj` and `in_adj`.
 
 ~~~python
 class MultiGraph:
@@ -384,7 +384,7 @@ class MultiGraph:
             or isinstance(vertex_count, bool)
             or vertex_count < 0
         ):
-            raise ValueError("vertex_count phải là số nguyên không âm")
+            raise ValueError("vertex_count must be a non-negative integer")
 
         self.n = vertex_count
         self.directed = directed
@@ -402,7 +402,7 @@ class MultiGraph:
             or isinstance(v, bool)
             or not 0 <= v < self.n
         ):
-            raise IndexError("vertex ID không hợp lệ")
+            raise IndexError("invalid vertex ID")
 
     def add_edge(self, u, v, weight=1):
         self._check_vertex(u)
@@ -415,8 +415,8 @@ class MultiGraph:
             self.out_adj[u].append((v, edge_id))
             self.in_adj[v].append((u, edge_id))
         else:
-            # Hai incidence cho mọi cạnh vô hướng.
-            # Nếu u == v, cả hai entry nằm trong cùng adj[u].
+            # Two incidences for every undirected edge.
+            # If u == v, both entries live in the same adj[u].
             self.adj[u].append((v, edge_id))
             self.adj[v].append((u, edge_id))
 
@@ -425,19 +425,19 @@ class MultiGraph:
     def degree(self, v):
         self._check_vertex(v)
         if self.directed:
-            raise ValueError("dùng in_degree/out_degree cho đồ thị có hướng")
+            raise ValueError("use in_degree/out_degree for directed graphs")
         return len(self.adj[v])
 
     def out_degree(self, v):
         self._check_vertex(v)
         if not self.directed:
-            raise ValueError("out_degree chỉ dùng cho đồ thị có hướng")
+            raise ValueError("out_degree is only for directed graphs")
         return len(self.out_adj[v])
 
     def in_degree(self, v):
         self._check_vertex(v)
         if not self.directed:
-            raise ValueError("in_degree chỉ dùng cho đồ thị có hướng")
+            raise ValueError("in_degree is only for directed graphs")
         return len(self.in_adj[v])
 
     def neighbors(self, v):
@@ -497,12 +497,12 @@ class MultiGraph:
 
                 seen[edge_id] += 1
 
-        # Mỗi cạnh vô hướng có đúng hai incidence,
-        # kể cả khuyên (hai incidence tại cùng một đỉnh).
+        # Each undirected edge has exactly two incidences,
+        # including self-loops (two incidences at the same vertex).
         return all(count == 2 for count in seen)
 ~~~
 
-### 11.1. Ví dụ vô hướng có cạnh song song và khuyên
+### 11.1. Undirected Example with Parallel Edges and Self-Loop
 
 ~~~python
 g = MultiGraph(3)
@@ -520,11 +520,11 @@ assert g.degree(2) == 1
 assert g.validate()
 ~~~
 
-Đỉnh 0 có hai incidence từ hai cạnh song song 0-1 và hai incidence của khuyên 0-0, nên degree(0) = 4. Đỉnh 1 có hai cạnh tới 0 và một cạnh tới 2, nên degree(1) = 3.
+Vertex 0 has two incidences from the two parallel 0-1 edges and two incidences from the self-loop 0-0, so `degree(0) = 4`. Vertex 1 has two edges to 0 and one edge to 2, so `degree(1) = 3`.
 
-Tổng bậc = 4 + 3 + 1 = 8 = 2|E|.
+Sum of degrees = 4 + 3 + 1 = 8 = 2|E|.
 
-### 11.2. Ví dụ đồ thị có hướng với cung song song và khuyên
+### 11.2. Directed Example with Parallel Arcs and Self-Loop
 
 ~~~python
 dg = MultiGraph(3, directed=True)
@@ -541,120 +541,120 @@ assert dg.out_degree(1) == 1
 assert dg.validate()
 ~~~
 
-Đỉnh 1 nhận hai cung từ 0, một khuyên từ chính nó và một cung từ 2, nên in-degree(1) = 4. Khuyên cũng làm out-degree(1) tăng một.
+Vertex 1 receives two arcs from 0, one self-loop from itself, and one arc from 2, so `in_degree(1) = 4`. The self-loop also increments `out_degree(1)` by one.
 
-## 12. Thuật toán đồ thị phải xử lý edge ID ra sao?
+## 12. How Must Graph Algorithms Handle Edge IDs?
 
-### 12.1. BFS và DFS
+### 12.1. BFS and DFS
 
-Nếu chỉ cần reachability, BFS/DFS có thể duyệt từng incidence; cạnh song song có thể khiến cùng một đỉnh được nhìn thấy nhiều lần, nhưng mảng visited bảo đảm mỗi đỉnh được đưa vào hàng đợi/stack một lần.
+If only reachability is needed, BFS/DFS can iterate over incidences; parallel edges may cause the same vertex to be seen multiple times, but the `visited` array ensures each vertex is enqueued/pushed only once.
 
-Độ phức tạp vẫn O(V+E) khi adjacency list lưu số incidence tỷ lệ với E. Với đồ thị vô hướng, có khoảng 2E incidence, kể cả hai incidence của mỗi khuyên.
+Time complexity remains O(V+E) since the adjacency list stores a number of incidences proportional to E. For undirected graphs, there are about 2E incidences, including the two incidences of each self-loop.
 
-Nếu cần ghi nhận cạnh đã đi qua, đường đi cụ thể hoặc phân biệt tuyến, phải lưu edge ID trong parent record, không chỉ lưu parent vertex.
+If traversed edges, concrete paths, or distinct routes need to be recorded, store `edge_id` in the parent record rather than storing only the parent vertex.
 
-### 12.2. Lỗi DFS khi có cạnh song song
+### 12.2. DFS Bug with Parallel Edges
 
-Trong DFS vô hướng để tìm bridge hoặc articulation point, một lỗi phổ biến là bỏ qua mọi cạnh nối về đỉnh cha:
+In undirected DFS for finding bridges or articulation points, a common bug is skipping every edge leading back to the parent vertex:
 
 ~~~python
 if neighbor == parent_vertex:
     continue
 ~~~
 
-Điều này sai khi có cạnh song song. Nếu u-v có hai cạnh e0 và e1, một cạnh có thể là cạnh DFS tree, cạnh còn lại là back edge nối về cha và phải được xét. Bỏ qua cả hai có thể khiến thuật toán kết luận nhầm cạnh là bridge.
+This is wrong when parallel edges exist. If u-v has two edges e0 and e1, one can be the DFS tree edge while the other is a back edge to the parent and must be examined. Skipping both can cause the algorithm to falsely conclude that the edge is a bridge.
 
-Cách đúng là truyền **parent_edge_id** và chỉ bỏ qua đúng cạnh đã dùng để đi từ cha xuống:
+The right approach is passing **parent_edge_id** and skipping only the exact edge used to descend from the parent:
 
 ~~~python
 if edge_id == parent_edge_id:
     continue
 ~~~
 
-Với hai cạnh song song, cạnh thứ hai không có cùng ID nên vẫn được xử lý như một back edge. Một khuyên cũng có edge ID riêng và phải được xử lý theo semantics của thuật toán.
+With two parallel edges, the second edge has a different ID and is properly processed as a back edge. A self-loop also has its own edge ID and must be handled according to the algorithm's semantics.
 
-### 12.3. Kruskal và spanning tree
+### 12.3. Kruskal and Spanning Trees
 
-Trong đồ thị vô hướng:
+In an undirected graph:
 
-- Khuyên không thể nối hai component khác nhau, nên Kruskal sẽ bỏ qua khuyên khi hai đầu mút cùng root DSU.
-- Cạnh song song là các ứng viên riêng. Thuật toán có thể chọn cạnh có trọng số nhỏ hơn; sau khi hai đầu mút đã liên thông, cạnh song song tiếp theo sẽ tạo chu trình và bị bỏ.
-- Nếu trọng số bằng nhau, có thể tồn tại nhiều spanning tree tối ưu khác nhau.
+- A self-loop cannot connect two different components, so Kruskal skips it because both endpoints share the same DSU root.
+- Parallel edges are separate candidates. The algorithm can pick the lower-weight edge; once both endpoints are connected, subsequent parallel edges form a cycle and are skipped.
+- If weights are equal, multiple different optimal spanning trees may exist.
 
-Nếu chỉ cần trọng số MST và không có ràng buộc về danh tính cạnh, có thể rút gọn các cạnh song song về cạnh nhẹ nhất cho từng cặp đỉnh. Nếu cần biết chính xác tuyến/cạnh được chọn, giữ edge ID.
+If only MST total weight is needed and there are no edge-identity constraints, parallel edges can be reduced to the lightest edge per vertex pair. If you need to know exactly which route/edge was selected, keep edge IDs.
 
-### 12.4. Shortest path
+### 12.4. Shortest Path
 
-Với đường đi ngắn nhất:
+For shortest paths:
 
-- Trong đồ thị không trọng số, nhiều cạnh song song giữa cùng hai đỉnh không làm giảm số bước từ u tới v dưới 1.
-- Trong đồ thị có trọng số, nếu mọi cạnh song song đều có cùng ý nghĩa và chỉ quan tâm chi phí nhỏ nhất, có thể giữ cạnh có trọng số nhỏ nhất cho mỗi cặp.
-- Nếu cạnh mang ràng buộc khác nhau như loại phương tiện, thời gian mở, capacity hoặc quyền truy cập, không được gộp chỉ theo endpoint.
-- Nếu cần liệt kê tất cả đường đi hoặc đếm số lựa chọn cạnh, edge identity phải được giữ.
+- In an unweighted graph, multiple parallel edges between the same two vertices do not reduce the step count from u to v below 1.
+- In a weighted graph, if all parallel edges carry the same meaning and only minimum cost matters, keeping the minimum-weight edge per pair suffices.
+- If edges carry different constraints such as vehicle type, opening hours, capacity, or access permissions, they must not be merged solely by endpoints.
+- If all paths or path counts must be computed, edge identity must be preserved.
 
-Khuyên không giúp đi tới đỉnh khác. Với trọng số không âm, khuyên không cải thiện shortest path từ một đỉnh tới chính nó so với đường đi rỗng có cost 0; với trọng số âm, khuyên có thể tạo chu trình âm và ảnh hưởng thuật toán shortest path.
+Self-loops do not help reach other vertices. With non-negative weights, a self-loop does not improve the shortest path from a vertex to itself compared to the empty path of cost 0; with negative weights, a self-loop can form a negative cycle and affect shortest-path algorithms.
 
-### 12.5. Topological sort
+### 12.5. Topological Sort
 
-Trong đồ thị có hướng, khuyên là chu trình độ dài 1 nên đồ thị có khuyên không thể là DAG.
+In a directed graph, a self-loop is a cycle of length 1, so a graph with a self-loop cannot be a DAG.
 
-Cạnh song song có thể được xử lý theo hai cách, tùy semantics:
+Parallel edges can be handled in two ways depending on semantics:
 
-- Nếu mỗi cung là một ràng buộc riêng, tăng indegree theo multiplicity và giảm tương ứng khi xử lý từng cung.
-- Nếu chỉ quan tâm quan hệ phụ thuộc u phải trước v, các cung trùng endpoint là ràng buộc trùng lặp; có thể deduplicate, nhưng phải deduplicate cả adjacency và indegree nhất quán.
+- If each arc is a separate constraint, increment indegree by multiplicity and decrement accordingly as each arc is processed.
+- If only the dependency "u must precede v" matters, arcs sharing endpoints are redundant constraints; they can be deduplicated, provided both adjacency and indegree are deduplicated consistently.
 
-Không được đếm indegree theo số cung nhưng chỉ lưu một neighbor trong set, vì thuật toán Kahn có thể không giảm indegree về 0.
+Never count indegree by arc multiplicity while storing only one neighbor in a set, because Kahn's algorithm may fail to reduce indegree to 0.
 
-## 13. Cạnh song song và khuyên ảnh hưởng đến phép đếm thế nào?
+## 13. How Do Parallel Edges and Self-Loops Affect Counting?
 
-Một số công thức cơ bản cần hiểu theo số cạnh, không phải số cặp đỉnh.
+Several basic formulas must be understood in terms of edge counts rather than vertex pairs.
 
-| Đại lượng | Đồ thị vô hướng | Đồ thị có hướng |
+| Quantity | Undirected graph | Directed graph |
 | --- | --- | --- |
-| Số cạnh/cung | Mỗi edge ID tính một | Mỗi edge ID tính một |
-| Bậc | Cạnh thường +1 ở mỗi đầu; loop +2 | In-degree và out-degree tách biệt |
-| Tổng bậc | 2E | Tổng in-degree = tổng out-degree = E |
-| Cạnh song song | Mỗi cạnh được đếm riêng | Mỗi cung được đếm riêng |
-| Khuyên | +2 degree | +1 in và +1 out |
-| Số láng giềng phân biệt | Không nhất thiết bằng degree | Không nhất thiết bằng in/out-degree |
+| Number of edges/arcs | Each edge ID counts as one | Each edge ID counts as one |
+| Degree | Normal edge +1 at each end; loop +2 | In-degree and out-degree separated |
+| Total degree | 2E | Total in-degree = total out-degree = E |
+| Parallel edges | Each edge counted separately | Each arc counted separately |
+| Self-loop | +2 degree | +1 in and +1 out |
+| Distinct neighbor count | Not necessarily equal to degree | Not necessarily equal to in/out-degree |
 
-Ví dụ nếu một đỉnh có 4 cạnh song song tới cùng một đỉnh khác, nó chỉ có một láng giềng phân biệt nhưng bậc tăng 4. Nếu có thêm một khuyên, bậc tăng thêm 2.
+For example, if a vertex has 4 parallel edges to the same other vertex, it has only one distinct neighbor yet its degree increases by 4. If it also has a self-loop, degree increases by another 2.
 
-## 14. Lựa chọn biểu diễn theo bài toán
+## 14. Choosing a Representation by Problem
 
-| Nhu cầu | Biểu diễn nên cân nhắc | Lý do |
+| Requirement | Representation to consider | Reason |
 | --- | --- | --- |
-| Phân biệt từng cạnh và metadata riêng | Edge list + edge ID | Mỗi cạnh là một record độc lập |
-| Duyệt hàng xóm nhanh, giữ đa cạnh | Adjacency list có edge ID | Duyệt theo incidence |
-| Kiểm tra nhanh số cạnh giữa u,v | Adjacency matrix đếm multiplicity | Đọc một ô O(1) |
-| Đồ thị dày, V vừa phải | Adjacency matrix | Truy cập cặp đỉnh trực tiếp |
-| Đại số đồ thị hoặc mô hình tuyến tính | Incidence matrix | Mỗi cạnh là một cột |
-| Chỉ cần reachability, bỏ qua multiplicity | Có thể dùng adjacency set | Quan hệ kề là đủ |
-| Cần xóa đúng một cạnh | Edge ID + index adjacency | Xác định cạnh cụ thể |
+| Distinguish individual edges and per-edge metadata | Edge list + edge IDs | Each edge is an independent record |
+| Fast neighbor iteration while keeping multi-edges | Adjacency list with edge IDs | Iterates by incidence |
+| Fast lookup of edge count between u,v | Multiplicity-counting adjacency matrix | O(1) cell read |
+| Dense graph, moderate V | Adjacency matrix | Direct vertex-pair access |
+| Algebraic graph theory or linear models | Incidence matrix | Each edge is a column |
+| Reachability only, ignoring multiplicity | Adjacency set can be used | Adjacency relation suffices |
+| Need to delete a specific single edge | Edge ID + adjacency index | Identifies the specific edge |
 
-Một thiết kế phổ biến là giữ edge list làm nguồn dữ liệu chuẩn và adjacency list làm index. Edge ID nối hai biểu diễn: mỗi incidence tham chiếu về cùng một bản ghi cạnh.
+A common design keeps an edge list as the canonical data source and an adjacency list as an index. Edge IDs link both representations: every incidence references the same edge record.
 
-## 15. Kiểm tra bất biến của đa đồ thị
+## 15. Checking Multigraph Invariants
 
-Một validator đa đồ thị cần kiểm tra:
+A multigraph validator should verify:
 
-- Mỗi edge ID là duy nhất và trỏ tới một record hợp lệ.
-- Hai đầu mút của cạnh đều nằm trong miền vertex ID.
-- Mỗi cạnh vô hướng có đúng hai incidence trong adjacency list.
-- Khuyên vô hướng có hai incidence tại cùng một đỉnh theo quy ước của bài.
-- Mỗi cung có một incidence trong out_adj ở nguồn và một incidence trong in_adj ở đích.
-- Endpoint và edge ID trong incidence phải khớp edge list.
-- Tổng degree vô hướng bằng 2E.
-- Tổng in-degree và out-degree có hướng đều bằng E.
+- Every edge ID is unique and points to a valid record.
+- Both endpoints of every edge fall within the vertex ID range.
+- Every undirected edge has exactly two incidences in the adjacency list.
+- An undirected self-loop has two incidences at the same vertex under this lesson's convention.
+- Every directed arc has one incidence in `out_adj` at the source and one incidence in `in_adj` at the target.
+- Endpoints and edge IDs in incidences match the edge list.
+- Undirected total degree equals 2E.
+- Directed total in-degree and total out-degree both equal E.
 
-Hàm validate ở mục 11 kiểm tra tính nhất quán edge list/adjacency. Có thể bổ sung các phép kiểm tra tổng bậc như một assertion độc lập.
+The `validate` method in Section 11 checks edge-list/adjacency consistency. Degree-sum checks can be added as an independent assertion.
 
-### 15.1. Kiểm tra tổng bậc
+### 15.1. Checking Degree Sums
 
 ~~~python
 def check_undirected_degree_sum(graph):
     if graph.directed:
-        raise ValueError("cần đồ thị vô hướng")
+        raise ValueError("undirected graph required")
 
     total_degree = sum(graph.degree(v) for v in range(graph.n))
     return total_degree == 2 * len(graph.edges)
@@ -662,7 +662,7 @@ def check_undirected_degree_sum(graph):
 
 def check_directed_degree_sums(graph):
     if not graph.directed:
-        raise ValueError("cần đồ thị có hướng")
+        raise ValueError("directed graph required")
 
     total_in = sum(graph.in_degree(v) for v in range(graph.n))
     total_out = sum(graph.out_degree(v) for v in range(graph.n))
@@ -671,79 +671,79 @@ def check_directed_degree_sums(graph):
     return total_in == edge_count and total_out == edge_count
 ~~~
 
-Đây là các kiểm tra hữu ích để phát hiện trường hợp chỉ thêm một incidence cho khuyên vô hướng hoặc quên cập nhật in_adj/out_adj của một cung.
+These checks help catch bugs such as adding only one incidence for an undirected self-loop or forgetting to update `in_adj`/`out_adj` for a directed arc.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-1. **Dùng set láng giềng cho đa đồ thị.** Cạnh song song bị gộp.
-2. **Dùng một scalar weight cho mỗi cặp đỉnh.** Trọng số cạnh mới ghi đè cạnh cũ.
-3. **Đếm khuyên vô hướng là bậc 1.** Theo quy ước chuẩn, khuyên đóng góp 2.
-4. **Lưu khuyên hai lần nhưng lại cộng thêm 2 khi tính degree.** Như vậy khuyên bị đếm thành 4; phải chọn một quy ước.
-5. **Lưu khuyên một lần rồi dùng len(adj[v]) làm degree.** Bậc sẽ thiếu 1 cho mỗi khuyên.
-6. **Xóa cạnh theo cặp đầu mút mà không quy định cạnh nào.** Cần edge ID hoặc semantics remove-all rõ ràng.
-7. **DFS bridge bỏ qua mọi cạnh về parent vertex.** Trong đa đồ thị, chỉ bỏ qua đúng parent edge ID.
-8. **Kruskal coi hai cạnh song song là một mà không xét trọng số.** Có thể bỏ mất cạnh rẻ hơn.
-9. **Đếm indegree theo multiplicity nhưng adjacency dùng set.** Topological sort có thể không kết thúc đúng.
-10. **Gộp cạnh song song trong shortest path dù chúng có thuộc tính khác.** Có thể làm mất tuyến hợp lệ.
-11. **Quên hai incidence của cạnh vô hướng.** Adjacency hai đầu không đối xứng.
-12. **Quên cập nhật in_adj hoặc out_adj của cung có hướng.** Degree và duyệt ngược bị sai.
-13. **Cho rằng số láng giềng phân biệt bằng bậc.** Điều này chỉ đúng trong một số đồ thị đơn không khuyên.
-14. **Nhầm multigraph và pseudograph mà không ghi quy ước.** Phải nói rõ mô hình có cho phép loop hay không.
-15. **Không giữ edge ID trong đường đi.** Không thể phân biệt hai tuyến có cùng đỉnh đầu/cuối.
+1. **Using a neighbor set for a multigraph.** Parallel edges get collapsed.
+2. **Using a single scalar weight per vertex pair.** A new edge's weight overwrites the old edge.
+3. **Counting an undirected self-loop as degree 1.** By standard convention, a self-loop contributes 2.
+4. **Storing a self-loop twice while also adding 2 in degree calculations.** That counts the loop as 4; choose one convention.
+5. **Storing a self-loop once and using `len(adj[v])` as degree.** Degree will be short by 1 for each loop.
+6. **Deleting edges by endpoint pair without specifying which edge.** Needs edge ID or explicit remove-all semantics.
+7. **Skipping every edge to `parent_vertex` in DFS bridge finding.** In a multigraph, skip only `parent_edge_id`.
+8. **Having Kruskal treat two parallel edges as one without inspecting weights.** Can miss a cheaper edge.
+9. **Counting indegree by multiplicity while using a set for adjacency.** Topological sort may fail to finish properly.
+10. **Merging parallel edges in shortest path despite differing attributes.** Can drop valid routes.
+11. **Forgetting the second incidence of an undirected edge.** Adjacency at both ends becomes asymmetric.
+12. **Forgetting to update `in_adj` or `out_adj` for a directed arc.** Degree and reverse traversal break.
+13. **Assuming distinct neighbor count equals degree.** Only true in certain simple loopless graphs.
+14. **Mixing up multigraph and pseudograph without stating conventions.** Explicitly state whether self-loops are allowed.
+15. **Omitting edge IDs in paths.** Makes it impossible to distinguish two routes sharing start/end vertices.
 
-## 17. Bài tập tự luyện và gợi ý
+## 17. Practice Exercises and Hints
 
-**Bài 1.** Đỉnh A có ba cạnh song song nối với B và một khuyên tại A. Degree(A) bằng bao nhiêu?
+**Exercise 1.** Vertex A has three parallel edges connecting to B and one self-loop at A. What is degree(A)?
 
-*Gợi ý:* Ba cạnh song song đóng góp 3; khuyên đóng góp 2; tổng là 5.
+*Hint:* Three parallel edges contribute 3; the self-loop contributes 2; total is 5.
 
-**Bài 2.** Một đồ thị vô hướng có 7 cạnh, trong đó có 2 khuyên. Tổng bậc tất cả đỉnh bằng bao nhiêu?
+**Exercise 2.** An undirected graph has 7 edges, 2 of which are self-loops. What is the sum of degrees of all vertices?
 
-*Gợi ý:* Theo định lý bắt tay, tổng bậc luôn là 2E = 14.
+*Hint:* By the handshaking lemma, total degree is always 2E = 14.
 
-**Bài 3.** Vì sao adjacency set không phù hợp nếu cần xóa đúng một trong ba cạnh A-B?
+**Exercise 3.** Why is an adjacency set unsuitable if you need to delete exactly one of three A-B edges?
 
-*Gợi ý:* Set chỉ giữ một láng giềng B; cần edge ID riêng cho từng cạnh.
+*Hint:* The set holds only one neighbor B; you need separate edge IDs for individual edges.
 
-**Bài 4.** Với cung có hướng u -> u, in-degree và out-degree của u tăng bao nhiêu?
+**Exercise 4.** For a directed arc u -> u, by how much do in-degree and out-degree of u increase?
 
-*Gợi ý:* Mỗi đại lượng tăng 1; total degree theo in+out tăng 2.
+*Hint:* Each increases by 1; total degree defined as in+out increases by 2.
 
-**Bài 5.** Trong adjacency list vô hướng của bài, một khuyên được lưu bao nhiêu incidence?
+**Exercise 5.** In this lesson's undirected adjacency list, how many incidences are stored for a self-loop?
 
-*Gợi ý:* Hai incidence tại cùng một đỉnh, cùng edge ID, để degree = len(adj[v]).
+*Hint:* Two incidences at the same vertex, with the same edge ID, so that `degree = len(adj[v])`.
 
-**Bài 6.** Vì sao DFS tìm bridge phải bỏ qua parent edge ID thay vì mọi cạnh tới parent vertex?
+**Exercise 6.** Why must DFS bridge finding skip `parent_edge_id` rather than every edge to `parent_vertex`?
 
-*Gợi ý:* Cạnh song song thứ hai tới cha là back edge hợp lệ; bỏ qua nó có thể đánh dấu nhầm bridge.
+*Hint:* A second parallel edge to the parent is a valid back edge; skipping it can falsely mark a bridge.
 
-**Bài 7.** Một cặp đỉnh có hai cạnh trọng số 3 và 8. Khi tìm shortest path chỉ theo tổng trọng số, có thể giữ cạnh nào?
+**Exercise 7.** A vertex pair has two edges of weights 3 and 8. When finding shortest path purely by total weight, which edge can be kept?
 
-*Gợi ý:* Nếu không có ràng buộc khác, cạnh trọng số 3 đủ cho chi phí tối ưu; nếu cần danh tính tuyến hoặc đếm đường, phải giữ cả hai.
+*Hint:* With no other constraints, the weight-3 edge suffices for optimal cost; if route identity or path counting is needed, keep both.
 
-**Bài 8.** Một khuyên có hướng xuất hiện thế nào trong incidence matrix dùng -1 ở nguồn và +1 ở đích?
+**Exercise 8.** How does a directed self-loop appear in an incidence matrix using -1 at source and +1 at target?
 
-*Gợi ý:* Nguồn và đích trùng nhau nên hai giá trị triệt tiêu thành 0; cần quy ước hoặc edge list để không mất thông tin khuyên.
+*Hint:* Source and target coincide so the two values cancel to 0; a convention or edge list is needed to avoid losing loop information.
 
-**Bài 9.** Trong Kruskal, khuyên có thể được chọn vào spanning tree không? Vì sao?
+**Exercise 9.** In Kruskal's algorithm, can a self-loop ever be selected into a spanning tree? Why or why not?
 
-*Gợi ý:* Không. Hai đầu mút là cùng một component, nên cạnh tạo chu trình và DSU từ chối.
+*Hint:* No. Both endpoints belong to the same component, so the edge forms a cycle and DSU rejects it.
 
-**Bài 10.** Một đồ thị có 4 cạnh song song A-B và một cạnh B-C. Số láng giềng phân biệt của B và degree(B) là bao nhiêu?
+**Exercise 10.** A graph has 4 parallel A-B edges and one B-C edge. What are the distinct neighbor count of B and degree(B)?
 
-*Gợi ý:* Láng giềng phân biệt là 2 (A và C); degree(B) là 5 vì đếm từng cạnh.
+*Hint:* Distinct neighbors = 2 (A and C); degree(B) = 5 because each edge is counted.
 
-## 18. Ghi nhớ trọng tâm
+## 18. Key Takeaways
 
-- Đồ thị đơn không cho phép khuyên hoặc cạnh song song; đa đồ thị cho phép nhiều cạnh cùng đầu mút. Một số quy ước dùng pseudograph khi có cả khuyên.
-- **Cạnh song song là nhiều edge ID riêng**, dù cùng cặp đầu mút.
-- **Khuyên vô hướng đóng góp 2 vào degree**; khuyên có hướng đóng góp 1 vào in-degree và 1 vào out-degree.
-- Với đồ thị vô hướng, tổng bậc bằng 2E; với đồ thị có hướng, tổng in-degree và tổng out-degree đều bằng E.
-- Adjacency set và ma trận boolean làm mất multiplicity; dùng edge list, adjacency list có edge ID hoặc ma trận đếm cạnh.
-- Bài này lưu hai incidence cho mỗi cạnh vô hướng, kể cả khuyên, nên degree(v) = len(adj[v]).
-- Trong DFS vô hướng trên đa đồ thị, chỉ bỏ qua parent edge ID; không bỏ qua mọi cạnh tới parent vertex.
-- Khuyên không được đưa vào spanning tree; cạnh song song vẫn là các ứng viên riêng trong Kruskal.
-- Có thể gộp cạnh song song theo trọng số tối ưu trong một số bài shortest path/MST, nhưng chỉ khi danh tính và thuộc tính cạnh không còn quan trọng.
-- Validator cần đối chiếu edge list với incidence, kiểm tra hai incidence cho cạnh vô hướng và tổng bậc.
+- Simple graphs disallow self-loops and parallel edges; multigraphs allow multiple edges sharing endpoints. Some conventions use pseudograph when self-loops are also permitted.
+- **Parallel edges are multiple distinct edge IDs**, even with identical endpoints.
+- **An undirected self-loop contributes 2 to degree**; a directed self-loop contributes 1 to in-degree and 1 to out-degree.
+- For undirected graphs, total degree equals 2E; for directed graphs, total in-degree and total out-degree both equal E.
+- Adjacency sets and boolean matrices lose multiplicity; use edge lists, adjacency lists with edge IDs, or edge-count matrices.
+- This lesson stores two incidences for every undirected edge, including self-loops, so `degree(v) = len(adj[v])`.
+- In undirected DFS on a multigraph, skip only `parent_edge_id`; do not skip all edges to `parent_vertex`.
+- Self-loops are never included in a spanning tree; parallel edges remain separate candidates in Kruskal's algorithm.
+- Parallel edges can be merged by optimal weight in some shortest-path/MST problems, but only when edge identity and attributes no longer matter.
+- Validators should cross-check the edge list against incidences, verify two incidences per undirected edge, and verify degree sums.
 
-Khi mô hình có khuyên hoặc cạnh song song, hãy coi **cạnh là thực thể riêng có định danh**, còn adjacency chỉ là chỉ mục để tìm các incidence của nó. Cách thiết kế này giữ được multiplicity, cho phép xóa đúng cạnh, tính bậc chính xác và giúp các thuật toán như DFS bridge, Kruskal hay shortest path xử lý đúng semantics của đa đồ thị.
+When a model includes self-loops or parallel edges, treat **each edge as a distinct entity with an identifier**, and treat adjacency merely as an index to locate its incidences. This design preserves multiplicity, allows deleting a specific edge, computes degrees accurately, and lets algorithms like DFS bridge finding, Kruskal, and shortest path handle multigraph semantics properly.

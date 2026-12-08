@@ -1,48 +1,48 @@
-# Khả năng truy vết
+# Traceability
 
-## 1. Khả năng truy vết trong DSL cấu hình là gì?
+## 1. What Is Traceability in a Configuration DSL?
 
-Trong một hệ thống dùng DSL (*Domain-Specific Language*) để khai báo cấu hình, một giá trị thường không đến từ một nơi duy nhất. Nó có thể được đặt mặc định trong chương trình, khai báo trong file cấu hình, ghi đè theo môi trường, nhận từ biến môi trường, truyền qua command line, lấy từ remote configuration service hoặc được đọc từ secret manager.
+In a system using a DSL (*Domain-Specific Language*) to declare configurations, a value rarely comes from a single place. It may be defaulted in code, declared in a configuration file, overridden per environment, supplied via environment variables, passed on the command line, fetched from a remote configuration service, or read from a secret manager.
 
-Khi hệ thống hoạt động, người vận hành cần trả lời những câu hỏi như:
+While the system operates, operators need to answer questions such as:
 
-- Giá trị hiệu lực của `database.poolSize` hiện là bao nhiêu?
-- Giá trị đó được khai báo ở file và dòng nào?
-- Nó đến từ default, file cấu hình, environment variable hay remote override?
-- Có nguồn nào đã ghi đè giá trị trước đó không?
-- Một giá trị dẫn xuất phụ thuộc vào những key nào?
-- Thành phần nào đang sử dụng key đó?
-- Phiên bản cấu hình nào đã được áp dụng cho một request hoặc instance?
-- Ai đã thay đổi cấu hình, thay đổi lúc nào và thông qua kênh nào?
-- Có thể tái tạo chính xác cấu hình của một lần chạy cũ hay không?
+- What is the current effective value of `database.poolSize`?
+- Which file and line declared that value?
+- Did it originate from a default, configuration file, environment variable, or remote override?
+- Did any source override an earlier value?
+- Which keys does a derived value depend on?
+- Which components are consuming that key?
+- Which configuration version applied to a given request or instance?
+- Who changed the configuration, when, and through which channel?
+- Can the exact configuration of a past run be reproduced?
 
-**Khả năng truy vết (*traceability*)** là khả năng theo dõi mối liên hệ giữa khai báo ban đầu, các phép biến đổi và ghi đè, giá trị cấu hình cuối cùng, các thành phần sử dụng giá trị đó và những thay đổi xảy ra trong vòng đời cấu hình.
+**Traceability** is the ability to track the links among original declarations, transformations and overrides, final effective configuration values, the components consuming those values, and changes occurring throughout the configuration lifecycle.
 
-Một phần quan trọng của traceability là **provenance**: thông tin về nguồn gốc và lịch sử hình thành của một giá trị. Ví dụ, nếu `request.timeout` cuối cùng là `8s`, provenance có thể cho biết giá trị mặc định là `3s`, file môi trường staging đặt thành `5s`, và biến môi trường ghi đè thành `8s`.
+A key part of traceability is **provenance**: information about a value's origin and derivation history. For example, if `request.timeout` ends up as `8s`, provenance can show that the built-in default was `3s`, the staging environment file set it to `5s`, and an environment variable overrode it to `8s`.
 
-Traceability giúp cấu hình trở nên có thể giải thích, kiểm toán, tái lập và điều tra. Nó đặc biệt hữu ích khi cùng một DSL được dùng trên nhiều môi trường, nhiều tenant, nhiều service hoặc nhiều phiên bản triển khai.
+Traceability makes configuration explainable, auditable, reproducible, and debuggable. It is especially valuable when the same DSL spans multiple environments, tenants, services, or deployment versions.
 
-## 2. Traceability khác logging và configuration history như thế nào?
+## 2. How Traceability Differs from Logging and Configuration History
 
-Các khái niệm này liên quan nhưng giải quyết những câu hỏi khác nhau.
+These concepts are related yet answer different questions.
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Primary Question | Example |
 |---|---|---|
-| Traceability | Giá trị này đến từ đâu và được dùng ở đâu? | `poolSize` được ghi đè bởi env var và được connection pool sử dụng |
-| Logging | Sự kiện nào đã xảy ra trong lúc chạy? | Runtime nạp cấu hình version 42 thành công |
-| Configuration history | Cấu hình đã thay đổi qua các phiên bản ra sao? | Version 41 đổi timeout từ 3s thành 5s |
-| Audit trail | Ai thực hiện thay đổi và có quyền gì? | Operator A phê duyệt override cho production |
-| Runtime observability | Cấu hình ảnh hưởng đến hành vi hệ thống thế nào? | Pool saturation tăng sau khi giảm pool size |
+| Traceability | Where did this value come from and where is it used? | `poolSize` was overridden by an env var and used by the connection pool |
+| Logging | What events happened at runtime? | Runtime successfully loaded configuration version `42` |
+| Configuration history | How has configuration changed across versions? | Version `41` changed timeout from `3s` to `5s` |
+| Audit trail | Who made changes and under what permissions? | Operator A approved the override for production |
+| Runtime observability | How did configuration affect system behavior? | Pool saturation increased after lowering pool size |
 
-Một log có thể nói rằng runtime đã nạp cấu hình thành công, nhưng không nhất thiết giải thích tại sao một key có giá trị cụ thể. Một lịch sử version có thể cho biết giá trị đã đổi, nhưng không nhất thiết chỉ ra dòng source tạo ra nó hoặc component đang sử dụng nó.
+A log line may state that the runtime loaded configuration successfully without explaining why a key holds a particular value. A version history shows that a value changed without necessarily pointing to the source line producing it or the component consuming it.
 
-Một hệ thống traceability tốt liên kết các thông tin đó qua key identity, source location, configuration version, provenance record và runtime consumer.
+A good traceability system links these details via key identity, source location, configuration version, provenance records, and runtime consumers.
 
-## 3. Các loại đối tượng cần truy vết
+## 3. Objects That Need Traceability
 
-### 3.1. Configuration key
+### 3.1. Configuration Keys
 
-Configuration key là định danh của một mục cấu hình, ví dụ:
+A configuration key is the identifier of a configuration entry, such as:
 
 ~~~text
 database.poolSize
@@ -52,13 +52,13 @@ logging.level
 service.payment.endpoint
 ~~~
 
-Key nên có identity ổn định. Tên hiển thị có thể đổi qua migration, nhưng hệ thống cần cách liên kết key cũ và key mới.
+Keys should have stable identities. Display names may change through migrations, while the system maintains mappings connecting legacy and new keys.
 
-### 3.2. Declared value
+### 3.2. Declared Values
 
-Declared value là giá trị được khai báo tại một nguồn cụ thể. Một key có thể có nhiều declared values từ nhiều nguồn khác nhau.
+A declared value is a value specified in a particular source. One key can have multiple declared values across multiple sources.
 
-Ví dụ:
+For example:
 
 ~~~yaml
 # defaults.yml
@@ -72,46 +72,46 @@ database:
   poolSize: 30
 ~~~
 
-Hai khai báo cùng thuộc key database.poolSize nhưng có source location và source identity khác nhau.
+Both declarations target `database.poolSize` while having different source locations and source identities.
 
-### 3.3. Effective value
+### 3.3. Effective Values
 
-Effective value là giá trị mà runtime thực sự sử dụng sau khi áp dụng precedence, merge, interpolation, conversion và validation.
+The effective value is what the runtime actually uses after applying precedence, merging, interpolation, conversion, and validation.
 
-Không nên coi effective value chỉ là một scalar. Để truy vết, cần lưu cả giá trị đã resolve và đường đi tạo ra nó.
+Do not treat effective values solely as scalars. For traceability, store both the resolved value and the path that produced it.
 
-### 3.4. Source
+### 3.4. Sources
 
-Source là nơi cung cấp một khai báo hoặc override. Các source phổ biến:
-- Built-in default.
-- Base configuration file.
-- Environment-specific file.
-- Environment variable.
-- Command-line argument.
-- Remote configuration service.
-- Database hoặc configuration registry.
-- Secret manager.
-- Programmatic override từ host application.
-- Runtime-generated value.
+A source supplies a declaration or override. Common sources:
+- Built-in defaults.
+- Base configuration files.
+- Environment-specific files.
+- Environment variables.
+- Command-line arguments.
+- Remote configuration services.
+- Databases or configuration registries.
+- Secret managers.
+- Programmatic overrides from a host application.
+- Runtime-generated values.
 
-Mỗi source cần một định danh và metadata đủ để phân biệt với source khác.
+Every source needs an identifier and enough metadata to distinguish it from other sources.
 
-### 3.5. Consumer
+### 3.5. Consumers
 
-Consumer là thành phần đọc hoặc sử dụng một configuration key:
+A consumer is a component reading or using a configuration key:
 - HTTP server.
 - Database pool.
 - Message broker client.
 - Feature flag evaluator.
 - Logging subsystem.
 - Workflow engine.
-- Một module hoặc service trong ứng dụng.
+- A module or service within the application.
 
-Traceability nên liên kết được key với consumer, đặc biệt khi một thay đổi có thể ảnh hưởng nhiều thành phần.
+Traceability should connect keys to consumers, especially when changing a key can impact multiple components.
 
-## 4. Configuration pipeline và các điểm tạo provenance
+## 4. Configuration Pipeline and Provenance Capture Points
 
-Một configuration DSL thường đi qua pipeline:
+A configuration DSL typically passes through a pipeline:
 
 ~~~text
 Built-in defaults
@@ -144,66 +144,66 @@ Effective configuration snapshot
 Runtime consumers
 ~~~
 
-Mỗi bước có thể làm thay đổi giá trị hoặc cách diễn giải giá trị. Nếu chỉ ghi provenance ở cuối pipeline, hệ thống sẽ không giải thích được một override đến từ đâu. Nếu chỉ ghi source ban đầu, hệ thống không biết giá trị cuối cùng đã bị biến đổi thế nào.
+Each stage can alter a value or how it is interpreted. Capturing provenance only at the end cannot explain where an override originated. Capturing only the raw source misses downstream transformations.
 
-Do đó, cần theo dõi provenance xuyên suốt các bước.
+Therefore, provenance must be tracked throughout every step.
 
-### 4.1. Nạp nguồn
+### 4.1. Loading Sources
 
-Khi đọc một source, parser hoặc loader nên tạo metadata:
+When reading a source, the parser or loader should attach metadata:
 - Source ID.
 - Source type.
-- URI, file path hoặc resource name.
-- Version, revision hoặc ETag nếu có.
-- Environment hoặc tenant scope.
-- Thời điểm đọc.
-- Actor hoặc service identity nếu có.
-- Source range của từng khai báo.
+- URI, file path, or resource name.
+- Version, revision, or ETag if available.
+- Environment or tenant scope.
+- Read timestamp.
+- Actor or service identity if available.
+- Source range for each declaration.
 
-### 4.2. Merge và precedence
+### 4.2. Merging and Precedence
 
-Khi nhiều nguồn cùng khai báo một key, resolver chọn giá trị hiệu lực theo chính sách đã định nghĩa. Provenance cần lưu cả winner và những candidate bị ghi đè.
+When multiple sources declare the same key, the resolver selects the effective value under defined policy. Provenance should record both the winner and all overridden candidates.
 
 ### 4.3. Interpolation
 
-Một giá trị có thể tham chiếu key khác:
+A value may reference other keys:
 
 ~~~text
 database.url = "jdbc:postgresql://${database.host}:${database.port}/app"
 ~~~
 
-Provenance của database.url cần liên kết với database.host và database.port, vì thay đổi một trong hai có thể làm URL thay đổi.
+Provenance of `database.url` must link to `database.host` and `database.port`, because changing either alters the resulting URL.
 
-### 4.4. Conversion và validation
+### 4.4. Conversion and Validation
 
-Giá trị từ file hoặc environment variable có thể bắt đầu dưới dạng text rồi được chuyển thành integer, duration, URI hoặc domain type. Cần lưu nguồn text, phép conversion và kết quả đã kiểm tra.
+Values from files or environment variables may start as text before converting to integers, durations, URIs, or domain types. Store the text origin, conversion operation, and validated result.
 
-### 4.5. Snapshot
+### 4.5. Snapshots
 
-Sau khi cấu hình được resolve và validate, hệ thống có thể tạo một immutable configuration snapshot. Snapshot là đơn vị quan trọng để liên kết runtime execution với đúng cấu hình đã dùng.
+Once resolved and validated, build an immutable configuration snapshot. Snapshots serve as the anchor tying runtime execution to the exact configuration used.
 
-## 5. Precedence và override trace
+## 5. Precedence and Override Traces
 
-### 5.1. Vì sao precedence phải rõ ràng?
+### 5.1. Why Precedence Must Be Explicit
 
-Một key có thể được khai báo nhiều lần. Nếu precedence không được xác định rõ, hai môi trường có thể chọn giá trị khác nhau do thứ tự nạp file, thứ tự iteration hoặc hành vi của thư viện.
+A key can be declared multiple times. If precedence is ambiguous, two environments can pick different values due to file load order, iteration order, or library behavior.
 
-Một chính sách ví dụ:
+An illustrative policy:
 
-| Thứ tự ưu tiên | Nguồn |
+| Priority | Source |
 |---:|---|
-| 1 - cao nhất | Command-line override |
+| 1 - highest | Command-line override |
 | 2 | Environment variable |
 | 3 | Remote environment configuration |
 | 4 | Environment-specific file |
 | 5 | Base configuration |
-| 6 - thấp nhất | Built-in default |
+| 6 - lowest | Built-in default |
 
-Đây chỉ là một ví dụ. Hệ thống cần công bố precedence thực tế và không nên để người dùng phải suy đoán.
+This is only an example. Systems must publish their real precedence rather than forcing users to guess.
 
-### 5.2. Override chain
+### 5.2. Override Chains
 
-Giả sử key database.poolSize có các khai báo:
+Suppose `database.poolSize` has declarations:
 
 ~~~yaml
 # defaults.yml
@@ -221,7 +221,7 @@ database:
 APP_DATABASE_POOLSIZE=40
 ~~~
 
-Override chain có thể được trình bày:
+The override chain can be displayed as:
 
 ~~~text
 database.poolSize
@@ -233,42 +233,42 @@ environment   40  APP_DATABASE_POOLSIZE
 effective     40  <- selected
 ~~~
 
-Người vận hành có thể thấy tất cả candidate và lý do environment variable thắng.
+Operators can inspect every candidate and understand why the environment variable won.
 
-### 5.3. Winner và shadowed values
+### 5.3. Winners and Shadowed Values
 
-Một provenance record nên phân biệt:
-- Selected source: nguồn thắng theo precedence.
-- Shadowed source: nguồn bị ghi đè.
-- Rejected source: nguồn không được dùng do sai kiểu, không hợp lệ hoặc không thuộc scope.
-- Fallback source: nguồn được dùng khi nguồn ưu tiên không có giá trị, nếu policy cho phép.
+A provenance record should distinguish:
+- Selected source: winning source per precedence.
+- Shadowed source: overridden source.
+- Rejected source: source unused due to wrong type, invalidity, or out-of-scope status.
+- Fallback source: source used when higher-priority sources lack a value, if allowed by policy.
 
-Không nên gộp mọi nguồn không thắng thành một loại, vì lý do không thắng khác nhau.
+Do not lump all non-winning sources into one bucket, as their reasons for losing differ.
 
-### 5.4. Null, absent và empty
+### 5.4. Null, Absent, and Empty
 
-Ba trạng thái có thể khác nhau:
-- Absent: key không được khai báo.
-- Null: key được khai báo với giá trị null.
-- Empty: key có giá trị rỗng như chuỗi rỗng hoặc collection rỗng.
+Three distinct states:
+- Absent: key is not declared.
+- Null: key is declared with `null`.
+- Empty: key holds an empty value like an empty string or empty collection.
 
-Một số resolver cho phép null ghi đè giá trị thấp hơn; hệ thống khác coi null là không có giá trị. Cần định nghĩa rõ để trace giải thích đúng.
+Some resolvers allow `null` to override lower layers; others treat `null` as no value. Define semantics clearly so traces explain outcomes accurately.
 
-### 5.5. Merge semantics
+### 5.5. Merge Semantics
 
-Không phải mọi cấu trúc đều dùng last-write-wins. Với map, list hoặc object, hệ thống có thể:
-- Replace toàn bộ.
-- Merge theo key.
-- Append list.
-- Merge sâu theo field.
-- Xóa key bằng tombstone.
-- Từ chối xung đột.
+Not every structure uses last-write-wins. For maps, lists, or objects, systems may:
+- Replace completely.
+- Merge by key.
+- Append lists.
+- Deep merge by field.
+- Delete keys via tombstones.
+- Reject conflicts.
 
-Traceability phải ghi loại phép merge và các nguồn đóng góp cho từng field. Nếu chỉ lưu một source cho cả object, thông tin nguồn gốc của từng thuộc tính sẽ bị mất.
+Traceability must record the merge operation and contributing sources per field. Keeping only a single source for an entire object loses per-attribute lineage.
 
-## 6. Provenance record
+## 6. Provenance Records
 
-Một provenance record mô tả cách một giá trị được tạo ra. Ví dụ schema khái niệm:
+A provenance record describes how a value was constructed. Conceptual schema example:
 
 ~~~json
 {
@@ -299,9 +299,9 @@ Một provenance record mô tả cách một giá trị được tạo ra. Ví d
 }
 ~~~
 
-Schema thực tế có thể khác, nhưng nên lưu được các nhóm thông tin sau.
+Actual schemas vary, though they should capture the following metadata groups.
 
-### 6.1. Key identity
+### 6.1. Key Identity
 
 - Stable key ID.
 - Canonical key path.
@@ -310,18 +310,18 @@ Schema thực tế có thể khác, nhưng nên lưu được các nhóm thông 
 - Data type.
 - Schema version.
 
-### 6.2. Source metadata
+### 6.2. Source Metadata
 
 - Source ID.
 - Source type.
-- Source URI hoặc resource name.
+- Source URI or resource name.
 - Source revision.
 - Environment/tenant.
-- Actor hoặc service identity.
+- Actor or service identity.
 - Source location.
-- Timestamp nạp.
+- Load timestamp.
 
-### 6.3. Resolution metadata
+### 6.3. Resolution Metadata
 
 - Precedence rank.
 - Merge operation.
@@ -331,33 +331,33 @@ Schema thực tế có thể khác, nhưng nên lưu được các nhóm thông 
 - Validation result.
 - Resolver version.
 
-### 6.4. Lineage metadata
+### 6.4. Lineage Metadata
 
 - Parent configuration keys.
-- Expression hoặc interpolation node.
+- Expression or interpolation nodes.
 - Dependency edges.
 - Transformation steps.
 - Snapshot ID.
 - Runtime consumer references.
 
-### 6.5. Value representation
+### 6.5. Value Representation
 
-Giá trị có thể được lưu trực tiếp nếu không nhạy cảm. Với secret hoặc dữ liệu hạn chế, provenance nên lưu reference, fingerprint hoặc trạng thái thay vì raw value.
+Values can be stored directly when non-sensitive. For secrets or restricted data, provenance should store references, fingerprints, or status instead of raw values.
 
-## 7. Source location và truy ngược về khai báo
+## 7. Source Locations and Tracing Back to Declarations
 
-Traceability hữu ích khi người dùng có thể nhảy từ một effective key về nơi khai báo.
+Traceability shines when users can jump from an effective key straight to its declaration.
 
-Một source location có thể chứa:
-- URI hoặc path.
-- Start line và column.
-- End line và column.
+A source location may carry:
+- URI or path.
+- Start line and column.
+- End line and column.
 - Document version.
-- Module hoặc package.
+- Module or package.
 - Source kind.
-- Generated/source mapping nếu có.
+- Generated/source mapping if applicable.
 
-Ví dụ:
+For example:
 
 ~~~text
 database.poolSize
@@ -368,59 +368,59 @@ database.poolSize
     production.yml:2
 ~~~
 
-Với file cấu hình DSL, editor có thể mở đúng file và highlight range của key hoặc value.
+For DSL config files, editors can open the exact file and highlight the key or value range.
 
-### 7.1. Includes và imports
+### 7.1. Includes and Imports
 
-Một file có thể include file khác:
+One file can include others:
 
 ~~~text
 include "common.dsl"
 include "environment/production.dsl"
 ~~~
 
-Nếu giá trị đến từ file được include, trace cần giữ cả:
-- Vị trí include trong file cha.
-- Vị trí khai báo trong file con.
-- Đường dẫn include chain.
-- Phiên bản hoặc revision của file con.
+When a value comes from an included file, traces should preserve:
+- Include site in the parent file.
+- Declaration location in the child file.
+- Full include chain path.
+- Version or revision of the child file.
 
-Điều này giúp giải thích vì sao một file xuất hiện trong effective configuration dù người vận hành không mở nó trực tiếp.
+This explains why a file contributes to effective configuration even if operators never opened it directly.
 
-### 7.2. Generated configuration
+### 7.2. Generated Configuration
 
-Một tool có thể sinh file cấu hình từ template hoặc model. Khi đó, source location ở generated file chưa đủ. Cần source map liên kết generated range về template, model element hoặc generator input.
+Tools may generate configuration files from templates or models. In that case, pointing only to the generated file is insufficient. Maintain source maps linking generated ranges back to templates, model elements, or generator inputs.
 
-### 7.3. Remote source
+### 7.3. Remote Sources
 
-Remote configuration có thể không có line/column. Có thể dùng:
-- Resource key.
-- Document ID.
-- Revision hoặc ETag.
-- JSON pointer hoặc field path.
-- API endpoint/service identity.
+Remote configuration may lack line/column positions. Use:
+- Resource keys.
+- Document IDs.
+- Revisions or ETags.
+- JSON pointers or field paths.
+- API endpoint/service identities.
 
-Traceability không nên giả định mọi nguồn đều là file trên filesystem.
+Traceability must never assume every source is a local file on a filesystem.
 
-## 8. Truy vết giá trị dẫn xuất và interpolation
+## 8. Tracing Derived Values and Interpolation
 
-### 8.1. Derived values
+### 8.1. Derived Values
 
-Một giá trị có thể được tính từ nhiều key:
+A value can be computed from multiple keys:
 
 ~~~text
 service.url = "https://" + service.host + ":" + service.port
 ~~~
 
-Nếu service.url sai, người vận hành cần biết:
-- Biểu thức nào tạo ra nó.
-- service.host và service.port lấy từ đâu.
-- Conversion hoặc normalization nào đã chạy.
-- Phần nào của biểu thức gây lỗi.
+If `service.url` is wrong, operators need to know:
+- Which expression produced it.
+- Where `service.host` and `service.port` came from.
+- Which conversions or normalizations ran.
+- Which part of the expression caused the error.
 
-### 8.2. Dependency graph
+### 8.2. Dependency Graphs
 
-Có thể biểu diễn quan hệ:
+Relationships can be modeled as a graph:
 
 ~~~text
 service.host --------+
@@ -433,29 +433,29 @@ tls.enabled --------> service.scheme
 service.scheme ------> service.url
 ~~~
 
-Graph cho phép:
-- Truy ngược từ output đến input.
-- Truy xuôi từ key thay đổi đến các key bị ảnh hưởng.
-- Phát hiện dependency cycle.
-- Tính lại phần cấu hình cần thiết.
-- Giải thích tác động của một override.
+The graph enables:
+- Backward tracing from output to inputs.
+- Forward tracing from changed keys to affected keys.
+- Dependency cycle detection.
+- Incremental recomputation of affected config portions.
+- Explaining the impact of an override.
 
-### 8.3. Dependency edge
+### 8.3. Dependency Edges
 
-Một edge có thể chứa:
+An edge can carry:
 - Source key ID.
 - Target key ID.
-- Expression node hoặc source range.
+- Expression node or source range.
 - Dependency type.
 - Transformation step.
 - Evaluation order.
-- Whether dependency is conditional.
+- Whether the dependency is conditional.
 
-Dependency có điều kiện cần được biểu diễn nếu chỉ một nhánh expression được đánh giá trong một context.
+Conditional dependencies must be modeled when only one expression branch evaluates in a given context.
 
-### 8.4. Cycle detection
+### 8.4. Cycle Detection
 
-Ví dụ:
+For example:
 
 ~~~text
 service.a = service.b + 1
@@ -463,31 +463,31 @@ service.b = service.c + 1
 service.c = service.a + 1
 ~~~
 
-Đây là dependency cycle nếu DSL không định nghĩa semantics đặc biệt cho vòng lặp. Resolver nên phát diagnostic có đường đi cycle:
+This forms a dependency cycle unless the DSL defines special loop semantics. The resolver should emit a diagnostic displaying the cycle path:
 
 ~~~text
 service.a -> service.b -> service.c -> service.a
 ~~~
 
-Diagnostic nên trỏ về các source ranges tạo cạnh, không chỉ báo chung là circular reference.
+Diagnostics should point to the source ranges forming the edges rather than merely reporting a generic circular reference.
 
-### 8.5. Evaluation trace
+### 8.5. Evaluation Traces
 
-Với expression phức tạp, có thể lưu trace các bước:
-1. Resolve service.host.
-2. Resolve service.port.
-3. Convert port thành integer.
+For complex expressions, step traces can be stored:
+1. Resolve `service.host`.
+2. Resolve `service.port`.
+3. Convert port to integer.
 4. Evaluate concatenation.
 5. Validate URL.
-6. Gán service.url.
+6. Assign `service.url`.
 
-Trace này giúp phân biệt lỗi nguồn dữ liệu với lỗi biểu thức hoặc conversion.
+This trace separates data-source errors from expression or conversion errors.
 
-## 9. Explain Effective Configuration
+## 9. Explaining Effective Configuration
 
-Một chức năng quan trọng là cho phép truy vấn vì sao key có giá trị hiện tại.
+A key capability is querying why a key holds its current value.
 
-Ví dụ output:
+Example output:
 
 ~~~text
 Key: http.requestTimeout
@@ -509,41 +509,41 @@ Consumers:
   - ApiGateway
 ~~~
 
-### 9.1. Explain theo key
+### 9.1. Explain by Key
 
-API hoặc CLI có thể nhận key path và trả:
-- Effective value hoặc redacted state.
+An API or CLI can take a key path and return:
+- Effective value or redacted status.
 - Selected source.
-- Các override trước đó.
+- Previous overridden candidates.
 - Merge/precedence policy.
 - Dependency parents.
 - Consumer list.
 - Snapshot version.
 - Validation status.
 
-### 9.2. Explain theo source
+### 9.2. Explain by Source
 
-Người dùng cũng có thể chọn một dòng khai báo và hỏi:
-- Giá trị này có đang được dùng không?
-- Nó bị nguồn nào ghi đè?
-- Những key nào phụ thuộc vào nó?
-- Nó có được nạp vào runtime nào?
+Users can also point to a source line and ask:
+- Is this value actually being used?
+- Which source overrode it?
+- Which keys depend on it?
+- Which runtimes loaded it?
 
-Đây là góc nhìn ngược của truy vết.
+This provides the reverse perspective of traceability.
 
-### 9.3. Explain theo consumer
+### 9.3. Explain by Consumer
 
-Khi một service có cấu hình sai, có thể xem tất cả key mà consumer đọc và nguồn tạo ra từng giá trị. Điều này giúp tránh phải tìm từng key trong nhiều file.
+When a service is misconfigured, operators can inspect every key read by that consumer and the sources behind each value, avoiding manual searches across multiple files.
 
-### 9.4. Output phải thể hiện độ đầy đủ
+### 9.4. Outputs Must Indicate Completeness
 
-Nếu một source không được index hoặc một remote revision không truy cập được, Explain API phải đánh dấu provenance incomplete. Không nên trình bày một phần dữ liệu như thể đã truy vết đầy đủ.
+If a source was not indexed or a remote revision was unreachable, the Explain API must mark provenance `incomplete`. Never present partial data as a complete trace.
 
-## 10. Runtime lineage: từ cấu hình đến hành vi
+## 10. Runtime Lineage: From Configuration to Behavior
 
-Traceability không dừng ở thời điểm parse hoặc resolve. Một giá trị hiệu lực cần được liên kết với runtime component đã nhận nó.
+Traceability does not stop at parse or resolution time. Effective values must link to the runtime components that received them.
 
-Ví dụ:
+For example:
 
 ~~~text
 production.dsl
@@ -567,28 +567,28 @@ Configuration snapshot 42
              Checkout service
 ~~~
 
-Runtime lineage có thể ghi:
+Runtime lineage can record:
 - Snapshot ID.
 - Service/instance ID.
 - Consumer ID.
 - Key ID.
-- Thời điểm apply.
+- Apply timestamp.
 - Apply result.
 - Component version.
 - Reload generation.
-- Request hoặc execution correlation ID nếu cần.
+- Request or execution correlation ID if needed.
 
-### 10.1. Config snapshot ID
+### 10.1. Config Snapshot IDs
 
-Mỗi lần cấu hình được resolve và publish nên có snapshot ID hoặc revision ổn định. Runtime component có thể ghi nhận snapshot đã nhận.
+Every resolved and published configuration should receive a stable snapshot ID or revision. Runtime components record the snapshot they adopted.
 
-Khi sự cố xảy ra, operator có thể xác định instance đang dùng snapshot nào thay vì chỉ xem file cấu hình mới nhất trên repository.
+During an incident, operators can verify which snapshot each live instance runs rather than checking only the latest commit in a repository.
 
-### 10.2. Consumer registry
+### 10.2. Consumer Registries
 
-Consumer registry mô tả thành phần nào đăng ký sử dụng key nào. Có thể được khai báo tĩnh qua schema hoặc ghi nhận khi component bind configuration.
+A consumer registry declares which components consume which keys. It can be declared statically in schemas or recorded dynamically when components bind configuration.
 
-Ví dụ:
+For example:
 
 ~~~text
 HttpClient
@@ -602,25 +602,25 @@ DatabasePool
     database.connectionTimeout
 ~~~
 
-Registry giúp đánh giá blast radius trước khi thay đổi key.
+Registries help estimate blast radius before changing a key.
 
-### 10.3. Actual usage
+### 10.3. Actual Usage
 
-Một key có thể được nạp nhưng không được đọc trong runtime. Cần phân biệt:
-- Declared: có trong source.
-- Resolved: có effective value.
-- Delivered: được gửi đến consumer.
-- Read: consumer thực sự đọc.
-- Applied: component áp dụng thành công.
-- Observed: có bằng chứng hành vi tương ứng.
+A loaded key is not necessarily read at runtime. Distinguish:
+- Declared: present in source.
+- Resolved: has an effective value.
+- Delivered: sent to a consumer.
+- Read: actually accessed by the consumer.
+- Applied: successfully applied by the component.
+- Observed: behavioral evidence confirms effect.
 
-Những trạng thái này không thể thay thế cho nhau. Ví dụ, một feature flag có thể được nạp nhưng không có request nào đi qua nhánh feature đó.
+These states are not interchangeable. For example, a feature flag may be loaded yet never hit if no request exercises that code path.
 
-## 11. Change history và audit trail
+## 11. Change History and Audit Trails
 
-### 11.1. Change event
+### 11.1. Change Events
 
-Một thay đổi cấu hình quan trọng có thể được ghi thành event:
+Significant configuration changes can be emitted as structured events:
 
 ~~~json
 {
@@ -635,63 +635,63 @@ Một thay đổi cấu hình quan trọng có thể được ghi thành event:
 }
 ~~~
 
-Với secret, không ghi oldValue hoặc newValue dạng raw. Có thể lưu fingerprint hoặc chỉ ghi rằng reference/version đã thay đổi.
+For secrets, never log raw `oldValue` or `newValue`. Store fingerprints or log only that the reference/version changed.
 
-### 11.2. Actor và approval
+### 11.2. Actors and Approvals
 
-Audit record có thể gồm:
-- Actor ID hoặc service identity.
-- Vai trò/quyền tại thời điểm thay đổi.
-- Change request hoặc ticket reference.
+Audit records can include:
+- Actor ID or service identity.
+- Roles/permissions at the time of change.
+- Change request or ticket reference.
 - Reviewer/approver.
-- Lý do thay đổi.
+- Rationale for change.
 - Source channel.
 - Timestamp.
-- Revision trước và sau.
+- Previous and new revisions.
 
-### 11.3. Append-only history
+### 11.3. Append-Only History
 
-Nếu cần audit đáng tin cậy, lịch sử nên được lưu theo cách chống sửa/xóa trái phép, chẳng hạn append-only storage hoặc integrity checks. Một bảng log có thể chỉnh sửa bởi admin không tự động trở thành audit trail.
+For trustworthy auditing, store history with tamper resistance—such as append-only storage or integrity checks. A log table editable by any admin does not automatically qualify as an audit trail.
 
-### 11.4. Change correlation
+### 11.4. Change Correlation
 
-Một thay đổi có thể ảnh hưởng nhiều key hoặc nhiều service. Nên có change ID để liên kết:
-- Commit hoặc configuration revision.
-- Snapshot mới.
+One change can span multiple keys or services. Use a change ID to link:
+- Commit or configuration revision.
+- New snapshot.
 - Rollout operation.
 - Instance acknowledgements.
-- Alert hoặc incident phát sinh sau thay đổi.
+- Alerts or incidents arising after the change.
 
-### 11.5. Ai thay đổi và nguồn nào thắng?
+### 11.5. Who Changed It vs. Which Source Won?
 
-Audit trả lời ai đã thay đổi dữ liệu. Provenance trả lời nguồn nào tạo ra effective value. Hai thông tin cần liên kết nhưng không nên nhập làm một. Một environment variable có thể ghi đè file mà không có người sửa file tại thời điểm runtime; actor của lần deploy và actor sửa file có thể khác nhau.
+Auditing answers who changed data. Provenance answers which source yielded the effective value. Keep them linked without conflating them—an environment variable may override a file at runtime without anyone editing the file; the deployer actor and file author may be different people.
 
-## 12. Truy vết secrets và dữ liệu nhạy cảm
+## 12. Tracing Secrets and Sensitive Data
 
-Cấu hình thường chứa password, API token, certificate, private key hoặc connection string. Traceability không được biến thành kênh làm lộ secret.
+Configurations routinely reference passwords, API tokens, certificates, private keys, or connection strings. Traceability must never turn into a secret leak vector.
 
-### 12.1. Secret reference
+### 12.1. Secret References
 
-Thay vì lưu secret trực tiếp:
+Instead of storing secrets directly:
 
 ~~~text
 database.password = secret("vault/prod/database-password")
 ~~~
 
-Provenance có thể lưu:
+Provenance can record:
 - Secret provider.
-- Secret path hoặc resource ID.
-- Version ID nếu provider hỗ trợ.
-- Thời điểm resolve.
-- Consumer nhận secret.
-- Kết quả fetch/rotation.
-- Fingerprint không thể đảo ngược nếu cần so sánh thay đổi.
+- Secret path or resource ID.
+- Version ID if supported by provider.
+- Resolution timestamp.
+- Consuming component.
+- Fetch/rotation outcome.
+- Non-reversible fingerprint if change tracking is needed.
 
-Không lưu secret raw vào provenance, logs, diagnostics hoặc Explain API.
+Never write raw secrets into provenance, logs, diagnostics, or Explain API responses.
 
 ### 12.2. Redaction
 
-Explain API có thể trả:
+The Explain API can return:
 
 ~~~text
 database.password
@@ -702,79 +702,79 @@ database.password
   consumer: DatabasePool
 ~~~
 
-Người dùng có quyền xem provenance không nhất thiết có quyền đọc secret.
+Users authorized to view provenance do not automatically hold permission to read secret values.
 
 ### 12.3. Fingerprints
 
-Nếu cần biết secret có thay đổi hay không, có thể dùng fingerprint an toàn theo chính sách bảo mật, hoặc provider version ID. Không dùng hash yếu của secret ngắn nếu có nguy cơ dò từ điển.
+To check whether a secret changed, use a security-approved cryptographic fingerprint or provider version ID. Avoid weak unsalted hashes of short secrets vulnerable to dictionary attacks.
 
-### 12.4. Access control
+### 12.4. Access Control
 
-Phân quyền theo hành động:
-- Xem key name.
-- Xem source path.
-- Xem secret metadata.
-- Resolve secret.
-- Xem giá trị raw (nếu có quy trình đặc biệt).
-- Thay đổi reference hoặc rotation policy.
+Authorize per action:
+- View key names.
+- View source paths.
+- View secret metadata.
+- Resolve secrets.
+- View raw values (only under exceptional controlled workflows).
+- Modify references or rotation policies.
 
-Mọi thao tác đặc quyền cần audit riêng.
+Audit every privileged access separately.
 
-## 13. Reproducibility và configuration snapshot
+## 13. Reproducibility and Configuration Snapshots
 
-Để tái lập một lần chạy cũ, cần biết chính xác cấu hình nào đã được dùng.
+Reproducing a past run requires knowing the exact configuration used.
 
-Một snapshot có thể chứa:
+A snapshot can contain:
 - Snapshot ID.
 - Effective configuration schema.
 - Non-secret effective values.
-- Secret references và version IDs.
+- Secret references and version IDs.
 - Source revisions.
 - Resolver/merge policy version.
 - DSL grammar/schema version.
 - Application build/version.
 - Environment identity.
 - Timestamp.
-- Provenance graph hoặc digest của graph.
+- Provenance graph or graph digest.
 
-### 13.1. Immutable snapshot
+### 13.1. Immutable Snapshots
 
-Sau khi publish, snapshot nên bất biến. Nếu cấu hình thay đổi, tạo snapshot mới thay vì sửa nội dung snapshot cũ.
+Once published, snapshots should be immutable. When configuration changes, create a new snapshot instead of mutating an existing one.
 
-Điều này giúp liên kết request hoặc runtime instance với cấu hình chính xác tại thời điểm xử lý.
+This ties requests or runtime instances to exact configurations at execution time.
 
-### 13.2. Snapshot digest
+### 13.2. Snapshot Digests
 
-Có thể tạo digest từ canonical representation của snapshot. Digest giúp:
-- So sánh hai instance có dùng cùng config hay không.
-- Phát hiện drift.
-- Kiểm tra artifact đã được truyền nguyên vẹn.
-- Liên kết config với deployment manifest.
+Compute a digest from a canonical snapshot representation to:
+- Check whether two instances run identical configurations.
+- Detect drift.
+- Verify artifact integrity in transit.
+- Link configurations to deployment manifests.
 
-Secret raw không nên được đưa trực tiếp vào digest representation có thể công khai. Dùng version reference hoặc một cơ chế fingerprint được thiết kế cho secrets.
+Never feed raw secrets directly into publicly readable digests. Use version references or a secret-safe fingerprinting mechanism.
 
-### 13.3. Reproduce và external dependencies
+### 13.3. Reproducibility and External Dependencies
 
-Cùng một snapshot chưa chắc tạo cùng hành vi nếu chương trình phụ thuộc:
-- Remote service response.
-- Current time.
-- Feature flag từ nguồn khác.
-- Secret đã rotation nhưng không pin version.
+Identical snapshots do not guarantee identical behavior if execution depends on:
+- Remote service responses.
+- Current clock time.
+- External feature flags.
+- Rotated secrets without pinned versions.
 - Runtime version.
-- Environment variable chưa được ghi nhận.
-- External schema hoặc database state.
+- Unrecorded environment variables.
+- External schemas or database state.
 
-Cần lưu dependency version hoặc reference phù hợp để biết mức độ có thể tái lập.
+Record appropriate dependency versions or references to clarify the degree of reproducibility.
 
-### 13.4. Snapshot completeness
+### 13.4. Snapshot Completeness
 
-Một snapshot cần ghi trạng thái đầy đủ/incomplete. Nếu remote source không trả revision hoặc secret provider không hỗ trợ pin version, khả năng tái lập bị giới hạn và cần thể hiện rõ.
+Snapshots should mark completeness status. If a remote source omitted revisions or a secret provider lacks version pinning, reproducibility is partial and must be flagged clearly.
 
-## 14. Drift detection giữa môi trường
+## 14. Drift Detection Across Environments
 
-Traceability giúp so sánh cấu hình giữa development, staging và production.
+Traceability makes comparing configurations across `development`, `staging`, and `production` straightforward.
 
-Ví dụ:
+For example:
 
 | Key | Development | Staging | Production |
 |---|---:|---:|---:|
@@ -782,40 +782,40 @@ Ví dụ:
 | http.requestTimeout | 3s | 5s | 8s |
 | feature.checkoutV2 | false | true | true |
 
-Một số khác biệt là có chủ ý. Drift detection cần phân biệt:
-- Expected environment override.
-- Unreviewed manual change.
-- Missing key.
-- Unexpected source.
-- Different schema version.
-- Different secret reference/version.
-- Different effective value.
+Some differences are intentional. Drift detection must distinguish:
+- Expected environment overrides.
+- Unreviewed manual edits.
+- Missing keys.
+- Unexpected sources.
+- Schema version mismatches.
+- Secret reference/version mismatches.
+- Effective value mismatches.
 
-### 14.1. Compare source và effective value
+### 14.1. Comparing Sources vs. Effective Values
 
-So sánh file cấu hình không đủ vì environment variable hoặc remote source có thể ghi đè file. Nên so sánh cả:
+Comparing raw config files alone is insufficient because environment variables or remote sources can override files. Compare:
 - Source declarations.
 - Effective values.
-- Provenance chain.
-- Snapshot version.
-- Consumer application state.
+- Provenance chains.
+- Snapshot versions.
+- Consumer application states.
 
-### 14.2. Policy-based drift
+### 14.2. Policy-Based Drift
 
-Có thể định nghĩa policy:
-- Key bắt buộc giống nhau giữa staging và production.
-- Key được phép khác theo environment.
-- Key không được phép đến từ command line trong production.
-- Secret reference phải thuộc đúng vault path.
-- Một số security settings phải có giá trị tối thiểu.
+Policies can enforce rules such as:
+- Keys required to match between staging and production.
+- Keys allowed to vary by environment.
+- Keys forbidden from being supplied via command line in production.
+- Secret references restricted to matching vault paths.
+- Security settings meeting minimum bounds.
 
-Policy violation nên có diagnostic chỉ rõ key, source và environment.
+Policy violations should emit diagnostics citing the key, source, and environment.
 
-## 15. Dependency impact và change analysis
+## 15. Dependency Impact and Change Analysis
 
-Khi một key thay đổi, hệ thống cần xác định các giá trị dẫn xuất và consumer có thể bị ảnh hưởng.
+When a key changes, the system must identify affected derived values and consumers.
 
-Ví dụ:
+For example:
 
 ~~~text
 database.host
@@ -832,34 +832,34 @@ database.poolSize
 DatabasePool
 ~~~
 
-Thay database.host có thể ảnh hưởng database.url và DatabasePool. Thay database.poolSize ảnh hưởng DatabasePool nhưng không nhất thiết ảnh hưởng database.url.
+Changing `database.host` affects `database.url` and `DatabasePool`. Changing `database.poolSize` affects `DatabasePool` without necessarily affecting `database.url`.
 
-### 15.1. Forward impact query
+### 15.1. Forward Impact Queries
 
-Truy vấn từ key thay đổi theo chiều downstream:
+Traverse downstream from a modified key:
 - Derived keys.
 - Validation rules.
 - Consumers.
-- Services hoặc instances.
-- Feature branches hoặc workflow components.
+- Services or instances.
+- Feature branches or workflow components.
 
-### 15.2. Reverse dependency query
+### 15.2. Reverse Dependency Queries
 
-Truy vấn từ consumer về upstream:
-- Consumer đang dùng key nào?
-- Key đó được tính từ những key nào?
-- Những source nào đóng góp?
-- Có secret reference nào liên quan?
+Traverse upstream from a consumer:
+- Which keys does the consumer use?
+- From which upstream keys are those values derived?
+- Which sources contributed?
+- Which secret references are involved?
 
-### 15.3. Impact confidence
+### 15.3. Impact Confidence
 
-Dependency graph có thể không đầy đủ nếu code đọc cấu hình động bằng string key hoặc reflection. Hệ thống nên đánh dấu dependency được khai báo tĩnh, quan sát runtime hoặc suy đoán, thay vì tuyên bố mọi impact đều chính xác tuyệt đối.
+Dependency graphs can be incomplete if code accesses keys dynamically via strings or reflection. Tag edges as statically declared, runtime-observed, or inferred rather than claiming 100% precision.
 
-## 16. Dynamic configuration và reload trace
+## 16. Dynamic Configuration and Reload Traces
 
-Một số ứng dụng có thể thay cấu hình mà không restart.
+Some applications update configuration without restarting.
 
-Quy trình reload:
+Reload workflow:
 
 ~~~text
 New source revision
@@ -886,78 +886,78 @@ Collect apply acknowledgements
 Mark rollout state
 ~~~
 
-### 16.1. Candidate và active snapshot
+### 16.1. Candidate vs. Active Snapshots
 
-Candidate snapshot là cấu hình đang được kiểm tra. Active snapshot là cấu hình runtime đang sử dụng. Không nên coi candidate đã thành active trước khi validation và publish thành công.
+The candidate snapshot is currently under validation. The active snapshot is currently serving runtime traffic. Never promote a candidate to active before validation and publication succeed.
 
-### 16.2. Consumer acknowledgement
+### 16.2. Consumer Acknowledgements
 
-Consumer có thể:
-- Applied: đã áp dụng.
-- Rejected: không thể áp dụng.
-- Pending: chưa phản hồi.
-- Restart required: cần restart.
-- Partially applied: chỉ áp dụng một phần.
+Consumers can report:
+- Applied: successfully adopted.
+- Rejected: failed to apply.
+- Pending: not yet acknowledged.
+- Restart required: process restart needed.
+- Partially applied: only subset applied.
 
-Traceability cần ghi trạng thái từng consumer, không chỉ ghi rằng configuration service đã publish.
+Traceability must record status per consumer, not merely that the config service published.
 
-### 16.3. Mixed-version window
+### 16.3. Mixed-Version Windows
 
-Trong quá trình rollout, một số instance có thể dùng snapshot mới và một số vẫn dùng snapshot cũ. Điều này cần được thể hiện qua instance ID và snapshot ID để điều tra hành vi không đồng nhất.
+During rollout, some instances may run the new snapshot while others still run the old one. Track instance ID alongside snapshot ID to diagnose inconsistent behavior.
 
-### 16.4. Atomic reload
+### 16.4. Atomic Reloads
 
-Nếu nhiều key phụ thuộc lẫn nhau, cập nhật từng key riêng lẻ có thể tạo trạng thái trung gian không hợp lệ. Có thể publish toàn snapshot atomically hoặc dùng transaction/config generation để consumer chỉ nhìn thấy một version hoàn chỉnh.
+When multiple keys depend on each other, updating keys individually can produce invalid intermediate states. Publish whole snapshots atomically or use config generations so consumers observe complete consistent versions.
 
-## 17. Rollback và phục hồi
+## 17. Rollbacks and Recovery
 
-Rollback là chuyển runtime về một snapshot đã biết là hợp lệ. Traceability giúp xác định:
-- Snapshot nào trước đó đang hoạt động.
-- Thay đổi nào gây sự cố.
-- Key nào khác nhau.
-- Consumer nào đã nhận version mới.
-- Instance nào đã rollback thành công.
+Rollback transitions the runtime back to a known-good snapshot. Traceability helps identify:
+- Which previous snapshot was active.
+- Which change caused the incident.
+- Which keys differed.
+- Which consumers adopted the broken version.
+- Which instances completed rollback.
 
-Một quy trình rollback:
+A rollback workflow:
 
-1. Chọn snapshot cũ đã được xác minh.
-2. Kiểm tra compatibility với application version hiện tại.
-3. Publish rollback revision mới tham chiếu snapshot cũ.
-4. Thông báo consumer.
-5. Thu thập acknowledgement.
-6. Xác nhận instance đang dùng đúng snapshot.
-7. Ghi audit event và incident/change correlation.
+1. Select a verified prior snapshot.
+2. Check compatibility with the running application version.
+3. Publish a new rollback revision pointing to the old snapshot.
+4. Notify consumers.
+5. Collect acknowledgements.
+6. Confirm instances run the target snapshot.
+7. Record audit events and incident/change correlations.
 
-Không nên xóa lịch sử snapshot mới khi rollback. Snapshot gây lỗi vẫn cần được giữ để điều tra.
+Never delete the faulty snapshot's history during rollback—keep it for post-incident investigation.
 
-## 18. Diagnostics và cảnh báo provenance
+## 18. Provenance Diagnostics and Warnings
 
-Một cấu hình có thể có giá trị hợp lệ về kiểu nhưng provenance không phù hợp policy.
+A configuration may hold valid types yet violate policy via its provenance.
 
-Ví dụ:
-- Production key bị ghi đè bởi command-line argument không được phép.
-- Secret đến từ vault path sai môi trường.
-- Key quan trọng chỉ có built-in default.
-- Hai source cùng precedence tạo xung đột.
-- Derived value phụ thuộc vào một key chưa được resolve.
-- Source remote không có revision để tái lập.
-- File include nằm ngoài workspace được phép.
+Examples:
+- Production key overridden by an unauthorized command-line argument.
+- Secret loaded from an environment-mismatched vault path.
+- Critical key relying solely on a built-in default.
+- Two equal-precedence sources conflicting.
+- Derived value depending on an unresolved key.
+- Remote source lacking a reproducible revision.
+- Included file escaping the permitted workspace.
 
-Diagnostic nên chứa:
-- Key ID và path.
-- Source hoặc source chain.
+Diagnostics should report:
+- Key ID and path.
+- Source or source chain.
 - Source location.
 - Environment/tenant.
-- Policy bị vi phạm.
+- Violated policy.
 - Severity.
-- Gợi ý khắc phục.
-- Snapshot hoặc revision liên quan.
+- Fix suggestion.
+- Relevant snapshot or revision.
 
-Không nên chỉ đưa ra thông báo “invalid provenance” mà không giải thích nguồn nào và policy nào gây lỗi.
+Never emit vague `"invalid provenance"` errors without stating which source and which policy caused the failure.
 
-## 19. Kiến trúc traceability service
+## 19. Traceability Service Architecture
 
-Một kiến trúc khái niệm:
+Conceptual architecture:
 
 ~~~text
 Configuration Sources
@@ -990,25 +990,25 @@ Runtime Distribution
 Traceability API / CLI / UI
 ~~~
 
-Các thành phần:
+Components:
 
-- **Source loader:** nạp file, environment, remote config và secret references.
-- **Parser:** chuyển DSL thành configuration model.
-- **Resolver:** áp dụng precedence, merge và interpolation.
-- **Provenance collector:** ghi nguồn gốc và các bước biến đổi.
-- **Dependency graph:** lưu quan hệ giữa các key.
-- **Validator:** kiểm tra schema và policy.
-- **Snapshot manager:** tạo, version và publish snapshot.
-- **Provenance store:** lưu lineage để truy vấn.
-- **Audit store:** lưu thay đổi và actor.
-- **Consumer registry:** liên kết key với runtime components.
-- **Traceability API:** cung cấp explain, impact, history và compare.
+- **Source loader:** reads files, environment, remote configs, and secret references.
+- **Parser:** converts DSL into a configuration model.
+- **Resolver:** applies precedence, merging, and interpolation.
+- **Provenance collector:** records origins and transformation steps.
+- **Dependency graph:** stores relationships between keys.
+- **Validator:** enforces schemas and policies.
+- **Snapshot manager:** builds, versions, and publishes snapshots.
+- **Provenance store:** persists lineage for queries.
+- **Audit store:** records changes and actors.
+- **Consumer registry:** links keys to runtime components.
+- **Traceability API:** exposes explain, impact, history, and compare queries.
 
-Các thành phần có thể nằm trong một process hoặc được triển khai thành service. Điều quan trọng là provenance được tạo ngay trong resolver, thay vì cố suy ra sau khi giá trị đã bị flatten.
+Components may live inside one process or run as services. Crucially, capture provenance directly inside the resolver rather than trying to reconstruct it after values are flattened.
 
-## 20. API và truy vấn traceability
+## 20. Traceability API and Queries
 
-Một API khái niệm:
+Conceptual API:
 
 ~~~java
 interface ConfigurationTraceability {
@@ -1039,137 +1039,136 @@ interface ConfigurationTraceability {
 }
 ~~~
 
-Các thao tác thường hữu ích:
+Common useful operations:
 
-| Operation | Kết quả |
+| Operation | Output |
 |---|---|
-| Explain key | Nguồn và quá trình tạo effective value |
-| Find overrides | Các nguồn ghi đè và bị ghi đè |
-| Find dependencies | Các key upstream/downstream |
-| Find consumers | Component sử dụng key |
-| Compare snapshots | Khác biệt giữa hai version |
-| Change history | Lịch sử sửa đổi và actor |
-| Analyze impact | Phạm vi ảnh hưởng của thay đổi |
-| Verify runtime | Snapshot đã áp dụng trên từng instance |
+| Explain key | Origin and derivation steps of effective value |
+| Find overrides | Overriding and shadowed sources |
+| Find dependencies | Upstream/downstream keys |
+| Find consumers | Components using the key |
+| Compare snapshots | Differences across two versions |
+| Change history | Modification log and actors |
+| Analyze impact | Blast radius of a change |
+| Verify runtime | Active snapshot per instance |
 
-API cần hỗ trợ pagination, access control, version consistency và trạng thái incomplete.
+APIs should support pagination, access control, version consistency, and `incomplete` state indicators.
 
-## 21. Bảo mật và quyền riêng tư
+## 21. Security and Privacy
 
-Traceability có thể tiết lộ cấu trúc hạ tầng, tên service, đường dẫn file, deployment topology và secret references. Vì vậy, cần kiểm soát quyền ở mức key, source và consumer.
+Traceability can reveal infrastructure topology, service names, file paths, deployment setups, and secret references. Enforce access control at the key, source, and consumer levels.
 
-Các nguyên tắc:
-- Chỉ hiển thị metadata cần thiết cho vai trò hiện tại.
-- Không lưu secret raw trong provenance.
-- Không đưa token hoặc credential vào logs.
-- Tách quyền xem provenance khỏi quyền resolve secret.
-- Kiểm tra tenant boundary trong mọi truy vấn.
-- Giới hạn khả năng enumerate key và source.
-- Audit các thao tác truy vấn nhạy cảm nếu policy yêu cầu.
-- Bảo vệ provenance store và audit store khỏi sửa trái phép.
-- Mã hóa dữ liệu nhạy cảm khi lưu và truyền.
-- Giới hạn retention theo mục đích.
+Principles:
+- Expose only metadata needed for the caller's role.
+- Never store raw secrets in provenance.
+- Never log tokens or credentials.
+- Separate permission to view provenance from permission to resolve secrets.
+- Enforce tenant boundaries on every query.
+- Restrict arbitrary enumeration of keys and sources.
+- Audit sensitive queries when required by policy.
+- Protect provenance and audit stores against tampering.
+- Encrypt sensitive metadata at rest and in transit.
+- Enforce purpose-bound retention.
 
-Source path cũng có thể nhạy cảm. Một API chỉ cho xem effective value nhưng tiết lộ đường dẫn nội bộ hoặc tên secret có thể vẫn tạo rủi ro.
+Source paths themselves can be sensitive. An API showing only effective values while exposing internal filesystem paths or secret names can still create risk.
 
-## 22. Kiểm thử traceability
+## 22. Testing Traceability
 
-### 22.1. Precedence tests
+### 22.1. Precedence Tests
 
-Tạo nhiều nguồn cùng khai báo một key và xác nhận:
-- Source thắng đúng policy.
-- Các source bị ghi đè được lưu.
-- Precedence explanation chính xác.
-- Thứ tự nạp không làm thay đổi kết quả nếu policy không phụ thuộc thứ tự.
+Declare the same key across multiple sources and verify:
+- Winning source matches policy.
+- Overridden sources are recorded.
+- Precedence explanations are accurate.
+- Load order does not affect results when policy is order-independent.
 
-### 22.2. Merge tests
+### 22.2. Merge Tests
 
-Kiểm tra object, map, list, null, absent và tombstone theo semantics đã định nghĩa. Provenance phải ghi được nguồn đóng góp cho từng field sau merge.
+Test objects, maps, lists, `null`, `absent`, and tombstones under defined semantics. Provenance must capture contributing sources for every merged field.
 
-### 22.3. Interpolation tests
+### 22.3. Interpolation Tests
 
-Với derived key, xác nhận:
-- Dependency edges đúng.
-- Thay upstream key làm downstream được tính lại.
-- Cycle được phát hiện.
-- Source range của expression được lưu.
-- Conversion errors được gắn với đúng dependency.
+For derived keys, verify:
+- Dependency edges are accurate.
+- Changing upstream keys recomputes downstream values.
+- Cycles are detected.
+- Expression source ranges are retained.
+- Conversion errors point to the right dependency.
 
-### 22.4. Source mapping tests
+### 22.4. Source Mapping Tests
 
-Kiểm tra file path, line/column, include chain, JSON pointer và generated source mapping. Với file có Unicode, xác nhận range đúng theo encoding đã chọn.
+Verify file paths, line/column numbers, include chains, JSON pointers, and generated source maps. With Unicode files, confirm ranges match the chosen encoding.
 
-### 22.5. Snapshot tests
+### 22.5. Snapshot Tests
 
-Xác nhận snapshot bất biến, digest ổn định theo canonical representation và mỗi runtime consumer ghi nhận đúng snapshot ID.
+Confirm snapshots are immutable, digests remain stable across canonical representations, and every runtime consumer logs the right snapshot ID.
 
-### 22.6. Dynamic reload tests
+### 22.6. Dynamic Reload Tests
 
-Kiểm tra:
-- Candidate validation thất bại không thay active snapshot.
-- Consumer acknowledgement được ghi đúng.
-- Partial rollout được biểu diễn.
-- Rollback tạo event mới và giữ history cũ.
-- Không có consumer nhìn thấy snapshot nửa chừng.
+Verify:
+- Failed candidate validation leaves the active snapshot untouched.
+- Consumer acknowledgements are recorded properly.
+- Partial rollouts are represented accurately.
+- Rollbacks create new events while keeping old history.
+- No consumer observes a half-updated snapshot.
 
-### 22.7. Secret tests
+### 22.7. Secret Tests
 
-Xác nhận raw secret không xuất hiện trong:
-- Provenance API.
+Verify raw secrets never appear in:
+- Provenance APIs.
 - Logs.
 - Diagnostics.
-- Snapshot export.
-- Diff output.
+- Snapshot exports.
+- Diff outputs.
 - Error messages.
 
-### 22.8. Access control tests
+### 22.8. Access Control Tests
 
-Kiểm tra user không thể xem source, consumer hoặc provenance ngoài quyền, kể cả qua key path, search, compare hoặc impact analysis.
+Confirm unauthorized users cannot view out-of-scope sources, consumers, or provenance—even via key paths, search, diffing, or impact analysis.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-1. **Chỉ lưu effective value:** không thể biết giá trị đến từ đâu.
-2. **Chỉ lưu source thắng:** mất lịch sử các override bị che.
-3. **Không định nghĩa precedence:** kết quả phụ thuộc thứ tự nạp hoặc implementation.
-4. **Flatten object quá sớm:** mất provenance ở cấp field.
-5. **Không truy vết interpolation:** không giải thích được giá trị dẫn xuất.
-6. **Dùng line number làm source identity:** vị trí thay đổi làm lineage mất ổn định.
-7. **Không gắn snapshot ID:** không biết runtime đã dùng config version nào.
-8. **Nhầm published với applied:** service đã publish nhưng consumer có thể chưa nhận.
-9. **Không theo dõi consumer:** không đánh giá được blast radius.
-10. **Ghi raw secret:** biến traceability thành kênh rò rỉ credential.
-11. **Không lưu source revision:** không thể tái lập file hoặc remote config cũ.
-12. **Coi dependency graph là đầy đủ:** dynamic key access có thể không được phát hiện tĩnh.
-13. **Xóa snapshot khi rollback:** làm mất bằng chứng điều tra.
-14. **Trả kết quả partial như đầy đủ:** người dùng hiểu sai provenance.
-15. **Không audit actor và approval:** không xác định được trách nhiệm thay đổi.
+1. **Storing only effective values:** impossible to trace where values came from.
+2. **Storing only the winning source:** loses visibility into shadowed overrides.
+3. **Leaving precedence undefined:** outcomes depend on load order or implementation quirks.
+4. **Flattening objects too early:** loses field-level provenance.
+5. **Not tracing interpolation:** cannot explain derived values.
+6. **Using line numbers as source identity:** edits break lineage stability.
+7. **Omitting snapshot IDs:** impossible to know which config version a runtime instance used.
+8. **Conflating published with applied:** publishing does not guarantee consumers adopted the config.
+9. **Not tracking consumers:** impossible to estimate blast radius.
+10. **Logging raw secrets:** turns traceability into a credential leak vector.
+11. **Omitting source revisions:** impossible to replay historical files or remote configs.
+12. **Assuming the dependency graph is complete:** dynamic key lookups via strings or reflection escape static analysis.
+13. **Deleting snapshots on rollback:** destroys forensic evidence.
+14. **Returning partial results as complete:** misleads operators about provenance.
+15. **Skipping actor and approval audits:** obscures accountability for changes.
 
-## 24. Quy trình triển khai khả năng truy vết
+## 24. Process for Implementing Traceability
 
-Có thể triển khai theo các bước:
+Implementation can follow these steps:
 
-1. **Xác định câu hỏi cần trả lời:** tập trung vào nguồn gốc, override, dependency, consumer và lịch sử.
-2. **Định nghĩa configuration key identity:** stable ID, canonical path, namespace và type.
-3. **Chuẩn hóa source metadata:** file/resource ID, revision, environment, actor và source range.
-4. **Định nghĩa precedence và merge semantics:** xử lý rõ absent, null, empty và delete.
-5. **Tích hợp provenance vào resolver:** ghi selected, shadowed, rejected và fallback sources.
-6. **Theo dõi interpolation:** tạo dependency graph và evaluation trace.
-7. **Giữ source mapping:** liên kết effective key về khai báo và include chain.
-8. **Tạo immutable snapshot:** gắn revision, digest, resolver version và provenance graph.
-9. **Đăng ký runtime consumers:** ghi key nào được component nhận và áp dụng.
-10. **Xây Explain API:** hỗ trợ explain key, source, consumer và dependency.
-11. **Thiết kế audit:** actor, approval, change ID và append-only history nếu cần.
-12. **Bảo vệ secrets:** reference/version/fingerprint, redaction và access control.
-13. **Hỗ trợ compare và impact analysis:** so sánh snapshot và xác định downstream consumers.
-14. **Theo dõi reload và rollback:** candidate, active snapshot, acknowledgements và rollout state.
-15. **Kiểm thử:** precedence, merge, interpolation, source map, snapshots, secrets và quyền.
-16. **Đo vận hành:** storage growth, query latency, index freshness và provenance completeness.
+1. **Define target questions:** focus on origin, overrides, dependencies, consumers, and history.
+2. **Define configuration key identity:** stable IDs, canonical paths, namespaces, and types.
+3. **Standardize source metadata:** file/resource IDs, revisions, environments, actors, and source ranges.
+4. **Define precedence and merge semantics:** clarify `absent`, `null`, `empty`, and `delete`.
+5. **Integrate provenance into the resolver:** record selected, shadowed, rejected, and fallback sources.
+6. **Trace interpolation:** build dependency graphs and evaluation traces.
+7. **Preserve source mappings:** connect effective keys to declarations and include chains.
+8. **Build immutable snapshots:** attach revisions, digests, resolver versions, and provenance graphs.
+9. **Register runtime consumers:** record which keys components receive and apply.
+10. **Build an Explain API:** support explain by key, source, consumer, and dependency.
+11. **Design auditing:** actors, approvals, change IDs, and append-only history where needed.
+12. **Protect secrets:** references/versions/fingerprints, redaction, and access controls.
+13. **Support compare and impact analysis:** diff snapshots and identify downstream consumers.
+14. **Track reloads and rollbacks:** candidate vs. active snapshots, acknowledgements, and rollout state.
+15. **Test:** precedence, merges, interpolation, source maps, snapshots, secrets, and access controls.
+16. **Monitor operations:** storage growth, query latency, index freshness, and provenance completeness.
 
-Có thể bắt đầu bằng provenance cho từng key sau khi resolve, rồi mở rộng sang dependency graph và runtime consumer lineage. Tuy nhiên, source identity và snapshot version nên được thiết kế ngay từ đầu để tránh phải suy dựng lịch sử từ dữ liệu đã flatten.
+You can start with per-key provenance after resolution, then expand to dependency graphs and runtime consumer lineage. However, design source identities and snapshot versions from day one to avoid reconstructing history from flattened data later.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Khả năng truy vết trong DSL cấu hình cho biết một giá trị hiệu lực được hình thành từ nguồn nào, qua những override và phép biến đổi nào, được áp dụng vào snapshot nào và đang được component nào sử dụng. Provenance liên kết khai báo với effective value; dependency graph giải thích giá trị dẫn xuất; runtime lineage nối cấu hình với consumer; audit trail ghi lại actor và lịch sử thay đổi.
+Traceability in a configuration DSL reveals which sources formed an effective value, through which overrides and transformations it passed, which snapshot carried it, and which components currently consume it. Provenance links declarations to effective values; dependency graphs explain derived values; runtime lineage connects configuration to consumers; audit trails record actors and change history.
 
-Một hệ thống traceability đáng tin cậy cần stable key identity, source metadata, precedence và merge semantics rõ ràng, source locations, immutable snapshots, dependency tracking, consumer registry và API giải thích cấu hình. Secrets phải được bảo vệ, kết quả incomplete phải được đánh dấu và mọi lần reload/rollback cần có version cùng trạng thái áp dụng. Khi các lớp này được kết nối, đội phát triển có thể điều tra cấu hình sai, đánh giá tác động thay đổi và tái lập môi trường với độ tin cậy cao hơn.
-
+A trustworthy traceability system needs stable key identities, rich source metadata, explicit precedence and merge semantics, source locations, immutable snapshots, dependency tracking, consumer registries, and an explain API. Secrets must remain protected, incomplete traces must be flagged, and every reload or rollback must carry explicit versions and application statuses. When these layers work together, engineering teams can diagnose misconfigurations, assess change impact, and reproduce environments with high confidence.

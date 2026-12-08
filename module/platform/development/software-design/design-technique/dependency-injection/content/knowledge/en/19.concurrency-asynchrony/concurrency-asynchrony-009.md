@@ -1,53 +1,53 @@
-# Kiểm thử rò rỉ trạng thái giữa các yêu cầu và tác vụ đồng thời
+# Testing State Leaks Across Requests and Concurrent Tasks
 
-Trong **Dependency Injection (DI)**, một service có thể nhận repository, HTTP client hoặc bộ xử lý tác vụ qua constructor và được composition root hay DI container quản lý như một **singleton**. Điều đó giúp tránh khởi tạo hạ tầng lặp lại, nhưng không đồng nghĩa service được phép lưu **dữ liệu riêng của một request** trong field rồi dùng lại cho request khác.
+In **Dependency Injection (DI)**, a service may receive repositories, HTTP clients, or task processors via constructor and be managed by the composition root or DI container as a **singleton**. This avoids repeated infrastructure setup, yet does not mean the service may store **data belonging to one request** in a field and reuse it across requests.
 
-Hãy tưởng tượng hai yêu cầu gần nhau: yêu cầu A thuộc tenant A, yêu cầu B thuộc tenant B. Service nhận A, lưu `currentTenant = "A"` vào field rồi tạo tác vụ bất đồng bộ. Trước khi tác vụ A chạy, service nhận B và đổi field thành `"B"`. Khi tác vụ A đọc field, nó có thể dùng tenant B. Lỗi này không được sửa chỉ bằng constructor injection hoặc bằng cách để container quản lý vòng đời service.
+Imagine two requests arriving close together: Request A belongs to tenant A, Request B to tenant B. The service receives A, writes `currentTenant = "A"` into a field, and creates an async task. Before Task A runs, the service receives B and changes the field to `"B"`. When Task A reads the field, it can pick up tenant B. This bug is not fixed merely by constructor injection or letting a container manage the service's lifecycle.
 
-Bài học thuộc chương **Đồng thời và bất đồng bộ** của module **Dependency Injection / Inversion of Control (IoC)**. Trọng tâm là **kiểm thử có thể phát hiện rò rỉ trạng thái giữa các request, job và tác vụ đồng thời**, thay vì chỉ hy vọng stress test tình cờ tạo đúng lịch chạy gây lỗi. Ta sử dụng **Java 17 thuần**, sau đó liên hệ với request scope, provider, executor và lifecycle trong DI container.
+This lesson belongs to the **Concurrency and Asynchrony** chapter of the **Dependency Injection / Inversion of Control (IoC)** module. The focus is **tests that reliably expose state leaks across requests, jobs, and concurrent tasks**, rather than hoping a stress test randomly hits the faulty interleaving. We use **plain Java 17**, then connect to request scope, providers, executors, and lifecycles in DI containers.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trạng thái **dùng chung hợp lệ** và trạng thái **chỉ thuộc một yêu cầu**.
-- Nhận diện các đường rò: field singleton, closure bất đồng bộ đọc field mutable, `ThreadLocal` không được dọn và sai lệch scope.
-- Viết test **có kiểm soát thứ tự thực thi** để tái hiện lỗi mà không cần `Thread.sleep()`.
-- Dùng `ExecutorService`, `CompletableFuture` và timeout để kiểm thử nhiều tác vụ thực tế nhưng không treo vô hạn.
-- Kiểm tra ranh giới scope, việc dọn `ThreadLocal` và quyền sở hữu tài nguyên sau khi tác vụ hoàn thành.
-- Thiết kế lại bằng request data bất biến, tham số tường minh, constructor injection và composition root phù hợp.
-- Nêu giới hạn của các bài test: pass một lần không chứng minh chương trình hoàn toàn thread-safe.
+- Distinguish **legitimately shared state** from **per-request-only state**.
+- Identify leak paths: singleton fields, async closures reading mutable fields, uncleaned `ThreadLocal`s, and scope mismatches.
+- Write tests with **controlled execution order** to reproduce leaks without `Thread.sleep()`.
+- Use `ExecutorService`, `CompletableFuture`, and timeouts to test concurrent tasks realistically without hanging forever.
+- Verify scope boundaries, `ThreadLocal` cleanup, and resource ownership after tasks finish.
+- Redesign with immutable request data, explicit parameters, constructor injection, and an appropriate composition root.
+- Explain test limitations: passing once does not prove a program is completely thread-safe.
 
-## 1. Rò rỉ trạng thái nghĩa là gì?
+## 1. What does a state leak mean?
 
-Trong ngữ cảnh này, **rò rỉ trạng thái** xảy ra khi dữ liệu chỉ được phép ảnh hưởng đến request/tác vụ A lại được đọc, ghi hoặc sử dụng bởi request/tác vụ B ngoài phạm vi cho phép.
+In this context, a **state leak** happens when data intended to affect only request/task A is read, written, or used by request/task B outside permitted boundaries.
 
-Ví dụ dữ liệu thường phải tách biệt:
+Examples of data that normally must stay isolated:
 
-- `tenantId` hoặc khóa phân vùng dữ liệu của từng yêu cầu.
-- Thông tin xác thực, quyền truy cập và người dùng hiện tại.
-- Request ID, correlation ID, locale hoặc timezone của một request.
-- Bộ đệm kết quả, danh sách lỗi, tiến trình xử lý của từng job.
-- Unit of work, session hoặc context đang quản lý entity mutable.
-- Cấu hình tạm thời chỉ áp dụng cho một lượt thực thi.
+- `tenantId` or data-partitioning key of each request.
+- Authentication details, permissions, and current user.
+- Request ID, correlation ID, locale, or timezone of a request.
+- Result buffers, error lists, and processing progress of individual jobs.
+- Units of work, sessions, or contexts managing mutable entities.
+- Temporary configuration applying only to a single execution.
 
-**Không phải mọi chia sẻ đều sai.** Một `DataSource` hoặc HTTP client được thiết kế an toàn luồng có thể dùng chung; một cấu hình bất biến có thể được inject vào nhiều service. Vấn đề là đối tượng dùng chung giữ và thay đổi dữ liệu **có ranh giới sở hữu ngắn hơn** chính nó.
+**Not all sharing is wrong.** A `DataSource` or thread-safe HTTP client can be shared; immutable configuration can be injected into many services. The problem occurs when a shared object holds and mutates data **whose ownership boundary is shorter** than its own.
 
-| Đối tượng/trạng thái | Phạm vi thường phù hợp | Lưu ý |
+| Object/state | Usually appropriate scope | Notes |
 | --- | --- | --- |
-| Cấu hình ứng dụng bất biến | Application scope | Không chứa dữ liệu thay đổi theo request |
-| HTTP client có API hỗ trợ dùng chung | Application scope | Xác minh thread-safety và shutdown của implementation |
-| `RequestContext` chứa tenant/request ID | Mỗi yêu cầu hoặc truyền dưới dạng giá trị | Không giữ target của request cũ trong singleton |
-| `WorkUnit` giữ entity đang thay đổi | Mỗi đơn vị công việc | Có quy tắc commit/discard, không chia sẻ giữa tác vụ tùy ý |
-| Bộ đệm kết quả của một lần xuất báo cáo | Mỗi job/lần gọi | Không đặt vào field singleton mà nhiều job cùng ghi |
-| `ExecutorService` | Thường do application runtime sở hữu | Consumer sử dụng, owner chịu trách nhiệm shutdown |
+| Immutable application config | Application scope | Contains no per-request mutable data |
+| HTTP client with shareable API | Application scope | Verify implementation thread safety and shutdown |
+| `RequestContext` holding tenant/request ID | Per request or passed by value | Never retain an old request's target in a singleton |
+| `WorkUnit` holding mutating entities | Per unit of work | Clear commit/discard rules; do not share arbitrarily across tasks |
+| Result buffer for a single report export | Per job/invocation | Never place in a singleton field written by multiple jobs |
+| `ExecutorService` | Usually owned by application runtime | Consumers use it; owner handles shutdown |
 
-**DI scope quyết định một dependency instance được cấp lại trong bao lâu.** Nó không tự quyết định dữ liệu nào được phép lưu trong field. Kể cả singleton có một field `final` trỏ đến một đối tượng mutable, nội dung của đối tượng ấy vẫn có thể bị sửa bởi nhiều lời gọi.
+**DI scope governs how long a dependency instance is reused.** It does not automatically decide which data may be stored in fields. Even if a singleton has a `final` field pointing to a mutable object, that object's contents can still be modified across calls.
 
-## 2. Đường rò phổ biến: một field chung cho nhiều request
+## 2. Common leak path: a shared field across requests
 
-Xem một service có xử lý bất đồng bộ:
+Consider a service with async processing:
 
 ~~~java
-// Minh họa thiết kế lỗi, không phải chương trình độc lập.
+// Illustrates a faulty design, not a standalone program.
 final class UnsafeHandler {
     private final Executor executor;
     private String currentTenant;
@@ -65,7 +65,7 @@ final class UnsafeHandler {
 }
 ~~~
 
-`currentTenant` là trạng thái của **lần gọi hiện tại** nhưng lại được lưu trên **instance service**. Nếu instance ấy được dùng chung, một lần gọi khác có thể ghi đè nó trước khi lambda thực thi.
+`currentTenant` is state for **the current call** yet is stored on **the service instance**. If that instance is shared, another call can overwrite it before the lambda executes.
 
 ~~~mermaid
 sequenceDiagram
@@ -79,24 +79,24 @@ sequenceDiagram
     B->>S: handle(B)
     S->>S: currentTenant = B
     S->>Q: enqueue task B
-    Q->>S: task A đọc currentTenant
-    Note over S: Có thể nhận B thay vì A
-    Q->>S: task B đọc currentTenant
+    Q->>S: task A reads currentTenant
+    Note over S: May read B instead of A
+    Q->>S: task B reads currentTenant
 ~~~
 
-Trong Java, tác vụ có thể chạy **sớm, muộn hoặc đồng thời** tùy executor. Vì vậy lỗi dễ “biến mất” khi debug hoặc khi test chỉ gửi một request mỗi lần.
+In Java, tasks may run **early, late, or concurrently** depending on the executor. Thus the bug easily "disappears" in a debugger or when tests send only one request at a time.
 
-### Vì sao `volatile` hoặc `synchronized` chưa chắc sửa đúng vấn đề?
+### Why don't `volatile` or `synchronized` necessarily solve the root issue?
 
-- Đặt `volatile` cho `currentTenant` giải quyết một phần **khả năng nhìn thấy giá trị giữa các thread**, nhưng không biến một field chung thành dữ liệu riêng của từng request. Sau khi B ghi đè, A vẫn có thể đọc B.
-- `AtomicReference<String>` bảo đảm những thao tác trên tham chiếu theo quy tắc nguyên tử/visibility, nhưng **không tạo isolation theo request**.
-- `synchronized` quanh đúng thao tác gán field cũng không đủ nếu lambda đọc field **sau khi đã nhả khóa**.
-- Khóa bao toàn bộ chuỗi xử lý (kể cả chờ tác vụ) đôi khi tuần tự hóa mọi yêu cầu, làm mất khả năng đồng thời và có nguy cơ deadlock. Đây không phải cách mặc định để chữa một thiết kế scope sai.
+- Making `currentTenant` `volatile` addresses part of **cross-thread visibility**, yet does not turn a shared field into per-request data. Once B overwrites it, A can still read B.
+- `AtomicReference<String>` ensures reference operations follow atomicity/visibility rules, yet **provides no per-request isolation**.
+- `synchronized` around only the field assignment is also insufficient if the lambda reads the field **after releasing the lock**.
+- Locking across the entire processing chain (including waiting for tasks) serializes requests, kills concurrency, and risks deadlocks. It is not the default cure for a flawed scope design.
 
-**Cách sửa tốt hơn** khi tenant ID chỉ là dữ liệu đầu vào: truyền hoặc chụp nó thành **biến cục bộ bất biến cho từng tác vụ**, để lambda không đọc lại một field chung.
+**Better fix** when tenant ID is just input data: pass or capture it as an **immutable local variable per task**, so the lambda never reads a shared field again.
 
 ~~~java
-// Minh họa cách an toàn hơn về ranh giới dữ liệu.
+// Illustrates safer data boundaries.
 CompletableFuture<String> handle(Request request) {
     String tenantId = request.tenantId();
     return CompletableFuture.supplyAsync(
@@ -104,46 +104,46 @@ CompletableFuture<String> handle(Request request) {
 }
 ~~~
 
-Biến `tenantId` được capture cho lời gọi này. Nó không đổi khi service nhận một request khác. Tuy nhiên, nếu lambda capture một **object mutable** rồi object bị request khác sửa, vẫn có thể rò; cần xem tính bất biến và ownership của toàn bộ dữ liệu được capture.
+The `tenantId` variable is captured for this call. It does not change when the service receives another request. However, if the lambda captures a **mutable object** that another request mutates, leaks can still occur; verify immutability and ownership of all captured data.
 
-## 3. Kiểm thử race condition: điều khiển lịch chạy, không dựa vào may mắn
+## 3. Testing race conditions: control the schedule, don't rely on luck
 
-Một test thường gặp là mở nhiều thread và chạy hàng nghìn lần, sau đó kiểm tra kết quả. Nó có thể phát hiện lỗi nhưng có hạn chế:
+A typical test spawns many threads for thousands of iterations and checks outcomes. It can find bugs, yet has limitations:
 
-- Nếu lịch chạy không tạo đúng đoạn giao nhau, test pass dù code có lỗi.
-- Nếu dùng `Thread.sleep(100)`, kết quả phụ thuộc tốc độ máy, CPU, debugger và CI.
-- Lỗi xuất hiện một lần sau hàng nghìn lần dễ khó tái hiện.
-- Nếu test không đặt timeout, một task bị kẹt có thể làm pipeline treo.
+- If scheduling misses the faulty overlap, the test passes despite the bug.
+- Using `Thread.sleep(100)` makes outcomes depend on machine speed, CPU, debugger, and CI.
+- A bug appearing once in thousands of runs is hard to reproduce.
+- Without test timeouts, a stuck task can hang the pipeline.
 
-Nên kết hợp hai nhóm:
+Combine two groups:
 
-1. **Kiểm thử interleaving có chủ đích:** buộc thứ tự A ghi → B ghi → task A đọc. Một executor hàng đợi điều khiển thủ công hoặc `CountDownLatch`/`CyclicBarrier` có thể giúp tạo lịch chạy mong muốn.
-2. **Kiểm thử đồng thời thực tế:** dùng `ExecutorService` để chạy nhiều tác vụ, xác minh kết quả, giới hạn thời gian và shutdown tài nguyên. Đây là phép bổ sung, không thay thế test lịch chạy xác định.
+1. **Targeted interleaving tests:** force the order A writes → B writes → Task A reads. A manually controlled queued executor or `CountDownLatch`/`CyclicBarrier` creates the desired schedule.
+2. **Real concurrency tests:** use `ExecutorService` to run many tasks, verify results, enforce timeouts, and shut down resources. This complements rather than replaces deterministic schedule tests.
 
-### Một lịch chạy đủ để chứng minh bug
+### One schedule is enough to prove a bug
 
 ~~~text
-Bước 1: handle(A) cập nhật field = "TENANT-A" và xếp task A.
-Bước 2: handle(B) cập nhật field = "TENANT-B" và xếp task B.
-Bước 3: Executor mới cho task A thực thi.
-Bước 4: Task A đọc field = "TENANT-B"  -> RÒ RỈ.
+Step 1: handle(A) updates field = "TENANT-A" and queues Task A.
+Step 2: handle(B) updates field = "TENANT-B" and queues Task B.
+Step 3: Executor finally executes Task A.
+Step 4: Task A reads field = "TENANT-B"  -> LEAK.
 ~~~
 
-Ta không cần “hy vọng” hai thread đua nhau đúng thời điểm. Chỉ cần chứng minh **có một lịch chạy hợp lệ** khiến code vi phạm hợp đồng. Test có kiểm soát nên cố ý tạo đúng lịch đó.
+We do not need to "hope" two threads race at just the right instant. Proving **one valid schedule exists** that violates the contract is enough. Controlled tests should deliberately construct that schedule.
 
-Với các lỗi liên quan bộ nhớ/visibility thật sự, còn phải dùng công cụ và kỹ thuật kiểm thử đồng thời chuyên biệt. Một executor thủ công giúp tái hiện **lỗi truy cập trạng thái sai thời điểm**, nhưng **không mô phỏng mô hình bộ nhớ của nhiều thread**.
+For true memory/visibility bugs, specialized concurrency testing tools and techniques are still necessary. A manual executor reproduces **wrong-time state access bugs**, yet **does not simulate multi-thread memory models**.
 
-## 4. Thực hành Java 17: tái hiện rò rỉ bất đồng bộ một cách xác định
+## 4. Java 17 practice: deterministically reproducing an async leak
 
-Chương trình dưới đây chạy với **Java 17+**, không cần framework hay thư viện ngoài. Nó có:
+The program below runs on **Java 17+** with no frameworks or external libraries. It contains:
 
-- `TenantRequest` và `TenantResponse` là các `record` bất biến.
-- `LeakyAsyncHandler` — service có một field `currentTenant` bị ghi đè.
-- `IsolatedAsyncHandler` — không giữ trạng thái theo request trong field.
-- `QueuedExecutor` — lưu các task vào hàng đợi, chỉ thực thi khi được yêu cầu; công cụ này **minh họa lịch chạy**, không tạo nhiều thread.
-- `TenantScope` — minh họa cách đặt và dọn context trong `ThreadLocal` khi thật sự cần bridge tới API theo thread.
+- `TenantRequest` and `TenantResponse` as immutable `record`s.
+- `LeakyAsyncHandler` — a service with an overwritten `currentTenant` field.
+- `IsolatedAsyncHandler` — holds no per-request state in fields.
+- `QueuedExecutor` — queues tasks and runs them only on demand; this tool **demonstrates execution schedules**, without spawning multiple threads.
+- `TenantScope` — demonstrates setting and clearing `ThreadLocal` context when bridging to thread-bound APIs is genuinely required.
 
-Lưu toàn bộ đoạn sau vào `Main.java`:
+Save the entire code into `Main.java`:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -166,12 +166,12 @@ record TenantRequest(String requestId, String tenantId) {
 
 record TenantResponse(String requestId, String tenantId) {}
 
-// Cùng hợp đồng cho implementation lỗi và implementation đúng.
+// Shared contract for both buggy and correct implementations.
 interface AsyncTenantHandler {
     CompletableFuture<TenantResponse> handle(TenantRequest request);
 }
 
-// Chỉ phục vụ thử nghiệm: lưu task, điều khiển khi nào chạy.
+// For testing only: stores tasks, controls when they run.
 final class QueuedExecutor implements Executor {
     private final Queue<Runnable> queued = new ArrayDeque<>();
 
@@ -187,7 +187,7 @@ final class QueuedExecutor implements Executor {
     }
 }
 
-// Sai: dữ liệu của request được giữ trong field dùng chung.
+// Wrong: request data is held in a shared field.
 final class LeakyAsyncHandler implements AsyncTenantHandler {
     private final Executor executor;
     private String currentTenant;
@@ -208,7 +208,7 @@ final class LeakyAsyncHandler implements AsyncTenantHandler {
     }
 }
 
-// Đúng với bài toán này: mỗi task đọc dữ liệu của chính request.
+// Correct for this problem: each task reads its own request's data.
 final class IsolatedAsyncHandler implements AsyncTenantHandler {
     private final Executor executor;
 
@@ -228,7 +228,7 @@ final class IsolatedAsyncHandler implements AsyncTenantHandler {
     }
 }
 
-// Context theo thread: chỉ nên dùng khi có lý do và cleanup chặt.
+// Thread-bound context: use only with strict justification and cleanup.
 final class TenantScope {
     private static final ThreadLocal<String> CURRENT = new ThreadLocal<>();
 
@@ -249,7 +249,7 @@ final class TenantScope {
         try {
             return action.get();
         } finally {
-            // Hỗ trợ nested scope; scope ngoài được phục hồi.
+            // Supports nested scopes; outer scope is restored.
             if (previous == null) {
                 CURRENT.remove();
             } else {
@@ -259,7 +259,7 @@ final class TenantScope {
     }
 }
 
-// Composition root cho chương trình minh họa.
+// Composition root for the demo program.
 public class Main {
     public static void main(String[] args) {
         TenantRequest a = new TenantRequest("REQ-A", "TENANT-A");
@@ -271,7 +271,7 @@ public class Main {
         CompletableFuture<TenantResponse> unsafeA = unsafe.handle(a);
         CompletableFuture<TenantResponse> unsafeB = unsafe.handle(b);
 
-        // Cả A và B được nhận trước khi bất kỳ task nào chạy.
+        // Both A and B are accepted before any task executes.
         queue.runAll();
 
         System.out.println("Unsafe A: " + unsafeA.join().tenantId());
@@ -289,14 +289,14 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java
 java Main
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Unsafe A: TENANT-B
@@ -305,63 +305,63 @@ Safe A: TENANT-A
 Safe B: TENANT-B
 ~~~
 
-### Đọc đúng ý nghĩa của thí nghiệm
+### Reading the experiment accurately
 
-1. Composition root inject cùng một `QueuedExecutor` vào hai handler để chủ động điều khiển thời điểm chạy.
-2. `LeakyAsyncHandler.handle(a)` ghi field `currentTenant = "TENANT-A"` và tạo một future chưa hoàn thành.
-3. `handle(b)` ghi đè `currentTenant = "TENANT-B"` trước khi task A được chạy.
-4. Khi `runAll()` thực thi các task, cả hai lambda của handler lỗi đều đọc field hiện có là `"TENANT-B"`.
-5. Handler an toàn capture một `TenantRequest` bất biến riêng cho mỗi lời gọi. Khi chạy task A, nó đọc lại dữ liệu của A thay vì dữ liệu trong field chia sẻ.
+1. The composition root injects the same `QueuedExecutor` into both handlers to explicitly control execution timing.
+2. `LeakyAsyncHandler.handle(a)` writes `currentTenant = "TENANT-A"` and returns an incomplete future.
+3. `handle(b)` overwrites `currentTenant = "TENANT-B"` before Task A runs.
+4. When `runAll()` executes the queued tasks, both lambdas in the buggy handler read the current field value, `"TENANT-B"`.
+5. The safe handler captures a separate immutable `TenantRequest` per call. When Task A runs, it reads A's data rather than a shared field.
 
-**Quan trọng:** `QueuedExecutor` thực thi trên thread gọi `runAll()`, nên đây là **kiểm thử interleaving bất đồng bộ có tính xác định**, không phải kiểm thử tác vụ chạy đồng thời trên hai CPU. Ta sẽ bổ sung test với pool thực ở phần sau.
+**Important:** `QueuedExecutor` runs on the thread calling `runAll()`, so this is **deterministic async interleaving testing**, not concurrent execution across two CPUs. We add real thread-pool tests in the following sections.
 
-### Vì sao cùng một singleton handler có thể an toàn?
+### Why can a single singleton handler be safe?
 
-`IsolatedAsyncHandler` chỉ giữ `executor` trong field `final`. Executor là collaborator dùng chung do composition root sở hữu; request data được truyền dưới dạng giá trị bất biến. Vì vậy nhiều request có thể dùng **cùng instance handler** mà không cần một handler riêng cho mỗi request, miễn các collaborator được dùng theo đúng hợp đồng và thread-safe.
+`IsolatedAsyncHandler` holds only `executor` in a `final` field. The executor is a shared collaborator owned by the composition root; request data is passed as immutable values. Hence many requests can share **the same handler instance** without needing a separate handler per request, provided collaborators are thread-safe and used per contract.
 
-**Constructor injection không tự làm service thread-safe**. Nó chỉ giúp dependency và ownership rõ ràng. Quyết định giữ state ở field, cache, static variable hoặc context phải được đánh giá riêng.
+**Constructor injection does not automatically make a service thread-safe.** It only makes dependencies and ownership explicit. Decisions to store state in fields, caches, static variables, or contexts must be evaluated separately.
 
-## 5. Kiểm thử đồng thời thật bằng ExecutorService và Future
+## 5. Real concurrency testing with `ExecutorService` and `Future`
 
-Một bước tiếp theo là dùng pool với nhiều worker để kiểm tra service dưới tải đồng thời **mà vẫn có giới hạn thời gian**. Đối với handler an toàn, ta có thể gửi nhiều request có tenant khác nhau và kiểm tra mỗi kết quả chỉ chứa tenant của request tương ứng.
+A next step is using a multi-worker pool to test the service under concurrent load **with bounded wait times**. For the safe handler, submit many requests with distinct tenants and verify each outcome matches its corresponding request's tenant.
 
-Những quy tắc quan trọng khi viết test:
+Key rules when writing tests:
 
-- Pool phải có đủ thread để những tác vụ cần chạy đồng thời có thể tiến triển.
-- Mỗi yêu cầu có ID độc lập và kết quả được đối chiếu bằng ID/tenant, không dựa vào thứ tự hoàn thành.
-- Dùng `CompletableFuture.allOf(...).get(timeout, unit)` hoặc `Future.get(timeout, unit)` để test không chờ vô hạn.
-- **Không khẳng định test pass một lần là đã chứng minh không có mọi data race.** Kết hợp kiểm thử lịch chạy cố định và các bài test áp lực/quan sát production.
-- Dùng `finally` để gọi `shutdownNow()` hoặc quy trình dừng thích hợp, và kiểm tra worker đã kết thúc; không để thread pool sống sau test.
+- The pool must have enough threads so tasks needing concurrent progress do not starve.
+- Each request has an independent ID, and results are matched by ID/tenant rather than completion order.
+- Use `CompletableFuture.allOf(...).get(timeout, unit)` or `Future.get(timeout, unit)` so tests cannot hang indefinitely.
+- **Never claim a test passing once proves no data races exist anywhere.** Combine deterministic schedule tests with stress tests and production observability.
+- Use `finally` to call `shutdownNow()` or a proper stop routine, and assert workers terminated; never leave thread pools alive after tests.
 
-Đối với một rò rỉ có thể tái hiện bằng lịch chạy, test với hàng đợi **mạnh hơn stress test may rủi** vì nó kiểm tra đúng trường hợp vi phạm. Đối với tính an toàn của các cấu trúc dùng chung (map/cache/counter), cần test đồng thời thật và phân tích JMM/happens-before tương ứng.
+For leaks reproducible by a schedule, queued tests are **stronger than luck-based stress tests** because they exercise the exact violating case. For thread safety of shared structures (maps/caches/counters), real concurrency tests and JMM/happens-before analysis are needed.
 
-## 6. ThreadLocal: thread không phải request
+## 6. `ThreadLocal`: threads are not requests
 
-`ThreadLocal<T>` cung cấp một giá trị riêng **cho từng thread**, không phải một giá trị tự động riêng cho mỗi request hay mỗi task. Trong server dùng thread pool, cùng một worker thread có thể xử lý request A rồi request B.
+`ThreadLocal<T>` provides a separate slot **per thread**, not automatically one per request or per task. On a server with a thread pool, the same worker thread can process Request A and then Request B.
 
 ~~~text
 Worker-1:
   Task A -> TenantContext.set("TENANT-A")
-  Task A kết thúc nhưng quên remove()
-  Task B -> TenantContext.get() = "TENANT-A"  (rò context cũ)
+  Task A finishes but forgets remove()
+  Task B -> TenantContext.get() = "TENANT-A"  (stale context leak)
 ~~~
 
-Nếu `Task B` không thiết lập context trước khi dùng, nó có thể lấy dữ liệu của task A. Đây là kiểu **rò rỉ do tái sử dụng thread**, khác với field singleton ở phần trước nhưng có cùng hệ quả: lẫn dữ liệu giữa các request.
+If `Task B` does not set its context before reading, it can pick up Task A's data. This is a **thread-reuse leak**, distinct from singleton fields earlier yet carrying the same consequence: mixing data across requests.
 
-### Cleanup bằng `try/finally` và hỗ trợ scope lồng nhau
+### Cleanup via `try/finally` and nested scope support
 
-`TenantScope.run(...)` trong chương trình Java đầy đủ làm ba việc:
+`TenantScope.run(...)` in the full Java program does three things:
 
-1. Lưu giá trị hiện tại trên thread (nếu có).
-2. Đặt tenant của tác vụ, thực thi callback.
-3. **Trong `finally`**, khôi phục giá trị ngoài nếu đang có scope lồng nhau; nếu không có, gọi `remove()`.
+1. Saves the current value on the thread (if any).
+2. Sets the task's tenant and executes the callback.
+3. **In `finally`**, restores the outer value if a nested scope is active; otherwise calls `remove()`.
 
-Đây là ví dụ về cleanup **trên cùng thread**. Nó không truyền context sang thread khác. Nếu một task bên trong `TenantScope.run(...)` dùng `CompletableFuture.supplyAsync(...)`, callback có thể chạy ở worker khác, nơi `TenantScope.current()` chưa được đặt. Ngược lại, nếu chỉ `set` trên worker mà không `remove`, giá trị cũ có thể lọt sang task sau.
+This handles cleanup **on the same thread**. It does not propagate context across threads. If code inside `TenantScope.run(...)` calls `CompletableFuture.supplyAsync(...)`, the callback may run on another worker where `TenantScope.current()` is unset. Conversely, setting on a worker without `remove()` leaks the value to the next task.
 
-### Nên ưu tiên truyền dữ liệu tường minh khi có thể
+### Prefer explicit data passing whenever possible
 
 ~~~java
-// Tách request data khỏi ambient state.
+// Separate request data from ambient state.
 record RequestContext(String requestId, String tenantId) {}
 
 CompletableFuture<Result> submit(
@@ -372,17 +372,17 @@ CompletableFuture<Result> submit(
 }
 ~~~
 
-Đoạn trên là mã minh họa, `Result` và `process` chưa được định nghĩa. Ý tưởng là **capture dữ liệu bất biến được cấp rõ ràng** thay vì dựa vào một `ThreadLocal` “tự có” trong mọi thread.
+This snippet is illustrative (`Result` and `process` are not defined). The idea is **capturing explicitly supplied immutable data** rather than relying on an ambient `ThreadLocal` everywhere.
 
-Truyền qua tham số đặc biệt hữu ích với tenant, authorization context và correlation ID. Nếu framework tự truyền security/request context, cần biết **cơ chế propagation cụ thể**, giới hạn khi chạy async và thời điểm cleanup; không được mặc định context của HTTP thread sẽ tự đi theo mọi future hoặc executor.
+Parameter passing is especially effective for tenants, authorization contexts, and correlation IDs. If a framework propagates security/request context automatically, learn its **exact propagation mechanism**, async boundaries, and cleanup timing; never assume HTTP thread context follows every future or executor automatically.
 
-## 7. Bài kiểm thử tổng hợp: interleaving, thread pool và cleanup
+## 7. Combined test suite: interleaving, thread pool, and cleanup
 
-Tạo `StateIsolationTest.java` cạnh `Main.java` của phần 4. Bài test dùng ba kỹ thuật:
+Create `StateIsolationTest.java` alongside `Main.java` from Section 4. The test uses three techniques:
 
-- Hàng đợi có kiểm soát để **chứng minh handler lỗi có đường rò** và handler an toàn không mắc lỗi trên cùng lịch chạy.
-- Pool bốn worker để **kiểm tra kết quả của nhiều tác vụ chạy thật**.
-- Pool một worker để **chứng minh `ThreadLocal` chưa cleanup có thể bị tái sử dụng**, rồi kiểm tra wrapper cleanup đúng.
+- A controlled queue to **prove the buggy handler leaks** and the safe handler does not under the same schedule.
+- A four-worker pool to **verify outcomes across many real concurrent tasks**.
+- A single-worker pool to **demonstrate uncleaned `ThreadLocal` reuse**, then verify the proper cleanup wrapper.
 
 ~~~java
 import java.util.ArrayList;
@@ -461,7 +461,7 @@ public class StateIsolationTest {
     }
 
     private static void threadLocalReuse() throws Exception {
-        // Một worker bảo đảm task thứ hai tái sử dụng cùng thread.
+        // Single worker ensures the second task reuses the same thread.
         ExecutorService one = Executors.newSingleThreadExecutor();
         ThreadLocal<String> forgotten = new ThreadLocal<>();
 
@@ -475,7 +475,7 @@ public class StateIsolationTest {
                     leaked.get(10, TimeUnit.SECONDS)),
                     "Undeleted ThreadLocal must be visible in next task");
 
-            // Test tự dọn context cố ý tạo ra ở trên.
+            // Test cleans up the intentionally leaked context above.
             one.submit(forgotten::remove)
                     .get(10, TimeUnit.SECONDS);
 
@@ -521,47 +521,47 @@ public class StateIsolationTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac Main.java StateIsolationTest.java
 java StateIsolationTest
 ~~~
 
-Kết quả cuối dự kiến: `PASS`. Lệnh test chủ động kiểm tra một handler lỗi **bằng chứng phản ví dụ**; việc test pass không có nghĩa `LeakyAsyncHandler` đã được sửa. Nó có nghĩa lịch chạy có kiểm soát đã làm lộ hành vi sai theo đúng dự kiến, và `IsolatedAsyncHandler` vượt qua các tình huống đã kiểm tra.
+Expected final output: `PASS`. The test intentionally exercises a buggy handler **as a counterexample proof**; the test passing does not mean `LeakyAsyncHandler` was fixed. It means the controlled schedule exposed the buggy behavior as expected, while `IsolatedAsyncHandler` passed the checked scenarios.
 
-### Tại sao test `ThreadLocal` dùng pool một thread?
+### Why does the `ThreadLocal` test use a single-thread pool?
 
-Nếu dùng pool có nhiều thread và hy vọng worker B dùng lại thread A, test có thể chạy trên **thread khác** rồi không thấy lỗi dù quên cleanup. `Executors.newSingleThreadExecutor()` đảm bảo các task được xếp tuần tự qua cùng worker thông thường; với ví dụ không có lỗi worker phải được thay, ta có thể quan sát rõ giá trị còn lại từ task trước.
+If you use a multi-thread pool hoping Worker B reuses A's thread, the test might run on a **different thread** and miss the bug despite missing cleanup. `Executors.newSingleThreadExecutor()` ensures tasks execute sequentially on the same worker under normal operation; for this non-failing example where the worker is not replaced, we cleanly observe the leftover value from the prior task.
 
-### Tại sao có `get(timeout)`?
+### Why use `get(timeout)`?
 
-Nếu task vướng deadlock hoặc một callback không hoàn thành, `get(timeout, TimeUnit.SECONDS)` giới hạn thời gian test phải chờ. Nếu quá hạn, exception làm test thất bại thay vì chờ vô tận. `finally` yêu cầu dừng pool; khi triển khai thực tế còn cần xem **task có đáp ứng interruption không** và có tài nguyên nào phải đóng riêng không.
+If a task hits a deadlock or a callback fails to complete, `get(timeout, TimeUnit.SECONDS)` bounds how long the test waits. On expiration, an exception fails the test instead of hanging indefinitely. `finally` requests stopping the pool; in real implementations you also need to verify **whether tasks respond to interrupts** and whether any resources require explicit closing.
 
-**Không nên dùng test này làm bằng chứng production bảo mật tenant.** Nó kiểm tra hành vi Java cụ thể và một số lịch chạy, không kiểm chứng đầy đủ authorization, truy cập DB theo tenant, context propagation của framework hay isolation giữa nhiều tiến trình.
+**Do not treat this test as production proof of tenant security.** It verifies specific Java behavior and selected schedules; it does not cover full authorization, tenant-scoped DB queries, framework context propagation, or multi-process isolation.
 
-## 8. Kiểm thử bằng latch/barrier khi cần đồng thời thực sự
+## 8. Testing with latches/barriers when true concurrency is required
 
-`QueuedExecutor` rất phù hợp để đặt lịch cho tác vụ async, nhưng một số lỗi chỉ xảy ra khi hai thread **cùng thực thi mã**. Khi đó có thể dùng:
+`QueuedExecutor` excels at scheduling async tasks, yet some bugs occur only when two threads **execute code simultaneously**. In those cases, use:
 
-- `CountDownLatch`: đợi một sự kiện/thứ tự đã chỉ định (ví dụ task A đã nạp dữ liệu, task B đã thay trạng thái).
-- `CyclicBarrier` hoặc `Phaser`: cho nhiều worker cùng đến một mốc rồi mới tiếp tục.
-- `ExecutorService`: thực thi trên các thread thực, thu `Future` và lỗi từ các tác vụ.
-- Atomic primitives và cấu trúc concurrent: thiết kế đồng bộ đúng, nhưng vẫn phải kiểm tra isolation theo yêu cầu nghiệp vụ.
+- `CountDownLatch`: wait for a designated event/order (e.g., Task A loaded data, Task B mutated state).
+- `CyclicBarrier` or `Phaser`: make multiple workers reach a point together before proceeding.
+- `ExecutorService`: execute on real threads, collecting `Future`s and task exceptions.
+- Atomic primitives and concurrent structures: synchronize properly, while still verifying business isolation.
 
-Ví dụ minh họa một lịch chạy có kiểm soát với hai latch:
+Example of a controlled schedule with two latches:
 
 ~~~java
-// Pseudocode Java rút gọn; giả định shared đã có begin/finish
-// và hai phương thức thao tác trên field currentTenant (thiết kế lỗi).
+// Condensed Java pseudocode; assumes shared has begin/finish
+// and both methods operate on a currentTenant field (faulty design).
 CountDownLatch aStarted = new CountDownLatch(1);
 CountDownLatch bOverwrote = new CountDownLatch(1);
 
 // Worker A:
 shared.begin(requestA);      // currentTenant = A
 aStarted.countDown();
-bOverwrote.await();          // chờ B ghi đè
-Result resultA = shared.finish(requestA); // có thể đọc B
+bOverwrote.await();          // wait for B to overwrite
+Result resultA = shared.finish(requestA); // may read B
 
 // Worker B:
 aStarted.await();
@@ -569,85 +569,85 @@ shared.begin(requestB);      // currentTenant = B
 bOverwrote.countDown();
 ~~~
 
-Đây là **mã mô tả các bước**, chưa phải file Java độc lập. Trong test thật, nên dùng `await(timeout, unit)` để tránh treo và trả lại exception của các worker lên thread chạy test. Latch giúp tạo thứ tự trước–sau (*happens-before*) cần thiết cho bài toán; nó không làm field dùng chung trở thành request-scoped.
+This is **step-illustration code**, not a standalone Java file. In real tests, use `await(timeout, unit)` to avoid hangs and propagate worker exceptions back to the test thread. Latches establish the required *happens-before* ordering for the test; they do not make a shared field request-scoped.
 
-### Khi nào test không nên đòi thứ tự hoàn thành?
+### When should tests not assert completion order?
 
-Với xử lý song song, task B hoàn thành trước A có thể hoàn toàn hợp lệ. Test đúng nên so sánh:
+Under parallel execution, Task B finishing before A may be completely valid. Proper tests verify:
 
-- Mỗi response giữ đúng request ID và tenant ID tương ứng.
-- Tác dụng phụ được ghi vào đúng phân vùng dữ liệu.
-- Một session/context không bị dùng sau khi đã đóng.
-- Số lần tạo/đóng tài nguyên đạt hợp đồng.
-- Không có rò context hoặc trạng thái từ một job sang job khác.
+- Every response retains its matching request ID and tenant ID.
+- Side effects are written to the right data partition.
+- No session/context is used after closing.
+- Resource open/close counts satisfy the contract.
+- No context or state leaks from one job to another.
 
-Chỉ kiểm tra **thứ tự hoàn thành** nếu yêu cầu nghiệp vụ hoặc hợp đồng executor thật sự hứa thứ tự đó. Tránh khiến test thất bại vì lịch chạy hợp lệ mà không có liên quan đến rò trạng thái.
+Assert **completion order** only when business requirements or the executor contract explicitly promise that order. Avoid failing tests over valid schedules unrelated to state leaks.
 
-## 9. Request scope, singleton và provider trong DI container
+## 9. Request scope, singletons, and providers in DI containers
 
-Trong DI framework, các scope thường gặp là singleton, request, session, job hoặc custom scope. Container có thể giúp quản lý vòng đời một số dependency theo ranh giới đó, nhưng chọn scope sai vẫn gây lỗi.
+In DI frameworks, common scopes include singleton, request, session, job, or custom scopes. Containers help manage dependency lifecycles along those boundaries, yet choosing the wrong scope still causes bugs.
 
-| Cấu hình | Hệ quả | Cách kiểm tra |
+| Configuration | Consequence | How to verify |
 | --- | --- | --- |
-| Singleton stateless nhận request data qua tham số | Thường phù hợp với nhiều request | Kiểm tra không có field mutable chứa request data |
-| Singleton giữ một `RequestContext` target từ request A | Rò dữ liệu hoặc dùng context đã hết hạn | Hai request liên tiếp phải không thấy state của nhau |
-| Singleton giữ **scoped proxy** tới request context | Proxy có thể resolve target theo scope hiện tại | Test request A/B qua container, kiểm tra scope hợp lệ |
-| Singleton giữ provider tạo context mới mỗi `get()` | Có thể tạo nhiều context cho cùng một công việc | Test identity của context trong **một** unit of work |
-| Request-scoped service tạo task chạy lâu hơn request | Task có thể truy cập dependency đã hết scope | Test completion/cancellation và ownership của tài nguyên |
-| ThreadLocal được framework truyền sang executor | Tùy cơ chế propagation và cleanup | Test pool tái sử dụng worker và các đường lỗi |
+| Stateless singleton accepting request data via parameters | Usually fits multi-request usage | Check no mutable fields store request data |
+| Singleton holding a `RequestContext` target from Request A | Leaks data or uses expired context | Two consecutive requests must not observe each other's state |
+| Singleton holding a **scoped proxy** to request context | Proxy can resolve target per active scope | Test requests A/B through the container, verify valid scope |
+| Singleton holding a provider creating a new context per `get()` | May create multiple contexts within one job | Test context identity within **one** unit of work |
+| Request-scoped service spawning tasks outliving the request | Tasks may access expired dependencies | Test completion/cancellation and resource ownership |
+| `ThreadLocal` propagated to executor by framework | Depends on propagation and cleanup mechanism | Test pool worker reuse and failure paths |
 
-**Provider không đồng nghĩa request scope.** Một `Supplier<T>` hay `Provider<T>` chỉ là cách lấy dependency; khi `get()` tạo mới hay dùng lại phải được định nghĩa trong binding và contract. Nếu hai bước thuộc cùng unit of work cần một identity context, composition root nên tạo unit một lần rồi truyền cùng instance, hoặc dùng scoped provider có bảo đảm tương đương.
+**Provider does not equal request scope.** A `Supplier<T>` or `Provider<T>` is just a way to obtain a dependency; whether `get()` creates a fresh instance or reuses one must be defined in the binding and contract. If two steps of the same unit of work need one context identity, the composition root should create the unit once and pass that instance, or use a scoped provider with equivalent guarantees.
 
-**Scoped proxy không làm target sống mãi.** Một singleton có thể giữ một proxy ổn định, nhưng target request thực sự thay đổi theo từng request. Việc cache target sau khi lấy qua proxy có thể phá ranh giới scope.
+**Scoped proxies do not make targets live forever.** A singleton can hold a stable proxy, while the underlying request target changes on every request. Caching the target after resolving through the proxy breaks scope boundaries.
 
-## 10. Bất đồng bộ và vòng đời: không được đóng context khi task vẫn chạy
+## 10. Asynchrony and lifecycle: never close context while a task is still running
 
-Một lỗi khác là không rò sang tenant khác nhưng **dùng tài nguyên sau khi scope kết thúc**:
+Another bug does not leak to another tenant, yet **uses a resource after its scope ends**:
 
 ~~~java
-// Minh họa lỗi thời điểm: task có thể chạy sau khi scope đóng.
+// Illustrates timing bug: task may run after scope closes.
 CompletableFuture<Void> future;
 try (WorkContext context = openWorkContext()) {
     future = CompletableFuture.runAsync(
             () -> process(context), executor);
 }
-// context đã close; future có thể chưa hoàn thành!
+// context is already closed; future might not be done yet!
 future.join();
 ~~~
 
-Đoạn trên chưa khai báo `WorkContext`, `openWorkContext` và `process`; mục đích là minh họa thứ tự lifecycle. Tài nguyên do `context` sở hữu đã được đóng ở cuối khối `try`, trong khi task vẫn có thể truy cập nó.
+This snippet omits declarations of `WorkContext`, `openWorkContext`, and `process`; its goal is illustrating lifecycle ordering. Resources owned by `context` closed at the end of `try`, while the task can still touch them.
 
-Với một công việc cần context sống suốt xử lý async, một thiết kế dễ kiểm soát hơn là để **owner của công việc** chờ kết thúc (hoặc hủy và hoàn tất cleanup) trước khi đóng:
+When work needs a context alive throughout async processing, a more controllable design has the **work's owner** wait for completion (or cancel and finish cleanup) before closing:
 
 ~~~java
 try (WorkContext context = openWorkContext()) {
     CompletableFuture<Void> future = CompletableFuture.runAsync(
             () -> process(context), executor);
 
-    future.join(); // Đảm bảo task hoàn thành trước khi close.
+    future.join(); // Ensure task finishes before close.
 }
 ~~~
 
-Đây vẫn chỉ là ví dụ khái niệm. Trong hệ thống thật, phải xử lý exception, timeout, interruption, cancellation và các tác vụ con (*structured concurrency* hoặc cơ chế điều phối tương đương) trước khi đóng tài nguyên. Chỉ gọi `cancel(true)` không tự chứng minh worker đã dừng hoặc không còn sử dụng context.
+This remains a conceptual example. In real systems, handle exceptions, timeouts, interrupts, cancellation, and child tasks (*structured concurrency* or equivalent coordination) before closing resources. Merely calling `cancel(true)` does not prove the worker stopped or stopped using the context.
 
-Một ứng dụng có thể chọn cách khác: truyền **snapshot bất biến của dữ liệu cần thiết** cho task và không giữ session/request context ngoài scope. Với nhiều bài toán, đây là cách giảm coupling và lỗi vòng đời rõ ràng hơn.
+Alternatively, an application can pass an **immutable snapshot of needed data** to the task and never retain session/request context past scope. For many problems, this reduces coupling and eliminates lifecycle bugs much more cleanly.
 
-### Shutdown executor cũng là trách nhiệm lắp ghép
+### Shutting down executors is also a wiring responsibility
 
-Nếu executor được tạo ở composition root và dùng chung cho nhiều service, service tiêu thụ thường **không tự `shutdown()`** sau mỗi request. Owner ứng dụng cần:
+If an executor is created at the composition root and shared across services, consuming services usually **do not call `shutdown()`** after each request. The application owner must:
 
-1. Dừng nhận công việc mới.
-2. Đợi tác vụ đang chạy hoặc áp dụng chính sách hủy có kiểm soát.
-3. Đóng scope, session hoặc resource khi không còn task sử dụng.
-4. Shutdown executor và tài nguyên liên quan đúng thứ tự.
+1. Stop accepting new work.
+2. Wait for running tasks or apply a controlled cancellation policy.
+3. Close scopes, sessions, or resources once no tasks use them anymore.
+4. Shut down executors and related resources in proper order.
 
-Nếu hủy job A nhưng callback của nó vẫn chạy sau khi context A bị tái sử dụng hoặc đóng, có thể phát sinh lỗi khó tái hiện. Kiểm thử shutdown và timeout cần tách khỏi unit test nghiệp vụ thông thường.
+If Job A is canceled yet its callback still runs after Context A is reused or closed, hard-to-reproduce bugs can follow. Keep shutdown and timeout tests separate from standard business unit tests.
 
-## 11. Thiết kế hợp đồng và test isolation giữa các tenant
+## 11. Designing contracts and testing tenant isolation
 
-Khi request có tenant hoặc user, kiểm thử rò trạng thái cần xem cả **đầu vào, kết quả và tác dụng phụ**. Một response ghi đúng tenant ID chưa chứng minh câu truy vấn DB đã được giới hạn theo tenant.
+When requests have tenants or users, state-leak testing must inspect **inputs, outputs, and side effects**. A response showing the right tenant ID does not prove the DB query was scoped to that tenant.
 
-Ví dụ một `OrderRepository` có contract:
+Consider an `OrderRepository` contract:
 
 ~~~java
 interface TenantOrderRepository {
@@ -656,85 +656,85 @@ interface TenantOrderRepository {
 }
 ~~~
 
-Với cùng `orderId` ở hai tenant, contract có thể yêu cầu không được quan sát dữ liệu của tenant khác. Test sẽ tạo dữ liệu vào `TENANT-A` và `TENANT-B`, rồi kiểm tra cả kết quả và nơi dữ liệu được ghi.
+With the same `orderId` across two tenants, the contract may require neither tenant observes the other's data. Tests write into `TENANT-A` and `TENANT-B`, then assert both return values and where data was persisted.
 
-**Dữ liệu đầu vào phải đủ phân biệt.** Nếu hai request vô tình dùng cùng tenant, cùng quyền và cùng kết quả, một lỗi hoán đổi context có thể không bị phát hiện. Dùng request ID, tenant ID và payload riêng biệt cho từng case.
+**Test inputs must be sufficiently distinct.** If two requests accidentally share the same tenant, permissions, and outputs, a context-swap bug can go undetected. Use distinct request IDs, tenant IDs, and payloads per case.
 
-Một ma trận kiểm thử hữu ích:
+A useful test matrix:
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| A rồi B tuần tự trên một singleton | Không có state A nằm lại khi xử lý B |
-| A và B overlap qua executor | Mỗi response dùng context của chính request |
-| A và B cùng khóa nghiệp vụ nhưng khác tenant | Không đọc/ghi nhầm phân vùng dữ liệu |
-| Task A thất bại giữa chừng | Cleanup thực hiện và task B không nhận dữ liệu sót |
-| Task A bị hủy hoặc timeout | Context/tài nguyên không bị dùng sau khi scope kết thúc |
-| Thread pool reuse | `ThreadLocal` được dọn/khôi phục đúng |
-| Một unit of work có nhiều bước | Các bước trong **cùng unit** chia sẻ đúng context |
-| Hai unit of work độc lập | Không chia sẻ state mutable khi contract đòi cách ly |
-| Request context được đưa sang callback async | Có chính sách truyền context rõ, không dựa vào thread hiện tại |
-| Shutdown trong lúc còn job | Không đóng dependency dùng chung quá sớm |
+| A then B sequentially on one singleton | No state from A lingers when processing B |
+| A and B overlapping through executor | Each response uses its own request's context |
+| A and B with the same business key but different tenants | No cross-partition reads/writes |
+| Task A fails mid-way | Cleanup runs and Task B receives no leftover data |
+| Task A canceled or timed out | Context/resources are not used after scope ends |
+| Thread pool reuse | `ThreadLocal` is properly cleared/restored |
+| Single unit of work with multiple steps | Steps within the **same unit** share the right context |
+| Two independent units of work | No mutable state shared when contract demands isolation |
+| Request context handed to async callbacks | Explicit context propagation policy, not relying on current thread |
+| Shutdown while jobs remain | Shared dependencies are not closed prematurely |
 
-Đối với dữ liệu nhạy cảm, không cần in token/secret thật trong log test. Dùng các ID giả rõ ràng là đủ để phát hiện đường truyền sai; môi trường kiểm thử còn cần bảo đảm không kết nối vào tài nguyên production ngoài ý muốn.
+For sensitive data, do not print real tokens or secrets in test logs. Clear synthetic IDs suffice to detect misrouted data; test environments must also avoid connecting to production resources accidentally.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common misconceptions
 
-| Ngộ nhận | Vì sao sai? | Thay vào đó |
+| Misconception | Why it is wrong | Instead |
 | --- | --- | --- |
-| “Service được inject vào singleton thì mọi trạng thái bên trong an toàn.” | Singleton chỉ nói về lifetime, không về isolation/thread-safety | Giữ service stateless hoặc đồng bộ theo hợp đồng đúng |
-| “Field `final` làm request state bất biến.” | `final` giữ tham chiếu, không đóng băng object mutable được tham chiếu | Ưu tiên request snapshot bất biến và ownership rõ |
-| “`volatile` sửa được rò tenant.” | Visibility không biến field chung thành field theo request | Không lưu tenant hiện tại trong singleton field |
-| “`ThreadLocal` gắn với request.” | Thread pool tái sử dụng thread, task async có thể đổi thread | Dọn trong `finally`, hoặc truyền context tường minh |
-| “`CompletableFuture` tự truyền security context.” | Propagation phụ thuộc framework/wrapper/executor | Thiết kế và kiểm thử context propagation thật |
-| “Dùng provider là luôn có instance mới.” | `get()` có thể trả singleton hoặc scoped instance | Ghi rõ binding, scope và identity contract |
-| “Chạy 100.000 lượt không lỗi nên chắc chắn thread-safe.” | Test có thể không tạo lịch chạy nguy hiểm | Test interleaving xác định + test đồng thời thực |
-| “`Thread.sleep` làm test concurrency ổn định.” | Phụ thuộc tốc độ máy và scheduler | Latch, barrier, queue điều khiển và timeout |
-| “Future hoàn thành nghĩa là các side effect đã được rollback nếu thất bại.” | Async completion không mang bảo đảm giao dịch | Thiết kế transaction, retry và idempotency riêng |
-| “Đóng request scope không cần biết task còn chạy không.” | Task có thể dùng dependency hết vòng đời | Owner phải điều phối task completion và cleanup |
+| "Service injected as singleton means all internal state is safe." | Singleton covers lifetime only, not isolation/thread safety | Keep services stateless or synchronize per contract |
+| "`final` fields make request state immutable." | `final` fixes the reference, not freezing referenced mutable objects | Prefer immutable request snapshots and clear ownership |
+| "`volatile` fixes tenant leaks." | Visibility does not turn a shared field into per-request state | Never store current tenant in a singleton field |
+| "`ThreadLocal` binds to a request." | Pools reuse threads; async tasks can hop threads | Clean up in `finally` or pass context explicitly |
+| "`CompletableFuture` propagates security context automatically." | Propagation depends on framework/wrappers/executors | Design and test real context propagation |
+| "Using a provider always gives a fresh instance." | `get()` can return a singleton or scoped instance | Document binding, scope, and identity contracts |
+| "Passing 100,000 times proves it's thread-safe." | Tests may simply miss the dangerous interleaving | Deterministic interleaving tests + real concurrency tests |
+| "`Thread.sleep` stabilizes concurrency tests." | Depends on machine speed and scheduler | Latches, barriers, controlled queues, and timeouts |
+| "Future completion means side effects rolled back on failure." | Async completion carries no transaction guarantees | Design transactions, retries, and idempotency explicitly |
+| "Closing request scope doesn't matter if tasks are still running." | Tasks can touch expired dependencies | Owners must coordinate task completion and cleanup |
 
-Một số test phải chạy **ở mức container thật**. Test Java thuần kiểm tra lớp và lịch chạy của ta; nó không thể xác nhận framework đã cấu hình request scope, security propagation, proxy và lifecycle callback đúng trong production.
+Some tests must run **at the real container level**. Plain Java tests verify our classes and schedules; they cannot verify whether a framework configured request scopes, security propagation, proxies, and lifecycle callbacks properly in production.
 
-## 13. Quy trình phát hiện và sửa rò trạng thái
+## 13. Workflow for detecting and fixing state leaks
 
-1. **Vẽ object graph và đánh dấu lifetime:** dependency nào singleton, per-request, per-job, per-unit-of-work? Ai tạo và đóng?
-2. **Liệt kê dữ liệu có tính riêng tư theo scope:** tenant ID, auth context, request ID, bộ đệm tạm, entity đang sửa, transaction/session.
-3. **Rà field mutable trong object sống lâu:** tìm `currentUser`, `currentTenant`, `lastRequest`, mutable collections và singleton cache không phân vùng.
-4. **Rà ranh giới async:** lambda capture field hay snapshot? Future chạy trên executor nào? Có callback chạy sau scope không?
-5. **Rà `ThreadLocal` và context propagation:** đã `remove()`/restore trong `finally` chưa? Worker thread có được tái sử dụng không?
-6. **Viết phản ví dụ xác định:** dùng controlled executor hoặc latch để buộc A/B chồng lấp và kiểm tra đúng context.
-7. **Sửa đúng nguyên nhân:** truyền dữ liệu request bất biến bằng tham số, tách service stateless, tạo context theo công việc hoặc dùng provider/scoped proxy có hợp đồng phù hợp.
-8. **Kiểm thử cả hành vi và side effect:** không chỉ response, còn partition/tenant của bản ghi, event, cache và tác động hạ tầng.
-9. **Thêm concurrency test có timeout:** bảo đảm pool shutdown, thu exception từ task và kiểm tra nhiều request độc lập.
-10. **Kiểm thử cleanup và lifecycle trên đường lỗi:** exception, timeout, cancellation, callback async, shutdown ứng dụng.
-11. **Chạy wiring/integration test với DI container thật khi dùng framework:** kiểm tra scope, proxy, context propagation và transaction trong cấu hình thực.
-12. **Theo dõi production có kiểm soát:** correlation ID, tenant ID giả định/đã được phép log, metrics về lỗi scope; không lộ credential hoặc dữ liệu nhạy cảm.
+1. **Sketch the object graph and mark lifetimes:** which dependencies are singleton, per-request, per-job, per-unit-of-work? Who creates and closes them?
+2. **List scope-private data:** tenant ID, auth context, request ID, temporary buffers, mutating entities, transactions/sessions.
+3. **Audit mutable fields in long-lived objects:** look for `currentUser`, `currentTenant`, `lastRequest`, mutable collections, and unpartitioned singleton caches.
+4. **Audit async boundaries:** do lambdas capture fields or snapshots? Which executor runs futures? Can callbacks outlive scope?
+5. **Audit `ThreadLocal` and context propagation:** is `remove()`/restore called in `finally`? Are worker threads reused?
+6. **Write deterministic counterexamples:** use a controlled executor or latches to force A/B overlap and assert exact contexts.
+7. **Fix the root cause:** pass immutable request data via parameters, keep services stateless, scope contexts per job, or use providers/scoped proxies with matching contracts.
+8. **Test both behavior and side effects:** not just responses, also record partitions/tenants, events, caches, and infrastructure effects.
+9. **Add timed concurrency tests:** ensure pool shutdown, propagate task exceptions, and test many independent requests.
+10. **Test cleanup and lifecycle on failure paths:** exceptions, timeouts, cancellation, async callbacks, application shutdown.
+11. **Run wiring/integration tests with the real DI container when using a framework:** verify scopes, proxies, context propagation, and transactions under real config.
+12. **Monitor production carefully:** log correlation IDs and permitted synthetic/safe tenant IDs, track scope-error metrics; never expose credentials or sensitive data.
 
-### Tự kiểm tra
+### Self-check
 
-**Tình huống A:** Một `PaymentService` singleton có field `String currentTenant`, được cập nhật ở mỗi lời gọi rồi sử dụng trong future. Có thể sửa chỉ bằng `volatile` không?
+**Scenario A:** A singleton `PaymentService` has a `String currentTenant` field updated on each call and read in a future. Can it be fixed using `volatile` alone?
 
-**Không.** `volatile` giúp visibility nhưng A vẫn có thể đọc tenant do B vừa ghi. Hãy truyền/capture tenant của mỗi request riêng, không dùng field chung cho dữ liệu có scope ngắn.
+**No.** `volatile` helps visibility, yet A can still read the tenant B just wrote. Pass/capture each request's tenant separately; never use a shared field for short-lived data.
 
-**Tình huống B:** Test gửi 500 request đồng thời và pass. Điều đó chứng minh không thể có rò state không?
+**Scenario B:** A test sends 500 concurrent requests and passes. Does that prove no state leaks are possible?
 
-**Không.** Một lịch chạy khác vẫn có thể làm lộ lỗi. Cần kết hợp test interleaving có chủ đích, đánh giá thiết kế scope/ownership và kiểm thử thực tế.
+**No.** Another schedule can still expose a bug. Combine targeted interleaving tests, scope/ownership design reviews, and realistic testing.
 
-**Tình huống C:** Hai công việc dùng cùng `ExecutorService` nhưng mỗi việc truyền một `TenantRequest` bất biến vào handler stateless. Việc dùng chung executor có tự gây rò tenant không?
+**Scenario C:** Two jobs share the same `ExecutorService` while each passes an immutable `TenantRequest` into a stateless handler. Does sharing the executor automatically leak tenants?
 
-**Không tự động.** Dùng chung executor là bình thường nếu lifecycle và thread safety được quản lý. Rò xuất hiện khi có trạng thái ngầm/chung bị sử dụng sai, hoặc context theo thread không được xử lý đúng.
+**Not automatically.** Sharing an executor is normal when lifecycle and thread safety are managed. Leaks happen when implicit/shared state is misused or thread-bound context is mishandled.
 
-**Tình huống D:** Một tác vụ đặt `ThreadLocal` rồi quên `remove()`. Task tiếp theo trên cùng worker không đặt context mới. Có thể thấy context cũ không?
+**Scenario D:** A task sets a `ThreadLocal` and forgets `remove()`. The next task on the same worker does not set a new context. Can it see the old context?
 
-**Có.** ThreadLocal gắn với thread, còn worker thread có thể phục vụ nhiều tác vụ. Đặt/dọn bằng `try/finally` hoặc truyền context tường minh sẽ làm ranh giới rõ hơn.
+**Yes.** `ThreadLocal` binds to the thread, and worker threads serve many tasks. Set/clean up via `try/finally` or pass context explicitly to keep boundaries clear.
 
-**Tình huống E:** Request A bắt đầu tác vụ async rồi đóng `WorkContext` ngay khi controller trả response, trong khi tác vụ vẫn cần repository của context ấy. Có an toàn không?
+**Scenario E:** Request A starts an async task and closes `WorkContext` as soon as the controller returns a response, while the task still needs that context's repository. Is that safe?
 
-**Không có bảo đảm.** Task có thể dùng dependency sau khi hết scope. Hãy chuyển ownership sang thời gian sống của task, đợi task kết thúc trước khi đóng hoặc truyền snapshot không cần context.
+**There is no guarantee.** The task may touch dependencies past their scope. Extend ownership to the task's lifetime, await task completion before closing, or pass a context-free snapshot.
 
-**Tình huống F:** Một singleton giữ scoped proxy tới request context. Có thể kết luận proxy và target đều là cùng instance trên mọi request?
+**Scenario F:** A singleton holds a scoped proxy to the request context. Can you conclude the proxy and target are the same instance on every request?
 
-**Không.** Proxy được inject có thể ổn định, nhưng target do nó resolve thay đổi theo request. Test phải kiểm tra dữ liệu của từng request qua đúng đường gọi, thay vì chỉ so sánh danh tính proxy.
+**No.** The injected proxy may be stable, yet the target it resolves changes per request. Tests must verify per-request data through actual invocations rather than comparing proxy identity.
 
-## Ghi nhớ
+## Key takeaways
 
-**Kiểm thử rò rỉ trạng thái** không chỉ là chạy nhiều thread, mà là **chứng minh các yêu cầu/tác vụ độc lập không quan sát và không sửa nhầm trạng thái của nhau**. Bắt đầu bằng một lịch chạy xác định để phơi bày việc singleton giữ request data, dùng test thread pool để kiểm tra tác vụ đồng thời, và test worker reuse để phát hiện `ThreadLocal` chưa cleanup. Giữ service dùng chung **không giữ state request**, truyền dữ liệu bất biến qua tham số hoặc snapshot, tạo context theo đúng scope và để composition root quản lý lifecycle của executor cùng tài nguyên. **DI và DI container giúp cấp dependency; tính đúng về isolation, concurrency và bất đồng bộ vẫn là trách nhiệm của thiết kế và kiểm thử.**
+**Testing for state leaks** is not just spawning many threads—it is **proving independent requests/tasks cannot observe or corrupt each other's state**. Start with a deterministic schedule to expose singletons holding request data, use thread-pool tests for concurrent tasks, and test worker reuse to catch uncleaned `ThreadLocal`s. Keep shared services **free of per-request state**, pass immutable data via parameters or snapshots, scope contexts accurately, and let the composition root manage executor and resource lifecycles. **DI and DI containers supply dependencies; correctness around isolation, concurrency, and asynchrony remains the responsibility of design and testing.**

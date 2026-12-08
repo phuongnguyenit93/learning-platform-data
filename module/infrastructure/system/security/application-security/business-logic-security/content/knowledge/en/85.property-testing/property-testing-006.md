@@ -1,142 +1,142 @@
-# Thuộc tính đơn điệu của phân quyền (Authorization monotonicity property)
+# Authorization monotonicity property
 
-Trong bảo vệ logic nghiệp vụ, một thao tác chỉ hợp lệ khi đúng người, đúng đối tượng, đúng phạm vi và đúng trạng thái. Property testing giúp kiểm tra các quan hệ giữa nhiều cấu hình quyền thay vì chỉ xác nhận một vài ví dụ cho phép hoặc từ chối.
+In business logic protection, an operation is valid only for the right actor, the right target object, the right scope, and the right state. Property testing helps verify relationships across many permission configurations rather than confirming only a few allow or deny examples.
 
-**Authorization monotonicity** là thuộc tính mô tả quyết định phân quyền thay đổi thế nào khi năng lực được cấp thay đổi theo một quan hệ thứ tự đã xác định. Với chính sách cấp quyền cộng dồn phù hợp, thêm quyền không được làm mất quyền đã có; nhìn theo chiều thu hẹp, bỏ quyền không được mở thêm thao tác trước đó bị cấm.
+**Authorization monotonicity** is the property describing how authorization decisions change when granted capabilities change according to a defined ordering relation. Under an appropriate additive-grant policy, adding permissions must not revoke already held access; viewed from the narrowing direction, removing permissions must not open up previously forbidden operations.
 
-Điều kiện “chính sách phù hợp” rất quan trọng. Quy tắc deny, tách biệt nhiệm vụ, giới hạn phiên và điều kiện động có thể khiến tập role thô không có tính đơn điệu. Bài học này hướng dẫn đặc tả đúng quan hệ, sinh cặp dữ liệu có ý nghĩa và kiểm tra cả quyết định lẫn hiệu ứng nghiệp vụ.
+The qualifier "appropriate policy" is critical. Deny rules, separation of duties, session constraints, and dynamic conditions can cause raw role sets to be non-monotonic. This lesson teaches how to specify the right relation, generate meaningful pairs of data, and verify both decisions and business effects.
 
-## 1. Phát biểu thuộc tính bằng tập thao tác được phép
+## 1. Expressing the property via allowed operation sets
 
-### 1.1. Các thành phần phải tách biệt
+### 1.1. Components that must be separated
 
-Ký hiệu:
+Notation:
 
-- `s`: danh tính chủ thể và các thuộc tính ổn định trong lần so sánh.
-- `G`: cấu hình quyền được cấp theo hợp đồng, chẳng hạn tập role cộng dồn.
-- `q`: yêu cầu cụ thể, gồm action và resource thực sự tồn tại.
-- `c`: ngữ cảnh đánh giá, gồm tenant, trạng thái tài nguyên, thời gian, phiên bản policy và các dữ liệu có liên quan.
-- `allow(s, G, q, c)`: quyết định phân quyền của hệ thống.
-- `A(s, G, c)`: tập yêu cầu được cho phép trong miền đang xét.
+- `s`: subject identity and attributes held constant during comparison.
+- `G`: granted permission configuration per contract, such as an additive role set.
+- `q`: specific request, consisting of an action and an actually existing resource.
+- `c`: evaluation context, including tenant, resource state, time, policy version, and relevant data.
+- `allow(s, G, q, c)`: the system's authorization decision.
+- `A(s, G, c)`: set of permitted requests within the domain under consideration.
 
-Giả sử quan hệ `G_low ⪯ G_high` được đặc tả là cấu hình `low` có năng lực không lớn hơn `high`. Thuộc tính cần kiểm tra là:
+Suppose the relation `G_low ⪯ G_high` is specified to mean configuration `low` has capabilities no greater than `high`. The property to test is:
 
 ```text
 G_low ⪯ G_high
     ⇒ A(s, G_low, c) ⊆ A(s, G_high, c)
 ```
 
-Với một yêu cầu cụ thể, có thể viết:
+For a specific request, this can be written:
 
 ```text
 allow(s, G_low, q, c) ⇒ allow(s, G_high, q, c)
 ```
 
-Dạng tương đương theo chiều an toàn khi thu hẹp:
+Equivalent form in the safe narrowing direction:
 
 ```text
 deny(s, G_high, q, c) ⇒ deny(s, G_low, q, c)
 ```
 
-Thuộc tính **không** nói rằng `high` bị từ chối ở một yêu cầu thì `high` phải bị từ chối ở mọi yêu cầu khác. Action, resource và ngữ cảnh phải được giữ nguyên trong cặp so sánh.
+The property does **not** state that if `high` is denied on one request, `high` must be denied on every other request. Action, resource, and context must remain identical across the compared pair.
 
-### 1.2. Quan hệ thứ tự phải đến từ hợp đồng
+### 1.2. Ordering relations must come from the contract
 
-Trong RBAC chỉ có grant cộng dồn, có thể chọn `G_low ⊆ G_high` trên tập role. Ví dụ, `EDITOR` cho xem và sửa, còn `APPROVER` cho xem và duyệt; thêm role chỉ bổ sung grant.
+In purely additive-grant RBAC, you can choose `G_low ⊆ G_high` over role sets. For example, `EDITOR` grants view and edit, while `APPROVER` grants view and approve; adding roles only adds grants.
 
-Trong hệ thống khác, role là gói năng lực có hierarchy, scope hoặc deny. Tên `ADMIN`, `MANAGER`, `CUSTOMER` không tự chứng minh role nào lớn hơn role nào. Phải xác định quan hệ từ hợp đồng quyền, không xếp thứ tự theo tên role hay theo chính kết quả mà implementation đang trả về.
+In other systems, roles are capability bundles with hierarchy, scopes, or denies. Names like `ADMIN`, `MANAGER`, and `CUSTOMER` do not by themselves prove which role is larger than another. The relation must come from the permission contract, not by ordering role names or using the results the implementation currently returns.
 
-Nếu định nghĩa `low ⪯ high` bằng cách gọi hệ thống rồi chọn các cặp có tập quyền thực tế bao hàm nhau, test sẽ trở thành vòng lặp tự xác nhận. Generator phải tạo cặp theo mô hình độc lập; hệ thống được kiểm thử phải tự chứng minh rằng nó tôn trọng quan hệ ấy.
+If you define `low ⪯ high` by calling the system and selecting pairs whose actual permission sets happen to nest, the test becomes a self-confirming loop. Generators must construct pairs from an independent model; the system under test must prove it respects that relation.
 
-### 1.3. Các biến cần cố định
+### 1.3. Variables that must be held fixed
 
-Khi chỉ so sánh việc thêm role, giữ nguyên ít nhất:
+When comparing only the effect of adding roles, hold constant at least:
 
-- User ID, tenant đang hoạt động và membership nền.
-- Resource ID, chủ sở hữu, người yêu cầu và trạng thái nghiệp vụ.
-- Thời điểm, phiên bản policy và các cờ tính năng liên quan.
-- Phiên bản dữ liệu dùng cho quyết định, nếu test cần một snapshot nhất quán.
+- User ID, active tenant, and baseline membership.
+- Resource ID, owner, requester, and business state.
+- Timestamp, policy version, and relevant feature flags.
+- Data version used for the decision, if the test requires a consistent snapshot.
 
-Nếu lần thứ nhất đánh giá đơn `DRAFT` còn lần thứ hai đánh giá đơn `PAID`, kết quả có thể đổi vì state machine. Đó chưa phải phản ví dụ của tính đơn điệu theo role.
+If the first evaluation checks a `DRAFT` order while the second checks a `PAID` order, the decision can change because of the state machine. That is not a counterexample to role monotonicity.
 
-## 2. Chọn chiều đơn điệu đúng cho từng loại chính sách
+## 2. Choosing the right monotonicity direction for each policy type
 
-| Thay đổi | Quan hệ cần đặc tả | Kỳ vọng khi điều kiện áp dụng đúng |
+| Change | Relation to specify | Expectation when applicability conditions hold |
 |---|---|---|
-| Thêm grant trong mô hình cộng dồn | Grant cũ là tập con grant mới | Tập thao tác được phép không giảm |
-| Bỏ grant hoặc thu hẹp scope | Năng lực mới nằm trong năng lực cũ | Không xuất hiện thao tác mới được phép |
-| Thêm deny trong mô hình deny-overrides | Tập deny tăng, các grant và ngữ cảnh giữ nguyên | Tập thao tác được phép không tăng |
-| Thu hẹp tập đối tượng được ủy quyền | Scope con là tập con scope cha | Quyền ủy quyền không vượt scope cha |
-| Rút ngắn khoảng hiệu lực capability | Khoảng con nằm trong khoảng cha; cùng thời điểm đánh giá | Capability con không cho phép nơi capability cha bị từ chối |
-| Đổi tenant từ A sang B | Hai phạm vi thường không so sánh được bằng bao hàm | Kiểm tra cô lập tenant theo policy, không suy ra đơn điệu |
-| Đổi chủ sở hữu hoặc danh tính | Chủ thể/ngữ cảnh đã đổi | Dùng property phân quyền theo đối tượng riêng |
-| Thay phiên bản policy | Hàm quyết định đã thay đổi | Kiểm tra tương thích hoặc migration theo hợp đồng riêng |
+| Add grants in an additive model | Old grants are a subset of new grants | Set of allowed operations does not shrink |
+| Remove grants or narrow scope | New capabilities lie within old capabilities | No new allowed operations appear |
+| Add denies in a deny-overrides model | Deny set grows while grants and context stay fixed | Set of allowed operations does not grow |
+| Narrow delegated resource set | Child scope is a subset of parent scope | Delegated permissions never exceed parent scope |
+| Shorten capability validity window | Child interval lies within parent interval; same evaluation time | Child capability never permits where parent capability denies |
+| Switch tenant from A to B | Two scopes are generally incomparable by inclusion | Check tenant isolation per policy; do not assume monotonicity |
+| Change owner or identity | Subject/context changed | Use dedicated object-level authorization properties |
+| Change policy version | Decision function changed | Test compatibility or migration under a separate contract |
 
-Một property hữu ích luôn có miền áp dụng và các giả định cụ thể. Đừng biến một nhận định đúng với grant cộng dồn thành quy tắc cho mọi hệ thống ABAC, RBAC hoặc capability.
+A useful property always has an applicability domain and explicit assumptions. Do not turn a rule true for additive grants into a universal law for every ABAC, RBAC, or capability system.
 
-## 3. Những chính sách có thể không đơn điệu theo tập role thô
+## 3. Policies that may not be monotonic over raw role sets
 
 ### 3.1. Explicit deny
 
-Giả sử `EDITOR` cấp quyền sửa, còn `SUSPENDED` khiến mọi chỉnh sửa bị từ chối. Ta có:
+Suppose `EDITOR` grants edit permission, while `SUSPENDED` denies all edits. We have:
 
 ```text
-{EDITOR}                  → cho sửa
-{EDITOR, SUSPENDED}       → từ chối sửa
+{EDITOR}                  → edit allowed
+{EDITOR, SUSPENDED}       → edit denied
 ```
 
-Thêm phần tử vào tập role đã làm mất quyền, đúng theo chính sách deny-overrides. Một test mặc định rằng mọi phép thêm role phải giữ quyền sẽ báo lỗi sai.
+Adding an element to the role set removed access, as intended by deny-overrides policy. A test assuming every role addition preserves access will report a false failure.
 
-Trong mô hình này, có thể kiểm tra hai chiều riêng: tăng grant khi deny giữ nguyên, và tăng deny khi grant giữ nguyên. Nếu `SUSPENDED` thực ra là trạng thái tài khoản, nên mô hình nó thành thuộc tính có ngữ nghĩa rõ thay vì trộn mọi điều kiện vào một tập role không phân biệt.
+In such models, you can test two separate directions: increasing grants while denies stay fixed, and increasing denies while grants stay fixed. If `SUSPENDED` is actually an account status, model it as an explicit semantic attribute rather than mixing all conditions into an undifferentiated role set.
 
-### 3.2. Tách biệt nhiệm vụ
+### 3.2. Separation of duties
 
-Quy tắc “người yêu cầu không được tự duyệt yêu cầu của mình” phụ thuộc vào danh tính và đối tượng. Nó có thể giữ nguyên khi thêm role: dù có `APPROVER`, chủ thể vẫn không được tự duyệt. Kiểu kiểm tra đó tương thích với grant cộng dồn nếu điều kiện cấm giữ nguyên trong cặp so sánh.
+The rule "the requester cannot self-approve their own request" depends on identity and target object. It can still hold when adding roles: even with `APPROVER`, the subject still cannot self-approve. That check is compatible with additive grants as long as the prohibition condition remains identical across the compared pair.
 
-Một quy tắc khác cấm tổ hợp role `REQUESTER + APPROVER` hoặc hạn chế role đang kích hoạt trong một phiên. Khi đó, phép thêm role có thể tạo cấu hình không hợp lệ hoặc làm giảm quyền theo thiết kế. Test phải xác định miền các cấu hình hợp lệ và kiểm tra việc từ chối tổ hợp cấm bằng một property riêng.
+Another rule forbids the role combination `REQUESTER + APPROVER` or restricts active roles per session. Adding a role can then create an invalid configuration or intentionally reduce access. Tests must define the domain of valid configurations and verify rejection of forbidden combinations with a separate property.
 
-Không loại một cặp khỏi generator chỉ vì nó làm test thất bại. Điều kiện loại phải được giải thích từ chính sách trước khi quan sát kết quả của implementation.
+Do not exclude a pair from the generator merely because it causes a test failure. Exclusion conditions must be justified from policy before observing implementation outcomes.
 
-### 3.3. Giới hạn động và chính sách có điều kiện
+### 3.3. Dynamic limits and conditional policies
 
-Quyền có thể phụ thuộc cấp xác thực, thiết bị, hạn mức còn lại hoặc thông tin rủi ro. “Thêm role” không được phép đồng thời thay đổi các thuộc tính ấy trong cùng một phép so sánh.
+Permissions can depend on authentication strength, device posture, remaining quota, or risk signals. "Adding a role" must not simultaneously alter those attributes within the same comparison.
 
-Các thuộc tính có ràng buộc thường tạo **thứ tự bộ phận**: có cấu hình so sánh được, có cấu hình không. Một scope cho phép sửa đơn A và một scope cho phép sửa đơn B có thể không cấu hình nào bao hàm cấu hình nào. Ép chúng thành một thang “quyền thấp → quyền cao” làm mất ý nghĩa bảo mật.
+Constrained attributes often form a **partial order**: some configurations are comparable, others are not. A scope allowing edits on order A and a scope allowing edits on order B may have neither containing the other. Forcing them onto a linear "low privilege → high privilege" ladder strips away security meaning.
 
-## 4. Vì sao thuộc tính này hữu ích với tấn công logic
+## 4. Why this property is useful against logic attacks
 
-### 4.1. Giảm thông tin không được mở đường cho đặc quyền
+### 4.1. Reducing information must not open a path to privilege
 
-Các lỗi có thể làm quyền thấp lại được phép nhiều hơn:
+Bugs that allow lower privilege to access more include:
 
-- Tập role rỗng được hiểu thành “không có hạn chế”, thay vì không có grant.
-- Scope bị thiếu được mặc định thành mọi đối tượng.
-- Parser chỉ kiểm tra role đầu tiên; thứ tự collection làm thay đổi kết quả.
-- Khi không tìm thấy membership, code rơi vào nhánh quản trị mặc định.
-- Endpoint kiểm tra `!roles.contains(BLOCKED)` nhưng không yêu cầu grant cần thiết.
-- Cấu hình ít quyền đi qua một đường xử lý thiếu kiểm tra chủ sở hữu hoặc tenant.
+- An empty role set is interpreted as "unrestricted", instead of no grants.
+- A missing scope defaults to all objects.
+- A parser checks only the first role; collection order changes outcomes.
+- When membership is not found, code falls into a default admin branch.
+- An endpoint checks `!roles.contains(BLOCKED)` without requiring the necessary grant.
+- Low-privilege configurations route through a code path missing owner or tenant checks.
 
-Property test có thể tìm các phản ví dụ mà một vài test theo role quen thuộc bỏ sót. Nó đặc biệt hữu ích khi nhiều role được kết hợp hoặc quyền được thu hẹp qua token, delegation và scope.
+Property tests can uncover counterexamples that familiar role-by-role tests miss. It is especially valuable when multiple roles combine or permissions narrow via tokens, delegation, and scopes.
 
-### 4.2. Chỉ dữ liệu có thẩm quyền mới được tham gia quyết định
+### 4.2. Only authoritative data may participate in decisions
 
-Trong kiểm thử service, có thể tạo principal giả lập để khám phá mô hình quyền. Trong API thực, khách không được tự gửi `roles=[ADMIN]` rồi được hệ thống tin tưởng. Việc lấy membership, xác minh token và giải quyết scope là các ranh giới cần kiểm tra riêng.
+In service tests, you can construct mock principals to explore the permission model. In the real API, clients cannot simply send `roles=[ADMIN]` and be trusted. Fetching memberships, verifying tokens, and resolving scopes are separate boundaries that must be tested independently.
 
-Đặc biệt, một thuộc tính deny gắn với tài khoản không được biến mất chỉ vì request bỏ trường đó. Phải xác định rõ đâu là role đã được gán có thẩm quyền, đâu là role đang kích hoạt trong phiên và đâu là scope được phép thu hẹp. Những trường hợp này có thể có quy tắc khác nhau.
+In particular, a deny attribute attached to an account must not vanish merely because a request omits that field. Clearly distinguish authoritatively assigned roles, session-activated roles, and attenuable scopes. These cases may follow different rules.
 
-Thuộc tính trên dữ liệu hợp lệ và thuộc tính từ chối dữ liệu giả mạo bổ sung cho nhau. Chỉnh sửa payload token mà không ký lại thường chỉ kiểm tra nhánh chữ ký sai; nó chưa chứng minh hệ thống xử lý đúng một token hợp lệ nhưng có scope hẹp hơn.
+Properties on valid data and properties rejecting forged data complement each other. Tampering with token payloads without re-signing usually tests only the invalid-signature branch; it does not prove the system handles a valid token with a narrower scope properly.
 
-## 5. Ví dụ Java: một chính sách cộng dồn có điều kiện theo đối tượng
+## 5. Java example: an additive policy with object-level conditions
 
-Ví dụ Java 17 trở lên sau cố ý dùng một chính sách nhỏ có thể hiểu hết:
+The following Java 17+ example intentionally uses a small, completely understandable policy:
 
-- `READER`, `EDITOR` và `APPROVER` đều cấp quyền xem trong cùng tenant.
-- `EDITOR` được sửa đơn nháp của mình.
-- `APPROVER` được duyệt đơn đang chờ duyệt do người khác tạo.
-- Tài khoản không hoạt động hoặc khác tenant luôn bị từ chối.
-- Trong mô hình tối giản này, chủ sở hữu cũng là người tạo yêu cầu; ứng dụng thực có thể tách hai thuộc tính.
+- `READER`, `EDITOR`, and `APPROVER` all grant view access within the same tenant.
+- `EDITOR` may edit their own draft orders.
+- `APPROVER` may approve pending orders created by someone else.
+- Inactive accounts or cross-tenant actors are always denied.
+- In this minimal model, owner is also requester; real applications may separate those two attributes.
 
-Các điều kiện theo tenant, chủ sở hữu và trạng thái không đổi khi thêm role, nên mô hình có tính đơn điệu theo bao hàm role. Nó không chứa deny phụ thuộc tổ hợp role.
+Tenant, ownership, and status conditions do not change when roles are added, so the model is monotonic under role inclusion. It contains no denies triggered by role combinations.
 
 ```java
 package example.security;
@@ -182,17 +182,17 @@ public final class OrderAuthorization {
 }
 ```
 
-Đây là bộ quyết định thuần cho đầu vào hợp lệ. Ứng dụng còn cần xác thực principal, kiểm tra sự tồn tại và tính hợp lệ của đối tượng, đánh giá policy có thẩm quyền và thực thi cập nhật theo cơ chế transaction phù hợp.
+This is a pure decider for valid inputs. An application also needs principal authentication, object existence and validity checks, authoritative policy evaluation, and transactional enforcement of updates.
 
-Không suy từ tên `APPROVER` rằng người đó được sửa mọi đơn, hoặc suy rằng user cùng tenant được xem theo mọi hệ thống. Các quyền trên chỉ là hợp đồng minh họa đã nêu, cần thay bằng hợp đồng thực tế khi áp dụng.
+Do not infer from the name `APPROVER` that they can edit every order, or assume same-tenant users can view orders in every system. These permissions are purely the stated illustrative contract and must be replaced with the real contract when applied.
 
-## 6. Kiểm thử thuộc tính trên các cặp quyền
+## 6. Testing the property across permission pairs
 
-### 6.1. Duyệt hết miền nhỏ bằng JUnit 5
+### 6.1. Exhaustively checking a small domain with JUnit 5
 
-Ba role có 8 tập con. Có 27 cặp có thứ tự `(low, high)` thỏa `low ⊆ high`: với mỗi role, nó có thể nằm ngoài cả hai tập, chỉ trong `high` hoặc trong cả hai tập. Có thể duyệt hết miền này thay vì chọn ngẫu nhiên.
+Three roles have 8 subsets. There are 27 ordered pairs `(low, high)` satisfying `low ⊆ high`: for each role, it can be in neither set, only in `high`, or in both sets. This domain can be checked exhaustively rather than sampled randomly.
 
-Ví dụ dưới đây dùng JUnit 5, cùng package với `OrderAuthorization`. Các đối tượng kiểm thử có 2 tenant, 2 chủ sở hữu và 3 trạng thái, tổng cộng 12 ngữ cảnh tài nguyên. Thuộc tính kiểm tra 27 cặp role × 2 trạng thái tài khoản × 12 tài nguyên × 3 action, tức 1.944 phép so sánh trong mô hình nhỏ này.
+The example below uses JUnit 5 in the same package as `OrderAuthorization`. Test objects span 2 tenants, 2 owners, and 3 states, totaling 12 resource contexts. The property checks 27 role pairs × 2 account states × 12 resources × 3 actions, or 1,944 comparisons in this small model.
 
 ```java
 package example.security;
@@ -310,63 +310,63 @@ class OrderAuthorizationPropertyTest {
 }
 ```
 
-Đây là ví dụ kiểm thử theo thuộc tính bằng cách duyệt miền hữu hạn. Khi miền lớn hơn, có thể dùng một framework property testing để sinh cặp dữ liệu và thu nhỏ phản ví dụ, giữ nguyên hợp đồng và assertions. Đoạn mã minh họa không khẳng định bộ test đã được chạy trong một project cụ thể.
+This is an example of property testing by exhaustively checking a finite domain. When the domain grows larger, a property testing framework can generate pairs and shrink counterexamples while keeping the contract and assertions intact. The illustrative code does not claim the test suite was executed in a specific project.
 
-### 6.2. Vì sao cần các ví dụ neo độc lập
+### 6.2. Why independent anchor examples are necessary
 
-Một implementation luôn trả `true` thỏa `allow(low) ⇒ allow(high)`. Implementation luôn trả `false` cũng thỏa quan hệ ấy. Chỉ kiểm tra đơn điệu không đủ chứng minh phân quyền đúng.
+An implementation that always returns `true` satisfies `allow(low) ⇒ allow(high)`. An implementation that always returns `false` also satisfies that relation. Checking monotonicity alone does not prove authorization is correct.
 
-Các ví dụ neo phải lấy từ hợp đồng: một yêu cầu chắc chắn được phép, một yêu cầu chắc chắn bị cấm và những ranh giới quan trọng như tenant, chủ sở hữu, tự duyệt và tài khoản bị khóa. Expected value không được lấy từ chính một helper quyền của production.
+Anchor examples must come from the contract: a definitely allowed request, a definitely denied request, and critical boundaries such as tenant, ownership, self-approval, and disabled accounts. Expected values must never be obtained from a production authorization helper.
 
-Ví dụ trên duyệt hết các tổ hợp đã mô hình hóa, nhưng chưa kiểm tra mọi user, tenant, resource, schema hoặc chính sách của ứng dụng. Tính đầy đủ trong một mô hình hữu hạn không tự trở thành bằng chứng đầy đủ cho hệ thống vận hành.
+The example above exhaustively checks the modeled combinations, yet has not tested every user, tenant, resource, schema, or policy in the application. Exhaustiveness within a finite model does not automatically constitute complete proof for the live system.
 
-### 6.3. Cách chuyển sang kiểm thử hệ thống thật
+### 6.3. Moving to real-system testing
 
-Giữ generator và hợp đồng độc lập, rồi thay lời gọi bộ quyết định minh họa bằng adapter gọi service hoặc policy engine thực. Nếu service đọc quyền từ database, mỗi nhánh phải được dựng với dữ liệu có thẩm quyền tương ứng và dùng cùng ngữ cảnh nghiệp vụ ban đầu.
+Keep the generators and contract independent, then replace calls to the illustrative decider with an adapter calling the real service or policy engine. If the service reads permissions from a database, each branch must be provisioned with corresponding authoritative data and use the exact same initial business context.
 
-Đối với thao tác có ghi dữ liệu, không gọi `low` rồi gọi `high` trên cùng đối tượng đã bị thay đổi. Có thể đánh giá endpoint quyết định thuần, hoặc phục hồi hai bản baseline tương đương trước từng nhánh. Nếu nhánh đầu sửa đơn sang trạng thái khác, nhánh sau không còn là một phép so sánh cùng `c`.
+For mutating operations, do not call `low` and then call `high` on the same already mutated object. You can evaluate a pure decision endpoint, or restore two equivalent baselines before each branch. If the first branch transitions the order to a different status, the second branch is no longer a comparison under the same `c`.
 
-## 7. Generator và shrinking phải giữ quan hệ giữa hai nhánh
+## 7. Generators and shrinking must preserve the relation between branches
 
-### 7.1. Sinh cặp hợp lệ ngay từ đầu
+### 7.1. Generating valid pairs from the start
 
-Với mô hình role cộng dồn, một generator có thể làm:
+In an additive-role model, a generator can do:
 
 ```text
-context := sinh một ngữ cảnh hợp lệ
-lower := sinh tập role trong miền chính sách
-extra := sinh tập role bổ sung
+context := generate a valid context
+lower := generate role set within policy domain
+extra := generate additional role set
 upper := lower ∪ extra
 
-lowSubject  := cùng identity, tenant, enabled; roles = lower
-highSubject := cùng identity, tenant, enabled; roles = upper
+lowSubject  := same identity, tenant, enabled; roles = lower
+highSubject := same identity, tenant, enabled; roles = upper
 
-kiểm tra allow(lowSubject, request, context)
+verify allow(lowSubject, request, context)
        ⇒ allow(highSubject, request, context)
 ```
 
-Không cần sinh hai tập độc lập rồi loại gần hết các cặp không có bao hàm. Với miền có ràng buộc role, generator phải dựng các cấu hình hợp lệ theo hợp đồng; các tổ hợp cấm được kiểm tra bằng nhóm từ chối riêng.
+There is no need to generate two independent sets and discard nearly all pairs lacking inclusion. For domains with role constraints, generators must construct valid configurations per contract; forbidden combinations are tested in a separate rejection group.
 
-Nên có chủ đích các lớp dữ liệu sau:
+Purposefully include the following data classes:
 
-- Tập rỗng, tập đầy đủ, một role và nhiều role.
-- Cặp bằng nhau để kiểm tra tính ổn định và cặp bao hàm nghiêm ngặt để thực sự thay đổi năng lực.
-- Yêu cầu hợp lệ trong cùng tenant và đối tượng thực sự tồn tại ở tenant khác.
-- Chủ đơn và người khác; đơn nháp, chờ duyệt và đã hoàn tất.
-- Role có grant trùng nhau, role không liên quan đến action đang xét và hierarchy nhiều cấp nếu policy hỗ trợ.
-- Scope chính xác, scope bao phủ một nhóm tài nguyên và scope rỗng theo ngữ nghĩa đã chốt.
+- Empty set, full set, single role, and multiple roles.
+- Equal pairs to test stability and strict inclusion pairs to genuinely vary capabilities.
+- Valid requests in the same tenant and actually existing objects in another tenant.
+- Order owner and non-owner; draft, pending-approval, and completed orders.
+- Roles with overlapping grants, roles irrelevant to the action under test, and multi-level hierarchies if policy supports them.
+- Exact scope, scope covering a resource group, and empty scope per agreed semantics.
 
-Theo dõi số ca có `allow(low) = true`. Nếu tất cả `low` đều bị từ chối, mệnh đề kéo theo có thể luôn đúng mà không kiểm tra nhánh bảo toàn quyền. Đồng thời cần các ca `deny(high)` để kiểm tra chiều thu hẹp và các ví dụ neo để phân biệt hệ thống luôn cho phép.
+Monitor how many cases have `allow(low) = true`. If every `low` is denied, the implication can always pass without testing capability preservation. Also include `deny(high)` cases to test the narrowing direction and anchor examples to rule out an always-allow system.
 
-### 7.2. Không so sánh scope bằng hình thức chuỗi
+### 7.2. Do not compare scopes via string syntax
 
-`order:1` không tự bao hàm `order:10`, và chuỗi ngắn hơn không tự là scope hẹp hơn. Wildcard, đường dẫn, nhóm đối tượng và role hierarchy phải được diễn giải theo hợp đồng.
+`order:1` does not imply inclusion of `order:10`, and a shorter string is not automatically a narrower scope. Wildcards, paths, resource groups, and role hierarchies must be interpreted according to the contract.
 
-Khi miền tài nguyên nhỏ, mô hình tham chiếu có thể biểu diễn scope thành tập ID cụ thể và kiểm tra bao hàm tập hợp. Khi scope tượng trưng phức tạp hơn, cần oracle độc lập đủ chính xác cho các mẫu được sinh. Tránh dùng chính bộ parser/matcher production để vừa dựng quan hệ bao hàm vừa kiểm tra implementation.
+When the resource domain is small, the reference model can expand scopes into concrete ID sets and test set inclusion. When symbolic scopes are more complex, an independent oracle accurate for the generated patterns is required. Avoid using the production parser/matcher both to construct inclusion relations and to test the implementation.
 
-### 7.3. Thu nhỏ phản ví dụ mà không làm mất ý nghĩa
+### 7.3. Shrinking counterexamples without losing meaning
 
-Một phản ví dụ cho property grant cộng dồn có dạng:
+A counterexample for an additive-grant property has the form:
 
 ```text
 lower ⊆ upper
@@ -375,215 +375,215 @@ allow(lower) = true
 allow(upper) = false
 ```
 
-Shrinker cần giữ các tiền điều kiện ấy trong quá trình tìm trường hợp nhỏ hơn. Có thể thử bỏ một role khỏi cả hai tập, hoặc bỏ một role chỉ có trong `upper`, miễn là vẫn giữ quan hệ bao hàm và tiếp tục gây lỗi. Nếu bỏ một role khỏi `upper` mà vẫn để trong `lower`, cặp mới không còn hợp lệ.
+The shrinker must preserve these preconditions while searching for a smaller case. It can try removing a role from both sets, or removing a role present only in `upper`, provided inclusion still holds and the failure persists. Removing a role from `upper` while leaving it in `lower` renders the pair invalid.
 
-Với scope, có thể thu nhỏ tập đối tượng và action nhưng vẫn giữ đối tượng gây lỗi cùng quan hệ cha/con. Với API có chữ ký, thay claim cần tái phát hành token hợp lệ bằng cơ chế test tương ứng; cắt chuỗi token rồi nhận lỗi chữ ký không phải một phản ví dụ cùng loại.
+For scopes, you can shrink resource and action sets while keeping the offending resource and parent/child relation intact. For signed APIs, changing claims requires re-issuing a valid token via the appropriate test mechanism; truncating a token string and getting a signature error is not the same class of counterexample.
 
-Khi lưu lỗi, ghi seed, phiên bản generator, phiên bản policy, clock, `lower`, `upper`, request và dữ liệu đối tượng. Với lỗi tích hợp, cần cả phiên bản dữ liệu, cache và lịch sự kiện đủ để tái hiện. Sau khi điều tra, thêm phản ví dụ tối thiểu thành test hồi quy cố định.
+When saving a failure, record seed, generator version, policy version, clock, `lower`, `upper`, request, and resource data. For integration bugs, also capture data versions, caches, and event histories needed to reproduce. After investigation, add the minimal counterexample as a fixed regression test.
 
-## 8. Áp dụng cho delegation và scope thu hẹp
+## 8. Applying to delegation and scope attenuation
 
-### 8.1. Thu hẹp năng lực được ủy quyền
+### 8.1. Attenuating delegated capabilities
 
-Giả sử capability cha cấp quyền trên một tập action và resource, trong một tenant và một khoảng hiệu lực. Một capability con được phát hành theo cơ chế thu hẹp phải có các ràng buộc tương ứng:
+Suppose a parent capability grants access to a set of actions and resources within a tenant and validity window. A child capability issued through attenuation must obey corresponding constraints:
 
 ```text
 actions_child ⊆ actions_parent
 resources_child ⊆ resources_parent
 validity_child ⊆ validity_parent
-tenant/audience phù hợp quan hệ được policy cho phép
+tenant/audience matches policy-permitted relation
 ```
 
-Trong một mô hình mà quyền con luôn được kiểm tra cùng hiệu lực cha ở thời điểm hiện tại, property có thể là:
+In a model where child permissions are always evaluated together with the parent's current validity at evaluation time, the property can be:
 
 ```text
 allow(child, action, resource, now)
     ⇒ allow(parent, action, resource, now)
 ```
 
-Phải xác định việc kiểm tra cha là động hay dựa trên snapshot lúc cấp. Với token độc lập có hiệu lực đến hạn theo hợp đồng, việc cha bị thu hồi sau lúc cấp có thể cần cơ chế revocation hoặc thời gian lan truyền riêng. Test cấp quyền phải chứng minh quyền con không vượt năng lực được phép ủy quyền tại thời điểm cấp; test thu hồi phải kiểm tra đúng hợp đồng thu hồi đã chọn.
+Clarify whether parent checks are dynamic or snapshot-based at issuance. For standalone tokens valid until expiry per contract, parent revocation after issuance may require dedicated revocation or propagation SLAs. Issuance tests must prove the child does not exceed delegable capability at issuance time; revocation tests must verify the chosen revocation contract.
 
-Khi người nhận còn có grant riêng, hãy so sánh **năng lực đến từ đường ủy quyền đang xét**. Tổng quyền của người nhận có thể rộng hơn capability cha vì các grant độc lập hợp lệ; điều đó không tự là lỗi trong cơ chế thu hẹp.
+When the recipient also holds independent grants, compare **only the capabilities originating from the delegation chain under test**. The recipient's total permissions may be broader than the parent capability due to valid independent grants; that is not itself an attenuation bug.
 
-### 8.2. Những cặp kiểm thử cần có
+### 8.2. Test pairs that must be covered
 
-| Cha và con | Yêu cầu kiểm tra | Kỳ vọng |
+| Parent and child | Request to test | Expectation |
 |---|---|---|
-| Cha cho xem/sửa; con chỉ xem | Con gọi sửa | Bị từ chối |
-| Cha cho đơn A/B; con chỉ A | Con gọi thao tác trên B | Bị từ chối |
-| Cha hiệu lực đến `T2`; con đến `T1 < T2` | Đánh giá tại `T1` và quanh biên theo hợp đồng | Không kéo dài quyền của con ngoài khoảng con |
-| Cha tenant A; yêu cầu cấp con tenant B | Phát hành hoặc sử dụng scope vượt phạm vi | Bị từ chối theo quan hệ tenant đã chốt |
-| Scope con rỗng | Gọi một action có bảo vệ | Không biến scope rỗng thành wildcard |
-| Token con hợp lệ; request thêm role/scope rộng | Gọi API bằng dữ liệu mở rộng phía client | Không nhận thêm năng lực |
+| Parent allows view/edit; child allows view only | Child calls edit | Denied |
+| Parent allows orders A/B; child allows A only | Child calls operation on B | Denied |
+| Parent valid until `T2`; child until `T1 < T2` | Evaluate at `T1` and around boundary per contract | Child permission does not extend beyond child window |
+| Parent tenant A; request child for tenant B | Issue or use out-of-scope token | Denied per agreed tenant relation |
+| Empty child scope | Call a protected action | Empty scope must not become a wildcard |
+| Valid child token; request supplies broader role/scope | Call API with client-expanded fields | No extra capability granted |
 
-Audience là một phần của ý nghĩa token; hai audience khác nhau thường không so sánh được bằng thứ tự đơn giản. Cần đặc tả rõ trường hợp nào được ủy quyền sang audience khác thay vì mặc định mọi tập audience đều có thể cộng dồn.
+Audience is part of token semantics; two different audiences are usually not comparable by a simple ordering. Explicitly specify when delegation across audiences is allowed instead of assuming every audience set is additive.
 
-## 9. Kiểm thử tại API và service có hiệu ứng nghiệp vụ
+## 9. Testing at APIs and services with business effects
 
-### 9.1. So sánh hai thế giới có cùng baseline
+### 9.1. Comparing two worlds with the same baseline
 
-Một property tích hợp cho thao tác duyệt hoặc hoàn tiền có thể được tổ chức như sau:
+An integration property for approval or refund operations can be structured as follows:
 
-1. Tạo resource tồn tại, payload hợp lệ và dữ liệu lịch sử đáp ứng điều kiện nghiệp vụ đang xét.
-2. Chọn cặp quyền có quan hệ từ hợp đồng; cố định danh tính, tenant, resource, policy và clock.
-3. Dựng baseline thứ nhất với quyền `low`, tạo phiên/token test hợp lệ theo cơ chế của hệ thống rồi gọi endpoint.
-4. Dựng lại baseline tương đương với quyền `high` và gọi cùng thao tác. Bảo đảm cache, phiên và dữ liệu không còn mang cấu hình từ nhánh trước.
-5. Phân loại kết quả thành quyết định cho phép/từ chối và kết quả nghiệp vụ. Không coi mọi HTTP lỗi là từ chối quyền.
-6. Kiểm tra quan hệ đơn điệu và các oracle độc lập về quyền, trạng thái và hiệu ứng.
+1. Create an existing resource, valid payload, and historical data meeting the business conditions under test.
+2. Select a related permission pair from the contract; fix identity, tenant, resource, policy, and clock.
+3. Set up the first baseline with `low` permissions, mint a valid test session/token per system mechanism, and call the endpoint.
+4. Rebuild an equivalent baseline with `high` permissions and invoke the same operation. Ensure caches, sessions, and data retain no state from the first branch.
+5. Classify outcomes into allow/deny decisions and business results. Do not treat every HTTP error as a permission denial.
+6. Check monotonicity alongside independent oracles for permissions, state, and effects.
 
-Hai tài khoản có ID khác nhau chưa chắc là hai baseline tương đương: việc đổi danh tính có thể đổi quan hệ chủ sở hữu hoặc quy tắc tự duyệt. Nếu test dùng hai môi trường/bản sao, cần ánh xạ nhất quán để mỗi nhánh vẫn biểu diễn cùng danh tính và cùng quan hệ với đối tượng theo mô hình.
+Two accounts with different IDs are not automatically equivalent baselines: changing identity can alter ownership or self-approval rules. If tests use two environments/copies, map consistently so each branch represents the exact same logical identity and object relationship in the model.
 
-Payload sai, resource không tồn tại hoặc số tiền vượt hạn mức có thể làm cả hai nhánh thất bại trước bước quyền. Các trường hợp đó cần test riêng; chúng không thay được dữ liệu đủ điều kiện để quan sát quyết định phân quyền.
+Invalid payloads, missing resources, or over-limit amounts can cause both branches to fail before authorization checks. Those cases need separate tests; they cannot substitute for eligible data when observing authorization decisions.
 
-### 9.2. Từ chối phải bảo vệ hiệu ứng, không chỉ phản hồi
+### 9.2. Denial must protect effects, not only responses
 
-Với một yêu cầu bị cấm, hãy kiểm tra theo phạm vi thao tác:
+For a forbidden request, verify according to the operation's scope:
 
-| Thao tác | Dữ liệu/hiệu ứng cần bảo vệ |
+| Operation | Data/effects to protect |
 |---|---|
-| Sửa giá | Giá, phiên bản báo giá, tổng đơn và lịch sử điều chỉnh nghiệp vụ |
-| Duyệt | Trạng thái, người duyệt và điều kiện tách biệt nhiệm vụ |
-| Hoàn tiền | Khoản giữ chỗ, refund intent, outbox và lệnh gửi provider |
-| Chuyển quyền sở hữu | Chủ sở hữu và các quyền phát sinh từ quan hệ mới |
-| Xem dữ liệu | Nội dung trả về và dữ liệu nhạy cảm trong phản hồi lỗi |
+| Edit price | Price, quote version, order total, and business adjustment history |
+| Approve | Status, approver, and separation-of-duties conditions |
+| Refund | Reservations, refund intents, outbox, and provider requests |
+| Transfer ownership | Owner and permissions derived from the new relationship |
+| View data | Returned body and sensitive data leaked in error responses |
 
-Yêu cầu bị từ chối có thể ghi audit hoặc chỉ số bảo mật theo thiết kế. Điều cần chứng minh là không có thay đổi nghiệp vụ được bảo vệ hoặc hiệu ứng bên ngoài trái phép, không phải database tuyệt đối không ghi gì.
+Rejected requests may record audits or security metrics by design. What must be proven is the absence of unauthorized changes to protected business data or external effects, not that the database writes zero bytes everywhere.
 
-Ví dụ, API trả `403` nhưng trước đó đã tạo refund intent và outbox vẫn là thất bại bảo mật. Với xử lý bất đồng bộ, cần kiểm tra công việc đã commit và quan sát worker bằng cơ chế có deadline phù hợp; không chỉ xem trạng thái ngay trước khi worker chạy.
+For instance, an API returning `403` after already creating a refund intent and outbox record is still a security failure. With asynchronous processing, inspect committed jobs and observe workers using an appropriate deadline, rather than checking state right before the worker executes.
 
-### 9.3. Các property bổ sung ở ranh giới biểu diễn
+### 9.3. Additional properties at representation boundaries
 
-Một tập quyền có thể được chuyển qua token, JSON, database và cache. Ngoài quan hệ bao hàm, cần các thuộc tính phù hợp với hợp đồng biểu diễn:
+A permission set may pass through tokens, JSON, databases, and caches. Beyond set inclusion, include properties matching representation contracts:
 
-- Đổi thứ tự role không đổi quyền nếu role được hiểu là tập hợp.
-- Lặp lại cùng role không tạo thêm quyền hoặc thay đổi thứ tự ưu tiên ngoài thiết kế.
-- Thêm metadata không liên quan không đổi quyết định.
-- Bỏ claim bắt buộc, claim sai kiểu hoặc role không biết được xử lý theo hợp đồng; không tạo grant mặc định ngoài ý muốn.
-- Scope rỗng, scope thiếu và wildcard được phân biệt nếu chúng có ngữ nghĩa khác nhau.
-- Chuyển đổi tenant trong request không tự chuyển phạm vi quyền của token.
+- Reordering roles does not change permissions if roles represent a set.
+- Duplicating the same role creates no extra permission or unintended precedence change.
+- Adding unrelated metadata does not alter decisions.
+- Omitting required claims, wrong claim types, or unknown roles are handled per contract without granting unintended defaults.
+- Empty scope, missing scope, and wildcard are distinguished if they carry distinct semantics.
+- Switching tenant in the request does not switch the token's permission scope.
 
-Property đầu vào sai không nhất thiết bắt buộc một HTTP status duy nhất cho mọi API. Oracle cần quy định điều có ý nghĩa bảo mật: không cấp năng lực không được cho phép, không lộ dữ liệu và không thực hiện hiệu ứng trái phép.
+Malformed-input properties do not necessarily mandate a single HTTP status code across every API. The oracle should specify what has security meaning: no unauthorized capabilities granted, no data leaked, and no unauthorized effects executed.
 
-## 10. Cache, thu hồi quyền và ranh giới thời gian
+## 10. Caches, permission revocation, and time boundaries
 
-### 10.1. Grant đã giảm nhưng cache còn quyết định cũ
+### 10.1. Grants reduced, yet cache retains stale decisions
 
-Một bộ quyết định thuần có thể đúng trong khi service dùng cache sai. Ví dụ, cache chỉ theo `userId` có thể dùng lại quyết định từ tenant A cho tenant B hoặc từ action xem sang action sửa.
+A pure decider can be right while the service misuses caching. For example, a cache keyed only by `userId` may reuse a decision from tenant A for tenant B, or from view action to edit action.
 
-Các kịch bản cần kiểm tra gồm:
+Scenarios to test include:
 
-- Làm nóng cache bằng quyền rộng rồi đánh giá scope hẹp.
-- Làm nóng cache ở tenant A rồi truy cập đối tượng tenant B.
-- Làm nóng cache cho action xem rồi thử action duyệt.
-- Thay membership hoặc trạng thái tài khoản, sau đó đánh giá theo hợp đồng thu hồi.
-- Thay chủ sở hữu hoặc trạng thái resource khi policy phụ thuộc các thuộc tính đó.
-- Chạy lại cùng property với cache lạnh và cache nóng.
+- Warm cache with broad permissions, then evaluate narrow scope.
+- Warm cache in tenant A, then access a tenant B object.
+- Warm cache for view action, then attempt approve action.
+- Change membership or account status, then evaluate under the revocation contract.
+- Change resource owner or state when policy depends on those attributes.
+- Run the same property with cold cache and warm cache.
 
-Khóa cache hoặc cơ chế invalidation phải phản ánh những yếu tố thực sự quyết định quyền. Không có một danh sách trường bắt buộc giống nhau cho mọi hệ thống; test nên làm thay đổi từng yếu tố có ý nghĩa và kiểm tra không tái dùng quyết định sai ngữ cảnh.
+Cache keys or invalidation mechanisms must reflect every factor that actually determines authorization. There is no single universal field list for every system; tests should vary each meaningful factor and verify decisions are not reused in the wrong context.
 
-### 10.2. Thu hồi quyền cần có hợp đồng hiệu lực rõ ràng
+### 10.2. Permission revocation needs a clear effective-time contract
 
-“Bỏ quyền không mở thêm thao tác” là quan hệ giữa các cấu hình tại ngữ cảnh đã cố định. Việc hệ thống đang chạy chuyển từ quyền cũ sang quyền mới còn phụ thuộc cơ chế đồng bộ, thời hạn token và cache.
+"Removing permissions opens no new operations" is a relation across configurations within a fixed context. How a live system transitions from old permissions to new ones also depends on synchronization, token TTLs, and caching.
 
-Phải xác định ít nhất:
+Specify at least:
 
-- Quyền bị thu hồi có hiệu lực ngay hay sau một giới hạn lan truyền đã công bố?
-- Token tự chứa được kiểm tra lại quyền hiện tại hay giữ snapshot đến thời điểm nào?
-- Khi nào một thao tác được coi là đã được ủy quyền: lúc nhận request, lúc đánh giá policy hay tại ranh giới commit?
-- Request đang xử lý khi có thu hồi được tiếp tục hay phải đánh giá lại đối với thao tác nhạy cảm?
+- Do revoked permissions take effect immediately or within a published propagation window?
+- Are self-contained tokens re-checked against current permissions, or do they carry a snapshot until a specific time?
+- When is an operation considered authorized: at request receipt, policy evaluation, or commit boundary?
+- Do in-flight requests during revocation continue, or must they be re-evaluated for sensitive actions?
 
-Nếu hợp đồng yêu cầu hiệu lực ngay, test phải kiểm tra các quyết định sau điểm thu hồi có hiệu lực không dùng grant cũ. Nếu hợp đồng cho phép một khoảng trễ, dùng clock và điểm đồng bộ có thể kiểm soát để kiểm tra giới hạn đó; không khẳng định mọi request ngay sau thay đổi đều bắt buộc bị từ chối.
+If the contract mandates immediate effect, tests must confirm decisions after the effective revocation point do not use old grants. If the contract permits a propagation delay, use controllable clocks and synchronization points to verify that bound rather than asserting every immediate request fails.
 
-Các quy tắc này phải do thiết kế bảo mật xác định trước. Không chọn khoảng trễ tùy ý chỉ để một test thu hồi đang thất bại trở thành pass.
+These rules must be established upfront by security design. Never pick an arbitrary delay tolerance just to turn a failing revocation test green.
 
-### 10.3. Quyền, trạng thái và transaction phải được gắn kết
+### 10.3. Permissions, state, and transactions must align
 
-Giả sử một yêu cầu sửa đơn được kiểm tra khi user còn quyền và đơn còn `DRAFT`, nhưng trước khi ghi, đơn chuyển sang `APPROVED` hoặc quyền bị thu hồi. Kết quả hợp lệ phụ thuộc điểm hiệu lực đã đặc tả và cách bảo vệ cập nhật.
+Suppose an order-edit request is checked while the user holds permission and the order is `DRAFT`, but before writing, the order transitions to `APPROVED` or the permission is revoked. Valid outcomes depend on the specified effective point and update protection.
 
-Property test ở mức service cần kết hợp với integration test có lịch xen kẽ cụ thể. Tùy hệ thống, có thể cần kiểm tra phiên bản đối tượng, cập nhật có điều kiện, khóa hoặc đánh giá lại quyền ở một ranh giới nhất quán. Một boolean `allowed=true` không tự bảo đảm trạng thái lúc ghi còn hợp lệ.
+Service-level property tests should be combined with integration tests having explicit interleavings. Depending on the system, object versioning, conditional updates, locking, or re-evaluating permissions at a consistent boundary may be required. A boolean `allowed=true` alone does not guarantee state at write time remains valid.
 
-Không dùng tính đơn điệu để yêu cầu một action luôn được phép mãi sau khi từng được phép. Sau khi duyệt xong, quy trình có thể cấm duyệt lại; sau khi tiền được giữ chỗ, phần còn lại có thể giảm. Đó là tiến triển của state machine và bất biến tài chính, cần được mô hình hóa bằng các property trạng thái riêng.
+Do not use monotonicity to require that an action stay allowed forever once permitted. After approval completes, workflow rules may forbid re-approving; after funds are reserved, remaining balance shrinks. Those are state machine progressions and financial invariants that must be modeled by dedicated state properties.
 
-## 11. Đọc phản ví dụ và tránh các thuộc tính yếu
+## 11. Reading counterexamples and avoiding weak properties
 
-### 11.1. Phân loại kết quả của cặp so sánh
+### 11.1. Classifying comparison pair outcomes
 
-Với một cặp hợp lệ `low ⪯ high` trong mô hình grant cộng dồn:
+For a valid pair `low ⪯ high` in an additive-grant model:
 
-| `allow(low)` | `allow(high)` | Ý nghĩa |
+| `allow(low)` | `allow(high)` | Meaning |
 |---|---|---|
-| `false` | `false` | Không vi phạm đơn điệu; vẫn cần biết lý do từ chối và các ca có nhánh được phép |
-| `false` | `true` | Có thể là kết quả tăng quyền hợp lệ |
-| `true` | `true` | Bảo toàn quyền trong cặp này; chưa chứng minh từng quyết định đúng |
-| `true` | `false` | Phản ví dụ của đơn điệu nếu mọi tiền điều kiện thực sự được giữ |
+| `false` | `false` | No monotonicity violation; still verify rejection reasons and ensure allowed branches exist |
+| `false` | `true` | Potentially valid privilege expansion |
+| `true` | `true` | Permission preserved for this pair; does not yet prove each decision is right |
+| `true` | `false` | Monotonicity counterexample if all preconditions truly stayed fixed |
 
-Khi gặp phản ví dụ, kiểm tra lần lượt: quan hệ quyền có đúng theo hợp đồng không; hai nhánh có cùng ngữ cảnh không; policy có deny hoặc tổ hợp cấm không; cache/token có bị lẫn không; cuối cùng mới kết luận lỗi trong bộ quyết định.
+When encountering a counterexample, check in order: does the permission relation match the contract; did both branches share the exact same context; does the policy have denies or forbidden combinations; did cache/token state leak across; only then conclude a bug in the decider.
 
-Nếu phát hiện mô hình chính sách không đúng, sửa đặc tả và bộ sinh theo hợp đồng đã được xác nhận. Nếu cặp hợp lệ thật sự bị xử lý sai, giữ phản ví dụ và sửa implementation. Không xóa một role hoặc một tình huống khỏi dữ liệu chỉ để test xanh.
+If you discover the policy model is wrong, fix the specification and generators per the confirmed contract. If a valid pair is truly mishandled, keep the counterexample and fix the implementation. Never delete a role or scenario from test data just to make tests pass.
 
-### 11.2. Một phản ví dụ nhỏ dễ giải thích
+### 11.2. A small, easily explainable counterexample
 
-Giả sử implementation vô tình chỉ cấp quyền sửa khi user có đúng một role:
+Suppose the implementation accidentally grants edit permission only when the user has exactly one role:
 
 ```text
-EDIT được phép khi:
-    có EDITOR và số role bằng 1
-    và là chủ đơn và đơn đang DRAFT
+EDIT allowed when:
+    has EDITOR and role count equals 1
+    and is order owner and order is DRAFT
 ```
 
-Với cùng user và cùng đơn nháp của user:
+With the same user and the user's own draft order:
 
 ```text
-lower = {EDITOR}          → cho sửa
-upper = {EDITOR, READER}  → từ chối sửa
+lower = {EDITOR}          → edit allowed
+upper = {EDITOR, READER}  → edit denied
 ```
 
-Đây là phản ví dụ của mô hình cộng dồn. Shrinking có thể bỏ các role và resource không liên quan để giữ đúng cặp nhỏ này. Lỗi thực tế có thể đến từ điều kiện `size == 1`, xử lý phần tử đầu tiên hoặc một nhánh fallback không nhất quán.
+This is a counterexample to the additive model. Shrinking can drop unrelated roles and resources to leave this exact small pair. The underlying bug might come from `size == 1`, checking only the first element, or an inconsistent fallback branch.
 
-Một lỗi nghiêm trọng theo chiều thu hẹp là tập role rỗng được hiểu thành toàn quyền, trong khi một tập không rỗng thiếu `EDITOR` bị từ chối sửa. Cặp `{}` và `{READER}` trên action sửa sẽ làm lộ việc giảm quyền lại mở thêm khả năng. Ví dụ neo “không có grant thì không được sửa” cũng phải bắt lỗi này.
+A severe bug in the narrowing direction occurs when an empty role set maps to full access, whereas a non-empty set lacking `EDITOR` is denied edits. The pair `{}` and `{READER}` on the edit action exposes how reducing roles actually widens access. An anchor example "no grants cannot edit" should also catch this bug.
 
-### 11.3. Các lỗi trong chính bộ kiểm thử
+### 11.3. Faults inside the test suite itself
 
-| Lỗi thiết kế test | Hậu quả | Cách sửa |
+| Test design flaw | Consequence | Fix |
 |---|---|---|
-| Assert `allow(high) ⇒ allow(low)` cho grant cộng dồn | Cấm cả việc tăng quyền hợp lệ | Dùng đúng chiều hoặc dạng deny tương đương |
-| Chỉ sinh `low = high` | Hầu hết chỉ kiểm tra quyết định ổn định | Có cặp bao hàm nghiêm ngặt |
-| Mọi request đều khác tenant | Tất cả bị từ chối, property dễ pass | Thêm đối chứng cùng tenant và action thực sự được phép |
-| Thêm role đồng thời đổi user hoặc resource | Không còn so sánh cùng ngữ cảnh | Giữ danh tính và quan hệ đối tượng tương đương |
-| Gọi thao tác ghi trên cùng baseline hai lần | Nhánh sau gặp trạng thái đã đổi | Phục hồi baseline hoặc dùng decision thuần |
-| Bỏ các cặp có deny sau khi thấy thất bại | Che sai khác mô hình hoặc lỗi thực thi | Chốt miền và các property grant/deny từ trước |
-| Oracle dùng lại helper quyền production | Cùng một lỗi tồn tại ở expected và actual | Dùng hợp đồng và ví dụ neo độc lập |
-| Chỉ kiểm tra boolean/HTTP status | Có thể bỏ sót ghi dữ liệu hoặc gọi provider trái phép | Kiểm tra trạng thái bền vững và hiệu ứng ngoài |
-| Thu nhỏ token thành chuỗi sai chữ ký | Đổi lỗi phân quyền thành lỗi xác thực | Sinh lại token test hợp lệ sau thay đổi claim |
+| Asserting `allow(high) ⇒ allow(low)` for additive grants | Forbids valid privilege increases | Use the right direction or equivalent deny form |
+| Generating only `low = high` | Mostly tests decision stability | Include strict inclusion pairs |
+| Every request is cross-tenant | All denied; property trivially passes | Add same-tenant controls and actually permitted actions |
+| Adding roles while also changing user or resource | No longer comparing the same context | Hold identity and object relationships equivalent |
+| Calling a mutating operation twice on the same baseline | Second branch sees altered state | Restore baseline or use a pure decision endpoint |
+| Dropping deny pairs after seeing failures | Masks model discrepancies or implementation bugs | Lock down domains and grant/deny properties upfront |
+| Oracle reuses production permission helper | Same bug exists in both expected and actual | Use independent contract and anchor examples |
+| Checking only boolean/HTTP status | Can miss unauthorized writes or provider calls | Inspect durable state and external effects |
+| Shrinking tokens into invalid-signature strings | Turns authorization bugs into authentication errors | Re-mint valid test tokens after claim mutations |
 
-### 11.4. Thử sức bộ test bằng thay đổi sai có ý nghĩa
+### 11.4. Stress-testing the test suite with meaningful mutations
 
-Một bộ test phù hợp với ví dụ phải phát hiện được việc:
+A test suite suited to the example should detect:
 
-- Cho role rỗng đi vào nhánh toàn quyền.
-- Từ chối user chỉ vì có thêm role không liên quan.
-- Bỏ kiểm tra tenant, chủ sở hữu hoặc tự duyệt.
-- Dùng scope rỗng như wildcard ngoài hợp đồng.
-- Tái dùng cache từ cấu hình quyền rộng cho cấu hình hẹp.
-- Ghi thay đổi nghiệp vụ trước khi kiểm tra quyền rồi vẫn trả lỗi.
+- Empty role sets falling into a full-access branch.
+- Denying a user merely because an unrelated role was added.
+- Missing tenant, owner, or self-approval checks.
+- Treating an empty scope as a wildcard outside the contract.
+- Reusing cache entries from a broad-permission configuration for a narrow one.
+- Persisting business changes before checking permissions and then returning an error.
 
-Không phải mọi lỗi trong danh sách đều vi phạm tính đơn điệu thuần. Bỏ kiểm tra tenant có thể vẫn giữ quan hệ bao hàm role nhưng vi phạm oracle phân quyền theo đối tượng. Vì vậy, cần kết hợp property quan hệ với các bất biến bảo mật độc lập và ví dụ neo.
+Not every bug in this list violates pure monotonicity. Omitting a tenant check might still preserve role inclusion while violating object-level authorization oracles. Therefore, combine relational properties with independent security invariants and anchor examples.
 
-## 12. Bài tập áp dụng và tiêu chí hoàn thành
+## 12. Practice assignment and completion criteria
 
-Chọn một API điều chỉnh giá, duyệt yêu cầu hoặc hoàn tiền trong ứng dụng và thực hiện:
+Choose a price adjustment, request approval, or refund API in your application and perform the following:
 
-1. Ghi rõ subject, action, resource và các thuộc tính ngữ cảnh mà quyết định phụ thuộc.
-2. Phân loại grant, deny, role hierarchy, scope và quy tắc tách biệt nhiệm vụ. Nêu chính xác chiều nào có tính đơn điệu.
-3. Định nghĩa `low ⪯ high` từ hợp đồng độc lập với implementation; ghi các trường hợp không so sánh được.
-4. Sinh cặp quyền có quan hệ, giữ nguyên danh tính và ngữ cảnh; bao phủ tập rỗng, tập đầy đủ, cặp bằng nhau và cặp bao hàm nghiêm ngặt.
-5. Thêm ví dụ neo có kết quả tính từ hợp đồng: được phép hợp lệ, khác chủ, khác tenant, trạng thái sai và tự duyệt nếu có.
-6. Kiểm tra đủ ca làm tiền đề `allow(low)` đúng và ca `deny(high)` đúng; không chỉ đếm số lần chạy.
-7. Tạo một lỗi giả định khiến thêm role làm mất grant; thu nhỏ và lưu phản ví dụ tối thiểu.
-8. Kiểm tra một scope con không thể mở thêm action hoặc resource so với phạm vi cha theo hợp đồng delegation.
-9. Chạy biến thể cache nóng/lạnh và thu hồi quyền theo điểm hiệu lực đã đặc tả.
-10. Với request bị từ chối, kiểm tra không có cập nhật nghiệp vụ, giữ chỗ tiền hoặc lệnh bên ngoài trái phép.
+1. Document subject, action, resource, and context attributes on which the decision depends.
+2. Classify grants, denies, role hierarchies, scopes, and separation-of-duties rules. State precisely which direction is monotonic.
+3. Define `low ⪯ high` from the contract independently of the implementation; list incomparable cases.
+4. Generate related permission pairs holding identity and context fixed; cover empty sets, full sets, equal pairs, and strict inclusion pairs.
+5. Add anchor examples with contract-derived outcomes: valid allowed, non-owner, cross-tenant, wrong state, and self-approval if applicable.
+6. Verify sufficient cases satisfy `allow(low)` and sufficient cases satisfy `deny(high)`, rather than merely counting tries.
+7. Introduce a synthetic bug where adding a role loses a grant; shrink and save the minimal counterexample.
+8. Verify a child scope cannot open extra actions or resources relative to its parent under the delegation contract.
+9. Run warm/cold cache variants and permission revocation at the specified effective point.
+10. For rejected requests, verify no business updates, fund reservations, or unauthorized external commands occur.
 
-Hoàn thành khi có bằng chứng cho **quan hệ quyền đã đặc tả**, **tính đúng đắn của các quyết định quan trọng** và **sự bảo vệ hiệu ứng nghiệp vụ**. Ghi rõ giới hạn của mô hình, miền dữ liệu đã xét và các chính sách không có tính đơn điệu theo cùng quan hệ.
+Complete when you have evidence for the **specified permission relations**, **correctness of key decisions**, and **protection of business effects**. Document model limits, examined data domains, and policies that are non-monotonic under the same relation.
 
-Authorization monotonicity có giá trị khi quan hệ thứ tự phản ánh đúng ý nghĩa quyền của hệ thống. Kết hợp nó với kiểm tra theo đối tượng, state machine, transaction và oracle độc lập giúp phát hiện cả lỗi kết hợp quyền lẫn những đường lạm dụng mà một thuộc tính đơn lẻ không đủ bao phủ.
+Authorization monotonicity is valuable when the ordering relation accurately reflects the system's permission semantics. Combining it with object-level checks, state machines, transactions, and independent oracles catches both role-combination bugs and abuse paths that no single property covers alone.

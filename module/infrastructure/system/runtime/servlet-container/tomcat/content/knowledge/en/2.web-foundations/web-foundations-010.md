@@ -1,12 +1,12 @@
-# Phân biệt lỗi tại trình duyệt, proxy, container và ứng dụng
+# Distinguishing Errors at the Browser, Proxy, Container, and Application
 
-Khi một trang web Java chạy trên Apache Tomcat gặp lỗi, biểu hiện mà người dùng nhìn thấy thường chỉ là phần cuối của một chuỗi xử lý. Một màn hình trắng có thể do JavaScript lỗi; request không đến được máy chủ có thể do DNS, TCP hoặc TLS; mã 502 có thể do reverse proxy không kết nối được Tomcat; mã 404 có thể do context path hoặc URL mapping; còn mã 500 có thể bắt nguồn từ code ứng dụng hoặc một dependency như database.
+When a Java web application running on Apache Tomcat fails, the symptom the user sees is often only the final link in a processing chain. A blank screen might stem from a JavaScript error; a request failing to reach the server might be caused by DNS, TCP, or TLS; a `502` might occur because a reverse proxy cannot reach Tomcat; a `404` might stem from a context path or URL mapping; and a `500` might originate in application code or a dependency such as a database.
 
-Muốn xử lý sự cố nhanh và chính xác, cần xác định **ranh giới đầu tiên mà request không còn hoạt động như kỳ vọng**. Hãy lần theo cùng một request từ trình duyệt qua proxy, Tomcat connector/container, servlet và logic ứng dụng đến database hoặc dịch vụ bên ngoài. Ở mỗi ranh giới, thu thập bằng chứng về thời điểm, request ID, địa chỉ đích, status, thời gian xử lý và log tương ứng. Cách làm này tránh việc nhìn một thông báo lỗi rồi kết luận ngay thành phần gây lỗi.
+To troubleshoot quickly and accurately, identify **the first boundary where the request stops behaving as expected**. Trace the same request from the browser through the proxy, Tomcat connector/container, servlet, and application logic down to the database or external service. At each boundary, gather evidence on timestamps, request IDs, target addresses, status codes, processing times, and corresponding logs. This approach prevents jumping to conclusions from a single error message.
 
-## 1. Nhìn hệ thống như một chuỗi xử lý
+## 1. Viewing the system as a processing chain
 
-Trong một triển khai Tomcat phổ biến, đường đi của request có thể được mô tả như sau:
+In a typical Tomcat deployment, a request's path can be described as follows:
 
 ~~~text
 Browser
@@ -32,37 +32,37 @@ Filters -> Servlet / Controller
 Database / JNDI DataSource / cache / external API
 ~~~
 
-Mỗi lớp có thể từ chối, biến đổi, trì hoãn hoặc kết thúc request. Ví dụ, proxy có thể trả 502 trước khi request tới Tomcat; Tomcat có thể trả 404 khi không tìm thấy context hoặc servlet; ứng dụng có thể trả 404 vì không có tài nguyên nghiệp vụ; trình duyệt có thể chặn JavaScript đọc response do CORS dù server đã xử lý request.
+Each layer can reject, transform, delay, or terminate a request. For example, a proxy may return `502` before the request ever reaches Tomcat; Tomcat may return `404` when it cannot find a context or servlet; the application may return `404` when a business record does not exist; or the browser may block JavaScript from reading a response due to CORS even though the server processed the request.
 
-| Lớp | Trách nhiệm cần kiểm tra | Bằng chứng thường dùng |
+| Layer | Responsibilities to inspect | Typical evidence |
 |---|---|---|
-| Trình duyệt | URL, DNS phía client, TLS, HTTP request, JavaScript, cookie, cache và chính sách bảo mật | DevTools Network/Console, HAR, lỗi trình duyệt, request tái hiện bằng curl |
-| Proxy / gateway | TLS biên, routing, upstream, load balancing, WAF, timeout và header chuyển tiếp | Access/error log của proxy, upstream address/status/time, request ID |
-| Tomcat connector/container | Cổng lắng nghe, HTTP parsing, kết nối, triển khai web application, context path, servlet mapping, filter, session và tài nguyên container | Connector metrics, Tomcat access log, catalina/localhost log, thread dump |
-| Ứng dụng | Controller/servlet, xác thực, phân quyền, validation, nghiệp vụ, exception và cấu hình dependency | Application log, trace, exception stack, metrics, log truy vấn |
-| Dependency | Database, cache, message broker, identity provider và API bên ngoài | Connection pool metrics, timeout, health check, server-side log của dependency |
+| Browser | URL, client-side DNS, TLS, HTTP request, JavaScript, cookies, cache, and security policies | DevTools Network/Console, HAR, browser error, request reproduced with `curl` |
+| Proxy / gateway | Edge TLS, routing, upstream selection, load balancing, WAF, timeouts, and forwarded headers | Proxy access/error logs, upstream address/status/time, request ID |
+| Tomcat connector/container | Listening port, HTTP parsing, connections, web application deployment, context path, servlet mapping, filters, sessions, and container resources | Connector metrics, Tomcat access log, catalina/localhost logs, thread dumps |
+| Application | Controller/servlet, authentication, authorization, validation, business logic, exceptions, and dependency config | Application logs, traces, exception stacks, metrics, query logs |
+| Dependency | Database, cache, message broker, identity provider, and external APIs | Connection pool metrics, timeouts, health checks, dependency server-side logs |
 
-Ranh giới này là mô hình chẩn đoán. Một sản phẩm có thể kiêm nhiều vai trò; Tomcat chẳng hạn có HTTP Connector và servlet container. Điều quan trọng là xác định thành phần nào thực sự nhận request, thành phần nào tạo response và thành phần nào ghi nhận lỗi.
+These boundaries form a diagnostic model. A single product may play multiple roles; Tomcat, for instance, includes both an HTTP Connector and a servlet container. What matters is identifying which component actually received the request, which component generated the response, and which component logged the error.
 
-## 2. Bắt đầu bằng bằng chứng của một request cụ thể
+## 2. Start with evidence from a specific request
 
-Trước khi thay đổi cấu hình hoặc restart dịch vụ, hãy ghi lại một trường hợp lỗi có thể tái hiện. Tối thiểu cần có:
+Before changing configuration or restarting services, record a reproducible failing case. At minimum, capture:
 
-- Thời điểm xảy ra lỗi, bao gồm múi giờ.
-- URL đầy đủ, HTTP method và môi trường xảy ra lỗi.
-- Status code hoặc thông báo lỗi chính xác; nếu không có response thì ghi rõ trình duyệt báo lỗi mạng, timeout hay request bị hủy.
-- Request ID hoặc trace ID nếu hệ thống có hỗ trợ.
-- Người dùng/nhóm quyền ở dạng định danh đã được phép ghi log, không ghi mật khẩu hoặc token.
-- Tần suất: luôn xảy ra, chỉ với một người dùng, một URL, một instance, hay chỉ khi tải cao.
-- Thời gian phản hồi và các bước tái hiện.
+- Timestamp of the failure, including timezone.
+- Full URL, HTTP method, and environment where the error occurred.
+- Exact status code or error message; if there is no response, note whether the browser reported a network error, timeout, or aborted request.
+- Request ID or trace ID if supported by the system.
+- User/role using a log-safe identifier, never recording passwords or tokens.
+- Frequency: always happens, only for one user, one URL, one instance, or only under high load.
+- Response time and reproduction steps.
 
-Một lỗi chỉ xảy ra ở một trình duyệt hoặc một mạng có thể chỉ ra vấn đề phía client, DNS, proxy doanh nghiệp hay cookie. Lỗi chỉ xuất hiện ở một instance có thể liên quan đến cấu hình lệch, deployment, session hoặc tài nguyên cục bộ. Lỗi chỉ xuất hiện khi tải cao thường cần kiểm tra timeout, thread pool, connection pool và dependency.
+An error occurring only on one browser or network may point to a client-side, DNS, corporate proxy, or cookie issue. An error appearing on only one instance may relate to configuration drift, deployment, session state, or local resources. Errors occurring only under high load typically call for inspecting timeouts, thread pools, connection pools, and dependencies.
 
-### Request ID giúp nối các lớp log
+### Request IDs link logs across layers
 
-Trong hệ thống nhiều lớp, timestamp và URL đơn thuần có thể chưa đủ để nối các bản ghi. Hãy tạo hoặc chuẩn hóa một request ID tại điểm biên đáng tin cậy, chuyển nó qua proxy đến Tomcat và ghi lại trong application log.
+In multi-layer systems, timestamps and URLs alone may not suffice to correlate records. Generate or normalize a request ID at a trusted edge component, forward it through proxies to Tomcat, and record it in application logs.
 
-Ví dụ cấu hình Nginx có thể đặt một ID cho request và chuyển tiếp ID đó:
+For example, Nginx can assign an ID to each request and forward it:
 
 ~~~nginx
 location / {
@@ -74,69 +74,69 @@ location / {
 }
 ~~~
 
-Ứng dụng cần đọc và ghi ID này vào log theo cùng một định dạng. Chỉ tin header do proxy đáng tin cậy kiểm soát; không mặc nhiên tin giá trị tùy ý do client gửi lên. Nếu nhiều proxy nối tiếp, cần quy định rõ thành phần nào tạo ID và thành phần nào chỉ chuyển tiếp.
+The application should read and log this ID in a consistent format. Trust only headers controlled by a trusted proxy; do not blindly trust arbitrary values sent by clients. If multiple proxies sit in series, establish clearly which component generates the ID and which only forwards it.
 
-Khi không có request ID, có thể tạm đối chiếu theo timestamp, method, path, client address và thời gian xử lý. Cần lưu ý log ở các máy khác nhau có thể lệch đồng hồ; đồng bộ thời gian hệ thống giúp việc đối chiếu đáng tin cậy hơn.
+When no request ID exists, correlate temporarily by timestamp, method, path, client address, and processing duration. Keep in mind that clocks on different hosts can drift; synchronizing system clocks makes correlation far more reliable.
 
-## 3. Chẩn đoán ở trình duyệt
+## 3. Diagnosing at the browser
 
-Trình duyệt vừa là HTTP client vừa là môi trường chạy HTML, CSS và JavaScript. Vì vậy, một lỗi hiển thị không đồng nghĩa backend trả lỗi. Hãy kiểm tra cả request mạng lẫn Console.
+The browser is both an HTTP client and an execution environment for HTML, CSS, and JavaScript. Consequently, a visual error does not automatically mean the backend returned an error. Check both network requests and the Console.
 
-### 3.1. Dùng DevTools Network và Console
+### 3.1. Using DevTools Network and Console
 
-Mở Developer Tools, chọn tab Network, bật Preserve log rồi tái hiện lỗi. Với request đáng chú ý, kiểm tra:
+Open Developer Tools, select the Network tab, enable Preserve log, and reproduce the error. For relevant requests, inspect:
 
-1. **Request URL và method:** có đúng host, context path, path, query và HTTP method không?
-2. **Status và response:** server có trả status không? Body là JSON, HTML lỗi từ proxy, trang đăng nhập hay response của ứng dụng?
-3. **Request headers:** Host, Origin, Cookie, Authorization, Content-Type và các header tùy chỉnh có được gửi như mong đợi không?
-4. **Response headers:** Content-Type, Location, Set-Cookie, Cache-Control, Access-Control-Allow-Origin và các header bảo mật có hợp lệ không?
-5. **Timing:** thời gian DNS, connection, TLS, waiting/TTFB và download nằm ở giai đoạn nào?
-6. **Initiator:** script, form, navigation hay service worker nào khởi tạo request?
+1. **Request URL and method:** are the host, context path, path, query, and HTTP method right?
+2. **Status and response:** did the server return a status? Is the body JSON, an HTML error page from a proxy, a login page, or an application response?
+3. **Request headers:** are `Host`, `Origin`, `Cookie`, `Authorization`, `Content-Type`, and custom headers sent as expected?
+4. **Response headers:** are `Content-Type`, `Location`, `Set-Cookie`, `Cache-Control`, `Access-Control-Allow-Origin`, and security headers valid?
+5. **Timing:** where was time spent across DNS, connection, TLS, waiting/TTFB, and download?
+6. **Initiator:** which script, form, navigation, or service worker initiated the request?
 
-Tab Console giúp phát hiện lỗi JavaScript, lỗi tải tài nguyên, CSP, mixed content và CORS. Hãy giữ nguyên thông báo cùng URL bị ảnh hưởng; một lỗi đầu tiên có thể kéo theo nhiều lỗi thứ cấp.
+The Console tab reveals JavaScript errors, resource loading failures, CSP violations, mixed content, and CORS errors. Keep the full message together with the affected URL; one initial failure often triggers multiple cascading errors.
 
-### 3.2. Các dấu hiệu thường gặp phía browser
+### 3.2. Common browser-side symptoms
 
-| Dấu hiệu | Khả năng cần kiểm tra | Cách xác minh |
+| Symptom | Possibilities to check | How to verify |
 |---|---|---|
-| Trang trắng nhưng document trả 200 | JavaScript exception, bundle không tải được, API phía client lỗi hoặc lỗi render | Console, Network, source map và response của API |
-| Request không có status HTTP | DNS, TCP, TLS, offline, timeout, extension chặn hoặc request bị hủy | Thông báo Network, thử lại bằng curl từ cùng máy |
-| Console báo CORS | Preflight OPTIONS hoặc response thiếu/sai CORS header | Kiểm tra cả OPTIONS và request thực, Origin và response headers |
-| Tài nguyên bị chặn bởi CSP | Content Security Policy không cho phép script, style, image hoặc connect đích đó | Console và header Content-Security-Policy |
-| Cookie không được gửi | Domain, Path, Secure, SameSite, expiry hoặc chính sách third-party cookie | Request Cookie và response Set-Cookie |
-| Nội dung cũ dù backend đã cập nhật | Browser cache, service worker, CDN hoặc cache proxy | Disable cache, kiểm tra cache headers và service worker |
-| Redirect lặp hoặc quay lại trang login | Cookie session không được lưu/gửi, scheme/host sai sau proxy, session hết hạn hoặc auth config | Chuỗi 301/302, Location, Set-Cookie và cookie của request tiếp theo |
-| Một số file tải được, một số file lỗi | Base path, MIME type, cache, CORS hoặc đường dẫn tương đối sai | So sánh URL và response của từng tài nguyên |
+| Blank page even though document returned `200` | JavaScript exception, failed bundle load, client-side API failure, or render bug | Console, Network, source maps, and API responses |
+| Request has no HTTP status | DNS, TCP, TLS, offline, timeout, extension blocking, or aborted request | Network status message; retry with `curl` from the same host |
+| Console reports CORS | Preflight `OPTIONS` or response missing/invalid CORS headers | Inspect both `OPTIONS` and actual request, `Origin`, and response headers |
+| Resource blocked by CSP | Content Security Policy disallows that script, style, image, or connect target | Console and `Content-Security-Policy` header |
+| Cookie not sent | `Domain`, `Path`, `Secure`, `SameSite`, expiry, or third-party cookie policy | Request `Cookie` and response `Set-Cookie` |
+| Stale content despite backend update | Browser cache, service worker, CDN, or proxy cache | Disable cache, inspect cache headers and service worker |
+| Redirect loop or bounced back to login | Session cookie not saved/sent, wrong scheme/host behind proxy, expired session, or auth config | `301`/`302` chain, `Location`, `Set-Cookie`, and cookies on follow-up requests |
+| Some files load while others fail | Wrong base path, MIME type, cache, CORS, or relative paths | Compare URLs and responses of individual assets |
 
-### 3.3. CORS không luôn có nghĩa request chưa đến server
+### 3.3. CORS does not always mean the request missed the server
 
-Khi JavaScript gọi API khác origin, trình duyệt áp dụng Same-Origin Policy và CORS. Với request cần preflight, trình duyệt gửi OPTIONS trước để hỏi server có cho phép origin, method và headers tương ứng hay không.
+When JavaScript calls a cross-origin API, the browser enforces the Same-Origin Policy and CORS. For requests requiring preflight, the browser sends an `OPTIONS` request first to ask whether the server permits that origin, method, and headers.
 
-Nếu OPTIONS thất bại hoặc response không có các CORS header phù hợp, trình duyệt có thể không gửi request thực. Trong một số trường hợp khác, request đã tới server và server đã trả response nhưng trình duyệt không cho JavaScript đọc response. Vì thế cần xem Network và log server để biết request dừng ở preflight, ở request thực hay ở bước kiểm tra response của browser.
+If `OPTIONS` fails or lacks valid CORS headers, the browser may not send the actual request at all. In other cases, the actual request did reach the server and the server returned a response, yet the browser blocks JavaScript from reading it. Inspect both the Network tab and server logs to tell whether the request stopped at preflight, at the actual request, or at the browser's response check.
 
-Không khắc phục CORS bằng cách cho phép mọi origin cùng credentials một cách tùy tiện. Cấu hình phải khớp origin hợp lệ, method, headers và chính sách cookie của ứng dụng.
+Never "fix" CORS by casually allowing all origins alongside credentials. Configuration must match valid origins, methods, headers, and the application's cookie policy.
 
-### 3.4. Cookie, session và redirect
+### 3.4. Cookies, sessions, and redirects
 
-Với ứng dụng có session, kiểm tra Set-Cookie ở response đăng nhập và Cookie ở request tiếp theo. Các thuộc tính thường gây lỗi gồm:
+For session-based applications, inspect `Set-Cookie` on the login response and `Cookie` on subsequent requests. Common misconfigured attributes include:
 
-- Domain và Path không bao phủ URL thực tế.
-- Cookie có Secure nhưng client đang truy cập qua HTTP.
-- SameSite không phù hợp với cách điều hướng hoặc gọi API cross-site.
-- Cookie hết hạn hoặc bị trình duyệt chặn theo chính sách riêng tư.
-- Proxy kết thúc HTTPS nhưng Tomcat/ứng dụng nhận biết scheme là HTTP, khiến ứng dụng sinh redirect hoặc cookie không đúng.
+- `Domain` and `Path` do not cover the actual URL.
+- Cookie has `Secure` while the client accesses over HTTP.
+- `SameSite` does not match the navigation or cross-site API flow.
+- Cookie is expired or blocked by browser privacy policies.
+- Proxy terminates HTTPS while Tomcat/application sees the scheme as HTTP, causing incorrect redirect URLs or cookie flags.
 
-Nếu browser liên tục quay lại trang đăng nhập, cần so sánh session cookie qua từng bước redirect. Đồng thời kiểm tra cấu hình proxy và forwarded headers ở Tomcat/ứng dụng.
+If the browser repeatedly bounces back to the login page, compare session cookies across every redirect step. Also verify proxy configuration and forwarded headers in Tomcat/the application.
 
-### 3.5. Tái hiện request ngoài browser
+### 3.5. Reproducing requests outside the browser
 
-Có thể dùng curl để kiểm tra phản hồi HTTP mà không phụ thuộc JavaScript rendering:
+You can use `curl` to inspect HTTP responses without JavaScript rendering:
 
 ~~~bash
 curl -v -i https://app.example.com/myapp/api/orders
 ~~~
 
-Nếu cần gửi cùng method và một header:
+If you need to send specific headers:
 
 ~~~bash
 curl -v -i \
@@ -145,133 +145,133 @@ curl -v -i \
   https://app.example.com/myapp/api/orders
 ~~~
 
-So sánh request browser với curl: URL, method, Origin, cookie, Authorization, Content-Type và body. curl không mô phỏng đầy đủ chính sách CORS, cookie jar, JavaScript, service worker hay cache của browser; một request thành công bằng curl không chứng minh trải nghiệm browser cũng đúng.
+Compare the browser request with `curl`: URL, method, `Origin`, cookies, `Authorization`, `Content-Type`, and body. `curl` does not fully replicate browser CORS enforcement, cookie jars, JavaScript, service workers, or browser caching; a request succeeding in `curl` does not prove the browser experience works too.
 
-Không đưa token, cookie phiên thật hoặc dữ liệu cá nhân vào lịch sử shell, ticket hay log chia sẻ. Nếu cần tái hiện xác thực, dùng tài khoản kiểm thử và thông tin truy cập có thời hạn.
+Never leave real tokens, session cookies, or personal data in shell history, tickets, or shared logs. Use test accounts and short-lived credentials when reproducing authenticated flows.
 
-## 4. Chẩn đoán ở reverse proxy, gateway hoặc load balancer
+## 4. Diagnosing at the reverse proxy, gateway, or load balancer
 
-Proxy nằm giữa client và Tomcat có thể kết thúc TLS, áp dụng WAF, chọn backend, giới hạn request và quản lý timeout. Khi proxy trả lỗi, response có thể được tạo tại proxy mà Tomcat chưa hề nhận request.
+A proxy sitting between the client and Tomcat can terminate TLS, enforce WAF rules, select backends, limit requests, and manage timeouts. When a proxy returns an error, the response may have been generated at the proxy without Tomcat ever receiving the request.
 
-### 4.1. Đọc status cùng nguồn tạo response
+### 4.1. Reading status codes alongside the response source
 
-| Dấu hiệu | Ý nghĩa thường gặp | Hướng kiểm tra |
+| Symptom | Common meaning | What to check |
 |---|---|---|
-| 400 trước khi thấy request ở Tomcat | Proxy từ chối request hoặc request không hợp lệ theo parser/policy | Proxy error log, header/body size, URI và WAF rule |
-| 401/403 | Có thể do gateway auth, WAF, access policy hoặc ứng dụng | Xác định log nào ghi nhận request và body/header phản hồi |
-| 404 | Proxy không có route, sai upstream path hoặc backend trả 404 | So sánh URI trước/sau rewrite và access log của Tomcat |
-| 413 | Body vượt giới hạn tại proxy hoặc container | So sánh giới hạn request body ở từng lớp |
-| 502 Bad Gateway | Proxy không kết nối được upstream hoặc nhận phản hồi không hợp lệ | Upstream address, connect error, reset, protocol và trạng thái Tomcat |
-| 503 Service Unavailable | Upstream không sẵn sàng, hết backend khỏe hoặc ứng dụng/container từ chối | Health check, pool backend, trạng thái deployment và tài nguyên |
-| 504 Gateway Timeout | Proxy chờ upstream quá thời hạn | Thời gian connect/response, Tomcat access log, thread và dependency |
+| `400` before reaching Tomcat | Proxy rejected the request or request violates parser/policy | Proxy error log, header/body sizes, URI, and WAF rules |
+| `401`/`403` | Could come from gateway auth, WAF, access policy, or application | Determine which log recorded the request and inspect response body/headers |
+| `404` | Proxy has no matching route, wrong upstream path, or backend returned `404` | Compare URI before/after rewrite and Tomcat's access log |
+| `413` | Body exceeded limit at proxy or container | Compare request body limits across layers |
+| `502 Bad Gateway` | Proxy failed to connect to upstream or received an invalid response | Upstream address, connect errors, resets, protocol, and Tomcat status |
+| `503 Service Unavailable` | Upstream unready, no healthy backend left, or application/container rejected request | Health checks, backend pool, deployment state, and resource saturation |
+| `504 Gateway Timeout` | Proxy waited on upstream past its limit | Connect/response times, Tomcat access log, threads, and dependencies |
 
-Status code chỉ là manh mối. Một ứng dụng cũng có thể chủ động trả 502/503/504; WAF có thể trả 403; proxy có thể chuyển nguyên status từ backend. Hãy xem response body, response headers, proxy log và Tomcat access log để xác định nguồn.
+Status codes are only clues. An application can intentionally return `502`/`503`/`504`; a WAF can return `403`; a proxy can pass through backend statuses verbatim. Inspect the response body, response headers, proxy logs, and Tomcat access log to confirm the source.
 
-Một số hệ thống Nginx ghi nhận 499 khi client đóng kết nối trước khi Nginx gửi xong response. Đây là mã trạng thái nội bộ thường thấy trong log Nginx, không phải status chuẩn mà client nhận được trong mọi tình huống. Nó có thể xuất hiện khi người dùng hủy request, browser timeout hoặc client đóng kết nối trong lúc upstream vẫn xử lý.
+Some Nginx setups log `499` when the client closes the connection before Nginx finishes sending the response. This is an internal Nginx status code commonly seen in logs, not a standard status received by clients in all situations. It can appear when a user cancels a request, a browser times out, or a client disconnects while the upstream is still processing.
 
-### 4.2. Đọc thời gian upstream
+### 4.2. Reading upstream timings
 
-Access log của proxy nên cho biết thời gian request tổng thể, thời gian kết nối upstream, thời gian nhận response từ upstream và upstream nào được chọn. Với Nginx, các biến như request time, upstream connect time, upstream header time và upstream response time giúp khoanh vùng:
+Proxy access logs should record total request time, upstream connect time, upstream header time, upstream response time, and which upstream was chosen. In Nginx, variables such as request time, upstream connect time, upstream header time, and upstream response time help isolate bottlenecks:
 
-- Connect time cao hoặc lỗi kết nối: kiểm tra DNS upstream, route mạng, firewall, cổng Tomcat và tình trạng tiến trình.
-- Header time cao: Tomcat hoặc ứng dụng mất nhiều thời gian trước khi gửi response header; kiểm tra thread pool, code và dependency.
-- Response time cao sau khi header đã gửi: response body được tạo hoặc truyền chậm; kiểm tra truy vấn, streaming, kích thước dữ liệu và mạng.
-- Nhiều upstream lần lượt thất bại: kiểm tra cấu hình backend, health check, instance không khỏe hoặc việc retry làm tăng tải.
+- High connect time or connection failure: check upstream DNS, network routing, firewalls, Tomcat port, and process state.
+- High header time: Tomcat or the application took a long time before sending response headers; check thread pool, application code, and dependencies.
+- High response time after headers are sent: the response body is being generated or transferred slowly; check queries, streaming, payload size, and network.
+- Multiple upstreams failing sequentially: inspect backend config, health checks, unhealthy instances, or retries amplifying load.
 
-Không tăng timeout ngay khi gặp 504. Trước hết phải biết upstream đang chậm ở bước nào. Tăng timeout có thể làm request treo lâu hơn, giữ thread và connection lâu hơn, khiến hệ thống suy giảm nghiêm trọng khi tải tăng.
+Do not raise timeouts immediately upon seeing `504`. First determine which step is slow upstream. Increasing timeouts can leave requests hanging longer, holding threads and connections longer, and severely degrading the system under load.
 
-### 4.3. Kiểm tra routing và header chuyển tiếp
+### 4.3. Checking routing and forwarded headers
 
-Proxy có thể thay đổi URI trước khi chuyển tiếp. Ví dụ, một location có hoặc không có dấu slash ở cuối trong proxy_pass có thể làm thay đổi phần path được chuyển đến backend. Hãy ghi nhận:
+Proxies can alter the URI before forwarding. For example, a trailing slash (or lack thereof) in `proxy_pass` can change the path sent to the backend. Record:
 
-- Host mà proxy nhận và Host mà Tomcat nhận.
-- URI gốc và URI sau rewrite.
-- Scheme gốc (HTTP/HTTPS), client IP và port.
-- Upstream address, retry count và thời gian chờ.
-- Header request/response bị xóa, ghi đè hoặc thêm vào.
+- `Host` received by the proxy and `Host` received by Tomcat.
+- Original URI and URI after rewrite.
+- Original scheme (HTTP/HTTPS), client IP, and port.
+- Upstream address, retry count, and wait duration.
+- Request/response headers stripped, overwritten, or added.
 
-Các header X-Forwarded-For, X-Forwarded-Proto và X-Forwarded-Host cần có chính sách tin cậy rõ ràng. Tomcat/ứng dụng chỉ nên dùng giá trị do proxy tin cậy thiết lập. Nếu tin trực tiếp header từ client, log IP, redirect, URL tuyệt đối và chính sách bảo mật có thể bị sai hoặc bị giả mạo.
+`X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host` require a clear trust policy. Tomcat and the application should accept values set only by trusted proxies. Trusting client-supplied headers directly can falsify or corrupt logged IPs, redirects, absolute URLs, and security policies.
 
-## 5. Chẩn đoán tại Tomcat Connector và Container
+## 5. Diagnosing at the Tomcat Connector and Container
 
-Khi request đã đến máy Tomcat, cần phân biệt lỗi ở Connector/Coyote với lỗi trong Catalina hoặc web application.
+Once a request reaches the Tomcat host, separate Connector/Coyote issues from Catalina or web application issues.
 
-### 5.1. Connector: cổng, kết nối và HTTP parsing
+### 5.1. Connector: ports, connections, and HTTP parsing
 
-Connector tiếp nhận kết nối và chuyển request vào container. Kiểm tra:
+The Connector accepts connections and hands requests to the container. Check:
 
-1. Tiến trình Tomcat có chạy và lắng nghe đúng địa chỉ/cổng không?
-2. Proxy có thể kết nối đến địa chỉ backend từ chính máy proxy không?
-3. Connector có đang dùng đúng protocol, TLS configuration và certificate nếu kết thúc TLS tại Tomcat không?
-4. Có lỗi parse request, header quá lớn, request line không hợp lệ hoặc giao thức không khớp không?
-5. Số kết nối, số request đồng thời, thread đang bận và queue có chạm giới hạn không?
+1. Is the Tomcat process running and listening on the expected address and port?
+2. Can the proxy connect to the backend address from the proxy machine itself?
+3. Is the Connector using the intended protocol, TLS configuration, and certificate if TLS terminates at Tomcat?
+4. Are there request parsing errors, oversized headers, invalid request lines, or protocol mismatches?
+5. Are connection counts, concurrent requests, busy threads, or queues hitting limits?
 
-Các tham số như maxThreads, maxConnections và acceptCount ảnh hưởng đến khả năng tiếp nhận và xử lý kết nối tùy connector/protocol. Không nên thay đổi chúng theo cảm tính. Cần đối chiếu metrics, thread dump, CPU, heap, latency và thời gian chờ của dependency trước khi điều chỉnh.
+Parameters such as `maxThreads`, `maxConnections`, and `acceptCount` affect connection acceptance and processing depending on connector/protocol. Do not tune them by guesswork. Correlate metrics, thread dumps, CPU, heap, latency, and dependency wait times before making adjustments.
 
-Một số lệnh kiểm tra từ máy có quyền truy cập:
+Useful checks from an authorized host:
 
 ~~~bash
 curl -v http://127.0.0.1:8080/myapp/health
 ~~~
 
-Trên Linux có thể xem listener bằng ss:
+On Linux, check listening sockets with `ss`:
 
 ~~~bash
 ss -lntp
 ~~~
 
-Nếu proxy chạy trên máy khác, kiểm tra từ máy proxy đến địa chỉ backend thật. Kiểm tra localhost trên máy Tomcat chỉ chứng minh dịch vụ có thể nhận kết nối nội bộ tại máy đó, không chứng minh firewall hoặc network path từ proxy hoạt động.
+If the proxy runs on a separate host, test from the proxy machine to the real backend address. Testing `localhost` on the Tomcat host only proves the service accepts local connections on that host, not that firewalls or network paths from the proxy work.
 
-### 5.2. Catalina: triển khai ứng dụng và định tuyến
+### 5.2. Catalina: application deployment and routing
 
-Catalina quản lý cấu trúc container. Một request cần đi qua đúng Engine, Host, Context và Wrapper trước khi đến servlet.
+Catalina manages the container hierarchy. A request must pass through the right Engine, Host, Context, and Wrapper before reaching a servlet.
 
-| Thành phần | Câu hỏi cần kiểm tra | Ví dụ lỗi |
+| Component | Question to check | Example failure |
 |---|---|---|
-| Engine | Request được đưa vào Engine nào? | Cấu hình nhiều Engine hoặc default host không như mong đợi |
-| Host | Host name có khớp virtual host không? | Domain trỏ vào Host khác hoặc app nằm dưới Host khác |
-| Context | Context path và ứng dụng đã triển khai chưa? | Gọi /api nhưng WAR được triển khai dưới /myapp |
-| Wrapper | URL pattern có ánh xạ đến servlet không? | Sai mapping, thiếu servlet hoặc sai method mapping |
-| Filter | Filter có chặn, redirect hoặc throw exception không? | Auth filter, CORS filter, encoding filter |
+| Engine | Which Engine receives the request? | Multiple Engines configured or unexpected default host |
+| Host | Does the hostname match a virtual host? | Domain routes to another Host or app lives under a different Host |
+| Context | Are the context path and application deployed? | Requesting `/api` when the WAR is deployed under `/myapp` |
+| Wrapper | Does the URL pattern map to a servlet? | Wrong mapping, missing servlet, or wrong HTTP method handling |
+| Filter | Did a filter block, redirect, or throw an exception? | Auth filter, CORS filter, encoding filter |
 
-Một số nguyên nhân phổ biến:
+Common causes:
 
-- WAR không được deploy, deploy thất bại hoặc ứng dụng bị undeploy.
-- Tên WAR tạo context path khác với URL mà client gọi.
-- Cấu hình context, virtual host hoặc welcome file không đúng.
-- Servlet mapping, annotation scan hoặc web.xml không khớp.
-- Filter hoặc Valve từ chối request trước khi đến servlet.
-- Phiên bản Servlet API hoặc namespace javax/jakarta không tương thích.
+- The WAR is not deployed, failed deployment, or was undeployed.
+- The WAR filename creates a context path different from the URL clients call.
+- Misconfigured context, virtual host, or welcome file.
+- Mismatched servlet mapping, annotation scanning, or `web.xml`.
+- A Filter or Valve rejected the request before it reached the servlet.
+- Incompatible Servlet API version or `javax`/`jakarta` namespace mismatch.
 
-Nếu Tomcat trả 404, hãy thử kiểm tra context root trước, sau đó mới kiểm tra mapping và route ứng dụng. Không phải mọi 404 đều do Tomcat: ứng dụng có thể trả 404 có chủ đích khi không tìm thấy bản ghi hoặc endpoint.
+If Tomcat returns `404`, check the context root first, then inspect mappings and application routes. Not every `404` comes from Tomcat: the application may intentionally return `404` when a record or endpoint is not found.
 
-### 5.3. Phân biệt các status tại container
+### 5.3. Distinguishing status codes at the container layer
 
-| Status | Một số nguyên nhân ở tầng Tomcat/container | Cần đối chiếu |
+| Status | Possible Tomcat/container-layer causes | What to cross-check |
 |---|---|---|
-| 400 | HTTP request không hợp lệ, header hoặc request line không được chấp nhận | Connector log, proxy rewrite, request headers |
-| 401/403 | Container security constraint, authenticator hoặc filter | Realm/auth config, security constraint, filter log |
-| 404 | Context không tồn tại, ứng dụng chưa deploy hoặc servlet/resource mapping không khớp | Host, context path, deployment log, URL mapping |
-| 405 | Method không được servlet/endpoint hỗ trợ | Mapping và danh sách HTTP method được phép |
-| 413 | Request body vượt giới hạn tại connector hoặc lớp trước | maxPostSize và giới hạn proxy/ứng dụng |
-| 500 | Exception trong servlet/filter hoặc lỗi khởi tạo thành phần | Stack trace, localhost/catalina log và application log |
-| 503 | Ứng dụng chưa sẵn sàng, đang khởi tạo/ngừng hoạt động hoặc container từ chối xử lý | Deployment state, connector/host/context status và resource saturation |
+| `400` | Invalid HTTP request, rejected header or request line | Connector log, proxy rewrites, request headers |
+| `401`/`403` | Container security constraint, authenticator, or filter | Realm/auth config, security constraints, filter logs |
+| `404` | Missing context, undeployed app, or unmatched servlet/resource mapping | Host, context path, deployment logs, URL mappings |
+| `405` | HTTP method not supported by the servlet/endpoint | Mapping and list of supported HTTP methods |
+| `413` | Request body exceeded limit at connector or upstream layer | `maxPostSize` and proxy/application limits |
+| `500` | Exception in servlet/filter or component initialization failure | Stack trace, localhost/catalina log, and application log |
+| `503` | Application not ready, initializing/shutting down, or container rejecting work | Deployment state, connector/host/context status, and resource saturation |
 
-Đây là các khả năng thường gặp, không phải bảng ánh xạ duy nhất. Hãy xác định response được tạo bởi Connector, Valve, Filter, servlet hay proxy.
+These are common possibilities, not an exhaustive one-to-one table. Determine whether the response came from the Connector, a Valve, a Filter, a servlet, or the proxy.
 
-### 5.4. Đọc log Tomcat đúng chỗ
+### 5.4. Reading the right Tomcat logs
 
-Tùy hệ điều hành, cách cài đặt và cấu hình JULI, các log có thể nằm trong thư mục logs hoặc được chuyển sang hệ thống logging tập trung. Những nguồn thường hữu ích:
+Depending on the OS, installation layout, and JULI logging configuration, logs may live in the `logs` directory or be shipped to centralized logging. Useful sources include:
 
-- **Tomcat startup/catalina log:** lỗi khởi động, cấu hình server, deploy ứng dụng, connector và exception ở phạm vi container.
-- **localhost log:** một số thông báo liên quan Host/Context và triển khai web application theo cấu hình logging.
-- **Access log:** method, URI, status, bytes, client address và thời gian xử lý nếu AccessLogValve được bật.
-- **Application log:** log do framework và code ứng dụng phát ra; vị trí tùy cấu hình.
-- **JVM diagnostics:** thread dump, heap, GC và thông tin tiến trình khi sự cố liên quan tài nguyên.
+- **Tomcat startup/catalina log:** startup failures, server config errors, app deployment, connector messages, and container-level exceptions.
+- **localhost log:** Host/Context messages and web application deployment events depending on logging setup.
+- **Access log:** method, URI, status, bytes, client address, and processing time when `AccessLogValve` is enabled.
+- **Application log:** logs emitted by frameworks and application code; location depends on configuration.
+- **JVM diagnostics:** thread dumps, heap, GC, and process info for resource-related incidents.
 
-Đừng chỉ tìm chuỗi ERROR. Hãy đối chiếu timestamp và request ID; đọc cả các dòng ngay trước exception để thấy nguyên nhân đầu tiên. Một lỗi deploy lúc khởi động có thể tạo ra hàng loạt 404 sau đó.
+Do not search only for the string `ERROR`. Correlate timestamps and request IDs; read lines immediately preceding an exception to find the initial cause. A startup deployment error can produce a wave of `404` responses afterward.
 
-Có thể bật AccessLogValve trong cấu hình Host hoặc Engine phù hợp. Ví dụ minh họa:
+`AccessLogValve` can be enabled in the appropriate `Host` or `Engine` configuration. Illustrative example:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -281,208 +281,208 @@ Có thể bật AccessLogValve trong cấu hình Host hoặc Engine phù hợp. 
        pattern="%h %l %u %t &quot;%r&quot; %s %b %D %{X-Request-ID}i" />
 ~~~
 
-Pattern trên ghi client address, request line, status, bytes, thời gian xử lý và request ID nhận vào. Hãy kiểm tra cú pháp và vị trí cấu hình theo phiên bản Tomcat đang chạy. Access log có thể chứa URL, query string hoặc thông tin định danh; cần kiểm soát quyền truy cập, thời gian lưu và dữ liệu nhạy cảm.
+This pattern logs client address, request line, status, bytes, processing time, and incoming request ID. Verify exact syntax and placement for your running Tomcat version. Access logs may contain URLs, query strings, or identifiers; control file permissions, retention, and sensitive data exposure.
 
-## 6. Chẩn đoán bên trong ứng dụng
+## 6. Diagnosing inside the application
 
-Khi đã chứng minh request tới servlet/controller, tập trung vào application code và cấu hình ứng dụng.
+Once you have proven the request reaches the servlet/controller, focus on application code and application configuration.
 
-### 6.1. Xác định request đi đến đâu
+### 6.1. Tracing where the request goes
 
-Theo dõi từ filter hoặc interceptor đến servlet/controller:
+Follow the path from filters or interceptors into the servlet/controller:
 
-- Request có được ánh xạ đúng endpoint không?
-- Có bị redirect bởi authentication flow không?
-- Authorization có từ chối người dùng hoặc tenant không?
-- Validation có từ chối body, parameter hoặc header không?
-- Có exception nào bị bắt rồi chuyển thành response lỗi không?
-- Có exception handler/global handler nào thay đổi status và response body không?
+- Did the request map to the expected endpoint?
+- Was it redirected by an authentication flow?
+- Did authorization reject the user or tenant?
+- Did validation reject the body, parameters, or headers?
+- Was an exception caught and converted into an error response?
+- Did an exception handler/global handler alter the status code and response body?
 
-Với Spring MVC, kiểm tra DispatcherServlet, handler mapping, controller, interceptor, exception resolver và filter chain. Với ứng dụng Servlet thuần, kiểm tra servlet mapping, filter và listener tương ứng. Log cần ghi exception stack đầy đủ ở nơi phù hợp, nhưng response gửi client nên tránh lộ stack trace, SQL, đường dẫn nội bộ hoặc secret.
+With Spring MVC, inspect `DispatcherServlet`, handler mappings, controllers, interceptors, exception resolvers, and the filter chain. With plain Servlet apps, inspect servlet mappings, filters, and listeners. Logs should capture full exception stacks in secure internal locations, while client responses should avoid exposing stack traces, SQL, internal file paths, or secrets.
 
-### 6.2. Phân biệt lỗi nghiệp vụ và lỗi hạ tầng
+### 6.2. Distinguishing business errors from infrastructure errors
 
-Một số response có status 4xx là kết quả nghiệp vụ hợp lệ: dữ liệu không hợp lệ, không có quyền, bản ghi không tồn tại hoặc trạng thái đơn hàng không cho phép thao tác. Không nên coi mọi 4xx là lỗi hạ tầng.
+Some `4xx` responses are valid business outcomes: invalid input, insufficient permissions, missing records, or order states that disallow an operation. Do not treat every `4xx` as an infrastructure failure.
 
-Ngược lại, một API có thể trả 200 nhưng payload chứa trạng thái lỗi do hợp đồng API cũ hoặc thiết kế chưa tốt. Hãy kiểm tra response body và log ứng dụng, không dựa riêng vào status.
+Conversely, an API may return `200` with an error status inside the payload due to legacy API contracts or poor design. Inspect both the response body and application logs rather than relying on status codes alone.
 
-### 6.3. Kiểm tra dependency
+### 6.3. Checking dependencies
 
-Ứng dụng có thể nhận request đúng nhưng chậm hoặc thất bại khi gọi:
+An application can receive requests properly yet slow down or fail when calling:
 
-- Database thông qua JNDI DataSource hoặc connection pool.
-- Cache như Redis.
-- Message broker.
-- Identity provider hoặc dịch vụ OAuth/OIDC.
-- REST/gRPC API bên ngoài.
-- File system, object storage hoặc dịch vụ nội bộ.
+- Databases via JNDI `DataSource` or a connection pool.
+- Caches such as Redis.
+- Message brokers.
+- Identity providers or OAuth/OIDC services.
+- External REST/gRPC APIs.
+- Filesystems, object storage, or internal services.
 
-Các dấu hiệu cần tìm:
+Signals to look for:
 
-- Connection refused hoặc DNS lookup lỗi ở host dependency.
-- Pool hết connection, thời gian chờ lấy connection tăng.
-- SQL query chậm, lock contention hoặc deadlock.
-- HTTP client timeout, retry quá nhiều hoặc circuit breaker mở.
-- Credential hết hạn, TLS certificate không hợp lệ hoặc quyền truy cập bị thu hồi.
-- Dependency trả 429, 5xx hoặc response không đúng schema.
+- `Connection refused` or DNS lookup errors for dependency hosts.
+- Exhausted connection pools and rising connection acquisition wait times.
+- Slow SQL queries, lock contention, or deadlocks.
+- HTTP client timeouts, excessive retries, or open circuit breakers.
+- Expired credentials, invalid TLS certificates, or revoked permissions.
+- Dependencies returning `429`, `5xx`, or unexpected response schemas.
 
-Đối chiếu thời gian gọi dependency với tổng thời gian request. Nếu proxy báo 504 sau 30 giây và application trace cho thấy query database mất 29 giây, việc tăng timeout proxy không giải quyết nguyên nhân. Cần tối ưu query, index, transaction, pool hoặc năng lực database.
+Compare dependency call durations against total request duration. If the proxy reports `504` after 30 seconds and application traces show a database query took 29 seconds, raising the proxy timeout will not solve the root cause. Optimize the query, indexes, transaction scope, pool sizing, or database capacity.
 
-### 6.4. Thread pool và nghẽn tài nguyên
+### 6.4. Thread pools and resource bottlenecks
 
-Khi nhiều request cùng chậm, hãy quan sát:
+When many requests slow down simultaneously, examine:
 
-- CPU có liên tục cao không?
-- Heap có tăng, GC pause có kéo dài không?
-- Số thread xử lý request đang bận có chạm giới hạn không?
-- Thread đang chờ monitor, lock, database connection hoặc network I/O nào?
-- Connection pool có còn connection rảnh không?
-- Có một endpoint hoặc dependency chiếm phần lớn thời gian không?
+- Is CPU continuously high?
+- Is heap growing, or are GC pauses lengthening?
+- Are busy request-processing threads hitting their limit?
+- What monitors, locks, database connections, or network I/O are threads waiting on?
+- Does the connection pool still have idle connections?
+- Is a single endpoint or dependency consuming most of the time?
 
-Thread dump là ảnh chụp trạng thái thread tại một thời điểm. Có thể lấy nhiều dump cách nhau một khoảng ngắn để xem thread có tiến triển hay mắc kẹt. Với JVM có công cụ phù hợp, ví dụ:
+A thread dump captures thread states at a point in time. Take several dumps spaced briefly apart to see whether threads are making progress or stuck. The JVM provides appropriate tools, for example:
 
 ~~~bash
 jcmd <pid> Thread.print
 ~~~
 
-Thay <pid> bằng process ID của JVM Tomcat. Cần bảo vệ thread dump vì stack có thể chứa tên lớp, URL, dữ liệu ngữ cảnh hoặc thông tin nội bộ. Không kết luận thread pool thiếu chỉ từ số thread lớn; cần xem trạng thái thread và tài nguyên mà chúng đang chờ.
+Replace `<pid>` with the Tomcat JVM process ID. Protect thread dumps carefully, as stack traces can reveal class names, URLs, context values, or internal details. Do not conclude a thread pool is undersized solely from a large thread count; examine thread states and which resources they are waiting on.
 
-## 7. Quy trình khoanh vùng theo thứ tự
+## 7. Sequential isolation workflow
 
-Một quy trình thực tế có thể thực hiện như sau:
+A practical procedure can follow these steps:
 
-1. **Tái hiện và ghi nhận:** lấy URL, method, thời gian, status, response body, request ID và phạm vi ảnh hưởng.
-2. **Kiểm tra browser:** Network, Console, cookie, CORS, cache, redirect và timing.
-3. **Kiểm tra điểm biên:** xác nhận DNS/TLS/kết nối và xem proxy có nhận request không.
-4. **Kiểm tra upstream:** xem proxy chọn backend nào, connect time, header time, response time và error log.
-5. **Đối chiếu Tomcat:** tìm request trong access log; nếu không thấy, kiểm tra routing và đường mạng trước Tomcat.
-6. **Kiểm tra container:** Connector, Host, Context, Wrapper, deployment, Filter, Valve và session.
-7. **Kiểm tra ứng dụng:** controller/servlet, auth, validation, exception và business logic.
-8. **Kiểm tra dependency:** database, JNDI DataSource, cache, broker và API ngoài.
-9. **Xác minh giả thuyết:** dùng một thay đổi nhỏ hoặc một request thử có kiểm soát; so sánh trước/sau bằng cùng tiêu chí.
-10. **Ghi nhận nguyên nhân và phòng ngừa:** cập nhật dashboard, alert, runbook, timeout budget và log cần thiết.
+1. **Reproduce and record:** capture URL, method, timestamp, status, response body, request ID, and scope of impact.
+2. **Inspect the browser:** Network, Console, cookies, CORS, cache, redirects, and timing.
+3. **Inspect the edge:** confirm DNS/TLS/connectivity and check whether the proxy received the request.
+4. **Inspect the upstream:** check which backend the proxy picked, connect time, header time, response time, and error logs.
+5. **Correlate with Tomcat:** search for the request in the access log; if absent, check routing and network path before Tomcat.
+6. **Inspect the container:** Connector, Host, Context, Wrapper, deployment, Filters, Valves, and sessions.
+7. **Inspect the application:** controller/servlet, auth, validation, exceptions, and business logic.
+8. **Inspect dependencies:** databases, JNDI `DataSource`, caches, brokers, and external APIs.
+9. **Test the hypothesis:** apply one small change or controlled test request; compare before and after using the same criteria.
+10. **Document root cause and prevention:** update dashboards, alerts, runbooks, timeout budgets, and required logging.
 
-Sơ đồ quyết định rút gọn:
+Condensed decision flow:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng báo lỗi"] --> B["Tái hiện, ghi URL / thời điểm / request ID"]
-    B --> C{"Browser có gửi request?"}
-    C -->|Không| D["Kiểm tra DNS, TCP, TLS, cache, JS, CORS, cookie"]
-    C -->|Có| E{"Proxy có ghi nhận request?"}
-    E -->|Không| F["Kiểm tra DNS, listener, firewall và routing đến proxy"]
-    E -->|Có| G{"Tomcat access log có request?"}
-    G -->|Không| H["Kiểm tra upstream, rewrite, WAF, timeout và kết nối backend"]
-    G -->|Có| I{"Container chuyển đến ứng dụng đúng?"}
-    I -->|Không| J["Kiểm tra Connector, Host, Context, mapping, Filter, deploy"]
-    I -->|Có| K{"Ứng dụng xử lý thành công?"}
-    K -->|Không| L["Kiểm tra exception, auth, validation và nghiệp vụ"]
-    K -->|Có| M{"Dependency có khỏe?"}
-    M -->|Không| N["Kiểm tra DB, pool, cache, broker và API ngoài"]
-    M -->|Có| O["Kiểm tra response, browser rendering và dữ liệu hiển thị"]
+    A["User reports error"] --> B["Reproduce, record URL / timestamp / request ID"]
+    B --> C{"Did the browser send the request?"}
+    C -->|No| D["Check DNS, TCP, TLS, cache, JS, CORS, cookies"]
+    C -->|Yes| E{"Did the proxy record the request?"}
+    E -->|No| F["Check DNS, listener, firewall, and routing to proxy"]
+    E -->|Yes| G{"Is the request in Tomcat access log?"}
+    G -->|No| H["Check upstream, rewrite, WAF, timeouts, and backend connectivity"]
+    G -->|Yes| I{"Did the container route to the right app?"}
+    I -->|No| J["Check Connector, Host, Context, mapping, Filters, deployment"]
+    I -->|Yes| K{"Did the application succeed?"}
+    K -->|No| L["Check exceptions, auth, validation, and business logic"]
+    K -->|Yes| M{"Are dependencies healthy?"}
+    M -->|No| N["Check DB, pools, cache, broker, and external APIs"]
+    M -->|Yes| O["Check response, browser rendering, and displayed data"]
 ~~~
 
-Sơ đồ giúp chọn lớp cần điều tra tiếp theo; trong thực tế có thể có nhiều lỗi đồng thời. Ví dụ, proxy timeout có thể là hậu quả của database chậm, còn browser hủy request có thể làm proxy ghi 499 trong khi ứng dụng vẫn tiếp tục xử lý.
+The diagram helps select which layer to inspect next; in real incidents, multiple issues can overlap. For instance, a proxy timeout can stem from a slow database, while a browser cancelling a request can make the proxy log `499` even as the application continues processing.
 
-## 8. Bảng triệu chứng và hướng điều tra nhanh
+## 8. Quick symptom-to-investigation table
 
-| Triệu chứng | Điểm bắt đầu | Kiểm tra tiếp theo |
+| Symptom | Starting point | Next checks |
 |---|---|---|
-| Không mở được domain | Browser và DNS | DNS record, resolver, route, firewall, TLS |
-| TLS certificate warning | TLS ở browser hoặc proxy | Hostname/SAN, chain, expiry, SNI và nơi kết thúc TLS |
-| Browser báo CORS | Browser Network/Console | OPTIONS, Origin, allow headers/methods và response thực |
-| Proxy trả 502 | Proxy error log | Backend address, cổng Connector, process, reset và protocol |
-| Proxy trả 504 | Upstream timing | Tomcat access time, thread dump, query và API dependency |
-| Tomcat trả 404 | Catalina access/deploy log | Host, context path, WAR name, servlet mapping và route |
-| Tomcat trả 500 | Application/localhost log | Exception đầu tiên, filter/controller và dependency |
-| Chỉ một người dùng lỗi | Browser/session/auth | Cookie, role, tenant, dữ liệu và session affinity |
-| Chỉ một instance lỗi | Proxy upstream và instance log | Deployment version, config, JNDI, classloader, session và tài nguyên |
-| Chỉ lỗi khi tải cao | Metrics toàn hệ thống | Thread pool, accept queue, CPU, GC, connection pool, DB và retry |
-| Đăng nhập xong quay lại login | Cookie và redirect chain | Set-Cookie, SameSite/Secure, session, proxy scheme và auth |
-| API trả 200 nhưng UI lỗi | Browser Console và payload | JSON schema, JavaScript, state management và rendering |
+| Domain fails to open | Browser and DNS | DNS records, resolver, routing, firewall, TLS |
+| TLS certificate warning | TLS at browser or proxy | Hostname/SAN, chain, expiry, SNI, and TLS termination point |
+| Browser reports CORS | Browser Network/Console | `OPTIONS`, `Origin`, allowed headers/methods, and actual response |
+| Proxy returns `502` | Proxy error log | Backend address, Connector port, process state, resets, and protocol |
+| Proxy returns `504` | Upstream timing | Tomcat access time, thread dumps, queries, and API dependencies |
+| Tomcat returns `404` | Catalina access/deploy logs | Host, context path, WAR name, servlet mapping, and routes |
+| Tomcat returns `500` | Application/localhost logs | First exception, filter/controller, and dependencies |
+| Fails for only one user | Browser/session/auth | Cookies, roles, tenant, data, and session affinity |
+| Fails on only one instance | Proxy upstream and instance logs | Deployment version, config, JNDI, classloader, sessions, and resources |
+| Fails only under high load | System-wide metrics | Thread pool, accept queue, CPU, GC, connection pool, DB, and retries |
+| Bounced back to login after signing in | Cookies and redirect chain | `Set-Cookie`, `SameSite`/`Secure`, sessions, proxy scheme, and auth |
+| API returns `200` yet UI fails | Browser Console and payload | JSON schema, JavaScript, state management, and rendering |
 
-## 9. Tình huống thực tế: request bị 504 qua proxy
+## 9. Practical scenario: request fails with 504 through a proxy
 
-Giả sử người dùng gọi endpoint xem báo cáo. Khi chạy qua domain công khai, request mất khoảng 30 giây rồi trả 504. Khi gọi health endpoint thì vẫn nhận 200.
+Suppose a user calls a report endpoint. Via the public domain, the request takes around 30 seconds and returns `504`. Calling the health endpoint still returns `200`.
 
-Không nên bắt đầu bằng cách tăng proxy timeout. Hãy lần theo cùng request:
+Do not start by raising the proxy timeout. Trace the same request:
 
-**Bước 1 — Browser:** Network cho thấy request được gửi đầy đủ, không có lỗi DNS/TLS, response 504 là HTML do gateway tạo. TTFB gần 30 giây.
+**Step 1 — Browser:** Network shows the full request was sent with no DNS/TLS errors; the `504` response is HTML generated by the gateway. TTFB is nearly 30 seconds.
 
-**Bước 2 — Proxy:** error log ghi upstream timed out while reading response header. Upstream address trỏ đúng Tomcat instance. Connect time thấp, thời gian chờ header gần 30 giây. Điều này cho thấy proxy kết nối được Tomcat nhưng chưa nhận response header đúng hạn.
+**Step 2 — Proxy:** the error log records `upstream timed out while reading response header`. The upstream address points to the right Tomcat instance. Connect time is low, while header wait time is nearly 30 seconds. This shows the proxy connected to Tomcat but did not receive response headers in time.
 
-**Bước 3 — Tomcat:** access log có request tương ứng và thời gian xử lý gần 30 giây. Như vậy request đã đến Tomcat; lỗi không dừng ở browser hay routing đến proxy.
+**Step 3 — Tomcat:** the access log contains the matching request with a processing duration near 30 seconds. Thus, the request reached Tomcat; the failure did not stop at the browser or proxy routing.
 
-**Bước 4 — Ứng dụng:** application log cho thấy controller gọi dịch vụ báo cáo, sau đó chờ lấy connection từ DataSource. Metrics cho thấy connection pool đã hết connection rảnh và thời gian chờ tăng.
+**Step 4 — Application:** application logs show the controller calling the reporting service and then waiting to acquire a connection from the `DataSource`. Metrics confirm the connection pool has zero idle connections and acquisition wait time is climbing.
 
-**Bước 5 — Dependency:** truy vấn báo cáo chạy lâu và giữ connection trong transaction quá lâu. Nhiều request đồng thời làm pool cạn.
+**Step 5 — Dependency:** the report query runs slowly and holds a connection inside a transaction for too long. Concurrent requests exhaust the pool.
 
-Giả thuyết nguyên nhân đã được thu hẹp về truy vấn và cách sử dụng connection. Hướng khắc phục có thể gồm tối ưu query/index, giảm thời gian giữ transaction, kiểm tra leak connection, điều chỉnh pool dựa trên giới hạn database và giới hạn concurrency của endpoint. Sau thay đổi, đo lại thời gian query, pool wait, request latency và tỷ lệ 504 dưới tải đại diện.
+The root-cause hypothesis has been narrowed down to the query and connection usage. Remediation may involve optimizing the query/indexes, shortening transaction hold times, checking for connection leaks, sizing the pool within database limits, and capping endpoint concurrency. Afterward, re-measure query duration, pool wait time, request latency, and `504` rate under representative load.
 
-Health endpoint vẫn trả 200 vì nó không đi qua cùng đường xử lý báo cáo và có thể không truy cập database. Một health check đơn giản không chứng minh mọi nghiệp vụ của ứng dụng đang khỏe.
+The health endpoint still returns `200` because it does not traverse the reporting path and may not touch the database. A simple health check does not prove every business flow in the application is healthy.
 
-## 10. Logging, monitoring và tracing để giảm thời gian xử lý
+## 10. Logging, monitoring, and tracing to shorten resolution time
 
-Một hệ thống production nên có ba lớp quan sát bổ trợ nhau:
+A production system should have three complementary observability pillars:
 
-### Logs — biết chuyện gì đã xảy ra
+### Logs — knowing what happened
 
-- Proxy access/error log: request, upstream, status và thời gian.
-- Tomcat access log: request đã vào container và mất bao lâu.
-- Tomcat/container log: startup, deploy, connector, context và lỗi runtime.
-- Application log: request ID, business operation, exception và dependency.
-- Dependency log: truy vấn, connection, timeout và lỗi phía dịch vụ đích.
+- Proxy access/error logs: request, upstream, status, and duration.
+- Tomcat access log: whether the request entered the container and how long it took.
+- Tomcat/container logs: startup, deployment, connector, context, and runtime errors.
+- Application logs: request ID, business operation, exceptions, and dependencies.
+- Dependency logs: queries, connections, timeouts, and target-service errors.
 
-Log nên có timestamp chuẩn, mức độ, service/instance, request ID và thông tin đủ để tìm nguyên nhân. Tránh ghi password, access token, session ID nguyên vẹn, dữ liệu thẻ hoặc payload nhạy cảm. Dùng masking, allowlist field và kiểm soát quyền truy cập.
+Logs should include standardized timestamps, severity levels, service/instance identifiers, request IDs, and enough context to diagnose causes. Avoid logging passwords, access tokens, raw session IDs, card data, or sensitive payloads. Use masking, field allowlists, and access controls.
 
-### Metrics — biết vấn đề đang xảy ra ở quy mô nào
+### Metrics — knowing the scale of the problem
 
-Các chỉ số hữu ích:
+Useful indicators:
 
-- Request rate, tỷ lệ 4xx/5xx và latency p50/p95/p99 tại proxy và ứng dụng.
-- Upstream connect time, response time, retry và số backend unhealthy.
-- Tomcat busy threads, current threads, max threads, active connections và request processing time.
-- JVM heap usage, GC pause, CPU, process uptime và số thread.
-- Database pool active/idle/waiting, query latency, timeout và số connection.
-- Tỷ lệ lỗi, latency và saturation của cache, broker và API ngoài.
+- Request rate, `4xx`/`5xx` rates, and p50/p95/p99 latency at both proxy and application.
+- Upstream connect time, response time, retries, and unhealthy backend counts.
+- Tomcat busy threads, current threads, max threads, active connections, and request processing time.
+- JVM heap usage, GC pauses, CPU, process uptime, and thread count.
+- Database pool active/idle/waiting counts, query latency, timeouts, and connection counts.
+- Error rates, latency, and saturation for caches, brokers, and external APIs.
 
-Hãy so sánh metrics theo từng instance để phát hiện một node lệch khỏi phần còn lại. Một số liệu trung bình toàn cụm có thể che khuất một instance đang lỗi.
+Compare metrics per instance to spot a single node diverging from the rest. Cluster-wide averages can mask one failing instance.
 
-### Traces — biết thời gian tiêu tốn ở đâu
+### Traces — knowing where time is spent
 
-Distributed tracing chia một request thành các span cho proxy, ứng dụng và dependency. Khi có trace ID nhất quán, có thể thấy tổng thời gian ở controller, database, HTTP client hoặc broker. Cần cấu hình propagation đúng chuẩn và tránh đưa dữ liệu nhạy cảm vào span attributes.
+Distributed tracing breaks a request into spans across the proxy, application, and dependencies. With a consistent trace ID, you can see time spent in controllers, databases, HTTP clients, or brokers. Configure standard trace propagation and keep sensitive data out of span attributes.
 
-Logs trả lời sự kiện cụ thể; metrics cho biết mức độ và xu hướng; traces cho thấy đường đi và thời gian của một request. Kết hợp cả ba sẽ giúp phân biệt nhanh lỗi tại browser, proxy, Tomcat hay ứng dụng.
+Logs answer what specific event occurred; metrics show magnitude and trends; traces reveal the path and timing of a single request. Combining all three quickly distinguishes errors at the browser, proxy, Tomcat, or application.
 
-## 11. Những sai lầm thường gặp khi xử lý sự cố
+## 11. Common troubleshooting mistakes
 
-**Restart ngay khi thấy 500 hoặc 503.** Restart có thể làm mất bằng chứng, xóa trạng thái và chỉ che triệu chứng tạm thời. Trước khi restart, thu thập log, metrics, thread dump và trạng thái deployment nếu điều kiện cho phép.
+**Restarting immediately on `500` or `503`.** Restarting can destroy evidence, clear state, and only mask symptoms temporarily. Before restarting, collect logs, metrics, thread dumps, and deployment status whenever possible.
 
-**Kết luận 404 luôn là lỗi Tomcat.** 404 có thể do proxy route, context path, servlet mapping hoặc logic nghiệp vụ. Cần tìm nơi tạo response.
+**Assuming `404` is always Tomcat's fault.** `404` can come from proxy routing, context path, servlet mapping, or business logic. Find which component generated the response.
 
-**Tăng timeout để chữa mọi 504.** Timeout chỉ là giới hạn chờ. Nếu query, lock hoặc dependency đang nghẽn, tăng timeout có thể làm cạn thread và connection nhanh hơn.
+**Raising timeouts to cure every `504`.** Timeouts are merely wait caps. If a query, lock, or dependency is stalled, raising timeouts can exhaust threads and connections even faster.
 
-**Chỉ xem catalina log.** Một request có thể được ghi ở access log, application log, proxy log hoặc dependency log. Không có một file log duy nhất chứa toàn bộ hành trình.
+**Checking only the catalina log.** A request leaves records across access logs, application logs, proxy logs, or dependency logs. No single log file holds the entire journey.
 
-**Coi health endpoint 200 là toàn hệ thống khỏe.** Health check cần phân biệt liveness và readiness, đồng thời kiểm tra dependency theo mục tiêu. Một endpoint nhẹ có thể không phát hiện lỗi của luồng nghiệp vụ.
+**Treating a `200` health endpoint as proof the whole system is healthy.** Health checks should distinguish liveness from readiness and verify targeted dependencies. A lightweight endpoint can miss failures in real business paths.
 
-**Thay nhiều cấu hình cùng lúc.** Nếu thay proxy timeout, Tomcat thread pool và database pool đồng thời, rất khó biết thay đổi nào tạo ra kết quả. Thay đổi có giả thuyết, đo lường và rollback rõ ràng.
+**Changing multiple settings at once.** Changing proxy timeouts, Tomcat thread pools, and database pools simultaneously makes it hard to know what caused the outcome. Make changes with a clear hypothesis, measurement, and rollback plan.
 
-**Chia sẻ HAR hoặc log chứa thông tin nhạy cảm.** HAR có thể chứa cookie, authorization header, query và dữ liệu request/response. Hãy lọc và che dữ liệu trước khi gửi cho người khác.
+**Sharing HAR files or logs containing sensitive data.** HAR captures can contain cookies, `Authorization` headers, queries, and request/response payloads. Sanitize and redact sensitive fields before sharing.
 
-## 12. Checklist xử lý một incident
+## 12. Incident handling checklist
 
-1. Ghi thời điểm, múi giờ, URL, method, status, phạm vi ảnh hưởng và request ID.
-2. Lưu bằng chứng browser: Network, Console, redirect, cookie và timing.
-3. Xác định response do browser, proxy, Tomcat hay ứng dụng tạo ra.
-4. Tìm cùng request trong proxy log và Tomcat access log.
-5. Đối chiếu upstream timing, Connector, deployment, context và servlet mapping.
-6. Tìm request ID trong application log, exception stack và trace.
-7. Kiểm tra dependency, pool, thread, CPU, heap và GC khi có dấu hiệu nghẽn.
-8. Kiểm tra cấu hình và thay đổi gần nhất: deploy, certificate, DNS, routing, secret, datasource hoặc firewall.
-9. Thử giả thuyết bằng một request có kiểm soát và thay đổi nhỏ.
-10. Ghi nguyên nhân gốc, tác động, cách khôi phục và biện pháp ngăn tái diễn.
+1. Record timestamp, timezone, URL, method, status, impact scope, and request ID.
+2. Save browser evidence: Network, Console, redirects, cookies, and timing.
+3. Determine whether the response came from the browser, proxy, Tomcat, or application.
+4. Locate the same request in proxy logs and Tomcat access logs.
+5. Inspect upstream timings, Connector, deployment, context, and servlet mappings.
+6. Search the request ID in application logs, exception stacks, and traces.
+7. Check dependencies, pools, threads, CPU, heap, and GC if bottlenecks appear.
+8. Review configuration and recent changes: deployments, certificates, DNS, routing, secrets, datasources, or firewalls.
+9. Test the hypothesis using a controlled request and a small change.
+10. Document root cause, impact, recovery steps, and preventive measures.
 
-## Kết luận
+## Conclusion
 
-Phân biệt lỗi tại trình duyệt, proxy, Tomcat container và ứng dụng là bài toán tìm ranh giới đầu tiên mà request không còn đi đúng đường. Browser DevTools cho biết client đã gửi gì và bị chính sách nào chặn; proxy log cho biết upstream được chọn và thời gian chờ; Tomcat access/container log xác nhận request đã vào runtime và được định tuyến ra sao; application log cùng trace cho biết code và dependency đã làm gì. Khi các lớp cùng ghi request ID, timestamp và thời gian xử lý nhất quán, việc khoanh vùng từ lỗi hiển thị đến nguyên nhân gốc sẽ nhanh và có thể kiểm chứng hơn.
+Distinguishing errors at the browser, proxy, Tomcat container, and application comes down to finding the first boundary where the request veers off course. Browser DevTools show what the client sent and which policies blocked it; proxy logs show which upstream was selected and where it waited; Tomcat access and container logs confirm the request entered the runtime and how it was routed; application logs and traces show what application code and dependencies did. When every layer records consistent request IDs, timestamps, and durations, tracing from a visible symptom down to the root cause becomes fast and verifiable.

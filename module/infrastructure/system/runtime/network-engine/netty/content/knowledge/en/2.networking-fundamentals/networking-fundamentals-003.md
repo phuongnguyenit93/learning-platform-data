@@ -1,49 +1,49 @@
-# Phân mảnh, gộp dữ liệu và cách đọc không trùng với cách gửi
+# Fragmentation, Coalescing, and Why Reads Do Not Match Writes
 
-## 1. Tình huống mở đầu: gửi hai lần, nhận một lần hoặc nhiều lần
+## 1. Opening Scenario: Send Twice, Receive Once or Many Times
 
-Giả sử một TCP client gửi hai thông điệp liên tiếp:
+Suppose a TCP client sends two messages in succession:
 
 ```text
-Lần gửi 1: "HELLO\n"
-Lần gửi 2: "WORLD\n"
+Send 1: "HELLO\n"
+Send 2: "WORLD\n"
 ```
 
-Nhiều người mới lập trình mạng kỳ vọng server gọi hàm đọc hai lần và mỗi lần nhận đúng một chuỗi tương ứng. **TCP không cung cấp cam kết đó.** Server có thể quan sát một trong nhiều cách chia dữ liệu dưới đây:
+Many newcomers to network programming expect the server to call read twice and receive each corresponding string cleanly. **TCP makes no such promise.** The server may observe any of the splitting patterns below:
 
-| Cách server đọc được | Nội dung mỗi lần đọc | Thông điệp logic cần khôi phục |
+| How the server reads it | Content of each read | Logical messages to recover |
 | --- | --- | --- |
-| Đúng theo trực giác | `"HELLO\n"`, rồi `"WORLD\n"` | `HELLO` và `WORLD` |
-| Bị chia nhỏ | `"HE"`, `"LLO\nWOR"`, `"LD\n"` | `HELLO` và `WORLD` |
-| Bị gộp | `"HELLO\nWORLD\n"` | `HELLO` và `WORLD` |
-| Vừa chia vừa gộp | `"HELLO\nWO"`, `"RLD\n"` | `HELLO` và `WORLD` |
+| Matches intuition | `"HELLO\n"`, then `"WORLD\n"` | `HELLO` and `WORLD` |
+| Split (fragmented) | `"HE"`, `"LLO\nWOR"`, `"LD\n"` | `HELLO` and `WORLD` |
+| Merged (coalesced) | `"HELLO\nWORLD\n"` | `HELLO` and `WORLD` |
+| Both split and merged | `"HELLO\nWO"`, `"RLD\n"` | `HELLO` and `WORLD` |
 
-Nếu kết nối truyền thành công, **thứ tự các byte trong luồng TCP được giữ nguyên**. Thứ không được bảo toàn là ranh giới giữa các lần ứng dụng gửi dữ liệu. Vì vậy, một lượt gọi `read()` hoặc một sự kiện `channelRead()` chỉ cho biết có **một lượng byte hiện đang sẵn có**, không cho biết đã có trọn một thông điệp nghiệp vụ.
+If the connection transmits successfully, **the order of bytes in the TCP stream is preserved**. What is not preserved is the boundary between application send calls. Therefore, a `read()` call or a `channelRead()` event only indicates that **some number of bytes is currently available**, not that a complete business message has arrived.
 
-Hiện tượng này thường được gọi là **TCP packet fragmentation** hoặc **sticky packets** trong tài liệu thực hành. Cách gọi đó có thể gây hiểu nhầm: ở tầng ứng dụng, vấn đề cốt lõi là **một luồng byte không chứa ranh giới thông điệp**. Đây là đặc tính đúng của TCP, không phải lỗi của Netty hay hệ điều hành.
+This phenomenon is often referred to as **TCP packet fragmentation** or **sticky packets** in practical literature. Those terms can be misleading: at the application layer, the core fact is that **a byte stream contains no message boundaries**. This is the intended behavior of TCP, not a bug in Netty or the operating system.
 
-Bài học thuộc chương **Nền tảng mạng** của học phần `RUNTIME_NETWORK_ENGINE_NETTY`. Khi viết client/server bất đồng bộ, bạn cần giải quyết vấn đề này trước khi triển khai codec, pipeline handler, quản lý `ByteBuf`, backpressure, TLS hoặc kiểm thử bằng `EmbeddedChannel`.
+This lesson belongs to the **Networking Fundamentals** chapter of module `RUNTIME_NETWORK_ENGINE_NETTY`. When writing asynchronous clients/servers, you must solve this issue before implementing codecs, pipeline handlers, `ByteBuf` management, backpressure, TLS, or testing with `EmbeddedChannel`.
 
-## 2. Phân biệt byte stream, lần gửi, TCP segment và lần đọc
+## 2. Distinguishing Byte Stream, Writes, TCP Segments, and Reads
 
-### 2.1. Năm đơn vị dễ bị đánh đồng
+### 2.1. Five Units Often Confused
 
-| Khái niệm | Thuộc tầng nào? | Ranh giới có ý nghĩa gì? |
+| Concept | Layer | What do boundaries mean? |
 | --- | --- | --- |
-| **Message** | Giao thức ứng dụng | Đơn vị có ý nghĩa như một bản tin đặt hàng, frame chat hoặc lệnh `PING` |
-| **Ứng dụng gọi write** | Java/Netty | Một lần yêu cầu gửi; có thể chứa nhiều message hoặc chỉ một phần message |
-| **TCP byte stream** | Transport | Dãy byte có thứ tự; không mang ranh giới `write`/message |
-| **TCP segment** | TCP/IP | Đơn vị vận chuyển theo cơ chế TCP; có thể bị chia/gộp độc lập với message |
-| **Ứng dụng gọi read / nhận channelRead** | Java/Netty | Số byte được cung cấp cho lần xử lý hiện tại; có thể nằm giữa message |
+| **Message** | Application protocol | Meaningful unit such as an order message, chat frame, or `PING` command |
+| **Application write call** | Java/Netty | A single send request; may contain multiple messages or only part of one |
+| **TCP byte stream** | Transport | Ordered sequence of bytes; carries no `write`/message boundaries |
+| **TCP segment** | TCP/IP | Transport unit according to TCP mechanics; may be split/coalesced independently of messages |
+| **Application read call / channelRead** | Java/Netty | Bytes provided to the current processing pass; may land mid-message |
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng gửi<br/>write('HELLO\\n') rồi write('WORLD\\n')"]
-    B["Luồng TCP có thứ tự<br/>H E L L O \\n W O R L D \\n"]
+    A["Application sends<br/>write('HELLO\\n') then write('WORLD\\n')"]
+    B["Ordered TCP stream<br/>H E L L O \\n W O R L D \\n"]
     C1["read #1: HE"]
     C2["read #2: LLO\\nWOR"]
     C3["read #3: LD\\n"]
-    D["Framing decoder<br/>giữ byte chưa đủ, tách theo \\n"]
+    D["Framing decoder<br/>buffers incomplete bytes, splits on \\n"]
     E1["Message: HELLO"]
     E2["Message: WORLD"]
     A --> B
@@ -57,46 +57,46 @@ flowchart TB
     D --> E2
 ```
 
-Sơ đồ mô tả **một** cách đọc có thể xảy ra. Dữ liệu hoàn toàn có thể tới thành hai, ba, bốn hoặc một lượt đọc; giải mã đúng thì kết quả nghiệp vụ vẫn phải giống nhau.
+The diagram illustrates **one** possible reading pattern. Data could just as well arrive in two, three, four, or a single read; when decoded properly, the business result must remain identical.
 
-### 2.2. Vì sao có chia nhỏ hoặc gộp?
+### 2.2. Why Do Splitting and Coalescing Happen?
 
-Nhiều yếu tố quyết định lượng byte sẵn có khi chương trình đọc:
+Many factors determine how many bytes are available when the program reads:
 
-- Ứng dụng gửi thực hiện bao nhiêu lần `write`, mỗi lần gửi bao nhiêu byte và có thao tác `flush` khi nào.
-- TCP và kernel quản lý send buffer/receive buffer, số byte có thể gửi, cửa sổ nhận và điều tiết tắc nghẽn.
-- Đường truyền có MTU, độ trễ, mất gói, truyền lại; hệ điều hành/card mạng có thể hỗ trợ các cơ chế như segmentation/coalescing offload.
-- Luồng nhận được hệ điều hành lập lịch khi nào, buffer đọc có kích thước bao nhiêu, event loop xử lý các lượt đọc ra sao.
-- Nếu có TLS, các record TLS còn có thể được đọc thành những đoạn khác ranh giới lời gọi `read()` và khác ranh giới message ứng dụng.
+- How many `write` calls the sending application makes, how many bytes each writes, and when `flush` is called.
+- How TCP and the kernel manage send/receive buffers, sendable byte counts, receive windows, and congestion control.
+- Network path MTU, latency, packet loss, retransmissions; OS/NIC features such as segmentation/coalescing offload.
+- When the OS schedules the receiving thread, the read buffer size, and how the event loop processes read cycles.
+- With TLS, TLS records themselves may be read in chunks differing from both `read()` calls and application message boundaries.
 
-**Không thể suy luận “client gọi write hai lần, nên server sẽ nhận hai lần”.** Cũng không thể dùng việc xem số TCP segment trong packet capture để chứng minh số lần callback của ứng dụng sẽ bằng số segment.
+**You cannot infer "the client called write twice, so the server will receive twice."** Nor can you count TCP segments in a packet capture to prove how many times application callbacks will fire.
 
-### 2.3. Phân mảnh TCP ở tầng ứng dụng khác phân mảnh IP
+### 2.3. Application-Level TCP Framing vs. IP Fragmentation
 
-Có hai khái niệm khác nhau:
+These are two distinct concepts:
 
-- **Dữ liệu ứng dụng bị chia qua nhiều lần đọc TCP:** vấn đề xuất hiện cả trên mạng bình thường, kể cả khi không có IP fragmentation. Chỉ cần server đọc khi một phần byte đang sẵn có là đủ.
-- **IP fragmentation:** một gói IP phải chia thành nhiều mảnh để đi qua đường có giới hạn MTU; việc phân mảnh, lắp lại hoặc loại bỏ mảnh là trách nhiệm của ngăn xếp IP.
+- **Application data split across multiple TCP reads:** happens even on normal networks with zero IP fragmentation. It only requires the server to read while part of the bytes are available.
+- **IP fragmentation:** an IP packet must be split into fragments to traverse a link with a smaller MTU; fragmenting, reassembling, or dropping fragments is the responsibility of the IP stack.
 
-Ngay cả khi không có IP fragmentation, TCP vẫn là byte stream. Vì vậy không thể chữa lỗi đọc thiếu frame bằng cách chỉ điều chỉnh MTU.
+Even without IP fragmentation, TCP remains a byte stream. Therefore, you cannot fix incomplete frame reads simply by tuning MTU.
 
-## 3. Ba bất biến cần nắm khi lập trình TCP
+## 3. Three Invariants to Master in TCP Programming
 
-**Bất biến 1 — TCP giữ thứ tự byte, không giữ thông điệp.** Nếu gửi thành công byte `A B C D` trên cùng một luồng, bên nhận nhìn thấy chúng theo thứ tự đó. Giao thức ứng dụng phải xác định đâu là điểm kết thúc một message.
+**Invariant 1 — TCP preserves byte order, not messages.** If bytes `A B C D` are sent successfully on the same stream, the receiver sees them in that exact order. The application protocol must define where one message ends.
 
-**Bất biến 2 — Một lượt đọc có thể có 0, một phần, một hoặc nhiều message.** Với API non-blocking, có thời điểm chưa đọc được thêm byte. Trong Netty, một sự kiện `channelRead` có thể cung cấp các byte chưa đủ tạo một frame, hoặc đủ nhiều frame.
+**Invariant 2 — A single read may contain 0, part of one, one, or many messages.** With non-blocking APIs, there are moments when no additional bytes can be read yet. In Netty, one `channelRead` event may supply too few bytes for a frame, or enough for several frames.
 
-**Bất biến 3 — Một lần ghi không đồng nghĩa đã đến hoặc đã được xử lý.** `writeAndFlush()` đưa dữ liệu vào đường ghi bất đồng bộ và trả về `ChannelFuture`. Khi future thành công, không nên suy ra ứng dụng phía nhận đã giải mã hay xử lý message thành công. Nếu cần bằng chứng xử lý, giao thức phải có ACK nghiệp vụ và quy tắc timeout/retry.
+**Invariant 3 — A successful write does not mean arrived or processed.** `writeAndFlush()` submits data to the asynchronous write path and returns a `ChannelFuture`. When that future succeeds, you must not infer that the receiving application has decoded or processed the message. If proof of processing is needed, the protocol must include an application-level ACK along with timeout/retry rules.
 
-Do đó, cách viết sau **không an toàn** nếu kỳ vọng mỗi `ByteBuf` nhận được là một bản tin:
+Consequently, the following pattern is **unsafe** if you expect each received `ByteBuf` to be one message:
 
 ```java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     ByteBuf bytes = (ByteBuf) msg;
     try {
-        // Sai nếu giao thức không định nghĩa ranh giới trùng
-        // với mỗi lần channelRead().
+        // Wrong if the protocol does not define boundaries matching
+        // each channelRead() invocation.
         processMessage(bytes.toString(StandardCharsets.UTF_8));
     } finally {
         bytes.release();
@@ -104,50 +104,50 @@ public void channelRead(ChannelHandlerContext ctx, Object msg) {
 }
 ```
 
-Nếu client gửi `"LOGIN\n"` mà Netty nhận `"LOG"` và `"IN\n"` riêng biệt, hàm `processMessage` bị gọi với dữ liệu chưa hoàn chỉnh. Nếu Netty nhận `"LOGIN\nPING\n"` cùng lúc, hàm lại nhận hai lệnh bị nối liền. Giải pháp là **đóng khung thông điệp (framing)** trước khi giải mã và xử lý nghiệp vụ.
+If the client sends `"LOGIN\n"` and Netty receives `"LOG"` and `"IN\n"` separately, `processMessage` is invoked with incomplete data. If Netty receives `"LOGIN\nPING\n"` together, the method receives two commands joined together. The solution is **message framing** before decoding and business processing.
 
-## 4. Framing: biến luồng byte thành các message có ranh giới
+## 4. Framing: Turning a Byte Stream into Bounded Messages
 
-Giao thức ứng dụng phải xác định quy tắc để một decoder biết khi nào đã nhận đủ message và bắt đầu message tiếp theo.
+The application protocol must define rules so a decoder knows when a complete message has been received and where the next message begins.
 
-| Kỹ thuật | Quy tắc | Phù hợp | Giới hạn cần lưu ý |
+| Technique | Rule | Best suited for | Limits to watch |
 | --- | --- | --- | --- |
-| Độ dài cố định | Mỗi message chính xác `N` byte | Bản ghi nhị phân có cấu trúc cố định | Lãng phí chỗ khi dữ liệu có độ dài biến đổi |
-| Ký tự phân cách | Kết thúc bằng byte/chuỗi phân cách như `\n` | Lệnh dòng, giao thức văn bản đơn giản | Cần escape nếu delimiter có thể xuất hiện trong payload; đặt giới hạn độ dài |
-| Tiền tố độ dài | Header chứa số byte của payload, sau đó là payload | Giao thức nhị phân, bản tin có độ dài biến đổi | Phải thống nhất endianness, ý nghĩa length và giới hạn tối đa |
-| Cấu trúc giao thức tự mô tả | Parser dựa vào header, trường/độ dài, chunking, trạng thái | HTTP và các giao thức phức tạp | Parser cần xử lý trạng thái, dữ liệu chưa đầy đủ và đầu vào sai |
+| Fixed length | Every message is exactly `N` bytes | Fixed-structure binary records | Wastes space when data length varies |
+| Delimiter | Ends with a delimiter byte/sequence like `\n` | Line commands, simple text protocols | Requires escaping if delimiter can appear in payload; set max length |
+| Length prefix | Header holds payload byte count, followed by payload | Binary protocols, variable-length messages | Must agree on endianness, length semantics, and max limit |
+| Self-describing protocol structure | Parser based on headers, fields/lengths, chunking, state | HTTP and complex protocols | Parser must handle state, incomplete data, and malformed input |
 
-Đặt quy tắc framing ở **cả client lẫn server**. Nếu hai đầu hiểu trường `length` khác nhau, một bên sẽ đọc thiếu byte, còn bên kia có thể đợi mãi hoặc trộn nhiều message.
+Enforce framing rules on **both client and server**. If the two sides interpret the `length` field differently, one side will under-read bytes while the other may hang forever or mix multiple messages.
 
-### 4.1. Ví dụ dùng delimiter
+### 4.1. Delimiter Example
 
-Quy ước: mỗi lệnh là văn bản UTF-8 kết thúc bằng byte LF (`0A`); delimiter không nằm trong nội dung thông điệp. Dữ liệu:
+Convention: each command is UTF-8 text terminated by an LF byte (`0A`); the delimiter does not appear inside the message body. Wire data:
 
 ```text
 50 49 4E 47 0A 50 4F 4E 47 0A
  P  I  N  G \n  P  O  N  G \n
 ```
 
-Bất kể TCP chia byte theo cách nào, decoder phải phát ra hai message `PING` và `PONG` khi có đủ delimiter. Nếu chưa thấy `0A`, nó phải giữ dữ liệu tạm. Nếu có hai `0A` trong cùng một lần đọc, nó phải có khả năng phát ra hai message.
+Regardless of how TCP splits the bytes, the decoder must emit two messages `PING` and `PONG` once the delimiters are present. If `0A` has not appeared yet, it must buffer the partial data. If two `0A` bytes appear in a single read, it must be able to emit two messages.
 
-Với Netty:
+With Netty:
 
 ```java
 ch.pipeline().addLast(
-    new LineBasedFrameDecoder(8192), // Tách dòng, giới hạn độ dài
+    new LineBasedFrameDecoder(8192), // Line splitting with max length limit
     new StringDecoder(StandardCharsets.UTF_8),
     new StringEncoder(StandardCharsets.UTF_8),
-    new MyLineHandler()              // Nhận String đã đủ một dòng
+    new MyLineHandler()              // Receives a complete single-line String
 );
 ```
 
-`LineBasedFrameDecoder` xử lý LF hoặc CRLF theo quy tắc của decoder và bỏ dấu kết thúc dòng trong frame đầu ra mặc định. Vì vậy, nếu gửi dòng phản hồi thì handler phải chủ động thêm `"\n"` ở cuối trước khi `StringEncoder` mã hóa. Tách frame **trước** khi giải mã UTF-8 còn tránh xử lý sai ký tự đa byte bị chia qua nhiều lượt đọc.
+`LineBasedFrameDecoder` handles LF or CRLF per its configuration and strips the line ending from the output frame by default. Therefore, when sending a response line, the handler must append `"\n"` before `StringEncoder` encodes it. Framing **before** UTF-8 decoding also prevents mishandling multi-byte characters split across reads.
 
-### 4.2. Ví dụ dùng length prefix
+### 4.2. Length-Prefix Example
 
-Quy ước nhị phân: **4 byte unsigned/signed integer ở dạng big-endian, biểu diễn số byte payload** (trong ứng dụng Java dùng `int` dương và giới hạn độ dài); kế tiếp là đúng số byte payload.
+Binary convention: **4-byte unsigned/signed big-endian integer representing the number of payload bytes** (in Java applications, use a positive `int` and a length limit), followed by that exact number of payload bytes.
 
-Ví dụ hai message:
+Example with two messages:
 
 ```text
 Message 1: length = 3, payload = "cat"
@@ -156,77 +156,77 @@ Message 1: length = 3, payload = "cat"
 Message 2: length = 2, payload = "OK"
 00 00 00 02 | 4F 4B
 
-Luồng TCP:
+TCP stream:
 00 00 00 03 63 61 74 00 00 00 02 4F 4B
 ```
 
-Decoder thực hiện:
+The decoder performs:
 
-1. Chưa đủ 4 byte header: giữ nguyên dữ liệu, chờ lần đọc tiếp theo.
-2. Đủ 4 byte: đọc số byte payload; kiểm tra số không âm/dương theo hợp đồng và ngưỡng tối đa.
-3. Chưa đủ `length` byte payload: tiếp tục chờ, không phát message nửa chừng.
-4. Đủ payload: phát **đúng một** message, rồi tiếp tục phân tích byte còn lại để lấy message tiếp theo nếu có.
-5. Header sai hoặc message quá lớn: từ chối frame theo chính sách lỗi; không tiếp tục cấp phát vô hạn.
+1. Fewer than 4 header bytes: keep the data as is and wait for the next read.
+2. At least 4 bytes: read the payload byte count; validate non-negative/positive per contract and check against the maximum threshold.
+3. Fewer than `length` payload bytes available: keep waiting; do not emit a partial message.
+4. Full payload available: emit **exactly one** message, then continue parsing remaining bytes for the next message if present.
+5. Invalid header or oversized message: reject the frame per error policy; do not allocate unbounded memory.
 
-Chú ý: số byte UTF-8 **khác** số ký tự Unicode. Ví dụ `"đ"` có hai byte UTF-8 (`C4 91`), dù Java `String.length()` cho biết độ dài theo UTF-16 code unit. Trường `length` phải đếm byte payload thực tế.
+Note: UTF-8 byte count **differs** from Unicode character count. For example, `"đ"` takes two UTF-8 bytes (`C4 91`), even though Java's `String.length()` reports length in UTF-16 code units. The `length` field must count actual payload bytes.
 
-## 5. Cơ chế Netty: tích lũy byte, rồi mới phát frame
+## 5. Netty Mechanism: Accumulate Bytes First, Emit Frames Later
 
-Netty cung cấp `ByteToMessageDecoder` làm nền tảng cho nhiều framing decoder. Thay vì yêu cầu mỗi `channelRead` có một message hoàn chỉnh, decoder **tích lũy các byte chưa đủ**, cố gắng trích ra nhiều message nếu đã có đủ dữ liệu, và giữ phần dư cho sự kiện tiếp theo.
+Netty provides `ByteToMessageDecoder` as the foundation for many framing decoders. Instead of requiring each `channelRead` to contain a complete message, the decoder **accumulates incomplete bytes**, extracts as many complete messages as available, and keeps the remainder for the next event.
 
 ```mermaid
 sequenceDiagram
     participant C as TCP client
     participant N as Netty inbound ByteBuf
     participant D as Framing decoder
-    participant H as Handler nghiệp vụ
+    participant H as Business handler
     C->>N: 00 00
-    N->>D: 2 byte đầu header
-    Note over D: Chưa đủ 4 byte, chưa phát message
+    N->>D: First 2 bytes of header
+    Note over D: Fewer than 4 bytes, no message emitted
     C->>N: 00 03 63
-    N->>D: 2 byte cuối header + "c"
-    Note over D: Length = 3, payload mới có 1 byte
+    N->>D: Last 2 bytes of header + "c"
+    Note over D: Length = 3, payload only has 1 byte
     C->>N: 61 74 00 00 00 02 4F 4B
-    N->>D: "at" + toàn bộ frame "OK"
+    N->>D: "at" + entire frame "OK"
     D->>H: Message "cat"
     D->>H: Message "OK"
 ```
 
-Điểm quan trọng: **decoder phân tích trên dòng byte đã tích lũy**, không phân tích riêng rẽ từng `ByteBuf` như một thông điệp độc lập.
+Key point: **the decoder parses over the accumulated byte stream**, not each `ByteBuf` in isolation as an independent message.
 
-### 5.1. Chọn decoder sẵn có
+### 5.1. Choosing Built-in Decoders
 
-| Netty decoder | Kiểu giao thức | Cần cấu hình |
+| Netty decoder | Protocol style | Configuration needed |
 | --- | --- | --- |
-| `FixedLengthFrameDecoder` | Frame có độ dài không đổi | Độ dài cố định |
-| `LineBasedFrameDecoder` | Frame kết thúc dòng | Giới hạn frame, chính sách bỏ delimiter |
-| `DelimiterBasedFrameDecoder` | Frame có một hoặc nhiều delimiter | Delimiter và giới hạn frame |
-| `LengthFieldBasedFrameDecoder` | Header có trường độ dài | Offset, kích thước trường length, length adjustment, số byte header bỏ đi và giới hạn frame |
-| `ByteToMessageDecoder` tự viết | Giao thức phức tạp hoặc đặc biệt | Parser trạng thái, kiểm tra đầu vào, quyền sở hữu buffer |
+| `FixedLengthFrameDecoder` | Constant-size frames | Fixed length |
+| `LineBasedFrameDecoder` | Line-terminated frames | Max frame limit, delimiter stripping policy |
+| `DelimiterBasedFrameDecoder` | Frames with one or more delimiters | Delimiter(s) and max frame limit |
+| `LengthFieldBasedFrameDecoder` | Header containing a length field | Offset, length field width, length adjustment, bytes to strip, and max frame limit |
+| Custom `ByteToMessageDecoder` | Complex or specialized protocols | Stateful parser, input validation, buffer ownership |
 
-Không cần tự viết decoder mới nếu decoder sẵn có đã diễn đạt chính xác framing của giao thức.
+Do not write a custom decoder if a built-in decoder already expresses your protocol's framing accurately.
 
-### 5.2. Cấu hình `LengthFieldBasedFrameDecoder`
+### 5.2. Configuring `LengthFieldBasedFrameDecoder`
 
-Với quy ước `[4 byte length big-endian][payload]` ở trên:
+With the `[4-byte big-endian length][payload]` convention above:
 
 ```java
 new LengthFieldBasedFrameDecoder(
-    4096, // maxFrameLength: tối đa 4096 byte, tính cả header
-    0,    // lengthFieldOffset: trường length bắt đầu ở byte số 0
-    4,    // lengthFieldLength: trường length dài 4 byte
-    0,    // lengthAdjustment: length đã biểu diễn đúng số byte payload
-    4     // initialBytesToStrip: bỏ 4 byte header trước khi giao lên trên
+    4096, // maxFrameLength: max 4096 bytes, including header
+    0,    // lengthFieldOffset: length field starts at byte 0
+    4,    // lengthFieldLength: length field is 4 bytes long
+    0,    // lengthAdjustment: length already equals exact payload byte count
+    4     // initialBytesToStrip: strip 4 header bytes before passing upstream
 );
 ```
 
-Với các tham số này, decoder đầu ra là `ByteBuf` chứa **payload**, không còn 4 byte header. Giới hạn 4096 byte là giới hạn **toàn frame**; vì header chiếm 4 byte, payload lớn nhất có thể xử lý là **4092 byte**.
+With these parameters, the decoder outputs a `ByteBuf` containing only the **payload**, without the 4 header bytes. The 4096-byte limit applies to the **entire frame**; since the header occupies 4 bytes, the maximum payload size is **4092 bytes**.
 
-**Đừng nhầm ý nghĩa trường length:** có giao thức quy định length là kích thước toàn bộ frame gồm cả header. Khi ấy cần điều chỉnh `lengthAdjustment` và `initialBytesToStrip` tương ứng. Cách gửi và cách decode phải dùng cùng hợp đồng; không đoán từ tên trường.
+**Do not misinterpret the length field:** some protocols define length as the size of the whole frame including the header. In that case, adjust `lengthAdjustment` and `initialBytesToStrip` accordingly. Sender and decoder must share the exact same contract; never guess from a field's name.
 
-## 6. Pipeline mẫu: đọc và ghi nhất quán theo một giao thức
+## 6. Sample Pipeline: Consistent Reading and Writing Under One Protocol
 
-Ví dụ sau minh họa cả hai chiều. Inbound: cắt frame theo trường dài 4 byte, chuyển payload UTF-8 thành `String` và xử lý. Outbound: mã hóa `String` thành payload UTF-8, thêm 4 byte length big-endian ở đầu rồi gửi.
+The following example illustrates both directions. Inbound: slice frames using a 4-byte length field, convert UTF-8 payload to `String`, and process. Outbound: encode `String` to a UTF-8 payload, prepend a 4-byte big-endian length, and send.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -260,7 +260,7 @@ public final class LengthPrefixedPipeline {
                         @Override
                         protected void channelRead0(
                                 ChannelHandlerContext ctx, String message) {
-                            // Handler chỉ nhận message hoàn chỉnh.
+                            // Handler only receives complete messages.
                             ctx.writeAndFlush("ACK:" + message);
                         }
 
@@ -283,29 +283,29 @@ public final class LengthPrefixedPipeline {
                 ChannelHandlerContext ctx, String message, ByteBuf out) {
             byte[] payload = message.getBytes(StandardCharsets.UTF_8);
             if (payload.length > MAX_PAYLOAD_BYTES) {
-                throw new EncoderException("Payload vuot gioi han");
+                throw new EncoderException("Payload exceeds limit");
             }
-            out.writeInt(payload.length); // 4 byte big-endian
+            out.writeInt(payload.length); // 4 bytes big-endian
             out.writeBytes(payload);
         }
     }
 }
 ```
 
-Ở tầng bootstrap server, có thể gán `.childHandler(LengthPrefixedPipeline.initializer())` vào `ServerBootstrap` dùng `NioServerSocketChannel`. Phía client phải dùng encoder và decoder có cùng quy ước, hoặc tự đóng khung byte tương ứng.
+At the server bootstrap layer, you can attach `.childHandler(LengthPrefixedPipeline.initializer())` to a `ServerBootstrap` using `NioServerSocketChannel`. The client must use an encoder and decoder with the same convention, or frame bytes to match.
 
-Trong ví dụ:
+In the example:
 
-- `LengthFieldBasedFrameDecoder` có thể giữ byte chưa đủ qua nhiều lượt đọc và tách nhiều frame trong một lượt đọc.
-- `StringDecoder` chỉ chạy **sau** framing, khi đã có toàn payload của một message.
-- `LengthPrefixedStringEncoder` tính số byte UTF-8 thực tế rồi ghi header. Nó cần có mặt trong đường outbound, vì `StringDecoder` không tự tạo length prefix khi ghi.
-- Handler xử lý `String` thay vì tự nối `ByteBuf`. `SimpleChannelInboundHandler<String>` hỗ trợ vòng đời message tương ứng; khi làm với `ByteBuf`, cần chú ý thêm reference counting.
+- `LengthFieldBasedFrameDecoder` can hold incomplete bytes across reads and split multiple frames in one read.
+- `StringDecoder` only runs **after** framing, once the full payload of a message is available.
+- `LengthPrefixedStringEncoder` computes actual UTF-8 bytes and writes the header. It must be present on the outbound path, because `StringDecoder` does not add a length prefix when writing.
+- The handler works with `String` instead of manually concatenating `ByteBuf`s. `SimpleChannelInboundHandler<String>` manages the corresponding message lifecycle; when working with `ByteBuf`, pay extra attention to reference counting.
 
-Đoạn mã là minh họa pipeline, cần được tích hợp với bootstrap, quản lý vòng đời nhóm event loop và kiểm thử kết nối trong ứng dụng cụ thể.
+This snippet illustrates the pipeline and must be integrated with bootstrap setup, event loop group lifecycle management, and connection testing in a concrete application.
 
-## 7. Nếu tự viết decoder: cách xử lý dữ liệu chưa đầy đủ
+## 7. Writing a Custom Decoder: Handling Incomplete Data
 
-Khi không dùng được decoder có sẵn, có thể kế thừa `ByteToMessageDecoder`. Với giao thức length prefix, quy tắc quan trọng nhất là: **chưa đủ frame thì không tiêu thụ vĩnh viễn header**, hoặc phải giữ trạng thái để tiếp tục parse ở lần sau.
+When built-in decoders do not fit, you can extend `ByteToMessageDecoder`. For a length-prefix protocol, the golden rule is: **if a full frame is not yet available, do not permanently consume the header**, or retain state to continue parsing later.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -322,7 +322,7 @@ public final class FourByteLengthDecoder extends ByteToMessageDecoder {
     protected void decode(
             ChannelHandlerContext ctx, ByteBuf in, List<Object> out) {
         if (in.readableBytes() < 4) {
-            return; // Chưa đủ header
+            return; // Header incomplete
         }
 
         in.markReaderIndex();
@@ -333,30 +333,30 @@ public final class FourByteLengthDecoder extends ByteToMessageDecoder {
         }
 
         if (in.readableBytes() < payloadLength) {
-            in.resetReaderIndex(); // Quay lại trước header để đọc lại sau
+            in.resetReaderIndex(); // Rewind before header to re-read later
             return;
         }
 
-        // Sở hữu một reference đến phần payload đã tách.
-        // Handler ở phía sau phải release đúng quy tắc.
+        // Owns a reference to the extracted payload slice.
+        // Downstream handlers must release it properly.
         out.add(in.readRetainedSlice(payloadLength));
     }
 }
 ```
 
-Lưu ý kỹ thuật:
+Technical notes:
 
-- Không đánh dấu `@Sharable` cho `ByteToMessageDecoder`: mỗi channel cần decoder có trạng thái tích lũy riêng.
-- `markReaderIndex()`/`resetReaderIndex()` tránh làm mất 4 byte header khi payload chưa đủ.
-- `readRetainedSlice()` tạo view có giữ reference tới vùng nhớ; **người nhận ở pipeline phía sau phải quản lý `release()`**. Nếu đổi sang `readBytes(...)` hay cách copy khác, mô hình sở hữu bộ nhớ cũng thay đổi.
-- Luôn kiểm tra độ dài trước khi đợi/cấp phát; trong production còn cần quy tắc timeout cho client gửi dở frame, tránh giữ kết nối và buffer vô hạn.
-- Phân tích mọi frame có thể có và xử lý byte còn dư. `ByteToMessageDecoder` hỗ trợ gọi `decode` lặp khi có thể tạo thêm message; decoder của ứng dụng phải bảo đảm mỗi lần tiến triển đều tiêu thụ dữ liệu hoặc phát ra kết quả hợp lệ.
+- Never annotate `ByteToMessageDecoder` with `@Sharable`: each channel requires its own decoder with isolated accumulation state.
+- `markReaderIndex()`/`resetReaderIndex()` prevents losing the 4 header bytes when the payload is incomplete.
+- `readRetainedSlice()` creates a view retaining a reference to the underlying memory; **downstream receivers in the pipeline must manage `release()`**. Switching to `readBytes(...)` or another copying approach changes the memory ownership model.
+- Always validate the length before waiting/allocating; in production, also enforce timeouts for clients sending partial frames to avoid holding connections and buffers indefinitely.
+- Parse every complete frame available and leave remaining bytes intact. `ByteToMessageDecoder` repeatedly invokes `decode` while more messages can be produced; your decoder must guarantee every progressing step either consumes data or emits a valid result.
 
-## 8. Kiểm thử bằng EmbeddedChannel: cố tình chia và gộp byte
+## 8. Testing with `EmbeddedChannel`: Intentionally Splitting and Coalescing Bytes
 
-Đừng chỉ kiểm tra trường hợp client gửi đúng nguyên frame trong một lượt. Với Netty, `EmbeddedChannel` giúp đưa byte từng phần vào pipeline và xác nhận decoder cho ra đúng số message.
+Do not only test the case where the client sends a whole frame in one shot. With Netty, `EmbeddedChannel` lets you feed bytes piecemeal into the pipeline and assert that the decoder emits the exact expected messages.
 
-Ví dụ JUnit 5 kiểm tra **hai frame, nhưng dữ liệu đầu vào được chia làm ba lượt**:
+A JUnit 5 example testing **two frames whose input data is split across three writes**:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -377,7 +377,7 @@ class LengthFramingTest {
         );
 
         try {
-            // Header 4 byte của frame "cat" bị tách làm hai lượt.
+            // 4-byte header of frame "cat" split across two writes.
             assertFalse(channel.writeInbound(
                 Unpooled.wrappedBuffer(new byte[] {0, 0})
             ));
@@ -385,7 +385,7 @@ class LengthFramingTest {
                 Unpooled.wrappedBuffer(new byte[] {0, 3, 0x63})
             ));
 
-            // Phần cuối "cat" và toàn bộ frame "OK" cùng một lượt.
+            // Remainder of "cat" and entire frame "OK" in a single write.
             assertTrue(channel.writeInbound(
                 Unpooled.wrappedBuffer(new byte[] {
                     0x61, 0x74,
@@ -412,90 +412,90 @@ class LengthFramingTest {
 }
 ```
 
-**Điều test chứng minh:** số lượt đưa byte vào (ba) không liên quan trực tiếp tới số message đầu ra (hai). Decoder vẫn khôi phục đúng dữ liệu bất kể chia nhỏ hay gộp.
+**What the test proves:** the number of input byte writes (three) has no direct relationship with the number of output messages (two). The decoder still recovers the exact data regardless of splitting or coalescing.
 
-Các tình huống cần bổ sung khi phát triển hệ thống thật:
+Cases to add when building real systems:
 
-| Trường hợp | Mong đợi |
+| Case | Expectation |
 | --- | --- |
-| Chỉ nhận 1–3 byte của header 4 byte | Chưa phát message, giữ byte chờ tiếp |
-| Header đủ nhưng payload thiếu một byte | Chưa phát message, không làm mất header |
-| Hai frame hoàn chỉnh trong một lần `writeInbound` | Phát đúng hai message, giữ thứ tự |
-| Một frame kết thúc và header frame sau mới có một phần | Phát frame đầu; giữ header dở cho lần tiếp theo |
-| Length âm, quá lớn hoặc frame vượt giới hạn | Báo lỗi/đóng kết nối theo chính sách; không cấp phát vô hạn |
-| Dữ liệu UTF-8 nhiều byte bị chia ở ranh giới đọc | Chỉ giải mã `String` sau khi đủ payload |
-| Client gửi dở frame rồi đóng kết nối | Xử lý frame thiếu; không gọi nghiệp vụ với message nửa chừng |
-| Encoder gửi payload quá giới hạn | Từ chối gửi frame không hợp lệ |
-| Pipeline chứa handler tự giữ `ByteBuf` lâu hơn callback | Ownership và `retain`/`release` phải cân bằng |
+| Receiving only 1–3 bytes of a 4-byte header | No message emitted; keep bytes waiting |
+| Header complete but payload short by one byte | No message emitted; do not lose header |
+| Two complete frames in one `writeInbound` | Emit exactly two messages, preserving order |
+| One frame ends and the next frame's header is partial | Emit first frame; keep partial header for next write |
+| Negative, excessive, or over-limit length | Report error/close connection per policy; no unbounded allocation |
+| Multi-byte UTF-8 data split across a read boundary | Decode `String` only after full payload arrives |
+| Client sends partial frame then closes connection | Handle incomplete frame; do not invoke business logic with half a message |
+| Encoder sends oversized payload | Reject sending invalid frame |
+| Pipeline contains a handler retaining `ByteBuf` beyond callback | Ownership and `retain`/`release` must balance |
 
-`EmbeddedChannel` kiểm thử logic decoder trong JVM mà không mở socket thật. Nó không chứng minh hành vi về băng thông, TCP retransmission, MTU hay packet loss của hệ thống mạng; cần thêm kiểm thử tích hợp qua TCP thật.
+`EmbeddedChannel` tests decoder logic in the JVM without opening real sockets. It does not prove behavior around network bandwidth, TCP retransmission, MTU, or packet loss; integration tests over real TCP are still needed.
 
-## 9. Những cách sửa sai thường gặp
+## 9. Common Wrong Fixes
 
-### 9.1. “Gọi `read()` đến khi nhận đủ số byte vừa gửi”
+### 9.1. "Call `read()` until the exact number of bytes just sent arrives"
 
-Bên nhận **không biết số byte của từng lần `write` bên gửi**, trừ khi giao thức tự cung cấp thông tin. Nếu cố chờ dựa trên giả định sai, có thể treo, ăn nhầm byte của message tiếp theo hoặc đọc quá giới hạn. Hãy đọc đến khi **đủ một frame theo giao thức**, không dựa trên số lượt gửi.
+The receiver **does not know the byte count of each sender `write`**, unless the protocol itself provides that information. Waiting based on false assumptions can hang, consume bytes from the next message, or over-read. Read until **one complete frame per the protocol** arrives, not based on write counts.
 
-### 9.2. “Bật `TCP_NODELAY` là hết sticky packet”
+### 9.2. "Enabling `TCP_NODELAY` eliminates sticky packets"
 
-`TCP_NODELAY` tác động đến thuật toán Nagle và quyết định gửi segment ở tầng TCP. Nó không biến TCP thành message transport và không ràng buộc `read()` theo `write()`. Bật hoặc tắt `TCP_NODELAY` tùy nhu cầu độ trễ và thông lượng; **framing vẫn bắt buộc**.
+`TCP_NODELAY` affects Nagle's algorithm and TCP segment sending decisions. It does not turn TCP into a message transport and does not bind `read()` to `write()`. Enable or disable `TCP_NODELAY` based on latency and throughput requirements; **framing is still mandatory**.
 
-Tương tự, gọi `flush()` nhiều hơn không tạo ranh giới message ở bên nhận.
+Similarly, calling `flush()` more often does not create message boundaries at the receiver.
 
-### 9.3. “Cứ chuyển mỗi `ByteBuf` thành String rồi nối lại khi thiếu”
+### 9.3. "Just convert every `ByteBuf` to a String and concatenate when incomplete"
 
-Nếu chuyển sang `String` trước khi biết ranh giới byte, dễ giải mã sai ký tự UTF-8 bị tách ở giữa. Nếu dùng một `StringBuilder` tự nối vô hạn và chỉ chờ `\n`, client độc hại có thể gửi hàng gigabyte mà không kết thúc dòng. Hãy giới hạn kích thước frame, giải mã đúng sau framing và đóng kết nối khi quá giới hạn.
+Converting to `String` before knowing byte boundaries risks misdecoding UTF-8 characters split in the middle. Using an unbounded `StringBuilder` that just waits for `\n` allows a malicious client to send gigabytes without a newline. Bound frame sizes, decode only after framing, and close connections when limits are exceeded.
 
-### 9.4. “Không thấy message thì gọi `sync()` hoặc `Thread.sleep()` trong handler”
+### 9.4. "If no message is ready, call `sync()` or `Thread.sleep()` in the handler"
 
-Handler chạy trên `EventLoop`, nơi một luồng có thể phục vụ nhiều channel. Chờ chặn tại đó khiến các kết nối khác bị trì hoãn, trong khi byte tiếp theo có thể chỉ được xử lý khi event loop có cơ hội chạy. Framing decoder cần **trả quyền điều khiển** khi thiếu byte và tiếp tục khi có sự kiện đọc mới.
+Handlers run on an `EventLoop`, where one thread can serve many channels. Blocking there stalls other connections, while incoming bytes might only be processed once the event loop gets a chance to run. A framing decoder must **yield control** when bytes are missing and resume on the next read event.
 
-### 9.5. “Một lần `channelReadComplete` là một message hoàn tất”
+### 9.5. "One `channelReadComplete` equals one finished message"
 
-`channelReadComplete` báo một đợt xử lý đọc của channel hoàn tất theo cơ chế của Netty; nó **không phải dấu kết thúc message**. Chỉ codec/framing ở tầng ứng dụng có thể quyết định message đã đầy đủ.
+`channelReadComplete` signals that a channel read batch has completed per Netty's mechanics; it is **not an end-of-message marker**. Only the application-layer codec/framing can decide whether a message is complete.
 
-### 9.6. “Chỉ cần giới hạn byte trong một lần đọc”
+### 9.6. "Only bounding the bytes of a single read is enough"
 
-Một frame có thể tích lũy qua rất nhiều lượt đọc. Giới hạn kích thước `ByteBuf` ở từng lần đọc không thay thế **giới hạn tổng frame**. Cần thêm chính sách timeout, buffer quota, giới hạn kết nối và backpressure để tránh giữ byte dở dang quá lâu.
+A frame can accumulate across many read cycles. Limiting `ByteBuf` size per individual read does not replace a **total frame limit**. You also need timeouts, buffer quotas, connection limits, and backpressure to prevent holding partial bytes indefinitely.
 
-## 10. So sánh với UDP và TLS
+## 10. Comparison with UDP and TLS
 
-### UDP giữ ranh giới datagram
+### UDP Preserves Datagram Boundaries
 
-Khác TCP, UDP là giao thức **hướng datagram**. Một lời gọi gửi datagram tương ứng một đơn vị datagram ở phía nhận nếu datagram được giao đến; không có hiện tượng ghép hai datagram thành một stream liên tục như TCP. Với Netty, `DatagramChannel` nhận các `DatagramPacket` chứa nội dung và thông tin địa chỉ nguồn/đích.
+Unlike TCP, UDP is **datagram-oriented**. One datagram send corresponds to one datagram unit at the receiver if delivered; two datagrams are never merged into a continuous stream as in TCP. With Netty, `DatagramChannel` receives `DatagramPacket`s containing both content and source/destination addresses.
 
-Tuy nhiên, UDP có thể mất, trùng, sai thứ tự; datagram có thể bị cắt nếu buffer phía nhận quá nhỏ tùy API và hệ điều hành; còn phân mảnh IP có thể khiến datagram không đến được nếu một mảnh mất. Nếu ứng dụng cần truyền payload lớn và bảo đảm giao hàng, phải lựa chọn cơ chế riêng.
+However, UDP can lose, duplicate, or reorder packets; datagrams may be truncated if the receive buffer is too small depending on the API and OS; and IP fragmentation can cause an entire datagram to be dropped if one fragment is lost. If the application needs large payloads and guaranteed delivery, it must choose an appropriate mechanism.
 
-### TLS không tạo ranh giới message ứng dụng
+### TLS Does Not Create Application Message Boundaries
 
-Khi chạy Netty TCP qua TLS với `SslHandler`, TLS xác thực/bảo vệ dữ liệu đường truyền theo cấu hình và giải mã record thành byte cho pipeline ứng dụng. **Ranh giới TLS record không thay thế ranh giới message nghiệp vụ.** Framing decoder vẫn phải có mặt sau tầng giải mã TLS để khôi phục message đúng quy tắc.
+When running Netty TCP over TLS with `SslHandler`, TLS authenticates/protects transport data per configuration and decrypts records into bytes for the application pipeline. **TLS record boundaries do not replace business message boundaries.** A framing decoder must still follow the TLS decryption layer to reconstruct messages properly.
 
-## 11. Cách tư duy khi thiết kế và xử lý sự cố
+## 11. How to Think When Designing and Troubleshooting
 
-Hãy kiểm tra tuần tự:
+Check in order:
 
-1. **Giao thức:** một message bắt đầu/kết thúc ở đâu? Định nghĩa length là số byte hay số ký tự? Bao gồm header không? Endianness nào?
-2. **Decoder:** đã tích lũy byte chưa đủ, tách nhiều frame trong một buffer, kiểm tra frame quá dài và xử lý ngắt kết nối giữa chừng chưa?
-3. **Pipeline:** framing có đứng trước decode nội dung (UTF-8, JSON, protobuf...) không? Outbound encoder có tạo đúng header mà inbound decoder mong đợi không?
-4. **Bộ nhớ:** `ByteBuf` chuyển cho handler nào? Ai chịu trách nhiệm `release()`? Có giữ slice/retained buffer trong queue mà không giới hạn không?
-5. **Bất đồng bộ:** handler có làm việc chặn `EventLoop` không? Khi tốc độ đọc/ghi không cân bằng, có điều tiết theo `isWritable()`, giới hạn pending writes và queue ứng dụng không?
-6. **Kiểm thử:** đã cố ý chia header, chia payload, gộp hai frame, dùng UTF-8 nhiều byte, gửi header sai và đóng giữa frame chưa?
+1. **Protocol:** where does a message start/end? Is length in bytes or characters? Does it include the header? Which endianness?
+2. **Decoder:** does it accumulate incomplete bytes, split multiple frames in one buffer, reject oversized frames, and handle mid-frame disconnects?
+3. **Pipeline:** does framing precede content decoding (UTF-8, JSON, protobuf, etc.)? Does the outbound encoder produce the exact header the inbound decoder expects?
+4. **Memory:** which handler receives the `ByteBuf`? Who is responsible for `release()`? Are slices/retained buffers held in unbounded queues?
+5. **Asynchrony:** does any handler block the `EventLoop`? When read/write rates mismatch, do you throttle via `isWritable()`, bound pending writes, and limit application queues?
+6. **Testing:** have you deliberately split headers, split payloads, coalesced two frames, used multi-byte UTF-8, sent malformed headers, and closed mid-frame?
 
-Trong thực tế, log theo `channelId`, số byte tích lũy, length đọc từ header, số frame giải mã, lỗi frame và độ trễ xử lý giúp xác định tầng gây sự cố. Với dữ liệu nhạy cảm, nên log kích thước, metadata và mã lỗi thay vì ghi nguyên payload.
+In practice, logging by `channelId`, accumulated byte count, header-parsed length, decoded frame count, frame errors, and processing latency helps pinpoint which layer is failing. For sensitive data, log sizes, metadata, and error codes rather than dumping raw payloads.
 
-## 12. Câu hỏi vận dụng
+## 12. Applied Questions
 
-1. Client gọi `writeAndFlush()` ba lần, mỗi lần một message. Server có thể nhận một `channelRead` chứa cả ba không? Vì sao?
-2. Server nhận `00 00 00 05 48 45` với giao thức `[4-byte length][payload]`. Decoder đã được phép phát message chưa? Còn thiếu bao nhiêu byte?
-3. Tại sao decoder length prefix phải gọi `resetReaderIndex()` nếu đã đọc header nhưng payload chưa đủ?
-4. Khi một frame UTF-8 có emoji bị chia thành nhiều lần TCP đọc, nên giải mã UTF-8 trước hay sau khi framing? Giải thích.
-5. Vì sao `TCP_NODELAY` và tăng `SO_RCVBUF` không thể thay thế quy tắc framing?
-6. Sự khác nhau giữa một TCP segment, một IP fragment và một message ứng dụng là gì?
-7. Một thiết bị gửi trường `length = 2_000_000_000` rồi ngừng gửi. Server nên có những rào chắn nào?
-8. Có thể kết luận client đã xử lý một lệnh ngay khi `ChannelFuture` của lệnh ghi thành công không? Cần cơ chế nào nếu nghiệp vụ yêu cầu xác nhận?
+1. A client calls `writeAndFlush()` three times, once per message. Can the server receive a single `channelRead` containing all three? Why?
+2. A server receives `00 00 00 05 48 45` under a `[4-byte length][payload]` protocol. Is the decoder allowed to emit a message yet? How many bytes are still missing?
+3. Why must a length-prefix decoder call `resetReaderIndex()` if it has read the header but the payload is incomplete?
+4. When a UTF-8 frame containing emoji is split across multiple TCP reads, should UTF-8 decoding happen before or after framing? Explain.
+5. Why can't `TCP_NODELAY` and increasing `SO_RCVBUF` replace framing rules?
+6. What is the difference between a TCP segment, an IP fragment, and an application message?
+7. A device sends `length = 2_000_000_000` and stops sending. What safeguards should the server have?
+8. Can you conclude a client has processed a command as soon as the write `ChannelFuture` succeeds? What mechanism is needed if business logic requires confirmation?
 
-**Bài tập thực hành:** xây dựng pipeline `[4-byte length][UTF-8 payload]`, kiểm thử bằng `EmbeddedChannel` với ít nhất sáu trường hợp: header thiếu, payload thiếu, hai frame gộp, frame sau bị chia, UTF-8 đa byte, frame vượt giới hạn. Sau đó dùng TCP client thật gửi từng byte của một frame theo nhiều lần và xác minh server chỉ xử lý nghiệp vụ đúng một lần khi message hoàn chỉnh.
+**Hands-on exercise:** build a `[4-byte length][UTF-8 payload]` pipeline and test it with `EmbeddedChannel` across at least six cases: incomplete header, incomplete payload, two coalesced frames, trailing split frame, multi-byte UTF-8, and oversized frame. Then use a real TCP client to send one frame byte by byte across multiple writes and verify the server runs business logic exactly once when the message is complete.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**TCP cung cấp dòng byte, không cung cấp message.** Ranh giới của `write`, TCP segment, `read` và `channelRead` có thể khác hoàn toàn ranh giới message ứng dụng. Phải thiết kế **framing** rõ ràng và cho decoder tích lũy byte chưa đủ, trích nhiều frame khi đủ, kiểm tra kích thước và xử lý lỗi. Netty giúp làm việc đó bằng `ByteToMessageDecoder` và các decoder có sẵn; `EmbeddedChannel` giúp kiểm tra các cách chia/gộp bất lợi mà không cần phụ thuộc vào cách mạng tình cờ phân phối dữ liệu.
+**TCP provides a byte stream, not messages.** The boundaries of `write`, TCP segments, `read`, and `channelRead` can differ completely from application message boundaries. You must design clear **framing** and ensure the decoder buffers incomplete bytes, extracts multiple complete frames when ready, validates sizes, and handles errors. Netty assists with `ByteToMessageDecoder` and built-in decoders; `EmbeddedChannel` lets you test unfavorable split/coalesce patterns without depending on how the network happens to deliver data.

@@ -1,315 +1,315 @@
-# Bắt đầu từ phép toán chủ đạo và các bảo đảm cần thiết
+# Starting from the Dominant Operation and Required Guarantees
 
-## Vì sao nên bắt đầu từ phép toán?
+## Why Start from Operations?
 
-Không có cấu trúc dữ liệu nào tốt nhất cho mọi bài toán. Một mảng cho phép truy cập phần tử theo chỉ số rất nhanh, nhưng chèn vào giữa có thể phải dịch chuyển nhiều phần tử. Danh sách liên kết chèn hoặc xóa tại vị trí đã có con trỏ thuận tiện, nhưng tìm phần tử thứ `i` phải đi qua các nút trước đó. Bảng băm thường tìm kiếm theo khóa rất nhanh, nhưng không duy trì thứ tự khóa. Cây tìm kiếm có thứ tự hỗ trợ truy vấn khoảng, còn heap tập trung vào việc lấy phần tử ưu tiên cao nhất hoặc thấp nhất.
+There is no single data structure that is best for every problem. An array enables very fast element access by index, but inserting into the middle may require shifting many elements. A linked list makes inserting or deleting at a position where a pointer is already held convenient, but finding the `i`-th element requires traversing the preceding nodes. A hash table typically performs key lookups very quickly, but it does not maintain key order. An ordered search tree supports range queries, whereas a heap focuses on retrieving the highest- or lowest-priority element.
 
-Vì vậy, lựa chọn cấu trúc dữ liệu nên bắt đầu từ câu hỏi: **chương trình thực hiện thao tác nào thường xuyên nhất, và thao tác đó cần những bảo đảm gì?**
+Therefore, choosing a data structure should begin with the question: **which operation does the program perform most frequently, and what guarantees does that operation require?**
 
-Một hệ thống quản lý kho có thể thường xuyên tra cứu sản phẩm theo mã, nhưng cũng cần liệt kê sản phẩm theo giá. Một hàng đợi xử lý công việc cần lấy việc đến trước; một bộ lập lịch khác cần lấy việc có mức ưu tiên cao nhất. Hai bài toán đều lưu các công việc, nhưng yêu cầu thao tác khác nhau nên cấu trúc phù hợp cũng khác nhau.
+An inventory management system may frequently look up products by code, yet also need to list products by price. One job-processing queue needs to retrieve the job that arrived first; another scheduler needs to retrieve the job with the highest priority. Both problems store jobs, yet their differing operational requirements call for different structures.
 
-Trong module cấu trúc dữ liệu, ta học mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị cùng bất biến, thao tác, độ phức tạp thời gian và bộ nhớ. Để áp dụng kiến thức đó, cần mô tả workload, xác định hợp đồng hành vi, rồi mới so sánh chi phí của từng lựa chọn.
+In the data structures module, we study arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs along with their invariants, operations, and time and memory complexity. To apply that knowledge, we must describe the workload, define the behavioral contract, and only then compare the costs of each option.
 
-## Bước 1: Mô tả workload
+## Step 1: Describe the Workload
 
-Workload là tập hợp các thao tác mà chương trình thực hiện trên dữ liệu, kèm tần suất và quy mô của chúng. Đừng chỉ nói “cần lưu danh sách người dùng”; hãy mô tả chương trình sẽ làm gì với danh sách đó.
+A workload is the set of operations a program performs on data, along with their frequencies and scale. Do not merely say “need to store a list of users”; describe what the program will do with that list.
 
-Một mô tả workload hữu ích thường bao gồm:
+A useful workload description typically includes:
 
-- **Thao tác:** truy cập theo chỉ số, tìm theo khóa, thêm, xóa, cập nhật, duyệt, lấy phần tử nhỏ nhất/lớn nhất, truy vấn đường đi.
-- **Tần suất tương đối:** đọc nhiều hay ghi nhiều; thao tác nào nằm trên đường chạy thường xuyên.
-- **Quy mô:** số phần tử hiện tại, kích thước tối đa dự kiến, tốc độ tăng dữ liệu.
-- **Mẫu truy cập:** truy cập tuần tự, ngẫu nhiên, theo cụm, theo thứ tự khóa hay theo vùng lân cận.
-- **Mức độ thay đổi:** dữ liệu tĩnh, chỉ cập nhật giá trị, thường xuyên chèn/xóa hay thay đổi kích thước.
-- **Môi trường:** một luồng hay nhiều luồng, dữ liệu nằm trong RAM hay ngoài bộ nhớ, giới hạn bộ nhớ và yêu cầu độ trễ.
+- **Operations:** access by index, search by key, insert, delete, update, iterate, retrieve the minimum/maximum element, query paths.
+- **Relative frequency:** read-heavy or write-heavy; which operations lie on the hot path.
+- **Scale:** current number of elements, expected maximum size, data growth rate.
+- **Access pattern:** sequential, random, clustered, by key order, or by neighborhood.
+- **Mutability:** static data, value-only updates, frequent insertions/deletions, or resizing.
+- **Environment:** single-threaded or multi-threaded, in-RAM or external-memory data, memory limits, and latency requirements.
 
-Ví dụ, một ứng dụng lưu `N` bản ghi có workload như sau:
+For example, an application storing `N` records has the following workload:
 
-| Thao tác | Tỷ lệ giả định | Yêu cầu |
+| Operation | Assumed Share | Requirement |
 |---|---:|---|
-| Tìm theo mã định danh | 70% | Trả về đúng bản ghi |
-| Cập nhật trạng thái theo mã | 15% | Không làm mất cập nhật |
-| Thêm bản ghi mới | 10% | Không tạo mã trùng |
-| Liệt kê theo thời gian | 5% | Có thứ tự tăng dần |
+| Lookup by identifier | 70% | Return the exact matching record |
+| Update status by ID | 15% | Do not lose updates |
+| Insert new record | 10% | Do not create duplicate IDs |
+| List chronologically | 5% | Ascending order |
 
-Tỷ lệ trên chỉ là giả định để minh họa. Khi thiết kế hệ thống thật, nên lấy số liệu từ log hoặc phép đo đại diện. Nếu tìm theo mã chiếm phần lớn thao tác, một bảng băm có thể là lựa chọn tốt cho đường truy cập chính. Nhưng yêu cầu liệt kê theo thời gian có thứ tự có thể cần thêm chỉ mục có thứ tự hoặc một cấu trúc khác. Một cấu trúc đơn lẻ không nhất thiết phục vụ mọi truy vấn hiệu quả.
+The percentages above are hypothetical for illustration. When designing a real system, collect figures from logs or representative measurements. If lookups by ID account for most operations, a hash table may be a good choice for the primary access path. However, the requirement to list records in chronological order may require an additional ordered index or a different structure. A single structure does not necessarily serve every query efficiently.
 
-## Bước 2: Xác định các bảo đảm cần thiết
+## Step 2: Identify the Required Guarantees
 
-Độ phức tạp không phải tiêu chí duy nhất. Cấu trúc dữ liệu còn phải đáp ứng đúng ngữ nghĩa mà chương trình yêu cầu.
+Complexity is not the only criterion. The data structure must also satisfy the exact semantics required by the program.
 
-### Có cần duy trì thứ tự không?
+### Does Order Need to Be Maintained?
 
-Hãy phân biệt các loại thứ tự:
+Distinguish among the types of order:
 
-- **Thứ tự chèn:** phần tử được duyệt theo thời điểm thêm vào.
-- **Thứ tự khóa:** phần tử được duyệt theo giá trị khóa tăng hoặc giảm.
-- **Thứ tự ưu tiên:** phần tử có độ ưu tiên cao nhất được lấy trước.
-- **Thứ tự đến trước:** phần tử vào trước được xử lý trước.
-- **Không cần thứ tự:** chỉ cần biết một phần tử có tồn tại hay không.
+- **Insertion order:** elements are traversed in the order they were added.
+- **Key order:** elements are traversed in ascending or descending key value order.
+- **Priority order:** the element with the highest priority is retrieved first.
+- **Arrival order:** the element that entered first is processed first.
+- **No order required:** it is only necessary to know whether an element exists.
 
-Mảng hoặc danh sách có thể giữ thứ tự chèn. Cây tìm kiếm có thứ tự giữ thứ tự khóa. Heap cho phép lấy phần tử ưu tiên nhưng không hỗ trợ duyệt toàn bộ theo thứ tự đã sắp xếp trong thời gian tuyến tính. Queue bảo đảm FIFO (vào trước, ra trước), còn stack bảo đảm LIFO (vào sau, ra trước).
+An array or a list can preserve insertion order. An ordered search tree maintains key order. A heap allows retrieving the priority element, but does not support traversing all elements in sorted order in linear time. A queue guarantees FIFO (first-in, first-out), while a stack guarantees LIFO (last-in, first-out).
 
-### Có cho phép khóa trùng không?
+### Are Duplicate Keys Allowed?
 
-Nếu nhiều bản ghi có cùng khóa, cấu trúc cần định nghĩa rõ cách xử lý:
+If multiple records share the same key, the structure must clearly define how they are handled:
 
-- Từ chối khóa trùng.
-- Ghi đè giá trị cũ.
-- Lưu nhiều giá trị trong cùng khóa.
-- Xem mỗi bản ghi là một mục riêng và bổ sung thành phần phân biệt.
+- Reject duplicate keys.
+- Overwrite the old value.
+- Store multiple values under the same key.
+- Treat each record as a distinct entry and add a tie-breaking component.
 
-Bảng băm thường ánh xạ một khóa tới một giá trị, nhưng giá trị đó có thể là danh sách các bản ghi. Cây tìm kiếm có thể lưu khóa trùng bằng cách gắn bộ đếm, danh sách giá trị hoặc khóa phụ. Không nên để hành vi khóa trùng phụ thuộc vào chi tiết cài đặt ngoài ý muốn.
+A hash table typically maps one key to one value, though that value can be a list of records. A search tree can store duplicate keys by attaching a counter, a list of values, or a secondary key. Do not let duplicate-key behavior depend on unintended implementation details.
 
-### Có cần truy vấn khoảng hoặc tìm phần tử gần nhất không?
+### Are Range Queries or Nearest-Element Lookups Needed?
 
-Tìm chính xác một khóa và tìm tất cả khóa trong đoạn `[a, b]` là hai yêu cầu khác nhau. Bảng băm phù hợp với tìm kiếm chính xác theo khóa; cây tìm kiếm có thứ tự phù hợp hơn khi cần lấy khóa kế tiếp, khóa trước đó, phần tử nhỏ nhất/lớn nhất hoặc một khoảng.
+Searching for an exact key and finding all keys in the interval `[a, b]` are two different requirements. A hash table fits exact-key lookup; an ordered search tree fits better when you need the next key, the previous key, the minimum/maximum element, or a range.
 
-### Cần bảo đảm thời gian nào?
+### What Time Guarantees Are Needed?
 
-Khi đọc bảng độ phức tạp, hãy xem rõ đó là:
+When reading a complexity table, check carefully whether it refers to:
 
-- **Trường hợp xấu nhất:** giới hạn chi phí cho mọi đầu vào hợp lệ.
-- **Trung bình hoặc kỳ vọng:** phụ thuộc giả định về dữ liệu, hàm băm hoặc phân bố truy cập.
-- **Khấu hao (amortized):** chi phí trung bình trên một chuỗi thao tác, dù một thao tác riêng lẻ có thể đắt.
-- **Độ trễ thực tế:** bao gồm cache miss, cấp phát bộ nhớ, I/O, tranh chấp khóa và chi phí runtime.
+- **Worst-case:** an upper bound on cost for every valid input.
+- **Average or expected:** depends on assumptions about the data, hash function, or access distribution.
+- **Amortized:** the average cost per operation over a sequence of operations, even though an individual operation may be expensive.
+- **Actual latency:** includes cache misses, memory allocation, I/O, lock contention, and runtime overhead.
 
-Ví dụ, thêm phần tử vào mảng động thường là `O(1)` khấu hao. Khi mảng đầy, một lần thêm có thể phải cấp phát vùng mới và sao chép `n` phần tử, tốn `O(n)`. Nếu yêu cầu giới hạn thời gian cho từng thao tác riêng lẻ, cần cân nhắc đặc tính này.
+For example, appending an element to a dynamic array is typically `O(1)` amortized. When the array is full, a single append may need to allocate a new region and copy `n` elements, costing `O(n)`. If strict per-operation time bounds are required, this behavior must be taken into account.
 
-### Có cần an toàn khi truy cập đồng thời không?
+### Is Thread Safety Needed for Concurrent Access?
 
-Nếu nhiều luồng cùng đọc và ghi, phải xác định thao tác nào cần nguyên tử và bất biến nào phải được bảo vệ. Một cấu trúc nhanh trong môi trường một luồng có thể không an toàn khi nhiều luồng truy cập. Có thể cần mutex, khóa theo vùng, cấu trúc concurrent chuyên dụng hoặc phân chia dữ liệu theo shard.
+If multiple threads read and write concurrently, you must identify which operations need to be atomic and which invariants must be protected. A structure that is fast in a single-threaded environment may not be safe under concurrent access. You may need mutexes, fine-grained locking, dedicated concurrent data structures, or sharding the data.
 
-## Bước 3: Ghép thao tác với cấu trúc dữ liệu
+## Step 3: Match Operations to Data Structures
 
-Bảng sau tóm tắt các lựa chọn phổ biến. Độ phức tạp giả định cấu trúc đã được xây dựng và không tính chi phí I/O ngoài bộ nhớ, trừ khi được nêu riêng.
+The following table summarizes common choices. Complexities assume the structure has already been built and exclude out-of-memory I/O costs unless explicitly noted.
 
-| Cấu trúc | Truy cập/tìm kiếm chủ đạo | Thêm/xóa | Bảo đảm nổi bật | Đánh đổi chính |
+| Structure | Dominant Access/Search | Insert/Delete | Notable Guarantee | Main Trade-off |
 |---|---|---|---|---|
-| Mảng tĩnh | Theo chỉ số `O(1)`; tìm không có chỉ mục `O(n)` | Chèn/xóa giữa `O(n)` | Thứ tự vị trí, lưu liên tiếp | Kích thước cố định; dịch chuyển phần tử |
-| Mảng động | Theo chỉ số `O(1)`; tìm tuyến tính `O(n)` | Thêm cuối `O(1)` khấu hao; chèn giữa `O(n)` | Truy cập ngẫu nhiên nhanh, locality tốt | Có thể cấp phát và sao chép khi mở rộng |
-| Danh sách liên kết | Tìm vị trí `O(n)` | Chèn/xóa `O(1)` khi đã có nút/vị trí và quyền truy cập phù hợp | Thêm/xóa cục bộ không cần dịch chuyển phần tử | Tốn bộ nhớ con trỏ, locality kém |
-| Stack | Đỉnh `O(1)` | Push/pop `O(1)` | LIFO | Chỉ truy cập đầu stack |
-| Queue | Đầu/cuối `O(1)` với triển khai phù hợp | Enqueue/dequeue `O(1)` | FIFO | Không hỗ trợ truy cập tùy ý hiệu quả |
-| Bảng băm | Tìm theo khóa `O(1)` kỳ vọng | Thêm/xóa `O(1)` kỳ vọng | Tra cứu chính xác theo khóa | Không duy trì thứ tự; trường hợp xấu có thể `O(n)` |
-| Cây tìm kiếm cân bằng | Tìm, min/max, predecessor/successor `O(log n)` | Thêm/xóa `O(log n)` | Thứ tự khóa và truy vấn khoảng | Nhiều liên kết, cân bằng và cấp phát nút |
-| Heap | Xem cực trị `O(1)` | Thêm/lấy cực trị `O(log n)` | Lấy min hoặc max hiệu quả | Không hỗ trợ tìm tùy ý hoặc duyệt có thứ tự hiệu quả |
-| Đồ thị | Phụ thuộc biểu diễn và thuật toán | Thêm đỉnh/cạnh tùy biểu diễn | Mô hình quan hệ và đường đi | Chi phí phụ thuộc số đỉnh, cạnh và loại truy vấn |
+| Static array | By index `O(1)`; unindexed search `O(n)` | Middle insert/delete `O(n)` | Positional order, contiguous storage | Fixed size; shifting elements |
+| Dynamic array | By index `O(1)`; linear search `O(n)` | Append `O(1)` amortized; middle insert `O(n)` | Fast random access, good locality | May allocate and copy on expansion |
+| Linked list | Find position `O(n)` | Insert/delete `O(1)` once node/position and appropriate access are held | Local insert/delete without shifting elements | Pointer memory overhead, poor locality |
+| Stack | Top `O(1)` | Push/pop `O(1)` | LIFO | Only accesses the top of the stack |
+| Queue | Front/back `O(1)` with suitable implementation | Enqueue/dequeue `O(1)` | FIFO | Does not support efficient arbitrary access |
+| Hash table | Search by key `O(1)` expected | Insert/delete `O(1)` expected | Exact-key lookup | Does not maintain order; worst case can be `O(n)` |
+| Balanced search tree | Search, min/max, predecessor/successor `O(log n)` | Insert/delete `O(log n)` | Key order and range queries | Multiple links, balancing, and node allocations |
+| Heap | Peek extremum `O(1)` | Insert/extract extremum `O(log n)` | Efficient min or max retrieval | Does not support efficient arbitrary search or ordered traversal |
+| Graph | Depends on representation and algorithm | Add vertex/edge depends on representation | Models relationships and paths | Cost depends on vertex count, edge count, and query type |
 
-Bảng là điểm khởi đầu, không phải thay thế cho việc phân tích hợp đồng cụ thể. Chẳng hạn, xóa một phần tử trong danh sách liên kết chỉ `O(1)` khi đã có con trỏ tới nút cần xóa và có đủ thông tin để sửa liên kết. Nếu chỉ biết giá trị cần xóa, vẫn phải tìm nút trước, nên tổng thời gian là `O(n)`.
+The table is a starting point, not a substitute for analyzing the specific contract. For instance, deleting an element in a linked list is `O(1)` only when you already hold a pointer to the node to remove and have sufficient information to update the links. If you only know the value to delete, you must still find the node first, making the total time `O(n)`.
 
-## Mảng và danh sách liên kết: truy cập hay cập nhật cục bộ?
+## Arrays vs. Linked Lists: Access or Local Updates?
 
-### Chọn mảng khi truy cập theo chỉ số và duyệt là chủ đạo
+### Choose Arrays When Indexed Access and Traversal Dominate
 
-Mảng lưu phần tử ở các vị trí liên tiếp. Địa chỉ phần tử thứ `i` có thể tính trực tiếp từ địa chỉ đầu, chỉ số và kích thước phần tử. Vì vậy, truy cập theo chỉ số là `O(1)`.
+An array stores elements in contiguous locations. The address of the `i`-th element can be computed directly from the base address, index, and element size. Therefore, indexed access is `O(1)`.
 
-Dữ liệu liên tiếp cũng tận dụng tốt cache CPU: khi đọc một phần tử, các phần tử lân cận có thể đã nằm trong cache line. Điều này làm mảng thường nhanh trong thực tế khi duyệt tuần tự, ngay cả khi một số thao tác có cùng độ phức tạp Big-O với cấu trúc khác.
+Contiguous data also makes good use of the CPU cache: when reading one element, neighboring elements may already reside in the cache line. This makes arrays fast in practice for sequential traversal, even when certain operations share the same Big-O complexity as another structure.
 
-Chọn mảng hoặc mảng động khi:
+Choose an array or dynamic array when:
 
-- Cần truy cập ngẫu nhiên theo chỉ số.
-- Thường duyệt phần lớn dữ liệu.
-- Số phần tử tương đối ổn định hoặc có thể dự trù dung lượng.
-- Muốn giảm cấp phát riêng lẻ và tận dụng locality.
+- Random access by index is needed.
+- Most of the data is traversed frequently.
+- The number of elements is relatively stable or capacity can be estimated ahead of time.
+- You want to reduce individual allocations and take advantage of locality.
 
-### Chọn danh sách liên kết khi thao tác cục bộ là chủ đạo
+### Choose Linked Lists When Local Operations Dominate
 
-Danh sách liên kết lưu mỗi phần tử trong một nút có con trỏ tới nút khác. Chèn hoặc xóa tại vị trí đã biết chỉ cần thay đổi một số liên kết, không phải dịch chuyển cả đoạn phần tử.
+A linked list stores each element in a node containing pointers to other nodes. Inserting or deleting at a known position only requires changing a few links, without shifting an entire block of elements.
 
-Chọn danh sách liên kết khi:
+Choose a linked list when:
 
-- Có sẵn con trỏ/iterator tới vị trí cần chèn hoặc xóa.
-- Số phần tử thay đổi thường xuyên và việc dịch chuyển phần tử là bất lợi.
-- Không cần truy cập theo chỉ số thường xuyên.
+- A pointer/iterator to the insertion or deletion position is already available.
+- The number of elements changes frequently and shifting elements is disadvantageous.
+- Frequent indexed access is not needed.
 
-Không nên chọn danh sách liên kết chỉ vì chèn/xóa có `O(1)`. Nếu mỗi lần chèn phải tìm vị trí bằng cách duyệt từ đầu, tổng thao tác vẫn `O(n)`. Mỗi nút còn cần bộ nhớ cho con trỏ và có thể gây cache miss khi duyệt.
+Do not choose a linked list solely because insert/delete is `O(1)`. If each insertion must find its position by traversing from the head, the total operation is still `O(n)`. Each node also requires memory for pointers and can cause cache misses during traversal.
 
-## Stack và queue: chọn theo thứ tự xử lý
+## Stacks and Queues: Choosing by Processing Order
 
-Stack và queue là các cấu trúc giới hạn cách lấy phần tử để cung cấp một quy tắc xử lý rõ ràng.
+Stacks and queues are structures that restrict how elements are retrieved in order to provide a clear processing rule.
 
-### Stack cho LIFO
+### Stack for LIFO
 
-Stack phù hợp với:
+A stack fits:
 
-- Ngăn xếp lời gọi hàm và quản lý trạng thái quay lui.
-- Undo/redo khi thao tác mới nhất được hoàn tác trước.
-- Duyệt sâu (DFS) và xử lý biểu thức.
-- Theo dõi dấu ngoặc hoặc trạng thái lồng nhau.
+- Call stacks and backtracking state management.
+- Undo/redo where the most recent action is undone first.
+- Depth-first traversal (DFS) and expression evaluation.
+- Tracking brackets or nested states.
 
-Nếu chỉ cần thao tác ở đỉnh, mảng động hoặc danh sách liên kết đều có thể triển khai stack. Mảng động thường có locality tốt; danh sách liên kết tránh sao chép khi mở rộng nhưng có thêm cấp phát nút.
+If operations only happen at the top, either a dynamic array or a linked list can implement a stack. A dynamic array typically offers good locality; a linked list avoids copying on expansion at the cost of per-node allocations.
 
-### Queue cho FIFO
+### Queue for FIFO
 
-Queue phù hợp với:
+A queue fits:
 
-- Hàng đợi yêu cầu đến theo thứ tự.
-- Bộ đệm producer-consumer.
-- BFS trên đồ thị.
-- Lập lịch công việc theo thứ tự đến.
+- Queues of incoming requests processed in order.
+- Producer-consumer buffers.
+- BFS on graphs.
+- Job scheduling in arrival order.
 
-Một queue có thể dùng mảng vòng (circular buffer) để tận dụng vùng nhớ cố định hoặc mảng động để mở rộng. Khi dùng mảng vòng, hai chỉ số `head` và `tail` di chuyển theo modulo dung lượng; cần phân biệt trạng thái đầy và rỗng bằng bộ đếm hoặc quy ước chừa một ô.
+A queue can use a circular buffer to utilize a fixed memory region or a dynamic array to grow. With a circular buffer, two indices `head` and `tail` move modulo capacity; full and empty states must be distinguished using a counter or the convention of leaving one slot empty.
 
-Nếu yêu cầu xử lý theo mức ưu tiên, queue FIFO thông thường không phù hợp; hãy xem xét heap hoặc hàng đợi ưu tiên.
+If priority-based processing is required, a standard FIFO queue is unsuitable; consider a heap or priority queue instead.
 
-## Bảng băm và cây có thứ tự: tìm chính xác hay truy vấn theo khoảng?
+## Hash Tables vs. Ordered Trees: Exact Match or Range Queries?
 
-### Bảng băm cho tra cứu theo khóa
+### Hash Table for Key Lookup
 
-Bảng băm dùng hàm băm chuyển khóa thành chỉ số bucket. Với hàm băm phân bố tốt và hệ số tải được kiểm soát, tìm kiếm, thêm và xóa có thời gian `O(1)` kỳ vọng.
+A hash table uses a hash function to map a key to a bucket index. With a well-distributed hash function and a controlled load factor, search, insert, and delete take `O(1)` expected time.
 
-Phù hợp khi:
+Suitable when:
 
-- Cần kiểm tra một khóa có tồn tại không.
-- Cần ánh xạ ID sang bản ghi.
-- Cần đếm tần suất hoặc gom nhóm theo khóa.
-- Không cần duyệt theo thứ tự khóa.
+- You need to check whether a key exists.
+- You need to map an ID to a record.
+- You need to count frequencies or group by key.
+- You do not need to traverse in key order.
 
-Cần xử lý va chạm (collision), chọn chính sách chaining hoặc open addressing, và resize khi hệ số tải vượt ngưỡng. Thời gian xấu nhất của một thao tác có thể là `O(n)`. Hiệu năng còn phụ thuộc chất lượng hàm băm, phân bố khóa và chi phí so sánh khóa.
+Collisions must be handled by choosing a chaining or open addressing policy, and resizing when the load factor exceeds a threshold. The worst-case time of an operation can be `O(n)`. Performance also depends on hash function quality, key distribution, and key comparison cost.
 
-### Cây tìm kiếm cân bằng cho thứ tự
+### Balanced Search Tree for Ordering
 
-Cây tìm kiếm cân bằng như AVL hoặc Red-Black tree giữ các khóa theo thứ tự và giới hạn chiều cao ở `O(log n)`. Tìm kiếm, thêm, xóa, tìm min/max và truy vấn successor/predecessor đều có thể thực hiện trong `O(log n)`.
+A balanced search tree such as an AVL or Red-Black tree keeps keys in order and bounds height to `O(log n)`. Search, insert, delete, min/max, and successor/predecessor queries can all be performed in `O(log n)`.
 
-Phù hợp khi:
+Suitable when:
 
-- Cần liệt kê khóa theo thứ tự.
-- Cần tìm phần tử nhỏ nhất/lớn nhất hoặc gần một khóa.
-- Cần truy vấn khoảng `[a, b]`.
-- Cần duy trì thứ tự khi dữ liệu liên tục được cập nhật.
+- You need to list keys in order.
+- You need to find the minimum/maximum or the element nearest to a key.
+- You need range queries `[a, b]`.
+- You need to maintain order while data is continuously updated.
 
-Nếu lấy `k` phần tử liên tiếp theo thứ tự từ cây cân bằng, chi phí thường có dạng `O(log n + k)`: định vị phần tử đầu rồi đi qua các phần tử kế tiếp.
+If retrieving `k` consecutive elements in order from a balanced tree, the cost typically has the form `O(log n + k)`: locate the first element and then step through subsequent elements.
 
-Bảng băm và cây có thứ tự có thể cùng tồn tại nếu hệ thống cần cả tra cứu chính xác nhanh và duyệt theo thứ tự. Tuy nhiên, phải duy trì hai chỉ mục nhất quán khi thêm, xóa hoặc cập nhật bản ghi, làm tăng bộ nhớ và chi phí ghi.
+A hash table and an ordered tree can coexist if the system needs both fast exact lookups and ordered traversal. However, both indexes must be kept consistent on insert, delete, or record update, increasing memory usage and write cost.
 
-## Heap: khi phần tử ưu tiên mới là trọng tâm
+## Heap: When the Priority Element Is the Focus
 
-Heap là cấu trúc thỏa mãn quan hệ ưu tiên giữa cha và con. Với min-heap, khóa ở nút cha không lớn hơn khóa của các nút con; gốc là phần tử nhỏ nhất. Max-heap áp dụng chiều ngược lại.
+A heap is a structure that satisfies a parent-child priority relationship. In a min-heap, a parent node's key is no greater than its children's keys; the root is the smallest element. A max-heap applies the opposite direction.
 
-Heap phù hợp khi cần:
+A heap is suitable when you need to:
 
-- Lấy công việc có độ ưu tiên cao nhất/thấp nhất.
-- Lập lịch sự kiện theo thời điểm gần nhất.
-- Duy trì top-k trong luồng dữ liệu.
-- Dùng trong Dijkstra hoặc Prim với hàng đợi ưu tiên.
+- Retrieve the highest-/lowest-priority job.
+- Schedule events by the earliest timestamp.
+- Maintain top-k over a data stream.
+- Use in Dijkstra's or Prim's algorithm as a priority queue.
 
-Các thao tác điển hình:
+Typical operations:
 
-- Xem phần tử cực trị ở gốc: `O(1)`.
-- Thêm phần tử: `O(log n)`.
-- Lấy phần tử cực trị: `O(log n)`.
-- Xây heap từ mảng: `O(n)` bằng bottom-up heapify.
+- Peek at the extremum at the root: `O(1)`.
+- Insert an element: `O(log n)`.
+- Extract the extremum: `O(log n)`.
+- Build a heap from an array: `O(n)` via bottom-up heapify.
 
-Heap không giữ toàn bộ phần tử theo thứ tự. Nếu cần lấy mọi phần tử tăng dần, có thể lặp thao tác extract-min, tổng chi phí `O(n log n)`. Nếu cần tìm một khóa bất kỳ, heap thường phải quét `O(n)` phần tử.
+A heap does not keep all elements sorted. If you need to retrieve all elements in ascending order, you can repeat extract-min for a total cost of `O(n log n)`. If you need to search for an arbitrary key, a heap typically must scan `O(n)` elements.
 
-## Đồ thị: chọn biểu diễn theo mật độ và truy vấn
+## Graphs: Choosing a Representation by Density and Queries
 
-Đồ thị mô hình hóa quan hệ giữa các đỉnh. Cách biểu diễn ảnh hưởng trực tiếp tới chi phí duyệt láng giềng và kiểm tra cạnh.
+A graph models relationships between vertices. Its representation directly impacts the cost of traversing neighbors and checking edges.
 
-### Danh sách kề
+### Adjacency List
 
-Mỗi đỉnh lưu danh sách các đỉnh kề. Với `V` đỉnh và `E` cạnh, bộ nhớ là `O(V + E)` (với đồ thị vô hướng, mỗi cạnh thường được lưu ở hai danh sách).
+Each vertex stores a list of adjacent vertices. With `V` vertices and `E` edges, memory is `O(V + E)` (for an undirected graph, each edge is typically stored in two lists).
 
-Phù hợp với đồ thị thưa, khi mỗi đỉnh chỉ kết nối với một phần nhỏ các đỉnh còn lại. Duyệt tất cả láng giềng của một đỉnh tốn thời gian tỷ lệ với bậc của đỉnh đó.
+Suitable for sparse graphs, where each vertex connects to only a small fraction of the remaining vertices. Iterating over all neighbors of a vertex takes time proportional to that vertex's degree.
 
-### Ma trận kề
+### Adjacency Matrix
 
-Ma trận `V × V` lưu thông tin có cạnh hay không giữa từng cặp đỉnh. Bộ nhớ là `O(V²)`, kiểm tra một cạnh là `O(1)`.
+A `V × V` matrix stores whether an edge exists between each pair of vertices. Memory is `O(V²)`, and checking an edge is `O(1)`.
 
-Phù hợp với đồ thị dày hoặc bài toán thường xuyên hỏi có cạnh giữa hai đỉnh hay không, khi `V` đủ nhỏ để lưu ma trận.
+Suitable for dense graphs or problems that frequently ask whether an edge exists between two vertices, when `V` is small enough to store the matrix.
 
-| Truy vấn | Danh sách kề | Ma trận kề |
+| Query | Adjacency List | Adjacency Matrix |
 |---|---:|---:|
-| Bộ nhớ | `O(V + E)` | `O(V²)` |
-| Kiểm tra cạnh `(u, v)` | Thường `O(deg(u))` nếu không có chỉ mục phụ | `O(1)` |
-| Duyệt láng giềng của `u` | `O(deg(u))` | `O(V)` |
-| Phù hợp | Đồ thị thưa | Đồ thị dày hoặc cần kiểm tra cạnh liên tục |
+| Memory | `O(V + E)` | `O(V²)` |
+| Check edge `(u, v)` | Typically `O(deg(u))` without a secondary index | `O(1)` |
+| Traverse neighbors of `u` | `O(deg(u))` | `O(V)` |
+| Best fit | Sparse graphs | Dense graphs or continuous edge checks |
 
-Nếu cần cả kiểm tra cạnh nhanh và duyệt láng giềng hiệu quả, có thể dùng thêm tập hợp hoặc bảng băm cho danh sách kề, đổi lại tốn bộ nhớ phụ.
+If both fast edge checks and efficient neighbor traversal are needed, you can use sets or hash tables for adjacency lists at the cost of extra memory.
 
-## Ví dụ lựa chọn theo bài toán
+## Problem-Based Selection Examples
 
-### Quản lý sản phẩm
+### Product Management
 
-Yêu cầu: tìm sản phẩm theo mã, cập nhật tồn kho và liệt kê theo giá.
+Requirements: look up products by code, update inventory, and list by price.
 
-- Bảng băm ánh xạ mã sản phẩm tới bản ghi, phục vụ tra cứu chính xác.
-- Cây có thứ tự theo giá hỗ trợ lấy sản phẩm trong một khoảng giá.
-- Bản ghi sản phẩm có thể lưu riêng; hai chỉ mục giữ tham chiếu tới cùng bản ghi.
+- A hash table maps product codes to records, serving exact lookups.
+- An ordered tree by price supports retrieving products within a price range.
+- Product records can be stored separately; the two indexes hold references to the same record.
 
-Khi cập nhật giá hoặc xóa sản phẩm, cần cập nhật cả hai chỉ mục. Nếu một bước thành công và bước còn lại thất bại, dữ liệu sẽ không nhất quán. Có thể dùng transaction, khóa phù hợp hoặc thiết kế thao tác cập nhật có khả năng rollback.
+When updating a price or deleting a product, both indexes must be updated. If one step succeeds and the other fails, the data becomes inconsistent. Transactions, appropriate locks, or rollback-capable update operations can be used.
 
-### Bộ lập lịch công việc
+### Job Scheduler
 
-Yêu cầu: luôn lấy công việc có thời hạn gần nhất.
+Requirement: always pick the job with the earliest deadline.
 
-Một min-heap theo thời hạn là lựa chọn phù hợp: xem công việc gần nhất trong `O(1)`, thêm và lấy công việc trong `O(log n)`. Nếu cần hủy công việc bất kỳ theo ID, heap cơ bản không hỗ trợ tìm ID nhanh. Có thể kết hợp bảng băm ánh xạ ID tới vị trí trong heap và cập nhật vị trí khi hoán đổi, hoặc dùng cấu trúc khác có hỗ trợ xóa theo khóa.
+A min-heap keyed by deadline is a suitable choice: peek at the earliest job in `O(1)`, and insert or extract a job in `O(log n)`. If an arbitrary job needs to be canceled by ID, a basic heap does not support fast ID lookup. You can combine it with a hash table mapping IDs to heap positions and update positions on swaps, or use another structure that supports deletion by key.
 
-### Duyệt mạng xã hội
+### Social Network Traversal
 
-Yêu cầu: từ một người dùng, tìm những người có thể tiếp cận trong vài bước.
+Requirement: starting from a user, find people reachable within a few hops.
 
-Đồ thị với danh sách kề thường phù hợp khi mỗi người chỉ kết nối với một phần nhỏ tổng số người dùng. BFS dùng queue để duyệt theo số cạnh ngắn nhất trong đồ thị không trọng số. Nếu mạng rất dày hoặc cần kiểm tra cạnh liên tục trên tập đỉnh vừa phải, ma trận kề có thể hợp lý hơn.
+A graph with an adjacency list is typically suitable when each person connects to only a small fraction of total users. BFS uses a queue to traverse by shortest edge count in an unweighted graph. If the network is very dense or edge checks are performed constantly on a moderate vertex set, an adjacency matrix may make more sense.
 
-## Đánh giá độ phức tạp và chi phí thực tế
+## Evaluating Complexity and Real-World Costs
 
-### Không chỉ nhìn vào Big-O
+### Look Beyond Big-O
 
-Hai cấu trúc đều có thể có thao tác `O(1)` nhưng tốc độ thực tế khác nhau vì:
+Two structures can both have an `O(1)` operation yet differ in real-world speed because of:
 
-- Số lần cấp phát bộ nhớ.
-- Số lần truy cập con trỏ và cache miss.
-- Dung lượng metadata trên mỗi phần tử.
-- Khả năng duyệt tuần tự.
-- Chi phí hash hoặc so sánh khóa.
-- Chi phí đồng bộ khi nhiều luồng cùng truy cập.
+- Number of memory allocations.
+- Number of pointer dereferences and cache misses.
+- Per-element metadata overhead.
+- Sequential traversal capability.
+- Key hashing or comparison cost.
+- Synchronization overhead when multiple threads access concurrently.
 
-Mảng thường tận dụng cache tốt hơn danh sách liên kết. Bảng băm có thể rất nhanh khi tải thấp nhưng cần bộ nhớ trống để giảm va chạm. Cây cân bằng có chi phí con trỏ và cân bằng nhưng duy trì thứ tự. Heap dùng mảng liên tiếp nên locality tốt, nhưng chỉ cung cấp thứ tự ưu tiên ở gốc.
+Arrays generally utilize the cache better than linked lists. Hash tables can be very fast at low load, but require spare memory to reduce collisions. Balanced trees incur pointer and balancing overhead, yet maintain order. Heaps use a contiguous array for good locality, though they only provide priority ordering at the root.
 
-### Tính cả bộ nhớ
+### Account for Memory Too
 
-Với `n` phần tử, không chỉ tính bộ nhớ payload. Hãy tính thêm:
+With `n` elements, do not count only payload memory. Also account for:
 
-- Con trỏ hoặc tham chiếu ở mỗi nút.
-- Dung lượng chưa sử dụng trong mảng động.
-- Bucket rỗng và metadata của bảng băm.
-- Con trỏ cha/con và thông tin cân bằng trong cây.
-- Khóa, chỉ số phụ hoặc bản sao dữ liệu.
-- Buffer và cấu trúc đồng bộ.
+- Pointers or references in each node.
+- Unused capacity in dynamic arrays.
+- Empty buckets and hash table metadata.
+- Parent/child pointers and balancing metadata in trees.
+- Keys, secondary indexes, or data copies.
+- Buffers and synchronization structures.
 
-Nếu dữ liệu rất lớn, chênh lệch vài byte trên mỗi phần tử có thể trở thành đáng kể.
+At very large data scales, a difference of a few bytes per element can become significant.
 
-### Phân biệt chi phí trung bình và khấu hao
+### Distinguish Average and Amortized Cost
 
-Mảng động thường có thao tác thêm cuối `O(1)` khấu hao vì việc mở rộng hiếm khi xảy ra. Bảng băm cũng có thể cần resize và phân phối lại các bucket. Khi báo cáo hiệu năng, cần nêu rõ một thao tác riêng lẻ có thể tốn `O(n)` dù chi phí trung bình trên chuỗi thao tác nhỏ hơn.
+Dynamic arrays usually have `O(1)` amortized append because expansions occur rarely. Hash tables may also need to resize and redistribute buckets. When reporting performance, state clearly that a single operation can cost `O(n)` even though the average cost over a sequence of operations is smaller.
 
-Nếu ứng dụng có yêu cầu độ trễ nghiêm ngặt cho từng request, cần đo cả phân vị cao (p95, p99) và thời gian ở tình huống resize hoặc cấp phát lớn, không chỉ thông lượng trung bình.
+If the application has strict per-request latency requirements, measure high percentiles (p95, p99) and timings during resize or large allocation events, not just average throughput.
 
-## Quy trình thiết kế có thể áp dụng
+## An Actionable Design Process
 
-1. **Viết các thao tác chính:** liệt kê truy vấn, cập nhật, chèn, xóa và duyệt.
-2. **Ước lượng tỷ lệ và quy mô:** dùng dữ liệu thực tế hoặc kịch bản tải có cơ sở.
-3. **Ghi rõ hợp đồng:** thứ tự, khóa trùng, tính nhất quán, giới hạn độ trễ và truy cập đồng thời.
-4. **Loại bỏ lựa chọn không đáp ứng:** ví dụ, không dùng heap làm chỉ mục truy vấn khoảng có thứ tự.
-5. **So sánh các ứng viên còn lại:** phân tích thời gian, bộ nhớ, locality, chi phí cập nhật và độ phức tạp triển khai.
-6. **Xây dựng phiên bản đơn giản:** ưu tiên cấu trúc dễ kiểm chứng khi hiệu năng đáp ứng yêu cầu.
-7. **Đo bằng workload đại diện:** theo dõi thông lượng, độ trễ, bộ nhớ và các thao tác chậm bất thường.
-8. **Chỉ tối ưu điểm nghẽn đã đo:** cân nhắc chỉ mục phụ, cấu trúc kết hợp, cache hoặc khóa từng vùng khi có bằng chứng.
+1. **Write down the primary operations:** list queries, updates, inserts, deletes, and traversals.
+2. **Estimate ratios and scale:** use real data or grounded load scenarios.
+3. **Specify the contract:** ordering, duplicate keys, consistency, latency bounds, and concurrent access.
+4. **Eliminate unsuitable candidates:** for instance, do not use a heap as an index for ordered range queries.
+5. **Compare remaining candidates:** analyze time, memory, locality, update cost, and implementation complexity.
+6. **Build a simple version:** prefer an easily verifiable structure when performance meets requirements.
+7. **Measure with a representative workload:** monitor throughput, latency, memory, and outlier slow operations.
+8. **Optimize only measured bottlenecks:** consider secondary indexes, hybrid structures, caches, or partitioned locking when backed by evidence.
 
-### Checklist trước khi chốt lựa chọn
+### Pre-Decision Checklist
 
-- [ ] Tôi biết thao tác nào được thực hiện nhiều nhất.
-- [ ] Tôi biết quy mô dữ liệu hiện tại và dự kiến.
-- [ ] Tôi đã xác định có cần thứ tự, khóa duy nhất hay truy vấn khoảng không.
-- [ ] Tôi hiểu độ phức tạp là worst-case, expected hay amortized.
-- [ ] Tôi đã tính bộ nhớ phụ và chi phí cấp phát.
-- [ ] Tôi đã xem xét mẫu truy cập và cache locality.
-- [ ] Tôi đã xác định cách đồng bộ nếu có nhiều luồng.
-- [ ] Tôi đã kiểm tra bằng workload đại diện.
+- [ ] I know which operation is performed most frequently.
+- [ ] I know the current and projected data scale.
+- [ ] I have determined whether ordering, unique keys, or range queries are required.
+- [ ] I understand whether the complexity is worst-case, expected, or amortized.
+- [ ] I have accounted for metadata memory and allocation costs.
+- [ ] I have considered access patterns and cache locality.
+- [ ] I have defined synchronization if multiple threads are involved.
+- [ ] I have tested against a representative workload.
 
-## Kết luận
+## Conclusion
 
-Lựa chọn cấu trúc dữ liệu bắt đầu từ phép toán chủ đạo và các bảo đảm mà chương trình cần. Mảng phù hợp với truy cập theo chỉ số và duyệt tuần tự; danh sách liên kết phù hợp với cập nhật cục bộ khi đã biết vị trí; stack và queue mã hóa thứ tự xử lý; bảng băm tối ưu tra cứu chính xác theo khóa; cây giữ thứ tự và hỗ trợ truy vấn khoảng; heap phục vụ lấy phần tử ưu tiên; đồ thị biểu diễn quan hệ và đường đi.
+Choosing a data structure starts with the dominant operation and the guarantees the program needs. Arrays fit indexed access and sequential traversal; linked lists fit local updates when the position is already known; stacks and queues encode processing order; hash tables optimize exact key lookups; trees maintain order and support range queries; heaps serve priority-element retrieval; graphs represent relationships and paths.
 
-Sau khi xác định yêu cầu, hãy so sánh độ phức tạp thời gian, bộ nhớ, locality, chi phí cập nhật và mức độ đồng bộ. Một lựa chọn tốt là cấu trúc đáp ứng đúng hợp đồng với chi phí phù hợp cho workload thực tế, đồng thời đủ đơn giản để duy trì và kiểm chứng.
+After identifying requirements, compare time complexity, memory, locality, update costs, and synchronization overhead. A good choice is a structure that satisfies the contract at an appropriate cost for the real workload while remaining simple enough to maintain and verify.

@@ -1,47 +1,47 @@
-# Giới hạn luồng, hàng đợi và hành vi khi tài nguyên thực thi đầy
+# Thread Limits, Queues, and Behavior When Execution Resources Are Full
 
-Trong **REACTIVE_PROGRAMMING**, `Mono` và `Flux` mô tả luồng dữ liệu bất đồng bộ theo hợp đồng `Publisher–Subscriber`. Reactor dùng `Scheduler` để quyết định nơi các tác vụ được thực thi. Mỗi scheduler có giới hạn về số thread hoặc cách xếp hàng tác vụ; các toán tử như `publishOn`, `subscribeOn` và `flatMap` cũng có thể tạo ranh giới bất đồng bộ hoặc giữ dữ liệu đang chờ.
+In **REACTIVE_PROGRAMMING**, `Mono` and `Flux` describe asynchronous data streams following the `Publisher–Subscriber` contract. Reactor uses `Scheduler` to decide where tasks execute. Each scheduler has limits on thread count or how tasks are queued; operators such as `publishOn`, `subscribeOn`, and `flatMap` can also create asynchronous boundaries or hold pending data.
 
-Khi tải tăng, thread có thể bận lâu, hàng đợi có thể đầy và scheduler có thể từ chối tác vụ mới. Nếu không hiểu rõ các giới hạn này, ứng dụng dễ tích tụ độ trễ, giữ quá nhiều dữ liệu trong bộ nhớ hoặc biến tình trạng quá tải thành một đợt retry làm hệ thống nặng hơn. Bài này phân biệt các loại hàng đợi, cách đặt giới hạn và cách thiết kế hành vi khi không còn chỗ thực thi.
+As load increases, threads can stay busy for long periods, queues can fill up, and schedulers can reject new tasks. Without understanding these limits, an application easily accumulates latency, retains too much data in memory, or turns an overload situation into a retry storm that worsens system load. This lesson distinguishes types of queues, how to place limits, and how to design behavior when execution capacity runs out.
 
-## 1. Thread và queue giải quyết hai vấn đề khác nhau
+## 1. Threads and queues solve two different problems
 
-Thread là năng lực thực thi công việc. Queue là nơi giữ công việc đã được gửi nhưng chưa đến lượt chạy.
+Threads are the capacity to execute work. Queues are where submitted work waits when its turn to run has not arrived yet.
 
-- **Thread cap** giới hạn số tác vụ có thể chạy đồng thời trên một scheduler.
-- **Queue capacity** giới hạn số tác vụ đang chờ được thực thi.
-- **Concurrency của operator** giới hạn số Publisher con hoặc tác vụ logic đang hoạt động tại một bước trong pipeline.
-- **Prefetch** điều chỉnh số phần tử mà một operator yêu cầu trước từ upstream.
-- **Backpressure demand** là số phần tử downstream cho phép upstream phát.
+- **Thread cap** limits how many tasks can run simultaneously on a scheduler.
+- **Queue capacity** limits how many tasks can wait to be executed.
+- **Operator concurrency** limits how many inner Publishers or logical tasks are active at a pipeline step.
+- **Prefetch** adjusts how many elements an operator requests ahead from upstream.
+- **Backpressure demand** is the number of elements downstream permits upstream to emit.
 
-Các giới hạn này không thay thế lẫn nhau. Ví dụ, giới hạn bốn thread không có nghĩa toàn pipeline chỉ giữ bốn phần tử. Nếu mỗi thread có queue lớn, rất nhiều tác vụ vẫn có thể chờ. Tương tự, `flatMap(..., 8)` giới hạn số inner Publisher đang hoạt động tại toán tử đó, nhưng không tự đặt giới hạn cho queue của HTTP client hoặc scheduler khác.
+These limits do not substitute for one another. For instance, a limit of four threads does not mean the whole pipeline holds only four elements. If each thread has a large queue, vast numbers of tasks can still wait. Similarly, `flatMap(..., 8)` limits active inner Publishers at that operator, but does not automatically cap queues in an HTTP client or another scheduler.
 
-## 2. Ba loại hàng đợi cần phân biệt
+## 2. Three types of queues to distinguish
 
-Trong một pipeline thực tế, dữ liệu hoặc công việc có thể chờ ở nhiều nơi:
+In a real pipeline, data or work can wait in several places:
 
-| Loại hàng đợi | Lưu gì? | Ví dụ | Điều khiển bằng |
+| Queue type | What does it store? | Example | Controlled by |
 |---|---|---|---|
-| Queue của scheduler | Runnable hoặc task chờ thread thực thi | Tác vụ gửi qua `publishOn` hoặc `subscribeOn` | Cấu hình scheduler, thread cap, queue cap |
-| Queue của operator | Phần tử dữ liệu đã được nhận nhưng chưa phát tiếp | Buffer của `publishOn`, inner queue trong `flatMap` | `prefetch`, `concurrency`, `limitRate`, chính sách backpressure |
-| Queue của dependency | Request hoặc công việc chờ tài nguyên bên ngoài | Connection pool, HTTP client, driver database | Pool size, pending acquire limit, timeout, quota |
+| Scheduler queue | Runnables or tasks waiting for an execution thread | Tasks submitted via `publishOn` or `subscribeOn` | Scheduler config, thread cap, queue cap |
+| Operator queue | Data elements received but not yet emitted onward | Buffer of `publishOn`, inner queues in `flatMap` | `prefetch`, `concurrency`, `limitRate`, backpressure policy |
+| Dependency queue | Requests or work waiting for external resources | Connection pool, HTTP client, database driver | Pool size, pending acquire limit, timeout, quota |
 
-Ví dụ, `publishOn(scheduler, 64)` có thể yêu cầu và giữ trước dữ liệu ở queue của operator. Khi callback downstream chạy, nó cũng cần một task được scheduler thực thi. Nếu scheduler bận, task có thể phải chờ trong queue của scheduler. Sau đó, callback có thể tiếp tục chờ connection trong pool database. Đây là ba nơi chờ khác nhau với ba giới hạn khác nhau.
+For example, `publishOn(scheduler, 64)` can request and hold data ahead in the operator's queue. When the downstream callback runs, it also needs a task executed by the scheduler. If the scheduler is busy, the task may have to wait in the scheduler queue. Afterward, the callback might wait further for a connection in the database pool. These are three distinct waiting places with three distinct limits.
 
-Khi điều tra độ trễ, hãy đo từng ranh giới. Chỉ nhìn vào số thread hoặc heap tổng thể không cho biết dữ liệu đang chờ ở scheduler, operator hay dependency.
+When investigating latency, measure each boundary. Looking solely at thread counts or total heap does not reveal whether data is waiting in the scheduler, an operator, or a dependency.
 
-## 3. Chọn scheduler theo loại công việc
+## 3. Choosing a scheduler by workload type
 
-Reactor cung cấp các scheduler thường dùng với mục đích khác nhau:
+Reactor provides common schedulers for different purposes:
 
-| Scheduler | Đặc điểm | Công việc phù hợp |
+| Scheduler | Characteristics | Suitable workload |
 |---|---|---|
-| `Schedulers.parallel()` | Pool thread cố định, hướng đến công việc không blocking | Tính toán CPU-bound, xử lý dữ liệu ngắn |
-| `Schedulers.boundedElastic()` | Pool có khả năng mở rộng trong giới hạn và queue hữu hạn | Tích hợp API blocking hoặc tác vụ I/O cũ |
-| `Schedulers.single()` | Một thread dùng chung | Công việc tuần tự, ngắn và không blocking |
-| `Schedulers.immediate()` | Thực thi ngay trên thread gọi | Trường hợp cần thực thi trực tiếp, không tạo ranh giới thread |
+| `Schedulers.parallel()` | Fixed thread pool oriented toward non-blocking work | CPU-bound calculations, short data processing |
+| `Schedulers.boundedElastic()` | Pool capable of expanding within limits and bounded queues | Integrating blocking APIs or legacy I/O tasks |
+| `Schedulers.single()` | One shared thread | Sequential, short, non-blocking work |
+| `Schedulers.immediate()` | Executes immediately on the calling thread | Cases needing direct execution without a thread boundary |
 
-Không nên dùng `parallel` để chạy thao tác blocking kéo dài. Một tác vụ blocking có thể chiếm thread cần phục vụ nhiều pipeline khác. Với API blocking, bọc lời gọi trong nguồn lazy rồi chuyển sang bounded elastic:
+Do not use `parallel` to run long blocking operations. A blocking task can occupy a thread needed by many other pipelines. For blocking APIs, wrap the call in a lazy source and shift it onto bounded elastic:
 
 ```java
 Mono<Customer> customer = Mono.fromCallable(
@@ -50,18 +50,18 @@ Mono<Customer> customer = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`fromCallable` trì hoãn lời gọi đến subscription. `subscribeOn` đưa việc subscribe và thực thi nguồn lên scheduler đã chọn. Chỉ thêm `subscribeOn` sau `Mono.just(legacyCall())` không thể chuyển lời gọi đã xảy ra ở assembly sang thread khác.
+`fromCallable` defers the call until subscription. `subscribeOn` moves subscribing and source execution onto the chosen scheduler. Merely appending `subscribeOn` after `Mono.just(legacyCall())` cannot move a call that already occurred at assembly time onto another thread.
 
-## 4. Bounded elastic giới hạn thread và tác vụ chờ
+## 4. Bounded elastic limits threads and waiting tasks
 
-`Schedulers.boundedElastic()` là scheduler dùng chung được thiết kế cho công việc blocking. Nó có giới hạn số thread và giới hạn số tác vụ có thể xếp hàng theo thread. Các giá trị mặc định phụ thuộc phiên bản Reactor và cấu hình hệ thống; không nên giả định một con số mặc định giống nhau ở mọi ứng dụng.
+`Schedulers.boundedElastic()` is a shared scheduler designed for blocking work. It has limits on thread count and queued tasks per thread. Default values depend on Reactor version and system configuration; do not assume identical defaults across every application.
 
-Khi cần kiểm soát giới hạn rõ ràng cho một nhóm công việc, có thể tạo scheduler riêng:
+When explicit limits are needed for a group of tasks, you can create a dedicated scheduler:
 
 ```java
 Scheduler legacyIo = Schedulers.newBoundedElastic(
-    4,       // tối đa bốn thread backing
-    100,     // giới hạn task chờ trên mỗi backing thread
+    4,       // maximum four backing threads
+    100,     // limit of waiting tasks per backing thread
     "legacy-io"
 );
 
@@ -71,9 +71,9 @@ Mono<Response> response = Mono.fromCallable(
     .subscribeOn(legacyIo);
 ```
 
-Trong ví dụ, scheduler có tối đa bốn thread backing và giới hạn queue task theo từng thread. Khi các thread đều bận và hàng đợi đã đạt giới hạn, scheduler không thể nhận thêm task. Cấu hình queue cap là giới hạn tác vụ đang chờ, không phải giới hạn số phần tử dữ liệu của toàn pipeline.
+In this example, the scheduler has at most four backing threads and a task queue limit per thread. When all threads are busy and queues reach their limit, the scheduler cannot accept more tasks. The queue cap configuration limits pending tasks, not total data elements across the entire pipeline.
 
-Scheduler tự tạo bằng `newBoundedElastic` thuộc quyền sở hữu của ứng dụng. Khi thành phần sở hữu scheduler dừng và không còn công việc hợp lệ cần chạy, hãy gọi `dispose()` để giải phóng thread và tài nguyên liên quan. Ví dụ, một component có thể gắn việc này vào lifecycle hook dừng ứng dụng:
+A custom scheduler created with `newBoundedElastic` belongs to the application. When the owning component stops and no valid work remains to run, call `dispose()` to release threads and related resources. For instance, a component can attach this to an application-stop lifecycle hook:
 
 ```java
 void onApplicationShutdown() {
@@ -81,24 +81,24 @@ void onApplicationShutdown() {
 }
 ```
 
-Không tạo scheduler mới cho từng phần tử hoặc từng request. Việc đó làm tăng số pool, thread và queue, khiến giới hạn khó kiểm soát. Thông thường, tạo scheduler theo nhóm công việc ở cấp thành phần ứng dụng, tái sử dụng nó và dispose khi thành phần dừng.
+Do not create a new scheduler per element or per request. Doing so proliferates pools, threads, and queues, making limits hard to control. Typically, create a scheduler per workload group at the application component level, reuse it, and dispose it when the component stops.
 
-## 5. Scheduler bão hòa thì điều gì xảy ra?
+## 5. What happens when a scheduler saturates?
 
-Một scheduler có thể từ chối task khi:
+A scheduler can reject a task when:
 
-- Đã đạt giới hạn thread và queue không còn chỗ nhận thêm task.
-- Scheduler đã bị dispose.
-- Executor bên dưới từ chối task vì chính sách hoặc tài nguyên của nó.
+- The thread limit is reached and the queue has no remaining space for new tasks.
+- The scheduler has already been disposed.
+- The underlying executor rejects the task due to its policy or resources.
 
-Với bounded elastic, khi queue đạt giới hạn, tác vụ mới có thể bị từ chối; Reactor thường biểu diễn tình trạng này bằng `RejectedExecutionException` hoặc tín hiệu lỗi tại ranh giới scheduling. Chi tiết cụ thể phụ thuộc loại scheduler, cách gọi API và phiên bản implementation.
+With bounded elastic, when the queue hits its limit, new tasks can be rejected; Reactor typically represents this condition with `RejectedExecutionException` or an error signal at the scheduling boundary. Exact details depend on scheduler type, API usage, and implementation version.
 
-Sơ đồ minh họa một scheduler có một thread và queue chỉ nhận hai task chờ:
+Diagram illustrating a scheduler with one thread and a queue accepting only two waiting tasks:
 
 ```text
                     Scheduler
               +-------------------+
-Task A -----> | Thread: đang chạy |
+Task A -----> | Thread: running   |
               +-------------------+
 Task B -----> | Queue slot 1      |
 Task C -----> | Queue slot 2      |
@@ -106,15 +106,15 @@ Task D -----> | REJECTED          |
               +-------------------+
 ```
 
-Từ chối task là tín hiệu bảo vệ tài nguyên. Nó giúp hệ thống không tiếp tục tích tụ công việc vượt quá giới hạn đã đặt. Tuy nhiên, nếu ứng dụng không xử lý lỗi này, request có thể thất bại đột ngột. Nếu tự động retry ngay lập tức, tải có thể tăng thêm và làm scheduler tiếp tục bão hòa.
+Task rejection is a resource-protection signal. It keeps the system from accumulating work past configured limits. However, if the application does not handle this error, requests can fail abruptly. If it automatically retries immediately, load can increase further and keep the scheduler saturated.
 
-## 6. Xử lý từ chối theo chính sách nghiệp vụ
+## 6. Handling rejections according to business policy
 
-Khi scheduler không nhận thêm task, ứng dụng cần quyết định có nên báo bận, fallback, đưa công việc vào hàng đợi bền vững hay thử lại sau. Không có một cách xử lý đúng cho mọi loại công việc.
+When a scheduler stops accepting tasks, the application must decide whether to report busy, fall back, persist work into a durable queue, or retry later. No single handling strategy fits every kind of work.
 
-### Trả lỗi quá tải cho caller
+### Returning an overload error to the caller
 
-Với request đồng bộ về mặt nghiệp vụ, có thể chuyển lỗi từ chối thành lỗi miền rõ ràng:
+For business-synchronous requests, you can map rejection errors into a clear domain error:
 
 ```java
 Mono<Response> response = Mono.fromCallable(
@@ -127,11 +127,11 @@ Mono<Response> response = Mono.fromCallable(
     );
 ```
 
-Caller có thể nhận biết tình trạng quá tải và áp dụng chính sách như trả HTTP 503, hiển thị trạng thái thử lại sau hoặc chuyển yêu cầu sang một hàng đợi bền vững.
+Callers can recognize overload conditions and apply policies such as returning HTTP 503, showing a retry-later status, or routing the request to a durable queue.
 
-### Fallback khi có kết quả thay thế hợp lệ
+### Falling back when a valid alternative exists
 
-Nếu nghiệp vụ có dữ liệu cache hoặc kết quả dự phòng, có thể dùng `onErrorResume`:
+If business rules allow cached data or a fallback result, `onErrorResume` can be used:
 
 ```java
 Mono<Config> config = loadRemoteConfig()
@@ -141,11 +141,11 @@ Mono<Config> config = loadRemoteConfig()
     );
 ```
 
-Fallback chỉ phù hợp khi kết quả thay thế đáp ứng yêu cầu nghiệp vụ. Không nên trả dữ liệu cũ như thể đó là dữ liệu mới nếu tính nhất quán yêu cầu phải có kết quả cập nhật.
+Fallback is appropriate only when the alternative result meets business requirements. Do not return stale data as if it were fresh when consistency requires up-to-date results.
 
-### Retry có backoff khi lỗi thực sự có thể phục hồi
+### Retrying with backoff when the error is truly recoverable
 
-Nếu từ chối chỉ xảy ra tạm thời và công việc có thể thử lại an toàn, hãy giới hạn số lần thử và thêm backoff/jitter. Tránh retry tức thì hoặc retry vô hạn:
+If rejection occurs only transiently and the work can be safely retried, limit attempts and add backoff/jitter. Avoid immediate or infinite retries:
 
 ```java
 Mono<Response> response = callLegacyService()
@@ -157,31 +157,31 @@ Mono<Response> response = callLegacyService()
     );
 ```
 
-Backoff không tạo thêm năng lực xử lý; nó chỉ giãn thời điểm thử lại. Cần đặt timeout tổng thể để request không chờ vô hạn. Nếu scheduler vẫn bão hòa kéo dài, nên từ chối sớm hoặc giảm lượng công việc mới thay vì tiếp tục retry.
+Backoff does not create extra processing capacity; it only spaces out retry attempts. Set an overall timeout so requests do not wait forever. If the scheduler stays saturated for a prolonged period, reject early or shed incoming work instead of continuing retries.
 
-## 7. Backpressure không đồng nghĩa với queue của scheduler
+## 7. Backpressure is not synonymous with scheduler queues
 
-Reactive Streams backpressure kiểm soát số phần tử mà Subscriber yêu cầu qua `request(n)`. Queue của scheduler lưu task chờ được thực thi. Hai cơ chế có thể tương tác nhưng không giống nhau.
+Reactive Streams backpressure controls how many elements a Subscriber requests via `request(n)`. A scheduler queue stores tasks waiting to be executed. The two mechanisms can interact, but they are not the same.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<Result> results = requests
     .flatMap(
         request -> Mono.fromCallable(() -> blockingCall(request))
             .subscribeOn(legacyIo),
-        4,  // tối đa bốn inner Publisher hoạt động đồng thời
-        1   // prefetch cho mỗi inner Publisher
+        4,  // at most four concurrently active inner Publishers
+        1   // prefetch per inner Publisher
     );
 ```
 
-`flatMap` giới hạn số inner Publisher hoạt động tại bước đó. Mỗi inner gọi tác vụ blocking trên `legacyIo`. Scheduler lại có giới hạn thread và queue riêng. Nếu có nhiều pipeline cùng chia sẻ scheduler, tổng task từ mọi pipeline vẫn có thể làm scheduler bão hòa dù từng `flatMap` có concurrency nhỏ.
+`flatMap` limits active inner Publishers at that step. Each inner invokes a blocking task on `legacyIo`. The scheduler, in turn, has its own thread and queue limits. If multiple pipelines share the scheduler, combined tasks from all pipelines can still saturate the scheduler even when each `flatMap` uses a small concurrency value.
 
-Không nên xem `onBackpressureDrop` là cách xử lý tự động cho `RejectedExecutionException`. Toán tử drop xử lý phần tử theo demand/backpressure ở ranh giới Publisher; nó không tự bắt mọi lỗi từ scheduler hoặc executor. Nếu cần bỏ phần tử khi downstream chậm, hãy đặt chính sách backpressure ở đúng ranh giới nguồn. Nếu scheduler từ chối task, hãy xử lý lỗi scheduling theo chính sách riêng.
+Do not treat `onBackpressureDrop` as an automatic handler for `RejectedExecutionException`. Drop operators handle elements by demand/backpressure at Publisher boundaries; they do not automatically catch every error from a scheduler or executor. If elements must be dropped when downstream is slow, place the backpressure policy at the proper source boundary. If the scheduler rejects tasks, handle scheduling errors with a dedicated policy.
 
-## 8. Queue của publishOn và subscribeOn
+## 8. Queues of publishOn and subscribeOn
 
-`publishOn` tạo ranh giới thực thi cho các toán tử phía downstream và có queue phần tử riêng. Tham số `prefetch` điều chỉnh lượng phần tử được yêu cầu trước từ upstream:
+`publishOn` creates an execution boundary for downstream operators and maintains its own element queue. The `prefetch` parameter adjusts how many elements are requested ahead from upstream:
 
 ```java
 Flux<Report> reports = events
@@ -189,22 +189,22 @@ Flux<Report> reports = events
     .map(this::buildReport);
 ```
 
-`32` là prefetch của `publishOn`, tức lượng phần tử mà operator yêu cầu trước để xử lý phía downstream. Nó không phải queue capacity của `Schedulers.parallel()` và cũng không phải giới hạn tổng số task của ứng dụng.
+`32` is the prefetch of `publishOn`, meaning the number of elements the operator requests ahead for downstream processing. It is neither the queue capacity of `Schedulers.parallel()` nor a global limit on total application tasks.
 
-`subscribeOn` điều khiển nơi quá trình subscribe và nguồn bắt đầu thực thi:
+`subscribeOn` controls where subscription and source execution start:
 
 ```java
 Mono<Data> data = Mono.fromCallable(this::readBlockingFile)
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`subscribeOn` không đặt một giới hạn queue chung cho toàn pipeline. Nếu có nhiều subscription đồng thời, mỗi nguồn có thể tạo công việc trên cùng scheduler dùng chung. Thread cap và queue cap của scheduler vẫn quyết định khả năng nhận task.
+`subscribeOn` does not impose a shared queue limit across the whole pipeline. With many concurrent subscriptions, each source can submit work onto the same shared scheduler. The scheduler's thread cap and queue cap still govern task acceptance.
 
-Khi `publishOn` nhận dữ liệu nhanh hơn downstream xử lý, operator có thể giữ phần tử trong queue nội bộ và điều tiết demand upstream. Nếu nguồn không tuân thủ backpressure hoặc có buffer khác ở trước, dữ liệu vẫn có thể tích tụ ở nơi khác. Cần kiểm tra từng ranh giới thay vì suy ra từ một tham số prefetch.
+When `publishOn` receives data faster than downstream processes it, the operator can hold elements in its internal queue and throttle upstream demand. If the source does not honor backpressure or has another buffer upstream, data can still accumulate elsewhere. Inspect each boundary rather than inferring from a single prefetch parameter.
 
-## 9. Không dùng parallel scheduler cho tác vụ blocking
+## 9. Do not use the parallel scheduler for blocking tasks
 
-`Schedulers.parallel()` có số thread cố định, thường tương ứng năng lực CPU. Nó phù hợp cho các bước tính toán ngắn, không blocking:
+`Schedulers.parallel()` has a fixed thread count, typically matching CPU capacity. It suits short, non-blocking computational steps:
 
 ```java
 Flux<Score> scores = inputs
@@ -212,19 +212,19 @@ Flux<Score> scores = inputs
     .map(this::calculateScore);
 ```
 
-Nếu `calculateScore` thực hiện công việc CPU-bound, việc dùng parallel có thể tận dụng nhiều core. Nhưng nếu bước này gọi JDBC blocking, chờ file hoặc `Thread.sleep`, thread parallel bị giữ trong lúc chờ và các tác vụ khác phải đợi. Với API blocking, chuyển lời gọi sang bounded elastic; với API non-blocking, ưu tiên giữ Publisher bất đồng bộ và không bọc nó thành blocking call.
+If `calculateScore` performs CPU-bound work, using parallel can leverage multiple cores. Yet if this step makes blocking JDBC calls, waits on files, or calls `Thread.sleep`, parallel threads are held while waiting and other tasks must stall. For blocking APIs, move calls onto bounded elastic; for non-blocking APIs, prefer keeping the asynchronous Publisher without wrapping it in a blocking call.
 
-Reactor đánh dấu các thread scheduler dành cho non-blocking work. Một số API blocking của Reactor khi được gọi trên các thread đó có thể ném `IllegalStateException`. Đây là dấu hiệu cấu hình thực thi sai; không nên khắc phục bằng cách tắt kiểm tra mà hãy chuyển công việc blocking sang scheduler phù hợp.
+Reactor marks scheduler threads meant for non-blocking work. Certain blocking Reactor APIs called on those threads may throw `IllegalStateException`. This signals an execution misconfiguration; rather than disabling the check, move blocking work onto the appropriate scheduler.
 
-## 10. Đặt giới hạn ở nhiều tầng
+## 10. Placing limits across multiple layers
 
-Một thiết kế ổn định thường cần giới hạn đồng thời ở cả pipeline và dependency:
+A stable design usually requires limits simultaneously on both the pipeline and dependencies:
 
 ```text
-Nguồn request
+Request source
      |
      v
-Backpressure / giới hạn demand
+Backpressure / demand limit
      |
      v
 flatMap(concurrency = 8)
@@ -236,23 +236,23 @@ boundedElastic(threadCap = 4, queueCap = 100)
 HTTP/DB client (connection pool + pending limit + timeout)
      |
      v
-Dependency bên ngoài
+External dependency
 ```
 
-Ví dụ này chỉ minh họa các tầng kiểm soát, không khẳng định các con số là cấu hình tối ưu. Nếu `flatMap` cho phép tám inner Publisher nhưng scheduler chỉ có bốn thread, một số tác vụ sẽ chờ scheduler. Nếu connection pool chỉ có hai kết nối, một số tác vụ có thể tiếp tục chờ ở pool. Mỗi queue cần có giới hạn và timeout phù hợp.
+This example illustrates control layers rather than claiming these numbers are an optimal configuration. If `flatMap` permits eight inner Publishers while the scheduler only has four threads, some tasks wait on the scheduler. If the connection pool only has two connections, some tasks wait further at the pool. Each queue needs appropriate limits and timeouts.
 
-Khi chọn giá trị, hãy xem xét:
+When choosing values, consider:
 
-- Năng lực thực tế của dependency và giới hạn connection/quota.
-- Thời gian xử lý trung bình và phân vị cao của mỗi tác vụ.
-- Kích thước dữ liệu được giữ trong queue.
-- Số pipeline hoặc request đồng thời cùng dùng scheduler.
-- Độ trễ tối đa nghiệp vụ chấp nhận.
-- Hành vi khi queue đầy: reject, fallback, drop, persist hoặc retry có giới hạn.
+- Actual dependency capacity and connection/quota limits.
+- Average and high-percentile processing duration of each task.
+- Size of data retained in queues.
+- Number of concurrent pipelines or requests sharing the scheduler.
+- Maximum latency acceptable to the business.
+- Behavior when queues are full: reject, fall back, drop, persist, or bounded retry.
 
-## 11. Kiểm thử scheduler khi queue đầy
+## 11. Testing a scheduler when queues are full
 
-Có thể kiểm tra hành vi từ chối của bounded elastic bằng scheduler nhỏ có giới hạn thấp. Dùng `CountDownLatch` để giữ thread đầu tiên đang chạy, đưa một task thứ hai vào queue, rồi thử gửi task thứ ba:
+You can verify bounded elastic's rejection behavior using a small scheduler with low limits. Use a `CountDownLatch` to keep the first thread busy, place a second task into the queue, and then try submitting a third task:
 
 ```java
 Scheduler scheduler = Schedulers.newBoundedElastic(1, 1, "capacity-test");
@@ -271,7 +271,7 @@ try {
     });
 
     assertTrue(started.await(1, TimeUnit.SECONDS));
-    worker.schedule(() -> {}); // chiếm slot queue duy nhất
+    worker.schedule(() -> {}); // occupies the single queue slot
 
     assertThrows(
         RejectedExecutionException.class,
@@ -284,57 +284,57 @@ try {
 }
 ```
 
-Kiểm thử này minh họa tình huống một thread đang bận, queue đã chứa một task và task tiếp theo bị từ chối. Cần chạy với phiên bản Reactor thực tế của dự án vì chi tiết hàng đợi và exception thuộc implementation scheduler. Latch giúp xác định chắc chắn task đầu tiên đã bắt đầu trước khi lấp queue, tránh phụ thuộc vào timing ngẫu nhiên.
+This test illustrates the scenario where one thread is busy, the queue already holds one task, and the next task is rejected. Run it against your project's actual Reactor version because queueing and exception details belong to the scheduler implementation. Latches ensure the first task has started before filling the queue, avoiding accidental timing dependencies.
 
-Ngoài test từ chối task, nên kiểm thử pipeline ở các trạng thái:
+Beyond task-rejection tests, test the pipeline under different states:
 
-- Tải thấp: mọi task được thực thi và không có queue đáng kể.
-- Burst ngắn: queue tăng tạm thời rồi giảm khi consumer theo kịp.
-- Tải kéo dài vượt năng lực: queue chạm giới hạn và chính sách reject/fallback hoạt động.
-- Dependency chậm: thread hoặc connection bị giữ lâu nhưng số công việc đang hoạt động vẫn nằm trong giới hạn.
-- Cancellation: task chờ không còn cần thiết được hủy hoặc bỏ theo khả năng của scheduler và operator.
-- Disposal: scheduler ngừng nhận công việc mới và tài nguyên được giải phóng.
+- Low load: all tasks execute without significant queueing.
+- Short bursts: queues rise temporarily and drain as the consumer catches up.
+- Sustained load exceeding capacity: queues hit limits and reject/fallback policies trigger.
+- Slow dependency: threads or connections are held longer while active work remains bounded.
+- Cancellation: unneeded waiting tasks are cancelled or dropped per scheduler and operator capabilities.
+- Disposal: the scheduler stops accepting new work and resources are released.
 
-Với toán tử thời gian như `delay` hoặc `timeout`, có thể dùng `StepVerifier.withVirtualTime` để kiểm thử thời điểm. Virtual time không thay thế kiểm thử capacity thực vì nó không mô phỏng tốc độ thread, queue hoặc áp lực CPU của scheduler.
+For time-based operators like `delay` or `timeout`, `StepVerifier.withVirtualTime` can test timing. Virtual time does not replace real capacity tests because it does not simulate thread speeds, queues, or scheduler CPU pressure.
 
-## 12. Quan sát tình trạng bão hòa
+## 12. Observing saturation
 
-Nên theo dõi cả năng lực thực thi lẫn dữ liệu đang chờ:
+Monitor both execution capacity and pending data:
 
-1. Số thread đang hoạt động, số thread được tạo và thời gian task chạy.
-2. Số task chờ, thời gian chờ trong queue và số lần scheduler từ chối task.
-3. Tỷ lệ hoàn tất, lỗi, timeout và cancellation.
-4. Queue/prefetch của operator và concurrency của `flatMap`.
-5. Connection pool đang dùng, pending acquire và timeout của client.
-6. Heap, garbage collection và kích thước phần tử đang được giữ.
-7. Độ trễ đầu cuối và chênh lệch giữa tốc độ đến với tốc độ hoàn tất.
+1. Active thread count, created thread count, and task execution time.
+2. Waiting tasks, queue wait time, and scheduler task rejection count.
+3. Completion, error, timeout, and cancellation rates.
+4. Operator queues/prefetch and `flatMap` concurrency.
+5. Active connection pool usage, pending acquires, and client timeouts.
+6. Heap, garbage collection, and size of retained elements.
+7. End-to-end latency and gap between arrival rate and completion rate.
 
-Nếu queue tăng liên tục trong khi throughput không tăng, thêm thread hoặc tăng queue có thể chỉ chuyển điểm nghẽn sang dependency phía sau. Nếu scheduler liên tục reject, cần xem lại concurrency, thời gian blocking, queue cap và khả năng mở rộng của dependency.
+If queues grow continuously while throughput stays flat, adding threads or expanding queues may merely push the bottleneck to a downstream dependency. If the scheduler keeps rejecting tasks, revisit concurrency, blocking duration, queue cap, and dependency scalability.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chạy blocking trên `parallel` | Chiếm thread dành cho công việc CPU/non-blocking | Bọc lời gọi bằng `fromCallable` và dùng bounded elastic |
-| Tăng queue không giới hạn | Độ trễ và heap tăng đến khi hệ thống cạn tài nguyên | Đặt queue cap, timeout và chính sách overflow/reject |
-| Tạo scheduler cho từng request | Tăng số thread/pool và khó quản lý lifecycle | Tái sử dụng scheduler theo nhóm công việc |
-| Nghĩ prefetch là queue cap của scheduler | Đánh giá sai tổng lượng công việc chờ | Đo riêng queue operator và queue scheduler |
-| Dùng retry tức thì khi scheduler reject | Tạo thêm tải trong lúc scheduler đang bão hòa | Trả lỗi quá tải hoặc retry có backoff/jitter và giới hạn |
-| Dùng drop để xử lý mọi lỗi scheduling | Phần tử có thể không bị drop theo demand mà task vẫn bị reject | Xử lý `RejectedExecutionException` ở ranh giới scheduling |
-| Chỉ giới hạn thread, bỏ qua connection pool | Task chạy được nhưng tiếp tục chờ dependency | Đặt giới hạn đồng bộ ở scheduler, concurrency và client pool |
-| Không dispose scheduler tự tạo | Thread và tài nguyên tồn tại sau khi thành phần dừng | Quản lý lifecycle và gọi `dispose()` |
+| Running blocking work on `parallel` | Occupies threads meant for CPU/non-blocking work | Wrap the call with `fromCallable` and use bounded elastic |
+| Increasing queues without bounds | Latency and heap grow until resources exhaust | Set queue caps, timeouts, and overflow/reject policies |
+| Creating a scheduler per request | Increases threads/pools and complicates lifecycle | Reuse schedulers by workload group |
+| Mistaking prefetch for scheduler queue cap | Misjudging total pending work | Measure operator queues and scheduler queues separately |
+| Immediate retries on scheduler rejection | Adds load while the scheduler is saturated | Return overload errors or retry with bounded backoff/jitter |
+| Using drop to handle all scheduling errors | Elements may not drop by demand while tasks still reject | Handle `RejectedExecutionException` at the scheduling boundary |
+| Limiting only threads, ignoring connection pools | Tasks run only to stall waiting on dependencies | Align limits across schedulers, concurrency, and client pools |
+| Not disposing custom schedulers | Threads and resources persist after component shutdown | Manage lifecycle and call `dispose()` |
 
-## 14. Checklist trước khi đưa scheduler vào vận hành
+## 14. Pre-production scheduler checklist
 
-1. Công việc là CPU-bound, non-blocking I/O hay blocking I/O?
-2. Scheduler nào phù hợp và có bao nhiêu thread tối đa?
-3. Queue capacity được cấu hình ở scheduler hay operator nào?
-4. Bao nhiêu pipeline cùng chia sẻ scheduler đó?
-5. `flatMap` concurrency và prefetch có phù hợp với thread cap và dependency không?
-6. Khi queue đầy, ứng dụng trả lỗi, fallback, persist hay retry có giới hạn?
-7. Retry có backoff, jitter và timeout tổng thể không?
-8. Có metric cho task đang chạy, task chờ, rejection và latency không?
-9. Scheduler tự tạo có được dispose khi ứng dụng dừng không?
-10. Kiểm thử có bao phủ burst, saturation, cancellation và disposal không?
+1. Is the work CPU-bound, non-blocking I/O, or blocking I/O?
+2. Which scheduler fits and what is the maximum thread count?
+3. Where is queue capacity configured—on the scheduler or an operator?
+4. How many pipelines share that scheduler?
+5. Do `flatMap` concurrency and prefetch align with the thread cap and dependencies?
+6. When queues are full, does the application return errors, fall back, persist, or use bounded retries?
+7. Do retries include backoff, jitter, and an overall timeout?
+8. Are there metrics for running tasks, queued tasks, rejections, and latency?
+9. Are custom schedulers disposed on application shutdown?
+10. Do tests cover bursts, saturation, cancellation, and disposal?
 
-Giới hạn thread quyết định năng lực thực thi đồng thời; queue capacity quyết định lượng công việc có thể chờ; demand và prefetch điều khiển luồng phần tử giữa các Publisher; còn concurrency giới hạn số tác vụ logic đang hoạt động. Khi tách bạch các giới hạn này, chọn scheduler theo loại công việc và định nghĩa rõ hành vi khi queue đầy, pipeline Reactor có thể phản ứng có kiểm soát trước tải vượt năng lực thay vì tích tụ công việc vô hạn.
+Thread limits determine concurrent execution capacity; queue capacity determines how much work can wait; demand and prefetch regulate element flow across Publishers; and concurrency bounds active logical tasks. Separating these limits, picking schedulers by workload type, and explicitly defining behavior when queues fill up enable Reactor pipelines to respond predictably under overload instead of accumulating unbounded work.

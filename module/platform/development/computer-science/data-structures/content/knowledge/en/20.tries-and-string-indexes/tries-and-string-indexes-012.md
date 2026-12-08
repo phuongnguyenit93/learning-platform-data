@@ -1,41 +1,41 @@
-# So sánh cây hậu tố với mảng hậu tố theo bộ nhớ và phép truy vấn
+# Comparing Suffix Trees and Suffix Arrays by Space and Query Operations
 
-Khi cần tìm một mẫu chuỗi bên trong một văn bản lớn, có hai cấu trúc chỉ mục kinh điển: **cây hậu tố** (*suffix tree*) và **mảng hậu tố** (*suffix array*). Cả hai sắp xếp hoặc tổ chức mọi hậu tố của văn bản để biến nhiều truy vấn tìm chuỗi con thành thao tác trên chỉ mục đã xây dựng trước.
+When searching for a string pattern inside a large text, there are two classic index structures: **suffix trees** and **suffix arrays**. Both sort or organize all suffixes of the text to turn repeated substring queries into operations on a prebuilt index.
 
-Hai cấu trúc có cùng mục tiêu nhưng khác cách biểu diễn. Cây hậu tố là một cây nén, cho phép đi theo các ký tự của mẫu và tìm vùng lá tương ứng. Mảng hậu tố chỉ lưu các vị trí bắt đầu của hậu tố theo thứ tự từ điển; tìm mẫu bằng tìm kiếm nhị phân trên dãy vị trí đó. Mảng hậu tố thường gọn và thân thiện với cache hơn. Cây hậu tố có thể trả lời một số truy vấn trực tiếp và nhanh hơn, nhưng cần nhiều con trỏ, nút và chi phí cấp phát.
+The two structures share the same goal yet differ in representation. A suffix tree is a compressed tree, allowing traversal along pattern characters to reach the corresponding leaf region. A suffix array stores only suffix starting positions in lexicographical order; patterns are searched via binary search on that position sequence. Suffix arrays are usually more compact and cache-friendly. Suffix trees can answer certain queries directly and faster, yet require many pointers, nodes, and allocation overhead.
 
-Bài học thuộc chương **Trie và chỉ mục chuỗi** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; nhấn mạnh bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **so sánh cây hậu tố với mảng hậu tố theo bộ nhớ và phép truy vấn**, gồm cách biểu diễn, xây dựng, tìm mẫu, đếm và liệt kê vị trí xuất hiện, LCP, truy vấn lặp lại, giới hạn cập nhật và lựa chọn theo workload.
+This lesson belongs to the **Tries and String Indexes** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; it emphasizes invariants, operations, and time/space complexity to select suitable structures. This lesson focuses on **comparing suffix trees and suffix arrays by space and query operations**, covering representation, construction, pattern search, counting and listing occurrences, LCP, repeated queries, update limits, and workload-based selection.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt suffix trie, suffix tree nén, suffix array và LCP array.
-- Giải thích vì sao suffix tree có kích thước tuyến tính nhưng vẫn tốn bộ nhớ thực tế lớn.
-- Giải thích mảng hậu tố lưu vị trí bắt đầu của các hậu tố thay vì sao chép toàn bộ hậu tố.
-- So sánh thời gian xây dựng và bộ nhớ của hai cấu trúc.
-- Phân tích tìm mẫu, đếm số lần xuất hiện và liệt kê vị trí xuất hiện.
-- Dùng LCP array để tìm chuỗi con lặp dài nhất và đếm chuỗi con phân biệt.
-- Nhận biết vai trò của sentinel, Unicode và đơn vị ký tự.
-- Chọn cấu trúc theo số lượng truy vấn, loại truy vấn, bộ nhớ và nhu cầu cập nhật.
+- Distinguish suffix tries, compressed suffix trees, suffix arrays, and LCP arrays.
+- Explain why a suffix tree has linear asymptotic size yet still consumes substantial real-world memory.
+- Explain how a suffix array stores suffix starting positions instead of copying entire suffixes.
+- Compare construction time and space of the two structures.
+- Analyze pattern search, occurrence counting, and listing occurrence positions.
+- Use an LCP array to find the longest repeated substring and count distinct substrings.
+- Recognize the role of sentinels, Unicode, and character units.
+- Select a structure based on query volume, query types, memory, and update needs.
 
-## 1. Bài toán chỉ mục chuỗi
+## 1. The String Indexing Problem
 
-Cho văn bản `T` có độ dài `n`. Ta muốn trả lời nhiều truy vấn về một mẫu chuỗi `P` có độ dài `m`:
+Given a text `T` of length `n`, we want to answer many queries about a pattern string `P` of length `m`:
 
-- `P` có xuất hiện trong `T` không?
-- `P` xuất hiện ở những vị trí nào?
-- `P` xuất hiện bao nhiêu lần?
-- Hai hậu tố của `T` có chung tiền tố dài bao nhiêu?
-- Chuỗi con lặp dài nhất trong `T` là gì?
-- Có bao nhiêu chuỗi con khác nhau trong `T`?
+- Does `P` occur in `T`?
+- At which positions does `P` occur?
+- How many times does `P` occur?
+- How long a prefix do two suffixes of `T` share?
+- What is the longest repeated substring in `T`?
+- How many distinct substrings exist in `T`?
 
-Nếu quét trực tiếp văn bản cho từng truy vấn, một lần tìm mẫu đơn giản tốn tối đa `O(nm)` trong cách so khớp ngây thơ. Khi có nhiều truy vấn trên cùng một văn bản, ta có thể trả chi phí xây dựng chỉ mục một lần rồi tái sử dụng.
+If scanning the text directly for each query, a single simple pattern search costs up to `O(nm)` under naive matching. When many queries run against the same text, we can pay the index construction cost once and reuse it.
 
-Gọi `n` là độ dài văn bản, `m` là độ dài mẫu, `k` là số lần mẫu xuất hiện. Hai cấu trúc trong bài đều xây dựng chỉ mục trên tập tất cả hậu tố:
+Let `n` be text length, `m` be pattern length, and `k` be the number of times the pattern occurs. Both structures in this lesson index the set of all suffixes:
 
 ```text
 T = banana
 
-Các hậu tố:
+Suffixes:
 0: banana
 1: anana
 2: nana
@@ -44,90 +44,90 @@ Các hậu tố:
 5: a
 ```
 
-Mỗi hậu tố là một chuỗi bắt đầu tại một vị trí của văn bản và kéo dài đến cuối văn bản.
+Each suffix is a string starting at a position in the text and extending to the end of the text.
 
-## 2. Cây hậu tố (suffix tree)
+## 2. Suffix Tree
 
-Cây hậu tố là một **trie nén của tất cả hậu tố** của văn bản. Trie thông thường tạo một cạnh cho mỗi ký tự; suffix tree gộp các đường đi liên tiếp chỉ có một nhánh thành một cạnh mang nhãn là một đoạn con của văn bản.
+A suffix tree is a **compressed trie of all suffixes** of the text. A regular trie creates one edge per character; a suffix tree merges consecutive single-branch paths into one edge labeled with a slice of the text.
 
-### 2.1. Vì sao cần nén?
+### 2.1. Why Is Compression Needed?
 
-Nếu tạo trie riêng cho mọi hậu tố, số ký tự được lưu có thể là:
+If a separate trie is built for every suffix without compression, the number of stored characters can be:
 
 `n + (n-1) + ... + 1 = n(n+1)/2 = O(n²)`.
 
-Đây là suffix trie chưa nén, có thể cần bộ nhớ bậc hai.
+That is an uncompressed suffix trie, which can require quadratic space.
 
-Suffix tree nén các đường đi một nhánh. Thay vì sao chép chuỗi trên mỗi cạnh, một cạnh thường lưu hai chỉ số `[start, end)` trỏ vào văn bản gốc:
+A suffix tree compresses single-branch paths. Instead of copying strings onto every edge, an edge typically stores two indices `[start, end)` pointing into the original text:
 
 ```text
 edge.label = T[start:end]
 
-Nhãn cạnh được tham chiếu từ văn bản,
-không cần tạo một bản sao chuỗi mới.
+Edge label is referenced from the text,
+no new string copy needs to be created.
 ```
 
-Với văn bản kết thúc bằng một ký hiệu kết thúc duy nhất không xuất hiện ở nơi khác (sentinel), suffix tree có số nút và cạnh `O(n)`. Có `n+1` lá nếu tính cả hậu tố bắt đầu tại sentinel; số nút trong cũng bị chặn tuyến tính.
+With the text ending in a unique terminator symbol appearing nowhere else (sentinel), the suffix tree has `O(n)` nodes and edges. There are `n+1` leaves if counting the suffix starting at the sentinel; internal nodes are also linearly bounded.
 
-### 2.2. Vai trò của sentinel
+### 2.2. Role of the Sentinel
 
-Một hậu tố có thể là tiền tố của hậu tố khác. Ví dụ trong văn bản `banana`, hậu tố `ana` là tiền tố của `anana`. Thêm một sentinel duy nhất như `$` vào cuối văn bản:
+One suffix can be a prefix of another suffix. For instance, in text `banana`, suffix `ana` is a prefix of `anana`. Appending a unique sentinel like `$` at the end of the text:
 
 `banana$`
 
-giúp mọi hậu tố kết thúc bằng ký hiệu riêng và mỗi hậu tố tương ứng với một lá riêng trong suffix tree.
+ensures every suffix ends with a unique symbol and corresponds to its own distinct leaf in the suffix tree.
 
-Sentinel phải:
+The sentinel must:
 
-- Không xuất hiện trong dữ liệu gốc.
-- Có thứ tự nhất quán với bảng chữ cái mà thuật toán dùng.
-- Được loại khỏi kết quả khi báo vị trí hoặc chuỗi con của văn bản ban đầu.
+- Not appear in the original data.
+- Have a consistent ordering with the alphabet used by the algorithm.
+- Be excluded from results when reporting positions or substrings of the original text.
 
-Nếu bảng chữ cái cho phép mọi giá trị byte hoặc mọi code point, cần biểu diễn sentinel bằng một giá trị ngoài miền dữ liệu, hoặc chuyển ký tự thành số nguyên và dành riêng một mã kết thúc.
+If the alphabet permits all byte values or all code points, represent the sentinel as an out-of-range value, or convert characters to integers and reserve a dedicated terminator code.
 
-### 2.3. Tìm mẫu trong suffix tree
+### 2.3. Searching for a Pattern in a Suffix Tree
 
-Để tìm mẫu `P`:
+To search for pattern `P`:
 
-1. Bắt đầu ở gốc.
-2. Chọn cạnh bắt đầu bằng ký tự tiếp theo của `P`.
-3. So sánh các ký tự của `P` với nhãn cạnh.
-4. Nếu có ký tự không khớp hoặc thiếu cạnh, mẫu không xuất hiện.
-5. Nếu đọc hết `P`, mẫu xuất hiện; vị trí bắt đầu của các lần xuất hiện nằm ở các lá trong cây con của vị trí khớp.
+1. Start at the root.
+2. Select the edge starting with the next character of `P`.
+3. Compare characters of `P` against the edge label.
+4. If a character mismatches or no edge exists, the pattern does not occur.
+5. If all of `P` is read, the pattern occurs; starting positions of occurrences lie at the leaves in the subtree of the match point.
 
-Mẫu có thể kết thúc **giữa nhãn cạnh**. Không cần mẫu kết thúc đúng tại một nút. Nếu toàn bộ mẫu khớp với một phần đầu của nhãn cạnh, mọi lá bên dưới cạnh đó đều đại diện cho hậu tố bắt đầu bằng mẫu.
+A pattern can end **in the middle of an edge label**. The pattern does not have to end exactly at a node. If the entire pattern matches a leading portion of an edge label, every leaf below that edge represents a suffix starting with the pattern.
 
-Ví dụ:
+Example:
 
 ```text
-Mẫu P = "ana"
+Pattern P = "ana"
 
-Đi từ root theo các cạnh có nhãn khớp:
+Walk from root along edges with matching labels:
     "a" -> "na..."
 
-Khi đã đọc hết "ana", các hậu tố thuộc vùng này
-đều có tiền tố "ana".
+Once "ana" has been read, all suffixes in this region
+have prefix "ana".
 ```
 
-### 2.4. Chi phí truy vấn
+### 2.4. Query Cost
 
-Nếu tra cạnh ở mỗi nút có chi phí `O(1)` trung bình (ví dụ dictionary theo ký tự), tìm một mẫu độ dài `m` tốn `O(m)` thời gian. Nếu danh sách cạnh được lưu có thứ tự và phải tìm nhánh bằng tìm kiếm nhị phân, chi phí chọn cạnh phụ thuộc bậc nút, thường có thêm hệ số `O(log σ)` với bảng chữ cái kích thước `σ`.
+If edge lookup at each node takes `O(1)` average time (e.g., character-keyed dictionary), searching for a pattern of length `m` takes `O(m)` time. If edge lists are stored sorted and branches are found via binary search, edge selection depends on node degree, typically adding a factor of `O(log σ)` for alphabet size `σ`.
 
-Sau khi tìm được vị trí khớp:
+After reaching the match point:
 
-- Chỉ kiểm tra tồn tại: `O(m)`.
-- Đếm số lần xuất hiện: `O(m)` nếu mỗi nút duy trì sẵn số lá trong cây con; nếu không, phải duyệt các lá hoặc tính số lá.
-- Liệt kê `k` vị trí: `O(m+k)` nếu duyệt cây con và xuất mỗi lá một lần.
+- Existence check only: `O(m)`.
+- Count occurrences: `O(m)` if each node maintains the leaf count in its subtree; otherwise leaves must be traversed or counted.
+- List `k` positions: `O(m+k)` by traversing the subtree and emitting each leaf once.
 
-Các chi phí trên giả định cấu trúc nút đã được xây dựng và các cạnh dùng chỉ số vào văn bản thay vì sao chép chuỗi nhãn.
+These costs assume the node structure is already built and edges use indices into the text rather than copying label strings.
 
-## 3. Mảng hậu tố (suffix array)
+## 3. Suffix Array
 
-Mảng hậu tố lưu các vị trí bắt đầu của mọi hậu tố, được sắp xếp theo thứ tự từ điển. Nó không lưu bản sao của từng hậu tố.
+A suffix array stores starting positions of all suffixes, sorted in lexicographical order. It does not store copies of each suffix.
 
-Với `T = banana`, các hậu tố theo thứ tự từ điển:
+For `T = banana`, suffixes in lexicographical order:
 
-| Hạng | Vị trí bắt đầu | Hậu tố |
+| Rank | Start position | Suffix |
 | ---: | ---: | --- |
 | 0 | 5 | `a` |
 | 1 | 3 | `ana` |
@@ -136,54 +136,54 @@ Với `T = banana`, các hậu tố theo thứ tự từ điển:
 | 4 | 4 | `na` |
 | 5 | 2 | `nana` |
 
-Vì vậy:
+Thus:
 
 `SA = [5, 3, 1, 0, 4, 2]`
 
-### 3.1. Bất biến thứ tự
+### 3.1. Ordering Invariant
 
-Với `SA[i]` là vị trí bắt đầu của hậu tố ở hạng `i`, dãy phải thỏa:
+With `SA[i]` being the start position of the suffix at rank `i`, the sequence must satisfy:
 
 `T[SA[0]:] < T[SA[1]:] < ... < T[SA[n-1]:]`
 
-theo thứ tự từ điển.
+in lexicographical order.
 
-Điểm quan trọng: mỗi phần tử của SA chỉ là một **chỉ số nguyên**. Khi so sánh hoặc truy vấn, ta truy cập văn bản gốc từ vị trí đó.
+Key point: each element of SA is just an **integer index**. When comparing or querying, we access the original text starting from that position.
 
-### 3.2. Tìm mẫu bằng tìm kiếm nhị phân
+### 3.2. Pattern Search via Binary Search
 
-Các hậu tố bắt đầu bằng cùng mẫu `P` nằm liên tiếp trong suffix array. Lý do là thứ tự từ điển nhóm mọi chuỗi có cùng tiền tố vào một khoảng liên tục.
+Suffixes starting with the same pattern `P` sit contiguously in the suffix array. The reason is that lexicographical order groups all strings sharing a prefix into a contiguous interval.
 
-Ta tìm:
+We find:
 
-- `left`: vị trí đầu tiên mà hậu tố không nhỏ hơn `P` theo phép so sánh tiền tố.
-- `right`: vị trí đầu tiên mà hậu tố lớn hơn vùng bắt đầu bằng `P`.
+- `left`: first position whose suffix is not less than `P` under prefix comparison.
+- `right`: first position whose suffix is greater than the region starting with `P`.
 
-Các lần xuất hiện nằm trong đoạn `SA[left:right]`.
+Occurrences lie in the slice `SA[left:right]`.
 
-Vì tìm hai biên bằng binary search, số bước là `O(log n)`. Mỗi phép so sánh hậu tố với mẫu có thể cần đọc tối đa `m` ký tự, nên cách tìm kiếm cơ bản tốn:
+Since both bounds are found via binary search, there are `O(log n)` steps. Each suffix-to-pattern comparison may read up to `m` characters, so basic search costs:
 
 `O(m log n)`.
 
-Đếm số lần xuất hiện chỉ cần lấy:
+Counting occurrences simply takes:
 
 `k = right - left`.
 
-Liệt kê vị trí xuất hiện cần xuất các giá trị trong `SA[left:right]`, thêm `O(k)` thời gian. Các vị trí này đang theo thứ tự từ điển của hậu tố, không phải thứ tự tăng theo vị trí trong văn bản; nếu cần sắp theo văn bản, phải sắp thêm `k` vị trí.
+Listing occurrence positions emits values in `SA[left:right]`, taking an extra `O(k)` time. These positions are ordered lexicographically by suffix, not ascending by position in the text; if text order is required, sort the `k` positions additionally.
 
-### 3.3. LCP array
+### 3.3. LCP Array
 
-**LCP** (*Longest Common Prefix*) là độ dài tiền tố chung dài nhất của hai chuỗi.
+**LCP** (*Longest Common Prefix*) is the length of the longest common prefix of two strings.
 
-LCP array thường được định nghĩa:
+The LCP array is typically defined as:
 
 `LCP[i] = LCP(T[SA[i-1]:], T[SA[i]:])`
 
-với `LCP[0] = 0`.
+with `LCP[0] = 0`.
 
-Ví dụ:
+Example:
 
-| `i` | `SA[i]` | Hậu tố | `LCP[i]` với hậu tố trước |
+| `i` | `SA[i]` | Suffix | `LCP[i]` with previous suffix |
 | ---: | ---: | --- | ---: |
 | 0 | 5 | `a` | 0 |
 | 1 | 3 | `ana` | 1 |
@@ -194,184 +194,184 @@ Ví dụ:
 
 `LCP = [0, 1, 3, 0, 0, 2]`.
 
-LCP array bổ sung thông tin về mức độ giống nhau giữa các hậu tố kề nhau. Nó giúp trả lời các bài toán chuỗi con lặp và có thể tăng tốc tìm kiếm mẫu khi kết hợp với kỹ thuật LCP-aware binary search.
+The LCP array adds information about how similar adjacent suffixes are. It answers repeated-substring problems and can speed up pattern search when paired with LCP-aware binary search.
 
-### 3.4. Tìm kiếm có dùng LCP
+### 3.4. Search Using LCP
 
-Binary search cơ bản có thể so sánh lại nhiều ký tự đầu của mẫu ở mỗi bước. Một cách triển khai nâng cao lưu số ký tự đã khớp giữa mẫu và hai hậu tố ở biên tìm kiếm; LCP giữa các hậu tố giúp suy ra một phần so sánh ở điểm giữa.
+Basic binary search may re-compare many leading pattern characters at each step. An enhanced implementation tracks how many characters already matched between the pattern and the two boundary suffixes; LCP between suffixes helps deduce part of the comparison at the midpoint.
 
-Với cách tìm kiếm LCP-aware thích hợp, số ký tự phải kiểm tra có thể giảm xuống mức `O(m + log n)` cho một truy vấn, thay vì lặp lại tối đa `m` ký tự ở mỗi bước. Cần cài đặt đúng việc duy trì LCP tại hai biên; chỉ có một LCP array nhưng vẫn dùng binary search ngây thơ thì không tự động đạt cận này.
+With proper LCP-aware search, inspected characters can drop to `O(m + log n)` per query, instead of repeating up to `m` characters at each step. LCP maintenance at both bounds must be implemented properly; merely having an LCP array while still running naive binary search does not automatically achieve this bound.
 
-LCP array cũng có thể kết hợp với RMQ (*Range Minimum Query*) để lấy LCP của hai hậu tố bất kỳ sau tiền xử lý. Nếu `rank[i]` là hạng của hậu tố bắt đầu tại `i`, thì LCP giữa hai hậu tố là giá trị nhỏ nhất trong một đoạn LCP array nằm giữa hai hạng đó.
+The LCP array can also pair with RMQ (*Range Minimum Query*) to obtain the LCP of any two suffixes after preprocessing. If `rank[i]` is the rank of the suffix starting at `i`, the LCP between two suffixes is the minimum over the LCP array segment between those two ranks.
 
-## 4. Xây dựng hai cấu trúc
+## 4. Constructing the Two Structures
 
-Gọi `n` là độ dài văn bản (chưa tính sentinel).
+Let `n` be text length (excluding sentinel).
 
-| Chỉ mục | Cách xây dựng thường gặp | Thời gian xây dựng | Bộ nhớ chỉ mục |
+| Index | Common Construction | Construction Time | Index Space |
 | --- | --- | --- | --- |
-| Suffix tree | Ukkonen hoặc thuật toán tuyến tính tương đương | `O(n)` với bảng chữ cái nguyên và cấu trúc chuyển cạnh phù hợp | `O(n)` từ máy |
-| Suffix array | Prefix doubling, SA-IS hoặc thuật toán sắp xếp hậu tố khác | Prefix doubling `O(n log n)` với radix/counting sort; `O(n log² n)` với comparison sort; SA-IS `O(n)` cho alphabet nguyên | `O(n)` số nguyên |
-| LCP array | Kasai sau khi có SA | `O(n)` | `O(n)` số nguyên |
+| Suffix tree | Ukkonen's or equivalent linear algorithm | `O(n)` with integer alphabet and suitable transition structure | `O(n)` machine words |
+| Suffix array | Prefix doubling, SA-IS, or other suffix sorting algorithm | Prefix doubling `O(n log n)` with radix/counting sort; `O(n log² n)` with comparison sort; SA-IS `O(n)` for integer alphabet | `O(n)` integers |
+| LCP array | Kasai after building SA | `O(n)` | `O(n)` integers |
 
-Các cận tuyến tính phụ thuộc giả định về bảng chữ cái và cách biểu diễn chuyển cạnh. Nếu mỗi nút suffix tree dùng dictionary tổng quát, chi phí băm và cấp phát thực tế vẫn đáng kể.
+Linear bounds depend on assumptions about the alphabet and transition lookup representation. If each suffix tree node uses a general-purpose dictionary, practical hashing and allocation costs remain substantial.
 
-### 4.1. Prefix doubling cho suffix array
+### 4.1. Prefix Doubling for Suffix Arrays
 
-Ý tưởng là sắp các hậu tố theo tiền tố có độ dài tăng gấp đôi:
+The idea is to sort suffixes by prefixes of doubling length:
 
-1. Ban đầu, xếp hạng mỗi vị trí theo ký tự đầu tiên.
-2. Ở vòng có độ dài `k`, sắp theo cặp hạng `(rank[i], rank[i+k])`.
-3. Gán hạng mới cho các cặp khác nhau.
-4. Tăng `k` gấp đôi cho đến khi mọi hậu tố có hạng riêng.
+1. Initially, rank each position by its first character.
+2. In round of length `k`, sort by rank pairs `(rank[i], rank[i+k])`.
+3. Assign new ranks to distinct pairs.
+4. Double `k` until all suffixes have distinct ranks.
 
-Nếu sắp cặp bằng comparison sort, mỗi vòng tốn `O(n log n)` và có `O(log n)` vòng, cho tổng `O(n log² n)`. Nếu dùng radix/counting sort cho các khóa nguyên, mỗi vòng có thể đạt `O(n)`, tổng `O(n log n)`.
+If pairs are sorted via comparison sort, each round takes `O(n log n)` over `O(log n)` rounds, totaling `O(n log² n)`. Using radix/counting sort on integer keys brings each round to `O(n)`, totaling `O(n log n)`.
 
-### 4.2. Kasai xây dựng LCP
+### 4.2. Kasai's Algorithm for LCP
 
-Sau khi có SA, Kasai xây dựng LCP trong `O(n)`:
+Once SA is available, Kasai builds LCP in `O(n)`:
 
-- Tạo `rank[position]` là hạng của hậu tố bắt đầu tại vị trí đó.
-- Duyệt vị trí văn bản từ trái sang phải.
-- So sánh hậu tố hiện tại với hậu tố đứng ngay trước nó trong SA.
-- Tận dụng việc LCP ở vị trí kế tiếp giảm nhiều nhất một ký tự sau khi bỏ ký tự đầu.
+- Create `rank[position]` as the rank of the suffix starting at that position.
+- Iterate text positions from left to right.
+- Compare the current suffix with the suffix immediately preceding it in SA.
+- Exploit the fact that LCP at the next position drops by at most one character after stripping the first character.
 
-Thuật toán không so sánh lại từ đầu mọi cặp hậu tố; biến `h` được giữ lại giữa các vòng nên tổng số lần tăng/giảm `h` là tuyến tính.
+The algorithm does not restart comparisons from zero for every pair; variable `h` is preserved across iterations so total increments/decrements of `h` are linear.
 
-## 5. Bộ nhớ: vì sao suffix array thường gọn hơn?
+## 5. Space: Why Are Suffix Arrays Usually More Compact?
 
-Cả suffix tree nén và suffix array đều có kích thước tiệm cận `O(n)`, nhưng số byte thực tế khác nhau đáng kể.
+Both compressed suffix trees and suffix arrays have `O(n)` asymptotic size, yet actual byte counts differ markedly.
 
-### 5.1. Bộ nhớ của suffix tree
+### 5.1. Memory of a Suffix Tree
 
-Một suffix tree thường cần:
+A suffix tree typically requires:
 
-- Một nút lá cho mỗi hậu tố.
-- Các nút trong để phân nhánh.
-- Danh sách hoặc map cạnh ở mỗi nút.
-- Con trỏ đến cha/con hoặc cấu trúc liên kết tương đương.
-- Hai chỉ số `start/end` cho mỗi nhãn cạnh nếu nhãn tham chiếu văn bản.
-- Metadata như số lá trong cây con, suffix link hoặc các trường hỗ trợ truy vấn tùy biến thể.
+- One leaf node per suffix.
+- Internal nodes for branching.
+- Edge list or map at each node.
+- Pointers to parent/children or equivalent link structure.
+- Two indices `start/end` per edge label when labels reference the text.
+- Metadata such as subtree leaf count, suffix links, or query-helper fields depending on the variant.
 
-Số nút/cạnh là `O(n)`, nhưng mỗi nút có nhiều trường và con trỏ. Với triển khai dùng đối tượng cấp phát riêng, overhead allocator, alignment và hash map có thể lớn hơn đáng kể so với kích thước ký tự gốc.
+Nodes and edges number `O(n)`, yet each node carries multiple fields and pointers. In implementations using individually allocated objects, allocator overhead, alignment, and hash maps can vastly exceed the raw source character size.
 
-Không nên sao chép toàn bộ nhãn cạnh thành chuỗi độc lập: cách làm đó có thể làm mất lợi thế tuyến tính và tiêu tốn bộ nhớ bậc hai. Nên lưu nhãn bằng đoạn `[start,end)` của văn bản.
+Do not copy full edge labels into standalone strings: that can defeat the linear space bound and consume quadratic memory. Store labels as `[start, end)` slices of the text.
 
-### 5.2. Bộ nhớ của suffix array
+### 5.2. Memory of a Suffix Array
 
-Suffix array cơ bản cần `n` số nguyên chỉ vị trí bắt đầu. Nếu dùng chỉ số 32-bit khi `n` nằm trong miền biểu diễn, riêng SA chiếm xấp xỉ `4n` byte. Nếu chỉ số 64-bit, xấp xỉ `8n` byte.
+A basic suffix array needs `n` integers for starting positions. Using 32-bit indices when `n` fits within range, SA alone occupies roughly `4n` bytes. With 64-bit indices, roughly `8n` bytes.
 
-Nếu lưu thêm LCP array cùng độ rộng chỉ số:
+If also storing an LCP array of the same index width:
 
-- SA: khoảng `4n` byte với số nguyên 32-bit.
-- LCP: khoảng `4n` byte.
-- Tổng hai mảng: khoảng `8n` byte, chưa tính văn bản và cấu trúc phụ.
+- SA: about `4n` bytes with 32-bit integers.
+- LCP: about `4n` bytes.
+- Combined two arrays: about `8n` bytes, excluding the text and auxiliary structures.
 
-Đây là ước lượng cho mảng số nguyên đóng gói liên tục như typed array hoặc vector trong ngôn ngữ hệ thống. Một `list[int]` của Python có overhead con trỏ và đối tượng số nguyên lớn hơn nhiều.
+These estimates assume packed contiguous integer arrays such as typed arrays or vectors in systems languages. A Python `list[int]` has much larger pointer and integer-object overhead.
 
-### 5.3. Bảng so sánh bộ nhớ
+### 5.3. Memory Comparison Table
 
-| Thành phần | Suffix tree nén | Suffix array |
+| Component | Compressed Suffix Tree | Suffix Array |
 | --- | --- | --- |
-| Đại diện mỗi hậu tố | Lá trong cây | Một số nguyên trong SA |
-| Nhãn cạnh | Tham chiếu đoạn văn bản | Không có nhãn cạnh |
-| Liên kết cấu trúc | Nhiều con trỏ/map con | Hai mảng liên tục là đủ cho SA + LCP |
-| Số nút/giá trị | `O(n)` nhưng hằng số lớn | `O(n)` số nguyên |
-| Metadata truy vấn | Có thể lưu số lá, suffix link, depth | Có thể thêm LCP, RMQ, rank |
-| Locality | Thường phân tán do nút và con trỏ | Tốt hơn nhờ mảng liên tục |
-| Overhead cấp phát | Thường cao | Thường thấp |
+| Representation per suffix | Leaf in tree | One integer in SA |
+| Edge label | Slice reference into text | No edge labels |
+| Structural links | Many pointers/child maps | Two contiguous arrays suffice for SA + LCP |
+| Node/value count | `O(n)` with large constant factor | `O(n)` integers |
+| Query metadata | Can store leaf count, suffix link, depth | Can add LCP, RMQ, rank |
+| Locality | Often scattered due to nodes and pointers | Better due to contiguous arrays |
+| Allocation overhead | Typically high | Typically low |
 
-### 5.4. Ví dụ ước lượng
+### 5.4. Estimation Example
 
-Giả sử văn bản có `n = 1.000.000` đơn vị và dùng chỉ số 32-bit:
+Suppose a text has `n = 1,000,000` units and uses 32-bit indices:
 
-| Thành phần | Kích thước gần đúng |
+| Component | Approximate Size |
 | --- | ---: |
 | Suffix array | 4 MB |
 | LCP array | 4 MB |
 | SA + LCP | 8 MB |
 
-Con số này chưa gồm văn bản gốc, rank tạm thời khi xây dựng, RMQ hoặc vùng nhớ của chương trình. Suffix tree cũng chỉ cần `O(n)` từ máy, nhưng nhiều con trỏ và đối tượng cho mỗi nút khiến số byte thực tế phụ thuộc mạnh vào triển khai và thường lớn hơn nhiều.
+These figures exclude the original text, temporary ranks during construction, RMQ, or program memory. A suffix tree also requires `O(n)` machine words, yet many pointers and per-node objects make actual byte usage heavily implementation-dependent and usually much larger.
 
-Đây là lý do suffix array thường được ưu tiên khi văn bản lớn và giới hạn RAM chặt.
+This is why suffix arrays are typically preferred when texts are huge and RAM budgets are tight.
 
-## 6. So sánh truy vấn chính
+## 6. Comparing Core Queries
 
-Gọi:
+Let:
 
-- `n`: độ dài văn bản.
-- `m`: độ dài mẫu.
-- `k`: số lần xuất hiện của mẫu.
-- `σ`: kích thước bảng chữ cái.
+- `n`: text length.
+- `m`: pattern length.
+- `k`: number of pattern occurrences.
+- `σ`: alphabet size.
 
-Bảng dưới giả định suffix tree có cấu trúc tra cạnh hiệu quả; suffix array dùng binary search cơ bản trừ khi ghi rõ LCP-aware.
+The table below assumes the suffix tree has an efficient edge lookup structure; the suffix array uses basic binary search unless LCP-aware is stated.
 
-| Truy vấn | Suffix tree | Suffix array |
+| Query | Suffix Tree | Suffix Array |
 | --- | --- | --- |
-| Kiểm tra mẫu có xuất hiện | `O(m)` với tra cạnh `O(1)` | `O(m log n)` cơ bản; có thể `O(m+log n)` với LCP-aware |
-| Đếm số lần xuất hiện | `O(m)` nếu lưu số lá mỗi cây con | `O(m log n)` cơ bản qua hai biên; lấy độ rộng khoảng |
-| Liệt kê `k` vị trí | `O(m+k)` | `O(m log n+k)` cơ bản |
-| Chuỗi con lặp dài nhất | Duyệt nút trong, theo độ sâu | `O(n)` từ max LCP |
-| Đếm chuỗi con phân biệt | Có thể suy ra từ độ dài đường đi/nhãn cạnh | `O(n)` từ SA + LCP |
-| LCP của hai hậu tố bất kỳ | LCA trong suffix tree sau tiền xử lý | RMQ trên LCP array sau tiền xử lý |
+| Check pattern existence | `O(m)` with `O(1)` edge lookup | `O(m log n)` basic; `O(m + log n)` possible with LCP-aware |
+| Count occurrences | `O(m)` if storing leaf count per subtree | `O(m log n)` basic via two bounds; take interval width |
+| List `k` positions | `O(m+k)` | `O(m log n+k)` basic |
+| Longest repeated substring | Traverse internal nodes by depth | `O(n)` from max LCP |
+| Count distinct substrings | Derivable from path/edge label lengths | `O(n)` from SA + LCP |
+| LCP of two arbitrary suffixes | LCA in suffix tree after preprocessing | RMQ on LCP array after preprocessing |
 
-Không có một cột thắng tuyệt đối. Suffix tree có lợi khi cần nhiều loại truy vấn dựa trên cây con và có thể trả lời bằng cách đi theo mẫu. Suffix array có lợi khi muốn lưu chỉ mục nhỏ, quét tuần tự hoặc dùng LCP/RMQ cho truy vấn chuyên biệt.
+Neither column wins unconditionally. Suffix trees shine when many subtree-based queries are needed and can be answered by walking the pattern. Suffix arrays shine when keeping the index small, scanning sequentially, or using LCP/RMQ for specialized queries.
 
-### 6.1. Tồn tại và đếm số lần xuất hiện
+### 6.1. Existence and Occurrence Counting
 
-Với suffix tree, sau khi tìm vị trí khớp của `P`, nếu cây con có `k` lá thì `P` xuất hiện `k` lần. Nếu lưu số lá ở mỗi nút, đếm chỉ cần đọc số đó.
+In a suffix tree, after finding the match point of `P`, if the subtree has `k` leaves, then `P` occurs `k` times. If leaf counts are stored at each node, counting just reads that number.
 
-Với suffix array, tất cả hậu tố bắt đầu bằng `P` nằm trong khoảng `[left,right)`. Số lần xuất hiện là:
+In a suffix array, all suffixes starting with `P` lie in the interval `[left, right)`. Occurrence count is:
 
 `k = right - left`.
 
-SA vì thế trả lời truy vấn đếm rất thuận tiện sau khi tìm hai biên.
+SA therefore answers counting queries very conveniently once the two bounds are found.
 
-### 6.2. Liệt kê vị trí xuất hiện
+### 6.2. Listing Occurrence Positions
 
-Suffix tree duyệt các lá dưới vị trí khớp và lấy chỉ số bắt đầu của mỗi hậu tố. Nếu có `k` lần xuất hiện, chi phí xuất kết quả là `O(k)`.
+A suffix tree visits leaves under the match point and reads each suffix's start index. For `k` occurrences, output cost is `O(k)`.
 
-Suffix array lấy các chỉ số `SA[left:right]`. Chúng được sắp theo thứ tự từ điển của hậu tố, không theo vị trí xuất hiện trong văn bản. Nếu cần danh sách vị trí tăng dần, cần sắp `k` chỉ số, tốn `O(k log k)`.
+A suffix array extracts indices `SA[left:right]`. They are ordered lexicographically by suffix, not by ascending position in the text. If an ascending list of positions is required, sorting `k` indices takes `O(k log k)`.
 
-### 6.3. Chuỗi con lặp dài nhất
+### 6.3. Longest Repeated Substring
 
-Hai hậu tố kề nhau trong SA có LCP lớn nhất sẽ cho một chuỗi con lặp dài nhất:
+Two adjacent suffixes in SA with the largest LCP yield a longest repeated substring:
 
 `longest_repeated_length = max(LCP)`.
 
-Với `banana`, `max(LCP)=3`; một chuỗi con lặp dài nhất là `ana`.
+For `banana`, `max(LCP)=3`; one longest repeated substring is `ana`.
 
-Trong suffix tree, chuỗi con lặp tương ứng với đường từ gốc đến một nút trong có ít nhất hai lá bên dưới. Độ sâu theo ký tự của nút trong sâu nhất cho độ dài chuỗi con lặp dài nhất.
+In a suffix tree, a repeated substring corresponds to a path from the root to an internal node with at least two leaves beneath it. The character depth of the deepest such internal node gives the length of the longest repeated substring.
 
-### 6.4. Đếm chuỗi con phân biệt
+### 6.4. Counting Distinct Substrings
 
-Văn bản độ dài `n` có tổng cộng `n(n+1)/2` chuỗi con không rỗng nếu tính cả các lần lặp theo vị trí.
+A text of length `n` has `n(n+1)/2` total non-empty substrings when counting positional repeats.
 
-Với suffix array và LCP, số chuỗi con phân biệt là:
+With a suffix array and LCP, the number of distinct substrings is:
 
 ```text
 distinct_substrings
     = n(n+1)/2 - sum(LCP[i], i=0..n-1)
 ```
 
-Mỗi hậu tố đóng góp các tiền tố không rỗng. Những tiền tố đã xuất hiện ở hậu tố đứng trước được đếm trong LCP, nên trừ tổng LCP sẽ loại các bản sao.
+Each suffix contributes its non-empty prefixes. Prefixes already present in the preceding suffix are counted in LCP, so subtracting the LCP sum removes duplicates.
 
-Với `banana`, `n=6` và tổng LCP là `6`:
+For `banana`, `n=6` and the LCP sum is `6`:
 
-`6*7/2 - 6 = 15` chuỗi con phân biệt.
+`6*7/2 - 6 = 15` distinct substrings.
 
-## 7. Cài đặt suffix array và LCP bằng Python
+## 7. Python Implementation of Suffix Array and LCP
 
-Đoạn mã sau dùng **prefix doubling với comparison sort** để minh họa. Nó không phải thuật toán xây dựng nhanh nhất: độ phức tạp là `O(n log² n)`. Trong ứng dụng lớn, nên dùng SA-IS, radix/counting sort hoặc thư viện đã được tối ưu.
+The code below uses **prefix doubling with comparison sort** for illustration. It is not the fastest construction algorithm: its complexity is `O(n log² n)`. In large applications, use SA-IS, radix/counting sort, or an optimized library.
 
-### 7.1. Xây dựng suffix array
+### 7.1. Building the Suffix Array
 
-Ý tưởng là sắp các hậu tố theo tiền tố có độ dài tăng gấp đôi:
+The idea is to sort suffixes by prefixes of doubling length:
 
-1. Ban đầu, xếp hạng mỗi vị trí theo ký tự đầu tiên.
-2. Ở vòng có độ dài `k`, sắp theo cặp hạng `(rank[i], rank[i+k])`.
-3. Gán hạng mới cho các cặp khác nhau.
-4. Tăng `k` gấp đôi cho đến khi mọi hậu tố có hạng riêng.
+1. Initially, rank each position by its first character.
+2. In round of length `k`, sort by rank pairs `(rank[i], rank[i+k])`.
+3. Assign new ranks to distinct pairs.
+4. Double `k` until all suffixes have distinct ranks.
 
 ```python
 def build_suffix_array(text: str) -> list[int]:
@@ -415,9 +415,9 @@ def build_suffix_array(text: str) -> list[int]:
     return sa
 ```
 
-Thuật toán không tạo chuỗi con `text[i:]` cho từng hậu tố, nên tránh việc sao chép tổng cộng `O(n²)` ký tự. Nó chỉ sắp các cặp hạng nguyên.
+The algorithm never creates substrings `text[i:]` for each suffix, avoiding copying `O(n²)` total characters. It sorts only integer rank pairs.
 
-### 7.2. Xây dựng LCP bằng Kasai
+### 7.2. Building LCP with Kasai
 
 ```python
 def build_lcp(text: str, sa: list[int]) -> list[int]:
@@ -453,15 +453,15 @@ def build_lcp(text: str, sa: list[int]) -> list[int]:
     return lcp
 ```
 
-Quy ước của hàm là `lcp[i]` so sánh hậu tố ở `sa[i]` với hậu tố ngay trước nó ở `sa[i-1]`; `lcp[0]=0`.
+The function's convention is `lcp[i]` comparing the suffix at `sa[i]` with the suffix immediately before it at `sa[i-1]`; `lcp[0]=0`.
 
-### 7.3. Tìm khoảng hậu tố bắt đầu bằng mẫu
+### 7.3. Finding the Suffix Interval Starting with a Pattern
 
-Hàm so sánh trả về:
+The comparison function returns:
 
-- `-1` nếu hậu tố nhỏ hơn mẫu theo thứ tự tiền tố.
-- `0` nếu hậu tố bắt đầu bằng toàn bộ mẫu.
-- `1` nếu hậu tố lớn hơn mẫu.
+- `-1` if the suffix is smaller than the pattern in prefix order.
+- `0` if the suffix starts with the entire pattern.
+- `1` if the suffix is greater than the pattern.
 
 ```python
 def compare_suffix_to_pattern(
@@ -481,8 +481,8 @@ def compare_suffix_to_pattern(
         offset += 1
 
     if offset == len(pattern):
-        return 0  # Mẫu là tiền tố của hậu tố.
-    return -1  # Hậu tố kết thúc trước khi khớp hết mẫu.
+        return 0  # Pattern is a prefix of the suffix.
+    return -1  # Suffix ends before matching the full pattern.
 
 
 def suffix_interval(
@@ -492,7 +492,7 @@ def suffix_interval(
 ) -> tuple[int, int]:
     n = len(sa)
 
-    # Biên trái: phần tử đầu tiên có compare >= 0.
+    # Left bound: first element with compare >= 0.
     low, high = 0, n
     while low < high:
         mid = (low + high) // 2
@@ -502,7 +502,7 @@ def suffix_interval(
             high = mid
     left = low
 
-    # Biên phải: phần tử đầu tiên có compare > 0.
+    # Right bound: first element with compare > 0.
     low, high = left, n
     while low < high:
         mid = (low + high) // 2
@@ -515,7 +515,7 @@ def suffix_interval(
     return left, right
 ```
 
-### 7.4. Kiểm tra ví dụ
+### 7.4. Testing the Example
 
 ```python
 text = "banana"
@@ -541,145 +541,145 @@ distinct_count = len(text) * (len(text) + 1) // 2 - sum(lcp)
 assert distinct_count == 15
 ```
 
-Hàm tìm kiếm ở đây là binary search cơ bản, nên chi phí so sánh ký tự là `O(m log n)` trong trường hợp xấu nhất. Nó minh họa cách lấy khoảng xuất hiện; để đạt cận LCP-aware cần lưu và cập nhật LCP giữa mẫu với hai biên trong từng bước tìm kiếm.
+The search function here is basic binary search, so character comparison cost is `O(m log n)` in the worst case. It illustrates retrieving the occurrence interval; achieving the LCP-aware bound requires storing and updating the LCP between the pattern and both bounds at each search step.
 
-## 8. Truy vấn LCP và RMQ
+## 8. LCP Queries and RMQ
 
-LCP array không chỉ phục vụ tìm chuỗi lặp. Nó còn cho phép lấy độ dài tiền tố chung của hai hậu tố bất kỳ.
+The LCP array does not only serve repeated substring lookup. It also allows finding the common prefix length of any two suffixes.
 
-Giả sử hai hậu tố có hạng `a < b` trong SA. LCP của chúng bằng:
+Suppose two suffixes have ranks `a < b` in SA. Their LCP equals:
 
 `min(LCP[a+1], LCP[a+2], ..., LCP[b])`.
 
-Đây là truy vấn minimum trên một đoạn của LCP array.
+This is a range minimum query over a slice of the LCP array.
 
-Có thể tiền xử lý RMQ bằng:
+RMQ can be preprocessed with:
 
-- Segment tree: `O(n)` bộ nhớ, truy vấn `O(log n)`, cập nhật `O(log n)` nếu dữ liệu RMQ thay đổi.
-- Sparse table: `O(n log n)` bộ nhớ, truy vấn minimum `O(1)` sau tiền xử lý `O(n log n)`.
-- Cấu trúc RMQ tuyến tính nâng cao: `O(n)` tiền xử lý/bộ nhớ và `O(1)` truy vấn với các giả định triển khai phù hợp.
+- Segment tree: `O(n)` space, `O(log n)` query, `O(log n)` update if RMQ data changes.
+- Sparse table: `O(n log n)` space, `O(1)` minimum query after `O(n log n)` preprocessing.
+- Advanced linear RMQ structure: `O(n)` preprocessing/space and `O(1)` query under suitable implementation assumptions.
 
-Nếu ứng dụng có nhiều truy vấn LCP nhưng văn bản tĩnh, RMQ có thể làm suffix array mạnh hơn mà vẫn giữ biểu diễn gọn hơn suffix tree.
+If an application has many LCP queries on a static text, RMQ can make a suffix array even stronger while staying more compact than a suffix tree.
 
-## 9. Đơn vị ký tự, Unicode và nhiều văn bản
+## 9. Character Units, Unicode, and Multiple Texts
 
-Suffix tree và suffix array chỉ biết các phần tử mà bộ xây dựng nhận được. Một vị trí trong chỉ mục có thể là:
+Suffix trees and suffix arrays see only the elements passed to the builder. A position in the index can be:
 
-- Offset byte nếu đầu vào là chuỗi byte/UTF-8.
-- Offset code point nếu đầu vào là chuỗi Unicode như Python `str`.
-- Offset token nếu văn bản đã được tách thành từ hoặc đơn vị khác.
+- A byte offset if input is a byte/UTF-8 sequence.
+- A code point offset if input is a Unicode string such as Python `str`.
+- A token offset if text has been segmented into words or another unit.
 
-Mọi bước xây dựng, truy vấn và chuyển đổi vị trí phải dùng cùng một hệ quy chiếu. Đoạn mã Python trong bài dùng `len(text)`, `ord(char)` và `text[i]`, nên chỉ số là vị trí code point, không phải byte offset trong UTF-8.
+Every step of construction, querying, and position conversion must use the exact same frame of reference. The Python code in this lesson uses `len(text)`, `ord(char)`, and `text[i]`, so indices are code point positions, not UTF-8 byte offsets.
 
-Nếu muốn tìm kiếm không phân biệt dạng Unicode hoặc hoa/thường, hãy chuẩn hóa văn bản trước khi xây chỉ mục và chuẩn hóa mẫu theo đúng quy tắc đó. Chuẩn hóa có thể thay đổi số code point; nếu ứng dụng phải trả vị trí trên văn bản gốc, cần lưu ánh xạ từ vị trí trong văn bản chuẩn hóa về vị trí gốc.
+If search needs to ignore Unicode form or letter case, normalize the text before building the index and normalize patterns by the exact same rule. Normalization can change code point counts; if the application must return positions in the original text, store a mapping from normalized positions back to original positions.
 
-Khi lập chỉ mục nhiều tài liệu bằng một generalized suffix tree hoặc generalized suffix array, hãy chèn dấu phân cách không xuất hiện trong nội dung giữa các tài liệu và giữ lại thông tin ranh giới. Truy vấn không được coi một chuỗi đi xuyên qua dấu phân cách là kết quả hợp lệ trong một tài liệu. Với nhiều tài liệu, có thể cần một mã phân cách riêng cho mỗi tài liệu hoặc kiểm tra độ dài khớp không vượt quá ranh giới tài liệu.
+When indexing multiple documents with a generalized suffix tree or generalized suffix array, insert separators absent from content between documents and retain boundary information. Queries must not treat a string spanning across a separator as a valid match within a single document. For multiple documents, a distinct separator code per document or checking that match lengths stay within document boundaries may be necessary.
 
-## 10. Cập nhật văn bản và tính tĩnh của chỉ mục
+## 10. Text Updates and Index Staticness
 
-Suffix tree và suffix array thường được xây dựng cho một văn bản cố định.
+Suffix trees and suffix arrays are normally built for a fixed text.
 
-### 9.1. Thêm ký tự vào cuối
+### 9.1. Appending Characters to the End
 
-Suffix tree có thuật toán xây dựng online như Ukkonen: xử lý ký tự lần lượt và cập nhật cây trong tổng thời gian tuyến tính dưới các giả định bảng chữ cái phù hợp. Tuy nhiên, triển khai online vẫn phức tạp và không có nghĩa mọi thao tác cập nhật tùy ý đều rẻ.
+Suffix trees have online construction algorithms such as Ukkonen's: processing characters one by one and updating the tree in linear total time under suitable alphabet assumptions. However, online implementations remain complex and do not mean all arbitrary updates are cheap.
 
-Suffix array thông thường không hỗ trợ chèn một ký tự vào văn bản rồi cập nhật chỉ vài vị trí. Thứ tự từ điển của nhiều hậu tố có thể thay đổi; cách đơn giản là xây dựng lại chỉ mục.
+Standard suffix arrays do not support inserting a character into the text and updating only a few slots. The lexicographical order of many suffixes can change; the simple approach is to rebuild the index.
 
-### 9.2. Chèn/xóa ở giữa văn bản
+### 9.2. Inserting/Deleting in the Middle of Text
 
-Chèn hoặc xóa ở giữa có thể làm thay đổi nhiều hậu tố và vị trí bắt đầu. Cả hai cấu trúc tĩnh đều cần cập nhật phức tạp hoặc xây dựng lại.
+Inserting or deleting in the middle can alter many suffixes and start positions. Both static structures require complex updates or full rebuilds.
 
-Nếu văn bản thay đổi liên tục và truy vấn phải được trả lời ngay, hãy cân nhắc chỉ mục động chuyên biệt, cấu trúc rope/piece table kết hợp chỉ mục theo đoạn, hoặc chia văn bản thành các block và xây chỉ mục từng block. Đây là một thiết kế khác với suffix tree/array tĩnh trên toàn văn bản.
+If text mutates continuously and queries must be answered immediately, consider specialized dynamic indexes, rope/piece-table structures paired with segment indexes, or splitting the text into blocks and indexing per block. That is a different design from a static whole-text suffix tree/array.
 
-## 11. Chọn cấu trúc theo workload
+## 11. Choosing a Structure by Workload
 
-| Nhu cầu | Nên ưu tiên | Lý do |
+| Requirement | Preferred Choice | Reason |
 | --- | --- | --- |
-| Văn bản lớn, RAM hạn chế | Suffix array + LCP | Mảng số nguyên liên tục, ít con trỏ |
-| Rất nhiều truy vấn tồn tại mẫu | Suffix tree hoặc SA LCP-aware | Cả hai đều tái sử dụng chỉ mục; đo chi phí thực tế |
-| Đếm số lần xuất hiện | Suffix array | Tìm khoảng rồi lấy `right-left`; suffix tree cũng nhanh nếu lưu số lá |
-| Liệt kê mọi vị trí xuất hiện | Cả hai | SA lấy đoạn chỉ số; suffix tree duyệt lá |
-| Chuỗi con lặp dài nhất | Suffix array + LCP | Chỉ cần lấy max LCP |
-| Nhiều truy vấn LCP giữa hậu tố | SA + LCP + RMQ hoặc suffix tree + LCA | Có thể trả lời sau tiền xử lý |
-| Muốn nhiều truy vấn cây con và cấu trúc trực quan | Suffix tree | Nút/cây con biểu diễn các nhóm hậu tố |
-| Muốn cài đặt gọn, dễ lưu trên đĩa | Suffix array | Dãy chỉ số và LCP dễ tuần tự hóa |
-| Văn bản cần append online | Suffix tree online phù hợp hơn | Có thuật toán xây dựng online; vẫn cần xét implementation |
-| Văn bản chèn/xóa tùy ý thường xuyên | Không chọn mặc định hai cấu trúc tĩnh | Cần chỉ mục động hoặc chia đoạn |
+| Large text, limited RAM | Suffix array + LCP | Contiguous integer arrays, few pointers |
+| Very many pattern existence queries | Suffix tree or LCP-aware SA | Both reuse the index; benchmark actual costs |
+| Counting occurrences | Suffix array | Find interval then take `right-left`; suffix tree is also fast if storing leaf counts |
+| Listing all occurrence positions | Both | SA extracts index slice; suffix tree traverses leaves |
+| Longest repeated substring | Suffix array + LCP | Simply take max LCP |
+| Many LCP queries between suffixes | SA + LCP + RMQ or suffix tree + LCA | Answerable after preprocessing |
+| Need subtree queries and direct tree structure | Suffix tree | Nodes/subtrees represent suffix groups |
+| Need compact setup, easy disk persistence | Suffix array | Index and LCP arrays serialize easily |
+| Text requires online appending | Online suffix tree fits better | Has online build algorithms; still weigh implementation cost |
+| Frequent arbitrary mid-text inserts/deletes | Avoid defaulting to either static structure | Need a dynamic or chunked index |
 
-### 10.1. Quy tắc ra quyết định
+### 10.1. Decision Checklist
 
-Trước khi chọn, hãy trả lời bốn câu hỏi:
+Before choosing, answer four questions:
 
-1. Văn bản có cố định trong suốt vòng đời chỉ mục không?
-2. RAM có phải giới hạn chính không?
-3. Truy vấn chủ yếu là tìm mẫu, đếm, liệt kê vị trí, LCP hay chuỗi con lặp?
-4. Có cần cập nhật văn bản trực tuyến không?
+1. Is the text fixed throughout the index's lifetime?
+2. Is RAM the primary constraint?
+3. Are queries mainly pattern search, counting, listing positions, LCP, or repeated substrings?
+4. Are online text updates required?
 
-Nếu văn bản tĩnh và RAM quan trọng, suffix array + LCP thường là lựa chọn cân bằng. Nếu cần thao tác trên cây con hậu tố hoặc muốn truy vấn mẫu trực tiếp theo đường cây, suffix tree có thể phù hợp, miễn là chi phí bộ nhớ chấp nhận được.
+If the text is static and RAM matters, suffix array + LCP is usually a balanced choice. If operations on suffix subtrees or direct tree-path pattern lookup are needed, a suffix tree can fit, provided its memory footprint is acceptable.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Vì sao sai? | Cách tránh |
+| Mistake | Why Is It Wrong? | How to Avoid |
 | --- | --- | --- |
-| Nhầm suffix trie với suffix tree | Suffix trie có thể có `O(n²)` ký tự; suffix tree nén mới có kích thước tuyến tính | Nói rõ đã nén các đường một nhánh |
-| Sao chép toàn bộ nhãn cạnh | Có thể làm bộ nhớ tăng bậc hai | Lưu đoạn `[start,end)` của văn bản |
-| Nghĩ suffix array lưu các chuỗi hậu tố | SA chỉ lưu vị trí bắt đầu | Truy cập hậu tố qua `T[SA[i]:]` khi cần |
-| Binary search SA nhưng bỏ qua chi phí so sánh | Mỗi bước có thể so sánh đến `m` ký tự | Phân tích `O(m log n)` hoặc dùng LCP-aware |
-| Nghĩ chỉ thêm LCP array là binary search tự nhanh | Cần thuật toán tìm kiếm duy trì LCP tại biên | Dùng đúng LCP-aware search |
-| Đếm số lần xuất hiện bằng cách quét toàn SA | Bỏ qua tính liên tiếp của hậu tố có cùng tiền tố | Tìm hai biên rồi lấy độ rộng khoảng |
-| Coi thứ tự `SA[left:right]` là vị trí văn bản tăng dần | Đây là thứ tự từ điển của hậu tố | Sắp `k` vị trí nếu API yêu cầu thứ tự văn bản |
-| Quên sentinel khi xây suffix tree | Hậu tố có thể là tiền tố của hậu tố khác | Thêm ký hiệu kết thúc duy nhất hoặc xử lý kết thúc riêng |
-| Đưa sentinel vào kết quả | Vị trí/chuỗi con có thể vượt văn bản gốc | Loại sentinel khi báo kết quả |
-| Dùng chỉ số byte ở bước này và code point ở bước khác | Offset không còn cùng hệ quy chiếu | Chọn một đơn vị nhất quán cho xây dựng và truy vấn |
-| Kết luận suffix tree luôn nhanh hơn | Con trỏ, allocation và cache miss có thể lấn át | Benchmark với truy vấn và dữ liệu thực |
-| Kết luận suffix array luôn đủ | Một số truy vấn cây con cần cấu trúc phụ hoặc thuật toán khác | Xác định chính xác loại truy vấn trước |
+| Confusing suffix trie with suffix tree | Suffix tries can have `O(n²)` characters; only compressed suffix trees have linear size | Explicitly specify single-branch paths are compressed |
+| Copying full edge labels | Can cause space to grow quadratically | Store `[start, end)` slices of the text |
+| Thinking suffix arrays store suffix strings | SA stores only start positions | Access suffixes via `T[SA[i]:]` when needed |
+| Binary searching SA while ignoring comparison cost | Each step can compare up to `m` characters | Analyze `O(m log n)` or use LCP-aware search |
+| Thinking adding an LCP array automatically speeds up binary search | Requires a search algorithm maintaining LCP at bounds | Implement proper LCP-aware search |
+| Counting occurrences by scanning all of SA | Ignores contiguity of suffixes sharing a prefix | Find both bounds and take interval width |
+| Treating `SA[left:right]` order as ascending text position | That is suffix lexicographical order | Sort the `k` positions if the API requires text order |
+| Forgetting a sentinel when building a suffix tree | A suffix can be a prefix of another suffix | Append a unique terminator or handle termination separately |
+| Including the sentinel in results | Positions/substrings can exceed the original text | Exclude the sentinel when reporting results |
+| Using byte indices in one step and code points in another | Offsets no longer share a frame of reference | Choose one consistent unit for construction and queries |
+| Concluding suffix trees are always faster | Pointers, allocations, and cache misses can dominate | Benchmark with real queries and data |
+| Concluding suffix arrays are always sufficient | Some subtree queries need extra structures or algorithms | Identify exact query types upfront |
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-**Bài 1 — Liệt kê hậu tố.** Viết tất cả hậu tố của `banana` cùng vị trí bắt đầu.
+**Exercise 1 — Listing Suffixes.** Write all suffixes of `banana` along with their starting positions.
 
-**Bài 2 — Suffix array.** Từ thứ tự từ điển của các hậu tố `banana`, suy ra mảng hậu tố.
+**Exercise 2 — Suffix Array.** From the lexicographical order of `banana`'s suffixes, derive its suffix array.
 
-**Bài 3 — LCP.** Tính LCP giữa các hậu tố kề nhau trong SA của `banana`. Kết quả LCP array là gì?
+**Exercise 3 — LCP.** Compute LCP between adjacent suffixes in `banana`'s SA. What is the resulting LCP array?
 
-**Bài 4 — Tìm mẫu.** Mẫu `ana` xuất hiện ở những vị trí nào trong `banana`? Khoảng nào của SA chứa các hậu tố bắt đầu bằng `ana`?
+**Exercise 4 — Pattern Search.** At which positions does pattern `ana` occur in `banana`? Which interval of SA holds suffixes starting with `ana`?
 
-**Bài 5 — Đếm xuất hiện.** Vì sao chỉ cần lấy `right-left` để đếm số lần mẫu xuất hiện trong suffix array?
+**Exercise 5 — Counting Occurrences.** Why does taking `right-left` suffice to count pattern occurrences in a suffix array?
 
-**Bài 6 — Bộ nhớ.** Vì sao suffix tree nén và suffix array đều có kích thước `O(n)` nhưng suffix array thường dùng ít byte hơn?
+**Exercise 6 — Memory.** Why do both compressed suffix trees and suffix arrays have `O(n)` size, yet suffix arrays typically use fewer bytes?
 
-**Bài 7 — Độ phức tạp.** Binary search trên SA có `O(log n)` bước. Vì sao tìm mẫu cơ bản vẫn có thể tốn `O(m log n)`?
+**Exercise 7 — Complexity.** Binary search on SA takes `O(log n)` steps. Why can basic pattern search still cost `O(m log n)`?
 
-**Bài 8 — LCP-aware.** LCP-aware binary search tránh lặp lại công việc nào? Vì sao chỉ lưu LCP array mà không đổi cách tìm kiếm chưa đủ để có cận tốt hơn?
+**Exercise 8 — LCP-Aware.** What repeated work does LCP-aware binary search avoid? Why is storing an LCP array without changing the search algorithm insufficient for the better bound?
 
-**Bài 9 — Chuỗi lặp.** Dựa vào LCP array của `banana`, tìm độ dài và một chuỗi con lặp dài nhất.
+**Exercise 9 — Repeated Substring.** Based on `banana`'s LCP array, find the length and one longest repeated substring.
 
-**Bài 10 — Chuỗi con phân biệt.** Tính số chuỗi con phân biệt của `banana` bằng công thức tổng số chuỗi con trừ tổng LCP.
+**Exercise 10 — Distinct Substrings.** Compute the distinct substring count of `banana` using total substrings minus total LCP.
 
-**Bài 11 — Chọn chỉ mục.** Một ứng dụng lưu văn bản rất lớn, chỉ cần tìm mẫu và đếm số lần xuất hiện, RAM hạn chế. Bạn chọn suffix tree hay suffix array + LCP? Giải thích.
+**Exercise 11 — Choosing an Index.** An application stores a huge text, only needs pattern search and occurrence counting, and has tight RAM. Do you pick a suffix tree or suffix array + LCP? Explain.
 
-**Bài 12 — Cập nhật.** Vì sao suffix array tĩnh không phù hợp khi ứng dụng thường xuyên chèn ký tự ở giữa văn bản và cần truy vấn ngay?
+**Exercise 12 — Updates.** Why is a static suffix array unsuitable when an application frequently inserts characters mid-text and needs immediate queries?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
 1. `banana` (0), `anana` (1), `nana` (2), `ana` (3), `na` (4), `a` (5).
-2. Thứ tự từ điển là `a` (5), `ana` (3), `anana` (1), `banana` (0), `na` (4), `nana` (2); do đó `SA=[5,3,1,0,4,2]`.
+2. Lexicographical order is `a` (5), `ana` (3), `anana` (1), `banana` (0), `na` (4), `nana` (2); hence `SA=[5,3,1,0,4,2]`.
 3. `LCP=[0,1,3,0,0,2]`.
-4. `ana` bắt đầu tại vị trí 1 và 3. Trong SA, các hậu tố tương ứng là `anana` và `ana`, nằm ở khoảng chỉ số `[1,3)`.
-5. Tất cả hậu tố có tiền tố `P` nằm liên tiếp trong thứ tự từ điển; mỗi hậu tố tương ứng đúng một vị trí bắt đầu. Độ rộng khoảng chính là số lần xuất hiện.
-6. Suffix tree có nhiều nút, con trỏ, map cạnh và metadata. Suffix array chủ yếu là các số nguyên liên tục, dễ đóng gói và có locality tốt.
-7. Có `O(log n)` phép so sánh hậu tố; mỗi phép có thể đọc đến `m` ký tự trước khi quyết định, nên cận ngây thơ là `O(m log n)`.
-8. Nó tránh so sánh lại các ký tự đầu đã biết khớp ở hai biên. Cần duy trì LCP giữa mẫu và các biên trong từng bước; LCP array đơn lẻ không tự thay đổi binary search ngây thơ.
-9. `max(LCP)=3`, một chuỗi con lặp dài nhất là `ana`.
-10. Tổng số chuỗi con không rỗng theo vị trí là `6*7/2=21`; tổng LCP là `1+3+0+0+2=6`; kết quả là `15`.
-11. Suffix array + LCP thường phù hợp vì lưu các mảng số nguyên liên tục, tìm khoảng mẫu rồi đếm bằng hiệu hai biên. Suffix tree có bộ nhớ thực tế lớn hơn do nhiều con trỏ và đối tượng.
-12. Chèn giữa làm thay đổi thứ tự và vị trí của nhiều hậu tố. Cập nhật SA hiệu quả không còn là thay một ô đơn giản; cần xây dựng lại hoặc dùng chỉ mục động/chia đoạn chuyên biệt.
+4. `ana` starts at positions 1 and 3. In SA, the corresponding suffixes are `ana` and `anana`, lying in index interval `[1,3)`.
+5. All suffixes with prefix `P` lie contiguously in lexicographical order; each suffix corresponds to exactly one start position. Interval width equals occurrence count.
+6. Suffix trees have many nodes, pointers, edge maps, and metadata. Suffix arrays are primarily contiguous integers, easily packed with good locality.
+7. There are `O(log n)` suffix comparisons; each can read up to `m` characters before deciding, giving the naive bound `O(m log n)`.
+8. It avoids re-comparing leading characters already known to match at the bounds. LCP between the pattern and bounds must be maintained at each step; a standalone LCP array does not alter naive binary search.
+9. `max(LCP)=3`, one longest repeated substring is `ana`.
+10. Total positional non-empty substrings is `6*7/2=21`; LCP sum is `1+3+0+0+2=6`; result is `15`.
+11. Suffix array + LCP usually fits because it stores contiguous integer arrays, finds the pattern interval, and counts via bound difference. A suffix tree has higher real memory due to many pointers and objects.
+12. Mid-text insertion alters the order and positions of many suffixes. Updating SA efficiently is no longer a simple cell edit; rebuilding or using a specialized dynamic/chunked index is needed.
 
 </details>
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Suffix tree và suffix array đều lập chỉ mục mọi hậu tố, nhưng trả chi phí bộ nhớ theo hai cách khác nhau.** Suffix tree nén các đường đi của suffix trie thành cạnh tham chiếu đoạn văn bản, có số nút tuyến tính và tìm mẫu trong `O(m)` với tra cạnh hiệu quả; đổi lại, cấu trúc nhiều con trỏ, map và đối tượng nên tốn bộ nhớ thực tế lớn.
+**Suffix trees and suffix arrays both index all suffixes, yet pay memory costs in two different ways.** A suffix tree compresses suffix trie paths into edges referencing text slices, achieving linear node count and `O(m)` pattern lookup with efficient edge lookup; in return, its pointer-, map-, and object-heavy layout incurs high practical memory overhead.
 
-Suffix array chỉ lưu vị trí bắt đầu của hậu tố theo thứ tự từ điển. Nó thường gọn, liên tục và dễ lưu trữ; tìm mẫu bằng binary search cơ bản tốn `O(m log n)`, còn LCP-aware search có thể giảm số ký tự so sánh. LCP array hỗ trợ đếm chuỗi con phân biệt, tìm chuỗi lặp dài nhất và kết hợp RMQ cho truy vấn LCP. Với văn bản tĩnh và RAM hạn chế, suffix array + LCP thường là lựa chọn cân bằng; hãy chọn suffix tree khi các truy vấn dựa trên cây con đem lại lợi ích đủ lớn để bù chi phí bộ nhớ.
+A suffix array stores only suffix starting positions in lexicographical order. It is usually compact, contiguous, and easy to store; basic binary search takes `O(m log n)`, while LCP-aware search can reduce compared characters. The LCP array supports counting distinct substrings, finding longest repeated substrings, and pairing with RMQ for LCP queries. For static texts and limited RAM, suffix array + LCP is typically the balanced choice; choose a suffix tree when subtree-based queries deliver enough benefit to justify the memory cost.

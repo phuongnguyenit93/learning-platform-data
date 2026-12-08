@@ -1,36 +1,36 @@
-# Giới hạn API và constructor để giảm khả năng trộn họ ngoài ý muốn
+# Restricting APIs and Constructors to Reduce Accidental Family Mixing
 
-Trong **Abstract Factory**, mỗi concrete factory thường tạo ra một **họ sản phẩm tương thích**. Chẳng hạn, `WindowsUiFactory` tạo nút và checkbox theo Windows, còn `MacUiFactory` tạo nút và checkbox theo macOS. Tuy nhiên, chỉ viết phương thức `createButton()` và `createCheckbox()` chưa đủ để ngăn client vô tình trộn các sản phẩm thuộc hai họ.
+In **Abstract Factory**, each concrete factory typically creates a **compatible family of products**. For example, `WindowsUiFactory` creates Windows-styled buttons and checkboxes, while `MacUiFactory` creates macOS-styled buttons and checkboxes. However, simply writing `createButton()` and `createCheckbox()` methods is not enough to prevent a client from accidentally mixing products from the two families.
 
-Bài học thuộc chương **Bảo đảm tương thích** của module **Học về abstract factory trong design pattern**. Trọng tâm là **giới hạn bề mặt API và quyền gọi constructor** để nơi sử dụng không dễ tùy ý tạo, thay thế hoặc ghép chéo các sản phẩm. Đây là một kỹ thuật kiểm soát cấu trúc nhằm giảm lỗi, không phải lời hứa rằng mọi sự không tương thích đều được Java tự động phát hiện.
+This lesson belongs to the **Compatibility Guarantees** chapter of the **Learning Abstract Factory in Design Patterns** module. Its focus is on **restricting the API surface and constructor visibility** so that call sites cannot easily create, replace, or cross-pair products arbitrarily. This is a structural control technique to reduce bugs, not a promise that Java will automatically detect every incompatibility.
 
-## 1. Trộn họ sản phẩm là gì và vì sao nguy hiểm?
+## 1. What is product-family mixing and why is it dangerous?
 
-Giả sử một ứng dụng có hai loại sản phẩm:
+Suppose an application has two product types:
 
-- `Button`: hiển thị nút và phản hồi thao tác nhấn.
-- `Checkbox`: hiển thị lựa chọn và quản lý trạng thái được chọn.
+- `Button`: renders a button and responds to click actions.
+- `Checkbox`: renders a toggle option and manages checked state.
 
-Và hai họ triển khai:
+And two implementation families:
 
-| Họ sản phẩm | Button | Checkbox |
+| Product Family | Button | Checkbox |
 | --- | --- | --- |
 | Windows | `WindowsButton` | `WindowsCheckbox` |
 | macOS | `MacButton` | `MacCheckbox` |
 
-Hai nút đều thực hiện interface `Button`; hai checkbox đều thực hiện interface `Checkbox`. Tính **tương thích về interface** cho phép client gọi cùng phương thức, nhưng **tương thích trong một họ** còn có thể bao gồm quy ước giao diện, đơn vị đo, phiên bản giao thức, cách quản lý tài nguyên hoặc cơ chế phát sự kiện.
+Both buttons implement the `Button` interface; both checkboxes implement the `Checkbox` interface. **Interface compatibility** lets the client call the same methods, whereas **intra-family compatibility** may also encompass UI conventions, measurement units, protocol versions, resource management, or event-dispatch mechanisms.
 
-Ví dụ, một màn hình dùng `WindowsButton` cùng `MacCheckbox` có thể vẫn biên dịch được, nhưng:
+For instance, a screen using `WindowsButton` alongside `MacCheckbox` may still compile, but:
 
-- Các thành phần có màu sắc, kích thước hoặc cách xử lý phím tắt thiếu nhất quán.
-- Trong một toolkit thật, mỗi widget có thể phụ thuộc một native event loop hoặc context riêng.
-- Trong ví dụ không phải UI, `SqlTransaction` và `SqlStatement` được tạo từ hai connection khác nhau có thể làm sai ranh giới transaction.
+- The components have inconsistent colors, sizes, or shortcut-key handling.
+- In a real toolkit, each widget may depend on its own native event loop or context.
+- In a non-UI example, a `SqlTransaction` and a `SqlStatement` created from two different connections can break transaction boundaries.
 
-**Mục tiêu thiết kế:** tại mỗi ranh giới sử dụng, client nhận được một **bộ sản phẩm được cấu hình nhất quán**, trong khi lựa chọn họ nằm ở một nơi có trách nhiệm rõ ràng.
+**Design goal:** at every usage boundary, the client receives a **consistently configured product bundle**, while family selection lives in a single place with clear responsibility.
 
-## 2. Abstract Factory bảo đảm được điều gì?
+## 2. What does Abstract Factory guarantee?
 
-Interface factory điển hình:
+A typical factory interface:
 
 ```java
 interface UiFactory {
@@ -39,7 +39,7 @@ interface UiFactory {
 }
 ```
 
-Hai phương thức trả về các **product interface** nên client không cần quan tâm lớp cụ thể. Concrete factory có thể chọn một họ:
+Both methods return **product interfaces**, so the client does not need to care about concrete classes. A concrete factory can select one family:
 
 ```java
 final class WindowsUiFactory implements UiFactory {
@@ -48,19 +48,19 @@ final class WindowsUiFactory implements UiFactory {
 }
 ```
 
-Nếu client **chỉ gọi các phương thức trên cùng một factory được cung cấp**, các sản phẩm nhận về sẽ thuộc cùng họ **khi concrete factory được cài đặt đúng**.
+If the client **only invokes methods on the single factory provided to it**, the returned products will belong to the same family **when the concrete factory is implemented correctly**.
 
-Nhưng interface `UiFactory` tự nó không tạo ra một ràng buộc ở mức kiểu rằng `createButton()` và `createCheckbox()` nhất thiết trả về cùng họ. Một implementation lỗi vẫn có thể trả về sản phẩm Windows ở phương thức đầu và macOS ở phương thức sau.
+However, the `UiFactory` interface itself does not establish a type-level constraint that `createButton()` and `createCheckbox()` necessarily return the same family. A buggy implementation could still return a Windows product from the first method and a macOS product from the second.
 
-Do đó cần phân biệt ba lớp bảo đảm:
+Therefore, three layers of assurance must be distinguished:
 
-1. **Thiết kế API:** giới hạn đường đi khiến client không dễ chọn từng sản phẩm một cách độc lập.
-2. **Cài đặt factory:** mỗi concrete factory thực sự tạo đúng những sản phẩm thuộc họ của mình.
-3. **Kiểm thử và kiểm tra tích hợp:** xác minh các quy tắc tương thích về hành vi, vòng đời và môi trường chạy mà kiểu dữ liệu chung không biểu đạt hết.
+1. **API design:** restricting paths so clients cannot easily pick individual products independently.
+2. **Factory implementation:** ensuring each concrete factory actually creates products belonging to its own family.
+3. **Testing and integration checks:** verifying behavioral, lifecycle, and runtime compatibility rules that shared types cannot fully express.
 
-## 3. Phản ví dụ: Public constructor cho phép ghép chéo
+## 3. Counterexample: Public constructors allow cross-pairing
 
-Giả sử các product interface đã tồn tại nhưng client được tự lắp màn hình:
+Suppose the product interfaces already exist, but the client is allowed to assemble the screen itself:
 
 ```java
 interface Button {
@@ -82,78 +82,78 @@ final class SettingsScreen {
 }
 ```
 
-Khi hai concrete factory cùng xuất hiện trong client, lời gọi sau có thể hợp lệ về mặt kiểu:
+When two concrete factories appear together in the client, the following call is type-valid:
 
 ```java
 UiFactory windows = new WindowsUiFactory();
 UiFactory mac = new MacUiFactory();
 
 SettingsScreen screen = new SettingsScreen(
-    windows.createButton(),  // Nút Windows
-    mac.createCheckbox()     // Checkbox macOS
+    windows.createButton(),  // Windows button
+    mac.createCheckbox()     // macOS checkbox
 );
 ```
 
-Vấn đề không nằm ở việc `Button` và `Checkbox` là interface. Vấn đề là **API của `SettingsScreen` nhận hai sản phẩm tách rời**, nên bất kỳ client nào cũng có quyền chọn và phối hợp chúng.
+The problem does not lie in `Button` and `Checkbox` being interfaces. The problem is that **`SettingsScreen`'s API accepts two separate products**, giving any client the power to pick and pair them.
 
-Một đường đi nguy hiểm tương tự là để constructor sản phẩm cụ thể công khai:
+An equally risky path is making concrete product constructors public:
 
 ```java
 public WindowsButton() { /* ... */ }
 public MacCheckbox() { /* ... */ }
 ```
 
-Khi đó client có thể bỏ qua factory hoàn toàn. Factory vẫn tồn tại, nhưng không còn là nơi thống nhất quyết định họ sản phẩm.
+The client can then bypass the factory altogether. The factory still exists, but it is no longer the single place unifying the product-family decision.
 
-Một dạng khác là API có setter độc lập:
+Another form is an API with independent setters:
 
 ```java
 screen.setButton(windows.createButton());
 screen.setCheckbox(mac.createCheckbox());
 ```
 
-Kể cả màn hình được tạo đúng ban đầu, các setter này có thể phá vỡ tính nhất quán về sau. Nếu việc thay thế từng phần không phải yêu cầu nghiệp vụ, tránh cung cấp các lối chỉnh sửa đó trong public API.
+Even if the screen was constructed properly at the start, these setters can break consistency later. Unless partial replacement is a genuine business requirement, avoid exposing such mutators in the public API.
 
-## 4. Tư duy thiết kế: Giảm số đường tạo bộ sản phẩm không hợp lệ
+## 4. Design mindset: Reduce paths for creating invalid product bundles
 
-Một hướng giải quyết là **để client chọn họ một lần**, còn thư viện tạo các thành phần liên quan qua cùng factory:
+One approach is to **let the client select the family once**, while the library creates the related components through the same factory:
 
 ```text
 Caller
   │
-  ├── chọn Platform.WINDOWS hoặc Platform.MAC một lần
+  ├── chooses Platform.WINDOWS or Platform.MAC once
   ▼
-UiKit.forPlatform(platform)   ← đầu vào public được kiểm soát
+UiKit.forPlatform(platform)   ← controlled public entry point
   │
-  └── giữ một UiFactory nội bộ
+  └── holds an internal UiFactory
          ├── createButton()
          └── createCheckbox()
                    │
                    ▼
           SettingsScreen(UiKit)
-          nhận một bộ nhất quán
+          receives a consistent bundle
 ```
 
-Thay vì `SettingsScreen(Button, Checkbox)`, ta cho client truyền một **family handle** (ở ví dụ là `UiKit`) và để màn hình tự yêu cầu cả hai thành phần qua handle đó. Cách này giúp constructor của màn hình thể hiện rõ yêu cầu: “Tôi cần **một họ widget**”, chứ không phải “Tôi cần hai widget tùy ý”.
+Instead of `SettingsScreen(Button, Checkbox)`, we have the client pass a **family handle** (`UiKit` in this example) and let the screen request both components through that handle. This makes the screen's constructor express its requirement clearly: “I need **a widget family**,” rather than “I need two arbitrary widgets.”
 
-Một số quyết định tương ứng:
+Corresponding design decisions:
 
-| Bề mặt API | Thiết kế dễ trộn họ | Thiết kế hạn chế trộn họ |
+| API Surface | Design Prone to Mixing | Design Restricting Mixing |
 | --- | --- | --- |
-| Khởi tạo màn hình | `SettingsScreen(Button, Checkbox)` công khai | `SettingsScreen(UiKit)` công khai |
-| Chọn họ | Hai tham số nền tảng độc lập cho nút và checkbox | Chọn một `Platform` cho cả bộ |
-| Concrete product | Constructor `public` | Lớp triển khai và constructor được ẩn sau factory |
-| Concrete factory | Caller tùy ý phối hợp nhiều factory | Một điểm cấu hình tạo ra family handle |
-| Thay sản phẩm | Setter công khai cho từng thành phần | Không công khai setter trừ khi có yêu cầu cụ thể |
-| Vòng đời | Client tùy ý dùng lại object có state | Factory/kit quy định khi nào tạo mới và khi nào chia sẻ |
+| Screen construction | Public `SettingsScreen(Button, Checkbox)` | Public `SettingsScreen(UiKit)` |
+| Family selection | Two independent platform parameters for button and checkbox | Choose one `Platform` for the whole set |
+| Concrete products | `public` constructors | Implementation classes and constructors hidden behind the factory |
+| Concrete factories | Caller freely combines multiple factories | One configuration point produces the family handle |
+| Replacing products | Public setters for individual components | No setters exposed unless specifically required |
+| Lifecycle | Caller arbitrarily reuses stateful objects | Factory/kit dictates when to create fresh instances vs. share |
 
-**Giảm bề mặt API** ở đây có nghĩa là không cung cấp những thao tác mà client không cần, đặc biệt những thao tác dễ làm mất bất biến của một bộ sản phẩm.
+**Reducing the API surface** here means not offering operations the client does not need, especially operations that easily break the invariants of a product bundle.
 
-## 5. Ví dụ Java hoàn chỉnh: Chọn họ một lần và ẩn constructor
+## 5. Complete Java example: Select the family once and hide constructors
 
-Ví dụ Java 17 sau mô phỏng màn hình có nút Lưu và checkbox. Các concrete product và concrete factory được khai báo `private` bên trong lớp chứa ví dụ; caller bên ngoài không thể trực tiếp khởi tạo chúng. `UiKit` chỉ có constructor `private`, được cung cấp thông qua phương thức tạo có kiểm soát `forPlatform(...)`.
+The following Java 17 example models a screen with a Save button and a checkbox. The concrete products and concrete factories are declared `private` inside the enclosing demo class; external callers cannot instantiate them directly. `UiKit` has only a `private` constructor and is obtained through the controlled factory method `forPlatform(...)`.
 
-Lưu mã thành `Demo.java`:
+Save the code as `Demo.java`:
 
 ```java
 import java.util.Objects;
@@ -178,13 +178,13 @@ public final class Demo {
         boolean isChecked();
     }
 
-    // Abstract factory chỉ được dùng bên trong thư viện
+    // Abstract factory used only inside the library
     private interface UiFactory {
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // Family handle: caller không thể tự phối hai factory
+    // Family handle: callers cannot combine two factories on their own
     public static final class UiKit {
         private final UiFactory factory;
 
@@ -199,7 +199,7 @@ public final class Demo {
             };
         }
 
-        // Chỉ thành phần nội bộ được lấy từng sản phẩm
+        // Only internal components may obtain individual products
         private Button createButton() {
             return factory.createButton();
         }
@@ -209,7 +209,7 @@ public final class Demo {
         }
     }
 
-    // API công khai nhận đúng một family handle
+    // Public API accepting exactly one family handle
     public static final class SettingsScreen {
         private final Button saveButton;
         private final Checkbox notifications;
@@ -243,7 +243,7 @@ public final class Demo {
         }
     }
 
-    // Sản phẩm thuộc họ Windows: lớp/constructor ẩn
+    // Windows family products: hidden classes/constructors
     private static final class WindowsButton implements Button {
         private Runnable action = () -> {};
 
@@ -286,7 +286,7 @@ public final class Demo {
         }
     }
 
-    // Sản phẩm thuộc họ macOS: lớp/constructor ẩn
+    // macOS family products: hidden classes/constructors
     private static final class MacButton implements Button {
         private Runnable action = () -> {};
 
@@ -329,7 +329,7 @@ public final class Demo {
         }
     }
 
-    // Concrete factories tạo các sản phẩm đúng họ
+    // Concrete factories create products of the right family
     private static final class WindowsFactory implements UiFactory {
         private WindowsFactory() {}
 
@@ -378,7 +378,7 @@ public final class Demo {
 }
 ```
 
-Chạy từ thư mục chứa tệp:
+Run from the directory containing the file:
 
 ```bash
 javac Demo.java
@@ -386,94 +386,94 @@ java Demo windows
 java Demo mac
 ```
 
-Với `java Demo mac`, kết quả minh họa:
+With `java Demo mac`, illustrative output:
 
 ```text
 MacButton | MacCheckbox
 notifications=true, saves=1
 ```
 
-Với `java Demo windows`, dòng đầu là `WindowsButton | WindowsCheckbox`; trạng thái và số lần Lưu vẫn giống nhau.
+With `java Demo windows`, the first line is `WindowsButton | WindowsCheckbox`; the state and save count remain the same.
 
-Ở mức minh họa, `appearance()` chỉ trả về tên kiểu widget để ta thấy rõ cách chọn họ. Trong UI thật, lớp cụ thể có thể vẽ native widget, gắn sự kiện và quản lý context; các hành vi người dùng vẫn phải thỏa interface chung.
+At the illustration level, `appearance()` simply returns the widget type name so we can clearly see the family selection. In a real UI, concrete classes would draw native widgets, attach events, and manage context; user-facing behaviors must still satisfy the shared interfaces.
 
-### 5.1. Vì sao caller không dễ trộn sản phẩm?
+### 5.1. Why is it hard for callers to mix products?
 
-- `SettingsScreen` chỉ công khai constructor nhận **một** `UiKit`; không có constructor nhận `Button` và `Checkbox` riêng.
-- `UiKit.forPlatform(...)` là cách public duy nhất để lấy family handle; `UiKit` là `final`, constructor là `private`, và thuộc tính factory không thể thay đổi sau khởi tạo.
-- `WindowsFactory`, `MacFactory` và các concrete product là lớp `private`, không có constructor public để mã bên ngoài gọi.
-- Hai phương thức `UiKit.createButton()` và `UiKit.createCheckbox()` là `private`; caller không thể lấy từng sản phẩm rồi tự lắp ghép từ hai kit khác nhau. `SettingsScreen`, với tư cách lớp lồng trong cùng lớp bao, vẫn có thể truy cập chúng theo quy tắc **nestmate private access** của Java.
+- `SettingsScreen` exposes only a constructor taking **one** `UiKit`; there is no constructor accepting separate `Button` and `Checkbox`.
+- `UiKit.forPlatform(...)` is the only public way to obtain a family handle; `UiKit` is `final`, its constructor is `private`, and its factory field cannot be reassigned after construction.
+- `WindowsFactory`, `MacFactory`, and the concrete products are `private` classes with no public constructors for external code to invoke.
+- Both `UiKit.createButton()` and `UiKit.createCheckbox()` are `private`; callers cannot pull out individual products and reassemble them from two different kits. `SettingsScreen`, as a nested class inside the same enclosing class, can still access them under Java's **nestmate private access** rules.
 
-Ví dụ sau **không biên dịch được** trong một lớp client khác:
+The following snippet **will not compile** in another client class:
 
 ```java
-// Không hợp lệ: các concrete product là private bên trong Demo.
+// Invalid: concrete products are private inside Demo.
 new Demo.WindowsButton();
 new Demo.MacCheckbox();
 
-// Không hợp lệ: không có constructor nhận hai sản phẩm.
+// Invalid: there is no constructor taking two products.
 new Demo.SettingsScreen(buttonFromWindows, checkboxFromMac);
 ```
 
-Phần kiểm soát này nằm ở **API công khai**. Mã bên trong `Demo` vẫn có quyền tạo hoặc trộn object nếu lập trình viên viết sai, vì vậy kiểm thử factory và review code vẫn cần thiết.
+This control sits on the **public API**. Code inside `Demo` still has access to create or mix objects if a developer writes a bug, which is why factory tests and code reviews remain essential.
 
-## 6. Chọn mức giới hạn constructor và visibility phù hợp
+## 6. Choosing appropriate constructor and visibility restrictions
 
-Java cung cấp nhiều mức tiếp cận, mỗi mức bảo vệ một phạm vi khác nhau:
+Java offers multiple access levels, each protecting a different scope:
 
-| Cách giới hạn | Tác dụng | Giới hạn cần hiểu |
+| Restriction Approach | Effect | Limitation to Understand |
 | --- | --- | --- |
-| Constructor `private` | Chỉ mã có quyền truy cập private (ví dụ cùng nest) mới gọi trực tiếp được | Không thay thế kiểm thử hành vi hay tính đúng đắn của factory |
-| Concrete class lồng `private` | Che hoàn toàn tên lớp triển khai khỏi API bên ngoài lớp bao | Mọi logic trong cùng nest vẫn có thể truy cập |
-| Lớp/constructor package-private | Chặn mã từ package khác trong kiểm tra truy cập thông thường | Mọi lớp cùng package vẫn có thể tạo; cùng package không phải một ranh giới bảo vệ tuyệt đối |
-| `final` cho family handle | Ngăn subclass thay thế hoặc sửa invariant bằng kế thừa | Không ngăn lỗi nằm ngay trong implementation |
-| Factory interface không công khai | Client chỉ chọn thông qua một entry point đã kiểm soát | Khó hỗ trợ plugin bên ngoài nếu cần bên thứ ba tự cài factory |
-| Chỉ nhận một `UiKit` thay vì hai product | Giảm khả năng ghép chéo ở constructor | Không chứng minh factory nội bộ luôn tạo đúng họ |
+| `private` constructor | Only code with private access (e.g., same nest) can invoke it directly | Does not replace behavioral testing or factory correctness |
+| `private` nested concrete classes | Completely hides implementation class names from the API outside the enclosing class | Any logic within the same nest still has access |
+| Package-private classes/constructors | Blocks code from other packages under normal access checks | Any class in the same package can still instantiate them; same-package is not an absolute boundary |
+| `final` on the family handle | Prevents subclasses from substituting or breaking invariants via inheritance | Does not prevent bugs inside the implementation itself |
+| Non-public factory interface | Clients can only select through a controlled entry point | Harder to support external plugins if third parties must implement factories |
+| Accepting one `UiKit` instead of two products | Reduces cross-pairing at the constructor | Does not prove the internal factory always creates the right family |
 
-Trong thư viện Java có cấu trúc package/module rõ ràng, có thể đặt interfaces công khai trong gói API và các concrete class trong gói `internal` hoặc `impl`. Với JPMS, chỉ `exports` các package API cần thiết; không export package triển khai. Cách tổ chức này giúp giảm khả năng mã ngoài module phụ thuộc vào chi tiết cài đặt, nhưng việc hạn chế truy cập vẫn tùy cấu hình module và các cơ chế reflection; đây không phải một biện pháp bảo mật độc lập.
+In a Java library with a well-structured package/module layout, public interfaces can live in an API package while concrete classes live in an `internal` or `impl` package. With JPMS, only `exports` the necessary API packages; do not export implementation packages. This organization reduces the chance of external modules depending on implementation details, though access enforcement still depends on module configuration and reflection mechanisms; it is not a standalone security boundary.
 
-**Lưu ý:** Ẩn constructor không nhất thiết đồng nghĩa phải dùng singleton. Trong ví dụ, một `UiKit` có thể được dùng để tạo nhiều `SettingsScreen`, nhưng mỗi lần factory vẫn tạo ra `Button` và `Checkbox` **mới**. Nếu sản phẩm có trạng thái và bị chia sẻ tùy tiện, nhiều màn hình có thể ảnh hưởng nhau.
+**Note:** Hiding constructors does not necessarily mean using singletons. In the example, a single `UiKit` can be used to create multiple `SettingsScreen` instances, yet each time the factory still creates **fresh** `Button` and `Checkbox` objects. If stateful products are shared indiscriminately, multiple screens can interfere with one another.
 
-## 7. Các quy tắc API giúp duy trì bất biến của một họ
+## 7. API rules that help maintain a family's invariants
 
-### 7.1. Chọn họ ở composition root
+### 7.1. Choose the family at the composition root
 
-Hãy chọn `UiKit` theo nền tảng hoặc cấu hình lúc khởi động ứng dụng rồi inject nó vào nơi sử dụng. Tránh rải điều kiện `if (os == ...)` quanh từng màn hình; một nơi chọn họ giúp việc thay đổi cấu hình dễ kiểm soát hơn.
+Select `UiKit` based on platform or configuration at application startup and inject it where needed. Avoid scattering `if (os == ...)` conditions around individual screens; a single family-selection point makes configuration changes easier to govern.
 
-Nếu nhiều màn hình cần chung chủ đề, có thể truyền **cùng một kit**, nhưng cần phân biệt **chia sẻ factory** (thường hợp lý) với **chia sẻ widget có trạng thái** (phải được thiết kế cẩn thận).
+If multiple screens need a shared theme, you can pass **the same kit**, but distinguish between **sharing a factory** (usually reasonable) and **sharing stateful widgets** (which must be designed carefully).
 
-### 7.2. Không nhận các product rời nếu client không cần
+### 7.2. Do not accept separate products when the client does not need them
 
-Constructor `SettingsScreen(UiKit)` làm mối liên hệ họ sản phẩm hiển nhiên. Ngược lại, hai tham số `Button` và `Checkbox` không cho biết chúng phải tương thích. Nếu cần cung cấp các sản phẩm rời vì yêu cầu tích hợp, hãy thiết kế một object chứa bộ sản phẩm được kiểm tra trước khi truyền, hoặc xác nhận tính tương thích ở boundary đó.
+The constructor `SettingsScreen(UiKit)` makes the product-family relationship obvious. Conversely, two parameters `Button` and `Checkbox` do not indicate that they must be compatible. If separate products must be supplied for integration reasons, design an object holding a pre-validated product bundle, or check compatibility at that boundary.
 
-### 7.3. Tránh setter làm thay đổi riêng một thành viên của họ
+### 7.3. Avoid setters that mutate a single family member
 
-Với API `setButton()`, `setCheckbox()`, client có thể thay từng thành phần tại runtime. Nếu sản phẩm phụ thuộc chung một event loop/context, thao tác thay riêng có thể phá bất biến.
+With `setButton()` and `setCheckbox()` APIs, a client can swap individual components at runtime. If the products share an event loop or context, swapping just one can break invariants.
 
-Nếu thực sự cần chuyển chủ đề hoặc nền tảng lúc chạy, thiết kế phương thức ở **cấp bộ**, ví dụ `replaceKit(newKit)`, và quy định rõ cách giải phóng những widget cũ, tạo lại cả bộ và chuyển trạng thái cần thiết. Trong ứng dụng thực, quá trình này có thể cần transaction hoặc rollback khi tạo bộ mới thất bại.
+If switching themes or platforms at runtime is genuinely required, design a **bundle-level** method such as `replaceKit(newKit)`, and specify clearly how old widgets are disposed of, how the whole set is recreated, and how required state is transferred. In a real application, this process may need transactions or rollback if creating the new bundle fails.
 
-### 7.4. Không để factory nhận biến thể riêng từng phương thức
+### 7.4. Do not let factory methods accept per-method variant parameters
 
-API sau vô tình trao quyền trộn họ cho caller:
+The following API inadvertently hands family-mixing power back to the caller:
 
 ```java
 Button createButton(Platform buttonPlatform);
 Checkbox createCheckbox(Platform checkboxPlatform);
 ```
 
-Nếu một factory được hiểu là **một họ**, các phương thức tạo sản phẩm không nên nhận lại tham số chọn họ. Thay vào đó, tạo factory/kit từ `Platform` một lần rồi gọi `createButton()` và `createCheckbox()` trên cùng đối tượng đó.
+If a factory represents **one family**, its product-creation methods should not accept another family-selection parameter. Instead, create the factory/kit from `Platform` once, then call `createButton()` and `createCheckbox()` on that same object.
 
-### 7.5. Kiểm soát tính đầy đủ của họ sản phẩm
+### 7.5. Control the completeness of the product family
 
-Khi thêm loại sản phẩm `Dialog`, cần bổ sung hợp đồng `createDialog()` vào abstract factory và triển khai ở **mọi** concrete factory. Đây là điểm đánh đổi của Abstract Factory: thêm một họ mới khá thuận lợi khi các loại sản phẩm ổn định; thêm loại sản phẩm mới khiến mọi factory phải cập nhật.
+When adding a `Dialog` product type, you must add the `createDialog()` contract to the abstract factory and implement it in **every** concrete factory. This is Abstract Factory's trade-off: adding a new family is fairly smooth when product types are stable, whereas adding a new product type requires updating every factory.
 
-Không nên âm thầm dùng `WindowsDialog` làm fallback cho `MacFactory` chỉ vì chưa có `MacDialog`. Nếu một họ chưa hỗ trợ một tính năng, hãy biểu đạt khả năng hỗ trợ bằng API rõ ràng hoặc từ chối cấu hình không hợp lệ.
+Do not silently use `WindowsDialog` as a fallback for `MacFactory` just because `MacDialog` does not exist yet. If a family does not support a feature yet, express capability support explicitly in the API or reject the invalid configuration.
 
-## 8. Phân biệt ràng buộc tại compile time và kiểm tra tại runtime
+## 8. Distinguishing compile-time constraints from runtime checks
 
-Hạn chế constructor giúp tránh một số lỗi ngay từ khi biên dịch, nhưng có những ràng buộc không biểu diễn được chỉ bằng hai product interface `Button` và `Checkbox`.
+Restricting constructors prevents certain errors at compile time, yet some constraints cannot be expressed solely through the two product interfaces `Button` and `Checkbox`.
 
-Ví dụ, nếu hệ thống mở cho plugin tự cài đặt `UiFactory`, implementation có thể làm sai:
+For example, if the system allows plugins to implement `UiFactory`, an implementation can get it wrong:
 
 ```java
 final class BrokenMacFactory implements UiFactory {
@@ -482,29 +482,29 @@ final class BrokenMacFactory implements UiFactory {
     }
 
     public Checkbox createCheckbox() {
-        return new WindowsCheckbox(); // Sai họ dù hợp lệ về kiểu.
+        return new WindowsCheckbox(); // Wrong family despite valid type.
     }
 }
 ```
 
-Đây là **mã giả định ở phạm vi nội bộ** vì các lớp cụ thể trong ví dụ mục 5 là private. Nó cho thấy điều gì xảy ra nếu một factory có quyền truy cập các triển khai nhưng cài đặt sai. Hệ thống kiểu của Java chỉ biết `WindowsCheckbox implements Checkbox`, không suy ra “nút và checkbox cùng thuộc họ macOS”.
+This is **hypothetical internal-scope code** because the concrete classes in Section 5's example are private. It shows what happens when a factory has access to the implementations but implements them incorrectly. Java's type system only knows `WindowsCheckbox implements Checkbox`; it does not infer “button and checkbox both belong to the macOS family.”
 
-Có ba chiến lược bổ sung, tùy yêu cầu:
+There are three supplementary strategies, depending on requirements:
 
-1. **Đóng tập factory được phép:** ẩn concrete factory và chỉ cấp `UiKit.forPlatform(...)` cho những họ do thư viện quản lý, như ví dụ trên. Đây là lựa chọn đơn giản khi tập biến thể tương đối ổn định.
-2. **Kiểm tra metadata về họ tại runtime:** nếu kiến trúc plugin bắt buộc cho phép factory từ bên ngoài, có thể xác thực family ID, version, context hoặc những capability liên quan tại boundary. Family ID chỉ là một tín hiệu; các sản phẩm nói cùng ID vẫn có thể không tương thích thật sự.
-3. **Mã hóa ràng buộc trong kiểu:** với những API phức tạp, có thể dùng generic family marker hoặc sealed hierarchies để biểu đạt thêm quan hệ giữa sản phẩm. Cách này tăng độ phức tạp, cần tránh unchecked cast và vẫn không thay thế được kiểm thử tích hợp.
+1. **Close the set of allowed factories:** hide concrete factories and only expose `UiKit.forPlatform(...)` for library-managed families, as in the example above. This is the simplest choice when the set of variants is relatively fixed.
+2. **Verify family metadata at runtime:** if a plugin architecture requires external factories, validate the family ID, version, context, or relevant capabilities at the boundary. A family ID is only one signal; products claiming the same ID can still be genuinely incompatible.
+3. **Encode constraints in types:** for complex APIs, generic family markers or sealed hierarchies can express more relationships between products. This increases complexity, requires avoiding unchecked casts, and still does not replace integration testing.
 
-Không nên mặc định thêm family ID vào mọi `Button` và `Checkbox` nếu client không có nhu cầu quan sát họ. Làm vậy có thể làm lộ chi tiết nền tảng vào hợp đồng chung chỉ để xử lý một lỗi vốn có thể được ngăn ngay từ constructor hoặc composition root.
+Do not add a family ID to every `Button` and `Checkbox` by default if clients have no need to inspect the family. Doing so can leak platform details into shared contracts just to catch an error that could have been prevented right at the constructor or composition root.
 
-## 9. Kiểm thử bảo đảm tương thích và kiểm thử API
+## 9. Testing compatibility guarantees and API restrictions
 
-Lý tưởng là kết hợp hai loại kiểm tra:
+Ideally, combine two types of checks:
 
-- **Kiểm tra API ở compile time:** mã client bên ngoài không truy cập được concrete product, không gọi được constructor `UiKit` và không có cách công khai để truyền widget Windows + macOS vào cùng `SettingsScreen`.
-- **Kiểm tra hành vi/tích hợp:** khi chọn Windows, cả hai sản phẩm thuộc Windows; chọn macOS thì cả hai thuộc macOS; các thao tác chung vẫn hoạt động và state giữa các màn hình độc lập khi đó là yêu cầu.
+- **Compile-time API checks:** external client code cannot access concrete products, cannot invoke the `UiKit` constructor, and has no public way to pass Windows + macOS widgets into the same `SettingsScreen`.
+- **Behavioral/integration tests:** selecting Windows produces two Windows products; selecting macOS produces two macOS products; shared operations work, and state across screens remains independent when required.
 
-Với mã `Demo` ở mục 5, ví dụ JUnit 5 sau kiểm tra kết quả quan sát được:
+For the `Demo` code in Section 5, the following JUnit 5 example verifies the observable outcomes:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -552,49 +552,49 @@ class UiKitTest {
 }
 ```
 
-Vì `appearance()` chỉ là nhãn minh họa, các assertion về chuỗi ở đây giúp thấy trực quan hai sản phẩm cùng họ. Trong dự án thực, hãy kiểm tra tính tương thích bằng những observable contract có ý nghĩa: context chung, giao thức tương thích, hành vi sự kiện hoặc kết quả render tích hợp. Không nên gắn test nghiệp vụ lâu dài vào tên class hay format log.
+Because `appearance()` is only an illustrative label, string assertions here visually confirm that the two products come from the same family. In a real project, verify compatibility using meaningful observable contracts: shared context, compatible protocols, event behavior, or integrated rendering output. Do not couple long-lived business tests to class names or log formats.
 
-Để kiểm tra **không thể gọi API bị cấm**, có thể xây dựng compilation test hoặc module consumer test chuyên biệt; không trộn đoạn mã cố ý không biên dịch vào cùng bộ unit test thông thường. Việc compile fail phải được xác nhận đúng lý do do giới hạn visibility, không phải do lỗi cú pháp.
+To verify that **forbidden APIs cannot be called**, set up dedicated compilation tests or a consumer test module; do not mix intentionally non-compiling code into the regular unit test suite. Ensure compilation failure occurs specifically because of visibility restrictions, not syntax errors.
 
-## 10. Các sai lầm dễ gặp khi giới hạn API
+## 10. Common mistakes when restricting APIs
 
-| Sai lầm | Vì sao chưa giải quyết được vấn đề? | Hướng sửa |
+| Mistake | Why It Fails to Solve the Problem | How to Fix |
 | --- | --- | --- |
-| Ẩn constructor sản phẩm nhưng vẫn công khai `SettingsScreen(Button, Checkbox)` | Caller vẫn có thể ghép sản phẩm của hai factory khác nhau. | Chỉ nhận một family handle hoặc bộ sản phẩm đã kiểm tra. |
-| Dùng `UiFactory` nhưng cho client tự tạo factory ở mọi nơi | Mỗi màn hình có thể chọn họ riêng ngoài ý muốn. | Đưa quyết định chọn họ về nơi cấu hình, inject từ đó. |
-| `UiKit` có `setFactory(...)` công khai | Có thể thay factory giữa hai lần gọi `create...` hoặc đổi họ khi widget cũ vẫn còn. | Giữ factory bất biến; thay bộ sản phẩm bằng thao tác có quy trình. |
-| Chỉ dùng `Objects.requireNonNull(...)` | Null check không kiểm tra hai đối tượng có cùng họ hay không. | Hạn chế API ghép rời và kiểm tra tương thích thật sự nếu cần. |
-| Factory tạo một widget singleton có trạng thái dùng chung | Nhiều màn hình có thể ảnh hưởng lẫn nhau dù cùng họ. | Định nghĩa vòng đời sản phẩm và tạo mới khi cần trạng thái độc lập. |
-| Mọi lớp/constructor đều `private` bất kể nhu cầu | Gây khó cho extension point hoặc plugin đã được yêu cầu. | Chỉ đóng các đường tạo bộ không hợp lệ; giữ API mở đúng vị trí cần mở rộng. |
-| Coi việc cùng family ID là đủ | Cùng nhãn không chứng minh tương thích phiên bản, context, hành vi. | Kiểm tra contract và điều kiện tích hợp cụ thể. |
+| Hiding product constructors while keeping `SettingsScreen(Button, Checkbox)` public | Callers can still pair products from two different factories. | Accept only a family handle or a pre-validated product bundle. |
+| Using `UiFactory` but letting clients instantiate factories everywhere | Each screen can accidentally pick a different family. | Move family selection to the configuration root and inject from there. |
+| Giving `UiKit` a public `setFactory(...)` | The factory can be swapped between `create...` calls, or the family changed while old widgets remain. | Keep the factory immutable; replace the product bundle via a controlled operation. |
+| Relying only on `Objects.requireNonNull(...)` | Null checks do not verify whether two objects share a family. | Restrict loose-pairing APIs and perform real compatibility checks if needed. |
+| Factory creates a singleton widget with shared state | Multiple screens can interfere with each other despite sharing a family. | Define product lifecycles and create fresh instances when independent state is needed. |
+| Making every class/constructor `private` regardless of need | Blocks required extension points or plugins. | Only close off paths that create invalid bundles; keep APIs open where extensibility is needed. |
+| Treating a matching family ID as sufficient | Matching labels do not prove version, context, or behavioral compatibility. | Verify contracts and concrete integration conditions. |
 
-## 11. Nếu cần cho phép mở rộng bởi bên thứ ba thì sao?
+## 11. What if third-party extensibility is needed?
 
-Ẩn toàn bộ concrete factory rất phù hợp với thư viện có **tập họ đóng** như Windows và macOS. Nhưng nếu nền tảng hỗ trợ plugin, các nhà phát triển bên ngoài có thể cần thêm `LinuxUiFactory`, `WebUiFactory` hoặc họ sản phẩm riêng. Khi đó ta phải cân bằng hai nhu cầu:
+Hiding all concrete factories works well for a library with a **closed set of families** like Windows and macOS. But if the platform supports plugins, external developers may need to add `LinuxUiFactory`, `WebUiFactory`, or custom product families. In that case, two needs must be balanced:
 
-- **Khả năng mở rộng:** cung cấp extension point để plugin khai báo một **factory hoàn chỉnh** cho tất cả loại sản phẩm bắt buộc.
-- **Tính nhất quán:** đăng ký factory ở một registry có kiểm tra; client chỉ nhận một family handle trỏ tới đúng factory đã được chấp nhận, không lắp từng sản phẩm.
+- **Extensibility:** provide an extension point for plugins to declare a **complete factory** covering all required product types.
+- **Consistency:** register the factory in a validated registry; clients still receive only a family handle pointing to an accepted factory rather than assembling individual products.
 
-Có thể giữ `UiFactory` ở một package API dành cho plugin, còn `SettingsScreen` vẫn chỉ nhận `UiKit`. Registry quản lý việc đăng ký, chọn và xác thực factory; việc có cho phép thay plugin lúc chạy hay không phụ thuộc hợp đồng vòng đời. Không nên vì yêu cầu plugin mà mở public mọi constructor của concrete product trong lõi ứng dụng.
+You can keep `UiFactory` in a plugin-facing API package while `SettingsScreen` still accepts only `UiKit`. The registry manages registration, selection, and factory validation; whether plugins may be swapped at runtime depends on lifecycle contracts. Do not make every concrete product constructor in the core application public just to accommodate plugins.
 
-Trong hệ thống có hai chiều biến thể phức tạp (ví dụ chủ đề giao diện **và** phiên bản giao thức), một factory có thể chưa đủ để biểu đạt toàn bộ tương thích. Khi đó hãy thiết kế rõ các trục cấu hình hoặc quy tắc kiểm tra compatibility; không kỳ vọng chỉ tên một family là giải quyết mọi quan hệ.
+In systems with complex two-dimensional variation (such as UI theme **and** protocol version), a single factory may not express full compatibility on its own. Explicitly model the configuration axes or compatibility rules rather than expecting a family name alone to resolve every relationship.
 
-## 12. Checklist review và bài tập thực hành
+## 12. Review checklist and practice exercises
 
-Khi xem một pull request áp dụng Abstract Factory, hãy đặt các câu hỏi:
+When reviewing a pull request that applies Abstract Factory, ask:
 
-1. Client chọn họ sản phẩm ở đâu? Quyết định có tập trung và dễ theo dõi không?
-2. Constructor của client nhận một factory/family handle hay nhận nhiều sản phẩm riêng lẻ?
-3. Có public constructor, setter hoặc `createProduct(platform)` nào cho phép vượt qua quyết định chọn họ không?
-4. Concrete factory có trả về đủ loại sản phẩm, đúng họ, đúng context và đúng vòng đời không?
-5. Có nguy cơ hai lời gọi tạo sản phẩm dùng factory đã bị thay đổi giữa chừng không?
-6. Tests có kiểm tra cả tính nhất quán của một họ và hành vi mà client cần không?
-7. Nếu có plugin, extension point nằm ở cấp **factory hoàn chỉnh** hay yêu cầu client tự lắp sản phẩm?
+1. Where does the client select the product family? Is the decision centralized and easy to trace?
+2. Does the client's constructor accept one factory/family handle or multiple individual products?
+3. Are there public constructors, setters, or `createProduct(platform)` methods that allow bypassing the family-selection decision?
+4. Does each concrete factory return all required product types with the right family, context, and lifecycle?
+5. Is there any risk that two product-creation calls use a factory that changed mid-flight?
+6. Do tests verify both intra-family consistency and the behavior the client relies on?
+7. If plugins exist, is the extension point at the **complete factory** level, or does it ask clients to wire products individually?
 
-**Bài tập 1 — tìm lỗi:** Một `ReportScreen` nhận `Formatter` và `Exporter` riêng; caller truyền `CsvFormatter` cùng `PdfExporter`. Nếu cặp này không hỗ trợ cùng định dạng trung gian, màn hình có thể lỗi lúc chạy. Hãy thiết kế `ReportFactory` tạo ra một cặp tương thích và thay constructor để nhận một factory hoặc một `ReportKit`. Chỉ ra cách hạn chế public constructor và setter để tránh trộn lại về sau.
+**Exercise 1 — Spot the bug:** A `ReportScreen` takes a separate `Formatter` and `Exporter`; the caller passes `CsvFormatter` with `PdfExporter`. If this pair does not support the same intermediate format, the screen may fail at runtime. Design a `ReportFactory` that creates a compatible pair and change the constructor to accept a factory or a `ReportKit`. Explain how to restrict public constructors and setters to prevent mixing again later.
 
-**Bài tập 2 — mở rộng:** Từ ví dụ `Demo.java`, bổ sung `Dialog` vào từng họ. Thêm `Dialog createDialog()` vào `UiFactory`, triển khai `WindowsDialog` và `MacDialog`, rồi cho `SettingsScreen` nhận dialog từ cùng `UiKit`. Viết test chứng minh `UiKit.forPlatform(MAC)` tạo đủ ba loại sản phẩm macOS.
+**Exercise 2 — Extend:** Starting from `Demo.java`, add `Dialog` to each family. Add `Dialog createDialog()` to `UiFactory`, implement `WindowsDialog` and `MacDialog`, and have `SettingsScreen` obtain the dialog from the same `UiKit`. Write a test proving `UiKit.forPlatform(MAC)` creates all three macOS product types.
 
-**Bài tập 3 — cân bằng thiết kế:** Giả sử ứng dụng cho phép plugin bên ngoài đăng ký `UiFactory`. Thảo luận lý do không thể giữ toàn bộ factory interface ở mức `private`; đề xuất registry xác thực một factory trước khi cấp handle cho client. Nêu ít nhất hai quy tắc tương thích cần kiểm tra ngoài việc so sánh tên họ.
+**Exercise 3 — Design trade-offs:** Suppose the application allows external plugins to register a `UiFactory`. Discuss why the entire factory interface cannot remain `private`; propose a registry that validates a factory before issuing a handle to clients. List at least two compatibility rules to check beyond comparing family names.
 
-**Ghi nhớ:** Abstract Factory giúp tập trung cách tạo một họ sản phẩm, còn **thiết kế API và constructor** quyết định client có dễ phá vỡ sự nhất quán đó hay không. Hãy chọn họ một lần, truyền factory hoặc family handle như một đơn vị, ẩn các lối tạo/ghép rời không cần thiết và kiểm thử các ràng buộc mà hệ thống kiểu chưa thể chứng minh. Mục tiêu là làm cho cách sử dụng đúng trở nên tự nhiên và lỗi trộn họ khó xảy ra hơn.
+**Takeaway:** Abstract Factory centralizes how a product family is created, while **API and constructor design** determines how easily clients can break that consistency. Choose the family once, pass the factory or family handle as a single unit, hide unnecessary loose-creation/pairing paths, and test the constraints that the type system cannot prove on its own. The goal is to make correct usage natural and family-mixing bugs harder to introduce.

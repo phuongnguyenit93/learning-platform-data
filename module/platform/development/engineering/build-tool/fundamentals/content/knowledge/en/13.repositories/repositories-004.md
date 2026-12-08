@@ -1,34 +1,34 @@
-# Metadata POM và vai trò trong phân giải phụ thuộc bắc cầu
+# POM Metadata and Its Role in Transitive Dependency Resolution
 
-Khi Gradle lấy một thư viện từ Maven repository, nó cần biết nhiều thông tin hơn tên tệp JAR. Nó phải xác định module đó là gì, phiên bản nào được phát hành, dependency nào đi kèm, dependency nào chỉ dùng trong một phạm vi nhất định và những quy tắc nào ảnh hưởng đến việc phân giải.
+When Gradle retrieves a library from a Maven repository, it needs more information than just a JAR filename. It must determine what the module is, which version was published, which dependencies accompany it, which dependencies apply only within a specific scope, and which rules affect resolution.
 
-Một nguồn thông tin phổ biến là tệp **POM** (Project Object Model) theo định dạng Maven. POM là metadata XML mô tả một artifact và các quan hệ của nó với những artifact khác. Gradle có thể đọc POM từ Maven repository để biết các dependency bắc cầu cần được xem xét khi tạo classpath cho compile, runtime hoặc test.
+A common source of this information is the **POM** (Project Object Model) file in Maven format. A POM is XML metadata describing an artifact and its relationships with other artifacts. Gradle can read POMs from a Maven repository to determine the transitive dependencies that need to be considered when building classpaths for compile, runtime, or test.
 
-Hiểu POM giúp giải thích vì sao chỉ khai báo một thư viện trong build script nhưng Gradle lại tải thêm nhiều JAR, vì sao một dependency có trong runtime mà không có trong compile classpath, và vì sao một dependency được đánh dấu optional hoặc bị exclude có thể không xuất hiện trong graph.
+Understanding POMs helps explain why declaring a single library in a build script causes Gradle to download multiple JARs, why a dependency is present at runtime but absent from the compile classpath, and why a dependency marked optional or excluded may not appear in the graph.
 
-## 1. POM là gì?
+## 1. What is a POM?
 
-POM là tệp XML mô tả một Maven project hoặc artifact. Với một thư viện đã phát hành, POM thường được lưu cùng JAR trong Maven repository.
+A POM is an XML file describing a Maven project or artifact. For a published library, the POM is typically stored alongside the JAR in a Maven repository.
 
-Một artifact có thể có tọa độ:
+An artifact can have coordinates:
 
 ~~~text
 groupId:artifactId:version
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 org.apache.commons:commons-lang3:3.14.0
 ~~~
 
-Trong đó:
+Where:
 
-- **groupId:** nhóm phát hành artifact.
-- **artifactId:** tên artifact.
-- **version:** phiên bản artifact.
+- **groupId:** the group publishing the artifact.
+- **artifactId:** the artifact name.
+- **version:** the artifact version.
 
-Trong repository Maven, các thành phần thường được sắp xếp theo group, artifact và version:
+In a Maven repository, components are usually arranged by group, artifact, and version:
 
 ~~~text
 repository/
@@ -41,13 +41,13 @@ repository/
                     └── commons-lang3-3.14.0.jar
 ~~~
 
-Tệp **commons-lang3-3.14.0.pom** mô tả metadata của phiên bản 3.14.0. Tệp **commons-lang3-3.14.0.jar** chứa bytecode và tài nguyên của thư viện.
+The **commons-lang3-3.14.0.pom** file describes the metadata of version 3.14.0. The **commons-lang3-3.14.0.jar** file contains the library's bytecode and resources.
 
-POM không phải chính thư viện và cũng không phải tệp JAR. Nó là dữ liệu để công cụ build hiểu cách sử dụng artifact và những module mà artifact cần.
+A POM is neither the library itself nor a JAR file. It is data for the build tool to understand how to use the artifact and which modules the artifact requires.
 
-## 2. Cấu trúc cơ bản của một POM
+## 2. Basic Structure of a POM
 
-Một POM đơn giản có thể trông như sau:
+A simple POM might look like this:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -71,18 +71,18 @@ Một POM đơn giản có thể trông như sau:
 </project>
 ~~~
 
-Các thành phần chính:
+Key elements:
 
-- **modelVersion:** phiên bản mô hình POM; với Maven POM thông dụng hiện nay thường là **4.0.0**.
-- **groupId:** nhóm phát hành artifact.
-- **artifactId:** tên artifact.
-- **version:** phiên bản artifact.
-- **packaging:** loại artifact được đóng gói, ví dụ **jar** hoặc **pom**.
-- **dependencies:** các dependency mà project khai báo.
+- **modelVersion:** the POM model version; for modern Maven POMs this is typically **4.0.0**.
+- **groupId:** the group publishing the artifact.
+- **artifactId:** the artifact name.
+- **version:** the artifact version.
+- **packaging:** the packaged artifact type, such as **jar** or **pom**.
+- **dependencies:** the dependencies declared by the project.
 
-Phần **dependencies** đặc biệt quan trọng đối với phân giải phụ thuộc bắc cầu. Khi ứng dụng khai báo **report-client:2.1.0**, Gradle đọc metadata của report-client. Nếu POM cho biết nó phụ thuộc vào **json-core:1.5.0**, Gradle có thể thêm json-core vào graph phù hợp.
+The **dependencies** section is especially important for transitive dependency resolution. When an application declares **report-client:2.1.0**, Gradle reads report-client's metadata. If the POM states it depends on **json-core:1.5.0**, Gradle can add json-core to the appropriate graph.
 
-Ví dụ khai báo trong Gradle Kotlin DSL:
+Example declaration in Gradle Kotlin DSL:
 
 ~~~kotlin
 repositories {
@@ -94,11 +94,11 @@ dependencies {
 }
 ~~~
 
-Nếu repository cung cấp POM hợp lệ, Gradle có thể dùng metadata đó để tìm các dependency của report-client mà không cần người viết build script khai báo từng JAR.
+If the repository provides a valid POM, Gradle can use that metadata to locate report-client's dependencies without the build script author having to declare every individual JAR.
 
-## 3. POM mô tả dependency bắc cầu như thế nào?
+## 3. How Does a POM Describe Transitive Dependencies?
 
-Một dependency trong POM thường được khai báo bằng các trường:
+A dependency in a POM is typically declared using these fields:
 
 - **groupId**
 - **artifactId**
@@ -107,7 +107,7 @@ Một dependency trong POM thường được khai báo bằng các trường:
 - **optional**
 - **exclusions**
 
-Ví dụ:
+Example:
 
 ~~~xml
 <dependencies>
@@ -126,39 +126,39 @@ Ví dụ:
 </dependencies>
 ~~~
 
-Giả sử ứng dụng dùng report-client. Khi Gradle phân giải report-client, nó đọc hai khai báo trên và xem xét các module tương ứng theo scope. json-core có thể tham gia compile và runtime classpath; logging-api được khai báo với scope runtime nên được dùng cho runtime nhưng không phải compile classpath thông thường của dependency đó.
+Suppose an application uses report-client. When Gradle resolves report-client, it reads these two declarations and evaluates the corresponding modules according to scope. json-core can participate in compile and runtime classpaths; logging-api is declared with runtime scope, so it is used for runtime rather than the regular compile classpath of that dependency.
 
-Đồ thị khái quát:
+Conceptual graph:
 
 ~~~text
-Ứng dụng
+Application
 └── report-client
     ├── json-core       (compile)
     └── logging-api    (runtime)
 ~~~
 
-POM vì thế đóng vai trò như bản mô tả các quan hệ dependency được phát hành cùng artifact. Nó cho Gradle biết thư viện cần những module nào để hoạt động, và thông tin scope giúp xác định các module đó phù hợp với classpath nào.
+A POM therefore acts as a descriptor of dependency relationships published alongside the artifact. It tells Gradle which modules the library needs to function, and scope information determines which classpath those modules belong to.
 
-## 4. Maven scopes và cách Gradle diễn giải
+## 4. Maven Scopes and How Gradle Interprets Them
 
-Maven dùng **scope** để mô tả phạm vi sử dụng của dependency. Khi Gradle đọc Maven POM, nó phải ánh xạ scope sang các configuration hoặc variant của Gradle.
+Maven uses **scope** to describe the usage boundary of a dependency. When Gradle reads a Maven POM, it must map scopes onto Gradle configurations or variants.
 
-Các scope phổ biến:
+Common scopes:
 
-| Maven scope | Ý nghĩa trong Maven | Cách hiểu khi Gradle đọc POM |
+| Maven Scope | Meaning in Maven | Interpretation When Gradle Reads POM |
 |---|---|---|
-| **compile** | Có sẵn cho compile, test và runtime của Maven project | Thường tham gia compile và runtime classpath của consumer |
-| **runtime** | Cần khi chạy và kiểm thử, không cần cho compile mã nguồn chính của project khai báo | Chủ yếu tham gia runtime classpath; không phải compile classpath chính |
-| **provided** | Cần để biên dịch và kiểm thử nhưng môi trường chạy dự kiến cung cấp | Có semantics riêng; thường không phải dependency runtime thông thường của consumer |
-| **test** | Chỉ dùng trong quá trình test của chính project khai báo | Không được truyền như dependency thông thường sang consumer |
-| **system** | Dùng artifact từ đường dẫn cục bộ thay vì repository | Không phù hợp với mô hình repository dependency thông thường và có hạn chế khi tiêu thụ qua POM |
-| **import** | Dùng trong dependencyManagement để nhập BOM | Dùng để nhập dependency constraints từ BOM, không phải một thư viện runtime thông thường |
+| **compile** | Available for compile, test, and runtime of the Maven project | Typically participates in consumer compile and runtime classpaths |
+| **runtime** | Needed at runtime and testing, not needed to compile the declaring project's main source | Primarily participates in runtime classpath; not the main compile classpath |
+| **provided** | Needed for compile and test, but expected to be provided by the runtime environment | Has distinct semantics; typically not a regular runtime dependency of consumers |
+| **test** | Used only during testing of the declaring project itself | Not propagated as a regular dependency to consumers |
+| **system** | Uses an artifact from a local path instead of a repository | Unsuitable for standard repository dependency models and has limitations when consumed via POM |
+| **import** | Used inside dependencyManagement to import a BOM | Used to import dependency constraints from a BOM, not a regular runtime library |
 
-Cách ánh xạ chi tiết có thể phụ thuộc phiên bản Gradle, metadata và loại configuration đang được phân giải. Không nên suy ra rằng tên Maven scope và tên Gradle configuration là một-một giống nhau.
+Exact mapping details can depend on the Gradle version, metadata, and the type of configuration being resolved. Do not infer that Maven scope names and Gradle configuration names correspond one-to-one identically.
 
 ### compile
 
-Đây là scope mặc định nếu POM không chỉ định scope. Dependency compile thường cần cho việc biên dịch và chạy ứng dụng.
+This is the default scope if the POM does not specify a scope. A compile dependency is typically required for compiling and running the application.
 
 ~~~xml
 <dependency>
@@ -169,11 +169,11 @@ Cách ánh xạ chi tiết có thể phụ thuộc phiên bản Gradle, metadata
 </dependency>
 ~~~
 
-Nếu report-client cần các kiểu dữ liệu của json-core trong API công khai, compile scope thường là lựa chọn phù hợp trong POM của report-client.
+If report-client exposes types from json-core in its public API, compile scope is usually the appropriate choice in report-client's POM.
 
 ### runtime
 
-Dependency runtime cần có khi chạy nhưng không nhất thiết cần để biên dịch mã nguồn chính của module khai báo nó.
+A runtime dependency is needed when running, but not necessarily to compile the main source code of the module declaring it.
 
 ~~~xml
 <dependency>
@@ -184,11 +184,11 @@ Dependency runtime cần có khi chạy nhưng không nhất thiết cần để
 </dependency>
 ~~~
 
-Ví dụ, một thư viện có thể sử dụng logging implementation thông qua cơ chế nạp provider lúc chạy. Consumer cần implementation trên runtime classpath nhưng không cần import API implementation đó trong mã nguồn compile của mình.
+For example, a library may use a logging implementation through a runtime provider-loading mechanism. The consumer needs the implementation on the runtime classpath without needing to import that implementation's API in its own compiled source code.
 
 ### provided
 
-Trong Maven, provided thường biểu thị dependency cần trong compile/test nhưng dự kiến sẽ được môi trường chạy cung cấp, ví dụ một API do application server cung cấp.
+In Maven, provided typically indicates a dependency needed for compile/test that is expected to be supplied by the runtime environment, such as an API provided by an application server.
 
 ~~~xml
 <dependency>
@@ -199,11 +199,11 @@ Trong Maven, provided thường biểu thị dependency cần trong compile/test
 </dependency>
 ~~~
 
-Khi tiêu thụ POM từ Gradle, cần hiểu rằng scope provided có semantics riêng. Nó không tương đương đơn giản với một dependency implementation thông thường. Hãy kiểm tra compile và runtime classpath thực tế nếu dự án phụ thuộc vào API do container cung cấp.
+When consuming a POM from Gradle, understand that provided scope has distinct semantics. It is not simply equivalent to a regular implementation dependency. Verify the actual compile and runtime classpaths if your project depends on container-provided APIs.
 
 ### test
 
-Dependency test chỉ dành cho kiểm thử của project phát hành POM. Consumer thông thường không nhận dependency test đó như dependency bắc cầu.
+A test dependency is intended solely for testing the project publishing the POM. Normal consumers do not receive that test dependency as a transitive dependency.
 
 ~~~xml
 <dependency>
@@ -214,11 +214,11 @@ Dependency test chỉ dành cho kiểm thử của project phát hành POM. Cons
 </dependency>
 ~~~
 
-Điều này giúp thư viện không bắt mọi ứng dụng sử dụng nó phải kéo thêm framework kiểm thử của chính thư viện.
+This prevents a library from forcing every application that uses it to pull in the library's own testing framework.
 
-## 5. Optional dependency
+## 5. Optional Dependencies
 
-POM có thể đánh dấu dependency là **optional**:
+A POM can mark a dependency as **optional**:
 
 ~~~xml
 <dependency>
@@ -229,11 +229,11 @@ POM có thể đánh dấu dependency là **optional**:
 </dependency>
 ~~~
 
-Optional dependency thường có nghĩa là module phát hành có thể sử dụng tính năng bổ sung đó, nhưng không muốn bắt mọi consumer đều nhận dependency này một cách bắc cầu.
+An optional dependency typically means the publishing module can use that additional feature, but does not want to force every consumer to inherit this dependency transitively.
 
-Ví dụ, report-client hỗ trợ JSON và XML. Phần xử lý XML có thể cần xml-adapter, nhưng ứng dụng chỉ dùng JSON. Nhà phát hành có thể đánh dấu xml-adapter là optional để consumer tự quyết định có cần thêm nó hay không.
+For example, report-client supports JSON and XML. XML handling may require xml-adapter, while an application only uses JSON. The publisher can mark xml-adapter as optional so consumers decide whether to add it.
 
-Khi Gradle đọc POM, optional dependency không được truyền bắc cầu đến consumer theo cách dependency thông thường. Nếu ứng dụng cần tính năng XML, ứng dụng có thể phải khai báo dependency tương ứng trực tiếp:
+When Gradle reads a POM, optional dependencies are not propagated transitively to consumers like regular dependencies. If the application needs the XML feature, it may have to declare the corresponding dependency directly:
 
 ~~~kotlin
 dependencies {
@@ -242,13 +242,13 @@ dependencies {
 }
 ~~~
 
-Không nên hiểu optional là dependency không bao giờ được dùng. Nó có thể cần thiết cho một tính năng cụ thể; trách nhiệm chọn dependency được chuyển sang consumer.
+Do not interpret optional as meaning the dependency is never used. It may be required for a specific feature; responsibility for selecting the dependency is shifted to the consumer.
 
-## 6. Exclusions trong POM
+## 6. Exclusions in a POM
 
-POM cho phép một dependency loại trừ dependency bắc cầu khác thông qua phần **exclusions**.
+A POM allows a dependency to exclude another transitive dependency via the **exclusions** section.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <dependency>
@@ -264,11 +264,11 @@ Ví dụ:
 </dependency>
 ~~~
 
-Khi Gradle đọc POM này, quy tắc exclusion là một phần metadata của dependency report-client. Nó tác động đến nhánh mà report-client đưa vào graph.
+When Gradle reads this POM, the exclusion rule becomes part of the metadata for the report-client dependency. It affects the branch that report-client brings into the graph.
 
-Nếu một module khác cũng yêu cầu **legacy-adapter**, module đó vẫn có thể xuất hiện trong dependency graph. Exclusion không nhất thiết xóa module khỏi mọi đường dependency.
+If another module also requests **legacy-adapter**, that module may still appear in the dependency graph. An exclusion does not necessarily remove a module from every dependency path.
 
-Trong Gradle build script, có thể khai báo exclusion tương tự:
+In a Gradle build script, you can declare an exclusion similarly:
 
 ~~~kotlin
 dependencies {
@@ -281,13 +281,13 @@ dependencies {
 }
 ~~~
 
-POM exclusion và Gradle exclude đều cần được hiểu trong bối cảnh dependency graph. Nếu module vẫn xuất hiện sau khi exclude, hãy tìm các đường dependency khác thay vì cho rằng metadata bị bỏ qua.
+Both POM exclusions and Gradle excludes must be understood in the context of the dependency graph. If a module still appears after an exclusion, look for other dependency paths rather than assuming metadata was ignored.
 
-## 7. dependencyManagement: quản lý phiên bản không đồng nghĩa thêm dependency
+## 7. dependencyManagement: Managing Versions Does Not Mean Adding Dependencies
 
-POM có phần **dependencyManagement** để định nghĩa version hoặc các thuộc tính quản lý dependency cho những khai báo dependency khác trong phạm vi quản lý.
+A POM has a **dependencyManagement** section to define versions or dependency management attributes for other dependency declarations within its management scope.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <dependencyManagement>
@@ -301,9 +301,9 @@ Ví dụ:
 </dependencyManagement>
 ~~~
 
-Đoạn này quản lý phiên bản của json-core. Nó không có nghĩa json-core tự động trở thành dependency của project chỉ vì xuất hiện trong dependencyManagement.
+This snippet manages the version of json-core. It does not mean json-core automatically becomes a dependency of the project simply by appearing in dependencyManagement.
 
-Một dependency thực tế có thể tham chiếu đến version đã được quản lý:
+An actual dependency can reference the managed version:
 
 ~~~xml
 <dependencies>
@@ -314,25 +314,25 @@ Một dependency thực tế có thể tham chiếu đến version đã được
 </dependencies>
 ~~~
 
-Khi Maven xây dựng model, dependencyManagement có thể cung cấp version còn thiếu cho dependency khai báo trong dependencies. Khi Gradle tiêu thụ POM, thông tin dependency management được diễn giải như metadata hoặc constraint theo cơ chế hỗ trợ của Gradle.
+When Maven builds the model, dependencyManagement can supply the missing version for a dependency declared in dependencies. When Gradle consumes a POM, dependency management information is interpreted as metadata or constraints according to Gradle's supported mechanisms.
 
-Cần phân biệt:
+Keep these distinct:
 
-| Phần POM | Vai trò |
+| POM Section | Role |
 |---|---|
-| **dependencies** | Khai báo dependency mà project cần |
-| **dependencyManagement** | Quản lý version và thuộc tính dependency cho các khai báo có liên quan |
-| **exclusions** | Loại dependency bắc cầu khỏi một nhánh dependency |
-| **properties** | Định nghĩa giá trị có thể được tham chiếu trong POM |
-| **profiles** | Điều chỉnh model Maven theo điều kiện kích hoạt |
+| **dependencies** | Declares dependencies required by the project |
+| **dependencyManagement** | Manages versions and dependency attributes for related declarations |
+| **exclusions** | Excludes transitive dependencies from a dependency branch |
+| **properties** | Defines values that can be referenced within the POM |
+| **profiles** | Adjusts the Maven model based on activation conditions |
 
-Không nên đọc dependencyManagement rồi kết luận mọi module trong đó đều được tải xuống. Chỉ những dependency thực sự được đưa vào graph mới cần được phân giải.
+Do not read dependencyManagement and conclude that every module listed there will be downloaded. Only dependencies actually brought into the graph need to be resolved.
 
-## 8. BOM và scope import
+## 8. BOMs and the import Scope
 
-Một BOM (Bill of Materials) là POM được dùng để quản lý tập trung phiên bản của nhiều dependency có liên quan. BOM thường khai báo các dependency trong dependencyManagement.
+A BOM (Bill of Materials) is a POM used to centrally manage the versions of multiple related dependencies. A BOM typically declares dependencies within dependencyManagement.
 
-Ví dụ POM consumer:
+Example consumer POM:
 
 ~~~xml
 <dependencyManagement>
@@ -348,7 +348,7 @@ Ví dụ POM consumer:
 </dependencyManagement>
 ~~~
 
-Sau khi import BOM, project có thể khai báo dependency mà không cần lặp lại version nếu BOM đã quản lý version đó:
+After importing a BOM, a project can declare dependencies without repeating versions if the BOM manages those versions:
 
 ~~~xml
 <dependencies>
@@ -359,7 +359,7 @@ Sau khi import BOM, project có thể khai báo dependency mà không cần lặ
 </dependencies>
 ~~~
 
-Trong Gradle Kotlin DSL, có thể dùng platform:
+In Gradle Kotlin DSL, you can use platform:
 
 ~~~kotlin
 dependencies {
@@ -368,7 +368,7 @@ dependencies {
 }
 ~~~
 
-Nếu muốn các constraint của platform được áp dụng nghiêm ngặt hơn theo semantics của Gradle, có thể dùng **enforcedPlatform**:
+If you want the platform's constraints to be applied more strictly according to Gradle semantics, you can use **enforcedPlatform**:
 
 ~~~kotlin
 dependencies {
@@ -377,11 +377,11 @@ dependencies {
 }
 ~~~
 
-Cần thận trọng với enforced platform vì các version constraints của nó có thể ảnh hưởng mạnh đến các consumer hoặc dependency khác. Với thư viện được phát hành để nhiều ứng dụng sử dụng, platform thông thường thường dễ kết hợp hơn; chỉ chọn enforced platform khi chính sách version thực sự cần ép buộc.
+Be cautious with enforced platforms because their version constraints can strongly affect other consumers or dependencies. For libraries published for consumption by many applications, a standard platform is usually easier to compose; choose enforced platform only when version policy truly requires enforcement.
 
-## 9. Properties và parent POM
+## 9. Properties and Parent POMs
 
-POM có thể sử dụng properties để tránh lặp lại version string:
+A POM can use properties to avoid repeating version strings:
 
 ~~~xml
 <properties>
@@ -397,9 +397,9 @@ POM có thể sử dụng properties để tránh lặp lại version string:
 </dependencies>
 ~~~
 
-Khi đọc POM, cần hiểu rằng version có thể không được viết trực tiếp trong thẻ version mà được tham chiếu qua property.
+When reading a POM, recognize that a version may not be written directly inside the version tag, but instead referenced via a property.
 
-POM cũng có thể kế thừa từ **parent POM**:
+A POM can also inherit from a **parent POM**:
 
 ~~~xml
 <parent>
@@ -409,21 +409,21 @@ POM cũng có thể kế thừa từ **parent POM**:
 </parent>
 ~~~
 
-Parent có thể cung cấp properties, dependency management và một số cấu hình được kế thừa. Maven xây dựng effective POM từ POM hiện tại kết hợp với parent và các cấu hình liên quan.
+A parent can supply properties, dependency management, and certain inherited configurations. Maven builds the effective POM from the current POM combined with its parent and related configurations.
 
-Khi điều tra metadata của một artifact, đừng chỉ nhìn vài dòng dependency trong POM con rồi kết luận đó là toàn bộ model. Version hoặc dependency management có thể đến từ parent POM hoặc BOM được import.
+When investigating an artifact's metadata, do not look at only a few dependency lines in a child POM and assume that is the entire model. Versions or dependency management may come from a parent POM or an imported BOM.
 
-## 10. Maven profiles và giới hạn khi tiêu thụ POM
+## 10. Maven Profiles and Limitations When Consuming POMs
 
-Maven POM hỗ trợ **profiles** để thay đổi model theo điều kiện kích hoạt như property, JDK hoặc môi trường. Ví dụ, một profile có thể thêm dependency cho một môi trường nhất định.
+Maven POMs support **profiles** to alter the model based on activation conditions such as properties, JDK, or environment. For example, a profile might add a dependency for a particular environment.
 
-Tuy nhiên, khi một công cụ khác như Gradle tiêu thụ Maven POM từ repository, không nên giả định nó sẽ kích hoạt và xử lý mọi Maven profile giống hệt một lần chạy Maven trong project gốc. Metadata được publish thường cần biểu diễn dependency một cách ổn định cho consumer.
+However, when another tool such as Gradle consumes a Maven POM from a repository, do not assume it will activate and process every Maven profile identically to a Maven run in the original project. Published metadata generally needs to represent dependencies stably for consumers.
 
-Nếu dependency chỉ xuất hiện khi một profile Maven được kích hoạt ở dự án phát hành, hãy kiểm tra POM thực tế được publish và metadata mà Gradle đọc. Không suy ra dependency graph từ một lệnh Maven chạy trong source project nếu artifact được consumer lấy từ repository có metadata khác.
+If a dependency only appears when a Maven profile is activated in the publishing project, inspect the actual published POM and the metadata Gradle reads. Do not infer a dependency graph from a Maven command run inside the source project if consumers fetch the artifact from a repository with different metadata.
 
-## 11. Gradle tìm và đọc POM từ repository như thế nào?
+## 11. How Does Gradle Locate and Read POMs from a Repository?
 
-Gradle cần biết repository nào có thể chứa artifact:
+Gradle needs to know which repositories may contain the artifact:
 
 ~~~kotlin
 repositories {
@@ -435,7 +435,7 @@ repositories {
 }
 ~~~
 
-Khi khai báo:
+When declaring:
 
 ~~~kotlin
 dependencies {
@@ -443,38 +443,38 @@ dependencies {
 }
 ~~~
 
-Gradle tìm module theo group, artifact và version trong các repository đã cấu hình. Với Maven repository, đường dẫn thường được tạo từ group ID (chuyển dấu chấm thành thư mục), artifact ID và version.
+Gradle searches for the module by group, artifact, and version across the configured repositories. For a Maven repository, the path is usually constructed from the group ID (turning dots into directories), artifact ID, and version.
 
-Với tọa độ ví dụ, Gradle có thể tìm:
+For the example coordinates, Gradle may look for:
 
 ~~~text
 com/example/report-client/2.1.0/report-client-2.1.0.pom
 com/example/report-client/2.1.0/report-client-2.1.0.jar
 ~~~
 
-POM cung cấp metadata để Gradle hiểu dependency và các quy tắc liên quan. JAR cung cấp nội dung binary mà ứng dụng sử dụng.
+The POM supplies metadata for Gradle to understand dependencies and related rules. The JAR supplies the binary contents used by the application.
 
-Nếu POM không tồn tại, sai tọa độ hoặc repository không có phiên bản được yêu cầu, Gradle có thể báo lỗi không tìm thấy module hoặc không phân giải được dependency.
+If the POM does not exist, has incorrect coordinates, or the repository lacks the requested version, Gradle may report a module not found error or fail to resolve the dependency.
 
-## 12. POM và Gradle Module Metadata
+## 12. POM vs. Gradle Module Metadata
 
-POM là định dạng metadata Maven phổ biến, nhưng Gradle còn hỗ trợ định dạng riêng gọi là **Gradle Module Metadata** (tệp **.module**).
+POM is a ubiquitous Maven metadata format, while Gradle also supports its own format called **Gradle Module Metadata** (**.module** files).
 
-Hai định dạng có khả năng biểu diễn thông tin khác nhau:
+The two formats differ in what information they can express:
 
-| Đặc điểm | Maven POM | Gradle Module Metadata |
+| Characteristic | Maven POM | Gradle Module Metadata |
 |---|---|---|
-| Định dạng | XML | JSON |
-| Mô hình chính | Maven project, dependency và scope | Module, variant, attribute, capability và dependency |
-| Phạm vi compile/runtime | Biểu diễn qua scope | Có thể biểu diễn variant rõ ràng |
-| Variant theo thuộc tính | Hạn chế | Hỗ trợ trực tiếp |
-| Dữ liệu Gradle đặc thù | Không phải mục tiêu chính | Biểu diễn được nhiều semantics riêng của Gradle |
+| Format | XML | JSON |
+| Primary model | Maven project, dependencies, and scopes | Modules, variants, attributes, capabilities, and dependencies |
+| Compile/runtime boundaries | Represented via scopes | Can represent variants explicitly |
+| Attribute-based variants | Limited | Directly supported |
+| Gradle-specific data | Not the primary goal | Expresses many Gradle-specific semantics |
 
-Một module được publish bằng Gradle có thể có cả POM và **.module**. Khi repository và metadata được cấu hình theo mặc định, Gradle ưu tiên Gradle Module Metadata nếu tìm thấy metadata đó; POM là nguồn metadata quan trọng khi **.module** không có hoặc không được sử dụng theo cấu hình.
+A module published by Gradle may have both a POM and a **.module** file. When repositories and metadata are configured with defaults, Gradle prefers Gradle Module Metadata if present; the POM serves as a key metadata source when **.module** is absent or unused per configuration.
 
-Điều này có nghĩa cùng một tọa độ module có thể được Gradle diễn giải từ **.module** thay vì POM. Nếu dependency graph không giống điều bạn dự đoán từ POM, hãy kiểm tra nguồn metadata thực tế mà Gradle sử dụng.
+This means the same module coordinates may be interpreted by Gradle from **.module** rather than the POM. If the dependency graph differs from what you predicted from the POM, check the actual metadata source Gradle used.
 
-Có thể cấu hình nguồn metadata cho Maven repository:
+Metadata sources for a Maven repository can be configured:
 
 ~~~kotlin
 repositories {
@@ -490,82 +490,82 @@ repositories {
 }
 ~~~
 
-Cấu hình trên thể hiện các nguồn metadata có thể được Gradle xem xét. Thứ tự và lựa chọn nguồn metadata ảnh hưởng cách Gradle lấy thông tin module. Không nên bỏ qua Gradle Module Metadata khi điều tra một thư viện được publish bởi Gradle.
+This configuration shows the metadata sources Gradle can consider. The order and choice of metadata sources affect how Gradle obtains module information. Do not overlook Gradle Module Metadata when investigating a library published by Gradle.
 
-### Vì sao POM không biểu diễn được mọi variant của Gradle?
+### Why Can't a POM Represent Every Gradle Variant?
 
-POM tập trung vào Maven scopes và mô hình dependency của Maven. Gradle có thể cần nhiều biến thể của cùng module, ví dụ API variant và runtime variant, hoặc artifact dành cho các thuộc tính nền tảng khác nhau.
+A POM focuses on Maven scopes and the Maven dependency model. Gradle may need multiple variants of the same module, such as an API variant and a runtime variant, or artifacts targeting different platform attributes.
 
-Gradle Module Metadata mô tả variant và attributes chi tiết hơn. Khi chỉ có POM, Gradle phải chuyển thông tin Maven sang mô hình configuration/variant mà nó hỗ trợ. Vì vậy, một số khác biệt về variant hoặc semantics đặc thù của Gradle có thể không được biểu diễn đầy đủ trong POM.
+Gradle Module Metadata describes variants and attributes in finer detail. When only a POM exists, Gradle must translate Maven information into the configuration/variant model it supports. Consequently, certain variant distinctions or Gradle-specific semantics may not be fully represented in a POM.
 
-## 13. Chẩn đoán dependency graph được tạo từ POM
+## 13. Diagnosing a Dependency Graph Built from a POM
 
-Khi một thư viện kéo theo dependency ngoài dự kiến, hãy xem graph thực tế của configuration cần điều tra.
+When a library pulls in unexpected dependencies, inspect the actual graph of the configuration under investigation.
 
-Xem runtime classpath:
+View the runtime classpath:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Xem compile classpath:
+View the compile classpath:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration compileClasspath
 ~~~
 
-Tìm đường dẫn của một module cụ thể:
+Find the path to a specific module:
 
 ~~~bash
 ./gradlew :app:dependencyInsight --dependency json-core --configuration runtimeClasspath
 ~~~
 
-Các lệnh này giúp xác định:
+These commands help identify:
 
-- Module nào đang được yêu cầu.
-- Dependency trực tiếp hoặc bắc cầu nào đưa module vào graph.
-- Phiên bản nào được chọn sau conflict resolution.
-- Dependency có bị exclude hoặc bị ảnh hưởng bởi constraint hay không.
-- Module xuất hiện trong compile, runtime hay test configuration.
+- Which module is being requested.
+- Which direct or transitive dependency pulls the module into the graph.
+- Which version was chosen after conflict resolution.
+- Whether a dependency was excluded or affected by constraints.
+- Whether the module appears in compile, runtime, or test configurations.
 
-Nếu muốn biết POM đang được tải về từ đâu, có thể chạy với log chi tiết hơn:
+If you want to see where the POM is being downloaded from, run with more verbose logging:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration runtimeClasspath --info
 ~~~
 
-Khi cần, kiểm tra cache Gradle hoặc mở artifact metadata trong repository nội bộ theo đúng tọa độ module. Hãy xác định POM hoặc **.module** tương ứng với đúng phiên bản đang phân giải.
+When necessary, inspect the Gradle cache or open the artifact metadata in the internal repository at the exact module coordinates. Locate the POM or **.module** corresponding to the exact version being resolved.
 
-## 14. Những lỗi thường gặp khi POM ảnh hưởng đến phân giải
+## 14. Common Errors When POMs Affect Resolution
 
-| Biểu hiện | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Approach |
 |---|---|---|
-| Không tìm thấy module | Sai group/artifact/version hoặc repository không chứa artifact | Kiểm tra tọa độ, repository và đường dẫn POM/JAR |
-| Thiếu lớp khi compile | Dependency chỉ có scope runtime, optional hoặc không được đưa vào compile graph | Kiểm tra scope trong POM và compileClasspath |
-| Thiếu lớp khi runtime | POM không khai báo dependency cần thiết, dependency bị exclude hoặc metadata publish thiếu | Xem runtimeClasspath và dependencyInsight |
-| Phiên bản khác với POM mong đợi | Có conflict, dependencyManagement, BOM hoặc constraint | Dùng dependencyInsight để xem lý do chọn version |
-| Dependency không xuất hiện | Optional, test scope, exclusion hoặc metadata source khác | Mở POM và kiểm tra .module nếu có |
-| Khác biệt giữa Maven và Gradle | Hai công cụ có semantics và quy tắc phân giải khác nhau; metadata hoặc variant có thể khác | So sánh effective POM, metadata publish và Gradle graph |
-| Module vẫn xuất hiện sau exclude | Có đường dependency khác vẫn yêu cầu module | Xem tất cả đường dẫn bằng dependencyInsight |
+| Module not found | Wrong group/artifact/version or repository lacks the artifact | Check coordinates, repositories, and POM/JAR path |
+| Missing class at compile time | Dependency has runtime scope only, is optional, or is excluded from compile graph | Check scope in POM and compileClasspath |
+| Missing class at runtime | POM omits a needed dependency, dependency is excluded, or published metadata is incomplete | Inspect runtimeClasspath and dependencyInsight |
+| Version differs from expected POM | Conflict, dependencyManagement, BOM, or constraint present | Use dependencyInsight to see version selection reason |
+| Dependency does not appear | Optional, test scope, exclusion, or different metadata source | Open POM and inspect .module if present |
+| Differences between Maven and Gradle | The two tools have different semantics and resolution rules; metadata or variants may differ | Compare effective POM, published metadata, and Gradle graph |
+| Module still appears after exclusion | Another dependency path still requires the module | View all paths using dependencyInsight |
 
-## 15. Quy trình đọc POM khi một dependency được thêm vào dự án
+## 15. Step-by-Step Workflow for Reading a POM When Adding a Dependency
 
-Giả sử ứng dụng khai báo **com.example:report-client:2.1.0** và bất ngờ có thêm JAR **org.example:logging-api**.
+Suppose an application declares **com.example:report-client:2.1.0** and unexpectedly gains the JAR **org.example:logging-api**.
 
-Có thể điều tra theo trình tự:
+You can investigate in order:
 
-1. Xác nhận tọa độ dependency trực tiếp trong build script.
-2. Xác định repository và metadata source được Gradle dùng.
-3. Mở POM của report-client đúng phiên bản 2.1.0.
-4. Tìm phần dependencies, kiểm tra groupId, artifactId, version, scope, optional và exclusions.
-5. Nếu POM dùng property hoặc parent, xác định giá trị và metadata được kế thừa.
-6. Nếu có BOM hoặc dependencyManagement, xem nó quản lý phiên bản nào và dependency nào thực sự được khai báo.
-7. Chạy dependencyInsight cho logging-api để xác nhận đường dependency và phiên bản cuối cùng.
-8. So sánh compileClasspath và runtimeClasspath để hiểu scope.
-9. Nếu graph khác POM, kiểm tra Gradle Module Metadata và repository metadata configuration.
-10. Nếu cần thay đổi, quyết định giữa exclude, dependency constraint, platform hoặc cập nhật metadata do nhà phát hành cung cấp.
+1. Confirm the direct dependency coordinates in the build script.
+2. Identify the repository and metadata source Gradle uses.
+3. Open the POM of report-client for the exact version 2.1.0.
+4. Locate the dependencies section and inspect groupId, artifactId, version, scope, optional, and exclusions.
+5. If the POM uses properties or a parent, determine the inherited values and metadata.
+6. If a BOM or dependencyManagement exists, check which versions it manages and which dependencies are actually declared.
+7. Run dependencyInsight for logging-api to verify the dependency path and final version.
+8. Compare compileClasspath and runtimeClasspath to understand scope.
+9. If the graph differs from the POM, inspect Gradle Module Metadata and repository metadata configuration.
+10. If changes are needed, choose among exclude, dependency constraints, platform, or updating publisher-supplied metadata.
 
-Ví dụ, nếu POM có:
+For example, if the POM contains:
 
 ~~~xml
 <dependency>
@@ -576,20 +576,20 @@ Ví dụ, nếu POM có:
 </dependency>
 ~~~
 
-thì việc logging-api xuất hiện trong runtime classpath có thể là hành vi đúng. Không nên loại bỏ chỉ vì nó không xuất hiện trong compile classpath. Hãy kiểm tra report-client có cần provider này khi chạy hay không.
+then logging-api appearing on the runtime classpath may be intended behavior. Do not remove it merely because it does not appear on the compile classpath. Check whether report-client requires that provider at runtime.
 
-## 16. Những nguyên tắc cần nhớ
+## 16. Principles to Remember
 
-- POM là metadata XML mô tả artifact và các dependency mà artifact khai báo.
-- Gradle đọc POM trong Maven repository để xác định dependency bắc cầu, scope, optional và exclusions.
-- Maven scope ảnh hưởng configuration/classpath mà dependency tham gia; compile, runtime, provided và test có ý nghĩa khác nhau.
-- Optional dependency thường không được truyền bắc cầu đến consumer; consumer cần tự khai báo nếu dùng tính năng đó.
-- Exclusion trong POM tác động đến nhánh dependency liên quan; module vẫn có thể xuất hiện qua một đường khác.
-- dependencyManagement quản lý version và thuộc tính, không tự động thêm tất cả module vào dependency graph.
-- BOM với scope import giúp quản lý phiên bản tập trung; trong Gradle có thể tiêu thụ qua platform.
-- Properties và parent POM có thể cung cấp version hoặc dependency management không hiển thị trực tiếp trong một khai báo dependency.
-- Gradle Module Metadata có thể cung cấp variant và semantics phong phú hơn POM; hãy kiểm tra nguồn metadata thực tế.
-- Dùng **dependencies** và **dependencyInsight** để truy nguyên dependency graph thay vì chỉ suy đoán từ build script.
-- Khi nghi ngờ metadata publish sai, kiểm tra đúng POM và **.module** của đúng phiên bản trong repository.
+- A POM is XML metadata describing an artifact and the dependencies that artifact declares.
+- Gradle reads POMs in Maven repositories to determine transitive dependencies, scopes, optionals, and exclusions.
+- Maven scopes affect which configuration/classpath a dependency participates in; compile, runtime, provided, and test carry distinct meanings.
+- Optional dependencies are generally not propagated transitively to consumers; consumers must declare them if using that feature.
+- An exclusion in a POM affects the associated dependency branch; a module may still enter via another path.
+- dependencyManagement manages versions and attributes; it does not automatically add all listed modules to the dependency graph.
+- BOMs with import scope enable centralized version management; in Gradle they can be consumed via platform.
+- Properties and parent POMs can supply versions or dependency management not directly visible inside a single dependency declaration.
+- Gradle Module Metadata can provide richer variants and semantics than a POM; always check the actual metadata source.
+- Use **dependencies** and **dependencyInsight** to trace the dependency graph rather than guessing from the build script.
+- When suspecting incorrect published metadata, inspect the exact POM and **.module** of the exact version in the repository.
 
-POM là cầu nối giữa artifact được publish và dependency graph mà Gradle xây dựng. Đọc được metadata này giúp giải thích nguồn gốc của dependency bắc cầu, hiểu vì sao một module tham gia compile hoặc runtime classpath, và lựa chọn cách xử lý phù hợp khi graph không đúng với nhu cầu của ứng dụng.
+A POM is the bridge between a published artifact and the dependency graph Gradle constructs. Being able to read this metadata helps explain the origin of transitive dependencies, understand why a module participates in compile or runtime classpaths, and select the right fix when the graph does not fit the application's needs.

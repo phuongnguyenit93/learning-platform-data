@@ -1,119 +1,119 @@
-# Hoàn thiện dự án nhỏ với quản lý phiên bản, kiểm thử, tài liệu và đánh giá rủi ro
+# Completing a Small Project with Version Control, Testing, Documentation, and Risk Assessment
 
-Viết được chương trình chạy đúng trên máy của mình là một cột mốc. **Hoàn thiện dự án** còn yêu cầu người khác có thể hiểu, chạy, kiểm tra, sửa và tiếp tục phát triển chương trình mà không phải đoán cách nó hoạt động. Một sản phẩm nhỏ nhưng thiếu lịch sử thay đổi, không có kiểm thử, không chỉ rõ dữ liệu được lưu ở đâu và không đánh giá rủi ro có thể trở nên khó sử dụng và khó bảo trì ngay sau khi hoàn thành.
+Getting a program to run on your own machine is one milestone. **Completing a project** means others can understand, run, verify, modify, and extend it without guessing how it works. Even a small product lacking change history, tests, documented storage locations, and risk assessment quickly becomes hard to use and maintain right after it is written.
 
-Bài thuộc chương **Thực hành nền tảng** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Chúng ta vận dụng tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và phân tích độ phức tạp; đồng thời liên hệ cách chương trình tương tác với tệp trên hệ điều hành, cách một API hoặc cơ sở dữ liệu có thể mở rộng dự án và trách nhiệm kỹ thuật khi đưa phần mềm cho người khác sử dụng.
+This lesson belongs to the **Fundamentals Practice** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. We apply computational thinking, information representation, logic, algorithms, data structures, and complexity analysis while connecting how a program interacts with OS files, how an API or database might extend the project, and our engineering responsibility when handing software to others.
 
-Bài thực hành sử dụng một dự án xuyên suốt: **công cụ dòng lệnh quản lý tiến độ học các chủ đề khoa học máy tính**. Mỗi chủ đề có tên và trạng thái hoàn thành. Người dùng có thể thêm chủ đề, đánh dấu đã học, xem danh sách và xem số liệu tổng hợp. Đây là dự án đủ nhỏ để hoàn thành trong một buổi thực hành có hướng dẫn nhưng chứa hầu hết công việc quan trọng của một quy trình phát triển phần mềm thực tế.
+The running project is a **command-line tool for tracking study progress across computer science topics**. Each topic has a name and completion status. Users can add topics, mark them completed, list them, and view summary statistics. It is small enough to finish in a guided lab session yet encompasses the key practices of real software development.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chuyển yêu cầu thành chức năng, điều kiện chấp nhận và định nghĩa hoàn thành.
-2. Thiết kế cấu trúc dữ liệu, hàm xử lý và cơ chế lưu trữ đơn giản có xét đến trường hợp lỗi.
-3. Sử dụng Git để lưu lịch sử, tách nhánh, xem thay đổi và tạo mốc phiên bản.
-4. Xây dựng kiểm thử đơn vị, kiểm thử thao tác với tệp và kiểm tra kịch bản người dùng.
-5. Viết README, tài liệu thiết kế ngắn và lịch sử thay đổi để người khác tiếp quản.
-6. Lập danh sách rủi ro, đánh giá mức ưu tiên và gắn biện pháp kiểm soát với bằng chứng kiểm tra.
-7. Chuẩn bị phiên bản phát hành nhỏ với phạm vi, giới hạn và cách xác minh rõ ràng.
+1. Turn requirements into features, acceptance criteria, and a Definition of Done.
+2. Design data structures, processing functions, and simple persistence accounting for error cases.
+3. Use Git to track history, branch, inspect diffs, and tag releases.
+4. Build unit tests, file persistence tests, and user-scenario checks.
+5. Write a README, brief design notes, and a changelog enabling handoff.
+6. Compile a risk register, prioritize risks, and tie mitigations to verifiable evidence.
+7. Prepare a small release with explicit scope, limitations, and verification steps.
 
-## 1. Dự án “xong” nghĩa là gì?
+## 1. What Does "Done" Mean for a Project?
 
-Có ba mức thường bị nhầm với nhau:
+Three levels are often confused:
 
-- **Viết xong mã:** lập trình viên đã triển khai các chức năng dự định.
-- **Chạy được một vài lần:** chương trình cho kết quả đúng trên một số dữ liệu thử.
-- **Có thể bàn giao:** yêu cầu quan trọng đã được xác nhận, lỗi và rủi ro đã được đánh giá, kiểm thử có thể chạy lại, tài liệu đủ để sử dụng và lịch sử phiên bản có thể truy vết.
+- **Code written:** the programmer implemented the planned features.
+- **Ran a few times:** the program produced right outputs on a handful of test inputs.
+- **Ready for handoff:** key requirements are verified, errors and risks assessed, repeatable tests exist, documentation suffices to use the tool, and version history is traceable.
 
-Mục tiêu của bài là mức thứ ba, với phạm vi phù hợp một dự án nhỏ. “Có thể bàn giao” không có nghĩa không thể còn lỗi; nó có nghĩa **mức độ hoàn thiện và các giới hạn còn lại được trình bày trung thực**.
+This lesson targets the third level, scoped appropriately for a small project. "Ready for handoff" does not mean guaranteed bug-free; it means **completeness and remaining limitations are communicated honestly**.
 
-### 1.1. Xác định phạm vi trước khi lập trình
+### 1.1. Defining Scope Before Coding
 
-Dự án minh họa có bốn lệnh:
+The illustrative project supports four commands:
 
-| Lệnh | Mục đích | Điều kiện chấp nhận |
+| Command | Purpose | Acceptance Criteria |
 | --- | --- | --- |
-| add | Thêm tên chủ đề mới | Loại khoảng trắng đầu/cuối; từ chối tên rỗng hoặc trùng; mặc định chưa hoàn thành. |
-| done | Đánh dấu chủ đề đã hoàn thành | Chỉ chấp nhận tên đã tồn tại; thao tác lặp vẫn giữ trạng thái hoàn thành. |
-| list | Liệt kê chủ đề | Hiển thị tên và trạng thái, thứ tự rõ ràng; danh sách rỗng có thông báo. |
-| summary | Tổng hợp tiến độ | Trả đúng số chủ đề hoàn thành và tổng số; xử lý tập rỗng. |
+| add | Add a new topic name | Trim leading/trailing whitespace; reject empty or duplicate names; default to incomplete. |
+| done | Mark a topic completed | Accept only existing names; repeating keeps it completed. |
+| list | List topics | Display name and status in clear order; empty list prints a notice. |
+| summary | Summarize progress | Report exact completed and total counts; handle empty set. |
 
-Một số yêu cầu phi chức năng cũng phải được nêu:
+Non-functional requirements must also be stated:
 
-- **Không phụ thuộc gói bên ngoài:** sử dụng thư viện chuẩn Python 3.10 trở lên để việc cài đặt đơn giản.
-- **Dữ liệu cục bộ:** lưu trong tệp JSON do người dùng chọn qua tham số; không tự ý gửi dữ liệu qua mạng.
-- **Không lặng lẽ ghi đè dữ liệu hỏng:** nếu tệp lưu trữ sai cấu trúc, chương trình báo lỗi thay vì tự coi như danh sách mới.
-- **Có kiểm thử tự động:** ít nhất bao phủ thao tác thường gặp, đầu vào không hợp lệ và đọc/ghi tệp.
-- **Có tài liệu và mốc phiên bản:** người khác biết cách cài, chạy, kiểm thử và nắm thay đổi.
-- **Đánh giá rủi ro thực tế:** chỉ rõ dữ liệu có thể mất, giới hạn khi nhiều tiến trình cùng ghi và kế hoạch xử lý.
+- **No external dependencies:** use Python 3.10+ standard library so setup stays simple.
+- **Local storage:** store in a JSON file chosen via CLI flag; never send data over a network.
+- **Never silently overwrite corrupted data:** if the storage file fails schema checks, report an error instead of treating it as a blank list.
+- **Automated tests:** cover at least normal operations, invalid inputs, and file read/write.
+- **Documentation and versioning:** others can install, run, test, and follow changes.
+- **Practical risk assessment:** explicitly state data-loss risks, multi-process write limits, and mitigation plans.
 
-### 1.2. Chọn việc chưa làm
+### 1.2. Choosing What Not to Build
 
-Để giữ phạm vi rõ ràng, phiên bản đầu tiên **không** hỗ trợ đồng bộ nhiều thiết bị, tài khoản người dùng, chia sẻ tiến độ qua mạng, phân quyền nhiều vai trò hay cộng tác đồng thời. Những nhu cầu này làm phát sinh yêu cầu về mạng, xác thực, cơ sở dữ liệu, xung đột cập nhật và quyền riêng tư.
+To keep scope clear, version 1 does **not** support multi-device sync, user accounts, network sharing, role-based permissions, or concurrent collaboration. Those needs introduce networking, authentication, databases, update conflicts, and privacy concerns.
 
-Việc loại một tính năng khỏi phạm vi là quyết định kỹ thuật hợp lệ nếu được ghi trong tài liệu và không bị trình bày như đã hỗ trợ.
+Excluding a feature from scope is a valid engineering decision when documented clearly and never misrepresented as supported.
 
-### 1.3. Định nghĩa hoàn thành (Definition of Done)
+### 1.3. Definition of Done
 
-Một phiên bản chỉ được đánh dấu hoàn thành khi:
+A release is marked complete only when:
 
-1. Bốn lệnh hoạt động theo điều kiện chấp nhận.
-2. Kiểm thử tự động chạy được theo hướng dẫn.
-3. Người mới có thể tạo môi trường và chạy ví dụ từ README.
-4. Dữ liệu đầu vào bất hợp lệ được thông báo rõ, không âm thầm làm mất dữ liệu.
-5. Các thay đổi nằm trong lịch sử Git có mô tả; bản phát hành có mốc xác định.
-6. Rủi ro chính được đánh giá, gắn cách giảm thiểu và giới hạn được ghi lại.
-7. Không đưa dữ liệu cá nhân thực, mật khẩu hoặc tệp dữ liệu của người dùng vào kho mã.
+1. All four commands work per acceptance criteria.
+2. Automated tests run and pass following documented instructions.
+3. A newcomer can set up the environment and run examples from the README.
+4. Invalid inputs produce clear errors without silently losing data.
+5. Changes live in descriptive Git commits; the release carries a specific tag.
+6. Key risks are assessed with mitigations, and limitations are documented.
+7. No real personal data, passwords, or user data files are committed to the repository.
 
-Đây là danh sách kiểm tra có thể kiểm chứng, không phải tuyên bố chung “đã làm kỹ”.
+This is a verifiable checklist, not a vague claim of "built carefully".
 
-## 2. Chia bài toán thành các thành phần
+## 2. Decomposing the Problem into Components
 
-Tư duy tính toán giúp tách dự án thành các phần có trách nhiệm rõ ràng: **nhận lệnh**, **áp dụng quy tắc**, **đọc/ghi dữ liệu** và **trả kết quả cho người dùng**.
+Computational thinking separates the project into clear responsibilities: **parsing commands**, **applying rules**, **reading/writing data**, and **returning user output**.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng nhập lệnh"] --> CLI["Bộ đọc tham số CLI"]
-    CLI --> CORE["Hàm nghiệp vụ"]
-    CORE --> DATA["Trạng thái trong bộ nhớ: dict"]
-    DATA --> STORE["Đọc / ghi JSON"]
-    STORE --> FS["Hệ thống tệp"]
-    CORE --> RESULT["Thông báo kết quả"]
+    U["User enters command"] --> CLI["CLI argument parser"]
+    CLI --> CORE["Business functions"]
+    CORE --> DATA["In-memory state: dict"]
+    DATA --> STORE["JSON read / write"]
+    STORE --> FS["Filesystem"]
+    CORE --> RESULT["Output message"]
     RESULT --> U
 ~~~
 
-Các hàm nghiệp vụ nên nhận dữ liệu và trả kết quả mới, ít phụ thuộc vào thao tác bàn phím, đường dẫn hoặc hệ thống tệp. Cách tách này giúp kiểm thử nhanh mà không cần tạo tệp thật cho mỗi tình huống.
+Business functions should accept data and return new results with minimal dependence on terminal input, file paths, or filesystems. This separation enables fast testing without creating real disk files for every case.
 
-### 2.1. Mô hình dữ liệu và bất biến
+### 2.1. Data Model and Invariants
 
-Ta biểu diễn tiến độ bằng một ánh xạ **tên chủ đề → đã hoàn thành hay chưa**:
+We represent progress as a mapping **topic name → completed or not**:
 
 ~~~json
 {
-  "Cấu trúc dữ liệu": false,
-  "Đệ quy": true,
-  "Mạng máy tính": false
+  "Data Structures": false,
+  "Recursion": true,
+  "Computer Networks": false
 }
 ~~~
 
-Với Python, cấu trúc này là **dict[str, bool]**. Một số **bất biến (invariants)** cần được giữ:
+In Python, this is **dict[str, bool]**. Key **invariants** to preserve:
 
-- Khóa là chuỗi tên chủ đề đã loại khoảng trắng thừa ở đầu/cuối, có ít nhất một ký tự, dài tối đa 80 ký tự.
-- Không có hai mục cùng khóa; trong mô hình này tên chủ đề là định danh.
-- Giá trị chỉ là **true** hoặc **false**, không dùng số hay chuỗi để biểu diễn trạng thái.
-- Tổng số chủ đề hoàn thành luôn nằm từ 0 đến số chủ đề hiện có.
-- Lệnh thất bại không được ghi dữ liệu mới xuống đĩa.
+- Keys are topic strings trimmed of outer whitespace, at least 1 character, at most 80 characters.
+- No two entries share the same key; here topic name serves as identifier.
+- Values are strictly **true** or **false**, never numbers or strings.
+- Completed topic count always lies between 0 and total topics.
+- A failed command must never write new data to disk.
 
-Lựa chọn này đủ đơn giản cho ví dụ, nhưng có hạn chế: hai chủ đề có cùng tên không thể tồn tại, đổi tên không được hỗ trợ, và không phân biệt tiến độ của nhiều người dùng. Khi mở rộng, có thể dùng mã chủ đề ổn định, tách tên hiển thị khỏi ID và chuyển sang bảng cơ sở dữ liệu.
+This choice is simple enough for the example, with known limits: two topics cannot share a name, renaming is unsupported, and multi-user progress is not separated. When scaling up, stable topic IDs can separate display names from IDs and move to database tables.
 
-### 2.2. Chi phí tính toán sơ bộ
+### 2.2. Rough Computational Cost
 
-Với n chủ đề, tra cứu theo khóa trong từ điển băm có **thời gian trung bình kỳ vọng O(1)** nếu hàm băm phân bố hợp lý. Thêm hoặc cập nhật vào bản sao từ điển bằng cách giải nén một từ điển mới tốn **O(n)** do sao chép n phần tử; đây là lựa chọn có chủ ý để hàm không sửa trực tiếp dữ liệu đầu vào. Tổng hợp số hoàn thành duyệt qua n giá trị nên là **O(n)**. Liệt kê danh sách theo thứ tự tên sử dụng sắp xếp với chi phí **O(n log n)**.
+With n topics, keyed hash-map lookup runs in **expected average O(1)** time given reasonable hash distribution. Adding or updating via a shallow copy (`{**progress, ...}`) takes **O(n)** to copy n entries—an intentional choice so functions do not mutate caller inputs in place. Summarizing counts scans n values in **O(n)**. Listing sorted by name sorts in **O(n log n)**.
 
-Đọc/ghi cả tệp JSON cũng có chi phí tỷ lệ với kích thước dữ liệu. Vì vậy thiết kế này phù hợp dữ liệu học tập nhỏ; khi có hàng triệu bản ghi hoặc nhiều người ghi đồng thời, cần cân nhắc cơ sở dữ liệu, cập nhật theo bản ghi và cơ chế giao dịch.
+Reading/writing the entire JSON file also scales with data size. Thus this design fits small study datasets; for millions of records or concurrent writers, consider a database, per-record updates, and transactions.
 
-## 3. Tổ chức thư mục để dễ bàn giao
+## 3. Directory Layout for Smooth Handoff
 
-Một cấu trúc tối thiểu của dự án:
+A minimal project structure:
 
 ~~~text
 cs-progress/
@@ -126,20 +126,20 @@ cs-progress/
     └── test_progress.py
 ~~~
 
-Các tệp trên là **ví dụ cấu trúc của dự án người học tự tạo**. Bài viết này sẽ trình bày nội dung mẫu để có thể triển khai; không yêu cầu cài đặt hệ thống bên ngoài.
+These files are an **example layout for a learner-created project**. This lesson presents sample contents ready to implement; no external tools are required.
 
-Vai trò từng tệp:
+Role of each file:
 
-| Tệp | Vai trò |
+| File | Role |
 | --- | --- |
-| **progress.py** | Chương trình CLI, logic và thao tác lưu trữ cho phiên bản nhỏ. |
-| **tests/test_progress.py** | Kiểm thử có thể chạy lặp lại. |
-| **README.md** | Hướng dẫn cài đặt, chạy, kiểm thử, dữ liệu và giới hạn. |
-| **CHANGELOG.md** | Những thay đổi quan trọng theo phiên bản. |
-| **RISK_REGISTER.md** | Bảng rủi ro, mức ưu tiên, biện pháp giảm thiểu, trách nhiệm. |
-| **.gitignore** | Danh sách dữ liệu hoặc tệp sinh ra không nên commit. |
+| **progress.py** | CLI app, business logic, and persistence for the small release. |
+| **tests/test_progress.py** | Repeatable automated tests. |
+| **README.md** | Setup, usage, testing, data location, and limitation guide. |
+| **CHANGELOG.md** | Notable changes per version. |
+| **RISK_REGISTER.md** | Risk table with priorities, mitigations, and owners. |
+| **.gitignore** | Generated or personal data files excluded from commits. |
 
-Một tệp .gitignore minh họa:
+Illustrative `.gitignore`:
 
 ~~~gitignore
 __pycache__/
@@ -151,13 +151,13 @@ progress.json
 .pytest_cache/
 ~~~
 
-Không đưa **progress.json** vào Git vì đó là dữ liệu cá nhân của người chạy công cụ, có thể chứa tên chủ đề hoặc thói quen học tập. **.gitignore không tự xóa dữ liệu đã được Git theo dõi**; nếu tệp từng được commit, cần xử lý việc ngừng theo dõi và đánh giá rủi ro lịch sử đã chứa dữ liệu.
+Never commit **progress.json** to Git since it holds personal user data such as topic lists or study habits. **.gitignore does not untrack files already committed to Git**; if tracked accidentally, untrack it and assess history exposure risk.
 
-## 4. Hiện thực hóa dự án nhỏ có thể kiểm thử
+## 4. Implementing a Testable Small Project
 
-Ví dụ sau sử dụng Python 3.10+ và chỉ thư viện chuẩn. Logic nghiệp vụ được thiết kế để trả **bản sao trạng thái mới**, giúp kiểm thử không phụ thuộc thứ tự chạy. Phần ghi tệp dùng tệp tạm cùng thư mục và thay thế tệp đích sau khi ghi thành công nhằm giảm nguy cơ để lại JSON dang dở nếu lỗi xuất hiện trước bước thay thế.
+The example uses Python 3.10+ and the standard library. Business logic returns **new state copies**, keeping tests order-independent. Writes use a temporary file in the same directory and replace the target after writing succeeds, reducing the risk of truncated JSON on errors before replacement.
 
-### 4.1. Mã chương trình progress.py
+### 4.1. Program Code: progress.py
 
 ~~~python
 import argparse
@@ -168,38 +168,38 @@ from pathlib import Path
 
 
 def normalize_topic(raw: str) -> str:
-    """Chuẩn hóa và kiểm tra tên chủ đề."""
+    """Normalize and validate a topic name."""
     topic = raw.strip()
     if not topic or len(topic) > 80:
-        raise ValueError("Tên chủ đề phải có từ 1 đến 80 ký tự.")
+        raise ValueError("Topic name must be 1 to 80 characters.")
     return topic
 
 
 def add_topic(progress: dict[str, bool], raw: str) -> dict[str, bool]:
-    """Trả một bản sao trạng thái có chủ đề mới."""
+    """Return a state copy with a new topic added."""
     topic = normalize_topic(raw)
     if topic in progress:
-        raise ValueError(f"Chủ đề đã tồn tại: {topic}")
+        raise ValueError(f"Topic already exists: {topic}")
     return {**progress, topic: False}
 
 
 def mark_done(progress: dict[str, bool], raw: str) -> dict[str, bool]:
-    """Trả một bản sao trạng thái với chủ đề đã hoàn thành."""
+    """Return a state copy with the topic marked completed."""
     topic = normalize_topic(raw)
     if topic not in progress:
-        raise ValueError(f"Không tìm thấy chủ đề: {topic}")
+        raise ValueError(f"Topic not found: {topic}")
     return {**progress, topic: True}
 
 
 def summarize(progress: dict[str, bool]) -> tuple[int, int]:
-    """Trả (số chủ đề hoàn thành, tổng số chủ đề)."""
+    """Return (completed topics, total topics)."""
     total = len(progress)
     completed = sum(1 for done in progress.values() if done)
     return completed, total
 
 
 def load_progress(path: Path) -> dict[str, bool]:
-    """Đọc tệp JSON; tệp không tồn tại được xem là trạng thái mới."""
+    """Read JSON file; missing file means fresh empty state."""
     try:
         with path.open("r", encoding="utf-8") as stream:
             data = json.load(stream)
@@ -214,12 +214,12 @@ def load_progress(path: Path) -> dict[str, bool]:
         for key, value in data.items()
     )
     if not valid:
-        raise ValueError("Tệp dữ liệu không đúng cấu trúc.")
+        raise ValueError("Data file has invalid structure.")
     return data
 
 
 def save_progress(path: Path, progress: dict[str, bool]) -> None:
-    """Ghi ra tệp tạm rồi thay thế tệp đích."""
+    """Write to a temp file then replace target."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = None
 
@@ -247,11 +247,11 @@ def save_progress(path: Path, progress: dict[str, bool]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Theo dõi tiến độ học khoa học máy tính."
+        description="Track computer science study progress."
     )
     parser.add_argument(
         "--file", type=Path, default=Path("progress.json"),
-        help="Đường dẫn tệp JSON (mặc định: progress.json).",
+        help="Path to JSON file (default: progress.json).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list")
@@ -266,104 +266,104 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "add":
             progress = add_topic(progress, args.topic)
             save_progress(args.file, progress)
-            print(f"Đã thêm: {normalize_topic(args.topic)}")
+            print(f"Added: {normalize_topic(args.topic)}")
 
         elif args.command == "done":
             progress = mark_done(progress, args.topic)
             save_progress(args.file, progress)
-            print(f"Đã hoàn thành: {normalize_topic(args.topic)}")
+            print(f"Completed: {normalize_topic(args.topic)}")
 
         elif args.command == "list":
             if not progress:
-                print("Chưa có chủ đề nào.")
+                print("No topics yet.")
             for topic, completed in sorted(progress.items()):
-                status = "Xong" if completed else "Chưa xong"
+                status = "Done" if completed else "Pending"
                 print(f"[{status}] {topic}")
 
         elif args.command == "summary":
             completed, total = summarize(progress)
-            print(f"Đã hoàn thành {completed}/{total} chủ đề.")
+            print(f"Completed {completed}/{total} topics.")
 
         return 0
 
     except (ValueError, OSError) as exc:
-        parser.exit(2, f"Lỗi: {exc}\n")
+        parser.exit(2, f"Error: {exc}\n")
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
 ~~~
 
-### 4.2. Chạy thử luồng chính
+### 4.2. Trying the Main Workflow
 
-Tại thư mục chứa progress.py:
+In the directory containing `progress.py`:
 
 ~~~bash
-python progress.py add "Mảng"
-python progress.py add "Đệ quy"
-python progress.py done "Mảng"
+python progress.py add "Arrays"
+python progress.py add "Recursion"
+python progress.py done "Arrays"
 python progress.py list
 python progress.py summary
 ~~~
 
-Kết quả mong đợi ở danh sách:
+Expected list output:
 
 ~~~text
-[Xong] Mảng
-[Chưa xong] Đệ quy
+[Done] Arrays
+[Pending] Recursion
 ~~~
 
-Kết quả tổng hợp mong đợi:
+Expected summary output:
 
 ~~~text
-Đã hoàn thành 1/2 chủ đề.
+Completed 1/2 topics.
 ~~~
 
-Nếu muốn chọn tệp riêng cho buổi thực hành, đặt tham số **--file trước tên lệnh**:
+To specify a custom file for practice, place **`--file` before the subcommand**:
 
 ~~~bash
-python progress.py --file exercise-progress.json add "Đồ thị"
+python progress.py --file exercise-progress.json add "Graphs"
 python progress.py --file exercise-progress.json summary
 ~~~
 
-Dữ liệu mặc định được đọc từ progress.json trong **thư mục hiện tại**. Nếu tệp chưa tồn tại, chương trình bắt đầu bằng trạng thái rỗng. Tệp được tạo khi thực hiện thao tác thay đổi dữ liệu; hai lệnh list và summary không buộc tạo tệp.
+By default data is read from `progress.json` in the **current working directory**. If missing, the program starts empty. The file is created upon mutating commands; `list` and `summary` do not force file creation.
 
-### 4.3. Vì sao thiết kế này tốt hơn một bản thử tùy tiện?
+### 4.3. Why Is This Design Better Than an Ad-Hoc Script?
 
-- **Tách logic:** có thể kiểm thử add_topic, mark_done và summarize mà không cần mô phỏng terminal.
-- **Kiểm tra dữ liệu:** tên rỗng, tên quá dài, chủ đề trùng hoặc tệp JSON sai cấu trúc không được lặng lẽ chấp nhận.
-- **Không sửa trực tiếp trạng thái đầu vào:** hàm trả từ điển mới, làm quan hệ đầu vào–đầu ra dễ lý luận.
-- **Thao tác tệp có kiểm soát:** thay thế sau khi tệp tạm được ghi xong giúp giảm nguy cơ JSON chỉ ghi được một nửa do lỗi trước khi thay thế.
-- **Trạng thái và cách lưu dễ hiểu:** người học có thể mở JSON để xem cách biểu diễn booleans, khóa và giá trị.
+- **Logic separation:** `add_topic`, `mark_done`, and `summarize` can be tested without simulating a terminal.
+- **Data validation:** blank names, overly long names, duplicate topics, and malformed JSON are never silently accepted.
+- **No in-place input mutation:** functions return new dictionaries, simplifying reasoning about inputs and outputs.
+- **Controlled file updates:** replacing after the temp file completes reduces half-written JSON risks on pre-replace errors.
+- **Readable state and persistence:** learners can inspect JSON directly to see Booleans, keys, and values.
 
-Cần nêu rõ **giới hạn**: os.replace không biến quá trình đọc–sửa–ghi thành giao dịch có khóa. Hai tiến trình cùng đọc một tệp rồi cùng ghi có thể làm mất cập nhật của nhau. Cách ghi này cũng chưa đảm bảo độ bền trước mọi trường hợp mất điện vì chưa đồng bộ dữ liệu xuống thiết bị lưu trữ; quyền truy cập tệp, bản sao lưu và xử lý dữ liệu nhạy cảm chưa được thiết kế cho môi trường nhiều người dùng. Đây là công cụ cục bộ phục vụ học tập.
+Explicitly state **limitations**: `os.replace` does not turn read–modify–write into a locked transaction. Two processes reading and writing concurrently can lose updates. This write pattern also does not guarantee durability across every power outage since it lacks disk syncs; file permissions, backups, and sensitive-data protections are not designed for multi-user environments. This is a local study utility.
 
-## 5. Kiểm thử: biến yêu cầu thành bằng chứng
+## 5. Testing: Turning Requirements into Evidence
 
-Kiểm thử nên xuất phát từ **điều kiện chấp nhận** đã viết trước, không chỉ nhằm chứng minh những dòng mã hiện tại có thể chạy qua. Ta cần kiểm tra kết quả đúng, trạng thái lỗi, dữ liệu biên và việc thao tác với tệp không bị mất dữ liệu.
+Tests should derive from pre-defined **acceptance criteria**, not merely prove existing lines run without crashing. Verify valid results, error states, edge cases, and persistence without data loss.
 
-### 5.1. Bảng kiểm thử bám theo yêu cầu
+### 5.1. Requirements-Backed Test Table
 
-| ID | Chức năng | Tình huống | Kết quả mong đợi |
+| ID | Feature | Scenario | Expected Outcome |
 | --- | --- | --- | --- |
-| T01 | add | Thêm chủ đề mới | Có khóa mới với trạng thái false. |
-| T02 | add | Nhập tên chỉ có khoảng trắng | Báo lỗi, không lưu. |
-| T03 | add | Nhập tên trùng | Báo lỗi, không thay đổi dữ liệu cũ. |
-| T04 | done | Tên tồn tại | Đổi sang true. |
-| T05 | done | Tên không tồn tại | Báo lỗi, không thêm mới. |
-| T06 | summary | Danh sách rỗng | Trả 0/0, không chia cho 0. |
-| T07 | summary | Hai chủ đề, một hoàn thành | Trả 1/2. |
-| T08 | persistence | Lưu rồi đọc tệp có Unicode | Khôi phục đúng nội dung. |
-| T09 | persistence | Tệp JSON hợp lệ cú pháp nhưng sai schema | Báo lỗi, không coi là dữ liệu rỗng. |
-| T10 | persistence | Tệp không tồn tại | Bắt đầu với trạng thái rỗng. |
-| T11 | CLI | add rồi done rồi list | Thấy đúng dữ liệu và thông báo. |
-| T12 | CLI | Tham số lệnh không hợp lệ | Kết thúc với mã lỗi và hướng dẫn. |
+| T01 | add | Add new topic | New key added with status `false`. |
+| T02 | add | Whitespace-only name | Error reported, not saved. |
+| T03 | add | Duplicate name | Error reported, existing data unchanged. |
+| T04 | done | Existing name | Status becomes `true`. |
+| T05 | done | Missing name | Error reported, nothing added. |
+| T06 | summary | Empty list | Returns 0/0, no division by zero. |
+| T07 | summary | Two topics, one completed | Returns 1/2. |
+| T08 | persistence | Save and reload Unicode file | Exact contents restored. |
+| T09 | persistence | Valid JSON violating schema | Error reported, not treated as empty. |
+| T10 | persistence | Missing file | Starts with empty state. |
+| T11 | CLI | add then done then list | Displays expected data and messages. |
+| T12 | CLI | Invalid command flags | Exits with error code and usage message. |
 
-Bảng này còn là **ma trận truy vết yêu cầu–kiểm thử**: mỗi yêu cầu có một hoặc nhiều cách xác nhận. Trường hợp biên không phải chỉ là dữ liệu “kỳ lạ”; đó thường là nơi lỗi thật xuất hiện.
+This table doubles as a **requirements traceability matrix**: every requirement has one or more verification points. Edge cases are not merely "weird inputs"; they are where real bugs surface.
 
-### 5.2. Kiểm thử tự động bằng unittest
+### 5.2. Automated Tests with unittest
 
-Tạo tệp tests/test_progress.py:
+Create `tests/test_progress.py`:
 
 ~~~python
 import tempfile
@@ -381,31 +381,31 @@ from progress import (
 
 class ProgressTests(unittest.TestCase):
     def test_add_topic_keeps_original(self):
-        original = {"Mảng": False}
-        updated = add_topic(original, " Đệ quy ")
+        original = {"Arrays": False}
+        updated = add_topic(original, " Recursion ")
         self.assertEqual(
-            updated, {"Mảng": False, "Đệ quy": False}
+            updated, {"Arrays": False, "Recursion": False}
         )
-        self.assertEqual(original, {"Mảng": False})
+        self.assertEqual(original, {"Arrays": False})
 
     def test_reject_empty_or_duplicate(self):
         with self.assertRaises(ValueError):
             add_topic({}, "   ")
         with self.assertRaises(ValueError):
-            add_topic({"Mảng": False}, "Mảng")
+            add_topic({"Arrays": False}, "Arrays")
 
     def test_mark_done_and_missing_topic(self):
-        original = {"Mảng": False}
-        updated = mark_done(original, "Mảng")
-        self.assertEqual(updated, {"Mảng": True})
-        self.assertEqual(original, {"Mảng": False})
+        original = {"Arrays": False}
+        updated = mark_done(original, "Arrays")
+        self.assertEqual(updated, {"Arrays": True})
+        self.assertEqual(original, {"Arrays": False})
         with self.assertRaises(ValueError):
-            mark_done(original, "Đồ thị")
+            mark_done(original, "Graphs")
 
     def test_summary(self):
         self.assertEqual(summarize({}), (0, 0))
         self.assertEqual(
-            summarize({"Mảng": True, "Đệ quy": False}), (1, 2)
+            summarize({"Arrays": True, "Recursion": False}), (1, 2)
         )
 
     def test_round_trip_with_unicode(self):
@@ -420,7 +420,7 @@ class ProgressTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "progress.json"
             path.write_text(
-                '{"Mảng": "yes"}', encoding="utf-8"
+                '{"Arrays": "yes"}', encoding="utf-8"
             )
             with self.assertRaises(ValueError):
                 load_progress(path)
@@ -428,7 +428,7 @@ class ProgressTests(unittest.TestCase):
     def test_reject_broken_json(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "progress.json"
-            path.write_text('{"Mảng":', encoding="utf-8")
+            path.write_text('{"Arrays":', encoding="utf-8")
             with self.assertRaises(ValueError):
                 load_progress(path)
 
@@ -437,43 +437,43 @@ if __name__ == "__main__":
     unittest.main()
 ~~~
 
-Chạy trong thư mục gốc dự án:
+Run from the project root:
 
 ~~~bash
 python -m unittest discover -s tests -v
 ~~~
 
-Các kiểm thử trên là **mã minh họa cần được chạy và xác nhận trong dự án người học**, không phải lời khẳng định rằng chúng đã được thực thi trong môi trường của bài viết.
+These tests are **illustrative code to be run and verified inside the learner's project**, not a claim that they have been executed in this article's environment.
 
-Kiểm thử test_round_trip_with_unicode sử dụng thư mục tạm để không ảnh hưởng dữ liệu thật. Các kiểm thử lỗi giúp chứng minh công cụ **không âm thầm biến dữ liệu hỏng thành dữ liệu rỗng**, điều có thể dẫn đến ghi đè và mất tiến độ.
+`test_round_trip_with_unicode` uses a temporary directory so real data stays untouched. Error tests verify the tool **never silently turns corrupted files into empty data**, which could overwrite and destroy progress.
 
-### 5.3. Kiểm thử thủ công và kiểm thử tích hợp
+### 5.3. Manual and Integration Testing
 
-Hàm nghiệp vụ đúng chưa đảm bảo kết nối giữa bộ đọc tham số, đường dẫn và thao tác tệp hoạt động như mong muốn. Kiểm thử thủ công một luồng hoàn chỉnh:
+Correct business functions alone do not guarantee argument parsing, paths, and file operations connect properly. Manually test one complete flow:
 
-1. Chọn một đường dẫn thử nghiệm mới, chưa có tệp dữ liệu.
-2. Chạy list và kiểm tra thông báo danh sách rỗng.
-3. Thêm hai chủ đề có dấu tiếng Việt; chạy summary.
-4. Đánh dấu một chủ đề hoàn thành; khởi động lại chương trình và chạy list.
-5. Thử thêm tên trùng và kiểm tra tệp không bị thay đổi.
-6. Tạo một tệp JSON sai cấu trúc ở vị trí thử nghiệm; chạy lệnh và xác nhận chương trình báo lỗi.
-7. Kiểm tra mã thoát: thành công là 0, lỗi đã xử lý là khác 0.
+1. Pick a fresh test path with no existing file.
+2. Run `list` and check the empty-list message.
+3. Add two topics with Vietnamese accents; run `summary`.
+4. Mark one topic done; restart the program and run `list`.
+5. Attempt adding a duplicate name and verify the file stays unchanged.
+6. Create a malformed JSON file at the test path; run a command and confirm error reporting.
+7. Check exit codes: 0 on success, non-zero on handled errors.
 
-Không thực hành các trường hợp ghi sai dữ liệu trên tệp tiến độ thật của người học. Dùng tệp hoặc thư mục thử nghiệm riêng.
+Never test invalid-data scenarios against your real progress file. Use dedicated test files or directories.
 
-### 5.4. Coverage và giới hạn
+### 5.4. Coverage and Its Limits
 
-**Code coverage** cho biết phần mã nào đã được thực thi trong tập kiểm thử, nhưng **coverage cao không tự chứng minh kiểm thử tốt**. Ví dụ, một kiểm thử gọi add_topic với tên hợp lệ có thể đi qua phần lớn dòng mã mà không phát hiện lỗi trùng tên. Nên ưu tiên kiểm thử các **bất biến, điều kiện biên, nhánh lỗi và hành vi quan sát được**.
+**Code coverage** shows which lines executed during tests, yet **high coverage does not prove good tests**. For instance, calling `add_topic` with a valid name may cover most lines while missing duplicate-name bugs. Prioritize testing **invariants, boundary conditions, error branches, and observable behavior**.
 
-Nếu dự án dùng công cụ đo coverage hoặc CI trong tương lai, hãy ghi phiên bản và lệnh chạy. Không cần thêm công cụ vào dự án nhỏ chỉ để tạo một con số phần trăm cho đẹp.
+If a project adopts coverage tools or CI later, document versions and commands. Do not add tooling to a small project solely for a pretty percentage.
 
-## 6. Quản lý phiên bản bằng Git
+## 6. Version Control with Git
 
-Git ghi nhận lịch sử thay đổi của **mã và tài liệu**, hỗ trợ so sánh, xem lại, cộng tác và quay về một phiên bản đã biết. Git không thay thế cơ chế sao lưu dữ liệu người dùng hoặc xác minh chương trình chạy đúng.
+Git tracks change history across **code and documentation**, aiding diffs, reviews, collaboration, and reverting to known states. Git does not replace user data backups or verify runtime correctness.
 
-### 6.1. Quy trình làm việc từ đầu đến phiên bản đầu tiên
+### 6.1. Workflow from Initial Setup to First Release
 
-Một quy trình minh họa khi tự tạo dự án:
+An illustrative workflow when building the project:
 
 ~~~bash
 git init
@@ -490,9 +490,9 @@ python -m unittest discover -s tests -v
 git status
 ~~~
 
-Các lệnh giả định người học đã chuẩn bị những tệp tương ứng và cấu hình tên/email Git. **Nên chạy kiểm thử và xem thay đổi trước khi commit**; những lệnh kiểm tra trên cũng có thể dùng để xác nhận lại sau commit. Lệnh git diff --check kiểm tra phần chưa commit; để kiểm tra giữa các commit hoặc nhánh cần chọn đúng phạm vi diff.
+Commands assume the learner created the files and configured Git user name/email. **Run tests and review diffs before committing**; those verification commands also help confirm state after commits. `git diff --check` checks uncommitted edits; to check across commits or branches, specify the diff range.
 
-Khi bổ sung tài liệu và rà soát:
+When adding docs and reviewing:
 
 ~~~bash
 git add README.md CHANGELOG.md RISK_REGISTER.md
@@ -501,7 +501,7 @@ git log --oneline --decorate -5
 git diff main...feature/progress-cli
 ~~~
 
-Nếu đã kiểm tra và chấp nhận toàn bộ thay đổi, có thể hợp nhất nhánh trong kho học tập của mình:
+Once all changes are reviewed and accepted, merge the branch in your study repo:
 
 ~~~bash
 git switch main
@@ -510,339 +510,338 @@ git tag -a v0.1.0 -m "First usable local CLI release"
 git status
 ~~~
 
-Lựa chọn --ff-only chỉ hợp nhất khi có thể tiến tới trực tiếp không cần tạo merge commit; nếu lịch sử đã phân nhánh, lệnh sẽ từ chối và cần chủ dự án xem lại phương án hợp nhất. Không nên xóa lịch sử hoặc ép cập nhật nhánh chia sẻ mà chưa đánh giá ảnh hưởng.
+`--ff-only` succeeds only when history advances cleanly without a merge commit; if branches diverged, it aborts so the maintainer can choose an integration strategy. Never rewrite shared history or force-push shared branches without assessing impact.
 
-### 6.2. Commit và tag có giá trị gì?
+### 6.2. Why Commits and Tags Matter
 
-Một commit nên biểu diễn **một nhóm thay đổi có ý nghĩa** với thông điệp ngắn giúp người khác hiểu mục đích. Ví dụ:
+A commit should capture **one meaningful unit of change** with a concise message explaining intent. Examples:
 
 - **feat: reject duplicate topics**
 - **test: cover malformed progress file**
 - **docs: clarify single-process limitation**
 - **fix: preserve original data after invalid command**
 
-Không nhất thiết mỗi dòng mã là một commit; cũng không nên gom mọi sửa đổi không liên quan vào một commit khó xem lại. Trước khi commit, đọc git diff, xác nhận chỉ thêm tệp liên quan và kiểm tra không có bí mật, dữ liệu thật hoặc tệp sinh tự động.
+Not every line needs its own commit, nor should unrelated edits be lumped into an unreadable commit. Before committing, inspect `git diff`, confirm only relevant files are staged, and ensure no secrets, real data, or build artifacts slip in.
 
-Một nhãn phiên bản như **v0.1.0** phải trỏ đến **trạng thái mã cụ thể**. Tag giúp người kiểm thử và người dùng nói chính xác họ đang đánh giá bản nào.
+A version tag like **v0.1.0** points to a **specific code snapshot**. Tags let testers and users state unambiguously which version they are evaluating.
 
-Git chỉ cho phép tìm lại **mã**, còn khả năng khôi phục ứng dụng phụ thuộc vào định dạng dữ liệu, cấu hình, thư viện và cách chuyển đổi dữ liệu. Nếu bản mới thay đổi schema JSON, quay lại mã cũ có thể không đọc được dữ liệu mới. Khi mở rộng dự án, cần chính sách migration và phương án rollback phù hợp.
+Git restores **code**, while application rollback also depends on data formats, configuration, libraries, and migrations. If a new version changes the JSON schema, rolling back to old code may fail to read newer files. As projects grow, plan migrations and rollback paths explicitly.
 
+## 7. Documentation Is Part of the Product
 
-## 7. Tài liệu là một phần của sản phẩm
+A README need not be long, yet a newcomer should immediately find answers to: *What does this project do? What is required to run it? How do I install and run it? How do I run tests? Where is data stored? What are the main limits and risks?*
 
-README không cần dài, nhưng người chưa biết dự án phải tìm được câu trả lời: *Dự án làm gì? Cần gì để chạy? Cài và sử dụng thế nào? Kiểm thử thế nào? Dữ liệu nằm ở đâu? Giới hạn và rủi ro chính là gì?*
-
-### 7.1. Mẫu README.md
+### 7.1. Sample README.md
 
 ~~~markdown
 # CS Progress CLI
 
-Công cụ dòng lệnh đơn giản để theo dõi các chủ đề khoa học máy tính
-đã học. Dữ liệu lưu cục bộ trong JSON; không sử dụng dịch vụ mạng.
+Simple command-line utility for tracking studied computer science topics.
+Data is stored locally in JSON; no network services are used.
 
-## Yêu cầu
-- Python 3.10 hoặc mới hơn.
-- Không cần thư viện ngoài.
+## Requirements
+- Python 3.10 or newer.
+- No external libraries required.
 
-## Chạy
-python progress.py add "Mảng"
-python progress.py done "Mảng"
+## Usage
+python progress.py add "Arrays"
+python progress.py done "Arrays"
 python progress.py list
 python progress.py summary
 
-Có thể chọn tệp khác:
-python progress.py --file demo.json add "Đệ quy"
+Specify a custom file:
+python progress.py --file demo.json add "Recursion"
 
-## Kiểm thử
+## Testing
 python -m unittest discover -s tests -v
 
-## Dữ liệu
-Mặc định lưu tại ./progress.json, tính từ thư mục chạy lệnh.
-Người dùng tự bảo vệ và sao lưu tệp khi cần.
+## Data Storage
+Stored by default at ./progress.json relative to the current directory.
+Users are responsible for protecting and backing up files as needed.
 
-## Giới hạn
-- Chỉ dành cho một tiến trình ghi tại một thời điểm.
-- Không có tài khoản, đồng bộ mạng hoặc phân quyền nhiều người.
-- Thay tệp bằng os.replace giảm nguy cơ ghi dang dở nhưng
-  không đảm bảo chống mọi sự cố mất điện.
+## Limitations
+- Supports only a single writer process at a time.
+- No accounts, network sync, or multi-user permissions.
+- Replacing via os.replace reduces partial-write risk but
+  does not guarantee protection against all power outages.
 ~~~
 
-README nên khớp **chính xác** tên lệnh, tham số và hành vi thực tế của mã. Khi đổi cách chạy hoặc đổi vị trí lưu dữ liệu, phải cập nhật tài liệu trong cùng thay đổi. Một README đẹp nhưng chứa lệnh lỗi thời làm giảm khả năng bàn giao.
+README commands, flags, and behaviors must match the actual code **exactly**. Update documentation in the same change whenever CLI usage or storage paths change. A polished README with stale commands undermines handoff.
 
-### 7.2. Lịch sử thay đổi CHANGELOG.md
+### 7.2. Changelog: CHANGELOG.md
 
 ~~~markdown
 # Changelog
 
 ## [0.1.0] - YYYY-MM-DD
 ### Added
-- Thêm chủ đề, đánh dấu hoàn thành, liệt kê, tổng hợp.
-- Lưu và đọc tệp JSON UTF-8.
-- Kiểm thử nghiệp vụ và kiểm thử đọc/ghi tệp.
+- Add topic, mark completed, list, and summarize commands.
+- UTF-8 JSON file persistence and loading.
+- Business logic and file persistence tests.
 
 ### Known limitations
-- Chưa hỗ trợ nhiều tiến trình ghi đồng thời.
-- Chưa hỗ trợ đồng bộ hoặc khôi phục bản sao lưu tự động.
+- Concurrent multi-process writes are not supported.
+- Automatic cloud sync or backup recovery is not supported.
 ~~~
 
-Ngày trong mẫu cần thay bằng ngày phát hành **thực tế**, không đặt ngày giả định làm bằng chứng đã phát hành. Mục “Known limitations” rất quan trọng: giới hạn đã biết là thông tin để người dùng quyết định có sử dụng hay không.
+Replace the placeholder date with the **actual** release date—never invent a date as proof of release. "Known limitations" matters greatly: known constraints inform users whether the tool fits their needs.
 
-### 7.3. Nhật ký quyết định thiết kế ngắn
+### 7.3. Brief Architecture Decision Note
 
-Với dự án nhỏ, một mục trong README có thể đủ để ghi **vì sao chọn JSON thay vì cơ sở dữ liệu**:
+For a small project, a short README section suffices to document **why JSON was chosen over a database**:
 
-> *Quyết định:* phiên bản 0.1 dùng JSON vì dữ liệu nhỏ, một người dùng và dễ xem trực tiếp. *Đánh đổi:* toàn bộ tệp được đọc/ghi mỗi lần cập nhật; cập nhật đồng thời có thể mất dữ liệu. *Điều kiện xem xét lại:* khi cần nhiều tiến trình, đồng bộ mạng hoặc truy vấn theo nhiều tiêu chí.
+> *Decision:* version 0.1 uses JSON because data is small, single-user, and easily human-readable. *Trade-off:* the entire file is read/written on every update; concurrent updates risk lost data. *Revisit trigger:* when multiple processes, network sync, or multi-criteria queries are needed.
 
-Một quyết định rõ ràng giúp người bảo trì hiểu **giả định** của thiết kế, thay vì xóa những “điểm bất thường” có chủ ý rồi vô tình tạo lỗi mới.
+Explicit decisions clarify design **assumptions** so future maintainers do not remove intentional safeguards and accidentally introduce bugs.
 
-### 7.4. Tài liệu hướng dẫn khác với tài liệu kỹ thuật
+### 7.4. User Documentation vs. Technical Documentation
 
-**Tài liệu sử dụng** giải thích cho người dùng phải làm gì, ví dụ các lệnh CLI, vị trí dữ liệu và cách nhận trợ giúp. **Tài liệu kỹ thuật** giải thích cấu trúc hệ thống, bất biến, giới hạn, định dạng dữ liệu, phương án xử lý lỗi và lý do lựa chọn giải pháp.
+**User documentation** explains how to operate the tool—CLI commands, data location, and troubleshooting. **Technical documentation** explains architecture, invariants, limits, data formats, error handling, and design rationale.
 
-Ở dự án nhỏ, cả hai có thể cùng nằm trong README, nhưng cần tách phần dễ tìm. Khi dự án lớn lên, có thể chuyển thiết kế và hướng dẫn đóng góp sang tài liệu riêng. Mục đích là hỗ trợ bảo trì; số lượng tệp tài liệu không phải thước đo chất lượng.
+In small projects both can live inside `README.md` in clearly separated sections. As projects grow, design notes and contributor guides can split into dedicated files. The goal is maintainability; file count is not a measure of quality.
 
-## 8. Đánh giá rủi ro trước khi bàn giao
+## 8. Risk Assessment Before Handoff
 
-Rủi ro là khả năng xảy ra sự kiện làm ảnh hưởng mục tiêu: dữ liệu mất, chương trình sai, người dùng hiểu nhầm, thông tin bị lộ hoặc không thể bảo trì. Với dự án nhỏ, không cần mô hình quản trị phức tạp nhưng cần **phương pháp nhất quán** và hành động cụ thể.
+Risk is the possibility of an event hurting objectives: lost data, wrong outputs, user confusion, exposed info, or unmaintainable code. Small projects do not need heavyweight governance, yet benefit from a **consistent method** and concrete mitigations.
 
-### 8.1. Xác định phạm vi rủi ro
+### 8.1. Defining Risk Scope
 
-Tài sản và kết quả cần bảo vệ ở dự án này gồm:
+Assets and outcomes to protect here:
 
-- Dữ liệu tiến độ đúng và còn truy cập được.
-- Hành vi của bốn lệnh phù hợp yêu cầu.
-- Khả năng tái tạo môi trường và chạy lại kiểm thử.
-- Tính riêng tư của thông tin học tập cục bộ.
-- Lịch sử thay đổi giúp phát hiện và sửa lỗi.
+- Accurate and accessible progress data.
+- Correct behavior across the four commands.
+- Reproducible environment and repeatable tests.
+- Privacy of local study records.
+- Clear change history for debugging and fixes.
 
-Một khung đánh giá đơn giản có thể dùng:
+A simple rating rubric:
 
-- **Khả năng xảy ra (L):** 1 = hiếm trong cách dùng dự kiến; 2 = có thể; 3 = dễ xảy ra.
-- **Mức ảnh hưởng (I):** 1 = nhỏ, phục hồi đơn giản; 2 = gián đoạn hoặc mất công khôi phục; 3 = mất dữ liệu quan trọng hoặc tác động đáng kể.
-- **Ưu tiên sơ bộ:** \(R=L\times I\), từ 1 đến 9.
+- **Likelihood (L):** 1 = rare under intended use; 2 = plausible; 3 = likely.
+- **Impact (I):** 1 = minor, easy recovery; 2 = disruption or manual recovery effort; 3 = critical data loss or major impact.
+- **Initial priority:** \(R=L\times I\), ranging from 1 to 9.
 
-Thang này là **công cụ xếp thứ tự thảo luận**, không phải xác suất thực hoặc dự đoán định lượng. Đánh giá phải dựa trên bối cảnh sử dụng và được cập nhật khi xuất hiện bằng chứng mới. Một rủi ro ảnh hưởng nghiêm trọng vẫn cần xem xét dù khả năng xảy ra bị đánh giá thấp.
+This scale is a **discussion prioritization aid**, not empirical probability or quantitative forecasting. Ground ratings in usage context and update them when new evidence emerges. High-impact risks warrant review even if likelihood is rated low.
 
-### 8.2. Bảng rủi ro cho phiên bản đầu tiên
+### 8.2. Risk Table for Version 0.1
 
-| ID | Sự kiện rủi ro và nguyên nhân | L | I | R | Biện pháp và bằng chứng cần có |
+| ID | Risk Event and Cause | L | I | R | Mitigation and Required Evidence |
 | --- | --- | ---: | ---: | ---: | --- |
-| R01 | Dữ liệu JSON hỏng do ghi dang dở hoặc sửa tay sai. | 2 | 3 | 6 | Ghi tệp tạm và thay thế; từ chối schema sai; test đọc/ghi và dữ liệu hỏng. |
-| R02 | Hai tiến trình ghi đồng thời làm mất cập nhật. | 2 | 3 | 6 | Ghi rõ giới hạn một tiến trình; khi mở rộng dùng khóa/giao dịch; kiểm thử concurrency trước khi hỗ trợ. |
-| R03 | Người dùng nhập tên rỗng, trùng hoặc sai định dạng. | 3 | 1 | 3 | Kiểm tra bất biến; test tên rỗng, trùng, dài và giá trị không hợp lệ. |
-| R04 | Người dùng vô tình commit dữ liệu tiến độ hoặc bí mật. | 2 | 2 | 4 | .gitignore, review danh sách tệp trước commit, hướng dẫn dữ liệu thử. |
-| R05 | README sai tham số hoặc dùng lệnh cũ. | 2 | 2 | 4 | Kiểm tra hướng dẫn từ thư mục sạch với Python tương thích. |
-| R06 | Chương trình vượt test đơn vị nhưng CLI không chạy đúng. | 2 | 2 | 4 | Chạy thử luồng đầy đủ, kiểm tra mã thoát và dữ liệu sau khởi động lại. |
-| R07 | Mất tệp do xóa nhầm, lỗi ổ đĩa hoặc không có bản sao lưu. | 2 | 3 | 6 | Nêu đường dẫn dữ liệu, hướng dẫn sao lưu, xem xét cơ chế backup nếu dùng thật. |
-| R08 | Phiên bản mới đổi định dạng dữ liệu khiến bản cũ không đọc được. | 2 | 2 | 4 | Ghi version schema khi mở rộng, thử migration/rollback với dữ liệu sao chép. |
-| R09 | Quyền đọc/ghi tệp quá rộng ở máy dùng chung. | 2 | 2 | 4 | Xác định môi trường dùng cá nhân; đánh giá quyền tệp trước khi lưu dữ liệu nhạy cảm. |
+| R01 | Corrupted JSON from interrupted write or bad manual edit. | 2 | 3 | 6 | Temp file write and replace; reject invalid schema; read/write and corrupt-data tests. |
+| R02 | Two processes write concurrently, causing lost updates. | 2 | 3 | 6 | Document single-process limit; add locks/transactions and concurrency tests before multi-writer support. |
+| R03 | User enters blank, duplicate, or invalid names. | 3 | 1 | 3 | Invariant checks; tests for blank, duplicate, long, and invalid inputs. |
+| R04 | User accidentally commits personal data or secrets. | 2 | 2 | 4 | `.gitignore`, review staged files before commit, test-data guidelines. |
+| R05 | README lists wrong flags or outdated commands. | 2 | 2 | 4 | Verify instructions from a clean directory with a supported Python version. |
+| R06 | Unit tests pass while CLI integration fails. | 2 | 2 | 4 | Test full CLI flow, exit codes, and reload persistence. |
+| R07 | File lost via accidental deletion, disk failure, or no backup. | 2 | 3 | 6 | Document storage path, backup guidance, evaluate backup mechanisms for real use. |
+| R08 | New release changes format so older code fails to read it. | 2 | 2 | 4 | Add schema version on extension, test migration/rollback on data copies. |
+| R09 | Overly broad file permissions on shared machines. | 2 | 2 | 4 | Scope to personal environments; review file permissions before storing sensitive data. |
 
-Các con số L/I trong bảng là **minh họa** cho dự án thực hành, không phải kết quả đo rủi ro. Khi triển khai trên hệ thống thực, phải đánh giá lại với người phụ trách, dữ liệu và môi trường cụ thể.
+L/I numbers in this table are **illustrative** for the practice project, not measured risk rates. Production systems must re-evaluate with owners, real data, and target environments.
 
-### 8.3. Từ rủi ro tới hành động có thể kiểm chứng
+### 8.3. Turning Risks into Verifiable Actions
 
-Một bảng rủi ro hữu ích phải có thêm **người sở hữu**, **trạng thái** và **tiêu chí hoàn tất** cho các rủi ro ưu tiên. Ví dụ:
+A practical risk table also tracks **owner**, **status**, and **completion criteria** for priority items:
 
-| Rủi ro | Người phụ trách | Hành động phiên bản 0.1 | Bằng chứng chấp nhận | Rủi ro còn lại |
+| Risk | Owner | Action for v0.1 | Acceptance Evidence | Residual Risk |
 | --- | --- | --- | --- | --- |
-| R01 | Người viết chức năng lưu | Kiểm tra JSON, ghi tệp tạm. | T08–T10 và kiểm tra lỗi ghi khi có thể. | Mất điện hoặc lỗi thiết bị vẫn có thể làm mất dữ liệu. |
-| R02 | Người duyệt thiết kế | Ghi rõ giới hạn một tiến trình. | README nêu giới hạn; không quảng bá cộng tác đồng thời. | Chưa có khóa hoặc giao dịch. |
-| R04 | Người quản lý kho mã | Review tệp được stage và .gitignore. | Danh sách tệp commit không chứa dữ liệu thật. | Bí mật từng commit trước đó cần xử lý riêng. |
-| R05 | Người kiểm thử | Chạy theo README từ đầu. | Các lệnh README khớp và sinh kết quả mong đợi. | Khác biệt giữa các môi trường cần theo dõi. |
+| R01 | Persistence author | Validate JSON, write via temp file. | T08–T10 and write-failure checks where feasible. | Power loss or disk failure can still lose data. |
+| R02 | Design reviewer | Document single-process limitation. | README states limit; do not advertise concurrent collaboration. | No locks or transactions yet. |
+| R04 | Repo maintainer | Review staged files and `.gitignore`. | Committed file list contains no real user data. | Secrets in earlier commits need separate cleanup. |
+| R05 | Tester | Follow README from scratch. | All README commands match and yield expected output. | Environment differences still require monitoring. |
 
-Rủi ro **không nhất thiết được loại bỏ hết** để phát hành bản đầu tiên, nhưng phải được nêu rõ, không tuyên bố đã xử lý khi chưa có bằng chứng. Khi còn rủi ro lớn không phù hợp mục đích sử dụng, cần hạn chế phạm vi hoặc hoãn phát hành.
+Risks **do not all have to reach zero** before releasing v0.1, yet they must be stated candidly without claiming mitigations lack evidence. When severe unmitigated risks clash with intended use, narrow scope or delay release.
 
-### 8.4. Phân biệt rủi ro phát triển, rủi ro vận hành và tác động người dùng
+### 8.4. Development Risks vs. Operational Risks vs. User Impact
 
-- **Rủi ro phát triển:** thay đổi làm hỏng hàm cũ, sai định dạng, phụ thuộc phiên bản Python khác dự kiến.
-- **Rủi ro vận hành:** thiếu quyền ghi, hết dung lượng, hai tiến trình cùng sửa dữ liệu, tệp bị mất hoặc hỏng.
-- **Rủi ro đối với người dùng:** mất tiến độ, tưởng dữ liệu được sao lưu, tiết lộ nội dung học tập cho người khác trên máy dùng chung.
+- **Development risks:** changes breaking old functions, broken formatting, unexpected Python version assumptions.
+- **Operational risks:** missing write permissions, full disks, concurrent edits, lost or corrupted files.
+- **User impact risks:** lost study progress, false belief data is backed up, exposing study data on shared machines.
 
-Ba nhóm có thể liên quan đến nhau. Ví dụ, thiếu tài liệu về vị trí lưu dữ liệu là lỗi chất lượng tài liệu nhưng có thể làm người dùng mất dữ liệu khi chuyển máy.
+All three interact. For example, omitting storage path docs is a documentation defect that can cause users to lose data when migrating machines.
 
-## 9. Kết nối với các kiến thức nền tảng khoa học máy tính
+## 9. Connecting to Computer Science Fundamentals
 
-Dù chương trình chỉ vài trăm dòng, dự án giúp quan sát nhiều lớp kiến thức quan trọng.
+Even at a few hundred lines, the project illustrates multiple foundational layers.
 
-| Kiến thức nền tảng | Xuất hiện ở đâu | Câu hỏi mở rộng |
+| Fundamental Area | Where It Appears | Extension Question |
 | --- | --- | --- |
-| **Tư duy tính toán** | Phân rã thành CLI, hàm nghiệp vụ và lưu trữ. | Có thể thay cách lưu mà giữ logic không? |
-| **Biểu diễn thông tin** | JSON biểu diễn chuỗi và boolean; UTF-8 giữ tiếng Việt. | Cần schema và mã hóa dữ liệu nào khi trao đổi qua mạng? |
-| **Logic và bất biến** | Tên không rỗng, chủ đề không trùng, trạng thái boolean. | Làm sao chứng minh các hàm luôn giữ bất biến? |
-| **Thuật toán và cấu trúc dữ liệu** | Từ điển để tra cứu, danh sách sắp xếp để hiển thị. | Chi phí cập nhật/sắp xếp khi n lớn là gì? |
-| **Độ phức tạp** | Sao chép dict O(n), duyệt tổng hợp O(n), sắp xếp O(n log n). | Khi nào đọc/ghi toàn bộ tệp không còn phù hợp? |
-| **Hệ điều hành** | Đường dẫn, quyền tệp, tệp tạm, thay thế tệp, lỗi I/O. | Điều gì xảy ra khi không có quyền hoặc ổ đĩa hết chỗ? |
-| **Cơ sở dữ liệu** | JSON là lưu trữ đơn giản, chưa có giao dịch và khóa. | Chuyển sang SQLite giúp giải quyết nhu cầu nào? |
-| **Mạng** | Chưa có đồng bộ; không có xung đột từ yêu cầu mạng. | Nếu có API, làm sao xác thực, xử lý retry và cập nhật đồng thời? |
-| **Kiểm thử và trách nhiệm nghề nghiệp** | Bằng chứng hành vi, tài liệu giới hạn và rủi ro còn lại. | Có thể nói gì về tính đúng mà không vượt bằng chứng? |
+| **Computational thinking** | Decomposed into CLI, business logic, and storage. | Can storage swap without altering logic? |
+| **Information representation** | JSON represents strings and Booleans; UTF-8 preserves Vietnamese. | What schema and encoding are needed over a network? |
+| **Logic and invariants** | Non-blank names, unique topics, Boolean status. | How to prove functions always preserve invariants? |
+| **Algorithms & data structures** | Dictionary for lookup, sorted list for display. | What are update/sort costs at large n? |
+| **Complexity** | `O(n)` dict copy, `O(n)` summary scan, `O(n log n)` sort. | When does rewriting full files stop scaling? |
+| **Operating systems** | Paths, permissions, temp files, file replace, I/O errors. | What happens on permission denied or full disk? |
+| **Databases** | JSON is simple persistence lacking locks and transactions. | What needs does switching to SQLite solve? |
+| **Networks** | No sync yet; no network request conflicts. | If an API is added, how to handle auth, retries, and concurrency? |
+| **Testing & engineering ethics** | Behavioral evidence, documented limits, residual risks. | What correctness claims stay strictly within evidence? |
 
-### 9.1. Nếu mở rộng sang cơ sở dữ liệu
+### 9.1. Extending to a Database
 
-Với SQLite, có thể mô hình hóa mỗi chủ đề là một hàng với khóa duy nhất, trạng thái và ràng buộc dữ liệu. Giao dịch có thể giải quyết một số vấn đề nhất quán mà tệp JSON không giải quyết được trong mẫu hiện tại. Tuy nhiên, phải học cách quản lý kết nối, giao dịch, lỗi khóa, migration và sao lưu phù hợp; không nên khẳng định chỉ chuyển sang SQLite là có an toàn tuyệt đối.
+With SQLite, each topic becomes a row with a unique key, status, and data constraints. Transactions solve consistency gaps that standalone JSON files miss here. Yet teams must still learn connection management, transactions, lock errors, migrations, and backups; never assume SQLite guarantees zero data loss on its own.
 
-### 9.2. Nếu mở rộng qua mạng
+### 9.2. Extending Over a Network
 
-Khi thêm dịch vụ API, phát sinh nhu cầu xác thực người dùng, phân quyền, bảo vệ kết nối, giới hạn request, xử lý retry, trạng thái đồng thời và dữ liệu nhạy cảm trong log. Ví dụ, một request done được gửi lại sau timeout có thể cần xử lý **idempotent**: lặp thao tác đánh dấu hoàn thành không gây trạng thái sai. Ngược lại, lệnh thêm chủ đề có thể gây lỗi trùng và cần thiết kế rõ xử lý retry.
+Adding an API introduces authentication, authorization, transport security, request bounds, retries, concurrency, and log sanitization. For instance, retrying a `done` request after a timeout may need to be **idempotent**: repeating completion produces no invalid state. Conversely, adding a topic can trigger duplicate errors and requires explicit retry rules.
 
-Dự án hiện tại thể hiện nguyên lý “xây đúng phần cần thiết, nêu rõ giới hạn và có lộ trình mở rộng”.
+The current project embodies the principle: "build exactly what is needed, document limits honestly, and keep an upgrade path open."
 
-## 10. Chuẩn bị phát hành và bàn giao
+## 10. Preparing Release and Handoff
 
-Một bản phát hành nhỏ nên có **đầu ra xác định**, **bằng chứng kiểm tra** và **người nhận biết cách sử dụng**. Quy trình có thể được trình bày như sau:
+A small release needs **concrete deliverables**, **verification evidence**, and **clear instructions for recipients**. The workflow looks like this:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu và tiêu chí chấp nhận"] --> B["Thiết kế và hiện thực"]
-    B --> C["Kiểm thử đơn vị"]
-    C --> D["Kiểm thử tích hợp và theo README"]
-    D --> E{"Có lỗi chặn phát hành?"}
-    E -- "Có" --> B
-    E -- "Không" --> F["Review thay đổi và rủi ro"]
-    F --> G{"Giới hạn và rủi ro được chấp nhận?"}
-    G -- "Chưa" --> B
-    G -- "Có" --> H["Gắn tag phiên bản"]
-    H --> I["Bàn giao README, changelog và giới hạn"]
+    A["Requirements and acceptance criteria"] --> B["Design and implementation"]
+    B --> C["Unit tests"]
+    C --> D["Integration and README tests"]
+    D --> E{"Release-blocking bugs?"}
+    E -- "Yes" --> B
+    E -- "No" --> F["Review diffs and risks"]
+    F --> G{"Limits and risks acceptable?"}
+    G -- "No" --> B
+    G -- "Yes" --> H["Tag release"]
+    H --> I["Deliver README, changelog, and limits"]
 ~~~
 
-Đây là thứ tự công việc, không thay thế quy trình phê duyệt của tổ chức. Với bài thực hành cá nhân, người học có thể tự review theo checklist; với dự án nhóm, cần xác định ai kiểm tra và ai chấp nhận rủi ro còn lại.
+This depicts task sequence, not organizational sign-off policy. On individual labs, learners self-review against the checklist; on team projects, define who verifies and who signs off on residual risks.
 
-### 10.1. Checklist phát hành phiên bản 0.1
+### 10.1. Version 0.1 Release Checklist
 
-- [ ] Bốn lệnh theo yêu cầu hoạt động; thao tác lỗi có thông báo và mã thoát phù hợp.
-- [ ] Có kiểm thử cho logic, dữ liệu biên, tệp đúng/sai và luồng CLI.
-- [ ] Đã chạy lại kiểm thử theo hướng dẫn từ trạng thái làm việc sạch.
-- [ ] Đã thử README từng lệnh, bao gồm tên tiếng Việt và tham số --file.
-- [ ] Các giới hạn một tiến trình, dữ liệu cục bộ và việc chưa tự sao lưu đã được ghi rõ.
-- [ ] Tệp dữ liệu người dùng, mật khẩu, token và kết quả sinh tạm không có trong commit.
-- [ ] Các rủi ro ưu tiên được rà soát, có biện pháp hoặc giới hạn sử dụng rõ.
-- [ ] Lịch sử Git và tag chỉ tới đúng mã nguồn dự định bàn giao.
-- [ ] Có cách phát hiện phiên bản chương trình và nhận báo lỗi khi người dùng gặp sự cố.
-- [ ] Nếu có thay đổi định dạng lưu trữ, đã kiểm tra cách đọc dữ liệu cũ và rollback.
+- [ ] All four commands work as required; errors print clear messages and non-zero exit codes.
+- [ ] Tests cover logic, edge cases, valid/corrupt files, and CLI flow.
+- [ ] Tests re-run per instructions from a clean working tree.
+- [ ] Every README command verified, including Vietnamese names and `--file`.
+- [ ] Single-process, local-storage, and no-auto-backup limits clearly documented.
+- [ ] No user data files, passwords, tokens, or temp artifacts in commits.
+- [ ] Priority risks reviewed with mitigations or explicit usage limits.
+- [ ] Git history and tag point to the exact intended release code.
+- [ ] Way to identify version and report issues exists for users.
+- [ ] If storage format changed, old-data reading and rollback were checked.
 
-### 10.2. Mẫu báo cáo bàn giao ngắn
+### 10.2. Short Handoff Report Template
 
 ~~~text
-Dự án: CS Progress CLI
-Phiên bản dự kiến: v0.1.0
-Phạm vi: thêm / đánh dấu hoàn thành / liệt kê / tổng hợp chủ đề
-Môi trường: Python 3.10+; lưu JSON cục bộ
-Kiểm thử: thực thi theo "python -m unittest discover -s tests -v"
-Bằng chứng cần đính kèm: output kiểm thử, review thay đổi Git
-Giới hạn: chưa hỗ trợ ghi đồng thời, backup tự động, đồng bộ mạng
-Rủi ro còn lại: mất dữ liệu do hỏng ổ đĩa hoặc cập nhật đồng thời
-Tài liệu bàn giao: README, CHANGELOG, RISK_REGISTER
-Điều kiện phát hành: tất cả mục chặn phát hành được xác minh
+Project: CS Progress CLI
+Target version: v0.1.0
+Scope: add / mark completed / list / summarize topics
+Environment: Python 3.10+; local JSON storage
+Tests: run via "python -m unittest discover -s tests -v"
+Attached evidence: test output, Git diff review
+Limitations: no concurrent writes, auto-backups, or network sync
+Residual risks: data loss on disk failure or concurrent updates
+Handoff docs: README, CHANGELOG, RISK_REGISTER
+Release gate: all release-blocking items verified
 ~~~
 
-Mẫu trên **không phải báo cáo đã chạy thành công**. Sau khi người học thực hiện, cần điền ngày chạy, phiên bản môi trường, số kiểm thử qua/trượt thực tế và người chịu trách nhiệm. Không ghi “PASS” khi chỉ mới viết testcase mà chưa chạy.
+This template is **not a passed test report**. After executing steps, fill in actual run dates, environment versions, observed pass/fail counts, and owners. Never mark "PASS" after merely writing test cases without running them.
 
-## 11. Tình huống: sửa lỗi trong khi giữ lịch sử rõ ràng
+## 11. Scenario: Fixing a Bug While Keeping History Clear
 
-Giả sử sau bản đầu tiên, người dùng phát hiện nhập tên có khoảng trắng đầu/cuối rồi nhập cùng tên đã bỏ khoảng trắng có thể tạo hai chủ đề riêng biệt trong một phiên bản cũ. Đây là lỗi liên quan **chuẩn hóa đầu vào** và tính nhất quán dữ liệu.
+Suppose after release 1, users discover that entering a topic with outer whitespace and then the trimmed name created two distinct topics in an older version. This involves **input normalization** and data consistency.
 
-Quy trình sửa có trách nhiệm:
+Responsible fix workflow:
 
-1. **Tái hiện lỗi** bằng dữ liệu thử và ghi đầu vào, đầu ra thực tế.
-2. **Viết test thất bại** mô tả hành vi mong muốn: sau khi chuẩn hóa, tên trùng phải bị từ chối.
-3. **Tìm nguyên nhân:** các luồng thêm chủ đề có áp dụng cùng quy tắc chuẩn hóa trước khi kiểm tra trùng không?
-4. **Sửa ở hàm chung** xử lý tên, tránh đặt các bước chuẩn hóa khác nhau ở nhiều điểm.
-5. **Chạy kiểm thử cũ và mới**, kiểm tra dữ liệu đã lưu không bị ghi đè ngoài dự kiến.
-6. **Review diff**, ghi commit giải thích ý nghĩa thay đổi, cập nhật changelog nếu phát hành bản sửa.
-7. **Kiểm tra dữ liệu cũ:** nếu tệp từng chứa hai khóa chỉ khác khoảng trắng, cần chính sách hợp nhất hoặc thông báo rõ thay vì xóa một khóa ngầm định.
+1. **Reproduce the bug** with test data, recording actual inputs and outputs.
+2. **Write a failing test** expressing expected behavior: after normalization, duplicate names must be rejected.
+3. **Find root cause:** do all add/update paths apply identical normalization before duplicate checks?
+4. **Fix in a shared helper** handling topic names, avoiding duplicate normalization logic across call sites.
+5. **Run old and new tests**, ensuring persisted data is never overwritten unexpectedly.
+6. **Review diff**, write an informative commit message, update changelog if releasing a patch.
+7. **Check legacy data:** if existing files already hold keys differing only by whitespace, define a merge policy or clear warning instead of silently dropping one.
 
-Trong mã minh họa ở mục 4, hàm normalize_topic đã được dùng tại nơi thêm và hoàn thành. Kịch bản này mô tả **lỗi có thể có trong phiên bản trước hoặc trong một cách hiện thực chưa chuẩn hóa nhất quán**, không phải tuyên bố mã hiện tại chắc chắn mắc lỗi.
+In Section 4's sample code, `normalize_topic` is already used for both adding and completing. This scenario illustrates **a bug possible in an earlier version or inconsistent implementation**, not a claim that the current listing contains that bug.
 
-Bài học quan trọng: một lỗi nhỏ có thể liên quan đến **quy ước biểu diễn dữ liệu**, **điều kiện kiểm thử** và **khả năng tương thích với dữ liệu cũ**, không chỉ sửa một dòng điều kiện.
+Key takeaway: a tiny bug can touch **data representation conventions**, **test conditions**, and **legacy data compatibility**, not merely a single `if` line.
 
-## 12. Đánh giá kết quả một cách trung thực
+## 12. Evaluating Outcomes Honestly
 
-Sau khi hoàn tất bài, không nên đánh giá chất lượng chỉ bằng “có bao nhiêu dòng mã” hoặc “có bao nhiêu test”. Hãy đối chiếu **yêu cầu – bằng chứng – giới hạn**.
+Upon finishing, do not judge quality merely by "how many lines of code" or "how many tests". Cross-check **requirements – evidence – limits**.
 
-| Khía cạnh | Bằng chứng phù hợp | Giới hạn phải nói rõ |
+| Dimension | Appropriate Evidence | Limitations to State Clearly |
 | --- | --- | --- |
-| Chức năng | Kịch bản add/done/list/summary, test đầu vào sai. | Chưa có các tính năng ngoài phạm vi. |
-| Tính đúng | Kết quả kiểm thử đơn vị và dữ liệu biên. | Kiểm thử chỉ bao phủ tập trường hợp đã chọn. |
-| Tính bền vững dữ liệu | Test đọc/ghi, kiểm tra tệp JSON sai, sử dụng tệp tạm. | Chưa xử lý tốt nhiều tiến trình, mất điện và lỗi thiết bị. |
-| Tính dễ dùng | Người khác chạy lại các ví dụ trong README. | Chưa đo trải nghiệm với nhiều người dùng thực. |
-| Khả năng bảo trì | Hàm có trách nhiệm rõ, diff Git, changelog, quyết định thiết kế. | Chưa có đánh giá bảo trì dài hạn. |
-| Quản trị rủi ro | Bảng rủi ro có ưu tiên và hành động. | Điểm rủi ro là ước lượng định tính; cần cập nhật khi thay đổi bối cảnh. |
+| Functionality | add/done/list/summary scenarios, invalid-input tests. | Out-of-scope features absent. |
+| Correctness | Unit test and boundary results. | Tests cover only selected cases. |
+| Persistence | Read/write tests, malformed JSON checks, temp-file writes. | Weak against multi-process writes, power loss, and hardware failure. |
+| Usability | Someone else follows README commands smoothly. | No formal usability study with real users. |
+| Maintainability | Cohesive functions, clean Git diffs, changelog, design notes. | No long-term maintenance record yet. |
+| Risk management | Prioritized risk table with actions. | Risk scores are qualitative estimates; update as context shifts. |
 
-Ví dụ về cách viết kết luận phù hợp sau khi **thực sự kiểm tra**:
+Example honest summary statement **after actually running checks**:
 
-> “Bốn chức năng CLI đã được kiểm tra với dữ liệu thường gặp và một số trường hợp biên; kết quả được ghi trong báo cáo kiểm thử. Dự án phù hợp sử dụng cục bộ với một tiến trình ghi và dữ liệu nhỏ. Chưa có bằng chứng về khả năng chịu tải, xử lý cập nhật đồng thời hoặc phục hồi sau mất điện; các khả năng này nằm ngoài phạm vi phiên bản đầu.”
+> "The four CLI commands were tested with common inputs and selected boundary cases; outcomes are recorded in the test log. The tool fits local single-writer use on small datasets. No evidence exists for high load, concurrent updates, or power-loss recovery; those capabilities remain outside v0.1 scope."
 
-Câu trên chỉ nên dùng khi người học **đã có bằng chứng**. Nếu chưa chạy kiểm thử, phải ghi “đã xây dựng kịch bản, đang chờ thực thi” thay vì “đã kiểm tra”.
+Use that phrasing only when you **have the evidence**. If tests haven't run yet, write "scenarios written, awaiting execution" instead of "tested".
 
-## 13. Bài tập củng cố và gợi ý đáp án
+## 13. Consolidation Exercises and Answer Hints
 
-**Bài 1.** Hãy bổ sung lệnh remove xóa một chủ đề. Những việc gì cần làm ngoài việc viết hàm xóa?
+**Exercise 1.** Add a `remove` command to delete a topic. What else is required beyond writing the deletion function?
 
-**Gợi ý:** Cập nhật điều kiện chấp nhận (xóa tên có/không có, xác nhận hay không), kiểm thử chức năng và lưu tệp, help CLI, README, rủi ro xóa nhầm và changelog. Quyết định rõ có hỗ trợ hoàn tác hoặc bản sao lưu hay không.
+**Hint:** Update acceptance criteria (existing vs. missing name, confirmation or not), logic and file tests, CLI help, README, accidental-deletion risk, and changelog. Decide explicitly whether undo or backup is supported.
 
-**Bài 2.** Hai tiến trình cùng chạy: A đọc danh sách có “Mảng”, B cũng đọc danh sách đó. A thêm “Đệ quy” rồi lưu; B thêm “Đồ thị” vào bản cũ rồi lưu. Điều gì có thể xảy ra?
+**Exercise 2.** Two processes run concurrently: A reads a list containing "Arrays", and B reads the same list. A adds "Recursion" and saves; B adds "Graphs" to its stale copy and saves. What can happen?
 
-**Đáp án:** Lần ghi sau có thể thay thế dữ liệu của lần ghi trước, khiến mất một thay đổi dù tệp JSON cuối cùng vẫn hợp lệ. Đây là **lost update** do chuỗi đọc–sửa–ghi thiếu đồng bộ. Thay tệp tạm không tự giải quyết tranh chấp đồng thời; cần khóa, phiên bản lạc quan, cơ sở dữ liệu có giao dịch hoặc giới hạn một tiến trình.
+**Answer:** The second write replaces the first, losing A's addition even though the final JSON remains valid. This is a **lost update** from an unsynchronized read–modify–write sequence. Temp-file replacement alone does not solve concurrent races; locks, optimistic versioning, transactional DBs, or enforcing single-process execution are needed.
 
-**Bài 3.** Vì sao không nên chỉ dùng một test duy nhất: thêm chủ đề rồi xem nó có xuất hiện hay không?
+**Exercise 3.** Why is a single test—adding a topic and checking it appears—insufficient?
 
-**Đáp án:** Không bao phủ tên rỗng, trùng, dữ liệu hỏng, khởi động lại, trạng thái hoàn thành, tổng hợp rỗng và lỗi I/O. Một test “luồng vui vẻ” chưa chứng minh các bất biến và cách xử lý lỗi.
+**Answer:** It misses blank names, duplicates, corrupted files, app restarts, completion state, empty summaries, and I/O errors. One "happy path" test does not prove invariants or error handling.
 
-**Bài 4.** Nếu tất cả test đều qua nhưng README hướng dẫn tham số sai so với giao diện CLI hiện tại, có thể bàn giao chưa?
+**Exercise 4.** If all tests pass yet `README.md` documents outdated CLI flags, is the project ready for handoff?
 
-**Đáp án:** Chưa đạt định nghĩa hoàn thành đã đặt ra. Người mới không chạy được theo hướng dẫn, cần cập nhật README và kiểm tra lại các lệnh thực tế.
+**Answer:** No, it misses the Definition of Done. New users cannot run it from the guide; update the README and re-verify actual commands.
 
-**Bài 5.** Người dùng yêu cầu đồng bộ tiến độ giữa hai thiết bị. Có nên chỉ thêm một hàm gửi tệp qua HTTP rồi gọi dự án hoàn thiện không?
+**Exercise 5.** A user requests syncing progress across two devices. Should we just add an HTTP upload function and call the project complete?
 
-**Đáp án:** Không. Cần thiết kế định danh người dùng, xác thực, kết nối bảo mật, đồng bộ phiên bản, xung đột cập nhật, lưu trữ phía máy chủ, quyền riêng tư, retry, dữ liệu thiếu và kiểm thử tích hợp. Đây là thay đổi phạm vi với rủi ro mới.
+**Answer:** No. That requires user identity, authentication, secure transport, version sync, conflict resolution, server storage, privacy controls, retries, offline/missing data handling, and integration tests. It is a scope expansion with new risks.
 
-**Bài 6.** Tạo tag v0.1.0 tự chứng minh phiên bản đã vượt mọi kiểm thử không?
+**Exercise 6.** Does creating tag `v0.1.0` automatically prove the release passed all tests?
 
-**Đáp án:** Không. Tag chỉ đánh dấu một trạng thái lịch sử. Bằng chứng kiểm thử cần được chạy, lưu hoặc báo cáo riêng; việc tạo tag nên diễn ra sau các kiểm tra và quyết định chấp nhận phù hợp.
+**Answer:** No. A tag only marks a commit in history. Verification evidence must be executed, recorded, or reported separately; tagging should follow checks and release approval.
 
-**Bài 7.** Vì sao nên tách add_topic khỏi thao tác đọc/ghi tệp?
+**Exercise 7.** Why separate `add_topic` from file read/write operations?
 
-**Đáp án:** Hàm nghiệp vụ trở nên dễ hiểu và kiểm thử với dữ liệu trong bộ nhớ; có thể đổi từ JSON sang cơ sở dữ liệu mà không cần đổi toàn bộ logic, miễn hợp đồng dữ liệu được giữ phù hợp.
+**Answer:** Business logic stays clear and testable in memory; storage can migrate from JSON to a database without rewriting core logic, provided the data contract holds.
 
-**Bài 8.** Nếu đánh giá rủi ro R02 là mức 6 và đã ghi “chỉ một tiến trình”, liệu rủi ro còn lại bằng 0?
+**Exercise 8.** If risk R02 is scored 6 and the README says "single process only", does residual risk drop to 0?
 
-**Đáp án:** Không. Viết giới hạn trong README giúp người dùng biết cách dùng dự kiến nhưng không kỹ thuật ngăn họ chạy đồng thời. Cần kiểm soát kỹ thuật nếu triển khai nơi người dùng có thể truy cập cùng lúc.
+**Answer:** No. Documenting limits informs users of intended usage, yet does not technically block concurrent runs. Enforce technical controls if deployed where concurrent access is possible.
 
-## 14. Bài thực hành cuối: tự hoàn thiện và đánh giá chéo
+## 14. Final Practice: Self-Completion and Peer Review
 
-Người học có thể thực hiện bài theo ba vòng nhỏ.
+Learners can complete this project in three short passes.
 
-**Vòng 1 – Có chức năng:** chuẩn bị progress.py, chạy thử bốn lệnh, xác nhận cấu trúc JSON và điều kiện biên.
+**Pass 1 – Functional:** implement `progress.py`, run all four commands, verify JSON structure and edge cases.
 
-**Vòng 2 – Có bằng chứng:** viết tests/test_progress.py, chạy kiểm thử, sửa lỗi phát hiện, ghi các bước chạy trong README và commit phần mã với mô tả rõ ràng.
+**Pass 2 – Evidenced:** write `tests/test_progress.py`, run tests, fix discovered bugs, document steps in `README.md`, and commit cleanly with descriptive messages.
 
-**Vòng 3 – Có thể bàn giao:** viết changelog, lập bảng rủi ro, thực hiện checklist phát hành, gắn phiên bản và nhờ một người khác đọc README để chạy lại mà không cần giải thích miệng.
+**Pass 3 – Handoff-ready:** write `CHANGELOG.md`, compile `RISK_REGISTER.md`, walk through the release checklist, tag the version, and have a peer run everything solely from `README.md` without verbal coaching.
 
-Khi đánh giá chéo, người xem xét nên hỏi: “Tôi có biết phải chạy lệnh nào không?”, “Dữ liệu được lưu và bảo vệ ra sao?”, “Nếu nhập sai hoặc tệp hỏng, chương trình xử lý thế nào?”, “Test nào chứng minh yêu cầu chính?”, “Giới hạn nào còn tồn tại?” và “Tôi biết chính xác phiên bản đang kiểm tra là bản nào không?”.
+During peer review, ask: "Do I know which commands to run?", "How is data stored and protected?", "What happens on bad input or corrupted files?", "Which tests verify core requirements?", "What limits remain?", and "Do I know the exact version being tested?".
 
-### Rubric tham khảo
+### Reference Rubric
 
-| Tiêu chí | Trọng số | Minh chứng cần xem |
+| Criterion | Weight | Evidence to Inspect |
 | --- | ---: | --- |
-| Đáp ứng yêu cầu và xử lý lỗi | 30% | Chạy bốn lệnh, kiểm tra bất biến và đầu vào biên. |
-| Kiểm thử có ý nghĩa | 25% | Test tự động cho logic, persistence và kịch bản CLI; kết quả chạy. |
-| Quản lý phiên bản | 15% | Commit rõ, diff sạch, tag khớp bản bàn giao. |
-| Tài liệu sử dụng và thiết kế | 15% | README chạy được, giới hạn rõ, changelog có nội dung. |
-| Đánh giá rủi ro | 15% | Bảng rủi ro cụ thể, ưu tiên, bằng chứng và rủi ro còn lại. |
+| Requirements & error handling | 30% | Running four commands, invariants, boundary inputs. |
+| Meaningful tests | 25% | Automated tests for logic, persistence, and CLI; actual test run output. |
+| Version control | 15% | Clear commits, clean diffs, tag matching handoff state. |
+| Usage & design docs | 15% | Runnable README, explicit limits, substantive changelog. |
+| Risk assessment | 15% | Concrete risk table, priorities, evidence, and residual risks. |
 
-Rubric là gợi ý chấm bài thực hành, có thể điều chỉnh theo mục tiêu lớp học. Không nên chấm chỉ dựa trên số commit hoặc số test mà bỏ qua tính đúng và khả năng giải thích.
+This rubric is a suggested guide adaptable to course goals. Never grade solely on commit count or test count while ignoring correctness and clarity of explanation.
 
-## 15. Checklist cá nhân trước khi nộp dự án
+## 15. Personal Pre-Submission Checklist
 
-- [ ] Tôi giải thích được mục đích, dữ liệu đầu vào, đầu ra và giới hạn của dự án.
-- [ ] Tôi chỉ ra được cấu trúc dữ liệu chính, bất biến và chi phí thuật toán cơ bản.
-- [ ] Tôi có thể chạy các thao tác thường gặp và trường hợp lỗi mà không làm hỏng dữ liệu thật.
-- [ ] Tôi đã chạy lại kiểm thử, ghi kết quả thực tế và sửa các lỗi cản trở bàn giao.
-- [ ] Tôi kiểm tra README trên cách cài đặt, phiên bản Python và lệnh thực tế.
-- [ ] Tôi đã xem diff Git và không đưa dữ liệu người dùng hoặc tệp thừa vào commit.
-- [ ] Các thay đổi quan trọng có commit và bản phát hành có tag xác định.
-- [ ] Changelog phản ánh đúng những gì phiên bản thực sự hỗ trợ.
-- [ ] Rủi ro còn lại được mô tả trung thực, có người chịu trách nhiệm và hành động phù hợp.
-- [ ] Tôi có thể chỉ cho người khác cách kiểm tra và báo lỗi của phiên bản này.
-- [ ] Tôi phân biệt rõ tính năng đã kiểm chứng, giới hạn đã biết và dự định phát triển tương lai.
+- [ ] I can explain the project's purpose, inputs, outputs, and limits.
+- [ ] I can identify core data structures, invariants, and basic algorithmic costs.
+- [ ] I can run normal workflows and error cases without damaging real data.
+- [ ] I re-ran tests, recorded actual results, and fixed release-blocking bugs.
+- [ ] I verified `README.md` setup steps, Python version, and exact commands.
+- [ ] I reviewed `git diff` and kept user data and stray files out of commits.
+- [ ] Significant changes are committed and the release carries a specific tag.
+- [ ] `CHANGELOG.md` accurately reflects what the release supports.
+- [ ] Residual risks are stated candidly with owners and appropriate actions.
+- [ ] I can show others how to verify this release and report issues.
+- [ ] I clearly distinguish verified features, known limits, and future plans.
 
-**Ghi nhớ:** Hoàn thiện một dự án khoa học máy tính không dừng ở việc chương trình tạo đúng đầu ra. **Quản lý phiên bản** giúp biết thay đổi nào đã xảy ra; **kiểm thử** cung cấp bằng chứng cho hành vi đã kiểm tra; **tài liệu** giúp người khác sử dụng và bảo trì; **đánh giá rủi ro** giúp lựa chọn phạm vi và bảo vệ người dùng có trách nhiệm. Kết hợp cả bốn, một dự án nhỏ trở thành một sản phẩm có thể kiểm chứng và bàn giao.
+**Remember:** Completing a computer science project does not stop when the program produces the right output. **Version control** tracks what changed; **testing** provides evidence for verified behavior; **documentation** enables others to use and maintain it; **risk assessment** keeps scope realistic and protects users responsibly. Together, these four turn a small exercise into a verifiable, handoff-ready software product.

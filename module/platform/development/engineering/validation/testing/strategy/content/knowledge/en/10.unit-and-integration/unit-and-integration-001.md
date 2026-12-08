@@ -1,113 +1,113 @@
-# Xác định đơn vị hành vi và ranh giới cần cô lập
+# Defining Units of Behavior and Isolation Boundaries
 
-Thiết kế kiểm thử đơn vị và kiểm thử tích hợp bắt đầu từ một quyết định quan trọng: nhóm muốn xác minh hành vi nào, và cần kiểm soát những thành phần nào để có thể đưa ra kết luận đáng tin cậy? Nếu chọn đơn vị quá nhỏ, kiểm thử dễ gắn chặt với chi tiết triển khai và phải sửa liên tục khi mã được tái cấu trúc. Nếu chọn phạm vi quá rộng, kiểm thử trở nên chậm, phụ thuộc môi trường và khó xác định nguyên nhân khi thất bại.
+Designing unit tests and integration tests starts with an important decision: which behavior does the team want to verify, and which components must be controlled to reach a reliable conclusion? If the chosen unit is too small, tests easily become tightly coupled to implementation details and have to be modified repeatedly when the code is refactored. If the chosen scope is too broad, tests become slow, environment-dependent, and hard to diagnose when they fail.
 
-Mục tiêu là chọn một **đơn vị hành vi có ý nghĩa** và xác định đúng **ranh giới cô lập** quanh nó. Kiểm thử đơn vị tập trung vào hành vi mà một đơn vị chịu trách nhiệm. Kiểm thử tích hợp xác minh các thành phần phối hợp đúng tại những ranh giới có thể phát sinh lỗi như cơ sở dữ liệu, hàng đợi, API hoặc bộ chuyển đổi. Hai loại kiểm thử bổ sung bằng chứng cho nhau trong chiến lược kiểm thử.
+The goal is to choose a **meaningful unit of behavior** and define the right **isolation boundary** around it. Unit tests focus on the behavior that a unit is responsible for. Integration tests verify that components collaborate properly at boundaries where failures can occur, such as databases, queues, APIs, or adapters. The two types of tests complement each other with evidence in the testing strategy.
 
-## 1. Đơn vị kiểm thử là đơn vị hành vi cần xác minh
+## 1. A Test Unit Is the Unit of Behavior to Verify
 
-Trong kiểm thử đơn vị, “đơn vị” không nhất thiết luôn là một phương thức hoặc một lớp. Nó là phạm vi nhỏ nhất có ý nghĩa đối với câu hỏi kiểm thử đang đặt ra. Tùy thiết kế phần mềm, đơn vị đó có thể là:
+In unit testing, a "unit" does not always have to be a method or a class. It is the smallest meaningful scope for the testing question being asked. Depending on the software design, that unit can be:
 
-- Một hàm thuần thực hiện phép tính hoặc chuyển đổi dữ liệu.
-- Một đối tượng miền (domain object) duy trì quy tắc và bất biến.
-- Một lớp dịch vụ điều phối một hành vi qua các cộng tác viên.
-- Một mô-đun nhỏ cung cấp một giao diện có trách nhiệm rõ ràng.
+- A pure function performing a calculation or data transformation.
+- A domain object maintaining rules and invariants.
+- A service class orchestrating a behavior through collaborators.
+- A small module providing an interface with clear responsibilities.
 
-Điều quan trọng là kiểm thử phải có thể mô tả được hành vi quan sát được: điều kiện ban đầu, hành động, kết quả mong đợi và những tác động có liên quan. Ví dụ, thay vì kiểm tra riêng phương thức `calculateDiscount()` đã được gọi bao nhiêu lần, nhóm có thể xác minh rằng đơn hàng đủ điều kiện được giảm đúng số tiền và đơn hàng không đủ điều kiện giữ nguyên tổng tiền.
+What matters is that the test can describe observable behavior: initial conditions, action, expected outcome, and relevant side effects. For example, instead of separately checking how many times the `calculateDiscount()` method was called, the team can verify that an eligible order receives the correct discount amount and an ineligible order keeps its original total.
 
-Một phương thức có thể chứa nhiều nhánh nghiệp vụ, trong khi một hành vi có thể đi qua nhiều phương thức. Vì vậy, lấy số lượng phương thức làm thước đo đơn vị kiểm thử thường dẫn đến cách chia phạm vi thiếu ý nghĩa.
+One method may contain multiple business branches, while one behavior may span multiple methods. Therefore, using the number of methods as the measure of a test unit often leads to an arbitrary, meaningless division of scope.
 
-### Bắt đầu từ trách nhiệm và hành vi
+### Start from Responsibility and Behavior
 
-Để chọn đơn vị, hãy xem xét:
+To choose a unit, consider:
 
-1. **Trách nhiệm:** thành phần nào chịu trách nhiệm cho quy tắc hoặc quyết định đang kiểm tra?
-2. **Đầu vào và trạng thái:** điều kiện ban đầu nào ảnh hưởng đến hành vi?
-3. **Kết quả quan sát được:** đầu ra, trạng thái mới hoặc tác động nào chứng minh hành vi đúng?
-4. **Phụ thuộc:** thành phần đó cần cộng tác với những đối tượng hoặc hệ thống nào?
-5. **Phạm vi lỗi:** nếu kiểm thử thất bại, có thể xác định tương đối rõ lỗi thuộc về logic đang kiểm tra hay phụ thuộc bên ngoài không?
+1. **Responsibility:** which component is responsible for the rule or decision being tested?
+2. **Inputs and state:** which initial conditions affect the behavior?
+3. **Observable outcome:** which output, new state, or side effect proves the behavior is correct?
+4. **Dependencies:** which objects or systems does that component need to collaborate with?
+5. **Failure scope:** if the test fails, can the team determine relatively clearly whether the defect belongs to the logic under test or an external dependency?
 
-Ví dụ, quy tắc áp dụng mã giảm giá có thể thuộc về `DiscountPolicy`. Đơn vị hành vi cần xác minh là quyết định giảm giá dựa trên hạn sử dụng, giá trị đơn hàng và nhóm khách hàng. Có thể kiểm tra quy tắc này trực tiếp bằng dữ liệu đầu vào và kết quả mong đợi, không cần dựng toàn bộ hệ thống đặt hàng.
+For example, the rule for applying a discount code may belong to `DiscountPolicy`. The unit of behavior to verify is the discount decision based on expiration date, order value, and customer tier. This rule can be tested directly with input data and expected results, without standing up the entire ordering system.
 
-## 2. Phân biệt kiểm thử đơn vị với kiểm thử tích hợp
+## 2. Distinguishing Unit Testing from Integration Testing
 
-Kiểm thử đơn vị và tích hợp khác nhau chủ yếu ở phạm vi và mục tiêu bằng chứng.
+Unit testing and integration testing differ primarily in scope and evidence goals.
 
-| Tiêu chí | Kiểm thử đơn vị | Kiểm thử tích hợp |
+| Criterion | Unit Testing | Integration Testing |
 | --- | --- | --- |
-| Phạm vi | Một đơn vị hành vi hoặc một nhóm nhỏ có ranh giới rõ | Hai hay nhiều thành phần phối hợp qua giao diện hoặc hạ tầng |
-| Mục tiêu | Xác minh logic và trách nhiệm của đơn vị | Xác minh tương tác, ánh xạ dữ liệu, giao thức và ngữ nghĩa giữa các thành phần |
-| Phụ thuộc | Thường được kiểm soát hoặc thay thế khi cần cô lập | Thường dùng ít nhất một phụ thuộc thật tại ranh giới đang xác minh |
-| Tốc độ và độ ổn định | Thường nhanh và ít phụ thuộc môi trường | Thường chậm hơn và phụ thuộc cấu hình, hạ tầng hoặc dịch vụ |
-| Lỗi thường phát hiện | Sai quy tắc nghiệp vụ, xử lý biên, chuyển trạng thái sai | Sai schema, mapping, transaction, truy vấn, thứ tự hoặc xử lý lỗi giữa các thành phần |
-| Câu hỏi kết luận | Đơn vị có thực hiện đúng trách nhiệm không? | Các thành phần có phối hợp đúng trong điều kiện đã kiểm tra không? |
+| Scope | A unit of behavior or a small group with clear boundaries | Two or more components collaborating across an interface or infrastructure |
+| Goal | Verify the logic and responsibility of the unit | Verify interaction, data mapping, protocol, and semantics between components |
+| Dependencies | Usually controlled or replaced when isolation is needed | Usually uses at least one real dependency at the boundary being verified |
+| Speed and stability | Usually fast with minimal environment dependency | Usually slower and dependent on configuration, infrastructure, or services |
+| Typical defects found | Incorrect business rules, boundary handling, wrong state transitions | Schema, mapping, transaction, query, ordering, or error-handling defects between components |
+| Concluding question | Does the unit fulfill its responsibility correctly? | Do the components collaborate properly under the tested conditions? |
 
-Một kiểm thử gọi HTTP API tự động không tự động là kiểm thử đơn vị. Nếu nó khởi động ứng dụng và xác minh dữ liệu được ghi vào cơ sở dữ liệu thật, đó thường là kiểm thử tích hợp hoặc kiểm thử dịch vụ. Tên gọi nên phản ánh phạm vi thực tế, không chỉ cách kiểm thử được chạy tự động.
+A test that makes an automated HTTP API call is not automatically a unit test. If it boots the application and verifies that data is written to a real database, it is usually an integration test or a service test. The naming should reflect the actual scope, not merely how the test is automated.
 
-Kiểm thử đơn vị có thể dùng nhiều đối tượng thật trong bộ nhớ nếu chúng nhẹ, xác định và không tạo phụ thuộc ngoài ý muốn. Ngược lại, kiểm thử tích hợp có thể dùng một số dịch vụ giả lập, nhưng cần xác định rõ ranh giới nào đang được xác minh bằng thành phần thật.
+Unit tests can use multiple real in-memory objects if they are lightweight, deterministic, and do not introduce unintended dependencies. Conversely, integration tests can use some simulated services, provided the team clearly identifies which boundary is being verified with real components.
 
-## 3. Xác định ranh giới cần cô lập
+## 3. Identifying Isolation Boundaries
 
-Ranh giới cô lập là điểm mà nhóm kiểm soát cách đơn vị kiểm thử tương tác với cộng tác viên. Mục đích là làm cho kiểm thử tập trung vào hành vi mục tiêu, có kết quả lặp lại và không bị ảnh hưởng bởi những yếu tố không liên quan.
+An isolation boundary is the point where the team controls how the unit under test interacts with its collaborators. The purpose is to keep the test focused on the target behavior, produce repeatable results, and avoid interference from unrelated factors.
 
-Ranh giới thường xuất hiện ở:
+Boundaries commonly appear at:
 
-- **Giao tiếp với hệ thống bên ngoài:** HTTP API, dịch vụ thanh toán, định danh, vận chuyển hoặc thông báo.
-- **Lưu trữ:** cơ sở dữ liệu, cache, tệp hoặc kho đối tượng.
-- **Giao tiếp bất đồng bộ:** hàng đợi, broker, event bus và consumer/producer.
-- **Nguồn biến động:** đồng hồ hệ thống, số ngẫu nhiên, sinh ID hoặc cấu hình môi trường.
-- **Tác động ngoài tiến trình:** gửi email, ghi tệp, gọi thiết bị hoặc thay đổi tài nguyên dùng chung.
+- **External system communication:** HTTP APIs, payment services, identity providers, shipping, or notifications.
+- **Storage:** databases, caches, files, or object stores.
+- **Asynchronous messaging:** queues, brokers, event buses, and consumers/producers.
+- **Sources of nondeterminism:** system clocks, random numbers, ID generation, or environment configuration.
+- **Out-of-process side effects:** sending emails, writing files, calling hardware devices, or mutating shared resources.
 
-Không phải mọi cộng tác viên đều cần được thay thế. Một đối tượng giá trị (value object), phép tính thuần hoặc quy tắc miền đơn giản thường nên được dùng trực tiếp vì nó là một phần của hành vi cần xác minh. Cô lập quá mức có thể khiến kiểm thử chỉ xác minh các mock được cấu hình theo giả định của chính người viết.
+Not every collaborator needs to be replaced. A value object, pure calculation, or simple domain rule should usually be used directly because it is part of the behavior being verified. Over-isolating can cause tests to verify only mocks configured according to the author's own assumptions.
 
-### Cô lập điều gì và giữ điều gì thật?
+### What to Isolate and What to Keep Real?
 
-Trước khi thay thế một phụ thuộc, hãy tự hỏi:
+Before replacing a dependency, ask yourself:
 
-- Phụ thuộc này có nằm trong hành vi mà kiểm thử cần đưa ra kết luận không?
-- Nó có tạo ra tác động ngoài tiến trình, chậm, không ổn định hoặc khó thiết lập không?
-- Có thể dùng một đối tượng thật nhẹ và xác định mà không làm kiểm thử phụ thuộc môi trường không?
-- Nếu thay bằng test double, kiểm thử còn xác minh được điều gì và điều gì bị bỏ qua?
+- Is this dependency part of the behavior that the test needs to draw conclusions about?
+- Does it produce out-of-process side effects, or is it slow, unstable, or hard to set up?
+- Can a lightweight, deterministic real object be used without making the test environment-dependent?
+- If replaced with a test double, what does the test still verify and what is left unverified?
 
-Ví dụ, khi kiểm tra quy tắc giảm giá, `Money`, `OrderLine` và `DiscountPolicy` có thể là đối tượng thật. Nếu `CheckoutService` gọi `PaymentGateway` bên ngoài, gateway có thể được thay bằng một test double để mô phỏng thành công, từ chối hoặc timeout. Kiểm thử này xác minh cách dịch vụ điều phối và phản ứng, không xác minh API của nhà cung cấp.
+For example, when testing discount rules, `Money`, `OrderLine`, and `DiscountPolicy` can be real objects. If `CheckoutService` calls an external `PaymentGateway`, the gateway can be replaced with a test double to simulate success, decline, or timeout. This test verifies how the service orchestrates and reacts, not the provider's API.
 
-## 4. Các loại test double và cách sử dụng
+## 4. Types of Test Doubles and How to Use Them
 
-Test double là đối tượng thay thế được dùng trong kiểm thử để kiểm soát hoặc quan sát tương tác với cộng tác viên. Các loại phổ biến có mục đích khác nhau:
+A test double is a substitute object used in testing to control or observe interactions with a collaborator. Common types serve different purposes:
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 | --- | --- | --- |
-| Dummy | Được truyền vào để đáp ứng chữ ký nhưng không được sử dụng trong hành vi kiểm thử | Đối tượng tham số không cần thiết cho trường hợp đang kiểm tra |
-| Stub | Trả về dữ liệu hoặc kết quả định trước | Kho đơn hàng trả về một đơn đã biết khi được truy vấn |
-| Fake | Có triển khai hoạt động đơn giản nhưng không dùng công nghệ production | Repository lưu dữ liệu trong bộ nhớ để kiểm tra logic ứng dụng |
-| Spy | Ghi nhận cách nó được gọi để kiểm tra tương tác | Ghi lại sự kiện đã phát hoặc thông báo đã gửi |
-| Mock | Có kỳ vọng về tương tác và xác minh lời gọi hoặc đối số | Xác minh gateway nhận đúng số tiền và mã đơn |
+| Dummy | Passed in to satisfy a signature but not used in the tested behavior | A parameter object unnecessary for the case under test |
+| Stub | Returns predefined data or results | An order repository returning a known order when queried |
+| Fake | Has a simple working implementation but does not use production technology | An in-memory repository used to test application logic |
+| Spy | Records how it was called so interactions can be inspected | Recording emitted events or sent notifications |
+| Mock | Has interaction expectations and verifies calls or arguments | Verifying the gateway receives the exact amount and order ID |
 
-Trong thực tế, thư viện có thể dùng chung một đối tượng cho nhiều vai trò. Điều quan trọng là hiểu mục tiêu của nó. Stub cung cấp phản hồi; mock kiểm tra tương tác; fake mô phỏng một phần hành vi. Không nên gọi mọi đối tượng thay thế là mock.
+In practice, a library may use a single object for multiple roles. What matters is understanding its purpose. A stub supplies responses; a mock checks interactions; a fake simulates part of a behavior. Not every substitute object should be called a mock.
 
-### Khi nào nên dùng stub hoặc fake?
+### When to Use a Stub or Fake?
 
-Dùng stub khi đơn vị cần một phản hồi cụ thể để đi qua một nhánh hành vi. Ví dụ, `PaymentGateway` trả về `DECLINED` để xác minh dịch vụ đánh dấu thanh toán thất bại và không xác nhận đơn hàng.
+Use a stub when the unit needs a specific response to exercise a behavioral branch. For example, `PaymentGateway` returns `DECLINED` to verify that the service marks the payment as failed and does not confirm the order.
 
-Dùng fake khi cần một triển khai nhẹ có hành vi hữu ích. Ví dụ, `InMemoryOrderRepository` có thể lưu đơn trong bộ nhớ để kiểm tra một dịch vụ ứng dụng thực hiện thêm, tìm và cập nhật đơn hàng. Fake giúp kiểm thử nhanh nhưng không xác minh truy vấn SQL, transaction hoặc ràng buộc của cơ sở dữ liệu thật.
+Use a fake when you need a lightweight implementation with useful behavior. For example, `InMemoryOrderRepository` can store orders in memory to test an application service that adds, finds, and updates orders. A fake keeps tests fast, though it does not verify SQL queries, transactions, or real database constraints.
 
-### Khi nào nên dùng mock hoặc spy?
+### When to Use a Mock or Spy?
 
-Dùng mock khi tương tác là một phần của hợp đồng hành vi cần xác minh. Ví dụ, khi thanh toán thất bại, dịch vụ không được phát sự kiện `OrderPaid`. Khi thanh toán thành công, dịch vụ phải gửi đúng mã đơn và số tiền đến gateway.
+Use a mock when the interaction is part of the behavioral contract to verify. For example, when payment fails, the service must not publish an `OrderPaid` event. When payment succeeds, the service must send the exact order ID and amount to the gateway.
 
-Spy hữu ích khi cần quan sát tác động nhưng vẫn muốn giữ phần lớn hành vi của đối tượng thật. Tuy nhiên, xác minh quá nhiều lời gọi nội bộ hoặc thứ tự gọi không có ý nghĩa nghiệp vụ sẽ làm kiểm thử gắn chặt với cấu trúc triển khai.
+A spy is useful when you need to observe side effects while keeping most of the real object's behavior. However, verifying too many internal calls or call orders without business meaning couples tests tightly to the implementation structure.
 
-### Tránh mock mọi thứ
+### Avoid Mocking Everything
 
-Nếu mọi đối tượng đều được thay bằng mock, kiểm thử có thể chạy rất nhanh nhưng không chứng minh các đối tượng thật phối hợp đúng. Mock thường phản ánh kỳ vọng mà người viết đã tự đặt ra; khi hợp đồng thực tế thay đổi, mock vẫn có thể tiếp tục trả lời theo giả định cũ.
+If every object is replaced with a mock, tests may run very fast without proving that the real objects work together properly. Mocks often reflect expectations set by the author; when the real contract changes, mocks can continue responding according to outdated assumptions.
 
-Ưu tiên dùng đối tượng miền thật và các thành phần nhẹ. Chỉ thay thế phụ thuộc khi việc cô lập mang lại lợi ích rõ ràng, chẳng hạn kiểm soát lỗi, thời gian, dữ liệu hoặc tác động ngoài hệ thống.
+Prefer real domain objects and lightweight components. Only replace dependencies when isolation provides clear value, such as controlling errors, time, data, or external system side effects.
 
-## 5. Ví dụ: kiểm tra hành vi của dịch vụ thanh toán
+## 5. Example: Testing Payment Service Behavior
 
-Giả sử `CheckoutService` chịu trách nhiệm điều phối thanh toán. Nó sử dụng `OrderRepository` để đọc và cập nhật đơn hàng, `PaymentGateway` để tạo giao dịch và `EventPublisher` để phát sự kiện sau khi thanh toán thành công.
+Suppose `CheckoutService` is responsible for orchestrating payment. It uses `OrderRepository` to read and update orders, `PaymentGateway` to create transactions, and `EventPublisher` to emit events after a successful payment.
 
-Ta muốn xác minh hành vi: khi gateway xác nhận thanh toán, đơn hàng chuyển sang trạng thái `PAID` và sự kiện `OrderPaid` được phát với đúng mã đơn.
+We want to verify the behavior: when the gateway confirms payment, the order transitions to `PAID` and an `OrderPaid` event is published with the right order ID.
 
 ```java
 public class CheckoutService {
@@ -139,7 +139,7 @@ public class CheckoutService {
 }
 ```
 
-Ở kiểm thử đơn vị, có thể dùng một đơn hàng thật trong bộ nhớ, stub cho gateway và spy hoặc mock cho repository cùng publisher. Kiểm thử cần tập trung vào kết quả nghiệp vụ và tương tác có ý nghĩa:
+In a unit test, you can use a real in-memory order, a stub for the gateway, and a spy or mock for the repository and publisher. The test should focus on business outcomes and meaningful interactions:
 
 ```java
 @Test
@@ -161,148 +161,148 @@ void approvedPaymentMarksOrderPaidAndPublishesEvent() {
 }
 ```
 
-Đây là mã minh họa; cách khởi tạo tiền, repository và publisher cần phù hợp với mô hình của ứng dụng thực tế. Kiểm thử xác minh trạng thái đơn và sự kiện đã ghi nhận. Một kiểm thử khác nên xác minh khi gateway từ chối thanh toán thì đơn không chuyển sang `PAID` và không phát sự kiện thành công.
+This is illustrative code; how money, repositories, and publishers are constructed should match the actual application model. The test verifies the order status and recorded events. Another test should verify that when the gateway declines payment, the order does not transition to `PAID` and no success event is published.
 
-Kiểm thử trên chưa chứng minh dữ liệu được ghi bền trong cơ sở dữ liệu thật, transaction hoạt động đúng hoặc thông điệp được broker phân phối. Những câu hỏi đó thuộc phạm vi kiểm thử tích hợp.
+The test above does not yet prove that data is durably persisted in a real database, that transactions behave properly, or that messages are delivered by a broker. Those questions belong to integration testing.
 
-## 6. Khi nào cần giữ phụ thuộc thật?
+## 6. When Should Real Dependencies Be Kept?
 
-Giữ phụ thuộc thật khi chính hành vi của nó là một phần quan trọng trong bằng chứng cần thu thập và có thể thiết lập nó một cách ổn định.
+Keep a real dependency when its own behavior is an important part of the evidence to collect and it can be set up reliably.
 
-Ví dụ:
+For example:
 
-- Dùng cơ sở dữ liệu thật trong kiểm thử repository để xác minh SQL, mapping, constraint, transaction và migration.
-- Dùng broker thật trong kiểm thử producer/consumer để xác minh cấu hình, serialization, acknowledgement và xử lý thông điệp trùng nếu đây là rủi ro cần kiểm tra.
-- Dùng HTTP server cục bộ hoặc dịch vụ sandbox trong kiểm thử adapter để xác minh giao thức, header, timeout, parsing và ánh xạ lỗi.
-- Dùng đồng hồ giả hoặc đồng hồ có thể điều khiển trong kiểm thử logic thời gian để kiểm tra hết hạn, lịch và thời điểm chuyển trạng thái.
+- Use a real database in repository tests to verify SQL, mappings, constraints, transactions, and migrations.
+- Use a real broker in producer/consumer tests to verify configuration, serialization, acknowledgements, and duplicate message handling if that is a risk to test.
+- Use a local HTTP server or sandbox service in adapter tests to verify protocol, headers, timeouts, parsing, and error mapping.
+- Use a fake or controllable clock in time-based logic tests to check expirations, schedules, and state transition timestamps.
 
-Không nhất thiết phải kết nối tới production hoặc hệ thống bên ngoài thật. Có thể dùng container, dịch vụ thử nghiệm, server cục bộ hoặc sandbox. Điều cần thiết là thành phần thật nằm ở đúng ranh giới đang được xác minh.
+It is not necessary to connect to production or real external systems. You can use containers, test services, local servers, or sandboxes. What is essential is that the real component sits at the exact boundary being verified.
 
-## 7. Thiết kế kiểm thử tích hợp theo ranh giới
+## 7. Designing Integration Tests by Boundary
 
-Kiểm thử tích hợp nên nhắm đến nơi có nguy cơ không tương thích hoặc có ngữ nghĩa mà test double không thể xác minh.
+Integration tests should target places where incompatibility risks exist or where semantics cannot be verified by test doubles.
 
-### Tích hợp với cơ sở dữ liệu
+### Database Integration
 
-Kiểm tra repository hoặc adapter với loại cơ sở dữ liệu thực tế trong môi trường thử nghiệm. Các trường hợp có thể gồm:
+Test repositories or adapters against the actual database engine in a test environment. Cases may include:
 
-- Lưu và đọc lại dữ liệu với kiểu, định dạng và giá trị null đúng.
-- Ràng buộc duy nhất, khóa ngoại, constraint và quy tắc xóa/cập nhật.
-- Transaction commit hoặc rollback khi một bước thất bại.
-- Truy vấn, sắp xếp, phân trang và xử lý dữ liệu biên.
-- Migration từ phiên bản schema trước và khả năng tương thích khi triển khai.
+- Saving and reading back data with accurate types, formats, and null values.
+- Unique constraints, foreign keys, check constraints, and delete/update rules.
+- Transaction commit or rollback when a step fails.
+- Queries, sorting, pagination, and boundary data handling.
+- Migrations from previous schema versions and deployment compatibility.
 
-Một fake repository trong bộ nhớ không thể chứng minh SQL hoặc transaction trên cơ sở dữ liệu production hoạt động đúng. Ngược lại, không cần dùng cơ sở dữ liệu thật cho mọi kiểm thử logic ứng dụng; hãy chọn đúng câu hỏi cần xác minh.
+An in-memory fake repository cannot prove that SQL or transactions work properly on a production database. Conversely, you do not need a real database for every application logic test; choose the right question to verify.
 
-### Tích hợp qua HTTP hoặc API
+### HTTP or API Integration
 
-Kiểm thử adapter với server cục bộ hoặc sandbox có thể xác minh:
+Testing adapters against a local server or sandbox can verify:
 
-- Phương thức, đường dẫn, header và nội dung yêu cầu.
-- Serialization, encoding, đơn vị và định dạng dữ liệu.
-- Cách phân tích phản hồi thành công và lỗi.
-- Timeout, kết nối bị ngắt, retry và xử lý phản hồi không hợp lệ.
-- Tương thích phiên bản và hợp đồng giao tiếp.
+- Request method, path, headers, and body.
+- Serialization, encoding, units, and data formats.
+- How success and error responses are parsed.
+- Timeouts, dropped connections, retries, and invalid response handling.
+- Version compatibility and communication contracts.
 
-Mock HTTP client có thể giúp kiểm tra cách ứng dụng phản ứng với phản hồi cụ thể. Nhưng cần thêm kiểm thử hợp đồng hoặc tích hợp để phát hiện sai khác giữa client và provider.
+Mocking an HTTP client can help test how the application reacts to specific responses. However, contract or integration tests are still needed to detect mismatches between client and provider.
 
-### Tích hợp với hàng đợi và sự kiện
+### Queue and Event Integration
 
-Kiểm tra producer và consumer với broker hoặc môi trường tích hợp để xác minh:
+Test producers and consumers against a broker or integration environment to verify:
 
-- Tên topic/queue, schema và phiên bản thông điệp.
-- Serialization/deserialization và metadata.
-- Acknowledgement, retry, dead-letter queue và xử lý lỗi.
-- Thông điệp trùng lặp, sai thứ tự hoặc đến muộn.
-- Tính lặp an toàn và cập nhật trạng thái khi consumer xử lý lại.
+- Topic/queue names, schemas, and message versions.
+- Serialization/deserialization and metadata.
+- Acknowledgements, retries, dead-letter queues, and error handling.
+- Duplicate, out-of-order, or late-arriving messages.
+- Idempotency and state updates when a consumer reprocesses a message.
 
-Một kiểm thử gọi trực tiếp hàm xử lý thông điệp không xác minh broker phân phối hoặc lưu bền thông điệp đúng cấu hình. Cần chọn kiểm thử tích hợp cho những đặc tính phụ thuộc vào broker.
+A test that invokes a message handler function directly does not verify that the broker delivers or durably stores messages under the real configuration. Integration tests must be chosen for broker-dependent properties.
 
-## 8. Chọn ranh giới theo rủi ro và chi phí
+## 8. Choosing Boundaries by Risk and Cost
 
-Không có quy tắc rằng mọi phụ thuộc đều phải mock hoặc mọi phụ thuộc đều phải thật. Quyết định cần cân bằng giữa độ tin cậy của bằng chứng, tốc độ chạy, độ ổn định, chi phí thiết lập và khả năng chẩn đoán.
+There is no rule that every dependency must be mocked or every dependency must be real. The decision must balance evidence reliability, execution speed, stability, setup cost, and diagnosability.
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| Situation | Usually Suitable Choice | Reason |
 | --- | --- | --- |
-| Logic miền thuần, dữ liệu đơn giản | Dùng đối tượng thật | Đây chính là hành vi cần xác minh, ít phụ thuộc ngoài |
-| Phụ thuộc trả về dữ liệu có thể kiểm soát | Stub hoặc fake | Tạo điều kiện xác định và tập trung vào quyết định của đơn vị |
-| Phụ thuộc có tác động ngoài hệ thống hoặc không ổn định | Test double ở kiểm thử đơn vị | Tránh gửi thông báo, thu tiền hoặc gọi dịch vụ thật trong mỗi lần chạy |
-| Cần xác minh SQL, transaction hoặc schema | Thành phần lưu trữ thật trong kiểm thử tích hợp | Test double không thể xác minh hành vi hạ tầng |
-| Cần xác minh giao thức hoặc schema API | Server thử nghiệm, sandbox hoặc kiểm thử hợp đồng | Xác minh ranh giới giao tiếp thực tế |
-| Cần kiểm tra toàn bộ chuỗi nghiệp vụ quan trọng | Kiểm thử tích hợp hoặc hệ thống có chọn lọc | Nhiều thành phần phải phối hợp để tạo ra kết quả cuối cùng |
+| Pure domain logic, simple data | Use real objects | This is the exact behavior to verify, with few external dependencies |
+| Dependency returning controllable data | Stub or fake | Creates deterministic conditions and focuses on the unit's decision |
+| Dependency with external side effects or instability | Test double in unit tests | Avoids sending notifications, charging money, or calling real services on every run |
+| Need to verify SQL, transactions, or schemas | Real storage component in integration tests | Test doubles cannot verify infrastructure behavior |
+| Need to verify API protocol or schema | Test server, sandbox, or contract tests | Verifies the actual communication boundary |
+| Need to test an entire critical business flow | Selective integration or system tests | Multiple components must collaborate to produce the final outcome |
 
-Rủi ro càng cao ở một ranh giới thì càng cần bằng chứng trực tiếp tại ranh giới đó. Ví dụ, nếu sai transaction có thể làm mất tiền hoặc tạo đơn trùng, kiểm thử với cơ sở dữ liệu và dịch vụ thanh toán thử nghiệm có giá trị hơn việc chỉ xác minh mock được gọi.
+The higher the risk at a boundary, the more direct evidence is needed at that boundary. For example, if a transaction bug could lose money or create duplicate orders, testing with a real database and test payment service is more valuable than only verifying that a mock was called.
 
-## 9. Những dấu hiệu cho thấy ranh giới kiểm thử chưa phù hợp
+## 9. Signs That Test Boundaries Are Misplaced
 
-Kiểm thử có thể đang cô lập sai nếu xuất hiện các dấu hiệu:
+Tests may be isolating at the wrong boundary if these signs appear:
 
-- **Kiểm thử hỏng sau tái cấu trúc dù hành vi không đổi:** có thể kiểm thử phụ thuộc quá nhiều vào tên phương thức, thứ tự gọi hoặc cấu trúc nội bộ.
-- **Một kiểm thử cần quá nhiều mock:** đơn vị có thể đang đảm nhận quá nhiều trách nhiệm hoặc ranh giới phụ thuộc chưa rõ.
-- **Kiểm thử chỉ xác minh lời gọi mà không xác minh kết quả:** nhóm có thể đang kiểm tra cách triển khai thay vì hành vi có ý nghĩa.
-- **Kiểm thử đơn vị thất bại vì môi trường ngoài:** một phụ thuộc chưa được cô lập khiến kiểm thử chậm hoặc không ổn định.
-- **Bộ kiểm thử đơn vị luôn đạt nhưng tích hợp thường xuyên hỏng:** có thể thiếu kiểm thử ở các ranh giới dữ liệu, giao thức hoặc cấu hình.
-- **Kiểm thử tích hợp quá lớn và khó chẩn đoán:** cần chia phạm vi theo ranh giới có trách nhiệm rõ hoặc bổ sung kiểm thử thành phần để khoanh vùng.
-- **Fake khác xa hành vi production:** triển khai thay thế có thể che giấu khác biệt về transaction, thứ tự, đồng thời hoặc xử lý lỗi.
+- **Tests break after refactoring even though behavior did not change:** tests may depend too heavily on method names, call ordering, or internal structure.
+- **One test requires too many mocks:** the unit may be taking on too many responsibilities or dependency boundaries are unclear.
+- **Tests only verify calls without verifying outcomes:** the team may be testing implementation rather than meaningful behavior.
+- **Unit tests fail due to external environments:** an un-isolated dependency is making tests slow or flaky.
+- **The unit test suite always passes while integration breaks frequently:** tests may be missing at data, protocol, or configuration boundaries.
+- **Integration tests are too large and hard to diagnose:** scope needs to be split along clear responsibility boundaries, or component tests should be added to narrow down failures.
+- **Fakes diverge far from production behavior:** substitute implementations may hide differences in transactions, ordering, concurrency, or error handling.
 
-Khi gặp các dấu hiệu này, hãy xem lại hành vi cần xác minh, trách nhiệm của đơn vị và loại bằng chứng đang thiếu. Không nên chỉ thêm mock hoặc tăng số lượng kiểm thử mà không xem xét nguyên nhân.
+When encountering these signs, review the behavior to verify, the unit's responsibilities, and the type of evidence that is missing. Do not simply add more mocks or increase test counts without examining the root cause.
 
-## 10. Duy trì kiểm thử độc lập, xác định và dễ chẩn đoán
+## 10. Keeping Tests Independent, Deterministic, and Diagnosable
 
-Một bộ kiểm thử hữu ích cần có kết quả ổn định và giải thích được. Các nguyên tắc sau giúp giảm lỗi giả và chi phí bảo trì:
+A useful test suite needs stable and explainable results. The following principles help reduce false failures and maintenance overhead:
 
-- **Mỗi kiểm thử tự chuẩn bị dữ liệu:** tránh phụ thuộc vào thứ tự chạy hoặc dữ liệu do kiểm thử khác tạo ra.
-- **Dọn dẹp tài nguyên:** đóng kết nối, xóa dữ liệu tạm, giải phóng cổng và tài nguyên dùng chung.
-- **Kiểm soát thời gian và tính ngẫu nhiên:** dùng đồng hồ giả, seed xác định hoặc đầu vào được lưu lại khi cần.
-- **Tránh phụ thuộc mạng không cần thiết:** kiểm thử đơn vị không nên gọi dịch vụ production hoặc Internet.
-- **Dùng tên kiểm thử mô tả hành vi:** tên nên cho biết điều kiện và kết quả mong đợi.
-- **Xác minh điều quan trọng:** assertion cần kiểm tra kết quả hoặc trạng thái có ý nghĩa; tránh kiểm tra quá nhiều chi tiết không phải hợp đồng.
-- **Lưu bằng chứng khi thất bại:** thông báo lỗi cần chỉ ra dữ liệu, điều kiện, phiên bản hoặc ranh giới liên quan.
+- **Each test prepares its own data:** avoid depending on execution order or data created by other tests.
+- **Clean up resources:** close connections, delete temporary data, and release ports and shared resources.
+- **Control time and randomness:** use fake clocks, deterministic seeds, or recorded inputs when needed.
+- **Avoid unnecessary network dependencies:** unit tests should not call production services or the Internet.
+- **Use behavior-describing test names:** names should indicate conditions and expected outcomes.
+- **Verify what matters:** assertions should check meaningful outcomes or state; avoid checking excessive non-contract details.
+- **Preserve evidence on failure:** error messages should indicate relevant data, conditions, versions, or boundaries.
 
-Với kiểm thử tích hợp, nên tạo môi trường có thể tái tạo, dùng dữ liệu riêng cho từng lần chạy và ghi lại phiên bản dịch vụ, schema, cấu hình. Nếu môi trường dùng chung, cần kiểm soát va chạm dữ liệu và tác động giữa các lần chạy.
+For integration tests, create reproducible environments, use isolated data per run, and record service versions, schemas, and configurations. If environments are shared, control data collisions and cross-run side effects.
 
-## 11. Quy trình chọn đơn vị và ranh giới trong thực tế
+## 11. Practical Workflow for Choosing Units and Boundaries
 
-Có thể áp dụng quy trình sau khi thêm hoặc thay đổi một hành vi:
+You can apply the following workflow when adding or changing a behavior:
 
-1. **Mô tả hành vi:** viết điều kiện đầu vào, hành động và kết quả mong đợi bằng ngôn ngữ nghiệp vụ.
-2. **Tìm nơi chịu trách nhiệm:** xác định lớp, mô-đun hoặc dịch vụ sở hữu quy tắc và trạng thái liên quan.
-3. **Liệt kê cộng tác viên:** ghi rõ đối tượng miền, repository, client, broker, đồng hồ và các nguồn tác động ngoài.
-4. **Phân loại phụ thuộc:** xác định phụ thuộc nào nhẹ và xác định, phụ thuộc nào chậm, biến động hoặc tạo tác động ngoài hệ thống.
-5. **Chọn ranh giới kiểm thử đơn vị:** giữ lại đối tượng thật thuộc hành vi cần xác minh; thay thế những cộng tác viên cần kiểm soát bằng stub, fake, spy hoặc mock phù hợp.
-6. **Xác định kiểm thử tích hợp bổ sung:** chọn ranh giới cần kiểm tra bằng cơ sở dữ liệu, broker, HTTP server hoặc dịch vụ sandbox thật.
-7. **Định nghĩa bằng chứng:** nêu rõ trạng thái, đầu ra, tương tác hoặc dữ liệu cần xác minh và điều kiện đạt.
-8. **Đánh giá lại sau khi triển khai:** nếu kiểm thử quá mong manh, nhiều mock hoặc bỏ sót lỗi tích hợp, xem lại ranh giới và bổ sung bằng chứng.
+1. **Describe the behavior:** write input conditions, action, and expected outcome in business language.
+2. **Locate responsibility:** identify the class, module, or service that owns the relevant rules and state.
+3. **List collaborators:** note domain objects, repositories, clients, brokers, clocks, and external side-effect sources.
+4. **Classify dependencies:** identify which dependencies are lightweight and deterministic, and which are slow, volatile, or produce external side effects.
+5. **Choose unit test boundaries:** keep real objects that belong to the behavior under verification; replace collaborators that need control with appropriate stubs, fakes, spies, or mocks.
+6. **Identify complementary integration tests:** choose boundaries that need checking with a real database, broker, HTTP server, or sandbox service.
+7. **Define evidence:** clearly state the state, outputs, interactions, or data to verify and the pass criteria.
+8. **Re-evaluate after implementation:** if tests are brittle, mock-heavy, or miss integration bugs, revisit the boundaries and add missing evidence.
 
-## 12. Checklist rà soát thiết kế kiểm thử
+## 12. Test Design Review Checklist
 
-- [ ] Hành vi cần xác minh được mô tả rõ bằng điều kiện, hành động và kết quả mong đợi.
-- [ ] Đơn vị kiểm thử được chọn theo trách nhiệm hành vi, không chỉ theo số lượng phương thức.
-- [ ] Các đối tượng miền và giá trị thuần cần thiết được giữ thật khi phù hợp.
-- [ ] Mỗi test double có mục đích rõ: dummy, stub, fake, spy hoặc mock.
-- [ ] Các tương tác được xác minh là một phần có ý nghĩa của hợp đồng hành vi.
-- [ ] Không có lời gọi dịch vụ production hoặc tác động ngoài ý muốn trong kiểm thử đơn vị.
-- [ ] Các ranh giới quan trọng như database, API và broker có kiểm thử tích hợp phù hợp.
-- [ ] Giới hạn của fake, mock, sandbox và môi trường thử nghiệm được ghi nhận.
-- [ ] Kiểm thử độc lập, có thể lặp lại và dễ xác định nguyên nhân khi thất bại.
-- [ ] Mỗi kiểm thử đóng góp bằng chứng cho một yêu cầu hoặc rủi ro cụ thể.
+- [ ] Behavior to verify is clearly described by conditions, action, and expected outcome.
+- [ ] Test units are chosen by behavioral responsibility, not merely method count.
+- [ ] Necessary domain and pure value objects are kept real when appropriate.
+- [ ] Each test double has a clear purpose: dummy, stub, fake, spy, or mock.
+- [ ] Verified interactions are a meaningful part of the behavioral contract.
+- [ ] There are no production service calls or unintended side effects in unit tests.
+- [ ] Critical boundaries such as databases, APIs, and brokers have appropriate integration tests.
+- [ ] Limitations of fakes, mocks, sandboxes, and test environments are documented.
+- [ ] Tests are independent, repeatable, and easy to diagnose when they fail.
+- [ ] Each test contributes evidence for a specific requirement or risk.
 
-## 13. Những điểm cần ghi nhớ
+## 13. Key Takeaways
 
-- Đơn vị kiểm thử nên đại diện cho một hành vi có ý nghĩa và trách nhiệm rõ ràng; không nhất thiết là một phương thức.
-- Kiểm thử đơn vị xác minh logic của đơn vị trong điều kiện có thể kiểm soát; kiểm thử tích hợp xác minh các thành phần phối hợp tại ranh giới.
-- Cô lập những phụ thuộc cần kiểm soát, nhưng giữ các đối tượng miền thật khi chúng thuộc hành vi đang kiểm tra.
-- Stub, fake, spy và mock có mục đích khác nhau; không nên thay thế mọi thứ bằng mock.
-- Test double không chứng minh cơ sở dữ liệu, broker hoặc dịch vụ bên ngoài thật hoạt động đúng.
-- Chọn kiểm thử tích hợp dựa trên rủi ro của giao diện, dữ liệu, giao thức và hạ tầng.
-- Kiểm thử tốt cần độc lập, xác định, dễ chẩn đoán và gắn với bằng chứng cụ thể.
+- A test unit should represent a meaningful behavior and clear responsibility; it does not have to be a single method.
+- Unit tests verify a unit's logic under controlled conditions; integration tests verify components collaborating at boundaries.
+- Isolate dependencies that need control, but keep real domain objects when they are part of the behavior under test.
+- Stubs, fakes, spies, and mocks serve different purposes; do not replace everything with mocks.
+- Test doubles do not prove that real databases, brokers, or external services work properly.
+- Choose integration tests based on risks of interfaces, data, protocols, and infrastructure.
+- Good tests need to be independent, deterministic, easy to diagnose, and tied to concrete evidence.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao đơn vị kiểm thử không nhất thiết tương ứng với một phương thức hoặc một lớp?
-2. Hãy phân biệt kiểm thử đơn vị và kiểm thử tích hợp qua ví dụ một dịch vụ đặt hàng.
-3. Khi nào nên giữ đối tượng thật và khi nào nên dùng stub, fake, spy hoặc mock?
-4. Một fake repository lưu dữ liệu trong bộ nhớ có thể và không thể xác minh những hành vi nào của cơ sở dữ liệu?
-5. Vì sao kiểm thử đơn vị có nhiều mock vẫn có thể bỏ sót lỗi tích hợp quan trọng?
-6. Hãy xác định ranh giới kiểm thử cho một hành vi trong hệ thống của bạn, liệt kê cộng tác viên cần cô lập và kiểm thử tích hợp cần bổ sung.
-7. Một kiểm thử thường xuyên thất bại sau tái cấu trúc nhưng hành vi người dùng không đổi. Bạn sẽ xem xét những dấu hiệu nào để cải thiện thiết kế kiểm thử?
+1. Why does a test unit not necessarily correspond to a single method or class?
+2. Distinguish between unit testing and integration testing using an order service example.
+3. When should real objects be kept, and when should stubs, fakes, spies, or mocks be used?
+4. Which database behaviors can and cannot an in-memory fake repository verify?
+5. Why can unit tests with many mocks still miss critical integration bugs?
+6. Define the test boundaries for a behavior in your system, listing collaborators to isolate and integration tests to add.
+7. A test frequently fails after refactoring even though user behavior has not changed. Which signs would you inspect to improve the test design?

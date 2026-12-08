@@ -1,398 +1,398 @@
-# Mục tiêu chất lượng dịch vụ và đánh đổi giữa độ tin cậy với chi phí
+# Service Quality Goals and Reliability vs. Cost Trade-offs
 
-Một hệ thống có thể chạy đúng thuật toán nhưng vẫn không phục vụ người dùng đúng lúc: đăng nhập thất bại khi máy chủ quá tải, trang tiến độ học tập phản hồi chậm, hoặc dữ liệu vừa lưu không xuất hiện sau sự cố. Xây dựng phần mềm đáng tin cậy vì thế cần nhiều hơn việc “làm cho chương trình ít lỗi”: phải **định nghĩa mức chất lượng người dùng thực sự cần, đo lường mức đó và chọn cách đầu tư phù hợp với chi phí, rủi ro**.
+A system can run the right algorithms and still fail to serve users on time: logins fail under server overload, learning progress pages respond sluggishly, or freshly saved data vanishes after an outage. Building reliable software therefore demands more than “writing code with fewer bugs”: you must **define the quality level users truly need, measure it, and invest appropriately given costs and risks**.
 
-Trong khoa học máy tính, bài toán này kết nối độ phức tạp thuật toán, cấu trúc dữ liệu, hệ điều hành, mạng, cơ sở dữ liệu và hệ phân tán. Thuật toán có thể làm tăng thời gian xử lý khi dữ liệu lớn; tiến trình có thể phải chờ CPU hoặc I/O; mạng có thể mất kết nối; cơ sở dữ liệu có thể chịu tranh chấp khóa; và các thành phần phụ thuộc khiến một lỗi cục bộ lan thành gián đoạn diện rộng. Quyết định tăng số máy, thêm cache hay triển khai dự phòng cần dựa trên **mục tiêu chất lượng dịch vụ** và tác động thực tế.
+In computer science, this challenge bridges algorithmic complexity, data structures, operating systems, networking, databases, and distributed systems. Algorithms affect processing time as data scales; processes wait on CPU or I/O; networks drop packets; databases experience lock contention; and dependencies turn localized faults into widespread disruptions. Decisions to add hosts, introduce caches, or deploy redundancy must rest on **service quality goals** and real-world impact.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **độ tin cậy**, **tính sẵn sàng**, **tính bền vững dữ liệu**, **tính đúng đắn** và **hiệu năng**.
-2. Giải thích vai trò của **SLI (Service Level Indicator)**, **SLO (Service Level Objective)** và **SLA (Service Level Agreement)**.
-3. Viết một SLI có tử số, mẫu số, ranh giới đo, điều kiện hợp lệ và thời gian quan sát rõ ràng.
-4. Tính tỷ lệ đạt mục tiêu, **error budget** và tốc độ tiêu thụ ngân sách lỗi (**burn rate**) với các giả định phù hợp.
-5. Phân tích tác động của phụ thuộc, dự phòng, sao lưu, phục hồi và hàng đợi đến mức độ tin cậy.
-6. Đánh giá đánh đổi giữa **chi phí hạ tầng, công vận hành, hiệu năng, độ phức tạp và rủi ro sự cố**.
-7. Lập kế hoạch cải thiện chất lượng dịch vụ dựa trên trải nghiệm người dùng và bằng chứng đo lường.
+1. Distinguish **reliability**, **availability**, **data durability**, **correctness**, and **performance**.
+2. Explain the roles of **SLI (Service Level Indicator)**, **SLO (Service Level Objective)**, and **SLA (Service Level Agreement)**.
+3. Write an SLI with an unambiguous numerator, denominator, measurement boundary, eligibility rules, and time window.
+4. Calculate target attainment, **error budgets**, and **burn rates** under stated assumptions.
+5. Analyze how dependencies, redundancy, backups, recovery, and queues affect reliability.
+6. Evaluate trade-offs among **infrastructure cost, operational effort, performance, complexity, and outage risk**.
+7. Plan service quality improvements grounded in user experience and measurement evidence.
 
-## 2. Hiểu đúng “độ tin cậy” và “chất lượng dịch vụ”
+## 2. Understanding “reliability” and “service quality”
 
-**Độ tin cậy (reliability)** mô tả khả năng hệ thống thực hiện đúng chức năng dự kiến trong những điều kiện và khoảng thời gian đã xác định. Nó thường liên quan đến nhiều thuộc tính:
+**Reliability** describes a system's ability to perform its intended functions properly under stated conditions and over a specified period. It typically encompasses multiple attributes:
 
-| Thuộc tính | Câu hỏi cần trả lời | Ví dụ |
+| Attribute | Question to answer | Example |
 | --- | --- | --- |
-| **Tính sẵn sàng (availability)** | Người dùng có thể sử dụng chức năng lúc cần không? | Có thể mở bài học và gửi bài ngay lúc truy cập? |
-| **Tính đúng đắn (correctness)** | Kết quả và trạng thái có đáp ứng đặc tả không? | Bài nộp được ghi cho đúng tài khoản, tính điểm đúng quy tắc? |
-| **Độ trễ (latency)** | Một yêu cầu mất bao lâu? | Tải tiến độ trong dưới 500 ms? |
-| **Thông lượng (throughput)** | Hệ thống hoàn thành bao nhiêu công việc theo thời gian? | Xử lý được bao nhiêu yêu cầu lưu tiến độ mỗi giây? |
-| **Tính bền vững dữ liệu (durability)** | Dữ liệu đã xác nhận lưu có còn sau sự cố không? | Bài nộp đã được xác nhận không mất sau khi một máy hỏng? |
-| **Khả năng phục hồi (recoverability)** | Sau lỗi, mất bao lâu để phục vụ lại và có thể mất bao nhiêu dữ liệu? | Khôi phục dịch vụ trong mục tiêu 30 phút, mất dữ liệu trong ngưỡng cho phép? |
+| **Availability** | Can users use the feature when needed? | Can they open lessons and submit work right when accessing? |
+| **Correctness** | Do outputs and state satisfy specifications? | Are submissions saved to the right account and scored accurately? |
+| **Latency** | How long does one request take? | Does progress load in under 500 ms? |
+| **Throughput** | How much work completes over time? | How many progress-save requests complete per second? |
+| **Durability** | Does acknowledged saved data survive failures? | Are confirmed submissions preserved if a server crashes? |
+| **Recoverability** | After a fault, how fast can service resume and how much data might be lost? | Restoring service within a 30-minute target with data loss inside allowed bounds? |
 
-Những thuộc tính này liên quan nhưng không đồng nhất. Một API trả mã HTTP `200` rất nhanh vẫn có thể **sai** nếu trả tiến độ của tài khoản khác. Một cơ sở dữ liệu sao chép nhiều nơi có thể tăng khả năng sẵn sàng nhưng không mặc định tránh mất dữ liệu do người dùng xóa nhầm hoặc lỗi logic ghi đè.
+These attributes are related yet distinct. An API returning HTTP `200` very fast can still be **wrong** if it exposes another account's progress. A multi-region replicated database boosts availability yet does not by itself prevent data loss from accidental deletion or buggy overwrites.
 
-**Chất lượng dịch vụ** trong bài này nói về mức độ hệ thống đáp ứng những đặc tính đã cam kết cho người dùng. Trong mạng máy tính, “QoS” đôi khi còn chỉ kỹ thuật ưu tiên lưu lượng/định tuyến; hai ngữ cảnh liên quan nhưng không nên đánh đồng.
+**Service quality** in this lesson refers to how well a system satisfies committed user-facing properties. In computer networking, “QoS” can also refer to traffic prioritization/routing techniques; the two contexts are related but must not be conflated.
 
-### 2.1. Khả dụng đối với ai và đối với chức năng nào?
+### 2.1. Available for whom, and for which features?
 
-Câu “hệ thống có uptime 99,9%” chưa đủ rõ. Hãy hỏi:
+Saying “the system has 99.9% uptime” is too vague. Ask:
 
-- Đó là trang chủ, đăng nhập, đọc bài học hay nộp bài?
-- Có tính người dùng ở mọi vùng mạng, trên mọi thiết bị không?
-- Thời gian trễ lớn có được xem là không khả dụng không?
-- Hệ thống hoạt động nhưng trả dữ liệu sai có được tính là thành công không?
-- Đo từ phía máy chủ, từ vị trí của người dùng hay bằng kiểm tra chủ động?
+- Does that cover the homepage, login, lesson reading, or assignment submission?
+- Does it include users across all network regions and devices?
+- Does extreme slowness count as unavailable?
+- Does a running system returning corrupted data count as successful?
+- Is it measured server-side, from user locations, or via synthetic probes?
 
-Ví dụ, có thể cho phép chức năng xem báo cáo thống kê cập nhật trễ vài phút, nhưng chức năng **xác nhận nộp bài** cần ghi dữ liệu đúng, phân quyền và bền vững trước khi thông báo thành công. Mỗi hành trình quan trọng có thể cần **mục tiêu khác nhau**.
+For example, a summary analytics dashboard might tolerate updating a few minutes late, whereas **submission confirmation** must verify correctness, authorization, and durable writes before reporting success. Different critical journeys often warrant **different targets**.
 
-## 3. SLI, SLO và SLA: đo gì, muốn đạt bao nhiêu, cam kết với ai?
+## 3. SLI, SLO, and SLA: what to measure, target, and promise
 
-Ba khái niệm thường được dùng cùng nhau nhưng đảm nhận vai trò khác nhau.
+These three concepts are used together yet serve distinct roles.
 
-| Khái niệm | Ý nghĩa | Ví dụ minh họa |
+| Concept | Meaning | Illustrative example |
 | --- | --- | --- |
-| **SLI — Service Level Indicator** | Chỉ số đo mức chất lượng quan sát được | Tỷ lệ yêu cầu nộp bài hợp lệ thành công trong dưới 500 ms |
-| **SLO — Service Level Objective** | Mục tiêu đặt ra cho một SLI trong thời gian xác định | Ít nhất 99,9% yêu cầu hợp lệ đạt điều kiện trên trong cửa sổ 28 ngày |
-| **SLA — Service Level Agreement** | Thỏa thuận chính thức với bên sử dụng; có thể quy định phạm vi, loại trừ, hậu quả khi không đạt | Hợp đồng mô tả mức khả dụng và khoản bồi hoàn tín dụng dịch vụ nếu vi phạm |
+| **SLI — Service Level Indicator** | Quantitative metric of observed quality | Fraction of valid submission requests succeeding under 500 ms |
+| **SLO — Service Level Objective** | Target set for an SLI over a defined window | At least 99.9% of valid requests meet the criteria over a 28-day window |
+| **SLA — Service Level Agreement** | Formal agreement with users; may define scope, exclusions, and consequences of breach | Contract specifying availability levels and service credits if breached |
 
-**SLI là số đo; SLO là ngưỡng mong muốn; SLA là thỏa thuận có điều khoản.** Một tổ chức có thể có SLO nội bộ dù không có SLA bên ngoài. Không nên suy ra một mức bồi hoàn hay nghĩa vụ hợp đồng chỉ từ việc ai đó đặt SLO 99,9%.
+**An SLI is a measurement; an SLO is a desired threshold; an SLA is a binding agreement with terms.** An organization can maintain internal SLOs without external SLAs. Never assume financial credits or legal obligations merely because someone set a 99.9% SLO.
 
-### 3.1. SLI đo tỷ lệ yêu cầu tốt
+### 3.1. Good-request ratio SLI
 
-Giả sử chức năng `POST /api/submissions` phục vụ người học nộp bài. Ta có thể định nghĩa:
+Suppose `POST /api/submissions` lets learners submit assignments. We can define:
 
-- **Tập yêu cầu hợp lệ:** những yêu cầu nằm trong phạm vi dịch vụ được đo, có thể cần tách lỗi do người dùng nhập sai khỏi lỗi máy chủ. Quy tắc loại trừ phải viết trước, nhất quán và kiểm tra được.
-- **Yêu cầu tốt:** một yêu cầu thuộc tập hợp trên được xử lý đúng, dữ liệu được xác nhận lưu theo hợp đồng, và phản hồi đầu cuối dưới **500 ms**.
-- **Cửa sổ đo:** 28 ngày, theo múi giờ hoặc cửa sổ trượt đã chỉ định.
-- **SLI:** tỷ lệ yêu cầu tốt trên tổng yêu cầu hợp lệ.
+- **Valid requests:** requests within the measured service scope, potentially separating bad user inputs from server faults. Exclusion rules must be written upfront, applied consistently, and auditable.
+- **Good requests:** valid requests processed accurately, durably persisted per contract, with end-to-end response under **500 ms**.
+- **Measurement window:** 28 days, per specified timezone or rolling window.
+- **SLI:** ratio of good requests to total valid requests.
 
 \[
-\mathrm{SLI}=\frac{\text{số yêu cầu tốt}}{\text{tổng yêu cầu hợp lệ}}\times 100\%.
+\mathrm{SLI}=\frac{\text{good requests}}{\text{total valid requests}}\times 100\%.
 \]
 
-Yêu cầu mất 3 giây dù cuối cùng thành công **không phải yêu cầu tốt** nếu ngưỡng là 500 ms. Yêu cầu nhanh nhưng thất bại cũng không phải yêu cầu tốt.
+A request taking 3 seconds—even if it eventually succeeds—is **not a good request** if the threshold is 500 ms. A fast request that fails is also not a good request.
 
-Định nghĩa SLI phải nói rõ những câu hỏi khó: lỗi timeout phía client có được ghi lại không; yêu cầu bị gateway từ chối do quá tải thuộc mẫu số nào; mã HTTP `4xx` nào do người dùng gửi sai; làm gì nếu hệ thống không nhận được bản ghi đo; retry có được đếm thành yêu cầu khác hay không. Nếu loại trừ toàn bộ lỗi bằng một bộ lọc thiếu cẩn thận, chỉ số đẹp nhưng người dùng vẫn gặp sự cố.
+An SLI definition must settle edge questions: are client-side timeouts recorded; which denominator holds gateway overload rejections; which `4xx` codes stem from invalid user input; what happens when telemetry drops; do retries count as separate requests? Filtering out failures carelessly makes charts pretty while users suffer.
 
-### 3.2. Ví dụ tính SLI và xác định đạt SLO
+### 3.2. Example SLI calculation and SLO evaluation
 
-Trong 28 ngày giả định, có **500.000 yêu cầu hợp lệ**. Trong số đó:
+Over a hypothetical 28-day window, there are **500,000 valid requests**. Among them:
 
-- 280 yêu cầu không hoàn thành đúng theo hợp đồng;
-- 150 yêu cầu hoàn thành đúng nhưng vượt ngưỡng 500 ms;
-- hai nhóm không giao nhau trong ví dụ này.
+- 280 requests fail to complete per contract;
+- 150 requests complete accurately yet exceed 500 ms;
+- the two groups do not overlap in this example.
 
-Số yêu cầu không tốt là `280 + 150 = 430`. Số yêu cầu tốt là `499.570`:
+Bad requests equal `280 + 150 = 430`. Good requests equal `499,570`:
 
 \[
 \mathrm{SLI}=\frac{499\,570}{500\,000}\times100\%
-           =99{,}914\%.
+           =99.914\%.
 \]
 
-Nếu SLO đặt **≥ 99,9% yêu cầu tốt**, ví dụ này **đạt SLO trong cửa sổ đó**. Tuy nhiên, đạt SLO trong quá khứ không bảo đảm sẽ đạt trong tương lai; còn cần quan sát xu hướng, phân vùng người dùng bị ảnh hưởng và rủi ro hạ tầng.
+If the SLO is **≥ 99.9% good requests**, this example **meets the SLO for that window**. However, meeting a past SLO does not guarantee meeting future ones; monitor trends, impacted user segments, and infrastructure risks.
 
-### 3.3. SLI của thành phần và SLI theo hành trình người dùng
+### 3.3. Component SLIs vs. user-journey SLIs
 
-Sức khỏe CPU, số pod còn chạy hoặc trạng thái kết nối CSDL là các **chỉ số chẩn đoán** hữu ích. Nhưng chúng thường không trực tiếp cho biết người học có thực hiện được tác vụ hay không.
+CPU health, running pod counts, or DB connection status are valuable **diagnostic metrics**. Yet they rarely tell you directly whether a learner could complete their task.
 
-Ví dụ: server ghi “thành công” nhưng ứng dụng di động nhận timeout do mạng; nếu chỉ đo tại server, ta có thể bỏ qua trải nghiệm thực tế. SLI lý tưởng gắn với **hành trình người dùng**, được hỗ trợ bởi metric trong từng thành phần để điều tra nguyên nhân. Kiểm tra tổng hợp (*synthetic monitoring*) có thể giúp đo các hành trình ít xảy ra, nhưng cần nêu rõ nó mô phỏng người dùng trong điều kiện nào.
+For example, the server logs “success” while mobile clients hit network timeouts; measuring strictly on the server misses real experience. Ideal SLIs align with **user journeys**, backed by component metrics to diagnose root causes. *Synthetic monitoring* helps cover low-frequency paths, provided its test conditions are documented clearly.
 
-## 4. Chọn mức SLO có ý nghĩa thay vì chọn số nhiều số 9
+## 4. Choosing meaningful SLOs rather than chasing nines
 
-Các mức 99%, 99,9% hay 99,99% có vẻ gần nhau về con số, nhưng chênh lệch về ngân sách lỗi rất lớn. Việc tăng từ 99,9% lên 99,99% có nghĩa là **giảm tỷ lệ lỗi cho phép xuống một phần mười**.
+99%, 99.9%, and 99.99% look numerically close, yet their error budgets differ dramatically. Moving from 99.9% to 99.99% **cuts allowable failure rates to one-tenth**.
 
-### 4.1. Quy đổi mục tiêu theo thời gian gián đoạn
+### 4.1. Translating time-based targets to downtime
 
-Nếu SLO được định nghĩa theo **tỷ lệ thời gian hoạt động** và dùng tháng giả định 30 ngày = 43.200 phút, thời gian không khả dụng tối đa tương ứng là:
+If an SLO is defined by **uptime fraction** over a hypothetical 30-day month = 43,200 minutes, maximum allowed unavailability is:
 
 \[
-T_{\mathrm{gián\ đoạn\ cho\ phép}}
-=(1-\text{mục tiêu khả dụng})\times T_{\mathrm{cửa\ sổ}}.
+T_{\mathrm{allowed\ downtime}}
+=(1-\text{availability target})\times T_{\mathrm{window}}.
 \]
 
-| Mục tiêu khả dụng theo thời gian | Tỷ lệ thời gian gián đoạn | Tương đương trong 30 ngày |
+| Time-based availability target | Downtime ratio | Equivalent in 30 days |
 | --- | ---: | ---: |
-| 99% | 1% | 432 phút = 7 giờ 12 phút |
-| 99,9% | 0,1% | 43,2 phút |
-| 99,95% | 0,05% | 21,6 phút |
-| 99,99% | 0,01% | 4,32 phút |
+| 99% | 1% | 432 minutes = 7 hours 12 minutes |
+| 99.9% | 0.1% | 43.2 minutes |
+| 99.95% | 0.05% | 21.6 minutes |
+| 99.99% | 0.01% | 4.32 minutes |
 
-Bảng chỉ minh họa **SLO theo thời gian**, không áp dụng trực tiếp cho SLO dựa trên tỷ lệ yêu cầu. Một sự cố lúc không có truy cập có thể ảnh hưởng ít yêu cầu; một sự cố ngắn đúng thời điểm cao điểm có thể làm hỏng rất nhiều yêu cầu. Vì vậy cần giữ nguyên **đơn vị và định nghĩa của SLI** khi tính.
+This table illustrates **time-based SLOs** and does not translate directly to request-ratio SLOs. An outage during zero traffic affects few requests; a brief outage at peak hours can ruin huge numbers of requests. Always preserve the **SLI's exact units and definition** when computing budgets.
 
-Tháng thực tế có 28–31 ngày. Với cửa sổ trượt 28 ngày, ngân sách thời gian phải tính theo 28 ngày, không dùng bảng 30 ngày nếu cần số chính xác.
+Calendar months span 28–31 days. For a 28-day rolling window, compute time budgets on 28 days rather than using the 30-day table when accuracy matters.
 
-### 4.2. Các câu hỏi để chọn SLO
+### 4.2. Questions for selecting an SLO
 
-1. **Người dùng chịu hậu quả gì?** Nộp bài bị mất khác với bảng thống kê xuất hiện chậm.
-2. **Thời điểm sử dụng quan trọng đến đâu?** Một giờ ngừng dịch vụ trong kỳ thi trực tuyến có thể gây hậu quả lớn hơn lúc ít truy cập.
-3. **Mức đo hiện tại là gì?** Có dữ liệu đủ dài để đặt mục tiêu khả thi và phát hiện bất thường chưa?
-4. **Có ràng buộc pháp lý hoặc sản phẩm không?** Những ràng buộc này cần được xác định trước khi tối ưu chi phí.
-5. **Đạt thêm một “số 9” cần đầu tư gì?** Máy dự phòng, vùng triển khai độc lập, sao chép dữ liệu, kiểm thử phục hồi, trực vận hành và chi phí phát triển?
-6. **Một mục tiêu chung có che khuất nhóm người dùng yếu thế không?** Có thể cần SLI/SLO theo khu vực hoặc hành trình để phát hiện vùng mạng gặp lỗi kéo dài.
+1. **What consequences do users face?** A lost submission differs from a slow summary chart.
+2. **How critical is timing?** One hour down during online exams hurts far more than during off-peak hours.
+3. **What is the current baseline?** Is there enough historical data to set achievable targets and spot anomalies?
+4. **Are there legal or product mandates?** Identify hard mandates before optimizing costs.
+5. **What does an extra “nine” require?** Standby hosts, independent availability zones, data replication, recovery drills, on-call rotation, and engineering effort?
+6. **Does an aggregate target mask disadvantaged cohorts?** Per-region or per-journey SLIs/SLOs may be needed to catch localized network failures.
 
-SLO nên **đủ cao để bảo vệ trải nghiệm thiết yếu**, nhưng không mặc định đặt tuyệt đối 100% cho mọi chức năng. Một SLO 100% theo tỷ lệ yêu cầu cho phép ngân sách lỗi bằng 0; nếu không có điều kiện ngoại lệ và năng lực chứng minh phù hợp, nó dễ dẫn đến quyết định vận hành thiếu thực tế.
+An SLO should be **high enough to protect vital experiences**, without reflexively demanding 100% everywhere. A 100% request-ratio SLO leaves zero error budget; without exceptions and verifiable engineering capability, it leads to unrealistic operational decisions.
 
-## 5. Error budget: ngân sách sai sót có kiểm soát
+## 5. Error budgets: controlled allowance for failures
 
-Với một SLO tính theo tỷ lệ yêu cầu tốt, **error budget** là lượng yêu cầu không tốt tối đa được phép trong cửa sổ mà vẫn đạt SLO.
+For a good-request-ratio SLO, the **error budget** is the maximum number of bad requests permitted within a window while still meeting the SLO.
 
-Với mục tiêu `99,9%`, tỷ lệ không tốt cho phép là:
+At a `99.9%` target, allowed bad fraction is:
 
 \[
-1-0{,}999=0{,}001=0{,}1\%.
+1-0.999=0.001=0.1\%.
 \]
 
-Với 500.000 yêu cầu hợp lệ:
+With 500,000 valid requests:
 
 \[
-B_{\mathrm{cho\ phép}}
-=500\,000\times0{,}001=500\ \text{yêu cầu không tốt}.
+B_{\mathrm{allowed}}
+=500\,000\times0.001=500\ \text{bad requests}.
 \]
 
-Trong ví dụ phần 3, đã có 430 yêu cầu không tốt, nên:
+In Section 3's example, 430 bad requests occurred, so:
 
 \[
-B_{\mathrm{còn\ lại}}=500-430=70;
+B_{\mathrm{remaining}}=500-430=70;
 \qquad
-\text{tỷ lệ đã tiêu}=430/500=86\%.
+\text{fraction consumed}=430/500=86\%.
 \]
 
-Nếu tập yêu cầu và tổng số mẫu cố định tại thời điểm tính, ngân sách còn 70 yêu cầu. Với **cửa sổ trượt** hoặc lưu lượng tiếp tục tăng, mẫu số và lượng yêu cầu trong cửa sổ thay đổi; ngân sách phải được tính lại liên tục. Không thể “tích trữ” phần ngân sách chưa dùng của tháng cũ sang tháng khác nếu chính sách không quy định như vậy.
+With fixed request counts at calculation time, 70 requests remain. Under **rolling windows** or ongoing traffic, denominator and volume shift continuously; budgets must recalculate dynamically. Unused budget from last month cannot be “banked” unless policy explicitly defines it.
 
-### 5.1. Ngân sách lỗi không phải quyền cố ý gây hỏng
+### 5.1. An error budget is not a license to break things
 
-Mục tiêu của ngân sách lỗi là **thảo luận giữa tốc độ thay đổi và mức rủi ro đang chấp nhận**, không phải “được phép làm hỏng 500 yêu cầu”.
+Error budgets exist to **facilitate trade-offs between change velocity and accepted risk**, not to say “we are allowed to fail 500 requests.”
 
-Khi ngân sách còn dồi dào, nhóm có thể triển khai tính năng và thực hiện thay đổi đã được kiểm soát. Khi lỗi tăng nhanh hoặc ngân sách sắp hết, nhóm có thể giảm tốc phát hành, tạm dừng những thay đổi rủi ro và ưu tiên kiểm thử phục hồi, xử lý điểm nghẽn hoặc sửa nguyên nhân lỗi.
+When budget is plentiful, teams can ship features and run controlled changes. When errors spike or budget runs low, teams slow releases, pause risky changes, and prioritize recovery testing, bottleneck fixes, or root-cause repairs.
 
-Chính sách ứng phó cần xét **mức độ nghiêm trọng của sự cố**, không chỉ đếm số yêu cầu lỗi. Một sự cố rò rỉ dữ liệu hoặc xác nhận sai kết quả học tập cần xử lý như ràng buộc bảo mật/đúng đắn nghiêm trọng, dù chỉ ảnh hưởng một số ít yêu cầu và chưa làm cạn ngân sách.
+Incident response must weigh **severity**, not merely bad-request counts. A data leak or misgraded exam score demands urgent security/correctness intervention even if only a few requests were affected and budget remains healthy.
 
-### 5.2. Tốc độ tiêu thụ ngân sách lỗi — burn rate
+### 5.2. Error budget consumption speed — burn rate
 
-**Burn rate** đo tốc độ sử dụng ngân sách so với nhịp tiêu đều trên một cửa sổ mục tiêu. Với SLO theo tỷ lệ yêu cầu:
+**Burn rate** measures how fast budget is consumed relative to an even pace across the target window. For request-ratio SLOs:
 
 \[
 \text{burn rate}
-=\frac{\text{tỷ lệ yêu cầu không tốt quan sát được}}
-       {1-\text{SLO dưới dạng tỷ lệ}}.
+=\frac{\text{observed bad request rate}}
+       {1-\text{SLO as a ratio}}.
 \]
 
-Nếu SLO 99,9% thì tỷ lệ không tốt cho phép là 0,1%. Trong một khoảng ngắn, tỷ lệ không tốt quan sát được 0,5%:
+For a 99.9% SLO, allowed bad rate is 0.1%. If over a short interval the observed bad rate is 0.5%:
 
 \[
-\text{burn rate}=\frac{0{,}5\%}{0{,}1\%}=5.
+\text{burn rate}=\frac{0.5\%}{0.1\%}=5.
 \]
 
-**Burn rate = 5** nghĩa là ở khoảng quan sát này ngân sách đang được tiêu nhanh gấp 5 lần nhịp phân bổ đều theo lưu lượng. Nếu tốc độ và điều kiện tương tự giữ nguyên trong suốt cửa sổ, ngân sách tương đương toàn cửa sổ có thể tiêu hết nhanh hơn nhiều. Đó là **ước lượng theo giả định**, không phải dự báo chắc chắn khi lưu lượng và phân bố yêu cầu thay đổi.
+**Burn rate = 5** means over this observation window budget is burning 5x faster than a steady traffic-proportional pace. If similar rates and conditions persist across the entire window, the full budget will exhaust much sooner. That is a **conditional estimate**, not a certainty once traffic and request mixes shift.
 
-### 5.3. Cảnh báo theo nhiều cửa sổ
+### 5.3. Multi-window alerting
 
-Một đợt lỗi lớn trong 5 phút có thể tiêu thụ ngân sách rất nhanh; một suy giảm nhẹ trong nhiều ngày có thể làm cạn ngân sách mà cảnh báo sự cố tức thời không nhận ra. Vì vậy, có thể giám sát burn rate với cả **cửa sổ ngắn và dài**, dùng ngưỡng phù hợp với SLO và lưu lượng thực tế. Không nên áp dụng một cặp ngưỡng số chung cho mọi hệ thống nếu chưa xác minh số liệu và tỷ lệ cảnh báo nhiễu.
+A severe 5-minute outage can burn huge budget quickly; mild chronic degradation over days can drain budget without tripping instant spike alerts. Consequently, teams often monitor burn rates across **short and long windows** with thresholds tuned to their SLOs and traffic. Never copy generic numeric thresholds blindly without validating against real data and false-alarm rates.
 
-Khi thiết kế cảnh báo, xác định: cửa sổ đo, quy tắc lấy mẫu, mức mẫu tối thiểu, ai được gọi, phản ứng dự kiến và cách tránh hàng loạt cảnh báo trùng. Cảnh báo tốt phải dẫn tới một hành động có ích, thay vì chỉ thông báo “CPU cao” không gắn với người dùng.
+When designing alerts, define: measurement window, sampling rules, minimum sample floor, who is paged, expected response, and deduplication. Good alerts lead to concrete action rather than noisy “CPU high” pings detached from users.
 
-## 6. Tính sẵn sàng của nhiều thành phần và giới hạn của dự phòng
+## 6. Multi-component availability and limits of redundancy
 
-Một hành trình người dùng có thể đi qua nhiều thành phần: giao diện, API, dịch vụ xác thực, CSDL và hệ thống tệp. Khi **tất cả** các thành phần đều bắt buộc hoạt động để yêu cầu thành công, một lỗi tại bất kỳ thành phần nào cũng có thể khiến hành trình thất bại.
+A user journey may traverse UI, API, auth service, database, and file storage. When **all** components are required for success, a failure in any component can fail the journey.
 
-### 6.1. Hệ thống phụ thuộc nối tiếp
+### 6.1. Serial dependencies
 
-Với mô hình đơn giản gồm ba thành phần có tính sẵn sàng `A_1, A_2, A_3` và **giả định sự cố độc lập**, khả năng tất cả cùng hoạt động là:
+In a simple model of three components with availabilities `A_1, A_2, A_3` and **independent failure assumptions**, joint availability is:
 
 \[
-A_{\mathrm{chuỗi}}=A_1A_2A_3.
+A_{\mathrm{serial}}=A_1A_2A_3.
 \]
 
-Nếu mỗi thành phần có khả năng sẵn sàng 99,9%:
+If each component is 99.9% available:
 
 \[
-A_{\mathrm{chuỗi}}=0{,}999^3\approx 99{,}7003\%.
+A_{\mathrm{serial}}=0.999^3\approx 99.7003\%.
 \]
 
-Ví dụ này cho thấy thêm phụ thuộc bắt buộc có thể làm giảm khả năng phục vụ trọn vẹn. **Trong hệ thống thật, lỗi thường tương quan**: cùng nguồn điện, cùng vùng mạng, cùng một thay đổi triển khai hoặc cùng cấu hình sai. Khi các giả định độc lập không đúng, phép nhân trên không cho kết quả tin cậy. Hơn nữa, cơ chế cache, fallback hoặc xử lý giảm chức năng có thể khiến một thành phần hỏng mà hành trình chính vẫn hoàn thành.
+This shows how adding mandatory dependencies lowers end-to-end availability. **In real systems, failures correlate**: shared power, network zones, bad deployments, or misconfigurations. When independence fails, simple multiplication is unreliable. Conversely, caches, fallbacks, or graceful degradation can let primary journeys succeed even when a component degrades.
 
-### 6.2. Dự phòng song song
+### 6.2. Parallel redundancy
 
-Nếu hai bản sao có mức khả dụng 99%, cùng có thể xử lý yêu cầu và chuyển đổi dự phòng **thành công**, trong mô hình hai lỗi độc lập:
+If two replicas each have 99% availability, both can serve requests, and failover **succeeds cleanly**, an independent-failure model yields:
 
 \[
-A_{\mathrm{song\ song}}
-=1-(1-0{,}99)^2
-=99{,}99\%.
+A_{\mathrm{parallel}}
+=1-(1-0.99)^2
+=99.99\%.
 \]
 
-Đây là **mô hình lý tưởng**. Trên thực tế, hai bản sao cùng vùng mạng có thể cùng mất điện; bộ cân bằng tải có thể lỗi; dữ liệu sao chép trễ; failover có thể mất thời gian hoặc làm gián đoạn phiên người dùng. Không thể lấy công thức làm cam kết “dùng hai máy sẽ đạt 99,99%”.
+This is an **idealized model**. In reality, two replicas in the same zone can lose power together; load balancers can fail; replicated data lags; failover takes time or drops user sessions. Never treat this formula as a guarantee that “two machines give 99.99%.”
 
-### 6.3. Dự phòng nhiều mức có chi phí gì?
+### 6.3. What do multi-level redundancies cost?
 
-| Biện pháp | Có thể cải thiện | Chi phí và rủi ro đi kèm |
+| Measure | Potential gain | Associated costs and risks |
 | --- | --- | --- |
-| Nhiều instance ứng dụng | Chịu lỗi một tiến trình/máy và chia tải | Thêm hạ tầng, cấu hình, cân bằng tải và triển khai đồng bộ |
-| Nhiều vùng sẵn sàng | Chịu lỗi một vùng hạ tầng nhất định | Truyền dữ liệu liên vùng, kiểm soát nhất quán, kết nối và chi phí |
-| Sao chép CSDL | Tăng khả năng đọc, phục hồi hoặc chuyển vai trò | Độ trễ sao chép, chọn leader, quản lý failover và nguy cơ đọc dữ liệu cũ |
-| Hàng đợi bền vững | Hấp thụ tăng tải, tách xử lý không đồng bộ | Chi phí vận hành, backlog, retry, trùng lặp, dữ liệu đến muộn |
-| Cache | Giảm tải phụ thuộc và độ trễ đọc | Mất hiệu lực cache, dữ liệu cũ, chi phí RAM và tác động tính nhất quán |
-| Circuit breaker và giới hạn tải | Hạn chế lan truyền quá tải, thất bại nhanh có kiểm soát | Một số yêu cầu bị từ chối hoặc trả kết quả suy giảm |
-| Sao lưu và kiểm tra khôi phục | Phục hồi dữ liệu khi hỏng/xóa nhầm | Lưu trữ, thời gian khôi phục, kiểm tra tính toàn vẹn và quyền truy cập |
+| Multiple app instances | Survives single process/host failure and shares load | Extra infra, config, load balancing, coordinated rollouts |
+| Multiple availability zones | Survives specific zone infrastructure failures | Cross-zone data transfer, consistency control, connectivity, cost |
+| Database replication | Improves read capacity, recovery, or role failover | Replication lag, leader election, failover ops, stale-read risk |
+| Durable queues | Absorbs load spikes, decouples async work | Ops overhead, backlogs, retries, duplicates, delayed completion |
+| Caches | Cuts dependency load and read latency | Cache invalidation, stale data, RAM cost, consistency impact |
+| Circuit breakers & load limits | Limits overload propagation, fast controlled failure | Some requests rejected or degraded |
+| Backups & restore drills | Recovers data after corruption or accidental deletion | Storage, restore time, integrity & access checks |
 
-**Sao chép dữ liệu không thay thế sao lưu.** Nếu thao tác xóa sai được sao chép đến mọi bản sao, tất cả bản sao đều có thể mất cùng bản ghi. Sao lưu tách biệt, có chính sách giữ dữ liệu và được diễn tập khôi phục giúp xử lý nhóm sự cố khác với sao chép trực tuyến.
+**Replication does not replace backups.** If a buggy delete replicates to every replica, every replica loses the record. Isolated backups with retention policies and practiced restores address different failure classes than live replication.
 
-## 7. RTO, RPO và độ tin cậy của dữ liệu
+## 7. RTO, RPO, and data reliability
 
-**RTO (Recovery Time Objective)** là mục tiêu về khoảng thời gian có thể chấp nhận để phục hồi dịch vụ sau sự cố. **RPO (Recovery Point Objective)** là mục tiêu về mức mất dữ liệu tối đa có thể chấp nhận, thường biểu diễn bằng thời gian tính từ điểm khôi phục dữ liệu gần nhất.
+**RTO (Recovery Time Objective)** is the maximum acceptable time to restore service after an outage. **RPO (Recovery Point Objective)** is the maximum acceptable data loss, typically expressed as time backward from the failure to the most recent recovery point.
 
-Ví dụ, với một hệ thống bài nộp có:
+For example, a submission system with:
 
-- **RTO = 60 phút:** cần có khả năng khôi phục chức năng trong khoảng mục tiêu một giờ theo kịch bản sự cố đã xác định.
-- **RPO = 5 phút:** mục tiêu mất dữ liệu không quá lượng cập nhật phát sinh trong 5 phút trước sự cố, theo định nghĩa khôi phục áp dụng.
+- **RTO = 60 minutes:** must restore functionality within a one-hour target under defined outage scenarios.
+- **RPO = 5 minutes:** aims to lose no more than the updates produced in the 5 minutes preceding failure, per the applicable recovery model.
 
-RTO 60 phút **không nói rằng dữ liệu sẽ được giữ đủ**; RPO 5 phút **không nói rằng khôi phục sẽ nhanh**. Sao lưu một lần mỗi ngày thông thường không thể tự bảo đảm RPO 5 phút. Để đạt RPO thấp hơn, nhóm có thể cần cơ chế ghi log liên tục, replication phù hợp và khả năng phục hồi được thử nghiệm; nhưng phải xét nguy cơ lỗi lan sang bản sao và tính bền vững xác nhận ghi.
+A 60-minute RTO **does not guarantee all data is preserved**; a 5-minute RPO **does not guarantee fast recovery**. Daily snapshots alone cannot meet a 5-minute RPO. Lowering RPO may require continuous write-ahead logs, suitable replication, and tested restores—while weighing corruption propagation and write-ack durability.
 
-### 7.1. RTO và RPO phải được kiểm chứng
+### 7.1. RTO and RPO must be verified
 
-Một kế hoạch phục hồi chưa từng thử có thể thiếu quyền truy cập, tài liệu, khóa mã hóa, dung lượng mạng hoặc thao tác đưa dịch vụ trở lại trạng thái nhất quán. Hãy mô phỏng ít nhất những kịch bản thiết yếu:
+An untested recovery plan can fail due to missing permissions, stale docs, lost encryption keys, insufficient network bandwidth, or broken state consistency steps. Drill at least essential scenarios:
 
-1. Một instance ứng dụng mất kết nối.
-2. CSDL chính không khả dụng.
-3. Dữ liệu quan trọng bị xóa hoặc ghi sai.
-4. Cấu hình triển khai mới gây lỗi diện rộng.
-5. Hết tài nguyên lưu trữ hoặc hết kết nối tới phụ thuộc thiết yếu.
+1. One app instance loses connectivity.
+2. Primary DB becomes unavailable.
+3. Critical data is deleted or miswritten.
+4. A bad deployment causes widespread errors.
+5. Storage fills up or connections to a critical dependency exhaust.
 
-Với mỗi kịch bản, đo **thời gian khôi phục thực tế** và **lượng dữ liệu bị mất/không thể đọc**; so với RTO/RPO, ghi nguyên nhân chậm và cải thiện quy trình. Đối với dữ liệu cá nhân, phải tuân thủ quyền truy cập và các ràng buộc bảo vệ dữ liệu trong suốt khôi phục.
+For each drill, measure **actual recovery time** and **lost/unreadable data volume**; compare against RTO/RPO, document slow steps, and refine runbooks. For personal data, uphold access controls and privacy rules throughout recovery.
 
-## 8. Đánh đổi độ tin cậy với chi phí: không chỉ là hóa đơn máy chủ
+## 8. Trading reliability against cost: more than server bills
 
-Chi phí để đạt mức tin cậy cao hơn thường tăng ở nhiều phần:
+Raising reliability usually increases cost across multiple dimensions:
 
-- **Chi phí tài nguyên:** máy chủ, lưu trữ, băng thông, tài nguyên dự phòng, vùng hạ tầng và dịch vụ giám sát.
-- **Chi phí phát triển:** thiết kế xử lý lỗi, chuyển đổi dữ liệu, kiểm thử hợp đồng, tương thích ngược và tự động hóa.
-- **Chi phí vận hành:** giám sát, trực sự cố, diễn tập khôi phục, bảo trì cấu hình và điều tra sự cố.
-- **Chi phí độ phức tạp:** nhiều thành phần hơn có thể tạo thêm lỗi triển khai, tương quan thất bại hoặc khó tìm nguyên nhân.
-- **Chi phí cơ hội:** nguồn lực dành cho tin cậy không thể đồng thời dành cho tính năng khác.
+- **Resource costs:** servers, storage, bandwidth, standby capacity, regions, monitoring services.
+- **Development costs:** error handling, migrations, contract tests, backward compatibility, automation.
+- **Operational costs:** monitoring, on-call rotations, recovery drills, config maintenance, incident investigation.
+- **Complexity costs:** more components introduce deployment bugs, correlated failures, and harder debugging.
+- **Opportunity costs:** effort spent on reliability cannot simultaneously build new features.
 
-Ngược lại, **không đầu tư đủ** cũng có chi phí: mất giao dịch, mất thời gian học, đội hỗ trợ quá tải, người dùng rời bỏ, sai dữ liệu, gián đoạn kỳ thi và nguy cơ pháp lý. Cần so sánh **tổng chi phí vòng đời và tổn thất dự kiến**, không chỉ số tiền thuê thêm một máy.
+Conversely, **under-investing** carries costs too: lost transactions, lost study time, swamped support teams, user churn, corrupted data, disrupted exams, and legal exposure. Compare **total lifecycle cost and expected loss**, not just the rental fee of one extra server.
 
-### 8.1. Mô hình chi phí – rủi ro đơn giản
+### 8.1. Simple cost–risk model
 
-Một khung tư duy:
+A mental framework:
 
 \[
-C_{\mathrm{tổng\ kỳ\ vọng}}
-=C_{\mathrm{phòng\ ngừa}}
-+C_{\mathrm{vận\ hành}}
-+\mathbb{E}[C_{\mathrm{sự\ cố}}].
+C_{\mathrm{expected\ total}}
+=C_{\mathrm{prevention}}
++C_{\mathrm{operations}}
++\mathbb{E}[C_{\mathrm{incidents}}].
 \]
 
-Trong đó `\mathbb{E}[C_{\mathrm{sự\ cố}}]` là tổn thất **kỳ vọng** do sự cố trong khoảng thời gian đánh giá. Mô hình không thay thế đánh giá rủi ro nghiêm trọng: sự cố mất dữ liệu hoặc lộ thông tin có thể có hậu quả khó định giá và các ràng buộc bắt buộc không thể “mua” bằng việc chấp nhận một mức chi phí thấp hơn.
+Where `\mathbb{E}[C_{\mathrm{incidents}}]` is **expected** incident loss over the evaluation period. This model does not replace severe-risk review: data loss or breaches carry hard-to-price harm, and mandatory obligations cannot be “bought off” by accepting lower spend.
 
-Ví dụ minh họa theo năm:
+Illustrative annual example:
 
-| Giả định | Hiện tại | Phương án thêm dự phòng |
+| Assumption | Current | Redundancy option |
 | --- | ---: | ---: |
-| Chi phí hạ tầng và vận hành liên quan | 120 triệu đồng | 180 triệu đồng |
-| Gián đoạn kỳ vọng theo kịch bản | 100 phút/năm | 40 phút/năm |
-| Tổn thất ước tính mỗi phút gián đoạn | 1 triệu đồng | 1 triệu đồng |
-| Tổng chi phí mô hình | 220 triệu đồng | 220 triệu đồng |
+| Related infra and ops cost | 120 million VND | 180 million VND |
+| Expected downtime per scenario | 100 minutes/year | 40 minutes/year |
+| Estimated loss per downtime minute | 1 million VND | 1 million VND |
+| Total modeled cost | 220 million VND | 220 million VND |
 
-Theo những **giả định đặt ra**, hai phương án có tổng chi phí bằng nhau. Kết quả chưa đủ để kết luận nên hay không nên thêm dự phòng: thời gian gián đoạn kỳ vọng có độ bất định, ảnh hưởng đến kỳ thi hoặc dữ liệu có thể khác nhau, và việc triển khai dự phòng có thể tạo rủi ro mới. Cần xét kịch bản xấu, mức độ chấp nhận rủi ro và các nghĩa vụ bắt buộc.
+Under these **stated assumptions**, both options share the same total modeled cost. Numbers alone do not settle the choice: expected outage time has uncertainty, exam or data impacts may differ, and adding redundancy introduces new operational risks. Consider worst-case scenarios, risk appetite, and mandatory commitments.
 
-### 8.2. Hiệu quả biên và điểm dừng hợp lý
+### 8.2. Marginal returns and sensible stopping points
 
-Câu hỏi có ích không phải “có thể đạt 100% không?”, mà là **“đầu tư tiếp cải thiện bao nhiêu trải nghiệm thiết yếu và loại bỏ rủi ro nào?”**.
+The useful question is not “can we reach 100%?”, but **“how much vital experience does the next investment improve, and which risks does it eliminate?”**.
 
-Một khoản đầu tư đầu tiên như thêm kiểm thử khôi phục, sửa retry vô hạn hoặc đặt chỉ mục đúng có thể cải thiện tin cậy với chi phí thấp. Những bước sau như kiến trúc nhiều vùng hoạt động đồng thời có thể đắt hơn rất nhiều và đòi hỏi xử lý nhất quán phức tạp. Hiệu quả biên thường giảm dần, nhưng không có đường cong chung cho mọi hệ thống; cần đo và so sánh từng phương án.
+Initial investments—such as adding restore tests, fixing infinite retries, or adding right indexes—can boost reliability cheaply. Later steps like active-active multi-region architectures cost vastly more and demand complex consistency handling. Marginal returns generally diminish, though no universal curve fits all systems; measure and compare each option.
 
-Các yếu tố cần xét trước khi tăng mức SLO gồm:
+Before raising an SLO, evaluate:
 
-1. **Tác động đến người dùng:** số người bị ảnh hưởng, hành trình quan trọng và thời điểm sự cố.
-2. **Bằng chứng thực tế:** sự cố lịch sử, nguyên nhân thường gặp, đo thời gian khôi phục và dữ liệu tải.
-3. **Chi phí thay đổi:** tài nguyên, công sức, tích hợp, vận hành, kiểm thử và đào tạo.
-4. **Rủi ro phát sinh:** phương án mới có tạo điểm lỗi chung hoặc làm phức tạp dữ liệu không?
-5. **Khả năng đảo ngược:** có thể triển khai từng bước, quan sát và quay về không?
-6. **Điều kiện để xem xét lại:** ngưỡng tải, số sự cố, mức sử dụng error budget hoặc thay đổi yêu cầu sản phẩm.
+1. **User impact:** users affected, critical journeys, outage timing.
+2. **Real evidence:** past incidents, frequent causes, measured recovery times, load data.
+3. **Change cost:** resources, engineering effort, integration, ops, testing, training.
+4. **Introduced risks:** does the new design create single points of failure or data complexity?
+5. **Reversibility:** can it roll out incrementally, be observed, and roll back?
+6. **Review triggers:** load thresholds, incident counts, error budget burn, or shifting product needs.
 
-## 9. Ca thực tế: thiết kế SLO cho chức năng nộp bài học
+## 9. Real-world case study: designing an SLO for assignment submission
 
-Giả sử một nền tảng học tập cần bảo vệ thao tác **nộp bài và nhận xác nhận đã lưu**. Việc báo thành công khi chưa lưu bền vững là lỗi chức năng; không thể coi là thành công chỉ vì phản hồi nhanh.
+Suppose a learning platform must protect **submitting work and receiving persistence confirmation**. Reporting success before durable persistence is a functional defect; speed alone cannot make it successful.
 
-### 9.1. Đặc tả chất lượng minh họa
+### 9.1. Illustrative quality specification
 
-Đây là **tình huống giả định phục vụ học tập**, không phải số liệu vận hành của một dịch vụ có thật.
+This is a **hypothetical learning scenario**, not live metrics from a real service.
 
-| Thành phần mục tiêu | Quy định minh họa |
+| Target element | Illustrative specification |
 | --- | --- |
-| Hành trình | Người học đã xác thực gửi bài nộp hợp lệ |
-| Điều kiện “tốt” | Bài nộp được lưu bền vững theo hợp đồng, trả xác nhận đúng và phản hồi trong ≤ 500 ms |
-| Mẫu số | Tất cả yêu cầu nộp bài hợp lệ đủ điều kiện đo theo quy tắc công bố |
-| Cửa sổ | 28 ngày trượt |
-| SLO | Ít nhất 99,9% yêu cầu “tốt” |
-| Chỉ số bổ sung | Lỗi máy chủ, timeout, p50/p95/p99, số yêu cầu tới, số lưu thành công, tình trạng CSDL |
-| Ràng buộc đúng đắn | Không trả thành công cho bài nộp chưa được commit; không ghi bài nộp vào tài khoản khác |
+| Journey | Authenticated learner submits a valid assignment |
+| “Good” condition | Submission durably persisted per contract, accurate ack returned, response in ≤ 500 ms |
+| Denominator | All eligible valid submission requests per published rules |
+| Window | Rolling 28 days |
+| SLO | At least 99.9% “good” requests |
+| Supporting metrics | Server errors, timeouts, p50/p95/p99, arrival rate, successful saves, DB health |
+| Correctness constraints | Never ack uncommitted submissions; never save submissions under another account |
 
-Đặt mục tiêu này không đồng nghĩa mọi thao tác đều phải có cùng SLO. Chức năng gợi ý bài học có thể chấp nhận trả dữ liệu đã lưu trong cache hoặc tạm thời bỏ qua; lưu bài nộp thì không thể tùy tiện đánh đổi đúng đắn lấy độ trễ.
+Setting this target does not mean all endpoints need identical SLOs. Lesson recommendations can tolerate cached results or temporary skips; submission persistence cannot casually trade correctness for low latency.
 
-### 9.2. Tính ngân sách lỗi và quyết định ưu tiên
+### 9.2. Computing error budget and prioritizing
 
-Với 500.000 yêu cầu hợp lệ trong cửa sổ và mục tiêu 99,9%, ngân sách là **500 yêu cầu không tốt**. Nếu đã có 430 yêu cầu không tốt, **86% ngân sách đã tiêu**. Nhóm có thể xem xét:
+With 500,000 valid requests in the window and a 99.9% goal, the budget is **500 bad requests**. If 430 bad requests have occurred, **86% of the budget is spent**. The team might consider:
 
-- Đóng băng những đợt phát hành có nguy cơ lớn trong khi điều tra lỗi lưu bài.
-- Đối chiếu những yêu cầu chậm với CPU, thời gian chờ connection pool, truy vấn CSDL và mạng.
-- Ưu tiên sửa nguyên nhân thường gặp như timeout quá ngắn, truy vấn tốn kém, retry không giới hạn.
-- Tập trung kiểm thử xác nhận bài nộp đúng một lần trong trường hợp mạng mất kết nối giữa thao tác commit và nhận phản hồi.
-- Đặt cảnh báo burn rate cho giai đoạn cao điểm như lịch nộp bài hoặc kỳ thi.
+- Freezing high-risk releases while investigating save failures.
+- Correlating slow requests with CPU, connection pool waits, DB queries, and network.
+- Prioritizing common culprits like overly tight timeouts, expensive queries, and unbounded retries.
+- Focusing tests on exactly-once submission acks when networks drop between commit and response delivery.
+- Setting burn-rate alerts ahead of peak events like assignment deadlines or exams.
 
-Các hành động là gợi ý quản lý rủi ro, không phải quy tắc bắt buộc chỉ vì đã tiêu 86%. Quyết định cuối cần dựa trên độ nghiêm trọng, thời gian còn lại của cửa sổ và chính sách vận hành của nhóm.
+These actions are risk-management suggestions, not rigid mandates triggered solely by hitting 86%. Final calls depend on severity, remaining window time, and team policy.
 
-### 9.3. So sánh ba phương án cải thiện
+### 9.3. Comparing three improvement options
 
-Giả sử phần lớn lỗi có liên quan đến quá tải CSDL khi nhiều người nộp cùng lúc.
+Suppose most failures stem from DB overload during simultaneous submissions.
 
-| Phương án | Có thể cải thiện | Đánh đổi và điều kiện |
+| Option | Potential gains | Trade-offs and conditions |
 | --- | --- | --- |
-| **A. Tối ưu truy vấn, chỉ mục và connection pool** | Giảm thời gian phục vụ, lỗi chờ tài nguyên; ít thành phần mới | Cần đo đúng nguyên nhân, kiểm thử với dữ liệu lớn; chỉ mục tăng chi phí ghi |
-| **B. Thêm instance ứng dụng và giới hạn tải** | Phân phối xử lý, tránh một tiến trình quá tải; từ chối sớm khi vượt khả năng | Không giải quyết nghẽn CSDL nếu DB là giới hạn chính; cần giao diện báo retry phù hợp |
-| **C. Hàng đợi bền vững và xử lý sau** | Hấp thụ đỉnh tải, tách xử lý phía sau khỏi request | Phải đổi ngữ nghĩa xác nhận thành “đã tiếp nhận” khi dữ liệu chưa commit; thêm backlog, retry, idempotency và quan sát |
+| **A. Tune queries, indexes, and connection pool** | Cuts service time and resource-wait errors; few new components | Requires accurate diagnosis and large-data testing; indexes raise write cost |
+| **B. Add app instances and load limits** | Distributes app work, prevents single-process overload; rejects early when capped | Does not relieve DB bottlenecks if DB is primary limit; needs retry-friendly responses |
+| **C. Durable queue and async processing** | Smooths traffic peaks, decouples heavy backend work from request | Requires changing ack semantics to “accepted” before DB commit; adds backlog, retries, idempotency, observability |
 
-Nếu sản phẩm yêu cầu **xác nhận đã lưu bền vững trong ≤ 500 ms**, C không tự động đáp ứng mục tiêu chỉ bằng cách trả lời sau khi hàng đợi nhận sự kiện. Có thể thiết kế trải nghiệm hai trạng thái “đã tiếp nhận” và “đã hoàn tất”, nhưng việc thay đổi hợp đồng API phải được thống nhất và SLI/SLO cần định nghĩa lại.
+If the product demands **durable save confirmation within ≤ 500 ms**, Option C does not automatically satisfy that contract merely by replying once a queue accepts the event. A two-state UX (“accepted” then “completed”) is possible, yet changing API contracts requires agreement and redefining the SLI/SLO.
 
-Không nên thêm nhiều máy khi đang có một truy vấn xấu gây khóa kéo dài. Hãy xác nhận cổ chai rồi thử thay đổi nhỏ, đo trước/sau với tải và dữ liệu tương đương, so sánh cả tỷ lệ thành công lẫn đuôi độ trễ.
+Never throw more app servers at a long-locking bad query. Confirm the bottleneck first, test a small change, and measure before/after under equivalent load and data across both success rates and tail latency.
 
-### 9.4. Sơ đồ ra quyết định
+### 9.4. Decision flow
 
 ```mermaid
 flowchart TD
-    A[Chọn hành trình quan trọng] --> B[Định nghĩa SLI có ranh giới rõ]
-    B --> C[Đặt SLO từ nhu cầu và dữ liệu thực tế]
-    C --> D[Đo chất lượng và ngân sách lỗi]
-    D --> E{SLO có nguy cơ vi phạm?}
-    E -- Chưa --> F[Phát triển có kiểm soát và giám sát]
-    E -- Có --> G[Điều tra sự cố và thành phần gây ảnh hưởng]
-    G --> H[So sánh phương án theo lợi ích, chi phí, rủi ro]
-    H --> I[Thử thay đổi nhỏ và kiểm chứng]
+    A[Select critical user journey] --> B[Define SLI with clear boundaries]
+    B --> C[Set SLO from user needs and real data]
+    C --> D[Measure quality and error budget]
+    D --> E{SLO at risk of breach?}
+    E -- No --> F[Develop safely and monitor]
+    E -- Yes --> G[Investigate incidents and impacting components]
+    G --> H[Compare options on benefit, cost, risk]
+    H --> I[Test small change and verify]
     I --> D
     F --> D
 ```
 
-Điểm then chốt là vòng phản hồi: **đặc tả → đo → hiểu nguyên nhân → cải thiện → đo lại**. Một dashboard chỉ đẹp khi đã qua nhiều lần kiểm chứng; không thay thế việc người dùng có hoàn thành thao tác thiết yếu hay không.
+The crux is the feedback loop: **specify → measure → diagnose → improve → re-measure**. Pretty dashboards matter only after repeated validation; they never substitute for users actually completing essential tasks.
 
-## 10. Theo dõi và kiểm chứng SLO trong thực tế
+## 10. Tracking and verifying SLOs in practice
 
-### 10.1. Số liệu cần thu thập
+### 10.1. Metrics to collect
 
-Một bảng quan sát hữu ích cho `POST /api/submissions` có thể gồm:
+A useful dashboard for `POST /api/submissions` could include:
 
-- Tổng yêu cầu **hợp lệ** trong cửa sổ và tổng yêu cầu bị loại trừ theo quy tắc đã công bố.
-- Số yêu cầu tốt, số thất bại, số thành công nhưng vượt ngưỡng độ trễ.
-- SLI hiện tại, SLO mục tiêu, ngân sách lỗi đã dùng/còn lại, burn rate theo cửa sổ ngắn/dài.
-- Tốc độ yêu cầu đến, thông lượng hoàn thành và tỷ lệ lỗi.
-- p50/p95/p99 độ trễ, thời gian chờ trong CSDL và các phụ thuộc.
-- Thời gian/độ lớn của sự cố, số người dùng bị ảnh hưởng và thời gian khôi phục.
+- Total **valid** requests in the window and requests excluded per published rules.
+- Counts of good requests, failures, and slow-but-successful requests.
+- Current SLI, target SLO, used/remaining error budget, short/long-window burn rates.
+- Arrival rate, completion throughput, and error rate.
+- Latency p50/p95/p99, DB wait times, and dependencies.
+- Incident duration/magnitude, impacted users, and recovery times.
 
-**Không lấy trung bình các p95 của nhiều instance** để ước lượng p95 chung. Nếu cần tổng hợp độ trễ giữa nhiều máy, dùng phân bố/histogram hoặc cơ chế tổng hợp phù hợp, rồi tính phân vị trên dữ liệu đã gộp. SLI theo tỷ lệ yêu cầu có thể tổng hợp chính xác hơn bằng **cộng tử số và mẫu số** trên các nhóm không trùng lặp, sau đó lấy tỷ lệ.
+**Never average p95s across instances** to estimate overall p95. Merge distributions/histograms properly across hosts, then compute percentiles on the merged dataset. Ratio SLIs aggregate accurately by **summing numerators and denominators** across non-overlapping cohorts before dividing.
 
-### 10.2. Ví dụ tính error budget bằng Python
+### 10.2. Python error-budget calculation example
 
-Đoạn mã sau tính kết quả **trên một tập yêu cầu đã cố định**, với SLO và mẫu số giả định đã được thống nhất:
+The code below evaluates a **fixed request dataset**, using agreed hypothetical SLO and denominators:
 
 ```python
 from decimal import Decimal, ROUND_FLOOR
@@ -435,95 +435,95 @@ print(report)
 # budget_fraction_used: 0.86
 ```
 
-Dùng `Decimal` tránh một số sai số biểu diễn thập phân nhị phân khi tính ngân sách. Với mẫu số quá nhỏ, ngân sách lỗi cho phép có thể dưới một yêu cầu và bị làm tròn xuống 0; khi đó giá trị `budget_fraction_used` là `None` theo mã trên. Điều này không có nghĩa SLI không thể đo được, mà là số lần không tốt cho phép trong tập mẫu nhỏ bằng 0. Với cửa sổ trượt, cần cập nhật tập mẫu và ngân sách liên tục.
+Using `Decimal` avoids binary floating-point rounding artifacts when computing budgets. On very small denominators, allowed bad requests can round down to 0, making `budget_fraction_used` return `None` here. That does not make the SLI unmeasurable—just that zero bad requests fit inside that tiny sample's allowance. For rolling windows, recalculate continuously over live sample counts.
 
-### 10.3. Kiểm tra SLO bằng kịch bản thực
+### 10.3. Verifying SLO instrumentation with real scenarios
 
-Trước khi tin một chỉ số:
+Before trusting a metric:
 
-1. Gửi một yêu cầu hợp lệ thành công và nhanh, xác minh được tính vào tử số và mẫu số.
-2. Tạo một yêu cầu hợp lệ trả lỗi máy chủ, xác minh được tính vào mẫu số nhưng không tính vào tử số.
-3. Tạo một yêu cầu hợp lệ thành công nhưng chậm hơn ngưỡng, xác minh là “không tốt”.
-4. Gửi yêu cầu không hợp lệ và kiểm tra quy tắc loại trừ có nhất quán với đặc tả.
-5. Thử timeout, yêu cầu bị hủy và trường hợp không ghi được log, xác định cách đếm tránh che giấu sự cố.
-6. Tạo sự cố nhỏ trong môi trường kiểm thử, xác nhận cảnh báo, runbook và quy trình phục hồi có hoạt động.
+1. Send a fast, successful valid request; verify it increments both numerator and denominator.
+2. Trigger a valid request returning a server error; verify it increments denominator without numerator.
+3. Trigger a valid request succeeding slower than the threshold; verify it counts as “bad.”
+4. Send invalid inputs and verify exclusion rules match the spec.
+5. Test timeouts, cancellations, and unlogged failures to verify counting does not mask outages.
+6. Simulate a minor fault in staging to confirm alerts, runbooks, and recovery steps work.
 
-Các kịch bản được thực hiện trên môi trường kiểm thử hoặc trong quy trình kiểm soát phù hợp, không phát tán dữ liệu riêng tư hay tạo gián đoạn ngoài dự kiến.
+Run scenarios in test environments under controlled procedures, avoiding private data exposure or unintended disruption.
 
-## 11. Các sai lầm thường gặp
+## 11. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why it is dangerous | Fix |
 | --- | --- | --- |
-| Đặt một SLO 99,99% cho mọi chức năng | Tốn nhiều chi phí ở các đường ít quan trọng, nhưng có thể bỏ sót hành trình thiết yếu | Phân loại hành trình và tác động người dùng |
-| Đo uptime của máy thay cho trải nghiệm | Máy chạy nhưng API có thể timeout hoặc trả dữ liệu sai | Định nghĩa SLI gần thao tác người dùng |
-| Lấy 200 OK làm mọi yêu cầu tốt | Có thể trả sai, chậm hoặc xác nhận trước khi lưu | Đo tính đúng đắn và thời hạn phản hồi theo hợp đồng |
-| Quên mẫu số và phạm vi đo | Loại trừ tùy ý làm SLI đẹp giả tạo | Công bố điều kiện đo, ranh giới, cửa sổ và cách đếm |
-| Đổi SLO nhưng không ghi lịch sử | Không thể so sánh xu hướng hoặc giải thích quyết định | Phiên bản hóa định nghĩa SLI/SLO, ghi ngày hiệu lực |
-| Dùng bảng downtime cho SLO theo yêu cầu | Trộn lẫn hai đơn vị đo khác nhau | Tính ngân sách theo đúng định nghĩa |
-| Cho rằng có bản sao là có backup | Lỗi ghi sai hoặc xóa nhầm có thể lan sang bản sao | Sao lưu độc lập và thử khôi phục |
-| Coi các lỗi hạ tầng luôn độc lập | Đánh giá quá cao lợi ích dự phòng | Xét vùng lỗi chung, triển khai, quyền và mạng |
-| Chỉ đầu tư thêm máy | Có thể vẫn nghẽn ở CSDL hoặc lỗi nghiệp vụ | Tracing và phân tích nguyên nhân trước khi tối ưu |
-| Xem error budget là quyền cố ý gây sự cố | Có thể bỏ qua lỗi nghiêm trọng và rủi ro đạo đức | Xét đúng đắn, bảo mật và tác động, không chỉ tỷ lệ |
-| Báo cáo chi phí mà quên công vận hành | Tổng chi phí thấp giả tạo | Tính hạ tầng, con người, vận hành và rủi ro |
-| Chưa bao giờ diễn tập phục hồi | RTO/RPO chỉ là lời hứa | Thử khôi phục và đo kết quả thật |
-| Tăng SLO theo phong trào | Có thể thêm độ phức tạp mà người dùng không hưởng lợi | Dùng dữ liệu, nhu cầu và lợi ích biên để quyết định |
+| Setting 99.99% SLO for every feature | Overspends on minor paths while neglecting critical journeys | Classify journeys by user impact |
+| Measuring host uptime instead of UX | Host stays up while APIs time out or return wrong data | Define SLIs close to user actions |
+| Treating 200 OK as always good | May be wrong, slow, or acked before saving | Measure contractual correctness and latency bounds |
+| Omitting denominators and scope | Arbitrary exclusions create fake rosy SLIs | Publish measurement rules, boundaries, windows, counting |
+| Changing SLOs without history | Breaks trend comparisons and decision trails | Version SLI/SLO specs with effective dates |
+| Using downtime tables for request SLOs | Mixes incompatible measurement units | Compute budgets strictly per SLI definition |
+| Assuming replicas equal backups | Corrupt writes or accidental deletes replicate everywhere | Keep isolated backups and drill restores |
+| Assuming infrastructure failures are independent | Overestimates redundancy protection | Account for shared failure domains, deploys, auth, network |
+| Simply buying more servers | May stay stuck on DB bottlenecks or logic bugs | Trace and diagnose root causes before optimizing |
+| Treating error budgets as permission for incidents | Ignores severe correctness and security flaws | Weigh correctness, security, and impact, not just ratios |
+| Reporting hardware bills without ops cost | Artificially understates total cost | Include infra, engineering, ops, and outage loss |
+| Never running recovery drills | RTO/RPO stay unproven promises | Test restores and measure real timings |
+| Raising SLOs out of vanity | Adds complexity without real user benefit | Base decisions on data, needs, and marginal value |
 
-## 12. Bài tập thực hành
+## 12. Practice exercises
 
-### Bài 1 — Tính SLI, error budget và burn rate
+### Exercise 1 — Computing SLI, error budget, and burn rate
 
-Một API có mục tiêu **SLO 99,95% yêu cầu tốt trong 28 ngày**. Trong cửa sổ, có 800.000 yêu cầu hợp lệ; 120 lỗi xử lý và 180 thành công nhưng vượt ngưỡng độ trễ, không trùng nhau.
+An API has a **99.95% good-request SLO over 28 days**. Within the window, there are 800,000 valid requests; 120 processing errors and 180 slow-but-successful requests (non-overlapping).
 
-1. Tính số yêu cầu tốt, SLI và số yêu cầu không tốt tối đa được phép.
-2. Xác định SLO có đạt hay không, ngân sách còn lại và phần trăm ngân sách đã dùng.
-3. Nếu trong một giờ tỷ lệ không tốt là 0,2%, burn rate so với mục tiêu 99,95% là bao nhiêu?
-4. Vì sao không thể kết luận từ một giờ đó rằng SLO 28 ngày chắc chắn sẽ thất bại?
+1. Compute good requests, SLI, and maximum allowed bad requests.
+2. Determine whether the SLO is met, remaining budget, and percentage consumed.
+3. If over one hour the bad-request rate hits 0.2%, what is the burn rate vs. the 99.95% target?
+4. Why does that single hour not prove the 28-day SLO will definitely fail?
 
-**Đáp án tham khảo:** số không tốt là `120 + 180 = 300`, số tốt `799.700`, SLI `799700/800000 × 100% = 99,9625%`. Ngân sách lỗi `800000 × 0,0005 = 400`, còn `100`, đã dùng `75%`. Burn rate trong giờ đo là `0,2% / 0,05% = 4`. Kết quả cả cửa sổ còn phụ thuộc lưu lượng, lỗi các thời điểm khác và cách cửa sổ thay đổi.
+**Reference answer:** bad requests `120 + 180 = 300`, good `799,700`, SLI `799700/800000 × 100% = 99.9625%`. Budget `800000 × 0.0005 = 400`, remaining `100`, consumed `75%`. Hourly burn rate `0.2% / 0.05% = 4`. Window outcome still depends on traffic, errors at other times, and rolling window shifts.
 
-### Bài 2 — So sánh mục tiêu theo thời gian
+### Exercise 2 — Comparing time-based targets
 
-Một dịch vụ được đánh giá theo **tỷ lệ thời gian sẵn sàng**, cửa sổ 30 ngày.
+A service is evaluated on **availability time percentage** over a 30-day window.
 
-1. Quy đổi mục tiêu 99,9% và 99,99% thành phút gián đoạn cho phép.
-2. Nếu một sự cố kéo dài 20 phút, mục tiêu nào vẫn có thể đạt trong giả định không có gián đoạn khác?
-3. Nếu chức năng bị ngừng 10 phút lúc gần như không có yêu cầu, có thể tự chuyển con số đó thành tỷ lệ yêu cầu lỗi hay không? Vì sao?
+1. Convert 99.9% and 99.99% targets into allowed downtime minutes.
+2. If an outage lasts 20 minutes, which target can still be met assuming no other downtime?
+3. If a feature is down for 10 minutes during near-zero traffic, can that duration directly convert into a failed-request percentage? Why or why not?
 
-**Đáp án tham khảo:** 99,9% cho phép 43,2 phút/30 ngày; 99,99% cho phép 4,32 phút/30 ngày. Một sự cố 20 phút vẫn nằm trong ngân sách 99,9% nhưng vượt ngân sách 99,99%. Không thể suy ra tỷ lệ yêu cầu lỗi chỉ từ số phút khi chưa biết lưu lượng và cách đo.
+**Reference answer:** 99.9% allows 43.2 minutes/30 days; 99.99% allows 4.32 minutes/30 days. A 20-minute outage fits within 99.9% but breaks 99.99%. You cannot derive request failure rates from minutes alone without knowing traffic patterns and counting rules.
 
-### Bài 3 — Đầu tư thêm độ tin cậy
+### Exercise 3 — Investing in higher reliability
 
-Một nền tảng học tập hiện vận hành tại một vùng hạ tầng. Nhóm đề xuất triển khai vùng thứ hai.
+A learning platform currently operates in one infrastructure region. A team proposes adding a second region.
 
-1. Liệt kê ít nhất ba loại sự cố vùng thứ hai có thể giúp giảm và ba loại sự cố **không chắc** giảm.
-2. Giải thích vì sao hai vùng vẫn có thể cùng thất bại do một đợt triển khai hoặc cấu hình sai.
-3. Nêu chi phí hạ tầng, truyền dữ liệu, nhất quán, nhân sự trực và diễn tập phát sinh.
-4. Viết một kế hoạch kiểm chứng failover và RTO/RPO có số liệu đầu vào, điều kiện thành công và cách xử lý dữ liệu bị lệch.
-5. Đề xuất khi nào lựa chọn này đáng đầu tư dựa trên tác động đến hành trình nộp bài, thay vì chỉ dựa vào danh sách công nghệ.
+1. List at least three outage types a second region helps mitigate and three it **may not** prevent.
+2. Explain why two regions can still fail together from a single bad rollout or misconfiguration.
+3. List added costs for infra, data transfer, consistency, on-call staffing, and drills.
+4. Write a failover and RTO/RPO verification plan detailing inputs, success criteria, and how to handle data divergence.
+5. State when this investment pays off based on submission-journey impact rather than technology checklists.
 
-### Bài 4 — Thiết kế SLO cho hai chức năng khác nhau
+### Exercise 4 — Designing SLOs for two distinct features
 
-Nền tảng có hai chức năng: **ghi kết quả thi** và **gợi ý bài học tiếp theo**.
+A platform has two features: **recording exam scores** and **recommending the next lesson**.
 
-1. Đề xuất SLI/SLO riêng cho mỗi chức năng, ghi rõ thành công nghĩa là gì.
-2. Nêu các ràng buộc đúng đắn/bảo mật không thể hy sinh để lấy độ trễ đẹp.
-3. Giải thích chức năng nào có thể dùng cache hoặc kết quả suy giảm mà vẫn có ích cho người dùng.
-4. Thiết kế dashboard tối thiểu gồm tỷ lệ thành công, phân vị độ trễ, ngân sách lỗi và tình trạng dữ liệu.
-5. Ghi một quyết định ngắn: bối cảnh, lựa chọn, chi phí, rủi ro và điều kiện xem xét lại.
+1. Propose separate SLIs/SLOs for each feature, explicitly defining success.
+2. List correctness/security constraints that cannot be sacrificed for lower latency.
+3. Explain which feature can serve cached or degraded results while still helping users.
+4. Design a minimal dashboard showing success rate, latency percentiles, error budget, and data health.
+5. Write a brief decision record: context, choice, cost, risks, and review triggers.
 
-## 13. Checklist trước khi chốt mục tiêu và phương án đầu tư
+## 13. Pre-approval checklist for quality targets and investments
 
-- [ ] Đã chọn hành trình người dùng cần bảo vệ và xác định mức độ quan trọng.
-- [ ] Đã định nghĩa SLI bằng sự kiện đo, tử số, mẫu số, cửa sổ, đơn vị và phạm vi.
-- [ ] Đã phân biệt tính đúng đắn, độ trễ, khả dụng, bền vững dữ liệu và khả năng phục hồi.
-- [ ] Đã đặt SLO có căn cứ từ nhu cầu, dữ liệu hiện tại và rủi ro được chấp nhận.
-- [ ] Đã phân biệt SLO nội bộ với SLA hợp đồng nếu có.
-- [ ] Đã tính error budget đúng loại SLI và có chính sách phản ứng khi lỗi tăng.
-- [ ] Đã xem xét phân vùng lỗi chung, phụ thuộc nối tiếp và giới hạn của dự phòng.
-- [ ] Đã xác định RTO/RPO khi dữ liệu và dịch vụ yêu cầu phục hồi.
-- [ ] Đã thử nghiệm khôi phục, không chỉ lưu bản backup hoặc viết runbook.
-- [ ] Đã so sánh tổng chi phí gồm hạ tầng, phát triển, vận hành và tổn thất sự cố.
-- [ ] Đã có cách đo trước/sau, phát hành từng bước và tín hiệu xem xét lại quyết định.
-- [ ] Đã giữ các ràng buộc bảo mật và tính đúng đắn như những điều kiện bắt buộc.
+- [ ] Selected critical user journeys to protect and ranked importance.
+- [ ] Defined SLIs by measured event, numerator, denominator, window, units, and scope.
+- [ ] Distinguished correctness, latency, availability, durability, and recoverability.
+- [ ] Grounded SLOs in user needs, baseline data, and accepted risk.
+- [ ] Separated internal SLOs from contractual SLAs if applicable.
+- [ ] Computed error budgets matching the SLI type with clear response policies when errors rise.
+- [ ] Evaluated shared failure domains, serial dependencies, and limits of redundancy.
+- [ ] Defined RTO/RPO where data and services require recovery.
+- [ ] Tested recovery end-to-end rather than merely storing backups or writing runbooks.
+- [ ] Compared total cost including infra, engineering, ops, and outage impact.
+- [ ] Planned before/after measurement, incremental rollout, and review triggers.
+- [ ] Treated security and correctness constraints as non-negotiable invariants.
 
-**Ghi nhớ:** Mục tiêu chất lượng dịch vụ chỉ có ích khi gắn với hành trình người dùng, có cách đo kiểm chứng và được xem xét cùng chi phí. **SLI** cho biết trạng thái đo được, **SLO** đặt mức mong muốn, **error budget** giúp cân bằng tốc độ đổi mới với rủi ro, còn **SLA** quy định cam kết chính thức nếu có. Độ tin cậy tốt không đồng nghĩa nhiều máy chủ nhất; đó là mức bảo đảm phù hợp, với các giới hạn và đánh đổi được hiểu rõ, đo được và quản lý chủ động.
+**Key takeaway:** Service quality targets are valuable only when tied to user journeys, backed by verifiable measurements, and weighed against cost. **SLIs** report observed state, **SLOs** set target levels, **error budgets** balance innovation velocity against risk, and **SLAs** formalize external commitments where applicable. Strong reliability is not having the most servers; it is providing appropriate guarantees with understood, measurable, actively managed limits and trade-offs.

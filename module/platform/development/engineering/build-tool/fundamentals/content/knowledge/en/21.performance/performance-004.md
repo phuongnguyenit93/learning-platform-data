@@ -1,134 +1,134 @@
-# Tiến trình chạy lâu dài, chi phí khởi động và tái sử dụng JVM
+# Long-Lived Processes, Startup Cost, and JVM Reuse
 
-Mỗi lần chạy một công cụ build Java đều cần khởi tạo môi trường thực thi: tạo tiến trình, khởi động Java Virtual Machine (JVM), nạp lớp, đọc cấu hình và nạp plugin. Với một build lớn, chi phí này có thể nhỏ so với biên dịch và kiểm thử. Nhưng khi developer chạy nhiều lệnh build ngắn trong ngày, thời gian khởi động lặp lại có thể chiếm phần đáng kể trong tổng thời gian chờ.
+Every time you run a Java build tool, it must initialize an execution environment: creating a process, starting the Java Virtual Machine (JVM), loading classes, reading configuration, and loading plugins. For a large build, this cost may be small compared to compilation and testing. However, when developers run many short build commands throughout the day, repeated startup time can consume a substantial portion of total wait time.
 
-Các công cụ như Gradle và Maven có cơ chế giúp giảm chi phí đó bằng cách tái sử dụng tiến trình JVM. Gradle dùng Gradle Daemon; Maven có thể chạy qua Apache Maven Daemon (`mvnd`). Ngoài tiến trình build chính, test runner, compiler hoặc worker cũng có thể chạy trong JVM riêng và có chính sách tái sử dụng khác nhau.
+Tools like Gradle and Maven provide mechanisms to reduce that cost by reusing JVM processes. Gradle uses the Gradle Daemon; Maven can run via Apache Maven Daemon (`mvnd`). Beyond the primary build process, test runners, compilers, or workers may also run in separate JVMs with different reuse policies.
 
-Hiểu đúng các tiến trình này giúp bạn chọn cấu hình phù hợp, giảm thời gian build, kiểm soát bộ nhớ và tránh nhầm lẫn giữa daemon, build cache, configuration cache và JVM chạy ứng dụng.
+Understanding these processes helps you choose appropriate settings, reduce build time, control memory usage, and avoid confusing the daemon, build cache, configuration cache, and application runtime JVM.
 
-## 1. Vì sao khởi động JVM có chi phí?
+## 1. Why Does JVM Startup Have a Cost?
 
-Một lệnh như `./gradlew build` hoặc `./mvnw verify` không chỉ thực hiện biên dịch. Trước khi task hoặc goal bắt đầu, hệ điều hành và JVM phải chuẩn bị tiến trình để chạy công cụ build.
+A command such as `./gradlew build` or `./mvnw verify` does more than just compile. Before any task or goal begins, the operating system and JVM must prepare a process to run the build tool.
 
-Một lần khởi động JVM thường gồm nhiều công việc:
+A JVM startup typically involves several operations:
 
-1. Hệ điều hành tạo process và thiết lập bộ nhớ, file handle cùng môi trường ban đầu.
-2. JVM khởi tạo runtime, heap, garbage collector, thread và các thành phần nền tảng.
-3. JVM nạp các lớp cần thiết, khởi tạo classloader và thư viện nền tảng.
-4. Công cụ build nạp Gradle/Maven core, plugin và build logic.
-5. Build tool đọc cấu hình, phân giải một số metadata/dependency và chuẩn bị công việc.
-6. Trong quá trình chạy, JVM có thể biên dịch mã thường dùng thành mã máy bằng Just-In-Time compiler (JIT).
+1. The OS creates a process and sets up memory, file handles, and the initial environment.
+2. The JVM initializes its runtime, heap, garbage collector, threads, and core components.
+3. The JVM loads required classes and initializes classloaders and base libraries.
+4. The build tool loads Gradle/Maven core, plugins, and build logic.
+5. The build tool reads configuration, resolves certain metadata/dependencies, and prepares work.
+6. During execution, the JVM may compile hot code paths into machine code via the Just-In-Time (JIT) compiler.
 
-Không phải mọi bước đều diễn ra theo một chuỗi hoàn toàn tuần tự; JVM và build tool có thể thực hiện một số việc song song. Tuy nhiên, chúng đều tạo ra chi phí trước khi công việc build chính bắt đầu.
+Not every step occurs strictly sequentially; the JVM and build tool may perform some work in parallel. Still, all of them incur overhead before core build work starts.
 
-### 1.1. Cold start và warm run
+### 1.1. Cold Start and Warm Run
 
-**Cold start** là lần chạy khi chưa có tiến trình build phù hợp đang hoạt động. Công cụ cần khởi động JVM và nạp các thành phần cần thiết.
+A **cold start** is a run when no suitable running build process is available. The tool must start a JVM and load required components.
 
-**Warm run** là lần chạy tiếp theo có thể sử dụng tiến trình build đã tồn tại, class đã được nạp, JIT đã có cơ hội tối ưu và một số dữ liệu/cache đã sẵn sàng.
+A **warm run** is a subsequent run that can reuse an existing build process, already-loaded classes, JIT optimizations, and ready data/caches.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Lần đầu:
-  gọi Gradle Wrapper
-    -> khởi động client JVM
-    -> khởi động Gradle Daemon
-    -> nạp Gradle và plugin
-    -> cấu hình build
-    -> thực thi task
+First run:
+  invoke Gradle Wrapper
+    -> start client JVM
+    -> start Gradle Daemon
+    -> load Gradle and plugins
+    -> configure build
+    -> execute tasks
 
-Lần tiếp theo:
-  gọi Gradle Wrapper
-    -> kết nối Gradle Daemon còn hoạt động
-    -> cấu hình invocation mới
-    -> thực thi task
+Subsequent run:
+  invoke Gradle Wrapper
+    -> connect to active Gradle Daemon
+    -> configure new invocation
+    -> execute tasks
 ```
 
-Daemon có thể giảm chi phí khởi động JVM và nạp công cụ. Nó không có nghĩa lần build sau bỏ qua mọi bước: mỗi invocation vẫn phải xử lý yêu cầu mới, cấu hình build theo cơ chế đang dùng và thực hiện các task cần thiết.
+The daemon can reduce JVM startup and tool-loading overhead. It does not mean subsequent builds skip every step: each invocation still processes the new request, configures the build per the active mechanism, and executes necessary tasks.
 
-### 1.2. JVM warm-up và JIT
+### 1.2. JVM Warm-Up and JIT
 
-JVM có thể tối ưu những đoạn mã được thực thi thường xuyên bằng JIT compiler. Khi một process sống lâu, một số đường chạy của Gradle/Maven và plugin có thể được tối ưu dần. Điều này góp phần làm các lần chạy sau nhanh hơn.
+The JVM can optimize frequently executed code paths using the JIT compiler. When a process lives long, hot paths in Gradle/Maven and plugins can be progressively optimized. This helps make subsequent runs faster.
 
-Không nên hiểu warm-up như một bảo đảm rằng mọi build sau sẽ nhanh hơn. Build khác nhau có thể chạy những plugin hoặc code path khác nhau; một process mới vẫn phải nạp các lớp và làm nóng các đoạn mã cần thiết. Thời gian biên dịch, test, I/O và dependency resolution vẫn có thể chiếm phần lớn tổng thời gian.
+Do not treat warm-up as a guarantee that every subsequent build will be faster. Different builds may execute different plugins or code paths; a new process must still load classes and warm up needed paths. Compilation, testing, I/O, and dependency resolution can still dominate total time.
 
-## 2. Những phần nào tạo nên tổng thời gian build?
+## 2. What Parts Make Up Total Build Time?
 
-Thời gian một lệnh build có thể được chia thành các nhóm để phân tích:
+A build command's duration can be broken down into groups for analysis:
 
-| Nhóm chi phí | Ví dụ | Cơ chế có thể giúp |
+| Cost Category | Examples | Mechanisms That Can Help |
 |---|---|---|
-| Khởi động process/JVM | Tạo process, khởi tạo JVM, nạp lớp nền tảng | Gradle Daemon hoặc Maven Daemon (`mvnd`). |
-| Khởi tạo build tool | Nạp Gradle/Maven core, plugin và build logic | Tái sử dụng daemon; tránh plugin không cần thiết. |
-| Configuration | Đọc settings, build scripts, POM, profile và cấu hình project | Gradle Configuration Cache; cấu hình Maven gọn và plugin phù hợp. |
-| Dependency resolution | Tìm metadata, tải POM/module metadata và artifact | Dependency cache, repository mirror, version cố định và quản lý cache hợp lý. |
-| Thực thi task/goal | Biên dịch, xử lý resource, test, đóng gói | Incremental build, build cache, parallelism và tối ưu task. |
-| Khởi động worker/fork | JVM riêng cho test, compiler hoặc plugin | Tái sử dụng worker trong phạm vi hỗ trợ; giảm fork không cần thiết. |
-| I/O và môi trường | Đọc/ghi file, network, container, database | Workspace/cache phù hợp, runner đủ tài nguyên và môi trường ổn định. |
+| Process/JVM startup | Creating process, initializing JVM, loading base classes | Gradle Daemon or Maven Daemon (`mvnd`). |
+| Build tool initialization | Loading Gradle/Maven core, plugins, and build logic | Reusing the daemon; avoiding unnecessary plugins. |
+| Configuration | Reading settings, build scripts, POMs, profiles, and project configuration | Gradle Configuration Cache; lean Maven configuration and suitable plugins. |
+| Dependency resolution | Locating metadata, downloading POMs/module metadata and artifacts | Dependency cache, repository mirrors, pinned versions, and sensible cache management. |
+| Task/goal execution | Compilation, resource processing, testing, packaging | Incremental builds, build cache, parallelism, and task optimization. |
+| Worker/fork startup | Separate JVMs for tests, compilers, or plugins | Reusing workers where supported; avoiding unnecessary forks. |
+| I/O and environment | Reading/writing files, network, containers, databases | Suitable workspace/caches, adequately provisioned runners, and stable environments. |
 
-Daemon chủ yếu tác động đến chi phí process/JVM và một phần khởi tạo build tool. Nó không thay thế configuration cache, build cache, dependency cache hay incremental compilation.
+The daemon mainly affects process/JVM startup and part of build tool initialization. It does not replace the configuration cache, build cache, dependency cache, or incremental compilation.
 
-## 3. Gradle Daemon là gì?
+## 3. What Is the Gradle Daemon?
 
-Gradle Daemon là một tiến trình JVM nền chạy lâu dài để thực thi các build Gradle. Khi bạn chạy Gradle Wrapper, client khởi tạo hoặc tìm một daemon tương thích rồi gửi yêu cầu build đến daemon đó.
+The Gradle Daemon is a long-lived background JVM process that executes Gradle builds. When you run the Gradle Wrapper, the client starts or locates a compatible daemon and sends the build request to it.
 
-Trong mô hình thông thường:
+In the standard model:
 
 ```mermaid
 flowchart TD
     T["Terminal / CI job"] --> W["Gradle Wrapper / client"]
-    W -->|"gửi build request"| D["Gradle Daemon JVM"]
-    D --> S["Đọc settings và cấu hình project"]
-    S --> G["Tạo task graph"]
-    G --> X["Thực thi task"]
-    X --> R["Trả kết quả cho client"]
+    W -->|"send build request"| D["Gradle Daemon JVM"]
+    D --> S["Read settings and configure projects"]
+    S --> G["Build task graph"]
+    G --> X["Execute tasks"]
+    X --> R["Return result to client"]
 ```
 
-Client chịu trách nhiệm khởi tạo kết nối và truyền yêu cầu. Daemon thực hiện phần lớn công việc build. Sau khi một invocation hoàn tất, daemon có thể tiếp tục ở trạng thái idle để phục vụ invocation khác.
+The client is responsible for establishing the connection and forwarding the request. The daemon performs most of the build work. Once an invocation finishes, the daemon can remain idle to serve another invocation.
 
-### 3.1. Daemon không phải một build session duy nhất
+### 3.1. The Daemon Is Not a Single Build Session
 
-Daemon sống lâu, nhưng mỗi lệnh Gradle vẫn là một build invocation riêng. Gradle không nên dựa vào biến static hoặc trạng thái tùy ý còn sót lại từ build trước để quyết định kết quả build sau.
+The daemon is long-lived, yet every Gradle command remains a separate build invocation. Gradle should not rely on static variables or arbitrary leftover state from a previous build to determine the outcome of a later build.
 
-Build script và plugin cần hoạt động đúng khi được gọi nhiều lần trong cùng daemon. Nếu plugin lưu mutable state trong static field hoặc giả định một process mới cho mỗi build, lỗi có thể chỉ xuất hiện khi daemon được tái sử dụng.
+Build scripts and plugins must behave correctly when invoked multiple times within the same daemon. If a plugin stores mutable state in static fields or assumes a fresh process per build, bugs may surface only when the daemon is reused.
 
-Gradle thiết kế daemon để hỗ trợ nhiều build invocation, đồng thời cung cấp các cơ chế cô lập build và quản lý trạng thái. Plugin vẫn phải tuân theo API và không được dựa vào trạng thái toàn cục ngoài hợp đồng.
+Gradle designs the daemon to support multiple build invocations while providing build isolation and state management mechanisms. Plugins must still follow the API and avoid relying on global state outside the contract.
 
-### 3.2. Daemon được bật mặc định
+### 3.2. The Daemon Is Enabled by Default
 
-Với các phiên bản Gradle hiện đại, daemon được bật mặc định. Bạn có thể kiểm tra hoặc cấu hình bằng:
+In modern Gradle versions, the daemon is enabled by default. You can verify or configure it with:
 
 ```properties
 # gradle.properties
 org.gradle.daemon=true
 ```
 
-Thông thường không cần thêm dòng này vì mặc định đã bật. Có thể tắt daemon cho một invocation bằng:
+Usually you do not need this line because it is on by default. You can disable the daemon for a single invocation via:
 
 ```bash
 ./gradlew build --no-daemon
 ```
 
-Hoặc cấu hình:
+Or configure:
 
 ```properties
 org.gradle.daemon=false
 ```
 
-Tắt daemon có thể hữu ích khi điều tra lỗi liên quan đến process lâu dài hoặc trong một số môi trường đặc biệt. Với phát triển hằng ngày, tái sử dụng daemon thường giúp giảm chi phí khởi động.
+Disabling the daemon can be useful when investigating bugs tied to long-lived processes or in certain special environments. For daily development, daemon reuse typically cuts startup overhead.
 
-### 3.3. `--no-daemon` không phải lúc nào cũng có nghĩa chỉ dùng client JVM
+### 3.3. `--no-daemon` Does Not Always Mean Using Only the Client JVM
 
-Nếu Gradle cần JVM arguments khác với JVM của client, nó có thể tạo một **single-use daemon** cho invocation đó. Tiến trình này chỉ phục vụ build hiện tại rồi dừng.
+If Gradle requires JVM arguments different from the client's JVM, it may spawn a **single-use daemon** for that invocation. This process serves only the current build and then exits.
 
-Vì vậy, `--no-daemon` có nghĩa Gradle không tái sử dụng daemon nền thông thường cho invocation; nó không bảo đảm luôn tránh được việc tạo một JVM process khác. Khi chẩn đoán startup, hãy quan sát process thực tế và JVM options, không chỉ dựa vào tên cờ.
+Thus, `--no-daemon` means Gradle will not reuse a persistent background daemon for the invocation; it does not guarantee avoiding another JVM process altogether. When diagnosing startup, observe actual processes and JVM options rather than relying solely on the flag name.
 
-## 4. Gradle chọn daemon nào để tái sử dụng?
+## 4. How Does Gradle Choose Which Daemon to Reuse?
 
-Gradle cần một daemon tương thích với yêu cầu hiện tại. Những yếu tố như phiên bản Gradle, Java home/runtime và JVM arguments ảnh hưởng đến khả năng tái sử dụng.
+Gradle needs a daemon compatible with the current request. Factors such as Gradle version, Java home/runtime, and JVM arguments affect reusability.
 
-Ví dụ, các lệnh sau có thể cần daemon khác nhau:
+For example, the following commands may require different daemons:
 
 ```text
 Build A:
@@ -142,47 +142,47 @@ Build B:
   -Xmx4g
 ```
 
-Hai invocation có yêu cầu JVM khác nhau nên không thể mặc nhiên dùng cùng một daemon. Gradle có thể khởi động daemon mới phù hợp; daemon cũ có thể tiếp tục idle cho đến khi hết thời gian chờ hoặc được dừng.
+These two invocations have different JVM requirements and cannot implicitly share the same daemon. Gradle may start a new matching daemon; the old daemon may remain idle until it times out or is stopped.
 
-Nhiều cấu hình daemon khác nhau trên cùng máy có thể làm tồn tại nhiều daemon và tiêu thụ bộ nhớ. Vì vậy, nên chuẩn hóa Gradle version, JDK chạy Gradle và JVM arguments trong nhóm nếu có thể.
+Having many different daemon configurations on the same machine can leave multiple daemons alive and consuming memory. Standardize the Gradle version, JDK running Gradle, and JVM arguments across the team where possible.
 
-## 5. Cấu hình JVM chạy Gradle Daemon
+## 5. Configuring the JVM Running the Gradle Daemon
 
-Gradle phân biệt JVM chạy client với JVM chạy daemon. Một số cấu hình thường gặp:
+Gradle distinguishes the JVM running the client from the JVM running the daemon. Common settings include:
 
-| Cấu hình | Vai trò |
+| Setting | Role |
 |---|---|
-| `JAVA_HOME` | JDK/JRE mà script hoặc công cụ dùng làm mặc định để khởi chạy JVM, tùy cách cài đặt. |
-| `org.gradle.java.home` | Chỉ định Java home cho Gradle build/daemon trong cấu hình Gradle. |
-| `org.gradle.jvmargs` | JVM arguments cho Gradle Daemon, chẳng hạn heap, metaspace và system properties. |
-| `GRADLE_OPTS` | JVM options cho Gradle client process trong các cách khởi chạy hỗ trợ biến này. |
-| `JAVA_OPTS` | JVM options được script launcher hoặc môi trường sử dụng theo cách triển khai. |
+| `JAVA_HOME` | Default JDK/JRE used by scripts or tools to launch the JVM, depending on installation. |
+| `org.gradle.java.home` | Specifies the Java home for the Gradle build/daemon in Gradle configuration. |
+| `org.gradle.jvmargs` | JVM arguments for the Gradle Daemon, such as heap, metaspace, and system properties. |
+| `GRADLE_OPTS` | JVM options for the Gradle client process in launch methods supporting this variable. |
+| `JAVA_OPTS` | JVM options used by launcher scripts or the environment depending on implementation. |
 
-Ví dụ trong `gradle.properties`:
+Example in `gradle.properties`:
 
 ```properties
 org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
 ```
 
-`-Xmx2g` đặt giới hạn heap tối đa 2 GB cho JVM được cấu hình; `MaxMetaspaceSize` giới hạn metaspace; `file.encoding` xác định encoding mặc định cho process theo cấu hình Java tương ứng.
+`-Xmx2g` sets a 2 GB maximum heap limit for the configured JVM; `MaxMetaspaceSize` caps metaspace; `file.encoding` sets the default process encoding per the corresponding Java configuration.
 
-Không nên sao chép nguyên một bộ JVM arguments lớn vào mọi máy. Heap quá thấp có thể gây `OutOfMemoryError`; heap quá cao có thể làm hệ thống thiếu RAM và khiến các test worker hoặc process khác bị ảnh hưởng. Hãy điều chỉnh theo kích thước build, số worker và bộ nhớ runner.
+Do not copy a huge set of JVM arguments blindly onto every machine. Heap set too low can trigger `OutOfMemoryError`; heap set too high can starve the system of RAM and impact test workers or other processes. Tune based on build size, worker count, and runner memory.
 
-### 5.1. `org.gradle.java.home` và Java toolchain khác nhau
+### 5.1. `org.gradle.java.home` and Java Toolchains Are Different
 
-Hai khái niệm này thường bị nhầm:
+These two concepts are often confused:
 
-- `org.gradle.java.home` chọn JDK dùng để chạy Gradle Daemon.
-- Java toolchain chọn JDK/toolchain mà các task như compile hoặc test sử dụng theo cấu hình project.
+- `org.gradle.java.home` selects the JDK used to run the Gradle Daemon.
+- A Java toolchain selects the JDK/toolchain used by tasks such as compile or test per project configuration.
 
-Ví dụ:
+Example:
 
 ```properties
 # gradle.properties
 org.gradle.java.home=C:/Java/jdk-21
 ```
 
-Và trong build script:
+And in the build script:
 
 ```groovy
 java {
@@ -192,66 +192,66 @@ java {
 }
 ```
 
-Trong ví dụ, Gradle chạy trên JDK 21 nhưng project yêu cầu toolchain Java 17 cho các task Java được hỗ trợ. Việc chọn toolchain không có nghĩa daemon tự chuyển sang JDK 17.
+In this example, Gradle runs on JDK 21 while the project requests a Java 17 toolchain for supported Java tasks. Selecting a toolchain does not automatically switch the daemon to JDK 17.
 
-Tách hai cấu hình giúp build tool dùng runtime phù hợp trong khi project vẫn biên dịch/test theo Java version mà sản phẩm hỗ trợ.
+Separating these two settings lets the build tool use a suitable runtime while the project still compiles and tests against the Java version supported by the product.
 
-## 6. Dừng và kiểm tra Gradle Daemon
+## 6. Stopping and Inspecting the Gradle Daemon
 
-Gradle daemon thường tự dừng sau một khoảng idle theo chính sách của Gradle. Bạn cũng có thể xem trạng thái hoặc yêu cầu dừng daemon.
+The Gradle daemon normally stops automatically after an idle period per Gradle policy. You can also check status or request stopping daemons.
 
 ```bash
-# Liệt kê daemon đang chạy cho Gradle version hiện tại
+# List running daemons for the current Gradle version
 ./gradlew --status
 
-# Dừng các daemon Gradle phù hợp với wrapper/version đang gọi
+# Stop Gradle daemons matching the invoked wrapper/version
 ./gradlew --stop
 ```
 
-Sau khi dừng, invocation tiếp theo có thể phải khởi động daemon mới và chịu lại chi phí cold start. Dừng daemon hữu ích khi:
+After stopping, the next invocation may have to start a new daemon and pay the cold start cost again. Stopping daemons is useful when:
 
-- Thay đổi JDK hoặc JVM arguments và muốn loại bỏ process cũ.
-- Điều tra plugin giữ state hoặc memory leak.
-- Máy đang có nhiều daemon không còn cần thiết.
-- Cần giải phóng bộ nhớ trước một tác vụ nặng.
-- Thay đổi môi trường và muốn xác nhận build dùng process mới.
+- Changing the JDK or JVM arguments and wanting to eliminate old processes.
+- Investigating stateful plugins or memory leaks.
+- Multiple unneeded daemons are running on the machine.
+- Memory needs to be freed before a heavy workload.
+- Changing the environment and verifying the build uses a fresh process.
 
-Không cần dừng daemon sau mọi lần build. Làm vậy loại bỏ lợi ích tái sử dụng và khiến các lệnh ngắn chậm hơn.
+You do not need to stop the daemon after every build. Doing so eliminates reuse benefits and slows down short commands.
 
-## 7. Gradle Daemon khác build cache và configuration cache
+## 7. Gradle Daemon vs. Build Cache and Configuration Cache
 
-Daemon và các loại cache giải quyết những chi phí khác nhau.
+The daemon and caches solve different costs.
 
-| Cơ chế | Tái sử dụng điều gì? | Có bỏ qua việc khởi động JVM không? |
+| Mechanism | What Does It Reuse? | Does It Skip JVM Startup? |
 |---|---|---|
-| Gradle Daemon | Tiến trình JVM và môi trường build tool đang hoạt động. | Có thể giảm chi phí khởi động JVM/build tool cho invocation sau. |
-| Up-to-date checking | Output hiện có của task khi inputs/outputs không thay đổi. | Không. |
-| Build cache | Output task đã lưu ở local hoặc remote cache. | Không. |
-| Configuration cache | Kết quả cấu hình build đã lưu. | Không. |
-| Dependency cache | Metadata và artifact dependency đã tải. | Không. |
+| Gradle Daemon | Active JVM process and build tool runtime. | Can reduce JVM/build tool startup cost for later invocations. |
+| Up-to-date checking | Existing task outputs when inputs/outputs are unchanged. | No. |
+| Build cache | Stored task outputs in local or remote cache. | No. |
+| Configuration cache | Stored build configuration results. | No. |
+| Dependency cache | Downloaded dependency metadata and artifacts. | No. |
 
-Các cơ chế có thể cùng được sử dụng. Ví dụ, invocation chạy trong daemon đã ấm, Gradle nạp configuration cache, task compile được đánh dấu up-to-date và một task khác lấy output từ build cache. Mỗi cơ chế tiết kiệm một phần công việc khác nhau.
+These mechanisms can work together. For example, an invocation runs in a warm daemon, Gradle loads the configuration cache, compile tasks are marked up-to-date, and another task fetches outputs from the build cache. Each mechanism saves a different piece of work.
 
-Nếu build vẫn chậm dù daemon đã được tái sử dụng, hãy xem configuration, dependency resolution và task execution thay vì chỉ tập trung vào JVM startup.
+If a build remains slow even with daemon reuse, inspect configuration, dependency resolution, and task execution rather than focusing solely on JVM startup.
 
-## 8. Tái sử dụng JVM cho test trong Gradle
+## 8. JVM Reuse for Tests in Gradle
 
-Gradle Daemon không nhất thiết chạy test trực tiếp trong cùng JVM. Task `Test` thường khởi chạy một hoặc nhiều JVM worker riêng để chạy test.
+The Gradle Daemon does not necessarily run tests directly in its own JVM. The `Test` task typically launches one or more separate worker JVMs to execute tests.
 
 ```mermaid
 flowchart TD
     D["Gradle Daemon"] --> T["Test task"]
     T --> W1["Test worker JVM 1"]
     T --> W2["Test worker JVM 2"]
-    W1 --> A["Một nhóm test classes"]
-    W2 --> B["Một nhóm test classes"]
+    W1 --> A["A group of test classes"]
+    W2 --> B["A group of test classes"]
 ```
 
-Tách test process giúp cô lập một phần trạng thái JVM và cho phép chạy test song song. Các worker có thể được tái sử dụng cho nhiều test class trong phạm vi task theo cấu hình.
+Isolating test processes provides partial JVM state isolation and enables parallel test execution. Workers can be reused across multiple test classes within the task per configuration.
 
 ### 8.1. `maxParallelForks`
 
-`maxParallelForks` giới hạn số JVM test worker chạy đồng thời cho một Test task.
+`maxParallelForks` limits how many test worker JVMs run concurrently for a `Test` task.
 
 ```groovy
 tasks.withType(Test).configureEach {
@@ -259,11 +259,11 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Tăng số fork có thể rút ngắn thời gian test nếu có đủ CPU và memory, nhưng mỗi JVM worker tiêu thụ tài nguyên riêng. Nếu mỗi worker cần heap lớn, tăng fork có thể làm máy hết RAM, gây swapping hoặc làm test chậm hơn.
+Increasing forks can shorten test times if sufficient CPU and memory exist, though each worker JVM consumes its own resources. If each worker requires a large heap, adding forks can exhaust RAM, cause swapping, or slow down tests.
 
 ### 8.2. `forkEvery`
 
-`forkEvery` giới hạn số test classes được chạy trong một worker JVM trước khi Gradle tạo process mới.
+`forkEvery` limits how many test classes run in one worker JVM before Gradle spawns a new process.
 
 ```groovy
 tasks.withType(Test).configureEach {
@@ -271,13 +271,13 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Giá trị `0` (mặc định) nghĩa là không giới hạn số test class theo ngưỡng này trong vòng đời worker của task. Đặt giá trị khác 0 có thể giúp hạn chế tác động của state bị rò rỉ giữa test classes hoặc memory leak trong test framework, nhưng tạo thêm chi phí khởi động JVM.
+The default value `0` means no limit on test classes per worker under this threshold within the task's worker lifecycle. Setting a non-zero value can limit the impact of leaked state across test classes or memory leaks in test frameworks, at the cost of extra JVM startup overhead.
 
-Không nên đặt `forkEvery = 1` chỉ để che flaky test. Điều đó tạo process mới cho mỗi test class và có thể làm suite chậm đáng kể. Hãy tìm nguyên nhân state leakage trước.
+Do not set `forkEvery = 1` just to mask flaky tests. That spawns a new process for every test class and can severely slow down the suite. Find the root cause of state leakage first.
 
-### 8.3. Cấu hình JVM của test worker
+### 8.3. Test Worker JVM Configuration
 
-Test worker có thể có JVM arguments và heap riêng:
+Test workers can have their own JVM arguments and heap settings:
 
 ```groovy
 tasks.withType(Test).configureEach {
@@ -286,25 +286,25 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Đây là cấu hình cho JVM chạy test, không phải JVM của Gradle Daemon. Nếu daemon có heap 2 GB và hai test worker mỗi worker có heap tối đa 1 GB, tổng memory có thể lớn hơn 2 GB cộng thêm overhead của các process và hệ điều hành.
+This configures the JVM running tests, not the Gradle Daemon JVM. If the daemon has a 2 GB heap and two test workers each have a 1 GB max heap, total memory can exceed 2 GB plus per-process and OS overhead.
 
-## 9. Gradle Worker API và process isolation
+## 9. Gradle Worker API and Process Isolation
 
-Plugin hoặc task có thể dùng Gradle Worker API để thực hiện công việc song song hoặc cô lập. Các isolation mode thường gặp:
+Plugins or tasks can use the Gradle Worker API to execute work in parallel or in isolation. Common isolation modes:
 
-- `noIsolation`: worker dùng chung JVM/classloader context phù hợp với task; ít chi phí process hơn nhưng cần chú ý state và thread safety.
-- `classLoaderIsolation`: worker dùng classloader riêng, hữu ích khi cần cô lập classpath nhưng không cần process riêng.
-- `processIsolation`: worker chạy trong process JVM riêng, có thể cấu hình JVM arguments và classpath riêng.
+- `noIsolation`: workers share a JVM/classloader context suitable for the task; lower process overhead, but requires attention to state and thread safety.
+- `classLoaderIsolation`: workers get separate classloaders, useful when classpath isolation is needed without a separate OS process.
+- `processIsolation`: workers run in separate JVM processes, allowing separate JVM arguments and classpaths.
 
-Process isolation tăng mức cô lập nhưng phải trả chi phí tạo process và bộ nhớ. Classloader isolation nhẹ hơn nhưng không tạo ranh giới process của hệ điều hành.
+Process isolation increases isolation while paying process creation and memory costs. Classloader isolation is lighter, though it provides no OS process boundary.
 
-Worker API là cơ chế dành cho plugin/task, khác với Gradle Daemon và Test task. Không nên tạo process mới cho từng thao tác nhỏ nếu chi phí khởi động lớn hơn công việc thực hiện.
+The Worker API is a mechanism for plugins/tasks, distinct from the Gradle Daemon and the `Test` task. Do not spawn a new process for tiny operations if startup overhead exceeds the actual work.
 
-## 10. Tái sử dụng compiler process
+## 10. Compiler Process Reuse
 
-Java compiler có thể chạy trong JVM của Gradle hoặc được fork ra process riêng tùy cấu hình task và plugin.
+The Java compiler can run inside Gradle's JVM or fork into a separate process depending on task and plugin configuration.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -313,27 +313,27 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-`fork = true` yêu cầu compiler chạy trong process riêng theo cấu hình fork options. Điều này có thể giúp cô lập compiler memory hoặc tùy chọn runtime, nhưng thêm chi phí process. Với build nhỏ, fork có thể không đem lại lợi ích; với compile lớn hoặc cần JVM/compiler options riêng, nó có thể phù hợp.
+`fork = true` instructs the compiler to run in a separate process with the configured fork options. This helps isolate compiler memory or runtime options, while adding process overhead. For small builds, forking may offer no benefit; for large compilations or custom JVM/compiler options, it can be appropriate.
 
-Gradle có cơ chế worker/process quản lý việc thực thi compiler; cách process được giữ hoặc tái sử dụng phụ thuộc task, phiên bản và cấu hình. Đừng giả định compiler process luôn sống lâu như Gradle Daemon.
+Gradle manages compiler execution via worker/process mechanisms; how processes are retained or reused depends on the task, version, and configuration. Do not assume a compiler process always stays alive like the Gradle Daemon.
 
-### 10.1. Toolchain và compiler process
+### 10.1. Toolchains and Compiler Processes
 
-Nếu project dùng Java toolchain, compiler được chọn theo toolchain thay vì mặc định phải là JDK chạy daemon. Điều này giúp build trên daemon JDK mới nhưng vẫn compile bằng target JDK đã chỉ định.
+If a project uses a Java toolchain, the compiler is selected according to the toolchain rather than defaulting to the JDK running the daemon. This lets builds run on a newer daemon JDK while still compiling with the target JDK specified.
 
-Khi điều tra compile chậm, hãy tách các yếu tố: daemon cold/warm, compiler process fork hay in-process, số source file, annotation processor, classpath, incremental compilation và I/O.
+When investigating slow compilation, separate factors: cold/warm daemon, forked vs. in-process compiler, source file count, annotation processors, classpath, incremental compilation, and I/O.
 
-## 11. Maven: JVM của mỗi lần chạy Maven
+## 11. Maven: A JVM per Maven Invocation
 
-Khi chạy Maven thông thường:
+When running standard Maven:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Maven Wrapper đảm bảo sử dụng phiên bản Maven được project khai báo/tải về, nhưng wrapper không tự biến Maven thành daemon chạy lâu dài. Một invocation Maven thông thường khởi chạy một JVM cho Maven process, thực hiện lifecycle rồi kết thúc process.
+The Maven Wrapper ensures the project-declared/downloaded Maven version is used, but the wrapper does not turn Maven into a long-lived daemon. A standard Maven invocation launches a JVM for the Maven process, executes the lifecycle, and exits.
 
-Nếu liên tục gọi nhiều lệnh Maven riêng biệt, ví dụ:
+If you repeatedly invoke separate Maven commands, such as:
 
 ```bash
 ./mvnw validate
@@ -341,64 +341,64 @@ Nếu liên tục gọi nhiều lệnh Maven riêng biệt, ví dụ:
 ./mvnw package
 ```
 
-thì mỗi lệnh có thể phải khởi động Maven/JVM và cấu hình project lại. Nếu mục tiêu là thực hiện tuần tự các phase, thường có thể gộp thành một invocation:
+each command may have to start Maven/JVM and re-configure the project. If the goal is sequential lifecycle phases, you can usually combine them into a single invocation:
 
 ```bash
 ./mvnw package
 ```
 
-Maven sẽ đi qua các phase trước `package` trong default lifecycle. Gộp lệnh giúp tránh startup/configuration lặp lại và bảo đảm các phase chạy trong cùng một invocation.
+Maven will run through the phases preceding `package` in the default lifecycle. Combining commands avoids repeated startup/configuration and ensures phases execute in one invocation.
 
 ## 12. Maven Daemon (`mvnd`)
 
-Apache Maven Daemon, thường được gọi bằng lệnh `mvnd`, cung cấp tiến trình Maven chạy lâu dài để giảm chi phí khởi động giữa các invocation. Nó có thể giữ JVM và Maven runtime đã nạp để những lần chạy tiếp theo không phải khởi tạo từ đầu.
+Apache Maven Daemon, typically invoked with the `mvnd` command, provides a long-lived Maven process to reduce startup costs between invocations. It can keep the JVM and Maven runtime loaded so subsequent runs do not initialize from scratch.
 
-Mô hình khái quát:
+Conceptual model:
 
 ```mermaid
 flowchart TD
     C["Terminal / CI"] --> M["mvnd client"]
-    M -->|"gửi yêu cầu"| D["Maven Daemon JVM"]
-    D --> P["Đọc POM và cấu hình Maven"]
-    P --> L["Chạy lifecycle và plugin goals"]
-    L --> R["Trả kết quả"]
+    M -->|"send request"| D["Maven Daemon JVM"]
+    D --> P["Read POMs and configure Maven"]
+    P --> L["Run lifecycle and plugin goals"]
+    L --> R["Return result"]
 ```
 
-Maven Daemon là một công cụ/launcher riêng, không đồng nghĩa với việc `mvnw` thông thường tự bật daemon. Muốn dùng `mvnd`, cần cài đặt hoặc tích hợp nó theo hướng dẫn của môi trường phát triển và dùng lệnh `mvnd`.
+Maven Daemon is a separate tool/launcher; standard `mvnw` does not automatically enable a daemon. To use `mvnd`, install or integrate it according to your development environment guidelines and run the `mvnd` command.
 
-Các lệnh thường dùng của Maven Daemon gồm:
+Common Maven Daemon commands include:
 
 ```bash
-# Chạy Maven qua daemon
+# Run Maven through the daemon
 mvnd clean verify
 
-# Xem trạng thái daemon
+# View daemon status
 mvnd --status
 
-# Dừng daemon
+# Stop daemons
 mvnd --stop
 ```
 
-Tùy phiên bản và cách cài đặt, cú pháp tùy chọn có thể khác; hãy kiểm tra `mvnd --help` của bản đang dùng.
+Exact flag syntax may vary by version and installation; check `mvnd --help` for your version.
 
-### 12.1. Khi nào `mvnd` hữu ích?
+### 12.1. When Is `mvnd` Useful?
 
-`mvnd` có thể hữu ích khi:
+`mvnd` can be useful when:
 
-- Developer chạy nhiều Maven build ngắn trong cùng phiên làm việc.
-- Một IDE hoặc script thường xuyên gọi Maven nhiều lần.
-- Build có chi phí khởi động Maven/JVM đáng kể so với thời gian thực thi.
-- Môi trường có thể giữ daemon giữa các invocation.
+- Developers run many short Maven builds within the same work session.
+- An IDE or script frequently invokes Maven repeatedly.
+- The build has significant Maven/JVM startup cost relative to execution time.
+- The environment can keep the daemon alive across invocations.
 
-Nếu chỉ chạy một build dài trong runner dùng một lần, phần tiết kiệm startup qua các invocation có thể nhỏ. Khi đó, tối ưu dependency resolution, plugin, test và task thực thi có thể có tác động lớn hơn.
+If you run only a single long build inside a single-use runner, cross-invocation startup savings will be small. In that case, optimizing dependency resolution, plugins, tests, and task execution will have greater impact.
 
-## 13. JVM fork của Maven Surefire và Failsafe
+## 13. Maven Surefire and Failsafe JVM Forks
 
-Maven có thể chạy test trong JVM của Maven hoặc fork JVM riêng tùy plugin và cấu hình. Surefire dùng cho unit test; Failsafe thường dùng cho integration test.
+Maven can run tests inside Maven's JVM or fork separate JVMs depending on plugins and configuration. Surefire handles unit tests; Failsafe typically handles integration tests.
 
 ### 13.1. `forkCount`
 
-`forkCount` xác định số JVM test process có thể chạy đồng thời. Ví dụ:
+`forkCount` controls how many test JVM processes can run concurrently. Example:
 
 ```xml
 <plugin>
@@ -411,11 +411,11 @@ Maven có thể chạy test trong JVM của Maven hoặc fork JVM riêng tùy pl
 </plugin>
 ```
 
-Hai fork có thể chạy test song song khi cấu hình và điều kiện phù hợp. Mỗi process có heap, classloader và overhead riêng. Tăng `forkCount` có thể cải thiện throughput nhưng cũng tăng memory pressure và tranh chấp tài nguyên.
+Two forks can run tests in parallel when configuration and conditions permit. Each process has its own heap, classloader, and overhead. Increasing `forkCount` can improve throughput while also increasing memory pressure and resource contention.
 
 ### 13.2. `reuseForks`
 
-Surefire mặc định thường tái sử dụng fork JVM cho nhiều test class trong cùng execution. Có thể cấu hình:
+By default, Surefire typically reuses a forked JVM across multiple test classes within the same execution. You can configure:
 
 ```xml
 <configuration>
@@ -424,13 +424,13 @@ Surefire mặc định thường tái sử dụng fork JVM cho nhiều test clas
 </configuration>
 ```
 
-Khi `reuseForks` là `true`, process được giữ để chạy nhiều test class, giảm startup cost. Khi `false`, Surefire có thể tạo fork riêng cho từng test class, tăng cô lập process nhưng tốn thời gian hơn.
+When `reuseForks` is `true`, the process is kept to run multiple test classes, lowering startup cost. When `false`, Surefire can spawn a new fork per test class, increasing process isolation at higher startup cost.
 
-Không nên tắt reuse chỉ để tránh xử lý shared state không đúng. Trước tiên, hãy sửa test để độc lập và cleanup đầy đủ. Chỉ thay đổi fork/reuse khi có lý do kỹ thuật rõ ràng.
+Do not disable reuse merely to work around improperly handled shared state. Fix tests to be independent and clean up thoroughly first. Change fork/reuse only for a clear technical reason.
 
-### 13.3. JVM options của test fork
+### 13.3. Test Fork JVM Options
 
-Surefire có thể nhận JVM arguments qua cấu hình `argLine`:
+Surefire can pass JVM arguments via `argLine`:
 
 ```xml
 <configuration>
@@ -438,11 +438,11 @@ Surefire có thể nhận JVM arguments qua cấu hình `argLine`:
 </configuration>
 ```
 
-Các tùy chọn này dành cho fork test JVM, không phải Maven JVM. `MAVEN_OPTS` hoặc `.mvn/jvm.config` thường được dùng để cấu hình JVM chạy Maven; không nên nhầm hai phạm vi.
+These options apply to forked test JVMs, not the Maven JVM. `MAVEN_OPTS` or `.mvn/jvm.config` are commonly used to configure the Maven JVM; do not confuse the two scopes.
 
-## 14. Maven Compiler Plugin và fork compiler
+## 14. Maven Compiler Plugin and Forking the Compiler
 
-Maven Compiler Plugin có tùy chọn fork để gọi compiler process riêng trong một số cấu hình:
+The Maven Compiler Plugin provides a `fork` option to invoke a separate compiler process in certain configurations:
 
 ```xml
 <plugin>
@@ -457,19 +457,19 @@ Maven Compiler Plugin có tùy chọn fork để gọi compiler process riêng t
 </plugin>
 ```
 
-Tên tham số và cách hỗ trợ phụ thuộc phiên bản plugin/compiler. Fork compiler có thể cần khi phải dùng executable/compiler riêng hoặc giới hạn bộ nhớ độc lập. Nó cũng tạo thêm process và chi phí khởi động.
+Parameter names and support depend on the plugin and compiler versions. Forking the compiler may be necessary when using an external executable/compiler or independent memory limits. It also adds process creation and startup overhead.
 
-Nếu Maven chạy trên JDK phù hợp và không có yêu cầu đặc biệt, compile in-process có thể đơn giản hơn. Hãy đo thời gian và memory trước khi bật fork chỉ vì nghĩ rằng nhiều JVM luôn nhanh hơn.
+If Maven runs on the right JDK with no special requirements, in-process compilation can be simpler. Measure time and memory before enabling `fork` just out of a belief that more JVMs are always faster.
 
-## 15. JVM options cho Maven
+## 15. JVM Options for Maven
 
-Một số cách cấu hình JVM chạy Maven:
+Ways to configure the JVM running Maven:
 
-- `MAVEN_OPTS`: biến môi trường chứa JVM arguments cho Maven launcher.
-- `.mvn/jvm.config`: file trong repository chứa JVM arguments dùng bởi Maven Wrapper/launcher theo hỗ trợ của phiên bản Maven.
-- Toolchain/plugin configuration: chọn JDK hoặc compiler cho tác vụ cụ thể.
+- `MAVEN_OPTS`: environment variable holding JVM arguments for the Maven launcher.
+- `.mvn/jvm.config`: file in the repository holding JVM arguments used by the Maven Wrapper/launcher as supported by the Maven version.
+- Toolchain/plugin configuration: selects the JDK or compiler for specific tasks.
 
-Ví dụ `.mvn/jvm.config`:
+Example `.mvn/jvm.config`:
 
 ```text
 -Xms512m
@@ -477,163 +477,163 @@ Ví dụ `.mvn/jvm.config`:
 -Dfile.encoding=UTF-8
 ```
 
-File này có thể được commit nếu các giá trị là cấu hình chung an toàn cho dự án. Không đưa secret hoặc đường dẫn cá nhân vào đó.
+This file can be committed if its values are safe project-wide defaults. Do not put secrets or personal local paths inside it.
 
-Nếu dùng `mvnd`, hãy kiểm tra cách phiên bản Maven Daemon nhận JVM arguments và cấu hình daemon; không giả định mọi biến launcher của `mvn` được diễn giải hoàn toàn giống `mvnd`.
+If using `mvnd`, check how your Maven Daemon version reads JVM arguments and daemon configuration; do not assume every `mvn` launcher variable is interpreted identically by `mvnd`.
 
-## 16. Tái sử dụng JVM và chi phí bộ nhớ
+## 16. JVM Reuse and Memory Cost
 
-Tiến trình chạy lâu dài giảm startup cost nhưng giữ bộ nhớ giữa các invocation. Một Gradle Daemon có heap, metaspace, thread, classloader và cache trong bộ nhớ. Mỗi test worker hoặc compiler fork cũng có memory footprint riêng.
+Long-lived processes cut startup cost at the expense of retaining memory between invocations. A Gradle Daemon holds heap, metaspace, threads, classloaders, and in-memory caches. Each test worker or compiler fork also carries its own memory footprint.
 
-Ví dụ một runner có:
+Example runner layout:
 
 ```text
-Gradle Daemon:       heap tối đa 2 GB
-Test worker 1:       heap tối đa 1 GB
-Test worker 2:       heap tối đa 1 GB
-IDE:                 dùng thêm bộ nhớ
-Container/OS:        cần memory cho native overhead và page cache
+Gradle Daemon:       max heap 2 GB
+Test worker 1:       max heap 1 GB
+Test worker 2:       max heap 1 GB
+IDE:                 uses additional memory
+Container/OS:        needs memory for native overhead and page cache
 ```
 
-Giới hạn heap không bằng tổng memory thực tế. Mỗi JVM còn có metaspace, code cache, thread stack, direct buffer và native memory. Container có giới hạn RAM cũng có thể làm process bị kill dù từng heap riêng chưa đạt `-Xmx`.
+Heap limits do not equal total actual memory. Each JVM also uses metaspace, code cache, thread stacks, direct buffers, and native memory. Memory-constrained containers may kill processes even before any individual heap hits `-Xmx`.
 
-### 16.1. Vì sao tăng số worker có thể làm build chậm?
+### 16.1. Why Can Increasing Workers Slow Down a Build?
 
-Tăng song song chỉ hữu ích khi có đủ CPU, memory và I/O. Nếu quá nhiều JVM cùng chạy:
+Adding parallelism helps only with enough CPU, memory, and I/O. If too many JVMs run at once:
 
-- CPU bị oversubscribe và thread tranh chấp.
-- Heap và native memory tăng, gây GC hoặc swapping.
-- Các test dùng chung database/file/port gây tranh chấp.
-- Disk và network bị quá tải.
-- Daemon và worker cạnh tranh bộ nhớ với IDE hoặc ứng dụng khác.
+- CPUs become oversubscribed and threads contend.
+- Heap and native memory grow, triggering heavy GC or swapping.
+- Tests sharing databases/files/ports collide.
+- Disk and network become overloaded.
+- Daemons and workers compete for memory with the IDE or other apps.
 
-Hãy tăng `maxParallelForks`, `forkCount` hoặc worker count từng bước và đo trên runner thực tế.
+Increase `maxParallelForks`, `forkCount`, or worker counts incrementally and measure on a real runner.
 
-### 16.2. Giới hạn số worker Gradle
+### 16.2. Limiting Gradle Worker Count
 
-Gradle có thể giới hạn số worker thực thi đồng thời:
+Gradle can cap concurrent workers:
 
 ```properties
 org.gradle.workers.max=4
 ```
 
-Giá trị phù hợp phụ thuộc CPU, RAM, loại task và mức song song trong test. Nếu `Test` task tự fork nhiều JVM, cần xét tổng số process chứ không chỉ Gradle worker count.
+The right value depends on CPU, RAM, task types, and test parallelism. If `Test` tasks fork multiple JVMs themselves, account for total processes rather than just the Gradle worker count.
 
-## 17. Lợi ích và rủi ro của tiến trình chạy lâu dài
+## 17. Benefits and Risks of Long-Lived Processes
 
-| Khía cạnh | Lợi ích | Rủi ro/cần quản lý |
+| Aspect | Benefit | Risks / Needs Management |
 |---|---|---|
-| Startup | Giảm khởi động JVM và nạp build tool lặp lại. | Daemon mới vẫn cần cold start khi không có daemon tương thích. |
-| Warm-up | Có thể tận dụng class đã nạp và JIT đã tối ưu. | Không bảo đảm mọi code path đều được làm nóng. |
-| Bộ nhớ | Cache và runtime đã sẵn sàng cho invocation sau. | Giữ heap/metaspace và native memory khi idle. |
-| Nhiều invocation | IDE/script gọi build thường xuyên nhanh hơn. | Plugin có state sai hoặc memory leak có thể tích lũy. |
-| Isolation | Tách build daemon khỏi client; test worker có thể tách process. | Nhiều process làm tăng độ phức tạp và memory footprint. |
-| CI | Có lợi trên runner sống lâu hoặc nhiều invocation. | Runner dùng một lần có ít cơ hội hưởng lợi từ reuse giữa job. |
-| Bảo mật | Process chạy dưới user/identity riêng có thể được kiểm soát. | Agent dùng chung có thể giữ workspace, cache hoặc quyền truy cập nhạy cảm. |
+| Startup | Reduces repeated JVM startup and build tool loading. | New daemons still pay cold start when no compatible daemon exists. |
+| Warm-up | Can leverage loaded classes and JIT optimizations. | No guarantee every code path is warmed up. |
+| Memory | Caches and runtime remain ready for later invocations. | Retains heap/metaspace and native memory while idle. |
+| Frequent invocations | Faster when IDEs/scripts invoke builds repeatedly. | Stateful plugins or memory leaks can accumulate. |
+| Isolation | Separates build daemon from client; test workers can isolate processes. | Multiple processes increase complexity and memory footprint. |
+| CI | Helpful on persistent runners or multi-invocation jobs. | Ephemeral runners see little cross-job reuse benefit. |
+| Security | Processes run under controllable users/identities. | Shared agents might retain workspaces, caches, or sensitive credentials. |
 
-## 18. Khi nào nên tái sử dụng và khi nào nên khởi động process mới?
+## 18. When to Reuse vs. When to Start a Fresh Process
 
-Tái sử dụng thường phù hợp khi:
+Reuse is generally appropriate when:
 
-- Nhiều build invocation ngắn chạy liên tiếp.
-- Plugin và build logic tuân thủ API, không phụ thuộc state cũ.
-- JDK/JVM arguments được chuẩn hóa.
-- Runner có đủ bộ nhớ để giữ daemon idle.
-- Các test có thể chạy ổn định trong worker được tái sử dụng.
+- Many short build invocations run back-to-back.
+- Plugins and build logic follow APIs without relying on stale state.
+- JDK/JVM arguments are standardized.
+- The runner has enough memory to keep daemons idle.
+- Tests run reliably inside reused workers.
 
-Process mới hoặc fork riêng có thể phù hợp khi:
+A fresh process or separate fork may be appropriate when:
 
-- Cần cô lập state hoặc dependency runtime.
-- Plugin/compiler/test framework có memory leak đã được xác định.
-- Test cần JVM arguments hoặc JDK khác.
-- Cần cô lập process để bảo vệ hoặc tái hiện lỗi.
-- Tác vụ có side effect và không thể dùng chung runtime an toàn.
+- State or runtime dependency isolation is required.
+- A plugin, compiler, or test framework has a confirmed memory leak.
+- Tests require different JVM arguments or JDKs.
+- Process isolation is needed for protection or reproducing a bug.
+- An operation has side effects and cannot safely share a runtime.
 
-Không nên coi process mới là cách sửa chung cho mọi lỗi. Nếu một test phụ thuộc thứ tự hoặc plugin giữ state không đúng, fork mới có thể chỉ che triệu chứng.
+Do not treat spawning new processes as a universal fix for every bug. If a test depends on ordering or a plugin leaks state improperly, a fresh fork may only mask the symptom.
 
-## 19. CI: daemon có hữu ích trên runner không?
+## 19. CI: Are Daemons Useful on Runners?
 
-Hiệu quả phụ thuộc vòng đời runner.
+Effectiveness depends on runner lifecycle.
 
-### 19.1. Persistent runner
+### 19.1. Persistent Runners
 
-Runner tồn tại lâu và xử lý nhiều build có thể hưởng lợi từ daemon reuse giữa các invocation hoặc job, nếu cùng user, Gradle version, JDK và JVM arguments tương thích. Maven Daemon cũng có thể hữu ích khi nhiều invocation Maven chạy trên runner đó.
+Long-lived runners handling multiple builds can benefit from daemon reuse across invocations or jobs when user, Gradle version, JDK, and JVM arguments match. Maven Daemon can similarly help when many Maven invocations run on that runner.
 
-Tuy nhiên, cần quản lý memory, workspace cleanup, cache ownership và quyền truy cập giữa các job. Runner không nên giữ lại secret hoặc trạng thái build nhạy cảm sau khi job hoàn tất.
+However, you must manage memory, workspace cleanup, cache ownership, and permissions between jobs. Runners must not retain secrets or sensitive build state after a job finishes.
 
-### 19.2. Ephemeral runner/container
+### 19.2. Ephemeral Runners/Containers
 
-Runner được tạo mới cho từng job thường không giữ daemon sang job tiếp theo. Daemon vẫn có thể giúp nếu cùng job chạy nhiều invocation, nhưng lợi ích giữa các job gần như không có khi container/process bị hủy.
+Runners created fresh for each job typically do not preserve daemons to the next job. The daemon can still help if a single job runs multiple invocations, though cross-job benefit disappears when the container/process is destroyed.
 
-Trong môi trường này, gộp các phase/task cần thiết vào một invocation thường giảm startup lặp lại. Ví dụ dùng `./gradlew clean build` thay vì gọi riêng `clean`, `test`, `jar`, `check` nếu mục tiêu thực sự là build tổng hợp.
+In such environments, combining needed phases/tasks into a single invocation reduces repeated startup. For example, run `./gradlew clean build` rather than calling `clean`, `test`, `jar`, and `check` separately when the goal is a combined build.
 
-### 19.3. Không chia sẻ daemon giữa các mức tin cậy khác nhau
+### 19.3. Never Share Daemons Across Different Trust Levels
 
-Build script và plugin là mã thực thi. Không nên để mã không tin cậy từ pull request chạy dưới cùng user hoặc môi trường có quyền truy cập daemon, workspace, cache và secret của pipeline phát hành.
+Build scripts and plugins are executable code. Untrusted code from pull requests must never run under the same user or environment with access to daemons, workspaces, caches, and secrets of release pipelines.
 
-Hãy tách runner/user hoặc dùng môi trường ephemeral cho job không tin cậy. Daemon reuse là tối ưu hiệu năng; nó không thay thế ranh giới bảo mật giữa các job.
+Separate runners/users or use ephemeral environments for untrusted jobs. Daemon reuse is a performance optimization; it does not replace security boundaries between jobs.
 
-## 20. Tác động của môi trường và JVM arguments đến daemon reuse
+## 20. Impact of Environment and JVM Arguments on Daemon Reuse
 
-Nếu một invocation dùng JDK hoặc JVM arguments khác, Gradle có thể cần daemon khác. Điều này có thể tạo ra nhiều daemon idle.
+If an invocation uses a different JDK or JVM arguments, Gradle may need a different daemon. This can leave multiple idle daemons behind.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Một project đặt `org.gradle.java.home` khác project khác.
-- Developer dùng Gradle version khác nhau qua wrapper.
-- `org.gradle.jvmargs` khác nhau giữa project/user.
-- IDE và terminal khởi chạy Gradle với môi trường JDK khác nhau.
-- Nhiều build yêu cầu system properties hoặc heap khác nhau.
+- One project sets a different `org.gradle.java.home` from another.
+- Developers use different Gradle versions via wrappers.
+- `org.gradle.jvmargs` differs across projects or users.
+- The IDE and terminal launch Gradle with different JDK environments.
+- Multiple builds request different system properties or heap sizes.
 
-Hãy chuẩn hóa cấu hình chung trong project hoặc user environment theo chính sách nhóm. Với cấu hình chỉ phục vụ một build, cân nhắc phạm vi ảnh hưởng để tránh tạo nhiều daemon không cần thiết.
+Standardize shared settings across projects or user environments per team policy. For single-build settings, weigh the scope to avoid spawning unnecessary daemons.
 
-Nếu đổi `JAVA_HOME` nhưng build vẫn dùng daemon cũ, kiểm tra JVM thực tế của daemon và cấu hình Gradle. Khi cần loại trừ daemon cũ trong điều tra, chạy `./gradlew --stop` rồi chạy lại với môi trường đã chọn.
+If changing `JAVA_HOME` still hits an old daemon, verify the daemon's actual JVM and Gradle settings. To eliminate old daemons during investigation, run `./gradlew --stop` and re-run with the chosen environment.
 
-## 21. Đo startup cost và lợi ích reuse
+## 21. Measuring Startup Cost and Reuse Benefits
 
-Không nên kết luận daemon giúp build nhanh bao nhiêu chỉ từ một lần chạy. Hãy đo cold và warm invocation trong điều kiện tương đương.
+Do not judge how much a daemon helps from a single run. Measure cold and warm invocations under equivalent conditions.
 
-Một phép đo đơn giản:
+A simple measurement:
 
 ```bash
-# Dừng daemon để tạo điều kiện cold start
+# Stop daemons to create a cold start condition
 ./gradlew --stop
 
-# Lần chạy đầu
+# First run
 ./gradlew help
 
-# Lần chạy tiếp theo, daemon có thể được tái sử dụng
+# Next run, where the daemon can be reused
 ./gradlew help
 ```
 
-Đo thời gian bằng công cụ shell hoặc CI timing. Lặp lại vài lần và so sánh median thay vì dựa vào một mẫu duy nhất. Đảm bảo không có cập nhật dependency hoặc tải mạng khác nhau giữa các lần đo.
+Measure duration with shell tools or CI timing. Repeat several times and compare medians instead of relying on a single sample. Ensure no differing dependency updates or network downloads occur between runs.
 
-Với Gradle, có thể dùng:
+With Gradle, you can use:
 
 ```bash
 ./gradlew build --profile
 ```
 
-hoặc build scan nếu dự án và tổ chức cho phép. Các báo cáo này giúp phân biệt configuration, task execution và các phần tốn thời gian. Đừng chia sẻ build scan chứa thông tin nội bộ nếu chưa xem xét quyền truy cập và dữ liệu được thu thập.
+or build scans if permitted by the project and organization. These reports distinguish configuration, task execution, and time-consuming sections. Do not share build scans containing internal information without reviewing access controls and collected data.
 
-Với Maven, dùng log thời gian của Maven hoặc CI để quan sát thời gian từng phase/plugin. Nếu so sánh `mvn` và `mvnd`, giữ nguyên Maven version, JDK, repository cache, arguments và workspace.
+With Maven, use Maven or CI timing logs to inspect phase/plugin durations. When comparing `mvn` and `mvnd`, keep Maven version, JDK, repository cache, arguments, and workspace identical.
 
-### 21.1. So sánh đúng cách
+### 21.1. Comparing Properly
 
-Khi so sánh:
+When comparing:
 
-1. Dùng cùng source revision và build arguments.
-2. Giữ cùng JDK, Gradle/Maven version và dependency cache.
-3. Phân biệt cold daemon với warm daemon.
-4. Không so sánh một lần build sạch với một lần build incremental.
-5. Đo riêng startup/configuration và task execution nếu có thể.
-6. Ghi lại memory và số process, không chỉ thời gian.
+1. Use the same source revision and build arguments.
+2. Keep the same JDK, Gradle/Maven version, and dependency cache.
+3. Distinguish a cold daemon from a warm daemon.
+4. Do not compare a clean build against an incremental build.
+5. Measure startup/configuration separately from task execution if possible.
+6. Record memory and process count, not just elapsed time.
 
-Daemon có thể giúp invocation ngắn rõ rệt hơn build dài. Nếu compile/test chiếm 95% thời gian, giảm startup 2 giây sẽ có tác động tổng thể nhỏ hơn tối ưu task thực thi.
+The daemon noticeably helps short invocations more than long builds. If compilation/tests take 95% of total time, shaving 2 seconds off startup has a smaller overall impact than optimizing task execution.
 
-## 22. Cấu hình khởi đầu cho Gradle
+## 22. Starter Configuration for Gradle
 
-Một cấu hình tối giản có thể là:
+A minimal starting configuration might be:
 
 ```properties
 # gradle.properties
@@ -642,9 +642,9 @@ org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
 org.gradle.workers.max=4
 ```
 
-Đây chỉ là điểm khởi đầu minh họa. Hãy điều chỉnh `-Xmx` và worker count theo memory/CPU thực tế. Không phải project nào cũng cần đặt rõ `org.gradle.daemon=true` vì đó thường là mặc định.
+This is only an illustrative starting point. Adjust `-Xmx` and worker counts to match actual memory and CPU. Not every project needs to explicitly set `org.gradle.daemon=true` since it is typically the default.
 
-Trong build script:
+In the build script:
 
 ```groovy
 java {
@@ -659,11 +659,11 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Hãy nhớ tổng memory tiềm năng bao gồm daemon, test worker, compiler/worker process, IDE và hệ điều hành. Nếu runner chỉ có 4 GB RAM, hai test worker mỗi worker 1 GB cùng daemon 2 GB có thể gây memory pressure đáng kể.
+Remember potential total memory covers the daemon, test workers, compiler/worker processes, IDE, and OS. If a runner has only 4 GB RAM, two 1 GB test workers alongside a 2 GB daemon can cause severe memory pressure.
 
-## 23. Cấu hình Maven và Maven Daemon ở mức khái quát
+## 23. Overview Configuration for Maven and Maven Daemon
 
-Với Maven thông thường, `.mvn/jvm.config` có thể chứa JVM arguments chung:
+For standard Maven, `.mvn/jvm.config` can hold shared JVM arguments:
 
 ```text
 -Xms512m
@@ -671,7 +671,7 @@ Với Maven thông thường, `.mvn/jvm.config` có thể chứa JVM arguments c
 -Dfile.encoding=UTF-8
 ```
 
-Nếu dùng Surefire, cấu hình test JVM riêng:
+With Surefire, configure test JVMs separately:
 
 ```xml
 <plugin>
@@ -686,96 +686,96 @@ Nếu dùng Surefire, cấu hình test JVM riêng:
 </plugin>
 ```
 
-Nếu nhiều invocation Maven ngắn là nút thắt, có thể đánh giá `mvnd` trên môi trường thử nghiệm. Kiểm tra daemon status, JVM options và tương thích plugin theo đúng phiên bản. Không nên chuyển toàn bộ pipeline sang Maven Daemon mà chưa đo startup, memory và hành vi trên runner thực tế.
+If frequent short Maven invocations are a bottleneck, evaluate `mvnd` in a test environment. Check daemon status, JVM options, and plugin compatibility for your exact version. Do not migrate an entire pipeline to Maven Daemon without measuring startup, memory, and behavior on real runners.
 
-## 24. Các lỗi thường gặp liên quan tiến trình JVM
+## 24. Common JVM-Process-Related Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution Direction |
 |---|---|---|
-| Mỗi lệnh Gradle đều khởi động daemon mới | Gradle/JDK/JVM arguments không tương thích giữa invocation hoặc daemon cũ đã dừng. | Chuẩn hóa wrapper, Java home và `org.gradle.jvmargs`; xem `--status`. |
-| Gradle build chậm dù daemon đang chạy | Thời gian chủ yếu nằm ở configuration, dependency resolution hoặc task execution. | Dùng profile/build scan và log task; tối ưu đúng phần chậm. |
-| Máy có nhiều Gradle daemon | Nhiều Gradle version, JDK hoặc JVM args khác nhau. | Kiểm tra `--status`, thống nhất cấu hình và dừng daemon không cần. |
-| Daemon hết bộ nhớ | Heap thấp, plugin giữ state, build lớn hoặc nhiều worker/process. | Xem heap/GC, giảm concurrency hoặc điều chỉnh memory có căn cứ. |
-| Test suite chậm sau khi tăng fork | Nhiều JVM startup, memory pressure hoặc I/O contention. | Đo lại fork count, giảm process hoặc cải thiện isolation. |
-| Test pass khi fork mới nhưng fail khi reuse | Shared state, static mutable state hoặc cleanup không đầy đủ. | Sửa test isolation; dùng fork mới chỉ khi cần một ranh giới process có chủ đích. |
-| Maven mỗi lệnh khởi động lâu | Maven thường tạo JVM mới cho mỗi invocation. | Gộp phase vào một invocation hoặc đánh giá `mvnd`. |
-| Maven test tốn startup nhiều | Surefire tạo quá nhiều fork hoặc `reuseForks=false`. | Xem `forkCount`, `reuseForks` và nhu cầu cô lập. |
-| Build dùng JDK khác mong đợi | Daemon JVM và Java toolchain bị nhầm lẫn. | Kiểm tra `JAVA_HOME`, `org.gradle.java.home`, toolchain và JDK test/compiler. |
-| Build trong CI bị kill dù heap chưa đầy | Tổng memory process vượt giới hạn container/runner do native overhead và nhiều JVM. | Giảm parallelism, tính tổng process memory và điều chỉnh giới hạn runner. |
+| Every Gradle command starts a new daemon | Incompatible Gradle/JDK/JVM arguments across invocations or old daemon stopped. | Standardize wrapper, Java home, and `org.gradle.jvmargs`; check `--status`. |
+| Gradle build is slow even with a running daemon | Time is mainly in configuration, dependency resolution, or task execution. | Use profiles/build scans and task logs; optimize the slow area. |
+| Machine has many Gradle daemons | Multiple Gradle versions, JDKs, or differing JVM args. | Check `--status`, unify configuration, and stop unneeded daemons. |
+| Daemon runs out of memory | Low heap, stateful plugins, large builds, or too many workers/processes. | Inspect heap/GC, lower concurrency, or adjust memory based on evidence. |
+| Test suite slows down after increasing forks | Extra JVM startups, memory pressure, or I/O contention. | Re-measure fork counts, reduce processes, or improve isolation. |
+| Tests pass on fresh fork but fail on reuse | Shared state, static mutable state, or incomplete cleanup. | Fix test isolation; use fresh forks only when a deliberate process boundary is needed. |
+| Every Maven command starts slowly | Standard Maven spawns a new JVM per invocation. | Combine phases into one invocation or evaluate `mvnd`. |
+| Maven tests spend heavy time on startup | Surefire spawns too many forks or `reuseForks=false`. | Review `forkCount`, `reuseForks`, and isolation requirements. |
+| Build uses an unexpected JDK | Daemon JVM and Java toolchain are confused. | Check `JAVA_HOME`, `org.gradle.java.home`, toolchain, and test/compiler JDKs. |
+| CI build is killed even though heap is not full | Total process memory exceeds container/runner limits due to native overhead and multiple JVMs. | Lower parallelism, sum total process memory, and adjust runner limits. |
 
-## 25. Quy trình điều tra khi startup hoặc JVM reuse có vấn đề
+## 25. Investigation Workflow for Startup or JVM Reuse Issues
 
-1. **Xác định process nào chậm.** Client JVM, Gradle Daemon, Maven JVM, test worker hay compiler fork?
-2. **Ghi nhận phiên bản và runtime.** Gradle/Maven, JDK, JVM arguments và hệ điều hành.
-3. **Phân biệt cold/warm.** So sánh lần đầu sau khi dừng daemon với invocation tiếp theo.
-4. **Quan sát số process.** Kiểm tra daemon, test worker và compiler/worker JVM đang hoạt động.
-5. **Đo từng phần.** Configuration, dependency resolution, compile, test và package.
-6. **Kiểm tra memory.** Heap, metaspace, native memory, container limit và worker count.
-7. **Thử cấu hình trong phạm vi nhỏ.** Thay đổi một yếu tố như daemon, fork count hoặc heap mỗi lần.
-8. **Xác nhận correctness.** Build/test phải cho cùng kết quả; không hy sinh isolation hoặc tính tái lập chỉ để giảm startup.
+1. **Identify which process is slow.** Client JVM, Gradle Daemon, Maven JVM, test worker, or compiler fork?
+2. **Record versions and runtimes.** Gradle/Maven, JDK, JVM arguments, and OS.
+3. **Separate cold and warm runs.** Compare the first run after stopping daemons with the next invocation.
+4. **Observe process counts.** Check active daemons, test workers, and compiler/worker JVMs.
+5. **Measure each part.** Configuration, dependency resolution, compilation, tests, and packaging.
+6. **Inspect memory.** Heap, metaspace, native memory, container limits, and worker count.
+7. **Test narrow configuration changes.** Alter one factor at a time, such as daemon, fork count, or heap.
+8. **Verify correctness.** Builds/tests must yield identical results; never sacrifice isolation or reproducibility just to cut startup.
 
-Khi nghi ngờ daemon giữ state cũ, có thể dừng daemon rồi chạy lại. Nếu lỗi biến mất, đó là manh mối để kiểm tra plugin, build logic hoặc môi trường, không phải bằng chứng rằng luôn phải tắt daemon.
+When suspecting a daemon holds stale state, stop the daemon and re-run. If the error disappears, that is a clue to inspect plugins, build logic, or environment—not proof that the daemon should stay permanently disabled.
 
-## 26. Những hiểu nhầm thường gặp
+## 26. Common Misconceptions
 
-### “Gradle Daemon là build cache”
+### "Gradle Daemon is the build cache"
 
-Không. Daemon giữ JVM/build runtime sống lâu. Build cache giữ output task để có thể tái sử dụng. Hai cơ chế có thể hoạt động cùng nhau.
+No. The daemon keeps the JVM/build runtime alive. The build cache stores task outputs for reuse. Both mechanisms can work together.
 
-### “Configuration Cache giữ JVM chạy lâu dài”
+### "Configuration Cache keeps the JVM running long-term"
 
-Không. Configuration Cache lưu kết quả cấu hình build. Daemon là process JVM. Có thể dùng configuration cache khi daemon được tái sử dụng hoặc khi daemon mới được khởi động.
+No. Configuration Cache stores build configuration results. The daemon is the JVM process. Configuration cache can be used both when a daemon is reused and when a fresh daemon starts.
 
-### “Tắt daemon luôn làm build sạch và đúng hơn”
+### "Disabling the daemon always makes builds cleaner and more accurate"
 
-Không. Tắt daemon có thể giúp điều tra một số vấn đề state hoặc memory, nhưng không sửa build logic sai. Nó cũng làm tăng startup cost và có thể vẫn cần single-use daemon để áp dụng JVM options.
+No. Disabling the daemon can help investigate certain state or memory issues, but it does not fix broken build logic. It also increases startup cost and may still require a single-use daemon to apply JVM options.
 
-### “Java toolchain chọn JVM chạy Gradle”
+### "Java toolchain picks the JVM running Gradle"
 
-Không. Toolchain chọn JDK cho các task/tool được cấu hình sử dụng. Gradle Daemon có runtime JVM riêng được chọn qua môi trường hoặc `org.gradle.java.home`.
+No. Toolchains pick the JDK for configured tasks/tools. The Gradle Daemon has its own runtime JVM selected via environment or `org.gradle.java.home`.
 
-### “Mỗi test class luôn chạy trong một JVM mới”
+### "Every test class always runs in a brand-new JVM"
 
-Không. Gradle Test worker và Maven Surefire thường có thể tái sử dụng process cho nhiều test class. Cấu hình fork/reuse quyết định mức cô lập và startup cost.
+No. Gradle Test workers and Maven Surefire can typically reuse processes across multiple test classes. Fork/reuse settings determine isolation level and startup cost.
 
-### “Nhiều JVM luôn làm build nhanh hơn”
+### "More JVMs always make builds faster"
 
-Không. Parallelism có thể tăng throughput khi đủ CPU/RAM, nhưng quá nhiều process tạo memory pressure, context switching và I/O contention.
+No. Parallelism improves throughput when CPU/RAM allow, whereas too many processes cause memory pressure, context switching, and I/O contention.
 
-### “Maven Wrapper tự tạo Maven Daemon”
+### "Maven Wrapper automatically creates a Maven Daemon"
 
-Không. Maven Wrapper chọn/tải Maven distribution. Maven Daemon (`mvnd`) là cách chạy riêng cần được cài đặt và gọi tương ứng.
+No. Maven Wrapper selects/downloads the Maven distribution. Maven Daemon (`mvnd`) is a separate execution method that must be installed and invoked accordingly.
 
-## 27. Thực hành: quan sát chi phí startup và JVM reuse
+## 27. Practice: Observing Startup Cost and JVM Reuse
 
-Trong một project Gradle có Wrapper, hãy thử:
+In a Gradle project with a Wrapper, try:
 
-1. Chạy `./gradlew --stop` để dừng daemon phù hợp.
-2. Chạy `./gradlew help --info` và ghi thời gian cold start.
-3. Chạy lại `./gradlew help --info` và quan sát daemon reuse.
-4. Chạy `./gradlew --status` để xem daemon đang hoạt động.
-5. Thử `./gradlew help --no-daemon` và quan sát process được sử dụng.
-6. Thay đổi JDK hoặc `org.gradle.jvmargs` trong môi trường thử nghiệm; quan sát khả năng daemon reuse.
-7. Tạo Test task có `maxParallelForks` khác nhau và so sánh thời gian cùng memory.
-8. Thử `forkEvery` nhỏ trong project test mẫu để quan sát startup cost, sau đó khôi phục cấu hình hợp lý.
-9. Nếu có Maven, chạy cùng một phase bằng `./mvnw` nhiều lần và ghi thời gian.
-10. Nếu môi trường hỗ trợ `mvnd`, so sánh với Maven thường trong cùng điều kiện và quan sát daemon status.
+1. Run `./gradlew --stop` to stop matching daemons.
+2. Run `./gradlew help --info` and record the cold start time.
+3. Re-run `./gradlew help --info` and observe daemon reuse.
+4. Run `./gradlew --status` to inspect active daemons.
+5. Try `./gradlew help --no-daemon` and observe the process used.
+6. Change the JDK or `org.gradle.jvmargs` in a test environment; observe daemon reuse behavior.
+7. Configure a `Test` task with varying `maxParallelForks` values and compare duration and memory.
+8. Try a small `forkEvery` in a sample test project to observe startup cost, then restore sensible settings.
+9. If Maven is available, run the same phase via `./mvnw` multiple times and record timings.
+10. If `mvnd` is supported, compare it with standard Maven under identical conditions and inspect daemon status.
 
-Sau khi thực hành, hãy tự trả lời:
+After practicing, answer for yourself:
 
-- Cold start và warm run khác nhau ở những chi phí nào?
-- Gradle client và Gradle Daemon đảm nhiệm vai trò gì?
-- Vì sao `--no-daemon` vẫn có thể tạo single-use daemon?
-- `org.gradle.java.home` khác Java toolchain thế nào?
-- Gradle Daemon khác Test worker JVM ra sao?
-- `maxParallelForks` và `forkEvery` ảnh hưởng startup/memory thế nào?
-- Maven Wrapper có phải Maven Daemon không?
-- Khi nào `mvnd` có lợi và khi nào lợi ích nhỏ?
-- Vì sao tăng số JVM có thể làm build chậm hơn?
-- Làm sao phân biệt startup cost với configuration và task execution time?
+- Which costs differ between a cold start and a warm run?
+- What roles do the Gradle client and Gradle Daemon perform?
+- Why can `--no-daemon` still spawn a single-use daemon?
+- How does `org.gradle.java.home` differ from a Java toolchain?
+- How does the Gradle Daemon differ from a Test worker JVM?
+- How do `maxParallelForks` and `forkEvery` affect startup and memory?
+- Is Maven Wrapper a Maven Daemon?
+- When is `mvnd` beneficial and when is its benefit small?
+- Why can adding JVMs slow down a build?
+- How do you separate startup cost from configuration and task execution time?
 
-## 28. Kết luận
+## 28. Conclusion
 
-Tiến trình chạy lâu dài giúp giảm chi phí tạo JVM, nạp build tool và làm nóng runtime giữa các invocation. Gradle Daemon là tiến trình nền phục vụ các build Gradle; Maven thông thường khởi động JVM cho mỗi invocation, còn `mvnd` cung cấp Maven Daemon để tái sử dụng runtime. Test runner, compiler và Worker API có thể dùng các JVM/process riêng với chính sách fork và reuse khác nhau.
+Long-lived processes reduce the cost of creating JVMs, loading build tools, and warming runtimes across invocations. The Gradle Daemon is the background process serving Gradle builds; standard Maven starts a JVM per invocation, while `mvnd` provides a Maven Daemon to reuse the runtime. Test runners, compilers, and the Worker API may use separate JVMs/processes with distinct fork and reuse policies.
 
-Tái sử dụng JVM thường hữu ích cho developer và runner xử lý nhiều build, nhưng cần quản lý JDK/JVM arguments, memory, worker count và isolation. Hãy phân biệt daemon với build cache, configuration cache và dependency cache; đo cold/warm run trong điều kiện tương đương; chỉ tăng fork/parallelism khi tài nguyên cho phép. Khi hiểu process nào đang chạy và chi phí nằm ở đâu, bạn có thể chọn cấu hình giúp build nhanh hơn mà vẫn giữ kết quả ổn định và có thể tái hiện.
+JVM reuse generally benefits developers and runners handling multiple builds, provided JDK/JVM arguments, memory, worker counts, and isolation are well managed. Distinguish the daemon from build cache, configuration cache, and dependency cache; measure cold/warm runs under equivalent conditions; and increase forks/parallelism only when resources permit. Understanding which processes run and where costs reside lets you choose configurations that speed up builds while preserving stable, reproducible outcomes.

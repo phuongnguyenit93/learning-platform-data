@@ -1,27 +1,27 @@
-# Kiểm tra không rò rỉ tệp, kết nối và bộ lắng nghe
+# Verifying Zero Leaks of Files, Connections, and Listeners
 
-Một pipeline reactive có thể chạy trong thời gian dài, được đăng ký nhiều lần hoặc bị hủy giữa chừng. Mỗi subscription có thể mở tệp, mượn kết nối từ connection pool hoặc đăng ký một listener nhận sự kiện. Nếu tài nguyên không được giải phóng khi pipeline hoàn tất, phát lỗi hoặc bị hủy, ứng dụng có thể dần cạn file descriptor, cạn kết nối hoặc tiếp tục nhận sự kiện sau khi không còn người tiêu thụ.
+A reactive pipeline can run for a long time, be subscribed to multiple times, or be cancelled mid-stream. Each subscription may open a file, borrow a connection from a connection pool, or register an event listener. If resources are not released when the pipeline completes, emits an error, or is cancelled, the application can gradually exhaust file descriptors, exhaust connections, or continue receiving events after no consumer remains.
 
-Kiểm tra rò rỉ tài nguyên vì vậy cần xem toàn bộ vòng đời subscription, bao gồm cả những đường kết thúc bất thường. Project Reactor cung cấp `using` và `usingWhen` để gắn việc cấp phát tài nguyên với việc tiêu thụ Publisher; các công cụ kiểm thử và metrics giúp xác nhận rằng tài nguyên được đóng đúng số lần và đúng thời điểm.
+Checking for resource leaks therefore requires examining the entire subscription lifecycle, including abnormal termination paths. Project Reactor provides `using` and `usingWhen` to bind resource allocation to Publisher consumption; testing tools and metrics help confirm that resources are closed the right number of times and at the right moment.
 
-Bài học thuộc chương **Tài nguyên** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; nội dung dưới đây kết nối vòng đời Publisher–Subscriber với Mono, Flux, scheduler, xử lý lỗi và kiểm thử pipeline Java.
+This lesson belongs to the **Resource Management** chapter of the `REACTIVE_PROGRAMMING` module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; the content below connects the Publisher–Subscriber lifecycle with Mono, Flux, schedulers, error handling, and Java pipeline testing.
 
-Các đoạn mã sử dụng Project Reactor. Những tên như eventBus, connectionFactory, Session hoặc logger đại diện cho thành phần của ứng dụng; hãy thay bằng API thực tế của dự án và bổ sung import tương ứng.
+Code snippets use Project Reactor. Names such as eventBus, connectionFactory, Session, or logger represent application components; replace them with your project's actual APIs and add corresponding imports.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện tài nguyên cần được đóng hoặc hủy theo từng subscription.
-- Giải thích vì sao `try-with-resources` thông thường không phù hợp khi Publisher chỉ được tiêu thụ sau khi phương thức đã trả về.
-- Dùng `Flux.using` hoặc `Mono.using` cho tài nguyên có thao tác giải phóng đồng bộ.
-- Dùng `usingWhen` cho tài nguyên cần giải phóng bất đồng bộ khi complete, error hoặc cancel.
-- Thiết kế cleanup an toàn cho tệp, kết nối và listener, kể cả khi bước xử lý lỗi.
-- Viết kiểm thử cho các đường kết thúc và theo dõi metrics để phát hiện rò rỉ trong vận hành.
+- Identify resources that must be closed or cancelled per subscription.
+- Explain why standard `try-with-resources` is unsuitable when a Publisher is consumed only after the method returns.
+- Use `Flux.using` or `Mono.using` for resources with synchronous release operations.
+- Use `usingWhen` for resources needing asynchronous release on complete, error, or cancel.
+- Design safe cleanup for files, connections, and listeners, even when processing steps fail.
+- Write tests covering all termination paths and track metrics to detect leaks in production.
 
-## 1. Tài nguyên phải sống cùng subscription
+## 1. Resources Must Live Alongside the Subscription
 
-Trong mã đồng bộ, vòng đời tài nguyên thường được thể hiện bằng một khối `try/finally` hoặc `try-with-resources`:
+In synchronous code, resource lifecycles are typically expressed using a `try/finally` or `try-with-resources` block:
 
 ~~~java
 try (var input = Files.newInputStream(path)) {
@@ -29,9 +29,9 @@ try (var input = Files.newInputStream(path)) {
 }
 ~~~
 
-Tệp được mở, đọc và đóng trong cùng một lần gọi phương thức. Khi phương thức kết thúc, tài nguyên đã được giải phóng.
+The file is opened, read, and closed within a single method call. By the time the method returns, the resource has already been released.
 
-Publisher reactive hoạt động lười. Việc xây dựng một `Flux` hoặc `Mono` thường chỉ mô tả công việc; việc đọc dữ liệu và phát tín hiệu bắt đầu khi có subscriber. Do đó, đoạn mã sau có lỗi vòng đời:
+Reactive Publishers operate lazily. Building a `Flux` or `Mono` usually only describes work; reading data and emitting signals begin when a subscriber attaches. Consequently, the following code has a lifecycle bug:
 
 ~~~java
 Flux<String> lines;
@@ -43,32 +43,32 @@ try (Stream<String> fileLines = Files.lines(path)) {
 return lines;
 ~~~
 
-Khối `try` kết thúc ngay sau khi tạo Publisher. Stream của tệp đã bị đóng trước khi subscriber tiêu thụ `lines`. Nếu cố giữ Stream mở bên ngoài, ứng dụng lại phải tự xác định subscriber nào sở hữu nó và khi nào đóng, kể cả khi có nhiều subscription hoặc cancellation.
+The `try` block ends immediately after creating the Publisher. The file stream is already closed before any subscriber consumes `lines`. Trying to keep the Stream open externally forces the application to determine manually which subscriber owns it and when to close it, including across multiple subscriptions or cancellations.
 
-Cách phù hợp là cấp phát tài nguyên khi subscription bắt đầu và gắn thao tác giải phóng với vòng đời của Publisher. Khi đó mỗi subscription có phạm vi tài nguyên riêng, và cleanup được thực hiện khi đường tiêu thụ kết thúc theo hợp đồng.
+The proper approach is allocating the resource when subscription starts and tying the release operation to the Publisher's lifecycle. Each subscription then has its own resource scope, and cleanup runs when the consumption path ends per contract.
 
-Những tài nguyên thường cần quản lý:
+Resources commonly requiring management:
 
-| Tài nguyên | Cấp phát | Giải phóng |
+| Resource | Allocation | Release |
 |---|---|---|
-| Tệp hoặc stream đọc tệp | Mở file descriptor, tạo input stream | Đóng stream hoặc channel |
-| Kết nối cơ sở dữ liệu | Mượn connection từ pool hoặc mở connection | Trả connection về pool hoặc đóng |
-| Listener | Đăng ký callback với event bus, socket hoặc SDK | Hủy đăng ký và ngừng nhận callback |
-| Cursor hoặc result set | Mở cursor khi truy vấn | Đóng cursor và giải phóng statement |
-| Session hoặc transaction | Bắt đầu session/transaction | Commit hoặc rollback, sau đó đóng |
-| Tài nguyên hệ điều hành | Mở socket, channel, process handle | Đóng hoặc dừng tài nguyên tương ứng |
+| Files or file-reading streams | Open file descriptor, create input stream | Close stream or channel |
+| Database connections | Borrow connection from pool or open connection | Return connection to pool or close |
+| Listeners | Register callback with event bus, socket, or SDK | Unregister and stop receiving callbacks |
+| Cursors or result sets | Open cursor during query | Close cursor and release statement |
+| Sessions or transactions | Begin session/transaction | Commit or roll back, then close |
+| OS resources | Open socket, channel, process handle | Close or stop the corresponding resource |
 
-Điểm cần xác định trước khi viết pipeline là **ai sở hữu tài nguyên**. Nếu một tài nguyên được chia sẻ giữa nhiều subscriber, một subscriber hủy không được tùy tiện đóng tài nguyên mà các subscriber khác vẫn cần. Trong trường hợp đó, cần một chủ sở hữu ở tầng cao hơn, cơ chế reference counting hoặc một vòng đời chia sẻ được thiết kế rõ ràng.
+Before writing a pipeline, you must determine **who owns the resource**. If a resource is shared across multiple subscribers, one subscriber cancelling must not arbitrarily close a resource still needed by other subscribers. In such cases, you need a higher-level owner, reference counting, or an explicitly designed shared lifecycle.
 
-## 2. `using`: cấp phát và đóng tài nguyên đồng bộ
+## 2. `using`: Synchronous Resource Allocation and Closing
 
-`Flux.using` và `Mono.using` nhận ba thành phần:
+`Flux.using` and `Mono.using` take three components:
 
-1. Resource supplier: tạo tài nguyên cho subscription.
-2. Resource closure: tạo Publisher sử dụng tài nguyên đó.
-3. Cleanup: giải phóng tài nguyên khi quá trình tiêu thụ kết thúc.
+1. Resource supplier: creates the resource for the subscription.
+2. Resource closure: creates the Publisher using that resource.
+3. Cleanup: releases the resource when consumption ends.
 
-Ví dụ với một tệp:
+Example with a file:
 
 ~~~java
 Flux<String> readLines(Path path) {
@@ -86,13 +86,13 @@ Flux<String> readLines(Path path) {
 }
 ~~~
 
-Mỗi lần subscribe, supplier mở một Stream mới. Resource closure chuyển Stream thành Flux để các dòng được phát theo nhu cầu. Khi nguồn hoàn tất, phát lỗi hoặc bị hủy, cleanup gọi `Stream.close()`.
+On each subscription, the supplier opens a new Stream. The resource closure turns the Stream into a Flux so lines are emitted on demand. When the source completes, emits an error, or is cancelled, cleanup invokes `Stream.close()`.
 
-Cách này phù hợp với tài nguyên có thao tác đóng đồng bộ, nhanh và không cần chờ một Publisher khác hoàn tất. Có thể dùng cùng mẫu cho input stream, cursor hoặc một handle có phương thức `close()`.
+This approach fits resources with fast, synchronous close operations that do not need to await another Publisher. The same pattern works for input streams, cursors, or handles exposing a `close()` method.
 
-### Kiểm tra tài nguyên được mở và đóng đúng số lần
+### Verifying Resources Are Opened and Closed the Exact Number of Times
 
-Có thể bọc tài nguyên bằng một lớp theo dõi số lần đóng:
+You can wrap a resource with a class that tracks close counts:
 
 ~~~java
 final class TrackedHandle implements AutoCloseable {
@@ -109,7 +109,7 @@ final class TrackedHandle implements AutoCloseable {
 }
 ~~~
 
-Một pipeline dùng handle đó:
+A pipeline using that handle:
 
 ~~~java
 AtomicInteger closeCount = new AtomicInteger();
@@ -121,7 +121,7 @@ Flux<String> source = Flux.using(
 );
 ~~~
 
-Kiểm thử hoàn tất:
+Completion test:
 
 ~~~java
 StepVerifier.create(source)
@@ -131,11 +131,11 @@ StepVerifier.create(source)
 assertEquals(1, closeCount.get());
 ~~~
 
-Kiểm thử xác nhận cleanup được gọi một lần sau khi subscription hoàn tất. Nếu cùng Publisher được đăng ký hai lần, supplier tạo hai handle khác nhau và mỗi handle cần được đóng một lần. Vì vậy, không nên tạo tài nguyên bên ngoài supplier rồi chia sẻ ngầm cho nhiều subscription.
+The test confirms cleanup is called once after the subscription completes. If the same Publisher is subscribed to twice, the supplier creates two distinct handles and each handle must be closed once. Therefore, never create a resource outside the supplier and share it implicitly across multiple subscriptions.
 
-### Kiểm tra đường hủy
+### Testing the Cancellation Path
 
-Nguồn có thể không bao giờ hoàn tất tự nhiên. Ví dụ, một listener hoặc luồng sự kiện có thể chạy đến khi người dùng rời màn hình. Cleanup vẫn phải chạy khi subscriber hủy:
+A source may never complete naturally. For example, a listener or event stream may run until the user leaves a screen. Cleanup must still execute when the subscriber cancels:
 
 ~~~java
 AtomicInteger closeCount = new AtomicInteger();
@@ -157,19 +157,19 @@ StepVerifier.create(source)
 assertEquals(1, closeCount.get());
 ~~~
 
-Sau khi nhận `connected`, StepVerifier hủy subscription. `using` gọi cleanup để đóng handle. Đây là kiểu kiểm thử quan trọng với listener, socket và stream dài hạn vì những nguồn này thường không phát `onComplete` trong hoạt động bình thường.
+After receiving `connected`, StepVerifier cancels the subscription. `using` invokes cleanup to close the handle. This is a vital test style for listeners, sockets, and long-lived streams because these sources typically do not emit `onComplete` during normal operation.
 
-## 3. `usingWhen`: giải phóng tài nguyên bất đồng bộ
+## 3. `usingWhen`: Releasing Resources Asynchronously
 
-Một số thao tác cleanup cũng là bất đồng bộ. Ví dụ, đóng một session từ xa, trả connection qua driver reactive hoặc rollback transaction có thể trả về `Mono<Void>` hay một Publisher khác. Không thể gọi cleanup đồng bộ rồi giả định tài nguyên đã được giải phóng ngay.
+Some cleanup operations are also asynchronous. For instance, closing a remote session, returning a connection through a reactive driver, or rolling back a transaction may return `Mono<Void>` or another Publisher. You cannot invoke synchronous cleanup and assume the resource is already released immediately.
 
-`usingWhen` gắn cleanup Publisher với ba đường kết thúc riêng:
+`usingWhen` binds cleanup Publishers to three separate termination paths:
 
-- Async complete: khi resource closure hoàn tất bình thường.
-- Async error: khi resource closure phát lỗi.
-- Async cancel: khi subscriber hủy subscription.
+- Async complete: when the resource closure completes normally.
+- Async error: when the resource closure emits an error.
+- Async cancel: when the subscriber cancels the subscription.
 
-Ví dụ minh họa một transaction reactive:
+Example illustrating a reactive transaction:
 
 ~~~java
 Mono<Customer> customer =
@@ -182,28 +182,28 @@ Mono<Customer> customer =
     );
 ~~~
 
-Giả sử `begin()` trả về `Mono<Transaction>`, còn các phương thức cleanup trả về `Mono<Void>`:
+Assuming `begin()` returns `Mono<Transaction>` and the cleanup methods return `Mono<Void>`:
 
-- Nếu truy vấn thành công, `commitAndClose()` commit rồi đóng transaction.
-- Nếu truy vấn phát lỗi, `rollbackAndClose()` rollback rồi đóng.
-- Nếu subscriber hủy, callback cancel cũng rollback rồi đóng.
+- If the query succeeds, `commitAndClose()` commits and closes the transaction.
+- If the query emits an error, `rollbackAndClose()` rolls back and closes.
+- If the subscriber cancels, the cancel callback also rolls back and closes.
 
-Trong ứng dụng thực tế, các phương thức `commitAndClose` và `rollbackAndClose` cần bảo đảm vẫn thử đóng tài nguyên nếu commit hoặc rollback thất bại. Không nên viết cleanup theo kiểu `rollback().then(close())` mà không xem xét lỗi rollback: nếu rollback phát lỗi, `then` sẽ không chạy và connection có thể bị giữ lại. Hãy đóng trong nhánh lỗi hoặc đóng bằng một helper bảo đảm cleanup cuối cùng luôn được thử; đồng thời ghi nhận lỗi cleanup để điều tra.
+In real applications, `commitAndClose` and `rollbackAndClose` must ensure they still attempt to close the resource if commit or rollback fails. Do not write cleanup like `rollback().then(close())` without considering rollback errors: if rollback emits an error, `then` will not run and the connection can remain held. Close inside the error branch or via a helper that guarantees final cleanup is always attempted; also record cleanup failures for investigation.
 
-### Chọn `using` hay `usingWhen`?
+### Choosing `using` or `usingWhen`?
 
-| Tiêu chí | `using` | `usingWhen` |
+| Criterion | `using` | `usingWhen` |
 |---|---|---|
-| Cleanup | Consumer đồng bộ | Publisher cleanup bất đồng bộ |
-| Complete | Gọi cleanup khi nguồn kết thúc | Chạy callback async complete |
-| Error | Gọi cleanup khi nguồn lỗi | Chạy callback async error |
-| Cancel | Gọi cleanup khi bị hủy | Chạy callback async cancel |
-| Ví dụ | `Stream.close()`, `InputStream.close()` | Đóng session reactive, trả connection bất đồng bộ, rollback transaction |
-| Cần chờ cleanup Publisher | Không | Có, theo cơ chế cleanup của toán tử |
+| Cleanup | Synchronous Consumer | Asynchronous cleanup Publisher |
+| Complete | Invokes cleanup when source finishes | Runs async complete callback |
+| Error | Invokes cleanup when source errors | Runs async error callback |
+| Cancel | Invokes cleanup when cancelled | Runs async cancel callback |
+| Examples | `Stream.close()`, `InputStream.close()` | Closing reactive session, returning async connection, rolling back transaction |
+| Awaits cleanup Publisher | No | Yes, per the operator's cleanup mechanics |
 
-Nếu thao tác đóng có thể chặn đáng kể, không nên thực hiện nó trên event loop. Với cleanup đồng bộ nhưng có khả năng chặn, cân nhắc chuyển việc đóng sang scheduler phù hợp hoặc bọc nó trong một Publisher cleanup của `usingWhen` và chạy trên `Schedulers.boundedElastic()`.
+If closing can block significantly, do not run it on the event loop. For synchronous cleanup that can block, consider offloading closing to an appropriate scheduler or wrapping it in a `usingWhen` cleanup Publisher running on `Schedulers.boundedElastic()`.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<Void> closeOffEventLoop(AutoCloseable resource) {
@@ -211,39 +211,39 @@ Mono<Void> closeOffEventLoop(AutoCloseable resource) {
         try {
             resource.close();
         } catch (Exception error) {
-            throw new IllegalStateException("Không thể đóng tài nguyên", error);
+            throw new IllegalStateException("Unable to close resource", error);
         }
     }).subscribeOn(Schedulers.boundedElastic());
 }
 ~~~
 
-Hàm này minh họa cách biến thao tác đóng đồng bộ thành Publisher để có thể chờ trong cleanup bất đồng bộ. Cần giữ nguyên nguyên nhân lỗi và ghi log phù hợp; không nên bỏ qua lỗi đóng chỉ để pipeline có vẻ hoàn tất thành công.
+This function demonstrates turning a synchronous close operation into a Publisher that can be awaited in asynchronous cleanup. Preserve the root error cause and log appropriately; never ignore close failures just to make the pipeline appear to succeed.
 
-## 4. Tệp: kiểm tra file descriptor và Stream
+## 4. Files: Checking File Descriptors and Streams
 
-Tệp là một nguồn rò rỉ phổ biến vì mỗi lần mở có thể giữ file descriptor, bộ đệm hoặc khóa hệ điều hành. Những lỗi thường gặp:
+Files are a common source of leaks because each open call can hold a file descriptor, buffers, or OS locks. Common mistakes:
 
-- Mở tệp khi xây dựng Publisher thay vì khi subscribe.
-- Không đóng Stream khi subscriber hủy giữa lúc đọc.
-- Dùng lại một Java Stream đã tiêu thụ hoặc đã đóng cho subscription tiếp theo.
-- Tạo nhiều subscription nhưng chỉ đóng tài nguyên sau subscription cuối cùng theo một logic không an toàn.
-- Nuốt lỗi đọc hoặc lỗi đóng, khiến việc kiểm tra không nhận ra tài nguyên bị kẹt.
+- Opening a file when building the Publisher instead of on subscribe.
+- Failing to close the Stream when a subscriber cancels mid-read.
+- Reusing an already-consumed or closed Java Stream for a subsequent subscription.
+- Creating multiple subscriptions while unsafely attempting to close the resource only after the last subscription.
+- Swallowing read or close errors, hiding stuck resources from tests.
 
-Mẫu `Flux.using` ở phần trước xử lý việc cấp phát theo subscription. Để kiểm tra trong ứng dụng:
+The `Flux.using` pattern shown earlier handles per-subscription allocation. To verify in an application:
 
-1. Đếm số lần mở và đóng ở lớp wrapper hoặc adapter sở hữu tệp.
-2. Kiểm thử đọc hết tệp, tệp rỗng, lỗi đọc và hủy sau một vài dòng.
-3. Đăng ký lặp lại để xác nhận mỗi lượt có Stream riêng.
-4. Quan sát số file descriptor đang mở ở cấp tiến trình trong kiểm thử tích hợp hoặc môi trường vận hành.
-5. Kiểm tra file có thể được đổi tên, xóa hoặc mở lại sau khi subscription kết thúc, đặc biệt trên hệ điều hành giữ khóa tệp.
+1. Count open and close calls in the wrapper or adapter owning the file.
+2. Test reading the full file, empty files, read errors, and cancelling after a few lines.
+3. Subscribe repeatedly to confirm each pass gets its own Stream.
+4. Monitor process-level open file descriptor counts in integration tests or production environments.
+5. Verify the file can be renamed, deleted, or reopened after the subscription ends, especially on operating systems that enforce file locks.
 
-Một bài kiểm thử tích hợp có thể tạo tệp tạm, tiêu thụ một phần rồi hủy, sau đó thử mở lại hoặc xóa tệp. Cách này xác nhận hành vi của file handle thực tế thay vì chỉ xác nhận một bộ đếm giả lập.
+An integration test can create a temporary file, consume it partially and cancel, then attempt to reopen or delete the file. This verifies real file-handle behavior rather than only checking a mocked counter.
 
-## 5. Kết nối cơ sở dữ liệu: trả connection về pool trên mọi đường kết thúc
+## 5. Database Connections: Returning Connections to the Pool on All Termination Paths
 
-Khi dùng driver reactive, connection thường được mượn từ pool và cần được trả lại. Không trả connection sau complete, error hoặc cancel có thể làm số connection đang sử dụng tăng dần cho đến khi request mới phải chờ hoặc timeout.
+When using reactive drivers, connections are typically borrowed from a pool and must be returned. Failing to return connections after complete, error, or cancel causes active connection counts to climb until new requests wait or time out.
 
-Ví dụ minh họa quản lý một session reactive:
+Example illustrating managing a reactive session:
 
 ~~~java
 Mono<Customer> loadCustomer(String customerId) {
@@ -257,30 +257,30 @@ Mono<Customer> loadCustomer(String customerId) {
 }
 ~~~
 
-`openSession()` trả về `Mono<Session>`; `findCustomer` trả về `Mono<Customer>`; `close()` trả về `Mono<Void>`. Tài nguyên được tạo khi có subscription và cleanup được thực hiện ở cả ba đường kết thúc.
+`openSession()` returns `Mono<Session>`; `findCustomer` returns `Mono<Customer>`; `close()` returns `Mono<Void>`. The resource is created upon subscription and cleanup runs across all three termination paths.
 
-Nếu session đại diện cho transaction, cleanup có thể cần commit khi thành công và rollback khi lỗi hoặc hủy. Hãy tách các chính sách đó như ví dụ `commitAndClose` / `rollbackAndClose`, đồng thời bảo đảm đóng session ngay cả khi thao tác transaction thất bại.
+If the session represents a transaction, cleanup may need to commit on success and roll back on error or cancellation. Separate those policies like the `commitAndClose` / `rollbackAndClose` examples, while ensuring the session is still closed even if the transaction operation fails.
 
-### Metrics giúp phát hiện rò rỉ connection
+### Metrics That Help Detect Connection Leaks
 
-Theo dõi các chỉ số của connection pool theo thời gian:
+Track connection pool metrics over time:
 
-- **Active connections:** số connection đang được mượn.
-- **Idle connections:** số connection sẵn sàng được mượn.
-- **Pending acquire:** số yêu cầu đang chờ connection.
-- **Acquire latency:** thời gian chờ để lấy connection.
-- **Acquire timeout và lỗi đóng:** số lần không lấy được connection hoặc cleanup thất bại.
-- **Usage duration:** thời gian một connection nằm trong tay subscriber.
+- **Active connections:** number of connections currently borrowed.
+- **Idle connections:** number of connections available to borrow.
+- **Pending acquire:** number of requests waiting for a connection.
+- **Acquire latency:** wait time to obtain a connection.
+- **Acquire timeouts and close failures:** counts of connection acquisition failures or cleanup failures.
+- **Usage duration:** how long a connection remains held by a subscriber.
 
-Nếu số connection active tăng liên tục nhưng không giảm sau khi tải kết thúc, cần kiểm tra những subscription chưa kết thúc hoặc nhánh cleanup không được gọi. Nếu active ổn định nhưng pending tăng, nguyên nhân cũng có thể là tải vượt năng lực pool; cần đối chiếu throughput và thời gian truy vấn trước khi kết luận có rò rỉ.
+If active connections rise steadily without dropping after load subsides, check for unclosed subscriptions or cleanup branches not being invoked. If active connections are steady while pending acquires rise, load exceeding pool capacity may also be the cause; compare throughput and query latency before concluding there is a leak.
 
-Không nên tăng kích thước pool để che giấu việc không trả connection. Hãy xác nhận mọi đường complete, error và cancel đều có cleanup, sau đó mới điều chỉnh pool theo tải thực tế.
+Do not increase pool size to mask unreturned connections. Verify that every complete, error, and cancel path cleans up properly first, and only then tune the pool for real workload demand.
 
-## 6. Listener: hủy đăng ký khi subscriber rời đi
+## 6. Listeners: Unregistering When the Subscriber Departs
 
-Listener thường được đăng ký với event bus hoặc SDK bên ngoài. Nếu không hủy đăng ký, callback vẫn có thể giữ tham chiếu đến subscriber, service hoặc UI đã không còn sử dụng. Điều này vừa gây rò rỉ bộ nhớ vừa khiến ứng dụng tiếp tục xử lý sự kiện không cần thiết.
+Listeners are commonly registered with an event bus or external SDK. Without unregistration, callbacks can continue retaining references to subscribers, services, or UIs no longer in use. This both causes memory leaks and forces the application to keep processing unnecessary events.
 
-Có thể biểu diễn đăng ký listener như một tài nguyên:
+You can model listener registration as a resource:
 
 ~~~java
 Flux<Event> events =
@@ -291,11 +291,11 @@ Flux<Event> events =
     );
 ~~~
 
-Giả sử `register` trả về một Registration có phương thức `events()` để chuyển sự kiện và `close()` để hủy đăng ký. Khi subscriber hủy hoặc nguồn kết thúc, Registration được đóng.
+Assume `register` returns a Registration with an `events()` method to forward events and a `close()` method to unregister. When the subscriber cancels or the source ends, the Registration is closed.
 
-Một số SDK trả về handle như `Disposable`, `Cancellable` hoặc `AutoCloseable`. Hãy bọc handle đó thành resource của `using`, rồi gọi đúng phương thức dispose/cancel/removeListener trong cleanup.
+Some SDKs return handles such as `Disposable`, `Cancellable`, or `AutoCloseable`. Wrap that handle as the resource of `using`, and call the corresponding dispose/cancel/removeListener method in cleanup.
 
-Nếu API đăng ký listener tự phát callback và không cung cấp Publisher, có thể tạo adapter bằng `Flux.create`. Khi đó cần gắn việc hủy đăng ký với lifecycle của sink:
+If a listener-registration API pushes callbacks directly without providing a Publisher, you can build an adapter with `Flux.create`. In that case, tie unregistration to the sink lifecycle:
 
 ~~~java
 Flux<Event> events = Flux.create(sink -> {
@@ -306,64 +306,64 @@ Flux<Event> events = Flux.create(sink -> {
 });
 ~~~
 
-Ví dụ adapter này cần bổ sung xử lý nếu việc đăng ký thất bại và nếu callback có thể phát sau khi sink đã bị hủy. `onDispose` là nơi gắn hành động dọn dẹp với vòng đời sink; cần bảo đảm thao tác đóng idempotent nếu có nhiều đường gọi dispose. Với tài nguyên có logic sở hữu phức tạp, dùng `using` để thể hiện resource scope rõ ràng thường dễ kiểm tra hơn.
+This adapter example needs additional handling if registration fails or if callbacks can fire after the sink is cancelled. `onDispose` is where you bind cleanup actions to the sink lifecycle; ensure the close operation is idempotent if multiple paths can trigger disposal. For resources with complex ownership logic, using `using` to express resource scope explicitly is often easier to test.
 
-### Kiểm tra listener không còn nhận sự kiện
+### Verifying Listeners Stop Receiving Events
 
-Trong kiểm thử, hãy dùng một event bus giả có thể đếm số listener đã đăng ký và hủy:
+In tests, use a fake event bus capable of counting registered and unregistered listeners:
 
-1. Subscribe vào Flux adapter.
-2. Phát một sự kiện và xác nhận subscriber nhận được.
-3. Hủy subscription.
-4. Phát thêm sự kiện và xác nhận subscriber không nhận dữ liệu mới.
-5. Xác nhận số listener đang đăng ký trở về mức ban đầu.
+1. Subscribe to the adapter Flux.
+2. Emit an event and verify the subscriber receives it.
+3. Cancel the subscription.
+4. Emit another event and verify the subscriber receives no new data.
+5. Verify the active registered listener count returns to its baseline.
 
-Đừng chỉ kiểm tra callback `close()` đã được gọi. Hãy xác nhận listener thực sự bị gỡ khỏi event bus, vì một cleanup giả có thể tăng bộ đếm nhưng vẫn để callback tồn tại.
+Do not merely assert that the `close()` callback was invoked. Verify that the listener was actually removed from the event bus, because a flawed cleanup might increment a counter while leaving the callback registered.
 
-## 7. Các lỗi cleanup thường gặp
+## 7. Common Cleanup Mistakes
 
-### Chỉ cleanup khi hoàn tất bình thường
+### Cleaning Up Only on Normal Completion
 
-Một số mã chỉ gọi close trong `doOnComplete`. Cách này bỏ sót đường lỗi và cancellation. Dùng `using` hoặc `usingWhen` để gắn cleanup với toàn bộ vòng đời.
+Some code calls close only in `doOnComplete`. This misses error and cancellation paths. Use `using` or `usingWhen` to bind cleanup to the full lifecycle.
 
-### Dùng `doFinally` làm chủ sở hữu tài nguyên
+### Using `doFinally` as the Resource Owner
 
-`doFinally` hữu ích để đếm trạng thái complete/error/cancel hoặc ghi metrics. Tuy nhiên, nó không tự biểu đạt việc cấp phát tài nguyên theo subscription và cleanup bất đồng bộ. Nếu tài nguyên được tạo trong pipeline, hãy ưu tiên `using` hoặc `usingWhen`; dùng hook để quan sát thêm.
+`doFinally` is useful for counting complete/error/cancel outcomes or recording metrics. However, it does not express per-subscription resource allocation or asynchronous cleanup on its own. If a resource is created inside the pipeline, prefer `using` or `usingWhen`; use hooks for additional observation.
 
-### Đóng tài nguyên quá sớm
+### Closing Resources Too Early
 
-Tạo Stream hoặc connection trước khi Publisher được subscribe rồi đóng ngay sau khi trả Publisher sẽ khiến resource closure dùng tài nguyên đã đóng. Cấp phát trong resource supplier.
+Creating a Stream or connection before the Publisher is subscribed to and closing it right after returning the Publisher leaves the resource closure operating on an already-closed resource. Allocate inside the resource supplier.
 
-### Dùng chung một tài nguyên cho nhiều subscriber
+### Sharing One Resource Across Multiple Subscribers
 
-Một Java Stream chỉ có thể tiêu thụ một lần. Một connection hoặc listener có thể có chính sách chia sẻ riêng. Không đưa một resource đơn lẻ vào nhiều subscription nếu chưa xác định rõ quyền sở hữu và đồng bộ.
+A Java Stream can only be consumed once. A connection or listener may have its own sharing rules. Never pass a single resource into multiple subscriptions without clearly defining ownership and synchronization.
 
-### Cleanup chặn event loop
+### Blocking the Event Loop in Cleanup
 
-Nếu close gọi I/O đồng bộ và chạy trên event loop, các request khác có thể bị chậm. Chuyển thao tác chặn sang scheduler phù hợp hoặc dùng API cleanup bất đồng bộ.
+If close makes synchronous I/O calls and runs on the event loop, other requests can slow down. Move blocking work to an appropriate scheduler or use an asynchronous cleanup API.
 
-### Cleanup thất bại nhưng bị bỏ qua
+### Ignoring Failed Cleanup
 
-Lỗi đóng tệp, trả connection hoặc hủy listener cần được ghi nhận. Nếu cleanup thất bại, tài nguyên có thể vẫn bị giữ. Đừng dùng `onErrorResume(error -> Mono.empty())` một cách vô điều kiện chỉ để che lỗi; nếu cần tiếp tục, hãy log, tăng metric và có chính sách xử lý rõ ràng.
+Failures when closing files, returning connections, or unregistering listeners must be logged. If cleanup fails, the resource may still be held. Do not unconditionally use `onErrorResume(error -> Mono.empty())` just to hide errors; if execution must continue, log, increment metrics, and apply an explicit handling policy.
 
-### Giả định cancellation luôn dừng tác vụ vật lý ngay lập tức
+### Assuming Cancellation Always Halts Physical Work Immediately
 
-Cancellation là tín hiệu điều khiển. Một lời gọi native, driver hoặc thao tác bên ngoài có thể không dừng ngay. Hãy kiểm tra khả năng hủy của API, đặt timeout và bảo đảm cleanup có thể chạy an toàn khi công việc đang kết thúc đồng thời.
+Cancellation is a control signal. A native call, driver, or external operation may not stop immediately. Check the API's cancellation capabilities, set timeouts, and ensure cleanup runs safely when work terminates concurrently.
 
-## 8. Kiểm thử đủ ba đường kết thúc
+## 8. Testing All Three Termination Paths
 
-Một bộ kiểm thử resource lifecycle nên bao gồm ít nhất:
+A resource lifecycle test suite should include at least:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Complete | Resource được đóng hoặc trả về đúng một lần |
-| Error | Resource vẫn được đóng; lỗi gốc được quan sát |
-| Cancel | Cleanup được gọi dù nguồn chưa hoàn tất |
-| Empty completion | Resource vẫn được giải phóng dù không có onNext |
-| Nhiều subscription | Mỗi subscription có resource riêng và cleanup tương ứng |
-| Cleanup error | Lỗi cleanup được ghi nhận và không bị che khuất ngoài ý muốn |
+| Complete | Resource is closed or returned exactly once |
+| Error | Resource is still closed; original error is observed |
+| Cancel | Cleanup runs even though the source has not completed |
+| Empty completion | Resource is still released even with no onNext |
+| Multiple subscriptions | Each subscription gets its own resource and matching cleanup |
+| Cleanup error | Cleanup failure is recorded and not unintentionally masked |
 
-Ví dụ kiểm thử cancellation với `usingWhen`:
+Example testing cancellation with `usingWhen`:
 
 ~~~java
 AtomicInteger closeCount = new AtomicInteger();
@@ -387,44 +387,44 @@ StepVerifier.create(source)
 assertEquals(1, closeCount.get());
 ~~~
 
-Trong ví dụ, `AsyncHandle.closeAsync()` trả về `Mono<Void>` và tăng bộ đếm sau khi cleanup hoàn tất. Test chỉ kết thúc sau khi StepVerifier thực hiện cancellation; việc kiểm tra bộ đếm xác nhận callback cleanup đã được thực thi.
+In this example, `AsyncHandle.closeAsync()` returns `Mono<Void>` and increments the counter after cleanup completes. The test finishes only after StepVerifier performs cancellation; checking the counter confirms the cleanup callback executed.
 
-Ví dụ giả định `closeAsync()` hoàn tất ngay khi được subscribe. Với cleanup thực sự bất đồng bộ, cancellation không tạo terminal signal cho subscriber để chờ; hãy phát một tín hiệu kiểm thử riêng khi cleanup hoàn tất (chẳng hạn `CountDownLatch` hoặc `Sinks.Empty`) rồi đợi tín hiệu đó với timeout trước khi kiểm tra bộ đếm. Điều này giúp test xác nhận việc giải phóng đã hoàn tất, không chỉ xác nhận callback đã được khởi chạy.
+The example assumes `closeAsync()` completes immediately when subscribed to. With genuinely asynchronous cleanup, cancellation produces no terminal signal for the subscriber to await; emit a separate test signal when cleanup finishes (such as a `CountDownLatch` or `Sinks.Empty`) and await that signal with a timeout before checking the counter. This ensures the test confirms release actually finished, not just that the callback started.
 
-Để kiểm tra error path, thay resource closure bằng `Flux.error(new IllegalStateException("read failed"))`, dùng `verifyErrorMessage("read failed")`, rồi xác nhận handle đã đóng. Với complete path, dùng `Flux.just(...)` và `verifyComplete()`. Nên tách mỗi trường hợp thành test độc lập để lỗi ở một đường không che kết quả của đường khác.
+To test the error path, replace the resource closure with `Flux.error(new IllegalStateException("read failed"))`, use `verifyErrorMessage("read failed")`, and verify the handle closed. For the complete path, use `Flux.just(...)` and `verifyComplete()`. Keep each case in an independent test so a failure on one path does not mask outcomes on another.
 
-Với cleanup bất đồng bộ, hãy kiểm tra cả thời gian cleanup và lỗi cleanup. Nếu callback đóng trả về Publisher không bao giờ hoàn tất, pipeline có thể không phát terminal signal theo cơ chế của `usingWhen`. Vì vậy, thao tác cleanup cần có timeout và chính sách xử lý khi dịch vụ đóng tài nguyên không phản hồi.
+For asynchronous cleanup, also test cleanup duration and cleanup failures. If the close callback returns a Publisher that never completes, the pipeline may fail to emit terminal signals under `usingWhen`'s semantics. Therefore, cleanup operations need timeouts and a handling policy when the resource-closing service stops responding.
 
-## 9. Quy trình kiểm tra rò rỉ trong ứng dụng
+## 9. Leak Inspection Procedure in Applications
 
-Khi một dịch vụ có dấu hiệu tăng file descriptor, cạn connection hoặc tăng số listener, hãy kiểm tra theo trình tự:
+When a service exhibits rising file descriptors, exhausted connections, or growing listener counts, inspect in order:
 
-1. **Xác định chủ sở hữu:** tìm nơi tạo tệp, connection, cursor, session hoặc listener. Mỗi resource cần một thành phần chịu trách nhiệm đóng.
-2. **Xác định phạm vi subscription:** resource được tạo một lần cho ứng dụng, một lần cho request hay một lần cho mỗi subscriber? Việc chia sẻ phải có quy tắc rõ.
-3. **Liệt kê đường kết thúc:** complete, error, cancel và trường hợp nguồn rỗng. Đường nào cũng cần có chính sách cleanup.
-4. **Chọn cơ chế quản lý:** dùng `using` cho cleanup đồng bộ nhanh; dùng `usingWhen` khi cleanup trả về Publisher hoặc cần commit/rollback.
-5. **Kiểm thử từng đường:** dùng StepVerifier và resource giả đếm số lần open/close, đồng thời có kiểm thử tích hợp cho handle thật.
-6. **Đo trong vận hành:** đối chiếu số resource mở/đóng, active/idle connection, pending acquire, file descriptor và số listener.
-7. **Kiểm tra lỗi cleanup:** ghi nhận lỗi và thời gian cleanup; đặt timeout cho thao tác đóng bất đồng bộ.
-8. **Thử tải và hủy:** chạy nhiều subscription, hủy giữa luồng, làm chậm downstream và gây lỗi nguồn để quan sát resource có trở về mức ổn định không.
+1. **Identify the owner:** locate where files, connections, cursors, sessions, or listeners are created. Every resource needs a component responsible for closing it.
+2. **Determine subscription scope:** is the resource created once per application, once per request, or once per subscriber? Sharing must have explicit rules.
+3. **List termination paths:** complete, error, cancel, and empty source. Every path needs a cleanup policy.
+4. **Choose the management mechanism:** use `using` for fast synchronous cleanup; use `usingWhen` when cleanup returns a Publisher or requires commit/rollback.
+5. **Test each path:** use StepVerifier and fake resources counting open/close calls, plus integration tests for real handles.
+6. **Measure in production:** correlate open/close resource counts, active/idle connections, pending acquires, file descriptors, and listener counts.
+7. **Inspect cleanup errors:** record cleanup failures and durations; set timeouts for async closing operations.
+8. **Stress with load and cancellation:** run concurrent subscriptions, cancel mid-stream, slow down downstream, and inject source errors to observe whether resource counts return to baseline.
 
-Không nên kết luận có rò rỉ chỉ từ một ảnh chụp số lượng resource đang mở. Một pool có thể giữ connection idle để tái sử dụng; một listener có thể tồn tại đúng vòng đời của service. Hãy so sánh xu hướng trước và sau khi tải kết thúc, đối chiếu với số subscription đang hoạt động và chính sách pool.
+Do not conclude there is a leak from a single snapshot of open resource counts. A pool may keep idle connections for reuse; a listener may legitimately live for the service's lifetime. Compare trends before and after load ends, cross-referencing active subscription counts and pool policies.
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercise
 
-Một endpoint trả về Flux<Event> từ một SDK bên ngoài. Khi có subscriber, ứng dụng đăng ký listener với SDK. Mỗi sự kiện được chuyển đổi rồi gửi xuống client. Client có thể ngắt kết nối bất cứ lúc nào; SDK cung cấp một Registration có phương thức `dispose()`. Một nhánh khác đọc dữ liệu từ tệp để bổ sung thông tin, và một nhánh reactive truy vấn cơ sở dữ liệu.
+An endpoint returns Flux<Event> from an external SDK. Upon subscription, the application registers a listener with the SDK. Each event is transformed and sent to the client. The client can disconnect at any time; the SDK provides a Registration with a `dispose()` method. Another branch reads data from a file for enrichment, and a reactive branch queries a database.
 
-Hãy thiết kế vòng đời tài nguyên cho endpoint:
+Design the resource lifecycle for the endpoint:
 
-1. Dùng `Flux.using` hoặc adapter tương đương để tạo Registration khi subscribe và dispose khi complete, error hoặc cancel.
-2. Quản lý Stream tệp theo từng subscription; kiểm tra rằng tệp được đóng nếu client hủy sau một vài sự kiện.
-3. Dùng `usingWhen` nếu connection hoặc session cần cleanup bất đồng bộ.
-4. Xác định điều gì xảy ra nếu đọc tệp lỗi sau khi listener đã đăng ký: listener có được dispose không?
-5. Viết ba kiểm thử cho complete, error và cancel, xác nhận listener và file handle đều được giải phóng.
-6. Đề xuất metrics để phân biệt resource đang hoạt động hợp lệ với resource bị rò rỉ.
+1. Use `Flux.using` or an equivalent adapter to create Registration on subscribe and dispose it on complete, error, or cancel.
+2. Manage the file Stream per subscription; verify the file closes if the client cancels after a few events.
+3. Use `usingWhen` if the connection or session requires asynchronous cleanup.
+4. Determine what happens if reading the file fails after the listener has registered: is the listener disposed?
+5. Write three tests for complete, error, and cancel, verifying both the listener and file handle are released.
+6. Propose metrics to distinguish legitimately active resources from leaked resources.
 
-Khi hoàn thành, hãy chứng minh rằng mỗi tài nguyên có một chủ sở hữu, mỗi subscription có vòng đời rõ ràng và mọi đường kết thúc đều kích hoạt cleanup. Nếu một pipeline kết hợp nhiều resource, hãy quản lý chúng bằng các scope lồng nhau hoặc một đối tượng composite có cleanup theo thứ tự ngược với thứ tự cấp phát.
+Once done, demonstrate that each resource has a single owner, each subscription has a clear lifecycle, and every termination path triggers cleanup. If a pipeline combines multiple resources, manage them via nested scopes or a composite object that cleans up in reverse allocation order.
 
-## Kết luận
+## Conclusion
 
-Rò rỉ tài nguyên trong ứng dụng reactive thường xuất hiện khi việc cấp phát và giải phóng không cùng phạm vi subscription. `using` phù hợp với tài nguyên có cleanup đồng bộ; `usingWhen` quản lý cleanup bất đồng bộ trên complete, error và cancel. Với tệp, kết nối và listener, cần kiểm thử cả đường thành công lẫn lỗi và hủy, đồng thời theo dõi số resource đang mở trong vận hành. Khi xác định đúng chủ sở hữu và kiểm tra được mọi đường cleanup, pipeline dài hạn có thể hoạt động ổn định mà không tích lũy file handle, connection hoặc listener ngoài ý muốn.
+Resource leaks in reactive applications typically happen when allocation and release do not share the same subscription scope. `using` fits resources with synchronous cleanup; `usingWhen` manages asynchronous cleanup across complete, error, and cancel. For files, connections, and listeners, test success, error, and cancellation paths alike, while monitoring open resource counts in production. With clear ownership and verified cleanup paths, long-running pipelines can operate reliably without accumulating stray file handles, connections, or listeners.

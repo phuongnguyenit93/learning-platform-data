@@ -1,103 +1,103 @@
-# Slow client, slow request và thời hạn hoàn tất thông điệp
+# Slow Clients, Slow Requests, and Message Completion Deadlines
 
-## 1. Vấn đề: kết nối vẫn hoạt động nhưng thông điệp không bao giờ hoàn tất
+## 1. Problem: The Connection Stays Alive, Yet the Message Never Finishes
 
-Một TCP server viết bằng Netty thường chấp nhận nhiều `Channel` trên số lượng `EventLoop` giới hạn. TCP là luồng byte: một lời gọi `channelRead()` có thể mang một phần thông điệp, nhiều thông điệp hoặc phần cuối của thông điệp trước. Vì thế, decoder phải lưu phần dữ liệu chưa hoàn tất cho đến khi đọc đủ một frame.
+A TCP server written with Netty typically accepts many `Channel`s across a limited number of `EventLoop`s. TCP is a byte stream: one `channelRead()` call may carry part of a message, multiple messages, or the tail of a previous message. Therefore, the decoder must buffer incomplete data until a full frame arrives.
 
-Một **slow client** có thể đọc phản hồi rất chậm, làm dữ liệu outbound tích tụ; hoặc gửi dữ liệu quá chậm. Một **slow request** là yêu cầu được bắt đầu nhưng kéo dài bất thường trong một giai đoạn, chẳng hạn từ lúc nhận byte đầu tiên đến khi đủ phần header/body, hoặc trong lúc chờ tác vụ nghiệp vụ. Ở tầng HTTP, cách gửi header nhỏ giọt để giữ nhiều kết nối mở thường được gọi là *Slowloris*. Vấn đề tương tự xảy ra với giao thức TCP tùy biến: client khai báo payload dài 16 KiB rồi gửi từng byte cách nhau vài giây.
+A **slow client** can read responses very slowly, causing outbound data to pile up, or send data too slowly. A **slow request** is a request that starts yet stalls abnormally in one phase—for example, between the first byte and completing headers/body, or while awaiting business work. At the HTTP layer, trickling headers to keep many connections open is commonly called *Slowloris*. The same problem happens in custom TCP protocols: a client declares a 16 KiB payload and sends one byte every few seconds.
 
-Ví dụ, giao thức TCP có 4 byte độ dài big-endian và payload:
+For example, a TCP protocol with a 4-byte big-endian length and payload:
 
 ```text
-00 00 40 00    # khai báo 16.384 byte
-50             # byte đầu payload ('P')
-...            # chờ rất lâu mới gửi byte tiếp theo
+00 00 40 00    # declares 16,384 bytes
+50             # first payload byte ('P')
+...            # waits a very long time before sending the next byte
 ```
 
-Nếu server chỉ kiểm tra `Channel.isActive()` hoặc thời gian **không có byte mới**, client vẫn có thể giữ kết nối bằng cách gửi một byte trước mỗi lần hết hạn idle. `ByteToMessageDecoder` sẽ tiếp tục giữ dữ liệu đang chờ; nhiều kết nối kiểu này có thể tiêu tốn bộ nhớ, file descriptor, trạng thái phiên và thời gian xử lý.
+If the server only checks `Channel.isActive()` or time **without new bytes**, a client can keep the connection alive by sending one byte before each idle timeout expires. `ByteToMessageDecoder` keeps holding the pending data; many such connections can consume memory, file descriptors, session state, and processing time.
 
-Mục tiêu của bài học thuộc chương **Bảo vệ giao thức** là đặt giới hạn cả về **kích thước**, **thời gian hoàn tất**, **tốc độ/khối lượng công việc** và **bộ nhớ outbound**, đồng thời không chặn EventLoop và không đóng nhầm những client chậm hợp lệ.
+The goal of this lesson in the **Protocol Protection** chapter is to bound **size**, **completion time**, **rate/work volume**, and **outbound memory**, while never blocking the EventLoop and never mistakenly closing legitimately slow clients.
 
-## 2. Phân biệt bốn loại thời hạn
+## 2. Distinguishing Four Types of Deadlines
 
-| Giới hạn | Bắt đầu đo | Điều kiện hết hạn | Bảo vệ điều gì? |
+| Limit | Measurement Starts | Expiration Condition | What It Protects |
 | --- | --- | --- | --- |
-| **Idle/gap timeout** | Từ lần đọc/ghi gần nhất | Không có hoạt động trong N giây | Kết nối ngừng hoạt động hoàn toàn |
-| **Absolute message deadline** | Từ **byte đầu tiên của một frame** | Frame chưa hoàn tất sau N giây, dù vẫn có byte mới | Client gửi nhỏ giọt để giữ frame dang dở |
-| **Request processing timeout** | Khi nhận đủ request và chuyển sang nghiệp vụ | Xử lý/chờ dependency quá lâu | Worker, DB pool, memory và request đang chờ |
-| **Write/response timeout** | Khi bắt đầu ghi phản hồi | Thao tác ghi không hoàn tất trong thời hạn | Output backlog và thao tác ghi bị kẹt |
+| **Idle/gap timeout** | From last read/write | No activity for N seconds | Completely stalled connections |
+| **Absolute message deadline** | From the **first byte of a frame** | Frame still incomplete after N seconds, even if bytes keep arriving | Clients trickling bytes to hold partial frames open |
+| **Request processing timeout** | Once full request arrives and enters business logic | Processing/dependency wait takes too long | Workers, DB pools, memory, and pending requests |
+| **Write/response timeout** | When writing a response begins | Write operation does not finish within deadline | Output backlogs and stuck write operations |
 
-Một số giao thức cần thêm **first-byte deadline** từ lúc kết nối hoặc TLS handshake kết thúc đến byte ứng dụng đầu tiên. Absolute message deadline bắt đầu ở byte đầu của frame nên **không** tự phát hiện client giữ socket nhưng chưa gửi byte nào.
+Some protocols also need a **first-byte deadline** from connection accept or TLS handshake completion until the first application byte. An absolute message deadline starts on the first byte of a frame, so it does **not** by itself catch a client holding a socket open without sending any bytes at all.
 
-Hãy hình dung ba trường hợp:
+Consider three cases:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Netty server
-    Note over C,S: A. Client ngừng gửi
-    C->>S: 2 byte header
-    Note over S: 10 s không có byte mới → idle timeout
-    Note over C,S: B. Client nhỏ giọt
-    C->>S: 2 byte header
-    loop Mỗi 4 giây
-        C->>S: 1 byte tiếp theo
+    Note over C,S: A. Client stops sending
+    C->>S: 2 header bytes
+    Note over S: 10 s with no new bytes → idle timeout
+    Note over C,S: B. Trickling client
+    C->>S: 2 header bytes
+    loop Every 4 seconds
+        C->>S: 1 next byte
     end
-    Note over S: Idle 10 s không hết hạn; deadline 5 s phải đóng frame dở
-    Note over C,S: C. Client gửi đủ frame
-    C->>S: 4 byte length + payload
-    S-->>C: Phản hồi
+    Note over S: 10 s idle never expires; 5 s deadline must close partial frame
+    Note over C,S: C. Client sends full frame
+    C->>S: 4-byte length + payload
+    S-->>C: Response
 ```
 
-**Điểm phân biệt quan trọng:** `IdleStateHandler` và `ReadTimeoutHandler` hữu ích để tìm khoảng thời gian không có hoạt động đọc, nhưng nếu đặt **trước decoder**, byte nhỏ giọt có thể liên tục làm mới đồng hồ. Đặt chúng **sau decoder** sẽ đo hoạt động của những frame đã hoàn chỉnh, song đó vẫn là **thời gian từ lần đọc hoàn chỉnh cuối**, chưa phải một deadline riêng cho **mỗi frame đang được ghép**. Một frame mới bắt đầu ngay sau một frame cũ, rồi kéo dài, có thể bị timeout ở thời điểm không tương ứng với thời hạn từ byte đầu của chính frame mới. Muốn bảo đảm ngữ nghĩa chặt chẽ, hãy quản lý deadline ở nơi biết trạng thái ghép frame.
+**Important distinction:** `IdleStateHandler` and `ReadTimeoutHandler` help detect periods with no read activity, yet if placed **before the decoder**, trickling bytes continually reset the timer. Placing them **after the decoder** measures activity of completed frames, which is still **time since the last complete read**, not a dedicated deadline for **each frame under assembly**. A new frame starting right after an old frame and then stalling could time out at an instant unrelated to the first byte of that new frame. For strict semantics, manage deadlines where frame-assembly state is known.
 
-## 3. Những công cụ Netty bảo vệ từng lớp
+## 3. Netty Tools Protecting Each Layer
 
-| Công cụ | Công dụng chính | Không tự giải quyết |
+| Tool | Primary Purpose | What It Does Not Solve Alone |
 | --- | --- | --- |
-| `ChannelOption.CONNECT_TIMEOUT_MILLIS` | Timeout bắt tay TCP của client | Request chậm sau khi connect |
-| `SslHandler.setHandshakeTimeoutMillis(...)` | Deadline thực hiện TLS handshake | Deadline hoàn tất request ứng dụng |
-| `IdleStateHandler` | Phát `IdleStateEvent` khi reader/writer/all idle | Tự quyết định đóng hoặc quota; không bảo đảm absolute deadline |
-| `ReadTimeoutHandler` | Ném `ReadTimeoutException` và đóng channel khi không có read đủ lâu | Byte nhỏ giọt nếu timer được làm mới bởi từng chunk |
-| `LengthFieldBasedFrameDecoder(maxFrameLength, ...)` | Cắt frame theo length field và giới hạn tổng chiều dài frame | Thời gian phải chờ đủ frame |
-| `DelimiterBasedFrameDecoder`, `LineBasedFrameDecoder` | Giới hạn kích thước thông điệp theo delimiter | Thời gian chờ dấu kết thúc |
-| `HttpServerCodec` / `HttpObjectAggregator` | Giới hạn header/chunk/body HTTP theo cấu hình | Slow HTTP request theo thời gian trên mọi pha |
-| `WriteTimeoutHandler` | Timeout cho thao tác ghi chưa hoàn tất | Peer ứng dụng đã **đọc** dữ liệu hay chưa |
-| `WriteBufferWaterMark` và `Channel.isWritable()` | Quan sát áp lực buffer ghi của channel | Tổng tài nguyên server hoặc hàng đợi do ứng dụng tự tạo |
+| `ChannelOption.CONNECT_TIMEOUT_MILLIS` | Client TCP connect handshake timeout | Slow requests after connecting |
+| `SslHandler.setHandshakeTimeoutMillis(...)` | Deadline to finish TLS handshake | Application request completion deadlines |
+| `IdleStateHandler` | Emits `IdleStateEvent` on reader/writer/all idle | Deciding to close or quotas; does not enforce absolute deadlines |
+| `ReadTimeoutHandler` | Throws `ReadTimeoutException` and closes channel on prolonged read silence | Trickled bytes if timer resets on each chunk |
+| `LengthFieldBasedFrameDecoder(maxFrameLength, ...)` | Splits frames by length field and bounds total frame length | Time spent waiting for a complete frame |
+| `DelimiterBasedFrameDecoder`, `LineBasedFrameDecoder` | Bounds message size up to delimiter | Time spent waiting for delimiter |
+| `HttpServerCodec` / `HttpObjectAggregator` | Bounds HTTP headers/chunks/bodies per config | Time-based slow HTTP requests across all phases |
+| `WriteTimeoutHandler` | Timeout for incomplete write operations | Whether the application peer actually **read** the data |
+| `WriteBufferWaterMark` and `Channel.isWritable()` | Observes channel write-buffer pressure | Global server resources or app-managed queues |
 
-Không có một handler mặc định duy nhất bảo vệ trọn vẹn mọi dạng slow client. Từng cơ chế cần được đặt đúng vị trí và phối hợp với quota, giới hạn kết nối, deadline nghiệp vụ, chính sách từ chối.
+No single default handler protects completely against every slow-client pattern. Each mechanism must be positioned properly and combined with quotas, connection caps, business deadlines, and rejection policies.
 
-## 4. Thiết kế chính sách cho một giao thức TCP
+## 4. Designing Policy for a TCP Protocol
 
-Giả sử server nhận thông điệp có cấu trúc:
+Suppose the server receives messages structured as:
 
 ```text
  +-------------------+---------------------------+
- | length: uint32 BE | payload: length byte      |
+ | length: uint32 BE | payload: length bytes     |
  +-------------------+---------------------------+
 ```
 
-Chọn chính sách minh họa:
+Choose illustrative policies:
 
-- **Payload tối đa:** 16 KiB mỗi frame, không chấp nhận độ dài bằng 0.
-- **Inactivity đọc:** đóng nếu 10 giây không có byte nào tới vị trí `IdleStateHandler`.
-- **Hoàn tất frame:** từ byte đầu tiên của cả header 4 byte đến byte cuối payload không quá 5 giây.
-- **Phản hồi outbound:** thao tác ghi không được treo quá 5 giây; buffer ghi dùng mốc low/high 32/64 KiB.
-- **Tải nghiệp vụ:** xử lý nhẹ ở EventLoop; nếu có JDBC/HTTP đồng bộ, chuyển qua executor giới hạn đồng thời, áp dụng deadline và quota riêng.
+- **Max payload:** 16 KiB per frame, zero length disallowed.
+- **Read inactivity:** close if 10 seconds pass with no bytes reaching `IdleStateHandler`.
+- **Frame completion:** from the first byte of the 4-byte header to the last byte of payload, at most 5 seconds.
+- **Outbound responses:** write operations may not stall over 5 seconds; write buffer uses 32/64 KiB low/high watermarks.
+- **Business load:** lightweight handling on the EventLoop; any synchronous JDBC/HTTP must move to a bounded-concurrency executor with separate deadlines and quotas.
 
-Các con số này chỉ dùng cho bài tập. Ở sản phẩm thực, cần đo RTT, phân bố kích thước request, điều kiện di động và độ trễ p99 để chọn ngưỡng. Deadline cố định 5 giây cho frame 16 KiB ngầm yêu cầu tốc độ truyền trung bình đủ lớn; mạng chậm hợp lệ có thể cần deadline theo kích thước hoặc theo loại request.
+These numbers are for exercise purposes only. In production, measure RTT, request-size distributions, mobile conditions, and p99 latency to pick thresholds. A fixed 5-second deadline for 16 KiB implicitly requires a minimum average throughput; legitimately slow networks may require size-scaled or request-type deadlines.
 
-## 5. Ví dụ Netty 4.1: decoder có thời hạn tuyệt đối
+## 5. Netty 4.1 Example: Decoder with Absolute Deadline
 
-`LengthFieldBasedFrameDecoder` giải quyết giới hạn kích thước nhưng không có sẵn deadline “từ byte đầu của frame này đến byte cuối”. Để minh họa chính xác phạm vi đo, ví dụ sau xây dựng một `ByteToMessageDecoder` nhỏ:
+`LengthFieldBasedFrameDecoder` handles size limits but has no built-in "from first byte of this frame to last byte" deadline. To demonstrate exact measurement scope, the example below builds a small `ByteToMessageDecoder`:
 
-1. Ngay khi decoder thấy byte đầu tiên của frame, ghi thời điểm bắt đầu và lên lịch đóng nếu quá hạn.
-2. Nếu chưa đủ 4 byte header hoặc chưa đủ payload, giữ trạng thái ghép và trả về.
-3. Nếu có thêm byte sau đó, **không đặt lại** thời điểm bắt đầu; trước khi giải mã tiếp, kiểm tra cả deadline theo đồng hồ monotonic.
-4. Khi đủ frame, phát `ByteBuf` ra pipeline và hủy timer; nếu buffer chứa frame tiếp theo, Netty gọi `decode()` tiếp để mở deadline độc lập.
-5. Khi channel đóng hoặc handler bị gỡ, hủy timer còn lại.
+1. As soon as the decoder sees the first byte of a frame, record start time and schedule a close if expired.
+2. If fewer than 4 header bytes or incomplete payload are available, keep assembly state and return.
+3. When more bytes arrive later, **do not reset** the start time; before decoding further, also check elapsed time with a monotonic clock.
+4. Once the frame completes, emit the `ByteBuf` downstream and cancel the timer; if the buffer holds another frame, Netty invokes `decode()` again to start an independent deadline.
+5. When the channel closes or the handler is removed, cancel any remaining timer.
 
-Ví dụ là một TCP server tối giản, dùng UTF-8 cho phần payload và trả phản hồi theo cùng cấu trúc. Mã dùng API Netty 4.1:
+The example is a minimal TCP server using UTF-8 payloads and returning replies in the same format. Code uses Netty 4.1 APIs:
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -143,13 +143,13 @@ public final class SlowClientProtectedServer {
                     protected void initChannel(SocketChannel ch) {
                         ChannelPipeline p = ch.pipeline();
 
-                        // Theo dõi byte tới trước khi chuyển vào decoder.
+                        // Monitor incoming bytes before passing into decoder.
                         p.addLast("readIdle",
                             new IdleStateHandler(10, 0, 0, TimeUnit.SECONDS));
                         p.addLast("frame", new DeadlineFrameDecoder());
 
-                        // Handler outbound phải nằm trước business handler
-                        // để quan sát ctx.writeAndFlush(...) từ business.
+                        // Outbound handler must precede business handler
+                        // to observe ctx.writeAndFlush(...) from business.
                         p.addLast("writeTimeout",
                             new WriteTimeoutHandler(5, TimeUnit.SECONDS));
                         p.addLast("guard", new GuardHandler());
@@ -172,8 +172,8 @@ public final class SlowClientProtectedServer {
         private static final long MAX_NANOS =
             TimeUnit.SECONDS.toNanos(5);
 
-        // Tất cả state này thuộc EventLoop của channel.
-        private int payloadLength = -1; // -1 nghĩa là đang đợi header.
+        // All this state belongs to the channel's EventLoop.
+        private int payloadLength = -1; // -1 means awaiting header.
         private boolean assembling;
         private long startedNanos;
         private ScheduledFuture<?> deadline;
@@ -190,13 +190,13 @@ public final class SlowClientProtectedServer {
                 startedNanos = System.nanoTime();
                 deadline = ctx.executor().schedule(() -> {
                     if (assembling) {
-                        // Kể cả khi không có byte mới, deadline vẫn kích hoạt.
+                        // Fires even if no new bytes arrive.
                         ctx.close();
                     }
                 }, 5, TimeUnit.SECONDS);
             }
 
-            // Không phụ thuộc việc timer có bị trễ bởi EventLoop hay không.
+            // Independent of whether EventLoop delayed firing the timer.
             if (System.nanoTime() - startedNanos >= MAX_NANOS) {
                 ctx.close();
                 return;
@@ -204,7 +204,7 @@ public final class SlowClientProtectedServer {
 
             if (payloadLength == -1) {
                 if (in.readableBytes() < 4) {
-                    return; // Header chưa đủ.
+                    return; // Header incomplete.
                 }
 
                 long rawLength = in.getUnsignedInt(in.readerIndex());
@@ -221,13 +221,13 @@ public final class SlowClientProtectedServer {
             }
 
             if (in.readableBytes() < payloadLength) {
-                return; // Trickle bytes không reset deadline.
+                return; // Trickled bytes do not reset deadline.
             }
 
-            // readRetainedSlice() chuyển quyền sở hữu frame cho handler sau.
+            // readRetainedSlice() transfers frame ownership downstream.
             out.add(in.readRetainedSlice(payloadLength));
             payloadLength = -1;
-            cancelDeadline(); // Frame hoàn tất, không giữ timer cũ.
+            cancelDeadline(); // Frame complete; do not keep old timer.
         }
 
         private void cancelDeadline() {
@@ -242,7 +242,7 @@ public final class SlowClientProtectedServer {
         @Override
         protected void decodeLast(
                 ChannelHandlerContext ctx, ByteBuf in, List<Object> out) {
-            // Kết nối đóng giữa frame: loại bỏ phần byte dở ở cumulation.
+            // Connection closed mid-frame: discard partial cumulation bytes.
             cancelDeadline();
         }
 
@@ -267,7 +267,7 @@ public final class SlowClientProtectedServer {
 
         @Override
         public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-            // Ứng dụng thực tế phân loại và đếm vi phạm, tránh log flood.
+            // Real apps classify and count violations, avoiding log floods.
             System.err.println("Protocol/transport error: " + cause);
             ctx.close();
         }
@@ -278,7 +278,7 @@ public final class SlowClientProtectedServer {
         @Override
         protected void channelRead0(ChannelHandlerContext ctx, ByteBuf frame) {
             if (!ctx.channel().isWritable()) {
-                // Chính sách demo: đóng client không theo kịp đầu ra.
+                // Demo policy: close clients that cannot keep up with output.
                 ctx.close();
                 return;
             }
@@ -297,136 +297,136 @@ public final class SlowClientProtectedServer {
 }
 ```
 
-### Đọc kỹ những lựa chọn trong ví dụ
+### Examining the Choices in the Example
 
-**Deadline bắt đầu lúc nào?** Sau khi có byte đầu tiên của frame ở vị trí decoder. Nó bao gồm cả thời gian chờ header 4 byte và phần payload. Nếu client gửi đủ nhiều frame trong một lần đọc TCP, decoder bắt đầu/kết thúc một deadline cho từng frame liên tiếp; một frame hoàn chỉnh ngay lập tức không bị mất thêm 5 giây.
+**When does the deadline start?** When the first byte of a frame reaches the decoder. It covers both waiting for the 4-byte header and the payload. If a client sends multiple complete frames in one TCP read, the decoder opens/closes a deadline for each frame in turn; an immediately complete frame does not lose an extra 5 seconds.
 
-**Tại sao vừa cần timer vừa cần `System.nanoTime()`?** Timer đóng phiên ngay cả khi không có byte tiếp theo. Kiểm tra elapsed time ở mỗi lần `decode()` giúp không chấp nhận frame đã quá hạn chỉ vì EventLoop xử lý timer muộn. `System.nanoTime()` dùng để đo khoảng thời gian trôi, không dùng đồng hồ lịch `currentTimeMillis()` vốn có thể bị chỉnh.
+**Why use both a timer and `System.nanoTime()`?** The timer closes the session even if no further bytes arrive. Checking elapsed time on every `decode()` prevents accepting an expired frame merely because the EventLoop ran the timer late. `System.nanoTime()` measures elapsed time rather than wall-clock `currentTimeMillis()`, which can jump.
 
-**Tại sao phải hủy timer?** Mỗi `ScheduledFuture` đang chờ giữ callback và có thể giữ tham chiếu đến context/channel. Decoder giải phóng handle khi frame hoàn tất hoặc bị gỡ/đóng. Khi server đã biết kết nối không thể phục hồi trong phiên đó, nó không tiếp tục chờ bytes.
+**Why cancel the timer?** Every pending `ScheduledFuture` holds a callback and can keep references to context/channel. The decoder releases the handle when a frame finishes or on removal/close. Once the server knows a connection is unrecoverable in that session, it stops waiting for bytes.
 
-**Ai sở hữu `ByteBuf`?** `readRetainedSlice()` tạo một view có tăng reference count cho frame chuyển tiếp. `SimpleChannelInboundHandler<ByteBuf>` tự giải phóng reference đó sau `channelRead0()` theo mặc định. Nếu đưa frame vào tác vụ async, phải `retain()` thêm trước khi callback trả về và `release()` đúng số lần tương ứng, hoặc sao chép dữ liệu sang DTO. Không giữ buffer cumulation của decoder ở một thread khác.
+**Who owns the `ByteBuf`?** `readRetainedSlice()` creates a view with an incremented reference count for forwarding. `SimpleChannelInboundHandler<ByteBuf>` auto-releases that reference after `channelRead0()` by default. If passing the frame to an async task, call `retain()` again before the callback returns and `release()` the matching number of times, or copy data into a DTO. Never hold the decoder's cumulation buffer on another thread.
 
-**Tại sao decoder không dùng `LengthFieldBasedFrameDecoder`?** Vì bài tập cần biết *thời điểm byte đầu của từng frame* và trạng thái đang ghép frame để đặt deadline. Trong hệ thống sản xuất có thể đóng gói policy thành decoder chuyên dụng hoặc một state machine đặt cạnh codec hiện có, nhưng phải bảo đảm đúng thứ tự nhận byte và không đánh mất trường hợp frame còn dở.
+**Why didn't the decoder use `LengthFieldBasedFrameDecoder`?** Because the exercise requires knowing the *exact arrival time of the first byte of each frame* and assembly state to enforce the deadline. In production systems, you can encapsulate the policy in a dedicated decoder or state machine beside an existing codec, while ensuring exact byte-arrival order and handling partial frames cleanly.
 
-**Giới hạn ví dụ:** Đoạn code xử lý nghiệp vụ rất nhẹ để giữ EventLoop thông thoáng. Nó chưa có limit số kết nối toàn server, quota theo IP, xác thực/TLS, request concurrency, metric chi tiết, graceful drain hay chính sách retry. Phần này cần bổ sung theo môi trường triển khai.
+**Example limitations:** The business code is kept trivial to keep the EventLoop clear. It lacks global server connection caps, per-IP quotas, authentication/TLS, request concurrency limits, detailed metrics, graceful draining, or retry policies. Add those according to your deployment environment.
 
-## 6. Chống slow request ở các giai đoạn khác
+## 6. Defending Against Slow Requests at Other Stages
 
-Absolute deadline hoàn tất frame chỉ là một lớp. Cần nhìn toàn bộ vòng đời request:
+An absolute frame-completion deadline is only one layer. Look at the entire request lifecycle:
 
 ```mermaid
 flowchart LR
-    A["Accept TCP"] --> B["TLS handshake<br/>timeout"]
-    B --> C["Đợi byte đầu<br/>first-byte timeout"]
-    C --> D["Đọc header/body<br/>size + total deadline"]
-    D --> E["Xử lý nghiệp vụ<br/>timeout + quota"]
-    E --> F["Ghi response<br/>watermark + timeout"]
-    F --> G["Giữ hoặc đóng phiên<br/>idle/keepalive"]
+    A["TCP Accept"] --> B["TLS handshake<br/>timeout"]
+    B --> C["Wait first byte<br/>first-byte timeout"]
+    C --> D["Read header/body<br/>size + total deadline"]
+    D --> E["Business processing<br/>timeout + quota"]
+    E --> F["Write response<br/>watermark + timeout"]
+    F --> G["Keep or close session<br/>idle/keepalive"]
 ```
 
-| Giai đoạn | Rủi ro | Cách giới hạn |
+| Stage | Risk | How to Bound |
 | --- | --- | --- |
-| Accept/handshake | Client mở nhiều kết nối rồi không hoàn tất TLS | Giới hạn connection, handshake timeout, quota trước xác thực |
-| Chờ byte đầu | Client giữ socket im lặng | Reader idle/first-byte deadline từ mốc phiên sẵn sàng |
-| Header | Gửi header từng byte, quá nhiều field | Total header deadline, max header size, max field count |
-| Body/frame | Khai báo length hợp lệ rồi nhỏ giọt vô hạn | Max length + deadline tính từ byte đầu + tùy chọn min throughput |
-| Nghiệp vụ | Query DB hoặc gọi API bên ngoài treo | Deadline thực thi, pool/bulkhead, giới hạn số request in-flight |
-| Response | Client không đọc hoặc đọc rất chậm | Watermark, outbound quota, write timeout, đóng kết nối quá tải |
-| Keep-alive | Kết nối rỗi lâu không có yêu cầu | Idle timeout và giới hạn kết nối đồng thời |
+| Accept/handshake | Client opens many connections without finishing TLS | Connection limits, handshake timeouts, pre-auth quotas |
+| Awaiting first byte | Client holds socket silent | Reader idle/first-byte deadline from session-ready mark |
+| Headers | Trickling headers byte by byte, too many fields | Total header deadline, max header size, max field count |
+| Body/frame | Declaring valid length then trickling indefinitely | Max length + deadline from first byte + optional min throughput |
+| Business logic | DB queries or external API calls hang | Execution deadlines, pools/bulkheads, in-flight request caps |
+| Response | Client stops reading or reads very slowly | Watermarks, outbound quotas, write timeouts, close overloaded connections |
+| Keep-alive | Connections idle for long periods with no requests | Idle timeouts and concurrent connection caps |
 
-Với HTTP, **kích thước header/body** và **thời gian hoàn tất header/body** là hai cấu hình khác nhau. `HttpServerCodec` hay `HttpObjectAggregator` có thể áp giới hạn về kích thước, nhưng một request không hoàn tất trong thời gian cho phép vẫn cần policy timeout. Với HTTP chunked, WebSocket fragmented message hoặc stream đa luồng như HTTP/2, cần áp deadline/quota ở đúng **đơn vị thông điệp hoặc stream**, không giả định mỗi `channelRead()` ứng với một yêu cầu hoàn chỉnh. Những thời hạn cấp stream phải độc lập với timeout kết nối nếu nhiều stream cùng chia sẻ một socket.
+In HTTP, **header/body size** and **header/body completion time** are separate settings. `HttpServerCodec` or `HttpObjectAggregator` can enforce size limits, yet a request failing to finish within allowed time still needs timeout policies. For HTTP chunked, WebSocket fragmented messages, or multiplexed streams like HTTP/2, apply deadlines/quotas to the right **message or stream unit**, never assuming each `channelRead()` equals one complete request. Stream-level deadlines must be independent of connection timeouts when many streams share one socket.
 
-Nếu server có thể chủ động tạm dừng `AUTO_READ` để áp dụng backpressure, deadline cho một frame chưa hoàn tất cần phản ánh chính sách rõ ràng: tiếp tục tính và có thể đóng, hoặc tạm dừng khi **chính server** là bên ngừng đọc. Nếu không phân biệt, một client hợp lệ có thể bị đóng vì server tự tạo khoảng chậm.
+If the server intentionally pauses `AUTO_READ` to apply backpressure, incomplete-frame deadlines need a clear policy: continue ticking and possibly close, or pause while the **server itself** stopped reading. Without distinguishing this, legitimate clients may be closed due to server-induced delays.
 
-## 7. Slow client ở chiều đọc response và backpressure
+## 7. Slow Clients on the Response-Read Side and Backpressure
 
-Slow client không chỉ là bên gửi request nhỏ giọt. Một client nhận dữ liệu rất chậm có thể khiến server phải giữ nhiều dữ liệu ghi trong bộ nhớ. Một `ChannelFuture` ghi thành công chỉ xác nhận thao tác ghi ở tầng Netty/transport theo ngữ nghĩa tương ứng; nó **không chứng minh client đã đọc hoặc xử lý phản hồi**.
+Slow clients do not just trickle requests. A client reading very slowly can force the server to buffer large amounts of outbound data in memory. A succeeded write `ChannelFuture` only confirms the write at the Netty/transport layer per its semantics; it **does not prove the client read or processed the response**.
 
-Ví dụ server muốn đẩy 10.000 sự kiện mỗi giây đến một client chỉ đọc được 100 sự kiện mỗi giây. Nếu ứng dụng cứ gọi `writeAndFlush()` cho mọi sự kiện và lưu thêm trong queue riêng, memory có thể tăng dù pipeline giải mã request đã được bảo vệ.
+Suppose a server tries to push 10,000 events/second to a client reading only 100 events/second. If the app keeps calling `writeAndFlush()` for every event and queuing extras internally, memory can grow even when request decoding is well protected.
 
-Các cơ chế nên phối hợp:
+Coordinated mechanisms to use:
 
-1. Cấu hình `WriteBufferWaterMark(low, high)` và quan sát `channel.isWritable()`/`channelWritabilityChanged()`. Mốc này chỉ phản ánh byte pending trong bộ đệm ghi của Netty; không áp trần cho mọi queue của ứng dụng.
-2. Giới hạn **số message/byte đang chờ** theo channel và toàn server. Khi quá hạn mức, chọn chính sách: tạm ngừng nguồn tạo dữ liệu, giảm tốc, bỏ bản tin không quan trọng hoặc đóng kết nối chậm.
-3. Tôn trọng `WriteTimeoutHandler` nhưng không nhầm write timeout với timeout nhận ACK nghiệp vụ. Một lượng nhỏ dữ liệu có thể được ghi vào socket buffer thành công ngay cả khi client ngừng đọc; tình trạng này chỉ lộ ra khi buffer đầy hoặc giao thức thiếu ACK.
-4. Theo dõi `pending outbound bytes`, số message chờ, write latency, p95/p99 và thời gian channel ở trạng thái `!isWritable()`. Đặt ngưỡng đóng lâu dài nếu đáp ứng SLA đòi hỏi.
-5. Không dùng `Thread.sleep()`, `Future.sync()`, `CompletableFuture.join()` hoặc JDBC chặn trên EventLoop để “đợi client đọc”; việc đó sẽ làm nghẽn cả những channel dùng chung EventLoop.
+1. Configure `WriteBufferWaterMark(low, high)` and watch `channel.isWritable()`/`channelWritabilityChanged()`. This reflects only pending bytes in Netty's write buffer; it does not cap app-managed queues.
+2. Cap **pending messages/bytes** per channel and server-wide. When exceeded, choose a policy: pause data producers, throttle, drop non-critical messages, or close the slow connection.
+3. Respect `WriteTimeoutHandler`, yet do not confuse write timeouts with application ACK timeouts. Small amounts of data can succeed writing into socket buffers even if the client stopped reading; the stall surfaces only when buffers fill or protocol ACKs go missing.
+4. Monitor `pending outbound bytes`, queued message counts, write latency, p95/p99, and time spent `!isWritable()`. Set prolonged-unwritable close thresholds if SLA requires.
+5. Never use `Thread.sleep()`, `Future.sync()`, `CompletableFuture.join()`, or blocking JDBC on the EventLoop to "wait for the client to read"; that stalls all channels sharing that EventLoop.
 
-Trong ví dụ Java, `ReplyHandler` đóng kết nối ngay khi `!isWritable()` vì đây là chính sách từ chối đơn giản, phù hợp cho minh họa. Hệ thống thực có thể duy trì trạng thái quá tải với deadline cho phép hồi phục, nhưng vẫn cần quota cứng để không tích lũy dữ liệu vô hạn.
+In the Java example, `ReplyHandler` closes the connection immediately when `!isWritable()` as a simple illustrative rejection policy. Real systems may tolerate brief overload with a recovery deadline, yet still need hard quotas to prevent unbounded data accumulation.
 
-## 8. Vì sao chỉ tăng timeout hoặc số kết nối không giải quyết được vấn đề?
+## 8. Why Increasing Timeouts or Connection Limits Does Not Fix the Problem
 
-Giả sử mỗi channel được phép giữ tối đa 16 KiB payload chưa hoàn tất. Với 10.000 channel cùng dở một frame, riêng bộ nhớ payload có thể xấp xỉ 156 MiB (khoảng 164 MB theo đơn vị thập phân), **chưa tính** buffer nội bộ, header, metadata channel, socket, timer và các queue khác. Tăng timeout từ 5 lên 60 giây làm khoảng thời gian tài nguyên bị giữ tăng lên. Tăng `maxConnections` mà không có quota và deadline còn khuếch đại rủi ro.
+Suppose each channel may hold up to 16 KiB of incomplete payload. Across 10,000 channels each holding a partial frame, payload memory alone can reach roughly 156 MiB (about 164 MB decimal), **not counting** internal buffers, headers, channel metadata, sockets, timers, and other queues. Raising timeouts from 5 to 60 seconds extends how long resources are held. Raising `maxConnections` without quotas and deadlines further amplifies the risk.
 
-Một chính sách bảo vệ thực tế cần có nhiều giới hạn độc lập:
+A practical protection policy needs multiple independent bounds:
 
-- **Per-frame:** tối đa byte và thời gian hoàn tất.
-- **Per-channel:** số request đang xử lý, byte chưa giải mã, byte chờ ghi, trạng thái idle và ngân sách tài nguyên.
-- **Per-client/per-IP/per-identity:** giới hạn kết nối, tần suất request, concurrency và quota sau xác thực; với proxy/CDN phải xác định nguồn đáng tin cậy trước khi dựa vào header địa chỉ client.
-- **Toàn server:** giới hạn socket/file descriptor, heap và direct memory, thread/queue, CPU, pool kết nối database, tỷ lệ lỗi và chính sách shedding.
-- **Theo ưu tiên:** có thể dùng các mức deadline khác nhau cho yêu cầu lớn, kết nối di động hoặc giao thức truyền file, nhưng luôn có một mức trần hợp lý.
+- **Per-frame:** max bytes and completion time.
+- **Per-channel:** in-flight requests, undecoded bytes, pending write bytes, idle state, and resource budgets.
+- **Per-client/per-IP/per-identity:** connection caps, request rates, concurrency, and post-auth quotas; behind proxies/CDNs, verify trusted sources before relying on client-address headers.
+- **Server-wide:** socket/file descriptor caps, heap and direct memory, threads/queues, CPU, database connection pools, error rates, and shedding policies.
+- **By priority:** distinct deadlines can apply to large requests, mobile networks, or file transfers, while always maintaining a reasonable ceiling.
 
-Không nên xử lý quá tải bằng cách cấp một `EventExecutorGroup` mới cho mỗi channel hoặc tạo thread cho mỗi client. Các tác vụ nghiệp vụ nặng cần executor chung có giới hạn, hàng đợi có ngưỡng, timeout và cơ chế từ chối rõ ràng.
+Never handle overload by assigning a new `EventExecutorGroup` per channel or spawning a thread per client. Heavy business tasks need a shared bounded executor, bounded queues, timeouts, and explicit rejection mechanisms.
 
-## 9. Tình huống kiểm thử cần chứng minh
+## 9. Test Scenarios to Prove
 
-| Thử nghiệm | Hành vi mong đợi |
+| Test | Expected Behavior |
 | --- | --- |
-| Gửi cả header và payload dưới 5 giây | Decoder phát đúng một frame, trả lời hợp lệ |
-| Chia frame thành nhiều TCP packet nhưng tổng dưới 5 giây | Vẫn xử lý đúng; không nhầm TCP packet với frame |
-| Gửi 1–2 byte đầu rồi ngừng hẳn | Đóng vì absolute deadline 5 giây, ngay cả khi idle 10 giây chưa tới |
-| Gửi mỗi 4 giây một byte | Vẫn đóng quanh deadline 5 giây từ byte đầu; không bị reset |
-| Header khai báo payload 16 KiB nhưng không gửi hết | Không giữ channel vô hạn; deadline đóng |
-| Khai báo payload lớn hơn 16 KiB | Từ chối sớm bằng lỗi khung quá dài và đóng |
-| Gửi nhiều frame hoàn chỉnh trong một lần TCP read | Decoder phát nhiều frame; mỗi frame có vòng đời riêng |
-| Đóng socket khi còn frame dở | Hủy timer, giải phóng cumulation, không phát frame thiếu |
-| Client không gửi byte nào sau khi connect | First-byte/reader idle chính sách sẽ đóng |
-| Client đọc phản hồi quá chậm | Outbound quota/watermark hoặc write deadline kích hoạt theo policy |
-| Server cố ý tạm `AUTO_READ` | Kiểm tra có đóng nhầm client hợp lệ hay không |
-| Nhiều kết nối chậm đồng thời | Không vượt giới hạn connection/memory; event-loop lag và reject rate trong ngưỡng |
+| Send full header and payload under 5 seconds | Decoder emits one frame, returns valid reply |
+| Split frame across multiple TCP packets under 5 seconds | Processed cleanly; TCP packets not confused with frames |
+| Send first 1–2 bytes then stop completely | Closes on 5-second absolute deadline, even before 10-second idle |
+| Send 1 byte every 4 seconds | Still closes around 5-second deadline from first byte; never reset |
+| Header declares 16 KiB payload yet never finishes | Channel not held indefinitely; deadline closes it |
+| Declared payload exceeds 16 KiB | Rejected early with too-long-frame error and closed |
+| Send multiple complete frames in one TCP read | Decoder emits multiple frames; each has its own lifecycle |
+| Close socket mid-frame | Cancels timer, frees cumulation, emits no partial frame |
+| Client sends zero bytes after connect | First-byte/reader-idle policy closes it |
+| Client reads responses very slowly | Outbound quota/watermark or write deadline triggers per policy |
+| Server intentionally pauses `AUTO_READ` | Verify legitimate clients are not falsely closed |
+| Many concurrent slow connections | Connection/memory limits respected; event-loop lag and reject rate within bounds |
 
-`EmbeddedChannel` rất hữu ích để kiểm thử decoder với byte rời, frame sai chiều dài, frame gộp, và việc đóng khi chưa đủ dữ liệu. Ví dụ khởi tạo:
+`EmbeddedChannel` is great for testing decoders with split bytes, bad lengths, coalesced frames, and cleanup on incomplete close. Initialization example:
 
 ```java
 EmbeddedChannel ch = new EmbeddedChannel(new DeadlineFrameDecoder());
 
 ByteBuf partial = Unpooled.buffer();
 partial.writeInt(4);
-partial.writeByte('P'); // Còn thiếu 3 byte payload.
+partial.writeByte('P'); // Missing 3 payload bytes.
 ch.writeInbound(partial);
 
-// Chưa đủ frame để đọc:
+// Frame not complete yet:
 assert ch.readInbound() == null;
 ch.finishAndReleaseAll();
 ```
 
-Đoạn này là **phác thảo một phép kiểm thử** đặt trong cùng phạm vi truy cập của decoder (ví dụ class test lồng trong lớp chứa decoder) và cần import `EmbeddedChannel`, `Unpooled`. Nó xác minh ghép frame và cleanup, không xác nhận thời hạn 5 giây. `runPendingTasks()` hoặc `runScheduledPendingTasks()` không tự làm đồng hồ trôi đi 5 giây; test deadline phải dùng clock/scheduler có thể điều khiển hoặc bài test tích hợp có timeout hữu hạn. Với nhiều client, dùng test tích hợp/load test để đo memory, pending bytes và event-loop lag.
+This snippet is a **test sketch** placed in the decoder's accessible scope (e.g., a nested test class inside the decoder's enclosing class) and requires `EmbeddedChannel` and `Unpooled` imports. It verifies frame assembly and cleanup, not the 5-second deadline. `runPendingTasks()` or `runScheduledPendingTasks()` do not advance wall-clock time by 5 seconds on their own; deadline tests need a controllable clock/scheduler or bounded-timeout integration tests. For many clients, use integration/load tests to measure memory, pending bytes, and event-loop lag.
 
-Khi vận hành, nên có metric rõ nguồn: số partial frame theo channel, tuổi frame chưa hoàn tất, số lỗi frame quá dài, tổng số deadline exceeded, connection mở theo IP/identity, read/write idle, `channel.isWritable()`, pending outbound bytes, number of in-flight requests, thời gian xử lý nghiệp vụ và error budget. Tránh log toàn bộ payload hoặc ghi một stack trace cho từng byte độc hại, vì chính logging có thể trở thành nút nghẽn.
+In operations, maintain clear per-source metrics: partial frames per channel, age of incomplete frames, oversized-frame errors, total deadline-exceeded counts, open connections by IP/identity, read/write idles, `channel.isWritable()`, pending outbound bytes, number of in-flight requests, business duration, and error budgets. Avoid logging full payloads or stack traces for every malicious byte, as logging itself can become a bottleneck.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Cách làm | Vấn đề | Hướng sửa |
+| Practice | Problem | Fix |
 | --- | --- | --- |
-| Chỉ dùng `IdleStateHandler(10, 0, 0)` | Một byte mỗi vài giây liên tục reset idle | Thêm **absolute per-frame deadline** |
-| Chỉ dùng `LengthFieldBasedFrameDecoder` | Frame có kích thước hợp lệ vẫn có thể chờ vô hạn | Theo dõi thời gian từ byte đầu tới frame hoàn chỉnh |
-| Reset deadline mỗi lần `channelRead()` | Client nhỏ giọt kéo dài vô hạn | Deadline không đổi trong suốt frame đang ghép |
-| Hẹn timer nhưng không hủy lúc frame hoàn tất | Timer cũ đóng nhầm channel hoặc giữ context | Hủy timer trong tất cả đường hoàn tất/đóng |
-| Áp timeout request ngay từ connect cho mọi giao thức | Có thể đóng client ở pha TLS/handshake hợp lệ | Chọn mốc bắt đầu theo pha giao thức |
-| Coi write future thành công là peer đã nhận | Không phát hiện client không đọc application data | Theo dõi backpressure và ACK nghiệp vụ nếu cần |
-| Chỉ giới hạn buffer Netty, để queue riêng tăng | Vẫn có thể hết bộ nhớ | Quota tổng cho tất cả queue ứng dụng |
-| Cập nhật trạng thái decoder từ thread ngoài | Race giữa timer, decode và close | Tuần tự hóa trên `ctx.executor()` |
-| Chặn EventLoop để chờ tốc độ mạng | Làm mọi channel trên EventLoop chậm theo | Timer bất đồng bộ, giới hạn queue, drop/close |
+| Using only `IdleStateHandler(10, 0, 0)` | One byte every few seconds keeps resetting idle | Add an **absolute per-frame deadline** |
+| Using only `LengthFieldBasedFrameDecoder` | Valid-sized frame can still stall forever | Track elapsed time from first byte to frame completion |
+| Resetting deadline on every `channelRead()` | Trickling client stretches indefinitely | Keep deadline fixed throughout assembling frame |
+| Scheduling timer without canceling on frame completion | Stale timer falsely closes channel or retains context | Cancel timer on all completion/close paths |
+| Applying request timeout from connect for all protocols | Can close valid clients during TLS/handshake | Choose start points per protocol phase |
+| Treating write future success as peer receipt | Misses clients not reading app data | Monitor backpressure and business ACKs if needed |
+| Bounding only Netty buffers while app queues grow | Can still exhaust memory | Total quotas across all application queues |
+| Mutating decoder state from external threads | Races between timer, decode, and close | Serialize on `ctx.executor()` |
+| Blocking EventLoop to wait on network speed | Slows all channels on that EventLoop | Async timers, bounded queues, drop/close |
 
-## 11. Câu hỏi tự đánh giá
+## 11. Self-Assessment Questions
 
-1. Vì sao một client gửi mỗi 4 giây một byte có thể vượt qua reader idle 10 giây nhưng không được vượt qua deadline hoàn tất frame 5 giây?
-2. `ReadTimeoutHandler` và absolute message deadline khác nhau về mốc bắt đầu và điều kiện reset như thế nào?
-3. Tại sao decoder phải đặt giới hạn kích thước **và** deadline? Chỉ một trong hai sẽ để lại rủi ro gì?
-4. Thời điểm nào cần hủy `ScheduledFuture` của một frame? Vì sao hủy lúc channel đóng vẫn là cần thiết?
-5. `Channel.isWritable() == true` có bảo đảm client đọc đủ dữ liệu không? Cần giới hạn thêm điều gì?
-6. Với HTTP chunked hoặc HTTP/2 nhiều stream, nên áp deadline theo connection, theo request, theo stream hay kết hợp? Vì sao?
-7. Nếu `AUTO_READ` bị tắt do server quá tải, điều gì cần thay đổi trong chính sách deadline để tránh false positive?
+1. Why can a client sending one byte every 4 seconds bypass a 10-second reader idle timeout yet not bypass a 5-second frame-completion deadline?
+2. How do `ReadTimeoutHandler` and an absolute message deadline differ in start point and reset conditions?
+3. Why must a decoder enforce **both** size limits and deadlines? What risk remains with only one of them?
+4. When must a frame's `ScheduledFuture` be canceled? Why is canceling on channel close still necessary?
+5. Does `Channel.isWritable() == true` guarantee the client is reading enough data? What extra limits are needed?
+6. With HTTP chunked or multiplexed HTTP/2 streams, should deadlines be applied per connection, per request, per stream, or combined? Why?
+7. If `AUTO_READ` is turned off due to server overload, what must change in deadline policy to avoid false positives?
 
-**Ghi nhớ:** Bảo vệ giao thức Netty trước slow client và slow request đòi hỏi giới hạn **byte, thời gian hoàn tất thông điệp, concurrency và dữ liệu outbound**. Idle timeout phát hiện khoảng im lặng; absolute deadline ngăn một frame bị kéo dài bằng byte nhỏ giọt; backpressure và quota ngăn client đọc chậm làm đầy bộ nhớ. Mọi cơ chế cần được triển khai không chặn EventLoop và được kiểm chứng bằng các kịch bản mạng chậm có kiểm soát.
+**Key takeaway:** Protecting a Netty protocol against slow clients and slow requests requires bounding **bytes, message completion time, concurrency, and outbound data**. Idle timeouts detect silent gaps; absolute deadlines stop frames stretched by trickled bytes; backpressure and quotas stop slow-reading clients from filling memory. Every mechanism must run without blocking the EventLoop and be verified under controlled slow-network scenarios.

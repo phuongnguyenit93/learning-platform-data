@@ -1,48 +1,48 @@
-# Bài tập củng cố kiến thức về DSL
+# Consolidation Exercises on DSL
 
-Các bài tập trong phần này giúp người học kết nối những khái niệm đã gặp khi tìm hiểu ngôn ngữ đặc tả miền (Domain-Specific Language, DSL): lựa chọn miền nghiệp vụ, thiết kế cú pháp, lexer, parser, AST, phân tích ngữ nghĩa, hệ kiểu, runtime, API, plugin, bảo mật, kiểm thử, đóng gói và quản trị vòng đời. Mục tiêu không chỉ là nhớ định nghĩa mà còn biết áp dụng chúng vào một bài toán có dữ liệu, quy tắc và người dùng cụ thể.
+The exercises in this section help learners connect the concepts encountered when studying Domain-Specific Languages (DSLs): selecting a business domain, designing syntax, lexer, parser, AST, semantic analysis, type system, runtime, APIs, plugins, security, testing, packaging, and lifecycle governance. The goal is not merely to memorize definitions, but to apply them to a problem with concrete data, rules, and users.
 
-Có thể thực hiện các bài theo từng chủ đề hoặc dùng chúng như một mini-project liên tục. Với mỗi bài, hãy ghi giả định, ví dụ đầu vào, kết quả mong đợi và lý do chọn thiết kế. Nếu một câu hỏi có nhiều đáp án hợp lý, điều quan trọng là giải thích trade-off và nêu điều kiện khiến lựa chọn đó phù hợp.
+You can work through the exercises topic by topic or treat them as a continuous mini-project. For each exercise, record assumptions, sample inputs, expected outputs, and design rationale. When a question has multiple reasonable answers, what matters is explaining the trade-offs and stating the conditions under which a choice fits.
 
-## 1. Cách sử dụng bộ bài tập
+## 1. How to use this exercise set
 
-### 1.1. Các mức độ
+### 1.1. Levels
 
-| Mức | Mục tiêu | Dạng bài |
+| Level | Objective | Exercise format |
 |---|---|---|
-| Nhận biết | Nhớ thuật ngữ và phân biệt khái niệm | Câu hỏi ngắn, so sánh |
-| Vận dụng | Áp dụng một kỹ thuật vào ví dụ | Viết schema, token, AST |
-| Phân tích | Tìm vấn đề và giải thích nguyên nhân | Debug, boundary, conflict |
-| Thiết kế | Kết hợp nhiều thành phần | Thiết kế DSL và runtime |
-| Đánh giá | So sánh trade-off và chọn phương án | Review kiến trúc, migration |
-| Tổng hợp | Xây một lát cắt end-to-end | Mini-project |
+| Recall | Remember terms and distinguish concepts | Short questions, comparisons |
+| Application | Apply a technique to an example | Write schemas, tokens, ASTs |
+| Analysis | Find issues and explain causes | Debugging, boundaries, conflicts |
+| Design | Combine multiple components | Design a DSL and runtime |
+| Evaluation | Compare trade-offs and select options | Architecture review, migration |
+| Synthesis | Build an end-to-end slice | Mini-project |
 
-### 1.2. Cách trình bày lời giải
+### 1.2. How to structure solutions
 
-Với bài thiết kế, lời giải nên có:
-- Bối cảnh và giả định.
-- Yêu cầu chức năng và phi chức năng.
-- Mô hình dữ liệu hoặc cú pháp.
-- Hành vi mong đợi.
-- Trường hợp biên và lỗi.
-- Cách kiểm thử.
-- Hạn chế và lựa chọn thay thế.
+For design exercises, a solution should include:
+- Context and assumptions.
+- Functional and non-functional requirements.
+- Data model or syntax.
+- Expected behavior.
+- Edge cases and errors.
+- Testing approach.
+- Limitations and alternatives.
 
-### 1.3. Tự kiểm tra
+### 1.3. Self-check
 
-Sau khi làm bài, hãy tự hỏi:
-1. Kết quả có thể được một người khác tái hiện không?
-2. Các thuật ngữ và semantics đã được định nghĩa chưa?
-3. Có trường hợp thiếu dữ liệu hoặc nhiều rule cùng khớp không?
-4. Có phân biệt code với data không?
-5. Có test xác nhận cả kết quả và lỗi không?
-6. Thiết kế có đang giải quyết đúng phạm vi đã chọn không?
+After completing an exercise, ask yourself:
+1. Could someone else reproduce the result?
+2. Are all terms and semantics defined?
+3. Are missing data or multiple matching rules handled?
+4. Is code separated from data?
+5. Do tests verify both results and errors?
+6. Does the design stay within the chosen scope?
 
-## 2. Bài tập 1 — Phân biệt DSL và ngôn ngữ tổng quát
+## 2. Exercise 1 — Distinguishing a DSL from a general-purpose language
 
-### Đề bài
+### Prompt
 
-Một nhóm muốn tạo cú pháp sau để mô tả điều kiện miễn phí vận chuyển:
+A team wants to create the following syntax to describe free-shipping eligibility:
 
 ~~~text
 shippingPolicy {
@@ -51,63 +51,63 @@ shippingPolicy {
 }
 ~~~
 
-Trả lời:
-1. Vì sao đây có thể được xem là DSL?
-2. Miền nghiệp vụ của nó là gì?
-3. Người dùng mục tiêu là ai?
-4. Nếu dùng Java hoặc Python để mô tả cùng quy tắc, ưu và nhược điểm là gì?
-5. Trường hợp nào một file cấu hình đơn giản đủ tốt hơn một DSL?
+Answer:
+1. Why can this be considered a DSL?
+2. What is its business domain?
+3. Who are the target users?
+4. What are the pros and cons of using Java or Python to express the same rule?
+5. When is a simple configuration file better than a DSL?
 
-### Gợi ý
+### Hints
 
-Xem xét vocabulary, abstraction, syntax, semantics, người viết và loại thay đổi mà người dùng cần thực hiện. Không kết luận DSL tốt hơn chỉ vì cú pháp trông ngắn.
+Consider vocabulary, abstraction, syntax, semantics, authors, and the kinds of changes users need to make. Do not conclude a DSL is better just because the syntax looks short.
 
-### Kết quả mong đợi
+### Expected output
 
-Một đoạn mô tả domain, persona, lợi ích và giới hạn. Nêu ít nhất hai lý do nên dùng DSL và hai lý do có thể không nên dùng.
+A description of the domain, personas, benefits, and limitations. State at least two reasons to use a DSL and two reasons why it might not be warranted.
 
-## 3. Bài tập 2 — Chọn một miền nhỏ
+## 3. Exercise 2 — Choosing a small domain
 
-### Đề bài
+### Prompt
 
-Chọn một trong các miền:
-- Điều kiện miễn phí vận chuyển.
-- Phân loại ticket hỗ trợ.
-- Kiểm tra hồ sơ đăng ký.
-- Điều kiện áp dụng khuyến mãi.
-- Phê duyệt yêu cầu chi phí.
+Choose one of the following domains:
+- Free-shipping eligibility.
+- Support ticket triage.
+- Registration application review.
+- Promotion eligibility.
+- Expense request approval.
 
-Viết project brief gồm:
-1. Vấn đề cần giải quyết.
-2. Người dùng và domain expert.
+Write a project brief covering:
+1. Problem to solve.
+2. Users and domain experts.
 3. Bounded context.
-4. In-scope và out-of-scope.
-5. Năm thuật ngữ miền.
-6. Ít nhất năm rule.
-7. Input và output.
-8. Ba trường hợp biên.
-9. Tiêu chí thành công có thể kiểm chứng.
+4. In-scope and out-of-scope.
+5. Five domain terms.
+6. At least five rules.
+7. Inputs and outputs.
+8. Three edge cases.
+9. Verifiable success criteria.
 
-### Gợi ý
+### Hints
 
-Thu hẹp phạm vi đến một quyết định hoặc quy trình. Không đưa thanh toán, notification hoặc tích hợp production vào nếu chúng không cần thiết để chứng minh DSL.
+Narrow the scope to a single decision or process. Leave out payments, notifications, or production integrations if they are not needed to validate the DSL.
 
-### Kết quả mong đợi
+### Expected output
 
-Một project brief đủ cụ thể để người khác hiểu DSL sẽ mô tả gì và cách xác nhận nó đúng.
+A project brief concrete enough for others to understand what the DSL will express and how to verify it is correct.
 
-## 4. Bài tập 3 — Xây dựng domain model
+## 4. Exercise 3 — Building a domain model
 
-### Đề bài
+### Prompt
 
-Với miền miễn phí vận chuyển, hãy thiết kế:
-- Entity.
-- Value object.
-- Enum.
-- Relationship.
-- Required và optional field.
+For the free-shipping domain, design:
+- Entities.
+- Value objects.
+- Enums.
+- Relationships.
+- Required and optional fields.
 
-Một schema gợi ý để bắt đầu:
+A starting schema suggestion:
 
 ~~~text
 Customer {
@@ -124,77 +124,77 @@ Order {
 }
 ~~~
 
-Bổ sung các kiểu cần thiết và giải thích:
-1. Vì sao Money không nên chỉ là Decimal?
-2. CustomerId và OrderId có nên cùng là String không?
-3. RegionCode nên là enum hay string tự do?
-4. Nếu customer tier không được cung cấp thì xử lý thế nào?
-5. Quan hệ Customer-Order có cardinality gì?
+Add the necessary types and explain:
+1. Why should `Money` not simply be `Decimal`?
+2. Should `CustomerId` and `OrderId` both just be `String`?
+3. Should `RegionCode` be an enum or a free-form string?
+4. How should an unspecified customer tier be handled?
+5. What is the cardinality of the `Customer`–`Order` relationship?
 
-### Gợi ý
+### Hints
 
-Phân biệt hình thức biểu diễn với semantics. Hai giá trị cùng là chuỗi vẫn có thể là hai domain type khác nhau.
+Distinguish representation from semantics. Two values that are both strings can still be two distinct domain types.
 
-## 5. Bài tập 4 — Thiết kế rule và decision table
+## 5. Exercise 4 — Designing rules and a decision table
 
-### Đề bài
+### Prompt
 
-Tạo rule cho chính sách sau:
-- Đơn hàng từ 1.000.000 VND được miễn phí vận chuyển.
-- Khách hàng PREMIUM được miễn phí vận chuyển.
-- Hàng cồng kềnh có phụ phí 50.000 VND.
-- Khu vực xa có phụ phí 30.000 VND.
+Create rules for the following policy:
+- Orders of 1,000,000 VND or more receive free shipping.
+- `PREMIUM` customers receive free shipping.
+- Bulky items incur a 50,000 VND surcharge.
+- Remote regions incur a 30,000 VND surcharge.
 
-Hãy:
-1. Viết các rule bằng ngôn ngữ tự nhiên.
-2. Chuyển thành decision table.
-3. Xác định tình huống nhiều rule cùng khớp.
-4. Đề xuất conflict resolution.
-5. Định nghĩa no-match behavior.
-6. Đưa ra năm test case với expected result.
+Tasks:
+1. Write the rules in natural language.
+2. Convert them into a decision table.
+3. Identify situations where multiple rules match simultaneously.
+4. Propose conflict resolution.
+5. Define no-match behavior.
+6. Provide five test cases with expected results.
 
-### Gợi ý
+### Hints
 
-Không tự giả định phụ phí có cộng với miễn phí hay không. Hãy nêu một policy rõ ràng, ví dụ miễn phí phần phí cơ bản nhưng phụ phí đặc biệt vẫn được tính, hoặc một rule ưu tiên quyết định toàn bộ phí.
+Do not assume whether surcharges combine with free shipping. State an explicit policy—for instance, base shipping is waived while special surcharges still apply, or a priority rule determines the total fee.
 
-### Kết quả mong đợi
+### Expected output
 
-Rule catalog, decision table, resolver policy và test cases có thể chạy được.
+A rule catalog, decision table, resolver policy, and runnable test cases.
 
-## 6. Bài tập 5 — Thiết kế lexical grammar
+## 6. Exercise 5 — Designing a lexical grammar
 
-### Đề bài
+### Prompt
 
-DSL hỗ trợ:
-- Keyword: rule, when, then, and, or, not.
-- Identifier.
-- Integer và decimal.
-- String.
-- Operator: ==, !=, <, <=, >, >=.
-- Dấu ngoặc và dấu chấm.
-- Line comment bắt đầu bằng //.
+The DSL supports:
+- Keywords: `rule`, `when`, `then`, `and`, `or`, `not`.
+- Identifiers.
+- Integers and decimals.
+- Strings.
+- Operators: `==`, `!=`, `<`, `<=`, `>`, `>=`.
+- Parentheses and dots.
+- Line comments starting with `//`.
 
-Hãy:
-1. Viết lexical rule cho từng token.
-2. Phân biệt keyword với identifier.
-3. Giải thích maximal munch cho >= và >.
-4. Xác định cách xử lý dấu âm.
-5. Định nghĩa whitespace và newline.
-6. Nêu cách xử lý comment cuối file không có newline.
+Tasks:
+1. Write lexical rules for each token.
+2. Distinguish keywords from identifiers.
+3. Explain maximal munch for `>=` and `>`.
+4. Define how negative signs are handled.
+5. Define whitespace and newlines.
+6. State how to handle a comment at end-of-file without a trailing newline.
 
-### Gợi ý
+### Hints
 
-Test keyword boundary bằng rule và ruleName. Xác định rõ dấu trừ là một token riêng hay một phần numeric literal.
+Test keyword boundaries with `rule` and `ruleName`. Clarify whether the minus sign is a separate token or part of a numeric literal.
 
-### Kết quả mong đợi
+### Expected output
 
-Một token catalog có pattern, priority và ví dụ hợp lệ/không hợp lệ.
+A token catalog with patterns, priorities, and valid/invalid examples.
 
-## 7. Bài tập 6 — Tokenize một đoạn source
+## 7. Exercise 6 — Tokenizing a source snippet
 
-### Đề bài
+### Prompt
 
-Cho source:
+Given the source:
 
 ~~~text
 rule PremiumDiscount {
@@ -203,43 +203,43 @@ rule PremiumDiscount {
 }
 ~~~
 
-Hãy liệt kê token stream theo thứ tự. Với mỗi token, ghi:
+List the token stream in order. For each token, record:
 - Type.
 - Lexeme.
-- Literal value nếu có.
-- Line và column.
+- Literal value if applicable.
+- Line and column.
 - Source span.
 
-Sau đó thay >= bằng > và giải thích token stream có gì thay đổi.
+Then replace `>=` with `>` and explain what changes in the token stream.
 
-### Gợi ý
+### Hints
 
-Chọn quy ước line/column và offset trước khi tính. Dùng khoảng span nửa mở để dễ kiểm tra.
+Pick a line/column and offset convention before computing. Use half-open span intervals for easier verification.
 
-### Kết quả mong đợi
+### Expected output
 
-Một token table đầy đủ, có EOF và vị trí chính xác.
+A complete token table including `EOF` and exact positions.
 
-## 8. Bài tập 7 — Phân tích cú pháp và AST
+## 8. Exercise 7 — Parsing and AST
 
-### Đề bài
+### Prompt
 
-Xét biểu thức:
+Consider the expression:
 
 ~~~text
 customer.active and (order.total >= 500000 or customer.tier == PREMIUM)
 ~~~
 
-Hãy:
-1. Viết grammar expression đơn giản.
-2. Xác định precedence của and, or và comparison.
-3. Vẽ hoặc mô tả AST.
-4. Giải thích vì sao AST khác token stream.
-5. Nêu diagnostic cho biểu thức thiếu dấu đóng ngoặc.
+Tasks:
+1. Write a simple expression grammar.
+2. Define precedence of `and`, `or`, and comparisons.
+3. Draw or describe the AST.
+4. Explain why the AST differs from the token stream.
+5. Specify the diagnostic for an expression missing a closing parenthesis.
 
-### Gợi ý
+### Hints
 
-Một AST có thể là:
+A possible AST is:
 
 ~~~text
 And(
@@ -251,13 +251,13 @@ And(
 )
 ~~~
 
-Không cần giữ mọi dấu ngoặc trong AST nếu cấu trúc đã được biểu diễn bằng node. Nhưng source span vẫn hữu ích cho diagnostics.
+You do not need to keep every parenthesis in the AST once grouping is captured by the tree structure. However, source spans remain useful for diagnostics.
 
-## 9. Bài tập 8 — Semantic analysis và type checking
+## 9. Exercise 8 — Semantic analysis and type checking
 
-### Đề bài
+### Prompt
 
-Với schema:
+Given the schema:
 ~~~text
 Customer {
     active: Boolean
@@ -270,239 +270,239 @@ Order {
 }
 ~~~
 
-Xác định biểu thức nào hợp lệ:
-1. customer.active and order.quantity > 0
-2. order.total > 100000 VND
-3. customer.tier == PREMIUM
-4. order.total + order.quantity
-5. customer.active == "yes"
-6. order.quantity >= 1.5
+Determine which expressions are valid:
+1. `customer.active and order.quantity > 0`
+2. `order.total > 100000 VND`
+3. `customer.tier == PREMIUM`
+4. `order.total + order.quantity`
+5. `customer.active == "yes"`
+6. `order.quantity >= 1.5`
 
-Với mỗi biểu thức, giải thích type checking và đề xuất diagnostic nếu sai.
+For each expression, explain the type checking and propose a diagnostic if invalid.
 
-### Gợi ý
+### Hints
 
-Xét kiểu hai vế, operator được hỗ trợ, unit và implicit conversion. Không cho phép conversion ngầm nếu có thể làm mất ý nghĩa.
+Examine operand types, supported operators, units, and implicit conversions. Disallow implicit conversions that could lose meaning.
 
-### Kết quả mong đợi
+### Expected output
 
-Bảng expression, inferred type, valid/invalid và diagnostic.
+A table of expression, inferred type, valid/invalid, and diagnostic.
 
-## 10. Bài tập 9 — Thiết kế kiểu kết quả
+## 10. Exercise 9 — Designing result types
 
-### Đề bài
+### Prompt
 
-Xác định kiểu kết quả cho các query:
-1. Lấy tên của mọi Customer.
-2. Tìm một Customer theo ID có unique constraint.
-3. Đếm Order đã thanh toán.
-4. Nhóm doanh thu theo Customer.
-5. Lấy Customer cùng danh sách Order.
-6. Stream tất cả Event theo thời gian.
+Determine the result types for the following queries:
+1. Fetch the names of all `Customer`s.
+2. Find a `Customer` by ID with a unique constraint.
+3. Count paid `Order`s.
+4. Group revenue by `Customer`.
+5. Fetch a `Customer` with their list of `Order`s.
+6. Stream all `Event`s in chronological order.
 
-Giải thích sự khác biệt giữa:
-- String và List<String>.
-- Customer và Optional<Customer>.
-- Optional<List<Order>> và List<Optional<Order>>.
-- List<T> và Stream<T>.
-- Page<T> và CursorPage<T>.
+Explain the differences between:
+- `String` and `List<String>`.
+- `Customer` and `Optional<Customer>`.
+- `Optional<List<Order>>` and `List<Optional<Order>>`.
+- `List<T>` and `Stream<T>`.
+- `Page<T>` and `CursorPage<T>`.
 
-### Gợi ý
+### Hints
 
-Phân biệt kiểu phần tử, cardinality, nullability, ordering và evaluation strategy.
+Distinguish element types, cardinality, nullability, ordering, and evaluation strategies.
 
-### Kết quả mong đợi
+### Expected output
 
-Một result type cho từng query cùng giải thích semantics.
+A result type for each query along with semantic explanations.
 
-## 11. Bài tập 10 — Thiết kế interpreter hoặc compiler
+## 11. Exercise 10 — Designing an interpreter or compiler
 
-### Đề bài
+### Prompt
 
-Chọn một biểu thức:
+Pick an expression:
 ~~~text
 order.total >= 1000000 VND and customer.tier == PREMIUM
 ~~~
 
-Mô tả pipeline:
-1. Lexer tạo token.
-2. Parser tạo AST.
-3. Semantic analyzer kiểm tra field và type.
-4. Compiler tạo IR hoặc interpreter evaluate AST.
-5. Runtime nhận context.
-6. Decision result được serialize.
+Describe the pipeline:
+1. Lexer produces tokens.
+2. Parser builds the AST.
+3. Semantic analyzer checks fields and types.
+4. Compiler generates IR or interpreter evaluates AST.
+5. Runtime receives context.
+6. Decision result is serialized.
 
-Hãy nêu:
-- Thành phần nào chạy một lần lúc compile?
-- Thành phần nào chạy mỗi request?
-- Diagnostic được tạo ở giai đoạn nào?
-- Làm sao giữ source span trong AST?
-- Khi schema thay đổi, artifact cần được xử lý ra sao?
+State:
+- Which components run once at compile time?
+- Which components run on each request?
+- At which stage are diagnostics generated?
+- How are source spans preserved in the AST?
+- When the schema changes, how should artifacts be handled?
 
-### Gợi ý
+### Hints
 
-Phân biệt compile-time artifact với runtime input. Không parse lại payload như DSL source.
+Distinguish compile-time artifacts from runtime inputs. Do not re-parse payloads as DSL source.
 
-## 12. Bài tập 11 — API payload và schema
+## 12. Exercise 11 — API payload and schema
 
-### Đề bài
+### Prompt
 
-Thiết kế request/response cho endpoint đánh giá ShippingPolicy.
+Design the request/response for a `ShippingPolicy` evaluation endpoint.
 
-Request cần có:
+Request must include:
 - Order total.
 - Currency.
 - Customer tier.
 - Region.
 - Bulky flag.
 
-Response cần có:
+Response must include:
 - Eligible.
 - Final fee.
 - Reason codes.
 - Policy version.
 
-Hãy xác định:
-1. Kiểu từng field.
+Define:
+1. Type of each field.
 2. Required/optional/nullable.
 3. Decimal precision.
 4. Error payload.
 5. Schema version.
-6. Cách xử lý field không biết.
-7. Cách phân biệt missing với null.
+6. Handling of unknown fields.
+7. Distinguishing missing from `null`.
 
-### Gợi ý
+### Hints
 
-Money cần amount và currency. Reason code nên ổn định hơn message text. Client không được tự gửi policy version để ép server dùng phiên bản chưa được phép.
+`Money` needs both amount and currency. Reason codes should be more stable than free-form message text. Clients must not supply a policy version to force the server to run an unauthorized version.
 
-## 13. Bài tập 12 — Plugin và stable core
+## 13. Exercise 12 — Plugins and a stable core
 
-### Đề bài
+### Prompt
 
-Giả sử DSL có core hỗ trợ Boolean, Integer, Decimal, record và rule evaluation. Nhóm muốn bổ sung:
-- Hàm tính thuế.
-- Connector PostgreSQL.
-- Validator workflow.
-- Backend SQL.
+Suppose the DSL core supports `Boolean`, `Integer`, `Decimal`, records, and rule evaluation. The team wants to add:
+- Tax calculation function.
+- PostgreSQL connector.
+- Workflow validator.
+- SQL backend.
 - Formatter.
 
-Phân loại từng chức năng vào core hay plugin và giải thích. Sau đó thiết kế một extension contract cho function provider.
+Classify each feature into core or plugin and explain why. Then design an extension contract for a function provider.
 
-### Gợi ý
+### Hints
 
-Xét tính phổ quát, dependency, lifecycle, release cadence và capability. Core định nghĩa interface; plugin triển khai.
+Consider generality, dependencies, lifecycle, release cadence, and capabilities. The core defines interfaces; plugins implement them.
 
-### Kết quả mong đợi
+### Expected output
 
-Bảng phân loại, dependency direction, interface và manifest mẫu.
+A classification table, dependency direction, interface, and sample manifest.
 
-## 14. Bài tập 13 — Phòng chống injection runtime
+## 14. Exercise 13 — Preventing runtime injection
 
-### Đề bài
+### Prompt
 
-Một API nhận sortField và filterValue rồi tạo SQL:
+An API accepts `sortField` and `filterValue` and builds SQL:
 
 ~~~java
 String sql = "SELECT * FROM orders WHERE status = '" +
     filterValue + "' ORDER BY " + sortField;
 ~~~
 
-Hãy:
-1. Xác định hai vị trí có nguy cơ injection.
-2. Viết lại bằng parameterized query.
-3. Thiết kế allowlist cho sortField.
-4. Giải thích vì sao parameter binding không áp dụng trực tiếp cho identifier.
-5. Nêu cách giới hạn tenant scope.
-6. Đề xuất test security cho input bất thường.
+Tasks:
+1. Identify the two injection risks.
+2. Rewrite using a parameterized query.
+3. Design an allowlist for `sortField`.
+4. Explain why parameter binding does not directly apply to identifiers.
+5. State how to restrict tenant scope.
+6. Propose security tests for abnormal inputs.
 
-### Gợi ý
+### Hints
 
-Giá trị filterValue cần bind. Identifier cần map từ enum hoặc allowlist server-side. Tenant ID nên lấy từ authenticated context.
+`filterValue` needs parameter binding. Identifiers need mapping from an enum or server-side allowlist. Tenant ID should come from the authenticated context.
 
-### Kết quả mong đợi
+### Expected output
 
-Một query an toàn, policy cho identifier và bộ test negative.
+A safe query, identifier policy, and negative test suite.
 
-## 15. Bài tập 14 — Kiểm thử tập luật
+## 15. Exercise 14 — Testing a rule set
 
-### Đề bài
+### Prompt
 
-Có ba rule:
-- Premium customer được giảm 10%.
-- Đơn hàng trên 2.000.000 VND được giảm 5%.
-- Khách hàng bị khóa không được duyệt.
+There are three rules:
+- Premium customers receive a 10% discount.
+- Orders over 2,000,000 VND receive a 5% discount.
+- Blocked customers are not approved.
 
-Thiết kế test gồm:
-1. Một test cho từng rule.
-2. Test biên ở 2.000.000 VND.
-3. Test hai rule giảm giá cùng khớp.
-4. Test khách hàng bị khóa nhưng là Premium.
-5. Test không có rule khớp.
-6. Property bất biến cho discount.
-7. Decision trace mong đợi.
+Design tests including:
+1. One test per rule.
+2. Boundary test at 2,000,000 VND.
+3. Test where two discount rules match simultaneously.
+4. Test for a blocked customer who is also Premium.
+5. Test where no rule matches.
+6. Invariant properties for discounts.
+7. Expected decision trace.
 
-### Gợi ý
+### Hints
 
-Xác định resolver trước khi viết expected result. Một kết quả cuối đúng chưa chắc trace đúng.
+Define the resolver before writing expected results. A correct final output does not guarantee the trace is correct.
 
-### Kết quả mong đợi
+### Expected output
 
-Test matrix có input, fired rule, expected decision và side effect.
+A test matrix with inputs, fired rules, expected decision, and side effects.
 
-## 16. Bài tập 15 — Kiểm thử lexer
+## 16. Exercise 15 — Testing the lexer
 
-### Đề bài
+### Prompt
 
-Viết test cho:
-- Keyword boundary.
-- Operator overlap.
-- String escape.
-- Unterminated string.
-- Comment nhiều dòng.
-- Unicode identifier.
+Write tests for:
+- Keyword boundaries.
+- Overlapping operators.
+- String escapes.
+- Unterminated strings.
+- Multi-line comments.
+- Unicode identifiers.
 - CRLF.
 - EOF.
-- Ký tự không hợp lệ.
+- Invalid characters.
 
-Bổ sung hai property:
-- Token span luôn nằm trong source.
-- Lexer luôn tiến hoặc kết thúc.
+Add two properties:
+- Token spans always fall within the source.
+- The lexer always makes progress or terminates.
 
-Nếu có incremental lexer, so sánh output incremental với full lex sau một edit.
+If an incremental lexer exists, compare incremental output against a full lex after an edit.
 
-### Gợi ý
+### Hints
 
-Kiểm tra type, lexeme, decoded value, span và diagnostics. Fuzz input malformed nhưng giới hạn thời gian và bộ nhớ.
+Check token type, lexeme, decoded value, span, and diagnostics. Fuzz malformed inputs while capping time and memory.
 
-## 17. Bài tập 16 — Đóng gói sản phẩm DSL
+## 17. Exercise 16 — Packaging a DSL product
 
-### Đề bài
+### Prompt
 
-Đóng gói ShippingPolicy DSL thành package có thể triển khai ở staging và production.
+Package the `ShippingPolicy` DSL into a deployable package for staging and production.
 
-Hãy xác định:
-1. Artifact cần đóng gói.
+Define:
+1. Artifacts to package.
 2. Manifest.
-3. Runtime và plugin dependency.
-4. Version và lockfile.
+3. Runtime and plugin dependencies.
+4. Versioning and lockfile.
 5. Configuration schema.
 6. Secret management.
-7. Checksum, signature và SBOM.
+7. Checksums, signatures, and SBOM.
 8. Clean install test.
-9. Upgrade và rollback.
+9. Upgrade and rollback.
 10. Release notes.
 
-### Gợi ý
+### Hints
 
-Tạo package một lần rồi promote cùng artifact qua môi trường. Endpoint và secret nằm trong cấu hình triển khai, không sửa package.
+Build the package once and promote the same artifact across environments. Endpoints and secrets live in deployment configuration rather than modifying the package.
 
-## 18. Bài tập 17 — Language ownership và lifecycle
+## 18. Exercise 17 — Language ownership and lifecycle
 
-### Đề bài
+### Prompt
 
-Một DSL được năm nhóm sử dụng nhưng hiện chỉ có một developer hiểu compiler và phát hành package.
+A DSL is used by five teams, yet currently only one developer understands the compiler and publishes packages.
 
-Thiết kế mô hình ownership:
+Design an ownership model covering:
 - Language Owner.
 - Architect.
 - Specification Maintainer.
@@ -511,31 +511,31 @@ Thiết kế mô hình ownership:
 - Release Manager.
 - Domain Expert.
 
-Định nghĩa:
+Define:
 1. Language charter.
-2. Quy trình RFC.
+2. RFC process.
 3. Decision rights.
-4. Versioning và compatibility policy.
+4. Versioning and compatibility policy.
 5. Security response.
 6. Deprecation window.
 7. Succession plan.
 8. End-of-life process.
 
-### Gợi ý
+### Hints
 
-Phân biệt người thực hiện và người chịu trách nhiệm cuối cùng. Tránh một cá nhân nắm mọi quyền release và kiến thức.
+Distinguish doers from accountable owners. Avoid having a single individual hold all release rights and institutional knowledge.
 
-## 19. Bài tập 18 — Chọn kiến trúc và đánh giá trade-off
+## 19. Exercise 18 — Choosing an architecture and evaluating trade-offs
 
-### Đề bài
+### Prompt
 
-Một DSL có thể chạy theo hai cách:
-- Interpreter trực tiếp trên AST.
-- Compiler tạo IR rồi runtime evaluate IR.
+A DSL can execute in two ways:
+- An interpreter directly over the AST.
+- A compiler producing IR evaluated by a runtime.
 
-So sánh:
-- Độ phức tạp triển khai.
-- Startup và runtime performance.
+Compare:
+- Implementation complexity.
+- Startup and runtime performance.
 - Diagnostics.
 - Caching.
 - Debugging.
@@ -543,60 +543,60 @@ So sánh:
 - Plugin integration.
 - Reproducibility.
 
-Sau đó đề xuất lựa chọn cho:
-1. DSL nhỏ chạy nội bộ.
-2. DSL có nhiều request runtime.
-3. DSL cần hỗ trợ nhiều backend.
-4. DSL cho người dùng không tin cậy tạo rule.
+Then recommend an option for:
+1. A small internal DSL.
+2. A DSL with high runtime request volume.
+3. A DSL needing multiple backends.
+4. A DSL allowing untrusted users to author rules.
 
-### Gợi ý
+### Hints
 
-Không có lựa chọn tốt nhất trong mọi trường hợp. Nêu giả định về workload, trust boundary và nhu cầu vận hành.
+No single option is best in all cases. State assumptions about workloads, trust boundaries, and operational needs.
 
-## 20. Bài tập tổng hợp — Xây một mini DSL end-to-end
+## 20. Capstone exercise — Building an end-to-end mini DSL
 
-### 20.1. Mục tiêu
+### 20.1. Goal
 
-Xây một DSL nhỏ để mô tả một chính sách có input, rule, output và test. Có thể dùng miền miễn phí vận chuyển, phân loại ticket hoặc kiểm tra hồ sơ.
+Build a small DSL to describe a policy with inputs, rules, outputs, and tests. You may use free-shipping eligibility, ticket triage, or application review.
 
-### 20.2. Giai đoạn 1: Domain brief
+### 20.2. Phase 1: Domain brief
 
-Tạo:
+Create:
 - Problem statement.
-- Persona.
+- Personas.
 - Bounded context.
 - Glossary.
 - In-scope/out-of-scope.
 - Success criteria.
 
-### 20.3. Giai đoạn 2: Domain model
+### 20.3. Phase 2: Domain model
 
-Định nghĩa:
-- Entity.
-- Value object.
-- Enum.
-- Relationship.
-- Input/output type.
-- Nullability và constraint.
+Define:
+- Entities.
+- Value objects.
+- Enums.
+- Relationships.
+- Input/output types.
+- Nullability and constraints.
 
-### 20.4. Giai đoạn 3: Language design
+### 20.4. Phase 3: Language design
 
-Định nghĩa:
-- Token.
+Define:
+- Tokens.
 - Grammar.
 - Operator precedence.
-- Literal.
-- Statement.
-- Function call.
+- Literals.
+- Statements.
+- Function calls.
 - Error behavior.
 
-### 20.5. Giai đoạn 4: Implementation
+### 20.5. Phase 4: Implementation
 
-Chọn interpreter hoặc compiler. Tạo lexer, parser, AST, semantic analyzer và runtime tối thiểu.
+Choose an interpreter or compiler. Build a minimal lexer, parser, AST, semantic analyzer, and runtime.
 
-### 20.6. Giai đoạn 5: Test
+### 20.6. Phase 5: Tests
 
-Có:
+Include:
 - Lexer tests.
 - Parser tests.
 - Type tests.
@@ -606,107 +606,107 @@ Có:
 - Security tests.
 - Integration tests.
 
-### 20.7. Giai đoạn 6: API
+### 20.7. Phase 6: API
 
-Tạo request/response schema, structured error và schema version. Kiểm tra serialization round-trip.
+Create request/response schemas, structured errors, and a schema version. Verify serialization round-trips.
 
-### 20.8. Giai đoạn 7: Extension
+### 20.8. Phase 7: Extension
 
-Nếu cần, tạo một plugin function hoặc validator. Core chỉ công bố interface và registry.
+If needed, create a plugin function or validator. The core exposes only interfaces and a registry.
 
-### 20.9. Giai đoạn 8: Packaging
+### 20.9. Phase 8: Packaging
 
-Tạo manifest, khóa dependency, build artifact, checksum và hướng dẫn cài đặt. Thử clean install.
+Create a manifest, lock dependencies, build artifacts, checksums, and installation instructions. Test a clean install.
 
-### 20.10. Giai đoạn 9: Governance
+### 20.10. Phase 9: Governance
 
-Ghi language owner, version policy, change process và support boundary.
+Document language owner, version policy, change process, and support boundaries.
 
 ### 20.11. Deliverables
 
-Một mini-project có thể bàn giao:
+A deliverable mini-project includes:
 - Domain brief.
-- Glossary và model.
+- Glossary and model.
 - Grammar reference.
-- Source DSL examples.
+- DSL source examples.
 - Lexer/parser implementation.
-- AST hoặc IR.
-- Runtime hoặc compiler.
+- AST or IR.
+- Runtime or compiler.
 - Test suite.
 - API schema.
 - Security notes.
 - Package manifest.
-- README và release notes.
+- README and release notes.
 
-## 21. Gợi ý đáp án và hướng suy luận
+## 21. Answer hints and reasoning guide
 
-Phần này cung cấp hướng suy luận, không thay thế lời giải của từng nhóm.
+This section provides reasoning guidance rather than replacing each group's own solutions.
 
-### 21.1. Khi nào DSL có giá trị?
+### 21.1. When does a DSL deliver value?
 
-DSL có giá trị khi người dùng thường xuyên thay đổi một tập quy tắc có cấu trúc, cần review và giải thích, và cú pháp miền giúp giảm khoảng cách giữa ý định nghiệp vụ với implementation. Nếu chỉ có một cấu hình ít thay đổi, DSL có thể tạo thêm chi phí.
+A DSL delivers value when users frequently modify a structured rule set that requires review and explanation, and domain syntax narrows the gap between business intent and implementation. For a single static configuration, a DSL may add overhead.
 
-### 21.2. Miền nhỏ tốt
+### 21.2. A good small domain
 
-Một miền tốt có một decision boundary rõ, số entity vừa phải, vocabulary ổn định, dữ liệu đầu vào có thể mô phỏng và expected result có thể xác nhận.
+A good domain has a clear decision boundary, a moderate number of entities, a stable vocabulary, mockable inputs, and verifiable expected results.
 
 ### 21.3. Type safety
 
-Strongly typed domain value như Money, CustomerId và RegionCode giúp ngăn nhầm lẫn giữa các scalar cùng hình thức. Decimal và unit cần semantics rõ.
+Strongly typed domain values such as `Money`, `CustomerId`, and `RegionCode` prevent confusing scalars that share a representation. Decimals and units require clear semantics.
 
-### 21.4. Lexer và parser
+### 21.4. Lexer and parser
 
-Lexer nhận diện token. Parser tạo cấu trúc cú pháp. Semantic analyzer kiểm tra field, function và type. Runtime hoặc generated backend thực thi semantics.
+The lexer recognizes tokens. The parser builds syntactic structures. The semantic analyzer validates fields, functions, and types. The runtime or generated backend executes semantics.
 
 ### 21.5. Parameterization
 
-Dữ liệu runtime phải đi qua parameter binding. Identifier động cần allowlist. Không ghép input vào DSL source hoặc SQL text.
+Runtime data must pass through parameter binding. Dynamic identifiers require allowlists. Never concatenate raw input into DSL source or SQL text.
 
-### 21.6. Plugin boundary
+### 21.6. Plugin boundaries
 
-Core định nghĩa stable contract; plugin phụ thuộc core API. Plugin manager kiểm tra manifest, version, capability và lifecycle. Core không import implementation plugin.
+The core defines a stable contract; plugins depend on the core API. The plugin manager checks manifests, versions, capabilities, and lifecycles. The core does not import plugin implementations.
 
-### 21.7. Test strategy
+### 21.7. Testing strategy
 
-Kết hợp example-based, boundary, decision table, property-based, fuzz, regression và integration test. Coverage giúp đo phạm vi nhưng không chứng minh expected behavior đúng.
+Combine example-based, boundary, decision-table, property-based, fuzz, regression, and integration tests. Coverage measures scope, not whether expected behavior is right.
 
 ### 21.8. Packaging
 
-Một package có manifest, artifact, dependency lock, config schema, documentation, checksum và provenance. Cùng artifact được promote qua môi trường bằng cấu hình bên ngoài.
+A package contains a manifest, artifacts, dependency lock, config schema, documentation, checksums, and provenance. The same artifact is promoted across environments using external configuration.
 
 ### 21.9. Governance
 
-Mọi DSL dùng chung cần owner, decision rights, spec source of truth, compatibility policy, release process, security contact và deprecation/EOL policy.
+Every shared DSL needs an owner, decision rights, a specification source of truth, compatibility policy, release process, security contact, and deprecation/EOL policy.
 
-## 22. Tự đánh giá dự án
+## 22. Project self-assessment
 
-Sau khi hoàn thành mini-project, trả lời:
-1. Miền đã chọn có đủ nhỏ và có giá trị không?
-2. Người dùng có hiểu vocabulary và cú pháp không?
-3. Có thể dự đoán semantics từ đặc tả không?
-4. Lỗi có chỉ ra vị trí và nguyên nhân không?
-5. Type system có ngăn được lỗi quan trọng không?
-6. Runtime có giữ code tách khỏi data không?
-7. Rule conflict và no-match đã được định nghĩa chưa?
-8. API contract có version và validation không?
-9. Plugin có thể nâng cấp độc lập không?
-10. Test có bao phủ boundary và security không?
-11. Package có thể cài trong môi trường sạch không?
-12. Có người chịu trách nhiệm cho thay đổi và release không?
+After finishing the mini-project, answer:
+1. Was the chosen domain small enough and valuable?
+2. Do users understand the vocabulary and syntax?
+3. Can semantics be predicted from the specification?
+4. Do errors pinpoint both location and cause?
+5. Does the type system prevent critical mistakes?
+6. Does the runtime keep code separate from data?
+7. Are rule conflicts and no-match behaviors defined?
+8. Are API contracts versioned and validated?
+9. Can plugins be upgraded independently?
+10. Do tests cover boundaries and security?
+11. Can the package be installed in a clean environment?
+12. Is someone accountable for changes and releases?
 
-## 23. Câu hỏi phản tư
+## 23. Reflection questions
 
-1. Khái niệm nào trong DSL khó chuyển từ lý thuyết sang implementation nhất?
-2. Quyết định thiết kế nào có ảnh hưởng lớn nhất đến khả năng mở rộng?
-3. Bạn đã phải thu hẹp scope ở điểm nào?
-4. Có rule nào ban đầu tưởng đơn giản nhưng phát sinh conflict không?
-5. Loại diagnostic nào giúp người dùng sửa source hiệu quả nhất?
-6. Nếu thêm backend thứ hai, phần nào cần thay đổi?
-7. Nếu cho người dùng không tin cậy viết rule, threat model thay đổi ra sao?
-8. Khi DSL có nhiều consumer, ownership và compatibility cần thay đổi thế nào?
+1. Which DSL concept was hardest to translate from theory into implementation?
+2. Which design decision had the greatest impact on extensibility?
+3. Where did you have to narrow scope?
+4. Did any rule look simple at first yet produce conflicts?
+5. Which type of diagnostic helped users fix source most effectively?
+6. If you added a second backend, which parts would need to change?
+7. If untrusted users wrote rules, how would the threat model change?
+8. As the DSL gains consumers, how must ownership and compatibility evolve?
 
-## Kết luận
+## Conclusion
 
-Các bài tập củng cố giúp người học nhìn DSL như một hệ thống hoàn chỉnh, không chỉ là một cú pháp mới. Một DSL cần xuất phát từ miền và người dùng cụ thể, có vocabulary và model rõ, grammar có thể parse, semantics có thể kiểm chứng, runtime có ranh giới an toàn và kết quả có contract ổn định.
+These consolidation exercises help learners view a DSL as a complete system rather than just new syntax. A DSL must originate from a concrete domain and users, have a clear vocabulary and model, a parseable grammar, verifiable semantics, safe runtime boundaries, and stable output contracts.
 
-Các phần lexer, parser, type system, compiler/interpreter, API, plugin, security, testing, packaging và governance liên kết với nhau. Một thay đổi ở grammar có thể ảnh hưởng parser và tooling; một thay đổi ở type hoặc payload có thể ảnh hưởng consumer; một plugin mới có thể tạo dependency và rủi ro quyền; một release cần compatibility và migration. Mini-project end-to-end giúp người học thấy những mối liên hệ đó và thực hành lựa chọn trade-off dựa trên yêu cầu thực tế.
+The lexer, parser, type system, compiler/interpreter, APIs, plugins, security, testing, packaging, and governance are all interconnected. A grammar change can affect the parser and tooling; a type or payload change can affect consumers; a new plugin can introduce dependencies and permission risks; a release requires compatibility and migration. The end-to-end mini-project helps learners see those connections and practice making trade-offs grounded in real requirements.

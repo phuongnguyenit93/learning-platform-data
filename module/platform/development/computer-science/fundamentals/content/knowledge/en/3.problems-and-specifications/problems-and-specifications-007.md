@@ -1,117 +1,117 @@
-# Lời giải chính xác, lời giải gần đúng và kết quả có tính xác suất
+# Exact Solutions, Approximate Solutions, and Probabilistic Results
 
-> **Chương:** Bài toán và đặc tả  
-> **Phạm vi:** COMPUTER_SCIENCE_FUNDAMENTALS — nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Problems and Specifications  
+> **Scope:** COMPUTER_SCIENCE_FUNDAMENTALS — computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting to how programs operate on operating systems, networks, databases, and real-world problems.
 
-Một lời giải “cho ra kết quả” chưa đủ để kết luận nó **đúng**. Khi tìm đường đi, kết quả có thể là một đường hợp lệ nhưng chưa ngắn nhất. Khi tính một đại lượng liên tục, máy tính có thể trả số gần đúng do giới hạn biểu diễn. Khi lấy mẫu dữ liệu, kết luận có thể đúng với xác suất cao nhưng không chắc chắn trong mọi lần chạy. Ba tình huống ấy có những **loại cam kết chất lượng** khác nhau.
+A solution "producing a result" is not enough to conclude it is **correct**. When finding a path, the result may be a valid path yet not the shortest. When computing a continuous quantity, a computer may return an approximate value due to representation limits. When sampling data, a conclusion may hold with high probability yet not with certainty on every run. Those three situations carry different **types of quality guarantees**.
 
-Bài học này phân biệt **lời giải chính xác**, **lời giải gần đúng** và **kết quả có tính xác suất**; đưa ra cách mô tả bảo đảm bằng logic và toán học, rồi áp dụng vào thuật toán, cấu trúc dữ liệu, thống kê và hệ thống thực tế. Một nhận thức quan trọng: **“chính xác/gần đúng”** nói về mức chất lượng kết quả, còn **“xác suất”** thường nói về cách tạo kết quả hoặc mức tin cậy của bảo đảm. Các thuộc tính đó có thể đồng thời xuất hiện trong cùng một thuật toán.
+This lesson distinguishes **exact solutions**, **approximate solutions**, and **probabilistic results**; presents how to express guarantees with logic and mathematics; and applies them to algorithms, data structures, statistics, and real systems. A key insight: **"exact/approximate"** describes result quality, whereas **"probabilistic"** usually describes how results are produced or the confidence level of the guarantee. Those properties can appear together in the same algorithm.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Đặc tả bài toán bằng đầu vào, đầu ra, tiền điều kiện, ràng buộc khả thi và tiêu chí chất lượng; phân biệt **hợp lệ** với **tối ưu**.
-2. Phát biểu bảo đảm đúng tuyệt đối, bảo đảm sai số cộng/tương đối, tỷ lệ xấp xỉ và xác suất thất bại.
-3. Giải thích vì sao một thuật toán chính xác vẫn có thể không thực dụng khi dữ liệu lớn; khi nào nên cân nhắc gần đúng.
-4. Phân biệt thuật toán ngẫu nhiên **Las Vegas** và **Monte Carlo**, lỗi một phía và lỗi hai phía.
-5. Đọc và vận dụng phát biểu như “xác suất ít nhất 95% để sai số không vượt quá 0,1”, cùng các giả định cần thiết.
-6. Thiết kế thử nghiệm và kiểm tra giúp đánh giá lời giải mà không nhầm kết quả thực nghiệm với chứng minh.
+1. Specify a problem via inputs, outputs, preconditions, feasibility constraints, and quality criteria; distinguish **feasible** from **optimal**.
+2. State absolute correctness guarantees, additive/relative error guarantees, approximation ratios, and failure probabilities.
+3. Explain why an exact algorithm may still be impractical at large data scale, and when to consider approximation.
+4. Distinguish **Las Vegas** and **Monte Carlo** randomized algorithms, one-sided error, and two-sided error.
+5. Read and apply statements such as "probability at least 95% that error does not exceed 0.1", along with required assumptions.
+6. Design experiments and checks to evaluate solutions without mistaking empirical results for proofs.
 
-## 2. Đặc tả bài toán trước khi chọn loại lời giải
+## 2. Specifying the Problem Before Choosing a Solution Type
 
-### 2.1. Đầu vào, đầu ra và điều kiện đúng
+### 2.1. Inputs, Outputs, and Correctness Conditions
 
-Xét một bài toán tối ưu hóa: đầu vào là đối tượng x thuộc miền hợp lệ D; mỗi x xác định tập lời giải khả thi S(x) và hàm chi phí c(x, s). Với bài toán **cực tiểu hóa**, giá trị tối ưu là:
+Consider an optimization problem: input is object x in valid domain D; each x defines feasible solution set S(x) and cost function c(x, s). For a **minimization** problem, the optimal value is:
 
 \[
 \operatorname{OPT}(x)=\min_{s\in S(x)} c(x,s).
 \]
 
-Lời giải có thể được đánh giá ở ít nhất hai mức:
+A solution can be evaluated on at least two levels:
 
-- **Khả thi (feasible):** s thuộc S(x), nghĩa là thỏa các ràng buộc bắt buộc.
-- **Tối ưu (optimal):** s khả thi và c(x, s) = OPT(x).
+- **Feasible:** s belongs to S(x), meaning it satisfies all mandatory constraints.
+- **Optimal:** s is feasible and c(x, s) = OPT(x).
 
-Ví dụ, ở bài toán tìm đường ngắn nhất, một dãy cạnh nối từ A đến B có thể là đường đi **hợp lệ**, nhưng chưa chắc là đường đi **ngắn nhất**. Việc thuật toán luôn trả một đường hợp lệ là một cam kết khác với việc luôn trả đường tối ưu.
+For instance, in shortest-path search, a sequence of edges from A to B may be a **valid** path yet not the **shortest** path. Guaranteeing an algorithm always returns a valid path is a different commitment from guaranteeing it always returns an optimal path.
 
-Không phải bài toán nào cũng là tối ưu hóa: bài toán quyết định có thể chỉ yêu cầu **có/không**, bài toán liệt kê yêu cầu tìm các đối tượng, còn bài toán ước lượng cần dự đoán một giá trị chưa biết. Khi không có hàm mục tiêu, phải định nghĩa tiêu chí đúng theo dạng bài toán tương ứng.
+Not every problem is optimization: decision problems may require only **yes/no**, enumeration problems ask for matching objects, and estimation problems predict an unknown value. When there is no objective function, define correctness criteria per the corresponding problem type.
 
-### 2.2. Bản đặc tả tối thiểu
+### 2.2. Minimal Specification
 
-Trước khi viết thuật toán, hãy trả lời:
+Before writing an algorithm, answer:
 
-| Thành phần | Câu hỏi | Ví dụ: chọn điểm đặt bộ cảm biến |
+| Component | Question | Example: choosing sensor placement points |
 | --- | --- | --- |
-| Miền đầu vào | Dữ liệu nào được chấp nhận? | Tập vị trí có thể đặt và tập khu vực cần theo dõi |
-| Đầu ra | Thuật toán phải trả gì? | Tập vị trí được chọn |
-| Ràng buộc cứng | Điều gì không được vi phạm? | Mọi khu vực đều được phủ |
-| Mục tiêu | “Tốt hơn” nghĩa là gì? | Càng ít thiết bị càng tốt |
-| Tài nguyên | Có bao nhiêu thời gian, bộ nhớ? | Phản hồi trong một giây |
-| Chất lượng | Cần tối ưu hay chấp nhận mức sai lệch? | Chi phí không quá hai lần tối ưu |
-| Rủi ro | Nếu kết quả không đạt thì sao? | Sai có thể bỏ sót khu vực quan trọng |
-| Xác suất | Có chấp nhận rủi ro ngẫu nhiên không? | Xác suất vượt sai số dưới 1% |
+| Input domain | Which data is accepted? | Set of candidate sites and set of areas to monitor |
+| Output | What must the algorithm return? | Selected set of sites |
+| Hard constraints | What must never be violated? | Every area must be covered |
+| Objective | What does "better" mean? | Fewer devices is better |
+| Resources | How much time and memory exist? | Respond within one second |
+| Quality | Is optimality required or is deviation acceptable? | Cost at most twice optimal |
+| Risk | What if the result falls short? | Failure may miss an important area |
+| Probability | Is randomized risk acceptable? | Probability of exceeding error below 1% |
 
-Nếu không tách **điều kiện cứng** khỏi **mục tiêu có thể đánh đổi**, một thuật toán gần đúng dễ bị hiểu nhầm là được phép trả lời không hợp lệ. Trong nhiều bài toán xấp xỉ tổ hợp, kết quả **vẫn phải khả thi tuyệt đối**; chỉ chất lượng so với tối ưu được phép lệch.
+Without separating **hard conditions** from **trade-off objectives**, an approximate algorithm is easily misunderstood as being allowed to return invalid answers. In many combinatorial approximation problems, outputs **must still be strictly feasible**; only quality relative to optimal is allowed to deviate.
 
-### 2.3. Phát biểu bằng lượng từ
+### 2.3. Stating with Quantifiers
 
-Giả sử A là thuật toán xác định, F là tập đầu ra đúng cho một đầu vào:
+Let A be a deterministic algorithm and F be the set of correct outputs for an input:
 
-- **Đúng tuyệt đối:** với mọi đầu vào hợp lệ x, A(x) thuộc F(x).
-- **Tối ưu tuyệt đối:** với mọi x, A(x) khả thi và c(x, A(x)) = OPT(x).
-- **Gần đúng có bảo đảm:** với mọi x, A(x) khả thi và thỏa một bất đẳng thức chất lượng đã định nghĩa.
-- **Có bảo đảm xác suất:** với mọi x hợp lệ, xác suất theo sự ngẫu nhiên của thuật toán để kết quả thỏa tiêu chí là ít nhất 1 − δ.
+- **Strictly exact:** for all valid inputs x, A(x) belongs to F(x).
+- **Strictly optimal:** for all x, A(x) is feasible and c(x, A(x)) = OPT(x).
+- **Bounded approximation:** for all x, A(x) is feasible and satisfies a defined quality inequality.
+- **Probabilistic guarantee:** for all valid x, the probability over the algorithm's randomness that the output meets the criterion is at least 1 − δ.
 
-Từ “**mọi**” rất quan trọng: một thuật toán chỉ chạy tốt trên vài ví dụ chưa có bảo đảm cho mọi trường hợp hợp lệ. Ngược lại, phát biểu xác suất luôn cần xác định **xác suất theo nguồn ngẫu nhiên nào**, được áp dụng cho đầu vào nào và đang đo lỗi gì.
+The word "**all**" is crucial: an algorithm performing well on a few examples has no guarantee for all valid cases. Conversely, a probabilistic statement must always identify **which source of randomness** the probability is over, which inputs it applies to, and what error is being measured.
 
-## 3. Ba kiểu cam kết: quan hệ và khác biệt
+## 3. Three Types of Guarantees: Relationships and Differences
 
-| Loại kết quả | Cam kết thường thấy | Có dùng ngẫu nhiên không? | Ví dụ |
+| Result type | Typical guarantee | Uses randomness? | Example |
 | --- | --- | --- | --- |
-| Chính xác, xác định | Mỗi đầu vào hợp lệ luôn nhận kết quả đúng/tối ưu | Không bắt buộc | Thuật toán duyệt hết phương án; Dijkstra với trọng số không âm |
-| Gần đúng, xác định | Luôn khả thi và sai lệch nằm trong giới hạn được chứng minh | Không bắt buộc | Thuật toán phủ đỉnh đạt hệ số 2 |
-| Chính xác, ngẫu nhiên | Đáp án luôn đúng nhưng thời gian/số bước có thể ngẫu nhiên | Có | Quicksort chọn chốt ngẫu nhiên, sắp xếp đúng ở mọi lần chạy |
-| Kết quả xác suất | Có thể sai nhưng xác suất sai được giới hạn dưới giả định rõ ràng | Thường có | Kiểm tra tính nguyên tố kiểu Monte Carlo |
-| Ước lượng bằng mẫu | Giá trị gần đúng với độ tin cậy xác định | Có hoặc phụ thuộc dữ liệu ngẫu nhiên | Ước lượng số π bằng lấy mẫu |
+| Exact, deterministic | Every valid input always receives correct/optimal result | Not required | Exhaustive search; Dijkstra with non-negative weights |
+| Approximate, deterministic | Always feasible and deviation stays within a proven bound | Not required | Factor-2 vertex cover algorithm |
+| Exact, randomized | Answer is always right, though runtime/step count may vary randomly | Yes | Randomized-pivot Quicksort, always sorts correctly |
+| Probabilistic result | Can err, with error probability bounded under clear assumptions | Usually yes | Monte Carlo primality test |
+| Sample estimation | Approximate value with specified confidence level | Yes or relies on random data | Estimating π by sampling |
 
-Hai trục cần phân biệt:
+Two axes to distinguish:
 
-1. **Mức chính xác:** trả kết quả đúng tuyệt đối, lời giải khả thi không tối ưu, hay giá trị ước lượng với sai số.
-2. **Cơ chế và độ tin cậy:** thuật toán xác định hay có dùng ngẫu nhiên; bảo đảm đúng cho mọi lần chạy hay chỉ với xác suất được định lượng.
+1. **Accuracy level:** returns exact answer, feasible non-optimal solution, or estimated value with error.
+2. **Mechanism and reliability:** deterministic or randomized algorithm; guaranteed right on every run or only with a quantified probability.
 
-Một thuật toán có thể **vừa gần đúng vừa ngẫu nhiên**. Chẳng hạn, mỗi lần lấy mẫu trả một ước lượng khác nhau và ta chứng minh rằng với xác suất ít nhất 99%, sai số tuyệt đối dưới một ngưỡng. Tương tự, thuật toán ngẫu nhiên có thể cho **đáp án chính xác trong mọi lần chạy**, chỉ thời gian chạy khác nhau.
+An algorithm can be **both approximate and randomized**. For instance, each sampling run returns a different estimate and we prove that with probability at least 99%, absolute error stays below a threshold. Likewise, a randomized algorithm can yield **exact answers on every run**, varying only in runtime.
 
-**Đừng trộn lẫn các nguồn bất định:** dữ liệu đo có nhiễu, hệ thống mạng có thể gặp lỗi, và thuật toán tự rút số ngẫu nhiên là ba hiện tượng khác nhau. Chúng có thể tác động đến cùng một kết quả nhưng cần được đặc tả và kiểm chứng riêng.
+**Do not mix up sources of uncertainty:** noisy measurement data, network failures, and internal algorithm randomness are three distinct phenomena. They can affect the same result yet must be specified and verified separately.
 
-## 4. Lời giải chính xác: bảo đảm và chi phí
+## 4. Exact Solutions: Guarantees and Costs
 
-### 4.1. Đúng hoàn toàn có nghĩa là gì?
+### 4.1. What Does Completely Exact Mean?
 
-Với bài toán quyết định, thuật toán chính xác trả câu trả lời đúng cho mọi đầu vào trong miền xác định. Với bài toán tối ưu hóa, thuật toán chính xác phải tìm được nghiệm tối ưu nếu bài toán có nghiệm, hoặc thông báo đúng khi không có nghiệm. Độ chính xác luôn gắn với **đặc tả**: không thể kết luận “đúng” khi chưa nêu đầu vào, quy tắc hợp lệ, tiêu chí tối ưu và trường hợp không có lời giải.
+For decision problems, an exact algorithm returns the right answer for every input in the defined domain. For optimization problems, an exact algorithm must find an optimal solution when solutions exist, or accurately report when none exist. Exactness is always tied to the **specification**: you cannot call something "exact" without stating inputs, validity rules, optimality criteria, and the no-solution case.
 
-Thuật toán chính xác có thể rất hiệu quả. Ví dụ, **BFS** tìm đường đi ít cạnh nhất trong đồ thị không trọng số; **Dijkstra** tìm đường ngắn nhất khi các trọng số cạnh không âm, nếu được cài đặt đúng. Tuy nhiên, với một số bài toán tối ưu tổ hợp, phương pháp chính xác tổng quát đã biết có thể tốn thời gian tăng rất nhanh.
+Exact algorithms can be very fast. For example, **BFS** finds shortest-hop paths in unweighted graphs; **Dijkstra** finds shortest paths when edge weights are non-negative, when implemented properly. However, for certain combinatorial optimization problems, all known general exact methods can require runtime that grows very rapidly.
 
-### 4.2. Ví dụ xuyên suốt: phủ đỉnh nhỏ nhất
+### 4.2. Running Example: Minimum Vertex Cover
 
-Cho một **đồ thị vô hướng đơn**, gồm n đỉnh đánh số 0 đến n−1 và danh sách cạnh E. Một tập đỉnh C gọi là **phủ đỉnh (vertex cover)** nếu với mọi cạnh (u, v), ít nhất một trong u hoặc v thuộc C. Mục tiêu là chọn C có số đỉnh nhỏ nhất.
+Given a **simple undirected graph** with n vertices numbered 0 to n−1 and edge list E. A vertex subset C is a **vertex cover** if for every edge (u, v), at least one of u or v belongs to C. The goal is to select C with the fewest vertices.
 
-Ứng dụng mô hình: nếu mỗi cạnh biểu diễn một quan hệ cần được giám sát tại ít nhất một đầu mối, cần chọn số đầu mối ít nhất để giám sát toàn bộ các quan hệ.
+Model application: if each edge represents a relationship needing monitoring at least at one endpoint, pick the fewest monitoring hubs to cover all relationships.
 
-Đây là bài toán tối ưu hóa, tách bạch rõ hai yêu cầu:
+This is an optimization problem clearly separating two requirements:
 
-- **Khả thi:** mỗi cạnh được phủ bởi ít nhất một đỉnh đã chọn.
-- **Tối ưu:** tổng số đỉnh đã chọn nhỏ nhất trong mọi tập khả thi.
+- **Feasibility:** every edge is covered by at least one selected vertex.
+- **Optimality:** total selected vertices is minimum among all feasible subsets.
 
-Một lời giải chính xác đơn giản là liệt kê toàn bộ các tập con đỉnh và giữ tập khả thi nhỏ nhất. Mã Python 3.10+ minh họa:
+A straightforward exact solution enumerates all vertex subsets and keeps the smallest feasible one. Illustrative Python 3.10+ code:
 
 ~~~python
 def minimum_vertex_cover(
     n: int, edges: list[tuple[int, int]]
 ) -> set[int]:
-    # Giả định: n >= 0; đồ thị vô hướng đơn;
-    # các đầu mút là số nguyên trong [0, n).
-    best = set(range(n))  # Chọn mọi đỉnh luôn là một phủ đỉnh.
+    # Assumes: n >= 0; simple undirected graph;
+    # endpoints are integers in [0, n).
+    best = set(range(n))  # Selecting all vertices is always a vertex cover.
 
     for mask in range(1 << n):
         if mask.bit_count() >= len(best):
@@ -131,48 +131,48 @@ edges = [(0, 1), (1, 2), (2, 3)]
 assert len(minimum_vertex_cover(4, edges)) == 2
 ~~~
 
-**Chứng minh ngắn:** mọi tập đỉnh là một cấu hình bit trong khoảng từ 0 đến 2^n−1, do đó vòng lặp xét được tất cả ứng viên. Ta chỉ bỏ ứng viên có kích thước không nhỏ hơn phương án tốt nhất đã biết, nên không bỏ lỡ nghiệm *tốt hơn*. Khi tìm được phủ đỉnh nhỏ hơn, thuật toán cập nhật best. Kết thúc, best là một tập phủ có kích thước tối thiểu.
+**Brief proof:** every vertex subset corresponds to a bitmask from 0 to 2^n−1, so the loop inspects all candidates. We skip only candidates whose size is no smaller than the best known solution, so no *better* solution is missed. Whenever a smaller cover is found, `best` is updated. Upon termination, `best` is a cover of minimum size.
 
-**Độ phức tạp:** có 2^n ứng viên; với mã minh họa, mỗi ứng viên có thể phải đếm bit, kiểm tra m cạnh và tạo tập tối đa n đỉnh. Cận thời gian đơn giản là **O(2^n(n + m))**, bộ nhớ phụ **O(n)** ngoài danh sách cạnh, không tính chi phí biểu diễn số nguyên mask. Với n lớn, 2^n tăng quá nhanh; tính đúng và tính thực dụng là hai vấn đề khác nhau.
+**Complexity:** there are 2^n candidates; in the illustrative code, each candidate may count bits, check m edges, and build a set of up to n vertices. A simple time bound is **O(2^n(n + m))**, with **O(n)** auxiliary space beyond the edge list, excluding integer `mask` representation cost. For large n, 2^n grows too quickly; correctness and practicality are two separate questions.
 
-Đây là ví dụ có chủ đích về cách **giải chính xác bằng vét cạn**, không khẳng định mọi bài toán đều phải vét cạn hoặc không có phương pháp chính xác tốt hơn. Có thể cải thiện bằng nhánh-cận, cắt tỉa, quy hoạch động trên cấu trúc đặc biệt hoặc tận dụng ràng buộc miền đầu vào.
+This is a deliberate example of **exact solving via brute force**, not a claim that every problem requires brute force or lacks better exact methods. It can be improved via branch-and-bound, pruning, dynamic programming on special structures, or exploiting input domain constraints.
 
-### 4.3. Chính xác trong mô hình toán và chính xác trên máy
+### 4.3. Exact in Math vs. Exact on a Machine
 
-Một thuật toán được chứng minh đúng trong mô hình toán học vẫn có thể hiện thực sai do **tràn số, làm tròn dấu phẩy động, lỗi chỉ số, dữ liệu đầu vào không hợp lệ hoặc lỗi đồng thời**. Ví dụ, so sánh hai tổng số thực rất gần nhau bằng float có thể cho kết quả khác tính toán số học chính xác.
+An algorithm proven right in a mathematical model can still be implemented wrongly due to **overflow, floating-point rounding, indexing bugs, invalid inputs, or concurrency bugs**. For example, comparing two very close floating-point sums with `float` can differ from exact arithmetic.
 
-Vì vậy, bảo đảm phải ghi cả **giả định về kiểu dữ liệu và phép toán**. Nếu bài toán yêu cầu kết quả đúng tuyệt đối trên số nguyên, nên dùng kiểu đủ miền giá trị hoặc cơ chế số nguyên chính xác; nếu cần tính toán số thực được kiểm soát, phải mô tả và giới hạn sai số số học.
+Therefore, guarantees must also record **assumptions on data types and operations**. If a problem requires exact integer results, use wide-enough types or exact-integer mechanisms; if controlled floating-point computation is needed, describe and bound arithmetic error.
 
-## 5. Lời giải gần đúng: trả lời đủ tốt với giới hạn định lượng
+## 5. Approximate Solutions: Good-Enough Answers with Quantitative Bounds
 
-### 5.1. Phân biệt thuật toán xấp xỉ và heuristic
+### 5.1. Distinguishing Approximation Algorithms from Heuristics
 
-**Thuật toán xấp xỉ có bảo đảm (approximation algorithm)** thường trả một nghiệm khả thi và kèm chứng minh chất lượng so với tối ưu. Với bài toán cực tiểu có chi phí không âm và hệ số α ≥ 1:
+A **bounded approximation algorithm** typically returns a feasible solution accompanied by a proof of quality relative to optimal. For a minimization problem with non-negative costs and factor α ≥ 1:
 
 \[
 c(x,A(x)) \le \alpha\,\operatorname{OPT}(x)
-\quad\text{với mọi đầu vào hợp lệ }x.
+\quad\text{for all valid inputs }x.
 \]
 
-Với bài toán cực đại có giá trị tối ưu không âm, một cách biểu diễn tương ứng là:
+For a maximization problem with non-negative optimal value, a corresponding expression is:
 
 \[
 c(x,A(x)) \ge \frac{\operatorname{OPT}(x)}{\alpha}.
 \]
 
-Khi OPT = 0, tỷ số chia trực tiếp cho OPT có thể không xác định; phát biểu bằng **bất đẳng thức** giúp tránh nhầm lẫn. Các công thức trên phù hợp với bối cảnh mục tiêu không âm và phải được điều chỉnh cho bài toán có giá trị âm hoặc tiêu chí khác.
+When OPT = 0, dividing directly by OPT can be undefined; stating via **inequalities** avoids confusion. These formulas suit non-negative objectives and must be adapted for problems with negative values or other criteria.
 
-**Heuristic** cũng tìm phương án được kỳ vọng là tốt, thường rất hữu dụng thực tế, nhưng **không tự có bảo đảm tỷ lệ** nếu chưa được chứng minh. “Chạy ra kết quả đẹp trong 100 bộ dữ liệu thử” là bằng chứng thực nghiệm, không phải chứng minh cho mọi đầu vào.
+A **heuristic** also seeks solutions expected to be good and is often very useful in practice, yet **lacks a proven ratio guarantee** until proven. "Producing nice results on 100 test datasets" is empirical evidence, not a proof for all inputs.
 
-### 5.2. Ví dụ thuật toán phủ đỉnh xấp xỉ hệ số 2
+### 5.2. Example: Factor-2 Vertex Cover Approximation Algorithm
 
-Với đồ thị vô hướng đơn không có khuyên (self-loop), duyệt từng cạnh. Nếu cả hai đầu mút của cạnh đều chưa nằm trong tập phủ, thêm **cả hai đỉnh** vào tập phủ:
+For a simple undirected graph without self-loops, iterate over each edge. If neither endpoint is yet in the cover, add **both vertices** to the cover:
 
 ~~~python
 def vertex_cover_two_approx(
     n: int, edges: list[tuple[int, int]]
 ) -> set[int]:
-    # Giả định đầu mút hợp lệ, đồ thị đơn, không có khuyên.
+    # Assumes valid endpoints, simple graph, no self-loops.
     cover: set[int] = set()
 
     for u, v in edges:
@@ -188,110 +188,110 @@ assert approx == {0, 1, 2, 3}
 assert len(approx) <= 2 * len(minimum_vertex_cover(4, edges))
 ~~~
 
-**Vì sao khả thi?** Khi xét một cạnh, hoặc nó đã có ít nhất một đầu mút trong cover, hoặc cả hai đầu mút được thêm. Khi duyệt hết, mọi cạnh đều được phủ.
+**Why feasible?** When examining an edge, either it already has at least one endpoint in `cover`, or both endpoints are added. After scanning all edges, every edge is covered.
 
-**Vì sao không quá hai lần tối ưu?** Gọi k là số cạnh khiến thuật toán thêm hai đỉnh. Các cạnh ấy đôi một không chung đỉnh: sau khi chọn một cạnh, mọi cạnh chạm một đỉnh đã chọn sẽ không được chọn thêm. Chúng tạo thành một **matching** gồm k cạnh. Bất kỳ phủ đỉnh nào cũng phải chứa ít nhất một đầu mút của **mỗi cạnh trong matching**, vì các cạnh này rời nhau nên nghiệm tối ưu có ít nhất k đỉnh. Thuật toán lấy đúng 2k đỉnh, do đó:
+**Why at most twice optimal?** Let k be the number of edges for which the algorithm adds two vertices. Those edges are pairwise vertex-disjoint: once an edge is picked, any edge touching an already-picked vertex will not trigger adding more vertices. They form a **matching** of k edges. Any vertex cover must contain at least one endpoint of **every edge in the matching**; since those edges share no vertices, an optimal cover has at least k vertices. The algorithm picks exactly 2k vertices, hence:
 
 \[
-|\text{cover}|=2k\le 2|\text{cover tối ưu}|.
+|\text{cover}|=2k\le 2|\text{optimal cover}|.
 \]
 
-Với đồ thị không có cạnh, cả hai phía đều bằng 0 và bất đẳng thức vẫn đúng. Thứ tự duyệt cạnh có thể ảnh hưởng kết quả, nhưng **bảo đảm hệ số 2 không phụ thuộc thứ tự**. Trên đường đi 0–1–2–3 trong ví dụ, thuật toán chọn cả bốn đỉnh trong khi tối ưu chỉ cần hai, cho thấy chênh lệch hai lần có thể thực sự xảy ra.
+For an edgeless graph, both sides equal 0 and the inequality still holds. Edge traversal order can alter the returned set, yet the **factor-2 guarantee does not depend on order**. On the path 0–1–2–3 in the example, the algorithm selects all four vertices while optimal needs only two, showing the factor-of-2 gap can genuinely occur.
 
-Với giả định tra cứu và thêm vào Python set có chi phí trung bình O(1), thuật toán duyệt m cạnh tốn **O(m) thời gian trung bình**, **O(n) bộ nhớ phụ**. Ví dụ này áp dụng cho **phủ đỉnh không trọng số**; không được áp dụng nguyên bảo đảm ấy cho phiên bản mỗi đỉnh có chi phí khác nhau.
+Assuming O(1) average lookup and insertion in Python `set`, scanning m edges takes **O(m) average time** and **O(n) auxiliary space**. This example applies to **unweighted vertex cover**; the same guarantee cannot be applied directly to the weighted-vertex variant.
 
-### 5.3. Các thước đo sai lệch
+### 5.3. Deviation Metrics
 
-Không phải mọi bài toán gần đúng đều dùng tỷ lệ xấp xỉ. Những dạng phổ biến:
+Not every approximation problem uses an approximation ratio. Common metrics include:
 
-| Thước đo | Công thức minh họa | Phù hợp khi |
+| Metric | Illustrative formula | Appropriate when |
 | --- | --- | --- |
-| Sai số tuyệt đối | \(|\widehat v-v|\le\varepsilon\) | Đại lượng có đơn vị và ngưỡng chấp nhận rõ |
-| Sai số tương đối | \(|\widehat v-v|\le\varepsilon |v|\) | Muốn sai số tỷ lệ với độ lớn, v khác 0 |
-| Hệ số xấp xỉ | \(c(A(x))\le\alpha\operatorname{OPT}(x)\) | Bài toán tối ưu tổ hợp cực tiểu không âm |
-| Sai lệch theo chuẩn | \(\|\widehat{\mathbf v}-\mathbf v\|\le\varepsilon\) | Đầu ra dạng vector, ma trận, tín hiệu |
-| Thỏa ràng buộc mềm | Mức phạt vi phạm không quá ngưỡng | Bài toán cho phép đánh đổi ràng buộc |
+| Absolute error | \(|\widehat v-v|\le\varepsilon\) | Quantity has clear units and acceptance threshold |
+| Relative error | \(|\widehat v-v|\le\varepsilon |v|\) | Error should scale with magnitude, v nonzero |
+| Approximation ratio | \(c(A(x))\le\alpha\operatorname{OPT}(x)\) | Non-negative combinatorial minimization problem |
+| Norm-based deviation | \(\|\widehat{\mathbf v}-\mathbf v\|\le\varepsilon\) | Vector, matrix, or signal outputs |
+| Soft-constraint satisfaction | Violation penalty within threshold | Problem allows constraint trade-offs |
 
-Sai số tương đối không phù hợp khi giá trị thật bằng 0 hoặc rất gần 0; khi đó nên nêu thêm sai số tuyệt đối hoặc mẫu số chuẩn hóa được định nghĩa rõ. Sai lệch trong **giá trị mục tiêu** cũng khác với khoảng cách giữa hai **phương án**: hai nghiệm rất khác nhau vẫn có thể có chi phí ngang nhau.
+Relative error is unsuitable when the true value is 0 or very close to 0; in such cases state an absolute error or a well-defined normalized denominator. Deviation in **objective value** also differs from distance between two **solutions**: two very different solutions can share equal cost.
 
-### 5.4. Khi nào gần đúng có ích?
+### 5.4. When Is Approximation Useful?
 
-Gần đúng thường đáng cân nhắc khi:
+Approximation is often worth considering when:
 
-- Bài toán tối ưu tổng quát có chi phí chính xác quá cao với kích thước thực tế.
-- Có hạn chót phản hồi nghiêm ngặt, như lập lịch, đề xuất phương án hoặc xử lý trực tuyến.
-- Bản chất dữ liệu đã có sai số đo đạc nên chi phí tìm tối ưu tuyệt đối không đem lại lợi ích tương xứng.
-- Có định nghĩa chất lượng và ngưỡng sai lệch phù hợp yêu cầu nghiệp vụ.
+- Exact general algorithms are prohibitively expensive at real-world scale.
+- Strict response deadlines exist, such as scheduling, recommendations, or online processing.
+- Underlying data already has measurement noise, so paying for exact optimality brings little extra benefit.
+- Quality metrics and error tolerances align with business requirements.
 
-Nhưng kết quả gần đúng **không mặc nhiên hợp lệ**: trước hết phải kiểm tra những ràng buộc cứng. Trong hệ thống điều khiển hoặc quyết định có tác động lớn, “gần đúng” chỉ chấp nhận được khi phạm vi sai lệch đã được phân tích cho từng rủi ro cụ thể.
+However, approximate outputs are **not automatically valid**: hard constraints must still be verified first. In control systems or high-impact decisions, "approximate" is acceptable only when error bounds have been analyzed for each specific risk.
 
-## 6. Kết quả có tính xác suất: điều gì là ngẫu nhiên?
+## 6. Probabilistic Results: What Is Random?
 
-### 6.1. Thuật toán ngẫu nhiên và phép thử nội bộ
+### 6.1. Randomized Algorithms and Internal Random Choices
 
-Một **thuật toán ngẫu nhiên (randomized algorithm)** dùng các lựa chọn ngẫu nhiên trong lúc xử lý. Với cùng đầu vào x, hai lần chạy có thể chọn các bước khác nhau, có thời gian khác nhau hoặc trả kết quả khác nhau.
+A **randomized algorithm** makes random choices during execution. On the same input x, two runs may take different steps, take different times, or return different answers.
 
-Gọi R là chuỗi lựa chọn ngẫu nhiên nội bộ. Thay vì chỉ viết A(x), ta xem kết quả là **A(x, R)**. Một bảo đảm điển hình:
+Let R denote the sequence of internal random choices. Rather than writing only A(x), view the output as **A(x, R)**. A typical guarantee is:
 
 \[
 \forall x\in D:\quad
-\Pr_R\!\left[A(x,R)\text{ thỏa tiêu chí yêu cầu}\right]
+\Pr_R\!\left[A(x,R)\text{ satisfies required criterion}\right]
 \ge 1-\delta.
 \]
 
-Điều này nói rằng **với từng đầu vào hợp lệ đã cố định**, lấy ngẫu nhiên theo đúng mô hình R thì xác suất đáp ứng tiêu chí ít nhất 1−δ. Đây không phải khẳng định chỉ đúng “trung bình trên dữ liệu đầu vào”; nếu bảo đảm chỉ xét đầu vào được lấy từ một phân phối nào đó thì phải nói rõ phân phối ấy.
+This states that **for each fixed valid input**, drawing randomness per model R satisfies the criterion with probability at least 1−δ. It is not merely an assertion "on average over input data"; if a guarantee applies only to inputs drawn from a certain distribution, that distribution must be stated explicitly.
 
-Thực tế, phần mềm thường dùng **bộ sinh số giả ngẫu nhiên (PRNG)**: một seed cố định cho chuỗi giá trị có thể tái lập. Điều này rất hữu ích cho kiểm thử. Tuy nhiên, chứng minh xác suất thường giả định các lựa chọn đủ độc lập và đồng đều; không được tự động coi mọi PRNG hay mọi cách chọn seed đều thỏa chính xác giả định toán học. Với mục tiêu an toàn mật mã cần nguồn số ngẫu nhiên thích hợp cho mật mã, không dùng PRNG thông thường của bài mô phỏng.
+In practice, software commonly uses a **pseudorandom number generator (PRNG)**: a fixed seed yields a reproducible sequence of values. This is very helpful for testing. However, probabilistic proofs usually assume choices are sufficiently independent and uniform; never automatically assume every PRNG or seed choice satisfies the exact mathematical assumptions. For cryptographic security, use a cryptographically suitable randomness source, not an ordinary simulation PRNG.
 
-### 6.2. Las Vegas: kết quả luôn đúng, thời gian có thể biến đổi
+### 6.2. Las Vegas: Always Right Output, Variable Runtime
 
-Thuật toán kiểu **Las Vegas** không cố ý trả kết quả sai: với mỗi lần hoàn tất hợp lệ, kết quả đạt đặc tả. Ngẫu nhiên chỉ tác động đến đường thực thi hoặc chi phí tài nguyên.
+A **Las Vegas** algorithm never intentionally returns a wrong answer: on every valid completion, the output satisfies the specification. Randomness affects only the execution path or resource cost.
 
-Ví dụ: **quicksort chọn chốt ngẫu nhiên**, được cài đặt đúng, luôn sắp xếp chính xác theo quan hệ so sánh cho trước. Sự khác biệt nằm ở các phép chia mảng: số bước so sánh có **kỳ vọng O(n log n)** với lựa chọn chốt ngẫu nhiên đồng đều, nhưng có những chuỗi lựa chọn cho thời gian **O(n²)** trong trường hợp xấu nhất. Bảo đảm về kết quả và bảo đảm về chi phí là hai phát biểu riêng.
+Example: **randomized-pivot Quicksort**, properly implemented, always sorts accurately per the given comparison relation. What varies is the array partitioning: comparisons have **O(n log n) expectation** under uniform random pivots, yet adversarial random sequences give **O(n²)** worst-case runtime. Output guarantees and cost guarantees are two separate statements.
 
-Một số thuật toán Las Vegas sử dụng cơ chế thử lại đến khi thành công; khi đó cần phân biệt **xác suất kết thúc**, **kỳ vọng thời gian** và **giới hạn thời gian tối đa**. Kỳ vọng hữu hạn không có nghĩa từng lần chạy đều hoàn tất trước một mốc cố định.
+Some Las Vegas algorithms retry until succeeding; in those cases distinguish **termination probability**, **expected runtime**, and **maximum runtime bound**. Finite expectation does not guarantee every single run finishes within a fixed deadline.
 
-### 6.3. Monte Carlo: giới hạn rủi ro sai kết quả
+### 6.3. Monte Carlo: Bounding Result-Error Risk
 
-Thuật toán kiểu **Monte Carlo** thường chạy với ngân sách thời gian/số bước có thể kiểm soát nhưng **có thể trả kết quả sai**, với xác suất sai bị giới hạn theo mô hình.
+A **Monte Carlo** algorithm typically runs within a controllable time/step budget yet **can return a wrong answer**, with error probability bounded under the model.
 
-Chẳng hạn trong kiểm tra tính nguyên tố kiểu **Miller–Rabin** trên số nguyên dương lẻ lớn:
+For instance, in **Miller–Rabin** primality testing on large odd positive integers:
 
-- Nếu một lần kiểm tra tìm được **chứng cứ hợp số** hợp lệ, số đó chắc chắn là hợp số.
-- Nếu qua các lượt kiểm tra mà không thấy chứng cứ, kết luận phù hợp là **“có khả năng nguyên tố”**, chưa phải chứng minh nguyên tố tuyệt đối nếu chỉ dựa trên các cơ sở ngẫu nhiên.
-- Với số lẻ hợp số và các cơ sở thử độc lập, đồng đều theo giả định chuẩn, xác suất vượt qua k lượt kiểm tra có cận trên **4^(−k)**. Giới hạn phụ thuộc cách chọn cơ sở và điều kiện của thuật toán; không thể áp dụng nếu lấy cơ sở tùy ý hay lặp lại cùng một cơ sở.
+- If a test iteration finds a valid **compositeness witness**, the number is definitely composite.
+- If multiple iterations find no witness, the proper conclusion is **"probably prime"**, not an absolute proof of primality when relying solely on random bases.
+- For odd composite numbers and independent, uniform random bases under standard assumptions, the probability of passing k test rounds has upper bound **4^(−k)**. This bound depends on how bases are chosen and algorithm conditions; it cannot be claimed if picking arbitrary fixed bases or repeating the same base.
 
-Đây là ví dụ của **lỗi một phía (one-sided error)**: “hợp số” là khẳng định chắc chắn nếu đúng phép kiểm tra; “có khả năng nguyên tố” có thể là dương tính giả. Một thuật toán khác có **lỗi hai phía**, nghĩa là cả hai loại câu trả lời đều có thể sai.
+This is an example of **one-sided error**: "composite" is a certain claim when the check is right; "probably prime" can be a false positive. Other algorithms have **two-sided error**, meaning either answer type can err.
 
-### 6.4. So sánh đúng đối tượng
+### 6.4. Comparing the Right Mechanisms
 
-| Cơ chế | Kết quả | Điều có thể biến thiên | Bảo đảm cần ghi |
+| Mechanism | Output | What can vary | Guarantee to record |
 | --- | --- | --- | --- |
-| Xác định chính xác | Luôn đúng theo đặc tả | Thời gian phụ thuộc đầu vào | Điều kiện trước, độ phức tạp |
-| Las Vegas | Luôn đúng khi hoàn tất | Thời gian/số bước, thứ tự xử lý | Xác suất kết thúc, kỳ vọng hoặc cận thời gian |
-| Monte Carlo | Có thể sai | Kết quả, phép thử nội bộ | Xác suất lỗi và giả định về R |
-| Xấp xỉ xác định | Khả thi, không nhất thiết tối ưu | Chất lượng theo đầu vào | Cận sai lệch cho mọi đầu vào |
-| Xấp xỉ ngẫu nhiên | Có thể lệch và có biến thiên | Chất lượng theo cả đầu vào và R | Xác suất đạt ngưỡng sai lệch |
+| Deterministic exact | Always correct per spec | Runtime depending on input | Preconditions, complexity |
+| Las Vegas | Always correct on completion | Runtime/steps, processing order | Termination probability, expectation or time bound |
+| Monte Carlo | Can err | Output, internal trials | Error probability and assumptions on R |
+| Deterministic approximation | Feasible, not necessarily optimal | Quality by input | Deviation bound for all inputs |
+| Randomized approximation | Can deviate and vary | Quality by both input and R | Probability of meeting error threshold |
 
-Thuật ngữ “Monte Carlo” đôi khi được dùng rộng cho **phương pháp mô phỏng/lấy mẫu để ước lượng**, không nhất thiết chỉ bài toán quyết định đúng/sai. Vì vậy khi đọc tài liệu, hãy nhìn vào phát biểu bảo đảm cụ thể hơn là chỉ tên gọi.
+The term "Monte Carlo" is sometimes used broadly for **simulation/sampling methods for estimation**, not strictly yes/no decision problems. When reading documentation, inspect the concrete guarantee statement rather than relying solely on the label.
 
-## 7. Ví dụ tính toán xác suất: ước lượng π bằng lấy mẫu
+## 7. Probabilistic Computation Example: Estimating π by Sampling
 
-### 7.1. Tạo ước lượng từ thí nghiệm
+### 7.1. Building an Estimator from an Experiment
 
-Chọn ngẫu nhiên độc lập các điểm (X, Y) **đồng đều** trên hình vuông đơn vị [0, 1] × [0, 1]. Xác suất điểm nằm trong một phần tư hình tròn đơn vị là:
+Pick independent random points (X, Y) **uniformly** on the unit square [0, 1] × [0, 1]. The probability a point falls inside the quarter unit disk is:
 
 \[
 p=\Pr(X^2+Y^2\le1)=\frac{\pi}{4}.
 \]
 
-Với N điểm, gọi I_i = 1 nếu điểm thứ i nằm trong phần tư hình tròn, ngược lại I_i = 0. Khi ấy:
+For N points, let I_i = 1 if the i-th point lies in the quarter disk, otherwise I_i = 0. Then:
 
 \[
 \widehat{\pi}=\frac4N\sum_{i=1}^{N} I_i.
 \]
 
-Đây là một **ước lượng**, không phải biểu diễn chính xác của π. Dưới giả định các điểm thực sự độc lập và đồng đều, **kỳ vọng** của nó bằng π, nghĩa là không chệch:
+This is an **estimator**, not an exact representation of π. Assuming points are truly independent and uniform, its **expectation** equals π, meaning it is unbiased:
 
 \[
 \mathbb{E}[\widehat{\pi}]
@@ -299,9 +299,9 @@ Với N điểm, gọi I_i = 1 nếu điểm thứ i nằm trong phần tư hìn
 =4p=\pi.
 \]
 
-Nhưng **không chệch không có nghĩa mỗi lần chạy đều gần đúng**: một lần thử ít điểm có thể cho kết quả cách xa π. Muốn biết khi nào đủ chính xác, cần định lượng xác suất sai số vượt ngưỡng.
+Yet **unbiased does not mean every run is accurate**: a run with few points can land far from π. To know when accuracy suffices, quantify the probability that error exceeds a threshold.
 
-### 7.2. Hiện thực Python đơn giản
+### 7.2. Simple Python Implementation
 
 ~~~python
 from random import Random
@@ -311,7 +311,7 @@ def estimate_pi(samples: int, seed: int = 0) -> float:
     if samples <= 0:
         raise ValueError("samples must be positive")
 
-    rng = Random(seed)  # PRNG để tái lập thí nghiệm.
+    rng = Random(seed)  # PRNG for reproducible experiment.
     hits = 0
     for _ in range(samples):
         x, y = rng.random(), rng.random()
@@ -321,14 +321,14 @@ def estimate_pi(samples: int, seed: int = 0) -> float:
 
 
 estimate = estimate_pi(10_000, seed=42)
-print(estimate)  # Một giá trị gần π; không nhất thiết đúng 3.14159...
+print(estimate)  # A value near pi; not necessarily exact 3.14159...
 ~~~
 
-Seed làm kết quả có thể lặp lại khi dùng cùng cách sinh số và môi trường thích hợp, giúp tái hiện lỗi và so sánh phiên bản. Việc seed cố định không biến ước lượng thành đáp án đúng tuyệt đối; chứng minh bên dưới dùng mô hình **các mẫu độc lập, đồng đều lý tưởng**, chứ không khẳng định bộ sinh giả ngẫu nhiên trên máy thỏa đúng mọi giả định thống kê.
+The seed makes outputs reproducible when using the same generator and matching environment, helping reproduce bugs and compare versions. Fixing a seed does not turn an estimate into an exact answer; the proof below uses a model of **ideal independent, uniform samples**, without claiming a machine PRNG satisfies every statistical assumption perfectly.
 
-### 7.3. Cận sai số theo xác suất
+### 7.3. Probabilistic Error Bounds
 
-Vì các I_i độc lập, nằm trong [0, 1], bất đẳng thức Hoeffding cho:
+Since the I_i are independent and in [0, 1], Hoeffding's inequality gives:
 
 \[
 \Pr\!\left(
@@ -337,67 +337,67 @@ Vì các I_i độc lập, nằm trong [0, 1], bất đẳng thức Hoeffding ch
 \le 2\exp(-2Nt^2).
 \]
 
-Thay \(t=\varepsilon/4\), ta có:
+Substituting \(t=\varepsilon/4\) yields:
 
 \[
 \Pr\left(\left|\widehat{\pi}-\pi\right|\ge\varepsilon\right)
 \le 2\exp\!\left(-\frac{N\varepsilon^2}{8}\right).
 \]
 
-Để bảo đảm xác suất sai số tuyệt đối từ ε trở lên **không vượt δ**, đủ chọn:
+To ensure the probability of absolute error ε or greater **does not exceed δ**, it suffices to choose:
 
 \[
 N\ge\frac{8}{\varepsilon^2}
 \ln\!\left(\frac2\delta\right).
 \]
 
-Ví dụ muốn **sai số tuyệt đối dưới 0,1 với xác suất ít nhất 95%**, chọn ε = 0,1 và δ = 0,05. Công thức cho N ≥ 800 ln(40) ≈ 2951,1, nên chọn **ít nhất 2.952 điểm** theo cận này. Đây là **cận đủ mang tính bảo thủ**, không phải số mẫu tối thiểu thực sự và không bảo đảm từng lần thử đều đạt ngưỡng.
+For instance, wanting **absolute error below 0.1 with probability at least 95%**, set ε = 0.1 and δ = 0.05. The formula gives N ≥ 800 ln(40) ≈ 2951.1, so pick **at least 2,952 points** under this bound. This is a **conservative sufficient bound**, not the true minimum sample size, and does not guarantee every individual trial hits the threshold.
 
-Các điều kiện không thể bỏ qua:
+Conditions that cannot be omitted:
 
-- Từng điểm được mô hình hóa là độc lập, đồng đều trên hình vuông.
-- Các biến I_i được tính đúng theo sự kiện đã định nghĩa.
-- N được chọn theo quy tắc phù hợp trước khi đánh giá xác suất; nếu quan sát kết quả rồi tùy ý dừng/chọn thử nghiệm, cần phân tích cách lấy mẫu thích ứng.
-- Sai số được đo theo **giá trị π cố định** và **phân phối của ước lượng ngẫu nhiên**. Nói “95% tin cậy” theo nghĩa tần suất không có nghĩa bản thân π thay đổi ngẫu nhiên giữa các lần thử.
+- Each point is modeled as independent and uniform on the square.
+- Variables I_i are computed accurately per the defined event.
+- N is chosen by an appropriate rule before evaluating probabilities; if observing results and arbitrarily stopping/picking trials, adaptive sampling analysis is required.
+- Error is measured with respect to the **fixed value π** and the **distribution of the random estimator**. Saying "95% confidence" in a frequentist sense does not mean π itself fluctuates randomly between trials.
 
-### 7.4. Sai số giảm khi tăng số mẫu
+### 7.4. Error Shrinks as Sample Size Grows
 
-Vì \(\widehat\pi=4\overline I\), với mẫu độc lập:
+Since \(\widehat\pi=4\overline I\), for independent samples:
 
 \[
 \operatorname{Var}(\widehat\pi)
 =\frac{16p(1-p)}{N}.
 \]
 
-Độ lệch chuẩn do lấy mẫu do đó giảm tỷ lệ với **1/√N**. Để cải thiện sai số ngẫu nhiên điển hình khoảng **10 lần**, có thể phải tăng số mẫu khoảng **100 lần** nếu giữ phương pháp. Đây là động lực nghiên cứu kỹ thuật giảm phương sai, lấy mẫu tốt hơn hoặc thuật toán số khác; đơn thuần tăng số mẫu có thể rất tốn chi phí.
+Sampling standard deviation thus shrinks proportionally to **1/√N**. Improving typical random error roughly **10-fold** can require increasing sample count roughly **100-fold** if keeping the same method. This motivates variance-reduction techniques, better sampling, or alternative numerical algorithms; brute-force increasing sample count can be very costly.
 
-## 8. Sai số số học và sai số xấp xỉ không nhất thiết có xác suất
+## 8. Arithmetic and Approximation Errors Need Not Be Probabilistic
 
-### 8.1. Gần đúng xác định trong tính toán số
+### 8.1. Deterministic Approximation in Numerical Computing
 
-Không phải cứ ra số gần đúng là thuật toán dùng ngẫu nhiên. Ví dụ, để tính \(\sqrt2\) bằng **chia đôi (bisection)**, ta biết \(\sqrt2\in[1,2]\). Mỗi bước lấy trung điểm và giữ nửa khoảng chứa nghiệm. Trong số học thực lý tưởng, sau k bước chiều rộng khoảng là \(1/2^k\), nên trung điểm có sai số tuyệt đối **không quá \(1/2^{k+1}\)**.
+Producing an approximate number does not imply randomness. For instance, to compute \(\sqrt2\) by **bisection**, we know \(\sqrt2\in[1,2]\). Each step takes the midpoint and keeps the half-interval containing the root. In ideal real arithmetic, after k steps the interval width is \(1/2^k\), so the midpoint has absolute error **at most \(1/2^{k+1}\)**.
 
-Với k = 10, sai số theo cận đó không quá 1/2048 ≈ 0,0004883. Đây là **bảo đảm xác định**, không phải “xác suất 99%”. Nhưng khi thực thi bằng float, phép nhân, lấy trung điểm và so sánh cũng chịu làm tròn; cần xem mô hình số học và kiểm soát sai số máy nếu muốn giữ bảo đảm nghiêm ngặt.
+With k = 10, error under that bound is at most 1/2048 ≈ 0.0004883. This is a **deterministic guarantee**, not "99% probability." However, when executed using `float`, multiplication, midpoint computation, and comparisons also suffer rounding; examine the arithmetic model and control machine error if strict guarantees are required.
 
-### 8.2. Ba nguồn sai số cần ghi riêng
+### 8.2. Three Sources of Error to Record Separately
 
-| Nguồn sai số | Vì sao xảy ra? | Cách kiểm soát điển hình |
+| Source of error | Why it occurs | Typical control method |
 | --- | --- | --- |
-| Xấp xỉ thuật toán | Chủ động chọn nghiệm không tối ưu để tiết kiệm tài nguyên | Chứng minh hệ số/cận sai số |
-| Sai số số học | Giới hạn biểu diễn, làm tròn, mất chữ số có nghĩa | Phân tích sai số, chọn kiểu số, số học khoảng |
-| Sai số thống kê | Dùng mẫu hữu hạn hoặc dữ liệu có nhiễu | Mô hình lấy mẫu, khoảng tin cậy, phân tích phương sai |
+| Algorithmic approximation | Intentionally picking non-optimal solutions to save resources | Prove ratio / error bounds |
+| Arithmetic error | Representation limits, rounding, loss of significance | Error analysis, number type choice, interval arithmetic |
+| Statistical error | Finite samples or noisy data | Sampling models, confidence intervals, variance analysis |
 
-Ví dụ một phép đo nhiệt độ có nhiễu, sau đó được làm tròn và đưa vào thuật toán dự báo gần đúng. Sai số đo, sai số số học và sai số mô hình cùng tồn tại; không thể dùng một cận của thuật toán để bảo đảm thay cho tất cả. Khi kết hợp nhiều nguồn sai số, cần biết chúng **phụ thuộc nhau hay độc lập** và cách chúng lan truyền qua phép tính.
+Consider a noisy temperature sensor reading that is then rounded and fed into an approximate forecasting algorithm. Measurement error, arithmetic error, and model error coexist; one algorithmic bound cannot guarantee for all of them. When combining multiple error sources, check whether they are **dependent or independent** and how they propagate across calculations.
 
-### 8.3. Ngưỡng dừng và tính ổn định
+### 8.3. Stopping Thresholds and Stability
 
-Một thuật toán số có thể dừng khi chênh lệch hai lần lặp dưới ngưỡng, nhưng **hai lần lặp gần nhau không tự chứng minh đáp án gần giá trị thật**: có thể bị kẹt, hội tụ sai hoặc mất chính xác do làm tròn. Cần chứng minh hoặc kiểm chứng điều kiện dừng gắn với sai số cần đo. Khi tính các phép trừ hai số gần nhau, **mất mát chữ số có nghĩa** cũng có thể làm kết quả kém tin cậy dù mỗi toán tử đều được thực hiện đúng theo chuẩn máy.
+A numerical algorithm may stop when two consecutive iterations differ by less than a threshold, yet **two close iterates do not prove the answer is near the true value**: it can stall, converge wrongly, or lose precision from rounding. Prove or verify stopping conditions tied to the target error. When subtracting two nearly equal numbers, **catastrophic cancellation** can also make results unreliable even when every operator follows machine standards.
 
-## 9. Viết hợp đồng xác suất đủ chính xác
+## 9. Writing Probabilistic Contracts Precisely
 
-### 9.1. Sai số ε và mức thất bại δ
+### 9.1. Error ε and Failure Level δ
 
-Một phát biểu chuẩn với thuật toán ước lượng:
+A standard statement for an estimation algorithm:
 
 \[
 \forall x\in D,\quad
@@ -406,243 +406,243 @@ Một phát biểu chuẩn với thuật toán ước lượng:
 \right)\ge1-\delta.
 \]
 
-Ở đây:
+Here:
 
-- **ε (epsilon)**: dung sai cho phép; cần đơn vị hoặc công thức cụ thể (tuyệt đối, tương đối, theo chuẩn...).
-- **δ (delta)**: giới hạn xác suất **không đạt tiêu chí**, theo đúng mô hình xác suất.
-- **D**: miền đầu vào bảo đảm được áp dụng.
-- **R**: nguồn ngẫu nhiên được giả định, bao gồm điều kiện độc lập và phân phối nếu có.
-- **f(x)**: mục tiêu cần ước lượng; định nghĩa nó rõ ràng trước khi đo sai số.
+- **ε (epsilon)**: allowed tolerance; requires explicit units or formula (absolute, relative, norm-based...).
+- **δ (delta)**: limit on probability of **failing the criterion**, under the exact probability model.
+- **D**: input domain where the guarantee applies.
+- **R**: assumed randomness source, including independence and distribution conditions if any.
+- **f(x)**: target quantity to estimate; define it clearly before measuring error.
 
-Nếu δ = 0,01, phát biểu là **xác suất không đáp ứng tiêu chí không quá 1% trên mỗi lần thực hiện được mô hình hóa**. Nó không tự nói rằng “cứ 100 lần sẽ đúng chính xác 99 lần”, cũng không tự bảo đảm rủi ro của 100 lần chạy cộng lại vẫn là 1%.
+If δ = 0.01, the statement means **probability of failing the criterion is at most 1% per modeled execution**. It does not mean "exactly 99 out of 100 runs will pass", nor does it guarantee the combined risk across 100 runs stays at 1%.
 
-### 9.2. Xác suất lỗi một phía, hai phía và trường hợp không có lỗi
+### 9.2. One-Sided Error, Two-Sided Error, and Error-Free Cases
 
-Giả sử một bộ lọc trả lời “có trong tập” hoặc “không trong tập”:
+Suppose a filter answers "in set" or "not in set":
 
-- **Dương tính giả:** báo “có” nhưng phần tử không thuộc tập.
-- **Âm tính giả:** báo “không” nhưng phần tử thực sự thuộc tập.
+- **False positive:** reports "present" when the element is not in the set.
+- **False negative:** reports "absent" when the element actually is in the set.
 
-Một **Bloom filter** chuẩn chỉ thêm và tra cứu, với cách băm và cài đặt nhất quán, có tính chất **không âm tính giả đối với phần tử đã thêm**; nhưng có thể dương tính giả khi một phần tử chưa thêm tình cờ trùng các bit đã bật. Tỷ lệ dương tính giả phụ thuộc kích thước bộ lọc, số phần tử và các hàm băm; tỷ lệ thường được phân tích theo giả định phân bố băm. Nếu xóa trực tiếp bit khỏi Bloom filter chuẩn, tính chất không âm tính giả có thể bị phá vỡ.
+A standard insert-and-query **Bloom filter**, with consistent hashing and implementation, has the property of **zero false negatives for inserted elements**; yet it can have false positives when an uninserted element happens to match bits already turned on. The false-positive rate depends on filter size, item count, and hash functions, typically analyzed under hash-distribution assumptions. Directly clearing bits in a standard Bloom filter can break the zero-false-negative property.
 
-Vì vậy Bloom filter thường dùng để **loại nhanh các trường hợp chắc chắn không có**, rồi tra cứu dữ liệu gốc khi nó báo “có thể có”. Đưa kết quả “có thể có” thành quyết định cấp quyền truy cập sẽ là lỗi thiết kế nghiêm trọng.
+Hence Bloom filters are typically used to **quickly rule out items definitely absent**, then query authoritative storage when it reports "possibly present." Turning "possibly present" directly into an access-grant decision would be a severe design flaw.
 
-### 9.3. Gộp rủi ro và lặp phép thử
+### 9.3. Combining Risks and Repeating Tests
 
-Giả sử mỗi lần của một phép kiểm tra có xác suất lỗi không quá δ. Với k phép kiểm tra, **bất đẳng thức hợp (union bound)** cho xác suất ít nhất một lần lỗi **không quá kδ**, kể cả khi các lỗi có phụ thuộc. Đây là cận trên, không phải khẳng định tỷ lệ lỗi thực bằng kδ.
+Suppose each run of a check has error probability at most δ. Across k checks, the **union bound** guarantees the probability of at least one error is **at most kδ**, even if errors are dependent. This is an upper bound, not a claim that the actual error rate equals kδ.
 
-Nếu thiết kế cách kết hợp nhiều lần chạy độc lập, có thể giảm rủi ro theo quy tắc đã chứng minh. Ví dụ với kiểm tra một phía cho phép nhận diện chứng cứ chắc chắn, nhiều lượt chọn ngẫu nhiên độc lập có thể giảm xác suất bỏ sót. Nhưng **chỉ lặp lại cùng seed/cùng dữ liệu hoặc gộp tùy tiện** không tự cải thiện bảo đảm.
+When designing ways to combine independent runs, risk can be reduced via proven rules. For example, in one-sided checks that identify definite witnesses, multiple independent random trials reduce the miss probability. Yet **simply repeating the same seed/data or combining arbitrarily** does not improve guarantees.
 
-Khi chạy nhiều kiểm định thống kê hoặc đưa ra nhiều quyết định từ cùng dữ liệu, còn phải xem **phụ thuộc giữa phép thử, nhiều phép so sánh và cách chọn ngưỡng**. Một cận xác suất đúng cho một câu hỏi không mặc nhiên áp dụng cho mọi câu hỏi thay đổi sau khi xem kết quả.
+When running multiple statistical tests or making multiple decisions from the same dataset, also consider **test dependence, multiple comparisons, and threshold selection**. A probability bound valid for one fixed question does not automatically apply to questions altered after inspecting results.
 
-## 10. Chọn loại lời giải theo đặc tả và nguồn lực
+## 10. Choosing a Solution Type by Specification and Resources
 
-Từ góc nhìn kỹ thuật, lựa chọn phương pháp phải bắt đầu bằng **điều kiện nghiệp vụ không được vi phạm**, rồi mới xem mức tối ưu, thời gian, bộ nhớ và rủi ro chấp nhận được. Thuật toán ngẫu nhiên có thể được dùng cho cả phương án chính xác và gần đúng, vì vậy lựa chọn ngẫu nhiên là một quyết định bổ sung chứ không phải một nhánh đối lập.
+From an engineering standpoint, method selection must begin with **business rules that must never be violated**, then consider optimality level, time, memory, and acceptable risk. Randomized algorithms can serve both exact and approximate approaches, so choosing randomness is an orthogonal decision rather than an opposing branch.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định đầu vào, ràng buộc và mục tiêu"] --> B["Ràng buộc cứng phải giữ trong mọi kết quả"]
-    B --> C{"Có cách chính xác đáp ứng ngân sách?"}
-    C -->|"Có"| D["Ưu tiên giải chính xác, kiểm chứng đầu ra"]
-    C -->|"Không"| E{"Chấp nhận lệch khỏi tối ưu?"}
-    E -->|"Có"| F["Chọn xấp xỉ có cận hoặc heuristic được đánh giá"]
-    E -->|"Không"| G["Thu hẹp quy mô, tăng tài nguyên hoặc thay yêu cầu"]
-    D --> H["Xác định nhu cầu ngẫu nhiên và cận rủi ro"]
+    A["Identify inputs, constraints, and goals"] --> B["Hard constraints must hold in every output"]
+    B --> C{"Does an exact method fit the budget?"}
+    C -->|"Yes"| D["Prefer exact solving, verify outputs"]
+    C -->|"No"| E{"Is deviation from optimal acceptable?"}
+    E -->|"Yes"| F["Choose bounded approximation or evaluated heuristic"]
+    E -->|"No"| G["Narrow scope, add resources, or revise requirements"]
+    D --> H["Determine randomness needs and risk bounds"]
     F --> H
-    H --> I["Đặc tả ε, δ, thời gian, bộ nhớ và phép kiểm tra"]
+    H --> I["Specify ε, δ, time, memory, and verification tests"]
 ~~~
 
-Không nên hiểu sơ đồ là phải ưu tiên một phương pháp cụ thể trong mọi trường hợp. Ví dụ, một thuật toán chính xác có thể yêu cầu hàng năm tính toán với dữ liệu lớn, còn nghiệm gần đúng khả thi dùng được trong vài mili giây; trong tình huống khác, phương án chính xác đã chạy rất nhanh nên không có lý do đánh đổi chất lượng.
+Do not read this diagram as demanding one fixed preference in every case. For instance, an exact algorithm may require years of compute on large data, whereas a feasible approximate solution finishes in milliseconds; in another setting, an exact approach already runs very fast, leaving no reason to trade away quality.
 
-### 10.1. Bảng lựa chọn theo tình huống
+### 10.1. Selection Table by Scenario
 
-| Bối cảnh | Loại lời giải phù hợp | Điều cần kiểm tra trước khi áp dụng |
+| Context | Suitable solution type | What to verify before applying |
 | --- | --- | --- |
-| Tìm đường ngắn nhất trên đồ thị có trọng số không âm, quy mô vừa | Chính xác, ví dụ Dijkstra | Trọng số, độ lớn đồ thị, dữ liệu cập nhật, cách thực thi |
-| Tìm số điểm giám sát ít nhất trên đồ thị lớn | Xấp xỉ có cận cho phủ đỉnh, hoặc tối ưu chính xác có giới hạn thời gian | Ràng buộc phủ đủ cạnh, chất lượng và thời hạn |
-| Tính tổng tiền giao dịch | Số học với quy tắc chính xác được xác định | Đơn vị nhỏ nhất, làm tròn, tràn số, quy tắc thuế |
-| Ước lượng tỷ lệ người dùng có hành vi nào đó | Thống kê từ mẫu | Khung lấy mẫu, thiên lệch, cỡ mẫu, khoảng tin cậy |
-| Lọc nhanh khóa chắc chắn không tồn tại trong kho dữ liệu | Bloom filter trước bước tra cứu thật | Không âm tính giả trong điều kiện vận hành; xử lý dương tính giả |
-| Chọn thứ tự xử lý việc dưới giới hạn thời gian | Heuristic, xấp xỉ hoặc thuật toán chính xác tùy kích thước | Phải tôn trọng hạn chót, ưu tiên, phụ thuộc công việc |
-| Đánh giá tính nguyên tố số rất lớn | Kiểm tra xác suất có cận lỗi hoặc phương pháp chứng minh tính nguyên tố | Mức rủi ro được chấp nhận, cơ sở ngẫu nhiên, khả năng xác minh chứng cứ |
+| Shortest path on medium non-negative weighted graph | Exact, e.g., Dijkstra | Weights, graph size, data updates, implementation |
+| Fewest monitoring sites on a huge graph | Bounded vertex-cover approximation, or time-boxed exact optimizer | Edge-coverage constraint, quality, and deadline |
+| Computing transaction totals | Arithmetic with specified exact rules | Smallest unit, rounding, overflow, tax rules |
+| Estimating fraction of users with a behavior | Sample statistics | Sampling frame, bias, sample size, confidence interval |
+| Fast filtering of keys definitely absent from store | Bloom filter before real lookup | Zero false negatives under operating conditions; handle false positives |
+| Scheduling tasks under time limits | Heuristic, approximation, or exact depending on scale | Must respect deadlines, priorities, job dependencies |
+| Primality testing of huge integers | Probabilistic test with error bound or primality-proving method | Acceptable risk, random bases, witness verification |
 
-### 10.2. Dự toán đánh đổi bằng những câu hỏi cụ thể
+### 10.2. Assessing Trade-Offs with Concrete Questions
 
-1. **Sai một lần có hậu quả gì?** Nhầm gợi ý sản phẩm khác với sai số dư tài khoản hoặc điều kiện cấp quyền.
-2. **Sai theo nghĩa nào?** Không khả thi, xa tối ưu, chênh giá trị dự báo hay sai câu trả lời có/không?
-3. **Ngân sách tính toán là gì?** Thời gian phản hồi, CPU, RAM, điện năng, số truy vấn I/O, chi phí mạng.
-4. **Bảo đảm được áp dụng trên dữ liệu nào?** Mọi đầu vào hợp lệ, một lớp đồ thị, dữ liệu độc lập hay một phân phối xác định?
-5. **Có cách kiểm chứng đầu ra rẻ hơn cách tìm đầu ra không?** Ví dụ kiểm tra một tập phủ đỉnh có hợp lệ là duyệt tất cả cạnh; dễ hơn nhiều so với chứng minh nó nhỏ nhất.
-6. **Nếu không đạt ngưỡng, hệ thống làm gì?** Tính lại, yêu cầu thêm dữ liệu, trả kết quả có cảnh báo, hay không tự động thực hiện thao tác?
+1. **What is the consequence of one mistake?** A bad product recommendation differs from a wrong account balance or access decision.
+2. **Wrong in what sense?** Infeasible, far from optimal, off in predicted value, or wrong yes/no answer?
+3. **What is the compute budget?** Response time, CPU, RAM, power, I/O operations, network cost.
+4. **Which data does the guarantee cover?** All valid inputs, a graph family, independent samples, or a specific distribution?
+5. **Is verifying output cheaper than finding output?** E.g., checking a vertex cover's feasibility scans all edges—far easier than proving it is minimum.
+6. **If a threshold is missed, what does the system do?** Recompute, request more data, return result with warning, or refrain from acting automatically?
 
-Một bộ kiểm tra rẻ cho **tính khả thi** không nhất thiết kiểm tra được **tính tối ưu**. Tương tự, kiểm tra kết quả của một phép dự báo có thể không khả thi ngay khi dự báo được tạo ra, vì sự kiện tương lai chưa xảy ra. Thiết kế hệ thống phải phản ánh khác biệt ấy.
+A cheap checker for **feasibility** does not necessarily verify **optimality**. Similarly, checking a forecast's accuracy may be impossible when the forecast is produced, because future events have not yet happened. System design must reflect that difference.
 
-## 11. Kiểm chứng: chứng minh, kiểm thử và đo lường
+## 11. Verification: Proofs, Testing, and Measurement
 
-### 11.1. Chứng minh đúng cho từng kiểu cam kết
+### 11.1. Proving Correctness for Each Guarantee Type
 
-| Loại bảo đảm | Cách lập luận phù hợp |
+| Guarantee type | Appropriate reasoning method |
 | --- | --- |
-| Chính xác | Bất biến vòng lặp, quy nạp, tính đầy đủ của tìm kiếm, điều kiện dừng |
-| Xấp xỉ có cận | Chứng minh nghiệm khả thi, so với một cận dưới/trên của OPT |
-| Las Vegas | Chứng minh kết quả luôn đúng; phân tích phân phối thời gian hoặc kỳ vọng |
-| Monte Carlo | Định nghĩa sự kiện lỗi, mô hình ngẫu nhiên, suy ra giới hạn xác suất |
-| Ước lượng thống kê | Giả định lấy mẫu, tính chệch, phương sai, khoảng tin cậy hoặc cận tập trung |
-| Số học gần đúng | Sai số làm tròn, sai số lan truyền, ổn định số, quy tắc dừng |
+| Exact | Loop invariants, induction, search completeness, termination conditions |
+| Bounded approximation | Prove solution feasibility, compare against a lower/upper bound on OPT |
+| Las Vegas | Prove output is always right; analyze runtime distribution or expectation |
+| Monte Carlo | Define failure event, randomness model, derive probability bound |
+| Statistical estimation | Sampling assumptions, bias, variance, confidence intervals or concentration bounds |
+| Numerical approximation | Rounding error, error propagation, numerical stability, stopping rules |
 
-Với thuật toán phủ đỉnh hệ số 2, việc “nghiệm tốt” chưa đủ; chứng minh cần **hai phần độc lập**: (i) mọi cạnh được phủ và (ii) số đỉnh không vượt quá hai lần tối ưu. Với Monte Carlo π, lập luận về kỳ vọng chưa đủ; để nói “sai số dưới ε với xác suất 1−δ” cần thêm cận phân phối, chẳng hạn Hoeffding theo giả định độc lập.
+For the factor-2 vertex cover algorithm, "looks like a good solution" is not enough; the proof needs **two independent parts**: (i) every edge is covered and (ii) vertex count never exceeds twice optimal. For Monte Carlo π, arguing about expectation is insufficient; claiming "error below ε with probability 1−δ" requires a distribution bound such as Hoeffding under independence assumptions.
 
-### 11.2. Kiểm thử đúng cách cho các thuật toán mẫu
+### 11.2. Proper Testing for the Sample Algorithms
 
-Với lời giải phủ đỉnh, có thể tạo bộ thử nhỏ để so:
+For vertex cover solvers, create small test cases to compare:
 
-| Đồ thị | Đáp án tối ưu | Điều kiểm tra ở thuật toán hệ số 2 |
+| Graph | Optimal answer | What to check on factor-2 algorithm |
 | --- | --- | --- |
-| Không có cạnh | Tập rỗng, số đỉnh 0 | Trả tập rỗng và hợp lệ |
-| Một cạnh (0,1) | Chỉ cần một đầu mút | Trả hai đầu mút, vẫn không quá 2 × OPT |
-| Tam giác (0,1),(1,2),(2,0) | Cần hai đỉnh | Trả một tập hai đỉnh, phủ đủ |
-| Đường đi 0–1–2–3 | Cần hai đỉnh | Với thứ tự cạnh như ví dụ, trả bốn đỉnh |
-| Hình sao, một tâm nối nhiều lá | Chọn tâm, số đỉnh 1 | Trả tối đa hai đỉnh theo thứ tự duyệt thông thường |
+| No edges | Empty set, 0 vertices | Returns empty set and is feasible |
+| One edge (0,1) | Needs only one endpoint | Returns both endpoints, still at most 2 × OPT |
+| Triangle (0,1),(1,2),(2,0) | Needs two vertices | Returns a two-vertex set, covers all edges |
+| Path 0–1–2–3 | Needs two vertices | With edge order as in example, returns four vertices |
+| Star graph, one hub to many leaves | Pick hub, 1 vertex | Returns at most two vertices under standard traversal |
 
-Với đồ thị nhỏ, thuật toán vét cạn có thể đóng vai trò **oracle kiểm thử**: so chất lượng của lời giải gần đúng với OPT tính chính xác. Đây là cách phát hiện lỗi triển khai, nhưng ngay cả khi hàng nghìn đồ thị thử đều đạt hệ số 2, **chứng minh** mới bảo đảm cho mọi đồ thị thuộc miền đã nêu.
+On small graphs, brute force can serve as a **test oracle**: comparing approximate quality against exact OPT. This catches implementation bugs, yet even if thousands of test graphs stay within factor 2, **proof** is what guarantees all graphs in the stated domain.
 
-Với một thuật toán xác suất, có thể thử nhiều seed hoặc nhiều lần lấy mẫu, rồi ghi phân phối giá trị và tỷ lệ thất bại thực nghiệm. Cần phân biệt:
+For probabilistic algorithms, run multiple seeds or sampling rounds, then record value distributions and empirical failure rates. Distinguish:
 
-- **Tỷ lệ lỗi đo được** là thống kê từ số lần thử hữu hạn.
-- **Cận lỗi đã chứng minh** áp dụng theo mô hình và giả định của phân tích.
-- **Sai số hệ thống** do dữ liệu lệch mẫu, lỗi hiện thực hoặc PRNG có vấn đề có thể không được phản ánh trong cận lý thuyết.
+- **Measured failure rate** is a statistic from finitely many trials.
+- **Proven error bound** applies under the analysis's model and assumptions.
+- **Systematic errors** from biased data, implementation bugs, or flawed PRNGs may not appear in theoretical bounds.
 
-Nếu chạy 100 lần và không thấy lần sai, không thể kết luận xác suất sai bằng 0. Có thể đã thử quá ít hoặc gặp những đầu vào ít gây khó khăn. Nên dùng nhiều kích thước, các trường hợp biên và đầu vào đối kháng phù hợp.
+Running 100 times with zero failures does not prove failure probability equals 0. You may have tested too few times or used easy inputs. Test varied sizes, boundary cases, and suitable adversarial inputs.
 
-### 11.3. Quy trình đánh giá có thể tái lập
+### 11.3. Reproducible Evaluation Workflow
 
-1. **Khóa đặc tả:** xác định đầu vào, ràng buộc, thước đo chất lượng và tiêu chí chấp nhận.
-2. **Chọn chuẩn tham chiếu:** có thể là nghiệm chính xác cho dữ liệu nhỏ, nguồn dữ liệu tin cậy hoặc công thức toán.
-3. **Công bố cấu hình:** phiên bản mã, seed, kích thước mẫu, giới hạn thời gian, máy và thư viện.
-4. **Kiểm thử tính khả thi:** đầu ra có luôn thỏa điều kiện cứng hay không?
-5. **Đo chất lượng và chi phí:** sai số/tỷ lệ xấp xỉ, thời gian, bộ nhớ, độ biến động.
-6. **Kiểm tra miền áp dụng:** thử đầu vào biên, thay đổi phân phối, dữ liệu bất thường và quy mô tăng.
-7. **Ghi hạn chế:** điều gì đã được chứng minh, điều gì chỉ được quan sát và điều gì chưa biết.
+1. **Lock specification:** define inputs, constraints, quality metrics, and acceptance criteria.
+2. **Select reference baseline:** exact solution on small data, trusted data source, or mathematical formula.
+3. **Publish configuration:** code version, seed, sample size, time limits, machine, and libraries.
+4. **Test feasibility:** do outputs always satisfy hard conditions?
+5. **Measure quality and cost:** error/approximation ratio, runtime, memory, variance.
+6. **Check domain of validity:** test boundary inputs, distribution shifts, anomalous data, and growing scale.
+7. **Document limitations:** what is proven, what is only observed, and what remains unknown.
 
-Trong hệ thống thực tế, thời gian chạy còn chịu ảnh hưởng của scheduling, cache, bộ nhớ, đĩa và mạng. Một so sánh thời gian tốt cần cùng điều kiện đo, nhiều lần chạy, ghi nhận phân phối và tránh kết luận từ một con số riêng lẻ.
+In real systems, runtime is also affected by scheduling, caches, memory, disk, and network. Fair timing comparisons require matching measurement conditions, multiple runs, distribution reporting, and avoiding conclusions from a single run.
 
-## 12. Ví dụ kết nối với hệ điều hành, mạng và cơ sở dữ liệu
+## 12. Examples Connecting Operating Systems, Networks, and Databases
 
-### 12.1. Cơ sở dữ liệu: ước lượng để chọn cách thực thi, kết quả vẫn đúng
+### 12.1. Databases: Estimating to Choose Execution Plans While Keeping Results Exact
 
-Hệ quản trị cơ sở dữ liệu thường dùng **thống kê gần đúng về số hàng** để quyết định kế hoạch thực thi truy vấn, chẳng hạn có dùng chỉ mục hay không hoặc thứ tự kết nối bảng. Ước lượng số hàng sai có thể khiến truy vấn chậm, nhưng một **truy vấn được thực thi đúng** vẫn phải trả các hàng đáp ứng ngữ nghĩa SQL và trạng thái giao dịch thích hợp.
+Database management systems often use **approximate row-count statistics** to decide query execution plans, such as index usage or join order. Inaccurate row estimates can make a query slow, yet a **properly executed query** must still return rows matching SQL semantics and appropriate transaction state.
 
-Ở đây có hai lớp cam kết:
+Here there are two layers of guarantees:
 
-- **Bộ tối ưu truy vấn:** chọn kế hoạch dựa vào thống kê có thể không chính xác, có thể không chọn kế hoạch nhanh nhất.
-- **Bộ thực thi truy vấn:** cần trả kết quả theo đặc tả truy vấn, tính cả quy tắc NULL, giao dịch và mức cô lập tương ứng.
+- **Query optimizer:** picks plans using potentially imperfect statistics; may not pick the fastest plan.
+- **Query executor:** must return results per query specification, including NULL rules, transactions, and isolation level.
 
-Đây là ví dụ quan trọng: một hệ thống có thể dùng **ước lượng bên trong** để tăng tốc nhưng vẫn phải giữ **tính đúng của đầu ra**. Không nên suy diễn “bộ tối ưu dùng thống kê” thành “SQL trả kết quả xác suất”.
+This is a key lesson: a system can use **internal estimation** for speed while still upholding **output exactness**. Never infer from "the optimizer uses statistics" that "SQL returns probabilistic results."
 
-### 12.2. Mạng: phần trăm yêu cầu hoàn tất đúng hạn
+### 12.2. Networks: Percentage of Requests Finishing on Time
 
-Giả sử một dịch vụ đặt mục tiêu **99% yêu cầu phản hồi trong 200 ms** trên một cửa sổ và tập yêu cầu được định nghĩa rõ. Đây là **mục tiêu thống kê về độ trễ**, không có nghĩa từng yêu cầu đều hoàn tất trong 200 ms. Thời gian phản hồi phụ thuộc CPU, hàng đợi, I/O, mạng, cache và tải đồng thời; cần xác định cách đo, phân vị và cửa sổ quan sát.
+Suppose a service sets a goal of **99% of requests responding within 200 ms** over a defined window and request set. This is a **statistical latency target**, not a guarantee that every single request finishes in 200 ms. Response time depends on CPU, queues, I/O, network, caches, and concurrent load; define measurement method, percentile, and observation window.
 
-Khi yêu cầu thất bại, thử lại (retry) có thể làm tăng tải hoặc thực hiện lại tác vụ. Nếu nghiệp vụ không cho phép tạo giao dịch trùng, cần **idempotency key, điều kiện cập nhật hoặc ràng buộc giao dịch** phù hợp. Một cận thống kê về thời gian phản hồi không bảo đảm tính đúng của thao tác mượn sách hay chuyển tiền.
+When requests fail, retries can increase load or re-execute work. If business rules forbid duplicate transactions, appropriate **idempotency keys, conditional updates, or transaction constraints** are required. A statistical latency bound does not guarantee correctness of a book loan or money transfer.
 
-### 12.3. Dữ liệu lớn: bộ lọc gần đúng để tránh truy vấn tốn kém
+### 12.3. Large Data: Approximate Filters to Avoid Costly Queries
 
-Một hệ thống truy vấn khóa có thể đặt Bloom filter trong bộ nhớ:
+A key-lookup system can place a Bloom filter in memory:
 
 ~~~mermaid
 flowchart LR
-    A["Khóa cần tìm"] --> B{"Bloom filter"}
-    B -->|"Chắc chắn chưa có"| C["Bỏ qua truy vấn lưu trữ"]
-    B -->|"Có thể có"| D["Tra cứu kho dữ liệu thật"]
-    D --> E["Kết quả xác thực"]
+    A["Key to look up"] --> B{"Bloom filter"}
+    B -->|"Definitely absent"| C["Skip storage query"]
+    B -->|"Possibly present"| D["Query authoritative data store"]
+    D --> E["Authoritative result"]
 ~~~
 
-Nếu cấu hình đúng và không có thao tác phá giả định, kết quả “chắc chắn chưa có” không bỏ sót khóa đã đưa vào bộ lọc; kết quả “có thể có” được **xác minh bằng lưu trữ thật**. Bộ lọc dùng ít bộ nhớ hơn việc lưu đủ toàn bộ khóa và thường giảm số lần truy cập đĩa/mạng, nhưng có dương tính giả. Đây là cách kết hợp **cấu trúc dữ liệu xác suất** với bước xác thực chính xác.
+If configured properly with no assumption-breaking operations, "definitely absent" misses no inserted key; "possibly present" is **verified against authoritative storage**. The filter uses less memory than storing all full keys and often reduces disk/network reads, while having false positives. This combines a **probabilistic data structure** with an exact verification step.
 
-### 12.4. Tài chính và dự báo: hai loại kết quả cạnh nhau
+### 12.4. Finance and Forecasting: Two Result Types Side by Side
 
-Tổng tiền một hóa đơn phải tuân thủ quy tắc tính và làm tròn đã công bố; vì vậy nên dùng **số học phù hợp và kiểm thử tính chính xác**. Ngược lại, dự báo nhu cầu mua hàng trong tháng tới là **ước lượng về tương lai**, không thể bảo đảm đúng tuyệt đối bằng cách chỉ thay kiểu dữ liệu. Nó cần mô hình hóa bất định, đánh giá trên dữ liệu chưa sử dụng khi huấn luyện và hiệu chuẩn xác suất nếu đầu ra được diễn giải như xác suất.
+An invoice total must obey published calculation and rounding rules; therefore use **appropriate arithmetic and exactness tests**. Conversely, forecasting next month's purchase demand is an **estimate of the future**, which cannot be made strictly exact merely by changing data types. It requires uncertainty modeling, evaluation on held-out data, and probability calibration if outputs are interpreted as probabilities.
 
-Một mô hình nói “xác suất khách hàng mua là 80%” không tự động có nghĩa nó **đúng 80% lần**: để diễn giải như xác suất thực nghiệm cần nghiên cứu **calibration** và khả năng thay đổi phân phối dữ liệu. Số liệu thống kê về mô hình và bảo đảm thuật toán phải được ghi rõ cách đánh giá, tập dữ liệu và thời điểm.
+A model stating "80% chance customer buys" does not automatically mean it is **right 80% of the time**: interpreting it as empirical probability requires **calibration** studies and monitoring data-distribution drift. Model statistics and algorithmic guarantees must clearly record evaluation methods, datasets, and timestamps.
 
-## 13. Bài tập thực hành theo từng kiểu cam kết
+## 13. Practice Exercises by Guarantee Type
 
-### Bài 1. So sánh chính xác và gần đúng trên đồ thị
+### Exercise 1. Comparing Exact and Approximate on Graphs
 
-Dùng đồ thị có n từ 4 đến 12 và danh sách cạnh hợp lệ. Chạy hai hàm **minimum_vertex_cover** và **vertex_cover_two_approx** ở các phần trước.
+Use graphs with n from 4 to 12 and valid edge lists. Run `minimum_vertex_cover` and `vertex_cover_two_approx` from earlier sections.
 
-1. Kiểm tra mọi cạnh có ít nhất một đầu mút trong mỗi kết quả.
-2. Đếm số đỉnh của nghiệm tối ưu và nghiệm gần đúng; kiểm tra bất đẳng thức \(|C_{\mathrm{approx}}|\le2|C_{\mathrm{opt}}|\).
-3. Thay thứ tự cạnh và quan sát nghiệm gần đúng có đổi hay không.
-4. Tăng n và ghi nhận chi phí vét cạn, đồng thời giải thích vì sao kết quả này không phải thước đo duy nhất cho mọi thuật toán chính xác.
+1. Verify every edge has at least one endpoint in each result.
+2. Count vertices in the optimal and approximate solutions; check \(|C_{\mathrm{approx}}|\le2|C_{\mathrm{opt}}|\).
+3. Change edge order and observe whether the approximate solution changes.
+4. Increase n and record brute-force cost, while explaining why that result is not the sole yardstick for all exact algorithms.
 
-**Kết quả cần nhận ra:** nghiệm gần đúng không nhất thiết là nghiệm nhỏ nhất; nhưng một chứng minh cho mọi đầu vào hợp lệ mạnh hơn việc đạt tỷ lệ tốt trong các lần thử.
+**Key takeaway:** an approximate solution need not be smallest; yet a proof for all valid inputs is stronger than getting a good ratio on test trials.
 
-### Bài 2. Ước lượng π và kiểm tra sai số theo mẫu
+### Exercise 2. Estimating π and Checking Sample Error
 
-Chạy **estimate_pi** với N bằng 100, 1.000, 10.000 và 100.000; sử dụng nhiều seed khác nhau để quan sát biến động.
+Run `estimate_pi` with N = 100, 1,000, 10,000, and 100,000; use multiple seeds to observe variance.
 
-1. Tính sai số tuyệt đối so với một giá trị tham chiếu π đủ chính xác.
-2. Ghi độ phân tán các ước lượng khi N tăng.
-3. Chọn ε và δ, dùng cận Hoeffding để tính cỡ mẫu đủ theo công thức ở mục 7.
-4. Giải thích vì sao ngay cả N rất lớn vẫn **không bảo đảm đúng trong mọi lần chạy** và vì sao kết quả thử nghiệm không thay thế chứng minh xác suất.
+1. Compute absolute error against an adequately accurate reference value of π.
+2. Record spread of estimates as N increases.
+3. Choose ε and δ, and use the Hoeffding bound to compute a sufficient sample size from Section 7's formula.
+4. Explain why even huge N **does not guarantee correctness on every run** and why test runs do not replace probabilistic proofs.
 
-**Kết quả cần nhận ra:** tăng N thường giảm biến động, nhưng rủi ro và sai số phải được viết bằng đại lượng, giả định và phép đo cụ thể.
+**Key takeaway:** increasing N usually reduces variance, yet risks and errors must be stated using specific quantities, assumptions, and measurements.
 
-### Bài 3. Viết đặc tả cho thuật toán tìm đường
+### Exercise 3. Writing a Specification for a Pathfinding Algorithm
 
-Cho đồ thị đường đi có trọng số không âm và hai đỉnh s, t. Viết:
+Given a road graph with non-negative weights and two vertices s, t. Write:
 
-- Miền đầu vào và quy tắc khi không có đường.
-- Điều kiện khiến đầu ra được xem là một đường **khả thi**.
-- Điều kiện khiến đường ấy **ngắn nhất**.
-- Thuật toán chính xác phù hợp và cách kiểm thử.
-- Một bối cảnh ứng dụng chấp nhận ước lượng thời gian đi lại, giải thích **sai số dự báo** khác với **tính đúng của thuật toán tìm đường** thế nào.
+- Input domain and rule when no path exists.
+- Conditions making an output a **feasible** path.
+- Conditions making that path **shortest**.
+- An appropriate exact algorithm and how to test it.
+- An application context accepting travel-time estimates, explaining how **forecast error** differs from **pathfinding algorithm correctness**.
 
-**Gợi ý:** có thể biết chính xác tuyến đường tối ưu theo **trọng số đầu vào**, nhưng nếu trọng số là thời gian di chuyển dự báo và thực tế thay đổi, thời gian thực tế vẫn khác dự báo. Không nên đổ lỗi cho thuật toán tìm đường khi mô hình đầu vào đã không phản ánh thế giới thực.
+**Hint:** one can find the exact optimal route for the **input weights**, yet if weights are forecasted travel times and reality shifts, actual travel time still differs from the forecast. Do not blame the pathfinding algorithm when the input model failed to mirror the real world.
 
-### Bài 4. Lựa chọn cấu trúc dữ liệu có xác suất
+### Exercise 4. Choosing a Probabilistic Data Structure
 
-Một hệ thống lưu 10 triệu mã, nhiều lần kiểm tra một mã có tồn tại không; kiểm tra lưu trữ thật rất tốn I/O. Đề xuất cách dùng Bloom filter.
+A system stores 10 million IDs and frequently checks whether an ID exists; querying real storage is I/O-expensive. Propose using a Bloom filter.
 
-1. Chỉ rõ câu trả lời nào mang tính chắc chắn và câu nào cần xác minh.
-2. Nêu vì sao số bit và số hàm băm ảnh hưởng tỷ lệ dương tính giả.
-3. Mô tả trường hợp không nên dùng câu trả lời “có thể có” làm quyết định cuối cùng.
-4. Nêu giả định nào bị phá nếu xóa bit tùy tiện.
+1. Identify which answer is certain and which needs verification.
+2. Explain why bit count and hash-function count affect false-positive rate.
+3. Describe a scenario where "possibly present" must not be used as the final decision.
+4. State which assumption breaks if bits are cleared arbitrarily.
 
-**Kết quả cần nhận ra:** bộ lọc xác suất có thể giúp hệ thống nhanh hơn, miễn ranh giới giữa **gợi ý** và **kết quả xác minh** được giữ rõ.
+**Key takeaway:** probabilistic filters can speed up systems, provided the boundary between **hint** and **verified result** stays clear.
 
-### Bài 5. Phân biệt ba câu có vẻ giống nhau
+### Exercise 5. Distinguishing Three Similar-Sounding Statements
 
-Giải thích ý nghĩa và sự khác biệt của:
+Explain the meaning and differences among:
 
-1. “Thuật toán luôn tìm được nghiệm có chi phí không quá 1,5 lần tối ưu.”
-2. “Thuật toán trả giá trị có sai số tối đa 0,1 với xác suất ít nhất 95%.”
-3. “Trên 100 dữ liệu thử, sai số trung bình của thuật toán là 0,1.”
+1. "The algorithm always finds a solution with cost at most 1.5 times optimal."
+2. "The algorithm returns a value with error at most 0.1 with probability at least 95%."
+3. "On 100 test datasets, the algorithm's average error is 0.1."
 
-**Đáp án định hướng:** (1) là cận xấp xỉ phổ quát nếu giả định và chứng minh đúng; (2) là bảo đảm xác suất theo mô hình xác định; (3) là thống kê thực nghiệm trên bộ thử, không tự bảo đảm cho đầu vào mới hay từng lần chạy.
+**Guided answer:** (1) is a universal approximation bound if assumptions and proof hold; (2) is a probabilistic guarantee under a specified model; (3) is an empirical statistic on a test suite, offering no automatic guarantee for new inputs or individual runs.
 
-## 14. Những nhầm lẫn cần tránh
+## 14. Misconceptions to Avoid
 
-| Nhầm lẫn | Điều nên nhớ |
+| Misconception | What to remember |
 | --- | --- |
-| “Gần đúng nghĩa là được phép vi phạm mọi ràng buộc.” | Nhiều thuật toán xấp xỉ bắt buộc trả nghiệm khả thi; chỉ mục tiêu được phép lệch. |
-| “Ngẫu nhiên nghĩa là kết quả luôn không chính xác.” | Las Vegas có thể luôn trả đáp án đúng; ngẫu nhiên ảnh hưởng chi phí. |
-| “Một ước lượng không chệch sẽ gần giá trị thật ở mọi lần chạy.” | Kỳ vọng đúng không tạo ra cận sai số cho từng lần; cần phân tích phương sai/xác suất. |
-| “95% tin cậy nghĩa là 95 trong đúng 100 lần sẽ đạt.” | Đó là bảo đảm xác suất của quá trình ngẫu nhiên theo giả định, không phải số lượng đúng bắt buộc trong 100 lần. |
-| “Thử nhiều seed và không thấy lỗi là chứng minh xác suất lỗi bằng 0.” | Các lần thử hữu hạn không thay được chứng minh và không bao phủ mọi trường hợp. |
-| “Cứ chạy lại với cùng seed là rủi ro giảm.” | Cùng seed thường tạo cùng chuỗi ngẫu nhiên; các lượt lặp không độc lập. |
-| “Thuật toán tìm lời giải nhanh hơn chắc chắn cho chất lượng kém hơn.” | Có thuật toán chính xác hiệu quả; cần xét cấu trúc và đặc tả từng bài toán. |
-| “Số gần đúng đồng nghĩa với kết quả xác suất.” | Chia đôi căn bậc hai là xấp xỉ xác định có cận sai số, không cần ngẫu nhiên. |
-| “Dữ liệu có xác suất thì đầu ra mô hình là xác suất đã được hiệu chuẩn.” | Cần đánh giá mô hình, chất lượng dữ liệu và calibration trước khi diễn giải. |
-| “Dùng phép tính float cho bài toán chính xác vẫn luôn đúng.” | Tràn số, làm tròn và mất chính xác có thể phá giả định của chứng minh toán học. |
+| "Approximate means allowed to violate any constraint." | Many approximation algorithms must return feasible solutions; only the objective may deviate. |
+| "Randomized means the output is always inaccurate." | Las Vegas algorithms can always return exact answers; randomness affects cost. |
+| "An unbiased estimator stays near the true value on every run." | Right expectation gives no per-run error bound; analyze variance/probability. |
+| "95% confidence means exactly 95 of 100 runs will pass." | It is a probabilistic guarantee of the random process under assumptions, not a fixed pass count in 100 runs. |
+| "Trying many seeds with zero errors proves error probability is 0." | Finite trials cannot replace proof and do not cover every case. |
+| "Just rerunning with the same seed reduces risk." | Same seed typically generates the same random sequence; runs are not independent. |
+| "A faster algorithm always yields worse quality." | Efficient exact algorithms exist; examine each problem's structure and specification. |
+| "Approximate numbers are synonymous with probabilistic results." | Bisection for square roots is deterministic approximation with error bounds, needing no randomness. |
+| "If data is probabilistic, model outputs are calibrated probabilities." | Evaluate models, data quality, and calibration before interpreting. |
+| "Using float arithmetic for exact problems always stays exact." | Overflow, rounding, and precision loss can break mathematical proof assumptions. |
 
-## 15. Tóm lược theo ba câu hỏi quyết định
+## 15. Summary via Three Decision Questions
 
-**Thứ nhất, thế nào là đúng?** Định nghĩa miền đầu vào, tập nghiệm khả thi, điều kiện cứng và tiêu chí tối ưu. Lời giải chính xác đạt yêu cầu theo **mọi đầu vào hợp lệ** trong những giả định đã công bố.
+**First, what counts as correct?** Define input domain, feasible set, hard conditions, and optimality criteria. Exact solutions meet requirements for **all valid inputs** under published assumptions.
 
-**Thứ hai, được phép lệch bao nhiêu?** Lời giải gần đúng cần một thước đo như sai số tuyệt đối, sai số tương đối hoặc tỷ lệ xấp xỉ. Nếu có thể, nên chứng minh cận chất lượng; heuristic không có bảo đảm phải được đánh giá bằng dữ liệu và nêu giới hạn rõ ràng.
+**Second, how much deviation is permitted?** Approximate solutions need a metric such as absolute error, relative error, or approximation ratio. Whenever possible, prove quality bounds; heuristics without bounds must be evaluated empirically with clear limits stated.
 
-**Thứ ba, rủi ro sai do ngẫu nhiên là bao nhiêu?** Kết quả có tính xác suất cần mô hình ngẫu nhiên, ngưỡng ε, xác suất thất bại δ, điều kiện độc lập và miền áp dụng. Luôn phân biệt cận xác suất đã chứng minh với tỷ lệ quan sát trên bộ thử.
+**Third, what is the risk of random error?** Probabilistic results require a randomness model, threshold ε, failure probability δ, independence conditions, and domain of applicability. Always separate proven probability bounds from rates observed on a test set.
 
-Khi ba câu hỏi này được trả lời rõ, người xây phần mềm có thể chọn thuật toán, cấu trúc dữ liệu và kiến trúc hệ thống theo yêu cầu thực tế: tìm kết quả chính xác khi cần, dùng gần đúng khi có đánh đổi hợp lý, và dùng ước lượng xác suất khi bất định là một phần không thể loại bỏ của bài toán.
+When these three questions are answered clearly, software builders can choose algorithms, data structures, and system architectures to fit real needs: seek exact results when required, use approximation when trade-offs make sense, and use probabilistic estimation when uncertainty is an irreducible part of the problem.

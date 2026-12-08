@@ -1,31 +1,31 @@
-# Vấn đề khi trộn giao diện, quy tắc nghiệp vụ và truy cập dữ liệu
+# Problems When Mixing UI, Business Rules, and Data Access
 
-Trong kiến trúc phân tầng, một nguyên tắc quan trọng là đặt mỗi loại trách nhiệm vào nơi phù hợp. Giao diện tiếp nhận và trình bày thông tin; phần nghiệp vụ quyết định hệ thống được phép làm gì; phần truy cập dữ liệu đọc và ghi trạng thái bền vững. Khi cả ba trách nhiệm nằm trong cùng một hàm hoặc một lớp, chương trình có thể chạy tốt lúc đầu nhưng trở nên khó thay đổi, kiểm thử và mở rộng.
+In layered architecture, an important principle is placing each type of responsibility in the appropriate place. Presentation receives and displays information; business logic decides what the system is allowed to do; data access reads and writes persistent state. When all three responsibilities sit in the same function or class, the program may work well initially, but it becomes difficult to change, test, and extend.
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, tập trung vào cách tổ chức phần mềm theo kiến trúc phân tầng. Ta sẽ dùng một API đặt hàng trong Java/Spring để nhận diện vấn đề và xem cách tách trách nhiệm ở mức vừa đủ.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, focusing on how to organize software using layered architecture. We will use an ordering API in Java/Spring to identify the problems and see how to separate responsibilities to a balanced degree.
 
-## Ba loại trách nhiệm cần phân biệt
+## Three Types of Responsibilities to Distinguish
 
-| Trách nhiệm | Công việc chính | Ví dụ trong ứng dụng đặt hàng |
+| Responsibility | Main Job | Example in an Ordering Application |
 |---|---|---|
-| Giao diện (presentation) | Nhận yêu cầu, chuyển đổi dữ liệu đầu vào, gọi ca sử dụng và tạo phản hồi phù hợp với HTTP hoặc giao diện người dùng | Đọc JSON thành `CreateOrderRequest`, trả mã HTTP và `OrderResponse` |
-| Nghiệp vụ (business/domain) | Thực thi chính sách và bảo vệ các quy tắc, bất biến của bài toán | Tính mức giảm giá, kiểm tra đơn hàng có thể được xác nhận hay không |
-| Truy cập dữ liệu (data access) | Truy vấn, lưu trữ và chuyển đổi dữ liệu giữa mô hình ứng dụng với cơ sở dữ liệu | Tìm khách hàng, lưu đơn hàng bằng JPA hoặc JDBC |
+| Presentation | Receives requests, transforms input data, invokes the use case, and builds responses appropriate for HTTP or the UI | Reads JSON into `CreateOrderRequest`, returns HTTP status and `OrderResponse` |
+| Business/Domain | Enforces policies and protects domain rules and invariants | Calculates discounts, checks whether an order can be confirmed |
+| Data Access | Queries, persists, and transforms data between the application model and the database | Looks up customers, saves orders using JPA or JDBC |
 
-Trong ứng dụng lớn hơn, thường có thêm trách nhiệm điều phối ứng dụng (application orchestration). Thành phần này thực hiện một ca sử dụng bằng cách gọi các đối tượng nghiệp vụ và cổng truy cập dữ liệu theo đúng trình tự, đồng thời thường xác định ranh giới giao dịch. Nó không nên trở thành nơi chứa mọi quy tắc nghiệp vụ. Cách chia thành bao nhiêu lớp hoặc package tùy quy mô và nhu cầu; không có một con số tầng bắt buộc cho mọi hệ thống.
+In larger applications, there is often an additional responsibility: application orchestration. This component executes a use case by calling business objects and data access ports in the proper sequence, and typically defines transaction boundaries. It should not become a dumping ground for all business rules. How many classes or packages to split into depends on scale and need; there is no mandatory number of layers for every system.
 
-### Phân biệt kiểm tra đầu vào và quy tắc nghiệp vụ
+### Distinguishing Input Validation from Business Rules
 
-Hai loại kiểm tra thường bị đặt lẫn vào nhau:
+Two kinds of validation are frequently mixed together:
 
-- **Kiểm tra hình dạng yêu cầu** thuộc biên giao diện: trường `customerId` có được gửi không, `quantity` có phải số dương theo định dạng API chấp nhận không, chuỗi có vượt giới hạn độ dài không. Trong Spring, các kiểm tra này có thể dùng Bean Validation như `@NotNull`, `@NotBlank` hoặc `@Positive`.
-- **Quy tắc của bài toán** thuộc nghiệp vụ: khách hàng có đủ điều kiện hưởng ưu đãi không, đơn hàng ở trạng thái hiện tại có được hủy không, số lượng yêu cầu có thể được đáp ứng theo chính sách tồn kho không. Những quy tắc này phải được bảo vệ ở phía máy chủ và không phụ thuộc vào việc yêu cầu đến từ REST API, giao diện web hay một tác vụ nền.
+- **Request shape validation** belongs at the presentation boundary: was the `customerId` field provided, is `quantity` a positive number in the format accepted by the API, does a string exceed length limits? In Spring, these checks can use Bean Validation such as `@NotNull`, `@NotBlank`, or `@Positive`.
+- **Problem-domain rules** belong to business logic: is the customer eligible for a promotion, can an order in its current state be canceled, can the requested quantity be fulfilled under inventory policy? These rules must be enforced on the server side and must not depend on whether the request came from a REST API, a web UI, or a background job.
 
-`@Valid` giúp kiểm tra cấu trúc dữ liệu ở biên nhận yêu cầu; nó không thay thế các bất biến cần được bảo vệ trong mô hình nghiệp vụ.
+`@Valid` helps verify data structure at the request boundary; it does not replace invariants that must be protected in the business model.
 
-## Khi tất cả được đặt trong controller
+## When Everything Is Placed in the Controller
 
-Ví dụ rút gọn dưới đây cho thấy một controller vừa xử lý HTTP, vừa quyết định giảm giá, vừa ghi cơ sở dữ liệu:
+The simplified example below shows a controller that handles HTTP, decides discounts, and writes to the database all at once:
 
 ```java
 @RestController
@@ -39,7 +39,7 @@ class OrderController {
     @PostMapping("/orders")
     String create(@RequestBody OrderRequest request) {
         if (request.items().isEmpty()) {
-            throw new IllegalArgumentException("Đơn hàng phải có sản phẩm");
+            throw new IllegalArgumentException("Order must contain items");
         }
 
         BigDecimal total = calculateSubtotal(request.items());
@@ -51,34 +51,34 @@ class OrderController {
             "insert into orders(customer_id, total) values (?, ?)",
             request.customerId(), total
         );
-        return "Đã tạo đơn hàng";
+        return "Order created";
     }
 }
 ```
 
-Đây là ví dụ minh họa, không phải cấu trúc nên dùng cho ứng dụng thực tế. Hàm `create` đang đảm nhiệm nhiều việc: hiểu giao thức HTTP, kiểm tra dữ liệu, áp dụng chính sách khách hàng VIP, tính tiền, ghi SQL và quyết định nội dung phản hồi. Những trách nhiệm này thay đổi vì các lý do khác nhau nhưng lại bị buộc chặt vào một chỗ.
+This is an illustrative example, not a structure to use in a real application. The `create` method takes on too many jobs: understanding the HTTP protocol, validating data, applying VIP customer policy, calculating totals, executing SQL, and deciding response content. These responsibilities change for different reasons yet are tightly coupled in one place.
 
-## Hệ quả của việc trộn trách nhiệm
+## Consequences of Mixing Responsibilities
 
-**Một thay đổi nhỏ có thể kéo theo nhiều thay đổi không liên quan.** Nếu API chuyển từ JSON sang một giao diện khác, phần tính giá vẫn phải được giữ nguyên nhưng đang nằm trong controller. Nếu cấu trúc bảng thay đổi, mã xử lý yêu cầu cũng phải sửa vì nó biết trực tiếp câu SQL.
+**A small change can trigger unrelated changes.** If the API switches from JSON to another interface, the pricing logic still needs to remain intact, yet it lives inside the controller. If the table structure changes, the request-handling code also has to be modified because it knows the SQL directly.
 
-**Quy tắc dễ bị lặp và không nhất quán.** Sau này hệ thống có thêm luồng tạo đơn từ tác vụ nhập dữ liệu hoặc từ một dịch vụ khác. Nếu quy tắc VIP chỉ nằm trong controller REST, luồng mới có thể quên áp dụng giảm giá hoặc tự viết một phiên bản khác. Kết quả là cùng một nghiệp vụ nhưng cho ra kết quả khác nhau tùy điểm gọi.
+**Rules easily become duplicated and inconsistent.** Later, the system adds an order-creation flow from a data import job or from another service. If the VIP rule only lives in the REST controller, the new flow might forget to apply the discount or reimplement a different version of it. As a result, the same business rule produces different outcomes depending on the entry point.
 
-**Kiểm thử trở nên nặng nề.** Muốn kiểm tra công thức giảm giá có thể phải dựng controller, cấu hình Spring và cơ sở dữ liệu. Một lỗi tính toán đơn giản cũng khó được cô lập khỏi lỗi kết nối hoặc ánh xạ SQL.
+**Testing becomes heavy.** Testing the discount formula may require spinning up the controller, Spring configuration, and a database. Even a simple calculation bug is hard to isolate from connection or SQL mapping errors.
 
-**Chi tiết kỹ thuật xâm nhập vào mô hình bài toán.** Khi đối tượng nghiệp vụ phụ thuộc trực tiếp vào `HttpServletRequest`, `JdbcTemplate` hoặc kiểu entity của một thư viện ORM, việc tái sử dụng và kiểm thử nó ngoài môi trường web hoặc cơ sở dữ liệu sẽ khó hơn.
+**Technical details leak into the problem model.** When business objects depend directly on `HttpServletRequest`, `JdbcTemplate`, or an ORM library's entity types, reusing and testing them outside a web or database environment becomes much harder.
 
-**Luồng xử lý khó quan sát.** Việc kiểm tra giao dịch, xử lý lỗi, phân quyền và ghi log có thể bị rải rác trong những hàm vừa làm nghiệp vụ vừa truy cập dữ liệu. Khi xảy ra lỗi, người đọc khó xác định trách nhiệm nào cần được sửa.
+**Control flow is hard to observe.** Transaction management, error handling, authorization, and logging can end up scattered across functions that both execute business logic and access data. When a bug occurs, readers struggle to identify which responsibility needs fixing.
 
-## Tách trách nhiệm trong một luồng Spring
+## Separating Responsibilities in a Spring Flow
 
-Có thể tổ chức lại luồng tạo đơn như sau:
+The order creation flow can be reorganized as follows:
 
 ```mermaid
 flowchart LR
     A[HTTP request] --> B[OrderController]
     B --> C[CreateOrderService]
-    C --> D[Quy tắc nghiệp vụ]
+    C --> D[Business rules]
     C --> E[OrderRepository]
     E --> F[JpaOrderRepository]
     F --> G[(Database)]
@@ -89,9 +89,9 @@ flowchart LR
     B --> H[HTTP response]
 ```
 
-Controller chuyển dữ liệu của giao thức thành lệnh ứng dụng và chuyển kết quả thành phản hồi. Application service điều phối ca sử dụng. Mô hình nghiệp vụ thực hiện các quyết định thuộc bài toán. Repository cung cấp thao tác lưu và truy vấn; phần triển khai JPA hoặc JDBC chịu trách nhiệm chi tiết kỹ thuật của cơ sở dữ liệu.
+The controller converts protocol data into an application command and converts the result into a response. The application service orchestrates the use case. The business model makes domain decisions. The repository provides save and query operations; the JPA or JDBC implementation handles the database's technical details.
 
-Ví dụ về controller sau khi tách:
+Example of the controller after separation:
 
 ```java
 @RestController
@@ -116,9 +116,9 @@ class OrderController {
 }
 ```
 
-Controller không cần biết câu SQL hoặc cách tính ưu đãi. Nó chỉ chuyển đổi giữa hợp đồng HTTP và lệnh/kết quả của ứng dụng.
+The controller does not need to know SQL queries or how discounts are calculated. It only translates between the HTTP contract and application commands/results.
 
-Phần điều phối có thể đặt ranh giới giao dịch và phối hợp các thành phần:
+The orchestration layer can define transaction boundaries and coordinate components:
 
 ```java
 @Service
@@ -155,27 +155,27 @@ class CreateOrderService {
 }
 ```
 
-Trong ví dụ, `Order.create` và `PricingPolicy` đại diện cho phần nghiệp vụ; chúng quyết định đơn hàng hợp lệ và giá phải trả. `CreateOrderService` điều phối việc lấy khách hàng, tạo đơn và lưu đơn. `@Transactional` minh họa ranh giới giao dịch thường được đặt ở ca sử dụng khi nhiều thao tác dữ liệu cần thành công hoặc thất bại cùng nhau. Cách đặt giao dịch cụ thể còn tùy mô hình ứng dụng.
+In this example, `Order.create` and `PricingPolicy` represent the business logic; they decide whether the order is valid and what price is due. `CreateOrderService` coordinates fetching the customer, creating the order, and saving it. `@Transactional` illustrates a transaction boundary commonly placed on a use case when multiple data operations must succeed or fail together. Exact transaction placement still depends on the application model.
 
-`OrderRepository` có thể là một giao diện mà application service sử dụng. Một adapter như `JpaOrderRepository` triển khai giao diện đó bằng Spring Data JPA; adapter khác có thể dùng JDBC. Nhờ vậy, phần nghiệp vụ không phải gọi trực tiếp `JdbcTemplate` hoặc phụ thuộc vào chi tiết của bảng dữ liệu. Vị trí package của giao diện repository tùy cách tổ chức dự án, nhưng hướng phụ thuộc nên giúp quy tắc bài toán không bị chi phối bởi framework hay cơ sở dữ liệu.
+`OrderRepository` can be an interface used by the application service. An adapter like `JpaOrderRepository` implements that interface using Spring Data JPA; another adapter could use JDBC. Thus, business logic does not have to call `JdbcTemplate` directly or depend on table details. The package location of the repository interface depends on how the project is organized, but dependency direction should prevent domain rules from being dictated by the framework or database.
 
-## Kiểm thử theo đúng trách nhiệm
+## Testing According to Responsibility
 
-Việc tách trách nhiệm tạo ra những điểm kiểm thử rõ ràng:
+Separating responsibilities creates clear testing points:
 
-| Phần cần kiểm tra | Loại kiểm thử phù hợp | Điều cần xác nhận |
+| Part to Test | Appropriate Test Type | What to Verify |
 |---|---|---|
-| Controller | Kiểm thử web hoặc `@WebMvcTest` | JSON được ánh xạ đúng, validation trả lỗi phù hợp, phản hồi có cấu trúc và mã HTTP đúng |
-| Quy tắc nghiệp vụ | Unit test thuần Java | Chính sách giảm giá, điều kiện chuyển trạng thái và các bất biến hoạt động đúng ở nhiều trường hợp biên |
-| Application service | Unit test với repository giả hoặc test tích hợp theo ca sử dụng | Các bước được điều phối đúng, dữ liệu được lưu khi hợp lệ và giao dịch bao phủ đúng thao tác |
-| Repository triển khai | Integration test với cơ sở dữ liệu kiểm thử | Truy vấn, ánh xạ entity và thao tác lưu thực sự hoạt động |
+| Controller | Web test or `@WebMvcTest` | JSON is mapped properly, validation returns appropriate errors, response has the right structure and HTTP status code |
+| Business rules | Pure Java unit test | Discount policies, state transition conditions, and invariants work properly across edge cases |
+| Application service | Unit test with fake repository or use-case integration test | Steps are orchestrated properly, data is saved when valid, and transactions cover the right operations |
+| Repository implementation | Integration test with a test database | Queries, entity mapping, and save operations actually work |
 
-Không cần dựng cơ sở dữ liệu thật cho mọi bài kiểm thử. Chẳng hạn, công thức giảm giá nên được kiểm tra trực tiếp trên lớp chính sách; kiểm thử repository mới cần xác nhận hành vi với cơ sở dữ liệu. Ngược lại, chỉ dùng mock không thể chứng minh câu truy vấn JPA hoặc ánh xạ cột đang đúng.
+You do not need to spin up a real database for every test. For example, discount formulas should be tested directly on the policy class; repository tests are what need to verify database behavior. Conversely, using only mocks cannot prove that a JPA query or column mapping is correct.
 
-## Tách đến mức nào là hợp lý?
+## How Much Separation Is Reasonable?
 
-Tách trách nhiệm giúp thay đổi tập trung, giảm lặp quy tắc và làm cho kiểm thử sát với mục đích hơn. Tuy nhiên, mỗi lớp, interface hoặc adapter cũng tạo thêm mã và đường đi cần hiểu. Với một ứng dụng CRUD rất nhỏ, một service đơn giản có thể là đủ; không cần tạo nhiều tầng rỗng chỉ để tuân theo một sơ đồ.
+Separating responsibilities keeps changes localized, reduces rule duplication, and aligns tests with their purpose. However, each class, interface, or adapter also adds code and indirection to understand. For a very small CRUD application, a simple service may be enough; there is no need to create empty layers just to match a diagram.
 
-Hãy tách khi có ranh giới trách nhiệm có ý nghĩa: quy tắc có thể được dùng từ nhiều luồng, chi tiết lưu trữ có khả năng thay đổi, hoặc một phần cần được kiểm thử độc lập. Giữ quy tắc nghiệp vụ ở nơi có thể bảo vệ nó cho mọi điểm gọi; để giao diện xử lý giao thức; để lớp dữ liệu xử lý lưu trữ. Có thể nhóm các thành phần theo tính năng như `orders` thay vì tạo một package khổng lồ cho từng loại lớp trên toàn hệ thống.
+Separate when there is a meaningful responsibility boundary: a rule may be used across multiple flows, storage details are likely to change, or a part needs independent testing. Keep business rules where they can be enforced for all callers; let presentation handle protocols; let the data layer handle persistence. Components can be grouped by feature such as `orders` instead of creating one giant package per class type across the entire system.
 
-Cuối cùng, phân tầng là cách tổ chức **logic và trách nhiệm**. Một ứng dụng Spring Boot hoàn toàn có thể chạy controller, application service, domain và repository adapter trong cùng một tiến trình. Việc tách thành nhiều máy chủ hoặc dịch vụ triển khai là một quyết định kiến trúc khác, không tự động phát sinh từ việc tách các trách nhiệm này.
+Finally, layering is a way of organizing **logic and responsibilities**. A Spring Boot application can perfectly well run controller, application service, domain, and repository adapter inside the same process. Splitting into multiple servers or deployable services is a different architectural decision and does not automatically arise from separating these responsibilities.

@@ -1,22 +1,22 @@
-# Ràng buộc kiểu
+# Type Constraints
 
-Trong một ngôn ngữ chuyên biệt theo miền (Domain-Specific Language — DSL), một biểu thức có thể đúng cú pháp nhưng vẫn không hợp lệ vì các giá trị và thao tác của nó không tương thích về kiểu. Ví dụ, cộng một ngày với một địa chỉ, truyền chuỗi vào hàm yêu cầu số tiền hoặc gán trạng thái thanh toán vào thuộc tính ngày giờ đều là những trường hợp có thể phân tích được về mặt cú pháp nhưng không có ý nghĩa theo hệ kiểu của DSL.
+In a Domain-Specific Language (DSL), an expression can be syntactically valid yet still invalid because its values and operations are type-incompatible. For example, adding a date to an address, passing a string to a function expecting a monetary amount, or assigning a payment status to a datetime attribute are all cases that can be parsed syntactically but make no sense under the DSL's type system.
 
-**Ràng buộc kiểu (type constraints)** là những điều kiện mà các kiểu của biểu thức, biến, tham số, thuộc tính và kết quả phải thỏa mãn để chương trình có ý nghĩa. Trong giai đoạn kiểm tra ngữ nghĩa, compiler hoặc interpreter thu thập các ràng buộc này, xác định xem chúng có thể đồng thời đúng hay không, rồi báo lỗi nếu có mâu thuẫn.
+**Type constraints** are conditions that the types of expressions, variables, parameters, attributes, and results must satisfy for a program to be meaningful. During semantic analysis, the compiler or interpreter collects these constraints, determines whether they can all hold simultaneously, and reports errors if conflicts arise.
 
-Ràng buộc kiểu giúp DSL ngăn những phép toán vô nghĩa, giữ tính nhất quán của mô hình miền và phát hiện lỗi sớm. Chúng cũng là nền tảng cho suy luận kiểu, kiểm tra lời gọi hàm, generic, overload và xác thực dữ liệu ở ranh giới runtime.
+Type constraints help a DSL prevent nonsensical operations, maintain domain model consistency, and catch errors early. They also form the foundation for type inference, function call checking, generics, overloading, and data validation at runtime boundaries.
 
-## 1. Ràng buộc kiểu là gì?
+## 1. What is a type constraint?
 
-Kiểu của một biểu thức mô tả loại giá trị mà biểu thức có thể tạo ra, cùng những thao tác được phép trên giá trị đó. Ràng buộc kiểu là điều kiện quan hệ giữa một hoặc nhiều kiểu.
+The type of an expression describes the kind of value the expression can produce along with the operations permitted on that value. A type constraint is a relational condition between one or more types.
 
-Ví dụ, với phép cộng:
+For example, with addition:
 
 ```text
 order.quantity + extraQuantity
 ```
 
-nếu DSL định nghĩa phép cộng số nguyên, hai toán hạng cần có kiểu tương thích với `Integer`, và kết quả có kiểu `Integer`. Có thể biểu diễn ràng buộc khái quát:
+if the DSL defines integer addition, both operands must have types compatible with `Integer`, and the result has type `Integer`. The constraint can be represented conceptually as:
 
 ```text
 type(order.quantity) = Integer
@@ -24,52 +24,52 @@ type(extraQuantity) = Integer
 type(result) = Integer
 ```
 
-Trong thực tế, DSL có thể cho phép nhiều tổ hợp hơn, chẳng hạn `Integer + Decimal -> Decimal`. Khi đó ràng buộc không yêu cầu hai kiểu bằng nhau tuyệt đối mà yêu cầu chúng thuộc một tập tổ hợp được phép.
+In practice, a DSL may allow more combinations, such as `Integer + Decimal -> Decimal`. In that case, the constraint does not require the two types to be strictly equal, but rather requires them to belong to an allowed set of combinations.
 
-### 1.1. Ràng buộc khác với khai báo kiểu
+### 1.1. Constraints vs. type declarations
 
-Khai báo kiểu nói một thành phần có kiểu nào:
+A type declaration states what type a component has:
 
 ```text
 quantity: Integer
 ```
 
-Ràng buộc kiểu nói những quan hệ nào phải đúng khi thành phần được sử dụng:
+A type constraint states which relationships must hold when that component is used:
 
 ```text
-quantity + 1       // hợp lệ nếu phép cộng Integer được hỗ trợ
-quantity + "one"   // không hợp lệ nếu không có phép cộng Integer với String
+quantity + 1       // valid if Integer addition is supported
+quantity + "one"   // invalid if there is no addition between Integer and String
 ```
 
-Khai báo cung cấp thông tin đầu vào cho bộ kiểm tra; ràng buộc xác định thông tin đó phải tương thích với các thao tác trong chương trình như thế nào.
+Declarations provide inputs to the checker; constraints specify how that information must remain compatible across program operations.
 
-### 1.2. Ràng buộc kiểu thuộc kiểm tra ngữ nghĩa
+### 1.2. Type constraints belong to semantic analysis
 
-Parser xác nhận cấu trúc token có tuân theo grammar. Type checker sử dụng AST cùng thông tin symbol và scope để xác định kiểu của từng biểu thức, sau đó kiểm tra các ràng buộc. Vì vậy, lỗi kiểu thường được phân loại là lỗi ngữ nghĩa tĩnh.
+The parser verifies that token structures conform to the grammar. The type checker uses the AST alongside symbol and scope information to determine the type of each expression, then checks constraints. Consequently, type errors are generally classified as static semantic errors.
 
-Ví dụ:
+Example:
 
 ```text
 when order.total > "high"
 ```
 
-Biểu thức có thể đúng cú pháp. Nhưng nếu `order.total` có kiểu `Money` và literal bên phải có kiểu `String`, type checker phải từ chối phép so sánh trừ khi DSL định nghĩa một phép chuyển đổi hợp lệ.
+The expression may be syntactically valid. However, if `order.total` has type `Money` and the right-hand literal has type `String`, the type checker must reject the comparison unless the DSL defines a valid conversion.
 
-## 2. Những nơi thường phát sinh ràng buộc kiểu
+## 2. Where type constraints commonly arise
 
-Ràng buộc xuất hiện ở hầu hết cấu trúc có sử dụng giá trị:
+Constraints appear in almost every construct that uses values:
 
-- **Gán:** kiểu của giá trị bên phải phải tương thích với kiểu của biến hoặc thuộc tính bên trái.
-- **Toán tử:** kiểu của toán hạng phải được toán tử hỗ trợ.
-- **Lời gọi hàm:** kiểu và số lượng đối số phải phù hợp với chữ ký hàm.
-- **Giá trị trả về:** kết quả của thân hàm phải tương thích với kiểu trả về được khai báo hoặc suy luận.
-- **Điều kiện:** biểu thức điều kiện phải có kiểu Boolean hoặc kiểu điều kiện được DSL cho phép.
-- **Collection:** phần tử phải phù hợp với kiểu phần tử; khóa và giá trị phải phù hợp với kiểu của map.
-- **Thuộc tính:** giá trị được đọc hoặc ghi phải tuân theo kiểu và quyền của thuộc tính.
-- **Nhánh điều kiện:** các nhánh tạo ra giá trị phải có kiểu kết quả có thể kết hợp.
-- **Khai báo miền:** quan hệ, trạng thái và đơn vị dữ liệu phải phù hợp với mô hình miền.
+- **Assignments:** the type of the right-hand value must be compatible with the type of the left-hand variable or attribute.
+- **Operators:** operand types must be supported by the operator.
+- **Function calls:** argument types and count must match the function signature.
+- **Return values:** the result of a function body must be compatible with the declared or inferred return type.
+- **Conditionals:** a condition expression must have type `Boolean` or a condition type permitted by the DSL.
+- **Collections:** elements must match the element type; keys and values must match the map's key and value types.
+- **Attributes:** values read or written must comply with the attribute's type and access rights.
+- **Conditional branches:** value-producing branches must have result types that can be unified or joined.
+- **Domain declarations:** relationships, states, and data units must match the domain model.
 
-Ví dụ một rule:
+Example of a rule:
 
 ```text
 rule bulkDiscount {
@@ -78,72 +78,72 @@ rule bulkDiscount {
 }
 ```
 
-Bộ kiểm tra cần xác định `quantity` có thể so sánh với số nguyên; `total` có kiểu tiền; `0.1` là tỷ lệ hoặc số thập phân; phép nhân giữa tiền và tỷ lệ tạo ra tiền; và `discount` nhận được kiểu kết quả đó.
+The checker must confirm that `quantity` can be compared to an integer; `total` has a monetary type; `0.1` is a rate or decimal number; multiplying money by a rate yields money; and `discount` accepts that result type.
 
-## 3. Tương thích kiểu (type compatibility)
+## 3. Type compatibility
 
-Hai kiểu tương thích khi một giá trị thuộc kiểu này có thể được sử dụng ở vị trí yêu cầu kiểu kia theo quy tắc của DSL. Tương thích có thể dựa trên kiểu bằng nhau, quan hệ subtype, chuyển đổi ngầm hoặc một quy tắc đặc biệt của miền.
+Two types are compatible when a value of one type can be used in a position expecting the other according to the DSL's rules. Compatibility may be based on type equality, subtyping, implicit conversion, or a domain-specific rule.
 
-### 3.1. Tương thích chính xác
+### 3.1. Exact compatibility
 
-Trong chính sách nghiêm ngặt, kiểu nguồn phải bằng kiểu đích:
+Under a strict policy, the source type must equal the target type:
 
 ```text
-let quantity: Integer = 12       // hợp lệ
-let quantity: Integer = "12"     // không hợp lệ
+let quantity: Integer = 12       // valid
+let quantity: Integer = "12"     // invalid
 ```
 
-Cách này dễ dự đoán vì compiler không phải đoán ý định chuyển đổi. Nó phù hợp với DSL nghiệp vụ cần tránh dữ liệu sai định dạng được chấp nhận âm thầm.
+This approach is predictable because the compiler never has to guess conversion intent. It suits business DSLs that must prevent malformed data from being silently accepted.
 
-### 3.2. Tương thích theo subtype
+### 3.2. Subtype compatibility
 
-Nếu `Dog` là subtype của `Animal`, một giá trị `Dog` có thể được dùng ở vị trí yêu cầu `Animal`:
+If `Dog` is a subtype of `Animal`, a `Dog` value can be used where `Animal` is expected:
 
 ```text
 let pet: Animal = dog
 ```
 
-Đây là phép thay thế theo quan hệ subtype. Chiều ngược lại thường không an toàn: một giá trị `Animal` không nhất thiết là `Dog`.
+This is substitution by subtyping. The reverse direction is generally unsafe: an `Animal` value is not necessarily a `Dog`.
 
-### 3.3. Tương thích qua chuyển đổi
+### 3.3. Conversion-based compatibility
 
-Một số DSL cho phép chuyển đổi ngầm, ví dụ `Integer` sang `Decimal`. Khi đó, type checker cần tìm một phép chuyển đổi được công bố và xác định kiểu kết quả.
+Some DSLs permit implicit conversions, such as `Integer` to `Decimal`. In such cases, the type checker looks up a published conversion and determines the resulting type.
 
 ```text
 let average: Decimal = itemCount / 2.0
 ```
 
-Không nên xem mọi chuyển đổi có thể lập trình được đều là chuyển đổi ngầm hợp lệ. Chuyển `String` sang `Date`, `Money` sang `Integer` hoặc `CustomerId` sang `OrderId` cần quy tắc rõ hoặc phải được viết tường minh.
+Not every programmable conversion should be treated as a valid implicit conversion. Converting `String` to `Date`, `Money` to `Integer`, or `CustomerId` to `OrderId` requires explicit rules or must be written explicitly.
 
-### 3.4. Tương thích cấu trúc
+### 3.4. Structural compatibility
 
-Một số DSL dùng structural typing: hai kiểu tương thích nếu chúng có cấu trúc hoặc tập thuộc tính cần thiết, dù không cùng tên kiểu.
+Some DSLs use structural typing: two types are compatible if they share the required structure or set of attributes, even without sharing the same type name.
 
-Ví dụ, hàm yêu cầu một giá trị có `name: String` và `email: EmailAddress` có thể nhận bất kỳ record nào đáp ứng hợp đồng đó. Điều này linh hoạt nhưng cần quy định rõ thuộc tính tùy chọn, khả năng ghi, subtype và cách kiểm tra trường lồng nhau.
+For instance, a function requiring a value with `name: String` and `email: EmailAddress` can accept any record satisfying that contract. This is flexible, but requires clear rules on optional attributes, mutability, subtyping, and deep field checking.
 
-## 4. Ràng buộc trong phép gán
+## 4. Constraints in assignments
 
-Phép gán tạo ra quan hệ giữa kiểu của đích và kiểu của giá trị được gán. Với khai báo:
+An assignment establishes a relationship between the target type and the assigned value's type. For the declaration:
 
 ```text
 let total: Money = order.total
 ```
 
-compiler cần kiểm tra kiểu của `order.total` có thể được gán cho `Money` hay không.
+the compiler must check whether the type of `order.total` can be assigned to `Money`.
 
-### 4.1. Chiều tương thích
+### 4.1. Direction of compatibility
 
-Thông thường, nếu biểu thức bên phải có kiểu `S` và vị trí bên trái yêu cầu kiểu `T`, cần kiểm tra:
+Typically, if the right-hand expression has type `S` and the left-hand position expects type `T`, we check:
 
 ```text
 S <: T
 ```
 
-Ký hiệu `S <: T` biểu thị `S` là subtype hoặc có thể được dùng thay cho `T` theo quan hệ kiểu của ngôn ngữ. Với kiểu invariant hoặc kiểu miền, quy tắc có thể yêu cầu tương thích chính xác hơn.
+The notation `S <: T` indicates that `S` is a subtype of, or substitutable for, `T` under the language's type relation. For invariant or domain types, rules may require stricter compatibility.
 
-### 4.2. Gán vào thuộc tính
+### 4.2. Assigning to attributes
 
-Ví dụ:
+Example:
 
 ```text
 entity Customer {
@@ -155,27 +155,27 @@ customer.age = 30
 customer.email = "not-an-email"
 ```
 
-Phép gán đầu tiên có thể hợp lệ. Phép gán thứ hai không hợp lệ nếu `EmailAddress` là kiểu miền riêng và DSL không cho phép chuỗi tùy ý được gán trực tiếp. Người dùng cần tạo hoặc xác thực giá trị `EmailAddress` theo quy tắc.
+The first assignment is valid. The second assignment is invalid if `EmailAddress` is a distinct domain type and the DSL does not allow arbitrary strings to be assigned directly. The user must construct or validate an `EmailAddress` value according to the rules.
 
-### 4.3. Gán có thể thay đổi trạng thái
+### 4.3. Assignments that alter state
 
-Kiểm tra kiểu không tự bảo đảm phép gán được phép về mặt nghiệp vụ. Một thuộc tính có thể đúng kiểu nhưng bất biến trong trạng thái hiện tại, chỉ đọc hoặc chỉ được sửa bởi một workflow nhất định. Type checking cần được phối hợp với kiểm tra quyền và ràng buộc miền, nhưng các nhóm kiểm tra này không nên bị nhầm lẫn.
+Type checking alone does not guarantee an assignment is permitted in business terms. An attribute may have the right type yet be immutable in the current state, read-only, or modifiable only by a specific workflow. Type checking must coordinate with permission checks and domain constraints, without conflating those checks.
 
-## 5. Ràng buộc cho toán tử
+## 5. Constraints for operators
 
-Mỗi toán tử xác định những kiểu toán hạng mà nó hỗ trợ và kiểu kết quả. Có thể mô hình hóa quy tắc như một chữ ký toán tử.
+Each operator specifies which operand types it supports and what result type it produces. Rules can be modeled as operator signatures.
 
-| Toán tử | Kiểu toán hạng ví dụ | Kiểu kết quả |
+| Operator | Example operand types | Result type |
 |---|---|---|
 | `+` | `Integer`, `Integer` | `Integer` |
 | `+` | `Decimal`, `Decimal` | `Decimal` |
-| `+` | `Money`, `Money` cùng currency | `Money` |
+| `+` | `Money`, `Money` with same currency | `Money` |
 | `*` | `Money`, `Percentage` | `Money` |
-| `>` | Hai `Date` | `Boolean` |
+| `>` | Two `Date` values | `Boolean` |
 | `and` | `Boolean`, `Boolean` | `Boolean` |
 | `not` | `Boolean` | `Boolean` |
 
-Ví dụ hợp lệ:
+Valid examples:
 
 ```text
 order.total + shipping.fee
@@ -183,62 +183,62 @@ order.createdAt > cutoffDate
 order.isPaid and order.total > 0
 ```
 
-Ví dụ có thể không hợp lệ:
+Potentially invalid examples:
 
 ```text
 order.createdAt + customer.name
 order.total and order.isPaid
 ```
 
-### 5.1. Overload toán tử
+### 5.1. Operator overloading
 
-Một toán tử có thể có nhiều chữ ký. Ví dụ `+` có thể cộng số, nối chuỗi hoặc cộng hai giá trị `Money` cùng currency. Khi gặp biểu thức, type checker tìm chữ ký phù hợp với kiểu thực tế của toán hạng.
+An operator can have multiple signatures. For example, `+` might add numbers, concatenate strings, or add two `Money` values of the same currency. When encountering an expression, the type checker searches for a signature matching the actual operand types.
 
-Nếu có nhiều chữ ký phù hợp, cần quy tắc chọn overload rõ ràng. Nếu không có chữ ký phù hợp hoặc có nhiều lựa chọn ngang nhau, compiler báo lỗi thay vì tự chọn ngẫu nhiên.
+If multiple signatures match, clear overload selection rules are needed. If no signature matches or multiple candidates tie, the compiler must report an error rather than picking arbitrarily.
 
-### 5.2. Toán tử logic và Boolean nghiêm ngặt
+### 5.2. Logical operators and strict Booleans
 
-DSL có thể yêu cầu điều kiện phải là Boolean:
+A DSL may require conditions to be strictly `Boolean`:
 
 ```text
 when order.isPaid and order.total > 0
 ```
 
-Không nên tự động coi số `0`, chuỗi rỗng hoặc collection rỗng là `false` trừ khi DSL định nghĩa truthiness. Boolean nghiêm ngặt giúp điều kiện nghiệp vụ rõ và giảm nhầm lẫn giữa dữ liệu với quyết định.
+Do not automatically treat `0`, empty strings, or empty collections as `false` unless the DSL explicitly defines truthiness. Strict Booleans keep business conditions clear and reduce confusion between data and decisions.
 
-### 5.3. Thứ tự đánh giá không phải ràng buộc kiểu
+### 5.3. Evaluation order is not a type constraint
 
-Precedence, associativity và short-circuit là các quy tắc cú pháp/ngữ nghĩa liên quan đến cách đánh giá. Chúng tương tác với type checking nhưng không thay thế ràng buộc kiểu. Một biểu thức có thể có kiểu hợp lệ nhưng vẫn cần nhóm ngoặc hoặc thứ tự thực thi được xác định rõ.
+Precedence, associativity, and short-circuiting are syntactic/semantic rules governing evaluation behavior. They interact with type checking but do not replace type constraints. An expression may be well-typed yet still require parenthesization or a well-defined evaluation order.
 
-## 6. Ràng buộc trong lời gọi hàm
+## 6. Constraints in function calls
 
-Mỗi hàm có chữ ký mô tả tên, tham số, kiểu tham số, kiểu trả về và có thể cả generic parameters.
+Every function has a signature describing its name, parameters, parameter types, return type, and possibly generic parameters.
 
 ```text
 function calculateTax(amount: Money, rate: Percentage): Money
 ```
 
-Khi gọi:
+When called:
 
 ```text
 calculateTax(order.total, 0.1)
 ```
 
-compiler cần kiểm tra số lượng đối số, kiểu từng đối số và khả năng chuyển đổi. Nếu `0.1` được suy luận là `Decimal` nhưng tham số yêu cầu `Percentage`, DSL cần có quy tắc chuyển đổi rõ hoặc yêu cầu literal tỷ lệ tường minh.
+the compiler must verify the argument count, each argument's type, and permitted conversions. If `0.1` is inferred as `Decimal` while the parameter expects `Percentage`, the DSL needs an explicit conversion rule or must require an explicit percentage literal.
 
-### 6.1. Số lượng và thứ tự tham số
+### 6.1. Parameter count and order
 
-Với hàm có hai tham số, lời gọi cần cung cấp đủ hai giá trị theo đúng thứ tự hoặc theo tên tham số nếu DSL hỗ trợ named arguments.
+For a two-parameter function, the call must supply both values in the right order, or by parameter name if the DSL supports named arguments.
 
 ```text
 calculateTax(rate = 0.1, amount = order.total)
 ```
 
-Named arguments giúp tránh nhầm thứ tự nhưng không bỏ qua kiểm tra kiểu. Tên tham số phải được phân giải và mỗi giá trị phải tương thích với kiểu tham số tương ứng.
+Named arguments help avoid ordering mistakes, but they do not bypass type checking. Parameter names must be resolved and each value must be compatible with its corresponding parameter type.
 
-### 6.2. Kiểu trả về
+### 6.2. Return types
 
-Nếu hàm khai báo trả về `Money`, mọi nhánh trả về phải tạo giá trị tương thích với `Money`:
+If a function declares a `Money` return type, every return branch must yield a value compatible with `Money`:
 
 ```text
 function discountFor(order: Order): Money {
@@ -249,19 +249,19 @@ function discountFor(order: Order): Money {
 }
 ```
 
-Nếu một nhánh trả về `String`, type checker phải báo lỗi. Nếu hàm không khai báo kiểu trả về, DSL có thể suy luận kiểu từ các câu lệnh `return`, nhưng các kiểu được suy luận phải có một kiểu chung hợp lệ.
+If one branch returns `String`, the type checker must report an error. If the function omits an explicit return type, the DSL may infer it from `return` statements, provided the inferred types share a valid common type.
 
-### 6.3. Hàm có tác dụng phụ và kiểu Unit
+### 6.3. Side-effecting functions and the Unit type
 
-Một hành động như `sendEmail(...)` có thể không tạo giá trị hữu ích. DSL có thể dùng kiểu `Unit` hoặc `Void` cho kết quả đó. Nếu một biểu thức yêu cầu giá trị `Boolean` mà nhận kết quả `Unit`, ràng buộc kiểu không được thỏa mãn.
+An action like `sendEmail(...)` may not produce a useful value. A DSL can use `Unit` or `Void` for that result. If an expression expects a `Boolean` value and receives `Unit`, the type constraint is violated.
 
-## 7. Subtyping và quan hệ kiểu
+## 7. Subtyping and type relationships
 
-Subtyping xác định quan hệ thay thế giữa các kiểu. Nếu `S` là subtype của `T`, giá trị kiểu `S` có thể được dùng ở vị trí yêu cầu `T` khi các điều kiện của hệ kiểu được đáp ứng.
+Subtyping defines substitutability between types. If `S` is a subtype of `T`, a value of type `S` can be used where `T` is expected whenever the type system's conditions are met.
 
 ### 7.1. Nominal typing
 
-Với nominal typing, quan hệ kiểu dựa trên khai báo kế thừa hoặc quan hệ được định danh rõ:
+With nominal typing, type relationships rely on explicit inheritance declarations or named relationships:
 
 ```text
 entity Employee extends Person {
@@ -269,11 +269,11 @@ entity Employee extends Person {
 }
 ```
 
-`Employee` là subtype của `Person` vì khai báo nói rõ quan hệ đó. Một kiểu có cùng thuộc tính nhưng không khai báo quan hệ có thể vẫn không được xem là subtype.
+`Employee` is a subtype of `Person` because the declaration explicitly states that relationship. Another type with the same attributes that does not declare the relationship is not considered a subtype.
 
 ### 7.2. Structural typing
 
-Với structural typing, khả năng tương thích dựa trên cấu trúc. Một giá trị có đủ thuộc tính và chữ ký hành vi mà kiểu yêu cầu có thể được chấp nhận.
+With structural typing, compatibility is based on structure. Any value providing the attributes and behavioral signatures required by a type can be accepted.
 
 ```text
 type Named = {
@@ -281,81 +281,81 @@ type Named = {
 }
 ```
 
-Một record có `name: String` có thể tương thích với `Named` mà không cần khai báo `extends`. Cách này hữu ích cho DSL dữ liệu và schema nhưng cần quy tắc rõ về thuộc tính mutable và tính tương thích sâu.
+A record with `name: String` can be compatible with `Named` without declaring `extends`. This is useful for data and schema DSLs, though clear rules are needed for mutable attributes and deep compatibility.
 
 ### 7.3. Liskov substitution principle
 
-Khi dùng subtype, giá trị subtype cần có thể thay thế giá trị supertype mà không phá vỡ hợp đồng mà nơi sử dụng mong đợi. Nếu subtype siết điều kiện đầu vào quá mức hoặc làm yếu bảo đảm đầu ra, quan hệ thay thế có thể không an toàn.
+When using subtyping, a subtype value must be able to substitute for a supertype value without breaking the contract expected at the usage site. If a subtype tightens input preconditions too strictly or weakens output guarantees, substitution can become unsafe.
 
-Type checker có thể kiểm tra một số quy tắc chữ ký, nhưng tính đúng đắn nghiệp vụ của subtype còn phụ thuộc semantics và thiết kế mô hình miền.
+The type checker can enforce some signature rules, while the business correctness of a subtype also depends on semantics and domain model design.
 
-## 8. Variance trong generic types
+## 8. Variance in generic types
 
-Generic type có tham số kiểu, ví dụ `List<Order>` hoặc `Handler<Customer>`. Khi xét quan hệ subtype giữa các kiểu generic, cần xác định variance.
+Generic types take type parameters, such as `List<Order>` or `Handler<Customer>`. When evaluating subtype relationships among generic types, variance must be defined.
 
 ### 8.1. Invariance
 
-Với invariant generic, `List<Dog>` không được xem là subtype của `List<Animal>`, dù `Dog` là subtype của `Animal`. Điều này tránh tình huống có thể thêm một `Cat` vào danh sách vốn chỉ chứa `Dog`.
+With invariant generics, `List<Dog>` is not considered a subtype of `List<Animal>`, even if `Dog` is a subtype of `Animal`. This prevents adding a `Cat` into a list intended to hold only `Dog` instances.
 
 ### 8.2. Covariance
 
-Covariance cho phép quan hệ subtype đi cùng chiều với tham số kiểu. Nếu `Dog <: Animal`, một kiểu chỉ đọc `Producer<Dog>` có thể được dùng ở nơi yêu cầu `Producer<Animal>` nếu API không cho phép ghi giá trị `Animal` vào producer.
+Covariance allows subtyping to follow the same direction as the type parameter. If `Dog <: Animal`, a read-only `Producer<Dog>` can be used where `Producer<Animal>` is expected, provided the API does not allow writing `Animal` values into the producer.
 
 ### 8.3. Contravariance
 
-Contravariance đảo chiều quan hệ kiểu. Một handler có thể xử lý mọi `Animal` cũng có thể xử lý `Dog`, nên `Handler<Animal>` có thể được dùng ở vị trí yêu cầu `Handler<Dog>` nếu semantics của hàm phù hợp.
+Contravariance reverses the type relationship direction. A handler capable of processing any `Animal` can also process a `Dog`, so `Handler<Animal>` can be used where `Handler<Dog>` is expected if the function's semantics permit it.
 
-| Variance | Quan hệ khi `Dog <: Animal` | Ví dụ khái quát |
+| Variance | Relationship when `Dog <: Animal` | General example |
 |---|---|---|
-| Invariant | Không suy ra quan hệ giữa `Box<Dog>` và `Box<Animal>` | Collection có thể đọc và ghi |
-| Covariant (`out`) | `Producer<Dog> <: Producer<Animal>` | Nguồn chỉ trả về giá trị |
-| Contravariant (`in`) | `Consumer<Animal> <: Consumer<Dog>` | Bộ nhận chỉ tiêu thụ giá trị |
+| Invariant | No relation inferred between `Box<Dog>` and `Box<Animal>` | Readable and writable collection |
+| Covariant (`out`) | `Producer<Dog> <: Producer<Animal>` | Source that only returns values |
+| Contravariant (`in`) | `Consumer<Animal> <: Consumer<Dog>` | Receiver that only consumes values |
 
-Không phải DSL nào cũng cần generic variance. Nhưng nếu hỗ trợ generic, đặc tả phải nói rõ tham số kiểu có invariant, covariant hay contravariant để type checker quyết định tương thích nhất quán.
+Not every DSL needs generic variance. However, if generics are supported, the specification must clarify whether type parameters are invariant, covariant, or contravariant so the type checker decides compatibility consistently.
 
-## 9. Suy luận kiểu và ràng buộc chưa biết
+## 9. Type inference and unknown constraints
 
-DSL có thể cho phép người dùng bỏ qua một số chú thích kiểu. Compiler khi đó cần suy luận kiểu từ cách giá trị được tạo và sử dụng.
+A DSL may let users omit certain type annotations. The compiler must then infer types from how values are created and used.
 
-Ví dụ:
+Example:
 
 ```text
 let quantity = 10
 let label = "priority"
 ```
 
-Compiler có thể suy luận `quantity: Integer` và `label: String` dựa trên literal.
+The compiler can infer `quantity: Integer` and `label: String` based on the literals.
 
 ### 9.1. Type variables
 
-Trong quá trình suy luận, compiler có thể tạo biến kiểu chưa biết, thường ký hiệu `α`, `β` hoặc `T`.
+During inference, the compiler can create unknown type variables, often denoted `α`, `β`, or `T`.
 
 ```text
 let value = expression
 ```
 
-Ban đầu, kiểu của `value` có thể là `α`. Khi biết `expression` có kiểu `Money`, compiler thêm ràng buộc `α = Money` và giải quyết biến kiểu.
+Initially, the type of `value` may be `α`. Once `expression` is known to have type `Money`, the compiler adds the constraint `α = Money` and solves the type variable.
 
 ### 9.2. Unification
 
-Unification là quá trình tìm cách làm cho hai biểu thức kiểu tương thích bằng cách xác định các biến kiểu chưa biết.
+Unification is the process of making two type expressions compatible by solving for unknown type variables.
 
-Ví dụ:
+Example:
 
 ```text
 α = Integer
 List<α> = List<Integer>
 ```
 
-Có thể hợp nhất `α` với `Integer`. Nhưng nếu cùng một biến kiểu phải đồng thời bằng `Integer` và `String`, hệ thống phát hiện mâu thuẫn.
+`α` can be unified with `Integer`. However, if the same type variable must simultaneously equal both `Integer` and `String`, the system detects a contradiction.
 
-### 9.3. Ràng buộc subtype
+### 9.3. Subtype constraints
 
-Không phải mọi hệ kiểu chỉ dùng phép bằng nhau. Với subtype, compiler có thể tạo điều kiện `α <: Animal` thay vì `α = Animal`. Bộ giải ràng buộc cần xử lý các quan hệ kiểu phù hợp với mô hình ngôn ngữ.
+Not all type systems rely solely on equality. With subtyping, the compiler may generate conditions like `α <: Animal` instead of `α = Animal`. The constraint solver must handle type relations matching the language model.
 
-### 9.4. Ràng buộc từ nhiều vị trí sử dụng
+### 9.4. Constraints from multiple usage sites
 
-Ví dụ:
+Example:
 
 ```text
 let value = readValue()
@@ -363,11 +363,11 @@ print(value)
 let total: Money = value
 ```
 
-Các nơi sử dụng có thể tạo nhiều điều kiện cho kiểu của `value`. Type inference kết hợp chúng để tìm kiểu hợp lệ hoặc báo lỗi khi chúng không thể cùng đúng.
+Different usage sites can impose multiple conditions on the type of `value`. Type inference combines them to find a valid type or reports an error when they cannot all be satisfied together.
 
-## 10. Kiểu của nhánh điều kiện và biểu thức kết hợp
+## 10. Types of conditional branches and combined expressions
 
-Khi một biểu thức có nhiều nhánh tạo ra giá trị, các nhánh cần có kiểu chung phù hợp.
+When an expression has multiple branches producing values, the branches must share a suitable common type.
 
 ```text
 let result = if order.isPaid {
@@ -377,38 +377,38 @@ let result = if order.isPaid {
 }
 ```
 
-Cả hai nhánh đều có thể trả về `Money`, nên kiểu của `result` là `Money`.
+Both branches can return `Money`, so the type of `result` is `Money`.
 
-Nếu một nhánh trả `Money` và nhánh còn lại trả `String`, compiler cần tìm kiểu chung được định nghĩa hoặc báo lỗi. Một số ngôn ngữ dùng least upper bound (LUB), tức kiểu chung gần nhất trong hệ subtype; DSL có thể dùng quy tắc khác nhưng phải nhất quán.
+If one branch returns `Money` and the other returns `String`, the compiler must find a defined common type or report an error. Some languages use the least upper bound (LUB), the closest common supertype in the subtype hierarchy; a DSL may use another rule as long as it is consistent.
 
-### 10.1. Kiểu kết quả của collection literal
+### 10.1. Result type of collection literals
 
-Với danh sách:
+For a list:
 
 ```text
 values = [1, 2, 3]
 ```
 
-compiler có thể suy luận `List<Integer>`. Nếu danh sách là `[1, 2.5]`, kết quả phụ thuộc quy tắc numeric promotion: có thể là `List<Decimal>` nếu `Integer` được nâng lên `Decimal`, hoặc lỗi nếu DSL yêu cầu đồng nhất chính xác.
+the compiler can infer `List<Integer>`. If the list is `[1, 2.5]`, the outcome depends on numeric promotion rules: it may be `List<Decimal>` if `Integer` promotes to `Decimal`, or an error if the DSL requires exact homogeneity.
 
-### 10.2. Kiểu của null và optional
+### 10.2. Types with null and optionals
 
-Nếu một nhánh trả `Money` và nhánh khác trả `null`, kiểu kết quả có thể là `Money?` hoặc `Optional<Money>`. Ràng buộc cần biểu diễn khả năng vắng mặt để nơi sử dụng phải xử lý null trước khi dùng như `Money` chắc chắn.
+If one branch returns `Money` and another returns `null`, the resulting type may be `Money?` or `Optional<Money>`. The constraint must capture potential absence so usage sites handle `null` before treating the value as a guaranteed `Money`.
 
-## 11. Nullability và ràng buộc kiểu
+## 11. Nullability and type constraints
 
-Nullability mô tả một kiểu có thể chứa giá trị null hoặc thiếu hay không. DSL có thể phân biệt kiểu không-null và kiểu nullable:
+Nullability describes whether a type can hold a `null` or missing value. A DSL can distinguish non-null types from nullable types:
 
 ```text
 customer.email: EmailAddress
 customer.backupEmail: EmailAddress?
 ```
 
-`email` bắt buộc có giá trị; `backupEmail` có thể vắng mặt. Khi truyền `EmailAddress?` vào hàm yêu cầu `EmailAddress`, type checker phải yêu cầu kiểm tra hoặc xử lý giá trị null.
+`email` must have a value; `backupEmail` may be absent. When passing `EmailAddress?` to a function requiring `EmailAddress`, the type checker must require a check or handling for `null`.
 
 ### 11.1. Type narrowing
 
-Sau một phép kiểm tra:
+After a check:
 
 ```text
 if customer.backupEmail != null {
@@ -416,57 +416,57 @@ if customer.backupEmail != null {
 }
 ```
 
-compiler có thể thu hẹp kiểu của `backupEmail` bên trong nhánh đúng từ `EmailAddress?` thành `EmailAddress`. Cơ chế này được gọi là type narrowing hoặc flow-sensitive typing.
+the compiler can narrow the type of `backupEmail` inside the true branch from `EmailAddress?` to `EmailAddress`. This mechanism is known as type narrowing or flow-sensitive typing.
 
-### 11.2. Kiểm tra flow-sensitive
+### 11.2. Flow-sensitive checks
 
-Việc thu hẹp chỉ an toàn nếu giá trị không bị thay đổi theo cách làm mất bảo đảm giữa lúc kiểm tra và lúc sử dụng. Với biến mutable, thuộc tính có getter động hoặc dữ liệu chia sẻ giữa nhiều luồng, compiler có thể cần kiểm tra lại hoặc không cho thu hẹp lâu dài.
+Narrowing is safe only if the value cannot change in a way that invalidates the guarantee between the check and the usage. For mutable variables, properties with dynamic getters, or data shared across threads, the compiler may need to re-check or disallow persistent narrowing.
 
-### 11.3. Null khác với giá trị nghiệp vụ
+### 11.3. Null differs from business values
 
-Null, chuỗi rỗng, số 0 và trạng thái `UNKNOWN` không nhất thiết cùng nghĩa. Ràng buộc kiểu cần giữ được các khác biệt có ý nghĩa trong miền để tránh chấp nhận dữ liệu sai.
+`null`, an empty string, the number `0`, and a status like `UNKNOWN` do not necessarily carry the same meaning. Type constraints should preserve meaningful domain distinctions to avoid accepting bad data.
 
-## 12. Refinement types và ràng buộc miền
+## 12. Refinement types and domain constraints
 
-Kiểu cơ bản đôi khi chưa đủ để mô tả điều kiện hợp lệ. Ví dụ, `Integer` có thể chứa mọi số nguyên, nhưng số lượng sản phẩm phải không âm; `Percentage` có thể cần nằm trong khoảng từ 0 đến 100.
+Basic types are sometimes insufficient to describe validity conditions. For example, `Integer` can hold any integer, yet a product quantity must be non-negative; `Percentage` might need to lie between 0 and 100.
 
-Refinement type (kiểu tinh chỉnh) kết hợp kiểu cơ sở với một điều kiện logic:
+A refinement type combines a base type with a logical predicate:
 
 ```text
 type PositiveInteger = Integer where value > 0
 type DiscountRate = Decimal where value >= 0 and value <= 1
 ```
 
-Khi gán hoặc truyền giá trị vào vị trí yêu cầu `PositiveInteger`, compiler hoặc runtime cần chứng minh hoặc kiểm tra điều kiện `value > 0`.
+When assigning or passing a value where `PositiveInteger` is expected, the compiler or runtime must prove or check the condition `value > 0`.
 
-### 12.1. Kiểm tra tĩnh và kiểm tra động cho refinement
+### 12.1. Static vs. dynamic checking for refinements
 
-Nếu giá trị là literal đã biết, compiler có thể kiểm tra ngay:
+If the value is a known literal, the compiler can check it immediately:
 
 ```text
-let count: PositiveInteger = 5    // hợp lệ
-let invalid: PositiveInteger = 0  // lỗi tĩnh
+let count: PositiveInteger = 5    // valid
+let invalid: PositiveInteger = 0  // static error
 ```
 
-Nếu giá trị đến từ dữ liệu runtime, điều kiện cần được xác thực khi dữ liệu được đọc hoặc trước khi sử dụng. Có thể tạo một constructor/validator chỉ trả về refinement value khi điều kiện đúng.
+If the value comes from runtime data, the condition must be validated when the data is read or before use. A constructor or validator can be provided that returns a refined value only when the predicate holds.
 
-### 12.2. Kiểu miền (domain types)
+### 12.2. Domain types
 
-Kiểu miền biểu đạt ý nghĩa nghiệp vụ rõ hơn kiểu lưu trữ:
+Domain types express business meaning more clearly than raw storage types:
 
-- `CustomerId` và `OrderId` có thể đều được lưu bằng chuỗi nhưng không thể thay thế tùy ý.
-- `Money` bao gồm số tiền và currency.
-- `Percentage` biểu diễn tỷ lệ với miền giá trị cụ thể.
-- `EmailAddress` là chuỗi đã qua kiểm tra định dạng.
-- `Duration` và `Instant` biểu diễn hai khái niệm thời gian khác nhau.
+- `CustomerId` and `OrderId` may both be stored as strings, yet cannot be swapped arbitrarily.
+- `Money` encompasses both an amount and a currency.
+- `Percentage` represents a ratio with a specific value range.
+- `EmailAddress` is a string that has passed format validation.
+- `Duration` and `Instant` represent two distinct time concepts.
 
-Ràng buộc kiểu ngăn việc dùng nhầm các giá trị có cùng representation nhưng khác ý nghĩa.
+Type constraints prevent accidentally mixing values that share the same representation but have different meanings.
 
-## 13. Đơn vị đo và phép toán có kiểu
+## 13. Units of measurement and typed operations
 
-Trong DSL kỹ thuật, khoa học hoặc tài chính, đơn vị đo là một phần quan trọng của hệ kiểu.
+In engineering, scientific, or financial DSLs, units of measurement are a vital part of the type system.
 
-Ví dụ:
+Example:
 
 ```text
 distance: Meter
@@ -474,27 +474,27 @@ duration: Second
 speed = distance / duration
 ```
 
-Kết quả có đơn vị `Meter / Second`. Cộng `Meter` với `Second` là không hợp lệ, dù cả hai có thể được biểu diễn bằng số thực.
+The result has unit `Meter / Second`. Adding `Meter` to `Second` is invalid, even though both may be represented as floating-point numbers.
 
-### 13.1. Tiền tệ
+### 13.1. Currencies
 
-`Money(100, VND)` và `Money(100, USD)` không nên được cộng trực tiếp nếu chưa có quy tắc quy đổi. Một phép cộng tiền có thể yêu cầu cùng currency:
+`Money(100, VND)` and `Money(100, USD)` should not be added directly without conversion rules. Monetary addition may require matching currencies:
 
 ```text
 Money<VND> + Money<VND> -> Money<VND>
 ```
 
-Phép quy đổi tiền tệ cần tỷ giá, nguồn tỷ giá và thời điểm áp dụng; đó là semantics nghiệp vụ bổ sung chứ không phải một phép ép kiểu đơn giản.
+Currency conversion requires an exchange rate, rate source, and effective timestamp; that is additional business semantics rather than a simple type cast.
 
-### 13.2. Kích thước và độ chính xác
+### 13.2. Scale and precision
 
-Với Decimal, compiler/runtime cần quy định precision, scale, rounding mode và overflow. Hai giá trị cùng kiểu `Decimal` vẫn có thể không phù hợp với một phép tính nếu đơn vị hoặc độ chính xác khác nhau.
+For `Decimal`, the compiler/runtime must define precision, scale, rounding mode, and overflow behavior. Two values of type `Decimal` might still be incompatible in a calculation if their units or precision differ.
 
-## 14. Generic constraints và giới hạn tham số kiểu
+## 14. Generic constraints and type parameter bounds
 
-Generic cho phép viết cấu trúc dùng được với nhiều kiểu. Tuy nhiên, thân generic chỉ có thể sử dụng những thao tác được bảo đảm bởi ràng buộc của tham số kiểu.
+Generics allow writing structures usable across many types. However, a generic body can use only the operations guaranteed by its type parameter bounds.
 
-Ví dụ:
+Example:
 
 ```text
 function max<T: Comparable>(left: T, right: T): T {
@@ -502,35 +502,35 @@ function max<T: Comparable>(left: T, right: T): T {
 }
 ```
 
-Ràng buộc `T: Comparable` nói rằng kiểu `T` phải hỗ trợ phép so sánh. Nếu không có ràng buộc, compiler không thể giả định `left > right` là hợp lệ cho mọi kiểu.
+The constraint `T: Comparable` states that type `T` must support comparison. Without that bound, the compiler cannot assume `left > right` is valid for arbitrary types.
 
-### 14.1. Ràng buộc interface hoặc trait
+### 14.1. Interface or trait constraints
 
-DSL có thể yêu cầu tham số kiểu triển khai một interface hoặc trait:
+A DSL can require a type parameter to implement an interface or trait:
 
 ```text
 function serialize<T: Serializable>(value: T): String
 ```
 
-Khi gọi hàm với kiểu `Order`, compiler kiểm tra `Order` có thỏa `Serializable` không. Nếu không, lời gọi bị từ chối.
+When calling the function with type `Order`, the compiler checks whether `Order` satisfies `Serializable`. If not, the call is rejected.
 
-### 14.2. Ràng buộc nhiều điều kiện
+### 14.2. Multiple constraints
 
-Một tham số kiểu có thể cần nhiều khả năng:
+A type parameter may require multiple capabilities:
 
 ```text
 function summarize<T: Comparable & Serializable>(items: List<T>): String
 ```
 
-Ký hiệu chỉ mang tính minh họa. DSL cần quy định cú pháp và cách kết hợp constraints, đồng thời báo lỗi cụ thể khi thiếu một khả năng.
+The syntax here is illustrative. The DSL must specify syntax and constraint combination rules, and emit specific errors when a capability is missing.
 
-### 14.3. Ràng buộc kiểu và ràng buộc giá trị
+### 14.3. Type constraints vs. value constraints
 
-Generic constraint thường giới hạn kiểu, chẳng hạn `T` phải là `Comparable`. Refinement hoặc predicate constraint có thể giới hạn giá trị cụ thể. Hai dạng này có mục đích khác nhau và có thể cần hai cơ chế kiểm tra riêng.
+Generic constraints typically restrict types, such as requiring `T` to be `Comparable`. Refinement or predicate constraints restrict concrete values. These two forms serve different purposes and may require two separate checking mechanisms.
 
-## 15. Overload resolution và ràng buộc kiểu
+## 15. Overload resolution and type constraints
 
-Khi có nhiều hàm cùng tên, compiler phải chọn overload phù hợp với kiểu đối số.
+When multiple functions share the same name, the compiler must select the overload matching the argument types.
 
 ```text
 function format(value: Money): String
@@ -538,41 +538,41 @@ function format(value: Date): String
 function format(value: Customer): String
 ```
 
-Lời gọi `format(order.total)` có thể chọn phiên bản nhận `Money` nếu `order.total` có kiểu đó.
+The call `format(order.total)` selects the overload taking `Money` if `order.total` has that type.
 
-### 15.1. Xếp hạng ứng viên
+### 15.1. Candidate ranking
 
-Một chính sách overload có thể xếp hạng:
+An overload resolution policy might rank candidates as follows:
 
-1. Khớp kiểu chính xác.
-2. Khớp qua subtype.
-3. Khớp qua chuyển đổi ngầm được cho phép.
-4. Các chuyển đổi có chi phí cao hơn nếu DSL có quy định.
+1. Exact type match.
+2. Subtype match.
+3. Match via allowed implicit conversion.
+4. Higher-cost conversions if defined by the DSL.
 
-Ứng viên tốt nhất phải được xác định duy nhất. Nếu hai ứng viên có cùng mức phù hợp, compiler nên báo lời gọi mơ hồ.
+The best candidate must be uniquely determined. If two candidates tie in suitability, the compiler should report an ambiguous call error.
 
-### 15.2. Không chọn overload dựa trên ép kiểu tùy tiện
+### 15.2. Avoid selecting overloads via arbitrary casts
 
-Nếu `format(String)` và `format(Date)` đều có thể nhận đầu vào sau những chuyển đổi ngầm khác nhau, việc lựa chọn cần có quy tắc công bố. Tránh để kết quả phụ thuộc thứ tự khai báo hàm.
+If both `format(String)` and `format(Date)` could accept an input after different implicit conversions, selection must follow published rules. Never let the outcome depend on function declaration order.
 
-### 15.3. Diagnostic cho overload không phù hợp
+### 15.3. Diagnostics for failed overload resolution
 
-Thông báo tốt nên nêu chữ ký đã thử và lý do từng ứng viên bị loại, ví dụ đối số thứ hai cần `Percentage` nhưng nhận `String`. Điều này giúp người dùng sửa đúng kiểu thay vì chỉ nhận “no matching function”.
+Good error messages should list the signatures tried and explain why each candidate was rejected, e.g., the second argument required `Percentage` but received `String`. This helps users fix the exact type rather than merely seeing "no matching function".
 
-## 16. Bộ giải ràng buộc kiểu
+## 16. Type constraint solvers
 
-Trong DSL có suy luận kiểu hoặc generic, compiler thường tạo một tập ràng buộc rồi giải chúng.
+In DSLs with type inference or generics, the compiler often generates a set of constraints and then solves them.
 
-Một quy trình khái quát:
+A general process:
 
-1. Duyệt AST và xác định kiểu của literal, identifier và node cơ bản.
-2. Tạo biến kiểu cho biểu thức chưa biết kiểu.
-3. Thêm ràng buộc từ phép gán, toán tử, lời gọi hàm và ngữ cảnh sử dụng.
-4. Giải ràng buộc bằng equality, subtype hoặc conversion rules.
-5. Gán kiểu suy luận được cho node.
-6. Báo lỗi nếu ràng buộc mâu thuẫn hoặc không đủ thông tin.
+1. Traverse the AST and determine types of literals, identifiers, and basic nodes.
+2. Introduce type variables for expressions with unknown types.
+3. Add constraints from assignments, operators, function calls, and usage contexts.
+4. Solve constraints using equality, subtype, or conversion rules.
+5. Assign the inferred types back to nodes.
+6. Report errors if constraints conflict or are under-constrained.
 
-### 16.1. Ví dụ tạo ràng buộc
+### 16.1. Constraint generation example
 
 ```text
 let amount = order.total
@@ -580,7 +580,7 @@ let tax = amount * rate
 calculateTax(tax)
 ```
 
-Giả sử `order.total: Money`, `rate: Percentage`, và `calculateTax` yêu cầu `Money`. Bộ kiểm tra có thể tạo:
+Suppose `order.total: Money`, `rate: Percentage`, and `calculateTax` expects `Money`. The checker may generate:
 
 ```text
 type(amount) = Money
@@ -589,38 +589,38 @@ type(calculateTax.argument1) = Money
 type(tax) must be compatible with Money
 ```
 
-Nếu chữ ký phép nhân định nghĩa `Money * Percentage -> Money`, mọi ràng buộc đều được thỏa mãn. Nếu `rate` là `String`, bộ giải không tìm được phép toán phù hợp và báo lỗi tại biểu thức nhân.
+If the multiplication signature defines `Money * Percentage -> Money`, all constraints are satisfied. If `rate` is `String`, the solver finds no valid operator and reports an error at the multiplication expression.
 
-### 16.2. Mâu thuẫn ràng buộc
+### 16.2. Conflicting constraints
 
-Ví dụ:
+Example:
 
 ```text
 let value = 10
 value = "ten"
 ```
 
-Nếu DSL quy định biến có một kiểu ổn định, lần gán đầu tạo ràng buộc `type(value) = Integer`; lần gán sau tạo `type(value) = String`. Hai ràng buộc mâu thuẫn và chương trình không hợp lệ.
+If the DSL mandates that a variable has a single stable type, the first assignment yields `type(value) = Integer`; the second yields `type(value) = String`. These two constraints conflict, making the program invalid.
 
-Nếu DSL cho phép biến động, cách diễn giải khác: kiểu của binding có thể thay đổi theo giá trị tại runtime. Khi đó không thể áp dụng quy tắc single-type inference nói trên; ngôn ngữ phải xác định rõ mô hình biến.
+If the DSL allows dynamic variables, the interpretation differs: a binding's type may change at runtime depending on its value. In that case, the single-type inference rule above does not apply; the language must clearly specify its variable model.
 
-### 16.3. Ràng buộc không đủ thông tin
+### 16.3. Under-constrained types
 
-Có trường hợp compiler không thể xác định một kiểu duy nhất:
+Sometimes the compiler cannot determine a unique type:
 
 ```text
 let empty = []
 ```
 
-Kiểu phần tử của danh sách chưa biết. DSL có thể yêu cầu chú thích kiểu `List<Order>`, suy luận từ ngữ cảnh sử dụng hoặc gán kiểu tổng quát như `List<Never>` nếu hệ kiểu định nghĩa cách đó.
+The list's element type is unknown. The DSL can require a type annotation `List<Order>`, infer it from the surrounding usage context, or assign a bottom/universal type such as `List<Never>` if the type system defines one.
 
-Không nên tự chọn một kiểu tùy ý vì điều đó có thể làm thay đổi cách kiểm tra ở những nơi sử dụng sau.
+Avoid guessing an arbitrary type silently, as that can alter how subsequent usages are checked.
 
-## 17. Ràng buộc kiểu và dữ liệu từ bên ngoài
+## 17. Type constraints and external data
 
-Khai báo kiểu trong DSL không bảo đảm dữ liệu thực tế từ JSON, database, API hoặc plugin tuân theo khai báo. Tại ranh giới nhập dữ liệu, cần validation.
+Type declarations inside a DSL do not guarantee that actual data from JSON, databases, APIs, or plugins conforms to those declarations. Validation is required at data ingestion boundaries.
 
-Ví dụ schema:
+Example schema:
 
 ```text
 CustomerInput {
@@ -630,7 +630,7 @@ CustomerInput {
 }
 ```
 
-Khi nhận dữ liệu:
+When receiving data:
 
 ```json
 {
@@ -640,42 +640,42 @@ Khi nhận dữ liệu:
 }
 ```
 
-validator cần phát hiện `age` là chuỗi thay vì số nguyên. `email` có thể hợp lệ nếu kiểu cho phép null. Thông báo nên nêu đường dẫn trường, kiểu mong đợi, kiểu thực tế và điều kiện miền bị vi phạm.
+the validator must detect that `age` is a string instead of an integer. `email` may be valid if the type permits `null`. Error messages should state the field path, expected type, actual type, and violated domain condition.
 
-### 17.1. Kiểm tra nông và sâu
+### 17.1. Shallow vs. deep validation
 
-Kiểm tra nông xác nhận kiểu ngoài cùng, chẳng hạn giá trị là object hoặc list. Kiểm tra sâu xác thực từng thuộc tính và phần tử lồng nhau. DSL cần quy định mức kiểm tra và thời điểm thực hiện, đặc biệt với collection lớn hoặc dữ liệu lazy.
+Shallow validation checks only the outer shape, such as whether a value is an object or a list. Deep validation verifies every nested property and element. The DSL must specify the validation depth and timing, especially for large collections or lazy data.
 
-### 17.2. Validate một lần hay kiểm tra khi dùng?
+### 17.2. Validate once or check on use?
 
-Nếu dữ liệu bất biến sau khi xác thực, kết quả validation có thể được tin cậy trong vòng đời của đối tượng. Nếu dữ liệu mutable hoặc đến từ nguồn thay đổi, cần kiểm tra lại ở điểm sử dụng hoặc dùng wrapper bảo đảm hợp đồng kiểu.
+If data is immutable after validation, validation results can be trusted throughout the object's lifetime. If data is mutable or comes from a changing source, it must be re-checked at usage points or wrapped to enforce the type contract.
 
-## 18. Ràng buộc kiểu và kiểm tra runtime
+## 18. Type constraints and runtime checks
 
-Không phải mọi ràng buộc đều có thể giải quyết tĩnh. Khi kiểu hoặc giá trị chỉ được biết lúc chạy, runtime cần kiểm tra điều kiện tương ứng.
+Not all constraints can be resolved statically. When types or values are only known at execution time, the runtime must enforce the corresponding checks.
 
-Ví dụ, DSL có thể cho phép tham số `Dynamic` được truyền vào hàm yêu cầu `Money`. Runtime kiểm tra giá trị thực tế trước khi gọi hàm. Nếu không tương thích, phát sinh `TypeError` hoặc trả về kiểu kết quả có lỗi.
+For instance, a DSL might allow passing a `Dynamic` parameter into a function expecting `Money`. The runtime checks the actual value before invoking the function. If incompatible, it raises a `TypeError` or returns an error result type.
 
-### 18.1. Kết hợp static và dynamic checks
+### 18.1. Combining static and dynamic checks
 
-Một chiến lược thực tế:
+A practical strategy:
 
-- Kiểm tra tĩnh các khai báo, biểu thức và chữ ký có đủ thông tin.
-- Ghi nhận những ràng buộc chưa thể giải quyết trước khi chạy.
-- Chèn runtime check ở ranh giới dữ liệu động hoặc plugin.
-- Báo lỗi với source span của biểu thức gốc khi runtime check thất bại.
+- Statically validate declarations, expressions, and signatures that have sufficient information.
+- Record constraints that cannot be resolved before execution.
+- Insert runtime checks at dynamic data or plugin boundaries.
+- Report errors with the original expression's source span when a runtime check fails.
 
-### 18.2. Không nhầm lỗi kiểu với lỗi nghiệp vụ
+### 18.2. Do not confuse type errors with business errors
 
-Giá trị `Money` có thể đúng kiểu nhưng vượt ngân sách. Đây là lỗi ràng buộc nghiệp vụ, không phải lỗi kiểu. Ngược lại, truyền `String` vào vị trí yêu cầu `Money` là lỗi kiểu.
+A `Money` value may have the right type yet exceed a budget. That is a business-constraint error, not a type error. Conversely, passing a `String` where `Money` is expected is a type error.
 
-Phân biệt hai loại giúp thông báo, chính sách xử lý và công cụ theo dõi chính xác hơn.
+Separating these two categories improves error messages, handling policies, and monitoring tools.
 
-## 19. Chẩn đoán lỗi ràng buộc kiểu
+## 19. Diagnosing type constraint errors
 
-Một diagnostic kiểu nên cho biết biểu thức nào không thỏa ràng buộc và các kiểu liên quan.
+A type diagnostic should identify which expression failed the constraint and which types were involved.
 
-Ví dụ:
+Example:
 
 ```text
 Type mismatch at rules/shipping.dsl:18:24
@@ -685,97 +685,97 @@ Expression: order.total + "free"
 Reason: operator "+" has no applicable signature for Money and String.
 ```
 
-Thông báo tốt có thể bao gồm:
+A good diagnostic can include:
 
-- Vị trí biểu thức hoặc đối số gây lỗi.
-- Kiểu mong đợi và kiểu thực tế.
-- Ràng buộc hoặc chữ ký không được thỏa.
-- Vị trí khai báo kiểu hoặc hàm liên quan.
-- Gợi ý chuyển đổi hoặc cách viết đúng nếu xác định được.
+- The location of the offending expression or argument.
+- The expected type and the actual type.
+- The unsatisfied constraint or signature.
+- The declaration location of related types or functions.
+- Conversion or rewrite suggestions when determinable.
 
-### 19.1. Báo lỗi tại vị trí phù hợp
+### 19.1. Reporting at the right location
 
-Nếu kiểu sai bắt nguồn từ đối số, nên trỏ vào đối số đó. Nếu vấn đề là chữ ký hàm hoặc khai báo generic, có thể thêm related location trỏ đến khai báo.
+If the wrong type originates from an argument, point to that argument. If the problem lies in a function signature or generic declaration, add a related location pointing to that declaration.
 
-### 19.2. Tránh lỗi dây chuyền
+### 19.2. Avoiding cascading errors
 
-Một biểu thức sai kiểu có thể khiến các biểu thức cha không xác định được kiểu. Type checker nên dùng một kiểu lỗi hoặc unknown type để tiếp tục phân tích có kiểm soát, tránh báo hàng loạt lỗi phụ không giúp người dùng.
+An ill-typed expression can prevent parent expressions from having determinable types. The type checker should use an error type or unknown type to continue analysis cleanly, avoiding a flood of secondary errors that do not help the user.
 
-### 19.3. Gợi ý sửa có cơ sở
+### 19.3. Grounded fix suggestions
 
-Compiler có thể gợi ý `toMoney(...)` hoặc `parseInteger(...)` nếu DSL có hàm chuyển đổi phù hợp. Không nên tự chèn chuyển đổi có thể làm thay đổi semantics hoặc dữ liệu mà người viết không nhận ra.
+The compiler may suggest `toMoney(...)` or `parseInteger(...)` if the DSL provides an appropriate conversion function. It should never automatically insert conversions that silently alter semantics or data without the author's awareness.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chỉ so sánh kiểu theo representation | Dễ trộn `CustomerId`, `OrderId`, `Money` và số thuần | Dùng kiểu miền riêng và quan hệ tương thích rõ |
-| Coercion ngầm quá rộng | Dữ liệu sai được chấp nhận âm thầm | Giới hạn chuyển đổi và yêu cầu chuyển đổi tường minh |
-| Không định nghĩa overload resolution | Một lời gọi có thể chọn kết quả khác nhau | Quy định xếp hạng và báo ambiguity |
-| Bỏ qua nullability | Lỗi null xuất hiện ở runtime | Mô hình hóa kiểu optional và flow narrowing |
-| Không xác định variance | Generic có thể cho phép ghi giá trị không an toàn | Định nghĩa invariant/covariant/contravariant |
-| Trộn lỗi kiểu với lỗi nghiệp vụ | Diagnostic không đúng nguyên nhân | Phân loại type constraints và domain constraints |
-| Suy luận kiểu thiếu quy tắc | Cùng biểu thức có thể được hiểu khác nhau | Đặc tả inference, unification và trường hợp mơ hồ |
-| Chỉ kiểm tra dữ liệu lúc khai báo | Dữ liệu ngoài có thể vi phạm kiểu | Validate tại ranh giới runtime |
-| Không giữ source location | Khó tìm vị trí ràng buộc thất bại | Gắn span và related locations cho type diagnostics |
+| Comparing types solely by representation | Easy to mix up `CustomerId`, `OrderId`, `Money`, and plain numbers | Use distinct domain types and explicit compatibility relations |
+| Overly broad implicit coercions | Bad data gets silently accepted | Restrict conversions and require explicit casts |
+| Undefined overload resolution | A call might pick different targets unpredictably | Specify ranking rules and report ambiguity |
+| Ignoring nullability | Null errors surface at runtime | Model optional types and flow narrowing |
+| Unspecified generic variance | Generics might allow unsafe writes | Define invariant/covariant/contravariant rules |
+| Mixing type errors with business errors | Diagnostics point to the wrong root cause | Separate type constraints from domain constraints |
+| Under-specified type inference | Identical expressions may be interpreted inconsistently | Specify inference, unification, and ambiguity handling |
+| Checking data only at declaration time | External data can violate types | Validate at runtime boundaries |
+| Dropping source locations | Hard to pinpoint where constraints failed | Attach spans and related locations to type diagnostics |
 
-## 21. Quy trình kiểm tra ràng buộc kiểu trong DSL
+## 21. Type constraint checking workflow in a DSL
 
-Một type checker có thể tổ chức theo các bước:
+A type checker can be organized into the following steps:
 
-1. **Thu thập khai báo:** đọc kiểu entity, thuộc tính, hàm, rule và generic parameter.
-2. **Phân giải tên:** xác định identifier tham chiếu đến symbol nào.
-3. **Gán kiểu cơ bản:** xác định kiểu của literal, identifier và truy cập thuộc tính.
-4. **Tạo ràng buộc:** thêm điều kiện từ gán, toán tử, lời gọi hàm, nhánh và collection.
-5. **Giải ràng buộc:** áp dụng equality, subtype, variance và conversion rules.
-6. **Kiểm tra refinement:** xác thực miền giá trị nếu có thể chứng minh tĩnh; nếu không, yêu cầu runtime validation.
-7. **Gắn kiểu kết quả:** ghi kiểu đã xác định vào AST hoặc semantic model.
-8. **Phát diagnostic:** báo các ràng buộc mâu thuẫn hoặc chưa giải quyết được.
-9. **Chuẩn bị runtime checks:** đánh dấu những điểm cần xác thực động.
+1. **Collect declarations:** read entity types, attributes, functions, rules, and generic parameters.
+2. **Resolve names:** determine which symbol each identifier refers to.
+3. **Assign basic types:** determine types of literals, identifiers, and property accesses.
+4. **Generate constraints:** add conditions from assignments, operators, calls, branches, and collections.
+5. **Solve constraints:** apply equality, subtyping, variance, and conversion rules.
+6. **Check refinements:** validate value ranges statically where provable; otherwise require runtime validation.
+7. **Attach result types:** record resolved types on the AST or semantic model.
+8. **Emit diagnostics:** report conflicting or unresolved constraints.
+9. **Prepare runtime checks:** mark points requiring dynamic validation.
 
-Không phải compiler nào cũng cần một constraint solver tổng quát. DSL có hệ kiểu đơn giản có thể kiểm tra trực tiếp từng node. Khi có generic, subtype và inference phức tạp, mô hình ràng buộc tường minh thường giúp tổ chức thuật toán tốt hơn.
+Not every compiler requires a general-purpose constraint solver. A DSL with a simple type system can check nodes directly. When generics, subtyping, and complex inference exist, an explicit constraint model helps structure the algorithm cleanly.
 
-## 22. Kiểm thử ràng buộc kiểu
+## 22. Testing type constraints
 
-Bộ kiểm thử nên xác nhận cả trường hợp hợp lệ, không hợp lệ và trường hợp biên.
+The test suite should verify valid cases, invalid cases, and boundary cases.
 
-Các nhóm test hữu ích:
+Useful test categories:
 
-- Gán cùng kiểu và gán subtype.
-- Gán kiểu không tương thích.
-- Toán tử với mọi tổ hợp kiểu được hỗ trợ và không được hỗ trợ.
-- Gọi hàm đúng/sai số lượng và kiểu đối số.
-- Kiểu trả về ở nhiều nhánh.
-- Generic constraint và variance.
-- Type inference với một và nhiều ràng buộc.
-- Ràng buộc mâu thuẫn hoặc thiếu thông tin.
-- Nullability và type narrowing.
-- Refinement type với giá trị biên.
-- Tiền tệ, đơn vị đo và precision.
-- Dữ liệu ngoài không tuân theo schema.
-- Runtime checks và diagnostic tại source location.
+- Same-type assignments and subtype assignments.
+- Incompatible type assignments.
+- Operators across all supported and unsupported type combinations.
+- Function calls with valid/invalid argument counts and types.
+- Return types across multiple branches.
+- Generic constraints and variance.
+- Type inference with single and multiple constraints.
+- Conflicting or under-constrained rules.
+- Nullability and type narrowing.
+- Refinement types with boundary values.
+- Currencies, units of measurement, and precision.
+- External data violating schemas.
+- Runtime checks and diagnostics with source locations.
 
-Với các phép biến đổi kiểu hoặc overload phức tạp, nên có test chứng minh cùng một chương trình luôn chọn cùng chữ ký và tạo cùng kiểu kết quả theo đặc tả.
+For complex type transformations or overloading, tests should verify that the same program always selects the same signature and yields the same result type according to the specification.
 
-## 23. Nguyên tắc thiết kế ràng buộc kiểu cho DSL
+## 23. Principles for designing DSL type constraints
 
-Khi thiết kế hệ kiểu, có thể áp dụng các nguyên tắc sau:
+When designing a type system, apply the following principles:
 
-1. **Định nghĩa rõ kiểu và quan hệ kiểu.** Nêu kiểu cơ bản, kiểu miền, subtype, optional và generic.
-2. **Công bố chữ ký toán tử và hàm.** Xác định kiểu đầu vào, kiểu kết quả và overload được hỗ trợ.
-3. **Quy định chuyển đổi.** Phân biệt chuyển đổi ngầm với chuyển đổi tường minh, giới hạn coercion.
-4. **Mô hình hóa miền nghiệp vụ.** Dùng `Money`, `Percentage`, `CustomerId` hoặc refinement type khi representation giống nhau nhưng ý nghĩa khác.
-5. **Xác định nullability.** Không gộp null, thiếu, rỗng và unknown nếu nghiệp vụ cần phân biệt.
-6. **Đặc tả generic variance.** Cho biết tham số kiểu invariant, covariant hay contravariant.
-7. **Định nghĩa suy luận kiểu.** Nêu cách tạo, giải và báo ràng buộc mơ hồ.
-8. **Kiểm tra ở ranh giới dữ liệu.** Xác thực nguồn ngoài và plugin trước khi dùng.
-9. **Giữ diagnostic có cấu trúc.** Nêu kiểu mong đợi, kiểu thực tế, vị trí và nguyên nhân.
-10. **Phân biệt lỗi kiểu với lỗi miền.** Kiểu đúng không đồng nghĩa giá trị đáp ứng mọi quy tắc nghiệp vụ.
+1. **Clearly define types and type relationships.** Specify base types, domain types, subtyping, optionals, and generics.
+2. **Publish operator and function signatures.** Define input types, result types, and supported overloads.
+3. **Regulate conversions.** Distinguish implicit from explicit conversions and limit coercions.
+4. **Model the business domain.** Use `Money`, `Percentage`, `CustomerId`, or refinement types when representations match but meanings differ.
+5. **Specify nullability.** Do not conflate `null`, missing, empty, and unknown when the domain distinguishes them.
+6. **Specify generic variance.** Indicate whether type parameters are invariant, covariant, or contravariant.
+7. **Define type inference.** State how constraints are generated, solved, and reported when ambiguous.
+8. **Validate at data boundaries.** Verify external sources and plugins before use.
+9. **Keep diagnostics structured.** Include expected type, actual type, location, and cause.
+10. **Separate type errors from domain errors.** A valid type does not guarantee a value satisfies all business rules.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Ràng buộc kiểu là những điều kiện xác định các giá trị và biểu thức có thể được kết hợp an toàn theo hệ kiểu của DSL. Chúng xuất hiện trong phép gán, toán tử, lời gọi hàm, giá trị trả về, collection, nhánh điều kiện, generic và dữ liệu miền.
+Type constraints are the conditions determining which values and expressions can be safely combined under a DSL's type system. They appear in assignments, operators, function calls, return values, collections, conditional branches, generics, and domain data.
 
-Type checker có thể dùng tương thích chính xác, subtype, structural typing, chuyển đổi, suy luận và unification để giải các ràng buộc. Những cơ chế như nullability, refinement type, đơn vị đo và generic constraints giúp mô hình hóa chính xác hơn dữ liệu mà DSL phục vụ.
+A type checker can employ exact compatibility, subtyping, structural typing, conversions, inference, and unification to solve these constraints. Mechanisms such as nullability, refinement types, units of measurement, and generic constraints help model the data served by the DSL more accurately.
 
-Một DSL đáng tin cậy cần định nghĩa ràng buộc rõ ràng, kiểm tra chúng trước khi thực hiện tác động, xác thực dữ liệu ở ranh giới runtime và đưa ra diagnostic có thể hành động. Nhờ đó, lỗi kiểu được phát hiện đúng lúc, các thao tác có ý nghĩa hơn và mô hình miền được bảo vệ nhất quán.
+A reliable DSL defines its constraints clearly, checks them before effects occur, validates data at runtime boundaries, and delivers actionable diagnostics. As a result, type errors are caught at the right time, operations carry clearer meaning, and the domain model is consistently protected.

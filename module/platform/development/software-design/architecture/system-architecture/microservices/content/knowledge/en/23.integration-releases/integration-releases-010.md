@@ -1,113 +1,113 @@
-# Quay lui mã nguồn, cấu hình và xử lý thay đổi dữ liệu khó đảo ngược
+# Rolling Back Code, Configuration, and Handling Hard-to-Reverse Data Changes
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Tích hợp và phát hành.  
-> **Mục tiêu:** thiết kế cơ chế quay lui bản triển khai và cấu hình an toàn, nhận diện những thay đổi dữ liệu không thể quay ngược bằng cách chạy code cũ, đồng thời xác định khi nào cần khôi phục dữ liệu, sửa tiến (roll forward) hoặc thực hiện hành động bù trừ.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Integration and Releases.  
+> **Goal:** Design safe rollback mechanisms for deployments and configuration, identify data mutations that cannot be undone simply by running old code, and determine when to perform data restoration, roll forward, or compensating actions.
 
-## 1. Bài toán: vì sao một lệnh “rollback” không đủ?
+## 1. The Problem: A Single "Rollback" Command Is Never Enough
 
-Hệ thống thương mại điện tử có **API Gateway**, **Order Service**, **Payment Service**, **Inventory Service**, **Notification Service** và database riêng cho từng service. Nhóm phát triển triển khai phiên bản Order mới:
+An e-commerce system runs **API Gateway**, **Order Service**, **Payment Service**, **Inventory Service**, **Notification Service**, and a separate database per service. The engineering team rolls out a new Order release:
 
-- Order Service từ **v12** lên **v13**.
-- Cờ tính năng **checkout.pricing-v2** từ OFF sang ON cho 20% người dùng.
-- Database thêm cột, backfill lại giá trị và sau đó xóa một cột cũ.
-- Order phát sự kiện có schema mới; Payment và Notification bắt đầu tiêu thụ.
-- Một số khách hàng đã hoàn tất thanh toán qua đường code mới.
+- Order Service upgrades from **v12** to **v13**.
+- Feature flag **checkout.pricing-v2** flips from OFF to ON for 20% of users.
+- The database adds a column, backfills values, and subsequently drops a legacy column.
+- Order emits events with a new schema; Payment and Notification begin consuming them.
+- Several customers complete payments through the new code path.
 
-Sau khi phát hành, phát hiện lỗi tính tổng tiền. Nhóm vận hành quyết định đưa Order từ v13 trở về v12. Nhưng v12 có thể không hiểu cột hoặc event mới; các đơn đã tạo theo thuật toán v2 cũng không thể “chưa từng xảy ra”. Nếu chạy v12 lên schema không tương thích, dịch vụ có thể lỗi ngay khi khởi động hoặc đọc/ghi dữ liệu sai.
+After release, a bug in total price calculation surfaces. Operations decides to roll Order back from v13 to v12. However, v12 may not understand the new column or event; orders already placed under algorithm v2 cannot simply "un-happen." Running v12 against an incompatible schema can crash the service at startup or corrupt reads and writes.
 
-**Vấn đề cốt lõi:** rollback một bản triển khai chỉ đổi **code đang chạy**. Nó không tự hoàn tác cấu hình trong control plane, schema/data đã thay đổi, message đã phát, tiền đã thu, email đã gửi, cache đã sinh hoặc side effect ở hệ thống khác.
+**The core issue:** rolling back a deployment changes only **running application code**. It does not automatically revert control-plane configurations, mutated schemas/data, published messages, captured payments, sent emails, populated caches, or external system side effects.
 
-Trong microservices, khả năng quay lui là thuộc tính của **toàn bộ chuỗi thay đổi và trạng thái hệ thống**, không chỉ của artifact ứng dụng.
+In microservices, recoverability is a property of the **entire chain of changes and system state**, not merely the application artifact.
 
-## 2. Những loại trạng thái cần phân biệt
+## 2. State Categories to Distinguish
 
-| Thành phần | Ví dụ thay đổi | Có thể quay lui thế nào? | Rủi ro |
+| Component | Example Change | How Can It Revert? | Risk |
 | --- | --- | --- | --- |
-| **Mã ứng dụng** | Order v12 → v13 | Chuyển traffic về artifact v12 đã biết tốt | v12 có thể không tương thích dữ liệu/contract hiện tại |
-| **Cấu hình runtime** | Timeout, endpoint, pool size | Trả về revision cấu hình đã xác minh | Snapshot lan chậm, không đồng nhất giữa pod |
-| **Feature flag** | Bật pricing-v2 cho 20% | Chuyển cohort về legacy nếu đường cũ còn an toàn | Request đang xử lý và dữ liệu đã ghi không tự hoàn tác |
-| **Secret/credential** | Xoay API key hoặc certificate | Khôi phục trạng thái tin cậy theo quy trình rotation | Key cũ có thể đã bị thu hồi hoặc lộ; không tùy tiện tái sử dụng |
-| **Database schema** | Thêm/đổi/xóa cột | Migration bổ sung hoặc reverse migration có kiểm soát | Drop/rename có thể phá version cũ |
-| **Database data** | Backfill, đổi meaning của field | Sửa tiến, phục hồi bản sao hoặc bù trừ theo nghiệp vụ | Cập nhật có thể làm mất thông tin không tái tạo được |
-| **Message/event** | Phát OrderPaid phiên bản mới | Consumer tương thích hoặc phát event sửa/bù | Event đã được xử lý bởi nhiều hệ thống |
-| **Tác vụ bên ngoài** | Charge thẻ, gửi email, gọi partner API | Compensation/đối soát nếu nghiệp vụ cho phép | Không thể “unsend” email hoặc xóa giao dịch đã settle chỉ bằng rollback |
-| **Cache/search index** | Thay schema cache, index lại dữ liệu | Invalidate/rebuild theo version | Cache cũ/mới có thể làm đọc sai |
-| **Hạ tầng** | Routing, ingress, service discovery | Phục hồi manifest/route revision | Traffic, session và connection không chuyển tức thì |
+| **Application code** | Order v12 → v13 | Shift traffic back to known-good v12 artifact | v12 may be incompatible with current data or contracts |
+| **Runtime configuration** | Timeouts, endpoints, pool sizes | Revert to verified config revision | Slow propagation causes uneven settings across pods |
+| **Feature flags** | Enable pricing-v2 for 20% | Switch cohort back to legacy if legacy path stays safe | In-flight requests and persisted records do not auto-revert |
+| **Secrets/credentials** | Rotate API keys or certificates | Restore trusted state per rotation policy | Old keys may be revoked or leaked; never reuse blindly |
+| **Database schemas** | Add/alter/drop columns | Forward additive migration or controlled reverse migration | Drops/renames can break legacy versions |
+| **Database data** | Backfills, altered field semantics | Roll forward, point-in-time restore, or business compensation | Mutations may destroy unrecoverable information |
+| **Messages/events** | Emit OrderPaid v2 | Compatible consumers or compensating/correcting events | Events already processed across multiple systems |
+| **External actions** | Charge card, send email, call partner API | Compensation/reconciliation where business allows | Cannot "unsend" emails or erase settled transactions via rollback |
+| **Caches/search indexes** | Change cache schema, re-index | Versioned invalidation/rebuilds | Mixed old/new caches cause misreads |
+| **Infrastructure** | Routing, ingress, service discovery | Restore manifest/route revisions | Traffic, sessions, and connections do not drain instantaneously |
 
-Khi lập kế hoạch phát hành, cần gắn nhãn **mức độ đảo ngược được** cho từng thay đổi. Nếu một thao tác có side effect không thể thu hồi, phải thiết kế cách phục hồi riêng trước khi bật cho người dùng.
+When planning a release, tag every change with its **reversibility level**. Whenever an operation triggers irrevocable side effects, design dedicated recovery workflows before exposing it to users.
 
-## 3. Phân biệt rollback, roll forward, restore và compensation
+## 3. Distinguishing Rollback, Roll Forward, Restore, and Compensation
 
 ### 3.1. Rollback
 
-**Rollback** là đưa một thành phần trở lại phiên bản hoặc chính sách đã biết tốt. Ví dụ:
+**Rollback** reverts a component to a prior known-good version or policy. Examples:
 
-- Deployment dùng lại container image v12 thay vì v13.
-- Config revision 103 trở về 102.
-- Flag pricing-v2 chuyển OFF.
-- Gateway route chuyển traffic về upstream version cũ.
+- Redeploying container image v12 instead of v13.
+- Reverting config revision 103 back to 102.
+- Toggling flag `pricing-v2` OFF.
+- Shifting gateway routes back to the prior upstream version.
 
-Rollback phù hợp khi **trạng thái dùng chung vẫn tương thích** với phiên bản cũ và side effect chưa phá giả định của nó.
+Rollback works when **shared state remains compatible** with the legacy version and side effects have not broken its assumptions.
 
-### 3.2. Roll forward
+### 3.2. Roll Forward
 
-**Roll forward** là phát hành bản sửa mới, ví dụ v14, để khắc phục lỗi v13 trong khi vẫn giữ schema và dữ liệu đã được chuyển. Chọn hướng này khi:
+**Roll forward** ships a new patch release, e.g., v14, fixing v13's defect while keeping migrated schemas and data intact. Choose this when:
 
-- Dữ liệu mới không thể được đọc/ghi an toàn bằng bản cũ.
-- Migration đã xóa hoặc chuyển đổi dữ liệu theo cách không thể đảo ngược.
-- Các service khác đã phụ thuộc contract mới.
-- Việc dùng code cũ làm tăng nguy cơ sai dữ liệu.
-- Bản sửa giới hạn và có thể phát hành an toàn nhanh hơn việc đảo ngược nhiều lớp trạng thái.
+- New data cannot be safely read or written by legacy code.
+- Migrations deleted or transformed data irreversibly.
+- Other services already depend on the new contract.
+- Running legacy code increases data corruption risk.
+- A targeted patch can ship faster and safer than unwinding multi-layer state.
 
-Roll forward cũng có rủi ro triển khai mới; cần kiểm thử, quan sát và giới hạn blast radius như một release khác.
+Rolling forward carries standard deployment risks; test, observe, and bound blast radius like any release.
 
-### 3.3. Restore và point-in-time recovery
+### 3.3. Restore and Point-in-Time Recovery
 
-**Restore** đưa dữ liệu về bản backup hoặc trạng thái tại một thời điểm được hỗ trợ. Với cơ sở dữ liệu, **point-in-time recovery (PITR)** có thể khôi phục đến mốc cụ thể nếu hệ thống lưu đủ snapshot và transaction log/WAL.
+**Restore** reverts data to a backup or supported historical checkpoint. For databases, **point-in-time recovery (PITR)** restores to a precise timestamp given retained snapshots and transaction logs/WAL.
 
-Restore dữ liệu production không đồng nghĩa rollback code: nó có thể làm mất tất cả giao dịch hợp lệ phát sinh sau mốc khôi phục và khiến các service khác vẫn giữ trạng thái mới. Vì vậy phục hồi cần tính đến **RPO**, **RTO**, đồng bộ giữa hệ thống và phương án replay/reconcile.
+Restoring a production database is not a clean code rollback: it can wipe out legitimate transactions committed after the recovery point while leaving peer services on newer states. Recovery must weigh **RPO**, **RTO**, cross-service synchronization, and replay/reconciliation plans.
 
 ### 3.4. Compensation
 
-**Compensation** là một hành động nghiệp vụ mới nhằm xử lý tác động của hành động trước đó, chứ không xóa lịch sử. Ví dụ:
+**Compensation** executes a new business action to offset an earlier action rather than erasing history. Examples:
 
-- Đơn đã charge thành công nhưng không thể giao: thực hiện **refund** theo chính sách.
-- Đã giữ hàng nhưng không thể thanh toán: **release reservation**.
-- Đã phát thông báo sai: gửi thông báo điều chỉnh.
-- Đã cập nhật ledger: tạo bút toán đảo/điều chỉnh có audit, không xóa bản ghi lịch sử.
+- Order charged successfully yet unfulfillable: issue a **refund** per policy.
+- Inventory reserved yet payment failed: **release reservation**.
+- Incorrect notification dispatched: send a clarifying correction notice.
+- Ledger updated erroneously: append an audited reversing/adjustment entry rather than deleting history.
 
-Compensation phải có **idempotency**, quyền thực hiện, điều kiện trạng thái, khả năng đối soát và dấu vết audit. Không mặc định mọi hành động đều bù trừ được hoàn toàn; email đã đọc hoặc dữ liệu đã lộ là ví dụ không thể “thu hồi” bằng một thao tác kỹ thuật.
+Compensation requires **idempotency**, authorization, state preconditions, reconcilability, and audit trails. Never assume every action is fully compensable; a read email or leaked sensitive data cannot be "recalled" technically.
 
-### 3.5. Bảng quyết định sơ bộ
+### 3.5. Preliminary Decision Table
 
-| Tình huống | Hướng ưu tiên thường gặp | Điều kiện bắt buộc |
+| Scenario | Typically Favored Action | Mandatory Precondition |
 | --- | --- | --- |
-| Code mới lỗi, schema/data chưa đổi | Rollback deployment | Artifact cũ còn tương thích |
-| Config timeout mới làm tăng lỗi | Revert config revision | Có snapshot và propagation rõ |
-| Flag tính năng phụ gây tăng tải | Tắt flag/kill switch | Nhánh OFF an toàn, update tới instance đủ nhanh |
-| Schema mở rộng thêm cột nullable | Có thể rollback code | Code cũ vẫn chạy trên schema mở rộng |
-| Đã drop cột mà code cũ cần | Roll forward hoặc sửa schema có kế hoạch | Không đưa code cũ lên nếu thiếu dữ liệu/cột |
-| Đã ghi dữ liệu theo semantics mới | Roll forward + reconciliation | Bảo toàn các giao dịch đã cam kết |
-| Payment đã charge sai | Dừng giao dịch mới + điều tra + compensation | Không retry mù hoặc sửa ledger trực tiếp |
-| Database bị xóa dữ liệu hàng loạt | Đánh giá PITR/restore | Biết RPO/RTO, mất dữ liệu và quan hệ với service khác |
-| Event schema mới làm consumer cũ lỗi | Dừng producer/route, sửa consumer hoặc phát contract tương thích | Xử lý queue tồn đọng và DLQ |
+| Buggy new code, schema/data untouched | Rollback deployment | Legacy artifact remains compatible |
+| New timeout config spikes errors | Revert config revision | Snapshot exists with clear propagation |
+| Auxiliary feature flag spikes load | Toggle flag OFF / kill switch | OFF branch safe; updates reach pods fast enough |
+| Schema expanded with nullable column | Code rollback remains viable | Legacy code operates cleanly on expanded schema |
+| Dropped column required by old code | Roll forward or planned schema repair | Never boot legacy code missing required data/columns |
+| Data written under new semantics | Roll forward + reconciliation | Preserve committed valid transactions |
+| Payment charged wrong amount | Halt new charges + investigate + compensate | Never blindly retry or edit ledgers directly |
+| Bulk data accidentally deleted from DB | Evaluate PITR/restore | Know RPO/RTO, data loss scope, and cross-service links |
+| New event schema breaks old consumers | Pause producer/route, patch consumer or emit compatible contract | Handle queued backlog and DLQs |
 
-Bảng này định hướng xử lý, không thay thế runbook và kiểm tra trạng thái thực của hệ thống.
+This table guides triage; it does not replace runbooks or live system state checks.
 
-## 4. Đơn vị phát hành phải truy vết được
+## 4. Release Units Must Be Traceable
 
-Muốn rollback, phải biết chính xác **đã phát hành cái gì**. Một release record nên liên kết:
+To roll back safely, you must know **exactly what was released**. A release record should link:
 
-- **Git commit SHA/tag** và version artifact.
-- **Container image digest**, không chỉ tag dạng latest hoặc stable.
-- **Application configuration revision** và flag ruleset version.
-- **Database migration set/version**, cùng tiến độ backfill.
-- **API/event contract versions** mà release hỗ trợ.
-- **Infrastructure/Gateway/Ingress revision** nếu thay đổi tuyến.
-- **Thời điểm triển khai**, môi trường, actor/change ticket và cohort.
-- **Health/SLO trước và sau**, cùng quyết định tiếp tục hoặc dừng rollout.
+- **Git commit SHA/tag** and artifact version.
+- **Container image digest**, never solely mutable tags like `latest` or `stable`.
+- **Application configuration revision** and flag ruleset version.
+- **Database migration set/version** plus backfill progress.
+- **Supported API/event contract versions**.
+- **Infrastructure/Gateway/Ingress revisions** if routing changed.
+- **Deployment timestamps**, environment, actor/change ticket, and cohort.
+- **Before/after health/SLOs** and rollout advance/halt decisions.
 
-Ví dụ manifest để vận hành tham khảo:
+Illustrative operational manifest:
 
 ~~~yaml
 releaseId: checkout-2026-11-12-r13
@@ -142,102 +142,102 @@ rollback:
   schemaRollbackAllowed: false
 ~~~
 
-Manifest **minh họa**, không phải cấu trúc chuẩn của công cụ cụ thể. Giá trị digest trong ví dụ là placeholder và không thể dùng để triển khai thật.
+This is an **illustrative manifest**, not a tool-specific schema. Digest placeholders cannot be used for real deployments.
 
-**Release không phải chỉ có một version.** Nó là một tập revision và trạng thái, đôi khi thay đổi ở nhiều thời điểm. Runbook phải xác định tổ hợp nào được phép chạy cùng nhau.
+**A release is never just a single version.** It is a tuple of revisions and state, often shifting at different moments. Runbooks must state which combinations are valid to run together.
 
-## 5. Chuẩn bị rollback trước khi phát hành
+## 5. Preparing Rollback Before Release
 
-Rollback an toàn bắt đầu **trước** khi code mới được triển khai.
+Safe rollback starts **before** deploying new code.
 
-1. **Lưu artifact cũ:** image và config revision đã biết tốt phải còn tồn tại và được kiểm chứng.
-2. **Đặt compatibility window:** version cũ có đọc/ghi được schema và message mới trong giai đoạn chuyển đổi?
-3. **Thiết kế migration có thể mở rộng trước:** giữ field cũ cho đến khi mọi consumer đã rời bỏ.
-4. **Định nghĩa rollback trigger:** tỷ lệ lỗi, latency, business invariant, số payment mismatch, backlog.
-5. **Xác định ai quyết định:** owner, on-call, người duyệt thay đổi nhạy cảm, người thực thi và người đối soát.
-6. **Biết thời gian hội tụ:** config/flag cập nhật đến tất cả instance mất bao lâu; routing drain mất bao lâu.
-7. **Chuẩn bị backup/restore runbook:** biết giới hạn RPO/RTO và đã kiểm tra khả năng restore.
-8. **Có lối xử lý dữ liệu đã ghi:** versioning, idempotency, audit, reconciliation và compensation.
-9. **Kiểm thử kịch bản thất bại:** không chỉ kiểm tra đường triển khai thành công.
-10. **Gắn cổng ra quyết định:** có thể tạm dừng phát hành, giữ một tỷ lệ nhỏ, tắt cờ hoặc roll forward.
+1. **Retain legacy artifacts:** verified known-good images and config revisions remain stored and runnable.
+2. **Maintain compatibility windows:** can legacy versions read/write new schemas and messages during transition?
+3. **Design additive migrations first:** retain legacy fields until all consumers migrate away.
+4. **Define rollback triggers:** error rates, latencies, business invariants, payment mismatches, queue backlogs.
+5. **Clarify decision authority:** owners, on-call responders, approvers for sensitive changes, executors, and reconcilers.
+6. **Know convergence times:** how fast config/flag updates reach all pods; how long routing drain takes.
+7. **Prepare backup/restore runbooks:** confirm RPO/RTO bounds and rehearse actual restores.
+8. **Plan for already-written data:** versioning, idempotency, audits, reconciliation, and compensation.
+9. **Test failure paths:** do not verify only the happy deployment path.
+10. **Embed decision gates:** ability to pause rollouts, hold a small cohort, flip flags OFF, or roll forward.
 
-Một tài liệu “rollback: chạy lệnh rollback deployment” là chưa đủ nếu release có migration dữ liệu và side effect.
+A runbook line reading "rollback: run deployment rollback command" is inadequate whenever a release involves data migrations and side effects.
 
-## 6. Quay lui mã ứng dụng
+## 6. Rolling Back Application Code
 
-### 6.1. Quay lui deployment khác với đảo commit Git
+### 6.1. Deployment Rollback Differs from Git Revert
 
-Trong CI/CD, binary/container image đã được build và xác minh là đơn vị triển khai. **Rollback runtime** thường là chuyển về image trước đã biết tốt, không cần viết lại lịch sử Git.
+In CI/CD, the verified binary/container image is the deployment unit. **Runtime rollback** typically restores a prior known-good image without rewriting Git history.
 
-- **Runtime rollback:** thay revision của Kubernetes Deployment, image digest hoặc traffic routing.
-- **Git revert:** tạo commit mới đảo thay đổi mã nguồn ở repository dùng chung; lịch sử vẫn tuyến tính và audit được.
-- **Git reset/force push:** viết lại lịch sử branch, có thể phá công việc của người khác; không phải cách tiêu chuẩn để khôi phục production.
-- **Build lại cùng tag:** không đảm bảo nhận đúng artifact cũ nếu dependency/build không tái lập được.
+- **Runtime rollback:** switching Kubernetes Deployment revisions, image digests, or traffic routing.
+- **Git revert:** creating a new commit undoing source changes in a shared repo; preserves linear auditable history.
+- **Git reset/force push:** rewrites branch history, risking teammates' work; never standard practice for production recovery.
+- **Rebuilding the same tag:** fails to guarantee identical bytes if dependencies or builds are non-reproducible.
 
-Trong repository dùng chung, ưu tiên **git revert** cho việc đảo một commit cần duy trì lịch sử, và để pipeline tạo artifact mới theo quy định. Khi xử lý sự cố đang xảy ra, runtime rollback thường cần thực hiện trước nếu an toàn.
+In shared repositories, favor **git revert** to undo commits cleanly while letting pipelines build fresh artifacts per policy. During active incidents, perform runtime rollback first when safe.
 
-### 6.2. Ví dụ Kubernetes Deployment
+### 6.2. Kubernetes Deployment Example
 
-Một số lệnh có thể dùng khi Deployment đã có revision lịch sử:
+Commands usable when a Deployment retains revision history:
 
 ~~~bash
-# Xem các revision của Deployment.
+# View Deployment revision history.
 kubectl rollout history deployment/order-service -n commerce
 
-# Kiểm tra trạng thái rollout hiện tại.
+# Check current rollout status.
 kubectl rollout status deployment/order-service -n commerce
 
-# Chuyển về revision trước nếu đã xác nhận tương thích dữ liệu/contract.
+# Revert to prior revision once data/contract compatibility is confirmed.
 kubectl rollout undo deployment/order-service -n commerce
 
-# Theo dõi sau khi quay lui.
+# Monitor rollback progress.
 kubectl rollout status deployment/order-service -n commerce
 ~~~
 
-Các lệnh trên là ví dụ vận hành, chỉ nên thực hiện trong đúng cluster, namespace, quyền và runbook của tổ chức. **kubectl rollout undo** chỉ giúp đổi template revision của Deployment; nó không rollback database, message, feature flag, ConfigMap ngoài template hoặc side effect.
+These are operational examples to execute only within proper clusters, namespaces, permissions, and organizational runbooks. **`kubectl rollout undo`** reverts only the Deployment pod template; it does not roll back databases, messages, feature flags, external ConfigMaps, or side effects.
 
-Kubernetes không giữ vô hạn mọi revision: **revisionHistoryLimit**, image registry retention và khả năng pull image ảnh hưởng rollback. Nếu các image cũ đã bị xóa, history manifest còn nhưng rollback vẫn có thể thất bại.
+Kubernetes retains bounded history: **`revisionHistoryLimit`**, registry retention policies, and image pull availability affect rollbacks. If old images were purged, manifest history may exist while rollback fails to pull pods.
 
-Với GitOps như Argo CD/Flux, thay đổi trực tiếp cluster có thể bị controller đồng bộ lại theo Git. Kế hoạch phục hồi phải xác định **source of truth** và cách cập nhật Git/desired state, tránh tình trạng vừa rollback xong lại tự quay về release lỗi.
+With GitOps tools like Argo CD or Flux, direct cluster edits may be overwritten back to faulty desired state in Git. Recovery plans must respect the **source of truth** and update Git/desired state accordingly so controllers don't re-apply the broken release.
 
-### 6.3. Traffic shift/canary
+### 6.3. Traffic Shifting / Canary
 
-Nếu triển khai song song v12 và v13, có thể:
+When running v12 and v13 side by side:
 
-1. Giữ v12 đang hoạt động.
-2. Gửi 1–5% traffic sang v13.
-3. Quan sát metrics theo variant.
-4. Nếu lỗi, chuyển traffic v13 về 0.
-5. Drain in-flight request và xử lý background job đã được v13 khởi chạy.
-6. Điều tra dữ liệu/event v13 đã phát trước khi xóa deployment.
+1. Keep v12 healthy and running.
+2. Route 1–5% of traffic to v13.
+3. Monitor variant-segmented metrics.
+4. On failure, drop v13 traffic to 0%.
+5. Drain in-flight requests and handle background jobs spawned by v13.
+6. Audit data/events emitted by v13 before terminating its deployment.
 
-Việc hạ traffic về 0 không tự hủy request đã đến pod v13 hoặc message đã vào queue. Với trạng thái giao dịch, cần theo dõi đến khi đạt điểm kết thúc an toàn.
+Dropping traffic to 0% does not kill requests already inside v13 pods or messages already queued. Track in-flight transactions until they reach safe terminal states.
 
-### 6.4. Khi không được rollback mã
+### 6.4. When Code Must Not Be Rolled Back
 
-Tránh đưa code cũ lên nếu:
+Avoid restoring legacy code if:
 
-- Code cũ không hiểu field/schema đã trở thành nguồn dữ liệu chính.
-- Code cũ ghi đè hoặc bỏ mất dữ liệu mới khi cập nhật record.
-- Event version cũ phá consumer mới hoặc không còn được chấp nhận.
-- Logic quyền/bảo mật cũ có lỗ hổng nghiêm trọng vừa được vá.
-- Secret/credential hoặc API partner đã thay đổi làm client cũ không thể kết nối.
-- Transaction đã chuyển sang trạng thái mà state machine cũ không biểu diễn được.
+- Legacy code cannot decode fields/schemas that have become authoritative.
+- Legacy code overwrites or strips newly persisted fields on record updates.
+- Legacy event versions break new consumers or violate active contracts.
+- Legacy security/authorization code reopens a freshly patched critical vulnerability.
+- Partner APIs or rotated secrets/credentials render old clients unable to connect.
+- Transactions entered states unrepresentable in the legacy state machine.
 
-Trong các trường hợp này, dùng **roll forward**, adapter tương thích hoặc chế độ tạm dừng thao tác nguy hiểm để bảo vệ dữ liệu.
+In these scenarios, choose **roll forward**, compatible adapters, or selectively pausing risky operations to protect data integrity.
 
-## 7. Quay lui cấu hình runtime
+## 7. Rolling Back Runtime Configuration
 
-Cấu hình có thể thay đổi hành vi mà không đổi image, ví dụ:
+Configuration changes alter runtime behavior without touching container images:
 
-- Connection pool từ 40 lên 400 làm downstream database cạn connection.
-- Timeout từ 1000 ms xuống 100 ms làm request bị timeout hàng loạt.
-- Đổi endpoint sai region khiến dữ liệu đi sai cụm.
-- Đổi retry policy gây **retry storm**.
-- Bật circuit breaker/feature flag sai đối tượng.
-- Thay cache TTL khiến client đọc dữ liệu cũ quá lâu.
+- Raising connection pools from 40 to 400 exhausts downstream database connections.
+- Lowering timeouts from 1000 ms to 100 ms triggers widespread request timeouts.
+- Misrouting endpoints to the wrong region sends traffic to the wrong cluster.
+- Tweaking retry policies triggers **retry storms**.
+- Targeting circuit breakers or feature flags at the wrong cohort.
+- Extending cache TTLs causes clients to read excessively stale data.
 
-Một cấu hình nên có **revision**, validation và audit:
+Configurations should maintain **revisions**, validation, and audit trails:
 
 ~~~yaml
 service: order-service
@@ -255,48 +255,48 @@ resilience:
       baseDelayMs: 150
 ~~~
 
-Đây là cấu trúc minh họa, không mặc định tương thích với Spring Boot properties của một module cụ thể.
+This is an illustrative structure, not guaranteed compatible with Spring Boot properties of any specific module.
 
-### 7.1. Quy trình revert config
+### 7.1. Config Revert Procedure
 
-1. Xác định change gây lỗi và revision gần nhất đã biết tốt.
-2. Kiểm tra **khác biệt cấu hình** giữa revision lỗi và revision tốt; không xóa các thay đổi độc lập mới hơn một cách vô tình.
-3. Kiểm tra config cũ còn tương thích code và dependency hiện tại.
-4. Áp revision hoặc patch đã được xác minh qua control plane.
-5. Kiểm tra tất cả instance nhận revision mới; có thể cần restart/refresh theo cơ chế nền tảng.
-6. Quan sát metrics/error rate và xác nhận incident được giảm.
-7. Ghi audit và mở hành động khắc phục nguyên nhân gốc.
+1. Identify the offending change and latest known-good revision.
+2. Inspect the **config diff** between faulty and good revisions; avoid accidentally wiping unrelated newer changes.
+3. Confirm the older config remains compatible with active code and dependencies.
+4. Apply the verified revision or patch through the control plane.
+5. Verify all pods adopted the new revision; trigger restarts/refreshes where platform mechanics require.
+6. Monitor metrics/error rates to confirm incident recovery.
+7. Log audit details and initiate root-cause remediation.
 
-**Cấu hình có thể lan không đồng thời.** Một pod còn timeout 100 ms trong khi pod khác đã dùng 1000 ms; cần metric **activeConfigRevision**, **configAge** và chiến lược snapshot nhất quán.
+**Configs can propagate unevenly.** One pod may retain a 100 ms timeout while another runs 1000 ms; track **activeConfigRevision**, **configAge**, and enforce consistent snapshot delivery.
 
-### 7.2. Cấu hình, feature flag và secret không giống nhau
+### 7.2. Configs, Feature Flags, and Secrets Differ
 
-- **Config:** khôi phục giá trị hợp lệ có thể xử lý lỗi vận hành.
-- **Feature flag:** thay đổi đối tượng chạy đường code, nhưng dữ liệu đã tạo dưới flag ON vẫn tồn tại.
-- **Secret:** nếu credential cũ đã bị thu hồi hoặc nghi lộ, **không rollback sang secret cũ** chỉ để sửa kết nối. Phải sửa configuration/identity, phát hành credential an toàn và phối hợp rotation.
+- **Config:** reverting to valid values can resolve operational regressions.
+- **Feature flags:** redirects future traffic, yet records created while ON persist.
+- **Secrets:** if an old credential was revoked or suspected leaked, **never roll back to the old secret** just to restore connectivity. Fix configuration/identities, issue clean credentials, and coordinate rotation.
 
-Không lưu secret trong version control hoặc public feature flag payload. Một config revision có thể chứa tham chiếu tới secret, nhưng secret manager sở hữu giá trị và vòng đời riêng.
+Never store secrets in version control or public feature-flag payloads. Config revisions may reference secret identifiers, while secret managers own secret values and lifecycles independently.
 
-## 8. Feature flag là công cụ cô lập, không phải nút “hoàn tác”
+## 8. Feature Flags Are Isolation Controls, Not "Undo" Buttons
 
-Một cách phát hành an toàn là triển khai code mới với flag **OFF**, xác minh service hoạt động, rồi bật cho cohort nhỏ.
+A safe pattern deploys new code with flags **OFF**, verifies service health, and then enables small cohorts.
 
-Ví dụ:
+Example:
 
 ~~~text
 checkout.pricing-v2
-  OFF -> tính giá bằng thuật toán cũ
-  ON  -> tính giá bằng thuật toán mới
+  OFF -> calculate price via legacy algorithm
+  ON  -> calculate price via new algorithm
 
 Rollout:
   internal testers -> 1% -> 5% -> 20% -> 100%
 ~~~
 
-Khi lỗi, đưa cohort mới về OFF có thể dừng **yêu cầu tương lai** dùng logic mới. Nhưng các giao dịch đang xử lý cần giữ quyết định nhất quán.
+On errors, resetting cohorts to OFF stops **future requests** from running buggy logic. In-flight transactions, however, must preserve consistent decisions.
 
-### 8.1. Đóng băng quyết định cho một giao dịch
+### 8.1. Freezing Decisions per Transaction
 
-Nếu Order tính giá theo v2 rồi Payment lấy lại flag sau đó và quyết định v1, hai service có thể bất đồng về giá. Giải pháp là xác định và lưu **pricingPolicyVersion** tại thời điểm bắt đầu nghiệp vụ:
+If Order prices with v2 and Payment later re-reads the flag and decides v1, the two services disagree on price. Persist **pricingPolicyVersion** at the start of the workflow:
 
 ~~~json
 {
@@ -308,58 +308,58 @@ Nếu Order tính giá theo v2 rồi Payment lấy lại flag sau đó và quy�
 }
 ~~~
 
-Khi tắt flag, các đơn **đã được tạo** theo v2 vẫn được hoàn tất/đối soát bằng quote và version đã cam kết, hoặc chuyển sang trạng thái lỗi có kiểm soát. Không tính lại bằng v1 mà không có chính sách nghiệp vụ.
+When the flag flips OFF, **already-created** v2 orders still finish or reconcile against their committed quote and version, or transition to controlled error states. Never silently recalculate with v1 absent explicit business policy.
 
-### 8.2. Kill switch phải được diễn tập
+### 8.2. Kill Switches Must Be Rehearsed
 
-Kiểm tra:
+Verify:
 
-- Ai có quyền tắt flag production?
-- Control plane có sẵn khi sự cố mạng xảy ra?
-- SDK update qua push/poll với độ trễ tối đa nào?
-- Instance mới khởi động khi thiếu snapshot sẽ chọn hành vi gì?
-- Request đang chạy và job nền có tôn trọng trạng thái cố định của giao dịch?
-- Metric nào chứng minh traffic mới thật sự không còn chạy nhánh lỗi?
+- Who holds permission to disable production flags?
+- Does the control plane remain reachable during network disruptions?
+- What is the worst-case SDK push/poll propagation delay?
+- How do freshly booted pods behave if snapshots are missing?
+- Do in-flight requests and background jobs honor persisted transaction decisions?
+- Which metric confirms live traffic actually stopped entering the faulty branch?
 
-**Không** dùng cờ để tắt authentication, authorization, validation hoặc kiểm tra tính toàn vẹn dữ liệu chỉ nhằm khôi phục throughput.
+**Never** use flags to disable authentication, authorization, validation, or data integrity checks merely to boost throughput.
 
-## 9. Thay đổi database: nguyên tắc Expand–Migrate–Contract
+## 9. Database Evolution: The Expand–Migrate–Contract Principle
 
-Trong microservices, dịch vụ sở hữu database thường cần hỗ trợ **hai phiên bản ứng dụng đồng thời** trong rolling deploy. Một migration kiểu “rename cột rồi triển khai code mới” có thể phá code cũ trong khoảng chuyển tiếp.
+In microservices, services owning databases typically must support **two application versions simultaneously** during rolling deploys. A "rename column then deploy new code" migration breaks older pods during transition.
 
-**Expand–Migrate–Contract** giảm rủi ro:
+**Expand–Migrate–Contract** lowers risk:
 
-1. **Expand:** thêm schema mới nhưng giữ schema cũ hoạt động.
-2. **Deploy compatible code:** code đọc/ghi tương thích cả hai dạng trong giai đoạn chuyển tiếp.
-3. **Migrate/backfill:** chuyển dữ liệu lịch sử với job có thể tiếp tục/chạy lại an toàn.
-4. **Switch reads/writes:** bật đường mới theo cohort hoặc bước phát hành.
-5. **Verify/observe:** kiểm tra tính nhất quán và những consumer còn dùng dạng cũ.
-6. **Contract:** xóa schema/code cũ sau khi hết cửa sổ tương thích.
+1. **Expand:** add new schema structures while keeping legacy structures working.
+2. **Deploy compatible code:** code reads/writes compatibly across both shapes during transition.
+3. **Migrate/backfill:** migrate historical data via safely resumable/rerunnable jobs.
+4. **Switch reads/writes:** enable the new path by cohort or rollout step.
+5. **Verify/observe:** verify consistency and audit remaining legacy consumers.
+6. **Contract:** drop legacy schemas/code only after the compatibility window closes.
 
 ~~~mermaid
 flowchart TD
-    A[Schema cũ + App v1] --> B[Expand: thêm field mới]
-    B --> C[Deploy app đọc cả hai]
-    C --> D[Backfill và đồng bộ write path]
-    D --> E[Chuyển read path sang field mới]
-    E --> F{Mọi caller cũ đã rời đi?}
-    F -->|Chưa| E
-    F -->|Rồi| G[Contract: xóa field cũ]
+    A[Old Schema + App v1] --> B[Expand: add new field]
+    B --> C[Deploy app reading both]
+    C --> D[Backfill and sync write path]
+    D --> E[Switch read path to new field]
+    E --> F{All legacy callers gone?}
+    F -->|No| E
+    F -->|Yes| G[Contract: drop old field]
 ~~~
 
-**Điểm rollback thuận lợi nhất** là trước bước Contract. Lúc đó code cũ có thể vẫn chạy nếu các trường cũ luôn được giữ hợp lệ trong quá trình dual-read/dual-write. Sau khi xóa dữ liệu, khả năng quay lui phải được đánh giá lại từ đầu.
+The **cleanest rollback boundary** sits prior to Contract. Until then, legacy code can still run provided legacy fields remain accurately synced via dual-read/dual-write. Once data is dropped, rollback feasibility must be re-evaluated from scratch.
 
-### 9.1. Ví dụ: đổi cách lưu số tiền
+### 9.1. Example: Changing Monetary Storage Representation
 
-Ban đầu **orders.discount_amount** là kiểu decimal. Mục tiêu dùng **discount_amount_minor** kiểu bigint để lưu đơn vị nhỏ nhất (cent, đồng nhỏ nhất theo currency). Ví dụ PostgreSQL:
+Initially `orders.discount_amount` uses `decimal`. The target is `discount_amount_minor` (`bigint`) storing minor currency units (cents, smallest currency units). PostgreSQL example:
 
 ~~~sql
--- Bước Expand: thêm cột mới, chưa xóa cột cũ.
+-- Expand step: add new column without dropping legacy column.
 ALTER TABLE orders
 ADD COLUMN discount_amount_minor BIGINT;
 ~~~
 
-Backfill mẫu, giả sử hệ thống **chỉ dùng một đơn vị tiền có scale 2** trong dữ liệu ví dụ:
+Sample backfill, assuming the example system uses **only one currency with scale 2**:
 
 ~~~sql
 UPDATE orders
@@ -369,23 +369,23 @@ WHERE discount_amount_minor IS NULL
   AND discount_amount IS NOT NULL;
 ~~~
 
-**Ví dụ này không áp dụng chung cho mọi currency.** VND thường không có phần thập phân theo đơn vị tiền được sử dụng, trong khi USD/EUR thường có hai chữ số thập phân. Ứng dụng thật phải dùng currency scale được định nghĩa và xử lý rounding rõ ràng; tốt hơn là xây migration theo contract tiền tệ của domain.
+**This example does not generalize to all currencies.** VND typically has zero decimal places in practice, whereas USD/EUR use two. Real applications must apply explicit per-currency scales and rounding rules—ideally migrating strictly under domain currency contracts.
 
-Trong sản xuất:
+In production:
 
-- Backfill theo **batch** có checkpoint để tránh khóa bảng dài.
-- Dùng điều kiện cập nhật có thể chạy lại, bảo vệ row đã được writer mới ghi.
-- Giải quyết race giữa backfill và concurrent writes.
-- Xác định **source of truth** cho từng giai đoạn, không suy ra từ việc field có null đơn lẻ nếu có giá trị 0 hợp lệ.
-- Đo lượng record chưa migrate và dữ liệu sai lệch.
-- Bật read mới chỉ sau khi các bất biến được xác nhận.
-- Không drop cột cũ khi còn code v1 hoặc job/consumer cần nó.
+- Backfill in **checkpointed batches** to avoid prolonged table locks.
+- Use rerunnable update predicates that never clobber rows already written by new writers.
+- Resolve races between backfills and concurrent writes.
+- Define the **source of truth** per phase rather than inferring from nullability alone if `0` is a valid value.
+- Measure unmigrated counts and data divergence.
+- Flip reads to the new column only after invariants validate.
+- Never drop the legacy column while v1 code, jobs, or consumers still require it.
 
-### 9.2. Dual-write không tự động an toàn
+### 9.2. Dual-Writing Is Not Automatically Safe
 
-Nếu code viết hai trường bằng hai lệnh không cùng transaction, có thể cập nhật trường mới thành công nhưng trường cũ thất bại, dẫn đến bất đồng dữ liệu.
+Updating two fields across separate non-transactional statements risks updating the new field while failing the old one, causing drift.
 
-Với hai trường trong **cùng database transaction**, có thể cập nhật atomically:
+For two columns in **the same database transaction**, update atomically:
 
 ~~~sql
 UPDATE orders
@@ -394,83 +394,83 @@ SET discount_amount = :amount_major,
 WHERE id = :order_id;
 ~~~
 
-Các placeholder có tên trong ví dụ cần được bind bằng framework truy vấn tham số hóa, không nối string trực tiếp.
+Named placeholders above must be bound via parameterized query frameworks, never string concatenation.
 
-Nếu dual-write qua **hai database khác nhau**, giao dịch ACID nội bộ không bao phủ cả hai. Cần thiết kế **outbox, idempotent consumer, reconciliation** hoặc một chiến lược phân tán phù hợp.
+When dual-writing across **two separate databases**, single-DB ACID transactions do not span both. Design **outboxes, idempotent consumers, reconciliation**, or appropriate distributed patterns.
 
-### 9.3. Rollback trong mỗi giai đoạn
+### 9.3. Rollback Feasibility at Every Phase
 
-| Giai đoạn | Code v1 có thể chạy? | Khó khăn quay lui |
+| Phase | Can v1 Code Run? | Rollback Complexity |
 | --- | --- | --- |
-| Trước Expand | Có | Rollback code thông thường |
-| Sau Expand, chưa backfill | Thường có | Cột mới không ảnh hưởng v1 nếu thay đổi additive |
-| Sau Backfill, vẫn giữ và đồng bộ cột cũ | Có thể | Phải xác minh v1 đọc/ghi đúng |
-| Sau chuyển read path mới, cột cũ vẫn đồng bộ | Có thể | Phải bảo đảm dữ liệu cho legacy còn đầy đủ |
-| Sau Contract đã drop cột cũ | Thường không | Cần roll forward, recreate/backfill nếu có nguồn đầy đủ |
-| Sau đổi semantics và xóa nguồn cũ | Có thể bất khả thi | Cần kế hoạch khôi phục/reconcile riêng |
+| Before Expand | Yes | Routine code rollback |
+| After Expand, pre-backfill | Usually yes | New column is additive and harmless to v1 |
+| Post-backfill, old column synced | Potentially | Must verify v1 reads/writes remain accurate |
+| Post read-path switch, old column synced | Potentially | Must ensure legacy fields stay fully populated |
+| Post-Contract, old column dropped | Usually no | Requires roll forward, or recreate/backfill if authoritative source exists |
+| Post semantic shift with old source purged | Often impossible | Requires custom recovery/reconciliation plan |
 
-“Recreate một cột bằng ALTER TABLE ADD COLUMN” **không khôi phục giá trị đã mất**. Schema quay lui và data quay lui là hai bài toán khác nhau.
+"Recreating a column with `ALTER TABLE ADD COLUMN`" **does not restore lost values**. Schema reversal and data restoration are separate problems.
 
-## 10. Những thay đổi dữ liệu khó hoặc không thể đảo ngược
+## 10. Data Changes That Are Hard or Impossible to Reverse
 
-### 10.1. Xóa dữ liệu
+### 10.1. Data Deletion
 
-**DELETE/TRUNCATE/DROP** có thể làm mất record, lịch sử hoặc schema. Undo migration không đảm bảo phục hồi. Nếu transaction chưa commit có thể rollback transaction; sau khi commit, cần backup, log hoặc dữ liệu gốc để tái tạo.
+**DELETE/TRUNCATE/DROP** destroys records, history, or schemas. Down-migrations cannot restore deleted data. Uncommitted transactions can roll back; committed deletions require backups, logs, or intact upstream sources to reconstruct.
 
-### 10.2. Biến đổi mất thông tin
+### 10.2. Lossy Transformations
 
-Ví dụ gộp **firstName + lastName** thành một chuỗi, làm tròn số tiền sai scale, chuyển trạng thái chi tiết thành boolean, hash không lưu giá trị gốc hoặc nén nhiều enum thành một category chung.
+Examples include concatenating `firstName + lastName` into a single string, rounding money at the wrong scale, collapsing granular statuses into a boolean, one-way hashing without storing originals, or folding multiple enums into one catch-all category.
 
-Những phép biến đổi này thường **không có hàm nghịch đảo duy nhất**. Nếu cần khả năng khôi phục, lưu nguồn hoặc mapping/version đủ lâu trước khi loại bỏ.
+These transforms typically lack **unique inverse functions**. If recoverability is needed, retain source fields or versioned mappings long enough before purging.
 
-### 10.3. Thay đổi định danh
+### 10.3. Identifier Changes
 
-Đổi primary key, orderId, tenantId hoặc cách phân vùng có thể ảnh hưởng foreign key, event, cache, URL public và hệ thống đối tác. Nếu id cũ đã được đưa ra ngoài, không thể đơn giản chạy lại migration để “quên” id mới.
+Changing primary keys, `orderId`, `tenantId`, or partitioning schemes impacts foreign keys, events, caches, public URLs, and partner systems. Once old IDs leak externally, re-running a migration cannot simply "un-issue" new IDs.
 
-### 10.4. Backfill sai
+### 10.4. Faulty Backfills
 
-Một job sai có thể ghi đè hàng triệu dòng. Nếu chỉ có giá trị mới mà không có audit/before-image, khó phục hồi giá trị cũ. Cần đánh giá CDC database log, PITR hoặc snapshot trước batch, sau đó xác minh phạm vi ảnh hưởng.
+A buggy job can overwrite millions of rows. Without audit logs or before-images, restoring prior values is hard. Evaluate DB CDC logs, PITR, or pre-batch snapshots, then bound the blast radius carefully.
 
-### 10.5. Migration phi giao dịch
+### 10.5. Non-Transactional Migrations
 
-Một số DDL hoặc thao tác online index không chạy trong transaction thông thường tùy database và công cụ migration. Ví dụ PostgreSQL có giới hạn riêng với **CREATE INDEX CONCURRENTLY**. Nếu migration thất bại giữa chừng, có thể còn artifact/partial state cần cleanup theo runbook.
+Certain DDL or online index commands cannot execute inside standard transactions depending on the engine and migration tool—for example, PostgreSQL's `CREATE INDEX CONCURRENTLY`. Mid-flight failures leave partial states or invalid indexes needing runbook cleanup.
 
-Không giả định mọi migration tool có thể tự động thực hiện **down migration** an toàn; “down script có tồn tại” không đồng nghĩa có thể khôi phục dữ liệu.
+Never assume migration tools generate safe **down-migrations** automatically; "a down-script exists" does not mean data can be recovered.
 
-### 10.6. External side effect
+### 10.6. External Side Effects
 
-Thanh toán, gửi email, cấp quyền ở provider bên ngoài, chuyển hàng và phát sự kiện là các hành động đã xảy ra ngoài database của service. Chỉ rollback DB cục bộ có thể làm mất liên kết với side effect, khiến các lần retry sau đó thực hiện trùng.
+Charges, emails, external provider grants, shipments, and published events occur outside your service's database. Rolling back a local DB alone severs alignment with external side effects, risking duplicate actions on later retries.
 
-## 11. Khôi phục database và điểm cần bảo vệ
+## 11. Database Recovery and Safeguards
 
-**Backup không có giá trị nếu chưa từng chứng minh được khả năng restore.** Một kế hoạch recovery phải xác định:
+**Backups are worthless until restore capability is proven.** A recovery plan must define:
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa có thể chấp nhận theo thời gian.
-- **RTO (Recovery Time Objective):** thời gian dịch vụ cần phục hồi.
-- **Backup schedule/retention:** snapshot, incremental backup, transaction log/WAL.
-- **Recovery boundary:** database, shard, tenant, bảng hay toàn cluster.
-- **Encryption và quyền truy cập:** ai có thể đọc/restore backup, key khôi phục ở đâu.
-- **Restore drill:** đã thử restore thật, so checksum và chạy integrity checks chưa.
-- **Cross-service consistency:** Order, Payment, Inventory có cần đối soát sau restore không?
-- **Replay/source of truth:** event log, outbox và CDC log có khả năng tái dựng phần dữ liệu sau điểm phục hồi không?
+- **RPO (Recovery Point Objective):** maximum tolerable time-window of data loss.
+- **RTO (Recovery Time Objective):** target duration to restore service.
+- **Backup schedule/retention:** snapshots, incrementals, transaction logs/WAL.
+- **Recovery boundary:** database, shard, tenant, table, or full cluster.
+- **Encryption and access controls:** who can read/restore backups and where decryption keys live.
+- **Restore drills:** tested real restores, verified checksums, and integrity checks.
+- **Cross-service consistency:** do Order, Payment, and Inventory require reconciliation post-restore?
+- **Replay/sources of truth:** can event logs, outboxes, or CDC streams reconstruct data written after the restore timestamp?
 
-### 11.1. Vì sao khôi phục một database có thể làm hỏng nhiều service?
+### 11.1. Why Restoring One Database Can Corrupt Multiple Services
 
-Giả sử Order DB được restore về 10:00 nhưng Payment DB vẫn có giao dịch thu tiền thành công lúc 10:05. Order sau restore không thấy đơn hàng tương ứng. Nếu retry một cách ngây thơ, có thể tạo đơn mới hoặc charge lần nữa.
+Suppose Order DB restores to 10:00 while Payment DB retains valid charges captured at 10:05. Restored Order lacks those orders. Naive retries could create duplicate orders or double-charge customers.
 
-Cần thiết kế reconciliation:
+Design reconciliation:
 
-1. Xác định khoảng thời gian và transaction ID bị ảnh hưởng.
-2. Đối chiếu dữ liệu Order với Payment ledger, Inventory reservation và outbox/event.
-3. Tái dựng hoặc cập nhật trạng thái bằng idempotent recovery workflow.
-4. Không phát lại mọi event một cách mù; kiểm tra consumer đã xử lý hay chưa.
-5. Giữ audit về các chỉnh sửa và mất dữ liệu có chủ đích.
+1. Bound the affected time window and transaction IDs.
+2. Reconcile Order records against Payment ledgers, Inventory reservations, and outboxes/events.
+3. Rebuild or patch states using idempotent recovery workflows.
+4. Never blindly replay all events; check whether consumers already processed them.
+5. Maintain audit trails of repairs and intentional data-loss records.
 
-**Restore là hoạt động gây thay đổi diện rộng**. Chỉ thực hiện sau khi xác định phạm vi, mức mất dữ liệu và kế hoạch xử lý cross-service state; không dùng như phản xạ đầu tiên cho mọi lỗi ứng dụng.
+**Restoring is a high-impact operation.** Execute it only after bounding scope, data loss, and cross-service alignment plans—never as a knee-jerk reaction to routine application bugs.
 
-## 12. Event-driven systems: không thể thu hồi message đã phát
+## 12. Event-Driven Systems: You Cannot Unsend Published Messages
 
-Trong hệ microservices dùng Kafka/RabbitMQ/SQS, producer có thể phát sự kiện khi flag ON hoặc code mới đang chạy:
+In Kafka/RabbitMQ/SQS systems, producers emit events while flags are ON or new code runs:
 
 ~~~json
 {
@@ -484,34 +484,34 @@ Trong hệ microservices dùng Kafka/RabbitMQ/SQS, producer có thể phát sự
 }
 ~~~
 
-Nếu code Order quay về phiên bản cũ, **sự kiện đã được xuất bản vẫn tồn tại** trong broker, consumer, DLQ hoặc hệ thống phân tích. Consumer có thể đang xử lý hoặc đã phát side effect tiếp theo.
+If Order rolls back to an older binary, **already-published events persist** inside brokers, consumers, DLQs, and analytics pipelines. Consumers may already be acting on them or emitting downstream side effects.
 
-Các điểm thiết kế:
+Design safeguards:
 
-- **Schema compatibility:** consumer cũ phải có thể bỏ qua field mới khi contract cho phép; đừng đổi nghĩa field cũ âm thầm.
-- **Versioning:** dùng schemaVersion/contract version có mục đích rõ.
-- **Idempotency:** cùng eventId xử lý lại không được tạo side effect trùng.
-- **Ordering:** event đến muộn hoặc đảo thứ tự cần có state/version guard.
-- **Outbox:** đảm bảo thay đổi database và thông tin event dự định phát nằm trong một transaction thích hợp.
-- **DLQ:** lưu message không xử lý được; không vô hạn retry poison message.
-- **Replay:** chỉ phát lại sau khi xác định semantics, consumer state và dedup window.
-- **Compensating event:** nếu nghiệp vụ cần, phát sự kiện chỉnh sửa mới có tham chiếu đến giao dịch gốc.
+- **Schema compatibility:** old consumers ignore permitted new fields; never silently change legacy field semantics.
+- **Versioning:** use explicit `schemaVersion`/contract versions.
+- **Idempotency:** reprocessing the same `eventId` must never duplicate side effects.
+- **Ordering:** late or out-of-order events require state/version guards.
+- **Outbox:** bind DB mutations and intended event records inside the appropriate transaction.
+- **DLQs:** isolate unprocessable messages; never infinitely retry poison pills.
+- **Replay:** replay only after verifying semantics, consumer state, and deduplication windows.
+- **Compensating events:** emit new corrective events referencing the original transaction when business logic requires.
 
-### 12.1. Bù trừ bằng sự kiện mới
+### 12.1. Compensating with New Events
 
-Không cố “xóa” một event OrderPaid khỏi lịch sử sau khi consumer đã đọc. Nếu payment cần hoàn lại, có thể phát **PaymentRefunded** hoặc **PaymentCorrectionRecorded** theo nghiệp vụ, gắn originalPaymentId, reason, idempotency key và audit. Bên nhận xử lý như một sự kiện mới.
+Never attempt to "erase" an `OrderPaid` event from history after consumers read it. To reverse a payment, emit **PaymentRefunded** or **PaymentCorrectionRecorded** per business rules carrying `originalPaymentId`, reason, idempotency key, and audit fields. Consumers process it as a fresh event.
 
-**Event correction không giống đổi lịch sử**. Những consumer đã tạo dữ liệu phái sinh có thể cần rebuild projection hoặc áp một bản điều chỉnh.
+**Event correction differs from rewriting history.** Consumers maintaining derived projections may need projection rebuilds or adjustment entries.
 
-### 12.2. Consumer rollback cũng có rủi ro
+### 12.2. Consumer Rollbacks Carry Risk Too
 
-Nếu Notification consumer v2 đọc message schemaVersion=2, sau đó rollback về consumer v1 chỉ hiểu version=1, queue có thể bị kẹt. Cần kiểm tra khả năng đọc **message tồn đọng** trước khi rollback consumer.
+If Notification consumer v2 consumed `schemaVersion=2` messages and then rolls back to consumer v1 supporting only `version=1`, queues can stall. Check **queued backlog compatibility** before rolling back consumers.
 
-Một chiến lược là triển khai consumer có khả năng đọc version cũ và mới trước khi producer bắt đầu phát version mới. Chỉ dọn code đọc version cũ sau khi các message tồn đọng và producer legacy không còn.
+A safer strategy deploys consumers capable of reading both old and new versions before producers emit the new version. Clean up old-version readers only once backlogs and legacy producers are gone.
 
-## 13. Transaction phân tán, Saga và compensation
+## 13. Distributed Transactions, Sagas, and Compensation
 
-Một workflow đặt hàng có nhiều bước:
+A multi-step checkout workflow:
 
 ~~~mermaid
 sequenceDiagram
@@ -524,152 +524,152 @@ sequenceDiagram
     O->>P: Charge payment
     P-->>O: Payment succeeded
     O->>N: Publish confirmation
-    Note over O,N: Lỗi phiên bản mới được phát hiện
+    Note over O,N: Bug discovered in new release
     O->>P: Refund if business policy requires
     O->>I: Release reservation if order is cancelled
     O->>N: Publish correction notice
 ~~~
 
-Các lệnh refund/release ở phần dưới chỉ là **ví dụ compensation có điều kiện**. Không tự động refund mọi payment khi ứng dụng rollback; quyết định phải dựa trên tình trạng order và chính sách nghiệp vụ.
+The refund/release calls below illustrate **conditional compensation**. Never auto-refund every payment on application rollback; decisions must honor actual order state and business policies.
 
-Trong Saga, mỗi bước có side effect riêng và có thể có một bước bù trừ tương ứng:
+In a Saga, each step carries distinct side effects and potential compensating actions:
 
-| Forward action | Compensation có thể có | Điều kiện cần xét |
+| Forward Action | Possible Compensation | Conditions to Evaluate |
 | --- | --- | --- |
-| Reserve inventory | Release reservation | Hàng chưa xuất kho, reservation còn hiệu lực |
-| Charge card | Refund payment | Nhà cung cấp hỗ trợ, đúng giao dịch, tránh double refund |
-| Create shipment | Cancel shipment | Chưa giao, đối tác xác nhận hủy thành công |
-| Grant entitlement | Revoke entitlement | Tôn trọng trạng thái/điều khoản sử dụng |
-| Send email | Send correction email | Không thể xóa email đã nhận |
-| Publish event | Publish correction event | Consumer hiểu contract chỉnh sửa |
+| Reserve inventory | Release reservation | Goods not shipped yet; reservation still active |
+| Charge card | Refund payment | Provider supports it; exact transaction matched; guard against double refunds |
+| Create shipment | Cancel shipment | Not yet dispatched; carrier confirms cancellation |
+| Grant entitlement | Revoke entitlement | Respect usage terms and current state |
+| Send email | Send correction email | Cannot retract delivered emails |
+| Publish event | Publish correction event | Consumers support corrective contract |
 
-Cần thiết kế **compensation idempotent**, phát hiện partial success và có trạng thái **COMPENSATION_PENDING/FAILED** để vận hành xử lý. Không ẩn lỗi compensation phía sau một thông báo “rollback completed”.
+Design **idempotent compensations**, detect partial successes, and track **COMPENSATION_PENDING/FAILED** states for operations triage. Never bury compensation errors behind a generic "rollback completed" message.
 
-### 13.1. Timeout không xác định kết quả
+### 13.1. Timeouts Do Not Imply Non-Execution
 
-Nếu Order gọi Payment rồi timeout, không được kết luận Payment chưa charge. Khi khôi phục:
+If Order calls Payment and times out, never conclude Payment did not charge. During recovery:
 
-1. Truy vấn trạng thái bằng idempotency key/paymentId.
-2. Xác định đã success, failed hay pending/unknown.
-3. Chỉ retry theo policy đã kiểm soát.
-4. Tránh tạo payment mới với idempotency key mới cho cùng business action khi kết quả cũ chưa rõ.
-5. Ghi lại trạng thái và quyết định đối soát.
+1. Query transaction state using the idempotency key/`paymentId`.
+2. Determine whether status is succeeded, failed, or pending/unknown.
+3. Retry only under controlled policies.
+4. Never issue a brand-new `idempotencyKey` for the same business action while the prior outcome remains unknown.
+5. Record the resolved state and reconciliation decision.
 
-## 14. Tương thích API giữa các phiên bản service
+## 14. Inter-Service API Compatibility
 
-Một deployment thường là **rolling**, nghĩa là nhiều version đồng thời phục vụ traffic. Rollback cũng tạo lại trạng thái mixed-version.
+Deployments are commonly **rolling**, leaving multiple versions serving live traffic simultaneously. Rollbacks also re-create mixed-version states.
 
-Ví dụ:
+Example:
 
-- Order v13 gửi **POST /payments** với trường **pricingPolicyVersion**.
-- Payment v8 hiểu cả trường cũ và mới.
-- Sau đó Payment v9 bắt buộc trường mới.
-- Nếu rollback Order về v12 không gửi trường đó, Payment v9 có thể trả 400.
+- Order v13 sends **POST /payments** with `pricingPolicyVersion`.
+- Payment v8 accepts both legacy and new fields.
+- Later, Payment v9 makes the new field mandatory.
+- Rolling Order back to v12 (which omits the field) causes Payment v9 to return 400.
 
-Để tránh:
+Prevent this:
 
-1. Producer thêm field mới theo quy tắc optional/forward-compatible trước.
-2. Consumer chấp nhận cả hai format trong giai đoạn chuyển tiếp.
-3. Contract tests kiểm tra các cặp version đang chạy và sắp triển khai.
-4. Khi rollout xong và hết thời hạn deprecation, mới bỏ đường cũ.
-5. Với trường bắt buộc mới, thay đổi phải đi qua nhiều release có tương thích rõ.
+1. Producers introduce new fields as optional/forward-compatible first.
+2. Consumers accept both formats throughout transition.
+3. Contract tests verify active and upcoming version pairs.
+4. Remove legacy paths only after rollout completes and deprecation windows close.
+5. Introducing new required fields must span multiple compatible releases.
 
-**Consumer-Driven Contract Testing** hỗ trợ phát hiện breaking change ở API boundary. Tuy vậy, contract pass không chứng minh database và side effect đã an toàn khi rollback.
+**Consumer-Driven Contract Testing** catches breaking API changes. Passing contracts, however, do not prove databases and side effects are rollback-safe.
 
-### 14.1. Ma trận version
+### 14.1. Version Matrix
 
 | | Payment v8 | Payment v9 |
 | --- | --- | --- |
-| Order v12 | PASS | FAIL nếu Payment v9 bắt buộc field mới |
+| Order v12 | PASS | FAIL if Payment v9 requires new field |
 | Order v13 | PASS | PASS |
 
-Nếu production đã ở Payment v9, rollback Order v13 → v12 **không an toàn** trừ khi Payment v9 được sửa để hỗ trợ v12, hoặc routing đảm bảo v12 chỉ gọi phiên bản tương thích.
+Once production reaches Payment v9, rolling Order v13 → v12 is **unsafe** unless Payment v9 is patched to tolerate v12 or routing pins v12 strictly to compatible providers.
 
-Không chọn phiên bản chỉ vì “đã chạy ổn tuần trước” khi các dependency khác đã tiến lên.
+Never select rollback targets merely because "it worked last week" when downstream dependencies have moved forward since.
 
-## 15. Blue-green, canary và rolling release
+## 15. Blue-Green, Canary, and Rolling Releases
 
-| Chiến lược | Lợi ích khi phục hồi | Điều cần thận trọng |
+| Strategy | Recovery Advantage | Cautions |
 | --- | --- | --- |
-| **Rolling** | Có revision history, thay dần instance | Nhiều version dùng chung DB trong giai đoạn chuyển tiếp |
-| **Blue-green** | Chuyển traffic giữa hai môi trường nhanh | DB, queue và side effect thường vẫn dùng chung |
-| **Canary** | Giới hạn số request gặp code lỗi | Cohort nhỏ có thể vẫn thực hiện hành động không đảo ngược |
-| **Feature flag** | Tắt đường tính năng nhanh khi code đã triển khai | Dữ liệu từ flag ON vẫn cần xử lý |
-| **Traffic shadowing** | So sánh hành vi mới với traffic thực | Không được cho shadow path tạo payment/email/ghi dữ liệu thật |
+| **Rolling** | Retains revision history; swaps pods gradually | Mixed versions share one DB during transition |
+| **Blue-green** | Fast traffic switch between fleets | DB, queues, and side effects are usually still shared |
+| **Canary** | Caps requests exposed to buggy code | Small cohort can still commit irreversible actions |
+| **Feature flag** | Rapidly disables feature code once deployed | Data written while ON still requires handling |
+| **Traffic shadowing** | Compares new behavior against live traffic | Shadow path must never charge, email, or mutate real state |
 
-**Blue-green không tự giải quyết rollback database** nếu cả blue và green dùng cùng một database. Với hệ thống có migration khó đảo ngược, cần tách giai đoạn schema và bảo đảm cả hai version cùng hoạt động trước khi chuyển traffic.
+**Blue-green does not solve database rollbacks** if blue and green share a database. With hard-to-reverse migrations, decouple schema phases so both versions operate safely before cutting traffic over.
 
-Canary đặc biệt hữu ích nếu có **business guardrail** chứ không chỉ HTTP 5xx. Một thuật toán giá sai có thể trả 200 rất nhanh; dashboard lỗi HTTP vẫn xanh trong khi doanh thu bị tính sai.
+Canaries are especially effective when paired with **business guardrails**, not merely HTTP 5xx checks. A broken pricing formula can return 200 rapidly—keeping HTTP error dashboards green while revenue leaks.
 
-## 16. Quy trình ứng phó sự cố sau phát hành
+## 16. Post-Release Incident Response Workflow
 
-Một runbook rõ ràng có thể tổ chức thành các pha:
+Structure runbooks into clear phases:
 
-### Pha A — Phát hiện và khoanh vùng
+### Phase A — Detection and Scoping
 
-1. Xác định thời điểm bắt đầu lỗi, release/config/flag revision đã thay đổi.
-2. Kiểm tra lỗi là **availability**, **performance**, **security**, **data correctness** hay **business side effect**.
-3. Xác định phạm vi theo service, version, region, tenant, cohort và thời gian.
-4. Đánh giá có giao dịch đang tiếp diễn, queue tồn đọng hoặc side effect chưa rõ kết quả.
-5. Ghi lại dữ kiện cần thiết để điều tra trước khi thao tác thay đổi lớn; tránh làm mất audit.
+1. Pinpoint error onset and changed release/config/flag revisions.
+2. Classify impact: **availability**, **performance**, **security**, **data correctness**, or **business side effects**.
+3. Bound scope across services, versions, regions, tenants, cohorts, and time.
+4. Assess in-flight transactions, queued backlogs, and indeterminate side effects.
+5. Capture diagnostic evidence before sweeping mutations; preserve audit trails.
 
-### Pha B — Ngăn thiệt hại tiếp tục
+### Phase B — Contain Ongoing Damage
 
-1. Dừng mở rộng rollout hoặc hạ traffic canary.
-2. Tắt feature flag nếu nhánh OFF thật sự an toàn.
-3. Nếu có nguy cơ mất tiền/dữ liệu, hạn chế riêng endpoint hoặc workflow nguy hiểm theo runbook.
-4. Không tự tắt cơ chế xác thực, kiểm tra quyền hoặc dữ liệu để “chạy tiếp”.
-5. Bảo toàn dữ liệu đã ghi và trạng thái giao dịch đang pending.
+1. Halt rollout expansion or drain canary traffic.
+2. Flip feature flags OFF if the OFF branch is confirmed safe.
+3. If money or data loss continues, restrict specific endpoints or workflows per runbook.
+4. Never disable authentication, authorization, or integrity checks just to "stay up."
+5. Preserve persisted records and pending transaction states.
 
-### Pha C — Chọn phương án phục hồi
+### Phase C — Select Recovery Strategy
 
-Phân loại:
+Classify:
 
-- **Chỉ code/config lỗi, dữ liệu còn tương thích:** rollback runtime/config.
-- **Schema/data đã tiến nhưng vẫn tương thích backward:** rollback code có giám sát.
-- **Không còn tương thích:** roll forward, thêm adapter hoặc khôi phục khả năng đọc/ghi.
-- **Dữ liệu đã mất hoặc biến đổi sai:** cân nhắc PITR/backup, repair job/reconciliation.
-- **Side effect ngoài hệ thống:** compensation có kiểm soát.
-- **Không rõ trạng thái:** giữ xử lý ở trạng thái pending/blocked phù hợp, thu thập thêm bằng chứng; không giả định thành công/thất bại.
+- **Code/config bug only, data compatible:** roll back runtime/config.
+- **Schema/data advanced yet backward-compatible:** supervised code rollback.
+- **Incompatible:** roll forward, deploy compatible adapters, or restore read/write compatibility.
+- **Data lost or corrupted:** weigh PITR/backups, repair jobs, or reconciliation.
+- **External side effects:** execute controlled compensation.
+- **Unknown state:** hold records in explicit pending/blocked states while gathering evidence; never guess success/failure.
 
-### Pha D — Thực thi có giới hạn
+### Phase D — Bounded Execution
 
-1. Thực hiện một bước có phạm vi rõ.
-2. Chờ cơ chế propagation/rollout hội tụ theo thực tế.
-3. Quan sát traffic, logs, metrics và bất biến nghiệp vụ.
-4. Quyết định tiếp tục hay dừng theo ngưỡng đã định.
-5. Ghi nhận thay đổi, thời điểm và người chịu trách nhiệm.
+1. Execute one clearly scoped action at a time.
+2. Wait for real propagation/rollout convergence.
+3. Watch traffic, logs, metrics, and business invariants.
+4. Decide whether to advance or stop using predefined thresholds.
+5. Log changes, timestamps, and accountable responders.
 
-### Pha E — Phục hồi dữ liệu và kết thúc
+### Phase E — Data Recovery and Closure
 
-1. Reconcile transaction/payment/reservation/event trong khoảng ảnh hưởng.
-2. Chạy repair/compensation idempotent, lưu kết quả từng record.
-3. Kiểm tra read model/cache/search index nhất quán.
-4. Xác nhận hệ thống ổn định và backlog hợp lý.
-5. Viết post-incident review, bổ sung guardrails và test cho lần sau.
+1. Reconcile transactions, payments, reservations, and events across the impact window.
+2. Run idempotent repair/compensation jobs logging per-record outcomes.
+3. Verify read models, caches, and search indexes match truth.
+4. Confirm system stability and normal queue backlogs.
+5. Conduct a post-incident review, adding guardrails and regression tests.
 
-**Tách “phục hồi tỷ lệ request thành công” khỏi “khôi phục tính đúng đắn của dữ liệu”.** API có thể đã trả 200 trở lại nhưng còn hàng nghìn đơn cần đối soát.
+**Separate "restoring HTTP success rates" from "restoring data correctness."** APIs may return 200 again while thousands of orders still require reconciliation.
 
-## 17. Runbook quyết định theo dấu hiệu cụ thể
+## 17. Symptom-Based Decision Runbook
 
-| Dấu hiệu | Câu hỏi kiểm tra ngay | Bước phục hồi có thể chọn |
+| Symptom | Immediate Check | Viable Recovery Step |
 | --- | --- | --- |
-| p95 latency tăng ngay sau thay timeout | Config revision nào khác? | Revert config đã biết tốt |
-| 5xx tăng ở code v13, không có migration | Image v12 còn tương thích? | Rollback deployment |
-| Giảm giá sai nhưng response vẫn 200 | Có bao nhiêu đơn bị tính sai? | Tắt rollout; đối soát/compensate |
-| Code cũ crash vì thiếu cột | Schema nào bị drop? | Roll forward hoặc phục hồi schema/data có kế hoạch |
-| Consumer DLQ tăng sau event v2 | Consumer còn hiểu schemaVersion=2? | Tạm dừng producer/replay, sửa consumer tương thích |
-| DB data bị backfill sai | Có before-image/PITR không? | Dừng job, snapshot hiện tại, recovery/repair |
-| Refund API timeout | Kết quả giao dịch có chắc chắn? | Query status, idempotency, reconciliation |
-| Config flag cập nhật không đồng đều | Revision nào trên mỗi replica? | Sửa propagation, giữ rollout ổn định |
-| Cache trả dữ liệu sai sau rollback | Cache keys/schema có version? | Invalidate/rebuild theo phiên bản |
-| Một region lỗi sau release | Có routing và dữ liệu độc lập? | Hạ traffic hoặc cô lập region theo runbook |
+| p95 latency spikes right after timeout edit | Which config revision changed? | Revert to known-good config |
+| 5xx spikes on v13 with zero migrations | Is image v12 still compatible? | Roll back deployment |
+| Wrong discounts yet responses stay 200 | How many orders were miscalculated? | Halt rollout; reconcile/compensate |
+| Old code crashes over missing column | Which column was dropped? | Roll forward or execute planned schema/data fix |
+| Consumer DLQ spikes after event v2 | Can consumers parse `schemaVersion=2`? | Pause producer/replay; deploy compatible consumer |
+| DB data corrupted by bad backfill | Are before-images or PITR available? | Stop job, snapshot current state, restore/repair |
+| Refund API times out | Is transaction outcome known? | Query status, enforce idempotency, reconcile |
+| Config flags apply unevenly | Which revision runs on each pod? | Fix propagation; stabilize rollout |
+| Cache returns corrupt data post-rollback | Are cache keys/schemas versioned? | Invalidate/rebuild per version |
+| One region fails post-release | Are routing and data isolated? | Drain traffic or isolate region per runbook |
 
-Không biến bảng thành tự động hóa vô điều kiện. Mỗi thao tác phải dựa vào trạng thái thật và giới hạn của hệ thống.
+Never automate tables blindly. Every action must respect real system state and constraints.
 
-## 18. Ví dụ code: giữ quyết định giao dịch khi thay đổi hành vi
+## 18. Code Example: Preserving Transaction Decisions Across Behavioral Changes
 
-Để minh họa, một checkout operation không nên đọc flag mới nhiều lần giữa lúc tính giá, lưu đơn và gửi payment:
+For illustration, a checkout operation must not re-read mutable flags mid-flight across pricing, persistence, and payment dispatch:
 
 ~~~java
 public record PricingDecision(
@@ -697,7 +697,7 @@ public interface OrderPricingService {
 }
 ~~~
 
-Service xác định decision một lần:
+The coordinator determines the decision once:
 
 ~~~java
 public final class CheckoutCoordinator {
@@ -723,23 +723,23 @@ public final class CheckoutCoordinator {
             CheckoutRequest request,
             String idempotencyKey
     ) {
-        // Cần validate idempotency key, ownership và request trước khi xử lý.
+        // Validate idempotency key, ownership, and request before processing.
         PricingDecision decision =
             policySelector.decideFor(authenticatedCustomerId);
 
         PricedOrder priced =
             pricing.calculate(authenticatedCustomerId, request, decision);
 
-        // Lưu quote, policy version và trạng thái giao dịch.
-        // Repository phải xử lý idempotency atomically.
+        // Persist quote, policy version, and transaction state.
+        // Repository must handle idempotency atomically.
         OrderRecord record = repository.createOrLoadPending(
             authenticatedCustomerId,
             idempotencyKey,
             priced
         );
 
-        // Workflow phải dùng chính quote/version đã lưu.
-        // Timeout không được tự hiểu là Payment chưa xử lý.
+        // Workflow must use the exact persisted quote/version.
+        // Never treat a timeout as proof Payment did not execute.
         payment.ensurePayment(record);
 
         return new CheckoutResult(record.id(), record.status());
@@ -747,29 +747,29 @@ public final class CheckoutCoordinator {
 }
 ~~~
 
-Các interface **CheckoutRequest**, **OrderRepository**, **PaymentWorkflow**, **OrderRecord**, **CheckoutResult** là thành phần domain minh họa. Chương trình hoàn chỉnh cần transaction boundary, optimistic locking, idempotency, authorization và bảo vệ concurrency.
+`CheckoutRequest`, `OrderRepository`, `PaymentWorkflow`, `OrderRecord`, and `CheckoutResult` are illustrative domain types. Complete implementations require transaction boundaries, optimistic locking, idempotency, authorization, and concurrency controls.
 
-Một lưu ý triển khai: nếu **createOrLoadPending** trả record đã tồn tại do client retry, **payment.ensurePayment** phải sử dụng quote và decision được lưu trong record đó, không dùng kết quả tính mới từ request hiện tại. Vì vậy không được dựa vào giá trị **priced** mới khi thực hiện side effect cho order cũ.
+Crucial implementation detail: if `createOrLoadPending` returns an existing record from a client retry, `payment.ensurePayment` must use the quote and decision stored in that persisted record—not the newly computed result from the retry call. Never base external side effects for an existing order on a freshly recalculated `priced` object.
 
-Khi flag bị tắt trong lúc một đơn đang xử lý, policyVersion trên record giữ cho việc khôi phục và đối soát có ngữ cảnh chính xác.
+If a flag flips OFF while an order is in-flight, the persisted `policyVersion` preserves exact context for recovery and reconciliation.
 
-## 19. Ví dụ kế hoạch sửa dữ liệu sai bằng job có checkpoint
+## 19. Example Checkpointed Data Repair Job Plan
 
-Giả sử backfill đã ghi **discount_amount_minor** sai cho một tập order. Cách sửa không nên là một lệnh UPDATE toàn bảng chưa kiểm soát.
+Suppose a faulty backfill wrote incorrect `discount_amount_minor` values across a subset of orders. Never fix it with an uncontrolled table-wide `UPDATE`.
 
-Một repair job có thể gồm:
+A safe repair job workflow:
 
-1. Tạo **incident identifier** và xác định tiêu chí chọn record bị ảnh hưởng bằng dữ kiện.
-2. Snapshot/export **record id, version và giá trị liên quan** trước khi sửa theo chính sách dữ liệu.
-3. Tính **giá trị đúng** từ nguồn authoritative còn nguyên vẹn; nếu không đủ nguồn, đánh dấu cần xử lý thủ công.
-4. Chạy **dry-run** để biết phạm vi và mức thay đổi, có phê duyệt theo mức rủi ro.
-5. Repair theo batch nhỏ, dùng optimistic locking/CAS hoặc điều kiện version để không ghi đè record đã thay đổi sau khi scan.
-6. Lưu idempotency/checkpoint: batch, record, before/after, outcome.
-7. Theo dõi lỗi, backpressure và khả năng tạm dừng.
-8. Đối soát total, payment, invoice và các projection.
-9. Ghi audit và xác minh tập dữ liệu sau sửa.
+1. Assign an **incident identifier** and define factual selection criteria for affected rows.
+2. Snapshot/export **record IDs, versions, and relevant fields** prior to modification per data policy.
+3. Recompute the **correct value** from intact authoritative sources; flag rows lacking clear sources for manual handling.
+4. Execute a **dry-run** to confirm blast radius and obtain risk-appropriate sign-off.
+5. Repair in small batches using optimistic locking/CAS or version guards so updates never overwrite records modified concurrently after scanning.
+6. Persist idempotency/checkpoints: batch, record ID, before/after values, outcome.
+7. Monitor errors, backpressure, and pause controls.
+8. Reconcile totals, payments, invoices, and downstream projections.
+9. Record audits and verify the repaired dataset.
 
-SQL minh họa tránh ghi đè thay đổi mới:
+Illustrative SQL preventing stale overwrites:
 
 ~~~sql
 UPDATE orders
@@ -779,260 +779,260 @@ WHERE id = :order_id
   AND version = :expected_version;
 ~~~
 
-Nếu số row affected là **0**, có thể record đã đổi version hoặc ID không tồn tại. Job phải phân loại/đọc lại và quyết định thay vì cố UPDATE mù.
+If affected rows equal **0**, the record either bumped versions or no longer exists. The job must re-read and re-evaluate rather than blindly forcing updates.
 
-**Không khẳng định tính đúng của :corrected_value chỉ vì câu SQL chạy thành công.** Giá trị phải đến từ logic nghiệp vụ và nguồn dữ liệu được xác minh. Với payment ledger, có thể cần ghi bút toán điều chỉnh thay vì ghi đè giá trị lịch sử.
+**Never assume `:corrected_value` is valid simply because the SQL ran cleanly.** Corrected values must derive from verified business logic and authoritative data. For payment ledgers, append adjustment entries instead of mutating historical rows.
 
-## 20. Các bất biến dữ liệu giúp biết khi nào đã phục hồi
+## 20. Data Invariants to Confirm Recovery Completion
 
-Metric HTTP là cần nhưng chưa đủ. Nên định nghĩa các **business invariants**, ví dụ:
+HTTP metrics are necessary yet insufficient. Define **business invariants**, such as:
 
-- Một **paymentId** chỉ gắn với một business payment và trạng thái cuối cùng hợp lệ.
-- **chargedAmount** khớp với **committed quote** hoặc có bản ghi điều chỉnh hợp lệ.
-- Một reservation không tồn tại vô thời hạn sau khi order bị hủy.
-- Một order không ở đồng thời hai trạng thái kết thúc mâu thuẫn.
-- Event **OrderPaid** không được dùng để đánh dấu order chưa từng tạo là hợp lệ nếu không có quy trình tái dựng.
-- Các ledger entries phải cân bằng theo mô hình tài chính của hệ thống.
-- Một outbox event có thể phát lại nhưng consumer không tạo nghiệp vụ trùng.
+- One `paymentId` maps to at most one business payment and valid terminal state.
+- `chargedAmount` equals `committed quote` or has a valid adjustment record.
+- No reservation persists indefinitely after order cancellation.
+- No order occupies two contradictory terminal states simultaneously.
+- An `OrderPaid` event never marks an uncreated order valid absent a reconstruction workflow.
+- Ledger entries balance under the system's accounting model.
+- Replayed outbox events never cause consumers to create duplicate business actions.
 
-Ví dụ dashboard phục hồi:
+Example recovery dashboard:
 
-| Metric | Mục tiêu |
+| Metric | Target |
 | --- | --- |
-| Checkout 5xx rate theo version | Quay về ngưỡng SLO |
-| Checkout p95 latency | Không vượt ngân sách độ trễ |
-| Pricing mismatch count | Không phát sinh mismatch mới |
-| Pending payments older than threshold | Giảm về mức hoạt động bình thường |
-| Duplicate payment attempts | Không tăng vì retry |
-| Event DLQ/backlog | Có kế hoạch drain, không tăng không kiểm soát |
-| Config/schema revision per replica | Đồng nhất theo trạng thái mong muốn |
-| Repair jobs remaining/failed | Có checkpoint và tiến triển rõ |
-| Reconciliation exceptions | Được phân loại và đóng theo quy trình |
+| Checkout 5xx rate by version | Back within SLO threshold |
+| Checkout p95 latency | Within latency budget |
+| Pricing mismatch count | Zero new mismatches |
+| Pending payments older than threshold | Returned to normal baseline |
+| Duplicate payment attempts | Zero growth from retries |
+| Event DLQ/backlog | Draining per plan, no unbounded growth |
+| Config/schema revision per replica | Converged to intended state |
+| Repair jobs remaining/failed | Checkpointed with steady progress |
+| Reconciliation exceptions | Triaged and closed per workflow |
 
-Khi đánh giá hồi phục, nên phân tách **new traffic** khỏi **incidents already created**. Có thể ngừng lỗi mới ngay nhưng còn nhiều đối tượng cũ cần xử lý.
+When assessing recovery, separate **new traffic** from **pre-existing incidents**. You may stop new errors immediately while thousands of older affected records still await remediation.
 
-## 21. Hồi quy không dễ phát hiện bằng 5xx
+## 21. Regressions That HTTP 5xx Misses
 
-Một số release lỗi vẫn trả 200:
+Faulty releases can still return HTTP 200:
 
-- Giá bị làm tròn sai một đơn vị nhỏ.
-- Mã giảm giá áp sai thứ tự.
-- Luồng authorization bỏ kiểm tra owner nhưng API vẫn nhanh.
-- Notification gửi trùng.
-- Dữ liệu tenant A bị ghi sang tenant B.
-- Event được phát thiếu trường mà consumer ít được sử dụng đang cần.
-- Một phân vùng dữ liệu không được backfill.
-- Cache trả kết quả của policy cũ dù code mới đã chạy.
+- Prices rounded off by one minor unit.
+- Promo codes applied in the wrong order.
+- Authorization skipping ownership checks while responding fast.
+- Duplicate notifications sent.
+- Tenant A data accidentally written under Tenant B.
+- Emitted events missing fields needed by less-frequent consumers.
+- One data partition skipped during backfill.
+- Caches serving legacy policy results despite new code running.
 
-Vì vậy release gate phải có cả **technical metrics** và **domain assertions**. Với thay đổi nguy hiểm, chạy **shadow calculation** không side effect để so sánh kết quả trước khi bật đường ghi mới.
+Therefore, release gates need both **technical metrics** and **domain assertions**. For high-risk changes, run side-effect-free **shadow calculations** to compare outputs before flipping write paths.
 
-**Không chạy shadow payment thật hai lần**. Shadow nên là pure function, sandbox hoặc hệ thống so sánh không phát side effect ra thế giới bên ngoài.
+**Never run live shadow payments twice.** Shadow paths must be pure functions, sandboxes, or isolated comparators producing zero external side effects.
 
-## 22. Thiết kế CI/CD để giữ cửa sổ rollback
+## 22. Designing CI/CD to Preserve Rollback Windows
 
-Một pipeline microservices có thể thực hiện:
+A microservices pipeline can enforce:
 
 ~~~mermaid
 flowchart TD
     C[Commit + Build immutable artifact] --> T[Unit + contract + migration tests]
     T --> E[Expand schema / compatible contracts]
-    E --> D[Deploy app với flag OFF]
+    E --> D[Deploy app with flag OFF]
     D --> H[Health + smoke + business checks]
     H --> R[Canary / progressive rollout]
-    R --> G{Guardrails đạt?}
-    G -->|Không| S[Stop rollout + chọn rollback/roll forward]
-    G -->|Có| F[Full rollout]
+    R --> G{Guardrails met?}
+    G -->|No| S[Stop rollout + choose rollback/roll forward]
+    G -->|Yes| F[Full rollout]
     F --> M[Backfill / stabilize / deprecate]
-    M --> X[Contract cleanup sau compatibility window]
+    M --> X[Contract cleanup after compatibility window]
 ~~~
 
-Cửa sổ rollback được bảo toàn bằng việc:
+Preserve rollback windows by:
 
-- Không drop schema cũ ngay trong cùng release triển khai code mới.
-- Giữ phiên bản consumer đọc được contract cũ và mới.
-- Duy trì image cũ đã biết tốt.
-- Không dùng mutable image tags trong release record.
-- Ghi version cấu hình và feature flags.
-- Tách migration phá hủy khỏi rollout code.
-- Test thao tác rollback trên môi trường có **dữ liệu sau migration**, không chỉ dữ liệu cũ.
-- Dùng canary với metric theo version/cohort.
-- Có cách dừng write path nguy hiểm khi xuất hiện sự cố.
+- Never dropping old schemas in the same release deploying new code.
+- Keeping consumers capable of decoding both legacy and new contracts.
+- Retaining prior known-good artifacts.
+- Prohibiting mutable image tags in release records.
+- Versioning configurations and feature flags.
+- Separating destructive migrations from code rollouts.
+- Testing rollbacks against **post-migration data**, not solely pre-migration snapshots.
+- Using canaries with version/cohort-segmented metrics.
+- Providing kill switches for dangerous write paths on incident.
 
-Đối với migration phá hủy không thể tránh, cần kế hoạch đặc thù: maintenance window, backup đã diễn tập, guardrail, điểm không thể quay lui (point of no return), và hướng roll-forward/restore.
+When unavoidable destructive migrations arise, use dedicated plans: maintenance windows, rehearsed backups, guardrails, an explicit point of no return, and roll-forward/restore paths.
 
-## 23. “Point of no return”: đánh dấu mốc không thể rollback
+## 23. "Point of No Return": Marking Irreversible Milestones
 
-Một release có thể đi qua mốc mà từ đó code cũ không còn an toàn. Ví dụ:
+A release can cross a threshold beyond which legacy code is no longer safe. Example:
 
-1. Deploy Order v13 với schema cũ và mới còn cùng tồn tại.
-2. Backfill dữ liệu.
-3. Chuyển writer hoàn toàn sang schema mới.
-4. Dừng đồng bộ field cũ.
-5. Drop field cũ.
-6. Ghi event mà consumer cũ không hiểu.
+1. Deploy Order v13 while old and new schemas coexist.
+2. Backfill historical data.
+3. Shift writers exclusively to the new schema.
+4. Stop syncing legacy fields.
+5. Drop legacy fields.
+6. Emit events unreadable by old consumers.
 
-Mốc **(4)** hoặc **(5)** có thể là point of no return đối với rollback Order v12. Mốc cụ thể phụ thuộc code và contract thực.
+Step **(4)** or **(5)** often marks the point of no return for rolling back to Order v12. Exact boundaries depend on real code and contracts.
 
-Trước mốc đó phải có:
+Before crossing that point, require:
 
-- **Owner/approval** cho bước phá hủy.
-- Bằng chứng mọi instance/consumer cần hỗ trợ đã tương thích.
-- Backup hoặc kế hoạch recovery đã kiểm tra.
-- Test roll-forward và data repair cho failure mode chính.
-- Thông tin rõ cho on-call rằng lệnh rollback cũ không còn hợp lệ.
-- Monitoring và cách dừng thao tác ngay khi phát hiện bất biến sai.
+- **Owner/approval** for the destructive step.
+- Evidence that all supported instances/consumers are compatible.
+- Verified backups or recovery plans.
+- Tested roll-forward and data-repair paths for primary failure modes.
+- Clear notification to on-call teams that legacy rollback commands are invalid.
+- Active monitoring and immediate halt switches on invariant violations.
 
-Sau mốc đó, runbook **phải chuyển chiến lược**. Một tài liệu luôn ghi “rollback về version trước” dù schema đã xóa là lỗi vận hành nguy hiểm.
+Beyond that point, runbooks **must switch strategies**. Leaving "roll back to previous version" in a runbook after schemas are dropped is a hazardous operational defect.
 
-## 24. Các sai lầm thường gặp
+## 24. Common Mistakes
 
-1. **Rollback image rồi mặc định database quay lui:** image chỉ là code/runtime, không phải dữ liệu.
-2. **Dùng down migration để chứng minh có thể phục hồi mọi thứ:** thao tác xóa/biến đổi mất thông tin không được tái tạo bởi DDL ngược.
-3. **Giữ tag mutable latest:** không xác định chính xác artifact cũ nào đã hoạt động.
-4. **Không lưu config/flag revision:** sau sự cố không biết runtime đã đánh giá rule nào.
-5. **Rollback code cũ lên schema mới không tương thích:** dịch vụ crash hoặc âm thầm ghi sai.
-6. **Xóa field trước khi mọi consumer migrate:** phá mobile client/worker cũ hoặc event tồn đọng.
-7. **Đặt flag OFF và tuyên bố dữ liệu đã được phục hồi:** giao dịch đã commit vẫn còn.
-8. **Rerun payment khi timeout mà không tra cứu trạng thái:** nguy cơ double charge.
-9. **Restore một database mà không đối soát service khác:** state giữa Order/Payment/Inventory lệch nhau.
-10. **Backfill toàn bảng trong một transaction lớn:** tăng lock, WAL, latency và rủi ro gián đoạn.
-11. **Dual-write không atomic và thiếu reconciliation:** field mới/cũ lệch dữ liệu.
-12. **Chạy repair job không có checkpoint/idempotency:** retry có thể nhân đôi lỗi.
-13. **Không kiểm tra message backlog:** consumer rollback không đọc được event mới.
-14. **Không để ý GitOps reconciler:** rollback trực tiếp cluster bị ghi đè bằng desired state lỗi.
-15. **Chỉ quan sát 5xx, bỏ qua domain invariants:** lỗi tính tiền/tiết lộ dữ liệu không nhất thiết gây 5xx.
-16. **Xóa backup quá sớm:** mất khả năng khôi phục sau khi phát hiện bug trễ.
-17. **Phục hồi bằng cách tái dùng secret đã lộ:** gây rủi ro bảo mật nghiêm trọng.
-18. **Gọi compensation nhưng thiếu audit:** không giải trình được tiền hoặc quyền đã thay đổi.
-19. **Không xác định owner/approval:** nhiều nhóm thao tác mâu thuẫn trong sự cố.
-20. **Quay về code có lỗ hổng đã được vá:** sửa lỗi triển khai có thể tái mở vấn đề bảo mật.
+1. **Rolling back an image and assuming the database rolled back:** images represent runtime code, not persisted data.
+2. **Treating down-migrations as universal recovery:** destructive drops and lossy transforms cannot be undone by reverse DDL.
+3. **Using mutable `latest` tags:** impossible to pinpoint which legacy artifact actually worked.
+4. **Failing to version configs/flags:** post-incident teams cannot tell which rules evaluated live traffic.
+5. **Rolling legacy code back onto incompatible new schemas:** crashes pods or silently corrupts writes.
+6. **Dropping fields before all consumers migrate:** breaks older mobile clients, workers, or queued events.
+7. **Flipping flags OFF and declaring data fixed:** committed transactions still exist.
+8. **Retrying timed-out payments without checking state:** risks double charges.
+9. **Restoring one DB without cross-service reconciliation:** skews Order/Payment/Inventory states.
+10. **Backfilling whole tables in one huge transaction:** triggers locks, WAL spikes, latency, and outages.
+11. **Non-atomic dual-writes lacking reconciliation:** old and new fields drift apart.
+12. **Running repair jobs without checkpoints/idempotency:** retries multiply corruption.
+13. **Ignoring message backlogs:** rolled-back consumers fail on newer queued events.
+14. **Overlooking GitOps reconcilers:** manual cluster rollbacks get overwritten by faulty Git state.
+15. **Watching only 5xx while ignoring domain invariants:** mispricing and data leaks rarely raise 5xx.
+16. **Purging backups too early:** loses recovery options when delayed bugs surface.
+17. **Restoring leaked secrets to fix outages:** introduces severe security breaches.
+18. **Executing compensations without audits:** leaves money or entitlement changes unexplained.
+19. **Missing owners/approvals:** competing teams take conflicting actions during incidents.
+20. **Rolling back to unpatched security vulnerabilities:** fixing a deploy bug reopens security holes.
 
-## 25. Ví dụ quyết định phục hồi: pricing v2 làm sai 2% đơn hàng
+## 25. Recovery Decision Example: Pricing v2 Misprices 2% of Orders
 
-### Tình huống
+### Scenario
 
-- 09:00 — Order v13 được deploy, flag pricing-v2 OFF.
-- 09:10 — Bật flag 5%; hệ thống có 1.000 request checkout.
-- 09:20 — Tăng flag lên 20%.
-- 09:25 — Dashboard phát hiện **pricing mismatch** dù 5xx bình thường.
-- 09:30 — Có 80 đơn đã tạo theo v2; 30 đơn có payment thành công, 20 pending, 30 chưa gọi payment.
-- Schema mới đã có field pricingPolicyVersion nhưng chưa xóa field legacy.
+- 09:00 — Order v13 deploys with flag `pricing-v2` OFF.
+- 09:10 — Flag flips to 5%; system sees 1,000 checkout requests.
+- 09:20 — Flag ramps to 20%.
+- 09:25 — Dashboards trigger **pricing mismatch** alerts despite normal 5xx.
+- 09:30 — 80 orders exist under v2: 30 paid, 20 payment-pending, 30 pre-payment.
+- The expanded schema already holds `pricingPolicyVersion` while legacy fields remain intact.
 
-Con số và thời điểm chỉ là dữ liệu giả lập để học cách lập kế hoạch.
+Numbers and timestamps are simulated data for planning practice.
 
-### Bước 1: Dừng mở rộng sự cố
+### Step 1: Contain the Incident
 
-Tắt pricing-v2 cho **checkout mới**, hoặc đưa tỷ lệ về 0 nếu nhánh legacy còn đúng. Dừng release rollout. Kiểm tra config revision đã lan đến mọi instance.
+Turn `pricing-v2` OFF for **new checkouts**, or drop its split to 0% once confirming the legacy path stays sound. Halt the release rollout. Verify config revision propagation across all replicas.
 
-### Bước 2: Đánh giá tính tương thích
+### Step 2: Assess Compatibility
 
-Vì schema chỉ được mở rộng và field cũ vẫn đồng bộ, Order v12 **có thể** rollback nếu xác minh code v12 hiểu tất cả record hiện có và không phá transaction đang xử lý. Không mặc định chỉ vì schema additive là an toàn tuyệt đối.
+Because the schema was only expanded and legacy fields remain synced, Order v12 **can** roll back if tests confirm v12 handles existing rows safely without disrupting in-flight transactions. Never assume safety blindly merely because the schema change was additive.
 
-Nếu logic v13 có lỗi cục bộ dễ vá, có thể chọn v14 roll-forward sau khi đảm bảo không tạo sai tiền mới.
+If v13's bug is localized and easy to patch, a v14 roll-forward may be chosen once new miscalculations are stopped.
 
-### Bước 3: Phân loại 80 đơn
+### Step 3: Triage the 80 Orders
 
-- **30 đơn đã charge:** so quote/charge và trạng thái; nếu sai tiền, xử lý điều chỉnh/refund theo chính sách, không xóa record.
-- **20 đơn pending:** truy vấn trạng thái payment bằng idempotency key; tránh charge lại mù.
-- **30 đơn chưa gọi payment:** có thể tạm giữ rồi reprice theo quy trình yêu cầu xác nhận giá, hoặc hủy an toàn tùy contract với khách hàng.
+- **30 charged orders:** compare quotes, charges, and statuses; issue audited adjustments/refunds per policy without deleting records.
+- **20 pending orders:** query payment status via idempotency keys; avoid blind re-charges.
+- **30 pre-payment orders:** hold and reprice via customer confirmation flows, or cancel cleanly per customer contract.
 
-### Bước 4: Repair/reconcile
+### Step 4: Repair and Reconcile
 
-Lưu policyVersion, giá trị trước/sau, paymentId, trạng thái refund/adjustment và incident ID. Chạy repair theo từng nhóm có idempotency, checkpoint và khả năng dừng.
+Persist `policyVersion`, before/after values, `paymentId`, refund/adjustment status, and incident ID. Execute repairs in idempotent, checkpointed, pausable batches.
 
-### Bước 5: Xác nhận phục hồi
+### Step 5: Verify Recovery
 
-Kiểm tra:
+Confirm:
 
-- Request mới không còn đi pricing-v2 lỗi.
-- Số đơn mismatch mới không tăng.
-- Tất cả 80 đơn đã được phân loại và có trạng thái xử lý rõ.
-- Không phát sinh double charge.
-- Backlog và event consumers không còn lỗi schema.
-- Các khoản sửa/hoàn tiền được đối soát và audit.
+- New requests no longer hit buggy `pricing-v2` logic.
+- New mismatched order counts stop climbing.
+- All 80 orders are classified with explicit handling states.
+- Zero double charges occurred.
+- Queues and event consumers show zero schema errors.
+- Adjustments/refunds reconcile cleanly with full audit logs.
 
-Đây là ví dụ quan trọng: **phục hồi code/config có thể nhanh; hoàn thành phục hồi dữ liệu nghiệp vụ có thể là một công việc riêng cần bằng chứng.**
+This highlights an essential lesson: **code/config recovery can finish in minutes; completing business data recovery is often a separate evidence-backed workstream.**
 
-## 26. Bảng kiểm trước khi phê duyệt release
+## 26. Pre-Release Approval Checklist
 
-### Mã nguồn và deployment
+### Source Code and Deployment
 
-- [ ] Image/commit bất biến và biết bản last-known-good.
-- [ ] Rollback target còn được lưu và có thể chạy.
-- [ ] Các service/version trong rolling deployment tương thích.
-- [ ] Có metric theo version, region, cohort.
-- [ ] Đã định nghĩa trigger dừng rollout.
-- [ ] Đã thử smoke test với bản cũ trên schema mới.
+- [ ] Immutable image/commit and known last-known-good version recorded.
+- [ ] Rollback target retained and verified runnable.
+- [ ] Service/version combinations coexisting during rolling deploys are compatible.
+- [ ] Metrics segmented by version, region, and cohort.
+- [ ] Rollout halt triggers defined.
+- [ ] Smoke tests verified old code running against expanded schema.
 
-### Cấu hình và feature flags
+### Configuration and Feature Flags
 
-- [ ] Có revision, diff và audit.
-- [ ] Có quyền thay đổi phù hợp và lối xử lý khẩn cấp.
-- [ ] Default/fallback được kiểm tra theo tính đúng đắn nghiệp vụ.
-- [ ] Propagation delay và config staleness đo được.
-- [ ] Không dùng flag để bypass authorization hoặc validation.
-- [ ] Secret rotation có runbook riêng.
+- [ ] Revisions, diffs, and audit trails active.
+- [ ] Scoped change permissions and emergency shutoff paths defined.
+- [ ] Defaults/fallbacks validated for business correctness.
+- [ ] Propagation latency and config staleness measurable.
+- [ ] Flags never bypass authorization or validation.
+- [ ] Separate runbook exists for secret rotation.
 
-### Schema và dữ liệu
+### Schemas and Data
 
-- [ ] Migration tuân thủ expand–migrate–contract khi cần mixed-version.
-- [ ] Không drop field trước khi consumer cũ rời đi.
-- [ ] Backfill có checkpoint, batch size, concurrency guard và idempotency.
-- [ ] Có data invariant/reconciliation query.
-- [ ] Backup/restore và RPO/RTO được kiểm chứng.
-- [ ] Đã xác định point of no return.
-- [ ] Phương án roll-forward/repair được chuẩn bị cho bước khó đảo ngược.
+- [ ] Migrations follow expand–migrate–contract wherever mixed versions coexist.
+- [ ] No fields dropped before legacy consumers exit.
+- [ ] Backfills include checkpoints, batch limits, concurrency guards, and idempotency.
+- [ ] Data invariant and reconciliation queries exist.
+- [ ] Backup/restore procedures and RPO/RTO verified.
+- [ ] Point of no return explicitly marked.
+- [ ] Roll-forward/repair plans ready for hard-to-reverse steps.
 
-### Giao tiếp và side effect
+### Communication and Side Effects
 
-- [ ] HTTP/gRPC/event contract versions tương thích.
-- [ ] Event/message backlog và retry policy được xét khi rollback.
-- [ ] Payment/refund/reservation có idempotency và cách tra cứu trạng thái.
-- [ ] Compensation đã thiết kế cho side effect tương ứng.
-- [ ] Không dùng shadow request để tạo external side effect thật.
-- [ ] Có audit và owner cho reconciliation sau sự cố.
+- [ ] HTTP/gRPC/event contract versions compatible.
+- [ ] Event/message backlogs and retry policies evaluated for rollbacks.
+- [ ] Payments/refunds/reservations enforce idempotency and status lookups.
+- [ ] Compensations designed for relevant side effects.
+- [ ] Shadow traffic produces zero real external side effects.
+- [ ] Owners and audit trails assigned for post-incident reconciliation.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**1. Khi nào quay lui Docker image là đủ?**  
-Khi lỗi chỉ nằm ở mã ứng dụng hoặc cấu hình kèm image và phiên bản cũ vẫn tương thích với database, API, event và side effect hiện tại. Vẫn cần theo dõi request đang chạy và sức khỏe sau rollback.
+**1. When is rolling back a Docker image enough?**  
+When the bug lives solely in application code or image-bundled config, and the older version stays compatible with current databases, APIs, events, and side effects. Still monitor in-flight requests and post-rollback health.
 
-**2. Tại sao Git revert không có nghĩa production đã rollback?**  
-Git revert tạo commit mới trong repository. Production chỉ thay đổi khi pipeline build/deploy bản tương ứng; database và hệ thống bên ngoài vẫn giữ trạng thái đã xảy ra.
+**2. Why doesn't a Git revert mean production has rolled back?**  
+Git revert adds a new commit to the repository. Production changes only after pipelines build and deploy it; databases and external systems retain everything already executed.
 
-**3. Nếu một migration xóa cột đã chạy thành công, có thể tạo lại cột đó rồi coi là rollback không?**  
-Không. Tạo lại schema không tái tạo giá trị đã xóa. Cần nguồn dữ liệu còn nguyên, backup/PITR hoặc repair có chứng cứ.
+**3. If a migration dropping a column succeeded, can you recreate the column and call it a rollback?**  
+No. Recreating schema structure does not regenerate deleted values. You need intact upstream sources, backups/PITR, or evidence-backed repairs.
 
-**4. Vì sao code v12 có thể không chạy trên schema v13?**  
-Vì v13 có thể đã drop/rename field, đổi constraint, format hoặc semantics mà v12 dựa vào. Rollback phải xét **compatibility matrix**.
+**4. Why might v12 code fail on a v13 schema?**  
+Because v13 may have dropped/renamed fields or altered constraints, formats, or semantics v12 relies on. Always check the **compatibility matrix** before rolling back.
 
-**5. Feature flag OFF có tự refund các đơn tính sai không?**  
-Không. Flag chỉ ảnh hưởng quyết định chọn code cho những request tiếp theo; các giao dịch cũ cần đối soát và compensation riêng.
+**5. Does toggling a feature flag OFF automatically refund mispriced orders?**  
+No. Flags affect only subsequent code routing; already-committed transactions require separate reconciliation and compensation.
 
-**6. Khi một lời gọi Payment timeout, có nên thử lại ngay bằng paymentId mới?**  
-Không. Timeout không chứng minh Payment chưa thực hiện thao tác. Phải tra cứu trạng thái, dùng idempotency và policy retry an toàn.
+**6. When a Payment call times out, should you immediately retry with a fresh `paymentId`?**  
+No. Timeouts do not prove Payment failed to execute. Query transaction status first, reuse idempotency keys, and follow safe retry policies.
 
-**7. Roll forward khác rollback thế nào?**  
-Rollback đưa một thành phần về revision trước. Roll forward phát hành bản sửa mới phù hợp với dữ liệu/contract hiện tại khi quay về bản cũ không an toàn hoặc không khả thi.
+**7. How does roll forward differ from rollback?**  
+Rollback reverts a component to a prior revision. Roll forward deploys a new fix compatible with current data/contracts when reverting is unsafe or impossible.
 
-**8. RPO và RTO khác nhau ra sao?**  
-RPO là mức mất dữ liệu tối đa có thể chấp nhận; RTO là thời gian phục hồi mục tiêu. Cả hai cần được xác định dựa trên yêu cầu nghiệp vụ và khả năng thực tế.
+**8. How do RPO and RTO differ?**  
+RPO measures maximum acceptable data loss over time; RTO measures target recovery duration. Both must reflect business requirements and realistic operational limits.
 
-**9. Tại sao restore Order DB có thể làm lệch Payment DB?**  
-Vì mỗi service có trạng thái độc lập. Order được đưa về một thời điểm cũ trong khi Payment vẫn có các giao dịch mới, nên phải reconcile xuyên service.
+**9. Why can restoring Order DB desynchronize Payment DB?**  
+Each service owns independent state. Rolling Order back in time leaves newer valid charges intact in Payment, requiring cross-service reconciliation.
 
-**10. Khi nào nên dùng expand–migrate–contract?**  
-Khi nhiều phiên bản app/consumer có thể chạy cùng lúc hoặc thay đổi schema không tương thích trực tiếp. Chiến lược giữ cửa sổ tương thích trước khi xóa đường cũ.
+**10. When should you use expand–migrate–contract?**  
+Whenever multiple app/consumer versions coexist concurrently or schema changes break compatibility directly. It maintains a transition window before deleting legacy paths.
 
-**11. Điều gì chứng minh sự cố đã kết thúc nếu 5xx về bình thường?**  
-Phải kiểm tra thêm business invariants, dữ liệu đã ghi, payment/refund, message backlog và các record bị ảnh hưởng đã được phân loại/xử lý.
+**11. What proves an incident is truly over once 5xx returns to normal?**  
+Verify business invariants, persisted data accuracy, payments/refunds, message backlogs, and confirm every affected record has been triaged and resolved.
 
-**12. Vì sao một down migration có thể nguy hiểm?**  
-Vì phép nghịch đảo schema không khôi phục thông tin đã mất và có thể phá dữ liệu mới. Cần xem đúng thao tác, nguồn dữ liệu và phiên bản code hiện tại.
+**12. Why can a down-migration be dangerous?**  
+Reversing DDL cannot recover lost information and can corrupt newly written data. Always inspect actual operations, data sources, and active code versions.
 
-## 28. Tài liệu tham khảo
+## 28. References
 
-- Kubernetes — Updating a Deployment và rollout history: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+- Kubernetes — Updating a Deployment and rollout history: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
 - Kubernetes — kubectl rollout: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/
 - PostgreSQL — Backup and Restore: https://www.postgresql.org/docs/current/backup.html
 - PostgreSQL — Continuous Archiving and Point-in-Time Recovery: https://www.postgresql.org/docs/current/continuous-archiving.html
@@ -1044,4 +1044,4 @@ Vì phép nghịch đảo schema không khôi phục thông tin đã mất và c
 - Flyway — Versioned migrations: https://documentation.red-gate.com/fd/versioned-migrations-273973333.html
 - Pact — Contract testing in microservices: https://docs.pact.io/
 
-**Ghi nhớ:** Quay lui mã và cấu hình là thao tác thay đổi **revision đang chạy**. Dữ liệu và side effect đã phát sinh có vòng đời riêng. Hệ microservices có khả năng phục hồi khi mỗi release chủ động giữ cửa sổ tương thích, biết điểm không thể quay ngược và có phương án roll-forward, restore, reconciliation hoặc compensation phù hợp với nghiệp vụ.
+**Remember:** Rolling back code and configuration changes only **active runtime revisions**. Persisted data and emitted side effects follow independent lifecycles. Microservices systems achieve true resilience when every release deliberately preserves compatibility windows, marks points of no return, and pairs roll-forward, restore, reconciliation, and compensation workflows with business reality.

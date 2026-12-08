@@ -1,94 +1,94 @@
-# Kết hợp tìm kiếm từ khóa với vector bằng truy vấn lai trong Elasticsearch
+# Combining Keyword Search with Vectors via Hybrid Queries in Elasticsearch
 
-Một người dùng tìm “tai nghe chống ồn bluetooth” có thể muốn thấy sản phẩm chứa chính xác các từ khóa đó, nhưng cũng có thể quan tâm tới “headphones with active noise cancellation” dù tiêu đề không dùng cùng ngôn ngữ. Tìm kiếm từ khóa giỏi ở việc khớp thuật ngữ, mã sản phẩm và tên riêng; tìm kiếm vector giỏi ở việc tìm nội dung gần nhau về ngữ nghĩa. **Hybrid search** kết hợp hai cách truy xuất để tận dụng điểm mạnh của cả hai.
+A user searching for “wireless noise cancelling headphones” may want products containing those exact keywords, yet may also be interested in “tai nghe chống ồn bluetooth” even if the title uses a different language. Keyword search excels at matching terms, product codes, and proper names; vector search excels at finding semantically close content. **Hybrid search** combines both retrieval approaches to leverage the strengths of each.
 
-Trong Elasticsearch, một luồng hybrid phổ biến gồm:
+In Elasticsearch, a common hybrid flow consists of:
 
-1. Truy xuất lexical bằng Query DSL, thường dùng BM25.
-2. Truy xuất semantic bằng k-nearest neighbors (kNN) trên field dense_vector.
-3. Kết hợp thứ hạng của hai danh sách kết quả, chẳng hạn bằng Reciprocal Rank Fusion (RRF).
+1. Lexical retrieval via Query DSL, typically using BM25.
+2. Semantic retrieval via k-nearest neighbors (kNN) on a dense_vector field.
+3. Combining the rankings of the two result lists, such as via Reciprocal Rank Fusion (RRF).
 
-Bài học thuộc chương **Vector và ngữ nghĩa** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation và vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Nội dung tập trung vào thiết kế truy vấn lai, cách phối hợp keyword với embedding và điều chỉnh chất lượng kết quả.
+This lesson belongs to the **Vector and Semantic Search** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document analysis, from mapping, analyzers, Query DSL, and relevance scoring to aggregations and vector search; while practicing shard administration, query optimization, security, backup, and Java/Spring Data Elasticsearch integration. The content focuses on hybrid query design, combining keywords with embeddings, and tuning result quality.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác nhau giữa lexical search và vector search.
-2. Xác định trường hợp cần kết hợp hai phương thức truy xuất.
-3. Khai báo dense_vector và kiểm tra chiều vector.
-4. Viết truy vấn BM25 và kNN độc lập.
-5. Kết hợp lexical retriever và kNN retriever bằng RRF.
-6. Giải thích rank_window_size, rank_constant, k và num_candidates.
-7. Phân biệt hợp nhất thứ hạng với cộng trực tiếp điểm số.
-8. Áp dụng filter nhất quán cho cả hai nhánh truy xuất.
-9. Kiểm tra tính tương thích của embedding model và dữ liệu index.
-10. Đánh giá hybrid search bằng bộ truy vấn, relevance metrics và latency.
+1. Explain the differences between lexical search and vector search.
+2. Identify scenarios requiring a combination of both retrieval methods.
+3. Declare dense_vector mappings and verify vector dimensionality.
+4. Write standalone BM25 and kNN queries.
+5. Combine a lexical retriever and a kNN retriever using RRF.
+6. Explain rank_window_size, rank_constant, k, and num_candidates.
+7. Distinguish rank fusion from direct score addition.
+8. Apply consistent filters across both retrieval branches.
+9. Verify embedding model and indexed data compatibility.
+10. Evaluate hybrid search using query sets, relevance metrics, and latency.
 
-## 2. Lexical search và vector search giải quyết hai vấn đề khác nhau
+## 2. Lexical Search and Vector Search Solve Two Different Problems
 
-### 2.1. Lexical search
+### 2.1. Lexical Search
 
-Lexical search so khớp từ hoặc token trong truy vấn với nội dung đã được phân tích và index. Với text field, Elasticsearch thường dùng BM25 để xếp hạng document dựa trên các yếu tố như tần suất thuật ngữ, độ hiếm của thuật ngữ và độ dài field.
+Lexical search matches words or tokens in the query against analyzed and indexed content. For text fields, Elasticsearch typically uses BM25 to rank documents based on factors such as term frequency, term rarity, and field length.
 
-Lexical search phù hợp khi người dùng cần:
+Lexical search fits when users need:
 
-- Khớp chính xác mã SKU, mã đơn hàng, tên thương hiệu hoặc model.
-- Tìm cụm từ, tên riêng và thuật ngữ chuyên ngành.
-- Tận dụng analyzer, synonym, phrase query và các điều kiện Boolean.
-- Giải thích vì sao một document khớp từ khóa cụ thể.
+- Exact matches for SKU codes, order IDs, brand names, or model numbers.
+- Searching phrases, proper names, and specialized terminology.
+- Leveraging analyzers, synonyms, phrase queries, and Boolean conditions.
+- Explaining why a document matched specific keywords.
 
-Ví dụ, truy vấn “WH-1000XM5” cần khớp đúng mã model. Embedding có thể hiểu sản phẩm thuộc nhóm tai nghe, nhưng không nhất thiết bảo đảm mã model chính xác xuất hiện ở đầu kết quả.
+For example, the query “WH-1000XM5” needs to match the exact model number. Embeddings might understand the product belongs to headphones, yet do not necessarily guarantee the exact model code appears at the top of the results.
 
-### 2.2. Vector search
+### 2.2. Vector Search
 
-Vector search biểu diễn nội dung thành một dãy số gọi là embedding. Một mô hình embedding chuyển văn bản thành vector sao cho các nội dung gần nhau về ngữ nghĩa có xu hướng nằm gần nhau trong không gian vector.
+Vector search represents content as a sequence of numbers called an embedding. An embedding model transforms text into vectors such that semantically close content tends to lie close together in vector space.
 
-Vector search phù hợp khi người dùng:
+Vector search fits when users:
 
-- Diễn đạt cùng ý bằng từ ngữ khác.
-- Dùng câu hỏi tự nhiên thay cho từ khóa ngắn.
-- Tìm nội dung tương tự về chủ đề hoặc ý định.
-- Tìm sản phẩm theo mô tả, công dụng hoặc ngữ cảnh.
+- Express the same idea with different wording.
+- Use natural questions instead of short keywords.
+- Search for content similar in topic or intent.
+- Search products by description, purpose, or context.
 
-Ví dụ, “tai nghe khử tiếng ồn khi đi máy bay” có thể tìm được nội dung tiếng Anh “noise cancelling headphones for travel”, dù hai câu không chia sẻ nhiều token.
+For instance, “tai nghe khử tiếng ồn khi đi máy bay” can match the English content “noise cancelling headphones for travel”, even when the two sentences share few tokens.
 
-### 2.3. Vì sao cần hybrid search?
+### 2.3. Why Is Hybrid Search Needed?
 
-| Tình huống | Lexical search | Vector search |
+| Scenario | Lexical search | Vector search |
 |---|---|---|
-| Mã sản phẩm chính xác | Rất phù hợp | Có thể không bảo đảm khớp chính xác |
-| Từ đồng nghĩa và diễn đạt khác | Phụ thuộc analyzer/synonym | Thường xử lý tốt hơn |
-| Cụm từ có tên riêng | Thường mạnh | Có thể làm mờ chi tiết |
-| Ý định tìm kiếm tự nhiên | Có thể bỏ sót | Thường phù hợp |
-| Thuật ngữ hiếm hoặc chuỗi ký tự | Có lợi thế | Embedding có thể không giữ chính xác |
-| Nội dung gần nghĩa nhưng khác từ | Có thể bỏ sót | Có lợi thế |
+| Exact product code | Very suitable | May not guarantee exact match |
+| Synonyms and different phrasing | Depends on analyzer/synonyms | Usually handles better |
+| Phrases with proper names | Usually strong | May blur details |
+| Natural search intent | Can miss results | Usually suitable |
+| Rare terms or character strings | Has an advantage | Embeddings may not retain exact details |
+| Semantically close content with different words | Can miss results | Has an advantage |
 
-Hybrid search cho phép kết quả khớp từ khóa và kết quả gần nghĩa cùng tham gia xếp hạng. Cách kết hợp phải được đánh giá theo dữ liệu và hành vi tìm kiếm thực tế; thêm vector search không tự động làm mọi truy vấn tốt hơn.
+Hybrid search allows keyword-matched results and semantically close results to participate together in ranking. How they are combined must be evaluated against real data and search behavior; adding vector search does not automatically improve every query.
 
-## 3. Kiến trúc truy vấn lai
+## 3. Hybrid Query Architecture
 
-Một truy vấn lai thường có ba bước:
+A hybrid query typically has three steps:
 
 ```mermaid
 flowchart TD
-    A["Người dùng nhập truy vấn"] --> B["Ứng dụng tạo query embedding"]
+    A["User enters query"] --> B["Application generates query embedding"]
     A --> C["Lexical query"]
     B --> D["kNN vector retriever"]
     C --> E["BM25 / standard retriever"]
-    D --> F["Danh sách semantic candidates"]
-    E --> G["Danh sách lexical candidates"]
+    D --> F["Semantic candidate list"]
+    E --> G["Lexical candidate list"]
     F --> H["RRF / rank fusion"]
     G --> H
-    H --> I["Top kết quả hợp nhất"]
-    I --> J["API / giao diện"]
+    H --> I["Merged top results"]
+    I --> J["API / UI"]
 ```
 
-Embedding của truy vấn phải được tạo bằng mô hình tương thích với embedding đã index trong document. Elasticsearch thực hiện truy xuất vector; ứng dụng thường chịu trách nhiệm gọi embedding model hoặc dùng một pipeline inference đã cấu hình.
+Query embeddings must be generated by a model compatible with the embeddings indexed in the documents. Elasticsearch performs vector retrieval; the application is usually responsible for calling the embedding model or using a configured inference pipeline.
 
-## 4. Chuẩn bị index và dense_vector
+## 4. Preparing the Index and dense_vector
 
-Ta tạo index sản phẩm có cả text field và vector field. Ví dụ dùng vector bốn chiều để minh họa cú pháp; đây là vector giả lập, không phải embedding ngữ nghĩa thực tế. Trong ứng dụng thật, thay bằng vector do cùng một embedding model tạo ra cho cả document và query.
+We create a product index containing both text fields and a vector field. The example uses four-dimensional vectors to illustrate syntax; these are mock vectors, not real semantic embeddings. In real applications, replace them with vectors generated by the same embedding model for both documents and queries.
 
 ### 4.1. Mapping
 
@@ -129,17 +129,17 @@ PUT /hybrid_products
 }
 ```
 
-Các field quan trọng:
+Key fields:
 
-- **title**, **description**: phục vụ lexical search.
-- **embedding**: lưu vector của nội dung.
-- **dims**: số chiều vector; mọi vector được index và query phải có đúng số chiều này.
-- **index: true**: cho phép Elasticsearch xây cấu trúc phục vụ approximate kNN search.
-- **similarity**: chọn hàm đo độ tương đồng, ở đây là cosine.
+- **title**, **description**: serve lexical search.
+- **embedding**: stores content vectors.
+- **dims**: vector dimensions; every indexed and queried vector must have this exact length.
+- **index: true**: allows Elasticsearch to build structures for approximate kNN search.
+- **similarity**: selects the similarity function, here cosine.
 
-Các loại similarity khác và khả năng cấu hình phụ thuộc kiểu vector, phiên bản Elasticsearch và yêu cầu mô hình. Không đổi similarity tùy tiện sau khi đã xây embedding và index.
+Other similarity types and configurability depend on vector type, Elasticsearch version, and model requirements. Do not arbitrarily change similarity after building embeddings and indexing.
 
-### 4.2. Index dữ liệu thực hành
+### 4.2. Indexing Practice Data
 
 ```http
 PUT /hybrid_products/_doc/p-001
@@ -229,23 +229,23 @@ PUT /hybrid_products/_doc/p-007
 POST /hybrid_products/_refresh
 ```
 
-Vector bốn chiều trong ví dụ chỉ để kiểm tra API và luồng truy vấn. Các con số không thể hiện embedding có ý nghĩa ngôn ngữ; không dùng chúng để đánh giá chất lượng semantic search.
+Four-dimensional vectors in the example are solely to test APIs and query flows. The numbers do not express linguistic embeddings; do not use them to judge semantic search quality.
 
-### 4.3. Nguyên tắc tạo embedding
+### 4.3. Principles for Generating Embeddings
 
-Trong hệ thống thật:
+In real systems:
 
-1. Chọn embedding model phù hợp với ngôn ngữ và miền dữ liệu.
-2. Tạo embedding cho nội dung document theo một quy trình nhất quán.
-3. Lưu vector vào dense_vector có đúng số chiều.
-4. Tạo embedding truy vấn bằng cùng model và cùng cách tiền xử lý.
-5. Lưu thông tin phiên bản model và quy trình tạo vector để quản lý reindex.
+1. Choose an embedding model suited to the language and data domain.
+2. Generate document embeddings via a consistent pipeline.
+3. Store vectors in dense_vector with matching dimensions.
+4. Generate query embeddings using the same model and preprocessing.
+5. Store model version and vector generation metadata to manage reindexing.
 
-Không so sánh trực tiếp vector được tạo bởi hai model khác nhau, kể cả khi chúng có cùng số chiều. Hai model có thể học hai không gian vector khác nhau.
+Never compare vectors generated by two different models directly, even if they share the same dimensions. Two models can learn different vector spaces.
 
-## 5. Lexical search độc lập
+## 5. Standalone Lexical Search
 
-Trước khi kết hợp, cần kiểm tra từng nhánh riêng. Lexical query dùng match hoặc multi_match trên title và description:
+Before combining, inspect each branch separately. A lexical query uses match or multi_match over title and description:
 
 ```http
 GET /hybrid_products/_search
@@ -273,20 +273,20 @@ GET /hybrid_products/_search
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- multi_match tìm các thuật ngữ trên nhiều field.
-- title^3 tăng trọng số field title so với description.
-- filter giới hạn tenant và trạng thái, không cộng điểm relevance.
-- BM25 xếp hạng các document khớp truy vấn.
+- multi_match searches terms across multiple fields.
+- title^3 weights the title field higher than description.
+- filter restricts tenant and status without adding relevance scores.
+- BM25 ranks matching documents.
 
-Khi cần khớp chính xác mã sản phẩm hoặc tên thương hiệu, có thể bổ sung term query trên keyword field với boost phù hợp. Không nên chỉ dựa vào vector để bảo đảm những trường hợp exact match.
+When exact matching for product codes or brand names is required, you can add a term query on keyword fields with an appropriate boost. Do not rely solely on vectors to guarantee exact match cases.
 
-## 6. Vector kNN search độc lập
+## 6. Standalone Vector kNN Search
 
-Vector query nhận embedding của câu truy vấn và tìm các vector gần nhất trong field embedding.
+A vector query takes the query embedding and finds the nearest vectors in the embedding field.
 
-### 6.1. kNN retriever
+### 6.1. kNN Retriever
 
 ```http
 GET /hybrid_products/_search
@@ -309,55 +309,55 @@ GET /hybrid_products/_search
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- field là dense_vector được tìm kiếm.
-- query_vector là embedding của truy vấn.
-- k là số nearest neighbors mục tiêu cần lấy.
-- num_candidates điều khiển số vector ứng viên được xem xét trên mỗi shard trước khi chọn kết quả tốt nhất.
-- filter giới hạn phạm vi document được xét trong tìm kiếm kNN.
+- field is the dense_vector being searched.
+- query_vector is the query's embedding.
+- k is the target number of nearest neighbors to retrieve.
+- num_candidates controls how many candidate vectors are evaluated per shard before selecting the best results.
+- filter restricts the scope of documents considered in kNN search.
 
-num_candidates càng lớn thường tăng khả năng tìm neighbor tốt hơn nhưng tốn thêm tài nguyên và độ trễ. Hãy benchmark thay vì mặc định tăng lên mức lớn nhất.
+Larger num_candidates usually improves the chance of finding good neighbors yet consumes more resources and latency. Benchmark rather than defaulting to the maximum value.
 
-### 6.2. Vì sao kNN là approximate search?
+### 6.2. Why Is kNN Approximate Search?
 
-Khi vector index dùng cấu trúc approximate nearest neighbor như HNSW, Elasticsearch có thể tìm ứng viên nhanh mà không phải so sánh tuần tự mọi vector. Đổi lại, kết quả có thể không chứa chính xác toàn bộ nearest neighbors theo phép tính brute force.
+When a vector index uses an approximate nearest neighbor structure like HNSW, Elasticsearch can find candidates quickly without sequentially comparing every vector. In return, results may not contain the exact full set of brute-force nearest neighbors.
 
-Các yếu tố cần điều chỉnh:
+Factors to tune:
 
-- k: số kết quả vector muốn lấy.
-- num_candidates: số ứng viên được xét trên mỗi shard.
-- số shard và số vector trong index.
-- filter selectivity và phân bố vector.
-- độ trễ mục tiêu của ứng dụng.
+- k: desired vector result count.
+- num_candidates: candidate vectors evaluated per shard.
+- Shard count and vector count in the index.
+- Filter selectivity and vector distribution.
+- Target application latency.
 
-Nếu cần đối chiếu recall, có thể tạo tập dữ liệu nhỏ và so sánh ANN với phép tính exact trên toàn bộ vector trong môi trường kiểm thử.
+To verify recall, you can build a small dataset and compare ANN against exact calculations over all vectors in a test environment.
 
-### 6.3. Vector score không giống BM25 score
+### 6.3. Vector Scores Differ From BM25 Scores
 
-Điểm vector phụ thuộc similarity function và cách Elasticsearch chuyển similarity thành _score. BM25 score lại phụ thuộc độ khớp token và thống kê term. Hai thang điểm không nhất thiết tương đương.
+Vector scores depend on the similarity function and how Elasticsearch converts similarity into `_score`. BM25 scores depend on token matches and term statistics. The two score scales are not necessarily equivalent.
 
-Vì vậy, nếu cộng trực tiếp điểm BM25 và vector, một nhánh có thể lấn át nhánh còn lại. Đây là lý do thường dùng rank fusion như RRF khi chưa có mô hình hiệu chỉnh score đáng tin cậy.
+Therefore, adding BM25 and vector scores directly can let one branch dominate the other. This is why rank fusion such as RRF is commonly used when no calibrated scoring model exists.
 
-## 7. Hybrid search bằng Reciprocal Rank Fusion
+## 7. Hybrid Search Using Reciprocal Rank Fusion
 
-**Reciprocal Rank Fusion (RRF)** kết hợp thứ hạng của nhiều danh sách kết quả. Thay vì cộng điểm BM25 với điểm vector, RRF xem document đứng thứ mấy trong từng danh sách.
+**Reciprocal Rank Fusion (RRF)** combines rankings from multiple result lists. Instead of adding BM25 scores and vector scores, RRF looks at each document's rank position within each list.
 
-Với document d, điểm RRF có dạng:
+For document d, the RRF score takes the form:
 
 \[
 RRF(d) = \sum_{r \in R(d)} \frac{1}{k_0 + rank_r(d)}
 \]
 
-Trong đó:
+Where:
 
-- R(d) là các retriever có trả về document d.
-- rank_r(d) là thứ hạng của document trong danh sách từ retriever r, bắt đầu từ 1.
-- k_0 là rank_constant, một hằng số làm dịu chênh lệch giữa các thứ hạng.
+- R(d) are the retrievers that returned document d.
+- rank_r(d) is the rank of the document in the list from retriever r, starting at 1.
+- k_0 is rank_constant, a constant smoothing differences between ranks.
 
-Document không xuất hiện trong danh sách của một retriever không nhận đóng góp từ danh sách đó. Document được xếp cao trong cả lexical và vector thường nhận tổng điểm RRF cao.
+A document absent from a retriever's list receives no contribution from that list. Documents ranked high in both lexical and vector lists generally receive high total RRF scores.
 
-### 7.1. Truy vấn RRF kết hợp lexical và kNN
+### 7.1. RRF Query Combining Lexical and kNN
 
 ```http
 GET /hybrid_products/_search
@@ -413,21 +413,21 @@ GET /hybrid_products/_search
 }
 ```
 
-Đây là cú pháp RRF retriever trên các phiên bản Elasticsearch có hỗ trợ retriever API tương ứng. Cần kiểm tra version và trạng thái hỗ trợ của cluster trước khi dùng trong production; các phiên bản cũ có thể không nhận cú pháp này.
+This is RRF retriever syntax on Elasticsearch versions supporting the corresponding retriever API. Check cluster version and support status before deploying to production; older versions may not recognize this syntax.
 
-Request gồm:
+The request includes:
 
-- standard retriever chạy lexical query.
-- knn retriever chạy vector search.
-- rank_window_size xác định số kết quả đầu từ mỗi retriever được đưa vào quá trình hợp nhất.
-- rank_constant điều chỉnh mức ảnh hưởng của vị trí trong danh sách.
-- size là số kết quả cuối cùng trả về cho client.
+- standard retriever running the lexical query.
+- knn retriever running vector search.
+- rank_window_size defining how many top results from each retriever enter the fusion step.
+- rank_constant adjusting the influence of list position.
+- size as the final number of results returned to the client.
 
-Hai nhánh áp dụng cùng filter tenant và status. Đây là yêu cầu quan trọng: nếu chỉ lọc một nhánh, document ngoài phạm vi có thể đi vào kết quả hợp nhất từ nhánh còn lại.
+Both branches apply the exact same tenant and status filters. This is a critical requirement: filtering only one branch allows out-of-scope documents to enter merged results from the other branch.
 
-### 7.2. Vì sao RRF hữu ích?
+### 7.2. Why Is RRF Useful?
 
-Giả sử:
+Suppose:
 
 | Document | Lexical rank | Vector rank |
 |---|---:|---:|
@@ -437,33 +437,33 @@ Giả sử:
 | p-005 | 3 | 5 |
 | p-003 | 6 | 4 |
 
-RRF cộng đóng góp theo thứ hạng của mỗi nhánh. p-001 và p-004 được cả hai nhánh xếp cao; p-002 có thể được vector kéo lên dù lexical xếp thấp hơn. Kết quả cuối là sự kết hợp tín hiệu thay vì phụ thuộc hoàn toàn vào một phương thức.
+RRF sums contributions by rank from each branch. p-001 and p-004 rank high in both branches; p-002 can be lifted by vectors even though lexical ranked it lower. The final result blends signals instead of relying completely on a single method.
 
-Thứ hạng minh họa ở bảng không phải output cố định của vector giả lập trong lab. Hãy chạy trên cluster và dữ liệu thật để quan sát thứ tự.
+Illustrative ranks in the table are not fixed output from the mock vectors in the lab. Run on a real cluster and dataset to observe rankings.
 
 ### 7.3. rank_window_size
 
-rank_window_size là số document đầu của mỗi retriever được xét khi hợp nhất.
+rank_window_size is the number of top documents from each retriever considered during fusion.
 
-- Nếu quá nhỏ, document tốt nằm ngoài cửa sổ của một nhánh không có cơ hội đóng góp vào RRF.
-- Nếu lớn hơn, có thêm ứng viên từ mỗi nhánh nhưng tăng công việc hợp nhất và bộ nhớ.
-- Nên đặt ít nhất bằng số kết quả cuối cần trả và điều chỉnh theo recall/latency.
-- Với kNN retriever, k cần đủ lớn để cung cấp cửa sổ ứng viên vector mong muốn.
+- If too small, good documents outside one branch's window have no chance to contribute to RRF.
+- If larger, more candidates come from each branch while increasing fusion work and memory.
+- Should be at least equal to the final result count needed and tuned by recall/latency.
+- For the kNN retriever, k must be large enough to supply the desired vector candidate window.
 
-Không nhầm rank_window_size với số document toàn index hoặc số vector trong index.
+Do not confuse rank_window_size with total documents or total vectors in the index.
 
 ### 7.4. rank_constant
 
-rank_constant làm dịu ảnh hưởng của vị trí:
+rank_constant smooths positional impact:
 
-- Giá trị nhỏ nhấn mạnh hơn các kết quả ở đầu danh sách.
-- Giá trị lớn làm chênh lệch đóng góp giữa các vị trí bớt mạnh, để kết quả sâu hơn trong cửa sổ vẫn có đóng góp đáng kể.
+- Small values emphasize top-ranked results more strongly.
+- Large values dampen contribution drop-offs across positions, giving deeper results in the window relatively more influence.
 
-Không có một giá trị tối ưu cho mọi dataset. Thử nhiều giá trị trên bộ đánh giá relevance và quan sát nDCG@K, MRR hoặc Recall@K.
+There is no single optimal value for every dataset. Test multiple values on a relevance evaluation set and observe nDCG@K, MRR, or Recall@K.
 
-## 8. Một cách kết hợp khác: cộng điểm qua bool query
+## 8. Another Combination Method: Score Addition via bool Query
 
-Có thể đặt lexical query và kNN query trong các nhánh should của bool query:
+You can place lexical and kNN queries inside `should` branches of a bool query:
 
 ```http
 GET /hybrid_products/_search
@@ -510,240 +510,240 @@ GET /hybrid_products/_search
 }
 ```
 
-Trong bool query, các nhánh should có thể đóng góp điểm vào _score của document. Boost cho phép điều chỉnh trọng số tương đối, nhưng không tự chuẩn hóa hai thang điểm.
+In a bool query, `should` branches contribute to a document's `_score`. Boost adjusts relative weightings, yet does not automatically normalize the two score scales.
 
-Filter ở cấp bool giới hạn kết quả cuối. Filter bên trong knn query là pre-filter để giới hạn tập ứng viên vector trước khi chọn nearest neighbors; khi cần kiểm soát candidate recall trong phạm vi tenant/category, hãy khai báo điều kiện ở cả hai vị trí như ví dụ.
+A bool-level filter restricts final results. A filter inside the knn query acts as a pre-filter restricting vector candidates before selecting nearest neighbors; when controlling candidate recall within tenant/category scope is needed, declare conditions in both places as shown.
 
-### 8.1. Khi nào dùng score combination?
+### 8.1. When to Use Score Combination?
 
-Kết hợp score trực tiếp có thể phù hợp khi:
+Direct score combination can fit when:
 
-- Đã đo phân bố score của từng nhánh.
-- Có chiến lược hiệu chỉnh hoặc chuẩn hóa score.
-- Có bộ đánh giá relevance đủ tốt để tuning boost.
-- Cần ranking có thể diễn giải theo điểm số được hiệu chỉnh.
+- Score distributions of each branch have been measured.
+- A score calibration or normalization strategy exists.
+- A solid relevance evaluation set exists for tuning boosts.
+- Ranking explainability based on calibrated numeric scores is needed.
 
-Rủi ro là BM25 score có thể lớn hơn đáng kể so với vector score hoặc thay đổi theo truy vấn. Một boost cố định có thể phù hợp với truy vấn này nhưng lệch với truy vấn khác.
+The risk is that BM25 scores can significantly exceed vector scores or fluctuate across queries. A fixed boost may work for one query yet skew another.
 
-### 8.2. Không nhầm RRF với cộng điểm
+### 8.2. Do Not Confuse RRF with Score Addition
 
-| Cách kết hợp | Tín hiệu dùng | Rủi ro chính |
+| Combination method | Signal used | Main risk |
 |---|---|---|
-| RRF | Vị trí document trong từng danh sách | Cần chọn cửa sổ và tham số rank fusion |
-| bool.should | Điểm _score của từng nhánh | Thang điểm không tương đương, cần tuning/hiệu chỉnh |
+| RRF | Document rank in each list | Requires choosing window and rank fusion parameters |
+| bool.should | `_score` from each branch | Incomparable scales, requires tuning/calibration |
 
-Nếu chưa có dữ liệu để hiệu chỉnh điểm, RRF là điểm bắt đầu dễ kiểm soát hơn vì không yêu cầu BM25 và vector score cùng thang đo.
+Without data for score calibration, RRF is an easier-to-control starting point because it does not require BM25 and vector scores to share a scale.
 
-## 9. Bộ lọc và phạm vi dữ liệu
+## 9. Filters and Data Scope
 
-Trong hệ thống nhiều tenant, filter phải được áp dụng cho cả lexical retriever lẫn vector retriever. Điều kiện status, category, language hoặc quyền truy cập cũng cần được thống nhất giữa hai nhánh.
+In multi-tenant systems, filters must be applied to both the lexical retriever and the vector retriever. Status, category, language, or access permission conditions must also stay consistent across both branches.
 
-### 9.1. Filter trong kNN là pre-filter
+### 9.1. Filter Inside kNN Is a Pre-Filter
 
-Filter được khai báo bên trong kNN retriever/query giới hạn tập document tham gia tìm kiếm vector. Điều này khác với việc lấy top k toàn cục trước rồi mới loại document không hợp lệ, vì post-filter có thể làm số kết quả còn lại ít hơn mong muốn.
+Filters declared inside the kNN retriever/query restrict the set of documents participating in vector search. This differs from taking global top k first and dropping invalid documents afterward, because post-filtering can leave fewer results than desired.
 
-Khi cần kết quả thuộc tenant-a và status active:
+When results must belong to tenant-a and status active:
 
-- standard retriever đặt các điều kiện trong bool.filter.
-- knn retriever đặt cùng điều kiện trong filter của kNN.
+- standard retriever places conditions in bool.filter.
+- knn retriever places the exact same conditions in kNN's filter.
 
-### 9.2. Không dựa vào filter ở một nhánh
+### 9.2. Do Not Rely on Filtering Only One Branch
 
-Nếu chỉ lexical branch có tenant filter, vector branch vẫn có thể đưa document tenant khác vào RRF. Ngược lại, nếu chỉ vector branch được lọc, lexical branch có thể trả document không thuộc tenant.
+If only the lexical branch has a tenant filter, the vector branch can still feed documents from other tenants into RRF. Conversely, if only the vector branch is filtered, the lexical branch can return documents outside the tenant.
 
-Với dữ liệu nhạy cảm, dùng thêm Elasticsearch security và document-level security khi phù hợp. Query filter do ứng dụng dựng không thay thế cơ chế phân quyền cấp cluster nếu người dùng có thể gửi request trực tiếp.
+For sensitive data, also leverage Elasticsearch security and document-level security where appropriate. Application-built query filters do not replace cluster-level authorization if users can send direct requests.
 
-### 9.3. Filter làm thay đổi recall
+### 9.3. Filters Affect Recall
 
-Filter rất chọn lọc có thể làm số vector ứng viên ít đi. Hãy kiểm thử:
+Highly selective filters reduce candidate vector counts. Test:
 
-- Tenant có ít document và tenant có nhiều document.
-- Category hiếm.
-- Trạng thái chỉ còn một tỷ lệ nhỏ document.
-- Nhiều filter đồng thời.
+- Small tenants and large tenants.
+- Rare categories.
+- Statuses matching only a tiny fraction of documents.
+- Multiple simultaneous filters.
 
-Không loại bỏ filter bảo mật để cải thiện recall. Hãy điều chỉnh candidate count, shard layout hoặc thiết kế index theo phân vùng phù hợp.
+Never drop security filters to boost recall. Adjust candidate counts, shard layout, or appropriate index partitioning instead.
 
-## 10. Embedding model, dimensions và vòng đời dữ liệu
+## 10. Embedding Models, Dimensions, and Data Lifecycle
 
-### 10.1. Cùng model cho document và query
+### 10.1. Same Model for Documents and Queries
 
-Document embedding và query embedding phải ở cùng không gian vector. Các điều kiện cần đồng nhất:
+Document embeddings and query embeddings must reside in the same vector space. Conditions to keep uniform:
 
-- Cùng model hoặc model tương thích theo tài liệu nhà cung cấp.
-- Cùng số chiều.
-- Cùng cách normalize hoặc pooling.
-- Cùng quy trình tiền xử lý.
-- Cùng cách xử lý ngôn ngữ, dấu câu và nội dung dài.
+- Same model or vendor-documented compatible model.
+- Same number of dimensions.
+- Same normalization or pooling method.
+- Same preprocessing pipeline.
+- Same handling of language, punctuation, and long content.
 
-Nếu đổi model, không nên chỉ thay vector truy vấn rồi dùng với vector document cũ. Hãy tạo field/index mới hoặc reindex embedding theo quy trình migration có kiểm thử.
+If switching models, do not simply change query vectors while keeping old document vectors. Create a new field/index or reindex embeddings following a tested migration workflow.
 
-### 10.2. Dimensions phải khớp mapping
+### 10.2. Dimensions Must Match Mapping
 
-Nếu mapping khai báo dims là 4, mỗi vector phải có đúng bốn phần tử. Vector query cũng phải có đúng bốn phần tử. Sai số chiều thường khiến request bị từ chối.
+If the mapping declares dims as 4, every vector must have four elements. Query vectors must also have four elements. Mismatched dimensions usually cause request rejection.
 
-Không cắt hoặc đệm vector bằng số 0 để chữa lỗi chiều. Điều đó làm thay đổi không gian embedding và có thể phá hỏng kết quả tìm kiếm.
+Do not truncate or zero-pad vectors to fix dimension errors. That alters the embedding space and can break search results.
 
-### 10.3. Xử lý document thiếu embedding
+### 10.3. Handling Documents Missing Embeddings
 
-Document không có embedding sẽ không tham gia nhánh kNN. Document đó vẫn có thể được tìm bằng lexical retriever và được RRF hợp nhất từ nhánh lexical.
+Documents without embeddings will not participate in the kNN branch. They can still be found by the lexical retriever and merged by RRF from the lexical branch.
 
-Nếu tỷ lệ document thiếu vector lớn, kết quả hybrid có thể thiên lệch. Theo dõi coverage embedding và có quy trình retry/reindex cho document lỗi.
+If many documents lack vectors, hybrid results can become skewed. Monitor embedding coverage and maintain retry/reindex workflows for failed documents.
 
-### 10.4. Model version và reindex
+### 10.4. Model Versioning and Reindexing
 
-Nên lưu metadata như embedding_model, embedding_version hoặc pipeline_version để biết vector được tạo bằng cấu hình nào. Khi nâng model:
+Store metadata such as embedding_model, embedding_version, or pipeline_version to track how vectors were created. When upgrading models:
 
-1. Tạo index mới với mapping tương ứng.
-2. Recompute embedding cho document.
-3. Chạy benchmark và so sánh relevance.
-4. Chuyển alias hoặc luồng đọc sang index mới sau khi xác minh.
-5. Có kế hoạch rollback nếu chất lượng giảm.
+1. Create a new index with the corresponding mapping.
+2. Recompute embeddings for documents.
+3. Run benchmarks and compare relevance.
+4. Switch the alias or read path to the new index after verification.
+5. Have a rollback plan if quality degrades.
 
-## 11. Tuning kNN và RRF
+## 11. Tuning kNN and RRF
 
-Các tham số ảnh hưởng chất lượng và hiệu năng:
+Parameters impacting quality and performance:
 
-| Tham số | Vai trò | Tác động khi tăng |
+| Parameter | Role | Impact when increased |
 |---|---|---|
-| k | Số nearest neighbors cần lấy | Có thêm ứng viên vector, có thể tăng chi phí |
-| num_candidates | Số ứng viên vector xem xét trên mỗi shard | Thường tăng recall, đồng thời tăng CPU/latency |
-| rank_window_size | Số kết quả đầu mỗi retriever đưa vào RRF | Có thêm ứng viên cho fusion, tăng công việc |
-| rank_constant | Hằng số trong công thức RRF | Làm đóng góp giữa các vị trí bớt chênh lệch |
-| size | Số hit cuối trả cho client | Tăng payload và công việc trả kết quả |
+| k | Number of nearest neighbors to fetch | More vector candidates, potential cost increase |
+| num_candidates | Candidate vectors evaluated per shard | Usually raises recall, while increasing CPU/latency |
+| rank_window_size | Top results per retriever entering RRF | More candidates for fusion, more work |
+| rank_constant | Constant in the RRF formula | Smooths contribution differences across ranks |
+| size | Final hits returned to client | Increases payload and result return work |
 
-### 11.1. k và num_candidates
+### 11.1. k and num_candidates
 
-k xác định số neighbor mong muốn. num_candidates điều khiển số ứng viên được xem xét trên mỗi shard trong quá trình tìm kiếm gần đúng.
+k defines the desired neighbor count. num_candidates controls how many candidates are evaluated per shard during approximate search.
 
-Một quy trình tuning:
+A tuning workflow:
 
-1. Bắt đầu với k đủ lớn hơn hoặc bằng số kết quả cuối cần trả.
-2. Đặt num_candidates cao hơn k để ANN có thêm ứng viên lựa chọn.
-3. Tăng num_candidates theo từng bước và đo Recall@K cùng latency.
-4. Chọn điểm cân bằng đáp ứng SLO.
+1. Start with k greater than or equal to the final results needed.
+2. Set num_candidates higher than k so ANN has room to pick candidates.
+3. Increment num_candidates step by step and measure Recall@K alongside latency.
+4. Pick a balance point meeting SLOs.
 
-Giá trị phù hợp phụ thuộc số vector, số shard, filter và cấu hình HNSW. Không suy ra hiệu năng chỉ từ kích thước vector.
+Suitable values depend on vector count, shard count, filters, and HNSW configuration. Do not infer performance from vector size alone.
 
-### 11.2. rank_window_size và size
+### 11.2. rank_window_size and size
 
-size là số hit cuối cùng trả về. rank_window_size là cửa sổ ứng viên của mỗi retriever cho quá trình hợp nhất. Nếu size lớn hơn cửa sổ, kết quả cuối không thể có đủ ứng viên từ các vị trí ngoài cửa sổ.
+size is the final number of hits returned. rank_window_size is each retriever's candidate window for fusion. If size exceeds the window, final results cannot draw enough candidates from beyond the window.
 
-Đặt rank_window_size đủ lớn để có thể trả số kết quả mong muốn, nhưng tránh tăng quá mức khi UI chỉ hiển thị top 10.
+Set rank_window_size large enough to supply the desired result count, yet avoid excessive inflation when the UI displays only the top 10.
 
 ### 11.3. rank_constant
 
-Thử một số giá trị rank_constant trên cùng bộ truy vấn đánh giá. Khi thay đổi, kiểm tra cả truy vấn exact-match lẫn truy vấn diễn đạt ngữ nghĩa. Nếu kết quả vector thường được xếp rất cao nhưng không phù hợp ý định, RRF không tự giải quyết lỗi embedding hoặc lỗi candidate retrieval.
+Test several rank_constant values on the same evaluation query set. When changing it, inspect both exact-match queries and semantic-phrasing queries. If vector results consistently rank high yet miss intent, RRF will not fix embedding errors or candidate retrieval errors on its own.
 
-## 12. Đánh giá chất lượng hybrid search
+## 12. Evaluating Hybrid Search Quality
 
-Không đánh giá hybrid search chỉ bằng một vài truy vấn tự chọn. Hãy xây tập query có nhãn relevance từ hành vi người dùng hoặc đánh giá chuyên gia.
+Do not evaluate hybrid search using only a few handpicked queries. Build a query set with relevance labels from user behavior or expert judgment.
 
-### 12.1. Bộ query nên có nhiều kiểu
+### 12.1. Query Set Should Cover Many Patterns
 
-- Exact SKU hoặc model number.
-- Tên sản phẩm đầy đủ.
-- Prefix hoặc một vài từ khóa.
-- Câu mô tả nhu cầu tự nhiên.
-- Cụm đồng nghĩa hoặc paraphrase.
-- Truy vấn tiếng Việt có dấu và không dấu.
-- Truy vấn trộn tiếng Việt/tiếng Anh.
-- Truy vấn có từ phủ định hoặc ràng buộc cụ thể.
+- Exact SKUs or model numbers.
+- Full product names.
+- Prefixes or a few keywords.
+- Natural sentences describing needs.
+- Synonyms or paraphrases.
+- Accented and unaccented Vietnamese queries.
+- Mixed Vietnamese/English queries.
+- Queries with negation or specific constraints.
 
-### 12.2. Metric đánh giá
+### 12.2. Evaluation Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Recall@K | Tỷ lệ tài liệu liên quan được tìm thấy trong top K |
-| Precision@K | Tỷ lệ kết quả trong top K thực sự liên quan |
-| MRR | Đánh giá vị trí của kết quả liên quan đầu tiên |
-| nDCG@K | Đánh giá chất lượng thứ hạng khi relevance có nhiều mức |
-| P50/P95/P99 latency | Độ trễ truy vấn ở các percentile |
+| Recall@K | Proportion of relevant documents found in top K |
+| Precision@K | Proportion of top K results that are truly relevant |
+| MRR | Evaluates position of the first relevant result |
+| nDCG@K | Evaluates ranking quality with graded relevance |
+| P50/P95/P99 latency | Query latency at percentiles |
 
-Đo riêng lexical, vector và hybrid trên cùng bộ test. Nếu hybrid không cải thiện metric mục tiêu, cần kiểm tra embedding, query, filter, cửa sổ candidate và chiến lược fusion.
+Measure lexical, vector, and hybrid separately on the same test set. If hybrid fails to improve target metrics, inspect embeddings, queries, filters, candidate windows, and fusion strategy.
 
-### 12.3. Ma trận thử nghiệm
+### 12.3. Experiment Matrix
 
-| Thử nghiệm | Lexical | Vector | Fusion | Metric cần ghi |
+| Experiment | Lexical | Vector | Fusion | Metrics to record |
 |---|---|---|---|---|
-| A | Có | Không | Không | Baseline BM25 |
-| B | Không | Có | Không | Baseline kNN |
-| C | Có | Có | RRF | Chất lượng hybrid |
-| D | Có | Có | bool score | So sánh score fusion |
-| E | Có | Có | RRF, thay rank_window_size | Ảnh hưởng candidate window |
-| F | Có | Có | RRF, thay rank_constant | Ảnh hưởng rank fusion |
+| A | Yes | No | No | BM25 baseline |
+| B | No | Yes | No | kNN baseline |
+| C | Yes | Yes | RRF | Hybrid quality |
+| D | Yes | Yes | bool score | Score fusion comparison |
+| E | Yes | Yes | RRF, vary rank_window_size | Candidate window effect |
+| F | Yes | Yes | RRF, vary rank_constant | Rank fusion effect |
 
-Không điền số liệu giả vào bảng. Chạy trên tập query và dữ liệu đại diện, giữ nguyên điều kiện filter để so sánh công bằng.
+Do not fill fake figures into the table. Run on representative queries and data while keeping filter conditions identical for fair comparison.
 
-## 13. Tối ưu hiệu năng và vận hành
+## 13. Performance Optimization and Operations
 
-### 13.1. Chọn số shard hợp lý
+### 13.1. Choose a Reasonable Shard Count
 
-Vector index phân phối theo shard. Số shard ảnh hưởng lượng công việc kNN, cách tổng hợp kết quả và khả năng tận dụng tài nguyên. Tránh tạo quá nhiều shard nhỏ; cũng không dồn toàn bộ dữ liệu vào một shard quá lớn nếu workload cần phân phối.
+Vector indexes distribute by shard. Shard count affects kNN workload, result merging, and resource utilization. Avoid creating too many tiny shards; also avoid cramming everything into one huge shard if the workload requires distribution.
 
-### 13.2. Giới hạn ứng viên
+### 13.2. Limit Candidates
 
-Không cần lấy hàng nghìn vector ứng viên nếu UI chỉ cần top 10 và chất lượng đã đạt yêu cầu. Điều chỉnh k, num_candidates và rank_window_size bằng benchmark.
+There is no need to pull thousands of vector candidates if the UI only needs top 10 and quality already meets requirements. Tune k, num_candidates, and rank_window_size through benchmarks.
 
-### 13.3. Filter sớm và đúng
+### 13.3. Filter Early and Properly
 
-Đưa filter nghiệp vụ vào đúng nhánh retriever. Với kNN, dùng pre-filter để giới hạn tập tìm kiếm. Với lexical, dùng bool.filter. Kiểm tra cả tenant, trạng thái và quyền truy cập.
+Place business filters in the right retriever branches. For kNN, use pre-filters to restrict the search set. For lexical, use bool.filter. Check tenant, status, and access permissions.
 
-### 13.4. Giảm chi phí embedding
+### 13.4. Reduce Embedding Costs
 
-Embedding thường được tạo ở bước ingest và query time. Có thể:
+Embeddings are typically generated at ingest and query time. You can:
 
-- Batch embedding khi ingest nhiều document.
-- Cache query embedding cho truy vấn lặp lại nếu chính sách dữ liệu cho phép.
-- Chọn model có kích thước/độ trễ phù hợp.
-- Theo dõi lỗi và độ phủ embedding.
-- Không gọi embedding model nhiều lần cho cùng query trong một request.
+- Batch embeddings when ingesting many documents.
+- Cache query embeddings for repeated queries if data policies allow.
+- Choose models with suitable size/latency.
+- Monitor errors and embedding coverage.
+- Avoid invoking the embedding model multiple times for the same query within a single request.
 
-### 13.5. Theo dõi hệ thống
+### 13.5. Monitor the System
 
-Theo dõi:
+Monitor:
 
-- Search latency và timeout.
-- CPU, heap, memory pressure và circuit breaker.
-- Số lượng vector và index size.
-- Tỷ lệ document có embedding.
-- Candidate count và filter selectivity.
-- Recall/relevance sau mỗi lần thay model hoặc mapping.
+- Search latency and timeouts.
+- CPU, heap, memory pressure, and circuit breakers.
+- Vector count and index size.
+- Proportion of documents with embeddings.
+- Candidate count and filter selectivity.
+- Recall/relevance after each model or mapping change.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-**Lỗi 1 — Dùng vector có số chiều sai.** dims của mapping, document vector và query vector phải khớp.
+**Error 1 — Using vectors with wrong dimensions.** Mapping dims, document vectors, and query vectors must match.
 
-**Lỗi 2 — Dùng embedding từ hai model khác nhau.** Cùng số chiều không có nghĩa cùng không gian vector.
+**Error 2 — Using embeddings from two different models.** Same dimensionality does not mean same vector space.
 
-**Lỗi 3 — Chỉ chạy kNN mà bỏ qua lexical exact match.** Mã SKU, tên riêng và thuật ngữ hiếm có thể cần lexical retrieval.
+**Error 3 — Running kNN alone and skipping lexical exact match.** SKUs, proper names, and rare terms may need lexical retrieval.
 
-**Lỗi 4 — Cộng trực tiếp BM25 score và vector score.** Hai thang điểm có thể không tương đương; cần hiệu chỉnh hoặc dùng RRF.
+**Error 4 — Directly adding BM25 and vector scores.** The two scales may be incomparable; calibrate or use RRF.
 
-**Lỗi 5 — Nghĩ RRF cộng raw score.** RRF kết hợp thứ hạng, không cộng điểm BM25 và cosine.
+**Error 5 — Thinking RRF adds raw scores.** RRF merges ranks, not BM25 and cosine points.
 
-**Lỗi 6 — rank_window_size quá nhỏ.** Document liên quan nằm ngoài cửa sổ sẽ không đóng góp vào danh sách hợp nhất.
+**Error 6 — rank_window_size too small.** Relevant documents outside the window cannot contribute to the merged list.
 
-**Lỗi 7 — num_candidates quá thấp.** ANN có thể bỏ lỡ neighbor tốt; tăng có kiểm soát và đo recall.
+**Error 7 — num_candidates too low.** ANN may miss good neighbors; increase carefully and measure recall.
 
-**Lỗi 8 — Filter chỉ nằm ở một retriever.** Nhánh còn lại có thể đưa document ngoài phạm vi vào kết quả.
+**Error 8 — Filter placed on only one retriever.** The other branch can inject out-of-scope documents into results.
 
-**Lỗi 9 — Dùng post-filter thay pre-filter cho kNN.** Có thể làm số kết quả hợp lệ còn lại ít hơn k mong muốn.
+**Error 9 — Using post-filter instead of pre-filter for kNN.** Can leave fewer than the desired k eligible results.
 
-**Lỗi 10 — Không theo dõi document thiếu embedding.** Các document đó chỉ có cơ hội xuất hiện qua lexical branch.
+**Error 10 — Not tracking documents missing embeddings.** Those documents can only surface via the lexical branch.
 
-**Lỗi 11 — Reindex vector bằng model mới nhưng không đổi quy trình query.** Document và query embedding có thể không còn tương thích.
+**Error 11 — Reindexing vectors with a new model without updating the query pipeline.** Document and query embeddings become incompatible.
 
-**Lỗi 12 — Chọn tham số theo một query duy nhất.** Relevance và latency phải được đánh giá trên tập query đại diện.
+**Error 12 — Choosing parameters from a single query.** Relevance and latency must be evaluated on a representative query set.
 
-## 15. Tích hợp Java API Client và Spring Data Elasticsearch
+## 15. Java API Client and Spring Data Elasticsearch Integration
 
-Trong ứng dụng Java, hybrid search thường gồm hai bước ở tầng application:
+In Java applications, hybrid search typically involves two steps at the application tier:
 
-1. Gọi embedding service để tạo query vector từ câu người dùng.
-2. Gửi Search request có lexical retriever và kNN retriever, sau đó đọc các hit đã được fusion.
+1. Call the embedding service to generate a query vector from user text.
+2. Send a Search request containing a lexical retriever and a kNN retriever, then read the fused hits.
 
-Ví dụ luồng service minh họa:
+Illustrative service flow example:
 
 ```java
 public SearchResponse<ProductDocument> hybridSearch(String text)
@@ -761,124 +761,124 @@ public SearchResponse<ProductDocument> hybridSearch(String text)
 }
 ```
 
-Đoạn code mô tả ranh giới trách nhiệm giữa embedding service và search client; SearchRequest được dựng trong factory theo builder của phiên bản Java API Client đang dùng. Cấu trúc RRF JSON ở phần 7 là chuẩn để đối chiếu request được tạo ra.
+The code illustrates responsibility boundaries between the embedding service and search client; SearchRequest is constructed in the factory using the builders of your Java API Client version. The RRF JSON structure in section 7 serves as the reference for verifying the generated request.
 
-Với Spring Data Elasticsearch, có thể dùng NativeQuery hoặc API truy vấn native tương ứng phiên bản để gửi retriever request. Một số phiên bản abstraction có thể chưa bọc đầy đủ tính năng retriever mới; khi đó dùng Elasticsearch Java API Client trực tiếp cho search nâng cao và vẫn dùng Spring Data cho mapping/repository nếu phù hợp.
+With Spring Data Elasticsearch, you can use NativeQuery or version-appropriate native query APIs to send retriever requests. Some abstraction versions may not yet wrap newer retriever features completely; in that case, use the Elasticsearch Java API Client directly for advanced search while keeping Spring Data for mappings/repositories if helpful.
 
-### 15.1. DTO kết quả
+### 15.1. Result DTO
 
-Nên ánh xạ hit sang DTO riêng gồm:
+Map hits to a dedicated DTO containing:
 
 - productId.
 - title.
 - category.
-- score hợp nhất.
-- các field hiển thị được phép.
+- fused score.
+- permitted display fields.
 
-Điểm RRF phản ánh vị trí trong các danh sách retriever, không phải xác suất sản phẩm phù hợp. Không hiển thị nó như confidence percentage nếu chưa có hiệu chỉnh riêng.
+RRF scores reflect rank positions across retriever lists, not the probability a product matches. Do not display them as confidence percentages without separate calibration.
 
-### 15.2. Kiểm soát query vector
+### 15.2. Controlling Query Vectors
 
-Không nhận vector tùy ý từ client nếu ứng dụng có thể tự tạo vector từ text. Tạo embedding ở server giúp kiểm soát model, chiều vector, chi phí, rate limit và khả năng tương thích. Nếu client gửi vector, cần xác thực kích thước, kiểu số và quyền sử dụng.
+Do not accept arbitrary vectors from clients if the application can generate vectors from text itself. Server-side embedding generation helps control models, dimensions, costs, rate limits, and compatibility. If clients do send vectors, validate dimensions, numeric types, and authorization.
 
-## 16. Quy trình debug hybrid query
+## 16. Hybrid Query Debugging Workflow
 
-Khi kết quả lai không đúng, tách vấn đề theo từng nhánh:
+When hybrid results look wrong, isolate issues per branch:
 
-1. Chạy lexical query độc lập và lưu top K.
-2. Chạy kNN query độc lập với cùng filter và lưu top K.
-3. Kiểm tra query vector có đúng số chiều và đúng model không.
-4. Kiểm tra document liên quan có embedding hay không.
-5. Chạy RRF với rank_window_size đủ lớn.
-6. So sánh rank_constant và các cửa sổ candidate.
-7. Xác nhận filter giống nhau giữa các nhánh.
-8. Kiểm tra tenant/status bằng truy vấn kiểm thử có document ngoài phạm vi.
-9. Đo latency từng nhánh và request hợp nhất.
-10. So sánh relevance với bộ query có nhãn.
+1. Run the lexical query standalone and record top K.
+2. Run the kNN query standalone with the same filters and record top K.
+3. Verify the query vector has matching dimensions and model.
+4. Check whether relevant documents actually have embeddings.
+5. Run RRF with a sufficiently large rank_window_size.
+6. Compare rank_constant and candidate windows.
+7. Confirm identical filters across branches.
+8. Test tenant/status with queries targeting out-of-scope documents.
+9. Measure latency per branch and for the combined request.
+10. Compare relevance against a labeled query set.
 
-Không debug bằng cách tăng đồng loạt mọi tham số. Thay đổi từng tham số giúp xác định nguyên nhân và tránh tăng chi phí mà không cải thiện chất lượng.
+Do not debug by increasing all parameters simultaneously. Changing one parameter at a time isolates root causes and avoids inflating cost without improving quality.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Lexical baseline
+### Exercise 1 — Lexical Baseline
 
-Chạy multi_match trên title và description với truy vấn “wireless noise cancelling headphones”. Ghi lại top 5 và BM25 score.
+Run multi_match on title and description with query “wireless noise cancelling headphones”. Record top 5 and BM25 scores.
 
-**Kết quả mong đợi:** hiểu kết quả lexical và vai trò của field boost.
+**Expected outcome:** understand lexical results and the role of field boosts.
 
-### Bài 2 — Vector baseline
+### Exercise 2 — Vector Baseline
 
-Chạy kNN trên embedding với query vector có đúng bốn chiều. Thử thay đổi k và num_candidates.
+Run kNN on embedding with a query vector of exactly four dimensions. Experiment with changing k and num_candidates.
 
-**Kết quả mong đợi:** đọc kết quả vector và quan sát tác động candidate count.
+**Expected outcome:** read vector results and observe candidate count effects.
 
-### Bài 3 — Hybrid RRF
+### Exercise 3 — Hybrid RRF
 
-Kết hợp standard retriever và kNN retriever trong RRF. So sánh top 5 với hai baseline.
+Combine standard retriever and kNN retriever in RRF. Compare top 5 with the two baselines.
 
-**Kết quả mong đợi:** hiểu document được cả hai nhánh xếp cao có thể được ưu tiên.
+**Expected outcome:** understand how documents ranked high by both branches get prioritized.
 
-### Bài 4 — Filter tenant
+### Exercise 4 — Tenant Filter
 
-Bỏ filter tenant khỏi từng nhánh một cách có chủ đích trong môi trường lab, quan sát document tenant-b có thể xuất hiện. Khôi phục filter nhất quán sau thử nghiệm.
+Intentionally remove the tenant filter from each branch one at a time in the lab environment and observe how tenant-b documents can appear. Restore consistent filters after testing.
 
-**Kết quả mong đợi:** hiểu vì sao mọi nhánh phải áp dụng cùng phạm vi quyền truy cập.
+**Expected outcome:** understand why every branch must enforce identical access scopes.
 
-### Bài 5 — Tuning rank_window_size
+### Exercise 5 — Tuning rank_window_size
 
-Thử cửa sổ nhỏ và lớn hơn, ghi lại Recall@10, nDCG@10 và latency.
+Test smaller and larger windows; record Recall@10, nDCG@10, and latency.
 
-**Kết quả mong đợi:** chọn cửa sổ đáp ứng chất lượng và SLO.
+**Expected outcome:** choose a window meeting quality and SLOs.
 
-### Bài 6 — Tuning rank_constant
+### Exercise 6 — Tuning rank_constant
 
-Chạy RRF với một vài rank_constant khác nhau trên cùng bộ query.
+Run RRF with several rank_constant values on the same query set.
 
-**Kết quả mong đợi:** quan sát mức nhấn mạnh vị trí đầu danh sách so với các vị trí sâu hơn.
+**Expected outcome:** observe top-rank emphasis versus deeper positions.
 
-### Bài 7 — So sánh RRF và bool score
+### Exercise 7 — Comparing RRF and bool Score
 
-Chạy RRF và bool.should có boost cho lexical/kNN. Đánh giá trên cùng tập query có nhãn.
+Run RRF and boosted bool.should for lexical/kNN. Evaluate on the same labeled query set.
 
-**Kết quả mong đợi:** hiểu khác biệt giữa hợp nhất thứ hạng và kết hợp raw score.
+**Expected outcome:** understand the difference between rank fusion and raw score combination.
 
-### Bài 8 — Kiểm tra model version
+### Exercise 8 — Checking Model Versions
 
-Tạo một bộ embedding bằng model khác, xác nhận quy trình phát hiện sai dimensions/model metadata và thiết kế reindex.
+Create a set of embeddings using another model, verify the process for detecting mismatched dimensions/model metadata, and design a reindex.
 
-**Kết quả mong đợi:** hiểu yêu cầu tương thích embedding trong vòng đời dữ liệu.
+**Expected outcome:** understand embedding compatibility requirements across the data lifecycle.
 
-### Bài 9 — Tích hợp Java
+### Exercise 9 — Java Integration
 
-Viết service gọi embedding model, tạo RRF Search request và ánh xạ kết quả sang DTO.
+Write a service calling an embedding model, building an RRF Search request, and mapping results to a DTO.
 
-**Kết quả mong đợi:** tách rõ embedding generation, retrieval và response mapping.
+**Expected outcome:** cleanly separate embedding generation, retrieval, and response mapping.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Lexical search và vector search khác nhau thế nào?
-2. Khi nào exact keyword match quan trọng hơn semantic similarity?
-3. Embedding biểu diễn nội dung ra sao?
-4. dense_vector mapping cần những tham số quan trọng nào?
-5. Vì sao query vector và document vector phải dùng model tương thích?
-6. kNN search là approximate nearest neighbor trong trường hợp nào?
-7. k và num_candidates khác nhau thế nào?
-8. Vì sao vector _score không thể mặc định cộng trực tiếp với BM25 score?
-9. RRF kết hợp kết quả dựa trên tín hiệu nào?
-10. rank_window_size điều khiển điều gì?
-11. rank_constant tác động ra sao đến đóng góp của các thứ hạng?
-12. Vì sao kNN retriever cần đủ k để cung cấp candidate window?
-13. Filter tenant phải được áp dụng ở những nhánh nào?
-14. Pre-filter trong kNN khác post-filter thế nào?
-15. Document thiếu embedding có thể xuất hiện qua nhánh nào?
-16. Những metric nào dùng để đánh giá hybrid search?
-17. Vì sao cần đánh giá riêng lexical, vector và hybrid?
-18. Khi nào score fusion có thể phù hợp hơn RRF?
-19. Cần làm gì khi đổi embedding model?
-20. Nên debug hybrid query theo thứ tự nào?
+1. How do lexical search and vector search differ?
+2. When does exact keyword matching matter more than semantic similarity?
+3. How do embeddings represent content?
+4. What key parameters does a dense_vector mapping require?
+5. Why must query vectors and document vectors use compatible models?
+6. Under what condition is kNN search approximate nearest neighbor?
+7. How do k and num_candidates differ?
+8. Why cannot vector `_score` be added directly to BM25 score by default?
+9. What signal does RRF use to combine results?
+10. What does rank_window_size control?
+11. How does rank_constant affect rank contributions?
+12. Why does the kNN retriever need sufficient k to supply the candidate window?
+13. Which branches must enforce tenant filters?
+14. How does a pre-filter in kNN differ from a post-filter?
+15. Through which branch can a document missing embeddings appear?
+16. Which metrics are used to evaluate hybrid search?
+17. Why must lexical, vector, and hybrid be evaluated separately?
+18. When might score fusion fit better than RRF?
+19. What must be done when changing embedding models?
+20. In what order should a hybrid query be debugged?
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-Hybrid search kết hợp lexical retrieval và vector retrieval để tận dụng cả exact term matching lẫn semantic similarity. Lexical thường dùng BM25 trên text field; vector search dùng kNN trên dense_vector. Vì hai nhánh có thang điểm khác nhau, **RRF** là cách hợp nhất thứ hạng hữu ích khi chưa có mô hình hiệu chỉnh score đáng tin cậy.
+Hybrid search combines lexical retrieval and vector retrieval to leverage both exact term matching and semantic similarity. Lexical typically uses BM25 on text fields; vector search uses kNN on dense_vector. Because the two branches have different score scales, **RRF** is a useful rank fusion approach when no reliable score calibration model is available.
 
-Hãy bảo đảm document embedding và query embedding tương thích, filter được áp dụng nhất quán ở mọi retriever, và các tham số k, num_candidates, rank_window_size, rank_constant được tuning bằng bộ query có nhãn. Đo relevance cùng latency trước khi triển khai; hybrid chỉ có giá trị khi cải thiện chất lượng tìm kiếm theo mục tiêu sản phẩm.
+Ensure document embeddings and query embeddings are compatible, filters are enforced consistently across all retrievers, and k, num_candidates, rank_window_size, and rank_constant are tuned using a labeled query set. Measure both relevance and latency before deployment; hybrid search is only valuable when it improves search quality toward product goals.

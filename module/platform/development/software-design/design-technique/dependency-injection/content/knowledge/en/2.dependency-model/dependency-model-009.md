@@ -1,61 +1,61 @@
-# Vẽ đồ thị phụ thuộc để xác định nơi tạo và nơi sử dụng đối tượng
+# Drawing Dependency Graphs to Identify Object Creation Sites and Usage Sites
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Vẽ một **đồ thị phụ thuộc (dependency graph)** từ constructor, field và các lời gọi trong mã Java.
-- Phân biệt **lớp/kiểu phụ thuộc** với **đối tượng cụ thể đang được sử dụng** khi chương trình chạy.
-- Đọc đồ thị để trả lời: *Ai cần ai? Ai tạo ai? Phụ thuộc được truyền qua đâu?*
-- Xác định **composition root** để lắp ghép các đối tượng bằng **constructor injection**, không cần DI container.
-- Phát hiện các trường hợp dễ gây khó kiểm thử: consumer tự tạo collaborator, phụ thuộc bị ẩn, vòng phụ thuộc và chia sẻ instance ngoài ý muốn.
+- Draw a **dependency graph** from constructors, fields, and calls in Java code.
+- Distinguish **dependent classes/types** from **concrete objects actually used** at runtime.
+- Read a graph to answer: *Who needs whom? Who creates whom? Through where is the dependency passed?*
+- Identify the **composition root** to wire objects with **constructor injection**, without a DI container.
+- Spot pitfalls that hinder testability: consumers creating their own collaborators, hidden dependencies, dependency cycles, and unintended instance sharing.
 
-Trong phạm vi **Dependency Injection (DI)** và **Inversion of Control (IoC)**, đồ thị phụ thuộc giúp ta nhìn thấy cấu trúc kết nối các đối tượng trước khi quyết định cách khởi tạo, chia sẻ hay thay chúng trong kiểm thử.
+Within the scope of **Dependency Injection (DI)** and **Inversion of Control (IoC)**, a dependency graph lets you see how objects are connected before deciding how to instantiate, share, or replace them in tests.
 
-## 1. Đồ thị phụ thuộc biểu diễn điều gì?
+## 1. What Does a Dependency Graph Represent?
 
-Một đồ thị gồm **đỉnh (node)** và **cạnh có hướng (directed edge)**:
+A graph consists of **nodes (vertices)** and **directed edges**:
 
-- **Đỉnh**: một kiểu/lớp ở mức thiết kế, hoặc một *instance* cụ thể ở thời điểm chạy.
-- **Cạnh `A → B`**: theo quy ước của bài này, **A là consumer và cần/sử dụng B** để hoàn thành trách nhiệm của A. Mũi tên đi **từ đối tượng sử dụng sang phụ thuộc**, không mô tả thứ tự thực thi.
+- **Node**: a type/class at design level, or a specific *instance* at runtime.
+- **Edge `A → B`**: by this lesson's convention, **A is the consumer and needs/uses B** to fulfill A's responsibility. The arrow points **from the consumer to the dependency**, not indicating execution order.
 
-Ví dụ, nếu `OrderService` giữ một `NotificationSender` và gọi `sender.notifyPaid(...)`, ta vẽ:
+For example, if `OrderService` holds a `NotificationSender` and calls `sender.notifyPaid(...)`, we draw:
 
 ```mermaid
 flowchart LR
-    O["OrderService<br/>(consumer)"] -->|"cần gửi thông báo"| N["NotificationSender<br/>(dependency)"]
+    O["OrderService<br/>(consumer)"] -->|"needs to send notifications"| N["NotificationSender<br/>(dependency)"]
 ```
 
-Đồ thị trên cho biết **quan hệ sử dụng**, nhưng **chưa cho biết ai gọi `new`**. Hai câu hỏi này phải được khảo sát riêng:
+The graph above shows the **usage relationship**, yet **does not show who calls `new`**. Those two questions must be investigated separately:
 
-| Câu hỏi | Dấu hiệu cần tìm trong mã |
+| Question | Signals to look for in code |
 | --- | --- |
-| **Ai sử dụng phụ thuộc?** | Kiểu tham số constructor, field được lưu giữ, đối tượng được gọi phương thức, tham số được truyền để cộng tác. |
-| **Ai tạo phụ thuộc?** | Biểu thức `new`, factory method, mã cấu hình/khởi tạo, hoặc cơ chế tạo đối tượng của DI container. |
-| **Ai đưa phụ thuộc tới consumer?** | Lời gọi constructor, phương thức setter, tham số phương thức hay mã lắp ghép. |
+| **Who uses the dependency?** | Constructor parameter types, stored fields, objects whose methods are invoked, parameters passed for collaboration. |
+| **Who creates the dependency?** | `new` expressions, factory methods, configuration/bootstrap code, or a DI container's instantiation mechanism. |
+| **Who delivers the dependency to the consumer?** | Constructor calls, setter methods, method parameters, or wiring code. |
 
-Một lớp vừa có thể là **consumer** của đối tượng khác, vừa là **provider** cung cấp hành vi cho đối tượng phía trên. Ví dụ, `EmailNotificationSender` cung cấp chức năng thông báo cho `OrderService`, đồng thời lại cần một `EmailClient` để gửi email. Các vai trò này phụ thuộc vào **cạnh đang xét**, không phải nhãn cố định gắn với tên lớp.
+A single class can be both a **consumer** of another object and a **provider** supplying behavior to an upper object. For example, `EmailNotificationSender` supplies notification functionality to `OrderService`, while needing an `EmailClient` to send email. These roles depend on **the edge under examination**, not permanent labels attached to class names.
 
-## 2. Bài toán xuyên suốt: xử lý thanh toán đơn hàng
+## 2. Running Example: Order Payment Processing
 
-Giả sử ứng dụng cần nhận yêu cầu thanh toán và gửi email xác nhận khi thanh toán thành công. Để tập trung vào đồ thị đối tượng, ví dụ dùng **cổng thanh toán giả lập** và **email in ra console**; không kết nối dịch vụ bên ngoài.
+Suppose an application needs to accept a payment request and send a confirmation email when payment succeeds. To focus on the object graph, the example uses a **simulated payment gateway** and **console-printed email**; it does not connect to external services.
 
-Ta có các thành phần:
+We have these components:
 
-| Thành phần | Công việc | Cần phụ thuộc nào? |
+| Component | Job | Which dependencies does it need? |
 | --- | --- | --- |
-| `OrderService` | Điều phối thanh toán, gửi xác nhận nếu thành công | `PaymentGateway`, `NotificationSender` |
-| `DemoPaymentGateway` | Giả lập thanh toán thành công | Không có collaborator cần tiêm |
-| `EmailNotificationSender` | Tạo nội dung rồi gửi thông báo | `EmailClient`, `ReceiptFormatter` |
-| `ConsoleEmailClient` | Giả lập gửi email bằng console | Không có collaborator cần tiêm |
-| `ReceiptFormatter` | Định dạng nội dung xác nhận | Không có collaborator cần tiêm |
-| `Main` | Khởi tạo, lựa chọn implementation và lắp ghép | Dùng các đối tượng trong quá trình khởi động |
+| `OrderService` | Coordinates payment, sends confirmation if successful | `PaymentGateway`, `NotificationSender` |
+| `DemoPaymentGateway` | Simulates successful payment | No injected collaborators |
+| `EmailNotificationSender` | Formats content and sends notification | `EmailClient`, `ReceiptFormatter` |
+| `ConsoleEmailClient` | Simulates sending email via console | No injected collaborators |
+| `ReceiptFormatter` | Formats confirmation message | No injected collaborators |
+| `Main` | Instantiates, selects implementations, and wires | Uses the objects during startup |
 
-`PaymentGateway`, `NotificationSender`, `EmailClient` là **interface** diễn tả khả năng cần dùng. Các tên `DemoPaymentGateway`, `EmailNotificationSender`, `ConsoleEmailClient` là **lớp triển khai**. Interface không được tạo bằng `new` trực tiếp; tại thời điểm chạy, consumer giữ tham chiếu tới một instance của lớp triển khai.
+`PaymentGateway`, `NotificationSender`, and `EmailClient` are **interfaces** expressing needed capabilities. `DemoPaymentGateway`, `EmailNotificationSender`, and `ConsoleEmailClient` are **implementation classes**. Interfaces are not directly instantiated with `new`; at runtime, the consumer holds a reference to an instance of an implementation class.
 
-### Mã Java chạy độc lập
+### Standalone Java Code
 
-Lưu chương trình sau vào tệp `Main.java`:
+Save the following program in `Main.java`:
 
 ```java
 import java.util.Objects;
@@ -72,7 +72,7 @@ interface EmailClient {
     void send(String recipient, String subject, String body);
 }
 
-// Chỉ giả lập thanh toán, không phát sinh giao dịch thật.
+// Simulates payment only; generates no real transactions.
 final class DemoPaymentGateway implements PaymentGateway {
     @Override
     public boolean charge(String orderId, long amountVnd) {
@@ -81,7 +81,7 @@ final class DemoPaymentGateway implements PaymentGateway {
     }
 }
 
-// Chỉ giả lập email, không gọi máy chủ gửi thư.
+// Simulates email only; calls no mail server.
 final class ConsoleEmailClient implements EmailClient {
     @Override
     public void send(String recipient, String subject, String body) {
@@ -96,7 +96,7 @@ final class ReceiptFormatter {
     }
 }
 
-// Vừa cung cấp hành vi cho OrderService, vừa dùng hai phụ thuộc riêng.
+// Both provides behavior to OrderService and uses two dependencies of its own.
 final class EmailNotificationSender implements NotificationSender {
     private final EmailClient emailClient;
     private final ReceiptFormatter formatter;
@@ -135,7 +135,7 @@ final class OrderService {
     }
 }
 
-// Composition root của chương trình Java độc lập.
+// Composition root of the standalone Java program.
 public class Main {
     public static void main(String[] args) {
         PaymentGateway gateway = new DemoPaymentGateway();
@@ -151,14 +151,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy bằng JDK:
+Compile and run with the JDK:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến (biểu diễn rút gọn, theo đúng thứ tự lời gọi):
+Expected output (abbreviated representation, matching call order):
 
 ```text
 [DEMO] Thanh toán 250000 VND cho DH-101
@@ -166,72 +166,72 @@ Kết quả dự kiến (biểu diễn rút gọn, theo đúng thứ tự lời 
 Kết quả thanh toán: true
 ```
 
-## 3. Vẽ đồ thị phụ thuộc từ mã theo từng bước
+## 3. Drawing the Dependency Graph From Code Step by Step
 
-### Bước 1: Chọn cấp độ của đỉnh
+### Step 1: Choose the Node Level
 
-Trước tiên chọn một trong hai loại đồ thị, tránh trộn lẫn:
+First choose one of the two graph kinds, avoiding mixing them:
 
-1. **Đồ thị phụ thuộc theo kiểu (type-level graph)**: mỗi đỉnh là **lớp/interface**, dùng để xem consumer được viết dựa trên *hợp đồng* nào.
-2. **Đồ thị đối tượng lúc chạy (runtime object graph)**: mỗi đỉnh là **một instance**, dùng để xem *đối tượng thực tế nào* được nối với đối tượng nào.
+1. **Type-level dependency graph**: each node is a **class/interface**, used to see which *contracts* consumers are written against.
+2. **Runtime object graph**: each node is an **instance**, used to see which *actual objects* are connected to which.
 
-Hai đồ thị liên quan với nhau nhưng trả lời những câu hỏi khác nhau. Một kiểu có thể có nhiều instance; ví dụ hai `OrderService` dùng cùng một `EmailClient`, hoặc dùng hai instance `EmailClient` riêng biệt.
+The two graphs are related, yet answer different questions. One type can have multiple instances; for instance, two `OrderService`s might share one `EmailClient`, or use two separate `EmailClient` instances.
 
-### Bước 2: Lấy cạnh từ constructor và field
+### Step 2: Extract Edges From Constructors and Fields
 
-Đọc từng lớp để tìm **điều mà đối tượng cần từ bên ngoài**:
+Read each class to find **what the object needs from outside**:
 
 ```java
 OrderService(PaymentGateway paymentGateway, NotificationSender sender)
 EmailNotificationSender(EmailClient emailClient, ReceiptFormatter formatter)
 ```
 
-Sau đó đối chiếu với những trường được lưu và gọi trong phương thức:
+Then cross-check with stored fields and method calls:
 
-- `OrderService → PaymentGateway`: dùng `paymentGateway.charge(...)`.
-- `OrderService → NotificationSender`: dùng `sender.notifyPaid(...)`.
-- `EmailNotificationSender → EmailClient`: dùng `emailClient.send(...)`.
-- `EmailNotificationSender → ReceiptFormatter`: dùng `formatter.format(...)`.
+- `OrderService → PaymentGateway`: uses `paymentGateway.charge(...)`.
+- `OrderService → NotificationSender`: uses `sender.notifyPaid(...)`.
+- `EmailNotificationSender → EmailClient`: uses `emailClient.send(...)`.
+- `EmailNotificationSender → ReceiptFormatter`: uses `formatter.format(...)`.
 
-Đây là **bốn cạnh phụ thuộc trực tiếp** của ví dụ. `OrderService` cũng **phụ thuộc gián tiếp** vào `EmailClient` thông qua `NotificationSender` và implementation được ghép lúc chạy, nhưng không có field `EmailClient` và cũng không cần biết cách gửi email cụ thể.
+These are the **four direct dependency edges** of the example. `OrderService` also **indirectly depends** on `EmailClient` through `NotificationSender` and the implementation wired at runtime, yet holds no `EmailClient` field and needs to know nothing about concrete email sending.
 
-### Bước 3: Vẽ đồ thị theo kiểu
+### Step 3: Draw the Type-Level Graph
 
 ```mermaid
 flowchart LR
-    O["OrderService"] -->|"sử dụng"| P["PaymentGateway"]
-    O -->|"sử dụng"| N["NotificationSender"]
-    E["EmailNotificationSender"] -->|"sử dụng"| C["EmailClient"]
-    E -->|"sử dụng"| F["ReceiptFormatter"]
+    O["OrderService"] -->|"uses"| P["PaymentGateway"]
+    O -->|"uses"| N["NotificationSender"]
+    E["EmailNotificationSender"] -->|"uses"| C["EmailClient"]
+    E -->|"uses"| F["ReceiptFormatter"]
 
     DP["DemoPaymentGateway"] -.->|"implements"| P
     E -.->|"implements"| N
     CE["ConsoleEmailClient"] -.->|"implements"| C
 ```
 
-**Cách đọc hình:** mũi tên **liền** là quan hệ sử dụng/phụ thuộc; mũi tên **nét đứt** chỉ quan hệ một lớp *implements* interface. Nét đứt **không phải** cạnh gọi phương thức hoặc cạnh tạo đối tượng. `ReceiptFormatter` là một lớp cụ thể vì ví dụ chưa cần nhiều cách định dạng.
+**How to read the diagram:** **solid** arrows represent usage/dependency relationships; **dashed** arrows represent a class *implementing* an interface. Dashed arrows are **not** method-call edges or object-creation edges. `ReceiptFormatter` is a concrete class because the example does not yet need multiple formatting strategies.
 
-Đồ thị kiểu cho thấy `OrderService` không phụ thuộc trực tiếp vào `DemoPaymentGateway` hay `EmailNotificationSender`; nó chỉ biết hai interface `PaymentGateway`, `NotificationSender`. Đây là cơ sở để thay implementation mà không sửa consumer.
+The type graph shows that `OrderService` does not depend directly on `DemoPaymentGateway` or `EmailNotificationSender`; it knows only the two interfaces `PaymentGateway` and `NotificationSender`. This is the basis for swapping implementations without editing the consumer.
 
-### Bước 4: Tìm `new` và xác định nơi tạo
+### Step 4: Locate `new` and Identify Creation Sites
 
-Trong chương trình trên, cả năm lệnh `new` đều nằm tại `Main.main(...)`:
+In the program above, all five `new` expressions live in `Main.main(...)`:
 
-| Instance được tạo | Biểu thức tạo | Được truyền đến / được dùng bởi |
+| Created instance | Creation expression | Passed to / used by |
 | --- | --- | --- |
-| `gateway` | `new DemoPaymentGateway()` | `OrderService` qua constructor |
-| `emailClient` | `new ConsoleEmailClient()` | `EmailNotificationSender` qua constructor |
-| `formatter` | `new ReceiptFormatter()` | `EmailNotificationSender` qua constructor |
-| `sender` | `new EmailNotificationSender(emailClient, formatter)` | `OrderService` qua constructor |
-| `service` | `new OrderService(gateway, sender)` | `Main` gọi `service.payOrder(...)` |
+| `gateway` | `new DemoPaymentGateway()` | `OrderService` via constructor |
+| `emailClient` | `new ConsoleEmailClient()` | `EmailNotificationSender` via constructor |
+| `formatter` | `new ReceiptFormatter()` | `EmailNotificationSender` via constructor |
+| `sender` | `new EmailNotificationSender(emailClient, formatter)` | `OrderService` via constructor |
+| `service` | `new OrderService(gateway, sender)` | `Main` calls `service.payOrder(...)` |
 
-Vì thế **`Main` là nơi tạo và lắp ghép (composition root)**. `OrderService` và `EmailNotificationSender` **sử dụng** các phụ thuộc đã được truyền vào, không chịu trách nhiệm chọn hay tạo chúng.
+Therefore, **`Main` is the creation and wiring site (composition root)**. `OrderService` and `EmailNotificationSender` **use** the dependencies passed to them, without being responsible for choosing or creating them.
 
-Lưu ý rằng lời gọi `new` của `Main` và việc `OrderService` gọi `paymentGateway.charge(...)` là **hai loại quan hệ khác nhau**. Không thể đọc vị trí tạo đối tượng chỉ từ mũi tên phụ thuộc theo kiểu; cần xem **mã lắp ghép** hoặc chú thích cạnh tạo riêng.
+Note that `Main` calling `new` and `OrderService` calling `paymentGateway.charge(...)` are **two different kinds of relationships**. You cannot determine where objects are created from type-dependency arrows alone; you must inspect **wiring code** or annotate creation edges separately.
 
-### Bước 5: Vẽ đồ thị giữa các instance lúc chạy
+### Step 5: Draw the Runtime Instance Graph
 
-Ở đây, mỗi đỉnh được đặt theo tên **biến instance** trong `Main` và kiểu thực tế sau dấu `:`:
+Here, each node is labeled with the **instance variable** name in `Main` and its actual type after the colon `:`:
 
 ```mermaid
 flowchart LR
@@ -241,13 +241,13 @@ flowchart LR
     N -->|"formatter"| F["formatter : ReceiptFormatter"]
 ```
 
-Đồ thị này thể hiện **tham chiếu được giữ lại** trong các trường đối tượng sau khi constructor hoàn tất. Nó không vẽ `Main` thành một phụ thuộc của mọi instance: `Main` tạo và kết nối chúng, còn các đối tượng trên không giữ tham chiếu ngược về `Main`.
+This graph shows **references retained** in object fields after constructors complete. It does not draw `Main` as a dependency of every instance: `Main` creates and connects them, while those objects hold no back-reference to `Main`.
 
-**Đọc từ trái qua phải:** `service` dùng `gateway` và `sender`; `sender` dùng `emailClient` và `formatter`. Chỉ cần đi theo các cạnh từ `service`, ta biết những thành phần nào tham gia hỗ trợ chức năng thanh toán và gửi thông báo. Nếu thay `ConsoleEmailClient` bằng một client khác, đồ thị các kiểu phụ thuộc **không đổi**, nhưng đỉnh instance tương ứng trong đồ thị chạy **đổi**.
+**Reading left to right:** `service` uses `gateway` and `sender`; `sender` uses `emailClient` and `formatter`. Simply following the edges from `service` reveals which components support payment and notification functionality. If `ConsoleEmailClient` is replaced with another client, the type dependency graph **stays the same**, while the corresponding instance node in the runtime graph **changes**.
 
-## 4. Vì sao vẽ đồ thị giúp tách tạo khỏi sử dụng?
+## 4. Why Drawing Graphs Helps Separate Creation From Usage
 
-Xét phiên bản rút gọn mà consumer tự khởi tạo sender:
+Consider a stripped-down version where the consumer instantiates the sender itself:
 
 ```java
 final class BadOrderService {
@@ -260,33 +260,33 @@ final class BadOrderService {
 }
 ```
 
-Trong phiên bản này, **nơi tạo** `EmailNotificationSender` và hai phụ thuộc con nằm **ngay trong `BadOrderService`**. Lớp này phải quyết định sử dụng cách gửi email cụ thể, nên khó thay sender khi kiểm thử. Quan hệ sử dụng vẫn là `BadOrderService → NotificationSender`, nhưng **quyền quyết định implementation và việc khởi tạo** đã bị giữ bên trong consumer.
+In this version, the **creation site** of `EmailNotificationSender` and its two sub-dependencies sits **inside `BadOrderService`**. The class must decide on a specific email-sending approach, making it hard to replace the sender in tests. The usage relationship is still `BadOrderService → NotificationSender`, yet **the authority over implementation selection and instantiation** is kept inside the consumer.
 
-Với constructor injection trong phiên bản đầy đủ, đồ thị sử dụng vẫn có cạnh `OrderService → NotificationSender`, song **nơi tạo chuyển về `Main`**:
+With constructor injection in the full version, the usage graph still has the `OrderService → NotificationSender` edge, while **the creation site moves to `Main`**:
 
 ```java
 NotificationSender sender = new EmailNotificationSender(emailClient, formatter);
 OrderService service = new OrderService(gateway, sender);
 ```
 
-Đó là điểm quan trọng của **Dependency Injection**: consumer nhận từ bên ngoài một phụ thuộc đã được chuẩn bị. Nó cũng minh họa một cách áp dụng **Inversion of Control**: phần điều khiển lựa chọn và lắp ghép cộng tác viên được đưa ra khỏi consumer.
+That is the essence of **Dependency Injection**: the consumer receives an already-prepared dependency from outside. It also illustrates an application of **Inversion of Control**: control over choosing and wiring collaborators is moved out of the consumer.
 
-Không phải mọi biểu thức `new` đều cần đẩy ra composition root. Việc tạo một giá trị dữ liệu ngắn hạn, chẳng hạn `new OrderReceipt(...)` để trả về kết quả, khác với việc tự tạo một **collaborator** có trách nhiệm gửi email, truy cập dữ liệu hay gọi API. Khi phân tích đồ thị DI, hãy tập trung vào **các dịch vụ/cộng tác viên mà lớp cần để làm việc**, thay vì coi tất cả object đều là phụ thuộc phải tiêm.
+Not every `new` expression belongs in the composition root. Creating a short-lived data value such as `new OrderReceipt(...)` to return a result differs from instantiating a **collaborator** responsible for sending email, accessing data, or calling APIs. When analyzing a DI graph, focus on **the services/collaborators a class needs to do its work**, rather than treating every object as an injectable dependency.
 
-## 5. Dùng đồ thị để quyết định thứ tự lắp ghép
+## 5. Using the Graph to Determine Wiring Order
 
-Trong đồ thị instance ở mục 3, `gateway`, `emailClient` và `formatter` không cần cộng tác viên nào khác, nên có thể được tạo trước. Tiếp đó mới tạo `sender` từ `emailClient` và `formatter`; cuối cùng tạo `service` từ `gateway` và `sender`.
+In the instance graph in Section 3, `gateway`, `emailClient`, and `formatter` need no other collaborators, so they can be created first. Next comes `sender` from `emailClient` and `formatter`; finally `service` is built from `gateway` and `sender`.
 
-Đây là **thứ tự lắp ghép từ các đỉnh lá về consumer cấp cao**, tương ứng với code trong `Main`:
+This is **bottom-up wiring order from leaf nodes to high-level consumers**, matching the code in `Main`:
 
 ```text
-Bước 1: tạo gateway, emailClient, formatter
-Bước 2: tạo sender(emailClient, formatter)
-Bước 3: tạo service(gateway, sender)
-Bước 4: gọi service.payOrder(...)
+Step 1: create gateway, emailClient, formatter
+Step 2: create sender(emailClient, formatter)
+Step 3: create service(gateway, sender)
+Step 4: call service.payOrder(...)
 ```
 
-Nếu một dependency lại cần `OrderService` ngay trong constructor, có thể xuất hiện **vòng phụ thuộc**:
+If a dependency in turn needs `OrderService` right in its constructor, a **dependency cycle** can appear:
 
 ```mermaid
 flowchart LR
@@ -295,13 +295,13 @@ flowchart LR
     C --> A
 ```
 
-Ví dụ, để tạo `A` phải có `B`, để tạo `B` phải có `C`, và để tạo `C` lại cần `A` đã được tạo. Với constructor injection thuần túy và các phụ thuộc bắt buộc phải có ngay, vòng này không thể lắp ghép trực tiếp theo thứ tự thông thường. Hãy xem lại cách phân chia trách nhiệm hoặc ranh giới các thành phần, thay vì cố giấu vòng phụ thuộc bằng một chuỗi `new` khó kiểm soát.
+For example, creating `A` requires `B`, creating `B` requires `C`, and creating `C` requires an already-created `A`. With pure constructor injection and eagerly required dependencies, this cycle cannot be wired directly in standard order. Revisit responsibility allocation or component boundaries rather than trying to hide a dependency cycle behind an unruly chain of `new` calls.
 
-## 6. Dùng đồ thị để kiểm thử bằng Java thuần
+## 6. Using the Graph for Plain Java Testing
 
-Đồ thị cho biết muốn kiểm tra `OrderService`, ta có thể thay các instance ở **cạnh rìa của đồ thị**: thay `PaymentGateway` bằng một gateway luôn thành công và thay `EmailClient` bằng đối tượng ghi nhận lời gọi. Không cần sửa `OrderService` hoặc `EmailNotificationSender`.
+The graph shows that to test `OrderService`, we can swap instances at the **outer edges of the graph**: replace `PaymentGateway` with an always-succeeding gateway and replace `EmailClient` with an object recording calls. Neither `OrderService` nor `EmailNotificationSender` needs to be modified.
 
-Lưu đoạn sau trong `GraphCheck.java`, cùng thư mục với `Main.java`:
+Save the following in `GraphCheck.java`, in the same directory as `Main.java`:
 
 ```java
 public class GraphCheck {
@@ -345,18 +345,18 @@ public class GraphCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java GraphCheck.java
 java GraphCheck
 ```
 
-Đồ thị trong bài kiểm tra vẫn có **cùng cấu trúc cạnh** `service → gateway`, `service → sender`, `sender → emailClient` và `sender → formatter`. Chỉ khác các đỉnh thực tế `gateway : ApprovedGateway` và `emailClient : RecordingEmailClient`. Constructor injection làm phép thay này rõ ràng và kiểm soát được.
+The graph in the test keeps **the exact same edge structure** `service → gateway`, `service → sender`, `sender → emailClient`, and `sender → formatter`. Only the concrete nodes `gateway : ApprovedGateway` and `emailClient : RecordingEmailClient` differ. Constructor injection makes this substitution explicit and controllable.
 
-## 7. Đồ thị còn cho thấy scope và vòng đời
+## 7. Graphs Also Reveal Scope and Lifecycle
 
-Giả sử hai consumer được tạo với cùng một sender:
+Suppose two consumers are constructed with the same sender:
 
 ```java
 NotificationSender sharedSender = new EmailNotificationSender(emailClient, formatter);
@@ -364,38 +364,38 @@ OrderService first = new OrderService(gateway, sharedSender);
 OrderService second = new OrderService(gateway, sharedSender);
 ```
 
-Đồ thị instance khi đó có **hai đỉnh** `first`, `second`, nhưng **một đỉnh** `sharedSender`; hai cạnh cùng trỏ đến một đối tượng. Nếu tạo hai `EmailNotificationSender` khác nhau, đồ thị phải vẽ **hai đỉnh sender riêng**, ngay cả khi chúng cùng có kiểu `EmailNotificationSender`.
+The instance graph then has **two nodes** `first` and `second`, yet **one node** `sharedSender`; two edges point to the same object. If two separate `EmailNotificationSender` instances are created, the graph must draw **two distinct sender nodes**, even though both share the `EmailNotificationSender` type.
 
-Việc **dùng chung instance** không tự động đồng nghĩa với scope `singleton` do DI container quản lý. Trong Java thuần, chính mã tạo và giữ tham chiếu quyết định cách chia sẻ, còn thời điểm thu hồi bộ nhớ phụ thuộc vào khả năng truy cập đối tượng và cơ chế garbage collection. Đối với đối tượng giữ tài nguyên như kết nối mạng, cần thiết kế bước đóng tài nguyên phù hợp; DI tự nó không bảo đảm đóng kết nối.
+**Sharing an instance** does not automatically equate to a DI container's `singleton` scope. In plain Java, the code creating and retaining references determines sharing, while memory reclamation timing depends on object reachability and garbage collection. For objects holding resources such as network connections, an appropriate resource-closing step must be designed; DI alone does not guarantee connections are closed.
 
-Khi mở rộng sang DI container, đồ thị vẫn hữu ích: container có thể tự dựng những cạnh phụ thuộc đã khai báo, còn cấu hình scope quyết định mỗi cạnh nhận **instance dùng chung** hay **instance mới**.
+When scaling up to a DI container, graphs remain useful: the container can automatically construct declared dependency edges, while scope configuration decides whether each edge receives a **shared instance** or a **new instance**.
 
-## 8. Quy trình nhanh khi đọc một codebase
+## 8. Quick Workflow When Reading a Codebase
 
-1. **Khoanh phạm vi:** chọn một luồng nghiệp vụ cụ thể, chẳng hạn `payOrder(...)`.
-2. **Liệt kê consumer:** bắt đầu từ class điều phối, ghi lại các collaborator được lấy qua constructor, field hoặc tham số phương thức.
-3. **Vẽ mũi tên:** theo quy ước `consumer → dependency`; nếu cần, ghi tên field hoặc interface trên cạnh.
-4. **Lần theo từng phụ thuộc:** xem implementation của nó còn cần những collaborator nào; tiếp tục tới các đỉnh lá.
-5. **Tìm nơi tạo và ghép:** tìm `new`/factory/configuration và vị trí gọi constructor; ghi **creator** bên cạnh từng đỉnh hoặc trong bảng riêng.
-6. **Kiểm tra đồ thị:** đánh dấu cạnh phụ thuộc vào lớp cụ thể, vòng phụ thuộc, phụ thuộc bị `new` ẩn trong consumer và instance bị chia sẻ không chủ đích.
-7. **Thử thay một đỉnh lá:** truyền implementation giả từ composition root rồi kiểm thử xem những consumer khác có cần sửa hay không.
+1. **Bound the scope:** pick a specific business flow, such as `payOrder(...)`.
+2. **List consumers:** starting from the coordinating class, record collaborators obtained via constructors, fields, or method parameters.
+3. **Draw arrows:** follow the `consumer → dependency` convention; if helpful, label edges with field or interface names.
+4. **Trace each dependency:** check which collaborators its implementation needs; continue down to leaf nodes.
+5. **Find creation and wiring sites:** locate `new`/factories/configuration and constructor call sites; record the **creator** beside each node or in a separate table.
+6. **Inspect the graph:** flag edges depending on concrete classes, dependency cycles, dependencies hidden via `new` inside consumers, and unintentionally shared instances.
+7. **Try swapping a leaf node:** supply a fake implementation from the composition root and verify that other consumers need no edits.
 
-Đây là quy trình thao tác được cả trên giấy, trong Markdown bằng Mermaid, hoặc trong công cụ vẽ sơ đồ. Dù dùng công cụ nào, điều quan trọng là **giữ nhất quán chiều mũi tên** và phân biệt **cạnh sử dụng** với **hành động tạo/lắp ghép**.
+This workflow works on paper, in Markdown with Mermaid, or in diagramming tools. Regardless of the tool, the key is **keeping arrow direction consistent** and distinguishing **usage edges** from **creation/wiring actions**.
 
-### Các lỗi đọc đồ thị thường gặp
+### Common Graph-Reading Mistakes
 
-| Nhầm lẫn | Cách sửa |
+| Misconception | Correction |
 | --- | --- |
-| Vẽ `PaymentGateway → OrderService` vì gateway được gọi trước | Dùng quy ước `OrderService → PaymentGateway`: consumer phụ thuộc vào gateway, không phải thứ tự gọi. |
-| Xem `NotificationSender` là instance thực tế | Đây là interface. Instance có thể là `EmailNotificationSender` hoặc implementation khác. |
-| Tưởng nơi có cạnh sử dụng cũng là nơi gọi `new` | Tra cứu mã khởi tạo riêng. Trong ví dụ, `Main` tạo sender, `OrderService` sử dụng sender. |
-| Vẽ chung các instance chỉ vì chúng có cùng kiểu | Hai lệnh `new` tạo hai instance riêng; cần hai đỉnh nếu đang vẽ object graph. |
-| Cho rằng DI đòi hỏi framework hay annotation | `new OrderService(gateway, sender)` đã là constructor injection bằng Java thuần. |
-| Vẽ mọi biến cục bộ như phụ thuộc DI | Xác định biến nào là collaborator cung cấp hành vi; dữ liệu ngắn hạn không nhất thiết phải tiêm. |
+| Drawing `PaymentGateway → OrderService` because the gateway is called first | Follow the `OrderService → PaymentGateway` convention: consumer depends on gateway, not call order. |
+| Treating `NotificationSender` as a concrete runtime instance | It is an interface. The instance may be `EmailNotificationSender` or another implementation. |
+| Assuming the site with a usage edge is also where `new` is called | Check instantiation code separately. In the example, `Main` creates the sender while `OrderService` uses it. |
+| Merging instances into one node just because they share the same type | Two `new` calls create two distinct instances; draw two nodes in an object graph. |
+| Thinking DI requires a framework or annotations | `new OrderService(gateway, sender)` is already constructor injection in plain Java. |
+| Drawing every local variable as a DI dependency | Identify which variables are collaborators providing behavior; short-lived data does not necessarily require injection. |
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercise
 
-Cho đoạn mã sau (giả sử các lớp đã được định nghĩa như ở trên):
+Consider the following code (assuming the classes are defined as above):
 
 ```java
 EmailClient email = new ConsoleEmailClient();
@@ -404,13 +404,13 @@ NotificationSender senderA = new EmailNotificationSender(email, formatter);
 NotificationSender senderB = new EmailNotificationSender(email, formatter);
 ```
 
-Hãy thử trả lời:
+Try answering:
 
-1. Có bao nhiêu instance `EmailNotificationSender`? Có bao nhiêu instance `EmailClient`?
-2. Cạnh nào xuất hiện **hai lần từ hai consumer khác nhau đến cùng một instance**?
-3. Nếu muốn `senderB` chỉ ghi nhận email để kiểm thử, nên thay dependency ở đâu?
-4. Nếu đưa bốn dòng này vào constructor của `OrderService`, điều gì thay đổi về **nơi tạo** và khả năng thay provider?
+1. How many `EmailNotificationSender` instances exist? How many `EmailClient` instances exist?
+2. Which edges appear **twice from two different consumers to the same instance**?
+3. If you want `senderB` to only record emails for testing, where should you swap the dependency?
+4. If these four lines are moved into `OrderService`'s constructor, what changes regarding **creation site** and the ability to swap providers?
 
-**Đáp án gợi ý:** (1) Có hai instance sender và một instance email client. (2) Cả `senderA` và `senderB` đều trỏ đến cùng `email`; chúng cũng cùng trỏ đến `formatter`. (3) Tạo một `RecordingEmailClient` và truyền nó riêng vào constructor của `senderB`. (4) `OrderService` tự quyết định cách tạo sender và các phụ thuộc con; đẩy công đoạn này về composition root và truyền sender qua constructor sẽ dễ thay hơn.
+**Suggested answers:** (1) There are two sender instances and one email client instance. (2) Both `senderA` and `senderB` point to the same `email`; they also point to the same `formatter`. (3) Create a `RecordingEmailClient` and pass it separately into `senderB`'s constructor. (4) `OrderService` decides how to create the sender and its child dependencies itself; moving this step to the composition root and passing the sender via constructor makes swapping much easier.
 
-Một đồ thị phụ thuộc rõ ràng phải cho phép người đọc chỉ ra **đối tượng cần chức năng**, **đối tượng thực hiện chức năng**, **nơi khởi tạo** và **đường đi đưa phụ thuộc đến consumer**. Nắm được bốn điều đó là nền tảng để tổ chức constructor injection, composition root, scope, vòng đời và kiểm thử bằng DI trước khi học đến DI container.
+A clear dependency graph should let a reader pinpoint **the object needing a capability**, **the object executing the capability**, **the creation site**, and **the path delivering the dependency to the consumer**. Mastering those four points provides the foundation for organizing constructor injection, composition roots, scope, lifecycle, and DI testing before learning DI containers.

@@ -1,36 +1,36 @@
-# Storage key tách khỏi filename người dùng
+# Separating Storage Keys from User Filenames
 
-## 1. Vì sao không dùng filename làm storage key?
+## 1. Why Should Filenames Never Be Used as Storage Keys?
 
-Khi người dùng upload file, request multipart thường có một filename do client gửi, ví dụ `invoice.pdf`, `avatar.png` hoặc `../../config/application.yml`. Filename này hữu ích để hiển thị cho người dùng, nhưng nó là dữ liệu không tin cậy. Client có thể tự sửa filename, gửi ký tự phân cách đường dẫn, tên trùng, Unicode khó nhìn, phần mở rộng gây hiểu nhầm hoặc chuỗi rất dài.
+When a user uploads a file, the multipart request typically carries a client-supplied filename such as `invoice.pdf`, `avatar.png`, or `../../config/application.yml`. While useful for display, this filename is untrusted input. Clients can alter filenames freely, inject path separators, send duplicate names, use deceptive Unicode, supply misleading extensions, or pass extremely long strings.
 
-Nếu dùng nguyên filename làm đường dẫn hoặc object key lưu trữ, ứng dụng có thể gặp:
+Using the raw filename directly as a storage path or object key exposes the application to:
 
-- **Path traversal:** filename chứa `../`, `..\\` hoặc biến thể encoding để thoát khỏi thư mục dự kiến.
-- **Overwrite/collision:** hai người dùng upload `report.pdf`; file sau ghi đè file trước hoặc vô tình được truy cập thay thế.
-- **Cross-tenant collision:** tenant A và B có cùng filename, nhưng storage namespace không phân biệt tenant.
-- **Name confusion:** Unicode normalization, ký tự điều khiển, dấu chấm cuối, tên thiết bị Windows hoặc double extension làm hệ thống và người vận hành hiểu khác nhau.
-- **Unsafe content handling:** phần mở rộng do client chọn khiến ứng dụng hoặc browser đoán sai loại nội dung.
-- **Information disclosure:** đường dẫn chứa tên khách hàng, số hợp đồng hoặc thông tin nhạy cảm xuất hiện trong log, URL và lỗi hệ thống.
+- **Path traversal:** filenames containing `../`, `..\\`, or encoded variants escaping the intended directory.
+- **Overwrites/collisions:** two users upload `report.pdf`; the second overwrites the first or gets served in its place.
+- **Cross-tenant collisions:** Tenants A and B upload the same filename while the storage namespace fails to isolate tenants.
+- **Name confusion:** Unicode normalization, control characters, trailing dots, Windows device names, or double extensions causing systems and operators to interpret names differently.
+- **Unsafe content handling:** client-chosen extensions causing applications or browsers to guess the wrong content type.
+- **Information disclosure:** paths containing customer names, contract numbers, or sensitive details leaking into logs, URLs, and error messages.
 
-Thiết kế an toàn là tách hai khái niệm:
+A secure design separates two distinct concepts:
 
-- **Original filename:** tên do người dùng gửi, chỉ dùng như metadata để hiển thị hoặc gợi ý tên tải xuống sau khi xử lý an toàn.
-- **Storage key:** định danh nội bộ do server tạo, duy nhất và không phụ thuộc filename. Dùng key này để lưu, đọc, xóa và quản lý object.
+- **Original filename:** the user-supplied name, used strictly as metadata for display or download filename suggestions after safe handling.
+- **Storage key:** a unique, server-generated internal identifier independent of the filename, used to store, read, delete, and manage objects.
 
-Ví dụ, người dùng upload `Bao cao thang 11.pdf`. Server có thể tạo storage key `uploads/7f/7f3a...c91d` và lưu mapping trong database. Khi tải xuống, ứng dụng tra metadata rồi trả tên thân thiện `Bao cao thang 11.pdf` qua `Content-Disposition`. Tên hiển thị không quyết định vị trí vật lý của file.
+For example, a user uploads `Bao cao thang 11.pdf`. The server generates storage key `uploads/7f/7f3a...c91d` and records the mapping in the database. On download, the application looks up metadata and returns the friendly name `Bao cao thang 11.pdf` via `Content-Disposition`. The display name never dictates the physical location of the file.
 
-## 2. Phân biệt filename, storage key và file ID
+## 2. Distinguishing Filename, Storage Key, and File ID
 
-Các hệ thống nên phân biệt rõ ít nhất ba giá trị:
+Systems should clearly separate at least three values:
 
-| Giá trị | Ai tạo? | Mục đích | Có được dùng làm đường dẫn lưu trữ? |
+| Value | Creator | Purpose | Safe to Use as Storage Path? |
 |---|---|---|---|
-| Original filename | Client/người dùng | Tên gốc được cung cấp trong multipart metadata. | Không. |
-| Storage key | Server hoặc storage service | Định vị object/file trong filesystem hoặc object storage. | Có, sau khi được server tạo và kiểm soát. |
-| File ID | Server | Định danh record nghiệp vụ/API, thường là UUID hoặc ID opaque. | Không nhất thiết; nên tra qua metadata để lấy storage key. |
+| Original filename | Client/user | Original name supplied in multipart metadata. | No. |
+| Storage key | Server or storage service | Locates the object/file in filesystem or object storage. | Yes, once generated and controlled by the server. |
+| File ID | Server | Identifies the business/API record, typically a UUID or opaque ID. | Not necessarily; look up metadata to obtain the storage key. |
 
-Ví dụ một record metadata:
+Example metadata record:
 
 ```json
 {
@@ -44,32 +44,32 @@ Ví dụ một record metadata:
 }
 ```
 
-Trong API công khai, thường chỉ trả `fileId` hoặc download endpoint, không cần để lộ storage key nội bộ. Storage key không phải credential và không thay thế authorization. Ngay cả khi key khó đoán, server vẫn phải kiểm tra user/tenant có quyền đọc file đó hay không.
+Public APIs typically return only `fileId` or a download endpoint rather than exposing internal storage keys. A storage key is not a credential and does not replace authorization. Even when keys are hard to guess, the server must still verify that the user/tenant is authorized to read that file.
 
-## 3. Sinh storage key ở phía server
+## 3. Generating Storage Keys Server-Side
 
-Storage key cần được tạo từ nguồn ngẫu nhiên an toàn hoặc cơ chế ID duy nhất do storage service cung cấp. Không tạo key bằng cách ghép filename, email, username, timestamp dễ đoán hoặc ID nghiệp vụ nhạy cảm.
+Storage keys must be generated from a secure random source or a unique ID mechanism provided by the storage service. Never build keys by concatenating filenames, emails, usernames, predictable timestamps, or sensitive business IDs.
 
-Các lựa chọn thường gặp:
+Common options:
 
-- UUID v4 hoặc random identifier có entropy đủ lớn.
-- 128 bit trở lên từ cryptographically secure random generator.
-- ID do object storage sinh, nếu API storage bảo đảm uniqueness và ứng dụng có thể quản lý mapping.
-- Prefix phân vùng do server tạo (ví dụ theo shard hoặc tenant ID nội bộ đã xác minh) cộng với random suffix.
+- UUID v4 or random identifiers with sufficient entropy.
+- 128 bits or more from a cryptographically secure random generator.
+- Object storage-generated IDs, provided the storage API guarantees uniqueness and the application manages the mapping.
+- Server-generated partition prefixes (such as shards or verified internal tenant IDs) combined with a random suffix.
 
-Ví dụ cấu trúc key:
+Example key layout:
 
 ```text
 objects/7f/7f3a2b1c-9f4a-4a6a-8d17-7b31a7c3c91d
 ```
 
-Prefix `7f` có thể được suy ra từ vài ký tự đầu của random ID để phân bố object theo thư mục. Nó không chứa filename. Với object storage, có thể dùng key phẳng hoặc prefix phân vùng tùy cách tổ chức bucket và lifecycle.
+The `7f` prefix can be derived from the leading characters of the random ID to distribute objects across directories. It contains no filename data. In object storage, flat keys or partitioned prefixes can be used depending on bucket organization and lifecycle rules.
 
-Không dùng storage key như cơ chế kiểm soát truy cập. UUID ngẫu nhiên làm giảm khả năng đoán, nhưng URL/key bị lộ vẫn có thể bị sử dụng nếu bucket công khai hoặc endpoint thiếu authorization. Bucket nên private; API kiểm tra quyền trước khi trả file hoặc tạo signed URL.
+Never rely on storage keys as an access control mechanism. Random UUIDs reduce guessability, but leaked URLs/keys can still be abused if buckets are public or endpoints lack authorization. Keep buckets private; enforce API authorization before returning files or issuing signed URLs.
 
-## 4. Lưu metadata mapping trong database
+## 4. Storing Metadata Mappings in the Database
 
-Database giữ thông tin nghiệp vụ và ánh xạ từ file ID tới storage key. Một schema ví dụ:
+The database holds business metadata and maps file IDs to storage keys. Example schema:
 
 ```sql
 CREATE TABLE stored_file (
@@ -92,25 +92,25 @@ CREATE TABLE stored_file (
 );
 ```
 
-Các trường `tenant_id`, `owner_id` giúp authorization và audit. `original_filename` là metadata không tin cậy đã được giới hạn/chuẩn hóa để hiển thị; `declared_media_type` là giá trị client khai báo; `detected_media_type` là kết quả server xác định từ nội dung. Không dùng declared MIME type hoặc extension làm bằng chứng file an toàn.
+`tenant_id` and `owner_id` support authorization and auditing. `original_filename` is untrusted display metadata that has been bounded/normalized; `declared_media_type` is the client-claimed value; `detected_media_type` is the server-determined type from actual content. Never use declared MIME types or extensions as proof of file safety.
 
-Unique constraint bảo đảm cùng một storage key không bị gắn cho nhiều record trong phạm vi provider/bucket. Khi dùng nhiều tenant, cần tenant isolation ở query và policy; chỉ có cột `tenant_id` không tự bảo vệ nếu truy vấn quên điều kiện.
+The unique constraint guarantees the same storage key cannot map to multiple records within a provider/bucket. In multi-tenant deployments, enforce tenant isolation in queries and policies; having a `tenant_id` column alone does not protect data if a query omits the filter.
 
-## 5. Ngăn path traversal và filesystem abuse
+## 5. Preventing Path Traversal and Filesystem Abuse
 
-Biện pháp tốt nhất là không đưa original filename vào đường dẫn filesystem. Server tạo storage key từ ký tự và cấu trúc do chính ứng dụng kiểm soát.
+The strongest defense is never placing the original filename into filesystem paths. The server generates storage keys using characters and structures it controls exclusively.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
-// Không dùng filename do client gửi làm path.
+// Never use client-supplied filenames as paths.
 Path target = uploadRoot.resolve(file.getOriginalFilename());
 file.transferTo(target);
 ```
 
-Một filename như `../../application.yml` có thể khiến file được ghi ra ngoài upload directory nếu không có kiểm soát phù hợp. Việc chỉ loại `../` bằng regex cũng dễ bỏ sót separator khác, encoding hoặc cách filesystem chuẩn hóa đường dẫn.
+A filename like `../../application.yml` can write files outside the upload directory if proper controls are missing. Merely stripping `../` via regex can easily miss alternative separators, encodings, or OS path normalization quirks.
 
-Ví dụ tạo key ngẫu nhiên và ghi file mới:
+Example generating a random key and writing a new file:
 
 ```java
 String storageKey = UUID.randomUUID().toString();
@@ -122,56 +122,56 @@ if (!target.startsWith(root)) {
 }
 
 try (InputStream input = multipartFile.getInputStream()) {
-    Files.copy(input, target); // Không ghi đè file đã tồn tại.
+    Files.copy(input, target); // Does not overwrite existing files.
 }
 ```
 
-Vì `storageKey` chỉ do server tạo và là UUID, nó không chứa separator. Kiểm tra `startsWith(root)` là defense-in-depth để đảm bảo path nằm dưới root; cần so sánh `Path` theo thành phần path, không so sánh chuỗi prefix. `Files.copy` mặc định thất bại nếu target đã tồn tại, tránh overwrite âm thầm.
+Because `storageKey` is server-generated as a UUID, it contains no separators. Checking `startsWith(root)` serves as defense-in-depth to ensure the path stays under root; compare `Path` components rather than string prefixes. `Files.copy` fails by default if the target already exists, preventing silent overwrites.
 
-Production còn cần:
+Production systems also require:
 
-- Tạo upload directory với quyền filesystem tối thiểu; chỉ process cần thiết được ghi.
-- Không đặt upload directory bên trong webroot hoặc thư mục thực thi code.
-- Bảo vệ root directory khỏi symlink/đổi mount bởi user không tin cậy.
-- Dùng `CREATE_NEW` hoặc thao tác tương đương để tránh race khi tạo file.
-- Giới hạn số file, dung lượng, thời gian và tổng quota.
-- Không dùng storage key từ request để truy cập trực tiếp; tra metadata record do server quản lý.
+- Creating upload directories with minimal filesystem permissions; only the necessary process may write.
+- Never placing upload directories inside the web root or code execution directories.
+- Protecting the root directory against symlinks or mount changes by untrusted users.
+- Using `CREATE_NEW` or equivalent atomic semantics to avoid file creation races.
+- Enforcing file count, capacity, duration, and total quota limits.
+- Never accepting storage keys directly from requests; look up server-managed metadata records instead.
 
-Nếu phải hỗ trợ import file từ hệ thống cũ có path do người dùng cung cấp, hãy migration sang key mới; đừng duy trì việc dùng filename làm path chỉ vì tương thích.
+If migrating legacy imports that rely on user-supplied paths, migrate them to generated keys; do not preserve filename-based paths purely for compatibility.
 
-## 6. Filename vẫn cần được xử lý an toàn
+## 6. Filenames Still Require Safe Handling
 
-Tách storage key không có nghĩa là có thể lưu và hiển thị filename tùy ý. Original filename vẫn có thể gây lỗi log, giao diện, header hoặc thao tác vận hành.
+Separating storage keys does not mean original filenames can be stored and displayed arbitrarily. Filenames can still break logs, UIs, headers, or operational tooling.
 
-Khi nhận filename:
+When receiving filenames:
 
-- Giới hạn độ dài theo byte/ký tự và từ chối giá trị rỗng nếu nghiệp vụ yêu cầu tên.
-- Loại hoặc thay thế ký tự điều khiển, NUL, CR/LF và ký tự không hợp lệ cho nơi hiển thị.
-- Xử lý separator `/` và `\\`; nếu chỉ cần basename để hiển thị, loại phần path do client gửi nhưng không dùng basename đó làm storage key.
-- Chuẩn hóa Unicode theo một quy tắc nhất quán cho tìm kiếm/so sánh, nhưng giữ metadata gốc nếu nghiệp vụ cần hiển thị chính xác.
-- Tránh tên thiết bị/reserved name của hệ điều hành khi có export sang filesystem, ví dụ `CON`, `NUL`, `COM1` trên Windows.
-- Xử lý dấu chấm hoặc khoảng trắng cuối tên theo hành vi của filesystem mục tiêu.
-- Không cho filename chứa CR/LF để tránh header injection trong `Content-Disposition`.
-- Encode theo đúng ngữ cảnh khi đưa vào HTML, JSON, log hoặc HTTP header.
+- Limit length in bytes/characters and reject empty values if business rules require a name.
+- Strip or replace control characters, NUL, CR/LF, and characters invalid for display contexts.
+- Handle `/` and `\\` separators; if only a basename is needed for display, strip client-supplied directory components without ever using that basename as a storage key.
+- Normalize Unicode consistently for search/comparison while preserving original display metadata if required by business rules.
+- Avoid OS device/reserved names when exporting to filesystems, such as `CON`, `NUL`, `COM1` on Windows.
+- Handle trailing dots or spaces according to target filesystem behavior.
+- Prohibit CR/LF in filenames to prevent header injection in `Content-Disposition`.
+- Encode appropriately for the output context when rendering in HTML, JSON, logs, or HTTP headers.
 
-Không cố biến filename thành “an toàn để làm path” bằng một regex tổng quát. Filename là metadata; storage key được tạo độc lập.
+Do not try to make a filename "safe as a path" using a catch-all regex. The filename is metadata; the storage key is generated independently.
 
-## 7. Extension, MIME type và nội dung file
+## 7. Extensions, MIME Types, and File Content
 
-Filename có thể kết thúc bằng `.pdf` nhưng nội dung thực tế là HTML, executable hoặc file khác. Header `Content-Type` do client gửi cũng có thể giả mạo. Vì vậy:
+A filename ending in `.pdf` may actually contain HTML, an executable, or another format. The client-sent `Content-Type` header can also be forged. Therefore:
 
-1. Có allowlist loại file theo nghiệp vụ, không cho phép mọi định dạng chỉ vì storage có thể lưu.
-2. Kiểm tra extension như một tín hiệu bổ sung, không phải bằng chứng duy nhất.
-3. Phát hiện định dạng dựa trên magic bytes/content signature bằng thư viện phù hợp.
-4. Parse/scan file trong môi trường cách ly nếu định dạng phức tạp hoặc cần trích xuất nội dung.
-5. Giới hạn kích thước giải nén, số entry, độ sâu archive và thời gian xử lý để chống archive/decompression bomb.
-6. Lưu trạng thái `QUARANTINED`, `SCANNING`, `AVAILABLE` hoặc `REJECTED`; không cho tải xuống trước khi kiểm tra hoàn tất nếu use case yêu cầu.
+1. Maintain a business-driven file type allowlist rather than permitting every format storage can hold.
+2. Check extensions as an additional signal, never as sole proof.
+3. Detect formats using magic bytes/content signatures via appropriate libraries.
+4. Parse/scan files in isolated environments when formats are complex or require content extraction.
+5. Limit decompressed size, entry count, archive depth, and processing time to prevent archive/decompression bombs.
+6. Track states such as `QUARANTINED`, `SCANNING`, `AVAILABLE`, or `REJECTED`; forbid downloads prior to inspection completion where required.
 
-Storage key không nhất thiết phải có extension. Có thể lưu nội dung theo key opaque và giữ `detected_media_type` trong metadata. Khi download, server đặt `Content-Type` dựa trên loại đã xác định và policy. Với file không tin cậy, cân nhắc `Content-Disposition: attachment` và `X-Content-Type-Options: nosniff`; không phục vụ HTML/SVG tùy ý inline trên origin có cookie nhạy cảm.
+Storage keys do not need extensions. Content can be stored under opaque keys while keeping `detected_media_type` in metadata. On download, the server sets `Content-Type` from verified types and policies. For untrusted files, consider `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`; never serve arbitrary HTML/SVG inline on origins holding sensitive cookies.
 
-## 8. Upload an toàn với Spring Boot
+## 8. Safe Upload Example with Spring Boot
 
-Ví dụ service dưới đây tạo storage key ngẫu nhiên, lưu file trong vùng riêng và trả về metadata. Đây là minh họa phần key/path; production cần bổ sung streaming byte limit, file signature detection, malware scanning, transaction/outbox và xử lý lỗi storage/database.
+The service example below generates random storage keys, stores files in a private area, and returns metadata. It illustrates key/path separation; production systems must add streaming byte limits, signature detection, malware scanning, transactions/outbox, and storage/database error handling.
 
 ```java
 @Service
@@ -222,51 +222,51 @@ public class FileStorageService {
 }
 ```
 
-Các hàm `safeDisplayFilename` và `detectMediaType` là phần cần triển khai bằng thư viện/chính sách phù hợp, không nên tự viết parser bằng regex. Ví dụ cũng cần xử lý trường hợp database save thất bại sau khi object đã được tạo, process chết giữa hai bước và nhiều instance cùng xử lý. Với hệ thống production, nên có trạng thái upload tạm, background reconciliation để xóa object mồ côi và transaction/outbox cho các bước tiếp theo.
+`safeDisplayFilename` and `detectMediaType` must be implemented using proper libraries and policies rather than ad-hoc regex parsers. Production implementations must also handle database save failures after object creation, process crashes mid-flight, and concurrent multi-instance processing. Maintain temporary upload states, background reconciliation for orphaned objects, and transactions/outbox for downstream steps.
 
-Không tin `tenantId` hoặc `ownerId` từ multipart form. Hai giá trị này phải được lấy từ principal/tenant context đã xác minh và policy. Nếu file được upload thay mặt một user khác, cần kiểm tra delegation rõ ràng.
+Never trust `tenantId` or `ownerId` from multipart form fields. Derive both from verified principal/tenant contexts and policies. If a file is uploaded on behalf of another user, verify explicit delegation.
 
-## 9. Lưu trữ trên object storage
+## 9. Storing Files in Object Storage
 
-Với S3-compatible storage hoặc cloud object storage, key cũng phải do server tạo. Ví dụ:
+With S3-compatible or cloud object storage, keys must also be server-generated. Example:
 
 ```text
 bucket: private-uploads
 key: objects/7f/7f3a2b1c-9f4a-4a6a-8d17-7b31a7c3c91d
 ```
 
-Nguyên tắc:
+Principles:
 
-- Bucket/container private; không bật public-read chỉ để download thuận tiện.
-- Dùng IAM/workload identity có quyền tối thiểu theo bucket/prefix và operation.
-- Không cho client tự chọn bucket, account, prefix hoặc object key tùy ý.
-- Nếu upload trực tiếp từ browser bằng pre-signed URL, server tạo key trước, giới hạn method, object, content length/type khi provider hỗ trợ và thời hạn URL ngắn.
-- Không coi pre-signed URL là authorization lâu dài; URL là bearer capability, ai có URL trong thời hạn hiệu lực có thể dùng theo quyền đã ký.
-- Sau upload trực tiếp, backend xác minh object tồn tại, size/checksum và trạng thái scan trước khi chuyển sang `AVAILABLE`.
-- Bật encryption at rest, versioning/retention và audit theo yêu cầu dữ liệu.
-- Không đưa original filename vào object key; dùng metadata riêng hoặc `Content-Disposition` khi tải.
+- Keep buckets/containers private; never enable public-read merely for download convenience.
+- Use least-privilege IAM/workload identities scoped by bucket/prefix and operation.
+- Never allow clients to arbitrarily pick buckets, accounts, prefixes, or object keys.
+- When using direct browser uploads via pre-signed URLs, have the server generate the key upfront, constrain method, object, content length/type where supported, and keep TTLs short.
+- Do not treat pre-signed URLs as durable authorization; URLs are bearer capabilities usable by anyone holding them before expiry.
+- After direct upload, the backend verifies object existence, size/checksum, and scan status before promoting to `AVAILABLE`.
+- Enable encryption at rest, versioning/retention, and auditing per data requirements.
+- Never embed original filenames in object keys; store them in separate metadata or return via `Content-Disposition` on download.
 
-Với multipart upload nhiều phần, upload ID của storage provider và part number là trạng thái kỹ thuật riêng. Chỉ hoàn tất multipart sau khi xác minh quyền, tổng kích thước, checksum và lifecycle. Hủy upload dang dở theo TTL để tránh chiếm storage.
+For multipart uploads, the storage provider's upload ID and part numbers are internal technical state. Complete the multipart upload only after verifying permissions, total size, checksum, and lifecycle state. Abort abandoned uploads on TTL to prevent storage accumulation.
 
-## 10. Download: dùng metadata để tìm key, dùng filename cho hiển thị
+## 10. Download: Use Metadata for Keys, Filename for Display
 
-Client nên yêu cầu file bằng `fileId`:
+Clients should request files by `fileId`:
 
 ```http
 GET /api/files/4f8e2f17-2b8a-4e50-9a9b-23e8a4c9c9a1/download
 Authorization: Bearer <access-token>
 ```
 
-Server thực hiện:
+The server performs:
 
-1. Xác thực principal.
-2. Tra file record theo `fileId` và tenant context.
-3. Kiểm tra quyền đọc file, trạng thái `AVAILABLE` và retention/deletion state.
-4. Lấy storage key từ record nội bộ.
-5. Đọc object từ bucket/filesystem private.
-6. Trả nội dung với media type đã xác định và filename hiển thị đã encode an toàn.
+1. Authenticate the principal.
+2. Look up the file record by `fileId` and tenant context.
+3. Verify read permission, `AVAILABLE` status, and retention/deletion state.
+4. Retrieve the storage key from the internal record.
+5. Read the object from the private bucket/filesystem.
+6. Return the content with the verified media type and safely encoded display filename.
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 200 OK
@@ -276,23 +276,23 @@ X-Content-Type-Options: nosniff
 Cache-Control: private, no-store
 ```
 
-Framework HTTP thường có API để tạo `Content-Disposition` đúng chuẩn; ưu tiên dùng API đó thay vì nối header thủ công. `filename*` hỗ trợ UTF-8 theo RFC 5987/8187 trong các framework phù hợp. Không đưa raw filename có CR/LF vào header. Nếu tên hiển thị không an toàn hoặc quá dài, tạo tên download an toàn riêng mà vẫn giữ original metadata theo chính sách.
+HTTP frameworks typically provide APIs to build standard-compliant `Content-Disposition` headers; prefer those APIs over manual header string concatenation. `filename*` supports UTF-8 per RFC 5987/8187 in modern frameworks. Never emit raw filenames containing CR/LF into headers. If a display name is unsafe or overly long, generate a safe download name while preserving original metadata per policy.
 
-Không tạo filesystem path từ `fileId` hoặc filename client gửi. `fileId` chỉ dùng để tra record sau authorization; storage key lấy từ database đã kiểm soát. Không trả storage key nội bộ trong error message.
+Never construct filesystem paths from client-supplied `fileId` or filename values. Use `fileId` strictly to look up the record post-authorization; obtain the storage key from controlled database records. Never leak internal storage keys in error messages.
 
-## 11. Tenant isolation và authorization cho file
+## 11. Tenant Isolation and File Authorization
 
-Storage key tách khỏi filename giải quyết vấn đề định vị object, nhưng không tự ngăn truy cập chéo tenant. Mọi thao tác upload, list, download, replace, move và delete phải được ràng buộc với tenant context đã xác minh.
+Separating storage keys from filenames solves object addressing, but does not by itself prevent cross-tenant access. Every upload, list, download, replace, move, and delete operation must be bound to the verified tenant context.
 
-- Gắn `tenant_id` và owner/relationship vào metadata record.
-- Query file bằng cả file ID và tenant scope, ví dụ `findByFileIdAndTenantId`.
-- Kiểm tra permission chức năng và object-level authorization; user trong cùng tenant có thể có quyền khác nhau.
-- Không cho client gửi storage key để đọc object trực tiếp.
-- Nếu dùng prefix theo tenant trong bucket, tenant prefix phải do server tạo từ identity/policy; prefix không thay thế authorization.
-- Với pre-signed download URL, xác minh quyền trước khi ký, giới hạn đúng object/method và thời gian sống ngắn.
-- Audit các thao tác truy cập file nhạy cảm, nhưng không log URL ký có query chứa credential.
+- Store `tenant_id` and owner/relationship on metadata records.
+- Query files by both file ID and tenant scope, such as `findByFileIdAndTenantId`.
+- Enforce functional permissions and object-level authorization; users within the same tenant can have different permissions.
+- Never allow clients to supply storage keys to read objects directly.
+- When using per-tenant prefixes in a bucket, derive prefixes server-side from identity/policy; prefixes do not replace authorization.
+- For pre-signed download URLs, verify authorization before signing, scope strictly to the object/method, and keep lifetimes short.
+- Audit access to sensitive files without logging signed URLs whose query parameters contain credentials.
 
-Ví dụ repository:
+Example repository method:
 
 ```java
 Optional<StoredFile> findByFileIdAndTenantId(
@@ -301,120 +301,120 @@ Optional<StoredFile> findByFileIdAndTenantId(
 );
 ```
 
-Tránh repository method tổng quát `findByStorageKey` được gọi trực tiếp từ controller với key client gửi. Nếu service nội bộ cần lookup theo storage key, giới hạn method trong application boundary và kiểm tra quyền trước khi trả dữ liệu.
+Avoid exposing generic `findByStorageKey` repository methods directly to controllers accepting client-sent keys. If internal services need lookup by storage key, confine it within application boundaries and check permissions before returning data.
 
-## 12. Cập nhật, replace và xóa file
+## 12. Updating, Replacing, and Deleting Files
 
-Không nên ghi đè object đang tồn tại chỉ vì người dùng upload file mới có cùng filename. Một file mới nên nhận storage key mới; metadata có thể liên kết với cùng business record hoặc đánh dấu phiên bản mới.
+Do not overwrite existing objects merely because a user uploads a new file with the same filename. A new upload should receive a new storage key; metadata can link it to the same business record or mark a new version.
 
-Với replace:
+For replace:
 
-- Tạo object mới với key mới và trạng thái quarantine.
-- Kiểm tra nội dung, checksum, media type và quyền cập nhật.
-- Trong transaction, cập nhật metadata/business reference sang object mới.
-- Sau khi commit và hết retention/rollback window, xóa object cũ theo lifecycle.
+- Create a new object under a new key in quarantine state.
+- Validate content, checksum, media type, and update permissions.
+- Atomically update metadata/business references to the new object within a transaction.
+- After commit and any retention/rollback window, delete the old object per lifecycle policy.
 
-Với delete:
+For delete:
 
-- Kiểm tra quyền xóa và tenant/object scope.
-- Đánh dấu trạng thái `DELETING` hoặc tombstone trước khi xóa object để tránh race với download.
-- Xóa object và các bản sao/thumbnail theo policy.
-- Ghi audit, xử lý retry nếu storage tạm thời lỗi và đánh dấu `DELETED` khi hoàn tất.
-- Xem xét backup, versioning, replication và legal hold; xóa record metadata ngay lập tức có thể làm mất khả năng reconciliation.
+- Verify deletion permissions and tenant/object scope.
+- Mark state `DELETING` or tombstone prior to object removal to avoid races with concurrent downloads.
+- Delete the object and derived copies/thumbnails per policy.
+- Record audit logs, handle retries on transient storage failures, and mark `DELETED` upon completion.
+- Account for backups, versioning, replication, and legal holds; immediate hard-deletion of metadata can break reconciliation.
 
-Không tái sử dụng storage key đã xóa. Key không tái sử dụng giúp log, audit và tham chiếu cũ không vô tình trỏ sang nội dung mới.
+Never reuse deleted storage keys. Non-reuse ensures old logs, audits, and stale references never accidentally point to new content.
 
-## 13. Đồng bộ database và storage
+## 13. Synchronizing Database and Storage
 
-Filesystem/object storage và database thường không cùng transaction ACID. Có thể xảy ra các trạng thái lệch:
+Filesystems/object storage and databases typically do not share an ACID transaction. Divergent states can occur:
 
-- Object đã upload nhưng database insert thất bại: orphan object.
-- Database record đã tạo nhưng upload thất bại: metadata trỏ tới object không tồn tại.
-- Delete metadata thành công nhưng object xóa thất bại: object mồ côi và có thể vẫn chiếm storage.
-- Replace object thành công nhưng cập nhật reference thất bại: user vẫn thấy phiên bản cũ.
+- Object uploaded, DB insert failed: orphaned object.
+- DB record created, upload failed: metadata pointing to a missing object.
+- Metadata deleted, object deletion failed: orphaned object continuing to consume storage.
+- Replacement object uploaded, reference update failed: users still see the old version.
 
-Thiết kế lifecycle tường minh:
+Design an explicit lifecycle:
 
-1. Tạo upload session/record `PENDING` cùng storage key do server sinh.
-2. Upload object vào private/quarantine location.
-3. Xác minh size/checksum/content và quét file.
-4. Chuyển metadata sang `AVAILABLE` trong transaction; ghi outbox event nếu có downstream processing.
-5. Job reconciliation tìm record `PENDING` quá hạn, object mồ côi và record trỏ tới object thiếu.
-6. Xóa/khôi phục theo policy, có audit và retry.
+1. Create a `PENDING` upload session/record alongside a server-generated storage key.
+2. Upload bytes to a private/quarantine location.
+3. Verify size/checksum/content and scan the file.
+4. Transition metadata to `AVAILABLE` inside a transaction; write an outbox event for any downstream processing.
+5. Run reconciliation jobs to detect expired `PENDING` records, orphaned objects, and records pointing to missing objects.
+6. Delete or recover per policy with auditing and retries.
 
-Không cho download record `PENDING`, `QUARANTINED` hoặc `DELETING`. Định nghĩa TTL upload session và dọn multipart upload dang dở để tránh tích tụ chi phí.
+Block downloads for `PENDING`, `QUARANTINED`, or `DELETING` records. Enforce upload session TTLs and clean up abandoned multipart uploads to avoid cost accumulation.
 
-## 14. Các anti-pattern thường gặp
+## 14. Common Anti-Patterns
 
-| Anti-pattern | Rủi ro | Cách khắc phục |
+| Anti-Pattern | Risk | Remediation |
 |---|---|---|
-| Dùng `getOriginalFilename()` làm path/object key | Path traversal, collision và overwrite. | Sinh storage key opaque ở server. |
-| Chỉ xóa chuỗi `../` bằng regex | Bỏ sót separator, encoding, Unicode và parser behavior. | Không dùng filename làm path; tạo key độc lập. |
-| Dùng filename làm primary key | Trùng tên và rename làm hỏng tham chiếu. | Dùng file ID riêng, unique constraint trên storage key. |
-| Dùng UUID làm authorization | Key bị lộ vẫn có thể truy cập nếu endpoint/bucket mở. | Private storage và object-level authorization. |
-| Tin extension hoặc Content-Type client gửi | File giả dạng định dạng an toàn. | Detect content, allowlist, scan và quarantine. |
-| Trả raw filename trong HTTP header | CR/LF/header injection hoặc encoding lỗi. | Dùng API Content-Disposition và encode đúng chuẩn. |
-| Dùng bucket public để download dễ hơn | Ai biết URL/key có thể truy cập file. | Private bucket, backend authorization hoặc signed URL ngắn hạn. |
-| Dùng chung prefix cho mọi tenant mà query không filter | Rò file chéo tenant. | Tenant-aware metadata query và authorization. |
-| Ghi đè object khi filename trùng | Mất dữ liệu hoặc thay nội dung ngoài ý muốn. | Key mới cho mỗi upload/version; cập nhật mapping. |
-| Không có reconciliation | Orphan object và metadata hỏng tích tụ. | Lifecycle state, retry và reconciliation job. |
-| Log signed URL hoặc storage key kèm secret | Rò capability/credential. | Redact URL query, log file ID và request ID phù hợp. |
+| Using `getOriginalFilename()` as path/object key | Path traversal, collisions, and overwrites. | Generate opaque storage keys server-side. |
+| Stripping `../` with regex only | Misses alternative separators, encodings, Unicode, and parser quirks. | Never use filenames as paths; generate independent keys. |
+| Using filename as primary key | Duplicate names and renames break references. | Use dedicated file IDs and unique constraints on storage keys. |
+| Treating UUIDs as authorization | Leaked keys remain accessible if endpoints/buckets are open. | Private storage and object-level authorization. |
+| Trusting client-sent extension or `Content-Type` | Malicious files masquerade as safe formats. | Inspect content, enforce allowlists, scan, and quarantine. |
+| Returning raw filenames in HTTP headers | CR/LF/header injection or broken encoding. | Use `Content-Disposition` builders and standard encoding. |
+| Using public buckets for download convenience | Anyone knowing the URL/key can read the file. | Private buckets, backend authorization, or short-lived signed URLs. |
+| Sharing prefixes across tenants without filtered queries | Cross-tenant file leakage. | Tenant-aware metadata queries and authorization. |
+| Overwriting objects on duplicate filenames | Unintended data loss or content substitution. | New keys per upload/version; update mappings atomically. |
+| No reconciliation | Orphaned objects and broken metadata accumulate. | Lifecycle states, retries, and reconciliation jobs. |
+| Logging signed URLs or storage keys with secrets | Capability/credential leakage. | Redact URL queries; log file IDs and request IDs appropriately. |
 
-## 15. Kiểm thử storage key và filename
+## 15. Testing Storage Keys and Filenames
 
-Kiểm thử cần xác nhận filename không ảnh hưởng đến storage location, hai upload không ghi đè nhau và authorization vẫn được thực thi.
+Tests must confirm that filenames never influence storage locations, separate uploads do not overwrite one another, and authorization remains enforced.
 
-| Ca kiểm thử | Input/thao tác | Kết quả mong đợi |
+| Test Case | Input/Action | Expected Outcome |
 |---|---|---|
-| Filename bình thường | Upload `report.pdf`. | Storage key do server tạo; filename chỉ nằm trong metadata. |
-| Path traversal | `../../secret.txt`, `..\\..\\secret.txt`. | Không thể thoát storage root; key không chứa input. |
-| Absolute path | `C:\\Windows\\win.ini`, `/etc/passwd`. | Không ảnh hưởng vị trí lưu; không được dùng làm path. |
-| Separator/encoding | `%2e%2e%2f`, Unicode separator hoặc encoded slash. | Storage key vẫn độc lập; filename được xử lý như metadata. |
-| Filename trùng | Hai user upload `report.pdf`. | Hai storage key khác nhau; không overwrite. |
-| Cross-tenant same name | Tenant A và B cùng upload `invoice.pdf`. | Hai record/object tách biệt; không đọc chéo tenant. |
-| Unicode/control chars | CR/LF, NUL, bidi control, tên rất dài. | Bị giới hạn/chuẩn hóa cho hiển thị; không phá log/header. |
-| Reserved filename | `CON`, `NUL`, dấu chấm/khoảng trắng cuối. | Không gây lỗi filesystem; storage key vẫn hợp lệ. |
-| MIME spoofing | `.pdf` nhưng nội dung không phải PDF. | Bị phát hiện/reject hoặc quarantine; không tin extension. |
-| Key collision | Giả lập generator trả key đã tồn tại. | Create-new/unique constraint từ chối; không overwrite. |
-| Direct object access | Gọi bucket/object URL không có signed permission. | Bị từ chối bởi private storage policy. |
-| File ID enumeration | User A yêu cầu file ID của tenant B. | Bị từ chối/che giấu theo policy; không lộ storage key. |
-| DB/storage partial failure | DB insert hoặc object upload thất bại giữa chừng. | Không có file `AVAILABLE` sai trạng thái; reconciliation xử lý orphan. |
-| Download filename | Filename chứa CR/LF, quote hoặc Unicode. | Content-Disposition được encode an toàn; không inject header. |
-| Replace/delete race | Download đồng thời với replace/delete. | State transition nhất quán; không trả object sai phiên bản. |
+| Normal filename | Upload `report.pdf`. | Server generates storage key; filename lives only in metadata. |
+| Path traversal | `../../secret.txt`, `..\\..\\secret.txt`. | Cannot escape storage root; key contains no client input. |
+| Absolute path | `C:\\Windows\\win.ini`, `/etc/passwd`. | Does not affect storage location; never used as path. |
+| Separators/encoding | `%2e%2e%2f`, Unicode separators, or encoded slashes. | Storage key remains independent; filename handled as metadata. |
+| Duplicate filenames | Two users upload `report.pdf`. | Distinct storage keys; no overwrites. |
+| Cross-tenant same name | Tenants A and B both upload `invoice.pdf`. | Separate records/objects; no cross-tenant reads. |
+| Unicode/control chars | CR/LF, NUL, bidi controls, very long names. | Bounded/normalized for display; never corrupts logs/headers. |
+| Reserved filenames | `CON`, `NUL`, trailing dots/spaces. | Causes no filesystem errors; storage keys remain valid. |
+| MIME spoofing | `.pdf` with non-PDF contents. | Detected/rejected or quarantined; extension not trusted. |
+| Key collision | Mock generator returning an existing key. | Create-new/unique constraint rejects; no overwrite. |
+| Direct object access | Request bucket/object URL without signed permission. | Denied by private storage policy. |
+| File ID enumeration | User A requests Tenant B's file ID. | Rejected/hidden per policy; storage key not disclosed. |
+| Partial DB/storage failure | DB insert or object upload fails mid-flight. | No falsely `AVAILABLE` file; reconciliation cleans orphans. |
+| Download filename | Filename with CR/LF, quotes, or Unicode. | `Content-Disposition` safely encoded; no header injection. |
+| Replace/delete race | Concurrent download during replace/delete. | Consistent state transitions; no mismatched versions returned. |
 
-Ngoài status code, kiểm tra filesystem/object key thực tế, nội dung object, database mapping, quyền tenant, số object được tạo/xóa và audit log. Test collision nên mock generator hoặc cố tình tạo key trùng trong môi trường test để xác minh thao tác create-new.
+Beyond status codes, inspect actual filesystem/object keys, object contents, database mappings, tenant permissions, created/deleted object counts, and audit logs. Collision tests should mock the generator or force duplicate keys in test environments to verify create-new behavior.
 
-## 16. Giám sát và vận hành
+## 16. Monitoring and Operations
 
-Theo dõi các chỉ số:
+Track metrics:
 
-- Upload success/failure, byte count, file count và quota theo tenant/user.
-- Filename bị từ chối/chuẩn hóa, path traversal attempt và request có ký tự điều khiển.
-- Storage key collision, unique constraint violation và object overwrite attempt.
-- Object `PENDING`/`QUARANTINED` quá lâu, orphan object và metadata không khớp storage.
-- Malware scan failure, file type mismatch, archive expansion và parser timeout.
-- Download deny, cross-tenant access attempt, signed URL creation và expiration.
-- Delete/replace retry, multipart upload chưa hoàn tất và storage cost bất thường.
+- Upload successes/failures, byte counts, file counts, and quotas by tenant/user.
+- Rejected/normalized filenames, path traversal attempts, and requests with control characters.
+- Storage key collisions, unique constraint violations, and object overwrite attempts.
+- Aged `PENDING`/`QUARANTINED` objects, orphaned objects, and metadata/storage mismatches.
+- Malware scan failures, file type mismatches, archive expansion, and parser timeouts.
+- Download denials, cross-tenant access attempts, signed URL issuance, and expirations.
+- Delete/replace retries, incomplete multipart uploads, and anomalous storage costs.
 
-Log nên dùng file ID, tenant ID đã xác minh, operation, storage provider, status và request ID. Không log nội dung file, credential, signed URL đầy đủ hoặc đường dẫn nội bộ nhạy cảm. Original filename chỉ log khi thật sự cần và phải encode/redact để tránh log injection.
+Logs should include file ID, verified tenant ID, operation, storage provider, status, and request ID. Never log file contents, credentials, full signed URLs, or sensitive internal paths. Log original filenames only when strictly necessary, encoded/redacted to prevent log injection.
 
-Khi phát hiện object bị ghi đè hoặc truy cập chéo tenant, xác định file ID, storage key, tenant/owner, thời gian và consumer đã truy cập. Thu hồi signed URL/capability còn hiệu lực nếu có thể, khóa endpoint hoặc policy lỗi, bảo toàn audit evidence và đánh giá dữ liệu đã bị đọc/thay đổi. Không chỉ sửa metadata mà bỏ qua object storage, cache, thumbnail, backup hoặc bản sao downstream.
+When object overwrites or cross-tenant access are detected, identify the file ID, storage key, tenant/owner, timestamps, and accessing consumers. Revoke active signed URLs/capabilities where possible, lock down faulty endpoints or policies, preserve audit evidence, and assess read/modified data. Never fix only metadata while neglecting object storage, caches, thumbnails, backups, or downstream replicas.
 
-## 17. Checklist thiết kế storage key
+## 17. Storage Key Design Checklist
 
-- [ ] Storage key được tạo phía server bằng random/unique ID đủ mạnh?
-- [ ] Original filename không được dùng làm filesystem path, bucket key hoặc object identifier?
-- [ ] File ID và storage key được tách biệt; API chỉ trả ID cần thiết?
-- [ ] Database lưu mapping cùng tenant, owner, media type, size, checksum và lifecycle status?
-- [ ] Có unique constraint cho storage provider/bucket/key?
-- [ ] Filesystem root/bucket private, quyền tối thiểu và không nằm trong webroot?
-- [ ] Upload có byte/file/quota limits, content detection, quarantine và scan phù hợp?
-- [ ] Download tra storage key từ metadata sau khi authorization thành công?
-- [ ] Content-Disposition dùng filename đã xử lý/encode an toàn?
-- [ ] Pre-signed URL giới hạn object, method và TTL; không log URL có credential?
-- [ ] Tenant isolation áp dụng cho list/read/replace/delete và background job?
-- [ ] Replace/delete dùng lifecycle state, không overwrite key cũ và có reconciliation?
-- [ ] Có test path traversal, collision, Unicode, MIME spoofing, cross-tenant và partial failure?
-- [ ] Có metric/alert cho orphan, mismatch, denied access và storage abuse?
+- [ ] Are storage keys generated server-side with strong random/unique IDs?
+- [ ] Are original filenames excluded from filesystem paths, bucket keys, and object identifiers?
+- [ ] Are file IDs and storage keys separated, with APIs exposing only necessary IDs?
+- [ ] Does the database store mappings alongside tenant, owner, media type, size, checksum, and lifecycle state?
+- [ ] Is there a unique constraint over storage provider/bucket/key?
+- [ ] Are filesystem roots/buckets private, least-privileged, and outside the web root?
+- [ ] Do uploads enforce byte/file/quota limits, content detection, quarantine, and scanning?
+- [ ] Do downloads resolve storage keys from metadata after authorization succeeds?
+- [ ] Does `Content-Disposition` use safely sanitized/encoded filenames?
+- [ ] Are pre-signed URLs scoped to object, method, and TTL, and excluded from logs?
+- [ ] Is tenant isolation enforced across list/read/replace/delete and background jobs?
+- [ ] Do replace/delete use lifecycle states, avoid overwriting old keys, and include reconciliation?
+- [ ] Are path traversal, collisions, Unicode, MIME spoofing, cross-tenant, and partial failures tested?
+- [ ] Do metrics/alerts cover orphans, mismatches, denied access, and storage abuse?
 
-Filename là thông tin do người dùng cung cấp và chỉ nên được dùng như metadata hiển thị sau khi xử lý phù hợp. Storage key phải do server tạo, duy nhất và tách khỏi tên file; file ID dùng để tra metadata sau khi kiểm tra quyền. Cách tách biệt này ngăn filename điều khiển vị trí lưu trữ, giảm path traversal và collision, đồng thời giúp hệ thống quản lý tenant, version, download, retention và audit một cách nhất quán.
+Filenames are user-supplied data and must be used solely as display metadata after proper sanitization. Storage keys must be server-generated, unique, and independent of filenames; file IDs resolve metadata only after permission checks. This separation prevents filenames from dictating storage locations, eliminates path traversal and collisions, and enables consistent management of tenants, versions, downloads, retention, and auditing.

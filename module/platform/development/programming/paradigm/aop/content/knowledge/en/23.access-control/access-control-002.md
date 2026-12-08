@@ -1,78 +1,78 @@
-# Liên kết danh tính và ngữ cảnh quyền với lời gọi trong AOP
+# Binding Identity and Authorization Context to Invocations in AOP
 
-## 1. Bài toán
+## 1. The Problem
 
-Lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**) cho phép một **aspect** áp dụng mối quan tâm xuyên suốt như kiểm soát truy cập vào các **join point** do **pointcut** lựa chọn. Khi một lời gọi được chặn, **advice** có thể xác định người gọi, hành động, tài nguyên và chính sách quyền trước khi chuyển quyền điều khiển sang nghiệp vụ.
+**Aspect-Oriented Programming (AOP)** allows an **aspect** to apply a cross-cutting concern such as access control at **join points** selected by a **pointcut**. When a call is intercepted, **advice** can determine the caller, action, resource, and permission policy before transferring control to business logic.
 
-Chủ đề **“Liên kết danh tính và ngữ cảnh quyền với lời gọi”** đòi hỏi hiểu một điều: **quyết định quyền thuộc về một lần gọi cụ thể, với danh tính đã xác thực và tài nguyên cụ thể tại thời điểm liên quan**. Không thể chỉ hỏi “method này có cần role ADMIN không?” mà bỏ qua tenant, quyền sở hữu tài nguyên, ủy quyền và vòng đời ngữ cảnh.
+The topic **"Binding Identity and Authorization Context to Invocations"** requires understanding one core point: **an authorization decision belongs to a specific invocation, with an authenticated identity and a specific resource at the relevant time**. You cannot simply ask "does this method require role ADMIN?" while ignoring tenant, resource ownership, delegation, and context lifecycle.
 
-Ví dụ, phương thức publish("doc-1") có thể cho phép Alice, từ chối Bob và cũng từ chối Alice nếu “doc-1” chuyển sang tenant khác. Việc một method được đánh dấu là “cần quyền publish” mới xác định **action**; principal và resource vẫn phải được kiểm tra.
+For example, `publish("doc-1")` may allow Alice, deny Bob, and also deny Alice if "doc-1" moves to another tenant. Marking a method as "requires publish permission" only identifies the **action**; principal and resource must still be verified.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~text
 Trusted entry point
-  -> xác minh danh tính caller
-  -> tạo invocation context đáng tin cậy
+  -> verify caller identity
+  -> create trusted invocation context
   -> Authorization aspect
-       -> lấy subject + action + resource + environment
-       -> kiểm tra policy trước side effect
-       -> DENY hoặc proceed đúng một lần
-  -> đóng/khôi phục scope context
+       -> obtain subject + action + resource + environment
+       -> evaluate policy before side effects
+       -> DENY or proceed exactly once
+  -> close/restore context scope
 ~~~
 
-Không có một phương thức truyền context duy nhất cho mọi kiến trúc. Điều quan trọng là **nguồn danh tính đáng tin, scope chính xác, ngữ cảnh không bị rò và authorization không bị bỏ qua**.
+There is no single context-propagation mechanism for every architecture. What matters is a **trusted identity source, accurate scoping, no context leakage, and no bypassable authorization**.
 
-## 2. Những khái niệm phải phân biệt
+## 2. Concepts That Must Be Distinguished
 
-**Authentication (xác thực)**: xác minh caller thật sự là ai, qua token, chứng chỉ hoặc phương thức xác thực phù hợp. Kết quả là danh tính đã được tin cậy theo chính sách.
+**Authentication**: verifies who the caller truly is, via tokens, certificates, or an appropriate authentication method. The result is an identity trusted according to policy.
 
-**Authorization (phân quyền)**: quyết định subject đã xác thực có được thực hiện action cụ thể trên resource cụ thể theo policy hiện tại không.
+**Authorization**: decides whether the authenticated subject is allowed to perform a specific action on a specific resource under current policies.
 
-**Principal/subject**: chủ thể cần xét quyền, có thể là người dùng, service identity hoặc một subject được ủy quyền hợp lệ.
+**Principal/subject**: the entity whose permissions are evaluated—a user, a service identity, or a validly delegated subject.
 
-**Invocation context**: dữ liệu gắn với một occurrence lời gọi, thường có principal, tenant, permissions/scope, correlation ID và các thuộc tính cần thiết. Nó không đồng nhất với HTTP request hay một thread cố định.
+**Invocation context**: data attached to a single call occurrence, typically containing principal, tenant, permissions/scope, correlation ID, and required attributes. It is not identical to an HTTP request or a fixed thread.
 
-**Join point**: điểm thực thi mà cơ chế AOP có thể can thiệp, chẳng hạn method-call hoặc method-execution. Những join point hỗ trợ được phụ thuộc vào kiểu weaving, proxy hay interceptor.
+**Join point**: an execution point where the AOP mechanism can intervene, such as method-call or method-execution. Which join points are supported depends on the weaving, proxy, or interceptor style.
 
-**Pointcut**: điều kiện chọn các join point cần kiểm tra quyền; ví dụ các method đại diện cho use case nhạy cảm.
+**Pointcut**: the predicate selecting join points requiring access checks; for example, methods representing sensitive use cases.
 
-**Advice**: mã chạy trước/sau/quanh join point; với phân quyền chủ động, logic kiểm tra thường phải xảy ra **trước proceed()**.
+**Advice**: code running before/after/around a join point; for active access control, checking logic usually must run **before proceed()**.
 
-**Policy decision**: ALLOW hoặc DENY sau khi áp dụng luật lên subject, action, resource và bối cảnh. Một context có principal không chứng minh là được phép.
+**Policy decision**: ALLOW or DENY after applying rules to subject, action, resource, and context. Having a principal in the context does not prove permission is granted.
 
-| Câu hỏi | Thành phần trả lời | Ví dụ |
+| Question | Responsible Component | Example |
 | --- | --- | --- |
-| Ai đang gọi? | Xác thực | Alice, service-X |
-| Muốn làm gì? | Operation/action metadata | document.publish |
-| Làm trên cái gì? | Resource resolver | doc-1 |
-| Phạm vi nào? | Context + resource metadata | tenant-a, team-a |
-| Có được phép? | Policy evaluator | ALLOW/DENY |
-| Gọi có đi qua kiểm tra? | Pointcut + AOP interception | advice thực sự chạy |
-| Context còn hợp lệ? | Scope/expiry/revalidation | token expiry, revoke |
+| Who is calling? | Authentication | Alice, service-X |
+| What do they want to do? | Operation/action metadata | document.publish |
+| On what target? | Resource resolver | doc-1 |
+| Within what scope? | Context + resource metadata | tenant-a, team-a |
+| Is it allowed? | Policy evaluator | ALLOW/DENY |
+| Did the call go through the check? | Pointcut + AOP interception | advice actually executes |
+| Is the context still valid? | Scope/expiry/revalidation | token expiry, revoke |
 
-Điểm dễ nhầm: **đúng role** chưa chắc **đúng tài nguyên**, và **đúng tài nguyên** tại lúc kiểm tra chưa chắc còn đúng lúc commit nếu có thay đổi đồng thời.
+A common pitfall: the **right role** does not guarantee the **right resource**, and the **right resource** at check time may no longer be valid at commit time if concurrent changes occur.
 
-## 3. Bắt đầu từ ranh giới tin cậy
+## 3. Starting from the Trust Boundary
 
-Client có thể gửi subject, roles, tenant hoặc isAdmin trong payload, nhưng các trường đó chỉ là **claim từ nguồn không tin cậy**. Nếu advice tin ngay vào chúng, caller có thể tự nâng quyền.
+A client may send subject, roles, tenant, or `isAdmin` in the payload, but those fields are only **claims from an untrusted source**. If advice trusts them directly, the caller can escalate their own privileges.
 
-Một đường xử lý tốt thường là:
+A sound processing pipeline typically looks like:
 
-1. Entry point xác thực bằng chứng danh tính.
-2. Thông tin subject và scope được suy ra từ **nguồn được tin cậy**, có xét expiry và trạng thái phiên.
-3. Tạo invocation context bất biến hoặc không thể sửa tùy tiện trong vòng đời đang xử lý.
-4. Aspect đọc context và các tham số đã được kiểm tra cơ bản, rồi hỏi policy logic.
-5. Với operation được phép, mới gọi nghiệp vụ.
-6. Scope của invocation được tháo/khôi phục cả khi thành công lẫn khi ném ngoại lệ.
+1. The entry point authenticates identity credentials.
+2. Subject and scope info are derived from a **trusted source**, considering expiration and session state.
+3. An immutable invocation context—or one that cannot be arbitrarily modified during processing—is created.
+4. The aspect reads the context and basic-validated arguments, then queries policy logic.
+5. Only for allowed operations is business logic invoked.
+6. The invocation scope is torn down/restored both on success and when exceptions are thrown.
 
-Không lấy quyền từ tên method một cách tự động; annotation mô tả action, không tạo credential. Không coi một correlation ID là bằng chứng xác thực. Khi danh tính được upstream service chuyển tiếp, cần xác minh upstream, định dạng/nguồn ủy quyền và trust boundary tương ứng.
+Do not derive permissions automatically from method names; annotations describe actions, they do not create credentials. Do not treat a correlation ID as authentication proof. When identity is forwarded by an upstream service, verify the upstream, delegation format/source, and corresponding trust boundary.
 
-Một service chạy định kỳ không có “người dùng hiện tại” nên phải dùng **service/job principal** rõ ràng, thay vì gán giả tên một người dùng đặc quyền.
+A scheduled service has no "current user" and must use an explicit **service/job principal**, rather than spoofing a privileged user's name.
 
-## 4. Gắn quyền với đúng occurrence của lời gọi
+## 4. Binding Permissions to the Exact Call Occurrence
 
-Một ngữ cảnh khái niệm có thể là:
+A conceptual context might look like:
 
 ~~~text
 InvocationAccessContext:
@@ -86,15 +86,15 @@ InvocationAccessContext:
     authorization_expiry = <time>
 ~~~
 
-Đây là dữ liệu minh họa; không phải tất cả trường đều nên log. Khi đổi effective subject theo delegation, vẫn phải giữ actor đã xác thực.
+This is illustrative data; not all fields should be logged. When changing the effective subject via delegation, the authenticated actor must still be preserved.
 
-Một invocation không nên lấy một instance mutable currentUser được chia sẻ cho mọi request. Hai request đồng thời có thể ghi đè nhau, làm Alice bị đánh giá theo quyền Bob hoặc ngược lại. Ngay cả context lưu theo thread cũng không tự theo được executor, callback hay lời gọi qua một thread khác.
+An invocation should not read a shared mutable `currentUser` instance across all requests. Two concurrent requests could overwrite each other, causing Alice to be evaluated under Bob's permissions or vice versa. Even thread-bound context does not automatically follow executors, callbacks, or calls crossing to another thread.
 
-**Một lời gọi, một scope xác định**: xác định lúc tạo, cách truy xuất và thời điểm kết thúc. Với nested invocation, phải restore ngữ cảnh cha; với async, phải tạo scope ở nơi task thực sự chạy.
+**One invocation, one well-defined scope**: specify creation time, retrieval method, and termination point. For nested invocations, restore the parent context; for async work, establish scope where the task actually executes.
 
-## 5. Quy tắc viết authorization advice
+## 5. Rules for Writing Authorization Advice
 
-Giả mã chung:
+General pseudocode:
 
 ~~~text
 around protectedOperation:
@@ -110,30 +110,30 @@ around protectedOperation:
     return proceedExactlyOnce()
 ~~~
 
-Cần chú ý:
+Key considerations:
 
-- **Deny by default** nếu context không có, principal không hợp lệ, action không rõ, resource không xác định hoặc policy không cho phép.
-- Không để lỗi kết nối policy server ngầm biến thành ALLOW; fail-closed cho thao tác cần bảo vệ.
-- Không gọi proceed() trước policy check nếu có thể gây side effect.
-- Không gọi proceed() hai lần vì side effect có thể bị lặp.
-- Không nuốt exception nghiệp vụ hay thay kết quả bằng success giả.
-- Không tự động log args/return vì chứa dữ liệu nhạy cảm.
-- Không giả định proxy chặn mọi lời gọi, đặc biệt self-invocation, direct target access hoặc đường vào khác.
-- Nếu method trả đối tượng biểu thị lỗi, chính sách phân quyền vẫn được thực hiện **trước** khi gọi; business result là một khái niệm khác authorization decision.
+- **Deny by default** if context is missing, principal is invalid, action is unclear, resource is undetermined, or policy denies it.
+- Do not let policy server connection errors silently turn into ALLOW; fail closed for protected operations.
+- Do not call `proceed()` before the policy check if doing so can cause side effects.
+- Do not call `proceed()` twice, as side effects may be duplicated.
+- Do not swallow business exceptions or replace results with fake successes.
+- Do not automatically log args/return values because they contain sensitive data.
+- Do not assume a proxy intercepts every call, especially self-invocation, direct target access, or alternate entry paths.
+- If a method returns a result object representing an error, authorization policy enforcement still occurs **before** invocation; a business result is distinct from an authorization decision.
 
-Một security aspect nên phối hợp với **business invariants**. Nếu bảo mật phụ thuộc hoàn toàn vào proxy nhưng code khác dễ dàng gọi target trực tiếp, thiết kế phải chặn đường bypass hoặc kiểm tra thêm tại domain/storage boundary.
+A security aspect should work alongside **business invariants**. If security relies entirely on a proxy while other code can easily call the target directly, the design must close bypass paths or enforce additional checks at the domain/storage boundary.
 
-## 6. Kết hợp permission, tenant và quyền trên tài nguyên
+## 6. Combining Permissions, Tenants, and Resource Rights
 
-Ba mô hình thông dụng:
+Three common models:
 
-**RBAC (role-based access control):** người dùng có role, role ánh xạ permission. Phù hợp việc định nghĩa trách nhiệm nhưng không đủ nếu từng tài liệu có chủ sở hữu/tenant riêng.
+**RBAC (role-based access control):** users have roles, and roles map to permissions. Suitable for defining responsibilities, but insufficient when individual documents have separate owners/tenants.
 
-**ABAC (attribute-based access control):** xét thuộc tính subject, resource, action và môi trường, như trạng thái tài liệu, tổ chức, nhãn nhạy cảm hoặc thời gian.
+**ABAC (attribute-based access control):** evaluates attributes of subject, resource, action, and environment, such as document state, organization, sensitivity label, or time.
 
-**Quan hệ tài nguyên:** cho phép nếu principal thuộc team sở hữu tài liệu hoặc được chia sẻ quyền hợp lệ. Thường kết hợp với RBAC/ABAC.
+**Resource relationships:** allows access if the principal belongs to the team owning the document or has a valid share grant. Often combined with RBAC/ABAC.
 
-Ví dụ chính sách:
+Policy example:
 
 ~~~text
 ALLOW document.publish WHEN
@@ -144,30 +144,30 @@ ALLOW document.publish WHEN
     AND resource.status = DRAFT
 ~~~
 
-Cần kiểm tra metadata tài nguyên từ **nguồn có thẩm quyền**. Không coi chuỗi tenantId do client gửi là bằng chứng rằng resource thật thuộc tenant đó. Nếu resource không tồn tại hoặc bị ẩn đối với caller, chính sách phản hồi cần tránh vô tình tiết lộ sự tồn tại.
+Resource metadata must be checked from an **authoritative source**. Do not treat a client-supplied `tenantId` string as proof that the real resource belongs to that tenant. If the resource does not exist or is hidden from the caller, the response policy must avoid accidentally disclosing its existence.
 
-Một thao tác batch trên nhiều tài nguyên phải quy định rõ **all-or-nothing** hay partial success; quyền đối với tài nguyên thứ nhất không cho phép xử lý luôn tất cả phần tử còn lại.
+A batch operation over multiple resources must clearly specify **all-or-nothing** vs. partial success; permission on the first resource does not authorize processing all remaining items.
 
-## 7. Ba cách vận chuyển context
+## 7. Three Ways to Transport Context
 
-### 7.1. Truyền tham số tường minh
+### 7.1. Explicit Parameter Passing
 
 ~~~java
-// Chỉ là khai báo minh họa; AccessContext và Receipt phải được định nghĩa.
+// Illustrative declaration only; AccessContext and Receipt must be defined.
 Receipt publish(AccessContext context, String documentId);
 ~~~
 
-Ưu điểm: phụ thuộc vào identity hiện rõ, dễ kiểm thử, thuận tiện khi truyền sang task. Nhưng nếu caller không tin cậy tự khởi tạo AccessContext thì vẫn bị giả mạo; lớp xây dựng context và entry point phải được quản lý đúng trust boundary.
+Pros: identity dependency is explicit, easy to test, convenient to pass to tasks. However, if an untrusted caller can construct `AccessContext` themselves, it can still be spoofed; context construction and entry points must be governed at the proper trust boundary.
 
-### 7.2. Scope theo thread
+### 7.2. Thread-Scoped Context
 
-Có thể gắn context đã xác thực trong ThreadLocal cho lời gọi đồng bộ. Khi một method trả hoặc ném ngoại lệ, cần **remove/restore trong finally**. Với nested scope, ghi nhớ previous để khôi phục chính xác.
+Authenticated context can be bound to a `ThreadLocal` for synchronous calls. When a method returns or throws, **remove/restore in `finally`**. For nested scopes, remember the previous value to restore accurately.
 
-Không có gì trong ThreadLocal bảo đảm principal do bên đáng tin tạo ra. Nó chỉ là carrier. Trong cùng process, code được phép gọi setter không kiểm soát có thể tự đặt danh tính; cần hạn chế entry points và ranh giới có thẩm quyền.
+Nothing in `ThreadLocal` guarantees that the principal was created by a trusted party—it is merely a carrier. Within the same process, code allowed to call an uncontrolled setter can set its own identity; restrict entry points and authoritative boundaries.
 
-### 7.3. Scope của asynchronous task
+### 7.3. Asynchronous Task Scope
 
-Với executor hoặc callback, tạo immutable context snapshot từ nguồn đáng tin rồi truyền qua tham số hoặc một cơ chế propagation được thiết kế cho task. Worker gắn scope riêng và đóng tại worker:
+For executors or callbacks, create an immutable context snapshot from a trusted source and pass it via arguments or a propagation mechanism designed for tasks. The worker attaches its own scope and closes it on the worker:
 
 ~~~text
 Caller:
@@ -185,13 +185,13 @@ Worker:
       detachTaskScope()
 ~~~
 
-Đây là giả mã, không phải chương trình độc lập. Không giả định ThreadLocal tự theo thread mới. Không truyền scope có thread affinity từ caller rồi nhờ callback thread khác đóng. Task dài hạn cần chính sách expiry/revocation riêng, không giữ quyền vô hạn theo token lúc submit.
+This is pseudocode, not a standalone program. Do not assume `ThreadLocal` automatically follows new threads. Do not pass a thread-affine scope from the caller expecting a callback on another thread to close it. Long-lived tasks need their own expiry/revocation policy rather than retaining permissions indefinitely based on submission-time tokens.
 
-## 8. Ví dụ Java 17: ràng buộc subject, action và resource tại invocation
+## 8. Java 17 Example: Binding Subject, Action, and Resource at Invocation
 
-Ví dụ chạy được dùng **JDK dynamic proxy** để mô phỏng AOP ở ranh giới interface. Chương trình giả định hai principal đã được xác thực trước; nó minh họa permission checks, tenant/team restrictions và cleanup context, **không triển khai hệ thống xác thực hoàn chỉnh**.
+The runnable example uses a **JDK dynamic proxy** to simulate AOP at an interface boundary. The program assumes two pre-authenticated principals; it illustrates permission checks, tenant/team restrictions, and context cleanup, and **does not implement a complete authentication system**.
 
-Tạo tệp **InvocationAuthorizationDemo.java**:
+Create **InvocationAuthorizationDemo.java**:
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -324,14 +324,14 @@ public final class InvocationAuthorizationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac InvocationAuthorizationDemo.java
 java InvocationAuthorizationDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 ALLOW action=document.publish
@@ -343,18 +343,18 @@ wrong_team_denied=true
 scope_cleared=true
 ~~~
 
-### Vì sao mỗi lần gọi có kết quả như vậy?
+### Why Did Each Call Produce That Result?
 
-- **Alice + doc-1:** có permission publish, thuộc team-a và doc-1 do team-a sở hữu. Advice cho phép, target chạy đúng một lần.
-- **Bob + doc-1:** Bob chỉ có quyền read, nên bị từ chối trước khi thực hiện nghiệp vụ.
-- **Alice + doc-2:** có permission publish nhưng không thuộc team-b, nên bị từ chối theo resource scope.
-- **Sau mọi lời gọi:** Scope.call khôi phục context trước đó hoặc xóa ThreadLocal trong finally, tránh giữ principal trong thread sau khi scope kết thúc.
+- **Alice + doc-1:** has publish permission, belongs to team-a, and doc-1 is owned by team-a. Advice allows it, and the target runs exactly once.
+- **Bob + doc-1:** Bob only has read permission, so he is denied before business logic runs.
+- **Alice + doc-2:** has publish permission but is not in team-b, so she is denied by resource scope.
+- **After every call:** `Scope.call` restores the previous context or removes the `ThreadLocal` in `finally`, avoiding retaining the principal on the thread after the scope ends.
 
-**Giới hạn của demo:** Identity và Scope là mã học tập chạy trong một process; một caller có quyền thực thi mã Java cùng trust boundary có thể tự tạo Identity và gọi Scope.call. Trong hệ thống thực, nguồn tạo principal, đối tượng target và API attach scope phải được quản lý tại ranh giới xác thực. Map sở hữu tài liệu trong demo là dữ liệu bất biến giả định đáng tin, còn dữ liệu thật cần được tra cứu với tenant isolation và chính sách nhất quán. Proxy chỉ bảo vệ lời gọi đi qua nó: việc gọi trực tiếp DocumentServiceImpl có thể bỏ qua advice. ThreadLocal phù hợp demo đồng bộ, không tự bảo vệ task nền. Hệ thống thực nên dùng structured audit/logger và một policy service/logic được kiểm tra đầy đủ.
+**Demo limitations:** `Identity` and `Scope` are educational code running in a single process; a caller able to execute Java code within the same trust boundary can construct `Identity` and call `Scope.call`. In a real system, principal creation, target objects, and scope-attaching APIs must be governed at the authentication boundary. The document ownership map in the demo is assumed immutable trusted data, whereas real data must be looked up with tenant isolation and consistent policies. The proxy protects only calls going through it: calling `DocumentServiceImpl` directly bypasses the advice. `ThreadLocal` suits synchronous demos and does not automatically protect background tasks. Real systems should use structured auditing/logging and thoroughly tested policy services/logic.
 
-## 9. Lời gọi lồng nhau và scope stacking
+## 9. Nested Calls and Scope Stacking
 
-Một invocation có thể gọi invocation khác. Nếu cần tạm dùng một context được ủy quyền, điều đúng là **khôi phục context của lời gọi cha**:
+One invocation can call another invocation. If a delegated context needs to be used temporarily, the right behavior is to **restore the parent invocation's context**:
 
 ~~~text
 outer invocation: subject Alice
@@ -363,21 +363,21 @@ outer invocation: subject Alice
 outer ends -> remove context
 ~~~
 
-Dùng remove() trong inner mà không restore sẽ khiến outer không còn principal. Ngược lại, quên remove() sau outer sẽ rò context sang tác vụ kế tiếp trên cùng pooled thread.
+Calling `remove()` in the inner invocation without restoring leaves the outer invocation without a principal. Conversely, forgetting `remove()` after the outer invocation leaks context to the next task on the same pooled thread.
 
-Nhưng thao tác push/pop principal không tự tạo quyền ủy nhiệm. Phải xác minh delegation scope, actor, effective subject, expiry và resource. **Không cho phép đổi principal sang admin chỉ bằng việc gọi một helper**.
+However, pushing/popping a principal does not create delegation authority on its own. Delegation scope, actor, effective subject, expiry, and resource must all be verified. **Do not allow switching the principal to admin simply by calling a helper**.
 
-## 10. Quyền ủy nhiệm và confused deputy
+## 10. Delegated Authority and Confused Deputy
 
-Phân biệt:
+Distinguish:
 
-- **Authenticated actor:** thực thể đã xác thực thật ở entry point (ví dụ report-service).
-- **Effective subject:** chủ thể thay mặt được dùng để đánh giá policy (ví dụ Alice).
-- **Delegation:** bằng chứng hợp lệ rằng actor được phép thực hiện action cụ thể cho subject.
-- **Resource scope:** tài nguyên được phép, có thể hẹp hơn quyền mặc định của actor.
-- **Audit identity:** vẫn lưu actor thực và chủ thể được thay mặt, nếu phù hợp chính sách bảo mật.
+- **Authenticated actor:** the entity genuinely authenticated at the entry point (e.g., `report-service`).
+- **Effective subject:** the subject on whose behalf the policy is evaluated (e.g., Alice).
+- **Delegation:** valid evidence that the actor is allowed to perform a specific action for the subject.
+- **Resource scope:** permitted resources, which may be narrower than the actor's default permissions.
+- **Audit identity:** retain both the real actor and the acted-for subject, if appropriate under security policy.
 
-Ví dụ:
+Example:
 
 ~~~text
 actor = report-service
@@ -387,88 +387,88 @@ delegated_resource = report-17
 delegation_expiry = 2026-10-20T03:00:00Z
 ~~~
 
-Không dùng service account có quyền cao để tự động phê duyệt mọi yêu cầu của caller; điều này tạo nguy cơ **confused deputy**: thành phần đặc quyền bị dùng để làm việc mà caller không có quyền. Delegated capability phải hạn chế action, resource, tenant và thời hạn.
+Do not use a highly privileged service account to automatically approve every caller request; this creates a **confused deputy** risk where a privileged component is used to perform work the caller has no right to do. Delegated capabilities must restrict action, resource, tenant, and duration.
 
-## 11. Quyền có thể thay đổi giữa check và use
+## 11. Permissions Can Change Between Check and Use
 
-**TOCTOU (time-of-check to time-of-use)** xuất hiện khi một kiểm tra ALLOW trở nên lỗi thời trước lúc có side effect:
+**TOCTOU (time-of-check to time-of-use)** occurs when an ALLOW check becomes stale before side effects occur:
 
 ~~~text
-T1: advice xác minh Alice được publish doc-1
-T2: quyền bị thu hồi hoặc doc-1 đổi owner
-T3: nghiệp vụ publish dựa trên ALLOW cũ
+T1: advice verifies Alice can publish doc-1
+T2: permission is revoked or doc-1 changes owner
+T3: business logic publishes based on the stale ALLOW
 ~~~
 
-Tùy hệ thống, có thể cần:
+Depending on the system, you may need to:
 
-1. Đọc trạng thái tài nguyên có thẩm quyền và ghi trong cùng transaction/snapshot thích hợp.
-2. Kiểm tra version khi update/commit, không chỉ kiểm tra lúc entry.
-3. Re-authorize trước side effect sau một khoảng chờ dài.
-4. Giới hạn thời gian hiệu lực hoặc policy version của authorization decision.
-5. Đặt quy tắc rõ cho task đã lên lịch trước khi quyền bị thu hồi.
-6. Phân biệt quyền **submit job** và quyền **thực hiện job**.
+1. Read authoritative resource state and write within the same appropriate transaction/snapshot.
+2. Check version on update/commit, not only at entry.
+3. Re-authorize before side effects after a long wait.
+4. Limit validity duration or policy version of authorization decisions.
+5. Establish clear rules for tasks scheduled before permissions were revoked.
+6. Distinguish permission to **submit a job** from permission to **execute a job**.
 
-Around advice kiểm tra đầu method **không tự giải quyết tất cả race condition** ở database hoặc trong workflow phân tán. Bất biến bảo mật của tài nguyên cần được giữ ở điểm cập nhật có thẩm quyền khi cần.
+Around advice checking at method entry **does not automatically solve all race conditions** in databases or distributed workflows. Resource security invariants must be upheld at the authoritative update point where needed.
 
-## 12. Asynchronous workflow và vòng đời quyền
+## 12. Asynchronous Workflows and Permission Lifecycle
 
-Khi một method trả Future/CompletionStage hoặc chỉ gửi việc vào queue, invocation trả về trước task hoàn tất. Một context được gắn với caller thread thường đã đóng trước khi worker chạy.
+When a method returns a `Future`/`CompletionStage` or merely enqueues work, the invocation returns before the task finishes. A context attached to the caller thread has usually closed before the worker runs.
 
-**Không nên:**
+**Do not:**
 
-- Dùng ThreadLocal của caller trong executor mà không truyền ngữ cảnh.
-- Capture request/session mutable rồi giữ nhiều giờ.
-- Giữ scope của caller mở cho đến callback chạy trên thread khác.
-- Tin snapshot permissions mãi mãi dù token hết hạn hoặc policy đã thay đổi.
-- Dùng service admin rộng hơn phạm vi cần cho một task.
+- Use the caller's `ThreadLocal` inside an executor without propagating context.
+- Capture a mutable request/session and hold it for hours.
+- Keep the caller's scope open until a callback runs on another thread.
+- Trust a permissions snapshot forever even if tokens expire or policies change.
+- Use a service admin broader than the scope needed for a task.
 
-**Nên:**
+**Do:**
 
-- Chụp immutable context snapshot từ nguồn tin cậy, chỉ giữ các trường thật cần.
-- Chuyển qua task/callback một cách tường minh.
-- Attach/detach ở worker trong try/finally.
-- Định nghĩa thời điểm policy check: lúc submit, lúc execute và khi commit tùy rủi ro.
-- Áp dụng least privilege, expiry, revocation và audit actor/subject thích hợp.
-- Kiểm tra cancellation và timeout: một handle đã timeout không chứng minh task nền đã dừng và cleanup xong.
+- Capture an immutable context snapshot from a trusted source, retaining only truly needed fields.
+- Pass it explicitly to tasks/callbacks.
+- Attach/detach on the worker inside `try/finally`.
+- Define policy check points: at submission, at execution, and at commit depending on risk.
+- Apply least privilege, expiry, revocation, and appropriate actor/subject auditing.
+- Check cancellation and timeouts: a timed-out handle does not prove the background task has stopped and finished cleanup.
 
-Chú ý một CompletionStage hoàn tất exceptionally sau khi method return: quyết định **được phép gửi việc** không đồng nghĩa công việc **đã thành công**. Authorization log và business outcome log phải phân biệt.
+Note that a `CompletionStage` may complete exceptionally after the method returns: the decision **allowed to submit work** does not mean the work **succeeded**. Authorization logs and business outcome logs must be kept distinct.
 
-## 13. Policy decision với cache và dữ liệu thiếu
+## 13. Policy Decisions with Caching and Missing Data
 
-Nếu authorization service, dữ liệu principal, permission hoặc resource metadata không sẵn sàng, nên có trạng thái **không thể xác nhận quyền** được xử lý theo fail-closed cho thao tác bảo vệ. Không mở rộng quyền mặc định chỉ để giảm latency.
+If the authorization service, principal data, permissions, or resource metadata are unavailable, an **unable to confirm permission** state should be handled as fail-closed for protected operations. Do not default to allowing access just to reduce latency.
 
-Cache authorization decision cần cân nhắc khóa theo subject, action, resource, tenant, policy version và các thuộc tính liên quan. Một cache key chỉ chứa resource ID là nguy hiểm: ALLOW của Alice có thể bị tái sử dụng sai cho Bob. Cache phải có TTL và invalidation khi quyền bị thu hồi.
+Caching authorization decisions requires keying by subject, action, resource, tenant, policy version, and relevant attributes. A cache key containing only the resource ID is dangerous: Alice's ALLOW could be wrongly reused for Bob. Caches must have TTL and invalidation upon permission revocation.
 
-Khi policy phụ thuộc resource status, tenant hay owner, snapshot ở cache phải đủ mới theo yêu cầu an toàn. **Authentication cache** và **authorization cache** có mục tiêu/vòng đời khác nhau; token hợp lệ không bảo đảm quyền tài nguyên vẫn còn.
+When policies depend on resource status, tenant, or owner, cached snapshots must be fresh enough per safety requirements. **Authentication caches** and **authorization caches** have different purposes/lifecycles; a valid token does not guarantee resource permissions still remain.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tin role/tenant trong payload chưa xác minh | Caller tự nâng quyền | Chỉ lấy từ trusted authentication/identity source |
-| Chỉ kiểm tra principal != null | Người dùng nào cũng truy cập được | Kiểm tra action + resource + policy |
-| Chỉ check permission mà bỏ tenant | Cross-tenant access | Resource-scoped authorization |
-| Context ở biến global mutable | Lẫn danh tính giữa request | Per-invocation scope |
-| Không cleanup ThreadLocal | Thread pool giữ principal cũ | try/finally, restore/remove |
-| Giả định ThreadLocal truyền qua async | Worker thiếu hoặc sai context | Truyền snapshot, attach ở worker |
-| Proxy có đường bypass | Lời gọi chạy không qua advice | Kiểm tra mọi entry path; invariant ở domain |
-| Chấp nhận ALLOW cũ vô thời hạn | Thu hồi quyền không có hiệu lực | Expiry/revalidation/version check |
-| Policy service lỗi thì cho phép | Quyền không xác định thành ALLOW | Fail-closed phù hợp |
-| Đổi principal thành admin nội bộ | Confused deputy | Delegation có scope và audit |
-| Batch kiểm tra một phần tử | Truy cập trái phép phần tử khác | Check mọi resource |
-| Log token và context đầy đủ | Rò credential, dữ liệu nhạy cảm | Audit allowlist, redaction, access control |
+| Trusting unverified roles/tenants in payload | Caller escalates privileges | Take only from trusted authentication/identity sources |
+| Checking only `principal != null` | Any user can access | Check action + resource + policy |
+| Checking permission while ignoring tenant | Cross-tenant access | Resource-scoped authorization |
+| Storing context in global mutable variables | Identity mix-ups across requests | Per-invocation scope |
+| Not cleaning up `ThreadLocal` | Thread pool retains old principal | `try/finally`, restore/remove |
+| Assuming `ThreadLocal` propagates across async | Worker has missing or wrong context | Pass snapshot, attach on worker |
+| Proxy has bypass paths | Calls run without going through advice | Check all entry paths; domain invariants |
+| Accepting old ALLOW indefinitely | Permission revocation has no effect | Expiry/revalidation/version check |
+| Allowing on policy service error | Undetermined permission becomes ALLOW | Fail-closed appropriately |
+| Switching principal to internal admin | Confused deputy | Scoped and audited delegation |
+| Checking only one item in a batch | Unauthorized access to other items | Check every resource |
+| Logging full tokens and context | Credential and sensitive data leaks | Audit allowlist, redaction, access control |
 
-## 15. Audit quyết định quyền mà không lộ bí mật
+## 15. Auditing Access Decisions Without Leaking Secrets
 
-Aspect có thể ghi nhận một quyết định, nhưng cần phân biệt:
+An aspect can record a decision, but must distinguish:
 
-- **Authorization decision:** ALLOW hoặc DENY tại thời điểm đánh giá.
-- **Invocation execution outcome:** business method chạy thành công hay lỗi.
-- **Durable business change:** thay đổi đã commit hay chưa, có thể xảy ra muộn hơn.
+- **Authorization decision:** ALLOW or DENY at evaluation time.
+- **Invocation execution outcome:** whether the business method succeeded or failed.
+- **Durable business change:** whether the change committed, which may happen later.
 
-Một quyết định ALLOW **không phải** sự kiện “tài liệu đã xuất bản”. Nếu nghiệp vụ sau đó thất bại, audit cần mô tả đúng hai mốc.
+An ALLOW decision is **not** a "document published" event. If business logic later fails, the audit should accurately reflect both milestones.
 
-Ví dụ sự kiện đã làm sạch:
+Example sanitized event:
 
 ~~~json
 {
@@ -480,11 +480,11 @@ Ví dụ sự kiện đã làm sạch:
 }
 ~~~
 
-Không ghi password, bearer token, private key, authorization headers hoặc toàn bộ request object. Subject ID cũng có thể là dữ liệu cá nhân; cần kiểm soát truy cập, retention và cách mask phù hợp. Khi audit có yêu cầu bắt buộc về tính đầy đủ, phải thiết kế lưu trữ và nhất quán riêng; advice gọi logger thông thường không tự tạo bảo đảm giao dịch.
+Do not log passwords, bearer tokens, private keys, authorization headers, or entire request objects. Subject IDs can also be personal data; apply appropriate access control, retention, and masking. When auditing has mandatory completeness requirements, design dedicated storage and consistency; advice calling an ordinary logger does not automatically provide transactional guarantees.
 
-## 16. Thứ tự advice và những đường gọi khác nhau
+## 16. Advice Ordering and Different Call Paths
 
-Một call chain có thể là:
+A call chain might look like:
 
 ~~~text
 TracingAdvice
@@ -493,71 +493,71 @@ TracingAdvice
            -> businessOperation
 ~~~
 
-Kiểm tra trước TransactionAdvice có thể tránh mở transaction cho một lệnh bị từ chối. Nhưng thứ tự thực tế phụ thuộc cấu hình và cơ chế AOP. Nếu retry advice nằm ngoài authorization, mỗi attempt có thể được xét quyền; nếu authorization ở ngoài retry, quyền có thể chỉ xét một lần. Với operation có độ trễ dài hoặc quyền có thể thay đổi, cần lựa chọn phù hợp và kiểm thử.
+Checking before `TransactionAdvice` can avoid opening a transaction for a denied command. However, actual ordering depends on configuration and AOP mechanism. If retry advice wraps outside authorization, each attempt may be evaluated; if authorization wraps outside retry, permissions may only be checked once. For long-latency operations or mutable permissions, choose appropriately and test.
 
-Những câu hỏi nên đặt:
+Questions to ask:
 
-- Pointcut chọn đúng method có side effect hay bỏ sót overload?
-- Lời gọi nội bộ cùng object có đi qua proxy không?
-- Có endpoint batch, job, message listener hay CLI gọi target trực tiếp không?
-- Annotation đặt trên interface có được tìm thấy trên implementation trong cơ chế hiện tại không?
-- Với quyền nhạy cảm, bất biến nào phải được kiểm tra gần storage commit?
-- Một policy denial có bị retry vô hạn bởi lớp retry khác không?
-- Code phản hồi lỗi có vô tình tiết lộ tài nguyên không tồn tại hay thuộc tenant nào không?
+- Does the pointcut select the right methods with side effects, or miss overloads?
+- Do internal calls within the same object go through the proxy?
+- Do batch endpoints, jobs, message listeners, or CLIs call the target directly?
+- Are annotations placed on interfaces found on implementations under the current mechanism?
+- For sensitive permissions, which invariants must be checked near storage commit?
+- Could a policy denial be retried infinitely by another retry layer?
+- Do error response codes accidentally disclose whether a resource exists or which tenant owns it?
 
-Thiết kế pointcut cần đi kèm test coverage, không chỉ dựa vào tên class hay annotation.
+Pointcut design must be accompanied by test coverage, not merely reliance on class names or annotations.
 
-## 17. Kiểm thử những trường hợp có ý nghĩa
+## 17. Testing Meaningful Cases
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Principal hợp lệ, đúng action và resource | Target được gọi đúng một lần |
-| Principal thiếu quyền | DENY, target không được gọi |
-| Đúng quyền nhưng sai tenant/owner | DENY, target không được gọi |
-| Không có context | DENY |
-| Context hết hạn/bị thu hồi | DENY hoặc re-authorize theo chính sách |
-| Policy service lỗi | Không vô tình ALLOW |
-| Nghiệp vụ ném exception | Advice giữ nguyên exception, cleanup scope |
-| Hai caller đồng thời khác principal | Context không lẫn |
-| Nested invocation có delegated subject | Restore context cha |
-| Thread pool được tái sử dụng | Không rò principal cũ |
-| Task async bắt đầu sau caller return | Snapshot đúng và worker scope riêng |
-| Resource đổi owner giữa check và update | Không bỏ qua chính sách chống TOCTOU |
-| Batch có resource bị cấm | Không cấp quyền cho cả batch sai |
-| Direct call bypass proxy | Có biện pháp bảo vệ đường gọi |
-| Input có forged role/tenant | Không được nâng thành trusted context |
-| Access decision được log | Không chứa token hoặc dữ liệu bí mật |
+| Valid principal, right action and resource | Target called exactly once |
+| Principal lacking permission | DENY, target not called |
+| Right permission but wrong tenant/owner | DENY, target not called |
+| Missing context | DENY |
+| Expired/revoked context | DENY or re-authorize per policy |
+| Policy service failure | Never accidentally ALLOW |
+| Business logic throws exception | Advice preserves exception, cleans up scope |
+| Two concurrent callers with different principals | Contexts do not mix |
+| Nested invocation with delegated subject | Restores parent context |
+| Thread pool reuse | No old principal leakage |
+| Async task starting after caller returns | Correct snapshot and separate worker scope |
+| Resource changes owner between check and update | Anti-TOCTOU policy is not bypassed |
+| Batch containing a forbidden resource | Whole invalid batch is not authorized |
+| Direct call bypassing proxy | Call path is protected |
+| Input containing forged role/tenant | Not promoted into trusted context |
+| Access decision logged | Contains no tokens or secret data |
 
-Một kiểm thử đặc biệt hữu ích là spy đếm target invocation. Trong case DENY, count phải bằng **0**; ALLOW bình thường phải bằng **1**. Ngoài unit test advice, nên kiểm thử tích hợp với đường vào thật và nhiều thread để phát hiện bypass, mất context hoặc rò context.
+A particularly useful test is a spy counting target invocations. In DENY cases, the count must be **0**; normal ALLOW must be **1**. Beyond advice unit tests, run integration tests over real entry paths and multiple threads to detect bypasses, lost context, or context leaks.
 
-## 18. Quy trình triển khai
+## 18. Implementation Workflow
 
-**Bước 1. Xác định trust boundary:** danh tính được xác thực bởi ai? Module nào có quyền tạo/gắn context và nhận delegation?
+**Step 1. Identify trust boundaries:** who authenticates identities? Which modules are allowed to create/attach contexts and receive delegations?
 
-**Bước 2. Liệt kê protected operations:** mỗi action tương ứng một nghiệp vụ và resource resolver rõ ràng; đánh dấu các side effects nhạy cảm.
+**Step 2. Enumerate protected operations:** each action corresponds to a clear business operation and resource resolver; mark sensitive side effects.
 
-**Bước 3. Thiết kế authorization model:** subject, permissions, tenant/resource metadata, trạng thái, scope ủy quyền và những điều kiện thời gian.
+**Step 3. Design the authorization model:** subject, permissions, tenant/resource metadata, state, delegation scope, and temporal conditions.
 
-**Bước 4. Chọn context transport:** tham số tường minh khi phù hợp; thread scope có restore/remove cho xử lý đồng bộ; task-scoped immutable snapshot cho async.
+**Step 4. Choose context transport:** explicit parameters when appropriate; thread scope with restore/remove for synchronous processing; task-scoped immutable snapshots for async.
 
-**Bước 5. Đặt advice đúng thứ tự:** authorization trước side effect, proceed đúng một lần; phối hợp retry/transaction/audit theo ngữ nghĩa.
+**Step 5. Order advice properly:** authorization before side effects, proceed exactly once; coordinate retry/transaction/audit semantically.
 
-**Bước 6. Đảm bảo enforcement đầy đủ:** kiểm tra proxy/weaving và mọi entry point; giữ kiểm tra domain/storage phù hợp nơi cần bảo vệ invariant.
+**Step 6. Ensure full enforcement:** inspect proxy/weaving and all entry points; keep appropriate domain/storage checks where invariants must be protected.
 
-**Bước 7. Thiết kế revoke, expiry và TOCTOU:** policy cache không tồn tại vô hạn, re-check tại mốc phù hợp, đặc biệt khi workflow kéo dài.
+**Step 7. Design revocation, expiry, and TOCTOU handling:** policy caches do not live forever; re-check at appropriate points, especially in long-running workflows.
 
-**Bước 8. Kiểm thử behavior và vận hành:** allow/deny, nested, concurrency, thread reuse, async, direct call, failure của policy, audit dữ liệu nhạy cảm.
+**Step 8. Test behavior and operations:** allow/deny, nested calls, concurrency, thread reuse, async, direct calls, policy failures, and sensitive data auditing.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- Danh tính phải đến từ **nguồn xác thực đáng tin**, không từ tham số caller tự khai.
-- Context phải ràng buộc với **một invocation**, gồm principal, action và resource cụ thể.
-- AOP giúp thực thi kiểm tra nhất quán, nhưng phải xác minh **mọi đường gọi đều được bảo vệ**.
-- **Deny by default** khi không chứng minh được quyền; policy error không tự thành ALLOW.
-- Với quyền trên tài nguyên, **permission không thay thế tenant/owner check**.
-- Scope phải có **vòng đời rõ ràng** và cleanup cả khi exception; async cần context của riêng task.
-- Delegation phải giữ **actor thật, effective subject và giới hạn ủy quyền**, tránh confused deputy.
-- Quyền có thể hết hạn hoặc bị thu hồi; authorization ở method entry không tự khắc phục race ở commit.
-- Logging ALLOW/DENY phải phân biệt với business outcome và bảo vệ dữ liệu nhạy cảm.
+- Identity must come from a **trusted authentication source**, not from caller-supplied parameters.
+- Context must bind to **a single invocation**, including specific principal, action, and resource.
+- AOP helps enforce checks consistently, but you must verify **every call path is protected**.
+- **Deny by default** when permission cannot be proven; policy errors must not become ALLOW.
+- For resource-level permissions, **permissions do not replace tenant/owner checks**.
+- Scopes must have a **clear lifecycle** and clean up even on exceptions; async needs its own task-scoped context.
+- Delegation must preserve **the real actor, effective subject, and delegation limits**, avoiding confused deputy.
+- Permissions can expire or be revoked; authorization at method entry does not automatically fix races at commit.
+- ALLOW/DENY logging must be distinguished from business outcomes and protect sensitive data.
 
-**Khi danh tính và quyền được liên kết chính xác với từng lời gọi**, aspect có thể bảo vệ nhiều use case một cách thống nhất. Tính đúng đắn đến từ sự kết hợp giữa nguồn context đáng tin, chính sách dựa trên tài nguyên, vòng đời invocation chặt chẽ và điểm enforcement khó bị bỏ qua.
+**When identity and permissions are accurately bound to each invocation**, aspects can protect many use cases uniformly. Correctness comes from combining trusted context sources, resource-based policies, strict invocation lifecycles, and hard-to-bypass enforcement points.

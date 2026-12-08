@@ -1,37 +1,37 @@
-﻿# Tải tài nguyên bằng get và xác minh checksum
+﻿# Downloading Resources with get and Verifying Checksums
 
-## Mục tiêu
+## Goal
 
-Trong build Java, Ant thường cần tải thư viện, công cụ hoặc gói tài nguyên từ một máy chủ trước khi biên dịch và đóng gói. Task `get` thực hiện việc tải nội dung từ URL xuống hệ thống tệp. Sau khi tải, task `checksum` có thể tính hoặc xác minh mã băm của tệp để phát hiện dữ liệu bị hỏng hoặc không khớp với giá trị mong đợi.
+In a Java build, Ant often needs to download libraries, tools, or resource bundles from a server before compiling and packaging. The `get` task downloads content from a URL to the filesystem. After downloading, the `checksum` task can compute or verify the file's hash to detect corrupted data or mismatches against an expected value.
 
-Một quy trình tải đáng tin cậy thường có các bước:
+A reliable download workflow typically includes the following steps:
 
-1. Xác định URL, phiên bản và tên tệp đích.
-2. Tạo thư mục lưu trữ và tải tài nguyên bằng `get`.
-3. Lấy checksum được công bố cho đúng phiên bản tài nguyên.
-4. Dùng `checksum` để tính lại mã băm của tệp đã tải.
-5. So sánh với checksum mong đợi và dừng build nếu không khớp.
-6. Chỉ đưa tài nguyên đã xác minh vào classpath hoặc bước đóng gói tiếp theo.
+1. Identify the URL, version, and destination filename.
+2. Create the storage directory and download the resource using `get`.
+3. Obtain the published checksum for that exact resource version.
+4. Use `checksum` to recompute the hash of the downloaded file.
+5. Compare against the expected checksum and fail the build on mismatch.
+6. Pass only verified resources into the classpath or subsequent packaging steps.
 
-`get` và `checksum` giải quyết hai việc khác nhau. Tải thành công chỉ cho biết Ant đã nhận được dữ liệu từ URL; nó không chứng minh nội dung đúng với bản phát hành dự kiến. Ngược lại, tính checksum mà không có giá trị chuẩn đáng tin cậy chỉ tạo ra dấu vân tay của tệp hiện tại, chưa xác minh được nguồn gốc của nó.
+`get` and `checksum` solve two different problems. A successful download only indicates that Ant received data from the URL; it does not prove the content matches the intended release. Conversely, computing a checksum without a trusted reference value only produces a fingerprint of the current file without verifying its origin.
 
-## 1. Tải một tệp bằng task get
+## 1. Downloading a File with the get Task
 
-### 1.1. Cấu trúc cơ bản
+### 1.1. Basic Structure
 
-Task `get` nhận URL nguồn qua thuộc tính `src` và đường dẫn lưu kết quả qua thuộc tính `dest`:
+The `get` task accepts a source URL via the `src` attribute and a destination path via the `dest` attribute:
 
 ~~~xml
 <get src="https://downloads.example.org/tools/tool.zip"
      dest="build/downloads/tool.zip"/>
 ~~~
 
-- `src` là URL của tài nguyên cần tải.
-- `dest` là tệp hoặc thư mục đích trên máy đang chạy Ant.
+- `src` is the URL of the resource to download.
+- `dest` is the destination file or directory on the machine running Ant.
 
-Nếu `dest` là đường dẫn tệp, Ant lưu nội dung vào đúng tệp đó. Nếu tải nhiều URL bằng resource collection, `dest` phải là thư mục để Ant lưu từng tài nguyên.
+If `dest` is a file path, Ant saves the content to that exact file. If downloading multiple URLs using a resource collection, `dest` must be a directory so Ant can save each resource.
 
-Nên khai báo thư mục tải bằng property để dùng lại:
+Declare the download directory as a property for reuse:
 
 ~~~xml
 <property name="download.dir" location="build/downloads"/>
@@ -44,26 +44,26 @@ Nên khai báo thư mục tải bằng property để dùng lại:
 </target>
 ~~~
 
-Task `mkdir` bảo đảm thư mục đích đã tồn tại trước khi ghi tệp. Việc đặt URL, thư mục và tên tệp thành property giúp thay đổi phiên bản hoặc vị trí lưu mà không phải sửa nhiều dòng trong buildfile.
+The `mkdir` task ensures the destination directory exists before writing the file. Defining the URL, directory, and filename as properties makes it easy to change versions or storage locations without editing multiple lines in the buildfile.
 
-### 1.2. URL và các giao thức
+### 1.2. URLs and Protocols
 
-Task Get sử dụng các URL scheme được Java runtime hỗ trợ. Những giao thức thường gặp gồm HTTP, HTTPS, FTP và JAR URL. Với tài nguyên tải từ Internet hoặc kho lưu trữ nội bộ, HTTPS thường là lựa chọn phù hợp để bảo vệ dữ liệu trên đường truyền.
+The Get task uses URL schemes supported by the Java runtime. Common protocols include HTTP, HTTPS, FTP, and JAR URLs. For resources downloaded from the Internet or an internal repository, HTTPS is usually the appropriate choice to protect data in transit.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <get src="https://repo.example.org/releases/library-2.4.jar"
      dest="build/downloads/library-2.4.jar"/>
 ~~~
 
-Tên tệp đích không bắt buộc phải giống tên cuối của URL. Có thể đặt tên theo quy ước của dự án để dễ tham chiếu trong các target sau.
+The destination filename does not have to match the last segment of the URL. You can name it according to project conventions for easier reference in later targets.
 
-Nếu URL có query string hoặc tên tài nguyên không rõ ràng, hãy chỉ định `dest` là đường dẫn tệp cụ thể thay vì dựa vào tên được suy ra từ URL.
+If the URL contains a query string or an ambiguous resource name, specify `dest` as an explicit file path rather than relying on a filename inferred from the URL.
 
-### 1.3. Tải nhiều URL
+### 1.3. Downloading Multiple URLs
 
-Có thể truyền nhiều URL thông qua resource collection lồng trong task get:
+You can pass multiple URLs via a resource collection nested inside the get task:
 
 ~~~xml
 <get dest="build/downloads">
@@ -73,15 +73,15 @@ Có thể truyền nhiều URL thông qua resource collection lồng trong task 
 </get>
 ~~~
 
-Ant tải các tài nguyên vào thư mục đích. Theo mặc định, tên tệp được lấy từ phần cuối đường dẫn URL. Khi cần đổi tên hoặc tổ chức lại đường dẫn đầu ra, có thể dùng mapper lồng trong get.
+Ant downloads the resources into the destination directory. By default, filenames are taken from the last path segment of each URL. When you need to rename files or reorganize output paths, you can use a nested mapper inside get.
 
-Với một danh sách thư viện có phiên bản cố định, cách khai báo từng URL rõ ràng giúp người đọc biết chính xác build phụ thuộc vào những artifact nào. Với danh sách lớn hoặc thay đổi thường xuyên, có thể quản lý URL trong một tệp cấu hình và tạo resource collection phù hợp.
+For a fixed-version list of libraries, declaring each URL explicitly makes it clear to readers exactly which artifacts the build depends on. For large or frequently changing lists, URLs can be managed in a configuration file and used to construct an appropriate resource collection.
 
-## 2. Các tùy chọn thường dùng của get
+## 2. Common Options of get
 
-### 2.1. Hiển thị tiến trình tải
+### 2.1. Showing Download Progress
 
-Thuộc tính `verbose` bật thông tin tiến trình:
+The `verbose` attribute enables progress output:
 
 ~~~xml
 <get src="${tool.url}"
@@ -89,13 +89,13 @@ Thuộc tính `verbose` bật thông tin tiến trình:
      verbose="true"/>
 ~~~
 
-Khi bật verbose, Ant hiển thị dấu chấm theo lượng dữ liệu tải được. Điều này hữu ích khi tải tệp lớn và muốn biết task vẫn đang hoạt động.
+When verbose is enabled, Ant displays dots as data is downloaded. This is helpful when downloading large files and you want to see that the task is still making progress.
 
-Thuộc tính `quiet` giới hạn log chủ yếu ở lỗi. Khi chẩn đoán build, nên giữ log đủ rõ để nhận biết URL nào thất bại và task đang tải tệp nào.
+The `quiet` attribute limits logging primarily to errors. When diagnosing builds, keep logs clear enough to see which URL failed and which file the task was downloading.
 
-### 2.2. Xử lý lỗi tải
+### 2.2. Handling Download Errors
 
-Mặc định, lỗi tải là lỗi build. Thuộc tính `ignoreerrors` có thể thay đổi hành vi đó:
+By default, a download failure fails the build. The `ignoreerrors` attribute can change that behavior:
 
 ~~~xml
 <get src="${tool.url}"
@@ -103,13 +103,13 @@ Mặc định, lỗi tải là lỗi build. Thuộc tính `ignoreerrors` có th�
      ignoreerrors="false"/>
 ~~~
 
-Với thư viện bắt buộc để biên dịch hoặc đóng gói, hãy để lỗi tải làm build thất bại. Nếu bật `ignoreerrors="true"`, Ant ghi nhận lỗi nhưng tiếp tục chạy; target sau đó có thể gặp lỗi khó hiểu vì tệp phụ thuộc không tồn tại hoặc không đầy đủ.
+For libraries required to compile or package, let download errors fail the build. If `ignoreerrors="true"` is enabled, Ant logs the error and continues running; subsequent targets may then fail with confusing errors because a dependency file is missing or incomplete.
 
-Chỉ bỏ qua lỗi khi tài nguyên thực sự tùy chọn và các target sau đã có cách xử lý trường hợp không có tệp đó.
+Only ignore errors when the resource is genuinely optional and downstream targets already handle the absence of that file.
 
-### 2.3. Số lần thử lại và thời gian tải tối đa
+### 2.3. Retry Count and Maximum Download Time
 
-Task get hỗ trợ thuộc tính `retries` và `maxtime`:
+The get task supports `retries` and `maxtime` attributes:
 
 ~~~xml
 <get src="${tool.url}"
@@ -118,16 +118,16 @@ Task get hỗ trợ thuộc tính `retries` và `maxtime`:
      maxtime="300"/>
 ~~~
 
-- `retries` quy định số lần thử mở URL. Giá trị mặc định là 3.
-- Giá trị `retries="1"` có nghĩa là chỉ thử một lần, không thử lại.
-- Giá trị `retries="0"` có nghĩa là không thực hiện lần thử tải nào.
-- `maxtime` giới hạn thời gian cho một lần tải, tính bằng giây. Giá trị 0 mặc định nghĩa là không giới hạn.
+- `retries` specifies the number of attempts to open the URL. The default value is 3.
+- A value of `retries="1"` means try only once, with no retries.
+- A value of `retries="0"` means perform no download attempts at all.
+- `maxtime` limits the time for a download in seconds. The default value of 0 means no limit.
 
-Thử lại giúp xử lý gián đoạn mạng tạm thời. Giới hạn thời gian giúp build không chờ vô hạn khi máy chủ hoặc kết nối bị treo. Chọn thời gian phù hợp với kích thước tệp và tốc độ mạng dự kiến.
+Retries help handle transient network interruptions. Time limits prevent builds from hanging indefinitely when a server or connection stalls. Choose a duration suitable for the expected file size and network speed.
 
-### 2.4. Chỉ tải khi bản trên máy chủ mới hơn
+### 2.4. Downloading Only When the Server Copy Is Newer
 
-Thuộc tính `usetimestamp="true"` cho phép Ant so sánh timestamp của bản cục bộ với timestamp từ máy chủ HTTP:
+The `usetimestamp="true"` attribute tells Ant to compare the local file's timestamp with the timestamp from the HTTP server:
 
 ~~~xml
 <get src="${tool.url}"
@@ -135,15 +135,15 @@ Thuộc tính `usetimestamp="true"` cho phép Ant so sánh timestamp của bản
      usetimestamp="true"/>
 ~~~
 
-Nếu tệp cục bộ chưa tồn tại, Ant tải tài nguyên. Nếu tệp đã tồn tại và bản từ máy chủ không mới hơn theo timestamp HTTP, việc tải có thể được bỏ qua. Khi tải, timestamp của tệp cục bộ được đặt theo timestamp từ máy chủ.
+If the local file does not exist yet, Ant downloads the resource. If the file exists and the server's version is not newer according to the HTTP timestamp, the download can be skipped. When downloaded, the local file's timestamp is set to match the server's timestamp.
 
-Tùy chọn này chỉ hoạt động với tải xuống qua HTTP. Nó phụ thuộc vào metadata timestamp do máy chủ cung cấp, không xác minh nội dung bằng checksum.
+This option works only for HTTP downloads. It relies on timestamp metadata provided by the server and does not verify content via checksum.
 
-Không dùng timestamp như bằng chứng rằng tệp cục bộ đúng phiên bản. Một máy chủ có thể không cung cấp timestamp đáng tin cậy, hoặc nội dung thay đổi mà timestamp không phản ánh như mong đợi. Nếu tính toàn vẹn quan trọng, vẫn cần xác minh checksum sau khi tải.
+Do not use timestamps as proof that the local file is the right version. A server may not provide reliable timestamps, or contents may change without the timestamp reflecting it as expected. Where integrity matters, still verify the checksum after downloading.
 
-### 2.5. Bỏ qua nếu tệp đích đã tồn tại
+### 2.5. Skipping If the Destination File Already Exists
 
-Thuộc tính `skipexisting="true"` yêu cầu Ant bỏ qua tệp đã có trên hệ thống tệp:
+The `skipexisting="true"` attribute instructs Ant to skip files that already exist on the filesystem:
 
 ~~~xml
 <get src="${tool.url}"
@@ -151,24 +151,24 @@ Thuộc tính `skipexisting="true"` yêu cầu Ant bỏ qua tệp đã có trên
      skipexisting="true"/>
 ~~~
 
-Đây là kiểm tra sự tồn tại đơn giản. Ant không xác minh tệp hiện có có đúng nội dung, đúng phiên bản hoặc đúng checksum hay không.
+This is a simple existence check. Ant does not verify whether the existing file has the right content, version, or checksum.
 
-Nếu thư mục tải có thể chứa tệp cũ hoặc bị hỏng, không nên dựa vào skipexisting như một cơ chế xác minh. Có thể tải lại theo timestamp hoặc chính sách ghi đè thích hợp, sau đó luôn chạy checksum.
+If the download directory might contain old or corrupted files, do not rely on skipexisting as a verification mechanism. You can re-download based on timestamp or an appropriate overwrite policy, and then always run checksum verification.
 
-### 2.6. Cache HTTP và gzip
+### 2.6. HTTP Cache and Gzip
 
-Một số tùy chọn khác:
+Additional options:
 
-- `httpusecaches` điều khiển gợi ý sử dụng cache ở tầng `HttpURLConnection`; đây chỉ là gợi ý cho runtime và proxy, không bảo đảm cache luôn bị bật hoặc tắt.
-- `tryGzipEncoding` cho phép Ant yêu cầu nội dung gzip khi máy chủ hỗ trợ và giải nén trong quá trình tải. Tùy chọn này có thể tự động giải nén các nội dung như `.tar.gz`; hãy cân nhắc tên tệp đầu ra và định dạng mong muốn.
+- `httpusecaches` controls the caching hint at the `HttpURLConnection` layer; this is only a hint to the runtime and proxies, not a guarantee that caching is always enabled or disabled.
+- `tryGzipEncoding` allows Ant to request gzip-encoded content when supported by the server and decompress it during download. This option can automatically decompress content such as `.tar.gz`; consider the output filename and expected format carefully.
 
-Không bật các tùy chọn này chỉ để tăng tốc một cách mặc định. Hãy dùng khi hiểu rõ hành vi máy chủ, định dạng tài nguyên và cách task sau sử dụng tệp đã tải.
+Do not enable these options by default merely for speed. Use them when you understand server behavior, resource format, and how downstream tasks consume the downloaded file.
 
-### 2.7. Xác thực và header HTTP
+### 2.7. Authentication and HTTP Headers
 
-Get có thể gửi username/password theo Basic authentication. Cách xác thực này chỉ nên dùng qua HTTPS vì thông tin đăng nhập Basic không được mã hóa ở tầng cơ chế xác thực.
+Get can send a username and password using Basic authentication. This authentication method should only be used over HTTPS because Basic credentials are not encrypted by the authentication scheme itself.
 
-Có thể gửi header tùy chỉnh bằng phần tử `header`:
+Custom headers can be sent using nested `header` elements:
 
 ~~~xml
 <get src="https://repo.example.org/private/tool.zip"
@@ -177,50 +177,50 @@ Có thể gửi header tùy chỉnh bằng phần tử `header`:
 </get>
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc. Không nên ghi token thật vào buildfile được commit vào repository. Hãy lấy bí mật từ hệ thống quản lý secret hoặc cơ chế cấp thông tin xác thực của môi trường build.
+The example only illustrates structure. Never hardcode real tokens into a buildfile committed to a repository. Retrieve secrets from a secret management system or credential injection mechanism provided by the build environment.
 
-Từ Ant 1.10.13, thuộc tính `authenticateOnRedirect` điều khiển việc có gửi lại thông tin xác thực khi theo redirect sang địa chỉ mới hay không; mặc định là false. Chỉ bật khi đích redirect đã được tin cậy và việc chuyển tiếp thông tin xác thực là chủ đích.
+Since Ant 1.10.13, the `authenticateOnRedirect` attribute controls whether credentials are resent when following redirects to a new location; the default is false. Enable it only when the redirect target is trusted and credential forwarding is intentional.
 
-## 3. Checksum là gì?
+## 3. What Is a Checksum?
 
-Checksum là giá trị băm được tính từ nội dung byte của một tệp. Cùng một thuật toán và cùng một nội dung sẽ tạo ra cùng một giá trị checksum; thay đổi nội dung thường làm giá trị băm thay đổi.
+A checksum is a hash value computed from the byte content of a file. The same algorithm and identical content produce the same checksum value; changing the content typically changes the hash value.
 
-Checksum thường được dùng để:
+Checksums are commonly used to:
 
-- Phát hiện tệp tải xuống bị hỏng hoặc bị thay đổi.
-- So sánh tệp cục bộ với giá trị được nhà phát hành công bố.
-- Kiểm tra một thư viện đã lưu trong cache có còn đúng nội dung dự kiến không.
-- Xác nhận tệp được sao chép hoặc chuyển giao không bị thay đổi ngoài ý muốn.
+- Detect corrupted or altered downloaded files.
+- Compare a local file against a value published by the distributor.
+- Check whether a cached library still has the expected content.
+- Confirm a copied or transferred file was not inadvertently modified.
 
-Checksum không tự mô tả tên thư viện, phiên bản, giấy phép hay nhà phát hành. Các thông tin đó cần được ghi riêng trong cấu hình dependency hoặc metadata của dự án.
+A checksum does not itself describe a library's name, version, license, or publisher. That information must be recorded separately in dependency configuration or project metadata.
 
-### 3.1. Thuật toán băm
+### 3.1. Hash Algorithms
 
-Task `checksum` mặc định dùng MD5 nếu không chỉ định thuật toán. Tuy nhiên, MD5 và SHA-1 không còn phù hợp cho các mục đích cần khả năng chống va chạm trong môi trường bảo mật.
+The `checksum` task defaults to MD5 if no algorithm is specified. However, MD5 and SHA-1 are no longer suitable for purposes requiring collision resistance in security-sensitive contexts.
 
-Với tài nguyên mới, nên chọn SHA-256 hoặc SHA-512 nếu cả nhà phát hành và JDK hỗ trợ:
+For new resources, choose SHA-256 or SHA-512 if supported by both the publisher and the JDK:
 
-| Thuật toán | Độ dài digest | Khuyến nghị sử dụng |
+| Algorithm | Digest Length | Usage Recommendation |
 |---|---:|---|
-| MD5 | 128 bit | Tránh dùng cho kiểm tra bảo mật |
-| SHA-1 | 160 bit | Tránh dùng cho kiểm tra bảo mật |
-| SHA-256 | 256 bit | Lựa chọn phổ biến cho kiểm tra tính toàn vẹn |
-| SHA-512 | 512 bit | Có thể dùng khi hệ thống công bố digest tương ứng |
+| MD5 | 128-bit | Avoid for security checks |
+| SHA-1 | 160-bit | Avoid for security checks |
+| SHA-256 | 256-bit | Common choice for integrity verification |
+| SHA-512 | 512-bit | Usable when the system publishes matching digests |
 
-Thuật toán dùng để xác minh phải giống thuật toán đã dùng để tạo checksum chuẩn. Không thể lấy digest SHA-256 rồi so sánh với giá trị MD5.
+The algorithm used for verification must match the algorithm used to create the reference checksum. You cannot take a SHA-256 digest and compare it against an MD5 value.
 
-## 4. Dùng task checksum để tạo mã băm
+## 4. Using the checksum Task to Generate Hashes
 
-### 4.1. Tạo tệp checksum bên cạnh tài nguyên
+### 4.1. Creating a Checksum File Next to the Resource
 
-Cấu hình đơn giản:
+Basic configuration:
 
 ~~~xml
 <checksum file="build/downloads/tool.zip"
           algorithm="SHA-256"/>
 ~~~
 
-Nếu không chỉ định `todir`, task ghi tệp checksum bên cạnh tài nguyên. Với thuật toán SHA-256, phần mở rộng mặc định được tạo dựa trên tên thuật toán. Có thể dùng `fileext` để quy định rõ phần mở rộng mong muốn:
+If `todir` is not specified, the task writes the checksum file next to the resource. For SHA-256, the default extension is generated from the algorithm name. Use `fileext` to specify the exact extension desired:
 
 ~~~xml
 <checksum file="build/downloads/tool.zip"
@@ -228,11 +228,11 @@ Nếu không chỉ định `todir`, task ghi tệp checksum bên cạnh tài ngu
           fileext=".sha256"/>
 ~~~
 
-Ví dụ này tạo tệp checksum cạnh `tool.zip` với tên `tool.zip.sha256`. Nội dung mặc định chỉ chứa giá trị checksum.
+This example creates a checksum file beside `tool.zip` named `tool.zip.sha256`. By default, its content contains only the checksum value.
 
-### 4.2. Lưu checksum vào property
+### 4.2. Storing the Checksum in a Property
 
-Nếu muốn dùng giá trị checksum trong buildfile thay vì ghi ra tệp:
+If you want to use the checksum value inside the buildfile instead of writing it to a file:
 
 ~~~xml
 <checksum file="build/downloads/tool.zip"
@@ -240,17 +240,17 @@ Nếu muốn dùng giá trị checksum trong buildfile thay vì ghi ra tệp:
           property="tool.sha256"/>
 ~~~
 
-Sau task, Ant đặt giá trị digest vào property `tool.sha256`. Có thể in ra log để kiểm tra:
+After the task runs, Ant sets the digest value into the `tool.sha256` property. You can print it to the log for inspection:
 
 ~~~xml
 <echo message="SHA-256: ${tool.sha256}"/>
 ~~~
 
-Cách này chỉ tính checksum của tệp hiện tại. Để xác minh, phải so sánh với giá trị chuẩn đã được cung cấp từ một nguồn đáng tin cậy.
+This only computes the checksum of the current file. To verify it, compare it against a reference value obtained from a trusted source.
 
-### 4.3. Đặt thư mục chứa checksum
+### 4.3. Specifying a Directory for Checksum Files
 
-Thuộc tính `todir` quy định thư mục gốc để ghi tệp checksum:
+The `todir` attribute specifies the root directory where checksum files are written:
 
 ~~~xml
 <checksum file="build/downloads/tool.zip"
@@ -259,22 +259,22 @@ Thuộc tính `todir` quy định thư mục gốc để ghi tệp checksum:
           fileext=".sha256"/>
 ~~~
 
-Ant ghi checksum trong thư mục được chỉ định. Khi xác minh sau đó, phải dùng cùng cách tổ chức đường dẫn để task tìm đúng tệp checksum tương ứng.
+Ant writes the checksum inside the specified directory. When verifying later, use the same path layout so the task finds the corresponding checksum file.
 
-## 5. Xác minh checksum từ tệp sidecar
+## 5. Verifying Checksums from Sidecar Files
 
-### 5.1. Sidecar là gì?
+### 5.1. What Is a Sidecar?
 
-Nhiều kho lưu trữ công bố một tệp checksum riêng bên cạnh artifact. Ví dụ:
+Many repositories publish a separate checksum file alongside each artifact. For example:
 
 ~~~text
 tool-2.4.1.zip
 tool-2.4.1.zip.sha256
 ~~~
 
-Tệp thứ hai là sidecar chứa checksum của tệp đầu tiên. Ant có thể so sánh checksum tính được với nội dung sidecar bằng thuộc tính `verifyproperty`.
+The second file is a sidecar containing the checksum of the first file. Ant can compare the computed checksum against the sidecar's contents using the `verifyproperty` attribute.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <checksum file="build/downloads/tool-2.4.1.zip"
@@ -283,17 +283,17 @@ Ví dụ:
           verifyproperty="tool.checksum.matches"/>
 ~~~
 
-Task sẽ tìm tệp checksum có tên `tool-2.4.1.zip.sha256`, tính lại SHA-256 của artifact rồi đặt property `tool.checksum.matches` thành `true` hoặc `false`.
+The task looks for a checksum file named `tool-2.4.1.zip.sha256`, recomputes the artifact's SHA-256 hash, and sets the `tool.checksum.matches` property to `true` or `false`.
 
-Khi dùng `verifyproperty`, task không ghi checksum mới ra tệp hoặc property. Nó dùng nội dung tệp sidecar để xác minh.
+When using `verifyproperty`, the task does not write a new checksum to a file or property. It uses the sidecar file's contents for verification.
 
-Mặc định, định dạng checksum mong đợi là giá trị digest thuần. Nếu nhà phát hành cung cấp sidecar theo định dạng khác, chẳng hạn có thêm tên tệp trên cùng dòng, hãy cấu hình `format` hoặc `pattern` phù hợp với định dạng đó.
+By default, the expected checksum format is a raw digest value. If the publisher provides a sidecar in a different format, such as including the filename on the same line, configure `format` or `pattern` to match that format.
 
-### 5.2. Dừng build nếu checksum không khớp
+### 5.2. Failing the Build on Checksum Mismatch
 
-Task checksum đặt property kết quả thành chuỗi true hoặc false. Vì property false vẫn là một property đã tồn tại, không nên dùng `<fail unless="tool.checksum.matches">` để kiểm tra kết quả. Thuộc tính if/unless của fail kiểm tra sự tồn tại của property, không tự diễn giải giá trị boolean của nó.
+The checksum task sets the result property to the string true or false. Because a property with value false is still an existing property, do not use `<fail unless="tool.checksum.matches">` to check the result. The if/unless attributes of fail test whether a property is set, not its boolean value.
 
-Có thể dùng condition để tạo cờ lỗi:
+You can use a condition to set an error flag:
 
 ~~~xml
 <checksum file="build/downloads/tool.zip"
@@ -309,25 +309,25 @@ Có thể dùng condition để tạo cờ lỗi:
       message="SHA-256 verification failed for tool.zip"/>
 ~~~
 
-Nếu checksum đúng, property `tool.checksum.failed` không được thiết lập và target tiếp tục. Nếu checksum sai, cờ lỗi được thiết lập và task fail dừng build.
+If the checksum matches, `tool.checksum.failed` is not set and the target continues. If the checksum does not match, the error flag is set and the fail task stops the build.
 
-### 5.3. Sidecar phải khớp chính xác với tên và thuật toán
+### 5.3. Sidecars Must Match Name and Algorithm Exactly
 
-Nếu tải artifact `tool.zip` và sidecar `tool.zip.sha256`, cấu hình checksum phải dùng `fileext=".sha256"`.
+If you download artifact `tool.zip` and sidecar `tool.zip.sha256`, the checksum configuration must use `fileext=".sha256"`.
 
-Nếu sidecar trên máy có tên khác, task sẽ không tìm thấy đúng tệp. Nếu thuật toán khác, giá trị tính toán sẽ không khớp. Hãy kiểm tra:
+If the local sidecar has a different name, the task will not find the right file. If the algorithm differs, the computed value will not match. Check:
 
-- Tên artifact sau khi tải.
-- Tên sidecar do máy chủ công bố.
-- Phần mở rộng được chỉ định trong `fileext`.
-- Thuật toán checksum.
-- Định dạng nội dung sidecar.
+- Artifact filename after download.
+- Sidecar filename published by the server.
+- Extension specified in `fileext`.
+- Checksum algorithm.
+- Sidecar content format.
 
-Không đổi tên sidecar tùy tiện nếu chưa hiểu quy tắc đặt tên của kho lưu trữ.
+Do not arbitrarily rename sidecars without understanding the repository's naming convention.
 
-## 6. Xác minh bằng checksum chuẩn lưu trong property
+## 6. Verifying Against Reference Checksums Stored in Properties
 
-Không phải máy chủ nào cũng cung cấp sidecar theo định dạng mà task checksum có thể đọc trực tiếp. Một cách khác là lưu digest chuẩn trong tệp properties được quản lý cùng build:
+Not all servers provide sidecars in a format that the checksum task can read directly. Another approach is to store reference digests in a properties file managed alongside the build:
 
 **config/checksums.properties**
 
@@ -335,9 +335,9 @@ Không phải máy chủ nào cũng cung cấp sidecar theo định dạng mà t
 tool.sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ~~~
 
-Ví dụ digest trên chỉ là chuỗi minh họa; phải thay bằng giá trị thực do nhà phát hành công bố.
+The digest above is only an illustrative placeholder; replace it with the real value published by the distributor.
 
-Nạp tệp và xác minh:
+Load the file and verify:
 
 ~~~xml
 <property file="config/checksums.properties"/>
@@ -348,23 +348,23 @@ Nạp tệp và xác minh:
           verifyproperty="tool.checksum.matches"/>
 ~~~
 
-Trong chế độ này, thuộc tính `property` của task checksum mang ý nghĩa đặc biệt: khi có `verifyproperty`, giá trị của `property` chính là checksum mong đợi, không phải tên property sẽ nhận checksum mới.
+In this mode, the `property` attribute of the checksum task takes on a special meaning: when `verifyproperty` is present, the value of `property` is the expected checksum itself, not the name of a property to receive a new checksum.
 
-Vì vậy, cần viết `property="${tool.sha256}"` để truyền giá trị digest đã nạp. Không viết `property="tool.sha256"`, vì khi đó Ant sẽ so sánh với chuỗi chữ `tool.sha256`, không phải giá trị của property.
+Therefore, write `property="${tool.sha256}"` to pass the loaded digest value. Do not write `property="tool.sha256"`, because Ant would then compare against the literal string `tool.sha256` rather than the property's value.
 
-Sau đó, kiểm tra kết quả bằng condition và fail như phần trên.
+Afterward, check the result with condition and fail as shown above.
 
-Cách dùng property hữu ích khi:
+Using properties is useful when:
 
-- Digest chuẩn được lưu trong một tệp cấu hình có kiểm soát phiên bản.
-- Dự án cần xác minh nhiều artifact với giá trị chuẩn cố định.
-- Kho lưu trữ không cung cấp sidecar hoặc sidecar có định dạng không thuận tiện.
+- Reference digests are stored in a version-controlled configuration file.
+- The project needs to verify multiple artifacts against pinned reference values.
+- The repository does not provide sidecars or uses an inconvenient sidecar format.
 
-Hãy cập nhật checksum chuẩn cùng lúc với thay đổi phiên bản artifact. Nếu URL trỏ đến phiên bản mới nhưng property vẫn giữ digest của phiên bản cũ, build sẽ thất bại đúng như mong đợi.
+Update reference checksums at the same time as artifact version changes. If the URL points to a new version while the property still holds the old version's digest, the build will fail as expected.
 
-## 7. Quy trình hoàn chỉnh: tải artifact và xác minh SHA-256
+## 7. Complete Workflow: Downloading an Artifact and Verifying SHA-256
 
-Ví dụ sau tải một tệp ZIP cùng sidecar SHA-256, sau đó dừng build nếu checksum không khớp:
+The following example downloads a ZIP file along with its SHA-256 sidecar, then stops the build if the checksum does not match:
 
 ~~~xml
 <project name="download-verified-artifact" default="download" basedir=".">
@@ -408,27 +408,27 @@ Ví dụ sau tải một tệp ZIP cùng sidecar SHA-256, sau đó dừng build 
 </project>
 ~~~
 
-Chạy target:
+Run the target:
 
 ~~~text
 ant download
 ~~~
 
-Luồng thực hiện:
+Execution flow:
 
-1. Tạo thư mục `build/downloads`.
-2. Tải artifact vào đúng tên tệp.
-3. Tải sidecar vào tên `tool-2.4.1.zip.sha256`.
-4. Tính SHA-256 của artifact và so sánh với sidecar.
-5. Nếu sai, fail làm build dừng. Nếu đúng, target kết thúc thành công.
+1. Create the `build/downloads` directory.
+2. Download the artifact to the exact filename.
+3. Download the sidecar to `tool-2.4.1.zip.sha256`.
+4. Compute SHA-256 of the artifact and compare it with the sidecar.
+5. On mismatch, fail stops the build. On match, the target succeeds.
 
-Ví dụ giả định máy chủ cung cấp sidecar chỉ chứa digest thuần và URL checksum dùng quy ước tên `.zip.sha256`. Nếu kho lưu trữ dùng tên hoặc định dạng khác, hãy điều chỉnh URL, `fileext` và `format`/ `pattern` tương ứng.
+This example assumes the server provides a sidecar containing only a raw digest and that the checksum URL uses the `.zip.sha256` naming convention. If the repository uses a different name or format, adjust the URL, `fileext`, and `format`/`pattern` accordingly.
 
-Trong ví dụ này, `usetimestamp` giúp giảm tải lại khi máy chủ HTTP cung cấp timestamp phù hợp. Dù vậy, checksum vẫn được kiểm tra sau khi task get kết thúc. Khi thay đổi phiên bản artifact, hãy cập nhật URL và checksum sidecar cùng nhau.
+In this example, `usetimestamp` helps reduce redundant downloads when the HTTP server provides appropriate timestamps. Even so, the checksum is still verified after the get task completes. When changing the artifact version, update both the URL and checksum sidecar together.
 
-## 8. Tải và xác minh nhiều thư viện
+## 8. Downloading and Verifying Multiple Libraries
 
-Có thể tải nhiều artifact từ một danh sách URL, nhưng cần tổ chức tên tệp và checksum tương ứng rõ ràng. Với một vài thư viện cố định, khai báo từng cặp tải và xác minh thường dễ theo dõi:
+Multiple artifacts can be downloaded from a list of URLs, but corresponding filenames and checksums must be organized clearly. For a few fixed libraries, declaring each download-and-verify pair explicitly is easy to follow:
 
 ~~~xml
 <target name="download-libraries">
@@ -470,44 +470,44 @@ Có thể tải nhiều artifact từ một danh sách URL, nhưng cần tổ ch
 </target>
 ~~~
 
-Khi danh sách dài, có thể tổ chức dependency thành các macro hoặc target riêng để giảm lặp. Nếu dùng macro, hãy tạo các property cục bộ cho kết quả checksum và cờ lỗi để mỗi lần gọi không xung đột với property đã được thiết lập trước đó. Property thông thường của Ant chỉ được thiết lập một lần.
+When the list grows long, dependencies can be organized into macros or separate targets to reduce repetition. If using a macro, create local properties for the checksum result and error flag so each invocation does not conflict with previously set properties. Standard Ant properties are immutable once set.
 
-Không nên dùng một property kết quả chung cho nhiều lần xác minh trong cùng project nếu cần phân biệt kết quả từng artifact. Có thể dùng `<local>` trong macro hoặc đặt tên property riêng cho từng thư viện.
+Do not reuse a single shared result property across multiple verifications in the same project if you need to distinguish each artifact's result. Use `<local>` inside a macro or assign distinct property names per library.
 
-## 9. Phân biệt checksum với chữ ký số và nguồn gốc artifact
+## 9. Distinguishing Checksums from Digital Signatures and Artifact Provenance
 
-Checksum và chữ ký số thường được nhắc cùng nhau nhưng có mục đích khác nhau.
+Checksums and digital signatures are often mentioned together, but they serve different purposes.
 
-- **Checksum** xác nhận nội dung tệp có khớp với một digest mong đợi hay không.
-- **Chữ ký số** giúp xác minh dữ liệu được ký bởi chủ thể sở hữu khóa ký tương ứng và chưa bị thay đổi sau khi ký.
-- **Metadata nguồn gốc** mô tả artifact thuộc dự án nào, phiên bản nào, được phát hành ở đâu và theo quy trình nào.
+- **Checksum** confirms whether file contents match an expected digest.
+- **Digital signature** helps verify that data was signed by the holder of the corresponding signing key and has not been altered since signing.
+- **Provenance metadata** describes which project an artifact belongs to, its version, where it was published, and by what process.
 
-Nếu tải artifact và checksum từ cùng một máy chủ hoặc cùng một kênh không được xác thực, kẻ có thể thay artifact cũng có thể thay sidecar. Khi đó, hai tệp vẫn khớp checksum dù artifact không phải bản phát hành mong muốn.
+If both the artifact and its checksum are downloaded from the same server or the same unauthenticated channel, an attacker capable of replacing the artifact could also replace the sidecar. In that case, the two files would still match each other's checksum even though the artifact is not the intended release.
 
-Đối với thư viện quan trọng, nên lấy checksum từ một kênh phát hành đáng tin cậy hoặc lưu digest đã được kiểm tra vào repository. Nếu nhà phát hành cung cấp chữ ký số, hãy xác minh chữ ký bằng công cụ và khóa công khai phù hợp. Checksum không thay thế việc xác minh chữ ký.
+For critical libraries, obtain checksums from a trusted release channel or store verified digests in the repository. When publishers provide digital signatures, verify the signatures using appropriate tools and public keys. Checksums do not replace signature verification.
 
-### 9.1. Ghi nhận nguồn gốc và phiên bản
+### 9.1. Recording Provenance and Version
 
-Để quản lý thư viện tải thủ công, nên lưu metadata rõ ràng:
+For manually downloaded libraries, store clear metadata:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
-| Tên artifact | core |
-| Phiên bản | 2.4.0 |
-| Nguồn tải | URL kho phát hành chính thức |
-| Tệp lưu cục bộ | lib/core-2.4.0.jar |
-| Thuật toán checksum | SHA-256 |
-| Digest chuẩn | Giá trị SHA-256 đã xác nhận |
-| Nguồn checksum | Trang phát hành hoặc metadata đã ký |
-| Giấy phép | Tham chiếu giấy phép của artifact |
+| Artifact name | core |
+| Version | 2.4.0 |
+| Download source | Official release repository URL |
+| Local storage file | lib/core-2.4.0.jar |
+| Checksum algorithm | SHA-256 |
+| Reference digest | Confirmed SHA-256 value |
+| Checksum source | Release page or signed metadata |
+| License | Reference to artifact's license |
 
-Các thông tin này giúp người bảo trì biết thư viện đến từ đâu, tại sao phiên bản đó được sử dụng và cách xác minh lại khi cần.
+This information helps maintainers trace where a library came from, why that version is used, and how to re-verify it when needed.
 
-Không nên chỉ ghi một URL chung không có phiên bản nếu máy chủ có thể thay đổi nội dung tại cùng địa chỉ. URL cố định theo phiên bản và checksum được lưu cùng metadata giúp build có thể tái lập hơn.
+Avoid recording only a generic unversioned URL if the server can change the contents at that same address. Version-pinned URLs and checksums stored alongside metadata make builds more reproducible.
 
-## 10. Đưa thư viện đã xác minh vào classpath
+## 10. Adding Verified Libraries to the Classpath
 
-Sau khi tải và xác minh thành công, có thể đưa thư viện vào Path:
+After downloading and verifying successfully, libraries can be added to a Path:
 
 ~~~xml
 <path id="downloaded.libraries">
@@ -526,94 +526,93 @@ Sau khi tải và xác minh thành công, có thể đưa thư viện vào Path:
 </target>
 ~~~
 
-Dependency của target bảo đảm bước tải và xác minh hoàn thành trước khi biên dịch. Nếu checksum mismatch, target download-libraries thất bại và target compile phụ thuộc nó không được thực hiện thành công.
+The target dependency ensures the download and verification step completes before compilation. If a checksum mismatches, the download-libraries target fails and the dependent compile target will not succeed.
 
-Với dự án có nhiều dependency, nên đặt chúng trong một thư mục hoặc cấu trúc rõ ràng. Không để các JAR cũ từ lần chạy trước trộn với bộ thư viện mới mà không có quy tắc quản lý.
+For projects with many dependencies, place them in a well-defined directory or structure. Do not let old JARs from previous runs mix with the new library set without clear management rules.
 
-Một lựa chọn khác là tải vào thư mục staging, xác minh xong mới copy hoặc move vào thư mục lib chính thức. Như vậy, thư mục lib chỉ chứa các artifact đã qua xác minh.
+Another option is to download into a staging directory and copy or move files into the official lib directory only after verification passes. That way, the lib directory contains only verified artifacts.
 
-## 11. Các lỗi thường gặp
+## 11. Common Issues
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Get báo không mở được URL | URL sai, máy chủ không truy cập được, proxy hoặc DNS lỗi | Kiểm tra URL, kết nối và cấu hình proxy |
-| Tệp tải xuống không nằm ở vị trí mong muốn | Giá trị dest là thư mục hoặc tên tệp không đúng | Chỉ định đường dẫn tệp đích cụ thể |
-| Build tiếp tục dù tải thất bại | Đang bật ignoreerrors | Tắt ignoreerrors với dependency bắt buộc |
-| Tệp cũ được giữ lại | Dùng skipexisting hoặc timestamp khiến tải bị bỏ qua | Kiểm tra chính sách cập nhật và chạy xác minh checksum |
-| Checksum task không tìm thấy sidecar | Sai fileext hoặc tên sidecar không khớp | Kiểm tra tên tệp thực tế và fileext |
-| Checksum luôn sai | Sai thuật toán, sai phiên bản artifact hoặc sidecar không cùng định dạng | Kiểm tra SHA-256/SHA-512 và nội dung digest |
-| Checksum property là false nhưng build không fail | Dùng fail unless để kiểm tra property tồn tại | Dùng condition equals false rồi fail if |
-| Tệp checksum có cả tên file trên dòng | Định dạng sidecar khác CHECKSUM mặc định | Cấu hình format hoặc pattern tương ứng |
-| Build thành công với artifact không mong muốn | Checksum và artifact cùng lấy từ nguồn không đáng tin | Dùng digest từ kênh độc lập hoặc xác minh chữ ký |
-| Artifact bị tải lại quá thường xuyên | Timestamp HTTP không phù hợp hoặc cache bị tắt | Kiểm tra metadata máy chủ và tùy chọn get |
+| Get reports failure to open URL | Wrong URL, unreachable server, proxy, or DNS error | Check URL, connectivity, and proxy configuration |
+| Downloaded file is not in expected location | `dest` value is a directory or filename is incorrect | Specify an explicit destination file path |
+| Build continues despite download failure | `ignoreerrors` is enabled | Disable `ignoreerrors` for required dependencies |
+| Old file is retained | `skipexisting` or timestamp skipped the download | Check update policy and run checksum verification |
+| Checksum task cannot find sidecar | Wrong `fileext` or mismatched sidecar filename | Check actual filename and `fileext` |
+| Checksum always fails | Wrong algorithm, wrong artifact version, or incompatible sidecar format | Check SHA-256/SHA-512 and digest contents |
+| Checksum property is false but build does not fail | Used `fail unless` which only checks property existence | Use condition equals false then `fail if` |
+| Checksum file includes filename on the line | Sidecar format differs from default CHECKSUM | Configure `format` or `pattern` accordingly |
+| Build succeeds with unwanted artifact | Checksum and artifact fetched from the same untrusted source | Use a digest from an independent channel or verify signatures |
+| Artifact is re-downloaded too frequently | HTTP timestamps mismatch or caching disabled | Check server metadata and `get` options |
 
-### 11.1. Chẩn đoán tải xuống
+### 11.1. Diagnosing Downloads
 
-Khi Get thất bại, kiểm tra:
+When Get fails, check:
 
-- URL có đúng tên artifact và phiên bản không.
-- Máy build có truy cập được host và port không.
-- HTTPS certificate có được Java runtime tin cậy không.
-- Máy chủ có yêu cầu xác thực hoặc header riêng không.
-- Proxy có được cấu hình đúng không.
-- Tệp đích có thể ghi được không.
-- Giới hạn `maxtime` có quá ngắn so với kích thước tài nguyên không.
+- Whether the URL has the right artifact name and version.
+- Whether the build machine can reach the host and port.
+- Whether the HTTPS certificate is trusted by the Java runtime.
+- Whether the server requires authentication or custom headers.
+- Whether the proxy is configured properly.
+- Whether the destination file is writable.
+- Whether the `maxtime` limit is too short for the resource size.
 
-Có thể bật `verbose="true"` để quan sát tiến trình. Khi dùng proxy, Ant có thể sử dụng proxy của hệ điều hành qua tùy chọn dòng lệnh `-autoproxy` trên môi trường Java phù hợp; các môi trường khác có thể cần task `setproxy`.
+You can enable `verbose="true"` to observe progress. When using a proxy, Ant can pick up OS proxy settings via the `-autoproxy` command-line option on supported Java environments; other environments may require the `setproxy` task.
 
-### 11.2. Chẩn đoán checksum
+### 11.2. Diagnosing Checksums
 
-Nếu xác minh không khớp, không nên tự động tải lại vô hạn hoặc bỏ qua lỗi. Hãy kiểm tra:
+If verification fails to match, do not automatically retry infinitely or ignore the error. Check:
 
-1. Artifact tải về có đúng phiên bản dự kiến không.
-2. Sidecar có thuộc đúng artifact và đúng phiên bản không.
-3. Thuật toán được chọn có khớp thuật toán nhà phát hành công bố không.
-4. Sidecar có chứa digest thuần hay kèm tên tệp, dấu cách hoặc định dạng khác không.
-5. Có tệp cũ cùng tên từ lần chạy trước không.
-6. Giá trị checksum chuẩn trong property file có được cập nhật cùng artifact không.
+1. Whether the downloaded artifact is the expected version.
+2. Whether the sidecar belongs to the exact artifact and version.
+3. Whether the chosen algorithm matches the one published by the distributor.
+4. Whether the sidecar contains a raw digest or includes filenames, whitespace, or another format.
+5. Whether an old file with the same name remains from a previous run.
+6. Whether the reference checksum in a properties file was updated along with the artifact.
 
-Nếu checksum sai, hãy coi artifact chưa được xác minh và không đưa nó vào classpath hoặc bước phát hành.
+If a checksum fails, treat the artifact as unverified and do not place it on the classpath or into release steps.
 
-## 12. Thực hành tốt
+## 12. Best Practices
 
-- Dùng URL có phiên bản cố định, tránh URL trỏ đến bản latest thay đổi theo thời gian.
-- Lưu artifact trong thư mục được quản lý riêng như `build/downloads` hoặc `lib`.
-- Đặt `retries` và `maxtime` phù hợp với quy mô tải.
-- Giữ `ignoreerrors="false"` cho dependency bắt buộc.
-- Dùng `usetimestamp` như một tối ưu tải HTTP, không coi nó là xác minh nội dung.
-- Dùng SHA-256 hoặc SHA-512 thay cho MD5/SHA-1 khi cần kiểm tra tính toàn vẹn có ý nghĩa bảo mật.
-- Xác minh checksum sau khi tải và trước khi dùng artifact.
-- Khi sidecar có định dạng riêng, cấu hình format/pattern đúng thay vì giả định mọi tệp checksum đều chỉ có digest.
-- Dừng build khi checksum không khớp.
-- Lưu digest chuẩn hoặc xác minh chữ ký từ một nguồn đáng tin cậy.
-- Không commit thông tin đăng nhập hoặc token truy cập vào buildfile.
-- Ghi rõ tên, phiên bản, URL nguồn, thuật toán và digest của thư viện được quản lý thủ công.
-- Tải vào staging rồi chuyển sang thư mục lib sau khi xác minh nếu cần tránh dùng nhầm tệp chưa hoàn tất.
-- Giữ thư mục dependency sạch, tránh trộn các phiên bản cũ và mới.
-- Chỉ đưa artifact đã xác minh vào classpath.
+- Use version-pinned URLs; avoid URLs pointing to mutable latest versions.
+- Store artifacts in a dedicated managed directory such as `build/downloads` or `lib`.
+- Set `retries` and `maxtime` appropriately for the download size.
+- Keep `ignoreerrors="false"` for mandatory dependencies.
+- Use `usetimestamp` as an HTTP download optimization, not as content verification.
+- Use SHA-256 or SHA-512 instead of MD5/SHA-1 when security-meaningful integrity checks are needed.
+- Verify checksums after downloading and before using artifacts.
+- When sidecars have a specific format, configure format/pattern properly rather than assuming every checksum file contains only a digest.
+- Stop the build whenever a checksum mismatches.
+- Store reference digests or verify signatures from a trusted source.
+- Never commit credentials or access tokens to a buildfile.
+- Clearly document names, versions, source URLs, algorithms, and digests for manually managed libraries.
+- Download into staging and move to the lib directory after verification if you need to avoid accidentally using incomplete files.
+- Keep dependency directories clean and avoid mixing old and new versions.
+- Place only verified artifacts onto the classpath.
 
-## 13. Tự kiểm tra quy trình tải và xác minh
+## 13. Self-Check for Download and Verification Workflows
 
-Trước khi đưa task download vào build chính, hãy tự trả lời:
+Before introducing download tasks into the main build, verify:
 
-1. URL có trỏ đến đúng artifact và phiên bản cố định không?
-2. Tệp đích có tên và thư mục rõ ràng không?
-3. Có tạo thư mục đích trước khi tải không?
-4. Get có dừng build khi lỗi tải không?
-5. Số lần retry và thời gian tối đa có hợp lý không?
-6. Có đang dùng timestamp hoặc skipexisting mà chưa xác minh nội dung không?
-7. Checksum chuẩn đến từ sidecar hoặc nguồn độc lập đáng tin cậy nào?
-8. Thuật toán có phải SHA-256 hoặc mạnh hơn theo yêu cầu không?
-9. Tên sidecar và fileext có khớp chính xác không?
-10. Định dạng sidecar có phù hợp với cấu hình checksum không?
-11. Kết quả false có thực sự làm build thất bại không?
-12. Artifact chỉ được đưa vào classpath sau khi xác minh thành công không?
-13. Có ghi lại nguồn gốc và phiên bản của thư viện để người khác tái lập build không?
+1. Does the URL point to the exact artifact and a fixed version?
+2. Are the destination filename and directory explicit?
+3. Is the destination directory created before downloading?
+4. Does Get fail the build on download errors?
+5. Are the retry count and timeout reasonable?
+6. Are timestamp or skipexisting used without verifying content?
+7. Does the reference checksum come from a sidecar or a trusted independent source?
+8. Is the algorithm SHA-256 or stronger as required?
+9. Do the sidecar filename and `fileext` match exactly?
+10. Does the sidecar format match the checksum task configuration?
+11. Does a `false` result actually cause the build to fail?
+12. Are artifacts added to the classpath only after verification succeeds?
+13. Are library provenance and versions documented so others can reproduce the build?
 
-Khi kết hợp `get` với `checksum`, Ant có thể tự động tải thư viện và kiểm tra nội dung trước khi sử dụng. Quy trình này chỉ có ý nghĩa khi digest chuẩn được lấy từ nguồn đáng tin cậy, lỗi xác minh làm build dừng và metadata phiên bản được quản lý rõ ràng.
+When combining `get` with `checksum`, Ant can automatically download libraries and check their contents before use. This workflow is only meaningful when reference digests come from a trusted source, verification failures halt the build, and version metadata is clearly managed.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Get Task](https://ant.apache.org/manual/Tasks/get.html)
 - [Apache Ant — Checksum Task](https://ant.apache.org/manual/Tasks/checksum.html)
-

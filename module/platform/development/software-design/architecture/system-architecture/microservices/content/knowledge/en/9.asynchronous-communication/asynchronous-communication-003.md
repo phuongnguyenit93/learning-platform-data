@@ -1,32 +1,32 @@
-# Ngữ nghĩa phân phối At-Most-Once và At-Least-Once trong giao tiếp bất đồng bộ
+# At-Most-Once and At-Least-Once Delivery Semantics in Asynchronous Communication
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong kiến trúc microservices, một dịch vụ có thể phát thông điệp đến message broker để dịch vụ khác xử lý sau. Cách giao tiếp này giúp giảm phụ thuộc đồng bộ, làm phẳng đỉnh tải và hỗ trợ những quy trình kéo dài. Tuy nhiên, việc gửi thông điệp qua mạng luôn có các tình huống không chắc chắn: producer gửi xong nhưng không nhận được xác nhận, consumer xử lý xong rồi mất kết nối trước khi xác nhận, broker khởi động lại hoặc consumer nhận một thông điệp nhiều lần.
+In microservices architecture, a service can publish messages to a message broker for another service to process later. This communication style reduces synchronous coupling, smooths traffic spikes, and supports long-running workflows. However, sending messages over a network always involves uncertainty: a producer sends a message but receives no acknowledgment, a consumer finishes processing and loses connection before acknowledging, a broker restarts, or a consumer receives the same message multiple times.
 
-Vì vậy, khi thiết kế giao tiếp bất đồng bộ, cần xác định **ngữ nghĩa phân phối (delivery semantics)**: một thông điệp có thể được cố gắng giao cho consumer bao nhiêu lần trong phạm vi và các điều kiện được hệ thống cam kết.
+Therefore, when designing asynchronous communication, you must define **delivery semantics**: how many times a message may be attempted for delivery to a consumer within the scope and conditions guaranteed by the system.
 
-Hai ngữ nghĩa thường gặp là:
+Two common semantics are:
 
-- **At-most-once — tối đa một lần:** hệ thống không cố giao lại cùng một thông điệp theo cơ chế đã xét sau khi lần giao/tiêu thụ được ghi nhận. Thông điệp có thể không đến hoặc không được xử lý thành công.
-- **At-least-once — ít nhất một lần:** hệ thống có thể giao lại nếu chưa chắc lần trước đã được xử lý/xác nhận. Khi các điều kiện về lưu trữ, retry, thời hạn giữ thông điệp và khả năng phục hồi được đáp ứng, nó hướng tới việc thông điệp cuối cùng được giao ít nhất một lần, nhưng **có thể bị giao trùng**.
+- **At-most-once:** the system does not actively redeliver the same message under the given mechanism once delivery/consumption is recorded. A message may fail to arrive or fail to be processed successfully.
+- **At-least-once:** the system can redeliver if it is uncertain whether the previous attempt was processed/acknowledged. When conditions around storage, retries, retention, and recoverability hold, it aims to eventually deliver each message at least once, though **duplicate deliveries may occur**.
 
-Điều quan trọng hơn thuật ngữ là phân biệt **giao thông điệp**, **xử lý nghiệp vụ** và **tác dụng phụ bên ngoài**. At-least-once không tự bảo đảm một đơn hàng chỉ được tạo một lần hoặc khách chỉ bị trừ tiền một lần.
+More important than terminology is distinguishing **message delivery**, **business processing**, and **external side effects**. At-least-once does not automatically ensure an order is created only once or a customer is charged only once.
 
-### Kết quả cần đạt
+### Expected Outcomes
 
-Sau bài này, người đọc có thể:
+After this lesson, readers can:
 
-1. Giải thích sự khác nhau giữa at-most-once và at-least-once, cùng hệ quả mất hoặc trùng thông điệp.
-2. Xác định ảnh hưởng của thời điểm acknowledgment/commit offset khi consumer gặp sự cố.
-3. Hiểu vai trò của producer retry, độ bền broker, thời hạn lưu thông điệp và consumer idempotency.
-4. Chọn ngữ nghĩa theo rủi ro nghiệp vụ, khả năng xử lý lặp và chi phí vận hành.
-5. Thiết kế luồng consumer có local transaction, deduplication/inbox, retry, dead-letter và đối soát.
-6. Tránh nhầm ngữ nghĩa phân phối của broker với bảo đảm exactly-once của toàn business workflow.
+1. Explain the difference between at-most-once and at-least-once, along with the consequences of lost or duplicate messages.
+2. Identify the impact of acknowledgment / offset commit timing when a consumer fails.
+3. Understand the roles of producer retries, broker durability, message retention, and consumer idempotency.
+4. Select semantics based on business risk, tolerance for reprocessing, and operational cost.
+5. Design consumer flows with local transactions, deduplication/inbox, retries, dead-lettering, and reconciliation.
+6. Avoid confusing broker delivery semantics with an end-to-end exactly-once guarantee for the entire business workflow.
 
-## 2. Mô hình cơ bản: Producer → Broker → Consumer
+## 2. Base Model: Producer → Broker → Consumer
 
-Một sơ đồ tối giản:
+A minimal diagram:
 
 ```mermaid
 sequenceDiagram
@@ -40,51 +40,51 @@ sequenceDiagram
     C-->>B: Ack / commit offset
 ```
 
-Các bước này không phải một transaction nguyên tử duy nhất.
+These steps are not a single atomic transaction.
 
-- **Producer** tạo thông điệp, có thể chờ broker xác nhận đã chấp nhận hoặc ghi bền vững thông điệp.
-- **Broker** giữ và phân phối thông điệp theo các cam kết cấu hình, ví dụ persistence, replication và retention.
-- **Consumer** nhận, xử lý rồi xác nhận đã tiêu thụ, hoặc không xác nhận khi xảy ra lỗi.
-- **Nguồn dữ liệu nghiệp vụ** có thể là database riêng của consumer; broker không tự biết transaction trong database đã commit hay chưa.
-- **Tác dụng phụ ngoài hệ thống**, như gửi email hoặc gọi payment gateway, có thể thành công trước khi consumer gửi acknowledgment.
+- **Producer** creates the message and may wait for the broker to acknowledge acceptance or durable persistence.
+- **Broker** holds and delivers the message according to configured guarantees, such as persistence, replication, and retention.
+- **Consumer** receives, processes, and acknowledges consumption—or withholds acknowledgment on error.
+- **Business data store** may be the consumer's own database; the broker does not automatically know whether the database transaction committed.
+- **External side effects**, such as sending an email or calling a payment gateway, may succeed before the consumer sends its acknowledgment.
 
-Một lỗi mạng có thể xảy ra **giữa bất kỳ hai bước nào**. Chính các “khoảng hở không nguyên tử” quyết định hệ thống có khả năng mất hay giao trùng thông điệp.
+A network failure can occur **between any two steps**. Those "non-atomic gaps" determine whether the system can lose or duplicate messages.
 
-## 3. Hiểu đúng ba tầng bảo đảm khác nhau
+## 3. Properly Understanding Three Distinct Guarantee Layers
 
-Trong tài liệu kiến trúc nên ghi rõ **cam kết đang nói tới tầng nào**:
+Architecture documentation should state clearly **which layer a guarantee applies to**:
 
-| Tầng | Câu hỏi thực sự | Ví dụ |
+| Layer | The Real Question | Example |
 | --- | --- | --- |
-| Producer → Broker | Broker có nhận và lưu được thông điệp không? Producer có retry không? | Publish OrderPlaced, chờ broker ack |
-| Broker → Consumer | Nếu consumer chết trước khi ack, thông điệp có được giao lại không? | Consumer nhận message, xử lý rồi basicAck hoặc commit offset |
-| Consumer → Business effect | Cùng một thông điệp đến hai lần có tạo tác dụng phụ hai lần không? | Hai lần trừ tồn kho, gửi hai email, charge hai lần |
+| Producer → Broker | Did the broker receive and store the message? Does the producer retry? | Publish OrderPlaced, await broker ack |
+| Broker → Consumer | If the consumer dies before acking, is the message redelivered? | Consumer receives message, processes, then calls basicAck or commits offset |
+| Consumer → Business effect | Does receiving the same message twice cause the side effect twice? | Deducting stock twice, sending two emails, charging twice |
 
-Một hệ thống có thể dùng **at-least-once delivery** từ broker nhưng đạt **effectively-once business effect** cho một loại thao tác nhờ idempotency và transaction cục bộ. Ngược lại, broker không giao trùng vẫn không cứu được lỗi producer phát hai sự kiện khác ID cho cùng một yêu cầu nghiệp vụ, hoặc người dùng nhấn “Thanh toán” hai lần.
+A system can use **at-least-once delivery** from the broker yet achieve an **effectively-once business effect** for an operation through idempotency and local transactions. Conversely, even if the broker never duplicates deliveries, it cannot save you from a producer emitting two events with different IDs for the same business request, or a user clicking "Pay" twice.
 
-Do đó, cần tách ba khái niệm:
+Therefore, separate three identities:
 
-- **Message identity:** cùng một bản tin logic được nhận lại, giữ nguyên eventId/messageId.
-- **Business operation identity:** cùng một yêu cầu hoặc tác vụ nghiệp vụ, ví dụ paymentRequestId, reservationId, orderId + operationType.
-- **Delivery attempt identity:** từng lần broker thực tế gửi đến consumer, có thể có attempt number hoặc delivery tag khác nhau.
+- **Message identity:** the same logical message received again, retaining the same eventId/messageId.
+- **Business operation identity:** the same business request or task, e.g., paymentRequestId, reservationId, or orderId + operationType.
+- **Delivery attempt identity:** each physical delivery from broker to consumer, which may have a distinct attempt number or delivery tag.
 
-Hai eventId khác nhau vẫn có thể đại diện cho **cùng một thao tác nghiệp vụ** nếu upstream phát trùng. Deduplication theo eventId và idempotency theo business key giải quyết các nhóm lỗi khác nhau.
+Two distinct eventIds can still represent **the same business operation** if upstream emitted duplicates. Deduplicating by eventId and enforcing idempotency by business key address different classes of failures.
 
-## 4. At-most-once: có thể mất, không chủ động giao lại
+## 4. At-Most-Once: Possible Loss, No Active Redelivery
 
-### 4.1. Định nghĩa có điều kiện
+### 4.1. Conditional Definition
 
-At-most-once có nghĩa rằng trong phạm vi cơ chế giao thông điệp đang xét, **một thông điệp được giao hoặc thử xử lý tối đa một lần**. Nếu xảy ra sự cố sau khi cơ chế đánh dấu thông điệp đã tiêu thụ, không có redelivery để bù lại.
+At-most-once means that within the scope of the delivery mechanism under consideration, **a message is delivered or attempted for processing at most once**. If a failure occurs after the mechanism marks the message consumed, there is no redelivery to compensate.
 
-Cách thực hiện phổ biến:
+Common implementations:
 
-- Consumer xác nhận/commit offset **trước** khi hoàn tất xử lý.
-- Hoặc broker loại bỏ thông điệp ngay khi giao, không có cơ chế acknowledgment/requeue phù hợp.
-- Hoặc producer không retry khi gửi không thành công/không rõ kết quả, với đánh đổi có thể làm mất thông điệp.
+- Consumer acknowledges / commits offset **before** completing processing.
+- Or the broker discards the message upon delivery without appropriate acknowledgment/requeue support.
+- Or the producer does not retry when a send fails or its outcome is unknown, trading potential message loss.
 
-At-most-once không phải lời hứa rằng **mỗi nghiệp vụ sẽ chỉ chạy một lần trong toàn hệ thống**. Nếu producer tạo hai bản tin độc lập từ cùng một thao tác, consumer vẫn có thể thấy hai bản tin. Nó chỉ nói về giới hạn phân phối theo phạm vi, định danh và cơ chế được định nghĩa.
+At-most-once is not a promise that **each business operation will run only once across the whole system**. If a producer emits two separate messages from the same action, the consumer can still see two messages. It only describes delivery bounds under a defined scope, identity, and mechanism.
 
-### 4.2. Timeline: ack trước, xử lý sau
+### 4.2. Timeline: Ack First, Process Later
 
 ```mermaid
 sequenceDiagram
@@ -94,38 +94,38 @@ sequenceDiagram
     B->>C: Deliver M
     C-->>B: Ack M / commit offset
     Note over C: Consumer crashes
-    Note over B,DB: M không được redeliver
-    Note over DB: Business effect chưa xảy ra
+    Note over B,DB: M is not redelivered
+    Note over DB: Business effect has not occurred
 ```
 
-Nếu consumer crash sau ack nhưng trước khi ghi dữ liệu, **thông điệp có thể mất về mặt nghiệp vụ**. Broker đã ghi nhận việc tiêu thụ nên không tự giao lại.
+If the consumer crashes after acking but before writing data, **the message can be lost from a business standpoint**. The broker has already recorded consumption and will not automatically redeliver.
 
-Tương tự, nếu xử lý thất bại do bug, consumer đã ack trước thì không còn cơ hội tự động xử lý lại, trừ khi ứng dụng có hệ thống lưu trữ/replay độc lập.
+Similarly, if processing fails due to a bug, having acked upfront leaves no automatic retry path unless the application maintains an independent store/replay system.
 
-### 4.3. Khi nào at-most-once có thể chấp nhận?
+### 4.3. When Is At-Most-Once Acceptable?
 
-- Metrics, telemetry hoặc log có tần suất cao, cho phép mất vài điểm dữ liệu.
-- Cập nhật UI không thiết yếu và nguồn dữ liệu có thể được refresh lại.
-- Thông báo trạng thái thoáng qua, chẳng hạn vị trí con trỏ hay “đang gõ”, trong môi trường có thể chịu mất.
-- Những sự kiện có thể tái tạo đầy đủ từ nguồn dữ liệu chính và việc mất một bản tin không phá invariant.
+- High-frequency metrics, telemetry, or logs where losing a few data points is acceptable.
+- Non-essential UI updates where the underlying data source can be refreshed.
+- Ephemeral status signals, such as cursor position or "typing," in loss-tolerant environments.
+- Events that can be fully reconstructed from an authoritative data source where losing one message violates no invariant.
 
-**Không nên mặc định dùng at-most-once** cho giao dịch tài chính, đơn hàng, điều chỉnh tồn kho, cấp quyền hoặc tác vụ bắt buộc có audit trail. Ở những trường hợp đó, mất thông điệp có thể tạo ra trạng thái nghiệp vụ sai mà không được phát hiện.
+**Do not default to at-most-once** for financial transactions, orders, inventory adjustments, access provisioning, or tasks requiring an audit trail. In those cases, losing a message can leave business state silently wrong.
 
-### 4.4. Đánh đổi
+### 4.4. Trade-Offs
 
-Ưu điểm thường gặp: đường xử lý đơn giản, ít redelivery/retry, phù hợp dữ liệu có giá trị thấp. Nhưng “không có duplicate do redelivery” phải đánh đổi với **nguy cơ bỏ sót**.
+Typical benefits: simpler processing path, fewer redeliveries/retries, suitable for low-value data. However, "no duplicates from redelivery" comes at the price of **omission risk**.
 
-At-most-once không bảo đảm thấp latency trong mọi trường hợp, cũng không tự bảo đảm độ chính xác. Chi phí thấp hay cao phụ thuộc loại broker, dữ liệu, volume và cách giám sát.
+At-most-once does not guarantee low latency in all cases, nor does it automatically guarantee correctness. Whether cost is low or high depends on broker type, data, volume, and monitoring.
 
-## 5. At-least-once: ưu tiên không bỏ sót, chấp nhận trùng
+## 5. At-Least-Once: Prioritize Avoiding Loss, Accept Duplicates
 
-### 5.1. Định nghĩa có điều kiện
+### 5.1. Conditional Definition
 
-At-least-once cho phép **giao lại** một thông điệp khi hệ thống chưa nhận được xác nhận xử lý đáng tin cậy. Mục tiêu là thông điệp cuối cùng được giao ít nhất một lần, miễn là broker còn giữ được nó, chưa hết retention/TTL hoặc retry policy, consumer/broker có thể khôi phục và không tồn tại lỗi vĩnh viễn không được xử lý.
+At-least-once allows **redelivering** a message when the system has not received reliable confirmation of processing. The goal is for a message to eventually be delivered at least once, provided the broker still holds it, retention/TTL or retry policies have not expired, the consumer/broker can recover, and no unhandled permanent error blocks it.
 
-Từ “at-least-once” **không nên hiểu như bảo đảm tuyệt đối vô hạn**. Một thông điệp bị xóa do retention, DLQ policy, lỗi lưu trữ không thể phục hồi hoặc mất trước khi broker xác nhận nhận bền vững vẫn có thể không đi đến business effect mong muốn.
+The term "at-least-once" **must not be understood as an infinite absolute guarantee**. A message deleted by retention, DLQ policy, unrecoverable storage failure, or lost before the broker confirms durable receipt may still fail to produce the desired business effect.
 
-### 5.2. Timeline: xử lý trước, ack sau
+### 5.2. Timeline: Process First, Ack Later
 
 ```mermaid
 sequenceDiagram
@@ -141,94 +141,94 @@ sequenceDiagram
     C-->>B: Ack after handling M
 ```
 
-**Khoảng hở quan trọng:** database đã commit, nhưng broker không nhìn thấy acknowledgment. Broker phải giả định consumer chưa xử lý và có thể giao lại. Nếu logic nghiệp vụ không idempotent, cùng tác dụng phụ có thể được thực hiện lần thứ hai.
+**Critical gap:** the database committed, yet the broker never saw the acknowledgment. The broker must assume the consumer did not finish and may redeliver. If business logic is not idempotent, the same side effect can execute a second time.
 
-Đây không phải bug của broker. Đó là **hành vi đúng theo ngữ nghĩa at-least-once** trước một tình huống không thể phân biệt “chưa xử lý” với “đã xử lý nhưng ack bị mất”.
+This is not a broker bug. It is **correct at-least-once behavior** in a situation where "not yet processed" is indistinguishable from "processed but ack lost."
 
-### 5.3. Nguyên tắc cốt lõi
+### 5.3. Core Principles
 
-Với at-least-once:
+With at-least-once:
 
-1. **Giữ message identity ổn định** qua retry/redelivery.
-2. **Không ack trước khi durable business processing hoặc ghi nhận xử lý có thể phục hồi hoàn tất.**
-3. **Consumer phải idempotent**, hoặc có cơ chế nhận diện trùng gắn với transaction.
-4. **Retry có kiểm soát** với backoff, giới hạn, phân loại lỗi và khả năng chuyển DLQ.
-5. **Có phương án đối soát** đối với những bước liên quan external side effect.
-6. **Có observability** về retry, consumer lag, age, DLQ, duplicate và lỗi xử lý.
+1. **Keep message identity stable** across retries/redeliveries.
+2. **Do not ack before durable business processing or recoverable processing state is recorded.**
+3. **Consumers must be idempotent**, or use duplicate detection bound to the transaction.
+4. **Controlled retries** with backoff, caps, error classification, and DLQ routing.
+5. **Reconciliation plans** for steps involving external side effects.
+6. **Observability** over retries, consumer lag, age, DLQs, duplicates, and processing errors.
 
-## 6. Bảng so sánh At-Most-Once và At-Least-Once
+## 6. Comparison Table: At-Most-Once vs. At-Least-Once
 
-| Tiêu chí | At-most-once | At-least-once |
+| Criterion | At-Most-Once | At-Least-Once |
 | --- | --- | --- |
-| Mục tiêu chính | Tránh redelivery một bản tin theo phạm vi cấu hình | Tránh bỏ sót bằng cách cho phép redelivery |
-| Thông điệp có thể mất? | Có | Vẫn có nếu vi phạm điều kiện bảo đảm/retention hoặc có lỗi không phục hồi |
-| Thông điệp có thể giao trùng? | Không do cơ chế redelivery trong phạm vi đang xét | Có, và phải xem là bình thường |
-| Ack/commit offset | Thường trước khi xử lý xong | Sau khi xử lý bền vững |
-| Consumer crash sau khi nhận | Có thể làm mất message | Thường dẫn tới redelivery nếu chưa ack |
-| Yêu cầu idempotency | Vẫn hữu ích để chống producer duplicate | Rất quan trọng để tránh effect trùng |
-| Chi phí vận hành | Có thể thấp hơn, ít replay | Cần retry, deduplication, DLQ và theo dõi |
-| Dữ liệu phù hợp | Telemetry không bắt buộc chính xác từng điểm | Nhiều domain events, command và workflow quan trọng |
-| Hệ quả nổi bật | Dữ liệu bị thiếu | Xử lý lặp nếu không có cơ chế bảo vệ |
+| Primary goal | Avoid redelivering a message within configured scope | Avoid dropping messages by allowing redelivery |
+| Can messages be lost? | Yes | Still possible if guarantee/retention conditions fail or unrecoverable errors occur |
+| Can messages be duplicated? | Not via redelivery within the examined scope | Yes, and must be treated as normal |
+| Ack / offset commit | Typically before processing completes | After durable processing |
+| Consumer crash after receipt | Can lose the message | Typically leads to redelivery if unacked |
+| Idempotency requirement | Still useful against producer duplicates | Essential to prevent duplicate effects |
+| Operational cost | Can be lower, less replay | Needs retries, deduplication, DLQs, and monitoring |
+| Suitable data | Telemetry not requiring every single point | Many domain events, commands, and critical workflows |
+| Notable consequence | Missing data | Repeated execution if unprotected |
 
-**Lựa chọn không có nghĩa chọn giữa “an toàn” và “không an toàn” theo một nhãn duy nhất.** Cần đánh giá mất dữ liệu hay xử lý trùng gây hậu quả gì, có thể đối soát hay không và ngân sách vận hành.
+**Choosing is not picking between "safe" and "unsafe" via a single label.** You must evaluate the impact of data loss vs. duplicate processing, reconcilability, and operational budget.
 
-## 7. Bốn thời điểm crash cần nhớ
+## 7. Four Crash Points to Remember
 
-Xét một consumer nhận message M, cập nhật database và gửi ack.
+Consider a consumer receiving message M, updating a database, and sending ack.
 
-| Sự cố | Nếu ack trước xử lý | Nếu ack sau commit |
+| Failure Point | If Acked Before Processing | If Acked After Commit |
 | --- | --- | --- |
-| Crash trước khi nhận M | Tùy broker còn giữ M | Tùy broker còn giữ M |
-| Crash sau khi nhận nhưng trước khi DB commit | M có thể mất nếu ack đã được ghi nhận | M có thể giao lại |
-| DB commit rồi crash trước ack | Nếu ack đã ghi nhận: không redeliver | M có thể giao lại: **phải idempotent** |
-| Ack thành công rồi crash | Không redeliver | Không redeliver; business effect cần đã bền vững |
+| Crash before receiving M | Depends on broker retention of M | Depends on broker retention of M |
+| Crash after receiving, before DB commit | M can be lost if ack was already recorded | M can be redelivered |
+| DB commits then crashes before ack | If ack recorded: no redelivery | M can be redelivered: **must be idempotent** |
+| Ack succeeds then crashes | No redelivery | No redelivery; business effect must be durable |
 
-Với commit offset Kafka, cần nhớ offset ghi nhận **tiến độ tiêu thụ của group**, không phải transaction trong database bên ngoài. Với AMQP/RabbitMQ, manual ack xác nhận việc xử lý delivery theo channel, nhưng không tự commit transaction ở database của ứng dụng.
+For Kafka offset commits, remember offsets record **group consumption progress**, not an external database transaction. For AMQP/RabbitMQ, manual ack confirms delivery processing on a channel, without committing the application's database transaction.
 
-Một câu hỏi kiểm tra thiết kế hữu ích:
+A useful design-review question:
 
-> “Nếu database đã thay đổi rồi mà consumer chết trước khi broker biết điều đó, lần chạy tiếp theo có làm điều nguy hiểm không?”
+> "If the database has already changed and the consumer dies before the broker knows, will the next run do something dangerous?"
 
-Nếu câu trả lời là “có thể trừ tiền hoặc tồn kho lần nữa”, hệ thống chưa an toàn để xử lý at-least-once ở quy trình đó.
+If the answer is "it could charge money or deduct inventory again," the system is not yet safe for at-least-once processing in that flow.
 
-## 8. Producer cũng có thể tạo trùng hoặc mất thông điệp
+## 8. Producers Can Also Duplicate or Lose Messages
 
-Phân phối không chỉ là chuyện consumer. Producer và broker có các điểm bất định riêng.
+Delivery is not just a consumer concern. Producers and brokers have their own points of uncertainty.
 
-### 8.1. Không retry khi publish không rõ kết quả
+### 8.1. Not Retrying When Publish Outcome Is Unknown
 
-Producer gửi message tới broker; mạng timeout trước khi producer nhận ack. Hai tình huống đều có thể xảy ra:
+A producer sends a message to the broker; the network times out before the producer receives an ack. Both situations are possible:
 
-- Broker **chưa nhận hoặc chưa ghi** message.
-- Broker **đã nhận và ghi**, nhưng ack trả về bị mất.
+- The broker **never received or persisted** the message.
+- The broker **received and persisted** it, but the return ack was lost.
 
-Nếu producer quyết định không retry, có thể bỏ sót message. Nếu retry ngay, có thể tạo message trùng, tùy broker/producer có hỗ trợ idempotent publishing và phạm vi bảo đảm hay không.
+If the producer chooses not to retry, messages can be lost. If it retries immediately, duplicates can be created, depending on whether the broker/producer supports idempotent publishing and its guarantee scope.
 
-### 8.2. Retry publish và giữ business/event identity
+### 8.2. Retrying Publishes While Preserving Business/Event Identity
 
-Khi dùng retry, không tạo eventId mới cho mỗi lần gửi của **cùng một sự kiện logic**, trừ khi semantics thực sự xem đó là sự kiện mới. Việc giữ eventId, aggregateId, version và một business key phù hợp giúp consumer nhận diện bản tin trùng.
+When retrying, do not generate a new eventId on each send attempt of **the same logical event**, unless semantics truly treat it as a new event. Preserving eventId, aggregateId, version, and an appropriate business key enables consumers to detect duplicates.
 
-Một hệ thống publish có thể kết hợp:
+A publishing system can combine:
 
-- Broker producer acknowledgment đủ mạnh cho yêu cầu độ bền.
-- Replication/persistence thích hợp.
-- Producer idempotence nếu công nghệ hỗ trợ.
-- Transactional outbox để tránh “DB commit nhưng message chưa publish”.
-- Retry với backoff và quan sát lỗi vĩnh viễn.
+- Strong enough broker producer acknowledgments for durability requirements.
+- Appropriate replication/persistence.
+- Producer idempotence where supported by technology.
+- Transactional outbox to avoid "DB committed but message never published."
+- Retries with backoff and monitoring for permanent errors.
 
-Mỗi cơ chế xử lý một khoảng hở khác nhau; một cơ chế không tự thay thế những cơ chế còn lại.
+Each mechanism closes a different gap; one mechanism does not automatically replace the others.
 
-### 8.3. Transactional outbox
+### 8.3. Transactional Outbox
 
-Tình huống thường gặp:
+Common scenario:
 
-1. Order service ghi đơn hàng vào DB.
-2. Order service publish OrderPlaced.
-3. App crash giữa hai bước.
+1. Order service writes the order to the DB.
+2. Order service publishes OrderPlaced.
+3. App crashes between the two steps.
 
-Nếu DB commit thành công nhưng publish chưa xảy ra, downstream không biết về đơn mới. Nếu publish trước rồi DB rollback, downstream lại thấy một đơn không tồn tại.
+If the DB commit succeeds but publish never happens, downstream never learns about the new order. If publish happens first and the DB rolls back, downstream sees an order that does not exist.
 
-Outbox giải quyết khoảng hở **trong cùng database transaction**:
+Outbox closes the gap **within the same database transaction**:
 
 ```mermaid
 sequenceDiagram
@@ -246,53 +246,53 @@ sequenceDiagram
     R->>DB: Mark/persist delivery progress
 ```
 
-Relay có thể crash sau khi broker nhận nhưng trước khi đánh dấu bản ghi outbox đã phát; nó có thể publish lại **cùng một event**. Vì vậy outbox kết hợp tự nhiên với **at-least-once publishing** và consumer idempotency.
+The relay may crash after the broker accepts the event but before marking the outbox record sent; it can publish **the same event** again. Thus, outbox pairs naturally with **at-least-once publishing** and consumer idempotency.
 
-Không diễn giải outbox như bảo đảm exactly-once end-to-end. Nó bảo đảm thay đổi nghiệp vụ và ý định phát thông điệp được lưu cùng nhau khi cùng local transaction, còn quá trình relay vẫn có thể thực hiện nhiều lần.
+Do not interpret outbox as an end-to-end exactly-once guarantee. It guarantees business changes and publishing intent are saved together in the same local transaction, while the relay process can still execute multiple times.
 
-## 9. Consumer idempotency: cùng message, kết quả nghiệp vụ không đổi
+## 9. Consumer Idempotency: Same Message, Unchanged Business Outcome
 
-### 9.1. Định nghĩa
+### 9.1. Definition
 
-Một thao tác được gọi là **idempotent** nếu việc áp dụng lại theo cùng định danh và điều kiện không làm thay đổi hiệu ứng nghiệp vụ sau lần thành công đầu tiên.
+An operation is **idempotent** if reapplying it with the same identity and conditions produces no additional business effect beyond the first successful execution.
 
-Ví dụ:
+Examples:
 
-- “Đặt trạng thái đơn O-123 thành CONFIRMED nếu đang PENDING” có thể được thiết kế idempotent.
-- “Giảm tồn kho đi 2 đơn vị” **không** idempotent nếu thực hiện lại không có bảo vệ.
-- “Ghi nhận reservation R-100 một lần” có thể idempotent khi có unique constraint và transaction phù hợp.
-- “Gửi email” là một external side effect; không trở thành idempotent chỉ vì listener có kiểm tra một flag đơn giản.
+- "Set order O-123 status to CONFIRMED if currently PENDING" can be designed idempotently.
+- "Decrement inventory by 2 units" is **not** idempotent if re-executed without protection.
+- "Record reservation R-100 once" can be idempotent with proper unique constraints and transactions.
+- "Send email" is an external side effect; it does not become idempotent merely because a listener checks a simple flag.
 
-Cần phân biệt:
+Distinguish:
 
-- **Idempotency by state:** kiểm tra state machine, version hoặc điều kiện cập nhật.
-- **Idempotency by key:** lưu messageId hoặc businessOperationId đã xử lý.
-- **Idempotency by external provider:** truyền idempotency key tới cổng thanh toán hay API ngoài nếu họ hỗ trợ.
+- **Idempotency by state:** checking state machine, version, or conditional update.
+- **Idempotency by key:** persisting processed messageId or businessOperationId.
+- **Idempotency by external provider:** passing an idempotency key to a payment gateway or external API if supported.
 
-### 9.2. Định danh phải ổn định và đúng phạm vi
+### 9.2. Identifiers Must Be Stable and Properly Scoped
 
-EventId có thể dùng để chống xử lý trùng cùng event. Nhưng nếu hai event khác ID đều chứa command “reserve 2 units for reservation R-100”, chỉ dedup eventId vẫn có thể tạo hai reservation. Khi đó cần unique constraint theo **reservationId**, tức định danh thao tác nghiệp vụ.
+An eventId can prevent reprocessing the same event. However, if two events with different IDs both carry the command "reserve 2 units for reservation R-100," deduplicating solely by eventId can still create two reservations. In that case, you need a unique constraint on **reservationId**, the business operation identity.
 
-Một khóa idempotency tốt cần:
+A good idempotency key must:
 
-1. Phân biệt hai thao tác thực sự khác nhau.
-2. Giữ nguyên qua retry/redelivery của cùng thao tác.
-3. Có phạm vi rõ: tenant, consumer, aggregate hoặc business operation.
-4. Có chính sách TTL/retention phù hợp thời gian có thể nhận trùng.
-5. Không để payload thay đổi dưới cùng một khóa mà vẫn bị coi là yêu cầu giống hệt, nếu điều đó có thể gây lỗi.
+1. Distinguish two genuinely different operations.
+2. Stay unchanged across retries/redeliveries of the same operation.
+3. Have a clear scope: tenant, consumer, aggregate, or business operation.
+4. Have a TTL/retention policy matching the window during which duplicates can arrive.
+5. Prevent payload changes under the same key from silently being treated as identical requests when that could cause errors.
 
-Ví dụ dùng (tenantId, reservationId) làm khóa duy nhất cho yêu cầu giữ hàng; nếu nhận lại với quantity khác, trả lỗi xung đột hoặc cần quy tắc reconciliation cụ thể, không âm thầm bỏ qua.
+For instance, use `(tenantId, reservationId)` as the unique key for a reservation request; if received again with a different quantity, return a conflict error or apply explicit reconciliation rules rather than silently ignoring it.
 
-### 9.3. Transactional inbox / processed_messages
+### 9.3. Transactional Inbox / `processed_messages`
 
-Cách phổ biến để xử lý at-least-once trên database quan hệ:
+A common pattern for handling at-least-once on relational databases:
 
-- Có bảng ghi nhận thông điệp đã xử lý, với khóa duy nhất theo consumer và messageId.
-- Trong **cùng local transaction** với cập nhật nghiệp vụ, ghi dấu message đã xử lý.
-- Nếu một bản tin trùng đến, unique constraint xác định đã xử lý và không lặp business effect.
-- Chỉ ack broker **sau khi transaction commit thành công**.
+- Maintain a table recording processed messages with a unique key on consumer and messageId.
+- Within the **same local transaction** as business updates, record the processed marker.
+- If a duplicate arrives, the unique constraint detects prior processing and avoids repeating the business effect.
+- Only ack the broker **after the transaction commits successfully**.
 
-Lược đồ minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE processed_message (
@@ -310,11 +310,11 @@ CREATE TABLE reservation (
 );
 ```
 
-Ở đây unique constraint trên processed_message giải quyết **trùng delivery**; unique constraint trên reservation giải quyết **trùng business command**. Đó là hai tầng bảo vệ bổ sung nhau.
+Here, the unique constraint on `processed_message` handles **duplicate deliveries**; the unique constraint on `reservation` handles **duplicate business commands**. These are two complementary layers of protection.
 
-## 10. Luồng xử lý at-least-once an toàn với database
+## 10. Safe At-Least-Once Processing Flow with a Database
 
-### 10.1. Pseudocode độc lập framework
+### 10.1. Framework-Agnostic Pseudocode
 
 ```text
 function onMessage(message):
@@ -336,19 +336,19 @@ function onMessage(message):
     ack message
 ```
 
-Pseudocode này minh họa ý tưởng, chưa thể hiện toàn bộ nhánh lỗi. Trong nhiều database, **unique constraint violation khiến transaction hiện tại bị đánh dấu failed**; không được tiếp tục thực hiện SQL như thể giao dịch vẫn bình thường. Có thể dùng cách insert-if-not-exists/ON CONFLICT DO NOTHING (theo database), rollback rồi đọc lại, hoặc chiến lược xử lý exception ở transaction riêng phù hợp.
+This pseudocode illustrates the idea without covering every error branch. In many databases, **a unique constraint violation marks the current transaction as failed**; you cannot keep executing SQL as if the transaction were healthy. Use insert-if-not-exists / `ON CONFLICT DO NOTHING` (per database), rollback and re-read, or an appropriate separate-transaction exception strategy.
 
-Những yêu cầu kỹ thuật quan trọng:
+Key technical requirements:
 
-- Không xử lý business change rồi mới đánh dấu dedup **ở transaction khác**.
-- Không chỉ kiểm tra tồn tại bằng SELECT rồi INSERT mà không có unique constraint; hai consumer đồng thời có thể cùng thấy “chưa xử lý”.
-- Không ack broker trước local commit.
-- Với external side effect, lưu **ý định gọi ngoài** bằng outbox/command record rồi thực thi riêng; không thể rollback nhà cung cấp ngoài bằng rollback database.
-- Khi ghi nhận duplicate, chỉ ack nếu chứng cứ durable cho thấy **đã xử lý thành công** hoặc workflow đang được tiếp tục an toàn; không nhầm “đang xử lý” với “đã xong”.
+- Do not apply business changes and mark deduplication **in a separate transaction**.
+- Do not rely solely on `SELECT` followed by `INSERT` without a unique constraint; two concurrent consumers can both see "unprocessed."
+- Do not ack the broker before local commit.
+- For external side effects, save the **intent to call externally** in an outbox/command record and execute separately; you cannot roll back an external provider by rolling back your database.
+- When detecting a duplicate, only ack if durable evidence shows it **already succeeded** or the workflow is safely continuing; do not confuse "in progress" with "done."
 
-### 10.2. Ví dụ Java/Spring Boot: service xử lý transactional
+### 10.2. Java/Spring Boot Example: Transactional Handler Service
 
-Đoạn ví dụ sau dùng ý tưởng SQL insert-if-absent cho bảng processed_message (adapter hiện thực bằng cơ chế hỗ trợ ở database). Consumer vẫn nhận message thông qua listener.
+The following example uses the SQL insert-if-absent concept for `processed_message` (with an adapter implemented using database-supported primitives). The consumer receives messages via a listener.
 
 ```java
 public record StockReservedEvent(
@@ -359,8 +359,8 @@ public record StockReservedEvent(
 ) {}
 
 public interface ProcessedMessageStore {
-    // Trả true khi đã insert duy nhất trong transaction hiện tại.
-    // Trả false khi (consumer, eventId) đã tồn tại.
+    // Returns true when uniquely inserted in the current transaction.
+    // Returns false when (consumer, eventId) already exists.
     boolean tryInsert(String consumer, String eventId);
 }
 
@@ -390,7 +390,7 @@ public class StockReservationHandler {
             CONSUMER, event.eventId());
 
         if (!firstDelivery) {
-            return; // Đã commit thành công từ lần xử lý trước.
+            return; // Already committed from a previous processing attempt.
         }
 
         if (!reservations.existsByReservationId(
@@ -404,11 +404,11 @@ public class StockReservationHandler {
 }
 ```
 
-**Điều kiện để ví dụ có ý nghĩa:** processed và reservations phải dùng **cùng transaction manager và nguồn lưu trữ hỗ trợ atomic commit**; bảng reservation có unique constraint trên reservationId; lỗi xung đột request/payload phải được xác định chính sách xử lý. Một SELECT existsByReservationId không thay thế unique constraint hoặc kiểm soát concurrency.
+**Conditions for this example to be valid:** `processed` and `reservations` must share the **same transaction manager and a storage engine supporting atomic commits**; the `reservation` table must have a unique constraint on `reservationId`; and request/payload conflict policies must be defined. A `SELECT existsByReservationId` does not replace a unique constraint or concurrency control.
 
-Nếu nghiệp vụ không chỉ “create once” mà còn có nhiều trạng thái, nên dùng state machine và optimistic locking để bảo vệ các transition hợp lệ, không đơn giản “nếu tồn tại thì bỏ qua” trong mọi trường hợp.
+If the business domain is not merely "create once" but involves multiple states, use a state machine and optimistic locking to guard valid transitions rather than a simplistic "if exists, ignore" everywhere.
 
-### 10.3. Adapter nhận message và acknowledgment
+### 10.3. Message Receiving and Acknowledgment Adapter
 
 ```text
 onBrokerDelivery(envelope, ackHandle):
@@ -416,29 +416,29 @@ onBrokerDelivery(envelope, ackHandle):
 
     try:
         transactionalHandler.handle(event)
-        ackHandle.ack()          // chỉ sau khi handle commit
+        ackHandle.ack()          // only after handle commits
     catch TransientFailure:
         retryOrNackWithBackoff()
     catch PermanentBusinessOrSchemaFailure:
         sendToDLQWithEvidenceThenAckOrNackAccordingToPolicy()
 ```
 
-Cần biết semantics cụ thể của broker và framework:
+Know the exact semantics of your broker and framework:
 
-- Một số listener container chỉ ack khi method return thành công; một số dùng manual ack.
-- Message batch có thể chia sẻ offset/range; commit tiến độ sai thứ tự có thể làm mất những message chưa xử lý.
-- Nếu consumer có nhiều luồng và xử lý song song, phải quản lý thứ tự, partition ownership và ack position cẩn thận.
-- Không coi “đã gọi ack()” là broker chắc chắn đã ghi nhận; mất kết nối có thể làm message được redeliver.
+- Some listener containers auto-ack when the method returns normally; others use manual ack.
+- Batched messages can share offsets/ranges; committing progress out of order can lose unprocessed messages.
+- If a consumer processes with multiple threads concurrently, manage ordering, partition ownership, and ack positions carefully.
+- Do not assume "called `ack()`" means the broker definitely recorded it; connection drops can still cause redelivery.
 
-**Ack sau commit không tự loại bỏ duplicate**. Nó chuyển ưu tiên từ “có thể mất” sang “có thể trùng”, do đó phải kết hợp idempotency.
+**Acking after commit does not eliminate duplicates.** It shifts priority from "can lose" to "can duplicate," so it must be paired with idempotency.
 
-## 11. Kafka: commit offset ảnh hưởng như thế nào?
+## 11. Kafka: How Does Offset Commit Affect Semantics?
 
-Apache Kafka thường theo dõi tiến độ consumer group bằng offset theo topic-partition. Với một consumer đọc nhiều record từ partition, việc commit offset N có nghĩa group xem những record trước N là đã được tiêu thụ theo ngữ nghĩa của ứng dụng.
+Apache Kafka typically tracks consumer group progress by offset per topic-partition. For a consumer reading multiple records from a partition, committing offset N means the group considers records prior to N consumed according to application semantics.
 
-### 11.1. At-most-once trên Kafka
+### 11.1. At-Most-Once on Kafka
 
-Một cách điển hình là **commit offset trước khi xử lý record**:
+A typical approach is **committing offsets before processing records**:
 
 ```text
 poll records
@@ -446,13 +446,13 @@ commit offsets covering those records
 process records
 ```
 
-Nếu crash sau commit trước xử lý, record không tự được đọc lại bởi group từ offset đã commit. Điều này tạo at-most-once theo phạm vi group/partition/offset được xét. Mất thông điệp về mặt nghiệp vụ là đánh đổi có chủ ý.
+If a crash occurs after commit and before processing, records are not automatically re-read by the group from the committed offset. This yields at-most-once within the examined group/partition/offset scope. Potential business message loss is a deliberate trade-off.
 
-Tự động commit offset theo chu kỳ **không bảo đảm at-most-once hoặc at-least-once đúng như ý muốn nếu code không kiểm soát thời điểm xử lý và commit**. Cần xem cấu hình, vị trí poll, xử lý batch và commit thực tế.
+Periodic auto-commit of offsets **does not guarantee either at-most-once or at-least-once as intended if code does not control poll, batch processing, and commit timing**. Check actual settings, polling positions, batch handling, and commit execution.
 
-### 11.2. At-least-once trên Kafka
+### 11.2. At-Least-Once on Kafka
 
-Một cách điển hình:
+A typical approach:
 
 ```text
 poll records
@@ -461,39 +461,39 @@ for each record in ordered processing scope:
 commit offset after successful processing
 ```
 
-Nếu consumer crash trước khi commit offset, các record đã xử lý nhưng chưa ghi nhận tiến độ có thể được đưa tới consumer khác trong cùng group sau rebalance, hoặc tới chính consumer đó sau khởi động lại.
+If the consumer crashes before committing the offset, records already processed whose progress was not recorded can be delivered to another consumer in the same group after a rebalance, or to the same consumer after restart.
 
-Điểm cần lưu ý:
+Points to watch:
 
-- Offset **N+1** thường được commit sau khi đã xử lý thành công record có offset N trong partition; tránh off-by-one.
-- Với batch, không commit vượt qua record chưa xử lý hoặc record thất bại mà không có chính sách bù.
-- Khi rebalance, consumer có thể mất quyền sở hữu partition; cần xử lý pending work/ack theo cơ chế framework.
-- Với xử lý song song, offset không thể tùy tiện commit chỉ vì một record phía sau đã xong trong khi record phía trước còn lỗi.
-- Kafka retention, compaction, broker durability và cấu hình producer ảnh hưởng khả năng khôi phục, nằm ngoài riêng logic commit offset.
+- Offset **N+1** is typically committed after successfully processing record at offset N in a partition; avoid off-by-one errors.
+- With batches, do not commit past an unprocessed or failed record without a compensating policy.
+- During a rebalance, a consumer can lose partition ownership; handle pending work/acks per framework mechanics.
+- With parallel processing, offsets cannot simply be committed just because a later record finished while an earlier record is still failing.
+- Kafka retention, compaction, broker durability, and producer settings affect recoverability beyond offset-commit logic alone.
 
-### 11.3. Kafka producer idempotence và transactions không đồng nghĩa mọi thứ exactly-once
+### 11.3. Kafka Producer Idempotence and Transactions Do Not Make Everything Exactly-Once
 
-Kafka có cơ chế idempotent producer và transaction hỗ trợ bảo đảm mạnh cho một số pipeline **đọc từ Kafka → xử lý → ghi lại Kafka**, kết hợp với việc commit consumer offsets trong transaction Kafka theo cấu hình phù hợp.
+Kafka provides idempotent producers and transactions supporting strong guarantees for certain **read from Kafka → process → write back to Kafka** pipelines, combined with committing consumer offsets inside the Kafka transaction under proper configuration.
 
-Tuy nhiên:
+However:
 
-- Kafka transaction **không tự bao phủ PostgreSQL, email gateway hay API thanh toán bên ngoài**.
-- Consumer dùng isolation/read_committed có thể tránh đọc record từ transaction Kafka đã abort trong luồng tương ứng.
-- Khi consumer cập nhật database ngoài Kafka, vẫn phải giải quyết transaction boundary, duplicate delivery và idempotency.
-- “Exactly once” phải luôn nêu rõ **đối tượng và phạm vi**: record trong topic, state store, database hay một business side effect.
+- A Kafka transaction **does not automatically cover PostgreSQL, an email gateway, or an external payment API**.
+- Consumers using `isolation.level=read_committed` can avoid reading records from aborted Kafka transactions in corresponding flows.
+- When consumers update external databases outside Kafka, you still must solve transaction boundaries, duplicate delivery, and idempotency.
+- "Exactly once" must always state **what object and scope**: records in a topic, state store, database, or a business side effect.
 
-Vì vậy, tránh dùng một câu chung “bật exactly-once ở broker là xong vấn đề trùng giao dịch”.
+Therefore, avoid blanket claims like "enabling exactly-once on the broker solves duplicate transactions."
 
-## 12. RabbitMQ/AMQP: manual ack và redelivery
+## 12. RabbitMQ/AMQP: Manual Ack and Redelivery
 
-Trong mô hình queue của RabbitMQ, producer publish message, broker giao cho consumer và consumer xác nhận bằng acknowledgment. Trường hợp cơ bản:
+In RabbitMQ's queue model, producers publish messages, the broker delivers to consumers, and consumers confirm with acknowledgments. Basic cases:
 
-- **Auto-ack:** broker xem delivery đã được chấp nhận mà không đợi business processing hoàn tất. Consumer crash sau khi nhận có thể mất xử lý; phù hợp hơn với trường hợp chấp nhận mất.
-- **Manual ack:** consumer chỉ basicAck sau khi công việc thành công. Nếu channel/connection đóng khi còn unacked delivery, message thường được requeue/redeliver theo ngữ nghĩa và cấu hình queue.
-- **basicNack/basicReject:** có thể từ chối và chọn requeue hay không; cần chính sách rõ để tránh vòng lặp nạp lại vô hạn.
-- **Prefetch:** giới hạn số delivery chưa ack mỗi consumer/channel, ảnh hưởng backpressure và fairness.
+- **Auto-ack:** the broker considers the delivery accepted without waiting for business processing to finish. A consumer crash after receipt can lose work; better suited for loss-tolerant cases.
+- **Manual ack:** the consumer only calls `basicAck` after work succeeds. If the channel/connection closes while unacked deliveries remain, messages are typically requeued/redelivered according to queue semantics and configuration.
+- **basicNack/basicReject:** can reject and choose whether to requeue; requires clear policies to avoid infinite requeue loops.
+- **Prefetch:** caps unacked deliveries per consumer/channel, influencing backpressure and fairness.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 delivery = receiveFromQueue()
@@ -506,70 +506,70 @@ catch PoisonMessage:
     routeToDeadLetterForInvestigation()
 ```
 
-Cách dùng requeue, dead-letter exchange, quorum queue, publisher confirms và persistence phụ thuộc cấu hình RabbitMQ thực tế. Không giả định rằng manual ack tự bảo đảm message tồn tại sau mọi loại sự cố broker; độ bền queue/message và replication là phần riêng của thiết kế.
+How requeue, dead-letter exchanges, quorum queues, publisher confirms, and persistence behave depends on actual RabbitMQ configuration. Never assume manual ack alone guarantees messages survive every broker failure; queue/message durability and replication are separate parts of the design.
 
-Nếu một consumer nhận cùng message hai lần, **deliveryTag có thể thay đổi giữa các lần giao**. Không dùng deliveryTag làm khóa dedup nghiệp vụ; hãy dùng eventId hoặc businessOperationId trong payload/headers.
+If a consumer receives the same message twice, **`deliveryTag` can change across deliveries**. Do not use `deliveryTag` as a business deduplication key; use `eventId` or `businessOperationId` in payload/headers.
 
-## 13. Retry, backoff và dead-letter không được thiếu
+## 13. Retries, Backoff, and Dead-Lettering Are Mandatory
 
-### 13.1. Phân loại lỗi
+### 13.1. Error Classification
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error Type | Example | Handling Direction |
 | --- | --- | --- |
-| Transient infrastructure | DB connection reset, broker tạm mất, HTTP 503 | Retry có backoff và giới hạn, giữ idempotency |
-| Permanent invalid payload | Schema không hợp lệ, thiếu trường bắt buộc | Không retry nóng vô hạn; lưu thông tin vào DLQ/nhóm xử lý |
-| Business rejection | Không đủ hàng, transition trạng thái không hợp lệ | Ghi nhận kết quả nghiệp vụ, không tự xem là lỗi tạm |
-| Unknown outcome | Timeout sau khi gọi gateway; không biết đã charge chưa | Reconcile bằng khóa cũ trước khi hành động lại |
-| Programming bug | NullPointerException do dữ liệu hợp lệ ngoài dự kiến | Cách ly message, cảnh báo, sửa code rồi replay có kiểm soát |
+| Transient infrastructure | DB connection reset, temporary broker loss, HTTP 503 | Retry with backoff and limits, preserving idempotency |
+| Permanent invalid payload | Invalid schema, missing required field | Do not hot-retry infinitely; save info to DLQ/triage |
+| Business rejection | Insufficient stock, invalid state transition | Record business outcome; do not treat as transient failure |
+| Unknown outcome | Timeout after calling gateway; unknown whether charged | Reconcile using the old key before acting again |
+| Programming bug | NullPointerException on valid unexpected input | Quarantine message, alert, fix code then replay safely |
 
-**Retry vô hạn** trên cùng message lỗi vĩnh viễn sẽ gây hot loop, nghẽn partition/queue, hao CPU và che khuất message khỏe mạnh.
+**Infinite retries** on permanently failing messages cause hot loops, stall partitions/queues, burn CPU, and starve healthy messages.
 
-### 13.2. Retry policy nên chỉ định cụ thể
+### 13.2. Retry Policies Should Specify Concrete Terms
 
-- Số lần thử tối đa hoặc giới hạn theo thời gian.
-- Khoảng chờ tăng dần và jitter để tránh thundering herd.
-- Phân biệt lỗi tạm thời với lỗi vĩnh viễn.
-- Tác động đến thứ tự message và key/partition.
-- Khi hết retry: DLQ, retry topic, quarantine, alert hoặc trạng thái nghiệp vụ cần xử lý.
-- Cách replay mà không tạo trùng business effect.
-- Timeout và deadline của cả quy trình, không để mỗi tầng retry độc lập vô giới hạn.
+- Maximum attempts or time limit.
+- Increasing wait intervals and jitter to prevent thundering herds.
+- Distinction between transient and permanent errors.
+- Impact on message ordering and keys/partitions.
+- Action upon exhaustion: DLQ, retry topic, quarantine, alert, or required business state.
+- How to replay without creating duplicate business effects.
+- End-to-end timeouts and deadlines so each layer does not retry independently without bound.
 
-### 13.3. Dead-letter queue không phải “đã xử lý xong”
+### 13.3. Dead-Letter Queue Does Not Mean "Processed"
 
-Đưa message sang DLQ chỉ chuyển vấn đề sang một chỗ quản lý được; business effect dự kiến vẫn có thể chưa xảy ra. Cần:
+Moving a message to a DLQ merely moves the problem to a manageable place; the intended business effect still may not have happened. You need:
 
-1. Lưu eventId, payload đã xử lý an toàn, lỗi và thời điểm.
-2. Gắn correlationId/causationId để truy vết.
-3. Giới hạn dữ liệu nhạy cảm và phân quyền truy cập.
-4. Có quy trình sửa lỗi, replay và quyết định khi nào bỏ qua hợp lệ.
-5. Theo dõi độ tuổi lớn nhất trong DLQ, số message chưa giải quyết và SLA.
-6. Sau replay, bảo đảm idempotent consumer tiếp tục tránh xử lý lặp.
+1. Store `eventId`, safely redacted/handled payload, error, and timestamp.
+2. Attach `correlationId`/`causationId` for tracing.
+3. Restrict sensitive data and enforce access permissions.
+4. Procedures for fixing bugs, replaying, and deciding when skipping is valid.
+5. Monitor oldest DLQ age, unresolved message count, and SLAs.
+6. Upon replay, ensure idempotent consumers continue preventing duplicate processing.
 
-Không đánh dấu “exactly once” chỉ vì message đã được ack sau khi đưa DLQ: đó là **kết thúc delivery attempt**, không nhất thiết là hoàn tất nghiệp vụ.
+Do not mark "exactly once" merely because a message was acked after moving to a DLQ: that is the **end of a delivery attempt**, not necessarily business completion.
 
-## 14. At-least-once và xử lý side effect bên ngoài
+## 14. At-Least-Once and Handling External Side Effects
 
-Tính nguyên tử cục bộ có giới hạn.
+Local atomicity has boundaries.
 
-Ví dụ consumer nhận PaymentRequested:
+For example, a consumer receives `PaymentRequested`:
 
-1. Gọi payment gateway.
-2. Gateway đã authorize thành công.
-3. Consumer crash trước khi lưu kết quả vào DB và ack.
-4. Broker giao lại message.
+1. Calls payment gateway.
+2. Gateway authorizes successfully.
+3. Consumer crashes before saving result to DB and acking.
+4. Broker redelivers the message.
 
-Nếu listener gọi gateway lần nữa bằng **khóa mới**, khách có thể bị authorization/charge lặp. Kể cả có inbox đánh dấu message xử lý trong DB, nếu đánh dấu trước rồi crash sau khi external call hoặc ngược lại, không thể có một transaction ACID chung tự nhiên bao trùm gateway và DB của bạn.
+If the listener calls the gateway again with a **new key**, the customer can be authorized/charged twice. Even with an inbox marking the message processed in the DB, whether you mark before or after the external call, no single native ACID transaction covers both the gateway and your DB.
 
-### 14.1. Thiết kế an toàn hơn
+### 14.1. Safer Design
 
-- Tạo **payment attempt ID / idempotency key** ổn định cho một business operation.
-- Ghi trạng thái attempt và khóa vào DB trước khi gọi gateway theo quy trình có thể phục hồi.
-- Gửi cùng idempotency key qua retry nếu gateway hỗ trợ.
-- Khi timeout không rõ kết quả, **query/reconcile theo khóa cũ**, không phát request mới bằng khóa khác.
-- Ghi trạng thái PaymentAuthorized/Declined trong local transaction rồi outbox event cho downstream.
-- Có chính sách xử lý ngoại lệ khi nhà cung cấp không hỗ trợ idempotency hoặc API tra cứu trạng thái.
+- Generate a stable **payment attempt ID / idempotency key** for one business operation.
+- Persist the attempt state and key to the DB before calling the gateway in a recoverable workflow.
+- Send the same idempotency key on retries if the gateway supports it.
+- When a timeout leaves the outcome unknown, **query/reconcile using the old key** rather than issuing a new request with a different key.
+- Persist `PaymentAuthorized`/`Declined` in a local transaction and outbox the event downstream.
+- Have exception policies when a provider supports neither idempotency nor status lookup APIs.
 
-### 14.2. Sơ đồ trạng thái minh họa
+### 14.2. Illustrative State Diagram
 
 ```mermaid
 stateDiagram-v2
@@ -587,109 +587,109 @@ stateDiagram-v2
     EventPending --> EventPublished
 ```
 
-Điểm then chốt: **Unknown không tương đương Failed**. Nếu không biết gateway đã xử lý hay chưa, tự động “thử lại như một yêu cầu mới” có thể gây tác dụng phụ lặp.
+Key point: **Unknown does not equal Failed**. If you do not know whether the gateway processed the request, automatically "retrying as a new request" can cause duplicate side effects.
 
-### 14.3. “Exactly-once business effect” cần định nghĩa cụ thể
+### 14.3. "Exactly-Once Business Effect" Must Be Concretely Defined
 
-Với một thao tác ghi thuần database, unique business key và local transaction có thể giúp đạt hiệu ứng một lần dù message đến nhiều lần. Với API ngoài, hiệu ứng một lần phụ thuộc cả vào **idempotency contract của provider** hoặc một cơ chế đối soát.
+For a pure database write, a unique business key and local transaction can achieve a once-only effect even if messages arrive multiple times. For external APIs, a once-only effect also depends on the **provider's idempotency contract** or a reconciliation mechanism.
 
-Nên viết yêu cầu như sau: “Mỗi reservationId chỉ được tạo một reservation hợp lệ; message StockReserveRequested có thể giao lại; consumer dùng unique constraint và transaction.” Cách viết này kiểm chứng được hơn câu “dịch vụ xử lý exactly once”.
+Write requirements like: "Each `reservationId` creates at most one valid reservation; `StockReserveRequested` may be redelivered; the consumer uses a unique constraint and transaction." That phrasing is verifiable, unlike claiming "the service processes exactly once."
 
-## 15. Ordering, concurrency và duplicate liên quan thế nào?
+## 15. How Ordering, Concurrency, and Duplicates Interact
 
-At-least-once/at-most-once là một trục độc lập với **thứ tự xử lý**.
+At-least-once/at-most-once is an axis independent of **processing order**.
 
-Giả sử có hai events của một đơn:
+Suppose an order has two events:
 
-- OrderConfirmed(version=5).
-- OrderCancelled(version=6).
+- `OrderConfirmed(version=5)`.
+- `OrderCancelled(version=6)`.
 
-Nếu consumer nhận version 6 trước version 5, bản tin cũ không được đưa trạng thái đơn quay về Confirmed. Cần state machine và version check, hoặc thiết kế partition key/serialization hợp lý.
+If a consumer receives version 6 before version 5, the older message must not revert the order back to Confirmed. You need a state machine and version check, or appropriate partition-key/serialization design.
 
-**Duplicate + out-of-order** có thể xảy ra đồng thời; dedup theo messageId chỉ xử lý duplicate, không tự xử lý thứ tự.
+**Duplicates + out-of-order arrivals** can happen simultaneously; deduplicating by `messageId` handles duplicates, not ordering.
 
-Các kỹ thuật liên quan:
+Related techniques:
 
-- Partition/group messages theo aggregateId khi cần giữ thứ tự trong phạm vi partition.
-- Dùng version/sequence number và optimistic concurrency.
-- Bảo vệ transition theo state machine.
-- Buffer hoặc loại bỏ stale messages theo chính sách.
-- Với consumer song song, tránh commit/ack vượt các message trước chưa thành công.
-- Không giả định broker toàn hệ thống có thứ tự tổng quát; nhiều broker chỉ có ordering trong một phạm vi nhất định.
+- Partition/group messages by `aggregateId` when ordering within a partition is needed.
+- Use version/sequence numbers and optimistic concurrency.
+- Guard transitions via a state machine.
+- Buffer or discard stale messages according to policy.
+- In parallel consumers, avoid committing/acking past earlier messages that have not yet succeeded.
+- Do not assume a system-wide total broker order; many brokers only provide ordering within a bounded scope.
 
-Cần phân biệt **sự kiện không còn hợp lệ** với **bản tin hỏng**. Một event cũ có thể được bỏ qua an toàn nếu consumer chứng minh trạng thái đã tiến xa hơn, trong khi message có payload lỗi cần quan sát riêng.
+Distinguish **stale/superseded events** from **corrupt messages**. An older event can be safely ignored if the consumer proves state has moved past it, whereas a malformed payload requires separate monitoring.
 
-## 16. Chọn delivery semantics theo nghiệp vụ
+## 16. Choosing Delivery Semantics by Business Case
 
-### 16.1. Tình huống A: telemetry không thiết yếu
+### 16.1. Scenario A: Non-Essential Telemetry
 
-Một service ghi CPU gauge mỗi vài giây. Mất một điểm đo không làm hỏng nghiệp vụ, có thể lấy điểm mới ngay sau đó.
+A service emits CPU gauges every few seconds. Losing one data point does not break business logic, and a fresh sample arrives shortly.
 
-Có thể dùng at-most-once hoặc pipeline cho phép drop theo sampling/backpressure. Mục tiêu chính là hiệu năng và giới hạn tài nguyên, không phải tái phát mọi điểm đo.
+You can use at-most-once or a pipeline allowing sampling/backpressure drops. The main goal is performance and resource bounds, not replaying every point.
 
-Dù vậy, nếu dữ liệu được dùng cho billing hoặc compliance, giả định “mất một điểm không sao” không còn đúng.
+However, if the data feeds billing or compliance, the assumption "losing one point is fine" no longer holds.
 
-### 16.2. Tình huống B: gửi email thông báo
+### 16.2. Scenario B: Sending Notification Emails
 
-OrderConfirmed event kích hoạt email:
+An `OrderConfirmed` event triggers an email:
 
-- Nếu gửi trùng, người dùng khó chịu; nếu mất, có thể mất thông báo quan trọng.
-- At-least-once giúp có retry khi provider tạm lỗi.
-- Cần unique notification intent theo event/business key, trạng thái gửi và chính sách idempotency của nhà cung cấp nếu có.
-- Không có idempotency provider thì vẫn có khoảng hở “email đã gửi nhưng DB chưa ghi”; có thể cần chấp nhận xác suất gửi trùng, dùng reconciliation hoặc giới hạn retry phù hợp.
+- Duplicates annoy users; loss may miss critical notices.
+- At-least-once provides retries during transient provider outages.
+- Requires unique notification intent per event/business key, delivery status tracking, and provider idempotency if available.
+- Without provider idempotency, a gap "email sent but DB not updated" remains; you may accept slight duplicate probability, reconcile, or cap retries appropriately.
 
-Đừng tuyên bố “gửi đúng một email” chỉ vì message broker dùng manual ack.
+Do not claim "sends exactly one email" just because the message broker uses manual ack.
 
-### 16.3. Tình huống C: trừ tồn kho
+### 16.3. Scenario C: Deducting Inventory
 
-Inventory consumer nhận ReserveStockRequested(reservationId, sku, quantity).
+Inventory consumer receives `ReserveStockRequested(reservationId, sku, quantity)`.
 
-At-least-once là lựa chọn hợp lý nếu yêu cầu giữ hàng không được bỏ mất. Dùng unique reservationId và local transaction để bảo đảm không trừ tồn hai lần; invariant available >= quantity phải được bảo vệ dưới concurrency bằng atomic conditional update, lock hoặc version.
+At-least-once is appropriate when reservations must not be dropped. Use unique `reservationId` and local transactions so stock is never deducted twice; the invariant `available >= quantity` must be protected under concurrency with atomic conditional updates, locks, or versions.
 
-Nếu không thể giữ hàng, trả business rejection, không retry mãi như lỗi hạ tầng.
+If stock cannot be reserved, return a business rejection rather than retrying endlessly like an infrastructure failure.
 
-### 16.4. Tình huống D: thanh toán và sổ cái
+### 16.4. Scenario D: Payments and Ledger
 
-Payment service nên nhận event/command đáng tin cậy, nhưng điều bắt buộc hơn là **business-operation idempotency**, ledger invariants, audit và reconciliation. Chọn at-least-once cho vận chuyển thường chỉ là một phần; DB/payment gateway phải chống xử lý trùng ở nơi phát sinh tác dụng phụ.
+Payment services should receive events/commands reliably, but even more mandatory are **business-operation idempotency**, ledger invariants, auditing, and reconciliation. Choosing at-least-once transport is only part of the solution; the DB and payment gateway must prevent duplicate execution where side effects occur.
 
-### 16.5. Ma trận quyết định
+### 16.5. Decision Matrix
 
-| Nghiệp vụ | Mất thông điệp | Xử lý trùng | Hướng ưu tiên |
+| Business Case | Message Loss | Duplicate Processing | Preferred Direction |
 | --- | --- | --- | --- |
-| Telemetry sampling | Có thể chấp nhận | Có thể gây tăng đếm nếu không xử lý | Có thể cân nhắc at-most-once |
-| Cache invalidation | Có thể chấp nhận tùy TTL/rebuild | Thường ít nguy hại | At-least-once hoặc cơ chế tự phục hồi |
-| Notification | Có thể gây bỏ sót liên lạc | Có thể gây gửi trùng | At-least-once + dedup intent + chính sách provider |
-| Inventory reservation | Nguy hiểm | Nguy hiểm | At-least-once + business key + atomic DB |
-| Payment authorization | Nguy hiểm | Rất nguy hiểm | Durable workflow + idempotency + reconciliation |
-| Analytics aggregation | Gây sai số | Gây đếm trùng | At-least-once + dedup/version nếu đòi độ chính xác |
+| Telemetry sampling | Acceptable | Can inflate counts if unhandled | Can consider at-most-once |
+| Cache invalidation | Acceptable depending on TTL/rebuild | Usually low harm | At-least-once or self-healing mechanisms |
+| Notification | Can miss customer contact | Can send duplicate messages | At-least-once + dedup intent + provider policy |
+| Inventory reservation | Dangerous | Dangerous | At-least-once + business key + atomic DB |
+| Payment authorization | Dangerous | Very dangerous | Durable workflow + idempotency + reconciliation |
+| Analytics aggregation | Causes undercounting | Causes double counting | At-least-once + dedup/versioning if accuracy required |
 
-Bảng chỉ là **hướng phân tích**, không thay quyết định theo SLA, pháp lý, thời gian lưu trữ, khả năng replay, chi phí sai số và các giao thức cụ thể.
+This table is an **analytical guide**, not a substitute for decisions based on SLAs, regulations, retention, replay needs, error costs, and specific protocols.
 
-## 17. Quan sát và đo lường delivery semantics
+## 17. Observing and Measuring Delivery Semantics
 
-Để biết hệ thống vận hành theo thiết kế, nên theo dõi:
+To verify the system behaves as designed, monitor:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| publish_success / publish_error | Tỷ lệ broker chấp nhận message và lỗi producer |
-| producer_retry_count | Tần suất gửi lại, dấu hiệu mạng/broker bất ổn |
-| delivery_attempt_count | Số lần thử giao tới consumer |
-| consumer_processing_success/error | Tỷ lệ xử lý thành công/thất bại |
-| duplicate_detected_count | Số message/business key bị dedup; không nên luôn bằng 0 |
-| consumer_lag / oldest_message_age | Mức backlog và nguy cơ chậm quá SLA |
-| ack/commit failures | Tình trạng không chắc chắn về tiến độ tiêu thụ |
-| DLQ depth / oldest_DLQ_age | Công việc đã cách ly chưa được giải quyết |
-| retry amplification | Tổng attempts / business operations duy nhất |
-| business_invariant_violation | Số trường hợp xử lý trùng gây sai nghiệp vụ |
-| reconciliation_backlog | Tác vụ cần đối soát trạng thái chưa rõ |
+| `publish_success` / `publish_error` | Rate of broker acceptance vs. producer errors |
+| `producer_retry_count` | Resend frequency, signal of network/broker instability |
+| `delivery_attempt_count` | Number of delivery attempts to consumers |
+| `consumer_processing_success/error` | Processing success vs. failure rates |
+| `duplicate_detected_count` | Count of deduplicated messages/business keys; should not always be 0 |
+| `consumer_lag` / `oldest_message_age` | Backlog level and risk of breaching SLAs |
+| `ack/commit failures` | Uncertainty around consumption progress |
+| `DLQ depth` / `oldest_DLQ_age` | Quarantined work still unresolved |
+| `retry amplification` | Total attempts / unique business operations |
+| `business_invariant_violation` | Incidents where duplicate processing caused business corruption |
+| `reconciliation_backlog` | Tasks needing reconciliation for unknown states |
 
-Một event được xử lý trùng rồi được **bỏ qua an toàn** là dấu hiệu cơ chế idempotency hoạt động, không nhất thiết là lỗi phải làm mọi giá về 0. Mục tiêu là **không có business effect sai**, trong khi vẫn nhìn thấy những sự cố làm tăng redelivery.
+A duplicate event that gets **safely ignored** shows idempotency is working, not necessarily an error that must be forced to zero at all costs. The goal is **zero wrong business effects**, while still spotting incidents driving up redeliveries.
 
-### Correlation và logging
+### Correlation and Logging
 
-Thông điệp nên mang metadata như eventId, eventType, aggregateId, occurredAt, correlationId, causationId, schemaVersion và businessOperationId nếu phù hợp. Tránh lộ token, PII hay payload thanh toán trong log/metric labels.
+Messages should carry metadata such as `eventId`, `eventType`, `aggregateId`, `occurredAt`, `correlationId`, `causationId`, `schemaVersion`, and `businessOperationId` where appropriate. Avoid exposing tokens, PII, or payment payloads in logs/metric labels.
 
-Log nên phân biệt:
+Logs should distinguish:
 
 - First delivery, processing committed.
 - Duplicate delivery, already processed.
@@ -697,190 +697,190 @@ Log nên phân biệt:
 - Permanent failure, quarantined/DLQ.
 - Unknown external outcome, awaiting reconciliation.
 
-Nhờ vậy, người vận hành biết đang có **duplicate vô hại**, **message thất bại** hay **nghiệp vụ chưa hoàn tất**.
+This lets operators distinguish **harmless duplicates**, **failed messages**, and **incomplete business operations**.
 
-## 18. Kiểm thử tình huống crash và redelivery
+## 18. Testing Crash and Redelivery Scenarios
 
-Chỉ test luồng thành công là chưa đủ. Cần kiểm thử có chủ đích ở những điểm không nguyên tử.
+Testing only the happy path is insufficient. Deliberately test non-atomic boundaries.
 
-### 18.1. Các kịch bản thiết yếu
+### 18.1. Essential Scenarios
 
-1. **Crash trước khi lưu dữ liệu:** message được redeliver trong at-least-once, nghiệp vụ cuối cùng vẫn hoàn tất.
-2. **Crash sau DB commit trước ack:** message nhận lại nhưng không nhân đôi reservation/ledger entry.
-3. **Hai consumer nhận cùng business operation:** unique constraint và concurrency control vẫn giữ invariant.
-4. **Producer publish timeout sau broker commit:** retry có thể diễn ra; consumer không tạo hiệu ứng trùng.
-5. **Schema invalid/poison message:** không tạo vòng retry vô hạn; message được cách ly và có thông báo.
-6. **DB lỗi tạm thời:** consumer không ack như thành công; retry sau khôi phục.
-7. **Gateway trả Unknown:** quy trình không tạo attempt mới vô điều kiện; đối soát theo khóa cũ.
-8. **Out-of-order events:** version/state guard ngăn trạng thái đi lùi.
-9. **Consumer rebalance/restart:** xử lý an toàn khi partition/queue ownership đổi.
-10. **DLQ replay:** bản tin được chạy lại mà không gây side effect lặp.
+1. **Crash before persisting data:** message is redelivered under at-least-once and the business operation eventually succeeds.
+2. **Crash after DB commit before ack:** message is received again without duplicating reservations/ledger entries.
+3. **Two consumers receive the same business operation:** unique constraints and concurrency control preserve invariants.
+4. **Producer publish timeout after broker commit:** retry may occur; consumer produces no duplicate effects.
+5. **Invalid schema / poison message:** does not enter infinite retry loops; message is quarantined with alert.
+6. **Transient DB error:** consumer does not ack as succeeded; retries after recovery.
+7. **Gateway returns Unknown:** flow does not blindly create a new attempt; reconciles using the old key.
+8. **Out-of-order events:** version/state guards prevent state regression.
+9. **Consumer rebalance/restart:** safe handling when partition/queue ownership changes.
+10. **DLQ replay:** messages are reprocessed without causing duplicate side effects.
 
-### 18.2. Ví dụ bảng kết quả mong muốn
+### 18.2. Example Expected Results Table
 
-| Test | Delivery attempts | Business effect mong đợi |
+| Test | Delivery Attempts | Expected Business Effect |
 | --- | --- | --- |
 | Normal processing | 1 | 1 reservation |
-| Crash trước commit | Có thể 2+ | Sau phục hồi: 1 reservation |
-| Crash sau commit, trước ack | Có thể 2+ | Vẫn chỉ 1 reservation |
-| Giao cùng eventId 5 lần | 5 | 1 reservation |
-| Hai eventId, cùng reservationId | 2 | 1 reservation hoặc lỗi xung đột có kiểm soát |
-| Không đủ hàng | 1 hoặc theo workflow | 0 reservation; business rejection rõ |
-| Poison message | Retry hữu hạn | 0 effect; DLQ + cảnh báo |
-| Payment timeout không rõ kết quả | Có thể nhiều attempt xử lý message | Không tạo charge mới bằng key mới trước khi đối soát |
+| Crash before commit | May be 2+ | After recovery: 1 reservation |
+| Crash after commit, before ack | May be 2+ | Still only 1 reservation |
+| Same eventId delivered 5 times | 5 | 1 reservation |
+| Two eventIds, same reservationId | 2 | 1 reservation or controlled conflict error |
+| Insufficient inventory | 1 or per workflow | 0 reservations; clear business rejection |
+| Poison message | Bounded retries | 0 effects; DLQ + alert |
+| Payment timeout with unknown outcome | Possible multiple message attempts | No new charge with a new key before reconciliation |
 
-Kiểm thử nên dùng công nghệ gần production cho phần transaction/concurrency, ví dụ database thật qua Testcontainers và broker tương ứng trong môi trường kiểm thử. Fake/in-memory hữu ích cho domain rule nhưng không tái hiện đầy đủ locking, broker ack hay network failures.
+Tests should use production-like technologies for transactions and concurrency, such as real databases via Testcontainers and matching brokers in test environments. Fakes/in-memory stores are helpful for domain rules but cannot fully reproduce locking, broker acks, or network failures.
 
-## 19. Một quy trình thiết kế consumer đáng tin cậy
+## 19. A Reliable Consumer Design Process
 
-### Bước 1: Xác định business effect
+### Step 1: Define the Business Effect
 
-Viết một câu cụ thể: “Mỗi reservationId chỉ tạo một reservation”, “Mỗi paymentAttemptId tối đa một authorization thực tế theo hợp đồng provider”, hoặc “Mỗi notification intent có một trạng thái xử lý theo chính sách”.
+Write one concrete sentence: "Each `reservationId` creates at most one reservation," "Each `paymentAttemptId` results in at most one actual authorization per provider contract," or "Each notification intent has one processing state per policy."
 
-### Bước 2: Chọn message identity và business key
+### Step 2: Choose Message Identity and Business Key
 
-Đảm bảo ID ổn định qua retry. Định nghĩa phạm vi tenant/consumer/operation. Có quy tắc nếu nhận cùng key nhưng payload khác.
+Keep IDs stable across retries. Define tenant/consumer/operation scope. Establish rules if the same key arrives with a different payload.
 
-### Bước 3: Xác định độ bền và thời hạn
+### Step 3: Define Durability and Retention
 
-Broker lưu message đến khi nào, retention/TTL ra sao, có replication không, producer xác nhận ở mức nào, có thể replay từ đâu và giới hạn phục hồi bao lâu?
+How long does the broker retain messages, what are retention/TTL and replication settings, at what level do producers acknowledge, where can replays start, and how long is the recovery window?
 
-### Bước 4: Chọn ack/offset policy
+### Step 4: Choose Ack/Offset Policy
 
-Nếu yêu cầu at-least-once thì acknowledge sau durable processing; nếu chấp nhận mất và muốn at-most-once, đặt cơ chế tiến độ tương ứng. Với batch/concurrency, xác định rõ ranh giới tiến độ và lỗi.
+If at-least-once is required, acknowledge after durable processing; if loss is acceptable and at-most-once is desired, set progress tracking accordingly. For batches/concurrency, clearly define progress and failure boundaries.
 
-### Bước 5: Thiết kế local transaction
+### Step 5: Design the Local Transaction
 
-Dùng unique constraint cho business key, dedup/inbox cho message identity, domain invariant và transaction atomic. Ghi outbound events qua outbox khi cần.
+Use unique constraints for business keys, deduplication/inbox for message identity, domain invariants, and atomic transactions. Persist outbound events via outbox when needed.
 
-### Bước 6: Xử lý external side effects
+### Step 6: Handle External Side Effects
 
-Không gọi gateway ngoài bằng khóa mới khi kết quả lần cũ chưa rõ. Dùng idempotency provider, lưu trạng thái bền vững và có reconciliation.
+Never call an external gateway with a new key when the previous call's outcome is unknown. Use provider idempotency, persist durable states, and implement reconciliation.
 
-### Bước 7: Thiết kế retry và DLQ
+### Step 7: Design Retries and DLQ
 
-Phân loại transient/permanent, giới hạn attempts, backoff, jitter, retention, replay process và alert. Tham chiếu deadline của toàn workflow.
+Classify transient/permanent errors, cap attempts, apply backoff, jitter, retention, replay processes, and alerts. Align with end-to-end workflow deadlines.
 
-### Bước 8: Kiểm thử điểm crash
+### Step 8: Test Crash Points
 
-Dừng tiến trình ngay sau DB commit và trước ack; mô phỏng producer ack loss, duplicate, rebalance, out-of-order, DLQ replay và concurrency.
+Stop processes right after DB commit and before ack; simulate producer ack loss, duplicates, rebalances, out-of-order arrivals, DLQ replays, and concurrency.
 
-### Bước 9: Đo lường trong vận hành
+### Step 9: Measure in Production
 
-Theo dõi duplicate rate, retry, backlog, DLQ, reconciliation và số trường hợp vi phạm business invariant. Đảm bảo có runbook khôi phục.
+Monitor duplicate rates, retries, backlogs, DLQs, reconciliation, and business invariant violations. Ensure recovery runbooks exist.
 
-## 20. Các anti-pattern thường gặp
+## 20. Common Anti-Patterns
 
-### 20.1. “At-least-once nghĩa là broker không bao giờ mất message”
+### 20.1. "At-least-once means the broker never loses messages"
 
-Sai. Cần xem broker durability, producer ack, retention, policy, DLQ và khả năng phục hồi. Giao lại còn phụ thuộc việc message vẫn tồn tại và consumer cuối cùng xử lý được.
+False. Check broker durability, producer acks, retention, policies, DLQs, and recoverability. Redelivery also depends on the message still existing and the consumer eventually succeeding.
 
-### 20.2. “Ack sau xử lý là exactly-once”
+### 20.2. "Acking after processing is exactly-once"
 
-Sai. Crash sau DB commit và trước ack vẫn có thể gây redelivery. Nếu không có idempotency, cùng effect có thể được thực hiện hai lần.
+False. A crash after DB commit and before ack can still cause redelivery. Without idempotency, the same effect can happen twice.
 
-### 20.3. “Đã dedup theo eventId thì mọi thao tác đều an toàn”
+### 20.3. "Deduplicating by eventId makes every operation safe"
 
-Không đủ. Hai eventId khác nhau có thể đại diện cho cùng business command, hoặc effect ngoài hệ thống có một trạng thái chưa rõ. Cần bảo vệ ở cả business key và side-effect boundary.
+Insufficient. Two different eventIds can represent the same business command, or an external side effect can be in an unknown state. Protect both the business key and side-effect boundaries.
 
-### 20.4. “SELECT để kiểm tra trùng là đủ”
+### 20.4. "SELECT to check duplicates is enough"
 
-Không đúng khi có concurrency. Hai tiến trình có thể cùng SELECT không thấy bản ghi rồi cùng ghi. Unique constraint, transaction isolation và xử lý xung đột là lớp bảo vệ thực.
+Wrong under concurrency. Two processes can both SELECT, see no row, and both insert. Unique constraints, transaction isolation, and conflict handling provide real protection.
 
-### 20.5. “Retry càng nhiều càng tốt”
+### 20.5. "Retry as much as possible"
 
-Retry không giới hạn làm backlog, duplicate, nóng broker và hệ thống downstream quá tải. Dùng retry budget, backoff, jitter và DLQ/reconciliation.
+Unbounded retries inflate backlogs, duplicates, broker load, and downstream overload. Use retry budgets, backoff, jitter, and DLQ/reconciliation.
 
-### 20.6. “Tất cả lỗi đều phải retry”
+### 20.6. "Every error must be retried"
 
-Payload sai schema hoặc business rejection không tự biến thành thành công sau nhiều lần thử. Phải phân biệt lỗi vĩnh viễn, lỗi nghiệp vụ và lỗi tạm thời.
+Malformed schemas or business rejections will not turn into successes after more attempts. Separate permanent errors, business rejections, and transient errors.
 
-### 20.7. “Không cần lo mất message vì có event sourcing”
+### 20.7. "No need to worry about message loss because of event sourcing"
 
-Event sourcing giải quyết lưu sự kiện miền ở một nguồn được thiết kế cho mục tiêu đó, nhưng producer/broker/consumer pipeline vẫn cần cơ chế publish, checkpoint, replay, idempotency và xử lý lỗi. Không tự động bảo đảm mọi external side effect.
+Event sourcing addresses storing domain events in a purpose-built store, yet the producer/broker/consumer pipeline still needs publishing, checkpointing, replay, idempotency, and error handling. It does not automatically protect external side effects.
 
-### 20.8. “Bật Kafka transactions là database và email cùng đúng một lần”
+### 20.8. "Enabling Kafka transactions makes database and email both exactly once"
 
-Transaction Kafka không bao phủ tất cả external systems. Cần xác định biên exactly-once thực tế và xử lý external effects bằng contract riêng.
+Kafka transactions do not cover all external systems. Define actual exactly-once boundaries and handle external effects with separate contracts.
 
-### 20.9. “Đưa DLQ là hoàn tất nghiệp vụ”
+### 20.9. "Sending to DLQ means the business operation is finished"
 
-DLQ chỉ là nơi lưu công việc không thể xử lý hiện tại. Nếu invoice chưa tạo hoặc stock chưa giữ thì nghiệp vụ vẫn còn thiếu, trừ khi có quy tắc từ chối/huỷ rõ.
+A DLQ merely holds currently unprocessable work. If an invoice was not created or stock was not reserved, the business process remains incomplete unless explicit rejection/cancellation rules apply.
 
-### 20.10. “At-most-once không bao giờ tạo kết quả trùng”
+### 20.10. "At-most-once never produces duplicate outcomes"
 
-At-most-once theo message delivery không ngăn producer phát hai thông điệp độc lập, hai người dùng gửi cùng lệnh hoặc hai service cạnh tranh tạo effect. Business idempotency vẫn có thể cần.
+At-most-once message delivery does not stop a producer from emitting two independent messages, two users submitting the same command, or two competing services creating an effect. Business idempotency may still be necessary.
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercises
 
-### Bài 1: Phân biệt mất và trùng
+### Exercise 1: Distinguishing Loss and Duplicates
 
-Một consumer xử lý OrderConfirmed bằng cách tạo bản ghi invoice rồi ack message.
+A consumer processes `OrderConfirmed` by inserting an invoice record and then acking the message.
 
-**Tình huống A:** consumer ack trước khi INSERT invoice, sau đó crash.
+**Scenario A:** consumer acks before `INSERT` invoice, then crashes.
 
-**Tình huống B:** consumer INSERT invoice và commit, crash trước ack.
+**Scenario B:** consumer `INSERT`s invoice and commits, crashes before ack.
 
-Hãy trả lời:
+Answer:
 
-1. Tình huống nào có nguy cơ mất invoice? Tình huống nào có nguy cơ tạo invoice hai lần?
-2. Nếu chuyển sang at-least-once, cần khóa nào để bảo vệ invoice?
-3. Có thể dùng unique(orderId, invoiceType) hay một business key khác không? Cần điều kiện về nghiệp vụ nào?
-4. Vì sao ghi processed_messages ở transaction khác với INSERT invoice không đủ?
+1. Which scenario risks losing the invoice? Which risks creating two invoices?
+2. If switching to at-least-once, what key is needed to protect invoices?
+3. Can `unique(orderId, invoiceType)` or another business key be used? What business conditions are required?
+4. Why is writing `processed_messages` in a different transaction from `INSERT` invoice insufficient?
 
-**Gợi ý:** A có nguy cơ mất xử lý; B có thể redeliver sau commit. Nếu invoice có unique business key phù hợp và cả cập nhật/inbox nằm trong local transaction, nhận lại không cần tạo invoice thứ hai.
+**Hint:** A risks losing processing; B risks redelivery after commit. If the invoice has an appropriate unique business key and both updates/inbox are in the same local transaction, redelivery need not create a second invoice.
 
-### Bài 2: Producer timeout
+### Exercise 2: Producer Timeout
 
-Producer publish PaymentRequested rồi timeout khi chờ broker acknowledgment. Nó không biết broker đã lưu message hay chưa.
+A producer publishes `PaymentRequested` and times out waiting for broker acknowledgment. It does not know whether the broker persisted the message.
 
-Hãy đề xuất:
+Propose:
 
-- Giữ eventId và paymentAttemptId ra sao khi retry?
-- Có outbox không, transaction nào ghi outbox?
-- Consumer dedup theo eventId hay paymentAttemptId?
-- Nếu gateway trả Unknown, bước đối soát và idempotency key là gì?
+- How should `eventId` and `paymentAttemptId` be preserved across retries?
+- Is an outbox needed, and which transaction writes the outbox?
+- Should the consumer deduplicate by `eventId` or `paymentAttemptId`?
+- If the gateway returns Unknown, what are the reconciliation steps and idempotency key?
 
-**Gợi ý:** giữ cùng event identity qua retry cùng một sự kiện; bảo vệ paymentAttemptId như business operation và không đổi khóa khi kết quả bên ngoài chưa rõ.
+**Hint:** keep the same event identity across retries of the same event; protect `paymentAttemptId` as the business operation and do not change keys when the external outcome is unknown.
 
-### Bài 3: Consumer với hai message bị đảo thứ tự
+### Exercise 3: Consumer with Two Reordered Messages
 
-Billing nhận InvoicePaid(version=8) trước InvoiceIssued(version=7). Một message cũ được redeliver thêm hai lần.
+Billing receives `InvoicePaid(version=8)` before `InvoiceIssued(version=7)`. An older message is redelivered two more times.
 
-Hãy thiết kế state machine/version guard để tránh lùi trạng thái, đồng thời phân biệt event cũ, event trùng và event sai quy tắc cần quan sát.
+Design a state machine/version guard to avoid state regression, while distinguishing stale events, duplicate events, and invalid transitions requiring observation.
 
-### Bài 4: Chọn semantics cho ba luồng
+### Exercise 4: Selecting Semantics for Three Flows
 
-Cho ba luồng: “CPU telemetry mỗi giây”, “đặt chỗ khan hiếm”, “gửi email marketing có thể bỏ qua”. Hãy chọn semantics theo chấp nhận mất/trùng, nêu khóa idempotency và chính sách DLQ/retention nếu có. Không có một đáp án chung cho cả ba vì giá trị và hậu quả khác nhau.
+Given three flows: "CPU telemetry every second," "scarce seat reservation," and "skippable marketing emails." Choose semantics based on loss/duplicate tolerance, specify idempotency keys, and define DLQ/retention policies if applicable. No single answer fits all three because their business values and failure consequences differ.
 
-## 22. Checklist triển khai trong dự án Microservices
+## 22. Microservices Project Implementation Checklist
 
-- [ ] Tài liệu nói rõ **tầng** áp dụng ngữ nghĩa: producer→broker, broker→consumer hay business effect.
-- [ ] Đã phân tích hậu quả của cả **mất** và **trùng** message.
-- [ ] Broker durability, replication, retention và producer acknowledgment phù hợp SLA.
-- [ ] Message có eventId ổn định; có businessOperationId khi cần.
-- [ ] Producer retry giữ nguyên identity của cùng logical event.
-- [ ] Có outbox nếu nghiệp vụ DB commit và phát event phải đi cùng nhau.
-- [ ] Consumer ack/commit offset đúng thời điểm cho semantics đã chọn.
-- [ ] At-least-once consumer có idempotency bằng unique key và transaction phù hợp.
-- [ ] Mọi business invariant vẫn được bảo vệ khi có xử lý đồng thời và nhận trùng.
-- [ ] Không nhầm eventId dedup với business-operation dedup.
-- [ ] Side effect bên ngoài có idempotency key hoặc reconciliation khả thi.
-- [ ] Có retry giới hạn, backoff, jitter, timeout/deadline và chính sách DLQ.
-- [ ] Không commit offset vượt record chưa xử lý thành công trong batch/parallel flow.
-- [ ] Có version/state guard nếu message có thể đến không đúng thứ tự.
-- [ ] Tích hợp logging/tracing/metrics cho duplicate, retry, lag và DLQ.
-- [ ] Đã chạy test crash **sau DB commit, trước ack** và test producer retry.
-- [ ] Có runbook để replay/khôi phục bản tin mà không lặp business effect.
-- [ ] Tuyên bố “exactly once” (nếu có) ghi rõ phạm vi và điều kiện, không suy diễn cho toàn hệ thống.
+- [ ] Documentation clearly specifies **which layer** semantics apply to: producer→broker, broker→consumer, or business effect.
+- [ ] Analyzed consequences of both **message loss** and **message duplication**.
+- [ ] Broker durability, replication, retention, and producer acknowledgments match SLAs.
+- [ ] Messages carry a stable `eventId`; include `businessOperationId` when needed.
+- [ ] Producer retries preserve the identity of the same logical event.
+- [ ] Outbox exists when DB commits and event publishing must occur together.
+- [ ] Consumer acks/commits offsets at the right time for the chosen semantics.
+- [ ] At-least-once consumers enforce idempotency with unique keys and appropriate transactions.
+- [ ] All business invariants remain protected under concurrent processing and duplicates.
+- [ ] Do not confuse `eventId` dedup with business-operation dedup.
+- [ ] External side effects have idempotency keys or feasible reconciliation.
+- [ ] Bounded retries, backoff, jitter, timeouts/deadlines, and DLQ policies are in place.
+- [ ] Do not commit offsets past unfinished records in batch/parallel flows.
+- [ ] Version/state guards exist if messages can arrive out of order.
+- [ ] Logging/tracing/metrics integrated for duplicates, retries, lag, and DLQ.
+- [ ] Tested crashes **after DB commit, before ack** and producer retries.
+- [ ] Runbook exists for replaying/recovering messages without duplicating business effects.
+- [ ] "Exactly once" claims (if any) state exact scope and conditions, without extrapolating to the entire system.
 
-## 23. Tổng kết
+## 23. Summary
 
-Sự khác biệt cốt lõi là:
+The core difference is:
 
-- **At-most-once:** ưu tiên tránh redelivery; **có thể bỏ sót** khi xử lý hoặc xác nhận gặp sự cố.
-- **At-least-once:** ưu tiên có cơ hội giao lại; **có thể nhận trùng** nếu xử lý xong nhưng acknowledgment không được ghi nhận.
+- **At-most-once:** prioritizes avoiding redelivery; **can lose messages** when processing or acknowledgment fails.
+- **At-least-once:** prioritizes redelivery opportunities; **can receive duplicates** if processing finishes but acknowledgment is not recorded.
 
-Trong microservices, at-least-once thường được chọn cho nhiều quy trình nghiệp vụ quan trọng, nhưng nó chỉ đáng tin khi có **idempotent consumer, business key ổn định, transaction boundary rõ, producer/outbox phù hợp, retry/DLQ có kiểm soát và reconciliation cho external side effects**. At-most-once có chỗ đứng với dữ liệu không bắt buộc đầy đủ và chi phí redelivery không đáng bỏ ra.
+In microservices, at-least-once is commonly chosen for critical business workflows, but it is only reliable with **idempotent consumers, stable business keys, clear transaction boundaries, proper producers/outbox, controlled retries/DLQs, and reconciliation for external side effects**. At-most-once has a place for data that does not require completeness and where redelivery cost is unwarranted.
 
-**Thiết kế đúng không bắt đầu bằng việc chọn một nhãn delivery semantics. Nó bắt đầu bằng việc xác định lỗi mất hay xử lý trùng sẽ phá quy tắc nghiệp vụ nào, rồi thiết kế những ranh giới giao dịch và khả năng khôi phục để quy tắc ấy vẫn được giữ.**
+**Good design does not start by picking a delivery semantics label. It starts by identifying which business rules would be broken by loss or duplication, then designing transaction boundaries and recovery mechanisms so those rules hold.**

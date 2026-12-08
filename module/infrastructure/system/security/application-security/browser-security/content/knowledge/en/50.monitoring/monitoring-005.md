@@ -1,81 +1,81 @@
 # XSS signal
 
-XSS signal là những dấu hiệu quan sát được cho thấy ứng dụng có thể đang bị thử khai thác Cross-Site Scripting (XSS), đã thực thi nội dung không mong muốn hoặc đang có một đường xử lý dữ liệu không an toàn. Các tín hiệu có thể đến từ trình duyệt, CSP, Trusted Types, lỗi JavaScript, máy chủ ứng dụng, reverse proxy, WAF và hệ thống hỗ trợ khách hàng.
+XSS signals are observable indicators suggesting an application may be experiencing Cross-Site Scripting (XSS) exploitation attempts, has executed unwanted content, or possesses an unsafe data-processing path. Signals can originate from the browser, CSP, Trusted Types, JavaScript errors, application servers, reverse proxies, WAFs, and customer support channels.
 
-Một tín hiệu riêng lẻ thường chưa đủ để kết luận đã xảy ra XSS. Ví dụ, CSP report cho biết browser đã gặp một hành vi vi phạm policy; nó có thể đến từ payload tấn công, một script hợp lệ cấu hình sai hoặc extension của người dùng. Một request chứa chuỗi giống payload XSS có thể chỉ là nội dung được người dùng nhập vào trình soạn thảo. Giám sát tốt cần kết hợp nhiều nguồn, xác định ngữ cảnh và giữ bằng chứng đủ để điều tra.
+A single isolated signal is usually insufficient to conclude that XSS occurred. For example, a CSP report indicates the browser encountered a policy violation; it could stem from an attack payload, a misconfigured legitimate script, or a user's browser extension. A request containing XSS-like strings might simply be content a user typed into a rich text editor. Good monitoring correlates multiple sources, establishes context, and retains enough evidence for investigation.
 
-Trong module bảo mật trình duyệt, XSS signal giúp nhóm vận hành phát hiện sớm hoạt động đáng ngờ, tìm route hoặc component có nguy cơ, đánh giá tác động và xác minh hiệu quả của biện pháp phòng vệ như output encoding, sanitizer, CSP và Trusted Types. Signal hỗ trợ phát hiện và phản ứng; nó không thay thế các biện pháp ngăn XSS trong thiết kế ứng dụng.
+Within the browser security module, XSS signals help operations teams detect suspicious activity early, locate vulnerable routes or components, assess impact, and verify the effectiveness of defenses such as output encoding, sanitizers, CSP, and Trusted Types. Signals aid detection and response; they do not replace XSS prevention controls in application design.
 
-## Phân biệt tín hiệu, sự kiện và sự cố
+## Distinguishing signals, events, and incidents
 
-Ba khái niệm này cần được tách rõ:
+These three concepts must be kept distinct:
 
-- **Signal:** dữ liệu quan sát có thể liên quan đến XSS, ví dụ CSP violation, Trusted Types violation hoặc request khớp quy tắc WAF.
-- **Sự kiện bảo mật:** một hành vi cụ thể đã được xác nhận, chẳng hạn browser chặn inline script không có nonce trên một route.
-- **Sự cố XSS:** có bằng chứng cho thấy mã không được phép đã thực thi hoặc kẻ tấn công đã khai thác được một đường XSS để tác động đến người dùng hay dữ liệu.
+- **Signal:** observational data potentially related to XSS, such as a CSP violation, Trusted Types violation, or WAF rule match.
+- **Security event:** a specific confirmed behavior, such as the browser blocking an inline script lacking a nonce on a route.
+- **XSS incident:** evidence showing unauthorized code executed or an attacker exploited an XSS path to impact users or data.
 
-Không nên nâng mọi signal thành incident. Ngược lại, cũng không nên bỏ qua một signal chỉ vì nó chưa chứng minh được việc thực thi mã. Cần đánh giá nguồn phát, ngữ cảnh, khả năng tái hiện, mức độ nhạy cảm của route và bằng chứng bổ sung.
+Do not escalate every signal into an incident. Conversely, do not dismiss a signal merely because it has not yet proven code execution. Evaluate the source, context, reproducibility, route sensitivity, and corroborating evidence.
 
-XSS thường được chia thành ba dạng:
+XSS is commonly categorized into three types:
 
-| Dạng | Đường đi dữ liệu | Tín hiệu có thể quan sát |
+| Type | Data path | Observable signals |
 |---|---|---|
-| Reflected XSS | Request chứa dữ liệu được phản hồi vào HTML của response | Request bất thường, CSP report ngay sau request, lỗi parser hoặc hành vi đáng ngờ trên route nhận tham số |
-| Stored XSS | Dữ liệu độc hại được lưu rồi hiển thị cho người dùng khác | CSP/Trusted Types signal trên nhiều phiên, nhiều người dùng hoặc cùng nội dung; báo cáo hỗ trợ về một bản ghi cụ thể |
-| DOM-based XSS | JavaScript phía client đưa dữ liệu không tin cậy vào DOM sink | Trusted Types violation, lỗi runtime, CSP violation hoặc telemetry từ component xử lý dữ liệu |
+| Reflected XSS | Request carries data echoed into the HTML response | Anomalous requests, CSP reports immediately following requests, parser errors, or suspicious behavior on parameterized routes |
+| Stored XSS | Malicious data is persisted and rendered to other users | CSP/Trusted Types signals across multiple sessions, users, or shared content; support reports referencing a specific record |
+| DOM-based XSS | Client-side JavaScript passes untrusted data into a DOM sink | Trusted Types violations, runtime errors, CSP violations, or telemetry from data-handling components |
 
-Các dạng có thể kết hợp. Một payload có thể được lưu ở server, sau đó JavaScript phía client đọc dữ liệu và đưa vào sink nguy hiểm. Do đó, khi điều tra cần lần theo cả request, nơi lưu dữ liệu, response và thao tác DOM.
+These types can overlap. A payload may be stored on the server, then read by client-side JavaScript and passed into a dangerous sink. Therefore, investigations must trace requests, storage locations, responses, and DOM operations end-to-end.
 
-## Nguồn tín hiệu XSS
+## XSS signal sources
 
-Không có một nguồn telemetry duy nhất phát hiện được mọi XSS. Mỗi nguồn quan sát một phần khác nhau của chuỗi tấn công.
+No single telemetry source detects all XSS. Each source observes a different portion of the attack chain.
 
-| Nguồn | Điều có thể cho biết | Giới hạn |
+| Source | What it can reveal | Limitations |
 |---|---|---|
-| CSP violation report | Browser đã chặn hoặc báo cáo một hành vi vi phạm policy | Không phải mọi XSS đều vi phạm CSP; report có thể do cấu hình sai hoặc extension |
-| `securitypolicyviolation` event | Document nhận được sự kiện CSP violation ở runtime | Chỉ tồn tại trong document còn hoạt động; không bảo đảm gửi được về server |
-| Trusted Types enforcement | Dữ liệu không đúng loại Trusted Type đi vào sink được bảo vệ | Có thể là lỗi ứng dụng hợp lệ; chỉ hỗ trợ trên browser có enforcement tương ứng |
-| JavaScript error và unhandled rejection | Lỗi runtime có thể phát sinh khi policy chặn thao tác hoặc code xử lý payload | Thông báo lỗi không chứng minh có tấn công và có thể chứa dữ liệu nhạy cảm |
-| WAF hoặc reverse proxy | Request có mẫu đáng ngờ, nguồn hoặc tần suất bất thường | Có false positive; payload có thể được mã hóa, chia nhỏ hoặc không khớp rule |
-| Application log | Route, thao tác, object ID và kết quả xử lý ở server | Chỉ hữu ích nếu log được thiết kế; không quan sát trực tiếp việc thực thi trong browser |
-| SAST/DAST và kiểm thử chủ động | Sink nguy hiểm, source không tin cậy hoặc payload thử nghiệm có thể khai thác | Là bằng chứng theo thời điểm kiểm thử, không phải telemetry liên tục |
-| Phản ánh người dùng và hỗ trợ | Nội dung hiển thị bất thường, redirect hoặc thao tác ngoài ý muốn | Cần tái hiện và xác minh; ảnh chụp màn hình không luôn cho thấy nguồn thực thi |
+| CSP violation report | Browser blocked or reported a policy-violating action | Not all XSS violates CSP; reports can stem from misconfigurations or extensions |
+| `securitypolicyviolation` event | Document received a CSP violation event at runtime | Exists only while the document is active; delivery to server is not guaranteed |
+| Trusted Types enforcement | Data without the right Trusted Type entered a protected sink | May be legitimate legacy application code; supported only on enforcing browsers |
+| JavaScript errors and unhandled rejections | Runtime errors triggered when policies block operations or code processes payloads | Error messages do not prove an attack and may contain sensitive data |
+| WAF or reverse proxy | Requests matching suspicious patterns, sources, or abnormal rates | Subject to false positives; payloads may be encoded, fragmented, or evade rules |
+| Application logs | Routes, operations, object IDs, and server-side processing results | Useful only if intentionally structured; cannot directly observe browser execution |
+| SAST/DAST and active testing | Dangerous sinks, untrusted sources, or exploitable test payloads | Point-in-time test evidence, not continuous runtime telemetry |
+| User and support reports | Unexpected rendering, redirects, or unintended actions | Requires reproduction and verification; screenshots do not always show execution source |
 
-Kết hợp tín hiệu từ client và server giúp điều tra tốt hơn. Ví dụ, một CSP report về `script-src` trên trang hồ sơ có thể được đối chiếu với request vừa lưu nội dung hồ sơ, phiên bản frontend và release vừa triển khai.
+Correlating client and server signals improves investigations. For example, a `script-src` CSP report on a profile page can be cross-referenced with recent profile-update requests, frontend versions, and recent deployments.
 
-## CSP làm nguồn phát hiện XSS
+## CSP as an XSS detection source
 
-Content Security Policy có thể chặn một số đường thực thi script không được phép và gửi báo cáo về vi phạm. CSP hiệu quả cần được thiết kế để cho phép đúng script hợp lệ, thường bằng nonce hoặc hash, và tránh các nguồn quá rộng.
+Content Security Policy can block certain unauthorized script execution paths and send violation reports. Effective CSP must be designed to permit legitimate scripts—typically via nonces or hashes—and avoid overly broad sources.
 
-Ví dụ response headers cho một ứng dụng dùng nonce:
+Example response headers for a nonce-based application:
 
 ~~~http
 Reporting-Endpoints: csp="https://reports.example.com/csp"
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-RANDOM_PER_RESPONSE'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; report-to csp; report-uri https://reports.example.com/csp
 ~~~
 
-`RANDOM_PER_RESPONSE` là chỗ giữ chỗ trong ví dụ; hệ thống phải sinh nonce ngẫu nhiên cho từng response HTML và gắn cùng giá trị vào các script được cấp phép. Không dùng chuỗi cố định này trong production. `report-to` tham chiếu nhóm endpoint trong `Reporting-Endpoints`; `report-uri` có thể được giữ làm đường tương thích cho browser cũ trong giai đoạn chuyển đổi. Hỗ trợ báo cáo khác nhau theo browser nên phải kiểm thử trên ma trận client thực tế.
+`RANDOM_PER_RESPONSE` is a placeholder in this example; the system must generate a fresh random nonce per HTML response and apply the matching value to authorized script tags. Never use a static string in production. `report-to` references the endpoint group in `Reporting-Endpoints`; `report-uri` can be retained as a compatibility fallback for older browsers during transition. Reporting support varies by browser, so test across your real client matrix.
 
-Để quan sát một policy mới trước khi chặn, có thể dùng `Content-Security-Policy-Report-Only` với cùng mục tiêu policy. Report-Only giúp phát hiện script hợp lệ còn thiếu trong allowlist. Khi đã phân loại các report và xác minh policy, chuyển sang CSP enforce. Không coi Report-Only là biện pháp ngăn XSS vì nó không chặn theo policy đó.
+To observe a new policy before blocking, use `Content-Security-Policy-Report-Only` with the same target policy. Report-Only helps uncover legitimate scripts missing from the allowlist. Once reports are triaged and the policy is verified, switch to enforced CSP. Do not treat Report-Only as XSS prevention because it does not block under that policy.
 
-### Những trường report cần chú ý
+### Report fields to watch
 
-Report CSP có thể chứa các trường như:
+CSP reports may contain fields such as:
 
-- Loại report và `effectiveDirective`, ví dụ `script-src` hoặc `script-src-elem`.
-- `blockedURL` hoặc `blocked-uri`: URL hay loại tài nguyên bị chặn; giá trị có thể là `inline`, `eval`, `data` hoặc một URL.
-- URL document, referrer, file nguồn, dòng và cột phát sinh vi phạm.
-- `disposition`: policy đang enforce hay report-only.
-- `originalPolicy`: nội dung policy được áp dụng.
-- `sample`: một phần mẫu nội dung nếu policy cho phép thu thập bằng `report-sample` và browser hỗ trợ.
+- Report type and `effectiveDirective`, e.g., `script-src` or `script-src-elem`.
+- `blockedURL` or `blocked-uri`: URL or resource type blocked; values can be `inline`, `eval`, `data`, or a URL.
+- Document URL, referrer, source file, line, and column where the violation occurred.
+- `disposition`: whether the policy is enforcing or report-only.
+- `originalPolicy`: content of the evaluated policy.
+- `sample`: snippet of violating content if the policy enables collection via `report-sample` and the browser supports it.
 
-Tên trường và định dạng khác nhau giữa báo cáo CSP cũ và Reporting API mới. Hệ thống tiếp nhận cần nhận diện content type và schema tương ứng thay vì giả định mọi browser gửi một cấu trúc duy nhất.
+Field names and formats differ between legacy CSP reports and the newer Reporting API. Ingestion endpoints must detect the content type and schema accordingly rather than assuming all browsers send a single structure.
 
-Không lưu nguyên report thô vô thời hạn. URL có thể chứa token, email, mã hồ sơ hoặc tham số tìm kiếm; `originalPolicy` có thể chứa nonce; `sample` có thể chứa nội dung người dùng. Chỉ giữ các trường cần thiết, rút gọn URL và áp dụng retention phù hợp.
+Do not retain raw reports indefinitely. URLs can contain tokens, emails, profile IDs, or search parameters; `originalPolicy` can expose nonces; `sample` can contain user data. Retain only required fields, truncate URLs, and enforce appropriate retention.
 
-## Thu thập CSP violation trong trang
+## Collecting in-page CSP violations
 
-Browser phát sự kiện `securitypolicyviolation` trên document khi có vi phạm CSP. Ứng dụng có thể dùng sự kiện này để ghi nhận một số trường tối thiểu ở client.
+Browsers fire the `securitypolicyviolation` event on the document when a CSP violation occurs. Applications can use this event to capture minimal client-side fields.
 
 ~~~javascript
 function safeOrigin(value) {
@@ -108,31 +108,31 @@ document.addEventListener('securitypolicyviolation', (event) => {
 });
 ~~~
 
-Đây là ví dụ minh họa cho telemetry phía client. `safeOrigin()` cố ý chỉ giữ origin, bỏ path, query và fragment. Trong sản phẩm, cần cân nhắc `connect-src` vì `sendBeacon()` vẫn chịu chính sách kết nối của browser; endpoint phải được cho phép trong `connect-src`. Không gửi `event.sample`, `event.originalPolicy` hoặc URL đầy đủ nếu chưa có mục đích và kiểm soát dữ liệu rõ ràng.
+This illustrates client-side telemetry. `safeOrigin()` intentionally retains only the origin, dropping path, query, and fragment. In production, account for `connect-src` since `sendBeacon()` is governed by the browser's connection policy; the endpoint must be permitted under `connect-src`. Do not send `event.sample`, `event.originalPolicy`, or full URLs without clear purpose and data controls.
 
-Client telemetry có thể mất khi trang đóng, offline, browser chặn request hoặc endpoint lỗi. Nếu đã cấu hình CSP report endpoint, sự kiện client có thể trùng với report browser gửi trực tiếp. Dùng khóa khử trùng lặp và nguồn sự kiện để không đếm hai lần. Không phụ thuộc vào listener JavaScript để phát hiện mọi XSS.
+Client telemetry can be lost when pages close, go offline, browsers block requests, or endpoints fail. If a CSP report endpoint is already configured, client events may duplicate reports sent directly by the browser. Use deduplication keys and event sources to avoid double counting. Never depend solely on JavaScript listeners to detect XSS.
 
-## Trusted Types và DOM XSS signal
+## Trusted Types and DOM XSS signals
 
-Trusted Types giúp bảo vệ một số DOM sink bằng cách yêu cầu giá trị thuộc loại tin cậy như `TrustedHTML`, `TrustedScript` hoặc `TrustedScriptURL`. Khi policy `require-trusted-types-for 'script'` được enforce, thao tác đưa chuỗi thông thường vào sink được bảo vệ có thể bị browser từ chối.
+Trusted Types help protect certain DOM sinks by requiring typed values such as `TrustedHTML`, `TrustedScript`, or `TrustedScriptURL`. When `require-trusted-types-for 'script'` is enforced, passing plain strings to protected sinks can be rejected by the browser.
 
-Ví dụ CSP:
+Example CSP:
 
 ~~~http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-sanitizer; object-src 'none'; base-uri 'self'
 ~~~
 
-Nếu ứng dụng cố gắng gán một chuỗi không phải `TrustedHTML` vào `innerHTML`, browser có thể ném `TypeError` và tạo tín hiệu vi phạm liên quan đến Trusted Types/CSP. Tín hiệu này thường hữu ích để tìm một đường code đang truyền dữ liệu không đúng loại vào sink.
+If the application attempts to assign a non-`TrustedHTML` string to `innerHTML`, the browser can throw a `TypeError` and generate a Trusted Types/CSP violation signal. This signal is valuable for finding code paths passing untyped data into sinks.
 
-Tuy nhiên, không phải mọi lỗi `TypeError` đều là tấn công. Có thể đó là code cũ chưa được chuyển đổi, test fixture hoặc một thư viện bên thứ ba. Cần ghi nhận sink/component, release, route và directive liên quan, sau đó kiểm tra nguồn dữ liệu đi vào sink.
+However, not every `TypeError` indicates an attack. It may be unconverted legacy code, test fixtures, or a third-party library. Record the sink/component, release, route, and directive, then inspect the data source feeding the sink.
 
-Không nên tạo default policy trả lại nguyên chuỗi đầu vào chỉ để ứng dụng cũ không lỗi. Cách làm đó có thể vô hiệu hóa mục tiêu của Trusted Types. Policy phải gọi sanitizer đã được đánh giá, có test cho các ngữ cảnh HTML phù hợp và không tin dữ liệu chỉ vì nó đến từ cùng origin.
+Do not create a default policy that passes input strings through unchanged merely to silence errors in legacy code. Doing so defeats the purpose of Trusted Types. Policies must invoke an evaluated sanitizer, include tests for appropriate HTML contexts, and never trust data solely because it originated same-origin.
 
-Khi browser không hỗ trợ Trusted Types enforcement, cần duy trì các kiểm soát khác: dùng `textContent` cho văn bản, sanitizer phù hợp khi cần HTML, encode theo ngữ cảnh, kiểm soát template và review các sink như `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write` và script URL. Polyfill không thể thay thế enforcement gốc của browser.
+When browsers lack Trusted Types enforcement, maintain alternative controls: use `textContent` for plain text, appropriate sanitizers when HTML is required, context-aware encoding, template controls, and audits of sinks such as `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, and script URLs. Polyfills cannot replace native browser enforcement.
 
-## Lỗi JavaScript và tín hiệu phía client
+## JavaScript errors and client-side signals
 
-Một số XSS bị CSP hoặc Trusted Types chặn có thể đi kèm lỗi JavaScript. Ứng dụng có thể ghi nhận lỗi toàn cục để hỗ trợ chẩn đoán:
+Some XSS attempts blocked by CSP or Trusted Types accompany JavaScript errors. Applications can capture global errors to assist diagnostics:
 
 ~~~javascript
 window.addEventListener('error', (event) => {
@@ -159,53 +159,53 @@ window.addEventListener('unhandledrejection', (event) => {
 });
 ~~~
 
-`queueSecurityTelemetry` là hàm của ứng dụng cần được triển khai có giới hạn tốc độ và xử lý lỗi. Ví dụ cố ý không gửi `event.message`, stack trace, nội dung rejection hoặc query string vì các trường đó có thể chứa dữ liệu người dùng và bí mật. Nếu cần stack trace để điều tra, phải lọc dữ liệu, giới hạn quyền truy cập và thời gian lưu.
+`queueSecurityTelemetry` is an application function that must implement rate limiting and error handling. The example intentionally omits `event.message`, stack traces, rejection payloads, and query strings because they may contain user data and secrets. If stack traces are required for investigation, sanitize data, restrict access, and limit retention.
 
-Lỗi JavaScript thông thường có độ đặc hiệu thấp với XSS. Hãy phân loại riêng lỗi do Trusted Types, lỗi CSP, lỗi parser và lỗi ứng dụng chung. Không tự động kết luận một người dùng bị tấn công chỉ vì trình duyệt ghi nhận một `TypeError`.
+Generic JavaScript errors have low specificity for XSS. Classify Trusted Types errors, CSP errors, parser errors, and general application errors separately. Never automatically conclude a user is under attack merely because the browser logged a `TypeError`.
 
-## Tín hiệu từ server, WAF và ứng dụng
+## Server, WAF, and application signals
 
-Server quan sát được request trước hoặc sau khi dữ liệu được xử lý. Đây là nguồn quan trọng để liên kết hoạt động đáng ngờ với route và object cụ thể.
+The server observes requests before and after data processing. It is a vital source for linking suspicious activity to specific routes and objects.
 
-Các dấu hiệu có thể theo dõi:
+Trackable indicators include:
 
-- Request có chuỗi hoặc cấu trúc thường gặp trong payload XSS, sau khi giải mã ở mức an toàn theo đúng encoding của từng lớp.
-- Nhiều request thử các biến thể HTML, thuộc tính sự kiện, scheme URL hoặc cú pháp script trên cùng một tham số.
-- Một request bị WAF đánh dấu rồi ngay sau đó xuất hiện CSP violation trên route nhận dữ liệu.
-- Một bản ghi do người dùng tạo chứa markup bất thường và được render trên nhiều tài khoản hoặc nhiều phiên.
-- Thay đổi đột ngột về lỗi template, lỗi sanitizer hoặc lỗi encode ở một route sau release.
-- Một user action dẫn đến response có nội dung không mong muốn, redirect bất thường hoặc thao tác DOM không nằm trong luồng sản phẩm.
+- Requests containing strings or structures common in XSS payloads, after safe layer-appropriate decoding.
+- Multiple requests probing HTML variants, event attributes, URL schemes, or script syntax on the same parameter.
+- A WAF-flagged request followed closely by CSP violations on the route rendering that data.
+- User-created records containing unusual markup rendered across multiple accounts or sessions.
+- Sudden spikes in template, sanitizer, or encoding errors on a route post-release.
+- A user action producing responses with unexpected content, abnormal redirects, or out-of-flow DOM operations.
 
-WAF có thể cung cấp rule ID, tham số, vị trí phát hiện và hành động (allow, block, log). Dùng các trường này để tìm mẫu tấn công, nhưng đừng dựa vào WAF như bộ lọc XSS hoàn chỉnh. Mã hóa nhiều lớp, Unicode, parser khác nhau và payload chia nhỏ có thể làm tín hiệu khó nhận biết; nội dung hợp lệ trong editor cũng có thể khớp rule.
+WAFs can provide rule IDs, parameters, detection locations, and actions (allow, block, log). Use these fields to spot attack patterns, but never rely on a WAF as a complete XSS filter. Multi-layer encoding, Unicode, parser differentials, and split payloads can obscure signals; legitimate rich-text editor content can also trigger rules.
 
-Application log nên ghi thông tin có cấu trúc: route template, action, loại object, kết quả validation, phiên bản ứng dụng, request ID và rule ID nếu có. Không ghi toàn bộ HTML, cookie, token hoặc payload thô vào log thông thường. Nếu cần giữ mẫu để điều tra, lưu trong kho giới hạn truy cập, mã hóa và đặt thời hạn xóa ngắn.
+Application logs should capture structured details: route template, action, object type, validation outcome, app version, request ID, and rule ID if present. Never write full HTML, cookies, tokens, or raw payloads to general logs. If samples must be retained for investigation, store them in an access-controlled, encrypted store with short retention.
 
-## Chuẩn hóa tín hiệu
+## Normalizing signals
 
-Các nguồn telemetry thường có schema khác nhau. Nên chuyển chúng về một cấu trúc nội bộ để có thể lọc, so sánh và khử trùng lặp.
+Telemetry sources often use different schemas. Convert them into an internal normalized structure for filtering, comparison, and deduplication.
 
-Một schema tối thiểu có thể gồm:
+A minimal schema may include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `event_type` | `csp_violation`, `trusted_types_violation`, `client_error`, `waf_match` hoặc `app_validation` |
-| `observed_at` | Thời điểm nhận tín hiệu ở hệ thống, không mặc định là thời điểm browser tạo report |
-| `app_version` | Phiên bản release để liên kết với thay đổi gần đây |
-| `route_template` | Route đã chuẩn hóa, không chứa query hoặc ID nhạy cảm |
-| `browser_family` và `browser_version_major` | Phân tích tương thích ở mức cần thiết |
-| `directive` hoặc `rule_id` | CSP directive, Trusted Types sink hoặc WAF rule liên quan |
-| `blocked_origin` | Origin tài nguyên bị chặn nếu có thể chuẩn hóa an toàn |
-| `disposition` | Enforce hay report-only đối với CSP |
-| `request_id` | Liên kết với log server nếu có, không dùng làm bí mật xác thực |
-| `source` | Nguồn thu thập: browser report, client event, WAF hoặc application |
+| `event_type` | `csp_violation`, `trusted_types_violation`, `client_error`, `waf_match`, or `app_validation` |
+| `observed_at` | Time the system received the signal, not assumed to be browser generation time |
+| `app_version` | Release version to correlate with recent changes |
+| `route_template` | Normalized route, free of sensitive queries or IDs |
+| `browser_family` and `browser_version_major` | Compatibility analysis at the necessary granularity |
+| `directive` or `rule_id` | Related CSP directive, Trusted Types sink, or WAF rule |
+| `blocked_origin` | Origin of blocked resource if safely normalizable |
+| `disposition` | Enforce vs. report-only for CSP |
+| `request_id` | Link to server logs if available; never used as an auth secret |
+| `source` | Collection source: browser report, client event, WAF, or application |
 
-Không đưa session cookie, access token, nội dung biểu mẫu, URL có query hoặc payload nguyên gốc vào schema mặc định. Nếu cần correlation với người dùng, ưu tiên mã sự kiện hoặc định danh giả danh có thời hạn và chỉ khi có cơ sở quyền riêng tư phù hợp.
+Exclude session cookies, access tokens, form contents, query-bearing URLs, and raw payloads from the default schema. If user correlation is necessary, prefer short-lived event codes or pseudonymous identifiers, and only with appropriate privacy justification.
 
-## Khử trùng lặp và phân loại mức độ
+## Deduplication and severity classification
 
-Một hành vi có thể tạo nhiều report: browser gửi report trực tiếp, listener client gửi telemetry và WAF ghi nhận request. Một script bị chặn trên nhiều page cũng có thể tạo nhiều report giống nhau. Nếu đếm mỗi report thành một incident, dashboard sẽ phóng đại mức độ.
+A single action can trigger multiple reports: browser direct reports, client listeners, and WAF logs. A blocked script across multiple pages can also produce identical reports. Counting every report as an incident inflates dashboard metrics.
 
-Có thể tạo fingerprint từ các trường ít nhạy cảm:
+Construct fingerprints from low-sensitivity fields:
 
 ~~~text
 fingerprint = hash(
@@ -213,83 +213,83 @@ fingerprint = hash(
 )
 ~~~
 
-Kết hợp fingerprint với cửa sổ thời gian để gom các report gần nhau. Không đưa raw payload hoặc full URL vào fingerprint nếu không cần; giá trị có thể chứa bí mật và làm tăng số lượng nhóm không kiểm soát.
+Combine fingerprints with time windows to group nearby reports. Exclude raw payloads or full URLs from fingerprints unnecessarily; those values may contain secrets and cause unbounded group counts.
 
-Phân loại ban đầu có thể theo mức độ và độ tin cậy:
+Initial triage can classify by severity and confidence:
 
-| Mức | Ví dụ | Hành động |
+| Level | Example | Action |
 |---|---|---|
-| Thông tin | Một deprecation hoặc lỗi client không liên quan trực tiếp đến sink XSS | Ghi nhận và theo dõi xu hướng |
-| Thấp | CSP report đơn lẻ trên tài nguyên thử nghiệm hoặc extension, chưa có dấu hiệu khai thác | Kiểm tra nguồn và cấu hình; không tự động khóa người dùng |
-| Trung bình | Nhiều CSP/Trusted Types signal trên cùng route, có request đáng ngờ tương ứng | Tạo cảnh báo cho đội ứng dụng, tái hiện trong staging và kiểm tra dữ liệu nguồn |
-| Cao | Có bằng chứng code không được phép thực thi, stored payload hiển thị cho nhiều người hoặc hành vi trái phép sau khi render | Mở incident, cô lập đường dữ liệu, vá lỗi và đánh giá phiên bị ảnh hưởng |
+| Informational | Deprecation notice or client error unrelated to XSS sinks | Log and monitor trends |
+| Low | Isolated CSP report on test resource or extension, no signs of exploitation | Verify source and config; do not auto-lock users |
+| Medium | Multiple CSP/Trusted Types signals on the same route with corresponding suspicious requests | Alert app team, reproduce in staging, and inspect source data |
+| High | Evidence of unauthorized code execution, stored payload rendered across users, or unauthorized post-render actions | Open incident, isolate data path, patch vulnerability, and assess affected sessions |
 
-Độ nghiêm trọng phụ thuộc vào nơi bị ảnh hưởng, quyền của người dùng, dữ liệu truy cập được và khả năng khai thác. Một vi phạm ở trang quản trị có thể có tác động cao hơn cùng loại signal ở một trang marketing tĩnh.
+Severity depends on impact location, user privileges, accessible data, and exploitability. A violation on an admin page typically carries higher impact than the same signal on a static marketing page.
 
-## Correlate và triage một XSS signal
+## Correlating and triaging an XSS signal
 
-Khi một cảnh báo xuất hiện, điều tra theo trình tự:
+When an alert fires, investigate sequentially:
 
-1. **Xác định nguồn:** signal đến từ CSP endpoint, browser event, Trusted Types, WAF, application log hay phản ánh người dùng? Kiểm tra schema và độ tin cậy của nguồn.
-2. **Xác định route và release:** route template, phiên bản ứng dụng, browser/version và thời điểm triển khai có liên quan.
-3. **Xác định directive hoặc sink:** ví dụ `script-src`, `script-src-elem`, `require-trusted-types-for` hoặc một WAF rule.
-4. **Kiểm tra request liên quan:** có tham số hoặc object vừa được tạo/cập nhật không? Có request cùng request ID hoặc thời điểm gần đó không?
-5. **Lần theo dữ liệu:** dữ liệu bắt đầu từ đâu, được lưu ở đâu, được encode/sanitize như thế nào và đi đến DOM sink nào?
-6. **Tái hiện an toàn:** dùng dữ liệu giả và browser test trong staging; không mở payload nghi ngờ trong profile chứa tài khoản thật.
-7. **Đánh giá tác động:** xác định người dùng, route, loại dữ liệu và quyền có thể bị ảnh hưởng.
-8. **Ghi kết luận:** phân biệt false positive, lỗi cấu hình, hành vi bị chặn và XSS đã thực thi; ghi bằng chứng còn thiếu.
+1. **Identify source:** did the signal come from CSP endpoint, browser event, Trusted Types, WAF, application logs, or user reports? Check schema and source reliability.
+2. **Identify route and release:** determine relevant route template, app version, browser/version, and deployment timestamp.
+3. **Identify directive or sink:** e.g., `script-src`, `script-src-elem`, `require-trusted-types-for`, or a WAF rule.
+4. **Inspect related requests:** were parameters or objects recently created/updated? Are there requests sharing a request ID or nearby timestamp?
+5. **Trace the data:** where did the data originate, where was it stored, how was it encoded/sanitized, and which DOM sink did it reach?
+6. **Reproduce safely:** use synthetic data and test browsers in staging; never open suspected payloads in profiles holding real accounts.
+7. **Assess impact:** determine affected users, routes, data types, and reachable privileges.
+8. **Document conclusion:** distinguish false positive, misconfiguration, blocked attempt, and executed XSS; note missing evidence.
 
-Ví dụ: WAF ghi nhận request chứa markup ở trường `displayName`; vài giây sau CSP endpoint nhận report `script-src-elem` trên `/profile`. Điều tra cần kiểm tra liệu trường đó có được lưu, trang profile có render trường bằng `innerHTML` hay không, report có cùng browser/session test hay chỉ trùng thời gian, và browser có chặn script thật không. Nếu payload chỉ được hiển thị như text, có thể đó là một lần thử bị phòng vệ chặn; nếu script thực thi, đây là sự cố XSS.
+Example: WAF flags a request containing markup in `displayName`; seconds later, the CSP endpoint receives a `script-src-elem` report on `/profile`. Investigation must check whether the field was persisted, whether `/profile` renders it via `innerHTML`, whether the report shares the browser/test session or merely coincides in time, and whether the browser actually blocked the script. If the payload rendered as plain text, defenses blocked the attempt; if the script executed, it is an XSS incident.
 
-## Bảo vệ endpoint nhận report
+## Protecting report-receiving endpoints
 
-CSP report endpoint thường phải nhận request không có cookie đăng nhập ứng dụng. Bất kỳ client nào có thể gửi HTTP request cũng có thể giả mạo một JSON giống report. Vì vậy, report là telemetry không tin cậy, không phải bằng chứng xác thực danh tính.
+CSP report endpoints typically accept requests without application login cookies. Any client able to send HTTP requests can spoof report-shaped JSON. Hence, reports are untrusted telemetry, not authenticated identity proof.
 
-Endpoint cần:
+The endpoint must:
 
-- Chấp nhận đúng content type và schema được hỗ trợ; kiểm tra report cũ và mới theo nhánh riêng.
-- Giới hạn kích thước body, số report mỗi batch, tốc độ request và thời gian xử lý.
-- Giới hạn độ dài chuỗi, số lượng trường và cấu trúc lồng; từ chối payload quá lớn hoặc sai định dạng.
-- Không fetch `blockedURL`, `sourceFile`, `documentURL` hay URL nào do report cung cấp; làm vậy có thể tạo SSRF.
-- Encode dữ liệu khi hiển thị trên dashboard; không render report như HTML.
-- Không dùng `Origin`, `Referer` hoặc `User-Agent` làm cơ chế xác thực.
-- Trả phản hồi gọn, thường là `204 No Content`, và xử lý bất đồng bộ nếu phân tích tốn tài nguyên.
-- Áp dụng quota, deduplication và retention để report giả mạo không làm cạn tài nguyên.
+- Accept only supported content types and schemas; handle legacy and modern reports on separate branches.
+- Limit body size, reports per batch, request rate, and processing time.
+- Limit string lengths, field counts, and nesting depth; reject oversized or malformed payloads.
+- Never fetch `blockedURL`, `sourceFile`, `documentURL`, or any report-supplied URL; doing so creates SSRF risk.
+- Encode data when rendering dashboards; never render reports as raw HTML.
+- Never use `Origin`, `Referer`, or `User-Agent` as authentication mechanisms.
+- Return compact responses, typically `204 No Content`, and process expensive analysis asynchronously.
+- Apply quotas, deduplication, and retention so spoofed reports cannot exhaust resources.
 
-Report endpoint cần có giám sát riêng: tỷ lệ request lỗi, batch bị từ chối, kích thước trung bình, nguồn report theo browser và tình trạng hàng đợi. Không để endpoint thu thập report trở thành đường DoS hoặc kho lưu dữ liệu cá nhân không kiểm soát.
+Report endpoints need dedicated monitoring: error request rates, rejected batches, average payload sizes, report distributions by browser, and queue health. Do not allow report ingestion endpoints to become a DoS vector or an uncontrolled store of personal data.
 
-## Bảo vệ quyền riêng tư khi thu thập XSS signal
+## Protecting privacy when collecting XSS signals
 
-Telemetry bảo mật có thể vô tình thu thập nhiều dữ liệu hơn cần thiết. URL, referrer, source sample, nội dung lỗi và stack trace có thể chứa dữ liệu cá nhân hoặc bí mật.
+Security telemetry can inadvertently capture excess data. URLs, referrers, source samples, error messages, and stack traces may contain personal data or secrets.
 
-Áp dụng nguyên tắc giảm thiểu:
+Apply minimization principles:
 
-- Lưu route template thay vì URL đầy đủ; loại bỏ query string và fragment.
-- Chỉ giữ origin của tài nguyên bị chặn khi mục tiêu điều tra không cần path.
-- Không bật `report-sample` mặc định; chỉ bật trong phạm vi hẹp, có thời hạn và kiểm soát truy cập.
-- Không ghi cookie, token, authorization header, nội dung biểu mẫu hoặc HTML đầy đủ.
-- Hạn chế quyền xem report thô; dashboard tổng hợp có thể phục vụ nhóm rộng hơn.
-- Đặt thời hạn lưu cho raw report, dữ liệu chuẩn hóa và incident evidence riêng biệt.
-- Ghi lại mục đích thu thập, người chịu trách nhiệm và cách xử lý yêu cầu xóa dữ liệu.
+- Store route templates instead of full URLs; strip query strings and fragments.
+- Retain only the origin of blocked resources when investigations do not require paths.
+- Never enable `report-sample` by default; enable only narrowly, temporarily, and with access control.
+- Never log cookies, tokens, authorization headers, form inputs, or full HTML.
+- Restrict access to raw reports; aggregate dashboards can serve wider teams.
+- Set separate retention periods for raw reports, normalized data, and incident evidence.
+- Document collection purpose, accountable owner, and handling of data deletion requests.
 
-Không dùng XSS telemetry để tạo fingerprint người dùng chi tiết. Nếu cần liên kết sự kiện trong một phiên điều tra, dùng mã tương quan ngẫu nhiên, thời hạn ngắn và chỉ cấp cho nhóm ứng phó.
+Do not use XSS telemetry to build detailed user fingerprints. If event correlation within an investigation is needed, use short-lived random correlation IDs restricted to responders.
 
-## Kiểm thử pipeline XSS signal
+## Testing the XSS signal pipeline
 
-Một pipeline giám sát cần được kiểm thử chủ động để biết tín hiệu có đi qua toàn bộ đường thu thập hay không. Dùng origin, tài khoản và payload vô hại do nhóm kiểm soát.
+Monitoring pipelines must be actively tested to confirm signals traverse the full collection path. Use controlled origins, accounts, and benign test payloads.
 
-Các test case cơ bản:
+Basic test cases:
 
-1. **CSP enforce:** tạo fixture có script inline không được cấp nonce/hash. Xác nhận browser chặn thực thi, phát `securitypolicyviolation` và gửi report nếu browser hỗ trợ endpoint đã cấu hình.
-2. **CSP Report-Only:** tạo cùng vi phạm với policy Report-Only. Xác nhận report được ghi nhận nhưng tài nguyên không bị chặn chỉ bởi policy Report-Only.
-3. **Trusted Types:** trong browser hỗ trợ, thử đưa chuỗi thường vào sink được bảo vệ. Xác nhận thao tác bị từ chối và tín hiệu được phân loại đúng.
-4. **Request/WAF:** gửi một chuỗi test vô hại vào fixture đã chỉ định để xác nhận rule được ghi nhận. Không dùng payload thực thi trên hệ thống production.
-5. **Khử trùng lặp:** tạo cùng một sự kiện qua nhiều nguồn để xác nhận dashboard không đếm thành nhiều incident độc lập.
-6. **Dữ liệu riêng tư:** đưa query giả lập chứa dữ liệu nhạy cảm vào fixture và xác nhận pipeline loại bỏ query, sample và trường không cần thiết.
-7. **Endpoint lỗi:** gửi JSON sai định dạng, batch quá lớn và tốc độ cao trên môi trường test. Xác nhận endpoint giới hạn tài nguyên và không lộ stack trace.
-8. **Browser không hỗ trợ:** xác nhận ứng dụng vẫn hoạt động an toàn khi Reporting API hoặc Trusted Types không có; dashboard thể hiện rõ thiếu telemetry.
+1. **CSP enforce:** create a fixture with an inline script lacking a nonce/hash. Confirm the browser blocks execution, emits `securitypolicyviolation`, and sends a report if the browser supports the configured endpoint.
+2. **CSP Report-Only:** trigger the same violation under a Report-Only policy. Confirm the report is recorded without blocking execution solely from the Report-Only policy.
+3. **Trusted Types:** in supporting browsers, pass a plain string into a protected sink. Confirm the operation is rejected and the signal is classified accurately.
+4. **Request/WAF:** send a benign test string to a designated fixture to verify rule logging. Never use live exploit payloads against production systems.
+5. **Deduplication:** trigger the same event across multiple sources to confirm dashboards do not count it as multiple independent incidents.
+6. **Privacy:** supply a mock query string containing sensitive values in a fixture and verify the pipeline strips queries, samples, and unnecessary fields.
+7. **Endpoint resilience:** send malformed JSON, oversized batches, and high rates in test environments. Confirm the endpoint enforces resource limits without leaking stack traces.
+8. **Unsupported browsers:** confirm the application continues operating safely when Reporting API or Trusted Types are absent; dashboards clearly reflect missing telemetry.
 
-Ví dụ kiểm thử browser event bằng Playwright có thể dùng một route fixture chỉ tồn tại trong môi trường test:
+Example browser event test using Playwright against a test-only fixture route:
 
 ~~~javascript
 import { test, expect } from '@playwright/test';
@@ -318,76 +318,76 @@ test('records a blocked inline script as a CSP signal', async ({ page }) => {
 });
 ~~~
 
-Fixture `/__test/xss-signal` phải trả CSP enforce và chứa inline script vô hại không được cấp phép. `recordSignalForTest` chỉ là kênh quan sát trong test; không dùng nó làm telemetry production. Test phải xác nhận thêm script không được thực thi, ví dụ bằng một cờ kiểm thử không được thiết lập. Không dùng `page.evaluate()` để chèn script rồi suy ra CSP đã chặn payload trong parser của document, vì lệnh automation có thể có quyền thực thi khác với script inline trong HTML.
+Fixture `/__test/xss-signal` must return enforced CSP and contain an unauthorized benign inline script. `recordSignalForTest` is solely a test observation channel; never use it as production telemetry. The test should also verify the script did not execute, e.g., via an unset test flag. Do not use `page.evaluate()` to inject scripts and infer that CSP blocked payloads in the document parser, because automation commands may hold different execution privileges than inline HTML scripts.
 
-## Xử lý khi xác nhận XSS
+## Handling confirmed XSS
 
-Khi có bằng chứng XSS đã thực thi hoặc dữ liệu bị truy cập trái phép, xử lý như incident bảo mật:
+When evidence confirms XSS executed or data was accessed without authorization, handle it as a security incident:
 
-1. Ghi nhận route, release, browser, thời điểm, signal nguồn và bằng chứng đã được lọc dữ liệu nhạy cảm.
-2. Xác định source và sink; tìm mọi nơi cùng component hoặc template được dùng.
-3. Tạm thời vô hiệu hóa hoặc giới hạn chức năng bị ảnh hưởng nếu cần để ngăn thêm dữ liệu đi qua đường lỗi.
-4. Sửa nguyên nhân gốc bằng output encoding theo ngữ cảnh, sanitizer phù hợp, API DOM an toàn và kiểm soát URL/script loader.
-5. Dùng CSP và Trusted Types làm lớp phòng vệ bổ sung; không chỉ thêm rule chặn một payload cụ thể.
-6. Kiểm tra các bản ghi đã lưu để xác định stored payload có còn được render ở nơi khác không.
-7. Đánh giá khả năng cookie/session hoặc dữ liệu tài khoản bị truy cập. Nếu có căn cứ session bị lộ, thu hồi phiên và token theo quy trình ứng phó.
-8. Triển khai bản vá, chạy regression test và theo dõi signal sau phát hành để xác nhận lỗi đã được xử lý.
-9. Ghi lại phạm vi ảnh hưởng, quyết định thông báo và biện pháp phòng ngừa tái diễn.
+1. Record route, release, browser, timestamp, source signals, and sanitized evidence.
+2. Identify source and sink; locate every instance sharing the same component or template.
+3. Temporarily disable or restrict the affected feature if necessary to halt further data flow through the vulnerable path.
+4. Fix the root cause with context-aware output encoding, proper sanitizers, safe DOM APIs, and URL/script-loader controls.
+5. Use CSP and Trusted Types as defense-in-depth layers; never rely solely on adding rules blocking a single payload.
+6. Audit stored records to check whether stored payloads render elsewhere.
+7. Assess potential exposure of cookies/sessions or account data. If evidence indicates session compromise, revoke sessions and tokens per incident response procedures.
+8. Deploy the patch, run regression tests, and monitor post-release signals to confirm remediation.
+9. Document impact scope, notification decisions, and preventive measures.
 
-Không xóa report hoặc log gốc trước khi bảo toàn bằng chứng cần thiết. Đồng thời, không sao chép payload hay dữ liệu cá nhân vào ticket rộng quyền truy cập; dùng bản đã làm sạch và tham chiếu đến kho bằng chứng được kiểm soát.
+Do not delete original reports or logs before preserving required evidence. At the same time, never copy raw payloads or personal data into broadly accessible tickets; use sanitized summaries and reference access-controlled evidence stores.
 
-## Chỉ số vận hành và cảnh báo
+## Operational metrics and alerting
 
-Dashboard XSS signal nên cho phép xem xu hướng và drill-down theo route, release, browser, directive và nguồn telemetry. Các chỉ số hữu ích gồm:
+XSS signal dashboards should support trend views and drill-down by route, release, browser, directive, and telemetry source. Useful metrics include:
 
-- Số CSP violation theo directive và disposition (enforce/report-only).
-- Số Trusted Types violation theo route và phiên bản ứng dụng.
-- Số WAF match theo rule ID, action và endpoint.
-- Tỷ lệ signal lặp lại sau khi đã deduplicate.
-- Số route có nhiều nguồn signal cùng xuất hiện trong một cửa sổ thời gian.
-- Tỷ lệ report hợp lệ, report bị từ chối và độ trễ từ lúc nhận đến lúc xử lý.
-- Thời gian từ cảnh báo đến triage, xác nhận và khắc phục.
+- CSP violation counts by directive and disposition (enforce/report-only).
+- Trusted Types violation counts by route and application version.
+- WAF match counts by rule ID, action, and endpoint.
+- Duplicate signal ratio post-deduplication.
+- Count of routes receiving coinciding signals from multiple sources within a time window.
+- Valid report rates, rejected reports, and ingestion-to-processing latency.
+- Time from alert to triage, confirmation, and remediation.
 
-Không đặt cảnh báo chỉ dựa trên tổng số report toàn hệ thống. Một đợt rollout CSP có thể làm report tăng mạnh mà không có cuộc tấn công. Nên so sánh với baseline theo route, release và browser; cảnh báo khi có thay đổi bất thường hoặc nhiều nguồn độc lập cùng xác nhận.
+Do not set alerts solely on system-wide total report counts. A CSP rollout can spike reports without any attack. Compare against baselines by route, release, and browser; alert on anomalous changes or corroboration across multiple independent sources.
 
-Một quy tắc cảnh báo minh họa: tạo cảnh báo ưu tiên khi một route nhạy cảm có CSP `script-src` violation tăng đột ngột, đồng thời WAF phát hiện request có dấu hiệu XSS trên cùng route và phiên bản ứng dụng vừa thay đổi. Cần cho phép người trực xác nhận correlation thay vì tự động khóa tài khoản chỉ dựa trên mẫu này.
+Illustrative alert rule: raise a priority alert when a sensitive route sees a sudden spike in CSP `script-src` violations alongside WAF detections of XSS-like requests on the same route after a recent app version change. Require on-call confirmation of correlation rather than automatically locking accounts based solely on this pattern.
 
-## Lỗi thường gặp khi vận hành XSS signal
+## Common mistakes when operating XSS signals
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi mọi CSP report là XSS thành công | Tạo nhiều incident giả và mất niềm tin vào cảnh báo | Phân biệt hành vi bị chặn, cấu hình sai và thực thi đã xác nhận |
-| Coi không có report là không có XSS | Bỏ sót XSS không vi phạm CSP hoặc browser không gửi report | Kết hợp kiểm thử, SAST/DAST, log ứng dụng và phản ánh người dùng |
-| Lưu nguyên URL và sample | Rò rỉ token, PII hoặc nội dung người dùng | Chuẩn hóa route, rút gọn URL và hạn chế sample |
-| Tin `Origin` hoặc `User-Agent` trong report | Client giả mạo có thể làm sai phân tích | Coi payload là telemetry không tin cậy, xác minh bằng nguồn khác |
-| Không khử trùng lặp | Một hành vi tạo nhiều cảnh báo | Dùng fingerprint từ trường đã làm sạch và cửa sổ thời gian |
-| Chặn người dùng tự động theo một WAF rule | Chặn nhầm nội dung hợp lệ và dễ bị lạm dụng gây từ chối dịch vụ | Triage theo ngữ cảnh và dùng nhiều tín hiệu |
-| Dùng regex để kết luận payload đã thực thi | Bỏ sót biến thể và nhầm nội dung hợp lệ | Xác minh source-to-sink và hành vi runtime |
-| Chỉ thu thập lỗi JavaScript | Không thấy các XSS chạy thành công mà không phát sinh lỗi | Kết hợp CSP, Trusted Types, server và test chủ động |
+| Treating every CSP report as successful XSS | Creates false incidents and erodes alert trust | Distinguish blocked attempts, misconfigurations, and confirmed execution |
+| Treating zero reports as zero XSS | Misses XSS bypassing CSP or non-reporting browsers | Combine testing, SAST/DAST, app logs, and user reports |
+| Storing raw URLs and samples | Leaks tokens, PII, or user content | Normalize routes, truncate URLs, and restrict samples |
+| Trusting `Origin` or `User-Agent` in reports | Spoofed clients distort analysis | Treat payloads as untrusted telemetry; verify via other sources |
+| Skipping deduplication | One behavior generates multiple alerts | Use fingerprints from sanitized fields and time windows |
+| Auto-blocking users on a single WAF rule | Blocks legitimate content and enables DoS abuse | Triage by context and require multiple signals |
+| Using regex to conclude payload execution | Misses variants and misclassifies valid content | Verify source-to-sink paths and runtime behavior |
+| Collecting only JavaScript errors | Misses XSS that runs cleanly without throwing | Combine CSP, Trusted Types, server logs, and active tests |
 
-## Checklist XSS signal
+## XSS signal checklist
 
-- [ ] Có danh sách nguồn tín hiệu: CSP, Trusted Types, client error, WAF và application log.
-- [ ] Phân biệt signal, sự kiện bị chặn và incident XSS đã xác nhận.
-- [ ] CSP enforce và Report-Only được cấu hình, kiểm thử theo browser mục tiêu.
-- [ ] `securitypolicyviolation` event chỉ gửi trường cần thiết và không gửi nonce/sample thô.
-- [ ] Trusted Types violation được phân loại riêng với lỗi JavaScript chung.
-- [ ] Endpoint report kiểm tra schema, giới hạn kích thước/tốc độ và coi payload là không tin cậy.
-- [ ] URL, query, referrer, source sample, cookie và token được giảm thiểu hoặc loại bỏ.
-- [ ] Signal được chuẩn hóa, deduplicate và liên kết với route/release phù hợp.
-- [ ] Dashboard có baseline và phân tích theo directive, browser, route và disposition.
-- [ ] Có quy trình triage, tái hiện an toàn, bảo toàn bằng chứng và ứng phó incident.
-- [ ] Có test chủ động xác nhận pipeline hoạt động và có thể nhận biết browser thiếu telemetry.
-- [ ] Biện pháp sửa tập trung vào source/sink và nguyên nhân gốc, không chỉ chặn payload cụ thể.
+- [ ] Inventory of signal sources maintained: CSP, Trusted Types, client errors, WAF, and application logs.
+- [ ] Signals, blocked events, and confirmed XSS incidents clearly distinguished.
+- [ ] CSP enforce and Report-Only configured and tested across target browsers.
+- [ ] `securitypolicyviolation` events transmit only required fields without raw nonces/samples.
+- [ ] Trusted Types violations classified separately from general JavaScript errors.
+- [ ] Report endpoint validates schemas, limits size/rate, and treats payloads as untrusted.
+- [ ] URLs, queries, referrers, source samples, cookies, and tokens minimized or stripped.
+- [ ] Signals normalized, deduplicated, and correlated with routes/releases.
+- [ ] Dashboards include baselines and breakdowns by directive, browser, route, and disposition.
+- [ ] Triage, safe reproduction, evidence preservation, and incident response procedures exist.
+- [ ] Active tests verify pipeline functionality and detect browsers lacking telemetry.
+- [ ] Remediations target source/sink root causes rather than blocking individual payloads.
 
-## Câu hỏi tự kiểm tra
+## Self-check questions
 
-1. Vì sao CSP violation không đồng nghĩa với XSS đã thực thi?
-2. Những trường nào trong CSP report có thể chứa dữ liệu nhạy cảm?
-3. Trusted Types violation giúp tìm lỗi DOM XSS như thế nào, và vì sao vẫn có thể là lỗi ứng dụng thông thường?
-4. Vì sao WAF match hoặc request chứa chuỗi giống payload không đủ để kết luận XSS?
-5. Làm thế nào liên kết CSP report với request server mà không lưu cookie hoặc URL đầy đủ?
-6. Vì sao cần kiểm thử pipeline trên browser không hỗ trợ Reporting API hoặc Trusted Types?
-7. Khi nào một XSS signal cần được nâng thành incident và cần bảo toàn bằng chứng nào?
+1. Why doesn't a CSP violation equate to executed XSS?
+2. Which fields in a CSP report can contain sensitive data?
+3. How do Trusted Types violations help locate DOM XSS bugs, and why might they still reflect ordinary application bugs?
+4. Why are WAF matches or requests containing payload-like strings insufficient to conclude XSS?
+5. How can CSP reports be correlated with server requests without storing cookies or full URLs?
+6. Why must pipelines be tested on browsers lacking Reporting API or Trusted Types support?
+7. When should an XSS signal be escalated into an incident, and what evidence must be preserved?
 
-XSS signal có giá trị khi được thu thập có chọn lọc, đặt đúng ngữ cảnh và đối chiếu với bằng chứng khác. Hãy dùng CSP và Trusted Types để quan sát hành vi browser, log server để lần theo dữ liệu và kiểm thử chủ động để xác minh pipeline. Khi phát hiện bất thường, ưu tiên tìm source và sink gây ra vấn đề, đánh giá tác động và sửa nguyên nhân gốc.
+XSS signals are valuable when collected selectively, placed in proper context, and corroborated with additional evidence. Use CSP and Trusted Types to observe browser behavior, server logs to trace data flows, and active testing to verify the pipeline. When anomalies arise, prioritize locating the source and sink causing the issue, assessing impact, and fixing the root cause.

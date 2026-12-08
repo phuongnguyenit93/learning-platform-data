@@ -1,49 +1,49 @@
-# Phụ thuộc, chu kỳ và mức độ tập trung trách nhiệm
+# Dependencies, Cycles, and Responsibility Concentration
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Chỉ số chất lượng** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu cách sử dụng số liệu về **quan hệ phụ thuộc**, **chu kỳ phụ thuộc** và **mức độ tập trung trách nhiệm** để nhận diện những khu vực mã nguồn có thể khó hiểu, khó kiểm thử hoặc khó thay đổi.
+In the **Quality Metrics** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we explore how to use measurements of **dependencies**, **dependency cycles**, and **responsibility concentration (cohesion)** to spot areas of source code that may be hard to understand, hard to test, or hard to change.
 
-Module hướng đến việc **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Các chỉ số giúp đặt câu hỏi và theo dõi xu hướng, nhưng không tự đưa ra phán quyết rằng một thiết kế “tốt” hay “xấu”. Để diễn giải đúng, ta phải xác định **đơn vị đo**, **chiều phụ thuộc**, **phạm vi dữ liệu** và **lý do một thành phần tồn tại**.
+The module aims to **understand the properties that determine whether source code is reliable, understandable, and easy to change**. Metrics help raise questions and track trends, without automatically pronouncing a design "good" or "bad." To interpret them accurately, you must define the **unit of measurement**, **dependency direction**, **data scope**, and **why a component exists**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **fan-in**, **fan-out**, các phép đếm phụ thuộc vào/ra và chỉ số bất ổn định phụ thuộc.
-- Xác định **chu kỳ** trong đồ thị có hướng, phân biệt chu kỳ ở cấp lớp, package và artifact.
-- Phân tích **cohesion** (tính kết dính trách nhiệm) bằng các nhóm hành vi và lý do thay đổi, thay vì chỉ dựa vào số phương thức hoặc một điểm LCOM.
-- Đọc, so sánh và kiểm chứng số liệu trước/sau một thay đổi kiến trúc.
-- Dùng ví dụ Java 17 để tính chỉ số trên đồ thị package nhỏ và viết JUnit 5 kiểm tra trường hợp có/không có chu kỳ.
-- Đề xuất cải tiến thiết kế dựa trên **rủi ro thực tế**, không chạy theo điểm số.
+- Explain **fan-in**, **fan-out**, incoming/outgoing dependency counts, and dependency instability metrics.
+- Identify **cycles** in directed graphs, distinguishing class-level, package-level, and artifact-level cycles.
+- Analyze **cohesion** (responsibility concentration) via behavioral groups and reasons to change, rather than relying only on method count or an LCOM score.
+- Read, compare, and verify metrics before and after an architectural change.
+- Use a Java 17 example to compute metrics on a small package graph and write JUnit 5 tests checking cyclic vs. acyclic cases.
+- Propose design improvements grounded in **real risk**, rather than chasing scores.
 
-## 2. Vì sao cần đo quan hệ giữa các phần mã?
+## 2. Why Measure Relationships Between Code Parts?
 
-Giả sử một đội bảo trì ứng dụng bán hàng với các thành phần:
+Suppose a team maintains a commerce application with these components:
 
-- **domain:** khái niệm và quy tắc nghiệp vụ.
-- **application:** điều phối use case và định nghĩa các port cần dùng.
-- **adapter:** hiện thực các port bằng database hoặc dịch vụ ngoài.
-- **web:** nhận request và trả response.
-- **bootstrap:** lắp ghép các hiện thực tại điểm khởi tạo.
+- **domain:** business concepts and rules.
+- **application:** orchestrates use cases and defines required ports.
+- **adapter:** implements ports using databases or external services.
+- **web:** handles requests and returns responses.
+- **bootstrap:** wires concrete implementations at startup.
 
-Một thay đổi nhỏ ở loại dữ liệu trong `domain` có thể buộc nhiều nơi chỉnh theo. Điều này không nhất thiết là lỗi: các phần khác **cần** biết mô hình nghiệp vụ. Ngược lại, nếu `domain` phải import lớp JDBC hoặc HTTP framework, một cập nhật hạ tầng có thể khiến lõi nghiệp vụ bị ảnh hưởng — dấu hiệu đáng điều tra.
+A small edit to a data type in `domain` may require updates in several other places. That is not necessarily a flaw: other layers **need** to know the domain model. Conversely, if `domain` imports JDBC classes or an HTTP framework, an infrastructure upgrade can ripple into the core business logic—a clear sign worth investigating.
 
-Số liệu phụ thuộc giúp trả lời:
+Dependency metrics help answer:
 
-1. **Ai đang phụ thuộc vào ai?** Phần nào có nhiều bên dùng, phần nào phải biết nhiều chi tiết bên ngoài?
-2. **Có đường phụ thuộc vòng không?** Có thể tách, build, kiểm thử hoặc thay thế một phần độc lập không?
-3. **Một thành phần có chứa các trách nhiệm liên quan không?** Hay nhiều lý do thay đổi khác nhau bị đặt chung?
-4. **Khu vực nào có rủi ro lan truyền thay đổi cao?** Nên ưu tiên review, kiểm thử hoặc tách ranh giới ở đâu?
+1. **Who depends on whom?** Which parts have many dependents, and which know about many external details?
+2. **Are there circular dependency paths?** Can a part be isolated, built, tested, or replaced independently?
+3. **Does a component hold cohesive responsibilities?** Or are unrelated reasons to change bundled together?
+4. **Which areas carry high change-propagation risk?** Where should reviews, tests, or boundary splits focus?
 
-Những câu hỏi này hữu ích hơn câu hỏi “Làm sao để tất cả chỉ số về 0?”.
+These questions are far more useful than asking "How do we drive every metric to 0?".
 
-## 3. Đồ thị phụ thuộc là nền tảng của phép đo
+## 3. Dependency Graphs Are the Foundation of Measurement
 
-Ta biểu diễn cấu trúc bằng một **đồ thị có hướng**:
+We represent structure as a **directed graph**:
 
-- **Đỉnh (node):** một lớp, package, module build, hoặc service — phải chọn *một loại* rõ ràng cho từng phép đo.
-- **Cạnh có hướng** `A -> B`: thành phần `A` **phụ thuộc vào** thành phần `B` theo quy tắc đo đã chọn.
-- **Đường đi:** một chuỗi phụ thuộc, chẳng hạn `web -> application -> domain`.
-- **Chu kỳ:** một đường có hướng quay lại đỉnh bắt đầu, ví dụ `application -> adapter -> application`.
+- **Node (vertex):** a class, package, build module, or service—pick *one consistent type* per measurement.
+- **Directed edge** `A -> B`: component `A` **depends on** component `B` per the chosen measurement rule.
+- **Path:** a dependency chain, such as `web -> application -> domain`.
+- **Cycle:** a directed path returning to its starting node, such as `application -> adapter -> application`.
 
 ```mermaid
 flowchart LR
@@ -56,78 +56,78 @@ flowchart LR
     B --> X
 ```
 
-Trong sơ đồ, `application` phụ thuộc vào `domain`, còn `adapter` phụ thuộc vào `application` để hiện thực hợp đồng. Tại runtime, một đối tượng application có thể gọi phương thức trên adapter được truyền vào; **hướng lời gọi lúc chạy** không đồng nghĩa mã application phải **import lớp adapter**.
+In this diagram, `application` depends on `domain`, while `adapter` depends on `application` to implement its contracts. At runtime, an application object can invoke methods on an injected adapter instance; **runtime call direction** does not mean `application` source code must **import adapter classes**.
 
-### Phạm vi đo phải được xác định trước
+### Measurement Scope Must Be Defined First
 
-Cùng một hệ thống có nhiều đồ thị hợp lệ:
+The same system admits multiple valid graphs:
 
-| Đơn vị đỉnh | Cạnh phụ thuộc ví dụ | Phù hợp để quan sát |
+| Node unit | Example dependency edge | Suitable for observing |
 | --- | --- | --- |
-| **Class** | Lớp A có trường, tham số hoặc lời gọi dùng lớp B | Liên kết giữa các lớp, nguy cơ lớp phụ thuộc quá nhiều kiểu |
-| **Package** | Có ít nhất một lớp của package A dùng lớp thuộc package B | Ranh giới package, chiều phụ thuộc giữa các nhóm trách nhiệm |
-| **Build module/artifact** | Artifact A khai báo hoặc thực tế phụ thuộc artifact B | Mức cô lập và chi phí build/phát hành |
-| **JPMS named module** | A khai báo `requires B` | Hợp đồng module path và việc đọc module khác |
-| **Service** | Service A gọi HTTP hoặc gửi yêu cầu đến service B | Phụ thuộc vận hành và rủi ro khi triển khai phân tán |
+| **Class** | Class A has a field, parameter, or call using Class B | Class-level coupling, risk of classes knowing too many types |
+| **Package** | At least one class in package A uses a class in package B | Package boundaries, dependency direction across responsibility groups |
+| **Build module/artifact** | Artifact A declares or uses Artifact B | Isolation and build/release cost |
+| **JPMS named module** | A declares `requires B` | Module-path contracts and cross-module visibility |
+| **Service** | Service A makes HTTP or messaging calls to Service B | Operational dependencies and distributed deployment risks |
 
-Một kết quả “package A có fan-out bằng 4” **không thể** so trực tiếp với “class X có fan-out bằng 4” vì chúng là những đơn vị đo khác nhau. Tương tự, phụ thuộc khai báo trong build không giống quan hệ class đã biên dịch hoặc cuộc gọi HTTP lúc chạy.
+A finding like "package A has fan-out 4" **cannot** be compared directly to "class X has fan-out 4" because they use different units. Likewise, declared build dependencies differ from compiled class links or runtime HTTP calls.
 
-Để theo dõi xu hướng, hãy giữ **cùng cách xác định đỉnh, cạnh, package nguồn, nguồn dữ liệu và phiên bản công cụ** giữa các lần đo.
+To track trends, keep **node definition, edge definition, source packages, data source, and tool version** identical across measurements.
 
-## 4. Fan-in, fan-out và ý nghĩa của chiều phụ thuộc
+## 4. Fan-In, Fan-Out, and the Meaning of Dependency Direction
 
-Với đồ thị có hướng, ở một đỉnh `P`:
+In a directed graph, for a node `P`:
 
-- **Fan-in(P)**: số **đỉnh khác nhau** có cạnh trực tiếp trỏ **vào P**.
-- **Fan-out(P)**: số **đỉnh khác nhau** mà `P` có cạnh trực tiếp trỏ **ra ngoài**.
+- **Fan-in(P):** number of **distinct nodes** with a direct edge pointing **into P**.
+- **Fan-out(P):** number of **distinct nodes** to which `P` has a direct edge pointing **outward**.
 
-Trong bài học, ta đếm **đỉnh phụ thuộc duy nhất**: nếu package A có 12 lớp cùng dùng package B, đồ thị package vẫn chỉ có **một cạnh A -> B**. Một công cụ khác có thể đếm số tham chiếu hoặc số lớp liên quan và cho kết quả khác.
+In this lesson, we count **unique dependent nodes**: if package A has 12 classes using package B, the package graph still holds **one edge `A -> B`**. Other tools may count individual type references or participating classes and produce different numbers.
 
-Xét đồ thị ở mục 3 với năm package:
+Using the five-package graph from Section 3:
 
-| Package | Package phụ thuộc vào nó | Fan-in | Package nó phụ thuộc | Fan-out |
+| Package | Packages depending on it | Fan-in | Packages it depends on | Fan-out |
 | --- | --- | ---: | --- | ---: |
-| `domain` | `application`, `adapter` | **2** | Không có | **0** |
+| `domain` | `application`, `adapter` | **2** | None | **0** |
 | `application` | `adapter`, `web`, `bootstrap` | **3** | `domain` | **1** |
 | `adapter` | `bootstrap` | **1** | `application`, `domain` | **2** |
 | `web` | `bootstrap` | **1** | `application` | **1** |
-| `bootstrap` | Không có | **0** | `web`, `application`, `adapter` | **3** |
+| `bootstrap` | None | **0** | `web`, `application`, `adapter` | **3** |
 
-**Diễn giải không máy móc:**
+**Non-mechanical interpretation:**
 
-- `domain` có fan-in cao hơn fan-out là **hợp lý** nếu nó biểu diễn mô hình ổn định mà nhiều thành phần cần dùng.
-- `bootstrap` có fan-out lớn vì cần biết các hiện thực để lắp ghép. Đây là **trách nhiệm của composition root**, không phải lập tức là lỗi.
-- `application` có nhiều bên phụ thuộc: khi thay đổi API của nó, tác động tiềm năng có thể rộng. Cần quản lý tương thích và kiểm thử tốt.
-- `adapter` phụ thuộc hai nhóm khác vì nó cần biết cả hợp đồng application và kiểu domain. Con số này tự nó không nói adapter thiết kế sai.
+- `domain` having higher fan-in than fan-out makes **sense** if it models stable concepts needed by many layers.
+- `bootstrap` having high fan-out occurs because it must know concrete implementations to wire them. That is the **composition root's job**, not immediately a flaw.
+- `application` has multiple dependents: changing its API carries broad potential impact, requiring compatibility care and strong tests.
+- `adapter` depends on two other packages because it needs both application contracts and domain types. That count alone does not indicate flawed adapter design.
 
-### Afferent và efferent coupling
+### Afferent and Efferent Coupling
 
-Trong một số mô hình đo ở mức package, ta gặp:
+In some package-level measurement models, you encounter:
 
-- **Afferent coupling (Ca)**: mức các thành phần **bên ngoài phụ thuộc vào** package.
-- **Efferent coupling (Ce)**: mức các thành phần **bên trong package phụ thuộc ra bên ngoài**.
+- **Afferent coupling (Ca):** degree to which **external components depend on** the package.
+- **Efferent coupling (Ce):** degree to which **components inside the package depend outward**.
 
-Những định nghĩa/triển khai phổ biến của `Ca` và `Ce` có thể **đếm số lớp tham gia quan hệ**, không phải số package kề. Vì vậy **fan-in/fan-out cấp package** trong bảng ở trên là một phép đo đơn giản trên đồ thị package, **không mặc nhiên đồng nhất** với các giá trị Ca/Ce do công cụ khác báo cáo. Chỉ dùng số liệu để so sánh khi định nghĩa phép đếm giống nhau.
+Common definitions/implementations of `Ca` and `Ce` often **count participating classes**, not neighboring packages. Therefore, **package-level fan-in/fan-out** in the table above is a simplified graph metric and **not automatically identical** to `Ca`/`Ce` values reported by other tools. Compare numbers only when counting definitions match.
 
-Fan-in lớn là dấu hiệu “nhiều nơi biết đến P”, còn fan-out lớn là dấu hiệu “P biết nhiều thứ khác”. Cả hai cần bối cảnh: một lớp điều phối có thể cần nhiều cổng tích hợp; một kiểu giá trị dùng rộng rãi có thể có fan-in cao mà vẫn dễ hiểu.
+High fan-in indicates "many places know about P," while high fan-out indicates "P knows about many other things." Both need context: an orchestrator may legitimately touch multiple integration ports; a widely used value type can have high fan-in while staying simple.
 
-## 5. Tỷ lệ bất ổn định phụ thuộc: hữu ích nhưng dễ bị diễn giải sai
+## 5. Dependency Instability Ratio: Useful Yet Easy to Misinterpret
 
-Một chỉ số thường dùng trong phân tích package là:
+A metric commonly used in package analysis is:
 
 \[
 I = \frac{Ce}{Ca + Ce}
 \]
 
-Trong đó `Ca` và `Ce` phải được tính theo **cùng một định nghĩa coupling**, trên cùng phạm vi phân tích. Khi tổng lớn hơn 0, tỷ lệ nằm trong khoảng từ `0` đến `1`:
+Where `Ca` and `Ce` must be computed under the **same coupling definition** across the same analysis scope. When the sum exceeds 0, the ratio ranges from `0` to `1`:
 
-- **Gần 0:** nhiều thành phần khác phụ thuộc vào package hơn số phụ thuộc mà package tạo ra; nó có thể khó thay đổi hợp đồng mà không ảnh hưởng bên dùng.
-- **Gần 1:** package phụ thuộc ra ngoài nhiều nhưng ít thành phần khác phụ thuộc vào nó; nó có thể dễ bị tác động bởi thay đổi từ các thành phần mà nó sử dụng.
-- **Không có cạnh nào:** `Ca = Ce = 0`, phép chia `0/0` **không xác định**. Không tự điền `I = 0` hoặc `I = 1` để biến “không có dữ liệu liên kết” thành một kết luận về tính ổn định.
+- **Near 0:** more external components depend on the package than it depends outward; changing its contract may affect many consumers.
+- **Near 1:** the package depends heavily outward with few dependents; it may be exposed to changes in the components it uses.
+- **No edges:** `Ca = Ce = 0`, making `0/0` **undefined**. Never quietly fill in `I = 0` or `I = 1` to turn "no connection data" into a stability conclusion.
 
-Từ **“bất ổn định”** trong tên chỉ số mô tả **cấu trúc phụ thuộc**, không đo trực tiếp số lần có bug, tốc độ thay đổi thực tế hay khả năng uptime của dịch vụ.
+The word **"instability"** in the metric name describes **dependency structure**, not bug frequency, actual churn speed, or service uptime.
 
-Để minh họa trên **đồ thị package đơn giản** trong mục 4, ta có thể tự định nghĩa một tỷ lệ tương tự:
+To illustrate on the **simple package graph** in Section 4, we can define a similar ratio:
 
 \[
 I_{\text{graph}}(P) =
@@ -135,43 +135,43 @@ I_{\text{graph}}(P) =
 {\operatorname{fanIn}(P) + \operatorname{fanOut}(P)}
 \]
 
-Đây là **chỉ số minh họa dùng bậc vào/ra của đỉnh package**, không được coi là kết quả Ca/Ce chuẩn của mọi công cụ. Từ bảng ở mục 4:
+This is an **illustrative metric using package node degrees**, not to be mistaken for standard `Ca`/`Ce` output across all tools. From Section 4's table:
 
 | Package | Fan-in | Fan-out | `I_graph` |
 | --- | ---: | ---: | ---: |
-| `domain` | 2 | 0 | **0,00** |
-| `application` | 3 | 1 | **0,25** |
-| `adapter` | 1 | 2 | **0,67** (làm tròn) |
-| `web` | 1 | 1 | **0,50** |
-| `bootstrap` | 0 | 3 | **1,00** |
+| `domain` | 2 | 0 | **0.00** |
+| `application` | 3 | 1 | **0.25** |
+| `adapter` | 1 | 2 | **0.67** (rounded) |
+| `web` | 1 | 1 | **0.50** |
+| `bootstrap` | 0 | 3 | **1.00** |
 
-Không có lý do để “sửa” `bootstrap` thành `I_graph = 0,5` chỉ vì số 1,00 trông xấu. Nhiệm vụ của nó là phụ thuộc vào các hiện thực để tạo hệ thống. Chỉ số gợi câu hỏi **“package này có đang phụ thuộc đúng những gì vai trò của nó cần?”**, không cung cấp đáp án.
+There is no reason to "fix" `bootstrap` to `I_graph = 0.5` just because 1.00 looks extreme. Its job is depending on implementations to assemble the system. The metric prompts the question **"is this package depending on what its role requires?"**, rather than giving the answer.
 
-### Đừng nhầm chiều nhân quả
+### Do Not Confuse Direction of Causation
 
-Nếu sau khi tách module một cách hợp lý mà fan-out giảm, thay đổi đó **có thể** giảm phạm vi tác động — nhưng số giảm không tự chứng minh việc refactor cải thiện tính đúng đắn hoặc hiệu năng. Ngược lại, việc thêm một abstraction có thể tạo thêm cạnh phụ thuộc trong khi **giảm sự phụ thuộc vào công nghệ dễ thay đổi**. Chất lượng ranh giới quan trọng hơn số cạnh tuyệt đối.
+If splitting a module properly lowers fan-out, that change **may** narrow blast radius—yet the lower number alone does not prove correctness or performance improved. Conversely, introducing an abstraction can add a dependency edge while **reducing reliance on volatile technology**. Boundary quality matters more than raw edge counts.
 
-## 6. Chu kỳ phụ thuộc: một rủi ro khác với số lượng phụ thuộc
+## 6. Dependency Cycles: A Different Risk From Dependency Count
 
-Đồ thị `A -> B -> C -> A` có **chu kỳ** vì có đường đi theo hướng cạnh quay lại điểm xuất phát. Một chu kỳ có thể xuất hiện ở nhiều mức:
+A graph `A -> B -> C -> A` contains a **cycle** because a directed path returns to its starting node. Cycles can appear at multiple levels:
 
-- **Class:** các lớp gọi hoặc giữ tham chiếu kiểu lẫn nhau.
-- **Package:** có đường phụ thuộc khép kín giữa các package.
-- **Build module:** các subproject cần nhau theo vòng, có thể khiến công cụ build không thể sắp xếp thứ tự.
-- **Service/runtime:** các service phụ thuộc nhau để hoàn thành một thao tác, có thể gây chuỗi lỗi khi một service không sẵn sàng.
+- **Class:** classes calling or holding type references to each other.
+- **Package:** a closed dependency loop across packages.
+- **Build module:** subprojects requiring each other circularly, potentially preventing the build tool from ordering builds.
+- **Service/runtime:** services calling each other to complete one operation, risking cascading failures when one is unavailable.
 
-Chu kỳ package là tín hiệu đáng điều tra vì có thể khiến **việc thay đổi một package lan qua cả nhóm**. Tuy nhiên, nó **không đồng nghĩa** có deadlock luồng hoặc stack overflow: lỗi runtime phụ thuộc hành vi gọi, đồng bộ và trạng thái thật. Một vòng giữa các kiểu dữ liệu cũng không luôn là bug; cần đánh giá ranh giới trách nhiệm và tác động.
+A package cycle is worth investigating because **edits in one package can ripple across the entire group**. However, it **does not automatically imply** thread deadlocks or stack overflows: runtime failures depend on call behavior, synchronization, and actual state. Nor is a cycle between data types always a bug; evaluate responsibility boundaries and impact.
 
-### Thêm một cạnh sai làm xuất hiện chu kỳ
+### One Wrong Edge Introduces a Cycle
 
-Ban đầu:
+Initially:
 
 ```text
 application --> domain
 adapter     --> application, domain
 ```
 
-Nếu ai đó cho `application` tạo trực tiếp `JdbcOrderRepository` trong `adapter`, đồ thị có thêm cạnh `application -> adapter`:
+If someone makes `application` instantiate `JdbcOrderRepository` directly in `adapter`, the graph gains edge `application -> adapter`:
 
 ```mermaid
 flowchart LR
@@ -181,30 +181,30 @@ flowchart LR
     X --> D
 ```
 
-Lúc đó `application` và `adapter` nằm trong cùng một **thành phần liên thông mạnh (strongly connected component — SCC)** gồm nhiều đỉnh: từ một đỉnh trong nhóm có thể đi theo cạnh có hướng đến đỉnh còn lại và trở về.
+Now `application` and `adapter` belong to the same multi-node **strongly connected component (SCC)**: from any node in the group, you can follow directed edges to any other node and return.
 
-Một SCC có từ hai đỉnh trở lên chứa chu kỳ. **Một SCC chỉ có một đỉnh** cũng tạo chu kỳ nếu đỉnh đó có **self-loop**. Để đánh giá phạm vi liên kết thành nhóm không thể tách đơn giản, SCC hữu ích hơn chỉ đếm “có ít nhất một chu kỳ”.
+An SCC with two or more nodes contains a cycle. **A single-node SCC** also forms a cycle if that node has a **self-loop**. To gauge the scope of entangled components that cannot easily be separated, SCCs are more informative than merely checking "at least one cycle exists."
 
-### Cách xử lý theo trách nhiệm
+### Resolving by Responsibility
 
-Trong ví dụ, thay vì để `application` biết `JdbcOrderRepository`:
+In this example, instead of letting `application` know `JdbcOrderRepository`:
 
-1. Định nghĩa interface `OrderReader` trong phạm vi application hoặc một hợp đồng mà application được phép biết.
-2. Cho `JdbcOrderRepository` ở adapter **hiện thực** interface đó.
-3. Truyền đối tượng cụ thể vào service qua constructor hoặc cấu hình dependency injection ở `bootstrap`.
-4. Kiểm tra lại: `adapter -> application` còn hợp lý, `application -> adapter` không còn.
-5. Chạy kiểm thử hành vi và quy tắc kiến trúc; việc bỏ chu kỳ **không bảo đảm** tự động rằng use case chạy đúng.
+1. Define an `OrderReader` interface within `application` or a contract `application` is allowed to depend on.
+2. Have `JdbcOrderRepository` in `adapter` **implement** that interface.
+3. Pass the concrete instance into the service via constructor or dependency injection in `bootstrap`.
+4. Verify again: `adapter -> application` remains valid, while `application -> adapter` is gone.
+5. Run behavioral and architectural tests; removing a cycle **does not automatically guarantee** use cases behave right.
 
-Một cách “giảm số liệu” không đúng là dùng reflection hoặc chuỗi tên lớp để giấu import trong khi logic application vẫn phụ thuộc vào adapter. Đồ thị tĩnh có thể bớt một cạnh, nhưng quan hệ thiết kế và rủi ro thay đổi vẫn còn.
+A bad way to "lower the metric" is using reflection or class-name strings to hide imports while `application` logic still relies on `adapter`. Static graphs lose an edge, yet design coupling and change risk remain.
 
-## 7. Mức độ tập trung trách nhiệm (cohesion): nhìn vào lý do thay đổi
+## 7. Responsibility Concentration (Cohesion): Look at Reasons to Change
 
-**Cohesion** nói về mức các thành phần bên trong một lớp hoặc module **phục vụ cùng một mục đích rõ ràng**. Một lớp có tính kết dính tốt thường có những dữ liệu và hành vi cùng góp phần vào một trách nhiệm có thể diễn đạt được, thay vì là tập hợp các chức năng không liên quan.
+**Cohesion** describes how closely the elements inside a class or module **serve one clear, unified purpose**. A cohesive class groups data and behaviors contributing to one expressible responsibility, rather than acting as a grab bag of unrelated utilities.
 
-Ví dụ lớp tiện ích sau có hai nhóm công việc không gắn với nhau về chính sách:
+Consider this utility class mixing two unrelated policy groups:
 
 ```java
-// Ví dụ thiếu tập trung trách nhiệm.
+// Example of low responsibility cohesion.
 public final class ShopHelpers {
     private ShopHelpers() {}
 
@@ -224,7 +224,7 @@ public final class ShopHelpers {
 }
 ```
 
-Một nhóm sản phẩm có thể thay **ngưỡng miễn phí vận chuyển** mà không hề thay quy tắc **chuẩn hóa tên liên hệ**. Nếu hai chính sách luôn được sửa vì lý do khác nhau, chúng nên được đặt tại **hai trách nhiệm riêng**:
+A product team may update the **free-shipping threshold** without ever touching **contact-name normalization**. Because these two policies change for different reasons, they belong in **two separate responsibilities**:
 
 ```java
 // ShippingFeePolicy.java
@@ -250,51 +250,51 @@ public final class ContactNameNormalizer {
 }
 ```
 
-Đây là **hai ví dụ thay thế** cho lớp `ShopHelpers` cũ, không phải lời kêu gọi tạo thêm class cho mọi phương thức nhỏ. Nếu hai phép tính đơn giản thực sự thuộc cùng một khái niệm được nhóm dùng chung, việc giữ chúng trong một lớp có thể hợp lý. Điều cần tìm là **lý do thay đổi**, không phải một ngưỡng cứng về số phương thức.
+These are **two replacement classes** for the old `ShopHelpers`, not a call to spin up a new class for every tiny method. If two simple calculations truly belong to one shared domain concept, keeping them together makes sense. What matters is **reason to change**, not an arbitrary method-count limit.
 
-### Hai dấu hiệu thực hành về trách nhiệm
+### Two Practical Signs About Responsibilities
 
-**1. Các nhóm phương thức ít liên hệ:** một số phương thức chỉ dùng dữ liệu về vận chuyển, các phương thức khác chỉ dùng dữ liệu về hồ sơ liên hệ, không cùng thực hiện một mục đích của lớp.
+**1. Disconnected method clusters:** some methods only touch shipping fields while others only touch contact-profile fields, without serving a unified class goal.
 
-**2. Lịch sử thay đổi theo các nguyên nhân không liên quan:** cùng một lớp liên tục được sửa bởi các yêu cầu khác nhau (giá, email, phân quyền, lưu trữ). Đây có thể là dấu hiệu nhiều trách nhiệm bị đặt chung, nhưng cũng có thể chỉ là **composition root** hoặc orchestrator có nhiệm vụ phối hợp nhiều bước. Cần đọc cả mục đích lớp và bối cảnh thay đổi.
+**2. Change history driven by unrelated causes:** the same class is repeatedly edited for unrelated requests (pricing, email, permissions, persistence). This can signal mixed responsibilities, though it could also be a **composition root** or orchestrator coordinating multiple steps. Inspect both class purpose and change context.
 
-Nguyên tắc “một trách nhiệm” không đồng nghĩa “mỗi lớp chỉ có một phương thức”. Một aggregate nghiệp vụ có thể có nhiều phương thức nhằm bảo vệ **cùng một tập bất biến**; tách chúng một cách máy móc có thể làm giảm tính đóng gói.
+"Single responsibility" does not mean "every class has only one method." A domain aggregate can hold multiple methods protecting **one shared set of invariants**; splitting them mechanically weakens encapsulation.
 
-## 8. Chỉ số cohesion: LCOM và những giới hạn cần biết
+## 8. Cohesion Metrics: LCOM and Known Limitations
 
-Một số công cụ đưa ra số đo **LCOM — Lack of Cohesion of Methods**. Các biến thể của LCOM xét mức độ phương thức chia sẻ trường dữ liệu hoặc mức kết nối giữa các phương thức; **không có một công thức LCOM duy nhất được mọi công cụ áp dụng như nhau**.
+Some tools compute **LCOM — Lack of Cohesion of Methods**. LCOM variants measure how methods share instance fields or connect to one another; **there is no single LCOM formula implemented identically across all tools**.
 
-Tùy biến thể, điểm LCOM cao thường được diễn giải là dấu hiệu **các nhóm phương thức ít kết nối thông qua trạng thái dùng chung**. Nhưng kết luận “LCOM cao chắc chắn là lớp có quá nhiều trách nhiệm” là không đủ cơ sở.
+Depending on the variant, high LCOM often signals **clusters of methods with weak links through shared state**. Yet concluding "high LCOM guarantees a class has too many responsibilities" lacks sufficient basis.
 
-Ví dụ gây hiểu nhầm:
+Misleading cases:
 
-- Một lớp **toàn phương thức static thuần** có thể không có trường dữ liệu; LCOM dựa trên chia sẻ trường không phản ánh tốt việc các hàm có cùng khái niệm nghiệp vụ hay không.
-- Một **data transfer object** chỉ giữ dữ liệu, hoặc một `record` có vài accessor, cần được đánh giá theo mục đích lưu chuyển giá trị.
-- Một **controller/facade** được thiết kế để điều phối nhiều use case có thể không truy cập chung nhiều field, nhưng vẫn có ranh giới rõ.
-- Một “god class” có mọi phương thức đều đọc một field `logger` hoặc `config` có thể trông liên kết hơn trong một cách tính dựa vào trường chung, dù các hành vi không cùng trách nhiệm.
+- A class with **only pure static methods** has no instance fields; field-sharing LCOM poorly reflects whether those functions belong to one domain concept.
+- A **data transfer object** holding fields, or a `record` with accessors, should be judged by its value-carrying purpose.
+- A **controller/facade** coordinating multiple use cases may share few instance fields while still having a clean boundary.
+- A "god class" whose every method reads a `logger` or `config` field can look cohesive under field-sharing formulas despite mixing unrelated responsibilities.
 
-Vì vậy, khi dùng LCOM:
+Therefore, when using LCOM:
 
-1. Ghi rõ **biến thể, phạm vi và cách diễn giải** của công cụ.
-2. Đánh giá song song **tên lớp, cụm phương thức, bất biến và lý do thay đổi**.
-3. Không so sánh điểm giữa các công cụ hoặc phiên bản có công thức khác nhau.
-4. Không đặt một ngưỡng dùng cho mọi loại lớp mà không xét DTO, adapter, service, domain aggregate hay generated code.
+1. Specify the tool's exact **variant, scope, and interpretation**.
+2. Evaluate **class naming, method clusters, invariants, and reasons to change** alongside it.
+3. Do not compare scores across tools or versions using different formulas.
+4. Do not enforce one threshold across all classes without distinguishing DTOs, adapters, services, domain aggregates, or generated code.
 
-**Cohesion là đặc tính thiết kế có ý nghĩa nghiệp vụ**, còn LCOM là tín hiệu cấu trúc dùng để tìm nơi cần đọc kỹ.
+**Cohesion is a domain-meaningful design property**, whereas LCOM is a structural signal pointing out where to read closely.
 
-## 9. Ví dụ Java 17: tính chỉ số và phát hiện chu kỳ trên đồ thị nhỏ
+## 9. Java 17 Example: Computing Metrics and Detecting Cycles on a Small Graph
 
-Để thấy cách các phép đo vận hành, ta xây một công cụ minh họa nhận đồ thị các **package**. Đồ thị ở đây được cung cấp sẵn dưới dạng `Map<String, Set<String>>`:
+To see how measurements work, let's build an illustrative utility taking a **package** dependency graph as `Map<String, Set<String>>`:
 
-- Khóa là tên package đã đưa vào phạm vi đo.
-- Giá trị là **tập package mà khóa phụ thuộc trực tiếp**.
-- Mọi đỉnh đích phải có mặt như một khóa; không cho tên trống hoặc phần tử `null`.
-- Một cạnh giữa hai package chỉ được tính một lần.
-- Kết quả gồm bậc vào, bậc ra, `I_graph` và cờ cho biết đồ thị có chu kỳ hay không.
+- Keys are package names included in the measured scope.
+- Values are the **set of packages that the key directly depends on**.
+- Every target node must exist as a key; blank names or `null` elements are disallowed.
+- Each directed edge between two packages is counted once.
+- Output reports fan-in, fan-out, `I_graph`, and a flag indicating whether the graph has a cycle.
 
-Đây là **công cụ học thuật tính trên đồ thị đã chuẩn bị**, **không tự phân tích bytecode hoặc đọc repository**. Với hệ thống lớn, các công cụ phân tích chuyên dụng cung cấp dữ liệu đầu vào và phát hiện SCC hiệu quả hơn.
+This is an **educational utility operating on a prepared graph**, **not a bytecode analyzer or repository scanner**. For large systems, dedicated architecture tools gather graph inputs and identify SCCs efficiently.
 
-### 9.1. Hiện thực tính chỉ số
+### 9.1. Implementing the Metric Computation
 
 ```java
 // PackageGraphMetrics.java
@@ -377,31 +377,31 @@ public final class PackageGraphMetrics {
             String node,
             Map<String, Set<String>> graph,
             Map<String, Integer> state) {
-        state.put(node, 1); // Đang thăm (trên nhánh DFS hiện tại).
+        state.put(node, 1); // Visiting (on current DFS path).
         for (String target : graph.get(node)) {
             int next = state.getOrDefault(target, 0);
             if (next == 1 || (next == 0 && visit(target, graph, state))) {
                 return true;
             }
         }
-        state.put(node, 2); // Đã xét hết các cạnh đi ra.
+        state.put(node, 2); // All outgoing edges explored.
         return false;
     }
 }
 ```
 
-**Cách hiểu thuật toán:**
+**Understanding the algorithm:**
 
-- Tính `fanOut` bằng kích thước tập đích của một đỉnh.
-- Tính `fanIn` bằng cách cộng 1 vào mỗi đích của các cạnh có hướng.
-- Nếu không có cạnh vào/ra, dùng `OptionalDouble.empty()` thay vì tự đặt tỷ lệ bằng 0.
-- DFS ghi `state = 1` cho đỉnh đang nằm trên nhánh duyệt, `state = 2` cho đỉnh đã xử lý. Đi đến một đỉnh `state = 1` chứng tỏ tồn tại **đường quay lại trong chuỗi phụ thuộc có hướng**.
+- `fanOut` equals the size of a node's target set.
+- `fanIn` increments by 1 for each target of every directed edge.
+- When there are no incoming or outgoing edges, return `OptionalDouble.empty()` instead of defaulting the ratio to 0.
+- DFS marks `state = 1` for nodes currently on the active traversal stack and `state = 2` for completed nodes. Reaching a `state = 1` node proves a **back edge in the directed dependency chain**.
 
-Với đồ thị đã ở trong bộ nhớ có `V` đỉnh và `E` cạnh, phần đếm bậc và DFS có chi phí thời gian **`O(V + E)`**, cùng bộ nhớ phụ trội **`O(V + E)`** cho bản sao dữ liệu và trạng thái. DFS dùng đệ quy có thể gây tràn ngăn xếp khi đồ thị cực sâu; đây là ví dụ cho đồ thị nhỏ, không phải công cụ production tối ưu cho mọi quy mô.
+For an in-memory graph with `V` vertices and `E` edges, degree counting and DFS take **`O(V + E)`** time and **`O(V + E)`** extra space for defensive copies and visit states. Recursive DFS can overflow the stack on extremely deep graphs; this example is built for small graphs, not a production analyzer for arbitrary scale.
 
-Thuật toán trả **có hoặc không có chu kỳ**, chưa liệt kê các SCC. Khi cần biết **nhóm package nào dính với nhau**, có thể dùng Tarjan/Kosaraju hoặc tính năng cung cấp bởi công cụ phân tích kiến trúc.
+This algorithm returns **cycle present or absent**, without listing individual SCCs. When you need to know **which packages are locked together**, use Tarjan's or Kosaraju's algorithm or features built into architecture analysis tools.
 
-### 9.2. Kiểm thử JUnit 5 cho chỉ số và chu kỳ
+### 9.2. JUnit 5 Tests for Metrics and Cycles
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -478,135 +478,135 @@ class PackageGraphMetricsTest {
 }
 ```
 
-Những ca này minh họa **một cách xác minh phép đo**, không chứng minh dữ liệu đầu vào từ repository đã được thu thập đúng. Nếu công cụ quét thiếu package hoặc bỏ qua quan hệ phát sinh từ reflection/config, cả chương trình phân tích lẫn test ở trên vẫn có thể xanh nhưng báo cáo kiến trúc sẽ thiếu thông tin.
+These cases illustrate **verifying the measurement logic**, not proving repository input data was collected completely. If a scanner omits packages or misses reflection/config-driven links, both the analyzer and these tests pass while the architectural report remains incomplete.
 
-Điểm cần quan sát ở test chu kỳ: khi thêm cạnh `application -> adapter`, **một điều kiện cấu trúc bị phá**. Đây là cảnh báo về ranh giới phụ thuộc; nó không tự xác nhận rằng chương trình bị deadlock hoặc mọi hành vi nghiệp vụ đều sai.
+Notice the cycle test: adding `application -> adapter` breaks **a structural rule**. That warns about a dependency boundary violation; it does not confirm the program deadlocks or that business behavior is broken.
 
-## 10. Đo mức độ tập trung trách nhiệm bằng bằng chứng phù hợp
+## 10. Measuring Responsibility Concentration With Proper Evidence
 
-Không có một chỉ số duy nhất diễn tả đầy đủ “lớp này làm quá nhiều việc”. Thay vì chọn số tùy ý rồi ép thiết kế, hãy phối hợp các góc nhìn:
+No single metric completely captures "this class does too much." Instead of picking arbitrary numbers and forcing design edits, combine perspectives:
 
-| Góc nhìn | Tín hiệu có thể hữu ích | Cần xác minh thêm |
+| Perspective | Useful signal | Requires further verification |
 | --- | --- | --- |
-| **Số nhóm phương thức ít liên quan** | Các phương thức chia thành cụm độc lập theo dữ liệu/hành vi | Các cụm có thuộc các lý do thay đổi khác nhau không? |
-| **LCOM theo một biến thể xác định** | Nhiều phương thức không chia sẻ dữ liệu nội bộ | Loại lớp có phù hợp với cách đo ấy không? |
-| **Lịch sử thay đổi** | Một lớp thường bị sửa cho các yêu cầu khác nhau | Đó là nhiều trách nhiệm hay một điểm điều phối có chủ đích? |
-| **Kích thước và độ phức tạp** | Nhiều nhánh, nhiều phương thức khó theo dõi | Có phải một quy tắc nghiệp vụ duy nhất nhưng thật sự phức tạp? |
-| **Fan-out của lớp** | Lớp biết nhiều kiểu/đối tác | Là orchestrator được thiết kế để phối hợp hay đang ôm cả việc chi tiết? |
-| **Phụ thuộc vào các tầng khác nhau** | Cùng một lớp biết database, HTTP, trình bày và quy tắc giá | Có ranh giới nào đang bị vượt qua? |
+| **Disconnected method clusters** | Methods split into independent groups by data/behavior | Do those clusters have distinct reasons to change? |
+| **LCOM under a defined variant** | Many methods do not share internal fields | Does the class category fit that formula? |
+| **Change history** | One class is edited repeatedly for unrelated requests | Is it multiple responsibilities or an intentional orchestrator? |
+| **Size and complexity** | Many branches and hard-to-follow methods | Is it one genuinely intricate domain rule? |
+| **Class fan-out** | Class knows about many types/collaborators | Is it an orchestrator coordinating steps or absorbing details? |
+| **Cross-layer dependencies** | One class mixes database, HTTP, formatting, and pricing rules | Are architectural boundaries being crossed? |
 
-### Phân biệt thiếu cohesion với điều phối hợp lệ
+### Distinguishing Low Cohesion From Valid Orchestration
 
-Một `CheckoutService` có thể phụ thuộc vào kho sản phẩm, bộ tính giá và cổng tạo đơn vì trách nhiệm của nó là **điều phối checkout**. Lớp này có fan-out tương đối cao, nhưng có thể vẫn tập trung vào **một use case**.
+A `CheckoutService` may depend on inventory, pricing, and order creation because its responsibility is **orchestrating checkout**. It has relatively high fan-out while staying focused on **one use case**.
 
-Ngược lại, một lớp `CommonManager` vừa quản lý user, tính thuế, gửi thông báo và đọc báo cáo có thể có rất nhiều lý do thay đổi khác nhau. Tên chung và fan-out cao là dấu hiệu, nhưng bằng chứng thuyết phục hơn là **các nhóm hành vi độc lập, yêu cầu đổi riêng và các ranh giới bị trộn lẫn**.
+By contrast, a `CommonManager` handling user accounts, tax calculation, notifications, and report queries likely has many independent reasons to change. A generic name and high fan-out are clues, while stronger evidence lies in **independent behavioral clusters, separate change drivers, and crossed boundaries**.
 
-Nếu tách lớp chỉ nhằm làm đẹp LCOM, có thể tạo thêm nhiều lớp chuyển tiếp không làm rõ trách nhiệm. Nếu gom phương thức không liên quan chỉ để chúng chia sẻ một `config`, điểm LCOM có thể giảm nhưng sự tập trung trách nhiệm không cải thiện.
+Splitting classes merely to lower LCOM can spawn forwarding wrappers without clarifying responsibilities. Grouping unrelated methods just to share a `config` field lowers LCOM while worsening responsibility clarity.
 
-## 11. Khi sử dụng công cụ đo: đọc đúng nhãn và phạm vi
+## 11. Using Measurement Tools: Read Labels and Scope Accurately
 
-Các công cụ phân tích tĩnh, kiến trúc và báo cáo chất lượng có thể đưa ra:
+Static, architecture, and quality tools can output:
 
-- Số lớp/package mà một thành phần phụ thuộc vào hoặc bị phụ thuộc.
-- Số lượng chu kỳ hoặc SCC trong phạm vi phân tích.
-- Mức độ tập trung/thiếu kết dính theo một phép đo LCOM cụ thể.
-- Số phụ thuộc giữa module, vi phạm quy tắc tầng hoặc mức ảnh hưởng thay đổi.
-- Thay đổi chỉ số qua các commit, đợt phát hành hoặc vùng mã.
+- Counts of classes/packages a component depends on or is depended upon by.
+- Cycle or SCC counts within the analyzed scope.
+- Cohesion/lack-of-cohesion under a specific LCOM definition.
+- Cross-module dependencies, layer violations, or change-impact metrics.
+- Metric changes across commits, releases, or code areas.
 
-Trước khi tin một dashboard, hãy xác minh:
+Before trusting a dashboard, verify:
 
-1. **Định nghĩa thước đo:** fan-out đếm loại khác nhau hay mọi lần tham chiếu? Ca/Ce có đếm class, package hay cạnh?
-2. **Đơn vị được đo:** class, package, build module, service; có gom package con vào cha không?
-3. **Tập dữ liệu được quét:** mã sản xuất, test, generated sources, thư viện thứ ba, các module độc lập có được đưa vào không?
-4. **Nguồn đo:** mã nguồn, bytecode, file build, JPMS descriptor hay trace lúc chạy?
-5. **Điểm mù:** reflection, ServiceLoader, cấu hình, HTTP/messaging, annotation processor hoặc code chưa build có bị bỏ qua không?
-6. **Tính so sánh:** hai lần đo có cùng phiên bản công cụ, cách nhóm và tập module không?
+1. **Metric definition:** does fan-out count distinct types or every reference? Do Ca/Ce count classes, packages, or edges?
+2. **Measured unit:** class, package, build module, service; are subpackages rolled up into parents?
+3. **Scanned dataset:** are production sources, tests, generated code, third-party libraries, and independent modules included?
+4. **Data source:** source files, bytecode, build descriptors, JPMS descriptors, or runtime traces?
+5. **Blind spots:** are reflection, `ServiceLoader`, configs, HTTP/messaging, annotation processors, or uncompiled code missed?
+6. **Comparability:** do two runs share tool version, grouping rules, and module set?
 
-Một chu kỳ bị xóa khỏi báo cáo có thể là thành công về thiết kế. Nhưng nó cũng có thể đơn giản vì một package được đổi tên, test không còn quét đúng path hoặc một dependency chuyển thành chuỗi cấu hình. **Báo cáo xanh chưa chứng minh ranh giới thực tế đã được sửa.**
+A cycle disappearing from a report can be a genuine design win. Or it could simply mean a package was renamed, tests no longer scan the path, or a dependency moved into a config string. **A green report alone does not prove real boundaries were fixed.**
 
-## 12. Dùng xu hướng và ngưỡng cảnh báo một cách thận trọng
+## 12. Using Trends and Warning Thresholds Carefully
 
-Một chỉ số đo được có ích nhất khi gắn với **vấn đề cụ thể**:
+Measured metrics are most valuable when tied to **specific questions**:
 
-| Quan sát | Giả thuyết cần kiểm tra | Hành động có thể phù hợp |
+| Observation | Hypothesis to check | Potential suitable action |
 | --- | --- | --- |
-| Fan-out của module core tăng liên tục | Core đang biết thêm chi tiết ngoài trách nhiệm | Review import mới, gom phụ thuộc qua hợp đồng ổn định nếu có lý do |
-| Package API có fan-in cao và thay đổi thường xuyên | Nhiều bên có thể chịu ảnh hưởng mỗi lần đổi hợp đồng | Kiểm tra tương thích, review API, test contract và phân phiên bản |
-| Xuất hiện SCC mới giữa application và adapter | Có phụ thuộc ngược từ nghiệp vụ sang hạ tầng | Xác định đường cạnh, sửa theo port/adapter nếu đúng chính sách |
-| Một lớp có LCOM cao và nhiều nhóm phương thức | Các nhóm trách nhiệm độc lập có thể đang bị trộn | Đọc lịch sử thay đổi, tách theo lý do thay đổi nếu hợp lý |
-| Một class rất lớn nhưng chỉ chứa mô hình quy tắc phức tạp | Độ phức tạp có thể là từ chính bài toán | Ưu tiên làm rõ bất biến, tên gọi, test thay vì ép nhỏ theo số dòng |
-| Số vi phạm kiến trúc giảm nhưng các lỗi tích hợp tăng | Tối ưu cấu trúc có thể chưa bảo vệ hành vi cần thiết | Bổ sung kiểm thử tích hợp và xem lại mục tiêu refactor |
+| Core module fan-out rises steadily | Core is absorbing details outside its role | Review new imports; wrap dependencies behind stable contracts if justified |
+| High fan-in API package changes often | Many consumers face breakage on contract edits | Check compatibility, review APIs, run contract tests, version properly |
+| New SCC appears between application and adapter | Reverse dependency from domain logic to infra | Trace the edge; invert via port/adapter if policy requires |
+| Class has high LCOM and distinct method groups | Independent responsibilities may be mixed | Check edit history; split by reason to change if warranted |
+| Large class models one complex rule set | Complexity may be intrinsic to the problem | Clarify invariants, naming, and tests instead of chopping by line count |
+| Architecture violations drop yet integration bugs rise | Structural cleanup missed runtime behavior protection | Add integration tests and revisit refactor goals |
 
-**Ngưỡng cảnh báo** nên là dấu hiệu cần review, không tự động là bản án. Nếu nhóm chọn “fan-out trên 8 phải xem xét”, cần nêu đây là **ngưỡng quy ước cục bộ** cùng những ngoại lệ như composition root, facade hoặc generated code. Không có con số 8 phổ quát cho mọi module Java.
+**Warning thresholds** should trigger review, not an automatic verdict. If a team picks "fan-out above 8 triggers review," document it as a **local convention** with clear exceptions like composition roots, facades, or generated code. There is no universal magic number 8 for every Java module.
 
-Một chính sách gate hữu ích có thể là:
+A practical gate policy might be:
 
-- **Không chấp nhận chu kỳ mới** giữa những tầng đã được định nghĩa là phải độc lập.
-- **Cảnh báo và yêu cầu giải thích** khi fan-out tăng mạnh hoặc API phụ thuộc thêm vào loại công nghệ dễ thay đổi.
-- **Theo dõi nợ hiện có** bằng baseline có chủ sở hữu, thay vì tắt kiểm tra chỉ vì còn nhiều vi phạm cũ.
-- **Không ép LCOM về một ngưỡng tuyệt đối** nếu chưa đánh giá công thức và loại lớp.
+- **Reject new cycles** between layers defined as strictly independent.
+- **Warn and request explanation** when fan-out spikes or an API adds dependencies on volatile tech.
+- **Track existing debt** via an owned baseline instead of disabling checks just because legacy violations exist.
+- **Do not enforce a rigid LCOM cutoff** without assessing the formula and class role.
 
-Đích đến là **giảm rủi ro thay đổi**, không biến quá trình thiết kế thành cuộc thi điểm số.
+The destination is **lower change risk**, not turning design into a scoreboard game.
 
-## 13. Checklist đánh giá một báo cáo chỉ số
+## 13. Checklist for Evaluating a Metric Report
 
-Khi một pull request làm biến động các chỉ số phụ thuộc và cohesion, có thể review theo thứ tự:
+When a pull request shifts dependency and cohesion metrics, review in this order:
 
-1. **Bối cảnh:** thay đổi nào được thực hiện, ranh giới nghiệp vụ nào phải giữ?
-2. **Phạm vi:** các số đang đo class, package hay artifact? Có đủ class trong đồ thị không?
-3. **Định nghĩa:** fan-in/fan-out, Ca/Ce, `I` và LCOM được tính chính xác thế nào?
-4. **Chiều phụ thuộc:** có cạnh nào từ phần ổn định sang chi tiết dễ thay đổi hoặc đi ngược kiến trúc đã thống nhất không?
-5. **Chu kỳ:** có SCC mới không? Những đỉnh và cạnh cụ thể nào gây ra nó?
-6. **Cohesion:** các phương thức có phục vụ cùng một trách nhiệm không? Có lý do thay đổi độc lập nào bị đặt chung?
-7. **Tác động:** hợp đồng công khai, kiểm thử, khả năng thay thế hạ tầng và phạm vi refactor bị ảnh hưởng ra sao?
-8. **Bằng chứng:** có test hành vi, kiểm thử kiến trúc và đánh giá dữ liệu vận hành phù hợp không?
-9. **Đánh đổi:** số liệu giảm có làm phát sinh lớp trung gian, gọi mạng hoặc chi phí vận hành không cần thiết không?
-10. **Theo dõi:** nếu chưa sửa ngay, rủi ro tồn lại, người phụ trách và điều kiện cần xét lại là gì?
+1. **Context:** what change was made, and which domain boundaries must hold?
+2. **Scope:** do numbers reflect classes, packages, or artifacts? Are all relevant classes included?
+3. **Definitions:** how exactly are fan-in/fan-out, Ca/Ce, `I`, and LCOM calculated?
+4. **Dependency direction:** do edges point from stable parts toward volatile details or violate agreed architecture?
+5. **Cycles:** are there new SCCs? Which exact nodes and edges form them?
+6. **Cohesion:** do methods serve one responsibility? Are unrelated change drivers mixed?
+7. **Impact:** how are public contracts, tests, infrastructure swappability, and refactor scope affected?
+8. **Evidence:** are there behavioral tests, architecture tests, and appropriate operational checks?
+9. **Tradeoffs:** did lowering a metric introduce unnecessary wrappers, network hops, or operational cost?
+10. **Follow-up:** if deferred, what residual risk, owner, and revisit condition are recorded?
 
-Có thể đưa phần **“cạnh phụ thuộc mới và lý do”** vào phần mô tả thay đổi lớn. Điều đó giúp review đi thẳng vào quyết định thay vì tranh luận rằng một con số tăng 1 tự động là xấu.
+Including a **"new dependency edges and rationale"** note in large PR descriptions moves reviews straight to design decisions instead of arguing over why a count ticked up by 1.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài tập 1 — đọc đồ thị
+### Exercise 1 — Reading a Graph
 
-Cho đồ thị package:
+Given this package graph:
 
 ```text
 api       --> domain
 service   --> api, domain
 persistence --> api, domain
 bootstrap --> service, persistence
-domain    --> (không có cạnh đi ra)
+domain    --> (no outgoing edges)
 ```
 
-Hãy trả lời:
+Answer:
 
-1. Fan-in và fan-out của `domain` lần lượt là bao nhiêu?
-2. `bootstrap` có tỷ lệ `I_graph` là bao nhiêu? Có thể kết luận nó thiết kế sai chỉ từ tỷ lệ ấy không?
-3. Nếu thêm cạnh `api -> persistence`, đồ thị xuất hiện chu kỳ nào?
+1. What are `domain`'s fan-in and fan-out?
+2. What is `bootstrap`'s `I_graph` ratio? Can we conclude it is poorly designed from that ratio alone?
+3. If edge `api -> persistence` is added, what cycle appears?
 
-**Gợi ý:** `domain` nhận cạnh từ `api`, `service` và `persistence` nên fan-in bằng **3**, fan-out bằng **0**. `bootstrap` không có cạnh đi vào và có hai cạnh đi ra nên `I_graph = 1`; cần xét nhiệm vụ lắp ghép mới kết luận. Khi thêm `api -> persistence` và đã có `persistence -> api`, xuất hiện chu kỳ **hai đỉnh**.
+*Hint:* `domain` receives edges from `api`, `service`, and `persistence`, so fan-in is **3** and fan-out is **0**. `bootstrap` has 0 incoming and 2 outgoing edges, giving `I_graph = 1`; evaluate its wiring role before judging. Adding `api -> persistence` alongside `persistence -> api` creates a **two-node** cycle.
 
-### Bài tập 2 — đánh giá trách nhiệm
+### Exercise 2 — Evaluating Responsibilities
 
-Một lớp `ReportService` có 14 phương thức. Chín phương thức dùng dữ liệu để xây báo cáo thống kê; năm phương thức còn lại đổi mật khẩu và phân quyền người dùng. Công cụ báo một giá trị LCOM cao.
+A `ReportService` class has 14 methods. Nine query data to build statistical reports; the other five reset passwords and manage user permissions. A tool reports high LCOM.
 
-Hãy phân tích:
+Analyze:
 
-- Điều gì khiến bạn nghi ngờ lớp đang giữ quá nhiều trách nhiệm?
-- Tại sao chỉ số LCOM một mình chưa đủ để quyết định tách lớp?
-- Nếu tách thành `ReportService` và `AccessAdministrationService`, những hợp đồng, kiểm thử và ranh giới nào cần giữ?
+- What makes you suspect the class holds too many responsibilities?
+- Why is high LCOM alone insufficient to decide how to split it?
+- If split into `ReportService` and `AccessAdministrationService`, which contracts, tests, and boundaries must be preserved?
 
-**Gợi ý:** Hai nhóm hành vi có **lý do thay đổi khác nhau** và trách nhiệm nghiệp vụ khác nhau; đó là cơ sở mạnh hơn số lượng phương thức. Cần hiểu variant LCOM và loại lớp; sau khi tách phải giữ quyền truy cập, thông báo lỗi, tính đúng đắn và kiểm thử tương ứng.
+*Hint:* The two behavioral groups have **different reasons to change** and distinct domain responsibilities—far stronger evidence than method count. Check the LCOM variant and class role; after splitting, preserve authorization, error behavior, correctness, and tests.
 
-### Bài tập 3 — chỉ số tốt lên nhưng thiết kế tệ hơn
+### Exercise 3 — Better Metric, Worse Design
 
-Một người thay import `JdbcOrderRepository` bằng `Class.forName("...JdbcOrderRepository")`. Báo cáo static coupling cho thấy application không còn cạnh đến adapter.
+Someone replaces an import of `JdbcOrderRepository` with `Class.forName("...JdbcOrderRepository")`. Static coupling reports show `application` no longer has an edge to `adapter`.
 
-**Hỏi:** Số liệu nào đã thay đổi? Vì sao đây không phải bằng chứng đã sửa phụ thuộc kiến trúc? Bạn sẽ dùng kiểm tra nào bổ sung?
+**Question:** Which metric changed? Why is this not proof the architectural dependency was fixed? Which extra checks would you run?
 
-**Gợi ý:** Cạnh được công cụ phân tích tĩnh nhìn thấy có thể biến mất, nhưng dependency động vẫn tồn tại. Cần review thiết kế, xem cấu hình/reflection và kiểm thử tích hợp; ưu tiên loại bỏ quan hệ sai bằng hợp đồng rõ, không giấu nó khỏi công cụ.
+*Hint:* The edge visible to static analysis vanished, yet dynamic coupling persists. Review design, inspect configs/reflection, and run integration tests; eliminate bad dependencies through clear contracts rather than hiding them from tools.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Phụ thuộc, chu kỳ và mức độ tập trung trách nhiệm** là ba lăng kính bổ sung cho nhau khi đánh giá chất lượng thiết kế. **Fan-in/fan-out** cho biết một phần mã biết ai và bị ai biết đến; **chu kỳ/SCC** cho biết các thành phần khó tách rời; **cohesion** giúp xét hành vi có cùng một lý do thay đổi hay không. Các chỉ số chỉ đáng tin khi đơn vị đo, định nghĩa, phạm vi và hạn chế được nêu rõ. Hãy dùng chúng để **đặt câu hỏi, tìm rủi ro, hướng dẫn review và đo tác động của thay đổi**, rồi đối chiếu với hợp đồng nghiệp vụ, kiểm thử và mục tiêu kiến trúc trước khi kết luận. Mã nguồn chất lượng là mã có **ranh giới dễ hiểu, phụ thuộc có chủ đích và trách nhiệm được tổ chức để thay đổi an toàn**.
+**Dependencies, cycles, and responsibility concentration** provide three complementary lenses for evaluating design quality. **Fan-in/fan-out** show what a component knows and what depends on it; **cycles/SCCs** highlight tightly locked groups; **cohesion** asks whether behaviors share a single reason to change. Metrics are trustworthy only when units, definitions, scopes, and limitations are stated clearly. Use them to **ask questions, locate risks, guide reviews, and gauge change impact**, checking business contracts, tests, and architectural goals before drawing conclusions. Quality source code has **clear boundaries, intentional dependencies, and responsibilities structured for safe change**.

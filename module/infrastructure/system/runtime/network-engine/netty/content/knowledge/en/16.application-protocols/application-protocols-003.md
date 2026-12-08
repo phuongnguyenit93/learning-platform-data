@@ -1,114 +1,114 @@
-# Giới hạn kích thước trước khi cấp phát bộ nhớ theo dữ liệu đầu vào
+# Bounding Sizes Before Allocating Memory from Input Data
 
-> **Chương: Giao thức ứng dụng**  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ bằng Netty, hiểu `EventLoop`, `ChannelPipeline`, handler, codec và transport TCP/UDP; thực hành quản lý `ByteBuf`, reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn EventLoop.  
-> Bài này hướng dẫn thiết kế parser/decoder có giới hạn: **không tin length, count hay kích thước do peer gửi; kiểm tra trước khi cấp phát, copy, giải nén hoặc đưa dữ liệu vào queue**. Trọng tâm là chống cấp phát quá lớn, integer overflow, giữ bộ nhớ quá lâu và quá tải khi nhiều kết nối gửi dữ liệu không đáng tin cậy.
+> **Chapter: Application Protocols**  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients and servers with Netty, understanding `EventLoop`, `ChannelPipeline`, handlers, codecs, and TCP/UDP transports; practicing `ByteBuf` management, reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoiding EventLoop blocking.  
+> This lesson guides designing bounded parsers/decoders: **never trust peer-supplied lengths, counts, or sizes; validate before allocating, copying, decompressing, or enqueueing data**. The focus is on preventing oversized allocations, integer overflow, prolonged memory retention, and overload when multiple connections send untrusted data.
 
-## 1. Vì sao kích thước đầu vào là ranh giới bảo mật?
+## 1. Why is input size a security boundary?
 
-Nhiều giao thức mạng gửi kích thước payload trong header:
-
-~~~text
-[4 byte length][payload]
-~~~
-
-Ví dụ client gửi header khai báo payload 32 byte:
+Many network protocols transmit payload size inside a header:
 
 ~~~text
-00 00 00 20  [32 byte payload...]
+[4-byte length][payload]
 ~~~
 
-Server đọc trường length rồi chuẩn bị vùng nhớ để chứa payload. Nếu server tin mọi giá trị từ client, một peer có thể gửi header khai báo hàng gigabyte nhưng không gửi payload:
+For example, a client sends a header declaring a 32-byte payload:
+
+~~~text
+00 00 00 20  [32-byte payload...]
+~~~
+
+The server reads the length field and prepares memory to hold the payload. If the server trusts any value sent by the client, a peer can send a header claiming gigabytes of data without sending the payload:
 
 ~~~text
 00 00 00 00 7F FF FF FF
 └──── length = 2,147,483,647 bytes ────┘
 ~~~
 
-Nếu code làm ngay:
+If the code immediately executes:
 
 ~~~java
 int length = in.readInt();
 byte[] payload = new byte[length];
 ~~~
 
-thì có thể ném `OutOfMemoryError`, tạo áp lực GC, hoặc làm tiến trình ngừng phục vụ các kết nối khác. Với direct buffer, hậu quả có thể là áp lực native memory và `OutOfMemoryError: Direct buffer memory`.
+it can throw `OutOfMemoryError`, create severe GC pressure, or prevent the process from serving other connections. With direct buffers, the result can be native memory pressure and `OutOfMemoryError: Direct buffer memory`.
 
-**Quy tắc nền tảng:**
+**Foundational rule:**
 
-> Dữ liệu do peer cung cấp là dữ liệu không đáng tin cậy. Phải kiểm tra kiểu, phạm vi, phép tính tổng và ngân sách bộ nhớ **trước** khi cấp phát dựa trên dữ liệu đó.
+> Peer-supplied data is untrusted data. Type, range, total calculations, and memory budgets must be verified **before** allocating based on that data.
 
-Giới hạn kích thước không chỉ là tối ưu hiệu năng. Nó là một phần của thiết kế giao thức và phòng vệ trước DoS.
+Size limits are not just a performance optimization. They are an essential part of protocol design and DoS defense.
 
-## 2. Những trường kích thước cần kiểm soát
+## 2. Size-related fields that must be controlled
 
-Không chỉ length-prefix mới có thể gây cấp phát lớn. Bất kỳ trường nào ảnh hưởng đến bộ nhớ, vòng lặp, số object hoặc thời gian xử lý đều cần giới hạn.
+Length prefixes are not the only fields that can trigger large allocations. Any field that drives memory, loops, object counts, or processing time needs limits.
 
-| Trường đầu vào | Ví dụ | Rủi ro |
+| Input field | Example | Risk |
 |---|---|---|
-| Payload length | `payloadLength=500000000` | Cấp phát mảng/ByteBuf rất lớn |
-| Frame length tổng | Header + payload + extension | Tràn số khi cộng hoặc tính sai max |
-| Item count | `recordCount=100000000` | Tạo hàng triệu object hoặc vòng lặp |
-| Item length | Mỗi record có length riêng | Tổng các item vượt ngân sách |
-| String length | Số byte UTF-8 | Nhầm số ký tự với byte |
-| Compressed length | Kích thước dữ liệu nén | Buffer nhận nén quá lớn |
-| Uncompressed length | Kích thước khai báo sau giải nén | Decompression bomb |
-| Chunk count | Số mảnh trong một message | Tạo nhiều buffer/entry |
-| Metadata length | Header mở rộng, attributes | Cấp phát phụ trợ không giới hạn |
-| Nested length | Độ dài trường bên trong payload | Vượt giới hạn tổng dù từng trường nhỏ |
+| Payload length | `payloadLength=500000000` | Very large array/ByteBuf allocation |
+| Total frame length | Header + payload + extension | Arithmetic overflow when adding or wrong max calculation |
+| Item count | `recordCount=100000000` | Creating millions of objects or long loops |
+| Item length | Each record has its own length | Sum of items exceeds budget |
+| String length | UTF-8 byte count | Confusing character count with byte count |
+| Compressed length | Size of compressed data | Oversized compressed receive buffer |
+| Uncompressed length | Declared post-decompression size | Decompression bomb |
+| Chunk count | Number of fragments in a message | Allocating many buffers/entries |
+| Metadata length | Extended headers, attributes | Unbounded auxiliary allocations |
+| Nested length | Length of fields inside payload | Exceeding total budget even if each field is small |
 
-Một frame tối đa 1 MiB vẫn có thể làm server cạn tài nguyên nếu mỗi frame khai báo hàng trăm nghìn phần tử hoặc chứa dữ liệu nén bung ra hàng gigabyte. Cần kiểm tra **mọi cấp** của cấu trúc.
+Even a frame capped at 1 MiB can exhaust server resources if it declares hundreds of thousands of elements or contains compressed data that expands to gigabytes. You must validate **every level** of the structure.
 
-## 3. Thứ tự xử lý an toàn: parse, validate, rồi mới allocate
+## 3. Safe processing order: parse, validate, then allocate
 
-Với length-prefix, trình tự an toàn:
+For length-prefixed framing, the safe sequence is:
 
-1. Kiểm tra đã có đủ bytes của header.
-2. Đọc length vào kiểu số có thể biểu diễn đúng miền giá trị (ví dụ `long` cho unsigned 32-bit).
-3. Kiểm tra giá trị âm/0 theo protocol, giới hạn tối đa và các giới hạn nghiệp vụ.
-4. Tính kích thước tổng bằng phép toán an toàn, tránh overflow.
-5. Chỉ khi đủ payload bytes mới tiêu thụ frame.
-6. Chỉ sau khi kiểm tra mới allocate/copy/decompress hoặc tạo object theo count.
-7. Bảo đảm buffer/lease được release khi parse lỗi, task bị từ chối hoặc bị hủy.
-8. Áp giới hạn cho số bytes đang chờ theo Channel và toàn server.
+1. Check that enough header bytes have arrived.
+2. Read the length into a numeric type that accurately represents its range (e.g., `long` for unsigned 32-bit).
+3. Validate against negative/zero values per protocol, the maximum limit, and business limits.
+4. Compute total size using overflow-safe arithmetic.
+5. Consume the frame only once sufficient payload bytes have arrived.
+6. Only after validation should you allocate, copy, decompress, or create objects from counts.
+7. Ensure buffers and leases are released if parsing fails or tasks are rejected or canceled.
+8. Enforce limits on pending bytes per Channel and server-wide.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận bytes từ peer"] --> B{"Đủ header?"}
-    B -->|Chưa| C["Giữ cumulation, đợi thêm"]
-    B -->|Đủ| D["Đọc length vào kiểu phù hợp"]
-    D --> E{"Length hợp lệ và <= max?"}
-    E -->|Không| F["Reject frame / đóng Channel"]
-    E -->|Có| G["Tính total size an toàn"]
-    G --> H{"Ngân sách bộ nhớ còn đủ?"}
-    H -->|Không| I["Backpressure hoặc từ chối"]
-    H -->|Có| J{"Đã nhận đủ payload?"}
-    J -->|Chưa| K["Đợi thêm; không allocate theo length"]
-    J -->|Đủ| L["Tiêu thụ frame / allocate có kiểm soát"]
-    L --> M["Bàn giao và release đúng ownership"]
+    A["Receive bytes from peer"] --> B{"Enough header bytes?"}
+    B -->|No| C["Keep cumulation, wait for more"]
+    B -->|Yes| D["Read length into appropriate type"]
+    D --> E{"Length valid and <= max?"}
+    E -->|No| F["Reject frame / close Channel"]
+    E -->|Yes| G["Compute total size safely"]
+    G --> H{"Enough memory budget?"}
+    H -->|No| I["Backpressure or reject"]
+    H -->|Yes| J{"Full payload received?"}
+    J -->|No| K["Wait for more; do not allocate by length"]
+    J -->|Yes| L["Consume frame / controlled allocation"]
+    L --> M["Hand off and release per ownership"]
 ~~~
 
-**Không đảo thứ tự** thành allocate trước rồi mới so sánh length. Việc kiểm tra sau cấp phát đã quá muộn để ngăn DoS.
+**Never invert this order** to allocate first and compare lengths afterward. Checking after allocation is already too late to stop DoS.
 
-## 4. Đọc length đúng kiểu: unsigned, signed và byte order
+## 4. Reading length with the right type: unsigned, signed, and byte order
 
-Giả sử protocol định nghĩa trường length là **unsigned 32-bit big-endian**, tức giá trị từ 0 đến 4.294.967.295.
+Suppose the protocol defines the length field as **unsigned 32-bit big-endian**, covering 0 through 4,294,967,295.
 
-### 4.1. Tránh readInt nếu cần miền unsigned
+### 4.1. Avoid readInt when an unsigned range is needed
 
 ~~~java
 int length = in.readInt();
 ~~~
 
-`readInt()` trả `int` có dấu. Các giá trị unsigned từ 2.147.483.648 trở lên sẽ hiện thành số âm. Nếu code chỉ kiểm tra `length > MAX`, số âm có thể lọt qua điều kiện.
+`readInt()` returns a signed `int`. Unsigned values from 2,147,483,648 upward appear negative. If the code only checks `length > MAX`, negative values slip past the check.
 
-Dùng:
+Use:
 
 ~~~java
 long length = in.readUnsignedInt();
 ~~~
 
-`readUnsignedInt()` trả `long`, giữ đúng miền unsigned 32-bit. Sau đó mới kiểm tra giới hạn ứng dụng; chỉ cast sang `int` khi đã chứng minh giá trị nằm trong miền int không âm.
+`readUnsignedInt()` returns a `long`, preserving the unsigned 32-bit range. Validate application limits next; cast to `int` only after proving the value falls within the non-negative `int` range.
 
 ~~~java
 long declared = in.readUnsignedInt();
@@ -117,10 +117,10 @@ if (declared < 1 || declared > MAX_PAYLOAD_BYTES) {
     throw new CorruptedFrameException("Invalid payload length");
 }
 
-int safeLength = (int) declared; // An toàn sau khi đã kiểm tra.
+int safeLength = (int) declared; // Safe after validation.
 ~~~
 
-### 4.2. Byte order là một phần của protocol
+### 4.2. Byte order is part of the protocol
 
 Big-endian length 5:
 
@@ -134,15 +134,15 @@ Little-endian length 5:
 05 00 00 00
 ~~~
 
-Netty mặc định dùng big-endian cho các thao tác số nguyên thông thường như `readInt()`/`readUnsignedInt()`. Nếu protocol dùng little-endian, phải đọc bằng API little-endian phù hợp và cấu hình framing decoder cùng byte order. Không đổi charset để chữa sai byte order.
+Netty defaults to big-endian for standard integer methods such as `readInt()`/`readUnsignedInt()`. If the protocol uses little-endian, read with the matching little-endian API and configure the framing decoder with the same byte order. Never change charsets to work around byte-order bugs.
 
-### 4.3. Length là số byte, không phải số ký tự
+### 4.3. Length is byte count, not character count
 
-Nếu payload là UTF-8, số byte có thể lớn hơn `String.length()`. Header phải đếm đúng đơn vị mà protocol định nghĩa. Với binary protocol, length thường là số byte payload; hãy ghi rõ điều này trong đặc tả.
+If the payload is UTF-8, the byte count can exceed `String.length()`. Headers must count the exact unit defined by the protocol. For binary protocols, length is typically payload byte count; state this explicitly in the specification.
 
-## 5. Integer overflow: lỗi kiểm tra tưởng đúng nhưng vẫn sai
+## 5. Integer overflow: checks that look right but fail
 
-Một phép tính có thể tràn trước khi được so sánh:
+An arithmetic expression can overflow before being compared:
 
 ~~~java
 int total = HEADER_BYTES + payloadLength;
@@ -151,9 +151,9 @@ if (total > MAX_FRAME_BYTES) {
 }
 ~~~
 
-Nếu `payloadLength` rất lớn, phép cộng kiểu int có thể overflow thành số âm hoặc số nhỏ, khiến kiểm tra sai.
+If `payloadLength` is very large, `int` addition can overflow to a negative or small positive number, bypassing the check.
 
-### 5.1. Tính bằng long trước
+### 5.1. Compute using long first
 
 ~~~java
 long totalLength = (long) HEADER_BYTES + payloadLength;
@@ -163,7 +163,7 @@ if (totalLength > MAX_FRAME_BYTES) {
 }
 ~~~
 
-Với giá trị unsigned 32-bit, cộng header trong `long` an toàn. Tổng quát hơn, dùng `Math.addExact` để phép cộng overflow được phát hiện:
+For unsigned 32-bit values, adding the header in `long` is safe. More generally, use `Math.addExact` so overflowing additions are caught:
 
 ~~~java
 long total;
@@ -174,16 +174,16 @@ try {
 }
 ~~~
 
-### 5.2. Nhân count với item size cũng phải an toàn
+### 5.2. Multiplying count by item size must also be safe
 
-Sai:
+Wrong:
 
 ~~~java
 int allocation = recordCount * RECORD_BYTES;
 byte[] records = new byte[allocation];
 ~~~
 
-Đúng hơn:
+Safer:
 
 ~~~java
 long allocation;
@@ -205,11 +205,11 @@ if (recordCount < 0
 int safeAllocation = Math.toIntExact(allocation);
 ~~~
 
-Kiểm tra count và tổng bytes **trước** khi tạo array, list capacity hoặc ByteBuf. Dùng `long` chỉ giải quyết overflow trong phép tính, không tự đặt ra giới hạn tài nguyên hợp lý.
+Check both `count` and total bytes **before** creating an array, list capacity, or ByteBuf. Using `long` only prevents overflow during arithmetic; it does not impose a sensible resource cap by itself.
 
-### 5.3. Kiểm tra mọi phép tính phụ thuộc input
+### 5.3. Auditing all input-dependent calculations
 
-Các phép tính cần rà soát:
+Calculations to review:
 
 - `headerBytes + payloadLength`;
 - `itemCount * itemSize`;
@@ -218,7 +218,7 @@ Các phép tính cần rà soát:
 - `currentQueuedBytes + newFrameBytes`;
 - `fragmentCount * perFragmentOverhead`.
 
-Với quota cộng dồn, tránh kiểu kiểm tra `used + requested <= limit` nếu phép cộng có thể overflow. Có thể viết:
+For cumulative quotas, avoid checks like `used + requested <= limit` if addition could overflow. Instead write:
 
 ~~~java
 if (requested < 0 || requested > limit - used) {
@@ -226,22 +226,22 @@ if (requested < 0 || requested > limit - used) {
 }
 ~~~
 
-Điều kiện này giả định `0 <= used <= limit` được duy trì; invariant của bộ đếm quota phải được bảo vệ.
+This condition assumes `0 <= used <= limit` is maintained; the quota counter invariant must be preserved.
 
-## 6. Ví dụ custom ByteToMessageDecoder: kiểm tra trước khi lấy frame
+## 6. Custom ByteToMessageDecoder example: validate before taking a frame
 
-Protocol trong ví dụ:
+Example protocol:
 
 ~~~text
-[4 byte unsigned length, big-endian][payload]
+[4-byte unsigned length, big-endian][payload]
 
-- Length tính số byte payload, không tính header.
-- Cho phép 1..1 MiB.
-- Length = 0 không hợp lệ.
-- Không cấp phát buffer theo length khai báo.
+- Length counts payload bytes, excluding the header.
+- Allowed range: 1..1 MiB.
+- Length = 0 is invalid.
+- Never allocate a buffer based on the declared length.
 ~~~
 
-Decoder chỉ đọc header khi đủ, kiểm tra length trước khi cast, đợi đủ payload rồi xuất một retained slice:
+The decoder reads the header only when available, checks length before casting, waits for the full payload, and emits a retained slice:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -271,7 +271,7 @@ public final class BoundedPayloadDecoder extends ByteToMessageDecoder {
             ByteBuf in,
             List<Object> out) {
 
-        // Chưa đủ header: không đọc và không allocate theo length.
+        // Header incomplete: do not read and do not allocate by length.
         if (in.readableBytes() < HEADER_BYTES) {
             return;
         }
@@ -279,7 +279,7 @@ public final class BoundedPayloadDecoder extends ByteToMessageDecoder {
         in.markReaderIndex();
         long payloadLength = in.readUnsignedInt();
 
-        // Kiểm tra trước cast, allocate, copy hoặc giải nén.
+        // Check before casting, allocating, copying, or decompressing.
         if (payloadLength == 0) {
             throw new CorruptedFrameException(
                 "Empty payload is not allowed"
@@ -298,41 +298,41 @@ public final class BoundedPayloadDecoder extends ByteToMessageDecoder {
             throw new CorruptedFrameException("Frame size overflow");
         }
 
-        // Header hợp lệ nhưng payload chưa tới đủ: quay lại đầu header.
+        // Header is valid, but payload is incomplete: rewind to header start.
         if (in.readableBytes() < payloadLength) {
             in.resetReaderIndex();
             return;
         }
 
-        // Không tạo byte[]/ByteBuf theo length không tin cậy.
-        // Chỉ xuất view sau khi length hợp lệ và payload đã đủ.
+        // Do not allocate byte[]/ByteBuf from untrusted length.
+        // Emit a view only after length is valid and payload is complete.
         ByteBuf frame = in.readRetainedSlice((int) payloadLength);
-        out.add(frame); // Downstream nhận ownership; không release tại đây.
+        out.add(frame); // Downstream takes ownership; do not release here.
     }
 }
 ~~~
 
-### 6.1. Vì sao chưa cần cấp phát payload riêng?
+### 6.1. Why not allocate a separate payload buffer yet?
 
-`readRetainedSlice(length)` tạo một view chia sẻ vùng nhớ nền và tăng reference count. Nó không tạo mảng payload mới theo length. Decoder có thể chuyển frame sang handler sau khi đã xác thực.
+`readRetainedSlice(length)` creates a view sharing the backing memory and increments the reference count. It does not allocate a new payload array based on the declared length. The decoder passes the frame downstream only after validation succeeds.
 
-Nếu cần một vùng nhớ độc lập, có thể dùng `in.readBytes(safeLength)` **sau khi** đã kiểm tra giới hạn và đủ dữ liệu. API đó tạo buffer mới và copy; buffer mới sẽ có ownership/release riêng.
+If an independent memory region is required, you can use `in.readBytes(safeLength)` **after** verifying limits and data availability. That API allocates and copies into a new buffer with its own ownership and release responsibility.
 
-### 6.2. Lưu ý về retained slice và memory pinning
+### 6.2. Notes on retained slices and memory pinning
 
-Retained slice tiết kiệm copy nhưng vẫn giữ vùng nhớ nền sống. Nếu một frame nhỏ được giữ lâu trong queue, nó có thể giữ cả allocation/cumulation lớn hơn cần thiết. Vì vậy:
+Retained slices avoid copies but keep the underlying memory alive. If a small frame sits in a queue for a long time, it can pin a larger allocation or cumulation buffer than necessary. Therefore:
 
-- Dùng retained slice khi consumer xử lý nhanh và ownership rõ.
-- Cân nhắc copy khi payload cần sống lâu, queue chậm hoặc muốn tách lifetime khỏi cumulation.
-- Dù copy hay retained, vẫn phải giới hạn queue và release đúng lúc.
+- Use retained slices when consumers process quickly and ownership is clear.
+- Consider copying when payloads live long, queues are slow, or lifetimes should be decoupled from cumulation.
+- Whether copying or retaining, always bound queues and release promptly.
 
-### 6.3. Không tự release input của ByteToMessageDecoder
+### 6.3. Do not manually release ByteToMessageDecoder input
 
-`ByteToMessageDecoder` quản lý cumulation của nó. Custom decoder không gọi `in.release()` trong `decode`. Output đưa vào `out` đã được bàn giao; downstream sẽ tiêu thụ/release theo contract.
+`ByteToMessageDecoder` manages its own cumulation buffer. Custom decoders must not call `in.release()` inside `decode`. Outputs added to `out` transfer ownership to downstream handlers, which consume and release them per contract.
 
-## 7. Dùng LengthFieldBasedFrameDecoder có giới hạn
+## 7. Using bounded LengthFieldBasedFrameDecoder
 
-Với protocol `[4 byte payload length][payload]`, codec có sẵn:
+For a `[4-byte payload length][payload]` protocol, the built-in codec is configured as:
 
 ~~~java
 private static final int HEADER_BYTES = 4;
@@ -354,41 +354,41 @@ pipeline.addLast(
 );
 ~~~
 
-`maxFrameLength` giới hạn **toàn bộ frame** theo cách codec tính, gồm header và payload. Nếu payload tối đa 1 MiB, frame tối đa là 1 MiB + 4 byte.
+`maxFrameLength` bounds the **entire frame** as computed by the codec, including header and payload. If the max payload is 1 MiB, the max frame is 1 MiB + 4 bytes.
 
-### 7.1. Ý nghĩa các tham số
+### 7.1. Parameter meanings
 
-| Tham số | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 |---|---|---:|
-| `maxFrameLength` | Tổng frame tối đa | 1 MiB + 4 |
-| `lengthFieldOffset` | Offset trường length từ đầu frame | 0 |
-| `lengthFieldLength` | Số byte của length field | 4 |
-| `lengthAdjustment` | Bù trừ theo định nghĩa protocol | 0 |
-| `initialBytesToStrip` | Số byte bỏ khỏi frame output | 4 |
+| `maxFrameLength` | Maximum total frame size | 1 MiB + 4 |
+| `lengthFieldOffset` | Offset of length field from frame start | 0 |
+| `lengthFieldLength` | Number of bytes in length field | 4 |
+| `lengthAdjustment` | Adjustment per protocol definition | 0 |
+| `initialBytesToStrip` | Bytes stripped from output frame | 4 |
 
-Nếu length field tính cả header hoặc nằm sau magic/version, cần cấu hình khác. Kiểm tra ví dụ của protocol cụ thể, không copy các tham số này một cách máy móc.
+If the length field includes the header or sits after magic/version, different settings are needed. Verify against your specific protocol examples rather than copying parameters blindly.
 
-### 7.2. Decoder built-in bảo vệ gì và không bảo vệ gì?
+### 7.2. What does the built-in decoder protect, and what does it not?
 
-Nó phát hiện frame vượt giới hạn và xử lý cumulation/framing chuẩn. Nhưng nó không tự giới hạn:
+It detects oversized frames and handles standard cumulation/framing. However, it does not automatically cap:
 
-- Tổng số kết nối đang hoạt động;
-- Tổng số frame đang nằm trong queue nghiệp vụ;
-- Dung lượng dữ liệu sau giải nén;
-- Số record lồng bên trong payload;
-- Thời gian một peer giữ frame dang dở;
-- Tổng bytes outbound đang chờ client đọc.
+- Total number of active connections;
+- Total frames queued for business processing;
+- Decompressed data volume;
+- Number of nested records inside a payload;
+- How long a peer can hold an incomplete frame open;
+- Total outbound bytes waiting for slow clients to read.
 
-Giới hạn frame là lớp bảo vệ cần thiết, không phải ngân sách bộ nhớ toàn server.
+Frame limits are a necessary layer of defense, not a server-wide memory budget.
 
-## 8. Không cấp phát trước khi payload đã được xác thực
+## 8. Never allocate before payload validation
 
-Một số code tự viết thường mắc lỗi:
+Hand-written decoders often make this mistake:
 
 ~~~java
 long declared = in.readUnsignedInt();
 
-// SAI: allocation diễn ra trước khi validate.
+// WRONG: allocation happens before validation.
 ByteBuf payload = ctx.alloc().buffer((int) declared);
 
 if (declared > MAX_PAYLOAD_BYTES) {
@@ -396,7 +396,7 @@ if (declared > MAX_PAYLOAD_BYTES) {
 }
 ~~~
 
-Đổi thứ tự:
+Reorder it:
 
 ~~~java
 long declared = in.readUnsignedInt();
@@ -407,7 +407,7 @@ if (declared < MIN_PAYLOAD_BYTES
 }
 
 if (in.readableBytes() < declared) {
-    // Không cần allocate payload mới để chờ.
+    // No need to allocate a new payload buffer while waiting.
     return;
 }
 
@@ -416,21 +416,21 @@ ByteBuf payload = ctx.alloc().buffer(safeLength, safeLength);
 try {
     payload.writeBytes(in, safeLength);
     out.add(payload);
-    payload = null; // Ownership đã chuyển vào out.
+    payload = null; // Ownership transferred to out.
 } finally {
     if (payload != null) {
-        payload.release(); // Chỉ release nếu chưa bàn giao.
+        payload.release(); // Release only if not handed off.
     }
 }
 ~~~
 
-Đoạn này minh họa đường copy. Khi dùng `out.add(payload)`, decoder chuyển quyền cho pipeline và không release output. `payload=null` giúp biểu diễn rằng biến cục bộ không còn giữ ownership; trong code production nên đóng gói rõ hơn để tránh nhầm lẫn.
+This snippet illustrates the copy path. When `out.add(payload)` succeeds, the decoder transfers ownership to the pipeline and does not release the output. Setting `payload = null` makes it clear the local variable no longer holds ownership; in production code, encapsulate this cleanly to avoid mistakes.
 
-**Tốt hơn trong nhiều decoder:** dùng `readRetainedSlice` để không copy nếu consumer không giữ frame lâu. Dù vậy, kiểm tra length và payload availability vẫn phải đi trước.
+**Better in many decoders:** use `readRetainedSlice` to avoid copying when consumers do not hold frames long-term. Even then, length and payload availability checks must still come first.
 
-### 8.1. Không cast trước khi kiểm tra
+### 8.1. Do not cast before checking
 
-Sai:
+Wrong:
 
 ~~~java
 int length = (int) in.readUnsignedInt();
@@ -439,7 +439,7 @@ if (length > MAX_PAYLOAD_BYTES) {
 }
 ~~~
 
-Cast từ unsigned long sang int trước kiểm tra có thể biến giá trị lớn thành số âm. Đúng:
+Casting an unsigned `long` to `int` before checking can turn huge values negative. Right:
 
 ~~~java
 long declared = in.readUnsignedInt();
@@ -449,36 +449,36 @@ if (declared > MAX_PAYLOAD_BYTES) {
 int length = (int) declared;
 ~~~
 
-## 9. Ngân sách bộ nhớ theo ba cấp
+## 9. Three-tier memory budgeting
 
-Một giới hạn per-frame không đủ để kiểm soát bộ nhớ. Nên thiết kế ít nhất ba cấp:
+A per-frame limit alone is insufficient to control memory. Design at least three tiers:
 
-| Cấp | Ví dụ giới hạn | Mục tiêu |
+| Tier | Example limit | Goal |
 |---|---|---|
-| **Per frame** | Payload tối đa 1 MiB | Không một frame nào yêu cầu lượng dữ liệu quá lớn |
-| **Per Channel** | Pending inbound/outbound tối đa 4 MiB, tối đa 100 request đang xử lý | Một client không chiếm hết tài nguyên |
-| **Global server** | Tổng bytes đang xử lý tối đa theo capacity máy, số connection tối đa | Nhiều client không cộng dồn vượt ngân sách |
+| **Per frame** | Max 1 MiB payload | No single frame demands excessive memory |
+| **Per Channel** | Max 4 MiB pending inbound/outbound, max 100 active requests | One client cannot monopolize resources |
+| **Global server** | Max total bytes in flight based on machine capacity, max connections | Many clients cannot sum beyond the budget |
 
-Các con số chỉ minh họa. Chọn giới hạn dựa trên memory budget, traffic, latency và kích thước hợp lệ của protocol.
+These numbers are illustrative. Choose limits based on your memory budget, traffic profile, latency targets, and valid protocol sizes.
 
-### 9.1. Tổng bộ nhớ không chỉ là payload
+### 9.1. Total memory is more than just payloads
 
 ~~~text
-Tổng tài nguyên liên quan mạng
+Total network-related resources
   = cumulation buffers
-  + decoded frames đang chờ
+  + pending decoded frames
   + application request/response queues
-  + TLS buffers và codec state
-  + outbound pending writes
-  + object/metadata cho mỗi connection
-  + allocator pools và overhead
+  + TLS buffers and codec state
+  + pending outbound writes
+  + per-connection objects/metadata
+  + allocator pools and overhead
 ~~~
 
-Không cộng chính xác các thành phần này bằng một công thức đơn giản nếu allocator pooling/chia sẻ vùng nhớ, nhưng sơ đồ giúp tránh chỉ nhìn vào payload length.
+You cannot sum these components with a simple exact formula when allocators pool and share arenas, but this breakdown keeps you from looking only at payload length.
 
-### 9.2. Quota cộng dồn cần thao tác nguyên tử
+### 9.2. Cumulative quotas require atomic operations
 
-Nếu nhiều EventLoop cùng nhận frame, một biến `long usedBytes` không được cập nhật không đồng bộ. Cần cơ chế atomic/semaphore hoặc quota owner theo thread. Ý tưởng reserve:
+If multiple EventLoops receive frames concurrently, a plain `long usedBytes` field must not be updated without synchronization. Use atomic primitives, semaphores, or thread-confined quota owners. Reservation idea:
 
 ~~~java
 final class ByteBudget {
@@ -501,7 +501,7 @@ final class ByteBudget {
         for (;;) {
             long current = used.get();
 
-            // Dạng trừ tránh current + bytes bị overflow.
+            // Subtraction form prevents current + bytes overflow.
             if (bytes > limit - current) {
                 return false;
             }
@@ -534,17 +534,17 @@ final class ByteBudget {
 }
 ~~~
 
-Đây là bộ đếm tổng minh họa. CAS ngăn bộ đếm đi xuống dưới 0, nhưng nếu một reservation bị release hai lần trong khi các reservation khác vẫn còn, bộ đếm tổng không thể tự nhận diện quyền nào bị trả lặp. Vì vậy, trong code thực tế hãy tạo một **lease riêng cho mỗi lần reserve**, có cờ atomic để chỉ cho phép close/release một lần. Gắn lease với request/frame và trả lease khi dữ liệu thực sự rời khỏi queue/consumer.
+This is an illustrative aggregate counter. CAS prevents the counter from dropping below zero, but if one reservation is released twice while other reservations remain active, a shared counter cannot tell which reservation was double-released. Therefore, in real code, create a **dedicated lease per reservation** with an atomic flag allowing close/release only once. Attach the lease to the request/frame and release it when the data actually leaves the queue/consumer.
 
-### 9.3. Reserve và ByteBuf lifetime phải đồng bộ
+### 9.3. Reservation and ByteBuf lifetimes must stay synchronized
 
-Nếu một retained frame chuyển từ decoder sang worker, ngân sách phải được giữ cho đến khi worker release frame. Nếu decoder reserve rồi reject trước khi tạo frame, phải trả quota. Nếu task bị cancel trước khi chạy, owner của task bị hủy phải trả quota.
+If a retained frame moves from a decoder to a worker, the budget must remain reserved until the worker releases the frame. If the decoder reserves quota and then rejects before emitting a frame, it must return the quota. If a task is canceled before running, the canceled task's owner must return the quota.
 
-Một pattern tốt là đóng gói `ByteBuf` và quota lease vào một object có vòng đời rõ, với thao tác close/release idempotent được đồng bộ. Không để buffer và counter đi qua hai queue độc lập mà không có một owner thống nhất.
+A clean pattern wraps the `ByteBuf` and its quota lease inside a lifecycle-managed object with a synchronized, idempotent close/release operation. Do not pass buffers and counters through independent queues without a single owner.
 
-## 10. Nested length, count và cấu trúc nhiều tầng
+## 10. Nested lengths, counts, and multi-layer structures
 
-Một frame ngoài hợp lệ có thể chứa nhiều trường bên trong:
+A valid outer frame may contain multiple inner fields:
 
 ~~~text
 [frameLength]
@@ -554,20 +554,20 @@ Một frame ngoài hợp lệ có thể chứa nhiều trường bên trong:
        ...
 ~~~
 
-Phải kiểm tra từng trường trước khi tạo array/list/object.
+Every inner field must be validated before creating arrays, lists, or objects.
 
-### 10.1. Count không được điều khiển trực tiếp allocation
+### 10.1. Counts must not directly drive allocation
 
-Sai:
+Wrong:
 
 ~~~java
 int count = in.readInt();
 List<Record> records = new ArrayList<>(count);
 ~~~
 
-Peer có thể khai báo count cực lớn khiến ArrayList allocate backing array hoặc gây vòng lặp rất dài.
+A peer could declare a huge count, causing `ArrayList` to allocate a huge backing array or run an enormous loop.
 
-Đúng hơn:
+Safer:
 
 ~~~java
 long count = in.readUnsignedInt();
@@ -576,26 +576,26 @@ if (count > MAX_RECORDS) {
     throw new CorruptedFrameException("Too many records");
 }
 
-// Chỉ cast sau khi kiểm tra.
+// Cast only after checking.
 int safeCount = (int) count;
 List<Record> records = new ArrayList<>(safeCount);
 ~~~
 
-Vẫn cần kiểm tra còn đủ bytes cho mỗi record, tổng bytes và tổng thời gian xử lý. Một triệu record rỗng có thể chiếm CPU/object overhead đáng kể dù payload không lớn.
+You still need to verify enough bytes remain for each record, total byte bounds, and total processing time. One million empty records can impose major CPU and object overhead even when the raw payload is modest.
 
-### 10.2. Nested length và tổng frame
+### 10.2. Nested lengths and frame totals
 
-Ví dụ có 100 records, mỗi record tối đa 64 KiB. Không được suy ra tổng tối đa chỉ từ một trường nếu protocol cho phép các record cộng dồn. Kiểm tra:
+Suppose there are 100 records, each capped at 64 KiB. Do not infer the max total from just one field if the protocol allows records to accumulate. Check:
 
-- Mỗi record length ≤ giới hạn record;
-- Tổng length cộng dồn ≤ giới hạn frame;
-- Count ≤ giới hạn record count;
-- Header/metadata cộng payload không vượt frame max;
-- Các phép cộng/nhân không overflow.
+- Each record length ≤ record limit;
+- Cumulative record length ≤ frame limit;
+- Count ≤ record count limit;
+- Header/metadata plus payload does not exceed max frame size;
+- Additions and multiplications cannot overflow.
 
-### 10.3. Offset và slice phải nằm trong vùng readable
+### 10.3. Offsets and slices must stay within readable bounds
 
-Khi parse field ở offset:
+When parsing a field at an offset:
 
 ~~~java
 if (offset < 0 || fieldLength < 0
@@ -604,32 +604,32 @@ if (offset < 0 || fieldLength < 0
 }
 ~~~
 
-Dùng phép cộng `long` để tránh overflow của `offset + fieldLength`. Đảm bảo offset tương đối đúng với `readerIndex` và API absolute hay relative mà bạn chọn.
+Use `long` addition to prevent `offset + fieldLength` from overflowing. Ensure the offset is properly relative to `readerIndex` and matches whether you are using absolute or relative ByteBuf APIs.
 
-## 11. Compression bomb: giới hạn cả compressed lẫn decompressed size
+## 11. Compression bombs: bound both compressed and decompressed sizes
 
-Một payload nén nhỏ có thể giải nén thành dữ liệu rất lớn. Chỉ giới hạn kích thước bytes truyền trên mạng là chưa đủ.
+A small compressed payload can expand into enormous output. Bounding only the compressed wire bytes is not enough.
 
-Ví dụ:
+For example:
 
 ~~~text
 Compressed payload:      50 KiB
 Declared uncompressed:  500 MiB
 ~~~
 
-Nếu decoder tạo buffer 500 MiB trước khi kiểm tra, server có thể bị DoS.
+If the decoder allocates a 500 MiB buffer before checking, the server suffers DoS.
 
-Cần giới hạn:
+You must limit:
 
 - Compressed frame bytes;
 - Uncompressed output bytes;
-- Tỷ lệ nén tối đa nếu protocol cần;
-- Số block/chunk;
-- Thời gian CPU giải nén;
-- Tổng dữ liệu giải nén đang chờ;
-- Cấu trúc nested sau giải nén.
+- Maximum compression ratio if required by the protocol;
+- Number of blocks/chunks;
+- Decompression CPU time;
+- Total pending decompressed data;
+- Nested structures inside the decompressed output.
 
-### 11.1. Kiểm tra declared uncompressed length
+### 11.1. Validate declared uncompressed length
 
 ~~~java
 long uncompressedLength = in.readUnsignedInt();
@@ -639,49 +639,49 @@ if (uncompressedLength > MAX_UNCOMPRESSED_BYTES) {
 }
 
 int safeLength = (int) uncompressedLength;
-// Chỉ sau đây mới tạo destination có giới hạn.
+// Only allocate a bounded destination here.
 ~~~
 
-Không tin trường khai báo chỉ vì nó nằm trong một frame đã qua framing. Nó vẫn là dữ liệu do peer kiểm soát.
+Do not trust a declared length field just because it arrived inside a framed message. It is still peer-controlled data.
 
-### 11.2. Giới hạn trong lúc giải nén, không chỉ trước
+### 11.2. Enforce limits during decompression, not only beforehand
 
-Một số định dạng có thể không cung cấp kích thước output đáng tin hoặc output có thể vượt khai báo. Bộ giải nén phải được cấu hình/bao quanh bởi một **output cap**: dừng ngay khi vượt số bytes cho phép. Không đợi giải nén xong mới kiểm tra `output.length`.
+Some formats do not provide reliable declared output sizes, or actual output can exceed the declared value. The decompressor must be configured or wrapped with an **output cap**: stop immediately as soon as the allowed byte limit is exceeded. Never wait for decompression to finish before checking `output.length`.
 
-## 12. Slowloris: frame hợp lệ nhưng gửi quá chậm
+## 12. Slowloris: valid frames sent extremely slowly
 
-Giới hạn max frame ngăn frame quá lớn, nhưng không ngăn peer khai báo frame 1 MiB hợp lệ rồi gửi một byte mỗi vài chục giây. Decoder giữ cumulation và connection trong thời gian dài.
+A max frame limit stops oversized frames, but it does not stop a peer from declaring a valid 1 MiB frame and sending one byte every few dozen seconds. The decoder retains the cumulation buffer and connection for a prolonged time.
 
-Các biện pháp:
+Countermeasures:
 
-- Idle/read timeout để đóng connection không có dữ liệu;
-- Deadline tuyệt đối cho thời gian hoàn thành một frame sau byte đầu/header;
-- Giới hạn số connection có frame dang dở;
-- Giới hạn bytes pending và số request in-flight;
-- Rate limit theo IP/account/tenant theo chính sách;
-- Dọn cumulation/Channel state khi inactive;
-- Không cấp phát trước đủ payload nếu không cần.
+- Idle/read timeouts to close inactive connections;
+- Absolute deadlines for completing a frame after the first byte/header;
+- Cap on the number of connections with in-progress partial frames;
+- Cap on pending bytes and in-flight requests;
+- Rate limiting per IP/account/tenant per policy;
+- Cleaning up cumulation and Channel state on inactive;
+- Not pre-allocating full payload buffers unnecessarily.
 
-`ReadTimeoutHandler` có thể phát hiện một khoảng thời gian không có read, nhưng peer gửi nhỏ giọt liên tục có thể tránh idle timeout. Nếu cần giới hạn **thời gian hoàn thành frame**, phải theo dõi deadline của frame, không chỉ thời gian giữa hai lần read.
+`ReadTimeoutHandler` detects periods with no reads, yet a peer trickling one byte continuously can evade idle timeouts. If you must cap **frame completion time**, track a per-frame deadline rather than only time between reads.
 
-Không dùng `Thread.sleep` trong decoder để chờ frame. Việc đó chặn EventLoop và làm ảnh hưởng mọi Channel cùng EventLoop.
+Never use `Thread.sleep` inside a decoder to wait for a frame. That blocks the EventLoop and degrades every Channel sharing that EventLoop.
 
-## 13. UDP và giới hạn datagram
+## 13. UDP and datagram limits
 
-UDP bảo tồn ranh giới datagram ở tầng transport, nhưng payload vẫn là dữ liệu không đáng tin cậy. Cần kiểm tra:
+UDP preserves datagram boundaries at the transport layer, but the payload remains untrusted data. You must check:
 
-- Kích thước datagram và giới hạn protocol;
-- Header/count/length bên trong datagram;
-- Tổng bytes và số records;
-- Fragmentation do ứng dụng tự thiết kế;
-- Sender/peer identity và xác thực;
-- Không tạo buffer theo length khai báo nếu datagram thực tế chưa có đủ bytes.
+- Datagram size and protocol limits;
+- Internal headers, counts, and lengths inside the datagram;
+- Total bytes and record counts;
+- Application-designed fragmentation if used;
+- Sender/peer identity and authentication;
+- Never allocating buffers from a declared length when the datagram does not actually contain enough bytes.
 
-Không dùng cơ chế cumulation TCP để ghép datagram từ các peer khác nhau. Nếu một datagram chứa nhiều record, parse **trong phạm vi datagram đó** và kiểm tra mỗi record không vượt vùng readable.
+Do not use TCP cumulation mechanisms to merge datagrams from different peers. If one datagram holds multiple records, parse **strictly within that datagram's bounds** and verify each record stays within readable bytes.
 
-## 14. Ví dụ server Netty: giới hạn inbound trước khi tạo String
+## 14. Netty server example: bounding inbound before creating a String
 
-Server sau dùng Netty 4.1.x, Java 11+, protocol `[4-byte payload length][UTF-8 bytes]`, payload tối đa 64 KiB. Framing decoder kiểm tra giới hạn trước khi StringDecoder tạo String. Business handler chỉ nhận String đã qua framing.
+The following server uses Netty 4.1.x, Java 11+, and the protocol `[4-byte payload length][UTF-8 bytes]` with a 64 KiB max payload. The framing decoder enforces the limit before `StringDecoder` constructs a `String`. The business handler receives only framed Strings.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -710,7 +710,7 @@ public final class BoundedTextServer {
         protected void channelRead0(
                 ChannelHandlerContext ctx, String request) {
 
-            // Ví dụ xử lý ngắn; không làm blocking I/O tại đây.
+            // Brief demo handler; do not perform blocking I/O here.
             if ("ping".equals(request)) {
                 ctx.writeAndFlush("pong");
             } else {
@@ -721,9 +721,9 @@ public final class BoundedTextServer {
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Production: phân loại TooLongFrameException,
-            // protocol violation và lỗi khác; không log payload.
-            ctx.close(); // Đóng child Channel bị lỗi.
+            // Production: classify TooLongFrameException,
+            // protocol violations, and other errors; do not log payloads.
+            ctx.close(); // Close the faulty child Channel.
         }
     }
 
@@ -748,7 +748,7 @@ public final class BoundedTextServer {
                                     0, 4, 0, 4))
                             .addLast("utf8",
                                 new StringDecoder(StandardCharsets.UTF_8))
-                            // Encoder ở mục 15, cùng package với server.
+                            // Encoder from section 15, same package as server.
                             .addLast("boundedOut",
                                 new BoundedUtf8FrameEncoder(MAX_PAYLOAD_BYTES))
                             .addLast("business", new TextHandler());
@@ -768,25 +768,25 @@ public final class BoundedTextServer {
 }
 ~~~
 
-### 14.1. Giới hạn được áp ở đâu?
+### 14.1. Where is the limit enforced?
 
-- `LengthFieldBasedFrameDecoder` nhận bytes từ transport.
-- Khi đủ header, nó đọc length và kiểm tra `maxFrameLength`.
-- Nếu frame vượt giới hạn, decoder ném `TooLongFrameException` theo cơ chế codec; không chờ tích lũy toàn bộ payload quá dài.
-- Chỉ frame hợp lệ mới được chuyển sang `StringDecoder`.
-- `StringDecoder` tạo String từ payload đã định khung.
+- `LengthFieldBasedFrameDecoder` receives bytes from the transport.
+- Once enough header bytes arrive, it reads the length and checks `maxFrameLength`.
+- If the frame exceeds the limit, the decoder throws `TooLongFrameException` per the codec contract without waiting to accumulate the oversized payload.
+- Only valid frames reach `StringDecoder`.
+- `StringDecoder` builds a `String` from the framed payload.
 
-### 14.2. Vì sao StringDecoder không thể là lớp bảo vệ đầu tiên?
+### 14.2. Why can't StringDecoder be the first line of defense?
 
-Nếu StringDecoder chạy trước framing, nó có thể tạo String từ một chunk lớn hoặc chunk chứa nhiều frame. Lúc đó application đã tạo object String trước khi xác định từng frame và giới hạn đúng theo protocol. Framing phải xảy ra trước bước chuyển payload thành object nghiệp vụ.
+If `StringDecoder` ran before framing, it could construct a `String` from a huge chunk or a chunk holding multiple frames. The application would have already allocated `String` objects before identifying individual frames and enforcing protocol bounds. Framing must happen before converting payloads into business objects.
 
-### 14.3. Outbound cũng cần giới hạn
+### 14.3. Outbound must also be bounded
 
-Inbound max frame không tự bảo vệ server khỏi việc business tạo response quá lớn. Validate kích thước response theo **byte length** trước khi encode/allocate; giới hạn pending outbound bytes và theo dõi `Channel.isWritable()`. Không để một client đọc chậm khiến server giữ vô hạn response buffers.
+An inbound max frame limit does not protect the server from business logic generating oversized responses. Validate response size by **byte length** before encoding/allocating; cap pending outbound bytes and monitor `Channel.isWritable()`. Never let a slow-reading client force the server to buffer unbounded responses.
 
-## 15. Custom outbound encoder: validate trước khi ghi
+## 15. Custom outbound encoder: validate before writing
 
-Ví dụ encoder nhận `CharSequence`, đo UTF-8 byte length, từ chối nếu quá giới hạn rồi mới ghi header và payload vào output buffer:
+Example encoder accepting `CharSequence`, measuring UTF-8 byte length, rejecting if oversized, and only then writing header and payload into the output buffer:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -815,7 +815,7 @@ public final class BoundedUtf8FrameEncoder
             CharSequence message,
             ByteBuf out) {
 
-        // Tính số byte UTF-8, không dùng message.length().
+        // Compute UTF-8 byte count, never use message.length().
         int payloadBytes = ByteBufUtil.utf8Bytes(message);
 
         if (payloadBytes > maxPayloadBytes) {
@@ -824,7 +824,7 @@ public final class BoundedUtf8FrameEncoder
             );
         }
 
-        // Chỉ reserve/write sau khi kiểm tra.
+        // Only reserve/write after validation.
         int requiredBytes = Math.addExact(HEADER_BYTES, payloadBytes);
         out.ensureWritable(requiredBytes);
         out.writeInt(payloadBytes);
@@ -833,28 +833,28 @@ public final class BoundedUtf8FrameEncoder
 }
 ~~~
 
-Encoder này gộp cả encode text và length-prefix, tránh phải tính độ dài bằng một lần encode tạm rồi lại encode lần nữa. `MessageToByteEncoder` quản lý output buffer và input message theo contract của codec. Không giữ `out` hoặc truy cập sau khi encode kết thúc.
+This encoder combines text encoding and length-prefixing, avoiding a temporary encode pass just to measure byte length before encoding again. `MessageToByteEncoder` manages the output buffer and input message per the codec contract. Do not retain `out` or access it after `encode` finishes.
 
-### 15.1. Đặt encoder đúng vị trí
+### 15.1. Placing the encoder in the right position
 
-Trong pipeline, thêm encoder **trước business handler** để outbound từ business đi ngược qua nó:
+In the pipeline, add the encoder **before the business handler** so outbound messages from business logic flow backward through it:
 
 ~~~java
 pipeline.addLast("boundedOut", new BoundedUtf8FrameEncoder(MAX_PAYLOAD));
 pipeline.addLast("business", new TextHandler());
 ~~~
 
-Nếu gọi `ctx.writeAndFlush(response)` từ business handler, outbound event đi về head qua `boundedOut`. Nếu gọi `channel.writeAndFlush`, sự kiện bắt đầu ở tail; vẫn đi qua handler nếu handler nằm trên pipeline.
+When `ctx.writeAndFlush(response)` is called from the business handler, the outbound event travels toward head through `boundedOut`. Calling `channel.writeAndFlush` starts at tail, still passing through the handler if it is on the pipeline.
 
-### 15.2. Nếu encoder từ chối message
+### 15.2. When the encoder rejects a message
 
-`TooLongFrameException` được truyền qua outbound Future/exception path của Netty. Business cần quan sát Future thất bại và áp chính sách phù hợp, chẳng hạn reject request, đóng Channel hoặc trả lỗi protocol nhỏ. Không retry vô hạn với cùng message quá lớn.
+`TooLongFrameException` propagates via Netty's outbound Future and exception path. Business code should observe the failed Future and apply an appropriate policy, such as rejecting the request, closing the Channel, or returning a small protocol error. Never retry the same oversized message endlessly.
 
-## 16. Kiểm thử giới hạn bằng EmbeddedChannel
+## 16. Testing limits with EmbeddedChannel
 
-`EmbeddedChannel` giúp kiểm tra decoder/encoder mà không mở socket. Các ví dụ dùng JUnit 5 và Netty 4.1.x.
+`EmbeddedChannel` allows testing decoders and encoders without opening sockets. Examples use JUnit 5 and Netty 4.1.x.
 
-### 16.1. Test A — Header quá lớn bị từ chối dù chưa có payload
+### 16.1. Test A — Oversized header rejected even without payload
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -871,7 +871,7 @@ final class OversizedHeaderTest {
             new EmbeddedChannel(new BoundedPayloadDecoder(1024));
 
         try {
-            // Length = 1025, chỉ gửi header, không gửi payload.
+            // Length = 1025; send header only, no payload.
             assertThrows(DecoderException.class, () ->
                 channel.writeInbound(
                     Unpooled.wrappedBuffer(
@@ -886,9 +886,9 @@ final class OversizedHeaderTest {
 }
 ~~~
 
-`CorruptedFrameException` và `TooLongFrameException` thuộc hệ exception decoder của Netty nên thường được bọc/đưa ra như `DecoderException` qua EmbeddedChannel. Test xác nhận decoder từ chối **ngay khi đọc header**, không cần payload 1025 byte.
+`CorruptedFrameException` and `TooLongFrameException` belong to Netty's decoder exception hierarchy and are typically wrapped/surfaced as `DecoderException` through `EmbeddedChannel`. This test verifies the decoder rejects **immediately on header read**, without needing the 1,025 payload bytes.
 
-### 16.2. Test B — Payload đúng bằng giới hạn được chấp nhận
+### 16.2. Test B — Payload exactly at the limit is accepted
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -930,9 +930,9 @@ final class MaximumAllowedPayloadTest {
 }
 ~~~
 
-Test xác minh giới hạn là inclusive: `length == maxPayloadBytes` hợp lệ. Frame output là retained slice và test nhận ownership qua `readInbound()` nên phải release.
+This test verifies the limit is inclusive: `length == maxPayloadBytes` is valid. The output frame is a retained slice and the test takes ownership via `readInbound()`, so it must release it.
 
-### 16.3. Test C — Header bị chia qua nhiều lần nhận
+### 16.3. Test C — Header split across multiple reads
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -976,9 +976,9 @@ final class FragmentedHeaderTest {
 }
 ~~~
 
-Hai byte đầu được giữ trong cumulation. Lần sau thêm hai byte header và hai payload bytes, decoder mới phát frame.
+The first two bytes remain in cumulation. Only on the next write with the remaining two header bytes and two payload bytes does the decoder emit the frame.
 
-### 16.4. Test D — Header hợp lệ nhưng payload chưa đủ
+### 16.4. Test D — Valid header but incomplete payload
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -995,7 +995,7 @@ final class IncompletePayloadTest {
             new EmbeddedChannel(new BoundedPayloadDecoder(16));
 
         try {
-            // Length=4 nhưng hiện chỉ có 2 payload bytes.
+            // Length=4 but only 2 payload bytes so far.
             assertFalse(channel.writeInbound(
                 Unpooled.wrappedBuffer(
                     new byte[] {0, 0, 0, 4, 11, 22}
@@ -1003,7 +1003,7 @@ final class IncompletePayloadTest {
             ));
             assertNull(channel.readInbound());
 
-            // Hai bytes còn lại hoàn tất frame.
+            // Remaining two bytes complete the frame.
             assertTrue(channel.writeInbound(
                 Unpooled.wrappedBuffer(new byte[] {33, 44})
             ));
@@ -1028,9 +1028,9 @@ final class IncompletePayloadTest {
 }
 ~~~
 
-Test này phát hiện lỗi đọc header rồi return mà không reset `readerIndex`.
+This test catches the bug of reading the header and returning without resetting `readerIndex`.
 
-### 16.5. Test E — Length bằng 0 theo policy bị từ chối
+### 16.5. Test E — Zero length rejected per policy
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -1059,9 +1059,9 @@ final class EmptyPayloadPolicyTest {
 }
 ~~~
 
-Nếu protocol cho phép frame rỗng, hãy đổi decoder policy và test riêng. Không coi length 0 là lỗi phổ quát của mọi giao thức.
+If a protocol allows empty frames, adjust the decoder policy and test it explicitly. Do not treat length 0 as a universal error across all protocols.
 
-### 16.6. Test F — Built-in decoder từ chối frame vượt max
+### 16.6. Test F — Built-in decoder rejects oversized frame
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -1075,13 +1075,13 @@ import static org.junit.jupiter.api.Assertions.*;
 final class BuiltInMaxFrameTest {
     @Test
     void lengthFieldDecoderEnforcesTotalFrameLimit() {
-        // Frame max = 4-byte header + 3-byte payload = 7.
+        // Max frame = 4-byte header + 3-byte payload = 7.
         EmbeddedChannel channel = new EmbeddedChannel(
             new LengthFieldBasedFrameDecoder(7, 0, 4, 0, 4)
         );
 
         try {
-            // Khai báo payload 4 bytes => tổng frame 8 > 7.
+            // Declared payload 4 bytes => total frame 8 > 7.
             assertThrows(DecoderException.class, () ->
                 channel.writeInbound(
                     Unpooled.wrappedBuffer(new byte[] {0, 0, 0, 4})
@@ -1094,87 +1094,87 @@ final class BuiltInMaxFrameTest {
 }
 ~~~
 
-Test nhấn mạnh `maxFrameLength` tính cả header trong layout đã chọn. Không gửi payload vẫn đủ để phát hiện tổng frame vượt max sau khi đọc length field.
+This test highlights that `maxFrameLength` includes the header in this layout. Even without sending the payload, the decoder detects the total frame exceeding the max right after reading the length field.
 
-## 17. Các lỗi thường gặp và cách sửa
+## 17. Common mistakes and fixes
 
-| Lỗi | Vì sao nguy hiểm | Cách xử lý |
+| Mistake | Why it is dangerous | Fix |
 |---|---|---|
-| `new byte[(int) length]` ngay sau parse | Length chưa được xác thực | Validate min/max và cast sau |
-| `readInt()` cho unsigned length | Giá trị lớn thành số âm | `readUnsignedInt()` vào long |
-| `HEADER + length` kiểu int | Integer overflow | Tính long/`Math.addExact` |
-| `count * itemSize` không kiểm tra | Overflow hoặc cấp phát list lớn | `Math.multiplyExact` và max count |
-| Dùng `String.length()` làm byte length | UTF-8 nhiều byte | Tính số byte theo charset |
-| Coi max frame là max memory server | Nhiều Channel/queue cộng dồn | Per-frame, per-channel, global budgets |
-| Chỉ giới hạn compressed bytes | Decompression bomb | Giới hạn output và ratio |
-| Chỉ dùng ReadTimeoutHandler | Peer gửi nhỏ giọt | Deadline hoàn thành frame |
-| Dùng `capacity` thay `readableBytes` | Đọc byte chưa nhận | Kiểm tra readable bytes |
-| Allocate trước khi payload đủ | Giữ memory cho peer chậm | Cumulate có giới hạn, allocate sau validate |
-| Retained slice giữ lâu trong queue | Pin vùng nhớ nền | Bounded queue hoặc copy |
-| Outbound không có max | Server tự tạo response quá lớn | Validate trước encode và watermarks |
-| Release quota sai số lần | Counter âm hoặc budget sai | Lease gắn với owner, cleanup một lần |
-| Block EventLoop để chờ payload | Ảnh hưởng nhiều Channel | Return, timeout và event-driven flow |
+| `new byte[(int) length]` immediately after parsing | Unvalidated length | Validate min/max and cast afterward |
+| `readInt()` for unsigned length | Large values become negative | `readUnsignedInt()` into `long` |
+| `HEADER + length` in `int` | Integer overflow | Compute in `long` / `Math.addExact` |
+| Unchecked `count * itemSize` | Overflow or massive list allocation | `Math.multiplyExact` and max count |
+| Using `String.length()` as byte length | Multi-byte UTF-8 characters | Compute byte count per charset |
+| Treating max frame as max server memory | Multiple Channels/queues accumulate | Per-frame, per-channel, and global budgets |
+| Capping only compressed bytes | Decompression bomb | Cap output size and ratio |
+| Relying only on `ReadTimeoutHandler` | Peer trickle-feeds bytes | Frame completion deadline |
+| Using `capacity` instead of `readableBytes` | Reads unreceived bytes | Check readable bytes |
+| Allocating before payload arrives | Holds memory for slow peers | Bounded cumulation, allocate after validation |
+| Holding retained slices in slow queues | Pins backing memory | Bounded queue or copy |
+| Unbounded outbound | Server produces oversized responses | Validate before encode and use watermarks |
+| Releasing quota the wrong number of times | Negative counter or corrupted budget | Owner-bound lease, single cleanup |
+| Blocking EventLoop waiting for payload | Impacts multiple Channels | Return, timeouts, and event-driven flow |
 
-## 18. Bài tập vận dụng
+## 18. Practice exercises
 
-### Bài tập 1 — unsigned length
+### Exercise 1 — unsigned length
 
-Một header 4 byte là `FF FF FF FF`. Giá trị khi đọc bằng `readInt()` khác gì so với `readUnsignedInt()`? Vì sao phải kiểm tra max trước khi cast sang int?
+A 4-byte header is `FF FF FF FF`. How does the value read by `readInt()` differ from `readUnsignedInt()`? Why must you check max before casting to `int`?
 
-### Bài tập 2 — overflow
+### Exercise 2 — overflow
 
-Với `headerLength=16` và `payloadLength` do client gửi, viết kiểm tra tổng frame không overflow. Mở rộng cho `recordCount * recordSize` và `offset + fieldLength`.
+With `headerLength=16` and a client-sent `payloadLength`, write an overflow-free total frame check. Extend it to `recordCount * recordSize` and `offset + fieldLength`.
 
-### Bài tập 3 — custom decoder
+### Exercise 3 — custom decoder
 
-Viết `ByteToMessageDecoder` nhận unsigned 32-bit length, payload tối đa 64 KiB, length 0 bị từ chối. Decoder phải chờ đủ header/payload, reset đúng index, phát retained slice và không allocate theo length chưa kiểm tra.
+Write a `ByteToMessageDecoder` accepting an unsigned 32-bit length, max payload 64 KiB, rejecting length 0. The decoder must wait for complete header/payload, reset indices properly, emit a retained slice, and never allocate from an unvalidated length.
 
-### Bài tập 4 — built-in decoder
+### Exercise 4 — built-in decoder
 
-Cấu hình `LengthFieldBasedFrameDecoder` cho layout `[2-byte magic][1-byte version][4-byte payload length][payload]`. Xác định offset=3, lengthFieldLength=4, adjustment=0, strip=7 và maxFrameLength=7+maxPayload. Kiểm thử một frame quá giới hạn.
+Configure `LengthFieldBasedFrameDecoder` for the layout `[2-byte magic][1-byte version][4-byte payload length][payload]`. Verify `offset=3`, `lengthFieldLength=4`, `adjustment=0`, `strip=7`, and `maxFrameLength=7+maxPayload`. Test an oversized frame.
 
-### Bài tập 5 — ngân sách bộ nhớ
+### Exercise 5 — memory budget
 
-Server có 500 Channel, mỗi Channel tối đa 4 MiB pending inbound. Tính giới hạn lý thuyết và phân tích vì sao vẫn phải dành ngân sách cho TLS, outbound writes, object overhead và allocator pools. Đề xuất global cap thấp hơn tổng per-channel cực đại.
+A server has 500 Channels, each capped at 4 MiB pending inbound. Calculate the theoretical maximum and analyze why budget must still be reserved for TLS, outbound writes, object overhead, and allocator pools. Propose a global cap lower than the sum of per-channel maxima.
 
-### Bài tập 6 — nested records
+### Exercise 6 — nested records
 
-Một frame khai báo 200.000 records, mỗi record có length riêng. Đề xuất max record count, max record length, tổng record bytes, kiểm tra count và timeout để tránh CPU/memory DoS.
+A frame declares 200,000 records, each with its own length. Propose max record count, max record length, total record bytes, count validation, and timeout to prevent CPU/memory DoS.
 
-### Bài tập 7 — compression bomb
+### Exercise 7 — compression bomb
 
-Compressed payload 100 KiB khai báo uncompressed 1 GiB. Viết các bước validate compressed length, uncompressed length, compression ratio và output cap trong lúc giải nén.
+A 100 KiB compressed payload declares a 1 GiB uncompressed size. Write the validation steps for compressed length, uncompressed length, compression ratio, and output cap during decompression.
 
-### Bài tập 8 — slowloris
+### Exercise 8 — slowloris
 
-Peer khai báo frame hợp lệ 1 MiB nhưng gửi một byte mỗi giây. Vì sao max frame và idle timeout riêng lẻ có thể chưa đủ? Thiết kế deadline hoàn thành frame và giới hạn số frame dang dở.
+A peer declares a valid 1 MiB frame but sends one byte per second. Why are max frame size and idle timeout alone insufficient? Design a frame completion deadline and a limit on in-progress frames.
 
-### Bài tập 9 — ownership và budget lease
+### Exercise 9 — ownership and budget lease
 
-Một decoder reserve quota 64 KiB, xuất retained slice sang worker. Mô tả ai giữ lease, ai release nếu parse lỗi, queue reject, task cancel trước khi chạy và task hoàn tất. Đảm bảo không release buffer/quota hai lần.
+A decoder reserves 64 KiB of quota and passes a retained slice to a worker. Describe who holds the lease and who releases it on parse error, queue rejection, pre-execution task cancellation, and task completion. Ensure neither buffer nor quota is double-released.
 
-### Bài tập 10 — test suite
+### Exercise 10 — test suite
 
-Viết JUnit/`EmbeddedChannel` cho length dưới min, bằng min, bằng max, vượt max, unsigned lớn nhất, header phân mảnh, payload thiếu, built-in maxFrameLength và outbound encoder vượt max. Thêm integration test slow-reader/slowloris trên socket thật.
+Write JUnit/`EmbeddedChannel` tests for below-min length, exact min, exact max, above max, maximum unsigned length, fragmented header, missing payload, built-in `maxFrameLength`, and oversized outbound encoder. Add real-socket integration tests for slow-reader and slowloris scenarios.
 
-## 19. Checklist trước khi triển khai
+## 19. Pre-deployment checklist
 
-- [ ] Xác định mọi field đầu vào có thể ảnh hưởng đến allocation, count, loop hoặc queue.
-- [ ] Đọc length theo đúng signedness và byte order của protocol.
-- [ ] Kiểm tra min/max **trước cast, allocate, copy hoặc decompress**.
-- [ ] Tính tổng length bằng long hoặc phép toán exact; không để integer overflow.
-- [ ] Giới hạn cả frame size và nested count/item size.
-- [ ] Dùng `LengthFieldBasedFrameDecoder` với `maxFrameLength` gồm đúng phần header/payload.
-- [ ] Với custom decoder, kiểm tra header, mark/reset khi thiếu payload và chỉ xuất frame đủ.
-- [ ] Không tự release input cumulation của `ByteToMessageDecoder`.
-- [ ] Hiểu retained slice chia sẻ memory và có thể pin allocation lâu.
-- [ ] Có per-frame, per-Channel và global memory/queue budget.
-- [ ] Có output cap cho decompression, không chỉ compressed input cap.
-- [ ] Có timeout/deadline cho frame dang dở để chống slowloris.
-- [ ] Giới hạn outbound response trước khi encode/cấp phát.
-- [ ] Xử lý reject/cancel/shutdown và release quota/buffer đúng owner.
-- [ ] Không block EventLoop để chờ payload hoặc budget.
-- [ ] Kiểm thử boundary, unsigned, overflow, fragmented header/payload và frame quá lớn bằng EmbeddedChannel.
-- [ ] Thêm integration test TCP/TLS và tải nhiều kết nối trước production.
+- [ ] Identify every input field that can influence allocation, counts, loops, or queues.
+- [ ] Read lengths with the protocol's exact signedness and byte order.
+- [ ] Validate min/max **before casting, allocating, copying, or decompressing**.
+- [ ] Compute total lengths using `long` or exact math; prevent integer overflow.
+- [ ] Bound both frame size and nested counts/item sizes.
+- [ ] Configure `LengthFieldBasedFrameDecoder` with `maxFrameLength` matching the header/payload definition.
+- [ ] In custom decoders, inspect header, mark/reset on missing payload, and emit only complete frames.
+- [ ] Never manually release `ByteToMessageDecoder`'s input cumulation.
+- [ ] Understand that retained slices share memory and can pin allocations long-term.
+- [ ] Enforce per-frame, per-Channel, and global memory/queue budgets.
+- [ ] Enforce output caps on decompression, not only compressed input caps.
+- [ ] Enforce timeouts/deadlines on incomplete frames to mitigate slowloris.
+- [ ] Bound outbound responses before encoding/allocating.
+- [ ] Handle rejections, cancellations, and shutdowns by releasing quota and buffers via the proper owner.
+- [ ] Never block the EventLoop waiting for payload or budget.
+- [ ] Test boundaries, unsigned values, overflows, fragmented headers/payloads, and oversized frames with `EmbeddedChannel`.
+- [ ] Add real TCP/TLS and multi-connection load integration tests before production.
 
-**Kết luận:** Một length field là dữ liệu do peer kiểm soát, không phải chỉ thị cấp phát bộ nhớ. Hãy đọc đúng signedness, kiểm tra min/max và phép tính tổng trước khi cast hoặc allocate; đợi đủ payload; áp ngân sách theo frame, Channel và toàn server; giới hạn cả dữ liệu sau giải nén và thời gian giữ frame dang dở. Kết hợp decoder có giới hạn, ownership `ByteBuf` rõ ràng, backpressure và kiểm thử boundary sẽ giúp Netty xử lý giao thức an toàn trước dữ liệu lớn hoặc cố ý gây quá tải.
+**Conclusion:** A length field is peer-controlled data, not a memory allocation instruction. Read it with the right signedness, validate min/max and totals before casting or allocating, wait for complete payloads, enforce budgets per frame, per Channel, and globally, and cap both decompressed output and partial-frame lifetimes. Combining bounded decoders, clear `ByteBuf` ownership, backpressure, and boundary tests enables Netty to handle protocols safely under large or deliberately abusive input.

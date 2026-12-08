@@ -1,46 +1,46 @@
-# Mã hóa đối xứng, nonce, IV và mã hóa có xác thực
+# Symmetric Encryption, Nonces, IVs, and Authenticated Encryption
 
-Một ứng dụng gửi dữ liệu qua mạng hoặc lưu thông tin nhạy cảm trên đĩa cần ngăn người không có quyền đọc nội dung. Nhưng chỉ che nội dung thôi chưa đủ: kẻ tấn công có thể sửa ciphertext, tráo thứ tự bản tin, phát lại một yêu cầu cũ hoặc thay đổi metadata mà ứng dụng không nhận ra. Một thiết kế mật mã an toàn phải xác định rõ dữ liệu nào cần bí mật, dữ liệu nào cần được bảo vệ toàn vẹn, cách tạo và quản lý khóa, cũng như cách dùng đúng nonce hoặc IV cho từng thuật toán.
+An application sending data over a network or storing sensitive information on disk must prevent unauthorized parties from reading the content. Yet hiding the content alone is not enough: an attacker can tamper with ciphertext, reorder messages, replay an old request, or alter metadata without the application noticing. A secure cryptographic design must clearly specify which data needs confidentiality, which data needs integrity protection, how keys are generated and managed, and how nonces or IVs are properly used for each algorithm.
 
-**Mã hóa đối xứng (symmetric encryption)** dùng cùng một khóa bí mật (hoặc khóa suy ra từ cùng bí mật) cho quá trình mã hóa và giải mã. Nó thường nhanh, phù hợp mã hóa lượng dữ liệu lớn và là thành phần cốt lõi trong lưu trữ an toàn, giao thức mạng và hệ thống sao lưu. Tuy nhiên, một thuật toán mã hóa khối như AES không tự quyết định cách xử lý thông điệp dài, cách tạo IV/nonce hay cách xác thực dữ liệu. Những điều đó phụ thuộc **mode of operation** và giao thức sử dụng.
+**Symmetric encryption** uses the same secret key (or keys derived from the same secret) for both encryption and decryption. It is generally fast, suited for encrypting large volumes of data, and serves as a core building block in secure storage, network protocols, and backup systems. However, a block cipher like AES does not by itself define how to process long messages, generate IVs/nonces, or authenticate data. Those depend on the **mode of operation** and the protocol used.
 
-Bài học tập trung vào mã hóa đối xứng, phân biệt IV và nonce, cách các mode như CBC, CTR, GCM hoạt động, và vì sao **AEAD (Authenticated Encryption with Associated Data)** thường là lựa chọn mặc định cho ứng dụng mới. Các ví dụ minh họa dùng AES-GCM trong Python với thư viện mật mã đã được kiểm thử; không tự xây dựng thuật toán hoặc giao thức mật mã từ các phép toán cơ bản.
+This lesson focuses on symmetric encryption, distinguishing IVs and nonces, how modes like CBC, CTR, and GCM operate, and why **AEAD (Authenticated Encryption with Associated Data)** is typically the default choice for new applications. Illustrative examples use AES-GCM in Python with a vetted cryptographic library; never build cryptographic algorithms or protocols from scratch out of primitive operations.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích mã hóa đối xứng và phân biệt thuật toán, mode, khóa, bản rõ và bản mã.
-2. Mô tả AES và lý do cần mode để mã hóa thông điệp dài hơn một block.
-3. Phân biệt IV và nonce theo yêu cầu của CBC, CTR và GCM.
-4. Giải thích hậu quả của việc tái sử dụng nonce/IV không đúng quy tắc.
-5. Mô tả AEAD, AAD, authentication tag và quy trình xác minh trước khi sử dụng bản rõ.
-6. So sánh AES-GCM, ChaCha20-Poly1305, CBC và CTR ở mức lựa chọn ứng dụng.
-7. Nhận diện rủi ro padding oracle, nonce collision, replay và quản lý khóa.
-8. Viết ví dụ mã hóa/giải mã có xác thực bằng thư viện chuẩn, đồng thời xử lý lỗi xác thực đúng cách.
+1. Explain symmetric encryption and distinguish algorithms, modes, keys, plaintext, and ciphertext.
+2. Describe AES and why a mode of operation is needed to encrypt messages longer than one block.
+3. Distinguish IVs and nonces according to the requirements of CBC, CTR, and GCM.
+4. Explain the consequences of reusing nonces/IVs improperly.
+5. Describe AEAD, AAD, authentication tags, and the workflow of verifying before using plaintext.
+6. Compare AES-GCM, ChaCha20-Poly1305, CBC, and CTR at the application selection level.
+7. Identify padding oracle, nonce collision, replay, and key management risks.
+8. Write authenticated encryption/decryption examples using a standard library while handling authentication errors properly.
 
-## 1. Mã hóa đối xứng là gì?
+## 1. What Is Symmetric Encryption?
 
-### 1.1. Bản rõ, bản mã và khóa
+### 1.1. Plaintext, Ciphertext, and Key
 
-Mã hóa biến dữ liệu có thể đọc được thành dữ liệu không thể hiểu nếu không có khóa phù hợp:
+Encryption transforms readable data into data that cannot be understood without the proper key:
 
-- **Plaintext (bản rõ):** dữ liệu gốc, ví dụ nội dung tệp hoặc thông điệp.
-- **Ciphertext (bản mã):** kết quả sau khi mã hóa.
-- **Key (khóa):** bí mật được thuật toán dùng để mã hóa/giải mã.
-- **Encryption:** phép biến đổi bản rõ thành bản mã.
-- **Decryption:** phép biến đổi bản mã trở lại bản rõ.
+- **Plaintext:** the original data, such as file contents or a message.
+- **Ciphertext:** the output after encryption.
+- **Key:** the secret used by the algorithm to encrypt/decrypt.
+- **Encryption:** the transformation of plaintext into ciphertext.
+- **Decryption:** the transformation of ciphertext back into plaintext.
 
-Với thuật toán đối xứng, có thể biểu diễn khái quát:
+With a symmetric algorithm, this can be expressed generally as:
 
 \[
 C = E_K(P), \qquad P = D_K(C)
 \]
 
-Trong đó \(P\) là bản rõ, \(C\) là bản mã, \(K\) là khóa, \(E\) là thuật toán mã hóa và \(D\) là thuật toán giải mã.
+Where \(P\) is plaintext, \(C\) is ciphertext, \(K\) is the key, \(E\) is the encryption algorithm, and \(D\) is the decryption algorithm.
 
 ~~~text
-                 Khóa bí mật K
+                 Secret key K
                  /          \
                 ▼            ▼
 Plaintext ──> Encrypt      Decrypt <── Ciphertext
@@ -48,118 +48,118 @@ Plaintext ──> Encrypt      Decrypt <── Ciphertext
                 └─ Ciphertext┘
 ~~~
 
-Hai bên cần có cùng khóa bí mật hoặc cách lấy được khóa tương ứng. Việc trao đổi khóa an toàn là một vấn đề riêng: nếu kẻ tấn công lấy được khóa, mã hóa mạnh đến đâu cũng không bảo vệ được dữ liệu.
+Both parties must possess the same secret key or a way to derive the corresponding key. Securely exchanging that key is a separate problem: if an attacker obtains the key, no matter how strong the cipher is, the data is no longer protected.
 
-### 1.2. Vì sao dùng mã hóa đối xứng?
+### 1.2. Why Use Symmetric Encryption?
 
-Ưu điểm:
+Advantages:
 
-- Hiệu năng cao, phù hợp dữ liệu lớn và luồng dữ liệu liên tục.
-- Chi phí tính toán thường thấp hơn các phép toán khóa công khai cho cùng mục đích mã hóa dữ liệu.
-- Có thể dùng trong mã hóa ổ đĩa, cơ sở dữ liệu, tệp, bản sao lưu và kênh mạng.
+- High performance, suited for large data volumes and continuous data streams.
+- Computational cost is typically lower than public-key operations for the same bulk data encryption purpose.
+- Applicable to disk encryption, databases, files, backups, and network channels.
 
-Thách thức:
+Challenges:
 
-- Hai bên phải chia sẻ khóa bí mật an toàn.
-- Khóa cần được lưu trữ, phân quyền, luân chuyển và thu hồi.
-- Nếu dùng sai mode hoặc nonce/IV, thuật toán mạnh vẫn có thể tạo ra hệ thống dễ bị tấn công.
-- Mã hóa đơn thuần thường không phát hiện được việc ciphertext bị sửa.
+- Both parties must share the secret key securely.
+- Keys must be stored, access-controlled, rotated, and revoked.
+- Misusing a mode or nonce/IV can render even a strong algorithm vulnerable.
+- Plain encryption generally does not detect whether ciphertext has been tampered with.
 
-### 1.3. Thuật toán không phải mode
+### 1.3. An Algorithm Is Not a Mode
 
-Cần phân biệt ba lớp:
+Three layers must be distinguished:
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question Answered | Examples |
 | --- | --- | --- |
-| **Cipher / thuật toán** | Phép biến đổi mật mã cốt lõi là gì? | AES, ChaCha20 |
-| **Mode / cách vận hành** | Dùng cipher để xử lý thông điệp dài và nhiều block ra sao? | CBC, CTR, GCM |
-| **Protocol / định dạng bản tin** | Khóa, nonce, tag, phiên bản và dữ liệu được đóng gói thế nào? | TLS record, định dạng tệp mã hóa do ứng dụng quy định |
+| **Cipher / algorithm** | What is the core cryptographic transformation? | AES, ChaCha20 |
+| **Mode / mode of operation** | How is the cipher used to process long messages and multiple blocks? | CBC, CTR, GCM |
+| **Protocol / message format** | How are keys, nonces, tags, versions, and data packaged? | TLS record, application-defined encrypted file format |
 
-AES là một block cipher; nó xử lý từng block có kích thước cố định. Để mã hóa một tệp dài, cần mode hoặc cấu trúc mã hóa thích hợp. Không nên dùng AES như thể một lời gọi mã hóa một block có thể tự xử lý mọi thông điệp dài.
+AES is a block cipher; it processes fixed-size blocks one at a time. To encrypt a long file, an appropriate mode or encryption construction is needed. Never treat AES as if a single-block encryption call handles arbitrary-length messages on its own.
 
-## 2. AES và block cipher
+## 2. AES and Block Ciphers
 
-### 2.1. AES là gì?
+### 2.1. What Is AES?
 
-**AES (Advanced Encryption Standard)** là block cipher đối xứng được sử dụng rộng rãi. AES có kích thước block cố định 128 bit (16 byte), với các kích thước khóa chuẩn:
+**AES (Advanced Encryption Standard)** is a widely used symmetric block cipher. AES has a fixed block size of 128 bits (16 bytes), with standard key sizes:
 
-- AES-128: khóa 128 bit.
-- AES-192: khóa 192 bit.
-- AES-256: khóa 256 bit.
+- AES-128: 128-bit key.
+- AES-192: 192-bit key.
+- AES-256: 256-bit key.
 
-Kích thước khóa không làm thay đổi kích thước block. AES-256 vẫn xử lý block 128 bit; số vòng biến đổi bên trong khác AES-128 và AES-192.
+Key size does not change the block size. AES-256 still processes 128-bit blocks; the number of internal transformation rounds differs from AES-128 and AES-192.
 
-AES là thuật toán được chuẩn hóa và phân tích rộng rãi. Trong ứng dụng, nên dùng thư viện mật mã được duy trì, có triển khai phù hợp nền tảng và cung cấp API cấp cao. Tránh tự viết AES, tự triển khai mode hoặc tự thiết kế cách padding.
+AES is a standardized and extensively analyzed algorithm. In applications, use a maintained cryptographic library with platform-appropriate implementations and high-level APIs. Avoid writing your own AES, implementing modes yourself, or inventing custom padding schemes.
 
-### 2.2. Vì sao cần mode of operation?
+### 2.2. Why Are Modes of Operation Needed?
 
-Nếu một thông điệp dài hơn 16 byte, nó gồm nhiều block. Cách xử lý từng block ảnh hưởng đến việc:
+If a message is longer than 16 bytes, it consists of multiple blocks. How each block is processed affects:
 
-- Hai block bản rõ giống nhau có tạo ra block bản mã giống nhau không.
-- Một lỗi ở block này có ảnh hưởng đến block khác không.
-- Có cần IV/nonce hay không.
-- Có thể mã hóa/giải mã song song không.
-- Có xác thực để phát hiện ciphertext bị sửa hay không.
+- Whether two identical plaintext blocks produce identical ciphertext blocks.
+- Whether a bit error in one block affects other blocks.
+- Whether an IV/nonce is required.
+- Whether encryption/decryption can be parallelized.
+- Whether authentication is provided to detect ciphertext tampering.
 
-Một mode không phù hợp có thể làm lộ cấu trúc dữ liệu hoặc cho phép sửa bản mã mà không bị phát hiện.
+An unsuitable mode can leak data structure or allow undetected ciphertext modification.
 
-### 2.3. ECB không phù hợp để mã hóa dữ liệu thông thường
+### 2.3. ECB Is Unsuitable for General Data Encryption
 
-**ECB (Electronic Codebook)** mã hóa từng block độc lập bằng cùng khóa. Hai block bản rõ giống nhau sẽ cho hai block bản mã giống nhau. Vì vậy, các mẫu lặp trong dữ liệu có thể lộ ra qua cấu trúc ciphertext.
+**ECB (Electronic Codebook)** encrypts each block independently under the same key. Two identical plaintext blocks produce two identical ciphertext blocks. Consequently, repeated patterns in data can leak through the ciphertext structure.
 
 ~~~text
 Plaintext blocks:     [A] [B] [A] [C] [B]
                          │   │   │   │   │
-ECB cùng khóa:        [X] [Y] [X] [Z] [Y]
+ECB with same key:    [X] [Y] [X] [Z] [Y]
 
-Mẫu block lặp vẫn nhìn thấy trong ciphertext.
+Repeated block patterns remain visible in ciphertext.
 ~~~
 
-ECB có thể hữu ích trong một số tình huống rất chuyên biệt với dữ liệu được cấu trúc và phân tích riêng, nhưng **không dùng ECB để mã hóa tệp, ảnh hoặc thông điệp thông thường**. Các phần tiếp theo tập trung vào những mode có IV/nonce và/hoặc xác thực.
+ECB may be useful in a few highly specialized scenarios with specifically structured and analyzed data, yet **never use ECB to encrypt files, images, or general messages**. The following sections focus on modes with IVs/nonces and/or authentication.
 
-## 3. IV và nonce: giống nhau ở điểm nào, khác nhau ở đâu?
+## 3. IV and Nonce: Similarities and Differences
 
 ### 3.1. IV (Initialization Vector)
 
-**IV** là giá trị khởi tạo được dùng cùng khóa trong một mode mã hóa. Nó thường không cần bí mật và có thể được gửi cùng ciphertext, nhưng phải đáp ứng yêu cầu cụ thể của mode.
+An **IV** is an initialization value used alongside a key in an encryption mode. It generally does not need to be secret and can be sent alongside ciphertext, yet it must satisfy the specific requirements of the mode.
 
-IV giúp tránh việc cùng khóa và cùng bản rõ luôn tạo ra cùng kết quả, hoặc giúp khởi tạo chuỗi biến đổi của mode. Một IV không phải là khóa và không thay thế khóa bí mật.
+An IV prevents the same key and plaintext from always producing the same output, or initializes the mode's chaining state. An IV is not a key and does not replace a secret key.
 
-### 3.2. Nonce (number used once)
+### 3.2. Nonce (Number Used Once)
 
-**Nonce** là giá trị được dùng một lần theo quy tắc của một giao thức/thuật toán. Trong các mode như CTR và GCM, điều quan trọng là không lặp lại nonce dưới cùng một khóa. Nonce thường không cần bí mật; nó cần đáp ứng điều kiện duy nhất (unique) hoặc điều kiện cụ thể do mode quy định.
+A **nonce** is a value used once according to a protocol/algorithm's rules. In modes like CTR and GCM, it is critical never to repeat a nonce under the same key. A nonce generally does not need to be secret; it must satisfy uniqueness or specific conditions dictated by the mode.
 
-Tên gọi IV và nonce đôi khi được dùng thay thế trong tài liệu hoặc API. Điều cần nhớ là **yêu cầu an toàn phụ thuộc mode**, không phụ thuộc riêng vào nhãn “IV” hay “nonce”.
+The terms IV and nonce are sometimes used interchangeably in documentation or APIs. What matters is that **security requirements depend on the mode**, not merely on the label “IV” or “nonce”.
 
-### 3.3. Bảng quy tắc quan trọng
+### 3.3. Key Rules Table
 
-| Mode | Giá trị khởi tạo | Yêu cầu cốt lõi |
+| Mode | Initialization Value | Core Requirement |
 | --- | --- | --- |
-| **CBC** | IV dài đúng một block (AES: 16 byte) | IV cần không dự đoán được trước khi tạo bản rõ/ciphertext theo mô hình an toàn CBC; thường tạo ngẫu nhiên bằng CSPRNG và không tái sử dụng |
-| **CTR** | Counter block/nonce và bộ đếm | Không được tái sử dụng cùng luồng counter block dưới cùng khóa; cần đảm bảo các counter block không trùng |
-| **GCM** | Nonce | Phải duy nhất dưới cùng khóa; nonce 96 bit là lựa chọn thông dụng được khuyến nghị |
-| **ChaCha20-Poly1305** | Nonce 96 bit | Không tái sử dụng nonce dưới cùng khóa |
+| **CBC** | IV of exact block length (AES: 16 bytes) | IV must be unpredictable before plaintext/ciphertext creation under CBC's security model; typically generated randomly via CSPRNG and never reused |
+| **CTR** | Counter block/nonce and counter | Must never reuse the same counter block stream under the same key; counter blocks must not collide |
+| **GCM** | Nonce | Must be unique under the same key; a 96-bit nonce is the common recommended choice |
+| **ChaCha20-Poly1305** | 96-bit nonce | Never reuse a nonce under the same key |
 
-IV/nonce thường được lưu hoặc truyền cùng ciphertext. Kẻ tấn công biết IV/nonce không có nghĩa họ biết khóa. Tuy nhiên, nếu giá trị này bị lặp hoặc tạo theo quy tắc sai, tính an toàn có thể suy giảm nghiêm trọng.
+IVs/nonces are typically stored or transmitted with the ciphertext. An attacker knowing the IV/nonce does not learn the key. However, if this value is repeated or generated improperly, security can degrade severely.
 
-### 3.4. Dùng bộ sinh số ngẫu nhiên mật mã
+### 3.4. Using a Cryptographically Secure Random Number Generator
 
-Khi mode yêu cầu IV ngẫu nhiên hoặc ứng dụng chọn nonce ngẫu nhiên, phải dùng **cryptographically secure random number generator (CSPRNG)** do hệ điều hành/thư viện mật mã cung cấp.
+When a mode requires a random IV or an application chooses a random nonce, it must use a **cryptographically secure random number generator (CSPRNG)** provided by the OS/cryptographic library.
 
-Không dùng:
+Do not use:
 
-- Bộ sinh số giả ngẫu nhiên đơn giản dành cho mô phỏng.
-- Timestamp làm nonce.
-- PID hoặc số thứ tự dễ đoán mà không có thiết kế bảo đảm duy nhất.
-- Các byte cố định hoặc chuỗi hằng cho mọi bản tin.
+- Simple pseudo-random generators intended for simulations.
+- Timestamps as nonces.
+- PIDs or predictable sequence numbers without a design guaranteeing uniqueness.
+- Fixed bytes or constant strings for every message.
 
-Trong Python, secrets.token_bytes() hoặc os.urandom() là các lựa chọn dựa trên nguồn ngẫu nhiên phù hợp của hệ thống. Với nonce cần duy nhất tuyệt đối theo khóa, một bộ đếm được quản lý bền vững có thể phù hợp hơn ngẫu nhiên; nhưng phải chống trùng sau restart, rollback, nhiều writer và khôi phục bản sao lưu.
+In Python, `secrets.token_bytes()` or `os.urandom()` are options backed by appropriate system randomness sources. For nonces requiring strict per-key uniqueness, a persistently managed counter may be preferable to randomness; however, it must guard against reuse after restarts, rollbacks, concurrent writers, and backup restores.
 
-## 4. CBC: IV ngẫu nhiên và tính toàn vẹn phải được bổ sung
+## 4. CBC: Random IVs and Integrity Must Be Added Separately
 
-### 4.1. CBC hoạt động khái quát
+### 4.1. How CBC Works at a High Level
 
-**CBC (Cipher Block Chaining)** kết hợp mỗi block bản rõ với block ciphertext trước đó trước khi mã hóa. Block đầu tiên dùng IV:
+**CBC (Cipher Block Chaining)** combines each plaintext block with the previous ciphertext block before encrypting. The first block uses the IV:
 
 \[
 C_0 = IV
@@ -169,13 +169,13 @@ C_0 = IV
 C_i = E_K(P_i \oplus C_{i-1})
 \]
 
-Giải mã:
+Decryption:
 
 \[
 P_i = D_K(C_i)\oplus C_{i-1}
 \]
 
-Trong đó \(\oplus\) là XOR, \(P_i\) là block bản rõ thứ i và \(C_i\) là block ciphertext tương ứng.
+Where \(\oplus\) denotes XOR, \(P_i\) is the \(i\)-th plaintext block, and \(C_i\) is the corresponding ciphertext block.
 
 ~~~text
                  IV
@@ -191,36 +191,36 @@ P3 ─────────────────────── XOR <�
                          AES Encrypt ──> C3
 ~~~
 
-CBC yêu cầu dữ liệu được chia thành block 16 byte với AES. Nếu độ dài bản rõ không chia hết cho kích thước block, hệ thống thường dùng padding như PKCS#7. Padding là một quy ước định dạng; nó không tự cung cấp xác thực.
+CBC requires data to be divided into 16-byte blocks for AES. If the plaintext length is not divisible by the block size, systems typically use padding such as PKCS#7. Padding is a formatting convention; it does not provide authentication on its own.
 
-### 4.2. Vì sao IV của CBC cần khó dự đoán?
+### 4.2. Why Must CBC IVs Be Unpredictable?
 
-Với CBC, IV cần không dự đoán được trước khi bản rõ được chọn trong mô hình tấn công tương ứng. Thực tế, thường tạo IV mới ngẫu nhiên bằng CSPRNG cho mỗi lần mã hóa dưới cùng khóa. IV không cần bí mật, nhưng cần được truyền/lưu cùng ciphertext để giải mã.
+With CBC, the IV must be unpredictable before the plaintext is chosen under the corresponding attack model. In practice, a fresh random IV is typically generated via CSPRNG for every encryption under the same key. The IV need not be secret, yet must be transmitted/stored with the ciphertext for decryption.
 
-Nếu dùng IV cố định, hai thông điệp có cùng block đầu tiên dưới cùng khóa sẽ có block ciphertext đầu giống nhau, làm lộ thông tin về việc chúng có cùng tiền tố. Nếu IV có thể bị dự đoán trước trong một số mô hình tấn công, tính bảo mật mong muốn của CBC có thể bị phá vỡ.
+If a fixed IV is used, two messages sharing the same first block under the same key will have identical first ciphertext blocks, leaking whether they share a common prefix. If the IV can be predicted in advance under certain attack models, CBC's intended confidentiality guarantees can be broken.
 
-### 4.3. CBC không xác thực ciphertext
+### 4.3. CBC Does Not Authenticate Ciphertext
 
-CBC cung cấp tính bí mật theo mode, nhưng không tự xác minh ciphertext có bị sửa hay không. Kẻ tấn công có thể thay đổi bit trong ciphertext và làm thay đổi dữ liệu sau giải mã theo cách có cấu trúc.
+CBC provides confidentiality according to the mode, yet does not verify whether ciphertext has been altered. An attacker can flip bits in ciphertext and modify decrypted data in structured ways.
 
-Kết hợp CBC với padding còn có nguy cơ **padding oracle** nếu ứng dụng tiết lộ khác biệt giữa lỗi padding và lỗi xác thực hoặc xử lý bản rõ trước khi xác thực. Một oracle như vậy có thể giúp kẻ tấn công suy ra bản rõ.
+Combining CBC with padding also introduces **padding oracle** risks if the application leaks differences between padding errors and authentication errors or processes plaintext before verifying authenticity. Such an oracle can allow an attacker to recover plaintext.
 
-Nếu phải duy trì hệ thống CBC cũ:
+If maintaining legacy CBC systems:
 
-- Dùng IV ngẫu nhiên và đúng kích thước.
-- Dùng MAC mạnh để xác thực ciphertext và metadata.
-- Ưu tiên cấu trúc **Encrypt-then-MAC** với khóa mã hóa và khóa MAC tách biệt.
-- Xác minh MAC trước khi giải mã và kiểm tra padding.
-- Không tiết lộ lỗi padding khác biệt cho phía gửi.
-- Không tự thiết kế giao thức khi có thư viện/protocol đã được kiểm chứng.
+- Use a random IV of the exact block size.
+- Use a strong MAC to authenticate ciphertext and metadata.
+- Prefer **Encrypt-then-MAC** with separate encryption and MAC keys.
+- Verify the MAC before decrypting and checking padding.
+- Never expose distinct padding error details to the sender.
+- Never design a custom protocol when vetted libraries/protocols exist.
 
-Với ứng dụng mới, thường nên chọn AEAD để mã hóa và xác thực trong một giao diện thống nhất.
+For new applications, AEAD should generally be chosen to perform encryption and authentication in a unified interface.
 
-## 5. CTR: biến block cipher thành luồng mã hóa
+## 5. CTR: Turning a Block Cipher Into a Stream Cipher
 
-### 5.1. Cách hoạt động
+### 5.1. How It Works
 
-**CTR (Counter mode)** mã hóa các giá trị counter để tạo keystream, sau đó XOR keystream với bản rõ:
+**CTR (Counter mode)** encrypts counter values to generate a keystream, then XORs the keystream with plaintext:
 
 \[
 S_i = E_K(\text{Nonce}\,\|\,\text{Counter}_i)
@@ -230,7 +230,7 @@ S_i = E_K(\text{Nonce}\,\|\,\text{Counter}_i)
 C_i = P_i \oplus S_i
 \]
 
-Giải mã cũng XOR ciphertext với cùng keystream:
+Decryption likewise XORs ciphertext with the same keystream:
 
 \[
 P_i = C_i \oplus S_i
@@ -250,81 +250,81 @@ Nonce || Counter 1 ──> AES Encrypt ──> Keystream 1 ──┐
                                                      C1
 ~~~
 
-CTR có thể xử lý các block song song vì mỗi counter block được tạo độc lập. Nó không cần padding theo cách CBC cần, vì phần cuối có thể dùng một phần keystream.
+CTR can process blocks in parallel because each counter block is generated independently. It does not require padding the way CBC does, as the final partial block can simply use part of the keystream.
 
-### 5.2. Quy tắc nonce/counter của CTR
+### 5.2. CTR Nonce/Counter Rules
 
-Điều quan trọng là **không được tạo lại cùng block đầu vào cho AES dưới cùng khóa**. Nếu nonce và counter lặp, keystream lặp.
+Critically, **never generate the same AES input block twice under the same key**. If a nonce and counter repeat, the keystream repeats.
 
-Giả sử hai thông điệp dùng cùng keystream \(S\):
+Suppose two messages use the same keystream \(S\):
 
 \[
 C_1=P_1\oplus S,\qquad C_2=P_2\oplus S
 \]
 
-Khi XOR hai ciphertext:
+XORing the two ciphertexts:
 
 \[
 C_1\oplus C_2=P_1\oplus P_2
 \]
 
-Keystream bị triệt tiêu, để lộ quan hệ giữa hai bản rõ. Nếu một bản rõ được đoán hoặc biết một phần, thông tin về bản rõ còn lại có thể bị suy ra.
+The keystream cancels out, exposing the relationship between the two plaintexts. If one plaintext is guessed or partially known, information about the other plaintext can be deduced.
 
-CTR cũng **không xác thực** ciphertext. Kẻ tấn công có thể lật một bit ciphertext để lật bit tương ứng trong plaintext sau giải mã. Vì vậy, CTR cần được kết hợp với MAC đúng cách nếu không dùng một mode AEAD.
+CTR also **does not authenticate** ciphertext. An attacker can flip a ciphertext bit to flip the corresponding plaintext bit upon decryption. Therefore, CTR must be properly paired with a MAC if not using an AEAD mode.
 
-## 6. GCM: mã hóa có xác thực
+## 6. GCM: Authenticated Encryption
 
-### 6.1. GCM là gì?
+### 6.1. What Is GCM?
 
-**GCM (Galois/Counter Mode)** là mode kết hợp mã hóa kiểu counter với cơ chế xác thực dựa trên phép toán trong trường hữu hạn. Khi dùng với AES, ta gọi là AES-GCM.
+**GCM (Galois/Counter Mode)** combines counter-mode encryption with an authentication mechanism based on finite-field arithmetic. When used with AES, it is called AES-GCM.
 
-GCM cung cấp hai thuộc tính:
+GCM provides two properties:
 
-- **Confidentiality (tính bí mật):** người không có khóa không đọc được plaintext.
-- **Authentication/integrity (xác thực/toàn vẹn):** người nhận phát hiện ciphertext hoặc dữ liệu liên quan bị sửa mà không có khóa.
+- **Confidentiality:** someone without the key cannot read plaintext.
+- **Authentication/integrity:** the recipient detects if ciphertext or associated data was modified without the key.
 
-GCM thuộc nhóm **AEAD**. Nó nhận bản rõ, khóa, nonce và có thể nhận thêm AAD; kết quả gồm ciphertext và authentication tag.
+GCM belongs to the **AEAD** family. It takes plaintext, key, nonce, and optionally AAD; the output consists of ciphertext and an authentication tag.
 
-### 6.2. Nonce của GCM
+### 6.2. GCM Nonces
 
-Với AES-GCM, nonce 96 bit (12 byte) là lựa chọn phổ biến và được khuyến nghị trong hầu hết trường hợp. Quy tắc trọng yếu:
+For AES-GCM, a 96-bit (12-byte) nonce is the standard and recommended choice in most cases. The critical rule:
 
-> **Không bao giờ tái sử dụng cùng nonce dưới cùng khóa AES-GCM.**
+> **Never reuse the same nonce under the same AES-GCM key.**
 
-Nếu cùng khóa và nonce được dùng lại, phần mã hóa counter có thể tạo keystream lặp, đồng thời các quan hệ xác thực cũng bị ảnh hưởng. Hậu quả có thể nghiêm trọng: lộ quan hệ giữa plaintext và làm suy yếu khả năng giả mạo tag.
+If the same key and nonce are reused, counter-mode encryption can produce a repeating keystream while authentication relationships are also compromised. Consequences can be severe: exposing relationships between plaintexts and weakening resistance against tag forgery.
 
-Nonce không cần bí mật. Một nonce có thể được lưu ngay cạnh ciphertext. Điều cần bảo đảm là tính duy nhất dưới mỗi khóa.
+The nonce does not need to be secret. A nonce can be stored directly alongside the ciphertext. What must be guaranteed is uniqueness under each key.
 
-### 6.3. Tạo nonce ngẫu nhiên hay bộ đếm?
+### 6.3. Random Nonce or Counter?
 
-Có hai chiến lược thường gặp:
+Two common strategies exist:
 
-- **Nonce ngẫu nhiên 96 bit:** dễ triển khai cho lượng bản tin vừa phải nếu dùng CSPRNG. Vì giá trị là ngẫu nhiên, vẫn có xác suất va chạm; xác suất tăng theo số lần mã hóa dưới cùng khóa (birthday bound).
-- **Nonce theo bộ đếm:** có thể bảo đảm không trùng nếu bộ đếm được quản lý đúng. Cần lưu trạng thái bền vững, xử lý nhiều tiến trình/máy, restart, restore backup và rotation khóa.
+- **96-bit random nonce:** simple to implement for moderate message volumes using a CSPRNG. Because values are random, collision probability remains non-zero and grows with the number of encryptions under the same key (birthday bound).
+- **Counter-based nonce:** can guarantee zero collisions if the counter is managed properly. Requires durable state storage and handling multiple processes/machines, restarts, backup restores, and key rotation.
 
-Với nonce ngẫu nhiên 96 bit độc lập, xác suất có ít nhất một va chạm sau \(q\) lần dùng xấp xỉ:
+With independent 96-bit random nonces, the probability of at least one collision after \(q\) uses is approximately:
 
 \[
 P_{\text{collision}}\approx \frac{q(q-1)}{2^{97}}
 \]
 
-Đây là xấp xỉ birthday bound khi xác suất còn nhỏ. Không nên diễn giải nó thành giấy phép dùng nonce ngẫu nhiên vô hạn. Hệ thống có lưu lượng lớn cần tuân theo giới hạn sử dụng của chuẩn/thư viện, chính sách khóa và cách tạo nonce đã được thiết kế.
+This is the birthday bound approximation when probability is small. Do not interpret it as a license for unlimited random nonce usage. High-traffic systems must adhere to standard/library usage limits, key policies, and well-engineered nonce generation schemes.
 
-### 6.4. Authentication tag
+### 6.4. Authentication Tag
 
-**Authentication tag** là giá trị xác thực được tạo từ khóa, nonce, ciphertext và AAD. Người nhận tính/kiểm tra tag bằng khóa phù hợp. Nếu tag sai, dữ liệu bị sửa, nonce/AAD không khớp hoặc khóa sai, thao tác giải mã phải thất bại.
+An **authentication tag** is an authentication value computed from the key, nonce, ciphertext, and AAD. The recipient computes/verifies the tag using the matching key. If the tag is invalid, data was altered, nonce/AAD mismatches, or the key is wrong, decryption must fail.
 
-Tag không phải checksum thông thường. CRC có thể phát hiện lỗi truyền ngẫu nhiên nhưng không chống được kẻ tấn công chủ động; authentication tag được xây dựng để chống giả mạo khi dùng đúng thuật toán và khóa.
+A tag is not an ordinary checksum. CRC can detect accidental transmission errors yet cannot withstand an active adversary; an authentication tag is constructed to resist forgery when using the right algorithm and key.
 
-Độ dài tag phổ biến của AES-GCM là 128 bit (16 byte). Một số giao thức cho phép tag ngắn hơn, nhưng rút ngắn tag làm giảm biên an toàn và phải tuân thủ chính sách/chuẩn cụ thể. Ứng dụng mới thường nên dùng tag đầy đủ do thư viện cung cấp.
+The standard AES-GCM tag length is 128 bits (16 bytes). Some protocols permit shorter tags, yet truncating tags reduces the security margin and must follow specific standards/policies. New applications should generally use the full tag provided by the library.
 
-## 7. AEAD và AAD
+## 7. AEAD and AAD
 
-### 7.1. AEAD giải quyết điều gì?
+### 7.1. What Does AEAD Solve?
 
-**AEAD (Authenticated Encryption with Associated Data)** là giao diện mã hóa vừa bảo vệ bí mật của plaintext, vừa xác thực ciphertext và một phần dữ liệu phụ.
+**AEAD (Authenticated Encryption with Associated Data)** is an encryption interface that both protects plaintext confidentiality and authenticates ciphertext plus auxiliary data.
 
-Một thao tác AEAD khái quát:
+A conceptual AEAD operation:
 
 \[
 (C, Tag)=Encrypt(K, Nonce, P, AAD)
@@ -334,101 +334,101 @@ Một thao tác AEAD khái quát:
 P=Decrypt(K, Nonce, C, AAD, Tag)
 \]
 
-Nếu xác thực thất bại, hàm giải mã trả lỗi thay vì plaintext hợp lệ.
+If authentication fails, the decryption function returns an error instead of valid plaintext.
 
 ~~~text
-                     Khóa K + Nonce
+                     Key K + Nonce
                            │
 Plaintext ───────────────> AEAD Encrypt ─────> Ciphertext
                               ▲                    │
                               │                    ├──> Authentication Tag
 AAD (metadata) ───────────────┘                    │
                                                    ▼
-Người nhận: AEAD Decrypt(K, Nonce, Ciphertext, AAD, Tag)
+Recipient: AEAD Decrypt(K, Nonce, Ciphertext, AAD, Tag)
                          │
                   ┌──────┴──────┐
                   │             │
-             Tag hợp lệ     Tag không hợp lệ
+             Valid tag     Invalid tag
                   │             │
                   ▼             ▼
-            Plaintext       Báo lỗi xác thực
-            được chấp nhận  Không sử dụng dữ liệu
+            Plaintext       Report auth error
+            accepted        Do not use data
 ~~~
 
-AEAD thường giúp giảm lỗi thiết kế so với việc tự ghép một mode mã hóa và một MAC, miễn là nonce, khóa, AAD và API được sử dụng đúng.
+AEAD generally reduces design mistakes compared to manually combining an encryption mode with a MAC, provided nonces, keys, AAD, and APIs are used properly.
 
-### 7.2. AAD là gì?
+### 7.2. What Is AAD?
 
-**AAD (Associated Authenticated Data)** là dữ liệu không được mã hóa nhưng được đưa vào phép xác thực. Người quan sát có thể đọc AAD, nhưng không thể thay đổi AAD mà không làm tag kiểm tra thất bại.
+**AAD (Associated Authenticated Data)** is data that is not encrypted yet is included in authentication. An observer can read AAD, yet cannot alter AAD without causing tag verification to fail.
 
-Ví dụ AAD có thể gồm:
+Examples of AAD may include:
 
-- Phiên bản định dạng tệp.
-- ID bản ghi hoặc ID đối tượng.
-- Loại thông điệp.
-- ID người gửi/đích hoặc ngữ cảnh giao thức.
-- Header cần được bảo vệ toàn vẹn nhưng phải hiển thị để định tuyến.
+- File format version.
+- Record ID or object ID.
+- Message type.
+- Sender/destination ID or protocol context.
+- Headers requiring integrity protection yet needing to remain visible for routing.
 
-AAD không bí mật. Không đưa mật khẩu, khóa hoặc nội dung cần che giấu vào AAD nếu mục tiêu là bảo mật thông tin đó.
+AAD is not secret. Never put passwords, keys, or content that must remain hidden into AAD if confidentiality is required for that information.
 
-### 7.3. Vì sao xác thực cả metadata?
+### 7.3. Why Authenticate Metadata Too?
 
-Giả sử ứng dụng lưu ciphertext của một bản ghi cùng ID người dùng ở header. Nếu chỉ mã hóa nội dung mà không xác thực ID, kẻ tấn công có thể tráo ciphertext giữa hai bản ghi. Ứng dụng có thể giải mã nội dung hợp lệ nhưng gắn nó với sai người dùng hoặc sai đối tượng.
+Suppose an application stores record ciphertext alongside a user ID in the header. If only the content is encrypted without authenticating the ID, an attacker could swap ciphertexts between two records. The application could decrypt valid content yet bind it to the wrong user or wrong object.
 
-Đưa ID bản ghi vào AAD khiến tag phụ thuộc vào ID đó. Nếu ciphertext được chuyển sang bản ghi khác, giải mã với AAD mới sẽ thất bại.
+Including the record ID in AAD makes the tag depend on that ID. If the ciphertext is moved to a different record, decryption with the new AAD fails.
 
-AAD phải được tái tạo chính xác ở phía giải mã. Khác một byte, khác encoding hoặc khác thứ tự trường cũng khiến xác thực thất bại. Vì vậy nên dùng định dạng header chuẩn hóa, có phiên bản và quy tắc serialize rõ ràng.
+AAD must be reconstructed identically on the decryption side. Even a single byte difference, encoding mismatch, or field order change causes authentication failure. Therefore, use a standardized, versioned header format with unambiguous serialization rules.
 
-### 7.4. Xác thực trước khi dùng plaintext
+### 7.4. Verify Before Using Plaintext
 
-Với AEAD, plaintext chỉ được chấp nhận sau khi tag hợp lệ. Không được:
+With AEAD, plaintext must only be accepted after the tag is valid. Never:
 
-- Ghi một phần plaintext chưa xác thực ra tệp đích.
-- Phân tích cú pháp hoặc thực thi dữ liệu trước khi kiểm tra tag.
-- Trả nội dung chưa xác thực cho ứng dụng khác.
-- Bỏ qua lỗi tag để “cứu” dữ liệu.
+- Write unauthenticated partial plaintext to a destination file.
+- Parse or execute data before verifying the tag.
+- Return unauthenticated content to another application.
+- Ignore tag errors to “salvage” data.
 
-Một số API streaming có thể trả plaintext từng phần trước khi xác minh tag cuối. Ứng dụng phải giữ phần dữ liệu đó trong vùng tạm và không sử dụng cho đến khi thao tác finalize/verify thành công.
+Some streaming APIs may output partial plaintext before verifying the final tag. Applications must buffer such data temporarily and refrain from using it until finalization/verification succeeds.
 
-## 8. AES-GCM và ChaCha20-Poly1305
+## 8. AES-GCM and ChaCha20-Poly1305
 
-Hai lựa chọn AEAD phổ biến trong phần mềm hiện đại:
+Two common AEAD choices in modern software:
 
-| Đặc điểm | AES-GCM | ChaCha20-Poly1305 |
+| Feature | AES-GCM | ChaCha20-Poly1305 |
 | --- | --- | --- |
-| Thành phần mã hóa | AES ở chế độ counter | ChaCha20 stream cipher |
-| Xác thực | GHASH trong GCM | Poly1305 |
-| Nonce thường dùng | 96 bit | 96 bit |
-| Yêu cầu nonce | Duy nhất dưới cùng khóa | Duy nhất dưới cùng khóa |
-| Hiệu năng | Rất tốt trên CPU có AES acceleration; còn phụ thuộc nền tảng | Thường tốt trên thiết bị không có tăng tốc AES chuyên dụng |
-| Ứng dụng | TLS, lưu trữ và nhiều giao thức | TLS, ứng dụng di động và nhiều thư viện hiện đại |
+| Encryption component | AES in counter mode | ChaCha20 stream cipher |
+| Authentication | GHASH in GCM | Poly1305 |
+| Typical nonce | 96 bits | 96 bits |
+| Nonce requirement | Unique under the same key | Unique under the same key |
+| Performance | Very fast on CPUs with AES acceleration; platform-dependent | Often fast on devices lacking dedicated AES acceleration |
+| Usage | TLS, storage, and many protocols | TLS, mobile apps, and many modern libraries |
 
-Cả hai đều là lựa chọn tốt khi dùng đúng thư viện, nonce và quy trình quản lý khóa. Không nên tự chọn dựa trên một benchmark duy nhất; hiệu năng phụ thuộc CPU, thư viện, kích thước thông điệp và cách gọi API.
+Both are strong choices when using proper libraries, nonces, and key management practices. Avoid choosing based solely on a single benchmark; performance depends on CPU, library, message size, and API usage.
 
-### 8.1. Chọn mode theo nhu cầu
+### 8.1. Choosing a Mode by Need
 
-| Nhu cầu | Hướng lựa chọn |
+| Need | Selection Guidance |
 | --- | --- |
-| Mã hóa dữ liệu mới trong ứng dụng | AEAD như AES-GCM hoặc ChaCha20-Poly1305 |
-| CPU có AES acceleration và thư viện hỗ trợ tốt | AES-GCM thường là lựa chọn phù hợp |
-| Thiết bị không có AES acceleration hoặc môi trường phù hợp ChaCha | ChaCha20-Poly1305 có thể phù hợp |
-| Tương thích hệ thống cũ chỉ hỗ trợ CBC | Duy trì CBC với Encrypt-then-MAC, IV đúng quy tắc và xác minh trước giải mã |
-| Chỉ cần mã hóa CTR/CBC nhưng chưa có xác thực | Bổ sung MAC theo giao thức đã được kiểm chứng hoặc chuyển sang AEAD |
-| Mã hóa ổ đĩa theo sector/tệp | Dùng chế độ chuyên dụng theo thiết kế lưu trữ, không thay thế tùy tiện bằng API mã hóa thông điệp |
+| Encrypting new application data | AEAD such as AES-GCM or ChaCha20-Poly1305 |
+| CPU with AES acceleration and strong library support | AES-GCM is often a suitable choice |
+| Devices without AES acceleration or ChaCha-suited environments | ChaCha20-Poly1305 may be suitable |
+| Compatibility with legacy systems only supporting CBC | Maintain CBC with Encrypt-then-MAC, proper IVs, and verification prior to decryption |
+| CTR/CBC encryption currently lacking authentication | Add a vetted MAC protocol or migrate to AEAD |
+| Sector/file disk encryption | Use specialized modes per storage design; do not arbitrarily substitute message encryption APIs |
 
-Một số chế độ chuyên dụng cho lưu trữ, ví dụ XTS-AES, được thiết kế cho mã hóa sector/khối truy cập ngẫu nhiên. XTS cung cấp tính bí mật cho dữ liệu lưu trữ nhưng **không cung cấp xác thực toàn vẹn**. Nếu cần phát hiện sửa đổi, hệ thống phải có cơ chế integrity riêng.
+Specialized storage modes such as XTS-AES are designed for random-access sector/block encryption. XTS provides confidentiality for stored data yet **does not provide integrity authentication**. If tamper detection is required, the system must have a separate integrity mechanism.
 
-## 9. Ví dụ Python: AES-GCM với AAD
+## 9. Python Example: AES-GCM with AAD
 
-Ví dụ sau dùng gói Python cryptography. Khóa được tạo bằng API của thư viện; nonce 12 byte được sinh từ CSPRNG của hệ điều hành. AAD là ID bản ghi cần được xác thực nhưng vẫn để lộ.
+The following example uses the Python `cryptography` package. The key is generated via the library API; the 12-byte nonce is generated from the OS CSPRNG. AAD is a record ID that needs authentication while remaining visible.
 
-Cài thư viện trong môi trường học tập:
+Install the library in a learning environment:
 
 ~~~sh
 python -m pip install cryptography
 ~~~
 
-Lưu thành aes_gcm_example.py:
+Save as `aes_gcm_example.py`:
 
 ~~~python
 import os
@@ -436,22 +436,22 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
-# Trong ứng dụng thật, khóa phải được lưu/quản lý an toàn,
-# không tạo khóa mới mỗi lần chạy nếu cần giải mã dữ liệu cũ.
+# In real applications, keys must be stored/managed securely—
+# never generate a new key on every run if old data must be decrypted.
 key = AESGCM.generate_key(bit_length=256)
 aesgcm = AESGCM(key)
 
-# Mỗi lần mã hóa dưới cùng một key phải dùng nonce chưa từng dùng.
+# Every encryption under the same key must use a never-before-used nonce.
 nonce = os.urandom(12)
 
 plaintext = b"Thong tin don hang: order-2048, total=1250000"
 aad = b"record-id=order-2048;format-version=1"
 
-# encrypt trả về ciphertext nối với authentication tag.
+# encrypt returns ciphertext concatenated with the authentication tag.
 ciphertext_and_tag = aesgcm.encrypt(nonce, plaintext, aad)
 
-# Lưu/truyền key riêng qua kênh quản lý khóa.
-# Nonce và ciphertext/tag có thể lưu cùng bản ghi.
+# Store/transmit the key separately via a key management channel.
+# Nonce and ciphertext/tag can be stored alongside the record.
 stored_record = {
     "nonce": nonce,
     "ciphertext_and_tag": ciphertext_and_tag,
@@ -469,25 +469,25 @@ except InvalidTag:
     print("Authentication failed; do not use plaintext.")
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Decrypted: Thong tin don hang: order-2048, total=1250000
 ~~~
 
-Giải thích:
+Explanation:
 
-1. AESGCM.generate_key tạo khóa AES hợp lệ với độ dài được chọn.
-2. os.urandom(12) tạo nonce 96 bit; ví dụ này minh họa một lần mã hóa. Nếu mã hóa nhiều bản tin dưới cùng khóa, phải bảo đảm nonce không trùng và tuân thủ giới hạn của GCM.
-3. AAD không bị mã hóa, nhưng được xác thực cùng ciphertext.
-4. cryptography nối tag vào kết quả ciphertext; API decrypt biết cách tách và kiểm tra.
-5. Nếu ciphertext, tag, nonce, khóa hoặc AAD không đúng, thư viện ném InvalidTag. Ứng dụng phải từ chối bản tin.
+1. `AESGCM.generate_key` generates a valid AES key of the selected length.
+2. `os.urandom(12)` creates a 96-bit nonce; this example illustrates a single encryption. When encrypting multiple messages under the same key, you must guarantee nonce uniqueness and obey GCM limits.
+3. AAD is not encrypted, yet is authenticated alongside the ciphertext.
+4. `cryptography` appends the tag to the ciphertext output; the `decrypt` API knows how to split and verify it.
+5. If ciphertext, tag, nonce, key, or AAD is incorrect, the library raises `InvalidTag`. The application must reject the message.
 
-Trong sản phẩm thật, không tạo khóa mới rồi bỏ mất khóa cũ như ví dụ ngắn này. Khóa cần được lấy từ KMS/HSM hoặc kho bí mật có kiểm soát; nonce và ciphertext cần được lưu theo một định dạng có phiên bản. AAD phải được tái tạo từ dữ liệu metadata đã được xác định, không lấy một giá trị tùy tiện khác khi giải mã.
+In real production systems, do not generate a new key and discard the old key as in this short example. Keys must come from KMS/HSM or controlled secret stores; nonces and ciphertexts must be stored in a versioned format. AAD must be reconstructed from defined metadata rather than an arbitrary value at decryption time.
 
-### 9.1. Thử nghiệm sửa ciphertext
+### 9.1. Testing Ciphertext Tampering
 
-Có thể thay đổi một byte của ciphertext/tag để quan sát lỗi xác thực. Ví dụ dưới đây chỉ dành cho dữ liệu thử nghiệm:
+You can flip one byte of the ciphertext/tag to observe the authentication error. The snippet below is for test data only:
 
 ~~~python
 tampered = bytearray(ciphertext_and_tag)
@@ -500,13 +500,13 @@ except InvalidTag:
     print("Tampering detected")
 ~~~
 
-Khi một bit bị thay đổi, xác thực thất bại với xác suất áp đảo. Không nên kiểm tra “một phần plaintext có vẻ đọc được” rồi tiếp tục sử dụng; dữ liệu không hợp lệ phải bị loại bỏ toàn bộ.
+When even one bit is flipped, authentication fails with overwhelming probability. Never inspect whether “part of the plaintext looks readable” and continue using it; invalid data must be discarded completely.
 
-## 10. Tái sử dụng nonce: lỗi có thể phá vỡ bảo mật
+## 10. Nonce Reuse: A Mistake That Breaks Security
 
-### 10.1. Tại sao nonce phải duy nhất?
+### 10.1. Why Must Nonces Be Unique?
 
-Với CTR và các mode dựa trên counter như GCM, nonce tham gia tạo đầu vào cho bộ sinh keystream. Nếu hai thông điệp dưới cùng khóa dùng lại nonce và counter bắt đầu giống nhau, chúng có thể dùng cùng keystream.
+For CTR and counter-based modes like GCM, the nonce participates in generating inputs for the keystream generator. If two messages under the same key reuse the same nonce and starting counter, they can reuse the same keystream.
 
 \[
 C_1=P_1\oplus S,\qquad C_2=P_2\oplus S
@@ -516,126 +516,126 @@ C_1=P_1\oplus S,\qquad C_2=P_2\oplus S
 C_1\oplus C_2=P_1\oplus P_2
 \]
 
-Khi biết hoặc đoán được một bản rõ, kẻ tấn công có thể suy ra phần tương ứng của bản rõ kia. Với GCM, nonce reuse còn làm suy yếu cấu trúc xác thực và có thể cho phép giả mạo tag trong một số điều kiện tấn công.
+Once one plaintext is known or guessed, an attacker can deduce the corresponding portion of the other plaintext. With GCM, nonce reuse also weakens the authentication structure and can enable tag forgery under certain attack conditions.
 
-### 10.2. Những lỗi triển khai dễ gặp
+### 10.2. Common Implementation Mistakes
 
-- Dùng một nonce cố định cho mọi bản tin vì nghĩ nonce không cần bí mật.
-- Dùng timestamp mili giây; nhiều bản tin có thể được tạo trong cùng mili giây hoặc đồng hồ có thể lùi.
-- Dùng counter nhưng reset về 0 sau khi ứng dụng restart mà vẫn giữ nguyên khóa.
-- Dùng cùng khóa/nonce namespace ở nhiều máy mà không phân vùng định danh.
-- Restore bản sao lưu cũ làm bộ đếm nonce quay về giá trị đã dùng.
-- Clone VM hoặc container cùng trạng thái bộ đếm và cùng khóa.
-- Dùng cùng khóa cho nhiều giao thức mà không tách miền nonce.
+- Using a fixed nonce for all messages assuming nonces need not be secret.
+- Using millisecond timestamps; multiple messages can be created within the same millisecond, or clocks can step backward.
+- Using a counter that resets to 0 after application restarts while keeping the same key.
+- Sharing a key/nonce namespace across multiple machines without partitioning identifiers.
+- Restoring an old backup that rolls a nonce counter back to previously used values.
+- Cloning VMs or containers with identical counter state and the same key.
+- Using the same key across multiple protocols without separating nonce domains.
 
-### 10.3. Chiến lược quản lý nonce theo bộ đếm
+### 10.3. Counter-Based Nonce Management Strategy
 
-Một thiết kế có thể chia nonce 96 bit thành trường định danh writer và bộ đếm:
+A design can split a 96-bit nonce into a writer identifier field and a counter:
 
 ~~~text
-Nonce 96 bit (ví dụ cấu trúc do ứng dụng quy định)
+96-bit nonce (example application-defined layout)
 ┌────────────────────────────┬────────────────────────────┐
 │ Writer / epoch identifier  │ Monotonic counter          │
-│ 32 bit                     │ 64 bit                     │
+│ 32 bits                    │ 64 bits                    │
 └────────────────────────────┴────────────────────────────┘
 ~~~
 
-Đây chỉ là ví dụ thiết kế, không phải cấu trúc nonce phổ quát. Muốn dùng được phải bảo đảm:
+This is merely a design example, not a universal nonce structure. Making it work requires ensuring:
 
-- Writer ID/epoch không trùng trong phạm vi cùng khóa.
-- Counter tăng đơn điệu và không quay vòng.
-- Trạng thái counter được ghi bền vững trước khi phát hành nonce.
-- Nhiều tiến trình không cấp cùng giá trị.
-- Sau restore/clone, instance nhận epoch hoặc khóa mới.
-- Khi gần hết không gian counter, phải rotation khóa hoặc chuyển sang miền nonce mới.
+- Writer ID/epoch does not collide within the scope of the same key.
+- The counter increases monotonically and never wraps around.
+- Counter state is persisted durably before issuing a nonce.
+- Multiple processes never allocate the same value.
+- After restore/clone, an instance receives a new epoch or new key.
+- When nearing counter space exhaustion, rotate keys or switch to a new nonce domain.
 
-Nếu không thể chứng minh tính duy nhất, không tự chế cơ chế nonce. Dùng API/protocol có hướng dẫn rõ ràng hoặc để thư viện/quản lý khóa đảm nhiệm theo thiết kế đã được đánh giá.
+If uniqueness cannot be proven, do not invent a nonce scheme. Use APIs/protocols with clear guidance or let vetted libraries/key managers handle it.
 
-## 11. Mã hóa không tự ngăn phát lại (replay)
+## 11. Encryption Does Not Automatically Prevent Replay
 
-AEAD phát hiện dữ liệu bị sửa, nhưng một ciphertext hợp lệ có thể được gửi lại nguyên vẹn. Nếu server nhận lại cùng một yêu cầu chuyển tiền đã xác thực, tag vẫn đúng vì bản tin chưa bị thay đổi.
+AEAD detects modified data, yet a valid ciphertext can be replayed verbatim. If the server receives the exact same authenticated money transfer request again, the tag remains valid because the message was not altered.
 
-**Replay attack** là việc kẻ tấn công ghi lại một bản tin hợp lệ rồi phát lại để khiến hệ thống thực hiện hành động lần nữa hoặc tái sử dụng trạng thái cũ.
+A **replay attack** occurs when an attacker records a valid message and replays it to make the system repeat an action or reuse old state.
 
-Cách phòng vệ phụ thuộc giao thức:
+Mitigations depend on the protocol:
 
-- Dùng sequence number tăng dần theo phiên và từ chối số đã xử lý.
-- Dùng request ID/nonce nghiệp vụ duy nhất và lưu trạng thái đã dùng.
-- Dùng timestamp kèm cửa sổ thời gian và đồng hồ được quản lý phù hợp, nhưng timestamp một mình không đủ nếu không có kiểm tra trùng.
-- Ràng buộc bản tin với session, channel hoặc epoch cụ thể qua AAD.
-- Thiết kế thao tác idempotent hoặc transaction để retry không gây tác dụng phụ lặp.
+- Use per-session incrementing sequence numbers and reject already-processed numbers.
+- Use unique business request IDs/nonces and store used state.
+- Use timestamps with a validity window and properly managed clocks, though timestamps alone are insufficient without duplicate checks.
+- Bind messages to a specific session, channel, or epoch via AAD.
+- Design idempotent operations or transactions so retries do not produce duplicate side effects.
 
-Nonce của AEAD bảo vệ an toàn mật mã cho mỗi lần mã hóa; nó không tự động thay thế sequence number hoặc chính sách chống replay của ứng dụng.
+AEAD nonces protect cryptographic security for each encryption; they do not automatically replace sequence numbers or application anti-replay policies.
 
-## 12. Quản lý khóa: phần không thể thiếu của mã hóa
+## 12. Key Management: An Indispensable Part of Encryption
 
-### 12.1. Khóa mạnh nhưng lưu sai vẫn thất bại
+### 12.1. Strong Keys Stored Improperly Still Fail
 
-Khóa là bí mật cốt lõi. Các lỗi phổ biến:
+The key is the core secret. Common mistakes:
 
-- Ghi khóa trực tiếp trong mã nguồn hoặc repository.
-- Dùng cùng một khóa cho mọi môi trường dev, test và production.
-- Gửi khóa trong log, URL hoặc thông báo lỗi.
-- Lưu khóa cạnh ciphertext mà không có lớp bảo vệ riêng.
-- Dùng mật khẩu người dùng trực tiếp làm khóa AES.
-- Không có quy trình rotation, backup, thu hồi và khôi phục khóa.
+- Hardcoding keys in source code or repositories.
+- Using the same key across dev, test, and production environments.
+- Sending keys in logs, URLs, or error messages.
+- Storing keys alongside ciphertext without separate protection.
+- Using user passwords directly as AES keys.
+- Lacking rotation, backup, revocation, and recovery procedures.
 
-Nên dùng KMS/HSM, secret manager hoặc kho khóa được kiểm soát phù hợp. Quyền đọc khóa phải tối thiểu; cần audit truy cập và có kế hoạch khi khóa bị lộ.
+Use KMS/HSM, a secret manager, or a properly controlled keystore. Key read access must be minimal; access must be audited, and an incident plan must exist in case a key leaks.
 
-### 12.2. Mật khẩu không phải khóa AES
+### 12.2. Passwords Are Not AES Keys
 
-Mật khẩu người dùng thường có entropy thấp và dễ đoán hơn khóa ngẫu nhiên 128/256 bit. Không đưa chuỗi mật khẩu trực tiếp vào AES key.
+User passwords typically have low entropy and are far easier to guess than random 128/256-bit keys. Never feed raw password strings directly into AES keys.
 
-Nếu cần mã hóa dựa trên mật khẩu, dùng **password-based key derivation function (KDF)** như Argon2id, scrypt hoặc PBKDF2 với salt ngẫu nhiên và tham số chi phí phù hợp. Salt không cần bí mật; nó giúp mỗi lần dẫn xuất có đầu ra khác nhau và làm khó việc dùng bảng tra trước. KDF không biến một mật khẩu yếu thành bí mật mạnh, nhưng làm việc thử đoán tốn kém hơn.
+If password-based encryption is needed, use a **password-based key derivation function (KDF)** such as Argon2id, scrypt, or PBKDF2 with a random salt and appropriate cost parameters. The salt need not be secret; it ensures each derivation yields distinct outputs and hinders precomputed lookup tables. A KDF does not turn a weak password into a strong secret, yet it makes guessing substantially more expensive.
 
-Ví dụ định dạng lưu trữ có thể chứa salt, tham số KDF, nonce, ciphertext và tag; không chứa mật khẩu gốc. Tham số phải được phiên bản hóa để có thể nâng cấp sau này.
+For example, a storage format can contain salt, KDF parameters, nonce, ciphertext, and tag; never the original password. Parameters should be versioned so they can be upgraded later.
 
-### 12.3. Rotation và phân tách khóa
+### 12.3. Key Rotation and Separation
 
-Khi rotation, hệ thống cần biết ciphertext được mã hóa bằng phiên bản khóa nào. Một định dạng bản tin có thể lưu key ID hoặc key version trong header; trường này nên được đưa vào AAD để tránh tráo đổi.
+During rotation, the system needs to know which key version encrypted a given ciphertext. A message format can store a key ID or key version in the header; this field should be included in AAD to prevent swapping.
 
-Nên phân tách khóa theo mục đích: khóa mã hóa dữ liệu, khóa xác thực riêng (nếu dùng cấu trúc Encrypt-then-MAC), khóa dẫn xuất và khóa cho giao thức khác. Dùng KDF có context/domain separation để dẫn xuất khóa con từ khóa gốc khi thiết kế phù hợp.
+Keys should be separated by purpose: data encryption keys, separate authentication keys (when using Encrypt-then-MAC), key-derivation keys, and keys for other protocols. Use a KDF with context/domain separation to derive subkeys from a root key when appropriate.
 
-### 12.4. Mã hóa dữ liệu ở trạng thái lưu trữ và khi truyền
+### 12.4. Encryption at Rest and in Transit
 
-- **At rest:** mã hóa tệp, volume, database field hoặc backup. Cần quản lý nonce/IV theo đơn vị dữ liệu và xác thực metadata.
-- **In transit:** giao thức như TLS dùng cơ chế bắt tay để thiết lập traffic key, sau đó mã hóa từng record bằng AEAD với nonce/sequence theo quy tắc của phiên.
-- **In use:** dữ liệu đang được ứng dụng giải mã trong RAM có thể vẫn bị tiến trình có quyền hoặc mã độc đọc. Mã hóa lưu trữ không tự bảo vệ plaintext trong bộ nhớ sau khi giải mã.
+- **At rest:** encrypting files, volumes, database fields, or backups. Requires managing nonces/IVs per data unit and authenticating metadata.
+- **In transit:** protocols like TLS use a handshake to establish traffic keys, then encrypt each record with AEAD using session nonces/sequences per protocol rules.
+- **In use:** data decrypted by an application in RAM can still be read by privileged processes or malware. Storage encryption does not automatically protect plaintext in memory after decryption.
 
-TLS không đơn giản dùng một khóa AES duy nhất cho mọi kết nối. Nó thương lượng khóa phiên, phân tách hướng gửi/nhận và dùng sequence/nonce theo bộ mã hóa và phiên bản giao thức. Ứng dụng nên dùng TLS library đã được duy trì thay vì tự triển khai record protocol.
+TLS does not simply use a single AES key for all connections. It negotiates session keys, separates send/receive directions, and uses sequences/nonces according to the cipher suite and protocol version. Applications should use maintained TLS libraries rather than implementing the record protocol themselves.
 
-## 13. Các lỗi thiết kế và cách xử lý
+## 13. Design Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng ECB cho tệp/ảnh | Lộ mẫu block lặp | Dùng AEAD phù hợp |
-| Dùng CBC mà không xác thực | Ciphertext có thể bị sửa mà không phát hiện | Dùng AEAD hoặc Encrypt-then-MAC đúng chuẩn |
-| IV CBC cố định/dễ đoán | Lộ quan hệ giữa các block đầu | Tạo IV mới, khó dự đoán bằng CSPRNG |
-| Tái sử dụng nonce CTR/GCM | Keystream lặp, suy giảm bí mật/xác thực | Bảo đảm nonce duy nhất dưới mỗi khóa |
-| Bỏ qua lỗi tag | Chấp nhận dữ liệu không đáng tin | Từ chối toàn bộ bản tin khi xác thực thất bại |
-| Đưa metadata cần bảo vệ ra ngoài AAD | Có thể bị tráo hoặc sửa mà không bị phát hiện | Đưa header thích hợp vào AAD |
-| Dùng timestamp làm nonce | Có thể trùng, lùi hoặc bị dự đoán | CSPRNG hoặc counter có quản lý bền vững |
-| Dùng password làm AES key | Khóa yếu, dễ dò | KDF chuyên dụng với salt và tham số phù hợp |
-| Không chống replay | Bản tin hợp lệ có thể được phát lại | Sequence, request ID, session binding và trạng thái đã xử lý |
-| Lưu khóa cạnh ciphertext | Kẻ lấy được tệp có thể lấy luôn khóa | KMS/HSM/secret store và phân quyền |
-| Giải mã streaming trước khi verify tag | Ứng dụng có thể dùng dữ liệu giả mạo | Giữ dữ liệu tạm đến khi xác thực hoàn tất |
+| Using ECB for files/images | Leaks repeated block patterns | Use appropriate AEAD |
+| Using CBC without authentication | Ciphertext can be altered undetected | Use AEAD or standard Encrypt-then-MAC |
+| Fixed/predictable CBC IV | Leaks relationships between initial blocks | Generate fresh, unpredictable IVs via CSPRNG |
+| Reusing CTR/GCM nonces | Repeating keystream, breaks confidentiality/authentication | Guarantee unique nonces under each key |
+| Ignoring tag errors | Accepts untrusted data | Reject the entire message when authentication fails |
+| Leaving protected metadata out of AAD | Can be swapped or altered undetected | Include appropriate headers in AAD |
+| Using timestamps as nonces | Can collide, step backward, or be predicted | CSPRNG or durably managed counter |
+| Using passwords as AES keys | Weak keys, easy to crack | Dedicated KDF with salt and suitable parameters |
+| No replay protection | Valid messages can be replayed | Sequence, request ID, session binding, and processed state |
+| Storing keys next to ciphertext | Anyone grabbing the file gets the key too | KMS/HSM/secret store and access control |
+| Streaming decryption before tag verification | Application may act on forged data | Buffer temporarily until verification completes |
 
-## 14. Quy trình thiết kế một định dạng dữ liệu mã hóa
+## 14. Designing an Encrypted Data Format
 
-Khi xây dựng định dạng tệp hoặc bản tin mã hóa, hãy xác định rõ các trường và quy tắc:
+When building an encrypted file or message format, explicitly define all fields and rules:
 
-1. **Phiên bản định dạng:** để thay đổi thuật toán hoặc tham số mà vẫn tương thích dữ liệu cũ.
-2. **Key ID/version:** để chọn đúng khóa khi giải mã; không lưu khóa bí mật trong header.
-3. **Thuật toán và mode:** cố định theo chính sách hoặc có danh sách cho phép; tránh cho người gửi tùy ý chọn thuật toán yếu.
-4. **Nonce:** lưu cùng ciphertext; xác định rõ cách tạo và phạm vi duy nhất dưới khóa.
-5. **AAD:** quy định trường nào được xác thực nhưng không mã hóa, cách serialize và thứ tự byte.
-6. **Ciphertext và tag:** định dạng chiều dài, tag length và cách xử lý bản tin bị cắt.
-7. **Chống replay:** nếu bản tin là hành động có tác dụng, xác định sequence/request ID và chính sách từ chối trùng.
-8. **Quản lý khóa:** nguồn cấp, rotation, thu hồi, backup và khôi phục.
-9. **Xử lý lỗi:** không tiết lộ chi tiết nội bộ nhạy cảm và không dùng plaintext nếu tag sai.
-10. **Kiểm thử:** kiểm thử vector chuẩn, dữ liệu rỗng, dữ liệu dài, nonce/AAD sai, ciphertext bị sửa, tag bị cắt và phiên bản khóa cũ.
+1. **Format version:** to evolve algorithms or parameters while staying compatible with legacy data.
+2. **Key ID/version:** to select the right key when decrypting; never store secret keys in the header.
+3. **Algorithm and mode:** fixed by policy or restricted to an allowlist; avoid letting senders pick arbitrary weak algorithms.
+4. **Nonce:** stored with ciphertext; clearly define generation and uniqueness scope under the key.
+5. **AAD:** specify which fields are authenticated yet unencrypted, serialization format, and byte ordering.
+6. **Ciphertext and tag:** length formatting, tag length, and handling truncated messages.
+7. **Replay protection:** if the message triggers side effects, define sequence/request IDs and duplicate-rejection policy.
+8. **Key management:** provisioning source, rotation, revocation, backup, and recovery.
+9. **Error handling:** do not leak sensitive internal details and never use plaintext if the tag fails.
+10. **Testing:** test standard vectors, empty data, large data, wrong nonce/AAD, tampered ciphertext, truncated tags, and old key versions.
 
-Ví dụ cấu trúc khái niệm:
+Conceptual layout example:
 
 ~~~text
 EncryptedRecord
@@ -646,90 +646,90 @@ EncryptedRecord
 │ nonce                                   │
 │ authenticated_header (AAD)              │
 │ ciphertext                              │
-│ authentication_tag                     │
+│ authentication_tag                      │
 └─────────────────────────────────────────┘
 ~~~
 
-Header cần có encoding không mơ hồ. Nếu hai bên serialize cùng metadata theo cách khác nhau, AAD sẽ khác và xác thực thất bại. Đưa version và key ID vào AAD có thể ngăn sửa header mà không bị phát hiện.
+The header needs unambiguous encoding. If two sides serialize the same metadata differently, AAD will differ and authentication will fail. Including version and key ID in AAD detects undetected header tampering.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1: phân biệt cipher và mode
+### Exercise 1: Distinguish Cipher and Mode
 
-AES là thuật toán hay mode? GCM là thuật toán mã hóa khối hay mode?
+Is AES an algorithm or a mode? Is GCM a block cipher or a mode?
 
-**Gợi ý:** AES là block cipher; GCM là mode vận hành kết hợp mã hóa và xác thực, thường dùng cùng AES.
+**Hint:** AES is a block cipher; GCM is a mode of operation combining encryption and authentication, commonly paired with AES.
 
-### Bài 2: nonce có cần bí mật không?
+### Exercise 2: Must a Nonce Be Secret?
 
-Một ứng dụng lưu nonce ngay cạnh ciphertext. Điều đó có làm lộ khóa không?
+An application stores the nonce right next to the ciphertext. Does that leak the key?
 
-**Gợi ý:** Không. Nonce thường không cần bí mật. Điều quan trọng là đáp ứng quy tắc của mode, đặc biệt tính duy nhất dưới cùng khóa với GCM/CTR.
+**Hint:** No. Nonces generally do not need to be secret. What matters is meeting the mode's rules, especially uniqueness under the same key for GCM/CTR.
 
-### Bài 3: tính dung lượng block
+### Exercise 3: Calculate Block Size
 
-AES có block size 128 bit. Mỗi block chứa bao nhiêu byte?
+AES has a 128-bit block size. How many bytes does each block hold?
 
-**Gợi ý:**
+**Hint:**
 
 \[
-128/8=16\ \text{byte}
+128/8=16\ \text{bytes}
 \]
 
-Kích thước block không đổi khi dùng AES-128 hay AES-256.
+Block size does not change whether using AES-128 or AES-256.
 
-### Bài 4: vì sao nonce GCM không được lặp?
+### Exercise 4: Why Must GCM Nonces Not Repeat?
 
-Hai thông điệp AES-GCM dưới cùng khóa dùng lại cùng nonce. Những rủi ro chính là gì?
+Two AES-GCM messages under the same key reuse the same nonce. What are the main risks?
 
-**Gợi ý:** Keystream counter có thể lặp, làm lộ XOR của hai plaintext; cơ chế xác thực GCM cũng bị suy yếu và có thể mở đường cho giả mạo tag.
+**Hint:** The counter keystream can repeat, exposing the XOR of the two plaintexts; GCM's authentication mechanism is also weakened and can open the door to tag forgery.
 
-### Bài 5: AAD có bí mật không?
+### Exercise 5: Is AAD Confidential?
 
-Một bản tin có AAD là record-id=42. Người quan sát biết giá trị này. Có vi phạm tính bí mật không?
+A message has AAD `record-id=42`. An observer sees this value. Does this violate confidentiality?
 
-**Gợi ý:** Không. AAD được để lộ nhưng được xác thực. Nếu thay record ID, tag không còn hợp lệ khi giải mã với AAD mới.
+**Hint:** No. AAD is exposed yet authenticated. If the record ID is modified, the tag becomes invalid when decrypting with the new AAD.
 
-### Bài 6: AEAD có chống replay không?
+### Exercise 6: Does AEAD Prevent Replay?
 
-Kẻ tấn công phát lại nguyên vẹn một bản tin AES-GCM đã hợp lệ. Tag có thất bại không?
+An attacker replays a valid AES-GCM message verbatim. Will the tag fail?
 
-**Gợi ý:** Không nhất thiết. Bản tin vẫn hợp lệ về mật mã. Ứng dụng cần sequence number, request ID, session/epoch hoặc trạng thái đã xử lý để chống replay.
+**Hint:** Not necessarily. The message remains cryptographically valid. The application needs sequence numbers, request IDs, session/epoch binding, or processed state to prevent replay.
 
-### Bài 7: CBC có đủ an toàn không?
+### Exercise 7: Is CBC Sufficiently Secure Alone?
 
-Một hệ thống dùng AES-CBC với IV ngẫu nhiên nhưng không có MAC. Có thể phát hiện ciphertext bị sửa không?
+A system uses AES-CBC with a random IV but no MAC. Can ciphertext tampering be detected?
 
-**Gợi ý:** Không. CBC không tự cung cấp authentication. Cần AEAD hoặc Encrypt-then-MAC theo thiết kế được kiểm chứng.
+**Hint:** No. CBC does not provide authentication on its own. AEAD or properly designed Encrypt-then-MAC is needed.
 
-### Bài 8: quản lý khóa sau restart
+### Exercise 8: Key Management Across Restarts
 
-Ứng dụng dùng counter làm nonce GCM. Sau restart, counter được đặt lại về 0 nhưng khóa vẫn giữ nguyên. Lỗi gì có thể xảy ra?
+An application uses a counter as a GCM nonce. After a restart, the counter resets to 0 while the key stays the same. What bug can occur?
 
-**Gợi ý:** Nonce có thể bị dùng lại dưới cùng khóa, vi phạm yêu cầu của GCM. Cần lưu counter bền vững, cấp epoch/namespace mới hoặc rotation khóa theo quy trình bảo đảm duy nhất.
+**Hint:** Nonces can be reused under the same key, violating GCM's requirement. Persist counters durably, allocate a new epoch/namespace, or rotate keys per a uniqueness-preserving procedure.
 
-## 16. Thuật ngữ cốt lõi
+## 16. Core Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Symmetric encryption** | Mã hóa đối xứng, dùng cùng khóa bí mật hoặc khóa tương ứng cho mã hóa/giải mã |
-| **Plaintext / ciphertext** | Bản rõ / bản mã |
-| **Block cipher** | Thuật toán mã hóa dữ liệu theo block cố định |
-| **AES** | Block cipher với block 128 bit và khóa 128/192/256 bit |
-| **Mode of operation** | Cách dùng cipher để xử lý thông điệp dài |
-| **IV** | Giá trị khởi tạo dùng theo yêu cầu của mode |
-| **Nonce** | Giá trị dùng một lần theo quy tắc của thuật toán/giao thức |
-| **CSPRNG** | Bộ sinh số ngẫu nhiên phù hợp cho mục đích mật mã |
-| **CBC** | Mode chaining, cần IV khó dự đoán và padding khi dữ liệu không đủ block |
-| **CTR** | Mode tạo keystream từ nonce/counter; không được lặp counter block dưới cùng khóa |
-| **GCM** | Mode mã hóa có xác thực dựa trên counter và GHASH |
-| **AEAD** | Mã hóa có xác thực và dữ liệu phụ liên kết |
-| **AAD** | Dữ liệu không mã hóa nhưng được xác thực |
-| **Authentication tag** | Giá trị xác thực để phát hiện sửa đổi/giả mạo |
-| **Padding oracle** | Kênh tiết lộ thông tin qua phản hồi lỗi padding |
-| **Replay attack** | Phát lại một bản tin hợp lệ đã ghi trước đó |
-| **Key rotation** | Thay khóa theo quy trình và quản lý phiên bản |
-| **KDF** | Hàm dẫn xuất khóa từ bí mật đầu vào, như mật khẩu hoặc khóa gốc |
-| **KMS / HSM** | Dịch vụ/hardware quản lý và bảo vệ khóa |
+| **Symmetric encryption** | Encryption using the same secret key or derived corresponding keys for encryption/decryption |
+| **Plaintext / ciphertext** | Original readable data / encrypted data |
+| **Block cipher** | Algorithm encrypting data in fixed-size blocks |
+| **AES** | Block cipher with 128-bit blocks and 128/192/256-bit keys |
+| **Mode of operation** | How a cipher is applied to process long messages |
+| **IV** | Initialization value used according to mode requirements |
+| **Nonce** | Value used once per algorithm/protocol rules |
+| **CSPRNG** | Random number generator suitable for cryptographic use |
+| **CBC** | Chaining mode requiring unpredictable IVs and padding when data is not block-aligned |
+| **CTR** | Mode generating keystream from nonce/counter; counter blocks must never repeat under the same key |
+| **GCM** | Authenticated encryption mode based on counter mode and GHASH |
+| **AEAD** | Authenticated encryption with associated data |
+| **AAD** | Unencrypted yet authenticated data |
+| **Authentication tag** | Authentication value used to detect tampering/forgery |
+| **Padding oracle** | Information leak channel via padding error responses |
+| **Replay attack** | Resending a previously recorded valid message |
+| **Key rotation** | Replacing keys systematically with version management |
+| **KDF** | Function deriving keys from an input secret such as a password or root key |
+| **KMS / HSM** | Service/hardware managing and protecting keys |
 
-Khi chọn giải pháp mã hóa, hãy kiểm tra bốn việc: **thuật toán có được chuẩn hóa và thư viện duy trì không, mode có xác thực không, nonce/IV có tuân thủ quy tắc của mode không, và khóa được quản lý ra sao**. AES mạnh không cứu được nonce bị lặp; nonce đúng không cứu được khóa bị lộ; AEAD cũng không tự ngăn replay. Dùng một thư viện đã được kiểm thử, xác thực trước khi sử dụng plaintext và thiết kế vòng đời khóa/nonce rõ ràng là nền tảng để bảo vệ dữ liệu trong hệ thống máy tính.
+When choosing an encryption solution, verify four things: **is the algorithm standardized and the library maintained, is the mode authenticated, do nonces/IVs obey the mode's rules, and how are keys managed**. Strong AES cannot rescue a repeated nonce; proper nonces cannot rescue a leaked key; and AEAD does not prevent replay on its own. Using a tested library, verifying before using plaintext, and designing explicit key/nonce lifecycles form the foundation for protecting data in computer systems.

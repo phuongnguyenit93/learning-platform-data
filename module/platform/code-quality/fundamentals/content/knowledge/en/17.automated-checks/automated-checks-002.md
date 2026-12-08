@@ -1,38 +1,38 @@
-# Kiểm tra định dạng và quy ước mã
+# Automated Formatting and Coding Conventions Checks
 
-Một pull request thay đổi đúng ba điều kiện nghiệp vụ nhưng kéo theo hàng trăm dòng chỉ khác khoảng trắng, vị trí dấu ngoặc hoặc thứ tự import. Người review phải mất thời gian tách phần trình bày khỏi phần hành vi. Ở một trường hợp khác, mỗi lập trình viên đặt tên biến và lớp theo thói quen riêng, khiến người mới khó nhận biết cùng một khái niệm đang xuất hiện ở đâu.
+A pull request changes exactly three business conditions yet drags in hundreds of lines differing only in whitespace, brace placement, or import order. Reviewers spend time separating presentation from behavior. In another case, each developer names variables and classes according to personal habit, making it hard for newcomers to recognize where the same concept appears.
 
-Trong chương **Kiểm tra tự động** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu cách tự động hóa việc kiểm tra **định dạng** và **quy ước mã** để nguồn Java dễ đọc, nhất quán và ít gây nhiễu khi thay đổi. Đây là một phần của mục tiêu làm mã **đáng tin cậy, dễ hiểu và dễ thay đổi**, nhưng cần ghi nhớ: **mã đúng định dạng chưa chắc đúng về mặt nghiệp vụ**.
+In the **Automated Checks** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we examine how to automate checking **formatting** and **coding conventions** so Java source code stays readable, consistent, and low-noise across changes. This is part of the goal to make code **reliable, understandable, and easy to change**, while keeping in mind: **well-formatted code is not necessarily business-correct**.
 
-## 1. Phân biệt định dạng, quy ước và tính đúng đắn
+## 1. Distinguishing formatting, conventions, and correctness
 
-Ba nhóm yêu cầu thường được nhắc cùng nhau nhưng không tương đương:
+Three groups of requirements are often mentioned together but are not equivalent:
 
-| Nhóm | Điều muốn kiểm soát | Ví dụ | Công cụ phù hợp |
+| Category | What it aims to control | Examples | Appropriate tools |
 | --- | --- | --- | --- |
-| **Định dạng (formatting)** | Cách mã được trình bày một cách nhất quán | Thụt đầu dòng, khoảng trắng, xuống dòng, bố cục dấu ngoặc | Formatter |
-| **Quy ước mã (coding conventions)** | Cách đặt tên và tổ chức mã theo quy tắc chung | Tên lớp, phương thức, hằng số; thứ tự import; tránh import không dùng | Linter, style checker, một phần formatter |
-| **Tính đúng đắn và chất lượng hành vi** | Hệ thống có làm điều nghiệp vụ yêu cầu không? | Dùng `>=` thay vì `>` ở ngưỡng miễn phí; không trừ tiền hai lần | Kiểm thử, review, phân tích tĩnh phù hợp |
+| **Formatting** | How code is presented consistently | Indentation, whitespace, line breaks, brace layout | Formatter |
+| **Coding conventions** | How code is named and organized by shared rules | Class, method, constant names; import ordering; avoiding unused imports | Linter, style checker, partially formatter |
+| **Correctness and behavioral quality** | Whether the system does what the business requires | Using `>=` instead of `>` at a free-shipping threshold; not charging twice | Testing, review, appropriate static analysis |
 
-Ranh giới giữa các loại công cụ có thể giao nhau. Ví dụ **Checkstyle** có thể kiểm tra cả quy ước tên và một số quy tắc trình bày; **Spotless** có thể điều phối công cụ định dạng và các kiểm tra định dạng. Tuy nhiên, **formatter không phải bộ chứng minh tính đúng đắn**, và tên gọi “static analyzer” không bảo đảm mọi vấn đề về nghiệp vụ đều được phát hiện.
+Boundaries between tool types can overlap. For instance, **Checkstyle** can check both naming conventions and certain layout rules; **Spotless** can orchestrate formatters and format checks. However, **a formatter is not a correctness prover**, and the label "static analyzer" does not guarantee every business issue will be detected.
 
-### 1.1. Tại sao nhất quán lại có giá trị?
+### 1.1. Why does consistency have value?
 
-Định dạng nhất quán mang lại những lợi ích thực tế:
+Consistent formatting brings practical benefits:
 
-- **Giảm chi phí đọc:** người đọc không cần học lại phong cách trình bày của mỗi tệp.
-- **Giảm nhiễu trong diff:** khi cùng dùng một formatter, thay đổi hành vi ít bị che khuất bởi chỉnh sửa trình bày ngẫu nhiên.
-- **Giảm tranh luận chủ quan:** nhóm có thể tập trung review thiết kế, hợp đồng và trường hợp lỗi thay vì độ rộng thụt đầu dòng.
-- **Hỗ trợ tự động hóa:** máy kiểm tra cùng quy tắc trên môi trường phát triển và CI.
-- **Giúp onboarding:** người mới có căn cứ để đặt tên và trình bày mã thay vì đoán theo từng tác giả.
+- **Lower reading cost:** readers do not have to relearn the presentation style of every file.
+- **Less diff noise:** when everyone uses the same formatter, behavioral changes are less obscured by accidental presentation edits.
+- **Fewer subjective debates:** the team can focus reviews on design, contracts, and failure cases instead of indentation width.
+- **Automation support:** machines enforce the same rules across development environments and CI.
+- **Helps onboarding:** newcomers have a clear basis for naming and formatting code rather than guessing by author.
 
-Những lợi ích này **không tự động xuất hiện** chỉ vì thêm một công cụ. Quy tắc cần được công bố, áp dụng ổn định, phù hợp với môi trường dự án và không tạo quá nhiều cảnh báo vô ích.
+These benefits **do not appear automatically** just by adding a tool. Rules must be published, applied steadily, tailored to the project environment, and avoid generating excessive useless warnings.
 
-## 2. Định dạng: thay đổi cách nhìn, không cố ý thay đổi hành vi
+## 2. Formatting: changing appearance without intentionally changing behavior
 
-Xét ví dụ Java 17 về phí giao hàng. Đây là **chính sách minh họa**: đơn hàng hợp lệ có `payableVnd >= 0`; thành viên với tiền hàng từ 500.000 VND trở lên được miễn phí, các trường hợp khác trả 15.000 VND.
+Consider a Java 17 shipping fee example. This is an **illustrative policy**: valid orders have `payableVnd >= 0`; members with merchandise payable of 500,000 VND or more receive free shipping, while other cases pay 15,000 VND.
 
-### 2.1. Mã khó đọc nhưng vẫn có thể hợp lệ về cú pháp
+### 2.1. Hard-to-read yet syntactically valid code
 
 ```java
 package com.example.shipping;
@@ -44,9 +44,9 @@ return member&&payableVnd>=LIMIT?0L:15_000L;
 }}
 ```
 
-Dấu ngoặc, khoảng trắng và cách xuống dòng làm người đọc khó nhận ra cấu trúc. Nhưng về ngữ nghĩa Java, mã có thể thực hiện đúng chính sách giả định nêu trên.
+Braces, whitespace, and line breaks make the structure difficult to read. Yet in Java semantics, the code may correctly implement the hypothetical policy stated above.
 
-### 2.2. Cùng hành vi với cách trình bày nhất quán hơn
+### 2.2. Same behavior with more consistent presentation
 
 ```java
 package com.example.shipping;
@@ -66,89 +66,89 @@ public final class ShippingFeePolicy {
 }
 ```
 
-Bản sau để lộ các phần: tên lớp, hằng số, constructor, điều kiện đầu vào và giá trị trả về. **Không có quy tắc nghiệp vụ nào cần thay đổi** khi chỉ chỉnh lại khoảng trắng và cấu trúc xuống dòng.
+The second version exposes its parts clearly: class name, constant, constructor, input guard, and return value. **No business rule had to change** when only adjusting whitespace and line breaks.
 
-Formatter có thể tự làm phần lớn thay đổi ấy. Cách định dạng cụ thể — chiều dài dòng, vị trí dấu ngoặc, cách ngắt biểu thức — phụ thuộc formatter và cấu hình được nhóm chọn. Không có một cách xuống dòng duy nhất phù hợp với mọi dự án.
+A formatter can automate most of those changes. Exact formatting details—line length, brace placement, expression wrapping—depend on the formatter and configuration chosen by the team. There is no single line-wrapping style suited to every project.
 
-**Lưu ý:** một số pipeline “format” còn tự sắp xếp hoặc loại bỏ import. Vì vậy vẫn cần xem diff và chạy kiểm thử sau khi áp dụng, nhất là khi công cụ định dạng hoặc cấu hình vừa được nâng phiên bản. Không nên mặc nhiên coi mọi thay đổi do công cụ tạo ra là vô hại.
+**Note:** some "format" pipelines also automatically sort or remove imports. Therefore, you should still inspect diffs and run tests after applying them, especially right after upgrading a formatter or its configuration. Do not assume every tool-generated edit is harmless.
 
-### 2.3. Thay tên có phải công việc của formatter không?
+### 2.3. Is renaming a formatter's job?
 
-Nếu đổi `LIMIT` thành `FREE_SHIPPING_THRESHOLD_VND` để diễn đạt đúng nghĩa và đơn vị, đây là **cải thiện tên gọi**, không chỉ chỉnh khoảng trắng:
+Changing `LIMIT` to `FREE_SHIPPING_THRESHOLD_VND` to convey exact meaning and units is **naming improvement**, not mere whitespace adjustment:
 
 ```java
 private static final long FREE_SHIPPING_THRESHOLD_VND = 500_000L;
 ```
 
-Một formatter thông thường không thể biết hằng số `LIMIT` có nghĩa là gì trong nghiệp vụ. Quyết định đặt tên cần dựa vào **định nghĩa miền nghiệp vụ** và quy ước đã thống nhất. Công cụ kiểm tra tên có thể phát hiện sai *mẫu cú pháp*, nhưng không tự hiểu đầy đủ nghĩa của một từ.
+An ordinary formatter cannot know what the constant `LIMIT` means in the business domain. Naming decisions must rely on **domain definitions** and agreed conventions. Name checkers can flag violations of *syntactic patterns*, but cannot fully understand the semantics of a word on their own.
 
-## 3. Xây dựng quy ước mã Java đủ rõ để kiểm tra
+## 3. Establishing Java coding conventions clear enough to check
 
-Một quy ước hữu ích phải biến nhận xét “tên nên dễ hiểu” thành những phần có thể áp dụng được, đồng thời không thay thế suy luận nghiệp vụ.
+A useful convention turns vague feedback like "names should be clear" into actionable parts, without replacing business reasoning.
 
-| Đối tượng | Quy ước Java phổ biến | Ví dụ phù hợp | Rủi ro khi lạm dụng |
+| Element | Common Java convention | Suitable example | Risk when overused |
 | --- | --- | --- | --- |
-| Package | Chữ thường, tên có ý nghĩa và ổn định | `com.example.shipping` | Package quá sâu hoặc tên chung chung |
-| Class/interface/record | `UpperCamelCase` | `ShippingFeePolicy`, `OrderRepository` | Tên hợp cú pháp nhưng quá mơ hồ như `DataManager` |
-| Method | `lowerCamelCase`, mô tả thao tác | `calculateShippingFeeVnd` | Tên đẹp nhưng che giấu tác dụng phụ |
-| Biến và tham số | `lowerCamelCase`, diễn đạt vai trò | `discountAmountVnd` | Dùng `value`, `data`, `x` ở phạm vi nghiệp vụ lớn |
-| Hằng số `static final` | `UPPER_SNAKE_CASE` khi là hằng số theo quy ước nhóm | `MAX_BATCH_SIZE` | Cứng nhắc với mọi trường `final`, kể cả đối tượng không phải hằng số |
-| Enum | Kiểu `UpperCamelCase`, phần tử `UPPER_SNAKE_CASE` | `PaymentStatus.PAID` | Một `Status` chung cho nhiều quy trình |
-| Boolean | Tên gợi được câu trả lời đúng/sai | `hasOutstandingBalance` | `flag` hoặc `status` khiến không rõ ý nghĩa |
-| Đơn vị | Thể hiện trong tên hoặc kiểu dữ liệu | `timeoutMillis`, `amountVnd` | Nhầm ms với giây, số tiền với số lượng |
+| Package | Lowercase, meaningful and stable name | `com.example.shipping` | Overly deep packages or generic names |
+| Class/interface/record | `UpperCamelCase` | `ShippingFeePolicy`, `OrderRepository` | Syntactically valid yet vague names like `DataManager` |
+| Method | `lowerCamelCase`, describes the operation | `calculateShippingFeeVnd` | Pretty name that hides side effects |
+| Variables and parameters | `lowerCamelCase`, expresses role | `discountAmountVnd` | Using `value`, `data`, `x` in broad business scopes |
+| `static final` constants | `UPPER_SNAKE_CASE` when a constant by team convention | `MAX_BATCH_SIZE` | Enforcing rigidly on every `final` field, even non-constant objects |
+| Enum | `UpperCamelCase` type, `UPPER_SNAKE_CASE` elements | `PaymentStatus.PAID` | One generic `Status` reused across unrelated workflows |
+| Boolean | Name suggesting a true/false answer | `hasOutstandingBalance` | `flag` or `status` leaving meaning unclear |
+| Units | Reflected in the name or data type | `timeoutMillis`, `amountVnd` | Confusing ms with seconds, money with quantity |
 
-Những mẫu trên là **quy ước phổ biến**, không phải ràng buộc cú pháp bắt buộc của ngôn ngữ Java. Nhóm có thể chọn quy ước khác nếu có lý do, miễn **nhất quán và công bố rõ**.
+These patterns are **common conventions**, not mandatory Java syntax constraints. A team may choose different conventions with good reason, provided they are **consistent and clearly documented**.
 
-### 3.1. Một tên có thể đúng cú pháp mà sai nghĩa
+### 3.1. A name can be syntactically right yet semantically wrong
 
 ```java
 long total = subtotal - discount;
 long remaining = total - paid;
 ```
 
-Một linter có thể chấp nhận tất cả tên trên vì chúng hợp `lowerCamelCase`. Nhưng người đọc vẫn không biết `total` là **tiền hàng**, **nghĩa vụ cần thanh toán**, hay **số tiền còn nợ**.
+A linter may accept all those names because they conform to `lowerCamelCase`. Yet readers still do not know whether `total` means **merchandise subtotal**, **amount due**, or **remaining balance**.
 
-Nếu nghiệp vụ đã xác định:
+If the business domain defines them clearly:
 
 ```java
 long amountDueVnd = merchandiseSubtotalVnd - discountAmountVnd;
 long outstandingAmountVnd = amountDueVnd - paidAmountVnd;
 ```
 
-Các tên diễn đạt ý nghĩa tốt hơn. **Quy ước có thể kiểm tra tự động** và **từ vựng nghiệp vụ chính xác** là hai lớp bổ sung nhau: máy có thể phát hiện `amount_due_vnd` sai convention Java, còn con người vẫn cần xác nhận công thức và nghĩa của `amountDueVnd`.
+The names communicate meaning far better. **Automatically checkable conventions** and **accurate domain vocabulary** are two complementary layers: a machine can flag `amount_due_vnd` as violating Java naming conventions, while humans still must confirm the formula and meaning of `amountDueVnd`.
 
-### 3.2. Không biến quy ước thành mệnh lệnh bất chấp ngữ cảnh
+### 3.2. Do not turn conventions into context-blind mandates
 
-Tên `i` trong một vòng lặp ngắn có thể phù hợp. `x` trong hàm tính toán hình học có thể là ký hiệu chuẩn. Nhưng `x` là tham số số tiền trong một API thanh toán công khai lại dễ gây sai sót.
+The name `i` in a short loop can be appropriate. `x` in a geometric calculation can be standard notation. But `x` as a monetary parameter in a public payment API is error-prone.
 
-Quy ước tốt nên nói **trường hợp ngoại lệ được phép**, thay vì tạo cảnh báo mà cả nhóm phải liên tục bỏ qua. Cũng không nên ép toàn bộ dự án đổi tên biến chỉ để đạt một regex, nếu việc đổi gây rủi ro lớn cho API công khai hoặc schema.
+Good conventions specify **allowed exceptions**, instead of generating warnings the whole team must constantly ignore. Nor should an entire project be forced to rename variables purely to satisfy a regex if renaming introduces major risk to public APIs or schemas.
 
-## 4. Công cụ tự động làm gì và không làm gì?
+## 4. What do automated tools do and not do?
 
-Những nhóm công cụ thường gặp trong hệ sinh thái Java:
+Common tool categories in the Java ecosystem:
 
-| Nhóm | Ví dụ | Điều phù hợp để giao cho công cụ | Điều vẫn cần kiểm chứng khác |
+| Category | Examples | Well-suited to delegate to tool | What still needs other verification |
 | --- | --- | --- | --- |
-| Formatter | google-java-format, Eclipse Java formatter | Khoảng trắng, ngắt dòng, bố cục mã | Quy tắc nghiệp vụ, thứ tự tác dụng phụ |
-| Điều phối format | Spotless | Tích hợp formatter và kiểm tra định dạng trong build | Cấu hình formatter đúng với quy ước nhóm |
-| Style checker / linter | Checkstyle | Quy ước đặt tên, import và các quy tắc style được cấu hình | Ý nghĩa tên và tính đúng đắn logic |
-| Phân tích tĩnh rộng hơn | PMD, một số rule của Error Prone | Mẫu mã đáng ngờ, quy tắc code quality cụ thể | Hành vi hệ thống dưới dữ liệu và trạng thái thật |
-| Biên dịch và kiểm thử | `javac`, JUnit 5 | Cú pháp/kiểu, các hợp đồng đã được đưa vào test | Những đường chưa kiểm thử và đặc tả chưa rõ |
-| Review của con người | Code review có checklist | Tên nghiệp vụ, thiết kế API, mức phù hợp của quy tắc | Không thay thế kiểm tra lặp lại tự động |
+| Formatter | google-java-format, Eclipse Java formatter | Whitespace, line breaks, code layout | Business rules, side-effect ordering |
+| Format orchestrator | Spotless | Integrating formatters and format checks in the build | Ensuring formatter config matches team convention |
+| Style checker / linter | Checkstyle | Naming conventions, imports, and configured style rules | Name semantics and logical correctness |
+| Broader static analysis | PMD, certain Error Prone rules | Suspicious code patterns, specific code-quality rules | System behavior under real data and state |
+| Compilation and testing | `javac`, JUnit 5 | Syntax/types, contracts encoded into tests | Untested paths and unclear specifications |
+| Human review | Code review with checklists | Domain naming, API design, rule appropriateness | Does not replace repetitive automated checks |
 
-Tên công cụ không quyết định kết quả; **rule được bật, phiên bản, phạm vi quét và cách xử lý cảnh báo** mới cho biết pipeline đang kiểm tra gì. Một dự án “có Checkstyle” nhưng chỉ kiểm tra hai quy tắc tên không thể tuyên bố đã kiểm tra toàn bộ coding conventions.
+A tool's name does not determine the outcome; **enabled rules, version, scan scope, and how warnings are handled** tell you what a pipeline actually verifies. A project that "has Checkstyle" configured with only two naming rules cannot claim to check all coding conventions.
 
-### 4.1. Formatter và linter có cách sử dụng khác nhau
+### 4.1. Formatters and linters are used differently
 
-- **Formatter:** có thể đưa mã về một trình bày chuẩn. Thường có hai chế độ: *áp định dạng* và *kiểm tra xem mã đã đúng định dạng chưa*.
-- **Style checker:** báo trường hợp không tuân quy tắc; một số rule có hỗ trợ tự sửa, nhiều rule chỉ đưa ra cảnh báo hoặc lỗi.
-- **Bộ phân tích tĩnh:** cố phát hiện một số mẫu có khả năng gây bug hoặc khó bảo trì; không phải mọi cảnh báo đều là lỗi thực tế.
+- **Formatter:** can bring code to a standard presentation. Usually has two modes: *apply formatting* and *check whether code is already formatted*.
+- **Style checker:** reports cases violating rules; some rules support auto-fix, while many only emit warnings or errors.
+- **Static analyzer:** attempts to spot patterns likely to cause bugs or maintainability problems; not every warning is an actual bug.
 
-Trong CI, nên ưu tiên **chế độ kiểm tra không sửa mã**. Nếu CI tự định dạng rồi báo xanh mà không tạo commit nào, repository vẫn có thể lưu nguồn không đúng chuẩn. Người phát triển nên áp định dạng ở local hoặc qua một thay đổi được review.
+In CI, prefer **check mode without modifying code**. If CI auto-formats and reports green without creating any commit, the repository can still store unformatted source. Developers should apply formatting locally or via a reviewed commit.
 
-## 5. Cấu hình định dạng có thể chia sẻ
+## 5. Shareable formatting configuration
 
-Một cách thống nhất một số quy ước cơ bản giữa editor là đặt tệp `.editorconfig` trong dự án. Ví dụ:
+One way to unify basic conventions across editors is placing an `.editorconfig` file in the project. For example:
 
 ```ini
 root = true
@@ -167,33 +167,33 @@ indent_size = 4
 trim_trailing_whitespace = false
 ```
 
-Tệp này mô tả quy ước nền như mã hóa, xuống dòng và thụt đầu dòng. **Không phải editor hoặc formatter nào cũng tuân thủ đầy đủ mọi thuộc tính**, và `.editorconfig` **không thay thế bộ định dạng cú pháp Java**. Ví dụ, nó không quyết định cách xuống dòng của một biểu thức `switch` dài.
+This file describes foundational conventions such as encoding, line endings, and indentation. **Not every editor or formatter honors every property fully**, and `.editorconfig` **does not replace a Java syntax-aware formatter**. For example, it does not decide how to wrap a long `switch` expression.
 
-Hai lớp cấu hình có thể kết hợp:
+Two configuration layers can work together:
 
-1. **EditorConfig** đặt quy tắc tệp cơ bản khi sửa.
-2. **Formatter được pin phiên bản và cấu hình** chuẩn hóa mã Java ở mức cú pháp.
+1. **EditorConfig** sets basic file rules during editing.
+2. **A version-pinned, configured formatter** standardizes Java code at the syntax level.
 
-Các quy tắc phải **không mâu thuẫn**. Nếu formatter muốn một kiểu thụt đầu dòng còn editor tự đổi sang kiểu khác, file sẽ liên tục xuất hiện diff dù người dùng chưa thay logic.
+The rules must **not conflict**. If the formatter expects one indentation style while an editor automatically converts to another, files will continuously show diffs even when developers have not changed any logic.
 
-### 5.1. Chọn một nguồn chuẩn định dạng
+### 5.1. Choose a single source of truth for formatting
 
-Với một repository, nên ghi rõ:
+For a repository, document clearly:
 
-- Formatter nào được chọn và cách dùng trong IDE.
-- Phiên bản formatter và cấu hình có được cố định trong build không.
-- Lệnh áp định dạng trên máy phát triển.
-- Lệnh kiểm tra định dạng trong CI.
-- Loại tệp nào được kiểm tra; tệp sinh tự động hoặc mã vendor được xử lý thế nào.
-- Quy tắc khi nâng phiên bản formatter: tách commit định dạng cơ học khỏi thay đổi nghiệp vụ khi cần.
+- Which formatter is chosen and how to use it in the IDE.
+- Whether the formatter version and configuration are pinned in the build.
+- The command to apply formatting on a developer machine.
+- The command to check formatting in CI.
+- Which file types are checked; how generated or vendored code is handled.
+- Policy when upgrading formatter versions: separating mechanical formatting commits from business changes when needed.
 
-Một số dự án cho formatter chạy trước khi commit, một số cung cấp lệnh thủ công; hai cách đều có thể hữu ích. Điểm quan trọng là **mọi người và CI dùng cùng quy tắc**, thay vì mỗi máy có một định dạng tự phát.
+Some projects run the formatter before commit, while others provide a manual command; both approaches can work well. What matters is that **everyone and CI use the same rules**, rather than each machine having an ad-hoc format.
 
-## 6. Ví dụ kiểm tra tên Java bằng Checkstyle
+## 6. Example: checking Java naming with Checkstyle
 
-Để minh họa sự khác biệt giữa *kiểm tra mẫu tên* và *kiểm tra ý nghĩa*, giả sử một dự án đã tích hợp Checkstyle và muốn nhắc nhở về tên kiểu, phương thức, trường và hằng số.
+To illustrate the difference between *checking name patterns* and *checking meaning*, suppose a project integrates Checkstyle and wants reminders about type, method, field, and constant names.
 
-Một đoạn cấu hình tối giản ở `config/checkstyle/checkstyle.xml` có thể là:
+A minimal configuration snippet in `config/checkstyle/checkstyle.xml` might be:
 
 ```xml
 <?xml version="1.0"?>
@@ -210,95 +210,95 @@ Một đoạn cấu hình tối giản ở `config/checkstyle/checkstyle.xml` c�
 </module>
 ```
 
-Đây là **cấu hình minh họa cho một số nhóm rule**, không phải checklist chất lượng đầy đủ. Dự án cần chọn phiên bản Checkstyle tương thích, gắn tệp cấu hình với build và xác nhận rule thực sự chạy trên tập mã mong muốn. Các checker trên sử dụng quy tắc riêng và có thể cấu hình thêm; nên kiểm tra tài liệu của phiên bản công cụ đang dùng.
+This is an **illustrative configuration for a few rule groups**, not a complete quality checklist. A project needs to pick a compatible Checkstyle version, bind the configuration file to the build, and verify the rules actually run on the desired code set. The checkers above use their own rules and offer further configuration; consult the documentation for the tool version in use.
 
-Ví dụ lớp tên `shippingfee`, phương thức `Calculate` hoặc hằng số `maxCount` có thể bị báo tùy cấu hình. Nhưng tên `TOTAL` vẫn có thể vượt qua kiểm tra hằng số dù mơ hồ về nghiệp vụ.
+For instance, a class named `shippingfee`, method `Calculate`, or constant `maxCount` can be flagged depending on configuration. Yet the name `TOTAL` can still pass constant checking despite being vague in the business domain.
 
-### 6.1. Tránh đồng nhất việc “đặt tên đúng” với “thiết kế đúng”
+### 6.1. Avoid equating "good naming" with "good design"
 
-Một lớp `OrderManager` có thể hoàn toàn phù hợp với quy tắc chữ hoa/chữ thường nhưng đang làm cả tính giá, lưu đơn, gọi thanh toán và gửi email. Style checker không thể tự kết luận trách nhiệm của lớp có hợp lý không. Kết quả “không có vi phạm quy ước” chỉ chứng minh **những rule đã được bật không phát hiện vi phạm** trong phạm vi phân tích.
+An `OrderManager` class may fully comply with casing rules while handling pricing, order persistence, payment calls, and email sending all at once. A style checker cannot judge whether a class's responsibilities are sound. A "zero convention violations" result only proves **the enabled rules found no violations** within the analyzed scope.
 
-### 6.2. Cùng một quy tắc cần có lý do
+### 6.2. Every rule needs a reason
 
-Một quy ước tên hằng số có thể bảo vệ tính nhất quán, nhưng nếu rule yêu cầu mọi biến `final` cục bộ phải viết `UPPER_SNAKE_CASE` thì dễ tạo nhiễu. Có thể điều chỉnh rule theo ngữ nghĩa và phạm vi mà nhóm muốn bảo vệ. Không nên chọn cấu hình chỉ vì “càng nhiều rule càng tốt”.
+A constant-naming convention can protect consistency, but if a rule requires every local `final` variable to be written in `UPPER_SNAKE_CASE`, it easily creates noise. Rules can be tuned to the semantics and scope the team wants to protect. Never choose a configuration simply because "more rules are better."
 
-## 7. Từ IDE đến CI: quy trình kiểm tra lặp lại được
+## 7. From IDE to CI: a repeatable checking workflow
 
-Một quy trình tự động hóa thường gồm:
+An automated workflow typically includes:
 
 ```mermaid
 flowchart LR
-    A["Lập trình viên sửa mã"] --> B["Formatter local / IDE"]
-    B --> C["Kiểm tra style trước commit"]
+    A["Developer edits code"] --> B["Local formatter / IDE"]
+    B --> C["Pre-commit style check"]
     C --> D["Pull request"]
-    D --> E["CI: kiểm tra định dạng"]
-    E --> F["CI: kiểm tra quy ước mã"]
-    F --> G["CI: biên dịch và kiểm thử"]
-    G --> H["Review ngữ nghĩa, thiết kế, bảo mật"]
+    D --> E["CI: format check"]
+    E --> F["CI: coding convention check"]
+    F --> G["CI: compile and test"]
+    G --> H["Review semantics, design, security"]
 ```
 
-Các bước trên là **cấu trúc quy trình gợi ý**. Thực tế một pipeline có thể chạy song song các bước độc lập để tiết kiệm thời gian. Nếu formatter hoặc style check lỗi, hệ thống cần thông báo rõ vị trí và cách sửa thay vì đưa ra hàng nghìn dòng log khó đọc.
+The steps above are a **suggested workflow structure**. In practice, a pipeline can run independent steps in parallel to save time. When a formatter or style check fails, the system should report clear locations and remediation steps rather than dumping thousands of unreadable log lines.
 
-### 7.1. Ví dụ thao tác với Gradle
+### 7.1. Example commands with Gradle
 
-Giả sử dự án đã **cấu hình plugin tương ứng** để có các task sau:
+Assuming the project has **configured the corresponding plugins** to provide these tasks:
 
 ```bash
-# Áp định dạng trên máy phát triển, nếu đã cài Spotless:
+# Apply formatting on a dev machine, if Spotless is installed:
 ./gradlew spotlessApply
 
-# Kiểm tra định dạng, không thay đổi tệp:
+# Check formatting without modifying files:
 ./gradlew spotlessCheck
 
-# Kiểm tra quy ước Java, nếu đã cài Checkstyle:
+# Check Java conventions, if Checkstyle is installed:
 ./gradlew checkstyleMain checkstyleTest
 
-# Chạy vòng kiểm tra build/test thông thường:
+# Run standard build/test verification cycle:
 ./gradlew check
 ```
 
-Tên task là **ví dụ phụ thuộc cấu hình build**, không phải cam kết rằng mọi dự án Java đều có sẵn `spotlessApply` hoặc `checkstyleMain`. Trên Windows, dự án thường dùng Gradle Wrapper `gradlew.bat` thay cho `./gradlew`. Không nên dùng phiên bản Gradle hay plugin chưa kiểm soát để tạo kết quả khác nhau giữa máy cá nhân và CI.
+Task names are **examples dependent on build configuration**, not a guarantee that every Java project has `spotlessApply` or `checkstyleMain`. On Windows, projects typically use the Gradle Wrapper `gradlew.bat` instead of `./gradlew`. Avoid uncontrolled Gradle or plugin versions that yield different results between local machines and CI.
 
-### 7.2. Sự khác nhau giữa “apply” và “check”
+### 7.2. Difference between "apply" and "check"
 
-| Chế độ | Hành vi | Dùng ở đâu? |
+| Mode | Behavior | Where to use? |
 | --- | --- | --- |
-| **Apply / format** | Thay đổi tệp để tuân quy tắc | Máy phát triển, commit định dạng có review |
-| **Check / verify** | Đọc tệp và báo pass/fail, không tự sửa | CI, pre-commit khi cần kiểm tra nhanh |
-| **Lint report** | Báo vi phạm quy tắc theo tệp và dòng | Local, CI, review |
-| **Compile / test** | Phát hiện lỗi cú pháp/kiểu và hồi quy đã có test | CI cùng với style checks |
+| **Apply / format** | Modifies files to comply with rules | Developer machines, reviewed formatting commits |
+| **Check / verify** | Reads files and reports pass/fail without editing | CI, pre-commit when fast verification is needed |
+| **Lint report** | Reports rule violations by file and line | Local, CI, review |
+| **Compile / test** | Detects syntax/type errors and tested regressions | CI alongside style checks |
 
-Nếu CI gọi `spotlessApply` để thay tệp rồi vẫn trả xanh, repository có thể chứa mã chưa chuẩn và bản CI đã sửa sẽ không được commit. Vì vậy, để làm **quality gate**, dùng task kiểm tra tương ứng.
+If CI runs `spotlessApply` to mutate files and still reports green, the repository can still contain non-compliant code since CI's edits are not committed. Thus, as a **quality gate**, use the corresponding check task.
 
-### 7.3. Kiểm tra được phải có tiêu chí đầu ra
+### 7.3. Enforceable checks need exit criteria
 
-Một chính sách đơn giản:
+A simple policy:
 
 ```text
-Pull request chỉ được coi đạt kiểm tra style khi:
-- Không có khác biệt định dạng theo formatter chuẩn.
-- Không có vi phạm quy ước mới ở mã thuộc phạm vi bắt buộc.
-- Build và các kiểm thử bắt buộc vẫn đạt.
-- Những ngoại lệ có lý do, phạm vi và người review.
+A pull request passes style checks only when:
+- There are no formatting differences against the standard formatter.
+- There are no new convention violations in mandatory code scope.
+- Required builds and tests still pass.
+- Any exceptions have a documented reason, scope, and reviewer.
 ```
 
-Đây là **đề xuất chính sách**, không phải chuẩn bắt buộc cho mọi tổ chức. Nên quy định rõ *phạm vi bắt buộc* và cơ chế phê duyệt ngoại lệ. Một repository lâu đời có thể cần giai đoạn chuyển tiếp trước khi áp gate nghiêm ngặt cho toàn bộ tệp.
+This is a **policy proposal**, not a mandatory standard for every organization. Define *mandatory scope* and the exception approval mechanism clearly. A long-lived repository may need a transition period before enforcing strict gates across all files.
 
-## 8. Quy ước định dạng và quy ước mã không thay thế kiểm thử
+## 8. Formatting and coding conventions do not replace testing
 
-Quay lại `ShippingFeePolicy.calculate(...)`. Hai biểu thức sau đều có thể được formatter và style checker chấp nhận:
+Returning to `ShippingFeePolicy.calculate(...)`, both expressions below can be accepted by a formatter and style checker:
 
 ```java
-// Giả sử nghiệp vụ yêu cầu "từ 500.000 VND trở lên".
+// Suppose business requires "from 500,000 VND and up".
 return member && payableVnd > LIMIT ? 0L : 15_000L;
 
-// Đúng theo giả định ở ví dụ:
+// Correct per the example's assumption:
 return member && payableVnd >= LIMIT ? 0L : 15_000L;
 ```
 
-Dòng thứ nhất **sai ở điều kiện biên** nếu chính sách đã xác nhận bao gồm đúng 500.000 VND. Không công cụ định dạng nào biết thay `>` thành `>=` dựa trên mong muốn nghiệp vụ.
+The first line is **wrong at the boundary condition** if the confirmed policy includes exactly 500,000 VND. No formatting tool knows to replace `>` with `>=` based on business intent.
 
-Kiểm thử hành vi có thể bảo vệ điều này:
+Behavioral testing can protect this:
 
 ```java
 package com.example.shipping;
@@ -335,118 +335,118 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Như vậy, **formatter làm mã dễ đọc**, **quy ước làm tên và cách trình bày nhất quán**, còn **kiểm thử xác nhận hành vi được đặc tả**. Chúng bổ sung nhau nhưng không thể thay thế nhau.
+Thus, **a formatter makes code readable**, **conventions keep names and layout consistent**, and **tests verify specified behavior**. They complement each other but cannot replace one another.
 
-## 9. Áp dụng trong dự án cũ mà không tạo “diff khổng lồ”
+## 9. Adopting in a legacy project without creating a "giant diff"
 
-Khi bật formatter lần đầu trên một repository lâu đời, nhiều tệp có thể đổi chỉ vì phong cách trình bày. Nếu trộn thay đổi ấy với sửa bug, việc review và truy vết lịch sử sẽ khó hơn.
+When enabling a formatter for the first time in an established repository, many files can change purely for presentation style. Mixing those changes with bug fixes makes reviewing and tracing history harder.
 
-Một lộ trình thận trọng:
+A cautious roadmap:
 
-1. **Đo hiện trạng:** số tệp đang vi phạm, loại vi phạm, phần mã tự sinh hoặc không sở hữu.
-2. **Chốt quy tắc và phiên bản:** lựa chọn formatter, style rules, quy trình CI, các ngoại lệ chính đáng.
-3. **Thử trên một phạm vi nhỏ:** chạy kiểm tra trong một module đại diện; xem báo cáo và thời gian CI.
-4. **Tách commit định dạng thuần:** nếu quyết định format toàn bộ, tạo thay đổi cơ học riêng, không trộn sửa nghiệp vụ.
-5. **Thiết lập gate cho mã mới và mã chạm tới:** nếu số nợ cũ lớn, có thể chỉ bắt buộc phần thay đổi hoặc dùng baseline được quản lý.
-6. **Giảm nợ có chủ đích:** xử lý rule vi phạm dần, ghi lại ngoại lệ được chấp thuận và mục tiêu loại bỏ.
-7. **Kiểm tra lại hiệu quả:** review có giảm nhiễu không; tỷ lệ vi phạm mới có giảm không; có quá nhiều cảnh báo bị bỏ qua không?
+1. **Measure the current state:** count violating files, violation types, and generated or unowned code.
+2. **Lock down rules and versions:** choose formatter, style rules, CI workflow, and legitimate exceptions.
+3. **Trial on a small scope:** run checks in a representative module; inspect reports and CI runtime.
+4. **Separate pure formatting commits:** if formatting everything, create a dedicated mechanical change without mixing business edits.
+5. **Gate new and touched code:** if legacy debt is large, enforce only on changed files or use a managed baseline.
+6. **Pay down debt intentionally:** resolve rule violations gradually, recording approved exceptions and removal goals.
+7. **Re-evaluate effectiveness:** has review noise dropped; has the rate of new violations fallen; are too many warnings being suppressed?
 
-### 9.1. Format toàn bộ hay chỉ file thay đổi?
+### 9.1. Format everything or only changed files?
 
-| Lựa chọn | Lợi ích | Rủi ro/cần chú ý |
+| Option | Benefits | Risks / things to watch |
 | --- | --- | --- |
-| **Toàn repository một lần** | Đạt sự nhất quán nhanh, gate đơn giản | Diff lớn, nhiễu lịch sử, xung đột với nhánh đang mở |
-| **Chỉ file thay đổi** | Giảm phạm vi diff trước mắt | Cùng một repository có thể còn nhiều phong cách lâu dài |
-| **Chỉ dòng thay đổi** | Ít nhiễu nhất | Một số formatter định dạng cả cấu trúc nên khó giới hạn theo dòng; quy tắc có thể không nhất quán |
-| **Baseline nợ style** | Áp gate cho vi phạm mới | Phải có cơ chế giữ baseline không tăng âm thầm |
+| **Whole repository at once** | Achieves consistency quickly, simple gate | Large diff, history noise, conflicts with open branches |
+| **Only changed files** | Limits immediate diff scope | Repository may retain mixed styles long-term |
+| **Only changed lines** | Minimal noise | Some formatters reformat whole constructs so line-scoping is hard; rules may feel inconsistent |
+| **Style-debt baseline** | Gates new violations | Requires mechanisms to prevent baseline from silently growing |
 
-Không có lựa chọn duy nhất đúng cho mọi tổ chức. Với dự án nhiều nhánh đang phát triển, cần cân nhắc thời điểm format toàn bộ; với dự án nhỏ, commit format riêng có thể đơn giản hơn duy trì quy tắc theo dòng.
+No single option fits every organization. In projects with many active feature branches, time a full-repo reformat carefully; in smaller projects, a dedicated format commit can be simpler than maintaining line-level rules.
 
-### 9.2. Loại trừ mã sinh tự động và mã từ bên thứ ba
+### 9.2. Exclude generated code and third-party code
 
-Một thư mục chứa mã sinh từ OpenAPI, protobuf hoặc công cụ khác thường **không phải nơi nên sửa tay**. Định dạng mã sinh không đúng chính sách có thể khiến lần sinh tiếp theo tạo diff lặp lại.
+A directory holding code generated from OpenAPI, protobuf, or other tools is usually **not meant for manual editing**. Formatting generated code inconsistently can cause the next generation run to produce repeated diffs.
 
-Nên xác định rõ: mã sinh có đi qua formatter ở bước sinh không, có kiểm tra như mã viết tay không, hay có ngoại lệ; phần nào là nguồn chuẩn. Tránh áp đặt quy tắc mới lên thư viện được vendored nếu nhóm không sở hữu và không thể kiểm soát cập nhật của nó.
+Define clearly: does generated code pass through the formatter during generation, is it checked like handwritten code, or is it exempted; which artifact is the source of truth? Avoid imposing new rules on vendored libraries the team does not own and whose updates it cannot control.
 
-## 10. Khi nào nên bỏ qua cảnh báo?
+## 10. When should a warning be suppressed?
 
-Một kiểm tra có thể báo **false positive**, quá nghiêm ngặt cho ngữ cảnh hoặc xung đột với quy tắc nghiệp vụ thực tế. Cơ chế suppression chỉ nên là **ngoại lệ được kiểm soát**, không phải cách mặc định để làm pipeline xanh.
+A check can report a **false positive**, be overly strict for the context, or conflict with real business constraints. Suppression should only be a **controlled exception**, not the default way to turn a pipeline green.
 
-Một suppression hợp lý nên ghi:
+A reasonable suppression should record:
 
-- Rule nào bị bỏ qua và tại vị trí/phạm vi nào.
-- Lý do cụ thể, ví dụ tên API công khai phải giữ để tương thích client.
-- Ai đã review và chấp thuận ngoại lệ.
-- Khi nào nên xem lại, chẳng hạn lúc kết thúc hỗ trợ API cũ.
+- Which rule is suppressed and at what location/scope.
+- Specific reason, e.g., a public API name must stay for client compatibility.
+- Who reviewed and approved the exception.
+- When to revisit, such as upon deprecating a legacy API.
 
-Ví dụ nguyên tắc:
+Example guideline:
 
 ```text
 Rule: MethodName
-Ngoại lệ: API v1 công khai có phương thức tên legacyCall.
-Lý do: client hiện có phụ thuộc tên này.
-Phạm vi: đúng một phương thức.
-Xem lại: khi ngừng hỗ trợ API v1.
+Exception: Public v1 API has a method named legacyCall.
+Reason: Existing clients depend on this name.
+Scope: Exactly one method.
+Review: When v1 API support is retired.
 ```
 
-Đây là **mẫu ghi nhận**, không phải cú pháp suppression cụ thể của Checkstyle. Mỗi công cụ có cách cấu hình ngoại lệ riêng; cần tham chiếu hướng dẫn theo phiên bản đang dùng.
+This is a **documentation template**, not specific Checkstyle suppression syntax. Each tool has its own exception syntax; consult the documentation for the version in use.
 
-**Không nên tắt hẳn một rule trên toàn dự án** chỉ vì một tệp vi phạm có lý do, nếu có thể khoanh ngoại lệ hẹp hơn. Ngược lại, nếu phần lớn cảnh báo của rule không có giá trị, nên thảo luận sửa hoặc bỏ rule thay vì yêu cầu từng lập trình viên thêm hàng trăm suppression.
+**Do not disable a rule project-wide** just because one file has a valid exception, if a narrower exception is possible. Conversely, if most warnings from a rule provide no value, discuss tuning or removing the rule instead of asking developers to add hundreds of suppressions.
 
-## 11. Đánh giá hiệu quả và giới hạn của tự động hóa
+## 11. Evaluating effectiveness and limits of automation
 
-Định dạng và quy ước mang lại kết quả tốt nhất khi được đo bằng **hiệu quả hỗ trợ nhóm**, không phải đơn thuần số cảnh báo càng nhiều càng tốt.
+Formatting and conventions yield the best results when measured by **how effectively they support the team**, not merely by maximizing warning counts.
 
-| Chỉ dấu | Câu hỏi nên hỏi | Giới hạn khi diễn giải |
+| Signal | Question to ask | Interpretation limits |
 | --- | --- | --- |
-| Số vi phạm mới | Quy tắc có được áp dụng ổn định không? | Ít vi phạm không chứng minh ít bug nghiệp vụ |
-| Thời gian CI style check | Gate có quá chậm khiến nhóm tìm cách bỏ qua không? | Nhanh không đồng nghĩa rule hữu ích |
-| Tỷ lệ cảnh báo bị suppression | Có rule nào quá nhiễu không? | Một số ngoại lệ là nhu cầu tương thích thật |
-| Diff chỉ do formatting | Pull request có đang chứa quá nhiều thay đổi cơ học không? | Số dòng đổi không trực tiếp đo chất lượng |
-| Thời gian review, phản hồi onboarding | Nhóm có dễ hiểu và sửa mã hơn không? | Bị ảnh hưởng bởi nhiều yếu tố ngoài formatter |
-| Lỗi hồi quy | Kiểm thử và review có tiếp tục phát hiện hành vi sai không? | Style check không thể thay thế kiểm thử |
+| New violations count | Are rules applied steadily? | Few violations do not prove few business bugs |
+| CI style check duration | Is the gate too slow, tempting workarounds? | Fast does not mean the rules are useful |
+| Suppressed warning rate | Is a rule too noisy? | Some exceptions reflect genuine compatibility needs |
+| Formatting-only diff | Are pull requests carrying too many mechanical edits? | Lines changed do not directly measure quality |
+| Review time, onboarding feedback | Is code easier for the team to understand and edit? | Influenced by many factors beyond the formatter |
+| Regressions | Do tests and reviews still catch wrong behavior? | Style checks cannot replace testing |
 
-Kết quả tốt thường là **ít tranh cãi về cách trình bày**, **ít lỗi tên gọi có thể tránh**, **CI lặp lại được**, và **người review tập trung vào các quyết định quan trọng**. Nếu bộ quy tắc tạo hàng nghìn cảnh báo mà không ai đọc, tính tự động hóa trên danh nghĩa không còn giúp nâng chất lượng thực tế.
+Good outcomes usually mean **fewer style arguments**, **fewer avoidable naming errors**, **repeatable CI**, and **reviewers focusing on important decisions**. If a rule set produces thousands of unread warnings, nominal automation no longer improves real quality.
 
-### 11.1. Chọn mức chặn pipeline theo rủi ro
+### 11.1. Choose pipeline blocking levels by risk
 
-Có thể phân mức:
+Levels can be categorized as:
 
-- **Bắt buộc sửa:** lỗi định dạng theo nguồn chuẩn, rule tên cơ bản đã thống nhất, lỗi rõ ràng ảnh hưởng hợp đồng.
-- **Cảnh báo để review:** rule có khả năng false positive hoặc phụ thuộc ngữ cảnh.
-- **Thống kê, chưa chặn:** vi phạm cũ trong phạm vi đang giảm nợ.
+- **Must fix:** formatting errors against the source of truth, agreed baseline naming rules, clear contract-impacting mistakes.
+- **Warn for review:** rules prone to false positives or dependent on context.
+- **Track, do not block:** legacy violations in scope of ongoing debt reduction.
 
-Quy tắc phân mức phải được ghi rõ để mọi người dự đoán được kết quả. Không nên để một rule chuyển từ “thông tin” sang “chặn merge” mà không thông báo và không có cách xử lý nợ tồn tại.
+Leveling rules must be documented clearly so everyone can predict outcomes. Never flip a rule from "informational" to "merge-blocking" without notice and a path to address existing debt.
 
-## 12. Bài tập vận dụng
+## 12. Practice exercise
 
-Một nhóm phát triển hệ thống đăng ký khóa học có các vấn đề:
+A team building a course registration system faces these issues:
 
-- Mỗi máy phát triển có cấu hình IDE khác nhau, khiến khoảng trắng và xuống dòng liên tục thay đổi.
-- Lớp `studentservice`, phương thức `Register` và hằng số `maxStudents` không thống nhất convention.
-- Một API công khai cũ tên `get_student_list()` vẫn được client bên ngoài sử dụng.
-- Repository có hàng trăm tệp Java viết tay, một thư mục mã sinh OpenAPI và nhiều nhánh đang mở.
-- CI chỉ chạy unit test; không kiểm tra định dạng hay style.
-- Có một lỗi nghiệp vụ: số học viên tối đa là 30, nhưng mã đang kiểm tra `count > 30` thay vì điều kiện phù hợp trước khi thêm học viên mới.
+- Each developer machine has different IDE settings, causing whitespace and line breaks to constantly change.
+- Class `studentservice`, method `Register`, and constant `maxStudents` do not follow a consistent convention.
+- A legacy public API named `get_student_list()` is still used by external clients.
+- The repository has hundreds of handwritten Java files, an OpenAPI-generated code directory, and many open branches.
+- CI only runs unit tests; it checks neither formatting nor style.
+- There is a business bug: maximum capacity is 30 students, yet the code checks `count > 30` instead of the proper condition before adding a new student.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Lập bảng phân loại các vấn đề thành **định dạng**, **quy ước mã**, **tương thích API** và **tính đúng đắn nghiệp vụ**. Giải thích vì sao formatter không thể sửa tất cả.
-2. Đề xuất quy tắc đặt tên Java cho lớp, phương thức, hằng số, enum và package; nêu ngoại lệ có căn cứ cho `get_student_list()`.
-3. Viết cấu hình `.editorconfig` tối thiểu cho Java; mô tả công cụ formatter và style checker cần thống nhất trong build.
-4. Lập kế hoạch đưa kiểm tra vào CI **không tự sửa tệp**, bao gồm thông báo khi phát hiện vi phạm và cách phát hành thay đổi định dạng riêng.
-5. Phân tích ba phương án cho mã cũ: format toàn bộ, chỉ mã thay đổi, hoặc baseline; chọn một phương án có lý do dựa trên số nhánh đang mở.
-6. Thiết kế hai ca kiểm thử biên cho giới hạn 30 học viên và giải thích vì sao một pipeline style xanh vẫn có thể chứa lỗi ở điều kiện thêm học viên thứ 31.
+1. Build a table classifying the issues into **formatting**, **coding conventions**, **API compatibility**, and **business correctness**. Explain why a formatter cannot fix all of them.
+2. Propose Java naming rules for classes, methods, constants, enums, and packages; state a justified exception for `get_student_list()`.
+3. Write a minimal `.editorconfig` configuration for Java; describe the formatter and style checker tools to standardize in the build.
+4. Plan how to add checks into CI **without auto-modifying files**, including violation reporting and how to ship separate formatting changes.
+5. Analyze three options for legacy code: format all, changed files only, or baseline; choose one option with justification based on the number of open branches.
+6. Design two boundary test cases for the 30-student limit and explain why a green style pipeline can still contain a bug when adding the 31st student.
 
-**Hướng tự đối chiếu:** định dạng giải quyết khoảng trắng và bố cục; style checker hỗ trợ kiểm tra quy tắc tên; tên API cũ cần xem xét tương thích trước khi đổi. Với giới hạn 30 học viên, điều kiện nhận thêm phải dựa trên số lượng **trước thao tác** và sức chứa còn lại, đồng thời cần kiểm tra cạnh tranh nếu nhiều người đăng ký cùng lúc. Không thể chứng minh điều đó bằng một quy tắc `MethodName`. Mã sinh cần có chính sách riêng để tránh diff vô ích.
+**Self-check guide:** formatting solves whitespace and layout; a style checker helps verify naming rules; legacy API names require compatibility review before renaming. For the 30-student limit, the admission condition must be based on the count **before the operation** and remaining capacity, alongside concurrency checks if multiple users register simultaneously. That cannot be proven by a `MethodName` rule. Generated code needs a separate policy to prevent useless diffs.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-- **Formatter chuẩn hóa cách trình bày**, giúp diff và review tập trung hơn; nó không quyết định đúng sai nghiệp vụ.
-- **Quy ước mã** bao gồm tên, cấu trúc trình bày và các quy tắc dùng chung; máy kiểm tra được một phần, con người vẫn cần xác nhận ngữ nghĩa.
-- **Cấu hình và phiên bản công cụ phải nhất quán** giữa IDE, local build và CI.
-- **CI nên kiểm tra, không âm thầm sửa nguồn**; việc format và thay đổi mã phải được lưu vào commit có thể review.
-- **Áp dụng dần với dự án cũ**, phân biệt nợ style, mã sinh và API cần tương thích; suppression phải có lý do và phạm vi.
-- **Chất lượng không phải số cảnh báo bằng 0**: cần tiếp tục kiểm thử hành vi, review thiết kế và kiểm chứng hợp đồng.
+- **Formatters standardize presentation**, keeping diffs and reviews focused; they do not decide business correctness.
+- **Coding conventions** cover naming, layout structure, and shared rules; machines check part of them, while humans still verify semantics.
+- **Tool configurations and versions must stay consistent** across IDEs, local builds, and CI.
+- **CI should check, not silently edit source code**; formatting and code changes must go into reviewable commits.
+- **Adopt incrementally in legacy projects**, distinguishing style debt, generated code, and compatibility-bound APIs; suppressions need reasons and scope.
+- **Quality is not zero warnings**: continue behavioral testing, design review, and contract verification.
 
-Tự động hóa định dạng và quy ước hiệu quả nhất khi nó làm những việc lặp lại mà máy kiểm tra được, để người phát triển dành sự chú ý cho **tính đúng đắn, khả năng hiểu và tác động của thay đổi**. Một bộ quy tắc rõ ràng, chạy lặp lại được và có ngoại lệ có kiểm soát sẽ hữu ích hơn một danh sách kiểm tra dài nhưng không ai thực sự sử dụng.
+Automating formatting and conventions works best when it handles repetitive machine-checkable work so developers can focus on **correctness, understandability, and change impact**. A clear, repeatable rule set with controlled exceptions is far more useful than a long checklist nobody actually uses.

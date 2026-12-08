@@ -1,18 +1,18 @@
-# Thiết kế goal Maven có đầu vào, đầu ra và thông báo lỗi rõ ràng
+# Designing a Maven Goal with Clear Inputs, Outputs, and Error Messages
 
-## 1. Mục tiêu học tập và bài toán
+## 1. Learning Objectives and Problem Statement
 
-Một Maven plugin gồm một hoặc nhiều **goal**, mỗi goal được thực thi bởi một **Mojo**. Viết một phương thức `execute()` chạy được chỉ là bước đầu. Một goal có thể trở nên khó dùng nếu người gọi không biết:
+A Maven plugin contains one or more **goals**, each implemented by a **Mojo**. Simply writing an `execute()` method that runs is only the first step. A goal quickly becomes hard to use if callers do not know:
 
-- Goal **nhận dữ liệu gì**, lấy từ POM hay tham số `-D` nào, mặc định ra sao?
-- Nó **tạo dữ liệu gì**, ghi ở đâu, định dạng nào, có ghi đè không?
-- Khi thiếu đầu vào, dữ liệu không hợp lệ hoặc gặp lỗi I/O, goal **báo lỗi thế nào** và người dùng cần sửa gì?
-- Nó có an toàn khi lặp lại, khi chạy nhiều module, khi dùng `mvn -T`, trong CI hay không?
-- Một lần chạy thành công có cách **kiểm chứng được** ngoài một dòng “BUILD SUCCESS” không?
+- What **inputs** the goal takes, which POM or `-D` parameters supply them, and what their defaults are?
+- What **outputs** it creates, where they are written, in what format, and whether they overwrite?
+- When inputs are missing, invalid, or an I/O error occurs, **how does the goal report the error** and what should the user fix?
+- Is it safe when repeated, across multi-module builds, under `mvn -T`, and in CI?
+- Is there a **verifiable** way to confirm a successful run beyond a `"BUILD SUCCESS"` line?
 
-Mục tiêu là xây một hợp đồng rõ ràng cho goal, có ví dụ Java 17 và Maven 3 **đầy đủ, tự tạo được plugin JAR và gọi goal từ một project consumer riêng**. Goal ví dụ tên `summarize`, đọc file văn bản UTF-8, đếm tổng số dòng và số dòng không trống, rồi tạo report deterministic trong thư mục `target`.
+The goal is to build a crisp contract for a goal, with a **complete Java 17 and Maven 3 example that produces a plugin JAR and invokes the goal from a separate consumer project**. The example goal is named `summarize`: it reads a UTF-8 text file, counts total lines and non-blank lines, and writes a deterministic report in the `target` directory.
 
-Đầu vào ví dụ:
+Example input:
 
 ~~~text
 alpha
@@ -20,7 +20,7 @@ alpha
 beta
 ~~~
 
-Đầu ra mong đợi:
+Expected output:
 
 ~~~text
 format=1
@@ -28,55 +28,55 @@ totalLines=3
 nonBlankLines=2
 ~~~
 
-Kết quả được tạo từ ba dòng: `alpha`, một dòng rỗng, `beta`. Dấu xuống dòng cuối file không làm xuất hiện một dòng thứ tư khi đọc bằng `BufferedReader.readLine()`.
+This result comes from three lines: `alpha`, an empty line, and `beta`. A trailing newline at the end of the file does not produce a fourth line when read with `BufferedReader.readLine()`.
 
-**Phiên bản minh họa:** Maven 3.9.x, JDK 17+, Maven Plugin Tools `3.16.0`. Bài dùng những API Maven 3 đã được tài liệu hóa; Maven 4 có API/compatibility khác, không đánh đồng hai thế hệ. Các version plugin trong ví dụ là bản pin để dễ tái tạo, không có lời khẳng định luôn mới nhất về sau.
+**Versions demonstrated:** Maven 3.9.x, JDK 17+, Maven Plugin Tools `3.16.0`. This article uses documented Maven 3 APIs; Maven 4 has different API/compatibility characteristics, so do not conflate the two generations. Plugin versions in the example are pinned for reproducibility, with no claim that they remain the latest indefinitely.
 
-## 2. Goal, plugin, Mojo và lifecycle có quan hệ gì?
+## 2. How Are Goal, Plugin, Mojo, and Lifecycle Related?
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Maven plugin | Artifact Java có `packaging=maven-plugin`, chứa một hoặc nhiều goals. | `org.example.tools:summary-maven-plugin:1.0.0`. |
-| Mojo | Java class hiện thực hợp đồng của một goal, thường kế thừa `AbstractMojo`. | `SummarizeMojo`. |
-| Goal name | Tên do `@Mojo(name="...")` khai báo. | `summarize`. |
-| Parameter | Dữ liệu Maven inject vào field/setter `@Parameter`. | `inputFile`, `outputFile`, `maxLines`, `skip`. |
-| Goal invocation | Chạy trực tiếp một goal từ CLI. | `mvn group:artifact:version:summarize`. |
-| Lifecycle phase | Giai đoạn như `generate-resources`, `compile`, `verify`. | Có thể bind goal trong `<executions>`. |
-| Plugin descriptor | `META-INF/maven/plugin.xml` mô tả goals/parameters cho Maven. | Được Maven Plugin Plugin sinh. |
-| Plugin help | Goal `help` tạo từ `helpmojo` để người dùng xem tham số. | `...:help -Ddetail=true`. |
+| Maven plugin | Java artifact with `packaging=maven-plugin` containing one or more goals. | `org.example.tools:summary-maven-plugin:1.0.0`. |
+| Mojo | Java class implementing a goal's contract, typically extending `AbstractMojo`. | `SummarizeMojo`. |
+| Goal name | Name declared by `@Mojo(name="...")`. | `summarize`. |
+| Parameter | Data injected by Maven into `@Parameter` fields/setters. | `inputFile`, `outputFile`, `maxLines`, `skip`. |
+| Goal invocation | Direct CLI invocation of a goal. | `mvn group:artifact:version:summarize`. |
+| Lifecycle phase | Build stage such as `generate-resources`, `compile`, `verify`. | Goals can be bound inside `<executions>`. |
+| Plugin descriptor | `META-INF/maven/plugin.xml` describing goals/parameters for Maven. | Generated by Maven Plugin Plugin. |
+| Plugin help | `help` goal generated from `helpmojo` for users to inspect parameters. | `...:help -Ddetail=true`. |
 
-Đừng gọi một Java method thường là “Maven goal” chỉ vì tên method là `execute`. Maven cần **plugin descriptor** đóng gói trong plugin artifact để biết class, goal name, parameters và các yêu cầu thực thi.
+Do not call an ordinary Java method a "Maven goal" merely because it is named `execute`. Maven needs the **plugin descriptor** packaged in the plugin artifact to discover the class, goal name, parameters, and execution requirements.
 
-Tên plugin không thuộc Apache Maven nên chọn quy ước `<prefix>-maven-plugin`, ví dụ `summary-maven-plugin`. Quy ước `maven-<name>-plugin` được dành cho plugin chính thức Apache Maven và không nên dùng cho plugin bên thứ ba.
+Non-Apache Maven plugin names should follow the `<prefix>-maven-plugin` convention, e.g., `summary-maven-plugin`. The `maven-<name>-plugin` pattern is reserved for official Apache Maven plugins and should not be used by third-party plugins.
 
-## 3. Hợp đồng đầu vào: cụ thể thay vì “có nhiều tùy chọn”
+## 3. Input Contract: Specific Rather Than "Many Options"
 
-Goal tốt nên công bố tối thiểu: **tên tham số, kiểu dữ liệu, cách cấu hình, mặc định, required hay optional, ràng buộc, quyền tác động**.
+A well-designed goal should document at minimum: **parameter name, data type, how to configure it, default value, required vs. optional, constraints, and side-effect scope**.
 
-Thiết kế của goal `summarize`:
+Design of the `summarize` goal:
 
-| Parameter | Java type | CLI property | Default | Ràng buộc |
+| Parameter | Java Type | CLI Property | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `inputFile` | `java.io.File` | `summary.inputFile` | `data/items.txt` trong basedir project | Phải là file thường, đọc được dưới UTF-8. |
-| `outputFile` | `java.io.File` | `summary.outputFile` | `target/summary/summary.txt` trong project | Không trùng input, không được là thư mục. |
-| `maxLines` | `int` | `summary.maxLines` | `1000` | Ít nhất 1, chặn input quá nhiều dòng. |
-| `skip` | `boolean` | `summary.skip` | `false` | Nếu true, không đọc/ghi đầu vào/đầu ra. |
+| `inputFile` | `java.io.File` | `summary.inputFile` | `data/items.txt` in project basedir | Must be a regular file, readable as UTF-8. |
+| `outputFile` | `java.io.File` | `summary.outputFile` | `target/summary/summary.txt` in project | Must differ from input; must not be a directory. |
+| `maxLines` | `int` | `summary.maxLines` | `1000` | At least 1; caps overly large inputs. |
+| `skip` | `boolean` | `summary.skip` | `false` | If true, neither reads input nor writes output. |
 
-Mặc định về file phải rõ **path tương đối với cái gì**. Trong plugin mẫu, giá trị annotation dùng expressions `${project.basedir}` và `${project.build.directory}`. Vì thế consumer tự chạy với đúng project root/output directory của mình, không phụ thuộc cwd mơ hồ.
+File defaults must clearly specify **what the path is relative to**. In the sample plugin, annotation defaults use `${project.basedir}` and `${project.build.directory}`. As a result, any consumer automatically uses its own project root/output directory instead of an ambiguous working directory.
 
-`required=true` trong `@Parameter` giúp Maven phát hiện cấu hình thiếu ở tầng injection; **không thay validation nghiệp vụ**: file có thể không tồn tại, đường dẫn là thư mục, maxLines không hợp lệ hoặc output trùng input. Những trường hợp này phải được plugin kiểm tra và giải thích.
+`required=true` in `@Parameter` lets Maven catch missing configuration at the injection layer; **it does not replace domain validation**: a file might not exist, a path might be a directory, `maxLines` might be invalid, or output might match input. The plugin must check and explain these cases.
 
-Không nên thêm quá nhiều tham số khi không cần: mỗi option tăng chi phí tài liệu, compatibility và test cases. Bốn tham số này đủ minh họa mục đích.
+Avoid adding unnecessary parameters: every option adds documentation, compatibility, and test-case overhead. These four parameters suffice to illustrate the contract.
 
-## 4. Hợp đồng đầu ra: filename, format và tính lặp lại
+## 4. Output Contract: Filename, Format, and Repeatability
 
-Goal tạo một file text UTF-8:
+The goal produces a UTF-8 text file:
 
 ~~~text
 target/summary/summary.txt
 ~~~
 
-Nội dung có ba dòng dạng `key=value`, thứ tự cố định, dùng ký tự xuống dòng LF:
+Contents have three `key=value` lines in fixed order using LF line endings:
 
 ~~~text
 format=1
@@ -84,27 +84,27 @@ totalLines=3
 nonBlankLines=2
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `format=1`: version nhỏ cho schema report nội bộ ví dụ, giúp consumer nhận biết định dạng.
-- `totalLines`: số lần `BufferedReader.readLine()` trả một dòng, bao gồm dòng trắng.
-- `nonBlankLines`: số dòng mà `String.isBlank()` trả false.
-- Report có newline sau dòng cuối; không có timestamp ngẫu nhiên nên cùng input sẽ có cùng report bytes.
-- Lệnh thành công **ghi đè** report cũ ở đúng output path, bằng cách tạo tệp tạm rồi thay thế đích.
-- Plugin **không tự attach** report thành Maven artifact. Nếu cần publish report classifier, phải có chiến lược attachment riêng, không tự suy từ file tồn tại ở `target`.
+- `format=1`: small schema version for the sample internal report, helping consumers identify the format.
+- `totalLines`: number of lines returned by `BufferedReader.readLine()`, including blank lines.
+- `nonBlankLines`: number of lines for which `String.isBlank()` returns `false`.
+- The report ends with a newline and contains no random timestamps, so identical inputs yield identical report bytes.
+- A successful run **overwrites** any previous report at the output path by writing a temporary file and replacing the target.
+- The plugin **does not automatically attach** the report as a Maven artifact. Publishing a report with a classifier requires an explicit attachment strategy rather than assuming files in `target` are attached.
 
-**Lưu ý quan trọng:** nếu một lần chạy sau bị lỗi hoặc `skip=true`, file output từ **lần chạy trước** vẫn có thể tồn tại. CI không được coi “file tồn tại” là bằng chứng lần chạy gần nhất thành công. Phải dựa Maven exit status, log marker và cơ chế build sạch khi cần.
+**Important note:** if a subsequent run fails or runs with `skip=true`, the output file from a **previous run** may still exist on disk. CI must not treat "file exists" as proof that the latest run succeeded. Rely on the Maven exit status, log markers, and clean builds where needed.
 
-## 5. Hợp đồng lỗi: phân biệt vấn đề dữ liệu với lỗi hệ thống
+## 5. Error Contract: Distinguishing Data Problems from System Failures
 
-Maven 3 dùng hai exception thường gặp cho Mojo:
+Maven 3 uses two standard exceptions for Mojos:
 
-- `MojoFailureException`: dùng khi **người dùng phải sửa input/cấu hình hoặc điều kiện kiểm tra của goal không đạt**. Ví dụ `maxLines=0`, input không tồn tại, input có quá nhiều dòng.
-- `MojoExecutionException`: dùng khi **goal không thể thực hiện vì trục trặc khi thực thi**, ví dụ file I/O, permissions, charset decoding, không tạo được output directory.
+- `MojoFailureException`: used when **the user must fix input/configuration or a goal check fails**. Examples: `maxLines=0`, missing input file, or too many input lines.
+- `MojoExecutionException`: used when **the goal cannot execute due to an operational/system failure**, such as file I/O errors, permissions, charset decoding errors, or failure to create the output directory.
 
-Cả hai đều làm Maven command **thoát không thành công**; sự khác biệt giúp người dùng/CI xác định **cần sửa POM/đầu vào** hay **điều tra môi trường/infrastructure**.
+Both cause the Maven command to **exit unsuccessfully**; the distinction helps users and CI know whether to **fix the POM/input** or **investigate the environment/infrastructure**.
 
-Một lỗi tốt nên có mã nhận diện ổn định và hướng sửa:
+A good error message should include a stable identifier code and remediation guidance:
 
 ~~~text
 SUMMARY_INPUT_NOT_FILE: input is not a regular file: /work/app/data/items.txt; set -Dsummary.inputFile=<path>
@@ -114,13 +114,13 @@ SUMMARY_READ_FAILED: cannot read UTF-8 input /work/app/data/items.txt
 SUMMARY_WRITE_FAILED: cannot write output /work/app/target/summary/summary.txt
 ~~~
 
-Các path trên chỉ **minh họa**; plugin in path thực khi chạy. Đừng bịa các dòng này là nguyên văn Maven log; Maven còn thêm plugin coordinates/stack trace tùy mức log.
+The paths above are **illustrative only**; the plugin prints the actual path at runtime. Do not treat these lines as verbatim Maven logs; Maven adds plugin coordinates and stack traces depending on logging level.
 
-**Không đặt credentials, nội dung file nhạy cảm hay environment secrets vào exception messages.** Nếu path nội bộ cũng nhạy cảm, cần cơ chế log/redaction của tổ chức khi chia sẻ logs.
+**Never include credentials, sensitive file contents, or environment secrets in exception messages.** If internal paths themselves are sensitive, apply your organization's log redaction policy before sharing logs.
 
-## 6. Hai project riêng: plugin producer và project consumer
+## 6. Two Separate Projects: Plugin Producer and Consumer Project
 
-Một cấu trúc demo rõ trách nhiệm:
+A demo layout with clear separation of responsibilities:
 
 ~~~text
 maven-goal-workshop/
@@ -132,19 +132,19 @@ maven-goal-workshop/
     └── data/items.txt
 ~~~
 
-Đây là **hai project Maven độc lập**, không cần parent reactor cho bài học. Thứ tự thao tác:
+These are **two independent Maven projects**, needing no parent reactor for the lesson. Order of operations:
 
-1. Build/install plugin producer vào Maven local repository.
-2. Chạy consumer với plugin GAV đã install.
-3. Đọc file output và kiểm đúng nội dung.
-4. Dùng parameter override để kiểm các ca lỗi.
-5. Tùy chọn bind goal vào một lifecycle phase ở consumer.
+1. Build and install the plugin producer into the local Maven repository.
+2. Run the consumer against the installed plugin GAV.
+3. Read the output file and verify its exact contents.
+4. Use parameter overrides to test error cases.
+5. Optionally bind the goal to a lifecycle phase in the consumer.
 
-Không gọi goal của plugin trong source project trước khi `plugin.xml`/plugin JAR được sinh và install. Không giả định plugin có sẵn trên Maven Central: `org.example.tools` và tên plugin là tọa độ demo.
+Do not invoke the plugin's goal inside its own source project before `plugin.xml`/plugin JAR have been built and installed. Do not assume the plugin exists on Maven Central: `org.example.tools` and the plugin name are demo coordinates.
 
-## 7. Plugin producer pom.xml đầy đủ
+## 7. Complete Plugin Producer `pom.xml`
 
-Tạo `summary-maven-plugin/pom.xml`:
+Create `summary-maven-plugin/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -207,21 +207,21 @@ Tạo `summary-maven-plugin/pom.xml`:
 </project>
 ~~~
 
-Các điểm chính:
+Key points:
 
-- `packaging=maven-plugin` kích hoạt lifecycle/descriptor handling dành cho Maven plugin, không phải một JAR ứng dụng thông thường.
-- `maven-plugin-api` cung cấp `AbstractMojo`, `MojoExecutionException` và `MojoFailureException`. Scope `provided` nghĩa là Maven runtime cung cấp API; không đóng kèm bản thứ hai vào plugin JAR.
-- `maven-plugin-annotations` cung cấp `@Mojo` và `@Parameter` để Plugin Tools tạo descriptor. Scope `provided` là thích hợp cho annotations.
-- `maven-plugin-plugin` `3.16.0` sinh `META-INF/maven/plugin.xml`; `helpmojo` tạo goal help để liệt kê parameters.
-- Maven Compiler Plugin biên dịch source với `release=17`.
-- `maven-api.version=3.9.16` là mốc API Maven 3 đang dùng trong demo; khi phân phối thật, xác định rõ **minimum Maven version** qua compatibility tests/metadata, không tự cam kết chạy được với mọi Maven 3 cũ.
-- Version `1.0.0` là bản cài local phục vụ học; không public namespace `org.example.tools` thật khi chưa có quyền sử dụng.
+- `packaging=maven-plugin` enables lifecycle/descriptor handling for a Maven plugin rather than a standard application JAR.
+- `maven-plugin-api` provides `AbstractMojo`, `MojoExecutionException`, and `MojoFailureException`. `provided` scope means the Maven runtime supplies the API; do not bundle a second copy inside the plugin JAR.
+- `maven-plugin-annotations` provides `@Mojo` and `@Parameter` so Plugin Tools can generate the descriptor. `provided` scope is appropriate for annotations.
+- `maven-plugin-plugin` `3.16.0` generates `META-INF/maven/plugin.xml`; `helpmojo` generates a help goal listing parameters.
+- Maven Compiler Plugin compiles source with `release=17`.
+- `maven-api.version=3.9.16` is the Maven 3 API baseline used in this demo; for real distribution, explicitly determine the **minimum Maven version** via compatibility tests/metadata rather than assuming it works with every older Maven 3 release.
+- Version `1.0.0` is a local install for learning; do not publish under `org.example.tools` without owning the namespace.
 
-Không chép pattern `maven-summary-plugin` vì cú pháp tên `maven-<name>-plugin` dành cho plugin do dự án Apache Maven duy trì.
+Do not copy a `maven-summary-plugin` naming pattern because `maven-<name>-plugin` is reserved for plugins maintained by the Apache Maven project.
 
-## 8. @Mojo định nghĩa goal, không chỉ là tên class
+## 8. `@Mojo` Defines the Goal, Not Just the Class Name
 
-Plugin sẽ có class:
+The plugin has the class:
 
 ~~~java
 @Mojo(name = "summarize", requiresProject = true, threadSafe = false)
@@ -230,19 +230,19 @@ public final class SummarizeMojo extends AbstractMojo {
 }
 ~~~
 
-Đây là **mảnh để giải thích annotations**, code đầy đủ ở mục sau.
+This is an **explanatory annotation fragment**; the full code follows in the next section.
 
-- `name="summarize"` tạo goal `summarize` trong descriptor.
-- `requiresProject=true` yêu cầu Maven project context vì defaults phụ thuộc `project.basedir` và `project.build.directory`.
-- `threadSafe=false` là lựa chọn trung thực trong bản demo: nếu consumer override nhiều modules cùng ghi một output path, có thể race/overwrite. Chỉ đổi sang true sau khi bảo đảm output isolation, shared state và concurrency tests.
-- Không khai `defaultPhase` trong demo để goal **chỉ chạy khi gọi trực tiếp hoặc được consumer bind**. Một `defaultPhase` trong descriptor **không tự làm goal chạy ở mọi project**; consumer vẫn cần lifecycle binding hay cơ chế build tương ứng.
-- Không yêu cầu dependency resolution vì goal chỉ đọc một file text và không cần app classpath.
+- `name="summarize"` registers the `summarize` goal in the descriptor.
+- `requiresProject=true` requires Maven project context because defaults depend on `project.basedir` and `project.build.directory`.
+- `threadSafe=false` is an honest choice in this demo: if a consumer overrides multiple modules to write to a single shared output path, races/overwrites can happen. Switch to `true` only after ensuring output isolation, safe shared state, and concurrency tests.
+- `defaultPhase` is omitted in the demo so the goal **only runs when invoked directly or explicitly bound by the consumer**. A `defaultPhase` in the descriptor **does not automatically run the goal across all projects**; consumers still need a lifecycle binding or build mechanism.
+- Dependency resolution is not requested because the goal only reads a text file and needs no app classpath.
 
-Maven Plugin Tools annotations được xử lý khi build plugin, không phải Java reflection trực tiếp tự tìm class mỗi lần người dùng chạy `mvn`.
+Maven Plugin Tools annotations are processed when building the plugin, not discovered via ad-hoc Java reflection every time a user runs `mvn`.
 
-## 9. SummarizeMojo.java — source Java 17 hoàn chỉnh
+## 9. `SummarizeMojo.java` — Complete Java 17 Source
 
-Tạo `summary-maven-plugin/src/main/java/org/example/tools/SummarizeMojo.java`:
+Create `summary-maven-plugin/src/main/java/org/example/tools/SummarizeMojo.java`:
 
 ~~~java
 package org.example.tools;
@@ -406,24 +406,24 @@ public final class SummarizeMojo extends AbstractMojo {
 }
 ~~~
 
-**Source đầy đủ** dùng đúng `package org.example.tools` và path Java file tương ứng. Không cần thư viện ngoài JDK 17 và Maven Plugin API. Không copy một snippet đóng vai giả lập `execute()` mà thiếu imports/class/POM.
+This is the **complete source** matching `package org.example.tools` and the corresponding Java file path. It requires no libraries outside JDK 17 and the Maven Plugin API. Do not copy a partial snippet pretending to mock `execute()` while omitting imports/class/POM.
 
-### Vì sao Java code được tổ chức như vậy?
+### Why Is the Java Code Structured This Way?
 
-1. **Không ghi output trước khi validate:** thiếu input, limit sai, cùng path, output là directory đều fail trước write.
-2. **UTF-8 rõ ràng:** `Files.newBufferedReader(..., UTF_8)` không phụ thuộc default charset của runner.
-3. **Bounded by line count:** quá `maxLines` ném `MojoFailureException` và không ghi report mới; phù hợp demo nhưng chưa giới hạn byte size hoặc độ dài mỗi dòng trong các file độc hại.
-4. **I/O exception có cause:** `new MojoExecutionException(message, e)` giữ stack trace nguyên nhân cho debug khi cần.
-5. **Atomic write khi filesystem hỗ trợ:** file tạm cùng output directory, sau đó move sang đích; nếu filesystem không hỗ trợ `ATOMIC_MOVE`, fallback sang `REPLACE_EXISTING`. Fallback **không còn bảo đảm atomic**, phải ghi rõ.
-6. **Cleanup:** thử dọn temp khi I/O có lỗi; nếu cleanup fail sẽ có warning riêng.
-7. **Idempotent theo input:** cùng input + maxLines + plugin version dẫn tới cùng report bytes. Goal không ghi timestamp ngẫu nhiên.
-8. **Không log nội dung file hoặc credentials**, chỉ tổng số dòng và đường dẫn output. Đường dẫn vẫn có thể là metadata nội bộ; redact khi chia sẻ log ra ngoài.
+1. **No output written before validation:** missing input, bad limit, identical paths, or directory output all fail before writing.
+2. **Explicit UTF-8:** `Files.newBufferedReader(..., UTF_8)` does not depend on the runner's default charset.
+3. **Bounded by line count:** exceeding `maxLines` throws `MojoFailureException` without writing a new report; suitable for a demo, though it does not yet cap byte size or single-line length on malicious inputs.
+4. **I/O exceptions preserve cause:** `new MojoExecutionException(message, e)` retains the root stack trace for debugging when needed.
+5. **Atomic write when supported by the filesystem:** temporary file in the same output directory, then moved to destination; if the filesystem does not support `ATOMIC_MOVE`, falls back to `REPLACE_EXISTING`. That fallback **no longer guarantees atomicity**, which must be documented.
+6. **Cleanup:** attempts to clean up temp files on I/O errors; if cleanup fails, logs a dedicated warning.
+7. **Idempotent for identical inputs:** same input + `maxLines` + plugin version yields identical report bytes. The goal writes no random timestamps.
+8. **Does not log file contents or credentials**, only line counts and the output path. Paths can still be internal metadata; redact when sharing logs externally.
 
-**Giới hạn của ví dụ:** `Files.isRegularFile` theo symlinks và kiểm đường dẫn không đồng nghĩa sandbox filesystem; input có một dòng rất lớn vẫn có thể tiêu tốn bộ nhớ trong `readLine()`. Với dữ liệu không tin cậy, cần thêm maximum byte size, độ dài dòng, path allowlist và I/O security policy.
+**Limitation of the example:** `Files.isRegularFile` follows symlinks and path normalization is not a filesystem sandbox; an input containing a single huge line can still consume memory in `readLine()`. For untrusted inputs, add maximum byte size, line-length caps, path allowlists, and I/O security policies.
 
-## 10. Tạo file dữ liệu của consumer
+## 10. Creating the Consumer Data File
 
-Tạo file `summary-consumer/data/items.txt` bằng UTF-8 với **đúng ba dòng** (line 1 `alpha`, line 2 rỗng, line 3 `beta`):
+Create `summary-consumer/data/items.txt` in UTF-8 with **exactly three lines** (line 1 `alpha`, line 2 blank, line 3 `beta`):
 
 ~~~text
 alpha
@@ -431,13 +431,13 @@ alpha
 beta
 ~~~
 
-Khi dùng Windows Editor, lưu UTF-8 không có ký tự BOM nếu muốn giữ nội dung tối giản. Cả CRLF và LF đều được `BufferedReader.readLine()` nhận thành ba dòng theo ví dụ; kết quả output dùng LF cố định do Java code tạo.
+On Windows editors, save as UTF-8 without a BOM to keep the content minimal. Both CRLF and LF are parsed as three lines by `BufferedReader.readLine()` in the example; the generated output always uses LF as coded in Java.
 
-Nếu bạn copy markdown fence vào file, **không** chép dấu `~~~text`/`~~~`; chỉ chép nội dung bên trong.
+When copying from a Markdown fence into the file, **do not** copy the `~~~text`/`~~~` markers; copy only the content inside.
 
-## 11. consumer pom.xml đầy đủ
+## 11. Complete Consumer `pom.xml`
 
-Tạo `summary-consumer/pom.xml`:
+Create `summary-consumer/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -470,60 +470,60 @@ Tạo `summary-consumer/pom.xml`:
 </project>
 ~~~
 
-**Tại sao consumer `packaging=pom`?** Goal chỉ đọc/ghi file, không cần biên dịch một app. Dùng POM project giúp có `project.basedir` và `project.build.directory` mà không bắt consumer tạo Java code. Đặt plugin trong `<build><plugins>` giúp pin version và khai báo parameters. `<pluginManagement>` riêng **không làm plugin tự chạy**; với cấu hình này, goal chạy khi được gọi trực tiếp, hoặc nếu sau đó được bind vào phase.
+**Why does the consumer use `packaging=pom`?** The goal only reads/writes files and does not need to compile an application. Using a POM project provides `project.basedir` and `project.build.directory` without forcing the consumer to have Java code. Placing the plugin in `<build><plugins>` pins its version and declares parameters. `<pluginManagement>` alone **does not run the plugin automatically**; with this configuration, the goal runs when invoked directly or if later bound to a phase.
 
-Nếu consumer là JAR project thật, cùng plugin cấu hình vẫn dùng được; report không trở thành dependency runtime.
+If the consumer is a real JAR project, the same plugin configuration works as well; the report does not become a runtime dependency.
 
-## 12. Build, install plugin trước; gọi goal từ consumer sau
+## 12. Build and Install the Plugin First; Invoke the Goal from the Consumer Afterward
 
-Từ thư mục `maven-goal-workshop`:
+From `maven-goal-workshop`:
 
 ~~~bash
 mvn -B -ntp -f summary-maven-plugin/pom.xml clean install
 ~~~
 
-Với project `packaging=maven-plugin`, Maven Plugin Plugin tạo descriptor và plugin JAR, sau đó install GAV vào local repository. Kiểm file trong producer:
+For a `packaging=maven-plugin` project, Maven Plugin Plugin generates the descriptor and plugin JAR, then installs the GAV into the local repository. Check the file in the producer:
 
 ~~~text
 summary-maven-plugin/target/summary-maven-plugin-1.0.0.jar
 ~~~
 
-Descriptor bên trong JAR phải có entry:
+The descriptor inside the JAR must contain:
 
 ~~~text
 META-INF/maven/plugin.xml
 ~~~
 
-Có thể kiểm bằng JDK tool:
+Check with the JDK tool:
 
 ~~~bash
 jar tf summary-maven-plugin/target/summary-maven-plugin-1.0.0.jar
 ~~~
 
-Từ cùng thư mục root, gọi goal bằng tọa độ đầy đủ trên consumer:
+From the same root directory, invoke the goal with full coordinates on the consumer:
 
 ~~~bash
 mvn -B -ntp -f summary-consumer/pom.xml \
   org.example.tools:summary-maven-plugin:1.0.0:summarize
 ~~~
 
-Lệnh trên dùng cách nối dòng của Bash/Linux/macOS. Trên Windows PowerShell có thể gõ một dòng:
+The command above uses Bash/Linux/macOS line continuation. In Windows PowerShell, write it on one line:
 
 ~~~powershell
 mvn -B -ntp -f summary-consumer/pom.xml org.example.tools:summary-maven-plugin:1.0.0:summarize
 ~~~
 
-**Không cần cấu hình `settings.xml/pluginGroups` khi dùng full GAV**, và cũng không cần upload plugin lên remote. Local install đủ cho demo trên cùng máy. Nếu consumer chạy trên runner CI khác, plugin phải được publish tới repository mà runner đó có quyền đọc hoặc được build trong cùng reactor theo đúng quy trình.
+**No `settings.xml`/`pluginGroups` configuration is needed when using full GAV**, and no remote upload is required. A local install suffices for a demo on the same machine. If the consumer runs on a separate CI runner, the plugin must be published to a repository that runner can read or built in the same reactor per standard workflow.
 
-### Output chính xác
+### Exact Output
 
-Sau khi goal success, file:
+Once the goal succeeds, the file:
 
 ~~~text
 summary-consumer/target/summary/summary.txt
 ~~~
 
-phải có nội dung:
+must contain:
 
 ~~~text
 format=1
@@ -531,17 +531,17 @@ totalLines=3
 nonBlankLines=2
 ~~~
 
-Plugin viết thêm **một dòng log của chính nó**, dạng:
+The plugin writes **one log line of its own** of the form:
 
 ~~~text
 SUMMARY_WRITTEN: totalLines=3, nonBlankLines=2, output=<absolute-path>
 ~~~
 
-`<absolute-path>` đại diện cho đường dẫn thật theo máy, **không phải stdout cố định**. Không mô tả toàn bộ Maven console log là chính xác như trên: Maven thêm log prefix/plugin execution, timestamps và các dòng khác tùy môi trường.
+`<absolute-path>` stands for the real machine-specific path, **not a fixed stdout string**. Do not describe the entire Maven console output as identical to this line: Maven adds log prefixes, plugin execution headers, timestamps, and other lines depending on the environment.
 
-## 13. Cách người dùng truyền tham số qua -D
+## 13. How Users Pass Parameters via `-D`
 
-Trong `@Parameter(property = "summary.maxLines")`, `property` cho phép CLI truyền:
+In `@Parameter(property = "summary.maxLines")`, `property` allows the CLI to pass:
 
 ~~~bash
 mvn -B -ntp -f summary-consumer/pom.xml \
@@ -549,7 +549,7 @@ mvn -B -ntp -f summary-consumer/pom.xml \
   -Dsummary.maxLines=20
 ~~~
 
-Với file ba dòng, report vẫn là:
+With the three-line file, the report remains:
 
 ~~~text
 format=1
@@ -557,21 +557,21 @@ totalLines=3
 nonBlankLines=2
 ~~~
 
-Khi cấu hình plugin có `<maxLines>1000</maxLines>` và CLI có `-Dsummary.maxLines=20`, việc dùng property override tùy cơ chế parameter expression/configuration injection. **Để phép thử CLI override rõ ràng**, trong POM consumer nên **không hard-code cùng parameter ở `<configuration>`** khi muốn điều khiển bằng `-D`, hoặc đặt expression:
+When the plugin configuration specifies `<maxLines>1000</maxLines>` and the CLI passes `-Dsummary.maxLines=20`, whether the property overrides depends on parameter expression/configuration injection mechanics. **To make CLI override tests unambiguous**, the consumer POM should **avoid hardcoding the same parameter inside `<configuration>`** when CLI `-D` control is desired, or use an expression:
 
 ~~~xml
 <maxLines>${summary.maxLines}</maxLines>
 ~~~
 
-và định nghĩa property mặc định tương ứng trong project POM. Một cách khác là bỏ `<maxLines>` khỏi consumer POM để annotation `defaultValue`/`property` điều khiển giá trị. Ví dụ mục 11 tập trung minh họa POM explicit; trong thực tế hãy chọn **một nguồn cấu hình chủ đạo**, đừng tạo tranh chấp giữa literal configuration và CLI property.
+and define the corresponding default property in the project POM. Another option is to omit `<maxLines>` from the consumer POM so the annotation's `defaultValue`/`property` controls the value. Section 11 focuses on illustrating explicit POM configuration; in practice pick **one primary configuration source** rather than creating conflicts between literal configuration and CLI properties.
 
-**Quan trọng:** giá trị `maxLines` của ví dụ consumer POM đang cố định là 1000. Để thử trường hợp lỗi và các overrides đáng tin cậy mà không dựa vào thứ tự ưu tiên, hãy **xóa duy nhất thẻ `<maxLines>1000</maxLines>` trong consumer POM** rồi chạy các lệnh `-Dsummary.maxLines=...`. Tham số vẫn có default 1000 từ annotation.
+**Important:** the example consumer POM fixes `maxLines` at 1000. To test error cases and reliable overrides without depending on precedence rules, **delete only `<maxLines>1000</maxLines>` from the consumer POM** and run the `-Dsummary.maxLines=...` commands. The parameter still defaults to 1000 from the annotation.
 
-Tương tự, các tham số `inputFile`/`outputFile` trong POM đang được set bằng expressions. Nếu cần override từ CLI một cách minh bạch, có thể bỏ cấu hình tương ứng trong POM và dùng `-Dsummary.inputFile=...`, `-Dsummary.outputFile=...`. Không kết luận Maven sẽ tự ưu tiên CLI hơn literal plugin configuration trong mọi tình huống.
+Likewise, `inputFile` and `outputFile` in the POM are set via expressions. If clean CLI overrides are needed, omit the corresponding elements in the POM and pass `-Dsummary.inputFile=...` and `-Dsummary.outputFile=...`. Never assume Maven always prefers CLI over literal plugin XML configuration in every situation.
 
-## 14. Cấu hình gọn nhất cho CLI property overrides
+## 14. Minimal Configuration for CLI Property Overrides
 
-Nếu không cần hard-code path/limit vào consumer POM, plugin declaration có thể chỉ giữ GAV:
+If you do not need to hardcode paths/limits in the consumer POM, the plugin declaration can keep only the GAV:
 
 ~~~xml
 <plugin>
@@ -581,19 +581,19 @@ Nếu không cần hard-code path/limit vào consumer POM, plugin declaration c�
 </plugin>
 ~~~
 
-Đây là **mảnh thay thế** cho `<plugin>` ở mục 11, không phải một POM độc lập. Khi ấy:
+This is a **replacement fragment** for `<plugin>` in section 11, not a standalone POM. Then:
 
-- `inputFile` dùng annotation default `${project.basedir}/data/items.txt`, nếu không có `summary.inputFile`.
-- `outputFile` dùng default `${project.build.directory}/summary/summary.txt`.
-- `maxLines` dùng default `1000`.
-- `skip` dùng default `false`.
-- CLI `-Dsummary.maxLines=2` hoặc `-Dsummary.skip=true` có cơ hội áp dụng trực tiếp qua mapping property đúng thiết kế.
+- `inputFile` uses the annotation default `${project.basedir}/data/items.txt` unless `summary.inputFile` is set.
+- `outputFile` uses the default `${project.build.directory}/summary/summary.txt`.
+- `maxLines` uses the default `1000`.
+- `skip` uses the default `false`.
+- CLI `-Dsummary.maxLines=2` or `-Dsummary.skip=true` applies cleanly via the designed property mapping.
 
-Trong bài thực hành, có thể dùng mục 11 để kiểm output bình thường, sau đó dùng cấu hình tối giản ở mục 14 để thử override/failure. Giữ hai trường hợp tách biệt nhằm tránh diễn giải sai độ ưu tiên parameter binding.
+In the lab, you can use section 11 to test normal output, then switch to the minimal config in section 14 to test overrides and failure modes. Keeping the two cases separate prevents misinterpreting parameter binding precedence.
 
-## 15. Kiểm case lỗi: maxLines không hợp lệ
+## 15. Testing Error Case: Invalid `maxLines`
 
-Với consumer POM đã dùng plugin configuration tối giản của mục 14:
+With the consumer POM using the minimal plugin configuration from section 14:
 
 ~~~bash
 mvn -B -ntp -f summary-consumer/pom.xml \
@@ -601,17 +601,17 @@ mvn -B -ntp -f summary-consumer/pom.xml \
   -Dsummary.maxLines=0
 ~~~
 
-**Dự kiến:** Maven exit code khác 0, goal báo:
+**Expected:** non-zero Maven exit code, goal reports:
 
 ~~~text
 SUMMARY_BAD_LIMIT: maxLines must be >= 1; received 0
 ~~~
 
-Đây là lỗi **MojoFailureException**, không phải lỗi tải plugin hay lỗi charset. Nó cho biết người gọi cần đặt một số nguyên dương. Nếu truyền một chuỗi không thể chuyển thành `int`, Maven parameter conversion có thể fail **trước execute()** và thông báo thuộc tầng Maven configuration, không bắt buộc chứa mã `SUMMARY_BAD_LIMIT` của code.
+This is a **`MojoFailureException`**, not a plugin resolution error or charset error. It tells the caller to provide a positive integer. Passing a non-integer string causes Maven parameter conversion to fail **before `execute()`**, and the message comes from Maven's configuration layer rather than necessarily containing the code `SUMMARY_BAD_LIMIT`.
 
-## 16. Kiểm case lỗi: quá giới hạn dòng
+## 16. Testing Error Case: Line Limit Exceeded
 
-Với file ba dòng và POM consumer plugin tối giản:
+With the three-line file and minimal consumer plugin configuration:
 
 ~~~bash
 mvn -B -ntp -f summary-consumer/pom.xml \
@@ -619,59 +619,59 @@ mvn -B -ntp -f summary-consumer/pom.xml \
   -Dsummary.maxLines=2
 ~~~
 
-**Dự kiến:** Maven exit code khác 0, thông báo từ goal:
+**Expected:** non-zero Maven exit code, message from the goal:
 
 ~~~text
 SUMMARY_LIMIT_EXCEEDED: input has more than 2 lines; increase -Dsummary.maxLines or reduce input
 ~~~
 
-File input không bị sửa; plugin dừng **trước khi ghi report mới**. Nếu lần trước đã tạo `target/summary/summary.txt`, file đó có thể còn tồn tại và mang dữ liệu cũ. CI phải kiểm Maven exit code; không được đánh đồng “output file hiện diện” với lần chạy thành công.
+The input file is unmodified; the plugin stops **before writing a new report**. If an earlier run already produced `target/summary/summary.txt`, that stale file may still remain on disk with old data. CI must inspect the Maven exit code and never equate "output file present" with a successful run.
 
-Nếu muốn thử clean case, xóa `target` theo lifecycle `mvn clean` **trên chính consumer project** hoặc dùng một output path thử nghiệm riêng, không chạy lệnh xóa toàn bộ workspace.
+To test a clean state, wipe `target` via `mvn clean` **on the consumer project itself** or use a separate test output path rather than running commands that delete the whole workspace.
 
-## 17. Kiểm case lỗi: input không tồn tại hoặc là directory
+## 17. Testing Error Case: Input Missing or Is a Directory
 
-Nếu input path được cấu hình đến file không tồn tại, goal ném:
+If `inputFile` points to a non-existent file, the goal throws:
 
 ~~~text
 SUMMARY_INPUT_NOT_FILE: input is not a regular file: <absolute-path>; set -Dsummary.inputFile=<path>
 ~~~
 
-Một file path có tên đúng nhưng là **thư mục** cũng bị từ chối vì `Files.isRegularFile(input)` false. Lỗi này khác `SUMMARY_READ_FAILED`: file tồn tại/được nhìn thấy là regular nhưng I/O/permission/encoding vẫn có thể thất bại lúc đọc.
+A path that exists with the right name yet is a **directory** is also rejected because `Files.isRegularFile(input)` is false. This differs from `SUMMARY_READ_FAILED`: there, the file exists as a regular file, yet I/O/permissions/encoding fail while reading.
 
-Mục đích của thông báo là cho người dùng biết **đường dẫn nào phải sửa**. Không dùng chung thông báo mơ hồ như `Something went wrong` mà không có identifier/path/action.
+The error message tells the user **which path to fix**. Avoid vague messages like `Something went wrong` with no error code, path, or remediation action.
 
-Trong hệ thống đa tenant, tuyệt đối hóa path trong lỗi có thể lộ cấu trúc filesystem; tùy security policy, report ra public logs cần ẩn một phần path hoặc dùng relative path phù hợp.
+In multi-tenant systems, printing absolute paths in errors can expose filesystem structure; depending on security policy, logs shared externally may need partial path masking or relative paths.
 
-## 18. Kiểm case lỗi: cùng input và output
+## 18. Testing Error Case: Same Input and Output
 
-Goal đối chiếu hai `Path.toAbsolutePath().normalize()`, nếu bằng nhau thì fail:
+The goal compares both normalized absolute `Path`s and fails if equal:
 
 ~~~text
 SUMMARY_SAME_PATH: input and output must differ: <absolute-path>
 ~~~
 
-Lý do: ghi report đè file input sẽ phá dữ liệu gốc. **Giới hạn:** normalize đường dẫn không chứng minh hai paths trỏ cùng file qua symlinks/hard links; muốn bảo vệ mạnh hơn, bổ sung `Files.isSameFile(...)` khi cả hai tồn tại và policy về symlink/output sandbox.
+Reason: overwriting the input file with the report would destroy the original data. **Limitation:** path normalization alone does not detect two distinct path strings pointing to the same file via symlinks/hard links; for stronger protection, add `Files.isSameFile(...)` when both exist and enforce symlink/output-sandbox policies.
 
-Plugin demo tránh case đơn giản, **không tự nhận** đã xử lý mọi race/symlink attack trong filesystem không đáng tin. Các plugin thao tác artifacts trong CI cần threat model phù hợp.
+The demo plugin guards the simple case and **does not claim** to handle all race or symlink attacks on untrusted filesystems. Plugins operating on CI artifacts require an explicit threat model.
 
-## 19. Kiểm case lỗi: ghi file thất bại
+## 19. Testing Error Case: File Write Failure
 
-Nếu target directory không có quyền ghi, đĩa đầy, volume lỗi hoặc thư mục output bị khóa, các operations tạo directory/temp/write/move có thể ném `IOException`. Goal bọc bằng:
+If the target directory lacks write permission, disk is full, volume fails, or the output directory is locked, creating directories, temp files, writing, or moving can throw `IOException`. The goal wraps it with:
 
 ~~~text
 SUMMARY_WRITE_FAILED: cannot write output <absolute-path>; check directory permissions and free space
 ~~~
 
-và giữ exception gốc để Maven debug khi cần.
+and preserves the original exception as cause for Maven debugging.
 
-Nếu output path đã là **thư mục**, goal ném `SUMMARY_OUTPUT_IS_DIRECTORY` trước I/O. Nếu input UTF-8 chứa byte sequences không hợp lệ, `Files.newBufferedReader` có thể ném lỗi decoding, được bọc thành `SUMMARY_READ_FAILED`.
+If the output path is already a **directory**, the goal throws `SUMMARY_OUTPUT_IS_DIRECTORY` before any I/O. If UTF-8 input contains invalid byte sequences, `Files.newBufferedReader` throws a decoding error wrapped as `SUMMARY_READ_FAILED`.
 
-**Không nuốt exception** rồi chỉ `getLog().error(...)` và return bình thường; Maven có thể báo BUILD SUCCESS sai dù output không được tạo. Nếu goal chịu trách nhiệm sinh report, missing report phải làm invocation fail theo hợp đồng.
+**Never swallow the exception**, call `getLog().error(...)`, and return normally; Maven would falsely report `BUILD SUCCESS` even though no output was written. If the goal's contract is to produce a report, a missing report must fail the invocation.
 
-## 20. Case skip: thành công nhưng không ghi output mới
+## 20. Skip Case: Succeeds Without Writing New Output
 
-Với cấu hình tối giản:
+With the minimal configuration:
 
 ~~~bash
 mvn -B -ntp -f summary-consumer/pom.xml \
@@ -679,50 +679,50 @@ mvn -B -ntp -f summary-consumer/pom.xml \
   -Dsummary.skip=true
 ~~~
 
-Goal log:
+The goal logs:
 
 ~~~text
 SUMMARY_SKIPPED: summary.skip=true; no report written
 ~~~
 
-Sau đó return bình thường; Maven goal có thể success dù **không tạo file**. Đây là semantics skip có chủ đích, cần được document và kiểm CI.
+and returns normally; the Maven goal succeeds even though **no file is created**. This is intentional skip semantics that must be documented and accounted for in CI.
 
-Nếu mục tiêu pipeline là **bắt buộc phải có report mới**, không bật skip ở release profile. Đặc biệt, output cũ có thể vẫn còn. Có thể thêm manifest/build marker hoặc clean job trước khi chạy nếu hệ thống cần xác nhận freshness.
+If a pipeline **strictly requires a fresh report**, do not enable `skip` in release profiles. In particular, stale output from a prior run might remain. Add a manifest/build marker or clean job before running when freshness must be guaranteed.
 
-Không lạm dụng `skip` để che lỗi `maxLines` hoặc không có input trên release bắt buộc report.
+Do not abuse `skip` to hide `maxLines` errors or missing inputs on releases where a report is mandatory.
 
-## 21. Error code nên nhất quán và có hành động rõ
+## 21. Error Codes Should Be Consistent and Actionable
 
-| Mã | Phân loại | Phản ứng của người dùng |
+| Code | Category | User Action |
 | --- | --- | --- |
-| `SUMMARY_INPUT_REQUIRED` | Config/input | Thêm `<inputFile>` hoặc `-Dsummary.inputFile`. |
-| `SUMMARY_OUTPUT_REQUIRED` | Config/output | Thêm output path. |
-| `SUMMARY_BAD_LIMIT` | Config | Đặt `maxLines >= 1`. |
-| `SUMMARY_INPUT_NOT_FILE` | Input | Kiểm path và file thường tồn tại. |
-| `SUMMARY_OUTPUT_IS_DIRECTORY` | Input/config | Chọn đường dẫn file, không phải directory. |
-| `SUMMARY_SAME_PATH` | Input/config | Tách input và output. |
-| `SUMMARY_LIMIT_EXCEEDED` | Input/policy | Giảm số dòng hoặc tăng limit có review. |
-| `SUMMARY_READ_FAILED` | Execution | Kiểm permissions, UTF-8, filesystem. |
-| `SUMMARY_WRITE_FAILED` | Execution | Kiểm output directory, disk, ACL. |
-| `SUMMARY_TEMP_CLEANUP_FAILED` | Warning | Kiểm stale temp files và quyền cleanup. |
-| `SUMMARY_SKIPPED` | Info | Không sinh report mới. |
-| `SUMMARY_WRITTEN` | Info | Kiểm output file/path, đếm dòng. |
+| `SUMMARY_INPUT_REQUIRED` | Config/input | Supply `<inputFile>` or `-Dsummary.inputFile`. |
+| `SUMMARY_OUTPUT_REQUIRED` | Config/output | Supply output path. |
+| `SUMMARY_BAD_LIMIT` | Config | Set `maxLines >= 1`. |
+| `SUMMARY_INPUT_NOT_FILE` | Input | Check path and ensure a regular file exists. |
+| `SUMMARY_OUTPUT_IS_DIRECTORY` | Input/config | Choose a file path, not a directory. |
+| `SUMMARY_SAME_PATH` | Input/config | Separate input and output paths. |
+| `SUMMARY_LIMIT_EXCEEDED` | Input/policy | Reduce line count or raise limit after review. |
+| `SUMMARY_READ_FAILED` | Execution | Check permissions, UTF-8 encoding, filesystem. |
+| `SUMMARY_WRITE_FAILED` | Execution | Check output directory, disk space, ACLs. |
+| `SUMMARY_TEMP_CLEANUP_FAILED` | Warning | Check stale temp files and cleanup permissions. |
+| `SUMMARY_SKIPPED` | Info | No new report generated. |
+| `SUMMARY_WRITTEN` | Info | Verify output file/path and counts. |
 
-Một **mã lỗi riêng** giúp CI phân loại và documentation tìm kiếm; nhưng đừng coi toàn bộ Maven console output là một API ổn định để parse. Nếu automation cần dữ liệu, **đọc report file có schema** và exit status, không scrape log prefix bất định.
+A **dedicated error code** helps CI classify failures and makes docs searchable; however, do not treat raw Maven console output as a stable API to scrape. When automation needs data, **read the schema-defined report file** and exit code instead of scraping unstable log prefixes.
 
-Khi lỗi đã có nguyên nhân từ JDK/filesystem, giữ exception cause. Tuy nhiên log không được rò rỉ secrets hoặc nội dung nhạy cảm của input.
+When errors stem from the JDK/filesystem, preserve the exception cause. Still, never leak secrets or sensitive input contents in logs.
 
-## 22. Gắn goal vào lifecycle hay gọi trực tiếp?
+## 22. Binding the Goal to the Lifecycle vs. Direct Invocation
 
-Bản demo `@Mojo(name="summarize")` không có `defaultPhase` và project consumer ở mục 11 **không có `<executions>`**. Vì vậy:
+The demo `@Mojo(name="summarize")` omits `defaultPhase`, and the consumer in section 11 **has no `<executions>`**. Therefore:
 
 ~~~bash
 mvn -B -ntp -f summary-consumer/pom.xml package
 ~~~
 
-**không tự động** gọi `summarize` chỉ vì plugin có trong `<build><plugins>`. Để gọi trực tiếp, dùng full GAV goal như mục 12.
+**does not automatically** run `summarize` merely because the plugin is in `<build><plugins>`. To run it directly, use the full GAV goal as shown in section 12.
 
-Nếu cần chạy mỗi lần tới `generate-resources`, thêm vào **đúng plugin declaration của consumer**:
+To run it automatically during `generate-resources`, add this inside **the consumer's plugin declaration**:
 
 ~~~xml
 <executions>
@@ -736,33 +736,33 @@ Nếu cần chạy mỗi lần tới `generate-resources`, thêm vào **đúng p
 </executions>
 ~~~
 
-Đây là **mảnh cấu hình bên trong `<plugin>`**, không phải một project POM mới. Với execution binding này, `mvn generate-resources` hoặc phase sau thích hợp chạy goal theo lifecycle.
+This is a **configuration fragment inside `<plugin>`**, not a new project POM. With this execution binding, `mvn generate-resources` or a later phase runs the goal as part of the lifecycle.
 
-Lựa chọn phase tùy mục đích:
+Phase choice depends on purpose:
 
-- `generate-resources`: report được tạo sớm, nếu dùng như generated resource.
-- `process-resources`: khi cần sau bước xử lý resources.
-- `verify`: khi report chỉ dùng để kiểm chất lượng trước publication.
+- `generate-resources`: report created early, e.g., when consumed as a generated resource.
+- `process-resources`: when needed after resource filtering/processing.
+- `verify`: when the report only performs quality checks prior to publication.
 
-Không đặt goal quá sớm nếu cần compiled classes, quá muộn nếu output là input của compiler. Mục tiêu bài dùng file raw trong `data/` nên `generate-resources` hợp lý.
+Do not place the goal too early if it needs compiled classes, or too late if its output feeds the compiler. Since the lesson reads a raw file under `data/`, `generate-resources` fits cleanly.
 
-## 23. @Mojo(defaultPhase=...) không tự bind một plugin bên ngoài
+## 23. `@Mojo(defaultPhase=...)` Does Not Auto-Bind an External Plugin
 
-Một nhầm lẫn:
+A common misconception:
 
 ~~~java
 @Mojo(name = "summarize", defaultPhase = LifecyclePhase.GENERATE_RESOURCES)
 ~~~
 
-Đây là **mảnh annotation minh họa**, không thuộc full Java source ở mục 9. Nó ghi metadata về phase mặc định của goal, nhưng **không bảo đảm mọi project consumer tự chạy goal** chỉ vì plugin có trên classpath.
+This is an **illustrative annotation fragment**, not part of the full Java source in section 9. It records metadata about the goal's default phase, yet **does not cause all consumer projects to run the goal automatically** just because the plugin is present.
 
-Trong usage thông thường, muốn chạy tự động hãy khai báo `<executions>` với phase và goal trong consumer. Phần `@Mojo` nên nói chính xác goal cần project hay online, có cần dependency resolution, thread safe ra sao; không lạm dụng annotations để thay cách cấu hình build lifecycle.
+In standard usage, to run automatically, declare `<executions>` with phase and goal in the consumer. `@Mojo` should accurately state whether the goal requires a project or online access, its dependency resolution needs, and thread safety; do not misuse annotations as a substitute for build lifecycle configuration.
 
-Với goal file-only, không cần `requiresDependencyResolution=...`. Khai thừa runtime/compile dependency resolution sẽ kéo thêm graph, tăng thời gian và có thể gây lỗi trước khi xử lý input file.
+For a file-only goal, omit `requiresDependencyResolution=...`. Requesting unnecessary compile/runtime dependency resolution pulls in dependency graphs, slows builds, and risks failures before the input file is even touched.
 
-## 24. Tạo help goal và kiểm descriptor tự sinh
+## 24. Generating the Help Goal and Inspecting the Auto-Generated Descriptor
 
-Plugin producer ở mục 7 cấu hình Maven Plugin Plugin `helpmojo`. Sau `mvn clean install`, gọi từ consumer:
+The plugin producer in section 7 configures Maven Plugin Plugin `helpmojo`. After `mvn clean install`, invoke from the consumer:
 
 ~~~bash
 mvn -B -ntp -f summary-consumer/pom.xml \
@@ -770,40 +770,40 @@ mvn -B -ntp -f summary-consumer/pom.xml \
   -Ddetail=true -Dgoal=summarize
 ~~~
 
-Mục tiêu: xem goal description và các parameters do plugin descriptor/help generator tạo. Thông tin help phụ thuộc comment/annotation và generated descriptor, **không** phải một file README được Maven tự đọc.
+Purpose: view the goal description and parameters produced by the plugin descriptor/help generator. Help output comes from Javadoc comments, annotations, and the generated descriptor—**not** from a README file read automatically by Maven.
 
-Các bước xác minh:
+Verification steps:
 
-1. Plugin JAR được build với `packaging=maven-plugin`.
-2. `META-INF/maven/plugin.xml` có entry `<goal>summarize</goal>` và implementation đúng.
-3. Thông tin `inputFile`/`outputFile`/`maxLines`/`skip` có tên và kiểu chính xác.
-4. Generated help được tạo nếu execution `helpmojo` chạy và project compile.
-5. CLI GAV đầy đủ resolve được plugin.
-6. Kết quả consumer report khớp expected bytes.
+1. Plugin JAR is built with `packaging=maven-plugin`.
+2. `META-INF/maven/plugin.xml` contains `<goal>summarize</goal>` and the right implementation class.
+3. Parameter names and types for `inputFile`/`outputFile`/`maxLines`/`skip` are accurate.
+4. Generated help is produced when `helpmojo` executes and the project compiles.
+5. Full CLI GAV resolves the plugin.
+6. Consumer report output matches expected bytes.
 
-Nếu Maven nói `No plugin descriptor found`, thường do sai packaging, không sinh descriptor, plugin JAR không có `plugin.xml`, annotations/process lifecycle bị lỗi hoặc đang gọi **nhầm artifact/version**. Đừng thử rename một JAR tùy ý thành `*-maven-plugin.jar` rồi kỳ vọng Maven tự nhận.
+If Maven says `No plugin descriptor found`, the usual causes are wrong packaging, descriptor generation not running, missing `plugin.xml` in the JAR, broken annotation processing, or invoking **the wrong artifact/version**. Never rename an arbitrary JAR to `*-maven-plugin.jar` expecting Maven to accept it.
 
-## 25. Unit test vs integration test của một Mojo
+## 25. Unit Tests vs. Integration Tests for a Mojo
 
-Một plugin goal cần ít nhất các loại kiểm thử sau:
+A plugin goal needs at least the following test layers:
 
-| Loại | Thứ được kiểm | Ví dụ |
+| Layer | What Is Tested | Example |
 | --- | --- | --- |
-| Unit test logic thuần | Thuật toán đếm dòng, blanks, format report. | Input ba dòng → 3/2. |
-| Mojo test harness | Parameter injection, lookup mojo, Maven context cơ bản. | Không truyền input hoặc maxLines sai. |
-| Integration test | Build plugin, chạy Maven goal trong consumer thật. | `mvn ...:summarize` sinh report. |
-| Negative integration test | Exit code và thông báo lỗi khi config sai. | `maxLines=0` → fail. |
-| Idempotence test | Chạy hai lần cùng input, report bytes giống nhau. | Hash report trước/sau. |
-| Cross-platform | LF/CRLF, Windows paths và shell quoting. | PowerShell gọi full GAV. |
-| Parallel/reactor | Output isolation khi đa module. | Không claim `threadSafe=true` khi chưa test. |
+| Pure logic unit test | Line counting, blanks, report formatting. | Three-line input -> 3/2. |
+| Mojo test harness | Parameter injection, Mojo lookup, basic Maven context. | Missing input or bad `maxLines`. |
+| Integration test | Build plugin, run Maven goal in a real consumer. | `mvn ...:summarize` creates report. |
+| Negative integration test | Exit code and error message on invalid config. | `maxLines=0` -> fails. |
+| Idempotence test | Run twice on identical input, identical report bytes. | Hash report before/after. |
+| Cross-platform | LF/CRLF, Windows paths, and shell quoting. | PowerShell invoking full GAV. |
+| Parallel/reactor | Output isolation across multiple modules. | Do not claim `threadSafe=true` untested. |
 
-Apache Maven Plugin Testing Harness hiện hỗ trợ JUnit 5 extension; có thể dùng `@MojoTest` và `@InjectMojo` với test POM. Maven Invoker Plugin thường phù hợp để chạy integration tests trong môi trường Maven thật.
+Apache Maven Plugin Testing Harness now supports a JUnit 5 extension (`@MojoTest` and `@InjectMojo` with test POMs). Maven Invoker Plugin is typically used to run integration tests in real Maven processes.
 
-**Demo trong bài kiểm qua command và expected report**, chưa nhúng sẵn harness test classes vào producer POM. Nếu bạn thêm test suite production, pin harness/invoker versions và tạo fixture project riêng. Không giả vờ rằng một test được trình bày dưới dạng câu lệnh đã được CI thật sự chạy.
+**This demo verifies via CLI commands and expected reports**, without embedding harness test classes in the producer POM. For production test suites, pin harness/invoker versions and create dedicated fixture projects. Never pretend a test shown as a command snippet was actually executed by CI.
 
-## 26. Thiết kế goal an toàn với multi-module reactor
+## 26. Designing a Goal Safe for Multi-Module Reactors
 
-Một reactor:
+A reactor:
 
 ~~~text
 parent/
@@ -812,167 +812,167 @@ parent/
 └── module-b/pom.xml
 ~~~
 
-Nếu cả hai modules bind `summarize` và giữ defaults `${project.build.directory}/summary/summary.txt`, mỗi module thường có output dưới **target riêng**, tránh ghi đè trực tiếp.
+If both modules bind `summarize` and keep defaults `${project.build.directory}/summary/summary.txt`, each module writes under **its own `target`**, avoiding direct overwrites.
 
-Nhưng nếu CI override:
+However, if CI overrides:
 
 ~~~text
 -Dsummary.outputFile=/shared/reports/summary.txt
 ~~~
 
-cả hai module có thể cố gắng ghi cùng file, đặc biệt khi chạy `mvn -T`. Vì thế demo đánh dấu `threadSafe=false`; Maven có thể cảnh báo plugin không thread-safe trong parallel build.
+both modules can attempt to write the exact same file, especially under `mvn -T`. That is why the demo sets `threadSafe=false`; Maven can warn about non-thread-safe plugins in parallel builds.
 
-Để tiến tới thread-safe:
+To make it thread-safe:
 
-1. Output path phải định danh module/GAV hoặc được bảo đảm unique.
-2. Không dùng mutable static/shared state.
-3. Temp files phải unique và cleanup đúng.
-4. Không ghi vào project root/shared path ngoài kiểm soát.
-5. Kiểm parallel execution và các đường dẫn bị override.
-6. Chỉ sau đó mới khai `threadSafe=true` với bằng chứng.
+1. Output paths must be module/GAV-scoped or guaranteed unique.
+2. No mutable static/shared state.
+3. Temporary files must be unique and properly cleaned up.
+4. Never write to the project root or an uncontrolled shared path.
+5. Test parallel execution and overridden paths.
+6. Only then declare `threadSafe=true` with evidence.
 
-Một goal chỉ cần chạy **một lần cho reactor** có thể cân nhắc `aggregator=true` và dựa vào MavenSession/reactorProjects theo API phù hợp, nhưng behavior aggregation cần thiết kế/test riêng; không đổi flag chỉ vì muốn một report tổng mà không biết module ownership.
+A goal meant to run **once per reactor** may consider `aggregator=true` using `MavenSession`/reactorProjects via the appropriate API, though aggregation behavior requires its own design and tests; never flip the flag just to get a combined report without clear module ownership.
 
-## 27. Output file và Maven artifact attachment là hai việc khác nhau
+## 27. Output Files vs. Maven Artifact Attachment
 
-Goal tạo:
+The goal creates:
 
 ~~~text
 target/summary/summary.txt
 ~~~
 
-Nhưng Maven **không tự publish file này** khi chạy `mvn install` hoặc `mvn deploy`. Maven Project có main artifact theo packaging, còn attached artifacts cần plugin/API khác hoặc code attach explicit.
+However, Maven **does not automatically publish this file** on `mvn install` or `mvn deploy`. A `MavenProject` has a main artifact determined by packaging, whereas attached artifacts require another plugin/API or explicit attachment code.
 
-Nếu người dùng yêu cầu report xuất bản cùng JAR:
+If users ask for the report to be published alongside the JAR:
 
-- Chọn classifier và extension rõ ràng.
-- Có bước attach artifact vào MavenProject (theo API plugin phù hợp) hoặc dùng plugin phụ trợ thích hợp.
-- Đảm bảo file tồn tại trước install/deploy.
-- Review repository policy, checksums và content sensitivity.
-- Viết test consumer có thể tải đúng classifier.
+- Choose an explicit classifier and extension.
+- Attach the artifact to `MavenProject` (via the proper plugin API) or use a suitable helper plugin.
+- Ensure the file exists before `install`/`deploy`.
+- Review repository policy, checksums, and content sensitivity.
+- Write a consumer test verifying the classifier resolves properly.
 
-**Không âm thầm attach report** chỉ vì goal viết file dưới `target`. Tác dụng phụ của goal phải được mô tả công khai: file nào được tạo, có bị ghi đè không, có sửa POM/source không, có gửi network không.
+**Do not silently attach reports** simply because a goal writes a file under `target`. A goal's side effects must be publicly documented: which files are created, whether they overwrite, whether POM/source is modified, and whether network calls occur.
 
-Goal mẫu là offline/file-only, không cần network cho hoạt động xử lý file (nhưng Maven có thể cần mạng để tải plugin dependencies nếu chưa cache).
+The sample goal is offline/file-only and needs no network for its file work (though Maven itself may need network access to fetch plugin dependencies if uncached).
 
-## 28. Idempotency, incremental build và output freshness
+## 28. Idempotency, Incremental Builds, and Output Freshness
 
-Khi một goal tạo file từ input, nhiều lần chạy cần kết quả có thể dự đoán:
+When a goal derives a file from inputs, repeated runs must behave predictably:
 
-- **Deterministic:** input text giống nhau → output string giống nhau.
-- **Idempotent về nội dung:** chạy lại không làm tăng dòng report hoặc tạo file vô hạn.
-- **Atomic khi hỗ trợ:** ghi temp rồi move để giảm nguy cơ người đọc thấy file mới chỉ ghi một nửa.
-- **Fail-closed:** có lỗi I/O thì throw exception, Maven không báo success sai.
-- **Freshness:** báo cáo cũ sau `skip` hoặc failure không được dùng nhầm làm kết quả mới.
-- **No hidden side effects:** không tự xóa source, không tải URL lạ, không sửa dependencies/POM.
+- **Deterministic:** identical input text -> identical output string.
+- **Content-idempotent:** re-running does not append extra lines or create unbounded files.
+- **Atomic when supported:** write temp then move to reduce risk of readers observing half-written files.
+- **Fail-closed:** on I/O errors, throw an exception so Maven never reports false success.
+- **Freshness:** stale reports from prior runs after `skip` or failure must not be mistaken for fresh output.
+- **No hidden side effects:** do not delete sources, fetch unknown URLs, or alter dependencies/POMs.
 
-Nếu muốn tối ưu incremental build, có thể so input hash/mtime và report schema version rồi skip khi còn đúng. Nhưng cần chắc cả tool version/options đều góp vào cache key; dựa mtime đơn thuần dễ sai trên CI restore. Demo **luôn tính lại** khi `skip=false` để đơn giản và dễ xác minh.
+To optimize incremental builds, you can compare input hashes/mtimes and report schema versions and skip when up to date. Be sure tool version and options are part of the cache key; relying on mtime alone breaks easily on CI restores. The demo **always recomputes** when `skip=false` to stay simple and easy to verify.
 
-Một plugin tạo output cho downstream compiler nên ghi tại phase đủ sớm và đăng ký resource/source root phù hợp. Chỉ tạo file ở `target` không tự khiến compiler đóng gói nó vào JAR.
+A plugin generating output for a downstream compiler must run in a sufficiently early phase and register the appropriate resource/source root. Merely writing a file under `target` does not make the compiler package it into the JAR.
 
-## 29. Giới hạn bảo mật của tham số kiểu File
+## 29. Security Limitations of `File`-Typed Parameters
 
-Một input hoặc output `java.io.File` linh hoạt nhưng có thể tạo rủi ro khi config đến từ nguồn không tin cậy:
+A flexible `java.io.File` input or output introduces risks when configuration comes from untrusted sources:
 
-- Đường dẫn output nằm ngoài workspace hoặc trỏ đến file cần giữ.
-- Symlink/hard link giúp input/output trỏ cùng file dù strings khác.
-- Một dòng đầu vào cực lớn tiêu tốn RAM khi `readLine()`.
-- Tệp bí mật bị chọn làm input rồi nội dung/metadata vô tình được log.
-- File permission/umask ảnh hưởng output và file tạm.
-- Build chạy song song trong shared folder gây overwrite/race.
+- Output paths escaping the workspace or targeting files that must be preserved.
+- Symlinks/hard links allowing input and output to alias the same file despite different path strings.
+- An input with a single enormous line exhausting RAM during `readLine()`.
+- A secret file targeted as input whose contents/metadata leak into logs.
+- File permissions/umask affecting output and temporary files.
+- Parallel builds in a shared folder causing overwrites/races.
 
-Plugin demo chỉ đọc input và ghi **tổng số dòng**, không sao chép nội dung. Mặc định output ở `project.build.directory` giảm tác động ngoài ý muốn; người dùng vẫn có thể override. Trong production, giới hạn input size bytes, path allowlist, symlink policy, file ownership, quota và sandbox khi threat model cần.
+The demo plugin reads input and writes only **line counts**, never copying file contents. Defaulting output inside `project.build.directory` reduces unintended impact, though users can still override it. In production, enforce byte-size caps, path allowlists, symlink policies, file ownership, quotas, and sandboxing when the threat model demands it.
 
-Không đặt credentials trực tiếp trong parameters và không log raw input. Khi build từ PR không tin cậy, Maven plugin chạy với quyền runner; least-privilege runner và protected release jobs vẫn thiết yếu.
+Do not place credentials in parameters and do not log raw inputs. When building untrusted PRs, Maven plugins run with runner privileges; least-privilege runners and protected release jobs remain essential.
 
-## 30. Chẩn đoán lỗi thường gặp khi phát triển plugin goal
+## 30. Troubleshooting Common Errors When Developing a Plugin Goal
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `Unknown packaging: maven-plugin` | Lifecycle extension/plugin infrastructure không có hoặc môi trường Maven lỗi. | Kiểm Maven distribution và plugin packaging. |
-| `No plugin descriptor found` | Descriptor không được sinh/đóng gói vào JAR. | Kiểm `maven-plugin-plugin`, `plugin.xml`, plugin JAR. |
-| `Goal 'summarize' not found` | Sai `@Mojo(name)`, descriptor cũ hoặc gọi nhầm version. | Kiểm generated descriptor, reinstall và full GAV. |
-| `Plugin ... could not be resolved` | Plugin chưa install/publish, repo/pluginRepositories sai. | Install plugin trước hoặc khai báo repo đúng. |
-| `No such file` | Default input path khác basedir kỳ vọng. | Kiểm `project.basedir` và `inputFile`. |
-| `SUMMARY_BAD_LIMIT` | `maxLines <= 0`. | Đổi thành số nguyên dương. |
-| `SUMMARY_LIMIT_EXCEEDED` | Input vượt ngưỡng. | Review file/threshold, không bypass bừa. |
-| `SUMMARY_READ_FAILED` | Permissions, UTF-8 hoặc I/O. | Kiểm charset/ACL/file integrity. |
-| `SUMMARY_WRITE_FAILED` | Không tạo được output/temp hoặc move fail. | Kiểm path, filesystem và disk. |
-| Maven BUILD SUCCESS nhưng không có file mới. | `skip=true`, output path khác, goal chưa được gọi/bind. | Đọc log, POM/executions, path và goal status. |
-| File report có từ lần cũ dù build fail. | Output chưa bị xóa trong failure path. | Dựa exit code, chạy clean khi cần. |
-| `-Dsummary.maxLines=2` không có tác dụng. | `<maxLines>1000</maxLines>` literal ở plugin config. | Dùng cấu hình tối giản hoặc property expression rõ ràng. |
-| Goal chạy hai lần trong reactor. | Goal được bind nhiều executions/module. | Kiểm effective POM, inheritance và lifecycle bindings. |
-| Parallel build ghi đè report. | Các modules override chung output path. | Unique paths và thread-safety testing. |
-| Mất nonblank count khi có whitespace Unicode. | Khác định nghĩa “trống”, encoding hoặc xử lý dòng. | Document `String.isBlank()` và UTF-8. |
-| Report không được publish cùng artifact. | File tạo ra nhưng chưa attach classifier. | Thiết kế attachment rõ và test deploy. |
+| `Unknown packaging: maven-plugin` | Missing lifecycle extension/plugin infrastructure or broken Maven environment. | Check Maven distribution and plugin packaging. |
+| `No plugin descriptor found` | Descriptor not generated/packaged into JAR. | Check `maven-plugin-plugin`, `plugin.xml`, plugin JAR. |
+| `Goal 'summarize' not found` | Wrong `@Mojo(name)`, stale descriptor, or wrong version invoked. | Inspect generated descriptor, reinstall, use full GAV. |
+| `Plugin ... could not be resolved` | Plugin not installed/published, wrong repo/`pluginRepositories`. | Install plugin first or configure valid repo. |
+| `No such file` | Default input path differs from expected basedir. | Check `project.basedir` and `inputFile`. |
+| `SUMMARY_BAD_LIMIT` | `maxLines <= 0`. | Set to a positive integer. |
+| `SUMMARY_LIMIT_EXCEEDED` | Input exceeds threshold. | Review file/threshold; do not bypass blindly. |
+| `SUMMARY_READ_FAILED` | Permissions, UTF-8, or I/O error. | Check charset/ACL/file integrity. |
+| `SUMMARY_WRITE_FAILED` | Cannot create output/temp or move failed. | Check path, filesystem, and disk space. |
+| Maven `BUILD SUCCESS` yet no new file. | `skip=true`, different output path, goal not invoked/bound. | Check log, POM/executions, path, and goal status. |
+| Old report file still present after failed build. | Output not deleted on failure path. | Rely on exit code; run `clean` when needed. |
+| `-Dsummary.maxLines=2` has no effect. | Literal `<maxLines>1000</maxLines>` in plugin config. | Use minimal config or explicit property expression. |
+| Goal runs twice in reactor. | Goal bound to multiple executions/modules. | Inspect effective POM, inheritance, and lifecycle bindings. |
+| Parallel build overwrites report. | Modules override to a shared output path. | Use unique paths and thread-safety testing. |
+| Wrong non-blank count on Unicode whitespace. | Different definition of blank, encoding, or line handling. | Document `String.isBlank()` and UTF-8. |
+| Report not published with artifact. | File created without attaching classifier. | Design explicit attachment and test `deploy`. |
 
-**Thứ tự debug:** Plugin GAV/version → descriptor/goal → effective parameters → input path/data → validation → I/O/output path → lifecycle binding → parallel/CI context.
+**Debugging order:** Plugin GAV/version -> descriptor/goal -> effective parameters -> input path/data -> validation -> I/O/output path -> lifecycle binding -> parallel/CI context.
 
-## 31. Checklist review một goal trước khi phát hành
+## 31. Pre-Release Review Checklist for a Goal
 
-- [ ] Goal name ngắn, rõ hành động, tránh gây nhầm với goal Apache Maven chính thức.
-- [ ] Plugin artifactId dùng quy ước `<prefix>-maven-plugin`.
-- [ ] `@Mojo` mô tả project requirement, thread-safety và lifecycle hợp lý.
-- [ ] `@Parameter` có Java type, property name, default, required và Javadoc rõ.
-- [ ] Bảng contract input/output giải thích đường dẫn và schema.
-- [ ] Có kiểm thiếu input, sai kiểu, invalid ranges và conflicting paths.
-- [ ] Lỗi người dùng tách `MojoFailureException` với lỗi I/O `MojoExecutionException`.
-- [ ] Exceptions có message actionable và giữ cause khi cần.
-- [ ] Không swallow exception rồi return success sai.
-- [ ] Trạng thái skip được document; không nhầm report cũ với output mới.
-- [ ] Output deterministic khi có thể, schema/encoding rõ.
-- [ ] Không ghi đè file quan trọng hoặc phát hành artifact ngoài ý muốn.
-- [ ] Không log secret/raw sensitive input.
-- [ ] Output parent directory/permissions/cleanup/atomic fallback được xét.
-- [ ] Goal không yêu cầu dependency resolution hoặc online khi không cần.
-- [ ] Multi-module/parallel behavior được định nghĩa, không khai threadSafe sai.
-- [ ] Maven Plugin Plugin tạo `META-INF/maven/plugin.xml` đúng.
-- [ ] Help goal/docs mô tả đầy đủ parameters, cách gọi và errors.
-- [ ] Có ít nhất một consumer integration test chạy goal thật và kiểm output.
-- [ ] Có negative tests cho validation, maxLines, permissions, skip, stale output.
-- [ ] Plugin API/tools versions và Maven/JDK minimum compatibility được xác minh.
-- [ ] CI kiểm Maven exit code và report, không scrape console output.
-- [ ] Publication GAV/namespace, licenses/SCM, signatures và repo policy được review.
+- [ ] Goal name is short, action-oriented, and avoids confusion with official Apache Maven goals.
+- [ ] Plugin `artifactId` follows the `<prefix>-maven-plugin` convention.
+- [ ] `@Mojo` accurately specifies project requirement, thread-safety, and lifecycle.
+- [ ] `@Parameter` has clear Java type, property name, default, `required` flag, and Javadoc.
+- [ ] Input/output contract table explains paths and schema.
+- [ ] Validates missing input, bad types, invalid ranges, and conflicting paths.
+- [ ] Distinguishes user errors (`MojoFailureException`) from I/O errors (`MojoExecutionException`).
+- [ ] Exceptions provide actionable messages and preserve cause where appropriate.
+- [ ] Never swallows exceptions and returns false success.
+- [ ] Skip state is documented; stale reports are not mistaken for fresh output.
+- [ ] Output is deterministic where possible with clear schema/encoding.
+- [ ] Does not overwrite important files or publish unintended artifacts.
+- [ ] Never logs secrets or raw sensitive inputs.
+- [ ] Output parent directory creation, permissions, cleanup, and atomic fallback are handled.
+- [ ] Goal does not request dependency resolution or online access unnecessarily.
+- [ ] Multi-module/parallel behavior is defined; `threadSafe` is not misdeclared.
+- [ ] Maven Plugin Plugin generates `META-INF/maven/plugin.xml` accurately.
+- [ ] Help goal/docs describe all parameters, invocation, and errors.
+- [ ] At least one consumer integration test executes the real goal and verifies output.
+- [ ] Negative tests cover validation, `maxLines`, permissions, `skip`, and stale outputs.
+- [ ] Plugin API/tools versions and minimum Maven/JDK compatibility are verified.
+- [ ] CI inspects Maven exit code and report rather than scraping console output.
+- [ ] Publication GAV/namespace, licenses/SCM, signatures, and repo policies are reviewed.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-1. **Có `execute()` mà không có `plugin.xml` đã đủ để Maven gọi goal chưa?** Chưa; Maven cần descriptor được build/packaged.
-2. **Vì sao dùng `packaging=maven-plugin`?** Để Maven áp lifecycle và descriptor generation phù hợp plugin.
-3. **`@Mojo(name="summarize")` và Java class name có phải giống nhau không?** Không; annotation quyết định goal name.
-4. **`@Parameter(property="summary.maxLines")` cho phép gì?** Mapping giá trị từ Maven property/CLI `-D`.
-5. **`required=true` có đảm bảo input file tồn tại không?** Không; cần validation runtime.
-6. **Đường dẫn default nên được giải thích theo đâu?** Theo `project.basedir`, `project.build.directory` hoặc quy tắc cụ thể.
-7. **Vì sao ném `MojoFailureException` cho maxLines=0?** Đây là cấu hình/đầu vào vi phạm contract.
-8. **Khi file system không cho tạo output, nên trả gì?** `MojoExecutionException` với cause và hành động kiểm tra I/O.
-9. **Tại sao không chỉ `getLog().error` và return?** Maven có thể báo success sai khi report chưa được tạo.
-10. **Output file có thuộc Maven artifact tự động không?** Không; cần attach nếu muốn publish như classifier.
-11. **Goal có `defaultPhase` thì mọi POM sẽ tự chạy goal không?** Không; thường cần executions/lifecycle binding.
-12. **`mvn -T` an toàn chỉ vì class không có biến static?** Chưa; output path có thể trùng giữa modules.
-13. **Skip true có xóa report cũ không?** Không trong demo; job phải kiểm freshness.
-14. **Vì sao phải test cả consumer?** Để kiểm plugin GAV, descriptor, injection, output và lifecycle thực.
-15. **`-Dsummary.maxLines=2` có luôn thắng literal `<maxLines>1000</maxLines>` trong POM không?** Không nên phụ thuộc; chọn một nguồn cấu hình rõ.
-16. **File UTF-8 có CRLF có làm count khác không?** Với ba dòng tương đương và `readLine()`, tổng vẫn ba.
-17. **Atomic move fallback có còn atomic không?** Không; khi fallback REPLACE_EXISTING không bảo đảm atomic.
-18. **Input file có một dòng nhiều GB có được cap bằng maxLines không?** Không đầy đủ; cần size/line-length limit.
-19. **Maven build pass nhưng path report khác expected thì cần làm gì?** Kiểm effective parameter outputFile và basedir.
-20. **Mục tiêu cao nhất của contract goal là gì?** Có thể cấu hình, quan sát, kiểm chứng và sửa lỗi mà không đoán.
+1. **Is having `execute()` without `plugin.xml` enough for Maven to call a goal?** No; Maven needs the built/packaged descriptor.
+2. **Why use `packaging=maven-plugin`?** So Maven applies plugin lifecycle and descriptor generation.
+3. **Must `@Mojo(name="summarize")` match the Java class name?** No; the annotation determines the goal name.
+4. **What does `@Parameter(property="summary.maxLines")` enable?** Mapping values from a Maven property or CLI `-D`.
+5. **Does `required=true` guarantee the input file exists?** No; runtime validation is still required.
+6. **What should default paths be explained relative to?** `project.basedir`, `project.build.directory`, or an explicit rule.
+7. **Why throw `MojoFailureException` for `maxLines=0`?** It is a configuration/input violation of the contract.
+8. **When the filesystem prevents creating output, what should be returned?** `MojoExecutionException` with cause and I/O troubleshooting guidance.
+9. **Why not just log `getLog().error` and return?** Maven would falsely report success even though the report was not generated.
+10. **Is an output file automatically part of the Maven artifact?** No; it must be attached if published as a classifier.
+11. **If a goal has `defaultPhase`, do all POMs run it automatically?** No; executions/lifecycle binding are normally required.
+12. **Is `mvn -T` safe solely because a class has no static fields?** Not necessarily; output paths might collide across modules.
+13. **Does `skip=true` delete an old report?** Not in this demo; jobs must check freshness.
+14. **Why must you also test a consumer?** To verify plugin GAV, descriptor, injection, output, and real lifecycle behavior.
+15. **Does `-Dsummary.maxLines=2` always beat literal `<maxLines>1000</maxLines>` in a POM?** Do not rely on it; choose one clear configuration source.
+16. **Does a UTF-8 file with CRLF change the line count?** For three equivalent lines using `readLine()`, the total remains three.
+17. **Is the atomic move fallback still atomic?** No; falling back to `REPLACE_EXISTING` does not guarantee atomicity.
+18. **Is a multi-GB single-line input file bounded by `maxLines`?** Not sufficiently; byte size and line-length limits are needed.
+19. **Maven build passes yet the report path differs from expected—what to check?** Inspect effective `outputFile` parameter and `basedir`.
+20. **What is the ultimate goal of a goal contract?** To be configurable, observable, verifiable, and debuggable without guesswork.
 
-## 33. Tài liệu chính thức
+## 33. Official Documentation
 
-- [Apache Maven — Guide to Developing Java Plugins](https://maven.apache.org/guides/plugin/guide-java-plugin-development.html): Mojo, packaging, project POM, parameters, CLI invocation và lifecycle.
-- [Apache Maven — Mojo API Specification (Maven 3)](https://maven.apache.org/developers/mojo-api-specification.html): hợp đồng `execute`, parameter injection và môi trường chạy.
-- [Apache Maven Plugin Tools — Annotations](https://maven.apache.org/plugin-tools/maven-plugin-tools-annotations/index.html): `@Mojo`, `@Parameter` và semantics.
-- [Apache Maven Plugin Tools — @Parameter API](https://maven.apache.org/plugin-tools/maven-plugin-annotations/apidocs/org/apache/maven/plugins/annotations/Parameter.html): property, defaultValue, required và readonly.
-- [Apache Maven Plugin Tools — @Mojo API](https://maven.apache.org/plugin-tools/maven-plugin-annotations/apidocs/org/apache/maven/plugins/annotations/Mojo.html): requiresProject, defaultPhase, threadSafe, requiresOnline.
-- [Apache Maven — Maven Plugin Plugin Usage](https://maven.apache.org/plugin-tools/maven-plugin-plugin/usage.html): descriptor/helpmojo generation và packaging.
-- [Apache Maven — Plugin Descriptor Generation](https://maven.apache.org/plugin-tools/maven-plugin-plugin/examples/generate-descriptor.html): `plugin.xml` và goal metadata.
-- [Apache Maven — Help Mojo Generation](https://maven.apache.org/plugin-tools/maven-plugin-plugin/examples/generate-help.html): cách tạo help goal.
-- [Apache Maven — Plugin Documentation Standard](https://maven.apache.org/guides/development/guide-plugin-documentation.html): parameter docs và mô tả goal.
-- [Apache Maven — Plugin Testing Harness](https://maven.apache.org/plugin-testing/maven-plugin-testing-harness/): JUnit 5/`@MojoTest`.
-- [Apache Maven — Plugin Testing Guide](https://maven.apache.org/plugin-developers/plugin-testing.html): kiểm MoJo và fixtures.
-- [Apache Maven — Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): `<configuration>`, `<executions>`, phase và pluginManagement.
-- [Apache Maven — Introduction to Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases và plugin goals.
-- [Apache Maven — Maven Plugin API](https://maven.apache.org/components/ref/3-LATEST/maven-plugin-api/apidocs/org/apache/maven/plugin/package-summary.html): `AbstractMojo`, `MojoExecutionException` và `MojoFailureException`.
-- [Apache Maven — Plugin Prefix Mapping](https://maven.apache.org/guides/introduction/introduction-to-plugin-prefix-mapping.html): short prefix vs full plugin coordinates.
+- [Apache Maven — Guide to Developing Java Plugins](https://maven.apache.org/guides/plugin/guide-java-plugin-development.html): Mojo, packaging, plugin POM, parameters, CLI invocation, and lifecycle.
+- [Apache Maven — Mojo API Specification (Maven 3)](https://maven.apache.org/developers/mojo-api-specification.html): `execute` contract, parameter injection, and runtime environment.
+- [Apache Maven Plugin Tools — Annotations](https://maven.apache.org/plugin-tools/maven-plugin-tools-annotations/index.html): `@Mojo`, `@Parameter`, and semantics.
+- [Apache Maven Plugin Tools — @Parameter API](https://maven.apache.org/plugin-tools/maven-plugin-annotations/apidocs/org/apache/maven/plugins/annotations/Parameter.html): `property`, `defaultValue`, `required`, and `readonly`.
+- [Apache Maven Plugin Tools — @Mojo API](https://maven.apache.org/plugin-tools/maven-plugin-annotations/apidocs/org/apache/maven/plugins/annotations/Mojo.html): `requiresProject`, `defaultPhase`, `threadSafe`, `requiresOnline`.
+- [Apache Maven — Maven Plugin Plugin Usage](https://maven.apache.org/plugin-tools/maven-plugin-plugin/usage.html): descriptor/`helpmojo` generation and packaging.
+- [Apache Maven — Plugin Descriptor Generation](https://maven.apache.org/plugin-tools/maven-plugin-plugin/examples/generate-descriptor.html): `plugin.xml` and goal metadata.
+- [Apache Maven — Help Mojo Generation](https://maven.apache.org/plugin-tools/maven-plugin-plugin/examples/generate-help.html): how to generate a help goal.
+- [Apache Maven — Plugin Documentation Standard](https://maven.apache.org/guides/development/guide-plugin-documentation.html): parameter docs and goal descriptions.
+- [Apache Maven — Plugin Testing Harness](https://maven.apache.org/plugin-testing/maven-plugin-testing-harness/): JUnit 5 / `@MojoTest`.
+- [Apache Maven — Plugin Testing Guide](https://maven.apache.org/plugin-developers/plugin-testing.html): testing Mojos and fixtures.
+- [Apache Maven — Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): `<configuration>`, `<executions>`, phases, and `pluginManagement`.
+- [Apache Maven — Introduction to Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases and plugin goals.
+- [Apache Maven — Maven Plugin API](https://maven.apache.org/components/ref/3-LATEST/maven-plugin-api/apidocs/org/apache/maven/plugin/package-summary.html): `AbstractMojo`, `MojoExecutionException`, and `MojoFailureException`.
+- [Apache Maven — Plugin Prefix Mapping](https://maven.apache.org/guides/introduction/introduction-to-plugin-prefix-mapping.html): short prefix vs. full plugin coordinates.
 
-**Kết luận:** Một Maven goal chất lượng phải có **đầu vào định nghĩa rõ (tham số, defaults, validation), đầu ra định nghĩa rõ (path, format, side effects, idempotency) và lỗi có ý nghĩa (mã, nguyên nhân, cách sửa, Maven exit failure)**. Việc tạo Java class chỉ là bước đầu; cần plugin descriptor, helper docs, CLI/lifecycle semantics, consumer test và kiểm compatibility/parallel/supply-chain. Trong demo, goal `summarize` có đủ từ Java 17 source đến plugin JAR, POM consumer và lệnh chạy, nhằm biến “goal chạy được” thành “goal người khác có thể sử dụng và chẩn đoán được”.
+**Conclusion:** A high-quality Maven goal must have **clearly defined inputs (parameters, defaults, validation), clearly defined outputs (path, format, side effects, idempotency), and meaningful errors (code, cause, remediation, Maven exit failure)**. Writing the Java class is only the beginning; you also need the plugin descriptor, helper docs, CLI/lifecycle semantics, consumer tests, and compatibility/parallel/supply-chain checks. In the demo, the `summarize` goal covers everything from Java 17 source to plugin JAR, consumer POM, and execution commands, turning "a goal that runs" into "a goal others can use and diagnose reliably."

@@ -1,35 +1,35 @@
-# Fork JVM, tái sử dụng tiến trình và cô lập trạng thái kiểm thử trong Maven
+# Forked JVMs, Process Reuse, and Test State Isolation in Maven
 
-## 1. Tại sao Maven có thể chạy test trong JVM riêng?
+## 1. Why can Maven run tests in a separate JVM?
 
-Một bộ unit tests có thể chạy tốt khi đứng riêng nhưng thất bại khi chạy cùng các test khác. Nguyên nhân đôi khi không nằm ở assertion mà ở **trạng thái dùng chung**: biến `static`, JVM system properties, singleton cache, thread nền, locale, timezone, classloader hoặc tài nguyên bên ngoài như file và cổng mạng.
+A unit test suite may pass when run alone yet fail when run alongside other tests. Sometimes the cause is not the assertion itself, but **shared state**: `static` fields, JVM system properties, singleton caches, background threads, locale, timezone, classloaders, or external resources such as files and network ports.
 
-Maven Surefire Plugin cung cấp cách quản lý **JVM thực thi test**. Thay vì chạy tất cả test trong chính JVM đang chạy Maven, Surefire có thể tạo một hay nhiều **forked JVM processes**. Các tham số quan trọng nhất:
+Maven Surefire Plugin provides ways to manage the **test execution JVM**. Rather than running all tests inside the same JVM running Maven, Surefire can launch one or more **forked JVM processes**. The most important parameters are:
 
-- `forkCount`: số **JVM chạy test đồng thời tối đa** cho một lần thực thi Surefire theo ngữ cảnh.
-- `reuseForks`: mỗi forked JVM có được **tái sử dụng để chạy nhiều test classes** hay không.
-- `argLine`: các **JVM options** dành cho tiến trình test **được fork**, chẳng hạn heap size hoặc system property.
-- `systemPropertyVariables`: các system properties Surefire truyền vào bối cảnh thực thi test.
-- `forkedProcessTimeoutInSeconds` và các tham số timeout khác: cách giám sát tiến trình bị treo; cần xem đúng tài liệu plugin version.
+- `forkCount`: maximum number of **concurrent test JVMs** for a single Surefire execution in context.
+- `reuseForks`: whether each forked JVM is **reused across multiple test classes**.
+- `argLine`: **JVM options** for the **forked** test process, such as heap size or system properties.
+- `systemPropertyVariables`: system properties Surefire passes into the test execution context.
+- `forkedProcessTimeoutInSeconds` and related timeout settings: how hung processes are monitored; consult the documentation for your exact plugin version.
 
-Trong Maven 3 và Surefire 3.5.4, mặc định phổ biến là **`forkCount=1`, `reuseForks=true`**: một forked JVM được khởi tạo cho module và có thể chạy nhiều test classes liên tiếp. Khi đặt `reuseForks=false`, Surefire tạo **JVM mới cho từng test class**, không phải từng phương thức `@Test`.
+In Maven 3 and Surefire 3.5.4, a common default is **`forkCount=1`, `reuseForks=true`**: one forked JVM is launched per module and reused across consecutive test classes. With `reuseForks=false`, Surefire creates a **new JVM per test class**, not per `@Test` method.
 
-Bài học thuộc nhóm **Kiểm thử đơn vị** và hướng đến các mục tiêu:
+This lesson belongs to **Unit Testing** and targets these goals:
 
-1. Phân biệt **Maven JVM**, **forked test JVM**, **test class**, **test method** và **thread**.
-2. Hiểu ý nghĩa, mặc định và các tổ hợp `forkCount`/`reuseForks` thông dụng.
-3. Biết những loại trạng thái được cô lập bởi ranh giới JVM, những loại không được cô lập.
-4. Thực hành Java 17, JUnit Jupiter và Surefire để nhìn thấy PID, fork number và biến `static`.
-5. Điều khiển JVM options và system properties bằng `argLine`, `systemPropertyVariables`.
-6. Chọn chiến lược theo tốc độ, RAM, độ ổn định và nguy cơ test flakiness.
-7. Phân biệt **fork parallelism**, **JUnit thread parallelism** và **Maven reactor `-T`**.
-8. Chẩn đoán lỗi fork crash, timeout, test output và classpath.
+1. Distinguish **Maven JVM**, **forked test JVM**, **test class**, **test method**, and **thread**.
+2. Understand the meaning, defaults, and common combinations of `forkCount`/`reuseForks`.
+3. Know which types of state are isolated by a JVM boundary and which are not.
+4. Practice with Java 17, JUnit Jupiter, and Surefire to observe PIDs, fork numbers, and `static` fields.
+5. Control JVM options and system properties via `argLine` and `systemPropertyVariables`.
+6. Choose strategies balancing speed, RAM, stability, and test flakiness risk.
+7. Distinguish **fork parallelism**, **JUnit thread parallelism**, and **Maven reactor `-T`**.
+8. Diagnose fork crashes, timeouts, test output, and classpath issues.
 
-Phiên bản trong ví dụ được chốt để có thể tái hiện trong Java 17; không có khẳng định chúng là những phiên bản mới nhất của Maven, JUnit hoặc Surefire.
+Versions in the examples are fixed for reproducibility on Java 17; there is no claim that they are the newest releases of Maven, JUnit, or Surefire.
 
-## 2. Những ranh giới thực thi khác nhau
+## 2. Different execution boundaries
 
-Hãy hình dung:
+Picture the layout:
 
 ~~~text
 Terminal
@@ -37,7 +37,7 @@ Terminal
   └── mvn test
         │
         ▼
-  JVM chạy Maven (Maven process)
+  JVM running Maven (Maven process)
         │
         ├── Compiler Plugin: compile main/test sources
         │
@@ -45,47 +45,47 @@ Terminal
                │
                ├── Forked JVM #1
                │     ├── AlphaTest
-               │     └── BetaTest (nếu reuseForks=true)
+               │     └── BetaTest (if reuseForks=true)
                │
-               └── Forked JVM #2 (nếu forkCount cho phép/cần)
+               └── Forked JVM #2 (if forkCount permits/requires)
                      ├── GammaTest
                      └── DeltaTest
 ~~~
 
-Đây là sơ đồ **khái niệm**; số fork thực sự phụ thuộc cấu hình, số test classes và lịch chạy.
+This diagram is **conceptual**; the actual number of forks depends on configuration, test class count, and scheduling.
 
-Phân biệt:
+Distinctions:
 
-| Cấp | Ví dụ | Chia sẻ trạng thái với ai? |
+| Level | Example | Who shares state with whom? |
 | --- | --- | --- |
-| **Maven process** | JVM chạy Maven core/plugins | Chính Maven và các tác vụ không fork; không đồng nhất với test JVM forked. |
-| **Forked JVM** | JVM con do Surefire khởi tạo | Các test classes được phân về cùng tiến trình có thể chia sẻ JVM-wide state. |
-| **Classloader** | Loader chứa test/application classes | Quyết định phạm vi một số `static`, không đồng nghĩa với process. |
-| **Test class** | `AlphaTest` | Nhiều phương thức test trong cùng class; fork thường được phân theo **class**. |
-| **Test instance** | Một đối tượng JUnit test | JUnit 5 mặc định tạo instance theo method, nhưng điều đó không reset `static`. |
-| **Thread** | Thread chạy một test | Các thread trong cùng JVM chia sẻ heap, system properties và static state. |
-| **OS/external resource** | File, DB, socket, service | Có thể bị chia sẻ giữa nhiều JVM độc lập. |
+| **Maven process** | JVM running Maven core/plugins | Maven itself and non-forked tasks; distinct from forked test JVMs. |
+| **Forked JVM** | Child JVM spawned by Surefire | Test classes assigned to the same process can share JVM-wide state. |
+| **Classloader** | Loader holding test/application classes | Governs visibility of `static` fields; not synonymous with process. |
+| **Test class** | `AlphaTest` | Multiple test methods in the same class; forks are usually assigned **by class**. |
+| **Test instance** | A JUnit test object | JUnit 5 defaults to per-method instances, which does not reset `static` fields. |
+| **Thread** | Thread running a test | Threads in the same JVM share heap, system properties, and `static` state. |
+| **OS/external resource** | File, DB, socket, service | Can be shared across multiple independent JVMs. |
 
-**Cô lập JVM không đồng nghĩa cô lập toàn bộ môi trường.** Hai test JVM có heap, static fields và system properties riêng, nhưng vẫn có thể cùng sửa một file `target/shared.txt`, dùng cùng bảng database hoặc tranh chấp cổng TCP.
+**JVM isolation does not isolate the entire environment.** Two test JVMs have separate heaps, `static` fields, and system properties, yet can still edit the same `target/shared.txt` file, query the same database table, or contend for the same TCP port.
 
-### Fork khác thread
+### Fork vs. thread
 
-Forked JVM là **tiến trình Java mới**: có PID, heap, GC, system properties, classloaders và lifecycle riêng. Thread mới trong cùng JVM **không tạo heap hay biến `static` riêng**. Dùng `forkCount=2` và bật JUnit parallel execution là hai quyết định độc lập, cần phân biệt khi tìm nguyên nhân race conditions.
+A forked JVM is a **new Java process** with its own PID, heap, GC, system properties, classloaders, and lifecycle. A new thread inside the same JVM **does not create a separate heap or `static` variables**. Setting `forkCount=2` and enabling JUnit parallel execution are independent decisions to keep separate when diagnosing race conditions.
 
-## 3. Tham số `forkCount`
+## 3. The `forkCount` parameter
 
-Theo tài liệu Surefire, `forkCount` xác định **số forked JVM có thể chạy test song song tối đa**.
+Per Surefire documentation, `forkCount` specifies the **maximum number of forked JVMs that can execute tests concurrently**.
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `0` | Không tạo fork: chạy test trong **JVM đang thực thi Maven** theo cơ chế của plugin. |
-| `1` | Tối đa một forked JVM ở một thời điểm cho lần thực thi Surefire. |
-| `2` | Tối đa hai forked JVM đồng thời; test classes được phân phát cho chúng. |
-| `4` | Tối đa bốn JVM đồng thời; có thể tốn nhiều RAM hơn. |
-| `1C` | Số JVM tối đa theo một hệ số tính trên số CPU cores mà Surefire sử dụng. |
-| `1.5C` | Hệ số nhân theo cores; giá trị thập phân chỉ có ý nghĩa với hậu tố `C`. |
+| `0` | No forking: runs tests inside the **JVM executing Maven** per plugin mechanics. |
+| `1` | At most one forked JVM at a time for the Surefire execution. |
+| `2` | At most two concurrent forked JVMs; test classes are distributed across them. |
+| `4` | At most four concurrent JVMs; may consume significantly more RAM. |
+| `1C` | Maximum JVMs calculated as a multiplier of CPU cores seen by Surefire. |
+| `1.5C` | Core multiplier; decimal values are only meaningful with the `C` suffix. |
 
-Ví dụ trong POM:
+Example in POM:
 
 ~~~xml
 <configuration>
@@ -93,32 +93,32 @@ Ví dụ trong POM:
 </configuration>
 ~~~
 
-Cấu hình này **không có nghĩa** Maven luôn tạo chính xác hai JVM cho mọi build. Nếu không có test hoặc số lượng công việc không cần hai fork, số tiến trình quan sát được có thể ít hơn. `forkCount` là một **giới hạn đồng thời**.
+This setting **does not mean** Maven always spawns two JVMs on every build. If there are no tests or too few tasks to need two forks, fewer processes may be observed. `forkCount` is a **concurrency cap**.
 
-### `forkCount=0` có phải nhanh nhất?
+### Is `forkCount=0` the fastest?
 
-Không nhất thiết. Không fork tránh startup chi phí của JVM con, nhưng cũng bỏ ranh giới tiến trình giữa Maven và test, tăng nguy cơ test thay đổi system properties hoặc trạng thái JVM mà Maven/plugins khác đang sử dụng. Chạy build đa module song song với `-T` và không fork có thể gây race conditions; tài liệu Surefire cảnh báo không kết hợp kiểu chạy này một cách tùy tiện.
+Not necessarily. Skipping forking avoids child JVM startup overhead, yet removes the process boundary between Maven and tests, increasing the risk that tests mutate system properties or JVM state used by Maven/other plugins. Running multi-module parallel builds with `-T` without forking can introduce race conditions; Surefire documentation warns against combining those modes casually.
 
-**`argLine` chỉ có hiệu lực khi test được fork.** Khi `forkCount=0`, các JVM flags trong `argLine` **không được áp vào JVM Maven đã chạy từ trước**. Muốn cấu hình chính JVM Maven, dùng `MAVEN_OPTS`, `.mvn/jvm.config` hoặc công cụ khởi chạy theo mục đích thích hợp, không chờ Surefire thay đổi ngược dòng.
+**`argLine` only takes effect when tests are forked.** With `forkCount=0`, JVM flags in `argLine` **are not applied to the already-started Maven JVM**. To configure Maven's own JVM, use `MAVEN_OPTS`, `.mvn/jvm.config`, or appropriate launcher options rather than expecting Surefire to retroactively change it.
 
-### `forkCount=1C` và hiệu ứng CPU
+### `forkCount=1C` and CPU effects
 
-Giả sử môi trường có bốn CPU cores theo cách Maven/Surefire nhận diện, `forkCount=1C` có thể cho phép tối đa bốn test JVM đồng thời. Nhưng:
+Suppose the environment reports four CPU cores to Maven/Surefire; `forkCount=1C` allows up to four concurrent test JVMs. However:
 
-- Số cores nhìn thấy trong container có thể không phản ánh quota CPU thực.
-- Mỗi fork có heap, native memory, metaspace và thread riêng.
-- Test dùng DB/HTTP service vẫn có thể nghẽn ở tài nguyên chung.
-- Khi build reactor song song, tổng số JVM có thể tăng thêm theo số module cùng chạy.
+- Core counts visible inside containers may not match real CPU quotas.
+- Each fork allocates its own heap, native memory, metaspace, and threads.
+- Tests hitting a shared DB or HTTP service can still bottleneck on external resources.
+- In a parallel reactor build, total JVM count multiplies by the number of concurrently running modules.
 
-Đừng chọn `2C` hay `4C` chỉ vì có nhiều cores. Đo thời gian, RAM và độ ổn định của CI rồi điều chỉnh.
+Do not pick `2C` or `4C` solely because a machine has many cores. Measure duration, RAM, and CI stability before adjusting.
 
-## 4. Tham số `reuseForks`
+## 4. The `reuseForks` parameter
 
-`reuseForks` quyết định **vòng đời các forked JVM** khi có nhiều test classes.
+`reuseForks` controls the **lifecycle of forked JVMs** when there are multiple test classes.
 
 ### `reuseForks=true`
 
-Surefire có thể duy trì tối đa `forkCount` JVM và **tái sử dụng** chúng để chạy các test classes tiếp theo. Ví dụ:
+Surefire can keep up to `forkCount` JVMs alive and **reuse** them across subsequent test classes. For example:
 
 ~~~text
 forkCount=1, reuseForks=true
@@ -128,104 +128,104 @@ Maven JVM
         ├── AlphaTest
         ├── BetaTest
         └── GammaTest
-  -> forked JVM kết thúc khi đợt test hoàn thành
+  -> forked JVM exits when the test run completes
 ~~~
 
-PID `4101` là **ví dụ**, không phải đầu ra cố định.
+PID `4101` is an **example**, not fixed output.
 
-Ưu điểm:
+Pros:
 
-- Ít tạo JVM mới, giảm thời gian startup.
-- Có thể tận dụng khởi tạo classloader/framework/context trong cùng JVM.
-- Thích hợp khi test classes sạch trạng thái và không phụ thuộc thứ tự.
+- Fewer JVM startups, reducing launch overhead.
+- Can amortize classloader/framework/context initialization within the same JVM.
+- Suitable when test classes clean up state and are order-independent.
 
-Nhược điểm:
+Cons:
 
-- `static` fields, singleton, JVM system properties và thread nền có thể tồn tại giữa các test classes trong cùng fork.
-- Test lỗi có thể làm bẩn JVM dùng cho các lớp test đến sau.
-- Không đảm bảo một test được chạy trong JVM “mới tinh” khi đến lượt nó.
+- `static` fields, singletons, JVM system properties, and background threads can persist across test classes in the same fork.
+- A failing/dirty test can pollute the JVM for subsequent test classes.
+- No guarantee a test starts in a "fresh" JVM when its turn arrives.
 
 ### `reuseForks=false`
 
-Surefire tạo **JVM mới cho mỗi test class**, rồi kết thúc fork sau khi class đó chạy xong.
+Surefire spawns a **new JVM for each test class**, then shuts down that fork once the class finishes.
 
 ~~~text
 forkCount=1, reuseForks=false
 
 Maven JVM
-   ├── Test JVM PID=5101 -> AlphaTest -> kết thúc
-   ├── Test JVM PID=5102 -> BetaTest  -> kết thúc
-   └── Test JVM PID=5103 -> GammaTest -> kết thúc
+   ├── Test JVM PID=5101 -> AlphaTest -> exits
+   ├── Test JVM PID=5102 -> BetaTest  -> exits
+   └── Test JVM PID=5103 -> GammaTest -> exits
 ~~~
 
-Đây là mức cô lập **theo test class**. Trong một class có nhiều `@Test`, các phương thức đó vẫn chạy **trong cùng JVM** của class; không có quy tắc một fork mới trên mỗi method.
+This provides **per-test-class** isolation. Multiple `@Test` methods within the same class still run **in that class's single JVM**; there is no rule creating a fresh fork per method.
 
-Ưu điểm:
+Pros:
 
-- Hạn chế rò rỉ static state giữa test classes.
-- Mỗi class bắt đầu với heap/system properties mới ở cấp JVM.
-- Hữu ích khi hệ thống cũ có test stateful hoặc third-party libraries khó reset.
+- Prevents `static` state leakage across test classes.
+- Each class starts with a clean heap and fresh JVM-level system properties.
+- Helpful for legacy systems with stateful tests or third-party libraries that are hard to reset.
 
-Nhược điểm:
+Cons:
 
-- JVM startup lặp lại cho từng test class; có thể chậm đáng kể.
-- Tốn CPU và memory churn, nhất là số classes lớn.
-- **Không khắc phục** lỗi chia sẻ file/DB/cổng ngoài JVM.
-- Không đảm bảo phương thức trong một class độc lập với nhau.
+- Repeated JVM startups for every test class; can become noticeably slower.
+- Higher CPU and memory churn, especially with large class counts.
+- **Does not solve** shared external files, DBs, or ports outside the JVM.
+- Does not isolate methods within the same class from one another.
 
-### Bảng lựa chọn cơ bản
+### Basic selection table
 
-| `forkCount` | `reuseForks` | Hành vi | Tốc độ / cô lập |
+| `forkCount` | `reuseForks` | Behavior | Speed / isolation |
 | --- | --- | --- | --- |
-| `0` | Không có fork để tái sử dụng | Test trong JVM Maven. | Ít khởi tạo process, cô lập tiến trình thấp. |
-| `1` | `true` | Một JVM tái sử dụng giữa các test classes trong module. | Thường cân bằng giữa tốc độ và cô lập. |
-| `1` | `false` | JVM mới cho mỗi test class, tuần tự. | Cô lập class tốt hơn nhưng thường chậm nhất. |
-| `2` | `true` | Tối đa hai JVM, mỗi JVM chạy nhiều classes. | Có parallelism giữa forks, static có thể sống giữa các classes cùng fork. |
-| `2` | `false` | Tối đa hai JVM đồng thời, mỗi JVM dành cho một test class. | Tăng cô lập và mức song song, chi phí startup cao. |
+| `0` | No fork to reuse | Runs inside the Maven JVM. | Minimal process startup, low process isolation. |
+| `1` | `true` | One JVM reused across test classes in the module. | Usually balances speed and isolation. |
+| `1` | `false` | New JVM per test class, sequentially. | Better class isolation, usually slowest. |
+| `2` | `true` | Up to two JVMs, each running multiple classes. | Inter-fork parallelism; static state can persist per fork. |
+| `2` | `false` | Up to two concurrent JVMs, each dedicated to one class. | Higher isolation and parallelism, high startup cost. |
 
-**Mặc định Surefire 3.5.4:** `forkCount=1` và `reuseForks=true`. Hãy kiểm tra version thực của project, không dựa vĩnh viễn vào defaults của một phiên bản plugin khác.
+**Surefire 3.5.4 defaults:** `forkCount=1` and `reuseForks=true`. Check your project's actual plugin version instead of relying indefinitely on defaults from another release.
 
-## 5. Những gì fork cách ly được và không cách ly được
+## 5. What forking isolates and what it does not
 
-Đặt hai test classes vào **hai JVM khác nhau** sẽ cô lập những yếu tố như:
+Running two test classes in **two separate JVMs** isolates factors such as:
 
-- Biến `static` được nạp trong JVM của từng fork.
-- System properties được thay đổi trong một JVM bằng `System.setProperty`.
-- JVM heap và các object singleton nằm trong tiến trình.
-- Classloaders và những class initializers chạy trong JVM đó.
-- GC, heap pressure và một phần cấu hình JVM process.
+- `static` variables loaded inside each fork's JVM.
+- System properties modified in one JVM via `System.setProperty`.
+- JVM heap and process-scoped singletons.
+- Classloaders and class initializers executing inside that JVM.
+- GC, heap pressure, and process-level JVM settings.
 - Process-local native state.
 
-Nhưng **không tự cô lập**:
+However, it **does not automatically isolate**:
 
-- Database schema và các bản ghi.
-- File trên filesystem mà nhiều JVM cùng truy cập.
-- Cổng mạng TCP cố định.
-- Redis, Kafka, service HTTP, external queues.
-- Environment variables đã được copy từ parent mà các fork cùng sử dụng.
-- Shared directories, logs, report paths hoặc các singleton phía server.
-- Các test methods **bên trong cùng một test class**.
+- Database schemas and rows.
+- Files on the filesystem accessed by multiple JVMs.
+- Fixed TCP network ports.
+- Redis, Kafka, HTTP services, or external queues.
+- Environment variables copied from the parent and shared across forks.
+- Shared directories, logs, report paths, or server-side singletons.
+- Test methods **inside the same test class**.
 
-Ví dụ hai classes dùng cùng database:
+Example of two classes sharing a database:
 
 ~~~text
 AlphaTest (JVM #1) -> TRUNCATE TABLE accounts
 BetaTest  (JVM #2) -> SELECT FROM accounts
 ~~~
 
-Dù JVM riêng biệt, test vẫn có thể flake do dùng chung DB. Giải pháp là test data isolation, transaction rollback, unique schema/database, Testcontainers hoặc service sandbox, chứ không chỉ đổi `reuseForks`.
+Even in separate JVMs, tests can flake due to the shared DB. The fix is test data isolation, transaction rollback, unique schemas/databases, Testcontainers, or sandboxed services—not merely toggling `reuseForks`.
 
-### Biến static và phạm vi classloader
+### Static variables and classloader scope
 
-`static` thuộc **class được nạp bởi một classloader**. Trong ví dụ JUnit/Surefire thông dụng, các test classes cùng fork có thể thấy cùng static state của helper class. Tuy nhiên một runner/provider đặc biệt có thể dùng classloader isolation khác. Do đó khi so sánh trạng thái static qua classes, nên **quan sát PID lẫn counter**, thay vì coi mọi tình huống classloader đều hoạt động y hệt.
+`static` fields belong to the **class loaded by a classloader**. In typical JUnit/Surefire runs, test classes in the same fork observe the same static state on a helper class. However, specialized runners/providers may use different classloader isolation. Therefore, when comparing static state across classes, **observe both PID and counters**, rather than assuming all classloaders behave identically.
 
-**Không dùng kỳ vọng “biến static luôn trở về 0 trước mỗi `@Test`”.** JUnit Jupiter mặc định tạo test instance mới theo method, nhưng không tự reset class static fields.
+**Do not expect "`static` fields always reset to 0 before each `@Test`."** JUnit Jupiter creates a new test instance per method by default, yet does not reset static fields on the class.
 
-## 6. `argLine`, `systemPropertyVariables` và cấu hình JVM test
+## 6. `argLine`, `systemPropertyVariables`, and test JVM config
 
 ### `argLine`
 
-`argLine` chuyển **JVM options** cho forked test process. Ví dụ:
+`argLine` passes **JVM options** to the forked test process. Example:
 
 ~~~xml
 <configuration>
@@ -235,28 +235,28 @@ Dù JVM riêng biệt, test vẫn có thể flake do dùng chung DB. Giải phá
 </configuration>
 ~~~
 
-Trong test:
+Inside a test:
 
 ~~~java
 String origin = System.getProperty("demo.origin", "<none>");
 ~~~
 
-Khi có fork, giá trị có thể là `argLine`. Khi `forkCount=0`, `argLine` **không khởi động lại Maven JVM** để đặt property/heap, nên không dự đoán giá trị đó sẽ tự xuất hiện.
+When forked, the value will be `argLine`. With `forkCount=0`, `argLine` **does not restart the Maven JVM** to apply properties or heap limits, so do not expect that value to appear.
 
-Những JVM flags thường thấy:
+Common JVM flags:
 
-| Tùy chọn | Mục đích | Lưu ý |
+| Option | Purpose | Notes |
 | --- | --- | --- |
-| `-Xmx256m` | Giới hạn Java heap của mỗi fork. | Không giới hạn tổng RSS/native memory của tiến trình. |
-| `-Ddemo.mode=test` | Set JVM system property. | Tránh truyền secret theo cách này. |
-| `--add-opens=...` | Mở package/module cho reflective access khi thật sự cần. | Dựa vào tài liệu library và JDK; không mở tràn lan. |
-| `-ea` | Bật Java assertions. | JUnit assertions độc lập với Java `assert` keyword. |
+| `-Xmx256m` | Caps Java heap per fork. | Does not cap total RSS or native memory of the process. |
+| `-Ddemo.mode=test` | Sets a JVM system property. | Avoid passing secrets this way. |
+| `--add-opens=...` | Opens packages/modules for reflection when genuinely needed. | Follow library and JDK docs; do not open indiscriminately. |
+| `-ea` | Enables Java assertions. | JUnit assertions work independently of Java's `assert` keyword. |
 
-Nếu có `forkCount=4` và mỗi JVM dùng `-Xmx1g`, tổng heap cap của các fork có thể lên tới khoảng 4 GiB **chưa tính Maven JVM** và native memory. Đừng đặt `-Xmx` chỉ theo RAM của một fork.
+With `forkCount=4` and `-Xmx1g` per JVM, combined fork heaps can reach roughly 4 GiB **before counting the Maven JVM** and native memory. Do not size `-Xmx` based on a single fork's budget alone.
 
 ### `systemPropertyVariables`
 
-Khi cần truyền property vào test process mà không yêu cầu JVM flag tùy ý, Surefire hỗ trợ:
+When passing properties to the test process without arbitrary JVM flags, Surefire supports:
 
 ~~~xml
 <configuration>
@@ -267,59 +267,59 @@ Khi cần truyền property vào test process mà không yêu cầu JVM flag tù
 </configuration>
 ~~~
 
-Trong Java:
+In Java:
 
 ~~~java
 String mode = System.getProperty("demo.mode");
 ~~~
 
-Properties trong XML có thể tham chiếu Maven expressions, nhưng không phải mọi kiểu dữ liệu/đối tượng đều được chuyển thành chuỗi như bạn mong đợi. Đối với dữ liệu phức tạp, đọc tài liệu goal và xác minh giá trị thực.
+XML properties can reference Maven expressions, though not every object type converts to strings as expected. For complex values, consult goal docs and verify the actual value at runtime.
 
-**Đừng nhầm ba tầng:**
+**Do not confuse three layers:**
 
-1. `-Dtest.forkCount=2` là **Maven user property**, nếu POM tham chiếu nó để cấu hình `forkCount`.
-2. `<systemPropertyVariables>` truyền **JVM system properties** vào bối cảnh chạy test.
-3. `System.getProperty(...)` là **Java API** đọc property trong JVM test đang thực thi.
+1. `-Dtest.forkCount=2` is a **Maven user property** if referenced by the POM to configure `forkCount`.
+2. `<systemPropertyVariables>` passes **JVM system properties** into the test runtime.
+3. `System.getProperty(...)` is the **Java API** reading properties inside the running test JVM.
 
-Một option truyền vào Maven CLI không có nghĩa mọi goal sẽ dùng nó: nó phải được tham chiếu hoặc là user property hợp lệ của parameter/plugin.
+Passing an option on the Maven CLI does not mean every goal uses it: it must be referenced or be a valid user property for the parameter/plugin.
 
-### Placeholder `${surefire.forkNumber}`
+### The `${surefire.forkNumber}` placeholder
 
-Surefire hỗ trợ placeholder `${surefire.forkNumber}` để gán số fork cho các giá trị như `argLine`, system properties hoặc environment variables theo phiên bản hỗ trợ.
+Surefire supports the `${surefire.forkNumber}` placeholder to inject the fork number into parameters such as `argLine`, system properties, or environment variables in supported versions.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <argLine>-Xmx256m -Ddemo.forkNumber=${surefire.forkNumber}</argLine>
 ~~~
 
-Với `forkCount=2`, giá trị thường được thay bằng các số nhận diện fork, chẳng hạn `1` hoặc `2`. **Không coi forkNumber là PID**. Nó là chỉ số do Surefire gán để phục vụ việc phân vùng tài nguyên; PID do OS quyết định.
+With `forkCount=2`, the value is typically substituted with fork identifiers such as `1` or `2`. **Do not treat `forkNumber` as an OS PID.** It is an index assigned by Surefire to partition resources; PIDs are assigned by the OS.
 
-Trong reactor có `mvn -T ...`, phạm vi fork numbers có thể tính theo đồng thời của module executions và không đơn giản chỉ là 1 đến `forkCount`. Đừng hard-code port/tên file theo kỳ vọng một thứ tự cố định nếu còn có các module chạy đồng thời.
+In a reactor using `mvn -T ...`, fork numbers can reflect concurrent module executions and may not simply range from 1 to `forkCount`. Do not hardcode ports or filenames assuming a fixed sequence when multiple modules run concurrently.
 
-### Late property replacement với `@{argLine}`
+### Late property replacement with `@{argLine}`
 
-Khi kết hợp Surefire với plugin thay đổi property `argLine` trong quá trình build, chẳng hạn JaCoCo Maven Plugin `prepare-agent`, tài liệu Surefire mô tả **late property replacement** bằng `@{argLine}`:
+When combining Surefire with a plugin that modifies the `argLine` property during the build — such as JaCoCo Maven Plugin `prepare-agent` — Surefire documents **late property replacement** via `@{argLine}`:
 
 ~~~xml
 <argLine>@{argLine} -Xmx512m</argLine>
 ~~~
 
-Điều này cho phép đọc property `argLine` **tại lúc goal Surefire được thực thi**, thay vì quá sớm khi Maven model được nội suy. Chỉ sử dụng khi cấu hình plugin thực sự cần; nên khởi tạo property rỗng hoặc theo tài liệu plugin để tránh truyền placeholder chưa được thay thế vào Java launcher.
+This evaluates `argLine` **at the time the Surefire goal runs**, rather than prematurely during Maven model interpolation. Use it only when your plugin configuration needs it; initialize an empty property or follow plugin docs to avoid passing an unexpanded placeholder to the Java launcher.
 
-**Không thêm snippet này vào POM runnable trong bài**: ví dụ chính không dùng JaCoCo và có `argLine` tường minh phục vụ quan sát fork.
+**Do not add this snippet to the runnable POM in this lesson**: the main example does not use JaCoCo and sets an explicit `argLine` to observe forking.
 
-## 7. Ví dụ Maven + JUnit 5 + Java 17 hoàn chỉnh
+## 7. Complete Maven + JUnit 5 + Java 17 example
 
-Ta tạo một module Maven nhỏ có:
+We will build a small Maven module containing:
 
-- Một lớp Java ứng dụng để test kết quả.
-- Một helper test lưu bộ đếm `static` và in PID.
-- Hai lớp test độc lập `AlphaTest` và `BetaTest`.
-- Surefire Plugin 3.5.4 và JUnit Jupiter 5.11.4.
-- Cấu hình fork điều khiển bằng hai Maven properties để thay đổi chế độ **mà không sửa POM**.
+- An application Java class to test calculation results.
+- A test helper tracking a `static` counter and printing the PID.
+- Two independent test classes, `AlphaTest` and `BetaTest`.
+- Surefire Plugin 3.5.4 and JUnit Jupiter 5.11.4.
+- Fork configuration driven by two Maven properties so modes can be switched **without editing the POM**.
 
-### 7.1. Cây thư mục
+### 7.1. Directory tree
 
 ~~~text
 surefire-fork-demo/
@@ -339,11 +339,11 @@ surefire-fork-demo/
             └── junit-platform.properties
 ~~~
 
-File `junit-platform.properties` sẽ tắt thread parallelism của JUnit để chúng ta tập trung vào cách Surefire fork JVM. Dù vậy, **thứ tự test classes không được dựa vào như một giả định**.
+`junit-platform.properties` disables JUnit's thread parallelism so we can focus on Surefire JVM forking. Even so, **test class execution order must never be relied upon as an assumption**.
 
-### 7.2. POM đầy đủ
+### 7.2. Complete POM
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -399,21 +399,21 @@ Tạo `pom.xml`:
 </project>
 ~~~
 
-Giải thích:
+Explanation:
 
-- `<maven.compiler.release>17</maven.compiler.release>` yêu cầu Compiler Plugin biên dịch tương thích Java 17.
-- `junit-jupiter` có `scope=test`: Jupiter API và engine được tải vào test classpath.
-- Surefire 3.5.4 có thể thực thi JUnit Jupiter tests qua JUnit Platform provider.
-- `<forkCount>${test.forkCount}</forkCount>` và `<reuseForks>${test.reuseForks}</reuseForks>` lấy giá trị từ Maven properties. CLI có thể override `test.forkCount`/`test.reuseForks` của POM mẫu.
-- `argLine` giới hạn heap mỗi fork và đặt system properties để quan sát việc fork.
-- `systemPropertyVariables` đặt `demo.mode=unit` cho bối cảnh test.
-- `failIfNoTests=true` giúp build thất bại nếu Surefire không tìm thấy test nào. Mặc định của goal không nhất thiết giống lựa chọn này.
+- `<maven.compiler.release>17</maven.compiler.release>` instructs the Compiler Plugin to compile for Java 17.
+- `junit-jupiter` with `scope=test` loads Jupiter API and engine onto the test classpath.
+- Surefire 3.5.4 runs JUnit Jupiter tests via the JUnit Platform provider.
+- `<forkCount>${test.forkCount}</forkCount>` and `<reuseForks>${test.reuseForks}</reuseForks>` read Maven properties so CLI flags can override them in the sample POM.
+- `argLine` caps heap per fork and sets system properties to observe forking.
+- `systemPropertyVariables` passes `demo.mode=unit` into the test context.
+- `failIfNoTests=true` fails the build if Surefire finds no tests. Goal defaults elsewhere may differ.
 
-**Chú ý:** tên `test.forkCount` và `test.reuseForks` là **Maven properties riêng của POM ví dụ**, không phải tên bất biến của Surefire. Surefire còn có các user properties trực tiếp của goal như `forkCount` và `reuseForks`; dùng các property tự đặt giúp demo thể hiện rõ cách POM truyền giá trị.
+**Note:** `test.forkCount` and `test.reuseForks` are **custom Maven properties in the sample POM**, not fixed Surefire names. Surefire also has direct goal user properties `forkCount` and `reuseForks`; using custom properties demonstrates how POMs forward values cleanly.
 
-### 7.3. Java class dùng làm đối tượng kiểm thử
+### 7.3. Java class under test
 
-Tạo `src/main/java/demo/Calculator.java`:
+Create `src/main/java/demo/Calculator.java`:
 
 ~~~java
 package demo;
@@ -432,23 +432,23 @@ public final class Calculator {
 }
 ~~~
 
-Đây là Java 17 hợp lệ, không dùng thư viện ngoài JDK.
+This is valid Java 17 using no external libraries.
 
-Sau build có thể chạy:
+After building, you can run:
 
 ~~~bash
 java -cp target/classes demo.Calculator
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 2 + 4 = 6
 ~~~
 
-### 7.4. Helper quan sát process và static state
+### 7.4. Helper observing process and static state
 
-Tạo `src/test/java/demo/StateProbe.java`:
+Create `src/test/java/demo/StateProbe.java`:
 
 ~~~java
 package demo;
@@ -478,15 +478,15 @@ final class StateProbe {
 }
 ~~~
 
-`ProcessHandle.current().pid()` hoạt động từ Java 9+, nên hợp lệ với Java 17. `AtomicInteger` giúp tăng bộ đếm an toàn nếu thread parallelism được bật về sau; tuy vậy nó **không biến mọi trạng thái bên ngoài thành thread-safe**.
+`ProcessHandle.current().pid()` works from Java 9+, so it is valid on Java 17. `AtomicInteger` makes counter increments safe if thread parallelism is later enabled; however, it **does not make external state thread-safe**.
 
-`EVENTS` là biến static nằm trong JVM/classloader đã nạp `StateProbe`. Khi lớp test khác chạy trong cùng JVM và cùng loader, nó có thể thấy count tiếp tục tăng; khi dùng JVM mới, biến này bắt đầu lại từ đầu.
+`EVENTS` is a static field belonging to the JVM/classloader that loaded `StateProbe`. When another test class runs in the same JVM and classloader, the counter keeps incrementing; in a new JVM, it starts fresh from zero.
 
-Chương trình **không đưa assertion vào giá trị chính xác của PID, event count hoặc fork number**. Những giá trị đó phụ thuộc môi trường và lịch phân phối test classes; đặt assertion cứng sẽ tạo test không ổn định.
+The program **places no assertions on exact PIDs, event counts, or fork numbers**. Those values depend on the environment and test scheduling; hardcoding assertions on them would create flaky tests.
 
-### 7.5. Test class thứ nhất
+### 7.5. First test class
 
-Tạo `src/test/java/demo/AlphaTest.java`:
+Create `src/test/java/demo/AlphaTest.java`:
 
 ~~~java
 package demo;
@@ -512,11 +512,11 @@ class AlphaTest {
 }
 ~~~
 
-Các assertions kiểm tra **hành vi thực của ứng dụng**, không phụ thuộc thứ tự chạy hoặc count của helper.
+Assertions verify **actual application behavior**, independent of run order or helper counters.
 
-### 7.6. Test class thứ hai
+### 7.6. Second test class
 
-Tạo `src/test/java/demo/BetaTest.java`:
+Create `src/test/java/demo/BetaTest.java`:
 
 ~~~java
 package demo;
@@ -542,21 +542,21 @@ class BetaTest {
 }
 ~~~
 
-Hai lớp có tên `*Test` nên phù hợp các quy tắc tìm test class thông dụng của Surefire. Tổng cộng có **4 test methods**.
+Both classes end with `Test`, matching Surefire's standard discovery conventions. Total: **4 test methods**.
 
-### 7.7. Tắt JUnit thread parallelism trong bài
+### 7.7. Disabling JUnit thread parallelism for this demo
 
-Tạo `src/test/resources/junit-platform.properties`:
+Create `src/test/resources/junit-platform.properties`:
 
 ~~~properties
 junit.jupiter.execution.parallel.enabled=false
 ~~~
 
-Đây là cấu hình của **JUnit Jupiter**, không phải `forkCount` của Surefire. Tắt parallelism ở tầng JUnit giúp tập trung quan sát JVM forks. **Không suy ra** tắt parallelism nội bộ sẽ khiến `forkCount=2` hết khả năng tạo hai JVM cho các test classes khác nhau.
+This configures **JUnit Jupiter**, not Surefire's `forkCount`. Disabling JUnit-level parallelism keeps focus on JVM forks. **Do not infer** that disabling internal thread parallelism prevents `forkCount=2` from spawning two JVMs for different test classes.
 
-### 7.8. Build và chạy mặc định
+### 7.8. Build and default run
 
-Trong thư mục chứa `pom.xml`:
+In the directory containing `pom.xml`:
 
 ~~~bash
 mvn --version
@@ -564,164 +564,164 @@ java -version
 mvn clean test
 ~~~
 
-Nếu JDK, Maven và repositories phù hợp, Surefire chạy 4 test methods không lỗi. Ví dụ phần thống kê của plugin **về mặt ý nghĩa**:
+With compatible JDK, Maven, and repositories, Surefire runs all 4 test methods without errors. Representative plugin summary:
 
 ~~~text
 Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ~~~
 
-Đây là **đoạn tóm tắt**, không phải toàn bộ stdout cố định vì log có thể chứa tên lớp, thời gian, PID, thứ tự test và đường dẫn.
+This is a **summary**, not fixed complete stdout, as logs include class names, timings, PIDs, test order, and paths.
 
-Sau lệnh trên:
+After that command:
 
 ~~~bash
 java -cp target/classes demo.Calculator
 ~~~
 
-stdout chính xác của lệnh Java:
+Exact stdout of the Java command:
 
 ~~~text
 2 + 4 = 6
 ~~~
 
-## 8. Thí nghiệm 1 — một JVM được tái sử dụng
+## 8. Experiment 1 — a single reused JVM
 
-POM mặc định tương đương:
+The default POM corresponds to:
 
 ~~~xml
 <forkCount>1</forkCount>
 <reuseForks>true</reuseForks>
 ~~~
 
-Có thể chạy tường minh:
+You can also invoke it explicitly:
 
 ~~~bash
 mvn -Dtest.forkCount=1 -Dtest.reuseForks=true clean test
 ~~~
 
-Với một Maven module, Surefire thông thường dùng một test JVM để chạy cả `AlphaTest` và `BetaTest`. Các dòng `StateProbe.report` có thể nhìn thấy:
+For a single Maven module, Surefire normally uses one test JVM for both `AlphaTest` and `BetaTest`. `StateProbe.report` lines may look like:
 
 ~~~text
 AlphaTest.additionWorks pid=4101 event=1 fork=1 origin=argLine mode=unit
 BetaTest.negativeNumbersWork pid=4101 event=3 fork=1 origin=argLine mode=unit
 ~~~
 
-**Đây là ví dụ định dạng**, không phải stdout phải khớp: PID và thứ tự methods/classes không cố định; event count gắn với thứ tự thực thi. Điều cần tìm là:
+**This illustrates the format**, not exact required stdout: PIDs and method/class ordering vary; event counts follow execution order. Key observations:
 
-- **Cùng PID** trong hai test classes vì dùng lại forked JVM.
-- `origin=argLine` chứng tỏ JVM forked nhận property trong `argLine`.
-- `fork=1` phù hợp khi chỉ có một fork trong module thông thường.
-- Bộ đếm static `EVENTS` có thể tăng qua nhiều test methods/classes trong cùng classloader.
+- **Same PID** across both test classes because the forked JVM was reused.
+- `origin=argLine` confirms the forked JVM received properties from `argLine`.
+- `fork=1` matches a single fork in a standard module.
+- Static counter `EVENTS` increments across test methods and classes in the same classloader.
 
-Dù JUnit thường tạo instance mới cho mỗi method, `static` vẫn tồn tại cho đến khi classloader/JVM bị giải phóng. **Test independence phải đến từ thiết kế test**, không chỉ từ việc JUnit khởi tạo instance mới.
+Even though JUnit normally instantiates a fresh test object per method, `static` fields persist until the classloader/JVM exits. **Test independence must come from test design**, not merely JUnit's per-method instantiation.
 
-## 9. Thí nghiệm 2 — JVM mới cho mỗi test class
+## 9. Experiment 2 — a new JVM per test class
 
-Chỉ đổi config bằng Maven user properties:
+Change settings via Maven user properties:
 
 ~~~bash
 mvn -Dtest.forkCount=1 -Dtest.reuseForks=false clean test
 ~~~
 
-Với hai test classes, Surefire tạo JVM riêng cho `AlphaTest` và `BetaTest` theo chính sách không tái sử dụng. Dòng log minh họa:
+With two test classes, Surefire spawns separate JVMs for `AlphaTest` and `BetaTest` per the no-reuse policy. Illustrative log output:
 
 ~~~text
 AlphaTest.additionWorks pid=5101 event=1 fork=1 origin=argLine mode=unit
 BetaTest.negativeNumbersWork pid=5102 event=1 fork=1 origin=argLine mode=unit
 ~~~
 
-**Kỳ vọng trọng tâm:** hai classes có **PID khác nhau**. `event=1` là ví dụ khi đó là sự kiện đầu tiên của mỗi class trong fork mới; vì mỗi class có hai methods và thứ tự methods không cố định, không nên gắn một method cụ thể với event=1 trong assertion.
+**Primary expectation:** the two classes show **different PIDs**. `event=1` illustrates the first event of each class in its fresh fork; since each class has two methods and method order is not fixed, do not hardcode assertions tying a specific method to `event=1`.
 
-Điểm đáng nhớ:
+Key takeaways:
 
-- `forkCount=1` giới hạn mức đồng thời **một JVM một lúc**.
-- `reuseForks=false` vẫn có thể tạo **nhiều JVM nối tiếp nhau**, mỗi class một JVM.
-- Số lần khởi động process tăng theo số test classes, nên thời gian có thể tăng đáng kể.
-- **Hai test methods trong cùng `AlphaTest` vẫn dùng chung JVM**. Nếu method 1 làm bẩn static hoặc system properties, method 2 vẫn có thể chịu ảnh hưởng.
+- `forkCount=1` caps concurrency at **one JVM at a time**.
+- `reuseForks=false` still creates **multiple sequential JVMs**, one per class.
+- Process startups scale with the number of test classes, which can noticeably increase build time.
+- **Both test methods inside `AlphaTest` still share the same JVM.** If method 1 pollutes static state or system properties, method 2 can still be affected.
 
-Nếu bạn đang điều tra một bộ test bị lỗi ngẫu nhiên, chạy riêng từng class trong JVM mới có thể là phép thử chẩn đoán tốt; nhưng cấu hình đó **không sửa nguyên nhân gốc** của trạng thái dùng chung.
+When diagnosing intermittent failures, running each class in a fresh JVM is a useful diagnostic probe, though it **does not fix the root cause** of shared state.
 
-## 10. Thí nghiệm 3 — hai JVM có thể chạy đồng thời
+## 10. Experiment 3 — two JVMs running concurrently
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -Dtest.forkCount=2 -Dtest.reuseForks=true clean test
 ~~~
 
-Surefire có thể tạo tối đa hai forked JVM; các lớp test được phân phát giữa những fork này.
+Surefire can launch up to two forked JVMs and distribute test classes across them.
 
-Có thể nhìn thấy:
+You may observe:
 
 ~~~text
 AlphaTest.additionWorks pid=6101 event=1 fork=1 origin=argLine mode=unit
 BetaTest.negativeNumbersWork pid=6102 event=1 fork=2 origin=argLine mode=unit
 ~~~
 
-Đây chỉ là **ví dụ**, vì không có bảo đảm class nào gán cho fork nào, có đúng hai JVM được tạo trong mọi lần chạy, hay log xuất hiện theo thứ tự nào.
+This is strictly an **example**, with no guarantee which fork gets which class, whether two JVMs are always spawned in every run, or in what order logs print.
 
-Khi dùng nhiều forks:
+When using multiple forks:
 
-- Hai tiến trình có heap/static riêng.
-- Chúng có thể chạy đồng thời, cần tránh đụng file/port/DB.
-- Tổng memory của các fork tăng theo số JVM thực.
-- `${surefire.forkNumber}` có ích để tạo **tên thư mục/file/DB schema riêng theo fork** trong các hệ thống hỗ trợ, nhưng không thay cho test cleanup.
+- Each process has its own heap and static fields.
+- They can run concurrently, so avoid colliding on files, ports, or DB state.
+- Combined memory scales with the number of active JVMs.
+- `${surefire.forkNumber}` helps create **per-fork directories, files, or DB schemas** where supported, though it does not replace test cleanup.
 
-Nếu nhiều test classes chỉ tốn vài mili-giây, tạo JVM mới và phân phối có thể tốn thời gian hơn lợi ích concurrency. Phải benchmark trên CI thật.
+If many test classes only take milliseconds each, spawning and coordinating extra JVMs can cost more than concurrency saves. Always benchmark on real CI runners.
 
-### Tùy chọn `forkCount=1C`
+### Option `forkCount=1C`
 
-Có thể thử:
+You can test:
 
 ~~~bash
 mvn -Dtest.forkCount=1C -Dtest.reuseForks=true test
 ~~~
 
-`1C` tính theo số cores, không phải “một JVM duy nhất”. Cách tính số cores có thể chịu ảnh hưởng container/JDK. Đối với laptop hoặc CI runner giới hạn RAM, giá trị lớn có thể dẫn đến memory pressure. Không chọn giá trị theo một benchmark duy nhất không đại diện.
+`1C` scales with CPU cores, not "one JVM total." Core detection can be influenced by containers/JDKs. On laptops or memory-constrained CI runners, high values can cause memory pressure. Never choose a value from a single unrepresentative benchmark.
 
-## 11. Thí nghiệm 4 — tắt fork để hiểu khác biệt
+## 11. Experiment 4 — disabling forks to understand the difference
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -Dtest.forkCount=0 -Dtest.reuseForks=true clean test
 ~~~
 
-Với `forkCount=0`, test không được chạy trong forked JVM con của Surefire mà thực thi trong JVM Maven. Vì vậy:
+With `forkCount=0`, tests do not run in a Surefire child JVM; they execute inside Maven's own JVM. Consequently:
 
-- `ProcessHandle.current().pid()` có thể trùng PID của Maven process.
-- Các option `-Xmx256m`, `-Ddemo.origin=argLine` và `-Ddemo.forkNumber=...` trong `argLine` **không có tác dụng đặt giá trị cho Maven JVM đã khởi động**.
-- `StateProbe` vẫn có static state trong classloader của bối cảnh test, nhưng ranh giới process với Maven biến mất.
-- Nếu `origin` được in là `<none>`, đó là điều hợp lý cho môi trường chưa set property bên ngoài. Nếu Maven đã được chạy với một property cùng tên, giá trị có thể khác; không dùng một dòng log để khẳng định tuyệt đối.
+- `ProcessHandle.current().pid()` matches Maven's process PID.
+- Options `-Xmx256m`, `-Ddemo.origin=argLine`, and `-Ddemo.forkNumber=...` in `argLine` **do not take effect on the already-launched Maven JVM**.
+- `StateProbe` still holds static state in the test context classloader, yet the process boundary with Maven disappears.
+- Printing `origin` as `<none>` makes sense when no external property was set. If Maven itself was launched with a property of the same name, the value may differ; do not treat one log line as an absolute rule.
 
-**Không bắt buộc test phải thất bại trong mode này.** Bốn assertions về `Calculator` vẫn đúng và test có thể PASS; mục đích là quan sát môi trường, không cố tình làm hỏng chương trình.
+**Tests do not have to fail in this mode.** All four `Calculator` assertions remain true and pass; the goal is to observe the execution environment, not intentionally break the code.
 
-### Khi nào không nên dùng `forkCount=0`?
+### When should `forkCount=0` be avoided?
 
-- Khi test thay đổi system properties hoặc thread state có thể làm bẩn Maven JVM.
-- Khi test dùng Java agent/JVM flags riêng qua `argLine`.
-- Khi dự án cần giới hạn heap riêng cho test.
-- Khi build có nhiều modules chạy song song bằng `-T`.
-- Khi test có native library, app server hoặc instrumentation có thể ảnh hưởng lâu dài tới process.
+- When tests modify system properties or thread state that can corrupt Maven's JVM.
+- When tests require Java agents or custom JVM flags via `argLine`.
+- When the project needs dedicated heap limits for tests.
+- When multi-module builds run in parallel with `-T`.
+- When tests load native libraries, app servers, or instrumentation with lasting process-wide side effects.
 
-Đặt `forkCount=0` không phải “tối ưu luôn tốt hơn”; hãy kiểm chứng trạng thái, tính ổn định và lợi ích về thời gian.
+Setting `forkCount=0` is not "always faster and better"; verify state hygiene, stability, and actual timing gains.
 
-## 12. Cô lập theo class không có nghĩa cô lập theo method
+## 12. Per-class isolation does not mean per-method isolation
 
-Một hiểu nhầm thường gặp:
+A common misconception:
 
-> “Tôi đã đặt `reuseForks=false`, nên mỗi `@Test` chạy trong JVM mới.”
+> "I set `reuseForks=false`, so every `@Test` runs in a brand-new JVM."
 
-Điều này **sai**. Chính sách này tạo fork mới **theo test class**. Các methods của một class vẫn có thể chia sẻ:
+This is **false**. That setting creates a fresh fork **per test class**. Methods inside one class still share:
 
-- Static fields của class và helper classes.
-- JVM system properties mà một method vừa sửa.
-- Temp files và database records.
-- Threads, caches, singleton.
-- Các resources được nạp bởi classloader của class.
+- `static` fields on the class and helper classes.
+- JVM system properties modified by an earlier method.
+- Temp files and database records.
+- Threads, caches, and singletons.
+- Resources loaded by the class's classloader.
 
-Ví dụ **cố ý dễ bị lỗi**:
+**Intentionally fragile** example:
 
 ~~~java
 class BadTest {
@@ -741,9 +741,9 @@ class BadTest {
 }
 ~~~
 
-Đoạn trên là **minh họa một anti-pattern**, không phải file test trong demo. Hai methods cùng cộng biến static và đều kỳ vọng 1; dù tạo fork riêng cho `BadTest`, chúng vẫn chạy trong cùng JVM đó, nên một assertion có thể thất bại, phụ thuộc thứ tự.
+This illustrates an **anti-pattern**, not a test file in the demo. Both methods increment the static counter and expect `1`; even with a dedicated fork for `BadTest`, both run in that same JVM, so one assertion fails depending on execution order.
 
-Cách tốt hơn là dùng fixture có phạm vi rõ:
+A better approach uses scoped fixtures:
 
 ~~~java
 class BetterTest {
@@ -763,27 +763,27 @@ class BetterTest {
 }
 ~~~
 
-Với JUnit Jupiter lifecycle mặc định **`PER_METHOD`**, mỗi method có một test instance mới, nên instance field có thể bắt đầu lại từ 0. Nếu đổi sang `@TestInstance(PER_CLASS)`, quy tắc chia sẻ instance thay đổi; vì vậy cũng phải đọc cấu hình JUnit thật.
+Under JUnit Jupiter's default **`PER_METHOD`** lifecycle, each method receives a new test instance, so instance fields reset to 0. If switched to `@TestInstance(PER_CLASS)`, instance sharing changes; always verify JUnit configuration too.
 
-**Cách cô lập đúng:** chọn đúng fixture lifecycle, reset state, test data independence, cleanup trong `@AfterEach`/`@AfterAll`, không phụ thuộc vào test order. Forking chỉ là một tầng bảo vệ bổ sung.
+**Proper isolation:** pick the right fixture lifecycle, reset state, maintain test data independence, clean up in `@AfterEach`/`@AfterAll`, and avoid order dependence. Forking is an extra safeguard, not a substitute.
 
-## 13. System properties, môi trường và trạng thái có thể rò rỉ
+## 13. System properties, environment, and leakable state
 
-### 13.1. System properties dùng chung trong một JVM
+### 13.1. System properties are shared within a JVM
 
 ~~~java
 System.setProperty("app.mode", "test-A");
 ~~~
 
-Lời gọi trên thay đổi một property cấp JVM. Nếu hai test classes chạy trong cùng fork khi `reuseForks=true`, class chạy sau có thể thấy giá trị đã bị thay bởi class trước. Nếu mỗi class chạy JVM mới, giá trị sửa ở JVM cũ không được mang sang chỉ vì chúng có cùng POM.
+This mutates a JVM-wide property. If two test classes share a fork under `reuseForks=true`, the second class sees the value set by the first. If each class gets a fresh JVM, mutations in the old JVM do not carry over merely because both share the same POM.
 
-Một pattern reset có kiểm soát:
+A controlled reset pattern:
 
 ~~~java
 String oldValue = System.getProperty("app.mode");
 try {
     System.setProperty("app.mode", "test-A");
-    // Đoạn gọi logic cần kiểm thử
+    // Invoke logic under test
 } finally {
     if (oldValue == null) {
         System.clearProperty("app.mode");
@@ -793,166 +793,166 @@ try {
 }
 ~~~
 
-Đây là **mảnh mã minh họa**, phải đặt trong một test method/fixture phù hợp. Nó giảm nguy cơ rò rỉ property giữa tests tuần tự, nhưng **không an toàn nếu các tests song song cùng sửa một key**. Khi parallelism được bật, cần test isolation mạnh hơn hoặc resource locks theo framework.
+This is an **illustrative code snippet** to place inside a suitable test method/fixture. It prevents property leakage across sequential tests, though it **is not safe if parallel tests mutate the same key simultaneously**. When parallelism is enabled, stronger isolation or framework resource locks are needed.
 
-### 13.2. Environment variables khác system properties
+### 13.2. Environment variables differ from system properties
 
-- `System.getProperty("key")` đọc JVM system property.
-- `System.getenv("KEY")` đọc environment variable của process.
-- `-Dkey=value` trong Java launcher đặt system property.
-- `<environmentVariables>` của Surefire có thể cấu hình environment cho forked process theo khả năng plugin version.
+- `System.getProperty("key")` reads a JVM system property.
+- `System.getenv("KEY")` reads a process environment variable.
+- `-Dkey=value` on the Java launcher sets a system property.
+- Surefire `<environmentVariables>` configures the forked process's environment per plugin version support.
 
-System properties có thể được sửa bằng Java API; environment variables thông thường không nên được coi là một map có thể sửa tùy ý từ Java code trong cùng process.
+System properties are mutable via Java APIs; standard OS environment variables should not be treated as a map freely mutable from Java code within the same process.
 
-Nhiều forked JVM có thể **kế thừa cùng environment** ban đầu, nên không tự tạo các credential, cổng hoặc schema khác nhau nếu bạn không cấu hình.
+Multiple forked JVMs **inherit the same initial environment**, so they will not automatically receive distinct credentials, ports, or schemas unless configured explicitly.
 
-### 13.3. Không dùng chung cổng/file giữa forks
+### 13.3. Never share ports or files across forks
 
-Giả sử test mở server trên port `8080`:
+Suppose tests start a server on port `8080`:
 
 ~~~text
-fork #1 -> bind localhost:8080  (thành công)
+fork #1 -> bind localhost:8080  (succeeds)
 fork #2 -> bind localhost:8080  (BindException)
 ~~~
 
-Đặt `forkCount=2` không giải quyết tranh chấp này. Các chiến lược tốt hơn:
+Setting `forkCount=2` does not eliminate this contention. Better strategies:
 
-- Bind vào cổng hệ điều hành tự cấp (`port 0`) nếu thư viện hỗ trợ, rồi lấy cổng thực.
-- Cấp port range riêng cho fork theo cấu hình có kiểm soát.
-- Dùng thư mục tạm riêng mỗi test class/fork, chẳng hạn JUnit `@TempDir`.
-- Tạo schema/database hoặc resource namespace riêng cho mỗi fork.
-- Đặt resource locks/serialization cho những tests không thể chạy đồng thời.
-- Cleanup trong khối `finally` hoặc hook phù hợp.
+- Bind to an OS-assigned ephemeral port (`port 0`) when supported, then read the actual bound port.
+- Allocate distinct port ranges per fork under controlled config.
+- Use separate temp directories per test class/fork, such as JUnit `@TempDir`.
+- Create unique schemas/databases or resource namespaces per fork.
+- Use resource locks or serialization for tests that cannot run concurrently.
+- Clean up inside `finally` blocks or appropriate hooks.
 
-Nếu dùng `${surefire.forkNumber}` để đặt tên output, nhớ các module khác trong build parallel cũng có thể ảnh hưởng phạm vi đánh số. Đừng xem fork number là ID toàn cục vĩnh viễn giữa các lần build.
+When using `${surefire.forkNumber}` to name outputs, remember other modules in a parallel reactor build can influence numbering. Do not treat fork numbers as globally unique IDs across builds.
 
-## 14. Fork parallelism khác JUnit parallelism và Maven `-T`
+## 14. Fork parallelism differs from JUnit parallelism and Maven `-T`
 
-Có **ba tầng song song** thường bị nhầm:
+Three **layers of parallelism** are frequently confused:
 
-| Tầng | Ai điều khiển? | Song song ở đâu? |
+| Layer | Controlled by | Where does concurrency happen? |
 | --- | --- | --- |
-| **Maven reactor** | Maven CLI `-T 2`, `-T 1C` | Các module/project có thể build đồng thời. |
-| **Surefire forks** | `forkCount` và `reuseForks` | Các test JVM processes trong một hoặc nhiều module. |
-| **Test framework threads** | Cấu hình JUnit Jupiter/TestNG/JUnit 4 tương ứng | Nhiều test tasks/threads trong cùng JVM. |
+| **Maven reactor** | Maven CLI `-T 2`, `-T 1C` | Independent modules/projects build concurrently. |
+| **Surefire forks** | `forkCount` and `reuseForks` | Multiple test JVM processes within one or more modules. |
+| **Test framework threads** | JUnit Jupiter/TestNG/JUnit 4 settings | Multiple test tasks/threads inside the same JVM. |
 
-Cùng một CI runner có thể vừa build hai modules bằng `mvn -T 2 test`, mỗi module cho phép hai forks, và mỗi fork lại có nhiều threads nếu bật JUnit parallelism. Tổng tài nguyên tiêu thụ có thể lớn hơn dự đoán chỉ từ một con số `forkCount`.
+A single CI runner can build two modules with `mvn -T 2 test`, allow two forks per module, and spawn multiple threads inside each fork if JUnit parallelism is active. Total resource consumption can easily exceed estimates based on `forkCount` alone.
 
 ### JUnit Jupiter parallelism
 
-Bài demo dùng:
+The demo uses:
 
 ~~~properties
 junit.jupiter.execution.parallel.enabled=false
 ~~~
 
-Để **không** bật song song ở JUnit thread layer. Với một dự án thật, JUnit Jupiter có các cấu hình concurrency và synchronization riêng. Đừng dùng mỗi tham số `<parallel>methods</parallel>` của Surefire rồi giả định nó tự điều khiển mọi kiểu JUnit 5 test giống JUnit 4.
+to **disable** concurrency at the JUnit thread layer. Real projects have dedicated JUnit Jupiter concurrency and synchronization settings. Do not rely on Surefire `<parallel>methods</parallel>` alone assuming it governs every JUnit 5 test type the way it did in JUnit 4.
 
-Nếu bật JUnit parallelism:
+When JUnit parallelism is enabled:
 
-- Các methods/classes có thể chạy đồng thời trong một JVM.
-- Trạng thái `static`/system properties có thể bị truy cập từ nhiều threads.
-- `reuseForks=false` không nhất thiết giải quyết race conditions giữa methods **trong cùng class**.
-- Phải dùng test fixtures thread-safe, JUnit resource locks hoặc disable parallelism cho nhóm test không hỗ trợ.
+- Methods/classes can execute concurrently inside one JVM.
+- `static` state and system properties can be accessed from multiple threads.
+- `reuseForks=false` does not fix race conditions between methods **in the same class**.
+- You must ensure thread-safe fixtures, use JUnit resource locks, or disable parallelism for incompatible test groups.
 
-### Ví dụ đánh giá tài nguyên
+### Resource estimation example
 
-Giả sử:
+Suppose:
 
 ~~~text
-Maven -T 2: tối đa 2 modules đồng thời
-Mỗi module forkCount=2: tối đa 2 JVM/module
-Mỗi fork -Xmx256m
+Maven -T 2: up to 2 concurrent modules
+Each module forkCount=2: up to 2 JVMs/module
+Each fork -Xmx256m
 ~~~
 
-Trong kịch bản tải đầy, hệ thống có thể có **tối đa khoảng 4 test forks** cùng lúc ngoài các JVM/process khác. Heap cap cộng lại có thể lên tới 1 GiB, nhưng RSS thực có thể cao hơn vì metaspace, thread stacks, code cache và native allocations. Đây chỉ là phép tính minh họa cho **giới hạn tối đa**, không phải dự báo số JVM hoặc RAM thực tế mọi lúc.
+Under full load, the host can have **roughly 4 concurrent test forks** alongside other JVMs/processes. Combined heap caps reach ~1 GiB, while real RSS is higher due to metaspace, thread stacks, code cache, and native allocations. This calculation illustrates an **upper bound**, not a guarantee of exact JVM count or memory usage at every moment.
 
-**Kết luận vận hành:** thay đổi một tầng parallelism có thể khuếch đại tải ở tầng khác. Hãy đo số PID, RAM, CPU, thời gian và flake rate trên CI runner đang dùng.
+**Operational takeaway:** tuning concurrency at one layer amplifies load at other layers. Measure PIDs, RAM, CPU, duration, and flake rates on your actual CI runners.
 
-## 15. Chọn cấu hình theo mục tiêu kiểm thử
+## 15. Choosing a configuration for your testing goals
 
-### Trường hợp A — bộ unit tests thuần, không dùng tài nguyên ngoài
+### Case A — pure unit tests with no external resources
 
-Khởi đầu hợp lý:
+Sensible starting point:
 
 ~~~xml
 <forkCount>1</forkCount>
 <reuseForks>true</reuseForks>
 ~~~
 
-Đây là lựa chọn thường cân bằng giữa hiệu năng và ranh giới JVM. Nếu bộ test chạy nhanh, chưa chắc tăng forks sẽ nhanh hơn.
+This typically balances performance and JVM boundaries. If the suite already runs quickly, adding forks may not speed it up.
 
-### Trường hợp B — test cũ bị rò rỉ static state giữa classes
+### Case B — legacy tests leaking static state across classes
 
-Để khoanh vùng nguyên nhân:
+To isolate the cause:
 
 ~~~xml
 <forkCount>1</forkCount>
 <reuseForks>false</reuseForks>
 ~~~
 
-Nếu lỗi biến mất, đây là bằng chứng đáng điều tra về **shared state giữa classes hoặc vấn đề lifecycle**. Nhưng không kết luận tất cả lỗi flake đều là static, và không dừng ở việc đổi setting nếu có thể sửa cleanup/fixture.
+If failures disappear, that strongly suggests **shared state across classes or lifecycle issues**. Do not assume every flake is static state, and do not stop at toggling a setting if you can fix the fixture cleanup.
 
-### Trường hợp C — nhiều test classes độc lập và CI có RAM
+### Case C — many independent test classes and ample CI RAM
 
-Có thể benchmark:
+Benchmark:
 
 ~~~xml
 <forkCount>2</forkCount>
 <reuseForks>true</reuseForks>
 ~~~
 
-Quan sát tốc độ có cải thiện hay không. Nếu test dùng cùng DB/cổng, cần cô lập external resources trước khi bật nhiều forks.
+Measure whether runtime actually improves. If tests touch a shared DB or port, isolate external resources before enabling multiple forks.
 
-### Trường hợp D — mỗi test class cần JVM sạch
+### Case D — every test class requires a clean JVM
 
 ~~~xml
 <forkCount>2</forkCount>
 <reuseForks>false</reuseForks>
 ~~~
 
-Tối đa hai JVM đồng thời, từng class được gán vào process mới. Đây có thể hữu ích cho test có bootstrap nặng hoặc hệ thống native state đặc biệt, nhưng cũng **rất tốn thời gian** nếu mỗi class khởi động JVM/framework.
+Up to two concurrent JVMs, each class running in a fresh process. Useful for heavy bootstraps or stubborn native state, though **very slow** if every class starts a full JVM/framework.
 
-### Trường hợp E — môi trường hạn chế RAM
+### Case E — memory-constrained environments
 
-Có thể giảm `forkCount`, giảm `-Xmx` theo nhu cầu thực và tránh phối hợp nhiều mức parallelism. Đặt `forkCount=0` chỉ để tiết kiệm memory **không tự động an toàn**, nhất là nếu test có agent/system property đặc thù.
+Lower `forkCount`, size `-Xmx` to real demand, and avoid stacking multiple concurrency layers. Setting `forkCount=0` just to save memory **is not automatically safe**, especially if tests rely on agents or custom system properties.
 
-## 16. Khi nào chạy test trong Surefire, khi nào dùng Failsafe?
+## 16. When to run tests in Surefire vs. Failsafe?
 
-Surefire thường chạy **unit tests** ở lifecycle phase `test`. Maven Failsafe Plugin thường dành cho **integration tests**, với goals `integration-test` và `verify` trong một lifecycle phù hợp.
+Surefire typically runs **unit tests** in the `test` lifecycle phase. Maven Failsafe Plugin handles **integration tests**, with `integration-test` and `verify` goals in an appropriate lifecycle.
 
-| Thành phần | Thường dùng | Report/output |
+| Component | Typical use | Report/output |
 | --- | --- | --- |
 | Maven Surefire Plugin | Unit tests, goal `surefire:test`, phase `test`. | `target/surefire-reports`. |
-| Maven Failsafe Plugin | Integration tests, goals `failsafe:integration-test` và `failsafe:verify`. | `target/failsafe-reports`. |
+| Maven Failsafe Plugin | Integration tests, goals `failsafe:integration-test` and `failsafe:verify`. | `target/failsafe-reports`. |
 
-Failsafe cũng có các tùy chọn liên quan fork và test process, nhưng **không coi cấu hình Surefire trong POM tự động áp dụng cho Failsafe**. Nếu integration tests cần database/container/network riêng, hãy cấu hình Failsafe, fixture setup/teardown và vòng đời test phù hợp.
+Failsafe also supports forking and test process parameters, yet **do not assume Surefire's POM configuration carries over automatically to Failsafe**. If integration tests need dedicated databases, containers, or networks, configure Failsafe, fixture setup/teardown, and test lifecycles explicitly.
 
-**Không dùng `mvn integration-test` đơn lẻ như một quy trình integration test hoàn chỉnh** nếu Failsafe đã được bind để xác nhận kết quả tại `verify`. Thông thường nên chạy `mvn verify` để Failsafe có thể xử lý báo cáo và cleanup theo lifecycle.
+**Do not treat `mvn integration-test` alone as a complete integration test workflow** when Failsafe is bound to evaluate results in `verify`. Run `mvn verify` so Failsafe handles reports and lifecycle cleanup properly.
 
-## 17. Chẩn đoán lỗi thường gặp
+## 17. Troubleshooting common issues
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng điều tra |
+| Symptom | Possible cause | Where to investigate |
 | --- | --- | --- |
-| Unit tests fail ngẫu nhiên khi chạy cả suite. | Chia sẻ static state, system properties, file/DB hoặc thứ tự test. | Chạy riêng class, quan sát PID/state, kiểm tra cleanup và parallelism. |
-| Test pass khi `reuseForks=false` nhưng fail khi `true`. | State rò rỉ giữa test classes trong fork tái sử dụng. | Tìm `static`, singleton, threads, property mutation và test order dependency. |
-| Hai test methods trong cùng class vẫn ảnh hưởng nhau. | `reuseForks=false` chỉ tách **classes**, không tách từng method. | Dùng JUnit fixture/per-method lifecycle, reset state. |
-| `forkCount=2` nhưng chỉ thấy một PID. | Không đủ workload, cấu hình không áp dụng hoặc nhìn thiếu logs. | Kiểm tra effective POM, Surefire goal, số classes và báo cáo. |
-| `forkCount=0` không thấy `-Ddemo.origin=argLine`. | `argLine` chỉ áp dụng trong forked JVM. | Kiểm tra JVM Maven options khác nếu cần. |
-| `@{argLine}` hiện nguyên văn thành lỗi launcher. | Late replacement property chưa được thiết lập/không được plugin xử lý. | Xác minh plugin execution và khởi tạo property theo docs. |
-| Test fork bị `OutOfMemoryError`. | Heap quá nhỏ, nhiều forks hoặc memory leak. | Kiểm tra `-Xmx` mỗi fork, số concurrent JVM và memory ngoài heap. |
-| Fork kết thúc bất thường. | Test gọi `System.exit`, native crash, OOM kill hoặc runtime lỗi. | Xem Surefire dump files, crash logs, OS/container events. |
-| Thông báo “The forked VM terminated without properly saying goodbye”. | Forked process chết hoặc mất liên lạc với Surefire. | Xem dump/report, exit code, process checker, agent/VM flags. |
-| Fork treo sau khi tests chạy. | Thread non-daemon, shutdown hook, deadlock, thư viện native hoặc lỗi communication. | Thêm timeouts có chủ đích, thread dump và resource cleanup. |
-| CI chậm hơn khi tăng `forkCount`. | Startup overhead, thiếu CPU/RAM, tranh chấp DB/network. | So thời gian/CPU/RAM với cấu hình ít forks. |
-| Fail chỉ khi dùng `mvn -T`. | Nhiều modules cùng dùng file/port/DB, hoặc fork-less shared JVM state. | Kiểm tra reactor parallelism và tên resources theo module/fork. |
-| JUnit tests không được tìm. | Thiếu engine, đặt tên file khác pattern, test classpath/provider không phù hợp. | Kiểm tra Surefire version, `*Test`, Jupiter engine và reports. |
-| `-Dtest=AlphaTest` chạy được nhưng cả suite fail. | Các test classes có thể tương tác hoặc data cleanup chưa tốt. | Quan sát fork PID và isolated resources; không phụ thuộc test order. |
-| Property trong test khác dự kiến. | `argLine`/`systemPropertyVariables`/CLI/environment trùng tên. | Xác định nguồn cấu hình, dùng log và output test. |
+| Unit tests fail intermittently in full suite runs. | Shared static state, system properties, files/DB, or test order. | Run class standalone, check PID/state, inspect cleanup and parallelism. |
+| Tests pass with `reuseForks=false` yet fail with `true`. | State leaks across test classes in a reused fork. | Look for `static`, singletons, threads, property mutations, order dependencies. |
+| Two test methods in the same class still interfere. | `reuseForks=false` isolates **classes**, not individual methods. | Use per-method fixtures and reset state. |
+| `forkCount=2` yet only one PID appears. | Insufficient workload, config not applied, or incomplete log inspection. | Check effective POM, Surefire goal, class count, and reports. |
+| `forkCount=0` does not show `-Ddemo.origin=argLine`. | `argLine` only applies to forked JVMs. | Check Maven JVM options separately if needed. |
+| Literal `@{argLine}` fails the launcher. | Late replacement property not initialized or processed by plugin. | Verify plugin execution and initialize property per docs. |
+| Test fork hits `OutOfMemoryError`. | Heap too small, too many forks, or memory leak. | Check `-Xmx` per fork, concurrent JVM count, and off-heap memory. |
+| Fork terminates abnormally. | Test called `System.exit`, native crash, OOM kill, or runtime fault. | Inspect Surefire dump files, crash logs, OS/container events. |
+| "The forked VM terminated without properly saying goodbye". | Forked process died or lost communication with Surefire. | Check dumps/reports, exit code, process limits, agent/VM flags. |
+| Fork hangs after tests finish. | Non-daemon threads, shutdown hooks, deadlock, native lib, or comm error. | Add intentional timeouts, capture thread dumps, clean up resources. |
+| CI gets slower when raising `forkCount`. | Startup overhead, CPU/RAM starvation, DB/network contention. | Benchmark duration/CPU/RAM against fewer forks. |
+| Fails only under `mvn -T`. | Modules collide on files/ports/DB, or forkless shared JVM state. | Inspect reactor parallelism and namespace resources per module/fork. |
+| JUnit tests are not discovered. | Missing engine, class name mismatch, wrong test classpath/provider. | Check Surefire version, `*Test`, Jupiter engine, and reports. |
+| `-Dtest=AlphaTest` passes while full suite fails. | Test classes interact or cleanup is incomplete. | Inspect fork PIDs and isolate resources; remove order dependencies. |
+| Test sees unexpected property value. | Collision across `argLine`, `systemPropertyVariables`, CLI, or env. | Trace configuration sources using test logs/output. |
 
-### Các file để điều tra
+### Files to inspect
 
-Sau khi chạy `mvn test`, xem:
+After running `mvn test`, inspect:
 
 ~~~text
 target/surefire-reports/
@@ -960,12 +960,12 @@ target/surefire-reports/
     demo.BetaTest.txt
     TEST-demo.AlphaTest.xml
     TEST-demo.BetaTest.xml
-    [các file .dump, .dumpstream nếu phát sinh sự cố]
+    [.dump, .dumpstream files if an incident occurred]
 ~~~
 
-Danh sách trên mang tính **minh họa** về convention report file names. Một project/plugin version có thể ghi log stdout theo cách khác hoặc tạo thêm file. Khi fork chết, `*.dump` và `*.dumpstream` có thể giúp tìm thông tin; không đảm bảo sự cố nào cũng sinh đủ chúng.
+This list **illustrates** standard report naming conventions. Project/plugin versions may capture stdout differently or emit extra files. When a fork crashes, `*.dump` and `*.dumpstream` help locate clues, though not every crash guarantees generating all of them.
 
-Có thể dùng:
+Useful commands:
 
 ~~~bash
 mvn -Dtest=AlphaTest test
@@ -974,131 +974,131 @@ mvn -e test
 mvn -X test
 ~~~
 
-`-e` cho stack trace, `-X` cho debug logs. **Không chia sẻ nguyên debug logs nếu chúng chứa credentials, nội bộ repository URLs hoặc dữ liệu nhạy cảm**.
+`-e` prints stack traces; `-X` enables debug logs. **Never share raw debug logs if they contain credentials, internal repository URLs, or sensitive data.**
 
-### Khi fork bị treo
+### When a fork hangs
 
-Surefire có các tham số giám sát forked process và thời gian chờ tùy version, chẳng hạn `forkedProcessTimeoutInSeconds`. Không chọn timeout quá thấp rồi kết luận test “chậm bất thường”: CI có thể chịu cold start, tải dependency, CPU throttling và GC pause. Bắt đầu bằng quan sát thread dump/log và thời gian chạy thực tế.
+Surefire provides parameters to monitor forked processes and timeouts depending on version, such as `forkedProcessTimeoutInSeconds`. Do not set overly tight timeouts and blame "abnormally slow" tests right away: CI can experience cold starts, dependency downloads, CPU throttling, and GC pauses. Start by inspecting thread dumps, logs, and actual durations.
 
-Nếu test tạo thread hoặc executor, nên đóng tài nguyên bằng `try-with-resources` khi API phù hợp, hoặc `shutdown()/awaitTermination()` trong fixture cleanup; đảm bảo timeout và interruption được xử lý. Chỉ kill JVM là biện pháp hạn chế tác động, không phải thiết kế test đúng.
+If tests spawn threads or executors, close resources with `try-with-resources` where supported, or call `shutdown()/awaitTermination()` during fixture cleanup, handling timeouts and interruptions cleanly. Killing the JVM only limits blast radius; it is not proper test design.
 
-## 18. Các hiểu nhầm quan trọng
+## 18. Key misconceptions
 
-### “Mỗi test method được fork thành một JVM mới”
+### "Every test method gets forked into a new JVM"
 
-Sai. `reuseForks=false` là JVM mới **cho mỗi test class**, không phải mỗi phương thức. Điều này giúp giảm state leak giữa classes, nhưng các methods trong class vẫn có thể chia sẻ static/system state.
+False. `reuseForks=false` creates a fresh JVM **per test class**, not per method. This reduces state leaks between classes, while methods in the same class still share static and system state.
 
-### “`forkCount=2` nghĩa là luôn có chính xác hai JVM”
+### "`forkCount=2` means there are always exactly two JVMs"
 
-Sai. Đây là **mức đồng thời tối đa**. Số tiến trình thực tùy số test classes, lịch phân phối, reactor và thời điểm quan sát.
+False. It is a **maximum concurrency cap**. Actual process counts depend on test class counts, scheduling, reactor activity, and observation timing.
 
-### “`reuseForks=true` có nghĩa tất cả tests share một JVM”
+### "`reuseForks=true` means all tests share one JVM"
 
-Chỉ đúng trong cấu hình có **một fork** cho module. Với `forkCount>1`, các test classes được phân vào nhiều JVM, và chỉ các classes cùng fork mới có thể chia sẻ process-local state.
+Only true when a module uses a **single fork**. With `forkCount>1`, test classes are split across multiple JVMs, and only classes scheduled on the same fork share process-local state.
 
-### “Đặt `-Dfoo=bar` trên Maven CLI luôn giống `-Dfoo=bar` của test JVM”
+### "Passing `-Dfoo=bar` on Maven CLI is always identical to `-Dfoo=bar` on the test JVM"
 
-Không. Maven user property và Java system property trong fork là các tầng khác nhau. Surefire có các cơ chế chuyển/ghi đè, nhưng hành vi cụ thể cần đọc cấu hình plugin, `argLine` và `systemPropertyVariables`.
+No. Maven user properties and forked test JVM system properties live at different layers. Surefire provides forwarding/override rules, yet exact behavior depends on plugin settings, `argLine`, and `systemPropertyVariables`.
 
-### “Tắt fork sẽ làm test hoàn toàn cô lập khỏi build”
+### "Disabling forking completely isolates tests from the build"
 
-Ngược lại. `forkCount=0` chạy trong JVM Maven nên giảm một ranh giới cô lập. Nó có thể có ích cho một số project nhẹ, nhưng làm tăng khả năng tương tác giữa test và Maven runtime.
+The opposite is true. `forkCount=0` runs tests inside Maven's JVM, removing a process isolation boundary. It may work for very lightweight projects, yet increases the risk of test/Maven runtime interference.
 
-### “Có nhiều forks thì không còn race condition”
+### "Multiple forks eliminate all race conditions"
 
-Sai. Forks vẫn chia sẻ database, network, filesystem và các services khác. Các tests có thể cần resource locking hoặc data isolation ngoài JVM.
+False. Forks still share databases, networks, filesystems, and external services. Tests may still need resource locking or data isolation outside the JVM.
 
-### “Thêm forks chắc chắn làm build nhanh hơn”
+### "More forks always make builds faster"
 
-Sai. JVM startup, classloading, Spring context/bootstrap, JIT và GC có chi phí. Nếu tests nhẹ hoặc runner thiếu tài nguyên, thêm forks có thể làm chậm build hoặc tăng flakiness.
+False. JVM startup, classloading, Spring context/bootstrap, JIT, and GC all have overhead. With lightweight tests or resource-starved runners, extra forks can slow builds down or increase flakiness.
 
-## 19. Checklist lựa chọn cấu hình cho CI
+## 19. Checklist for selecting CI fork settings
 
-Trước khi nâng mức parallelism hoặc đổi reuse:
+Before raising concurrency or changing reuse settings:
 
-- [ ] Đúng Maven/Surefire/JDK version và đúng module/POM.
-- [ ] Đã biết test framework: JUnit Jupiter, JUnit 4, TestNG hay tổ hợp khác.
-- [ ] `forkCount` được xác định theo core/RAM/quota thực của runner.
-- [ ] `reuseForks` được chọn theo mức cô lập **test class**, không nhầm test method.
-- [ ] `argLine` và `systemPropertyVariables` không xung đột với nhau hoặc với JaCoCo/agents.
-- [ ] Các test không phụ thuộc thứ tự chạy; static state được reset/loại bỏ khi có thể.
-- [ ] Không dùng chung file/port/DB schema vô tình giữa các forks hoặc modules.
-- [ ] Có timeout và cleanup hợp lý cho threads, sockets, containers và databases.
-- [ ] Đã thử baseline `forkCount=1,reuseForks=true` để so sánh hiệu năng.
-- [ ] Đã chạy clean test suite nhiều lần trên CI-like environment để tìm flake rate.
-- [ ] Đã kiểm tra Surefire reports và lỗi fork/process để phân biệt test assertion với hỏng JVM.
-- [ ] Nếu dùng Maven reactor `-T`, đã tính lại mức đồng thời tổng thể.
-- [ ] Không in secrets vào test output, system properties hoặc debug logs.
+- [ ] Confirm Maven/Surefire/JDK versions and the right module/POM.
+- [ ] Know the test framework(s): JUnit Jupiter, JUnit 4, TestNG, or a mix.
+- [ ] Size `forkCount` to the runner's actual cores, RAM, and quota.
+- [ ] Choose `reuseForks` for **test-class** isolation, without confusing it for per-method isolation.
+- [ ] Ensure `argLine` and `systemPropertyVariables` do not conflict with each other or JaCoCo/agents.
+- [ ] Keep tests order-independent; reset or remove static state wherever possible.
+- [ ] Prevent accidental sharing of files, ports, or DB schemas across forks or modules.
+- [ ] Configure reasonable timeouts and cleanup for threads, sockets, containers, and databases.
+- [ ] Benchmark against a `forkCount=1,reuseForks=true` baseline.
+- [ ] Run clean test suites repeatedly in a CI-like environment to measure flake rates.
+- [ ] Check Surefire reports and fork/process errors to separate test assertions from JVM failures.
+- [ ] If using Maven reactor `-T`, recalculate total system concurrency.
+- [ ] Never print secrets into test output, system properties, or debug logs.
 
-**Ưu tiên sửa test independence trước khi tăng chi phí isolation.** `reuseForks=false` có thể là công cụ chẩn đoán hoặc giải pháp vận hành tạm thời, nhưng làm rõ root cause thường giúp bộ test vừa nhanh vừa ổn định hơn.
+**Fix test independence first before paying for heavier isolation.** `reuseForks=false` is a useful diagnostic tool or temporary operational workaround, while fixing root causes generally makes suites both faster and more reliable.
 
-## 20. Bài tập thực hành
+## 20. Hands-on exercises
 
-### Bài A — Dự đoán PID và static state
+### Exercise A — Predicting PIDs and static state
 
-Với hai classes `AlphaTest` và `BetaTest`:
+Given `AlphaTest` and `BetaTest`:
 
-1. `forkCount=1, reuseForks=true`: có bao nhiêu forked JVM đồng thời? Hai classes thường cùng PID hay khác PID?
-2. `forkCount=1, reuseForks=false`: hai classes có thể cùng PID không theo cấu hình chuẩn? Vì sao JVM startup tăng?
-3. `forkCount=2, reuseForks=true`: nếu hai classes chạy ở hai forks, có share `StateProbe.EVENTS` không?
-4. `forkCount=0`: vì sao `argLine` của Surefire không tạo `-Xmx256m` cho JVM Maven?
-5. `reuseForks=false`: hai methods trong `AlphaTest` có ở hai JVM riêng không?
+1. `forkCount=1, reuseForks=true`: how many concurrent forked JVMs exist? Do the classes usually share a PID or differ?
+2. `forkCount=1, reuseForks=false`: under standard behavior, can both classes share a PID? Why does JVM startup overhead rise?
+3. `forkCount=2, reuseForks=true`: if the two classes run in two separate forks, do they share `StateProbe.EVENTS`?
+4. `forkCount=0`: why doesn't Surefire's `argLine` apply `-Xmx256m` to the Maven JVM?
+5. `reuseForks=false`: do two methods inside `AlphaTest` run in separate JVMs?
 
-**Đáp án:** (1) tối đa một forked JVM, thường cùng PID; (2) mỗi class JVM mới nên PID khác; (3) không, vì khác process; (4) Maven JVM đã khởi động, không được tạo bởi `argLine` của Surefire; (5) không, isolation theo class.
+**Answers:** (1) at most one forked JVM, typically the same PID; (2) each class gets a new JVM so PIDs differ; (3) no, because they are separate processes; (4) the Maven JVM is already running and not launched by Surefire's `argLine`; (5) no, isolation is per class.
 
-### Bài B — Chạy dự án Java 17
+### Exercise B — Running the Java 17 project
 
-1. Tạo `pom.xml` và bốn class Java/test resources như mục 7.
-2. Chạy `mvn clean test`; xác nhận có 4 tests PASS.
-3. Chạy `java -cp target/classes demo.Calculator`; xác nhận `2 + 4 = 6`.
-4. Chạy `mvn -Dtest.forkCount=1 -Dtest.reuseForks=true clean test`; ghi PID và count giữa classes.
-5. Chạy `mvn -Dtest.forkCount=1 -Dtest.reuseForks=false clean test`; xác minh PID khác giữa classes.
-6. Chạy `mvn -Dtest.forkCount=2 -Dtest.reuseForks=true clean test`; ghi lại những fork thực sự được tạo, không đòi luôn đủ hai.
-7. Chạy `mvn -Dtest.forkCount=0 -Dtest.reuseForks=true clean test`; quan sát `origin` và `fork`.
-8. Đọc `target/surefire-reports` để xem summary, không suy luận từ thứ tự các dòng output.
-9. Giải thích tại sao có thể dùng `-Dtest.forkCount` mà không sửa cấu hình POM.
-10. Nêu một ví dụ database/file có thể bị tranh chấp dù mỗi class chạy JVM khác.
+1. Create `pom.xml`, the four Java files, and test resources from Section 7.
+2. Run `mvn clean test`; confirm 4 tests PASS.
+3. Run `java -cp target/classes demo.Calculator`; confirm `2 + 4 = 6`.
+4. Run `mvn -Dtest.forkCount=1 -Dtest.reuseForks=true clean test`; record PIDs and counts across classes.
+5. Run `mvn -Dtest.forkCount=1 -Dtest.reuseForks=false clean test`; verify different PIDs across classes.
+6. Run `mvn -Dtest.forkCount=2 -Dtest.reuseForks=true clean test`; note which forks are actually created without assuming always two.
+7. Run `mvn -Dtest.forkCount=0 -Dtest.reuseForks=true clean test`; observe `origin` and `fork`.
+8. Read `target/surefire-reports` for summaries rather than inferring from console output order.
+9. Explain why `-Dtest.forkCount` works without editing the POM.
+10. Give an example of a database/file conflict that can still happen even when each class runs in a separate JVM.
 
-### Bài C — Sửa một test phụ thuộc trạng thái
+### Exercise C — Fixing a stateful test
 
-Bạn có hai test methods cùng sửa biến static `counter` và mỗi method kỳ vọng counter bắt đầu bằng 0. Hãy:
+Two test methods mutate a `static` `counter` and each expects `counter` to start at 0:
 
-1. Giải thích tại sao `reuseForks=false` không giúp nếu cả hai methods cùng class.
-2. Chuyển counter thành instance field với JUnit Jupiter `PER_METHOD` hoặc reset trong `@BeforeEach` nếu phù hợp.
-3. Thử chạy suite nhiều lần với `forkCount=1` rồi `2` để xác minh test independence.
-4. Nếu test dùng file tạm, dùng JUnit `@TempDir` để tránh path cố định dùng chung.
-5. Nếu test dùng port, đề xuất cách lấy port động thay vì hard-code.
-6. Chỉ bật JUnit method-level parallelism khi fixture đã thread-safe.
+1. Explain why `reuseForks=false` does not help when both methods are in the same class.
+2. Convert `counter` to an instance field using JUnit Jupiter `PER_METHOD` or reset it in `@BeforeEach` if appropriate.
+3. Run the suite multiple times with `forkCount=1` and `2` to confirm test independence.
+4. If tests use temporary files, switch to JUnit `@TempDir` instead of a shared fixed path.
+5. If tests bind ports, propose dynamic port allocation instead of hardcoding.
+6. Enable JUnit method-level parallelism only once fixtures are thread-safe.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-- Forked JVM và thread trong cùng JVM khác nhau thế nào?
-- `forkCount=0` có cô lập test khỏi Maven JVM không?
-- `reuseForks=false` tạo process mới cho class hay method?
-- `forkCount=2` có buộc Maven chạy đúng hai process không?
-- Vì sao static state có thể rò rỉ khi `reuseForks=true`?
-- `@TestInstance(PER_METHOD)` có tự reset static state không?
-- `argLine` có hiệu lực khi tắt fork không?
-- `${surefire.forkNumber}` có phải PID không?
-- Vì sao `-T 2` có thể nhân mức song song của Surefire ở reactor?
-- Nếu test thay đổi file/database, có đủ để bật nhiều forks không?
-- Vì sao một test suite PASS không tự chứng minh nó ổn định ở CI?
+- How do a forked JVM and a thread inside the same JVM differ?
+- Does `forkCount=0` isolate tests from the Maven JVM?
+- Does `reuseForks=false` create a new process per class or per method?
+- Does `forkCount=2` force Maven to always launch two processes?
+- Why can static state leak when `reuseForks=true`?
+- Does `@TestInstance(PER_METHOD)` automatically reset `static` state?
+- Does `argLine` take effect when forking is disabled?
+- Is `${surefire.forkNumber}` an OS PID?
+- Why can `-T 2` multiply Surefire concurrency in a reactor build?
+- If tests mutate files or databases, is adding more forks enough to isolate them?
+- Why doesn't a single passing test run guarantee stability in CI?
 
-## 21. Kết luận
+## 21. Conclusion
 
-**Surefire forking là công cụ điều khiển ranh giới tiến trình cho việc chạy test.**
+**Surefire forking controls process boundaries for test execution.**
 
-- `forkCount` đặt **giới hạn số forked JVM chạy đồng thời**.
-- `reuseForks=true` tái sử dụng JVM giữa test classes để giảm chi phí.
-- `reuseForks=false` tạo JVM mới **cho mỗi test class** để tăng cô lập.
-- `forkCount=0` tắt fork, đưa test vào JVM Maven.
-- `argLine` áp dụng JVM options cho **forked processes**, không thể thay đổi ngược lại JVM Maven.
-- `systemPropertyVariables` cung cấp properties trong ngữ cảnh test.
-- Forks cô lập heap/static/system properties theo process nhưng **không cô lập database/file/port**.
+- `forkCount` sets the **maximum number of concurrent forked JVMs**.
+- `reuseForks=true` reuses JVMs across test classes to save startup overhead.
+- `reuseForks=false` launches a fresh JVM **per test class** for stronger isolation.
+- `forkCount=0` disables forking, running tests inside the Maven JVM.
+- `argLine` passes JVM options to **forked processes** and cannot retroactively alter the Maven JVM.
+- `systemPropertyVariables` supplies properties to the test context.
+- Forks isolate heaps, static fields, and system properties per process, yet **do not isolate databases, files, or ports**.
 
-Với Maven + JUnit 5, hãy thiết kế tests độc lập trước, sau đó benchmark lựa chọn fork theo runner thật. Khi điều tra flakiness, ghi nhận PID, fork number, static state, JUnit parallelism và tài nguyên ngoài JVM. **Một cấu hình nhanh nhưng gây race condition không phải là cấu hình tốt.**
+With Maven + JUnit 5, design independent tests first, then benchmark fork settings on real runners. When investigating flakiness, track PIDs, fork numbers, static state, JUnit parallelism, and resources outside the JVM. **A fast configuration that causes race conditions is not a good configuration.**
 
-## Tài liệu chính thức
+## Official references
 
 - Maven Surefire Plugin — Fork Options and Parallel Test Execution: https://maven.apache.org/surefire-archives/surefire-3.5.4/maven-surefire-plugin/examples/fork-options-and-parallel-execution.html
 - Maven Surefire Plugin 3.5.4 — `surefire:test` parameters: https://maven.apache.org/surefire-archives/surefire-3.5.4/maven-surefire-plugin/test-mojo.html

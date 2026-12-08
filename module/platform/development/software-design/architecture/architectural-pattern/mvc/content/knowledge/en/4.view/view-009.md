@@ -1,85 +1,85 @@
-# Khả năng tiếp cận và phản hồi thao tác cho người dùng
+# Accessibility and User Action Feedback
 
-Trong kiến trúc **MODEL_VIEW_CONTROLLER (MVC)**, View chịu trách nhiệm trình bày dữ liệu và cung cấp điểm tương tác để người dùng làm việc với ứng dụng. Một View tốt cần giúp nhiều nhóm người dùng hiểu nội dung, thao tác bằng phương thức phù hợp và nhận biết kết quả sau mỗi hành động. Vì vậy, khả năng tiếp cận (accessibility, thường viết tắt là a11y) và phản hồi thao tác là hai phần quan trọng của thiết kế View.
+In the **MODEL_VIEW_CONTROLLER (MVC)** architecture, the View is responsible for presenting data and providing interaction points so users can work with the application. A good View helps diverse groups of users understand content, operate via suitable input methods, and perceive the outcome of every action. Consequently, accessibility (often abbreviated as a11y) and action feedback are two essential pillars of View design.
 
-Một biểu mẫu có thể hoạt động với chuột nhưng không dùng được bằng bàn phím. Một thông báo lỗi có thể xuất hiện bằng màu đỏ nhưng người dùng trình đọc màn hình không nhận biết được. Một nút có thể chuyển sang trạng thái đang tải nhưng không cho biết thao tác có đang diễn ra hay không. Những trường hợp này cho thấy giao diện không chỉ cần hiển thị đúng dữ liệu; nó cần truyền đạt ý nghĩa, trạng thái và kết quả theo cách người dùng có thể tiếp nhận.
+A form may work with a mouse yet fail with a keyboard. An error message may appear in red yet remain invisible to screen reader users. A button may switch into a loading state without indicating whether work is still underway. Cases like these show that a UI must not just display data accurately—it must communicate meaning, state, and outcomes in ways all users can perceive.
 
-Trong ứng dụng web MVC, View thường được render từ dữ liệu do Controller cung cấp. Khi người dùng gửi biểu mẫu, Controller và tầng nghiệp vụ xử lý request rồi trả View, redirect hoặc response khác. View cần trình bày cả dữ liệu ban đầu, lỗi validation, kết quả thành công và trạng thái tương tác phát sinh trong quá trình đó. Bài học này tập trung vào cách thiết kế các phần trình bày ấy để có thể tiếp cận, dễ hiểu và nhất quán.
+In an MVC web application, the View is usually rendered from data provided by the Controller. When a user submits a form, the Controller and business layer process the request and return a View, redirect, or another response. The View must present initial data, validation errors, success outcomes, and interactive states arising throughout that flow. This lesson focuses on designing those presentations to be accessible, clear, and consistent.
 
-## 1. Khả năng tiếp cận là yêu cầu của toàn bộ luồng tương tác
+## 1. Accessibility Is a Requirement Across the Entire Interaction Flow
 
-Khả năng tiếp cận không chỉ là thêm thuộc tính ARIA vào HTML. Nó bắt đầu từ cấu trúc tài liệu, cách chọn phần tử HTML, thứ tự điều hướng, nội dung nhãn, độ tương phản và cách thông báo thay đổi. Một giao diện tiếp cận tốt giúp người dùng có thể:
+Accessibility is more than adding ARIA attributes to HTML. It begins with document structure, HTML element choice, navigation order, label wording, contrast, and how changes are announced. An accessible UI enables users to:
 
-- Nhận biết nội dung và mối quan hệ giữa các phần mà không phụ thuộc hoàn toàn vào màu sắc, hình ảnh hoặc vị trí trực quan.
-- Di chuyển và thực hiện thao tác bằng bàn phím hoặc thiết bị hỗ trợ.
-- Hiểu mục đích của nút, liên kết, trường nhập và các điều khiển.
-- Nhận biết trường bắt buộc, lỗi, tiến trình đang xử lý và kết quả thao tác.
-- Phóng to, thay đổi cách hiển thị hoặc sử dụng công nghệ hỗ trợ mà không làm mất thông tin thiết yếu.
+- Understand content and relationships among sections without relying exclusively on color, images, or visual placement.
+- Navigate and perform actions using a keyboard or assistive devices.
+- Understand the purpose of buttons, links, inputs, and controls.
+- Recognize required fields, errors, in-progress work, and operation results.
+- Zoom in, adjust display settings, or use assistive technologies without losing essential information.
 
-Khả năng tiếp cận có lợi cho nhiều tình huống: người dùng khiếm thị sử dụng trình đọc màn hình, người không thể dùng chuột, người có khó khăn về vận động, người gặp khó khăn về nhận thức, người dùng màn hình nhỏ, hoặc người đang ở môi trường nhiều ánh sáng/chói hay kết nối chậm. Thiết kế rõ ràng và phản hồi dễ hiểu giúp tất cả người dùng giảm nhầm lẫn.
+Accessibility benefits many situations: visually impaired users relying on screen readers, users unable to use a mouse, users with motor or cognitive impairments, small-screen users, or users in bright glare or on slow connections. Clear design and intelligible feedback reduce confusion for everyone.
 
-Có thể dùng **WCAG (Web Content Accessibility Guidelines)** làm khung tham chiếu. WCAG tổ chức yêu cầu theo bốn nguyên tắc thường được gọi là POUR:
+You can use **WCAG (Web Content Accessibility Guidelines)** as a reference framework. WCAG organizes requirements around four principles commonly abbreviated as POUR:
 
-| Nguyên tắc | Ý nghĩa trong View | Ví dụ |
+| Principle | Meaning in the View | Example |
 |---|---|---|
-| Perceivable – Có thể cảm nhận | Thông tin phải có cách trình bày mà người dùng có thể tiếp nhận | Văn bản thay thế cho ảnh có ý nghĩa, độ tương phản đủ |
-| Operable – Có thể thao tác | Thành phần tương tác phải sử dụng được | Điều hướng bằng bàn phím, không bẫy focus |
-| Understandable – Có thể hiểu | Nội dung và hành vi phải dễ dự đoán | Nhãn rõ ràng, lỗi chỉ ra cách sửa |
-| Robust – Tương thích | Nội dung hoạt động với trình duyệt và công nghệ hỗ trợ | HTML ngữ nghĩa, ARIA dùng đúng vai trò |
+| Perceivable | Information must be presented in ways users can perceive | Alternative text for meaningful images, sufficient contrast |
+| Operable | Interactive components must be usable | Keyboard navigation, no keyboard traps |
+| Understandable | Content and behavior must be predictable | Clear labels, errors explaining how to fix |
+| Robust | Content works across browsers and assistive technologies | Semantic HTML, proper ARIA roles |
 
-Khi đặt mục tiêu tuân thủ, cần xác định phiên bản WCAG và mức phù hợp mà sản phẩm hoặc hợp đồng yêu cầu. Các hướng dẫn trong bài giúp thiết kế và kiểm thử, nhưng không tự động chứng minh một trang đạt chứng nhận tuân thủ.
+When targeting compliance, identify the specific WCAG version and conformance level required by the product or contract. The guidelines in this lesson aid design and testing, though they do not by themselves certify compliance for a page.
 
-## 2. Dùng HTML ngữ nghĩa trước khi thêm ARIA
+## 2. Use Semantic HTML Before Adding ARIA
 
-HTML ngữ nghĩa mô tả vai trò của nội dung bằng phần tử phù hợp. Trình duyệt và công nghệ hỗ trợ có thể dựa vào cấu trúc đó để cung cấp cách điều hướng và thông tin nhất quán.
+Semantic HTML describes content roles through appropriate elements. Browsers and assistive technologies rely on that structure to provide consistent navigation and cues.
 
-Một trang điển hình nên có các vùng chính:
+A typical page should define major landmarks:
 
 ```html
 <body>
   <header>
-    <a href="/" aria-label="Trang chủ">Tên ứng dụng</a>
-    <nav aria-label="Điều hướng chính">
-      <a href="/orders">Đơn hàng</a>
-      <a href="/account">Tài khoản</a>
+    <a href="/" aria-label="Home">Application Name</a>
+    <nav aria-label="Primary navigation">
+      <a href="/orders">Orders</a>
+      <a href="/account">Account</a>
     </nav>
   </header>
 
   <main id="main-content">
-    <h1>Chi tiết đơn hàng</h1>
-    <!-- Nội dung chính của trang -->
+    <h1>Order Details</h1>
+    <!-- Main page content -->
   </main>
 
   <footer>
-    <p>Thông tin hỗ trợ</p>
+    <p>Support information</p>
   </footer>
 </body>
 ```
 
-Các phần tử `header`, `nav`, `main`, `footer`, `section`, `article`, `form`, `button` và tiêu đề giúp mô tả cấu trúc trang. Nếu có nhiều vùng điều hướng, đặt nhãn khác nhau cho từng `nav` để người dùng phân biệt. Một trang nên có tiêu đề chính rõ ràng; các cấp tiêu đề tiếp theo phản ánh cấu trúc nội dung, không chỉ được chọn vì kích thước chữ.
+Elements like `header`, `nav`, `main`, `footer`, `section`, `article`, `form`, `button`, and headings describe page structure. If multiple navigation regions exist, label each `nav` distinctly so users can tell them apart. A page should have a clear primary heading; subsequent heading levels reflect content hierarchy rather than font size alone.
 
-Hãy chọn phần tử theo hành vi:
+Choose elements by behavior:
 
-- Dùng `<a href="...">` để điều hướng đến một địa chỉ hoặc tài nguyên.
-- Dùng `<button type="button">` hoặc `<button type="submit">` để thực hiện hành động.
-- Dùng `<label>` liên kết với trường nhập.
-- Dùng `<fieldset>` và `<legend>` để nhóm các trường có quan hệ, như một nhóm lựa chọn.
-- Dùng danh sách `<ul>` hoặc `<ol>` khi nội dung thực sự là một tập hợp mục.
-- Dùng bảng `<table>` cho dữ liệu có quan hệ hàng/cột và cung cấp tiêu đề hàng/cột phù hợp.
+- Use `<a href="...">` to navigate to an address or resource.
+- Use `<button type="button">` or `<button type="submit">` to perform an action.
+- Use `<label>` linked to an input field.
+- Use `<fieldset>` and `<legend>` to group related controls, such as radio options.
+- Use `<ul>` or `<ol>` lists when content is genuinely a collection of items.
+- Use `<table>` for tabular row/column data with proper row/column headers.
 
-Không dùng một `<div>` hoặc `<span>` có sự kiện click thay cho nút hay liên kết chỉ vì dễ định dạng. Phần tử tương tác gốc đã hỗ trợ bàn phím, focus, vai trò và hành vi quen thuộc. Khi dùng phần tử ngữ nghĩa đúng, thường không cần thêm ARIA để tái tạo vai trò vốn đã có.
+Avoid using a `<div>` or `<span>` with a click handler in place of a button or link just for styling convenience. Native interactive elements already support keyboard handling, focus, roles, and familiar behavior. When using the right semantic element, extra ARIA is rarely needed to recreate built-in roles.
 
-**ARIA bổ sung ngữ nghĩa khi HTML chưa đủ; ARIA không tự tạo hành vi.** Nếu thêm `role="button"` vào một phần tử không tương tác, nhà phát triển vẫn phải tự triển khai focus, phím Enter/Space, trạng thái disabled và các hành vi liên quan. Hãy ưu tiên HTML gốc để giảm lỗi.
+**ARIA adds semantics when HTML falls short; ARIA does not automatically add behavior.** Adding `role="button"` to a non-interactive element still leaves the developer responsible for focusability, Enter/Space key handling, disabled state, and related behavior. Prefer native HTML to reduce bugs.
 
-## 3. Nhãn, hướng dẫn và tên truy cập
+## 3. Labels, Instructions, and Accessible Names
 
-Mỗi điều khiển cần có tên truy cập (accessible name) mô tả mục đích. Người dùng trình đọc màn hình thường điều hướng qua danh sách nút, liên kết hoặc trường nhập; các nhãn như “Bấm vào đây”, “Xem thêm” lặp lại nhiều lần không cung cấp đủ ngữ cảnh.
+Every control needs an accessible name describing its purpose. Screen reader users frequently navigate via lists of buttons, links, or form inputs; repeated labels like “Click here” or “Read more” lack context.
 
-### Gắn nhãn biểu mẫu với trường nhập
+### Labeling Form Inputs
 
 ```html
 <div class="form-field">
-  <label for="email">Địa chỉ email</label>
+  <label for="email">Email address</label>
   <input
     id="email"
     name="email"
@@ -87,50 +87,50 @@ Mỗi điều khiển cần có tên truy cập (accessible name) mô tả mục
     autocomplete="email"
     required
     aria-describedby="email-help">
-  <p id="email-help">Dùng email bạn có thể truy cập để nhận thông báo.</p>
+  <p id="email-help">Use an email you can access to receive notifications.</p>
 </div>
 ```
 
-`for` của label phải khớp với `id` của trường. Placeholder không thay thế label: nội dung placeholder thường biến mất khi người dùng nhập, có thể có độ tương phản thấp và không phải lúc nào cũng được công nghệ hỗ trợ thông báo như nhãn. Hướng dẫn bổ sung có thể liên kết bằng `aria-describedby`.
+A label's `for` attribute must match the field's `id`. Placeholders do not replace labels: placeholder text disappears when typing, often has low contrast, and is not consistently announced as a label by assistive tools. Supplemental instructions can be linked via `aria-describedby`.
 
-Đối với nhóm lựa chọn, dùng `fieldset` và `legend`:
+For option groups, use `fieldset` and `legend`:
 
 ```html
 <fieldset>
-  <legend>Phương thức nhận hóa đơn</legend>
+  <legend>Receipt delivery method</legend>
 
   <label>
     <input type="radio" name="receipt" value="email">
-    Qua email
+    By email
   </label>
 
   <label>
     <input type="radio" name="receipt" value="paper">
-    Bản giấy
+    Paper copy
   </label>
 </fieldset>
 ```
 
-Đối với nút chỉ có biểu tượng, cung cấp tên truy cập có ý nghĩa. Nếu nút chứa văn bản nhìn thấy được, chính văn bản đó thường nên là tên chính. Tránh đặt `aria-label` khác nội dung hiển thị vì có thể khiến người dùng điều khiển bằng giọng nói khó gọi đúng nút.
+For icon-only buttons, supply a meaningful accessible name. If a button contains visible text, that text should generally serve as its primary name. Avoid setting an `aria-label` that differs from visible text, as voice-control users may struggle to activate the button by its visible label.
 
-### Nhãn không chỉ là hình thức
+### Labels Are Not Just Decoration
 
-Một trường “Mã” có thể là mã đơn hàng, mã khách hàng hoặc mã xác thực. Hãy ghi tên cụ thể. Nếu trường bắt buộc, biểu thị bằng văn bản hoặc ký hiệu kèm giải thích; đừng chỉ dùng màu. Nếu có giới hạn độ dài hoặc định dạng, nêu trước khi gửi để người dùng có thể chuẩn bị dữ liệu.
+A field labeled “Code” might mean order code, customer code, or verification code. Be specific. Indicate required fields via text or symbols with an explanation—not color alone. State length or format constraints upfront before submission so users can prepare valid input.
 
-## 4. Bàn phím và quản lý focus
+## 4. Keyboard Support and Focus Management
 
-Mọi chức năng có thể thao tác bằng chuột cần có phương thức thao tác bằng bàn phím tương đương, trừ những trường hợp đặc thù được tiêu chuẩn cho phép. Người dùng thường dùng `Tab` và `Shift+Tab` để di chuyển giữa các điều khiển, `Enter` để kích hoạt liên kết hoặc gửi form, và `Space` để kích hoạt nút hoặc lựa chọn tùy loại phần tử.
+All functionality operable via mouse must have equivalent keyboard operability, barring specific exceptions permitted by standards. Users commonly use `Tab` and `Shift+Tab` to move across controls, `Enter` to activate links or submit forms, and `Space` to activate buttons or toggle controls depending on element type.
 
-Các nguyên tắc cơ bản:
+Core principles:
 
-- Mọi thành phần tương tác phải có thể nhận focus bằng bàn phím theo thứ tự hợp lý.
-- Thứ tự focus nên theo thứ tự đọc và luồng công việc tự nhiên của trang.
-- Focus phải luôn nhìn thấy được; không xóa outline nếu không cung cấp chỉ báo thay thế đủ rõ.
-- Không tạo keyboard trap khiến người dùng không thể rời khỏi một vùng.
-- Không dùng `tabindex` dương để ép thứ tự focus; hãy sửa thứ tự DOM và dùng `tabindex="0"` hoặc `-1` khi có lý do cụ thể.
-- Thành phần bị vô hiệu hóa phải có trạng thái và hành vi nhất quán; nếu người dùng cần biết lý do bị vô hiệu hóa, hãy giải thích bằng văn bản gần điều khiển.
+- Every interactive element must be keyboard focusable in a logical order.
+- Focus order should follow natural reading order and workflow.
+- Focus must always remain visible; never remove outlines without providing a sufficiently distinct visual alternative.
+- Never create a keyboard trap preventing users from leaving a region.
+- Avoid positive `tabindex` values to force focus order; fix DOM order instead and use `tabindex="0"` or `-1` only for specific reasons.
+- Disabled elements must have consistent state and behavior; if users need to know why a control is disabled, explain it in text near the control.
 
-Ví dụ chỉ báo focus:
+Example focus indicator:
 
 ```css
 :focus-visible {
@@ -144,108 +144,108 @@ button:disabled {
 }
 ```
 
-Không được loại bỏ outline toàn cục bằng `outline: none` mà không có chỉ báo thay thế. Kiểm tra độ tương phản của vòng focus với nền và các thành phần xung quanh; đừng dựa vào một khác biệt màu quá nhẹ.
+Never disable outlines globally with `outline: none` without a replacement indicator. Check contrast of focus rings against both backgrounds and adjacent elements; do not rely on overly subtle color shifts.
 
-### Focus sau điều hướng và cập nhật nội dung
+### Focus After Navigation and Content Updates
 
-Khi điều hướng đến trang mới bằng tải trang đầy đủ, trình duyệt thường đưa người dùng về đầu tài liệu. Tiêu đề chính rõ ràng giúp họ nhận biết trang mới. Với ứng dụng cập nhật nội dung bằng JavaScript mà không tải lại trang, cần quản lý focus có chủ đích để người dùng biết nội dung mới xuất hiện ở đâu.
+When navigating to a new page via full page load, browsers typically reset focus to the top of the document. A clear main heading helps users recognize the new page. In apps updating content with JavaScript without reloading, manage focus intentionally so users know where new content appeared.
 
-Ví dụ, sau khi mở một hộp thoại:
+For example, after opening a dialog:
 
-1. Đưa focus vào một phần tử phù hợp bên trong hộp thoại.
-2. Giữ focus trong hộp thoại khi nó đang mở nếu đó là modal dialog.
-3. Cho phép đóng bằng bàn phím, thường là phím Escape nếu phù hợp với hành vi sản phẩm.
-4. Khi đóng, trả focus về điều khiển đã mở hộp thoại.
+1. Move focus to an appropriate element inside the dialog.
+2. Keep focus within the dialog while open if it is a modal dialog.
+3. Allow closing via keyboard, typically the Escape key if aligned with product behavior.
+4. When closed, return focus to the control that opened the dialog.
 
-Sau khi gửi form và có lỗi, có thể đưa focus đến tiêu đề tóm tắt lỗi hoặc trường lỗi đầu tiên, tùy cách tổ chức trang. Sau một hành động bất đồng bộ, không tự ý chuyển focus nếu người dùng đang làm việc ở vị trí khác; dùng vùng thông báo trạng thái để công bố kết quả khi phù hợp.
+After form submission returns errors, you can move focus to the error summary heading or the first invalid field, depending on page layout. After an async background action, do not abruptly steal focus if the user is working elsewhere; use a status region to announce results where appropriate.
 
-## 5. Màu sắc, độ tương phản và nội dung phi văn bản
+## 5. Color, Contrast, and Non-Text Content
 
-Màu sắc có thể giúp phân loại trạng thái, nhưng không được là phương tiện duy nhất truyền đạt thông tin. Ví dụ, thay vì chỉ tô đỏ trường lỗi, hãy hiển thị dòng “Email không hợp lệ” và liên kết lỗi đó với trường nhập. Thay vì chỉ dùng màu xanh cho trạng thái thành công, hãy thêm nhãn “Đã lưu”.
+Color can help categorize state, but must never be the sole means of conveying information. For example, instead of only outlining an invalid field in red, display “Invalid email” and link that error to the input. Instead of using green alone for success, add a label like “Saved”.
 
-Đối với văn bản thông thường, WCAG 2.2 mức AA yêu cầu tỷ lệ tương phản tối thiểu 4.5:1; văn bản lớn có ngưỡng 3:1. Thành phần giao diện và dấu hiệu đồ họa cần thiết để nhận biết trạng thái hoặc điều khiển cũng có yêu cầu tương phản riêng. Cần kiểm tra thực tế với màu nền, trạng thái hover, focus, disabled và chế độ giao diện khác nhau.
+For normal text, WCAG 2.2 Level AA requires a minimum contrast ratio of 4.5:1; large text has a 3:1 threshold. UI components and graphical indicators needed to recognize states or controls also carry contrast requirements. Verify contrast across backgrounds, hover, focus, disabled states, and themes.
 
-Hình ảnh cần văn bản thay thế phù hợp:
+Images require appropriate alternative text:
 
-- Ảnh truyền tải thông tin cần `alt` mô tả ý nghĩa trong ngữ cảnh.
-- Ảnh trang trí nên có `alt=""` để công nghệ hỗ trợ bỏ qua.
-- Ảnh chức năng, ví dụ nút gửi có biểu tượng, cần tên truy cập mô tả hành động.
-- Biểu đồ phức tạp cần phần tóm tắt và dữ liệu tương đương, chẳng hạn bảng dữ liệu.
+- Informative images need `alt` describing their meaning in context.
+- Decorative images should use `alt=""` so assistive technologies skip them.
+- Functional images, such as an icon submit button, need an accessible name describing the action.
+- Complex charts need summaries and equivalent data, such as a data table.
 
-Không nên đặt nội dung thiết yếu chỉ trong CSS background hoặc hình ảnh không có mô tả. Văn bản cần co giãn khi người dùng phóng to và không bị cắt hoặc chồng lấn khi tăng khoảng cách chữ, chiều cao dòng hay kích thước viewport.
+Do not place essential information solely inside CSS backgrounds or undescribed images. Text must scale when zoomed and not clip or overlap when letter spacing, line height, or viewport size changes.
 
-## 6. Phản hồi thao tác: người dùng cần biết điều gì?
+## 6. Action Feedback: What Do Users Need to Know?
 
-Sau khi người dùng thực hiện thao tác, giao diện cần trả lời được ba câu hỏi:
+After a user performs an action, the UI needs to answer three questions:
 
-1. **Hệ thống đã nhận thao tác chưa?** Người dùng cần biết click hoặc submit đã được ghi nhận.
-2. **Thao tác đang ở trạng thái nào?** Nếu xử lý mất thời gian, cần chỉ ra đang tải, đang lưu hoặc đang chờ.
-3. **Kết quả là gì và cần làm gì tiếp theo?** Thông báo nên xác nhận thành công, giải thích lỗi hoặc hướng dẫn bước tiếp theo.
+1. **Did the system receive the action?** Users need confirmation that a click or submit registered.
+2. **What is the current state of the operation?** If processing takes time, indicate loading, saving, or waiting.
+3. **What is the outcome and what comes next?** Notices should confirm success, explain errors, or guide next steps.
 
-Một tập trạng thái thường gặp trong View:
+A common set of states in the View:
 
-| Trạng thái | Ý nghĩa | Phản hồi phù hợp |
+| State | Meaning | Appropriate feedback |
 |---|---|---|
-| Idle/Ready | Có thể thao tác | Điều khiển và hướng dẫn rõ ràng |
-| Submitting | Request đang được gửi | Cho biết đang xử lý, tránh gửi lặp ngoài ý muốn |
-| Loading | Đang tải dữ liệu | Thông báo tiến trình hoặc vùng đang tải |
-| Success | Thao tác hoàn tất | Xác nhận kết quả và cập nhật dữ liệu liên quan |
-| Validation error | Dữ liệu nhập chưa hợp lệ | Nêu trường lỗi và cách sửa |
-| Business error | Thao tác không được phép theo quy tắc nghiệp vụ | Giải thích lý do có thể hành động tiếp theo |
-| Network/server error | Không thể hoàn tất do lỗi hệ thống | Thông báo rõ, hướng dẫn thử lại hoặc liên hệ hỗ trợ |
-| Empty | Không có dữ liệu để hiển thị | Giải thích trạng thái rỗng và gợi ý hành động phù hợp |
+| Idle/Ready | Ready for interaction | Clear controls and instructions |
+| Submitting | Request is being sent | Show processing state, prevent unintended duplicate submits |
+| Loading | Loading data | Progress indicator or loading region |
+| Success | Operation completed | Confirm outcome and update related data |
+| Validation error | Input is invalid | Identify invalid fields and how to fix |
+| Business error | Action disallowed by business rules | Explain why and offer valid next actions |
+| Network/server error | Could not complete due to system error | Clear message, guide retry or support contact |
+| Empty | No data to display | Explain empty state and suggest appropriate action |
 
-Không phải mọi thao tác đều cần spinner. Một hành động rất nhanh có thể chỉ cần xác nhận sau khi hoàn tất. Một thao tác dài nên cung cấp thông tin tiến trình nhưng tránh cập nhật liên tục gây nhiễu. Thông báo cần ngắn gọn, cụ thể và đặt gần nội dung liên quan khi điều đó giúp người dùng hiểu ngữ cảnh.
+Not every action needs a spinner. A very fast operation may just need confirmation upon completion. Long operations should give progress cues without noisy rapid updates. Messages should be concise, specific, and placed near related content when that preserves context.
 
-## 7. Thông báo trạng thái cho công nghệ hỗ trợ
+## 7. Announcing Status Changes to Assistive Technologies
 
-Khi nội dung thay đổi mà focus không di chuyển, người dùng trình đọc màn hình có thể không biết có thông báo mới. ARIA live region giúp công bố cập nhật phù hợp.
+When content changes without moving focus, screen reader users may miss new notices. ARIA live regions announce updates appropriately.
 
-### Thành công và thông tin không khẩn cấp
+### Success and Non-Urgent Information
 
 ```html
 <p id="save-status" role="status" aria-live="polite" aria-atomic="true">
-  Đã lưu thay đổi.
+  Changes saved.
 </p>
 ```
 
-`role="status"` phù hợp với thông báo trạng thái không khẩn cấp; nội dung thường được công bố khi công nghệ hỗ trợ có thời điểm thích hợp. Vùng live nên tồn tại trong DOM trước khi nội dung thay đổi để trình đọc màn hình nhận biết cập nhật. Tránh xóa và tạo lại vùng live cùng lúc với thông báo theo cách khiến một số công nghệ hỗ trợ bỏ lỡ nội dung.
+`role="status"` fits non-urgent status messages; updates are normally announced when assistive technologies reach a convenient pause. The live region should already exist in the DOM before text changes so screen readers detect updates. Avoid removing and recreating the live region simultaneously with setting text, which causes some assistive tools to miss announcements.
 
-### Lỗi nghiêm trọng cần chú ý ngay
+### Critical Errors Needing Immediate Attention
 
 ```html
 <div role="alert">
-  Không thể lưu thay đổi. Vui lòng thử lại.
+  Unable to save changes. Please try again.
 </div>
 ```
 
-`role="alert"` là thông báo có mức ưu tiên cao và thường được công bố ngay. Không dùng nó cho mọi thông tin hoặc cho từng lỗi nhỏ trên form vì có thể làm gián đoạn người dùng. Với form có nhiều lỗi, một phần tóm tắt lỗi có tiêu đề và danh sách liên kết thường hữu ích hơn việc phát liên tiếp nhiều alert.
+`role="alert"` represents a high-priority announcement typically spoken immediately. Do not use it for routine info or every minor field error on a form, as it interrupts users. For forms with multiple errors, an error summary with a heading and linked list is usually much more helpful than firing consecutive alerts.
 
-`aria-live="polite"` và `aria-live="assertive"` cần được dùng có chủ đích. Đặt nhiều vùng assertive trên cùng trang có thể gây nhiễu. Không đưa toàn bộ trang hoặc danh sách lớn vào live region mỗi khi một phần tử thay đổi.
+Use `aria-live="polite"` and `aria-live="assertive"` intentionally. Placing multiple assertive regions on one page causes noise. Do not wrap entire pages or large lists in live regions whenever a single item updates.
 
-### Trạng thái tải
+### Loading State
 
 ```html
 <section aria-busy="true" aria-describedby="orders-loading">
-  <p id="orders-loading" role="status">Đang tải danh sách đơn hàng…</p>
+  <p id="orders-loading" role="status">Loading order list…</p>
   <div id="orders-content">
-    <!-- Nội dung sẽ được cập nhật khi tải xong -->
+    <!-- Content will update once loaded -->
   </div>
 </section>
 ```
 
-`aria-busy="true"` có thể cho công nghệ hỗ trợ biết vùng đang được cập nhật. Khi hoàn tất, đổi thành `false` và cập nhật vùng nội dung. Chỉ dùng khi có trạng thái tải thực sự; không để thuộc tính này mắc kẹt ở `true` nếu request lỗi.
+`aria-busy="true"` notifies assistive technologies that a region is updating. Upon completion, switch it to `false` and update the content area. Set it only during real loading states; never leave it stuck on `true` if a request errors out.
 
-## 8. Thiết kế biểu mẫu và trình bày lỗi
+## 8. Form Design and Error Presentation
 
-Biểu mẫu là một trong những điểm giao nhau rõ nhất giữa View và luồng request MVC. View cung cấp trường nhập và hướng dẫn; Controller nhận request; tầng validation và nghiệp vụ kiểm tra dữ liệu; sau đó View trình bày kết quả.
+Forms are one of the clearest intersections between the View and the MVC request flow. The View provides input fields and guidance; the Controller receives requests; validation and business layers check data; then the View presents results.
 
-### Ví dụ biểu mẫu có nhãn và liên kết lỗi
+### Example Form with Labels and Linked Errors
 
 ```html
 <form action="/account/profile" method="post">
   <div class="form-field">
-    <label for="display-name">Tên hiển thị</label>
+    <label for="display-name">Display name</label>
     <input
       id="display-name"
       name="displayName"
@@ -254,37 +254,37 @@ Biểu mẫu là một trong những điểm giao nhau rõ nhất giữa View v�
       required
       aria-describedby="display-name-error">
     <p id="display-name-error" class="field-error">
-      Vui lòng nhập tên hiển thị.
+      Please enter a display name.
     </p>
   </div>
 
-  <button type="submit">Lưu hồ sơ</button>
+  <button type="submit">Save profile</button>
 </form>
 ```
 
-Ví dụ trên minh họa cấu trúc khi trường có lỗi; trong template thực tế, chỉ render `aria-invalid="true"` và phần tử lỗi khi có lỗi tương ứng. Không nên để một vùng lỗi rỗng được liên kết vô điều kiện nếu điều đó khiến trải nghiệm đọc khó hiểu.
+This snippet illustrates markup when a field has an error; in actual templates, render `aria-invalid="true"` and the error element only when a corresponding error exists. Avoid unconditionally linking an empty error element if doing so creates confusing screen reader announcements.
 
-### Tóm tắt lỗi ở đầu biểu mẫu
+### Error Summary at the Top of the Form
 
-Khi có nhiều lỗi, cung cấp một phần tóm tắt giúp người dùng hiểu số lượng lỗi và đi thẳng đến trường cần sửa:
+When multiple errors exist, an error summary helps users see the error count and jump straight to fields needing fixes:
 
 ```html
 <div class="error-summary" role="alert" tabindex="-1" id="error-summary">
-  <h2>Không thể lưu biểu mẫu</h2>
-  <p>Vui lòng kiểm tra 2 trường sau:</p>
+  <h2>Unable to save form</h2>
+  <p>Please check the following 2 fields:</p>
   <ul>
-    <li><a href="#display-name">Tên hiển thị: trường này là bắt buộc.</a></li>
-    <li><a href="#email">Email: địa chỉ email chưa đúng định dạng.</a></li>
+    <li><a href="#display-name">Display name: this field is required.</a></li>
+    <li><a href="#email">Email: email address format is invalid.</a></li>
   </ul>
 </div>
 ```
 
-Liên kết trong phần tóm tắt đưa focus đến đúng trường thông qua fragment ID. Nếu cần focus ngay vào phần tóm tắt sau khi server trả lại trang lỗi, có thể dùng một đoạn JavaScript nhỏ để focus phần tử có `tabindex="-1"`; chỉ chạy trong ngữ cảnh vừa có lỗi và tránh cướp focus ngoài ý muốn. Với một số luồng, focus trường lỗi đầu tiên phù hợp hơn. Hãy kiểm thử với bàn phím và trình đọc màn hình.
+Links in the summary move focus straight to each field via fragment IDs. If you need to focus the summary immediately after the server returns an error page, a small JavaScript snippet can focus the element with `tabindex="-1"`; run it only in an error context and avoid unexpected focus hijacking. In some flows, focusing the first invalid field fits better. Test with keyboards and screen readers.
 
-Trên trường đang lỗi, có thể dùng:
+On an invalid field, you can use:
 
 ```html
-<label for="email">Địa chỉ email</label>
+<label for="email">Email address</label>
 <input
   id="email"
   name="email"
@@ -292,28 +292,28 @@ Trên trường đang lỗi, có thể dùng:
   value="example"
   aria-invalid="true"
   aria-describedby="email-help email-error">
-<p id="email-help">Ví dụ: name@example.com</p>
+<p id="email-help">Example: name@example.com</p>
 <p id="email-error" class="field-error">
-  Hãy nhập địa chỉ email hợp lệ.
+  Please enter a valid email address.
 </p>
 ```
 
-`aria-invalid="true"` cho biết giá trị hiện tại không hợp lệ. `aria-describedby` liên kết cả hướng dẫn và lỗi để người dùng nhận được ngữ cảnh. Không dựa vào màu viền đỏ làm dấu hiệu duy nhất.
+`aria-invalid="true"` indicates the current value is invalid. `aria-describedby` links both guidance and error text so users receive full context. Do not rely on a red border alone.
 
-### Phân biệt lỗi đầu vào và lỗi nghiệp vụ
+### Distinguishing Input Errors from Business Errors
 
-Lỗi định dạng, trường bắt buộc hoặc giới hạn độ dài thường gắn với trường cụ thể. Lỗi nghiệp vụ có thể liên quan đến toàn bộ thao tác, ví dụ “Đơn hàng đã được thanh toán nên không thể hủy”. Hãy trình bày lỗi nghiệp vụ ở vị trí dễ nhận biết, giải thích lý do và gợi ý hành động hợp lệ nếu có.
+Format issues, required fields, and length limits usually attach to specific fields. Business errors may apply to the whole action, e.g., “Paid orders cannot be cancelled”. Present business errors prominently, explain why, and suggest valid alternatives if available.
 
-Không hiển thị stack trace, câu SQL, tên lớp nội bộ, token hoặc thông tin nhạy cảm trong thông báo cho người dùng. Log kỹ thuật ở phía máy chủ có thể chứa chi tiết cần thiết cho vận hành theo chính sách bảo vệ dữ liệu; View chỉ nên nhận thông báo an toàn và hữu ích.
+Never put stack traces, SQL queries, internal class names, tokens, or sensitive data into user messages. Server-side technical logs can record operational details under data-protection policies; the View should receive only safe, helpful notices.
 
-Giữ lại dữ liệu đầu vào hợp lệ khi trả lại form lỗi để người dùng không phải nhập lại. Tuy nhiên, không phản chiếu nội dung không đáng tin cậy vào HTML mà không escape đúng ngữ cảnh. Với dữ liệu nhạy cảm như mật khẩu hoặc mã xác thực, không giữ lại trong response sau lỗi.
+Preserve valid input values when returning an error form so users do not have to re-enter everything. However, never reflect untrusted input into HTML without context-appropriate escaping. For sensitive fields like passwords or verification codes, do not echo values back in error responses.
 
-## 9. Phản hồi cho thao tác bất đồng bộ
+## 9. Feedback for Asynchronous Actions
 
-Khi dùng fetch/AJAX để cập nhật một phần trang, View phải quản lý trạng thái tương tác ở phía trình duyệt và đồng bộ với kết quả máy chủ. Ví dụ sau minh họa một nút lưu:
+When using fetch/AJAX for partial updates, the View must manage interactive browser state and sync with server outcomes. The example below illustrates a save button:
 
 ```html
-<button id="save-button" type="button">Lưu thay đổi</button>
+<button id="save-button" type="button">Save changes</button>
 <p id="save-status" role="status" aria-live="polite"></p>
 
 <script>
@@ -322,8 +322,8 @@ Khi dùng fetch/AJAX để cập nhật một phần trang, View phải quản l
 
   button.addEventListener("click", async () => {
     button.disabled = true;
-    button.textContent = "Đang lưu…";
-    status.textContent = "Đang lưu thay đổi.";
+    button.textContent = "Saving…";
+    status.textContent = "Saving changes.";
 
     try {
       const response = await fetch("/account/profile", {
@@ -336,67 +336,67 @@ Khi dùng fetch/AJAX để cập nhật một phần trang, View phải quản l
         throw new Error("save_failed");
       }
 
-      status.textContent = "Đã lưu thay đổi.";
+      status.textContent = "Changes saved.";
     } catch (error) {
-      status.textContent = "Không thể lưu thay đổi. Vui lòng thử lại.";
+      status.textContent = "Unable to save changes. Please try again.";
     } finally {
       button.disabled = false;
-      button.textContent = "Lưu thay đổi";
+      button.textContent = "Save changes";
     }
   });
 </script>
 ```
 
-Đây là minh họa cho cơ chế phản hồi, không phải mã hoàn chỉnh để dùng trực tiếp trong sản phẩm. Ứng dụng thực tế cần gửi dữ liệu biểu mẫu thực, xử lý xác thực, CSRF nếu dùng cookie session, kiểm tra response body và hiển thị lỗi validation theo trường. Không nên đưa dữ liệu người dùng mẫu cố định vào request.
+This illustrates the feedback mechanism, not production-ready code. Real applications must send actual form data, handle authentication, include CSRF protection if using session cookies, inspect the response body, and show field validation errors. Avoid hardcoding sample user payloads into requests.
 
-Một số lưu ý khi thiết kế thao tác bất đồng bộ:
+Notes when designing async interactions:
 
-- Cập nhật trạng thái ngay khi request bắt đầu để người dùng biết thao tác đã được nhận.
-- Chống gửi lặp khi thao tác không idempotent; chỉ disable điều khiển trong khoảng thời gian hợp lý và luôn phục hồi ở nhánh thành công lẫn thất bại.
-- Không đổi nút thành một nhãn khác quá lâu hoặc làm mất tên truy cập của nó. Có thể giữ tên nút và thông báo tiến trình trong vùng trạng thái riêng.
-- Nếu thao tác hoàn tất và cập nhật nội dung, công bố kết quả qua live region phù hợp.
-- Nếu thao tác thất bại, giữ dữ liệu người dùng đã nhập và cung cấp cách thử lại hoặc sửa lỗi.
-- Khi cập nhật một vùng lớn, cân nhắc `aria-busy` và chỉ cập nhật live region với thông tin cần thiết.
+- Update status immediately when a request begins so users know the action registered.
+- Guard against duplicate submissions on non-idempotent actions; disable controls only for an appropriate span and always restore them in both success and failure branches.
+- Avoid changing a button's label for too long or losing its accessible name. You can keep the button text unchanged and announce progress in a separate status region.
+- Once an action finishes and updates content, announce results via a suitable live region.
+- On failure, keep user-entered data and offer retry or correction paths.
+- When updating a large region, consider `aria-busy` and populate live regions only with essential info.
 
-Nếu dùng form POST truyền thống với server render, nhiều trạng thái có thể được biểu diễn bằng response HTML, redirect và flash message. Không cần thêm JavaScript cho mọi tương tác. Progressive enhancement giúp chức năng cơ bản vẫn hoạt động khi JavaScript lỗi hoặc bị tắt.
+With traditional POST forms and server rendering, many states are expressed via HTML responses, redirects, and flash messages. JavaScript is not needed for every interaction. Progressive enhancement ensures core functionality works even if JavaScript fails or is disabled.
 
-## 10. Empty state, disabled state và trạng thái không khả dụng
+## 10. Empty, Disabled, and Unavailable States
 
-Trạng thái rỗng không nên chỉ là một khoảng trống. Nếu người dùng chưa có đơn hàng, View có thể giải thích “Bạn chưa có đơn hàng nào” và đưa ra hành động tiếp theo như “Tạo đơn hàng”. Nếu bộ lọc không có kết quả, thông báo nên cho biết không tìm thấy kết quả và cung cấp cách xóa bộ lọc.
+An empty state should never be an unexplained void. If a user has no orders yet, the View can explain “You have no orders yet” and offer a next step like “Create order”. If filters yield nothing, tell users no matches were found and offer a way to clear filters.
 
-Với điều khiển disabled, hãy giải thích lý do khi điều đó không hiển nhiên:
+For disabled controls, explain why when it is not obvious:
 
 ```html
 <p id="cancel-help">
-  Đơn đã thanh toán nên không thể hủy từ màn hình này.
+  Paid orders cannot be cancelled from this screen.
 </p>
 <button type="button" disabled aria-describedby="cancel-help">
-  Hủy đơn hàng
+  Cancel order
 </button>
 ```
 
-`disabled` khiến điều khiển không thể nhận focus theo hành vi HTML thông thường. Nếu người dùng cần focus vào điều khiển để hiểu vì sao nó không khả dụng, có thể cân nhắc `aria-disabled="true"` trên một phần tử vẫn nhận focus, nhưng khi đó ứng dụng phải tự ngăn hành động và xử lý bàn phím đúng cách. Chỉ dùng khi có lý do trải nghiệm rõ ràng; không thay `disabled` bằng `aria-disabled` mà quên chặn hành vi.
+`disabled` removes a control from standard keyboard focus order. If users need to focus the control to understand why it is unavailable, consider `aria-disabled="true"` on an element that stays focusable, provided the app suppresses activation and handles keyboard input properly. Use this only for clear UX reasons; never swap `disabled` for `aria-disabled` and forget to block the action.
 
-Không làm cho điều khiển biến mất mà không giải thích nếu người dùng cần hiểu vì sao một hành động không có sẵn. Mặt khác, không hiển thị quá nhiều nút disabled khiến giao diện rối; có thể chỉ hiển thị hành động phù hợp và cung cấp giải thích tại vị trí liên quan.
+Do not silently vanish controls without explanation if users need to understand why an action is unavailable. Conversely, avoid cluttering the UI with too many disabled buttons; render only relevant actions and explain restrictions where appropriate.
 
-## 11. Bảo mật và an toàn nội dung trong View
+## 11. Security and Content Safety in the View
 
-View thường hiển thị dữ liệu đến từ người dùng, cơ sở dữ liệu hoặc hệ thống bên ngoài. Dữ liệu đó phải được xử lý an toàn theo ngữ cảnh đầu ra:
+The View frequently displays data from users, databases, or external systems. Handle that data safely for each output context:
 
-- Escape dữ liệu khi đưa vào nội dung HTML để ngăn script hoặc markup không mong muốn được thực thi.
-- Không nối chuỗi người dùng vào thuộc tính HTML, URL, JavaScript hoặc CSS mà không mã hóa/kiểm tra theo ngữ cảnh.
-- Dùng template engine có cơ chế escape mặc định và tránh API render HTML thô trừ khi nội dung đã được làm sạch bằng bộ lọc đáng tin cậy.
-- Không đưa secret, access token, thông tin nội bộ hoặc dữ liệu cá nhân không cần thiết vào HTML, thuộc tính `data-*`, comment hay thông báo lỗi.
-- Dùng CSRF protection cho request thay đổi trạng thái khi mô hình xác thực dựa trên cookie/session; token cần được gửi và kiểm tra ở phía máy chủ theo framework.
-- Dùng đúng phương thức HTTP và xác nhận quyền ở phía máy chủ. Ẩn nút hoặc không render liên kết không bảo vệ endpoint.
+- Escape data placed into HTML content so unwanted scripts or markup cannot run.
+- Never concatenate user input into HTML attributes, URLs, JavaScript, or CSS without context-aware encoding/validation.
+- Use template engines with default escaping and avoid raw HTML rendering APIs unless sanitized by a trusted filter.
+- Never place secrets, access tokens, internal details, or unnecessary personal data in HTML, `data-*` attributes, comments, or error messages.
+- Use CSRF protection for state-changing requests under cookie/session authentication; tokens must be sent and verified on the server per framework mechanisms.
+- Use appropriate HTTP methods and enforce authorization on the server. Hiding buttons or skipping links does not protect endpoints.
 
-Khả năng tiếp cận và bảo mật có điểm giao nhau. Ví dụ, thông báo lỗi không được làm lộ thông tin nội bộ; tên truy cập không nên tiết lộ dữ liệu riêng tư; nội dung người dùng cung cấp cần vừa được escape an toàn vừa được trình bày đủ ngữ cảnh.
+Accessibility and security intersect. For example, error messages must not leak internal data; accessible names must not reveal private details; user-provided content must be both safely escaped and presented with enough context.
 
-## 12. Áp dụng trong ứng dụng MVC server-rendered
+## 12. Applying This in Server-Rendered MVC Applications
 
-Trong mô hình server-rendered, Controller thường nhận kết quả từ application service và đặt dữ liệu vào Model dành cho View hoặc một ViewModel riêng. View template dùng các trường đó để dựng HTML.
+In server-rendered applications, the Controller normally takes results from an application service and puts data into a View Model or framework Model. The View template uses those fields to generate HTML.
 
-Ví dụ một ViewModel:
+Example ViewModel:
 
 ```java
 record ProfileFormView(
@@ -408,112 +408,112 @@ record ProfileFormView(
 ) {}
 ```
 
-Controller nên chuẩn bị dữ liệu đủ để View hiển thị trạng thái ban đầu hoặc lỗi. Khi validation thất bại, response có thể render lại form cùng dữ liệu hợp lệ và lỗi đã được ánh xạ. Khi thao tác thành công, Post/Redirect/Get có thể tránh gửi lại form khi refresh; flash message cung cấp thông báo ngắn cho request kế tiếp.
+The Controller prepares enough data for the View to render initial or error states. When validation fails, the response re-renders the form with valid fields preserved and mapped errors. When an operation succeeds, Post/Redirect/Get prevents duplicate submissions on refresh; flash messages provide brief feedback for the next request.
 
-Ví dụ luồng:
+Example flow:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as Controller
     participant Service as Application Service
     participant View as View Template
 
-    User->>Browser: Gửi biểu mẫu
+    User->>Browser: Submit form
     Browser->>Controller: POST /profile
-    Controller->>Controller: Bind và validate
-    alt Có lỗi đầu vào
+    Controller->>Controller: Bind and validate
+    alt Input errors exist
         Controller->>View: ViewModel + field errors
-        View-->>Browser: Render lại form và lỗi có liên kết
-    else Hợp lệ
-        Controller->>Service: Cập nhật hồ sơ
-        Service-->>Controller: Kết quả
+        View-->>Browser: Re-render form with linked errors
+    else Valid
+        Controller->>Service: Update profile
+        Service-->>Controller: Result
         Controller-->>Browser: Redirect + flash message
         Browser->>Controller: GET /profile
-        Controller->>View: ViewModel mới + notice
-        View-->>Browser: Trang đã cập nhật
+        Controller->>View: Updated ViewModel + notice
+        View-->>Browser: Updated page
     end
 ```
 
-Trong trường hợp render lại form, Controller cần chuyển lỗi từ validation hoặc nghiệp vụ thành thông tin có thể trình bày, tránh đưa exception nội bộ trực tiếp vào View. View chịu trách nhiệm hiển thị nhãn, hướng dẫn, trạng thái lỗi và thông báo. Nó không tự quyết định rằng request hợp lệ hoặc thay đổi nghiệp vụ đã được commit.
+When re-rendering a form, the Controller should translate validation or business errors into presentable info rather than passing internal exceptions straight into the View. The View handles rendering labels, guidance, error states, and notices. It never decides on its own whether a request is valid or a business change was committed.
 
-## 13. Kiểm thử khả năng tiếp cận và phản hồi
+## 13. Testing Accessibility and Action Feedback
 
-Kiểm thử tự động giúp phát hiện nhiều lỗi cấu trúc, nhưng không thể thay thế hoàn toàn việc thao tác bằng bàn phím và kiểm tra với công nghệ hỗ trợ. Nên kết hợp nhiều lớp:
+Automated checks catch many structural bugs, but cannot replace keyboard testing and checking with assistive technologies. Combine multiple testing layers:
 
-| Cấp kiểm thử | Nội dung | Ví dụ |
+| Testing level | Focus | Example |
 |---|---|---|
-| Kiểm tra HTML/template | Cấu trúc ngữ nghĩa, label, heading, alt | Mỗi input có tên truy cập; trang có main và tiêu đề phù hợp |
-| Accessibility automation | Một số lỗi WCAG phổ biến | Thiếu label, role không hợp lệ, tương phản được công cụ phát hiện |
-| Keyboard test | Thứ tự focus và khả năng thao tác | Có thể gửi form, mở/đóng dialog và thoát khỏi vùng tương tác |
-| Screen reader test | Tên, vai trò, trạng thái và thông báo | Lỗi trường và thông báo lưu được công bố đúng |
-| Visual test | Tương phản, zoom, reflow, focus indicator | Nội dung không bị cắt ở zoom 200% hoặc viewport hẹp |
-| MVC/controller test | Mapping lỗi và kết quả sang ViewModel | Lỗi validation hiển thị đúng trường; thành công có notice |
-| End-to-end test | Toàn bộ hành trình người dùng | Gửi form lỗi, sửa dữ liệu, lưu thành công và nhận phản hồi |
+| HTML/template checks | Semantic structure, labels, headings, alt text | Every input has an accessible name; page has `main` and proper headings |
+| Accessibility automation | Common WCAG issues | Missing labels, invalid roles, contrast flagged by tooling |
+| Keyboard testing | Focus order and operability | Forms can be submitted, dialogs opened/closed, and focus escapes regions |
+| Screen reader testing | Name, role, state, and announcements | Field errors and save notices are announced properly |
+| Visual testing | Contrast, zoom, reflow, focus indicators | Content does not clip at 200% zoom or narrow viewports |
+| MVC/controller tests | Mapping errors and outcomes to ViewModel | Validation errors attach to fields; success includes a notice |
+| End-to-end tests | Full user journey | Submit invalid form, fix input, save successfully, and observe feedback |
 
-Một checklist thủ công hữu ích:
+A practical manual checklist:
 
-1. Chỉ dùng bàn phím để đi qua trang; kiểm tra thứ tự focus và chỉ báo focus.
-2. Dùng Tab, Shift+Tab, Enter, Space và Escape ở các thành phần phù hợp.
-3. Tắt CSS hoặc xem cấu trúc tài liệu để xác nhận nội dung vẫn có thứ tự và ý nghĩa.
-4. Phóng to trang và kiểm tra nội dung không bị mất hoặc cần cuộn ngang không hợp lý.
-5. Kiểm tra độ tương phản của văn bản, nút, focus ring, lỗi và trạng thái disabled.
-6. Dùng trình đọc màn hình để đọc tiêu đề, vùng điều hướng, label, lỗi và thông báo cập nhật.
-7. Gửi form với dữ liệu thiếu/sai, lỗi nghiệp vụ và mô phỏng lỗi mạng; kiểm tra phản hồi của từng trường hợp.
-8. Kiểm tra trạng thái loading luôn kết thúc khi request thành công hoặc thất bại.
+1. Navigate the entire page using only a keyboard; verify focus order and focus indicators.
+2. Test `Tab`, `Shift+Tab`, `Enter`, `Space`, and `Escape` on matching elements.
+3. Disable CSS or inspect document outline to confirm content remains logical and ordered.
+4. Zoom the page and confirm no content is lost or forces awkward horizontal scrolling.
+5. Check contrast on text, buttons, focus rings, errors, and disabled states.
+6. Test with a screen reader across headings, navigation landmarks, labels, errors, and status updates.
+7. Submit forms with missing/invalid data, business errors, and simulated network errors; verify each response.
+8. Verify loading states always terminate whether requests succeed or fail.
 
-Các công cụ tự động như axe hoặc Lighthouse có thể hỗ trợ rà soát, nhưng điểm số tốt không đồng nghĩa mọi luồng đều tiếp cận được. Một trang có đủ thuộc tính ARIA vẫn có thể có thứ tự focus khó hiểu hoặc thông báo quá dài. Kiểm thử với người dùng và công nghệ hỗ trợ thực tế đem lại bằng chứng bổ sung quan trọng.
+Automated tools like axe or Lighthouse help scan pages, yet high scores do not mean every flow is accessible. A page with valid ARIA attributes can still suffer confusing focus order or overly verbose notices. Testing with real users and assistive tools supplies vital validation.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-### Chỉ dùng màu để truyền đạt lỗi hoặc thành công
+### Using Color Alone to Convey Errors or Success
 
-Người dùng không phân biệt được màu hoặc trình đọc màn hình không nhận được ý nghĩa. Hãy kết hợp màu với nhãn, biểu tượng có tên truy cập và thông báo văn bản.
+Users unable to distinguish colors or using screen readers miss the meaning. Combine color with labels, named icons, and text notices.
 
-### Dùng placeholder thay label
+### Using Placeholders Instead of Labels
 
-Placeholder biến mất khi nhập và không phải nhãn bền vững. Hãy dùng label nhìn thấy được, bổ sung placeholder chỉ khi có ví dụ thực sự hữu ích.
+Placeholders disappear while typing and are not durable labels. Use visible labels, adding placeholders only when examples truly help.
 
-### Dùng div làm nút
+### Using `div` as a Button
 
-Phần tử không có hành vi bàn phím và vai trò mặc định. Hãy dùng button hoặc link phù hợp.
+Such elements lack built-in keyboard behavior and roles. Use proper `button` or `a` elements.
 
-### Thông báo chỉ xuất hiện trực quan
+### Visual-Only Notifications
 
-Thông báo thành công hoặc lỗi được thêm vào DOM nhưng không được công bố. Hãy chọn live region đúng mức ưu tiên và kiểm thử với trình đọc màn hình.
+Success or error notices get added to the DOM without being announced. Pick live regions with suitable priority and test with screen readers.
 
-### Dùng alert cho mọi cập nhật
+### Using `alert` for Every Update
 
-Thông báo assertive liên tục ngắt quãng nội dung người dùng đang đọc. Hãy dành `role="alert"` cho tình huống thật sự khẩn cấp; dùng `role="status"` cho cập nhật thông thường.
+Continuous assertive announcements interrupt users while reading. Reserve `role="alert"` for truly urgent situations; use `role="status"` for routine updates.
 
-### Mất focus sau khi cập nhật nội dung
+### Losing Focus After Content Updates
 
-Người dùng không biết vị trí hiện tại hoặc bị đưa về đầu trang. Hãy giữ focus ổn định, hoặc chuyển focus có chủ đích khi ngữ cảnh thay đổi lớn.
+Users lose their place or jump back to the top of the page. Keep focus stable, or move focus deliberately when context shifts significantly.
 
-### Chỉ kiểm thử bằng chuột
+### Testing Only with a Mouse
 
-Các lỗi về tab order, focus, bàn phím và dialog không được phát hiện. Hãy đưa kiểm thử bàn phím vào quy trình xác minh.
+Tab order, focus, keyboard, and dialog bugs slip through. Include keyboard checks in verification workflows.
 
-### Hiển thị thông báo thành công trước khi máy chủ xác nhận
+### Showing Success Before Server Confirmation
 
-Giao diện có thể báo “Đã lưu” trong khi transaction thất bại. Chỉ hiển thị kết quả thành công sau khi nhận phản hồi xác nhận từ máy chủ; nếu dùng optimistic UI, cần thể hiện rõ trạng thái tạm thời và xử lý rollback.
+The UI may report “Saved” while the transaction failed. Show confirmed success only after receiving server confirmation; if using optimistic UI, clearly indicate pending state and handle rollback.
 
-## 15. Quy trình thiết kế một tương tác có thể tiếp cận
+## 15. Workflow for Designing an Accessible Interaction
 
-Khi thêm một hành động vào View, có thể làm theo trình tự sau:
+When adding an action to the View, follow these steps:
 
-1. **Xác định mục tiêu:** người dùng muốn xem, điều hướng, gửi dữ liệu hay thay đổi trạng thái?
-2. **Chọn phần tử HTML đúng:** link cho điều hướng, button cho hành động, label cho trường nhập, cấu trúc tiêu đề và vùng nội dung phù hợp.
-3. **Thiết kế tên và hướng dẫn:** điều khiển có tên truy cập rõ ràng không, người dùng biết định dạng và hậu quả của thao tác chưa?
-4. **Thiết kế bàn phím và focus:** thứ tự focus có hợp lý, có chỉ báo nhìn thấy được, dialog có trả focus đúng nơi không?
-5. **Xác định các trạng thái:** idle, loading, success, validation error, business error, network error và empty state có cần trình bày không?
-6. **Thiết kế thông báo:** trạng thái nào cần live region, mức ưu tiên nào phù hợp, thông báo có ngắn gọn và an toàn không?
-7. **Kết nối với MVC:** Controller cung cấp ViewModel và lỗi; tầng nghiệp vụ xác nhận kết quả; View chỉ trình bày thông tin đã được chuẩn bị.
-8. **Kiểm thử:** dùng bàn phím, trình đọc màn hình, kiểm tra tương phản, zoom và test luồng request thành công/thất bại.
+1. **Define the goal:** does the user want to view, navigate, submit data, or change state?
+2. **Choose the right HTML element:** links for navigation, buttons for actions, labels for inputs, appropriate headings and landmarks.
+3. **Design names and guidance:** does the control have a clear accessible name, and do users know expected formats and consequences?
+4. **Design keyboard and focus behavior:** is focus order logical, is focus visible, and do dialogs return focus properly?
+5. **Define states:** which of idle, loading, success, validation error, business error, network error, and empty states need presentation?
+6. **Design notices:** which states need live regions, at what priority, and are messages concise and safe?
+7. **Connect to MVC:** the Controller supplies ViewModels and errors; the business layer confirms results; the View presents prepared info.
+8. **Test:** verify with keyboard, screen reader, contrast checks, zoom, and success/failure request flows.
 
-## Kết luận
+## Conclusion
 
-View có thể tiếp cận khi cấu trúc và điều khiển có ngữ nghĩa, nhãn rõ ràng, thao tác được bằng bàn phím, focus dễ theo dõi và nội dung không phụ thuộc vào một giác quan duy nhất. Phản hồi tốt cho người dùng khi giao diện cho biết thao tác đã được nhận, đang xử lý hay đã hoàn tất, đồng thời trình bày lỗi và bước tiếp theo một cách cụ thể.
+A View is accessible when its structure and controls are semantic, labels are clear, keyboard navigation works, focus is easy to track, and content does not rely on a single sense. Good user feedback clearly indicates whether an action was received, is in progress, or has completed, while explaining errors and next steps concretely.
 
-Trong MVC, Controller và tầng nghiệp vụ quyết định request có hợp lệ và thay đổi đã thành công hay chưa; ViewModel mang dữ liệu cần thiết sang View; View trình bày kết quả bằng HTML ngữ nghĩa và trạng thái tương tác phù hợp. Giữ ranh giới này giúp thông báo trên giao diện phản ánh đúng kết quả của hệ thống, đồng thời tạo trải nghiệm dễ tiếp cận, nhất quán và đáng tin cậy.
+In MVC, the Controller and business layer decide whether requests are valid and changes succeeded; the ViewModel carries required data to the View; the View renders outcomes using semantic HTML and fitting interactive states. Preserving this boundary ensures UI notices reflect real system outcomes while delivering an accessible, consistent, and dependable experience.

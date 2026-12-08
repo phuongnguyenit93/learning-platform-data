@@ -1,123 +1,123 @@
-# Khảo sát đồ thị phụ thuộc, luồng xử lý và ranh giới đang trộn lẫn
+# Surveying the Dependency Graph, Processing Flows, and Mixed Boundaries
 
-Trong chương **Cải tiến hệ thống hiện có**, bài học này hướng dẫn cách tìm hiểu cấu trúc thực tế của một ứng dụng trước khi thay đổi kiến trúc. Với module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, mục tiêu là học tổ chức phần mềm theo kiến trúc phân tầng: nhận diện trách nhiệm trình bày, điều phối ứng dụng, nghiệp vụ và truy cập dữ liệu; hiểu hướng phụ thuộc; rồi xác định những nơi trách nhiệm đang bị trộn lẫn.
+In the **Existing System Refactoring** chapter, this lesson guides you on how to understand the actual structure of an application before changing its architecture. For the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, the goal is to learn how to organize software according to layered architecture: identifying presentation, application orchestration, business, and data access responsibilities; understanding dependency direction; and then pinpointing places where responsibilities are mixed together.
 
-Trong hệ thống đã phát triển nhiều năm, sơ đồ kiến trúc ban đầu thường không còn phản ánh đầy đủ mã nguồn hiện tại. Một controller có thể vừa đọc HTTP request, vừa kiểm tra quyền, tính giá, ghi SQL và gửi email. Một service có thể gọi repository, đọc trực tiếp `HttpServletRequest`, cập nhật cache và phát message. Tên package có thể gợi ý tầng, nhưng chưa chứng minh trách nhiệm thật sự nằm ở đó. Trước khi tách lớp hoặc di chuyển package, cần khảo sát cách hệ thống thực sự hoạt động.
+In a system that has evolved over many years, the original architecture diagram often no longer reflects the current source code completely. A controller might simultaneously read an HTTP request, check permissions, calculate prices, write SQL, and send emails. A service might call a repository, read `HttpServletRequest` directly, update a cache, and publish a message. Package names may suggest a layer, but they do not prove that the responsibility actually lives there. Before splitting classes or moving packages, you need to survey how the system truly operates.
 
-Khảo sát tốt kết hợp **đồ thị phụ thuộc**, **luồng xử lý thực tế** và **ranh giới trách nhiệm**. Đồ thị cho biết thành phần nào biết và gọi thành phần nào; luồng xử lý cho biết một yêu cầu đi qua đâu và tạo ra tác dụng phụ gì; phân tích ranh giới cho biết mỗi quyết định thuộc tầng nào. Ba góc nhìn này bổ sung cho nhau. Chỉ nhìn dependency graph có thể bỏ lỡ truy vấn động hoặc lời gọi qua framework; chỉ đọc một endpoint có thể bỏ lỡ các consumer khác đang dùng chung service; chỉ nhìn tên lớp có thể nhầm lẫn giữa vai trò được đặt tên và vai trò thực tế.
+A good survey combines the **dependency graph**, **actual processing flows**, and **responsibility boundaries**. The graph shows which component knows about and calls which; the processing flow shows where a request travels and what side effects it produces; boundary analysis shows which layer each decision belongs to. These three perspectives complement one another. Looking only at the dependency graph can miss dynamic queries or calls through the framework; reading only one endpoint can miss other consumers sharing the same service; looking only at class names can confuse the named role with the actual role.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt đồ thị phụ thuộc tĩnh, lời gọi lúc chạy và luồng dữ liệu/tác dụng phụ.
-- Lần theo một ca sử dụng từ điểm vào đến nơi đọc/ghi dữ liệu và các hệ thống ngoài.
-- Phân loại trách nhiệm trình bày, ứng dụng, nghiệp vụ và truy cập dữ liệu trong mã nguồn hiện hữu.
-- Nhận diện dependency vòng, truy cập xuyên tầng, mô hình dữ liệu bị lộ và trách nhiệm trùng lặp.
-- Thu thập bằng chứng bằng đọc mã, công cụ phân tích, log, trace và kiểm thử.
-- Tạo bản đồ hiện trạng đủ tin cậy để chọn phạm vi refactor nhỏ và an toàn.
+- Distinguish between a static dependency graph, runtime calls, and data/side-effect flows.
+- Trace a use case from its entry point to where data is read/written and to external systems.
+- Classify presentation, application, business, and data access responsibilities in an existing codebase.
+- Identify circular dependencies, cross-layer access, leaked data models, and duplicated responsibilities.
+- Gather evidence through code reading, analysis tools, logs, traces, and tests.
+- Create a reliable as-is map to select a small and safe refactoring scope.
 
-## 1. Vì sao phải khảo sát trước khi refactor?
+## 1. Why survey before refactoring?
 
-Refactor kiến trúc tác động đến quan hệ giữa nhiều thành phần. Nếu chỉ nhìn một lớp rồi chuyển nó sang package khác, có thể bỏ sót những nơi đang gọi trực tiếp, những job chạy nền, message consumer hoặc truy vấn báo cáo dùng chung dữ liệu.
+Architectural refactoring affects relationships among many components. If you only look at one class and move it to another package, you may miss direct callers, background jobs, message consumers, or reporting queries sharing the same data.
 
-Ví dụ, nhóm thấy `OrderController` chứa một truy vấn SQL và muốn chuyển nó sang `OrderRepository`. Việc chuyển câu SQL có thể làm mã nguồn gọn hơn, nhưng chưa giải quyết được vấn đề nếu controller còn tự tính giảm giá, kiểm tra quyền và gửi email; đồng thời một batch job khác vẫn cập nhật bảng `orders` mà không qua quy tắc nghiệp vụ. Cần biết toàn bộ luồng và các điểm cùng tác động đến dữ liệu trước khi xác định ranh giới nên thay đổi.
+For example, the team sees that `OrderController` contains a SQL query and wants to move it to `OrderRepository`. Moving the SQL statement may make the code cleaner, but it does not solve the problem if the controller still calculates discounts, checks permissions, and sends emails on its own, while another batch job still updates the `orders` table without going through business rules. You need to know the entire flow and all points affecting the data before deciding which boundaries should change.
 
-Khảo sát giúp trả lời các câu hỏi nền tảng:
+Surveying helps answer foundational questions:
 
-- Hệ thống có những điểm vào nào: HTTP, CLI, scheduler, message consumer, batch hay giao diện nội bộ?
-- Một ca sử dụng đi qua các thành phần nào và phụ thuộc vào công nghệ nào?
-- Thành phần nào chứa quy tắc nghiệp vụ và thành phần nào chỉ chuyển đổi dữ liệu?
-- Ai sở hữu dữ liệu, ai đọc/ghi nó và có bao nhiêu đường cập nhật?
-- Có dependency vòng, gọi xuyên tầng, truy cập trực tiếp hoặc tác dụng phụ ẩn nào không?
-- Hành vi nào đang được bảo vệ bởi test và hành vi nào chưa có bằng chứng?
+- What entry points does the system have: HTTP, CLI, scheduler, message consumer, batch, or internal interfaces?
+- Which components does a use case pass through, and which technologies does it depend on?
+- Which components contain business rules, and which only transform data?
+- Who owns the data, who reads/writes it, and how many update paths exist?
+- Are there any circular dependencies, layer-skipping calls, direct access, or hidden side effects?
+- Which behaviors are protected by tests, and which behaviors lack evidence?
 
-Mục tiêu của khảo sát không phải tạo một sơ đồ thật đẹp hoặc lập danh sách mọi lớp trong repository. Mục tiêu là hiểu các đường đi quan trọng và những ranh giới đang ảnh hưởng đến khả năng thay đổi, độ tin cậy và vận hành.
+The goal of surveying is not to create a pretty diagram or list every class in the repository. The goal is to understand the critical paths and the boundaries affecting changeability, reliability, and operations.
 
-## 2. Ba góc nhìn cần khảo sát
+## 2. Three perspectives to survey
 
-### Đồ thị phụ thuộc tĩnh
+### Static dependency graph
 
-Đồ thị tĩnh thể hiện quan hệ mà mã nguồn khai báo hoặc có thể phân tích: module import module, lớp tham chiếu kiểu khác, constructor nhận interface, lớp kế thừa, annotation hoặc cấu hình kết nối bean. Nó giúp phát hiện:
+The static graph shows relationships declared in or analyzable from source code: module importing module, class referencing another type, constructor accepting an interface, inheritance, annotations, or bean wiring configuration. It helps detect:
 
-- Module trình bày phụ thuộc trực tiếp vào package persistence.
-- Domain model import Spring Web hoặc JPA dù không cần biết framework.
-- Hai package phụ thuộc lẫn nhau tạo thành chu trình.
-- Một module dùng quá nhiều chi tiết nội bộ của module khác.
-- Interface được khai báo nhưng consumer vẫn phụ thuộc vào lớp triển khai cụ thể.
+- A presentation module depending directly on a persistence package.
+- A domain model importing Spring Web or JPA even though it does not need to know the framework.
+- Two packages depending on each other, forming a cycle.
+- One module using too many internal details of another module.
+- An interface being declared while consumers still depend on the concrete implementation class.
 
-Đồ thị tĩnh không nhất thiết cho thấy mọi lời gọi lúc chạy. Reflection, dependency injection, proxy, cấu hình bên ngoài, service loader hoặc tên lớp được nạp động có thể làm quan hệ thực tế khác với quan hệ nhìn thấy qua import.
+The static graph does not necessarily show every runtime call. Reflection, dependency injection, proxies, external configuration, service loaders, or dynamically loaded class names can make actual relationships differ from what is visible through imports.
 
-### Đồ thị lời gọi lúc chạy
+### Runtime call graph
 
-Call graph lúc chạy cho biết một thao tác cụ thể đã đi qua những method hoặc thành phần nào. Trace, log có correlation ID, profiler và breakpoint có thể giúp lần theo:
+The runtime call graph shows which methods or components a specific operation actually passed through. Traces, logs with correlation IDs, profilers, and breakpoints can help trace:
 
-- Request đi từ controller đến use case nào.
-- Service gọi repository hoặc dịch vụ ngoài theo thứ tự nào.
-- Một method có tạo nhiều truy vấn hoặc gọi lại chính nó qua callback/proxy không.
-- Transaction bắt đầu và kết thúc ở đâu.
-- Lỗi, retry, event hoặc tác vụ bất đồng bộ phát sinh ở bước nào.
+- Which use case a request goes to from a controller.
+- In what order a service calls repositories or external services.
+- Whether a method triggers multiple queries or calls itself through callbacks/proxies.
+- Where transactions begin and end.
+- At which step errors, retries, events, or asynchronous tasks occur.
 
-Call graph phụ thuộc vào kịch bản và dữ liệu chạy. Một trace của request thành công không thể đại diện cho mọi nhánh lỗi, job nền hoặc consumer khác. Cần khảo sát các kịch bản quan trọng, đặc biệt cả thành công, thất bại và retry.
+A call graph depends on the scenario and runtime data. A trace of a successful request cannot represent all error branches, background jobs, or other consumers. You need to survey important scenarios—especially success, failure, and retry paths.
 
-### Luồng dữ liệu và tác dụng phụ
+### Data flow and side effects
 
-Một luồng xử lý không chỉ là chuỗi lời gọi. Cần ghi nhận dữ liệu nào được đọc, biến đổi và ghi; trạng thái nào thay đổi; message nào được phát; tài nguyên ngoài nào được gọi. Ví dụ, `approveOrder()` có thể:
+A processing flow is not merely a chain of calls. You must record which data is read, transformed, and written; which state changes; which messages are published; and which external resources are called. For example, `approveOrder()` might:
 
-- Đọc đơn hàng và quyền của actor.
-- Kiểm tra trạng thái và quy tắc phê duyệt.
-- Cập nhật trạng thái trong database.
-- Ghi audit.
-- Phát sự kiện `OrderApproved`.
-- Gửi email hoặc tạo notification.
+- Read the order and the actor's permissions.
+- Check the status and approval rules.
+- Update the status in the database.
+- Write an audit record.
+- Publish an `OrderApproved` event.
+- Send an email or create a notification.
 
-Nếu chỉ nhìn call graph mà không ghi tác dụng phụ, có thể chuyển method sang lớp khác nhưng làm thay đổi transaction, thứ tự ghi, thời điểm phát event hoặc chính sách retry.
+If you look only at the call graph without recording side effects, you might move a method to another class and inadvertently alter transactions, write ordering, event emission timing, or retry policies.
 
-## 3. Xác định phạm vi khảo sát
+## 3. Scoping the survey
 
-Không nên bắt đầu bằng việc đọc toàn bộ repository theo thứ tự thư mục. Chọn một lát cắt dọc (vertical slice) có ý nghĩa với người dùng hoặc vận hành, rồi mở rộng theo các dependency được phát hiện.
+Do not start by reading the entire repository in directory order. Pick a vertical slice that is meaningful to users or operations, then expand along the discovered dependencies.
 
-Một phạm vi tốt thường có:
+A good scope usually has:
 
-1. **Điểm vào rõ ràng:** endpoint, command, message hoặc job cụ thể.
-2. **Hành vi có giá trị:** tạo đơn, phê duyệt, thanh toán, tra cứu hoặc nhập dữ liệu.
-3. **Dữ liệu và tác dụng phụ:** bảng được đọc/ghi, event phát ra, hệ thống ngoài được gọi.
-4. **Consumer liên quan:** những adapter hoặc module khác cũng dùng chung thành phần.
-5. **Rủi ro có thể kiểm chứng:** lỗi thường gặp, hiệu năng, dữ liệu không nhất quán hoặc thay đổi khó khăn.
+1. **A clear entry point:** a specific endpoint, command, message, or job.
+2. **Valuable behavior:** order creation, approval, payment, lookup, or data import.
+3. **Data and side effects:** tables read/written, events emitted, external systems called.
+4. **Related consumers:** other adapters or modules that also share the same components.
+5. **Verifiable risks:** frequent bugs, performance issues, inconsistent data, or difficult changes.
 
-Ví dụ, khảo sát `POST /orders` có thể bắt đầu từ `OrderController`, theo đến `OrderService`, repository, database và message publisher. Khi phát hiện `OrderService` còn được gọi từ `OrderImportJob`, hãy thêm job đó vào phạm vi vì nó là một consumer khác của cùng hành vi. Không cần mở rộng sang mọi module chỉ vì chúng cùng nằm trong một package cha.
+For example, surveying `POST /orders` can start from `OrderController` and follow it to `OrderService`, repositories, the database, and the message publisher. When you discover that `OrderService` is also called from `OrderImportJob`, add that job to the scope because it is another consumer of the same behavior. There is no need to expand to every module just because they live under the same parent package.
 
-Hãy xác định câu hỏi khảo sát trước. Nếu vấn đề là thay đổi quy tắc tính giá khó khăn, tập trung vào luồng tạo đơn và các nơi tính giá. Nếu vấn đề là dữ liệu bị cập nhật không nhất quán, tập trung vào mọi đường ghi của aggregate/bảng liên quan. Nếu vấn đề là một module không thể tách triển khai, khảo sát dependency giữa module và các điểm chia sẻ dữ liệu.
+Define your survey question first. If the problem is that pricing rules are hard to change, focus on the order creation flow and all pricing calculation sites. If the problem is inconsistent data updates, focus on every write path to the relevant aggregate/table. If the problem is that a module cannot be deployed separately, survey inter-module dependencies and shared data points.
 
-## 4. Lập bản đồ các điểm vào
+## 4. Mapping entry points
 
-Liệt kê những cách hệ thống bắt đầu một hành vi. Đây là bước dễ bị bỏ qua khi chỉ khảo sát web controller.
+List the ways the system initiates a behavior. This step is easily overlooked when surveying only web controllers.
 
-| Điểm vào | Ví dụ Java/Spring | Câu hỏi cần ghi nhận |
+| Entry point | Java/Spring example | Questions to record |
 |---|---|---|
-| HTTP | `@RestController`, filter, interceptor | Endpoint nào, xác thực ở đâu, DTO nào được nhận/trả? |
-| CLI | `CommandLineRunner`, Spring Shell, picocli | Ai được chạy lệnh, tham số nào, exit code và log ra sao? |
-| Scheduler | `@Scheduled`, Quartz job | Tần suất, khóa chống chạy trùng, checkpoint và retry? |
-| Message consumer | `@KafkaListener`, `@RabbitListener` | Message schema, ack/retry, idempotency và dead-letter? |
-| Batch | Spring Batch, importer tùy chỉnh | Đọc theo chunk nào, transaction và phục hồi ra sao? |
-| Internal call | Service hoặc module gọi trực tiếp | Consumer nào gọi, có phụ thuộc giao thức hoặc context ngầm không? |
+| HTTP | `@RestController`, filter, interceptor | Which endpoint, where does authentication happen, which DTOs are received/returned? |
+| CLI | `CommandLineRunner`, Spring Shell, picocli | Who is allowed to run the command, which arguments, what are the exit codes and logs? |
+| Scheduler | `@Scheduled`, Quartz job | Frequency, lock against concurrent runs, checkpoints, and retries? |
+| Message consumer | `@KafkaListener`, `@RabbitListener` | Message schema, ack/retry, idempotency, and dead-letter handling? |
+| Batch | Spring Batch, custom importer | Which chunk size is read, how do transactions and recovery work? |
+| Internal call | Direct service or module invocation | Which consumer calls it, does it depend on protocol or implicit context? |
 
-Mỗi điểm vào có thể chuyển dữ liệu thành command/query rồi gọi cùng ca sử dụng, hoặc có thể chứa logic riêng. Hãy ghi lại điều đó thay vì giả định rằng mọi controller hoặc job đều gọi đúng một application service.
+Each entry point may convert data into a command/query and call the same use case, or it may contain its own logic. Record what actually happens instead of assuming every controller or job calls a single application service.
 
-Một bảng kiểm kê tối thiểu có thể gồm tên điểm vào, chức năng, consumer, xác thực/ủy quyền, thành phần tiếp theo, dữ liệu bị tác động và mức độ quan trọng. Bảng này giúp phát hiện những luồng không xuất hiện trong sơ đồ web thông thường.
+A minimal inventory table can include entry point name, function, consumer, authentication/authorization, next component, affected data, and criticality. This table helps uncover flows that do not appear in typical web diagrams.
 
-## 5. Lần theo một luồng xử lý từ đầu đến cuối
+## 5. Tracing a processing flow end-to-end
 
-Với từng điểm vào quan trọng, theo dõi tuần tự các bước:
+For each important entry point, follow the steps in order:
 
-1. **Nhận dữ liệu:** path, query, body, header, message payload, CLI argument hoặc dữ liệu batch.
-2. **Chuyển đổi:** DTO, command, entity, model hoặc map được tạo ở đâu?
-3. **Kiểm tra:** validation cú pháp, xác thực danh tính, phân quyền và quy tắc nghiệp vụ được thực hiện ở đâu?
-4. **Điều phối:** thành phần nào quyết định thứ tự các thao tác và gọi các dependency?
-5. **Đọc/ghi:** repository, DAO, JDBC, ORM hoặc truy vấn thủ công nào được sử dụng?
-6. **Tác dụng phụ:** event, email, cache, file, API ngoài hoặc audit được thực hiện khi nào?
-7. **Kết thúc:** transaction commit/rollback, response, ack message, exit code hoặc trạng thái batch được tạo ở đâu?
-8. **Lỗi:** exception nào có thể phát sinh, được bắt ở đâu và retry theo quy tắc nào?
+1. **Input reception:** path, query, body, header, message payload, CLI argument, or batch data.
+2. **Transformation:** where are DTOs, commands, entities, models, or maps created?
+3. **Validation & checks:** where are syntactic validation, authentication, authorization, and business rules executed?
+4. **Orchestration:** which component decides the order of operations and calls dependencies?
+5. **Read/write:** which repository, DAO, JDBC, ORM, or manual queries are used?
+6. **Side effects:** when are events, emails, caches, files, external APIs, or audits executed?
+7. **Completion:** where are transaction commit/rollback, response, message ack, exit code, or batch status produced?
+8. **Errors:** which exceptions can occur, where are they caught, and under what rules are retries performed?
 
-Sơ đồ trình tự ví dụ:
+Example sequence diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -138,39 +138,39 @@ sequenceDiagram
     Controller-->>Client: HTTP response
 ~~~
 
-Sơ đồ chỉ mô tả một luồng thành công đơn giản. Khi khảo sát hệ thống thật, hãy bổ sung các nhánh lỗi, transaction và thứ tự phát event. Đặc biệt, cần xác định email được gửi trước hay sau khi transaction commit. Nếu email gửi thành công nhưng database rollback, hệ thống có thể gửi thông báo về một đơn chưa tồn tại. Nếu email được gửi sau commit nhưng tiến trình dừng trước khi gửi, thông báo có thể bị mất. Đây là thông tin kiến trúc quan trọng, không thể suy ra chỉ từ tên method.
+The diagram only illustrates a simple success flow. When surveying a real system, include error branches, transactions, and event emission order. In particular, determine whether the email is sent before or after the transaction commits. If the email succeeds but the database rolls back, the system could send a notification for an order that does not exist. If the email is sent after commit but the process crashes before sending, the notification may be lost. This is critical architectural information that cannot be inferred from method names alone.
 
-### Theo dõi dữ liệu qua từng bước
+### Tracking data through each step
 
-Với mỗi biến hoặc đối tượng quan trọng, ghi nhận:
+For each important variable or object, record:
 
-- Nguồn dữ liệu: client, database, token đã xác thực, config hay hệ thống ngoài.
-- Kiểu dữ liệu: HTTP DTO, command, domain object, JPA entity, map hay primitive.
-- Nơi chuyển đổi và quy tắc chuyển đổi.
-- Ai được phép sửa dữ liệu và thời điểm trạng thái thay đổi.
-- Giá trị có bị dùng lại ở nhiều tầng hoặc lưu vào context/thread-local không.
+- Data source: client, database, authenticated token, config, or external system.
+- Data type: HTTP DTO, command, domain object, JPA entity, map, or primitive.
+- Where transformations occur and the transformation rules.
+- Who is allowed to mutate the data and when state changes.
+- Whether values are reused across multiple layers or stored in context/thread-local storage.
 
-Nếu một JPA entity được truyền từ repository lên controller rồi serialize trực tiếp, đây là dấu hiệu mô hình lưu trữ đã đi qua ranh giới. Nếu một `HttpServletRequest` được truyền sâu xuống service, tầng ứng dụng có thể đang phụ thuộc vào giao thức trình bày. Nếu một `Map<String, Object>` đi qua nhiều tầng, cần tìm hiểu hợp đồng dữ liệu có quá lỏng lẻo hay không.
+If a JPA entity is passed from a repository up to a controller and serialized directly, that is a sign the persistence model has crossed a boundary. If an `HttpServletRequest` is passed deep into a service, the application layer may be coupled to the presentation protocol. If a `Map<String, Object>` travels across multiple layers, check whether the data contract is overly loose.
 
-## 6. Phân loại trách nhiệm thực tế
+## 6. Classifying actual responsibilities
 
-Tên package hoặc annotation chỉ là gợi ý. Hãy đọc hành vi và phân loại từng trách nhiệm theo câu hỏi mà nó giải quyết.
+Package names or annotations are only hints. Read the behavior and classify each responsibility by the problem it solves.
 
-| Trách nhiệm | Tầng thường sở hữu | Dấu hiệu trong mã nguồn |
+| Responsibility | Typical owning layer | Signals in source code |
 |---|---|---|
-| Giao thức và trình bày | Presentation | HTTP status, request/response DTO, JSON, view, CLI output. |
-| Điều phối ca sử dụng | Application | Trình tự thao tác, transaction boundary, gọi port, phối hợp nhiều bước. |
-| Quy tắc nghiệp vụ | Domain/business | Invariant, tính giá, chuyển trạng thái, điều kiện được phép. |
-| Truy cập dữ liệu | Data access | SQL, ORM mapping, JDBC, repository adapter, cache lưu trữ. |
-| Tích hợp bên ngoài | Adapter/infrastructure theo thiết kế | HTTP client, message broker, file system, email gateway. |
+| Protocol and presentation | Presentation | HTTP status, request/response DTO, JSON, view, CLI output. |
+| Use case orchestration | Application | Operation sequence, transaction boundary, port calls, multi-step coordination. |
+| Business rules | Domain/business | Invariants, pricing calculation, state transitions, eligibility conditions. |
+| Data access | Data access | SQL, ORM mapping, JDBC, repository adapter, storage cache. |
+| External integration | Adapter/infrastructure by design | HTTP client, message broker, file system, email gateway. |
 
-Một lớp có thể chứa nhiều trách nhiệm. Khi đó, hãy ghi nhận từng method hoặc đoạn logic thay vì gắn một nhãn duy nhất cho cả file. Ví dụ `OrderService` có thể vừa điều phối ca sử dụng, vừa tính giá, vừa tạo SQL, vừa gửi email. Kết luận “OrderService thuộc application layer” không làm các trách nhiệm còn lại tự động trở thành đúng tầng.
+A single class may contain multiple responsibilities. When that happens, record each method or logic block instead of assigning a single label to the entire file. For instance, `OrderService` might simultaneously orchestrate a use case, calculate prices, build SQL, and send emails. Concluding that "`OrderService` belongs to the application layer" does not automatically place the remaining responsibilities in the right layer.
 
-Không phải hệ thống nào cũng có một domain layer độc lập hoặc mô hình DDD đầy đủ. Trong ứng dụng nhỏ, quy tắc nghiệp vụ có thể nằm trong service hoặc model đơn giản. Điều cần tìm là nơi quy tắc được thực thi và có bị sao chép hoặc phụ thuộc vào framework hay không, chứ không ép hệ thống phải có một số lớp cố định.
+Not every system needs an independent domain layer or a full DDD model. In a small application, business rules may reside in services or simple models. What matters is finding where rules are enforced and whether they are duplicated or coupled to a framework—not forcing the system to have a fixed number of classes.
 
-## 7. Nhận diện ranh giới đang trộn lẫn
+## 7. Identifying mixed boundaries
 
-### Controller làm nghiệp vụ và truy cập dữ liệu
+### Controller performing business logic and data access
 
 ~~~java
 import java.math.BigDecimal;
@@ -204,41 +204,41 @@ class OrderController {
 }
 ~~~
 
-Trong ví dụ, controller đang làm ít nhất ba việc: xử lý HTTP, kiểm tra điều kiện đầu vào/nghiệp vụ và ghi database. Việc kiểm tra số lượng dương có thể là validation đầu vào, nhưng nếu quy tắc còn phụ thuộc sản phẩm, khách hàng hoặc trạng thái thì cần được kiểm tra trong ca sử dụng/mô hình nghiệp vụ. Controller cũng biết schema và công nghệ JDBC.
+In this example, the controller is doing at least three things: handling HTTP, checking input/business conditions, and writing to the database. Checking for a positive quantity might be input validation, but if rules also depend on the product, customer, or status, they must be enforced inside the use case/business model. The controller also knows the schema and JDBC technology.
 
-Khi khảo sát, đừng chỉ ghi “controller quá lớn”. Hãy tách trách nhiệm: ánh xạ request, kiểm tra hình thức, tính toán nghiệp vụ, ghi dữ liệu và tạo response. Mỗi trách nhiệm sẽ dẫn đến một ranh giới cần đánh giá khác nhau.
+When surveying, do not just note "controller is too big." Break down the responsibilities: request mapping, structural validation, business calculation, data persistence, and response creation. Each responsibility leads to a different boundary to evaluate.
 
-### Application service biết chi tiết giao thức
+### Application service knowing protocol details
 
-Dấu hiệu gồm `HttpServletRequest`, `ResponseEntity`, `HttpStatus`, `MultipartFile` hoặc annotation MVC xuất hiện trong lớp điều phối. Điều này khiến cùng ca sử dụng khó được gọi từ scheduler, CLI hoặc message consumer. Cần xác định chính xác dữ liệu giao thức nào đang được dùng và liệu có thể chuyển thành command/context độc lập giao thức hay không.
+Signals include `HttpServletRequest`, `ResponseEntity`, `HttpStatus`, `MultipartFile`, or MVC annotations appearing inside orchestration classes. This makes the same use case hard to invoke from a scheduler, CLI, or message consumer. Identify exactly which protocol data is used and whether it can be turned into a protocol-independent command/context.
 
-### Domain model phụ thuộc hạ tầng
+### Domain model depending on infrastructure
 
-Entity nghiệp vụ có thể mang annotation ORM vì một số dự án chọn cách đó. Đây không tự động là lỗi. Tuy nhiên, nếu quy tắc nghiệp vụ phụ thuộc `EntityManager`, Spring Security, HTTP session hoặc gọi API ngoài trực tiếp, mô hình nghiệp vụ có thể đang gắn chặt với hạ tầng. Hãy ghi rõ dependency nào cần thiết, dependency nào chỉ xuất hiện do tiện lợi triển khai.
+Business entities may carry ORM annotations because some projects choose that approach. That is not automatically a bug. However, if business rules depend on `EntityManager`, Spring Security, HTTP sessions, or call external APIs directly, the business model may be tightly coupled to infrastructure. Clearly note which dependencies are essential and which appear purely for implementation convenience.
 
-### Repository chứa quy tắc điều phối
+### Repository containing orchestration rules
 
-Repository nên tập trung vào truy xuất và lưu trữ. Nếu repository quyết định đơn hàng nào cần phê duyệt, gửi email hoặc điều phối nhiều use case, nó có thể đang gánh trách nhiệm ngoài data access. Một số truy vấn chuyên biệt vẫn có thể chứa điều kiện lọc dữ liệu; cần phân biệt điều kiện truy vấn với quyết định nghiệp vụ.
+Repositories should focus on retrieval and persistence. If a repository decides which orders require approval, sends emails, or coordinates multiple use cases, it may be carrying responsibilities outside data access. Some specialized queries may still contain data-filtering conditions; distinguish query predicates from business decisions.
 
-### Nhiều nơi cùng thực hiện một quy tắc
+### Multiple places enforcing the same rule
 
-Ví dụ, controller kiểm tra tồn kho, `OrderService` kiểm tra lại theo cách khác, và batch import bỏ qua hoàn toàn. Đây là dấu hiệu quy tắc không có một nơi sở hữu rõ ràng. Cần tìm tất cả nơi đọc/ghi hoặc tính toán liên quan, so sánh hành vi và xác định nơi nên bảo vệ invariant.
+For example, the controller checks inventory, `OrderService` checks it again differently, and the batch import skips the check altogether. This indicates the rule has no clear single owner. Find all related read/write or calculation sites, compare behaviors, and determine where the invariant should be protected.
 
-### Dependency vòng và phụ thuộc ngược
+### Circular and reverse dependencies
 
-Một package application import controller, domain import repository JPA, hoặc hai module gọi trực tiếp lẫn nhau có thể tạo dependency ngược hoặc vòng. Chu trình làm khó khởi tạo, kiểm thử và thay đổi độc lập. Hãy phân biệt dependency tĩnh ở compile time với lời gọi callback lúc chạy; đôi khi dependency inversion tạo ra luồng gọi runtime ngược chiều nhưng dependency compile-time vẫn hướng về abstraction đúng.
+An application package importing a controller, domain importing a JPA repository, or two modules calling each other directly can create reverse or circular dependencies. Cycles make initialization, testing, and independent change difficult. Distinguish compile-time static dependencies from runtime callback calls; sometimes dependency inversion produces a reverse runtime call flow while compile-time dependencies still point toward the proper abstraction.
 
-## 8. Lập đồ thị phụ thuộc có ích
+## 8. Building a useful dependency graph
 
-Không cần vẽ mọi lớp. Hãy bắt đầu ở mức module/package và mở rộng các nút liên quan đến ca sử dụng đã chọn. Mỗi cạnh nên thể hiện loại quan hệ:
+You do not need to draw every class. Start at the module/package level and expand nodes relevant to the selected use case. Each edge should indicate the relationship type:
 
-- **Compile-time:** import, tham chiếu kiểu, kế thừa hoặc module dependency.
-- **Runtime call:** gọi method, gửi message, callback hoặc truy vấn.
-- **Data dependency:** đọc/ghi cùng bảng, file, cache key hoặc schema.
-- **Configuration dependency:** bean được tạo bởi config, profile, reflection hoặc tên lớp.
-- **Deployment dependency:** cần database, broker, file share hoặc dịch vụ ngoài để chạy.
+- **Compile-time:** imports, type references, inheritance, or module dependencies.
+- **Runtime call:** method invocations, message sending, callbacks, or queries.
+- **Data dependency:** reading/writing the same table, file, cache key, or schema.
+- **Configuration dependency:** beans created by configuration, profiles, reflection, or class names.
+- **Deployment dependency:** requiring a database, broker, file share, or external service to run.
 
-Ví dụ đồ thị hiện trạng có thể trông như sau:
+An example as-is graph might look like this:
 
 ~~~mermaid
 flowchart TD
@@ -252,136 +252,136 @@ flowchart TD
     DB --> Store[(orders database)]
 ~~~
 
-Sơ đồ này cho thấy controller và batch cùng truy cập database, còn service vừa dùng domain model vừa dùng persistence. Đây là bản đồ hiện trạng, chưa phải sơ đồ đích. Không nên sửa sơ đồ để làm cho kiến trúc trông đẹp hơn trước khi xác minh mã nguồn.
+This diagram shows that both the controller and batch job access the database directly, while the service uses both domain models and persistence. This is an as-is map, not a target diagram. Do not alter the diagram to make the architecture look cleaner before verifying the source code.
 
-### Ghi chú mức độ chắc chắn
+### Noting confidence levels
 
-Mỗi cạnh có thể được đánh dấu:
+Each edge can be marked as:
 
-- **Đã xác minh:** thấy trong mã hoặc trace của kịch bản cụ thể.
-- **Có khả năng:** suy ra từ cấu hình, annotation hoặc call site nhưng chưa quan sát lúc chạy.
-- **Chưa rõ:** reflection, cấu hình ngoài hoặc đường gọi hiếm chưa được kiểm tra.
+- **Verified:** observed in code or in a trace of a specific scenario.
+- **Likely:** inferred from configuration, annotations, or call sites, though not yet observed at runtime.
+- **Unknown:** reflection, external configuration, or rare call paths not yet inspected.
 
-Ghi mức độ chắc chắn giúp tránh coi một sơ đồ chưa hoàn chỉnh là sự thật tuyệt đối. Nếu một dependency động quan trọng chưa rõ, hãy ghi thành câu hỏi điều tra thay vì tự suy đoán.
+Recording confidence levels prevents treating an incomplete diagram as absolute truth. If an important dynamic dependency is unclear, log it as an investigation question instead of guessing.
 
-## 9. Tìm kiếm và công cụ khảo sát trong Java
+## 9. Search and survey tools in Java
 
-### Đọc mã nguồn có định hướng
+### Targeted code reading
 
-Tìm điểm vào trước, sau đó lần theo method được gọi và kiểu dependency trong constructor. Tìm các dấu hiệu truy cập hạ tầng như `JdbcTemplate`, `EntityManager`, `DataSource`, `RestTemplate`, `WebClient`, message template hoặc file API. Tìm các dấu hiệu giao thức như `HttpServletRequest`, `ResponseEntity`, `@RequestMapping`, `MultipartFile` và annotation bảo mật.
+Find entry points first, then follow called methods and constructor dependency types. Look for infrastructure access signals such as `JdbcTemplate`, `EntityManager`, `DataSource`, `RestTemplate`, `WebClient`, message templates, or file APIs. Look for protocol signals such as `HttpServletRequest`, `ResponseEntity`, `@RequestMapping`, `MultipartFile`, and security annotations.
 
-Tìm kiếm văn bản giúp tìm nhanh call site, nhưng không thay thế phân tích kiểu và cấu hình. Một bean có thể được tạo bằng `@Bean`, profile hoặc auto-configuration; một lời gọi có thể được thực hiện qua proxy hoặc reflection. Hãy mở rộng điều tra khi bằng chứng chỉ ra các cơ chế đó.
+Text search helps locate call sites quickly, but it does not replace type and configuration analysis. A bean can be created via `@Bean`, profiles, or auto-configuration; a call can happen through a proxy or reflection. Expand your investigation when evidence points to those mechanisms.
 
-### Phân tích dependency tĩnh
+### Static dependency analysis
 
-Các công cụ như IDE dependency analysis, `jdeps` hoặc ArchUnit có thể hỗ trợ:
+Tools such as IDE dependency analysis, `jdeps`, or ArchUnit can help:
 
-- Xem module/package nào phụ thuộc module/package nào.
-- Phát hiện dependency vòng ở mức package.
-- Kiểm tra lớp trong package presentation có import persistence không.
-- Xác minh domain package không phụ thuộc Spring Web hoặc adapter cụ thể nếu đó là quy tắc của dự án.
+- Inspect which module/package depends on which module/package.
+- Detect circular dependencies at the package level.
+- Check whether classes in the presentation package import persistence.
+- Verify that the domain package does not depend on Spring Web or concrete adapters if that is a project rule.
 
-`jdeps` phân tích dependency ở mức bytecode/package/module, không hiểu đầy đủ ý nghĩa nghiệp vụ hoặc mọi quan hệ runtime. ArchUnit kiểm tra quy tắc trên bytecode và cần được cấu hình đúng package. Công cụ cung cấp bằng chứng cấu trúc; con người vẫn phải diễn giải trách nhiệm.
+`jdeps` analyzes dependencies at the bytecode/package/module level and does not fully understand business semantics or every runtime relationship. ArchUnit checks rules against bytecode and must be configured with the right packages. Tools provide structural evidence; humans must still interpret responsibilities.
 
-### Quan sát lúc chạy
+### Runtime observation
 
-Log có correlation ID, distributed tracing, JFR, APM hoặc debugger có thể giúp lần theo luồng thực tế. Hãy chọn một số kịch bản đại diện và quan sát cả thời gian, lỗi, truy vấn, event lẫn transaction. Tránh bật logging quá chi tiết trên production nếu nó tạo overhead hoặc ghi dữ liệu nhạy cảm.
+Logs with correlation IDs, distributed tracing, JFR, APM, or a debugger can help trace actual flows. Choose representative scenarios and observe timing, errors, queries, events, and transactions. Avoid enabling overly verbose logging in production if it introduces overhead or logs sensitive data.
 
-### Kiểm tra database và dữ liệu dùng chung
+### Checking the database and shared data
 
-Tìm nơi thực hiện truy vấn, stored procedure, view, trigger và job ngoài ứng dụng. Kiểm tra quyền database, schema ownership, migration và consumer khác. Một ứng dụng Java có thể không phải nơi duy nhất cập nhật dữ liệu; công cụ ETL, báo cáo, script vận hành hoặc hệ thống cũ có thể cùng ghi vào database.
+Locate where queries, stored procedures, views, triggers, and out-of-app jobs execute. Check database permissions, schema ownership, migrations, and other consumers. A Java application may not be the only place updating data; ETL tools, reports, operational scripts, or legacy systems might also write to the same database.
 
-## 10. Phân tích dependency vòng và trách nhiệm bị phân tán
+## 10. Analyzing circular dependencies and scattered responsibilities
 
-Dependency vòng thường biểu hiện theo hai dạng:
+Circular dependencies commonly appear in two forms:
 
-1. **Vòng compile-time:** module A tham chiếu B, B tham chiếu C và C tham chiếu lại A.
-2. **Vòng runtime/điều phối:** A gọi B, B gọi callback C và C gọi ngược A; có thể không tạo vòng import nhưng vẫn làm luồng xử lý khó hiểu.
+1. **Compile-time cycle:** module A references B, B references C, and C references A back.
+2. **Runtime/orchestration cycle:** A calls B, B calls callback C, and C calls back into A; this may not create an import cycle yet still makes control flow hard to follow.
 
-Ví dụ, `OrderService` gọi `CustomerService` để kiểm tra hạn mức, còn `CustomerService` gọi `OrderService` để tính tổng đơn chưa thanh toán. Cả hai đang cần một phần thông tin của nhau. Cần xác định quy tắc nào thuộc khách hàng, quy tắc nào thuộc đơn hàng và ai điều phối việc phối hợp. Có thể cần một query/port nhỏ hơn hoặc một use case điều phối ở tầng ứng dụng.
+For example, `OrderService` calls `CustomerService` to check credit limits, while `CustomerService` calls `OrderService` to compute unpaid order totals. Both need part of the other's information. You need to determine which rules belong to the customer, which belong to the order, and who coordinates the collaboration. A smaller query/port or an application-layer coordinating use case may be needed.
 
-Đừng phá vòng bằng cách chuyển tất cả logic vào một `CommonService` hoặc tạo interface rỗng chỉ để compiler chấp nhận. Trước hết hãy xác định trách nhiệm và dữ liệu thực sự cần trao đổi. Một abstraction tốt diễn đạt hợp đồng có ý nghĩa, không chỉ che giấu một chu trình.
+Do not break cycles by dumping all logic into a `CommonService` or creating empty interfaces solely to satisfy the compiler. First identify the responsibilities and the data that actually need to be exchanged. A good abstraction expresses a meaningful contract rather than merely hiding a cycle.
 
-Trách nhiệm phân tán cũng xuất hiện khi cùng một quy tắc được lặp ở nhiều controller, service và batch. Hãy tìm theo tên trạng thái, điều kiện, trường dữ liệu và truy vấn, không chỉ tìm theo tên method. Quy tắc có thể được viết dưới nhiều cách khác nhau.
+Scattered responsibilities also appear when the same rule is repeated across multiple controllers, services, and batch jobs. Search by status names, conditions, data fields, and queries—not only by method names. Rules may be written in different ways.
 
-## 11. Ghi nhận kết quả khảo sát
+## 11. Recording survey findings
 
-Một khảo sát hữu ích tạo ra một số hiện vật nhỏ, có thể dùng trong review và lập kế hoạch:
+A useful survey produces a few small artifacts that can be used during reviews and planning:
 
-| Hiện vật | Nội dung | Mục đích |
+| Artifact | Content | Purpose |
 |---|---|---|
-| Danh sách điểm vào | Endpoint, job, CLI, consumer, batch | Biết những nơi có thể khởi chạy hành vi. |
-| Dependency graph | Module/lớp và loại quan hệ | Thấy hướng phụ thuộc, vòng và truy cập xuyên tầng. |
-| Sequence/flow diagram | Các bước, dữ liệu và tác dụng phụ | Hiểu thứ tự thực thi, transaction và lỗi. |
-| Responsibility map | Thành phần và trách nhiệm thực tế | Xác định nơi logic đang bị trộn lẫn hoặc trùng lặp. |
-| Data ownership map | Bảng/schema, consumer, reader/writer | Biết ai sở hữu dữ liệu và mọi đường ghi. |
-| Risk/findings list | Bằng chứng, tác động, độ chắc chắn, ưu tiên | Chọn phạm vi refactor có giá trị và rủi ro phù hợp. |
+| Entry point list | Endpoints, jobs, CLI, consumers, batch jobs | Know everywhere behavior can be triggered. |
+| Dependency graph | Modules/classes and relationship types | See dependency direction, cycles, and cross-layer access. |
+| Sequence/flow diagram | Steps, data, and side effects | Understand execution order, transactions, and errors. |
+| Responsibility map | Components and actual responsibilities | Identify where logic is mixed or duplicated. |
+| Data ownership map | Tables/schemas, consumers, readers/writers | Know who owns data and all write paths. |
+| Risk/findings list | Evidence, impact, confidence, priority | Choose a refactoring scope with appropriate value and risk. |
 
-Mỗi finding nên có mô tả cụ thể, ví dụ:
+Each finding should have a concrete description, for example:
 
 ~~~text
-Finding: OrderController ghi trực tiếp bảng orders
+Finding: OrderController writes directly to the orders table
 
-Bằng chứng:
-- OrderController inject JdbcTemplate và thực hiện INSERT.
-- OrderService cũng có thao tác lưu đơn qua OrderRepository.
-- OrderImportJob gọi OrderRepository nhưng bỏ qua kiểm tra trạng thái ở controller.
+Evidence:
+- OrderController injects JdbcTemplate and executes INSERT.
+- OrderService also saves orders via OrderRepository.
+- OrderImportJob calls OrderRepository but bypasses status checks in the controller.
 
-Tác động:
-- Hai đường tạo đơn có thể áp dụng quy tắc khác nhau.
-- Controller phụ thuộc schema và công nghệ JDBC.
-- Khó bảo đảm audit và transaction nhất quán.
+Impact:
+- Two order creation paths may apply different rules.
+- Controller depends on schema and JDBC technology.
+- Difficult to guarantee consistent auditing and transactions.
 
-Độ chắc chắn: Đã xác minh trong mã nguồn; hành vi production cần đối chiếu trace.
-Phạm vi tiếp theo: So sánh quy tắc tạo đơn ở HTTP và batch, xác định test bảo vệ trước khi thay đổi.
+Confidence: Verified in source code; production behavior needs trace cross-checking.
+Next scope: Compare order creation rules in HTTP and batch, identify protective tests before making changes.
 ~~~
 
-Không ghi finding chung chung như “code xấu”, “service quá lớn” hoặc “cần clean architecture”. Hãy nêu bằng chứng, tác động và câu hỏi cần xác minh. Một lớp dài chưa chắc là vấn đề nếu nó có một trách nhiệm rõ; một lớp ngắn vẫn có thể vi phạm ranh giới nếu phụ thuộc sai tầng.
+Do not write vague findings like "bad code," "service too large," or "needs clean architecture." State evidence, impact, and questions to verify. A long class is not necessarily a problem if it has one clear responsibility; a short class can still violate boundaries if it depends on the wrong layer.
 
-## 12. Xác định ưu tiên dựa trên tác động và độ chắc chắn
+## 12. Prioritizing based on impact and confidence
 
-Không phải mọi vi phạm đều cần sửa ngay. Có thể xếp ưu tiên theo hai trục:
+Not every violation needs to be fixed immediately. You can prioritize along two axes:
 
-- **Tác động:** ảnh hưởng đến tính đúng đắn dữ liệu, bảo mật, khả năng thay đổi, độ tin cậy, hiệu năng hoặc tốc độ phát triển.
-- **Độ chắc chắn:** đã quan sát được trong mã/trace/test hay mới là giả thuyết.
+- **Impact:** effect on data correctness, security, changeability, reliability, performance, or development speed.
+- **Confidence:** whether it has been observed in code/traces/tests or is still a hypothesis.
 
-| Mức ưu tiên | Dấu hiệu | Hành động phù hợp |
+| Priority | Signals | Appropriate action |
 |---|---|---|
-| Cao | Có thể gây dữ liệu sai, bỏ qua quyền, mất giao dịch hoặc lỗi production tái hiện được | Bổ sung kiểm thử bảo vệ, xác minh đường ghi và xử lý rủi ro trước. |
-| Trung bình | Phụ thuộc xuyên tầng làm một thay đổi thường xuyên lan rộng hoặc gây lỗi tích hợp | Chọn một vertical slice để cải thiện ranh giới và theo dõi. |
-| Thấp | Tên package, cấu trúc lớp hoặc trùng lặp nhỏ chưa gây ảnh hưởng rõ | Ghi nhận, cân nhắc khi có thay đổi liên quan; tránh refactor diện rộng không có mục tiêu. |
-| Cần điều tra | Chỉ có dấu hiệu từ cấu hình động hoặc một trace chưa đại diện | Thu thập thêm bằng chứng trước khi quyết định. |
+| High | Can cause corrupt data, bypassed authorization, lost transactions, or reproducible production bugs | Add protective tests, verify write paths, and address the risk first. |
+| Medium | Cross-layer dependencies cause a change to spread frequently or trigger integration bugs | Select a vertical slice to improve boundaries and monitor. |
+| Low | Package naming, class structure, or minor duplication with no clear impact yet | Record it and address during related work; avoid unfocused broad refactoring. |
+| Needs investigation | Only hints from dynamic configuration or a non-representative trace | Gather more evidence before deciding. |
 
-Một dependency sai hướng trong module lõi có thể đáng ưu tiên hơn một controller dài nhưng ổn định. Ngược lại, một đường ghi trực tiếp vào dữ liệu tài chính có thể cần xử lý trước dù chỉ xuất hiện ở một lớp nhỏ. Hãy ưu tiên theo rủi ro thật, không theo độ khó nhìn thấy của code.
+A wrong-direction dependency in a core module may deserve higher priority than a long yet stable controller. Conversely, a direct write to financial data may need attention first even if it appears in only a small class. Prioritize by real risk, not by how visually messy the code looks.
 
-## 13. Bảo vệ hành vi trước khi bắt đầu thay đổi
+## 13. Protecting behavior before starting changes
 
-Khảo sát kiến trúc nên đi cùng việc xác định hành vi cần giữ. Trước khi di chuyển trách nhiệm, hãy tìm hoặc bổ sung characterization test cho luồng hiện tại:
+An architectural survey should go hand in hand with identifying behaviors to preserve. Before moving responsibilities, locate or add characterization tests for the current flow:
 
-- Input hợp lệ tạo ra kết quả và tác dụng phụ nào?
-- Input sai hoặc actor không có quyền bị xử lý ra sao?
-- Các trạng thái nghiệp vụ được chuyển theo điều kiện nào?
-- Transaction commit/rollback ở đâu?
-- Event, email hoặc lời gọi ngoài được thực hiện trước hay sau commit?
-- Hành vi khi timeout, retry hoặc xử lý message trùng là gì?
+- What results and side effects do valid inputs produce?
+- How are invalid inputs or unauthorized actors handled?
+- Under what conditions do business states transition?
+- Where do transactions commit/rollback?
+- Are events, emails, or external calls executed before or after commit?
+- What happens on timeout, retry, or duplicate message processing?
 
-Characterization test ghi nhận hành vi đang tồn tại; nó không mặc nhiên khẳng định mọi hành vi hiện tại đều đúng về nghiệp vụ. Khi phát hiện hành vi sai, cần phân biệt bug đã biết với hành vi cần giữ trong giai đoạn refactor để tránh thay đổi ngoài dự kiến.
+Characterization tests record existing behavior; they do not implicitly assert that all current behaviors are business-correct. When an incorrect behavior is discovered, distinguish a known bug from behavior that must be preserved during refactoring to avoid unintended changes.
 
-Không nên viết test chỉ để khóa chặt cấu trúc private method hoặc số lượng lớp. Hãy kiểm tra qua hợp đồng và kết quả quan sát được, đồng thời bổ sung test kiến trúc cho những hướng phụ thuộc quan trọng.
+Do not write tests solely to lock down private method structures or class counts. Test through contracts and observable outcomes, while adding architectural tests for important dependency directions.
 
-## 14. Ví dụ khảo sát một luồng tạo đơn hàng
+## 14. Example: surveying an order creation flow
 
-Giả sử hệ thống hiện tại có các thành phần sau:
+Suppose the current system has the following components:
 
-| Thành phần | Hành vi tìm thấy | Nhận định ban đầu |
+| Component | Observed behavior | Initial assessment |
 |---|---|---|
-| `OrderController` | Nhận JSON, kiểm tra quantity, tính tổng và gọi JDBC | Trộn presentation, nghiệp vụ và data access. |
-| `OrderService` | Kiểm tra trạng thái, áp dụng giảm giá, gọi repository | Có điều phối ứng dụng và quy tắc nghiệp vụ. |
-| `OrderRepository` | Lưu và đọc JPA entity | Data access, nhưng cần xem có consumer ngoài module không. |
-| `OrderImportJob` | Đọc CSV, gọi repository trực tiếp, tự kiểm tra một phần | Adapter batch có thể bỏ qua một số quy tắc của service. |
-| `NotificationClient` | Gửi email sau khi lưu đơn | Tác dụng phụ ngoài; cần xác định thứ tự với transaction. |
+| `OrderController` | Receives JSON, checks quantity, calculates total, and calls JDBC | Mixes presentation, business logic, and data access. |
+| `OrderService` | Checks status, applies discount, calls repository | Contains application orchestration and business rules. |
+| `OrderRepository` | Saves and reads JPA entities | Data access, though external module consumers must be checked. |
+| `OrderImportJob` | Reads CSV, calls repository directly, performs partial checks | Batch adapter may bypass some service rules. |
+| `NotificationClient` | Sends email after saving the order | External side effect; ordering relative to transaction needs verification. |
 
-Đồ thị hiện trạng:
+As-is graph:
 
 ~~~mermaid
 flowchart TD
@@ -395,40 +395,40 @@ flowchart TD
     JDBC --> DB
 ~~~
 
-Từ sơ đồ và luồng xử lý, có thể đặt ra các giả thuyết cần kiểm chứng:
+From the diagram and processing flow, hypotheses to verify can be formulated:
 
-1. HTTP và batch có thể tạo đơn theo quy tắc khác nhau vì đi qua hai đường ghi.
-2. Controller phụ thuộc trực tiếp vào schema qua JDBC.
-3. Quy tắc giảm giá có thể nằm trong `OrderService`, nhưng cần tìm xem controller hoặc job có tính lại theo cách riêng không.
-4. Email có thể được gửi trong transaction hoặc trước khi commit; cần xác minh thứ tự thực tế.
-5. `OrderRepository` có thể đang công bố JPA entity ra ngoài module.
+1. HTTP and batch may create orders under different rules because they take two write paths.
+2. The controller depends directly on the schema through JDBC.
+3. Discount rules may live in `OrderService`, but we must check whether the controller or job recalculates them independently.
+4. Emails may be sent inside the transaction or before commit; actual ordering needs verification.
+5. `OrderRepository` may be exposing JPA entities outside the module.
 
-Các bước điều tra tiếp theo là đọc call site của `OrderService` và repository, lần theo batch job, kiểm tra query và transaction, quan sát trace/log, rồi xác định test hiện có. Chỉ sau khi xác minh mới chọn phạm vi refactor, chẳng hạn đưa cả HTTP và batch qua cùng ca sử dụng tạo đơn và giữ truy vấn sau hợp đồng dữ liệu.
+Next investigation steps are reading call sites of `OrderService` and the repository, tracing the batch job, inspecting queries and transactions, observing traces/logs, and identifying existing tests. Only after verification should you pick a refactoring scope—such as routing both HTTP and batch through the same order creation use case and keeping queries behind a data contract.
 
-## 15. Những sai lầm khi khảo sát hệ thống cũ
+## 15. Common mistakes when surveying legacy systems
 
-- **Chỉ đọc cấu trúc thư mục:** tên `service`, `domain`, `repository` không chứng minh trách nhiệm thực tế.
-- **Chỉ khảo sát HTTP:** bỏ lỡ scheduler, batch, CLI, consumer và script vận hành.
-- **Chỉ vẽ dependency tĩnh:** bỏ lỡ proxy, reflection, callback, event và tác dụng phụ lúc chạy.
-- **Chỉ xem trace thành công:** bỏ lỡ nhánh lỗi, retry, rollback và xử lý message trùng.
-- **Giả định một bảng chỉ có một writer:** bỏ lỡ ETL, báo cáo, ứng dụng cũ hoặc công cụ vận hành.
-- **Coi mọi dependency trực tiếp là sai:** tạo interface và lớp trung gian không cần thiết.
-- **Vẽ sơ đồ đích thay cho hiện trạng:** che giấu vấn đề cần khảo sát và làm người đọc hiểu sai hệ thống đang chạy.
-- **Refactor ngay trong lúc chưa hiểu luồng:** thay đổi quá nhiều thứ cùng lúc, khó biết nguyên nhân nếu hành vi bị hỏng.
-- **Gắn nhãn mọi vấn đề là technical debt:** không nêu bằng chứng, tác động hoặc mức ưu tiên cụ thể.
+- **Reading only directory structure:** names like `service`, `domain`, and `repository` do not prove actual responsibilities.
+- **Surveying only HTTP:** misses schedulers, batch jobs, CLIs, consumers, and operational scripts.
+- **Drawing only static dependencies:** misses proxies, reflection, callbacks, events, and runtime side effects.
+- **Inspecting only success traces:** misses error branches, retries, rollbacks, and duplicate message handling.
+- **Assuming a table has only one writer:** misses ETL, reports, legacy apps, or operational tools.
+- **Treating every direct dependency as wrong:** creates unnecessary interfaces and pass-through layers.
+- **Drawing the target diagram instead of the current state:** hides problems that need investigation and misleads readers about the running system.
+- **Refactoring immediately before understanding the flow:** changes too many things at once, making it hard to trace the root cause if behavior breaks.
+- **Labeling every issue as technical debt:** fails to provide concrete evidence, impact, or priority.
 
-## 16. Tự rà soát trước khi lập kế hoạch refactor
+## 16. Self-check before planning refactoring
 
-1. Đã xác định các điểm vào chính và consumer dùng chung thành phần chưa?
-2. Có dependency graph tĩnh và bằng chứng runtime cho các luồng quan trọng chưa?
-3. Đã lần theo dữ liệu từ đầu vào đến nơi đọc/ghi và các tác dụng phụ chưa?
-4. Đã phân biệt trách nhiệm trình bày, điều phối, nghiệp vụ và truy cập dữ liệu chưa?
-5. Có dependency vòng, truy cập xuyên tầng hoặc nhiều đường ghi vào cùng dữ liệu không?
-6. Những giả thuyết nào đã được xác minh, những điều nào vẫn chưa rõ?
-7. Đã xác định hành vi cần bảo vệ bằng characterization/integration test chưa?
-8. Finding có bằng chứng, tác động, độ chắc chắn và phạm vi điều tra tiếp theo không?
-9. Có thể chọn một vertical slice nhỏ để refactor và xác nhận kết quả không?
+1. Have the main entry points and consumers sharing components been identified?
+2. Do you have both a static dependency graph and runtime evidence for critical flows?
+3. Has data been traced from input to reads/writes and side effects?
+4. Have presentation, orchestration, business, and data access responsibilities been distinguished?
+5. Are there circular dependencies, cross-layer accesses, or multiple write paths to the same data?
+6. Which hypotheses have been verified, and what remains unclear?
+7. Have behaviors to protect with characterization/integration tests been identified?
+8. Do findings include evidence, impact, confidence, and next investigation scope?
+9. Can a small vertical slice be chosen to refactor and verify results?
 
-## Kết luận
+## Conclusion
 
-Khảo sát hệ thống hiện có cần kết hợp ba góc nhìn: đồ thị phụ thuộc cho biết các thành phần liên kết ra sao, luồng xử lý cho biết yêu cầu và tác dụng phụ thực sự đi qua đâu, còn phân tích trách nhiệm cho biết ranh giới nào đang bị trộn lẫn. Hãy bắt đầu từ một vertical slice có giá trị, liệt kê mọi điểm vào và đường đọc/ghi, đối chiếu mã nguồn với trace và test, rồi ghi nhận finding bằng bằng chứng cùng mức độ chắc chắn. Bản đồ hiện trạng đủ tin cậy giúp chọn phạm vi refactor nhỏ, bảo vệ hành vi quan trọng và tránh biến việc cải tiến kiến trúc thành một cuộc viết lại thiếu kiểm soát.
+Surveying an existing system requires combining three perspectives: the dependency graph shows how components connect, the processing flow shows where requests and side effects actually travel, and responsibility analysis shows which boundaries are mixed. Start from a valuable vertical slice, list all entry points and read/write paths, cross-check source code against traces and tests, and record findings with evidence and confidence levels. A reliable as-is map helps select a small refactoring scope, protect critical behavior, and avoid turning architectural improvement into an uncontrolled rewrite.

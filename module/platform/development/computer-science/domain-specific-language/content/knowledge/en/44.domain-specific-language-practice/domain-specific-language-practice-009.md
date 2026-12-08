@@ -1,10 +1,10 @@
-# Tạo công cụ soạn thảo
+# Building an Editor Tool
 
-Một dự án thực hành quan trọng khi học ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL) là **tạo công cụ soạn thảo (DSL editor)**. Công cụ này giúp người dùng viết, đọc, kiểm tra và sửa file DSL với sự hỗ trợ tương tự một IDE: tô màu cú pháp, tự động hoàn thành, hiển thị lỗi tại vị trí chính xác, chuyển đến khai báo, định dạng source và có thể xem trước mô hình hoặc kết quả được tạo ra.
+A key hands-on project when learning Domain-Specific Languages (DSLs) is **building a DSL editor**. This tool helps users write, read, check, and edit DSL files with IDE-like support: syntax highlighting, auto-completion, inline errors at exact positions, go to declaration, source formatting, and optionally previewing the resulting model or generated output.
 
-Một DSL chỉ có parser và compiler dạng command line vẫn có thể sử dụng được, nhưng người viết thường phải nhớ cú pháp, tự tìm lỗi và chạy lệnh nhiều lần để biết source có hợp lệ hay không. Editor tích hợp parser và semantic analyzer giúp phản hồi ngay khi người dùng gõ. Nó biến ngôn ngữ thành một công cụ thực tế có thể được dùng trong quy trình phát triển hàng ngày.
+A DSL with only a command-line parser and compiler is still usable, yet authors must memorize syntax, hunt down errors manually, and re-run commands repeatedly to see whether source is valid. An editor integrating the parser and semantic analyzer provides instant feedback as users type. It turns the language into a practical tool usable in day-to-day development workflows.
 
-Dự án nên bắt đầu bằng một editor nhỏ cho một DSL có grammar rõ ràng, ví dụ DSL khai báo service:
+The project should start with a small editor for a DSL with a clear grammar, such as a service-declaration DSL:
 
 ~~~text
 service orderApi {
@@ -18,67 +18,67 @@ service orderApi {
 }
 ~~~
 
-Editor cần nhận biết keyword, identifier, string và number; phân tích file thành AST; báo lỗi khi thiếu dấu ngoặc hoặc gán sai kiểu; gợi ý property hợp lệ sau khi người dùng gõ dấu chấm; và cho phép nhảy từ reference đến declaration. Khi nền tảng cơ bản ổn định, có thể bổ sung formatter, rename, refactoring, preview và tích hợp Language Server Protocol (LSP) để dùng cùng một language service trong nhiều editor.
+The editor must recognize keywords, identifiers, strings, and numbers; parse files into an AST; report errors on missing braces or mismatched types; suggest valid properties after typing a dot; and navigate from references to declarations. Once the core foundation is stable, formatters, rename, refactoring, previews, and Language Server Protocol (LSP) integration can be added to reuse one language service across multiple editors.
 
-## 1. Mục tiêu của dự án
+## 1. Project objectives
 
-Mục tiêu là xây dựng một môi trường soạn thảo giúp người dùng viết DSL chính xác và hiểu được cấu trúc cũng như ý nghĩa của source.
+The objective is to build an editing environment that helps users write accurate DSL code and understand both source structure and meaning.
 
-### 1.1. Chức năng cốt lõi
+### 1.1. Core features
 
-Phiên bản đầu nên hỗ trợ mở file, syntax highlighting, parse, diagnostics, completion cơ bản và lưu file.
+The first version should support opening files, syntax highlighting, parsing, diagnostics, basic completion, and saving files.
 
-### 1.2. Chức năng ngôn ngữ
+### 1.2. Language features
 
-Editor cần hiểu grammar, AST, symbol, scope và type của DSL. Không nên chỉ tô màu bằng regex nếu mục tiêu là hỗ trợ semantic.
+The editor must understand the DSL's grammar, AST, symbols, scopes, and types. Do not rely solely on regex highlighting if semantic support is the goal.
 
-### 1.3. Trải nghiệm tương tác
+### 1.3. Interactive experience
 
-Khi người dùng sửa source, editor cập nhật diagnostic và completion theo document version. Kết quả cũ không được ghi đè trạng thái mới.
+As users edit source, the editor updates diagnostics and completions keyed to document version. Older results must never overwrite newer state.
 
-### 1.4. Tách UI khỏi language engine
+### 1.4. Decouple UI from language engine
 
-Parser và semantic analyzer nên là thư viện độc lập. UI hoặc language server gọi API của engine, nhờ đó có thể dùng cùng logic trong CLI, IDE và build tool.
+The parser and semantic analyzer should be an independent library. The UI or language server invokes engine APIs, allowing the same logic to be reused across CLI, IDE, and build tools.
 
-### 1.5. Khả năng mở rộng
+### 1.5. Extensibility
 
-Thiết kế cho phép thêm navigation, formatting, refactoring, preview và plugin mà không phải viết lại parser.
+The design should allow adding navigation, formatting, refactoring, previews, and plugins without rewriting the parser.
 
-### 1.6. Tiêu chí hoàn thành MVP
+### 1.6. MVP completion criteria
 
-Một người dùng có thể mở file DSL, thấy syntax được tô màu, nhận lỗi có vị trí, được gợi ý property hợp lệ và lưu source mà không làm mất nội dung.
+A user can open a DSL file, see syntax highlighted, receive located errors, get valid property suggestions, and save source without losing edits.
 
-## 2. Xác định phạm vi và người dùng
+## 2. Defining scope and users
 
-Trước khi viết code, cần xác định editor phục vụ ai và họ cần hoàn thành công việc nào.
+Before writing code, identify whom the editor serves and what tasks they must complete.
 
-### 2.1. Người dùng mục tiêu
+### 2.1. Target users
 
-Có thể là developer viết DSL trong project, chuyên gia nghiệp vụ chỉnh rule, người vận hành sửa configuration hoặc người học DSL.
+Users may be developers writing DSLs in projects, domain experts editing rules, operators modifying configuration, or DSL learners.
 
-### 2.2. Workflow chính
+### 2.2. Primary workflow
 
-Ví dụ workflow: mở project, chọn file DSL, sửa declaration, xem lỗi, dùng completion, format file và chạy validation.
+Example workflow: open project, pick a DSL file, edit declarations, inspect errors, use completion, format the file, and run validation.
 
-### 2.3. Loại file
+### 2.3. File types
 
-Xác định extension, encoding, line ending, cách nhận diện project root và cách xử lý file generated.
+Specify file extensions, encoding, line endings, how project roots are detected, and how generated files are handled.
 
 ### 2.4. Project model
 
-Một file có thể tham chiếu declaration ở file khác. Editor cần biết workspace gồm những file nào và cách resolve import.
+One file can reference declarations in another file. The editor needs to know which files belong to the workspace and how imports resolve.
 
-### 2.5. Non-goals của MVP
+### 2.5. MVP non-goals
 
-Không cần bắt đầu bằng debugger, visual designer, collaborative editing hoặc plugin marketplace. Những phần này có thể bổ sung sau khi language service đã ổn định.
+Do not start with a debugger, visual designer, collaborative editing, or plugin marketplace. These can be added once the language service stabilizes.
 
 ### 2.6. Success criteria
 
-Đặt tiêu chí có thể kiểm tra: parser phản hồi trong thời gian phù hợp, diagnostic đúng source span, completion chỉ đề xuất symbol hợp lệ và editor không mất thay đổi khi analysis chạy đồng thời.
+Set testable criteria: the parser responds within acceptable latency, diagnostics carry accurate source spans, completion suggests only valid symbols, and the editor never drops edits during concurrent analysis.
 
-## 3. Kiến trúc tổng thể
+## 3. Overall architecture
 
-Một DSL editor có thể chia thành giao diện soạn thảo, language service và lõi xử lý ngôn ngữ.
+A DSL editor can be divided into the editing UI, language service, and language core engine.
 
 ~~~mermaid
 flowchart TD
@@ -99,65 +99,65 @@ flowchart TD
 
 ### 3.1. Editor UI
 
-UI hiển thị text buffer, gutter, completion popup, diagnostic markers, outline và các thao tác điều hướng.
+The UI renders the text buffer, gutter, completion popups, diagnostic markers, outlines, and navigation actions.
 
 ### 3.2. Document synchronization
 
-Lớp này nhận thay đổi từ editor, quản lý document version và chuyển change event đến language service.
+This layer receives edits from the editor, tracks document versions, and forwards change events to the language service.
 
 ### 3.3. Language service
 
-Language service cung cấp các operation như parse, diagnostics, completion, hover, definition, references và formatting.
+The language service provides operations such as parsing, diagnostics, completion, hover, definition, references, and formatting.
 
 ### 3.4. Language engine
 
-Engine chứa lexer, parser, AST, symbol resolution, type checking và validation. Đây là phần có thể tái sử dụng ngoài editor.
+The engine houses the lexer, parser, AST, symbol resolution, type checking, and validation. This part is reusable outside the editor.
 
 ### 3.5. Workspace service
 
-Workspace service quản lý file, module, import graph, configuration và symbol index trên nhiều file.
+The workspace service manages files, modules, import graphs, configuration, and cross-file symbol indices.
 
 ### 3.6. Protocol adapter
 
-Adapter chuyển request/response giữa UI và language service. Nếu dùng LSP, adapter ánh xạ sang protocol messages.
+The adapter translates requests/responses between the UI and language service. If using LSP, the adapter maps to protocol messages.
 
 ### 3.7. Build/preview integration
 
-Một module riêng có thể gọi compiler hoặc interpreter để chạy validation đầy đủ, xem preview hay tạo artifact.
+A separate module can invoke the compiler or interpreter to run full validation, show previews, or generate artifacts.
 
-## 4. Chọn công nghệ và cách tích hợp
+## 4. Choosing technology and integration approach
 
-Có nhiều cách xây editor. Lựa chọn phụ thuộc vào ứng dụng hiện tại, ngôn ngữ implementation và số editor cần hỗ trợ.
+There are multiple ways to build an editor. The choice depends on the existing application, implementation language, and how many editors must be supported.
 
-### 4.1. Editor component nhúng trong ứng dụng
+### 4.1. Embedded editor component in an application
 
-Có thể dùng một text editor component như Monaco Editor hoặc CodeMirror trong web app hoặc desktop shell. Component cung cấp buffer, selection, decorations và keyboard handling.
+A text editor component like Monaco Editor or CodeMirror can be embedded in a web app or desktop shell. The component supplies buffers, selections, decorations, and keyboard handling.
 
-### 4.2. Plugin cho editor hiện có
+### 4.2. Extension for an existing editor
 
-Có thể tạo extension cho một IDE hoặc text editor. Cách này tận dụng UI và workflow có sẵn, nhưng phụ thuộc API của host editor.
+An extension can be built for an existing IDE or text editor. This leverages built-in UI and workflows, though it depends on host editor APIs.
 
 ### 4.3. Language Server Protocol
 
-LSP tách language intelligence khỏi editor. Một language server có thể phục vụ nhiều client hỗ trợ protocol.
+LSP decouples language intelligence from editors. A single language server can serve multiple protocol-compliant clients.
 
 ### 4.4. Custom editor
 
-Tự xây text editor hoàn chỉnh thường tốn nhiều công sức về selection, IME, accessibility, undo/redo và performance. Chỉ nên chọn khi sản phẩm có yêu cầu UI đặc thù.
+Building a full text editor from scratch demands heavy effort on selection, IME, accessibility, undo/redo, and performance. Choose this only when the product has specialized UI requirements.
 
 ### 4.5. Hybrid approach
 
-Một ứng dụng có thể nhúng editor component và kết nối đến language server qua JSON-RPC. Cách này giữ UI linh hoạt và dùng lại engine.
+An application can embed an editor component and connect to a language server via JSON-RPC. This keeps UI flexible while reusing the engine.
 
-### 4.6. Chọn theo năng lực nhóm
+### 4.6. Choose based on team capability
 
-Ưu tiên công nghệ nhóm có thể bảo trì, có tài liệu và có API extension ổn định. Không chọn chỉ vì một demo ngắn trông đẹp.
+Favor technologies the team can maintain, with good documentation and stable extension APIs. Do not choose based solely on a flashy short demo.
 
-## 5. Thiết kế grammar cho DSL mẫu
+## 5. Designing a grammar for the sample DSL
 
-Để làm editor, cần một ngôn ngữ nhỏ nhưng đủ construct để kiểm tra nhiều tính năng.
+To build an editor, choose a small language with enough constructs to exercise multiple features.
 
-Ví dụ grammar khái quát:
+Illustrative grammar outline:
 
 ~~~ebnf
 document       = { declaration } ;
@@ -169,473 +169,473 @@ endpointDecl   = "endpoint" Identifier "{" { propertyDecl } "}" ;
 value          = String | Number | Boolean | Identifier ;
 ~~~
 
-### 5.1. Keyword
+### 5.1. Keywords
 
-Chọn keyword như service, model, endpoint, import và type. Keyword nên có semantics ổn định.
+Choose keywords like service, model, endpoint, import, and type. Keywords should have stable semantics.
 
-### 5.2. Identifier
+### 5.2. Identifiers
 
-Quy định identifier bắt đầu bằng ký tự nào, có hỗ trợ Unicode không và phân biệt hoa thường thế nào.
+Define which characters may start an identifier, whether Unicode is supported, and case sensitivity rules.
 
-### 5.3. Literal
+### 5.3. Literals
 
-Định nghĩa string, number, boolean, null, duration hoặc domain-specific literal.
+Define strings, numbers, booleans, null, durations, or domain-specific literals.
 
-### 5.4. Block và delimiter
+### 5.4. Blocks and delimiters
 
-Quy định dấu ngoặc, dấu phẩy, dấu chấm phẩy và newline có ý nghĩa hay không.
+Specify braces, commas, semicolons, and whether newlines are significant.
 
-### 5.5. Comment
+### 5.5. Comments
 
-Hỗ trợ comment một dòng hoặc nhiều dòng và xác định chúng có thể xuất hiện ở đâu.
+Support single-line or multi-line comments and clarify where they may appear.
 
 ### 5.6. Error recovery
 
-Grammar nên cho parser khả năng phục hồi sau lỗi để editor vẫn hiểu phần source còn lại. Recovery behavior cần được tách khỏi compile success.
+The grammar should allow the parser to recover after errors so the editor still understands the rest of the source. Recovery behavior must be kept separate from compilation success.
 
-### 5.7. Grammar version
+### 5.7. Grammar versions
 
-Nếu DSL có nhiều language version, parser cần nhận version để áp dụng đúng syntax và semantics.
+If the DSL has multiple language versions, the parser needs the version to apply matching syntax and semantics.
 
-## 6. Lexer và tokenization
+## 6. Lexer and tokenization
 
-Lexer chuyển source text thành chuỗi token có loại và source span.
+The lexer turns source text into a sequence of tokens with types and source spans.
 
 ### 6.1. Token types
 
-Các token cơ bản gồm keyword, identifier, string, number, operator, punctuation, comment, whitespace và end-of-file.
+Basic tokens include keywords, identifiers, strings, numbers, operators, punctuation, comments, whitespace, and end-of-file.
 
-### 6.2. Token span
+### 6.2. Token spans
 
-Mỗi token giữ start/end offset hoặc range. Span là nền tảng cho highlighting, diagnostic, completion context và navigation.
+Each token retains start/end offsets or a range. Spans form the basis for highlighting, diagnostics, completion context, and navigation.
 
 ### 6.3. String escaping
 
-Lexer cần xử lý quote, backslash, newline escape và Unicode theo grammar. Token lỗi vẫn nên có span để editor đánh dấu.
+The lexer must handle quotes, backslashes, newline escapes, and Unicode per grammar. Invalid tokens still need spans so the editor can underline them.
 
 ### 6.4. Incremental lexing
 
-Với file lớn, lexer có thể lưu checkpoint và tokenize lại vùng thay đổi. MVP có thể tokenize toàn file trước nếu latency đáp ứng được.
+For large files, the lexer can save checkpoints and re-tokenize only edited regions. An MVP can tokenize the full file first if latency meets targets.
 
-### 6.5. Invalid token
+### 6.5. Invalid tokens
 
-Ký tự không hợp lệ nên tạo diagnostic nhưng không khiến toàn bộ language service crash.
+Invalid characters should emit diagnostics without crashing the entire language service.
 
-### 6.6. Unicode position
+### 6.6. Unicode positions
 
-Editor protocol có thể biểu diễn position theo UTF-16 code units, trong khi lexer nội bộ dùng byte hoặc Unicode code point. Cần một lớp chuyển đổi position nhất quán.
+Editor protocols may express positions in UTF-16 code units, whereas internal lexers may use bytes or Unicode code points. Provide a consistent position conversion layer.
 
-## 7. Parser và AST
+## 7. Parser and AST
 
-Parser tạo Abstract Syntax Tree (AST) từ token để các tính năng editor có thể hiểu cấu trúc.
+The parser builds an Abstract Syntax Tree (AST) from tokens so editor features understand structure.
 
-### 7.1. AST node
+### 7.1. AST nodes
 
-Mỗi node biểu diễn construct như ServiceDeclaration, EndpointDeclaration, PropertyAssignment hoặc LiteralExpression.
+Each node represents constructs such as ServiceDeclaration, EndpointDeclaration, PropertyAssignment, or LiteralExpression.
 
-### 7.2. Parent-child relationship
+### 7.2. Parent-child relationships
 
-AST giữ quan hệ cha-con để xác định context. Ví dụ completion sau dấu bằng trong endpoint block cần biết property đang được khai báo thuộc endpoint.
+The AST preserves parent-child links to determine context. For instance, completion after `=` inside an endpoint block needs to know the property is declared inside an endpoint.
 
-### 7.3. Source span
+### 7.3. Source spans
 
-Mỗi node nên lưu span của declaration và các thành phần quan trọng. Span giúp diagnostic và refactoring sửa đúng vùng.
+Each node should store spans for the declaration and key sub-elements. Spans ensure diagnostics and refactorings edit exact regions.
 
-### 7.4. Error node
+### 7.4. Error nodes
 
-Parser có thể tạo ErrorNode hoặc MissingToken node khi source chưa hoàn chỉnh. Semantic analyzer cần xử lý các node này an toàn.
+The parser can emit ErrorNode or MissingToken nodes when source is incomplete. The semantic analyzer must handle these nodes safely.
 
-### 7.5. AST visitor
+### 7.5. AST visitors
 
-Visitor giúp các pass như symbol collection, type checking, formatter và outline duyệt AST theo cách thống nhất.
+Visitors let passes like symbol collection, type checking, formatting, and outlines traverse the AST uniformly.
 
 ### 7.6. Immutable AST
 
-AST bất biến giúp các request đồng thời đọc snapshot an toàn. Khi document đổi, tạo AST mới hoặc áp dụng incremental tree update theo revision.
+An immutable AST lets concurrent requests read snapshots safely. When a document changes, construct a new AST or apply incremental tree updates per revision.
 
-### 7.7. Parse result
+### 7.7. Parse results
 
-Parse result nên chứa AST, token stream, syntax diagnostics và document revision.
+Parse results should include the AST, token stream, syntax diagnostics, and document revision.
 
-## 8. Document model và editor buffer
+## 8. Document model and editor buffers
 
-Editor buffer là trạng thái source đang mở, có thể khác file trên disk.
+An editor buffer represents the open in-memory source state, which may differ from the file on disk.
 
 ### 8.1. Document identity
 
-Mỗi document có URI hoặc ID ổn định. Không dùng file name đơn lẻ vì nhiều folder có thể chứa cùng tên.
+Each document has a stable URI or ID. Do not rely on bare filenames since multiple directories can hold files with the same name.
 
-### 8.2. Document version
+### 8.2. Document versions
 
-Tăng version mỗi khi nội dung thay đổi. Request và result cần gắn version để phát hiện stale result.
+Increment the version whenever content changes. Requests and results must carry the version to detect stale results.
 
 ### 8.3. Unsaved changes
 
-Language service nên phân tích buffer mới nhất ngay cả khi file chưa được lưu. Không tự ghi buffer vào disk để chạy analysis.
+The language service should analyze the latest buffer even when the file has not been saved. Never auto-write buffers to disk just to run analysis.
 
-### 8.4. Text change event
+### 8.4. Text change events
 
-Change event có thể chứa toàn bộ text hoặc một range edit. Nếu hỗ trợ incremental sync, cần áp dụng edit theo đúng thứ tự và position encoding.
+Change events can contain full text or ranged edits. If supporting incremental sync, apply edits in exact order and position encoding.
 
-### 8.5. Line map
+### 8.5. Line maps
 
-Duy trì mapping giữa offset và line/column để chuyển source span sang editor range hiệu quả.
+Maintain mappings between offsets and line/column pairs to convert source spans into editor ranges efficiently.
 
 ### 8.6. Undo/redo
 
-Undo/redo thuộc editor component. Language service chỉ nhận những thay đổi thực tế trong buffer và cập nhật document version.
+Undo/redo belongs to the editor component. The language service simply receives actual buffer changes and updates the document version.
 
-### 8.7. Close document
+### 8.7. Closing documents
 
-Khi document đóng, giải phóng snapshot hoặc giữ cache workspace theo policy. Không giữ vô hạn AST của file đã đóng.
+When a document closes, release snapshots or retain workspace caches according to policy. Do not hold ASTs of closed files indefinitely.
 
 ## 9. Syntax highlighting
 
-Syntax highlighting giúp người dùng nhận biết cấu trúc source nhanh hơn.
+Syntax highlighting helps users recognize source structure faster.
 
 ### 9.1. Lexical highlighting
 
-Có thể bắt đầu bằng TextMate grammar hoặc tokenizer của editor component để tô keyword, string, number, comment và operator.
+Start with a TextMate grammar or editor-component tokenizer to color keywords, strings, numbers, comments, and operators.
 
 ### 9.2. Semantic highlighting
 
-Semantic highlighting dùng symbol/type information để phân biệt class, function, property, parameter, enum và reference.
+Semantic highlighting uses symbol/type information to distinguish classes, functions, properties, parameters, enums, and references.
 
-### 9.3. Lexical và semantic layer
+### 9.3. Lexical and semantic layers
 
-Lexical highlighting chạy nhanh và không cần project context. Semantic highlighting chính xác hơn nhưng phụ thuộc parser và semantic analysis.
+Lexical highlighting runs fast without project context. Semantic highlighting is more accurate yet depends on the parser and semantic analysis.
 
 ### 9.4. Theme mapping
 
-Định nghĩa token categories và ánh xạ sang theme. Không hardcode màu trong language engine.
+Define token categories and map them to themes. Never hardcode colors inside the language engine.
 
 ### 9.5. Invalid syntax
 
-Editor có thể tô lỗi lexical hoặc syntax bằng decoration. Không nên để theme color thay thế diagnostic message.
+The editor can mark lexical or syntax errors with decorations. Never let theme colors replace diagnostic messages.
 
 ### 9.6. Performance
 
-Highlighting cần tránh gửi quá nhiều decoration cho file lớn. Có thể giới hạn vùng visible hoặc dùng incremental tokenization.
+Highlighting should avoid sending excessive decorations for large files. Limit to visible ranges or use incremental tokenization.
 
-## 10. Diagnostics và error reporting
+## 10. Diagnostics and error reporting
 
-Diagnostics là tính năng có giá trị cao nhất của language-aware editor.
+Diagnostics are the highest-value feature of a language-aware editor.
 
 ### 10.1. Syntax diagnostics
 
-Báo thiếu token, sai grammar, block chưa đóng hoặc literal không hợp lệ.
+Report missing tokens, grammar violations, unclosed blocks, or invalid literals.
 
 ### 10.2. Semantic diagnostics
 
-Báo unresolved reference, duplicate declaration, type mismatch, property không được hỗ trợ hoặc dependency cycle.
+Report unresolved references, duplicate declarations, type mismatches, unsupported properties, or dependency cycles.
 
 ### 10.3. Diagnostic fields
 
-Một diagnostic nên có code, severity, message, source span, source identity và có thể có related information.
+A diagnostic should carry code, severity, message, source span, source identity, and optionally related information.
 
 ### 10.4. Severity
 
-Phân biệt error, warning, information và hint. Warning không nên chặn compile nếu policy không yêu cầu.
+Distinguish error, warning, information, and hint. Warnings should not block compilation unless policy demands it.
 
 ### 10.5. Related information
 
-Một lỗi duplicate có thể trỏ đến declaration đầu tiên. Một unresolved reference có thể gợi ý import hoặc symbol gần giống.
+A duplicate error can point to the first declaration. An unresolved reference can suggest imports or similar symbols.
 
-### 10.6. Debounce
+### 10.6. Debouncing
 
-Không nhất thiết chạy semantic analysis sau từng keystroke. Có thể debounce một khoảng ngắn, nhưng syntax feedback cơ bản nên nhanh.
+Running semantic analysis on every keystroke is unnecessary. Debounce briefly, while keeping basic syntax feedback responsive.
 
 ### 10.7. Stale diagnostics
 
-Chỉ publish diagnostics cho document revision tương ứng. Kết quả cũ đến muộn phải bị bỏ qua.
+Publish diagnostics only for the matching document revision. Older results arriving late must be discarded.
 
 ### 10.8. Error recovery
 
-Parser phục hồi để báo nhiều lỗi trong một lần phân tích, nhưng compile action cần yêu cầu source hợp lệ theo policy.
+The parser recovers to report multiple errors in one pass, yet compile actions must enforce valid source per policy.
 
 ## 11. Code completion
 
-Completion đề xuất keyword, property, type, symbol và value hợp lệ theo vị trí con trỏ.
+Completion suggests valid keywords, properties, types, symbols, and values at the cursor position.
 
 ### 11.1. Context detection
 
-Dựa trên token, AST path và semantic scope để biết người dùng đang ở vị trí declaration, property name, value hay expression.
+Use tokens, AST path, and semantic scope to determine whether the user is in a declaration, property name, value, or expression position.
 
 ### 11.2. Keyword completion
 
-Ở đầu document có thể gợi ý service, model hoặc import. Trong block có thể gợi ý các member hợp lệ.
+At document top level, suggest service, model, or import. Inside blocks, suggest valid members.
 
 ### 11.3. Property completion
 
-Sau khi người dùng gõ tên object hoặc dấu chấm, gợi ý property dựa trên type của object.
+After typing an object name or dot, suggest properties based on the object's type.
 
 ### 11.4. Symbol completion
 
-Gợi ý declaration trong scope hiện tại và các module đã import.
+Suggest declarations in the current scope and imported modules.
 
 ### 11.5. Value completion
 
-Với enum hoặc boolean, gợi ý giá trị hợp lệ. Với path hoặc resource reference, có thể gợi ý theo workspace index và permission.
+For enums or booleans, suggest valid values. For paths or resource references, suggest from the workspace index and permissions.
 
-### 11.6. Completion item
+### 11.6. Completion items
 
-Item có thể chứa label, detail, documentation, sort text, filter text và text edit. Không chỉ gửi một chuỗi thay thế nếu cần chèn block nhiều dòng.
+Items can carry label, detail, documentation, sort text, filter text, and text edit. Do not send just a plain replacement string when multi-line blocks must be inserted.
 
 ### 11.7. Snippets
 
-Snippet giúp chèn construct phổ biến như service block hoặc endpoint declaration. Placeholder cần được đặt đúng vị trí để người dùng tiếp tục nhập.
+Snippets insert common constructs like service blocks or endpoint declarations. Placeholders must land in the right positions so users can keep typing.
 
 ### 11.8. Incomplete context
 
-Nếu source chưa parse được, completion có thể dùng token context và partial AST. Cần tránh gợi ý quá rộng khi semantic information chưa đủ.
+When source fails to parse cleanly, completion can fall back to token context and a partial AST. Avoid overly broad suggestions when semantic info is insufficient.
 
-## 12. Hover và documentation
+## 12. Hover and documentation
 
-Hover hiển thị thông tin về symbol hoặc construct dưới con trỏ.
+Hover displays details about the symbol or construct under the cursor.
 
 ### 12.1. Symbol documentation
 
-Hiển thị mô tả, type, signature, module và version của declaration.
+Display description, type, signature, module, and version of a declaration.
 
 ### 12.2. Property documentation
 
-Giải thích ý nghĩa, default, allowed values và ví dụ của property.
+Explain meaning, default, allowed values, and examples for a property.
 
 ### 12.3. Deprecated information
 
-Nếu symbol deprecated, hover nên nêu since, replacement, removal target và migration guide.
+If a symbol is deprecated, hover should note since version, replacement, removal target, and migration guide.
 
 ### 12.4. Type information
 
-Với expression, có thể hiển thị inferred type và constraint. Điều này giúp người dùng hiểu vì sao type checker đưa ra diagnostic.
+For expressions, display inferred types and constraints. This helps users understand why the type checker emitted a diagnostic.
 
 ### 12.5. Markdown content
 
-Documentation có thể hỗ trợ Markdown nhưng cần sanitize và giới hạn nội dung từ extension không tin cậy.
+Documentation can support Markdown, yet content from untrusted extensions must be sanitized and bounded.
 
 ### 12.6. Hover range
 
-Range nên bao phủ token hoặc expression phù hợp. Hover không nên nhấp nháy khi con trỏ di chuyển giữa các ký tự trong cùng symbol.
+The range should cover the appropriate token or expression. Hover should not flicker as the cursor moves between characters of the same symbol.
 
-## 13. Go to definition, references và outline
+## 13. Go to definition, references, and outline
 
-Navigation giúp người dùng hiểu project lớn và tìm quan hệ giữa các declaration.
+Navigation helps users understand large projects and trace relationships among declarations.
 
 ### 13.1. Go to definition
 
-Từ reference, tìm declaration tương ứng và mở file tại source range.
+From a reference, locate the corresponding declaration and open the file at its source range.
 
 ### 13.2. Find references
 
-Tìm mọi nơi sử dụng symbol. Cần phân biệt reference thật với chuỗi hoặc comment trùng tên.
+Locate all usages of a symbol. Distinguish real references from identically named strings or comments.
 
 ### 13.3. Document symbols
 
-Outline hiển thị service, model, endpoint, function và declaration trong file hiện tại.
+Outline displays services, models, endpoints, functions, and declarations in the active file.
 
 ### 13.4. Workspace symbols
 
-Search symbol trên toàn workspace. Cần index và hỗ trợ filter theo tên hoặc loại.
+Search symbols across the whole workspace. Requires an index and filtering by name or kind.
 
 ### 13.5. Call hierarchy
 
-Nếu DSL có function hoặc rule dependency, có thể hiển thị caller/callee hoặc dependency hierarchy.
+If the DSL has functions or rule dependencies, show callers/callees or dependency hierarchies.
 
 ### 13.6. Rename
 
-Rename symbol cần sửa declaration và references đã resolve, không thay text trùng tên không liên quan.
+Symbol renaming must update declarations and resolved references without altering unrelated matching text.
 
 ### 13.7. Cross-file navigation
 
-Workspace service cần resolve import và module identity. Nếu dependency chưa tải hoặc file không mở được, trả diagnostic hoặc location unavailable.
+The workspace service must resolve imports and module identities. If dependencies are unloaded or files cannot open, return diagnostics or unavailable location cleanly.
 
-## 14. Formatting và code actions
+## 14. Formatting and code actions
 
-Formatter giúp source nhất quán; code action giúp sửa lỗi và áp dụng refactoring.
+Formatters keep source consistent; code actions fix errors and apply refactorings.
 
 ### 14.1. Document formatting
 
-Formatter nhận AST hoặc syntax tree và tạo text theo style config.
+The formatter takes an AST or syntax tree and emits text per style configuration.
 
 ### 14.2. Range formatting
 
-Chỉ format vùng được chọn. Cần bảo đảm không làm thay đổi cấu trúc ngoài vùng một cách bất ngờ.
+Format only the selected region. Ensure structure outside the selection is not altered unexpectedly.
 
 ### 14.3. Formatter idempotency
 
-Format hai lần phải cho cùng output. Đây là thuộc tính quan trọng để tránh file liên tục bị thay đổi.
+Formatting twice must yield identical output. This property prevents files from continually changing.
 
 ### 14.4. Quick fixes
 
-Có thể thêm import, sửa typo, đổi deprecated property hoặc tạo missing block khi transformation đủ chắc chắn.
+Add imports, fix typos, replace deprecated properties, or insert missing blocks when transformations are unambiguous.
 
 ### 14.5. Refactoring
 
-Extract component, inline variable, move declaration hoặc rename module cần dùng semantic model và cập nhật reference liên quan.
+Extracting components, inlining variables, moving declarations, or renaming modules requires the semantic model and updates to related references.
 
-### 14.6. Workspace edit
+### 14.6. Workspace edits
 
-Refactoring nhiều file nên được gửi dưới dạng workspace edit để editor quản lý undo và file changes.
+Multi-file refactorings should be emitted as workspace edits so the editor manages undo and file modifications.
 
 ### 14.7. Preview changes
 
-Với thao tác có phạm vi rộng, hiển thị diff hoặc preview trước khi áp dụng.
+For broad operations, show a diff or preview before applying.
 
 ### 14.8. Safe failure
 
-Nếu không thể xác định toàn bộ reference hoặc workspace chưa được index, không thực hiện rename một phần như thể đã thành công.
+If all references cannot be determined or the workspace is not yet indexed, never perform a partial rename as if it succeeded.
 
-## 15. Semantic analysis và workspace index
+## 15. Semantic analysis and workspace index
 
-Các tính năng nâng cao cần hiểu ý nghĩa DSL vượt ra ngoài một file.
+Advanced features require understanding DSL meaning beyond a single file.
 
 ### 15.1. Symbol collection
 
-Duyệt AST để thu thập declaration và tạo symbol table.
+Traverse the AST to collect declarations and populate symbol tables.
 
 ### 15.2. Scope resolution
 
-Resolve reference theo local scope, module scope, import và built-in namespace.
+Resolve references across local scopes, module scopes, imports, and built-in namespaces.
 
 ### 15.3. Type checking
 
-Kiểm tra expression, assignment, function call và generic constraint.
+Validate expressions, assignments, function calls, and generic constraints.
 
-### 15.4. Cross-file dependency
+### 15.4. Cross-file dependencies
 
-Xây graph giữa file/module. Khi declaration thay đổi, tìm consumer cần phân tích lại.
+Build a dependency graph across files/modules. When a declaration changes, find consumers needing re-analysis.
 
 ### 15.5. Workspace index
 
-Index symbol, import, type và source location để completion/navigation không phải scan mọi file ở mỗi request.
+Index symbols, imports, types, and source locations so completion/navigation need not scan every file per request.
 
 ### 15.6. Index invalidation
 
-File rename, delete, configuration change hoặc dependency version change có thể làm index stale. Cần cập nhật incremental.
+File renames, deletions, config changes, or dependency version updates can stale the index. Update incrementally.
 
 ### 15.7. Partial workspace
 
-Project có thể chưa load hết file hoặc có dependency lỗi. Language service nên cung cấp trạng thái partial và diagnostic phù hợp thay vì crash.
+A project may not have all files loaded or may contain broken dependencies. The language service should provide partial state and suitable diagnostics rather than crashing.
 
 ### 15.8. Built-in symbols
 
-DSL thường có built-in type/function. Chúng cần metadata và documentation giống symbol project để hover/completion nhất quán.
+DSLs often provide built-in types/functions. Give them metadata and documentation matching project symbols for consistent hover/completion.
 
 ## 16. Language Server Protocol
 
-LSP là protocol phổ biến để editor client giao tiếp với language server qua JSON-RPC.
+LSP is a standard protocol enabling editor clients to talk to language servers over JSON-RPC.
 
-### 16.1. Client và server
+### 16.1. Client and server
 
-Editor là client gửi request/notification; language server xử lý và trả response hoặc publish diagnostic.
+The editor is the client sending requests/notifications; the language server processes them and returns responses or publishes diagnostics.
 
 ### 16.2. Initialize
 
-Client và server thương lượng capability như completion, hover, definition, formatting, semantic tokens và workspace folders.
+Client and server negotiate capabilities like completion, hover, definition, formatting, semantic tokens, and workspace folders.
 
 ### 16.3. Document lifecycle
 
-Các notification như didOpen, didChange, didSave và didClose đồng bộ document state.
+Notifications like didOpen, didChange, didSave, and didClose synchronize document state.
 
 ### 16.4. Diagnostics
 
-Server có thể publish diagnostics khi document hoặc dependency thay đổi.
+The server can publish diagnostics when documents or dependencies change.
 
-### 16.5. Completion request
+### 16.5. Completion requests
 
-Client gửi document URI và position. Server xác định context rồi trả completion items.
+The client sends document URI and position. The server determines context and returns completion items.
 
 ### 16.6. Navigation requests
 
-Definition, references, hover và document symbols là các request phổ biến.
+Definition, references, hover, and document symbols are common requests.
 
 ### 16.7. Cancellation
 
-Request có thể bị hủy khi người dùng tiếp tục gõ hoặc chuyển document. Server nên hỗ trợ cancellation và kiểm tra revision trước khi publish.
+Requests can be cancelled as users keep typing or switch documents. The server should support cancellation and verify revision before publishing.
 
 ### 16.8. Position encoding
 
-LSP position encoding cần được xử lý thống nhất, đặc biệt với Unicode và ký tự surrogate pair. Không giả định offset byte bằng character index.
+LSP position encoding must be handled consistently, especially for Unicode and surrogate pairs. Never assume byte offsets equal character indices.
 
 ### 16.9. Capability negotiation
 
-Không phải client nào cũng hỗ trợ mọi feature. Server chỉ nên cung cấp capability đã thương lượng.
+Not every client supports every feature. The server should only provide negotiated capabilities.
 
 ### 16.10. Transport
 
-LSP thường chạy qua stdio hoặc socket. Với local editor, stdio thường đơn giản; remote workspace có thể cần transport khác.
+LSP commonly runs over stdio or sockets. For local editors, stdio is usually simplest; remote workspaces may need different transports.
 
-## 17. Giao tiếp JSON-RPC và xử lý lỗi
+## 17. JSON-RPC communication and error handling
 
-Nếu dùng LSP, JSON-RPC là lớp giao tiếp giữa client và server.
+When using LSP, JSON-RPC serves as the communication layer between client and server.
 
 ### 17.1. Request/response
 
-Request có ID và nhận response tương ứng. Notification không yêu cầu response.
+Requests carry IDs and receive matching responses. Notifications require no response.
 
 ### 17.2. Message framing
 
-Với stdio transport, message framing phải đúng protocol. Không in debug log tùy tiện vào stdout nếu stdout đang dùng cho protocol.
+Over stdio transport, message framing must adhere strictly to protocol. Never print debug logs to stdout if stdout carries protocol traffic.
 
-### 17.3. Error response
+### 17.3. Error responses
 
-Trả error code và message phù hợp khi request không hợp lệ hoặc feature không hỗ trợ.
+Return proper error codes and messages when requests are invalid or features are unsupported.
 
 ### 17.4. Logging
 
-Ghi log vào stderr hoặc file riêng theo transport policy. Không trộn log vào stream protocol.
+Write logs to stderr or a dedicated file per transport policy. Never mix logs into the protocol stream.
 
-### 17.5. Request timeout
+### 17.5. Request timeouts
 
-Tác vụ nặng cần timeout hoặc cancellation. Client không nên bị treo vì một completion request mất quá lâu.
+Heavy operations need timeouts or cancellation. The client should not hang because one completion request takes too long.
 
 ### 17.6. Concurrency
 
-Server có thể nhận nhiều request đồng thời. Dùng immutable document snapshot hoặc khóa phù hợp để tránh race condition.
+The server can receive concurrent requests. Use immutable document snapshots or appropriate locking to prevent race conditions.
 
 ### 17.7. Shutdown
 
-Hỗ trợ shutdown/exit đúng lifecycle để editor có thể đóng server sạch và giải phóng resource.
+Support clean shutdown/exit lifecycle so the editor can close the server cleanly and free resources.
 
-## 18. Incremental analysis và hiệu năng
+## 18. Incremental analysis and performance
 
-Editor cần phản hồi nhanh trong khi người dùng sửa liên tục.
+The editor must remain responsive while users edit continuously.
 
 ### 18.1. Incremental parsing
 
-Parse lại vùng source bị ảnh hưởng nếu parser hỗ trợ. Với MVP, full parse có thể chấp nhận cho file nhỏ.
+Re-parse only affected source regions if the parser supports it. For an MVP, full parsing is acceptable on small files.
 
-### 18.2. Debounce và cancellation
+### 18.2. Debounce and cancellation
 
-Gộp nhiều keystroke và hủy analysis cũ khi revision mới xuất hiện.
+Batch rapid keystrokes and cancel older analysis when a newer revision arrives.
 
-### 18.3. Cache
+### 18.3. Caching
 
-Cache AST, symbol table, type result và documentation theo fingerprint đầy đủ.
+Cache ASTs, symbol tables, type results, and documentation keyed by full fingerprints.
 
 ### 18.4. Workspace indexing
 
-Xây index nền và cập nhật khi file thay đổi. Completion không nên quét toàn workspace mỗi lần.
+Build background indices and update on file changes. Completion should not scan the entire workspace every time.
 
 ### 18.5. Priority
 
-Ưu tiên completion, hover và syntax diagnostics. Whole-workspace validation có thể chạy nền.
+Prioritize completion, hover, and syntax diagnostics. Whole-workspace validation can run in the background.
 
 ### 18.6. Large file handling
 
-Giới hạn chi phí analysis, tránh tạo quá nhiều decoration và cân nhắc partial analysis cho file rất lớn.
+Bound analysis costs, avoid sending excessive decorations, and consider partial analysis for very large files.
 
 ### 18.7. Stale result rejection
 
-Mỗi result mang document/workspace revision. Bỏ kết quả cũ trước khi cập nhật UI.
+Each result carries its document/workspace revision. Discard older results before updating UI.
 
 ### 18.8. Metrics
 
-Đo latency p50/p95 cho completion, diagnostics, navigation, parse duration, cache hit và memory usage.
+Track p50/p95 latencies for completion, diagnostics, navigation, parse duration, cache hit rates, and memory usage.
 
-## 19. Project structure đề xuất
+## 19. Proposed project structure
 
-Tách module theo trách nhiệm để engine có thể tái sử dụng và test độc lập.
+Separate modules by responsibility so the engine is reusable and independently testable.
 
 ~~~text
 dsl-editor/
@@ -673,35 +673,35 @@ dsl-editor/
 
 ### 19.1. language-core
 
-Chứa grammar, parser, AST và semantic analysis. Không phụ thuộc UI hoặc protocol.
+Contains grammar, parser, AST, and semantic analysis. Independent of UI or protocol.
 
 ### 19.2. language-service
 
-Cung cấp API cấp cao cho diagnostics, completion, navigation, formatting và workspace operations.
+Provides high-level APIs for diagnostics, completion, navigation, formatting, and workspace operations.
 
 ### 19.3. language-server
 
-Chuyển request protocol thành lời gọi language-service và serialize response.
+Translates protocol requests into language-service calls and serializes responses.
 
 ### 19.4. editor-client
 
-Chứa extension hoặc UI integration, syntax grammar, snippets, commands và decorations.
+Contains extensions or UI integration, syntax grammars, snippets, commands, and decorations.
 
 ### 19.5. test-fixtures
 
-Lưu source mẫu và expected diagnostics/completion/navigation results.
+Stores sample sources and expected diagnostics/completion/navigation results.
 
 ### 19.6. examples
 
-Project mẫu giúp developer thử editor với một DSL thực tế.
+Sample projects letting developers test the editor with a realistic DSL.
 
-### 19.7. Shared model
+### 19.7. Shared models
 
-Các module nên chia sẻ source span, document ID, symbol ID và diagnostic model thay vì tự tạo kiểu dữ liệu khác nhau.
+Modules should share source span, document ID, symbol ID, and diagnostic models rather than inventing separate data types.
 
-## 20. Thiết kế API của language service
+## 20. Designing the language service API
 
-Một API nội bộ rõ giúp UI và LSP adapter không phụ thuộc chi tiết parser.
+A clean internal API keeps UI and LSP adapters decoupled from parser internals.
 
 ~~~text
 interface LanguageService {
@@ -720,327 +720,327 @@ interface LanguageService {
 
 ### 20.1. Document API
 
-Quản lý open/change/close và revision. Không để UI tự giữ một bản source khác với language service mà không có synchronization.
+Manages open/change/close and revisions. Never let the UI hold a separate copy of source out of sync with the language service.
 
 ### 20.2. Query API
 
-Completion và navigation nhận URI, position và version. Kết quả cần xác định rõ revision được dùng.
+Completion and navigation accept URI, position, and version. Results must state clearly which revision was used.
 
 ### 20.3. Cancellation
 
-Có thể truyền cancellation token cho operation tốn kém. API cần xác định hành vi khi token bị hủy.
+Pass cancellation tokens to expensive operations. The API must define behavior when a token is cancelled.
 
-### 20.4. Result type
+### 20.4. Result types
 
-Dùng result có trạng thái success, incomplete, cancelled hoặc error. Không trả null mơ hồ cho mọi trường hợp.
+Use explicit result states: success, incomplete, cancelled, or error. Do not return ambiguous nulls for every case.
 
 ### 20.5. Thread safety
 
-Xác định API có thể gọi đồng thời không và object nào immutable. Điều này đặc biệt quan trọng với LSP server.
+Specify whether APIs are safe for concurrent calls and which objects are immutable. This is crucial for LSP servers.
 
 ### 20.6. Testability
 
-Cho phép inject filesystem, clock, configuration và workspace resolver để test không phụ thuộc máy developer.
+Allow injecting filesystem, clock, configuration, and workspace resolvers so tests do not depend on a developer's machine.
 
-## 21. Thiết kế UI và trải nghiệm người dùng
+## 21. Designing UI and user experience
 
-Language intelligence chỉ hữu ích khi được trình bày rõ trong editor.
+Language intelligence is only useful when presented clearly inside the editor.
 
 ### 21.1. Editor pane
 
-Hiển thị source, line number, selection và cursor. Hỗ trợ keyboard navigation và accessibility.
+Displays source, line numbers, selection, and cursor. Supports keyboard navigation and accessibility.
 
 ### 21.2. Gutter diagnostics
 
-Dùng marker ở gutter và underline trong source để báo lỗi. Hover diagnostic hiển thị message và code.
+Use gutter markers and inline underlines to flag errors. Hovering a diagnostic shows message and code.
 
 ### 21.3. Problems panel
 
-Liệt kê diagnostics theo file và severity. Click item đưa cursor đến source span.
+Lists diagnostics by file and severity. Clicking an item moves the cursor to the source span.
 
 ### 21.4. Completion popup
 
-Hiển thị label, type/detail, documentation và snippet insertion. Hỗ trợ keyboard selection.
+Displays labels, types/details, documentation, and snippet insertion. Supports keyboard selection.
 
 ### 21.5. Outline
 
-Hiển thị cấu trúc declaration theo cây để nhảy nhanh trong file.
+Shows declaration hierarchy in a tree for quick jumping within a file.
 
 ### 21.6. Hover panel
 
-Hiển thị signature, documentation, type và deprecation status.
+Shows signature, documentation, type, and deprecation status.
 
 ### 21.7. Status indicator
 
-Có thể hiển thị analyzing, ready, incomplete hoặc error. Tránh chỉ dùng màu để biểu diễn trạng thái.
+Can show analyzing, ready, incomplete, or error. Avoid relying solely on color to convey status.
 
 ### 21.8. Unsaved indicator
 
-Cho biết buffer chưa lưu và revision đang được phân tích.
+Indicates unsaved buffers and the revision currently analyzed.
 
 ### 21.9. Preview panel
 
-Với DSL mô tả UI, workflow hoặc deployment, preview có thể hiển thị model/plan. Preview cần đánh dấu khi dữ liệu chưa hợp lệ hoặc chưa được áp dụng.
+For DSLs describing UI, workflows, or deployments, a preview can render the model/plan. The preview should flag when data is invalid or unapplied.
 
-## 22. Workspace, import và project configuration
+## 22. Workspaces, imports, and project configuration
 
-Một editor thực tế thường phải hiểu nhiều file và module.
+A real-world editor typically handles multiple files and modules.
 
 ### 22.1. Project root
 
-Xác định project root bằng manifest hoặc configuration file. Không giả định folder đang mở luôn là root.
+Identify project roots via manifests or configuration files. Do not assume the currently opened folder is always the root.
 
 ### 22.2. Import resolution
 
-Resolve import theo search path, module namespace và version. Diagnostic cần chỉ ra import không tìm thấy.
+Resolve imports by search paths, module namespaces, and versions. Diagnostics must point out missing imports.
 
-### 22.3. File watcher
+### 22.3. File watchers
 
-Theo dõi file thay đổi bên ngoài editor. Cần tránh xung đột khi buffer đang có unsaved changes.
+Watch for external file changes outside the editor. Avoid conflicts when buffers hold unsaved changes.
 
 ### 22.4. Workspace folders
 
-LSP có thể hỗ trợ nhiều workspace folder. Symbol index và cache cần namespace theo workspace.
+LSP can support multiple workspace folders. Symbol indices and caches must be namespaced per workspace.
 
 ### 22.5. Configuration reload
 
-Khi project config thay đổi, re-evaluate compiler options, plugin list và dependency graph.
+When project configuration changes, re-evaluate compiler options, plugin lists, and dependency graphs.
 
 ### 22.6. Dependency sources
 
-Nếu DSL dùng package bên ngoài, editor có thể đọc metadata đã resolve. Không tự tải và thực thi plugin chỉ vì source có import.
+If the DSL uses external packages, the editor can read resolved metadata. Never automatically download and execute plugins merely because a source file contains an import.
 
 ### 22.7. Multi-root behavior
 
-Xác định import có thể tham chiếu giữa các root hay không và cách xử lý duplicate module names.
+Specify whether imports can cross roots and how duplicate module names are handled.
 
-## 23. Formatter và style configuration
+## 23. Formatter and style configuration
 
-Formatter giúp project giữ style nhất quán.
+Formatters help projects maintain consistent style.
 
 ### 23.1. Formatting rules
 
-Quy định indentation, brace placement, blank lines, quote style, trailing comma và line width.
+Define indentation, brace placement, blank lines, quote style, trailing commas, and line width.
 
 ### 23.2. Configuration
 
-Style có thể được cấu hình ở project hoặc user level. Cần precedence và default rõ.
+Style can be configured at project or user level. Define clear precedence and defaults.
 
 ### 23.3. Formatter implementation
 
-Có thể format AST hoặc concrete syntax tree. CST giữ comment và trivia tốt hơn; AST cần metadata để không làm mất source details.
+Can format AST or concrete syntax trees. CSTs preserve comments and trivia better; ASTs require metadata to avoid losing source details.
 
 ### 23.4. Comment preservation
 
-Formatter cần giữ comment và gắn chúng với node phù hợp. Comment bị di chuyển sai có thể làm mất ý nghĩa documentation.
+The formatter must preserve comments and keep them attached to appropriate nodes. Misplaced comments can ruin documentation meaning.
 
 ### 23.5. Idempotency
 
-Format một lần và hai lần phải cho cùng kết quả.
+Formatting once and twice must produce identical results.
 
 ### 23.6. Range formatting
 
-Không làm hỏng syntax bên ngoài vùng được chọn. Nếu formatter cần mở rộng vùng, editor cần hiểu giới hạn.
+Do not corrupt syntax outside the selected range. If the formatter must expand the range, the editor must understand the boundary.
 
 ### 23.7. Format on save
 
-Cho phép bật/tắt theo project. Không ghi đè file khi formatter thất bại hoặc document revision đã đổi.
+Allow toggling per project. Never overwrite files if formatting fails or document revision changed.
 
-## 24. Refactoring và code actions nâng cao
+## 24. Advanced refactoring and code actions
 
-Khi language service đã có semantic model, có thể bổ sung refactoring an toàn.
+Once the language service has a semantic model, safe refactorings can be added.
 
 ### 24.1. Rename symbol
 
-Tìm declaration và references theo symbol identity rồi tạo workspace edit.
+Find declarations and references by symbol identity, then construct a workspace edit.
 
 ### 24.2. Add import
 
-Khi reference unresolved nhưng symbol tồn tại trong module khác, gợi ý thêm import phù hợp.
+When a reference is unresolved yet the symbol exists in another module, suggest adding the matching import.
 
 ### 24.3. Extract declaration
 
-Chuyển một expression hoặc block thành declaration riêng nếu grammar và scope cho phép.
+Turn an expression or block into a separate declaration when grammar and scope allow.
 
 ### 24.4. Inline declaration
 
-Thay reference bằng expression hoặc value gốc. Cần xem xét side effect và evaluation count.
+Replace references with the original expression or value. Account for side effects and evaluation counts.
 
 ### 24.5. Move declaration
 
-Chuyển declaration sang module khác và cập nhật import. Cần phát hiện circular dependency.
+Move a declaration to another module and update imports. Detect circular dependencies.
 
 ### 24.6. Deprecated migration
 
-Cung cấp quick fix từ element cũ sang replacement khi mapping chắc chắn.
+Provide quick fixes from old elements to replacements when the mapping is unambiguous.
 
-### 24.7. Workspace transaction
+### 24.7. Workspace transactions
 
-Refactoring nhiều file nên được áp dụng như một thay đổi nhất quán. Nếu một file không thể sửa, report partial failure và không giả vờ hoàn tất.
+Multi-file refactorings should apply as a single consistent change. If one file fails to edit, report partial failure rather than claiming completion.
 
-## 25. Preview, validation và execution
+## 25. Preview, validation, and execution
 
-Editor có thể cung cấp preview hoặc chạy DSL, nhưng cần tách phân tích tương tác khỏi thao tác có side effect.
+An editor can offer previews or execute the DSL, though interactive analysis must stay separate from side-effecting actions.
 
 ### 25.1. Validate command
 
-Chạy semantic validation đầy đủ và hiển thị diagnostics. Validation không nên thay đổi project.
+Run full semantic validation and display diagnostics. Validation should never mutate the project.
 
 ### 25.2. Preview model
 
-Hiển thị effective configuration, dependency graph, generated output hoặc deployment plan.
+Display effective configuration, dependency graph, generated output, or deployment plan.
 
 ### 25.3. Run command
 
-Nếu DSL có interpreter, editor có thể gửi request chạy trong môi trường được giới hạn.
+If the DSL has an interpreter, the editor can dispatch run requests in a restricted environment.
 
 ### 25.4. Dry run
 
-Với DSL deployment, dry run tạo plan nhưng không apply resource. Người dùng cần biết rõ preview có tạo side effect hay không.
+For deployment DSLs, dry runs build plans without applying resources. Users must clearly know whether preview causes side effects.
 
 ### 25.5. Confirmation
 
-Thao tác có tác động lớn như deploy hoặc delete cần quyền và confirmation theo policy của ứng dụng.
+High-impact actions like deploy or delete require permissions and confirmation per application policy.
 
 ### 25.6. Output panel
 
-Hiển thị kết quả, warning và error có correlation ID. Không đưa secret vào output.
+Display results, warnings, and errors with correlation IDs. Never print secrets in output.
 
 ### 25.7. Cancellation
 
-Cho phép hủy build/preview/run dài. Server cần dừng hoặc đánh dấu request cancelled đúng semantics.
+Allow cancelling long builds/previews/runs. The server must stop or mark requests cancelled with clear semantics.
 
-## 26. Bảo mật và độ tin cậy
+## 26. Security and reliability
 
-Editor có thể mở file không tin cậy, nạp extension và gọi language server. Cần bảo vệ cả UI lẫn backend.
+Editors can open untrusted files, load extensions, and invoke language servers. Protect both UI and backend.
 
-### 26.1. Untrusted project
+### 26.1. Untrusted projects
 
-Mở project không đồng nghĩa cho phép chạy task hoặc plugin. Có thể yêu cầu trust decision trước khi thực thi code.
+Opening a project does not mean permitting tasks or plugins to execute. Require trust decisions before running code.
 
 ### 26.2. Parser resource limits
 
-Giới hạn file size, nesting depth, AST nodes và thời gian parse để tránh input gây cạn tài nguyên.
+Cap file sizes, nesting depths, AST node counts, and parse durations to prevent resource exhaustion.
 
 ### 26.3. Plugin isolation
 
-Plugin có thể chạy trong process riêng hoặc sandbox với quyền tối thiểu.
+Plugins can run in separate processes or sandboxes with least privilege.
 
 ### 26.4. Path safety
 
-Không để import, formatter hoặc generated output ghi ra ngoài workspace được phép.
+Never allow imports, formatters, or generated outputs to write outside permitted workspaces.
 
 ### 26.5. Secret protection
 
-Không log toàn bộ source hoặc environment. Secret reference cần được redacted trong hover, diagnostic và preview.
+Do not log full sources or environments. Secret references must be redacted in hovers, diagnostics, and previews.
 
 ### 26.6. Protocol validation
 
-Kiểm tra JSON-RPC request shape, document URI, position và payload size. Không tin client gửi dữ liệu hợp lệ.
+Validate JSON-RPC request shapes, document URIs, positions, and payload sizes. Never assume clients send valid data.
 
-### 26.7. Safe preview
+### 26.7. Safe previews
 
-Preview không được thực hiện deployment thật hoặc gửi request đến endpoint không được phép.
+Previews must never execute real deployments or call unauthorized endpoints.
 
 ### 26.8. Crash isolation
 
-Một parser error hoặc plugin crash không nên làm hỏng editor UI. Language server có thể restart và phục hồi document state theo policy.
+A parser bug or plugin crash must not bring down the editor UI. The language server can restart and restore document state per policy.
 
-## 27. Kiểm thử công cụ soạn thảo
+## 27. Testing the editor tool
 
-Kiểm thử cần bao phủ engine, protocol và trải nghiệm editor.
+Testing must cover the engine, protocol, and editor experience.
 
 ### 27.1. Lexer/parser unit tests
 
-Kiểm tra token, AST, source span, error recovery và grammar boundary.
+Test tokens, ASTs, source spans, error recovery, and grammar boundaries.
 
 ### 27.2. Semantic tests
 
-Kiểm tra symbol resolution, type checking, import và diagnostic.
+Test symbol resolution, type checking, imports, and diagnostics.
 
 ### 27.3. Completion tests
 
-Fixture có marker cursor để xác minh danh sách item, detail và text edit ở từng context.
+Fixtures with cursor markers verifying item lists, details, and text edits in every context.
 
 ### 27.4. Navigation tests
 
-Kiểm tra definition và references qua nhiều file, namespace và import.
+Test definitions and references across files, namespaces, and imports.
 
 ### 27.5. Formatter tests
 
-Dùng golden output và idempotency test. Kiểm tra comment, string và line ending.
+Use golden outputs and idempotency tests. Check comments, strings, and line endings.
 
 ### 27.6. LSP protocol tests
 
-Gửi initialize, open, change, completion, diagnostics, shutdown và xác minh message shape/capability.
+Send initialize, open, change, completion, diagnostics, and shutdown, verifying message shapes and capabilities.
 
 ### 27.7. Stale result tests
 
-Tạo hai document revision và cho request cũ hoàn tất sau request mới. Kết quả cũ không được publish.
+Create two document revisions and let the older request finish after the newer one. Stale results must not be published.
 
 ### 27.8. Integration tests
 
-Mở project mẫu qua editor client và kiểm tra workflow từ file open đến completion và diagnostic.
+Open a sample project through the editor client and test workflows from file open through completion and diagnostics.
 
 ### 27.9. Performance tests
 
-Đo parse latency, completion latency, workspace indexing và memory trên project lớn.
+Measure parse latency, completion latency, workspace indexing, and memory on large projects.
 
 ### 27.10. Accessibility tests
 
-Kiểm tra keyboard-only workflow, screen reader labels, contrast và trạng thái không chỉ phân biệt bằng màu.
+Test keyboard-only workflows, screen reader labels, contrast, and non-color-only state indicators.
 
 ### 27.11. Security tests
 
-Thử project không tin cậy, file lớn, nesting sâu, URI bất thường, path traversal và plugin không được cấp quyền.
+Test untrusted projects, oversized files, deep nesting, malformed URIs, path traversal, and unauthorized plugins.
 
 ### 27.12. Cross-platform tests
 
-Nếu editor hỗ trợ Windows, macOS và Linux, kiểm tra path, line ending, process launch và file watcher trên từng nền tảng.
+If the editor supports Windows, macOS, and Linux, test paths, line endings, process launching, and file watchers on each platform.
 
-## 28. Lộ trình triển khai theo giai đoạn
+## 28. Phased implementation roadmap
 
-Chia dự án thành các mốc nhỏ giúp luôn có một editor hoạt động được.
+Breaking the project into small milestones keeps a working editor available throughout.
 
-### 28.1. Giai đoạn 1: Language core
+### 28.1. Phase 1: Language core
 
-Xây lexer, parser, AST và syntax diagnostics. Viết CLI parse/validate để kiểm tra engine độc lập.
+Build the lexer, parser, AST, and syntax diagnostics. Write a parse/validate CLI to test the engine independently.
 
-### 28.2. Giai đoạn 2: Editor integration
+### 28.2. Phase 2: Editor integration
 
-Tích hợp text editor component và syntax highlighting. Mở/lưu file DSL.
+Integrate a text editor component and syntax highlighting. Support opening/saving DSL files.
 
-### 28.3. Giai đoạn 3: Diagnostics
+### 28.3. Phase 3: Diagnostics
 
-Kết nối parser và semantic analyzer để hiển thị lỗi tại source span. Thêm document version và cancellation cơ bản.
+Wire the parser and semantic analyzer to display errors at source spans. Add document versioning and basic cancellation.
 
-### 28.4. Giai đoạn 4: Completion và hover
+### 28.4. Phase 4: Completion and hover
 
-Xây context detection, symbol table và documentation provider.
+Build context detection, symbol tables, and documentation providers.
 
-### 28.5. Giai đoạn 5: Navigation
+### 28.5. Phase 5: Navigation
 
-Thêm definition, references, outline và workspace index.
+Add definition, references, outline, and workspace index.
 
-### 28.6. Giai đoạn 6: LSP
+### 28.6. Phase 6: LSP
 
-Đưa language service sau protocol adapter để dùng với editor khác.
+Place the language service behind a protocol adapter for reuse across editors.
 
-### 28.7. Giai đoạn 7: Formatting và refactoring
+### 28.7. Phase 7: Formatting and refactoring
 
-Thêm formatter, rename và quick fixes dựa trên semantic model.
+Add formatter, rename, and quick fixes backed by the semantic model.
 
-### 28.8. Giai đoạn 8: Preview và tooling
+### 28.8. Phase 8: Preview and tooling
 
-Thêm validation command, model preview, dependency view và execution integration có kiểm soát.
+Add validation commands, model previews, dependency views, and controlled execution integration.
 
-### 28.9. Giai đoạn 9: Hardening
+### 28.9. Phase 9: Hardening
 
-Kiểm thử hiệu năng, bảo mật, cancellation, recovery, packaging và cross-platform behavior.
+Test performance, security, cancellation, recovery, packaging, and cross-platform behavior.
 
-## 29. Ví dụ workflow sử dụng editor
+## 29. Editor usage workflow example
 
-Giả sử người dùng mở file service DSL và nhập:
+Suppose a user opens a service DSL file and enters:
 
 ~~~text
 service orderApi {
@@ -1051,220 +1051,220 @@ service orderApi {
 
 ### 29.1. Syntax highlighting
 
-Editor tô keyword service, identifier orderApi, property replicas và string literal.
+The editor colors keyword `service`, identifier `orderApi`, property `replicas`, and the string literal.
 
 ### 29.2. Parsing
 
-Parser tạo ServiceDeclaration với hai PropertyAssignment. Cấu trúc có thể hợp lệ về syntax dù value sai kiểu.
+The parser builds a ServiceDeclaration with two PropertyAssignments. Structure can be syntactically valid even when a value has the wrong type.
 
 ### 29.3. Semantic validation
 
-Type checker phát hiện replicas yêu cầu Integer nhưng nhận String.
+The type checker detects that `replicas` expects Integer yet received String.
 
-### 29.4. Diagnostic
+### 29.4. Diagnostics
 
-Editor hiển thị error tại vùng "three", ví dụ: Expected Integer for property replicas.
+The editor displays an error on `"three"`, for example: Expected Integer for property replicas.
 
 ### 29.5. Completion
 
-Người dùng xóa value và gọi completion; editor gợi ý giá trị hoặc expression kiểu Integer.
+The user deletes the value and triggers completion; the editor suggests valid Integer values or expressions.
 
 ### 29.6. Hover
 
-Hover trên replicas hiển thị type Integer, default và range hợp lệ.
+Hovering over `replicas` displays type Integer, default, and valid range.
 
 ### 29.7. Quick fix
 
-Nếu có conversion chắc chắn, tool có thể gợi ý sửa literal. Với "three", không nên tự đoán thành 3 nếu semantics không xác định.
+If a deterministic conversion exists, the tool can suggest fixing the literal. For `"three"`, do not guess `3` if semantics are unspecified.
 
 ### 29.8. Preview
 
-Sau khi source hợp lệ, người dùng xem effective service model hoặc deployment plan mà không apply.
+Once source is valid, the user previews the effective service model or deployment plan without applying changes.
 
-## 30. Tiêu chí đánh giá và cải tiến
+## 30. Evaluation and improvement criteria
 
-Sau khi có MVP, cần đánh giá theo khả năng sử dụng thực tế thay vì chỉ đếm số feature.
+After reaching MVP, evaluate based on real usability rather than merely counting features.
 
 ### 30.1. Correctness
 
-Diagnostic, completion và navigation có đúng với source semantics không?
+Do diagnostics, completion, and navigation match source semantics?
 
 ### 30.2. Latency
 
-Completion và diagnostics có phản hồi đủ nhanh trong project đại diện không?
+Do completion and diagnostics respond quickly enough on representative projects?
 
 ### 30.3. Reliability
 
-Editor có giữ document state khi server restart hoặc request bị cancel không?
+Does the editor preserve document state when the server restarts or requests cancel?
 
 ### 30.4. Usability
 
-Người dùng có tìm được property, hiểu diagnostic và biết cách sửa lỗi không?
+Can users discover properties, understand diagnostics, and know how to fix errors?
 
 ### 30.5. Maintainability
 
-Language core có độc lập UI, có test fixture và API ổn định không?
+Is the language core independent of UI, backed by test fixtures and stable APIs?
 
 ### 30.6. Extensibility
 
-Có thể thêm một keyword, type hoặc backend mà không sửa nhiều lớp không liên quan không?
+Can a keyword, type, or backend be added without editing many unrelated layers?
 
 ### 30.7. Compatibility
 
-Editor và language server có hoạt động với version DSL và client được hỗ trợ không?
+Do the editor and language server work across supported DSL versions and clients?
 
 ### 30.8. Security
 
-Project không tin cậy có thể làm editor chạy code, đọc secret hoặc truy cập filesystem ngoài quyền không?
+Can an untrusted project cause the editor to run code, read secrets, or access unauthorized filesystem paths?
 
 ### 30.9. Feedback loop
 
-Thu thập phản hồi về completion quality, false diagnostics và feature thiếu để ưu tiên cải tiến.
+Gather feedback on completion quality, false diagnostics, and missing features to prioritize improvements.
 
-## 31. Những sai lầm thường gặp
+## 31. Common mistakes
 
-### 31.1. Chỉ dùng regex cho mọi tính năng
+### 31.1. Relying solely on regex for everything
 
-Regex có thể đủ cho syntax coloring ban đầu nhưng không hiểu scope, type và nested structure. Completion và navigation cần parser/semantic model.
+Regex suffices for initial syntax coloring yet fails to understand scopes, types, and nested structures. Completion and navigation need a parser/semantic model.
 
-### 31.2. Trộn parser với UI
+### 31.2. Mixing the parser with UI
 
-Parser phụ thuộc editor component khiến khó dùng trong CLI, build tool và test. Giữ language core độc lập.
+Coupling the parser to an editor component prevents reuse in CLI, build tools, and tests. Keep the language core independent.
 
-### 31.3. Không quản lý document version
+### 31.3. Not managing document versions
 
-Analysis cũ có thể ghi đè diagnostics mới. Mọi request/result cần gắn revision.
+Stale analysis can overwrite newer diagnostics. Attach revisions to every request and result.
 
-### 31.4. Không xử lý source chưa hoàn chỉnh
+### 31.4. Not handling incomplete source
 
-Người dùng thường đang gõ giữa chừng. Parser phải có error recovery và language service cần trả kết quả partial có kiểm soát.
+Users are frequently mid-edit. The parser needs error recovery and the language service must return controlled partial results.
 
-### 31.5. Completion không dựa trên context
+### 31.5. Context-blind completion
 
-Gợi ý mọi keyword ở mọi vị trí làm feature ít hữu ích. Xác định context từ syntax và semantic scope.
+Suggesting every keyword everywhere makes completion unhelpful. Determine context from syntax and semantic scope.
 
-### 31.6. Không kiểm tra Unicode position
+### 31.6. Not checking Unicode positions
 
-Offset sai làm diagnostic và edit lệch ký tự, đặc biệt với emoji hoặc ký tự ngoài Basic Multilingual Plane.
+Faulty offsets misalign diagnostics and edits, especially around emojis or characters outside the Basic Multilingual Plane.
 
-### 31.7. Chạy analysis đồng bộ trên UI thread
+### 31.7. Running synchronous analysis on the UI thread
 
-File lớn có thể làm editor đứng. Chạy tác vụ nặng nền, hỗ trợ cancellation và ưu tiên tương tác.
+Large files can freeze the editor. Run heavy tasks in the background, support cancellation, and prioritize interactivity.
 
-### 31.8. Không tách protocol logs
+### 31.8. Not separating protocol logs
 
-Log vào stdout khi dùng stdio LSP có thể phá framing và làm server mất kết nối.
+Logging to stdout when using stdio LSP breaks framing and drops server connections.
 
-### 31.9. Thực thi project ngay khi mở
+### 31.9. Executing projects on open
 
-Project có thể không tin cậy. Mở file và phân tích nên tách khỏi quyền chạy plugin, task hoặc deployment.
+Projects may be untrusted. Opening and analyzing files must be separated from permission to run plugins, tasks, or deployments.
 
-### 31.10. Formatter làm mất comment
+### 31.10. Formatter dropping comments
 
-AST formatter không giữ trivia có thể xóa hoặc di chuyển comment. Dùng CST hoặc cơ chế gắn comment rõ.
+An AST formatter lacking trivia tracking can delete or misplace comments. Use a CST or explicit comment attachment.
 
-### 31.11. Rename bằng text search
+### 31.11. Renaming via text search
 
-Text search có thể đổi string hoặc comment không liên quan. Rename cần symbol resolution.
+Text search can alter unrelated strings or comments. Renaming requires symbol resolution.
 
-### 31.12. Không test trên project lớn
+### 31.12. Not testing on large projects
 
-Một editor nhanh với một file nhỏ có thể chậm nghiêm trọng ở workspace nhiều module. Benchmark cần project đại diện.
+An editor fast on one small file may crawl on a multi-module workspace. Benchmark with representative projects.
 
-## 32. Nguyên tắc xây dựng DSL editor
+## 32. Principles for building a DSL editor
 
-Một công cụ soạn thảo tốt cần đặt language semantics làm nền tảng và cung cấp phản hồi nhanh, đáng tin cậy.
+A good editor tool places language semantics at its core and delivers fast, reliable feedback.
 
-### 32.1. Xây language core độc lập
+### 32.1. Build an independent language core
 
-Lexer, parser, AST, symbol table và type checker không phụ thuộc UI hoặc protocol.
+Lexer, parser, AST, symbol table, and type checker must not depend on UI or protocol.
 
-### 32.2. Dùng source span nhất quán
+### 32.2. Use consistent source spans
 
-Mọi token, AST node và diagnostic cần giữ source location có thể chuyển đổi đúng sang editor position.
+Every token, AST node, and diagnostic must carry source locations convertible accurately to editor positions.
 
-### 32.3. Bắt đầu với MVP hữu ích
+### 32.3. Start with a useful MVP
 
-Ưu tiên syntax highlighting, diagnostics, completion và open/save trước các tính năng nâng cao.
+Prioritize syntax highlighting, diagnostics, completion, and open/save before advanced features.
 
-### 32.4. Tách lexical và semantic features
+### 32.4. Separate lexical and semantic features
 
-Syntax coloring có thể chạy nhanh; semantic highlighting, completion và navigation dùng semantic model.
+Lexical coloring runs fast; semantic highlighting, completion, and navigation use the semantic model.
 
-### 32.5. Quản lý revision
+### 32.5. Manage revisions
 
-Document version, cancellation và stale-result rejection là yêu cầu nền tảng của editor tương tác.
+Document versioning, cancellation, and stale-result rejection are foundational requirements of interactive editors.
 
-### 32.6. Dùng LSP khi cần nhiều client
+### 32.6. Use LSP when multiple clients are needed
 
-LSP giúp tách language server khỏi editor và tái sử dụng language intelligence.
+LSP decouples the language server from editors and enables reuse of language intelligence.
 
-### 32.7. Hỗ trợ source chưa hoàn chỉnh
+### 32.7. Support incomplete source
 
-Error recovery giúp người dùng tiếp tục làm việc trong khi file đang có lỗi tạm thời.
+Error recovery lets users keep working while files temporarily contain errors.
 
-### 32.8. Giữ UI phản hồi nhanh
+### 32.8. Keep the UI responsive
 
-Chạy analysis nền, debounce hợp lý, cache và incremental update. Không để request cũ chặn request mới.
+Run background analysis, debounce sensibly, cache, and apply incremental updates. Never let stale requests block new ones.
 
-### 32.9. Dùng semantic model cho refactoring
+### 32.9. Use the semantic model for refactoring
 
-Rename, references và code action phải dựa vào symbol identity và type information.
+Rename, references, and code actions must rely on symbol identity and type information.
 
-### 32.10. Bảo vệ project không tin cậy
+### 32.10. Protect against untrusted projects
 
-Parse có giới hạn, không tự thực thi plugin, kiểm soát path và chỉ cấp quyền khi người dùng chủ động.
+Enforce parse limits, avoid auto-running plugins, validate paths, and grant capabilities only upon explicit user action.
 
-### 32.11. Kiểm thử theo protocol và workflow
+### 32.11. Test across protocols and workflows
 
-Kết hợp unit, fixture, LSP protocol, integration, performance, accessibility và security tests.
+Combine unit, fixture, LSP protocol, integration, performance, accessibility, and security tests.
 
-### 32.12. Đo trước khi tối ưu
+### 32.12. Measure before optimizing
 
-Theo dõi latency, memory, index cost và cancellation waste trên project đại diện.
+Track latency, memory, indexing cost, and cancellation waste on representative projects.
 
-### 32.13. Documentation và onboarding
+### 32.13. Documentation and onboarding
 
-Cung cấp hướng dẫn cài đặt, cấu hình language server, supported features, troubleshooting và ví dụ project.
+Provide installation guides, language server configuration, supported features, troubleshooting, and example projects.
 
-## 33. Thuật ngữ cần nhớ
+## 33. Key terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| DSL Editor | Công cụ soạn thảo có hiểu biết về ngôn ngữ DSL |
-| Language Core | Lõi lexer, parser, AST và semantic analysis |
-| Language Service | API cung cấp diagnostics, completion, hover và navigation |
-| Language Server | Process cung cấp language features qua protocol |
-| LSP | Language Server Protocol, giao thức kết nối editor với language server |
-| JSON-RPC | Giao thức request/response thường dùng trong LSP |
-| Text Buffer | Nội dung document đang mở trong editor |
-| Document Version | Số revision của nội dung document |
-| Lexer | Thành phần chuyển source thành token |
-| Token | Đơn vị lexical như keyword, identifier hoặc literal |
-| Parser | Thành phần tạo AST từ token |
-| AST | Cây cú pháp trừu tượng của source |
-| Source Span | Vị trí bắt đầu/kết thúc của token hoặc node trong source |
-| Semantic Analysis | Phân giải tên, kiểm tra kiểu và ràng buộc ngữ nghĩa |
-| Symbol Table | Cấu trúc lưu declaration và scope |
-| Diagnostics | Lỗi, warning và thông tin phân tích |
-| Code Completion | Gợi ý construct hoặc symbol tại vị trí con trỏ |
-| Hover | Thông tin về symbol hoặc expression dưới con trỏ |
-| Go to Definition | Điều hướng đến declaration của symbol |
-| Find References | Tìm các vị trí sử dụng symbol |
-| Document Symbols | Outline các declaration trong file |
-| Semantic Tokens | Token classification dựa trên semantic model |
-| Code Action | Hành động sửa lỗi hoặc refactoring |
-| Formatter | Thành phần chuẩn hóa cách trình bày source |
-| Workspace Index | Index symbol và dependency trên nhiều file |
-| Incremental Analysis | Chỉ cập nhật phần phân tích bị ảnh hưởng |
-| Cancellation | Hủy request không còn cần thiết |
-| Stale Result | Kết quả thuộc document/workspace revision cũ |
-| Completion Item | Một lựa chọn trong danh sách gợi ý |
-| Source Mapping | Liên kết generated output hoặc diagnostic với source DSL |
-| Error Recovery | Cơ chế parser tiếp tục phân tích sau lỗi |
-| Preview | Hiển thị model hoặc plan mà chưa thực thi thay đổi |
-| Capability Negotiation | Trao đổi feature mà client và server hỗ trợ |
-| Workspace Edit | Thay đổi có cấu trúc trên một hoặc nhiều file |
-| Test Fixture | Source và dữ liệu mẫu dùng để kiểm thử editor |
+| DSL Editor | Editing tool with awareness of the DSL language |
+| Language Core | Core lexer, parser, AST, and semantic analysis |
+| Language Service | API providing diagnostics, completion, hover, and navigation |
+| Language Server | Process providing language features over a protocol |
+| LSP | Language Server Protocol connecting editors and language servers |
+| JSON-RPC | Request/response protocol commonly used in LSP |
+| Text Buffer | Contents of a document currently open in the editor |
+| Document Version | Revision number of document contents |
+| Lexer | Component converting source into tokens |
+| Token | Lexical unit such as keyword, identifier, or literal |
+| Parser | Component building an AST from tokens |
+| AST | Abstract syntax tree of source |
+| Source Span | Start/end location of a token or node in source |
+| Semantic Analysis | Resolving names, checking types, and semantic constraints |
+| Symbol Table | Structure storing declarations and scopes |
+| Diagnostics | Errors, warnings, and analysis information |
+| Code Completion | Suggesting constructs or symbols at the cursor position |
+| Hover | Information about the symbol or expression under the cursor |
+| Go to Definition | Navigating to a symbol's declaration |
+| Find References | Finding all usages of a symbol |
+| Document Symbols | Outline of declarations in a file |
+| Semantic Tokens | Token classification based on the semantic model |
+| Code Action | Fix or refactoring action |
+| Formatter | Component standardizing source layout |
+| Workspace Index | Index of symbols and dependencies across files |
+| Incremental Analysis | Updating only affected parts of analysis |
+| Cancellation | Aborting requests that are no longer needed |
+| Stale Result | Result belonging to an older document/workspace revision |
+| Completion Item | One choice in the suggestion list |
+| Source Mapping | Linking generated output or diagnostics to DSL source |
+| Error Recovery | Mechanism letting the parser continue after errors |
+| Preview | Rendering a model or plan without applying changes |
+| Capability Negotiation | Exchanging features supported by client and server |
+| Workspace Edit | Structured change across one or more files |
+| Test Fixture | Sample source and data used to test the editor |
 
-Tạo công cụ soạn thảo là dự án kết hợp ngôn ngữ học, compiler engineering và trải nghiệm developer. Một editor hữu ích không chỉ tô màu source mà còn cần hiểu AST, symbol, type, scope và revision để cung cấp diagnostics, completion, navigation và refactoring chính xác. Khi tách language core khỏi UI, quản lý document snapshot, dùng LSP khi cần nhiều client và kiểm thử cả protocol lẫn workflow thực tế, công cụ có thể phát triển từ một editor nhỏ thành môi trường làm việc đáng tin cậy cho DSL.
+Building an editor tool is a project combining linguistics, compiler engineering, and developer experience. A genuinely useful editor does more than colorize source—it must understand ASTs, symbols, types, scopes, and revisions to provide accurate diagnostics, completion, navigation, and refactoring. By decoupling the language core from UI, managing document snapshots, using LSP when targeting multiple clients, and testing both protocols and real workflows, the tool can grow from a small editor into a reliable environment for working with a DSL.

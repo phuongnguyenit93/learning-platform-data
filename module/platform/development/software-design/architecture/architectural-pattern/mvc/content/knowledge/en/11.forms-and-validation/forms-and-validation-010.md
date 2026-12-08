@@ -1,62 +1,62 @@
-# Biểu mẫu nhiều bước và thời hạn tồn tại dữ liệu
+# Multi-Step Forms and Data Lifetime
 
-## 1. Khi nào cần biểu mẫu nhiều bước?
+## 1. When Are Multi-Step Forms Needed?
 
-Biểu mẫu nhiều bước (multi-step form hoặc wizard) chia một quy trình nhập liệu dài thành các màn hình nhỏ theo thứ tự. Người dùng hoàn thành một phần, chuyển sang bước tiếp theo, có thể quay lại chỉnh sửa, rồi xác nhận để gửi toàn bộ dữ liệu.
+A multi-step form (or wizard) splits a long data-entry workflow into smaller sequential screens. Users complete one part, advance to the next step, may go back to edit, and finally confirm to submit all data.
 
-Ví dụ, quy trình đăng ký dịch vụ có thể gồm:
+For example, a service registration workflow may include:
 
-1. Nhập thông tin cá nhân.
-2. Chọn gói dịch vụ và tùy chọn.
-3. Xem lại thông tin và xác nhận.
+1. Entering personal information.
+2. Choosing a service plan and options.
+3. Reviewing information and confirming.
 
-Trong MVC web, mỗi bước thường tương ứng với một request GET để hiển thị và một request POST để tiếp nhận dữ liệu. Vì HTTP không giữ trạng thái nghiệp vụ giữa các request, ứng dụng cần quyết định dữ liệu đã nhập sẽ tồn tại ở đâu, trong bao lâu và ai được phép tiếp tục quy trình.
+In web MVC, each step usually maps to a `GET` request to display the step and a `POST` request to receive data. Because HTTP does not retain business state across requests, the application must decide where entered data lives, for how long, and who is allowed to continue the workflow.
 
-Đây là hai vấn đề gắn chặt với nhau: thiết kế luồng bước và quản lý vòng đời dữ liệu. Nếu chỉ chuyển từ trang này sang trang khác mà không có cách lưu trạng thái phù hợp, dữ liệu sẽ mất khi request kết thúc hoặc khi người dùng quay lại sau một khoảng thời gian.
+These are two tightly coupled concerns: designing the step flow and managing data lifetime. Simply navigating from page to page without an appropriate state-storage strategy causes data to be lost when a request ends or when the user returns later.
 
-## 2. Luồng tổng thể của một wizard
+## 2. Overall Flow of a Wizard
 
-Một quy trình đăng ký ba bước có thể diễn ra như sau:
+A three-step registration workflow can proceed as follows:
 
 ~~~mermaid
 flowchart TD
-    A[GET /registrations/new] --> B[Hiển thị bước 1]
-    B --> C[POST dữ liệu bước 1]
-    C --> D{Binding và validation}
-    D -->|Không hợp lệ| B
-    D -->|Hợp lệ| E[Lưu trạng thái bước 1]
-    E --> F[Redirect đến bước 2]
+    A[GET /registrations/new] --> B[Display step 1]
+    B --> C[POST step 1 data]
+    C --> D{Binding and validation}
+    D -->|Invalid| B
+    D -->|Valid| E[Save step 1 state]
+    E --> F[Redirect to step 2]
     F --> G[GET /registrations/step-2]
-    G --> H[Hiển thị bước 2]
-    H --> I[POST dữ liệu bước 2]
-    I --> J{Validation và quy tắc nghiệp vụ}
-    J -->|Không hợp lệ| H
-    J -->|Hợp lệ| K[Lưu bản nháp]
-    K --> L[GET trang xác nhận]
-    L --> M[Người dùng xác nhận]
-    M --> N[POST hoàn tất]
-    N --> O[Kiểm tra cuối và ghi nhận nghiệp vụ]
-    O --> P[Xóa trạng thái wizard]
-    P --> Q[Redirect trang hoàn tất]
+    G --> H[Display step 2]
+    H --> I[POST step 2 data]
+    I --> J{Validation and business rules}
+    J -->|Invalid| H
+    J -->|Valid| K[Save draft]
+    K --> L[GET confirmation page]
+    L --> M[User confirms]
+    M --> N[POST completion]
+    N --> O[Final checks and persist business record]
+    O --> P[Clear wizard state]
+    P --> Q[Redirect to completion page]
 ~~~
 
-Luồng thực tế có thể có nhiều bước hơn, cho phép quay lại, bỏ qua một bước tùy điều kiện hoặc dừng để tiếp tục sau. Dù phức tạp đến đâu, server cần xác định rõ bước hiện tại, bước nào được phép tiếp theo và dữ liệu nào đã được xác nhận.
+Real workflows may have more steps, support going back, skip a step conditionally, or pause to resume later. Regardless of complexity, the server must clearly track the current step, which steps are permitted next, and which data has been validated.
 
-## 3. Mô hình hóa quy trình như một state machine
+## 3. Modeling the Workflow as a State Machine
 
-Không nên xem wizard chỉ là một tập URL. Nó là một quy trình có trạng thái và các chuyển đổi được phép. Ví dụ:
+Do not treat a wizard merely as a collection of URLs. It is a stateful process with permitted transitions. For example:
 
-| Trạng thái | Chuyển đổi hợp lệ | Điều kiện |
+| State | Valid Transition | Condition |
 |---|---|---|
-| `STEP_1` | `STEP_2` | Thông tin cá nhân hợp lệ |
-| `STEP_2` | `REVIEW` | Lựa chọn gói hợp lệ |
-| `REVIEW` | `COMPLETED` | Người dùng xác nhận và kiểm tra cuối thành công |
-| Bất kỳ bước đang mở | `EXPIRED` | Quá thời hạn quy trình |
-| Bất kỳ bước đang mở | `CANCELLED` | Người dùng hủy quy trình |
+| `STEP_1` | `STEP_2` | Personal information is valid |
+| `STEP_2` | `REVIEW` | Plan selection is valid |
+| `REVIEW` | `COMPLETED` | User confirms and final checks succeed |
+| Any open step | `EXPIRED` | Workflow lifetime exceeded |
+| Any open step | `CANCELLED` | User cancels workflow |
 
-State machine giúp server từ chối request đi sai thứ tự. Ví dụ, người dùng không thể gửi trực tiếp POST bước 3 khi chưa hoàn thành bước 1 và bước 2. Việc ẩn liên kết bước 3 trong giao diện không phải biện pháp bảo vệ; server phải kiểm tra trạng thái mỗi lần nhận request.
+A state machine allows the server to reject out-of-order requests. For instance, a user cannot send a direct `POST` for step 3 without completing steps 1 and 2. Hiding the step 3 link in the UI is not a security control; the server must verify state on every incoming request.
 
-Trạng thái nên được biểu diễn bằng enum hoặc mã rõ ràng, chẳng hạn `currentStep` hoặc `status`. Nếu quy trình có nhánh, điều kiện chuyển trạng thái cần nằm trong Service hoặc một thành phần điều phối quy trình, thay vì rải rác trong nhiều template.
+State should be represented by an explicit enum or code, such as `currentStep` or `status`. If the workflow branches, transition conditions belong in a Service or workflow coordinator rather than scattered across templates.
 
 ~~~java
 public enum RegistrationStep {
@@ -69,29 +69,29 @@ public enum RegistrationStep {
 }
 ~~~
 
-Trạng thái do server quản lý. Không cho client tự gửi `currentStep=COMPLETED` hoặc `status=APPROVED` để quyết định quyền đi tiếp.
+State is managed by the server. Never let clients send `currentStep=COMPLETED` or `status=APPROVED` to control progression rights.
 
-## 4. Dữ liệu tồn tại ở đâu và trong bao lâu?
+## 4. Where Does Data Live and for How Long?
 
-Không có một nơi lưu trạng thái phù hợp cho mọi wizard. Hãy chọn theo thời gian người dùng cần hoàn thành, khả năng tiếp tục trên thiết bị khác, mức độ nhạy cảm và yêu cầu vận hành.
+No single state storage option fits every wizard. Choose based on how long users need to finish, cross-device resumption needs, sensitivity, and operational requirements.
 
-| Nơi lưu | Thời hạn thường dùng | Phù hợp với | Hạn chế chính |
+| Storage Location | Typical Lifetime | Best Suited For | Main Limitation |
 |---|---|---|---|
-| Request model | Chỉ trong một request | Dữ liệu dùng để render một trang | Mất sau khi response kết thúc |
-| Flash attributes | Request kế tiếp sau redirect | Thông báo thành công hoặc lỗi ngắn hạn | Không phù hợp lưu toàn bộ tiến trình |
-| HTTP session | Trong thời gian session còn hiệu lực | Wizard ngắn, một phiên làm việc | Khó tiếp tục trên thiết bị khác; có thể xung đột nhiều tab |
-| Database draft | Theo thời hạn nghiệp vụ đã định | Quy trình dài, cần tiếp tục sau đăng xuất hoặc trên thiết bị khác | Cần quản lý quyền truy cập, hết hạn và dọn dữ liệu |
-| Client storage | Theo chính sách trình duyệt hoặc ứng dụng | Tùy chọn giao diện không nhạy cảm | Người dùng kiểm soát được dữ liệu; không đáng tin để bảo vệ nghiệp vụ |
+| Request model | Single request only | Data used to render one page | Lost once response finishes |
+| Flash attributes | Next request after redirect | Short-lived success or error messages | Unsuitable for storing full workflow progress |
+| HTTP session | While the session remains active | Short, single-session wizards | Hard to resume on another device; can conflict across tabs |
+| Database draft | Defined by business lifetime | Long workflows needing resume after logout or across devices | Requires access control, expiration, and cleanup |
+| Client storage | Per browser or app policy | Non-sensitive UI preferences | User controls the data; untrusted for protecting business logic |
 
-Request model không thể giữ dữ liệu giữa hai request. Flash attribute phù hợp để đưa thông báo qua redirect, không phải một kho lưu trữ wizard. Session và database draft là hai lựa chọn phổ biến cho dữ liệu nhiều bước.
+The request model cannot retain data across two requests. Flash attributes are suited for carrying notices across redirects, not acting as a wizard store. Sessions and database drafts are the two standard options for multi-step data.
 
-Không lưu mật khẩu, thông tin thẻ thanh toán hoặc dữ liệu nhạy cảm không cần thiết trong session hay bản nháp kéo dài. Hãy giảm thiểu dữ liệu được giữ, đặt thời hạn rõ ràng và áp dụng biện pháp bảo vệ tương ứng.
+Never store passwords, payment card details, or unnecessary sensitive data in sessions or long-lived drafts. Minimize retained data, enforce clear lifetimes, and apply appropriate safeguards.
 
-## 5. Lưu wizard ngắn hạn trong HTTP session
+## 5. Storing Short-Lived Wizards in HTTP Session
 
-Với một quy trình ngắn, người dùng thường hoàn thành trong một phiên và không cần tiếp tục trên thiết bị khác, có thể lưu đối tượng form trong session. Spring MVC hỗ trợ `@SessionAttributes` để giữ một model attribute qua các request của cùng Controller.
+For short workflows that users normally complete in one session without cross-device resumption, the form object can live in the session. Spring MVC supports `@SessionAttributes` to retain a model attribute across requests handled by the same Controller.
 
-Ví dụ dưới đây minh họa wizard đăng ký hai bước. Các trường dữ liệu của biểu mẫu được binding vào `RegistrationWizardForm`; `currentStep` do server thay đổi và không nằm trong danh sách trường được phép binding.
+The example below illustrates a two-step registration wizard. Form fields bind into `RegistrationWizardForm`; `currentStep` is changed by the server and excluded from bindable fields.
 
 ~~~java
 public interface StepOne {}
@@ -125,9 +125,9 @@ public class RegistrationWizardForm {
 }
 ~~~
 
-Ví dụ dùng validation groups để kiểm tra các trường tương ứng với từng bước. `RegistrationCommand` là dữ liệu đầu vào của use case, được định nghĩa riêng trong tầng ứng dụng. Trong dự án thực tế, có thể dùng các Form DTO riêng cho từng bước nếu cấu trúc dữ liệu hoặc quy tắc khác nhau nhiều.
+This example uses validation groups to validate the fields belonging to each step. `RegistrationCommand` is the use case's input data, defined separately in the application layer. In real projects, separate Form DTOs per step can be used if data structures or rules differ significantly.
 
-### Controller quản lý session state
+### Controller Managing Session State
 
 ~~~java
 @Controller
@@ -199,23 +199,23 @@ public class RegistrationWizardController {
 }
 ~~~
 
-Đây là ví dụ khái niệm; các import Spring, Bean Validation, `Model`, `WebDataBinder`, `BindingResult`, `SessionStatus` và các kiểu nghiệp vụ cần được khai báo trong dự án. `@SessionAttributes("wizard")` giữ thuộc tính `wizard` giữa các request của Controller. `@InitBinder` giới hạn các trường client được phép cập nhật; `currentStep` không được binding từ request.
+This is a conceptual example; Spring imports, Bean Validation annotations, `Model`, `WebDataBinder`, `BindingResult`, `SessionStatus`, and domain types must be declared in the project. `@SessionAttributes("wizard")` preserves the `wizard` attribute across Controller requests. `@InitBinder` limits which fields clients may update; `currentStep` is not bound from requests.
 
-`SessionStatus.setComplete()` đánh dấu kết thúc luồng session attributes do Controller quản lý. Gọi sau khi use case hoàn tất hoặc khi người dùng hủy quy trình. Không nhầm thao tác này với việc hủy toàn bộ HTTP session của người dùng.
+`SessionStatus.setComplete()` marks the end of the Controller-managed session attributes lifecycle. Call it after the use case completes or when the user cancels the workflow. Do not confuse this with invalidating the user's entire HTTP session.
 
-Với lỗi validation, Controller trả lại đúng template của bước hiện tại để `BindingResult` và giá trị đã nhập vẫn còn trong request. Với thành công, redirect tạo request mới và session tiếp tục giữ dữ liệu cho bước tiếp theo.
+On validation errors, the Controller returns the current step's template so `BindingResult` and entered values remain in the request. On success, redirecting issues a new request while the session keeps the data for the next step.
 
-### Giới hạn của session wizard
+### Limitations of Session Wizards
 
-`@SessionAttributes` phù hợp với một luồng đơn giản, nhưng một thuộc tính session duy nhất có thể gây xung đột nếu người dùng mở nhiều wizard cùng lúc trong nhiều tab. Bắt đầu một quy trình mới có thể thay thế dữ liệu của quy trình cũ. Nếu cần nhiều luồng song song, hãy dùng một `flowId` riêng cho từng wizard và lưu trạng thái theo khóa đó trong session hoặc database.
+`@SessionAttributes` suits a simple single flow, yet a single session attribute can conflict if the user opens multiple wizards simultaneously across tabs. Starting a new workflow can overwrite an earlier workflow's data. If parallel flows are needed, assign a distinct `flowId` per wizard and store state under that key in the session or database.
 
-Session cũng có thể hết hạn khi người dùng đang điền form. Khi request tiếp theo không còn trạng thái wizard, ứng dụng cần phát hiện luồng chưa được khởi tạo hoặc đã hết hạn và đưa người dùng về điểm bắt đầu với thông báo rõ ràng.
+Sessions can also expire while the user is filling out the form. When a subsequent request lacks wizard state, the application must detect that the flow is uninitialized or expired and guide the user back to the start with a clear message.
 
-## 6. Lưu bản nháp trong database
+## 6. Storing Drafts in the Database
 
-Khi quy trình kéo dài nhiều giờ hoặc nhiều ngày, người dùng cần đăng xuất rồi tiếp tục, hoặc có thể dùng nhiều thiết bị, database draft thường phù hợp hơn session.
+When a workflow spans hours or days, requires resuming after logout, or spans multiple devices, a database draft is usually better than a session.
 
-Một bản nháp có thể có cấu trúc như sau:
+A draft can have a structure like:
 
 ~~~text
 RegistrationDraft
@@ -232,9 +232,9 @@ RegistrationDraft
   version
 ~~~
 
-`ownerUserId` xác định người sở hữu; `status` và `currentStep` do server quản lý; `expiresAt` xác định thời điểm hết hạn; `version` hỗ trợ phát hiện cập nhật đồng thời. Không cần lưu mọi trường trong một JSON không cấu trúc nếu có thể mô hình hóa rõ các dữ liệu quan trọng và cần truy vấn.
+`ownerUserId` identifies the owner; `status` and `currentStep` are server-managed; `expiresAt` sets the expiration timestamp; `version` supports detecting concurrent updates. Avoid stuffing every field into an unstructured JSON blob when key queryable fields can be modeled explicitly.
 
-### Luồng sử dụng draft
+### Draft Usage Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -245,23 +245,23 @@ sequenceDiagram
     participant DB as Database
     B->>C: POST /registrations/{draftId}/step-1
     C->>S: saveStepOne(userId, draftId, form)
-    S->>R: Tải draft theo ID
+    S->>R: Load draft by ID
     R->>DB: SELECT draft
-    DB-->>R: Draft và version
+    DB-->>R: Draft and version
     R-->>S: Draft
-    S->>S: Kiểm tra owner, trạng thái, thời hạn
-    S->>S: Kiểm tra dữ liệu bước 1
-    S->>R: Cập nhật draft và version
+    S->>S: Verify owner, status, expiration
+    S->>S: Validate step 1 data
+    S->>R: Update draft and version
     R->>DB: UPDATE draft
-    DB-->>R: Đã lưu
-    R-->>S: Draft mới
-    S-->>C: Kết quả bước 1
-    C-->>B: Redirect đến bước 2
+    DB-->>R: Saved
+    R-->>S: Updated draft
+    S-->>C: Step 1 result
+    C-->>B: Redirect to step 2
 ~~~
 
-Mỗi lần gửi bước, Service tải bản nháp, xác minh người dùng sở hữu, kiểm tra trạng thái và thời hạn, validate dữ liệu rồi lưu cập nhật trong một transaction ngắn. Không giữ một transaction cơ sở dữ liệu mở trong toàn bộ thời gian người dùng điền form; thời gian chờ có thể kéo dài và chiếm connection hoặc lock không cần thiết.
+On each step submission, the Service loads the draft, verifies ownership, checks status and expiration, validates data, and saves the update in a short transaction. Never hold a database transaction open across the entire time the user fills out forms; idle delays hold connections and locks unnecessarily.
 
-### Ví dụ hợp đồng Service
+### Example Service Contract
 
 ~~~java
 public interface RegistrationDraftService {
@@ -279,141 +279,141 @@ public interface RegistrationDraftService {
 }
 ~~~
 
-Service nhận `owner` từ security context đã xác thực, không nhận giá trị chủ sở hữu do client tự khai báo. Repository nên truy vấn theo cả `draftId` và `ownerUserId` hoặc Service kiểm tra ownership trước mọi thao tác. Một ID khó đoán không thay thế kiểm tra quyền.
+The Service receives `owner` from the authenticated security context rather than trusting an owner value sent by the client. The repository should query by both `draftId` and `ownerUserId`, or the Service must check ownership before every operation. An unguessable ID does not replace authorization checks.
 
-Ở bước cuối, Service tải draft, xác minh trạng thái đã hoàn tất các bước, chạy lại các quy tắc nghiệp vụ quan trọng và tạo đối tượng miền chính thức trong một transaction. Chỉ sau khi ghi thành công mới chuyển draft sang `COMPLETED` hoặc xóa dữ liệu tạm theo chính sách lưu trữ.
+At the final step, the Service loads the draft, verifies all steps are complete, re-runs critical business rules, and creates the official domain object within one transaction. Only after persisting successfully does it transition the draft to `COMPLETED` or remove temporary data per retention policy.
 
-## 7. Chọn session hay database draft?
+## 7. Choosing Between Session and Database Draft
 
-| Tiêu chí | Session | Database draft |
+| Criterion | Session | Database Draft |
 |---|---|---|
-| Thời gian quy trình | Ngắn, trong một phiên | Dài, có thể qua nhiều phiên |
-| Tiếp tục sau đăng xuất | Thường không | Có thể, sau khi xác thực lại |
-| Dùng nhiều thiết bị | Không thuận tiện | Có thể |
-| Nhiều wizard song song | Cần khóa/flow ID và quản lý riêng | Tự nhiên hơn với mỗi draft có ID |
-| Dung lượng dữ liệu | Nên nhỏ | Có thể quản lý lượng dữ liệu lớn hơn theo chính sách |
-| Vận hành nhiều máy chủ | Cần sticky session hoặc session store dùng chung | Lưu trữ tập trung, có transaction |
-| Hết hạn | Theo timeout của session hoặc thời hạn riêng | Theo `expiresAt` và cơ chế dọn dữ liệu |
-| Khả năng audit | Hạn chế nếu không ghi log riêng | Có thể lưu lịch sử thay đổi có chủ đích |
+| Workflow duration | Short, within one session | Long, potentially across sessions |
+| Resume after logout | Typically no | Yes, after re-authentication |
+| Cross-device usage | Inconvenient | Yes |
+| Parallel wizards | Requires separate flow/key management | Natural with distinct draft IDs |
+| Data volume | Should remain small | Can manage larger datasets per policy |
+| Multi-server operations | Requires sticky sessions or shared session store | Centralized storage with transactions |
+| Expiration | Session timeout or dedicated expiry | Governed by `expiresAt` and cleanup job |
+| Auditability | Limited unless logged separately | Can record intentional change history |
 
-Chọn session cho wizard ngắn và ít dữ liệu. Chọn database draft khi người dùng cần lưu tiến trình, tiếp tục sau thời gian dài hoặc có nhiều luồng đồng thời. Có thể kết hợp: session giữ ID phiên hoặc flow ID, còn dữ liệu bản nháp nằm trong database.
+Choose sessions for short, lightweight wizards. Choose database drafts when users need to save progress, resume over long periods, or run multiple flows concurrently. A hybrid is also possible: the session holds the flow ID while draft data resides in the database.
 
-Không nên lưu toàn bộ wizard trong cookie. Cookie được gửi theo request, có giới hạn kích thước, có thể bị sửa nếu không được bảo vệ và dễ làm lộ dữ liệu. Cookie phù hợp hơn với session identifier hoặc một mã tham chiếu ngắn được bảo vệ.
+Do not store an entire wizard inside cookies. Cookies travel with every request, face strict size limits, can be tampered with if unprotected, and risk leaking data. Cookies suit a session identifier or a short protected reference token instead.
 
-## 8. Thời hạn tồn tại và xử lý hết hạn
+## 8. Lifetimes and Expiration Handling
 
-Mỗi wizard cần một chính sách thời hạn được xác định từ yêu cầu nghiệp vụ. Ví dụ, một đăng ký dịch vụ có thể hết hạn sau 24 giờ không hoạt động; một hồ sơ thanh toán có thể có thời hạn ngắn hơn. Không nên chọn thời hạn chỉ theo mặc định kỹ thuật mà không xem xét dữ liệu và rủi ro.
+Every wizard needs an expiration policy defined from business requirements. For example, a service registration may expire after 24 hours of inactivity; a payment workflow may have a shorter window. Do not pick lifetimes purely from technical defaults without considering data sensitivity and risk.
 
-Cần phân biệt:
+Distinguish three concepts:
 
-- **Session timeout:** thời gian session không hoạt động trước khi server hết hiệu lực session.
-- **Draft expiration:** thời điểm bản nháp không còn được phép tiếp tục theo nghiệp vụ.
-- **Retention period:** thời gian dữ liệu được giữ lại sau khi hoàn tất hoặc hủy vì lý do audit, hỗ trợ hoặc pháp lý.
+- **Session timeout:** inactivity period before the server invalidates the session.
+- **Draft expiration:** point in time when a draft is no longer allowed to continue per business rules.
+- **Retention period:** how long data is kept after completion or cancellation for auditing, support, or legal compliance.
 
-Ba thời hạn này có thể khác nhau. Một session còn hiệu lực không có nghĩa draft vẫn hợp lệ; draft chưa hết hạn cũng không có nghĩa người dùng còn đăng nhập.
+These three lifetimes may differ. An active session does not guarantee the draft is still valid; an unexpired draft does not imply the user is still logged in.
 
-### Kiểm tra thời hạn ở server
+### Server-Side Expiration Checks
 
-Trước khi đọc hoặc cập nhật draft, Service cần so sánh thời gian hiện tại với `expiresAt` và trạng thái. Nếu đã hết hạn, không cho phép tiếp tục bước tiếp theo. Với HTML, có thể hiển thị trang “Quy trình đã hết hạn” và hướng dẫn bắt đầu lại; với API, có thể dùng status phù hợp như `410 Gone` nếu tài nguyên tạm đã hết hiệu lực theo hợp đồng.
+Before reading or updating a draft, the Service compares the current time against `expiresAt` and `status`. If expired, prevent advancing further. For HTML, render a "Workflow Expired" page guiding the user to restart; for APIs, return an appropriate status such as `410 Gone` if the temporary resource expired per contract.
 
-Không dựa vào đồng hồ hoặc JavaScript ở trình duyệt để quyết định draft còn hạn. Client có thể thay đổi thời gian hoặc bỏ qua kiểm tra; server là nơi có thẩm quyền.
+Never rely on browser clocks or JavaScript to decide whether a draft is still valid. Clients can alter system clocks or bypass checks; the server is authoritative.
 
-### Dọn bản nháp hết hạn
+### Cleaning Up Expired Drafts
 
-Database draft cần cơ chế dọn dữ liệu hết hạn, chẳng hạn một scheduled job tìm các bản nháp đã quá `expiresAt` và xóa hoặc chuyển sang trạng thái `EXPIRED`. Có thể dùng xóa mềm trước rồi xóa vật lý sau nếu cần audit. Cần có index trên `expiresAt` và phân lô việc dọn để tránh một transaction lớn.
+Database drafts need a cleanup mechanism, such as a scheduled job finding drafts past `expiresAt` and deleting them or marking them `EXPIRED`. Soft deletion followed by physical deletion can be used if auditing is needed. Index `expiresAt` and batch cleanup to avoid massive transactions.
 
-Việc dọn dữ liệu cần tôn trọng retention policy. Không giữ dữ liệu cá nhân vô thời hạn chỉ vì nó từng là một bản nháp. Nếu cần giữ bản ghi audit sau khi xóa nội dung form, chỉ lưu những trường thực sự cần thiết.
+Cleanup must respect retention policies. Never keep personal data indefinitely merely because it began as a draft. If audit records must outlive deleted form contents, store only minimal necessary fields.
 
-## 9. Quay lại bước trước và xác nhận dữ liệu
+## 9. Going Back and Re-Validating Data
 
-Wizard thường cho phép người dùng quay lại chỉnh sửa. Khi đó cần quyết định dữ liệu bước sau có còn hợp lệ không.
+Wizards typically let users go back to edit earlier steps. When they do, determine whether later steps' data remains valid.
 
-Ví dụ, người dùng chọn gói dịch vụ ở bước 2, sau đó quay lại bước 1 và thay đổi quốc gia cư trú. Nếu danh sách gói phụ thuộc quốc gia, lựa chọn cũ có thể không còn hợp lệ. Khi dữ liệu đầu vào của bước trước thay đổi, Service cần đánh giá và xóa hoặc yêu cầu chọn lại các trường phụ thuộc.
+For instance, a user selects a service plan in step 2, then returns to step 1 and changes their country of residence. If available plans depend on country, the prior selection may no longer be valid. When an earlier step's input changes, the Service must re-evaluate and clear or prompt re-selection of dependent fields.
 
-Không nên chỉ đổi URL hoặc số bước mà giữ nguyên mọi giá trị. Quy tắc phụ thuộc giữa các bước cần được mô hình hóa rõ.
+Do not merely swap URLs or step numbers while leaving all values untouched. Dependency rules across steps must be modeled explicitly.
 
-Trang review nên hiển thị toàn bộ dữ liệu sẽ được gửi và cho phép quay lại bước tương ứng. Khi người dùng nhấn xác nhận, server tải lại draft mới nhất, kiểm tra version, trạng thái, quyền sở hữu, thời hạn và toàn bộ quy tắc nghiệp vụ trước khi hoàn tất.
+The review page should show all data to be submitted and allow returning to the corresponding step. When the user clicks confirm, the server reloads the latest draft and verifies version, status, ownership, expiration, and all business rules before completion.
 
-Validation theo từng bước giúp phản hồi sớm. Tuy nhiên, bước cuối vẫn phải kiểm tra lại các điều kiện quan trọng vì dữ liệu có thể đã cũ, tài nguyên liên quan có thể thay đổi hoặc một request khác đã cập nhật draft.
+Step-by-step validation gives early feedback. Still, the final step must re-verify critical conditions because earlier data may have gone stale, related resources may have changed, or another request may have modified the draft.
 
-## 10. Đồng thời, nhiều tab và gửi lại request
+## 10. Concurrency, Multiple Tabs, and Request Retries
 
-Người dùng có thể mở cùng một wizard trong hai tab, nhấn nút nhiều lần hoặc gửi lại request do mạng chậm. Ứng dụng cần xác định cách xử lý những tình huống này.
+Users can open the same wizard in two tabs, click multiple times, or resend requests on slow connections. Applications must plan for these situations.
 
-**Nhiều tab:** dùng một `flowId` hoặc `draftId` riêng cho từng quy trình. Không dựa vào một session attribute duy nhất nếu người dùng có thể mở nhiều wizard song song.
+**Multiple tabs:** assign a separate `flowId` or `draftId` to each workflow. Do not rely on a single session attribute if parallel wizards are possible.
 
-**Cập nhật đồng thời:** dùng optimistic locking với trường `version` hoặc `updatedAt`. Khi request gửi version cũ, server phát hiện draft đã thay đổi và yêu cầu tải lại hoặc xử lý xung đột thay vì âm thầm ghi đè dữ liệu mới.
+**Concurrent updates:** use optimistic locking with `version` or `updatedAt`. When a request sends a stale version, the server detects the draft changed and asks the user to reload or handles the conflict rather than silently overwriting newer edits.
 
-**Gửi lại bước cuối:** thao tác hoàn tất cần idempotent. Có thể lưu idempotency key hoặc đặt unique constraint cho việc tạo nghiệp vụ từ một draft để request lặp không tạo hai đăng ký, đơn hàng hoặc giao dịch.
+**Resubmitting the final step:** the completion operation must be idempotent. Store an idempotency key or place a unique constraint on creating the business record from a draft so repeated requests cannot create duplicate registrations, orders, or transactions.
 
-**Đi sai thứ tự:** Service phải kiểm tra trạng thái hiện tại trước khi lưu bước. Không cho phép gửi bước 3 khi draft vẫn ở `STEP_1`, kể cả client tự tạo request.
+**Out-of-order steps:** the Service must verify current state before saving a step. Disallow submitting step 3 while the draft is still at `STEP_1`, even if a client crafts the request manually.
 
-## 11. Bảo mật dữ liệu wizard
+## 11. Securing Wizard Data
 
-Biểu mẫu nhiều bước giữ dữ liệu lâu hơn một request, vì vậy bề mặt rủi ro cũng lớn hơn.
+Multi-step forms retain data longer than a single request, expanding the risk surface.
 
-- **Xác thực ở mỗi request:** session hoặc draft ID không tự chứng minh người dùng còn đăng nhập.
-- **Kiểm tra quyền sở hữu:** mọi thao tác đọc, sửa, tiếp tục, hủy hoặc hoàn tất draft phải kiểm tra user hiện tại có quyền trên draft.
-- **Chống CSRF:** các request thay đổi trạng thái cần CSRF protection khi dùng cookie/session authentication.
-- **Allowlist trường binding:** chỉ bind các trường của bước hiện tại; trạng thái, owner, ID, version và thời hạn do server quản lý.
-- **Không tin hidden field:** `draftId`, `currentStep`, `ownerId` hoặc giá trị giá tiền gửi từ client đều phải được kiểm tra lại.
-- **Giảm thiểu dữ liệu:** chỉ giữ thông tin cần thiết cho quy trình; mã hóa hoặc bảo vệ dữ liệu nhạy cảm theo yêu cầu.
-- **Không ghi dữ liệu nhạy cảm vào log:** log ID tương quan và sự kiện quy trình thay vì toàn bộ nội dung form.
+- **Authenticate every request:** a session or draft ID alone does not prove the user is still signed in.
+- **Verify ownership:** every read, edit, resume, cancel, or completion action must check that the current user owns the draft.
+- **Prevent CSRF:** state-changing requests need CSRF protection when using cookie/session authentication.
+- **Allowlist bindable fields:** bind only the current step's fields; status, owner, ID, version, and expiration are server-managed.
+- **Never trust hidden fields:** client-sent `draftId`, `currentStep`, `ownerId`, or price values must all be verified.
+- **Minimize data:** keep only information necessary for the workflow; encrypt or protect sensitive data as required.
+- **Avoid logging sensitive data:** log correlation IDs and workflow events instead of full form payloads.
 
-Với draft có thể tiếp tục sau đăng xuất, cần yêu cầu xác thực lại khi người dùng quay lại. Nếu dùng liên kết tiếp tục qua email, token phải có entropy cao, thời hạn ngắn, chỉ dùng theo mục đích rõ ràng và được lưu an toàn ở dạng hash nếu phù hợp.
+For drafts resumable after logout, require re-authentication when the user returns. If using email resume links, tokens must have high entropy, short lifetimes, explicit single-purpose scoping, and secure hashed storage where appropriate.
 
-## 12. Hủy quy trình và hoàn tất
+## 12. Cancelling and Completing the Workflow
 
-Người dùng cần có cách hủy wizard. Khi hủy, server xác minh quyền sở hữu, chuyển trạng thái sang `CANCELLED` hoặc xóa dữ liệu tạm theo chính sách, rồi kết thúc session state nếu có.
+Users need a way to cancel a wizard. Upon cancellation, the server verifies ownership, transitions status to `CANCELLED` or deletes temporary data per policy, and cleans up session state if applicable.
 
-Khi hoàn tất, Service cần thực hiện các bước trong transaction ngắn:
+On completion, the Service executes these steps inside a short transaction:
 
-1. Tải draft và khóa hoặc kiểm tra version phù hợp.
-2. Xác minh owner, trạng thái, thời hạn và bước cuối.
-3. Kiểm tra lại dữ liệu và quy tắc nghiệp vụ.
-4. Tạo đối tượng nghiệp vụ chính thức.
-5. Đánh dấu draft hoàn tất hoặc lên lịch xóa theo retention policy.
-6. Ghi idempotency result để request lặp không tạo giao dịch mới.
+1. Load the draft and lock or check its version appropriately.
+2. Verify owner, status, expiration, and final step readiness.
+3. Re-validate all data and business rules.
+4. Create the official business record.
+5. Mark the draft completed or schedule deletion per retention policy.
+6. Record the idempotency result so repeated requests do not create new transactions.
 
-Không giữ transaction mở trong lúc người dùng đọc trang review và quyết định. Transaction chỉ nên bao quanh thao tác lưu cuối cần tính nguyên tử.
+Never hold a transaction open while the user reads the review page and decides. Transactions should wrap only the final atomic persistence step.
 
-## 13. Kiểm thử biểu mẫu nhiều bước
+## 13. Testing Multi-Step Forms
 
-Kiểm thử cần bao phủ cả chuyển trạng thái, dữ liệu được giữ và thời hạn tồn tại:
+Testing should cover state transitions, preserved data, and lifetimes:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Bắt đầu wizard | Tạo trạng thái mới ở bước đầu và hiển thị form tương ứng |
-| Bước 1 hợp lệ | Lưu dữ liệu, chuyển sang bước 2 |
-| Bước 1 không hợp lệ | Giữ giá trị và hiển thị lỗi; không chuyển bước |
-| Truy cập trực tiếp bước 2 khi chưa hoàn tất bước 1 | Từ chối hoặc chuyển về bước hợp lệ |
-| Quay lại bước 1 | Hiển thị dữ liệu đã lưu; cập nhật phụ thuộc nếu cần |
-| Bước cuối thành công | Tạo nghiệp vụ đúng một lần và xóa/đóng wizard state |
-| Session hết hạn | Không tiếp tục bằng trạng thái thiếu; hướng dẫn bắt đầu lại |
-| Draft hết hạn | Từ chối cập nhật và đánh dấu/hiển thị hết hạn |
-| Người dùng khác truy cập draft ID | Từ chối theo chính sách quyền truy cập |
-| Hai tab cập nhật cùng draft | Phát hiện version cũ hoặc xử lý xung đột có chủ đích |
-| Gửi lại request hoàn tất | Không tạo bản ghi nghiệp vụ trùng |
-| Hủy wizard | Dữ liệu tạm được đóng hoặc xóa theo chính sách |
+| Starting wizard | Creates initial state at step 1 and renders corresponding form |
+| Valid step 1 | Saves data and transitions to step 2 |
+| Invalid step 1 | Preserves values and shows errors; does not advance step |
+| Direct access to step 2 before finishing step 1 | Rejects or redirects back to valid step |
+| Returning to step 1 | Displays saved data; resets dependent selections if needed |
+| Final step succeeds | Creates business record once and closes/clears wizard state |
+| Expired session | Refuses to proceed with partial state; guides user to restart |
+| Expired draft | Rejects updates and marks/displays expiration |
+| Another user accesses `draftId` | Rejects per access-control policy |
+| Two tabs update the same draft | Detects stale version or handles conflict intentionally |
+| Resubmitting completion request | Does not create duplicate business records |
+| Cancelling wizard | Temporary data closed or deleted per policy |
 
-Unit test cho Service kiểm tra chuyển trạng thái và quy tắc nghiệp vụ. Test Controller kiểm tra routing, binding, view và redirect. Integration test kiểm tra session, persistence, transaction, optimistic locking, CSRF và cơ chế dọn draft hết hạn.
+Unit tests for the Service verify state transitions and business rules. Controller tests verify routing, binding, views, and redirects. Integration tests verify sessions, persistence, transactions, optimistic locking, CSRF, and expired-draft cleanup.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Giữ toàn bộ wizard trong request model:** dữ liệu biến mất sau response.
-- **Dùng flash attributes làm kho tiến trình:** flash chỉ phù hợp với dữ liệu ngắn hạn qua redirect.
-- **Lưu wizard trong session vô thời hạn:** làm tăng dữ liệu tồn đọng và có thể giữ thông tin cá nhân quá lâu.
-- **Dùng một session attribute cho nhiều wizard song song:** các tab có thể ghi đè dữ liệu của nhau.
-- **Tin `currentStep` hoặc `ownerId` từ client:** người dùng có thể sửa request và bỏ qua bước hoặc truy cập draft của người khác.
-- **Tạo Entity nghiệp vụ chưa hợp lệ sau mỗi bước:** làm trạng thái miền chứa dữ liệu dở dang; hãy dùng draft/form model riêng.
-- **Giữ transaction qua nhiều màn hình:** gây lock lâu và giữ connection trong thời gian người dùng suy nghĩ.
-- **Chỉ validation ở từng bước:** dữ liệu và điều kiện liên quan có thể thay đổi trước khi hoàn tất; cần kiểm tra cuối.
-- **Không có cơ chế hết hạn và cleanup:** bản nháp không còn sử dụng vẫn tồn tại mãi.
-- **Không chống request lặp:** thao tác cuối có thể tạo nhiều bản ghi.
-- **Không kiểm tra quyền ở mọi request:** một draft ID khó đoán không thay thế authorization.
+- **Keeping the entire wizard in the request model:** data vanishes after the response.
+- **Using flash attributes as a progress store:** flash only suits short-lived data across redirects.
+- **Storing wizards in sessions indefinitely:** bloats memory/storage and retains personal data too long.
+- **Using one session attribute for parallel wizards:** tabs overwrite each other's data.
+- **Trusting `currentStep` or `ownerId` from the client:** users can tamper with requests to skip steps or access others' drafts.
+- **Creating invalid domain Entities after each step:** pollutes domain state with incomplete records; use a separate draft/form model.
+- **Holding transactions across multiple screens:** holds locks and database connections while users think.
+- **Validating only per step:** underlying data and related conditions can change before completion; run final checks.
+- **Lacking expiration and cleanup:** abandoned drafts accumulate forever.
+- **Lacking duplicate-submission protection:** the final action can create duplicate records.
+- **Skipping authorization checks per request:** an unguessable draft ID does not replace authorization.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Biểu mẫu nhiều bước là một quy trình có trạng thái, chuyển đổi và thời hạn tồn tại dữ liệu. Với wizard ngắn, session có thể giữ Form DTO giữa các request; với quy trình dài hoặc cần tiếp tục trên nhiều thiết bị, database draft thường phù hợp hơn. Dù chọn cách nào, server phải kiểm soát bước hiện tại, quyền sở hữu, validation, thời hạn và việc hoàn tất.
+A multi-step form is a stateful workflow with transitions and data lifetimes. For short wizards, the session can retain the Form DTO across requests; for long processes or cross-device resumption, a database draft is usually better. Either way, the server must control current step, ownership, validation, expiration, and completion.
 
-Khi thiết kế wizard trong MVC, hãy mô hình hóa state machine trước, chọn nơi lưu dữ liệu theo thời gian người dùng cần, xác định cách xử lý quay lại và nhiều tab, rồi đặt chính sách hết hạn, cleanup, bảo mật và idempotency. Đối tượng nghiệp vụ chính thức chỉ nên được tạo khi toàn bộ dữ liệu đã được kiểm tra và quy trình được xác nhận.
+When designing a wizard in MVC, model the state machine first, choose storage based on how long users need, plan for back navigation and multiple tabs, and enforce expiration, cleanup, security, and idempotency. Official domain entities should only be created once all data is validated and the workflow is confirmed.

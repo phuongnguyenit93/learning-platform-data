@@ -1,28 +1,28 @@
-# Tránh tạo phụ thuộc mặc định ngầm bên trong constructor
+# Avoiding Implicit Default Dependencies Created Inside Constructors
 
-## 1. Vì sao constructor là ranh giới quan trọng của Dependency Injection?
+## 1. Why Is the Constructor an Important Boundary for Dependency Injection?
 
-Trong **Dependency Injection (DI)**, một đối tượng nhận các cộng tác viên (dependency) cần thiết từ bên ngoài, thay vì tự quyết định cách tạo chúng. Đây là một cách thực hiện **Inversion of Control (IoC)**: quyền chọn implementation, cấu hình và lắp ghép được chuyển ra ngoài lớp làm nghiệp vụ.
+In **Dependency Injection (DI)**, an object receives the collaborators (dependencies) it needs from the outside instead of deciding how to create them itself. This is one way to practice **Inversion of Control (IoC)**: authority to choose implementations, configure, and wire them moves outside the business class.
 
-**Constructor injection** thể hiện rõ ý tưởng đó: constructor nhận dependency bắt buộc và thiết lập một đối tượng sẵn sàng hoạt động. Chẳng hạn, `OrderService` cần `AuditRecorder` để ghi sự kiện đơn hàng đã được xác nhận. Khi dependency được truyền qua constructor, người tạo `OrderService` phải đưa ra lựa chọn cụ thể.
+**Constructor injection** expresses this idea clearly: the constructor receives required dependencies and establishes an object ready to operate. For instance, `OrderService` needs an `AuditRecorder` to record confirmed-order events. When the dependency is passed via the constructor, whoever creates `OrderService` must make a concrete choice.
 
-Một lỗi thiết kế dễ bị bỏ qua là **constructor âm thầm tạo một implementation mặc định** nếu caller không cung cấp dependency. Mã ban đầu có vẻ tiện lợi, nhưng làm mờ việc ai quyết định đối tượng được dùng, cấu hình ở đâu và ai sở hữu vòng đời tài nguyên.
+An easily overlooked design flaw is **a constructor silently creating a default implementation** when the caller does not provide a dependency. At first the code seems convenient, yet it obscures who decides which object is used, where it is configured, and who owns resource lifecycles.
 
-**Mục tiêu bài học:**
+**Lesson objectives:**
 
-- Nhận diện các dạng phụ thuộc mặc định bị tạo ngầm trong constructor.
-- Giải thích tác động tới khả năng thay thế implementation, cấu hình, kiểm thử và quản lý vòng đời.
-- Viết constructor injection tường minh bằng Java thuần, với composition root chịu trách nhiệm lắp ghép.
-- Phân biệt dependency bắt buộc, giá trị mặc định hợp lệ và dependency thực sự tùy chọn.
-- Biết khi nào nên dùng factory, cấu hình tại điểm khởi động hoặc DI container.
+- Recognize common forms of implicit default dependencies created inside constructors.
+- Explain their impact on implementation substitutability, configuration, testing, and lifecycle management.
+- Write explicit constructor injection in plain Java, with a composition root responsible for wiring.
+- Distinguish required dependencies, valid defaults, and truly optional dependencies.
+- Know when to use factories, startup configuration, or a DI container.
 
-## 2. Ví dụ vấn đề: truyền `null` sẽ kích hoạt hành vi ngầm
+## 2. Example of the Problem: Passing `null` Triggers Implicit Behavior
 
-Xem thiết kế sau, trong đó `OrderService` cần một nơi ghi nhật ký hoạt động:
+Consider the following design, where `OrderService` needs a place to record activity logs:
 
 ```java
-// Minh họa lỗi thiết kế; các interface/class liên quan
-// được định nghĩa đầy đủ trong ví dụ chạy được ở mục 4.
+// Illustrates a design flaw; related interfaces/classes
+// are defined completely in the runnable example in section 4.
 final class OrderService {
     private final AuditRecorder recorder;
 
@@ -38,22 +38,22 @@ final class OrderService {
 }
 ```
 
-Hai lời gọi dưới đây tạo ra hai hành vi khác nhau:
+These two calls produce two different behaviors:
 
 ```java
-new OrderService(customRecorder); // Ghi audit vào nơi caller chọn.
-new OrderService(null);           // Âm thầm chuyển sang console.
+new OrderService(customRecorder); // Records audit wherever the caller chose.
+new OrderService(null);           // Silently switches to console.
 ```
 
-Constructor có chữ ký `OrderService(AuditRecorder recorder)`, nhưng `recorder` thực chất được xem là tùy chọn. Người đọc chữ ký không biết `null` có ý nghĩa “dùng console”. Một lỗi lắp ghép vô tình truyền `null` cũng có thể biến thành một dịch vụ hoạt động bằng adapter không mong muốn.
+The constructor signature is `OrderService(AuditRecorder recorder)`, yet `recorder` is effectively treated as optional. Someone reading the signature cannot tell that `null` means "use console." An accidental wiring bug that passes `null` also turns into a service silently running with an unintended adapter.
 
-Nếu audit là yêu cầu bắt buộc, việc âm thầm dùng console thay cho hệ thống audit thật có thể làm mất sự kiện ở nơi cần theo dõi. Nếu dependency là kết nối database, HTTP client hoặc email sender, mặc định ngầm còn có thể kéo theo I/O, credential, kết nối, thread hoặc tài nguyên không được quản lý rõ ràng.
+If auditing is mandatory, silently falling back to console instead of the real audit system can lose events where tracking is required. If the dependency is a database connection, HTTP client, or email sender, an implicit default can also pull in I/O, credentials, connections, threads, or unmanaged resources.
 
-Vấn đề **không nằm ở mọi biểu thức `new` xuất hiện trong constructor**. Vấn đề nằm ở chỗ lớp nghiệp vụ tự chọn và tạo một *cộng tác viên có vai trò độc lập* mà đáng ra được chọn tại nơi lắp ghép.
+The issue is **not every `new` expression appearing inside a constructor**. The issue lies in a business class choosing and instantiating an *independent-role collaborator* that should have been selected at the wiring site.
 
-## 3. Những dạng mặc định ngầm thường gặp
+## 3. Common Forms of Implicit Defaults
 
-### 3.1. Fallback khi dependency bằng `null`
+### 3.1. Falling Back When a Dependency Is `null`
 
 ```java
 this.recorder = recorder == null
@@ -61,35 +61,35 @@ this.recorder = recorder == null
         : recorder;
 ```
 
-Mẫu này biến `null` thành một lựa chọn cấu hình không được nêu rõ. Nếu caller vô tình quên dependency, lỗi sẽ không xuất hiện ngay ở điểm khởi tạo.
+This pattern turns `null` into an undocumented configuration option. If a caller accidentally omits the dependency, the error does not surface at instantiation time.
 
-Ngay cả khi `ConsoleAuditRecorder` không mở tài nguyên ngoài, `OrderService` vẫn biết implementation cụ thể. Việc chuyển sang một thư viện audit khác sẽ có nguy cơ buộc phải sửa mã nghiệp vụ.
+Even if `ConsoleAuditRecorder` opens no external resources, `OrderService` still knows a concrete implementation. Switching to another audit library risks forcing edits to business code.
 
-### 3.2. Constructor không tham số tự tạo collaborator
+### 3.2. No-Arg Constructor Creating Collaborators Itself
 
 ```java
-// Ví dụ minh họa cách làm cần cân nhắc.
+// Illustrative example of an approach requiring caution.
 OrderService() {
     this(new ConsoleAuditRecorder());
 }
 ```
 
-Constructor không tham số thường xuất hiện để “khởi tạo cho nhanh”, nhưng nó che quyết định chọn implementation vào bên trong chính lớp nghiệp vụ. Kết quả là `new OrderService()` có thể chạy khác nhau tùy cấu hình cứng trong mã.
+A no-arg constructor often appears for "quick initialization," yet it hides implementation selection inside the business class itself. As a result, `new OrderService()` can behave differently depending on hardcoded choices.
 
-Nếu đây là API cố ý cung cấp một cấu hình mẫu cho người dùng thư viện, cần ghi rõ hợp đồng và giới hạn. Đối với dịch vụ nghiệp vụ có dependency bắt buộc, một **factory đặt tại ranh giới ứng dụng** thường giúp lựa chọn mặc định minh bạch hơn.
+If an API intentionally offers a sample configuration for library users, document its contract and limits clearly. For business services with required dependencies, a **factory placed at the application boundary** usually keeps default choices more transparent.
 
-### 3.3. Chủ động tạo dependency dù đã có tham số
+### 3.3. Unconditionally Creating the Dependency Despite Having a Parameter
 
 ```java
 OrderService(AuditRecorder recorder) {
-    // Tham số bị bỏ qua: điểm injection chỉ còn mang tính hình thức.
+    // Parameter is ignored: the injection point is merely cosmetic.
     this.recorder = new ConsoleAuditRecorder();
 }
 ```
 
-Đây không còn là constructor injection đúng nghĩa cho `AuditRecorder`, vì giá trị được cung cấp không chi phối đối tượng được sử dụng. Test truyền fake cũng không thể cô lập tác động của adapter thật.
+This is no longer genuine constructor injection for `AuditRecorder`, because the supplied value does not govern which object gets used. Tests passing a fake cannot isolate the side effects of the real adapter either.
 
-### 3.4. Dùng Service Locator hoặc trạng thái toàn cục làm mặc định
+### 3.4. Using a Service Locator or Global State as the Default
 
 ```java
 this.recorder = recorder != null
@@ -97,12 +97,12 @@ this.recorder = recorder != null
         : GlobalRegistry.get(AuditRecorder.class);
 ```
 
-Mẫu này có thể không tạo đối tượng bằng `new`, nhưng dependency vẫn bị **tìm kiếm ngầm** trong constructor. Test phải chuẩn bị registry toàn cục và việc lắp ghép bị phân tán. Đây là một biểu hiện của Service Locator; việc kiểm soát object graph trở nên khó theo dõi hơn.
+This pattern may avoid `new`, yet the dependency is still **looked up implicitly** inside the constructor. Tests must prepare the global registry, and wiring becomes scattered. This is a manifestation of the Service Locator pattern; controlling the object graph becomes harder to follow.
 
-### 3.5. Mặc định che lỗi cấu hình hoặc lỗi tài nguyên
+### 3.5. Defaults That Mask Configuration or Resource Failures
 
 ```java
-// Pseudocode: ví dụ về ý tưởng cần tránh.
+// Pseudocode: example of an idea to avoid.
 try {
     this.recorder = createRemoteAuditRecorder();
 } catch (RuntimeException ex) {
@@ -110,21 +110,21 @@ try {
 }
 ```
 
-Nếu hệ thống audit từ xa là một yêu cầu bắt buộc, fallback này biến lỗi kết nối thành lỗi ngầm của hành vi ứng dụng. Khi cần failover thật, hãy thiết kế rõ chính sách retry/fallback, quan sát lỗi, điều kiện chấp nhận hạ cấp dịch vụ và vị trí chịu trách nhiệm; đừng để constructor tùy ý quyết định.
+If a remote audit system is a mandatory requirement, this fallback turns a connection failure into a silent behavioral failure. When genuine failover is needed, design explicit retry/fallback policies, error observability, degraded-mode acceptance criteria, and clear ownership; do not let a constructor improvise operational policy.
 
-## 4. Cách làm rõ ràng: dependency bắt buộc, được truyền tường minh
+## 4. The Clear Approach: Required Dependencies Passed Explicitly
 
-Đặt toàn bộ mã sau trong `App.java`; chương trình sử dụng Java thuần và không cần DI container.
+Put all of the following code in `App.java`; the program uses plain Java with no DI container.
 
 ```java
 import java.util.Objects;
 
-// Hợp đồng mà nghiệp vụ thực sự cần.
+// Contract that business logic genuinely needs.
 interface AuditRecorder {
     void record(String event);
 }
 
-// Adapter dành cho ứng dụng demo, không kết nối tới dịch vụ ngoài.
+// Demo adapter, does not connect to external services.
 final class ConsoleAuditRecorder implements AuditRecorder {
     @Override
     public void record(String event) {
@@ -136,16 +136,16 @@ final class OrderService {
     private final AuditRecorder recorder;
 
     OrderService(AuditRecorder recorder) {
-        // Sai cấu hình thì báo lỗi tại thời điểm tạo đối tượng.
+        // Fail at object creation time if misconfigured.
         this.recorder = Objects.requireNonNull(recorder, "recorder");
     }
 
     void confirm(String orderId, long amountVnd) {
         if (orderId == null || orderId.trim().isEmpty()) {
-            throw new IllegalArgumentException("Mã đơn không hợp lệ");
+            throw new IllegalArgumentException("Invalid order ID");
         }
         if (amountVnd <= 0) {
-            throw new IllegalArgumentException("Số tiền phải dương");
+            throw new IllegalArgumentException("Amount must be positive");
         }
 
         recorder.record("ORDER_CONFIRMED:" + orderId + ":" + amountVnd);
@@ -154,7 +154,7 @@ final class OrderService {
 
 public class App {
     public static void main(String[] args) {
-        // Composition root: nơi chọn, tạo và lắp ghép các đối tượng.
+        // Composition root: selects, instantiates, and wires objects.
         AuditRecorder recorder = new ConsoleAuditRecorder();
         OrderService orders = new OrderService(recorder);
 
@@ -163,50 +163,50 @@ public class App {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac App.java
 java App
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 AUDIT ORDER_CONFIRMED:ORDER-123:250000
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `OrderService` chỉ biết hợp đồng `AuditRecorder`, không biết `ConsoleAuditRecorder` được tạo như thế nào.
-2. `App.main` là **composition root**, chọn adapter demo và đưa vào constructor.
-3. Nếu caller truyền `null`, `Objects.requireNonNull` ném `NullPointerException` ngay lúc khởi tạo; không còn hành vi mặc định khó phát hiện.
-4. Trường `recorder` là `final`, giúp thể hiện rằng tham chiếu tới collaborator được cố định sau khi khởi tạo. Điều này **không tự bảo đảm** bản thân implementation là bất biến hoặc thread-safe.
+1. `OrderService` knows only the `AuditRecorder` contract, not how `ConsoleAuditRecorder` is constructed.
+2. `App.main` is the **composition root**, selecting the demo adapter and passing it to the constructor.
+3. If a caller passes `null`, `Objects.requireNonNull` throws `NullPointerException` right at construction; there is no hidden default behavior.
+4. Field `recorder` is `final`, expressing that the collaborator reference is fixed after initialization. This **does not automatically guarantee** that the implementation itself is immutable or thread-safe.
 
-Đổi từ `ConsoleAuditRecorder` sang một adapter lưu file, database hoặc gọi API có thể thực hiện ở composition root, miễn adapter mới đáp ứng contract `AuditRecorder`. Khi thay adapter, vẫn cần kiểm thử tích hợp cho cách ghi dữ liệu thực tế, cấu hình và lỗi I/O.
+Switching from `ConsoleAuditRecorder` to a file, database, or API adapter can be done in the composition root as long as the new adapter satisfies the `AuditRecorder` contract. When swapping adapters, integration tests are still needed for real persistence behavior, configuration, and I/O errors.
 
-### 4.1. Minh họa ranh giới quyền quyết định
+### 4.1. Illustrating Decision Boundaries
 
 ```text
                Composition root (App.main)
                 /                    \
-        chọn implementation       tạo OrderService
-        tạo AuditRecorder         truyền recorder
+         select implementation    create OrderService
+         create AuditRecorder     pass recorder
                 \                    /
                  v                  v
              AuditRecorder <---- OrderService
-              (hợp đồng)          (sử dụng)
+              (contract)            (consumer)
                  ^
                  |
           ConsoleAuditRecorder
-          (triển khai cho demo)
+          (demo implementation)
 ```
 
-Phần **sử dụng phụ thuộc** được tách khỏi phần **tạo và lắp ghép**. Đây chính là lý do constructor injection thường là bước đầu trước khi cân nhắc tự động hóa bằng DI container.
+**Using dependencies** is separated from **creating and wiring** them. This is precisely why constructor injection is usually the first step before considering automation with a DI container.
 
-## 5. Kiểm thử bằng fake: lỗi mặc định ngầm trở nên rõ ràng
+## 5. Testing with Fakes: Implicit Default Bugs Become Obvious
 
-Tạo file `OrderServiceTest.java` cùng thư mục với `App.java`:
+Create file `OrderServiceTest.java` in the same folder as `App.java`:
 
 ```java
 final class RecordingAuditRecorder implements AuditRecorder {
@@ -229,7 +229,7 @@ public class OrderServiceTest {
 
         if (fake.calls != 1
                 || !"ORDER_CONFIRMED:TEST-001:75000".equals(fake.lastEvent)) {
-            throw new AssertionError("Không gọi đúng dependency được inject");
+            throw new AssertionError("Did not invoke injected dependency properly");
         }
 
         boolean rejectedMissingDependency = false;
@@ -240,7 +240,7 @@ public class OrderServiceTest {
         }
 
         if (!rejectedMissingDependency) {
-            throw new AssertionError("Constructor phải từ chối dependency null");
+            throw new AssertionError("Constructor must reject null dependency");
         }
 
         System.out.println("PASS");
@@ -248,51 +248,51 @@ public class OrderServiceTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac App.java OrderServiceTest.java
 java OrderServiceTest
 ```
 
-Kết quả: `PASS`.
+Output: `PASS`.
 
-Bài kiểm thử chứng minh `OrderService` dùng đúng đối tượng được inject và **không âm thầm thay fake bằng adapter mặc định**. Test cũng kiểm tra lỗi thiếu dependency xảy ra tại constructor thay vì xuất hiện muộn khi xử lý nghiệp vụ.
+The test proves `OrderService` uses the exact injected object and **does not silently replace the fake with a default adapter**. It also verifies that missing-dependency errors happen in the constructor rather than surfacing late during business processing.
 
-Tuy nhiên, test bằng fake chỉ xác minh cách lớp nghiệp vụ hợp tác với `AuditRecorder`. Nó không chứng minh adapter audit thật kết nối đúng, ghi đủ dữ liệu hay xử lý được sự cố; cần thêm kiểm thử tích hợp và cấu hình khởi động thích hợp.
+However, testing with fakes only verifies how the business class collaborates with `AuditRecorder`. It does not prove that a real audit adapter connects properly, persists complete data, or handles outages; integration tests and proper startup configuration are also needed.
 
-## 6. Mặc định hợp lệ nên được khai báo ở đâu?
+## 6. Where Should Valid Defaults Be Declared?
 
-“Mặc định” không nhất thiết là xấu. Điều quan trọng là **ai đưa ra lựa chọn và liệu lựa chọn đó có tường minh hay không**.
+"Defaults" are not inherently bad. What matters is **who makes the choice and whether that choice is explicit**.
 
-### 6.1. Chọn adapter mặc định tại composition root
+### 6.1. Choosing Default Adapters at the Composition Root
 
-Nếu bản demo dùng console, môi trường kiểm thử dùng fake và môi trường chạy thật dùng adapter từ xa, các lựa chọn có thể nằm ở nơi khởi động:
+If demos use console, test environments use fakes, and production uses a remote adapter, those selections can live in startup wiring:
 
 ```java
-// Ví dụ cấu hình ở ranh giới ứng dụng.
+// Configuration example at the application boundary.
 static OrderService createForDemo() {
     return new OrderService(new ConsoleAuditRecorder());
 }
 ```
 
-Factory này nằm **ngoài `OrderService`**. Tên `createForDemo` giúp người gọi thấy mục đích của lựa chọn. Ứng dụng thực có thể đặt những factory tương tự trong module cấu hình, với dependency, credential và lifecycle được quản lý tập trung.
+This factory lives **outside `OrderService`**. The name `createForDemo` shows callers the purpose of the choice. Real applications can place similar factories in configuration modules with dependencies, credentials, and lifecycles managed centrally.
 
-Nếu cấu hình có nhiều môi trường, composition root có thể đọc một giá trị cấu hình hợp lệ rồi chọn implementation. Cấu hình thiếu hoặc không hợp lệ cần gây lỗi rõ ràng, nhất là với dependency phục vụ yêu cầu bắt buộc.
+When multiple environments exist, the composition root can read valid configuration and select the implementation. Missing or invalid configuration should fail clearly, especially for dependencies serving mandatory requirements.
 
-### 6.2. Giá trị mặc định không phải lúc nào cũng là dependency
+### 6.2. Not Every Default Value Is a Dependency
 
-Tạo giá trị bất biến và chỉ dùng nội bộ có thể là trách nhiệm bình thường của constructor:
+Creating immutable, strictly internal values can be a normal responsibility of a constructor:
 
 ```java
 final class SearchRequest {
     private final int pageSize;
 
     SearchRequest(Integer requestedSize) {
-        // Mặc định cho dữ liệu đầu vào: không tạo collaborator bên ngoài.
+        // Default for input data: does not create external collaborators.
         this.pageSize = requestedSize == null ? 20 : requestedSize;
         if (pageSize <= 0) {
-            throw new IllegalArgumentException("pageSize phải dương");
+            throw new IllegalArgumentException("pageSize must be positive");
         }
     }
 
@@ -302,13 +302,13 @@ final class SearchRequest {
 }
 ```
 
-Ở đây, `20` là **quy tắc mặc định cho dữ liệu**, không phải một adapter có hành vi, I/O hoặc vòng đời riêng. Nếu quy tắc này thuộc hợp đồng của `SearchRequest`, việc đặt nó trong constructor có thể hợp lý và dễ kiểm thử.
+Here, `20` is a **default rule for input data**, not an adapter with behavior, I/O, or its own lifecycle. If that rule belongs to `SearchRequest`'s contract, placing it in the constructor can be sensible and easy to test.
 
-Tương tự, tạo `new ArrayList<>()`, `new Money(...)` hoặc một đối tượng giá trị dùng riêng trong nội bộ không mặc nhiên vi phạm DI. Cần phân biệt **đối tượng dữ liệu thuộc sở hữu của lớp** với **cộng tác viên độc lập** mà lớp sử dụng để hoàn thành công việc.
+Similarly, creating `new ArrayList<>()`, `new Money(...)`, or an internal value object does not automatically violate DI. Distinguish **data objects owned by the class** from **independent collaborators** that the class uses to get work done.
 
-### 6.3. Một dependency thực sự tùy chọn
+### 6.3. A Truly Optional Dependency
 
-Nếu nghiệp vụ cho phép **không gửi telemetry**, cách diễn đạt tường minh là tạo một adapter `NoOpTelemetry` và để nơi lắp ghép chủ động chọn:
+If business requirements permit **not sending telemetry**, an explicit way to express it is creating a `NoOpTelemetry` adapter and letting the wiring site intentionally choose it:
 
 ```java
 interface Telemetry {
@@ -318,7 +318,7 @@ interface Telemetry {
 final class NoOpTelemetry implements Telemetry {
     @Override
     public void track(String event) {
-        // Cố ý không thu thập telemetry.
+        // Intentionally collect no telemetry.
     }
 }
 
@@ -332,56 +332,56 @@ final class ReportService {
 }
 ```
 
-Composition root có thể gọi `new ReportService(new NoOpTelemetry())` khi chấp nhận bỏ qua telemetry. Như vậy, quyết định “không gửi” là **một lựa chọn rõ ràng**. Không nên dùng No-Op để che giấu một yêu cầu ghi audit, gửi thông báo hay lưu dữ liệu bắt buộc.
+The composition root can call `new ReportService(new NoOpTelemetry())` when skipping telemetry is acceptable. Thus, the decision "do not send" is **an explicit choice**. Never use a No-Op to mask mandatory audit logging, notifications, or persistence.
 
-Một lựa chọn khác là mô tả tính tùy chọn trong API, chẳng hạn bằng đối tượng cấu hình hoặc một kiểu giá trị phù hợp. Dù dùng cách nào, hãy ghi rõ “không có dependency” là tình huống nghiệp vụ hợp lệ hay là lỗi cấu hình.
+Another option is modeling optionality in the API, such as via a configuration object or an appropriate value type. Either way, clearly document whether "no dependency" is a valid business case or a configuration error.
 
-## 7. Vì sao mặc định ngầm gây chi phí trong hệ thống thật?
+## 7. Why Do Implicit Defaults Create Costs in Real Systems?
 
-| Rủi ro | Khi constructor tự chọn mặc định | Khi lắp ghép tường minh |
+| Risk | When constructors pick defaults implicitly | With explicit wiring |
 | --- | --- | --- |
-| **Phát hiện lỗi cấu hình** | Giá trị `null` có thể bị biến thành một adapter không mong muốn. | Thiếu dependency bắt buộc gây lỗi sớm tại điểm tạo đối tượng. |
-| **Khả năng kiểm thử** | Test có thể vô tình sử dụng file, mạng, clock, console hoặc global registry thật. | Test truyền fake, stub hoặc clock cố định theo mục đích. |
-| **Thay implementation** | Lớp nghiệp vụ cần sửa vì tham chiếu tới implementation mặc định. | Thay adapter ở composition root hoặc cấu hình DI. |
-| **Quan sát hành vi** | Hai caller cùng dùng constructor nhưng kết quả tùy cách xử lý ngầm của `null`. | Các lựa chọn được thể hiện trực tiếp tại nơi lắp ghép. |
-| **Quản lý scope** | Constructor có thể tạo tài nguyên dùng riêng dù nên dùng chung, hoặc ngược lại. | Nơi lắp ghép quyết định tạo một lần hay tạo theo request. |
-| **Quản lý vòng đời** | Không rõ ai đóng kết nối, stream hoặc thread pool được tạo trong constructor. | Thành phần sở hữu tài nguyên được xác định tại ranh giới khởi tạo. |
-| **Chi phí thay đổi** | Cấu hình và chính sách chọn adapter nằm rải rác trong lớp nghiệp vụ. | Lựa chọn được tập trung và dễ rà soát. |
+| **Catching misconfiguration** | `null` can turn into an unintended adapter. | Missing required dependencies fail early at object creation. |
+| **Testability** | Tests may accidentally hit real files, network, clock, console, or global registry. | Tests intentionally pass fakes, stubs, or fixed clocks. |
+| **Swapping implementations** | Business class needs editing because it references the default implementation. | Swap adapters in the composition root or DI config. |
+| **Observing behavior** | Two callers use the same constructor yet behavior hinges on hidden `null` handling. | Choices appear directly at the wiring site. |
+| **Scope management** | Constructor might create private resources when sharing is needed, or vice versa. | Wiring site decides single shared instance vs. per-request instance. |
+| **Lifecycle management** | Unclear who closes connections, streams, or thread pools created inside constructors. | Resource owner is defined at the initialization boundary. |
+| **Cost of change** | Configuration and adapter selection policies scatter across business classes. | Choices are centralized and easy to audit. |
 
-### 7.1. Tài nguyên có vòng đời: nguy cơ khó nhìn từ constructor
+### 7.1. Lifecycle-Managed Resources: Risks Hidden Behind Constructors
 
-Ví dụ, nếu mỗi lần tạo `OrderService` đều tự khởi tạo HTTP client hoặc thread pool mới, hệ thống có thể tạo nhiều tài nguyên hơn cần thiết. Nếu dependency triển khai `AutoCloseable`, người thiết kế phải định nghĩa rõ ai sở hữu và gọi `close()`.
+For instance, if each `OrderService` instantiation creates a new HTTP client or thread pool, the system may allocate far more resources than needed. If a dependency implements `AutoCloseable`, designers must define who owns and calls `close()`.
 
-DI **không tự đóng tài nguyên**. Composition root hoặc lớp quản lý lifecycle cần thực hiện việc đó theo đúng hợp đồng của dependency. DI container có thể cung cấp lifecycle hooks, nhưng không bảo đảm mọi tài nguyên được giải phóng đúng nếu scope hoặc cấu hình sai.
+DI **does not automatically close resources**. The composition root or a lifecycle manager must do so according to the dependency's contract. A DI container can provide lifecycle hooks, yet it cannot guarantee proper cleanup if scope or configuration is wrong.
 
-### 7.2. Mặc định cho đối tượng có trạng thái
+### 7.2. Defaults for Stateful Objects
 
-Một collaborator ghi nhớ `currentUser`, session, request ID hoặc dữ liệu tạm không thể tùy tiện tạo một lần rồi dùng chung cho tất cả người dùng. Ngược lại, một thành phần thread-safe quản lý connection pool có thể cần chia sẻ để tránh mở quá nhiều kết nối.
+A collaborator remembering `currentUser`, session, request ID, or temporary data cannot casually be created once and shared across all users. Conversely, a thread-safe component managing a connection pool may need sharing to avoid opening too many connections.
 
-Việc chuyển quyền tạo dependency ra khỏi constructor của dịch vụ nghiệp vụ giúp dễ quyết định **scope**: singleton dùng chung, đối tượng mới cho từng lần tạo, hay đối tượng gắn với một request. Không có scope nào phù hợp cho mọi dependency; phải xét trạng thái, concurrency và ownership của từng implementation.
+Moving dependency creation out of business service constructors makes deciding **scope** straightforward: shared singleton, fresh instance per injection, or per-request object. No single scope fits every dependency; you must inspect statefulness, concurrency, and ownership for each implementation.
 
-### 7.3. Ẩn lỗi có thể nghiêm trọng hơn ném lỗi
+### 7.3. Hiding Errors Can Be Worse Than Throwing Them
 
-Nếu nhà cung cấp thông báo bắt buộc không cấu hình được, việc âm thầm thay bằng console làm ứng dụng trông như đang hoạt động nhưng người dùng không nhận được thông báo. Nếu vận hành có chủ đích cho phép chạy chế độ giảm chức năng, cần có chính sách rõ, giám sát được và được quyết định ở ranh giới thích hợp. Constructor không nên tự suy đoán chính sách vận hành từ việc gặp `null` hoặc một exception.
+If a mandatory notification provider fails to configure, silently falling back to console makes the app look healthy while users never receive notifications. If operations intentionally permit a degraded mode, enforce an explicit, monitored policy decided at the appropriate boundary. A constructor should not guess operational policy from encountering `null` or an exception.
 
-## 8. Các trường hợp ngoại lệ cần đánh giá theo ngữ cảnh
+## 8. Context-Dependent Exceptions to Evaluate
 
-Không có quy tắc tuyệt đối “constructor không được gọi `new`”. Cần xét vai trò và phạm vi đối tượng được tạo.
+There is no absolute rule saying "a constructor may never call `new`." Evaluate the role and scope of the instantiated object.
 
-- **Tạo dữ liệu nội bộ:** `new ArrayList<>()` để lưu trạng thái riêng hoặc tạo value object bất biến thường hợp lý; đó không nhất thiết là dependency cần inject.
-- **Ủy quyền sang constructor chính:** một constructor tiện ích có thể gọi `this(...)` với giá trị cấu hình thuần túy đã công bố rõ. Nhưng nếu nó ngầm tạo database client, clock hệ thống hoặc SMTP sender thì cần xem lại tính thay thế và khả năng kiểm thử.
-- **Dependency phải tạo cùng tham số động mỗi lần xử lý:** cân nhắc inject một **factory** hoặc collaborator có nhiệm vụ tạo đối tượng theo ngữ cảnh; factory cũng cần được cấp từ bên ngoài nếu nó thực hiện quyết định phụ thuộc có thể thay thế.
-- **Thư viện cung cấp API mặc định công khai:** một constructor tiện ích cố ý chọn implementation có thể chấp nhận được trong SDK nhỏ nếu hành vi được mô tả rõ và vẫn có lối inject để tùy biến. Đó là quyết định API có đánh đổi, không nên sao chép máy móc sang mọi lớp nghiệp vụ.
+- **Creating internal data:** `new ArrayList<>()` for private state or creating immutable value objects is usually fine; those are not necessarily injectable dependencies.
+- **Delegating to a primary constructor:** a convenience constructor may call `this(...)` with clearly published pure configuration values. Yet if it implicitly creates a database client, system clock, or SMTP sender, re-check substitutability and testability.
+- **Dependencies needing dynamic runtime arguments on each call:** consider injecting a **factory** or contextual creator; the factory itself should be supplied externally if it encapsulates replaceable dependency choices.
+- **Libraries offering public default APIs:** a convenience constructor intentionally picking an implementation can be acceptable in a small SDK if behavior is clearly documented and injection points remain available for customization. That is an API trade-off, not something to copy blindly into every business class.
 
-Một tín hiệu quan trọng là **đối tượng mới có hành vi phụ thuộc vào môi trường hay không**. Clock hệ thống, random generator, client kết nối ngoài, hệ thống file, bộ gửi email và database repository thường đáng được cung cấp tường minh nếu ứng dụng cần kiểm thử quyết định theo thời gian, dữ liệu hoặc I/O. Còn đối tượng dữ liệu đơn giản thường có thể được tạo cục bộ.
+A useful signal is **whether the new object's behavior depends on the environment**. System clocks, random generators, external network clients, file systems, email senders, and database repositories usually deserve explicit injection if tests verify decisions sensitive to time, data, or I/O. Plain data objects can usually be constructed locally.
 
-## 9. Quy trình refactor constructor đang tạo mặc định ngầm
+## 9. Process for Refactoring a Constructor with Implicit Defaults
 
-Giả sử đang có:
+Suppose existing code looks like this:
 
 ```java
-// Pseudocode: các lớp JdbcInvoiceRepository/SmtpInvoiceSender
-// đại diện cho adapter thực tế của ứng dụng.
+// Pseudocode: JdbcInvoiceRepository/SmtpInvoiceSender
+// represent real adapters of the application.
 InvoiceService(InvoiceRepository repository, InvoiceSender sender) {
     this.repository = repository == null
             ? new JdbcInvoiceRepository()
@@ -392,23 +392,23 @@ InvoiceService(InvoiceRepository repository, InvoiceSender sender) {
 }
 ```
 
-Có thể refactor theo các bước:
+You can refactor in steps:
 
-1. **Xác định dependency bắt buộc:** `InvoiceService` có thể hoạt động hợp lệ nếu không có repository hoặc sender không? Nếu câu trả lời là không, không nên coi `null` là một lựa chọn hợp lệ.
-2. **Sửa constructor thành hợp đồng rõ ràng:** gán `this.repository = Objects.requireNonNull(repository, "repository")` và tương tự với `sender`. Với những dependency có thể bỏ qua, mô tả tính tùy chọn thành một phần rõ ràng của API.
-3. **Chuyển lựa chọn adapter ra composition root:** nơi khởi động đọc cấu hình, tạo repository và sender tương ứng, rồi gọi constructor với cả hai đối tượng.
-4. **Làm rõ ownership và scope:** đảm bảo có chỗ đóng database pool/client khi ứng dụng kết thúc; không nhầm đối tượng gắn với request thành đối tượng chia sẻ toàn cục.
-5. **Bổ sung kiểm thử có ý nghĩa:** test nghiệp vụ dùng fake, test khởi động phát hiện thiếu cấu hình, test tích hợp xác minh adapter thật.
-6. **Bỏ những nhánh fallback cũ:** sau khi mọi đường tạo đối tượng đã được chuyển, xóa constructor không tham số hay hàm tạo ngầm không còn cần thiết.
+1. **Identify required dependencies:** can `InvoiceService` operate validly without repository or sender? If not, `null` should never be treated as valid.
+2. **Turn the constructor into a clear contract:** assign `this.repository = Objects.requireNonNull(repository, "repository")` and similarly for `sender`. For genuinely skippable dependencies, express optionality explicitly in the API.
+3. **Move adapter selection to the composition root:** startup reads configuration, creates the corresponding repository and sender, and calls the constructor with both objects.
+4. **Clarify ownership and scope:** ensure database pools/clients are closed on application shutdown; do not mistake per-request objects for globally shared ones.
+5. **Add meaningful tests:** business tests with fakes, startup tests catching missing config, integration tests verifying real adapters.
+6. **Remove old fallbacks:** once all instantiation paths are migrated, delete obsolete no-arg constructors or implicit fallback helpers.
 
-Không cần DI container để làm các bước trên. Khi object graph lớn, container có thể hỗ trợ lắp ghép; tư duy kiểm soát phụ thuộc và fail-fast vẫn giữ nguyên.
+You do not need a DI container for these steps. When the object graph grows large, a container can assist with wiring; the mindset of controlling dependencies and failing fast remains the same.
 
-## 10. Bài tập thực hành và câu hỏi tự đánh giá
+## 10. Practice Exercise and Self-Assessment Questions
 
-**Bối cảnh:** `ReportService` tạo báo cáo, sử dụng `ReportRepository` để lấy dữ liệu và `ReportPublisher` để xuất báo cáo. Constructor hiện tại có hai fallback:
+**Context:** `ReportService` generates reports, using `ReportRepository` to fetch data and `ReportPublisher` to publish them. Its current constructor has two fallbacks:
 
 ```java
-// Pseudocode: chỉ minh họa hai dependency.
+// Pseudocode: illustrates two dependencies only.
 ReportService(ReportRepository repository, ReportPublisher publisher) {
     this.repository = repository != null
             ? repository
@@ -419,15 +419,15 @@ ReportService(ReportRepository repository, ReportPublisher publisher) {
 }
 ```
 
-Hãy thực hiện:
+Tasks:
 
-1. Nêu hai quyết định đang bị giấu trong constructor; chỉ rõ vì sao truyền `null` dễ gây lỗi cấu hình.
-2. Viết lại constructor injection với `Objects.requireNonNull`; nếu hai dependency bắt buộc, hai trường nên có kiểu và phạm vi nhìn thấy như thế nào?
-3. Phác thảo một `main` làm composition root để chọn `SqlReportRepository` và `LocalFilePublisher`. Chỉ rõ đối tượng nào có thể sở hữu tài nguyên cần đóng.
-4. Tạo fake `ReportRepository` trả về dữ liệu cố định và fake `ReportPublisher` ghi nhớ báo cáo đã xuất; viết bài test xác minh `ReportService` sử dụng đúng chúng.
-5. Giả sử môi trường demo muốn dùng repository trong bộ nhớ. Hãy chỉ ra cách chọn nó ở composition root mà không sửa `ReportService`.
-6. Nếu `ReportPublisher` chỉ mang tính tùy chọn ở một use case, hãy đề xuất cách mô tả tính tùy chọn tường minh và điều kiện nào khiến No-Op publisher là không phù hợp.
+1. Identify two decisions currently hidden inside the constructor; explain why passing `null` makes configuration errors likely.
+2. Rewrite constructor injection using `Objects.requireNonNull`; if both dependencies are required, what types and visibility should the two fields have?
+3. Sketch a `main` method acting as the composition root selecting `SqlReportRepository` and `LocalFilePublisher`. Indicate which object might own closable resources.
+4. Create a fake `ReportRepository` returning fixed data and a fake `ReportPublisher` recording published reports; write a test verifying `ReportService` uses them properly.
+5. Suppose a demo environment wants an in-memory repository. Show how to select it in the composition root without modifying `ReportService`.
+6. If `ReportPublisher` is optional in only one use case, propose how to express that optionality explicitly and state when a No-Op publisher would be inappropriate.
 
-**Đối chiếu định hướng:** `ReportService` nên phụ thuộc vào hợp đồng của repository và publisher; các triển khai cụ thể thuộc về nơi lắp ghép. Test dùng fake xác minh nghiệp vụ nhưng không thay kiểm thử SQL, file hoặc cấu hình runtime. Nếu báo cáo bắt buộc phải xuất, `NoOpReportPublisher` không được sử dụng để âm thầm che thiếu cấu hình.
+**Guidance check:** `ReportService` should depend on repository and publisher contracts; concrete implementations belong at the wiring site. Fake-based tests verify business logic without replacing SQL, file, or runtime-config testing. If reports are strictly required to be published, `NoOpReportPublisher` must never be used to silently hide missing configuration.
 
-**Ghi nhớ:** Constructor injection có giá trị vì nó **buộc caller công khai lựa chọn dependency bắt buộc** và giúp đối tượng được tạo ở trạng thái hợp lệ. Hãy báo lỗi sớm khi thiếu dependency, chuyển việc chọn implementation và quản lý tài nguyên về composition root, và chỉ giữ mặc định bên trong constructor khi chúng thực sự thuộc hợp đồng giá trị của đối tượng. Đây là nền tảng chắc chắn để học quản lý scope, vòng đời và mở rộng sang DI container về sau.
+**Takeaway:** Constructor injection is valuable because it **forces callers to publicly declare choices for required dependencies** and helps objects start in a valid state. Fail early when dependencies are missing, move implementation selection and resource management to the composition root, and keep defaults inside constructors only when they truly belong to the object's value contract. This gives you a solid foundation for learning scope management, lifecycles, and scaling up to DI containers later.

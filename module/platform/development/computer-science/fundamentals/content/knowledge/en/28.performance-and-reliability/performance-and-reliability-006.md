@@ -1,141 +1,141 @@
-# Chi phí cố định, xử lý theo lô và tái sử dụng kết quả
+# Fixed Costs, Batching, and Result Reuse
 
-Trong chương **Hiệu năng và tin cậy**, nhiều cải thiện lớn đến từ một quan sát đơn giản: **mỗi lần bắt đầu một công việc đều có chi phí**, ngay cả khi lượng dữ liệu cần xử lý rất nhỏ. Mở kết nối, gọi API, gửi truy vấn cơ sở dữ liệu, tạo tiến trình, cấp phát bộ đệm hoặc chuẩn bị một phép tính đều có thể tốn tài nguyên trước khi phần việc chính bắt đầu.
+In the **Performance and Reliability** chapter, many major improvements come from a simple observation: **starting any piece of work has a cost**, even when the amount of data to process is tiny. Opening a connection, calling an API, sending a database query, spawning a process, allocating a buffer, or preparing a computation can all consume resources before the main work even begins.
 
-Hai hướng tối ưu phổ biến là:
+Two common optimization directions are:
 
-- **Xử lý theo lô (batching):** gom nhiều đơn vị công việc tương thích để trả chi phí khởi động, điều phối hoặc giao tiếp ít lần hơn.
-- **Tái sử dụng kết quả (reuse, memoization, caching):** giữ lại kết quả hoặc trạng thái đã chuẩn bị để tránh lặp lại công việc khi điều kiện cho phép.
+- **Batching:** grouping multiple compatible units of work so startup, coordination, or communication overhead is paid fewer times.
+- **Reuse (memoization, caching):** retaining prepared results or state to avoid repeating work when conditions permit.
 
-Cả hai đều gắn với nền tảng khoa học máy tính: phân tích độ phức tạp, cấu trúc dữ liệu, tính đúng đắn của hàm, bộ nhớ, hệ điều hành, mạng và cơ sở dữ liệu. Tuy nhiên, giảm số lần gọi hay tăng cache hit chưa tự bảo đảm hệ thống nhanh hơn và đáng tin cậy hơn. Cần xét độ trễ, thông lượng, bộ nhớ, trạng thái dữ liệu và hành vi khi lỗi.
+Both tie directly to computer science fundamentals: complexity analysis, data structures, function correctness, memory, operating systems, networking, and databases. However, reducing call counts or raising cache hit rates does not automatically guarantee a faster, more reliable system. You must evaluate latency, throughput, memory, data freshness, and failure behavior.
 
-## 1. Chi phí cố định là gì?
+## 1. What is fixed cost?
 
-**Chi phí cố định (fixed cost, setup overhead)** là phần chi phí phát sinh cho một lần khởi tạo hoặc điều phối công việc, tương đối ít phụ thuộc vào số phần tử bên trong lần xử lý đó. Ví dụ:
+**Fixed cost (setup overhead)** is the cost incurred to initialize or coordinate a unit of work, relatively independent of the number of items inside that execution. Examples:
 
-| Hoạt động | Chi phí có thể trả trước phần việc chính | Chi phí tăng theo lượng việc |
+| Activity | Cost paid upfront before main work | Cost scaling with work volume |
 | --- | --- | --- |
-| Gọi HTTP | Chuẩn bị request, điều phối, round trip mạng; đôi khi thiết lập kết nối | Truyền payload, mã hóa/giải mã, xử lý từng mục |
-| Truy vấn DB | Gửi lệnh, lập kế hoạch/thực thi ban đầu, round trip | Đọc hàng, join, lọc, truyền kết quả |
-| Xử lý tệp | Mở tệp, chuẩn bị bộ đệm, metadata | Đọc/ghi số byte thực tế |
-| Tác vụ nền | Tạo job, xếp lịch, chuyển ngữ cảnh | Tính toán và I/O của từng job |
-| Phép tính | Khởi tạo cấu trúc, tiền xử lý, biên dịch/chuẩn bị | Các bước thuật toán chính |
-| Mã hóa dữ liệu | Chuẩn bị bộ mã hóa và vùng đệm | Mã hóa từng byte hoặc bản ghi |
+| HTTP call | Request setup, dispatch, network round trip; sometimes connection setup | Payload transfer, encode/decode, per-item handling |
+| DB query | Sending command, initial planning/execution, round trip | Row reads, joins, filtering, result transfer |
+| File I/O | Opening file, buffer setup, metadata | Reading/writing actual bytes |
+| Background job | Creating job, scheduling, context switching | Computation and I/O of each job |
+| Computation | Initializing structures, preprocessing, compiling/preparing | Main algorithmic steps |
+| Data encryption | Preparing cipher context and buffers | Encrypting each byte or record |
 
-Một mô hình đơn giản cho `n` phần tử được xử lý trong **một lần gọi** là:
+A simple model for `n` items processed in **a single call** is:
 
 ```text
 T(n) ≈ F + n × c
 
-F: chi phí cố định mỗi lần gọi (ms)
-c: chi phí xử lý biến đổi trung bình cho một phần tử (ms/phần tử)
-n: số phần tử trong lần gọi
+F: fixed cost per call (ms)
+c: average variable processing cost per item (ms/item)
+n: number of items in the call
 ```
 
-Ví dụ giả định `F = 8 ms` và `c = 0,2 ms`. Xử lý một phần tử mất khoảng `8,2 ms`; xử lý 100 phần tử cùng một lần mất khoảng `28 ms` trong mô hình này.
+Suppose hypothetically `F = 8 ms` and `c = 0.2 ms`. Processing 1 item takes ~`8.2 ms`; processing 100 items together takes ~`28 ms` under this model.
 
-**Điều kiện của mô hình:** `F` chỉ gần như cố định trong một miền kích thước và môi trường nhất định; `c` được giả định không đổi; các thao tác không chồng lấp; chưa tính áp lực hàng đợi, giới hạn payload hay thay đổi thuật toán. Đối với tác vụ thực, hàm chi phí có thể có phần phi tuyến, bậc thang hoặc phụ thuộc trạng thái cache.
+**Model assumptions:** `F` is only roughly constant within a certain size range and environment; `c` is assumed constant; operations do not overlap; queue pressure, payload limits, and algorithmic shifts are excluded. In real tasks, the cost function may be nonlinear, stepped, or dependent on cache state.
 
-### 1.1. Cố định theo *mỗi lần gọi* khác cố định theo *vòng đời*
+### 1.1. Fixed *per call* vs. fixed *per lifecycle*
 
-Không phải mọi chi phí khởi động đều phải trả ở mọi request:
+Not all startup costs are paid on every request:
 
-- **Mỗi lần gọi:** round trip mạng hoặc điều phối truy vấn.
-- **Mỗi kết nối:** thiết lập TCP/TLS, xác thực hoặc tạo session; có thể được chia sẻ qua nhiều lời gọi.
-- **Mỗi tiến trình:** nạp thư viện, tạo thread pool, khởi tạo runtime.
-- **Mỗi lần triển khai:** xây dựng index, tạo dữ liệu tiền tính toán hoặc biên dịch trước.
+- **Per call:** network round trip or query dispatch.
+- **Per connection:** TCP/TLS handshake, authentication, or session setup; can be shared across many calls.
+- **Per process:** loading libraries, creating thread pools, initializing the runtime.
+- **Per deployment:** building indexes, generating precomputed tables, ahead-of-time compilation.
 
-Nếu đã dùng connection pool, không nên tiếp tục cộng chi phí thiết lập TCP/TLS cho **mọi** truy vấn. Khi đo phải phân biệt kết nối mới, kết nối tái sử dụng và thời gian chờ lấy kết nối từ pool.
+If using a connection pool, do not keep adding TCP/TLS setup cost to **every** query. When measuring, distinguish new connections, reused connections, and pool acquisition wait time.
 
-### 1.2. Big-O và chi phí cố định
+### 1.2. Big-O and fixed costs
 
-Big-O mô tả tốc độ tăng chi phí tiệm cận, còn người dùng chờ bằng thời gian thực. Một hàm `O(1)` có thể tạo một lời gọi mạng mất nhiều mili giây; một vòng lặp `O(n)` trên dữ liệu nằm trong RAM có thể nhanh hơn trong một workload nhỏ.
+Big-O describes asymptotic cost growth, whereas users wait in wall-clock time. An `O(1)` function can trigger a network call taking many milliseconds; an `O(n)` loop over in-RAM data can be faster in a small workload.
 
-Ví dụ, thực hiện `n` lời gọi mỗi lời gọi có phần cố định `F` dẫn tới chi phí khoảng `nF`, dù phép xử lý bên trong từng lời gọi chỉ có độ phức tạp `O(1)`. Đó là lý do việc xem xét **ranh giới gọi hàm, I/O và số round trip** quan trọng ngang với việc chọn thuật toán phù hợp.
+For instance, making `n` calls each with fixed cost `F` yields cost around `nF`, even if internal logic per call is `O(1)`. That is why examining **call boundaries, I/O, and round-trip counts** matters just as much as picking the right algorithm.
 
-## 2. Vì sao xử lý theo lô tiết kiệm chi phí?
+## 2. Why does batching save cost?
 
-Xét `n` công việc nhỏ được gửi **tuần tự**, mỗi việc có cùng chi phí cố định `F` và chi phí biến đổi `c`:
+Consider `n` small tasks sent **sequentially**, each with fixed cost `F` and variable cost `c`:
 
 ```text
-Xử lý riêng lẻ:  T_separate(n) ≈ n × (F + c)
-Xử lý theo lô:   T_batch(n)    ≈ F + n × c + G(n)
+Individual calls:  T_separate(n) ≈ n × (F + c)
+Batched call:      T_batch(n)    ≈ F + n × c + G(n)
 
-G(n): chi phí phụ thêm cho việc gom, tổ chức, xử lý
-      và phân phối kết quả của lô (nếu có)
+G(n): extra overhead to collect, organize, process,
+      and distribute batch results (if any)
 ```
 
-Nếu tạm giả định `G(n) = 0`, với 100 phần tử, `F = 8 ms`, `c = 0,2 ms`:
+Temporarily assuming `G(n) = 0`, for 100 items, `F = 8 ms`, `c = 0.2 ms`:
 
-| Cách thực hiện | Biểu thức | Tổng thời gian mô hình |
+| Approach | Expression | Total model time |
 | --- | --- | ---: |
-| 100 lời gọi tuần tự | `100 × (8 + 0,2)` | 820 ms |
-| Một lô 100 phần tử | `8 + 100 × 0,2` | 28 ms |
-| Chênh lệch | `820 / 28` | Khoảng 29,3 lần |
+| 100 sequential calls | `100 × (8 + 0.2)` | 820 ms |
+| One batch of 100 items | `8 + 100 × 0.2` | 28 ms |
+| Ratio | `820 / 28` | ~29.3x |
 
-Đây là **số minh họa của mô hình**, không phải số đo benchmark. Trong ứng dụng thực, lời gọi có thể chạy song song, gộp lô có overhead, backend có giới hạn, và payload lớn có thể tăng thời gian truyền hoặc chiếm bộ nhớ. Vì vậy, không thể suy ra mọi hệ thống sẽ nhanh hơn 29,3 lần khi gộp 100 yêu cầu.
+These are **illustrative model numbers**, not benchmark measurements. In real applications, calls may run in parallel, batching adds overhead, backends enforce limits, and large payloads raise transfer time or memory usage. Thus you cannot conclude every system speeds up 29.3x by batching 100 requests.
 
-### 2.1. Bản chất của batching
+### 2.1. The essence of batching
 
 ```mermaid
 flowchart LR
-    subgraph S[Thực hiện riêng lẻ]
-      A1[Phần tử 1] --> R1[Lời gọi 1]
-      A2[Phần tử 2] --> R2[Lời gọi 2]
-      A3[Phần tử 3] --> R3[Lời gọi 3]
+    subgraph S[Individual execution]
+      A1[Item 1] --> R1[Call 1]
+      A2[Item 2] --> R2[Call 2]
+      A3[Item 3] --> R3[Call 3]
     end
-    subgraph B[Thực hiện theo lô]
-      C1[Phần tử 1] --> Q[Bộ gom lô]
-      C2[Phần tử 2] --> Q
-      C3[Phần tử 3] --> Q
-      Q --> R[Một lời gọi chứa nhiều phần tử]
+    subgraph B[Batched execution]
+      C1[Item 1] --> Q[Batch collector]
+      C2[Item 2] --> Q
+      C3[Item 3] --> Q
+      Q --> R[Single call carrying many items]
     end
 ```
 
-Batching không nhất thiết làm **tổng phép toán trên từng phần tử** giảm. Nó thường giảm chi phí chung như số lời gọi, round trip, thao tác mở/đóng hoặc điều phối. Nếu phép xử lý mỗi phần tử vẫn chiếm phần lớn thời gian, hiệu quả batching có thể thấp.
+Batching does not necessarily reduce **total per-item operations**. It typically cuts shared overhead such as call counts, round trips, open/close ops, or scheduling. If per-item computation dominates runtime, batching yields little gain.
 
-### 2.2. Chi phí trung bình trên một phần tử
+### 2.2. Average cost per item
 
-Khi một lô có `n` phần tử, chi phí trung bình theo mô hình là:
+When a batch contains `n` items, average cost under the model is:
 
 ```text
 Average cost per item ≈ F/n + c + G(n)/n
 ```
 
-Khi `n` tăng, thành phần `F/n` nhỏ đi. Đây là ý tưởng **phân bổ chi phí cố định (amortization)** lên nhiều đơn vị công việc.
+As `n` grows, `F/n` shrinks. This is the idea of **amortizing fixed cost** across many units of work.
 
-Tuy nhiên, **chi phí trung bình thấp** không đồng nghĩa **độ trễ cho từng phần tử thấp**. Nếu phải chờ đủ 100 phần tử mới gửi lô, phần tử đầu tiên có thể phải đợi lâu trước khi được xử lý. Đối với request tương tác, thời gian chờ gom lô có thể quan trọng hơn phần thời gian tiết kiệm khi thực thi.
+However, **low average cost** does not mean **low per-item latency**. If you wait until 100 items arrive before sending a batch, the first item may wait far too long before processing starts. For interactive requests, batch-collection wait time can outweigh execution savings.
 
-## 3. Batching xuất hiện ở đâu trong hệ thống?
+## 3. Where does batching appear in systems?
 
-| Lĩnh vực | Thực hiện riêng lẻ | Cách gom lô | Rủi ro cần kiểm tra |
+| Domain | Individual approach | Batched approach | Risks to check |
 | --- | --- | --- | --- |
-| Cơ sở dữ liệu | Truy vấn từng mã sản phẩm | Truy vấn danh sách mã theo lô | Kích thước truy vấn, giới hạn tham số, kết quả thiếu |
-| API | Gọi endpoint cho từng đối tượng | Endpoint nhận danh sách đối tượng | Payload, trạng thái lỗi từng phần |
-| Ghi tệp | Nhiều lần ghi rất nhỏ | Bộ đệm rồi ghi theo khối | Mất dữ liệu chưa flush khi sự cố |
-| Hàng đợi sự kiện | Gửi một message mỗi lần | Gửi một nhóm message | Xác nhận riêng, gửi trùng, thứ tự |
-| Phân tích dữ liệu | Xử lý một bản ghi mỗi lần gọi | Xử lý theo vector/lô | Dung lượng RAM, độ trễ chờ lô |
-| ML inference | Suy luận riêng từng mẫu | Dynamic batching nhiều mẫu | Bộ nhớ thiết bị, tail latency |
-| Thao tác mạng | Nhiều gói/payload nhỏ | Ghép bản ghi khi giao thức cho phép | Kích thước thông điệp, tương thích giao thức |
+| Database | Query one product ID at a time | Query a list of IDs in a batch | Query size, parameter limits, missing results |
+| API | Call endpoint per object | Endpoint accepting object list | Payload size, partial error status |
+| File writes | Many tiny writes | Buffer and write in blocks | Unflushed data loss on crash |
+| Event queues | Send one message at a time | Send a batch of messages | Individual acks, duplicates, ordering |
+| Data analytics | Process one record per call | Vectorized/batch processing | RAM capacity, batch wait latency |
+| ML inference | Infer one sample at a time | Dynamic batching of samples | Device memory, tail latency |
+| Networking | Many tiny packets/payloads | Coalesce records when protocol allows | Message size, protocol compatibility |
 
-Một hệ thống thường kết hợp nhiều lớp. Ví dụ: dịch vụ web gộp tra cứu nhiều mã thành một query SQL, còn driver hoặc database cũng có cơ chế batching riêng. Không nên mặc định hai lớp batching luôn cộng lợi ích; cần đo tổng đường đi.
+Systems often stack multiple layers. For example, a web service batches ID lookups into one SQL query, while the driver or database also has internal batching. Do not assume two batching layers always add benefits; measure end-to-end.
 
-### 3.1. Tránh N+1 query
+### 3.1. Avoiding N+1 queries
 
-Giả sử trang danh sách 50 đơn hàng. Ứng dụng thực hiện một truy vấn lấy đơn, rồi 50 truy vấn khác để lấy tên khách hàng: **51 round trip**.
+Suppose a page lists 50 orders. The application runs 1 query for orders, then 50 more queries for customer names: **51 round trips**.
 
 ```python
-# Mã giả, không phụ thuộc thư viện DB cụ thể:
+# Pseudocode, independent of specific DB library:
 orders = db.fetch_orders(limit=50)
 
 for order in orders:
     order.customer = db.fetch_customer(order.customer_id)
 ```
 
-Giải pháp có thể là join dữ liệu trong DB, hoặc lấy các khách cần thiết bằng một truy vấn theo lô. Điều quan trọng là **giảm round trip**, đồng thời giữ đúng dữ liệu:
+Solutions include joining data in the DB or fetching required customers in a single batch query. What matters is **reducing round trips** while preserving accurate data:
 
 ```python
-# Mã giả: giá trị trả về là mapping từ customer_id tới khách.
+# Pseudocode: returns a mapping from customer_id to customer.
 orders = db.fetch_orders(limit=50)
 customer_ids = list({o.customer_id for o in orders})
 customers = db.fetch_customers_by_ids(customer_ids)
@@ -144,11 +144,11 @@ for order in orders:
     order.customer = customers.get(order.customer_id)
 ```
 
-Nếu một số `customer_id` không tồn tại, phải có quy tắc xử lý: trả lỗi, hiển thị “không tìm thấy” hay bỏ bản ghi? Nếu một khách xuất hiện ở nhiều đơn, việc loại trùng giúp giảm công việc, nhưng **kết quả đầu ra của từng đơn vẫn phải giữ nguyên vị trí và số lượng**.
+If some `customer_id` does not exist, define handling rules: return an error, show “not found,” or omit the record? If one customer appears on multiple orders, deduplicating saves work, yet **the output for every order must preserve original positions and count**.
 
-## 4. Ví dụ Python: gộp truy vấn, giữ nguyên hành vi
+## 4. Python example: batching queries while preserving behavior
 
-Để tách yếu tố **đúng chức năng** khỏi yếu tố **số lần gọi**, ta mô phỏng một kho sản phẩm có hai giao diện. Đây là ví dụ minh họa, chưa kết nối DB hay mạng thật:
+To separate **functional correctness** from **call counts**, we simulate a product catalog with two interfaces. This is an illustrative example without a real DB or network:
 
 ```python
 class Catalog:
@@ -179,7 +179,7 @@ def find_in_batches(
     if batch_size <= 0:
         raise ValueError("batch_size must be positive")
 
-    # Giữ thứ tự xuất hiện đầu tiên khi loại trùng.
+    # Preserve first-seen order when deduplicating.
     unique_skus = list(dict.fromkeys(skus))
     by_sku = {}
 
@@ -187,14 +187,14 @@ def find_in_batches(
         chunk = unique_skus[start:start + batch_size]
         by_sku.update(catalog.get_many(chunk))
 
-    # Khôi phục đúng thứ tự và số lượng đầu vào, kể cả mã trùng.
+    # Restore exact input order and multiplicity, including duplicates.
     return [by_sku.get(sku) for sku in skus]
 ```
 
-Đối chiếu cùng dữ liệu:
+Comparing on identical data:
 
 ```python
-records = {"A": "Áo", "B": "Bút", "C": "Cặp"}
+records = {"A": "Shirt", "B": "Pen", "C": "Bag"}
 requested = ["A", "B", "A", "missing"]
 
 single = Catalog(records)
@@ -203,117 +203,117 @@ batched = Catalog(records)
 original = find_individually(requested, single)
 optimized = find_in_batches(requested, batched, batch_size=10)
 
-assert original == ["Áo", "Bút", "Áo", None]
+assert original == ["Shirt", "Pen", "Shirt", None]
 assert optimized == original
 assert single.calls == 4
 assert batched.calls == 1
 ```
 
-Điều đã được kiểm tra là **tính tương đương đầu ra** và **số lần đi qua giao diện kho** trong mô hình. Chưa có bằng chứng rằng phiên bản theo lô thực sự nhanh hơn khi kết nối mạng hoặc DB thật. Việc tối ưu chỉ có giá trị sau khi đo với độ lớn dữ liệu, khối lượng truy vấn và chiến lược index đại diện.
+What we verified here is **output equivalence** and **interface call count** in the model. There is not yet proof the batched version is faster over a real network or DB. Optimization is only validated after measuring with representative data sizes, query volumes, and indexing strategies.
 
-Một số chi tiết đáng chú ý:
+Notable details:
 
-- **Thứ tự:** dictionary được dùng làm bảng tra, còn danh sách đầu ra tái tạo theo `skus` ban đầu.
-- **Bản ghi trùng:** xử lý theo lô chỉ tra một lần cho `"A"`, nhưng vẫn trả hai kết quả tương ứng.
-- **Không tìm thấy:** cả hai phiên bản đều trả `None`. Đây là hợp đồng lựa chọn trong ví dụ, không phải quy tắc chung cho mọi API.
-- **Lô rỗng:** không phát sinh lời gọi `get_many`.
-- **Giới hạn kích thước:** `batch_size` giúp tránh một yêu cầu quá lớn; giá trị thật phải phù hợp với backend.
-- **Tính nhất quán:** ví dụ giả định records không thay đổi trong lúc xử lý. Với DB thực, các lời gọi riêng có thể đọc dữ liệu ở những thời điểm khác nhau; chuyển sang một query/lô có thể thay đổi snapshot quan sát được.
+- **Ordering:** a dictionary serves as lookup table, while the output list is reconstructed following `skus`.
+- **Duplicates:** batching looks up `"A"` once yet still returns both corresponding results.
+- **Not found:** both versions return `None`. This is a chosen example contract, not a universal rule for all APIs.
+- **Empty batch:** triggers zero `get_many` calls.
+- **Size limit:** `batch_size` prevents oversized requests; real limits must match backend constraints.
+- **Consistency:** the example assumes records do not mutate mid-flight. With a real DB, individual calls may read at different points in time; switching to one batch query can alter the observed snapshot.
 
-### 4.1. Kiểm thử những gì khi thay từ riêng lẻ sang theo lô?
+### 4.1. What to test when switching from individual to batched?
 
-Ít nhất cần các trường hợp: đầu vào rỗng, một phần tử, phần tử trùng, phần tử thiếu, dữ liệu lớn hơn kích thước lô, lô cuối không đủ phần tử, lỗi từng phần và lỗi backend toàn phần. Nếu thứ tự đầu ra là hợp đồng, phải kiểm tra việc giữ thứ tự.
+Cover at least: empty input, single item, duplicate items, missing items, inputs larger than `batch_size`, partial final batch, partial failures, and total backend failure. If output ordering is contractual, verify order preservation.
 
-Nếu các thao tác có tác dụng phụ như ghi đơn hàng, yêu cầu còn phức tạp hơn. Một câu lệnh ghi nhiều bản ghi có thể có ngữ nghĩa **tất cả thành công hoặc tất cả thất bại**, hoặc **thành công một phần**, tùy giao diện và giao dịch. Không được mặc định xử lý theo lô có cùng semantics lỗi như từng lời gọi riêng.
+If operations have side effects like writing orders, requirements grow subtler. A multi-record write might have **all-or-nothing** semantics or **partial success**, depending on the API and transactions. Never assume batching has identical error semantics to individual calls.
 
-## 5. Kích thước lô: càng lớn chưa chắc càng tốt
+## 5. Batch size: larger is not always better
 
-Khi lô lớn hơn, phần `F/n` giảm. Nhưng cũng có thể tăng:
+As batches grow, `F/n` drops. Yet the following can rise:
 
-- Thời gian chờ đủ phần tử để tạo lô.
-- Bộ nhớ giữ phần tử và kết quả.
-- Kích thước request/response, thời gian truyền và giải mã.
-- Nguy cơ chạm giới hạn của DB, broker, RPC hoặc bộ nhớ thiết bị.
-- Thời gian một tác vụ lớn chiếm worker, khóa hay kết nối.
-- Số đơn vị công việc phải thử lại nếu lỗi xử lý cả lô.
-- Độ trễ của phần tử nhỏ đứng sau một lô quá lớn.
+- Time spent waiting for enough items to form a batch.
+- Memory holding buffered items and responses.
+- Request/response sizes, transfer time, and deserialization cost.
+- Risk of hitting DB, broker, RPC, or device memory limits.
+- Duration a large job occupies a worker, lock, or connection.
+- Volume of work retried if an entire batch fails.
+- Latency of small items stuck behind an oversized batch.
 
-Giả sử request đến trung bình 2 phần tử/giây và chính sách chỉ gửi khi đủ 100 phần tử. Tốc độ này khiến việc thu thập 100 phần tử mất khoảng 50 giây tính từ lô trống theo mô hình đến đều; các phần tử đầu có thể phải đợi rất lâu. Vì thế dynamic batching thường kết hợp **ngưỡng kích thước** với **ngưỡng thời gian chờ**.
+Suppose requests arrive at 2 items/second on average and policy waits for 100 items before sending. Collecting 100 items takes roughly 50 seconds from an empty batch under uniform arrivals; early items wait far too long. Thus dynamic batching typically combines a **size threshold** with a **wait-time threshold**.
 
 ```mermaid
 flowchart TD
-    A[Nhận phần tử mới] --> B[Đưa vào bộ đệm có giới hạn]
-    B --> C{Đủ số phần tử hoặc số byte?}
-    C -- Có --> F[Gửi lô]
-    C -- Chưa --> D{Đạt thời gian chờ tối đa hoặc deadline?}
-    D -- Có --> F
-    D -- Chưa --> E[Tiếp tục nhận khi còn dung lượng]
+    A[Receive new item] --> B[Insert into bounded buffer]
+    B --> C{Enough items or bytes?}
+    C -- Yes --> F[Send batch]
+    C -- No --> D{Max wait time or deadline reached?}
+    D -- Yes --> F
+    D -- No --> E[Keep buffering while space remains]
     E --> C
-    F --> G[Xử lý kết quả / lỗi từng phần]
+    F --> G[Handle results / partial errors]
 ```
 
-Các ngưỡng thường cần phối hợp:
+Thresholds commonly coordinated:
 
-| Ngưỡng | Bảo vệ điều gì? |
+| Threshold | What does it protect? |
 | --- | --- |
-| `max_items` | Số bản ghi trong lô |
-| `max_bytes` | Kích thước payload, RAM, giới hạn truyền |
-| `max_wait` | Độ trễ chờ gom lô |
-| `deadline` | Không xử lý một việc đã hết thời hạn hữu ích |
-| `max_in_flight_batches` | Số lô đang xử lý song song |
-| `max_pending` | Lượng công việc lưu trong bộ đệm |
+| `max_items` | Record count in a batch |
+| `max_bytes` | Payload size, RAM, transfer limits |
+| `max_wait` | Batch-formation waiting latency |
+| `deadline` | Avoid processing work past its useful expiration |
+| `max_in_flight_batches` | Number of concurrently executing batches |
+| `max_pending` | Total buffered work pending |
 
-**Không có một kích thước lô tối ưu chung.** Trong hệ thống chạy batch nền, throughput và tổng chi phí có thể được ưu tiên. Trong giao diện tương tác, p95/p99 và deadline thường quan trọng hơn việc giảm vài phần trăm chi phí trung bình.
+**There is no universal optimal batch size.** In offline batch jobs, throughput and total cost may dominate. In interactive interfaces, p95/p99 and deadlines usually outweigh shaving a few percent off average compute cost.
 
-### 5.1. Điểm hòa vốn khi gom lô
+### 5.1. Batching break-even point
 
-Nếu gom lô phát sinh thêm một chi phí tổ chức cố định `G`, và công việc từng phần tử có chi phí như nhau, ta có:
+If forming a batch adds fixed coordination cost `G`, and per-item work cost is identical, we have:
 
 ```text
 T_separate(n) = n(F + c)
 T_batch(n)    = F + G + nc
 
-Batch có lợi theo tổng thời gian tuần tự khi:
+Batching saves sequential total time when:
 (n - 1)F > G
 ```
 
-Ví dụ `F = 5 ms`, `G = 12 ms`: cần `(n - 1) × 5 > 12`, tức `n >= 4` trong mô hình nguyên này. Với `n = 3`, tiết kiệm hai lần chi phí khởi tạo (10 ms) chưa bù được 12 ms thêm vào để gom lô.
+For example, `F = 5 ms`, `G = 12 ms`: we need `(n - 1) × 5 > 12`, so `n >= 4` in this integer model. At `n = 3`, saving two setup costs (10 ms) does not offset the 12 ms added to assemble the batch.
 
-Khi chi phí biến đổi của hai phương án khác nhau, phải dùng `c_single` và `c_batch` trong phương trình, và đo thay vì coi chúng bằng nhau. Các khối lượng xử lý có thể song song càng khiến phép so tổng thời gian tuần tự ít đại diện cho **độ trễ từ phía người dùng**.
+When variable per-item costs differ between approaches, use `c_single` and `c_batch` in the equation and measure rather than assuming equality. Parallelizable workloads make comparing sequential total times even less representative of **user-perceived latency**.
 
-### 5.2. Chia lô (chunking)
+### 5.2. Chunking
 
-Nếu hệ thống nhận 10.000 bản ghi, backend chỉ hỗ trợ 500 ID mỗi lần, hãy chia thành các lô tối đa 500 thay vì cố gửi một request khổng lồ. Tuy nhiên, số lô song song cũng cần được giới hạn theo công suất thực tế. Chia lô là công cụ quản lý tài nguyên; nó không tự đảm bảo giảm tổng thời gian nếu backend yếu hoặc mức song song vượt giới hạn.
+If a system receives 10,000 IDs while the backend accepts at most 500 IDs per call, split them into chunks of up to 500 instead of sending one giant request. Still, concurrent chunks must be capped per backend capacity. Chunking is a resource-management tool; it does not magically reduce total time if the backend is weak or concurrency exceeds limits.
 
-## 6. Tái sử dụng kết quả: tránh tính lại cùng một việc
+## 6. Reusing results: avoiding recomputing the same work
 
-Batching giảm **số lần khởi động cho nhiều công việc khác nhau**; reuse giảm **số lần làm lại một công việc tương đương**.
+Batching reduces **startup overhead across distinct tasks**; reuse reduces **repeating equivalent work**.
 
-Ví dụ:
+Examples:
 
-- Cùng một biểu thức toán học với cùng đầu vào được gọi nhiều lần.
-- Nhiều màn hình cần một thông tin danh mục ít thay đổi.
-- Một template được biên dịch hoặc một cấu trúc chỉ mục được xây dựng để dùng lặp lại.
-- Một truy vấn báo cáo tốn kém được nhiều người xem với cùng phạm vi dữ liệu.
-- Nhiều lần tra cứu cùng mã sản phẩm xuất hiện trong một request.
+- Calling the same math expression with identical inputs repeatedly.
+- Multiple screens needing rarely changing catalog metadata.
+- Compiling a template or building an index structure once for repeated use.
+- An expensive reporting query viewed by many users over the same data scope.
+- Repeated lookups of the same SKU within one request.
 
-Các hình thức thường gặp:
+Common mechanisms:
 
-| Cơ chế | Tái sử dụng gì? | Phạm vi ví dụ |
+| Mechanism | What is reused? | Example scope |
 | --- | --- | --- |
-| **Memoization** | Đầu ra của một hàm theo khóa đầu vào | Hàm thuần túy, lời gọi lặp lại |
-| **In-process cache** | Dữ liệu trong bộ nhớ tiến trình | Lookup, cấu hình đọc nhiều |
-| **Shared/distributed cache** | Dữ liệu chia sẻ giữa nhiều tiến trình | Danh mục, session theo thiết kế |
-| **HTTP cache/CDN** | Response phù hợp chính sách cache | Tài nguyên tĩnh, nội dung công khai |
-| **Connection pool** | Kết nối đã thiết lập | Truy vấn DB, gọi HTTP |
-| **Prepared statement / plan reuse** | Công việc chuẩn bị câu lệnh | Truy vấn lặp cùng cấu trúc |
-| **Precomputation/materialization** | Kết quả tính trước | Tổng hợp báo cáo hoặc bảng tra |
+| **Memoization** | Function output keyed by input | Pure functions, repeated calls |
+| **In-process cache** | Data in process memory | Lookups, read-heavy configs |
+| **Shared/distributed cache** | Data shared across processes | Catalogs, designed session state |
+| **HTTP cache/CDN** | Policy-compliant responses | Static assets, public content |
+| **Connection pool** | Established connections | DB queries, HTTP calls |
+| **Prepared statement / plan reuse** | Statement parsing/planning work | Repeated identically structured queries |
+| **Precomputation/materialization** | Precalculated results | Summary tables or lookup tables |
 
-Những cơ chế này có **ngữ nghĩa và mức độ tin cậy khác nhau**. Tái sử dụng kết nối không có nghĩa tái sử dụng dữ liệu trả về; một HTTP cache tuân theo quy tắc cache khác với một dictionary giữ kết quả tính toán; một materialized view phải được làm mới theo chính sách rõ ràng.
+These mechanisms carry **different semantics and reliability guarantees**. Reusing a connection does not mean reusing returned data; HTTP caches follow different rules than a dictionary holding computed values; materialized views require explicit refresh policies.
 
-### 6.1. Memoization với hàm thuần túy
+### 6.1. Memoization with pure functions
 
-Một hàm thuần túy có đầu ra chỉ phụ thuộc vào đầu vào, không có tác dụng phụ quan sát được. Với đầu vào giống nhau, có thể giữ kết quả để tái sử dụng.
+A pure function's output depends solely on its inputs, with no observable side effects. For identical inputs, results can be retained for reuse.
 
 ```python
 from functools import lru_cache
@@ -333,257 +333,257 @@ second_info = fibonacci.cache_info()
 assert second_info.hits > first_info.hits
 ```
 
-Với ví dụ đệ quy này, cache giúp tránh tính lặp lại cùng các giá trị trung gian. `maxsize=256` là giới hạn số kết quả được lưu, không phải giới hạn kích thước bộ nhớ tuyệt đối. Hàm vẫn có giới hạn độ sâu đệ quy khi `n` lớn; trong ứng dụng thực có thể chọn quy hoạch động lặp để tiết kiệm stack.
+In this recursive example, caching avoids recomputing overlapping subproblems. `maxsize=256` caps entry count, not absolute memory size. Recursion depth limits still apply for large `n`; real applications may prefer iterative dynamic programming to save stack space.
 
-**Không memoize mù quáng** hàm đọc giờ hiện tại, giá mới nhất, trạng thái thanh toán, dữ liệu quyền truy cập hoặc hàm có tác dụng phụ. Nếu đầu ra thay đổi theo thời gian, người dùng hay phiên bản cấu hình, các yếu tố đó phải được đưa vào khóa hoặc được kiểm soát bằng cơ chế hết hạn/vô hiệu hóa phù hợp.
+**Never blindly memoize** functions reading current time, live prices, payment state, permissions, or functions with side effects. If outputs vary by time, user, or config version, include those factors in the key or enforce appropriate expiration/invalidation.
 
-### 6.2. Tránh lặp công việc ngay trong một request
+### 6.2. Avoiding duplicate work within a single request
 
-Trong ví dụ catalog, `dict.fromkeys(skus)` loại các mã trùng trước khi truy vấn. Đây là **khử trùng lặp (deduplication)**, một dạng tái sử dụng kết quả ngay trong phạm vi request. Nó khác cache liên request ở chỗ không cần giữ trạng thái qua thời gian dài, giúp đơn giản hóa vấn đề hết hạn dữ liệu.
+In the catalog example, `dict.fromkeys(skus)` strips duplicate SKUs before querying. This is **deduplication**, a form of result reuse scoped to a single request. Unlike cross-request caching, it avoids holding long-lived state, simplifying expiration concerns.
 
-Có ba cách tiết kiệm khác nhau:
+Three distinct ways to save work:
 
-1. **Deduplicate:** không làm hai lần cùng một yêu cầu trong một tập công việc.
-2. **Batch:** xử lý nhiều yêu cầu *khác nhau* trong ít lần gọi hơn.
-3. **Cache:** lưu kết quả cho các lần gọi *sau* khi điều kiện hợp lệ.
+1. **Deduplicate:** avoid executing the same request twice within one work set.
+2. **Batch:** process *different* requests in fewer calls.
+3. **Cache:** store results for *subsequent* calls while conditions hold valid.
 
-Có thể kết hợp ba cách, nhưng không nhất thiết càng nhiều lớp càng tốt.
+You can combine all three, though more layers are not automatically better.
 
-## 7. Khi nào cache đúng và khi nào cache nguy hiểm?
+## 7. When is caching safe, and when is it dangerous?
 
-Một cache thường dựa trên **khóa (key)**, **giá trị (value)**, **thời hạn hoặc quy tắc hiệu lực**, và **cơ chế loại bỏ/vô hiệu hóa**. Để sử dụng đúng phải xác định điều gì làm cho hai yêu cầu được phép chia sẻ một kết quả.
+A cache typically relies on a **key**, **value**, **validity/expiration rule**, and **eviction/invalidation mechanism**. To use it safely, define what permits two requests to share a result.
 
-### 7.1. Thiết kế khóa cache
+### 7.1. Designing cache keys
 
-Giả sử API tính giá phụ thuộc `product_id`, `currency`, `customer_tier` và `price_version`. Nếu cache chỉ dựa vào `product_id`, một khách ở hạng khác hoặc sử dụng tiền tệ khác có thể nhận giá sai.
+Suppose a pricing API depends on `product_id`, `currency`, `customer_tier`, and `price_version`. If the cache key uses only `product_id`, a customer in another tier or currency may receive the wrong price.
 
-Khóa có thể được thiết kế:
+A key could be structured as:
 
 ```text
 price:{product_id}:{currency}:{customer_tier}:{price_version}
 ```
 
-Đây là biểu diễn khái niệm. Trong triển khai thật, cần mã hóa/chuẩn hóa giá trị để tránh va chạm hoặc ký tự phân cách nhập nhằng. Nếu dữ liệu bị ràng buộc theo tenant, vùng địa lý, ngôn ngữ hay quyền truy cập, các yếu tố tương ứng phải được xét. Không đưa token, mật khẩu hoặc thông tin nhạy cảm vào key/log thiếu bảo vệ.
+This is a conceptual representation. In real code, encode/normalize values to prevent collisions or delimiter ambiguity. If data is scoped by tenant, region, locale, or permissions, include those factors. Never place tokens, passwords, or sensitive data into unprotected keys or logs.
 
-### 7.2. TTL và vô hiệu hóa (invalidation)
+### 7.2. TTL and invalidation
 
-- **TTL (time to live):** dữ liệu chỉ được sử dụng trong khoảng thời gian được phép, sau đó cần lấy lại.
-- **Invalidate on write:** khi nguồn dữ liệu thay đổi, những cache entry liên quan được xóa hoặc cập nhật.
-- **Versioned key:** kết quả gắn với phiên bản dữ liệu/cấu hình; thay đổi phiên bản dùng khóa khác.
-- **Explicit refresh:** tái tính theo lịch, sự kiện hoặc thao tác nghiệp vụ.
-- **No-cache cho dữ liệu đặc biệt:** một số thông tin đòi tính nhất quán hoặc bảo mật nghiêm ngặt không phù hợp với loại cache đang có.
+- **TTL (Time to Live):** data is usable only for a permitted duration, after which it must be refreshed.
+- **Invalidate on write:** when the source of truth changes, affected cache entries are deleted or updated.
+- **Versioned key:** results include a data/config version; changing versions naturally shifts to a new key.
+- **Explicit refresh:** recompute via schedule, events, or business triggers.
+- **No-cache for sensitive data:** information requiring strict consistency or security may not suit the available cache.
 
-TTL không tự bảo đảm dữ liệu luôn mới. Nếu TTL là 5 phút, giá trị có thể cũ trong thời gian đó, tùy thời điểm nguồn dữ liệu thay đổi. Một cache dùng cho giá thanh toán hoặc tồn kho cần hợp đồng về mức cũ cho phép và bước xác nhận lại trước giao dịch.
+TTL alone does not guarantee freshness. With a 5-minute TTL, values can be stale within that window depending on when the source updates. Caches backing checkout pricing or inventory need contracts defining acceptable staleness and pre-commit revalidation.
 
-### 7.3. Cache hit, miss và chi phí trung bình
+### 7.3. Cache hit, miss, and average cost
 
-Giả sử:
+Suppose:
 
-- `H`: chi phí đọc khi cache hit.
-- `M`: chi phí khi cache miss, gồm tra nguồn và lưu lại nếu có.
-- `h`: hit rate, tỷ lệ tra cứu trúng cache trong một tập đo.
+- `H`: read cost on a cache hit.
+- `M`: cost on a cache miss, including source lookup and populating cache if applicable.
+- `h`: hit rate, fraction of lookups hitting the cache in a sample.
 
-Mô hình chi phí trung bình mỗi lần tra cứu:
+Average lookup cost model:
 
 ```text
 E[T] ≈ h × H + (1 - h) × M
 ```
 
-Ví dụ minh họa: `H = 1 ms`, `M = 40 ms`, `h = 0,90`. Khi đó `E[T] ≈ 0,9 × 1 + 0,1 × 40 = 4,9 ms`, dưới giả định các lần tra cứu thuộc cùng một nhóm và chi phí ổn định.
+Illustrative example: `H = 1 ms`, `M = 40 ms`, `h = 0.90`. Then `E[T] ≈ 0.9 × 1 + 0.1 × 40 = 4.9 ms`, assuming lookups belong to a uniform group with stable costs.
 
-Con số này **chưa tính** chi phí ghi, làm mới, vô hiệu hóa cache, bộ nhớ và contention. Hit rate cao cũng không chứng minh tính đúng: cache có thể trả kết quả cũ hoặc không đúng quyền. Cần đo cả **tỷ lệ cache miss, tuổi dữ liệu, bộ nhớ, tỷ lệ lỗi và độ trễ p95/p99**.
+This number **excludes** write cost, refresh, invalidation, memory, and contention. Nor does a high hit rate prove correctness: a cache can serve stale or unauthorized data. Measure **miss rate, data age, memory, error rate, and p95/p99 latency** too.
 
-### 7.4. Cache stampede và tải khi hết hạn
+### 7.4. Cache stampede and expiration load
 
-Nếu một khóa rất phổ biến hết hạn và 1.000 request cùng lúc đều đi lấy dữ liệu ở DB, cache miss có thể tạo một đợt tải lớn. Đây là **cache stampede** hoặc thundering herd.
+If a hot key expires and 1,000 concurrent requests all hit the DB simultaneously, cache misses can create a load spike. This is a **cache stampede** or thundering herd.
 
-Các biện pháp có thể xem xét:
+Mitigations to consider:
 
-- **Single-flight/request coalescing:** một tiến trình hoặc nhóm phối hợp chỉ để một truy vấn làm mới cùng khóa, các request còn lại chờ hoặc dùng kết quả phù hợp.
-- **TTL có jitter:** phân tán thời gian hết hạn của nhiều khóa.
-- **Làm mới trước hạn:** tính lại dữ liệu phổ biến khi gần hết hạn.
-- **Stale-while-revalidate** khi hợp đồng cho phép trả dữ liệu cũ ngắn hạn.
-- **Giới hạn đồng thời và backpressure** cho lưu lượng đi tới nguồn dữ liệu.
+- **Single-flight / request coalescing:** one process or coordinator allows only one query to refresh a key while concurrent callers wait or share the result.
+- **Jittered TTL:** stagger expiration times across keys.
+- **Early refresh:** recompute hot items shortly before expiration.
+- **Stale-while-revalidate** when contracts permit serving slightly stale data briefly.
+- **Concurrency limits and backpressure** protecting the underlying data source.
 
-Cơ chế chờ làm mới cũng cần timeout và xử lý lỗi; nếu chỉ một thao tác làm mới bị treo, mọi request cùng khóa có thể phải đợi. Không nên dùng dữ liệu cũ khi nghiệp vụ yêu cầu xác nhận trạng thái mới nhất.
+Waiting mechanisms also need timeouts and error handling; if one refresh hangs, waiting callers can stall together. Never serve stale data when business rules require verifying latest state.
 
-## 8. Tái sử dụng tài nguyên chuẩn bị: connection pool và precomputation
+## 8. Reusing prepared resources: connection pools and precomputation
 
-Không phải tối ưu nào cũng liên quan đến việc lưu đầu ra. Có thể tái sử dụng **nguồn lực đã chuẩn bị**:
+Not every optimization stores outputs. You can reuse **prepared resources**:
 
-**Connection pooling:** một nhóm kết nối DB/HTTP được tái sử dụng thay vì tạo mới cho từng thao tác. Điều này giúp phân bổ chi phí thiết lập kết nối. Nhưng pool có kích thước hữu hạn; khi nhiều request cùng cần kết nối, thời gian chờ pool có thể trở thành nút thắt. Pool quá lớn có thể đẩy quá nhiều truy vấn tới DB.
+**Connection pooling:** a pool of DB/HTTP connections is reused instead of opening a fresh connection per call, amortizing setup cost. Pools have finite size; when many requests need connections simultaneously, pool wait can become a bottleneck. Oversized pools can flood the DB with concurrent queries.
 
-**Prepared statement hoặc plan reuse:** các truy vấn lặp cùng cấu trúc có thể giảm công việc phân tích/chuẩn bị câu lệnh, tùy DB và driver. Không nên kết luận chắc chắn có lợi nếu backend đã tự cache hoặc đặc tính truy vấn thay đổi mạnh.
+**Prepared statements or plan reuse:** repeating structurally identical queries can cut parsing/planning overhead depending on DB and driver. Do not assume gains if the backend already caches plans or query shapes vary wildly.
 
-**Precomputation/materialization:** thay vì tính báo cáo doanh thu từ toàn bộ lịch sử mỗi lần người dùng mở trang, hệ thống có thể lưu bảng tổng hợp được cập nhật theo quy định. Đánh đổi là chi phí cập nhật, lưu trữ và độ trễ làm mới. Nếu báo cáo cần con số tức thời, phải xác nhận bảng tổng hợp có đáp ứng yêu cầu không.
+**Precomputation/materialization:** instead of computing revenue reports from raw history on every page open, systems maintain summary tables updated per policy. The trade-off is update cost, storage, and refresh lag. If real-time exactness is required, confirm whether materialized views satisfy it.
 
-**Tái sử dụng cấu trúc dữ liệu:** ví dụ xây `set` một lần để tra cứu nhiều lần thay vì duyệt `list` ở mỗi truy vấn. Việc xây `set` cần `O(n)` thời gian trung bình và bộ nhớ bổ sung; phép tra cứu membership trung bình thường gần `O(1)`, nhưng không bảo đảm mọi trường hợp có chi phí hằng.
+**Reusing data structures:** e.g., building a `set` once for many lookups instead of scanning a `list` every query. Constructing a `set` takes `O(n)` average time and extra memory; average membership checks run near `O(1)`, though worst-case constant time is not guaranteed.
 
-Tất cả các cách này đều là bài toán **trả chi phí một lần rồi dùng lại nhiều lần**. Khác biệt nằm ở đơn vị tái sử dụng, thời gian sống và quy tắc đúng đắn.
+All these share the pattern **pay setup once, reuse many times**. They differ in unit of reuse, lifetime, and correctness invariants.
 
-## 9. So sánh: batching, caching và thuật toán tốt hơn
+## 9. Comparing batching, caching, and better algorithms
 
-Giả sử dịch vụ cần tìm 20 mã sản phẩm. Trong đó có 5 mã bị lặp, còn lại 15 mã khác nhau; dữ liệu được lấy từ cơ sở dữ liệu qua mạng.
+Suppose a service needs 20 product SKUs: 5 are duplicates, leaving 15 distinct SKUs fetched from a networked database.
 
-| Phương án | Việc tiết kiệm | Chi phí/điều kiện còn lại |
+| Option | What it saves | Remaining costs/conditions |
 | --- | --- | --- |
-| Gọi riêng 20 lần | Không có tối ưu | 20 round trip và chi phí DB |
-| Loại trùng rồi gọi riêng | 5 lần tra cứu trùng | 15 round trip |
-| Gộp 15 mã thành một query | Chi phí nhiều round trip | Cần map lại đầu ra, xử lý missing |
-| Cache 15 mã trong ứng dụng | Lần tra cứu sau có thể không hỏi DB | Cache miss, freshness, memory, invalidation |
-| Thay cấu trúc/index DB tốt hơn | Giảm chi phí truy vấn bên trong DB | Index chiếm lưu trữ, chi phí cập nhật |
-| Kết hợp các cách | Có thể giảm nhiều phần chi phí | Nguy cơ phức tạp, khó đo riêng tác dụng |
+| Call individually 20 times | No optimization | 20 round trips and DB cost |
+| Deduplicate then call individually | 5 duplicate lookups | 15 round trips |
+| Batch 15 SKUs into one query | Multi-round-trip overhead | Output remapping, missing-item handling |
+| Cache 15 SKUs in app | Subsequent lookups may skip DB | Cache misses, freshness, memory, invalidation |
+| Better DB structure/index | Cuts query cost inside DB | Index storage and write-update cost |
+| Combine approaches | Can reduce multiple cost sources | Added complexity, harder isolated measurement |
 
-Điều quyết định là **nút thắt**. Nếu việc xử lý kết quả CPU chiếm gần toàn bộ thời gian, giảm round trip có thể ít tác dụng. Nếu DB bị nghẽn vì nhiều truy vấn nhỏ, caching và batching có thể giảm tải đáng kể. Nếu dữ liệu thay đổi liên tục và cần tính nhất quán cao, cache liên request có thể tạo nhiều rủi ro hơn lợi ích.
+The **bottleneck** decides. If CPU result processing dominates runtime, cutting round trips helps little. If the DB chokes on tiny queries, caching and batching ease load sharply. If data mutates constantly with strict consistency needs, cross-request caching can add more risk than value.
 
-### 9.1. Góc nhìn định luật Amdahl
+### 9.1. Amdahl's Law perspective
 
-Giả sử một request mất 200 ms, trong đó 150 ms ở phần truy vấn có thể tối ưu; 50 ms còn lại không đổi. Dù làm truy vấn nhanh gấp 5 lần, thời gian tổng dự kiến là:
+Suppose a request takes 200 ms, with 150 ms in optimizable queries and 50 ms unchanged. Even speeding queries up 5x yields expected total time:
 
 ```text
 T_new = 150/5 + 50 = 80 ms
-Speedup_total = 200/80 = 2,5 lần
+Speedup_total = 200/80 = 2.5x
 ```
 
-Không thể kết luận request nhanh gấp 5 lần chỉ từ việc một thành phần đã nhanh gấp 5. Với batching và caching cũng vậy: hãy đo phần thời gian thực sự được loại bỏ trong **toàn bộ request**.
+You cannot claim the request becomes 5x faster merely because one component sped up 5x. Same for batching and caching: measure the actual time eliminated from the **whole request**.
 
-## 10. Batch và cache ảnh hưởng đến độ tin cậy như thế nào?
+## 10. How do batching and caching affect reliability?
 
-Tối ưu hiệu năng có thể thay đổi semantics của hệ thống, nhất là khi có dữ liệu, giao dịch và retry.
+Performance optimizations can alter system semantics, especially around data, transactions, and retries.
 
-### 10.1. Lỗi từng phần trong một lô
+### 10.1. Partial failures in a batch
 
-Giả sử gửi một lô 100 yêu cầu ghi DB. Có thể xảy ra:
+Suppose you send a batch of 100 DB writes. Possible outcomes:
 
-- Lô là một transaction: hoặc tất cả commit, hoặc tất cả rollback.
-- Backend xử lý từng mục: 97 mục thành công, 3 mục lỗi.
-- Request timeout sau khi backend đã xử lý một số hoặc toàn bộ mục nhưng client chưa biết kết quả.
-- Một bản ghi vi phạm ràng buộc khiến các mục khác bị ảnh hưởng tùy cơ chế API.
+- The batch is one transaction: all commit or all roll back.
+- Backend processes item by item: 97 succeed, 3 fail.
+- Request times out after the backend processed some or all items, leaving the client uncertain.
+- One constraint-violating record affects others depending on API behavior.
 
-Cần **đọc và định nghĩa chính xác hợp đồng của backend**. Nếu có partial success, API nên cung cấp trạng thái theo mã định danh từng mục; nếu hệ thống yêu cầu tính nguyên tử, cần giao dịch hoặc cơ chế bảo đảm phù hợp. Việc retry toàn bộ lô sau timeout có thể tạo bản ghi trùng nếu thiếu idempotency.
+**Read and specify the exact backend contract.** With partial success, the API should report status per item ID; if atomicity is required, use transactions or suitable guarantees. Retrying an entire batch after a timeout can duplicate records without idempotency.
 
-### 10.2. Cache và yêu cầu truy cập
+### 10.2. Caching and access control
 
-Nếu dữ liệu liên quan đến người dùng hoặc tổ chức, việc tái sử dụng kết quả giữa các request phải giữ được ranh giới phân quyền. Cùng một URL hoặc mã tài nguyên chưa chắc được phép chia sẻ response giữa hai tài khoản.
+When data belongs to users or organizations, reusing results across requests must respect authorization boundaries. Two accounts sharing a URL or resource ID may not be allowed to share cached responses.
 
-Cần kiểm tra:
+Check:
 
-- Cache key có xét đúng phạm vi truy cập, tenant và quyền?
-- Response có thể chứa dữ liệu riêng tư hay thông tin nhạy cảm?
-- Chính sách HTTP cache cho phép lưu ở shared cache không?
-- Khi quyền thay đổi hoặc tài khoản bị thu hồi, dữ liệu cũ có tiếp tục được phục vụ sai không?
-- Log và metric có vô tình lộ dữ liệu nằm trong key hay payload không?
+- Do cache keys include access scope, tenant, and permissions?
+- Could responses contain private or sensitive fields?
+- Do HTTP cache headers permit storing in shared caches?
+- When permissions change or accounts are revoked, could stale data still be served improperly?
+- Do logs or metrics accidentally expose sensitive data inside keys or payloads?
 
-Một cache hit nhanh nhưng tiết lộ dữ liệu không được phép là **thất bại về tính đúng và bảo mật**.
+A fast cache hit leaking unauthorized data is a **correctness and security failure**.
 
-### 10.3. Batching và độ trễ ở đuôi phân bố
+### 10.3. Batching and tail latency
 
-Một lô lớn có thể khiến một phần tử rất chậm giữ kết quả của cả lô, hoặc khiến lỗi một phần kéo dài nhiều request. Các hệ thống cần kiểm tra **p50, p95, p99**, thời gian chờ gom lô và tỷ lệ lỗi từng mục, thay vì chỉ thời gian xử lý lô trung bình.
+A large batch can let one slow item stall the entire batch's response, or let one partial error delay many requests. Monitor **p50, p95, p99**, batch-collection wait time, and per-item failure rate—not just average batch time.
 
-### 10.4. Cache miss khi quá tải
+### 10.4. Cache misses under overload
 
-Cache có thể giảm mạnh truy vấn DB ở trạng thái bình thường. Nhưng khi cache mất hiệu lực hàng loạt, restart hoặc cache server hỏng, DB có thể phải phục vụ toàn bộ lưu lượng đột ngột. Thiết kế tin cậy cần đo năng lực nguồn dữ liệu khi hit rate giảm, giới hạn đồng thời truy vấn lại và có phương án suy giảm an toàn.
+Caching can dramatically cut DB queries during normal operation. Yet if caches expire en masse, restart, or go down, the DB may suddenly receive full traffic. Reliable designs measure backend capacity at degraded hit rates, bound concurrent backfill queries, and provide graceful degradation.
 
-## 11. Đo lường: tối ưu chi phí thực thay vì đếm lời gọi
+## 11. Measurement: optimizing real cost instead of counting calls
 
-Một kế hoạch đo có thể theo các bước:
+A measurement plan can follow these steps:
 
-1. **Chọn workload:** số phần tử/request, tỷ lệ trùng, kích thước payload, tỷ lệ cache hit/miss, dữ liệu nhỏ và lớn, độ đồng thời.
-2. **Chốt hợp đồng:** đầu ra, thứ tự, thiếu dữ liệu, phiên bản, quyền truy cập, lỗi một phần.
-3. **Đo baseline:** p50/p95/p99, throughput, CPU, RAM, query count, round trip, DB load, tỷ lệ lỗi.
-4. **Thay đổi một cơ chế:** ví dụ chỉ batching, hoặc chỉ cache; giữ các điều kiện đo tương ứng.
-5. **Đo lại:** chú ý chi phí gom lô và thời gian chờ, chi phí làm mới, bộ nhớ và các request thất bại.
-6. **Kiểm thử tính đúng đắn:** so sánh kết quả, trường hợp biên, tính nhất quán và hành vi retry.
-7. **Thử tải bất lợi:** cache lạnh, burst, lỗi backend, lô quá lớn, dữ liệu thay đổi trong khi xử lý.
-8. **Kết luận theo phạm vi:** ghi điều kiện thực nghiệm và những trường hợp hiệu quả giảm hoặc đảo chiều.
+1. **Choose workload:** items/request, duplication rate, payload size, hit/miss ratio, small vs. large inputs, concurrency.
+2. **Lock down contract:** output format, ordering, missing items, versions, access rights, partial failures.
+3. **Measure baseline:** p50/p95/p99, throughput, CPU, RAM, query count, round trips, DB load, error rate.
+4. **Change one mechanism:** e.g., only batching or only caching under matching conditions.
+5. **Re-measure:** watch batch-formation wait, refresh cost, memory, and failed requests.
+6. **Test correctness:** compare outputs, edge cases, consistency, and retry behavior.
+7. **Adverse load testing:** cold cache, bursts, backend failures, oversized batches, concurrent data mutations.
+8. **Scoped conclusion:** state experimental conditions and cases where gains shrink or reverse.
 
-| Chỉ số | Cho biết điều gì? | Cần kết hợp với |
+| Metric | What does it show? | Pair with |
 | --- | --- | --- |
-| Lời gọi DB/request | Tác động của batching và dedup | Thời gian DB, rows scanned, lock wait |
-| Số phần tử/lô | Mức gộp thực tế | Thời gian chờ lô, p95/p99 |
-| Cache hit rate | Mức tái sử dụng | Freshness, miss latency, memory |
-| P95/p99 latency | Trải nghiệm phần request chậm | Timeout, tỷ lệ lỗi, phân đoạn workload |
-| Throughput thành công | Số công việc hoàn tất hữu ích | Tỷ lệ từ chối, request trùng/retry |
-| RAM và cache evictions | Chi phí lưu trữ kết quả | GC, OOM, chi phí rebuild |
-| DB CPU/IOPS và query plan | Tải thật ở backend | Concurrency và queue wait |
-| Tỷ lệ dữ liệu cũ/sai | Rủi ro tính nhất quán | Hợp đồng nghiệp vụ, invalidation |
+| DB calls/request | Impact of batching and dedup | DB duration, rows scanned, lock waits |
+| Items/batch | Actual batching factor | Batch wait time, p95/p99 |
+| Cache hit rate | Reuse effectiveness | Freshness, miss latency, memory |
+| P95/p99 latency | Slow-request experience | Timeouts, error rate, workload breakdown |
+| Successful throughput | Useful completed work | Rejection rate, duplicates/retries |
+| RAM and cache evictions | Storage cost of reuse | GC, OOM, rebuild cost |
+| DB CPU/IOPS and query plan | True backend load | Concurrency and queue wait |
+| Stale/wrong data rate | Consistency risk | Business contract, invalidation |
 
-**Benchmark không thay thế phân tích:** nếu cache hit rate 99% trên dữ liệu thử gồm vài khóa lặp liên tục nhưng dữ liệu thực có hàng triệu khóa mới, kết quả đo sẽ đánh giá quá cao lợi ích. Nếu batch thử trên 10 phần tử nhưng production có lô 50.000 phần tử, có thể bỏ sót giới hạn RAM hoặc payload.
+**Benchmarks do not replace analysis:** if test traffic achieves a 99% hit rate on a handful of repeating keys while production sees millions of fresh keys, tests wildly overestimate gains. If batch tests use 10 items while production sends 50,000, RAM or payload limits may go unnoticed.
 
-### 11.1. Đo riêng chi phí khởi tạo
+### 11.1. Measuring startup cost separately
 
-Có thể so ba nhóm với cùng quy mô công việc:
+Compare three groups on equal total work:
 
-- Chạy 100 lần riêng lẻ trên cùng kết nối đã làm nóng.
-- Chạy một lô 100 phần tử trên cùng kết nối.
-- Lặp phép đo khi dùng kết nối mới hoặc cache lạnh, nếu hệ thống có trường hợp đó.
+- 100 individual calls over a warmed connection.
+- One batch of 100 items over the same connection.
+- Repeat with cold connections or cold caches if applicable in production.
 
-Việc phân biệt kết nối nóng/lạnh và cache nóng/lạnh giúp tránh nhầm lợi ích connection pooling với lợi ích batching hay caching dữ liệu. Cần xem biến động của nhiều lần đo, không khẳng định tốc độ chỉ dựa trên một lần chạy.
+Separating warm/cold connections from warm/cold data prevents confusing connection-pooling gains with batching or data-caching gains. Examine variance across multiple runs rather than claiming speed from one trial.
 
-### 11.2. Đo công việc “có ích”
+### 11.2. Measuring “useful” work
 
-Một số hệ thống có retry và công việc trùng. Đếm request hoàn tất chưa chắc bằng đếm tác vụ nghiệp vụ hoàn tất. Nếu gửi hai lần cùng một đơn hàng và trả hai HTTP 200, có thể chỉ có một đơn nghiệp vụ duy nhất cần được ghi. Hãy theo dõi định danh công việc, số lượng yêu cầu đến, số công việc duy nhất và kết quả cuối để đánh giá đúng.
+Systems often involve retries and duplicates. Completed HTTP requests do not necessarily equal completed business tasks. Submitting the same order twice with two HTTP 200 responses may still represent only one valid order. Track work IDs, incoming requests, unique business jobs, and final state to evaluate accurately.
 
-## 12. Checklist quyết định trước khi tối ưu
+## 12. Decision checklist before optimizing
 
-1. **Điểm nghẽn:** đã có profile, trace hoặc metric cho thấy chi phí nào đang chi phối?
-2. **Chi phí cố định:** đó là overhead mỗi lời gọi, mỗi kết nối hay mỗi lần khởi tạo?
-3. **Tương thích batching:** các công việc có thể gom mà vẫn giữ hợp đồng và thứ tự cần thiết?
-4. **Giới hạn kích thước:** có max items, bytes, wait, deadline và concurrency?
-5. **Tác dụng phụ:** xử lý lô có làm thay đổi transaction, rollback, retry hoặc idempotency?
-6. **Điều kiện reuse:** kết quả phụ thuộc những đầu vào, quyền, thời gian và phiên bản nào?
-7. **Freshness:** TTL, invalidation và mức dữ liệu cũ cho phép đã rõ?
-8. **Bộ nhớ:** dữ liệu cache, kích thước lô và kết nối giữ lại có giới hạn?
-9. **Hành vi khi lỗi:** cache miss hàng loạt, backend chậm và lỗi từng mục đã có chính sách?
-10. **Đo lường:** có so sánh cùng workload, bao gồm p95/p99, throughput, lỗi và resource?
-11. **Hồi quy:** có test bảo vệ đầu ra, dữ liệu cũ, quyền truy cập và hành vi thay đổi có chủ đích?
-12. **Triển khai:** có cơ chế theo dõi sau khi bật tối ưu và cách quay về khi kết quả xấu?
+1. **Bottleneck:** do profiles, traces, or metrics show which cost dominates?
+2. **Fixed cost:** is overhead per call, per connection, or per initialization?
+3. **Batch compatibility:** can tasks be grouped while preserving contracts and required ordering?
+4. **Size limits:** are max items, bytes, wait time, deadlines, and concurrency bounded?
+5. **Side effects:** does batching alter transactions, rollbacks, retries, or idempotency?
+6. **Reuse conditions:** which inputs, permissions, time bounds, and versions affect outputs?
+7. **Freshness:** are TTL, invalidation, and acceptable staleness defined?
+8. **Memory:** are cache size, batch buffers, and pooled connections bounded?
+9. **Failure behavior:** are stampedes, slow backends, and partial item errors handled?
+10. **Measurement:** are comparisons run on identical workloads covering p95/p99, throughput, errors, and resources?
+11. **Regression:** do tests guard output equivalence, staleness, access control, and intentional behavior?
+12. **Rollout:** are post-enablement monitoring and rollback mechanisms in place?
 
-## 13. Bài tập thực hành
+## 13. Practice exercises
 
-### Bài A — Phân bổ chi phí cố định
+### Exercise A — Amortizing fixed costs
 
-Một dịch vụ xử lý 120 bản ghi. Mỗi lời gọi tốn 6 ms khởi tạo, mỗi bản ghi tốn 0,1 ms xử lý. Giả sử xử lý tuần tự, một lô không có overhead gom bổ sung.
+A service processes 120 records. Each call incurs 6 ms setup, and each record takes 0.1 ms processing. Assume sequential execution and one batch has zero extra assembly overhead.
 
-1. Tính tổng thời gian của 120 lời gọi riêng.
-2. Tính thời gian một lô 120 bản ghi.
-3. Tính tốc độ cải thiện theo mô hình.
-4. Nêu ít nhất ba lý do kết quả đo ngoài thực tế có thể khác.
+1. Calculate total time for 120 individual calls.
+2. Calculate time for one batch of 120 records.
+3. Calculate the model speedup.
+4. Name at least three reasons real-world measurements might differ.
 
-*Đáp án đối chiếu:* riêng lẻ `120 × 6,1 = 732 ms`; một lô `6 + 120 × 0,1 = 18 ms`; tốc độ theo mô hình `732/18 ≈ 40,7` lần. Kết quả thực còn phụ thuộc độ đồng thời, payload, chi phí gom lô và backend.
+*Reference answer:* individual `120 × 6.1 = 732 ms`; one batch `6 + 120 × 0.1 = 18 ms`; model speedup `732/18 ≈ 40.7x`. Real results depend on concurrency, payloads, batching overhead, and backend behavior.
 
-### Bài B — Điểm hòa vốn
+### Exercise B — Break-even point
 
-Mỗi lời gọi có chi phí cố định 4 ms. Gom một lô phát sinh thêm 10 ms tổ chức; chi phí biến đổi trên mỗi phần tử như nhau. Tìm số phần tử nhỏ nhất để gộp lô tiết kiệm thời gian theo mô hình tuần tự.
+Each call has a 4 ms fixed cost. Forming a batch adds 10 ms coordination overhead; variable per-item cost is identical. Find the minimum item count where batching saves time in the sequential model.
 
-*Đáp án đối chiếu:* `(n - 1) × 4 > 10`, nên `n >= 4`. Tại `n = 3`, phần tiết kiệm 8 ms chưa đủ bù chi phí tổ chức 10 ms.
+*Reference answer:* `(n - 1) × 4 > 10`, so `n >= 4`. At `n = 3`, saving 8 ms does not cover the 10 ms coordination cost.
 
-### Bài C — Giữ hợp đồng khi loại trùng và gom lô
+### Exercise C — Preserving contract when deduplicating and batching
 
-Từ danh sách `["A", "B", "A", "missing", "C"]`, hãy viết kết quả mong đợi nếu `A`, `B`, `C` có dữ liệu còn `missing` không tồn tại. Giải thích vì sao không thể trả một dictionary trực tiếp thay cho danh sách nếu người dùng cần kết quả theo đúng vị trí ban đầu. Bổ sung kiểm thử lô lớn hơn `batch_size` và lô rỗng.
+Given `["A", "B", "A", "missing", "C"]`, write the expected output if `A`, `B`, `C` exist and `missing` does not. Explain why returning a dictionary directly instead of a list fails if callers need results in original positional order. Add tests for batches larger than `batch_size` and empty batches.
 
-### Bài D — Thiết kế cache key
+### Exercise D — Designing cache keys
 
-Giá sản phẩm phụ thuộc mã sản phẩm, loại tiền, hạng khách hàng và phiên bản bảng giá. Hãy đề xuất khóa cache, quy tắc làm mới và kiểm thử đảm bảo giá của hai hạng khách không bị nhầm. Cho biết tại sao chỉ dùng mã sản phẩm là chưa đủ.
+Product price depends on product ID, currency, customer tier, and price-list version. Propose a cache key, refresh rule, and test ensuring two customer tiers never get mixed prices. Explain why product ID alone is insufficient.
 
-### Bài E — Chọn max wait và max size
+### Exercise E — Choosing max wait and max size
 
-Một dịch vụ nhận trung bình 2 công việc/giây, mỗi công việc phải có phản hồi trong 500 ms kể từ khi vào. Phương án chỉ chờ đủ 100 việc mới chạy lô sẽ gây vấn đề gì? Hãy đề xuất giới hạn kích thước, giới hạn thời gian chờ và cách xét deadline. Giải thích việc giới hạn `max_wait` không tự bảo đảm toàn bộ thời gian phản hồi dưới 500 ms.
+A service receives 2 jobs/second on average, and each job needs a response within 500 ms of arrival. Why does waiting strictly for 100 jobs cause trouble? Propose size limits, wait-time limits, and deadline checks. Explain why bounding `max_wait` alone does not guarantee total response time stays under 500 ms.
 
-### Bài F — Cache stampede
+### Exercise F — Cache stampede
 
-Một khóa báo cáo được 2.000 người dùng truy cập gần như đồng thời đúng lúc TTL hết hạn. Hãy mô tả số lần truy vấn DB có thể tăng ra sao nếu mọi cache miss tự gọi DB, và đề xuất cơ chế single-flight, jitter hoặc làm mới sớm. Thử bổ sung điều kiện lỗi DB để đánh giá cơ chế phục hồi.
+A report key is accessed by 2,000 users nearly simultaneously right as its TTL expires. Describe how DB query volume can surge if every miss queries the DB directly, and propose single-flight, jitter, or early refresh. Add a DB failure condition to evaluate recovery behavior.
 
-### Bài G — Chọn cải tiến dựa trên đo đạc
+### Exercise G — Choosing optimizations from measurements
 
-Một API có tổng thời gian 300 ms: 20 ms tính toán, 230 ms truy vấn DB, 50 ms tuần tự hóa và truyền. Nhóm định làm tính toán nhanh gấp 4, hoặc giảm phần DB từ 230 xuống 70 ms bằng cách gộp truy vấn. Theo giả định các phần khác không đổi, tính tổng thời gian mới của từng phương án và giải thích nên ưu tiên đo kiểm phương án nào.
+An API takes 300 ms total: 20 ms compute, 230 ms DB queries, 50 ms serialization and transfer. The team considers making compute 4x faster, or cutting DB time from 230 to 70 ms by batching queries. Assuming other parts stay fixed, compute new totals for each option and explain which to benchmark first.
 
-*Đáp án đối chiếu:* tối ưu CPU còn `20/4 + 230 + 50 = 285 ms`; giảm phần DB còn `20 + 70 + 50 = 140 ms`. Các số là dự đoán theo mô hình, cần kiểm tra tính đúng đắn và đo thật.
+*Reference answer:* CPU optimization yields `20/4 + 230 + 50 = 285 ms`; DB reduction yields `20 + 70 + 50 = 140 ms`. Numbers are model predictions; verify correctness and measure in practice.
 
-**Tiêu chí tự đánh giá:** Có thể phân biệt overhead một lần gọi với chi phí biến đổi; tính được lợi ích batching dưới giả định rõ; biết lúc nào reuse hợp lệ; trình bày các rủi ro về dữ liệu cũ, bộ nhớ, thứ tự, lỗi từng phần và đo được thay đổi ở độ trễ toàn hệ thống.
+**Self-assessment criteria:** Can distinguish per-call overhead from variable cost; compute batching gains under clear assumptions; recognize when reuse is valid; articulate risks of stale data, memory, ordering, and partial failures; and measure impact on end-to-end latency.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-**Chi phí cố định** khiến nhiều công việc nhỏ, dù thuật toán đơn giản, có thể trở nên tốn kém khi bị chia thành quá nhiều lời gọi. **Batching** phân bổ overhead lên nhiều phần tử; **deduplication và caching** tránh lặp lại những việc tương đương; **pooling và precomputation** tái sử dụng tài nguyên hoặc kết quả đã chuẩn bị.
+**Fixed costs** can make small, algorithmically simple tasks expensive when split into too many separate calls. **Batching** amortizes overhead across items; **deduplication and caching** avoid repeating equivalent work; **pooling and precomputation** reuse prepared resources or results.
 
-Những kỹ thuật này chỉ có lợi khi phù hợp với hợp đồng nghiệp vụ và workload. Lô quá lớn có thể làm tăng độ trễ chờ và bộ nhớ; cache có thể trả dữ liệu cũ hoặc sai quyền; retry một lô thất bại có thể tạo tác dụng phụ lặp. Hãy bắt đầu từ bằng chứng đo đạc, kiểm tra tính đúng đắn và đo lại toàn bộ luồng xử lý. Đó là cách biến kiến thức về thuật toán, dữ liệu, mạng và cơ sở dữ liệu thành cải thiện hiệu năng đáng tin cậy.
+These techniques pay off only when aligned with business contracts and workloads. Oversized batches raise wait latency and memory; caches can serve stale or unauthorized data; retrying a failed batch can cause duplicate side effects. Start from measurement evidence, verify correctness, and re-measure the full processing path. That is how knowledge of algorithms, data, networking, and databases turns into reliable performance gains.

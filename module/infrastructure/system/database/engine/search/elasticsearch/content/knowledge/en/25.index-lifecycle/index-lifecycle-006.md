@@ -1,33 +1,33 @@
-# Shrink, Split, Clone và các điều kiện thực hiện
+# Shrink, Split, Clone, and Execution Prerequisites
 
-Số lượng primary shard của một index Elasticsearch được xác định khi tạo index. Khi index đã chứa dữ liệu, ta không thể đổi trực tiếp số primary shard bằng cách cập nhật setting. Nếu cần giảm shard để tiết kiệm tài nguyên, tăng shard để phân phối tải hoặc tạo một bản index độc lập với cùng dữ liệu, Elasticsearch cung cấp ba thao tác: **shrink**, **split** và **clone**.
+The number of primary shards for an Elasticsearch index is set at index creation time. Once an index holds data, you cannot directly change its primary shard count by updating settings. When you need to reduce shards to save resources, increase shards to distribute load, or create an independent copy of the same data, Elasticsearch provides three operations: **shrink**, **split**, and **clone**.
 
-Cả ba thao tác đều tạo ra một index đích mới từ index nguồn. Chúng giữ nguyên document và mapping của nguồn, đồng thời có thể kế thừa phần lớn cấu hình index. Điểm khác biệt nằm ở số primary shard của index đích và các điều kiện phân bổ shard. Vì vậy, trước khi chạy cần xác định mục tiêu, kiểm tra routing và allocation, khóa ghi nguồn, sau đó xác minh index đích trước khi chuyển ứng dụng sang sử dụng.
+All three operations create a new target index from a source index. They preserve the source's documents and mappings and can inherit most index settings. The difference lies in the target index's primary shard count and shard allocation constraints. Therefore, before running any of them, clarify the objective, verify routing and allocation, block writes on the source, and verify the target index before cutting applications over.
 
-## 1. Phân biệt ba thao tác
+## 1. Distinguishing the three operations
 
-| Thao tác | Thay đổi primary shard | Mục đích thường gặp | Điều kiện riêng quan trọng |
+| Operation | Primary shard change | Common purpose | Key specific prerequisites |
 |---|---|---|---|
-| Shrink | Giảm số shard | Gộp index cũ có nhiều shard nhỏ thành index ít shard hơn | Các primary shard của nguồn phải nằm trên cùng một node; số shard đích phải là ước số của số shard nguồn |
-| Split | Tăng số shard | Tạo index có nhiều shard hơn để phân phối dữ liệu và tải | Số shard đích phải phù hợp với `index.number_of_routing_shards` và là bội số của số shard nguồn |
-| Clone | Giữ nguyên số shard | Tạo một index độc lập có cùng cấu trúc shard, ví dụ để đổi một số setting hoặc phục vụ một mục đích khác | Không đổi số primary shard; vẫn cần nguồn ở trạng thái read-only và khỏe mạnh |
+| Shrink | Decreases shard count | Consolidate old indices with many small shards into fewer shards | Source primary shards must reside on the same node; target shard count must be a factor of source shard count |
+| Split | Increases shard count | Create an index with more shards to spread data and load | Target shard count must align with `index.number_of_routing_shards` and be a multiple of source shard count |
+| Clone | Keeps shard count unchanged | Create an independent index with the same shard layout, e.g., to change certain settings or serve another purpose | Primary shard count stays identical; source must still be read-only and healthy |
 
-Ví dụ, một index có 12 primary shard có thể shrink thành 6, 4, 3, 2 hoặc 1 shard. Một index có 2 primary shard và `number_of_routing_shards` bằng 8 có thể split thành 4 hoặc 8 shard. Clone index đó vẫn có 2 primary shard.
+For example, an index with 12 primary shards can shrink to 6, 4, 3, 2, or 1 shard. An index with 2 primary shards and `number_of_routing_shards` equal to 8 can split to 4 or 8 shards. Cloning that index retains 2 primary shards.
 
-Các thao tác này không thay thế Reindex. Shrink, Split và Clone sao chép dữ liệu cùng cấu trúc mapping hiện có; nếu cần đổi kiểu field, analyzer, cấu trúc document hoặc lọc/chuyển đổi dữ liệu thì cần tạo index mới và dùng Reindex hoặc một luồng ingest phù hợp.
+These operations do not replace Reindex. Shrink, Split, and Clone copy existing data with the existing mapping structure; if you need to change field types, analyzers, document structure, or filter/transform documents, create a new index and use Reindex or an appropriate ingest pipeline.
 
-## 2. Các điều kiện chung trước khi thực hiện
+## 2. General prerequisites before execution
 
-Trước khi chạy shrink, split hoặc clone, cần kiểm tra những điều kiện sau:
+Before running shrink, split, or clone, verify the following conditions:
 
-1. **Index nguồn không còn nhận ghi.** Đặt `index.blocks.write` thành `true` để ngăn request ghi mới trong lúc tạo index đích. Với index đang nhận dữ liệu liên tục, hãy rollover hoặc chuyển writer sang index khác trước khi khóa nguồn.
-2. **Cluster và shard ở trạng thái ổn định.** Kiểm tra cluster health, primary shard đã active, không có recovery hoặc relocation bất thường. Các thao tác này thường yêu cầu nguồn có health `green`; hãy xử lý shard `unassigned` trước khi tiếp tục.
-3. **Index đích chưa tồn tại.** Tên đích phải là một tên index hợp lệ và chưa được sử dụng.
-4. **Có đủ dung lượng và năng lực xử lý.** Elasticsearch có thể dùng hard link đến segment hiện có nếu điều kiện filesystem cho phép. Nếu không thể dùng hard link, dữ liệu có thể phải được sao chép, làm tăng dung lượng đĩa và I/O cần thiết.
-5. **Kiểm tra allocation và routing.** Shrink có yêu cầu đặt các primary shard nguồn trên cùng một node. Split bị giới hạn bởi routing shard đã xác định khi tạo nguồn. Clone giữ nguyên số primary shard.
-6. **Lập kế hoạch chuyển alias và khôi phục.** Giữ index nguồn để đối chiếu hoặc rollback cho đến khi xác nhận index đích và ứng dụng hoạt động đúng.
+1. **Source index no longer accepts writes.** Set `index.blocks.write` to `true` to prevent new writes while creating the target index. For indices receiving continuous writes, roll over or switch writers to another index before locking the source.
+2. **Cluster and shards are stable.** Check cluster health, confirm primary shards are active, and ensure no unexpected recoveries or relocations are occurring. These operations typically require `green` health on the source; resolve `unassigned` shards before proceeding.
+3. **Target index does not already exist.** The target name must be a valid, unused index name.
+4. **Sufficient disk space and processing capacity.** Elasticsearch can hard-link existing segments if filesystem conditions allow. If hard links cannot be used, data must be copied, increasing required disk space and I/O.
+5. **Check allocation and routing.** Shrink requires co-locating source primary shards on a single node. Split is constrained by the routing shards defined when the source was created. Clone preserves the primary shard count.
+6. **Plan alias cutover and recovery.** Keep the source index for verification or rollback until the target index and application behavior are confirmed.
 
-Có thể bắt đầu bằng các API kiểm tra:
+You can start with these inspection APIs:
 
 ```http
 GET _cluster/health/orders-logs-000001?wait_for_status=green&timeout=5m
@@ -36,23 +36,23 @@ GET _cat/shards/orders-logs-000001?v
 GET orders-logs-000001/_settings?flat_settings=true&include_defaults=true
 ```
 
-Trong kết quả, chú ý số primary shard, replica, trạng thái từng shard, `index.number_of_routing_shards`, các setting allocation và các write block đang tồn tại. Không nên chạy thao tác chỉ dựa vào việc API tạo index trả về `acknowledged: true`; vẫn cần chờ shard đích được khởi tạo và kiểm tra trạng thái của nó.
+In the output, examine primary shard count, replicas, individual shard states, `index.number_of_routing_shards`, allocation settings, and active write blocks. Do not proceed solely because the creation API returned `acknowledged: true`; wait for target shards to initialize and check their status.
 
-## 3. Shrink: giảm số primary shard
+## 3. Shrink: reducing primary shard count
 
-Shrink tạo index mới có ít primary shard hơn index nguồn. Thao tác này phù hợp với dữ liệu đã ổn định, ít hoặc không còn ghi, chẳng hạn log của tuần trước hoặc dữ liệu lịch sử đã rollover. Giảm số shard giúp giảm overhead quản lý shard, nhưng mỗi shard đích sẽ chứa nhiều dữ liệu hơn.
+Shrink creates a new index with fewer primary shards than the source index. It suits stabilized data with few or no writes, such as last week's logs or rolled-over historical data. Reducing shards lowers shard management overhead, though each target shard will hold more data.
 
-### Điều kiện riêng của Shrink
+### Shrink-specific prerequisites
 
-- Index nguồn phải read-only.
-- Cluster health của nguồn phải `green` tại thời điểm thực hiện.
-- Tất cả primary shard của nguồn phải được cấp phát trên **cùng một node**. Replica không thể nằm trên cùng node với primary tương ứng; có thể tạm giảm replica về 0 trong quy trình chuẩn bị rồi cấu hình lại replica trên index đích.
-- Số primary shard đích phải nhỏ hơn số shard nguồn và phải chia hết số shard nguồn. Ví dụ 12 có thể giảm về 6, 4, 3, 2 hoặc 1; 12 không thể shrink trực tiếp về 5.
-- Node chứa các primary shard cần đủ dung lượng và tài nguyên để tạo index đích.
+- The source index must be read-only.
+- Source index health must be `green` at execution time.
+- All primary shards of the source must be allocated on the **same node**. Replicas cannot reside on the same node as their corresponding primaries; you can temporarily reduce replicas to 0 during preparation and reconfigure replicas on the target index afterward.
+- The target primary shard count must be smaller than the source count and must evenly divide the source shard count. For instance, 12 can shrink to 6, 4, 3, 2, or 1; 12 cannot shrink directly to 5.
+- The node hosting the primary shards must have sufficient disk space and resources to build the target index.
 
-### Quy trình thực hiện
+### Execution procedure
 
-Giả sử `orders-logs-000001` có 12 primary shard. Ta muốn shrink thành index có 2 primary shard. Trước tiên khóa ghi, giảm replica để có thể gom các primary shard về một node:
+Suppose `orders-logs-000001` has 12 primary shards and we want to shrink it to 2 primary shards. First block writes and reduce replicas so primary shards can be consolidated onto one node:
 
 ```http
 PUT orders-logs-000001/_settings
@@ -63,14 +63,14 @@ PUT orders-logs-000001/_settings
 }
 ```
 
-`es-data-02` là ví dụ tên node; hãy thay bằng node thực tế có đủ dung lượng. Setting allocation buộc các shard nguồn được phân bổ theo node đã chọn. Theo dõi cho đến khi tất cả primary shard nằm trên node đó và index trở lại trạng thái `green`:
+`es-data-02` is an example node name; replace it with an actual node having sufficient capacity. The allocation setting forces source shards onto the chosen node. Monitor until all primary shards reside on that node and the index returns to `green`:
 
 ```http
 GET _cat/shards/orders-logs-000001?v
 GET _cluster/health/orders-logs-000001?wait_for_status=green&timeout=10m
 ```
 
-Khi điều kiện đã đạt, gọi Shrink API:
+Once conditions are satisfied, call the Shrink API:
 
 ```http
 POST orders-logs-000001/_shrink/orders-logs-000001-shrunk
@@ -83,7 +83,7 @@ POST orders-logs-000001/_shrink/orders-logs-000001-shrunk
 }
 ```
 
-Index đích được tạo trên node chứa các primary shard nguồn. Sau khi thao tác hoàn tất, bỏ ràng buộc allocation trên index đích và đặt lại số replica mong muốn:
+The target index is created on the node hosting the source primary shards. After completion, clear the allocation constraint on the target index and restore the desired replica count:
 
 ```http
 PUT orders-logs-000001-shrunk/_settings
@@ -93,19 +93,19 @@ PUT orders-logs-000001-shrunk/_settings
 }
 ```
 
-Chờ replica được cấp phát và kiểm tra index đích có health `green`. Nếu muốn tiếp tục ghi vào index đích, kiểm tra `index.blocks.write` của nó và bỏ write block sau khi đã sẵn sàng chuyển writer. Giữ nguồn read-only để có thể đối chiếu trong thời gian nghiệm thu.
+Wait for replicas to allocate and verify `green` health on the target index. If you intend to resume writing to the target index, check its `index.blocks.write` setting and remove the write block once ready to switch writers. Keep the source read-only for cross-checking during acceptance validation.
 
-Trong môi trường có nhiều node, nên xem trước dung lượng đĩa, disk watermark và các ràng buộc allocation. Nếu node đích không đủ chỗ hoặc shard không thể tập trung về node được chọn, Shrink sẽ chờ hoặc thất bại. Việc giảm replica chỉ là bước chuẩn bị; cần khôi phục mức replica phù hợp sau khi index đích đã được phân bổ bình thường.
+In multi-node environments, check disk capacity, disk watermarks, and allocation constraints beforehand. If the target node lacks space or shards cannot move to the chosen node, Shrink will wait or fail. Reducing replicas is purely preparatory; restore appropriate replica levels once the target index allocates normally.
 
-## 4. Split: tăng số primary shard
+## 4. Split: increasing primary shard count
 
-Split tạo index đích có nhiều primary shard hơn index nguồn. Thao tác hữu ích khi index được tạo ban đầu với ít shard và sau đó lưu lượng truy vấn hoặc khối lượng dữ liệu tăng. Split không phải là cách tăng shard tùy ý: khả năng chia đã được giới hạn bởi `index.number_of_routing_shards` của index nguồn.
+Split creates a target index with more primary shards than the source index. This helps when an index starts with few shards and query traffic or data volume later grows. Split cannot increase shards arbitrarily: split capacity is bounded by `index.number_of_routing_shards` on the source index.
 
-### Lập kế hoạch routing shard
+### Planning routing shards
 
-`index.number_of_routing_shards` xác định không gian routing mà index có thể dùng để split trong tương lai. Setting này cần được xác định khi tạo index; không thể tăng tùy ý sau khi index đã tồn tại.
+`index.number_of_routing_shards` defines the routing space the index can use for future splits. This setting must be defined at index creation; it cannot be increased arbitrarily after the index exists.
 
-Ví dụ tạo index với 2 primary shard và 8 routing shard:
+Example creating an index with 2 primary shards and 8 routing shards:
 
 ```http
 PUT orders-events-000001
@@ -125,11 +125,11 @@ PUT orders-events-000001
 }
 ```
 
-Với ví dụ này, index có thể split từ 2 lên 4 hoặc 8 primary shard. Số shard đích phải là bội số của số primary shard nguồn và là ước số hợp lệ của `number_of_routing_shards`. Nếu không thiết kế đủ routing shard từ đầu, index có thể không split được đến số shard mong muốn; khi đó cần cân nhắc Reindex sang index mới được tạo với routing phù hợp.
+With this configuration, the index can split from 2 up to 4 or 8 primary shards. The target shard count must be a multiple of the source primary shard count and a valid factor of `number_of_routing_shards`. If sufficient routing shards were not planned up front, the index may not be able to split to the desired shard count; in that case, consider Reindex into a new index created with suitable routing.
 
-### Thực hiện Split
+### Executing Split
 
-Đảm bảo index nguồn không còn ghi và cluster đã ổn định:
+Ensure the source index receives no writes and the cluster is stable:
 
 ```http
 PUT orders-events-000001/_settings
@@ -140,7 +140,7 @@ PUT orders-events-000001/_settings
 GET _cluster/health/orders-events-000001?wait_for_status=green&timeout=5m
 ```
 
-Sau đó split thành 4 primary shard:
+Then split into 4 primary shards:
 
 ```http
 POST orders-events-000001/_split/orders-events-000001-split
@@ -152,22 +152,22 @@ POST orders-events-000001/_split/orders-events-000001-split
 }
 ```
 
-Chờ các shard đích được khởi tạo, kiểm tra cluster health, mapping, settings và số document. Nếu index đích vẫn có write block, chỉ bỏ block sau khi xác nhận thao tác hoàn tất và chuẩn bị chuyển writer.
+Wait for target shards to initialize, then verify cluster health, mappings, settings, and document count. If the target index inherits a write block, clear it only after confirming the split completed and preparing the writer cutover.
 
-Split giúp tăng khả năng phân phối shard và song song hóa một số thao tác, nhưng không bảo đảm mọi truy vấn sẽ nhanh hơn. Quá nhiều shard làm tăng chi phí heap, metadata và quản lý cluster. Hãy chọn số shard dựa trên dung lượng dữ liệu, kích thước shard, throughput, số node và kiểu truy vấn.
+Split improves shard distribution and parallelizes certain operations, though it does not guarantee faster performance for every query. Too many shards increase heap, metadata, and cluster management overhead. Size shard counts based on data volume, shard size, throughput, node count, and query patterns.
 
-## 5. Clone: tạo bản index cùng số shard
+## 5. Clone: creating an index copy with the same shard count
 
-Clone tạo một index mới có cùng số primary shard và dữ liệu với nguồn. Đây là lựa chọn khi cần một bản index độc lập nhưng không cần thay đổi số shard. Ví dụ, ta muốn thử một số setting index khác, đổi codec cho dữ liệu cũ hoặc tạo bản sao phục vụ kiểm thử mà không ghi lên index đang dùng.
+Clone creates a new index with the same primary shard count and data as the source. Use it when you need an independent index without changing shard count—for example, testing different index settings, changing codec on older data, or producing a copy for testing without mutating the active index.
 
-Điều kiện chính:
+Key prerequisites:
 
-- Index nguồn phải read-only và cluster phải ở trạng thái khỏe mạnh.
-- Primary shard nguồn cần active để quá trình clone có thể thực hiện.
-- Tên index đích chưa tồn tại.
-- Index đích giữ nguyên số primary shard của nguồn; có thể ghi đè một số setting được phép như số replica hoặc codec.
+- The source index must be read-only and the cluster healthy.
+- Source primary shards must be active for cloning to proceed.
+- The target index name must not exist.
+- The target index retains the source's primary shard count; permitted settings such as replica count or codec can be overridden.
 
-Ví dụ clone index:
+Example cloning an index:
 
 ```http
 PUT orders-events-000001/_settings
@@ -184,23 +184,23 @@ POST orders-events-000001/_clone/orders-events-000001-copy
 }
 ```
 
-Sau khi clone, kiểm tra trạng thái shard và cấu hình của index đích. Nếu cần đưa index đích vào phục vụ truy vấn, có thể cấu hình replica và alias theo mục đích sử dụng. Clone tạo một index độc lập trong cùng cluster; nó không phải snapshot backup và không bảo vệ dữ liệu khi toàn bộ cluster hoặc storage gặp sự cố. Muốn sao lưu và khôi phục cần dùng Snapshot and Restore.
+After cloning, verify shard status and target index settings. If bringing the target index into query service, configure replicas and aliases appropriately. Clone creates an independent index within the same cluster; it is not a snapshot backup and does not protect data against whole-cluster or storage failure. Use Snapshot and Restore for backups and recovery.
 
-## 6. Chọn đúng thao tác
+## 6. Choosing the right operation
 
-| Nhu cầu | Lựa chọn | Ví dụ |
+| Need | Choice | Example |
 |---|---|---|
-| Index lịch sử có 12 shard nhưng mỗi shard quá nhỏ, muốn giảm overhead | Shrink | 12 primary shard thành 2 hoặc 1 |
-| Index có 2 shard và đã dự trù 8 routing shard, cần tăng khả năng phân phối | Split | 2 primary shard thành 4 hoặc 8 |
-| Cần một index độc lập với cùng số shard và document | Clone | 4 primary shard thành một index mới vẫn có 4 shard |
-| Cần đổi mapping, analyzer hoặc biến đổi document | Reindex | Tạo index mới với mapping và pipeline mới rồi chuyển dữ liệu |
-| Cần bản sao lưu có thể phục hồi khi cluster hỏng | Snapshot and Restore | Tạo snapshot vào repository bên ngoài cluster |
+| Historical index has 12 shards that are each too small, want to reduce overhead | Shrink | 12 primary shards down to 2 or 1 |
+| Index has 2 shards with 8 routing shards reserved, need wider distribution | Split | 2 primary shards up to 4 or 8 |
+| Need an independent index with the same shard count and documents | Clone | 4 primary shards copied to a new index still having 4 shards |
+| Need to change mappings, analyzers, or transform documents | Reindex | Create a new index with new mappings/pipeline and transfer data |
+| Need a recoverable backup if the cluster fails | Snapshot and Restore | Take a snapshot to a repository external to the cluster |
 
-Shrink, Split và Clone đều yêu cầu tạo index đích mới. Chúng không đổi số shard của index nguồn tại chỗ. Khi cần chuyển ứng dụng sang index đích, alias là cách hữu ích để giảm thời gian gián đoạn.
+Shrink, Split, and Clone all require creating a new target index. They do not change the source index's shard count in place. When switching applications to the target index, aliases help minimize disruption.
 
-## 7. Chuyển đổi bằng alias sau khi xác minh
+## 7. Switching over via alias after verification
 
-Giả sử ứng dụng đang đọc và ghi qua alias `orders-logs-current` trỏ đến index nguồn. Sau khi index đích đã có đủ shard, mapping và dữ liệu, có thể chuyển alias bằng một request `_aliases` duy nhất:
+Suppose the application reads and writes through the alias `orders-logs-current` pointing to the source index. Once the target index has its shards, mappings, and data verified, switch the alias in a single `_aliases` request:
 
 ```http
 POST _aliases
@@ -223,21 +223,21 @@ POST _aliases
 }
 ```
 
-Thao tác alias được Elasticsearch áp dụng nguyên tử: client không nhìn thấy trạng thái trung gian trong đó alias đã bị xóa nhưng chưa được thêm lại. Trước khi chuyển, hãy xác nhận alias hiện tại, đặc biệt nếu alias trỏ đến nhiều index hoặc được dùng cho cả đọc và ghi.
+Alias updates are applied atomically by Elasticsearch: clients never observe an intermediate state where the alias was removed but not yet re-added. Before switching, verify existing aliases, especially if the alias targets multiple indices or handles both reads and writes.
 
-Sau khi chuyển alias:
+After switching the alias:
 
-1. Xác nhận alias trỏ đến index đích và `is_write_index` đúng với mô hình ghi.
-2. Kiểm tra write block của index đích; bỏ block nếu cần nhận ghi.
-3. Chạy các truy vấn đại diện, so sánh số document, mapping, kết quả tìm kiếm và độ trễ.
-4. Theo dõi lỗi ghi, bulk rejection, shard allocation và dung lượng node.
-5. Giữ index nguồn trong khoảng thời gian rollback đã thống nhất. Nếu index đích đã nhận dữ liệu ghi mới, cần tính đến việc đồng bộ các thay đổi đó trước khi chuyển ngược alias.
+1. Confirm the alias points to the target index and `is_write_index` matches the write model.
+2. Check the target index's write block; remove the block if it needs to accept writes.
+3. Run representative queries and compare document counts, mappings, search results, and latency.
+4. Monitor write errors, bulk rejections, shard allocation, and node disk usage.
+5. Retain the source index for the agreed rollback window. If the target index has accepted new writes, account for syncing those changes before reverting the alias.
 
-Không xóa index nguồn ngay sau khi chuyển alias. Chỉ xóa khi đã xác nhận dữ liệu, ứng dụng và chính sách lưu trữ đều đáp ứng yêu cầu.
+Do not delete the source index immediately after alias cutover. Delete it only after confirming data, applications, and retention policies are satisfied.
 
-## 8. Kết hợp Shrink với Index Lifecycle Management
+## 8. Combining Shrink with Index Lifecycle Management
 
-Shrink thường có ích trong giai đoạn warm của vòng đời index: dữ liệu đã rollover, ít ghi và không cần số shard lớn như giai đoạn hot. Index Lifecycle Management (ILM) có thể tự thực hiện shrink khi index đạt điều kiện của phase. Ví dụ phần policy sau rollover đưa index vào warm sau 7 ngày, shrink còn một primary shard rồi chuyển sang delete sau 30 ngày:
+Shrink is commonly useful in the warm phase of an index lifecycle: data has rolled over, writes are minimal, and the high shard count from the hot phase is no longer needed. Index Lifecycle Management (ILM) can automate shrink once an index meets phase criteria. For example, a policy that enters warm 7 days after rollover, shrinks to one primary shard, and deletes after 30 days:
 
 ```http
 PUT _ilm/policy/orders-logs-lifecycle
@@ -274,23 +274,23 @@ PUT _ilm/policy/orders-logs-lifecycle
 }
 ```
 
-Đây là policy minh họa; cần gắn policy vào index template hoặc data stream template tương ứng và điều chỉnh ngưỡng theo tốc độ ingest, dung lượng shard, tài nguyên node và yêu cầu lưu trữ. `min_age` của phase warm được tính từ thời điểm index rollover theo cơ chế ILM. ILM điều phối các bước cần thiết cho shrink, nhưng vẫn phải có node phù hợp, dung lượng đủ và cluster đáp ứng điều kiện allocation.
+This policy is illustrative; attach it to the corresponding index template or data stream template and tune thresholds for ingest rate, shard size, node resources, and retention needs. Warm phase `min_age` is measured from rollover time under ILM mechanics. ILM coordinates the steps required for shrink, but eligible nodes, sufficient disk, and valid allocation conditions are still required.
 
-Đối với data stream, rollover tạo backing index mới cho dữ liệu tiếp tục được ghi. Các backing index cũ có thể đi qua warm phase và được shrink theo policy. Cách này giúp shard count của index đang ghi được giữ phù hợp với throughput, trong khi index lịch sử được tối ưu để lưu trữ và truy vấn.
+For data streams, rollover creates a new backing index for ongoing writes. Older backing indices can move through the warm phase and be shrunk by policy. This keeps the active write index's shard count tuned to ingest throughput while optimizing historical indices for storage and queries.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | Diagnostic steps |
 |---|---|---|
-| Shrink không bắt đầu hoặc chờ allocation | Primary shard nguồn chưa nằm trên cùng node | Dùng `_cat/shards`, kiểm tra `index.routing.allocation.require._name` và node được chọn |
-| Shrink báo số shard đích không hợp lệ | Số shard nguồn không chia hết cho số shard đích hoặc đích không nhỏ hơn nguồn | Tính lại ước số hợp lệ trước khi gọi API |
-| Split thất bại do số shard | Target không phải bội số của shard nguồn hoặc không phù hợp `number_of_routing_shards` | Đọc settings nguồn, tính số shard đích hợp lệ; nếu routing shard không đủ, cân nhắc Reindex |
-| API từ chối thao tác vì index đang ghi | Chưa bật write block hoặc vẫn còn writer hoạt động | Dừng/chuyển writer, sau đó đặt `index.blocks.write: true` |
-| Index đích không `green` | Replica chưa được cấp phát, allocation bị ràng buộc hoặc thiếu tài nguyên | Kiểm tra `_cluster/health`, `_cat/shards` và allocation explain API |
-| Tạo index đích thiếu dung lượng hoặc chạy chậm | Hard link không khả dụng, cần copy segment hoặc node thiếu I/O/disk | Kiểm tra filesystem, disk watermark, dung lượng trống và tải node |
-| Ứng dụng không thấy dữ liệu sau khi chuyển | Alias trỏ sai index, sai write index hoặc query vào tên index cũ | Kiểm tra `_cat/aliases`, mapping, thời gian và truy vấn qua alias |
+| Shrink does not start or waits on allocation | Source primary shards are not on the same node | Check `_cat/shards`, `index.routing.allocation.require._name`, and chosen node |
+| Shrink reports invalid target shard count | Source shard count is not divisible by target or target is not smaller | Recalculate valid factor before calling the API |
+| Split fails due to shard count | Target is not a multiple of source or violates `number_of_routing_shards` | Read source settings and compute valid target count; if routing shards are insufficient, consider Reindex |
+| API rejects operation because index is writable | Write block not enabled or active writers still writing | Stop/switch writers, then set `index.blocks.write: true` |
+| Target index is not `green` | Replicas unallocated, allocation constrained, or insufficient resources | Check `_cluster/health`, `_cat/shards`, and allocation explain API |
+| Creating target index runs out of disk or is slow | Hard links unavailable, segments must be copied, or node lacks I/O/disk | Check filesystem, disk watermarks, free space, and node load |
+| Application sees no data after cutover | Alias points to wrong index, wrong write index, or querying old index name | Check `_cat/aliases`, mappings, timestamps, and query via alias |
 
-Khi cần biết vì sao một shard không được cấp phát, có thể dùng Allocation Explain:
+When diagnosing why a shard fails to allocate, use Allocation Explain:
 
 ```http
 POST _cluster/allocation/explain
@@ -301,18 +301,18 @@ POST _cluster/allocation/explain
 }
 ```
 
-API này trả về lý do shard không thể được phân bổ và các quyết định allocation liên quan. Kết hợp kết quả với cluster health, disk watermark và cấu hình node để xác định bước xử lý tiếp theo.
+This API returns why the shard cannot be allocated and the related allocation decisions. Combine the result with cluster health, disk watermarks, and node configuration to determine the next corrective step.
 
-## 10. Checklist trước khi chạy trên production
+## 10. Pre-production checklist
 
-- [ ] Đã xác định rõ mục tiêu: giảm shard, tăng shard hay tạo bản index cùng shard count.
-- [ ] Đã kiểm tra số primary shard nguồn, replica và `number_of_routing_shards`.
-- [ ] Đã xác nhận quy tắc shard đích hợp lệ cho Shrink hoặc Split.
-- [ ] Đã rollover hoặc chuyển writer, rồi bật write block trên nguồn.
-- [ ] Cluster health và primary shard đáp ứng điều kiện; riêng Shrink đã gom primary shard về cùng node.
-- [ ] Node có đủ disk, I/O và tài nguyên; allocation không bị ràng buộc ngoài dự kiến.
-- [ ] Đã chờ index đích hoàn tất recovery, kiểm tra mapping, settings, document count và truy vấn đại diện.
-- [ ] Đã chuẩn bị alias cutover, write index và phương án rollback.
-- [ ] Đã giữ index nguồn cho đến khi hoàn tất nghiệm thu và thời gian rollback.
+- [ ] Clearly defined objective: reduce shards, increase shards, or copy with identical shard count.
+- [ ] Checked source primary shard count, replicas, and `number_of_routing_shards`.
+- [ ] Confirmed valid target shard count rules for Shrink or Split.
+- [ ] Rolled over or switched writers, then enabled write block on source.
+- [ ] Cluster health and primary shards meet prerequisites; for Shrink, primary shards are co-located on one node.
+- [ ] Nodes have sufficient disk, I/O, and resources; no unexpected allocation constraints.
+- [ ] Waited for target index recovery to finish; verified mappings, settings, document count, and representative queries.
+- [ ] Prepared alias cutover, write index, and rollback plan.
+- [ ] Retained source index until acceptance verification and rollback window complete.
 
-Việc chọn đúng thao tác ngay từ đầu giúp tránh tạo index đích không phù hợp. Shrink phục vụ tối ưu dữ liệu cũ, Split giải quyết nhu cầu tăng shard đã được dự trù bằng routing shard, còn Clone tạo bản index độc lập với shard count giữ nguyên. Trong mọi trường hợp, hãy xem điều kiện allocation, write block và xác minh index đích là các phần bắt buộc của quy trình vận hành.
+Choosing the right operation upfront prevents creating an unsuitable target index. Shrink optimizes older data, Split handles planned shard expansion via routing shards, and Clone produces an independent copy with the same shard count. In all cases, treat allocation conditions, write blocks, and target index verification as mandatory parts of the operational procedure.

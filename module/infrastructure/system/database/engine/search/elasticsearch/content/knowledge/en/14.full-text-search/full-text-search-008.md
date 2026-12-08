@@ -1,37 +1,37 @@
-# Kết hợp tiếng Việt, từ đồng nghĩa và lỗi chính tả
+# Combining Vietnamese, Synonyms, and Typo Tolerance
 
-## 1. Bài toán tìm kiếm tiếng Việt trong dữ liệu thực tế
+## 1. The Real-World Vietnamese Search Problem
 
-Một người dùng có thể nhập **“dien thoai samsung”**, **“điện thoại Samsung”**, **“smart phone samsung”** hoặc gõ nhầm **“samsng”** nhưng vẫn muốn tìm cùng một nhóm sản phẩm. Với nội dung hỗn hợp, tiêu đề còn có tiếng Anh, mã model, chữ viết tắt và số như **“Tai nghe Bluetooth ANC S24”**. Hệ thống chỉ so khớp nguyên văn sẽ bỏ sót nhiều kết quả liên quan; hệ thống mở rộng mọi truy vấn quá rộng lại trả về nhiều kết quả sai.
+A user might type **"dien thoai samsung"**, **"điện thoại Samsung"**, **"smart phone samsung"**, or mistype **"samsng"**, yet still expect to find the same product group. In mixed-language catalogs, titles also contain English terms, model numbers, abbreviations, and numbers like **"Tai nghe Bluetooth ANC S24"**. A system relying on literal matching misses many relevant items; a system that expands every query too broadly returns many irrelevant ones.
 
-Để xử lý tốt, cần phối hợp ba cơ chế có mục tiêu khác nhau:
+To handle this well, three distinct mechanisms must work together:
 
-- **Phân tích tiếng Việt và dữ liệu đa ngôn ngữ:** tạo token nhất quán từ văn bản có dấu, không dấu, từ ghép và nội dung xen tiếng Anh.
-- **Từ đồng nghĩa (synonyms):** mở rộng một khái niệm sang cách gọi khác, ví dụ “điện thoại” và “smartphone”.
-- **Chịu lỗi chính tả (fuzzy matching):** tìm các term gần giống khi người dùng gõ nhầm một vài ký tự, ví dụ “bluetooh” thay cho “bluetooth”.
+- **Vietnamese and multilingual text analysis:** producing consistent tokens across diacritics, diacritic-free text, compound words, and embedded English terms.
+- **Synonyms:** expanding a concept to alternative names, such as "điện thoại" and "smartphone".
+- **Typo tolerance (fuzzy matching):** finding close terms when a user mistypes a few characters, such as "bluetooh" instead of "bluetooth".
 
-Ba cơ chế này **không thay thế nhau**. Bỏ dấu là chuẩn hóa ký tự; synonym là quan hệ ngữ nghĩa do nghiệp vụ định nghĩa; fuzzy là phép so sánh khoảng cách chỉnh sửa. Không nên dùng fuzzy để thay từ đồng nghĩa hoặc coi việc bỏ dấu là hiểu ngữ nghĩa.
+These three mechanisms **do not replace one another**. Diacritic folding is character normalization; synonyms capture business-defined semantic equivalence; fuzziness measures character edit distance. Do not use fuzziness in place of synonyms, or treat diacritic removal as semantic understanding.
 
-Bài thuộc chương **Tìm kiếm toàn văn** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối analyzer, mapping, Query DSL, relevance scoring, tìm kiếm hỗn hợp và vận hành index với ứng dụng Java/Spring Data Elasticsearch.
+This lesson belongs to the **Full-Text Search** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It connects analyzers, mappings, Query DSL, relevance scoring, hybrid search, and operating indexes with Java/Spring Data Elasticsearch applications.
 
-Trong phạm vi module, lexical search có thể kết hợp với vector search để tạo trải nghiệm hybrid; analyzer, synonym và fuzzy trong bài này xử lý nhánh tìm kiếm theo term. Khi đưa vào vận hành, cần tính đến tải trên shard, quyền truy cập ở backend, sao lưu index có thể tái tạo và cách ứng dụng Java/Spring gửi query. Các yếu tố đó ảnh hưởng độ tin cậy của hệ thống tìm kiếm dù không làm thay đổi quy tắc token hóa.
+Within the module scope, lexical search can be combined with vector search for a hybrid experience; analyzers, synonyms, and fuzziness here handle the term-based search branch. When running in production, also account for shard load, backend access control, reproducible index backups, and how Java/Spring applications issue queries. Those factors impact search reliability even though they do not change tokenization rules.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn analyzer phù hợp với tiếng Việt và dữ liệu có nhiều ngôn ngữ.
-2. Kiểm tra token thực tế bằng Analyze API thay vì suy đoán cách tách từ.
-3. Khai báo synonym rules một chiều hoặc tương đương, gồm cả cụm nhiều từ.
-4. Dùng **synonym_graph** đúng vị trí trong search analyzer.
-5. Kết hợp synonym, trường folded và typo-tolerant query mà không làm chúng triệt tiêu nhau.
-6. Giới hạn fuzzy expansions và đánh giá ảnh hưởng tới độ chính xác, latency.
-7. Xây bộ test cho truy vấn có dấu, không dấu, từ đồng nghĩa, lỗi gõ và trường hợp không được khớp.
-8. Cập nhật synonym set và analyzer an toàn trong môi trường đang phục vụ tìm kiếm.
+1. Select analyzers suited to Vietnamese and mixed-language data.
+2. Verify actual tokens using the Analyze API rather than guessing word segmentation.
+3. Declare unidirectional or equivalent synonym rules, including multi-word phrases.
+4. Place **`synonym_graph`** in the right position inside a search analyzer.
+5. Combine synonyms, folded fields, and typo-tolerant queries without having them cancel each other out.
+6. Bound fuzzy expansions and evaluate impacts on precision and latency.
+7. Build test suites for diacritics, diacritic-free queries, synonyms, typos, and negative match cases.
+8. Safely update synonym sets and analyzers in live search environments.
 
-## 2. Phân tích tiếng Việt: token là gì và tokenizer không làm gì?
+## 2. Vietnamese Analysis: What Are Tokens and What Does the Tokenizer Not Do?
 
-### 2.1. Tiếng Việt có khoảng trắng giữa âm tiết
+### 2.1. Vietnamese Uses Spaces Between Syllables
 
-Trong tiếng Việt, nhiều từ có thể gồm nhiều âm tiết cách nhau bằng khoảng trắng:
+In Vietnamese, many words consist of multiple space-separated syllables:
 
 - **điện thoại**
 - **máy tính xách tay**
@@ -39,50 +39,50 @@ Trong tiếng Việt, nhiều từ có thể gồm nhiều âm tiết cách nhau
 - **trí tuệ nhân tạo**
 - **cà phê**
 
-Tokenizer **standard** thường tách chuỗi theo ranh giới từ Unicode. Với ví dụ “điện thoại”, ta thường nhận được token tương ứng với từng âm tiết, không tự động biến cả cụm thành một đơn vị từ vựng. Vì thế, **tokenization theo ranh giới khoảng trắng không đồng nghĩa với phân đoạn từ tiếng Việt**.
+The **`standard`** tokenizer generally splits strings along Unicode word boundaries. For "điện thoại", you typically get tokens corresponding to individual syllables rather than automatically grouping the compound into a single lexical unit. Therefore, **whitespace/boundary tokenization is not equivalent to Vietnamese word segmentation**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Input: "Tôi muốn mua điện thoại thông minh"
 
-Một analyzer theo ranh giới token có thể tạo:
+A boundary-based analyzer may produce:
 ["tôi", "muốn", "mua", "điện", "thoại", "thông", "minh"]
 
-Một bộ phân đoạn từ có từ điển có thể biểu diễn:
+A dictionary-based word segmenter may represent it as:
 ["tôi", "muốn", "mua", "điện_thoại", "thông_minh"]
 ~~~
 
-Đây là hai **chiến lược biểu diễn**. Kết quả thực tế phụ thuộc tokenizer/plugin cụ thể; không dùng ví dụ khái niệm này làm golden output cho một analyzer chưa chạy thử.
+These are two **representation strategies**. Actual output depends on the specific tokenizer/plugin; do not treat this conceptual illustration as a golden snapshot for an untested analyzer.
 
-### 2.2. Chọn chiến lược theo dữ liệu và môi trường
+### 2.2. Choosing a Strategy Based on Data and Environment
 
-| Chiến lược | Điểm mạnh | Giới hạn cần kiểm tra |
+| Strategy | Strengths | Limits to Check |
 |---|---|---|
-| **standard + lowercase** | Có sẵn, đơn giản, xử lý ranh giới Unicode phổ biến | Không phải bộ tách từ vựng tiếng Việt chuyên dụng |
-| **standard + lowercase + asciifolding** | Hỗ trợ một số truy vấn không dấu | Có thể gộp các từ tiếng Việt khác nghĩa; phải test từng trường hợp |
-| **Whitespace tokenizer** | Dễ dự đoán, phù hợp baseline kiểm thử | Giữ dấu câu gắn với token và không hiểu từ ghép |
-| **Plugin phân đoạn tiếng Việt** | Có thể nhận diện từ ghép theo từ điển/thuật toán riêng | Tương thích phiên bản, chất lượng từ điển, license và khả năng triển khai |
-| **Multi-fields strict/folded** | Giữ đường tìm có dấu và đường tìm mở rộng | Tăng dung lượng index và chi phí ghi |
+| **standard + lowercase** | Built-in, simple, handles common Unicode boundaries | Not a specialized Vietnamese lexical word segmenter |
+| **standard + lowercase + asciifolding** | Supports some diacritic-free queries | Can merge distinct Vietnamese words; must test case-by-case |
+| **Whitespace tokenizer** | Predictable, good testing baseline | Keeps punctuation attached to tokens and ignores compounds |
+| **Vietnamese segmentation plugin** | Can recognize compound words via dictionary/algorithms | Version compatibility, dictionary quality, licensing, and deployment support |
+| **Strict/folded multi-fields** | Preserves both diacritic-sensitive and broadened paths | Increases index size and write cost |
 
-Elasticsearch có các analysis plugin chính thức như ICU, Kuromoji, Nori, SmartCN và một số plugin khác; danh sách plugin cộng đồng có đề cập **Vietnamese Analysis Plugin**. Điều đó không có nghĩa plugin này được tích hợp sẵn trong mọi cluster hoặc được mọi dịch vụ managed hỗ trợ. Phải kiểm tra phiên bản, nhà cung cấp, cài đặt trên mọi node và khả năng tương thích trước khi chọn. [Analysis plugins](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-plugins).
+Elasticsearch provides official analysis plugins such as ICU, Kuromoji, Nori, SmartCN, and others; community plugin listings mention a **Vietnamese Analysis Plugin**. That does not mean the plugin is pre-installed in every cluster or supported by every managed service. Verify version, provider support, node-wide installation, and compatibility before choosing it. [Analysis plugins](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-plugins).
 
-ICU bổ sung xử lý Unicode, chuẩn hóa và hỗ trợ một số ngôn ngữ châu Á. Tuy nhiên ICU tokenizer không nên được mô tả là bộ phân đoạn từ tiếng Việt hoàn chỉnh; tài liệu liệt kê các ngôn ngữ dùng từ điển như Thai, Lao, Chinese, Japanese và Korean. Hãy thử đúng bộ dữ liệu của mình. [ICU analysis plugin](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu).
+ICU adds Unicode processing, normalization, and support for several Asian scripts. However, the ICU tokenizer should not be described as a full Vietnamese word segmenter; its documentation lists dictionary-based languages such as Thai, Lao, Chinese, Japanese, and Korean. Always test against your own dataset. [ICU analysis plugin](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu).
 
-### 2.3. Không gộp mọi từ có dấu thành từ không dấu một cách mù quáng
+### 2.3. Do Not Blindly Collapse All Accented Words into Unaccented Forms
 
-Các chuỗi **ma**, **má**, **mà**, **mã**, **mạ** có thể khác nghĩa. Asciifolding có thể tăng recall cho truy vấn gõ không dấu nhưng cũng có thể làm precision giảm nếu các từ khác nghĩa bị quy về cùng một dạng.
+Strings such as **ma**, **má**, **mà**, **mã**, and **mạ** carry different meanings. Asciifolding boosts recall for diacritic-free typing, yet can reduce precision when distinct words collapse into the same form.
 
-Vì vậy, thường nên giữ ít nhất hai đường tìm:
+Therefore, usually maintain at least two search paths:
 
-- **Strict field:** giữ dấu và phân tích theo analyzer ngôn ngữ đã chọn.
-- **Folded field:** chuẩn hóa một số dấu/ký tự để hỗ trợ người dùng gõ không dấu.
+- **Strict field:** preserves diacritics and analyzes using the selected language analyzer.
+- **Folded field:** normalizes diacritics/characters to assist users typing without accents.
 
-Khi xếp hạng, có thể boost strict field cao hơn folded field. Với tên riêng, SKU và mã định danh, giữ thêm exact keyword field nếu cần.
+During ranking, boost the strict field higher than the folded field. For proper names, SKUs, and identifiers, also retain an exact `keyword` field if needed.
 
-### 2.4. Luôn kiểm tra analyzer trên field thật
+### 2.4. Always Inspect the Analyzer on Real Fields
 
-Analyze API giúp nhìn thấy token sau từng bước:
+The Analyze API shows tokens after each stage:
 
 ~~~http
 POST /products/_analyze
@@ -94,7 +94,7 @@ Content-Type: application/json
 }
 ~~~
 
-Hoặc gọi một analyzer được đặt tên:
+Or invoke a named analyzer:
 
 ~~~json
 {
@@ -103,28 +103,28 @@ Hoặc gọi một analyzer được đặt tên:
 }
 ~~~
 
-Đọc **tokens[*].token**, **position**, **start_offset** và **end_offset**. Nếu dùng plugin phân đoạn từ, lưu output đã được review thành golden fixture. Khi thay phiên bản Elasticsearch, Lucene, ICU hoặc plugin, chạy lại bộ test để phát hiện thay đổi token.
+Read **tokens[*].token**, **position**, **start_offset**, and **end_offset**. If using a segmentation plugin, save reviewed output as a golden fixture. Whenever upgrading Elasticsearch, Lucene, ICU, or plugins, re-run the test suite to catch token changes.
 
-## 3. Từ đồng nghĩa: mô hình quan hệ ngôn ngữ và nghiệp vụ
+## 3. Synonyms: Modeling Linguistic and Business Relationships
 
-### 3.1. Từ đồng nghĩa không phải phép đoán
+### 3.1. Synonyms Are Not Guesswork
 
-Synonym rules biểu diễn những cách gọi mà **nghiệp vụ xác nhận là tương đương trong ngữ cảnh tìm kiếm**.
+Synonym rules express terms that **the business confirms are equivalent in the search context**.
 
-Ví dụ catalog thiết bị:
+Device catalog examples:
 
-| Khái niệm | Cách gọi có thể tương đương |
+| Concept | Potentially Equivalent Terms |
 |---|---|
-| Điện thoại | **điện thoại**, **smartphone**, **smart phone** |
-| Máy tính xách tay | **máy tính xách tay**, **laptop**, **notebook** |
-| Tai nghe | **tai nghe**, **headphone**, **headphones**, **headset** |
-| Cà phê | **cà phê**, **coffee** trong catalog phù hợp |
+| Phone | **điện thoại**, **smartphone**, **smart phone** |
+| Laptop | **máy tính xách tay**, **laptop**, **notebook** |
+| Headphones | **tai nghe**, **headphone**, **headphones**, **headset** |
+| Coffee | **cà phê**, **coffee** in an appropriate catalog |
 
-Không phải mọi từ gần nghĩa đều thay thế được nhau. Ví dụ “máy tính” không phải lúc nào cũng là “laptop”; “tai nghe” và “loa” cùng thuộc nhóm audio nhưng không phải synonyms. Nếu đưa chúng vào một rule tương đương, truy vấn sẽ mở rộng sai.
+Not every related term is interchangeable. For instance, "máy tính" (computer) is not always "laptop"; "tai nghe" (headphones) and "loa" (speaker) both belong to audio, yet are not synonyms. Putting them in an equivalence rule causes queries to over-expand wrongly.
 
-### 3.2. Hai kiểu rule thường dùng
+### 3.2. Two Common Rule Types
 
-**Equivalent synonyms** dùng dấu phẩy, các biểu thức được coi là tương đương và mặc định có thể mở rộng hai chiều:
+**Equivalent synonyms** use commas; expressions are considered equivalent and expand bidirectionally by default:
 
 ~~~text
 điện thoại, smartphone, smart phone
@@ -132,19 +132,19 @@ máy tính xách tay, laptop, notebook
 tai nghe, headphone, headphones, headset
 ~~~
 
-Với rule đầu, truy vấn một cách gọi có thể mở rộng sang những cách gọi còn lại.
+With the first rule, querying any variant expands to match the others.
 
-**Explicit mapping** dùng ký hiệu **=>** để ánh xạ từ bên trái sang dạng bên phải:
+**Explicit mapping** uses **`=>`** to map the left side to the canonical form on the right:
 
 ~~~text
 điện thoại cũ, máy cũ => điện thoại đã qua sử dụng
 ~~~
 
-Đây là hướng ánh xạ; không mặc định chiều ngược lại cũng được mở rộng. Chọn kiểu rule dựa trên câu hỏi nghiệp vụ: các từ có thực sự thay thế hai chiều được không, hay chỉ muốn chuẩn hóa một số cách nhập về một thuật ngữ chuẩn?
+This is directional mapping; the reverse direction is not expanded by default. Pick rule types based on business rules: are the terms genuinely interchangeable both ways, or are you normalizing variants to one canonical term?
 
-### 3.3. Synonym nhiều từ
+### 3.3. Multi-Word Synonyms
 
-Một rule có thể gồm cụm nhiều token:
+A rule can include multi-token phrases:
 
 ~~~text
 điện thoại, smartphone, smart phone
@@ -152,13 +152,13 @@ máy tính xách tay, laptop
 chống ồn, noise cancelling
 ~~~
 
-Nếu dùng synonym filter thông thường, xử lý các synonym nhiều từ có thể không giữ đúng quan hệ vị trí. Với search analyzer, **synonym_graph được thiết kế để xử lý synonym nhiều từ bằng token graph**. Ví dụ query “smart phone” có thể được mở rộng thành đường token tương ứng với “điện thoại”. [Synonym graph token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-synonym-graph-tokenfilter).
+With a plain synonym filter, multi-word synonyms may fail to preserve positional relationships. For search analyzers, **`synonym_graph` is designed to handle multi-word synonyms via a token graph**. For example, the query "smart phone" expands to a token path corresponding to "điện thoại". [Synonym graph token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-synonym-graph-tokenfilter).
 
-Khi dùng **match**, Elasticsearch mặc định có thể tạo phrase query cho các synonym nhiều từ thông qua **auto_generate_synonyms_phrase_query: true**. Nếu tắt tùy chọn này, cách diễn giải nhiều token thay thế sẽ khác. [Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query).
+When using **`match`**, Elasticsearch defaults to generating phrase queries for multi-word synonyms via **`auto_generate_synonyms_phrase_query: true`**. Disabling this option changes how multi-token alternatives are interpreted. [Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query).
 
-### 3.4. Synonym graph nên dùng ở search time
+### 3.4. Synonym Graphs Should Be Used at Search Time
 
-Một kiến trúc phổ biến:
+A common architecture:
 
 ~~~text
 Index-time:
@@ -176,18 +176,18 @@ Search-time:
     -> search inverted index
 ~~~
 
-Ưu điểm:
+Benefits:
 
-- Có thể thay synonym rules mà không phải lập chỉ mục lại toàn bộ document khi dùng synonym set/search analyzer được hỗ trợ.
-- Không nhân bản mọi biến thể synonym thành term trong inverted index.
-- Quy tắc nghiệp vụ được quản lý riêng với dữ liệu gốc.
-- Dễ thử nghiệm và rollback bộ synonym.
+- Synonym rules can be updated without reindexing all documents when using supported synonym sets / search analyzers.
+- Avoids multiplying every synonym variant into terms stored in the inverted index.
+- Business rules are managed independently from raw source data.
+- Easier to test and roll back synonym updates.
 
-Elasticsearch khuyến nghị **synonym_graph** cho search analyzer; nếu muốn áp dụng synonyms ở index time thì dùng filter **synonym** theo cơ chế tương ứng, không dùng **synonym_graph** như một index-time filter. Thay đổi synonym index-time thường đòi hỏi reindex để cập nhật term cũ. [Search with synonyms](https://www.elastic.co/docs/solutions/search/full-text/search-with-synonyms).
+Elasticsearch recommends **`synonym_graph`** in search analyzers; if applying synonyms at index time, use the **`synonym`** filter accordingly rather than placing **`synonym_graph`** in an index-time analyzer. Changing index-time synonyms generally requires reindexing to update existing terms. [Search with synonyms](https://www.elastic.co/docs/solutions/search/full-text/search-with-synonyms).
 
-### 3.5. Thứ tự token filter có ảnh hưởng tới synonym rules
+### 3.5. Token Filter Ordering Affects Synonym Rules
 
-Ví dụ analyzer:
+Analyzer example:
 
 ~~~json
 {
@@ -199,32 +199,32 @@ Ví dụ analyzer:
 }
 ~~~
 
-Các filter đứng trước synonym filter cũng được áp dụng khi Elasticsearch phân tích synonym rules. Vì vậy:
+Filters placed before the synonym filter are also applied when Elasticsearch parses the synonym rules. Therefore:
 
-- Nếu đặt **lowercase** trước, rule có thể viết hoa/thường không nhất quán mà vẫn được chuẩn hóa theo cùng pipeline.
-- Nếu đặt **asciifolding** trước, cần kiểm tra cách rule có dấu được chuyển đổi; synonym entries cũng được xử lý theo filter đứng trước.
-- Nếu đặt stop filter trước synonym, một số từ trong rule có thể bị loại bỏ và gây lỗi hoặc thay đổi nghĩa.
-- Stemmer trước synonym sẽ stem cả token của rule; chỉ làm vậy nếu synonym dictionary được xây cho cùng dạng stem.
-- Một số token filter sinh nhiều token có thể không tương thích khi parse synonym map; đọc tài liệu và thử Analyze API trước khi triển khai.
+- Placing **lowercase** beforehand lets rules have inconsistent casing and still normalize through the same pipeline.
+- Placing **asciifolding** beforehand requires checking how accented rules get transformed; synonym entries pass through preceding filters as well.
+- Placing a stop filter before synonyms can strip words inside rules, causing errors or altering meaning.
+- Placing a stemmer before synonyms stems the rule tokens too; only do this if the synonym dictionary uses the same stemmed forms.
+- Certain token filters emitting multiple tokens may be incompatible when parsing synonym maps; check documentation and test with the Analyze API before deploying.
 
-Đặc biệt, không xếp **ngram**, **word_delimiter_graph** hoặc các filter sinh nhiều biến thể trước synonym graph một cách tùy tiện. Khi cần kết hợp nhánh xử lý phức tạp, xem xét **multiplexer** và test graph đầy đủ. [Synonym graph: token filter ordering](https://www.elastic.co/docs/reference/text-analysis/analysis-synonym-graph-tokenfilter).
+Specifically, never place **ngram**, **word_delimiter_graph**, or multi-variant token filters before `synonym_graph` carelessly. When complex branches are needed, consider **multiplexer** and test the resulting graph thoroughly. [Synonym graph: token filter ordering](https://www.elastic.co/docs/reference/text-analysis/analysis-synonym-graph-tokenfilter).
 
-## 4. Chịu lỗi chính tả: fuzzy matching làm gì?
+## 4. Typo Tolerance: What Does Fuzzy Matching Do?
 
-### 4.1. Edit distance
+### 4.1. Edit Distance
 
-Fuzzy matching tìm term gần giống dựa trên khoảng cách chỉnh sửa. Một edit có thể là:
+Fuzzy matching locates close terms based on edit distance. A single edit can be:
 
-- **Substitution:** thay một ký tự, ví dụ **cat → bat**.
-- **Insertion:** thêm một ký tự, ví dụ **bluetooth → bluetoooth**.
-- **Deletion:** bỏ một ký tự, ví dụ **bluetooth → bluetooh**.
-- **Transposition:** đảo hai ký tự liền kề, ví dụ **samsnug → samsung**.
+- **Substitution:** replacing one character, e.g., **cat → bat**.
+- **Insertion:** adding one character, e.g., **bluetooth → bluetoooth**.
+- **Deletion:** removing one character, e.g., **bluetooth → bluetooh**.
+- **Transposition:** swapping two adjacent characters, e.g., **samsnug → samsung**.
 
-Elasticsearch dùng khoảng cách chỉnh sửa để tạo các biến thể term. Đây là tìm gần đúng về mặt ký tự; nó không hiểu người dùng định nói khái niệm gì. [Fuzzy query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-fuzzy-query).
+Elasticsearch uses edit distance to generate term variants. This is character-level approximate matching; it does not understand which concept the user meant. [Fuzzy query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-fuzzy-query).
 
-### 4.2. Dùng fuzziness trong match query cho full-text
+### 4.2. Using Fuzziness in a `match` Query for Full-Text
 
-**match** phân tích văn bản truy vấn trước khi tạo query và hỗ trợ tùy chọn **fuzziness**. Ví dụ:
+**`match`** analyzes query text before building the query and supports the **`fuzziness`** option. Example:
 
 ~~~json
 {
@@ -242,81 +242,81 @@ Elasticsearch dùng khoảng cách chỉnh sửa để tạo các biến thể t
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **fuzziness: AUTO:** Elasticsearch chọn edit distance theo độ dài term.
-- **prefix_length: 1:** giữ ký tự đầu tiên nguyên vẹn khi sinh biến thể.
-- **max_expansions: 25:** giới hạn số term mở rộng được xét.
-- **fuzzy_transpositions: true:** cho phép tính một lần đảo vị trí hai ký tự kề nhau.
+- **fuzziness: AUTO:** Elasticsearch selects edit distance based on term length.
+- **prefix_length: 1:** keeps the first character exact when generating variants.
+- **max_expansions: 25:** caps the number of expanded candidate terms evaluated.
+- **fuzzy_transpositions: true:** treats swapping two adjacent characters as a single edit.
 
-Không tăng **max_expansions** vô hạn. Số biến thể lớn, đặc biệt khi **prefix_length=0**, có thể làm truy vấn tốn tài nguyên. Fuzzy matching cũng bị coi là truy vấn expensive; nếu **search.allow_expensive_queries=false**, Elasticsearch từ chối chạy fuzzy query. [Fuzzy query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-fuzzy-query).
+Do not raise **max_expansions** indefinitely. Generating many variants—especially with **prefix_length=0**—can make queries expensive. Fuzzy matching is also classified as an expensive query; if **`search.allow_expensive_queries=false`**, Elasticsearch rejects fuzzy queries. [Fuzzy query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-fuzzy-query).
 
-### 4.3. Fuzziness không phải spell correction
+### 4.3. Fuzziness Is Not Spell Correction
 
-Fuzzy query **tìm document có term gần giống**; nó không tự sửa câu nhập của người dùng thành một chuỗi chính tả đúng để hiển thị lại. Nếu giao diện cần gợi ý “Có phải bạn muốn tìm …?”, cần thiết kế chức năng suggestion riêng và chỉ đề xuất khi confidence đủ tốt.
+A fuzzy query **finds documents with similar terms**; it does not rewrite the user's input into a corrected spelling string for display. If the UI needs "Did you mean...?" prompts, build a dedicated suggester feature and display suggestions only above an acceptable confidence threshold.
 
-Không nên tự động thay query gốc bằng một term fuzzy đầu tiên mà không xét ngữ cảnh. Một từ sai chính tả có thể gần với nhiều từ khác nhau; kết quả fuzzy chỉ là một tập candidate.
+Do not automatically replace the user's original query with the first fuzzy term without context. A misspelled word can be close to several valid words; fuzzy results are just candidate matches.
 
-### 4.4. Fuzziness không thay synonym graph
+### 4.4. Fuzziness Does Not Replace Synonym Graphs
 
-Giả sử người dùng nhập **smartphone**, còn document có **điện thoại**. Hai từ không gần nhau về edit distance, nên fuzzy không giải quyết được. Cần synonym rule.
+Suppose a user types **smartphone**, while documents contain **điện thoại**. Those two words are nowhere near each other in edit distance, so fuzziness cannot bridge them. You need a synonym rule.
 
-Ngược lại, người dùng nhập **bluetooh** và document có **bluetooth**: hai term khác nhau một phép xóa/chèn, nên fuzzy có thể giúp; synonym dictionary không nên phải chứa mọi lỗi gõ có thể có.
+Conversely, if a user types **bluetooh** and documents have **bluetooth**: the two terms differ by one deletion/insertion, so fuzziness helps; a synonym dictionary should not have to list every conceivable typo.
 
-### 4.5. Fuzzy không áp dụng cho mọi token trong synonym query
+### 4.5. Fuzziness Does Not Apply to Every Token in Synonym Queries
 
-Một chi tiết quan trọng: khi **match** phân tích truy vấn và tạo synonym query cho token có synonym hoặc nhiều token ở cùng vị trí, **fuzzy expansion không được áp dụng cho những term đó**. Vì vậy, không nên trộn synonym graph và fuzziness vào một analyzer rồi kỳ vọng mọi synonym đều được fuzzy mở rộng.
+An important detail: when **`match`** analyzes a query and builds a synonym query for tokens having synonyms or multiple tokens at the same position, **fuzzy expansion is not applied to those terms**. Consequently, do not combine `synonym_graph` and `fuzziness` inside one analyzer expecting every synonym to also receive fuzzy expansion.
 
-Giải pháp thực tế là tạo **một subfield typo riêng** có analyzer bình thường, không có synonym graph, rồi dùng một query branch riêng cho lỗi gõ. Subfield chính dùng synonym graph để giải quyết cách gọi khác nhau; subfield typo dùng fuzzy để chịu lỗi ký tự. [Match query — Fuzziness and synonyms](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query).
+The practical solution is creating a **separate `typo` subfield** with a plain analyzer free of `synonym_graph`, and using a dedicated query branch for typos. The main field uses `synonym_graph` for alternative phrasing; the typo subfield uses fuzziness for character typos. [Match query — Fuzziness and synonyms](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query).
 
-## 5. Tách các mục tiêu tìm kiếm thành các field
+## 5. Separating Search Goals into Dedicated Fields
 
-Một document sản phẩm có thể có mapping:
+A product document can use a mapping like:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| **title** | Full-text search có synonym graph ở search time |
-| **title.typo** | Full-text analyzer bình thường, dùng fuzzy fallback |
-| **title.folded** | Hỗ trợ truy vấn không dấu sau khi kiểm chứng folding |
-| **title.exact** | Exact match/sort trên toàn chuỗi |
-| **sku** | Lookup mã nguyên vẹn bằng keyword |
-| **category** | Filter/aggregation chính xác |
+| **title** | Full-text search with search-time `synonym_graph` |
+| **title.typo** | Standard full-text analyzer for fuzzy fallback |
+| **title.folded** | Supports diacritic-free queries after validating folding |
+| **title.exact** | Exact match / sorting on the full string |
+| **sku** | Exact code lookup via `keyword` |
+| **category** | Exact filtering / aggregations |
 
-Cùng một giá trị **title** trong **_source** có thể được index qua nhiều subfield. Không cần gửi nhiều bản title trong JSON nghiệp vụ; multi-fields tạo nhiều cách lập chỉ mục.
+The single **`title`** value in **`_source`** can be indexed across multiple subfields. You do not need to duplicate `title` keys in business JSON payloads; multi-fields handle multiple indexing strategies automatically.
 
-### 5.1. Vì sao tách field typo?
+### 5.1. Why Separate the `typo` Field?
 
-Nếu dùng synonym graph cho **title** và bật **fuzziness** trên chính query đó, fuzzy expansion không chạy trên các nhánh synonym theo quy tắc của match query. Tách **title.typo** cho phép:
+If you attach `synonym_graph` to **`title`** and turn on **`fuzziness`** on that same query, fuzzy expansion will not run on synonym branches per `match` query rules. Separating **`title.typo`** allows:
 
-- **title:** tìm khái niệm qua synonym.
-- **title.typo:** tìm term sai chính tả gần giống.
-- **title.folded:** hỗ trợ dạng không dấu.
-- **title.exact:** so sánh chuỗi nguyên vẹn.
+- **title:** matching concepts via synonyms.
+- **title.typo:** matching closely misspelled terms.
+- **title.folded:** supporting diacritic-free input.
+- **title.exact:** comparing the intact string.
 
-Không phải ứng dụng nào cũng cần cả bốn field. Mỗi subfield tăng chi phí index, storage và ghi. Chỉ thêm khi có query pattern rõ ràng và benchmark cho thấy lợi ích.
+Not every application needs all four fields. Every subfield adds indexing, storage, and write overhead. Only add them when backed by clear query patterns and benchmarks showing real benefit.
 
-### 5.2. Thiết kế chiến lược xếp hạng
+### 5.2. Designing a Ranking Strategy
 
-Có thể ưu tiên kết quả theo thứ tự:
+Results can be prioritized in order:
 
-1. Khớp strict title theo token và synonym.
-2. Khớp folded title nếu truy vấn thiếu dấu.
-3. Khớp fuzzy title nếu truy vấn có lỗi gõ.
-4. Dùng category/brand/availability làm filter, không để metadata không liên quan chi phối relevance.
+1. Strict title matches via tokens and synonyms.
+2. Folded title matches if queries lack diacritics.
+3. Fuzzy title matches if queries contain typos.
+4. Use category/brand/availability as filters, preventing unrelated metadata from skewing relevance.
 
-Một chiến lược thường dùng là **search hai lượt**:
+A common pattern is **two-pass search**:
 
-- Lượt đầu dùng strict + synonym + folded với giới hạn latency bình thường.
-- Nếu không có kết quả hoặc số kết quả quá ít, chạy lượt fallback có fuzzy với **max_expansions** nhỏ.
-- Gộp hoặc hiển thị kết quả fallback với nhãn phù hợp, tránh làm giảm chất lượng kết quả chính.
+- Pass 1 runs strict + synonyms + folded under normal latency limits.
+- If zero results or too few results return, run a fallback pass with fuzziness and a small **`max_expansions`**.
+- Merge or display fallback results with appropriate labels so primary results remain unpolluted.
 
-Có thể kết hợp nhiều nhánh trong một **bool.should**, nhưng phải kiểm tra boost và relevance để fuzzy không lấn át kết quả khớp chính xác.
+Multiple branches can also be combined in a single **`bool.should`**, provided boosts and relevance are verified so fuzzy matches never outrank exact matches.
 
-## 6. Lab REST API: tạo synonym set và index thử nghiệm
+## 6. REST API Lab: Creating a Synonym Set and Test Index
 
-Lab sử dụng dữ liệu giả về sản phẩm. Cần một Elasticsearch cluster hỗ trợ Synonyms API, tạo index, Analyze API và Search API. Một số deployment managed/Serverless giới hạn cách nạp synonyms; kiểm tra tài liệu dịch vụ trước khi dùng file-based hoặc inline rules.
+This lab uses synthetic product data. You need an Elasticsearch cluster supporting the Synonyms API, index creation, Analyze API, and Search API. Some managed/Serverless deployments restrict how synonyms are loaded; check your service docs before relying on file-based or inline rules.
 
-### 6.1. Chuẩn bị endpoint
+### 6.1. Preparing Endpoints
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -325,9 +325,9 @@ export INDEX="lab_vi_synonyms_typo_008"
 export SYNONYM_SET="vi-catalog-synonyms-008"
 ~~~
 
-Các giá trị là placeholder. Không commit API key hoặc đưa secret vào URL, log hay tài liệu công khai. Nếu index hoặc synonym set trùng tên đã tồn tại, xác minh quyền sở hữu và chọn tên lab khác; không xóa dữ liệu không rõ nguồn gốc.
+These values are placeholders. Never commit API keys or put secrets in URLs, logs, or public documentation. If an index or synonym set with the same name already exists, verify ownership and pick another lab name; never delete unfamiliar data.
 
-### 6.2. Tạo synonym set trước khi tạo index
+### 6.2. Creating the Synonym Set Before the Index
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -356,11 +356,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Đây là các rule tương đương hai chiều. Các biến thể không dấu được khai báo rõ để query không dấu có thể mở rộng sang dạng có dấu trong rule. Trong production, chỉ giữ các cặp đã được xác nhận theo catalog; không thêm từ chung chung chỉ vì chúng có liên quan lỏng lẻo.
+These are bidirectional equivalence rules. Diacritic-free variants are declared explicitly so unaccented queries expand to accented forms in the rules. In production, include only catalog-verified pairs; never add generic terms merely because they are loosely related.
 
-**Tạo synonym set trước index.** Index tham chiếu một **synonyms_set** không tồn tại có thể rơi vào trạng thái tạo dở và không hoạt động bình thường; phải bảo đảm set có trước khi tạo mapping. [Configure synonyms](https://www.elastic.co/docs/solutions/search/full-text/search-with-synonyms).
+**Create the synonym set before the index.** An index referencing a nonexistent **`synonyms_set`** can end up partially initialized and fail to operate properly; ensure the set exists before creating the mapping. [Configure synonyms](https://www.elastic.co/docs/solutions/search/full-text/search-with-synonyms).
 
-### 6.3. Tạo index với analyzer riêng cho index time và search time
+### 6.3. Creating an Index with Separate Index-Time and Search-Time Analyzers
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -429,20 +429,20 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Giải thích:
+Explanation:
 
-- **vi_index:** index-time analyzer, dùng standard tokenizer và lowercase.
-- **vi_search_synonyms:** search-time analyzer, thêm synonym graph để mở rộng query.
-- **vi_folded:** subfield chuẩn hóa lowercase/asciifolding, không có synonym và không có fuzzy.
-- **title.typo:** subfield dùng analyzer bình thường để fuzzy matching có thể áp dụng cho token.
-- **title.exact:** giữ toàn bộ tiêu đề dưới dạng keyword.
-- **sku**, **brand**, **category:** metadata chính xác, không dùng full-text synonym.
+- **vi_index:** index-time analyzer using the standard tokenizer and lowercase.
+- **vi_search_synonyms:** search-time analyzer adding `synonym_graph` to expand queries.
+- **vi_folded:** subfield normalizing lowercase/asciifolding, with no synonyms and no fuzziness.
+- **title.typo:** subfield using a plain analyzer so fuzzy matching can apply to tokens.
+- **title.exact:** preserves the entire title as a keyword.
+- **sku**, **brand**, **category:** exact metadata without full-text synonyms.
 
-Synonym set được tạo qua API chỉ dùng cho search-time analyzer. Cấu hình **updateable: true** cho phép analyzer nhận cập nhật của synonym set theo cơ chế được hỗ trợ. [Synonym graph token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-synonym-graph-tokenfilter).
+Synonym sets created via the API are used only by search-time analyzers. Setting **`updateable: true`** lets the analyzer pick up synonym set updates through the supported mechanism. [Synonym graph token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-synonym-graph-tokenfilter).
 
-**Lưu ý về folding:** asciifolding là phép biến đổi ký tự, không phải bộ xử lý ngữ nghĩa tiếng Việt. Chạy Analyze API cho từng chữ có dấu, đặc biệt **đ**, tên riêng và từ dễ đồng âm, rồi xác định field folded có phù hợp hay không. Không mặc định mọi chữ tiếng Việt đều có dạng ASCII mong muốn.
+**Note on folding:** asciifolding is a character transformation, not a Vietnamese semantic engine. Run the Analyze API on accented letters—especially **`đ`**, proper nouns, and homophones—then verify whether a folded field is appropriate. Never assume every Vietnamese character folds to your desired ASCII character automatically.
 
-### 6.4. Kiểm tra token ở field chính
+### 6.4. Inspecting Tokens on the Main Field
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -455,9 +455,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Field **title** dùng analyzer index-time **vi_index** khi gọi theo mapping field; nó cho biết token lưu trong index, không áp synonym graph ở search time.
+Calling `_analyze` with **`field: "title"`** invokes the index-time **`vi_index`** analyzer per the field mapping; it shows tokens stored in the index without applying search-time `synonym_graph`.
 
-Để kiểm tra analyzer synonym search trực tiếp:
+To inspect the search synonym analyzer directly:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -470,9 +470,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Khi synonym graph tạo nhiều đường token, xem cả **position**, **positionLength** và thông tin graph nếu response cung cấp. Đừng chỉ so mảng token phẳng rồi kết luận phrase query chắc chắn đúng; kiểm tra Search API bằng **match** và document thật.
+When `synonym_graph` emits multiple token paths, inspect **`position`**, **`positionLength`**, and graph attributes if returned. Do not merely compare a flat array of tokens and assume phrase queries will work; verify with the Search API using **`match`** and real documents.
 
-### 6.5. Kiểm tra folded analyzer
+### 6.5. Inspecting the Folded Analyzer
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -485,11 +485,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Ghi lại token thực tế. Với các ký tự được ASCII folding hỗ trợ, dạng có dấu có thể được chuyển sang dạng ASCII. Nếu một ký tự như **đ** không được chuyển theo kỳ vọng của ứng dụng, xử lý riêng bằng quy tắc đã kiểm chứng hoặc synonym variants; không tự đoán.
+Record the actual output tokens. Characters supported by ASCII folding convert to ASCII equivalents. If a specific character like **`đ`** is not converted as expected by the application, handle it explicitly with verified mapping rules or synonym variants; never guess.
 
-## 7. Nạp corpus thử nghiệm và truy vấn
+## 7. Indexing a Test Corpus and Running Queries
 
-### 7.1. Ghi document mẫu
+### 7.1. Indexing Sample Documents
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -601,9 +601,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Sau refresh, **_count** dự kiến là 8 nếu tất cả thao tác ghi thành công.
+After refreshing, **`_count`** is expected to be 8 if all write operations succeeded.
 
-### 7.2. Tìm synonym: “điện thoại” khớp “smartphone”
+### 7.2. Synonym Search: "điện thoại" Matches "smartphone"
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -625,15 +625,15 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng tìm được **p-101, p-102 và p-108**:
+Expect **p-101, p-102, and p-108**:
 
-- p-101 chứa đúng cụm “điện thoại”.
-- p-102 có “Smartphone”, được mở rộng qua synonym rule.
-- p-108 có cụm “Điện thoại”.
+- p-101 contains the exact phrase "điện thoại".
+- p-102 has "Smartphone", matched via synonym expansion.
+- p-108 contains "Điện thoại".
 
-Nếu muốn chỉ lấy sản phẩm đang bán, thêm **term available=true** trong **bool.filter**; không thay đổi synonym rule để giải quyết điều kiện nghiệp vụ đó.
+To return only in-stock items, add **`term available=true`** inside **`bool.filter`**; do not alter synonym rules to enforce business availability constraints.
 
-### 7.3. Tìm bằng cách gọi tiếng Anh
+### 7.3. Searching with the English Term
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -654,9 +654,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng có **p-101 và p-102** nhờ rule nhiều từ **smart phone** tương đương với **điện thoại**. Elasticsearch có thể tạo phrase path cho synonym nhiều từ. Nếu thay **auto_generate_synonyms_phrase_query** thành **false**, cách query được tạo thay đổi; hãy đo lại tập hit thay vì giả định kết quả giống nhau.
+Expect **p-101 and p-102** thanks to the multi-word rule equating **smart phone** with **điện thoại**. Elasticsearch can generate phrase paths for multi-word synonyms. Changing **`auto_generate_synonyms_phrase_query`** to **`false`** alters how the query is built; re-measure the hit set instead of assuming identical results.
 
-### 7.4. Tìm máy tính xách tay bằng “notebook”
+### 7.4. Finding "máy tính xách tay" Using "notebook"
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -674,9 +674,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng **p-106 và p-107** theo rule **máy tính xách tay, may tinh xach tay, laptop, notebook**. Synonym chỉ hoạt động trong search analyzer của field **title**; field **title.typo** không có synonym graph.
+Expect **p-106 and p-107** per the rule **máy tính xách tay, may tinh xach tay, laptop, notebook**. Synonyms operate only in the search analyzer of **`title`**; **`title.typo`** has no `synonym_graph`.
 
-### 7.5. Tìm lỗi gõ “bluetooh” bằng fuzzy fallback
+### 7.5. Finding Typo "bluetooh" Using Fuzzy Fallback
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -700,9 +700,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng có **p-103 và p-104**, vì cả hai tiêu đề chứa term **bluetooth** gần với lỗi gõ **bluetooh**. Fuzzy query không dùng synonym graph ở **title.typo**, do đó tránh giới hạn fuzzy expansion trên các synonym token.
+Expect **p-103 and p-104**, since both titles contain **bluetooth**, which is close to the typo **bluetooh**. The fuzzy query runs on **`title.typo`** without `synonym_graph`, thereby avoiding fuzzy-expansion restrictions on synonym tokens.
 
-### 7.6. Tìm không dấu bằng folded field
+### 7.6. Searching Without Diacritics Using the Folded Field
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -723,9 +723,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Với các token được folding tương ứng, kỳ vọng tìm **p-105**. Hãy xác minh output Analyze API của **vi_folded** trước khi dùng expected result này làm regression contract; nếu ký tự cụ thể không được folding như mong muốn, cần rule hoặc analyzer riêng đã kiểm chứng.
+With matching folded tokens, expect **p-105**. Verify the Analyze API output of **`vi_folded`** before treating this expected result as a regression contract; if a specific character does not fold as desired, use verified mapping rules or a dedicated analyzer.
 
-### 7.7. Kết hợp strict, folded và metadata filter
+### 7.7. Combining Strict, Folded, and Metadata Filters
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -765,31 +765,31 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Mẫu này cho phép khớp qua synonym ở field chính và qua dạng folded ở field phụ, đồng thời lọc đúng category và trạng thái. Boost **4** và **2** chỉ là giá trị khởi đầu minh họa; cần đánh giá relevance trên tập truy vấn gán nhãn. Không nên mặc định điểm cao hơn luôn là kết quả tốt hơn.
+This pattern allows matching via synonyms on the primary field and folded text on the secondary field, while strictly filtering category and availability. Boosts **4** and **2** are illustrative starting values; evaluate relevance against a labeled query set. Do not assume higher scores always imply better results.
 
-### 7.8. Khi nào chạy fuzzy fallback?
+### 7.8. When to Run Fuzzy Fallback?
 
-Một ứng dụng có thể chạy fuzzy sau khi lượt search bình thường trả quá ít kết quả. Ví dụ luồng:
+An application can run fuzziness after the primary search returns too few hits. Example flow:
 
 ~~~mermaid
 flowchart TD
-    A["Query người dùng"] --> B["Search strict + synonyms + folded"]
-    B --> C{"Đủ kết quả theo UX?"}
-    C -->|Có| D["Trả kết quả"]
-    C -->|Không| E["Fuzzy fallback trên title.typo"]
-    E --> F["Gộp candidate, loại trùng và xếp hạng"]
+    A["User query"] --> B["Strict + synonyms + folded search"]
+    B --> C{"Enough results per UX?"}
+    C -->|Yes| D["Return results"]
+    C -->|No| E["Fuzzy fallback on title.typo"]
+    E --> F["Merge candidates, deduplicate, and rank"]
     F --> D
 ~~~
 
-Không phải mọi query đều cần fuzzy. Tên thương hiệu, SKU, mã model và truy vấn rất ngắn có thể tạo nhiều false positives; cân nhắc chỉ bật fallback khi query đủ dài, không phải mã định danh và kết quả strict chưa đủ.
+Not every query should trigger fuzziness. Brand names, SKUs, model numbers, and very short queries can generate excessive false positives; consider enabling fallback only when the query is long enough, is not an identifier, and strict search yields insufficient hits.
 
-## 8. Search-as-you-type khác typo tolerance
+## 8. Search-As-You-Type Differs from Typo Tolerance
 
-Người dùng gõ **sams** và muốn gợi ý **Samsung** là use case **prefix completion**. Người dùng gõ **samsnug** và muốn tìm **Samsung** là **typo tolerance**. Hai trường hợp cần kỹ thuật khác nhau.
+A user typing **sams** expecting **Samsung** is a **prefix completion** use case. A user typing **samsnug** expecting **Samsung** is **typo tolerance**. Both cases require different techniques.
 
-Elasticsearch có field type **search_as_you_type**, tạo các subfield shingles và prefix index để phục vụ completion. Query thường dùng **multi_match** kiểu **bool_prefix** trên field gốc và các subfield **_2gram**, **_3gram**. Cơ chế này không tự sửa lỗi chính tả. [Search-as-you-type field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-as-you-type).
+Elasticsearch provides the **`search_as_you_type`** field type, generating shingle and prefix subfields for completion. Queries typically use **`multi_match`** with type **`bool_prefix`** across the root field and **`_2gram`**, **`_3gram`** subfields. This mechanism does not automatically fix typos. [Search-as-you-type field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-as-you-type).
 
-Ví dụ mapping bổ sung:
+Additional mapping example:
 
 ~~~json
 {
@@ -804,7 +804,7 @@ Ví dụ mapping bổ sung:
 }
 ~~~
 
-Query prefix:
+Prefix query:
 
 ~~~json
 {
@@ -822,23 +822,23 @@ Query prefix:
 }
 ~~~
 
-Đây là ví dụ autocomplete; nếu cần đồng thời hỗ trợ tiếng Việt có dấu/không dấu, hãy kiểm tra analyzer được gán cho field search-as-you-type và kết quả prefix thực tế.
+This is an autocomplete example; if you need simultaneous support for accented and unaccented Vietnamese, inspect the analyzer attached to the `search_as_you_type` field and verify actual prefix behavior.
 
-## 9. Thiết kế bộ kiểm thử cho tiếng Việt, synonyms và typo
+## 9. Designing a Test Suite for Vietnamese, Synonyms, and Typos
 
-### 9.1. Golden test cho analyzer
+### 9.1. Golden Tests for Analyzers
 
-Với mỗi analyzer, lưu:
+For each analyzer, record:
 
-- ID test và nhóm ngôn ngữ.
-- Input chính xác, gồm Unicode code point nếu cần.
-- Tên analyzer và version/config hash.
-- Danh sách token theo đúng thứ tự.
-- Position/positionLength khi có synonym graph.
-- Offset khi chức năng highlight phụ thuộc.
-- Các trường hợp được phép thay đổi theo phiên bản.
+- Test ID and language group.
+- Exact input, including Unicode code points if necessary.
+- Analyzer name and version/config hash.
+- Ordered list of expected tokens.
+- `position` / `positionLength` when `synonym_graph` is active.
+- Offsets when highlighting depends on them.
+- Cases permitted to change across versions.
 
-Ví dụ fixture:
+Fixture example:
 
 ~~~yaml
 id: VI-SYN-01
@@ -856,50 +856,50 @@ assert:
 severity: high
 ~~~
 
-Đây là ví dụ đặc tả ngữ nghĩa. Output token graph chính xác phải được lấy từ Analyze API trên analyzer thật rồi review, không tự dựng snapshot dựa trên ví dụ.
+This is a semantic specification example. Exact token graph outputs must be captured from the Analyze API on the real analyzer and reviewed, never fabricated from illustrative examples.
 
-### 9.2. Ma trận truy vấn cần có
+### 9.2. Essential Query Test Matrix
 
-| Nhóm | Query | Kết quả cần kiểm chứng |
+| Category | Query | Behavior to Verify |
 |---|---|---|
-| Tiếng Việt có dấu | **điện thoại** | Tìm title tiếng Việt và synonym đã khai báo |
-| Không dấu | **dien thoai** | Tìm theo rule không dấu/folded đã xác nhận |
-| Synonym tiếng Anh | **smartphone** | Tìm document có cụm **điện thoại** |
-| Synonym nhiều từ | **smart phone** | Phrase expansion giữ đúng vị trí |
-| Từ ghép | **máy tính xách tay** | Khớp rule **laptop/notebook** |
-| Lỗi xóa ký tự | **bluetooh** | Fuzzy fallback tìm **bluetooth** |
-| Lỗi đảo ký tự | Một biến thể đảo hai chữ cạnh nhau | Kiểm tra transpositions |
-| Sai nhiều ký tự | Chuỗi rất khác term | Không trả quá nhiều false positives |
-| Từ ngắn | **tv**, **pc** | Hạn chế fuzzy vì dễ trùng term |
-| SKU | **SS-S24-001** | Exact keyword, không fuzzy tùy tiện |
-| Từ không liên quan | **xe đạp** | Không khớp do synonym quá rộng |
-| Truy vấn toàn stop word | Theo analyzer có stop filter | Zero terms có hành vi đã định nghĩa |
-| Mixed language | **tai nghe noise cancelling** | Kiểm tra token và synonym ở cả hai ngôn ngữ |
-| Tên riêng | Tên thương hiệu có dấu/viết hoa | Không bị folding/stemming làm sai |
+| Accented Vietnamese | **điện thoại** | Matches Vietnamese titles and declared synonyms |
+| Diacritic-free | **dien thoai** | Matches via verified unaccented/folded rules |
+| English synonym | **smartphone** | Finds documents containing **điện thoại** |
+| Multi-word synonym | **smart phone** | Phrase expansion preserves positions |
+| Compound word | **máy tính xách tay** | Matches **laptop/notebook** rule |
+| Deletion typo | **bluetooh** | Fuzzy fallback finds **bluetooth** |
+| Transposition typo | An adjacent character swap variant | Checks transpositions |
+| Many wrong characters | String very distant from term | Does not return excessive false positives |
+| Short words | **tv**, **pc** | Restrict fuzziness to avoid accidental collisions |
+| SKU | **SS-S24-001** | Exact keyword match, never fuzzed arbitrarily |
+| Unrelated word | **xe đạp** | Does not match via over-broad synonyms |
+| Stopword-only query | Against an analyzer with stop filter | Zero-terms behavior matches defined policy |
+| Mixed language | **tai nghe noise cancelling** | Checks tokens and synonyms across both languages |
+| Proper names | Brand names with diacritics/casing | Not distorted by folding or stemming |
 
-### 9.3. Đánh giá chất lượng, không chỉ đếm số hit
+### 9.3. Evaluate Quality, Not Just Hit Count
 
-Một synonym rule tốt có thể tăng recall nhưng cũng làm kết quả kém chính xác nếu từ tương đương không đúng ngữ cảnh. Fuzzy cũng có thể tìm nhiều term gần nhau nhưng sai ý định.
+A well-chosen synonym rule increases recall, yet reduces precision if equivalents do not fit the context. Similarly, fuzziness can retrieve close terms that violate user intent.
 
-Đo trên một tập query có gán nhãn:
+Measure over a labeled query set:
 
-- **Precision@k:** trong top k kết quả, bao nhiêu kết quả có liên quan?
-- **Recall@k:** trong số tài liệu liên quan đã gán nhãn, bao nhiêu tài liệu xuất hiện trong top k?
-- **NDCG@k/MRR:** kết quả liên quan có nằm ở vị trí phù hợp không?
-- **Zero-result rate:** tỷ lệ truy vấn không tìm được kết quả.
-- **False-positive rate:** truy vấn không liên quan nhưng lại khớp do synonym/folding/fuzzy.
-- **Fallback rate:** bao nhiêu truy vấn phải dùng fuzzy.
-- **Latency p95/p99:** fuzzy và synonym có làm truy vấn chậm hơn không?
+- **Precision@k:** among the top k results, how many are relevant?
+- **Recall@k:** among labeled relevant documents, how many appear in the top k?
+- **NDCG@k/MRR:** do relevant results appear at appropriate ranks?
+- **Zero-result rate:** fraction of queries returning no hits.
+- **False-positive rate:** irrelevant queries matching due to synonyms/folding/fuzziness.
+- **Fallback rate:** fraction of queries requiring fuzzy fallback.
+- **Latency p95/p99:** do fuzziness and synonyms slow queries down?
 
-So sánh ít nhất ba cấu hình: strict baseline, baseline + synonyms, baseline + synonyms + fuzzy fallback. Giữ corpus, shard, mapping và tập query tương đương để phân tích nguyên nhân thay đổi.
+Compare at least three configurations: strict baseline, baseline + synonyms, and baseline + synonyms + fuzzy fallback. Keep the corpus, shards, mapping, and query set equivalent to isolate causes of change.
 
-## 10. Cập nhật synonym và vận hành an toàn
+## 10. Updating Synonyms and Safe Operations
 
-### 10.1. Synonym set qua API
+### 10.1. Synonym Sets via API
 
-Synonym set quản lý qua API/Kibana là cách linh hoạt để cập nhật search-time synonyms. Với synonym sets API, các analyzer liên quan có thể tự reload theo cơ chế hỗ trợ. Kiểm thử lại các query chính sau mỗi lần cập nhật, vì thay đổi rule có thể thay đổi tập hit và thứ hạng ngay cả khi document không đổi. [Configure synonyms in Elasticsearch](https://www.elastic.co/docs/solutions/search/full-text/search-with-synonyms).
+Managing synonym sets via the API/Kibana provides a flexible way to update search-time synonyms. With the Synonym Sets API, associated analyzers reload automatically through the supported mechanism. Re-test core queries after every update, because rule changes alter hit sets and rankings even when documents stay unchanged. [Configure synonyms in Elasticsearch](https://www.elastic.co/docs/solutions/search/full-text/search-with-synonyms).
 
-Cập nhật một rule:
+Updating a rule:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -932,11 +932,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Ví dụ này gửi lại toàn bộ synonym set với một rule mới; không hiểu nó là thao tác append tự động. Hãy đọc API contract của phiên bản triển khai và giữ bản rule source có version trong quy trình quản trị.
+This example resends the entire synonym set with an added rule; do not assume it performs an automatic append. Verify your deployed version's API contract and maintain versioned rule sources in your governance process.
 
-### 10.2. File-based synonyms
+### 10.2. File-Based Synonyms
 
-Nếu dùng **synonyms_path**, file phải được triển khai đồng nhất trên các node liên quan. Với search analyzer có **updateable: true**, sau khi cập nhật file trên mọi node, gọi Reload Search Analyzers API:
+If using **`synonyms_path`**, the file must be deployed identically across all relevant nodes. For search analyzers marked **`updateable: true`**, after updating the file on all nodes, invoke the Reload Search Analyzers API:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -944,61 +944,61 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Sau reload, tài liệu Elastic lưu ý cần clear request cache để tránh dùng response sinh ra từ phiên bản analyzer cũ. Cách reload này áp dụng cho synonym file đủ điều kiện trong search analyzer; không dùng để cập nhật index-time synonym đã tạo term trong Lucene. [Reload search analyzers API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-reload-search-analyzers).
+After reloading, Elastic documentation notes that the request cache should be cleared to prevent serving responses produced by the older analyzer version. This reload mechanism applies to eligible synonym files in search analyzers; it does not update index-time synonyms already stored as terms in Lucene. [Reload search analyzers API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-reload-search-analyzers).
 
-### 10.3. Kiểm tra synonym rule trước khi phát hành
+### 10.3. Checking Synonym Rules Before Release
 
-- Xác nhận mọi synonym set được tham chiếu đã tồn tại.
-- Kiểm tra rule có parse được với tokenizer/filter chain.
-- Không đưa stop filter trước synonym graph mà chưa kiểm tra tác động.
-- Không chain nhiều synonym graph filter; dùng một filter với nhiều sets nếu cần.
-- Review các rule tương đương hai chiều và rule ánh xạ một chiều.
-- Kiểm tra truy vấn multi-word và negative cases.
-- Chạy relevance suite trước và sau thay đổi.
-- Có version, audit trail, người duyệt và phương án rollback.
+- Confirm all referenced synonym sets already exist.
+- Verify rules parse cleanly with the tokenizer/filter chain.
+- Never place a stop filter before `synonym_graph` without testing its impact.
+- Never chain multiple `synonym_graph` filters; use a single filter referencing multiple sets if needed.
+- Review bidirectional equivalence rules versus unidirectional mapping rules.
+- Test multi-word queries and negative test cases.
+- Run the relevance suite before and after changes.
+- Enforce versioning, audit trail, reviewer sign-off, and a rollback plan.
 
-Synonym set có giới hạn rule theo cấu hình cluster; tập quá lớn có thể làm tăng bộ nhớ và gây áp lực khi nạp. Không tạo một synonym set khổng lồ chứa mọi lĩnh vực nếu có thể tách theo domain/index.
+Synonym sets have cluster-configured rule limits; excessively large sets increase memory consumption and loading pressure. Avoid building one giant synonym set spanning every domain when splitting by domain/index is feasible.
 
-## 11. Các lỗi thường gặp và cách xử lý
+## 11. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Analyze API báo synonym rule parse error | Rule không phù hợp tokenizer/filter đứng trước | Xem analyzer chain, đơn giản hóa rule, kiểm tra từ điển |
-| Index tạo dở hoặc không mở được | Tham chiếu synonym set chưa tồn tại | Tạo set trước rồi tạo lại hoặc close/open theo hướng dẫn Elastic |
-| **điện thoại** không tìm **smartphone** | Search analyzer chưa dùng synonym graph hoặc mapping sai | Kiểm tra search_analyzer và Analyze API |
-| Synonym nhiều từ khớp sai thứ tự | Dùng synonym filter không phù hợp hoặc phrase positions sai | Dùng synonym_graph, kiểm tra graph và match query |
-| Fuzzy không tìm được term có synonym | Fuzziness không áp dụng cho synonym query branch | Dùng subfield typo không có synonym graph |
-| Fuzzy trả quá nhiều kết quả | Term ngắn, max expansions cao, prefix length thấp | Giới hạn query, tăng prefix length, giảm expansions |
-| Truy vấn không dấu vẫn không tìm thấy | Folding không xử lý ký tự cụ thể như kỳ vọng | Chạy Analyze API, thêm synonym variant hoặc field chuyên biệt |
-| Tiếng Việt bị tách sai từ ghép | Analyzer không có phân đoạn từ vựng phù hợp | Đánh giá plugin/segmenter, tạo golden fixtures |
-| Search latency tăng | Synonym set quá rộng, fuzzy expansions lớn, nhiều field | Profile query, giảm rules/expansions, benchmark |
-| Synonym mới chưa thấy tác dụng | Reload chưa đúng, cache cũ, filter không updateable | Kiểm tra cấu hình, reload đủ điều kiện, clear request cache |
-| SKU khớp sai do fuzzy | Fuzzy áp dụng lên mã định danh | Dùng keyword exact, tách query path |
-| Từ khác nghĩa bị gộp | Folding hoặc synonym quá rộng | Thêm negative tests, thu hẹp rules, boost strict field |
+| Analyze API reports synonym rule parse error | Rule incompatible with preceding tokenizer/filters | Inspect analyzer chain, simplify rule, check dictionary |
+| Index stuck or fails to open | Referenced synonym set does not exist | Create set first, then recreate or close/open per Elastic guide |
+| **điện thoại** does not find **smartphone** | Search analyzer lacks `synonym_graph` or wrong mapping | Inspect `search_analyzer` and Analyze API |
+| Multi-word synonyms match in wrong order | Wrong synonym filter or broken phrase positions | Use `synonym_graph`, inspect graph and `match` query |
+| Fuzziness fails to match terms with synonyms | Fuzziness does not apply to synonym query branches | Use a separate `typo` subfield without `synonym_graph` |
+| Fuzziness returns too many hits | Short terms, high `max_expansions`, low `prefix_length` | Restrict query length, raise `prefix_length`, lower expansions |
+| Diacritic-free query still misses | Folding does not transform specific character as expected | Run Analyze API, add synonym variant or dedicated field |
+| Vietnamese compound words split improperly | Analyzer lacks suitable lexical segmentation | Evaluate plugin/segmenter, build golden fixtures |
+| Search latency spikes | Overly broad synonym set, large fuzzy expansions, many fields | Profile queries, trim rules/expansions, benchmark |
+| New synonyms have no effect | Incomplete reload, stale cache, filter not `updateable` | Check config, reload eligible analyzers, clear request cache |
+| SKUs match wrongly due to fuzziness | Fuzziness applied to identifiers | Use exact `keyword` field and separate query path |
+| Distinct words get merged | Over-broad folding or synonyms | Add negative tests, narrow rules, boost strict field |
 
-### 11.1. Trình tự chẩn đoán
+### 11.1. Diagnostic Sequence
 
-1. Đọc **GET /{index}/_mapping** để xác nhận field và search analyzer.
-2. Đọc **GET /{index}/_settings** để xác nhận tokenizer/filter và synonym set.
-3. Chạy Analyze API trên field index-time và search analyzer.
-4. Kiểm tra token positions/graph cho synonym nhiều từ.
-5. Chạy query match không fuzzy trước.
-6. Chạy query fuzzy riêng trên field typo.
-7. Kiểm tra **search.allow_expensive_queries**, **max_expansions**, prefix length và latency.
-8. Đối chiếu hit IDs với golden query cases và negative tests.
-9. Chỉ đổi analyzer hoặc synonym rules sau khi xác định đúng nguồn lỗi.
+1. Read **`GET /{index}/_mapping`** to verify fields and search analyzers.
+2. Read **`GET /{index}/_settings`** to verify tokenizers/filters and synonym sets.
+3. Run the Analyze API on both index-time and search analyzers.
+4. Check token positions/graphs for multi-word synonyms.
+5. Run a non-fuzzy `match` query first.
+6. Run the fuzzy query separately on the `typo` field.
+7. Check **`search.allow_expensive_queries`**, **`max_expansions`**, `prefix_length`, and latency.
+8. Compare returned hit IDs against golden query cases and negative tests.
+9. Modify analyzers or synonym rules only after isolating the true root cause.
 
-## 12. Tích hợp Java và Spring Data Elasticsearch
+## 12. Java and Spring Data Elasticsearch Integration
 
-Ở tầng ứng dụng, tách trách nhiệm:
+At the application layer, separate responsibilities:
 
-- **Search document/mapping:** xác định field strict, folded, typo, exact và analyzer tương ứng.
-- **Synonym management:** quản lý rules theo version, cập nhật qua Synonyms API hoặc cơ chế file được triển khai.
-- **Query builder:** tạo nhánh strict/synonym, folded và fuzzy fallback có giới hạn.
-- **Relevance evaluation:** theo dõi query ID, hit IDs, latency và feedback.
-- **API layer:** không cho client tự gửi synonym rules hoặc bật fuzziness không giới hạn.
+- **Search document/mapping:** define strict, folded, typo, and exact fields along with their analyzers.
+- **Synonym management:** version rules and update via the Synonyms API or deployed file mechanisms.
+- **Query builder:** construct strict/synonym, folded, and bounded fuzzy fallback branches.
+- **Relevance evaluation:** log query ID, hit IDs, latency, and feedback.
+- **API layer:** never allow clients to submit synonym rules or enable unbounded fuzziness.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record ProductSearchDocument(
@@ -1011,20 +1011,20 @@ public record ProductSearchDocument(
 ) {}
 ~~~
 
-DTO không thể hiện hết analyzer của Elasticsearch. Mapping phải được quản lý ở index template/schema deployment và kiểm tra bằng **GET /{index}/_mapping**.
+A DTO does not capture Elasticsearch analyzer definitions. Mappings must be managed in index templates/schema deployments and verified with **`GET /{index}/_mapping`**.
 
-### 12.1. Pseudocode chiến lược tìm kiếm
+### 12.1. Search Strategy Pseudocode
 
 ~~~java
 SearchResult search(String userQuery, SearchFilters filters) {
-    // Lượt 1: full-text với synonym graph + folded field.
+    // Pass 1: full-text with synonym graph + folded field.
     SearchResult primary = searchStrictAndFolded(userQuery, filters);
 
     if (primary.hasEnoughResults()) {
         return primary;
     }
 
-    // Lượt 2: chỉ khi cần, chạy fuzzy trên field typo riêng.
+    // Pass 2: only when needed, run fuzziness on dedicated typo field.
     SearchResult fallback = searchWithLimitedFuzziness(
         userQuery,
         filters,
@@ -1037,99 +1037,99 @@ SearchResult search(String userQuery, SearchFilters filters) {
 }
 ~~~
 
-Đây là **pseudocode**, không phải API Java biên dịch trực tiếp. Cần giới hạn độ dài query, loại trừ SKU/ID, đặt timeout và ghi metric fallback. Không chạy fuzzy fallback cho mọi request nếu không cần thiết.
+This is **pseudocode**, not directly compilable Java API code. Enforce query length limits, exclude SKUs/IDs, set timeouts, and emit fallback metrics. Avoid running fuzzy fallback on every request unnecessarily.
 
-### 12.2. Những điểm cần xác minh với Spring Data
+### 12.2. Verification Checklist for Spring Data
 
-- Annotation mapping có khớp index template thực tế không?
-- Search request đang query field **title**, **title.typo** hay **title.folded**?
-- Query builder có truyền **fuzziness**, **prefix_length**, **max_expansions** đúng không?
-- Synonym graph chỉ nằm trong search analyzer?
-- Khi thay synonym set, ứng dụng có cần clear cache ở tầng riêng không?
-- Có integration test gửi request tới đúng phiên bản Elasticsearch/client đang chạy không?
+- Do mapping annotations match the actual index template?
+- Does the search request target **`title`**, **`title.typo`**, or **`title.folded`** appropriately?
+- Does the query builder pass **`fuzziness`**, **`prefix_length`**, and **`max_expansions`** properly?
+- Is `synonym_graph` placed strictly inside the search analyzer?
+- When updating synonym sets, does the application need to clear any application-level cache?
+- Are there integration tests hitting the exact Elasticsearch/client version running in deployment?
 
-API Java/Spring Data thay đổi theo phiên bản; dùng REST request trong lab làm contract dễ kiểm chứng trước khi bọc bằng repository hoặc query builder.
+Java/Spring Data APIs evolve across releases; use the lab's REST requests as a verifiable contract before wrapping them in repositories or query builders.
 
-## 13. Hiệu năng, bảo mật và giới hạn
+## 13. Performance, Security, and Guardrails
 
-### 13.1. Kiểm soát fuzzy
+### 13.1. Controlling Fuzziness
 
-Fuzzy query tạo nhiều term expansion; chi phí tăng theo độ rộng từ điển, độ dài query, **max_expansions**, **prefix_length** và số shard. Hãy:
+Fuzzy queries generate many term expansions; cost grows with vocabulary size, query length, **`max_expansions`**, **`prefix_length`**, and shard count. Ensure you:
 
-- Giới hạn độ dài query và số token fuzzy.
-- Không fuzzy trên SKU, email, ID hoặc mã có quy tắc exact.
-- Dùng max_expansions bảo thủ.
-- Đặt prefix_length phù hợp với dữ liệu.
-- Chỉ bật fallback khi strict search thiếu kết quả.
-- Đo p95/p99 và theo dõi tỷ lệ fallback.
-- Kiểm tra search.allow_expensive_queries của cluster.
+- Limit query length and number of fuzzy tokens.
+- Never apply fuzziness to SKUs, emails, IDs, or exact-match codes.
+- Choose conservative `max_expansions`.
+- Set `prefix_length` suited to your data.
+- Enable fallback only when strict search yields insufficient results.
+- Measure p95/p99 and monitor fallback rates.
+- Check the cluster's `search.allow_expensive_queries` setting.
 
-### 13.2. Kiểm soát synonym
+### 13.2. Controlling Synonyms
 
-- Không nhận synonym rule tùy ý trực tiếp từ request người dùng.
-- Quản lý rule qua pipeline có review, version và audit.
-- Giới hạn số rule và kích thước mỗi set.
-- Tránh synonym quá rộng làm thay đổi ý nghĩa hoặc tạo nhiều nhánh query.
-- Không dùng dữ liệu riêng tư hoặc thông tin nhạy cảm làm synonym dictionary.
-- Tách set theo lĩnh vực khi cần để dễ kiểm soát.
+- Never accept arbitrary synonym rules directly from user requests.
+- Manage rules through pipelines with review, versioning, and audit logs.
+- Bound rule count and size per set.
+- Avoid overly broad synonyms that distort meaning or generate excessive query branches.
+- Never place private or sensitive data into synonym dictionaries.
+- Split sets by domain where appropriate for maintainability.
 
-### 13.3. Không nhầm query parser với full-text search
+### 13.3. Do Not Confuse Query Parsers with Full-Text Search
 
-**query_string** cho phép cú pháp toán tử, dấu ngoặc và field syntax; không nên đưa nguyên văn input người dùng vào query_string nếu không có parser/escaping phù hợp. Với search box thông thường, **match**, **multi_match**, **bool** và các filter được xây từ tham số đã xác thực thường dễ kiểm soát hơn.
+**`query_string`** permits operator syntax, parentheses, and field syntax; never pass raw user input straight to `query_string` without proper parsing/escaping. For typical search boxes, **`match`**, **`multi_match`**, **`bool`**, and filters built from validated parameters are far easier to control.
 
-### 13.4. Fuzzy và synonym không thay bảo mật
+### 13.4. Fuzziness and Synonyms Do Not Replace Security
 
-Filter **tenant_id**, **owner_id** và quyền truy cập phải được backend tin cậy áp dụng. Người dùng không được tự bỏ filter hoặc chỉ định field nội bộ. Search relevance và typo tolerance không phải cơ chế phân quyền.
+**`tenant_id`**, **`owner_id`**, and access-control filters must be enforced by a trusted backend. Users must never be able to strip filters or target internal fields. Search relevance and typo tolerance are not authorization mechanisms.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-1. Vì sao tokenizer standard không tự bảo đảm coi “điện thoại” là một từ duy nhất?
-2. Khác nhau giữa equivalent synonym rule **A, B** và explicit mapping **A => B** là gì?
-3. Vì sao synonym_graph phù hợp hơn synonym filter thường khi rule chứa cụm nhiều từ?
-4. Vì sao synonym graph thường được đặt ở search analyzer thay vì index analyzer?
-5. Nếu đặt stop filter trước synonym graph, rule có thể bị ảnh hưởng thế nào?
-6. Tại sao thay đổi synonym set search-time có thể không cần reindex, còn thay index-time synonym thường cần reindex?
-7. Vì sao fuzzy matching không giải quyết được query “smartphone” khi document chỉ chứa “điện thoại”?
-8. Vì sao fuzzy expansion không áp dụng cho những token được phân tích thành synonym query?
-9. Thiết kế mapping multi-fields gồm **title**, **title.typo**, **title.folded** và **title.exact**; giải thích nhiệm vụ từng field.
-10. Viết Query DSL tìm “bluetooh” với fuzziness AUTO, prefix_length 1 và max_expansions 25.
-11. Vì sao không nên bật fuzzy trên SKU **SS-S24-001**?
-12. Tạo ba negative test cho synonym “điện thoại” để bảo đảm nó không mở rộng thành “máy tính”, “máy tính bảng” hoặc “loa”.
-13. Với dữ liệu tiếng Việt, làm thế nào xác minh chữ **đ** có được folding thành **d** trong analyzer cụ thể?
-14. Phân biệt autocomplete prefix “sams” với lỗi chính tả “samsnug”; công nghệ nào phù hợp?
-15. Đề xuất cách đo precision@10, recall@10, NDCG, fallback rate và p95 latency trước/sau khi bật synonyms/fuzzy.
+1. Why does the `standard` tokenizer not automatically treat "điện thoại" as a single word?
+2. What is the difference between an equivalent synonym rule **`A, B`** and an explicit mapping **`A => B`**?
+3. Why is `synonym_graph` more suitable than a plain synonym filter when rules contain multi-word phrases?
+4. Why is `synonym_graph` usually placed in the search analyzer instead of the index analyzer?
+5. If a stop filter is placed before `synonym_graph`, how can rules be affected?
+6. Why might updating a search-time synonym set avoid reindexing, whereas changing an index-time synonym usually requires reindexing?
+7. Why does fuzzy matching not solve the query "smartphone" when documents only contain "điện thoại"?
+8. Why is fuzzy expansion not applied to tokens analyzed into synonym queries?
+9. Design a multi-field mapping containing **`title`**, **`title.typo`**, **`title.folded`**, and **`title.exact`**; explain each field's responsibility.
+10. Write Query DSL to search for "bluetooh" with fuzziness `AUTO`, `prefix_length` 1, and `max_expansions` 25.
+11. Why should fuzziness not be enabled on SKU **`SS-S24-001`**?
+12. Create three negative tests for the synonym "điện thoại" to ensure it does not expand to "máy tính", "máy tính bảng", or "loa".
+13. For Vietnamese data, how do you verify whether **`đ`** folds to **`d`** in a specific analyzer?
+14. Distinguish prefix autocomplete for "sams" from typo handling for "samsnug"; which technique fits each?
+15. Propose how to measure precision@10, recall@10, NDCG, fallback rate, and p95 latency before and after enabling synonyms/fuzziness.
 
-## 15. Checklist trước khi phát hành
+## 15. Pre-Release Checklist
 
-- [ ] Đã xác định analyzer/tokenizer phù hợp với tiếng Việt và dữ liệu hỗn hợp.
-- [ ] Đã kiểm tra token trên dữ liệu có dấu, không dấu, từ ghép, tiếng Anh, số và mã.
-- [ ] Đã phân biệt strict, folded, typo và exact fields.
-- [ ] Synonym rules được review về ý nghĩa hai chiều/một chiều.
-- [ ] Rule nhiều từ dùng synonym_graph trong search analyzer.
-- [ ] Synonym set tồn tại trước khi tạo index tham chiếu.
-- [ ] Filter order được kiểm tra; đặc biệt lowercase, folding, stop và stemming.
-- [ ] Fuzzy chạy trên field không có synonym graph khi cần fuzzy expansion.
-- [ ] Có giới hạn max_expansions, prefix_length, query length và timeout.
-- [ ] SKU/ID/email không bị fuzzy hoặc folding ngoài chính sách.
-- [ ] Có positive và negative tests cho synonyms/folding/fuzzy.
-- [ ] Có golden analyzer tests và search integration tests.
-- [ ] Đã đánh giá precision, recall, NDCG, zero-result và false positives.
-- [ ] Đã đo p95/p99 và tỷ lệ fallback khi tải đại diện.
-- [ ] Synonym update có version, audit, validation và rollback.
-- [ ] Đã kiểm tra khả năng hỗ trợ plugin trên deployment thật.
-- [ ] Đã có kế hoạch reindex nếu thay đổi index-time analyzer hoặc plugin.
-- [ ] Tenant/permission filters được backend thực thi độc lập với search query.
+- [ ] Selected an analyzer/tokenizer suited to Vietnamese and mixed-language data.
+- [ ] Inspected tokens on data with diacritics, without diacritics, compounds, English, numbers, and codes.
+- [ ] Distinguished strict, folded, typo, and exact fields.
+- [ ] Reviewed synonym rules for bidirectional vs. unidirectional semantics.
+- [ ] Multi-word rules use `synonym_graph` in the search analyzer.
+- [ ] Synonym sets exist before creating indexes that reference them.
+- [ ] Verified filter ordering, especially lowercase, folding, stop, and stemming.
+- [ ] Fuzziness runs on a field without `synonym_graph` when fuzzy expansion is required.
+- [ ] Enforced limits on `max_expansions`, `prefix_length`, query length, and timeouts.
+- [ ] SKUs/IDs/emails are excluded from fuzziness and unintended folding.
+- [ ] Built both positive and negative tests for synonyms/folding/fuzziness.
+- [ ] Built golden analyzer tests and search integration tests.
+- [ ] Evaluated precision, recall, NDCG, zero-result rate, and false positives.
+- [ ] Measured p95/p99 and fallback rate under representative load.
+- [ ] Synonym updates have versioning, audit trails, validation, and rollback.
+- [ ] Verified plugin support on the actual target deployment.
+- [ ] Prepared a reindex plan if changing index-time analyzers or plugins.
+- [ ] Tenant/permission filters are enforced by the backend independently of the search query.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [Elasticsearch — Analysis plugins](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-plugins): plugin phân tích văn bản chính thức và cộng đồng.
-- [Elasticsearch — ICU analysis plugin](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu): hỗ trợ Unicode, normalization và phân tích đa ngôn ngữ.
-- [Elasticsearch — Synonym graph token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-synonym-graph-tokenfilter): synonym nhiều từ, graph, rule parsing và token filter ordering.
-- [Elasticsearch — Configure synonyms](https://www.elastic.co/docs/solutions/search/full-text/search-with-synonyms): tạo synonym sets, search-time/index-time và cách cập nhật.
-- [Elasticsearch — Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query): full-text analysis, synonym expansion và fuzziness.
-- [Elasticsearch — Fuzzy query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-fuzzy-query): edit distance, expansions, prefix length và chi phí.
-- [Elasticsearch — Search-as-you-type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-as-you-type): prefix/infix completion và bool_prefix.
-- [Elasticsearch — Analyze API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-analyze): kiểm tra token stream.
-- [Elasticsearch — Reload search analyzers](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-reload-search-analyzers): reload synonym files đủ điều kiện.
+- [Elasticsearch — Analysis plugins](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-plugins): official and community text analysis plugins.
+- [Elasticsearch — ICU analysis plugin](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu): Unicode, normalization, and multilingual analysis support.
+- [Elasticsearch — Synonym graph token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-synonym-graph-tokenfilter): multi-word synonyms, graphs, rule parsing, and token filter ordering.
+- [Elasticsearch — Configure synonyms](https://www.elastic.co/docs/solutions/search/full-text/search-with-synonyms): creating synonym sets, search-time/index-time, and update mechanisms.
+- [Elasticsearch — Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query): full-text analysis, synonym expansion, and fuzziness.
+- [Elasticsearch — Fuzzy query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-fuzzy-query): edit distance, expansions, prefix length, and cost.
+- [Elasticsearch — Search-as-you-type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-as-you-type): prefix/infix completion and bool_prefix.
+- [Elasticsearch — Analyze API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-analyze): inspecting token streams.
+- [Elasticsearch — Reload search analyzers](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-reload-search-analyzers): reloading eligible synonym files.
 
-**Ghi nhớ:** tìm kiếm tiếng Việt tốt cần tách rõ ba việc: analyzer xử lý token, synonym mở rộng cách gọi theo nghiệp vụ, và fuzzy chịu lỗi ký tự. Dùng synonym graph ở search time cho cụm nhiều từ, tách field typo để fuzzy không bị giới hạn bởi synonym query, giữ exact field cho mã và đo relevance trên bộ query có gán nhãn. Đừng chọn analyzer chỉ vì tên nghe phù hợp; hãy xác minh token, hit IDs và chất lượng xếp hạng trên dữ liệu thật.
+**Key takeaway:** strong Vietnamese search requires separating three concerns cleanly: analyzers handle tokens, synonyms expand business-approved phrasing, and fuzziness tolerates character typos. Use `synonym_graph` at search time for multi-word phrases, isolate a `typo` field so fuzziness is not blocked by synonym queries, retain exact fields for codes, and evaluate relevance against a labeled query set. Never select an analyzer simply because its name sounds right; verify tokens, hit IDs, and ranking quality on real data.

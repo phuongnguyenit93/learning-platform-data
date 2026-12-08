@@ -1,12 +1,12 @@
-# Cookie, header và chuyển hướng trong xử lý HTTP
+# Cookies, Headers, and Redirects in HTTP Processing
 
-## 1. Header và cookie nằm ở đâu trong vòng đời request?
+## 1. Where Do Headers and Cookies Fit in the Request Lifecycle?
 
-Sau khi Tomcat nhận socket và phân tích request line, bộ xử lý HTTP tiếp tục đọc các header để hiểu request. Header cung cấp metadata như tên host, loại nội dung, độ dài body, thông tin xác thực, cookie và chính sách kết nối. Sau đó Tomcat tạo request object và chuyển vào Catalina để định tuyến đến ứng dụng Servlet.
+After Tomcat accepts a socket and parses the request line, the HTTP processor reads headers to interpret the request. Headers provide metadata such as hostname, content type, body length, authentication credentials, cookies, and connection policies. Tomcat then constructs the request object and passes it into Catalina for routing to a Servlet application.
 
-Trong chiều trả lời, ứng dụng có thể thiết lập status code, response header, cookie và body. Tomcat kiểm tra, đóng khung và ghi response ra socket. Khi response đã được commit, header và status không còn được thay đổi.
+On the outbound path, the application sets the status code, response headers, cookies, and body. Tomcat validates, frames, and writes the response to the socket. Once the response commits, headers and status can no longer be changed.
 
-Luồng khái quát:
+High-level flow:
 
 ```text
 Client
@@ -15,12 +15,12 @@ Client
   v
 Tomcat Connector / Coyote
   |
-  | Parse HTTP, kiểm tra giới hạn và tạo request
+  | Parse HTTP, enforce limits, and build request
   v
 Servlet Filter -> Servlet
   |
-  | Đọc header/cookie, xử lý session và nghiệp vụ
-  | Thiết lập status, response headers, Set-Cookie
+  | Read headers/cookies, handle session & business logic
+  | Set status, response headers, Set-Cookie
   v
 Tomcat Coyote Response
   |
@@ -28,15 +28,15 @@ Tomcat Coyote Response
   v
 Client
   |
-  | Có thể gửi request tiếp theo với cookie mới
+  | May send subsequent requests carrying new cookies
   +---------------------------------------------->
 ```
 
-Header và cookie là dữ liệu giao thức ở tầng HTTP. Servlet API cung cấp cách truy cập thuận tiện, còn Tomcat chịu trách nhiệm parse và ghi chúng theo giao thức. Một ứng dụng không nên tự đọc raw socket hoặc tự ghép HTTP message khi đã chạy bên trong Servlet container.
+Headers and cookies are HTTP-layer protocol data. The Servlet API gives convenient accessors, while Tomcat handles protocol-compliant parsing and serialization. Applications running inside a Servlet container should never read raw sockets or assemble raw HTTP messages manually.
 
-## 2. Request header: metadata do client gửi
+## 2. Request Headers: Client-Sent Metadata
 
-Một request HTTP/1.1 thường có request line, nhiều header, một dòng trống và body nếu có. Ví dụ:
+An HTTP/1.1 request normally has a request line, multiple headers, a blank line, and an optional body. Example:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -49,21 +49,21 @@ Cache-Control: no-cache
 
 ```
 
-Tên header không phân biệt chữ hoa/chữ thường. `Content-Type` và `content-type` được xem là cùng một tên field. Một số header có thể xuất hiện nhiều lần hoặc chứa danh sách giá trị; cách kết hợp phụ thuộc định nghĩa của từng header. Không nên tự ghép mọi header trùng tên thành một chuỗi theo cùng một quy tắc.
+Header names are case-insensitive. `Content-Type` and `content-type` refer to the same field name. Some headers can appear multiple times or contain comma-separated lists; how values combine depends on each header's specification. Never fold arbitrary duplicate headers together using one uniform rule.
 
-Servlet API cung cấp các phương thức chính trên `HttpServletRequest`:
+Primary methods on `HttpServletRequest`:
 
-| API | Công dụng |
+| API | Purpose |
 |---|---|
-| `getHeader(name)` | Lấy một giá trị header; thường trả giá trị đầu tiên nếu có nhiều giá trị. |
-| `getHeaders(name)` | Lấy tất cả giá trị của header dưới dạng `Enumeration<String>`. |
-| `getHeaderNames()` | Liệt kê các tên header có trong request. |
-| `getIntHeader(name)` | Đọc header có giá trị số nguyên. |
-| `getDateHeader(name)` | Đọc header biểu diễn ngày giờ HTTP. |
-| `getContentType()` | Lấy media type của request body nếu được khai báo. |
-| `getContentLengthLong()` | Lấy độ dài body theo byte nếu biết trước. |
+| `getHeader(name)` | Returns a single header value; typically the first value if multiple exist. |
+| `getHeaders(name)` | Returns all values of the header as an `Enumeration<String>`. |
+| `getHeaderNames()` | Lists header names present on the request. |
+| `getIntHeader(name)` | Reads a header parsed as an integer. |
+| `getDateHeader(name)` | Reads an HTTP date header. |
+| `getContentType()` | Returns the declared media type of the request body. |
+| `getContentLengthLong()` | Returns the declared byte length of the body if known. |
 
-Ví dụ đọc header trong Servlet:
+Example reading headers in a Servlet:
 
 ```java
 import jakarta.servlet.http.HttpServlet;
@@ -92,39 +92,39 @@ public class RequestInfoServlet extends HttpServlet {
 }
 ```
 
-Ví dụ dùng Jakarta Servlet API. Với ứng dụng chạy trên Tomcat 9 hoặc Servlet API cũ, thay import `jakarta.servlet.*` bằng `javax.servlet.*` và biên dịch với API tương ứng. Không trộn hai namespace trong cùng ứng dụng.
+This example uses the Jakarta Servlet API. For applications on Tomcat 9 or older Servlet APIs, switch `jakarta.servlet.*` imports to `javax.servlet.*` and compile against the matching API. Never mix both namespaces in the same application.
 
-Giá trị header do client kiểm soát và phải được xem là input không đáng tin cậy. Hãy kiểm tra định dạng, độ dài và miền giá trị trước khi dùng trong truy vấn, log, URL hoặc quyết định bảo mật. Không dùng `User-Agent`, `Referer` hay một header tùy ý để xác thực danh tính người dùng.
+Header values are client-controlled and must be treated as untrusted input. Validate format, length, and allowed values before using them in queries, logs, URLs, or security decisions. Never use `User-Agent`, `Referer`, or arbitrary headers to authenticate user identity.
 
-## 3. Response header: metadata do ứng dụng trả về
+## 3. Response Headers: Server-Returned Metadata
 
-Response header mô tả response cho client và các proxy/cache ở giữa. Những header thường gặp:
+Response headers describe the response to clients and intermediary proxies/caches. Common headers:
 
-| Header | Vai trò |
+| Header | Role |
 |---|---|
-| `Content-Type` | Cho biết media type và có thể kèm charset của response body. |
-| `Content-Length` | Cho biết kích thước body theo byte khi được xác định trước. |
-| `Cache-Control` | Điều khiển cách browser và shared cache lưu hoặc tái sử dụng response. |
-| `ETag`, `Last-Modified` | Hỗ trợ cache validation và conditional request. |
-| `Location` | Chỉ ra URI đích trong response chuyển hướng hoặc một số response khác. |
-| `Set-Cookie` | Yêu cầu browser lưu hoặc cập nhật cookie. |
-| `Vary` | Cho cache biết response có phụ thuộc vào request header nào. |
-| `WWW-Authenticate` | Gửi challenge xác thực, thường đi cùng status `401`. |
+| `Content-Type` | Specifies the media type and optional charset of the response body. |
+| `Content-Length` | Specifies body size in bytes when known upfront. |
+| `Cache-Control` | Governs how browsers and shared caches store or reuse responses. |
+| `ETag`, `Last-Modified` | Supports cache validation and conditional requests. |
+| `Location` | Specifies the target URI in redirects or certain other responses. |
+| `Set-Cookie` | Instructs the browser to store or update a cookie. |
+| `Vary` | Tells caches which request headers influence the response representation. |
+| `WWW-Authenticate` | Issues an authentication challenge, commonly paired with status `401`. |
 
-`HttpServletResponse` có các phương thức để thiết lập header:
+`HttpServletResponse` provides methods to set headers:
 
-| API | Hành vi |
+| API | Behavior |
 |---|---|
-| `setHeader(name, value)` | Đặt giá trị header; thay thế giá trị đã đặt trước đó cho cùng tên theo API. |
-| `addHeader(name, value)` | Thêm một giá trị header khác cùng tên. |
-| `setIntHeader(name, value)` | Đặt header dạng số nguyên. |
-| `addIntHeader(name, value)` | Thêm giá trị số nguyên cho header. |
-| `setDateHeader(name, date)` | Đặt header ngày giờ theo định dạng HTTP. |
-| `addDateHeader(name, date)` | Thêm giá trị ngày giờ. |
-| `setContentType(type)` | Đặt media type của response. |
-| `setCharacterEncoding(encoding)` | Đặt encoding cho nội dung dạng ký tự trước khi writer được sử dụng/response commit. |
+| `setHeader(name, value)` | Sets a header value, replacing any previously set value for that name. |
+| `addHeader(name, value)` | Appends another header value for the same name. |
+| `setIntHeader(name, value)` | Sets an integer header value. |
+| `addIntHeader(name, value)` | Appends an integer header value. |
+| `setDateHeader(name, date)` | Sets an HTTP-formatted date header. |
+| `addDateHeader(name, date)` | Appends a date header value. |
+| `setContentType(type)` | Sets the response media type. |
+| `setCharacterEncoding(encoding)` | Sets character encoding before the writer is obtained or response commits. |
 
-Ví dụ:
+Example:
 
 ```java
 response.setStatus(HttpServletResponse.SC_OK);
@@ -135,21 +135,21 @@ response.setHeader("X-Content-Type-Options", "nosniff");
 response.getWriter().write("{\"status\":\"ok\"}");
 ```
 
-Hãy thiết lập content type và encoding trước khi ghi body. Với response JSON, dùng `application/json`; với HTML, thường dùng `text/html` kèm charset phù hợp. `Content-Length` tính theo byte, không phải số ký tự. Nếu body được ghi qua writer, có ký tự đa byte hoặc được nén bởi filter/proxy, để container tự quản lý framing thường an toàn hơn việc tự đặt một độ dài ước lượng.
+Configure content type and encoding before writing the body. Use `application/json` for JSON and `text/html` with an appropriate charset for HTML. `Content-Length` is measured in bytes, not characters. If writing through a writer, handling multi-byte characters, or compressing via filters/proxies, letting the container handle framing is safer than setting an estimated length.
 
-## 4. Thứ tự, giá trị lặp và thời điểm commit response
+## 4. Ordering, Repeated Values, and Response Commit Timing
 
-Header phải được thiết lập trước khi response commit. Response có thể được commit khi buffer đầy, ứng dụng gọi `flushBuffer()`, đóng writer/output stream hoặc thực hiện thao tác như `sendRedirect()`/`sendError()` theo API. Sau thời điểm đó, việc đổi status hoặc header có thể không còn hiệu lực hoặc phát sinh `IllegalStateException` tùy phương thức.
+Headers must be configured before the response commits. A response commits when the buffer fills, the application calls `flushBuffer()`, closes the writer/output stream, or calls `sendRedirect()`/`sendError()` per API rules. Afterward, modifying status or headers has no effect or throws `IllegalStateException` depending on the method.
 
-`setHeader` phù hợp khi ứng dụng muốn xác định một giá trị duy nhất, ví dụ `Cache-Control`. `addHeader` phù hợp khi giao thức cho phép nhiều field cùng tên. Một ví dụ quan trọng là `Set-Cookie`: một response có thể phát nhiều cookie riêng biệt, do đó nên dùng `response.addCookie(cookie)` hoặc thêm từng `Set-Cookie` hợp lệ. Không nối nhiều cookie thành một dòng bằng dấu phẩy vì `Set-Cookie` có cú pháp và thuộc tính `Expires` chứa dấu phẩy.
+Use `setHeader` when a single header value should prevail, such as `Cache-Control`. Use `addHeader` when multiple fields with the same name are valid. A key example is `Set-Cookie`: a response may issue multiple distinct cookies, so use `response.addCookie(cookie)` or add each `Set-Cookie` separately. Never join multiple `Set-Cookie` values with commas, because `Set-Cookie` syntax and `Expires` attributes themselves contain commas.
 
-Không tự tạo header bằng cách ghép chuỗi có dữ liệu người dùng. CR (`\r`) và LF (`\n`) trong giá trị header có thể dẫn đến response splitting hoặc header injection nếu được đưa vào output mà không được kiểm soát. Tomcat có kiểm tra header theo phiên bản, nhưng ứng dụng vẫn phải xác thực dữ liệu và không phản chiếu input thô vào tên/giá trị header.
+Never build headers by concatenating untrusted user input. CR (`\r`) and LF (`\n`) characters inside header values can lead to response splitting or header injection if emitted unsanitized. While Tomcat validates headers per version, applications must still sanitize inputs and avoid echoing raw input into header names or values.
 
-## 5. Cookie hoạt động như thế nào?
+## 5. How Do Cookies Work?
 
-Cookie là một cơ chế lưu dữ liệu nhỏ ở phía client. Server gửi `Set-Cookie` trong response; browser lưu cookie theo các thuộc tính và chính sách của nó. Khi request tiếp theo phù hợp với domain, path, secure context và các điều kiện khác, browser gửi cookie trong request header `Cookie`.
+Cookies let the server store small pieces of state on the client. The server sends `Set-Cookie` in a response; the browser stores the cookie according to its attributes and browser policies. On matching subsequent requests (matching domain, path, secure context, and other rules), the browser sends cookies back in the `Cookie` request header.
 
-Ví dụ server gửi:
+Example server response:
 
 ```http
 HTTP/1.1 200 OK
@@ -160,7 +160,7 @@ Content-Type: text/plain
 Preferences saved
 ```
 
-Browser gửi lại cookie phù hợp trong request:
+Browser sends matching cookies back on the next request:
 
 ```http
 GET /shop/orders HTTP/1.1
@@ -169,60 +169,60 @@ Cookie: theme=dark; JSESSIONID=abc123
 
 ```
 
-Điểm cần nhớ:
+Points to remember:
 
-- `Set-Cookie` là header từ server đến client; `Cookie` là header client gửi lại.
-- Browser không gửi lại các thuộc tính `Path`, `Domain`, `Secure`, `HttpOnly`, `SameSite`, `Expires` hay `Max-Age` trong header `Cookie`.
-- Client có thể sửa hoặc tự tạo cookie. Không tin giá trị cookie nếu chưa xác thực hoặc ký/mã hóa theo thiết kế phù hợp.
-- Cookie có giới hạn kích thước và số lượng do browser áp dụng; không dùng cookie để lưu dữ liệu lớn hoặc bí mật nhạy cảm.
+- `Set-Cookie` is sent from server to client; `Cookie` is sent back by the client.
+- Browsers do not echo `Path`, `Domain`, `Secure`, `HttpOnly`, `SameSite`, `Expires`, or `Max-Age` attributes inside the `Cookie` request header.
+- Clients can alter or forge cookies. Never trust cookie values without server-side validation, signing, or encryption as designed.
+- Browsers enforce cookie size and count limits; never store large payloads or raw secrets in cookies.
 
-Cookie thường được dùng để duy trì session, lưu tùy chọn giao diện hoặc mang một định danh opaque. Dữ liệu nghiệp vụ quan trọng và quyền truy cập vẫn phải được xác minh ở server.
+Cookies typically hold session identifiers, UI preferences, or opaque tokens. Authoritative business data and access decisions must still be verified server-side.
 
-## 6. Các thuộc tính cookie quan trọng
+## 6. Important Cookie Attributes
 
-| Thuộc tính | Ý nghĩa | Cách dùng an toàn |
+| Attribute | Meaning | Safe usage |
 |---|---|---|
-| `Name=Value` | Tên và giá trị cookie. | Dùng tên rõ ràng; tránh đặt dữ liệu bí mật hoặc thông tin cá nhân trực tiếp. |
-| `Domain` | Xác định domain được phép nhận cookie. | Bỏ thuộc tính này nếu chỉ cần cookie host-only; không mở rộng sang domain cha nếu không cần. |
-| `Path` | Giới hạn các path mà browser gửi cookie. | Chọn path phù hợp ứng dụng; không xem Path là ranh giới bảo mật mạnh. |
-| `Expires` | Thời điểm hết hạn tuyệt đối. | Dùng định dạng ngày HTTP; browser có thể điều chỉnh theo chính sách riêng. |
-| `Max-Age` | Thời gian tồn tại tính bằng giây. | Giá trị dương đặt tuổi thọ; `0` hoặc số âm thường dùng để xóa cookie. |
-| `Secure` | Chỉ gửi cookie qua kết nối bảo mật theo chính sách browser. | Bật cho session cookie và cookie nhạy cảm trên production HTTPS. |
-| `HttpOnly` | Không cho JavaScript thông thường đọc cookie qua `document.cookie`. | Bật cho session identifier để giảm nguy cơ đánh cắp qua XSS. |
-| `SameSite` | Kiểm soát việc gửi cookie trong ngữ cảnh điều hướng/request cross-site. | Chọn `Lax`, `Strict` hoặc `None` theo luồng đăng nhập và yêu cầu tích hợp. |
+| `Name=Value` | Cookie name and value. | Use clear names; avoid storing raw secrets or personal data directly. |
+| `Domain` | Defines which domains may receive the cookie. | Omit for host-only cookies; avoid broadening to parent domains unless required. |
+| `Path` | Restricts which URL paths receive the cookie. | Scope to the application path; do not treat `Path` as a strong security boundary. |
+| `Expires` | Absolute expiration timestamp. | Use HTTP date format; browsers may clamp per policy. |
+| `Max-Age` | Lifetime in seconds. | Positive values set lifetime; `0` or negative values delete the cookie. |
+| `Secure` | Sent only over secure connections per browser rules. | Enable for session and sensitive cookies in HTTPS production. |
+| `HttpOnly` | Prevents standard JavaScript access via `document.cookie`. | Enable on session identifiers to reduce XSS theft risk. |
+| `SameSite` | Controls cookie transmission in cross-site navigation/requests. | Choose `Lax`, `Strict`, or `None` according to login and integration flows. |
 
-`Max-Age` thường được ưu tiên hơn `Expires` khi cả hai cùng xuất hiện theo quy tắc cookie hiện đại. Cookie không có thuộc tính hết hạn thường là session cookie theo cách browser quản lý; điều này không đồng nghĩa với `HttpSession` của Tomcat và cũng không bảo đảm cookie bị xóa ngay khi browser đóng.
+Under modern cookie specifications, `Max-Age` takes precedence over `Expires` when both appear. A cookie without an expiration attribute acts as a browser session cookie; this differs from Tomcat's `HttpSession` and does not guarantee deletion immediately when a tab or browser closes.
 
-Cookie host-only được tạo khi server không khai báo `Domain`. Nếu đặt `Domain=example.com`, cookie có thể được gửi đến các subdomain phù hợp. Mở rộng Domain làm tăng phạm vi nhận cookie và có thể khiến nhiều ứng dụng cùng domain nhận được dữ liệu mà chúng không cần. Chỉ đặt Domain khi thật sự cần chia sẻ giữa subdomain.
+Omitting `Domain` creates a host-only cookie. Setting `Domain=example.com` exposes the cookie to matching subdomains, widening scope and potentially sending data to applications that do not need it. Set `Domain` only when subdomain sharing is genuinely required.
 
-`Path` điều khiển khi browser gửi cookie theo đường dẫn, nhưng không phải cơ chế cô lập ứng dụng chống lại mã độc cùng origin. Các ứng dụng trên cùng host cần thiết kế tên cookie, domain và path cẩn thận; không dùng Path thay thế xác thực hoặc phân quyền.
+`Path` controls path-based cookie matching in the browser, but does not isolate applications against same-origin scripts. Applications sharing a host must design cookie names, domains, and paths carefully; never rely on `Path` as a substitute for authentication or authorization.
 
-## 7. Secure, HttpOnly và SameSite
+## 7. Secure, HttpOnly, and SameSite
 
-Ba thuộc tính này giải quyết các vấn đề khác nhau:
+These three attributes mitigate distinct risks:
 
-- **Secure:** hạn chế cookie chỉ được gửi qua HTTPS. Nếu TLS kết thúc tại reverse proxy, phải cấu hình Tomcat nhận biết request gốc là secure khi ứng dụng cần tạo cookie hoặc URL đúng. Không nên tắt Secure chỉ vì backend proxy–Tomcat dùng HTTP trong mạng riêng.
-- **HttpOnly:** giảm khả năng JavaScript đọc cookie. Thuộc tính này không ngăn XSS thực hiện request thay mặt người dùng; ứng dụng vẫn cần chống XSS và CSRF.
-- **SameSite:** giúp giảm việc browser tự động gửi cookie trong một số request cross-site. `Strict` hạn chế mạnh hơn nhưng có thể làm gián đoạn luồng điều hướng từ website bên ngoài; `Lax` thường cho phép một số top-level safe navigation; `None` cho phép gửi trong cross-site context và hiện đại browser yêu cầu đi kèm `Secure`.
+- **Secure:** restricts cookie transmission to HTTPS. When TLS terminates at a reverse proxy, configure Tomcat to recognize the original request as secure so cookies and URLs are generated properly. Never disable `Secure` just because the proxy-to-Tomcat hop uses plain HTTP on a private network.
+- **HttpOnly:** blocks JavaScript from reading the cookie. It does not stop XSS from issuing authenticated requests on the user's behalf; applications still need XSS and CSRF defenses.
+- **SameSite:** restricts browsers from automatically sending cookies on certain cross-site requests. `Strict` provides stronger isolation but can break inbound links from external sites; `Lax` generally allows top-level safe navigations; `None` allows cross-site contexts and modern browsers require it to be paired with `Secure`.
 
-Ví dụ cookie session production:
+Production session cookie example:
 
 ```http
 Set-Cookie: JSESSIONID=opaque-value; Path=/shop; Secure; HttpOnly; SameSite=Lax
 ```
 
-Chọn `SameSite` theo luồng thực tế. Nếu ứng dụng dùng SSO, payment callback hoặc iframe cross-site, cần kiểm thử luồng đăng nhập và callback khi đổi chính sách. `SameSite` là một lớp giảm rủi ro CSRF, không thay thế CSRF token, kiểm tra Origin/Referer phù hợp hoặc xác nhận quyền trên server.
+Select `SameSite` based on real flows. Applications using SSO, payment callbacks, or cross-site iframes must test login and callback flows whenever changing policies. `SameSite` is a defense-in-depth CSRF layer, not a replacement for CSRF tokens, `Origin`/`Referer` checks, and server-side authorization.
 
-Một số browser hỗ trợ tiền tố cookie:
+Some browsers also enforce cookie name prefixes:
 
-- `__Secure-`: cookie phải được đặt từ secure context và có thuộc tính `Secure`.
-- `__Host-`: yêu cầu secure context, thuộc tính `Secure`, `Path=/` và không có `Domain`, giúp ràng buộc cookie với host tạo ra nó.
+- `__Secure-`: cookie must be set from a secure context and carry `Secure`.
+- `__Host-`: requires a secure context, `Secure`, `Path=/`, and no `Domain`, binding the cookie strictly to the issuing host.
 
-Các tiền tố này được browser thực thi theo quy tắc của chúng; hãy kiểm thử trên browser mục tiêu và không coi đó là thay thế cho việc bảo vệ session ở server.
+These prefixes are enforced by browsers per specification; test on target browsers and do not treat them as a replacement for server-side session protection.
 
-## 8. Đọc cookie trong Servlet
+## 8. Reading Cookies in a Servlet
 
-Servlet API cung cấp `getCookies()` để lấy các cookie được parse từ request:
+The Servlet API provides `getCookies()` to retrieve parsed cookies from a request:
 
 ```java
 import jakarta.servlet.http.Cookie;
@@ -259,13 +259,13 @@ public class PreferenceServlet extends HttpServlet {
 }
 ```
 
-`getCookies()` có thể trả `null` nếu request không có cookie hợp lệ. Không giả định cookie luôn tồn tại, luôn có thứ tự cố định hoặc có giá trị do server trước đó tạo ra. Hãy kiểm tra tên, định dạng và giá trị cho phép trước khi sử dụng.
+`getCookies()` returns `null` when the request carries no valid cookies. Never assume a cookie is present, ordered predictably, or unaltered since the server issued it. Validate cookie names, formats, and allowed values before use.
 
-Không tự parse header `Cookie` bằng cách split chuỗi tùy tiện nếu Servlet API đã cung cấp cookie. Cú pháp cookie có các quy tắc escaping và tương thích browser; cách tự parse đơn giản dễ tạo sai khác với parser của container.
+Do not split the raw `Cookie` header manually when the Servlet API parses cookies for you. Cookie syntax involves escaping and browser-compatibility rules that naive string splitting can misparse relative to container parsing.
 
-## 9. Tạo, cập nhật và xóa cookie
+## 9. Creating, Updating, and Deleting Cookies
 
-Có thể dùng `jakarta.servlet.http.Cookie` và `HttpServletResponse.addCookie()` để tạo cookie:
+Use `jakarta.servlet.http.Cookie` and `HttpServletResponse.addCookie()` to emit cookies:
 
 ```java
 Cookie preference = new Cookie("theme", "dark");
@@ -276,9 +276,9 @@ preference.setHttpOnly(true);
 response.addCookie(preference);
 ```
 
-Các thuộc tính cần đặt theo đúng phạm vi sử dụng. Cookie preference có thể không cần `HttpOnly` nếu ứng dụng chủ động đọc nó từ JavaScript, nhưng session identifier nên để `HttpOnly` trong phần lớn ứng dụng web truyền thống. Cookie nhạy cảm cần `Secure` và chính sách `SameSite` phù hợp.
+Set attributes to match intended scope. A UI preference cookie might omit `HttpOnly` if client-side JavaScript reads it intentionally, whereas session identifiers should set `HttpOnly` in standard web apps. Sensitive cookies need `Secure` and an appropriate `SameSite` policy.
 
-Để xóa cookie, server gửi cookie cùng tên, Domain và Path với thời hạn đã hết. Ví dụ:
+To delete a cookie, emit a cookie with the exact same name, `Domain`, and `Path`, and an expired lifetime:
 
 ```java
 Cookie expired = new Cookie("theme", "");
@@ -289,15 +289,15 @@ expired.setHttpOnly(true);
 response.addCookie(expired);
 ```
 
-Nếu cookie ban đầu được tạo với `Domain`, khi xóa phải dùng đúng Domain; nếu không browser có thể giữ cookie cũ vì đây là một cookie khác về phạm vi. Tương tự, xóa cookie ở Path `/` không tự xóa cookie cùng tên ở Path `/shop`.
+If the original cookie specified a `Domain`, deletion must match that exact `Domain`; otherwise the browser keeps the original cookie because its scope differs. Likewise, expiring a cookie at `Path=/` does not delete a cookie of the same name scoped to `Path=/shop`.
 
-`Cookie` API chuẩn trong các phiên bản Servlet khác nhau có khả năng biểu diễn thuộc tính khác nhau. Đối với `SameSite`, hãy dùng cơ chế được hỗ trợ bởi phiên bản Tomcat/Servlet đang triển khai thay vì giả định mọi phiên bản đều có cùng setter.
+The standard `Cookie` API varies across Servlet versions in how attributes are exposed. For `SameSite`, use the mechanism supported by your running Tomcat/Servlet version rather than assuming identical setters across versions.
 
-## 10. Cấu hình CookieProcessor trong Tomcat
+## 10. Configuring CookieProcessor in Tomcat
 
-Tomcat sử dụng `CookieProcessor` để parse cookie từ request và tạo cookie response theo quy tắc tương thích. Một triển khai thường gặp là `Rfc6265CookieProcessor`. Có thể cấu hình chính sách SameSite mặc định cho cookie do Context phát ra bằng thuộc tính `sameSiteCookies` nếu phiên bản Tomcat hỗ trợ.
+Tomcat uses a `CookieProcessor` to parse inbound cookies and format outbound cookies. A standard implementation is `Rfc6265CookieProcessor`. You can configure a default `SameSite` policy for Context cookies via `sameSiteCookies` if supported by your Tomcat version.
 
-Ví dụ Context descriptor:
+Example Context descriptor:
 
 ```xml
 <Context>
@@ -307,24 +307,24 @@ Ví dụ Context descriptor:
 </Context>
 ```
 
-Đây là ví dụ cho các phiên bản Tomcat hỗ trợ thuộc tính trên. Giá trị thường gồm `unset`, `none`, `lax` hoặc `strict`; kiểm tra tài liệu phiên bản cụ thể trước khi triển khai. Cấu hình mặc định của CookieProcessor không thay thế việc thiết lập `Secure`, `HttpOnly`, Path và thời hạn phù hợp cho cookie nhạy cảm.
+This applies to Tomcat versions supporting the attribute. Common values include `unset`, `none`, `lax`, or `strict`; verify version documentation before deploying. Default `CookieProcessor` settings do not replace explicitly configuring `Secure`, `HttpOnly`, `Path`, and lifetime on sensitive cookies.
 
-Không bật chế độ tương thích cookie cũ hoặc nới lỏng parser trên toàn instance chỉ để hỗ trợ một client không chuẩn nếu chưa đánh giá ảnh hưởng. Cookie được parse ở container trước khi ứng dụng đọc; thay đổi parser có thể ảnh hưởng nhiều Context dùng chung cấu hình.
+Never enable legacy cookie modes or loosen parser rules server-wide just to accommodate one non-standard client without evaluating impact. Cookies are parsed at the container layer before reaching application code, so parser changes can affect multiple Contexts sharing the configuration.
 
-## 11. Cookie và HttpSession: vai trò của JSESSIONID
+## 11. Cookies and HttpSession: Role of JSESSIONID
 
-`HttpSession` lưu trạng thái người dùng ở phía server. Tomcat thường dùng cookie `JSESSIONID` để mang session identifier từ browser về server. Cookie chỉ chứa định danh opaque; dữ liệu session thực tế được quản lý trong session manager của Context.
+`HttpSession` stores user state on the server. Tomcat normally uses the `JSESSIONID` cookie to carry the session identifier from the browser back to the server. The cookie carries only an opaque identifier; actual session attributes live inside the Context's session manager.
 
-Ví dụ tạo session:
+Example creating a session:
 
 ```java
 HttpSession session = request.getSession(true);
 session.setAttribute("cartId", "cart-42");
 ```
 
-Lần request tiếp theo, browser gửi cookie `JSESSIONID` nếu cookie còn hợp lệ và phù hợp phạm vi. Tomcat dùng định danh đó để tìm session của Context. Một Context có session riêng; hai ứng dụng khác nhau không tự động chia sẻ session chỉ vì cùng chạy trên một Host.
+On subsequent requests, the browser sends `JSESSIONID` if valid and within scope. Tomcat uses that identifier to look up the Context's session. Sessions are scoped per Context; two separate web applications do not automatically share sessions simply because they run on the same Host.
 
-Khi đăng nhập thành công, nên đổi session identifier để giảm nguy cơ session fixation:
+Upon successful login, rotate the session identifier to prevent session fixation:
 
 ```java
 HttpSession session = request.getSession(true);
@@ -332,18 +332,18 @@ request.changeSessionId();
 session.setAttribute("userId", authenticatedUserId);
 ```
 
-`changeSessionId()` có trong các phiên bản Servlet hỗ trợ; kiểm tra API tương ứng với phiên bản Tomcat. Sau logout, gọi `session.invalidate()` và xóa cookie ở đúng Path/Domain nếu ứng dụng cần browser ngừng gửi định danh cũ. Invalidate session ở server là bước quyết định; chỉ xóa cookie phía client không bảo đảm session server đã bị hủy.
+`changeSessionId()` is available in supporting Servlet versions; check API support for your Tomcat version. On logout, call `session.invalidate()` and expire the cookie with matching `Path`/`Domain` if the browser should stop sending the old identifier. Server-side invalidation is what terminates the session; deleting the cookie client-side alone does not invalidate server state.
 
-Session timeout là chính sách ở server, còn cookie `Max-Age` là tuổi thọ lưu trữ phía browser. Hai thời hạn này khác nhau. Một cookie vẫn còn trong browser không bảo đảm session còn tồn tại; ngược lại, session server có thể còn trong khi browser đã xóa cookie và không thể tiếp tục dùng định danh cũ.
+Server session timeout and cookie `Max-Age` are separate lifetimes. A cookie still present in the browser does not guarantee the server session is alive; conversely, a server session may still exist even if the browser discarded its cookie and can no longer present the ID.
 
-## 12. URL rewriting và encodeURL
+## 12. URL Rewriting and encodeURL
 
-Nếu client không chấp nhận cookie, Servlet container có thể hỗ trợ URL rewriting để mang session identifier trong URL, thường dưới dạng `;jsessionid=...`. Servlet API cung cấp:
+If a client rejects cookies, the Servlet container can fall back to URL rewriting to embed the session identifier in URLs, typically as `;jsessionid=...`. The Servlet API provides:
 
-- `response.encodeURL(url)` cho URL thông thường.
-- `response.encodeRedirectURL(url)` cho URL dùng trong redirect.
+- `response.encodeURL(url)` for ordinary URLs.
+- `response.encodeRedirectURL(url)` for redirect URLs.
 
-Ví dụ:
+Example:
 
 ```java
 String next = request.getContextPath() + "/checkout";
@@ -352,15 +352,15 @@ response.getWriter().println(
         "<a href=\"" + encoded + "\">Continue</a>");
 ```
 
-Đối với HTML thực tế, cần escape URL khi chèn vào attribute để tránh lỗi markup hoặc XSS. URL rewriting có thể làm lộ session identifier trong browser history, access log, analytics, bookmark, screenshot và `Referer` khi điều hướng sang site khác. Vì vậy, ưu tiên cookie cho session và chỉ dùng URL rewriting khi có yêu cầu tương thích rõ ràng.
+In real HTML output, properly escape URLs inside attributes to prevent broken markup or XSS. URL rewriting can leak session identifiers into browser history, access logs, analytics, bookmarks, screenshots, and `Referer` headers when navigating to external sites. Prefer cookies for session tracking and enable URL rewriting only when compatibility strictly requires it.
 
-Không tự nối `;jsessionid=` vào URL. Dùng API encode của Servlet để container quyết định có cần mã hóa URL hay không. Nếu cookie đã được dùng thành công, container thường không cần thêm session identifier vào URL.
+Never manually append `;jsessionid=` to URLs. Use the Servlet encode APIs so the container decides whether URL rewriting is needed. When cookies work, containers normally omit session IDs from URLs.
 
-## 13. Chuyển hướng HTTP là gì?
+## 13. What Is an HTTP Redirect?
 
-Redirect là response yêu cầu client gửi request đến một URI khác. Server trả status code chuyển hướng và header `Location`; browser hoặc HTTP client quyết định có tự động theo đích mới hay không.
+A redirect is a response telling the client to send a new request to a different URI. The server returns a redirect status code and a `Location` header; the browser or HTTP client decides whether to follow the new target automatically.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 302 Found
@@ -369,34 +369,34 @@ Cache-Control: no-store
 Content-Length: 0
 ```
 
-Redirect là một response hoàn chỉnh. Sau khi nhận redirect, browser thường tạo một request mới đến URI trong `Location`. Đây là điểm khác với `RequestDispatcher.forward()`: forward được xử lý bên trong server và không yêu cầu browser tạo request mới.
+A redirect is a complete HTTP response. Upon receiving it, the browser usually issues a brand-new request to the `Location` URI. This differs from `RequestDispatcher.forward()`, which executes internally on the server without asking the browser to make a new request.
 
-## 14. Các status code redirect và khác biệt method
+## 14. Redirect Status Codes and Method Semantics
 
-| Status | Ý nghĩa | Hành vi method phổ biến |
+| Status | Meaning | Typical method behavior |
 |---|---|---|
-| `301 Moved Permanently` | Tài nguyên đã chuyển vĩnh viễn. | Client lịch sử có thể đổi POST thành GET; cần cân nhắc khi chuyển request ghi dữ liệu. |
-| `302 Found` | Chuyển hướng tạm thời. | Nhiều browser đổi POST thành GET theo hành vi lịch sử; không dùng nếu cần bảo toàn method. |
-| `303 See Other` | Client truy cập URI khác để lấy kết quả. | Thường chuyển sang GET (hoặc HEAD khi request ban đầu là HEAD). |
-| `307 Temporary Redirect` | Chuyển hướng tạm thời. | Bảo toàn method và body. |
-| `308 Permanent Redirect` | Chuyển hướng vĩnh viễn. | Bảo toàn method và body. |
+| `301 Moved Permanently` | Resource moved permanently. | Legacy clients may switch POST to GET; verify before redirecting write requests. |
+| `302 Found` | Temporary redirect. | Many browsers historically switch POST to GET; avoid if method must be preserved. |
+| `303 See Other` | Client should fetch another URI to retrieve the result. | Normally switches to GET (or HEAD if original was HEAD). |
+| `307 Temporary Redirect` | Temporary redirect. | Preserves HTTP method and body. |
+| `308 Permanent Redirect` | Permanent redirect. | Preserves HTTP method and body. |
 
-Với form POST, mô hình Post/Redirect/Get thường dùng `303 See Other`: server xử lý POST, sau đó redirect browser đến trang kết quả bằng GET. Cách này giúp refresh trang kết quả không gửi lại form POST.
+For form POSTs, the Post/Redirect/Get pattern typically uses `303 See Other`: the server processes the POST and redirects the browser to a result page with GET so refreshing the result page does not resubmit the POST form.
 
-Nếu cần bảo toàn method/body qua redirect, dùng `307` hoặc `308` và bảo đảm client hỗ trợ hành vi đó. Với request chứa body lớn hoặc thao tác không idempotent, phải xem xét khả năng client tự gửi lại body và nguy cơ tác dụng phụ. Redirect vĩnh viễn cũng có thể được cache; không dùng `301`/`308` cho URL chỉ tạm thời chuyển hướng.
+To preserve method and body across a redirect, use `307` or `308` and confirm client support. For requests carrying large bodies or non-idempotent operations, account for clients re-sending bodies and potential side effects. Permanent redirects can also be cached aggressively; never use `301`/`308` for temporary redirects.
 
-## 15. Redirect bằng HttpServletResponse
+## 15. Issuing Redirects with HttpServletResponse
 
-`sendRedirect()` là API đơn giản để gửi redirect từ Servlet:
+`sendRedirect()` is the standard method for issuing redirects from a Servlet:
 
 ```java
 String target = request.getContextPath() + "/login";
 response.sendRedirect(response.encodeRedirectURL(target));
 ```
 
-`sendRedirect(String)` gửi response redirect tạm thời (thông thường là `302 Found`), thiết lập `Location` và commit response. Nó xóa buffer response trước đó theo hợp đồng Servlet. Sau khi gọi, không tiếp tục ghi nội dung như thể response vẫn là trang HTML thông thường.
+`sendRedirect(String)` emits a temporary redirect (typically `302 Found`), sets `Location`, and commits the response, clearing any prior buffered response per Servlet contract. Afterward, do not continue writing content as if the response were an ordinary HTML page.
 
-Nếu cần status code khác, có thể đặt status và `Location` trước khi commit:
+If you need a specific status code, set the status and `Location` header prior to commit:
 
 ```java
 String target = response.encodeRedirectURL(
@@ -407,32 +407,32 @@ response.setHeader("Location", target);
 response.setHeader("Cache-Control", "no-store");
 ```
 
-Ví dụ trên tạo redirect `303`. Hãy bảo đảm target là URI hợp lệ và được xây dựng từ đường dẫn đã kiểm soát. Nếu target là URL bên ngoài, kiểm tra allowlist host/scheme để tránh open redirect. Không nối trực tiếp một query parameter do client gửi vào `Location` mà không xác thực.
+This example issues a `303` redirect. Ensure `target` is a valid URI built from controlled paths. If redirecting to an external URL, validate scheme and host against an allowlist to prevent open redirects. Never append unvalidated client query parameters directly into `Location`.
 
-Nếu dùng URL rewriting để hỗ trợ session, `encodeRedirectURL()` giúp container thêm session identifier khi cần. Không tự tạo `Location` chứa `jsessionid` bằng tay.
+When supporting URL rewriting for sessions, `encodeRedirectURL()` lets the container append session identifiers only when needed. Never craft `Location` with manual `jsessionid` strings.
 
-## 16. Forward, redirect và sendError khác nhau thế nào?
+## 16. How Do Forward, Redirect, and sendError Differ?
 
-| Cơ chế | Có request mới từ browser? | URL trên browser | Trường hợp sử dụng |
+| Mechanism | New request from browser? | Browser address bar URL | Use cases |
 |---|---|---|---|
-| `RequestDispatcher.forward()` | Không | Giữ URL ban đầu | Chuyển xử lý nội bộ đến Servlet/JSP khác trong server. |
-| `HttpServletResponse.sendRedirect()` | Có, browser tạo request mới | Thay đổi theo `Location` | Chuyển trang, Post/Redirect/Get, điều hướng đăng nhập. |
-| `HttpServletResponse.sendError()` | Không nhất thiết | Giữ URL ban đầu | Báo lỗi HTTP và để container/error page xử lý. |
+| `RequestDispatcher.forward()` | No | Keeps original URL | Internal server dispatch to another Servlet/JSP. |
+| `HttpServletResponse.sendRedirect()` | Yes, browser sends new request | Updates to `Location` | Page navigation, Post/Redirect/Get, login redirects. |
+| `HttpServletResponse.sendError()` | Not necessarily | Keeps original URL | Signals HTTP error and delegates to container/error pages. |
 
-Forward giữ nguyên request và response ở phía server, chia sẻ request attributes. Redirect tạo một vòng request mới nên request attributes không tự được mang sang; dữ liệu cần tồn tại qua redirect phải được lưu theo cơ chế phù hợp như session hoặc lưu trữ phía server. Không dùng redirect chỉ để gọi một Servlet khác trong cùng ứng dụng nếu forward đáp ứng đúng yêu cầu.
+`forward()` preserves the server-side request and response, sharing request attributes. A redirect initiates a separate request cycle so request attributes do not carry over automatically; state needed across a redirect must live in the session or server-side store. Do not use redirects merely to invoke another Servlet inside the same application when `forward()` fits.
 
-## 17. Open redirect và bảo vệ header Location
+## 17. Open Redirects and Protecting the Location Header
 
-Open redirect xảy ra khi ứng dụng nhận URL đích từ client rồi redirect đến đó mà không kiểm tra. Kẻ tấn công có thể tạo liên kết mang tên miền đáng tin cậy nhưng cuối cùng đưa nạn nhân đến trang phishing hoặc trang độc hại.
+An open redirect happens when an application takes a destination URL from client input and redirects to it without validation. Attackers can craft links under your trusted domain that ultimately send victims to phishing or malicious sites.
 
-Ví dụ nguy hiểm:
+Unsafe example:
 
 ```java
 String next = request.getParameter("next");
 response.sendRedirect(next);
 ```
 
-Không sử dụng trực tiếp giá trị trên. Một cách an toàn hơn là ánh xạ mã lựa chọn sang đường dẫn nội bộ đã biết:
+Never pass untrusted input directly to `sendRedirect()`. A safer approach maps a selection key to known internal paths:
 
 ```java
 String destination = switch (request.getParameter("next")) {
@@ -444,22 +444,22 @@ String destination = switch (request.getParameter("next")) {
 response.sendRedirect(response.encodeRedirectURL(destination));
 ```
 
-Nếu nghiệp vụ cần redirect đến URL ngoài, parse URL và kiểm tra scheme, host, port theo allowlist; không chỉ kiểm tra chuỗi bắt đầu bằng `https://trusted.example` vì hostname giả mạo có thể theo sau bằng ký tự hoặc domain khác. Từ chối CR/LF và dữ liệu bất thường trong URI. Không đưa access token, session ID hoặc thông tin bí mật vào query string của URL redirect.
+If business rules require redirecting to external URLs, parse the URL and verify scheme, host, and port against an allowlist; never rely on naive prefix checks like `startsWith("https://trusted.example")`, which can be bypassed with crafted subdomains or extra characters. Reject CR/LF characters and malformed URIs. Never embed access tokens, session IDs, or secrets in redirect query strings.
 
-## 18. Reverse proxy, forwarded header và redirect HTTPS
+## 18. Reverse Proxies, Forwarded Headers, and HTTPS Redirects
 
-Trong production, TLS thường kết thúc ở reverse proxy hoặc load balancer. Client truy cập `https://shop.example.com`, nhưng proxy có thể kết nối backend Tomcat bằng HTTP. Nếu Tomcat không được cấu hình nhận biết scheme gốc, ứng dụng có thể nghĩ request là HTTP và tạo redirect về `http://...`, hoặc phát cookie thiếu thuộc tính `Secure`.
+In production, TLS normally terminates at a reverse proxy or load balancer. Clients connect over `https://shop.example.com`, while the proxy may talk to Tomcat over plain HTTP. Unless Tomcat knows the original scheme, the application may believe the request was HTTP and issue redirects to `http://...`, or emit session cookies missing the `Secure` attribute.
 
-Các header thường gặp:
+Common forwarding headers:
 
-- `Forwarded` theo RFC 7239, ví dụ `proto=https;host=shop.example.com`.
-- `X-Forwarded-Proto` cho biết scheme client dùng ở chặng ngoài.
-- `X-Forwarded-Host` cho biết host gốc.
-- `X-Forwarded-For` chứa địa chỉ client qua chuỗi proxy.
+- `Forwarded` (RFC 7239), e.g., `proto=https;host=shop.example.com`.
+- `X-Forwarded-Proto`: indicates the client-facing scheme.
+- `X-Forwarded-Host`: indicates the original host.
+- `X-Forwarded-For`: carries client IP addresses through proxies.
 
-Các header này có thể bị client giả mạo nếu proxy không xóa giá trị đầu vào và ghi lại giá trị tin cậy. Tomcat chỉ nên tin forwarded header từ proxy nằm trong danh sách internal/trusted proxy. Có thể cấu hình `RemoteIpValve` để cập nhật thông tin remote address, scheme, secure và server name theo header đã được xác thực nguồn.
+Clients can spoof these headers unless the proxy strips inbound values and sets trusted ones. Tomcat should trust forwarded headers only from internal/trusted proxies. Configure `RemoteIpValve` to update remote address, scheme, secure flag, and server name from validated proxy headers.
 
-Ví dụ cấu hình minh họa trong `server.xml`:
+Illustrative `server.xml` snippet:
 
 ```xml
 <Engine name="Catalina" defaultHost="shop.example.com">
@@ -474,31 +474,31 @@ Ví dụ cấu hình minh họa trong `server.xml`:
 </Engine>
 ```
 
-Địa chỉ regex là ví dụ; hãy thay bằng dải IP proxy thật. Cấu hình proxy phải ghi đè forwarded header do client gửi trước khi chuyển tiếp. Nếu không, client có thể giả mạo scheme/host/IP và ảnh hưởng đến redirect, URL tuyệt đối, cookie hoặc log.
+The IP regex is illustrative; replace it with your real proxy CIDR/IP range. Configure the proxy to overwrite client-supplied forwarding headers before proxying. Otherwise, attackers can spoof scheme, host, or IP to corrupt redirects, absolute URLs, cookies, and logs.
 
-Sau khi cấu hình, kiểm tra trong ứng dụng các giá trị `request.getScheme()`, `request.isSecure()`, `request.getServerName()` và `request.getServerPort()`. Không sửa thủ công các giá trị này trong từng Servlet để bù cho một trust configuration sai.
+After configuring, verify `request.getScheme()`, `request.isSecure()`, `request.getServerName()`, and `request.getServerPort()` inside the application. Never hardcode overrides for those values inside individual Servlets to compensate for a broken proxy trust configuration.
 
-## 19. Cookie, cache và redirect
+## 19. Cookies, Caching, and Redirects
 
-Redirect và cookie thường được sử dụng cùng nhau trong luồng đăng nhập. Ví dụ server xác thực thành công, đổi session ID, gửi cookie session mới rồi trả redirect đến trang tài khoản. Browser lưu cookie từ response redirect và gửi cookie trong request tiếp theo nếu các thuộc tính phù hợp.
+Redirects and cookies often work together during authentication. For example, upon login, the server rotates the session ID, emits a new session cookie, and redirects to the account dashboard. The browser stores the cookie from the redirect response and sends it on the subsequent request if attributes match.
 
-Với dữ liệu nhạy cảm, response đăng nhập và redirect nên có chính sách cache phù hợp, thường là `Cache-Control: no-store`. Không để shared cache lưu response có nội dung riêng tư hoặc header `Set-Cookie` ngoài ý muốn. Khi response thay đổi theo header như `Accept-Language`, cần dùng `Vary: Accept-Language` để cache không dùng nhầm representation.
+For sensitive flows, login and redirect responses should carry strict caching headers, typically `Cache-Control: no-store`. Never allow shared caches to store private responses or unintended `Set-Cookie` headers. When responses vary by headers such as `Accept-Language`, include `Vary: Accept-Language` so caches do not serve the wrong representation.
 
-Redirect không tự xóa cookie cũ. Nếu logout, server cần invalidate session và gửi `Set-Cookie` hết hạn với đúng tên, Domain và Path. Nếu chuyển sang domain khác, browser có thể không gửi cookie cũ đến đích vì cookie được ràng buộc theo domain; không truyền session ID qua query string để “giải quyết” việc này.
+Redirects do not erase old cookies. On logout, invalidate the server session and emit an expired `Set-Cookie` matching the exact name, `Domain`, and `Path`. If redirecting across different domains, browsers will not send the first domain's cookies to the new domain; never pass session IDs in query strings to work around cross-domain cookie boundaries.
 
-## 20. Giới hạn header và cookie trong Tomcat
+## 20. Header and Cookie Limits in Tomcat
 
-Header và cookie đều được gửi trong request header, vì vậy chịu giới hạn kích thước request header của Connector. Các cookie lớn hoặc quá nhiều cookie có thể khiến request vượt giới hạn và bị Tomcat hoặc proxy từ chối trước khi Servlet chạy.
+Cookies travel inside request headers, so they count toward the Connector's request header size limits. Oversized cookies or too many cookies can push a request past limits and cause Tomcat or a proxy to reject it before any Servlet runs.
 
-Một số cấu hình thường gặp:
+Common configuration attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `maxHttpRequestHeaderSize` | Giới hạn tổng kích thước request line và request headers ở các phiên bản hỗ trợ. |
-| `maxHeaderCount` | Giới hạn số lượng header được chấp nhận. |
-| `maxCookieCount` | Giới hạn số cookie được parse; thuộc tính nằm trong cấu hình CookieProcessor ở các phiên bản hỗ trợ. |
+| `maxHttpRequestHeaderSize` | Caps combined request line and request header bytes in supported versions. |
+| `maxHeaderCount` | Caps the number of accepted headers. |
+| `maxCookieCount` | Caps the number of parsed cookies; configured on `CookieProcessor` in supported versions. |
 
-Ví dụ minh họa Connector:
+Illustrative Connector example:
 
 ```xml
 <Connector
@@ -508,41 +508,41 @@ Ví dụ minh họa Connector:
     maxHeaderCount="100" />
 ```
 
-Không tăng giới hạn chỉ để che một cookie phình to do lưu quá nhiều dữ liệu trong session phía client. Cookie nên nhỏ, chứa định danh hoặc tùy chọn tối thiểu; dữ liệu nghiệp vụ giữ ở server. Đồng thời kiểm tra giới hạn tương ứng ở CDN, reverse proxy, load balancer và browser vì request phải vượt qua tất cả các tầng.
+Never raise limits merely to accommodate bloated cookies stuffed with client-side session state. Keep cookies small with minimal identifiers or preferences, keeping business state on the server. Also verify matching limits at your CDN, reverse proxy, load balancer, and browsers, since requests must pass every tier.
 
-## 21. Lỗi thường gặp và cách điều tra
+## 21. Common Errors and Investigation Guide
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Người dùng liên tục bị đăng xuất | Cookie session không được gửi, Path/Domain sai, Secure không phù hợp với TLS proxy hoặc session hết hạn. | Kiểm tra `Set-Cookie`, request `Cookie`, scheme mà Tomcat nhận và session timeout. |
-| Cookie được tạo nhưng browser không lưu | Domain/Path không khớp, `SameSite=None` thiếu Secure, browser chặn third-party cookie hoặc response bị proxy sửa. | Xem developer tools của browser và response thực tế ở client. |
-| JavaScript không đọc được cookie | Cookie có `HttpOnly`. | Đây là hành vi mong muốn với session cookie; dùng server API thay vì hạ bảo vệ. |
-| Cookie bị gửi đến subdomain không mong muốn | Thuộc tính `Domain` quá rộng. | Chuyển sang host-only cookie nếu không cần chia sẻ. |
-| Logout xong vẫn còn session | Chỉ xóa cookie mà chưa invalidate session hoặc xóa sai Path/Domain. | Gọi `session.invalidate()` và gửi cookie hết hạn với cùng phạm vi. |
-| Redirect về HTTP sau khi đăng nhập HTTPS | Tomcat không nhận biết scheme gốc do TLS kết thúc tại proxy hoặc forwarded header không được tin đúng cách. | Kiểm tra RemoteIpValve, proxy header và `request.isSecure()`. |
-| POST bị đổi thành GET sau redirect | Dùng 301/302 và client áp dụng hành vi lịch sử. | Dùng 303 cho Post/Redirect/Get hoặc 307/308 nếu cần giữ method/body. |
-| Redirect đến domain lạ | URL đích được lấy trực tiếp từ input client. | Dùng allowlist đích và từ chối open redirect. |
-| Request trả 400 khi cookie tăng kích thước | Tổng request header vượt giới hạn Tomcat hoặc proxy. | Đo kích thước Cookie header, giảm dữ liệu cookie và đối chiếu giới hạn từng tầng. |
-| Có nhiều `Set-Cookie` nhưng chỉ cookie cuối còn | Ứng dụng dùng `setHeader` nhiều lần cho cùng tên. | Dùng `addCookie()` hoặc `addHeader("Set-Cookie", ...)` cho từng cookie. |
+| Users repeatedly logged out | Session cookie not sent, wrong `Path`/`Domain`, `Secure` mismatch behind TLS proxy, or session expired. | Inspect `Set-Cookie`, request `Cookie`, scheme seen by Tomcat, and session timeout. |
+| Cookie set yet browser ignores it | `Domain`/`Path` mismatch, `SameSite=None` missing `Secure`, third-party cookie blocking, or proxy altered response. | Inspect browser DevTools and actual response received by client. |
+| JavaScript cannot read cookie | Cookie has `HttpOnly`. | Expected behavior for session cookies; use a server API rather than weakening protection. |
+| Cookie sent to unintended subdomains | Overly broad `Domain` attribute. | Switch to host-only cookies if subdomain sharing is unnecessary. |
+| Session remains active after logout | Cookie deleted without server session invalidation, or wrong `Path`/`Domain` on deletion. | Call `session.invalidate()` and expire cookie with identical scope. |
+| Redirect goes to HTTP after HTTPS login | Tomcat unaware of original scheme due to TLS termination at proxy or untrusted forwarded headers. | Check `RemoteIpValve`, proxy headers, and `request.isSecure()`. |
+| POST changes to GET after redirect | Used `301`/`302` and client applied legacy behavior. | Use `303` for Post/Redirect/Get or `307`/`308` to keep method/body. |
+| Redirect jumps to arbitrary external domain | Destination read directly from client input. | Enforce destination allowlist and block open redirects. |
+| Request returns 400 as cookies grow | Total request headers exceed Tomcat or proxy cap. | Measure `Cookie` header size, trim cookie payload, and compare tier limits. |
+| Multiple `Set-Cookie` headers collapse to the last one | Code called `setHeader` repeatedly for the same header name. | Use `addCookie()` or `addHeader("Set-Cookie", ...)` per cookie. |
 
-Khi điều tra cookie, cần xem response `Set-Cookie` ở browser và request `Cookie` ở lần gọi tiếp theo. Khi điều tra redirect, xem status code, `Location`, scheme/host mà Tomcat nhìn thấy và request thực tế sau redirect. Log phía server có thể không chứa cookie đầy đủ vì nhiều ứng dụng chủ động che dữ liệu nhạy cảm.
+When debugging cookies, inspect `Set-Cookie` on the response and `Cookie` on the next request in the browser. When debugging redirects, inspect status code, `Location`, the scheme/host observed by Tomcat, and the follow-up request after redirect. Server logs often redact cookies intentionally to protect sensitive data.
 
-## 22. Checklist triển khai production
+## 22. Production Deployment Checklist
 
-- Đọc request header bằng Servlet API và kiểm tra mọi giá trị do client gửi.
-- Dùng `setHeader` và `addHeader` đúng mục đích; không gộp nhiều `Set-Cookie` bằng dấu phẩy.
-- Thiết lập content type, charset và cache policy trước khi response commit.
-- Dùng cookie nhỏ, không lưu dữ liệu nghiệp vụ hoặc secret thô phía client.
-- Bật `Secure` và `HttpOnly` cho session cookie; chọn `SameSite` theo luồng xác thực thực tế.
-- Giới hạn Domain và Path đúng nhu cầu; không xem chúng là ranh giới bảo mật.
-- Đổi session ID sau đăng nhập; invalidate session khi logout.
-- Xóa cookie với đúng tên, Domain và Path; phân biệt cookie expiry với server session timeout.
-- Dùng `encodeURL`/`encodeRedirectURL` nếu cần hỗ trợ URL rewriting; ưu tiên cookie session.
-- Chọn status redirect theo semantics: 303 cho Post/Redirect/Get, 307/308 khi cần giữ method/body.
-- Không redirect đến URL do client cung cấp nếu chưa kiểm tra allowlist.
-- Cấu hình forwarded header chỉ từ proxy tin cậy và bảo đảm proxy ghi đè giá trị client gửi.
-- Kiểm tra giới hạn header/cookie ở Tomcat, proxy, load balancer và browser.
-- Không ghi session ID, access token hoặc cookie nhạy cảm vào log.
-- Kiểm thử luồng login, logout, SSO, callback, redirect HTTPS và browser chặn third-party cookie.
+- Read request headers via the Servlet API and validate all client-supplied values.
+- Use `setHeader` and `addHeader` appropriately; never fold multiple `Set-Cookie` values with commas.
+- Set content type, charset, and caching headers before response commit.
+- Keep cookies small; never store business payloads or raw secrets client-side.
+- Enable `Secure` and `HttpOnly` on session cookies; choose `SameSite` to match real auth flows.
+- Scope `Domain` and `Path` strictly as needed; never treat them as security boundaries.
+- Rotate session IDs after login; invalidate sessions on logout.
+- Delete cookies with matching name, `Domain`, and `Path`; distinguish cookie lifetime from server session timeout.
+- Use `encodeURL`/`encodeRedirectURL` if URL rewriting is needed; prefer cookie-based sessions.
+- Choose redirect status codes by semantics: `303` for Post/Redirect/Get, `307`/`308` to preserve method/body.
+- Never redirect to client-supplied URLs without allowlist validation.
+- Accept forwarded headers only from trusted proxies and ensure proxies overwrite client-sent values.
+- Align header/cookie limits across Tomcat, proxies, load balancers, and browsers.
+- Never log session IDs, access tokens, or sensitive cookies.
+- Test login, logout, SSO, callbacks, HTTPS redirects, and third-party cookie blocking.
 
-Cookie, header và redirect phối hợp để duy trì trạng thái client, truyền metadata và điều hướng giữa các tài nguyên HTTP. Khi dùng đúng Servlet API, giới hạn phạm vi cookie, bảo vệ session, chọn status redirect phù hợp và thiết lập trust boundary cho reverse proxy, ứng dụng Tomcat sẽ xử lý luồng HTTP nhất quán và an toàn hơn.
+Cookies, headers, and redirects work together to maintain client state, carry metadata, and navigate between HTTP resources. By using the Servlet API properly, scoping cookies tightly, protecting sessions, picking accurate redirect statuses, and enforcing proxy trust boundaries, Tomcat applications handle HTTP flows consistently and securely.

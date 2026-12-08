@@ -1,26 +1,26 @@
-# Giữ việc chọn lớp cụ thể gần ranh giới khởi động
+# Keeping Concrete Class Selection Close to the Startup Boundary
 
-> **Chương:** Điểm lắp ghép (Composition Root)  
-> **Phạm vi:** Dependency Injection (DI), Inversion of Control (IoC) và cách chọn, tạo, kết nối các phụ thuộc trong Java thuần trước khi dùng DI container.
+> **Chapter:** Composition Root  
+> **Scope:** Dependency Injection (DI), Inversion of Control (IoC), and how to select, create, and connect dependencies in plain Java before using a DI container.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao quyết định sử dụng `ConsoleSender`, `EmailSender` hay một adapter khác nên được đưa đến **ranh giới khởi động** thay vì rải trong các lớp nghiệp vụ.
-2. Xác định **composition root** của ứng dụng Java và trách nhiệm của nó trong việc chọn implementation, tạo đối tượng, truyền dependency.
-3. Viết một ví dụ Java thuần sử dụng **constructor injection**, chọn implementation từ cấu hình khởi động và kiểm thử nghiệp vụ bằng một fake.
-4. Phân biệt quyết định chọn adapter **theo môi trường triển khai** với quyết định nghiệp vụ **theo từng request**.
-5. Nhận diện giới hạn về scope, vòng đời tài nguyên, vòng phụ thuộc và lỗi khởi tạo khi tổ chức composition root.
+1. Explain why deciding whether to use `ConsoleSender`, `EmailSender`, or another adapter should be moved to the **startup boundary** rather than scattered across business classes.
+2. Identify the **composition root** of a Java application and its responsibilities in choosing implementations, creating objects, and passing dependencies.
+3. Write a plain Java example using **constructor injection**, selecting implementations from startup configuration and testing business logic with a fake.
+4. Distinguish between **deployment-environment** adapter selection and **per-request** business decisions.
+5. Recognize limitations around scopes, resource lifecycles, dependency cycles, and startup errors when organizing a composition root.
 
-## 2. Bài toán: ai quyết định dùng lớp cụ thể nào?
+## 2. The Problem: Who Decides Which Concrete Class to Use?
 
-Giả sử `CheckoutService` xác nhận đơn hàng và cần gửi thông báo. Có thể có nhiều cách thực hiện việc gửi: in thông báo trong ứng dụng mẫu, gửi qua một API bên ngoài hoặc gửi qua dịch vụ email. **Lớp nghiệp vụ cần khả năng gửi thông báo, nhưng không cần biết adapter nào sẽ được sử dụng trong môi trường hiện tại.**
+Suppose `CheckoutService` confirms an order and needs to send a notification. There may be multiple ways to send it: printing a notice in a sample app, calling an external API, or sending via an email service. **The business class needs the ability to send notifications, but does not need to know which adapter will be used in the current environment.**
 
-Một cách triển khai dễ gặp là tự chọn adapter ngay bên trong service:
+A commonly seen approach is choosing the adapter directly inside the service:
 
 ```java
-// PHẢN VÍ DỤ minh họa: các lớp Sender ở đây là tên giả định.
+// Illustrative COUNTER-EXAMPLE: the Sender classes here are hypothetical names.
 final class CheckoutService {
     private final MessageSender sender;
 
@@ -34,75 +34,75 @@ final class CheckoutService {
     }
 
     void confirm(String email) {
-        sender.send(email, "Đơn hàng đã được xác nhận");
+        sender.send(email, "Order has been confirmed");
     }
 }
 ```
 
-Đoạn này đặt **hai trách nhiệm khác nhau** vào một nơi:
+This snippet places **two different responsibilities** in one spot:
 
-- `CheckoutService` thực hiện quy tắc xác nhận đơn hàng và yêu cầu gửi thông báo.
-- `CheckoutService` đồng thời đọc biến môi trường, chọn và khởi tạo adapter hạ tầng.
+- `CheckoutService` enforces order confirmation rules and requests sending a notification.
+- `CheckoutService` simultaneously reads environment variables, chooses, and instantiates an infrastructure adapter.
 
-Hệ quả là thay một phương thức gửi có thể yêu cầu sửa service; bài kiểm thử khó truyền fake để quan sát lời gọi; lỗi cấu hình chỉ xuất hiện khi đối tượng nghiệp vụ được tạo; nhiều service có thể sao chép cùng logic chọn môi trường. Khi adapter cần URL, khóa xác thực, connection pool hoặc tài nguyên phải đóng, phần tạo đối tượng càng trở nên rối.
+As a result, changing a delivery mechanism may require editing the service; tests struggle to pass a fake to observe calls; configuration errors surface only when the business object is constructed; and multiple services may duplicate the same environment-selection logic. When adapters require URLs, auth keys, connection pools, or closeable resources, object creation becomes even more tangled.
 
-**Nguyên tắc thiết kế:** Giữ các câu lệnh quyết định *dùng implementation cụ thể nào* ở gần **entry point/bootstrap**. Lớp sử dụng dependency nhận một hợp đồng rõ ràng (thường qua constructor), không tự biết cách chọn hay xây dựng toàn bộ object graph.
+**Design principle:** Keep the statements that decide *which concrete implementation to use* near the **entry point/bootstrap**. The class consuming the dependency receives a clear contract (typically through its constructor) and does not know how to choose or build the entire object graph itself.
 
-> Từ khóa `new` không phải vấn đề tự thân. `new Order(...)` để tạo một đối tượng dữ liệu trong nghiệp vụ thường hợp lý. Điều cần chuyển ra ranh giới khởi động là quyết định tạo, cấu hình và sở hữu những **collaborator** hoặc **adapter hạ tầng** mà nghiệp vụ sử dụng.
+> The `new` keyword is not a problem by itself. `new Order(...)` to create a data object inside business logic is usually reasonable. What needs to move to the startup boundary is the decision to create, configure, and own the **collaborators** or **infrastructure adapters** that business logic uses.
 
-## 3. Composition root là gì?
+## 3. What Is a Composition Root?
 
-**Composition root** là nơi ứng dụng **lắp ghép object graph**: tạo các đối tượng cụ thể, kết nối dependency và đưa đối tượng đã sẵn sàng vào hoạt động.
+The **composition root** is where the application **assembles the object graph**: creating concrete objects, connecting dependencies, and putting the ready objects into operation.
 
-Trong Java thuần, đó thường là `main(String[] args)` hoặc một lớp/factory khởi động được `main` gọi. Với ứng dụng web, điểm lắp ghép có thể nằm trong quy trình khởi tạo ứng dụng của web server hoặc container. Với một job chạy theo lịch, nó thường nằm ở phần bootstrap của tiến trình/job.
+In plain Java, that is usually `main(String[] args)` or a startup class/factory invoked by `main`. In a web application, the assembly point may sit inside the web server or container startup process. In a scheduled job, it typically sits in the process/job bootstrap.
 
-Composition root chịu trách nhiệm:
+The composition root is responsible for:
 
-1. Đọc và kiểm tra cấu hình cần thiết **trước khi** chạy nghiệp vụ.
-2. Quyết định dùng các implementation cụ thể và tạo các adapter.
-3. Lắp ghép constructor arguments theo đúng hướng phụ thuộc.
-4. Xác định chính sách chia sẻ đối tượng và thứ tự quản lý vòng đời.
-5. Đưa service đã được lắp ghép cho entry point điều phối công việc.
+1. Reading and validating required configuration **before** running business logic.
+2. Deciding which concrete implementations to use and creating adapters.
+3. Wiring constructor arguments along the proper dependency direction.
+4. Defining object-sharing policies and lifecycle management order.
+5. Handing the assembled services to the entry point that coordinates work.
 
-Nó **không** nên gánh các quy tắc nghiệp vụ, ví dụ tính giá đơn hàng, áp dụng khuyến mãi hay ra quyết định xét duyệt thanh toán.
+It should **not** carry business rules, such as calculating order prices, applying promotions, or making payment approval decisions.
 
 ```mermaid
 flowchart TB
-    Config["Cấu hình khởi động"]
+    Config["Startup configuration"]
     Root["Main / composition root"]
-    Concrete["Adapter cụ thể"]
+    Concrete["Concrete adapter"]
     Service["CheckoutService"]
-    Contract["MessageSender (hợp đồng)"]
+    Contract["MessageSender (contract)"]
 
-    Config -->|"chọn chế độ"| Root
-    Root -->|"tạo"| Concrete
-    Root -->|"tiêm dependency qua constructor"| Service
-    Service -->|"sử dụng"| Contract
+    Config -->|"selects mode"| Root
+    Root -->|"creates"| Concrete
+    Root -->|"injects dependency via constructor"| Service
+    Service -->|"uses"| Contract
     Concrete -.->|"implements"| Contract
 ```
 
-**“Gần ranh giới khởi động” là một ranh giới trách nhiệm, không nhất thiết là một file Java duy nhất.** Khi object graph lớn, có thể tách hàm `createInfrastructure(...)`, `createApplication(...)` hoặc factory thuộc tầng bootstrap. Các factory này vẫn do composition root điều phối, không bị gọi từ code nghiệp vụ mỗi khi cần dependency.
+**"Close to the startup boundary" is a responsibility boundary, not necessarily a single Java file.** When an object graph grows large, you can extract `createInfrastructure(...)`, `createApplication(...)`, or factories belonging to the bootstrap layer. These factories are still coordinated by the composition root, not called from business code whenever a dependency is needed.
 
-## 4. Ví dụ đầy đủ: chọn implementation trong `Main`
+## 4. Complete Example: Choosing Implementations in `Main`
 
-Ví dụ sau mô phỏng việc gửi thông báo bằng console. Có hai chế độ:
+The following example simulates sending notifications via console. There are two modes:
 
-- `standard`: in thông báo.
-- `audited`: vẫn in thông báo, đồng thời ghi thêm một dòng minh họa dấu vết kiểm toán.
+- `standard`: prints the notification.
+- `audited`: still prints the notification, while also logging an illustrative audit trail line.
 
-Đây là adapter học tập, **không gửi email hoặc gọi mạng thật**. Cả hai chế độ có cùng chức năng mà `CheckoutService` cần: thực hiện `MessageSender.send(...)`.
+These are learning adapters; they **do not send real emails or make network calls**. Both modes fulfill the same capability `CheckoutService` needs: implementing `MessageSender.send(...)`.
 
-Tạo file `Main.java`:
+Create `Main.java`:
 
 ```java
 import java.util.Objects;
 
-// Hợp đồng mà nghiệp vụ sử dụng.
+// Contract used by business logic.
 interface MessageSender {
     void send(String recipient, String message);
 }
 
-// Adapter cụ thể cho ứng dụng mẫu.
+// Concrete adapter for the sample application.
 final class ConsoleMessageSender implements MessageSender {
     @Override
     public void send(String recipient, String message) {
@@ -110,7 +110,7 @@ final class ConsoleMessageSender implements MessageSender {
     }
 }
 
-// Decorator: giữ hành vi gửi, bổ sung ghi dấu vết.
+// Decorator: preserves sending behavior, adds audit logging.
 final class AuditedMessageSender implements MessageSender {
     private final MessageSender delegate;
 
@@ -125,7 +125,7 @@ final class AuditedMessageSender implements MessageSender {
     }
 }
 
-// Nghiệp vụ chỉ phụ thuộc vào hợp đồng, không biết mode.
+// Business logic depends only on the contract, unaware of mode.
 final class CheckoutService {
     private final MessageSender sender;
 
@@ -137,22 +137,22 @@ final class CheckoutService {
         if (email == null || email.trim().isEmpty()) {
             throw new IllegalArgumentException("email is required");
         }
-        sender.send(email, "Đơn hàng đã được xác nhận");
+        sender.send(email, "Order has been confirmed");
     }
 }
 
 public class Main {
     public static void main(String[] args) {
-        // 1. Đọc cấu hình tại ranh giới khởi động.
+        // 1. Read configuration at the startup boundary.
         String mode = args.length == 0 ? "standard" : args[0];
 
-        // 2. Chọn và tạo implementation cụ thể.
+        // 2. Choose and create the concrete implementation.
         MessageSender sender = createSender(mode);
 
-        // 3. Lắp ghép các đối tượng bằng constructor injection.
+        // 3. Wire objects using constructor injection.
         CheckoutService checkout = new CheckoutService(sender);
 
-        // 4. Bắt đầu thực thi công việc của ứng dụng.
+        // 4. Begin executing application work.
         checkout.confirm("customer@example.test");
     }
 
@@ -171,74 +171,74 @@ public class Main {
 }
 ```
 
-Chạy bằng JDK; không cần Spring hoặc thư viện DI:
+Run with the JDK; no Spring or DI library required:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main standard
 ```
 
-Kết quả:
+Output:
 
 ```text
-SEND customer@example.test: Đơn hàng đã được xác nhận
+SEND customer@example.test: Order has been confirmed
 ```
 
-Thử cấu hình khác mà không sửa `CheckoutService`:
+Try another configuration without modifying `CheckoutService`:
 
 ```bash
 java Main audited
 ```
 
-Kết quả:
+Output:
 
 ```text
-SEND customer@example.test: Đơn hàng đã được xác nhận
+SEND customer@example.test: Order has been confirmed
 AUDIT sent to customer@example.test
 ```
 
-Thử `java Main unknown` sẽ thất bại với `IllegalArgumentException` nêu chế độ không được hỗ trợ. **Phát hiện cấu hình sai khi khởi động** thường dễ chẩn đoán hơn âm thầm chọn một adapter mặc định không mong muốn.
+Running `java Main unknown` will fail with an `IllegalArgumentException` stating the unsupported mode. **Catching misconfiguration at startup** is usually much easier to diagnose than silently picking an unintended default adapter.
 
-### 4.1. Tại sao đây là DI và IoC?
+### 4.1. Why Is This DI and IoC?
 
-`Main` quyết định `new ConsoleMessageSender()` hoặc `new AuditedMessageSender(...)`, sau đó gọi `new CheckoutService(sender)`. `CheckoutService` nhận đối tượng qua **constructor injection** và chỉ giao tiếp qua interface `MessageSender`.
+`Main` decides between `new ConsoleMessageSender()` or `new AuditedMessageSender(...)`, and then calls `new CheckoutService(sender)`. `CheckoutService` receives the object via **constructor injection** and communicates only through the `MessageSender` interface.
 
-Ở đây:
+Here:
 
-- **Dependency Injection:** dependency được cung cấp từ bên ngoài thay vì do `CheckoutService` tự tạo.
-- **Inversion of Control:** quyền quyết định lắp ghép được chuyển về bootstrap; service tập trung thực hiện nghiệp vụ.
-- **Dependency Inversion Principle (DIP):** service cấp cao phụ thuộc vào hợp đồng `MessageSender`; các adapter cụ thể triển khai hợp đồng đó.
+- **Dependency Injection:** the dependency is supplied from the outside instead of being created by `CheckoutService`.
+- **Inversion of Control:** authority over assembly decisions is moved to bootstrap; the service focuses on executing business logic.
+- **Dependency Inversion Principle (DIP):** the high-level service depends on the `MessageSender` contract; concrete adapters implement that contract.
 
-DI là một kỹ thuật; IoC là ý tưởng rộng hơn, còn DIP là nguyên lý thiết kế về hướng phụ thuộc. **Không cần DI container** để áp dụng ba khái niệm này ở mức cơ bản.
+DI is a technique; IoC is the broader idea, and DIP is the design principle about dependency direction. **You do not need a DI container** to apply these three concepts at a foundational level.
 
-### 4.2. Nếu thêm adapter thật thì thay gì?
+### 4.2. If Adding a Real Adapter, What Changes?
 
-Khi cần một `SmtpMessageSender` hoặc `HttpMessageSender` thật, mã tạo adapter (đọc cấu hình, tạo HTTP client, truyền thông tin kết nối) thuộc phần bootstrap/hạ tầng. `CheckoutService` vẫn nhận `MessageSender` qua constructor.
+When you need a real `SmtpMessageSender` or `HttpMessageSender`, the code creating the adapter (reading configuration, creating an HTTP client, passing connection details) belongs to bootstrap/infrastructure. `CheckoutService` still receives `MessageSender` via its constructor.
 
-Việc thêm adapter mới cần xem lại **hợp đồng hành vi** (ví dụ thông báo lỗi gửi, retry, idempotency), chứ không chỉ bảo đảm cùng chữ ký Java. Thay implementation ở composition root giúp khoanh vùng điểm thay đổi; nó không tự đảm bảo hai adapter có hành vi giống hệt nhau trong mọi tình huống.
+Adding a new adapter requires reviewing the **behavioral contract** (such as send failure reporting, retries, idempotency), not just matching Java signatures. Swapping implementations at the composition root isolates the point of change; it does not automatically guarantee that two adapters behave identically in every scenario.
 
-## 5. Cách nhận diện ranh giới khởi động
+## 5. How to Recognize the Startup Boundary
 
-Một câu hỏi thực dụng: **đoạn code này chạy vì ứng dụng đang được dựng lên, hay vì một yêu cầu nghiệp vụ đang được xử lý?**
+A practical question: **does this code run because the application is being stood up, or because a business request is being processed?**
 
-| Thành phần | Nên làm | Không nên làm |
+| Component | Should do | Should not do |
 | --- | --- | --- |
-| `Main` / application bootstrap | Đọc cấu hình, chọn adapter, tạo service, kết nối object graph. | Tính giảm giá, xác minh quy tắc đặt hàng. |
-| Factory thuộc bootstrap | Biết các lớp cụ thể, tạo và cấu hình adapter. | Được gọi ngầm từ service nghiệp vụ để tự chọn môi trường. |
-| `CheckoutService` | Gọi `MessageSender.send(...)` theo quy tắc nghiệp vụ. | Đọc `System.getenv(...)` để chọn `SmtpMessageSender` hay `HttpMessageSender`. |
-| Controller / job handler | Nhận đầu vào, gọi service đã được inject. | Tạo lại connection pool, repository hoặc service cho mỗi lời gọi nếu không có thiết kế scope rõ ràng. |
-| Adapter hạ tầng | Biết API/SDK, kết nối, serialization và lỗi dịch vụ ngoài. | Quyết định chính sách nghiệp vụ mà hợp đồng không giao cho adapter. |
+| `Main` / application bootstrap | Read configuration, select adapters, create services, wire the object graph. | Calculate discounts, validate order rules. |
+| Bootstrap factory | Know concrete classes, create and configure adapters. | Be called implicitly from business services to pick environment settings themselves. |
+| `CheckoutService` | Call `MessageSender.send(...)` per business rules. | Read `System.getenv(...)` to choose between `SmtpMessageSender` and `HttpMessageSender`. |
+| Controller / job handler | Receive input, invoke the injected service. | Recreate connection pools, repositories, or services on every call without explicit scope design. |
+| Infrastructure adapter | Know APIs/SDKs, connections, serialization, and external service errors. | Decide business policies not delegated to the adapter by its contract. |
 
-Khi đọc code, nếu nhiều service đều có nhánh `if (environment...) new ConcreteAdapter(...)`, khả năng cao quyết định chọn implementation đang bị phân tán. Có thể chuyển các lựa chọn này về composition root hoặc các hàm tạo chuyên trách tại biên khởi động.
+When reading code, if multiple services contain `if (environment...) new ConcreteAdapter(...)` branches, implementation selection is likely scattered. Move those choices to the composition root or dedicated creator functions at the startup boundary.
 
-### 5.1. Không biến `main` thành “siêu lớp”
+### 5.1. Do Not Turn `main` into a "God Class"
 
-Nếu tất cả lệnh tạo đối tượng nằm trong một `main` hàng trăm dòng, code sẽ khó đọc. Vẫn có thể giữ đúng nguyên tắc bằng cách tách **chi tiết lắp ghép**:
+If all object instantiation lives inside a single hundred-line `main`, the code becomes hard to read. You can preserve the principle by extracting **assembly details**:
 
 ```java
-// Minh họa cấu trúc: phương thức thuộc mã bootstrap.
+// Structural illustration: methods belong to bootstrap code.
 static MessageSender createNotificationAdapter(AppConfig config) {
-    // Chọn adapter cụ thể dựa trên cấu hình đã kiểm tra.
+    // Choose concrete adapter based on validated configuration.
     // ...
 }
 
@@ -247,72 +247,72 @@ static CheckoutService createCheckoutService(MessageSender sender) {
 }
 ```
 
-Đây là đoạn *minh họa tổ chức*, trong đó `AppConfig` là kiểu cấu hình giả định; dùng ví dụ hoàn chỉnh ở mục 4 để chạy trực tiếp. Điểm cốt lõi là các factory trên thuộc vùng **bootstrap**, được gọi khi lắp ghép ứng dụng. Chúng không trở thành một registry toàn cục mà business service phải truy cập.
+This snippet *illustrates organization*, where `AppConfig` is a hypothetical configuration type; use the complete example in Section 4 to run directly. The key point is that these factories belong to the **bootstrap** area and are called when assembling the application. They do not become a global registry that business services access.
 
-### 5.2. Tránh service locator
+### 5.2. Avoid Service Locator
 
-Một đoạn mã kiểu:
+Code like:
 
 ```java
-// PHẢN VÍ DỤ; GlobalServices là registry giả định.
+// COUNTER-EXAMPLE; GlobalServices is a hypothetical registry.
 final class CheckoutService {
     private final MessageSender sender =
             GlobalServices.get(MessageSender.class);
 }
 ```
 
-vẫn khiến service **tự tra cứu** dependency, dù registry đã được cấu hình ở startup. Constructor không thể hiện thứ lớp cần, test phụ thuộc vào trạng thái toàn cục và nguồn tạo phụ thuộc khó lần theo.
+still forces the service to **look up** its dependencies itself, even if the registry was configured at startup. The constructor does not show what the class requires, tests depend on global state, and the origin of dependencies is hard to trace.
 
-Nếu một framework/registry được dùng nội bộ trong bootstrap để hoàn thiện wiring, điều đó khác với việc service nghiệp vụ gọi nó ở runtime. Ranh giới quan trọng là **ai biết cơ chế cung cấp dependency**.
+Using a framework/registry internally during bootstrap to complete wiring is different from having business services call it at runtime. The critical boundary is **who knows the dependency-provisioning mechanism**.
 
-## 6. Phân biệt chọn adapter lúc khởi động và chọn hành vi theo từng request
+## 6. Distinguishing Startup Adapter Selection from Per-Request Behavior Selection
 
-“Giữ việc chọn lớp cụ thể gần ranh giới khởi động” **không có nghĩa** mọi quyết định trong suốt vòng đời ứng dụng đều phải được đưa vào `main`.
+"Keeping concrete class selection close to the startup boundary" **does not mean** every decision across the application's lifetime must be pushed into `main`.
 
-Có hai loại quyết định cần phân biệt:
+Two kinds of decisions must be distinguished:
 
-| Tình huống | Ví dụ | Vị trí phù hợp |
+| Situation | Example | Appropriate location |
 | --- | --- | --- |
-| **Chọn hạ tầng theo môi trường** | Dev dùng adapter console, môi trường vận hành dùng adapter HTTP. | Bootstrap/composition root. |
-| **Chọn chính sách nghiệp vụ theo yêu cầu** | Đơn nội địa và quốc tế dùng chính sách tính phí khác nhau. | Service/policy được inject và nhận dữ liệu từng yêu cầu. |
-| **Chọn kênh theo tenant/request** | Một tenant dùng email, tenant khác dùng SMS trong cùng ứng dụng. | Một router/factory có hợp đồng rõ ràng nhận ngữ cảnh request; các adapter cụ thể do bootstrap tạo/lắp ghép. |
-| **Tạo dependency có scope ngắn** | Unit of work hoặc transaction context chỉ tồn tại trong một request. | Một factory/scope manager được inject, với quyền tạo và đóng tài nguyên được thiết kế rõ. |
+| **Choosing infrastructure by environment** | Dev uses a console adapter, production uses an HTTP adapter. | Bootstrap/composition root. |
+| **Choosing business policy per request** | Domestic and international orders use different fee policies. | Injected service/policy receiving per-request data. |
+| **Choosing channel per tenant/request** | One tenant uses email, another uses SMS within the same app. | A router/factory with a clear contract accepting request context; concrete adapters created/wired by bootstrap. |
+| **Creating short-scoped dependencies** | Unit of work or transaction context existing only for one request. | An injected factory/scope manager, with clearly designed creation and closing ownership. |
 
-Ví dụ, nếu `CheckoutService` phải gửi thông báo qua các kênh khác nhau theo ngữ cảnh khách hàng, có thể inject một `MessageSenderRouter` để chọn kênh. Composition root xây dựng router và cung cấp các adapter; service xử lý **quy tắc cần kênh nào** thông qua hợp đồng thích hợp. Điều cần tránh là nghiệp vụ tự gọi `new SmtpClient(...)` hoặc tra cứu bean theo tên môi trường.
+For instance, if `CheckoutService` must send notifications over different channels depending on customer context, you can inject a `MessageSenderRouter` to pick the channel. The composition root constructs the router and supplies the adapters; the service applies **the rule for which channel is needed** through the appropriate contract. What to avoid is business logic calling `new SmtpClient(...)` itself or looking up beans by environment name.
 
-**Điểm tinh tế:** quyết định **nên gửi cho ai/khi nào** là logic nghiệp vụ; quyết định **dùng thư viện/SDK/lớp triển khai nào để gửi** thuộc lắp ghép hoặc hạ tầng. Khi có biến thể theo request, hãy tách hai quyết định này bằng abstraction phù hợp, không cố định mọi lựa chọn quá sớm.
+**Subtle distinction:** deciding **who/when to send to** is business logic; deciding **which library/SDK/implementation class does the sending** belongs to assembly or infrastructure. When per-request variation exists, separate these two decisions with an appropriate abstraction rather than hardcoding choices too early.
 
-## 7. Scope và vòng đời cũng được quyết định từ điểm lắp ghép
+## 7. Scope and Lifecycle Are Also Decided at the Assembly Point
 
-Đưa việc tạo đối tượng ra ranh giới khởi động giúp xác định **ai sở hữu instance**, **bao lâu dùng lại** và **ai giải phóng tài nguyên**.
+Moving object creation to the startup boundary clarifies **who owns each instance**, **how long it is reused**, and **who releases resources**.
 
-Ba tình huống thường gặp:
+Three common scenarios:
 
-1. **Dùng chung lâu dài:** một adapter stateless hoặc HTTP client được thiết kế an toàn cho nhiều luồng có thể được tạo một lần và truyền cho nhiều service.
-2. **Tạo mới theo yêu cầu:** transaction, request context và một số trạng thái ngắn hạn nên được tạo, sử dụng, đóng trong scope phù hợp; không lưu trực tiếp một request-scoped object vào singleton.
-3. **Tài nguyên cần đóng:** connection pool, file handle, executor hoặc adapter dùng socket phải có chủ sở hữu vòng đời rõ ràng.
+1. **Long-lived sharing:** a stateless adapter or HTTP client designed to be thread-safe can be created once and passed to multiple services.
+2. **Created per request:** transactions, request contexts, and certain short-lived state should be created, used, and closed within the proper scope; do not store a request-scoped object directly inside a singleton.
+3. **Closeable resources:** connection pools, file handles, executors, or socket-backed adapters must have an explicit lifecycle owner.
 
-Ở ví dụ mục 4, `ConsoleMessageSender` không sở hữu kết nối mạng hay file, nên mã chưa cần gọi `close()`. Nếu thay bằng adapter dùng tài nguyên, root có thể tạo và đóng một đối tượng `AutoCloseable` theo vòng đời ứng dụng hoặc truyền một factory/scope manager chịu trách nhiệm tạo và đóng tài nguyên theo request. **DI không tự động đóng dependency**.
+In the Section 4 example, `ConsoleMessageSender` owns no network connections or files, so the code did not need to call `close()`. If replaced with a resource-holding adapter, the root can create and close an `AutoCloseable` for the application's lifetime, or pass a factory/scope manager responsible for creating and closing resources per request. **DI does not automatically close dependencies.**
 
-Đừng inject một repository có trạng thái transaction đang mở vào singleton sống suốt ứng dụng chỉ vì có thể truyền nó qua constructor. Phải xét ranh giới vòng đời và thread safety của đối tượng được tiêm.
+Do not inject a repository holding an open transaction state into an application-wide singleton simply because you can pass it through a constructor. You must evaluate lifecycle boundaries and thread safety of the injected object.
 
-### 7.1. Thứ tự khởi tạo và xử lý lỗi
+### 7.1. Initialization Order and Error Handling
 
-Một object graph không thể sử dụng an toàn nếu phụ thuộc bắt buộc chưa được tạo. Composition root nên:
+An object graph cannot be used safely if required dependencies have not been created yet. The composition root should:
 
-- Kiểm tra cấu hình không hợp lệ và thiếu giá trị bắt buộc trước khi phục vụ request.
-- Tạo các adapter cần thiết trước, sau đó tạo service phụ thuộc vào chúng.
-- Công bố/khởi chạy ứng dụng **sau** khi lắp ghép thành công.
-- Nếu khởi tạo một phần rồi thất bại, đóng những tài nguyên đã được tạo mà root sở hữu.
-- Tránh dependency cycle kiểu `A` cần `B` đồng thời `B` cần `A`; thường nên xem lại phân chia trách nhiệm trước khi dùng thủ thuật khởi tạo vòng.
+- Check for invalid configuration and missing required values before serving requests.
+- Create needed adapters first, then create the services that depend on them.
+- Publish/launch the application **after** assembly succeeds.
+- If initialization fails partway through, close the resources already created that the root owns.
+- Avoid dependency cycles where `A` needs `B` while `B` needs `A`; usually it is better to revisit responsibility boundaries rather than relying on circular initialization tricks.
 
-Một DI container có thể tự động hóa wiring, scope và một phần lifecycle khi được cấu hình đúng, nhưng trách nhiệm về cấu trúc phụ thuộc và tính phù hợp của scope vẫn thuộc về thiết kế ứng dụng.
+A DI container can automate wiring, scoping, and parts of the lifecycle when properly configured, but responsibility for dependency structure and scope suitability still belongs to application design.
 
-## 8. Kiểm thử bằng Java thuần: không khởi động cả hạ tầng
+## 8. Testing in Plain Java: Without Starting Full Infrastructure
 
-Khi `CheckoutService` nhận `MessageSender` qua constructor, test không cần tạo adapter thật, đọc biến môi trường hay dựng toàn bộ composition root. Ta chỉ cần **fake** ghi lại những lần gọi.
+When `CheckoutService` receives `MessageSender` through its constructor, tests do not need to create real adapters, read environment variables, or build the entire composition root. We only need a **fake** that records calls.
 
-Giữ `Main.java` ở mục 4 và tạo file `CheckoutServiceTest.java` cùng thư mục:
+Keep `Main.java` from Section 4 and create `CheckoutServiceTest.java` in the same directory:
 
 ```java
 final class RecordingSender implements MessageSender {
@@ -335,11 +335,11 @@ public class CheckoutServiceTest {
 
         service.confirm("customer@example.test");
 
-        check(fake.callCount == 1, "Phải gọi sender đúng một lần");
+        check(fake.callCount == 1, "Must call sender exactly once");
         check("customer@example.test".equals(fake.lastRecipient),
-                "Sai người nhận");
-        check("Đơn hàng đã được xác nhận".equals(fake.lastMessage),
-                "Sai nội dung");
+                "Wrong recipient");
+        check("Order has been confirmed".equals(fake.lastMessage),
+                "Wrong message");
 
         boolean invalidEmailRejected = false;
         try {
@@ -347,8 +347,8 @@ public class CheckoutServiceTest {
         } catch (IllegalArgumentException expected) {
             invalidEmailRejected = true;
         }
-        check(invalidEmailRejected, "Email rỗng phải bị từ chối");
-        check(fake.callCount == 1, "Không gửi khi dữ liệu không hợp lệ");
+        check(invalidEmailRejected, "Blank email must be rejected");
+        check(fake.callCount == 1, "Do not send when data is invalid");
 
         boolean nullDependencyRejected = false;
         try {
@@ -356,7 +356,7 @@ public class CheckoutServiceTest {
         } catch (NullPointerException expected) {
             nullDependencyRejected = true;
         }
-        check(nullDependencyRejected, "Không được thiếu sender bắt buộc");
+        check(nullDependencyRejected, "Required sender must not be missing");
 
         System.out.println("PASS");
     }
@@ -369,93 +369,93 @@ public class CheckoutServiceTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java CheckoutServiceTest.java
 java CheckoutServiceTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-**Bài kiểm thử này chứng minh** `CheckoutService` gọi đúng dependency được inject, xử lý đầu vào không hợp lệ và từ chối thiếu dependency bắt buộc. Nó **chưa chứng minh** adapter email/API thực sự gửi thành công; để kiểm tra điều đó cần integration test phù hợp.
+**This test proves** that `CheckoutService` invokes the injected dependency properly, handles invalid input, and rejects a missing required dependency. It **does not prove** that the real email/API adapter actually delivers messages; verifying that requires appropriate integration tests.
 
-Nên tách hai nhóm kiểm thử:
+Separate the two test groups:
 
-| Mục tiêu | Cách kiểm thử |
+| Goal | How to test |
 | --- | --- |
-| Quy tắc nghiệp vụ của service | Inject fake vào service và xác minh lời gọi/kết quả. |
-| Cấu hình và wiring của ứng dụng | Smoke test khởi động với cấu hình `standard`, `audited` và cấu hình sai. |
-| Hợp đồng của mỗi adapter | Contract test dùng chung những cam kết mọi implementation phải tuân thủ. |
-| Kết nối với dịch vụ ngoài | Integration test trong môi trường kiểm soát được, chú ý timeout, xác thực và xử lý lỗi. |
+| Business rules of the service | Inject fakes into the service and verify calls/results. |
+| Application configuration and wiring | Smoke tests booting with `standard`, `audited`, and invalid configurations. |
+| Contract of each adapter | Contract tests sharing guarantees that every implementation must obey. |
+| Connectivity with external services | Integration tests in a controlled environment, checking timeouts, auth, and error handling. |
 
-Nhờ vị trí lắp ghép rõ ràng, bài test nghiệp vụ có thể chạy nhanh và độc lập với chi tiết bootstrap.
+With a clear assembly point, business tests run fast and stay independent of bootstrap details.
 
-## 9. Sai lầm thường gặp khi áp dụng nguyên tắc
+## 9. Common Mistakes When Applying the Principle
 
-### 9.1. Chỉ chuyển `new` vào một factory toàn cục
+### 9.1. Simply Moving `new` into a Global Factory
 
-Nếu `CheckoutService` chuyển từ `new SmtpSender()` sang `SenderFactory.global().get()`, nó vẫn phải tự **tìm và chọn** dependency. Việc giấu constructor sau một singleton global không đem lại cùng tính tường minh của constructor injection.
+If `CheckoutService` changes from `new SmtpSender()` to `SenderFactory.global().get()`, it still has to **find and select** its dependency itself. Hiding construction behind a global singleton does not provide the explicitness of constructor injection.
 
-### 9.2. Đọc cấu hình môi trường từ sâu trong nghiệp vụ
+### 9.2. Reading Environment Config Deep Inside Business Logic
 
-`if ("production".equals(System.getenv("ENV"))) ...` ở nhiều service khiến test khó kiểm soát và có thể tạo ra hành vi không nhất quán. Hãy đọc cấu hình ở startup, xác thực, chuyển thành đối tượng cấu hình phù hợp và chọn adapter tại ranh giới.
+`if ("production".equals(System.getenv("ENV"))) ...` across multiple services makes tests hard to control and can cause inconsistent behavior. Read configuration at startup, validate it, convert it into an appropriate config object, and choose adapters at the boundary.
 
-### 9.3. Luôn tạo interface dù không có nhu cầu
+### 9.3. Always Creating Interfaces Even Without Need
 
-DI mô tả **cách truyền dependency**, không bắt buộc mọi tham số constructor phải là interface. Với một lớp đơn giản và ổn định, inject class cụ thể vẫn là DI. Interface hữu ích khi có ranh giới hạ tầng/nghiệp vụ, cần thay implementation hoặc cần một hợp đồng hành vi độc lập.
+DI describes **how dependencies are passed**, and does not mandate that every constructor parameter be an interface. For a simple, stable class, injecting a concrete class is still DI. Interfaces are useful at infrastructure/business boundaries, when implementations must vary, or when an independent behavioral contract is needed.
 
-### 9.4. Lắp ghép đúng nhưng không xét hành vi và vòng đời
+### 9.4. Wiring Correct Types Without Considering Behavior and Lifecycle
 
-Hai class cùng `implements MessageSender` có thể khác về retry, lỗi, tác dụng phụ và tính thread-safe. Compiler chỉ kiểm tra tính tương thích kiểu; việc hoán đổi an toàn còn đòi tuân thủ hợp đồng hành vi và quản lý lifecycle. Đừng chia sẻ đối tượng có trạng thái không an toàn trên nhiều request chỉ vì root tạo nó một lần.
+Two classes implementing `MessageSender` may differ in retries, failures, side effects, and thread safety. The compiler only checks type compatibility; safe substitution also requires obeying behavioral contracts and managing lifecycles. Do not share an unsafe stateful object across multiple requests just because the root created it once.
 
-### 9.5. Nhồi mọi quyết định runtime vào lúc khởi động
+### 9.5. Forcing Every Runtime Decision into Startup
 
-Nếu quy tắc lựa chọn thực sự thay đổi theo **mỗi yêu cầu**, chọn cứng một chiến lược trong `main` có thể làm mất thông tin ngữ cảnh. Composition root tạo các chiến lược và inject router/factory phù hợp; thành phần xử lý request vẫn chịu trách nhiệm áp dụng quy tắc nghiệp vụ thông qua hợp đồng đó.
+If selection rules genuinely vary **per request**, hardcoding a single strategy in `main` can lose contextual information. The composition root creates the strategies and injects an appropriate router/factory; the request-handling component remains responsible for applying business rules through that contract.
 
-### 9.6. Đưa logic nghiệp vụ vào composition root
+### 9.6. Putting Business Logic into the Composition Root
 
-Root có thể biết `new CheckoutService(sender)`, nhưng không nên trở thành nơi quyết định “đơn hàng từ 500.000đ thì miễn phí vận chuyển”. Quy tắc này thuộc service/policy nghiệp vụ, để có thể kiểm thử độc lập và tái sử dụng.
+The root may know `new CheckoutService(sender)`, but should not become the place deciding "orders over 500,000 VND get free shipping." That rule belongs to a business service/policy so it can be tested independently and reused.
 
-## 10. Quy trình áp dụng trong dự án Java thuần
+## 10. Process for Applying This in a Plain Java Project
 
-Khi tách một ứng dụng đang có nhiều lệnh tạo adapter bên trong service, có thể triển khai theo thứ tự:
+When refactoring an application that currently creates adapters inside services, you can follow this order:
 
-1. **Xác định entry point:** `main`, bootstrap web app hoặc điểm bắt đầu job.
-2. **Liệt kê dependency cần lắp ghép:** database/repository, HTTP client, clock, message sender, transaction manager, configuration.
-3. **Tìm chỗ chọn implementation hiện tại:** nhánh môi trường, registry, singleton hoặc constructor adapter nằm trong nghiệp vụ.
-4. **Tách hợp đồng phù hợp:** ưu tiên các ranh giới hạ tầng mà nghiệp vụ thật sự cần.
-5. **Chuyển dependency bắt buộc vào constructor:** kiểm tra đầu vào constructor, dùng `final` khi phù hợp.
-6. **Đặt việc đọc cấu hình, tạo adapter và wiring ở bootstrap:** có thể chia hàm tạo nhỏ nếu object graph lớn.
-7. **Quy định scope và nơi đóng tài nguyên:** không trộn request-scoped state vào đối tượng sống lâu.
-8. **Kiểm thử nghiệp vụ bằng fake**, sau đó thử các đường cấu hình và kiểm thử tích hợp cho adapter quan trọng.
+1. **Identify the entry point:** `main`, web app bootstrap, or job entry point.
+2. **List dependencies to assemble:** database/repositories, HTTP clients, clocks, message senders, transaction managers, configuration.
+3. **Locate current implementation choices:** environment branches, registries, singletons, or adapter constructors inside business logic.
+4. **Extract appropriate contracts:** prioritize infrastructure boundaries the business logic genuinely needs.
+5. **Move required dependencies to constructors:** validate constructor inputs, use `final` where appropriate.
+6. **Place config reading, adapter creation, and wiring in bootstrap:** split into smaller creator functions if the object graph is large.
+7. **Define scopes and resource-closing locations:** do not mix request-scoped state into long-lived objects.
+8. **Test business logic with fakes**, then verify configuration paths and run integration tests for key adapters.
 
-Việc tách này cũng làm rõ hướng mở rộng lên DI container: thay cho `new` thủ công, container sẽ dựng object graph dựa trên cấu hình được cung cấp tại bootstrap. **Service nghiệp vụ vẫn giữ hợp đồng constructor và không cần gọi API của container**.
+This separation also clarifies the path toward a DI container: instead of manual `new`, the container builds the object graph from configuration provided at bootstrap. **Business services keep their constructor contracts and do not need to call container APIs.**
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** `OrderService` đang gọi `System.getenv("PAYMENT_MODE")`, sau đó `new MockPaymentGateway()` hoặc `new StripePaymentGateway()`. Hãy chỉ ra hai trách nhiệm đang bị trộn và nơi phù hợp để chuyển việc chọn gateway.
+**Question 1.** `OrderService` currently calls `System.getenv("PAYMENT_MODE")`, followed by `new MockPaymentGateway()` or `new StripePaymentGateway()`. Identify the two mixed responsibilities and where gateway selection should move.
 
-**Câu 2.** Ứng dụng có hai cấu hình triển khai: dev gửi thông báo qua console, production gửi qua API. Một `OrderService` chỉ cần `Notifier.send(...)`. Hãy phác thảo constructor của service và ba bước lắp ghép tại `main`.
+**Question 2.** An application has two deployment profiles: dev sends notifications via console, production sends via API. `OrderService` only needs `Notifier.send(...)`. Sketch the service's constructor and the three assembly steps in `main`.
 
-**Câu 3.** Một hệ thống cần chọn kênh thông báo khác nhau theo từng tenant trong cùng tiến trình. Có nên đưa toàn bộ logic chọn tenant vào `main` không? Đâu là vai trò của router và cách tiêm dependency?
+**Question 3.** A system needs to select different notification channels per tenant within the same process. Should all tenant-selection logic go into `main`? What is the router's role and how is the dependency injected?
 
-**Câu 4.** Một adapter gửi thông báo tạo thread pool trong constructor. Root tạo adapter và inject vào service. Ai nên có trách nhiệm đóng thread pool khi ứng dụng dừng? Nếu lắp ghép thất bại giữa chừng, cần làm gì?
+**Question 4.** A notification adapter creates a thread pool in its constructor. The root creates the adapter and injects it into a service. Who should be responsible for shutting down the thread pool when the application stops? If wiring fails partway through, what needs to happen?
 
-**Câu 5.** Một service gọi `ServiceLocator.get(PaymentGateway.class)` trong method xử lý. Tại sao vị trí này chưa đạt nguyên tắc chọn dependency ở ranh giới khởi động, dù service locator được đăng ký ở `main`?
+**Question 5.** A service calls `ServiceLocator.get(PaymentGateway.class)` inside a processing method. Why does this fail the principle of selecting dependencies at the startup boundary, even if the service locator is registered in `main`?
 
-**Gợi ý đối chiếu:**
+**Reference hints:**
 
-1. Service đang xử lý nghiệp vụ và biết chi tiết môi trường/hạ tầng; đọc cấu hình và chọn adapter tại bootstrap, truyền gateway vào constructor.
-2. Constructor nhận `Notifier`; `main` đọc/kiểm tra mode, tạo implementation tương ứng, inject vào `OrderService` và bắt đầu xử lý.
-3. Không nên chọn cứng theo một tenant ở startup; root có thể tạo các adapter và inject router, còn router chọn theo request dựa trên contract và ngữ cảnh hợp lệ.
-4. Thành phần sở hữu vòng đời adapter (thường là bootstrap/lifecycle manager) có trách nhiệm đóng tài nguyên, kể cả dọn dẹp khi khởi tạo lỗi.
-5. Service vẫn tự tra cứu dependency và phụ thuộc vào registry; inject trực tiếp gateway hoặc abstraction phù hợp giúp nguồn phụ thuộc rõ ràng, dễ test.
+1. The service is handling business logic while knowing environment/infrastructure details; read config and select the adapter in bootstrap, passing the gateway into the constructor.
+2. Constructor accepts `Notifier`; `main` reads/validates the mode, creates the corresponding implementation, injects it into `OrderService`, and starts execution.
+3. Do not hardcode for a single tenant at startup; the root can create adapters and inject a router, while the router chooses per request based on contract and valid context.
+4. The component owning the adapter's lifecycle (typically bootstrap/lifecycle manager) is responsible for closing resources, including cleanup on failed startup.
+5. The service still looks up its dependency itself and depends on the registry; injecting the gateway or an appropriate abstraction directly makes dependency sources explicit and easy to test.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Chọn lớp cụ thể gần ranh giới khởi động** giúp mỗi phần của chương trình tập trung vào trách nhiệm chính: bootstrap lựa chọn và lắp ghép adapter, còn service dùng các hợp đồng đã được cung cấp. Với constructor injection và composition root rõ ràng, việc thay adapter theo môi trường, viết unit test Java thuần và quản lý scope/vòng đời đều dễ kiểm soát hơn. Khi mở rộng sang DI container, nguyên tắc giữ nguyên: container hỗ trợ việc **tạo và lắp ghép**, không thay thế nhu cầu thiết kế hợp đồng và ranh giới trách nhiệm.
+**Keeping concrete class selection close to the startup boundary** allows each part of the program to focus on its core responsibility: bootstrap chooses and wires adapters, while services use the supplied contracts. With constructor injection and a clear composition root, swapping adapters by environment, writing plain Java unit tests, and managing scope/lifecycle all become easier to control. When scaling up to a DI container, the principle stays the same: the container assists with **creation and wiring**, without replacing the need to design contracts and responsibility boundaries.

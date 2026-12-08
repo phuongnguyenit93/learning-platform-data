@@ -1,67 +1,67 @@
-# Một màn hình phối hợp nhiều Model và Controller
+# One Screen Coordinating Multiple Models and Controllers
 
-## 1. Bối cảnh: một màn hình thường cần nhiều nguồn dữ liệu
+## 1. Context: A Screen Often Needs Multiple Data Sources
 
-Trong ứng dụng thực tế, một màn hình hiếm khi chỉ hiển thị một đối tượng nghiệp vụ. Trang tổng quan bán hàng có thể đồng thời hiển thị doanh thu, đơn hàng mới, tồn kho và thông báo cần xử lý. Mỗi vùng dữ liệu có thể thuộc một miền nghiệp vụ và một Model khác nhau.
+In real-world applications, a screen rarely displays just a single business object. A sales dashboard page may simultaneously display revenue, new orders, inventory, and actionable alerts. Each data region can belong to a different business domain and a different Model.
 
-Tương tự, người dùng có thể thực hiện nhiều loại thao tác ngay trên cùng màn hình: lọc danh sách, duyệt trang, xác nhận đơn hàng, cập nhật thông tin khách hàng hoặc tải lại một biểu đồ. Những thao tác này không nhất thiết thuộc cùng một Controller.
+Similarly, users can perform multiple kinds of actions right on the same screen: filtering a list, paginating, confirming an order, updating customer details, or refreshing a chart. Those actions do not necessarily belong to the same Controller.
 
-MVC vẫn áp dụng được trong tình huống đó. Điều cần thiết là xác định ranh giới của từng trách nhiệm và cách các phần phối hợp với nhau:
+MVC still applies in that situation. What is needed is defining the boundaries of each responsibility and how the parts coordinate:
 
-- **View** là màn hình tổng hợp hoặc tập hợp các vùng giao diện nhỏ.
-- **Model** có thể gồm nhiều mô hình miền nghiệp vụ và các đối tượng dữ liệu dành riêng cho màn hình.
-- **Controller** tiếp nhận từng loại tương tác, điều phối nghiệp vụ và trả dữ liệu hoặc phản hồi cho vùng giao diện tương ứng.
+- **View** is the composite screen or a collection of smaller UI regions.
+- **Model** can comprise multiple domain models and data objects dedicated to the screen.
+- **Controller** receives each type of interaction, coordinates business logic, and returns data or responses for the corresponding UI region.
 
-Một màn hình có thể dùng nhiều Model và nhiều Controller mà không cần biến tất cả thành một đối tượng lớn. Thiết kế cần bảo đảm dữ liệu được tổng hợp nhất quán, thao tác đi đúng nơi xử lý và mỗi thành phần vẫn có thể kiểm thử độc lập.
+A screen can use multiple Models and multiple Controllers without turning everything into one giant object. The design must ensure data is aggregated consistently, actions route to the right handler, and each component remains independently testable.
 
-## 2. Phân biệt nhiều Model và nhiều Controller
+## 2. Distinguishing Multiple Models and Multiple Controllers
 
-### 2.1. Một View sử dụng nhiều Model
+### 2.1. One View Using Multiple Models
 
-Một View có thể cần dữ liệu từ nhiều mô hình nghiệp vụ. Ví dụ, màn hình chi tiết đơn hàng cần:
+A View may need data from multiple business models. For instance, an order detail screen needs:
 
-- `Order`: mã đơn, trạng thái, ngày tạo và các dòng hàng.
-- `Customer`: tên, địa chỉ giao hàng và thông tin liên hệ được phép hiển thị.
-- `Payment`: phương thức và trạng thái thanh toán.
-- `Shipment`: đơn vị vận chuyển và trạng thái giao hàng.
+- `Order`: order number, status, creation date, and line items.
+- `Customer`: name, shipping address, and displayable contact information.
+- `Payment`: payment method and status.
+- `Shipment`: carrier and delivery status.
 
-Các Model này có vòng đời và quy tắc riêng. Đơn hàng có thể được hủy theo quy tắc đơn hàng; thanh toán có thể được hoàn theo quy tắc thanh toán; vận chuyển có thể cập nhật trạng thái từ một hệ thống ngoài. View tổng hợp thông tin của chúng để người dùng có một góc nhìn liền mạch.
+These Models have their own lifecycles and rules. An order can be cancelled under order rules; a payment can be refunded under payment rules; shipment status can be updated from an external system. The View aggregates their information so the user has a seamless experience.
 
-Không nên vì cùng xuất hiện trên một màn hình mà gộp các Model thành một lớp miền nghiệp vụ khổng lồ. Thay vào đó, có thể tạo một **View Model** hoặc **Page Model** làm hợp đồng dữ liệu dành riêng cho màn hình. Đối tượng này tổng hợp các trường cần trình bày, còn các Model nghiệp vụ tiếp tục sở hữu quy tắc của mình.
+Do not merge Models into one giant domain class just because they appear together on one screen. Instead, create a **View Model** or **Page Model** as a data contract tailored for the screen. This object aggregates the fields needed for presentation, while the business Models continue owning their own rules.
 
-### 2.2. Một View nhận tương tác từ nhiều Controller
+### 2.2. One View Receiving Interactions from Multiple Controllers
 
-Một màn hình có thể có nhiều vùng tương tác, mỗi vùng có thể gửi request đến một Controller hoặc action khác nhau. Ví dụ:
+A screen can have multiple interactive regions, and each region can send requests to a different Controller or action. For example:
 
-- Bộ lọc danh sách gửi request đến `OrderController`.
-- Nút xác nhận đơn hàng gọi action xử lý trong `OrderController`.
-- Vùng thông tin khách hàng gửi yêu cầu cập nhật đến `CustomerController`.
-- Thành phần thanh toán gọi endpoint thuộc `PaymentController`.
+- A list filter sends a request to `OrderController`.
+- An order confirmation button calls a handler action in `OrderController`.
+- A customer info panel sends an update request to `CustomerController`.
+- A payment widget calls an endpoint belonging to `PaymentController`.
 
-Trong ứng dụng web phía máy chủ, mỗi HTTP request cụ thể thường được router ánh xạ đến một handler hoặc action. Vì vậy, khi người dùng thao tác nhiều vùng trên cùng trang, trình duyệt có thể gửi nhiều request khác nhau đến nhiều Controller. Các Controller đó có thể trả về trang mới, redirect, JSON hoặc một mảnh HTML để cập nhật vùng giao diện.
+In server-side web applications, each specific HTTP request is usually mapped by the router to one handler or action. Thus, when a user interacts with multiple regions on the same page, the browser may send different requests to multiple Controllers. Those Controllers can return a new page, a redirect, JSON, or an HTML fragment to update a UI region.
 
-Trong ứng dụng phía trình duyệt, một trang cũng có thể gồm nhiều component. Mỗi component quản lý một nhóm sự kiện và gọi một controller, command handler hoặc API tương ứng. Một controller cấp trang có thể điều phối dữ liệu dùng chung, trong khi controller của từng vùng xử lý thao tác cục bộ.
+In browser-side applications, a page can also consist of multiple components. Each component manages a group of events and calls a corresponding controller, command handler, or API. A page-level controller can coordinate shared data while region-level controllers handle local interactions.
 
-### 2.3. Không đồng nhất Model nghiệp vụ với dữ liệu của View
+### 2.3. Do Not Equate the Business Model with View Data
 
-Từ *Model* có thể chỉ nhiều loại đối tượng. Cần phân biệt:
+The word *Model* can refer to several kinds of objects. Distinguish:
 
-| Loại | Vai trò | Ví dụ |
+| Type | Role | Example |
 |---|---|---|
-| Domain Model | Bảo vệ trạng thái và quy tắc của một miền nghiệp vụ | `Order`, `Customer`, `Payment` |
-| Data Transfer Object (DTO) | Chuyển dữ liệu giữa các lớp hoặc qua API | `OrderSummaryDto` |
-| View Model / Page Model | Cung cấp dữ liệu được thiết kế cho một màn hình | `OrderDetailPageModel` |
-| Framework Model | Vùng chứa thuộc tính Controller chuyển cho View template | `org.springframework.ui.Model` |
+| Domain Model | Protects state and rules of a business domain | `Order`, `Customer`, `Payment` |
+| Data Transfer Object (DTO) | Transfers data across layers or over an API | `OrderSummaryDto` |
+| View Model / Page Model | Supplies data designed for a single screen | `OrderDetailPageModel` |
+| Framework Model | Attribute container Controller passes to View template | `org.springframework.ui.Model` |
 
-Một Page Model có thể tổng hợp DTO từ nhiều miền nghiệp vụ. Nó không nhất thiết là một Domain Model và không nên trở thành nơi chứa mọi quy tắc nghiệp vụ chỉ vì màn hình cần dữ liệu từ nhiều nơi.
+A Page Model can aggregate DTOs from multiple business domains. It is not necessarily a Domain Model and should not become the place holding all business rules merely because the screen needs data from multiple sources.
 
-## 3. Kiến trúc phối hợp ở cấp màn hình
+## 3. Screen-Level Coordination Architecture
 
-Một cách tổ chức phổ biến là dùng **Page Controller** làm điểm vào của trang. Page Controller gọi một lớp ứng dụng hoặc query service để chuẩn bị dữ liệu tổng hợp. Lớp này phối hợp các dịch vụ miền và trả về Page Model cho View.
+A common organization uses a **Page Controller** as the entry point for the page. The Page Controller calls an application layer or query service to prepare the aggregated data. This layer coordinates domain services and returns a Page Model for the View.
 
 ```mermaid
 flowchart TD
-    B[Trình duyệt] --> R[Router]
+    B[Browser] --> R[Router]
     R --> PC[Page Controller]
     PC --> QS[Dashboard Query / Application Service]
     QS --> OS[Order Model / Service]
@@ -75,21 +75,21 @@ flowchart TD
     V --> B
 ```
 
-Luồng này có các đặc điểm:
+This flow has the following characteristics:
 
-1. Router chọn Page Controller dựa trên request.
-2. Page Controller gọi một dịch vụ ứng dụng chịu trách nhiệm chuẩn bị dữ liệu trang.
-3. Dịch vụ ứng dụng lấy dữ liệu từ các dịch vụ hoặc Model liên quan.
-4. Dữ liệu được ánh xạ sang Page Model chỉ chứa thông tin cần hiển thị.
-5. Controller chuyển Page Model cho View để dựng màn hình.
+1. The Router selects the Page Controller based on the request.
+2. The Page Controller calls an application service responsible for preparing page data.
+3. The application service retrieves data from the relevant services or Models.
+4. Data is mapped into a Page Model containing only information needed for display.
+5. The Controller passes the Page Model to the View to render the screen.
 
-Page Controller không cần biết chi tiết truy vấn của từng miền. Các dịch vụ nghiệp vụ cũng không cần biết chúng đang được dùng bởi trang tổng quan hay một API khác. Ranh giới này giúp tái sử dụng nghiệp vụ và thay đổi giao diện với ít ảnh hưởng hơn.
+The Page Controller does not need to know query details of each domain. Business services also do not need to know whether they are being used by a dashboard page or another API. This boundary supports reusing business logic and changing the UI with less impact.
 
-## 4. Ví dụ: trang tổng quan bán hàng với Spring MVC
+## 4. Example: Sales Dashboard Page with Spring MVC
 
-Giả sử trang tổng quan cần hiển thị ba vùng: đơn hàng gần đây, số liệu tồn kho và thông tin khách hàng nổi bật. Mỗi vùng được cung cấp bởi một dịch vụ nghiệp vụ riêng.
+Suppose a dashboard page needs to display three regions: recent orders, inventory metrics, and featured customer information. Each region is supplied by a separate business service.
 
-### 4.1. Định nghĩa dữ liệu dành cho trang
+### 4.1. Defining Data for the Page
 
 ```java
 public record RecentOrderItem(
@@ -112,9 +112,9 @@ public record SalesDashboardPageModel(
         CustomerSummary featuredCustomer) {}
 ```
 
-`SalesDashboardPageModel` là hợp đồng dữ liệu của màn hình. Nó tập hợp những phần cần trình bày và không phơi bày toàn bộ entity hoặc cấu trúc lưu trữ của từng miền.
+`SalesDashboardPageModel` is the data contract for the screen. It brings together the parts needed for presentation without exposing entire entities or storage structures of each domain.
 
-### 4.2. Dịch vụ ứng dụng tổng hợp dữ liệu
+### 4.2. Application Service Aggregating Data
 
 ```java
 @Service
@@ -142,11 +142,11 @@ public class SalesDashboardQueryService {
 }
 ```
 
-Lớp tổng hợp này điều phối việc đọc dữ liệu cho một trường hợp sử dụng cụ thể. Quy tắc tạo đơn hàng vẫn thuộc `OrderService`; quy tắc tồn kho thuộc `InventoryService`; quy tắc khách hàng thuộc `CustomerService`. Dịch vụ tổng hợp chịu trách nhiệm kết hợp kết quả và ánh xạ thành dữ liệu trang.
+This aggregation class coordinates reading data for a specific use case. Order creation rules still belong to `OrderService`; inventory rules belong to `InventoryService`; customer rules belong to `CustomerService`. The aggregation service is responsible for combining results and mapping them into page data.
 
-Với truy vấn độc lập và không phụ thuộc thứ tự, có thể cân nhắc thực hiện song song để giảm thời gian phản hồi. Khi làm vậy, cần giới hạn tài nguyên, đặt timeout, xử lý lỗi từng phần và bảo đảm các lời gọi không gây tranh chấp trạng thái. Ví dụ trên dùng lời gọi tuần tự để giữ cách trình bày đơn giản.
+For independent queries that do not depend on ordering, parallel execution can be considered to reduce response time. When doing so, limit resources, set timeouts, handle partial failures, and ensure calls do not cause state contention. The example above uses sequential calls to keep the presentation simple.
 
-### 4.3. Page Controller chọn View
+### 4.3. Page Controller Selects the View
 
 ```java
 @Controller
@@ -167,11 +167,11 @@ public class SalesDashboardController {
 }
 ```
 
-Controller chỉ nhận request, gọi dịch vụ ứng dụng, đưa dữ liệu vào framework Model và chọn template. `Model` trong chữ ký phương thức là `org.springframework.ui.Model`, đóng vai trò vùng chứa thuộc tính cho View. Dữ liệu nghiệp vụ được tổng hợp trong `SalesDashboardPageModel`.
+The Controller only receives the request, calls the application service, puts data into the framework Model, and selects the template. `Model` in the method signature is `org.springframework.ui.Model`, acting as an attribute container for the View. Business data is aggregated inside `SalesDashboardPageModel`.
 
-### 4.4. View chia thành các vùng nhỏ
+### 4.4. View Split Into Smaller Regions
 
-Template `sales/dashboard` có thể chia thành các fragment hoặc component:
+The `sales/dashboard` template can be divided into fragments or components:
 
 ```text
 sales/dashboard
@@ -181,141 +181,141 @@ sales/dashboard
 └── featured-customer
 ```
 
-Mỗi fragment nhận đúng phần dữ liệu cần dùng. `recent-orders` nhận danh sách đơn hàng; `inventory-summary` nhận số liệu tồn kho; `featured-customer` nhận thông tin khách hàng. Cấu trúc này giúp View dễ đọc và mỗi vùng có thể được thay đổi độc lập.
+Each fragment receives exactly the slice of data it needs. `recent-orders` receives the order list; `inventory-summary` receives inventory metrics; `featured-customer` receives customer info. This structure keeps the View readable and allows each region to change independently.
 
-## 5. Khi nào cần nhiều Controller cho cùng một màn hình?
+## 5. When Are Multiple Controllers Needed for the Same Screen?
 
-Không phải màn hình nào cũng cần nhiều Controller. Có thể chọn một trong các cách sau tùy theo kiểu tương tác.
+Not every screen needs multiple Controllers. Choose one of the following approaches based on the interaction style.
 
-### 5.1. Một Page Controller cho lần tải trang ban đầu
+### 5.1. One Page Controller for Initial Page Load
 
-Khi toàn bộ dữ liệu có thể tải cùng lúc và người dùng chủ yếu điều hướng bằng request truyền thống, một Page Controller thường là đủ. Nó tổng hợp Page Model rồi trả một trang HTML hoàn chỉnh.
+When all data can be loaded together and users primarily navigate via traditional requests, a single Page Controller is usually sufficient. It aggregates the Page Model and returns a complete HTML page.
 
-### 5.2. Nhiều endpoint cho các thao tác độc lập
+### 5.2. Multiple Endpoints for Independent Actions
 
-Nếu từng vùng cần cập nhật riêng, mỗi thao tác có thể dùng endpoint riêng:
+If individual regions need to update separately, each action can use its own endpoint:
 
-| Vùng trên màn hình | Endpoint minh họa | Trách nhiệm |
+| Screen region | Example endpoint | Responsibility |
 |---|---|---|
-| Bộ lọc đơn hàng | `GET /api/orders?status=OPEN` | Truy vấn danh sách theo điều kiện |
-| Xác nhận đơn | `POST /api/orders/{id}/confirm` | Thực hiện chuyển trạng thái đơn hàng |
-| Làm mới tồn kho | `GET /api/inventory/summary` | Lấy số liệu tồn kho mới |
-| Cập nhật liên hệ | `PATCH /api/customers/{id}/contact` | Cập nhật dữ liệu liên hệ được phép |
+| Order filter | `GET /api/orders?status=OPEN` | Query list by condition |
+| Confirm order | `POST /api/orders/{id}/confirm` | Execute order state transition |
+| Refresh inventory | `GET /api/inventory/summary` | Fetch latest inventory metrics |
+| Update contact | `PATCH /api/customers/{id}/contact` | Update permitted contact data |
 
-Các endpoint có thể thuộc những Controller khác nhau. View gọi endpoint tương ứng và chỉ cập nhật vùng giao diện liên quan. Mỗi Controller vẫn phải kiểm tra quyền, dữ liệu đầu vào và điều kiện nghiệp vụ thông qua lớp phù hợp.
+These endpoints can belong to different Controllers. The View calls the corresponding endpoint and updates only the relevant UI region. Each Controller must still verify permissions, input data, and business conditions through the appropriate layer.
 
-### 5.3. Controller cho từng component phía trình duyệt
+### 5.3. Controllers for Individual Browser-Side Components
 
-Trong ứng dụng client-side, một màn hình có thể được chia thành các component độc lập. Ví dụ, `RecentOrdersController` quản lý bộ lọc và phân trang; `InventoryWidgetController` quản lý việc tải lại số liệu tồn kho; `CustomerPanelController` xử lý biểu mẫu liên hệ. Một controller cấp trang có thể cung cấp trạng thái dùng chung hoặc điều phối sự kiện giữa các vùng.
+In client-side applications, a screen can be split into independent components. For example, `RecentOrdersController` manages filters and pagination; `InventoryWidgetController` handles reloading inventory metrics; `CustomerPanelController` handles the contact form. A page-level controller can supply shared state or coordinate events across regions.
 
-Các component nên giao tiếp qua hợp đồng rõ ràng như props, event, command hoặc service dùng chung. Tránh để controller của component này truy cập trực tiếp biến nội bộ của component khác, vì điều đó tạo ra phụ thuộc khó kiểm soát.
+Components should communicate via explicit contracts such as props, events, commands, or shared services. Avoid letting one component's controller directly access private variables of another component, as that creates hard-to-control coupling.
 
-## 6. Điều phối dữ liệu và trạng thái của nhiều vùng
+## 6. Coordinating Data and State Across Multiple Regions
 
-Khi một màn hình tổng hợp nhiều nguồn, thiết kế cần xử lý cả trạng thái tải và lỗi. Không phải mọi vùng đều luôn sẵn sàng cùng lúc.
+When a screen aggregates multiple sources, the design must handle both loading and error states. Not every region is always ready at the same time.
 
-### 6.1. Tải đồng thời và tải độc lập
+### 6.1. Simultaneous Loading vs. Independent Loading
 
-Có hai lựa chọn phổ biến:
+There are two common options:
 
-- **Tải cùng lúc ở máy chủ:** Page Controller hoặc query service lấy mọi dữ liệu rồi trả một trang hoàn chỉnh. Cách này đơn giản với trang cần dữ liệu nhất quán và số nguồn không quá lớn, nhưng một nguồn chậm có thể làm chậm toàn trang.
-- **Tải độc lập theo vùng:** trang khung được trả trước, sau đó mỗi component gọi endpoint riêng. Cách này giúp vùng ít phụ thuộc hiển thị sớm và có thể tải lại riêng, nhưng cần quản lý nhiều request, trạng thái tải và lỗi ở client.
+- **Load together on the server:** the Page Controller or query service fetches all data and returns a complete page. This is simple for pages needing consistent data and a moderate number of sources, though one slow source can slow down the entire page.
+- **Load independently per region:** a skeleton page is returned first, and then each component calls its own endpoint. This lets loosely coupled regions appear early and reload individually, though it requires managing multiple requests, loading states, and errors on the client.
 
-Có thể kết hợp hai cách: tải dữ liệu cốt lõi cùng trang, còn biểu đồ hoặc vùng ít quan trọng tải bất đồng bộ.
+You can combine both: load core data with the page, while loading charts or secondary regions asynchronously.
 
-### 6.2. Trạng thái riêng cho từng vùng
+### 6.2. Separate State per Region
 
-Mỗi vùng giao diện nên biểu diễn được ít nhất các trạng thái:
+Each UI region should represent at least the following states:
 
-| Trạng thái | Ý nghĩa | Cách hiển thị gợi ý |
+| State | Meaning | Suggested display |
 |---|---|---|
-| Loading | Đang lấy dữ liệu | Skeleton hoặc chỉ báo tải |
-| Success | Đã có dữ liệu | Nội dung của vùng |
-| Empty | Request thành công nhưng không có dữ liệu | Thông báo chưa có dữ liệu |
-| Error | Không lấy hoặc cập nhật được dữ liệu | Thông báo lỗi và hành động thử lại phù hợp |
-| Stale | Đang hiển thị dữ liệu cũ trong khi làm mới | Nhãn thời điểm cập nhật hoặc chỉ báo làm mới |
+| Loading | Fetching data | Skeleton or loading indicator |
+| Success | Data available | Region content |
+| Empty | Request succeeded but no data | No data message |
+| Error | Failed to fetch or update data | Error notice and appropriate retry action |
+| Stale | Showing old data while refreshing | Last-updated timestamp or refresh indicator |
 
-Không nên để một lỗi nhỏ ở vùng biểu đồ khiến toàn bộ trang biến thành lỗi nếu các vùng khác vẫn có thể sử dụng. Ngược lại, nếu một dữ liệu là điều kiện bắt buộc để thao tác an toàn, cần ngăn thao tác đó khi dữ liệu chưa sẵn sàng.
+Do not let a minor error in a chart region turn the entire page into an error screen if other regions remain usable. Conversely, if a piece of data is a mandatory prerequisite for a safe action, disable or prevent that action while the data is not ready.
 
-### 6.3. Tính nhất quán giữa các Model
+### 6.3. Consistency Between Models
 
-Khi một trang đọc nhiều miền nghiệp vụ, dữ liệu có thể được cập nhật ở những thời điểm khác nhau. Ví dụ, số lượng đơn hàng và số liệu tồn kho có thể phản ánh hai thời điểm đọc khác nhau. Với màn hình báo cáo, độ trễ nhỏ có thể chấp nhận được nếu giao diện hiển thị thời điểm cập nhật. Với thao tác tài chính hoặc xác nhận đơn hàng, không được dựa vào số liệu cũ ở View để quyết định kết quả cuối cùng.
+When a page reads multiple business domains, data may have been updated at different times. For example, order counts and inventory numbers might reflect two different read timestamps. For reporting screens, minor staleness can be acceptable if the UI displays the update timestamp. For financial actions or order confirmation, never rely on stale figures in the View to decide the final outcome.
 
-Thao tác ghi cần được xử lý trong dịch vụ nghiệp vụ có thẩm quyền. Dịch vụ đó phải kiểm tra lại trạng thái mới nhất, phân quyền, điều kiện chuyển trạng thái và các ràng buộc giao dịch trước khi lưu. View chỉ trình bày kết quả trả về từ máy chủ.
+Write operations must be handled in the authoritative business service. That service must re-verify the latest state, authorization, state transition conditions, and transactional constraints before saving. The View only presents results returned by the server.
 
-## 7. Quy tắc thiết kế ranh giới giữa các Controller
+## 7. Rules for Designing Boundaries Between Controllers
 
-Khi chia một màn hình cho nhiều Controller hoặc endpoint, hãy dựa vào hành vi và quyền sở hữu nghiệp vụ:
+When dividing a screen across multiple Controllers or endpoints, follow business behavior and ownership:
 
-- Mỗi Controller xử lý một nhóm request có mục đích rõ ràng.
-- Controller không gọi trực tiếp Controller khác như cách gọi một dịch vụ nội bộ. Nếu cần dùng chung nghiệp vụ, hãy gọi service hoặc application layer.
-- Một thao tác nghiệp vụ nên có một nơi chịu trách nhiệm kiểm tra và thực hiện thay đổi.
-- Controller cấp trang có thể tổng hợp dữ liệu đọc, nhưng không nên trở thành nơi chứa toàn bộ quy tắc của mọi miền.
-- Các endpoint độc lập phải có hợp đồng request/response rõ ràng, bao gồm mã trạng thái và cấu trúc lỗi.
-- Các vùng giao diện chỉ chia sẻ dữ liệu khi có nhu cầu thực sự; tránh tạo một store toàn cục chứa mọi trạng thái của ứng dụng.
+- Each Controller handles a cohesive group of requests with a clear purpose.
+- A Controller does not call another Controller directly like an internal service. When shared business logic is needed, call a service or application layer.
+- One business operation should have one place responsible for checking and executing changes.
+- A page-level Controller can aggregate read data, but should not become the container for all rules across every domain.
+- Independent endpoints must have clear request/response contracts, including status codes and error structures.
+- UI regions should share data only when genuinely necessary; avoid creating a global store holding every application state.
 
-Ví dụ, nút xác nhận đơn hàng trên trang tổng quan có thể gọi `POST /api/orders/{id}/confirm`. `OrderController` tiếp nhận request và gọi `OrderService.confirm(id, currentUser)`. Dịch vụ kiểm tra người dùng có quyền xác nhận, đơn hàng có ở trạng thái cho phép và tồn kho đáp ứng điều kiện. `InventoryController` không cần được gọi trực tiếp để thực hiện một phần của cùng hành động; nếu nghiệp vụ xác nhận cần giữ chỗ tồn kho, `OrderService` phối hợp với `InventoryService` hoặc một application service thích hợp.
+For example, an order confirmation button on the dashboard can call `POST /api/orders/{id}/confirm`. `OrderController` receives the request and calls `OrderService.confirm(id, currentUser)`. The service checks whether the user is permitted to confirm, whether the order is in an allowable state, and whether inventory meets conditions. `InventoryController` does not need to be called directly to perform part of the same action; if confirming requires reserving stock, `OrderService` coordinates with `InventoryService` or an appropriate application service.
 
-## 8. Bảo mật khi phối hợp nhiều Model và Controller
+## 8. Security When Coordinating Multiple Models and Controllers
 
-Một màn hình tổng hợp có thể hiển thị dữ liệu từ nhiều miền, do đó quyền truy cập cần được kiểm tra cho từng loại tài nguyên và hành động.
+A composite screen may display data from multiple domains, so access permissions must be checked for each resource type and action.
 
-- Không giả định người dùng được xem mọi dữ liệu chỉ vì họ mở được trang tổng quan.
-- Kiểm tra quyền ở từng endpoint và trong luồng nghiệp vụ có liên quan; ẩn nút trên View không phải biện pháp phân quyền.
-- Giới hạn trường dữ liệu đưa vào Page Model để tránh làm lộ thông tin nhạy cảm từ một Model phụ.
-- Kiểm tra dữ liệu đầu vào và chỉ cho phép cập nhật các trường nằm trong hợp đồng request.
-- Bảo vệ các request thay đổi trạng thái bằng cơ chế phù hợp như CSRF token khi dùng cookie phiên.
-- Tránh ghi token, thông tin cá nhân hoặc dữ liệu bí mật vào log tổng hợp của trang.
-- Không để một endpoint tổng hợp trở thành đường vòng bỏ qua quyền của các miền nghiệp vụ.
+- Do not assume a user is allowed to view all data merely because they can open the dashboard page.
+- Check permissions at each endpoint and within relevant business flows; hiding a button in the View is not access control.
+- Restrict fields placed in the Page Model to avoid leaking sensitive information from a secondary Model.
+- Validate input data and allow updating only fields covered by the request contract.
+- Protect state-changing requests with appropriate mechanisms such as CSRF tokens when using session cookies.
+- Avoid writing tokens, personal information, or secrets into aggregated page logs.
+- Do not let an aggregation endpoint become a backdoor bypassing domain-level permissions.
 
-Nếu một màn hình có nhiều request bất đồng bộ, mỗi request vẫn là một ranh giới bảo mật độc lập. Người dùng có thể gọi endpoint trực tiếp mà không cần thông qua giao diện, vì vậy máy chủ phải tự xác thực và phân quyền.
+If a screen issues multiple asynchronous requests, each request remains an independent security boundary. Users can call endpoints directly without going through the UI, so the server must authenticate and authorize independently.
 
-## 9. Kiểm thử màn hình tổng hợp
+## 9. Testing a Composite Screen
 
-Nên kiểm thử cả từng phần lẫn cách chúng phối hợp:
+Both individual parts and their coordination should be tested:
 
-| Phạm vi | Nội dung kiểm thử |
+| Scope | Test content |
 |---|---|
-| Domain Model / Service | Quy tắc của từng miền và điều kiện thay đổi trạng thái |
-| Query / Application Service | Tổng hợp dữ liệu từ nhiều dịch vụ, ánh xạ đúng sang Page Model |
-| Page Controller | Route, quyền truy cập, lựa chọn View và dữ liệu được truyền cho View |
-| Controller của endpoint | Validation, phân quyền, mã trạng thái và cấu trúc response/error |
-| Component / Fragment | Hiển thị đúng dữ liệu, trạng thái loading, empty và error |
-| Integration test | Toàn luồng từ request đến các vùng giao diện hoặc response tương ứng |
+| Domain Model / Service | Rules of each domain and conditions for state changes |
+| Query / Application Service | Aggregating data from multiple services and mapping accurately to Page Model |
+| Page Controller | Route, access permissions, View selection, and data passed to the View |
+| Endpoint Controller | Validation, authorization, status codes, and response/error structure |
+| Component / Fragment | Accurate display of data, loading, empty, and error states |
+| Integration test | Full flow from request to corresponding UI regions or responses |
 
-Một số tình huống cần có trong kiểm thử:
+Scenarios that should be covered in tests:
 
-1. Tất cả nguồn dữ liệu đều thành công.
-2. Một nguồn dữ liệu lỗi trong khi các vùng khác vẫn có dữ liệu.
-3. Một nguồn trả về danh sách rỗng.
-4. Người dùng có quyền xem trang nhưng không có quyền thực hiện một hành động cụ thể.
-5. Dữ liệu đã thay đổi sau khi trang được tải; thao tác ghi phải được kiểm tra lại trên máy chủ.
-6. Người dùng gửi liên tiếp nhiều request hoặc nhấn nút nhiều lần; thao tác quan trọng cần có cơ chế chống thực hiện lặp phù hợp.
+1. All data sources succeed.
+2. One data source fails while other regions still have data.
+3. One source returns an empty list.
+4. User has permission to view the page but lacks permission to perform a specific action.
+5. Data changed after the page loaded; the write action must be re-checked on the server.
+6. User sends multiple rapid requests or clicks a button repeatedly; critical operations need appropriate duplicate-execution protection.
 
-Kiểm thử query service có thể mock các dịch vụ miền để xác minh việc tổng hợp. Kiểm thử từng Controller xác minh hợp đồng HTTP. Kiểm thử giao diện tập trung vào việc mỗi vùng phản ánh đúng trạng thái mà nó nhận được.
+Query service tests can mock domain services to verify aggregation. Individual Controller tests verify HTTP contracts. UI tests focus on verifying that each region accurately reflects the state it receives.
 
-## 10. Lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-1. **Một Page Model chứa toàn bộ entity của hệ thống:** View nhận quá nhiều dữ liệu, phụ thuộc vào cấu trúc nội bộ và có nguy cơ lộ thông tin.
-2. **Page Controller làm mọi việc:** Controller vừa truy vấn nhiều repository, vừa thực hiện quy tắc nghiệp vụ, vừa xử lý định dạng và lỗi; nó trở thành điểm tập trung khó bảo trì.
-3. **Controller gọi Controller khác:** tạo phụ thuộc vòng hoặc khiến logic nghiệp vụ bị gắn với giao thức HTTP. Hãy chuyển phần dùng chung vào service hoặc application layer.
-4. **Các component truy cập trạng thái riêng tư của nhau:** thay đổi một component có thể làm hỏng component khác.
-5. **Một request lỗi làm hỏng mọi vùng:** giao diện mất khả năng sử dụng dù phần dữ liệu quan trọng khác vẫn sẵn sàng.
-6. **Dùng dữ liệu hiển thị để quyết định ghi:** dữ liệu có thể cũ hoặc đã bị thay đổi bởi người dùng khác; máy chủ phải kiểm tra lại.
-7. **Chia quá nhiều Controller và endpoint:** những thao tác không có ranh giới rõ bị phân mảnh, làm tăng số request và chi phí điều phối.
+1. **One Page Model containing every entity in the system:** the View receives too much data, depends on internal structures, and risks leaking information.
+2. **Page Controller doing everything:** the Controller queries multiple repositories, enforces business rules, and handles formatting and errors all at once; it becomes a hard-to-maintain bottleneck.
+3. **Controller calling another Controller:** creates circular dependencies or ties business logic to HTTP. Move shared parts into a service or application layer.
+4. **Components accessing each other's private state:** changing one component can break another component.
+5. **One failed request breaking every region:** the UI becomes unusable even though other critical data is ready.
+6. **Using displayed data to decide writes:** displayed data may be stale or already modified by another user; the server must re-verify.
+7. **Splitting into too many Controllers and endpoints:** actions without clear boundaries become fragmented, increasing request counts and coordination overhead.
 
-## 11. Cách chọn cấu trúc phù hợp
+## 11. Choosing the Right Structure
 
-Trước khi chia màn hình, hãy xác định dữ liệu nào thuộc từng miền, hành động nào thay đổi trạng thái và vùng nào cần tải độc lập.
+Before splitting a screen, identify which data belongs to each domain, which actions mutate state, and which regions need independent loading.
 
-- Nếu màn hình chỉ tổng hợp một lượng dữ liệu nhỏ cho một lần render, dùng một Page Controller cùng một query service là lựa chọn dễ quản lý.
-- Nếu mỗi vùng có vòng đời, tần suất cập nhật hoặc quyền truy cập khác nhau, cân nhắc component và endpoint riêng.
-- Nếu nhiều màn hình cần cùng quy tắc nghiệp vụ, đặt quy tắc trong service hoặc Model của miền thay vì sao chép vào từng Controller.
-- Nếu các nguồn dữ liệu cần một snapshot nhất quán, thiết kế cơ chế đọc phù hợp ở tầng ứng dụng hoặc dữ liệu; không dựa vào việc View tình cờ gọi các endpoint gần nhau.
-- Nếu một hành động tác động nhiều miền, xác định rõ application service điều phối và chiến lược giao dịch hoặc xử lý nhất quán cần thiết.
+- If the screen aggregates a modest amount of data for a single render, using one Page Controller with one query service is easy to manage.
+- If regions have different lifecycles, update frequencies, or access permissions, consider separate components and endpoints.
+- If multiple screens need the same business rules, place those rules in the domain service or Model instead of duplicating them in each Controller.
+- If data sources require a consistent snapshot, design an appropriate read mechanism in the application or data layer; do not rely on the View happening to call endpoints close together in time.
+- If an action spans multiple domains, clearly define the coordinating application service and the required transaction or consistency strategy.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Một màn hình MVC có thể phối hợp nhiều Model để lấy dữ liệu từ nhiều miền nghiệp vụ và nhiều Controller để xử lý các nhóm tương tác khác nhau. Page Controller cùng Page Model là cách phổ biến để tổng hợp dữ liệu ban đầu; các endpoint hoặc controller cấp component phù hợp khi từng vùng cần hoạt động độc lập.
+An MVC screen can coordinate multiple Models to gather data from multiple business domains and multiple Controllers to handle different groups of interactions. A Page Controller with a Page Model is a common way to aggregate initial data; endpoint-level or component-level controllers fit well when individual regions must operate independently.
 
-Giữ quy tắc nghiệp vụ trong đúng miền, dùng DTO hoặc Page Model làm hợp đồng trình bày, xác định rõ trạng thái tải và lỗi của từng vùng, đồng thời kiểm tra quyền và trạng thái mới nhất ở phía máy chủ. Nhờ đó, màn hình tổng hợp vẫn có thể phát triển thành nhiều vùng chức năng mà các thành phần không bị ràng buộc chặt vào nhau.
+Keep business rules in their proper domains, use DTOs or Page Models as presentation contracts, clearly define loading and error states per region, and verify permissions and latest state on the server. As a result, a composite screen can continue growing into multiple functional regions without tightly coupling its components together.

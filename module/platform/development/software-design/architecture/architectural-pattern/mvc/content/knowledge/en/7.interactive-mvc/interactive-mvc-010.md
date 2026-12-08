@@ -1,100 +1,100 @@
-# Giữ thống nhất lựa chọn và trạng thái giữa nhiều View
+# Keeping Selection and State Consistent Across Multiple Views
 
-Trong một ứng dụng MVC có nhiều View, cùng một đối tượng hoặc cùng một ngữ cảnh tương tác có thể xuất hiện ở nhiều nơi. Ví dụ, màn hình quản lý sản phẩm có danh sách ở bên trái, thông tin chi tiết ở bên phải và một thanh tóm tắt ở phía trên. Khi người dùng chọn một sản phẩm trong danh sách, cả khung chi tiết và thanh tóm tắt cần phản ánh đúng sản phẩm đó.
+In an MVC application with multiple Views, the same object or interaction context can appear in several places. For example, a product management screen has a list on the left, details on the right, and a summary bar at the top. When the user selects a product in the list, both the detail pane and the summary bar need to reflect that same product.
 
-Để giữ các View thống nhất, ứng dụng cần xác định trạng thái nào được chia sẻ, thành phần nào có quyền thay đổi trạng thái và cách thông báo thay đổi đến những View liên quan. Nếu mỗi View tự giữ lựa chọn riêng, giao diện dễ rơi vào tình trạng danh sách đánh dấu sản phẩm A nhưng khung chi tiết lại hiển thị sản phẩm B.
+To keep Views consistent, the application must determine which state is shared, which component has authority to mutate state, and how changes are communicated to relevant Views. If each View keeps its own selection variable, the UI easily falls into an inconsistent state where the list highlights product A while the detail pane displays product B.
 
-## 1. Hiểu trạng thái tương tác được chia sẻ
+## 1. Understanding Shared Interaction State
 
-Một màn hình có thể có nhiều loại trạng thái. Không phải tất cả đều cần chia sẻ giữa các View.
+A screen can have multiple kinds of state. Not all of them need to be shared across Views.
 
-| Loại trạng thái | Ví dụ | Phạm vi phù hợp |
+| State Type | Examples | Appropriate Scope |
 |---|---|---|
-| Trạng thái nghiệp vụ | Trạng thái đơn hàng, giá sản phẩm, số lượng tồn kho | Model nghiệp vụ và nguồn lưu trữ có thẩm quyền |
-| Trạng thái tương tác được chia sẻ | ID sản phẩm đang chọn, tập mục được chọn, bộ lọc chung, trang hiện tại | Model hoặc store dành cho ngữ cảnh giao diện |
-| Trạng thái cục bộ của View | Vị trí con trỏ, trạng thái hover, nội dung đang gõ chưa gửi, trạng thái mở của một tooltip | View đang sở hữu tương tác đó |
+| Business state | Order status, product price, inventory quantity | Business Model and authoritative persistence store |
+| Shared interaction state | Selected product ID, selected item set, shared filters, current page | Model or store dedicated to the UI context |
+| View-local state | Cursor position, hover state, unsubmitted typed text, tooltip open state | The View owning that interaction |
 
-Ví dụ, khi chọn sản phẩm có ID 42, ứng dụng có thể lưu selectedProductId = 42 trong một SelectionModel. Danh sách dùng ID này để tô sáng dòng đang chọn; khung chi tiết dùng nó để tải và hiển thị sản phẩm; thanh tóm tắt dùng nó để hiển thị tên và trạng thái.
+For example, when selecting product ID 42, the application can store `selectedProductId = 42` inside a `SelectionModel`. The list uses this ID to highlight the selected row; the detail pane uses it to load and display the product; the summary bar uses it to display the name and status.
 
-Lựa chọn đang xem không nhất thiết là thay đổi nghiệp vụ. Chọn một đơn hàng để xem chi tiết không làm thay đổi trạng thái đơn hàng. Vì vậy, nên phân biệt Model nghiệp vụ với trạng thái tương tác của giao diện. Chúng có thể liên kết với nhau, nhưng có vòng đời và quy tắc cập nhật khác nhau.
+Viewing a selection is not necessarily a business change. Selecting an order to inspect its details does not alter the order's status. Therefore, separate business Models from UI interaction state. They may connect to one another, yet they have different lifecycles and update rules.
 
-## 2. Một nguồn có thẩm quyền cho trạng thái được chia sẻ
+## 2. A Single Authoritative Source for Shared State
 
-Nguyên tắc quan trọng là mỗi trạng thái tương tác được chia sẻ cần có một nguồn có thẩm quyền trong phạm vi tương tác đó. Các View đọc cùng trạng thái và gửi ý định thay đổi đến thành phần quản lý trạng thái.
+An important principle is that each piece of shared interaction state should have one authoritative source within that interaction scope. Views read the same state and send change intents to the component managing that state.
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng chọn sản phẩm] --> V1[View danh sách]
+    U[User selects product] --> V1[List View]
     V1 --> C[Controller]
     C --> S[Selection Model]
-    S -->|selectedProductId = 42| E[Thông báo thay đổi]
+    S -->|selectedProductId = 42| E[Notify change]
     E --> V1
-    E --> V2[View chi tiết]
-    E --> V3[View tóm tắt]
-    V1 -->|Đánh dấu dòng 42| R1[Giao diện danh sách]
-    V2 -->|Tải chi tiết 42| R2[Giao diện chi tiết]
-    V3 -->|Hiển thị sản phẩm 42| R3[Thanh tóm tắt]
+    E --> V2[Detail View]
+    E --> V3[Summary View]
+    V1 -->|Highlight row 42| R1[List UI]
+    V2 -->|Load details 42| R2[Detail UI]
+    V3 -->|Display product 42| R3[Summary bar]
 ~~~
 
-Luồng này có bốn bước:
+This flow has four steps:
 
-1. Người dùng thao tác trên một View.
-2. View chuyển ý định đến Controller.
-3. Controller yêu cầu SelectionModel cập nhật lựa chọn.
-4. SelectionModel thông báo trạng thái mới cho các View đã đăng ký.
+1. The user interacts with one View.
+2. The View forwards the intent to the Controller.
+3. The Controller asks `SelectionModel` to update the selection.
+4. `SelectionModel` notifies registered Views of the new state.
 
-Mỗi View chỉ trình bày phần dữ liệu liên quan. View danh sách không cần gọi trực tiếp View chi tiết để yêu cầu đổi nội dung. View chi tiết cũng không cần biết người dùng đã nhấp vào nút nào trong danh sách.
+Each View only renders its relevant data. The list View does not need to call the detail View directly to ask it to change content. Nor does the detail View need to know which button the user clicked in the list.
 
-Nếu nhiều View cùng tự ghi vào các biến selectedId riêng, ứng dụng sẽ có nhiều nguồn sự thật. Một SelectionModel hoặc store chung giúp tập trung việc thay đổi và giảm nguy cơ các View tự mâu thuẫn.
+If multiple Views write to their own separate `selectedId` variables, the application has multiple sources of truth. A shared `SelectionModel` or store centralizes mutations and reduces the risk of Views contradicting each other.
 
-## 3. Thiết kế trạng thái lựa chọn
+## 3. Designing Selection State
 
-Trước khi triển khai, cần xác định rõ ngữ nghĩa của lựa chọn.
+Before implementing, clarify the semantics of the selection.
 
-### 3.1. Lựa chọn đơn
+### 3.1. Single selection
 
-Lựa chọn đơn lưu một ID hoặc giá trị null khi chưa có mục nào được chọn:
+Single selection stores one ID or `null` when no item is selected:
 
 ~~~java
 Long selectedProductId;
 ~~~
 
-Đây là cách phù hợp với màn hình master–detail, nơi người dùng chọn một hàng để xem thông tin chi tiết.
+This fits master–detail screens where the user selects one row to inspect its details.
 
-### 3.2. Lựa chọn nhiều mục
+### 3.2. Multi-selection
 
-Lựa chọn nhiều mục lưu một tập ID:
+Multi-selection stores a set of IDs:
 
 ~~~java
 Set<Long> selectedProductIds;
 ~~~
 
-Tập hợp giúp tránh ID trùng lặp. Nếu thứ tự chọn có ý nghĩa, chẳng hạn thứ tự ưu tiên hoặc thứ tự thao tác, hãy dùng cấu trúc có thứ tự thay vì một Set không cam kết thứ tự.
+A set avoids duplicate IDs. If selection order matters—such as priority order or operation order—use an ordered collection rather than a `Set` that makes no ordering guarantee.
 
-### 3.3. Phạm vi của lựa chọn
+### 3.3. Scope of selection
 
-Một lựa chọn cần gắn với ngữ cảnh phù hợp. Ví dụ, selectedProductId trong một cửa sổ quản lý kho không nhất thiết phải đồng nhất với selectedProductId trong cửa sổ bán hàng. Hãy xác định lựa chọn được chia sẻ trong:
+A selection must belong to an appropriate context. For example, `selectedProductId` in an inventory management window does not have to match `selectedProductId` in a sales window. Determine whether selection is shared across:
 
-- Một màn hình hoặc một nhóm View cùng phục vụ một use case.
-- Một tab hoặc một cửa sổ.
-- Một phiên người dùng.
-- Nhiều thiết bị hoặc nhiều người dùng cùng theo dõi một tài nguyên.
+- One screen or a group of Views serving one use case.
+- One tab or one window.
+- One user session.
+- Multiple devices or users monitoring a shared resource.
 
-Không nên dùng một biến toàn cục duy nhất cho tất cả người dùng web. Trạng thái lựa chọn của từng người dùng hoặc từng phiên phải được cô lập theo đúng phạm vi.
+Never use a single global variable for all web users. Each user's or session's selection state must be isolated within the proper scope.
 
-### 3.4. Lựa chọn và bộ lọc
+### 3.4. Selection and filters
 
-Nếu người dùng chọn sản phẩm 42 rồi thay đổi bộ lọc khiến sản phẩm 42 không còn trong danh sách, ứng dụng cần có chính sách rõ ràng:
+If a user selects product 42 and then changes a filter so product 42 is no longer in the list, the application needs a clear policy:
 
-- Xóa lựa chọn nếu chỉ cho phép chọn mục đang hiển thị.
-- Giữ lựa chọn nếu khung chi tiết vẫn cần hiển thị sản phẩm hiện tại dù danh sách đã lọc.
-- Chuyển sang mục đầu tiên còn hợp lệ nếu quy tắc trải nghiệm yêu cầu luôn có một mục được chọn.
+- Clear the selection if only visible items may be selected.
+- Keep the selection if the detail pane should still show the current product despite the filtered list.
+- Move to the first valid remaining item if UX rules require an item to always be selected.
 
-Không nên để mỗi View tự suy luận chính sách này. Controller hoặc thành phần quản lý trạng thái cần áp dụng một quy tắc nhất quán.
+Do not let each View infer this policy on its own. The Controller or state-managing component must apply one consistent rule.
 
-## 4. Java: SelectionModel thông báo lựa chọn mới
+## 4. Java: SelectionModel Notifying a New Selection
 
-Ví dụ dưới đây dùng Java PropertyChangeSupport để phát thông báo khi ID được chọn thay đổi. Ví dụ giả định các thao tác được thực hiện tuần tự trên cùng một luồng giao diện.
+The example below uses Java `PropertyChangeSupport` to emit notifications when the selected ID changes. It assumes operations run sequentially on the same UI thread.
 
 ~~~java
 import java.beans.PropertyChangeListener;
@@ -135,15 +135,15 @@ public final class SelectionModel {
 }
 ~~~
 
-Phương thức select là điểm thay đổi trạng thái lựa chọn. Khi ID mới giống ID hiện tại, Model không phát thông báo thừa. Khi ID thay đổi, Model cập nhật trạng thái rồi gửi giá trị cũ và mới đến các listener.
+The `select` method is the point where selection state changes. When the new ID matches the current ID, the Model avoids emitting redundant notifications. When the ID changes, the Model updates state and sends old and new values to listeners.
 
-Giá trị null biểu thị chưa chọn mục nào. View cần xử lý trường hợp này để xóa phần chi tiết cũ hoặc hiển thị trạng thái hướng dẫn chọn một mục.
+`null` indicates no item is selected. Views must handle this case to clear stale details or display a prompt instructing the user to pick an item.
 
-## 5. Nhiều View cùng quan sát một lựa chọn
+## 5. Multiple Views Observing One Selection
 
-### 5.1. View danh sách phản ánh lựa chọn
+### 5.1. List View reflecting selection
 
-View danh sách đăng ký listener để biết ID nào cần được đánh dấu:
+The list View registers a listener to know which ID should be highlighted:
 
 ~~~java
 import java.beans.PropertyChangeEvent;
@@ -174,7 +174,7 @@ public final class ProductListView
     }
 
     private void highlight(Long productId) {
-        System.out.println("Đánh dấu sản phẩm: " + productId);
+        System.out.println("Highlight product: " + productId);
     }
 
     @Override
@@ -184,11 +184,11 @@ public final class ProductListView
 }
 ~~~
 
-View nhận cả SelectionModel để quan sát thay đổi và Controller để gửi ý định do người dùng tạo ra. Nhờ vậy, chiều cập nhật và chiều tương tác có trách nhiệm riêng: Controller thay đổi trạng thái, còn listener chỉ phản ánh trạng thái đã được công bố.
+The View receives both `SelectionModel` to observe changes and `Controller` to forward user-initiated intents. As a result, the update direction and interaction direction have separate responsibilities: the Controller mutates state, while the listener only reflects published state.
 
-### 5.2. View chi tiết phản ánh cùng lựa chọn
+### 5.2. Detail View reflecting the same selection
 
-View chi tiết cũng đăng ký với cùng SelectionModel:
+The detail View also registers with the same `SelectionModel`:
 
 ~~~java
 import java.beans.PropertyChangeEvent;
@@ -216,12 +216,12 @@ public final class ProductDetailView
 
     private void showProduct(Long productId) {
         if (productId == null) {
-            System.out.println("Hãy chọn một sản phẩm");
+            System.out.println("Please select a product");
             return;
         }
 
         ProductDetails product = products.findDetails(productId);
-        System.out.println("Chi tiết: " + product.name());
+        System.out.println("Details: " + product.name());
     }
 
     @Override
@@ -231,11 +231,11 @@ public final class ProductDetailView
 }
 ~~~
 
-ProductQueryService và ProductDetails là kiểu dữ liệu minh họa cần được định nghĩa trong ứng dụng. Khi lựa chọn thay đổi, View chi tiết tải dữ liệu tương ứng và trình bày. Trong ứng dụng thực tế, việc tải dữ liệu có thể bất đồng bộ; phần xử lý kết quả cần tránh áp dụng phản hồi cũ sau khi người dùng đã chọn một sản phẩm khác.
+`ProductQueryService` and `ProductDetails` are illustrative data types to be defined in the application. When selection changes, the detail View loads the corresponding data and presents it. In real applications, data loading may be asynchronous; result handling must avoid applying a stale response after the user already selected another product.
 
-### 5.3. Controller thay đổi lựa chọn
+### 5.3. Controller changing selection
 
-Controller nhận ID từ tương tác và chuyển yêu cầu đến SelectionModel:
+The Controller receives the ID from an interaction and forwards the request to `SelectionModel`:
 
 ~~~java
 public final class ProductSelectionController {
@@ -246,7 +246,7 @@ public final class ProductSelectionController {
     }
 
     public void selectProduct(long productId) {
-        // Có thể kiểm tra mục có thuộc phạm vi danh sách hiện tại hay không.
+        // May check whether the item belongs to the current list scope.
         selection.select(productId);
     }
 
@@ -256,48 +256,48 @@ public final class ProductSelectionController {
 }
 ~~~
 
-Trong hệ thống thực tế, truy vấn chi tiết vẫn phải xác thực người dùng và kiểm tra quyền truy cập sản phẩm. Một ID được chọn từ giao diện không chứng minh người dùng có quyền xem hoặc cập nhật tài nguyên đó.
+In real systems, detail queries must still authenticate the user and verify access permissions on the product. An ID selected from the UI does not prove the user is authorized to view or update that resource.
 
-## 6. Tránh vòng lặp cập nhật giữa các View
+## 6. Avoiding Update Loops Between Views
 
-Một lỗi dễ gặp là View nhận thông báo rồi lại phát một thao tác thay đổi trạng thái, khiến các View liên tục kích hoạt lẫn nhau.
+A common bug is a View receiving a notification and firing another state-changing action back, causing Views to trigger each other repeatedly.
 
-Ví dụ về vòng lặp:
+Example of a loop:
 
-1. View danh sách nhận lựa chọn sản phẩm 42.
-2. View danh sách cập nhật widget chọn dòng.
-3. Widget phát sự kiện selectionChanged dù thay đổi đến từ chương trình.
-4. View gọi Controller để chọn lại sản phẩm 42.
-5. SelectionModel phát thông báo lần nữa.
+1. The list View receives selection of product 42.
+2. The list View updates its row-selection widget.
+3. The widget emits a `selectionChanged` event even though the change came from code.
+4. The View calls the Controller to select product 42 again.
+5. `SelectionModel` emits notifications again.
 
-Để tránh vòng lặp:
+To prevent loops:
 
-- Chỉ chuyển thao tác của người dùng thành command; cập nhật giao diện do chương trình thực hiện không được coi là thao tác mới.
-- So sánh giá trị cũ và mới, không phát thông báo nếu trạng thái không đổi.
-- Khi framework hỗ trợ, dùng cơ chế cập nhật widget không phát sự kiện hoặc tạm ngắt listener trong lúc render.
-- Không để Observer vừa trình bày dữ liệu vừa điều phối một thay đổi nghiệp vụ khác nếu không có chủ đích rõ ràng.
+- Translate only user actions into commands; programmatic UI updates must not be treated as new user actions.
+- Compare old and new values, emitting no notifications when state did not change.
+- When supported by the framework, use silent widget update APIs or temporarily suppress listeners during render.
+- Do not let an Observer both present data and coordinate another business mutation without explicit intent.
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng chọn mục] --> C[Controller]
+    U[User selects item] --> C[Controller]
     C --> S[SelectionModel]
-    S --> E[Thông báo lựa chọn]
-    E --> V1[View danh sách]
-    E --> V2[View chi tiết]
-    V1 --> R[Render widget, không phát command mới]
-    V2 --> R2[Render dữ liệu, không phát command mới]
+    S --> E[Notify selection]
+    E --> V1[List View]
+    E --> V2[Detail View]
+    V1 --> R[Render widget without emitting new command]
+    V2 --> R2[Render data without emitting new command]
 ~~~
 
-Phân biệt rõ hai chiều:
+Clearly separate the two directions:
 
-- **Command:** biểu đạt ý định thay đổi trạng thái do người dùng hoặc hệ thống yêu cầu.
-- **Notification:** thông báo rằng trạng thái đã thay đổi để View cập nhật.
+- **Command:** expresses intent to change state requested by a user or system.
+- **Notification:** announces that state has changed so Views can update.
 
-View nhận notification nên cập nhật cách hiển thị. Nếu cập nhật widget có thể kích hoạt callback của framework, callback cần nhận biết đây là thay đổi do render và bỏ qua việc phát command tương ứng.
+A View receiving a notification should update its display. If updating a widget can trigger a framework callback, that callback must recognize it was a render-driven update and skip emitting the corresponding command.
 
-## 7. Đồng bộ lựa chọn nhiều mục
+## 7. Synchronizing Multi-Selection
 
-Với giao diện cho phép chọn nhiều sản phẩm, SelectionModel có thể quản lý một tập ID bất biến:
+For interfaces allowing multiple products to be selected, `SelectionModel` can manage an immutable set of IDs:
 
 ~~~java
 import java.beans.PropertyChangeSupport;
@@ -327,47 +327,47 @@ public final class MultiSelectionModel {
 }
 ~~~
 
-Trong ví dụ, tập ID được sao chép để bên gọi không thể thay đổi trạng thái nội bộ sau khi gửi. Nếu thứ tự chọn cần được giữ như một phần hợp đồng, hãy dùng một collection bất biến có bảo toàn thứ tự và kiểm thử rõ hành vi đó; Set.copyOf không cam kết thứ tự duyệt.
+In the example, the ID set is copied so callers cannot mutate internal state after passing it in. If selection order must be preserved as part of the contract, use an ordered immutable collection and test that behavior explicitly; `Set.copyOf` does not guarantee iteration order.
 
-Các View có thể dùng cùng tập ID để đánh dấu hàng, cập nhật số mục đã chọn và bật hoặc tắt các thao tác hàng loạt. Ví dụ, nút xóa hàng loạt chỉ nên bật khi tập lựa chọn không rỗng. Khi người dùng bỏ chọn một mục, Controller tạo tập mới và gửi đến SelectionModel.
+Views can use the same ID set to highlight rows, update the selected item count, and enable or disable bulk actions. For instance, a bulk delete button should only be enabled when the selection set is non-empty. When the user deselects an item, the Controller creates a new set and sends it to `SelectionModel`.
 
-## 8. Khi danh sách hoặc dữ liệu thay đổi
+## 8. When the List or Data Changes
 
-Lựa chọn có thể trở nên không hợp lệ khi dữ liệu nguồn thay đổi. Ví dụ:
+Selection can become invalid when underlying source data changes. For example:
 
-- Sản phẩm đang chọn bị xóa.
-- Người dùng đổi bộ lọc và mục không còn thuộc tập kết quả.
-- Quyền truy cập bị thu hồi.
-- Trang hiện tại thay đổi do phân trang.
-- Một lựa chọn nhiều mục chứa ID không còn tồn tại.
+- The selected product is deleted.
+- The user changes a filter and the item is no longer in the result set.
+- Access permissions are revoked.
+- The current page changes due to pagination.
+- A multi-selection contains an ID that no longer exists.
 
-SelectionModel hoặc lớp điều phối cần nhận biết những thay đổi này và áp dụng chính sách đã định nghĩa. Một số lựa chọn phổ biến:
+`SelectionModel` or a coordinator must recognize these changes and apply the defined policy. Common choices include:
 
-| Tình huống | Chính sách có thể áp dụng |
+| Situation | Applicable Policy |
 |---|---|
-| Mục bị xóa | Xóa ID khỏi lựa chọn; hiển thị trạng thái không có mục được chọn |
-| Mục bị ẩn bởi bộ lọc | Giữ lựa chọn và tiếp tục hiển thị chi tiết, hoặc xóa theo quy tắc màn hình |
-| Người dùng mất quyền | Xóa lựa chọn và không tải dữ liệu chi tiết nữa |
-| Trang kết quả thay đổi | Giữ lựa chọn toàn cục hoặc chỉ giữ lựa chọn thuộc trang hiện tại |
-| Một mục trong tập nhiều lựa chọn bị xóa | Loại ID không hợp lệ khỏi tập và thông báo trạng thái mới |
+| Item deleted | Remove ID from selection; display no-selection state |
+| Item hidden by filter | Keep selection and continue showing details, or clear per screen rules |
+| User loses permission | Clear selection and stop loading detail data |
+| Result page changes | Keep global selection or keep only selections on the current page |
+| One item in multi-selection is deleted | Remove invalid ID from set and notify new state |
 
-Không nên để một View tiếp tục hiển thị dữ liệu đã mất quyền truy cập chỉ vì ID vẫn còn trong SelectionModel. Khi nhận thông báo lỗi truy cập, View cần xóa nội dung nhạy cảm và trạng thái lựa chọn tương ứng.
+Do not let a View continue displaying data whose access permission was revoked merely because its ID remains in `SelectionModel`. Upon receiving an access-denied error, the View must clear sensitive content and the corresponding selection state.
 
-## 9. Tải dữ liệu bất đồng bộ và phản hồi đến sai thứ tự
+## 9. Asynchronous Data Loading and Out-of-Order Responses
 
-Khi View chi tiết tải dữ liệu qua mạng, người dùng có thể chọn sản phẩm 42 rồi nhanh chóng chọn sản phẩm 57. Request cho sản phẩm 42 có thể hoàn tất sau request cho sản phẩm 57. Nếu View áp dụng mọi phản hồi theo thứ tự hoàn tất, nó có thể hiển thị chi tiết 42 dù lựa chọn hiện tại là 57.
+When the detail View fetches data over the network, the user may select product 42 and then quickly select product 57. The request for product 42 may finish after the request for product 57. If the View applies responses in completion order, it could display details for 42 even though the current selection is 57.
 
-Có thể xử lý bằng cách gắn ID lựa chọn hoặc số phiên bản vào mỗi lần tải:
+This can be handled by attaching the selected ID or a sequence number to each load:
 
-1. Khi bắt đầu tải chi tiết, ghi lại selectedProductId hiện tại.
-2. Khi response đến, so sánh ID trong response với lựa chọn hiện tại.
-3. Chỉ áp dụng response nếu nó vẫn tương ứng với lựa chọn mới nhất.
-4. Bỏ qua response cũ hoặc hủy request cũ nếu công cụ mạng hỗ trợ.
+1. When starting to load details, capture the current `selectedProductId`.
+2. When the response arrives, compare the ID in the response with the current selection.
+3. Apply the response only if it still corresponds to the latest selection.
+4. Ignore stale responses or abort older requests if the networking tool supports it.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicLong;
 
-// Các thành viên sau nằm bên trong View chi tiết.
+// The following members live inside the detail View.
 private final AtomicLong requestSequence = new AtomicLong();
 
 private void loadDetails(Long requestedId) {
@@ -388,93 +388,93 @@ private void loadDetails(Long requestedId) {
 }
 ~~~
 
-Đoạn mã giả định có ProductApi trả về CompletionStage hoặc một kiểu future tương đương, cùng uiExecutor để đưa thao tác render về UI thread của framework. requestSequence ngăn phản hồi của một lần tải cũ ghi đè kết quả của lần tải mới, kể cả khi người dùng chọn lại cùng một ID.
+The snippet assumes `ProductApi` returns a `CompletionStage` or equivalent future type, along with `uiExecutor` to marshal rendering onto the framework's UI thread. `requestSequence` prevents a stale load response from overwriting a newer load result, even if the user re-selects the same ID.
 
-## 10. Giữ lựa chọn trong ứng dụng web
+## 10. Keeping Selection in Web Applications
 
-Trong ứng dụng web, cách lưu trạng thái phụ thuộc vào phạm vi cần chia sẻ.
+In web applications, how state is stored depends on the scope over which it needs to be shared.
 
-### 10.1. URL cho lựa chọn có thể chia sẻ
+### 10.1. URLs for shareable selections
 
-Nếu lựa chọn là một phần của ngữ cảnh điều hướng, có thể biểu diễn nó trong URL:
+If selection is part of the navigation context, represent it in the URL:
 
 ~~~http
 GET /products?selected=42
 ~~~
 
-Ưu điểm là người dùng có thể tải lại trang, đánh dấu trang hoặc chia sẻ liên kết và vẫn mở đúng sản phẩm. Controller đọc query parameter, kiểm tra định dạng, gọi service xác minh quyền truy cập rồi dựng View tương ứng.
+The advantage is that users can reload the page, bookmark it, or share the link and still open the right product. The Controller reads the query parameter, validates format, invokes the service to verify access permission, and builds the corresponding View.
 
-Không nên đưa dữ liệu nhạy cảm hoặc quyền hạn vào URL. ID trên URL vẫn là đầu vào không đáng tin và phải được kiểm tra ở máy chủ.
+Do not place sensitive data or permissions in the URL. IDs in the URL remain untrusted input and must be verified on the server.
 
-### 10.2. Session cho trạng thái riêng của người dùng
+### 10.2. Sessions for user-private state
 
-Nếu lựa chọn cần tồn tại qua nhiều request nhưng không cần chia sẻ bằng liên kết, ứng dụng có thể lưu nó trong session hoặc một store phía máy chủ gắn với người dùng. Cần giới hạn dữ liệu lưu, thời gian sống và phạm vi session. Không dùng một biến singleton mutable để giữ lựa chọn cho tất cả người dùng.
+If a selection must persist across requests without being link-shareable, the application can store it in the session or a user-scoped server store. Limit stored data, lifetime, and session scope. Never use a mutable singleton field to store selections for all users.
 
-### 10.3. SPA dùng store phía client
+### 10.3. SPAs using client-side stores
 
-Trong SPA, một store chung có thể giữ selectedProductId. Các component đăng ký theo dõi phần state liên quan và render lại khi giá trị thay đổi. Nếu lựa chọn cần được khôi phục sau khi refresh, có thể đồng bộ store với URL hoặc cơ chế lưu trạng thái phù hợp.
+In an SPA, a shared store can hold `selectedProductId`. Components subscribe to the relevant state slice and re-render when the value changes. If selection must survive refreshes, synchronize the store with the URL or an appropriate persistence mechanism.
 
-### 10.4. Nhiều tab hoặc nhiều trình duyệt
+### 10.4. Multiple tabs or browsers
 
-Trạng thái trong bộ nhớ của một tab không tự đồng bộ sang tab khác. Nếu cần đồng bộ nhiều tab trên cùng trình duyệt, có thể dùng URL, storage event hoặc BroadcastChannel. Nếu cần đồng bộ nhiều thiết bị hoặc người dùng, cần một dịch vụ phía máy chủ và kênh thông báo có xác thực, phân quyền.
+In-memory state in one tab does not automatically synchronize to other tabs. To sync across tabs in the same browser, use URLs, `storage` events, or `BroadcastChannel`. To sync across devices or users, use a server-side service and an authenticated, authorized notification channel.
 
-Hãy xác định rõ liệu các tab có thực sự cần cùng một lựa chọn hay mỗi tab nên giữ ngữ cảnh riêng. Chia sẻ mọi lựa chọn giữa các tab có thể khiến thao tác ở một tab làm thay đổi bất ngờ màn hình đang làm việc ở tab khác.
+Determine clearly whether tabs actually need to share the same selection or whether each tab should keep its own context. Sharing every selection across tabs can cause actions in one tab to unexpectedly change the working screen in another tab.
 
-## 11. Phân quyền và quyền riêng tư của trạng thái lựa chọn
+## 11. Authorization and Privacy of Selection State
 
-Lựa chọn là dữ liệu đầu vào, không phải bằng chứng về quyền. Người dùng có thể sửa URL, gửi ID khác trong request hoặc tự tạo thông báo client. Vì vậy:
+Selection is input data, not proof of authorization. Users can edit URLs, send different IDs in requests, or forge client notifications. Therefore:
 
-- Xác thực người dùng trước khi tải dữ liệu chi tiết.
-- Kiểm tra quyền trên từng tài nguyên, không chỉ kiểm tra quyền truy cập màn hình.
-- Không gửi dữ liệu nhạy cảm đến View chỉ vì ID đã được chọn.
-- Khi quyền bị thu hồi, làm sạch dữ liệu đang hiển thị và cache có liên quan.
-- Với lựa chọn nhiều mục, kiểm tra quyền cho từng mục trước khi thực hiện thao tác hàng loạt.
+- Authenticate the user before loading detail data.
+- Check permissions per resource, not just screen-level access.
+- Do not send sensitive data to the View merely because an ID was selected.
+- When permission is revoked, clear displayed data and related caches.
+- For multi-selection, check permissions for each item before executing bulk actions.
 
-Nếu hai người dùng cùng làm việc trên một tài nguyên, lựa chọn của người này thường không nên tự động thay đổi lựa chọn của người kia. Chỉ chia sẻ lựa chọn khi đó là một tính năng cộng tác có chủ đích và có quy tắc hiển thị rõ ràng.
+If two users work on the same resource, one user's selection usually should not automatically alter the other user's selection. Share selections only when that is an intentional collaborative feature with clear display rules.
 
-## 12. Kiểm thử sự thống nhất giữa nhiều View
+## 12. Testing Consistency Across Multiple Views
 
-Kiểm thử nên tập trung vào trạng thái được chia sẻ và cách mỗi View phản ánh nó.
+Tests should focus on shared state and how each View reflects it.
 
-1. **Lựa chọn đơn:** chọn một ID và xác nhận danh sách, chi tiết và tóm tắt cùng phản ánh ID đó.
-2. **Bỏ chọn:** đặt lựa chọn về null và xác nhận View chi tiết xóa dữ liệu cũ.
-3. **Không thay đổi:** chọn lại cùng ID không phát thông báo thừa.
-4. **Lựa chọn nhiều mục:** thêm, bỏ và thay tập ID; xác nhận mọi View dùng cùng tập hợp.
-5. **Vòng lặp sự kiện:** cập nhật widget từ notification không tạo command mới ngoài ý muốn.
-6. **Vòng đời:** View đã đóng không còn nhận thông báo.
-7. **Dữ liệu không còn hợp lệ:** xóa mục hoặc thu hồi quyền thì lựa chọn được làm sạch theo chính sách.
-8. **Phản hồi bất đồng bộ:** response của lựa chọn cũ không ghi đè chi tiết của lựa chọn mới.
-9. **Phạm vi người dùng:** lựa chọn của một session không xuất hiện trong session khác.
-10. **Điều hướng:** nếu URL là nguồn khôi phục lựa chọn, tải lại hoặc mở liên kết phải khôi phục đúng ngữ cảnh.
+1. **Single selection:** select an ID and confirm the list, detail, and summary Views all reflect that ID.
+2. **Deselection:** set selection to `null` and confirm the detail View clears stale data.
+3. **No change:** re-selecting the same ID emits no redundant notifications.
+4. **Multi-selection:** add, remove, and replace ID sets; confirm every View uses the same set.
+5. **Event loops:** updating a widget from a notification does not trigger unintended new commands.
+6. **Lifecycle:** closed Views no longer receive notifications.
+7. **Invalidated data:** deleting an item or revoking permissions cleans up selection per policy.
+8. **Async responses:** responses for old selections do not overwrite details for the new selection.
+9. **User scope:** one session's selection does not leak into another session.
+10. **Navigation:** when URLs restore selection, reloading or opening links restores the right context.
 
-Với Java, có thể kiểm thử SelectionModel độc lập bằng listener giả để xác nhận giá trị cũ/mới và số lần phát sự kiện. Kiểm thử View có thể dùng mock service để xác nhận View chi tiết tải đúng ID. Với Spring MVC, MockMvc có thể kiểm tra query parameter và phản hồi; kiểm thử store phía client cần xác nhận các component cùng render từ một state.
+In Java, `SelectionModel` can be tested independently with a mock listener to verify old/new values and event counts. View tests can use a mock service to verify the detail View loads the right ID. With Spring MVC, `MockMvc` can verify query parameters and responses; client-side store tests must confirm components render together from a single state.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Mỗi View tự lưu selectedId riêng | Các View hiển thị những mục khác nhau | Dùng một SelectionModel hoặc store chung trong đúng phạm vi |
-| Dùng trạng thái lựa chọn thay cho trạng thái nghiệp vụ | Nhầm việc đang xem với việc thay đổi dữ liệu | Tách UI state khỏi domain state |
-| View cập nhật widget rồi phát lại command | Vòng lặp notification và callback | Phân biệt thao tác người dùng với render |
-| Không xử lý lựa chọn null | Chi tiết cũ vẫn hiển thị sau khi bỏ chọn | Định nghĩa trạng thái rỗng cho mọi View |
-| Không xử lý mục bị xóa hoặc mất quyền | View tiếp tục hiển thị dữ liệu lỗi thời hoặc nhạy cảm | Làm sạch lựa chọn và dữ liệu theo chính sách |
-| Response bất đồng bộ cũ ghi đè response mới | Chi tiết không khớp lựa chọn hiện tại | Kiểm tra ID hoặc version trước khi render |
-| Dùng biến singleton cho lựa chọn của mọi người dùng | Rò rỉ hoặc trộn trạng thái session | Phân vùng state theo người dùng và ngữ cảnh |
-| Chia sẻ lựa chọn qua mọi tab mà không có yêu cầu | Thao tác ở tab này làm đổi tab khác ngoài dự kiến | Xác định rõ phạm vi chia sẻ |
+| Each View stores its own `selectedId` | Views display different items | Use one shared `SelectionModel` or store in the right scope |
+| Using selection state instead of business state | Confusing viewing with mutating data | Separate UI state from domain state |
+| View updates widget then re-emits command | Notification and callback loops | Distinguish user actions from rendering |
+| Not handling `null` selection | Stale details remain visible after deselecting | Define an empty state for every View |
+| Ignoring deleted items or revoked permissions | View continues showing stale or sensitive data | Clean up selection and data per policy |
+| Stale async response overwrites newer response | Details do not match current selection | Check ID or version before rendering |
+| Using a singleton field for all users' selections | Leaks or mixes session state | Partition state by user and context |
+| Sharing selection across all tabs without requirement | Action in one tab unexpectedly alters another tab | Define sharing scope explicitly |
 
-## 14. Checklist thiết kế
+## 14. Design Checklist
 
-Trước khi hoàn thành một màn hình có nhiều View tương tác, hãy kiểm tra:
+Before finishing a screen with multiple interactive Views, check:
 
-- Trạng thái nào là nghiệp vụ, trạng thái nào chỉ phục vụ tương tác?
-- Lựa chọn được chia sẻ trong phạm vi nào?
-- Có một nguồn có thẩm quyền cho mỗi trạng thái được chia sẻ không?
-- Các View có đăng ký và hủy đăng ký đúng vòng đời không?
-- Notification có làm View render mà không phát lại command không?
-- Trạng thái không có lựa chọn và lựa chọn không còn hợp lệ được xử lý ra sao?
-- Phản hồi bất đồng bộ cũ có bị ngăn không cho ghi đè lựa chọn mới?
-- ID và dữ liệu chi tiết có được kiểm tra quyền ở máy chủ không?
-- URL, session hoặc store có được chọn theo nhu cầu khôi phục trạng thái không?
-- Kiểm thử có xác nhận mọi View phản ánh cùng lựa chọn sau mỗi thao tác không?
+- Which state is business state, and which state exists solely for interaction?
+- Over what scope is selection shared?
+- Is there a single authoritative source for each shared state?
+- Do Views subscribe and unsubscribe according to their lifecycles?
+- Do notifications make Views render without re-emitting commands?
+- How are no-selection and invalidated-selection states handled?
+- Are stale async responses prevented from overwriting newer selections?
+- Are IDs and detail data authorized on the server?
+- Are URLs, sessions, or stores chosen based on state restoration needs?
+- Do tests verify that all Views reflect the same selection after each action?
 
-Giữ thống nhất lựa chọn giữa nhiều View là việc quản lý một trạng thái tương tác dùng chung trong một phạm vi xác định. Khi Controller điều phối thay đổi qua một nguồn có thẩm quyền và các View chỉ phản ánh trạng thái nhận được, giao diện có thể gồm nhiều vùng độc lập mà vẫn trình bày cùng một ngữ cảnh. Việc phân biệt trạng thái giao diện với trạng thái nghiệp vụ, xử lý vòng đời và kiểm tra dữ liệu bất đồng bộ giúp sự thống nhất đó bền vững hơn.
+Keeping selection consistent across multiple Views is about managing shared interaction state within a well-defined scope. When the Controller coordinates changes through one authoritative source and Views simply reflect received state, a UI can comprise multiple independent regions while presenting one unified context. Separating UI state from business state, managing lifecycles, and guarding async data make that consistency durable.

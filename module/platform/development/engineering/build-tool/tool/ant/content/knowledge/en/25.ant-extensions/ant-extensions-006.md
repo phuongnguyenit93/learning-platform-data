@@ -1,6 +1,6 @@
-# Ánh xạ thuộc tính XML qua setter và chuyển đổi kiểu
+# Mapping XML Attributes via Setters and Type Conversion
 
-Khi viết một custom task cho Apache Ant, người dùng cấu hình task trong `build.xml` bằng các thuộc tính XML. Ví dụ:
+When writing a custom task for Apache Ant, users configure the task in `build.xml` using XML attributes. For example:
 
 ```xml
 <report source="data/input.csv"
@@ -9,11 +9,11 @@ Khi viết một custom task cho Apache Ant, người dùng cấu hình task tro
         maxrows="250"/>
 ```
 
-Các giá trị trong XML được Ant chuyển vào đối tượng Java của task. Cơ chế này dựa trên introspection: Ant tìm phương thức setter tương ứng với tên thuộc tính, chuyển giá trị từ chuỗi XML sang kiểu tham số mà setter yêu cầu, rồi gọi phương thức đó. Vì vậy, tên và kiểu của setter là một phần của giao diện cấu hình mà custom task cung cấp cho người viết build file.
+Values in XML are transferred by Ant into the task's Java object. This mechanism relies on introspection: Ant looks up the setter method matching the attribute name, converts the value from the XML string into the parameter type required by the setter, and then invokes that method. Therefore, setter names and types form part of the configuration interface that a custom task exposes to build file authors.
 
-## 1. Ánh xạ tên thuộc tính XML sang setter
+## 1. Mapping XML Attribute Names to Setters
 
-Với mỗi thuộc tính XML mà task hỗ trợ, lớp Java cần có một phương thức `public void` nhận đúng một tham số. Tên phương thức bắt đầu bằng `set`, tiếp theo là tên thuộc tính với chữ cái đầu viết hoa. Ví dụ, thuộc tính XML `file` được ánh xạ tới `setFile`:
+For each XML attribute supported by a task, the Java class needs a `public void` method taking exactly one parameter. The method name starts with `set`, followed by the attribute name with its first letter capitalized. For example, the XML attribute `file` maps to `setFile`:
 
 ```java
 package com.example.ant;
@@ -35,47 +35,47 @@ public class ReportTask extends Task {
 }
 ```
 
-Khi Ant đọc:
+When Ant reads:
 
 ```xml
 <report file="data/input.csv"/>
 ```
 
-nó tìm setter `setFile(...)` trên lớp `ReportTask` và truyền giá trị `data/input.csv` vào phương thức đó. Trong build file, tên attribute là `file`; trong Java, tên setter là `setFile`. Ant không yêu cầu tạo getter tương ứng để nhận giá trị cấu hình.
+it looks up the `setFile(...)` setter on `ReportTask` and passes the value `data/input.csv` to that method. In the build file, the attribute name is `file`; in Java, the setter name is `setFile`. Ant does not require creating a corresponding getter to receive configuration values.
 
-Quy ước thường dùng là viết attribute XML bằng chữ thường và dùng setter có chữ cái đầu của tên attribute viết hoa, chẳng hạn `output` → `setOutput`, `verbose` → `setVerbose`, `maxrows` → `setMaxrows`. Ant không quá nhạy với cách viết hoa các chữ sau ký tự đầu trong tên setter, nhưng dùng một quy ước nhất quán giúp code dễ đọc.
+The common convention is writing XML attributes in lowercase and naming setters with the first letter of the attribute capitalized, such as `output` → `setOutput`, `verbose` → `setVerbose`, `maxrows` → `setMaxrows`. Ant is not overly strict about the casing of subsequent letters in setter names, but using a consistent convention keeps code readable.
 
-Setter phải có dạng `public void setX(T value)`. Phương thức trả về giá trị, setter không `public`, hoặc setter nhận nhiều tham số không đáp ứng quy ước introspection thông thường của Ant.
+A setter must have the signature `public void setX(T value)`. Methods that return a value, non-`public` setters, or setters accepting multiple parameters do not satisfy Ant's standard introspection rules.
 
-## 2. Ant xử lý giá trị thuộc tính khi nào?
+## 2. When Does Ant Process Attribute Values?
 
-Các task trong build file được phân tích thành cấu trúc nội bộ khi Ant đọc project. Khi target thực thi, Ant tạo đối tượng task, gọi `init()`, cấu hình thuộc tính qua các setter tương ứng rồi mới gọi `execute()`.
+Tasks in a build file are parsed into an internal structure when Ant reads the project. When a target executes, Ant instantiates the task object, calls `init()`, configures attributes via the corresponding setters, and only then calls `execute()`.
 
-Luồng đơn giản có thể hình dung như sau:
+The simplified flow can be pictured as follows:
 
 ```text
-XML trong build.xml
+XML in build.xml
         |
         v
-Ant nhận diện tên task và thuộc tính
+Ant recognizes task name and attributes
         |
         v
-Tạo đối tượng custom task khi target chạy
+Instantiate custom task when target runs
         |
         v
-Mở rộng property trong giá trị XML
+Expand properties in XML values
         |
         v
-Tìm setter tương ứng và chuyển đổi kiểu
+Find matching setter and convert type
         |
         v
-Gọi setX(value)
+Call setX(value)
         |
         v
-Gọi execute()
+Call execute()
 ```
 
-Ant luôn mở rộng property trước khi truyền giá trị attribute cho setter. Ví dụ:
+Ant always expands properties before passing attribute values to setters. For example:
 
 ```xml
 <property name="report.file" location="data/input.csv"/>
@@ -85,31 +85,31 @@ Ant luôn mở rộng property trước khi truyền giá trị attribute cho se
 </target>
 ```
 
-Setter `setFile` nhận giá trị sau khi `${report.file}` được thay thế. Nếu property không tồn tại, biểu thức chưa được giải quyết có thể vẫn xuất hiện trong chuỗi nhận được; task nên kiểm tra các đầu vào cần thiết và báo lỗi có ngữ cảnh bằng `BuildException`.
+The `setFile` setter receives the value after `${report.file}` has been substituted. If a property does not exist, the unresolved expression may still appear in the received string; the task should validate required inputs and report contextual errors using `BuildException`.
 
-Lưu ý rằng property expansion trên attribute không đồng nghĩa mọi nội dung XML đều được mở rộng. Với text nằm trực tiếp giữa thẻ mở và thẻ đóng, Ant chuyển nội dung đó qua `addText(String)` nếu task có phương thức này; Ant không tự mở rộng property trong nested text. Nếu cần, task phải chủ động gọi `getProject().replaceProperties(text)`.
+Note that property expansion on attributes does not mean all XML content is expanded. For text placed directly between opening and closing tags, Ant passes that content via `addText(String)` if the task defines this method; Ant does not automatically expand properties in nested text. If needed, the task must explicitly call `getProject().replaceProperties(text)`.
 
-## 3. Chuyển đổi kiểu tự động
+## 3. Automatic Type Conversion
 
-Nếu setter nhận `String`, Ant truyền chuỗi sau khi mở rộng property. Nếu setter nhận kiểu khác, Ant có thể chuyển giá trị XML sang kiểu Java tương ứng. Những kiểu thường gặp được mô tả dưới đây.
+If a setter takes `String`, Ant passes the string after property expansion. If a setter takes another type, Ant can convert the XML value into the corresponding Java type. Common types are described below.
 
-| Kiểu tham số setter | Cách Ant chuyển đổi |
+| Setter Parameter Type | How Ant Converts |
 |---|---|
-| `String` | Truyền chuỗi sau property expansion |
-| `boolean` | `true`, `yes`, `on` được hiểu là `true`; các giá trị khác được chuyển thành `false` |
-| `char` / `Character` | Lấy ký tự đầu tiên của giá trị |
-| Kiểu primitive số như `int`, `long`, `short`, `double` | Phân tích chuỗi thành kiểu số tương ứng; giá trị không hợp lệ gây lỗi cấu hình |
-| `File` | Chuyển thành đường dẫn; đường dẫn tương đối được tính từ `basedir` của Ant project |
-| `Resource` | Được xử lý như `File`, rồi tạo `FileResource` (từ Ant 1.8) |
-| `Path` | Tách danh sách đường dẫn bằng `:` hoặc `;`; phần tử tương đối được tính từ `basedir` |
-| `Class` | Tải lớp có tên được chỉ định bằng system class loader |
-| Kiểu khác có constructor nhận một `String` | Ant gọi constructor đó với giá trị XML |
-| `EnumeratedAttribute` | Ant tạo đối tượng và gọi `setValue()`; giá trị phải thuộc tập cho phép |
-| Java `enum` | Ant tìm enum constant khớp với tên được truyền (hỗ trợ từ Ant 1.7.0) |
+| `String` | Passes the string after property expansion |
+| `boolean` | `true`, `yes`, `on` are interpreted as `true`; other values are converted to `false` |
+| `char` / `Character` | Takes the first character of the value |
+| Numeric primitive types such as `int`, `long`, `short`, `double` | Parses the string into the corresponding numeric type; invalid values cause a configuration error |
+| `File` | Converts to a path; relative paths are resolved against the Ant project's `basedir` |
+| `Resource` | Handled like `File`, then creates a `FileResource` (since Ant 1.8) |
+| `Path` | Splits a path list by `:` or `;`; relative elements are resolved from `basedir` |
+| `Class` | Loads the class with the specified name using the system class loader |
+| Other types with a single-`String` constructor | Ant invokes that constructor with the XML value |
+| `EnumeratedAttribute` | Ant instantiates the object and calls `setValue()`; the value must belong to the allowed set |
+| Java `enum` | Ant looks up the enum constant matching the provided name (supported since Ant 1.7.0) |
 
-### Chuỗi (`String`)
+### Strings (`String`)
 
-Đây là kiểu đơn giản nhất và phù hợp với tên, mô tả hoặc giá trị mà task cần tự phân tích:
+This is the simplest type and fits names, descriptions, or values the task needs to parse itself:
 
 ```java
 private String format;
@@ -123,11 +123,11 @@ public void setFormat(String format) {
 <report format="html"/>
 ```
 
-Ant không tự giới hạn tập giá trị của chuỗi. Nếu task chỉ chấp nhận `html`, `xml` hoặc `text`, code task phải kiểm tra giá trị và báo lỗi khi nhận giá trị không hợp lệ, hoặc dùng kiểu enum/`EnumeratedAttribute` để khai báo tập giá trị ngay ở lớp cấu hình.
+Ant does not automatically restrict the set of string values. If a task only accepts `html`, `xml`, or `text`, the task code must validate the value and report an error on invalid input, or use an `enum` / `EnumeratedAttribute` to declare the allowed value set directly in the configuration class.
 
 ### Boolean
 
-Với setter nhận `boolean`, Ant xem `true`, `yes` và `on` là đúng; các giá trị khác được chuyển thành `false`:
+For a setter accepting `boolean`, Ant treats `true`, `yes`, and `on` as true; other values convert to `false`:
 
 ```java
 private boolean verbose;
@@ -141,11 +141,11 @@ public void setVerbose(boolean verbose) {
 <report verbose="yes"/>
 ```
 
-Trong ví dụ, `verbose` nhận giá trị `true`. Nên dùng `true` hoặc `false` trong build file để thể hiện ý định rõ ràng. Vì các chuỗi khác `true`, `yes`, `on` đều thành `false`, một lỗi đánh máy như `verbsoe="true"` thường không tương đương với việc đặt `verbose="false"`: trường hợp đầu tiên còn là attribute không được task hỗ trợ và Ant sẽ báo lỗi.
+In this example, `verbose` receives `true`. Prefer `true` or `false` in build files to express intent clearly. Because strings other than `true`, `yes`, and `on` all become `false`, a typo like `verbsoe="true"` is not equivalent to setting `verbose="false"`: the former is an unsupported attribute on the task and Ant will report an error.
 
-### Kiểu số và ký tự
+### Numeric and Character Types
 
-Các kiểu primitive số như `int`, `long`, `float`, `double`, `short` và `byte` được phân tích từ chuỗi:
+Numeric primitives such as `int`, `long`, `float`, `double`, `short`, and `byte` are parsed from strings:
 
 ```java
 private int maxrows;
@@ -159,15 +159,15 @@ public void setMaxrows(int maxrows) {
 <report maxrows="250"/>
 ```
 
-Nếu giá trị là `many`, Ant không thể chuyển thành `int` và quá trình cấu hình task thất bại trước khi `execute()` chạy. Với `char` hoặc `Character`, Ant lấy ký tự đầu tiên, ví dụ `separator=","` tạo ký tự dấu phẩy. Nếu task yêu cầu đúng một ký tự, nên tự kiểm tra chuỗi đầu vào trước khi chuyển đổi hoặc dùng setter `String` để kiểm tra độ dài rõ ràng.
+If the value is `many`, Ant cannot convert it to `int` and task configuration fails before `execute()` runs. For `char` or `Character`, Ant takes the first character—for instance `separator=","` produces the comma character. If a task requires exactly one character, validate the input string length yourself or use a `String` setter to check the length explicitly.
 
-## 4. Chuyển đổi đường dẫn với `File` và `Path`
+## 4. Path Conversion with `File` and `Path`
 
-`File` và `Path` rất hữu ích trong custom task vì Ant hiểu ngữ cảnh project và `basedir` khi chuyển đổi.
+`File` and `Path` are very useful in custom tasks because Ant understands the project context and `basedir` during conversion.
 
 ### `File`
 
-Setter nhận `java.io.File`:
+A setter accepting `java.io.File`:
 
 ```java
 private File source;
@@ -183,9 +183,9 @@ Build file:
 <report source="data/input.csv"/>
 ```
 
-Nếu giá trị là đường dẫn tương đối, Ant diễn giải nó tương đối với `basedir` của project. Nếu giá trị là đường dẫn tuyệt đối, Ant giữ ý nghĩa đường dẫn tuyệt đối đó. Điều này giúp task không phải tự nối `basedir` vào mọi đường dẫn tương đối.
+If the value is a relative path, Ant interprets it relative to the project's `basedir`. If the value is an absolute path, Ant preserves its absolute meaning. This saves the task from having to manually prepend `basedir` to every relative path.
 
-Trong `execute()`, task vẫn nên kiểm tra file có tồn tại và có thể đọc hay không:
+In `execute()`, the task should still verify that the file exists and is readable:
 
 ```java
 if (source == null || !source.isFile()) {
@@ -193,11 +193,11 @@ if (source == null || !source.isFile()) {
 }
 ```
 
-Chuyển đổi thành `File` chỉ tạo đối tượng đường dẫn; nó không đảm bảo file thực sự tồn tại.
+Converting to `File` only constructs the path object; it does not guarantee the file actually exists.
 
 ### `Path`
 
-`org.apache.tools.ant.types.Path` biểu diễn danh sách đường dẫn, thường dùng cho classpath hoặc danh sách thư mục đầu vào:
+`org.apache.tools.ant.types.Path` represents a list of paths, commonly used for classpaths or input directory lists:
 
 ```java
 import org.apache.tools.ant.types.Path;
@@ -209,13 +209,13 @@ public void setClasspath(Path classpath) {
 }
 ```
 
-Build file có thể truyền chuỗi path:
+A build file can pass a path string:
 
 ```xml
 <report classpath="lib/parser.jar;lib/formatter.jar"/>
 ```
 
-Ant tách các phần tử path bằng dấu `:` hoặc `;` và phân giải phần tử tương đối từ `basedir`. Với classpath phức tạp, nested `<classpath>` thường dễ đọc hơn chuỗi attribute:
+Ant splits path elements on `:` or `;` and resolves relative entries against `basedir`. For complex classpaths, a nested `<classpath>` is usually easier to read than an attribute string:
 
 ```xml
 <report>
@@ -226,13 +226,13 @@ Ant tách các phần tử path bằng dấu `:` hoặc `;` và phân giải ph�
 </report>
 ```
 
-Để nhận nested `<classpath>` theo cách này, custom task cần thêm phương thức tạo hoặc nhận nested element, ví dụ `createClasspath()` trả về một `Path`, hoặc `addClasspath(Path path)`. Chuyển đổi attribute `classpath="..."` và hỗ trợ nested element là hai cơ chế cấu hình khác nhau.
+To accept a nested `<classpath>` in this manner, the custom task needs to add a method to create or accept the nested element, such as `createClasspath()` returning a `Path`, or `addClasspath(Path path)`. Attribute conversion for `classpath="..."` and nested element support are two distinct configuration mechanisms.
 
-## 5. Dùng constructor nhận `String`
+## 5. Using a `String` Constructor
 
-Ant có thể tạo một đối tượng từ giá trị XML nếu kiểu tham số setter có constructor nhận một `String`. Điều này hữu ích với các lớp giá trị tự định nghĩa hoặc các kiểu thư viện đã có constructor phù hợp.
+Ant can construct an object from an XML value if the setter's parameter type has a constructor accepting a single `String`. This is useful for custom value classes or library types that already provide an appropriate constructor.
 
-Ví dụ một kiểu `Endpoint`:
+Example `Endpoint` type:
 
 ```java
 public class Endpoint {
@@ -251,7 +251,7 @@ public class Endpoint {
 }
 ```
 
-Task có thể nhận trực tiếp kiểu đó:
+The task can accept that type directly:
 
 ```java
 private Endpoint endpoint;
@@ -265,11 +265,11 @@ public void setEndpoint(Endpoint endpoint) {
 <report endpoint="https://reports.example.test/api"/>
 ```
 
-Ant gọi constructor `Endpoint(String)` để tạo đối tượng trước khi gọi `setEndpoint`. Nếu constructor từ chối giá trị, lỗi xảy ra trong giai đoạn cấu hình task. Vì constructor được gọi từ dữ liệu build file, nên thông báo lỗi nên nêu rõ giá trị không hợp lệ và cách sửa.
+Ant calls the `Endpoint(String)` constructor to instantiate the object before calling `setEndpoint`. If the constructor rejects the value, the error occurs during the task configuration phase. Because the constructor is called with build file data, error messages should clearly state the invalid value and how to fix it.
 
-## 6. Giới hạn giá trị bằng `EnumeratedAttribute`
+## 6. Restricting Values with `EnumeratedAttribute`
 
-Khi attribute chỉ nhận một tập giá trị cố định, có thể tạo kiểu con của `org.apache.tools.ant.types.EnumeratedAttribute`. Kiểu này khai báo danh sách giá trị hợp lệ trong `getValues()`:
+When an attribute only accepts a fixed set of values, you can subclass `org.apache.tools.ant.types.EnumeratedAttribute`. This type declares the list of valid values in `getValues()`:
 
 ```java
 import org.apache.tools.ant.types.EnumeratedAttribute;
@@ -282,7 +282,7 @@ public static class ReportFormat extends EnumeratedAttribute {
 }
 ```
 
-Task dùng kiểu đó trong setter:
+The task uses this type in its setter:
 
 ```java
 private ReportFormat format;
@@ -298,11 +298,11 @@ Build file:
 <report format="html"/>
 ```
 
-Nếu người dùng viết `format="pdf"`, Ant báo lỗi vì `pdf` không thuộc tập giá trị mà `ReportFormat` cho phép. Cách này giúp mô tả hợp đồng XML ngay tại kiểu Java, thay vì để task nhận chuỗi bất kỳ rồi tự kiểm tra ở nhiều nơi.
+If a user writes `format="pdf"`, Ant reports an error because `pdf` is not in the set allowed by `ReportFormat`. This describes the XML contract directly on the Java type, instead of accepting arbitrary strings and validating them in multiple places.
 
-## 7. Dùng Java `enum` làm kiểu attribute
+## 7. Using a Java `enum` as an Attribute Type
 
-Từ Ant 1.7.0, setter có thể nhận Java enum. Ant tìm enum constant khớp với giá trị được khai báo trong XML:
+Since Ant 1.7.0, setters can accept Java enums. Ant looks up the enum constant matching the value declared in XML:
 
 ```java
 public enum ReportMode {
@@ -321,22 +321,22 @@ public void setMode(ReportMode mode) {
 <report mode="detailed"/>
 ```
 
-Giá trị trong build file phải khớp tên enum constant được khai báo. Ant dùng tên constant, không dùng kết quả `toString()` đã override. Vì vậy, nếu enum dùng quy ước Java thông thường như `DETAILED`, build file phải dùng đúng `mode="DETAILED"`. Có thể đặt tên constant chữ thường nếu muốn XML dễ đọc hơn, như ví dụ `compact` và `detailed`.
+The value in the build file must match the declared enum constant name. Ant uses the constant name, not an overridden `toString()` result. Therefore, if an enum follows standard Java uppercase naming like `DETAILED`, the build file must use `mode="DETAILED"`. You can name constants in lowercase if you want more readable XML, as in the `compact` and `detailed` example.
 
-`enum` phù hợp khi code task có thể dùng kiểu enum trực tiếp trong logic Java. `EnumeratedAttribute` hữu ích khi muốn theo mô hình attribute truyền thống của Ant hoặc cần kiểm soát tập giá trị bằng lớp riêng. Cả hai đều giúp từ chối giá trị ngoài danh sách.
+`enum` is suitable when task code can use the enum type directly in Java logic. `EnumeratedAttribute` is useful when following Ant's traditional attribute model or controlling the value set with a dedicated class. Both reject values outside the allowed list.
 
-## 8. Tránh overload setter cho cùng một attribute
+## 8. Avoiding Overloaded Setters for the Same Attribute
 
-Không nên khai báo nhiều setter cùng tên logic nhưng nhận các kiểu khác nhau:
+Do not declare multiple setters with the same logical name accepting different types:
 
 ```java
 public void setCount(String count) { ... }
 public void setCount(int count) { ... }
 ```
 
-Ant luôn ưu tiên setter nhận `String` thấp hơn setter có kiểu cụ thể hơn. Nếu vẫn còn nhiều setter cụ thể có thể được chọn, chỉ một phương thức được gọi và lựa chọn có thể phụ thuộc cách JVM triển khai reflection; không nên dựa vào thứ tự đó.
+Ant always gives lower priority to a setter taking `String` than to a setter with a more specific type. If multiple specific setters remain eligible, only one method is invoked and the choice may depend on how the JVM implements reflection; do not rely on that order.
 
-Thiết kế rõ ràng hơn là chọn một kiểu duy nhất cho mỗi attribute:
+A clearer design is choosing a single type per attribute:
 
 ```java
 public void setCount(int count) {
@@ -347,11 +347,11 @@ public void setCount(int count) {
 }
 ```
 
-Nếu cần chấp nhận nhiều dạng đầu vào, hãy nhận `String` duy nhất rồi tự phân tích theo quy tắc được tài liệu hóa, hoặc tạo các attribute khác tên với ý nghĩa khác nhau. Không để Ant phải lựa chọn giữa nhiều setter tương ứng cùng một attribute.
+If you need to accept multiple input forms, accept a single `String` and parse it yourself according to documented rules, or create differently named attributes with distinct meanings. Do not force Ant to choose among multiple setters for the same attribute.
 
-## 9. Ví dụ hoàn chỉnh về custom task
+## 9. Complete Custom Task Example
 
-Ví dụ sau kết hợp nhiều kiểu setter trong cùng task. Nó minh họa ánh xạ attribute XML và nơi kiểm tra dữ liệu trước khi xử lý thật:
+The following example combines several setter types in the same task. It illustrates XML attribute mapping and where data is validated before real processing:
 
 ```java
 package com.example.ant;
@@ -413,7 +413,7 @@ public class ReportTask extends Task {
             log("Classpath: " + classpath);
         }
 
-        // Thực hiện xử lý báo cáo tại đây.
+        // Perform report generation here.
     }
 
     public static class Format extends EnumeratedAttribute {
@@ -425,7 +425,7 @@ public class ReportTask extends Task {
 }
 ```
 
-Đăng ký task sau khi lớp Java đã được biên dịch và có mặt trong classpath của Ant:
+Register the task once the Java class is compiled and available on Ant's classpath:
 
 ```xml
 <taskdef name="report"
@@ -445,53 +445,53 @@ public class ReportTask extends Task {
 </target>
 ```
 
-Trong lần gọi này:
+In this invocation:
 
-- `source` và `output` được chuyển thành `File`, với đường dẫn tương đối được giải quyết theo `basedir`.
-- `verbose="yes"` được chuyển thành boolean `true`.
-- `maxrows="250"` được chuyển thành `int`.
-- `format="html"` tạo một đối tượng `Format` có giá trị hợp lệ.
-- `classpath` được chuyển thành Ant `Path`.
+- `source` and `output` are converted to `File`, with relative paths resolved against `basedir`.
+- `verbose="yes"` is converted to boolean `true`.
+- `maxrows="250"` is converted to `int`.
+- `format="html"` creates a `Format` object with a valid value.
+- `classpath` is converted into an Ant `Path`.
 
-Task vẫn phải tự kiểm tra các điều kiện nghiệp vụ như file có tồn tại, output có thể ghi và số dòng có hợp lệ. Việc Ant chuyển đổi kiểu thành công chỉ xác nhận giá trị có thể biểu diễn bằng kiểu Java đó; nó không xác nhận dữ liệu phù hợp với yêu cầu của ứng dụng.
+The task still must verify business conditions itself, such as whether the file exists, whether the output is writable, and whether the row count is valid. Ant's successful type conversion only confirms that the value can be represented by that Java type; it does not verify that the data satisfies the application's requirements.
 
-## 10. Attribute động và nested element
+## 10. Dynamic Attributes and Nested Elements
 
-Setter thông thường phù hợp khi tập attribute đã biết trước. Nếu custom task cần nhận các attribute không biết tên từ trước, có thể triển khai `org.apache.tools.ant.DynamicAttribute` với phương thức `setDynamicAttribute(String name, String value)`. Cách này thường dùng cho task có một tập tên thuộc tính do người dùng tự định nghĩa. Task phải tự kiểm tra tên, chuyển đổi kiểu và báo lỗi cho attribute không được hỗ trợ.
+Standard setters work well when the set of attributes is known in advance. If a custom task needs to accept attributes whose names are not known beforehand, it can implement `org.apache.tools.ant.DynamicAttribute` with `setDynamicAttribute(String name, String value)`. This is commonly used for tasks with user-defined attribute names. The task itself must validate names, convert types, and report errors for unsupported attributes.
 
-Khi dữ liệu có cấu trúc XML lồng nhau, không nên nhồi toàn bộ vào một attribute dạng chuỗi. Ant hỗ trợ nested element qua các phương thức `createX()`, `addX(...)` hoặc `addConfiguredX(...)`. Các attribute trên đối tượng nested cũng được xử lý bằng setter theo cùng nguyên tắc introspection.
+When data has nested XML structure, do not cram everything into a single string attribute. Ant supports nested elements via `createX()`, `addX(...)`, or `addConfiguredX(...)` methods. Attributes on nested objects are also processed by setters following the same introspection rules.
 
-Ví dụ task nhận nested `<fileset>` thường khai báo một phương thức tạo hoặc thêm `FileSet`, sau đó sử dụng danh sách fileset trong `execute()`. Chọn nested element khi người dùng cần truyền nhiều thuộc tính hoặc nhiều phần tử con có cấu trúc.
+For example, a task accepting a nested `<fileset>` typically declares a method to create or add a `FileSet`, and then uses the list of filesets in `execute()`. Choose nested elements when users need to pass multiple attributes or multiple structured child elements.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-1. **Ant báo task không hỗ trợ attribute.** Kiểm tra tên XML attribute có khớp setter `setX` hay không, setter có `public` và nhận đúng một tham số hay không.
-2. **Setter không được gọi.** Kiểm tra task đã được đăng ký bằng `<taskdef>` và class chứa setter có trong classpath của Ant.
-3. **Giá trị số gây lỗi cấu hình.** Kiểm tra giá trị XML có thể phân tích thành kiểu số setter yêu cầu hay không. Dùng thông báo lỗi có ngữ cảnh khi task cần giới hạn phạm vi số.
-4. **Boolean bất ngờ thành `false`.** Ant chỉ coi `true`, `yes`, `on` là đúng. Dùng các giá trị tường minh và kiểm tra lại tên attribute.
-5. **File được tìm ở sai thư mục.** Setter nhận `File` phân giải đường dẫn tương đối theo `basedir` của Ant project. Kiểm tra `basedir` hoặc truyền đường dẫn tuyệt đối bằng property `location`.
-6. **Classpath không được tách như mong muốn.** Với setter `Path`, kiểm tra dấu phân tách và các đường dẫn tương đối. Với danh sách phức tạp, dùng nested `<classpath>`.
-7. **Enum hoặc `EnumeratedAttribute` từ chối giá trị.** So sánh đúng tên enum constant hoặc giá trị được trả về trong `getValues()`; không dựa vào `toString()` tùy chỉnh của enum.
-8. **Overloaded setter được chọn không ổn định.** Chỉ khai báo một setter cho mỗi attribute XML. Ant không đảm bảo lựa chọn giữa nhiều setter cụ thể còn lại.
-9. **Task nhận `null` hoặc giá trị chưa hợp lệ.** Ant có thể chuyển kiểu nhưng không kiểm tra mọi điều kiện nghiệp vụ. Kiểm tra đầu vào trong `execute()` và ném `BuildException` với thông báo rõ ràng.
-10. **Property trong nested text không được thay.** Property expansion tự động áp dụng cho attribute. Nếu dùng `addText(String)`, hãy gọi `getProject().replaceProperties(text)` khi cần mở rộng property trong nội dung text.
+1. **Ant reports that the task does not support an attribute.** Check whether the XML attribute name matches a `setX` setter, whether the setter is `public`, and whether it accepts exactly one parameter.
+2. **Setter is not called.** Check that the task is registered with `<taskdef>` and the class containing the setter is on Ant's classpath.
+3. **Numeric value causes a configuration error.** Check whether the XML value can be parsed into the numeric type required by the setter. Provide a contextual error message when the task restricts numeric ranges.
+4. **Boolean unexpectedly becomes `false`.** Ant only treats `true`, `yes`, and `on` as true. Use explicit values and double-check attribute spelling.
+5. **File is looked up in the wrong directory.** Setters accepting `File` resolve relative paths against the Ant project's `basedir`. Check `basedir` or pass an absolute path using a `location` property.
+6. **Classpath is not split as expected.** For `Path` setters, check separators and relative paths. For complex lists, use a nested `<classpath>`.
+7. **Enum or `EnumeratedAttribute` rejects a value.** Match the exact enum constant name or values returned by `getValues()`; do not rely on a custom `toString()` on an enum.
+8. **Overloaded setter selection is inconsistent.** Declare only one setter per XML attribute. Ant does not guarantee which among multiple remaining specific setters is chosen.
+9. **Task receives `null` or invalid values.** Ant performs type conversion, not all business validation. Validate inputs in `execute()` and throw `BuildException` with a clear message.
+10. **Properties in nested text are not substituted.** Automatic property expansion applies to attributes. If using `addText(String)`, call `getProject().replaceProperties(text)` when property expansion in text content is needed.
 
-## 12. Quy trình thiết kế attribute cho custom task
+## 12. Workflow for Designing Custom Task Attributes
 
-Khi tạo một custom task mới, hãy thực hiện theo trình tự:
+When creating a new custom task, follow this sequence:
 
-1. Liệt kê các attribute XML mà người dùng cần cấu hình và chọn tên ngắn, rõ nghĩa.
-2. Tạo một setter `public void setX(T value)` cho mỗi attribute.
-3. Chọn kiểu Java phù hợp: `String` cho văn bản tự do, `boolean` cho cờ, primitive số cho số liệu, `File` cho một đường dẫn, `Path` cho danh sách đường dẫn, enum hoặc `EnumeratedAttribute` cho tập giá trị giới hạn.
-4. Tránh nhiều setter overload cho cùng một attribute.
-5. Để Ant thực hiện chuyển đổi chuẩn; chỉ tự parse khi định dạng đầu vào có quy tắc riêng.
-6. Kiểm tra điều kiện nghiệp vụ trong task và báo lỗi bằng `BuildException`.
-7. Đăng ký task bằng `<taskdef>` và gọi thử từ build file với property expansion.
-8. Ghi tài liệu cho mỗi attribute, kiểu dữ liệu, giá trị hợp lệ và cách phân giải đường dẫn.
+1. List the XML attributes users need to configure and choose short, meaningful names.
+2. Create one `public void setX(T value)` setter per attribute.
+3. Choose appropriate Java types: `String` for free-form text, `boolean` for flags, numeric primitives for numbers, `File` for a single path, `Path` for path lists, `enum` or `EnumeratedAttribute` for bounded value sets.
+4. Avoid multiple overloaded setters for the same attribute.
+5. Let Ant perform standard conversions; only parse manually when the input format has custom rules.
+6. Validate business conditions in the task and report errors with `BuildException`.
+7. Register the task with `<taskdef>` and test calling it from a build file with property expansion.
+8. Document each attribute, its data type, valid values, and how paths are resolved.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Ant Manual — Developing with Ant](https://ant.apache.org/manual/develop.html): quy tắc setter, lifecycle, introspection và các kiểu Ant tự chuyển đổi.
-- [Apache Ant Manual — Tutorial: Writing Tasks](https://ant.apache.org/manual/tutorial-writing-tasks.html): ví dụ custom task, setter và cách đăng ký task bằng `taskdef`.
-- [Apache Ant API — IntrospectionHelper](https://ant.apache.org/manual/api/org/apache/tools/ant/IntrospectionHelper.html): API ánh xạ thuộc tính XML và nested element sang phương thức Java.
-- [Apache Ant API — EnumeratedAttribute](https://ant.apache.org/manual/api/org/apache/tools/ant/types/EnumeratedAttribute.html): kiểu attribute giới hạn theo danh sách giá trị hợp lệ.
+- [Apache Ant Manual — Developing with Ant](https://ant.apache.org/manual/develop.html): setter rules, lifecycle, introspection, and Ant's automatic type conversions.
+- [Apache Ant Manual — Tutorial: Writing Tasks](https://ant.apache.org/manual/tutorial-writing-tasks.html): custom task examples, setters, and task registration via `taskdef`.
+- [Apache Ant API — IntrospectionHelper](https://ant.apache.org/manual/api/org/apache/tools/ant/IntrospectionHelper.html): API mapping XML attributes and nested elements to Java methods.
+- [Apache Ant API — EnumeratedAttribute](https://ant.apache.org/manual/api/org/apache/tools/ant/types/EnumeratedAttribute.html): attribute type constrained to a list of valid values.

@@ -1,12 +1,12 @@
-# Thời điểm kiểm tra điều kiện sau khi xử lý depends
+# Timing of Condition Evaluation After Processing depends
 
-Trong Apache Ant, một target có thể dùng thuộc tính `if` hoặc `unless` để quyết định có thực hiện các task bên trong target hay không. Một điểm dễ gây nhầm lẫn là thời điểm Ant kiểm tra điều kiện: **Ant thực hiện các target được khai báo trong `depends` trước, rồi mới kiểm tra `if` hoặc `unless` của target hiện tại.**
+In Apache Ant, a target can use the `if` or `unless` attribute to decide whether to execute the tasks inside the target. A common point of confusion is when Ant evaluates the condition: **Ant executes the targets declared in `depends` first, and only then evaluates `if` or `unless` on the current target.**
 
-Điều này cho phép target phụ thuộc chuẩn bị property hoặc kiểm tra trạng thái file, sau đó target phía sau sử dụng kết quả đó để quyết định có chạy phần việc của mình hay không. Đồng thời, nó cũng có nghĩa một target bị bỏ qua vẫn có thể đã làm cho các dependency của nó chạy xong.
+This allows a dependent prerequisite target to prepare properties or check file state, after which the downstream target uses that result to decide whether to run its own work. At the same time, it also means that a skipped target may still have caused all of its dependencies to run.
 
-## 1. Điều kiện của target hoạt động như thế nào?
+## 1. How do target conditions work?
 
-Một target có thể khai báo `if` hoặc `unless`:
+A target can declare `if` or `unless`:
 
 ```xml
 <target name="publish" depends="prepare" if="publish.enabled">
@@ -14,32 +14,32 @@ Một target có thể khai báo `if` hoặc `unless`:
 </target>
 ```
 
-- `if="publish.enabled"`: Ant chạy các task trong target khi property `publish.enabled` đã được đặt.
-- `unless="publish.enabled"`: Ant chạy các task trong target khi property `publish.enabled` chưa được đặt.
+- `if="publish.enabled"`: Ant runs the tasks in the target when property `publish.enabled` is set.
+- `unless="publish.enabled"`: Ant runs the tasks in the target when property `publish.enabled` is not set.
 
-Hai thuộc tính này kiểm tra **property có tồn tại hay không**, không phân tích nội dung của property như một giá trị boolean. Nếu property tồn tại với giá trị chuỗi `false`, điều kiện `if` vẫn được xem là đúng; `unless` cũng xem property đó là đã được đặt.
+These two attributes check **whether the property exists**, rather than parsing the property's content as a boolean value. If the property exists with the string value `false`, the `if` condition is still considered satisfied; `unless` also treats that property as set.
 
-Khi target có `depends`, thứ tự xử lý là:
+When a target has `depends`, the processing order is:
 
 ```text
-Gọi target publish
+Invoke target publish
         |
         v
-Thực hiện các target trong depends
+Execute targets in depends
         |
         v
-Kiểm tra if / unless của publish
+Evaluate if / unless of publish
         |
-        +---- Điều kiện đạt ----> Chạy các task trong publish
+        +---- Condition met ----> Run tasks in publish
         |
-        +---- Điều kiện không đạt -> Bỏ qua các task trong publish
+        +---- Condition not met -> Skip tasks in publish
 ```
 
-Điều kiện được đánh giá lúc Ant chuẩn bị thực hiện target, sau khi dependency hoàn tất. Ant không kiểm tra điều kiện của `publish` trước rồi mới quyết định có chạy `prepare` hay không.
+The condition is evaluated when Ant prepares to execute the target, after its dependencies finish. Ant does not check `publish`'s condition first to decide whether to run `prepare`.
 
-## 2. Property được dependency thiết lập có thể điều khiển target phía sau
+## 2. Properties set by dependencies can control downstream targets
 
-Ví dụ sau có một target chuẩn bị đặt property và một target chỉ thực hiện công việc khi property đó tồn tại:
+The following example has a preparation target that sets a property and a target that executes work only when that property exists:
 
 ```xml
 <project name="conditional-build" default="publish" basedir=".">
@@ -54,27 +54,27 @@ Ví dụ sau có một target chuẩn bị đặt property và một target ch�
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant publish
 ```
 
-Trình tự xảy ra:
+The sequence of events is:
 
-1. Ant bắt đầu xử lý target `publish`.
-2. Vì `publish` phụ thuộc `prepare`, Ant thực hiện `prepare` trước.
-3. Task `<property>` trong `prepare` đặt property `publish.enabled`.
-4. Sau khi dependency hoàn tất, Ant kiểm tra `if="publish.enabled"`.
-5. Property đã tồn tại nên Ant thực hiện task `<echo>` của target `publish`.
+1. Ant begins processing target `publish`.
+2. Because `publish` depends on `prepare`, Ant executes `prepare` first.
+3. The `<property>` task inside `prepare` sets property `publish.enabled`.
+4. After dependencies finish, Ant evaluates `if="publish.enabled"`.
+5. The property exists, so Ant executes the `<echo>` task of target `publish`.
 
-Nếu target `prepare` không đặt property `publish.enabled`, các task trong `publish` sẽ bị bỏ qua. Đây là cách dùng có chủ đích của việc kiểm tra điều kiện sau dependency: dependency có thể phát hiện hoặc chuẩn bị trạng thái mà target chính cần.
+If target `prepare` did not set property `publish.enabled`, the tasks in `publish` would be skipped. This is an intentional use of evaluating conditions after dependencies: a dependency can detect or prepare state that the main target requires.
 
-## 3. Dependency vẫn chạy khi target chính bị bỏ qua
+## 3. Dependencies still run when the main target is skipped
 
-Đây là hệ quả quan trọng nhất của thứ tự xử lý trên. Điều kiện `if` hoặc `unless` của một target chỉ quyết định các task thuộc target đó có được thực hiện hay không. Nó không ngăn Ant chạy các target trong `depends`.
+This is the most important consequence of the processing order above. A target's `if` or `unless` condition determines only whether the tasks belonging to that target execute. It does not stop Ant from running targets in `depends`.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="conditional-build" default="publish" basedir=".">
@@ -88,26 +88,26 @@ Ví dụ:
 </project>
 ```
 
-Chạy khi property chưa được đặt:
+Run when the property is not set:
 
 ```bash
 ant publish
 ```
 
-Kết quả về mặt luồng thực thi:
+Result in terms of execution flow:
 
 ```text
 Preparing files
 publish: skipped because publish.enabled is not set
 ```
 
-Target `prepare` vẫn chạy và in thông báo. Sau đó Ant kiểm tra điều kiện của `publish`, thấy property chưa tồn tại nên bỏ qua task `echo` trong `publish`.
+Target `prepare` still runs and prints its message. Afterward, Ant evaluates `publish`'s condition, finds that the property does not exist, and skips the `echo` task inside `publish`.
 
-Vì vậy, không nên đặt một công việc tốn thời gian hoặc có side effect vào dependency của target chỉ với hy vọng điều kiện của target chính sẽ ngăn công việc đó. Nếu cần điều kiện hóa cả chuỗi công việc, phải thiết kế điều kiện cho các target thực sự cần được bỏ qua hoặc tổ chức lại luồng gọi target.
+Therefore, do not put expensive work or work with side effects into a target's dependencies hoping that the main target's condition will prevent that work. If an entire chain of work needs to be conditional, conditions must be designed for the targets that actually need to be skipped, or the target invocation flow must be reorganized.
 
-## 4. Dùng condition để kiểm tra giá trị thay vì chỉ kiểm tra sự tồn tại
+## 4. Using condition to check values instead of only checking existence
 
-Thuộc tính `if` của target không có nghĩa là giá trị property phải là `true`. Ví dụ:
+The `if` attribute on a target does not mean the property's value must be `true`. Example:
 
 ```xml
 <property name="publish.enabled" value="false"/>
@@ -117,9 +117,9 @@ Thuộc tính `if` của target không có nghĩa là giá trị property phải
 </target>
 ```
 
-Target `publish` vẫn chạy vì `publish.enabled` đã được đặt. Ant không chuyển chuỗi `false` thành boolean false khi xử lý thuộc tính `if` cổ điển của target.
+Target `publish` still runs because `publish.enabled` is set. Ant does not convert the string `false` into boolean false when handling the classic target `if` attribute.
 
-Nếu cần kiểm tra giá trị, hãy dùng task `<condition>` để chỉ đặt một property kết quả khi biểu thức đúng:
+If you need to check a value, use the `<condition>` task so a result property is set only when the expression is true:
 
 ```xml
 <project name="conditional-build" default="publish" basedir=".">
@@ -137,27 +137,27 @@ Nếu cần kiểm tra giá trị, hãy dùng task `<condition>` để chỉ đ�
 </project>
 ```
 
-Chạy với môi trường mặc định:
+Run with the default environment:
 
 ```bash
 ant publish
 ```
 
-Property `environment` có giá trị `dev`, biểu thức `equals` sai và `publish.enabled` không được tạo. Sau khi target `prepare` kết thúc, điều kiện của `publish` không đạt nên task bên trong bị bỏ qua.
+Property `environment` has the value `dev`, the `equals` expression is false, and `publish.enabled` is not created. After target `prepare` finishes, `publish`'s condition is not met, so its inner task is skipped.
 
-Chạy với môi trường production:
+Run with the production environment:
 
 ```bash
 ant -Denvironment=production publish
 ```
 
-Property do dòng lệnh truyền vào có sẵn trước khi các target chạy. Trong `prepare`, task `<condition>` so sánh giá trị và đặt `publish.enabled` khi môi trường là `production`. Khi Ant kiểm tra target `publish` sau dependency, property đã tồn tại nên target được thực hiện.
+The command-line property is available before targets run. Inside `prepare`, the `<condition>` task compares values and sets `publish.enabled` when the environment is `production`. When Ant evaluates target `publish` after its dependency, the property exists, so the target executes.
 
-Lưu ý: không dùng `-Dpublish.enabled=false` để biểu diễn trạng thái tắt nếu target đang dùng `if="publish.enabled"`. Property đó vẫn tồn tại. Hãy truyền một giá trị đầu vào như `environment` hoặc `publish.mode`, rồi dùng `<condition>` để tạo property cờ riêng.
+Note: do not use `-Dpublish.enabled=false` to represent an off state if the target uses `if="publish.enabled"`. That property still exists. Pass an input value such as `environment` or `publish.mode`, then use `<condition>` to create a separate flag property.
 
-## 5. Dùng unless để bỏ qua target khi một property đã được đặt
+## 5. Using unless to skip a target when a property is set
 
-`unless` là cách viết điều kiện ngược theo sự tồn tại của property. Ví dụ, target `upload` chỉ chạy khi property `skip.upload` chưa tồn tại:
+`unless` expresses the inverse condition based on property existence. For example, target `upload` runs only when property `skip.upload` does not exist:
 
 ```xml
 <target name="upload" depends="package" unless="skip.upload">
@@ -165,34 +165,34 @@ Lưu ý: không dùng `-Dpublish.enabled=false` để biểu diễn trạng thá
 </target>
 ```
 
-Nếu gọi:
+If invoked as:
 
 ```bash
 ant upload
 ```
 
-và `skip.upload` chưa được đặt, Ant chạy các task trong `upload` sau khi `package` hoàn tất.
+and `skip.upload` is not set, Ant runs the tasks inside `upload` after `package` finishes.
 
-Nếu gọi:
+If invoked as:
 
 ```bash
 ant -Dskip.upload=yes upload
 ```
 
-Ant vẫn chạy dependency `package` trước. Sau đó property `skip.upload` được phát hiện, vì vậy các task trong target `upload` bị bỏ qua.
+Ant still runs dependency `package` first. Afterward, property `skip.upload` is detected, so the tasks inside target `upload` are skipped.
 
-| Property `skip.upload` | Kết quả điều kiện `unless` | Task trong `upload` |
+| Property `skip.upload` | `unless` condition result | Tasks in `upload` |
 |---|---|---|
-| Chưa được đặt | Đạt | Được chạy |
-| Được đặt thành `yes` | Không đạt | Bị bỏ qua |
-| Được đặt thành `false` | Không đạt | Bị bỏ qua |
-| Được đặt thành chuỗi rỗng | Không đạt vì property vẫn tồn tại | Bị bỏ qua |
+| Not set | Met | Executed |
+| Set to `yes` | Not met | Skipped |
+| Set to `false` | Not met | Skipped |
+| Set to empty string | Not met because property still exists | Skipped |
 
-Giá trị cụ thể không quan trọng với `unless` cổ điển; chỉ cần property đã tồn tại là target bị bỏ qua.
+The specific value does not matter with classic `unless`; merely having the property exist causes the target to be skipped.
 
-## 6. Dùng dependency để phát hiện trạng thái file
+## 6. Using dependencies to detect file state
 
-Một tình huống thực tế là kiểm tra artifact đã tồn tại hay chưa trước khi thực hiện bước tiếp theo. Task `<available>` có thể đặt property nếu file tồn tại.
+A practical scenario is checking whether an artifact already exists before performing the next step. The `<available>` task can set a property if a file exists.
 
 ```xml
 <project name="artifact-flow" default="upload" basedir=".">
@@ -213,15 +213,15 @@ Một tình huống thực tế là kiểm tra artifact đã tồn tại hay ch�
 </project>
 ```
 
-Khi gọi `ant upload`, Ant chạy `check-artifact` trước. Nếu file tồn tại, task `<available>` đặt `artifact.ready`, sau đó target `upload` được thực hiện. Nếu file không tồn tại, target `upload` bị bỏ qua.
+When invoking `ant upload`, Ant runs `check-artifact` first. If the file exists, `<available>` sets `artifact.ready`, and target `upload` then executes. If the file does not exist, target `upload` is skipped.
 
-Khi gọi `ant report-missing`, cùng dependency được thực hiện trước. Nếu file không tồn tại, `artifact.ready` không được đặt nên target `report-missing` chạy. Trong cùng một lần gọi Ant, property đã được đặt không thể bị xóa hoặc đổi giá trị bằng một lần khai báo property khác; nếu cần kiểm tra trạng thái mới sau khi file thay đổi, hãy chạy một tiến trình build mới hoặc thiết kế lại luồng build để kiểm tra đúng thời điểm.
+When invoking `ant report-missing`, the same dependency executes first. If the file does not exist, `artifact.ready` is not set, so target `report-missing` runs. Within the same Ant invocation, a property once set cannot be unset or changed by another property declaration; if new state must be checked after files change, run a new build process or redesign the build flow to check at the right time.
 
-Ví dụ này cho thấy dependency không chỉ dùng để đảm bảo thứ tự compile/package. Nó còn có thể chuẩn bị thông tin để target phía sau quyết định có thực hiện công việc hay không.
+This example shows that dependencies are not only for ensuring compile/package ordering. They can also prepare information so a downstream target can decide whether to perform its work.
 
-## 7. Điều kiện của một target không điều khiển dependency của nó
+## 7. A target's condition does not control its dependencies
 
-Xem đồ thị sau:
+Consider the following graph:
 
 ```text
 deploy (if="deploy.enabled")
@@ -233,17 +233,17 @@ deploy (if="deploy.enabled")
                                    +-- depends: compile
 ```
 
-Khi gọi `ant deploy`, Ant thực hiện `compile`, rồi `test`, rồi `package`. Chỉ sau khi chuỗi dependency hoàn tất, Ant mới kiểm tra `deploy.enabled` để quyết định có chạy task của `deploy` hay không.
+When invoking `ant deploy`, Ant executes `compile`, then `test`, then `package`. Only after the dependency chain finishes does Ant check `deploy.enabled` to decide whether to run `deploy`'s tasks.
 
-Nếu `deploy.enabled` chưa được đặt, kết quả là phần deploy bị bỏ qua nhưng compile, test và package vẫn đã chạy. Đây không phải lỗi của Ant; đó là ngữ nghĩa được thiết kế của target condition.
+If `deploy.enabled` is not set, the deploy step is skipped, yet `compile`, `test`, and `package` have still run. This is not an Ant bug; it is the designed semantics of target conditions.
 
-Nếu yêu cầu là không chạy cả compile, test và package khi không deploy, hãy xem xét lại đồ thị target. Có thể tách các bước thành hai entry point khác nhau, hoặc dùng một target điều phối không khai báo các bước tốn kém trong `depends` mà chỉ gọi nhánh cần thiết khi điều kiện đã đạt. Khi thiết kế nhánh có điều kiện, cần bảo đảm dependency của từng target vẫn được thực hiện đúng và không vô tình bỏ qua bước bắt buộc.
+If the requirement is not to run `compile`, `test`, and `package` at all when not deploying, reconsider the target graph. You can split the steps into two different entry points, or use an orchestration target that does not declare expensive steps in `depends` and instead invokes the needed branch only once the condition is met. When designing conditional branches, ensure each target's dependencies still execute properly without accidentally skipping mandatory steps.
 
-## 8. Phân biệt điều kiện target và điều kiện task
+## 8. Distinguishing target conditions from task conditions
 
-Điều kiện đặt trên `<target>` quyết định target có chạy các task bên trong sau khi dependency hoàn tất hay không. Đây là chủ đề chính của bài học.
+A condition placed on `<target>` determines whether the target runs its inner tasks after dependencies complete. This is the main topic of this lesson.
 
-Ant cũng có cơ chế điều kiện ở mức task. Từ Ant 1.9.1, có thể dùng namespace `ant:if` và `ant:unless` cho task để kiểm tra trạng thái property ngay tại task. Ví dụ:
+Ant also has task-level condition mechanisms. Since Ant 1.9.1, you can use the `ant:if` and `ant:unless` namespaces on tasks to check property state directly at the task level. Example:
 
 ```xml
 <project name="task-condition"
@@ -258,35 +258,35 @@ Ant cũng có cơ chế điều kiện ở mức task. Từ Ant 1.9.1, có thể
 </project>
 ```
 
-Điều kiện task được xét khi task đó được thực thi trong target. Nó không thay đổi thứ tự xử lý dependency của target. Cú pháp namespace và loại điều kiện cần dùng đúng theo phiên bản Ant của dự án; không nhầm cú pháp `if:set` của task với thuộc tính `if="property"` cổ điển trên target.
+Task conditions are evaluated when that task is executed inside the target. They do not alter the processing order of target dependencies. Namespace syntax and condition types must match your project's Ant version; do not confuse task `if:set` syntax with the classic `if="property"` attribute on targets.
 
-## 9. Những lỗi hiểu nhầm thường gặp
+## 9. Common misconceptions
 
-| Hiểu nhầm | Hành vi thực tế | Cách xử lý |
+| Misconception | Actual behavior | How to handle |
 |---|---|---|
-| Target có `if` sai thì dependency không chạy | Dependency chạy trước khi điều kiện của target được kiểm tra | Đưa điều kiện vào đúng target cần bỏ qua hoặc tổ chức lại luồng gọi |
-| `if="flag"` kiểm tra flag có giá trị `true` | Nó kiểm tra property có tồn tại | Dùng `<condition>` để so sánh giá trị và chỉ tạo property kết quả khi đúng |
-| `unless="flag"` chỉ bỏ qua khi flag có giá trị `true` | Chỉ cần property tồn tại, bất kể giá trị | Dùng property riêng có quy ước rõ ràng |
-| Đặt property bên trong target có thể quyết định `if` của chính target đó | Điều kiện target được xét trước khi các task trong target chạy | Đặt property trong dependency hoặc trước khi gọi target |
-| Bỏ qua target nghĩa là không có công việc nào được chạy | Các dependency có thể đã chạy xong | Kiểm tra toàn bộ đồ thị dependency khi phân tích side effect |
-| Property có thể đổi giá trị ở dependency sau khi đã đặt từ command line | Property Ant bất biến; giá trị đã đặt thường không bị ghi đè | Dùng property đầu vào riêng và tạo property kết quả mới |
+| If a target's `if` is false, dependencies will not run | Dependencies run before the target's condition is evaluated | Put the condition on the exact targets to skip or reorganize the invocation flow |
+| `if="flag"` checks whether `flag` equals `true` | It checks whether the property exists | Use `<condition>` to compare values and create a result property only when true |
+| `unless="flag"` skips only when `flag` equals `true` | Any existing property triggers skipping, regardless of value | Use separate properties with clear conventions |
+| Setting a property inside a target can control `if` on that same target | Target conditions are evaluated before tasks inside the target run | Set the property in a dependency or before invoking the target |
+| Skipping a target means no work was executed | Dependencies may have already finished running | Inspect the full dependency graph when analyzing side effects |
+| A property can be reassigned in a dependency after being set on the command line | Ant properties are immutable; already-set values usually are not overwritten | Use separate input properties and create new result properties |
 
-## 10. Bài tập thực hành
+## 10. Practice exercise
 
-Tạo một `build.xml` có ba target `prepare`, `publish` và `report`:
+Create a `build.xml` with three targets `prepare`, `publish`, and `report`:
 
-1. Trong `prepare`, dùng `<condition>` để đặt `publish.enabled` khi property `environment` bằng `production`.
-2. Cho `publish` phụ thuộc `prepare` và dùng `if="publish.enabled"`.
-3. Cho `report` phụ thuộc `prepare` và dùng `unless="publish.enabled"`.
-4. Chạy `ant publish report` với môi trường mặc định `dev`, ghi lại target nào thực hiện task.
-5. Chạy `ant -Denvironment=production publish report` và so sánh kết quả.
-6. Thêm một target `expensive-check` vào dependency của `publish`, đặt một `<echo>` trong target đó rồi chạy với môi trường `dev`. Quan sát rằng `expensive-check` vẫn chạy dù task trong `publish` bị bỏ qua.
-7. Thử truyền `-Dpublish.enabled=false` và giải thích vì sao `if="publish.enabled"` vẫn đạt.
+1. Inside `prepare`, use `<condition>` to set `publish.enabled` when property `environment` equals `production`.
+2. Make `publish` depend on `prepare` and use `if="publish.enabled"`.
+3. Make `report` depend on `prepare` and use `unless="publish.enabled"`.
+4. Run `ant publish report` with the default environment `dev`, and note which target executes its task.
+5. Run `ant -Denvironment=production publish report` and compare the results.
+6. Add an `expensive-check` target to `publish`'s dependencies, put an `<echo>` in that target, and run with environment `dev`. Observe that `expensive-check` still runs even though the task in `publish` is skipped.
+7. Try passing `-Dpublish.enabled=false` and explain why `if="publish.enabled"` is still satisfied.
 
-Sau bài tập, người học cần tự giải thích được thời điểm Ant đánh giá `if`/`unless`, sự khác nhau giữa property tồn tại và property mang giá trị boolean, cũng như ảnh hưởng của điều kiện target lên các task trong dependency graph.
+After this exercise, learners should be able to explain when Ant evaluates `if`/`unless`, the difference between an existing property and a boolean-valued property, as well as the impact of target conditions on tasks in the dependency graph.
 
-## 11. Ghi nhớ khi thiết kế build
+## 11. Takeaways for build design
 
-Khi đọc một target có `depends`, hãy lần theo dependency trước, sau đó mới xét điều kiện của target đó. Property do dependency tạo ra có thể được dùng để bật hoặc tắt phần task của target phía sau. Nhưng điều kiện target không phải một công tắc bao quanh toàn bộ dependency graph.
+When reading a target with `depends`, trace its dependencies first, and only then evaluate that target's condition. Properties created by dependencies can be used to enable or disable the task body of downstream targets. However, a target condition is not a switch wrapping its entire dependency graph.
 
-Thiết kế rõ điều này giúp tránh chạy nhầm các bước có side effect, tránh hiểu sai việc build bị bỏ qua và giúp cấu trúc `build.xml` dễ dự đoán hơn. Hãy dùng `depends` để biểu diễn thứ tự bắt buộc; dùng `if`/`unless` để điều khiển phần việc của target theo trạng thái đã được chuẩn bị trước đó.
+Designing with this clearly in mind helps avoid accidentally running steps with side effects, prevents misunderstandings about skipped builds, and makes `build.xml` structure more predictable. Use `depends` to express required ordering; use `if`/`unless` to control a target's work based on previously prepared state.

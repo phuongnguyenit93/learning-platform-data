@@ -1,601 +1,601 @@
-# Rà soát tiêu chí khi mục tiêu hoặc điều kiện sản phẩm thay đổi
+# Reviewing Criteria When Product Goals or Conditions Change
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao tiêu chí chất lượng cần được rà soát khi mục tiêu, người dùng, môi trường hoặc điều kiện vận hành của sản phẩm thay đổi.
-- Phân biệt mục tiêu chất lượng, yêu cầu chất lượng, tiêu chí chấp nhận, SLI, SLO, ngưỡng cảnh báo và điều kiện phát hành.
-- Nhận diện các tín hiệu kích hoạt việc rà soát tiêu chí, bao gồm thay đổi nghiệp vụ, kiến trúc, dữ liệu, tải, dependency, bảo mật và quy định.
-- Đánh giá ảnh hưởng của thay đổi đến các thuộc tính chất lượng và các bên liên quan.
-- Viết lại tiêu chí theo cách đo được, có ngữ cảnh, nguồn đo, cửa sổ đánh giá và điều kiện đạt/không đạt rõ ràng.
-- Xử lý xung đột giữa các mục tiêu chất lượng và lựa chọn đánh đổi có căn cứ.
-- Cập nhật phạm vi kiểm thử, dữ liệu, môi trường, giám sát và cổng chất lượng tương ứng với tiêu chí mới.
-- Quản lý phiên bản, phê duyệt, ngoại lệ và truy vết để bảo đảm tiêu chí luôn phù hợp với sản phẩm.
+- Explain why quality criteria must be reviewed when product goals, users, environments, or operational conditions change.
+- Distinguish quality goals, quality requirements, acceptance criteria, SLIs, SLOs, alert thresholds, and release conditions.
+- Recognize triggers for reviewing criteria, including business, architectural, data, load, dependency, security, and regulatory changes.
+- Assess the impact of changes on quality attributes and stakeholders.
+- Rewrite criteria to be measurable with clear context, measurement sources, evaluation windows, and pass/fail conditions.
+- Resolve conflicts among quality goals and select justified trade-offs.
+- Update test scope, data, environments, monitoring, and quality gates to align with new criteria.
+- Manage versioning, approvals, exceptions, and traceability to ensure criteria remain aligned with the product.
 
-## 1. Vì sao phải rà soát tiêu chí chất lượng?
+## 1. Why Review Quality Criteria?
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, tiêu chí chất lượng xác định mức độ mà sản phẩm phải đáp ứng các kỳ vọng về chức năng và thuộc tính vận hành. Chúng cung cấp căn cứ để thiết kế kiểm thử, đánh giá kết quả, quyết định phát hành và theo dõi chất lượng sau triển khai.
+Within **VALIDATION_TESTING_STRATEGY**, quality criteria define how well a product must satisfy functional expectations and operational attributes. They provide the basis for test design, result evaluation, release decisions, and post-deployment quality tracking.
 
-Tiêu chí từng phù hợp ở một giai đoạn có thể không còn phù hợp khi sản phẩm thay đổi. Một ứng dụng ban đầu chỉ phục vụ một nhóm nội bộ có thể mở rộng cho hàng nghìn khách hàng; một API vốn chỉ được gọi trong mạng nội bộ có thể trở thành giao diện đối tác; một quy trình thanh toán đơn giản có thể bổ sung nhiều phương thức, nhiều loại tiền tệ và xử lý bất đồng bộ. Khi mục tiêu hoặc điều kiện thay đổi, ngưỡng chất lượng cũ có thể quá lỏng, quá chặt hoặc đo sai điều người dùng thực sự quan tâm.
+Criteria suitable at one stage may no longer fit when the product evolves. An application initially serving an internal team may expand to thousands of customers; an API once called only inside an internal network may become a partner interface; a simple payment flow may add multiple methods, currencies, and asynchronous processing. When goals or conditions shift, old quality thresholds may become too loose, too strict, or measure the wrong things users actually care about.
 
-Nếu không rà soát, nhóm có thể tiếp tục kiểm thử theo những giả định đã lỗi thời. Pipeline vẫn xanh nhưng không bảo vệ rủi ro mới; SLO không phản ánh trải nghiệm hiện tại; dữ liệu test không đại diện cho quy mô mới; hoặc tiêu chí bảo mật không bao phủ luồng truy cập mới. Ngược lại, nếu thay đổi tiêu chí tùy tiện sau khi kết quả không đạt, tổ chức có thể làm mất tính khách quan và hạ thấp chất lượng mà không có quyết định minh bạch.
+Without review, teams may continue testing under outdated assumptions. Pipelines stay green yet fail to guard new risks; SLOs fail to reflect current experience; test data no longer represents the new scale; or security criteria miss new access flows. Conversely, changing criteria arbitrarily after failing results compromises objectivity and lowers quality without transparent decisions.
 
-Rà soát tiêu chí là hoạt động có chủ đích nhằm xác nhận tiêu chí hiện tại còn phù hợp hay cần sửa đổi, bổ sung, loại bỏ hoặc phân tầng theo bối cảnh. Hoạt động này không nhất thiết diễn ra theo lịch cố định בלבד; nó cần được kích hoạt khi xuất hiện thay đổi có khả năng làm thay đổi kỳ vọng hoặc rủi ro chất lượng.
+Reviewing criteria is an intentional activity confirming whether current criteria still fit or require modification, addition, removal, or context-based tiering. This activity does not occur solely on a fixed schedule; it should trigger whenever changes arise that can shift quality expectations or risks.
 
-Rà soát đúng lúc giúp:
+Timely reviews help:
 
-- Bảo đảm kiểm thử đo đúng điều người dùng và nghiệp vụ cần.
-- Phát hiện yêu cầu chất lượng mới trước khi triển khai thay đổi.
-- Tránh giữ lại ngưỡng đã lỗi thời hoặc không còn khả thi.
-- Làm rõ đánh đổi giữa tốc độ, độ tin cậy, bảo mật, chi phí và khả năng mở rộng.
-- Cập nhật test, dữ liệu, môi trường, monitoring và điều kiện phát hành đồng bộ.
-- Ghi nhận ai phê duyệt thay đổi và rủi ro nào được chấp nhận.
+- Ensure tests measure what users and the business truly need.
+- Detect new quality requirements before deploying changes.
+- Avoid retaining outdated or infeasible thresholds.
+- Clarify trade-offs among speed, reliability, security, cost, and scalability.
+- Synchronize updates to tests, data, environments, monitoring, and release conditions.
+- Record who approved changes and which risks were accepted.
 
-## 2. Phân biệt các loại tiêu chí và mục tiêu chất lượng
+## 2. Distinguishing Types of Quality Criteria and Goals
 
-Trước khi rà soát, cần hiểu chính xác đối tượng đang được điều chỉnh. Các thuật ngữ có thể được tổ chức sử dụng khác nhau, vì vậy nhóm nên thống nhất định nghĩa trong dự án.
+Before reviewing, understand precisely what is being adjusted. Organizations may use terms differently, so teams should align on definitions within the project.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Mục tiêu chất lượng | Kết quả rộng mà sản phẩm cần đạt | Người dùng có thể hoàn tất thanh toán đáng tin cậy trong giờ cao điểm. |
-| Yêu cầu chất lượng | Mô tả thuộc tính hoặc điều kiện sản phẩm cần đáp ứng | Hệ thống phải duy trì tính sẵn sàng và bảo vệ giao dịch khỏi ghi nhận trùng. |
-| Tiêu chí chấp nhận | Điều kiện cụ thể để chấp nhận một chức năng hoặc thay đổi | Khi callback thanh toán được gửi lặp, chỉ một giao dịch được ghi nhận thành công. |
-| SLI (Service Level Indicator) | Chỉ số đo lường một khía cạnh của dịch vụ | Tỷ lệ request hợp lệ hoàn tất trong thời gian quy định. |
-| SLO (Service Level Objective) | Mục tiêu định lượng cho một SLI trong cửa sổ xác định | 99,9% request thuộc phạm vi đo hoàn tất trong 500 ms trong cửa sổ 30 ngày. |
-| SLA (Service Level Agreement) | Cam kết dịch vụ có tính thỏa thuận với bên sử dụng | Mức dịch vụ và cách xử lý khi không đáp ứng theo hợp đồng. |
-| Ngưỡng cảnh báo | Mức kích hoạt điều tra hoặc hành động vận hành | Tỷ lệ lỗi vượt 1% trong 10 phút. |
-| Cổng chất lượng/phát hành | Điều kiện phải đáp ứng trước khi chuyển giai đoạn | Không còn lỗi bảo mật nghiêm trọng chưa được xử lý hoặc chấp nhận theo quy trình. |
+| Quality goal | Broad outcome the product must achieve | Users can complete payments reliably during peak hours. |
+| Quality requirement | Description of an attribute or condition the product must meet | The system must maintain availability and protect transactions from duplicate recording. |
+| Acceptance criterion | Specific condition to accept a feature or change | When a payment callback arrives twice, only one successful transaction is recorded. |
+| SLI (Service Level Indicator) | Metric measuring an aspect of service | Proportion of valid requests completing within the specified time. |
+| SLO (Service Level Objective) | Quantitative target for an SLI over a defined window | 99.9% of in-scope requests complete within 500 ms over a 30-day window. |
+| SLA (Service Level Agreement) | Agreed service commitment with consumers | Service levels and remedies per contract when unmet. |
+| Alert threshold | Level triggering investigation or operational action | Error rate exceeds 1% for 10 minutes. |
+| Quality / release gate | Condition required before advancing stages | No unresolved critical security defects remain outside approved process. |
 
-Không nên dùng các khái niệm này thay thế lẫn nhau. SLI là cách đo, SLO là mục tiêu cho chỉ số, còn SLA là cam kết với bên liên quan theo thỏa thuận. Một tiêu chí chấp nhận cho tính năng có thể được kiểm tra bằng test case; một SLO vận hành cần được đo liên tục bằng telemetry phù hợp.
+Do not use these terms interchangeably. An SLI is the measurement, an SLO is the metric target, and an SLA is a contractual commitment to stakeholders. Feature acceptance criteria can be verified by test cases; operational SLOs require continuous measurement via appropriate telemetry.
 
-### 2.1. Tiêu chí cần có ngữ cảnh
+### 2.1. Criteria Need Context
 
-Một con số không có phạm vi và điều kiện đo thường không đủ để làm tiêu chí. Ví dụ “thời gian phản hồi dưới 500 ms” cần làm rõ:
+A number without scope and measurement conditions is rarely sufficient as a criterion. For instance, "response time under 500 ms" needs clarification:
 
-- Endpoint hoặc hành trình nào được đo?
-- Đo từ phía client, gateway hay service?
-- Dùng p50, p95 hay p99?
-- Tải, kích thước dữ liệu và cấu hình môi trường ra sao?
-- Cửa sổ đo kéo dài bao lâu?
-- Request lỗi hoặc timeout được tính như thế nào?
-- Có loại trừ warm-up, health check hoặc traffic nội bộ không?
+- Which endpoint or journey is measured?
+- Measured from client, gateway, or service?
+- Using p50, p95, or p99?
+- What are load, data size, and environment configuration?
+- How long is the measurement window?
+- How are errored or timed-out requests counted?
+- Are warm-up, health checks, or internal traffic excluded?
 
-Nếu thiếu ngữ cảnh, hai nhóm có thể báo cáo cùng một con số nhưng đang đo hai hiện tượng khác nhau.
+Without context, two teams may report the exact same number while measuring two different phenomena.
 
-## 3. Những thay đổi kích hoạt việc rà soát
+## 3. Changes That Trigger a Review
 
-Rà soát tiêu chí nên được kích hoạt bởi các thay đổi có khả năng ảnh hưởng đến kỳ vọng chất lượng hoặc cách đo. Không phải mọi thay đổi nhỏ đều cần xem lại toàn bộ tiêu chí; cần xác định phạm vi tương ứng.
+Criteria reviews should trigger upon changes capable of affecting quality expectations or measurement methods. Not every minor change warrants revisiting all criteria; scope the review proportionately.
 
-### 3.1. Thay đổi mục tiêu và chiến lược sản phẩm
+### 3.1. Changes in Product Goals and Strategy
 
-- Sản phẩm chuyển từ thử nghiệm sang vận hành chính thức.
-- Mở rộng từ người dùng nội bộ sang khách hàng bên ngoài.
-- Thay đổi phân khúc, thị trường hoặc mô hình doanh thu.
-- Bổ sung hành trình nghiệp vụ cốt lõi hoặc kênh sử dụng mới.
-- Thay đổi cam kết trải nghiệm hoặc mức dịch vụ với khách hàng.
-- Tăng mức độ quan trọng của hệ thống đối với hoạt động tổ chức.
+- Product transitions from pilot to official operations.
+- Expanding from internal users to external customers.
+- Changing segments, markets, or revenue models.
+- Adding core business journeys or new usage channels.
+- Changing experience commitments or customer service levels.
+- Increasing criticality of the system to organizational operations.
 
-Ví dụ, một công cụ báo cáo nội bộ trước đây chấp nhận hoàn tất trong vài phút có thể cần phản hồi gần thời gian thực khi được đưa vào màn hình điều hành trực tiếp.
+For example, an internal reporting tool that previously tolerated taking several minutes may need near-real-time response once placed on a live operations dashboard.
 
-### 3.2. Thay đổi người dùng và cách sử dụng
+### 3.2. Changes in Users and Usage Patterns
 
-- Số lượng người dùng hoặc số tenant tăng đáng kể.
-- Thêm nhóm người dùng có kỹ năng, thiết bị hoặc nhu cầu truy cập khác.
-- Tỷ lệ hành trình đọc/ghi thay đổi.
-- Tăng giao dịch theo mùa vụ hoặc chiến dịch.
-- Người dùng bắt đầu sử dụng tính năng theo cách chưa được dự đoán.
-- Yêu cầu về ngôn ngữ, khả năng truy cập hoặc trải nghiệm đa thiết bị thay đổi.
+- Significant growth in user count or tenant count.
+- Adding user groups with different skills, devices, or accessibility needs.
+- Shifts in read/write journey ratios.
+- Seasonal or campaign-driven transaction spikes.
+- Users beginning to use features in unanticipated ways.
+- Changes in language, accessibility, or multi-device experience demands.
 
-### 3.3. Thay đổi kiến trúc và công nghệ
+### 3.3. Changes in Architecture and Technology
 
-- Tách hoặc hợp nhất service, chuyển sang kiến trúc phân tán.
-- Thay database, cache, queue, runtime hoặc nền tảng triển khai.
-- Chuyển từ xử lý đồng bộ sang bất đồng bộ.
-- Bổ sung multi-region, autoscaling hoặc disaster recovery.
-- Thay đổi giao thức, API, event schema hoặc ranh giới trust.
-- Nâng cấp dependency có thay đổi hành vi, hiệu năng hoặc bảo mật.
+- Splitting or merging services, moving to distributed architecture.
+- Changing databases, caches, queues, runtimes, or deployment platforms.
+- Moving from synchronous to asynchronous processing.
+- Adding multi-region, autoscaling, or disaster recovery.
+- Changing protocols, APIs, event schemas, or trust boundaries.
+- Upgrading dependencies with behavioral, performance, or security shifts.
 
-### 3.4. Thay đổi dữ liệu
+### 3.4. Changes in Data
 
-- Tăng kích thước, tốc độ tăng hoặc mức độ đa dạng dữ liệu.
-- Thêm trường, trạng thái, quan hệ hoặc kiểu dữ liệu mới.
-- Thay đổi chính sách lưu trữ, xóa, ẩn danh hoặc đồng bộ.
-- Dữ liệu có phân bố hoặc mức độ thiếu khác trước.
-- Thêm dữ liệu nhạy cảm hoặc yêu cầu kiểm soát truy cập mới.
+- Growth in data size, growth rate, or variety.
+- Adding new fields, states, relationships, or data types.
+- Changing retention, deletion, anonymization, or sync policies.
+- Data distributions or missingness differing from before.
+- Adding sensitive data or new access control requirements.
 
-### 3.5. Thay đổi rủi ro và bối cảnh bên ngoài
+### 3.5. Changes in Risk and External Context
 
-- Xuất hiện lỗ hổng, sự cố hoặc kiểu tấn công mới.
-- Quy định, tiêu chuẩn, hợp đồng hoặc yêu cầu kiểm toán thay đổi.
-- Nhà cung cấp thay đổi SLA, API, quota hoặc khu vực triển khai.
-- Hệ thống được dùng trong quy trình quan trọng hơn.
-- Hậu quả của mất dữ liệu, gián đoạn hoặc sai giao dịch tăng lên.
+- Emerging vulnerabilities, incidents, or attack patterns.
+- Changes in regulations, standards, contracts, or audit requirements.
+- Providers changing SLAs, APIs, quotas, or deployment regions.
+- System adopted into more critical workflows.
+- Increasing consequences of data loss, outages, or transaction errors.
 
-### 3.6. Tín hiệu từ vận hành và kiểm thử
+### 3.6. Signals from Operations and Testing
 
-- SLO thường xuyên không đạt hoặc có xu hướng suy giảm.
-- Nhiều lỗi lọt qua kiểm thử dù các cổng hiện tại đều Pass.
-- Test flaky hoặc không còn đại diện cho môi trường thực tế.
-- Alert tạo quá nhiều cảnh báo giả hoặc không phát hiện sự cố quan trọng.
-- Chi phí vận hành hoặc tài nguyên vượt ngân sách.
-- Người dùng phản ánh chất lượng không phù hợp dù metric kỹ thuật vẫn đạt.
+- SLOs repeatedly missed or trending downward.
+- Defects escaping testing despite current gates passing.
+- Flaky tests or tests no longer representing live environments.
+- Alerts generating excessive false alarms or missing critical incidents.
+- Operational or resource costs exceeding budget.
+- Users reporting poor quality even when technical metrics pass.
 
-## 4. Xác định điều gì đã thay đổi trong bối cảnh sản phẩm
+## 4. Identifying What Changed in the Product Context
 
-Trước khi sửa tiêu chí, hãy mô tả bối cảnh cũ và mới. Nếu chỉ thấy một chỉ số thay đổi mà không hiểu nguyên nhân, nhóm có thể điều chỉnh sai mục tiêu.
+Before modifying criteria, document the old and new contexts. Seeing a metric shift without understanding its cause can lead the team to adjust the wrong target.
 
-### 4.1. Lập bản tóm tắt bối cảnh
+### 4.1. Build a Context Summary
 
-Ghi nhận:
+Record:
 
-- Mục tiêu sản phẩm trước và sau thay đổi.
-- Nhóm người dùng, tenant, thị trường và hành trình liên quan.
-- Quy mô, tần suất và kiểu workload.
-- Kiến trúc, dependency và môi trường triển khai.
-- Dữ liệu, trạng thái và quy trình nghiệp vụ.
-- Rủi ro, quy định và cam kết dịch vụ.
-- Những giả định cũ không còn đúng.
+- Product goals before and after the change.
+- Relevant user groups, tenants, markets, and journeys.
+- Scale, frequency, and workload patterns.
+- Architecture, dependencies, and deployment environments.
+- Data, states, and business processes.
+- Risks, regulations, and service commitments.
+- Old assumptions that no longer hold.
 
-### 4.2. Phân biệt tín hiệu với nguyên nhân
+### 4.2. Distinguish Signals from Root Causes
 
-Ví dụ, p95 tăng từ 400 ms lên 900 ms có thể do lượng người dùng tăng, truy vấn mới, cache miss, database thay đổi, dependency chậm hoặc máy phát tải bị giới hạn. Không nên lập tức nới SLO lên 1 giây. Trước tiên cần xác định thay đổi nào gây ra hiện tượng và liệu mục tiêu người dùng có thực sự thay đổi hay không.
+For example, p95 rising from 400 ms to 900 ms could stem from user growth, new queries, cache misses, database changes, slow dependencies, or a throttled load generator. Do not immediately relax the SLO to 1 second. First identify which change caused the symptom and whether user goals truly shifted.
 
-### 4.3. Xác định phạm vi ảnh hưởng
+### 4.3. Determine Blast Radius
 
-Liệt kê các thuộc tính chất lượng, hành trình, thành phần, nhóm người dùng và môi trường có thể bị tác động. Có thể dùng dependency map, phân tích dữ liệu, lịch sử sự cố, trace, test coverage và trao đổi với owner để tìm vùng ảnh hưởng.
+List quality attributes, journeys, components, user groups, and environments potentially affected. Dependency maps, data analysis, incident history, traces, test coverage, and discussions with owners help map impacted areas.
 
-Không nên rà soát một tiêu chí tách rời các tiêu chí liên quan. Ví dụ, tăng thời gian timeout có thể cải thiện tỷ lệ request hoàn tất nhưng làm tăng thời gian chờ, số request đồng thời và mức sử dụng connection.
+Do not review one criterion in isolation from related criteria. For instance, increasing timeouts can improve request completion rate yet increase wait time, concurrent requests, and connection usage.
 
-## 5. Rà soát theo các thuộc tính chất lượng
+## 5. Reviewing by Quality Attributes
 
-Khi mục tiêu hoặc điều kiện thay đổi, cần xem thuộc tính nào bị ảnh hưởng. Có thể dùng mô hình chất lượng sản phẩm của tổ chức hoặc các nhóm thuộc tính phổ biến làm khung tham chiếu.
+When goals or conditions change, examine which attributes are affected. Use the organization's product quality model or common attribute groups as a reference frame.
 
-### 5.1. Tính phù hợp chức năng
+### 5.1. Functional Suitability
 
-Rà soát:
+Review:
 
-- Yêu cầu hoặc quy tắc nghiệp vụ mới.
-- Kết quả mong đợi và điều kiện chấp nhận.
-- Trường hợp ngoại lệ, trạng thái và quyền.
-- Tính chính xác, đầy đủ và nhất quán của kết quả.
-- Hành vi tương thích với quy trình hiện tại.
+- New requirements or business rules.
+- Expected outcomes and acceptance conditions.
+- Edge cases, states, and permissions.
+- Accuracy, completeness, and consistency of results.
+- Compatibility with existing workflows.
 
-Ví dụ, bổ sung phương thức thanh toán trả sau làm xuất hiện trạng thái và điều kiện chấp nhận mới. Tiêu chí cần phân biệt “đã gửi yêu cầu”, “được chấp thuận”, “đã capture” và “đã đối soát”.
+Example: adding buy-now-pay-later introduces new states and acceptance conditions. Criteria must distinguish "request submitted", "authorized", "captured", and "reconciled".
 
-### 5.2. Hiệu năng và hiệu quả tài nguyên
+### 5.2. Performance and Resource Efficiency
 
-Rà soát:
+Review:
 
-- Mục tiêu latency theo hành trình và phân vị.
-- Throughput thành công và concurrency.
-- Kích thước dữ liệu, tốc độ tăng và workload.
-- CPU, memory, storage, network và giới hạn dependency.
-- Thời gian xử lý tác vụ nền và backlog.
-- Ngân sách tài nguyên và chi phí trên mỗi giao dịch.
+- Latency targets by journey and percentile.
+- Successful throughput and concurrency.
+- Data size, growth rate, and workload.
+- CPU, memory, storage, network, and dependency limits.
+- Background job processing times and backlogs.
+- Resource budgets and cost per transaction.
 
-Mục tiêu hiệu năng phải phản ánh tải dự kiến mới. Nếu lượng giao dịch tăng gấp nhiều lần, một SLO được thiết kế cho tải thấp có thể không còn phù hợp. Tuy nhiên, không nên nới ngưỡng trước khi xem xét tối ưu kiến trúc hoặc mở rộng tài nguyên.
+Performance targets must reflect new expected loads. If transaction volumes multiply, an SLO designed for low load may no longer fit. Still, do not relax thresholds before evaluating architectural optimization or resource scaling.
 
-### 5.3. Độ tin cậy và khả năng phục hồi
+### 5.3. Reliability and Recoverability
 
-Rà soát:
+Review:
 
-- Tính sẵn sàng và thời gian gián đoạn cho phép.
-- Tỷ lệ lỗi và thời gian phát hiện.
-- RTO (Recovery Time Objective) và RPO (Recovery Point Objective) nếu áp dụng.
-- Khả năng chịu lỗi dependency, retry, failover và degradation.
-- Khả năng phục hồi sau deploy, restart hoặc mất vùng.
-- Tính nhất quán và idempotency trong xử lý giao dịch.
+- Availability and allowable downtime.
+- Error rates and detection times.
+- RTO (Recovery Time Objective) and RPO (Recovery Point Objective) where applicable.
+- Tolerance to dependency failures, retries, failover, and degradation.
+- Recovery after deployments, restarts, or zone outages.
+- Consistency and idempotency in transaction processing.
 
-Khi sản phẩm chuyển sang phục vụ quy trình liên tục, tiêu chí phục hồi và khả năng chịu lỗi có thể quan trọng hơn trước. Cần bổ sung kiểm thử fault injection, backup/restore hoặc disaster recovery nếu thuộc phạm vi.
+When a product shifts to serving continuous workflows, recovery and fault-tolerance criteria may grow more important. Add fault injection, backup/restore, or disaster recovery testing if in scope.
 
-### 5.4. Bảo mật và quyền riêng tư
+### 5.4. Security and Privacy
 
-Rà soát:
+Review:
 
-- Xác thực, phân quyền và phân tách tenant.
-- Quản lý secret, token, key và chứng thư.
-- Mã hóa dữ liệu khi truyền và lưu.
-- Audit trail và khả năng truy nguyên thao tác nhạy cảm.
-- Xử lý dữ liệu cá nhân, thời hạn lưu và quyền xóa.
-- Threat model, bề mặt tấn công và dependency mới.
-- Yêu cầu kiểm thử bảo mật và xử lý lỗ hổng.
+- Authentication, authorization, and tenant isolation.
+- Management of secrets, tokens, keys, and certificates.
+- Encryption in transit and at rest.
+- Audit trails and traceability of sensitive operations.
+- Personal data handling, retention periods, and deletion rights.
+- Threat models, attack surfaces, and new dependencies.
+- Security testing and vulnerability handling requirements.
 
-Khi mở API cho đối tác hoặc khách hàng bên ngoài, ranh giới trust thay đổi. Các tiêu chí trước đây chỉ dựa trên mạng nội bộ có thể không còn đủ.
+Opening an API to external partners or customers shifts trust boundaries. Criteria previously relying on internal network boundaries may no longer suffice.
 
-### 5.5. Tương thích và khả năng tương tác
+### 5.5. Compatibility and Interoperability
 
-Rà soát:
+Review:
 
-- Phiên bản API và schema.
-- Tương thích ngược của consumer cũ.
-- Trình duyệt, hệ điều hành, thiết bị và runtime hỗ trợ.
-- Giao thức, encoding, timezone, locale và tiền tệ.
-- Tương tác với dịch vụ bên thứ ba và giới hạn của họ.
-- Hành vi khi nhiều phiên bản ứng dụng chạy song song trong rollout.
+- API and schema versioning.
+- Backward compatibility for older consumers.
+- Supported browsers, operating systems, devices, and runtimes.
+- Protocols, encodings, timezones, locales, and currencies.
+- Interactions with third-party services and their limits.
+- Behavior when multiple app versions run concurrently during rollouts.
 
-### 5.6. Khả năng sử dụng và khả năng truy cập
+### 5.6. Usability and Accessibility
 
-Rà soát:
+Review:
 
-- Thời gian hoàn thành tác vụ theo góc nhìn người dùng.
-- Tỷ lệ hoàn thành và tỷ lệ bỏ dở hành trình.
-- Tính rõ ràng của thông báo, lỗi và hướng dẫn.
-- Hỗ trợ bàn phím, trình đọc màn hình, tương phản và cấu trúc nội dung.
-- Hành vi trên thiết bị, kích thước màn hình và ngôn ngữ mới.
-- Các bước thao tác hoặc yêu cầu nhận thức mới.
+- Task completion time from the user's perspective.
+- Journey completion and abandonment rates.
+- Clarity of messages, errors, and instructions.
+- Support for keyboards, screen readers, contrast, and content structure.
+- Behavior on new devices, screen sizes, and languages.
+- New interaction steps or cognitive load demands.
 
-Metric backend tốt không tự chứng minh trải nghiệm tốt. Khi nhóm người dùng hoặc cách sử dụng thay đổi, cần có đánh giá người dùng, usability test hoặc accessibility test phù hợp.
+Good backend metrics do not prove good user experience. When user groups or usage patterns shift, conduct appropriate user evaluations, usability tests, or accessibility tests.
 
-### 5.7. Khả năng bảo trì, thay đổi và triển khai
+### 5.7. Maintainability, Modifiability, and Deployability
 
-Rà soát:
+Review:
 
-- Mức độ dễ thay đổi và kiểm tra các thành phần.
-- Khả năng quan sát và chẩn đoán lỗi.
-- Thời gian build, test và triển khai.
-- Khả năng rollback, migration và tương thích phiên bản.
-- Chất lượng tài liệu, ownership và cấu hình.
-- Mức độ tự động hóa và độ tin cậy của pipeline.
+- Ease of modifying and testing components.
+- Observability and failure diagnosability.
+- Build, test, and deployment durations.
+- Rollback, migration, and version compatibility capabilities.
+- Documentation quality, ownership, and configuration.
+- Automation levels and pipeline reliability.
 
-Khi kiến trúc được tách thành nhiều service, tiêu chí về khả năng chẩn đoán, contract test và thời gian khôi phục có thể cần cập nhật.
+When architectures split into multiple services, criteria for diagnosability, contract testing, and recovery time may need updates.
 
-## 6. Đánh giá ảnh hưởng và mức độ ưu tiên
+## 6. Assessing Impact and Priority
 
-Không phải mọi tiêu chí đều cần thay đổi khi sản phẩm thay đổi. Cần xác định mức độ liên quan và ưu tiên các tiêu chí có nguy cơ trở nên sai lệch.
+Not every criterion needs updating when a product changes. Determine relevance and prioritize criteria at risk of drifting out of alignment.
 
-### 6.1. Ma trận thay đổi – thuộc tính – tiêu chí
+### 6.1. Change – Attribute – Criterion Matrix
 
-| Thay đổi | Thuộc tính có thể ảnh hưởng | Tiêu chí cần xem xét |
+| Change | Potentially Affected Attributes | Criteria to Review |
 |---|---|---|
-| Mở rộng số người dùng | Hiệu năng, khả năng mở rộng, độ tin cậy | Latency, throughput, concurrency, error rate, capacity. |
-| Mở API ra bên ngoài | Bảo mật, tương thích, khả năng tương tác | AuthN/AuthZ, rate limit, schema compatibility, audit. |
-| Thêm xử lý bất đồng bộ | Độ tin cậy, tính đúng đắn, quan sát | Queue lag, retry, idempotency, thời gian hoàn tất, trace. |
-| Chuyển database | Hiệu năng, toàn vẹn dữ liệu, khả năng phục hồi | Query latency, migration accuracy, backup/restore, consistency. |
-| Thêm nhóm người dùng mới | Khả năng sử dụng, truy cập, tương thích | Accessibility, locale, quyền, tỷ lệ hoàn thành hành trình. |
-| Thay nhà cung cấp | Tương thích, độ tin cậy, bảo mật | Contract, timeout, quota, failover, data handling. |
-| Thay quy định dữ liệu | Quyền riêng tư, bảo mật, audit | Consent, retention, deletion, access logging. |
-| Mở rộng đa vùng | Độ tin cậy, hiệu năng, nhất quán | Failover, replication lag, RTO/RPO, latency theo vùng. |
+| User base expansion | Performance, scalability, reliability | Latency, throughput, concurrency, error rate, capacity. |
+| Exposing APIs externally | Security, compatibility, interoperability | AuthN/AuthZ, rate limits, schema compatibility, auditing. |
+| Adding async processing | Reliability, correctness, observability | Queue lag, retries, idempotency, completion time, traces. |
+| Database migration | Performance, data integrity, recoverability | Query latency, migration accuracy, backup/restore, consistency. |
+| Adding new user groups | Usability, accessibility, compatibility | Accessibility, locale, permissions, journey completion rate. |
+| Changing providers | Compatibility, reliability, security | Contracts, timeouts, quotas, failover, data handling. |
+| Changing data regulations | Privacy, security, auditing | Consent, retention, deletion, access logging. |
+| Multi-region expansion | Reliability, performance, consistency | Failover, replication lag, RTO/RPO, per-region latency. |
 
-### 6.2. Chấm mức độ ảnh hưởng
+### 6.2. Scoring Impact
 
-Có thể đánh giá theo các chiều:
+Assess across these dimensions:
 
-- Mức độ thay đổi so với giả định cũ.
-- Số thuộc tính chất lượng bị tác động.
-- Mức độ quan trọng của hành trình và nhóm người dùng.
-- Khả năng xảy ra lỗi và mức hậu quả.
-- Khả năng đo lường hiện tại có đủ tin cậy không.
-- Mức độ khó đảo ngược hoặc khôi phục.
-- Nghĩa vụ hợp đồng hoặc quy định có liên quan.
+- Degree of departure from old assumptions.
+- Number of affected quality attributes.
+- Criticality of impacted journeys and user groups.
+- Likelihood of defects and consequence severity.
+- Whether current measurement remains reliable.
+- Difficulty of reversing or recovering.
+- Relevant contractual or regulatory obligations.
 
-Không nên chỉ cộng điểm rồi quyết định tự động. Một yêu cầu pháp lý hoặc bảo mật bắt buộc có thể cần ưu tiên dù xác suất sự cố thấp. Rủi ro nghiêm trọng cần người có thẩm quyền xem xét.
+Do not simply sum scores to automate decisions. A mandatory legal or security requirement may demand priority despite low incident probability. Severe risks require review by authorized persons.
 
-### 6.3. Xác định phần giữ nguyên
+### 6.3. Identifying What Stays Unchanged
 
-Rà soát cần xác định cả tiêu chí nào vẫn phù hợp. Không thay đổi một tiêu chí chỉ vì sản phẩm có thay đổi ở nơi khác. Ghi rõ “giữ nguyên” cùng lý do giúp tránh việc rà soát trở thành hoạt động thay ngưỡng không có căn cứ.
+Reviews must also identify which criteria remain valid. Do not alter a criterion merely because the product changed elsewhere. Explicitly marking "retained" with rationale prevents reviews from becoming arbitrary threshold changes.
 
-## 7. Viết lại tiêu chí sao cho đo được
+## 7. Rewriting Criteria to Be Measurable
 
-Tiêu chí mới cần rõ ràng, kiểm chứng được và gắn với điều kiện sản phẩm mới. Một tiêu chí tốt tránh các từ mơ hồ như “nhanh”, “ổn định”, “dễ dùng” hoặc “an toàn” nếu không có định nghĩa vận hành.
+New criteria must be clear, verifiable, and tied to new product conditions. Good criteria avoid vague words like "fast", "stable", "user-friendly", or "safe" without operational definitions.
 
-### 7.1. Các thành phần của tiêu chí
+### 7.1. Components of a Criterion
 
-Một tiêu chí định lượng hoặc định tính có thể gồm:
+A quantitative or qualitative criterion can include:
 
-1. **Đối tượng**: chức năng, hành trình, service, nhóm người dùng hoặc dữ liệu.
-2. **Thuộc tính**: latency, availability, correctness, access control, usability hoặc recovery.
-3. **Chỉ số hoặc phép đánh giá**: SLI, test case, checklist, audit hoặc đánh giá người dùng.
-4. **Ngưỡng/kết quả mong đợi**: giới hạn, tỷ lệ, trạng thái hoặc điều kiện đạt.
-5. **Điều kiện vận hành**: tải, môi trường, cấu hình, dữ liệu, phiên bản và dependency.
-6. **Cửa sổ thời gian**: thời điểm đo, thời lượng và tần suất.
-7. **Nguồn dữ liệu**: telemetry, test report, log, trace hoặc khảo sát.
-8. **Trách nhiệm**: owner, người phê duyệt và cách xử lý khi không đạt.
+1. **Subject:** feature, journey, service, user group, or data.
+2. **Attribute:** latency, availability, correctness, access control, usability, or recovery.
+3. **Metric or evaluation method:** SLI, test case, checklist, audit, or user evaluation.
+4. **Threshold / expected outcome:** limit, ratio, status, or pass condition.
+5. **Operating conditions:** load, environment, configuration, data, version, and dependencies.
+6. **Time window:** measurement point, duration, and frequency.
+7. **Data source:** telemetry, test report, logs, traces, or surveys.
+8. **Accountability:** owner, approver, and handling when unmet.
 
-### 7.2. Mẫu câu cho tiêu chí
+### 7.2. Criterion Statement Template
 
-> Trong điều kiện **[môi trường và tải]**, đối với **[hành trình hoặc thành phần]**, hệ thống phải đạt **[chỉ số/ngưỡng]** trong **[cửa sổ đo]**, được xác minh bằng **[nguồn đo/test]**; nếu không đạt, **[hành động hoặc quyết định]**.
+> Under **[environment and load]**, for **[journey or component]**, the system must achieve **[metric/threshold]** within **[measurement window]**, verified by **[measurement source/test]**; if unmet, **[action or decision]**.
 
-Ví dụ:
+Example:
 
-> Trong giờ cao điểm giả lập với 300 giao dịch đặt hàng mỗi phút trên cấu hình staging tương đương production, 95% yêu cầu xác nhận đơn hàng phải hoàn tất trong 2 giây, tỷ lệ lỗi kỹ thuật không vượt ngưỡng đã phê duyệt và mỗi yêu cầu idempotency chỉ tạo tối đa một đơn hàng. Kết quả được đo từ gateway và đối chiếu với dữ liệu đơn hàng cuối cùng.
+> Under simulated peak hours with 300 order transactions per minute on a production-equivalent staging configuration, 95% of order confirmation requests must complete within 2 seconds, technical error rate must not exceed the approved threshold, and each idempotency request must create at most one order. Results are measured from the gateway and reconciled against final order records.
 
-Các con số trong ví dụ chỉ minh họa cách diễn đạt. Ngưỡng chính thức phải được thống nhất dựa trên mục tiêu sản phẩm, dữ liệu vận hành và năng lực hệ thống.
+Numbers in the example illustrate phrasing only. Official thresholds must be agreed upon based on product goals, operational data, and system capacity.
 
-### 7.3. Phân biệt mục tiêu, ngưỡng cảnh báo và ngưỡng dừng
+### 7.3. Distinguishing Targets, Alert Thresholds, and Stop Thresholds
 
-Một tiêu chí vận hành có thể có nhiều mức:
+An operational criterion may have multiple levels:
 
-- **Mục tiêu**: mức cần đạt trong điều kiện bình thường.
-- **Cảnh báo**: mức cho biết xu hướng cần điều tra hoặc hành động.
-- **Ngưỡng dừng/an toàn**: mức cần dừng kiểm thử hoặc chuyển sang quy trình ứng phó để tránh tác động nghiêm trọng.
-- **Điều kiện phát hành**: điều kiện được dùng để quyết định có chuyển giai đoạn hay không.
+- **Target:** level required under normal conditions.
+- **Alert:** level indicating a trend needing investigation or action.
+- **Stop / safety threshold:** level requiring halting tests or switching to incident response to prevent severe impact.
+- **Release condition:** condition used to decide whether to advance stages.
 
-Không nên dùng một ngưỡng duy nhất cho mọi mục đích. Ví dụ, ngưỡng cảnh báo có thể nhạy hơn điều kiện chặn phát hành; ngưỡng dừng stress test cần ưu tiên an toàn môi trường.
+Do not use one threshold for every purpose. For instance, alert thresholds can be more sensitive than release-blocking conditions; stress test stop thresholds must prioritize environment safety.
 
-### 7.4. Định nghĩa mẫu số và phạm vi đo
+### 7.4. Defining Denominators and Measurement Scope
 
-Với tỷ lệ, cần xác định tử số và mẫu số. Ví dụ “99,9% request thành công” cần làm rõ request nào được tính, cách xử lý client cancel, retry, health check và request nội bộ. Với tỷ lệ hoàn thành hành trình, mẫu số có thể là số phiên bắt đầu hoặc số người dùng đủ điều kiện; hai cách tính cho kết quả khác nhau.
+For ratios, define numerator and denominator. For example, "99.9% successful requests" must clarify which requests count and how client cancellations, retries, health checks, and internal requests are handled. For journey completion rates, the denominator could be started sessions or eligible users; the two formulas produce different numbers.
 
-Với thời gian, cần xác định điểm bắt đầu, điểm kết thúc và phân vị. Với tính sẵn sàng, cần xác định cách tính thời gian lỗi và các khoảng bảo trì được loại trừ theo thỏa thuận.
+For durations, define start point, end point, and percentile. For availability, define how error time is calculated and which maintenance windows are excluded per agreement.
 
-## 8. Xử lý xung đột giữa các mục tiêu chất lượng
+## 8. Resolving Conflicts Among Quality Goals
 
-Các thuộc tính chất lượng có thể xung đột. Tối ưu một tiêu chí có thể làm tiêu chí khác xấu đi.
+Quality attributes can conflict. Optimizing one criterion can worsen another.
 
-Ví dụ:
+Examples:
 
-- Tăng retry giúp tăng cơ hội hoàn tất nhưng có thể tăng tải và tạo giao dịch trùng.
-- Tăng thời gian cache cải thiện latency nhưng có thể làm dữ liệu cũ hơn.
-- Tăng mã hóa hoặc kiểm tra bảo mật có thể tăng chi phí CPU và latency.
-- Tăng mức ghi log giúp điều tra nhưng có thể tăng storage, chi phí và nguy cơ lộ dữ liệu.
-- Tăng mức sẵn sàng bằng nhiều bản sao có thể làm phức tạp tính nhất quán dữ liệu.
-- Giảm thời gian timeout có thể giải phóng tài nguyên nhanh nhưng tăng tỷ lệ lỗi với dependency chậm.
+- Increasing retries boosts completion probability yet increases load and risks duplicate transactions.
+- Increasing cache duration improves latency yet serves staler data.
+- Increasing encryption or security checks increases CPU cost and latency.
+- Increasing logging aids investigation yet increases storage, cost, and data exposure risk.
+- Increasing availability via replicas complicates data consistency.
+- Shortening timeouts frees resources faster yet raises error rates with slow dependencies.
 
-### 8.1. Ghi nhận đánh đổi
+### 8.1. Documenting Trade-offs
 
-Với mỗi xung đột, hãy ghi:
+For each conflict, record:
 
-- Mục tiêu nào được ưu tiên và vì sao.
-- Tiêu chí nào có thể bị ảnh hưởng.
-- Mức suy giảm tối đa có thể chấp nhận.
-- Biện pháp giảm thiểu hoặc giới hạn phạm vi.
-- Cách đo và người chịu trách nhiệm theo dõi.
-- Điều kiện cần xem xét lại quyết định.
+- Which goal is prioritized and why.
+- Which criteria may be affected.
+- Maximum acceptable degradation.
+- Mitigation measures or scope limits.
+- Measurement method and owner responsible for monitoring.
+- Conditions requiring decision re-evaluation.
 
-### 8.2. Không hy sinh yêu cầu bắt buộc
+### 8.2. Do Not Sacrifice Mandatory Requirements
 
-Một số yêu cầu về bảo mật, quyền riêng tư, an toàn hoặc quy định không thể tự ý đánh đổi để đạt hiệu năng hoặc giảm chi phí. Nếu có xung đột, cần theo quy trình đánh giá và phê duyệt của tổ chức, đồng thời xác định giải pháp kiến trúc hoặc vận hành phù hợp.
+Certain security, privacy, safety, or regulatory requirements cannot be unilaterally traded off for performance or cost savings. When conflicts arise, follow organizational review and approval workflows while identifying architectural or operational solutions.
 
-### 8.3. Sử dụng ngân sách lỗi khi phù hợp
+### 8.3. Using Error Budgets Where Appropriate
 
-Trong vận hành dịch vụ, error budget có thể giúp cân bằng tốc độ thay đổi và độ tin cậy. Nó được suy ra từ SLO và lượng không đạt được cho phép trong cửa sổ đo. Khi ngân sách lỗi bị tiêu thụ nhanh, nhóm có thể giảm tốc độ phát hành hoặc ưu tiên cải thiện độ tin cậy. Cần dùng định nghĩa và chính sách của tổ chức; không áp dụng khái niệm này máy móc cho mọi thuộc tính chất lượng hoặc mọi loại sản phẩm.
+In service operations, error budgets can help balance change velocity and reliability. Derived from SLOs and allowable shortfalls in a measurement window, a fast-burning budget signals teams to slow releases or prioritize reliability fixes. Follow organizational definitions and policies; do not apply this concept mechanically to every quality attribute or product type.
 
-## 9. Chuyển tiêu chí mới thành kế hoạch kiểm thử
+## 9. Translating New Criteria into Test Plans
 
-Tiêu chí chỉ có giá trị khi được chuyển thành bằng chứng kiểm chứng được. Khi tiêu chí thay đổi, cần rà soát lại loại test, dữ liệu, môi trường, công cụ và thời điểm chạy.
+Criteria are only valuable when turned into verifiable evidence. When criteria change, review test types, data, environments, tools, and execution schedules.
 
-### 9.1. Cập nhật ma trận tiêu chí – test
+### 9.1. Updating the Criterion – Test Matrix
 
-Với mỗi tiêu chí:
+For each criterion:
 
-- Xác định test case, suite hoặc phép đánh giá liên quan.
-- Chọn cấp kiểm thử phù hợp: unit, component, contract, integration, system, E2E hoặc non-functional.
-- Xác định dữ liệu, trạng thái và dependency cần chuẩn bị.
-- Chọn môi trường và cấu hình đại diện.
-- Định nghĩa assertion, metric hoặc bằng chứng.
-- Xác định tần suất chạy và trigger.
-- Chỉ rõ owner và cách xử lý khi không đạt.
+- Identify related test cases, suites, or evaluations.
+- Select appropriate test levels: unit, component, contract, integration, system, E2E, or non-functional.
+- Determine required data, states, and dependencies.
+- Choose representative environments and configurations.
+- Define assertions, metrics, or evidence.
+- Determine execution frequency and triggers.
+- Specify owner and handling when unmet.
 
-### 9.2. Bổ sung test khi tiêu chí mới xuất hiện
+### 9.2. Adding Tests When New Criteria Emerge
 
-Ví dụ, khi sản phẩm hỗ trợ nhiều tenant, tiêu chí phân quyền cần kiểm tra cách ly dữ liệu giữa tenant. Bộ test trước đây chỉ có một tenant không còn đủ. Cần tạo dữ liệu ở ít nhất hai tenant, kiểm tra truy cập đúng quyền và thử truy cập chéo bị từ chối.
+For example, when a product adds multi-tenancy, authorization criteria must test data isolation across tenants. Previous single-tenant suites no longer suffice. Create data in at least two tenants, verify authorized access, and attempt rejected cross-tenant access.
 
-### 9.3. Sửa test khi cách đo thay đổi
+### 9.3. Updating Tests When Measurement Methods Change
 
-Nếu SLO chuyển từ đo trung bình sang p95, báo cáo và cổng CI cần dùng đúng phân vị. Nếu điểm đo chuyển từ service nội bộ sang client, cần tính thêm network, gateway và xử lý phía client. Không nên so sánh trực tiếp số liệu cũ và mới nếu phương pháp đo khác nhau mà không ghi rõ.
+If an SLO shifts from average to p95, reports and CI gates must use the exact percentile. If measurement shifts from internal service to client, include network, gateway, and client processing. Do not directly compare old and new figures if measurement methods changed without explicitly noting the change.
 
-### 9.4. Loại bỏ test hoặc tiêu chí lỗi thời
+### 9.4. Removing Obsolete Tests or Criteria
 
-Khi một hành vi bị loại bỏ hoặc một tiêu chí không còn ý nghĩa, hãy truy vết các test, dashboard, alert và tài liệu đang sử dụng nó. Xóa tiêu chí mà không cập nhật các công cụ phụ thuộc có thể tạo cổng chất lượng sai hoặc báo cáo không nhất quán.
+When a behavior is retired or a criterion loses meaning, trace dependent tests, dashboards, alerts, and documentation. Deleting a criterion without updating dependent tooling can create broken quality gates or inconsistent reports.
 
-## 10. Cập nhật dữ liệu, môi trường và giám sát
+## 10. Updating Data, Environments, and Monitoring
 
-Thay đổi tiêu chí thường kéo theo thay đổi ngoài mã test.
+Criteria changes often require updates beyond test code.
 
-### 10.1. Dữ liệu kiểm thử
+### 10.1. Test Data
 
-Rà soát:
+Review:
 
-- Quy mô và phân bố dữ liệu mới.
-- Nhóm người dùng, trạng thái và trường hợp biên.
-- Quan hệ và bất biến giữa các bản ghi.
-- Dữ liệu lịch sử hoặc dữ liệu cần giữ để kiểm tra migration.
-- Dữ liệu tổng hợp/ẩn danh và giới hạn quyền sử dụng.
+- New data scale and distribution.
+- User groups, states, and edge cases.
+- Relationships and invariants across records.
+- Historical data or data needed for migration testing.
+- Synthetic/anonymized data and usage permission limits.
 
-### 10.2. Môi trường
+### 10.2. Environments
 
-Rà soát:
+Review:
 
-- Cấu hình và năng lực có đại diện cho mục tiêu mới không?
-- Số instance, quota, database, cache và network có phù hợp không?
-- Dependency và sandbox có cùng phiên bản hoặc hành vi cần kiểm tra không?
-- Có thể mô phỏng tải, lỗi, vùng và trạng thái mới không?
-- Có cần môi trường riêng cho stress, security hoặc recovery test không?
+- Do configurations and capacity represent new targets?
+- Are instance counts, quotas, databases, caches, and networks suitable?
+- Do dependencies and sandboxes match target versions or behaviors?
+- Can new loads, faults, regions, and states be simulated?
+- Are dedicated environments needed for stress, security, or recovery testing?
 
-### 10.3. Monitoring và alert
+### 10.3. Monitoring and Alerts
 
-Rà soát:
+Review:
 
-- Metric có đo đúng SLI mới không?
-- Có đủ phân đoạn theo tenant, vùng, endpoint hoặc loại giao dịch không?
-- Alert có ngưỡng và cửa sổ phù hợp không?
-- Log và trace có đủ ngữ cảnh mà không lộ dữ liệu nhạy cảm không?
-- Có dashboard để so sánh với baseline và mục tiêu mới không?
-- Có runbook và owner cho alert quan trọng không?
+- Do metrics measure the exact new SLIs?
+- Is segmentation sufficient by tenant, region, endpoint, or transaction type?
+- Do alerts have appropriate thresholds and windows?
+- Do logs and traces carry enough context without leaking sensitive data?
+- Are dashboards available to compare against new baselines and targets?
+- Do critical alerts have runbooks and owners?
 
-### 10.4. Cổng CI/CD và phát hành
+### 10.4. CI/CD and Release Gates
 
-Nếu tiêu chí mới là điều kiện phát hành, cần cập nhật quality gate và kiểm tra cách xử lý kết quả thiếu, flaky, blocked hoặc inconclusive. Không nên chặn phát hành dựa trên một metric chưa được xác thực hoặc một test không ổn định mà không có quy trình xử lý.
+If new criteria serve as release conditions, update quality gates and check handling for missing, flaky, blocked, or inconclusive results. Do not block releases based on unvalidated metrics or unstable tests without a handling process.
 
-## 11. Quản lý phiên bản và phê duyệt tiêu chí
+## 11. Managing Criterion Versioning and Approvals
 
-Tiêu chí chất lượng là một phần của yêu cầu sản phẩm và cơ chế quản trị. Thay đổi cần có lịch sử để biết vì sao ngưỡng được điều chỉnh và kết quả trước/sau có thể so sánh đến đâu.
+Quality criteria are part of product requirements and governance mechanisms. Changes need history explaining why thresholds shifted and how far before/after results remain comparable.
 
-### 11.1. Version hóa tiêu chí
+### 11.1. Versioning Criteria
 
-Mỗi thay đổi quan trọng nên ghi:
+Each major change should record:
 
-- Mã hoặc phiên bản tiêu chí.
-- Nội dung trước và sau.
-- Lý do và tín hiệu kích hoạt.
-- Phạm vi sản phẩm, môi trường và người dùng áp dụng.
-- Ngày hiệu lực và giai đoạn chuyển tiếp.
-- Test, metric, dashboard và tài liệu bị ảnh hưởng.
-- Người đề xuất, người review và người phê duyệt.
+- Criterion ID or version.
+- Previous and new content.
+- Rationale and trigger signal.
+- Applicable product scope, environment, and users.
+- Effective date and transition period.
+- Affected tests, metrics, dashboards, and documentation.
+- Proposer, reviewer, and approver.
 
-### 11.2. Phân công trách nhiệm
+### 11.2. Assigning Responsibilities
 
-Tùy tổ chức, các vai trò có thể gồm:
+Depending on the organization, roles may include:
 
-- Product owner xác nhận mục tiêu và trải nghiệm mong đợi.
-- Kiến trúc sư hoặc technical owner đánh giá khả năng kỹ thuật và đánh đổi.
-- QA/test lead xác định phương pháp và bằng chứng kiểm thử.
-- SRE/operations xác định SLI, SLO, monitoring và khả năng phục hồi.
-- Security/privacy owner đánh giá kiểm soát và nghĩa vụ dữ liệu.
-- Compliance/legal hoặc người có thẩm quyền xem xét yêu cầu chuyên ngành.
+- Product owner confirms goals and expected experience.
+- Architect or technical owner assesses technical feasibility and trade-offs.
+- QA / test lead defines testing methods and evidence.
+- SRE / operations defines SLIs, SLOs, monitoring, and recoverability.
+- Security / privacy owner assesses controls and data obligations.
+- Compliance / legal or authorized roles review specialized requirements.
 
-Một người có thể đảm nhiệm nhiều vai trò trong nhóm nhỏ, nhưng trách nhiệm phê duyệt và chấp nhận rủi ro cần rõ ràng.
+One person may hold multiple roles on small teams, yet approval and risk-acceptance accountability must remain clear.
 
-### 11.3. Quản lý ngoại lệ
+### 11.3. Managing Exceptions
 
-Nếu chưa thể đáp ứng tiêu chí mới, cần ghi:
+If new criteria cannot yet be satisfied, record:
 
-- Tiêu chí nào chưa đạt và bằng chứng hiện có.
-- Nguyên nhân và mức độ ảnh hưởng.
-- Biện pháp giảm thiểu tạm thời.
-- Rủi ro còn lại và phạm vi người dùng bị tác động.
-- Người có thẩm quyền chấp nhận.
-- Thời hạn, điều kiện hết hiệu lực và kế hoạch khắc phục.
+- Which criteria are unmet and current evidence.
+- Root cause and impact level.
+- Temporary mitigation measures.
+- Residual risk and impacted user scope.
+- Authorized risk acceptor.
+- Expiration, termination conditions, and remediation plan.
 
-Ngoại lệ không nên trở thành trạng thái vĩnh viễn không được xem xét. Cần có ngày hết hạn hoặc trigger rà soát lại.
+Exceptions should not become permanent unreviewed states. Set expiration dates or re-review triggers.
 
-### 11.4. Giữ khả năng so sánh lịch sử
+### 11.4. Preserving Historical Comparability
 
-Khi đổi cách đo hoặc ngưỡng, cần ghi rõ thời điểm chuyển đổi. Nếu có thể, chạy song song cách đo cũ và mới trong một khoảng thời gian để hiểu khác biệt. Không nối hai chuỗi số liệu thành một xu hướng liên tục nếu định nghĩa SLI đã thay đổi đáng kể.
+When changing measurement methods or thresholds, record the transition point. Where possible, run old and new methods in parallel briefly to understand differences. Do not stitch two metric series into one continuous trend if SLI definitions changed significantly.
 
-## 12. Ví dụ xuyên suốt: sản phẩm mở rộng từ nội bộ sang nhiều khách hàng
+## 12. End-to-End Example: Product Scaling from Internal to Multi-Customer
 
-Giả sử một hệ thống quản lý đơn hàng ban đầu phục vụ 50 nhân viên nội bộ. Sản phẩm được mở rộng thành SaaS cho nhiều khách hàng, mỗi khách hàng có tenant riêng, số giao dịch cao hơn và API cho đối tác.
+Suppose an order management system originally served 50 internal staff. The product expands into a multi-customer SaaS where each customer has an isolated tenant, higher transaction volumes, and partner APIs.
 
-### 12.1. Tiêu chí cũ
+### 12.1. Old Criteria
 
-- Chỉ kiểm tra một tenant.
-- Độ trễ trung bình API dưới 1 giây trong môi trường test nhỏ.
-- Nhân viên đăng nhập qua mạng nội bộ.
-- Database backup theo lịch nhưng chưa có bài kiểm tra restore định kỳ.
-- Một số thao tác quản trị được thực hiện bằng tài khoản chung.
+- Tested with only a single tenant.
+- Average API latency under 1 second in a small test environment.
+- Staff logged in via internal network.
+- Database backed up on schedule without periodic restore drills.
+- Some admin actions executed using shared accounts.
 
-Những tiêu chí này có thể phù hợp cho công cụ nội bộ, nhưng không đủ cho SaaS nhiều khách hàng.
+These criteria suited an internal tool, yet fall short for multi-customer SaaS.
 
-### 12.2. Thay đổi bối cảnh
+### 12.2. Context Changes
 
-- Thêm tenant và người dùng bên ngoài.
-- Tăng số request và số lượng dữ liệu.
-- API được mở cho đối tác.
-- Yêu cầu cách ly dữ liệu và audit chặt hơn.
-- Hệ thống cần vận hành liên tục và có cam kết dịch vụ.
-- Nhiều phiên bản client có thể tồn tại đồng thời.
+- Added external tenants and users.
+- Higher request counts and data volumes.
+- APIs exposed to partners.
+- Stricter data isolation and audit requirements.
+- System requires continuous operations and service commitments.
+- Multiple client versions may coexist concurrently.
 
-### 12.3. Tiêu chí cần rà soát
+### 12.3. Criteria Requiring Review
 
-| Thuộc tính | Tiêu chí cũ | Hướng cập nhật |
+| Attribute | Old Criterion | Update Direction |
 |---|---|---|
-| Hiệu năng | Trung bình dưới 1 giây trên tải nhỏ | Xác định SLI theo endpoint/hành trình, p95/p99 và workload nhiều tenant. |
-| Công suất | Không có mục tiêu rõ | Định nghĩa throughput thành công, concurrency và capacity theo giờ cao điểm. |
-| Bảo mật | Đăng nhập mạng nội bộ | Kiểm tra xác thực, phân quyền, cách ly tenant, token và API đối tác. |
-| Tương thích | Một client nội bộ | Hỗ trợ phiên bản API/client theo chính sách và kiểm tra tương thích ngược. |
-| Độ tin cậy | Backup theo lịch | Xác định RTO/RPO, kiểm thử restore và failover theo mức dịch vụ. |
-| Quan sát | Log ứng dụng cơ bản | Bổ sung correlation ID, metric theo tenant/endpoint, trace và audit. |
-| Khả năng sử dụng | Nhân viên được đào tạo | Đánh giá onboarding, thông báo lỗi, accessibility và hành trình khách hàng. |
+| Performance | Average under 1 second on light load | Define SLIs by endpoint/journey, p95/p99, and multi-tenant workload. |
+| Capacity | No clear target | Define successful throughput, concurrency, and peak-hour capacity. |
+| Security | Internal network login | Verify auth, authorization, tenant isolation, tokens, and partner APIs. |
+| Compatibility | Single internal client | Support API/client versions per policy and verify backward compatibility. |
+| Reliability | Scheduled backups | Define RTO/RPO, test restores and failover per service tier. |
+| Observability | Basic application logs | Add correlation IDs, per-tenant/endpoint metrics, traces, and audits. |
+| Usability | Trained staff | Evaluate onboarding, error messaging, accessibility, and customer journeys. |
 
-### 12.4. Chuyển thành kế hoạch kiểm thử
+### 12.4. Translating into a Test Plan
 
-- Kiểm thử phân quyền với nhiều tenant, bao gồm truy cập chéo bị từ chối.
-- Contract test cho API đối tác và client cũ.
-- Load/capacity test với phân bố tenant và workload đại diện.
-- Test migration, dữ liệu lớn và đối soát.
-- Test backup/restore và failover theo mục tiêu phục hồi.
-- Security test cho API public, token và audit.
-- Usability/accessibility test với nhóm người dùng mục tiêu.
-- Kiểm tra dashboard, alert và runbook trước khi phát hành.
+- Authorization testing across multiple tenants, verifying cross-tenant access is denied.
+- Contract tests for partner APIs and older clients.
+- Load/capacity tests with representative tenant distribution and workloads.
+- Migration, large-data, and reconciliation tests.
+- Backup/restore and failover tests against recovery targets.
+- Security tests for public APIs, tokens, and audits.
+- Usability/accessibility tests with target user groups.
+- Verification of dashboards, alerts, and runbooks prior to release.
 
-### 12.5. Quản lý chuyển tiếp
+### 12.5. Managing the Transition
 
-Nhóm không cần thay tất cả tiêu chí trong một ngày. Có thể xác định các giai đoạn: trước khi mở beta, trước khi mở rộng khách hàng và trước khi ký cam kết dịch vụ. Mỗi giai đoạn có tiêu chí bắt buộc, ngoại lệ được phê duyệt và rủi ro còn lại. Sau khi traffic thực tế tăng, nhóm cần so sánh giả định workload với telemetry và cập nhật tiêu chí nếu cần.
+The team does not need to change every criterion in one day. Define phases: pre-beta, pre-customer expansion, and pre-SLA commitment. Each phase has mandatory criteria, approved exceptions, and residual risks. Once live traffic grows, compare workload assumptions against telemetry and adjust criteria if needed.
 
-## 13. Ví dụ khác: thay đổi điều kiện vận hành của một API
+## 13. Another Example: Changing Operating Conditions of an API
 
-Giả sử API tra cứu trước đây chỉ được gọi nội bộ vài lần mỗi giây. Nay đối tác bên ngoài gọi API với lưu lượng biến động và có thể gửi request sai hoặc lặp.
+Suppose a lookup API previously received only a few internal calls per second. Now external partners call the API with variable traffic and may send malformed or duplicate requests.
 
-Rà soát cần xem:
+The review must examine:
 
-- **Hiệu năng**: thêm mục tiêu p95/p99 theo endpoint, throughput và rate limit.
-- **Bảo mật**: xác thực client, scope, quota, chống lạm dụng và audit.
-- **Tương thích**: versioning, schema, error code và chính sách deprecation.
-- **Độ tin cậy**: timeout, circuit breaker, retry và hành vi khi dependency lỗi.
-- **Quan sát**: metric theo client, correlation ID và khả năng phân biệt lỗi đối tác với lỗi dịch vụ.
-- **Dữ liệu**: kiểm tra input validation, kích thước payload và thông tin nhạy cảm.
-- **Vận hành**: runbook, alert, quota và cơ chế khóa client khi có sự cố.
+- **Performance**: add p95/p99 targets per endpoint, throughput, and rate limits.
+- **Security**: client authentication, scopes, quotas, abuse protection, and auditing.
+- **Compatibility**: versioning, schemas, error codes, and deprecation policy.
+- **Reliability**: timeouts, circuit breakers, retries, and behavior when dependencies fail.
+- **Observability**: per-client metrics, correlation IDs, and distinguishing partner errors from service errors.
+- **Data**: input validation checks, payload sizes, and sensitive information.
+- **Operations**: runbooks, alerts, quotas, and mechanisms to block clients during incidents.
 
-Một tiêu chí như “API trả lời dưới 500 ms” chưa đủ. Cần nêu điều kiện tải, loại request, tỷ lệ lỗi, giới hạn client và hành vi khi vượt quota.
+A criterion like "API responds under 500 ms" is insufficient. Specify load conditions, request types, error rates, client limits, and behavior when quotas are exceeded.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Giữ tiêu chí cũ vì đã quen**: bối cảnh mới làm ngưỡng không còn phù hợp. Hãy rà soát theo các tín hiệu thay đổi.
-- **Nới ngưỡng chỉ để đạt Pass**: làm giảm tính khách quan. Hãy phân tích nguyên nhân và phê duyệt thay đổi trước khi đánh giá lại.
-- **Chỉ sửa một con số**: bỏ qua phạm vi, cửa sổ đo và mẫu số. Hãy định nghĩa đầy đủ cách đo.
-- **Chỉ tập trung vào hiệu năng**: bỏ sót bảo mật, độ tin cậy, usability và khả năng phục hồi. Hãy rà soát nhiều thuộc tính liên quan.
-- **Đặt tiêu chí không khả thi**: ngưỡng không dựa trên nhu cầu hoặc năng lực. Hãy dùng dữ liệu, thử nghiệm và đánh đổi được ghi nhận.
-- **Không cập nhật test và monitoring**: tiêu chí mới không có bằng chứng. Hãy cập nhật test, metric, dashboard và alert đồng bộ.
-- **Trộn số liệu cũ và mới**: phương pháp đo thay đổi khiến xu hướng không còn so sánh trực tiếp. Hãy version hóa SLI và thời điểm chuyển đổi.
-- **Không phân biệt SLI, SLO và SLA**: dẫn đến hiểu sai cam kết và cách đo. Hãy thống nhất thuật ngữ.
-- **Bỏ qua nhóm người dùng hiếm hoặc mới**: tiêu chí chỉ phản ánh người dùng phổ biến. Hãy xác định quần thể và hành trình mục tiêu.
-- **Không có owner**: tiêu chí lỗi thời hoặc ngoại lệ kéo dài. Hãy giao trách nhiệm và thời hạn rà soát.
-- **Không công khai rủi ro còn lại**: quyết định phát hành thiếu bối cảnh. Hãy ghi phần chưa đạt và người chấp nhận.
-- **Rà soát quá rộng với mọi thay đổi nhỏ**: tạo chi phí không cần thiết. Hãy xác định phạm vi theo blast radius và rủi ro.
+- **Keeping old criteria out of habit**: new context renders thresholds unsuitable. Review against change triggers.
+- **Relaxing thresholds just to pass**: undermines objectivity. Analyze root causes and approve changes before re-evaluating.
+- **Changing only a single number**: ignores scope, measurement windows, and denominators. Define measurement completely.
+- **Focusing solely on performance**: misses security, reliability, usability, and recoverability. Review all relevant attributes.
+- **Setting infeasible criteria**: thresholds disconnected from needs or capacity. Ground in data, experiments, and documented trade-offs.
+- **Failing to update tests and monitoring**: new criteria lack evidence. Update tests, metrics, dashboards, and alerts together.
+- **Mixing old and new metrics**: shifted measurement methods make trends non-comparable. Version SLIs and transition points.
+- **Confusing SLI, SLO, and SLA**: leads to misunderstanding commitments and measurement. Align on terminology.
+- **Ignoring rare or new user groups**: criteria reflect only common users. Identify target populations and journeys.
+- **No owner**: criteria go stale or exceptions linger. Assign accountability and review deadlines.
+- **Hiding residual risks**: release decisions lack context. Record unmet portions and acceptors.
+- **Over-broad reviews for tiny changes**: creates unnecessary overhead. Scope by blast radius and risk.
 
-## 15. Hồ sơ rà soát tiêu chí chất lượng
+## 15. Quality Criteria Review Record
 
-Mỗi lần rà soát đáng kể nên để lại hồ sơ có thể truy vết.
+Every significant review should leave a traceable record.
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| Review ID | Mã ticket, change request hoặc phiên bản rà soát. |
-| Trigger | Sự kiện hoặc thay đổi kích hoạt rà soát. |
-| Bối cảnh cũ/mới | Mục tiêu, người dùng, workload, kiến trúc và điều kiện vận hành. |
-| Tiêu chí bị ảnh hưởng | Mã và nội dung tiêu chí hiện tại. |
-| Quyết định | Giữ nguyên, sửa, bổ sung, thay thế hoặc loại bỏ. |
-| Tiêu chí mới | Phạm vi, chỉ số, ngưỡng, cửa sổ đo và nguồn bằng chứng. |
-| Đánh đổi | Thuộc tính được ưu tiên và ảnh hưởng chấp nhận. |
-| Test/monitoring bị ảnh hưởng | Test case, suite, SLI, dashboard, alert và quality gate. |
-| Rủi ro còn lại | Phần chưa đạt, chưa đo hoặc chưa thể xác minh. |
-| Phê duyệt | Người đề xuất, reviewer, owner và người chấp nhận rủi ro. |
-| Hiệu lực | Ngày áp dụng, giai đoạn chuyển tiếp và ngày rà soát lại. |
+| Review ID | Ticket ID, change request, or review version. |
+| Trigger | Event or change that triggered the review. |
+| Old / new context | Goals, users, workload, architecture, and operating conditions. |
+| Affected criteria | IDs and current contents of existing criteria. |
+| Decision | Retain, modify, add, replace, or retire. |
+| New criteria | Scope, metrics, thresholds, measurement windows, and evidence sources. |
+| Trade-offs | Prioritized attributes and accepted impacts. |
+| Affected tests / monitoring | Test cases, suites, SLIs, dashboards, alerts, and quality gates. |
+| Residual risks | Unmet, unmeasured, or unverifiable parts. |
+| Approvals | Proposer, reviewers, owners, and risk acceptor. |
+| Effective date | Effective date, transition period, and next review date. |
 
-Hồ sơ có thể ngắn với thay đổi nhỏ. Với thay đổi mục tiêu sản phẩm, bảo mật, dữ liệu hoặc cam kết dịch vụ, cần có đủ thông tin để người review hiểu lý do và tác động.
+Records can be brief for small changes. For shifts in product goals, security, data, or service commitments, provide enough detail for reviewers to understand rationale and impact.
 
-## 16. Quy trình rà soát tiêu chí khi điều kiện thay đổi
+## 16. Process for Reviewing Criteria When Conditions Change
 
-Nhóm có thể áp dụng trình tự sau:
+Teams can follow this sequence:
 
-1. **Nhận diện trigger**: ghi nhận thay đổi mục tiêu, người dùng, workload, kiến trúc, dữ liệu, dependency, rủi ro hoặc quy định.
-2. **Mô tả bối cảnh mới**: so sánh giả định cũ và điều kiện hiện tại; xác định tín hiệu và nguyên nhân.
-3. **Lập vùng ảnh hưởng**: xác định hành trình, thành phần, nhóm người dùng và thuộc tính chất lượng liên quan.
-4. **Rà soát tiêu chí hiện tại**: đánh giá tiêu chí còn phù hợp, quá lỏng, quá chặt, không đo được hay thiếu phạm vi.
-5. **Đánh giá đánh đổi và ưu tiên**: xem tác động, khả năng, nghĩa vụ bắt buộc và rủi ro còn lại.
-6. **Viết tiêu chí cập nhật**: xác định đối tượng, chỉ số, ngưỡng, điều kiện, cửa sổ đo và nguồn bằng chứng.
-7. **Cập nhật kế hoạch kiểm thử**: bổ sung hoặc sửa test, dữ liệu, môi trường, công cụ và tần suất chạy.
-8. **Cập nhật monitoring và cổng chất lượng**: điều chỉnh SLI, SLO, alert, dashboard và điều kiện phát hành.
-9. **Review và phê duyệt**: lấy ý kiến owner liên quan, ghi quyết định và quản lý ngoại lệ.
-10. **Theo dõi sau thay đổi**: so sánh kết quả thực tế, kiểm tra giả định và đặt thời điểm rà soát tiếp theo.
+1. **Identify trigger**: record changes in goals, users, workload, architecture, data, dependencies, risks, or regulations.
+2. **Describe new context**: compare old assumptions with current conditions; separate signals from causes.
+3. **Map blast radius**: identify affected journeys, components, user groups, and quality attributes.
+4. **Review current criteria**: evaluate whether criteria remain fit, too loose, too strict, unmeasurable, or missing scope.
+5. **Assess trade-offs and priorities**: weigh impact, likelihood, mandatory obligations, and residual risks.
+6. **Write updated criteria**: specify subject, metrics, thresholds, conditions, measurement windows, and evidence sources.
+7. **Update test plan**: add or revise tests, data, environments, tools, and run schedules.
+8. **Update monitoring and quality gates**: adjust SLIs, SLOs, alerts, dashboards, and release conditions.
+9. **Review and approve**: consult relevant owners, record decisions, and manage exceptions.
+10. **Monitor post-change**: compare live results, validate assumptions, and schedule the next review.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-Trước khi chốt một bộ tiêu chí đã được rà soát, hãy tự hỏi:
+Before locking a reviewed set of criteria, ask:
 
-- Có trigger cụ thể cho lần rà soát này không?
-- Mục tiêu sản phẩm, nhóm người dùng và điều kiện vận hành mới đã được mô tả chưa?
-- Các giả định cũ nào không còn đúng?
-- Những thuộc tính chất lượng nào bị ảnh hưởng trực tiếp hoặc gián tiếp?
-- Tiêu chí hiện tại còn đo đúng điều người dùng và nghiệp vụ cần không?
-- Chỉ số, mẫu số, ngưỡng, cửa sổ đo và nguồn bằng chứng đã rõ chưa?
-- Các xung đột và đánh đổi đã được ghi nhận, phê duyệt đúng thẩm quyền chưa?
-- Test, dữ liệu, môi trường, monitoring và quality gate đã được cập nhật đồng bộ chưa?
-- Số liệu cũ và mới có thể so sánh không, hay cần đánh dấu phiên bản đo?
-- Ngoại lệ có owner, thời hạn và kế hoạch khắc phục không?
-- Rủi ro chưa được kiểm chứng có được công khai trước quyết định phát hành không?
+- Is there a concrete trigger for this review?
+- Have new product goals, user groups, and operating conditions been described?
+- Which old assumptions no longer hold?
+- Which quality attributes are directly or indirectly impacted?
+- Do current criteria still measure what users and the business truly need?
+- Are metrics, denominators, thresholds, measurement windows, and evidence sources clear?
+- Have conflicts and trade-offs been documented and approved with proper authority?
+- Have tests, data, environments, monitoring, and quality gates been updated in sync?
+- Are old and new metrics comparable, or should a measurement version boundary be marked?
+- Do exceptions have owners, deadlines, and remediation plans?
+- Are unverified risks disclosed prior to release decisions?
 
-## Kết luận
+## Conclusion
 
-Tiêu chí chất lượng cần phản ánh mục tiêu và điều kiện thực tế của sản phẩm. Khi người dùng, workload, kiến trúc, dữ liệu, dependency, rủi ro hoặc nghĩa vụ bên ngoài thay đổi, nhóm cần xem lại các giả định và xác định thuộc tính chất lượng nào bị ảnh hưởng. Tiêu chí cập nhật phải có phạm vi, chỉ số, ngưỡng, điều kiện đo và nguồn bằng chứng rõ ràng; đồng thời cần xử lý đánh đổi, cập nhật test và monitoring, version hóa và phê duyệt minh bạch. Rà soát có truy vết giúp kiểm thử tiếp tục bảo vệ đúng điều quan trọng và giữ cho quyết định chất lượng phù hợp với bối cảnh mới.
+Quality criteria must reflect the product's actual goals and operating conditions. When users, workloads, architecture, data, dependencies, risks, or external obligations change, teams must revisit assumptions and identify which quality attributes are affected. Updated criteria need clear scope, metrics, thresholds, measurement conditions, and evidence sources, alongside handling trade-offs, updating tests and monitoring, versioning, and transparent approvals. Traceable reviews keep testing focused on protecting what matters and keep quality decisions aligned with new contexts.

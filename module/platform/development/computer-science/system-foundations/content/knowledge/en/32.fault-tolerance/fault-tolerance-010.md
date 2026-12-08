@@ -1,345 +1,345 @@
-# Giảm chức năng, từ chối tải và ưu tiên công việc khi quá tải
+# Graceful Degradation, Load Shedding, and Work Prioritization Under Overload
 
-Trong mô-đun **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, người học kết nối kiến thức về hệ điều hành, mạng, hiệu năng và hệ phân tán để giải thích cách hệ thống duy trì độ tin cậy khi một thành phần gặp sự cố hoặc phải xử lý nhu cầu vượt quá năng lực. Trong chương **Chịu lỗi**, bài này trình bày cách một dịch vụ tiếp tục cung cấp phần chức năng quan trọng khi tải tăng cao bằng ba nhóm kỹ thuật: giảm chức năng (graceful degradation), từ chối tải (load shedding) và ưu tiên công việc (work prioritization).
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, learners connect operating systems, networking, performance, and distributed systems to explain how systems preserve reliability when a component fails or demand exceeds capacity. Within the **Fault Tolerance** chapter, this lesson presents how a service continues delivering essential functionality under heavy load through three groups of techniques: graceful degradation, load shedding, and work prioritization.
 
-Một dịch vụ có thể hoạt động tốt khi tải thấp nhưng mất ổn định khi lượng yêu cầu vượt năng lực xử lý. Hàng đợi tăng, thời gian chờ kéo dài, timeout xuất hiện và client gửi lại yêu cầu. Những lần thử lại làm tải tăng thêm, khiến các dịch vụ phụ thuộc cũng quá tải. Nếu hệ thống tiếp tục nhận mọi yêu cầu, nó có thể mất khả năng phục vụ cả những thao tác quan trọng.
+A service may run smoothly at low load yet destabilize once demand surpasses processing capacity. Queues build up, wait times stretch, timeouts occur, and clients resend requests. Those retries push load even higher, overloading dependent services as well. If the system keeps accepting every request, it risks losing the ability to serve even high-value operations.
 
-Mục tiêu của quản lý quá tải là giữ hệ thống trong trạng thái có thể kiểm soát: bảo vệ tài nguyên thiết yếu, hoàn thành công việc có giá trị cao, từ chối sớm những yêu cầu không thể xử lý đúng hạn và phục hồi có trật tự khi tải giảm.
+The goal of overload management is keeping the system in a controllable state: protecting vital resources, completing high-value work, rejecting requests that cannot finish on time early, and recovering cleanly once load subsides.
 
-## 1. Quá tải xảy ra như thế nào?
+## 1. How does overload happen?
 
-Một hệ thống có năng lực hữu hạn. CPU, bộ nhớ, băng thông mạng, kết nối cơ sở dữ liệu, số luồng, dung lượng hàng đợi và giới hạn của dịch vụ phụ thuộc đều có thể trở thành nút thắt cổ chai.
+Every system has finite capacity. CPU, memory, network bandwidth, database connections, thread counts, queue capacity, and dependent service limits can all become bottlenecks.
 
-**Quá tải (overload)** xảy ra khi nhu cầu sử dụng một tài nguyên hoặc năng lực xử lý vượt quá mức mà thành phần có thể phục vụ trong một khoảng thời gian. Quá tải có thể xuất hiện do:
+**Overload** occurs when demand for a resource or processing capacity exceeds what a component can serve over a period. Overload can arise from:
 
-- Lượng người dùng hoặc yêu cầu tăng đột ngột.
-- Một chiến dịch, sự kiện hoặc đợt phát hành tạo ra lưu lượng lớn.
-- Một client gửi yêu cầu quá nhanh hoặc tạo tải không cân bằng.
-- Một dịch vụ phụ thuộc phản hồi chậm, khiến kết nối và luồng bị giữ lâu hơn.
-- Một truy vấn hoặc tác vụ tiêu tốn CPU, bộ nhớ hoặc I/O nhiều hơn dự kiến.
-- Retry đồng loạt sau timeout hoặc lỗi mạng.
-- Một vùng triển khai bị lỗi khiến lưu lượng dồn sang các instance còn lại.
+- Sudden spikes in users or requests.
+- Campaigns, events, or releases generating heavy traffic.
+- A client sending requests too rapidly or generating skewed load.
+- A slow dependent service tying up connections and threads longer.
+- Queries or jobs consuming more CPU, memory, or I/O than anticipated.
+- Synchronized retries after timeouts or network glitches.
+- A failed deployment zone shifting traffic onto remaining instances.
 
-### Hàng đợi làm độ trễ tăng nhanh
+### Queuing makes latency climb rapidly
 
-Khi tốc độ yêu cầu đến gần bằng hoặc vượt tốc độ xử lý, công việc bắt đầu tích tụ trong hàng đợi. Nếu tốc độ đến trung bình là \(\lambda\) yêu cầu/giây và tốc độ phục vụ trung bình là \(\mu\) yêu cầu/giây, hệ thống chỉ có thể ổn định trong mô hình đơn giản khi \(\lambda < \mu\).
+When arrival rates approach or exceed processing rates, work accumulates in queues. If mean arrival rate is \(\lambda\) requests/second and mean service rate is \(\mu\) requests/second, a simple model stays stable only when \(\lambda < \mu\).
 
-Trong mô hình hàng đợi M/M/1 lý tưởng, thời gian ở hệ thống có dạng:
+In an idealized M/M/1 queuing model, average time in the system takes the form:
 
 \[
 W = \frac{1}{\mu - \lambda}
 \]
 
-Công thức này không mô tả đầy đủ mọi hệ thống thực tế, nhưng minh họa một đặc điểm quan trọng: khi \(\lambda\) tiến gần \(\mu\), thời gian chờ tăng rất nhanh. Khi yêu cầu đến nhiều hơn khả năng phục vụ trong thời gian dài, hàng đợi tiếp tục tăng và có thể chiếm hết bộ nhớ hoặc giữ hết kết nối.
+This formula does not fully capture every real system, yet it illustrates a vital property: as \(\lambda\) approaches \(\mu\), wait times soar rapidly. When arrivals persistently exceed serving capacity, queues grow and can exhaust memory or connections.
 
-Ví dụ, một dịch vụ xử lý trung bình 900 yêu cầu mỗi giây. Khi lượng đến tăng từ 500 lên 800 yêu cầu mỗi giây, phần năng lực dự phòng giảm đáng kể. Nếu tải tăng lên 1.000 yêu cầu mỗi giây, hàng đợi sẽ tăng nếu không có cơ chế giới hạn hoặc từ chối.
+For example, a service averages 900 requests per second. As load climbs from 500 to 800 requests/second, spare headroom shrinks dramatically. If load hits 1,000 requests/second, queues grow unless limits or rejection kick in.
 
-Quá tải thường tạo thành vòng lặp khuếch đại:
+Overload often forms an amplifying feedback loop:
 
-1. Yêu cầu đến nhiều hơn khả năng xử lý.
-2. Hàng đợi và thời gian phản hồi tăng.
-3. Client timeout và gửi lại yêu cầu.
-4. Retry làm lưu lượng tăng thêm.
-5. Các dịch vụ phụ thuộc bị chậm hoặc lỗi.
-6. Nhiều yêu cầu hơn bị giữ lại, khiến toàn hệ thống suy giảm.
+1. Requests arrive faster than processing capacity.
+2. Queues and response times rise.
+3. Clients time out and resend requests.
+4. Retries push traffic higher.
+5. Dependent services slow down or fail.
+6. Even more requests remain in flight, degrading the whole system.
 
-Do đó, chỉ tăng số lần thử lại hoặc kéo dài timeout không giải quyết được nguyên nhân quá tải. Hệ thống cần điều khiển lượng công việc được nhận vào.
+Consequently, merely raising retry counts or extending timeouts fails to address the cause of overload. The system must regulate incoming work.
 
-## 2. Giảm chức năng để duy trì phần dịch vụ quan trọng
+## 2. Graceful degradation to sustain critical features
 
-**Giảm chức năng (graceful degradation)** là cách hệ thống chủ động tạm tắt, làm đơn giản hoặc thay thế những chức năng ít quan trọng khi tài nguyên khan hiếm, để phần chức năng cốt lõi tiếp tục hoạt động.
+**Graceful degradation** is the practice of proactively disabling, simplifying, or substituting less critical features when resources become scarce so core functionality keeps operating.
 
-Ví dụ, một ứng dụng thương mại điện tử có thể có các chức năng:
+For example, an e-commerce application might provide:
 
-- Xem thông tin sản phẩm và giá.
-- Tạo đơn hàng và xử lý thanh toán.
-- Gợi ý sản phẩm cá nhân hóa.
-- Hiển thị đánh giá và số liệu thống kê.
-- Tạo ảnh thu nhỏ hoặc nội dung phân tích.
+- Viewing product details and prices.
+- Placing orders and processing payments.
+- Personalized product recommendations.
+- Displaying reviews and statistics.
+- Generating thumbnails or analytics payloads.
 
-Khi dịch vụ gợi ý bị quá tải, hệ thống có thể tạm thời bỏ phần gợi ý và hiển thị danh sách phổ biến đã lưu cache. Khi dịch vụ phân tích chậm, ứng dụng vẫn cho phép tạo đơn hàng và ghi sự kiện vào hàng đợi bền vững để xử lý sau. Nhờ vậy, chức năng mua hàng cốt lõi được bảo vệ.
+When the recommendation service is overloaded, the system can temporarily omit recommendations and display cached popular lists. When analytics slows down, the app still allows placing orders and records events into a durable queue for later processing. Core purchasing flows stay protected.
 
-### Phân loại chức năng theo mức độ quan trọng
+### Classifying features by criticality
 
-Trước khi xảy ra quá tải, nhóm phát triển cần xác định chức năng nào thiết yếu, chức năng nào có thể trì hoãn hoặc thay thế.
+Before overload hits, developers must decide which features are vital and which can be deferred or substituted.
 
-| Nhóm chức năng | Hành vi khi quá tải | Ví dụ |
+| Feature tier | Behavior under overload | Example |
 |---|---|---|
-| Cốt lõi, cần tính đúng đắn | Duy trì năng lực phục vụ được bảo vệ; nếu không thể xử lý an toàn thì từ chối rõ ràng | Xác nhận thanh toán, cập nhật số dư, tạo đơn hàng |
-| Quan trọng nhưng có thể dùng dữ liệu gần đúng | Dùng cache, bản sao gần nhất hoặc kết quả rút gọn có ghi rõ giới hạn | Giá trị thống kê, số lượng xem, trạng thái hiển thị |
-| Có thể trì hoãn | Đưa vào hàng đợi có giới hạn để xử lý sau | Gửi email, tạo báo cáo, phân tích sự kiện |
-| Tùy chọn hoặc tốn tài nguyên | Tạm tắt hoặc giảm chất lượng | Gợi ý cá nhân hóa, ảnh độ phân giải cao, tìm kiếm nâng cao |
+| Core, requiring correctness | Maintain protected serving capacity; reject clearly if unsafe to process | Payment confirmation, balance updates, order creation |
+| Important, tolerates approximate data | Use cache, nearest snapshot, or trimmed output with explicit limits | Statistics counts, view counts, display statuses |
+| Deferrable | Route into bounded queues for later processing | Sending emails, generating reports, event analytics |
+| Optional or resource-heavy | Temporarily disable or lower quality | Personalized recommendations, high-res images, advanced search |
 
-Phân loại phải dựa trên tác động nghiệp vụ và yêu cầu nhất quán. Không phải chức năng nào cũng có thể dùng dữ liệu cũ. Ví dụ, giá sản phẩm có thể chấp nhận cache ngắn tùy chính sách, nhưng số dư tài khoản dùng để quyết định thanh toán không được tùy tiện thay bằng giá trị cũ.
+Classification must reflect business impact and consistency requirements. Not every feature tolerates stale data. Product prices might allow brief caching per policy, whereas an account balance checked for payment authorization must never be replaced arbitrarily with stale values.
 
-### Các cách giảm chức năng
+### Ways to degrade gracefully
 
-**Dùng cache hoặc dữ liệu gần nhất.** Khi dịch vụ phụ thuộc không phản hồi kịp, hệ thống có thể dùng kết quả đã lưu trước đó nếu nghiệp vụ cho phép. Cần xác định thời gian tối đa dữ liệu được coi là đủ mới, hiển thị trạng thái dữ liệu cũ khi cần và tránh dùng cache cho quyết định đòi hỏi tính nhất quán mạnh.
+**Use caches or last-known data.** When a dependency fails to respond in time, the system can serve previously cached results if business logic permits. Define maximum freshness bounds, display staleness indicators when needed, and avoid caches for decisions demanding strong consistency.
 
-**Tắt chức năng tùy chọn.** Feature flag hoặc chế độ vận hành có thể tắt các bước tốn tài nguyên như cá nhân hóa, phân tích trực tuyến hoặc truy vấn phụ. Việc tắt cần có giới hạn và quan sát để tránh quên bật lại sau sự cố.
+**Disable optional features.** Feature flags or operational modes can turn off expensive steps like personalization, live analytics, or auxiliary queries. Toggling off needs bounds and visibility so teams do not forget to re-enable features post-incident.
 
-**Trả kết quả rút gọn.** Một API có thể trả dữ liệu cốt lõi trước, còn thông tin bổ sung được tải sau. Giao diện nên biểu diễn rõ phần nào chưa có, tránh làm người dùng hiểu nhầm rằng dữ liệu thiếu là dữ liệu bằng không.
+**Return trimmed responses.** An API can return core fields first while supplementary data loads later. Interfaces should indicate missing sections clearly rather than letting users mistake missing data for zero values.
 
-**Chuyển xử lý sang nền.** Những công việc không cần kết quả tức thì có thể được ghi vào hàng đợi bền vững và xử lý sau. Hàng đợi vẫn cần giới hạn dung lượng, thời hạn giữ và chính sách loại bỏ; nếu không, nó chỉ chuyển quá tải từ CPU sang bộ nhớ hoặc đĩa.
+**Offload to background processing.** Tasks not needing immediate results can be written to durable queues for deferred processing. Queues still require capacity bounds, retention deadlines, and eviction rules; otherwise they merely shift overload from CPU to memory or disk.
 
-**Giảm chất lượng theo mức tải.** Ví dụ, giảm kích thước ảnh, bỏ truy vấn xếp hạng phức tạp hoặc giảm số kết quả tìm kiếm. Cần đặt ngưỡng chất lượng tối thiểu để kết quả vẫn có ích và đúng hợp đồng.
+**Reduce quality based on load.** For example, serve smaller images, skip complex ranking queries, or return fewer search results. Set minimum quality floors so outputs remain useful and contract-compliant.
 
-Giảm chức năng cần được thiết kế trước. Nếu chỉ bắt đầu tắt tính năng khi sự cố đã xảy ra, nhóm vận hành có thể không biết phần nào an toàn để tắt hoặc tác động của việc thay đổi.
+Graceful degradation must be engineered ahead of time. Improvising feature shutdowns mid-incident leaves operators unsure what is safe to disable or what side effects changes might trigger.
 
-## 3. Từ chối tải để bảo vệ hệ thống
+## 3. Load shedding to protect the system
 
-**Từ chối tải (load shedding)** là việc chủ động loại bỏ một phần yêu cầu hoặc công việc trước khi chúng tiêu thụ quá nhiều tài nguyên. Thay vì để mọi yêu cầu đi sâu vào hệ thống rồi cùng thất bại, dịch vụ từ chối sớm những yêu cầu vượt quá giới hạn có thể phục vụ.
+**Load shedding** actively drops a portion of requests or jobs before they consume substantial resources. Rather than letting every request travel deep into the system and fail together, the service rejects excess requests early.
 
-Từ chối tải có thể diễn ra ở nhiều lớp:
+Load shedding can happen at multiple layers:
 
-- Cổng vào hoặc load balancer giới hạn lưu lượng trước khi chuyển đến dịch vụ.
-- API gateway giới hạn tốc độ theo client, người dùng hoặc tenant.
-- Ứng dụng giới hạn số yêu cầu đang xử lý đồng thời.
-- Worker từ chối lấy thêm công việc khi hàng đợi nội bộ đã đầy.
-- Một dịch vụ phụ thuộc từ chối nhận thêm yêu cầu khi đạt giới hạn kết nối hoặc năng lực xử lý.
+- Ingress or load balancers capping traffic before forwarding to services.
+- API gateways rate-limiting by client, user, or tenant.
+- Applications capping concurrent in-flight requests.
+- Workers refusing to pull more jobs when internal queues fill up.
+- Dependent services rejecting new requests once connection or capacity caps are reached.
 
-### Admission control: quyết định trước khi nhận việc
+### Admission control: deciding before accepting work
 
-**Admission control** là cơ chế quyết định yêu cầu nào được phép đi vào một tài nguyên hoặc giai đoạn xử lý. Quyết định này có thể dựa trên:
+**Admission control** determines which requests are permitted to enter a resource or processing stage. Decisions may inspect:
 
-- Số yêu cầu đang xử lý đồng thời.
-- Độ dài và tuổi của hàng đợi.
-- CPU, bộ nhớ hoặc số kết nối đang sử dụng.
-- Deadline còn lại của yêu cầu.
-- Hạn mức theo client, tenant hoặc nhóm chức năng.
-- Mức ưu tiên và khả năng hoàn tất công việc.
+- Active concurrent request count.
+- Queue depth and queue age.
+- CPU, memory, or connection utilization.
+- Remaining request deadline.
+- Quotas per client, tenant, or feature group.
+- Priority and likelihood of completion.
 
-Một quy tắc đơn giản là giới hạn số yêu cầu đang hoạt động. Nếu dịch vụ có tối đa 200 slot xử lý, khi cả 200 slot đều bận, yêu cầu mới sẽ bị từ chối nhanh hoặc được đưa vào một hàng đợi nhỏ có giới hạn. Hệ thống không tạo thêm hàng đợi vô hạn để che giấu việc thiếu năng lực.
+A simple rule caps active requests. If a service has at most 200 processing slots, once all 200 are busy, new requests fail fast or enter a small bounded queue. The system does not create unbounded queues to disguise insufficient capacity.
 
-### Hàng đợi cần giới hạn
+### Queues must be bounded
 
-Hàng đợi giúp hấp thụ dao động ngắn hạn, nhưng hàng đợi quá dài có thể làm độ trễ tăng đến mức công việc không còn giá trị. Ví dụ, một yêu cầu tìm kiếm có deadline 500 ms nhưng phải chờ trong hàng đợi 3 giây sẽ thất bại dù cuối cùng vẫn được xử lý.
+Queues smooth short bursts, yet overly long queues drive latency up until work becomes worthless. For instance, a search request with a 500 ms deadline waiting 3 seconds in a queue is already failed even if eventually processed.
 
-Một hàng đợi nên có các giới hạn:
+A queue should enforce bounds:
 
-- **Giới hạn số phần tử:** tránh tăng bộ nhớ không giới hạn.
-- **Giới hạn tổng byte:** quan trọng khi kích thước tác vụ khác nhau.
-- **Giới hạn thời gian chờ:** loại bỏ công việc đã hết deadline hoặc không còn hữu ích.
-- **Giới hạn theo tenant hoặc nhóm chức năng:** ngăn một nguồn tải chiếm hết năng lực.
-- **Chính sách khi đầy:** từ chối, thay thế công việc cũ hoặc loại bỏ công việc ít ưu tiên theo quy tắc rõ ràng.
+- **Item count limit:** prevents unbounded memory growth.
+- **Total byte limit:** important when task sizes vary.
+- **Wait-time limit:** drops expired jobs past their deadlines or no longer useful.
+- **Per-tenant or per-feature limits:** stops one load source from starving everyone else.
+- **Full-queue policy:** reject, replace stale jobs, or drop lower-priority items per explicit rules.
 
-Không phải công việc nào cũng có thể bỏ tùy ý. Nếu một sự kiện là dữ liệu nghiệp vụ bắt buộc, hệ thống cần lưu bền vững hoặc trả lỗi để bên gửi có thể xử lý lại. Việc loại bỏ âm thầm sẽ tạo mất dữ liệu khó phát hiện.
+Not every task can be dropped arbitrarily. If an event represents mandatory business data, persist it durably or return an error so the sender can recover. Silent drops create hard-to-detect data loss.
 
-### Rate limiting và load shedding khác nhau thế nào?
+### How do rate limiting and load shedding differ?
 
-Hai cơ chế có liên quan nhưng giải quyết hai mục tiêu khác nhau:
+The two mechanisms are related yet address distinct goals:
 
-| Cơ chế | Mục tiêu chính | Ví dụ |
+| Mechanism | Primary goal | Example |
 |---|---|---|
-| Rate limiting | Giữ tốc độ yêu cầu của một nguồn trong hạn mức đã định | Mỗi API key được gửi tối đa 100 request/giây |
-| Load shedding | Bảo vệ hệ thống khi năng lực phục vụ thực tế không đủ | Từ chối yêu cầu mới khi hàng đợi hoặc số slot xử lý vượt ngưỡng |
-| Admission control | Quyết định yêu cầu có được nhận vào một giai đoạn xử lý hay không | Chỉ nhận truy vấn nếu deadline còn đủ và có slot |
-| Backpressure | Báo ngược tình trạng bận để nguồn gửi giảm tốc độ | Consumer yêu cầu producer giảm tốc hoặc tạm dừng |
+| Rate limiting | Keep a source's request rate within defined quotas | Each API key may send at most 100 requests/second |
+| Load shedding | Protect the system when actual serving capacity is insufficient | Reject new requests when queues or active slots exceed thresholds |
+| Admission control | Decide whether a request enters a processing stage | Admit queries only if sufficient deadline and slots remain |
+| Backpressure | Signal upstream sources to slow down when busy | Consumer asks producer to throttle or pause |
 
-Rate limit có thể được áp dụng ngay cả khi hệ thống đang rảnh để công bằng hoặc kiểm soát chi phí. Load shedding thường phản ứng theo tình trạng năng lực hiện tại. Một hệ thống có thể kết hợp cả hai.
+Rate limits can apply even when the system is idle for fairness or cost control. Load shedding responds dynamically to live capacity. Systems often combine both.
 
-### Phản hồi từ chối cần rõ ràng
+### Rejection responses must be clear
 
-Với API HTTP, hai mã thường gặp là:
+For HTTP APIs, two status codes are common:
 
-- **429 Too Many Requests:** thường dùng khi client vượt hạn mức tốc độ hoặc quota được áp dụng.
-- **503 Service Unavailable:** thường dùng khi dịch vụ tạm thời không thể nhận hoặc xử lý thêm tải.
+- **429 Too Many Requests:** typically returned when clients exceed rate limits or quotas.
+- **503 Service Unavailable:** typically returned when the service is temporarily unable to accept or process additional load.
 
-Phản hồi có thể kèm header **Retry-After** để gợi ý thời điểm client nên thử lại. Tuy nhiên, client vẫn cần giới hạn retry, dùng backoff và tôn trọng deadline. Không nên trả 200 với một kết quả rỗng nếu yêu cầu thực sự chưa được xử lý, vì client có thể hiểu nhầm là thành công.
+Responses may include a **Retry-After** header suggesting when to try again. Even so, clients must bound retries, apply backoff, and honor deadlines. Never return 200 with an empty payload when a request was not actually processed, as clients may mistake it for success.
 
-Đối với RPC, cần dùng mã trạng thái tương ứng của giao thức và mô tả rõ lỗi có thể thử lại hay không. Phản hồi từ chối nên nhẹ, tránh thực hiện thêm truy vấn cơ sở dữ liệu hoặc ghi log đồng bộ tốn tài nguyên trong lúc hệ thống đang quá tải.
+For RPCs, use appropriate protocol status codes and clearly indicate whether errors are retryable. Rejection paths must stay lightweight—avoid expensive database queries or synchronous logging while under overload.
 
-## 4. Ưu tiên công việc khi năng lực có hạn
+## 4. Work prioritization under constrained capacity
 
-Khi không thể xử lý mọi yêu cầu, hệ thống cần quyết định công việc nào được phục vụ trước. **Ưu tiên công việc (work prioritization)** là cách phân bổ năng lực dựa trên giá trị, mức khẩn cấp, deadline hoặc cam kết dịch vụ.
+When all requests cannot be served, the system must decide which work runs first. **Work prioritization** allocates capacity according to business value, urgency, deadlines, or service commitments.
 
-Ví dụ, trong hệ thống đặt vé:
+For example, in a ticketing system:
 
-- Xác nhận giao dịch đang chờ có thể quan trọng hơn tải bảng xếp hạng.
-- Yêu cầu hủy giao dịch có thể cần xử lý trước tác vụ phân tích.
-- Tác vụ gửi thông báo có thể trì hoãn trong vài phút.
-- Yêu cầu tìm kiếm nâng cao có thể giảm chất lượng hoặc bị từ chối tạm thời.
+- Confirming pending transactions may outrank loading leaderboards.
+- Cancellation requests may take precedence over analytics tasks.
+- Notification dispatch can be delayed by several minutes.
+- Advanced search queries can degrade in quality or be temporarily rejected.
 
-### Hàng đợi theo mức ưu tiên
+### Priority queues
 
-Một hệ thống có thể phân chia công việc thành các lớp:
+A system can partition work into priority tiers:
 
-| Mức ưu tiên | Loại công việc | Chính sách khi quá tải |
+| Priority tier | Work category | Behavior under overload |
 |---|---|---|
-| P0 – thiết yếu | Bảo toàn dữ liệu, hoàn tất giao dịch đang diễn ra, thao tác bảo vệ an toàn | Dành năng lực dự phòng và giới hạn nghiêm ngặt nhưng tránh bị công việc thấp chiếm chỗ |
-| P1 – cao | Yêu cầu tương tác cốt lõi của người dùng | Ưu tiên xử lý trong deadline |
-| P2 – thông thường | Tìm kiếm, đọc dữ liệu, thao tác nghiệp vụ ít khẩn cấp | Phục vụ khi còn năng lực |
-| P3 – nền/thấp | Phân tích, báo cáo, cá nhân hóa, gửi thông báo không khẩn cấp | Trì hoãn hoặc giảm tốc khi tải tăng |
+| P0 – critical | Preserving data, finishing in-flight transactions, safety actions | Reserve dedicated headroom with strict limits, shielded from lower-tier traffic |
+| P1 – high | Core interactive user requests | Prioritize processing within deadlines |
+| P2 – normal | Search, data reads, less urgent business actions | Serve when capacity permits |
+| P3 – background / low | Analytics, reporting, personalization, non-urgent alerts | Defer or throttle as load climbs |
 
-Mức ưu tiên phải phản ánh tác động nghiệp vụ, không chỉ dựa trên việc client tự khai báo. Nếu bất kỳ client nào cũng có thể gắn P0 cho yêu cầu của mình, cơ chế ưu tiên sẽ mất tác dụng. Server cần xác định hoặc kiểm chứng mức ưu tiên dựa trên danh tính, quyền và loại thao tác.
+Priorities must reflect genuine business impact rather than trusting client self-declarations. If any client can stamp P0 onto its own requests, prioritization breaks down. Servers must assign or validate priority based on identity, permissions, and operation type.
 
-### Tránh starvation
+### Avoiding starvation
 
-Nếu hệ thống luôn lấy công việc ưu tiên cao trước, công việc ưu tiên thấp có thể không bao giờ được xử lý khi tải cao kéo dài. Hiện tượng này gọi là **starvation**.
+If high-priority work always runs first, low-priority work may never execute during prolonged high load. This is **starvation**.
 
-Có một số cách giảm starvation:
+Ways to mitigate starvation:
 
-- **Weighted fair scheduling:** phân chia năng lực theo tỷ trọng giữa các lớp, chẳng hạn P1 nhận tối thiểu 60%, P2 nhận 25%, P3 nhận 15% khi các lớp đều có việc.
-- **Reserved capacity:** dành một phần năng lực cho công việc thiết yếu, đồng thời giới hạn phần này để tránh lãng phí khi không có yêu cầu.
-- **Aging:** tăng dần mức ưu tiên của công việc chờ lâu, trong giới hạn không làm ảnh hưởng thao tác thực sự khẩn cấp.
-- **Deadline-aware scheduling:** xét thời gian còn lại và chi phí xử lý, tránh giữ slot cho công việc đã hết hạn.
-- **Per-tenant fairness:** giới hạn hoặc chia sẻ năng lực giữa các khách hàng để một tenant lớn không chiếm toàn bộ tài nguyên.
+- **Weighted fair scheduling:** allocate capacity shares across tiers—for example, P1 gets at least 60%, P2 25%, and P3 15% whenever all tiers have queued work.
+- **Reserved capacity:** dedicate baseline capacity for critical tasks while capping it to avoid wasting idle cycles.
+- **Aging:** gradually boost priority of long-waiting tasks, bounded so they do not crowd out genuinely urgent operations.
+- **Deadline-aware scheduling:** evaluate remaining time and processing cost so expired jobs do not waste slots.
+- **Per-tenant fairness:** cap or share capacity across customers so one large tenant cannot monopolize resources.
 
-Không có chính sách duy nhất phù hợp với mọi hệ thống. Dịch vụ thanh toán, hệ thống telemetry và nền tảng xử lý ảnh có yêu cầu ưu tiên khác nhau. Chính sách phải được mô tả, đo lường và kiểm thử dưới tải.
+No single policy fits every workload. Payment services, telemetry pipelines, and image processors have different prioritization needs. Policies must be documented, measured, and load-tested.
 
-### Ưu tiên không có nghĩa là bỏ qua tính đúng đắn
+### Priority never excuses skipping correctness
 
-Một yêu cầu ưu tiên cao vẫn phải tuân thủ xác thực, phân quyền, kiểm tra dữ liệu và quy tắc giao dịch. Không được bỏ bước kiểm tra an toàn hoặc tính nhất quán chỉ để tăng tốc độ. Khi hệ thống không thể xử lý một thao tác quan trọng một cách an toàn, từ chối rõ ràng có thể tốt hơn trả kết quả sai.
+High-priority requests must still obey authentication, authorization, input validation, and transaction invariants. Never skip safety or consistency checks just for speed. When a critical operation cannot execute safely, an explicit rejection beats returning wrong results.
 
-## 5. Backpressure: điều tiết công việc từ nguồn gửi
+## 5. Backpressure: throttling work from the source
 
-**Backpressure** là cơ chế để thành phần nhận báo cho thành phần gửi rằng nó đang bận hoặc cần giảm tốc độ gửi. Mục tiêu là ngăn dữ liệu tiếp tục tích tụ tại consumer.
+**Backpressure** lets a receiving component signal sending components that it is busy or needs slower send rates. The goal is preventing unbounded buildup at consumers.
 
-Ví dụ, một worker xử lý thông điệp từ hàng đợi. Khi worker và các dịch vụ phụ thuộc đã gần đạt giới hạn, consumer có thể giảm số thông điệp lấy ra hoặc tạm dừng nhận thêm. Broker giữ công việc trong giới hạn đã cấu hình và producer nhận biết tốc độ tiêu thụ giảm.
+For example, a worker processes messages from a queue. As workers and dependencies near capacity, the consumer can shrink its pull batch or pause fetching. The broker buffers work within configured limits, and producers notice consumption slowing down.
 
-Backpressure và load shedding có thể kết hợp:
+Backpressure and load shedding work together:
 
-- Backpressure yêu cầu nguồn giảm tốc hoặc chờ.
-- Load shedding từ chối phần tải vượt khả năng tiếp nhận.
-- Hàng đợi giới hạn hấp thụ dao động ngắn hạn.
-- Admission control giữ công việc không đi vào giai đoạn xử lý không còn đủ năng lực.
+- Backpressure tells upstream sources to slow down or wait.
+- Load shedding drops load exceeding intake capacity.
+- Bounded queues absorb short fluctuations.
+- Admission control blocks work from stages lacking capacity.
 
-Nếu producer không hỗ trợ backpressure hoặc không thể giảm tốc, hệ thống cần một chính sách từ chối hoặc lưu trữ bền vững. Không thể giả định mọi nguồn gửi đều hợp tác.
+If producers do not support backpressure or cannot slow down, the system needs an explicit rejection policy or durable staging. Never assume all upstream senders cooperate.
 
-### Hàng đợi hữu hạn và tín hiệu điều tiết
+### Finite queues and throttling signals
 
-Một kiến trúc xử lý sự kiện có thể dùng luồng sau:
+An event-processing pipeline can follow this flow:
 
 ~~~mermaid
 flowchart LR
-    P["Producer"] --> B["Broker / Hàng đợi hữu hạn"]
+    P["Producer"] --> B["Broker / Bounded queue"]
     B --> C["Consumer"]
     C --> W["Worker"]
-    W --> D["Dịch vụ phụ thuộc"]
-    C -. "giảm tốc / tạm dừng nhận" .-> B
-    B -. "phản hồi bận / giới hạn" .-> P
-    B -->|Đầy| R["Từ chối hoặc lưu theo chính sách"]
+    W --> D["Dependent service"]
+    C -. "slow down / pause fetch" .-> B
+    B -. "busy signal / limit" .-> P
+    B -->|Full| R["Reject or store per policy"]
 ~~~
 
-Hàng đợi hữu hạn tạo ra một ranh giới rõ ràng. Khi hàng đợi đầy, hệ thống phải chọn một hành động: chặn producer nếu giao thức hỗ trợ, từ chối yêu cầu, ghi vào kho bền vững có quota hoặc loại bỏ một loại sự kiện đã được xác định là có thể bỏ.
+Bounded queues establish an explicit boundary. When full, the system must choose an action: block producers if the protocol supports it, reject requests, spill to quota-bounded durable storage, or drop pre-classified droppable events.
 
-Không nên tăng giới hạn hàng đợi vô hạn để tránh lỗi ngay trước mắt. Hàng đợi lớn có thể làm độ trễ và lượng bộ nhớ tăng lên, kéo dài thời gian phục hồi và khiến yêu cầu hết hạn vẫn chiếm tài nguyên.
+Never inflate queue limits infinitely to avoid immediate errors. Huge queues inflate latency and memory consumption, prolong recovery, and keep expired requests occupying resources.
 
-## 6. Retry, circuit breaker và hiệu ứng dây chuyền
+## 6. Retries, circuit breakers, and cascading effects
 
-Khi một dịch vụ phụ thuộc chậm, client có thể timeout và retry. Nếu mọi tầng đều retry độc lập, một yêu cầu ban đầu có thể tạo ra nhiều yêu cầu ở các tầng dưới. Khi hệ thống đang quá tải, điều này làm tải tăng theo cấp số nhân hoặc tạo ra những đợt tải lặp lại.
+When a dependent service slows down, clients may time out and retry. If every layer retries independently, one original request multiplies into many downstream calls. Under overload, this scales traffic exponentially or triggers recurring load waves.
 
-Một số nguyên tắc giúp tránh khuếch đại:
+Principles to prevent amplification:
 
-- Retry hữu hạn, chỉ áp dụng cho lỗi có khả năng phục hồi.
-- Exponential backoff và jitter để tránh các client thử lại cùng lúc.
-- Chia sẻ deadline hoặc ngân sách thời gian giữa các tầng.
-- Retry budget giới hạn tỷ lệ request phát sinh do retry.
-- Idempotency key cho thao tác ghi có thể được gửi lại.
-- Không retry ở mọi tầng cùng lúc; xác định rõ tầng chịu trách nhiệm retry.
+- Bound retries and apply only to recoverable errors.
+- Use exponential backoff and jitter so clients do not retry together.
+- Propagate deadlines or time budgets across layers.
+- Enforce retry budgets capping the fraction of retry traffic.
+- Use idempotency keys for retried writes.
+- Do not retry at all layers simultaneously; assign clear retry ownership.
 
-### Circuit breaker
+### Circuit breakers
 
-**Circuit breaker** là cơ chế ngừng gửi yêu cầu tới một dịch vụ phụ thuộc khi tỷ lệ lỗi hoặc timeout vượt ngưỡng. Nó thường có ba trạng thái:
+A **circuit breaker** stops sending requests to a dependent service once error rates or timeouts pass thresholds. It typically has three states:
 
-- **Closed:** yêu cầu được gửi bình thường và hệ thống theo dõi lỗi.
-- **Open:** tạm thời chặn yêu cầu mới tới dịch vụ phụ thuộc, trả lỗi nhanh hoặc dùng fallback.
-- **Half-open:** sau một khoảng chờ, cho phép một số ít yêu cầu thử để kiểm tra dịch vụ đã phục hồi chưa.
+- **Closed:** requests flow normally while errors are tracked.
+- **Open:** temporarily blocks new requests to the dependency, failing fast or using fallback.
+- **Half-open:** after a wait, allows a few trial requests to probe whether the dependency recovered.
 
-Circuit breaker giảm lượng yêu cầu vô ích tới một thành phần đang lỗi và bảo vệ tài nguyên ở phía gọi. Nó không tự sửa dịch vụ phụ thuộc và cũng không thay thế load shedding cho chính dịch vụ hiện tại.
+Circuit breakers eliminate futile requests to failing components and shield caller resources. They do not repair the dependency nor replace load shedding for the current service itself.
 
-Khi circuit breaker mở, ứng dụng có thể dùng dữ liệu cache hoặc giảm chức năng nếu phù hợp. Nếu không có fallback an toàn, trả lỗi nhanh và rõ ràng tốt hơn giữ request trong hàng đợi lâu.
+When open, applications can serve cached data or degrade features if appropriate. Without safe fallbacks, fast clear errors beat holding requests in long queues.
 
-## 7. Luồng quyết định khi hệ thống quá tải
+## 7. Decision flow under overload
 
-Một request đi vào dịch vụ có thể được xử lý theo thứ tự:
+Incoming requests can follow this order:
 
-1. Xác thực và xác định tenant, phương thức, mức ưu tiên.
-2. Kiểm tra deadline và giới hạn request.
-3. Kiểm tra trạng thái tài nguyên và hàng đợi.
-4. Nếu còn năng lực, đưa request vào lớp ưu tiên phù hợp.
-5. Nếu thiếu năng lực, thử giảm chức năng hoặc dùng fallback đã định nghĩa.
-6. Nếu vẫn không thể xử lý trong deadline, từ chối sớm với mã lỗi phù hợp.
-7. Ghi nhận số liệu và tín hiệu quá tải để điều chỉnh admission control.
+1. Authenticate and identify tenant, operation, and priority tier.
+2. Check deadline and request limits.
+3. Inspect resource and queue state.
+4. If capacity exists, enqueue into the appropriate priority tier.
+5. If capacity is lacking, attempt graceful degradation or pre-defined fallbacks.
+6. If still unable to finish within deadline, fail fast with an appropriate error code.
+7. Emit overload telemetry and signals to tune admission control.
 
 ~~~mermaid
 flowchart TD
-    A["Request đến"] --> B["Xác thực, phân loại và kiểm tra deadline"]
-    B --> C{"Còn năng lực tiếp nhận?"}
-    C -->|Có| D["Xếp vào hàng đợi ưu tiên có giới hạn"]
-    D --> E["Xử lý chức năng cốt lõi"]
-    C -->|Không| F{"Có fallback an toàn?"}
-    F -->|Có| G["Giảm chức năng hoặc dùng dữ liệu cache"]
-    G --> H{"Còn đủ thời gian và năng lực?"}
-    H -->|Có| I["Trả kết quả rút gọn"]
-    H -->|Không| J["Từ chối sớm"]
-    F -->|Không| J
-    J --> K["429 / 503 hoặc mã lỗi RPC phù hợp"]
-    E --> L["Ghi nhận kết quả và metrics"]
+    A["Request arrives"] --> B["Authenticate, classify, and check deadline"]
+    B --> C{"Intake capacity available?"}
+    C -->|Yes| D["Enqueue in bounded priority queue"]
+    D --> E["Execute core functionality"]
+    C -->|No| F{"Safe fallback available?"}
+    F -->|Yes| G["Degrade features or use cached data"]
+    G --> H{"Enough time and capacity left?"}
+    H -->|Yes| I["Return trimmed result"]
+    H -->|No| J["Fail fast"]
+    F -->|No| J
+    J --> K["429 / 503 or appropriate RPC error"]
+    E --> L["Record outcome and metrics"]
     I --> L
-    K --> M["Client backoff theo hướng dẫn"]
+    K --> M["Client backs off per guidance"]
 ~~~
 
-Ví dụ, một API tra cứu đơn hàng có thể ưu tiên truy vấn trạng thái giao dịch và bỏ phần gợi ý sản phẩm. Nếu số slot xử lý vẫn đầy, API từ chối yêu cầu mới bằng phản hồi tạm thời thay vì giữ request trong hàng đợi vô hạn. Client có thể thử lại sau thời gian được hướng dẫn, với giới hạn retry và deadline của chính nó.
+For example, an order-lookup API can prioritize transaction-status queries and omit product recommendations. If worker slots remain full, the API rejects new requests with a temporary error instead of holding them forever. Clients retry after the advised delay within their own retry caps and deadlines.
 
-## 8. Đo lường và vận hành chế độ quá tải
+## 8. Observing and operating overload modes
 
-Chính sách quá tải chỉ hiệu quả nếu nhóm vận hành biết khi nào hệ thống bước vào trạng thái suy giảm, yêu cầu nào bị từ chối và chức năng nào đang bị tắt.
+Overload policies only help when operators know when the system entered degradation, which requests were shed, and which features are disabled.
 
-Các chỉ số hữu ích gồm:
+Useful metrics:
 
-| Chỉ số | Điều cần quan sát | Tín hiệu cảnh báo |
+| Metric | What to watch | Warning signal |
 |---|---|---|
-| Request rate | Số yêu cầu đến và được xử lý mỗi giây | Tốc độ đến cao hơn tốc độ hoàn tất trong thời gian kéo dài |
-| Queue depth | Số phần tử đang chờ | Hàng đợi tăng liên tục hoặc chạm giới hạn |
-| Queue age | Tuổi của yêu cầu chờ lâu nhất hoặc phân vị thời gian chờ | Công việc gần hết deadline trước khi bắt đầu xử lý |
-| In-flight requests | Số yêu cầu đang xử lý | Đạt giới hạn đồng thời trong thời gian dài |
-| Latency percentiles | p50, p95, p99 | Độ trễ đuôi tăng mạnh |
-| Rejection rate | Tỷ lệ request bị từ chối | Tăng đột ngột hoặc tập trung ở một tenant |
-| Retry rate | Tỷ lệ request phát sinh do retry | Retry chiếm tỷ lệ lớn trong tổng lưu lượng |
-| Dependency health | Độ trễ, lỗi và trạng thái circuit breaker | Dịch vụ phụ thuộc gây tắc nghẽn |
-| Degradation state | Tính năng đang bị tắt hoặc dùng fallback | Chế độ suy giảm kéo dài hoặc không tự phục hồi |
+| Request rate | Incoming vs. completed requests/second | Arrival rate stays above completion rate continuously |
+| Queue depth | Queued item count | Queue grows steadily or hits limit |
+| Queue age | Oldest waiting item or wait-time percentiles | Work approaches deadline expiration before starting |
+| In-flight requests | Active processing count | Pinned at concurrency cap for extended windows |
+| Latency percentiles | p50, p95, p99 | Sharp tail-latency spikes |
+| Rejection rate | Fraction of shed requests | Sudden spikes or concentration on one tenant |
+| Retry rate | Fraction of requests originating from retries | Retries form a large share of total traffic |
+| Dependency health | Latency, errors, circuit breaker state | Dependent service creates bottlenecks |
+| Degradation state | Disabled features or active fallbacks | Prolonged degradation or failure to recover automatically |
 
-Không nên chỉ theo dõi CPU. Một dịch vụ có thể bị quá tải do cạn kết nối cơ sở dữ liệu hoặc hàng đợi dù CPU vẫn thấp. Cần quan sát tài nguyên thực sự giới hạn throughput và latency.
+Do not watch CPU alone. A service can overload due to exhausted database connections or full queues even while CPU sits low. Monitor the actual resources limiting throughput and latency.
 
-### Ngưỡng và hysteresis
+### Thresholds and hysteresis
 
-Nếu bật/tắt chế độ suy giảm ngay tại một ngưỡng duy nhất, hệ thống có thể dao động liên tục khi tải lên xuống quanh ngưỡng. **Hysteresis** dùng ngưỡng bật và ngưỡng tắt khác nhau, hoặc yêu cầu trạng thái ổn định trong một khoảng thời gian.
+Toggling degradation at a single threshold causes rapid flapping as load oscillates around that line. **Hysteresis** uses distinct activation and deactivation thresholds, or requires stability over a duration.
 
-Ví dụ:
+Example:
 
-- Bật chế độ giảm chức năng khi hàng đợi vượt 800 yêu cầu trong 30 giây.
-- Chỉ tắt chế độ khi hàng đợi giảm dưới 300 và độ trễ p95 ổn định trong một khoảng thời gian.
+- Enable graceful degradation when queue depth exceeds 800 requests for 30 seconds.
+- Disable it only after queue depth drops below 300 and p95 latency stabilizes for a defined period.
 
-Các giá trị cụ thể phải được xác định bằng kiểm thử tải và đặc điểm dịch vụ. Cần có cả cơ chế tự động lẫn khả năng điều khiển vận hành có kiểm soát.
+Exact thresholds must come from load testing and service profiles. Provide both automated triggers and controlled manual overrides.
 
-### Kiểm thử khả năng chịu quá tải
+### Testing overload resilience
 
-Trước khi đưa chính sách vào production, nên kiểm thử:
+Before shipping policies to production, test:
 
-- Tải tăng đột ngột (spike) và tải cao kéo dài.
-- Một tenant gửi phần lớn lưu lượng.
-- Dịch vụ phụ thuộc phản hồi chậm hoặc ngừng phản hồi.
-- Hàng đợi đạt giới hạn và producer không hỗ trợ backpressure.
-- Retry đồng loạt sau một lần mất kết nối.
-- Công việc ưu tiên thấp chờ lâu trong lúc ưu tiên cao liên tục đến.
-- Hệ thống phục hồi sau khi tải giảm, tránh tạo một đợt retry hoặc backlog mới.
+- Sudden traffic spikes and sustained high load.
+- One tenant generating the majority of traffic.
+- Slow or unresponsive dependent services.
+- Full queues when producers ignore backpressure.
+- Synchronized retries after a brief outage.
+- Low-priority work starving while high-priority arrivals stay continuous.
+- Post-spike recovery without triggering secondary retry storms or backlog surges.
 
-Kết quả kiểm thử cần trả lời: phần chức năng cốt lõi còn hoạt động không, hệ thống từ chối ở đâu, hàng đợi có bị tăng vô hạn không, client có retry đúng cách không và chế độ suy giảm có được tắt an toàn sau khi phục hồi không.
+Test outcomes must answer: do core features stay operational, where does shedding happen, do queues stay bounded, do clients retry properly, and does degradation turn off cleanly upon recovery?
 
-## 9. Nguyên tắc thiết kế
+## 9. Design principles
 
-Một thiết kế chịu quá tải tốt thường tuân theo các nguyên tắc sau:
+Resilient overload design follows these principles:
 
-- **Xác định chức năng cốt lõi trước khi có sự cố:** ghi rõ chức năng nào có thể tắt, trì hoãn hoặc dùng dữ liệu gần nhất.
-- **Giới hạn mọi hàng đợi và tài nguyên đồng thời:** gồm số phần tử, số byte, số kết nối, số worker và thời gian chờ.
-- **Từ chối sớm:** không giữ yêu cầu khi deadline đã hết hoặc hệ thống không có khả năng xử lý.
-- **Ưu tiên theo giá trị nghiệp vụ:** không để công việc tùy chọn chiếm tài nguyên dành cho giao dịch thiết yếu.
-- **Bảo vệ công bằng:** giới hạn theo tenant và dùng chính sách chống starvation.
-- **Kết hợp backpressure với load shedding:** giảm tốc nguồn gửi khi có thể và từ chối phần tải không thể tiếp nhận.
-- **Kiểm soát retry:** dùng backoff, jitter, retry budget, deadline và idempotency.
-- **Fallback phải an toàn:** dữ liệu cũ, kết quả rút gọn hoặc thao tác trì hoãn phải phù hợp ngữ nghĩa nghiệp vụ.
-- **Đo lường theo từng lớp:** theo dõi queue, latency, rejection, retry và sức khỏe dịch vụ phụ thuộc.
-- **Diễn tập phục hồi:** xác minh hệ thống trở lại chế độ đầy đủ mà không gây dao động hoặc xử lý trùng lặp.
+- **Identify core features before incidents happen:** specify which features can be disabled, deferred, or served from recent caches.
+- **Bound every queue and concurrent resource:** counts, bytes, connections, workers, and wait times.
+- **Fail fast:** never hold requests once deadlines expire or capacity cannot handle them.
+- **Prioritize by business value:** never let optional work starve critical transactions.
+- **Enforce fairness:** bound per-tenant usage and prevent starvation.
+- **Combine backpressure with load shedding:** throttle upstream where possible and shed unabsorbable excess.
+- **Control retries:** apply backoff, jitter, retry budgets, deadlines, and idempotency.
+- **Keep fallbacks safe:** stale data, trimmed outputs, or deferred work must preserve business semantics.
+- **Measure per layer:** track queues, latency, rejections, retries, and dependency health.
+- **Drill recovery:** verify the system returns to full mode without oscillating or duplicating work.
 
-Giảm chức năng giữ lại trải nghiệm quan trọng khi một phần hệ thống suy yếu. Từ chối tải bảo vệ tài nguyên bằng cách giới hạn lượng công việc được nhận. Ưu tiên phân bổ năng lực cho thao tác có giá trị cao, còn backpressure giúp điều tiết tốc độ từ nguồn gửi. Kết hợp các cơ chế này với deadline, retry có kiểm soát và quan sát vận hành giúp hệ thống duy trì trạng thái có thể phục hồi khi nhu cầu vượt quá năng lực.
+Graceful degradation preserves key experiences when parts weaken. Load shedding protects resources by capping intake. Prioritization directs capacity toward high-value work, while backpressure throttles demand at the source. Combining these with deadlines, controlled retries, and operational visibility keeps systems recoverable when demand outstrips capacity.

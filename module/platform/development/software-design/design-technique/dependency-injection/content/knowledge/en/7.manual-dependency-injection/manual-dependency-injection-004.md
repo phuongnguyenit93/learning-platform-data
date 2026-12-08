@@ -1,66 +1,66 @@
-# Xây dựng chuỗi đối tượng từ thành phần nền tới dịch vụ cấp cao
+# Building an Object Chain from Foundational Components to High-Level Services
 
-Trong **Dependency Injection (DI) thủ công**, người lập trình tự tạo các đối tượng, lựa chọn implementation, rồi truyền chúng qua constructor hoặc phương thức. Thử thách xuất hiện khi một dịch vụ cấp cao lại cần các dịch vụ khác, và các dịch vụ đó tiếp tục cần tài nguyên hoặc adapter ở tầng thấp hơn. Khi ấy, ứng dụng phải dựng **chuỗi phụ thuộc từ nền lên cao** theo một thứ tự có chủ đích.
+In **manual Dependency Injection (DI)**, the programmer creates objects, chooses implementations, and passes them via constructors or methods. The challenge appears when a high-level service needs other services, and those services in turn need lower-level resources or adapters. At that point, the application must construct a **dependency chain from the bottom up** in an intentional order.
 
-Ví dụ, một chức năng đăng ký khách hàng cần:
+For example, a customer registration feature needs:
 
-- Kho lưu trữ khách hàng;
-- Bộ ghi nhật ký để ghi nhận thao tác lưu;
-- Thành phần gửi thông báo;
-- Dịch vụ nghiệp vụ điều phối việc đăng ký;
-- Bộ điều khiển nhận yêu cầu và gọi dịch vụ.
+- A customer storage repository;
+- An audit logger to record save operations;
+- A component to send confirmation notifications;
+- A business service coordinating the registration;
+- A controller receiving requests and invoking the service.
 
-Nếu đặt toàn bộ lệnh tạo đối tượng vào từng lớp nghiệp vụ, ta sẽ khó thay implementation, khó kiểm thử, dễ tạo trùng instance và khó xác định nơi đóng tài nguyên. Bài học này dùng **Java thuần** để thực hành **constructor injection**, tổ chức **composition root**, quản lý **scope/vòng đời** và kiểm tra việc lắp ghép trước khi mở rộng sang DI container.
+Putting all object-creation statements inside each business class makes swapping implementations difficult, complicates testing, invites duplicate instances, and obscures where resources should be closed. This lesson uses **plain Java** to practice **constructor injection**, organize a **composition root**, manage **scope/lifecycle**, and verify assembly before scaling up to a DI container.
 
-## 1. Hiểu “xây dựng từ nền lên cao” qua đồ thị phụ thuộc
+## 1. Understanding “building from the bottom up” via a dependency graph
 
-Giả sử các lớp có quan hệ:
+Suppose the classes relate as follows:
 
-- `RegistrationController` cần `RegistrationService`;
-- `RegistrationService` cần `CustomerRepository` và `ConfirmationSender`;
-- `AuditedCustomerRepository` triển khai `CustomerRepository`, cần một repository lưu dữ liệu và `AuditSink`;
-- `InMemoryCustomerRepository`, `ConsoleConfirmationSender` và `FileAuditSink` là các adapter có thể tạo trực tiếp.
+- `RegistrationController` needs `RegistrationService`;
+- `RegistrationService` needs `CustomerRepository` and `ConfirmationSender`;
+- `AuditedCustomerRepository` implements `CustomerRepository`, needing an underlying storage repository and an `AuditSink`;
+- `InMemoryCustomerRepository`, `ConsoleConfirmationSender`, and `FileAuditSink` are adapters that can be created directly.
 
-Một đồ thị **consumer → dependency** có dạng:
+A **consumer → dependency** graph looks like this:
 
 ```mermaid
 flowchart TD
-    Controller["RegistrationController<br/>cấp cao"]
-    Service["RegistrationService<br/>nghiệp vụ"]
+    Controller["RegistrationController<br/>high-level"]
+    Service["RegistrationService<br/>business"]
     Audited["AuditedCustomerRepository<br/>decorator"]
     Sender["ConsoleConfirmationSender<br/>adapter"]
     Store["InMemoryCustomerRepository<br/>adapter"]
-    Audit["FileAuditSink<br/>tài nguyên file"]
+    Audit["FileAuditSink<br/>file resource"]
 
-    Controller -->|"cần"| Service
+    Controller -->|"needs"| Service
     Service -->|"CustomerRepository"| Audited
     Service -->|"ConfirmationSender"| Sender
     Audited -->|"CustomerRepository"| Store
     Audited -->|"AuditSink"| Audit
 ```
 
-Các mũi tên trong sơ đồ biểu diễn **đối tượng ở đầu mũi tên cần đối tượng ở cuối mũi tên**. Vì vậy, khi dựng graph, thứ tự tạo phù hợp là đi **từ các nút không cần dependency đến những consumer phía trên**:
+Arrows in the diagram indicate that **the object at the tail of an arrow needs the object at the head of the arrow**. Therefore, when building the graph, the right creation order goes **from nodes needing no dependencies up toward the consumers above**:
 
-| Giai đoạn | Đối tượng được tạo | Đã cần có |
+| Stage | Objects created | Already needed |
 | --- | --- | --- |
-| 1. Nền tảng | `FileAuditSink`, `InMemoryCustomerRepository`, `ConsoleConfirmationSender` | Cấu hình đường dẫn hoặc dữ liệu khởi tạo |
-| 2. Tổ hợp adapter | `AuditedCustomerRepository` | Repository nền và audit sink |
-| 3. Nghiệp vụ | `RegistrationService` | Repository đã bọc audit và sender |
-| 4. Entry point ứng dụng | `RegistrationController` | Registration service |
+| 1. Foundation | `FileAuditSink`, `InMemoryCustomerRepository`, `ConsoleConfirmationSender` | Path configuration or initial data |
+| 2. Composed adapter | `AuditedCustomerRepository` | Base repository and audit sink |
+| 3. Business | `RegistrationService` | Audit-wrapped repository and sender |
+| 4. Application entry point | `RegistrationController` | Registration service |
 
-Đây là một **đồ thị có hướng**; trong cấu hình constructor injection thông thường, phần dựng đối tượng cần có thứ tự hợp lệ, không được có vòng phụ thuộc constructor chưa được giải quyết. Chuỗi “nền → cao” không nhất thiết là một đường thẳng: nhiều nhánh độc lập có thể được dựng trước rồi cùng nối vào một dịch vụ.
+This is a **directed graph**; in typical constructor injection setups, object construction requires a valid order with no unresolved constructor dependency cycles. The “bottom → up” chain does not have to be a single straight line: multiple independent branches can be built first and then joined into one service.
 
-**Tạo đối tượng ở tầng nền trước** chỉ nói về thứ tự lắp ghép. **Luồng gọi khi chạy** thường bắt đầu ngược lại từ controller đến service rồi mới đến adapter.
+**Creating foundational objects first** refers only to assembly order. **Runtime call flow** usually runs in the opposite direction, from the controller down to the service and then to adapters.
 
-## 2. Phân biệt ba vai trò trước khi viết lệnh new
+## 2. Distinguishing three roles before writing `new`
 
-| Vai trò | Trách nhiệm | Có nên biết adapter hạ tầng cụ thể? |
+| Role | Responsibility | Should it know concrete infrastructure adapters? |
 | --- | --- | --- |
-| **Consumer nghiệp vụ** | Sử dụng khả năng lưu, gửi, ghi audit | Thường không; nhận port/interface |
-| **Port/hợp đồng** | Mô tả thao tác mà consumer yêu cầu | Không cần biết implementation |
-| **Composition root** | Chọn implementation, tạo instance, nối dependency, quản lý vòng đời | Có; đây là nơi cần biết các lớp cụ thể |
+| **Business consumer** | Uses storage, sending, and auditing capabilities | Usually no; accepts ports/interfaces |
+| **Port/contract** | Describes operations the consumer requires | Does not need to know implementations |
+| **Composition root** | Picks implementations, creates instances, wires dependencies, manages lifecycles | Yes; this is where concrete classes must be known |
 
-Trong ví dụ, `RegistrationService` chỉ nhận:
+In the example, `RegistrationService` only accepts:
 
 ```java
 RegistrationService(CustomerRepository repository,
@@ -70,12 +70,12 @@ RegistrationService(CustomerRepository repository,
 }
 ```
 
-Điều này cho thấy **service cần những khả năng gì** để hoạt động. Nó không phải biết repository được lưu vào RAM, file hay database. Thành phần lắp ghép quyết định dùng implementation nào.
+This reveals **what capabilities the service needs** to operate. It does not need to know whether the repository stores data in RAM, a file, or a database. The wiring component decides which implementation to use.
 
-Sự khác biệt trong tư duy:
+The difference in mindset:
 
 ```java
-// Cách gắn chặt: service tự khởi tạo dependency cụ thể.
+// Tightly coupled approach: the service instantiates a concrete dependency itself.
 final class CoupledRegistrationService {
     private final CustomerRepository repository =
             new InMemoryCustomerRepository();
@@ -83,7 +83,7 @@ final class CoupledRegistrationService {
 ```
 
 ```java
-// Cách tách biệt: dependency được cấp từ ngoài.
+// Decoupled approach: the dependency is supplied from outside.
 final class RegistrationService {
     private final CustomerRepository repository;
 
@@ -93,15 +93,15 @@ final class RegistrationService {
 }
 ```
 
-*Hai đoạn trên minh họa cách tổ chức constructor, chưa phải chương trình đầy đủ; ví dụ biên dịch độc lập nằm ở mục 3.*
+*The two snippets above illustrate constructor organization and are not a complete program; the standalone compilable example is in section 3.*
 
-Với DI thủ công, vẫn cần `new` ở đâu đó. **Composition root** chính là nơi chủ động gọi `new` và truyền instance, để lớp nghiệp vụ tập trung vào hành vi của mình.
+Even with manual DI, `new` is still needed somewhere. The **composition root** is precisely where `new` is intentionally called and instances are passed in, leaving business classes focused on their own behavior.
 
-## 3. Ví dụ Java thuần: dựng chuỗi adapter → service → controller
+## 3. Plain Java example: building the adapter → service → controller chain
 
-Bài toán: nhận yêu cầu đăng ký khách hàng, lưu dữ liệu, ghi sự kiện audit rồi gửi thông báo. Ta viết tất cả thành một file để tự chạy. Hệ thống sử dụng repository bộ nhớ để tránh cài database; audit sink ghi ra file để minh họa rõ vấn đề **sở hữu và đóng tài nguyên**.
+Problem: receive a customer registration request, save data, record an audit event, and send a confirmation. We write everything in one file so it runs standalone. The system uses an in-memory repository to avoid database setup; the audit sink writes to a file to clearly illustrate **resource ownership and closing**.
 
-Tạo file `ManualObjectChainDemo.java`:
+Create `ManualObjectChainDemo.java`:
 
 ```java
 import java.io.BufferedWriter;
@@ -117,7 +117,7 @@ import java.util.Objects;
 
 public class ManualObjectChainDemo {
 
-    // Kiểu dữ liệu nghiệp vụ.
+    // Business data type.
     static final class Customer {
         private final String id;
         private final String email;
@@ -141,7 +141,7 @@ public class ManualObjectChainDemo {
         }
     }
 
-    // Các hợp đồng mà tầng sử dụng cần.
+    // Contracts required by the consuming layer.
     interface CustomerRepository {
         void save(Customer customer);
     }
@@ -154,7 +154,7 @@ public class ManualObjectChainDemo {
         void sendWelcome(Customer customer);
     }
 
-    // Tầng nền 1: adapter lưu dữ liệu trong bộ nhớ.
+    // Foundation layer 1: in-memory storage adapter.
     static final class InMemoryCustomerRepository
             implements CustomerRepository {
         private final Map<String, Customer> customers = new HashMap<>();
@@ -173,7 +173,7 @@ public class ManualObjectChainDemo {
         }
     }
 
-    // Tầng nền 2: adapter ghi audit ra file.
+    // Foundation layer 2: file-writing audit adapter.
     static final class FileAuditSink implements AuditSink, AutoCloseable {
         private final BufferedWriter writer;
 
@@ -202,17 +202,17 @@ public class ManualObjectChainDemo {
         }
     }
 
-    // Tầng nền 3: adapter thông báo.
+    // Foundation layer 3: notification adapter.
     static final class ConsoleConfirmationSender
             implements ConfirmationSender {
         @Override
         public void sendWelcome(Customer customer) {
             System.out.println(
-                    "Gui xac nhan den " + customer.email());
+                    "Send confirmation to " + customer.email());
         }
     }
 
-    // Tầng giữa: decorator dựa trên hai dependency đã dựng.
+    // Middle layer: decorator built on two existing dependencies.
     static final class AuditedCustomerRepository
             implements CustomerRepository {
         private final CustomerRepository delegate;
@@ -232,7 +232,7 @@ public class ManualObjectChainDemo {
         }
     }
 
-    // Tầng nghiệp vụ chỉ dùng port, không biết file/console/HashMap.
+    // Business layer uses only ports; unaware of file/console/HashMap.
     static final class RegistrationService {
         private final CustomerRepository repository;
         private final ConfirmationSender sender;
@@ -252,7 +252,7 @@ public class ManualObjectChainDemo {
         }
     }
 
-    // Tầng cấp cao nhận request ở dạng tham số của ví dụ.
+    // High-level layer receiving a request via method arguments in this example.
     static final class RegistrationController {
         private final RegistrationService registration;
 
@@ -268,10 +268,10 @@ public class ManualObjectChainDemo {
     }
 
     public static void main(String[] args) throws IOException {
-        // COMPOSITION ROOT: cấu hình và tạo dependency từ nền lên cao.
+        // COMPOSITION ROOT: configure and create dependencies from bottom up.
         Path auditPath = Path.of("registration-audit.log");
 
-        // Root sở hữu sink và đóng khi không còn consumer sử dụng.
+        // Root owns the sink and closes it when no consumers remain active.
         try (FileAuditSink auditSink = new FileAuditSink(auditPath)) {
             CustomerRepository baseRepository =
                     new InMemoryCustomerRepository();
@@ -296,43 +296,43 @@ public class ManualObjectChainDemo {
 }
 ```
 
-Chạy bằng **JDK 11 trở lên**:
+Run with **JDK 11 or later**:
 
 ```bash
 javac ManualObjectChainDemo.java
 java ManualObjectChainDemo
 ```
 
-Kết quả console:
+Console output:
 
 ```text
-Gui xac nhan den learner@example.test
+Send confirmation to learner@example.test
 CREATED:C-001
 ```
 
-File `registration-audit.log` có thêm dòng sau trong thư mục hiện hành:
+The file `registration-audit.log` gains the following line in the current directory:
 
 ```text
 CUSTOMER_CREATED C-001
 ```
 
-Ví dụ dùng `StandardOpenOption.APPEND` nên chạy nhiều lần sẽ thêm các dòng audit. `InMemoryCustomerRepository` chỉ sống trong một lần chạy chương trình; dữ liệu khách hàng **không được lưu bền vững**.
+The example uses `StandardOpenOption.APPEND`, so multiple runs append more audit lines. `InMemoryCustomerRepository` lives only for a single program run; customer data **is not persisted durably**.
 
-### 3.1. Đọc từng bước trong composition root
+### 3.1. Reading each step in the composition root
 
-Năm nhóm thao tác ở `main` lần lượt là:
+The five groups of operations in `main` are, in order:
 
-1. **Chuẩn bị cấu hình:** xác định `auditPath`.
-2. **Tạo adapter nền:** mở `FileAuditSink`, tạo `InMemoryCustomerRepository` và `ConsoleConfirmationSender`.
-3. **Tạo thành phần kết hợp:** cấp repository nền và audit sink cho `AuditedCustomerRepository`.
-4. **Tạo service nghiệp vụ:** truyền repository đã bọc và sender cho `RegistrationService`.
-5. **Tạo entry point cấp cao:** truyền service cho `RegistrationController`; sau đó mới xử lý yêu cầu.
+1. **Prepare configuration:** determine `auditPath`.
+2. **Create foundational adapters:** open `FileAuditSink`, create `InMemoryCustomerRepository` and `ConsoleConfirmationSender`.
+3. **Create composed component:** pass the base repository and audit sink to `AuditedCustomerRepository`.
+4. **Create business service:** pass the wrapped repository and sender to `RegistrationService`.
+5. **Create high-level entry point:** pass the service to `RegistrationController`; only then handle the request.
 
-Không một constructor nào phải “đi tìm” dependency thông qua biến global hoặc service locator. Mỗi constructor nhận đúng các đối tượng mà mã lắp ghép **đã tạo sẵn**.
+No constructor has to “go find” dependencies through global variables or a service locator. Each constructor receives the exact objects that the wiring code **already created**.
 
-### 3.2. Cùng một object có thể được tham chiếu qua nhiều kiểu
+### 3.2. One object can be referenced through multiple types
 
-Trong `main`:
+In `main`:
 
 ```java
 CustomerRepository baseRepository =
@@ -342,11 +342,11 @@ CustomerRepository auditedRepository =
         new AuditedCustomerRepository(baseRepository, auditSink);
 ```
 
-`baseRepository` và `auditedRepository` đều có kiểu khai báo `CustomerRepository`, nhưng là **hai instance khác nhau**. Repository được đưa vào `RegistrationService` là **decorator**, còn bên trong decorator giữ tham chiếu đến repository nền.
+`baseRepository` and `auditedRepository` both have the declared type `CustomerRepository`, yet they are **two different instances**. The repository passed into `RegistrationService` is the **decorator**, while inside the decorator lies a reference to the base repository.
 
-Cách dựng này không tạo một “bản sao” của repository nền khi truyền vào constructor. Java sao chép **giá trị tham chiếu**, nên các đối tượng được nối với nhau thành một đồ thị rõ ràng.
+This construction does not create a “copy” of the base repository when passing it into the constructor. Java copies the **reference value**, connecting the objects into a clear graph.
 
-Đồ thị instance sau khi lắp ghép:
+Instance graph after assembly:
 
 ```mermaid
 flowchart TD
@@ -358,12 +358,12 @@ flowchart TD
     Audit["auditSink#1"]
     Sender["sender#1"]
 
-    Root -.->|"tạo"| Audit
-    Root -.->|"tạo"| Base
-    Root -.->|"tạo"| Sender
-    Root -.->|"tạo"| Decorator
-    Root -.->|"tạo"| Service
-    Root -.->|"tạo"| Controller
+    Root -.->|"creates"| Audit
+    Root -.->|"creates"| Base
+    Root -.->|"creates"| Sender
+    Root -.->|"creates"| Decorator
+    Root -.->|"creates"| Service
+    Root -.->|"creates"| Controller
     Controller -->|"registration"| Service
     Service -->|"repository"| Decorator
     Service -->|"sender"| Sender
@@ -371,48 +371,48 @@ flowchart TD
     Decorator -->|"audit"| Audit
 ```
 
-**Phân biệt hai loại cạnh trên sơ đồ:** nét đứt từ root biểu diễn **trách nhiệm tạo/lắp ghép**; nét liền giữa các object biểu diễn **tham chiếu được giữ trong field**. Root không nhất thiết là một object heap riêng có trường trỏ đến tất cả dependency; trong ví dụ nó là khối mã `main` đang giữ các biến cục bộ.
+**Distinguishing the two edge types in the diagram:** dashed lines from the root denote **creation/wiring responsibility**; solid lines between objects denote **references held in fields**. The root does not have to be a separate heap object holding fields pointing to every dependency; in the example, it is the `main` code block holding local variables.
 
-## 4. Vì sao thứ tự dựng graph quan trọng?
+## 4. Why does graph construction order matter?
 
-Java bắt buộc một biến cục bộ phải được gán hợp lệ trước khi được dùng. Điều đó dễ phát hiện các lỗi thứ tự đơn giản:
+Java requires a local variable to be definitely assigned before it is used. That catches simple ordering errors easily:
 
 ```java
-// Ví dụ KHÔNG BIÊN DỊCH vì service chưa được khai báo.
+// Example DOES NOT COMPILE because service is not yet declared.
 RegistrationController controller =
         new RegistrationController(service);
 
-RegistrationService service = /* tạo ở phía sau */;
+RegistrationService service = /* created later */;
 ```
 
-Nhưng lỗi wiring phức tạp hơn thường **vẫn biên dịch**. Ví dụ:
+More subtle wiring bugs, however, often **still compile**. For example:
 
 ```java
-// Vẫn đúng kiểu Java nhưng vô tình bỏ qua decorator ghi audit.
+// Type-valid Java, yet accidentally bypasses the audit decorator.
 CustomerRepository baseRepository =
         new InMemoryCustomerRepository();
 CustomerRepository auditedRepository =
         new AuditedCustomerRepository(baseRepository, auditSink);
 
-// SAI về yêu cầu nghiệp vụ: truyền base thay vì audited.
+// WRONG per business requirements: passes base instead of audited.
 RegistrationService service =
         new RegistrationService(baseRepository, sender);
 ```
 
-Đoạn minh họa sử dụng các biến `auditSink` và `sender` đã có trong scope. Constructor nhận `CustomerRepository` nên cả `baseRepository` lẫn `auditedRepository` đều hợp lệ về kiểu. Trình biên dịch không thể biết yêu cầu nghiệp vụ là **mọi thao tác lưu cần đi qua audit decorator**.
+This illustration uses `auditSink` and `sender` variables already in scope. The constructor accepts `CustomerRepository`, so both `baseRepository` and `auditedRepository` are valid by type. The compiler cannot know the business requirement that **every save operation must pass through the audit decorator**.
 
-Đó là lý do sau khi dựng chuỗi đối tượng, cần kiểm tra cả:
+That is why after building an object chain, you must check all three:
 
-- **Cấu trúc graph:** đúng instance được truyền vào đúng consumer hay chưa.
-- **Hành vi:** thao tác có đi qua đủ các adapter yêu cầu hay không.
-- **Vòng đời:** object có còn hợp lệ khi consumer sử dụng hay không.
+- **Graph structure:** whether the right instance was passed to the right consumer.
+- **Behavior:** whether operations pass through all required adapters.
+- **Lifecycle:** whether objects remain valid while consumers use them.
 
-## 5. Composition root không phải một container DI
+## 5. A composition root is not a DI container
 
-DI thủ công có thể chỉ là vài dòng `new` trong `main`. Với ứng dụng lớn hơn, root có thể gồm các phương thức khởi tạo hoặc factory nhỏ để giữ `main` dễ đọc:
+Manual DI can be just a few `new` lines in `main`. For larger applications, the root can consist of small initialization methods or factories to keep `main` readable:
 
 ```java
-// Ví dụ ý tưởng tổ chức bootstrap, không thuộc file chạy ở mục 3.
+// Conceptual example of organizing bootstrap; not part of the runnable file in section 3.
 static RegistrationController buildController(
         CustomerRepository repository,
         ConfirmationSender sender) {
@@ -424,22 +424,22 @@ static RegistrationController buildController(
 }
 ```
 
-Hàm này chỉ **lắp ghép các lớp cấp cao** từ dependency đã chuẩn bị. Nó không đòi framework, annotation hay cấu hình tự động.
+This function merely **assembles high-level classes** from already-prepared dependencies. It requires no framework, annotations, or auto-configuration.
 
-**IoC** trong bối cảnh này có nghĩa: `RegistrationService` không tự điều khiển quá trình chọn và tạo repository/sender; quyền đó nằm ở root. **DI** là hành động cấp những đối tượng ấy qua constructor.
+**IoC** in this context means: `RegistrationService` does not control choosing and creating the repository/sender itself; that authority resides at the root. **DI** is the act of supplying those objects through the constructor.
 
-Một DI container về sau có thể tự:
+Later on, a DI container can automatically:
 
-- Xác định dependency của constructor;
-- Chọn binding giữa interface và implementation;
-- Tạo object theo scope;
-- Theo dõi tài nguyên phù hợp với cơ chế quản lý vòng đời.
+- Resolve constructor dependencies;
+- Select bindings between interfaces and implementations;
+- Instantiate objects according to scope;
+- Track resources suited to its lifecycle management mechanism.
 
-Tuy nhiên, container không tự sửa được **hợp đồng sai, scope sai hoặc việc chọn nhầm implementation**. Hiểu DI thủ công giúp đọc và kiểm chứng những quyết định này khi dùng framework.
+However, a container cannot fix **wrong contracts, wrong scopes, or choosing the wrong implementation**. Understanding manual DI helps you read and verify those decisions when using a framework.
 
-## 6. Xây từ các nhánh độc lập, không nhầm đồ thị với một danh sách thẳng
+## 6. Building from independent branches—don't mistake a graph for a flat list
 
-Composition root của ví dụ có nhiều nhánh:
+The example's composition root has multiple branches:
 
 ```text
 FileAuditSink ───────┐
@@ -452,22 +452,22 @@ ConsoleConfirmationSender ─────────────> RegistrationS
                                 RegistrationController
 ```
 
-Có thể khởi tạo `InMemoryCustomerRepository` và `ConsoleConfirmationSender` theo thứ tự bất kỳ vì chúng **không phụ thuộc vào nhau**. `AuditedCustomerRepository` phải chờ cả repository nền và audit sink, còn `RegistrationService` phải chờ decorator và sender.
+`InMemoryCustomerRepository` and `ConsoleConfirmationSender` can be instantiated in either order because they **do not depend on each other**. `AuditedCustomerRepository` must wait for both the base repository and the audit sink, while `RegistrationService` must wait for the decorator and the sender.
 
-Trong lý thuyết đồ thị, thứ tự khởi tạo hợp lệ tương ứng với một **thứ tự tô-pô** (*topological order*) của đồ thị phụ thuộc không có chu trình. Không cần triển khai thuật toán sắp xếp khi viết vài lệnh `new` thủ công; chỉ cần hiểu quy tắc: **tạo các dependency trước consumer**.
+In graph theory, a valid initialization order corresponds to a **topological order** of a directed acyclic dependency graph. You do not need to implement a sorting algorithm when writing a handful of manual `new` lines; just follow the rule: **create dependencies before their consumers**.
 
-Nếu graph có chu trình constructor:
+If a graph has a constructor cycle:
 
 ```text
-A cần B để dựng
-B cần A để dựng
+A needs B to be constructed
+B needs A to be constructed
 ```
 
-ta không thể đơn giản tạo đầy đủ A trước B và đồng thời tạo đầy đủ B trước A. Đây thường là dấu hiệu cần xem lại ranh giới trách nhiệm, tách một interface thứ ba, phát hành sự kiện hoặc thay đổi cách hợp tác. Một số framework hỗ trợ kỹ thuật lazy/provider để xử lý những trường hợp cụ thể, nhưng **che chu trình bằng cơ chế tạo trễ không tự chứng minh thiết kế tốt**.
+you cannot simply finish creating A before B while simultaneously finishing B before A. This is typically a signal to revisit responsibility boundaries, extract a third interface, emit events, or change how they collaborate. Some frameworks offer lazy/provider techniques for specific cases, yet **hiding a cycle behind deferred creation does not by itself prove a good design**.
 
-## 7. Quyết định dùng chung hay tạo mới: scope nằm trong graph
+## 7. Deciding whether to share or create fresh: scope lives in the graph
 
-Hãy xét hai cách lắp ghép cùng kiểu:
+Compare two ways of wiring the same type:
 
 ```java
 CustomerRepository shared = new InMemoryCustomerRepository();
@@ -478,22 +478,22 @@ RegistrationService second =
         new RegistrationService(shared, sender);
 ```
 
-Hai service **giữ cùng một instance repository**: `firstRepository == secondRepository` là `true` nếu ta có thể đọc hai field tương ứng. Nếu tạo một `new InMemoryCustomerRepository()` cho mỗi constructor, chúng **khác instance** và dữ liệu lưu vào mỗi nơi không tự xuất hiện ở nơi còn lại.
+Both services **hold the exact same repository instance**: `firstRepository == secondRepository` is `true` if you could inspect both fields. If you create a `new InMemoryCustomerRepository()` for each constructor, they are **different instances**, and data saved in one does not automatically appear in the other.
 
-| Cách dựng | Đặc điểm | Hệ quả |
+| Construction approach | Characteristic | Consequence |
 | --- | --- | --- |
-| Tạo một instance, inject cho nhiều consumer | Dùng chung | Chia sẻ trạng thái, tài nguyên và chi phí khởi tạo |
-| Mỗi consumer nhận `new` khác nhau | Riêng biệt | Cách ly trạng thái nhưng tăng số instance |
-| Tạo theo mỗi request/operation | Scope ngắn | Cần điểm tạo và điểm kết thúc của scope |
-| Root tạo service sống dài, giữ dependency sống ngắn | Dễ thành **captive dependency** | Consumer có thể giữ tài nguyên hết hiệu lực |
+| Create one instance, inject into multiple consumers | Shared | Shares state, resources, and initialization cost |
+| Each consumer receives a distinct `new` | Isolated | Isolates state, though increases instance count |
+| Create per request/operation | Short scope | Requires explicit scope creation and termination points |
+| Root creates a long-lived service holding a short-lived dependency | Risks becoming a **captive dependency** | Consumer may retain an expired resource |
 
-“Singleton” trong ngữ cảnh container thường có nghĩa là một instance được chia sẻ **trong phạm vi quản lý xác định của container**; nó không tự bảo đảm an toàn luồng. `InMemoryCustomerRepository` trong bài dùng `HashMap` và **không được thiết kế cho nhiều luồng ghi đồng thời**. Nếu đưa vào web server có request chạy song song, cần chọn adapter hoặc cơ chế đồng bộ phù hợp.
+“Singleton” in a container context usually means a single instance shared **within a defined management scope of the container**; it does not automatically guarantee thread safety. `InMemoryCustomerRepository` in this lesson uses `HashMap` and **is not designed for concurrent writes from multiple threads**. Moving into a web server handling parallel requests requires an appropriate adapter or synchronization mechanism.
 
-Trong DI thủ công, **người viết composition root chính là người quy định scope bằng cách đặt lệnh tạo và tái sử dụng object ở đâu**.
+In manual DI, **the author of the composition root defines scope through where objects are created and reused**.
 
-## 8. Ownership và thứ tự đóng tài nguyên
+## 8. Ownership and resource closing order
 
-Trong ví dụ, `FileAuditSink` sở hữu `BufferedWriter` và thực thi `AutoCloseable`. Các lớp phía trên chỉ nhìn thấy hợp đồng `AuditSink.append` nên không có lý do hoặc API để tự đóng writer.
+In the example, `FileAuditSink` owns `BufferedWriter` and implements `AutoCloseable`. Higher layers only see the `AuditSink.append` contract and therefore have neither reason nor API to close the writer themselves.
 
 ```java
 try (FileAuditSink auditSink =
@@ -508,31 +508,31 @@ try (FileAuditSink auditSink =
                     audited, new ConsoleConfirmationSender());
 
     service.register("C-002", "reader@example.test");
-} // Root đóng auditSink sau khi consumer ngừng sử dụng.
+} // Root closes auditSink after consumers finish using it.
 ```
 
-Quy ước tốt là: **thành phần nhận một dependency để sử dụng không mặc nhiên trở thành owner của tài nguyên đó**. Với adapter dùng chung, root hoặc một scope owner phải kiểm soát khi nào đóng.
+A good convention is: **a component receiving a dependency to use does not implicitly become the owner of that resource**. For shared adapters, the root or a scope owner must control when closing occurs.
 
-`try-with-resources` đặc biệt hữu ích khi bootstrap xảy ra lỗi giữa chừng: nếu `auditSink` đã mở thành công nhưng một constructor hoặc thao tác sau đó ném ngoại lệ trong khối, Java vẫn cố đóng `auditSink` khi thoát khối.
+`try-with-resources` is especially useful when bootstrap fails partway through: if `auditSink` opened successfully but a subsequent constructor or operation throws an exception inside the block, Java still attempts to close `auditSink` on exit.
 
-Khi root sở hữu **nhiều resource** cần đóng, có thể khai báo nhiều resource trong cùng `try-with-resources`; Java đóng theo **thứ tự ngược với thứ tự khai báo**:
+When the root owns **multiple resources** that need closing, you can declare multiple resources in the same `try-with-resources`; Java closes them in **reverse order of declaration**:
 
 ```java
 try (ResourceA first = openA();
      ResourceB second = openB(first)) {
-    // Sử dụng cả hai.
-} // second.close() rồi first.close().
+    // Use both.
+} // second.close() then first.close().
 ```
 
-*`ResourceA`, `ResourceB` và `openA/openB` là ký hiệu minh họa; cần định nghĩa trong ứng dụng thực tế.* Thứ tự ngược thường phù hợp khi resource cấp cao phụ thuộc vào resource nền, nhưng vẫn phải kiểm tra hợp đồng đóng của từng adapter.
+*`ResourceA`, `ResourceB`, and `openA/openB` are illustrative symbols; define them in a real application.* Reverse order usually suits cases where a higher-level resource depends on a foundational one, though you must still verify each adapter's closing contract.
 
-**Lưu ý về lỗi đa bước:** trong ví dụ, việc lưu vào bộ nhớ hoàn tất trước khi ghi audit và gửi thông báo. Nếu ghi audit hoặc gửi thông báo thất bại, thao tác không tự rollback `save`. Trong hệ thống thật có yêu cầu nhất quán, cần xác định transaction, retry, idempotency hoặc outbox theo thiết kế. DI giải quyết **cách nối các cộng tác viên**, không tự đảm bảo tính nguyên tử của nghiệp vụ.
+**Note on multi-step failures:** in the example, saving to memory completes before writing the audit and sending the notification. If auditing or sending fails, the operation does not automatically roll back `save`. In real systems with consistency requirements, design transactions, retries, idempotency, or an outbox explicitly. DI solves **how collaborators are wired**, not business atomicity.
 
-## 9. Kiểm thử chuỗi đối tượng bằng Java thuần
+## 9. Testing the object chain with plain Java
 
-Vì `RegistrationService` nhận `CustomerRepository` và `ConfirmationSender` qua constructor, test có thể lắp một **graph nhỏ** với fake theo đúng hợp đồng. Không cần khởi tạo file hoặc console adapter.
+Because `RegistrationService` receives `CustomerRepository` and `ConfirmationSender` through its constructor, tests can assemble a **small graph** with contract-compliant fakes. There is no need to initialize file or console adapters.
 
-Tạo file `ManualObjectChainTest.java` cùng thư mục với `ManualObjectChainDemo.java`:
+Create `ManualObjectChainTest.java` in the same directory as `ManualObjectChainDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -578,7 +578,7 @@ public class ManualObjectChainTest {
     public static void main(String[] args) {
         List<String> calls = new ArrayList<>();
 
-        // Dựng graph dành riêng cho bài test.
+        // Build a graph dedicated to the test.
         var repository = new RecordingRepository(calls, false);
         var sender = new RecordingSender(calls);
         var service = new ManualObjectChainDemo.RegistrationService(
@@ -593,7 +593,7 @@ public class ManualObjectChainTest {
             throw new AssertionError("Unexpected registration behavior");
         }
 
-        // Nếu lưu thất bại, sender không được gọi.
+        // If saving fails, sender must not be called.
         List<String> failureCalls = new ArrayList<>();
         var failingService = new ManualObjectChainDemo.RegistrationService(
                 new RecordingRepository(failureCalls, true),
@@ -620,29 +620,29 @@ public class ManualObjectChainTest {
 }
 ```
 
-Chạy với JDK 11 trở lên:
+Run with JDK 11 or later:
 
 ```bash
 javac ManualObjectChainDemo.java ManualObjectChainTest.java
 java ManualObjectChainTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-Test này kiểm tra **thứ tự gọi** và **đường đi của lỗi** qua service/controller. Nó không mở file vì graph test không dùng `FileAuditSink`. Đây chính là lợi ích của việc tách logic nghiệp vụ khỏi lựa chọn adapter ở composition root.
+This test checks **call ordering** and the **failure path** through the service/controller. It opens no files because the test graph does not use `FileAuditSink`. This is the payoff of separating business logic from adapter selection at the composition root.
 
-Để kiểm thử **wiring của graph thực tế** (khác với unit test service), có thể kiểm tra ngay trong một phương thức bootstrap rằng `RegistrationService` nhận `AuditedCustomerRepository` thay vì repository nền. Khi field được giữ `private`, nên ưu tiên giữ các reference ở bootstrap và dùng fake/spy để quan sát hành vi; không nên mở toàn bộ trạng thái nội bộ của service chỉ phục vụ một bài test.
+To test **wiring of the actual graph** (distinct from unit testing the service), you can check right inside a bootstrap method that `RegistrationService` receives `AuditedCustomerRepository` instead of the base repository. When fields are kept `private`, prefer keeping references at bootstrap and using fakes/spies to observe behavior; do not expose all internal state of a service solely for one test.
 
-### 9.1. Cách xác minh đúng graph chứ không chỉ đúng kiểu
+### 9.1. How to verify the right graph rather than just the right type
 
-Một phương án kiểm tra tích hợp với giả lập audit là:
+One way to integration-check with a simulated audit is:
 
 ```java
-// Mã minh họa: dùng các interface/lớp của ví dụ chính.
+// Illustrative code: uses interfaces/classes from the main example.
 List<String> events = new ArrayList<>();
 
 AuditSink fakeAudit = events::add;
@@ -651,7 +651,7 @@ CustomerRepository audited =
         new AuditedCustomerRepository(base, fakeAudit);
 
 RegistrationService service = new RegistrationService(
-        audited, customer -> { /* không gửi thông báo thật */ });
+        audited, customer -> { /* do not send real notifications */ });
 
 service.register("C-201", "test@example.test");
 
@@ -660,19 +660,19 @@ if (!events.equals(List.of("CUSTOMER_CREATED C-201"))) {
 }
 ```
 
-*Đoạn này minh họa khi đặt trong ngữ cảnh có thể truy cập các kiểu lồng nhau `ManualObjectChainDemo` (hoặc viết tên đầy đủ cho chúng), có import `java.util.List` và `java.util.ArrayList`.* Kiểm tra audit phát hiện lỗi wiring bị bỏ qua decorator dù constructor vẫn nhận đúng kiểu `CustomerRepository`.
+*This snippet assumes a context that can access the nested types of `ManualObjectChainDemo` (or qualifies their names), with `java.util.List` and `java.util.ArrayList` imported.* Checking the audit catches wiring mistakes that bypass the decorator even though the constructor still receives a valid `CustomerRepository` type.
 
-Hai lớp kiểm tra bổ sung cho nhau:
+The two test layers complement each other:
 
-- **Unit test nghiệp vụ** sử dụng fake port để kiểm tra logic theo hợp đồng.
-- **Wiring/integration test** kiểm tra cách root chọn adapter, lớp bọc và thứ tự gọi trong graph được lắp thực tế.
+- **Business unit tests** use fake ports to test logic against contracts.
+- **Wiring/integration tests** check how the root selects adapters, wrappers, and call ordering in the assembled real graph.
 
-## 10. Chuyển từ một chain cố định sang lựa chọn theo cấu hình
+## 10. Moving from a fixed chain to configuration-driven selection
 
-Khi có nhiều môi trường, composition root có thể chọn adapter theo cấu hình; lớp nghiệp vụ tiếp tục nhận **cùng một port**:
+When there are multiple environments, the composition root can select adapters based on configuration; the business class continues receiving the **same port**:
 
 ```java
-// Mô hình minh họa ở bootstrap; lớp JDBC và config chưa được định nghĩa.
+// Illustrative bootstrap pattern; JDBC class and config are not yet defined.
 CustomerRepository baseRepository;
 
 if (config.useInMemory()) {
@@ -688,60 +688,60 @@ RegistrationService service =
         new RegistrationService(auditedRepository, sender);
 ```
 
-Điều cần giữ khi mở rộng:
+Things to preserve as you scale:
 
-1. **Mọi nhánh cấu hình tạo ra dependency hợp lệ** và thỏa cùng hợp đồng.
-2. **Mỗi tài nguyên có owner rõ ràng**; đặc biệt là data source, HTTP client hoặc connection pool.
-3. **Không rải điều kiện môi trường vào service nghiệp vụ.** Service không cần kiểm tra `useInMemory()` để biết cách lưu.
-4. **Không bỏ qua lớp decorator/policy cần thiết** trên một nhánh cấu hình.
-5. **Khởi tạo lỗi phải báo rõ** tại bootstrap; không chạy tiếp với dependency chưa cấu hình hoặc `null`.
+1. **Every configuration branch produces a valid dependency** and satisfies the same contract.
+2. **Every resource has a clear owner**; especially data sources, HTTP clients, or connection pools.
+3. **Do not leak environment conditionals into business services.** A service does not need to check `useInMemory()` to know how to save.
+4. **Do not omit required decorators/policies** on one configuration branch.
+5. **Initialization failures must report clearly** at bootstrap; do not keep running with unconfigured or `null` dependencies.
 
-Cách tách bootstrap thành factory nhỏ có thể giúp composition root ngắn hơn. Nhưng nếu mỗi factory tự âm thầm lấy dependency từ biến tĩnh hoặc một registry toàn cục, quan hệ phụ thuộc lại bị ẩn. Nên truyền các dependency bắt buộc tường minh qua constructor/tham số.
+Splitting bootstrap into small factories can keep the composition root shorter. Yet if each factory quietly pulls dependencies from static variables or a global registry, dependency relationships become hidden again. Pass required dependencies explicitly via constructors/parameters.
 
-## 11. Những lỗi thường gặp khi dựng chuỗi thủ công
+## 11. Common pitfalls when building chains manually
 
-| Dấu hiệu | Vấn đề thực tế | Hướng xử lý |
+| Symptom | Practical problem | Resolution |
 | --- | --- | --- |
-| Mỗi consumer tự `new` repository | Nhiều instance ngoài ý muốn, trạng thái tách biệt | Root tạo và inject đúng scope |
-| Service gọi `GlobalRegistry.get(...)` | Phụ thuộc và cấu hình bị ẩn | Constructor injection |
-| Truyền repository nền thay vì decorator | Bỏ qua audit/policy dù đúng kiểu | Kiểm tra graph và hành vi |
-| Tạo service trước khi có dependency | Thứ tự lắp ghép sai | Dựng theo thứ tự từ nền lên cao |
-| Constructor A cần B, B lại cần A | Vòng phụ thuộc | Xem lại trách nhiệm và hợp đồng |
-| Đóng client/file trong consumer mượn dependency | Resource bị đóng sớm | Chỉ owner/scope đóng |
-| Root quên đóng resource | Giữ tài nguyên sau khi dùng xong | `try-with-resources` hoặc cơ chế shutdown rõ |
-| Singleton giữ dependency theo request | Captive dependency, dùng state cũ | Tạo theo scope hoặc inject factory |
-| Chỉ test bằng fake nhưng không kiểm tra adapter | Có thể sai chuyển đổi dữ liệu/lỗi khi chạy thật | Contract test và integration test |
-| Cùng adapter được dùng đồng thời nhưng không an toàn luồng | Race condition, dữ liệu sai | Chọn scope hoặc implementation phù hợp |
+| Every consumer calls `new` on a repository | Unintended multiple instances, isolated state | Root creates and injects with the right scope |
+| Service calls `GlobalRegistry.get(...)` | Dependencies and configuration are hidden | Constructor injection |
+| Passing base repository instead of decorator | Audit/policy bypassed despite matching type | Check graph and behavior |
+| Creating service before its dependencies | Wrong wiring order | Build bottom-up from foundation to high level |
+| Constructor A needs B, B needs A | Dependency cycle | Revisit responsibilities and contracts |
+| Closing a client/file inside a borrowing consumer | Resource closed prematurely | Only the owner/scope closes |
+| Root forgets to close resource | Resources held after use finishes | `try-with-resources` or explicit shutdown mechanism |
+| Singleton holds a per-request dependency | Captive dependency, stale state used | Create per scope or inject a factory |
+| Testing only with fakes without checking adapters | Data conversion or error handling may differ in real execution | Contract tests and integration tests |
+| Same adapter used concurrently without thread safety | Race conditions, corrupted data | Pick suitable scope or implementation |
 
-Một dấu hiệu của graph quá phức tạp là composition root phải biết quá nhiều chi tiết và liên tục xử lý vòng phụ thuộc. Đây có thể là cơ hội xem lại **ranh giới trách nhiệm giữa các thành phần**, không nhất thiết là lý do phải chuyển ngay sang container.
+A sign of an overly complex graph is when the composition root has to know too many details and constantly fight dependency cycles. This may be a chance to review **responsibility boundaries between components**, not necessarily a reason to switch immediately to a container.
 
-## 12. Quy trình thực hành cho một chuỗi phụ thuộc mới
+## 12. Practical workflow for a new dependency chain
 
-Khi thêm chức năng vào dự án Java:
+When adding a feature to a Java project:
 
-1. **Liệt kê các thành phần cấp cao cần hoạt động.** Chẳng hạn controller, application service hoặc scheduled job.
-2. **Đi ngược xuống dependency.** Với từng constructor, hỏi nó cần những port nào và port được thực hiện bởi adapter nào.
-3. **Vẽ graph consumer → dependency.** Nhận diện tài nguyên nền, thành phần dùng chung, decorator và scope riêng theo request.
-4. **Xác định owner và vòng đời.** Thành phần nào đóng file/client/pool; object nào được chia sẻ; có dependency sống ngắn bị giữ quá lâu không?
-5. **Tạo từ lá lên gốc tại composition root.** Dựng nền tảng trước, sau đó decorator, service và entry point.
-6. **Kiểm tra lựa chọn implementation và cạnh nối.** Dùng fake/spy để phát hiện truyền nhầm đối tượng cùng interface.
-7. **Kiểm thử bằng Java thuần.** Kiểm tra hành vi, lỗi và các bất biến quan trọng. Sau đó mới thêm integration test cho hạ tầng thật.
-8. **Chỉ dùng DI container khi có lợi ích rõ ràng.** Container có thể giảm công việc wiring, nhưng các quyết định về contract, scope và ownership vẫn phải đúng.
+1. **List the high-level components that need to work.** Such as controllers, application services, or scheduled jobs.
+2. **Trace dependencies downward.** For each constructor, ask which ports it requires and which adapters implement those ports.
+3. **Sketch the consumer → dependency graph.** Identify foundational resources, shared components, decorators, and request-specific scopes.
+4. **Identify owners and lifecycles.** Which component closes files/clients/pools; which objects are shared; are any short-lived dependencies retained too long?
+5. **Create bottom-up from leaves to root at the composition root.** Build foundation first, then decorators, services, and entry points.
+6. **Verify implementation selection and wiring edges.** Use fakes/spies to detect passing the wrong object of the same interface.
+7. **Test with plain Java.** Verify behavior, errors, and key invariants. Then add integration tests for real infrastructure.
+8. **Adopt a DI container only when there is clear value.** A container can reduce wiring work, yet decisions on contracts, scopes, and ownership must still be sound.
 
-### Bài tập
+### Exercises
 
-**Bài 1 — Vẽ graph.** Vẽ lại sơ đồ `RegistrationController → RegistrationService → AuditedCustomerRepository`, kèm hai nhánh `InMemoryCustomerRepository` và `FileAuditSink`. Đánh dấu thành phần nào giữ reference, thành phần nào sở hữu tài nguyên file.
+**Exercise 1 — Draw the graph.** Redraw the `RegistrationController → RegistrationService → AuditedCustomerRepository` diagram, along with the `InMemoryCustomerRepository` and `FileAuditSink` branches. Mark which component holds references and which owns the file resource.
 
-**Bài 2 — Bỏ qua decorator.** Thay tham số đầu tiên của `RegistrationService` thành `baseRepository` thay vì `auditedRepository`. Dự đoán console và file audit thay đổi thế nào. Đề xuất một test giúp ngăn lỗi này.
+**Exercise 2 — Bypassing a decorator.** Change the first argument of `RegistrationService` to `baseRepository` instead of `auditedRepository`. Predict how the console and audit file outputs change. Propose a test that prevents this mistake.
 
-**Bài 3 — Scope và trạng thái.** Tạo hai `RegistrationService` với hai `InMemoryCustomerRepository` khác nhau. Đăng ký cùng một ID ở mỗi service. So sánh hành vi với trường hợp cả hai service dùng cùng một repository.
+**Exercise 3 — Scope and state.** Create two `RegistrationService` instances with two different `InMemoryCustomerRepository` instances. Register the same ID in each service. Compare the behavior with the case where both services use the same repository.
 
-**Bài 4 — Thêm dependency nền.** Tạo interface `ClockPort` với `Instant now()`; inject vào `RegistrationService` để ghi thời điểm đăng ký. Composition root phải tạo thêm đối tượng ở giai đoạn nào? Khi test, làm thế nào cấp một thời điểm cố định?
+**Exercise 4 — Add a foundational dependency.** Create a `ClockPort` interface with `Instant now()`; inject it into `RegistrationService` to record the registration timestamp. At which stage must the composition root create the extra object? During tests, how do you supply a fixed timestamp?
 
-**Bài 5 — Vòng đời.** Đổi `FileAuditSink` thành fake `AutoCloseable` đếm số lần đóng. Kiểm tra owner đóng sau khi service dùng xong và không đóng hai lần. Thử tạo lỗi bên trong khối `try-with-resources` và xác định thời điểm `close` được gọi.
+**Exercise 5 — Lifecycle.** Replace `FileAuditSink` with a fake `AutoCloseable` that counts how many times it is closed. Verify the owner closes it after the service finishes using it and does not close it twice. Trigger an error inside the `try-with-resources` block and determine when `close` is called.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**DI thủ công là quá trình xây dựng một đồ thị đối tượng bằng mã Java rõ ràng.** Từ cấu hình và adapter nền, ta tạo các thành phần kết hợp, rồi truyền chúng lên service và entry point bằng constructor injection. Thứ tự tạo phải tôn trọng các cạnh phụ thuộc, còn cách tạo mới hay dùng chung quyết định scope và trạng thái của từng instance.
+**Manual DI is the process of building an object graph using explicit Java code.** Starting from configuration and foundational adapters, you create composed components, then pass them up to services and entry points via constructor injection. Creation order must respect dependency edges, while creating fresh versus sharing determines each instance's scope and state.
 
-**Composition root** giữ quyền lựa chọn implementation và quản lý các tài nguyên mà nó sở hữu. **Inversion of Control** giúp lớp nghiệp vụ tập trung sử dụng hợp đồng thay vì tự tạo, tìm kiếm hoặc đóng các dependency ở bên ngoài. Khi kiểm thử được chuỗi đối tượng bằng Java thuần, việc chuyển sang DI container về sau chủ yếu là thay cách tự động hóa quá trình lắp ghép, trong khi nguyên tắc về hướng phụ thuộc, vòng đời và hành vi vẫn giữ nguyên.
+**The composition root** retains implementation selection and manages the resources it owns. **Inversion of Control** lets business classes focus on using contracts rather than creating, looking up, or closing external dependencies themselves. Once you can test an object chain in plain Java, moving to a DI container later mainly changes how assembly is automated, while the principles of dependency direction, lifecycle, and behavior remain the same.

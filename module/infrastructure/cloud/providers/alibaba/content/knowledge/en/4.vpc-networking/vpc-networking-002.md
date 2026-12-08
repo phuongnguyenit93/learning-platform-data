@@ -1,56 +1,56 @@
-# Lập kế hoạch CIDR và tránh chồng lấn địa chỉ trong Alibaba Cloud VPC
+# CIDR Planning and Avoiding Address Overlap in Alibaba Cloud VPC
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài này, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích địa chỉ IPv4, CIDR, network prefix và cách tính kích thước một subnet.
-2. Chọn dải địa chỉ cho VPC và vSwitch trên Alibaba Cloud theo nhu cầu tài nguyên, Region, Availability Zone và khả năng mở rộng.
-3. Kiểm tra tính **bao hàm** và **không chồng lấn** của các CIDR giữa vSwitch, VPC, data center, mạng container và hệ thống kết nối qua VPN, Express Connect hoặc CEN.
-4. Sử dụng bảng phân bổ IP và **IP Address Manager (IPAM)** để ghi nhận, cấp phát, dự trữ và phát hiện xung đột.
-5. Thiết kế một phương án cấp phát có khoảng dự phòng cho ECS, RDS, ACK, dịch vụ serverless sử dụng VPC và các thành phần mạng.
-6. Phân tích hậu quả của việc chọn sai CIDR, đề xuất hướng khắc phục và kiểm chứng tuyến kết nối sau thay đổi.
+1. Explain IPv4 addresses, CIDR, network prefixes, and how to calculate the size of a subnet.
+2. Select address ranges for VPCs and vSwitches on Alibaba Cloud based on resource needs, Region, Availability Zones, and scalability.
+3. Verify **containment** and **non-overlap** of CIDRs across vSwitches, VPCs, data centers, container networks, and systems connected via VPN, Express Connect, or CEN.
+4. Use IP allocation tables and **IP Address Manager (IPAM)** to record, allocate, reserve, and detect conflicts.
+5. Design an allocation plan with reserve headroom for ECS, RDS, ACK, VPC-connected serverless services, and network components.
+6. Analyze the consequences of choosing wrong CIDRs, propose remediation approaches, and verify connectivity routes after changes.
 
-## 1. Vì sao CIDR là quyết định kiến trúc từ đầu?
+## 1. Why Is CIDR an Upfront Architectural Decision?
 
-Trong dịch vụ **CLOUD_PROVIDERS_ALIBABA**, một ứng dụng Spring Boot hoặc API bán hàng có thể chạy trên ECS, ACK hoặc nền tảng serverless; dữ liệu được lưu trong ApsaraDB RDS, ảnh nằm ở OSS và các tác vụ được kích hoạt qua dịch vụ sự kiện. Thành phần được kết nối qua **Virtual Private Cloud (VPC)** sẽ cần địa chỉ IP riêng, khả năng định tuyến và các lớp kiểm soát truy cập.
+In **CLOUD_PROVIDERS_ALIBABA** services, a Spring Boot application or sales API may run on ECS, ACK, or serverless platforms; data is stored in ApsaraDB RDS, images reside in OSS, and tasks are triggered via event services. Components connected through a **Virtual Private Cloud (VPC)** require private IP addresses, routing capabilities, and access control layers.
 
-Lập kế hoạch CIDR là quyết định **không gian địa chỉ** trước khi tạo các thành phần đó. Nếu không có kế hoạch:
+CIDR planning is an **address space** decision made before creating those components. Without a plan:
 
-- VPC production và VPC disaster recovery có thể được cấp cùng địa chỉ **10.0.0.0/16**.
-- Mạng nội bộ doanh nghiệp đã dùng **192.168.1.0/24**, trong khi một vSwitch cũng được cấp chính dải này.
-- Hai đội cùng dùng **172.17.0.0/16**, một đội cho VPC, một đội cho bridge Docker.
-- vSwitch quá nhỏ, đến khi ACK thêm node hoặc pod thì không còn đủ IP.
-- Sau khi kết nối qua **Cloud Enterprise Network (CEN)** hoặc VPN, router không biết phải chuyển lưu lượng tới mạng nào vì các đích trùng nhau.
+- The production VPC and disaster recovery VPC might be assigned the same **10.0.0.0/16** address.
+- The corporate internal network already uses **192.168.1.0/24**, while a vSwitch is also given this exact range.
+- Two teams both use **172.17.0.0/16**—one for a VPC, the other for Docker bridges.
+- A vSwitch is too small, so when ACK adds nodes or pods, there are not enough IPs left.
+- After connecting via **Cloud Enterprise Network (CEN)** or VPN, the router cannot tell which network to forward traffic to because destinations collide.
 
-Hậu quả có thể là không kết nối được tới RDS, luồng đi sai đường, lỗi DNS/route khó chẩn đoán, hoặc cần tạo lại subnet và di chuyển workload. Vì CIDR của vSwitch **không sửa được sau khi tạo**, một bảng cấp phát tốt giúp tránh công việc chuyển đổi tốn kém.
+Consequences can include inability to reach RDS, traffic taking wrong paths, hard-to-diagnose DNS/routing errors, or having to recreate subnets and migrate workloads. Because a vSwitch's CIDR **cannot be modified after creation**, a good allocation table prevents costly migrations.
 
-**Nguyên tắc xuyên suốt:** Mỗi mạng cần được định tuyến qua lại phải có dải IP không chồng lấn với các mạng đích liên quan. Cần lập kế hoạch vượt ra ngoài một VPC: bao gồm các VPC khác, on-premises, mạng bên thứ ba và các dải pod/service của container.
+**Core principle:** Every network that needs to route traffic to and from one another must have an IP range that does not overlap with the relevant target networks. Planning must extend beyond a single VPC: include other VPCs, on-premises, third-party networks, and container pod/service ranges.
 
-## 2. Kiến thức nền: IPv4, subnet mask và CIDR
+## 2. Background Knowledge: IPv4, Subnet Masks, and CIDR
 
-### 2.1. IPv4 gồm 32 bit
+### 2.1. IPv4 Consists of 32 Bits
 
-Một địa chỉ IPv4 như **10.64.18.25** có 32 bit, thường được biểu diễn thành bốn số thập phân từ 0 đến 255. **CIDR** (*Classless Inter-Domain Routing*) viết theo dạng:
+An IPv4 address such as **10.64.18.25** has 32 bits, usually represented as four decimal numbers from 0 to 255. **CIDR** (*Classless Inter-Domain Routing*) is written in the form:
 
 ~~~text
 10.64.18.0/24
 ^^^^^^^^^^ ^^^
-Địa chỉ   Prefix length: 24 bit mạng
+Address    Prefix length: 24 network bits
 ~~~
 
-Trong **/24**, 24 bit đầu xác định mạng và 8 bit còn lại là phần có thể thay đổi trong dải. Như vậy dải chứa:
+In **/24**, the first 24 bits identify the network and the remaining 8 bits are the part that can vary within the range. Thus the range contains:
 
 \[
-2^{32-24} = 2^8 = 256\ \text{địa chỉ IPv4}
+2^{32-24} = 2^8 = 256\ \text{IPv4 addresses}
 \]
 
-Ví dụ:
+Examples:
 
-| CIDR | Subnet mask | Địa chỉ đầu | Địa chỉ cuối | Tổng địa chỉ |
+| CIDR | Subnet mask | First address | Last address | Total addresses |
 | --- | --- | --- | --- | ---: |
-| **10.64.0.0/16** | 255.255.0.0 | 10.64.0.0 | 10.64.255.255 | 65.536 |
-| **10.64.16.0/20** | 255.255.240.0 | 10.64.16.0 | 10.64.31.255 | 4.096 |
+| **10.64.0.0/16** | 255.255.0.0 | 10.64.0.0 | 10.64.255.255 | 65,536 |
+| **10.64.16.0/20** | 255.255.240.0 | 10.64.16.0 | 10.64.31.255 | 4,096 |
 | **10.64.18.0/24** | 255.255.255.0 | 10.64.18.0 | 10.64.18.255 | 256 |
 | **10.64.18.0/25** | 255.255.255.128 | 10.64.18.0 | 10.64.18.127 | 128 |
 | **10.64.18.128/25** | 255.255.255.128 | 10.64.18.128 | 10.64.18.255 | 128 |
@@ -59,48 +59,48 @@ Ví dụ:
 | **10.64.18.160/28** | 255.255.255.240 | 10.64.18.160 | 10.64.18.175 | 16 |
 | **10.64.18.176/29** | 255.255.255.248 | 10.64.18.176 | 10.64.18.183 | 8 |
 
-**Đừng nhầm:** /16 có không gian địa chỉ **lớn hơn** /24; số sau dấu gạch càng lớn thì dải càng nhỏ. Dải /20 chứa \(2^{24-20}=16\) subnet /24 nếu chia đều.
+**Do not confuse:** `/16` has a **larger** address space than `/24`; the larger the number after the slash, the smaller the range. A `/20` block contains \(2^{24-20}=16\) `/24` subnets if divided evenly.
 
-### 2.2. Vị trí network boundary
+### 2.2. Network Boundary Alignment
 
-Không phải chuỗi số bất kỳ kèm /24 hoặc /26 đều là địa chỉ mạng được căn chỉnh đúng.
+Not every sequence of numbers followed by `/24` or `/26` is a properly aligned network address.
 
-Ví dụ:
+Examples:
 
-- **10.64.18.0/24** là CIDR chuẩn.
-- **10.64.18.64/26** là CIDR chuẩn, bao phủ .64–.127.
-- **10.64.18.128/26** là CIDR chuẩn, bao phủ .128–.191.
-- **10.64.18.70/26** là **địa chỉ host nằm trong** 10.64.18.64/26; đây không phải địa chỉ bắt đầu của subnet /26.
+- **10.64.18.0/24** is a valid CIDR.
+- **10.64.18.64/26** is a valid CIDR covering `.64–.127`.
+- **10.64.18.128/26** is a valid CIDR covering `.128–.191`.
+- **10.64.18.70/26** is a **host address inside** `10.64.18.64/26`; it is not the starting address of a `/26` subnet.
 
-Một khối /26 thay đổi theo bội số 64 ở octet cuối: **0, 64, 128, 192**. Một khối /25 bắt đầu ở **0 hoặc 128**. Với /23, octet thứ ba tăng theo bội số **2**.
+A `/26` block steps by multiples of 64 in the last octet: **0, 64, 128, 192**. A `/25` block starts at **0 or 128**. For `/23`, the third octet increases in multiples of **2**.
 
-Trong công cụ kiểm tra, phải **chuẩn hóa CIDR** về network address trước khi so sánh. Dùng thư viện IP thay vì so sánh chuỗi văn bản.
+In validation tools, you must **normalize CIDRs** to the network address before comparing. Use an IP library rather than plain text string comparison.
 
-### 2.3. Tổng địa chỉ khác địa chỉ gán được trên Alibaba Cloud
+### 2.3. Total Addresses vs. Assignable Addresses on Alibaba Cloud
 
-Trong một **vSwitch IPv4** của Alibaba Cloud, hệ thống dự trữ **địa chỉ đầu tiên và ba địa chỉ cuối cùng**. Không thể cấp các địa chỉ này cho ECS và tài nguyên cloud thông thường. Ví dụ vSwitch **192.168.1.0/24**:
+In an Alibaba Cloud **IPv4 vSwitch**, the system reserves **the first address and the last three addresses**. These addresses cannot be assigned to ECS instances or standard cloud resources. For example, in vSwitch **192.168.1.0/24**:
 
 ~~~text
-192.168.1.0/24: 256 địa chỉ
+192.168.1.0/24: 256 addresses
 
-Hệ thống dự trữ:
+System reserved:
   192.168.1.0
   192.168.1.253
   192.168.1.254
   192.168.1.255
 
-Dải còn lại có thể cấp:
-  192.168.1.1 đến 192.168.1.252
-=> 252 địa chỉ trước các hạn chế hoặc mức chiếm dụng của dịch vụ cụ thể.
+Remaining assignable range:
+  192.168.1.1 to 192.168.1.252
+=> 252 addresses before service-specific restrictions or consumption.
 ~~~
 
-Với vSwitch IPv4 có prefix hợp lệ trên Alibaba Cloud:
+For an IPv4 vSwitch with a valid prefix on Alibaba Cloud:
 
 \[
-\text{IPv4 có thể gán ở vSwitch} = 2^{32-p} - 4
+\text{Assignable IPv4s in a vSwitch} = 2^{32-p} - 4
 \]
 
-| Prefix vSwitch | Tổng IPv4 | Dự trữ hệ thống | Còn lại theo phép tính |
+| vSwitch Prefix | Total IPv4 | System Reserved | Remaining by Formula |
 | --- | ---: | ---: | ---: |
 | **/23** | 512 | 4 | 508 |
 | **/24** | 256 | 4 | 252 |
@@ -110,72 +110,72 @@ Với vSwitch IPv4 có prefix hợp lệ trên Alibaba Cloud:
 | **/28** | 16 | 4 | 12 |
 | **/29** | 8 | 4 | 4 |
 
-Đây là **giới hạn địa chỉ lý thuyết sau dự trữ**, không phải cam kết số ECS, ENI hoặc pod tối đa: còn phụ thuộc giới hạn loại instance, quota, cơ chế cấp phát ENI, sản phẩm và tài nguyên đã chiếm IP. Không áp dụng máy móc công thức IPv4 này cho IPv6.
+This is the **theoretical address limit after reservation**, not a guarantee of the maximum number of ECS instances, ENIs, or pods: actual capacity also depends on instance type limits, quotas, ENI allocation mechanisms, product rules, and resources already consuming IPs. Do not mechanically apply this IPv4 formula to IPv6.
 
-## 3. Dải địa chỉ riêng và giới hạn Alibaba Cloud
+## 3. Private Address Ranges and Alibaba Cloud Limits
 
 ### 3.1. RFC 1918
 
-Ba dải IPv4 private thường dùng để lập kế hoạch VPC:
+Three private IPv4 ranges are commonly used for VPC planning:
 
-| Dải RFC 1918 | Số địa chỉ lý thuyết | Ví dụ VPC |
+| RFC 1918 Range | Theoretical Address Count | VPC Example |
 | --- | ---: | --- |
-| **10.0.0.0/8** | 16.777.216 | 10.64.0.0/16 |
-| **172.16.0.0/12** | 1.048.576 | 172.20.0.0/16 |
-| **192.168.0.0/16** | 65.536 | 192.168.100.0/24 |
+| **10.0.0.0/8** | 16,777,216 | 10.64.0.0/16 |
+| **172.16.0.0/12** | 1,048,576 | 172.20.0.0/16 |
+| **192.168.0.0/16** | 65,536 | 192.168.100.0/24 |
 
-Các địa chỉ private **không được định tuyến trực tiếp trên Internet công cộng**, nhưng có thể kết nối nội bộ qua VPN/Express Connect hoặc liên mạng private khi cấu hình tuyến phù hợp. Chỉ vì hai VPC không nhìn thấy nhau hiện tại không có nghĩa có thể an toàn cấp cùng CIDR: nếu tương lai cần kết nối, xung đột sẽ xuất hiện.
+Private addresses are **not directly routable on the public Internet**, but can connect internally over VPN/Express Connect or private interconnects when appropriate routes are configured. Just because two VPCs do not currently see each other does not mean it is safe to assign them the same CIDR: if they need to connect in the future, conflicts will arise.
 
-**Lưu ý đặc thù Alibaba Cloud:**
+**Alibaba Cloud-specific notes:**
 
-- Tài liệu VPC khuyến nghị sử dụng các dải RFC 1918, thường chọn **/16** cho VPC để dự phòng mở rộng. Một số tài liệu sản phẩm mô tả các prefix được hỗ trợ trải từ **/8 đến /28** tùy dải và cách tạo; hãy kiểm tra giới hạn cụ thể thay vì hiểu khuyến nghị /16 là yêu cầu bắt buộc.
-- Alibaba Cloud **không cho dùng** các dải **100.64.0.0/10**, **224.0.0.0/4**, **127.0.0.0/8**, **169.254.0.0/16** (và các dải con của chúng) làm IPv4 CIDR VPC.
-- Tránh cấp trùng với mạng văn phòng, on-premises, cloud khác, VPN của đối tác, mạng Docker mặc định **172.17.0.0/16**, dải pod/service Kubernetes và mạng cần kết nối sau này.
-- Chỉ dùng địa chỉ public làm không gian riêng nếu sản phẩm có khả năng và tổ chức thực sự có nhu cầu/giấy phép phù hợp; trong bài thực hành nên dùng RFC 1918.
+- VPC documentation recommends using RFC 1918 ranges, often choosing **/16** for a VPC to leave room for expansion. Some product documents describe supported prefixes ranging from **/8 to /28** depending on the range and creation method; check exact limits rather than treating the `/16` recommendation as a strict requirement.
+- Alibaba Cloud **disallows** using **100.64.0.0/10**, **224.0.0.0/4**, **127.0.0.0/8**, **169.254.0.0/16** (and their sub-ranges) as VPC IPv4 CIDRs.
+- Avoid overlapping with office networks, on-premises, other clouds, partner VPNs, the default Docker network **172.17.0.0/16**, Kubernetes pod/service ranges, and networks to be connected later.
+- Only use public addresses as private space if the product supports it and the organization has a genuine requirement/proper authorization; in hands-on exercises, use RFC 1918.
 
-### 3.2. VPC và vSwitch có giới hạn khác nhau
+### 3.2. VPCs and vSwitches Have Different Limits
 
-| Thành phần | Cấp định nghĩa | Quy tắc CIDR quan trọng |
+| Component | Definition Level | Key CIDR Rules |
 | --- | --- | --- |
-| **VPC** | Thuộc một **Region** | Có primary IPv4 CIDR; dự kiến nhiều vSwitch và tăng trưởng; tránh trùng với các VPC/mạng cần kết nối |
-| **vSwitch** | Thuộc một **Availability Zone** trong VPC | CIDR nằm **bên trong** primary hoặc secondary CIDR của VPC; **không chồng lấn** với vSwitch khác trong cùng VPC |
-| **Route table** | Định nghĩa đường đi cho các destination prefix | Route không thể tự giải quyết hai mạng đích trùng địa chỉ bằng cách nhìn hostname hoặc tên dự án |
-| **Secondary IPv4 CIDR của VPC** | Dải bổ sung cho VPC | Phải **không chồng lấn với primary hoặc các secondary CIDR hiện có**; tạo vSwitch từ dải bổ sung theo hỗ trợ |
-| **IPAM pool** | Không gian quản lý cấp phát | Cấp CIDR từ pool theo rule, giúp tránh cấp trùng trong phạm vi được quản lý |
+| **VPC** | Belongs to one **Region** | Has a primary IPv4 CIDR; plan for multiple vSwitches and growth; avoid colliding with connected VPCs/networks |
+| **vSwitch** | Belongs to one **Availability Zone** in a VPC | CIDR lies **inside** the VPC's primary or secondary CIDR; **must not overlap** with other vSwitches in the same VPC |
+| **Route table** | Defines paths for destination prefixes | Routing cannot automatically disambiguate two destination networks with identical addresses by looking at hostnames or project names |
+| **VPC Secondary IPv4 CIDR** | Additional range for a VPC | Must **not overlap with primary or existing secondary CIDRs**; create vSwitches from the additional range as supported |
+| **IPAM pool** | Managed allocation space | Allocates CIDRs from pools by rule, helping prevent duplicate assignments within the managed scope |
 
-Tài liệu lập kế hoạch mạng Alibaba Cloud nêu mask của vSwitch IPv4 thường trong **/16 đến /29**. CIDR vSwitch **không được giống hệt** CIDR VPC; nó phải là **dải con thực sự**. Ví dụ:
+Alibaba Cloud network planning documentation states that the mask of an IPv4 vSwitch is typically between **/16 and /29**. A vSwitch CIDR **must not be identical** to the VPC CIDR; it must be a **proper subset**. For example:
 
 ~~~text
 VPC: 10.64.0.0/16
 
-Hợp lệ:
+Valid:
   vSwitch A: 10.64.0.0/24
   vSwitch B: 10.64.1.0/24
   vSwitch C: 10.64.2.0/23
 
-Không hợp lệ:
-  vSwitch X: 10.65.0.0/24     # Ngoài VPC
-  vSwitch Y: 10.64.0.128/25   # Chồng lấn với vSwitch A
-  vSwitch Z: 10.64.0.0/16     # Trùng nguyên CIDR VPC
+Invalid:
+  vSwitch X: 10.65.0.0/24     # Outside VPC
+  vSwitch Y: 10.64.0.128/25   # Overlaps with vSwitch A
+  vSwitch Z: 10.64.0.0/16     # Identical to entire VPC CIDR
 ~~~
 
-**Khả năng chỉnh sửa:** Sau khi tạo vSwitch, CIDR IPv4/IPv6 của vSwitch không thể chỉnh sửa tại chỗ. VPC primary IPv4 CIDR cũng **không được chỉnh qua console**; tài liệu hiện có mô tả API **ModifyVpcAttribute** với điều kiện để mở rộng/thu hẹp primary CIDR trong phạm vi hỗ trợ. Không nên dựa vào thao tác đó như kế hoạch sửa lỗi chính. Secondary CIDR có thể mở rộng không gian địa chỉ VPC, nhưng không làm biến mất các xung đột định tuyến với mạng bên ngoài.
+**Modifiability:** After creating a vSwitch, its IPv4/IPv6 CIDR cannot be edited in place. A VPC's primary IPv4 CIDR also **cannot be modified via the console**; current documentation describes the **ModifyVpcAttribute** API with conditions to expand/shrink the primary CIDR within supported limits. Do not rely on that operation as a primary error-recovery plan. Secondary CIDRs can expand a VPC's address space, but do not eliminate routing conflicts with external networks.
 
-## 4. Hiểu chính xác “chồng lấn CIDR”
+## 4. Understanding "CIDR Overlap" Accurately
 
-Hai CIDR **chồng lấn** khi giao của hai tập địa chỉ **khác rỗng**. Nó không đòi hỏi hai dải phải giống hệt nhau.
+Two CIDRs **overlap** when the intersection of their two address sets is **non-empty**. It does not require the two ranges to be identical.
 
-| Dải A | Dải B | Chồng lấn? | Vì sao? |
+| Range A | Range B | Overlap? | Why? |
 | --- | --- | --- | --- |
-| **10.64.0.0/16** | **10.65.0.0/16** | Không | Khác octet thứ hai, hai mạng /16 độc lập |
-| **10.64.0.0/16** | **10.64.128.0/17** | **Có** | Mọi IP trong /17 nằm bên trong /16 |
-| **10.64.1.0/24** | **10.64.1.128/25** | **Có** | Dải /25 là một nửa của /24 |
-| **10.64.1.0/25** | **10.64.1.128/25** | Không | Hai nửa liền nhau của /24, không có IP chung |
-| **10.64.0.0/23** | **10.64.2.0/23** | Không | Khối đầu là .0–.1, khối sau là .2–.3 ở octet thứ ba |
-| **172.16.0.0/12** | **172.17.0.0/16** | **Có** | 172.17/16 nằm bên trong 172.16–172.31/12 |
-| **192.168.10.0/24** | **192.168.11.0/24** | Không | Hai /24 kề nhau và tách biệt |
+| **10.64.0.0/16** | **10.65.0.0/16** | No | Different second octet; two independent /16 networks |
+| **10.64.0.0/16** | **10.64.128.0/17** | **Yes** | Every IP in the /17 lies inside the /16 |
+| **10.64.1.0/24** | **10.64.1.128/25** | **Yes** | The /25 range is half of the /24 |
+| **10.64.1.0/25** | **10.64.1.128/25** | No | Two adjacent halves of a /24, sharing no IPs |
+| **10.64.0.0/23** | **10.64.2.0/23** | No | First block is .0–.1, second is .2–.3 in the third octet |
+| **172.16.0.0/12** | **172.17.0.0/16** | **Yes** | 172.17/16 lies inside 172.16–172.31/12 |
+| **192.168.10.0/24** | **192.168.11.0/24** | No | Two adjacent and disjoint /24s |
 
-### 4.1. Trực quan phân chia không gian địa chỉ
+### 4.1. Visualizing Address Space Partitioning
 
 ~~~text
 VPC A: 10.64.0.0/16
@@ -188,25 +188,25 @@ VPC A: 10.64.0.0/16
 ├── 10.64.48.0/23      vSwitch pod AZ A
 └── 10.64.50.0/23      vSwitch pod AZ B
 
-VPC B: 10.65.0.0/16     # Không trùng VPC A
-VPC C: 10.64.128.0/17   # Trùng VPC A, vì là dải con của A
+VPC B: 10.65.0.0/16     # Does not overlap VPC A
+VPC C: 10.64.128.0/17   # Overlaps VPC A, as it is a subset of A
 ~~~
 
-VPC C có địa chỉ “khác tên” nhưng vẫn **xung đột** với VPC A. Vì vậy việc chỉ so sánh chuỗi CIDR, ví dụ **10.64.0.0/16 != 10.64.128.0/17**, **không đủ** để kết luận an toàn.
+VPC C has a "different-looking" CIDR string yet still **conflicts** with VPC A. Therefore, simply comparing CIDR strings—for example **10.64.0.0/16 != 10.64.128.0/17**—is **not enough** to conclude safety.
 
-### 4.2. Kiểm tra bằng khoảng số hoặc thư viện IP
+### 4.2. Checking Using Numeric Intervals or an IP Library
 
-Ở mức thuật toán, hai CIDR A và B giao nhau khi:
+Algorithmically, two CIDRs A and B intersect when:
 
 \[
 A_{\mathrm{start}} \le B_{\mathrm{end}}
-\quad\text{và}\quad
+\quad\text{and}\quad
 B_{\mathrm{start}} \le A_{\mathrm{end}}
 \]
 
-Phải chuyển CIDR thành địa chỉ đầu/cuối chuẩn hóa trước khi so sánh. Các thư viện IP phổ biến có hàm kiểm tra overlap nên không cần tự tính bit cho hệ thống thật.
+CIDRs must be converted into normalized start/end addresses before comparison. Standard IP libraries provide overlap-checking functions so you do not need to compute bits manually in production systems.
 
-Ví dụ Python **chỉ để minh họa và tự chạy trong môi trường học tập**, sử dụng thư viện chuẩn **ipaddress**:
+Python example **for illustration and self-study execution only**, using the standard **ipaddress** library:
 
 ~~~python
 from ipaddress import ip_network
@@ -226,134 +226,134 @@ for index, name_a in enumerate(names):
 
 vpc = ip_network("10.64.0.0/16")
 vswitch = ip_network("10.64.16.0/24")
-print("vSwitch thuộc VPC:", vswitch.subnet_of(vpc))
-print("Hai khối xung đột:", vpc.overlaps(ip_network("10.64.128.0/17")))
+print("vSwitch belongs to VPC:", vswitch.subnet_of(vpc))
+print("Two blocks conflict:", vpc.overlaps(ip_network("10.64.128.0/17")))
 ~~~
 
-Kết quả mong đợi: **shop-prod** và **future-dr** bị báo overlap; vSwitch là subnet hợp lệ của VPC. **ip_network** với chế độ strict mặc định cũng giúp phát hiện đầu vào không căn chỉnh đúng network address, thay vì lặng lẽ chấp nhận một host/prefix.
+Expected output: **shop-prod** and **future-dr** are reported as overlapping; the vSwitch is a valid subnet of the VPC. **ip_network** with its default strict mode also catches inputs that are not aligned to a network address rather than silently accepting a host/prefix.
 
-## 5. Quy trình lập kế hoạch CIDR từ toàn hệ thống
+## 5. System-Wide CIDR Planning Process
 
-Khi triển khai dịch vụ Alibaba Cloud, nên lập kế hoạch **từ phạm vi rộng đến phạm vi hẹp**.
+When deploying Alibaba Cloud services, plan **from broad scope to narrow scope**.
 
-### Bước 1 – Kiểm kê tất cả mạng có thể kết nối
+### Step 1 – Inventory All Potentially Connected Networks
 
-Liệt kê:
+List:
 
-- Các VPC ở mọi account và Region có nhu cầu kết nối.
-- Mạng tại văn phòng, data center, chi nhánh, mạng máy phát triển qua VPN.
-- Dải trong các cloud khác và mạng đối tác qua VPN, Express Connect hoặc CEN.
-- CIDR của pod và Service trong ACK, bridge Docker hoặc mạng overlay.
-- Các CIDR đã được dự trữ cho backup, disaster recovery, mở rộng Region hoặc dự án tương lai.
+- VPCs across all accounts and Regions that need connectivity.
+- Office networks, data centers, branches, and developer networks connected via VPN.
+- Ranges in other clouds and partner networks via VPN, Express Connect, or CEN.
+- Pod and Service CIDRs in ACK, Docker bridges, or overlay networks.
+- CIDRs already reserved for backups, disaster recovery, Region expansion, or future projects.
 
-Lập bảng inventory với owner, account, Region, dải CIDR, mục đích, trạng thái, ngày cấp phát và kết nối mong đợi. Không chỉ kiểm tra mạng đang hoạt động: cả dải **reserved** cũng phải được giữ khỏi cấp phát trùng.
+Build an inventory table with owner, account, Region, CIDR range, purpose, status, allocation date, and expected connections. Do not check only active networks: **reserved** ranges must also be protected against overlapping allocations.
 
-### Bước 2 – Tách pool địa chỉ theo miền quản trị
+### Step 2 – Partition Address Pools by Administrative Domain
 
-Ví dụ tổ chức quyết định sử dụng **10.0.0.0/8** làm không gian private tổng. Đây là **phương án minh họa**, phải kiểm tra với mạng thực của tổ chức trước khi triển khai:
+Suppose an organization decides to use **10.0.0.0/8** as its overall private space. This is an **illustrative plan** and must be checked against the organization's actual networks before deployment:
 
-| Khối CIDR | Mục đích dự kiến | Trạng thái |
+| CIDR Block | Intended Purpose | Status |
 | --- | --- | --- |
-| **10.0.0.0/12** | Mạng on-premises hiện có | Đã sử dụng/không cấp cho VPC |
-| **10.16.0.0/12** | Dự phòng mở rộng chi nhánh | Reserved |
-| **10.32.0.0/12** | Dự trữ hệ thống thứ ba | Reserved |
-| **10.64.0.0/12** | Pool cho Alibaba Cloud nhiều dự án | Cấp phát có quản lý |
-| **10.80.0.0/12** | Pool tương lai cho cloud khác hoặc phục hồi | Reserved |
+| **10.0.0.0/12** | Existing on-premises network | In use / not assigned to VPCs |
+| **10.16.0.0/12** | Reserved for branch expansion | Reserved |
+| **10.32.0.0/12** | Reserved for third-party systems | Reserved |
+| **10.64.0.0/12** | Pool for multiple Alibaba Cloud projects | Managed allocation |
+| **10.80.0.0/12** | Future pool for other clouds or recovery | Reserved |
 
-Trong pool **10.64.0.0/12**, có thể chia VPC theo block **/16** để dễ đọc và chuẩn bị kết nối:
+Within the **10.64.0.0/12** pool, VPCs can be divided into **/16** blocks for readability and interconnect readiness:
 
-| VPC | Region/vai trò | CIDR | Ghi chú |
+| VPC | Region/Role | CIDR | Notes |
 | --- | --- | --- | --- |
-| **vpc-shop-prod-sg** | Singapore, shop production | **10.64.0.0/16** | Ưu tiên ổn định |
-| **vpc-shop-dev-sg** | Singapore, shop development | **10.65.0.0/16** | Phân tách khỏi prod |
-| **vpc-analytics-prod-sg** | Singapore, analytics production | **10.66.0.0/16** | Khác dự án |
-| **vpc-shop-dr-hk** | Hong Kong, dự phòng thảm họa | **10.67.0.0/16** | Dự kiến kết nối CEN |
-| **Dải 10.68.0.0/14** | Dự phòng thêm VPC | **10.68.0.0–10.71.255.255** | Chưa phân bổ |
+| **vpc-shop-prod-sg** | Singapore, shop production | **10.64.0.0/16** | Stability priority |
+| **vpc-shop-dev-sg** | Singapore, shop development | **10.65.0.0/16** | Isolated from prod |
+| **vpc-analytics-prod-sg** | Singapore, analytics production | **10.66.0.0/16** | Separate project |
+| **vpc-shop-dr-hk** | Hong Kong, disaster recovery | **10.67.0.0/16** | Planned CEN connection |
+| **10.68.0.0/14 range** | Reserve for additional VPCs | **10.68.0.0–10.71.255.255** | Unallocated |
 
-Các CIDR trên không chồng lấn với nhau và không chồng lấn với **10.0.0.0/12**. Region minh họa bằng tên địa lý; khi tạo tài nguyên thực tế phải kiểm tra Region ID, sản phẩm, tính năng và zone có sẵn.
+These CIDRs do not overlap with each other or with **10.0.0.0/12**. Regions are illustrated by geographic names; when creating actual resources, verify the Region ID, products, features, and available zones.
 
-### Bước 3 – Chia VPC thành vSwitch theo AZ và mục đích
+### Step 3 – Divide the VPC into vSwitches by AZ and Purpose
 
-Một VPC thuộc **một Region**; các vSwitch thuộc các AZ trong Region đó. Dùng nhiều vSwitch ở các AZ khác nhau để thiết kế ứng dụng có khả năng chịu lỗi theo sản phẩm hỗ trợ, nhưng phải cấp **CIDR riêng** cho từng vSwitch.
+A VPC belongs to **one Region**; vSwitches belong to AZs within that Region. Use multiple vSwitches in different AZs to design fault-tolerant applications as supported by the products, while assigning a **distinct CIDR** to each vSwitch.
 
-Ví dụ trong **vpc-shop-prod-sg = 10.64.0.0/16**:
+Example inside **vpc-shop-prod-sg = 10.64.0.0/16**:
 
-| vSwitch | AZ logic | CIDR | Tổng IP / có thể cấp theo quy tắc -4 | Vai trò |
+| vSwitch | Logical AZ | CIDR | Total / Assignable IPs by -4 Rule | Role |
 | --- | --- | --- | --- | --- |
-| **vsw-shop-web-a** | AZ A | **10.64.0.0/24** | 256 / 252 | ALB và thành phần front-end liên quan theo yêu cầu dịch vụ |
-| **vsw-shop-web-b** | AZ B | **10.64.1.0/24** | 256 / 252 | Khả năng mở rộng/điều phối khi lỗi |
-| **vsw-shop-app-a** | AZ A | **10.64.16.0/24** | 256 / 252 | ECS ứng dụng, worker |
-| **vsw-shop-app-b** | AZ B | **10.64.17.0/24** | 256 / 252 | ECS ứng dụng, worker |
-| **vsw-shop-db-a** | AZ A | **10.64.32.0/26** | 64 / 60 | DB và hạ tầng dữ liệu phù hợp cấu hình |
-| **vsw-shop-db-b** | AZ B | **10.64.32.64/26** | 64 / 60 | Nhóm địa chỉ DB tại AZ còn lại |
-| **vsw-shop-pod-a** | AZ A | **10.64.48.0/23** | 512 / 508 | Pool IP pod nếu ACK sử dụng Terway và vSwitch riêng |
-| **vsw-shop-pod-b** | AZ B | **10.64.50.0/23** | 512 / 508 | Pool IP pod trong AZ B |
-| **Chưa cấp phát** | Dự phòng | **10.64.64.0/18** | 16.384 tổng IP | Dành cho tăng trưởng/khả năng DR trong tương lai |
+| **vsw-shop-web-a** | AZ A | **10.64.0.0/24** | 256 / 252 | ALB and related front-end components per service requirements |
+| **vsw-shop-web-b** | AZ B | **10.64.1.0/24** | 256 / 252 | Scalability / failover dispatch |
+| **vsw-shop-app-a** | AZ A | **10.64.16.0/24** | 256 / 252 | Application ECS instances, workers |
+| **vsw-shop-app-b** | AZ B | **10.64.17.0/24** | 256 / 252 | Application ECS instances, workers |
+| **vsw-shop-db-a** | AZ A | **10.64.32.0/26** | 64 / 60 | DB and data infrastructure matching configuration |
+| **vsw-shop-db-b** | AZ B | **10.64.32.64/26** | 64 / 60 | DB address group in the other AZ |
+| **vsw-shop-pod-a** | AZ A | **10.64.48.0/23** | 512 / 508 | Pod IP pool if ACK uses Terway and dedicated vSwitches |
+| **vsw-shop-pod-b** | AZ B | **10.64.50.0/23** | 512 / 508 | Pod IP pool in AZ B |
+| **Unallocated** | Reserve | **10.64.64.0/18** | 16,384 total IPs | Reserved for future growth / DR capabilities |
 
-Tên **AZ A/B là nhãn logic**, không mặc định là mã zone thực tế trên Alibaba Cloud. Danh sách vSwitch là một phương án để học cách cấp phát; từng dịch vụ (RDS, ALB, ACK) có yêu cầu chọn vSwitch/AZ riêng cần kiểm tra lúc triển khai. Mỗi vùng địa chỉ đã cấp không chồng lấn với vùng khác.
+The names **AZ A/B are logical labels**, not default actual zone IDs on Alibaba Cloud. The vSwitch list is an exercise to learn allocation; each service (RDS, ALB, ACK) has its own vSwitch/AZ selection requirements to verify during deployment. None of the allocated ranges overlap with any other range.
 
-### Bước 4 – Dự toán địa chỉ với khoảng tăng trưởng
+### Step 4 – Estimate Addresses with Growth Headroom
 
-Không chỉ đếm số ECS hôm nay. Có thể cần IP cho:
+Do not count only today's ECS instances. IPs may be needed for:
 
-- ECS và **Elastic Network Interface (ENI)**, kể cả các private IP thứ cấp.
-- RDS hoặc dịch vụ có endpoint/private network.
-- ACK node, pod, ENI và IP trong quá trình rolling upgrade; cách tính khác nhau giữa **Terway** và **Flannel**.
-- Các thành phần mạng, điểm cuối, máy vận hành, staging và tài nguyên tăng tạm thời khi scale-out.
+- ECS instances and **Elastic Network Interfaces (ENIs)**, including secondary private IPs.
+- RDS or services with private endpoints/networking.
+- ACK nodes, pods, ENIs, and IPs during rolling upgrades; calculation differs between **Terway** and **Flannel**.
+- Network components, endpoints, operations hosts, staging, and temporary resources spawned during scale-out.
 
-Giả sử một AZ cần **180 địa chỉ** ở đỉnh tải và tổ chức đặt khoảng dự phòng **40%**:
+Suppose one AZ requires **180 addresses** at peak load and the organization applies a **40%** buffer:
 
 \[
-180 \times 1.4 = 252\ \text{địa chỉ}
+180 \times 1.4 = 252\ \text{addresses}
 \]
 
-vSwitch **/24** còn 252 địa chỉ theo quy tắc dự trữ -4, tức **vừa chạm ngưỡng** và không còn dư cho sai số, IP đã chiếm, yêu cầu ENI hoặc thay đổi thiết kế. Chọn **/23** với **508 địa chỉ có thể cấp theo phép tính** sẽ có biên độ an toàn hơn, nếu dự báo và quy mô dự án cho phép.
+A **/24** vSwitch has 252 addresses left under the -4 reservation rule, meaning it is **right at the threshold** with zero margin for estimation errors, already-consumed IPs, ENI needs, or design changes. Choosing **/23** with **508 calculated assignable addresses** provides a safer margin, if project forecasts and scale permit.
 
-Với container, phải dự toán theo **đỉnh số pod** và cách cấp IP của CNI, không chỉ theo số node. Đặt buffer riêng cho rolling update, autoscaling và giai đoạn chuyển phiên bản. Chọn vSwitch quá nhỏ tạo điểm nghẽn dù CPU còn dư.
+For containers, estimate based on **peak pod count** and the CNI's IP allocation behavior, not just node count. Set aside separate buffers for rolling updates, autoscaling, and version transitions. Choosing an undersized vSwitch creates a bottleneck even when CPU remains idle.
 
-### Bước 5 – Dự trữ dải tương lai
+### Step 5 – Reserve Ranges for the Future
 
-Dự phòng cần được ghi vào **inventory/IPAM** với owner và mục đích. Chỉ để một vùng “trống” trên sơ đồ mà không khóa quy trình cấp phát chưa đủ, vì đội khác có thể sử dụng.
+Reserves must be recorded in the **inventory/IPAM** with an owner and purpose. Simply leaving a blank area on a diagram without locking the allocation process is not enough, because another team may use it.
 
-Ví dụ:
+Examples:
 
-- Dự trữ một số /24 tiếp theo cho app và tác vụ nền.
-- Dự trữ block lớn có alignment phù hợp cho pod vSwitch ở hai AZ.
-- Dành /16 chưa dùng cho Region DR và VPC mới.
-- Dành dải riêng cho mạng đối tác đã có kế hoạch kết nối.
+- Reserve several subsequent `/24`s for apps and background jobs.
+- Reserve large properly aligned blocks for pod vSwitches across two AZs.
+- Set aside unused `/16`s for DR Regions and new VPCs.
+- Set aside dedicated ranges for partner networks planned for connectivity.
 
-Kiểm tra chính sách và quota của Alibaba Cloud trước khi tạo quá nhiều vSwitch: một CIDR rất lớn chưa chắc mang lại hiệu quả nếu gây khó khăn khi chia nhỏ về sau.
+Check Alibaba Cloud policies and quotas before creating too many vSwitches: a very large CIDR is not necessarily effective if it makes later subdivision awkward.
 
-## 6. CIDR khi kết nối VPC với mạng khác
+## 6. CIDRs When Connecting a VPC to Other Networks
 
-### 6.1. Các đường kết nối cần tính trước
+### 6.1. Interconnect Paths to Plan Ahead
 
-| Kiểu kết nối | Mục đích | Vấn đề CIDR cần xác minh |
+| Connection Type | Purpose | CIDR Issues to Verify |
 | --- | --- | --- |
-| **VPC peering** | Kết nối private giữa hai VPC được hỗ trợ | Hai phía định tuyến đến địa chỉ riêng phải có mạng đích phân biệt, không trùng |
-| **Cloud Enterprise Network (CEN)** | Tổ chức kết nối nhiều VPC, Region, account hoặc mạng riêng | CIDR/vSwitch route trùng có thể bị xung đột quảng bá hoặc định tuyến |
-| **VPN Gateway** | Kết nối mạng văn phòng/on-premises qua VPN | Mạng remote và local phải tránh overlap, đồng thời đúng route và chính sách tunnel |
-| **Express Connect** | Kết nối private đến data center | Phải kiểm tra CIDR phía cloud, data center và chính sách route |
-| **ACK Flannel/Terway** | Kết nối node, pod và Service | CIDR pod/Service/vSwitch phải phù hợp plugin, không đè lên mạng được định tuyến |
-| **Môi trường multi-cloud** | Kết nối ứng dụng sang cloud khác | Không thể coi các dải RFC 1918 trong cloud khác là mặc định an toàn |
+| **VPC peering** | Private connectivity between two supported VPCs | Both sides routing to private addresses must have distinct, non-overlapping destination networks |
+| **Cloud Enterprise Network (CEN)** | Organizes connectivity across multiple VPCs, Regions, accounts, or private networks | Duplicate CIDRs/vSwitch routes can cause advertisement or routing conflicts |
+| **VPN Gateway** | Connects office/on-premises networks over VPN | Remote and local networks must avoid overlap, alongside proper routes and tunnel policies |
+| **Express Connect** | Private connectivity to data centers | Must check cloud CIDRs, data center CIDRs, and routing policies |
+| **ACK Flannel/Terway** | Connects nodes, pods, and Services | Pod/Service/vSwitch CIDRs must suit the plugin and not overlap routed networks |
+| **Multi-cloud environments** | Connects applications to other clouds | RFC 1918 ranges in other clouds cannot be assumed safe by default |
 
-Chọn CIDR đúng **không tự tạo kết nối**. Vẫn cần cấu hình peering/CEN/VPN/Express Connect, route table, policy, security group và firewall phù hợp. Nhưng nếu CIDR trùng, việc thêm route đơn thuần thường không thể làm hai mạng cùng địa chỉ giao tiếp trực tiếp và có tính xác định.
+Choosing valid CIDRs **does not create connectivity on its own**. You still need to configure peering/CEN/VPN/Express Connect, route tables, policies, security groups, and firewalls. However, if CIDRs overlap, simply adding routes generally cannot make two identically addressed networks communicate directly and deterministically.
 
-### 6.2. Vì sao CEN gặp khó khi địa chỉ trùng?
+### 6.2. Why Does CEN Struggle When Addresses Overlap?
 
-Giả sử:
+Suppose:
 
 ~~~text
 VPC shop:       10.64.0.0/16
   vSwitch A:    10.64.1.0/24
 
 VPC analytics:  10.65.0.0/16
-  vSwitch B:    10.64.1.0/24   # Sai trong ví dụ này: nằm ngoài CIDR analytics
+  vSwitch B:    10.64.1.0/24   # Invalid in this example: outside analytics CIDR
 ~~~
 
-Ví dụ trên có **hai lỗi**: vSwitch B nằm ngoài CIDR VPC của chính nó và trùng vSwitch A. Đó là lỗi thiết kế có thể phát hiện **trước khi tạo tài nguyên**.
+The example above has **two errors**: vSwitch B falls outside its own VPC CIDR and overlaps with vSwitch A. That is a design error detectable **before creating any resources**.
 
-Xét trường hợp khác hợp lệ ở từng VPC nhưng xung đột khi kết nối:
+Now consider another case that is valid within each individual VPC, yet conflicts upon interconnection:
 
 ~~~text
 VPC shop:        10.64.0.0/16
@@ -362,89 +362,89 @@ VPC shop:        10.64.0.0/16
 VPC analytics:   10.64.0.0/16
   vSwitch B:     10.64.1.0/24
 
-Mỗi vSwitch nằm trong CIDR VPC của mình.
-Nhưng các route đến 10.64.1.0/24 không phân biệt được hai đích.
+Each vSwitch lies within its own VPC CIDR.
+However, routes to 10.64.1.0/24 cannot distinguish the two destinations.
 ~~~
 
-Tài liệu CEN của Alibaba Cloud mô tả việc các vSwitch ở hai VPC quảng bá **cùng subnet** khiến transit router không thể quyết định đường đến VPC đích tương ứng; kết nối giữa các vSwitch xung đột có thể thất bại. Trong một số trường hợp trùng **một phần**, các subnet **không trùng** vẫn có thể giao tiếp, nhưng thiết kế nên ưu tiên **CIDR VPC độc nhất** ngay từ đầu để dễ vận hành và mở rộng.
+Alibaba Cloud CEN documentation describes how vSwitches in two VPCs advertising the **same subnet** prevent the transit router from deciding which target VPC to route to; connectivity between the conflicting vSwitches can fail. In some **partial** overlap scenarios, **non-overlapping** subnets may still communicate, but designs should prioritize **unique VPC CIDRs** from the start for ease of operation and expansion.
 
-### 6.3. Tuyến mặc định không sửa được sai lầm trùng địa chỉ
+### 6.3. Default Routes Cannot Fix Duplicate Addresses
 
-Route đến **10.64.1.0/24** nói rằng đích thuộc mạng này, không tự nói “đây là mạng shop” hay “đây là mạng analytics”. Hai host trong hai VPC cùng IP **10.64.1.10** không thể được phân biệt chỉ bằng IP đích khi đi qua cùng miền định tuyến.
+A route to **10.64.1.0/24** only says the destination belongs to that network; it does not say "this is the shop network" or "this is the analytics network." Two hosts in two VPCs sharing IP **10.64.1.10** cannot be distinguished solely by destination IP when traversing the same routing domain.
 
-**NAT** có thể được cân nhắc như một giải pháp chuyển đổi địa chỉ cho hệ thống legacy không thể đổi CIDR ngay. Tuy nhiên, NAT thêm ánh xạ, trạng thái kết nối, chi phí và độ phức tạp; cần kiểm tra đường đi hai chiều, DNS, log và các ứng dụng chứa IP tĩnh. NAT là biện pháp tình huống, không thay cho một kế hoạch CIDR không chồng lấn.
+**NAT** can be considered as an address-translation workaround for legacy systems that cannot renumber CIDRs immediately. However, NAT adds mappings, connection state, cost, and complexity; bidirectional paths, DNS, logs, and applications containing static IPs must be checked. NAT is a tactical workaround, not a substitute for a non-overlapping CIDR plan.
 
-### 6.4. Hệ thống container là một nguồn overlap dễ bị bỏ sót
+### 6.4. Container Systems Are an Easy-to-Miss Source of Overlap
 
-Trên ACK cần phân biệt:
+In ACK, distinguish between:
 
-- **VPC CIDR:** Không gian mạng nền cho vSwitch.
-- **Node vSwitch:** IP của ECS node và thành phần liên quan.
-- **Pod CIDR/Pod vSwitch:** Phụ thuộc CNI. Với **Flannel**, pod dùng CIDR container ảo, được định tuyến theo cơ chế Flannel; với **Terway**, pod IP lấy từ pod vSwitch và ENI theo kiến trúc của sản phẩm.
-- **Service CIDR:** Cấp địa chỉ ClusterIP bên trong Kubernetes; không phải subnet vSwitch.
+- **VPC CIDR:** Underlying network space for vSwitches.
+- **Node vSwitch:** IPs of ECS nodes and related components.
+- **Pod CIDR/Pod vSwitch:** Depends on the CNI. With **Flannel**, pods use a virtual container CIDR routed via Flannel's mechanism; with **Terway**, pod IPs come from pod vSwitches and ENIs per product architecture.
+- **Service CIDR:** Allocates Kubernetes internal ClusterIP addresses; not a vSwitch subnet.
 
-Ví dụ được thiết kế để **không trùng dải**:
+Example designed to be **non-overlapping**:
 
-| Thành phần | CIDR | Ghi chú |
+| Component | CIDR | Notes |
 | --- | --- | --- |
-| VPC của ACK | **10.64.0.0/16** | Mạng VPC |
-| Node vSwitch AZ A | **10.64.16.0/24** | Dải node |
-| Node vSwitch AZ B | **10.64.17.0/24** | Dải node |
-| Pod vSwitch Terway AZ A | **10.64.48.0/23** | Dải trong VPC |
-| Pod vSwitch Terway AZ B | **10.64.50.0/23** | Dải trong VPC |
-| Service CIDR | **172.21.0.0/20** | Không trùng VPC/pod vSwitch |
-| Flannel pod CIDR (phương án thay thế Terway) | **172.20.0.0/16** | Chỉ dùng nếu chọn Flannel; không trùng VPC và service |
+| ACK VPC | **10.64.0.0/16** | VPC network |
+| Node vSwitch AZ A | **10.64.16.0/24** | Node range |
+| Node vSwitch AZ B | **10.64.17.0/24** | Node range |
+| Terway Pod vSwitch AZ A | **10.64.48.0/23** | Range inside VPC |
+| Terway Pod vSwitch AZ B | **10.64.50.0/23** | Range inside VPC |
+| Service CIDR | **172.21.0.0/20** | Does not overlap VPC/pod vSwitch |
+| Flannel pod CIDR (alternative to Terway) | **172.20.0.0/16** | Only used if choosing Flannel; does not overlap VPC and service |
 
-**Không cấu hình cùng lúc hai mô hình CNI chỉ vì bảng có cả Terway và Flannel.** Khi chọn CNI, thực hiện kế hoạch theo mô hình đó và kiểm tra yêu cầu của phiên bản ACK. CIDR pod/service của nhiều cluster và mạng on-premises phải được đối chiếu tùy kịch bản kết nối. Service CIDR và Flannel container CIDR thường **không thể thay đổi sau khi tạo cluster**, nên phải chọn trước khi triển khai.
+**Do not configure both CNI models simultaneously just because the table lists both Terway and Flannel.** When choosing a CNI, follow the plan for that model and check the requirements of the ACK version. Pod/service CIDRs across multiple clusters and on-premises networks must be cross-checked depending on connectivity scenarios. Service CIDRs and Flannel container CIDRs typically **cannot be changed after cluster creation**, so they must be selected before deployment.
 
-**Tình huống thực tế:** Docker dùng bridge mặc định **172.17.0.0/16** trên ECS, trong khi một vSwitch cần truy cập có CIDR **172.17.0.0/24**. Linux có thể chọn route cục bộ qua docker0 thay vì gửi gói tin vào VPC, khiến ứng dụng mất kết nối. Giải pháp gốc là thiết kế dải Docker/container không trùng với toàn bộ mạng cần kết nối.
+**Real-world scenario:** Docker uses its default bridge **172.17.0.0/16** on ECS, while a target vSwitch that needs to be reached has CIDR **172.17.0.0/24**. Linux may pick the local route via `docker0` instead of sending packets into the VPC, causing the application to lose connectivity. The root fix is designing Docker/container ranges so they do not overlap with any network that needs to be reached.
 
-## 7. IP Address Manager (IPAM) và quản trị CIDR quy mô lớn
+## 7. IP Address Manager (IPAM) and Large-Scale CIDR Governance
 
-Theo tài liệu Alibaba Cloud, **IP Address Manager** hỗ trợ thiết kế pool, cấp CIDR cho VPC, dự trữ dải, quan sát mức sử dụng và phát hiện chồng lấn. Với hệ thống nhiều tài khoản/Region, IPAM giảm rủi ro các đội tự chọn trùng dải.
+According to Alibaba Cloud documentation, **IP Address Manager** supports designing pools, allocating CIDRs to VPCs, reserving ranges, monitoring utilization, and detecting overlaps. In multi-account/multi-Region systems, IPAM reduces the risk of teams independently picking conflicting ranges.
 
 ~~~mermaid
 flowchart TB
     ROOT["IPAM"]
     ROOT --> SCOPE["Private scope: IPv4"]
-    SCOPE --> POOL["Pool tổng: 10.64.0.0/12"]
-    POOL --> SG["Pool Singapore"]
-    POOL --> DR["Pool DR/Hong Kong"]
-    SG --> P1["Cấp VPC shop-prod: 10.64.0.0/16"]
-    SG --> P2["Cấp VPC shop-dev: 10.65.0.0/16"]
-    DR --> P3["Cấp VPC shop-dr: 10.67.0.0/16"]
-    ROOT -. "Resource discovery" .-> AUDIT["Phát hiện overlap & theo dõi sử dụng"]
+    SCOPE --> POOL["Top-level pool: 10.64.0.0/12"]
+    POOL --> SG["Singapore Pool"]
+    POOL --> DR["DR/Hong Kong Pool"]
+    SG --> P1["Allocate VPC shop-prod: 10.64.0.0/16"]
+    SG --> P2["Allocate VPC shop-dev: 10.65.0.0/16"]
+    DR --> P3["Allocate VPC shop-dr: 10.67.0.0/16"]
+    ROOT -. "Resource discovery" .-> AUDIT["Detect overlap & track utilization"]
 ~~~
 
-### 7.1. Scope, pool, allocation và reservation
+### 7.1. Scope, Pool, Allocation, and Reservation
 
-| Thành phần IPAM | Chức năng | Ví dụ |
+| IPAM Component | Function | Example |
 | --- | --- | --- |
-| **IPAM instance** | Nơi tổ chức quản lý IP và các Region hoạt động | Một IPAM do đội platform quản lý |
-| **Private scope** | Không gian địa chỉ IPv4 riêng | Toàn bộ mạng riêng công ty dự kiến kết nối |
-| **IPAM pool/sub-pool** | Phân tầng các dải dùng cấp phát | 10.64.0.0/12 → pool theo Region/dự án |
-| **Allocation** | Ghi nhận dải đã cấp cho VPC hoặc mục đích khác | 10.64.0.0/16 cho shop-prod |
-| **Custom allocation/reservation** | Giữ trước dải, kể cả on-premises hoặc cloud khác | 10.0.0.0/12 là mạng on-premises |
-| **Resource discovery** | Nhận diện VPC/vSwitch có trong phạm vi cho phép | Tìm dải chưa quản lý hoặc chồng lấn |
+| **IPAM instance** | Place to organize IP management and operating Regions | One IPAM managed by the platform team |
+| **Private scope** | Private IPv4 address space | All corporate private networks expected to connect |
+| **IPAM pool/sub-pool** | Hierarchy of ranges used for allocation | 10.64.0.0/12 → pools by Region/project |
+| **Allocation** | Records ranges allocated to VPCs or other purposes | 10.64.0.0/16 for shop-prod |
+| **Custom allocation/reservation** | Reserves ranges in advance, including on-premises or other clouds | 10.0.0.0/12 is the on-premises network |
+| **Resource discovery** | Identifies VPCs/vSwitches within authorized scope | Finds unmanaged or overlapping ranges |
 
-IPAM có thể chia **nhiều private scope** và cho phép các scope tồn tại những CIDR giống nhau trong những trường hợp cần phân tách độc lập. Nhưng **tách scope trong IPAM không làm hai mạng trùng địa chỉ trở nên định tuyến được với nhau**. Khi dự kiến kết nối các môi trường, cần có chính sách duy nhất cho không gian địa chỉ chung.
+IPAM can split **multiple private scopes** and allow identical CIDRs to exist across separate scopes when independent isolation is needed. However, **separating scopes in IPAM does not make two identically addressed networks routable to each other**. When environments are expected to connect, a single policy for the shared address space is required.
 
-### 7.2. Cách dùng thực tế
+### 7.2. Practical Usage
 
-1. Kiểm kê CIDR đã sử dụng ở VPC, data center, cloud khác và container.
-2. Tạo IPAM, chọn các Region hoạt động phù hợp.
-3. Xây private scope/pool theo Region, đơn vị kinh doanh hoặc môi trường.
-4. Ghi giữ các CIDR ngoài Alibaba Cloud dưới dạng custom allocation/reservation để tránh cấp trùng.
-5. Cấp CIDR cho VPC **từ IPAM pool**, theo prefix và quy tắc đã duyệt.
-6. Bật/thiết lập resource discovery để tìm VPC/vSwitch chưa được quản lý và theo dõi mức sử dụng.
-7. Dùng quyền RAM/control policy và quy trình change request để hạn chế việc tạo VPC với CIDR tùy tiện khi tổ chức cần chuẩn hóa.
+1. Inventory CIDRs used across VPCs, data centers, other clouds, and containers.
+2. Create an IPAM instance and select the appropriate operating Regions.
+3. Build private scopes/pools by Region, business unit, or environment.
+4. Record CIDRs outside Alibaba Cloud as custom allocations/reservations to prevent duplicate assignment.
+5. Allocate VPC CIDRs **from IPAM pools** following approved prefixes and rules.
+6. Enable/configure resource discovery to find unmanaged VPCs/vSwitches and track utilization.
+7. Use RAM permissions/control policies and change-request workflows to restrict creating VPCs with arbitrary CIDRs when standardization is needed.
 
-Với bài học, một bảng inventory được quản lý chặt cũng có thể minh họa nguyên tắc này; nhưng khi số account/Region tăng, IPAM giúp tự động hóa cấp phát và giảm sai sót thao tác tay. Kiểm tra tính khả dụng, quota và điều kiện sử dụng IPAM tại Region hiện hành.
+For learning purposes, a tightly managed inventory table can also illustrate these principles; however, as account and Region counts grow, IPAM automates allocations and reduces manual errors. Check IPAM availability, quotas, and usage conditions in the target Region.
 
-### 7.3. Mẫu bảng kiểm kê địa chỉ
+### 7.3. Sample Address Inventory Table
 
 ~~~yaml
-# Bản kê khai minh họa, KHÔNG phải cấu hình IPAM API chính thức
+# Illustrative inventory manifest, NOT an official IPAM API configuration
 address-plan:
   owner: team-platform
   primary-space: 10.0.0.0/8
@@ -474,28 +474,28 @@ address-plan:
       environment: dr
 ~~~
 
-Để dùng trong môi trường thực tế, nên ghi thêm **account ID quản trị, nguồn phê duyệt, vùng cấp phát, trạng thái, ngày phân bổ, danh sách vSwitch, kết nối liên quan và người phụ trách**. Hạn chế đưa thông tin xác thực hoặc bí mật vào inventory.
+For real-world use, also record **managing account ID, approval source, allocation region, status, allocation date, vSwitch list, associated connections, and point of contact**. Avoid placing credentials or secrets in the inventory.
 
-## 8. Phát hiện overlap và thiếu dung lượng trước khi triển khai
+## 8. Detecting Overlaps and Capacity Shortfalls Before Deployment
 
-### 8.1. Checklist kỹ thuật
+### 8.1. Technical Checklist
 
-Trước khi tạo VPC hoặc vSwitch:
+Before creating a VPC or vSwitch:
 
-1. **Hợp lệ:** CIDR là IPv4 network được căn chỉnh đúng prefix và thuộc dải cho phép của sản phẩm.
-2. **Không chồng lấn VPC:** CIDR dự định cấp không giao với VPC khác cần kết nối hoặc dải đã reserve.
-3. **Không chồng lấn với on-premises/multi-cloud:** So sánh cả VPN, Express Connect, CEN và peer dự kiến.
-4. **Bao hàm:** Mỗi vSwitch nằm hoàn toàn trong primary/secondary CIDR VPC tương ứng, nhưng không trùng nguyên CIDR VPC.
-5. **Không chồng lấn vSwitch:** Trong cùng VPC, mọi vSwitch có dải riêng.
-6. **Đủ địa chỉ:** Tính số IP cần cấp ở đỉnh tải cộng tăng trưởng, địa chỉ hệ thống dự trữ và IP trong quá trình nâng cấp.
-7. **Không trùng container:** Kiểm tra dải Flannel pod, Terway pod vSwitch, Kubernetes Service, Docker bridge.
-8. **Có chủ sở hữu và reservation:** Ghi mọi dải cấp phát/dự trữ vào IPAM hoặc danh mục có quản lý.
-9. **Có phương án dự phòng:** Dành block cho AZ mới, cluster mới, scale-out hoặc DR.
-10. **Có khả năng xác minh:** Sau tạo, kiểm tra VPC/vSwitch details, route table, IPAM resource discovery và kết nối cần thiết.
+1. **Valid:** The CIDR is an IPv4 network aligned on its prefix boundary and within product-permitted ranges.
+2. **No VPC overlap:** The planned CIDR does not intersect other VPCs needing connectivity or reserved ranges.
+3. **No on-premises/multi-cloud overlap:** Compare against VPN, Express Connect, CEN, and planned peers.
+4. **Containment:** Each vSwitch lies completely inside its VPC's primary/secondary CIDR, without matching the entire VPC CIDR.
+5. **No vSwitch overlap:** Within the same VPC, every vSwitch has a distinct range.
+6. **Sufficient addresses:** Account for IPs needed at peak load plus growth, system-reserved addresses, and upgrade IPs.
+7. **No container overlap:** Check Flannel pod, Terway pod vSwitch, Kubernetes Service, and Docker bridge ranges.
+8. **Owner and reservation recorded:** Record all allocated/reserved ranges in IPAM or a managed catalog.
+9. **Reserve plan:** Set aside blocks for new AZs, new clusters, scale-out, or DR.
+10. **Verifiable:** After creation, inspect VPC/vSwitch details, route tables, IPAM resource discovery, and required connections.
 
-### 8.2. Kiểm tra tự động bằng thư viện địa chỉ
+### 8.2. Automated Checks Using an Address Library
 
-Khi không có IPAM hoặc muốn kiểm tra file IaC trước khi triển khai, có thể dùng một script nhỏ để phát hiện xung đột. Đây là **mã Python minh họa**, không phải lệnh Alibaba Cloud:
+When IPAM is unavailable or when validating IaC files before deployment, a small script can detect conflicts. This is **illustrative Python code**, not an Alibaba Cloud command:
 
 ~~~python
 from ipaddress import ip_network
@@ -536,218 +536,218 @@ assert not find_overlaps(vswitches), "vSwitch CIDR conflict"
 print("CIDR plan: valid for the checked IPv4 overlap rules")
 ~~~
 
-Mã chỉ kiểm tra những dải **đã khai báo**; nếu thiếu mạng on-premises, pod/service hoặc VPC ở tài khoản khác, nó không thể phát hiện xung đột với phần bị thiếu. Nó cũng chưa kiểm tra quota, giới hạn từng sản phẩm, hệ thống dự trữ, route thực tế hoặc quyền RAM. Để sử dụng như kiểm tra triển khai, cần mở rộng dữ liệu đầu vào và tích hợp quy trình quản lý địa chỉ chính thức.
+The script only checks **declared** ranges; if on-premises networks, pod/service ranges, or VPCs in other accounts are omitted, it cannot detect conflicts against the missing items. It also does not check quotas, per-product limits, system reservations, actual routes, or RAM permissions. To use it as a deployment gate, expand the input data and integrate it into official address management workflows.
 
-### 8.3. Đo IP utilization
+### 8.3. Measuring IP Utilization
 
-Một vSwitch có tổng 256 địa chỉ không có nghĩa hệ thống còn 256 IP khả dụng. Khi giám sát cần tính:
+A vSwitch with 256 total addresses does not mean 256 usable IPs are available. When monitoring, calculate:
 
 \[
-\text{Tỷ lệ sử dụng} =
-\frac{\text{Số IP đã cấp}}{\text{Số IP có thể cấp theo dịch vụ}} \times 100\%
+\text{Utilization} =
+\frac{\text{Allocated IPs}}{\text{Assignable IPs per service}} \times 100\%
 \]
 
-Ví dụ vSwitch /24 còn **252 IP khả dụng về mặt địa chỉ** sau dự trữ, đã cấp **189**:
+For example, a `/24` vSwitch has **252 address-level usable IPs** after reservation, and **189** are allocated:
 
 \[
 \frac{189}{252} \times 100\% = 75\%
 \]
 
-Ngưỡng cảnh báo nên phản ánh tốc độ tăng trưởng và thời gian cần để thêm vSwitch, không chỉ dựa vào phần trăm cố định. Chú ý IP được cấp cho ENI/pod vẫn có thể chiếm chỗ ngay cả khi ứng dụng không có nhiều request.
+Alert thresholds should reflect growth velocity and the lead time required to add a vSwitch, rather than relying solely on a static percentage. Keep in mind that IPs allocated to ENIs/pods can still occupy capacity even when the application has low request volume.
 
-## 9. Xử lý khi phát hiện CIDR đã chồng lấn
+## 9. Handling Discovered CIDR Overlaps
 
-### 9.1. Khoanh vùng xung đột
+### 9.1. Isolating the Conflict
 
-Một lỗi kết nối có thể xuất phát từ nhiều nguyên nhân. Khi nghi chồng lấn:
+A connectivity failure can stem from many causes. When overlap is suspected:
 
-1. Thu thập CIDR của hai bên: VPC primary/secondary, vSwitch, on-premises, container, service network.
-2. Đọc **route table** của VPC và thông tin route CEN/transit router/VPN/Express Connect (nếu có).
-3. Kiểm tra CIDR giao nhau bằng phép overlap thay vì nhìn chuỗi hoặc tên tài nguyên.
-4. Xem địa chỉ IP thực tế của nguồn/đích, đường đi dự kiến và security group/ACL/firewall.
-5. Nếu là ACK, xem pod CIDR, service CIDR, CNI và route nội bộ của node; kiểm tra xung đột với docker0.
-6. Xác định mạng nào có khả năng đổi địa chỉ và mức độ ảnh hưởng tới dữ liệu, DNS, ứng dụng và kết nối ngoài.
+1. Collect CIDRs from both sides: VPC primary/secondary, vSwitch, on-premises, container, and service networks.
+2. Read the VPC **route table** and CEN/transit router/VPN/Express Connect route information (if any).
+3. Check intersecting CIDRs using overlap logic rather than eyeballing strings or resource names.
+4. Check actual source/destination IP addresses, expected paths, and security groups/ACLs/firewalls.
+5. For ACK, check pod CIDR, service CIDR, CNI, and node internal routes; check for conflicts with `docker0`.
+6. Determine which network can be renumbered and assess the impact on data, DNS, applications, and external connections.
 
-### 9.2. Hướng giải quyết ưu tiên
+### 9.2. Prioritized Remediation Options
 
-| Giải pháp | Khi nên dùng | Giới hạn/rủi ro |
+| Solution | When to Use | Limitations/Risks |
 | --- | --- | --- |
-| **Cấp lại CIDR không trùng cho VPC mới** | Chưa triển khai hoặc chưa có dữ liệu quan trọng | Phải cập nhật IaC, route, allowlist và hồ sơ IP |
-| **Tạo vSwitch mới không trùng rồi di chuyển workload** | Xung đột ở vSwitch đã có tài nguyên | Có thể cần thay ENI/IP, cấu hình ứng dụng, kế hoạch cutover và downtime |
-| **Thêm secondary CIDR và tạo vSwitch mới** | VPC thiếu địa chỉ hoặc cần vùng địa chỉ thay thế không trùng | Không đổi CIDR cũ; vẫn phải di chuyển workload và kiểm tra route |
-| **Điều chỉnh mạng on-premises/container** | Dải đích có thể đổi ở lớp đối tác hoặc Docker/ACK | Cần phối hợp nhiều đội, có thể ảnh hưởng endpoint đang dùng |
-| **NAT chuyển đổi địa chỉ** | Hai bên legacy khó đổi CIDR trong thời gian ngắn | Tăng độ phức tạp, cần ánh xạ hai chiều và kiểm tra log/DNS |
-| **Tách miền định tuyến không kết nối** | Hai môi trường thực sự độc lập vĩnh viễn | Không đáp ứng nhu cầu kết nối sau này; vẫn cần ghi ngoại lệ IPAM |
+| **Re-allocate a non-overlapping CIDR for a new VPC** | Not yet deployed or no critical data yet | Must update IaC, routes, allowlists, and IP records |
+| **Create a new non-overlapping vSwitch and migrate workloads** | Conflict in a vSwitch that already holds resources | May require changing ENIs/IPs, app configs, cutover plan, and downtime |
+| **Add a secondary CIDR and create new vSwitches** | VPC lacks addresses or needs an alternate non-overlapping range | Does not change old CIDRs; still requires migrating workloads and checking routes |
+| **Adjust on-premises/container networks** | Target range can be changed at the partner or Docker/ACK layer | Requires cross-team coordination; may affect active endpoints |
+| **NAT address translation** | Both legacy sides cannot renumber CIDRs in the short term | Increases complexity; requires bidirectional mapping and log/DNS checks |
+| **Keep unconnected routing domains separate** | Both environments are genuinely independent permanently | Does not meet future interconnection needs; still requires logging an IPAM exception |
 
-**Không xóa vSwitch đang chạy rồi tạo lại ngay.** Cần lập migration plan, backup dữ liệu, tạo tài nguyên mới, chuyển traffic có kiểm soát, xác minh IP/DNS/route và chuẩn bị rollback. Việc thêm secondary CIDR giải quyết **thiếu dung lượng**, nhưng không tự giải quyết va chạm của các mạng cũ.
+**Do not delete an active vSwitch and immediately recreate it.** Create a migration plan, back up data, provision new resources, shift traffic in a controlled manner, verify IPs/DNS/routes, and prepare a rollback. Adding a secondary CIDR solves **capacity shortages**, but does not automatically resolve collisions in existing networks.
 
-### 9.3. Kế hoạch chuyển đổi mẫu
+### 9.3. Sample Migration Plan
 
-Giả sử VPC prod đang dùng **10.64.0.0/16**, VPC DR cũng dùng **10.64.0.0/16** và cần kết nối qua CEN:
+Suppose the prod VPC uses **10.64.0.0/16**, and the DR VPC also uses **10.64.0.0/16** and needs to connect via CEN:
 
-1. Chọn CIDR mới không trùng, ví dụ **10.67.0.0/16**, và giữ dải này trong IPAM.
-2. Tạo VPC/vSwitch mới cho DR theo dải mới; nếu sử dụng secondary CIDR trong VPC hiện hữu phải kiểm tra khả năng và giới hạn sản phẩm.
-3. Chuẩn bị workload, dữ liệu sao lưu/replication, cấu hình database và endpoint DNS phù hợp.
-4. Tạo kết nối CEN và route cần thiết đến dải mới; kiểm tra security group, firewall và phân quyền.
-5. Kiểm thử kết nối ứng dụng, hiệu năng và khôi phục trước khi chuyển traffic.
-6. Chuyển traffic theo kế hoạch, theo dõi log và lỗi; hoàn tất bàn giao và thu hồi tài nguyên cũ theo quy trình.
-7. Cập nhật inventory/IPAM, sơ đồ mạng và tài liệu ứng phó sự cố.
+1. Pick a new non-overlapping CIDR, such as **10.67.0.0/16**, and reserve it in IPAM.
+2. Create a new VPC/vSwitches for DR using the new range; if using a secondary CIDR in an existing VPC, check product capabilities and limits.
+3. Prepare workloads, data backups/replication, database configurations, and appropriate DNS endpoints.
+4. Establish the CEN connection and required routes to the new range; check security groups, firewalls, and permissions.
+5. Test application connectivity, performance, and recovery before switching traffic.
+6. Shift traffic according to plan, monitor logs and errors; complete handover and decommission old resources per procedure.
+7. Update the inventory/IPAM, network diagrams, and incident response documentation.
 
-Việc thay địa chỉ cho hệ thống production thường là thay đổi có ảnh hưởng lớn; vì vậy **ngăn overlap trước triển khai** là mục tiêu ưu tiên của bài học.
+Renumbering addresses for a production system is typically a high-impact change; therefore, **preventing overlap before deployment** is a primary goal of this lesson.
 
-## 10. Lập kế hoạch CIDR và an toàn hệ thống
+## 10. CIDR Planning and System Security
 
-CIDR giúp phân loại mạng và xác định phạm vi route, nhưng **không thay thế an ninh mạng**.
+CIDR helps classify networks and define route scopes, but **does not replace network security**.
 
-- Dùng **security group**, network ACL và chính sách truy cập để kiểm soát luồng thực tế giữa ECS, ACK, RDS và các dịch vụ khác.
-- Giới hạn quyền RAM đối với thao tác tạo VPC, vSwitch, route table, IPAM pool và kết nối CEN.
-- Với VPC dùng chung, phân tách quyền quản trị mạng khỏi quyền quản trị workload.
-- Ghi lại thay đổi CIDR/route trong log quản trị và sơ đồ kiến trúc.
-- Dùng CloudMonitor hoặc các khả năng quan sát phù hợp để theo dõi tài nguyên và cảnh báo thiếu IP.
-- Khi thiết kế đa AZ, CIDR riêng giữa các AZ là điều kiện cần để triển khai; vẫn phải cấu hình cân bằng tải, replication, backup và failover.
+- Use **security groups**, network ACLs, and access policies to control actual flows between ECS, ACK, RDS, and other services.
+- Restrict RAM permissions for creating VPCs, vSwitches, route tables, IPAM pools, and CEN connections.
+- For shared VPCs, separate network administration permissions from workload administration permissions.
+- Record CIDR/route changes in administrative logs and architecture diagrams.
+- Use CloudMonitor or appropriate observability capabilities to track resources and alert on IP exhaustion.
+- In multi-AZ designs, distinct CIDRs per AZ are a prerequisite for deployment; you must still configure load balancing, replication, backups, and failover.
 
-Không nên xem **“địa chỉ private”** là đồng nghĩa với **“tự động an toàn”**. Mọi kết nối private được cấp sai quyền vẫn có thể tạo đường truy cập không mong muốn.
+Do not equate **"private addresses"** with **"automatically secure."** Any mis-authorized private connection can still create unintended access paths.
 
-### 10.1. IPv6 khi dùng dual-stack
+### 10.1. IPv6 When Using Dual-Stack
 
-CIDR IPv6 dùng địa chỉ **128 bit**, vì vậy không dùng công thức \(2^{32-p}\) của IPv4. Alibaba Cloud hỗ trợ IPv6 ở những VPC/vSwitch và sản phẩm tương ứng. Khi thiết kế dual-stack cần cấp phát prefix IPv6, kiểm tra giới hạn IPv6 vSwitch, rule bảo mật, DNS, kết nối upstream và các hệ thống chỉ hỗ trợ IPv4.
+IPv6 CIDRs use **128-bit** addresses, so do not use IPv4's \(2^{32-p}\) formula. Alibaba Cloud supports IPv6 on corresponding VPCs/vSwitches and products. When designing dual-stack, allocate IPv6 prefixes and verify IPv6 vSwitch limits, security rules, DNS, upstream connectivity, and IPv4-only systems.
 
-Alibaba Cloud dự trữ **địa chỉ IPv6 đầu tiên và chín địa chỉ cuối** của mỗi IPv6 vSwitch CIDR. Tránh áp dụng quy tắc “trừ bốn” của IPv4 cho IPv6. Để lập kế hoạch IPv6 chính xác, hãy theo tài liệu IPv6 của loại VPC và Region đang dùng.
+Alibaba Cloud reserves **the first IPv6 address and the last nine addresses** of each IPv6 vSwitch CIDR. Avoid applying IPv4's "minus four" rule to IPv6. To plan IPv6 accurately, follow the IPv6 documentation for the specific VPC type and Region in use.
 
-## 11. Thực hành: thiết kế mạng cho shop trên Alibaba Cloud
+## 11. Practice: Designing the Network for Shop on Alibaba Cloud
 
-**Đề bài:** Doanh nghiệp chuẩn bị đưa ứng dụng **shop** lên Alibaba Cloud, có:
+**Scenario:** An enterprise is preparing to migrate the **shop** application to Alibaba Cloud with:
 
-- Một VPC production và một VPC development ở Singapore.
-- Một VPC DR tại một Region khác và nhu cầu kết nối CEN.
-- Hai AZ trong production để chạy ECS/ACK và database.
-- Mạng on-premises **10.0.0.0/12** đã được sử dụng.
-- ACK có nhu cầu pod networking, ứng dụng có thể mở rộng gấp đôi tải hiện tại.
-- Đội platform muốn cấp phát có quản lý, giám sát địa chỉ còn trống và tránh chồng lấn.
+- One production VPC and one development VPC in Singapore.
+- One DR VPC in another Region with CEN connectivity requirements.
+- Two AZs in production running ECS/ACK and databases.
+- An existing on-premises network **10.0.0.0/12** already in use.
+- ACK with pod networking requirements, and application load expected to double.
+- The platform team wants managed allocation, tracking of available addresses, and overlap prevention.
 
-### Nhiệm vụ A – Tính dải địa chỉ
+### Task A – Calculate Address Ranges
 
-1. Cho biết số địa chỉ lý thuyết của **/16, /23, /24, /26**.
-2. Tính số IP còn lại sau quy tắc dự trữ của Alibaba Cloud ở từng vSwitch.
-3. Với **180 IP** ở đỉnh tải và buffer **40%**, so sánh **/24** với **/23**.
-4. Chứng minh **10.64.0.0/16** không trùng **10.65.0.0/16**, nhưng trùng **10.64.128.0/17**.
+1. State the theoretical address counts for **/16, /23, /24, /26**.
+2. Calculate the remaining IPs after Alibaba Cloud's reservation rule for each vSwitch.
+3. With **180 IPs** at peak load and a **40%** buffer, compare **/24** vs. **/23**.
+4. Prove that **10.64.0.0/16** does not overlap **10.65.0.0/16**, but overlaps **10.64.128.0/17**.
 
-### Nhiệm vụ B – Thiết kế sơ đồ cấp phát
+### Task B – Design the Allocation Table
 
-Đề xuất bảng có các trường:
+Propose a table with the following fields:
 
-| Trường | Ví dụ cần ghi |
+| Field | Example Entry |
 | --- | --- |
-| Owner/Account | team-commerce, tài khoản production |
-| Region và AZ | ap-southeast-1, AZ logic A/B |
+| Owner/Account | team-commerce, production account |
+| Region and AZ | ap-southeast-1, logical AZ A/B |
 | VPC CIDR | 10.64.0.0/16 |
 | vSwitch CIDR | 10.64.16.0/24 |
-| Loại workload | ECS API, database, ACK node/pod |
-| IP đã dùng / còn có thể cấp | Đo từ console/IPAM |
-| Kết nối liên quan | CEN đến DR, VPN đến on-premises |
-| Trạng thái | In use, reserved, planned |
+| Workload type | ECS API, database, ACK node/pod |
+| Used / assignable IPs | Measured from console/IPAM |
+| Associated connections | CEN to DR, VPN to on-premises |
+| Status | In use, reserved, planned |
 
-Giải thích vì sao mỗi vSwitch nằm trong CIDR VPC, không chồng lấn và có đủ IP. Ghi riêng Service CIDR và pod CIDR nếu dùng ACK; xác nhận mô hình CNI trước khi phân bổ.
+Explain why each vSwitch lies within the VPC CIDR, does not overlap, and has sufficient IPs. List Service CIDR and pod CIDR separately if using ACK; verify the CNI model before allocation.
 
-### Nhiệm vụ C – Phát hiện sai sót
+### Task C – Spot the Mistakes
 
-Xem bốn đề xuất sau:
+Review the following four proposals:
 
-| Đề xuất | Hợp lệ không? | Giải thích |
+| Proposal | Valid? | Explanation |
 | --- | --- | --- |
-| VPC A 10.64.0.0/16, VPC B 10.65.0.0/16 | **Hợp lệ về overlap** | Hai mạng không giao nhau, vẫn cần kiểm tra chính sách và Region |
-| vSwitch A 10.64.1.0/24, vSwitch B 10.64.1.128/25 trong cùng VPC | **Không** | B nằm trong A |
-| VPC 10.64.0.0/16, vSwitch 10.64.1.0/24 | **Hợp lệ về bao hàm** | Subnet con trong VPC, cần đối chiếu các vSwitch khác |
-| VPC 10.64.0.0/16, Flannel pod 10.64.200.0/24 | **Không phù hợp** | Pod CIDR Flannel chồng lấn không gian VPC |
+| VPC A 10.64.0.0/16, VPC B 10.65.0.0/16 | **Valid regarding overlap** | Two networks do not intersect; still verify policies and Region |
+| vSwitch A 10.64.1.0/24, vSwitch B 10.64.1.128/25 in same VPC | **No** | B lies inside A |
+| VPC 10.64.0.0/16, vSwitch 10.64.1.0/24 | **Valid regarding containment** | Subnet inside VPC; check against other vSwitches |
+| VPC 10.64.0.0/16, Flannel pod 10.64.200.0/24 | **Unsuitable** | Flannel pod CIDR overlaps the VPC space |
 
-Nếu một doanh nghiệp đã dùng **172.17.0.0/16** cho Docker, hãy đề xuất cách tránh va chạm với vSwitch dự kiến ở **172.17.0.0/24**. Nêu phương án kiểm tra trước khi sửa cấu hình.
+If an enterprise already uses **172.17.0.0/16** for Docker, propose how to avoid colliding with a planned vSwitch at **172.17.0.0/24**. State a verification plan before modifying configurations.
 
-### Nhiệm vụ D – Triển khai thử trong console, nếu có môi trường lab
+### Task D – Trial Deployment in the Console (if a lab environment is available)
 
-1. Kiểm tra danh sách VPC/vSwitch có sẵn và đối chiếu với bảng CIDR trước khi tạo gì mới.
-2. Nếu được cấp quyền, tạo IPAM pool hoặc thực hành mô phỏng bằng bảng inventory, reserve các dải on-premises.
-3. Trong VPC console, chọn Region và tạo VPC/vSwitch theo dải đã kiểm tra.
-4. Xem CIDR trong VPC details, hệ thống route, IP có thể cấp, và xác nhận không xuất hiện overlap.
-5. Thử thêm một vSwitch CIDR **không chồng lấn** theo quy tắc; với ví dụ xung đột, phân tích lý do bằng công cụ kiểm tra mà không cần tạo tài nguyên sai.
-6. Đọc kết quả trên IPAM/Resource Discovery hoặc inventory, ghi người sở hữu và dải đã cấp.
-7. Thu hồi các tài nguyên thử nghiệm thuộc quyền quản lý theo quy trình; kiểm tra không để lại kết nối hoặc tài nguyên phụ.
+1. Check existing VPCs/vSwitches and compare against the CIDR table before creating anything new.
+2. If authorized, create an IPAM pool or simulate using an inventory table, reserving the on-premises ranges.
+3. In the VPC console, choose the Region and create the VPC/vSwitches using the verified ranges.
+4. Inspect the CIDR in VPC details, the route system, assignable IPs, and confirm no overlaps appear.
+5. Try adding a **non-overlapping** vSwitch CIDR per the rules; for conflicting examples, analyze the reason using a verification tool without needing to provision invalid resources.
+6. Read the results in IPAM/Resource Discovery or the inventory, recording the owner and allocated range.
+7. Decommission test resources under your management per procedure; verify no leftover connections or auxiliary resources remain.
 
-**Tiêu chí hoàn thành:** Bảng cấp phát có owner, Region, VPC, vSwitch, pod/service, reservation và kiểm tra overlap; các phép tính địa chỉ đúng; có dự phòng cho hai AZ và tăng trưởng; giải thích được vì sao sai CIDR làm kết nối CEN/VPN/ACK thất bại.
+**Completion criteria:** Allocation table includes owner, Region, VPC, vSwitch, pod/service, reservations, and overlap checks; address calculations are accurate; headroom is reserved for two AZs and growth; and learner can explain why wrong CIDRs cause CEN/VPN/ACK connectivity failures.
 
-## 12. Lỗi phổ biến và cách phòng tránh
+## 12. Common Mistakes and How to Prevent Them
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Chỉ kiểm tra trùng chuỗi CIDR | Không phát hiện /17 nằm trong /16 | So sánh hai **dải địa chỉ**, dùng hàm overlap |
-| Cho rằng /24 luôn có 254 IP dùng được | Tính dư IP trên Alibaba Cloud | Trừ **4 địa chỉ dự trữ** ở vSwitch IPv4 và kiểm tra quota |
-| Cho rằng /28 lớn hơn /24 | Chọn subnet quá nhỏ | Nhớ prefix lớn hơn thì subnet nhỏ hơn |
-| Dùng một CIDR cho VPC prod và DR | Route CEN/peering xung đột khi kết nối | Cấp khối VPC độc nhất theo toàn miền dự kiến kết nối |
-| Chọn CIDR VPC mà bỏ qua on-premises | VPN/Express Connect không tới được đích | Kiểm kê toàn bộ on-prem/cloud/đối tác trước khi cấp |
-| vSwitch chồng lấn nhau | Không tạo được topology đúng; tuyến nội bộ mâu thuẫn | Cấp subnet riêng, kiểm tra bao hàm và overlap |
-| vSwitch quá nhỏ cho ACK pods/ENIs | Không scale được dù CPU còn | Dự toán đỉnh tải, buffer, rolling update và CNI |
-| Dùng Docker 172.17/16 trùng mạng đích | Route cục bộ docker0 chiếm đường đi | Tách dải Docker/container khỏi VPC và mạng connected |
-| Tin rằng chỉ cần thêm secondary CIDR là hết xung đột | CIDR cũ vẫn còn và route vẫn có thể trùng | Di chuyển workload có kế hoạch, sửa route và kiểm thử |
-| Tạo VPC từ account khác không qua IPAM | Dải bị cấp trùng, khó tổng hợp inventory | Dùng pool trung tâm, quy trình phê duyệt và resource discovery |
-| Nhầm CIDR với bảo mật | Tưởng subnet private tự chặn toàn bộ truy cập | Bổ sung RAM, security group, ACL, policy và giám sát |
-| Không dự trữ dải cho tương lai | Mở rộng vùng hoặc thêm AZ phải tái cấu trúc | Dành không gian tăng trưởng và ghi reservation từ đầu |
+| Comparing only CIDR strings | Fails to detect /17 inside /16 | Compare two **address ranges**; use an overlap function |
+| Assuming /24 always yields 254 usable IPs | Overestimates IPs on Alibaba Cloud | Subtract **4 reserved addresses** on IPv4 vSwitches and check quotas |
+| Thinking /28 is larger than /24 | Picks a subnet that is too small | Remember: larger prefix means smaller subnet |
+| Using the same CIDR for prod and DR VPCs | CEN/peering routes conflict upon connection | Assign unique VPC blocks across the entire interconnected domain |
+| Picking a VPC CIDR while ignoring on-premises | VPN/Express Connect cannot reach targets | Inventory all on-prem/cloud/partner networks before allocating |
+| Overlapping vSwitches | Cannot build valid topology; internal routes conflict | Assign distinct subnets; check containment and overlap |
+| Undersized vSwitch for ACK pods/ENIs | Cannot scale even with free CPU | Estimate peak load, buffer, rolling updates, and CNI behavior |
+| Docker 172.17/16 colliding with target network | Local `docker0` route hijacks traffic | Keep Docker/container ranges separate from VPCs and connected networks |
+| Believing adding a secondary CIDR alone fixes conflicts | Old CIDR remains and routes still collide | Migrate workloads with a plan, update routes, and test |
+| Creating VPCs in another account bypassing IPAM | Duplicate range assignments, hard to maintain inventory | Use central pools, approval workflows, and resource discovery |
+| Confusing CIDR with security | Assuming a private subnet blocks all access | Add RAM, security groups, ACLs, policies, and monitoring |
+| Not reserving future ranges | Expanding zones or adding AZs requires re-architecture | Reserve growth space and record reservations from the start |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**1. CIDR 10.64.4.0/22 bao phủ những địa chỉ nào?**
+**1. Which addresses does CIDR 10.64.4.0/22 cover?**
 
-Dải có \(2^{10} = 1.024\) IPv4, từ **10.64.4.0** đến **10.64.7.255**. Một khối /22 được căn chỉnh theo bội số 4 ở octet thứ ba.
+The range has \(2^{10} = 1,024\) IPv4 addresses, from **10.64.4.0** to **10.64.7.255**. A `/22` block is aligned on multiples of 4 in the third octet.
 
-**2. Một vSwitch /26 có bao nhiêu địa chỉ sau khi trừ hệ thống dự trữ?**
+**2. How many addresses remain in a /26 vSwitch after subtracting system reservations?**
 
-/26 có **64** địa chỉ; trừ bốn địa chỉ hệ thống của Alibaba Cloud còn **60** địa chỉ có thể cấp theo phép tính.
+`/26` has **64** addresses; subtracting Alibaba Cloud's four system addresses leaves **60** assignable addresses by calculation.
 
-**3. Hai CIDR 10.64.16.0/24 và 10.64.16.128/25 có chồng lấn không?**
+**3. Do 10.64.16.0/24 and 10.64.16.128/25 overlap?**
 
-**Có.** Dải /25 nằm hoàn toàn trong /24, dù biểu diễn khác chuỗi ký tự.
+**Yes.** The `/25` range lies completely within the `/24`, even though they are represented by different strings.
 
-**4. Vì sao nên cấp VPC prod 10.64.0.0/16, VPC DR 10.67.0.0/16 thay vì dùng chung 10.64.0.0/16?**
+**4. Why assign prod VPC 10.64.0.0/16 and DR VPC 10.67.0.0/16 instead of sharing 10.64.0.0/16?**
 
-Nếu kết nối qua CEN/VPN/peering để phục hồi, hai mạng riêng biệt cần đích IP phân biệt. CIDR VPC độc nhất giúp tránh xung đột route.
+If connected via CEN/VPN/peering for recovery, two separate networks require distinct destination IPs. Unique VPC CIDRs prevent route conflicts.
 
-**5. Có thể đổi IPv4 CIDR của một vSwitch đang chạy không?**
+**5. Can the IPv4 CIDR of a running vSwitch be changed?**
 
-Không chỉnh trực tiếp CIDR của vSwitch sau khi tạo. Cần thiết kế vSwitch/dải mới và di chuyển workload theo kế hoạch.
+A vSwitch CIDR cannot be edited directly after creation. You need to design a new vSwitch/range and migrate workloads according to a plan.
 
-**6. Flannel pod CIDR và Service CIDR cần chú ý gì?**
+**6. What should be noted for Flannel pod CIDR and Service CIDR?**
 
-Chúng phải không giao nhau với nhau và với các CIDR mạng liên quan; Flannel pod CIDR cần không chồng lấn VPC/vSwitch và mạng được định tuyến. Tùy cấu hình ACK, các dải này có thể không đổi sau tạo cluster.
+They must not intersect with each other or with related network CIDRs; Flannel pod CIDR must not overlap the VPC/vSwitch or routed networks. Depending on ACK configuration, these ranges may be immutable after cluster creation.
 
-**7. IPAM có cho phép hai scope khác nhau chứa dải IP trùng nhau không?**
+**7. Does IPAM allow two different scopes to contain overlapping IP ranges?**
 
-Có thể trong hai miền quản lý tách biệt, nhưng điều đó **không cho phép định tuyến trực tiếp** nếu về sau các mạng trùng được kết nối. Thiết kế vẫn phải dựa trên nhu cầu interconnect.
+Yes, across two separate administrative domains, but that **does not allow direct routing** if overlapping networks are later connected. Design must still be driven by interconnect requirements.
 
-**8. Chọn subnet /24 cho 180 địa chỉ dự kiến kèm 40% buffer có an toàn không?**
+**8. Is choosing a /24 subnet for 180 projected addresses plus a 40% buffer safe?**
 
-180 × 1,4 = **252**, vừa đúng mức tính toán còn lại của vSwitch /24. Nên dự phòng thêm bằng /23 hoặc thiết kế mở rộng khác sau khi xét quota, ENI và workload.
+180 × 1.4 = **252**, which hits the exact calculated remainder of a `/24` vSwitch. You should leave extra headroom using a `/23` or another scaling design after evaluating quotas, ENIs, and workloads.
 
-## 14. Thuật ngữ cần nhớ
+## 14. Key Terminology
 
-| Thuật ngữ | Diễn giải |
+| Term | Explanation |
 | --- | --- |
-| **CIDR** | Cách ký hiệu một mạng bằng network address và số bit prefix, ví dụ 10.64.0.0/16 |
-| **Prefix length** | Số bit IPv4 dùng cho phần mạng; càng lớn, subnet càng nhỏ |
-| **Subnet mask** | Cách biểu diễn các bit mạng dưới dạng thập phân, ví dụ 255.255.255.0 |
-| **RFC 1918** | Ba dải IPv4 private chuẩn cho mạng nội bộ |
-| **VPC** | Mạng riêng ảo thuộc một Region của Alibaba Cloud |
-| **vSwitch** | Phân đoạn mạng (subnet) thuộc một AZ trong VPC |
-| **Overlap** | Hai dải CIDR có ít nhất một địa chỉ IP chung |
-| **Secondary CIDR** | Dải địa chỉ bổ sung cho VPC nhằm mở rộng không gian cấp phát |
-| **IPAM** | IP Address Manager, quản trị pool, allocation, reservation và xung đột IP |
-| **ENI** | Elastic Network Interface, giao diện mạng có thể dùng địa chỉ IP riêng |
-| **CEN** | Cloud Enterprise Network, hệ thống kết nối private giữa các mạng/VPC |
-| **Pod CIDR** | Không gian địa chỉ dành cho pod Kubernetes theo plugin mạng |
-| **Service CIDR** | Không gian địa chỉ dành cho Kubernetes Service ClusterIP |
-| **Terway / Flannel** | Hai cơ chế mạng container với cách cấp IP và định tuyến khác nhau |
-| **IP utilization** | Tỷ lệ địa chỉ đã dùng trong số địa chỉ có thể cấp |
+| **CIDR** | Notation representing a network by its network address and prefix bit count, e.g., 10.64.0.0/16 |
+| **Prefix length** | Number of IPv4 bits used for the network portion; larger value means smaller subnet |
+| **Subnet mask** | Decimal representation of network bits, e.g., 255.255.255.0 |
+| **RFC 1918** | The three standard private IPv4 ranges for internal networks |
+| **VPC** | Virtual Private Cloud belonging to one Alibaba Cloud Region |
+| **vSwitch** | Network segment (subnet) belonging to one AZ within a VPC |
+| **Overlap** | Two CIDR ranges sharing at least one IP address |
+| **Secondary CIDR** | Additional address range for a VPC to expand allocation space |
+| **IPAM** | IP Address Manager, governing pools, allocations, reservations, and IP conflicts |
+| **ENI** | Elastic Network Interface, a network interface that can use private IP addresses |
+| **CEN** | Cloud Enterprise Network, a private interconnect system between networks/VPCs |
+| **Pod CIDR** | Address space dedicated to Kubernetes pods per network plugin |
+| **Service CIDR** | Address space dedicated to Kubernetes Service ClusterIPs |
+| **Terway / Flannel** | Two container networking mechanisms with different IP allocation and routing behaviors |
+| **IP utilization** | Ratio of allocated addresses to assignable addresses |
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-Thông số và giới hạn có thể thay đổi theo sản phẩm, Region và thời điểm. Các trang dưới đây là điểm kiểm tra khi thiết kế hoặc triển khai thật:
+Specifications and limits may vary by product, Region, and time. The pages below serve as checkpoints when designing or deploying in production:
 
 1. [Alibaba Cloud – Plan networks for VPC](https://www.alibabacloud.com/help/en/vpc/vpc-network-planning).
 2. [Alibaba Cloud – VPCs and vSwitches](https://www.alibabacloud.com/help/en/vpc/vpc-and-vswitch).
@@ -759,4 +759,4 @@ Thông số và giới hạn có thể thay đổi theo sản phẩm, Region và
 8. [Alibaba Cloud – Connect VPCs across different regions using CEN](https://www.alibabacloud.com/help/en/cen/getting-started/inter-region-vpc-interworking).
 9. [Alibaba Cloud – Plan networks for an ACK managed cluster](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/kubernetes-cluster-network-planning).
 
-**Ghi nhớ:** Hãy chọn **CIDR không chồng lấn trong toàn bộ miền mạng sẽ kết nối**, chia thành các vSwitch đủ lớn theo AZ và workload, dự trữ dải tăng trưởng, rồi ghi nhận qua inventory hoặc IPAM. Phép tính subnet đúng từ đầu giúp xây dựng Alibaba Cloud an toàn, mở rộng được và dễ vận hành hơn.
+**Remember:** Choose **non-overlapping CIDRs across the entire network domain that will be connected**, divide into sufficiently sized vSwitches by AZ and workload, reserve growth ranges, and record everything in an inventory or IPAM. Correct subnet math from the start makes building on Alibaba Cloud safer, more scalable, and easier to operate.

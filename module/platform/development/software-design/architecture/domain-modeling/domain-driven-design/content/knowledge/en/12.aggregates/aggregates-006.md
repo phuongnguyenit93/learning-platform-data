@@ -1,33 +1,33 @@
-# Tham chiếu aggregate khác bằng định danh
+# Referencing Other Aggregates by Identifier
 
-## Vì sao aggregate thường tham chiếu nhau bằng ID?
+## Why Do Aggregates Usually Reference Each Other by ID?
 
-Trong một mô hình miền, các đối tượng thường có liên hệ với nhau. Một đơn hàng được đặt bởi khách hàng, mỗi dòng hàng nhắc đến một sản phẩm, một hóa đơn được lập từ đơn hàng và một khoản thanh toán được thực hiện cho một giao dịch. Nếu biểu diễn tất cả các liên hệ bằng cách giữ trực tiếp object của nhau, mô hình rất dễ hình thành một đồ thị đối tượng lớn: tải một đơn hàng có thể kéo theo khách hàng, sản phẩm, tồn kho, thanh toán và nhiều đối tượng khác.
+In a domain model, objects frequently relate to one another. An order is placed by a customer, each order line refers to a product, an invoice is issued from an order, and a payment is made for a transaction. If all relationships are represented by holding direct object references to one another, the model easily forms a large object graph: loading an order can pull in customer, products, inventory, payments, and many other objects.
 
-Domain-Driven Design (DDD) dùng **Aggregate** để xác định ranh giới nhất quán. Mỗi aggregate có một **Aggregate Root** chịu trách nhiệm bảo vệ các bất biến bên trong ranh giới đó. Khi một aggregate cần biết đến aggregate khác, cách tham chiếu phổ biến và dễ kiểm soát là lưu **định danh của aggregate root** thay vì giữ toàn bộ đối tượng kia.
+Domain-Driven Design (DDD) uses **Aggregates** to define consistency boundaries. Each aggregate has an **Aggregate Root** responsible for protecting invariants inside that boundary. When one aggregate needs to know about another aggregate, the common and well-controlled referencing approach is storing the **identifier of the aggregate root** rather than holding the entire other object.
 
-Ví dụ, `Order` giữ `CustomerId` để biết khách hàng đặt đơn và `ProductId` trong từng dòng hàng để biết sản phẩm được đặt. `Order` không cần giữ toàn bộ đối tượng `Customer` hoặc `Product` trong bộ nhớ. Khi một use case cần thông tin khách hàng hay sản phẩm, application service có thể truy vấn aggregate hoặc read model tương ứng.
+For example, `Order` stores `CustomerId` to know which customer placed the order and `ProductId` on each order line to know which product was ordered. `Order` does not need to hold the entire `Customer` or `Product` object in memory. When a use case needs customer or product details, the application service can query the corresponding aggregate or read model.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích mối liên hệ giữa aggregate reference, aggregate root và ranh giới nhất quán.
-- Thiết kế aggregate lưu định danh của aggregate khác thay vì tham chiếu object trực tiếp.
-- Phân biệt tham chiếu bằng ID với snapshot giá trị cần giữ lại trong lịch sử nghiệp vụ.
-- Tổ chức use case cần đọc nhiều aggregate mà vẫn giữ rõ trách nhiệm của từng aggregate.
-- Chọn cách phối hợp đồng bộ hoặc bất đồng bộ khi một quy trình liên quan đến nhiều aggregate.
-- Nhận diện các lỗi như object graph quá lớn, cập nhật xuyên aggregate và phụ thuộc vòng.
+- Explain the relationship between aggregate references, aggregate roots, and consistency boundaries.
+- Design an aggregate to store identifiers of other aggregates instead of direct object references.
+- Distinguish referencing by ID from value snapshots that must be preserved in business history.
+- Structure use cases that read multiple aggregates while keeping each aggregate's responsibilities clear.
+- Choose synchronous or asynchronous coordination when a workflow involves multiple aggregates.
+- Recognize mistakes such as oversized object graphs, cross-aggregate updates, and circular dependencies.
 
-## Aggregate reference là gì?
+## What Is an Aggregate Reference?
 
-**Aggregate reference** là mối liên hệ từ một aggregate đến một aggregate khác. Trong mô hình miền, mối liên hệ này thường được biểu diễn bằng định danh ổn định của aggregate root được tham chiếu.
+An **aggregate reference** is a relationship from one aggregate to another aggregate. In the domain model, this relationship is usually represented by the stable identifier of the referenced aggregate root.
 
-Giả sử có ba aggregate:
+Suppose there are three aggregates:
 
-- `Customer` có root là `Customer` và định danh `CustomerId`.
-- `Product` có root là `Product` và định danh `ProductId`.
-- `Order` có root là `Order` và định danh `OrderId`.
+- `Customer` has root `Customer` and identifier `CustomerId`.
+- `Product` has root `Product` and identifier `ProductId`.
+- `Order` has root `Order` and identifier `OrderId`.
 
-`Order` có thể lưu `CustomerId` và các `ProductId` trong các dòng hàng. Các định danh này cho biết đơn hàng liên quan đến ai và sản phẩm nào, nhưng không trao quyền cho `Order` thay đổi trạng thái nội bộ của `Customer` hoặc `Product`.
+`Order` can store `CustomerId` and the `ProductId`s in its order lines. These identifiers indicate who the order relates to and which products were ordered, without granting `Order` authority to change the internal state of `Customer` or `Product`.
 
 ```mermaid
 classDiagram
@@ -54,65 +54,65 @@ classDiagram
     OrderLine "0..*" --> "1" Product : references by ProductId
 ```
 
-Sơ đồ diễn tả quan hệ ở mức khái niệm. Trong mã nguồn, `Order` giữ các kiểu ID. Việc truy vấn `Customer` hoặc `Product` được thực hiện qua repository, query service hoặc read model phù hợp với use case.
+The diagram depicts the relationships conceptually. In source code, `Order` holds the ID types. Querying `Customer` or `Product` is performed through a repository, query service, or read model suited to the use case.
 
-### Vì sao tham chiếu đến Aggregate Root?
+### Why Reference the Aggregate Root?
 
-Aggregate Root là cổng truy cập vào aggregate. Các entity bên trong aggregate không được xem là đối tượng độc lập để những aggregate khác tùy ý đọc và sửa. Nếu một quy trình cần tác động đến một aggregate, nó nên tìm root bằng định danh rồi yêu cầu root thực hiện hành vi phù hợp.
+The Aggregate Root is the entry point into the aggregate. Internal entities inside an aggregate are not meant to be treated as independent objects for other aggregates to read and modify at will. If a workflow needs to affect an aggregate, it should locate the root by identifier and ask the root to perform the appropriate behavior.
 
-Ví dụ, một đơn hàng có thể giữ `OrderLineId` để nhận diện dòng hàng bên trong chính aggregate `Order`. Một quy trình bên ngoài không nên lấy `OrderLine` ra rồi sửa trực tiếp. Nó tải `Order` bằng `OrderId`, sau đó gọi hành vi trên root như `changeLineQuantity(lineId, quantity)`. Root kiểm tra trạng thái đơn và các bất biến liên quan.
+For example, an order may hold `OrderLineId` to identify an order line inside the `Order` aggregate itself. An external workflow should not pull out `OrderLine` and edit it directly. It loads `Order` by `OrderId`, then calls a behavior on the root such as `changeLineQuantity(lineId, quantity)`. The root checks order status and related invariants.
 
-Đối với aggregate khác, tham chiếu bằng `CustomerId` hoặc `ProductId` giúp thể hiện rõ rằng đối tượng đang được nhắc đến thuộc quyền sở hữu của aggregate riêng. Không nên giữ tham chiếu trực tiếp đến entity con của aggregate khác để đi vòng qua root.
+For other aggregates, referencing by `CustomerId` or `ProductId` makes it explicit that the referenced object belongs to a separate aggregate's ownership. Do not hold direct references to child entities of another aggregate to bypass its root.
 
-## Lợi ích của việc tham chiếu bằng định danh
+## Benefits of Referencing by Identifier
 
-### Giữ ranh giới nhất quán
+### Preserving Consistency Boundaries
 
-Mỗi aggregate chịu trách nhiệm bảo vệ các bất biến của chính nó. Nếu `Order` giữ một object `Customer` có thể sửa trực tiếp, một hành động trên đơn hàng có nguy cơ thay đổi trạng thái khách hàng mà không đi qua hành vi của `Customer`. Khi chỉ giữ `CustomerId`, `Order` biết liên hệ với khách hàng nào nhưng không thể vô tình sửa hồ sơ khách hàng.
+Each aggregate is responsible for protecting its own invariants. If `Order` held a mutable `Customer` object directly, an action on the order could risk changing customer state without going through `Customer` behavior. When holding only `CustomerId`, `Order` knows which customer it relates to, yet cannot accidentally modify the customer profile.
 
-Ranh giới này làm rõ nơi đặt quy tắc. Quy tắc về trạng thái đơn thuộc `Order`; quy tắc về trạng thái tài khoản hoặc điều kiện khách hàng thuộc `Customer`. Một use case có thể phối hợp hai aggregate, nhưng mỗi aggregate vẫn tự bảo vệ dữ liệu và hành vi của mình.
+This boundary clarifies where rules belong. Rules about order status belong to `Order`; rules about account status or customer eligibility belong to `Customer`. A use case can coordinate both aggregates, while each aggregate still protects its own data and behavior.
 
-### Tránh tải đồ thị đối tượng quá lớn
+### Avoiding Loading Oversized Object Graphs
 
-Một đối tượng được tham chiếu trực tiếp có thể lại tham chiếu nhiều đối tượng khác. Khi các quan hệ lồng nhau, thao tác tải một aggregate có thể kéo theo nhiều truy vấn, tạo vòng lặp tải lười (lazy loading), hoặc vô tình tải dữ liệu không cần thiết.
+A directly referenced object can in turn reference many other objects. When relationships are nested, loading one aggregate can trigger cascading queries, create lazy-loading loops, or inadvertently load unnecessary data.
 
-Tham chiếu bằng ID giúp tải đúng phần dữ liệu cần thiết cho use case. Màn hình danh sách đơn hàng có thể chỉ cần `OrderId`, `CustomerId`, tên người nhận và tổng tiền; trang chi tiết khách hàng có thể truy vấn riêng hồ sơ khách hàng. Mỗi read model có thể tối ưu cho nhu cầu đọc mà không buộc domain model chứa toàn bộ object graph.
+Referencing by ID allows loading precisely the data required for the use case. An order list screen may only need `OrderId`, `CustomerId`, recipient name, and total amount; a customer detail page can query the customer profile separately. Each read model can be optimized for read needs without forcing the domain model to carry the entire object graph.
 
-### Giảm liên kết và tránh phụ thuộc vòng
+### Reducing Coupling and Avoiding Circular Dependencies
 
-Nếu `Order` giữ `Customer`, còn `Customer` giữ danh sách `Order`, hai aggregate phụ thuộc trực tiếp vào cấu trúc của nhau. Khi cả hai bên cần thêm thuộc tính hoặc hành vi, thay đổi có thể lan qua nhiều module. Trong một số trường hợp, ORM còn phải xử lý quan hệ hai chiều và vòng tham chiếu khi serialize.
+If `Order` holds `Customer`, and `Customer` holds a list of `Order`s, both aggregates depend directly on each other's structure. When either side needs new attributes or behaviors, changes can ripple across modules. In some cases, ORMs also have to manage bidirectional relationships and circular references during serialization.
 
-Khi `Order` chỉ giữ `CustomerId`, quan hệ được biểu diễn rõ và nhẹ hơn. `Customer` không cần biết cách `Order` được cấu trúc. Nếu cần tìm các đơn hàng của một khách hàng, một truy vấn có thể lọc theo `CustomerId` thay vì nạp toàn bộ collection từ aggregate `Customer`.
+When `Order` holds only `CustomerId`, the relationship is cleaner and lighter. `Customer` does not need to know how `Order` is structured. When searching for a customer's orders, a query can filter by `CustomerId` instead of loading an entire collection from the `Customer` aggregate.
 
-### Giảm rủi ro cập nhật dữ liệu cũ
+### Reducing the Risk of Updating Stale Data
 
-Một object được tải từ trước có thể trở nên cũ khi aggregate sở hữu nó đã thay đổi. Nếu một aggregate khác giữ object đó trong thời gian dài, nó có thể vô tình sử dụng trạng thái cũ hoặc ghi đè thay đổi mới. ID làm cho việc lấy dữ liệu hiện hành trở thành một thao tác có chủ đích.
+An object loaded earlier can become stale once the aggregate owning it changes. If another aggregate holds onto that object for a long time, it may inadvertently use stale state or overwrite newer updates. IDs make fetching current data a deliberate operation.
 
-ID không tự giải quyết mọi vấn đề nhất quán. Dữ liệu vừa được truy vấn vẫn có thể thay đổi ngay sau đó. Tuy nhiên, tham chiếu bằng ID giúp nhóm nhận diện rõ thời điểm cần đọc lại, kiểm tra phiên bản hoặc chấp nhận tính nhất quán cuối cùng.
+IDs do not automatically solve every consistency issue. Data just queried can still change immediately afterward. However, referencing by ID helps teams clearly recognize when to re-read, check versions, or accept eventual consistency.
 
-## Phân biệt tham chiếu bằng ID và snapshot
+## Distinguishing Referencing by ID from Snapshots
 
-Một aggregate có thể cần vừa giữ ID của aggregate khác, vừa giữ một phần dữ liệu của nó dưới dạng snapshot. Hai cách lưu này phục vụ hai mục đích khác nhau.
+An aggregate may need to hold both the ID of another aggregate and part of its data as a snapshot. These two forms of storage serve different purposes.
 
-- **ID** cho biết đối tượng liên quan là ai và cho phép truy vấn thông tin hiện tại khi cần.
-- **Snapshot** giữ lại những giá trị đã được chốt tại một thời điểm để bảo toàn ý nghĩa lịch sử của giao dịch.
+- **ID** identifies who the related object is and enables querying current information when needed.
+- **Snapshot** preserves values locked in at a point in time to retain the historical meaning of the transaction.
 
-Ví dụ, một dòng hàng trong đơn có thể lưu `ProductId` để biết sản phẩm nguồn, đồng thời lưu tên sản phẩm và đơn giá đã thỏa thuận tại thời điểm đặt hàng. Nếu tên hoặc giá trong catalog thay đổi vào ngày hôm sau, hóa đơn cũ vẫn cần hiển thị đúng thông tin đã được khách chấp nhận.
+For example, an order line can store `ProductId` to identify the source product while also storing the product name and agreed unit price at placement time. If the catalog name or price changes the next day, old invoices must still display the exact details accepted by the customer.
 
-| Thông tin trong OrderLine | Cách biểu diễn | Lý do |
+| Information in OrderLine | Representation | Reason |
 |---|---|---|
-| Sản phẩm nguồn | `ProductId` | Xác định sản phẩm được tham chiếu |
-| Tên hiển thị tại thời điểm đặt | Snapshot `ProductName` hoặc chuỗi mô tả | Giữ lịch sử đơn hàng |
-| Giá đã chấp thuận | Snapshot `Money` | Không bị thay đổi theo giá catalog hiện tại |
-| Trạng thái hiện tại của sản phẩm | Truy vấn `Product` khi use case cần | Không sao chép trạng thái có thể thay đổi nếu không có nhu cầu lịch sử |
+| Source product | `ProductId` | Identifies the referenced product |
+| Display name at placement | Snapshot `ProductName` or description string | Preserves order history |
+| Agreed price | Snapshot `Money` | Not altered by current catalog price |
+| Current product status | Query `Product` when the use case needs it | Avoids copying mutable status when there is no historical need |
 
-Không nên sao chép mọi thuộc tính của aggregate khác vào aggregate hiện tại. Chỉ giữ snapshot của những giá trị mà nghiệp vụ yêu cầu bảo toàn theo thời điểm. Nếu snapshot được cập nhật theo thay đổi của nguồn, nó không còn là bằng chứng lịch sử; khi đó cần mô hình một bản sao đồng bộ hoặc read model với quy tắc cập nhật riêng.
+Do not copy every attribute of another aggregate into the current aggregate. Only snapshot values that the business requires preserving at that point in time. If a snapshot is updated whenever the source changes, it is no longer historical evidence; in that case, model a synchronized replica or read model with dedicated update rules.
 
-## Ví dụ Java: Order tham chiếu Customer và Product bằng ID
+## Java Example: Order Referencing Customer and Product by ID
 
-### Các kiểu định danh
+### Identifier Types
 
-Nên dùng kiểu định danh chuyên biệt thay vì truyền `UUID` hoặc `String` ở mọi nơi. Kiểu riêng giúp trình biên dịch phát hiện việc truyền nhầm `CustomerId` vào vị trí cần `ProductId`.
+Use dedicated identifier types instead of passing raw `UUID` or `String` everywhere. Distinct types let the compiler catch mistakes like passing a `CustomerId` where a `ProductId` is expected.
 
 ```java
 import java.util.Objects;
@@ -137,9 +137,9 @@ public record OrderId(UUID value) {
 }
 ```
 
-Các record này là ví dụ rút gọn. Một hệ thống có thể dùng UUID, mã nghiệp vụ hoặc định danh do hệ thống ngoài cấp. Điều quan trọng là định danh ổn định, có phạm vi duy nhất được xác định và không bị nhầm lẫn giữa các loại.
+These records are simplified examples. A system may use UUIDs, business codes, or identifiers issued by external systems. What matters is that identifiers are stable, have a well-defined uniqueness scope, and cannot be confused across types.
 
-### Dòng hàng giữ ProductId và snapshot
+### OrderLine Holding ProductId and Snapshot
 
 ```java
 import java.util.Objects;
@@ -162,9 +162,9 @@ public record OrderLine(
 }
 ```
 
-`OrderLine` không giữ `Product` trực tiếp. Nó lưu ID để truy xuất khi cần và giữ tên cùng đơn giá đã chốt để diễn giải đơn hàng cũ. `Quantity` và `Money` là các value object có quy tắc riêng.
+`OrderLine` does not hold `Product` directly. It stores the ID to look up when needed and retains the name and agreed unit price to interpret past orders. `Quantity` and `Money` are value objects with their own rules.
 
-### Aggregate Order giữ CustomerId
+### Order Aggregate Holding CustomerId
 
 ```java
 import java.util.ArrayList;
@@ -213,24 +213,24 @@ public final class Order {
 }
 ```
 
-Trong ví dụ, `Order` có quyền quản lý các dòng hàng bên trong aggregate và chỉ giữ `CustomerId` cho aggregate khách hàng. Phần mã lược bỏ các kiểu `OrderStatus`, `Quantity`, `Money` và factory tạo đơn để tập trung vào cách tham chiếu. Ứng dụng thực tế cũng cần kiểm soát việc khôi phục trạng thái từ persistence và công bố domain event sau khi giao dịch được lưu thành công.
+In the example, `Order` has authority to manage the lines inside the aggregate and holds only `CustomerId` for the customer aggregate. The code omits `OrderStatus`, `Quantity`, `Money`, and order creation factories to focus on referencing. A real application also needs to handle state reconstitution from persistence and publishing domain events after the transaction commits successfully.
 
-## Use case cần nhiều aggregate: phối hợp ở Application Service
+## Use Cases Involving Multiple Aggregates: Coordinating in the Application Service
 
-Giả sử khách đặt hàng. Quy trình cần kiểm tra khách hàng có thể đặt hàng, đọc thông tin sản phẩm, tạo các dòng hàng với giá đã chốt và lưu `Order`. Đây là một use case liên quan đến nhiều aggregate, nhưng không có nghĩa `Order` phải tự tải và giữ `Customer` hoặc `Product`.
+Suppose a customer places an order. The workflow needs to verify the customer can place orders, read product details, create order lines with locked-in prices, and save `Order`. This is a use case involving multiple aggregates, yet it does not mean `Order` must load and hold `Customer` or `Product` itself.
 
-Application Service điều phối các bước ở mức use case:
+The Application Service orchestrates steps at the use-case level:
 
-1. Nhận lệnh tạo đơn có `CustomerId` và danh sách sản phẩm cùng số lượng.
-2. Tải `Customer` qua `CustomerRepository` để kiểm tra điều kiện đặt hàng theo chính sách hiện tại.
-3. Tải thông tin cần thiết từ catalog qua repository hoặc query port để xác định sản phẩm có thể bán, tên và giá áp dụng.
-4. Tạo `Order` với `CustomerId`; tạo các `OrderLine` bằng `ProductId` và snapshot cần thiết.
-5. Gọi hành vi miền của `Order` để đặt đơn và bảo vệ các bất biến bên trong aggregate.
-6. Lưu `Order` qua `OrderRepository`; ghi nhận sự kiện miền hoặc integration event theo cơ chế giao dịch phù hợp.
+1. Receive a command containing `CustomerId` and the list of products with quantities.
+2. Load `Customer` via `CustomerRepository` to check ordering eligibility under current policy.
+3. Load necessary catalog details via repository or query port to determine sellable status, name, and applicable price.
+4. Create `Order` with `CustomerId`; create `OrderLine`s using `ProductId` and necessary snapshots.
+5. Invoke domain behavior on `Order` to place the order and enforce invariants inside the aggregate.
+6. Save `Order` via `OrderRepository`; record domain events or integration events per the appropriate transaction mechanism.
 
 ```mermaid
 sequenceDiagram
-    actor Client as Kênh bán hàng
+    actor Client as Sales Channel
     participant App as PlaceOrderHandler
     participant CR as CustomerRepository
     participant PR as ProductQuery
@@ -238,45 +238,45 @@ sequenceDiagram
     Client->>App: PlaceOrder(CustomerId, items)
     App->>CR: get(CustomerId)
     CR-->>App: Customer
-    App->>App: Kiểm tra điều kiện đặt hàng
-    loop Mỗi sản phẩm
+    App->>App: Check ordering eligibility
+    loop Each product
         App->>PR: getSellableProduct(ProductId)
-        PR-->>App: Thông tin và giá áp dụng
+        PR-->>App: Details and applicable price
     end
-    App->>App: Tạo Order bằng CustomerId và snapshot
+    App->>App: Create Order with CustomerId and snapshots
     App->>App: order.place()
     App->>OR: save(Order)
-    OR-->>App: Đã lưu
+    OR-->>App: Saved
     App-->>Client: OrderId
 ```
 
-Sơ đồ mô tả một luồng đơn giản. Trong thực tế, kiểm tra khách hàng và sản phẩm có thể cần gọi dịch vụ ngoài, có timeout hoặc dữ liệu thay đổi đồng thời. Application Service điều phối use case; nó không nên trở thành nơi chứa mọi quy tắc nội tại của `Order`, `Customer` hay `Product`.
+The diagram illustrates a simple flow. In practice, checking customer and product details may involve external calls, timeouts, or concurrent data updates. The Application Service orchestrates the use case; it should not become the home for every intrinsic rule of `Order`, `Customer`, or `Product`.
 
-### Đặt quy tắc ở đúng nơi
+### Putting Rules in the Right Place
 
-- `Customer` bảo vệ quy tắc nội tại của hồ sơ khách hàng, ví dụ trạng thái tài khoản hoặc thông tin cần thiết để được xem là hợp lệ.
-- `Product` hoặc catalog bảo vệ quy tắc về trạng thái bán, phiên bản giá hoặc quy cách sản phẩm.
-- `Order` bảo vệ quy tắc về vòng đời đơn, dòng hàng, tổng tiền và điều kiện đặt đơn.
-- Application Service phối hợp việc đọc, gọi hành vi và lưu các aggregate để hoàn thành use case.
-- Domain Service có thể diễn đạt một chính sách miền không tự nhiên thuộc về một entity cụ thể, nhưng không nên dùng nó để phá vỡ ranh giới aggregate.
+- `Customer` protects rules intrinsic to the customer profile, such as account status or required valid details.
+- `Product` or catalog protects rules about sellable status, price versions, or product specifications.
+- `Order` protects rules about order lifecycle, order lines, totals, and placement conditions.
+- Application Service coordinates reading, invoking behaviors, and saving aggregates to fulfill the use case.
+- Domain Service can express a domain policy that does not naturally belong to a specific entity, but should not be used to break aggregate boundaries.
 
-Nếu quy tắc chỉ liên quan đến trạng thái bên trong `Order`, hãy đặt nó trong `Order`. Nếu cần biết một khách hàng có bị khóa hay không, use case có thể truy vấn `Customer` trước khi tạo đơn. Không nên truyền toàn bộ `Customer` vào `Order` chỉ để gọi `customer.isActive()` từ bên trong aggregate.
+If a rule only concerns internal state of `Order`, place it inside `Order`. If you need to know whether a customer is blocked, the use case can query `Customer` before creating the order. Do not pass the entire `Customer` into `Order` just to call `customer.isActive()` from inside the aggregate.
 
-### Cẩn trọng với kiểm tra rồi mới ghi
+### Be Careful with Check-Then-Write
 
-Một tình huống có thể xảy ra: application service đọc thấy khách hàng đang hoạt động, sau đó một giao dịch khác khóa tài khoản trước khi đơn hàng được lưu. Kết quả kiểm tra ban đầu đã cũ. Việc dùng ID thay cho object không tự giải quyết race condition này.
+A scenario can occur: the application service reads that a customer is active, and then another transaction locks the account before the order is saved. The earlier check result is now stale. Using IDs instead of objects does not automatically eliminate this race condition.
 
-Hãy hỏi nghiệp vụ yêu cầu mức bảo đảm nào:
+Ask what level of guarantee the business requires:
 
-- Nếu chỉ cần kiểm tra điều kiện tại thời điểm tiếp nhận yêu cầu, có thể chấp nhận kết quả kiểm tra tại thời điểm đó và lưu dấu vết quyết định.
-- Nếu cần ngăn đặt đơn ngay khi tài khoản bị khóa, cần một cơ chế phối hợp rõ như phiên bản, reservation, kiểm soát đồng thời hoặc quy trình xác nhận lại.
-- Nếu điều kiện phải luôn đúng trong một giao dịch nguyên tử, hãy xem xét lại ranh giới aggregate và quyền sở hữu bất biến. Một quy tắc xuyên nhiều aggregate thường là dấu hiệu cần thiết kế lại chính sách hoặc quy trình phối hợp.
+- If checking eligibility at request intake is sufficient, the result at that time can be accepted with an audit trail of the decision.
+- If ordering must be blocked the moment an account is locked, an explicit coordination mechanism such as versioning, reservation, concurrency control, or a re-verification workflow is needed.
+- If the condition must always hold inside a single atomic transaction, revisit aggregate boundaries and invariant ownership. A rule spanning multiple aggregates is often a sign that policies or coordination workflows need redesign.
 
-Không nên giả định một transaction cơ sở dữ liệu lớn sẽ luôn là giải pháp tốt. Nó có thể làm các aggregate phụ thuộc chặt chẽ và tạo tranh chấp khóa. Quyết định cần dựa trên yêu cầu nhất quán thực tế.
+Do not assume one big database transaction is always the best solution. It can tightly couple aggregates and create lock contention. Decisions should be grounded in actual consistency requirements.
 
-## Phối hợp nhiều aggregate bằng Domain Event
+## Coordinating Multiple Aggregates with Domain Events
 
-Một use case có thể hoàn thành thay đổi trên một aggregate rồi thông báo cho phần khác thông qua domain event. Ví dụ, khi `Order` được đặt, nó phát sinh sự kiện `OrderPlaced`. Thành phần quản lý tồn kho có thể nhận sự kiện và bắt đầu giữ hàng; thành phần thanh toán có thể tạo yêu cầu thanh toán.
+A use case can complete a change on one aggregate and then notify other parts via domain events. For instance, when `Order` is placed, it emits an `OrderPlaced` event. Inventory management can consume the event and start reserving stock; payment can create a payment request.
 
 ```mermaid
 flowchart LR
@@ -289,85 +289,85 @@ flowchart LR
     Event --> Payment
 ```
 
-Domain event ghi nhận điều đã xảy ra trong miền phát sinh. Consumer không nên sửa trực tiếp object `Order` thông qua tham chiếu được gửi kèm. Nếu consumer cần truy xuất đơn hàng, nó dùng `OrderId` theo một use case riêng và tôn trọng quyền sở hữu của `Order`.
+A domain event records what happened in the originating domain. Consumers should not directly modify the `Order` object via an attached reference. If a consumer needs to act on the order, it uses `OrderId` in a separate use case and respects `Order`'s ownership.
 
-Khi event được chuyển qua ranh giới hệ thống hoặc bounded context, thường cần một integration event với hợp đồng ổn định. Không nên gửi nguyên object aggregate hoặc lớp Java nội bộ qua message broker. Hãy gửi dữ liệu tối thiểu cần thiết, định danh có ý nghĩa, phiên bản schema và các thông tin nghiệp vụ đã được công bố.
+When an event crosses system or bounded context boundaries, an integration event with a stable contract is typically needed. Do not send whole aggregate objects or internal Java classes over a message broker. Send the minimal required data, meaningful identifiers, schema version, and published business facts.
 
-### Transactional Outbox và xử lý lặp
+### Transactional Outbox and Duplicate Handling
 
-Nếu lưu aggregate thành công nhưng gửi event thất bại, các thành phần khác có thể không biết thay đổi đã xảy ra. Transactional Outbox giải quyết khoảng hở này bằng cách ghi trạng thái aggregate và bản ghi outbox trong cùng giao dịch cơ sở dữ liệu; một tiến trình riêng gửi thông điệp từ outbox sau đó.
+If saving the aggregate succeeds but publishing the event fails, other components may remain unaware that the change occurred. Transactional Outbox closes this gap by writing aggregate state and an outbox record within the same database transaction; a separate process dispatches messages from the outbox afterward.
 
-Consumer nên xử lý idempotent vì message có thể được gửi lại. Ví dụ, `Inventory` cần nhận diện cùng một `OrderPlaced` bằng event ID hoặc khóa nghiệp vụ để không giữ hàng hai lần. Cần có cách retry, dead-letter, quan sát và đối soát khi xử lý thất bại.
+Consumers should handle messages idempotently because messages can be redelivered. For example, `Inventory` needs to recognize the same `OrderPlaced` via an event ID or business key so it does not reserve stock twice. Retries, dead-letter queues, observability, and reconciliation are needed when processing fails.
 
-Nếu một quy trình kéo dài qua nhiều bước như đặt đơn, giữ hàng, thu tiền và giao hàng, có thể dùng **Process Manager** hoặc **Saga** để theo dõi tiến trình và điều phối hành động tiếp theo. Khi một bước thất bại, quy trình có thể phát lệnh bù trừ phù hợp, chẳng hạn giải phóng hàng đã giữ hoặc yêu cầu hoàn tiền theo chính sách. Đây là phối hợp nghiệp vụ qua thời gian, không phải một aggregate duy nhất chứa toàn bộ hệ thống.
+If a workflow spans multiple steps such as placing an order, reserving stock, collecting payment, and shipping, a **Process Manager** or **Saga** can track progress and coordinate subsequent actions. When a step fails, the workflow can issue appropriate compensating commands, such as releasing reserved stock or requesting a refund per policy. This is business coordination over time, not a single aggregate containing the entire system.
 
-## Tham chiếu aggregate trong cùng Bounded Context và giữa các Context
+## Referencing Aggregates Within the Same Bounded Context vs. Across Contexts
 
-### Trong cùng Bounded Context
+### Within the Same Bounded Context
 
-Các aggregate trong cùng bounded context thường dùng kiểu định danh của mô hình đó để tham chiếu nhau. `Order` có thể giữ `CustomerId`, còn `Payment` giữ `OrderId` nếu nghiệp vụ thanh toán cần biết khoản tiền thuộc về đơn nào.
+Aggregates in the same bounded context usually use that model's identifier types to reference each other. `Order` can hold `CustomerId`, while `Payment` holds `OrderId` if payment needs to know which order a payment belongs to.
 
-Mỗi aggregate vẫn có mô hình và quy tắc riêng. Một thay đổi trong `Customer` không nên tự động sửa `Order`; một thay đổi trong `Order` không được tùy ý ghi vào `Payment`. Việc đồng bộ trạng thái có thể được thực hiện bằng use case, domain event hoặc process manager tùy yêu cầu.
+Each aggregate still maintains its own model and rules. A change in `Customer` should not automatically mutate `Order`; a change in `Order` must not arbitrarily write into `Payment`. State synchronization can be achieved through use cases, domain events, or process managers depending on requirements.
 
-### Giữa các Bounded Context
+### Across Bounded Contexts
 
-Không nên giả định ID nội bộ của một bounded context có ý nghĩa toàn cục. `CustomerId` trong CRM có thể không giống mã khách hàng mà Accounting sử dụng. Một context có thể cần một định danh tích hợp, mã đối tác hoặc lớp chuyển đổi để ánh xạ giữa các mô hình.
+Do not assume internal IDs of one bounded context carry global meaning. `CustomerId` in CRM may differ from the customer code used by Accounting. A context may need an integration identifier, partner code, or translation layer to map between models.
 
-Khi tích hợp, hãy xác định:
+When integrating, clarify:
 
-- Bên nào sở hữu định danh và có quyền phát hành nó?
-- Định danh có duy nhất trong phạm vi nào: một context, một tenant, một đối tác hay toàn hệ thống?
-- Nếu upstream đổi mã hoặc hợp nhất hồ sơ thì downstream được thông báo và xử lý ra sao?
-- Hợp đồng công bố tên, trạng thái và ý nghĩa của định danh như thế nào?
-- Có cần Anti-Corruption Layer để dịch mô hình hoặc mã của hệ thống bên ngoài không?
+- Which party owns the identifier and has authority to issue it?
+- Within what scope is the identifier unique: a context, a tenant, a partner, or the whole system?
+- If upstream changes a code or merges profiles, how is downstream notified and how does it handle it?
+- How does the contract publish the name, status, and semantics of the identifier?
+- Is an Anti-Corruption Layer needed to translate models or codes from an external system?
 
-Ví dụ, Order Management có thể lưu `CustomerId` nội bộ của chính nó. Khi nhận dữ liệu từ CRM, một ACL chuyển `CrmCustomerNumber` sang `CustomerId` tương ứng theo quy tắc tích hợp. Order Management không nên phụ thuộc vào toàn bộ object model của CRM chỉ để nhận diện khách hàng.
+For example, Order Management can store its own internal `CustomerId`. When receiving data from CRM, an ACL translates `CrmCustomerNumber` into the corresponding `CustomerId` according to integration rules. Order Management should not depend on CRM's entire object model just to identify a customer.
 
-## Khi nào nên tải aggregate được tham chiếu?
+## When Should the Referenced Aggregate Be Loaded?
 
-Tham chiếu bằng ID không có nghĩa là không bao giờ được tải aggregate khác. Nó có nghĩa là việc tải phải có chủ đích và được điều phối ở đúng tầng.
+Referencing by ID does not mean never loading another aggregate. It means loading must be intentional and orchestrated at the right layer.
 
-| Nhu cầu | Cách xử lý thường phù hợp |
+| Need | Typically Appropriate Approach |
 |---|---|
-| Hiển thị tên khách hàng trên màn hình đơn hàng | Query service hoặc read model truy vấn theo `CustomerId` |
-| Kiểm tra khách hàng đủ điều kiện đặt đơn | Application Service tải `Customer` hoặc gọi policy/query phù hợp |
-| Đổi địa chỉ giao hàng của một đơn | Tải `Order` rồi gọi hành vi của root; địa chỉ là dữ liệu thuộc đơn |
-| Khóa tài khoản khách hàng | Tải `Customer` và gọi hành vi của `Customer` |
-| Tìm tất cả đơn của khách hàng | Repository/query lọc theo `CustomerId`, không nạp collection đơn vào `Customer` |
-| Xử lý khi đơn được đặt để giữ hàng | Phát event hoặc điều phối process manager đến Inventory |
+| Display customer name on order screen | Query service or read model querying by `CustomerId` |
+| Verify customer eligibility to place order | Application Service loads `Customer` or calls appropriate policy/query |
+| Change shipping address of an order | Load `Order` and call root behavior; address belongs to the order |
+| Lock customer account | Load `Customer` and call `Customer` behavior |
+| Find all orders of a customer | Repository/query filtering by `CustomerId`, rather than loading an order collection into `Customer` |
+| Reserve stock when order is placed | Publish event or coordinate process manager to Inventory |
 
-Repository trong DDD thường tập trung vào việc tải và lưu aggregate root theo định danh. Truy vấn phục vụ màn hình hoặc báo cáo có thể dùng query service/read model để tránh ép repository miền cung cấp mọi kiểu dữ liệu đọc.
+Repositories in DDD typically focus on loading and saving aggregate roots by identifier. Queries serving screens or reports can use a query service/read model to avoid forcing domain repositories to serve every read shape.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Adjustment |
 |---|---|---|
-| Aggregate giữ trực tiếp object của aggregate khác | Tải đồ thị lớn và tạo liên kết chặt | Giữ định danh aggregate root |
-| Truy cập entity con của aggregate khác | Bỏ qua root và phá vỡ bất biến | Tải root rồi gọi hành vi của root |
-| Một aggregate sửa trạng thái aggregate khác | Quyền sở hữu và trách nhiệm không rõ | Dùng application service hoặc event để phối hợp |
-| Sao chép toàn bộ dữ liệu của aggregate khác | Dữ liệu trùng lặp và nhanh lỗi thời | Chỉ lưu ID và snapshot có ý nghĩa lịch sử |
-| Dùng ID nội bộ như mã toàn cục | Các context bị phụ thuộc vào định danh của nhau | Xác định phạm vi ID và ánh xạ qua hợp đồng/ACL |
-| Dùng repository để tải mọi object graph | Truy vấn nặng và khó tối ưu | Dùng query service/read model cho nhu cầu đọc |
-| Giả định kiểm tra aggregate khác rồi lưu là nguyên tử | Race condition có thể làm quyết định dựa trên dữ liệu cũ | Xác định mức nhất quán và cơ chế phối hợp |
-| Phát event trực tiếp trước khi transaction commit | Consumer có thể thấy sự kiện của thay đổi chưa được lưu | Dùng outbox hoặc cơ chế phát event sau commit đáng tin cậy |
-| Không xử lý message lặp | Hành động như giữ hàng hoặc thu tiền có thể bị thực hiện nhiều lần | Thiết kế consumer idempotent và có đối soát |
+| Aggregate holds another aggregate's object directly | Loads huge graphs and creates tight coupling | Hold the aggregate root's identifier |
+| Accessing child entities of another aggregate | Bypasses the root and breaks invariants | Load the root and call behavior on the root |
+| One aggregate mutates another aggregate's state | Unclear ownership and responsibility | Use application services or events to coordinate |
+| Copying all data from another aggregate | Duplicated data that quickly goes stale | Store only IDs and historically meaningful snapshots |
+| Treating internal IDs as global keys | Contexts become coupled to each other's identifiers | Define ID scope and map via contracts/ACL |
+| Using repositories to load every object graph | Heavy queries that are hard to optimize | Use query services/read models for read needs |
+| Assuming checking another aggregate then saving is atomic | Race conditions can base decisions on stale data | Define consistency level and coordination mechanism |
+| Publishing events directly before transaction commit | Consumers may observe events for uncommitted changes | Use outbox or reliable post-commit event publishing |
+| Ignoring duplicate messages | Actions like stock reservation or charging may run multiple times | Design idempotent consumers with reconciliation |
 
-## Checklist thiết kế tham chiếu aggregate
+## Checklist for Designing Aggregate References
 
-Trước khi hoàn tất mô hình, hãy kiểm tra:
+Before finalizing the model, verify:
 
-- [ ] Aggregate được tham chiếu có Aggregate Root và định danh rõ ràng.
-- [ ] Bên tham chiếu lưu ID có kiểu cụ thể, tránh nhầm định danh giữa các loại.
-- [ ] Không truy cập hoặc sửa entity con của aggregate khác qua object reference.
-- [ ] Mỗi aggregate tự bảo vệ bất biến và trạng thái thuộc quyền sở hữu của nó.
-- [ ] Snapshot chỉ giữ những giá trị cần thiết để bảo toàn ý nghĩa lịch sử.
-- [ ] Use case cần nhiều aggregate được điều phối ở application layer hoặc process phù hợp.
-- [ ] Đã xác định hành vi khi dữ liệu tham chiếu không tồn tại hoặc đã thay đổi.
-- [ ] Đã xác định yêu cầu nhất quán, concurrency và cách xử lý race condition.
-- [ ] Domain event/integration event chỉ công bố dữ liệu cần thiết và có hợp đồng rõ.
-- [ ] Consumer có cơ chế idempotency, retry và đối soát.
-- [ ] Định danh giữa các bounded context có phạm vi và quy tắc ánh xạ rõ ràng.
+- [ ] The referenced aggregate has a clear Aggregate Root and identifier.
+- [ ] The referencing side stores strongly typed IDs, avoiding confusion across identifier kinds.
+- [ ] No child entity of another aggregate is accessed or modified through object references.
+- [ ] Each aggregate protects the invariants and state under its own ownership.
+- [ ] Snapshots retain only values needed to preserve historical meaning.
+- [ ] Use cases spanning multiple aggregates are orchestrated in the application layer or an appropriate process.
+- [ ] Behavior when referenced data does not exist or has changed is defined.
+- [ ] Consistency requirements, concurrency, and race-condition handling are defined.
+- [ ] Domain events/integration events publish only necessary data with a clear contract.
+- [ ] Consumers have idempotency, retry, and reconciliation mechanisms.
+- [ ] Identifiers across bounded contexts have clear scope and mapping rules.
 
-## Kết luận
+## Conclusion
 
-Tham chiếu aggregate khác bằng định danh giúp mỗi aggregate giữ quyền sở hữu và bảo vệ bất biến của chính nó. ID thể hiện mối liên hệ mà không kéo theo toàn bộ object graph hoặc cho phép sửa xuyên qua ranh giới. Khi use case cần dữ liệu của aggregate khác, application service, query service hoặc cơ chế event sẽ phối hợp việc truy xuất và thay đổi theo yêu cầu nghiệp vụ. Kết hợp tham chiếu bằng ID với snapshot có chủ đích, hợp đồng tích hợp và chiến lược nhất quán phù hợp sẽ giúp mô hình dễ hiểu, ít liên kết và dễ phát triển theo thời gian.
+Referencing other aggregates by identifier allows each aggregate to retain ownership and protect its own invariants. IDs express relationships without dragging along the entire object graph or permitting mutations across boundaries. When a use case needs data from another aggregate, application services, query services, or event mechanisms coordinate retrieval and updates according to business needs. Combining ID references with intentional snapshots, integration contracts, and appropriate consistency strategies makes models easier to understand, less coupled, and easier to evolve over time.

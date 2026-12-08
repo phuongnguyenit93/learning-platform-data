@@ -1,196 +1,196 @@
-# Customer–Supplier: thương lượng nhu cầu giữa bên cung cấp và bên dùng
+# Customer–Supplier: Negotiating Needs Between Provider and Consumer
 
-Trong Domain-Driven Design (DDD), **Customer–Supplier** là một kiểu quan hệ giữa hai Bounded Context trong đó một bên cung cấp năng lực, dữ liệu hoặc mô hình cho bên còn lại sử dụng. Bên cung cấp được gọi là **upstream (thượng nguồn, Supplier)**; bên sử dụng là **downstream (hạ nguồn, Customer)**. Điểm quan trọng của quan hệ này là hai bên có sự phụ thuộc và cần phối hợp để nhu cầu của bên dùng được cân nhắc trong kế hoạch, hợp đồng và thay đổi của bên cung cấp.
+In Domain-Driven Design (DDD), **Customer–Supplier** is a relationship type between two Bounded Contexts in which one side provides capabilities, data, or a model for the other side to use. The providing side is called **upstream (Supplier)**; the using side is **downstream (Customer)**. The key aspect of this relationship is that both sides have a dependency and need to coordinate so that the consumer's needs are considered in the provider's plans, contracts, and changes.
 
-Tên Customer ở đây chỉ vai trò của một ngữ cảnh tiêu thụ đầu ra của ngữ cảnh khác, không nhất thiết là khách hàng mua sản phẩm của doanh nghiệp. Tương tự, Supplier không nhất thiết là nhà cung cấp thương mại bên ngoài. Hai bên có thể là hai đội nội bộ cùng phát triển một hệ thống lớn.
+The name Customer here refers solely to the role of a context consuming the output of another context, not necessarily a retail customer purchasing the business's products. Similarly, Supplier does not necessarily mean an external commercial vendor. Both sides can be two internal teams co-developing a large system.
 
-Customer–Supplier giúp làm rõ ai cung cấp, ai tiêu thụ, bên nào có thể ảnh hưởng đến ưu tiên phát triển và cách hai bên thương lượng khi nhu cầu hoặc mô hình thay đổi. Quan hệ này đặc biệt hữu ích khi một Bounded Context cần dựa vào dữ liệu hoặc dịch vụ do một Bounded Context khác sở hữu.
+Customer–Supplier clarifies who provides, who consumes, which party can influence development priorities, and how both sides negotiate when needs or models change. This relationship is especially useful when one Bounded Context needs to rely on data or services owned by another Bounded Context.
 
-## 1. Customer–Supplier trong Context Map là gì?
+## 1. What Is Customer–Supplier in a Context Map?
 
-**Context Map (bản đồ ngữ cảnh)** mô tả các Bounded Context và quan hệ giữa chúng. Trong một quan hệ Customer–Supplier:
+A **Context Map** describes Bounded Contexts and the relationships between them. In a Customer–Supplier relationship:
 
-- **Supplier / upstream:** sở hữu mô hình, dữ liệu hoặc năng lực được cung cấp; chịu trách nhiệm phát triển và duy trì đầu ra theo hợp đồng đã thống nhất.
-- **Customer / downstream:** phụ thuộc vào đầu ra của Supplier để thực hiện nghiệp vụ của mình; nêu nhu cầu, làm rõ cách sử dụng và kiểm chứng đầu ra có đáp ứng nhu cầu hay không.
+- **Supplier / upstream:** owns the provided model, data, or capability; responsible for developing and maintaining output according to an agreed contract.
+- **Customer / downstream:** depends on the Supplier's output to execute its own business logic; states needs, clarifies usage, and verifies whether output meets requirements.
 
-Ví dụ, `Catalog Context` sở hữu thông tin sản phẩm và cung cấp dữ liệu sản phẩm cho `Order Context`. Order cần một số thông tin như mã sản phẩm, tên hiển thị và thông tin giá phù hợp với thời điểm đặt hàng. Catalog là upstream vì cung cấp dữ liệu; Order là downstream vì tiêu thụ dữ liệu đó.
+For example, `Catalog Context` owns product information and provides product data to `Order Context`. Order needs certain details like product ID, display name, and pricing info appropriate at order time. Catalog is upstream because it provides data; Order is downstream because it consumes that data.
 
 ```mermaid
 flowchart LR
     C[Catalog Context\nSupplier / Upstream] -->|Product information contract| O[Order Context\nCustomer / Downstream]
-    O -.->|Nhu cầu và phản hồi| C
+    O -.->|Needs and feedback| C
 ```
 
-Mũi tên liền thể hiện hướng cung cấp dữ liệu hoặc năng lực. Mũi tên nét đứt thể hiện việc downstream đưa nhu cầu và phản hồi để upstream cân nhắc. Đây là quan hệ phối hợp giữa hai nhóm; không phải cứ có một API gọi từ A sang B là đã có Customer–Supplier hiệu quả.
+The solid arrow shows the direction of data or capability provision. The dashed arrow shows downstream providing needs and feedback for upstream to consider. This is a collaborative relationship between two teams; simply having an API called from A to B does not automatically constitute an effective Customer–Supplier relationship.
 
-### 1.1. Vì sao cần phân biệt upstream và downstream?
+### 1.1. Why Distinguish Upstream and Downstream?
 
-Khi không xác định rõ vai trò, nhóm dễ gặp các tình huống như:
+When roles are not clearly defined, teams commonly encounter situations like:
 
-- Downstream chờ một trường dữ liệu mới nhưng không biết đội nào có quyền quyết định thêm trường đó.
-- Upstream thay đổi cấu trúc dữ liệu mà không nhận ra các nhóm khác đang phụ thuộc.
-- Hai đội tranh luận về lỗi tích hợp nhưng không thống nhất hợp đồng nào là chuẩn.
-- Downstream phải liên tục viết mã chuyển đổi hoặc workaround vì nhu cầu không được đưa vào kế hoạch của upstream.
-- Upstream nhận nhiều yêu cầu riêng lẻ nhưng không biết nhu cầu nào thực sự quan trọng đối với khách hàng của mình.
+- Downstream waits for a new data field without knowing which team holds authority to add it.
+- Upstream alters data structures without realizing other teams depend on them.
+- Two teams argue over integration failures without agreeing on which contract is standard.
+- Downstream repeatedly writes translation code or workarounds because its needs are left out of upstream's plans.
+- Upstream receives numerous ad-hoc requests without knowing which needs are truly critical to its customers.
 
-Việc gọi tên vai trò giúp nhóm xác định nơi bắt đầu cuộc trao đổi, ai sở hữu quyết định và cơ chế nào cần có để xử lý thay đổi.
+Naming roles helps teams determine where to begin discussions, who owns decisions, and what mechanisms are needed to handle changes.
 
-### 1.2. Phân biệt khách hàng nghiệp vụ và Customer trong quan hệ này
+### 1.2. Distinguishing Business Customers from Customer in This Relationship
 
-Một doanh nghiệp có thể có khách hàng mua hàng, nhưng trong Context Map, Customer là vai trò của một Bounded Context tiêu thụ mô hình hoặc dịch vụ từ Bounded Context khác. Ví dụ:
+A business has end customers buying goods, but in a Context Map, Customer is the role of a Bounded Context consuming a model or service from another Bounded Context. For example:
 
-- `Order Context` có thể là Customer của `Catalog Context`.
-- `Payment Context` có thể là Customer của `Order Context` nếu cần nhận yêu cầu thanh toán cùng thông tin đơn.
-- Một đội nội bộ có thể là Customer của nền tảng dữ liệu do đội khác vận hành.
+- `Order Context` can be a Customer of `Catalog Context`.
+- `Payment Context` can be a Customer of `Order Context` if it needs payment requests along with order information.
+- An internal team can be a Customer of a data platform operated by another team.
 
-Do đó, Customer–Supplier mô tả quan hệ phụ thuộc giữa các ngữ cảnh hoặc đội ngũ, không mô tả quan hệ bán hàng giữa doanh nghiệp với người mua cuối cùng.
+Thus, Customer–Supplier describes dependency relationships between contexts or teams, not commercial sales relationships between the business and end buyers.
 
-## 2. Hai bên có trách nhiệm gì?
+## 2. What Responsibilities Do Both Sides Have?
 
-Customer–Supplier chỉ hoạt động tốt khi cả hai bên chủ động thực hiện trách nhiệm của mình. Downstream không thể chỉ gửi danh sách yêu cầu rồi chờ upstream đoán ý nghĩa; upstream cũng không thể chỉ công bố một mô hình kỹ thuật rồi mặc định downstream phải tự thích nghi.
+Customer–Supplier only works well when both sides actively fulfill their responsibilities. Downstream cannot simply submit a wishlist and expect upstream to guess its meaning; upstream cannot simply publish a technical model and assume downstream will adapt on its own.
 
-### 2.1. Trách nhiệm của Supplier (upstream)
+### 2.1. Supplier (Upstream) Responsibilities
 
-Supplier sở hữu mô hình và năng lực mà mình cung cấp. Các trách nhiệm thường gồm:
+The Supplier owns the model and capability it provides. Typical responsibilities include:
 
-- Làm rõ dữ liệu, hành vi và giới hạn của năng lực được cung cấp.
-- Công bố hợp đồng tích hợp, bao gồm cấu trúc, ngữ nghĩa, lỗi có thể xảy ra và cách thay đổi.
-- Hiểu các nhu cầu quan trọng của downstream và cân nhắc chúng trong kế hoạch phát triển.
-- Thông báo thay đổi có ảnh hưởng, cung cấp lộ trình chuyển đổi và hỗ trợ kiểm thử khi cần.
-- Bảo đảm đầu ra nhất quán với mô hình mà Supplier chịu trách nhiệm.
-- Trao đổi khi yêu cầu của downstream mâu thuẫn với quy tắc hoặc mục tiêu của upstream.
+- Clarifying data, behaviors, and limits of the provided capability.
+- Publishing the integration contract, including structure, semantics, possible errors, and change procedures.
+- Understanding downstream's critical needs and factoring them into development plans.
+- Announcing impactful changes, providing migration roadmaps, and supporting testing when needed.
+- Ensuring output remains consistent with the model the Supplier is accountable for.
+- Discussing when downstream requests conflict with upstream rules or goals.
 
-Supplier không nhất thiết phải chấp nhận mọi yêu cầu. Supplier cần giải thích tác động và thương lượng phạm vi, thời điểm hoặc cách đáp ứng để tránh làm hỏng mô hình mà mình sở hữu.
+The Supplier does not have to accept every request. The Supplier needs to explain impacts and negotiate scope, timing, or delivery methods to avoid corrupting the model it owns.
 
-### 2.2. Trách nhiệm của Customer (downstream)
+### 2.2. Customer (Downstream) Responsibilities
 
-Customer sử dụng năng lực của Supplier để giải quyết bài toán riêng. Các trách nhiệm thường gồm:
+The Customer uses the Supplier's capability to solve its own problems. Typical responsibilities include:
 
-- Mô tả nhu cầu bằng tình huống nghiệp vụ, không chỉ bằng yêu cầu thêm trường hoặc endpoint.
-- Giải thích mức độ ưu tiên, tác động nếu không được đáp ứng và thời điểm cần có.
-- Hiểu hợp đồng hiện tại, kiểm tra đầu ra và phản hồi vấn đề bằng ví dụ có thể tái hiện.
-- Không giả định rằng dữ liệu nội bộ của Supplier có thể được truy cập hoặc sửa trực tiếp.
-- Phối hợp kiểm thử tương thích khi Supplier thay đổi hợp đồng.
-- Chịu trách nhiệm ánh xạ dữ liệu sang mô hình nội bộ của mình khi cần.
+- Describing needs via business scenarios, not just requests to add a field or endpoint.
+- Explaining priority levels, impact if unmet, and target delivery dates.
+- Understanding the current contract, validating output, and reporting issues with reproducible examples.
+- Not assuming the Supplier's internal data can be directly accessed or modified.
+- Coordinating compatibility testing when the Supplier changes the contract.
+- Taking responsibility for mapping data into its own internal model when needed.
 
-Downstream cần giữ quyền quyết định về cách sử dụng dữ liệu trong mô hình của mình. Việc phụ thuộc vào Supplier không có nghĩa phải sao chép toàn bộ mô hình của upstream.
+Downstream must retain decision-making authority over how data is used in its model. Depending on a Supplier does not mean copying upstream's entire model.
 
-### 2.3. Trách nhiệm chung
+### 2.3. Shared Responsibilities
 
-Hai bên cần thống nhất:
+Both sides must align on:
 
-- Mục tiêu nghiệp vụ mà tích hợp hỗ trợ.
-- Thuật ngữ và ngữ nghĩa của dữ liệu trao đổi.
-- Hợp đồng, quy tắc tương thích và cách thông báo thay đổi.
-- Mức độ ưu tiên và lộ trình đáp ứng yêu cầu.
-- Cách kiểm thử, xử lý sự cố và giải quyết bất đồng.
+- The business objective supported by the integration.
+- Terminology and semantics of exchanged data.
+- Contracts, compatibility rules, and change notification methods.
+- Priorities and timelines for fulfilling requirements.
+- Approaches to testing, incident handling, and conflict resolution.
 
-Đây là quan hệ cộng tác có sự phụ thuộc. Nếu chỉ một bên hiểu hợp đồng, hoặc hợp đồng chỉ tồn tại trong đầu một vài lập trình viên, rủi ro tích hợp sẽ tăng theo thời gian.
+This is a dependent collaborative relationship. If only one side understands the contract, or if the contract exists only in a few developers' heads, integration risk grows over time.
 
-## 3. Thương lượng nhu cầu giữa Customer và Supplier
+## 3. Negotiating Needs Between Customer and Supplier
 
-Từ “thương lượng” trong Customer–Supplier không chỉ nói đến việc mặc cả thời gian hoặc chi phí. Hai bên cần làm rõ nhu cầu, giá trị, ảnh hưởng đến mô hình, khả năng thực hiện và thứ tự ưu tiên.
+The word "negotiating" in Customer–Supplier does not merely mean bargaining over time or cost. Both sides need to clarify needs, value, model impact, feasibility, and priority order.
 
-### 3.1. Downstream trình bày nhu cầu bằng ngữ cảnh nghiệp vụ
+### 3.1. Downstream Presents Needs with Business Context
 
-Một yêu cầu như “Catalog thêm trường `availableQuantity` vào API” chưa cho Supplier biết vì sao downstream cần dữ liệu đó, số lượng có ý nghĩa gì và có thể thay đổi theo thời điểm nào.
+A request like "Catalog should add an `availableQuantity` field to the API" does not tell the Supplier why downstream needs that data, what the number means, or at what moments it can change.
 
-Yêu cầu nên được diễn đạt đầy đủ hơn:
+The request should be phrased more completely:
 
-“Khi khách xác nhận đơn, Order cần biết sản phẩm có thể được bán hay không. Số lượng trong kho có thể thay đổi đồng thời do nhiều đơn hàng, vì vậy Order cần một kết quả giữ hàng có hiệu lực trong một khoảng thời gian, thay vì chỉ đọc một con số tồn kho tại thời điểm truy vấn.”
+"When a customer confirms an order, Order needs to know whether the product can be sold. Warehouse stock can change concurrently across multiple orders, so Order needs a reservation outcome valid for a set duration, rather than just reading a stock count at query time."
 
-Mô tả này giúp hai bên nhận ra rằng nhu cầu thực sự có thể là một hành vi `reserveInventory()` do Inventory sở hữu, chứ không phải chỉ thêm một trường số lượng vào Catalog.
+This description helps both sides realize the actual need might be a `reserveInventory()` behavior owned by Inventory, rather than just adding a quantity field to Catalog.
 
-### 3.2. Supplier đánh giá nhu cầu theo mô hình và năng lực của mình
+### 3.2. Supplier Evaluates Needs Against Its Model and Capacity
 
-Supplier cần xem yêu cầu có phù hợp với trách nhiệm và mô hình của mình không. Có thể hỏi:
+The Supplier needs to check whether the request fits its responsibilities and model. Questions to ask:
 
-- Yêu cầu có phản ánh một quy tắc mà Supplier sở hữu không?
-- Có khách hàng downstream nào khác cần cùng khả năng không?
-- Thêm trường hoặc hành vi mới có làm lộ chi tiết nội bộ không?
-- Có ảnh hưởng đến hiệu năng, bảo mật, dữ liệu hoặc khả năng tương thích không?
-- Có thể đáp ứng bằng hợp đồng hiện có hoặc một cách diễn đạt khác tốt hơn không?
-- Thời điểm nào có thể triển khai mà không gây rủi ro cho các bên đang sử dụng?
+- Does the request reflect a rule owned by the Supplier?
+- Do other downstream customers need the same capability?
+- Does adding the new field or behavior expose internal details?
+- Are there impacts on performance, security, data, or compatibility?
+- Can it be fulfilled via an existing contract or a better representation?
+- When can it be deployed without risking existing consumers?
 
-Supplier có thể đề xuất giải pháp khác với yêu cầu ban đầu nếu giải pháp đó đáp ứng mục tiêu nghiệp vụ và giữ được tính nhất quán của mô hình.
+The Supplier can propose an alternative solution to the initial request if that solution satisfies the business goal while preserving model consistency.
 
-### 3.3. Đánh giá mức độ ưu tiên và chi phí
+### 3.3. Evaluating Priority and Cost
 
-Hai bên nên làm rõ giá trị và chi phí của yêu cầu. Một cách trao đổi hữu ích là so sánh:
+Both sides should clarify the value and cost of the request. A useful comparison covers:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 | --- | --- |
-| Giá trị nghiệp vụ | Nếu đáp ứng, quy trình hoặc kết quả nào được cải thiện? |
-| Mức độ khẩn cấp | Có mốc kinh doanh, quy định hoặc phụ thuộc nào cần đáp ứng không? |
-| Phạm vi ảnh hưởng | Có bao nhiêu luồng và Bounded Context sử dụng khả năng này? |
-| Chi phí thay đổi | Cần thay đổi mô hình, dữ liệu, API, kiểm thử và vận hành ở đâu? |
-| Rủi ro | Nếu thay đổi sai hoặc chậm, hậu quả là gì? |
-| Phương án thay thế | Có thể điều chỉnh quy trình downstream hoặc dùng một hợp đồng hiện tại không? |
+| Business value | If fulfilled, which workflow or outcome improves? |
+| Urgency | Are there business milestones, regulations, or dependencies to meet? |
+| Impact scope | How many flows and Bounded Contexts use this capability? |
+| Change cost | Where must models, data, APIs, tests, and operations change? |
+| Risk | If changed incorrectly or late, what are the consequences? |
+| Alternatives | Can downstream's workflow be adjusted or an existing contract used? |
 
-Không nên ưu tiên chỉ dựa trên số lượng yêu cầu hoặc tiếng nói của đội lớn hơn. Mức ưu tiên cần dựa trên tác động nghiệp vụ, trách nhiệm của Supplier và ảnh hưởng đến các downstream khác.
+Prioritization should not rely solely on request volume or the loudest team. Priority must be based on business impact, Supplier responsibilities, and effects on other downstreams.
 
-### 3.4. Thống nhất kết quả thương lượng
+### 3.4. Agreeing on Negotiation Outcomes
 
-Kết quả có thể là:
+Outcomes may include:
 
-- Supplier cam kết cung cấp khả năng mới trong một phiên bản hoặc mốc cụ thể.
-- Hai bên thống nhất một giải pháp khác đáp ứng cùng nhu cầu.
-- Yêu cầu được chia thành nhiều giai đoạn để giảm rủi ro.
-- Downstream thay đổi quy trình hoặc mô hình của mình.
-- Yêu cầu được hoãn hoặc từ chối, kèm lý do và phương án thay thế nếu có.
+- Supplier commits to providing the new capability in a specific version or milestone.
+- Both sides agree on an alternative solution meeting the same need.
+- The requirement is split into phases to reduce risk.
+- Downstream adjusts its own workflow or model.
+- The request is deferred or declined, with reasons and alternatives if available.
 
-Điều quan trọng là quyết định phải rõ ràng: ai chịu trách nhiệm, hợp đồng thay đổi ra sao, bên nào cần sửa và cách xác nhận kết quả.
+What matters is clear decisions: who is responsible, how the contract changes, which side needs modifications, and how results are verified.
 
-## 4. Quyền ảnh hưởng và sự cân bằng trong quan hệ
+## 4. Influence and Balance in the Relationship
 
-Tên Customer–Supplier gợi ý rằng downstream có thể tác động đến kế hoạch của upstream, nhưng mức độ ảnh hưởng thực tế phụ thuộc vào quyền kiểm soát và bối cảnh tổ chức.
+The name Customer–Supplier suggests downstream can influence upstream's plans, yet actual influence depends on control and organizational context.
 
-### 4.1. Khi Customer có ảnh hưởng lớn
+### 4.1. When Customer Has Strong Influence
 
-Nếu Supplier được xây dựng chủ yếu để phục vụ một downstream quan trọng, Customer có thể có ảnh hưởng đáng kể đến thứ tự ưu tiên. Ví dụ, một nền tảng thanh toán nội bộ được xây để phục vụ hệ thống bán hàng chủ lực; thay đổi ở Order có thể là ưu tiên cao trong kế hoạch của Payment.
+If the Supplier is built primarily to serve one critical downstream, the Customer may hold substantial sway over prioritization. For example, an internal payment platform built to serve the flagship sales system; changes in Order may become top priorities in Payment's plan.
 
-Trong tình huống này, Supplier cần chủ động hiểu lộ trình của Customer và đưa nhu cầu vào kế hoạch. Tuy nhiên, Customer vẫn cần tôn trọng trách nhiệm của Supplier đối với mô hình và chất lượng dịch vụ.
+In this situation, the Supplier needs to proactively understand the Customer's roadmap and incorporate needs into plans. Still, the Customer must respect the Supplier's accountability for its model and service quality.
 
-### 4.2. Khi Supplier phục vụ nhiều Customer
+### 4.2. When Supplier Serves Multiple Customers
 
-Một nền tảng danh mục dùng chung có thể phục vụ Order, Search, Recommendation và Reporting. Mỗi downstream có nhu cầu khác nhau. Supplier phải cân bằng các yêu cầu, tránh thiết kế mô hình chỉ tối ưu cho một bên rồi gây khó cho những bên còn lại.
+A shared catalog platform might serve Order, Search, Recommendation, and Reporting. Each downstream has different needs. The Supplier must balance requests, avoiding designing a model optimized solely for one party that creates hardship for others.
 
-Customer cần mô tả giá trị và phạm vi của yêu cầu để Supplier có thể so sánh với nhu cầu chung. Có thể cần một đại diện sản phẩm hoặc cơ chế quản trị API để quyết định ưu tiên.
+Customers need to describe the value and scope of requests so the Supplier can compare them against collective needs. A product representative or API governance mechanism may be needed to decide priorities.
 
-### 4.3. Khi Supplier có quyền kiểm soát lớn
+### 4.3. When Supplier Holds Dominant Control
 
-Nếu downstream không có nhiều lựa chọn thay thế, Supplier có thể quyết định mô hình và lịch phát hành mà ít cân nhắc nhu cầu của downstream. Downstream thường phải thích nghi, tự xây lớp chuyển đổi hoặc trì hoãn tính năng.
+If downstream lacks alternatives, the Supplier might dictate models and release schedules with little regard for downstream needs. Downstream then often has to adapt, build translation layers itself, or delay features.
 
-Đây là dấu hiệu quan hệ Customer–Supplier chưa cân bằng. Hai bên có thể cần thương lượng lại mức cam kết, cơ chế tham gia lập kế hoạch, lộ trình thay đổi hoặc xem xét một cách bảo vệ mô hình downstream.
+This is a sign of an imbalanced Customer–Supplier relationship. Both sides may need to renegotiate commitment levels, planning participation mechanisms, change roadmaps, or consider ways to protect downstream's model.
 
-### 4.4. Khi quan hệ không còn phù hợp
+### 4.4. When the Relationship No Longer Fits
 
-Nếu hai bên không thể thống nhất ưu tiên, Supplier liên tục thay đổi hợp đồng hoặc Customer phải phụ thuộc vào các chi tiết nội bộ không ổn định, nhóm nên đánh giá lại kiểu quan hệ trong Context Map. Có thể cần một cơ chế khác như Conformist, Anti-Corruption Layer hoặc Partnership tùy quyền kiểm soát và mức độ cộng tác thực tế.
+If the two sides cannot align on priorities, the Supplier continually breaks contracts, or the Customer must rely on unstable internal details, teams should re-evaluate the relationship type in the Context Map. Another mechanism like Conformist, Anti-Corruption Layer, or Partnership may be needed depending on actual control and collaboration levels.
 
-Không nên gắn nhãn Customer–Supplier chỉ vì một bên gọi API của bên kia. Nhãn cần phản ánh cách hai đội phối hợp và quyền ảnh hưởng đến kế hoạch phát triển.
+Do not label a relationship Customer–Supplier merely because one side calls the other's API. The label must reflect how the two teams coordinate and influence development plans.
 
-## 5. Hợp đồng tích hợp giữa hai bên
+## 5. Integration Contracts Between Two Parties
 
-Customer–Supplier cần một hợp đồng đủ rõ để downstream sử dụng năng lực mà không phải đoán cấu trúc hoặc ngữ nghĩa. Hợp đồng có thể là API, sự kiện, message schema, file trao đổi hoặc một giao diện nội bộ. Công nghệ cụ thể không quyết định bản chất của quan hệ.
+Customer–Supplier requires a contract clear enough for downstream to use the capability without guessing structures or semantics. Contracts can be APIs, events, message schemas, exchange files, or internal interfaces. Specific technology does not determine the nature of the relationship.
 
-### 5.1. Hợp đồng cần mô tả điều gì?
+### 5.1. What Should a Contract Describe?
 
-Tùy loại tích hợp, hợp đồng thường cần xác định:
+Depending on integration type, a contract typically needs to specify:
 
-- **Ngữ nghĩa:** mỗi trường, trạng thái, lệnh và sự kiện đại diện cho điều gì.
-- **Định dạng:** kiểu dữ liệu, cấu trúc, đơn vị đo, múi giờ, quy tắc mã hóa và trường bắt buộc.
-- **Định danh:** cách nhận diện thực thể và cách tham chiếu qua ranh giới.
-- **Điều kiện:** tiền đề, bất biến, giới hạn và quy tắc xác thực.
-- **Kết quả:** phản hồi thành công, từ chối nghiệp vụ và lỗi kỹ thuật.
-- **Thời gian:** thời hạn phản hồi, độ trễ dữ liệu, thời điểm hiệu lực và cách xử lý dữ liệu đến muộn.
-- **Tương thích:** cách thêm, bỏ hoặc đổi trường; phiên bản và thời gian hỗ trợ phiên bản cũ.
-- **Vận hành:** giới hạn tải, bảo mật, khả năng quan sát, retry và xử lý sự cố.
+- **Semantics:** what each field, status, command, and event represents.
+- **Format:** data types, structures, units of measure, time zones, encoding rules, and required fields.
+- **Identifiers:** how entities are identified and referenced across boundaries.
+- **Conditions:** preconditions, invariants, limits, and validation rules.
+- **Outcomes:** success responses, business rejections, and technical errors.
+- **Timing:** response deadlines, data latency, effective times, and late-data handling.
+- **Compatibility:** adding, removing, or changing fields; versioning and legacy support windows.
+- **Operations:** rate limits, security, observability, retries, and incident handling.
 
-Hợp đồng tốt phải giúp downstream hiểu được ý nghĩa của dữ liệu, không chỉ biết JSON có những thuộc tính nào.
+A good contract enables downstream to understand data meaning, not just which properties exist in JSON.
 
-### 5.2. Ví dụ hợp đồng giữ hàng
+### 5.2. Example Stock Reservation Contract
 
-Giả sử Order cần yêu cầu Inventory giữ một số lượng sản phẩm. Hợp đồng minh họa có thể là:
+Suppose Order needs to ask Inventory to hold a quantity of products. An illustrative contract could be:
 
 ```json
 {
@@ -206,176 +206,176 @@ Giả sử Order cần yêu cầu Inventory giữ một số lượng sản ph�
 }
 ```
 
-Đầu ra có thể cho biết việc giữ hàng đã được chấp nhận hoặc bị từ chối vì không đủ lượng hàng. Trong hợp đồng thực tế, cần quy định rõ `expiresAt` là thời điểm hết hạn theo UTC, `reservationId` dùng để truy vấn hoặc giải phóng giữ hàng, và yêu cầu lặp có được xử lý idempotent hay không.
+Output can indicate whether the hold was accepted or rejected due to insufficient stock. In a real contract, clearly specify that `expiresAt` is a UTC expiration timestamp, `reservationId` is used to query or release holds, and whether duplicate requests are handled idempotently.
 
-Điểm quan trọng là Order không tự đọc hoặc sửa bảng tồn kho của Inventory. Order gửi yêu cầu theo hợp đồng, còn Inventory quyết định có thể giữ hàng hay không vì Inventory sở hữu quy tắc và dữ liệu tồn kho.
+The key point is that Order does not read or update Inventory's stock tables directly. Order sends a request per contract, while Inventory decides whether stock can be reserved because Inventory owns inventory rules and data.
 
-### 5.3. Phân biệt hợp đồng công khai và mô hình nội bộ
+### 5.3. Distinguishing Public Contracts from Internal Models
 
-Supplier không cần công khai toàn bộ Entity, bảng dữ liệu hoặc cấu trúc nội bộ. Hợp đồng chỉ nên cung cấp thông tin và hành vi cần thiết cho downstream. Việc này giúp Supplier thay đổi cách lưu trữ hoặc tổ chức nội bộ mà không buộc mọi Customer thay đổi theo.
+The Supplier does not need to expose all Entities, database tables, or internal structures. The contract should only provide information and behaviors needed by downstream. This allows the Supplier to alter internal storage or organization without forcing every Customer to change along.
 
-Downstream có thể chuyển đổi hợp đồng sang mô hình riêng bằng adapter hoặc lớp ánh xạ. Ví dụ, Inventory trả về `ReservationAccepted`; Order có thể chuyển thành trạng thái nội bộ `WAITING_FOR_PAYMENT` nếu quy tắc của Order yêu cầu thanh toán sau khi giữ hàng.
+Downstream can translate the contract into its own model via adapters or mapping layers. For example, Inventory returns `ReservationAccepted`; Order can translate that into internal status `WAITING_FOR_PAYMENT` if Order's rules require payment after stock reservation.
 
-### 5.4. Kiểm soát thay đổi hợp đồng
+### 5.4. Controlling Contract Changes
 
-Thay đổi hợp đồng cần được xem xét theo mức ảnh hưởng:
+Contract changes should be assessed by impact level:
 
-- Thêm trường tùy chọn có thể tương thích với downstream hiện tại nếu các bên xử lý đúng trường chưa biết.
-- Đổi tên hoặc xóa trường thường là thay đổi phá vỡ tương thích.
-- Thay đổi ý nghĩa của một trạng thái có thể nguy hiểm ngay cả khi cấu trúc JSON không đổi.
-- Thay đổi thứ tự hoặc thời điểm phát sự kiện có thể làm sai quy trình downstream.
+- Adding optional fields can remain compatible with existing downstreams if parties handle unknown fields properly.
+- Renaming or removing fields is usually a breaking change.
+- Changing the meaning of a status can be dangerous even when JSON structure stays identical.
+- Changing event ordering or emission timing can break downstream workflows.
 
-Supplier nên công bố kế hoạch thay đổi và thời hạn hỗ trợ phiên bản cũ. Downstream nên kiểm thử hợp đồng và tránh phụ thuộc vào chi tiết không được cam kết.
+The Supplier should publish change plans and legacy version support deadlines. Downstream should run contract tests and avoid relying on uncommitted details.
 
-## 6. Quy trình phối hợp Customer–Supplier
+## 6. Customer–Supplier Collaboration Process
 
-Một quy trình phối hợp có thể triển khai theo các bước sau:
+A collaborative workflow can be executed in the following steps:
 
-### Bước 1: Downstream ghi nhận nhu cầu
+### Step 1: Downstream Records the Need
 
-Customer mô tả tình huống nghiệp vụ, kết quả mong muốn, dữ liệu cần dùng, thời điểm cần có và ảnh hưởng nếu không đáp ứng. Kèm theo ví dụ thực tế hoặc kiểm thử mong đợi.
+Customer describes the business scenario, desired outcome, needed data, target availability date, and impact if unmet. Attach real examples or expected tests.
 
-### Bước 2: Hai bên xác nhận phạm vi sở hữu
+### Step 2: Both Sides Confirm Ownership Scope
 
-Xác định quy tắc nào thuộc Supplier, quy tắc nào thuộc Customer và dữ liệu nào là nguồn sự thật. Nếu yêu cầu liên quan đến quyết định mà Supplier không sở hữu, cần chuyển đúng bên hoặc thiết kế hợp tác với ngữ cảnh có trách nhiệm.
+Identify which rules belong to the Supplier, which belong to the Customer, and which data is the source of truth. If the request touches a decision the Supplier does not own, route it to the right party or design collaboration with the responsible context.
 
-### Bước 3: Cùng phân tích hợp đồng và phương án
+### Step 3: Jointly Analyze Contract and Options
 
-Hai bên làm rõ ngữ nghĩa, cách trao đổi, lỗi, tính nhất quán và ảnh hưởng đến các Customer khác. Supplier đề xuất phương án; Customer xác nhận phương án đó đáp ứng tình huống nghiệp vụ.
+Both sides clarify semantics, communication methods, errors, consistency, and impact on other Customers. The Supplier proposes an approach; the Customer confirms it satisfies the business scenario.
 
-### Bước 4: Thương lượng ưu tiên và lộ trình
+### Step 4: Negotiate Priorities and Roadmap
 
-Thống nhất mức ưu tiên, phiên bản, mốc phát hành, khả năng tương thích và nguồn lực cần thiết. Nếu chưa thể đáp ứng, ghi rõ phương án tạm thời và rủi ro.
+Align on priority level, version, release milestone, compatibility, and required resources. If unable to fulfill yet, record workarounds and risks.
 
-### Bước 5: Phát triển và kiểm thử hợp đồng
+### Step 5: Develop and Test the Contract
 
-Supplier triển khai thay đổi trong phạm vi của mình. Hai bên dùng ví dụ chung, contract test hoặc môi trường tích hợp để kiểm chứng ngữ nghĩa và hành vi. Downstream kiểm tra khả năng tương thích của mô hình nội bộ.
+The Supplier implements changes within its scope. Both sides use shared examples, contract tests, or integration environments to verify semantics and behavior. Downstream verifies compatibility with its internal model.
 
-### Bước 6: Phát hành và theo dõi
+### Step 6: Release and Monitor
 
-Supplier thông báo thay đổi, hướng dẫn nâng cấp và theo dõi lỗi tích hợp. Customer triển khai theo lộ trình, quan sát kết quả và phản hồi các trường hợp chưa được xử lý.
+The Supplier announces changes, provides upgrade guides, and monitors integration errors. The Customer deploys per plan, observes outcomes, and reports unhandled cases.
 
-### Bước 7: Rút kinh nghiệm và điều chỉnh quan hệ
+### Step 7: Reflect and Adjust the Relationship
 
-Sau một số lần tích hợp, hai bên đánh giá cơ chế thương lượng có hiệu quả không, nhu cầu có được phản hồi đúng mức không và hợp đồng có ổn định không. Nếu cách phối hợp không còn phù hợp, cập nhật Context Map hoặc thỏa thuận vận hành.
+After several integrations, both sides evaluate whether negotiation is effective, needs are adequately addressed, and contracts are stable. If collaboration no longer fits, update the Context Map or operational agreements.
 
 ```mermaid
 sequenceDiagram
     participant D as Customer / Downstream
     participant U as Supplier / Upstream
-    D->>U: Nêu tình huống và nhu cầu nghiệp vụ
-    U->>D: Làm rõ phạm vi, quy tắc và hợp đồng hiện tại
-    D->>U: Xác nhận giá trị, ưu tiên và ví dụ
-    U->>D: Đề xuất phương án và lộ trình
-    D->>U: Thống nhất hợp đồng và tiêu chí chấp nhận
-    U->>U: Phát triển và kiểm thử năng lực cung cấp
-    U-->>D: Phát hành phiên bản / thông báo thay đổi
-    D->>U: Kiểm thử tích hợp và phản hồi
+    D->>U: State business scenario and need
+    U->>D: Clarify scope, rules, and current contract
+    D->>U: Confirm value, priority, and examples
+    U->>D: Propose approach and roadmap
+    D->>U: Align on contract and acceptance criteria
+    U->>U: Develop and test provided capability
+    U-->>D: Release version / announce changes
+    D->>U: Integration testing and feedback
 ```
 
-Quy trình không nhất thiết cần một cuộc họp riêng cho mỗi yêu cầu. Có thể dùng backlog chung, tài liệu API, contract test và kênh trao đổi kỹ thuật. Điều quan trọng là có nơi ghi nhận quyết định và người chịu trách nhiệm.
+The process does not necessarily require a separate meeting for every request. Shared backlogs, API docs, contract tests, and technical communication channels can be used. What matters is having a place where decisions and accountable owners are recorded.
 
-## 7. Ví dụ xuyên suốt: Catalog cung cấp dữ liệu cho Order
+## 7. End-to-End Example: Catalog Supplying Data to Order
 
-Giả sử một hệ thống thương mại điện tử có hai Bounded Context:
+Suppose an e-commerce system has two Bounded Contexts:
 
-- `Catalog Context` quản lý thông tin sản phẩm để hiển thị và tìm kiếm.
-- `Order Context` quản lý đơn hàng và cần ghi nhận sản phẩm mà khách đã chọn.
+- `Catalog Context` manages product information for display and search.
+- `Order Context` manages orders and needs to record products selected by customers.
 
-Ban đầu Order lấy trực tiếp thông tin từ Catalog, gồm `productId`, tên và giá hiện tại. Khi Catalog cập nhật tên hoặc giá, lịch sử đơn hàng cũ cũng bị hiển thị theo dữ liệu mới. Nhóm phát hiện vấn đề khi bộ phận hỗ trợ cần giải thích số tiền khách đã đồng ý thanh toán tại thời điểm đặt hàng.
+Initially, Order pulled information directly from Catalog, including `productId`, name, and current price. When Catalog updated a name or price, historical orders displayed the new data too. The team caught the problem when support needed to explain the exact amount a customer agreed to pay at order placement time.
 
-### 7.1. Customer nêu nhu cầu
+### 7.1. Customer States the Need
 
-Order là downstream và mô tả tình huống:
+Order is downstream and describes the scenario:
 
-“Khi khách đặt hàng, Order cần lưu lại mô tả sản phẩm và giá đã được áp dụng cho giao dịch đó. Sau này Catalog có thể đổi tên, hình ảnh hoặc giá niêm yết, nhưng lịch sử đơn phải phản ánh thông tin tại thời điểm đặt.”
+"When a customer places an order, Order needs to store the product description and price applied to that transaction. Later, Catalog might change the name, image, or list price, yet order history must reflect the information at the time of ordering."
 
-Yêu cầu này cho thấy Order cần một ảnh chụp dữ liệu phù hợp cho giao dịch, chứ không cần Catalog ngừng cập nhật sản phẩm.
+This requirement shows Order needs a data snapshot suited to transactions, not for Catalog to stop updating products.
 
-### 7.2. Supplier làm rõ trách nhiệm
+### 7.2. Supplier Clarifies Responsibilities
 
-Catalog xác nhận mình sở hữu thông tin sản phẩm hiện tại, bao gồm tên hiển thị và giá niêm yết. Catalog không sở hữu giá cuối cùng mà Order áp dụng sau khuyến mãi hoặc điều kiện của giao dịch. Hai bên thống nhất hợp đồng cung cấp thông tin cần thiết tại thời điểm tạo đơn.
+Catalog confirms it owns current product information, including display name and list price. Catalog does not own the final price Order applies after promotions or transaction conditions. Both sides agree on a contract providing needed details at order creation time.
 
-Order lưu `productId`, tên sản phẩm tại thời điểm đặt và giá giao dịch được xác định theo chính sách Order. Catalog tiếp tục quản lý thông tin hiện tại của sản phẩm.
+Order stores `productId`, product name at order time, and the transaction price determined per Order policy. Catalog continues managing current product information.
 
-### 7.3. Thống nhất hợp đồng và mô hình
+### 7.3. Aligning on Contract and Model
 
-Hợp đồng có thể cung cấp dữ liệu sản phẩm theo phiên bản hoặc một kết quả báo giá có thời hạn. Hai bên cần làm rõ giá nào do Catalog cung cấp, giá nào do Pricing hoặc Order tính, thời điểm dữ liệu có hiệu lực và cách xử lý khi sản phẩm ngừng bán.
+The contract can supply versioned product data or a time-limited quote outcome. Both sides must clarify which price Catalog supplies, which price Pricing or Order computes, when data takes effect, and how discontinued products are handled.
 
-Mô hình Order có thể dùng Value Object như `OrderLineSnapshot` hoặc các thuộc tính bất biến trên `OrderLine` để giữ dữ liệu giao dịch. Catalog không cần biết toàn bộ cấu trúc nội bộ của Order.
+Order's model can use a Value Object like `OrderLineSnapshot` or immutable attributes on `OrderLine` to hold transaction data. Catalog does not need to know Order's internal structure.
 
-### 7.4. Kiểm chứng kết quả
+### 7.4. Verifying Outcomes
 
-Hai bên thống nhất các trường hợp:
+Both sides agree on scenarios:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Khách đặt hàng với giá hiện tại | Order lưu giá được áp dụng cho giao dịch. |
-| Catalog đổi tên sản phẩm sau khi đặt | Đơn hàng cũ vẫn hiển thị tên đã ghi nhận tại thời điểm đặt. |
-| Catalog thay đổi giá niêm yết | Giá giao dịch của đơn cũ không tự thay đổi. |
-| Sản phẩm ngừng bán trước khi đặt | Order không thể tạo đơn hợp lệ cho sản phẩm đó theo chính sách. |
+| Customer places order at current price | Order stores the price applied to the transaction. |
+| Catalog renames product after ordering | Old orders still display the name recorded at order time. |
+| Catalog changes list price | Transaction prices of old orders do not automatically change. |
+| Product discontinued before ordering | Order cannot create a valid order for that product per policy. |
 
-Các ví dụ này có thể trở thành kiểm thử hợp đồng và kiểm thử nghiệp vụ của Order. Kết quả là hai ngữ cảnh có hợp đồng rõ ràng, mỗi bên giữ quyền sở hữu mô hình và dữ liệu của mình.
+These examples can become contract tests and business tests for Order. As a result, the two contexts have a clear contract, with each side retaining ownership of its model and data.
 
-## 8. Customer–Supplier và các kiểu quan hệ Context Map khác
+## 8. Customer–Supplier vs. Other Context Map Relationship Types
 
-Customer–Supplier có thể bị nhầm với một số quan hệ khác vì đều mô tả việc một ngữ cảnh phụ thuộc ngữ cảnh khác. Tuy nhiên, điểm khác biệt nằm ở mức độ hợp tác và quyền ảnh hưởng.
+Customer–Supplier can be confused with several other relationships because all describe one context depending on another. However, the difference lies in collaboration levels and influence.
 
-| Quan hệ | Đặc điểm chính | Khi nào phù hợp |
+| Relationship | Key Characteristics | When Suitable |
 | --- | --- | --- |
-| **Customer–Supplier** | Downstream nêu nhu cầu và có thể ảnh hưởng đến ưu tiên của upstream; hai bên thương lượng hợp đồng và kế hoạch. | Hai đội có khả năng phối hợp và Supplier có thể cân nhắc nhu cầu của Customer. |
-| **Conformist** | Downstream chấp nhận mô hình và hợp đồng của upstream, ít có khả năng tác động đến quyết định của upstream. | Supplier có quyền kiểm soát lớn hoặc là nền tảng bên ngoài mà Customer khó thay đổi. |
-| **Partnership** | Hai đội phụ thuộc lẫn nhau và phối hợp chặt để đạt mục tiêu chung; kế hoạch thay đổi cần được đồng bộ. | Hai ngữ cảnh có thể cùng ảnh hưởng đến kết quả và cần điều chỉnh theo nhau. |
-| **Anti-Corruption Layer (ACL)** | Downstream tạo lớp chuyển đổi để bảo vệ mô hình nội bộ khỏi mô hình upstream không phù hợp. | Cần tiêu thụ một mô hình bên ngoài nhưng không muốn để mô hình đó chi phối ngôn ngữ nội bộ. |
+| **Customer–Supplier** | Downstream states needs and can influence upstream priorities; both sides negotiate contracts and plans. | Both teams can collaborate and Supplier can factor in Customer needs. |
+| **Conformist** | Downstream accepts upstream's model and contract, with little ability to influence upstream decisions. | Supplier holds dominant control or is an external platform hard for Customer to change. |
+| **Partnership** | Two teams depend on each other and coordinate tightly toward shared goals; change plans must stay synchronized. | Both contexts jointly influence outcomes and must adjust to each other. |
+| **Anti-Corruption Layer (ACL)** | Downstream builds a translation layer to protect its internal model from an unsuitable upstream model. | Need to consume an external model without letting it dominate internal language. |
 
-Các quan hệ này không nhất thiết loại trừ nhau ở mọi cấp độ. Ví dụ, hai đội có thể có cơ chế Customer–Supplier trong lập kế hoạch nhưng downstream vẫn dùng ACL để chuyển đổi mô hình. Tuy nhiên, khi vẽ Context Map, cần mô tả đúng quan hệ chi phối giữa hai ngữ cảnh thay vì gắn nhiều nhãn mà không giải thích.
+These relationships are not strictly mutually exclusive at every level. For example, two teams may use a Customer–Supplier mechanism in planning while downstream still uses an ACL to translate the model. Still, when drawing a Context Map, depict the dominant relationship between two contexts rather than stacking multiple unexplained labels.
 
-## 9. Rủi ro và cách xử lý khi phối hợp không hiệu quả
+## 9. Risks and How to Handle Ineffective Collaboration
 
-### 9.1. Supplier không phản hồi nhu cầu của Customer
+### 9.1. Supplier Does Not Respond to Customer Needs
 
-Downstream liên tục gửi yêu cầu nhưng không biết yêu cầu có được xem xét hay không. Hai bên nên thống nhất kênh tiếp nhận, người quyết định, tiêu chí ưu tiên và cách thông báo khi từ chối hoặc trì hoãn. Nếu Supplier không thể phục vụ nhu cầu riêng, downstream cần đánh giá mức độ phụ thuộc và phương án bảo vệ mô hình.
+Downstream repeatedly submits requests without knowing whether they are considered. Both sides should agree on intake channels, decision-makers, priority criteria, and notification when declining or deferring. If the Supplier cannot serve specialized needs, downstream must evaluate dependency levels and ways to protect its model.
 
-### 9.2. Customer yêu cầu chi tiết nội bộ
+### 9.2. Customer Demands Internal Details
 
-Downstream có thể yêu cầu truy cập bảng dữ liệu, trường nội bộ hoặc trạng thái kỹ thuật của Supplier. Supplier nên hỏi mục tiêu nghiệp vụ phía sau yêu cầu và cung cấp một hợp đồng ổn định phù hợp hơn. Hợp đồng không nên biến chi tiết triển khai thành cam kết công khai nếu downstream không thực sự cần.
+Downstream may demand access to database tables, internal fields, or technical statuses of the Supplier. The Supplier should ask for the business goal behind the request and provide a more suitable stable contract. Contracts should not turn implementation details into public commitments if downstream does not genuinely need them.
 
-### 9.3. Hợp đồng thay đổi mà không thông báo
+### 9.3. Contract Changes Without Notification
 
-Một thay đổi nhỏ về ngữ nghĩa có thể làm downstream xử lý sai dù API vẫn trả mã HTTP thành công. Hai bên cần versioning hoặc chính sách tương thích, thông báo trước, contract test và thời gian chuyển đổi.
+A minor semantic change can cause downstream to misprocess even when the API still returns HTTP success codes. Both sides need versioning or compatibility policies, advance notice, contract tests, and migration periods.
 
-### 9.4. Downstream phụ thuộc vào nhiều Supplier
+### 9.4. Downstream Depends on Multiple Suppliers
 
-Một ngữ cảnh có thể tiêu thụ dữ liệu từ nhiều upstream. Khi các nguồn cung cấp có độ trễ hoặc định nghĩa khác nhau, downstream cần xác định nguồn sự thật cho từng khái niệm, cách hợp nhất dữ liệu và cách xử lý khi một nguồn không sẵn sàng.
+A context may consume data from several upstreams. When sources have differing latencies or definitions, downstream needs to identify the source of truth for each concept, how data is merged, and how to handle an unavailable source.
 
-### 9.5. Supplier có nhiều Customer với nhu cầu xung đột
+### 9.5. Supplier Has Multiple Customers with Conflicting Needs
 
-Supplier cần tránh thêm mọi yêu cầu thành một mô hình chung phức tạp. Có thể cung cấp một hợp đồng lõi ổn định và các khả năng mở rộng có kiểm soát. Nếu nhu cầu thực sự thuộc các miền khác nhau, cần đánh giá việc tách mô hình hoặc Bounded Context.
+The Supplier must avoid stuffing every request into a complex shared model. It can provide a stable core contract alongside controlled extension capabilities. If needs truly belong to different domains, evaluate splitting models or Bounded Contexts.
 
-### 9.6. Không có người chịu trách nhiệm cho quyết định
+### 9.6. Nobody Accountable for Decisions
 
-Khi hai bên cùng tham gia nhưng không ai có quyền chốt ngữ nghĩa hoặc lịch thay đổi, quyết định dễ bị trì hoãn. Cần xác định người sở hữu mô hình, người phê duyệt hợp đồng và người chịu trách nhiệm cho mỗi lần phát hành.
+When both sides participate yet nobody has authority to finalize semantics or change schedules, decisions stall. Identify the model owner, contract approver, and release owner for each deployment.
 
-## 10. Checklist thiết lập quan hệ Customer–Supplier
+## 10. Checklist for Establishing a Customer–Supplier Relationship
 
-Trước khi đưa một quan hệ vào Context Map hoặc thay đổi hợp đồng, nhóm có thể kiểm tra:
+Before adding a relationship to a Context Map or modifying a contract, teams can check:
 
-- [ ] Đã xác định rõ Bounded Context upstream và downstream.
-- [ ] Đã mô tả năng lực hoặc dữ liệu mà Supplier cung cấp.
-- [ ] Đã làm rõ nhu cầu nghiệp vụ và tình huống sử dụng của Customer.
-- [ ] Hai bên hiểu ai sở hữu dữ liệu và quy tắc liên quan.
-- [ ] Ngữ nghĩa của các trường, trạng thái, lệnh và sự kiện đã được thống nhất.
-- [ ] Hợp đồng nêu rõ lỗi, điều kiện, thời gian và khả năng tương thích.
-- [ ] Có cơ chế để Customer nêu nhu cầu và ảnh hưởng đến ưu tiên của Supplier.
-- [ ] Có cách đánh giá yêu cầu xung đột giữa nhiều Customer.
-- [ ] Có kế hoạch thông báo, kiểm thử và chuyển đổi khi hợp đồng thay đổi.
-- [ ] Có người chịu trách nhiệm cho quyết định và xử lý sự cố.
-- [ ] Context Map phản ánh đúng quan hệ phối hợp thực tế.
+- [ ] Clearly identified upstream and downstream Bounded Contexts.
+- [ ] Described the capability or data provided by the Supplier.
+- [ ] Clarified Customer's business needs and usage scenarios.
+- [ ] Both sides understand who owns the data and related rules.
+- [ ] Semantics of fields, statuses, commands, and events are aligned.
+- [ ] Contract clearly specifies errors, conditions, timing, and compatibility.
+- [ ] Mechanism exists for Customer to voice needs and influence Supplier priorities.
+- [ ] Way exists to evaluate conflicting requests across multiple Customers.
+- [ ] Plan exists for notifications, testing, and migration when contracts change.
+- [ ] Accountable owners exist for decisions and incident handling.
+- [ ] Context Map accurately reflects actual collaboration relationships.
 
-Checklist là điểm bắt đầu cho cuộc trao đổi. Một quan hệ chỉ thực sự hiệu quả khi hai bên duy trì được sự minh bạch về nhu cầu, quyền sở hữu, cam kết và thay đổi.
+A checklist is a starting point for conversation. A relationship is only truly effective when both sides maintain transparency around needs, ownership, commitments, and changes.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Customer–Supplier mô tả quan hệ giữa một Bounded Context cung cấp năng lực và một Bounded Context sử dụng năng lực đó. Supplier là upstream, sở hữu mô hình và hợp đồng cung cấp; Customer là downstream, diễn đạt nhu cầu và kiểm chứng đầu ra trong nghiệp vụ của mình. Hai bên cần thương lượng về giá trị, phạm vi, ưu tiên, hợp đồng và lộ trình thay đổi.
+Customer–Supplier describes a relationship between a Bounded Context providing a capability and a Bounded Context using that capability. The Supplier is upstream, owning the provided model and contract; the Customer is downstream, expressing needs and verifying outputs within its business domain. Both sides must negotiate value, scope, priorities, contracts, and change roadmaps.
 
-Quan hệ này hiệu quả khi nhu cầu của downstream được cân nhắc, upstream giữ được tính nhất quán của mô hình và cả hai hiểu rõ trách nhiệm của mình. Context Map vì thế không chỉ là sơ đồ các mũi tên phụ thuộc; nó còn thể hiện cách các đội phối hợp và quản lý thay đổi. Khi quyền ảnh hưởng hoặc mức độ cộng tác thay đổi, nhóm cần đánh giá lại quan hệ Customer–Supplier và lựa chọn cách bảo vệ mô hình phù hợp.
+This relationship works when downstream's needs are considered, upstream maintains model consistency, and both clearly understand their responsibilities. A Context Map is therefore not just a diagram of dependency arrows; it shows how teams coordinate and manage change. When influence or collaboration levels shift, teams must re-evaluate the Customer–Supplier relationship and choose appropriate ways to protect models.

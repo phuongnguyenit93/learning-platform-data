@@ -1,99 +1,99 @@
-# Trạng thái có thể gộp và xử lý dữ liệu theo nhiều phần
+# Mergeable State and Multi-Partition Data Processing
 
-Trong thuật toán **trực tuyến và luồng (online/streaming algorithms)**, dữ liệu có thể quá lớn để đưa vào một mảng, đến dần theo thời gian hoặc được chia thành hàng nghìn khối trên nhiều máy. Ta thường muốn xử lý từng phần và chỉ giữ lại một **trạng thái tóm tắt**, sau đó **gộp các trạng thái** để có kết quả như khi xử lý toàn bộ dữ liệu.
+In **online/streaming algorithms**, data may be too large for one array, arrive gradually over time, or be split across thousands of chunks on many machines. We often want to process each partition independently and retain only a **summary state**, then **merge those states** to obtain the same result as processing the entire dataset together.
 
-Ví dụ: thay vì đọc tất cả hóa đơn rồi tính tổng, mỗi worker có thể lưu `(số lượng, tổng tiền)` cho một phần dữ liệu; các trạng thái được cộng lại để cho tổng toàn cục. Nhưng không phải mọi thống kê đều gộp được bằng cách lấy **trung bình các trung bình**; không phải mọi phép gộp đều cho phép **đảo thứ tự các khối**; và không phải cứ chia luồng thành nhiều phần thì bộ nhớ sẽ tự động giảm.
+For example, instead of reading all invoices to compute a total, each worker can store `(count, totalAmount)` for a chunk of data; those states are summed to yield the global total. Yet not every statistic merges by **averaging chunk averages**; not every merge permits **reordering chunks**; and splitting a stream into many chunks does not automatically reduce memory.
 
-Bài thuộc nhóm **Trực tuyến và luồng** của **Computer Science Algorithms**, tập trung vào **trạng thái có thể gộp (mergeable state/summary)** và phương pháp **chunked processing, streaming, parallel reduction, MapReduce**. Ta sẽ xây dựng đại số gộp từ **phần tử đơn vị và tính kết hợp**, phân biệt **tính giao hoán với bảo toàn thứ tự**, rồi áp dụng cho:
-- Đếm, tổng, min/max, trung bình và phương sai chính xác;
-- Bảng tần suất/đếm phần tử khác nhau;
-- **Top-k** có giới hạn bộ nhớ và bảo toàn số lần xuất hiện;
-- **Độ dài đoạn liên tiếp** (prefix/suffix/best) phụ thuộc thứ tự dữ liệu;
-- Các sketch xấp xỉ, độ bất định, tính đúng khi chunk bị gửi lại hoặc đến muộn.
+This lesson belongs to the **Online and Streaming** group of **Computer Science Algorithms**, focusing on **mergeable state/summary** and **chunked processing, streaming, parallel reduction, and MapReduce**. We build merge algebra from **identity elements and associativity**, distinguish **commutativity from order preservation**, and apply it to:
+- Exact count, sum, min/max, mean, and variance;
+- Frequency tables / distinct element counting;
+- **Top-k** with bounded memory preserving multiplicity;
+- **Contiguous run length** (prefix/suffix/best) depending on data order;
+- Approximate sketches, uncertainty, and correctness when chunks arrive late or get retried.
 
-Bài có chương trình **Java 17 chạy độc lập**, sử dụng `BigInteger` cho các phép cộng/bình phương số nguyên để tránh tràn số, có code gộp trạng thái và stdout dự kiến. Phần kiểm chứng độc lập duyệt **1.093 chuỗi độ dài 0..6** trên tập giá trị `{-1,0,1}`, tương ứng **27.064 cách chia thành ba phần**, kiểm tra hai cách đặt ngoặc gộp và đối chiếu kết quả duyệt trực tiếp. Những thử nghiệm hữu hạn giúp phát hiện sai cài đặt; **chứng minh tính kết hợp** mới là cơ sở để dùng phép gộp cho mọi số lượng khối hợp lệ.
+The lesson includes a **standalone Java 17** program using `BigInteger` for integer sums and squares to prevent overflow, state-merging code, and expected stdout. Independent verification exhaustively checks **1,093 sequences of length 0..6** over `{-1,0,1}`, corresponding to **27,064 three-way splits**, testing both merge parenthesizations against direct traversal. Finite tests catch implementation bugs; **associativity proofs** establish the foundation for merging arbitrary numbers of valid chunks.
 
-## 1. Vấn đề: dữ liệu một luồng, nhiều phần, nhiều worker
+## 1. Problem: One Stream, Multiple Chunks, Multiple Workers
 
-Cho chuỗi đầu vào:
+Given an input sequence:
 
 \[
 X=[x_0,x_1,\ldots,x_{n-1}].
 \]
 
-Ta có thể nhận dữ liệu từng phần:
+Data may arrive in parts:
 
 \[
 X=A\mathbin{\|}B\mathbin{\|}C,
 \]
 
-trong đó `\|` ký hiệu **nối chuỗi theo thứ tự**, không phải phép OR logic. Một hàm tóm tắt `h` là **có thể gộp** nếu tồn tại phép `\oplus` sao cho:
+where `\|` denotes **ordered sequence concatenation**, not logical OR. A summary function `h` is **mergeable** if there exists an operator `\oplus` such that:
 
 \[
 \boxed{h(A\mathbin{\|}B)=h(A)\oplus h(B).}
 \]
 
-Nếu có một **trạng thái rỗng** `e=h([])` thỏa:
+If there is an **empty state** `e=h([])` satisfying:
 
 \[
 e\oplus s=s\oplus e=s
 \]
 
-và phép gộp **kết hợp**:
+and the merge is **associative**:
 
 \[
 (a\oplus b)\oplus c=a\oplus(b\oplus c),
 \]
 
-thì ta có thể xử lý từng chunk rồi gộp theo nhiều cây reduction khác nhau mà không thay đổi kết quả toán học — miễn là vẫn giữ thứ tự khi phép gộp không giao hoán.
+then chunks can be processed and merged across different reduction trees without changing the mathematical result — provided order is preserved whenever the merge is non-commutative.
 
-**Hai cấp độ quan trọng:**
-1. **Thuật toán streaming:** cập nhật trạng thái khi mỗi bản ghi đến; không cần giữ toàn bộ dữ liệu gốc.
-2. **Thuật toán mergeable:** hai trạng thái đã tính riêng có thể gộp mà không phải phát lại từng bản ghi; điều này thuận lợi cho song song hóa, checkpoint, distributed aggregation và xử lý dữ liệu chia phần.
+**Two key levels:**
+1. **Streaming algorithm:** updates state as each record arrives; no need to retain all raw data.
+2. **Mergeable algorithm:** two separately computed states can merge without replaying individual records; ideal for parallelization, checkpointing, distributed aggregation, and chunked processing.
 
-Một thuật toán cập nhật trực tuyến **không nhất thiết** có trạng thái nhỏ có thể gộp. Ví dụ, một cấu trúc phải giữ toàn bộ lịch sử vẫn có thể nhận item từng bước nhưng không đem lại lợi ích bộ nhớ.
+An online-updating algorithm **does not necessarily** have a small mergeable state. For example, a structure retaining the whole history can ingest items step by step yet offers no memory benefit.
 
-## 2. Đại số cần thiết: monoid, không phải “cộng tùy ý”
+## 2. Necessary Algebra: Monoid, Not "Arbitrary Addition"
 
-Một **monoid** gồm tập trạng thái `S`, phép toán hai ngôi `\oplus:S×S→S` và phần tử đơn vị `e`, với:
-- **Đóng:** gộp hai trạng thái hợp lệ được một trạng thái hợp lệ;
-- **Kết hợp:** `(a⊕b)⊕c=a⊕(b⊕c)`;
-- **Đơn vị:** `e⊕a=a⊕e=a`.
+A **monoid** consists of a state set `S`, binary operation `\oplus:S×S→S`, and identity element `e`, with:
+- **Closure:** merging two valid states yields a valid state;
+- **Associativity:** `(a⊕b)⊕c=a⊕(b⊕c)`;
+- **Identity:** `e⊕a=a⊕e=a`.
 
-**Giao hoán** `a⊕b=b⊕a` là một tính chất **bổ sung**, không bắt buộc để là monoid.
+**Commutativity** `a⊕b=b⊕a` is an **extra** property, not required for a monoid.
 
-| Trạng thái | Phép gộp | Đơn vị | Kết hợp | Giao hoán |
+| State | Merge operation | Identity | Associative | Commutative |
 | --- | --- | --- | --- | --- |
-| Count | `a+b` | 0 | Có nếu không tràn | Có |
-| Sum số nguyên chính xác | `a+b` | 0 | Có | Có |
-| Min / max | `min(a,b)` / `max(a,b)` | +∞ / −∞ theo mô hình | Có | Có |
-| Tập giá trị đã gặp | Hợp tập hợp | Tập rỗng | Có | Có |
-| Bảng tần suất | Cộng đếm theo khóa | Bản đồ rỗng | Có | Có |
-| Chuỗi ký tự | Ghép `a||b` | Chuỗi rỗng | Có | **Không** |
-| Top-k đa tập | Lấy top-k của hợp đa tập | Danh sách rỗng | Có | Có nếu định nghĩa thứ tự/ties phù hợp |
-| Đoạn 1 liên tiếp | Ghép trạng thái `len,prefix,suffix,best` | Trạng thái rỗng | Có | **Không** |
+| Count | `a+b` | 0 | Yes without overflow | Yes |
+| Exact integer sum | `a+b` | 0 | Yes | Yes |
+| Min / max | `min(a,b)` / `max(a,b)` | +∞ / −∞ per model | Yes | Yes |
+| Set of seen values | Set union | Empty set | Yes | Yes |
+| Frequency table | Add counts per key | Empty map | Yes | Yes |
+| Strings | Concatenate `a||b` | Empty string | Yes | **No** |
+| Multiset top-k | Take top-k of multiset union | Empty list | Yes | Yes with suitable order/ties |
+| Contiguous 1s run | Merge `len,prefix,suffix,best` | Empty state | Yes | **No** |
 
-**Định lý gộp cơ bản:** nếu `h([x])` là trạng thái của phần tử đơn và `h([])=e`, với phép gộp kết hợp thì:
+**Fundamental merge theorem:** if `h([x])` is the singleton state and `h([])=e`, with an associative merge:
 
 \[
 h([x_0,\ldots,x_{n-1}])
 =h([x_0])\oplus\cdots\oplus h([x_{n-1}]).
 \]
 
-Chia nhóm các số hạng theo chunk và đặt ngoặc khác nhau vẫn được **cùng trạng thái** trong đại số chính xác.
+Grouping terms into chunks and re-parenthesizing still produces the **exact same state** in exact algebra.
 
-**Không được nhầm “đặt ngoặc lại” với “đổi thứ tự”:** tính kết hợp cho phép `(A⊕B)⊕C=A⊕(B⊕C)`, nhưng chỉ khi có giao hoán mới có thể tự đổi `A⊕B` thành `B⊕A`. Dữ liệu theo thời gian thường đòi **giữ nguyên thứ tự chunk**.
+**Never confuse "re-parenthesizing" with "reordering":** associativity lets `(A⊕B)⊕C=A⊕(B⊕C)`, yet only commutativity allows swapping `A⊕B` into `B⊕A`. Time-ordered data often demands **preserving chunk order**.
 
-## 3. Từ một lượt đọc tới MapReduce
+## 3. From Single-Pass to MapReduce
 
-Một quy trình xử lý theo phần:
+A chunked processing pipeline:
 
-1. **Partition:** chia dữ liệu thành các chunk `C_0,C_1,\ldots,C_{p-1}` theo quy tắc rõ ràng.
-2. **Map/summarize:** mỗi worker nhận một chunk, tính trạng thái `S_i=h(C_i)`.
-3. **Combine/reduce:** tính `S=S_0\oplus S_1\oplus\cdots\oplus S_{p-1}`.
-4. **Finalize/query:** chuyển `S` thành kết quả cần trả, ví dụ `mean=sum/count` hoặc danh sách top-k.
+1. **Partition:** split data into chunks `C_0,C_1,\ldots,C_{p-1}` by a clear rule.
+2. **Map/summarize:** each worker takes a chunk and computes state `S_i=h(C_i)`.
+3. **Combine/reduce:** compute `S=S_0\oplus S_1\oplus\cdots\oplus S_{p-1}`.
+4. **Finalize/query:** convert `S` into the target output, e.g., `mean=sum/count` or a top-k list.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Input stream
@@ -113,106 +113,106 @@ Input stream
        finalize/query
 ~~~
 
-Nếu phép gộp **giao hoán**, các chunk có thể đến theo thứ tự bất kỳ mà không ảnh hưởng ý nghĩa đại số. Nếu chỉ **kết hợp**, reduction tree được phép đổi cách đặt ngoặc nhưng **phải bảo toàn thứ tự nối chunk**. Ví dụ trạng thái “đoạn liên tiếp dài nhất” bắt buộc biết chunk nào đứng trước.
+If the merge is **commutative**, chunks may arrive in any order without affecting algebraic meaning. If merely **associative**, the reduction tree may re-parenthesize yet **must preserve chunk concatenation order**. For instance, "longest contiguous run" requires knowing which chunk precedes which.
 
-Việc worker có thể gửi lại thông điệp do retry cũng quan trọng: tính kết hợp/giao hoán **không bảo đảm gộp lặp không bị đếm hai lần**. Cần phân biệt **data aggregation** với **delivery semantics**.
+Worker retries sending duplicate messages also matter: associativity and commutativity **do not prevent duplicate merges from double-counting**. Distinguish **data aggregation** from **delivery semantics**.
 
-## 4. Các trạng thái đơn giản: count, sum, min, max
+## 4. Simple States: Count, Sum, Min, Max
 
-Với chuỗi số nguyên, dùng:
+For integer sequences, use:
 
 \[
 S=(n,\Sigma,\min,\max).
 \]
 
-Trạng thái một phần dữ liệu:
-- `n`: số bản ghi;
-- `\Sigma`: tổng giá trị;
-- `min` và `max`: giá trị nhỏ nhất/lớn nhất.
+State of a partition:
+- `n`: record count;
+- `\Sigma`: sum of values;
+- `min` and `max`: smallest/largest values.
 
-Gộp hai trạng thái không rỗng:
+Merging two non-empty states:
 
 \[
 (n_A,\Sigma_A,m_A,M_A)\oplus(n_B,\Sigma_B,m_B,M_B)
 =(n_A+n_B,\Sigma_A+\Sigma_B,\min(m_A,m_B),\max(M_A,M_B)).
 \]
 
-**Trạng thái rỗng** dùng `n=0,\Sigma=0` và **min/max chưa xác định**. Trong Java, bài dùng `Integer min,max` có thể là `null` cho luồng rỗng. Gộp rỗng với trạng thái không rỗng trả trạng thái không rỗng; không lấy `min(0,...)` vì như vậy sẽ sai nếu mọi giá trị đều dương.
+**Empty state** uses `n=0,\Sigma=0` and **undefined min/max**. In Java, the lesson uses `Integer min,max` nullable for empty streams. Merging empty with non-empty returns the non-empty state; never compute `min(0,...)`, which breaks when all values are positive.
 
-Ví dụ:
+Example:
 
 ~~~text
 A = [4,-2,7]        n=3  sum=9   min=-2 max=7
 B = [7,0,3,-5]      n=4  sum=5   min=-5 max=7
 C = [9,1,9]         n=3  sum=19  min=1  max=9
 
-Gop A+B+C:          n=10 sum=33  min=-5 max=9
+Merge A+B+C:        n=10 sum=33  min=-5 max=9
 ~~~
 
-Các giá trị này không phụ thuộc vào cách đặt ngoặc gộp. Tổng/tần suất phải giữ đúng số lần xuất hiện; số 7 và 9 xuất hiện **hai lần**, không được tự loại trùng nếu mục tiêu là thống kê bản ghi.
+These values do not depend on merge parenthesization. Sums/frequencies must preserve multiplicity; 7 and 9 appear **twice** each, never deduplicating when computing record statistics.
 
-**Độ phức tạp:** tóm tắt n phần tử bằng các bộ đếm O(n) phép cập nhật, lưu O(1) trường số học. Tuy nhiên, số nguyên có độ dài bit lớn dần nếu muốn chính xác tuyệt đối; O(1) trạng thái theo **số trường** không đồng nghĩa O(1) byte không giới hạn.
+**Complexity:** summarizing n elements takes O(n) arithmetic updates and stores O(1) numeric fields. However, exact integers grow in bit-length; O(1) state by **field count** does not mean O(1) bounded bytes forever.
 
-## 5. Trung bình: không lấy trung bình của các trung bình một cách ngây thơ
+## 5. Mean: Never Naively Average Chunk Averages
 
-**Sai phổ biến:**
+**Common mistake:**
 
 ~~~text
 A = [0]          mean(A)=0
 B = [10,20,30]   mean(B)=20
 
-(mean(A)+mean(B))/2 = 10     // SAI
-mean(A||B) = 60/4 = 15      // DUNG
+(mean(A)+mean(B))/2 = 10     // WRONG
+mean(A||B) = 60/4 = 15      // RIGHT
 ~~~
 
-Nguyên nhân: hai chunk có **kích thước khác nhau**. Trung bình không được gộp bằng cách lấy trung bình cộng không trọng số của các trung bình chunk.
+Reason: the two chunks have **different sizes**. Means cannot be merged by taking the unweighted arithmetic average of chunk means.
 
-Lưu `(n,sum)`, rồi tính:
+Store `(n,sum)`, then compute:
 
 \[
 \mu=\frac{\Sigma}{n},\quad n>0.
 \]
 
-Nếu chỉ có `(n,\mu)`, công thức đúng là:
+If only `(n,\mu)` is available, the right formula is:
 
 \[
 \mu_{A\cup B}=\frac{n_A\mu_A+n_B\mu_B}{n_A+n_B}.
 \]
 
-**Chú ý:** công thức có trung bình dạng double có thể tích lũy lỗi làm tròn. Với dữ liệu nguyên, lưu `sum` dạng `BigInteger` rồi chia ở cuối cho phép chọn rõ quy tắc rounding là một cách kiểm thử chính xác hơn.
+**Note:** formulas using `double` means can accumulate rounding error. For integer data, storing `sum` as `BigInteger` and dividing at the end with an explicit rounding mode makes verification more exact.
 
-**Luồng rỗng** có count0: `mean` **không xác định**, không nên tự trả 0 rồi coi đó là trung bình thật. API nên ném lỗi hoặc trả `Optional`/giá trị báo thiếu theo hợp đồng.
+**Empty streams** have count 0: `mean` is **undefined**; never return 0 and pretend it is a true mean. The API should throw or return an `Optional`/absent sentinel per contract.
 
-## 6. Phương sai chính xác với count, sum và sum of squares
+## 6. Exact Variance with Count, Sum, and Sum of Squares
 
-Với dữ liệu nguyên `x_1,\ldots,x_n`, lưu thêm:
+For integer data `x_1,\ldots,x_n`, also store:
 
 \[
 Q=\sum_{i=1}^{n}x_i^2.
 \]
 
-Trạng thái:
+State:
 
 \[
 S=(n,\Sigma,Q,\min,\max).
 \]
 
-`n`, `\Sigma` và `Q` đều gộp bằng **cộng**, vì tập dữ liệu nối khối là hợp các phần tử có số lần xuất hiện. Sau khi gộp, phương sai tổng thể (*population variance*) là:
+`n`, `\Sigma`, and `Q` all merge via **addition**, since concatenating chunks forms the multiset union of elements. After merging, population variance is:
 
 \[
 \sigma^2=\frac{Q}{n}-\left(\frac{\Sigma}{n}\right)^2
 =\frac{nQ-\Sigma^2}{n^2},\qquad n>0.
 \]
 
-Phương sai mẫu (*sample variance*) với hiệu chỉnh Bessel:
+Sample variance with Bessel's correction:
 
 \[
 s^2=\frac{nQ-\Sigma^2}{n(n-1)},\qquad n>1.
 \]
 
-Bài sử dụng `BigInteger` lưu `\Sigma` và `Q`, tính tử số `nQ−\Sigma^2` **chính xác**, chỉ làm tròn thành `BigDecimal` khi **finalize**.
+The lesson uses `BigInteger` for `\Sigma` and `Q`, computing the numerator `nQ−\Sigma^2` **exactly**, rounding to `BigDecimal` only during **finalize**.
 
-Ví dụ toàn dữ liệu:
+Full-data example:
 
 ~~~text
 X = [4,-2,7,7,0,3,-5,9,1,9]
@@ -226,19 +226,19 @@ populationVariance=2061/100=20.61
 sampleVariance=2061/90=22.9
 ~~~
 
-Nếu tính trực tiếp `x*x` bằng int trước khi ép kiểu lớn, có thể **tràn số**. Trong code, `BigInteger.valueOf(x)` được tạo **trước** phép nhân `b.multiply(b)`. `Math.addExact` được dùng cho count long để phát hiện overflow thay vì âm thầm đổi dấu.
+Computing `x*x` in `int` before widening can **overflow**. In the code, `BigInteger.valueOf(x)` is constructed **before** calling `b.multiply(b)`. `Math.addExact` is used on `long` counts to catch overflow instead of silently wrapping negative.
 
-### Cảnh báo: sumSquares bằng double dễ mất ổn định số
+### Warning: `sumSquares` in `double` Risks Numerical Instability
 
-Công thức `Q/n-(sum/n)^2` có thể gây **catastrophic cancellation** với dữ liệu có trung bình rất lớn nhưng phương sai rất nhỏ. Lưu `BigInteger` giải quyết vấn đề **đúng số học nguyên** trong bài minh họa, nhưng không phù hợp cho mọi luồng số thực hoặc trường hợp đòi độ chính xác tương đối mà không thể biểu diễn chính xác từng mẫu.
+The formula `Q/n-(sum/n)^2` can suffer **catastrophic cancellation** when data has a huge mean and tiny variance. Using `BigInteger` solves **exact integer arithmetic** in this illustrative lesson, yet does not suit all floating-point streams or cases needing relative precision where samples cannot be represented exactly.
 
-Với số thực, có thể dùng **Welford** cho một lượt và **Chan–Golub–LeVeque** để gộp trạng thái:
+For floating-point data, use **Welford** in a single pass and **Chan–Golub–LeVeque** to merge states:
 
 \[
 S=(n,\mu,M_2),\qquad M_2=\sum_i(x_i-\mu)^2.
 \]
 
-Với hai nhóm không rỗng A,B:
+For two non-empty groups A, B:
 
 \[
 \delta=\mu_B-\mu_A,\quad n=n_A+n_B,
@@ -253,22 +253,22 @@ M_2=M_{2,A}+M_{2,B}+
 \delta^2\frac{n_An_B}{n}.
 \]
 
-Công thức này thường **ổn định số** hơn trừ hai số gần nhau. Tuy nhiên phép cộng số dấu phẩy động **không kết hợp bit-by-bit**; gộp theo cây khác có thể cho kết quả double khác vài ULP dù các công thức toán học tương đương.
+This formula is generally **more numerically stable** than subtracting two nearly equal huge numbers. Still, floating-point addition is **not bitwise associative**; different merge trees can differ by a few ULPs even though the mathematical formulas are equivalent.
 
-## 7. Top-k: giữ rất ít phần tử nhưng vẫn gộp đúng
+## 7. Top-k: Keeping Very Few Elements While Merging Correctly
 
-Nếu chỉ muốn biết **k giá trị lớn nhất** và cho phép giá trị trùng nhau, mỗi chunk không cần giữ tất cả phần tử. Ta lưu danh sách **top-k lớn nhất dưới dạng đa tập**, không loại trùng.
+If we want only the **k largest values** allowing duplicates, each chunk need not keep all elements. We store the **top-k largest as a multiset**, without deduplicating.
 
-Định nghĩa:
+Definition:
 
 \[
 Top_k(A\mathbin{\|}B)
 =Top_k(Top_k(A)\uplus Top_k(B)),
 \]
 
-trong đó `\uplus` là hợp **đa tập** (giữ số lần xuất hiện). Mỗi phần tử bị loại khỏi top-k của chunk A đã có ít nhất k phần tử trong A lớn hơn hoặc bằng nó theo thứ tự chuẩn; thêm dữ liệu từ B không thể khiến phần tử bị loại đó **bắt buộc** xuất hiện trong top-k toàn cục. Vì vậy chỉ cần gộp hai danh sách ngắn.
+where `\uplus` is **multiset** union (preserving multiplicity). Any element dropped from chunk A's top-k already had at least k elements in A greater than or equal to it under the standard order; adding data from B can never force that dropped element into the global top-k. Hence merging only the two short lists suffices.
 
-**Ví dụ:**
+**Example:**
 
 ~~~text
 A = [4,-2,7]       top3(A)=[7,4,-2]
@@ -278,27 +278,27 @@ C = [9,1,9]        top3(C)=[9,9,1]
 top3(A||B||C) = [9,9,7]
 ~~~
 
-Hai số 9 cùng có mặt: nếu dùng `Set` để lưu top-k, ta sẽ **làm mất số lần xuất hiện** và có thể ra câu trả lời sai.
+Both 9s appear: using a `Set` to store top-k would **lose multiplicities** and return the wrong answer.
 
-**Độ phức tạp:** quét m phần tử một chunk bằng min-heap k phần tử mất O(m log k) nếu k>0; chỉ lưu O(k). Gộp hai top-k có tối đa 2k phần tử, tốn O(k log k) với min-heap và sorting cuối. `k=0` được định nghĩa trả danh sách rỗng.
+**Complexity:** scanning m elements in a chunk with a k-element min-heap takes O(m log k) when k>0; space is O(k). Merging two top-k lists has at most 2k elements, taking O(k log k) via min-heap and final sort. `k=0` is defined to return an empty list.
 
-**Trạng thái phải tương thích:** cùng k, cùng bộ so sánh, cùng quy tắc xử lý trùng và tie. Với bản ghi có điểm số bằng nhau, muốn output **deterministic** nên dùng khóa tie-break ổn định như ID duy nhất; không để thứ tự scheduling quyết định người thắng.
+**States must be compatible:** same k, same comparator, same duplicate and tie-breaking rules. For records with equal scores, deterministic output requires a stable tie-breaker like a unique ID rather than letting worker scheduling order pick the winner.
 
-## 8. Bảng tần suất và distinct count
+## 8. Frequency Tables and Distinct Counts
 
-Với mỗi chunk, lưu map:
+For each chunk, store the map:
 
 \[
 F_A(v)=\#\{i\in A:x_i=v\}.
 \]
 
-Gộp:
+Merge:
 
 \[
 F_{A\cup B}(v)=F_A(v)+F_B(v).
 \]
 
-Ví dụ dữ liệu chính:
+Main dataset example:
 
 ~~~text
 X = [4,-2,7,7,0,3,-5,9,1,9]
@@ -309,42 +309,42 @@ frequency =
 distinct = 8
 ~~~
 
-**Phân biệt distinct với count:**
-- Tổng bản ghi = 10;
-- Số khóa có đếm dương = 8;
-- Map lưu các đếm, không phải chỉ một số `distinct(A)`.
+**Distinguishing distinct from count:**
+- Total records = 10;
+- Keys with positive count = 8;
+- The map stores counts, not merely a single `distinct(A)` integer.
 
-Nếu chỉ biết `distinct(A)` và `distinct(B)` thì **không thể** lấy `distinct(A∪B)` chính xác bằng phép cộng đơn giản, vì hai chunk có thể trùng khóa. Ví dụ `A=[1,2]`, `B=[2,3]`: distinct(A)=2, distinct(B)=2 nhưng distinct(A∪B)=3, không phải 4.
+Knowing only `distinct(A)` and `distinct(B)` **cannot** recover `distinct(A∪B)` exactly by simple addition, because the two chunks may share keys. For example, `A=[1,2]`, `B=[2,3]`: `distinct(A)=2`, `distinct(B)=2`, yet `distinct(A∪B)=3`, not 4.
 
-Một **set các khóa** là trạng thái exact gộp được bằng hợp tập hợp; map tần suất còn giữ cả số lần. Nhưng bộ nhớ là O(D) với D khóa phân biệt, **không phải một summary constant-size**. Đây là ví dụ quan trọng: “mergeable” không đồng nghĩa “nhỏ”.
+A **set of keys** is an exact state mergeable via set union; a frequency map additionally tracks counts. Yet memory is O(D) for D distinct keys, **not a constant-size summary**. This is a critical example: "mergeable" does not imply "small."
 
-### Khi cần bộ nhớ nhỏ hơn O(D)
+### When Less Than O(D) Memory Is Needed
 
-Có các sketch xấp xỉ:
-- **HyperLogLog (HLL):** trạng thái một tập thanh ghi dựa trên hash, có thể hợp bằng `max` từng thanh ghi nếu **cùng precision, hash và cấu hình**. Kết quả distinct là **ước lượng** có sai số thống kê; không gọi là exact.
-- **Count–Min Sketch:** cộng các bảng đếm tương ứng nếu **cùng kích thước và cùng họ hash**, dùng cho ước lượng frequency dưới giả thiết tương ứng. Có sai số do hash collision; không lưu được mọi tần suất exact với bộ nhớ hằng cho miền khóa không giới hạn.
-- **Bloom filter:** OR các bitset tương thích có thể biểu diễn membership đã kết hợp, nhưng có **false positive** và không trực tiếp cho distinct chính xác.
-- **Quantile sketches** như KLL/t-digest: có thiết kế hỗ trợ merge nhưng chất lượng và điều kiện phụ thuộc từng sketch/triển khai; không được tự gọi mọi sketch là mergeable hoặc có cùng bảo đảm.
+Approximate sketches exist:
+- **HyperLogLog (HLL):** register array based on hashing, mergeable via register-wise `max` given **identical precision, hash, and configuration**. Distinct result is an **estimate** with statistical error; never call it exact.
+- **Count–Min Sketch:** add corresponding counter tables given **identical dimensions and hash family**, estimating frequencies under matching assumptions. Has collision error; cannot store all exact frequencies in constant memory over an unbounded key domain.
+- **Bloom filter:** OR-ing compatible bitsets represents combined membership, yet has **false positives** and does not directly give exact distinct counts.
+- **Quantile sketches** such as KLL/t-digest: have designs supporting merges, yet quality and conditions depend on the specific sketch/implementation; never assume every sketch is mergeable or shares identical guarantees.
 
-Nếu dùng hai sketch với **hash seed/precision khác nhau** rồi gộp byte thô hoặc cộng thanh ghi sai quy tắc, kết quả có thể vô nghĩa. Cần ghi cả **phiên bản định dạng và cấu hình** của state.
+If two sketches with **different hash seeds/precisions** have raw bytes merged or registers added blindly, output becomes nonsense. Always record state **format version and configuration**.
 
-## 9. Một trạng thái không giao hoán: độ dài dãy 1 liên tiếp
+## 9. A Non-Commutative State: Longest Contiguous Run of 1s
 
-Không phải mọi bài toán streaming là tổng, min hay max. Giả sử dữ liệu là chuỗi 0/1 và cần tìm **đoạn liên tiếp gồm các số 1 dài nhất**.
+Not all streaming problems are sums, mins, or maxes. Suppose data is a 0/1 sequence and we want the **longest contiguous run of 1s**.
 
-Mỗi chunk cần lưu:
+Each chunk must store:
 
 \[
 S=(len,prefix,suffix,best),
 \]
 
-trong đó:
-- `len`: chiều dài chunk;
-- `prefix`: số lượng 1 liên tiếp từ **đầu** chunk;
-- `suffix`: số lượng 1 liên tiếp tới **cuối** chunk;
-- `best`: dãy 1 liên tiếp dài nhất ở đâu đó trong chunk.
+where:
+- `len`: chunk length;
+- `prefix`: contiguous 1s from the **start** of the chunk;
+- `suffix`: contiguous 1s reaching the **end** of the chunk;
+- `best`: longest contiguous run of 1s anywhere inside the chunk.
 
-Gộp chunk **trái** A và **phải** B:
+Merging **left** chunk A and **right** chunk B:
 
 \[
 len=len_A+len_B,
@@ -353,16 +353,16 @@ len=len_A+len_B,
 \[
 prefix=
 \begin{cases}
-len_A+prefix_B & \text{nếu }prefix_A=len_A,\\
-prefix_A & \text{ngược lại},
+len_A+prefix_B & \text{if }prefix_A=len_A,\\
+prefix_A & \text{otherwise},
 \end{cases}
 \]
 
 \[
 suffix=
 \begin{cases}
-len_B+suffix_A & \text{nếu }suffix_B=len_B,\\
-suffix_B & \text{ngược lại},
+len_B+suffix_A & \text{if }suffix_B=len_B,\\
+suffix_B & \text{otherwise},
 \end{cases}
 \]
 
@@ -370,9 +370,9 @@ suffix_B & \text{ngược lại},
 \boxed{best=\max(best_A,best_B,suffix_A+prefix_B).}
 \]
 
-**Lý do:** đoạn 1 dài nhất của chuỗi nối A||B có thể nằm hoàn toàn trong A, hoàn toàn trong B, hoặc **đi qua ranh giới** giữa suffix của A và prefix của B. Đó là ba trường hợp đã được xét hết.
+**Why:** the longest run of 1s in `A||B` lies wholly inside A, wholly inside B, or **crosses the boundary** between A's suffix and B's prefix. Those three cases are exhaustive.
 
-Ví dụ:
+Example:
 
 ~~~text
 A = [1,1,0,1]   len=4 prefix=2 suffix=1 best=2
@@ -383,64 +383,64 @@ A||B||C = [1,1,0,1,1,1,1,0,1]
 best = 4
 ~~~
 
-Dãy 1 dài nhất **bắt qua ranh giới A/B**: một số 1 cuối A + ba số 1 đầu B = 4. Nếu chỉ gộp `max(best_A,best_B,best_C)` thì trả 3 và **bỏ mất** đoạn cắt ranh giới.
+The longest run **bridges the A/B boundary**: one trailing 1 in A + three leading 1s in B = 4. Merging via only `max(best_A,best_B,best_C)` would return 3 and **miss** the cross-boundary run.
 
-### Kết hợp nhưng không giao hoán
+### Associative Yet Non-Commutative
 
-Lấy `A=[1,1]` và `B=[1,0]`:
+Take `A=[1,1]` and `B=[1,0]`:
 
 ~~~text
 A||B = [1,1,1,0]    best=3
 B||A = [1,0,1,1]    best=2
 ~~~
 
-Trạng thái `Runs` vẫn **kết hợp** khi gộp đúng thứ tự chuỗi, nhưng **không giao hoán**. Không được shuffle các chunk theo thứ tự hoàn thành worker nếu output phụ thuộc thứ tự thời gian.
+`Runs` state is **associative** when merged in sequence order, yet **not commutative**. Never shuffle chunks by arbitrary worker completion order when output depends on chronological order.
 
-**Trạng thái rỗng** là `(0,0,0,0)` và phải là đơn vị hai phía. Với chiều dài rất lớn, dùng `Math.addExact` hoặc kiểu số phù hợp để không tràn count/prefix/suffix.
+The **empty state** is `(0,0,0,0)` and must act as a two-sided identity. For huge lengths, use `Math.addExact` or appropriate numeric types so count/prefix/suffix never overflow.
 
-## 10. Sửa hoặc đảo ngược: mergeable chưa chắc xóa được dữ liệu
+## 10. Modifying or Inverting: Mergeable Does Not Imply Deletable
 
-Nếu cửa sổ thời gian cuộn và một chunk cũ rời khỏi cửa sổ, phép gộp không tự cho phép “trừ chunk”:
-- **Count/sum:** có thể trừ theo đại số nếu giữ đủ số và xử lý chính xác.
-- **Min/max:** không có phép trừ tổng quát từ một số min duy nhất; nếu phần tử min bị xóa, cần cấu trúc bổ sung (deque đơn điệu, multiset, các block).
-- **Top-k:** nếu một phần tử top-k bị xóa, có thể cần phần tử thứ k+1 đã bị loại; state top-k một mình **không đủ** để khôi phục kết quả.
-- **Distinct exact set:** xóa một phần tử khi nó còn xuất hiện ở chunk khác đòi **đếm tham chiếu**, không chỉ set union.
-- **Runs:** xóa phần giữa khác với bỏ đi một prefix/suffix; phép merge của các chunk liên tiếp không tự xử lý xóa tùy ý.
+When a time window slides and an old chunk expires out of the window, mergeability does not automatically allow "subtracting a chunk":
+- **Count/sum:** can be subtracted algebraically if numbers are preserved accurately.
+- **Min/max:** has no general inverse from a single min value; if the min element expires, auxiliary structures (monotonic deque, multiset, blocks) are needed.
+- **Top-k:** if a top-k item is deleted, the previously discarded (k+1)-th item may be needed; the top-k state alone **cannot restore** the result.
+- **Exact distinct set:** deleting an item when it still exists in another chunk requires **reference counting**, not plain set union.
+- **Runs:** deleting from the middle differs from trimming a prefix/suffix; contiguous chunk merging does not handle arbitrary deletions.
 
-Tính **mergeable** là hợp đồng **thêm/gộp dữ liệu**, không mặc nhiên là **invertible**, hỗ trợ range update, sliding window hoặc retraction.
+**Mergeability** is a contract for **appending/combining data**, not automatically **invertibility**, range updates, sliding windows, or retractions.
 
-Với event streaming, cần phân biệt:
-- **Event time** (thời điểm sự kiện) và **processing time** (lúc hệ thống nhận/đọc);
-- **Late events** và watermark/window policy;
-- **Checkpoint/restart** và chunk đã xử lý;
-- **Dữ liệu được gửi lại** và idempotency.
+In event streaming, distinguish:
+- **Event time** (when the event occurred) vs. **processing time** (when the system read it);
+- **Late events** and watermark/window policies;
+- **Checkpoints/restarts** and already-processed chunks;
+- **Retried deliveries** and idempotency.
 
-Nếu nhận cùng chunk **hai lần**, gộp count/sum hai lần sẽ **đếm trùng**. Một hệ thống cần ID chunk/offset, dedup, transactional sink hoặc cơ chế exactly-once theo kiến trúc; **associativity không giải quyết bài toán delivery**.
+If the same chunk arrives **twice**, merging count/sum twice **double-counts**. A system needs chunk IDs/offsets, deduplication, transactional sinks, or architectural exactly-once guarantees; **associativity alone does not solve delivery semantics**.
 
-## 11. Các trạng thái không thể gộp ngây thơ
+## 11. States That Cannot Be Merged Naively
 
-| Muốn tính | Trạng thái sai/thiếu | Trạng thái hoặc phương án phù hợp |
+| Target | Wrong/incomplete state | Suitable state or approach |
 | --- | --- | --- |
-| Mean | Chỉ mỗi mean của chunk, rồi lấy trung bình các mean | `(count,sum)` hoặc `(count,mean)` có trọng số |
-| Variance | Trung bình các variance chunk | `(n,sum,sumSquares)` exact cho số nguyên; Chan/Welford cho floating |
-| Exact distinct | Chỉ mỗi số distinct chunk rồi cộng | Set union hoặc map frequency, O(D) |
-| Global top-k | Chỉ max mỗi chunk khi k>1 | Top-k từng chunk cùng k, hợp đa tập |
-| Longest run | Chỉ `max run` mỗi chunk | `len,prefix,suffix,best` |
-| Exact median | Chỉ median từng chunk | Thường cần nhiều thông tin hơn, có thể dùng quantile sketch xấp xỉ |
-| Uniform reservoir sample | Ghép các mẫu cùng kích thước, rồi chọn đều một mẫu | Phải cân theo kích thước chunk/cơ chế reservoir có chứng minh |
-| Sliding window min | Chỉ lưu min toàn bộ lịch sử | Cấu trúc cửa sổ/deque hoặc block có tái tính |
-| Ordered output | Gộp chunk theo thứ tự hoàn tất bất kỳ | Lưu offset và gộp theo thứ tự logic |
-| Đếm bản ghi sau retry | Cộng lại summary nhận trùng | Dedup chunk/offset, semantics nhất quán |
+| Mean | Only chunk mean, then averaging means | `(count,sum)` or weighted `(count,mean)` |
+| Variance | Averaging chunk variances | Exact `(n,sum,sumSquares)` for ints; Chan/Welford for floats |
+| Exact distinct | Only per-chunk distinct count, then adding | Set union or frequency map, O(D) |
+| Global top-k | Only max per chunk when k>1 | Per-chunk top-k with same k, multiset merge |
+| Longest run | Only `max run` per chunk | `len,prefix,suffix,best` |
+| Exact median | Only per-chunk median | Needs more info; can use approximate quantile sketch |
+| Uniform reservoir sample | Merging equal-size samples and picking one uniformly | Must weight by chunk size / proved mergeable reservoir |
+| Sliding window min | Storing only full-history min | Window structure / deque or recomputable blocks |
+| Ordered output | Merging chunks in arbitrary completion order | Track offsets and merge in logical order |
+| Record count across retries | Re-adding duplicate summary | Chunk/offset dedup, consistent semantics |
 
-**Phản ví dụ reservoir k=1:** chunk A có 1 phần tử, chunk B có 99 phần tử. Nếu chọn một mẫu uniform từ A và một mẫu uniform từ B rồi **chọn một trong hai mẫu với xác suất 1/2**, phần tử A được xác suất 1/2, trong khi sampling đồng đều trên 100 bản ghi cần xác suất 1/100. Nếu chỉ chọn k=1 từ mỗi chunk, phải chọn **chunk theo trọng số số bản ghi** rồi chọn mẫu của chunk đó, hoặc dùng một thiết kế reservoir mergeable có chứng minh.
+**Reservoir k=1 counterexample:** chunk A has 1 element, chunk B has 99 elements. Picking a uniform sample from A and one from B and then **choosing between the two with probability 1/2** gives A's element probability 1/2, whereas uniform sampling over 100 records requires probability 1/100. With only k=1 per chunk, you must pick the **chunk weighted by record count** and then take that chunk's sample, or use a proved mergeable reservoir design.
 
-**Median:** chỉ giữ một số median per chunk không đủ để tái tạo median của hợp dữ liệu khi kích thước và phân phối khác nhau. Nếu muốn **exact quantiles** cho miền không giới hạn, bộ nhớ có thể lớn; sketch xấp xỉ phải nêu cận sai số, giả thiết và cấu hình gộp.
+**Median:** keeping one median per chunk cannot reconstruct the median of the union when chunk sizes and distributions vary. **Exact quantiles** over unbounded domains can demand large memory; approximate sketches must state error bounds, assumptions, and merge configurations.
 
-## 12. Chọn độ chính xác: số nguyên, số thực, dữ liệu cực trị
+## 12. Choosing Precision: Integers, Floats, and Extremes
 
-Lựa chọn kiểu số là một phần của hợp đồng gộp.
+Numeric type selection is part of the merge contract.
 
-**Số nguyên tràn:** với giá trị `Integer.MAX_VALUE=2147483647`, bình phương đã lớn hơn int. Ba giá trị như vậy cho:
+**Integer overflow:** with `Integer.MAX_VALUE=2147483647`, its square already overflows `int`. Three such values produce:
 
 ~~~text
 input=[2147483647,2147483647,2147483647]
@@ -448,53 +448,53 @@ sum=6442450941
 sumSquares=13835058042397261827
 ~~~
 
-`sumSquares` còn **lớn hơn Long.MAX_VALUE**. Nếu cộng hoặc nhân vào long trước khi chuyển thành BigInteger, kết quả đã sai không thể cứu bằng cast sau đó. Code xây dựng `BigInteger b=BigInteger.valueOf(x)` rồi tính `b.multiply(b)`.
+`sumSquares` even **exceeds `Long.MAX_VALUE`**. Adding or multiplying in `long` before converting to `BigInteger` produces a corrupted value beyond saving by a later cast. The code constructs `BigInteger b=BigInteger.valueOf(x)` first and then computes `b.multiply(b)`.
 
-**Count long tràn:** dùng `Math.addExact` để phát hiện thay vì âm thầm chuyển dương thành âm. Nếu trạng thái có thể chứa hơn `Long.MAX_VALUE` bản ghi, nên cân nhắc BigInteger count hoặc giới hạn hệ thống phù hợp.
+**Long count overflow:** use `Math.addExact` to detect overflow rather than silently wrapping positive to negative. If a state may exceed `Long.MAX_VALUE` records, consider `BigInteger` counts or appropriate system caps.
 
-**Double không kết hợp bitwise:** ví dụ số thực IEEE-754 double:
+**Double is not bitwise associative:** example in IEEE-754 `double`:
 
 ~~~text
 (1e16 + (-1e16)) + 1.0 = 1.0
 1e16 + ((-1e16) + 1.0) = 0.0
 ~~~
 
-Vì `(-1e16)+1.0` được làm tròn thành `-1e16`. Điều này không phủ nhận tính kết hợp **toán học của cộng số thực lý tưởng**; nó nói rằng **phép cộng floating-point trên máy** có thể cho kết quả khác theo cây merge. Để replay chính xác, cần **thứ tự reduction cố định**, thuật toán số ổn định, hoặc phép tổng chính xác/compensated phù hợp yêu cầu.
+Because `(-1e16)+1.0` rounds to `-1e16`. This does not refute **mathematical associativity of ideal real addition**; it means **machine floating-point addition** can yield different results across merge trees. Reproducible replay needs **fixed reduction order**, numerically stable algorithms, or exact/compensated summation per requirements.
 
-**BigInteger và BigDecimal:** BigInteger tính chính xác trên số nguyên; BigDecimal giúp kiểm soát làm tròn lúc finalize. Không nhầm `new BigDecimal(double)` với biểu diễn thập phân gốc mà trước đó đã bị làm tròn thành double.
+**`BigInteger` and `BigDecimal`:** `BigInteger` computes exact integers; `BigDecimal` controls rounding at finalization. Never confuse `new BigDecimal(double)` with the original decimal before it was rounded to `double`.
 
-## 13. Tính kết hợp, tính giao hoán, tính lặp lại và an toàn song song
+## 13. Associativity, Commutativity, Idempotency, and Parallel Safety
 
-Để thiết kế một `merge` thật sự sử dụng được trong phân tán, đặt các câu hỏi:
+To design a `merge` actually usable in distributed systems, check:
 
-**Tính đóng:** gộp trạng thái phải cùng phiên bản schema và tham số. Không ghép top3 với top5 rồi lặng lẽ trả một bên; code bài này ném lỗi nếu k khác.
+**Closure:** merged states must share schema versions and parameters. Never merge top-3 with top-5 and silently drop one; the lesson's code throws on mismatched k.
 
-**Tính kết hợp:** với mọi A,B,C hợp lệ, `merge(merge(A,B),C)` phải bằng `merge(A,merge(B,C))` theo chuẩn kết quả đã định. Đây là điều kiện cốt lõi cho reduction tree.
+**Associativity:** for all valid A, B, C, `merge(merge(A,B),C)` must equal `merge(A,merge(B,C))` under the defined result equivalence. This is the core requirement for reduction trees.
 
-**Tính đơn vị:** trạng thái của chunk rỗng phải không làm thay đổi kết quả. Chunk rỗng là tình huống thường gặp khi partition dữ liệu không đều hoặc có worker không nhận bản ghi.
+**Identity:** the empty chunk's state must leave any state unchanged. Empty chunks are common when partitions are skewed or a worker receives zero records.
 
-**Tính giao hoán:** nếu hệ thống đổi thứ tự chunk, có được phép không? Numeric stats, frequency và top-k (với tie chuẩn) là giao hoán; Runs và nối chuỗi **không** giao hoán.
+**Commutativity:** if the system reorders chunks, is that valid? Numeric stats, frequencies, and top-k (with standard tie-breaking) are commutative; `Runs` and string concatenation are **not**.
 
-**Tính idempotent:** `merge(s,s)=s` có đúng không? Với sum/count/frequency thì **không**; dữ liệu bị gộp hai lần sẽ bị đếm đôi. Với set union thì `A∪A=A`, nhưng không phải điều này làm toàn pipeline tự exactly-once.
+**Idempotency:** does `merge(s,s)=s` hold? For sum/count/frequency, **no**; merging twice double-counts data. For set union, `A∪A=A`, though that alone does not make the whole pipeline exactly-once.
 
-**Độ ổn định thứ tự:** gộp bằng Java parallel stream hoặc worker hoàn thành bất kỳ có thể làm thay đổi thứ tự reduction. Với phép không giao hoán, phải giữ encounter order; với floating-point ngay cả phép toán trừu tượng giao hoán cũng có thể khác bit do rounding.
+**Order stability:** merging via Java parallel streams or arbitrary worker completion order can alter reduction order. For non-commutative operations, preserve encounter order; for floating-point, even mathematically commutative operations can differ bitwise due to rounding.
 
-**Độ tương thích sketch:** hash functions, seeds, precision, comparator, schema version phải khớp. “Có hàm merge” trong API không tự chứng minh rằng mọi trạng thái khác phiên bản có thể gộp.
+**Sketch compatibility:** hash functions, seeds, precisions, comparators, and schema versions must match. Having a `merge` method in an API does not automatically mean states across versions can be merged.
 
-## 14. Chương trình Java 17: bốn trạng thái gộp được
+## 14. Java 17 Program: Four Mergeable States
 
-Chương trình **MergeableStreamStatesDemo.java** gồm bốn reducer:
+The program **MergeableStreamStatesDemo.java** includes four reducers:
 
-1. **Numeric** — `(count,sum,sumSquares,min,max)`, chính xác bằng BigInteger.
-2. **TopK** — giữ k giá trị lớn nhất theo đa tập, cho phép k=0.
-3. **Frequencies** — bảng tần suất exact, có thể gộp theo khóa.
-4. **Runs** — `(length,prefix,suffix,best)` cho chuỗi 1 liên tiếp, **phải giữ thứ tự**.
+1. **`Numeric`** — `(count,sum,sumSquares,min,max)`, exact using `BigInteger`.
+2. **`TopK`** — retains k largest values as a multiset, allowing k=0.
+3. **`Frequencies`** — exact frequency table, mergeable per key.
+4. **`Runs`** — `(length,prefix,suffix,best)` for contiguous 1s, **must preserve order**.
 
-Mỗi reducer có phép `merge`; `State` gộp bốn reducer tương ứng. Dữ liệu `int[]` được dùng như một nguồn mẫu cho ví dụ; trong ứng dụng thật, `fromRange` có thể được thay bằng bộ đọc chunk từ file, socket, Kafka partition hoặc một Iterator để không cần lưu toàn bộ luồng.
+Each reducer provides `merge`; `State` merges all four together. An `int[]` serves as a sample source; in real applications, `fromRange` can be replaced by a chunk reader from a file, socket, Kafka partition, or `Iterator` without holding the whole stream.
 
-**Quy tắc thiết kế:** trạng thái là bất biến theo API record (đối với list/map có copy bất biến). Điều này giúp giảm lỗi worker vô tình sửa trạng thái đã được sử dụng ở nhánh merge khác. Tuy nhiên bản thực hành tạo một số đối tượng trung gian để rõ logic; triển khai hiệu năng cao có thể dùng accumulator mutable nội bộ rồi **freeze** trạng thái ở ranh giới chunk.
+**Design rule:** states are immutable via record APIs (with immutable copies for lists/maps). This prevents bugs where a worker accidentally mutates a state shared by another merge branch. The implementation allocates some intermediate objects for clarity; performance-critical code can use mutable accumulators internally and **freeze** state at chunk boundaries.
 
-### Toàn bộ mã Java 17
+### Full Java 17 Code
 
 ~~~java
 import java.math.BigDecimal;
@@ -911,14 +911,14 @@ public class MergeableStreamStatesDemo {
 }
 ~~~
 
-Lưu file tên **MergeableStreamStatesDemo.java**, biên dịch và chạy trên **JDK 17 trở lên**:
+Save file as **MergeableStreamStatesDemo.java**, compile and run on **JDK 17 or newer**:
 
 ~~~bash
 javac MergeableStreamStatesDemo.java
 java MergeableStreamStatesDemo
 ~~~
 
-### Đầu ra dự kiến
+### Expected Output
 
 ~~~text
 data=[4, -2, 7, 7, 0, 3, -5, 9, 1, 9]
@@ -952,23 +952,23 @@ verified.partitions=27064
 verification=PASS
 ~~~
 
-### Đọc kết quả đúng ý nghĩa
+### Reading the Results Correctly
 
-- `merge.equalDirect=true` xác nhận ba trạng thái chunk được gộp thành cùng kết quả với xử lý toàn bộ mảng mẫu. Đây là **một ví dụ**, không tự là định lý cho mọi chunk.
-- `merge.associativeExample=true` kiểm hai cách đặt ngoặc trên bộ dữ liệu mẫu.
-- `numeric.mean4=3.3000` là `33/10` được làm tròn đến bốn chữ số thập phân; không phải “trung bình của ba mean chunk”.
-- `numeric.populationVariance4=20.6100` khác `numeric.sampleVariance4=22.9000` vì mẫu số khác nhau.
-- `top3=[9,9,7]` giữ **hai lần xuất hiện của số 9**, đúng multiset.
-- `frequency` cho 8 giá trị phân biệt, nhưng tổng các count bằng 10.
-- `empty.identity=true,true` xác nhận state rỗng là đơn vị gộp **hai phía** trong ví dụ.
-- `runs.chunkBest=[2,3,1]` không đủ nếu lấy max riêng lẻ: kết quả toàn chuỗi **4** do nối qua ranh giới chunk.
-- `runs.orderMatters=true` nhấn mạnh **không giao hoán**, dù gộp có tính kết hợp.
-- `extreme.sumSquares` lớn hơn Long.MAX_VALUE, cho thấy vì sao code dùng BigInteger.
-- `verified.partitions=27064` là số cách chia ba khối được thử trên toàn bộ 1.093 mảng nhỏ; nó không tuyên bố đã kiểm mọi chuỗi vô hạn hay mọi cấu hình phân tán.
+- `merge.equalDirect=true` confirms three chunk states merge to the same result as processing the entire sample array. That is **one example**, not by itself a theorem for all chunks.
+- `merge.associativeExample=true` checks both parenthesizations on the sample dataset.
+- `numeric.mean4=3.3000` is `33/10` rounded to four decimal places; not the "average of three chunk means."
+- `numeric.populationVariance4=20.6100` differs from `numeric.sampleVariance4=22.9000` due to differing denominators.
+- `top3=[9,9,7]` keeps **two occurrences of 9**, true multiset behavior.
+- `frequency` gives 8 distinct values, while the sum of counts is 10.
+- `empty.identity=true,true` confirms the empty state is a **two-sided** merge identity in the example.
+- `runs.chunkBest=[2,3,1]` is insufficient if taking individual maxima: the global answer is **4** by bridging chunk boundaries.
+- `runs.orderMatters=true` highlights **non-commutativity**, even though merging is associative.
+- `extreme.sumSquares` exceeds `Long.MAX_VALUE`, showing why the code uses `BigInteger`.
+- `verified.partitions=27064` is the count of three-way splits tested over all 1,093 small arrays; it does not claim to have tested all infinite sequences or distributed topologies.
 
-## 15. Kiểm thử vét cạn 27.064 phân hoạch
+## 15. Exhaustive Verification of 27,064 Partitions
 
-Bộ `verify()` tạo **mọi** chuỗi dài `n=0..6` trên miền ba giá trị `{-1,0,1}`:
+`verify()` generates **every** sequence of length `n=0..6` over the three-value domain `{-1,0,1}`:
 
 \[
 \sum_{n=0}^6 3^n
@@ -976,13 +976,13 @@ Bộ `verify()` tạo **mọi** chuỗi dài `n=0..6` trên miền ba giá trị
 =\boxed{1093}.
 \]
 
-Với một chuỗi độ dài n, chọn hai điểm cắt thỏa `0≤cut1≤cut2≤n` để chia thành **ba chunk liên tiếp**, cho phép chunk rỗng. Số cách là:
+For a sequence of length n, picking two cut points `0≤cut1≤cut2≤n` splits it into **three contiguous chunks**, allowing empty chunks. The count of ways is:
 
 \[
 \binom{n+2}{2}.
 \]
 
-Tổng số phân hoạch của tất cả chuỗi:
+Total partitions across all sequences:
 
 \[
 \sum_{n=0}^{6}3^n\binom{n+2}{2}
@@ -990,262 +990,262 @@ Tổng số phân hoạch của tất cả chuỗi:
 =\boxed{27064}.
 \]
 
-Với mỗi phân hoạch A||B||C:
-1. Xây state A,B,C độc lập.
-2. So `(A⊕B)⊕C` và `A⊕(B⊕C)` theo **record equality**.
-3. So trạng thái đó với state xây dựng bằng **một lượt đọc toàn bộ dữ liệu**.
-4. Đối chiếu thêm top-3, bảng tần suất và chuỗi 1 liên tiếp bằng oracle duyệt trực tiếp/chuẩn sắp xếp.
-5. Bao phủ **n=0**, chunk rỗng ở đầu/giữa/cuối, trùng giá trị, số âm, số 0, mọi số 1, số 1 rải rác và chạy dài qua ranh giới.
+For every split `A||B||C`:
+1. Build states A, B, C independently.
+2. Compare `(A⊕B)⊕C` and `A⊕(B⊕C)` by **record equality**.
+3. Compare that state with a state built by a **single full pass over the data**.
+4. Cross-check top-3, frequency table, and longest run of 1s against direct-scan/sort oracles.
+5. Covers **n=0**, empty chunks at start/middle/end, duplicate values, negatives, zeros, all 1s, scattered 1s, and long cross-boundary runs.
 
-Kết quả độc lập: **1.093 chuỗi**, **27.064 phân hoạch**, **0 sai khác** cho phép gộp đúng và bảo toàn thứ tự.
+Independent result: **1,093 sequences**, **27,064 partitions**, **0 discrepancies** for proper ordered merging.
 
-Đây là một bộ **property-based exhaustive test trên miền nhỏ**. Nó mạnh hơn việc kiểm vài ví dụ ngẫu nhiên, nhưng không thay cho **chứng minh đại số** đối với mọi n, mọi giá trị int, hay một hệ phân tán thật có lỗi mạng.
+This is a **small-domain exhaustive property-based test**. It is far stronger than checking a few random examples, yet does not replace **algebraic proofs** for all n, all `int` values, or real distributed systems with network faults.
 
-### Kiểm thử cực trị riêng
+### Separate Extreme-Value Checks
 
-Ba số nguyên cực đại kiểm tra độ chính xác của `sumSquares` vượt long. Trường hợp **top-k có giá trị trùng** kiểm tra không loại trùng; state rỗng kiểm tra phần tử đơn vị. Với triển khai sản xuất, còn phải kiểm tra count overflow, serialization, nhiều node/JDK, retry, input cực lớn và nhất quán schema.
+Three maximum integers verify exact `sumSquares` beyond `long`. **Top-k with duplicates** checks no deduplication; empty state checks identity. For production systems, also test count overflow, serialization, multi-node/JVM runs, retries, huge inputs, and schema consistency.
 
-## 16. Vì sao các phép gộp này đúng?
+## 16. Why Are These Merges Correct?
 
-### 16.1. Count, sum, sumSquares
+### 16.1. Count, Sum, `sumSquares`
 
-Chuỗi nối có số bản ghi là tổng hai chunk. Tổng giá trị và tổng bình phương cũng là **tổng của các phần tử ở hai phần rời nhau**, nên phép cộng trên từng trường là hợp lệ. Phép cộng số nguyên chính xác kết hợp và giao hoán, tạo monoid với zero. `BigInteger` bảo đảm không overflow trên các trường tổng; count dùng long có kiểm tra `Math.addExact`.
+Concatenation has record count equal to the sum of the two chunks. Value sum and sum of squares are likewise **sums over disjoint parts**, so field-wise addition is valid. Exact integer addition is associative and commutative, forming a monoid with zero. `BigInteger` prevents overflow on sum fields; count uses `long` with `Math.addExact`.
 
-Min/max tương tự vì min/min và max/max có tính kết hợp. Chunk rỗng phải được xử lý riêng để tránh nhầm “min rỗng là 0”.
+Min/max behave similarly since min/min and max/max are associative. Empty chunks must be handled specially to avoid mistaking "empty min" for 0.
 
 ### 16.2. Top-k
 
-Giả sử một phần tử x bị loại khỏi top-k chunk A. Trong A có ít nhất k lần xuất hiện có thứ tự lớn hơn hoặc bằng x (với tie-break chuẩn nếu cần), nên x không thể là phần tử **bắt buộc** của top-k toàn cục khi thêm B. Vì vậy chỉ cần top-k A và top-k B để tìm top-k hợp dữ liệu. Quy tắc lặp `Top_k(Top_k(A)⊎Top_k(B))` áp dụng cho nhiều chunk; trạng thái rỗng là list rỗng.
+Suppose an element x was dropped from chunk A's top-k. Within A there exist at least k occurrences ordered greater than or equal to x (with standard tie-breaking if needed), so x cannot be a **mandatory** member of the global top-k when B is added. Thus only A's top-k and B's top-k are needed to find the combined top-k. Iterating `Top_k(Top_k(A)⊎Top_k(B))` scales to many chunks; the empty state is the empty list.
 
 ### 16.3. Frequencies
 
-Với từng khóa v, số lần xuất hiện ở A||B bằng số lần ở A cộng số lần ở B. Vì vậy map gộp theo khóa bằng cộng, exact và giao hoán. Số distinct sau gộp là **số khóa có count dương**, không phải tổng distinct count của các chunk.
+For each key v, occurrences in `A||B` equal occurrences in A plus occurrences in B. Thus key-wise map addition is exact and commutative. Distinct count after merging is the **number of keys with positive count**, not the sum of chunk distinct counts.
 
 ### 16.4. Runs
 
-Mọi đoạn liên tiếp toàn số 1 nằm hoàn toàn trong A, nằm hoàn toàn trong B, hoặc vượt ranh giới bằng `suffix_A+prefix_B`. Công thức merge xét đủ ba trường hợp. Trạng thái `(len,prefix,suffix,best)` mô tả đầy đủ những gì cần biết khi nối thêm một đoạn; vì hai cách đặt ngoặc đều đại diện cùng chuỗi A||B||C, kết quả toán học là như nhau. Đảo A và B thì đại diện một **chuỗi khác**, nên không được tự đổi thứ tự.
+Every contiguous run of all 1s lies wholly in A, wholly in B, or crosses the boundary with length `suffix_A+prefix_B`. The merge formula accounts for all three cases. State `(len,prefix,suffix,best)` captures everything needed when appending another segment; since both parenthesizations represent the same sequence `A||B||C`, mathematical results match. Swapping A and B represents a **different sequence**, so order must never be flipped arbitrarily.
 
-## 17. Độ phức tạp và đánh đổi bộ nhớ
+## 17. Complexity and Memory Trade-offs
 
-| Trạng thái | Xây trên m phần tử | Gộp hai trạng thái | Bộ nhớ một state |
+| State | Build on m elements | Merge two states | Memory per state |
 | --- | --- | --- | --- |
-| Count/sum/min/max/sumSquares | O(m) phép cập nhật số học | O(1) số trường và phép cộng số lớn | O(1) trường, bit-length tăng |
-| Mean qua `(n,sum)` | O(m) | O(1) phép toán lớn | O(1) trường |
-| Top-k bằng heap | O(m log k), k>0 | O(k log k) | O(k) |
-| Exact frequency map | O(m log D) với TreeMap | O(D log D) điển hình | O(D) |
-| Exact distinct set | O(m log D) với TreeSet | O(D log D) điển hình | O(D) |
-| Runs `len,prefix,suffix,best` | O(m) | O(1) | O(1) trường |
-| Exact oracle lưu toàn bộ dữ liệu | O(m) đọc | Có thể cần O(m) để nối | O(m) |
-| HLL/sketch compatible | Phụ thuộc sketch | Phụ thuộc số thanh ghi | Nhỏ/cố định theo cấu hình, **xấp xỉ** |
+| Count/sum/min/max/sumSquares | O(m) arithmetic updates | O(1) fields and big-int adds | O(1) fields, bit-length grows |
+| Mean via `(n,sum)` | O(m) | O(1) big-int ops | O(1) fields |
+| Top-k via heap | O(m log k), k>0 | O(k log k) | O(k) |
+| Exact frequency map | O(m log D) with `TreeMap` | O(D log D) typical | O(D) |
+| Exact distinct set | O(m log D) with `TreeSet` | O(D log D) typical | O(D) |
+| Runs `len,prefix,suffix,best` | O(m) | O(1) | O(1) fields |
+| Exact full-data oracle | O(m) reads | May take O(m) to concatenate | O(m) |
+| Compatible HLL/sketch | Depends on sketch | Depends on register count | Small/fixed per config, **approximate** |
 
-**Phân biệt chi phí số học bit:** với `BigInteger`, các phép cộng/nhân không O(1) theo độ dài bit; bảng ghi O(1) theo **số trường/tính chất cấu trúc**. Trong code minh họa, xây `Runs` từ singleton record và `TopK` từ heap rõ ràng ưu tiên **dễ kiểm chứng** hơn tối ưu allocation; triển khai performance-critical nên benchmark, giảm object churn và áp dụng reducer phù hợp.
+**Distinguish bit-arithmetic cost:** with `BigInteger`, additions/multiplications are not O(1) in bit-length; the table lists O(1) by **field count / structural properties**. In the illustrative code, building `Runs` from singleton records and `TopK` via heaps prioritizes **verifiability** over allocation tuning; performance-critical code should benchmark, cut object churn, and use suitable reducers.
 
-**Không phải mọi thống kê đều có summary kích thước hằng**. Median exact, exact distinct hay bảng tần suất có thể cần thêm bộ nhớ theo số bản ghi/khóa; hãy phát biểu rõ yêu cầu **exact hay approximate** và ngân sách bộ nhớ.
+**Not every statistic has a constant-size summary.** Exact median, exact distinct count, or frequency tables can require memory scaling with record/key counts; state clearly whether **exact or approximate** is required alongside memory budgets.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Lấy trung bình của trung bình chunk | Sai khi kích thước chunk khác | Gộp count và sum |
-| Tính variance bằng trung bình các variance | Thiếu chênh lệch giữa mean nhóm | Gộp raw moments exact hoặc Chan |
-| Tính `x*x` với int trước khi ép kiểu | Overflow ngay từ phép nhân | BigInteger trước khi nhân |
-| Count long không kiểm tràn | Đếm âm/sai | Math.addExact hoặc BigInteger count |
-| Dùng min=0 cho state rỗng | Sai với dãy toàn dương | null/Optional hoặc identity đúng |
-| Gộp top-k bằng Set | Mất phần tử trùng | Multiset/min-heap k |
-| Gộp top3 với top5 tùy tiện | Sai đặc tả | Kiểm tham số k/schema |
-| Lấy distinct(A)+distinct(B) | Đếm trùng các khóa ở hai chunk | Set/map union |
-| Coi count map O(1) bộ nhớ | Tăng theo số khóa | Đếm O(D) hoặc sketch approximate |
-| Chỉ lưu best run mỗi chunk | Mất run xuyên ranh giới | len,prefix,suffix,best |
-| Đảo thứ tự chunk khi gộp Runs | Sai chuỗi cần tính | Giữ offset và thứ tự |
-| Coi kết hợp là giao hoán | Đảo dữ liệu có thứ tự | Kiểm riêng commutativity |
-| Nghĩ merge cho phép xóa | Min/top-k khó đảo ngược | Thiết kế sliding-window riêng |
-| Gộp chunk retry hai lần | Count/sum double count | Dedup/idempotency/offset |
-| HLL khác seed/precision đem merge | State không tương thích | Kiểm version/hash/precision |
-| Tự gộp hai reservoir bằng chọn 50/50 | Sai với chunk kích thước khác | Cân theo chunk sizes/cơ chế có chứng minh |
-| Coi double cộng có kết hợp bitwise | Output có thể khác theo reduction tree | Thứ tự cố định hoặc số học thích hợp |
-| Kết quả test nhỏ = chứng minh tổng quát | Không bao phủ mọi input | Chứng minh invariant + test |
-| Không xử lý empty chunk | Null/mean chia 0 hoặc mất identity | Định nghĩa state rỗng |
-| Chỉ benchmark một máy | Không phát hiện overhead phân tán | Đo CPU, memory, network, GC và throughput |
+| Averaging chunk averages | Wrong when chunk sizes differ | Merge count and sum |
+| Computing variance by averaging chunk variances | Misses inter-group mean differences | Merge exact raw moments or Chan |
+| Computing `x*x` in `int` before widening | Overflows right at multiplication | `BigInteger` before multiplying |
+| Unchecked `long` count overflow | Negative/wrong counts | `Math.addExact` or `BigInteger` count |
+| Using `min=0` for empty state | Wrong on all-positive sequences | `null`/`Optional` or proper identity |
+| Merging top-k via `Set` | Drops duplicate occurrences | Multiset / k-sized min-heap |
+| Arbitrarily merging top-3 with top-5 | Violates spec | Validate k/schema compatibility |
+| Adding `distinct(A)+distinct(B)` | Double-counts shared keys across chunks | Set/map union |
+| Treating frequency map as O(1) memory | Grows with key count | Budget O(D) or approximate sketch |
+| Keeping only `best` run per chunk | Misses cross-boundary runs | `len,prefix,suffix,best` |
+| Reordering chunks when merging `Runs` | Computes wrong sequence | Track offsets and preserve order |
+| Mistaking associativity for commutativity | Scrambles ordered data | Check commutativity separately |
+| Thinking merge implies deletion | Min/top-k hard to invert | Design dedicated sliding-window structure |
+| Merging retried chunk twice | Double-counts count/sum | Dedup/idempotency/offsets |
+| Merging HLLs with mismatched seeds/precisions | Incompatible states | Validate version/hash/precision |
+| Merging two reservoirs by 50/50 coin flip | Biased when chunk sizes differ | Weight by chunk sizes / proved merge |
+| Assuming `double` addition is bitwise associative | Output varies by reduction tree | Fixed reduction order or suitable arithmetic |
+| Small test results = general proof | Misses uncovered inputs | Prove invariants + test |
+| Skipping empty chunk handling | Null/mean divide-by-0 or broken identity | Define empty state explicitly |
+| Benchmarking only on one machine | Misses distributed overhead | Measure CPU, memory, network, GC, throughput |
 
-## 19. Bài tập có đáp án
+## 19. Exercises with Answers
 
-**Bài 1.** Khi nào một summary được xem là mergeable?
+**Exercise 1.** When is a summary considered mergeable?
 
-*Đáp án:* Khi có phép gộp trạng thái hợp lệ sao cho `h(A||B)=h(A)⊕h(B)`; để giảm theo nhiều cây ổn định cần tính kết hợp và phần tử đơn vị.
+*Answer:* When a valid state merge operation exists such that `h(A||B)=h(A)⊕h(B)`; stable multi-tree reduction also requires associativity and an identity element.
 
-**Bài 2.** Tính kết hợp và giao hoán khác nhau ra sao?
+**Exercise 2.** How do associativity and commutativity differ?
 
-*Đáp án:* Kết hợp thay **cách đặt ngoặc** mà không đổi thứ tự; giao hoán cho phép **đảo hai toán hạng**.
+*Answer:* Associativity changes **parenthesization** without altering order; commutativity allows **swapping two operands**.
 
-**Bài 3.** Phép ghép chuỗi có kết hợp không? Có giao hoán không?
+**Exercise 3.** Is string concatenation associative? Is it commutative?
 
-*Đáp án:* Có kết hợp, không giao hoán. `"ab"+"cd"` khác `"cd"+"ab"`.
+*Answer:* Associative yes, commutative no. `"ab"+"cd"` differs from `"cd"+"ab"`.
 
-**Bài 4.** Trạng thái rỗng cho count/sum nên là gì?
+**Exercise 4.** What should the empty state for count/sum be?
 
-*Đáp án:* `(0,0)`, là đơn vị của phép cộng theo trường.
+*Answer:* `(0,0)`, the field-wise additive identity.
 
-**Bài 5.** Với min trên luồng rỗng, dùng min=0 có đúng không?
+**Exercise 5.** For min over an empty stream, is `min=0` correct?
 
-*Đáp án:* Không với dữ liệu toàn dương; cần biểu diễn chưa có giá trị hoặc +∞ theo kiểu phù hợp.
+*Answer:* Not for all-positive data; represent absent value or +∞ appropriately.
 
-**Bài 6.** A=[0], B=[10,20,30]. Trung bình hai mean không trọng số ra bao nhiêu và đúng là bao nhiêu?
+**Exercise 6.** `A=[0]`, `B=[10,20,30]`. What does unweighted averaging of the two means yield, and what is the true mean?
 
-*Đáp án:* Sai ra 10; mean toàn dữ liệu =15.
+*Answer:* Wrongly gives 10; true overall mean = 15.
 
-**Bài 7.** Trạng thái tối thiểu để mean exact cho dữ liệu nguyên là gì?
+**Exercise 7.** What is the minimal state for exact mean of integer data?
 
-*Đáp án:* Count và tổng exact; chia ở cuối.
+*Answer:* Exact count and exact sum; divide at the end.
 
-**Bài 8.** Với dữ liệu `[4,-2,7,7,0,3,-5,9,1,9]`, n và sum?
+**Exercise 8.** For `[4,-2,7,7,0,3,-5,9,1,9]`, what are n and sum?
 
-*Đáp án:* n=10, sum=33.
+*Answer:* n=10, sum=33.
 
-**Bài 9.** SumSquares của dữ liệu bài 8 bằng bao nhiêu?
+**Exercise 9.** What is `sumSquares` of Exercise 8's data?
 
-*Đáp án:* 315.
+*Answer:* 315.
 
-**Bài 10.** Population variance của bài 8?
+**Exercise 10.** What is population variance of Exercise 8?
 
-*Đáp án:* `(10·315−33²)/10²=20,61`.
+*Answer:* `(10·315−33²)/10²=20.61`.
 
-**Bài 11.** Sample variance của bài 8?
+**Exercise 11.** What is sample variance of Exercise 8?
 
-*Đáp án:* `2061/(10·9)=22,9`.
+*Answer:* `2061/(10·9)=22.9`.
 
-**Bài 12.** Tại sao không gộp variance bằng trung bình variance chunk?
+**Exercise 12.** Why not merge variance by averaging chunk variances?
 
-*Đáp án:* Thiếu phần sai khác trung bình giữa các nhóm; dùng raw moments exact hoặc công thức Chan.
+*Answer:* Misses differences between group means; use exact raw moments or Chan's formula.
 
-**Bài 13.** Với dữ liệu ba số Integer.MAX_VALUE, sumSquares?
+**Exercise 13.** For three `Integer.MAX_VALUE` numbers, what is `sumSquares`?
 
-*Đáp án:* `13835058042397261827`, vượt long max.
+*Answer:* `13835058042397261827`, exceeding `Long.MAX_VALUE`.
 
-**Bài 14.** Top3 của dữ liệu bài 8 là gì nếu giữ số lần xuất hiện?
+**Exercise 14.** What is top-3 of Exercise 8's data keeping multiplicity?
 
-*Đáp án:* `[9,9,7]`.
+*Answer:* `[9,9,7]`.
 
-**Bài 15.** Nếu dùng HashSet để tính top3 có thể sai vì sao?
+**Exercise 15.** Why would using a `HashSet` for top-3 fail?
 
-*Đáp án:* Set bỏ giá trị trùng, trong khi top-k theo occurrence phải giữ chúng.
+*Answer:* A `Set` drops duplicates, whereas occurrence-based top-k must retain them.
 
-**Bài 16.** Distinct count của bài 8?
+**Exercise 16.** What is distinct count of Exercise 8?
 
-*Đáp án:* 8.
+*Answer:* 8.
 
-**Bài 17.** Vì sao `distinct(A)+distinct(B)` không phải distinct hợp?
+**Exercise 17.** Why is `distinct(A)+distinct(B)` not the union distinct count?
 
-*Đáp án:* Một khóa có thể xuất hiện ở cả A và B; cần xử lý trùng/union.
+*Answer:* A key can appear in both A and B; deduplication/union is needed.
 
-**Bài 18.** Map frequency merge bằng phép gì?
+**Exercise 18.** By what operation do frequency maps merge?
 
-*Đáp án:* Cộng số lần theo từng khóa, giữ các khóa xuất hiện ở một bên.
+*Answer:* Adding counts per key, keeping keys appearing on only one side.
 
-**Bài 19.** Exact frequency map có bộ nhớ O(1) không?
+**Exercise 19.** Does an exact frequency map use O(1) memory?
 
-*Đáp án:* Không; O(D) với D khóa phân biệt.
+*Answer:* No; O(D) for D distinct keys.
 
-**Bài 20.** Khi nào HLL states có thể merge?
+**Exercise 20.** When can HLL states merge?
 
-*Đáp án:* Khi cùng hash seed/algorithm, precision và định dạng tương thích; kết quả vẫn là ước lượng.
+*Answer:* When hash seed/algorithm, precision, and format match compatibly; output remains an estimate.
 
-**Bài 21.** Để tính longest consecutive ones có đủ lưu best từng chunk không?
+**Exercise 21.** To find longest consecutive ones, is keeping only `best` per chunk enough?
 
-*Đáp án:* Không; cần thêm len,prefix,suffix để nhận diện run vượt ranh giới.
+*Answer:* No; `len,prefix,suffix` are also needed to detect cross-boundary runs.
 
-**Bài 22.** Với A=[1,1,0,1], B=[1,1,1], C=[0,1], best toàn chuỗi?
+**Exercise 22.** With `A=[1,1,0,1]`, `B=[1,1,1]`, `C=[0,1]`, what is global best?
 
-*Đáp án:* 4, do suffix A một số 1 nối prefix B ba số 1.
+*Answer:* 4, from A's suffix of one 1 joining B's prefix of three 1s.
 
-**Bài 23.** Trạng thái Runs có giao hoán không?
+**Exercise 23.** Is the `Runs` state commutative?
 
-*Đáp án:* Không; A||B và B||A có thể cho best khác nhau.
+*Answer:* No; `A||B` and `B||A` can yield different `best` values.
 
-**Bài 24.** Với A=[1,1], B=[1,0], best(A||B) và best(B||A)?
+**Exercise 24.** With `A=[1,1]`, `B=[1,0]`, what are `best(A||B)` and `best(B||A)`?
 
-*Đáp án:* 3 và 2.
+*Answer:* 3 and 2.
 
-**Bài 25.** Tại sao một chunk rỗng phải có summary hợp lệ?
+**Exercise 25.** Why must an empty chunk have a valid summary?
 
-*Đáp án:* Partition không đều có thể tạo chunk rỗng; state rỗng là phần tử đơn vị, không làm thay đổi reduction.
+*Answer:* Skewed partitions can produce empty chunks; the empty state serves as identity, leaving reductions unchanged.
 
-**Bài 26.** Gộp một summary count hai lần có idempotent không?
+**Exercise 26.** Is merging a count summary twice idempotent?
 
-*Đáp án:* Không; count bị nhân đôi. Retry cần dedup hoặc exactly-once semantics.
+*Answer:* No; counts get doubled. Retries require dedup or exactly-once semantics.
 
-**Bài 27.** Vì sao không trừ được min của chunk cũ từ min toàn cục?
+**Exercise 27.** Why can't an old chunk's min simply be subtracted from the global min?
 
-*Đáp án:* Nếu chunk cũ chứa min thì state không giữ ứng viên kế tiếp; cần cấu trúc bổ sung.
+*Answer:* If the old chunk held the min, the state kept no next-smallest candidate; auxiliary structures are needed.
 
-**Bài 28.** Reservoir k=1 từ chunk kích thước 1 và 99, chọn một trong hai mẫu với xác suất 1/2 có đều không?
+**Exercise 28.** With reservoir k=1 from chunks of size 1 and 99, is picking one of the two samples with probability 1/2 uniform?
 
-*Đáp án:* Không; phần tử chunk nhỏ được xác suất 1/2 thay vì 1/100. Phải cân theo kích thước chunk hoặc dùng thuật toán merge đúng.
+*Answer:* No; the tiny chunk's element gets probability 1/2 instead of 1/100. Must weight by chunk size or use a valid merge algorithm.
 
-**Bài 29.** Trong số thực double, vì sao `(a+b)+c` có thể khác `a+(b+c)`?
+**Exercise 29.** In `double` arithmetic, why can `(a+b)+c` differ from `a+(b+c)`?
 
-*Đáp án:* Làm tròn ở mỗi phép cộng; ví dụ `a=1e16,b=-1e16,c=1` cho 1 hoặc 0.
+*Answer:* Rounding occurs at each addition; e.g., `a=1e16,b=-1e16,c=1` yields 1 vs. 0.
 
-**Bài 30.** Dùng BigInteger cho sumSquares được gì và mất gì?
+**Exercise 30.** What is gained and lost by using `BigInteger` for `sumSquares`?
 
-*Đáp án:* Tránh overflow, kết quả số nguyên exact; phép tính/độ dài số tăng theo kích thước dữ liệu và độ lớn bit.
+*Answer:* Avoids overflow and gives exact integer results; operation cost and bit-width grow with data size and magnitudes.
 
-**Bài 31.** Có bao nhiêu chuỗi độ dài 0..6 trên ba giá trị?
+**Exercise 31.** How many sequences of length 0..6 exist over three values?
 
-*Đáp án:* `1+3+...+3^6=1093`.
+*Answer:* `1+3+...+3^6=1093`.
 
-**Bài 32.** Một chuỗi độ dài n có bao nhiêu cách chia thành ba chunk liên tiếp (cho phép rỗng)?
+**Exercise 32.** In how many ways can a length-n sequence be split into three contiguous chunks (allowing empty)?
 
-*Đáp án:* `C(n+2,2)`, vì chọn hai vị trí cắt không giảm.
+*Answer:* `C(n+2,2)`, choosing two non-decreasing cut positions.
 
-**Bài 33.** Tổng số partition thử trên 1.093 chuỗi của bài?
+**Exercise 33.** How many total partitions were tested across the lesson's 1,093 sequences?
 
-*Đáp án:* 27.064.
+*Answer:* 27,064.
 
-**Bài 34.** 27.064 thử nghiệm đều pass có thay thế chứng minh tính kết hợp tổng quát không?
+**Exercise 34.** Do 27,064 passing tests replace a general associativity proof?
 
-*Đáp án:* Không; chỉ xác nhận các input nhỏ đã kiểm. Chứng minh algebra mới áp dụng tổng quát.
+*Answer:* No; they verify only tested small inputs. Algebraic proof applies generally.
 
-**Bài 35.** Khi nào cần giữ thứ tự chunk trong parallel reduction?
+**Exercise 35.** When must chunk order be preserved in parallel reduction?
 
-*Đáp án:* Khi phép gộp không giao hoán hoặc bài toán đòi encounter order; ví dụ Runs hoặc ghép chuỗi.
+*Answer:* Whenever the merge is non-commutative or the problem requires encounter order; e.g., `Runs` or string concatenation.
 
-**Bài 36.** Cùng cấu hình sketch có bảo đảm hai chunk retry gộp hai lần không sai không?
+**Exercise 36.** Does matching sketch configuration guarantee a retried chunk merged twice won't corrupt results?
 
-*Đáp án:* Không mặc nhiên; phải xét idempotency của phép merge và semantics delivery. Sum/count bị double count.
+*Answer:* Not automatically; check merge idempotency and delivery semantics. Sum/count get double-counted.
 
-**Bài 37.** Vì sao exact median khó tóm tắt bằng một số median per chunk?
+**Exercise 37.** Why is exact median hard to summarize via one median per chunk?
 
-*Đáp án:* Median từng chunk không giữ đủ thông tin về vị trí thứ hạng khi nối; cần thêm thông tin hoặc dùng sketch xấp xỉ với cận.
+*Answer:* Per-chunk medians lose rank-position details upon concatenation; more info or bounded approximate sketches are needed.
 
-**Bài 38.** Phương sai mẫu cần tối thiểu bao nhiêu dữ liệu?
+**Exercise 38.** What is the minimum data count needed for sample variance?
 
-*Đáp án:* n≥2; nếu n<2, sample variance theo công thức n−1 không xác định.
+*Answer:* n≥2; when n<2, sample variance with denominator n−1 is undefined.
 
-## 20. Checklist trước khi triển khai
+## 20. Pre-Implementation Checklist
 
-1. Xác định kết quả cần tính và trạng thái tóm tắt **thực sự đủ thông tin**.
-2. Viết công thức `h(A||B)=h(A)⊕h(B)` trước khi viết code.
-3. Chứng minh **tính kết hợp** và định nghĩa **trạng thái rỗng**.
-4. Kiểm tra **tính giao hoán** riêng; nếu không có, giữ thứ tự chunk/offset.
-5. Xác định gộp lặp có idempotent hay cần dedup exactly-once.
-6. Với mean, lưu count+sum; với variance, dùng raw moments exact hoặc Chan/Welford phù hợp.
-7. Với top-k, giữ trùng occurrence, cùng k, comparator và tie-break ổn định.
-8. Với exact distinct/frequency, ghi rõ bộ nhớ phụ thuộc D.
-9. Với sketch, kiểm seed/hash/precision và mô tả **xấp xỉ + sai số**.
-10. Với dữ liệu số nguyên lớn, tránh overflow trước khi cast; sử dụng kiểu đúng.
-11. Với floating-point, tránh giả định tính kết hợp bitwise giữa các cây reduction.
-12. Kiểm thử input rỗng, all-equal, negatives, duplicates, chunks có độ dài khác và ranh giới dài.
-13. Với ordered state, kiểm thử nối khác thứ tự phải có thể cho kết quả khác.
-14. Với sliding window, phân biệt merge với inverse/retract.
-15. Với retry, late event, checkpoint, thiết kế delivery semantics và watermark.
-16. Benchmark memory, throughput, latency, network và chi phí serialization thực tế.
-17. Dùng oracle độc lập/vét cạn trên miền nhỏ bên cạnh chứng minh tổng quát.
-18. Công bố assumptions, cấu hình reducer, định dạng state và phiên bản triển khai.
+1. Identify the target query and the summary state that **truly retains enough information**.
+2. Write out `h(A||B)=h(A)⊕h(B)` before coding.
+3. Prove **associativity** and define the **empty state**.
+4. Check **commutativity** separately; if absent, preserve chunk order/offsets.
+5. Determine whether duplicate merges are idempotent or need exactly-once dedup.
+6. For mean, store count+sum; for variance, use exact raw moments or Chan/Welford as appropriate.
+7. For top-k, preserve duplicate occurrences, identical k, comparator, and deterministic tie-breaking.
+8. For exact distinct/frequency, document O(D) memory scaling.
+9. For sketches, verify seed/hash/precision and label **approximate + error bounds**.
+10. For large integers, avoid overflow before widening; pick appropriate numeric types.
+11. For floating-point, avoid assuming bitwise associativity across reduction trees.
+12. Test empty input, all-equal, negatives, duplicates, varying chunk lengths, and long boundaries.
+13. For ordered states, test that reversed concatenation can produce different outputs.
+14. For sliding windows, distinguish merge from inverse/retract.
+15. For retries, late events, and checkpoints, design delivery semantics and watermarks.
+16. Benchmark actual memory, throughput, latency, network, and serialization costs.
+17. Use independent/exhaustive small-domain oracles alongside general proofs.
+18. Document assumptions, reducer configs, state formats, and implementation versions.
 
-## Tổng kết
+## Summary
 
-Một **trạng thái có thể gộp** là cách biến dữ liệu lớn thành những summary mà phép gộp **bảo toàn ý nghĩa của việc nối dữ liệu**. Tính **kết hợp** và phần tử **đơn vị** giúp song song hóa reduction; tính **giao hoán** chỉ cần khi muốn đổi thứ tự chunk. Cộng count/sum, hợp map tần suất, top-k của hợp đa tập và trạng thái prefix/suffix cho longest run là các ví dụ có cấu trúc khác nhau nhưng cùng tư duy.
+A **mergeable state** turns large datasets into summaries whose merge operation **preserves the semantics of data concatenation**. **Associativity** and an **identity element** enable parallel reduction trees; **commutativity** is required only if chunk order may change. Adding count/sum, merging frequency maps, taking top-k of a multiset union, and prefix/suffix states for longest runs are structurally distinct examples united by the same algebra.
 
-Cách triển khai an toàn cần phân biệt **trạng thái exact** với **sketch approximate**, **mergeable** với **invertible**, **kết hợp** với **giao hoán**, và **đúng phép gộp** với **đúng delivery semantics**. Chương trình Java 17 minh họa cả trạng thái số nguyên chính xác qua BigInteger, top-k giữ trùng, exact frequency, và trạng thái Runs có thứ tự; **27.064 cách chia chunk** được kiểm chứng độc lập, còn tính đúng tổng quát được giải thích bằng đại số.
+Safe implementations distinguish **exact states** from **approximate sketches**, **mergeable** from **invertible**, **associative** from **commutative**, and **valid merge logic** from **valid delivery semantics**. The Java 17 program demonstrates exact integer summaries via `BigInteger`, duplicate-preserving top-k, exact frequencies, and order-sensitive `Runs` state; **27,064 chunk partitions** are independently verified, while general correctness rests on algebra.
 
-Khi thiết kế một thuật toán luồng hay hệ thống MapReduce, câu hỏi đầu tiên nên là: **“Tôi cần giữ lại chính xác thông tin gì để kết quả sau khi gộp giống xử lý toàn bộ dữ liệu?”** — rồi mới chọn cách partition, cấu trúc trạng thái, giao thức merge và cơ chế vận hành.
+When designing a streaming algorithm or MapReduce pipeline, the first question should be: **"What exact information must I retain so the merged result matches processing the entire dataset?"** — and only then select partitioning, state structures, merge protocols, and operational safeguards.

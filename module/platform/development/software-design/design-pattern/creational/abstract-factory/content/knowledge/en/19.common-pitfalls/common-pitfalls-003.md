@@ -1,22 +1,22 @@
-# Lặp lại if hoặc switch chọn biến thể trong từng phương thức nghiệp vụ
+# Repeating `if` or `switch` Variant Selection in Every Business Method
 
-Trong module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` (*Học về abstract factory trong design pattern*), một lỗi dễ gặp là để mỗi phương thức nghiệp vụ tự chọn phiên bản đối tượng cần tạo bằng những nhánh `if` hoặc `switch` giống nhau. Cách viết này thường xuất hiện trước khi áp dụng **Abstract Factory**, nhưng cũng có thể còn sót lại sau khi đã tạo các lớp factory.
+In the `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` module (*Learning About Abstract Factory in Design Patterns*), an easy-to-make mistake is letting each business method pick the object variant to instantiate using identical `if` or `switch` branches. This style often appears before applying **Abstract Factory**, yet it can also linger even after factory classes have been created.
 
-Trong chương **Lỗi thường gặp**, bài học phân tích dấu hiệu nhận biết, tác hại và cách sửa lỗi **lặp lại điều kiện chọn biến thể**. Mục tiêu là đưa quyết định về **họ sản phẩm** đến một nơi cấu hình rõ ràng, sau đó để các phương thức nghiệp vụ sử dụng các **abstract product** từ cùng một **abstract factory**.
+In the **Common Pitfalls** chapter, this lesson examines the symptoms, drawbacks, and fixes for **repeating variant-selection conditionals**. The goal is to move the **product family** decision to a single clear configuration site, and then let business methods work with **abstract products** from the same **abstract factory**.
 
-## 1. Tình huống: nhiều thao tác đều tự chọn Windows hay macOS
+## 1. Scenario: Multiple Operations Independently Choosing Windows or macOS
 
-Một ứng dụng desktop có ba thao tác: hiển thị nút sửa hồ sơ, hiển thị nút lưu cài đặt và mở hộp thoại xác nhận đăng xuất. Ứng dụng hỗ trợ hai họ giao diện Windows và macOS.
+A desktop application has three operations: showing an edit-profile button, showing a save-settings button, and opening a logout confirmation dialog. The application supports two UI families: Windows and macOS.
 
-| Loại sản phẩm | Họ Windows | Họ macOS |
+| Product Type | Windows Family | macOS Family |
 | --- | --- | --- |
 | `Button` | `WindowsButton` | `MacButton` |
 | `Dialog` | `WindowsDialog` | `MacDialog` |
 
-Giả sử các lớp concrete product đã tồn tại. Mã client dưới đây minh họa lỗi: **mỗi phương thức tự kiểm tra nền tảng để quyết định tạo đối tượng nào**.
+Assume the concrete product classes already exist. The client code below illustrates the pitfall: **each method checks the platform itself to decide which object to instantiate**.
 
 ```java
-// Minh họa anti-pattern; giả định các lớp concrete product đã có.
+// Illustrates the anti-pattern; assumes concrete product classes already exist.
 class AppActionsBefore {
     private final String platform;
 
@@ -31,7 +31,7 @@ class AppActionsBefore {
         } else {
             button = new WindowsButton();
         }
-        return button.render("Sửa hồ sơ");
+        return button.render("Edit profile");
     }
 
     String showSettings() {
@@ -41,7 +41,7 @@ class AppActionsBefore {
         } else {
             button = new WindowsButton();
         }
-        return button.render("Lưu cài đặt");
+        return button.render("Save settings");
     }
 
     String confirmLogout() {
@@ -51,52 +51,52 @@ class AppActionsBefore {
         } else {
             dialog = new WindowsDialog();
         }
-        return dialog.render("Bạn muốn đăng xuất?");
+        return dialog.render("Do you want to log out?");
     }
 }
 ```
 
-Cả ba phương thức đều có cùng câu hỏi: **“Ứng dụng đang chạy với họ giao diện nào?”**. Đây không phải là quyết định nghiệp vụ riêng của `showProfile()`, `showSettings()` hay `confirmLogout()`; nó là quyết định **cấu hình biến thể**. Lặp lại nó trong từng thao tác làm tăng số nơi cần sửa và tăng nguy cơ tạo sản phẩm không đồng nhất.
+All three methods ask the exact same question: **“Which UI family is the application running with?”**. This is not a business decision specific to `showProfile()`, `showSettings()`, or `confirmLogout()`; it is a **variant configuration** decision. Repeating it inside every operation increases the number of places needing updates and raises the risk of creating mismatched products.
 
-> Quy tắc nhận biết: khi nhiều phương thức chỉ khác nhau ở tên lớp concrete được tạo ra theo cùng một biến thể, hãy xem liệu việc chọn **một họ sản phẩm** có thể được tập trung trong Abstract Factory hay không.
+> Heuristic: when multiple methods differ only in which concrete class name is instantiated for the same variant, check whether selecting **one product family** can be centralized in an Abstract Factory.
 
-## 2. Vì sao mã vẫn chạy nhưng thiết kế có vấn đề?
+## 2. Why Does the Code Still Run While the Design Is Flawed?
 
-### 2.1. Thêm một họ mới gây sửa đổi dây chuyền
+### 2.1. Adding a New Family Triggers Cascading Edits
 
-Nếu cần hỗ trợ Linux, ta phải tìm và sửa mọi nhánh `if`/`switch` tương ứng, bổ sung `LinuxButton` và `LinuxDialog` tại từng vị trí. Chỉ cần bỏ sót `confirmLogout()`, ứng dụng Linux có thể hiện nút phong cách Linux nhưng hộp thoại Windows.
+If Linux support is needed, we have to find and edit every matching `if`/`switch` branch, adding `LinuxButton` and `LinuxDialog` at each site. Missing just `confirmLogout()` causes the Linux app to display Linux-styled buttons alongside a Windows dialog.
 
-Sự cố này dễ lọt qua trình biên dịch: `WindowsDialog` và `LinuxDialog` có thể cùng triển khai `Dialog`, nên việc chọn nhầm họ là **lỗi hành vi/thiết kế**, không nhất thiết là lỗi kiểu dữ liệu.
+This defect slips easily past the compiler: `WindowsDialog` and `LinuxDialog` both implement `Dialog`, so picking the wrong family is a **behavioral/design bug**, not necessarily a type error.
 
-### 2.2. Logic nghiệp vụ biết quá nhiều chi tiết khởi tạo
+### 2.2. Business Logic Knows Too Many Instantiation Details
 
-`showProfile()` cần một `Button` có thể render nhãn “Sửa hồ sơ”; nó không cần biết `MacButton` và `WindowsButton` được khởi tạo thế nào. Khi gọi `new MacButton()` hoặc `new WindowsButton()`, client phụ thuộc trực tiếp vào các lớp cụ thể.
+`showProfile()` needs a `Button` capable of rendering the “Edit profile” label; it does not need to know how `MacButton` and `WindowsButton` are constructed. By calling `new MacButton()` or `new WindowsButton()`, the client depends directly on concrete classes.
 
-Hệ quả là thay đổi cách dựng widget, tham số constructor hoặc cơ chế cấu hình nền tảng có thể kéo theo sửa mã ở nhiều màn hình.
+As a result, changing how widgets are constructed, constructor parameters, or platform configuration mechanisms can force code edits across many screens.
 
-### 2.3. Cùng một quy tắc bị sao chép và có thể lệch nhau
+### 2.3. The Same Rule Is Copied and Can Drift Out of Sync
 
-Một phương thức dùng `platform.equalsIgnoreCase("mac")`, phương thức khác dùng `platform.equals("macOS")`, phương thức thứ ba quên kiểm tra chuỗi rỗng. Khi đó các thao tác có thể tạo các đối tượng thuộc những họ khác nhau dù chỉ có **một** cấu hình nền tảng.
+One method uses `platform.equalsIgnoreCase("mac")`, another uses `platform.equals("macOS")`, and a third forgets to check for an empty string. Operations can then create objects from different families even when there is only **one** platform configuration.
 
-Đặc biệt nguy hiểm là nhánh `else` ngầm coi mọi giá trị không phải `mac` đều là Windows. Nhập sai `"linux"` hoặc `"mca"` sẽ âm thầm cho ra giao diện Windows thay vì báo cấu hình không hợp lệ.
+Particularly dangerous is an `else` branch that implicitly treats every non-`mac` value as Windows. A typo like `"linux"` or `"mca"` will silently produce a Windows UI instead of reporting an invalid configuration.
 
-### 2.4. Kiểm thử bị phân tán
+### 2.4. Testing Becomes Fragmented
 
-Thay vì kiểm tra một điểm lựa chọn biến thể cùng từng factory, ta phải kiểm tra các nhánh tương tự trong nhiều phương thức. Càng nhiều nơi chứa điều kiện, nguy cơ **sửa một nơi, quên nơi khác** càng lớn.
+Instead of testing one variant-selection point alongside each factory, we have to test similar branches across multiple methods. The more places contain conditionals, the greater the risk of **fixing one place and forgetting another**.
 
-## 3. Refactor: chọn một factory, sử dụng qua interface
+## 3. Refactoring: Pick One Factory, Use Through Interfaces
 
-Abstract Factory chia trách nhiệm thành ba phần:
+Abstract Factory splits responsibilities into three parts:
 
-1. **Abstract product** (`Button` và `Dialog`) công bố hành vi mà client cần.
-2. **Concrete factory** (`WindowsUiFactory`, `MacUiFactory`) tạo đầy đủ các sản phẩm thuộc đúng họ.
-3. **Composition root** (điểm khởi tạo ứng dụng) chọn factory dựa trên cấu hình và truyền nó cho client.
+1. **Abstract products** (`Button` and `Dialog`) declare the behavior the client needs.
+2. **Concrete factories** (`WindowsUiFactory`, `MacUiFactory`) create the complete set of products belonging to the right family.
+3. **Composition root** (the application initialization point) picks a factory based on configuration and passes it to the client.
 
-Client chỉ còn gọi `factory.createButton()` hoặc `factory.createDialog()` trong từng thao tác. Điều kiện chọn nền tảng xuất hiện tại điểm khởi tạo, **không lặp lại trong logic hiển thị màn hình**.
+The client simply calls `factory.createButton()` or `factory.createDialog()` in each operation. The platform-selection condition appears at initialization time, **not repeated inside screen rendering logic**.
 
 ```mermaid
 flowchart TD
-    A["Điểm khởi tạo: đọc platform"] --> B{"Chọn họ"}
+    A["Startup point: read platform"] --> B{"Choose family"}
     B -->|Windows| C["WindowsUiFactory"]
     B -->|macOS| D["MacUiFactory"]
     C --> E["new AppActions(factory)"]
@@ -104,16 +104,16 @@ flowchart TD
     E --> F["showProfile(): createButton()"]
     E --> G["showSettings(): createButton()"]
     E --> H["confirmLogout(): createDialog()"]
-    F --> I["Sản phẩm từ cùng họ"]
+    F --> I["Products from same family"]
     G --> I
     H --> I
 ```
 
-**Lưu ý:** `AppActions` không có biến `platform` hoặc nhánh chọn biến thể. Nó có một tham chiếu `UiFactory` được cấp qua constructor injection. Điều kiện ở composition root vẫn cần thiết để chọn biến thể; vấn đề cần xử lý là **sao chép cùng một quyết định ở nhiều phương thức nghiệp vụ**.
+**Note:** `AppActions` has no `platform` field or variant-selection branch. It holds a `UiFactory` reference provided via constructor injection. The conditional at the composition root is still necessary to pick the variant; the problem being solved is **duplicating the same decision across multiple business methods**.
 
-## 4. Ví dụ Java hoàn chỉnh sau khi sửa
+## 4. Complete Java Example After Refactoring
 
-Chương trình sau thay ba đoạn điều kiện trùng nhau bằng một `UiFactory`. Các phương thức `render()` trả về chuỗi để dễ quan sát, không tạo cửa sổ GUI thực. Lưu toàn bộ vào `VariantSelectionPitfallDemo.java`:
+The following program replaces the three duplicated conditional blocks with a single `UiFactory`. The `render()` methods return strings for easy observation without creating actual GUI windows. Save the entire code in `VariantSelectionPitfallDemo.java`:
 
 ```java
 import java.util.Locale;
@@ -121,7 +121,7 @@ import java.util.Objects;
 
 public class VariantSelectionPitfallDemo {
 
-    // Abstract products: hợp đồng do client sử dụng.
+    // Abstract products: contracts used by the client.
     interface Button {
         String render(String label);
     }
@@ -130,13 +130,13 @@ public class VariantSelectionPitfallDemo {
         String render(String message);
     }
 
-    // Abstract factory: cung cấp trọn bộ các loại sản phẩm.
+    // Abstract factory: supplies a complete set of product types.
     interface UiFactory {
         Button createButton();
         Dialog createDialog();
     }
 
-    // Các concrete product của họ Windows.
+    // Concrete products for the Windows family.
     static final class WindowsButton implements Button {
         @Override
         public String render(String label) {
@@ -151,7 +151,7 @@ public class VariantSelectionPitfallDemo {
         }
     }
 
-    // Các concrete product của họ macOS.
+    // Concrete products for the macOS family.
     static final class MacButton implements Button {
         @Override
         public String render(String label) {
@@ -166,7 +166,7 @@ public class VariantSelectionPitfallDemo {
         }
     }
 
-    // Concrete factories: quyết định lớp nào được tạo.
+    // Concrete factories: decide which classes get instantiated.
     static final class WindowsUiFactory implements UiFactory {
         @Override
         public Button createButton() {
@@ -191,7 +191,7 @@ public class VariantSelectionPitfallDemo {
         }
     }
 
-    // Client: không có if/switch theo biến thể trong nghiệp vụ.
+    // Client: no variant-based if/switch inside business operations.
     static final class AppActions {
         private final UiFactory factory;
 
@@ -201,21 +201,21 @@ public class VariantSelectionPitfallDemo {
 
         String showProfile() {
             Button button = factory.createButton();
-            return button.render("Sửa hồ sơ");
+            return button.render("Edit profile");
         }
 
         String showSettings() {
             Button button = factory.createButton();
-            return button.render("Lưu cài đặt");
+            return button.render("Save settings");
         }
 
         String confirmLogout() {
             Dialog dialog = factory.createDialog();
-            return dialog.render("Bạn muốn đăng xuất?");
+            return dialog.render("Do you want to log out?");
         }
     }
 
-    // Composition root chọn factory đúng một lần khi khởi tạo.
+    // Composition root selects the factory once during initialization.
     static UiFactory selectFactory(String platform) {
         String normalized = Objects.requireNonNull(
                 platform, "platform").trim().toLowerCase(Locale.ROOT);
@@ -228,7 +228,7 @@ public class VariantSelectionPitfallDemo {
                 return new MacUiFactory();
             default:
                 throw new IllegalArgumentException(
-                        "Nền tảng không hỗ trợ: " + platform);
+                        "Unsupported platform: " + platform);
         }
     }
 
@@ -244,7 +244,7 @@ public class VariantSelectionPitfallDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 VariantSelectionPitfallDemo.java
@@ -252,68 +252,68 @@ java VariantSelectionPitfallDemo windows
 java VariantSelectionPitfallDemo mac
 ```
 
-Với `windows`, chương trình in:
+With `windows`, the program prints:
 
 ```text
-[Windows] Button: Sửa hồ sơ
-[Windows] Button: Lưu cài đặt
-[Windows] Dialog: Bạn muốn đăng xuất?
+[Windows] Button: Edit profile
+[Windows] Button: Save settings
+[Windows] Dialog: Do you want to log out?
 ```
 
-Với `mac`, chương trình in:
+With `mac`, the program prints:
 
 ```text
-[macOS] Button: Sửa hồ sơ
-[macOS] Button: Lưu cài đặt
-[macOS] Dialog: Bạn muốn đăng xuất?
+[macOS] Button: Edit profile
+[macOS] Button: Save settings
+[macOS] Dialog: Do you want to log out?
 ```
 
-Nếu chạy với `linux`, chương trình ném `IllegalArgumentException` tại `selectFactory()`, vì chưa có factory được cấu hình cho Linux. Đây là lựa chọn chủ ý nhằm phát hiện cấu hình chưa hỗ trợ, thay vì âm thầm dùng sai họ sản phẩm.
+If run with `linux`, the program throws `IllegalArgumentException` in `selectFactory()`, because no factory has been configured for Linux yet. This is intentional to catch unsupported configurations rather than silently using the wrong product family.
 
-Điểm quan trọng không phải là chương trình **không còn bất kỳ `switch` nào**. Nó vẫn có một `switch` ở ranh giới chọn factory. Điều thay đổi là **ba phương thức nghiệp vụ không còn lặp lại lựa chọn biến thể** và mỗi lời gọi đều lấy sản phẩm từ cùng một factory.
+The key point is not that the program **has zero `switch` statements left**. It still has one `switch` at the factory-selection boundary. What changed is that **the three business methods no longer repeat variant selection**, and every call obtains products from the same factory.
 
-## 5. Phân tích thay đổi trước và sau
+## 5. Before-and-After Change Analysis
 
-| Khía cạnh | Trước: nhiều điều kiện rải rác | Sau: Abstract Factory |
+| Aspect | Before: scattered conditionals | After: Abstract Factory |
 | --- | --- | --- |
-| Nơi chọn Windows/macOS | Từng phương thức của client | Một điểm cấu hình (`selectFactory()`) |
-| Phụ thuộc của client | `WindowsButton`, `MacButton`, `WindowsDialog`, `MacDialog` | `UiFactory`, `Button`, `Dialog` |
-| Thêm họ Linux | Phải sửa từng đoạn chọn biến thể | Bổ sung `LinuxButton`, `LinuxDialog`, `LinuxUiFactory` và đăng ký lựa chọn |
-| Đảm bảo cùng họ | Dựa vào việc mọi nhánh được viết giống nhau | Concrete factory tập trung quy tắc sản phẩm đi cùng nhau |
-| Kiểm thử client | Phải kiểm tra nhiều nhánh chọn biến thể | Có thể thay factory bằng fake để kiểm tra lời gọi |
-| Thêm loại sản phẩm | Có thể thêm nhánh tại nơi sử dụng | Phải bổ sung interface sản phẩm và phương thức vào tất cả factory |
+| Where Windows/macOS is chosen | Every client method | One configuration site (`selectFactory()`) |
+| Client dependencies | `WindowsButton`, `MacButton`, `WindowsDialog`, `MacDialog` | `UiFactory`, `Button`, `Dialog` |
+| Adding Linux family | Must edit every variant-selection block | Add `LinuxButton`, `LinuxDialog`, `LinuxUiFactory`, and register the option |
+| Guaranteeing same family | Relies on every branch being written identically | Concrete factory centralizes the rule of products belonging together |
+| Testing client | Must test multiple variant-selection branches | Can swap the factory with a fake to verify calls |
+| Adding a product type | Can add branches at usage sites | Must add a product interface and a method to all factories |
 
-Abstract Factory giúp cải thiện tính mở rộng **theo chiều họ sản phẩm** khi danh sách loại sản phẩm tương đối ổn định. Nếu thêm loại mới như `Slider`, mọi concrete factory vẫn phải được cập nhật để cung cấp `createSlider()`. Vì vậy, mẫu không xóa bỏ toàn bộ chi phí thay đổi; nó **tổ chức lại thay đổi theo đúng trách nhiệm**.
+Abstract Factory improves extensibility **along the product-family axis** when the list of product types is relatively stable. If a new type like `Slider` is added, every concrete factory must still be updated to provide `createSlider()`. Thus, the pattern does not eliminate all cost of change; it **reorganizes change according to proper responsibilities**.
 
-## 6. Cách phát hiện lỗi trong codebase
+## 6. How to Detect the Pitfall in a Codebase
 
-Tìm các phương thức có một hoặc nhiều dấu hiệu sau:
+Look for methods exhibiting one or more of the following signs:
 
-- Cùng một biến `theme`, `platform`, `provider` hoặc `variant` liên tục được so sánh với những giá trị giống nhau.
-- Mỗi nhánh tạo một đối tượng concrete khác nhau nhưng kết quả đều được dùng qua cùng interface.
-- Nhiều thao tác có các đoạn `if (isMac) new MacX() else new WindowsX()` gần giống nhau.
-- Khi thêm biến thể mới, lập trình viên phải tìm và sửa rất nhiều nhánh rải trong màn hình, service hoặc controller.
-- Các nhánh chọn biến thể xuất hiện cùng logic nghiệp vụ không liên quan, khiến việc kiểm thử và bảo trì chồng chéo.
+- The same `theme`, `platform`, `provider`, or `variant` variable is repeatedly compared against the same values.
+- Each branch instantiates a different concrete object, yet the result is used through the same interface.
+- Multiple operations contain nearly identical `if (isMac) new MacX() else new WindowsX()` blocks.
+- When adding a new variant, developers must search and edit numerous branches scattered across screens, services, or controllers.
+- Variant-selection branches appear mixed with unrelated business logic, tangling testing and maintenance.
 
-Một quy trình refactor an toàn:
+A safe refactoring process:
 
-1. **Xác định trục biến thể.** Chẳng hạn `platform` có Windows/macOS. Kiểm tra những lựa chọn này có thực sự quyết định **một bộ sản phẩm cùng họ** hay không.
-2. **Liệt kê các loại sản phẩm.** Ví dụ `Button` và `Dialog`. Định nghĩa hợp đồng `render()` cần thiết cho client.
-3. **Định nghĩa abstract factory.** Tạo `UiFactory` với phương thức tạo sản phẩm tương ứng.
-4. **Hiện thực concrete factory cho từng họ.** `WindowsUiFactory` chỉ tạo sản phẩm Windows; `MacUiFactory` chỉ tạo sản phẩm macOS.
-5. **Truyền factory vào client.** Thay các đoạn chọn lớp cụ thể trong phương thức nghiệp vụ bằng lời gọi trên `UiFactory`.
-6. **Chuyển lựa chọn biến thể đến composition root.** Đọc cấu hình một lần khi khởi tạo client và xử lý rõ giá trị không hỗ trợ.
-7. **Kiểm chứng hành vi.** So sánh đầu ra trước/sau trên từng họ, kiểm tra tình huống nhập biến thể sai và bảo đảm sản phẩm không trộn họ.
+1. **Identify the axis of variation.** For example, `platform` has Windows/macOS. Check whether these choices genuinely determine **a set of same-family products**.
+2. **List the product types.** For example, `Button` and `Dialog`. Define the `render()` contracts needed by the client.
+3. **Define the abstract factory.** Create `UiFactory` with the corresponding product-creation methods.
+4. **Implement a concrete factory for each family.** `WindowsUiFactory` creates only Windows products; `MacUiFactory` creates only macOS products.
+5. **Pass the factory into the client.** Replace concrete-class selection blocks inside business methods with calls on `UiFactory`.
+6. **Move variant selection to the composition root.** Read configuration once when initializing the client and handle unsupported values explicitly.
+7. **Verify behavior.** Compare before/after outputs for each family, test invalid variant inputs, and ensure products do not mix families.
 
-Trong dự án thực tế, nên refactor theo từng client hoặc từng luồng nghiệp vụ để hạn chế phạm vi chỉnh sửa, sau đó gom tất cả về cơ chế tạo factory được dùng chung.
+In real projects, refactor one client or one business flow at a time to limit the scope of changes, then consolidate everything onto a shared factory-creation mechanism.
 
-## 7. Kiểm thử: tập trung vào quy tắc thay vì chỉ đếm if
+## 7. Testing: Focus on Rules Rather Than Just Counting `if`s
 
-Đừng đánh giá việc sửa lỗi chỉ bằng số lượng `if` đã xóa. Hai tính chất quan trọng hơn là **client không cần biết concrete product** và **factory được chọn tạo bộ sản phẩm nhất quán**.
+Do not judge a fix solely by how many `if` statements were removed. Two more important properties are that **the client does not need to know concrete products** and **the selected factory creates a consistent set of products**.
 
-### 7.1. Kiểm tra factory đúng họ
+### 7.1. Verify Each Factory Produces the Right Family
 
-Các đoạn sau có thể đặt bên trong lớp `VariantSelectionPitfallDemo` để kiểm tra quy tắc họ:
+The following snippet can be placed inside `VariantSelectionPitfallDemo` to verify the family rule:
 
 ```java
 static void verifyFactories() {
@@ -322,21 +322,21 @@ static void verifyFactories() {
 
     if (!(windows.createButton() instanceof WindowsButton)
             || !(windows.createDialog() instanceof WindowsDialog)) {
-        throw new AssertionError("Windows factory bị trộn sản phẩm");
+        throw new AssertionError("Windows factory mixed products");
     }
 
     if (!(mac.createButton() instanceof MacButton)
             || !(mac.createDialog() instanceof MacDialog)) {
-        throw new AssertionError("macOS factory bị trộn sản phẩm");
+        throw new AssertionError("macOS factory mixed products");
     }
 }
 ```
 
-Nếu `MacUiFactory.createDialog()` vô tình trả về `WindowsDialog`, đoạn kiểm tra này phát hiện được lỗi dù mã vẫn biên dịch. Trong mã nghiệp vụ, client thường **không nên** dùng `instanceof` để chọn hành vi; đây chỉ là kiểm tra ở ranh giới factory.
+If `MacUiFactory.createDialog()` accidentally returns `WindowsDialog`, this check catches the defect even though the code compiles. In business code, the client generally **should not** use `instanceof` to select behavior; this is strictly a check at the factory boundary.
 
-### 7.2. Kiểm tra client bằng fake factory
+### 7.2. Verify the Client with a Fake Factory
 
-Một fake factory trả các sản phẩm đơn giản giúp xác nhận mỗi thao tác yêu cầu đúng loại sản phẩm, không cần tạo widget thật:
+A fake factory returning simple products confirms that each operation requests the right product type without instantiating real widgets:
 
 ```java
 static final class RecordingUiFactory implements UiFactory {
@@ -365,40 +365,40 @@ static void verifyClient() {
     app.confirmLogout();
 
     if (fake.buttonsCreated != 2 || fake.dialogsCreated != 1) {
-        throw new AssertionError("Client yêu cầu sai số loại sản phẩm");
+        throw new AssertionError("Client requested wrong number of product types");
     }
 }
 ```
 
-Hai phương thức kiểm tra có thể được gọi từ `main()` sau phần chạy ứng dụng. Ở dự án thật, đặt chúng trong một bộ kiểm thử riêng; kết hợp kiểm tra factory, kiểm tra client và kiểm tra giao diện thực tế nếu có GUI.
+Both verification methods can be called from `main()` after the application runs. In a real project, place them in a dedicated test suite; combine factory tests, client tests, and actual UI tests if a GUI is present.
 
-## 8. Khi nào không cần refactor sang Abstract Factory?
+## 8. When Is Refactoring to Abstract Factory Unnecessary?
 
-Không phải mọi `if`/`switch` trong logic nghiệp vụ đều là lỗi, và không phải mọi việc chọn biến thể đều cần một Abstract Factory.
+Not every `if`/`switch` in business logic is a bug, and not every variant selection needs an Abstract Factory.
 
-| Tình huống | Cách cân nhắc |
+| Situation | Consideration |
 | --- | --- |
-| Nhiều loại sản phẩm (Button, Dialog, Checkbox) cùng thay đổi theo một họ | Abstract Factory có thể tập trung cách tạo cả bộ |
-| Chỉ có một loại đối tượng với nhiều thuật toán | Strategy, Factory Method hoặc một factory đơn giản có thể dễ hiểu hơn |
-| `if` quyết định **quy tắc nghiệp vụ** (ví dụ chỉ người có quyền mới được xóa) | Giữ điều kiện cần thiết; nó không phải lựa chọn họ sản phẩm |
-| Chỉ thay màu/theme của widget nhưng không đổi cách tạo đối tượng | Có thể dùng design tokens, theme provider hoặc cấu hình sẵn của framework |
-| Nhu cầu chọn biến thể phát sinh riêng cho từng yêu cầu chạy (ví dụ mỗi tenant có theme khác nhau) | Chọn hoặc truyền factory theo **phạm vi yêu cầu** phù hợp; tránh dùng một biến toàn cục cho mọi tenant |
-| Theme phải đổi trực tiếp khi màn hình đang hiển thị | Cần cơ chế cập nhật/tạo lại widget; bản thân Abstract Factory không tự đổi các sản phẩm đã tạo |
+| Multiple product types (Button, Dialog, Checkbox) vary together by one family | Abstract Factory can centralize creating the entire set |
+| Only one object type with multiple algorithms | Strategy, Factory Method, or a simple factory may be easier to understand |
+| `if` decides **business rules** (e.g., only authorized users can delete) | Keep the necessary condition; it is not product-family selection |
+| Only changing widget colors/themes without changing object creation | Design tokens, a theme provider, or framework built-in config may suffice |
+| Variant selection occurs per runtime request (e.g., different tenants have different themes) | Choose or pass the factory at the appropriate **request scope**; avoid a global variable shared across tenants |
+| Theme must switch live while the screen is already displayed | Requires a mechanism to update/recreate widgets; Abstract Factory itself does not mutate already-created products |
 
-Điều kiện dùng để **chọn factory tại điểm cấu hình** vẫn hợp lý. Điều kiện dùng để xử lý **những quy tắc nghiệp vụ khác nhau** cũng có thể hợp lý. Chỉ nên tách những nhánh mang tính **chọn phiên bản đối tượng cần tạo** mà nhiều phương thức đang lặp lại, khi chúng phản ánh một họ sản phẩm nhất quán.
+Conditionals used to **choose a factory at the configuration point** remain appropriate. Conditionals used to handle **different business rules** can also be appropriate. Extract only branches that perform **selecting which object variant to instantiate** when repeated across multiple methods and reflecting a consistent product family.
 
-## 9. Bài tập thực hành
+## 9. Hands-On Exercises
 
-**Bài tập 1 — Tìm sự lặp lại.** Thêm một phương thức `showHelp()` vào ví dụ trước khi refactor để hiển thị `Button` “Trợ giúp”. Xác định số đoạn điều kiện mới cần viết. Sau đó triển khai `showHelp()` trong `AppActions` đã được tiêm `UiFactory`; so sánh thay đổi.
+**Exercise 1 — Spot the duplication.** Add a `showHelp()` method to the pre-refactor example to display a “Help” `Button`. Count how many new conditional blocks you have to write. Then implement `showHelp()` in `AppActions` where `UiFactory` is injected, and compare the changes.
 
-**Bài tập 2 — Thêm Linux.** Viết `LinuxButton`, `LinuxDialog` và `LinuxUiFactory`, rồi thêm lựa chọn `linux` tại `selectFactory()`. Chạy cả ba thao tác và xác minh chúng đều sử dụng sản phẩm Linux mà không sửa `AppActions`.
+**Exercise 2 — Add Linux.** Write `LinuxButton`, `LinuxDialog`, and `LinuxUiFactory`, then add the `linux` option in `selectFactory()`. Run all three operations and verify they all use Linux products without editing `AppActions`.
 
-**Bài tập 3 — Cố ý trộn họ.** Sửa `MacUiFactory.createDialog()` để trả về `WindowsDialog`. Dự đoán kết quả biên dịch; sau đó chạy `verifyFactories()` để quan sát lỗi. Giải thích vì sao kiểu trả về `Dialog` không đủ để bảo đảm **cùng họ**.
+**Exercise 3 — Intentionally mix families.** Modify `MacUiFactory.createDialog()` to return `WindowsDialog`. Predict the compilation outcome; then run `verifyFactories()` to observe the failure. Explain why the `Dialog` return type is not enough to guarantee **same-family consistency**.
 
-**Bài tập 4 — Đánh giá cách chọn biến thể.** Giả sử ứng dụng có 20 phương thức xử lý UI, hai loại sản phẩm và ba họ giao diện. Hãy phân tích hệ quả khi 20 phương thức đều có `switch(platform)` và khi toàn bộ nhận `UiFactory` qua constructor. Nêu thêm tình huống một số phương thức vẫn cần `if` vì quy tắc nghiệp vụ khác nhau.
+**Exercise 4 — Evaluate variant selection.** Suppose an application has 20 UI-handling methods, two product types, and three UI families. Analyze the impact when all 20 methods contain `switch(platform)` versus when all of them receive `UiFactory` through a constructor. Also give an example where some methods still need an `if` due to different business rules.
 
-**Câu hỏi tự kiểm tra:** Sau khi áp dụng Abstract Factory, câu lệnh chọn Windows/macOS nên nằm ở đâu? Vì sao client chỉ nên phụ thuộc vào `UiFactory` và các abstract product? Nếu một concrete factory trả về sản phẩm sai họ, trình biên dịch có luôn phát hiện được hay không?
+**Self-check question:** After applying Abstract Factory, where should the Windows/macOS selection statement live? Why should the client depend only on `UiFactory` and the abstract products? If a concrete factory returns a product from the wrong family, will the compiler always catch it?
 
-## Kết luận
+## Conclusion
 
-Lỗi **lặp lại if hoặc switch chọn biến thể trong từng phương thức nghiệp vụ** khiến quyết định cấu hình bị phân tán, tăng công sửa đổi và dễ tạo ra các sản phẩm không đồng nhất. Khi nhiều đối tượng thuộc **cùng một họ** cần được khởi tạo, hãy tập trung lựa chọn concrete factory tại điểm khởi tạo ứng dụng, truyền nó cho client và để các phương thức nghiệp vụ gọi **abstract factory** để tạo sản phẩm. Điều kiện chọn biến thể vẫn tồn tại ở nơi thích hợp, còn logic nghiệp vụ không phải gánh nhiệm vụ chọn các lớp concrete.
+The pitfall of **repeating `if` or `switch` variant selection in every business method** scatters configuration decisions, increases modification effort, and easily leads to inconsistent products. When multiple objects belonging to **the same family** must be instantiated, centralize concrete factory selection at the application initialization point, pass it to the client, and let business methods call the **abstract factory** to create products. Variant-selection conditionals still exist in the right place, while business logic no longer carries the burden of choosing concrete classes.

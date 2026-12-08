@@ -1,112 +1,112 @@
-# Thu thập Request ID và chuẩn bị hồ sơ hỗ trợ kỹ thuật
+# Collecting Request IDs and Preparing Support Cases
 
-Một ứng dụng **Spring Boot** trên Alibaba Cloud đôi khi gặp lỗi mà nhóm vận hành không thể xử lý chỉ từ dòng “403 Forbidden” hoặc “InternalError”. Ví dụ, Java gọi **Object Storage Service (OSS)** để tải hóa đơn và nhận `AccessDenied`, pipeline gọi **Elastic Compute Service (ECS) OpenAPI** bị từ chối sửa Security Group, hoặc tác vụ **RDS** tạo backup báo lỗi. Nhà cung cấp cần **Request ID** của lời gọi cụ thể để đối chiếu hệ thống xử lý yêu cầu. Nếu chỉ gửi ảnh chụp dòng 500 hoặc stack trace bị cắt, quá trình chẩn đoán mất nhiều vòng trao đổi.
+A **Spring Boot** application on Alibaba Cloud occasionally encounters errors that operations teams cannot resolve from a bare "403 Forbidden" or "InternalError" line alone. For example, Java calling **Object Storage Service (OSS)** to download an invoice receives `AccessDenied`, a pipeline calling **Elastic Compute Service (ECS) OpenAPI** is denied editing a Security Group, or an **RDS** backup task fails. The cloud provider needs the specific call's **Request ID** to trace internal handling systems. Sending only a cropped HTTP 500 screenshot or truncated stack trace wastes multiple support round-trips.
 
-Ngược lại, **không phải lỗi nào cũng có Request ID**. Khi DNS, TCP hoặc TLS thất bại trước lúc server xử lý request, client có thể không nhận mã nào từ Alibaba Cloud. `traceId` của **Application Real-Time Monitoring Service (ARMS)**, `slb_xtrace` trong log ALB và mã do ứng dụng tự sinh cũng **không mặc định là Request ID của OpenAPI/OSS**. Phải phân biệt rõ mỗi mã do ai phát hành và tra ở đâu.
+Conversely, **not every error produces a Request ID**. When DNS, TCP, or TLS fails before the server handles the request, the client receives no ID from Alibaba Cloud. An **Application Real-Time Monitoring Service (ARMS)** `traceId`, `slb_xtrace` in ALB logs, or an application-generated ID are also **not OpenAPI/OSS Request IDs by default**. You must clearly distinguish who issues each identifier and where to look it up.
 
-Bài học thuộc chương **Khắc phục sự cố** của module **CLOUD_PROVIDERS_ALIBABA**, trong lộ trình xây dựng và vận hành ứng dụng Alibaba Cloud từ tài khoản/RAM, VPC, ECS, OSS, RDS đến container, serverless, tích hợp sự kiện, bảo mật, giám sát và quản lý chi phí. Nội dung hướng dẫn thu thập Request ID từ **Console, OpenAPI Explorer, CLI, Java SDK, OSS**, liên kết **ARMS/SLS/ActionTrail**, lập hồ sơ bằng chứng có timestamp và nộp **support ticket** với dữ liệu đã che thông tin nhạy cảm.
+This lesson belongs to the **Troubleshooting** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, following the journey of building and running Alibaba Cloud workloads across accounts/RAM, VPC, ECS, OSS, and RDS through containers, serverless, event integration, security, monitoring, and cost management. It walks through collecting Request IDs from **Console, OpenAPI Explorer, CLI, Java SDK, and OSS**, correlating **ARMS/SLS/ActionTrail**, assembling a timestamped evidence package, and submitting a **support ticket** with sensitive data properly redacted.
 
-**Quy tắc an toàn:** Không chia sẻ AccessKey, STS token, Authorization/Cookie, signed URL còn hiệu lực, private key, mật khẩu DB, nguyên vẹn HAR/packet capture hoặc dữ liệu khách hàng trên kênh không được phê duyệt. Chỉ truy cập tài khoản, tài nguyên, log và request mà mình được cấp quyền; không tự tạo thao tác phá hủy chỉ để lấy Request ID.
+**Safety rule:** Never share AccessKeys, STS tokens, Authorization/Cookie headers, active signed URLs, private keys, DB passwords, raw HAR/packet captures, or customer PII over unapproved channels. Only access accounts, resources, logs, and requests you are authorized for, and never perform destructive actions solely to trigger a Request ID.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Phân biệt **Alibaba Cloud RequestId**, `x-oss-request-id`, `x-acs-request-id`, `traceId`, `spanId`, app request ID, ALB trace field và ActionTrail event ID.
-2. Lấy Request ID khi thành công/thất bại từ **OpenAPI, CLI, Console DevTools, Java SDK và OSS HTTP response**.
-3. Biết khi không có Request ID do DNS/TCP/TLS, timeout hoặc client validation, từ đó thu thập bằng chứng thay thế.
-4. Ghi đúng mã lỗi HTTP/service-specific, operation, Region, endpoint, principal, resource ID, UTC timestamp và retry attempt.
-5. Dùng **OpenAPI Troubleshoot**, ActionTrail, ARMS và SLS để thu hẹp nguyên nhân trước khi liên hệ hỗ trợ.
-6. Liên kết **appRequestId → traceId → cloud API RequestId** theo đúng phạm vi.
-7. Tạo log có cấu trúc và correlation filter trong Spring Boot mà không lộ token hoặc dữ liệu người dùng.
-8. Tạo support ticket có impact, expected/actual, steps to reproduce, time window, evidence và câu hỏi cụ thể.
-9. Redact screenshots, command output, HAR và logs trước khi gửi; bảo vệ evidence gốc và retention.
-10. Xác nhận bản sửa bằng health, SLI và business test, không chỉ status “ticket closed”.
+1. Distinguish **Alibaba Cloud RequestId**, `x-oss-request-id`, `x-acs-request-id`, `traceId`, `spanId`, application request IDs, ALB trace fields, and ActionTrail event IDs.
+2. Capture Request IDs on success and failure from **OpenAPI, CLI, Console DevTools, Java SDK, and OSS HTTP responses**.
+3. Recognize when no Request ID exists due to DNS/TCP/TLS failures, timeouts, or client-side validation, and collect substitute evidence instead.
+4. Record exact HTTP/service-specific error codes, operations, Region, endpoints, principals, resource IDs, UTC timestamps, and retry attempts.
+5. Use **OpenAPI Troubleshoot**, ActionTrail, ARMS, and SLS to narrow down root causes before contacting support.
+6. Correlate **appRequestId → traceId → cloud API RequestId** accurately within system boundaries.
+7. Implement structured logging and a correlation filter in Spring Boot without leaking tokens or user data.
+8. Draft a support ticket containing impact, expected/actual behavior, steps to reproduce, time window, evidence, and specific questions.
+9. Redact screenshots, CLI outputs, HAR files, and logs before sharing while preserving raw evidence under restricted retention.
+10. Verify fixes using health checks, SLIs, and business tests rather than relying solely on "ticket closed" status.
 
-## 2. Request ID giúp gì và giới hạn ở đâu?
+## 2. What a Request ID Does and Where Its Limits Lie
 
-**Request ID** là mã do hệ thống xử lý API phát sinh để hỗ trợ đối chiếu một call. Nó là **khóa tìm kiếm**, không phải bản giải thích nguyên nhân. Một ID riêng lẻ không cho biết:
-- Lệnh nào được gọi, trong **product/API version/Region** nào?
-- Request thực sự thành công hay thất bại? HTTP code, `Code`, `Message` là gì?
-- Caller đang dùng **RAM role/STS principal** hoặc permission scope nào?
-- Tài nguyên, account, VPC, cluster hoặc bucket nào liên quan?
-- Lỗi xảy ra một lần hay hàng nghìn requests trong 10 phút?
-- Retry có tạo thêm lời gọi thành công hoặc side effect không?
-- Sự cố đã ảnh hưởng người dùng hay chỉ một môi trường staging?
+A **Request ID** is an identifier emitted by the API handling system to locate a single call. It is a **lookup key**, not a root-cause explanation. On its own, a lone ID does not tell support:
+- Which command ran, against which **product, API version, or Region**?
+- Did the call succeed or fail? What were the HTTP code, `Code`, and `Message`?
+- Which **RAM role/STS principal** or permission scope made the call?
+- Which resource, account, VPC, cluster, or bucket was targeted?
+- Did the error happen once or thousands of times over 10 minutes?
+- Did retries trigger subsequent successes or duplicate side effects?
+- Were live end users affected or only a staging environment?
 
-Một hồ sơ hiệu quả kết hợp **RequestId + code + thời điểm + operation + account/Region/resource + tác động + bằng chứng**. Không giả định mọi dịch vụ sử dụng cùng định dạng UUID hoặc retention truy vết.
+An effective case combines **RequestId + code + timestamp + operation + account/Region/resource + impact + evidence**. Never assume all Alibaba Cloud services share the same UUID format or trace retention period.
 
-## 3. Phân biệt các loại định danh
+## 3. Distinguishing Identifier Types
 
-| Định danh | Nguồn sinh | Tra ở đâu? | Có phải cloud Request ID? |
+| Identifier | Issuer | Where to Look It Up | Is It a Cloud Request ID? |
 |---|---|---|---|
-| `RequestId`/`requestId` trong OpenAPI JSON | Alibaba Cloud API | OpenAPI Troubleshoot, logs/audit khi có | **Có** |
-| `x-acs-request-id` trong response header | Một số OpenAPI gateways | API headers/diagnostics | **Có nếu API trả** |
+| `RequestId`/`requestId` in OpenAPI JSON | Alibaba Cloud API | OpenAPI Troubleshoot, audit/service logs | **Yes** |
+| `x-acs-request-id` in response headers | Certain OpenAPI gateways | API headers/diagnostics | **Yes, when returned** |
 | `x-oss-request-id` / OSS XML `RequestId` | OSS | OSS diagnostics/real-time logs/support | **OSS Request ID** |
-| `x-oss-ec` / `EC` | OSS | Fine-grained OSS error | **Không**, là error code |
-| `traceId` / `spanId` | OpenTelemetry/ARMS instrumentation | Distributed traces/associated logs | **Không** |
-| `X-App-Request-Id` | Java app hoặc gateway nội bộ | Application logs | **Không** |
-| `slb_xtrace` | ALB Standard tracing nếu có | SLS ALB access logs | **Không mặc định** |
-| `eventId` | ActionTrail | Audit event | **Không mặc định** |
-| Pod UID / K8s event UID | ACK/Kubernetes | Cluster events/audit | **Không** |
-| Ticket ID | Support portal | Tình trạng hỗ trợ | **Không** |
+| `x-oss-ec` / `EC` | OSS | Fine-grained OSS error diagnosis | **No** (error subcode) |
+| `traceId` / `spanId` | OpenTelemetry/ARMS instrumentation | Distributed traces and correlated logs | **No** |
+| `X-App-Request-Id` | Java app or internal gateway | Application logs | **No** |
+| `slb_xtrace` | ALB Standard tracing if enabled | SLS ALB access logs | **Not by default** |
+| `eventId` | ActionTrail | Audit event records | **Not by default** |
+| Pod UID / K8s event UID | ACK/Kubernetes | Cluster events/audit | **No** |
+| Ticket ID | Support portal | Support case tracking | **No** |
 
-Một yêu cầu người dùng gọi Java API có thể tạo **một appRequestId, một distributed traceId, nhiều spanIds, nhiều OSS RequestIds và một RequestId của ECS API**. Đừng gắn mọi nơi một chuỗi chung rồi gọi là mã của nhà cung cấp.
+A single user action hitting a Java API can emit **one `appRequestId`, one distributed `traceId`, multiple `spanId`s, several OSS Request IDs, and an ECS API `RequestId`**. Never slap a single label everywhere and treat your own string as the cloud provider's ID.
 
-### 3.1. Một sự cố thường có nhiều Request IDs
+### 3.1. One Incident Often Produces Multiple Request IDs
 
-Khi 500 requests lỗi trong 5 phút, nên lấy **3–5 ID tiêu biểu**: lỗi đầu, lỗi thường gặp, lỗi khác mã và một request thành công nếu phù hợp. Ghi **time window và error rate**. Giữ ID gốc đầy đủ trong ticket bảo mật; không tự rút ngắn request ID hoặc thay bằng mã do mình đặt.
+When 500 requests fail over 5 minutes, collect **3–5 representative IDs**: the first failure, common failures, distinct error codes, and one healthy comparison call if helpful. Record the **time window and error rate**. Preserve complete, uncropped IDs in secure tickets; never truncate Request IDs or replace them with self-assigned strings.
 
-## 4. Hồ sơ bằng chứng tối thiểu
+## 4. Minimum Evidence Package
 
-| Field | Ví dụ minh họa | Ý nghĩa |
+| Field | Illustrative Example | Meaning |
 |---|---|---|
-| Incident ID | `INC-2026-1129-07` | Đối chiếu nội bộ |
-| Product & operation | `ECS ModifySecurityGroupAttribute` | Đúng dịch vụ và API |
-| Region / endpoint | `cn-hangzhou` / `ecs.cn-hangzhou.aliyuncs.com` | Đúng nơi tra |
-| Resource ID | Instance/SG/ALB/RDS/bucket ID | Đối tượng bị lỗi |
-| Cloud RequestId | `<ID_FROM_SERVICE>` | Phải ghi nguồn lấy |
-| Status / Code | `403 / Forbidden.RAM` | Phân loại lỗi |
-| Message | Trích đoạn đã redact | Dấu hiệu chẩn đoán |
-| Principal | RAM role/principal type | Chỉ chia sẻ qua quyền phù hợp |
-| UTC timestamp | `2026-11-29T02:15:23.310Z` | Tìm đúng event |
-| Time window | `02:15–02:27 UTC` | Phạm vi sự cố |
-| App ID / trace ID | `APP-1` / `TRACE-1` | Ghép log và call chain |
-| Expected / actual | Đổi mô tả SG / nhận 403 | Hành vi mong đợi/thực tế |
-| Recent changes | Deploy v2/đổi policy 10 phút trước | Giả thuyết cần kiểm chứng |
-| Business impact | 18% pipeline jobs fail, không ảnh hưởng orders | Đặt ưu tiên |
-| Evidence refs | Log SLS, screenshot, sanitized JSON | Cách xác minh |
-| Owner / contact | Team platform/on-call | Phối hợp và xác nhận |
+| Incident ID | `INC-2026-1129-07` | Internal cross-reference |
+| Product & operation | `ECS ModifySecurityGroupAttribute` | Exact service and API |
+| Region / endpoint | `cn-hangzhou` / `ecs.cn-hangzhou.aliyuncs.com` | Exact lookup target |
+| Resource ID | Instance/SG/ALB/RDS/bucket ID | Affected resource |
+| Cloud RequestId | `<ID_FROM_SERVICE>` | Note exact extraction source |
+| Status / Code | `403 / Forbidden.RAM` | Error classification |
+| Message | Redacted excerpt | Diagnostic clue |
+| Principal | RAM role/principal type | Share only over authorized channels |
+| UTC timestamp | `2026-11-29T02:15:23.310Z` | Exact event matching |
+| Time window | `02:15–02:27 UTC` | Incident span |
+| App ID / trace ID | `APP-1` / `TRACE-1` | Links logs and call chains |
+| Expected / actual | Update SG description / received 403 | Expected vs. observed behavior |
+| Recent changes | Deployed v2 / edited policy 10 min ago | Hypothesis to check |
+| Business impact | 18% pipeline jobs fail, orders unaffected | Guides prioritization |
+| Evidence refs | SLS log, screenshot, sanitized JSON | Verification material |
+| Owner / contact | Platform team / on-call | Coordination and sign-off |
 
-**Múi giờ:** Việt Nam UTC+07:00, vì vậy **09:15 giờ Việt Nam = 02:15 UTC** cùng ngày. Dùng ISO 8601 gồm timezone; không ghi “hôm nay 9 giờ” vì các hệ SLS, ARMS và browser có thể hiển thị timezone khác.
+**Timezones:** Vietnam uses UTC+07:00, so **09:15 local time = 02:15 UTC** on the same date. Always write ISO 8601 timestamps with explicit timezone—never say "9 AM today," as SLS, ARMS, and browsers may render different local zones.
 
-## 5. Quy trình triage ban đầu
+## 5. Initial Triage Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận lỗi / tác động khách hàng"] --> B["Ghi UTC + product + resource + region"]
-    B --> C{"Có HTTP response từ Alibaba API?"}
-    C -->|"Có"| D["Lấy RequestId: body/header/SDK"]
-    C -->|"Không"| E["Ghi client exception + DNS/TCP/TLS evidence"]
+    A["Receive error / customer impact"] --> B["Record UTC + product + resource + region"]
+    B --> C{"HTTP response received from Alibaba API?"}
+    C -->|"Yes"| D["Capture RequestId: body/header/SDK"]
+    C -->|"No"| E["Record client exception + DNS/TCP/TLS evidence"]
     D --> F["Code, Message, status, attempt/retry"]
     E --> F
     F --> G["OpenAPI Troubleshoot / OSS docs / ActionTrail / SLS/ARMS"]
-    G --> H{"Đã tìm được nguyên nhân và fix an toàn?"}
-    H -->|"Có"| I["Fix kiểm soát + xác minh business"]
-    H -->|"Không"| J["Sanitize evidence + support ticket"]
-    J --> K["Theo dõi, bổ sung, xác nhận kết quả"]
+    G --> H{"Root cause and safe fix identified?"}
+    H -->|"Yes"| I["Apply controlled fix + verify business impact"]
+    H -->|"No"| J["Sanitize evidence + submit support ticket"]
+    J --> K["Follow up, enrich evidence, verify outcome"]
 ~~~
 
-Trong **5 phút đầu**:
-1. Ghi thời gian lỗi theo UTC, service, Region, app correlation ID/RequestId nếu có.
-2. Xác định **blast radius**, request success rate, API error code và đường phục hồi.
-3. Giữ log/trace trước khi bị rotate/retention hoặc mất do restart.
-4. Không bật SDK HTTP debug “all headers + body” trên production mặc định.
-5. Với outage nghiêm trọng, chạy incident runbook/rollback **song song** với thu thập bằng chứng; không chờ support mới cứu hệ thống.
+In the **first 5 minutes**:
+1. Record UTC timestamps, service, Region, and app correlation ID/`RequestId` if present.
+2. Assess **blast radius**, success rate, API error codes, and recovery options.
+3. Preserve logs/traces before log rotation, short retention, or Pod restarts erase them.
+4. Do not enable full SDK HTTP "all headers + body" debug logging across production by default.
+5. For severe outages, execute internal incident runbooks/rollbacks **in parallel** with evidence collection—never wait on a support ticket before stabilizing production.
 
-## 6. OpenAPI RequestId trong response thành công và lỗi
+## 6. OpenAPI RequestId in Success and Error Responses
 
-Alibaba Cloud OpenAPI thường có `RequestId` trong JSON (case có thể khác theo API), và một số gateway trả `x-acs-request-id` ở headers. Ví dụ **đã thay mọi ID bằng placeholder**:
+Alibaba Cloud OpenAPI responses generally include `RequestId` in JSON (casing varies slightly by API), and some gateways also set `x-acs-request-id` in headers. Example with **all IDs replaced by placeholders**:
 
 ~~~json
 {
@@ -118,62 +118,62 @@ Alibaba Cloud OpenAPI thường có `RequestId` trong JSON (case có thể khác
 }
 ~~~
 
-- `RequestId`: mã do provider trả.
-- `Code`: tên lỗi cụ thể giúp tra cứu.
-- `HostId`: endpoint xử lý nếu API cung cấp.
-- `Message`: có thể chứa tên resource/role, cần redact.
-- `Recommend`: liên kết chẩn đoán chính thức.
-- `AccessDeniedDetail`: có thể chứa `AuthAction`, `AuthPrincipalType`, `NoPermissionType`, `EncodedDiagnosticMessage` cho lỗi RAM; giữ trong kênh an toàn.
+- `RequestId`: provider-assigned request identifier.
+- `Code`: machine-readable error code for lookup.
+- `HostId`: handling endpoint if returned by the API.
+- `Message`: may disclose resource/role names; redact before broad sharing.
+- `Recommend`: official diagnostic link.
+- `AccessDeniedDetail`: for RAM errors, may contain `AuthAction`, `AuthPrincipalType`, `NoPermissionType`, and `EncodedDiagnosticMessage`; keep inside secure channels.
 
-Một HTTP `403` chưa đủ chứng minh là lỗi policy nào. Đối chiếu `Forbidden.RAM` và `AuthAction`; không cấp `AdministratorAccess` toàn tài khoản chỉ để xử lý nhanh.
+A bare HTTP `403` does not reveal which permission failed. Inspect `Forbidden.RAM` and `AuthAction`—never grant account-wide `AdministratorAccess` just as a shortcut.
 
-## 7. Thu thập Request ID từ Alibaba Cloud Console
+## 7. Capturing Request IDs from the Alibaba Cloud Console
 
-Nếu popup lỗi có **Request ID**, sao chép nguyên văn và lưu cùng thời gian. Nếu không:
+If an error popup shows a **Request ID**, copy it verbatim alongside the UTC timestamp. Otherwise:
 
-1. Vào Console, chọn đúng **Region/product/resource**.
-2. Mở **F12 → Network** trên browser được phép, trước khi tái hiện thao tác.
-3. Chọn Fetch/XHR, lọc endpoint; tài liệu OpenAPI có ví dụ filter `api.json?` nhưng không phải mọi màn hình đều dùng tên đó.
-4. Chọn request xảy ra đúng lúc lỗi, xem **Response/Preview/Headers**.
-5. Ghi `RequestId/requestId` trong JSON hoặc `x-acs-request-id` nếu có.
-6. Ghi `action/operation`, HTTP code, endpoint, UTC timestamp, resource ID.
-7. Lưu ảnh/chứng cứ **đã che token và các header nhạy cảm**.
+1. Open the Console and select the exact **Region, product, and resource**.
+2. Open **F12 → Network** in an authorized browser before reproducing the action.
+3. Filter Fetch/XHR traffic; OpenAPI docs often cite `api.json?`, though console screens vary.
+4. Click the failing request at the exact error timestamp and inspect **Response/Preview/Headers**.
+5. Copy `RequestId`/`requestId` from JSON or `x-acs-request-id` from headers if present.
+6. Note `action/operation`, HTTP status, endpoint, UTC timestamp, and resource ID.
+7. Save screenshots/evidence **after redacting tokens and sensitive headers**.
 
-**Không xuất nguyên HAR** và gửi qua chat/ticket nếu chưa làm sanitization: nó có thể chứa Cookie, Authorization, CSRF token, signed URL và body chứa dữ liệu cá nhân. Giữ raw artifact trong kho nội bộ restricted và gửi bản redact qua kênh support được phê duyệt.
+**Never export a raw HAR** directly into chat or tickets without sanitization: HAR files frequently capture Cookies, Authorization headers, CSRF tokens, signed URLs, and personal data in payloads. Store raw artifacts in a restricted internal vault and attach sanitized copies to approved support channels.
 
-### 7.1. Khi không thấy RequestId
+### 7.1. When No RequestId Appears
 
-- Lỗi browser/CORS/DNS/TLS có thể xảy ra trước API response.
-- Console có thể gọi BFF/proxy, RequestId nằm trong nested body hoặc chỉ hiển thị trong popup.
-- Không phải mọi response header có `x-acs-request-id`.
-- Nếu cần xác định service-side problem, dùng **OpenAPI Explorer** với read-only operation/sandbox, không tạo/xóa resources chỉ để test.
+- Browser CORS, DNS, or TLS errors occur before any API response arrives.
+- Console screens may call a BFF/proxy that nests `RequestId` inside the JSON body or surfaces it only in UI alerts.
+- Not all response headers emit `x-acs-request-id`.
+- To isolate service-side behavior safely, test via **OpenAPI Explorer** with read-only APIs or in a sandbox—never create/delete production resources merely to probe.
 
-## 8. OpenAPI Explorer, Troubleshoot và tự chẩn đoán
+## 8. OpenAPI Explorer, Troubleshoot, and Self-Diagnosis
 
-**OpenAPI Explorer** cung cấp lựa chọn service, API operation và params; kết quả gọi API có thể cho `RequestId` và `Code/Message`. **OpenAPI Troubleshoot** tra theo RequestId/mã lỗi khi sản phẩm hỗ trợ.
+**OpenAPI Explorer** lets you select services, operations, and parameters, returning `RequestId` and `Code/Message`. **OpenAPI Troubleshoot** looks up specific `RequestId`s and error codes for supported products.
 
-Quy trình:
-1. Chọn đúng Region, endpoint, API version và operation.
-2. Với lỗi đang có, **tra RequestId gốc trước**, không gọi lại operation destructive.
-3. Kiểm tra diagnostic result: AuthAction, principal type, required permission, quota, resource existence, invalid parameters.
-4. Nếu công cụ cho link `Recommend`, xác minh domain chính thức và không chia sẻ URL chứa private parameters.
-5. Nếu phải gọi thử, dùng read-only API hoặc sandbox có quyền; ghi RequestId **mới** của lần thử.
-6. Nếu Troubleshoot trả “not found”/không hỗ trợ, vẫn giữ ID, timestamp và lỗi; không kết luận service chưa nhận request chỉ từ kết quả tra cứu.
+Workflow:
+1. Pick the exact Region, endpoint, API version, and operation.
+2. For an active failure, **look up the original RequestId first** instead of re-running destructive operations.
+3. Review diagnostic output: `AuthAction`, principal type, required permissions, quotas, resource existence, or parameter validation.
+4. If a `Recommend` URL is returned, confirm it points to the official domain and strip any private parameters before sharing.
+5. If a test call is required, execute a read-only operation or use an authorized sandbox and record the **new** RequestId separately.
+6. If Troubleshoot returns "not found" or unsupported, keep the original ID, timestamp, and payload anyway—do not conclude the service never received the request based solely on Troubleshoot lookup.
 
-Theo tài liệu OpenAPI Alibaba Cloud tháng 08/2026, có thể đối chiếu RequestId từ Console, Explorer, SDK, CLI và Terraform/provider errors. Tất cả công cụ đó đều có thể dùng **những tài khoản hoặc region khác nhau** nếu cấu hình nhầm; xác nhận nguồn trước khi kết luận.
+Per August 2026 Alibaba Cloud OpenAPI docs, `RequestId` lookups apply across Console, Explorer, SDKs, CLI, and Terraform provider errors. Remember these tools may be pointed at **different accounts or regions** if misconfigured—verify identity and region before concluding.
 
-## 9. Alibaba Cloud CLI và các lỗi client không có ID
+## 9. Alibaba Cloud CLI and ID-Less Client Errors
 
-Ví dụ **read-only** bằng CLI đã được cấu hình identity quyền tối thiểu:
+Example **read-only** CLI call using a least-privilege profile:
 
 ~~~bash
-# Thay Region cho phù hợp; chỉ chạy với tài khoản được phép.
+# Adjust Region as appropriate; run only against authorized accounts.
 aliyun ecs DescribeInstances \
   --region cn-hangzhou \
   --RegionId cn-hangzhou
 ~~~
 
-Output thành công thường có `RequestId`. Nếu API bị từ chối, CLI có thể hiển thị:
+Successful output typically includes `RequestId`. If rejected, CLI prints error fields such as:
 
 ~~~text
 ERROR: SDK.ServerError
@@ -182,16 +182,16 @@ RequestId: <ID_FROM_RESPONSE>
 Message: User not authorized to operate on the specified resource
 ~~~
 
-Các điểm lưu ý:
-- CLI debug/verbose có thể lộ raw HTTP parameters, credentials và response bodies.
-- Không công khai file `~/.aliyun/config.json`, môi trường chứa `ALIBABA_CLOUD_ACCESS_KEY_SECRET` hoặc STS token.
-- `DescribeInstances` có thể trả nhiều resource metadata; chỉ trích thông tin liên quan.
-- Nếu CLI fail do DNS/TLS/token provider **trước API**, sẽ không có RequestId của operation đang gọi.
-- Lưu output lỗi trong restricted evidence store sau khi redact; gắn đúng **CLI profile/Region/UTC**.
+Key precautions:
+- CLI debug/verbose modes can print raw HTTP parameters, credentials, and bodies.
+- Never share `~/.aliyun/config.json`, environment variables holding `ALIBABA_CLOUD_ACCESS_KEY_SECRET`, or STS tokens.
+- `DescribeInstances` can return extensive resource metadata; share only relevant excerpts.
+- If the CLI fails on DNS/TLS/token refresh **before reaching the API**, no operation `RequestId` exists.
+- Store redacted outputs in your restricted evidence repository tagged with **CLI profile, Region, and UTC**.
 
-## 10. Java Alibaba Cloud SDK V2: lấy RequestId từ TeaException
+## 10. Alibaba Cloud Java SDK V2: Extracting RequestId from TeaException
 
-Tài liệu OpenAPI Alibaba Cloud có ví dụ Java với `com.aliyun.tea.TeaException`, `getRequestId()` và `getCode()`. Utility Java 17 dưới đây nhận một `Callable` có thể gọi SDK operation:
+Alibaba Cloud OpenAPI Java examples use `com.aliyun.tea.TeaException` with `getRequestId()` and `getCode()`. This Java 17 helper wraps an SDK `Callable`:
 
 ~~~java
 import com.aliyun.tea.TeaException;
@@ -223,34 +223,34 @@ public final class CloudApiEvidence {
 }
 ~~~
 
-Caller có thể dùng `CloudApiEvidence.execute(() -> client.describeInstancesWithOptions(request, runtime))` khi đã tạo đúng client/request SDK. **Không log nguyên `e.getData()`, request body hoặc token** trong production; exception data có thể chứa tài khoản/role, diagnostic message và resource information. Nếu wrapper biến TeaException thành một generic exception, phải bảo tồn request ID/mã lỗi trước khi mất cause.
+Callers can run `CloudApiEvidence.execute(() -> client.describeInstancesWithOptions(request, runtime))` once SDK clients and requests are initialized. **Never log raw `e.getData()`, request bodies, or tokens** in production; exception maps may disclose account/role identifiers, diagnostic payloads, and resource metadata. If a wrapper translates `TeaException` into a generic exception, preserve the `RequestId` and error code before losing the cause.
 
-### 10.1. Khi TeaException không có ID
+### 10.1. When `TeaException` Has No ID
 
-- `UnknownHostException`, `ConnectException`, TLS handshake fail trước khi provider xử lý.
-- Serialization/client validation fail.
-- Credential provider/STS lookup fail trước API chính.
-- HTTP response bị mất hoặc timeout mà client không parse được.
-- Proxy lỗi trước upstream.
+- `UnknownHostException`, `ConnectException`, or TLS handshake failure before provider processing.
+- Client-side serialization or parameter validation failures.
+- Credential provider/STS failures before the main API call.
+- Dropped HTTP responses or read timeouts that the client cannot parse.
+- Upstream proxy errors before reaching Alibaba Cloud.
 
-Ghi client exception class, endpoint host, UTC, timeout, retries, `appRequestId` và network path. **Không sinh UUID giả dưới tên `providerRequestId`.**
+Record the client exception class, endpoint host, UTC timestamp, timeout, attempt count, `appRequestId`, and network path. **Never invent a fake UUID and label it `providerRequestId`.**
 
-## 11. OSS: Request ID ở header, XML, SDK và logs
+## 11. OSS: Request IDs in Headers, XML, SDK, and Logs
 
-Với **OSS**, các vị trí thu thập chính:
+Primary collection points for **OSS**:
 
-| Vị trí | Tên field | Ghi chú |
+| Location | Field Name | Notes |
 |---|---|---|
-| HTTP response header | `x-oss-request-id` | Server ID, kể cả nhiều phản hồi lỗi |
-| HTTP response header | `x-oss-ec` | Error subcode, **không phải ID** |
-| XML error body | `RequestId`, `Code`, `Message`, `HostId`, `EC` | Giữ RequestId đầy đủ |
-| Java OSS SDK | `OSSException.getRequestId()` | Lỗi OSS service-side |
-| Java OSS result | `PutObjectResult.getRequestId()` | Request thành công |
-| OSS real-time logs | `request_id` | Phụ thuộc logging/index/retention |
-| Browser Network | Response Headers | Lấy đúng request object bị lỗi |
-| ossutil output | Request ID khi công cụ expose | Đúng command và object |
+| HTTP response header | `x-oss-request-id` | Server Request ID, including most error responses |
+| HTTP response header | `x-oss-ec` | Error subcode (**not** a Request ID) |
+| XML error body | `RequestId`, `Code`, `Message`, `HostId`, `EC` | Keep the full `RequestId` |
+| Java OSS SDK | `OSSException.getRequestId()` | OSS service-side rejection |
+| Java OSS result | `PutObjectResult.getRequestId()` | Successful upload call |
+| OSS real-time logs | `request_id` | Depends on logging enablement, indexing, and retention |
+| Browser Network | Response Headers | Grab headers from the exact failing object request |
+| `ossutil` output | Request ID when exposed | Match exact command and object |
 
-Ví dụ response lỗi OSS (minh họa):
+Illustrative OSS error response:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -267,21 +267,21 @@ x-oss-ec: 0003-EXAMPLE
 </Error>
 ~~~
 
-**`EC` có thể thay đổi, không dùng làm API compatibility contract.** `RequestId` là khóa để hỗ trợ tra sự kiện. Với OSS 403, ghi thêm bucket/Region, key hoặc prefix **đã che nếu chứa PII**, operation, method, KMS/bucket policy context, timestamp và `x-oss-ec`.
+**`EC` codes can evolve—never hardcode them as a stable API contract.** `RequestId` is the primary key for support lookup. For OSS 403s, also capture bucket/Region, key or prefix (**masked if containing PII**), operation, HTTP method, KMS/bucket policy context, UTC timestamp, and `x-oss-ec`.
 
-### 11.1. Browser và `curl`
+### 11.1. Browser and `curl`
 
-Trên browser: F12 → Network → đúng request tới object → Response Headers → `x-oss-request-id`. Với sandbox object công khai:
+In a browser: F12 → Network → select the exact failing object request → Response Headers → `x-oss-request-id`. For public sandbox objects:
 
 ~~~bash
-# Chỉ dành cho object PUBLIC hoặc test được phép; không paste signed URL.
+# Only for PUBLIC or authorized test objects; never paste active signed URLs.
 curl -sS -D - -o /dev/null \
   'https://example-bucket.oss-cn-hangzhou.aliyuncs.com/public/test.txt'
 ~~~
 
-**GET/HEAD là operation khác PUT**: tạo GET mới không sinh RequestId của PUT lỗi ban đầu. Đừng gửi presigned URL đang còn hiệu lực vào chat, ticket, shell history hoặc screenshot.
+**`GET`/`HEAD` are distinct operations from `PUT`**: running a new `GET` will not reproduce the `RequestId` of an earlier failed `PUT`. Never paste live presigned URLs into chats, tickets, shell histories, or screenshots.
 
-### 11.2. Java OSS SDK: success và failure
+### 11.2. Java OSS SDK: Success and Failure
 
 ~~~java
 import com.aliyun.oss.OSS;
@@ -316,12 +316,12 @@ public final class OssEvidence {
 }
 ~~~
 
-**Chỉ chạy trên sandbox**: method có tác dụng ghi object, không được thực thi để “lấy ID” trên bucket production. Client và RAM role/STS credentials phải được thiết lập riêng; không hardcode AccessKey. `OSSException` cho response lỗi dịch vụ; `ClientException` có thể không có ID vì lỗi client/transport. Hãy dùng đúng phiên bản SDK/import trong dự án.
+**Run on sandboxes only**: this writes an object and must never be invoked on production buckets just to "grab an ID." Configure clients and RAM role/STS credentials externally; never hardcode AccessKeys. `OSSException` captures server error responses, whereas `ClientException` covers client/transport faults that may lack a Request ID. Align imports with your project's OSS SDK version.
 
-## 12. Khi không có provider Request ID: tạo evidence envelope
+## 12. When No Provider Request ID Exists: Build an Evidence Envelope
 
 ~~~yaml
-# Mẫu báo cáo nội bộ, không phải Alibaba Cloud API object.
+# Internal reporting template, NOT an Alibaba Cloud API object.
 incidentId: "INC-EXAMPLE"
 product: "OSS"
 operation: "GetObject"
@@ -337,19 +337,19 @@ retryAttempt: 2
 evidenceRef: "restricted/INC-EXAMPLE/attempt-2"
 ~~~
 
-Đừng ghi “server không xử lý” chỉ vì timeout. Request có thể **đã được server thực thi nhưng response bị mất**. Trước retry một operation tạo tài nguyên, cập nhật dữ liệu hoặc thanh toán, phải kiểm tra **idempotency token, trạng thái tài nguyên và semantics API**.
+Never write "the server never received it" solely because a timeout happened. A request may **already have executed server-side while the response dropped**. Before retrying resource creation, data updates, or payments, verify **idempotency tokens, resource state, and API semantics**.
 
-| Lỗi | Có Request ID? | Evidence thay thế |
+| Error | Has Request ID? | Substitute Evidence |
 |---|---|---|
-| DNS NXDOMAIN/timeout | Thường không | Resolver, host, timestamp, VPC DNS |
-| TCP refused/timeout | Thường không | IP/port, SG/NACL/route, SYN/RST |
-| TLS handshake/cert failure | Thường không | SNI, CA, hostname, TLS version, exception |
-| HTTP 403/5xx từ provider | Thường có | ID, Code, Message, attempt |
-| Read timeout sau gửi request | Không chắc | Timing, client ID, retry/side-effect reconciliation |
-| Proxy/WAF response | Có thể ID riêng của proxy | Product, rule, upstream stage |
-| SDK serialization fail | Không | SDK version, sanitized parameters |
+| DNS NXDOMAIN/timeout | Usually no | Resolver, hostname, UTC timestamp, VPC DNS setup |
+| TCP refused/timeout | Usually no | Target IP/port, SG/NACL/routes, SYN/RST metadata |
+| TLS handshake/cert failure | Usually no | SNI, CA chain, hostname, TLS version, exception |
+| Provider HTTP 403/5xx | Usually yes | RequestId, Code, Message, attempt number |
+| Read timeout after sending | Uncertain | Timings, client correlation ID, side-effect reconciliation |
+| Proxy/WAF rejection | Possibly proxy-specific ID | Product, matched rule, upstream stage |
+| SDK serialization failure | No | SDK version, sanitized input schema/parameters |
 
-## 13. Retry có thể sinh nhiều Request IDs cho một nghiệp vụ
+## 13. Retries Can Generate Multiple Request IDs for One Business Action
 
 ~~~mermaid
 sequenceDiagram
@@ -360,32 +360,32 @@ sequenceDiagram
     A->>O: Attempt 1
     O-->>A: HTTP 503, requestId=OSS-1
     A->>O: Attempt 2
-    Note over A,O: Connection reset, không có ID nhận được
+    Note over A,O: Connection reset, no ID received
     A->>O: Attempt 3
     O-->>A: HTTP 200, requestId=OSS-3
     A-->>U: HTTP 200
 ~~~
 
-Một request của user **APP-1** có thể có `OSS-1`, `unavailable`, `OSS-3`. Để tra HTTP 503 cần giữ **OSS-1**, không chỉ ID từ lần cuối thành công. Với SDK retry nội bộ, có thể không thấy mọi attempt ID từ public exception; ghi rõ **visibility limited** thay vì khẳng định server không nhận attempts trước.
+One user call **APP-1** can span `OSS-1`, `unavailable`, and `OSS-3`. To investigate the 503, support needs **`OSS-1`**, not just the final successful ID. When an SDK retries internally, earlier attempt IDs may not surface on the final exception—document **visibility limited** honestly rather than claiming the server never saw earlier attempts.
 
-Event log mỗi attempt nên có `appRequestId, traceId, cloudService, operation, region, attempt, providerRequestId, status, errorCode, UTC`. Không tự retry một lệnh không idempotent sau timeout mà chưa xác minh side effects.
+Each attempt event should log `appRequestId, traceId, cloudService, operation, region, attempt, providerRequestId, status, errorCode, UTC`. Never automatically retry non-idempotent operations after a timeout without checking side effects.
 
-## 14. ActionTrail: đối chiếu audit event theo RequestId
+## 14. ActionTrail: Auditing Events Against RequestId
 
-**ActionTrail** ghi audit events cho các hoạt động cloud có hỗ trợ. Với việc thay ECS Security Group, RAM permission hoặc cấu hình RDS, audit event có thể phản ánh **actor, source IP, operation, timestamp, responseElements**. Tài liệu OpenAPI Alibaba Cloud 28/08/2026 hướng dẫn dùng `LookupEvents` với lookup attribute tương ứng để tìm theo RequestId; ví dụ tài liệu minh họa `EventId` và giá trị ID request.
+**ActionTrail** records audit events for supported cloud control-plane actions. For ECS Security Group changes, RAM edits, or RDS configuration changes, audit events typically capture **actor, source IP, operation, timestamp, and `responseElements`**. August 28, 2026 Alibaba Cloud OpenAPI docs show querying `LookupEvents` with lookup attributes for request tracking (for example, illustrating `EventId` with the request identifier).
 
-**Thận trọng:**
-- ActionTrail **eventId** và API **RequestId** không tự giống nhau với mọi sản phẩm/loại event.
-- Không phải mọi data-plane operation (như GET object) nằm trong cùng event stream.
-- Call không đến service có thể không có audit event.
-- Region, permission, trail settings và retention ảnh hưởng khả năng tra.
-- Đọc event theo role tối thiểu, không cấp full admin để tra một lỗi.
+**Caveats:**
+- ActionTrail `eventId` and API `RequestId` are not guaranteed identical across every product or event type.
+- Not all data-plane operations (e.g., object GETs) appear in the same control-plane stream.
+- Calls that never reached the service emit no audit event.
+- Region, permissions, trail configuration, and retention govern lookup visibility.
+- Query audit logs with a least-privilege role—never grant full admin merely to inspect one failure.
 
-Khi tìm thấy event, đối chiếu **principal, operation, errorCode, time, resource** và giữ tham chiếu. Với RAM `AccessDeniedDetail`, chỉ gửi chi tiết diagnostic qua kênh support an toàn.
+Once located, verify **principal, operation, `errorCode`, time, and resource**, and archive the reference. For RAM `AccessDeniedDetail`, transmit diagnostics solely via secure support channels.
 
-## 15. ARMS traceId và SLS logs: nối đường xử lý Java
+## 15. ARMS `traceId` and SLS Logs: Stitching the Java Call Path
 
-**ARMS Application Monitoring** ghi traces/spans khi agent hoặc OpenTelemetry instrumentation hoạt động. **Simple Log Service (SLS)** lưu logs. Cấu trúc điều tra:
+**ARMS Application Monitoring** records traces/spans when its agent or OpenTelemetry instrumentation is active, while **Simple Log Service (SLS)** stores logs. Correlation structure:
 
 ~~~text
 INC-001 (UTC 02:15:23)
@@ -397,59 +397,59 @@ INC-001 (UTC 02:15:23)
   └─ SLS logs: APP-1 + TRACE-1 + OSS-1
 ~~~
 
-**ARMS không tự bảo đảm sẽ ghi OSS RequestId vào từng span.** Cần SDK logging/instrumentation gắn ID thật. ARMS Java có cơ chế **MDC** để đưa trace ID vào Logback/Log4j/Log4j2, hỗ trợ liên kết với SLS khi agent/edition và Logstore đã cấu hình; tính năng có điều kiện theo edition/agent. Nếu không tìm thấy traces:
-1. Kiểm tra sampling, agent, instrumented framework và trace context propagation.
-2. Kiểm tra SLS project/Logstore/Region, ingestion và retention.
-3. Kiểm tra MDC logging format/index.
-4. Không coi “không có log” là “request chưa xảy ra”.
+**ARMS does not automatically attach OSS Request IDs to every span.** Your SDK logging or instrumentation must capture the real ID. ARMS Java offers **MDC** injection of trace IDs into Logback/Log4j/Log4j2, linking with SLS when the agent, edition, and Logstore are properly configured. If traces are missing:
+1. Verify sampling rates, agent health, supported frameworks, and trace propagation.
+2. Verify SLS Project/Logstore/Region, ingestion status, and retention.
+3. Verify MDC log pattern formatting and SLS field indexes.
+4. Never interpret "zero logs" as "the request never happened."
 
-## 16. ALB request log khác cloud API RequestId
+## 16. ALB Request Logs vs. Cloud API RequestIds
 
-Với **Application Load Balancer**:
-- Khi gọi **OpenAPI sửa listener/server group**, dùng **OpenAPI RequestId** trong response.
-- Khi xử lý **HTTP user traffic**, dùng SLS ALB access logs: `status`, `upstream_status`, `request_uri`, `host`, `upstream_addr`, `request_time`.
-- Một số ALB **Standard Edition** ghi `slb_xtrace`; field/edition khác nhau, không coi nó là OpenAPI RequestId.
-- ALB access logs **không chứa các kết nối chưa thành HTTP request** như nhiều lỗi TCP/TLS handshake.
-- Chỉ có log **sau khi bật access logging**; tính năng bật hôm nay không hồi phục log ngày hôm qua.
+For **Application Load Balancer**:
+- When calling **OpenAPI to edit listeners or server groups**, capture the **OpenAPI `RequestId`** from the API response.
+- When tracing **HTTP user traffic**, inspect SLS ALB access logs: `status`, `upstream_status`, `request_uri`, `host`, `upstream_addr`, and `request_time`.
+- Some ALB **Standard Edition** setups log `slb_xtrace`; field support varies by edition and configuration, and it is not an OpenAPI Request ID.
+- ALB access logs **exclude pre-HTTP connection drops** such as failed TCP/TLS handshakes.
+- Logs exist **only from the moment access logging was enabled**; enabling it today cannot recover yesterday's traffic.
 
-| Tình huống | Evidence ưu tiên |
+| Scenario | Primary Evidence |
 |---|---|
-| API sửa ALB listener trả `Forbidden.RAM` | API RequestId + Code/operation/principal |
-| User GET qua ALB trả 502 | ALB `status/upstream_status`, Host/path, app ID/ARMS trace |
-| TLS handshake fail trước HTTP | Client TLS logs, cert/SNI, network timing |
-| API Java chậm dù ALB Healthy | ALB latency/target, ARMS span, RDS/OSS backend |
-| ALB SLS trống | Kiểm tra logging on/off, time window, Region, TCP/TLS stage |
+| OpenAPI edit to ALB listener returns `Forbidden.RAM` | API RequestId + Code/operation/principal |
+| User GET via ALB returns 502 | ALB `status/upstream_status`, Host/path, app ID/ARMS trace |
+| TLS handshake fails pre-HTTP | Client TLS logs, cert/SNI checks, network timing |
+| Java API slow despite Healthy ALB | ALB latency/target, ARMS spans, RDS/OSS backend metrics |
+| Empty ALB SLS Logstore | Check logging enablement, UTC window, Region, and TCP/TLS drops |
 
-**Không lấy RequestId từ một lần `DescribeLoadBalancerAttribute` mới rồi gán cho HTTP 502 xảy ra với người dùng trước đó.**
+**Never make a fresh `DescribeLoadBalancerAttribute` call just to grab a RequestId and attach it to a prior user HTTP 502.**
 
-## 17. Tìm sự kiện trong SLS đúng Region, Logstore và thời gian
+## 17. Searching SLS Across the Exact Region, Logstore, and Time Window
 
-SLS hỗ trợ lọc theo trường đã index, ví dụ **OSS real-time logs** có trường `request_id`:
+SLS supports filtering on indexed fields—for instance, `request_id` in **OSS real-time logs**:
 
 ~~~text
 request_id: EXAMPLE-OSS-ID
 ~~~
 
-Với **ALB access logs** đã bật:
+Or in **ALB access logs**:
 
 ~~~text
 status:502 and request_uri:/api/orders
 ~~~
 
-Cú pháp trên minh họa cách tìm kiếm, cần điều chỉnh theo field schema và **field-level index** của Logstore thật. Khi không tìm thấy:
-1. Xác nhận **SLS Project/Logstore/Region**.
-2. Kiểm tra dữ liệu có được ingested vào thời gian đó không; log store có bật trước sự cố không.
-3. Đổi time picker sang UTC window chính xác, mở rộng ±15 phút nếu client clock có sai lệch.
-4. Kiểm tra field tên gì: `request_id`, `RequestId`, `traceId`, `status`, `upstream_status`.
-5. Xác nhận field index, ingestion delay, filters, retention và quyền query.
-6. Không suy từ “0 kết quả” rằng provider chưa nhận request.
-7. Lưu query/screenshot đã redact hoặc kết quả aggregate, không xuất toàn bộ log customer traffic.
+Adjust queries to match your actual Logstore schema and **field-level indexes**. If nothing shows up:
+1. Verify **SLS Project, Logstore, and Region**.
+2. Confirm ingestion was active during the incident window.
+3. Switch the time picker to exact **UTC**, widening ±15 minutes if client clock skew is suspected.
+4. Check exact field casing (`request_id`, `RequestId`, `traceId`, `status`, `upstream_status`).
+5. Verify index definitions, ingestion lag, query filters, retention, and RBAC permissions.
+6. Never conclude from "0 results" that the provider never saw the request.
+7. Share redacted excerpts or summary queries rather than exporting entire customer-traffic logs.
 
-ALB access logs gửi tới SLS phát sinh **chi phí ingest/storage/query** theo cấu hình. Không bật debug vô hạn trên mọi request chỉ vì một lỗi ngắn hạn.
+Streaming ALB access logs to SLS incurs **ingestion, storage, and query costs**. Avoid leaving verbose debug logs active permanently after resolving a transient bug.
 
-## 18. Tạo app request ID riêng trong Spring Boot
+## 18. Generating an Application Request ID in Spring Boot
 
-Trong ứng dụng Java, tạo **application correlation ID** để liên kết request người dùng và API calls. Đừng đặt tên `providerRequestId` cho ID tự sinh. Ví dụ Spring Boot 3 / Jakarta Servlet:
+Create an internal **application correlation ID** in Java to link user requests and outbound cloud calls—never name your own ID `providerRequestId`. Spring Boot 3 / Jakarta Servlet example:
 
 ~~~java
 package example.support;
@@ -488,11 +488,11 @@ public final class AppCorrelationFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Mã này sinh ID **nội bộ** và trả về client, giúp người dùng báo “tôi lỗi với `X-App-Request-Id` này”. Không tự nhận header `X-Request-ID` do client Internet cung cấp là đáng tin cậy; nếu gateway nội bộ quản lý header, chỉ propagate theo trust boundary và kiểm tra giá trị đầu vào.
+This generates an **internal** ID and returns it to callers so users can report "I hit an error with `X-App-Request-Id`." Never blindly trust arbitrary `X-Request-ID` headers sent from the public Internet; if an internal gateway manages correlation headers, accept/propagate them strictly within your trust boundary after input validation.
 
-**Hạn chế:** MDC dùng ThreadLocal; `@Async`, CompletableFuture, WebFlux, Reactor hoặc RocketMQ consumers có thể chạy thread khác và **không tự thừa hưởng MDC**. Dùng context propagation/OTel instrumentation đúng framework. Application ID cũng không thay thế W3C `traceparent`; trace ID có chuẩn hình thức và quan hệ span riêng.
+**Limitation:** MDC relies on `ThreadLocal`; `@Async`, `CompletableFuture`, WebFlux, Reactor, or RocketMQ workers execute on separate threads and **do not inherit MDC automatically**. Use proper framework context propagation or OTel instrumentation. An app ID also does not replace W3C `traceparent` headers and span trees.
 
-### 18.1. Log event cho từng cloud call
+### 18.1. Logging One Event per Cloud Call
 
 ~~~json
 {
@@ -513,9 +513,9 @@ Mã này sinh ID **nội bộ** và trả về client, giúp người dùng báo
 }
 ~~~
 
-Các ID chỉ minh họa. Tránh log URL query, credential, object key chứa tên khách hàng, content, HTTP body hoặc nguyên error response. Ở API công khai, chỉ trả `X-App-Request-Id` và mã lỗi đã chuẩn hóa; không tiết lộ stack trace hoặc IAM diagnostic details.
+IDs are illustrative. Omit query parameters, credentials, object keys exposing customer names, file contents, HTTP bodies, and full error dumps. On public APIs, expose only `X-App-Request-Id` and standardized error codes—never return stack traces or RAM diagnostic strings.
 
-## 19. Mapping từ app ID sang nhiều provider IDs
+## 19. Mapping One App ID to Multiple Provider IDs
 
 ~~~mermaid
 flowchart TD
@@ -528,69 +528,69 @@ flowchart TD
     TRACE --> LOG["SLS structured events"]
 ~~~
 
-**RDS JDBC/MySQL protocol exception** không tự là **RDS OpenAPI error**: lỗi SQL như `SQLState=23000`, `CommunicationsException` hoặc `Lock wait timeout` thường không chứa OpenAPI `RequestId`. Thu thập **SQLState, vendor error code, DB instance ID, connection endpoint, UTC timestamp, masked SQL/query digest, traceId**, không ép SDK/cloud RequestId vào JDBC exception.
+An **RDS JDBC/MySQL protocol exception** is not an **RDS OpenAPI error**: SQL errors like `SQLState=23000`, `CommunicationsException`, or `Lock wait timeout` normally carry no OpenAPI `RequestId`. Capture **`SQLState`, vendor error code, DB instance ID, connection endpoint, UTC timestamp, masked SQL/query digest, and `traceId`**—never fabricate a cloud RequestId onto JDBC exceptions.
 
-Khi rollback/retry, một business transaction có thể tạo event logs trong RDS/OSS/queue không khớp đồng thời. Dùng `appRequestId`, `traceId` và **business idempotency key** (theo policy) để đối chiếu, không gọi Request ID là idempotency key.
+During rollbacks or retries, a single business transaction can emit logs across RDS, OSS, and queues at staggered timestamps. Correlate via `appRequestId`, `traceId`, and your **business idempotency key**—never misuse a Request ID as an idempotency key.
 
-## 20. Ma trận thu thập theo sản phẩm
+## 20. Per-Product Collection Matrix
 
-| Sản phẩm/tình huống | ID chính | Evidence cần kèm |
+| Product / Scenario | Primary Identifier | Accompanying Evidence |
 |---|---|---|
-| ECS/OpenAPI | `RequestId` JSON/`TeaException`/CLI | Operation, Region, instance/SG ID, Code, RAM principal |
-| RAM/STS | API RequestId, `AccessDeniedDetail` khi có | AuthAction, resource scope, role/principal; **không gửi STS token** |
+| ECS / OpenAPI | JSON `RequestId` / `TeaException` / CLI | Operation, Region, instance/SG ID, Code, RAM principal |
+| RAM / STS | API RequestId, `AccessDeniedDetail` if present | `AuthAction`, resource scope, role/principal (**never send STS tokens**) |
 | RDS control-plane | API RequestId | Instance ID/Region, job/backup ID, engine/version |
-| RDS JDBC/data-plane | SQLState/vendor code, traceId | DB endpoint, UTC, timeout, Hikari pool/slow query |
-| OSS GET/PUT/COPY | `x-oss-request-id` hoặc OSS XML/SDK | Bucket, Region, operation, EC, metadata/version/KMS |
+| RDS JDBC / data-plane | `SQLState`/vendor code, `traceId` | DB endpoint, UTC, timeout, Hikari pool/slow-query data |
+| OSS GET/PUT/COPY | `x-oss-request-id` or OSS XML/SDK | Bucket, Region, operation, EC, metadata/versioning/KMS |
 | ALB control-plane | API RequestId | Listener/server group, operation, account/Region |
-| ALB HTTP user traffic | ALB SLS `slb_xtrace` nếu có và app correlation ID | `status/upstream_status`, host/path/backend/latency |
-| ACK control-plane | Cloud API RequestId khi có | Cluster ID, operation, namespace |
-| ACK Kubernetes errors | K8s resource UID/event, audit info | `kubectl describe`/events, Pod/container/Ingress |
-| SAE/Function Compute | API response RequestId khi có | App/function version, Region, invoke/deployment time |
-| VPC/EIP/NAT | API RequestId của change operation | VPC/vSwitch/route/ACL/ENI IDs và network timing |
-| Security product | API RequestId hoặc policy/alert event ID | Matched rule/version, action, anonymized traffic |
-| Terraform/CLI | Provider/API RequestId nếu được expose | Provider version, resource address, plan/action |
-| Billing | Order/bill line ID hoặc support case ID; API RequestId khi có | Account qua ticket, product/item, invoice period |
+| ALB HTTP user traffic | ALB SLS `slb_xtrace` (if enabled) + app correlation ID | `status/upstream_status`, host/path/backend/latency |
+| ACK control-plane | Cloud API RequestId where present | Cluster ID, operation, namespace |
+| ACK Kubernetes errors | K8s resource UID/events, audit records | `kubectl describe`/events, Pod/container/Ingress |
+| SAE / Function Compute | API response RequestId where present | App/function version, Region, invoke/deployment timestamps |
+| VPC / EIP / NAT | Change-operation API RequestId | VPC/vSwitch/route/ACL/ENI IDs and network timing |
+| Security products | API RequestId or policy/alert event ID | Matched rule/version, action, anonymized traffic |
+| Terraform / CLI | Provider/API RequestId when surfaced | Provider version, resource address, plan/action |
+| Billing | Order/bill line ID or support case ID; API RequestId if any | Account (via ticket), product/item, invoice period |
 
-Không áp quy tắc OSS RequestId cho HTTP traffic ALB hoặc SQL query RDS. **Loại ID quyết định nơi tra**.
+Do not apply OSS RequestId rules to ALB HTTP traffic or RDS SQL queries. **Identifier type dictates where you look.**
 
-## 21. Khảo sát nguyên nhân sơ bộ trước khi mở ticket
+## 21. Preliminary Cause Triage Before Opening a Ticket
 
-| Mã lỗi/triệu chứng | Nguyên nhân ưu tiên kiểm tra | Evidence |
+| Error Code / Symptom | First Causes to Check | Evidence |
 |---|---|---|
-| `Forbidden.RAM` | Role/action/resource/condition sai | RequestId, AuthAction, role policy và UTC |
-| `InvalidParameter` | Giá trị/Region/format/API version | Operation, sanitized params, RequestId |
-| `ResourceNotFound` | Sai resource ID/Region/deleted object | Region, resource ID, operation, timestamp |
-| `QuotaExceeded` / `Throttling` | Quota/QPS/limits | Code, usage, retry rate, RequestIds mẫu |
+| `Forbidden.RAM` | Wrong role, action, resource, or condition | RequestId, `AuthAction`, role policy, UTC |
+| `InvalidParameter` | Bad value, Region, format, or API version | Operation, sanitized params, RequestId |
+| `ResourceNotFound` | Wrong ID, wrong Region, deleted object | Region, resource ID, operation, timestamp |
+| `QuotaExceeded` / `Throttling` | Account quota, QPS, rate limits | Code, usage stats, retry rate, sample RequestIds |
 | OSS `AccessDenied` | RAM/bucket policy, ACL, KMS, signature, object owner | `x-oss-request-id`, `EC`, bucket/key scope |
-| OSS `SignatureDoesNotMatch` | Canonical request, time skew, V4 region, signed headers | RequestId/EC, masked signing config, clock |
-| HTTP 5xx service-side | Provider/service issue hoặc phụ thuộc | RequestId, time window, Region, retries |
-| TLS handshake fail | Endpoint, CA/SNI, TLS protocol, network | Client logs, cert metadata, no provider ID |
-| ECS timeout | SG/route/DNS/SNAT/port, client timeout | Network stage, source/dest, packet metadata |
-| ALB 502/503 | Target/route/protocol/backend status/QPS | ALB logs + app trace, không phải API RequestId |
-| ACK Pod CrashLoop | Image/env/secret, OOM, readiness | Pod UID/events/logs, release revision |
-| RDS SQL deadlock | Transaction conflicts/index/queries | SQLState/vendor error, DB metrics/traces |
-| Cost anomaly | Billing item, usage burst, discount mismatch | Bill/usage IDs, time window và tài khoản đúng |
+| OSS `SignatureDoesNotMatch` | Canonical request, clock skew, V4 region, signed headers | RequestId/EC, masked signing config, clock check |
+| Service-side HTTP 5xx | Provider/service issue or dependency | RequestId, UTC window, Region, retry counts |
+| TLS handshake failure | Endpoint, CA/SNI, TLS protocol, network | Client logs, cert metadata (no provider ID) |
+| ECS timeout | SG/routes/DNS/SNAT/port, client timeout | Network stage, source/dest, packet metadata |
+| ALB 502/503 | Target, route, protocol, backend status, QPS | ALB logs + app trace (not OpenAPI RequestId) |
+| ACK Pod CrashLoop | Image/env/secret, OOM, readiness probe | Pod UID/events/logs, release revision |
+| RDS SQL deadlock | Contending transactions, indexes, queries | `SQLState`/vendor error, DB metrics/traces |
+| Cost anomaly | Billing line item, usage burst, discount mismatch | Bill/usage IDs, time window, exact account |
 
-Trước khi mở ticket, ghi những kiểm tra **đã làm và kết quả** để tránh Support yêu cầu làm lại. Phân biệt **facts**, **hypotheses** và **actions**; ví dụ “đổi RAM policy 10 phút trước” là fact, còn “policy đó gây lỗi” là giả thuyết.
+Before submitting a ticket, document **every check already completed and its result** so Support does not ask you to repeat basic checks. Clearly separate **facts**, **hypotheses**, and **actions** (e.g., "RAM policy changed 10 minutes earlier" is a fact; "that policy caused the 403" is a hypothesis).
 
-## 22. Định nghĩa impact và severity theo nghiệp vụ
+## 22. Defining Business Impact and Severity
 
-Một ticket tốt nêu **tác động đo được**, không chỉ tính từ cảm giác khẩn cấp:
+A strong ticket states **measured impact**, not subjective urgency:
 
-- Phần trăm requests lỗi, số tài khoản/tenants bị ảnh hưởng và thời gian bắt đầu.
-- App/API nào, Region/AZ/instance/cluster nào.
-- Production hay staging; có workaround/failover không.
-- Chức năng bị chặn: orders, payment, invoice, login, deployment hay monitoring.
-- Data loss/data corruption có nghi ngờ không? **Tách incidents an toàn dữ liệu** khỏi performance.
-- Mức độ khẩn cấp dựa trên **support plan/tiêu chí thật của nhà cung cấp**, không tự gắn tên “P0” để được cam kết SLA chưa mua.
+- Percentage of failing requests, affected accounts/tenants, and exact start time.
+- Specific app/API, Region/AZ/instance/cluster.
+- Production vs. staging, and whether workarounds/failovers exist.
+- Blocked business capabilities: orders, payments, invoicing, login, deploys, or monitoring.
+- Suspected data loss or corruption? **Escalate data-safety incidents separately** from latency issues.
+- Map severity to your **actual support plan criteria**—never label a ticket "P0" expecting an SLA tier the account has not purchased.
 
-Ví dụ mẫu: “Từ 02:15Z tới 02:27Z, khoảng 38% requests tải hóa đơn trên production tại Region A trả OSS 403; đơn hàng vẫn ghi nhận bình thường; không phát hiện mất dữ liệu, có workaround đọc bản lưu tạm.” Những con số này **chỉ là tình huống giảng dạy**.
+Illustrative statement: "From 02:15Z to 02:27Z, roughly 38% of production invoice downloads in Region A returned OSS 403; order creation remained healthy; no data loss observed; temporary fallback serves cached copies." These numbers are **purely a teaching scenario**.
 
-### 22.1. Không chờ support mới xử lý SLO breach
+### 22.1. Never Wait on Support During an SLO Breach
 
-Nếu lỗi ảnh hưởng khách hàng, làm incident response nội bộ: traffic shedding/rollback/circuit breaker/failover theo runbook, bảo đảm dữ liệu không bị ghi trùng. Support ticket là **kênh phối hợp chẩn đoán**, không thay thế trách nhiệm vận hành ứng dụng.
+When customers are impacted, execute internal incident response immediately—shed load, roll back, trip circuit breakers, or fail over per runbook while protecting against duplicate writes. A support ticket is a **diagnostic escalation channel**, not a substitute for operating your service.
 
-## 23. Mẫu hồ sơ support ticket đầy đủ
+## 23. Complete Support Ticket Template
 
 ~~~text
 TITLE:
@@ -651,356 +651,353 @@ CONTACT / UPDATE:
 On-call team, next status checkpoint, ticket/incident reference.
 ~~~
 
-Đây là **mẫu điền thông tin**, không chứa ID thật. Với ticket thuộc ECS/RDS/ALB, đổi trường và reproduction tương ứng; không copy `OSS GetObject` vào ticket khác. **Không gửi tài liệu bí mật chỉ để lấp đủ ô.**
+This is an **illustrative template** with zero live IDs. For ECS/RDS/ALB cases, adapt every field and reproduction step accordingly—never paste `OSS GetObject` into unrelated tickets. **Never paste confidential secrets just to fill out every box.**
 
-## 24. Reproduction phải tối thiểu, có quyền và không phá dữ liệu
+## 24. Reproduction Must Be Minimal, Authorized, and Non-Destructive
 
-Một reproduction hữu ích đáp ứng:
+An effective reproduction guarantees:
 
-1. Cùng **product, Region, endpoint, API version, operation**.
-2. Cùng loại identity/permission điều kiện; có thể dùng role sandbox tương đương thay vì credential production.
-3. Dùng resource **sandbox hoặc read-only** khi có thể.
-4. Ghi expected-vs-actual, HTTP code, RequestId và UTC.
-5. Chỉ thay **một yếu tố mỗi lần** để xác định nguyên nhân.
-6. Nếu lỗi liên quan production data, trình bày rõ vì sao **không thể tái hiện** mà không gây rủi ro.
-7. Không chạy `DeleteObject`, `ReleaseInstance`, `DropDatabase`, `ModifySecurityGroup` trên production chỉ để chứng minh lỗi.
-8. Không post curl command chứa raw Authorization/token/signed URL.
-9. Không tắt TLS verification hoặc mở SG `0.0.0.0/0` để “đi đường tắt”.
-10. Ghi RequestId của **mỗi lần thử**, không dùng ID của operation mới để thay cho lỗi cũ.
+1. Same **product, Region, endpoint, API version, and operation**.
+2. Same identity/permission conditions—prefer an equivalent sandbox role over production credentials.
+3. Target **sandbox or read-only resources** wherever possible.
+4. Capture expected vs. actual, HTTP status, RequestId, and UTC timestamp.
+5. Change **one variable at a time** to isolate cause.
+6. If reproduction strictly touches production data, clearly explain why **reproducing safely is not feasible** without risk.
+7. Never execute `DeleteObject`, `ReleaseInstance`, `DropDatabase`, or `ModifySecurityGroup` in production merely to prove an error.
+8. Never paste `curl` commands containing raw `Authorization`, tokens, or signed URLs.
+9. Never disable TLS validation or open `0.0.0.0/0` SGs as a shortcut.
+10. Record the **RequestId of each attempt** separately rather than substituting a fresh ID for an old error.
 
-### 24.1. Sử dụng cURL đúng mục đích
+### 24.1. Using `curl` Properly
 
 ~~~bash
-# Read-only request tới public/test object được phép.
+# Read-only request against an authorized public/test object.
 curl -sS -D - -o /dev/null \
   -w 'http=%{http_code} duration=%{time_total}\n' \
   'https://example-bucket.oss-cn-hangzhou.aliyuncs.com/public/test.txt'
 ~~~
 
-Lệnh này chỉ giúp kiểm tra operation GET tới **URL mẫu**; nó không tái hiện PUT/COPY/DELETE bị lỗi, không có authentication của production và không cho phép kết luận hệ thống thật đã phục hồi.
+This tests only an unauthenticated `GET` against a **sample URL**; it neither reproduces failed authenticated `PUT`/`COPY`/`DELETE` calls nor proves production recovery.
 
-## 25. Timeline sự cố: lấy mốc có thể kiểm chứng
+## 25. Incident Timeline: Verifiable Milestones
 
-| UTC time | Sự kiện | Source | Độ tin cậy |
+| UTC Time | Event | Source | Confidence |
 |---|---|---|---|
-| 02:05:10 | RAM policy v3 apply | ActionTrail/change ticket | Đã xác nhận |
-| 02:12:30 | Java v2 deploy | CI/CD commit/release ID | Đã xác nhận |
-| 02:15:23 | OSS 403 RequestId A | OSS response/SDK | Đã xác nhận |
-| 02:15:23 | App request APP-1 thất bại | SLS/ARMS | Đã xác nhận |
-| 02:16:00 | 5xx tăng tới 38% | ARMS metrics | Đã xác nhận |
-| 02:20:00 | Nghi ngờ IAM role change | On-call hypothesis | **Chưa xác nhận** |
-| 02:27:00 | Rollback policy theo change approval | Audit | Đã xác nhận |
-| 02:29:00 | SLI phục hồi | ARMS/SLS, synthetic test | Đã xác nhận |
+| 02:05:10 | RAM policy v3 applied | ActionTrail/change ticket | Confirmed |
+| 02:12:30 | Java v2 deployed | CI/CD commit/release ID | Confirmed |
+| 02:15:23 | OSS 403 RequestId A | OSS response/SDK | Confirmed |
+| 02:15:23 | App request APP-1 failed | SLS/ARMS | Confirmed |
+| 02:16:00 | 5xx climbed to 38% | ARMS metrics | Confirmed |
+| 02:20:00 | Suspected IAM role change | On-call hypothesis | **Unconfirmed** |
+| 02:27:00 | Policy rolled back per change approval | Audit | Confirmed |
+| 02:29:00 | SLIs recovered | ARMS/SLS, synthetic check | Confirmed |
 
-Mốc là dữ liệu **giả định**. Cần giữ **timezone, nguồn gốc timestamp và clock skew**; một app node lệch đồng hồ 7 phút làm đối chiếu ID sai time window. Không che giấu những phép thử thất bại; giữ lần thay đổi/rollback nào đã xảy ra và người thực hiện.
+Timestamps are **hypothetical**. Track **timezones, clock sources, and skew**—a 7-minute clock drift on one node breaks cross-system ID correlation. Never erase failed checks or intermediate changes; keep an accurate record of every intervention and operator.
 
-## 26. Redaction: gửi đủ dữ liệu để chẩn đoán nhưng không lộ bí mật
+## 26. Redaction: Provide Enough Data to Diagnose Without Leaking Secrets
 
-| Dữ liệu | Xử lý trước khi gửi |
+| Data Type | Pre-Submission Handling |
 |---|---|
-| **AccessKey ID/Secret, STS token, SessionToken** | **Không gửi**; revoke/rotate nếu đã lộ |
-| HTTP `Authorization` / Cookie / Set-Cookie | Xóa giá trị, ghi `[REDACTED]` |
-| Presigned URL/query signature | Chỉ gửi host/path đã che; bỏ query/token |
-| DB password/JDBC URL chứa credential | Giữ loại DB/endpoint host cần thiết, xóa user/password |
-| Customer names, email, phone, payment data | Remove/anonymize theo chính sách privacy |
-| OSS object keys chứa PII | Chỉ giữ prefix không nhạy cảm hoặc pseudonym |
-| Full account UID / resource IDs | Gửi **qua ticket được xác thực** khi thật sự cần, không trên public chat |
-| Header `x-oss-request-id` / OpenAPI `RequestId` | Có thể cung cấp **đầy đủ trong ticket secure** |
-| RAM `AccessDeniedDetail`/encoded diagnostic | Chỉ cung cấp theo hướng dẫn support qua kênh được duyệt |
-| Code snippets | Loại credentials, endpoint private không cần thiết, customer payload |
-| HAR/pcap | Lưu gốc ở restricted store; tạo bản **sanitized** đã review |
-| SLS/ARMS direct links | Kiểm tra permission/expiry, không share public dashboard token |
+| **AccessKey ID/Secret, STS token, SessionToken** | **Never send**; revoke/rotate immediately if leaked |
+| HTTP `Authorization` / Cookie / Set-Cookie | Strip value and replace with `[REDACTED]` |
+| Presigned URL / query signature | Send masked host/path only; drop query/token |
+| DB password / JDBC URL with credentials | Keep DB type/host as needed; strip user/password |
+| Customer names, emails, phones, payments | Remove or anonymize per privacy policy |
+| OSS object keys containing PII | Retain non-sensitive prefix or pseudonymize |
+| Full account UID / sensitive resource IDs | Submit **only inside authenticated ticket fields** when required, never public chats |
+| `x-oss-request-id` header / OpenAPI `RequestId` | Provide **in full inside secure tickets** |
+| RAM `AccessDeniedDetail` / encoded diagnostics | Share only per support instructions via approved secure channels |
+| Code snippets | Strip credentials, sensitive private endpoints, customer payloads |
+| HAR / pcap captures | Store originals in restricted vault; share reviewed **sanitized** copies only |
+| SLS / ARMS direct links | Verify access permissions and expiration; never share public token URLs |
 
-Một chính sách dễ kiểm tra: **trích metadata có mục đích trước**, không “dump tất cả rồi tự hy vọng người nhận không đọc secret”. Nếu bắt buộc cần raw artifact để phân tích, dùng kênh upload bảo mật, retention và approval nội bộ; ghi ai được truy cập và khi nào phải xóa.
+A simple auditable rule: **extract targeted metadata first** rather than dumping everything and hoping recipients skip secrets. When raw artifacts are genuinely necessary, use approved encrypted upload channels with retention limits, access logs, and scheduled deletion.
 
-### 26.1. Redaction phải đi trước screenshot
+### 26.1. Redaction Must Preceding Screenshots Safely
 
-Che token bằng công cụ chỉnh ảnh phải **thực sự xóa/flatten** vùng nhạy cảm; không chỉ vẽ một layer bán trong suốt có thể khôi phục. Không gửi SVG/PDF có raw text bí mật ở lớp ẩn. Với HAR/JSON, xóa trường ở **dữ liệu gốc được export ra bản chia sẻ**, không chỉ chỉnh hiển thị trong IDE.
+Covering tokens in an image editor must **permanently erase/flatten** pixels rather than drawing semi-transparent or recoverable layers. Never share SVG/PDF exports containing hidden raw text layers. For HAR/JSON exports, scrub fields **in the exported file data itself**, not merely in an IDE display fold.
 
-## 27. Nộp ticket đúng kênh hỗ trợ
+## 27. Submitting Tickets Through Official Channels
 
-Theo tài liệu Alibaba Cloud After Sales Support cập nhật 02/06/2026:
+Per Alibaba Cloud After Sales Support docs (updated June 2, 2026):
 
-1. Đăng nhập **Alibaba Cloud Console** bằng tài khoản có quyền quản lý ticket.
-2. Trên thanh điều hướng, vào **Tickets → Submit Ticket** (tên menu có thể khác theo giao diện).
-3. Chọn đúng **product và issue category**, mô tả impact, điền các thông tin cần thiết.
-4. Dán các Request IDs đầy đủ đúng nguồn, UTC timestamp, Region, error Code/Message.
-5. Đính kèm **bằng chứng đã redact**, giữ evidence gốc nội bộ theo policy.
-6. Ghi steps to reproduce an toàn, các kiểm tra đã làm và câu hỏi cụ thể.
-7. Sau khi gửi, lưu **ticket ID** trong incident record và chỉ định on-call/owner theo dõi.
+1. Sign in to the **Alibaba Cloud Console** with an account authorized to manage tickets.
+2. In the navigation bar, go to **Tickets → Submit Ticket** (exact menu labels vary slightly).
+3. Select the exact **product and issue category**, describe impact, and populate required fields.
+4. Paste complete Request IDs with extraction sources, UTC timestamps, Region, and error Codes/Messages.
+5. Attach **redacted evidence** while retaining raw artifacts internally per policy.
+6. Include safe steps to reproduce, checks already attempted, and targeted questions.
+7. After submission, record the **ticket ID** in your incident log and assign an on-call owner to track updates.
 
-**Mọi support plan có kênh ticket**, nhưng phone/web chat/TAM phụ thuộc cấp hỗ trợ (tài liệu hiện hành mô tả các kênh bổ sung ở Enterprise). Không hứa thời gian phản hồi cố định hoặc áp một SLA của plan cao hơn cho tài khoản chưa xác nhận. Nếu đang outage, dùng escalation channel **đúng support entitlement** cùng incident process nội bộ.
+**Every support plan includes ticket submission**, while phone, web chat, and TAM access depend on support tier (current docs cover expanded channels under Enterprise plans). Never promise fixed response times or higher-tier SLAs on accounts without verified entitlement. During outages, invoke escalation channels **matching your support plan** alongside internal incident management.
 
-### 27.1. Gửi ticket không phải cấp quyền admin cho nhà cung cấp
+### 27.1. Submitting a Ticket Does Not Mean Granting Admin Access
 
-Support có thể yêu cầu thêm thông tin/diagnostics. Chỉ cấp quyền truy cập sau khi xác thực danh tính, scope, thời hạn và approval; không gửi trực tiếp password hoặc AccessKey trong ticket. Nếu công cụ hỗ trợ yêu cầu encoded diagnostics, cung cấp **đúng trường/tài liệu** qua secure channel; không paste raw IAM policies có secret.
+Support may request supplemental diagnostics. Grant access only after verifying identity, scope, expiration, and approval—never paste passwords or AccessKeys into tickets. If requested to send encoded diagnostics, share the **exact documented field** over secure channels rather than pasting raw IAM policies containing sensitive info.
 
-## 28. Phối hợp ticket hiệu quả sau khi đã gửi
+## 28. Managing Tickets Effectively After Submission
 
-Một ticket có thể kéo dài nhiều vòng; giữ cùng cấu trúc:
+Multi-round tickets stay productive when structured consistently:
 
-- **Known facts:** request IDs, timestamps, error codes, metric trends.
-- **Hypotheses:** IAM condition, endpoint mismatch, regional quota — ghi rõ chưa được chứng minh.
-- **Actions taken:** mỗi thay đổi có time/owner/change ID và outcome.
-- **Requested action:** Alibaba kiểm tra request chain/quota/permission hay tư vấn sản phẩm.
-- **Next update:** ai báo tiến độ nội bộ, mốc kiểm tra tiếp.
-- **Escalation:** theo impact/plan, dùng ticket ID để tránh tạo nhiều case trùng.
-- **Closure criteria:** API hoạt động, SLI đạt, business tests pass, không còn data inconsistency.
+- **Known facts:** Request IDs, timestamps, error codes, and metric trends.
+- **Hypotheses:** IAM conditions, endpoint mismatches, regional quotas—explicitly flagged as unproven.
+- **Actions taken:** every change with UTC time, owner, change ID, and outcome.
+- **Requested action:** specific checks needed from Alibaba Cloud (request chain, quota, auth evaluation, or product guidance).
+- **Next update:** internal status owner and checkpoint time.
+- **Escalation:** driven by business impact and support tier, referencing the single ticket ID to avoid duplicates.
+- **Closure criteria:** API succeeds, SLIs hold, business tests pass, and zero data inconsistencies remain.
 
-Không cập nhật “fixed” chỉ vì một request thành công. Nếu sự cố xảy ra ngẫu nhiên, cần **observation window** và số mẫu đủ. Một phản hồi từ Support chỉ xác nhận một nguyên nhân hạ tầng; với ứng dụng Java vẫn phải xác minh **idempotency, lost messages, payments và data integrity**.
+Never mark an issue "fixed" based on a single lucky request. For intermittent errors, verify over a sufficient **observation window** and sample size. Support confirmation addresses only the cloud/infrastructure cause; your engineering team remains responsible for **idempotency, lost messages, payments, and data reconciliation**.
 
-## 29. Case study A: OSS 403 nhưng backend Java trả HTTP 500
+## 29. Case Study A: OSS 403 Causing Java Backend HTTP 500
 
-**Tình huống giả định:** `POST /invoices` tạo hóa đơn, upload OSS bằng Java SDK; 38% requests thất bại sau một lần thay RAM role.
+**Hypothetical scenario:** `POST /invoices` generates PDFs and uploads to OSS via Java SDK; 38% of requests fail after a RAM role edit.
 
-**Quan sát:**
-1. Spring Boot app log `appRequestId=APP-91` và trace `TRACE-91`.
-2. OSS SDK `OSSException` chứa `getRequestId()=OSS-91`, `getErrorCode()=AccessDenied`.
-3. Response từ OSS có `x-oss-ec` cho biết lỗi cụ thể.
-4. So role ARN/principal, bucket policy và KMS permission **qua hệ thống quyền nội bộ**, không gửi token.
-5. Dùng OSS diagnostics/real-time logs tìm `request_id=OSS-91` nếu đã bật logs.
-6. Đối chiếu ActionTrail gần thời điểm thay RAM policy và môi trường bị ảnh hưởng.
-7. Sửa policy đúng action/resource condition, không cấp full bucket access.
+**Observations:**
+1. Spring Boot logs `appRequestId=APP-91` and trace `TRACE-91`.
+2. OSS SDK `OSSException` yields `getRequestId()=OSS-91` and `getErrorCode()=AccessDenied`.
+3. OSS response header `x-oss-ec` points to the exact denial reason.
+4. Security team inspects role ARN/principal, bucket policy, and KMS permissions **via internal RBAC** without sharing tokens.
+5. Search OSS diagnostics/real-time logs for `request_id=OSS-91` where logging is active.
+6. Cross-check ActionTrail around the RAM policy update and identify impacted environments.
+7. Restore least-privilege action/resource conditions instead of granting full bucket access.
 
-**Bộ hồ sơ support:** OSS RequestId, EC, bucket/Region/prefix đã che, operation PutObject, SDK version, role type, UTC window, policy change ID, sanitized error, impact metrics.
+**Support package (if unresolved):** OSS RequestId, EC, masked bucket/Region/prefix, `PutObject`, SDK version, role type, UTC window, policy change ID, sanitized error, and impact metrics.
 
-**Xác nhận:** upload sandbox thành công, production order/invoice success rate đạt, không trùng invoice object. **RCA** cần chỉ ra chính sách nào thiếu quyền, không chỉ ghi “sửa OSS”.
+**Verification:** sandbox upload succeeds, production order/invoice success rates recover, zero duplicate invoice objects exist, and **RCA** documents the exact missing permission rather than writing "fixed OSS."
 
-## 30. Case study B: ECS `Forbidden.RAM` trong CI/CD
+## 30. Case Study B: ECS `Forbidden.RAM` in CI/CD
 
-**Tình huống giả định:** pipeline thay mô tả Security Group của ECS sandbox, bị HTTP 403.
+**Hypothetical scenario:** a CI pipeline updating a sandbox ECS Security Group description fails with HTTP 403.
 
-**Quan sát:**
-1. API `ModifySecurityGroupAttribute` trả `Code=Forbidden.RAM` và RequestId `ECS-91`.
-2. TeaException `getRequestId()` cho cùng giá trị nếu SDK parse response.
-3. OpenAPI Troubleshoot theo RequestId chỉ ra `AuthAction` thiếu hoặc resource condition sai.
-4. ActionTrail có thể phản ánh user/role đã gọi trong thời gian tương ứng.
-5. Tài khoản thử bằng identity khác thành công **không chứng minh** automation role đúng.
-6. Security team rà quyền tối thiểu cho đúng SG ID/resource group, không gán `AdministratorAccess`.
-7. Rerun pipeline trên sandbox, giữ RequestId mới và phiên bản policy sau sửa.
+**Observations:**
+1. `ModifySecurityGroupAttribute` returns `Code=Forbidden.RAM` and RequestId `ECS-91`.
+2. `TeaException.getRequestId()` surfaces the exact same value when parsed by the SDK.
+3. Looking up the RequestId in OpenAPI Troubleshoot identifies the missing `AuthAction` or mismatched resource condition.
+4. ActionTrail reflects the exact calling user/role at that timestamp.
+5. Testing manually under a personal account **does not prove** the automation role is healthy.
+6. Security team grants least-privilege permission scoped to the target SG ID/resource group without assigning `AdministratorAccess`.
+7. Re-run the sandbox pipeline, recording the new RequestId and updated policy version.
 
-**Hồ sơ support khi chưa tìm nguyên nhân:** ECS operation/Region, RequestId, `Forbidden.RAM`, principal type, redacted `AccessDeniedDetail`, policy version, exact time và ảnh hưởng deployment. Không gửi STS token hay full CI environment.
+**Support package (if unclear):** ECS operation/Region, RequestId, `Forbidden.RAM`, principal type, redacted `AccessDeniedDetail`, policy version, exact UTC timestamp, and deployment impact—never raw STS tokens or full CI env dumps.
 
-## 31. Case study C: ALB 502, client timeout, không có cloud RequestId
+## 31. Case Study C: ALB 502 and Client Timeouts Without a Cloud RequestId
 
-**Tình huống giả định:** Java API `GET /orders` thỉnh thoảng trả 502 qua ALB. Người dùng chỉ có `X-App-Request-Id=APP-220`. ALB access logs có `status=502`, `upstream_status=-`, request time và backend address; không có OpenAPI RequestId cho **data-plane request**.
+**Hypothetical scenario:** Java API `GET /orders` intermittently returns 502 behind ALB. Users only see `X-App-Request-Id=APP-220`. ALB access logs show `status=502`, `upstream_status=-`, request time, and backend address; no OpenAPI RequestId exists for **data-plane traffic**.
 
-Quy trình:
-1. Tìm appRequestId trong Java/SLS logs và traceId trong ARMS nếu request tới app.
-2. Tìm ALB access log theo Host/path/time, so `status/upstream_status/upstream_addr`.
-3. Nếu backend không thấy request, kiểm tra target/SG/network/TLS/port/ALB backend protocol.
-4. Nếu backend nhận rồi kẹt, xem JVM CPU/GC/Hikari pool/RDS slow queries và p95/p99.
-5. Kiểm tra ALB access logging được bật trước thời điểm lỗi không; handshake failure có thể không xuất hiện.
-6. Nếu cần Alibaba Cloud Support điều tra ALB, gửi **ALB instance/listener/server group ID, Region, UTC, client path/method, app ID, SLS ALB log references và network evidence**.
-7. Không tạo một API call `DescribeLoadBalancerAttribute` chỉ để lấy RequestId rồi dùng mã đó làm ID của HTTP 502.
+Workflow:
+1. Search Java/SLS logs for `appRequestId` and ARMS for `traceId` if traffic reached the app.
+2. Search ALB access logs by Host/path/UTC time; inspect `status`, `upstream_status`, and `upstream_addr`.
+3. If traffic never reached the backend, check target health, SGs, network, TLS, ports, and ALB backend protocol.
+4. If the backend received requests and stalled, inspect JVM CPU/GC, Hikari pools, RDS slow SQL, and p95/p99.
+5. Confirm ALB access logging was already enabled prior to failure; pre-HTTP handshake failures may leave zero logs.
+6. When escalating to Alibaba Cloud Support for ALB behavior, send **ALB instance/listener/server group IDs, Region, UTC, client path/method, app correlation ID, SLS ALB log excerpts, and network evidence**.
+7. Never issue a fresh `DescribeLoadBalancerAttribute` call just to attach its RequestId to an earlier user HTTP 502.
 
-**Kết luận:** thiếu RequestId không làm hồ sơ vô giá trị; nhiều lỗi mạng phải dựa vào **timestamp, endpoint, topology, metrics và logs**.
+**Takeaway:** lacking a cloud RequestId does not render a case helpless; network/data-plane incidents rely on **UTC timestamps, endpoints, topology, metrics, and access logs**.
 
-## 32. Runbook xử lý từ cảnh báo tới đóng sự cố
+## 32. End-to-End Incident Runbook: Alert to Closure
 
 ~~~mermaid
 flowchart TD
-    A["Alert hoặc khách hàng báo lỗi"] --> B["Đánh giá impact và owner"]
-    B --> C["Thu thập IDs đúng loại + UTC"]
+    A["Alert or customer failure report"] --> B["Assess impact and assign owner"]
+    B --> C["Collect proper IDs + UTC timestamps"]
     C --> D["Correlate SDK/OSS/ALB/SLS/ARMS/ActionTrail"]
-    D --> E{"Có fix an toàn và đã xác minh?"}
-    E -->|"Có"| F["Apply change theo runbook"]
-    E -->|"Không"| G["Redact + Submit Ticket"]
-    G --> H["Support response / additional diagnostics"]
+    D --> E{"Safe verified fix available?"}
+    E -->|"Yes"| F["Apply change per runbook"]
+    E -->|"No"| G["Redact + Submit Ticket"]
+    G --> H["Support findings / additional diagnostics"]
     H --> F
-    F --> I["Verify technical SLI + business invariants"]
-    I --> J{"Đạt và ổn định trong observation window?"}
-    J -->|"Không"| D
-    J -->|"Có"| K["RCA / evidence retention / close incident"]
+    F --> I["Verify technical SLIs + business invariants"]
+    I --> J{"Stable across observation window?"}
+    J -->|"No"| D
+    J -->|"Yes"| K["RCA / evidence retention / close incident"]
 ~~~
 
-### Pha 1 — Preserve
+### Phase 1 — Preserve
 
-- Ghi RequestId/EC/Code trước khi retry, vì stack trace/response có thể bị xoá.
-- Chụp metric status/error rate theo UTC, lưu source of truth.
-- Tránh restart/rotate logs trước khi có tối thiểu evidence, trừ khi cần ưu tiên khôi phục SLO.
+- Capture `RequestId`/EC/`Code` before retrying, as stack traces or error bodies may rotate away.
+- Snapshot metric status/error rates in UTC as source-of-truth impact data.
+- Avoid restarting Pods or rotating logs before collecting baseline evidence, unless immediate SLO recovery demands it.
 
-### Pha 2 — Diagnose
+### Phase 2 — Diagnose
 
-- Xác định lỗi ở client/network, API auth, service response, proxy, Java/RDS hay business.
-- Dùng OpenAPI Troubleshoot/OSS docs và ActionTrail khi phù hợp.
-- So các lần fail và success có cùng Region/role/operation, tránh suy luận từ request khác.
+- Isolate whether failures sit at client/network, API authorization, provider response, proxy, Java/RDS, or business logic.
+- Consult OpenAPI Troubleshoot, OSS docs, and ActionTrail where appropriate.
+- Compare failing and succeeding calls sharing the same Region, role, and operation.
 
-### Pha 3 — Contact & mitigate
+### Phase 3 — Contact & Mitigate
 
-- Nếu chưa xác định/khắc phục, gửi ticket có câu hỏi rõ, không gửi dữ liệu bí mật.
-- Khôi phục SLO bằng rollback/circuit breaker/traffic shift theo đúng approval.
-- Lưu thay đổi đã làm trong ticket và incident, không chỉnh IAM/SG bừa.
+- If unresolved, open a ticket with targeted questions and zero secrets.
+- Restore user SLOs via approved rollbacks, circuit breakers, or traffic shifts rather than ad-hoc IAM/SG edits.
+- Record all internal mitigations in both the ticket and incident timeline.
 
-### Pha 4 — Verify & learn
+### Phase 4 — Verify & Learn
 
-- Test đúng operation thành công, status/error rate hồi phục, Java/ACK/ALB/RDS health ổn.
-- Kiểm tra DB/OSS/event queue consistency, transaction duplicates/missing effects.
-- Đặt regression tests cho RequestId extraction, redaction, logging/tracing.
-- Phân tích RCA, action owner và deadline, retention của artifacts.
+- Test the exact operation end to end, confirming error rates, latency, and Java/ACK/ALB/RDS health recover.
+- Audit DB/OSS/queue consistency for duplicates or dropped effects.
+- Add regression tests for `RequestId` extraction, redaction, logging, and tracing.
+- Complete the RCA with action owners, due dates, and evidence retention rules.
 
-## 33. Bài thực hành sandbox: tạo và xử lý hồ sơ hỗ trợ
+## 33. Sandbox Lab: Building and Handling a Support Evidence Package
 
-**Phạm vi:** tài khoản Alibaba Cloud sandbox được cấp quyền, dịch vụ Spring Boot thử nghiệm có SLS/ARMS nếu sẵn. Không dùng dữ liệu khách hàng, không gửi ticket production giả để tiêu tốn nguồn lực hỗ trợ.
+**Scope:** authorized Alibaba Cloud sandbox account with a demo Spring Boot service connected to SLS/ARMS if available. Use zero real customer data, and never open fake production support tickets that consume support bandwidth.
 
-### Phần A — tạo evidence từ OpenAPI
+### Part A — Generating OpenAPI Evidence
 
-1. Chọn API **read-only** như ECS `DescribeInstances` ở Region sandbox.
-2. Ghi `RequestId` của response thành công, API operation, Region và UTC.
-3. Tạo role sandbox thiếu quyền `DescribeSecurityGroupAttribute` có chủ đích (nếu được phê duyệt) và gọi API; ghi `Forbidden.RAM` + RequestId.
-4. Tra OpenAPI Troubleshoot và mã lỗi; lưu screenshot/JSON đã redact.
-5. Nếu có ActionTrail event, đối chiếu principal/action/time; nếu không, ghi limitations.
+1. Pick a **read-only** API such as ECS `DescribeInstances` in a sandbox Region.
+2. Record the success `RequestId`, operation, Region, and UTC timestamp.
+3. Use an intentionally restricted sandbox role lacking `DescribeSecurityGroupAttribute` (if approved) to trigger and capture `Forbidden.RAM` + `RequestId`.
+4. Look up the RequestId and code in OpenAPI Troubleshoot; archive redacted JSON/screenshots.
+5. Check ActionTrail for matching actor/action/time, or note lookup limitations if absent.
 
-### Phần B — OSS
+### Part B — OSS
 
-1. Dùng OSS bucket sandbox riêng, object test không nhạy cảm.
-2. Gọi GET/HEAD hợp lệ, đọc `x-oss-request-id` từ Response headers.
-3. Cấu hình policy sandbox tạo `AccessDenied` có kiểm soát, ghi `OSSException.getRequestId()` và `getErrorCode()`.
-4. Tra OSS logs theo `request_id` nếu đã bật; nếu chưa bật, ghi tính năng không retroactive.
-5. Phân biệt `EC` với `RequestId` và không lấy RequestId GET thay cho lỗi PUT.
+1. Use an isolated sandbox OSS bucket and non-sensitive test object.
+2. Issue valid `GET`/`HEAD` requests and extract `x-oss-request-id` from response headers.
+3. Configure a sandbox policy to emit a controlled `AccessDenied`; capture `OSSException.getRequestId()` and `getErrorCode()`.
+4. Query OSS real-time logs by `request_id` if enabled (note non-retroactivity if disabled beforehand).
+5. Distinguish `EC` from `RequestId`, and avoid substituting `GET` Request IDs for failed `PUT`s.
 
-### Phần C — Java/SLS/ARMS
+### Part C — Java/SLS/ARMS
 
-1. Thêm Spring Boot filter tạo `X-App-Request-Id`, log dưới MDC.
-2. Ghi một event cloud call có `appRequestId, cloudService, operation, attempt, providerRequestId`.
-3. Nếu ARMS đã cấu hình, kiểm tra correlation `traceId` trong SLS.
-4. Mô phỏng client timeout đến endpoint test và chứng minh `providerRequestId=null` khi không có response.
-5. Thử retry 3 attempts, giữ ID lỗi đầu, ID thành công cuối, đánh dấu attempt không có ID.
+1. Add the Spring Boot `X-App-Request-Id` correlation filter and MDC logging.
+2. Emit structured cloud-call events recording `appRequestId, cloudService, operation, attempt, providerRequestId`.
+3. Where ARMS is active, verify `traceId` correlation inside SLS logs.
+4. Simulate a client timeout to a test endpoint and verify `providerRequestId=null` on transport timeout.
+5. Simulate 3 retry attempts, retaining the first failure ID, final success ID, and marking unanswered attempts properly.
 
-### Phần D — hồ sơ và security
+### Part D — Case Assembly and Security
 
-1. Điền mẫu ticket ở phần 23 với **dữ liệu giả, không thật sự gửi nếu không có incident**.
-2. Tạo hai artifacts: bản gốc restricted, bản redact để chia sẻ.
-3. Kiểm tra bản redact không còn Authorization, Cookie, STS token, signature, object key PII.
-4. Đặt time window UTC, code/RequestIds và impact metrics.
-5. Viết runbook đóng incident dựa trên API + business SLI; không chỉ “support replied”.
-6. Cleanup **chỉ** các resource sandbox, lưu bằng chứng theo retention; không xóa shared project/bucket/RDS.
+1. Populate the Section 23 template using **mock data—do not actually submit a ticket without a real incident**.
+2. Produce two copies: restricted original vs. shareable redacted package.
+3. Verify the redacted version contains zero Authorization headers, Cookies, STS tokens, signatures, or PII object keys.
+4. Include exact UTC windows, error codes, RequestIds, and impact metrics.
+5. Define closure criteria using API + business SLIs rather than "support replied."
+6. Clean up **only** sandbox resources under retention rules—never delete shared projects, buckets, or RDS instances.
 
-**Tiêu chí đạt:** phân loại đúng ID, lỗi không có provider ID được mô tả trung thực, evidence đủ để tái hiện hoặc thu hẹp nguyên nhân, không lộ secret, có timeline và acceptance/cleanup.
+**Pass Criteria:** accurate ID classification, honest reporting when provider IDs are absent, sufficient evidence to reproduce/narrow the fault, zero leaked secrets, clear timeline, and documented acceptance/cleanup.
 
-## 34. Ma trận kiểm thử chấp nhận
+## 34. Acceptance Test Matrix
 
-| ID | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| S01 | OpenAPI thành công có `RequestId` | Lưu đúng ID và operation |
-| S02 | OpenAPI `Forbidden.RAM` | Lưu Code/RequestId/UTC/role |
-| S03 | Console popup lỗi có Request ID | Sao chép đầy đủ, không tự rút ngắn |
-| S04 | Console Network filter không thấy `api.json` | Tìm endpoint khác, không tự kết luận thiếu request |
-| S05 | CLI `DescribeInstances` thành công | Lấy RequestId trong output hợp lệ |
-| S06 | CLI DNS fail trước HTTP | Không sinh provider RequestId giả |
-| S07 | TeaException `getRequestId()` | Log ID/code, không log raw token/data |
-| S08 | SDK wrapper làm mất exception cause | Fix để bảo tồn evidence |
-| S09 | OSS error XML có `RequestId/EC` | Phân biệt ID và error code |
-| S10 | OSS browser GET có `x-oss-request-id` | Đọc đúng response request |
-| S11 | OSS PutObject success | Lấy result.getRequestId() |
-| S12 | OSS client network failure | Ghi exception và `unavailable` |
-| S13 | GET mới thành công khi PUT cũ lỗi | Không dùng GET ID thay PUT ID |
-| S14 | SDK retry 503 rồi success | Giữ RequestIds cho mỗi attempt nhìn thấy |
-| S15 | Read timeout sau request PUT | Không kết luận operation chưa thực hiện |
-| S16 | RDS JDBC SQL exception | Dùng SQLState/vendor code, không gán OpenAPI RequestId |
-| S17 | ActionTrail có audit event tương ứng | Xác minh role/action/time; ghi event riêng |
-| S18 | Không có ActionTrail event | Ghi giới hạn phạm vi/retention |
-| S19 | ARMS traceId hiện diện | Không đổi tên thành providerRequestId |
-| S20 | Spring filter sinh app ID | Không chấp nhận header client chưa được xác thực |
-| S21 | Async Java executor mất MDC | Test propagation hoặc đánh dấu missing correlation |
-| S22 | ALB `slb_xtrace` xuất hiện | Không coi là OpenAPI ID |
-| S23 | ALB TLS handshake fail | Không giả định có HTTP access log |
-| S24 | SLS query request_id trả 0 | Kiểm tra Region/index/ingest/retention |
-| S25 | Chụp screenshot có AccessKey | Redaction gate FAIL |
-| S26 | HAR chứa Cookie/Bearer | Không gửi raw HAR |
-| S27 | Ticket thiếu Region/UTC | Hồ sơ chưa đủ |
-| S28 | Ticket ghi “P0” nhưng không có impact | Yêu cầu impact & plan-appropriate severity |
-| S29 | Ticket có nhiều RequestIds nhưng không có thời gian | Bổ sung timeline và operations |
-| S30 | Ticket đã đóng nhưng 5xx còn cao | Incident chưa đạt acceptance |
-| S31 | Case OSS AccessDenied | Có EC/RequestId/bucket policy context |
-| S32 | Case ECS RAM | Có AuthAction/principal/request ID, không grant admin |
-| S33 | Case ALB 502 | Có access log/upstream/trace dù không có OpenAPI ID |
-| S34 | API retry non-idempotent sau timeout | Phải kiểm tra side effects |
-| S35 | Cleanup sandbox | Chỉ xóa đúng tài nguyên thử nghiệm |
+| S01 | Successful OpenAPI call with `RequestId` | Accurate ID and operation logged |
+| S02 | OpenAPI `Forbidden.RAM` | Code, RequestId, UTC, and role captured |
+| S03 | Console error popup with Request ID | Copied verbatim without truncation |
+| S04 | Console Network lacks `api.json` | Inspect other API endpoints rather than assuming no call occurred |
+| S05 | CLI `DescribeInstances` succeeds | Valid RequestId extracted from output |
+| S06 | CLI fails DNS before HTTP | No fabricated provider RequestId |
+| S07 | `TeaException.getRequestId()` | Logs ID and code without raw tokens or `e.getData()` |
+| S08 | SDK wrapper strips exception cause | Refactored to preserve ID and code |
+| S09 | OSS XML error with `RequestId`/`EC` | Request ID clearly distinguished from error code |
+| S10 | Browser OSS `GET` has `x-oss-request-id` | Extracted from exact matching object request |
+| S11 | OSS `PutObject` succeeds | `result.getRequestId()` logged |
+| S12 | OSS client network failure | Logs exception class and `unavailable` |
+| S13 | Subsequent `GET` succeeds after failed `PUT` | Never substitute `GET` ID for the failed `PUT` |
+| S14 | SDK retries 503 then succeeds | Captures all surfaced attempt RequestIds |
+| S15 | Read timeout after `PUT` request | Does not assume server skipped execution |
+| S16 | RDS JDBC SQL exception | Captures `SQLState`/vendor code; no fake OpenAPI RequestId |
+| S17 | ActionTrail contains matching audit event | Corroborates role/action/time; logs distinct `eventId` |
+| S18 | ActionTrail event missing | Documents scope/retention limitations |
+| S19 | ARMS `traceId` present | Kept distinct from `providerRequestId` |
+| S20 | Spring filter generates app ID | Untrusted external client headers not blindly trusted |
+| S21 | Async Java executor drops MDC | Context propagation tested or missing link flagged |
+| S22 | ALB `slb_xtrace` present | Never treated as OpenAPI ID |
+| S23 | ALB TLS handshake failure | Does not expect HTTP access log entry |
+| S24 | SLS `request_id` query returns 0 | Checks Region, index, ingestion lag, and retention |
+| S25 | Screenshot exposes AccessKey | Fails redaction security gate |
+| S26 | HAR holds Cookies/Bearer tokens | Raw HAR blocked from sharing |
+| S27 | Ticket missing Region/UTC | Package marked incomplete |
+| S28 | Ticket asserts "P0" without impact | Requires quantified impact and plan-matched severity |
+| S29 | Ticket lists RequestIds without timestamps | Time window and operations added |
+| S30 | Ticket closed while 5xx stays elevated | Incident remains open |
+| S31 | OSS `AccessDenied` case | Captures `EC`, RequestId, and bucket policy context |
+| S32 | ECS RAM case | Captures `AuthAction`, principal, RequestId; no admin grant |
+| S33 | ALB 502 case | Includes access logs, upstream, and trace despite no OpenAPI ID |
+| S34 | Non-idempotent retry after timeout | Side-effect reconciliation mandatory |
+| S35 | Sandbox cleanup | Removes only temporary test artifacts |
 
-## 35. Checklist production trước khi liên hệ hỗ trợ
+## 35. Production Pre-Escalation Checklist
 
-- [ ] Đã xác định product, endpoint, Region, account (qua kênh secure) và resource IDs.
-- [ ] Có UTC timestamp chính xác và start/end time window.
-- [ ] Có API operation/method, HTTP status, `Code`, `Message` và EC nếu OSS.
-- [ ] RequestId được lấy **từ chính response lỗi liên quan**, không từ request mới.
-- [ ] Nếu không có provider ID, ghi rõ lý do/unknown stage và client/network evidence.
-- [ ] Có appRequestId, traceId, retries và mối liên hệ giữa từng attempt.
-- [ ] Có tỷ lệ lỗi, mức ảnh hưởng khách hàng, business impact và workaround.
-- [ ] Đã tra OpenAPI Troubleshoot/OSS docs/ActionTrail nếu có quyền và phù hợp.
-- [ ] Đã kiểm tra SLS/ARMS Region, logging enabled, index và retention.
-- [ ] Các log/trace/headers đã loại token, signed URL, passwords, PII và dữ liệu nhạy cảm.
-- [ ] Raw evidence được bảo vệ và có controlled access/retention.
-- [ ] Reproduction có quyền, dùng sandbox/read-only khi có thể, không gây tác dụng phụ.
-- [ ] Đã tách known facts, hypotheses và actions taken.
-- [ ] Có last known good và recent changes kèm commit/change ticket.
-- [ ] Hồ sơ có câu hỏi cụ thể để Alibaba Cloud Support kiểm tra.
-- [ ] Nộp ticket qua Console đúng product/issue category và cấp hỗ trợ.
-- [ ] Có owner/on-call, next update time và escalation path đúng entitlement.
-- [ ] Khắc phục được test qua API/HTTP, error rate, latency và business invariants.
-- [ ] Ticket closure kèm RCA, prevention, retention, không chỉ “trả lời đã nhận”.
+- [ ] Product, endpoint, Region, account (via secure channel), and resource IDs identified.
+- [ ] Exact UTC timestamps and start/end incident window recorded.
+- [ ] API operation/method, HTTP status, `Code`, `Message`, and `EC` (for OSS) captured.
+- [ ] `RequestId` extracted **from the exact failing response**, never from an unrelated new call.
+- [ ] If no provider ID exists, unknown receipt stage and client/network evidence documented clearly.
+- [ ] `appRequestId`, `traceId`, retries, and per-attempt relationships tracked.
+- [ ] Failure rate, customer reach, business impact, and active workarounds quantified.
+- [ ] OpenAPI Troubleshoot, OSS docs, and ActionTrail queried where authorized.
+- [ ] SLS/ARMS Region, logging enablement, indexes, and retention verified.
+- [ ] Logs, traces, headers, and screenshots scrubbed of tokens, signed URLs, passwords, and PII.
+- [ ] Raw evidence archived under strict access control and retention policies.
+- [ ] Reproduction authorized, sandbox/read-only where possible, and free of side effects.
+- [ ] Known facts, hypotheses, and actions taken clearly separated.
+- [ ] Last-known-good state and recent changes with commit/change ticket IDs attached.
+- [ ] Ticket states specific diagnostic questions for Alibaba Cloud Support.
+- [ ] Ticket filed under the right Console product/category and support tier.
+- [ ] Assigned owner/on-call, next update checkpoint, and plan-appropriate escalation path.
+- [ ] Fix verified via API/HTTP tests, error rate, latency, and business invariants.
+- [ ] Closure includes RCA, prevention items, and artifact retention rather than merely "ticket answered."
 
-## 36. Câu hỏi tự kiểm tra
+## 36. Self-Check Questions
 
-1. Vì sao một RequestId không thể thay thế impact, Region và UTC timestamp?
-2. `x-oss-request-id` khác `x-oss-ec` ở điểm nào?
-3. Nếu SSL handshake fail trước khi OSS nhận request, có RequestId không?
-4. Có thể lấy RequestId từ những vị trí nào trong Console DevTools?
-5. Những field nào quan trọng trong OpenAPI `Forbidden.RAM`?
-6. Tại sao không cấp full admin khi `AuthAction` thiếu quyền?
-7. TeaException cung cấp các accessor nào hỗ trợ chẩn đoán?
-8. `OSSException` khác `ClientException` về khả năng có server RequestId?
-9. Tại sao không dùng RequestId của lần GET mới để giải thích lần PUT lỗi?
-10. Một business request có thể có bao nhiêu provider RequestIds khi retry?
-11. Tại sao timeout không chứng minh thao tác PUT/Create chưa được server thực hiện?
-12. `traceId` của ARMS khác `RequestId` của ECS ra sao?
-13. `slb_xtrace` có thể dùng để tra `ModifyListener` không?
-14. Với RDS JDBC SQLException, cần lấy thông tin nào thay OpenAPI RequestId?
-15. Khi không có SLS log, những yếu tố nào có thể là nguyên nhân?
-16. Mã ứng dụng `X-App-Request-Id` có nên tin trực tiếp từ client bên ngoài không?
-17. Tại sao MDC có thể mất khi Java chuyển sang `@Async`?
-18. ActionTrail eventId có mặc nhiên giống API RequestId cho mọi API không?
-19. Khi nào phải dùng UTC thay vì “9 giờ sáng” trong ticket?
-20. Những dữ liệu nào cần xóa khỏi HAR trước khi hỗ trợ được phép xem?
-21. Tại sao screenshot che token bằng layer mờ không đủ an toàn?
-22. Một support ticket tốt phải có những mục bắt buộc nào?
-23. Hỗ trợ phone/chat có mặc định với Basic Support không?
-24. Trong lỗi OSS 403, EC và RAM policy được dùng thế nào để chẩn đoán?
-25. Trong ALB 502, cần gửi gì khi không có OpenAPI RequestId?
-26. Vì sao ticket có thông báo “resolved” chưa chắc business incident đã hết?
-27. Cần kiểm tra gì trước khi retry API tạo tài nguyên sau read timeout?
-28. Nếu không có quyền mở ActionTrail hoặc SLS, nên làm thế nào?
-29. Khi nào nên escalation theo support entitlement?
-30. Tiêu chí nào cho phép đóng incident và lưu hồ sơ RCA?
+1. Why can't a lone `RequestId` replace business impact, Region, and UTC timestamps?
+2. How does `x-oss-request-id` differ from `x-oss-ec`?
+3. If SSL handshake fails before OSS processes a request, is there an OSS RequestId?
+4. Where can you extract `RequestId` inside Console DevTools?
+5. Which fields matter most inside an OpenAPI `Forbidden.RAM` response?
+6. Why shouldn't you grant full admin when `AuthAction` reports a missing permission?
+7. Which accessors does `TeaException` expose for troubleshooting?
+8. How do `OSSException` and `ClientException` differ in returning server Request IDs?
+9. Why must you never explain a failed `PUT` using the `RequestId` from a later `GET`?
+10. How many provider RequestIds can one business operation generate during retries?
+11. Why doesn't a read timeout prove a `PUT`/`Create` operation never executed server-side?
+12. How does an ARMS `traceId` differ from an ECS `RequestId`?
+13. Can `slb_xtrace` be used to look up a `ModifyListener` OpenAPI failure?
+14. For an RDS JDBC `SQLException`, what fields should you capture instead of an OpenAPI RequestId?
+15. When SLS returns zero logs, what potential causes must be checked?
+16. Should your app trust an `X-App-Request-Id` header arriving directly from external Internet clients?
+17. Why can MDC values vanish when Java execution switches to `@Async`?
+18. Is an ActionTrail `eventId` automatically identical to every product's API `RequestId`?
+19. Why must tickets always specify UTC rather than "9 AM"?
+20. What data must be stripped from a HAR file before sharing it with support?
+21. Why is drawing a translucent overlay over a token in a screenshot unsafe?
+22. Which core sections must every strong support ticket include?
+23. Are phone and web-chat support included automatically under Basic Support plans?
+24. For an OSS 403 error, how do `EC` and RAM policies work together in diagnosis?
+25. In an ALB 502 incident with no OpenAPI RequestId, what evidence should you send?
+26. Why doesn't a ticket status of "resolved" guarantee the business incident is over?
+27. What must you verify before retrying a resource-creation API after a read timeout?
+28. How should you proceed if you lack permissions to view ActionTrail or SLS?
+29. When should you escalate according to your support entitlement?
+30. Which criteria justify closing an incident and archiving the RCA?
 
-## 37. Tài liệu tham khảo chính thức
+## 37. Official References
 
-Những liên kết dưới đây là hướng dẫn gốc của Alibaba Cloud và các tiêu chuẩn logging/tracing, được đối chiếu theo nội dung năm 2026. **UI, SDK/API versions, Region, support-plan entitlements, retention và billing có thể thay đổi**; kiểm tra cấu hình thực của tài khoản trước khi thao tác.
+The links below point to primary Alibaba Cloud guides and logging/tracing standards aligned with 2026 documentation. **UI layouts, SDK/API versions, Regions, support-plan entitlements, retention, and billing can change**; verify against your live account configuration before operating.
 
-### OpenAPI, Request ID và support
+### OpenAPI, Request IDs, and Support
 
-- [OpenAPI Explorer — Get the RequestId of an API request](https://www.alibabacloud.com/help/en/openapi/support/how-to-get-requestid) — Console F12/Network, OpenAPI Explorer, Java SDK TeaException, CLI, ActionTrail và Troubleshoot.
-- [OpenAPI Explorer — Troubleshooting API calls](https://www.alibabacloud.com/help/en/openapi/troubleshooting) — cách tra Code/RequestId và gợi ý chẩn đoán.
-- [Alibaba Cloud After Sales Support — How to request support](https://www.alibabacloud.com/help/en/after-sales-support/latest/how-do-i-request-support-from-alibaba-cloud) — Tickets → Submit Ticket và kênh hỗ trợ theo plan.
-- [Alibaba Cloud ActionTrail documentation](https://www.alibabacloud.com/help/en/actiontrail/) — audit events và lịch sử thao tác control-plane.
+- [OpenAPI Explorer — Get the RequestId of an API request](https://www.alibabacloud.com/help/en/openapi/support/how-to-get-requestid) — Console F12/Network, OpenAPI Explorer, Java SDK `TeaException`, CLI, ActionTrail, and Troubleshoot.
+- [OpenAPI Explorer — Troubleshooting API calls](https://www.alibabacloud.com/help/en/openapi/troubleshooting) — looking up `Code`/`RequestId` and diagnostic recommendations.
+- [Alibaba Cloud After Sales Support — How to request support](https://www.alibabacloud.com/help/en/after-sales-support/latest/how-do-i-request-support-from-alibaba-cloud) — Tickets → Submit Ticket and plan-based channels.
+- [Alibaba Cloud ActionTrail documentation](https://www.alibabacloud.com/help/en/actiontrail/) — audit events and control-plane operation history.
 
-### OSS RequestId/error và chẩn đoán
+### OSS RequestIds/Errors and Diagnosis
 
-- [OSS — Error responses](https://www.alibabacloud.com/help/en/oss/user-guide/overview-14) — `x-oss-request-id`, `x-oss-ec`, `RequestId`, `EC` và `RecommendDoc`.
-- [OSS — Obtain a request ID](https://www.alibabacloud.com/help/en/oss/user-guide/obtain-request-ids) — browser, Java SDK, ossutil và logs.
-- [OSS — Monitoring, diagnosis and troubleshooting](https://www.alibabacloud.com/help/en/oss/user-guide/monitoring-diagnosis-and-troubleshooting) — liên kết server ID/timestamp và request evidence.
-- [Alibaba Cloud SLS documentation](https://www.alibabacloud.com/help/en/sls/) — log collection, query, field indexes và retention.
+- [OSS — Error responses](https://www.alibabacloud.com/help/en/oss/user-guide/overview-14) — `x-oss-request-id`, `x-oss-ec`, `RequestId`, `EC`, and `RecommendDoc`.
+- [OSS — Obtain a request ID](https://www.alibabacloud.com/help/en/oss/user-guide/obtain-request-ids) — browser, Java SDK, `ossutil`, and logs.
+- [OSS — Monitoring, diagnosis and troubleshooting](https://www.alibabacloud.com/help/en/oss/user-guide/monitoring-diagnosis-and-troubleshooting) — linking server IDs/timestamps and request evidence.
+- [Alibaba Cloud SLS documentation](https://www.alibabacloud.com/help/en/sls/) — log collection, queries, field indexes, and retention.
 
-### ALB, ARMS và Java logging
+### ALB, ARMS, and Java Logging
 
-- [ALB — Access logs](https://www.alibabacloud.com/help/en/slb/application-load-balancer/access-logs) — `status`, `upstream_status`, `slb_xtrace`, Logstore và trường hợp không có log trước HTTP.
-- [ARMS — Associate trace IDs with Java business logs](https://www.alibabacloud.com/help/en/arms/application-monitoring/use-cases/associate-trace-ids-with-business-logs-for-a-java-application) — MDC/agent/edition và SLS.
-- [ARMS — Log analysis](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/log-analysis) — cách liên kết ARMS traces và SLS logs.
-- [ARMS — Trace query](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/trace-query) — tìm theo traceId và operation.
-- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html) — logging frameworks/context.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/) — phân biệt traceparent/traceId với custom request ID.
+- [ALB — Access logs](https://www.alibabacloud.com/help/en/slb/application-load-balancer/access-logs) — `status`, `upstream_status`, `slb_xtrace`, Logstores, and pre-HTTP gaps.
+- [ARMS — Associate trace IDs with Java business logs](https://www.alibabacloud.com/help/en/arms/application-monitoring/use-cases/associate-trace-ids-with-business-logs-for-a-java-application) — MDC/agent/edition and SLS integration.
+- [ARMS — Log analysis](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/log-analysis) — connecting ARMS traces with SLS logs.
+- [ARMS — Trace query](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/trace-query) — searching by `traceId` and operation.
+- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html) — logging frameworks and context.
+- [W3C Trace Context](https://opentelemetry.io/docs/concepts/context-propagation/) — distinguishing `traceparent`/`traceId` from custom request IDs.
 
-**Ghi nhớ:** **Alibaba Cloud Request ID** phải được lấy từ **phản hồi của đúng dịch vụ và đúng request**. Khi không có ID, báo trung thực rằng **không nhận được provider RequestId**, rồi cung cấp timestamp UTC, endpoint, error class và network evidence. Hồ sơ hỗ trợ hiệu quả phải có **product/Region/operation, RequestId(s), Code, impact, reproduction, timeline, evidence đã redact và câu hỏi cụ thể**. Sau khi hỗ trợ cung cấp hướng xử lý, nhóm vận hành vẫn phải **xác minh SLO, dữ liệu và nghiệp vụ** trước khi đóng sự cố.
-
-
-
+**Remember:** An **Alibaba Cloud Request ID** must come from **the response of the exact failing service and request**. When none exists, state honestly that **no provider RequestId was received**, and supply UTC timestamps, endpoint, error class, and network evidence. A strong support case combines **product/Region/operation, RequestId(s), Code, impact, reproduction, timeline, redacted evidence, and specific questions**. Even after support supplies a fix, operations teams must **verify SLIs, data integrity, and business flows** before closing the incident.

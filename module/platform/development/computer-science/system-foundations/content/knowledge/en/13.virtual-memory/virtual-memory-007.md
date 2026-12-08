@@ -1,26 +1,26 @@
-# Nạp trang theo nhu cầu, phân trang trước và trang dùng chung
+# Demand Paging, Prepaging, and Shared Pages
 
-Không phải mọi byte của một chương trình đều cần nằm trong RAM ngay khi tiến trình bắt đầu chạy. Một ứng dụng lớn có thể chứa nhiều hàm, thư viện và vùng dữ liệu mà chỉ một phần được sử dụng trong một thời điểm. Nếu hệ điều hành nạp tất cả các trang ngay từ đầu, nó có thể tốn RAM và thời gian đọc dữ liệu mà chương trình chưa chắc cần đến.
+Not every byte of a program needs to reside in RAM the moment a process starts running. A large application may contain many functions, libraries, and data regions of which only a fraction is used at any given time. If the operating system loaded all pages upfront, it could waste RAM and time reading data the program might never need.
 
-**Nạp trang theo nhu cầu (demand paging)** cho phép hệ điều hành chỉ đưa một trang vào RAM khi tiến trình thực sự truy cập đến trang đó. Khi địa chỉ được truy cập nhưng trang chưa hiện diện trong bộ nhớ vật lý, CPU phát sinh **page fault** để kernel xử lý. Kernel xác định trang hợp lệ ở đâu, nạp hoặc tạo nội dung trang, cập nhật bảng trang rồi cho lệnh tiếp tục.
+**Demand paging** allows the operating system to bring a page into RAM only when the process actually accesses that page. When an address is accessed while the page is not yet present in physical memory, the CPU raises a **page fault** for the kernel to handle. The kernel determines where the valid page resides, loads or creates its contents, updates the page table, and lets the instruction resume.
 
-Để giảm độ trễ khi dự đoán được các trang sắp dùng, hệ điều hành hoặc runtime có thể thực hiện **phân trang trước (prepaging)**: đưa một nhóm trang vào RAM trước khi chương trình yêu cầu từng trang. Ngoài ra, nhiều tiến trình có thể cùng ánh xạ một trang vật lý thông qua **trang dùng chung (shared pages)**, ví dụ mã thư viện chỉ đọc hoặc vùng shared memory dùng để trao đổi dữ liệu.
+To reduce latency when upcoming pages can be predicted, the operating system or runtime can perform **prepaging**: bringing a group of pages into RAM before the program requests each one individually. In addition, multiple processes can map the same physical page via **shared pages**, such as read-only library code or shared memory regions used to exchange data.
 
-Ba cơ chế giải quyết những vấn đề liên quan nhưng khác nhau:
+These three mechanisms solve related yet distinct problems:
 
-- Demand paging trì hoãn việc nạp trang cho đến khi cần.
-- Prepaging nạp trước các trang được dự đoán sẽ cần, nhằm giảm page fault trong tương lai.
-- Shared pages cho phép nhiều ánh xạ ảo tham chiếu cùng một khung trang vật lý, giảm RAM trùng lặp hoặc hỗ trợ giao tiếp giữa tiến trình.
+- Demand paging defers loading a page until needed.
+- Prepaging loads predicted future pages ahead of time to reduce future page faults.
+- Shared pages allow multiple virtual mappings to reference the same physical frame, reducing duplicate RAM usage or supporting inter-process communication.
 
-## 1. Trang ảo và trang vật lý
+## 1. Virtual pages and physical pages
 
-Trong hệ thống bộ nhớ ảo, tiến trình sử dụng địa chỉ ảo. MMU (Memory Management Unit) dịch địa chỉ ảo sang địa chỉ vật lý dựa trên page table do hệ điều hành quản lý.
+In a virtual memory system, processes use virtual addresses. The MMU (Memory Management Unit) translates virtual addresses to physical addresses based on page tables managed by the operating system.
 
-Không gian địa chỉ của tiến trình được chia thành các **trang ảo (virtual pages)**. RAM được chia thành các **khung trang (page frames)** có kích thước tương ứng. Khi một trang ảo hiện diện trong RAM, page table chứa thông tin để xác định khung trang vật lý tương ứng và các quyền truy cập.
+A process's address space is divided into **virtual pages**. RAM is divided into **page frames** of matching size. When a virtual page is present in RAM, the page table holds the information needed to identify the corresponding physical frame and its access permissions.
 
-Ví dụ minh họa:
+Illustrative example:
 
-    Không gian địa chỉ ảo của Process A
+    Process A virtual address space
     +---------------------+
     | Virtual page 0      | ----+
     +---------------------+     |
@@ -35,257 +35,257 @@ Ví dụ minh họa:
                           +-----------+
                           | Frame 7   | <- page 1
                           +-----------+
-                          | Frame 9   | <- trang khác
+                          | Frame 9   | <- another page
                           +-----------+
 
-Một trang ảo không nhất thiết luôn có một frame tương ứng trong RAM. Nó có thể:
+A virtual page does not always have a corresponding frame in RAM. It may:
 
-- Chưa được cấp frame vì chưa truy cập.
-- Có nội dung trong tệp ánh xạ hoặc vùng lưu trữ hỗ trợ.
-- Đã bị đưa ra vùng swap nếu là trang anonymous có thể swap.
-- Là trang demand-zero, sẽ được tạo và khởi tạo khi truy cập lần đầu.
-- Không hợp lệ theo vùng địa chỉ hoặc quyền truy cập của tiến trình.
+- Not yet have an allocated frame because it has not been accessed.
+- Have its contents in a mapped file or backing store.
+- Have been pushed out to swap space if it is a swappable anonymous page.
+- Be a demand-zero page that will be created and initialized on first access.
+- Be invalid according to the process's address ranges or access permissions.
 
-Kích thước trang phổ biến trên nhiều hệ thống là 4 KiB, nhưng kiến trúc và hệ điều hành có thể hỗ trợ nhiều kích thước trang khác nhau. Các ví dụ trong bài dùng trang 4 KiB để minh họa, không phải giả định bắt buộc.
+A common page size on many systems is 4 KiB, though architectures and operating systems may support multiple page sizes. Examples in this lesson use 4 KiB pages for illustration, not as a mandatory assumption.
 
 ### 1.1. Page table entry
 
-Một page table entry (PTE) có thể chứa:
+A page table entry (PTE) may contain:
 
-- Địa chỉ frame vật lý hoặc thông tin định vị trang.
-- Bit present/valid cho biết ánh xạ có hiện diện trong RAM theo cách biểu diễn của kiến trúc.
-- Quyền đọc, ghi và thực thi.
-- Bit user/supervisor hoặc quyền đặc quyền.
-- Bit accessed/reference và dirty/modified trên những kiến trúc có hỗ trợ.
-- Trạng thái bổ sung phục vụ copy-on-write, chia sẻ hoặc quản lý của hệ điều hành.
+- The physical frame address or page locator information.
+- A present/valid bit indicating whether the mapping is currently present in RAM as represented by the architecture.
+- Read, write, and execute permissions.
+- A user/supervisor bit or privilege rights.
+- Accessed/referenced and dirty/modified bits on architectures that support them.
+- Additional state supporting copy-on-write, sharing, or operating system management.
 
-Chi tiết PTE khác nhau giữa kiến trúc. Khi trang không hiện diện, hệ điều hành có thể dùng metadata ngoài PTE hoặc encoding riêng để xác định cách khôi phục trang.
+PTE details differ across architectures. When a page is not present, the operating system may use metadata outside the PTE or a custom encoding to determine how to restore the page.
 
-### 1.2. TLB và page fault là hai việc khác nhau
+### 1.2. TLB and page faults are two different things
 
-TLB (Translation Lookaside Buffer) là cache các ánh xạ địa chỉ ảo sang địa chỉ vật lý. Nếu ánh xạ không có trong TLB, CPU có thể tra page table. Một **TLB miss** không tự động là page fault: nếu PTE hợp lệ và trang đang ở RAM, phần cứng có thể nạp ánh xạ vào TLB rồi tiếp tục.
+The TLB (Translation Lookaside Buffer) is a cache of virtual-to-physical mappings. If a mapping is absent from the TLB, the CPU can consult the page table. A **TLB miss** is not automatically a page fault: if the PTE is valid and the page is in RAM, hardware can load the mapping into the TLB and proceed.
 
-**Page fault** xảy ra khi việc truy cập cần kernel can thiệp, chẳng hạn trang chưa resident, quyền không phù hợp hoặc cần xử lý COW. Page fault có thể hợp lệ và được xử lý thành công; nó không đồng nghĩa chương trình bị lỗi.
+A **page fault** occurs when the access requires kernel intervention—such as a non-resident page, unsuitable permissions, or COW handling. A page fault can be valid and resolved successfully; it does not mean the program has crashed.
 
-## 2. Demand paging là gì?
+## 2. What is demand paging?
 
-Demand paging là chính sách chỉ nạp một trang vào RAM khi có truy cập cần đến trang đó. Khi tiến trình được khởi chạy, hệ điều hành có thể thiết lập vùng địa chỉ ảo và metadata ánh xạ mà chưa đọc toàn bộ nội dung tương ứng vào RAM.
+Demand paging is a policy of loading a page into RAM only when an access requires that page. When a process starts, the operating system can set up virtual address regions and mapping metadata without reading all corresponding contents into RAM.
 
-Ví dụ, một chương trình có executable lớn với nhiều hàm. Lúc khởi động, loader thiết lập ánh xạ các segment của executable và thư viện. Khi CPU lần đầu thực thi một hàm thuộc trang chưa resident, page fault xảy ra và kernel nạp trang chứa mã lệnh từ file-backed mapping vào RAM.
+For example, a program has a large executable with many functions. At startup, the loader sets up mappings for the executable's segments and libraries. When the CPU first executes a function in a non-resident page, a page fault occurs and the kernel loads the code page from the file-backed mapping into RAM.
 
-Demand paging giúp:
+Demand paging helps:
 
-- Giảm thời gian khởi động nếu chỉ một phần chương trình được dùng.
-- Giảm RAM dành cho các trang chưa truy cập.
-- Cho phép chạy chương trình có không gian địa chỉ lớn hơn lượng RAM hiện có.
-- Chia sẻ và cache các trang file-backed giữa nhiều tiến trình.
+- Reduce startup time if only part of the program is used.
+- Reduce RAM dedicated to untouched pages.
+- Allow running programs with address spaces larger than current physical RAM.
+- Share and cache file-backed pages across multiple processes.
 
-Đổi lại, lần truy cập đầu tiên đến trang có thể chịu độ trễ page fault và, nếu cần đọc storage, độ trễ I/O.
+In return, the first access to a page can incur page fault latency and, if storage must be read, I/O latency.
 
-### 2.1. Những loại trang có thể được nạp theo nhu cầu
+### 2.1. Types of pages that can be demand-paged
 
-**Trang file-backed:** nội dung trang lấy từ executable, shared library hoặc file được memory-map. Nếu trang sạch bị loại khỏi RAM, hệ điều hành thường có thể đọc lại từ file gốc.
+**File-backed pages:** page contents come from an executable, shared library, or memory-mapped file. If a clean page is evicted from RAM, the operating system can usually re-read it from the backing file.
 
-**Trang anonymous:** trang không có file backing trực tiếp, thường dùng cho heap, stack hoặc vùng nhớ ẩn danh. Khi cần cấp trang lần đầu, hệ điều hành có thể cung cấp trang zero-filled. Nếu trang bị đẩy ra khỏi RAM và cần giữ nội dung, hệ thống có thể dùng swap hoặc cơ chế tương đương.
+**Anonymous pages:** pages without direct file backing, commonly used for the heap, stack, or anonymous memory regions. When allocating a page for the first time, the operating system can provide a zero-filled page. If the page is pushed out of RAM and its contents must be preserved, the system can use swap or an equivalent mechanism.
 
-**Trang demand-zero:** trang được cấp logic nhưng nội dung ban đầu phải là zero. Hệ điều hành có thể trì hoãn cấp frame riêng cho đến lần truy cập đầu tiên; nhiều trang zero có thể cùng tham chiếu một trang zero chỉ đọc trước khi được ghi, tùy triển khai.
+**Demand-zero pages:** pages logically allocated whose initial contents must be zero. The operating system can defer allocating a private frame until the first access; multiple zero pages may reference a single read-only zero page prior to being written, depending on the implementation.
 
 ### 2.2. Lazy allocation
 
-Lazy allocation trì hoãn cấp phát tài nguyên vật lý đến khi thực sự cần. Ví dụ, ứng dụng yêu cầu vùng heap lớn nhưng chưa chạm đến mọi trang. Kernel có thể ghi nhận vùng địa chỉ đã được cấp phát về mặt logic, nhưng chưa cần gán frame vật lý cho toàn bộ vùng.
+Lazy allocation defers physical resource allocation until actually needed. For instance, an application requests a large heap region without touching every page. The kernel can record that the address range is logically allocated without immediately assigning physical frames for the whole region.
 
-Khi chương trình ghi vào một trang chưa có frame, page fault dẫn đến việc cấp frame, khởi tạo nội dung phù hợp và cập nhật ánh xạ. Cách này tránh chiếm RAM cho vùng chưa dùng.
+When the program writes to a page lacking a frame, a page fault triggers frame allocation, appropriate initialization, and mapping updates. This avoids wasting RAM on unused regions.
 
-Không nên nhầm việc cấp phát địa chỉ ảo thành việc toàn bộ RAM đã được cấp ngay. Cũng không nên giả định mọi hệ điều hành và allocator đều commit bộ nhớ theo cùng một cách; chính sách overcommit và commit charge khác nhau giữa nền tảng.
+Do not confuse allocating virtual addresses with having all RAM committed immediately. Also do not assume all operating systems and allocators commit memory identically; overcommit and commit-charge policies vary across platforms.
 
-## 3. Đường đi của một page fault
+## 3. Path of a page fault
 
-Khi CPU truy cập địa chỉ ảo và phát hiện điều kiện cần xử lý, nó chuyển điều khiển vào kernel thông qua exception/trap tương ứng. Kernel kiểm tra địa chỉ, quyền và trạng thái ánh xạ.
+When the CPU accesses a virtual address and encounters a condition needing handling, it transfers control to the kernel via the corresponding exception/trap. The kernel checks the address, permissions, and mapping state.
 
-Quy trình khái quát:
+High-level flow:
 
-    Lệnh truy cập địa chỉ ảo
+    Instruction accesses virtual address
               |
               v
-       MMU kiểm tra ánh xạ
+       MMU checks mapping
               |
-       Trang chưa resident
+       Page not resident
               |
               v
           Page fault
               |
               v
-       Kernel xác minh vùng nhớ
+       Kernel verifies region
           /             \
-      Không hợp lệ     Hợp lệ
+      Invalid          Valid
           |               |
           v               v
-      Báo lỗi       Tìm nội dung trang
+     Report error    Locate page contents
                       /       \
                  RAM/cache    Storage/zero
                       \       /
                        v     v
-                    Cấp frame
+                   Allocate frame
                        |
                        v
-                 Cập nhật PTE
+                  Update PTE
                        |
                        v
-                 Tiếp tục lệnh
+                Resume instruction
 
-Các bước thực tế có thể khác nhau theo loại fault, kiến trúc, filesystem, swap và chính sách bộ nhớ.
+Actual steps vary by fault type, architecture, filesystem, swap, and memory policies.
 
-### 3.1. Xác minh địa chỉ và quyền
+### 3.1. Verifying address and permissions
 
-Kernel trước hết xác định địa chỉ truy cập có thuộc một vùng hợp lệ của tiến trình hay không. Sau đó kiểm tra loại truy cập:
+First, the kernel determines whether the accessed address belongs to a valid region of the process. Then it checks the access type:
 
-- Đọc từ vùng được phép đọc.
-- Ghi vào vùng được phép ghi.
-- Thực thi lệnh từ vùng được phép thực thi.
+- Reading from a readable region.
+- Writing to a writable region.
+- Executing instructions from an executable region.
 
-Nếu chương trình ghi vào trang chỉ đọc hoặc thực thi vùng không được phép, fault có thể trở thành lỗi bảo vệ thay vì một yêu cầu nạp trang hợp lệ. Trên Unix-like systems, tiến trình thường nhận signal như SIGSEGV hoặc SIGBUS tùy nguyên nhân và ngữ nghĩa nền tảng.
+If a program writes to a read-only page or executes from a disallowed region, the fault can become a protection error rather than a valid page load request. On Unix-like systems, the process typically receives a signal such as `SIGSEGV` or `SIGBUS` depending on the cause and platform semantics.
 
-### 3.2. Tìm hoặc tạo nội dung trang
+### 3.2. Locating or creating page contents
 
-Nếu vùng nhớ hợp lệ nhưng trang chưa resident, kernel xác định nguồn nội dung:
+If the region is valid but the page is not yet resident, the kernel identifies the content source:
 
-- File-backed page: tìm trong page cache; nếu chưa có, đọc từ file/storage.
-- Anonymous page chưa từng dùng: cấp trang zero-filled.
-- Anonymous page đã swap out: đọc nội dung từ swap.
-- COW page: tạo bản sao riêng khi có ghi, hoặc xử lý theo cơ chế chia sẻ hiện hành.
+- File-backed page: look up in the page cache; if missing, read from file/storage.
+- Never-used anonymous page: allocate a zero-filled page.
+- Swapped-out anonymous page: read contents from swap.
+- COW page: create a private copy on write, or handle per active sharing rules.
 
-Nếu không còn frame trống, kernel có thể cần chọn trang khác để thu hồi. Nếu trang bị chọn là dirty và không có bản sao backing phù hợp, hệ thống có thể phải ghi nội dung ra storage trước khi tái sử dụng frame.
+If no free frames remain, the kernel may need to select another page to reclaim. If the selected page is dirty and lacks an up-to-date backing copy, the system may need to write contents out to storage before reusing the frame.
 
-### 3.3. Cập nhật ánh xạ và tiếp tục
+### 3.3. Updating the mapping and resuming
 
-Sau khi có nội dung trong frame, kernel cập nhật page table entry với địa chỉ frame và quyền phù hợp. Tùy kiến trúc, TLB có thể được cập nhật hoặc lần truy cập tiếp theo sẽ nạp lại ánh xạ.
+Once contents are in a frame, the kernel updates the page table entry with the frame address and appropriate permissions. Depending on the architecture, the TLB may be updated or the next access will reload the translation.
 
-Lệnh gây fault thường được thực thi lại sau khi xử lý thành công. Từ góc nhìn chương trình, nó tiếp tục như thể dữ liệu đã sẵn sàng, dù độ trễ của lần truy cập đó có thể lớn.
+The faulting instruction is typically re-executed after successful handling. From the program's viewpoint, execution continues as if data were ready, even though latency for that access may be high.
 
-## 4. Minor page fault và major page fault
+## 4. Minor page faults and major page faults
 
-Hệ điều hành thường phân biệt page fault cần I/O storage với fault có thể xử lý mà không phải đọc trang từ thiết bị lưu trữ.
+Operating systems usually distinguish page faults requiring storage I/O from faults that can be resolved without reading the page from a storage device.
 
-**Minor page fault (soft fault):** kernel xử lý fault mà không cần đọc dữ liệu trang từ storage. Ví dụ:
+**Minor page fault (soft fault):** the kernel handles the fault without reading page data from storage. Examples:
 
-- Ánh xạ một trang đã có trong page cache vào không gian địa chỉ tiến trình.
-- Cấp trang zero-filled từ RAM.
-- Xử lý một số thay đổi ánh xạ hoặc copy-on-write mà dữ liệu cần thiết đã có trong RAM.
+- Mapping a page already in the page cache into the process's address space.
+- Allocating a zero-filled page from RAM.
+- Handling certain mapping updates or copy-on-write where needed data is already in RAM.
 
-**Major page fault (hard fault):** cần thực hiện I/O để lấy nội dung trang từ storage, chẳng hạn đọc trang file-backed chưa có trong page cache hoặc đọc trang anonymous từ swap.
+**Major page fault (hard fault):** requires I/O to retrieve page contents from storage, such as reading a file-backed page absent from the page cache or reading an anonymous page from swap.
 
-Tên gọi và bộ đếm cụ thể phụ thuộc hệ điều hành. Trên Linux, công cụ có thể hiển thị minor/major faults theo cách đếm của kernel và tiến trình.
+Exact names and counters depend on the operating system. On Linux, tools can report minor/major faults according to kernel and process accounting.
 
-### 4.1. Không phải mọi page fault đều chậm như nhau
+### 4.1. Not all page faults are equally slow
 
-Một minor fault vẫn cần chuyển sang kernel, kiểm tra metadata, cấp hoặc cập nhật ánh xạ. Nó thường rẻ hơn major fault nhưng không miễn phí.
+A minor fault still involves trapping into the kernel, checking metadata, and allocating or updating mappings. It is typically cheaper than a major fault, yet not free.
 
-Major fault có thể chậm hơn nhiều vì phải chờ storage. Tuy nhiên, nếu dữ liệu đã được cache ở tầng thiết bị hoặc I/O hoàn tất nhanh, độ trễ quan sát được có thể thay đổi.
+A major fault can be much slower because it waits on storage. However, if data is cached at a device tier or I/O completes quickly, observed latency can vary.
 
-Khi phân tích hiệu năng, không chỉ đếm tổng page fault. Cần xem:
+When analyzing performance, do not just count total page faults. Look at:
 
-- Bao nhiêu fault là minor và bao nhiêu là major.
-- Fault xảy ra trong giai đoạn khởi động hay steady-state.
-- Trang được nạp từ executable, file mapping hay swap.
-- Thời gian chờ I/O và số lần đọc storage.
-- Working set có vượt RAM hoặc bị áp lực reclaim hay không.
+- How many faults are minor vs. major.
+- Whether faults occur during startup or steady state.
+- Whether pages are loaded from executables, file mappings, or swap.
+- I/O wait time and storage read count.
+- Whether the working set exceeds RAM or faces reclaim pressure.
 
-## 5. Demand paging và page replacement
+## 5. Demand paging and page replacement
 
-Demand paging tiết kiệm RAM bằng cách chỉ nạp trang cần thiết. Nhưng nếu RAM không đủ cho tập trang đang được sử dụng, hệ điều hành phải chọn trang để thu hồi.
+Demand paging saves RAM by loading only needed pages. Yet if RAM cannot hold all actively used pages, the operating system must choose pages to reclaim.
 
-Một số chính sách thay thế trang thường được học:
+Commonly studied page replacement policies include:
 
-- FIFO: loại trang được nạp vào sớm nhất.
-- LRU: loại trang lâu nhất chưa được truy cập, hoặc xấp xỉ LRU.
-- Clock/Second Chance: dùng bit tham chiếu để ước lượng trang gần đây được dùng.
-- Working-set based: cố gắng giữ các trang thuộc tập làm việc gần đây.
+- FIFO: evict the page loaded earliest.
+- LRU: evict the page unused for the longest time, or an approximation of LRU.
+- Clock/Second Chance: use reference bits to estimate recently used pages.
+- Working-set based: attempt to retain pages belonging to the recent working set.
 
-Hệ điều hành hiện đại thường dùng thuật toán và heuristic phức tạp hơn mô hình giáo trình. Các trang sạch có thể bỏ và đọc lại từ file; trang dirty có thể cần ghi ra storage hoặc swap trước khi thu hồi.
+Modern operating systems typically use more complex algorithms and heuristics than textbook models. Clean pages can be dropped and re-read from files; dirty pages may need writing back to storage or swap before reclamation.
 
 ### 5.1. Working set
 
-**Working set** là tập các trang mà tiến trình đang cần trong một khoảng thời gian quan sát. Nếu phần lớn working set nằm trong RAM, tiến trình có thể chạy với ít major fault. Nếu working set lớn hơn lượng RAM có thể cấp, hệ thống có thể liên tục thu hồi rồi nạp lại các trang cần thiết.
+The **working set** is the set of pages a process needs within an observation window. If most of the working set stays in RAM, the process can run with few major faults. If the working set exceeds available RAM, the system may continuously reclaim and reload needed pages.
 
-Khi đó xảy ra **thrashing**: phần lớn thời gian hệ thống dành cho paging/reclaim và chờ I/O, còn công việc hữu ích tiến triển rất ít.
+When that happens, **thrashing** occurs: most system time is spent paging/reclaiming and waiting on I/O, while useful work makes little progress.
 
-Demand paging không tự giải quyết thrashing. Hệ điều hành cần quản lý mức đa chương trình, reclaim, swap và phân bổ RAM; ứng dụng có thể cần giảm working set hoặc cải thiện locality.
+Demand paging does not prevent thrashing on its own. The operating system must manage multiprogramming levels, reclamation, swap, and RAM allocation; applications may need to shrink their working sets or improve locality.
 
-## 6. Phân trang trước (prepaging)
+## 6. Prepaging
 
-Demand paging chờ đến khi truy cập mới nạp trang. Điều đó giảm việc nạp dữ liệu không cần thiết, nhưng lần đầu chạm vào trang có thể phát sinh page fault. Nếu hệ thống có thông tin cho thấy một nhóm trang sắp được dùng, nó có thể **prepaging**: nạp trước một số trang vào RAM trước khi từng trang được yêu cầu.
+Demand paging waits until an access to load a page. That avoids loading unnecessary data, though the first touch to a page incurs a page fault. If the system has information indicating a group of pages will soon be used, it can perform **prepaging**: loading several pages into RAM before each one is individually requested.
 
-Ví dụ, khi một tiến trình khởi động, hệ điều hành hoặc runtime có thể dùng lịch sử truy cập để dự đoán các trang mã và dữ liệu sẽ sớm được dùng. Với file I/O tuần tự, kernel có thể đọc trước các trang tiếp theo vào page cache.
+For instance, when a process starts, the operating system or runtime can use access history to predict code and data pages that will soon be used. For sequential file I/O, the kernel can read ahead subsequent pages into the page cache.
 
-### 6.1. Các cách prepaging
+### 6.1. Ways to perform prepaging
 
-Prepaging có thể dựa trên:
+Prepaging can rely on:
 
-- **Lịch sử lần chạy trước:** lưu mẫu trang được truy cập ở giai đoạn khởi động hoặc tác vụ cụ thể.
-- **Tính liền kề:** khi một trang được yêu cầu, nạp thêm một số trang lân cận vì chương trình thường có spatial locality.
-- **Thông tin ứng dụng:** ứng dụng hoặc runtime biết trước vùng dữ liệu sắp cần và yêu cầu hệ thống đưa dữ liệu vào trước.
-- **Read-ahead của file:** khi đọc tuần tự, hệ điều hành tăng lượng dữ liệu đọc trước vào page cache.
-- **Prefetch khi khôi phục tiến trình:** hệ thống có thể nạp trước một phần working set đã biết, tùy môi trường.
+- **Prior run history:** recording page access patterns during startup or specific tasks.
+- **Contiguity:** when a page is requested, loading several neighboring pages because programs often show spatial locality.
+- **Application hints:** the application or runtime knows upcoming data regions and asks the system to prefetch them.
+- **File read-ahead:** during sequential reads, the operating system increases read-ahead into the page cache.
+- **Prefetch on process resume:** the system can preload part of a known working set, depending on the environment.
 
-Prepaging không nhất thiết có nghĩa nạp toàn bộ executable hoặc toàn bộ vùng địa chỉ. Hệ thống có thể chỉ nạp một tập con được dự đoán.
+Prepaging does not necessarily mean loading an entire executable or full address region. The system can load only a predicted subset.
 
-### 6.2. Demand paging và prepaging
+### 6.2. Demand paging vs. prepaging
 
-| Tiêu chí | Demand paging | Prepaging |
+| Criterion | Demand paging | Prepaging |
 |---|---|---|
-| Thời điểm nạp | Khi có truy cập cần trang | Trước khi có truy cập demand |
-| Mục tiêu | Tránh nạp trang chưa dùng | Giảm fault và độ trễ ở lần truy cập sau |
-| Dữ liệu không dùng | Thường không tốn frame cho đến khi cần | Có thể chiếm RAM dù dự đoán sai |
-| Phụ thuộc dự đoán | Thấp | Cao hơn |
-| Chi phí chính | Fault ở thời điểm truy cập | I/O và RAM phát sinh trước |
-| Phù hợp | Workload không biết trước mẫu hoặc working set thay đổi | Workload có locality và lịch sử ổn định |
+| Load timing | When an access needs the page | Before a demand access occurs |
+| Goal | Avoid loading unused pages | Reduce faults and latency on subsequent accesses |
+| Unused data | Usually takes no frames until needed | May occupy RAM if predictions miss |
+| Dependence on prediction | Low | Higher |
+| Primary cost | Fault at access time | Upfront I/O and RAM |
+| Best suited for | Unpredictable patterns or shifting working sets | Workloads with stable locality and history |
 
-Hai cách không loại trừ nhau. Một hệ điều hành có thể dùng demand paging làm cơ chế cơ bản, đồng thời read-ahead hoặc prepaging một số trang lân cận.
+The two approaches are not mutually exclusive. An operating system can use demand paging as the baseline mechanism while performing read-ahead or prepaging on nearby pages.
 
-### 6.3. Lợi ích của prepaging
+### 6.3. Benefits of prepaging
 
-- Giảm số major fault trong giai đoạn workload bắt đầu.
-- Che giấu một phần latency storage bằng cách đọc trước khi ứng dụng cần.
-- Tận dụng I/O tuần tự và gom nhiều yêu cầu đọc.
-- Cải thiện thời gian phản hồi khi dự đoán trang tương lai chính xác.
+- Reduces major faults as a workload starts up.
+- Hides part of storage latency by reading before the application needs the data.
+- Exploits sequential I/O and batches multiple read requests.
+- Improves response time when future page predictions are accurate.
 
-### 6.4. Chi phí và rủi ro
+### 6.4. Costs and risks
 
-Prepaging có thể gây:
+Prepaging can cause:
 
-- **Overfetch:** nạp trang mà chương trình không bao giờ dùng.
-- **Cache pollution:** trang dự đoán chiếm chỗ của dữ liệu đang hữu ích.
-- **Memory pressure:** nhiều trang được nạp trước làm tăng áp lực RAM.
-- **I/O contention:** đọc trước tranh băng thông với I/O quan trọng.
-- **Startup cost:** khởi động có thể chậm hơn nếu nạp quá nhiều trước khi thực thi.
+- **Overfetch:** loading pages the program never uses.
+- **Cache pollution:** predicted pages displace useful active data.
+- **Memory pressure:** preloaded pages increase RAM pressure.
+- **I/O contention:** read-ahead competes for bandwidth with critical I/O.
+- **Startup cost:** startup can slow down if too much is loaded before execution.
 
-Nếu dự đoán sai, hệ thống đã trả chi phí đọc và cấp frame nhưng vẫn phải xử lý page fault cho trang thực sự cần. Vì vậy, prepaging phải cân bằng độ chính xác dự đoán với chi phí của dữ liệu thừa.
+If predictions are wrong, the system has paid the read and frame allocation cost yet still incurs page faults for the pages actually needed. Therefore, prepaging must balance prediction accuracy against the cost of wasted data.
 
-### 6.5. Ví dụ read-ahead
+### 6.5. Read-ahead example
 
-Ứng dụng đọc một file lớn theo thứ tự:
+An application reads a large file sequentially:
 
     read block 0
         |
         v
-    Kernel nhận ra truy cập tuần tự
+    Kernel detects sequential access
         |
         v
-    Đọc trước block 1, 2, 3, ...
+    Read ahead blocks 1, 2, 3, ...
         |
         v
-    Ứng dụng yêu cầu block 1
+    Application requests block 1
         |
         v
-    Dữ liệu có thể đã nằm trong page cache
+    Data may already be in page cache
 
-Đây là ví dụ prepaging/read-ahead ở tầng file cache. Nó không đồng nghĩa CPU hardware prefetch nạp cache line từ DRAM. Mỗi tầng dự đoán một loại đơn vị dữ liệu và có cơ chế riêng.
+This is an example of prepaging/read-ahead at the file cache layer. It is not the same as CPU hardware prefetching cache lines from DRAM. Each layer predicts a different unit of data and has its own mechanism.
 
-## 7. Trang dùng chung (shared pages)
+## 7. Shared pages
 
-Một **shared page** là trang vật lý được ánh xạ vào không gian địa chỉ của nhiều tiến trình. Mỗi tiến trình có thể nhìn thấy trang đó tại địa chỉ ảo khác nhau, nhưng các page table entry có thể cùng trỏ đến một frame vật lý.
+A **shared page** is a physical page mapped into the address spaces of multiple processes. Each process can see that page at a different virtual address, yet their page table entries can point to the same physical frame.
 
-Sơ đồ:
+Diagram:
 
     Process A virtual address space       Process B virtual address space
     +--------------------------+          +--------------------------+
@@ -300,27 +300,27 @@ Sơ đồ:
                               | Shared data |
                               +-------------+
 
-Địa chỉ ảo của hai tiến trình không cần giống nhau. Điều quan trọng là ánh xạ cuối cùng tham chiếu cùng một frame vật lý và quyền truy cập được thiết lập phù hợp.
+The two processes' virtual addresses do not need to match. What matters is that the final mappings reference the same physical frame and access permissions are set appropriately.
 
-### 7.1. Vì sao dùng shared pages?
+### 7.1. Why use shared pages?
 
-Shared pages có thể:
+Shared pages can:
 
-- Giảm RAM trùng lặp khi nhiều tiến trình dùng cùng mã thư viện chỉ đọc.
-- Chia sẻ file-backed data qua page cache.
-- Cho phép tiến trình trao đổi dữ liệu qua shared memory.
-- Giảm chi phí sao chép dữ liệu so với truyền nhiều bản sao qua pipe hoặc socket trong một số workload.
-- Hỗ trợ cơ chế copy-on-write khi tạo tiến trình hoặc ánh xạ riêng.
+- Reduce duplicate RAM usage when multiple processes use the same read-only library code.
+- Share file-backed data through the page cache.
+- Allow processes to exchange data via shared memory.
+- Reduce data copying cost compared to passing multiple copies through pipes or sockets in certain workloads.
+- Support copy-on-write during process creation or private mappings.
 
-Shared page không có nghĩa mọi dữ liệu của hai tiến trình được chia sẻ. Mỗi tiến trình vẫn có các trang riêng cho stack, heap và trạng thái cần cách ly.
+Shared pages do not mean all data of two processes is shared. Each process still retains private pages for its stack, heap, and isolated state.
 
-## 8. Trang mã thư viện dùng chung
+## 8. Shared library code pages
 
-Một chương trình có thể nạp shared library như thư viện C hoặc thư viện đồ họa. Nhiều tiến trình cùng sử dụng một thư viện có thể ánh xạ các trang mã lệnh giống nhau vào cùng frame vật lý.
+A program can load a shared library such as the C library or a graphics library. Multiple processes using the same library can map identical code pages to the same physical frames.
 
-Mã lệnh thường được ánh xạ read-only và executable. Vì không cần sửa nội dung, nhiều tiến trình có thể cùng đọc một bản mã trong RAM.
+Code is typically mapped read-only and executable. Because contents do not need modification, multiple processes can safely read a single copy in RAM.
 
-Ví dụ:
+Example:
 
     Process A ----+
                  |
@@ -328,33 +328,33 @@ Ví dụ:
                  |
     Process C ---+
 
-Các trang dữ liệu có thể có quy tắc khác. Dữ liệu mutable của thư viện thường cần vùng riêng theo tiến trình hoặc cơ chế chia sẻ có đồng bộ; không thể giả định mọi segment của thư viện đều dùng chung một frame.
+Data pages may follow different rules. Mutable library data typically needs per-process private regions or synchronized sharing; you cannot assume every library segment shares a single frame.
 
-### 8.1. File-backed page và page cache
+### 8.1. File-backed pages and the page cache
 
-Khi một file được memory-map hoặc nạp như thư viện, kernel có thể giữ các trang file-backed trong page cache. Nhiều tiến trình ánh xạ cùng phần file có thể cùng sử dụng dữ liệu cache đó thay vì mỗi tiến trình giữ một bản sao riêng.
+When a file is memory-mapped or loaded as a library, the kernel can keep file-backed pages in the page cache. Multiple processes mapping the same file region can share that cached data instead of keeping separate copies per process.
 
-Nếu trang sạch bị thu hồi, nội dung có thể đọc lại từ file. Nếu là mapping có ghi và dữ liệu đã thay đổi, chính sách ghi lại phụ thuộc loại mapping và filesystem.
+If a clean page is reclaimed, its contents can be re-read from the file. If a mapping is writable and data was modified, writeback policies depend on the mapping type and filesystem.
 
 ### 8.2. Position-independent code
 
-Shared library thường được biên dịch theo cách hỗ trợ nạp ở các địa chỉ ảo khác nhau, chẳng hạn position-independent code (PIC). Nhờ đó, cùng các trang mã có thể được ánh xạ tại vị trí khác nhau trong không gian địa chỉ của từng tiến trình mà không cần sửa nội dung mã dùng chung.
+Shared libraries are typically compiled so they can be loaded at different virtual addresses, such as position-independent code (PIC). As a result, the same code pages can be mapped at different locations in each process's address space without altering the shared code contents.
 
-Nếu loader phải sửa một trang mã dùng chung cho riêng một tiến trình, việc chia sẻ trực tiếp có thể không còn phù hợp. Những dữ liệu cần relocation hoặc trạng thái mutable thường được xử lý bằng các trang riêng hoặc cơ chế relocation phù hợp.
+If the loader had to patch a shared code page specifically for one process, direct sharing might no longer apply. Data requiring relocation or mutable state is typically handled with separate private pages or appropriate relocation mechanisms.
 
-## 9. Shared memory để giao tiếp giữa tiến trình
+## 9. Shared memory for inter-process communication
 
-**Shared memory** là cơ chế IPC cho phép hai hoặc nhiều tiến trình cùng truy cập một vùng nhớ vật lý được ánh xạ vào các không gian địa chỉ riêng.
+**Shared memory** is an IPC mechanism allowing two or more processes to access a shared region of physical memory mapped into their separate address spaces.
 
-Các bước khái quát:
+High-level steps:
 
-1. Một tiến trình tạo hoặc mở đối tượng shared memory.
-2. Tiến trình ánh xạ đối tượng vào không gian địa chỉ.
-3. Tiến trình khác mở cùng đối tượng và ánh xạ nó.
-4. Các tiến trình đọc/ghi dữ liệu qua vùng nhớ chung.
-5. Các tiến trình dùng cơ chế đồng bộ để phối hợp truy cập.
+1. One process creates or opens a shared memory object.
+2. The process maps the object into its address space.
+3. Another process opens the same object and maps it.
+4. Processes read/write data through the shared region.
+5. Processes use synchronization primitives to coordinate access.
 
-Ví dụ trên POSIX:
+POSIX example:
 
 ~~~c
 int fd = shm_open("/app-shared", O_CREAT | O_RDWR, 0600);
@@ -368,37 +368,37 @@ void *shared = mmap(
 );
 ~~~
 
-Đây là đoạn minh họa đã lược bỏ kiểm tra lỗi, quyền sở hữu, unlink và đồng bộ. Tiến trình khác có thể gọi shm_open với cùng tên rồi mmap đối tượng đó. Cần xử lý vòng đời đối tượng và quyền truy cập cẩn thận.
+This snippet omits error checking, ownership, unlinking, and synchronization. Another process can call `shm_open` with the same name and `mmap` that object. Object lifecycle and access permissions must be managed carefully.
 
-### 9.1. Shared memory không tự đồng bộ
+### 9.1. Shared memory does not synchronize itself
 
-Hai tiến trình cùng ghi một vùng nhớ có thể tạo race condition nếu không có quy tắc phối hợp. Shared memory chỉ cung cấp vùng dữ liệu chung; nó không tự biến các thao tác đọc/ghi thành transaction nguyên tử.
+Two processes writing to the same memory region can create race conditions without coordination rules. Shared memory only provides a shared data region; it does not turn reads/writes into atomic transactions.
 
-Các cơ chế đồng bộ có thể gồm:
+Synchronization mechanisms can include:
 
-- Process-shared mutex hoặc semaphore.
-- Atomic operations phù hợp với memory model và nền tảng.
-- Condition variable dùng chung giữa tiến trình nếu được cấu hình hỗ trợ.
-- Ring buffer có giao thức producer/consumer rõ ràng.
-- Sequence number hoặc protocol để phát hiện dữ liệu đang được cập nhật.
+- Process-shared mutexes or semaphores.
+- Atomic operations consistent with the memory model and platform.
+- Process-shared condition variables if supported by configuration.
+- Ring buffers with clear producer/consumer protocols.
+- Sequence numbers or protocols to detect updates in progress.
 
-Phải xác định ai sở hữu từng vùng dữ liệu, khi nào dữ liệu được xem là hoàn tất và cách phục hồi nếu một tiến trình chết khi đang giữ khóa.
+You must define who owns each data region, when data is considered complete, and how to recover if a process crashes while holding a lock.
 
-### 9.2. Shared memory và cache coherence
+### 9.2. Shared memory and cache coherence
 
-Trên hệ thống đa lõi có cache coherence, phần cứng phối hợp để các lõi quan sát việc ghi vào cùng cache line theo mô hình nhất quán của kiến trúc. Tuy nhiên, cache coherence không thay thế mutex, atomic hoặc memory ordering của ngôn ngữ.
+On multi-core systems with cache coherence, hardware coordinates so cores observe writes to the same cache line according to the architecture's consistency model. However, cache coherence does not replace mutexes, atomics, or language-level memory ordering.
 
-Một chương trình vẫn có data race nếu các luồng hoặc tiến trình truy cập dữ liệu chung không tuân thủ quy tắc đồng bộ. Cần dùng primitive được hỗ trợ cho liên tiến trình và bảo đảm đối tượng đồng bộ được đặt trong vùng shared memory theo đúng yêu cầu nền tảng.
+A program still has a data race if threads or processes access shared data without following synchronization rules. Use primitives supported for inter-process sharing and ensure synchronization objects are placed in shared memory per platform requirements.
 
-## 10. MAP_SHARED và MAP_PRIVATE
+## 10. MAP_SHARED and MAP_PRIVATE
 
-Trên POSIX, mmap cho phép ánh xạ một file hoặc đối tượng vào không gian địa chỉ tiến trình. Hai cờ thường gặp là MAP_SHARED và MAP_PRIVATE.
+On POSIX, `mmap` maps a file or object into a process's address space. Two common flags are `MAP_SHARED` and `MAP_PRIVATE`.
 
 ### 10.1. MAP_SHARED
 
-Với MAP_SHARED, các thay đổi được thực hiện qua mapping có thể được nhìn thấy bởi những mapping khác của cùng vùng backing theo quy tắc đồng bộ của nền tảng. Đối với file mapping, thay đổi cũng có thể được ghi lại vào file.
+With `MAP_SHARED`, modifications made through the mapping are visible to other mappings of the same backing region according to platform synchronization rules. For file mappings, changes can also be written back to the file.
 
-Ví dụ:
+Example:
 
 ~~~c
 void *p = mmap(
@@ -409,15 +409,15 @@ void *p = mmap(
 );
 ~~~
 
-Các tiến trình ánh xạ cùng file region với MAP_SHARED có thể quan sát thay đổi của nhau. Tuy nhiên, nếu nhiều tiến trình cập nhật cùng dữ liệu, ứng dụng vẫn cần synchronization để tránh race và bảo đảm thứ tự.
+Processes mapping the same file region with `MAP_SHARED` can observe each other's changes. However, if multiple processes update the same data, the application still needs synchronization to prevent races and ensure ordering.
 
-Việc thay đổi đã hiển thị trong RAM không đồng nghĩa nó đã bền vững trên storage. msync với MS_SYNC có thể yêu cầu đồng bộ vùng mapping xuống file theo hợp đồng nền tảng; ứng dụng cần kiểm tra lỗi và xem xét fsync khi cần bảo đảm metadata hoặc durability của file.
+A change being visible in RAM does not mean it is durable on storage. `msync` with `MS_SYNC` can request flushing the mapped region to the file per platform contract; applications must check for errors and consider `fsync` when file metadata or durability guarantees are needed.
 
 ### 10.2. MAP_PRIVATE
 
-MAP_PRIVATE tạo mapping có ngữ nghĩa copy-on-write. Các tiến trình có thể ban đầu đọc cùng trang file-backed, nhưng khi một tiến trình ghi vào trang, hệ thống tạo bản riêng cho tiến trình đó. Thay đổi riêng này không được ghi ngược vào file backing và không trở thành dữ liệu chia sẻ qua mapping private khác.
+`MAP_PRIVATE` creates a mapping with copy-on-write semantics. Processes may initially read the same file-backed pages, yet when a process writes to a page, the system creates a private copy for that process. These private modifications are not written back to the backing file and do not become visible through other private mappings.
 
-Ví dụ:
+Example:
 
 ~~~c
 void *p = mmap(
@@ -428,119 +428,119 @@ void *p = mmap(
 );
 ~~~
 
-Mặc dù PROT_WRITE được cho phép, điều đó không biến mapping thành shared. Lần ghi có thể gây page fault COW để tạo trang riêng.
+Even though `PROT_WRITE` is allowed, that does not make the mapping shared. Writes can trigger COW page faults to create private pages.
 
-### 10.3. So sánh
+### 10.3. Comparison
 
-| Tiêu chí | MAP_SHARED | MAP_PRIVATE |
+| Criterion | MAP_SHARED | MAP_PRIVATE |
 |---|---|---|
-| Trang ban đầu | Có thể dùng chung với mapping khác cùng backing | Có thể dùng chung để đọc trước khi ghi |
-| Khi ghi | Thay đổi thuộc vùng chia sẻ | Tạo bản riêng theo COW |
-| Tiến trình khác thấy thay đổi | Có thể thấy qua shared mapping, theo đồng bộ | Không thấy thay đổi riêng của mapping này |
-| Ghi ngược file | Có thể, theo ngữ nghĩa mapping và đồng bộ | Không ghi thay đổi private vào file backing |
-| Trường hợp dùng | IPC, cập nhật file mapping có chia sẻ | Mapping file để đọc/sửa riêng, vùng dữ liệu private |
+| Initial pages | Can be shared with other mappings of same backing | Can be shared for reading before writes |
+| On write | Changes affect the shared region | Creates a private copy via COW |
+| Other processes see changes | Visible through shared mappings, subject to sync | Private modifications are not visible |
+| Writeback to file | Possible, per mapping and sync semantics | Private changes are not written to backing file |
+| Use cases | IPC, updating shared file mappings | Mapping files for private edits/reads, private data regions |
 
-## 11. Copy-on-write khi tạo tiến trình bằng fork
+## 11. Copy-on-write during process creation via fork
 
-Trên Unix-like systems, fork tạo tiến trình con với không gian địa chỉ ban đầu có nội dung tương tự tiến trình cha. Việc sao chép toàn bộ RAM ngay lập tức sẽ rất tốn kém.
+On Unix-like systems, `fork` creates a child process whose initial address space has contents similar to the parent process. Immediately copying all of RAM would be very expensive.
 
-Hệ điều hành thường dùng **copy-on-write (COW)**:
+Operating systems typically use **copy-on-write (COW)**:
 
-1. Cha và con ban đầu cùng tham chiếu các frame vật lý chứa trang private.
-2. Page table của hai tiến trình được thiết lập để theo dõi chia sẻ và ngăn ghi trực tiếp vào trang đang dùng chung.
-3. Nếu cả hai chỉ đọc, frame có thể tiếp tục được chia sẻ.
-4. Khi một tiến trình ghi, CPU phát page fault do quyền ghi chưa được cho phép.
-5. Kernel cấp frame mới, sao chép nội dung trang cũ, cập nhật page table của tiến trình ghi và cho phép ghi trên bản riêng.
-6. Frame cũ tiếp tục được tiến trình còn lại tham chiếu.
+1. Parent and child initially reference the same physical frames containing private pages.
+2. Both processes' page tables are configured to track sharing and disallow direct writes to shared pages.
+3. If both only read, frames can continue being shared.
+4. When one process writes, the CPU raises a page fault because write permission is not granted.
+5. The kernel allocates a new frame, copies the old page's contents, updates the writing process's page table, and grants write permission on the private copy.
+6. The remaining process continues referencing the old frame.
 
-Sơ đồ:
+Diagram:
 
-    Sau fork, trước khi ghi:
+    After fork, before writes:
        Process Parent PTE ----+
                               +----> Physical frame A
        Process Child PTE -----+
 
-    Child ghi vào trang:
+    Child writes to page:
        Process Parent PTE ---------> Physical frame A
 
-       Process Child PTE ----------> Physical frame B (bản sao)
+       Process Child PTE ----------> Physical frame B (copy)
 
-COW giúp fork nhanh hơn vì chỉ các trang thực sự bị ghi mới cần sao chép. Nếu tiến trình con gọi exec ngay sau fork, nhiều trang private có thể chưa bao giờ phải sao chép.
+COW makes `fork` faster because only pages that are actually written need copying. If the child calls `exec` immediately after `fork`, many private pages may never need to be copied.
 
-### 11.1. COW khác shared memory
+### 11.1. COW vs. shared memory
 
-COW và shared memory đều có thể làm nhiều tiến trình tham chiếu cùng frame trong một thời gian, nhưng mục đích và ngữ nghĩa khác nhau:
+Both COW and shared memory can cause multiple processes to reference the same frame temporarily, yet their goals and semantics differ:
 
-- COW chia sẻ ban đầu để tiết kiệm sao chép; khi một bên ghi, nó nhận bản riêng.
-- Shared memory cho phép các bên nhìn thấy vùng dữ liệu chung và phối hợp đọc/ghi theo giao thức đồng bộ.
+- COW shares initially to avoid copying; when one side writes, it gets a private copy.
+- Shared memory lets parties see a common data region and coordinate reads/writes via synchronization protocols.
 
-Không nên dùng COW như cơ chế IPC để truyền thay đổi sau fork. Nếu cha ghi vào trang COW, con không tự nhìn thấy nội dung mới đó.
+Do not use COW as an IPC mechanism to communicate post-`fork` updates. If the parent writes to a COW page, the child does not automatically see that new content.
 
-### 11.2. COW và shared library
+### 11.2. COW and shared libraries
 
-Trang mã thư viện chỉ đọc có thể được chia sẻ lâu dài giữa nhiều tiến trình. Một số trang dữ liệu của thư viện có thể được ánh xạ private và ban đầu dùng chung từ page cache; khi loader hoặc ứng dụng ghi vào vùng private, COW tạo bản riêng.
+Read-only library code pages can be shared long-term across many processes. Some library data pages may be mapped privately and initially shared from the page cache; when the loader or application writes to a private region, COW creates a private copy.
 
-Nhờ vậy, mã lệnh không thay đổi được chia sẻ, còn trạng thái mutable được tách theo tiến trình.
+Thus, immutable code is shared, while mutable state is separated per process.
 
-## 12. Shared pages và quyền bảo vệ
+## 12. Shared pages and protection permissions
 
-Chia sẻ vật lý không có nghĩa mọi tiến trình có cùng quyền. Mỗi mapping có thể có quyền riêng:
+Physical sharing does not mean every process has the same permissions. Each mapping can have its own permissions:
 
-- Read-only: chỉ đọc.
-- Read-write: đọc và ghi.
-- Execute: cho phép thực thi lệnh.
-- No-execute: không cho phép thực thi.
+- Read-only: read only.
+- Read-write: read and write.
+- Execute: allow instruction execution.
+- No-execute: disallow instruction execution.
 
-Ví dụ, hai tiến trình có thể cùng ánh xạ một frame mã lệnh với quyền read-execute. Nếu một tiến trình cố ghi, page fault có thể dẫn đến lỗi bảo vệ. Một shared memory region có thể được ánh xạ read-write cho các tiến trình được cấp quyền.
+For example, two processes can map the same code frame with read-execute permissions. If one process tries to write, a page fault can lead to a protection error. A shared memory region can be mapped read-write for authorized processes.
 
-Kernel quản lý tham chiếu đến frame, quyền mapping và vòng đời của đối tượng backing. Khi một tiến trình unmap hoặc thoát, frame chỉ có thể được giải phóng khi không còn mapping hay tham chiếu nào cần nó.
+The kernel manages frame references, mapping permissions, and backing object lifetimes. When a process unmaps or exits, a frame can only be freed once no mappings or references still require it.
 
 ### 12.1. Page reference count
 
-Hệ điều hành thường cần theo dõi một frame còn được tham chiếu bởi bao nhiêu mapping hoặc đối tượng quản lý. Khái niệm reference count giúp tránh giải phóng frame khi tiến trình khác vẫn đang dùng.
+Operating systems typically need to track how many mappings or management objects still reference a frame. Reference counting prevents freeing a frame while another process is still using it.
 
-Reference count là mô hình khái niệm; kernel thực tế có thể có nhiều loại tham chiếu, pin, mapping và trạng thái page cache. Trang được pin cho DMA hoặc I/O có thể không được reclaim như trang thông thường.
+Reference counting is a conceptual model; real kernels may have multiple reference types, pins, mappings, and page cache states. A page pinned for DMA or I/O may not be reclaimable like ordinary pages.
 
-## 13. Demand paging, prepaging và shared pages phối hợp
+## 13. How demand paging, prepaging, and shared pages work together
 
-Ba cơ chế có thể hoạt động cùng nhau:
+All three mechanisms can operate together:
 
-1. Hai tiến trình mở cùng shared library.
-2. Kernel ánh xạ các vùng file-backed vào không gian địa chỉ của cả hai.
-3. Khi một tiến trình thực thi trang mã chưa resident, demand paging nạp trang từ storage hoặc page cache.
-4. Tiến trình còn lại có thể dùng lại cùng frame vật lý khi ánh xạ tương ứng.
-5. Kernel có thể read-ahead các trang kế tiếp nếu mẫu truy cập cho thấy chúng sắp được dùng.
-6. Nếu một vùng private bị ghi, COW tạo bản riêng.
+1. Two processes open the same shared library.
+2. The kernel sets up file-backed mappings in both address spaces.
+3. When one process executes a non-resident code page, demand paging brings the page from storage or page cache.
+4. The other process can reuse that already-resident physical frame via its corresponding mapping.
+5. The kernel can read ahead subsequent pages if access patterns suggest they will soon be used.
+6. If a private region is written, COW creates a private copy.
 
-Do đó, demand paging quyết định **khi nào** cần đưa trang vào RAM; prepaging quyết định **có nên đưa một số trang vào sớm**; shared pages quyết định **nhiều mapping có thể dùng chung frame vật lý hay không**.
+Thus, demand paging decides **when** to bring a page into RAM; prepaging decides **whether to bring some pages in early**; shared pages decide **whether multiple mappings can share a physical frame**.
 
-## 14. Ảnh hưởng đến hiệu năng
+## 14. Performance impact
 
-### 14.1. Thời gian khởi động và working set
+### 14.1. Startup time and working set
 
-Demand paging có thể giảm thời gian khởi động vì chỉ nạp các trang thực sự cần. Tuy nhiên, nếu chương trình ngay lập tức chạm vào nhiều trang, nó có thể phát sinh nhiều page fault ở giai đoạn đầu.
+Demand paging can cut startup time because only genuinely needed pages are loaded. However, if a program immediately touches many pages, it can incur many page faults during startup.
 
-Prepaging có thể giảm các fault đó nếu dự đoán chính xác, nhưng nạp quá nhiều trang có thể tăng thời gian khởi động và RAM sử dụng.
+Prepaging can reduce those faults when predictions are accurate, though preloading too many pages can increase startup time and RAM consumption.
 
-### 14.2. RAM dùng chung
+### 14.2. Shared RAM
 
-Shared pages giúp giảm tổng RAM cần thiết khi nhiều tiến trình sử dụng cùng thư viện hoặc file-backed data. Ví dụ, mười tiến trình cùng ánh xạ một trang mã thư viện có thể dùng một frame vật lý thay vì mười bản sao độc lập, miễn là trang đó có thể chia sẻ an toàn.
+Shared pages reduce total RAM needed when multiple processes use the same libraries or file-backed data. For example, ten processes mapping the same library code page can share one physical frame instead of ten independent copies, provided the page can be shared safely.
 
-Khi đo bộ nhớ, RSS (Resident Set Size) của từng tiến trình có thể tính cả trang dùng chung mà tiến trình đang ánh xạ. Cộng RSS của nhiều tiến trình có thể đếm trùng các shared pages. PSS (Proportional Set Size) phân bổ phần trang chia sẻ theo tỷ lệ tham chiếu để ước lượng phần RAM tương ứng của mỗi tiến trình.
+When measuring memory, each process's RSS (Resident Set Size) may include shared pages it maps. Summing RSS across multiple processes can double-count shared pages. PSS (Proportional Set Size) divides shared pages proportionally by reference count to estimate each process's share of RAM.
 
-### 14.3. COW và chi phí ghi
+### 14.3. COW and write cost
 
-COW tiết kiệm chi phí sao chép nếu phần lớn trang chỉ được đọc. Nếu nhiều trang bị ghi ngay sau khi fork, hệ thống phải cấp frame và sao chép nội dung; lợi ích giảm và có thể phát sinh nhiều page fault.
+COW saves copying cost when most pages are only read. If many pages are written shortly after `fork`, the system must allocate frames and copy contents; the savings diminish and many page faults can occur.
 
-Một workload tạo nhiều tiến trình rồi sửa hầu hết heap có thể có chi phí COW đáng kể. Cần đo lượng trang bị copy và mức memory pressure, không chỉ đo thời gian fork.
+A workload that spawns many processes and then modifies most of the heap can incur substantial COW overhead. Measure copied pages and memory pressure, not just `fork` duration.
 
-### 14.4. Thrashing và prepaging sai
+### 14.4. Thrashing and mispredicted prepaging
 
-Nếu prepaging đưa nhiều trang không dùng vào RAM, nó có thể đẩy các trang thuộc working set ra ngoài. Tiến trình sau đó phải nạp lại trang cần thiết, gây thêm I/O và fault. Đây là một con đường dẫn đến tăng paging activity và thrashing.
+If prepaging brings many unused pages into RAM, it can evict pages belonging to the active working set. Processes must then reload needed pages, causing extra I/O and faults. This is one path to excessive paging activity and thrashing.
 
-## 15. Các công cụ quan sát trên Linux
+## 15. Observation tools on Linux
 
-Linux cung cấp một số công cụ và thông tin để quan sát page fault, mapping và bộ nhớ resident.
+Linux provides several tools and interfaces to observe page faults, mappings, and resident memory.
 
 ### 15.1. vmstat
 
@@ -548,56 +548,56 @@ Linux cung cấp một số công cụ và thông tin để quan sát page fault
 vmstat 1
 ~~~
 
-Các cột có thể bao gồm:
+Columns may include:
 
-- si/so: lượng swap-in và swap-out theo khoảng đo.
-- r/b: số tiến trình runnable và blocked.
-- free/buff/cache: thông tin bộ nhớ theo quy ước công cụ.
-- Các cột CPU: user, system, idle, wait.
+- `si`/`so`: amount of swap-in and swap-out per interval.
+- `r`/`b`: number of runnable and blocked processes.
+- `free`/`buff`/`cache`: memory information per tool conventions.
+- CPU columns: `user`, `system`, `idle`, `wait`.
 
-vmstat giúp quan sát áp lực bộ nhớ và swap theo thời gian, nhưng không chỉ ra đầy đủ tiến trình hay địa chỉ gây page fault.
+`vmstat` helps observe memory pressure and swap activity over time, though it does not pinpoint the exact process or address causing page faults.
 
-### 15.2. getrusage và /usr/bin/time
+### 15.2. getrusage and /usr/bin/time
 
-Một số hệ thống có thể báo số minor/major page fault qua getrusage hoặc công cụ time:
+Some systems report minor/major page fault counts via `getrusage` or the `time` utility:
 
 ~~~sh
 /usr/bin/time -v ./memory_app
 ~~~
 
-Các trường như Minor (reclaiming a frame) page faults và Major (requiring I/O) page faults giúp phân biệt fault không cần storage với fault cần I/O, theo cách công cụ và kernel ghi nhận.
+Fields such as `Minor (reclaiming a frame) page faults` and `Major (requiring I/O) page faults` help separate faults not needing storage from faults needing I/O, as tracked by the tool and kernel.
 
-### 15.3. pmap và smaps
+### 15.3. pmap and smaps
 
 ~~~sh
 pmap -x <PID>
 cat /proc/<PID>/smaps
 ~~~
 
-pmap hiển thị các vùng mapping và số liệu bộ nhớ ở mức tiến trình. smaps cung cấp thông tin chi tiết hơn cho từng vùng như RSS, PSS, shared/private clean/dirty và thông tin page size trên Linux.
+`pmap` displays mapping regions and process-level memory figures. `smaps` provides more detail per region such as RSS, PSS, shared/private clean/dirty pages, and page size information on Linux.
 
-Các số liệu có thể thay đổi theo thời điểm đọc; đọc smaps không phải snapshot giao dịch của toàn bộ trạng thái tiến trình.
+Metrics can change while being read; reading `smaps` is not a transactional snapshot of the entire process state.
 
 ### 15.4. mincore
 
-Trên Linux/POSIX có thể dùng mincore để hỏi trang của một vùng mapping hiện đang resident hay không, theo ngữ nghĩa và quyền của nền tảng. mincore không bảo đảm trang vẫn resident ngay sau khi trả kết quả; kernel có thể reclaim trang sau đó.
+On Linux/POSIX, `mincore` can query whether pages of a mapping region are currently resident, subject to platform semantics and permissions. `mincore` does not guarantee pages stay resident immediately after returning; the kernel can reclaim pages afterward.
 
-## 16. Quan sát shared pages và mapping trong thực tế
+## 16. Observing shared pages and mappings in practice
 
-Một bài thực hành có thể tạo hai tiến trình cùng ánh xạ một file:
+An exercise can create two processes mapping the same file:
 
-1. Tạo file có kích thước vài trang.
-2. Tiến trình A mmap file với MAP_SHARED và ghi một giá trị.
-3. Tiến trình B mmap cùng file region với MAP_SHARED.
-4. B đọc giá trị do A ghi sau khi hai bên phối hợp đồng bộ.
-5. Thử lại với MAP_PRIVATE và quan sát B không thấy thay đổi private của A.
-6. Dùng pmap hoặc smaps để xem mapping và shared/private accounting.
+1. Create a file several pages in size.
+2. Process A `mmap`s the file with `MAP_SHARED` and writes a value.
+3. Process B `mmap`s the same file region with `MAP_SHARED`.
+4. B reads the value written by A after synchronization between both sides.
+5. Repeat with `MAP_PRIVATE` and observe that B does not see A's private changes.
+6. Use `pmap` or `smaps` to inspect mappings and shared/private accounting.
 
-Khi thực hiện, cần có synchronization để tránh đọc trong lúc bên kia đang ghi. Không dùng sleep tùy tiện như một cơ chế đồng bộ đúng đắn.
+When running this, use proper synchronization to avoid reading while the other side writes. Do not use arbitrary `sleep` calls as a correctness synchronization mechanism.
 
-## 17. Thực hành: demand paging và prepaging
+## 17. Practice: demand paging and prepaging
 
-Có thể quan sát demand paging bằng cách tạo một vùng nhớ lớn nhưng chỉ truy cập một phần:
+You can observe demand paging by allocating a large memory region while accessing only part of it:
 
 ~~~c
 #include <stdio.h>
@@ -627,88 +627,88 @@ int main(void) {
 }
 ~~~
 
-Chương trình minh họa việc chạm ít nhất một byte trên mỗi trang để buộc hệ thống xử lý trang tương ứng. malloc thành công không nhất thiết có nghĩa toàn bộ 256 MiB đã có frame vật lý ngay. Kết quả còn phụ thuộc allocator, overcommit policy, zero-page optimization và môi trường.
+This program illustrates touching at least one byte per page to force the system to handle each corresponding page. `malloc` succeeding does not necessarily mean all 256 MiB immediately have physical frames. Results also depend on the allocator, overcommit policy, zero-page optimizations, and the environment.
 
-Có thể:
+You can:
 
-1. Chạy chương trình và dừng ở lần getchar đầu.
-2. Quan sát RSS/PSS của tiến trình.
-3. Nhấn Enter để chạm mỗi trang.
-4. Quan sát page fault và RSS thay đổi.
-5. So sánh minor/major faults bằng công cụ phù hợp.
+1. Run the program and pause at the first `getchar`.
+2. Observe the process's RSS/PSS.
+3. Press Enter to touch every page.
+4. Observe how page faults and RSS change.
+5. Compare minor/major faults using appropriate tools.
 
-Để thử prepaging, có thể dùng file mapping lớn và đọc tuần tự; quan sát read-ahead và page cache. Không nên kết luận mọi trang đã được nạp trước chỉ từ một lần đọc, vì kernel có thể thay đổi chính sách theo workload.
+To test prepaging, you can use a large file mapping and read sequentially; observe read-ahead and the page cache. Do not conclude all pages were preloaded from a single read, as the kernel can adjust policies by workload.
 
-## 18. Quan sát bộ nhớ trên Windows
+## 18. Observing memory on Windows
 
-Windows cũng dùng demand paging và working set để quản lý trang resident. Một số công cụ:
+Windows also uses demand paging and working sets to manage resident pages. Tools include:
 
-- Task Manager hiển thị Memory và mức sử dụng của tiến trình.
-- Resource Monitor có thể hiển thị hard faults/sec và thông tin bộ nhớ theo tiến trình.
-- Performance Monitor có các bộ đếm liên quan đến Page Faults/sec, Pages Input/sec, Working Set và Memory.
-- RAMMap của Microsoft Sysinternals giúp phân tích cách RAM được sử dụng, bao gồm file-backed pages, standby list và các loại page.
+- Task Manager displays Memory and per-process usage.
+- Resource Monitor can show hard faults/sec and per-process memory details.
+- Performance Monitor offers counters related to `Page Faults/sec`, `Pages Input/sec`, `Working Set`, and `Memory`.
+- RAMMap from Microsoft Sysinternals helps analyze how RAM is used, including file-backed pages, standby lists, and page types.
 
 ### 18.1. Working set
 
-Trên Windows, **working set** của tiến trình là tập các trang hiện đang resident và được tính vào working set của tiến trình theo định nghĩa hệ thống. Working set có thể thay đổi khi hệ điều hành trim hoặc bổ sung trang.
+On Windows, a process's **working set** is the set of pages currently resident and counted in the process's working set as defined by the system. The working set can change as the operating system trims or adds pages.
 
-Một tiến trình có working set nhỏ không nhất thiết có footprint logic nhỏ; một phần dữ liệu có thể đang ở standby/cache hoặc bị page out. Ngược lại, working set lớn không tự động chứng minh có memory leak.
+A process with a small working set does not necessarily have a small logical footprint; part of its data may be in standby/cache or paged out. Conversely, a large working set does not automatically prove a memory leak.
 
-### 18.2. Hard fault không luôn là lỗi
+### 18.2. Hard faults are not always errors
 
-Trong công cụ Windows, hard fault thường có nghĩa cần đọc trang từ storage để xử lý truy cập. Trang đó có thể đến từ pagefile hoặc file-backed mapping như executable/DLL; nó không nhất thiết là lỗi phần cứng hay lỗi chương trình.
+In Windows tools, a hard fault usually means a page must be read from storage to satisfy an access. That page may come from the pagefile or a file-backed mapping such as an executable/DLL; it is not necessarily a hardware failure or program bug.
 
-Tương tự, soft fault có thể được xử lý mà không cần đọc trang từ storage, ví dụ trang đã nằm trong RAM nhưng chưa thuộc working set của tiến trình.
+Similarly, a soft fault can be resolved without reading from storage—for example, when a page is already in RAM but not currently in the process's working set.
 
-## 19. Vòng đời của shared mapping
+## 19. Lifecycle of a shared mapping
 
-Một shared mapping cần quản lý cả đối tượng backing và từng ánh xạ của tiến trình.
+A shared mapping requires managing both the backing object and each process's mapping.
 
-Với file mapping trên POSIX:
+For file mappings on POSIX:
 
-1. Mở file hoặc tạo shared memory object.
-2. Đặt kích thước phù hợp nếu cần.
-3. Gọi mmap để tạo mapping.
-4. Các tiến trình được cấp quyền ánh xạ cùng vùng backing.
-5. Đồng bộ truy cập dữ liệu và xử lý lỗi.
-6. Gọi munmap khi không còn dùng mapping.
-7. Đóng file descriptor.
-8. Với POSIX shared memory, dùng shm_unlink khi muốn loại bỏ tên đối tượng sau khi các tiến trình đã mở theo quy trình phù hợp.
+1. Open a file or create a shared memory object.
+2. Set the appropriate size if needed.
+3. Call `mmap` to create the mapping.
+4. Authorized processes map the same backing region.
+5. Synchronize data access and handle errors.
+6. Call `munmap` when the mapping is no longer needed.
+7. Close the file descriptor.
+8. With POSIX shared memory, call `shm_unlink` when ready to remove the object name after processes have opened it per an appropriate protocol.
 
-Xóa tên đối tượng và giải phóng frame vật lý không nhất thiết xảy ra cùng một thời điểm. Kernel chỉ thu hồi backing khi không còn tham chiếu hoặc mapping cần thiết.
+Removing the object name and freeing physical frames do not necessarily happen at the same moment. The kernel reclaims the backing only when no references or mappings still need it.
 
-### 19.1. Kích thước và offset của mapping
+### 19.1. Mapping size and offset
 
-Với mmap file-backed, offset thường phải thỏa yêu cầu căn chỉnh theo page size. Nếu cần ánh xạ một vùng bắt đầu ở offset không căn trang, ứng dụng có thể ánh xạ từ offset đã làm tròn xuống rồi cộng độ lệch khi truy cập.
+For file-backed `mmap`, the offset usually must satisfy page-size alignment requirements. If you need to map a region starting at an unaligned offset, the application can map starting from a rounded-down offset and add the delta when accessing.
 
-Ứng dụng phải bảo đảm file có kích thước phù hợp với vùng mapping. Truy cập ngoài vùng hợp lệ hoặc sau khi file bị truncate có thể gây signal hoặc lỗi phụ thuộc hệ điều hành.
+Applications must ensure the file is large enough for the mapped region. Accessing outside the valid range or after the file is truncated can raise a signal or error depending on the operating system.
 
-### 19.2. Quyền và bảo mật
+### 19.2. Permissions and security
 
-Shared memory là vùng dữ liệu có thể được nhiều tiến trình truy cập, nên cần:
+Shared memory is a data region accessible by multiple processes, so you must:
 
-- Chọn quyền file/object phù hợp.
-- Giới hạn tiến trình được phép mở hoặc ánh xạ.
-- Không lưu bí mật trong vùng shared memory rộng hơn phạm vi cần thiết.
-- Xác định cách xử lý tiến trình chết giữa lúc cập nhật.
-- Khởi tạo dữ liệu và trạng thái đồng bộ trước khi công bố vùng nhớ cho consumer.
-- Xem xét dữ liệu còn tồn tại trong RAM sau khi một tiến trình kết thúc hay không.
+- Choose appropriate file/object permissions.
+- Restrict which processes are permitted to open or map it.
+- Avoid storing secrets in shared memory regions broader than necessary.
+- Define how to handle a process crashing mid-update.
+- Initialize data and synchronization state before publishing the region to consumers.
+- Consider whether data persists in RAM after a process exits.
 
-## 20. Shared pages, page cache và COW trong một ví dụ tích hợp
+## 20. Shared pages, page cache, and COW in an integrated example
 
-Giả sử hai tiến trình A và B cùng nạp một thư viện động:
+Suppose two processes A and B both load a dynamic library:
 
-1. Loader thiết lập mapping file-backed cho các segment của thư viện.
-2. Khi A thực thi trang mã chưa resident, demand paging đưa trang từ file vào page cache/RAM.
-3. B thực thi cùng trang và có thể ánh xạ frame đã resident đó thay vì tạo bản mã riêng.
-4. Trang mã được bảo vệ read-execute, nên cả hai cùng đọc và thực thi.
-5. Một vùng dữ liệu private có thể ban đầu tham chiếu trang backing chung.
-6. Khi B ghi vào trang private, COW tạo frame riêng cho B.
-7. A tiếp tục nhìn thấy nội dung của trang cũ.
+1. The loader sets up file-backed mappings for the library's segments.
+2. When A executes a non-resident code page, demand paging brings the page from the file into page cache/RAM.
+3. B executes the same page and can map that already-resident frame instead of creating a private code copy.
+4. Code pages are protected read-execute, so both read and execute together.
+5. A private data region can initially reference a shared backing page.
+6. When B writes to the private page, COW creates a private frame for B.
+7. A continues seeing the contents of the old page.
 
-Mô hình:
+Model:
 
-    File thư viện
+    Library file
         |
         v
     Page cache / RAM frame
@@ -718,62 +718,62 @@ Mô hình:
     RX code mapping    RX code mapping
 
     Private data page:
-        A ----+----> Frame cũ
+        A ----+----> Old frame
               |
         B ----+
               |
-              +-- B ghi --> Frame mới riêng cho B
+              +-- B writes --> New private frame for B
 
-Ví dụ này cho thấy shared pages và COW có thể cùng xuất hiện trong một ứng dụng. Mã lệnh có thể chia sẻ lâu dài, còn dữ liệu mutable được tách khi ghi.
+This example shows how shared pages and COW can coexist in one application. Machine code can be shared long-term, while mutable data is separated upon writes.
 
-## 21. Khi nào nên dùng từng cơ chế?
+## 21. When should each mechanism be used?
 
-| Nhu cầu | Cơ chế thường phù hợp | Lưu ý |
+| Need | Usually suitable mechanism | Notes |
 |---|---|---|
-| Chương trình lớn, chỉ dùng một phần mã/dữ liệu | Demand paging | Lần chạm đầu có thể phát sinh fault |
-| Biết trước nhóm trang sắp được dùng | Prepaging/read-ahead | Dự đoán sai gây I/O thừa và áp lực RAM |
-| Nhiều tiến trình chạy cùng thư viện chỉ đọc | Shared file-backed pages | Trang mã cần quyền bảo vệ phù hợp |
-| Trao đổi dữ liệu lớn giữa tiến trình | Shared memory | Cần protocol và synchronization |
-| Tạo tiến trình con với chi phí thấp | COW sau fork | Ghi nhiều trang sẽ phát sinh copy |
-| Ánh xạ file để cập nhật chung | MAP_SHARED | Cần đồng bộ và xử lý durability |
-| Đọc file nhưng muốn thay đổi riêng trong RAM | MAP_PRIVATE | Thay đổi không ghi lại file backing |
+| Large program using only part of code/data | Demand paging | First touch can incur a fault |
+| Upcoming page group known in advance | Prepaging/read-ahead | Misprediction causes wasted I/O and RAM pressure |
+| Multiple processes running same read-only library | Shared file-backed pages | Code pages need appropriate protection permissions |
+| Exchanging large data between processes | Shared memory | Requires synchronization protocol |
+| Low-cost child process creation | COW after `fork` | Writing many pages triggers copies |
+| Mapping a file for shared updates | `MAP_SHARED` | Requires synchronization and durability handling |
+| Reading a file while keeping edits private in RAM | `MAP_PRIVATE` | Edits are not written back to backing file |
 
-## 22. Những nhầm lẫn thường gặp
+## 22. Common misconceptions
 
-- **Page fault không nhất thiết là lỗi chương trình.** Nó thường là cơ chế bình thường để nạp hoặc thiết lập trang.
-- **TLB miss không đồng nghĩa page fault.** TLB miss có thể được xử lý bằng page-table walk khi trang vẫn resident và ánh xạ hợp lệ.
-- **Minor page fault không có nghĩa không tốn thời gian.** Kernel vẫn phải xử lý exception và cập nhật trạng thái.
-- **Major page fault không nhất thiết là lỗi phần cứng.** Nó thường chỉ việc cần I/O để lấy trang từ storage.
-- **Demand paging không nạp toàn bộ vùng nhớ khi khởi động.** Trang được đưa vào RAM khi cần, có thể kết hợp read-ahead.
-- **Prepaging không bảo đảm mọi trang nạp trước đều được sử dụng.** Nạp thừa có thể gây cache pollution và memory pressure.
-- **Shared virtual address không cần giống nhau giữa các tiến trình.** Các địa chỉ ảo khác nhau có thể ánh xạ cùng frame vật lý.
-- **Shared page không nhất thiết chỉ đọc.** Có thể là shared read-write nếu mapping và quyền cho phép.
-- **MAP_PRIVATE không chia sẻ các thay đổi ghi.** Nó dùng ngữ nghĩa COW để tạo bản riêng.
-- **MAP_SHARED không tự đồng bộ các thao tác đồng thời.** Ứng dụng vẫn cần khóa, atomic hoặc giao thức producer/consumer.
-- **COW sau fork không phải shared memory để truyền cập nhật.** Khi một bên ghi, bên đó nhận bản riêng.
-- **RSS của nhiều tiến trình không thể cộng trực tiếp để suy ra RAM duy nhất.** Shared pages có thể bị tính lặp; PSS giúp phân bổ theo tỷ lệ.
-- **Page cache không giống CPU cache.** Page cache giữ nội dung file ở RAM; CPU cache giữ cache line gần lõi.
-- **Prepaging không giống CPU hardware prefetch.** Một bên làm việc với trang ảo/file page; bên kia dự đoán cache line ở cấp vi kiến trúc.
-- **Snapshot hoặc shared mapping không thay thế backup.** Chúng có mục đích và phạm vi bảo vệ khác nhau.
+- **A page fault is not necessarily a program bug.** It is often a normal mechanism to load or set up pages.
+- **A TLB miss does not mean a page fault.** A TLB miss can be resolved via a page-table walk when the page is resident and validly mapped.
+- **A minor page fault does not mean zero time spent.** The kernel still handles the exception and updates state.
+- **A major page fault is not necessarily a hardware error.** It simply indicates I/O is needed to fetch a page from storage.
+- **Demand paging does not load the entire memory region at startup.** Pages are brought into RAM when needed, possibly combined with read-ahead.
+- **Prepaging does not guarantee every preloaded page is used.** Overfetching can cause cache pollution and memory pressure.
+- **Shared virtual addresses do not need to match across processes.** Different virtual addresses can map to the same physical frame.
+- **A shared page does not have to be read-only.** It can be shared read-write if mappings and permissions permit.
+- **`MAP_PRIVATE` does not share write changes.** It uses COW semantics to create private copies.
+- **`MAP_SHARED` does not automatically synchronize concurrent operations.** Applications still need locks, atomics, or producer/consumer protocols.
+- **COW after `fork` is not shared memory for communicating updates.** When one side writes, it receives a private copy.
+- **RSS values of multiple processes cannot simply be summed to find unique RAM.** Shared pages may be counted multiple times; PSS allocates proportionally.
+- **The page cache is not the same as CPU cache.** The page cache holds file contents in RAM; CPU caches hold cache lines near cores.
+- **Prepaging is not the same as CPU hardware prefetch.** One operates on virtual/file pages; the other predicts cache lines at the microarchitectural level.
+- **Snapshots or shared mappings do not replace backups.** They serve different purposes and protection scopes.
 
-## 23. Tự kiểm tra
+## 23. Self-check
 
-1. Demand paging là gì và giúp giảm chi phí khởi động như thế nào?
-2. Trang file-backed, anonymous và demand-zero khác nhau ở nguồn nội dung nào?
-3. Khi nào một truy cập tạo page fault? Kernel xử lý fault hợp lệ qua những bước nào?
-4. TLB miss khác page fault như thế nào?
-5. Minor và major page fault khác nhau ở nhu cầu I/O ra sao?
-6. Working set là gì? Thrashing xảy ra trong điều kiện nào?
-7. Prepaging khác demand paging ở thời điểm nạp trang như thế nào?
-8. Vì sao prepaging có thể làm tăng hiệu năng nhưng cũng gây overfetch và memory pressure?
-9. Shared page cho phép nhiều tiến trình dùng chung frame vật lý như thế nào?
-10. Vì sao mã của shared library thường có thể chia sẻ giữa các tiến trình?
-11. MAP_SHARED và MAP_PRIVATE khác nhau ra sao khi một tiến trình ghi vào mapping?
-12. Vì sao MAP_SHARED vẫn cần synchronization và cơ chế durability?
-13. COW sau fork hoạt động thế nào khi cha hoặc con ghi vào trang?
-14. COW khác shared memory ở mục đích và ngữ nghĩa nào?
-15. RSS và PSS khác nhau như thế nào khi có nhiều shared pages?
-16. Vì sao page cache, CPU cache và storage read-ahead là các khái niệm khác nhau?
-17. Khi nào nên dùng demand paging, prepaging, shared memory hoặc COW?
+1. What is demand paging and how does it reduce startup cost?
+2. How do file-backed, anonymous, and demand-zero pages differ in content source?
+3. When does an access trigger a page fault? Through what steps does the kernel handle a valid fault?
+4. How does a TLB miss differ from a page fault?
+5. How do minor and major page faults differ in I/O requirements?
+6. What is a working set? Under what conditions does thrashing occur?
+7. How does prepaging differ from demand paging in page load timing?
+8. Why can prepaging improve performance yet also cause overfetch and memory pressure?
+9. How do shared pages allow multiple processes to share physical frames?
+10. Why can shared library code usually be shared across processes?
+11. How do `MAP_SHARED` and `MAP_PRIVATE` differ when a process writes to a mapping?
+12. Why does `MAP_SHARED` still require synchronization and durability mechanisms?
+13. How does COW after `fork` work when parent or child writes to a page?
+14. How does COW differ from shared memory in purpose and semantics?
+15. How do RSS and PSS differ when many shared pages exist?
+16. Why are page cache, CPU cache, and storage read-ahead distinct concepts?
+17. When should demand paging, prepaging, shared memory, or COW be used?
 
-Khi trả lời được các câu hỏi này, người học có thể mô tả đường đi của page fault, phân biệt minor/major fault, giải thích cách hệ điều hành dự đoán và nạp trang trước, đồng thời phân tích cách nhiều tiến trình chia sẻ frame vật lý qua file mapping, shared memory và copy-on-write.
+By answering these questions, learners can trace the path of a page fault, distinguish minor/major faults, explain how the operating system predicts and preloads pages, and analyze how multiple processes share physical frames through file mappings, shared memory, and copy-on-write.

@@ -1,97 +1,97 @@
-# Settings cấp cài đặt, cấp người dùng và cấu hình được hợp nhất trong Maven
+# Installation-Level Settings, User-Level Settings, and Merged Configuration in Maven
 
-## 1. Vì sao Maven cần `settings.xml` ngoài `pom.xml`?
+## 1. Why Does Maven Need `settings.xml` Besides `pom.xml`?
 
-Một dự án Java dùng Maven thường có `pom.xml` để định nghĩa **danh tính dự án, dependencies, plugin và cách build**. Nhưng bản thân Maven còn phải biết **môi trường đang chạy**: local repository đặt ở đâu, có đi qua proxy không, artifact được tải từ mirror nào, và dùng credentials nào để truy cập repository riêng.
+A Java project using Maven typically has a `pom.xml` to define **project identity, dependencies, plugins, and build instructions**. However, Maven itself also needs to know about **the runtime environment**: where the local repository resides, whether to route through a proxy, which mirror to download artifacts from, and which credentials to use for private repositories.
 
-Những thiết lập mang tính **máy cài đặt hoặc người dùng** không nên được sao chép vào POM chung của dự án. Đó là mục đích của **`settings.xml`**.
+Settings specific to an **installation machine or user** should not be copied into the project's shared POM. That is the purpose of **`settings.xml`**.
 
-Bài này tập trung vào ba khái niệm:
+This lesson focuses on three concepts:
 
-1. **Settings cấp cài đặt (global/installation settings):** cấu hình mặc định của một bản cài Maven.
-2. **Settings cấp người dùng (user settings):** cấu hình riêng của người chạy Maven trên máy đó.
-3. **Effective settings:** cấu hình Maven thực sự thấy sau khi **hợp nhất** các settings thích hợp và áp dụng giá trị hiệu lực.
+1. **Installation-level settings (global/installation settings):** default configuration for a Maven installation.
+2. **User-level settings (user settings):** personal configuration for the user running Maven on that machine.
+3. **Effective settings:** the configuration Maven actually sees after **merging** the applicable settings and resolving effective values.
 
-Bạn sẽ biết vị trí file, quy tắc ưu tiên, cách sử dụng `-s` và `-gs`, cách xem `help:effective-settings`, và cách chẩn đoán khi một máy build được còn máy khác không.
+You will learn the file locations, precedence rules, how to use `-s` and `-gs`, how to inspect `help:effective-settings`, and how to diagnose why one machine builds while another does not.
 
-> **Phạm vi ví dụ:** các quy tắc hai cấp dưới đây là mô hình quen thuộc của Maven 3.x. Maven 4 có thêm một số cơ chế cấu hình, trong đó có project settings ở `.mvn/settings.xml` ở các phiên bản hỗ trợ. Vì vậy, với Maven 4, cần kiểm tra tài liệu của **đúng phiên bản** trước khi khẳng định toàn bộ thứ tự ưu tiên.
+> **Example scope:** the two-level rules below reflect the familiar Maven 3.x model. Maven 4 adds several configuration mechanisms, including project settings at `.mvn/settings.xml` in supported versions. Therefore, with Maven 4, check the documentation for your **exact version** before asserting the complete precedence order.
 
-## 2. Ba cấp cấu hình hay gặp: project, installation, user
+## 2. Three Common Configuration Levels: Project, Installation, User
 
-### 2.1. Cấu hình của dự án — `pom.xml`
+### 2.1. Project Configuration — `pom.xml`
 
-`pom.xml` nằm trong dự án và thường được commit lên Git. Nó mô tả:
+`pom.xml` lives inside the project and is usually committed to Git. It describes:
 
 - `groupId`, `artifactId`, `version`, `packaging`;
 - `dependencies`, `dependencyManagement`;
 - `build/plugins`, compiler/test/packaging settings;
-- repositories liên quan đến dự án khi thích hợp;
-- profiles và những cấu hình build có thể chia sẻ.
+- project-related repositories when appropriate;
+- profiles and shareable build configuration.
 
-POM nên cố gắng **portable**: người khác clone repository vẫn hiểu cách biên dịch/test mà không phải chép đường dẫn hoặc password riêng của máy phát triển.
+The POM should strive to be **portable**: anyone cloning the repository should understand how to compile and test without copying developer-specific paths or passwords.
 
-### 2.2. Cấu hình cấp cài đặt — global settings
+### 2.2. Installation-Level Configuration — Global Settings
 
-Với Maven 3, đường dẫn mặc định:
+For Maven 3, the default path is:
 
 ```text
 ${maven.home}/conf/settings.xml
 ```
 
-Tức là tệp `conf/settings.xml` trong thư mục **bản phân phối Maven đang được sử dụng**, không nhất thiết là thư mục code Java và không nhất thiết trùng với `JAVA_HOME`. Ví dụ một máy có Maven 3.9.x được cài ở `C:\tools\apache-maven` thì file toàn cục thường là `C:\tools\apache-maven\conf\settings.xml`.
+That is, the `conf/settings.xml` file inside the **Maven distribution directory currently being used**, not necessarily the Java code directory and not necessarily matching `JAVA_HOME`. For example, if Maven 3.9.x is installed at `C:\tools\apache-maven`, the global file is typically `C:\tools\apache-maven\conf\settings.xml`.
 
-Global settings thích hợp cho các giá trị chung của một Maven installation, chẳng hạn chính sách repository/mirror được quản trị tại một image hoặc máy build. Khi **nâng cấp/thay Maven installation**, file global có thể khác; đừng giả định nhiều bản Maven trên cùng máy chia sẻ chung một global settings.
+Global settings is suitable for values shared across a Maven installation, such as a repository/mirror policy managed on an image or build machine. When **upgrading or switching Maven installations**, the global file may differ; do not assume multiple Maven installations on the same machine share one global settings file.
 
-### 2.3. Cấu hình cấp người dùng — user settings
+### 2.3. User-Level Configuration — User Settings
 
-Đường dẫn mặc định:
+Default path:
 
 ```text
 ${user.home}/.m2/settings.xml
 ```
 
-Trên Linux/macOS, đường dẫn thường tương ứng `~/.m2/settings.xml`. Trên Windows, thường nằm trong `.m2` dưới thư mục home của tài khoản đang chạy Maven.
+On Linux/macOS, the path usually corresponds to `~/.m2/settings.xml`. On Windows, it typically sits inside `.m2` under the home directory of the account running Maven.
 
-User settings thường chứa tùy chỉnh của **một người dùng**: local repository riêng, proxy, server credentials, mirror, profile, activeProfiles. File này **không bắt buộc phải tồn tại**: nếu thiếu, Maven vẫn dùng defaults và cấu hình global sẵn có.
+User settings usually holds **single-user** customizations: a custom local repository, proxy, server credentials, mirrors, profiles, and `activeProfiles`. This file is **not required to exist**: if missing, Maven still uses defaults and any available global configuration.
 
-Đặc biệt trong CI, “người dùng” có thể là **tài khoản service/runner**, không phải tài khoản đang mở giao diện máy. Hãy tìm `user.home` của **process Maven thực tế** thay vì đoán dựa vào tên người đăng nhập.
+Especially in CI, the "user" may be a **service/runner account**, not the interactive desktop account. Look up the `user.home` of the **actual Maven process** rather than guessing from a login name.
 
-### 2.4. Bảng phân biệt
+### 2.4. Comparison Table
 
-| Tiêu chí | `pom.xml` | Global `settings.xml` | User `settings.xml` |
+| Criterion | `pom.xml` | Global `settings.xml` | User `settings.xml` |
 | --- | --- | --- | --- |
-| Phạm vi | Một project / chuỗi kế thừa POM | Bản cài Maven | Tài khoản chạy Maven |
-| Vị trí Maven 3 | Dự án | `${maven.home}/conf/settings.xml` | `${user.home}/.m2/settings.xml` |
-| Nên commit cùng source? | Thường có | Không | Không; nhất là khi chứa credentials |
-| Điều khiển dependency/plugin build? | Có, trực tiếp | Không thay POM | Không thay POM |
-| Có thể cấu hình mirror, proxy, server credentials? | Không nên lưu credentials trong POM | Có | Có |
-| Nếu cả hai settings cùng định nghĩa một giá trị? | Không thuộc phép merge settings | Cơ sở | User settings **ưu tiên** khi xung đột |
+| Scope | One project / POM inheritance chain | Maven installation | Account running Maven |
+| Maven 3 location | Project | `${maven.home}/conf/settings.xml` | `${user.home}/.m2/settings.xml` |
+| Commit with source? | Usually yes | No | No; especially when containing credentials |
+| Controls build dependencies/plugins? | Yes, directly | Does not replace POM | Does not replace POM |
+| Can configure mirrors, proxies, server credentials? | Should not store credentials in POM | Yes | Yes |
+| If both settings define the same value? | Not part of settings merge | Baseline | User settings **takes precedence** on conflict |
 
-**Hai settings.xml không phải hai project, không phải parent/child POM**, và Maven không dùng `<parent>` để hợp nhất chúng. Cấu hình `settings.xml` có sơ đồ XML riêng, khác POM.
+**Two `settings.xml` files are not two projects, nor parent/child POMs**, and Maven does not use `<parent>` to merge them. `settings.xml` configuration has its own XML schema, distinct from a POM.
 
-## 3. Những phần quan trọng trong `settings.xml`
+## 3. Important Sections in `settings.xml`
 
-Một `settings.xml` có root `<settings>`, với những nhóm phần tử thường gặp:
+A `settings.xml` has root `<settings>`, with common element groups:
 
-| Phần tử | Tác dụng |
+| Element | Purpose |
 | --- | --- |
-| `<localRepository>` | Đường dẫn local Maven repository; mặc định thường `${user.home}/.m2/repository` |
-| `<offline>` | `true` để chạy offline; mặc định `false` |
-| `<interactiveMode>` | Có cho Maven hỏi người dùng khi cần hay không |
-| `<pluginGroups>` | Bổ sung các groupId để tìm plugin khi gọi goal bằng tiền tố ngắn |
-| `<servers>` | Credentials và cấu hình kết nối của server/repository theo `id` |
-| `<mirrors>` | Định tuyến request tới mirror của một hoặc nhiều repository |
-| `<proxies>` | Proxy dùng khi Maven kết nối network |
+| `<localRepository>` | Path to local Maven repository; typically defaults to `${user.home}/.m2/repository` |
+| `<offline>` | `true` to run offline; defaults to `false` |
+| `<interactiveMode>` | Whether Maven may prompt the user when needed |
+| `<pluginGroups>` | Additional groupIds searched when invoking goals by short prefix |
+| `<servers>` | Credentials and connection configuration for servers/repositories by `id` |
+| `<mirrors>` | Routes requests to a mirror for one or more repositories |
+| `<proxies>` | Proxy used when Maven makes network connections |
 | `<profiles>` | Environment-specific properties/repositories/pluginRepositories |
-| `<activeProfiles>` | Danh sách id của profile được kích hoạt mặc định |
+| `<activeProfiles>` | List of profile IDs enabled by default |
 
-**Settings profiles có phạm vi giới hạn.** Trong Maven 3, profile khai báo trong `settings.xml` chỉ được dùng để đóng góp các phần tử liên quan đến properties, repositories và pluginRepositories; nó **không phải chỗ để khai báo toàn bộ `<build>`, `<dependencies>`, plugin executions** như một profile POM. Khi cần quy tắc build chung cho công ty, dùng **parent POM** hoặc cách chia sẻ cấu hình project thích hợp.
+**Settings profiles have a limited scope.** In Maven 3, a profile declared in `settings.xml` is only meant to contribute elements related to properties, repositories, and pluginRepositories; it is **not the place to declare full `<build>`, `<dependencies>`, or plugin executions** like a POM profile. When shared company build rules are needed, use a **parent POM** or an appropriate project-configuration sharing approach.
 
-### 3.1. `<servers>` và mirror/repository phải khớp `id`
+### 3.1. `<servers>` and Mirrors/Repositories Must Match `id`
 
-Ví dụ một repository nội bộ cần xác thực: trong POM, profile hoặc settings có thể khai báo repository với `id=company-releases`. Nếu Maven sử dụng một mirror có `id=company-mirror`, cấu hình credentials cần được liên kết với **id của server/mirror được chọn thực tế**, không suy luận từ URL hoặc artifactId.
+For example, an internal repository requiring authentication: a POM, profile, or settings file may declare a repository with `id=company-releases`. If Maven uses a mirror with `id=company-mirror`, credentials must be linked to the **ID of the server/mirror actually selected**, not inferred from a URL or `artifactId`.
 
-Ví dụ **cấu trúc minh họa, không phải file độc lập**:
+Example of an **illustrative snippet, not a standalone file**:
 
 ```xml
 <servers>
@@ -103,13 +103,13 @@ Ví dụ **cấu trúc minh họa, không phải file độc lập**:
 </servers>
 ```
 
-Không copy placeholder thành thông tin thật hay đưa file chứa password lên Git. Hãy dùng cơ chế quản lý secret/credentials của CI và phương pháp mã hóa password mà Maven phiên bản tương ứng hỗ trợ. **Settings có thể chứa thông tin nhạy cảm**, cần hạn chế quyền đọc và kiểm soát log khi debug.
+Do not replace placeholders with real credentials or push files containing passwords to Git. Use CI secret/credential management and the password encryption approach supported by your Maven version. **Settings can contain sensitive information**, so restrict read permissions and control debug logs.
 
-### 3.2. `<mirrors>` không đồng nghĩa `<repositories>`
+### 3.2. `<mirrors>` Is Not Synonymous with `<repositories>`
 
-`<mirror>` có `<id>`, `<url>` và `<mirrorOf>` để chuyển hướng các repository được chọn. Nó không tự tạo nội dung repository, không tự cấp quyền, và không biến một địa chỉ không truy cập được thành artifact có thật.
+`<mirror>` has `<id>`, `<url>`, and `<mirrorOf>` to redirect selected repositories. It does not create repository contents, grant permissions, or turn an unreachable address into real artifacts.
 
-Ví dụ với một tổ chức có repository manager:
+Example for an organization with a repository manager:
 
 ```xml
 <mirrors>
@@ -121,11 +121,11 @@ Ví dụ với một tổ chức có repository manager:
 </mirrors>
 ```
 
-Đây là **đoạn XML minh họa**, URL `example.invalid` cố ý không dùng được và **không** nằm trong bộ ví dụ thực hành ở mục 5. Trong thực tế, dùng URL chính thức được bộ phận quản trị cung cấp. `mirrorOf=*` có phạm vi rộng và có thể ảnh hưởng tất cả repository mà Maven định truy cập; không áp dụng bừa cho mọi máy.
+This is an **illustrative XML snippet**; the `example.invalid` URL is intentionally unusable and is **not** part of the runnable practice in Section 5. In real environments, use the official URL provided by your administrators. `mirrorOf=*` is broad and can affect every repository Maven tries to access; do not apply it indiscriminately to every machine.
 
-### 3.3. `<profiles>` và `<activeProfiles>`
+### 3.3. `<profiles>` and `<activeProfiles>`
 
-Settings profile là cách bật repository hoặc thuộc tính theo môi trường:
+A settings profile is a way to enable repositories or properties per environment:
 
 ```xml
 <profiles>
@@ -144,13 +144,13 @@ Settings profile là cách bật repository hoặc thuộc tính theo môi trư�
 </activeProfiles>
 ```
 
-Hai phần này là **đoạn minh họa**, không dùng URL giả trong bài thực hành runnable. Nếu profile không được kích hoạt, các repositories/properties được định nghĩa trong profile đó không đương nhiên có hiệu lực.
+These two sections are **illustrative snippets**, and placeholder URLs are not used in the runnable exercise. If a profile is not activated, the repositories/properties defined inside it do not automatically take effect.
 
-Bạn cũng có thể chọn profile bằng `-P profile-id`. Để xem profile đang kích hoạt, có thể dùng Maven Help Plugin. Hãy nhớ rằng **profile trong settings** và **profile trong POM** tham gia các giai đoạn xử lý khác nhau; đừng gộp chúng thành một giả định “settings luôn thắng POM ở mọi trường hợp”.
+You can also select a profile via `-P profile-id`. To inspect currently active profiles, use the Maven Help Plugin. Remember that **profiles in settings** and **profiles in a POM** participate in different processing stages; do not merge them into a blanket assumption that "settings always overrides POM in every case."
 
-## 4. Cấu hình được hợp nhất: Maven xử lý hai settings thế nào?
+## 4. Merged Configuration: How Does Maven Process Two Settings Files?
 
-Với mô hình Maven 3 điển hình:
+In the typical Maven 3 model:
 
 ```text
 Global settings                     User settings
@@ -166,62 +166,62 @@ ${maven.home}/conf/settings.xml      ${user.home}/.m2/settings.xml
          Artifact resolution / plugins / profiles
 ```
 
-Tài liệu Maven chính thức nêu rõ: **nếu tồn tại cả global settings và user settings, Maven hợp nhất chúng, user settings là bên được ưu tiên khi có xung đột**.
+Official Maven documentation states clearly: **if both global settings and user settings exist, Maven merges them, with user settings taking precedence where conflicts occur**.
 
-Đừng hiểu nhầm thao tác này thành “đọc user settings rồi bỏ hoàn toàn global settings”. Những cấu hình chỉ có ở global vẫn có thể tiếp tục xuất hiện ở effective settings, miễn không bị giá trị khác thay thế hoặc bị ảnh hưởng bởi logic merge đặc thù.
+Do not misinterpret this operation as "read user settings and completely discard global settings." Configurations present only in global can still appear in effective settings, provided they are not replaced by another value or affected by specific merge logic.
 
-### 4.1. Với thuộc tính đơn: user override khi cùng được khai báo
+### 4.1. Single Elements: User Overrides When Declared in Both
 
-Giả sử global settings có:
+Suppose global settings contains:
 
 ```xml
 <offline>true</offline>
 <interactiveMode>false</interactiveMode>
 ```
 
-Trong user settings, bạn ghi:
+In user settings, you write:
 
 ```xml
 <offline>false</offline>
 ```
 
-Kết quả mong đợi trong effective settings:
+Expected result in effective settings:
 
-- `offline=false` vì **user đã override** global.
-- `interactiveMode=false` vì user không khai báo giá trị khác nên giá trị global còn hiệu lực.
+- `offline=false` because **user overrode** global.
+- `interactiveMode=false` because user did not declare a different value, so the global value remains in effect.
 
-Nếu global định nghĩa `localRepository` là đường dẫn A và user định nghĩa là B, effective settings sẽ chọn **B**. Nhưng nếu cấu hình user **không tồn tại**, giá trị global hoặc mặc định Maven tiếp tục được dùng.
+If global defines `localRepository` as path A and user defines it as B, effective settings selects **B**. However, if user configuration **does not exist**, the global value or Maven default continues to be used.
 
-### 4.2. Với danh sách phần tử: cần xét `id` và quy tắc merge
+### 4.2. Element Lists: Check `id` and Merge Rules
 
-Các nhóm như `servers`, `mirrors`, `proxies`, `profiles` là **collections**, có những mục phân biệt bằng `id`. Khi hợp nhất, Maven có thể giữ các mục không xung đột từ cả hai cấp, còn mục trùng khóa chịu quy tắc ưu tiên/merge tương ứng với loại phần tử. **Không nên giả định** rằng Maven sẽ lấy tất cả các dòng XML ở user rồi nối nguyên văn phía sau global, hoặc lúc nào cũng thay nguyên cả danh sách chỉ vì user khai báo một mục.
+Groups such as `servers`, `mirrors`, `proxies`, and `profiles` are **collections** with entries distinguished by `id`. When merging, Maven can retain non-conflicting entries from both levels, while entries with duplicate keys follow precedence/merge rules for that element type. **Do not assume** Maven simply takes all XML lines from user and appends them verbatim after global, or always replaces the entire list just because user declares one entry.
 
-Một ví dụ khái niệm:
+A conceptual example:
 
-- Global định nghĩa server `id=ci-readonly` và server `id=shared-repo`.
-- User định nghĩa server `id=shared-repo` để sử dụng credentials riêng.
-- Effective settings cần được kiểm tra để biết mục `shared-repo` đang lấy thông tin nào, và `ci-readonly` có còn được giữ lại không.
+- Global defines server `id=ci-readonly` and server `id=shared-repo`.
+- User defines server `id=shared-repo` to supply personal credentials.
+- Effective settings should be inspected to verify which entry `shared-repo` uses and whether `ci-readonly` is preserved.
 
-Trong nhóm có nhiều cấu hình, hãy **dựa vào `help:effective-settings` để đọc kết quả thực tế**, đặc biệt khi mirror/proxy/profile có cùng `id` hoặc thay đổi qua Maven version.
+In teams with multiple configurations, **rely on `help:effective-settings` to inspect the actual result**, especially when mirrors/proxies/profiles share an `id` or change across Maven versions.
 
-### 4.3. Vì sao thứ tự file trên ổ đĩa chưa đủ?
+### 4.3. Why File Order on Disk Is Not Enough
 
-Kết quả chạy Maven còn có thể chịu tác động của:
+Maven execution results can also be influenced by:
 
-- **`-s` / `--settings`:** chọn một user settings file khác thay mặc định.
-- **`-gs` / `--global-settings`:** chọn một global settings file khác thay mặc định.
-- **`-o` / `--offline`, `-P`:** tùy chọn runtime/profile được truyền vào lệnh.
-- **`MAVEN_ARGS` (Maven 3.9+)** hoặc `.mvn/maven.config`: có thể đưa thêm tham số dòng lệnh, tùy môi trường/dự án.
-- **Maven Wrapper (`mvnw`)**: có thể dùng một Maven distribution khác với lệnh `mvn` cài trên máy, nên global settings cũng có thể đổi theo.
-- **POM và active profiles:** ảnh hưởng repository, plugin và dependency được chọn; kết quả build tổng thể không thể suy ra chỉ từ hai tệp settings.
+- **`-s` / `--settings`:** selects an alternative user settings file instead of the default.
+- **`-gs` / `--global-settings`:** selects an alternative global settings file instead of the default.
+- **`-o` / `--offline`, `-P`:** runtime/profile options passed on the command line.
+- **`MAVEN_ARGS` (Maven 3.9+)** or `.mvn/maven.config`: can inject extra command-line arguments depending on the environment/project.
+- **Maven Wrapper (`mvnw`)**: may use a different Maven distribution than the system `mvn` command, so global settings may change as well.
+- **POM and active profiles:** affect selected repositories, plugins, and dependencies; overall build behavior cannot be inferred from the two settings files alone.
 
-Vì vậy, **effective settings không đồng nghĩa effective POM**; cần kiểm tra cả cấu hình đang hoạt động và lệnh chạy thực tế khi điều tra lỗi môi trường.
+Therefore, **effective settings does not mean effective POM**; both the active configuration and the actual command invoked must be checked when investigating environment issues.
 
-## 5. Thực hành an toàn: hợp nhất hai file không sửa settings thật
+## 5. Safe Practice: Merging Two Files Without Modifying Real Settings
 
-Ví dụ này dùng **hai file giả lập global/user** trong một thư mục học tập và chỉ định đường dẫn với `-gs`/`-s`. Nó không yêu cầu chỉnh sửa `conf/settings.xml` trong Maven installation hay `~/.m2/settings.xml` thực tế.
+This example uses **two simulated global/user files** inside a learning directory and points to them with `-gs`/`-s`. It does not require editing `conf/settings.xml` in your Maven installation or your real `~/.m2/settings.xml`.
 
-Cần JDK 17+, Maven 3.9.x, terminal và kết nối repository trong lần đầu Maven tải các plugin. Hãy tạo cấu trúc:
+You need JDK 17+, Maven 3.9.x, a terminal, and repository connectivity the first time Maven downloads plugins. Create this structure:
 
 ```text
 settings-lab/
@@ -234,7 +234,7 @@ settings-lab/
             └── com/example/settingslab/App.java
 ```
 
-### 5.1. `global-demo.xml` — mô phỏng cấp cài đặt
+### 5.1. `global-demo.xml` — Simulating Installation Level
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -246,9 +246,9 @@ settings-lab/
 </settings>
 ```
 
-Đây là XML hoàn chỉnh của một settings file. Giả sử chỉ áp dụng file này, Maven chạy offline, không hỏi người dùng và dùng local repository riêng theo đường dẫn global demo.
+This is a complete XML settings file. If only this file were applied, Maven would run offline, not prompt the user, and use a dedicated local repository at the global demo path.
 
-### 5.2. `user-demo.xml` — mô phỏng cấp người dùng
+### 5.2. `user-demo.xml` — Simulating User Level
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -259,9 +259,9 @@ settings-lab/
 </settings>
 ```
 
-User settings đặt lại local repository và bật chế độ online. Nó **không khai báo** `interactiveMode`, nên giá trị ở global là phần được giữ lại.
+User settings resets the local repository and enables online mode. It **does not declare** `interactiveMode`, so the global value is preserved.
 
-### 5.3. `pom.xml` — project Java 17 độc lập
+### 5.3. `pom.xml` — Standalone Java 17 Project
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -296,7 +296,7 @@ User settings đặt lại local repository và bật chế độ online. Nó **
 </project>
 ```
 
-POM không chứa URL repository giả, password hoặc các cấu hình đặc thù của máy. Bản thân class Java không cần biết các settings file; Maven dùng chúng để quyết định môi trường build.
+The POM contains no fake repository URLs, passwords, or machine-specific settings. The Java class itself does not need to know about the settings files; Maven uses them to determine the build environment.
 
 ### 5.4. `src/main/java/com/example/settingslab/App.java`
 
@@ -313,25 +313,25 @@ public final class App {
 }
 ```
 
-Đây là một chương trình Java hoàn chỉnh, tương thích JDK 17. Nó chỉ có nhiệm vụ xác nhận artifact đã compile/run được; bản thân nó không hiển thị effective settings.
+This is a complete Java program compatible with JDK 17. Its only role is to verify that the artifact compiled and runs; it does not display effective settings itself.
 
-### 5.5. Hiển thị effective settings theo hai cấp
+### 5.5. Displaying Effective Settings Across Both Levels
 
-Mở terminal ở thư mục `settings-lab` (nơi chứa `global-demo.xml`, `user-demo.xml` và `pom.xml`):
+Open a terminal in the `settings-lab` directory (containing `global-demo.xml`, `user-demo.xml`, and `pom.xml`):
 
 ```bash
 mvn -version
 mvn -gs global-demo.xml -s user-demo.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-settings -DshowPasswords=false
 ```
 
-Cờ CLI:
+CLI flags:
 
-- `-gs global-demo.xml`: **chọn global settings file** nằm trong thư mục bài thực hành, thay vì file global mặc định.
-- `-s user-demo.xml`: **chọn user settings file** nằm trong thư mục bài thực hành, thay vì user settings mặc định.
-- Goal `help:effective-settings`: in cấu hình Maven đã hợp nhất (ở đây gọi bằng tọa độ plugin đầy đủ và version xác định).
-- `-DshowPasswords=false`: yêu cầu Help Plugin **không hiển thị mật khẩu**; đây cũng là giá trị mặc định của goal.
+- `-gs global-demo.xml`: **selects the global settings file** in the lab directory instead of the default global file.
+- `-s user-demo.xml`: **selects the user settings file** in the lab directory instead of the default user settings.
+- Goal `help:effective-settings`: prints the merged Maven configuration (invoked here using full plugin coordinates and an explicit version).
+- `-DshowPasswords=false`: instructs the Help Plugin **not to display passwords**; this is also the goal's default value.
 
-Tìm các trường sau trong output effective settings (đường dẫn có thể đã được thay `${user.home}` thành đường dẫn tuyệt đối thực tế):
+Look for the following fields in the effective settings output (`${user.home}` may have been expanded to the actual absolute path):
 
 ```xml
 <localRepository>.../.m2/settings-lab-user-repo</localRepository>
@@ -339,136 +339,136 @@ Tìm các trường sau trong output effective settings (đường dẫn có th�
 <interactiveMode>false</interactiveMode>
 ```
 
-Ba dòng này là **đoạn minh họa được rút gọn**, không nhất thiết xuất hiện liền nhau và không phải XML đầy đủ. Dấu `...` là ký hiệu giải thích đường dẫn, **không** nhập vào settings thật.
+These three lines are an **abbreviated illustrative snippet**, do not necessarily appear consecutively, and are not a complete XML file. `...` is a path placeholder notation, **not** something to type into real settings.
 
-Bạn vừa kiểm tra được:
+You have just verified:
 
-1. User settings override `localRepository` từ `settings-lab-global-repo` thành `settings-lab-user-repo`.
-2. User settings override `offline=true` thành `offline=false`.
-3. Global settings vẫn đóng góp `interactiveMode=false` vì user không khai báo mục đó.
+1. User settings overrides `localRepository` from `settings-lab-global-repo` to `settings-lab-user-repo`.
+2. User settings overrides `offline=true` to `offline=false`.
+3. Global settings still contributes `interactiveMode=false` because user did not declare that element.
 
-**Chú ý khi chạy:** vì user-demo chọn một local repository riêng, lần đầu Maven có thể phải tải Maven Help Plugin/compiler/JAR plugin từ remote vào kho này, dù bạn đã tải ở `~/.m2/repository` trước đó. Đây là hậu quả của việc đổi local repository, **không phải** hiệu ứng của việc hợp nhất `pom.xml`.
+**Note when running:** because `user-demo` chooses a dedicated local repository, on the first run Maven may need to download the Maven Help Plugin/compiler/JAR plugin from remote into this repository, even if you already downloaded them into `~/.m2/repository`. This is a consequence of changing the local repository, **not** an effect of merging `pom.xml`.
 
-### 5.6. Build và chạy chương trình theo effective settings vừa dùng
+### 5.6. Building and Running the Program with the Same Effective Settings
 
-Tiếp tục trong thư mục `settings-lab`:
+Still in the `settings-lab` directory:
 
 ```bash
 mvn -gs global-demo.xml -s user-demo.xml clean package
 java -cp target/classes com.example.settingslab.App
 ```
 
-Lệnh Maven dùng **cùng hai file settings** như khi kiểm tra effective settings. Khi online và có thể tải plugin, Maven biên dịch `App.java`, tạo `target/classes/com/example/settingslab/App.class` và JAR `target/settings-lab-1.0.0.jar`. Log Maven không cố định giữa các máy.
+The Maven command uses the **same two settings files** as when inspecting effective settings. When online and able to download plugins, Maven compiles `App.java`, produces `target/classes/com/example/settingslab/App.class`, and packages `target/settings-lab-1.0.0.jar`. Maven logs vary across machines.
 
-Stdout **chính xác** của lệnh Java:
+**Exact** stdout of the Java command:
 
 ```text
 Maven settings lab OK
 ```
 
-Nếu bạn không muốn tạo local repository mới trong thư mục `~/.m2`, có thể dùng đường dẫn demo riêng phù hợp với hệ điều hành. Đừng vô tình đổi hay xóa local repository thật đang được các project khác sử dụng.
+If you prefer not to create a new local repository under `~/.m2`, use a separate demo path appropriate for your OS. Do not accidentally alter or delete the real local repository used by other projects.
 
-### 5.7. Thử thấy ngay tác động của ưu tiên user
+### 5.7. Immediately Observing User Precedence
 
-Tạm đổi `<offline>false</offline>` trong **user-demo.xml** thành `<offline>true</offline>`, rồi chạy lại goal effective settings. Giá trị hiển thị sẽ đổi thành `offline=true`. Khi offline, Maven chỉ có thể sử dụng những plugin/dependency đã có trong local repository đã chọn; nếu chưa được cache đủ, một số goal có thể fail. Sửa lại `false` sau thí nghiệm.
+Temporarily change `<offline>false</offline>` in **user-demo.xml** to `<offline>true</offline>`, then re-run the effective settings goal. The displayed value will change to `offline=true`. When offline, Maven can only use plugins/dependencies already cached in the selected local repository; if not sufficiently cached, some goals may fail. Restore `false` after the experiment.
 
-Tiếp đó, thử xóa **chỉ phần tử `<interactiveMode>false</interactiveMode>`** ở global demo. Effective settings sẽ trở về giá trị mặc định hoặc giá trị đang được áp dụng từ nguồn khác, nếu có. Thử nghiệm này giúp phân biệt **override** với **fallback**.
+Next, try deleting **only the `<interactiveMode>false</interactiveMode>` element** from the global demo. Effective settings will revert to the default or a value applied from another source, if any. This experiment helps distinguish **override** from **fallback**.
 
-## 6. Điều gì xảy ra khi có thêm mirror, server và profile ở cả hai cấp?
+## 6. What Happens When Mirrors, Servers, and Profiles Exist at Both Levels?
 
-Tình huống doanh nghiệp thường phức tạp hơn `offline` và `localRepository`:
+Enterprise setups are typically more complex than `offline` and `localRepository`:
 
-- Global settings của một image CI có mirror quản lý bởi tổ chức.
-- User settings của developer có proxy khi làm việc ở mạng khác.
-- Một số server credentials nằm trong user settings hoặc được cung cấp thông qua cơ chế bí mật của CI.
-- Các profiles định nghĩa nhiều repository cho các môi trường khác nhau.
-- CLI bật/tắt profile bằng `-P`; Maven Wrapper có thể dùng distribution khác.
+- Global settings on a CI image has an organization-managed mirror.
+- A developer's user settings has a proxy for working on a different network.
+- Some server credentials reside in user settings or are supplied via a CI secret mechanism.
+- Profiles define multiple repositories for different environments.
+- CLI enables/disables profiles with `-P`; Maven Wrapper may use a different distribution.
 
-Do đó, có thể thấy cùng repository chạy được trên máy A, nhưng máy B báo `401`, `403`, `Could not find artifact` hoặc có plugin không tải được.
+As a result, the same repository may build on machine A, while machine B reports `401`, `403`, `Could not find artifact`, or fails to download plugins.
 
-### 6.1. Ví dụ hai mirror có cùng `id`
+### 6.1. Example of Two Mirrors Sharing the Same `id`
 
-Nếu global và user cùng chứa `<mirror><id>company-mirror</id>...` nhưng khai báo URL khác nhau, hãy **đọc effective settings** để xác định cấu hình mirror nào thực sự được chọn. Không nhìn mỗi file global rồi kết luận Maven chắc chắn dùng URL của global. Trong mô hình hợp nhất hai cấp, user settings có ưu tiên khi xung đột, nhưng lựa chọn mirror **còn phụ thuộc `mirrorOf`, thứ tự/logic chọn mirror và các repository đang có**.
+If global and user both contain `<mirror><id>company-mirror</id>...` but declare different URLs, **inspect effective settings** to determine which mirror configuration is actually selected. Do not look only at the global file and assume Maven definitely uses global's URL. In the two-level merge model, user settings takes precedence on conflict, but mirror selection **also depends on `mirrorOf`, mirror order/selection logic, and present repositories**.
 
-Tương tự, các `server` với cùng `id` không đơn giản được “cộng password”; hãy xem mục kết quả và tính hợp lệ của credential theo phiên bản Maven. **Không bao giờ in rõ credential** để “kiểm tra merge” nếu chỉ cần biết ID hay URL.
+Similarly, `server` entries with the same `id` do not simply "combine passwords"; inspect the resulting entry and credential validity for your Maven version. **Never print credentials in plaintext** to "test merging" when all you need is the ID or URL.
 
-### 6.2. Profile trong settings là cấu hình môi trường, không thay toàn bộ project
+### 6.2. Profiles in Settings Are Environment Config, Not a Full Project Replacement
 
-Một profile trong user settings có thể bổ sung repository nội bộ chỉ cho máy có quyền truy cập. Một profile trong global settings có thể áp dụng cho toàn bộ build agents. Nhưng việc profile nào đang active còn phải xét `<activeProfiles>`, điều kiện kích hoạt và CLI `-P`. Dùng:
+A profile in user settings can add an internal repository only for machines with access. A profile in global settings can apply across all build agents. Yet which profiles are active also depends on `<activeProfiles>`, activation conditions, and CLI `-P`. Use:
 
 ```bash
 mvn help:active-profiles
 mvn help:effective-pom
 ```
 
-để kiểm tra profile đang hiệu lực và POM kết quả **khi dự án load được**. Các lệnh này hỗ trợ giải thích build nhưng không thay thế `help:effective-settings` cho mục đích xem hai file settings đã hợp nhất thế nào.
+to inspect active profiles and the resulting POM **when the project can be loaded**. These commands help explain a build, but do not replace `help:effective-settings` for inspecting how the two settings files merged.
 
-### 6.3. Đừng đặt secrets trong POM hoặc repo chung
+### 6.3. Never Put Secrets in POMs or Shared Repos
 
-POM là tài sản dự án và thường được commit; password của user/CI thì không. Ngay cả khi sử dụng mã hóa password của Maven, vẫn phải bảo vệ các file liên quan và quyền trên tài khoản build, không chia sẻ token hoặc file đã giải mã.
+The POM is a project asset and is usually committed; user/CI passwords are not. Even when using Maven password encryption, you must still protect the related files and build account permissions, and never share tokens or decrypted files.
 
-Maven Help Plugin ẩn password theo mặc định trong `help:effective-settings`. Dù vậy, output vẫn có thể chứa **địa chỉ kho nội bộ, tên tài khoản, đường dẫn home và thông tin hạ tầng**. Không đăng nguyên log, ảnh chụp hoặc effective settings lên issue công khai trước khi lọc dữ liệu nhạy cảm.
+Maven Help Plugin hides passwords by default in `help:effective-settings`. Even so, the output can still contain **internal repository addresses, usernames, home paths, and infrastructure details**. Never post raw logs, screenshots, or effective settings to public issues before redacting sensitive data.
 
-## 7. Các lỗi điển hình và quy trình chẩn đoán
+## 7. Typical Errors and Diagnostic Workflow
 
-| Hiện tượng | Nên kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Đã sửa `~/.m2/settings.xml` nhưng Maven không đổi hành vi | Có dùng `-s`, Maven Wrapper, CI user khác, IDE Maven distribution khác hoặc file chưa lưu không? |
-| Không tìm thấy `settings.xml` trong `~/.m2` | File này không bắt buộc phải tồn tại; Maven có thể đang dùng global/defaults |
-| Local repository không phải `~/.m2/repository` | Xem effective `localRepository`, CLI/system config hoặc user settings override |
-| Build thất bại do “offline” dù có mạng | Kiểm tra effective `offline` và cờ CLI `-o` |
-| Build máy A tải được artifact, máy B báo `401/403` | Kiểm tra `servers/id`, repository/mirror ID, credentials, mạng và quyền |
-| Maven dùng repository URL khác POM | Kiểm tra `mirrors` và `mirrorOf` trong effective settings |
-| Dependency tải được nhưng plugin không tải được | Kiểm tra cả `repositories` và `pluginRepositories`/mirror, không giả định chúng giống nhau |
-| `-gs` đã đổi nhưng mirror cũ vẫn xuất hiện | Có thể user settings đang override hoặc cung cấp mirror riêng; xem effective settings |
-| Profile trong settings không có tác dụng | Kiểm tra `activeProfiles`, điều kiện activation, `-P` và tên profile |
-| Chạy `help:effective-settings` báo không tải được plugin | Help Plugin cũng cần được phân giải từ repository/cache; kiểm tra offline, mirror, proxy và quyền |
-| Dùng Maven 4 nhưng kết quả khác ví dụ Maven 3 | Kiểm tra `mvn -version`, project settings/CLI và tài liệu của version đang chạy |
+| Edited `~/.m2/settings.xml` but Maven behavior did not change | Is `-s`, Maven Wrapper, another CI user, a different IDE Maven distribution, or an unsaved file being used? |
+| `settings.xml` not found in `~/.m2` | This file is optional; Maven may be using global/defaults |
+| Local repository is not `~/.m2/repository` | Check effective `localRepository`, CLI/system config, or user settings override |
+| Build fails as "offline" despite network access | Check effective `offline` and CLI `-o` flag |
+| Machine A downloads artifacts, machine B gets `401/403` | Check `servers/id`, repository/mirror ID, credentials, network, and permissions |
+| Maven uses a repository URL different from the POM | Check `mirrors` and `mirrorOf` in effective settings |
+| Dependencies download but plugins fail to download | Check both `repositories` and `pluginRepositories`/mirrors; do not assume they are identical |
+| Changed `-gs` but old mirror still appears | User settings may be overriding or supplying its own mirror; check effective settings |
+| Settings profile has no effect | Check `activeProfiles`, activation conditions, `-P`, and profile name |
+| Running `help:effective-settings` fails to download plugin | Help Plugin must also be resolved from repository/cache; check offline, mirror, proxy, and permissions |
+| Using Maven 4 gives different results from Maven 3 examples | Check `mvn -version`, project settings/CLI, and documentation for the running version |
 
-Quy trình tối thiểu:
+Minimal workflow:
 
-1. **Xác định môi trường thật:** chạy `mvn -version` hoặc `./mvnw -version`, xác nhận Maven distribution và JDK.
-2. **Xác định hai settings được chọn:** có `-s`/`-gs` trong terminal, IDE, CI, `MAVEN_ARGS` hoặc `.mvn/maven.config` không?
-3. **Xem effective settings:** dùng `mvn help:effective-settings -DshowPasswords=false` (hoặc dạng gọi plugin đầy đủ như mục 5) và tìm `localRepository`, `offline`, `mirrors`, `servers`, `profiles`.
-4. **Xem active profiles/effective POM:** dùng `help:active-profiles` và `help:effective-pom` khi cần hiểu repository/dependency cấu hình của dự án.
-5. **Đọc lỗi thật:** `401/403` cần xem auth/quyền, timeout cần xem network/proxy, “not found” cần xem repository/tọa độ, offline cần xem cache/chế độ chạy.
-6. **Giữ thay đổi nhỏ và kiểm chứng lại:** thay đúng file/ID có lỗi, chạy lại goal và xác nhận effective settings; không xóa cả `.m2` hoặc bỏ kiểm tra bảo mật chỉ để thử.
+1. **Identify the real environment:** run `mvn -version` or `./mvnw -version` to confirm the Maven distribution and JDK.
+2. **Identify the two selected settings:** are `-s`/`-gs` present in the terminal, IDE, CI, `MAVEN_ARGS`, or `.mvn/maven.config`?
+3. **Inspect effective settings:** run `mvn help:effective-settings -DshowPasswords=false` (or the full plugin invocation from Section 5) and check `localRepository`, `offline`, `mirrors`, `servers`, and `profiles`.
+4. **Inspect active profiles/effective POM:** run `help:active-profiles` and `help:effective-pom` when you need to understand project repository/dependency configuration.
+5. **Read the actual error:** `401/403` points to auth/permissions, timeouts point to network/proxy, "not found" points to repository/coordinates, and offline points to cache/run mode.
+6. **Keep changes small and re-verify:** fix the specific faulty file/ID, re-run the goal, and confirm effective settings; do not wipe all of `.m2` or disable security checks just to test.
 
-### Ghi chú về `-s`, `-gs` và các biến môi trường
+### Notes on `-s`, `-gs`, and Environment Variables
 
-- `-s path/to/settings.xml` chỉ chọn **user settings thay thế**, không tự nói rằng global settings biến mất.
-- `-gs path/to/global-settings.xml` chỉ chọn **global settings thay thế**, không tự nói rằng user settings bị bỏ qua.
-- `-o` (offline) là tùy chọn dòng lệnh; giá trị runtime có thể chịu ảnh hưởng CLI ngoài nội dung XML.
-- `MAVEN_OPTS` chủ yếu dùng để truyền tham số khởi chạy JVM của Maven; không đồng nghĩa với XML settings và không trực tiếp là chỗ thay `-s` theo cú pháp JVM. Với Maven 3.9+, `MAVEN_ARGS` là nơi có thể chứa các đối số Maven; cần xem phiên bản đang dùng.
-- `${user.home}` và `${env.HOME}` là ví dụ interpolation Maven có thể hỗ trợ trong settings. **Properties khai báo ngay trong settings profile không được sử dụng để nội suy giá trị của chính settings file** theo hướng dẫn chính thức.
+- `-s path/to/settings.xml` only selects an **alternative user settings**, and does not mean global settings disappears.
+- `-gs path/to/global-settings.xml` only selects an **alternative global settings**, and does not mean user settings is ignored.
+- `-o` (offline) is a command-line option; runtime values can be affected by CLI flags beyond the XML content.
+- `MAVEN_OPTS` is primarily for passing JVM startup flags to Maven; it is not synonymous with XML settings and is not a direct place to pass `-s` as JVM syntax. In Maven 3.9+, `MAVEN_ARGS` can hold Maven arguments; check the version in use.
+- `${user.home}` and `${env.HOME}` are examples of interpolation Maven can support in settings. **Properties declared directly inside a settings profile are not used to interpolate values within the settings file itself** per official guidance.
 
-## 8. Kết luận và bài tập tự đánh giá
+## 8. Conclusion and Self-Assessment Exercises
 
-**Tóm lại:** Global settings tạo điểm bắt đầu cho một bản cài Maven; user settings bổ sung hoặc override theo ngữ nghĩa merge, với **user là bên ưu tiên khi xung đột**; effective settings là kết quả cần kiểm tra. POM vẫn chịu trách nhiệm mô tả dự án, và không nên nhét secrets/đường dẫn riêng của developer vào POM.
+**Summary:** Global settings establishes a baseline for a Maven installation; user settings adds to or overrides it according to merge semantics, with **user taking precedence on conflicts**; effective settings is the result to inspect. The POM remains responsible for describing the project, and developer-specific secrets or paths should not be stuffed into the POM.
 
-**Bài tập A — dự đoán rồi kiểm chứng:** với `global-demo.xml` chứa `offline=true`, `interactiveMode=false` và `user-demo.xml` chứa `offline=false`, hãy dự đoán effective settings. Chạy `help:effective-settings` để kiểm chứng từng giá trị.
+**Exercise A — Predict then verify:** with `global-demo.xml` containing `offline=true`, `interactiveMode=false` and `user-demo.xml` containing `offline=false`, predict the effective settings. Run `help:effective-settings` to verify each value.
 
-**Bài tập B — đổi local repository:** thay `localRepository` trong user-demo thành một thư mục khác, chạy lại effective settings và build; quan sát Maven có thể phải tải plugin/artifact lần đầu vì kho local mới rỗng.
+**Exercise B — Change local repository:** change `localRepository` in `user-demo` to another directory, re-run effective settings and build; observe that Maven may have to download plugins/artifacts on the first run because the new local repository is empty.
 
-**Bài tập C — phân biệt file được chọn:** bỏ `-s` khi gọi Maven và so sánh effective settings. Kết quả sẽ phụ thuộc user settings thật của máy; đừng coi đây là một kết quả cố định cho mọi máy.
+**Exercise C — Distinguish the selected file:** omit `-s` when invoking Maven and compare effective settings. The result will depend on the machine's real user settings; do not assume a fixed output across every machine.
 
-**Bài tập D — lý giải vấn đề CI:** một developer có credentials cho `company-mirror` ở user settings, runner không có, cùng POM lại build khác kết quả. Hãy giải thích vì sao đây là vấn đề **môi trường/settings**, không thể giải quyết chỉ bằng việc sửa `groupId` hay `artifactId` trong POM.
+**Exercise D — Explain a CI issue:** a developer has credentials for `company-mirror` in user settings while the runner does not, so the same POM yields different build outcomes. Explain why this is an **environment/settings** issue that cannot be solved merely by editing `groupId` or `artifactId` in the POM.
 
-**Câu hỏi cuối bài:**
+**End-of-lesson questions:**
 
-- Hai đường dẫn mặc định của `settings.xml` trong Maven 3 là gì?
-- File nào ưu tiên khi global và user cùng khai báo `offline`?
-- Vì sao cần `help:effective-settings` thay vì chỉ đọc một file?
-- `-s` và `-gs` khác nhau thế nào?
-- Settings profile có thể chứa những nhóm cấu hình nào, và điều gì nên nằm trong parent POM?
-- Vì sao không nên đưa password lên Git ngay cả khi cấu hình đang hoạt động tốt?
-- Khi dùng Maven Wrapper hoặc CI, điều gì khiến global/user settings thực tế khác với terminal cá nhân?
+- What are the two default `settings.xml` paths in Maven 3?
+- Which file takes precedence when both global and user declare `offline`?
+- Why is `help:effective-settings` needed instead of reading just one file?
+- How do `-s` and `-gs` differ?
+- Which configuration groups can a settings profile contain, and what should belong in a parent POM?
+- Why should passwords never be pushed to Git even when the configuration works?
+- When using Maven Wrapper or CI, what causes the actual global/user settings to differ from a personal terminal?
 
-### Tài liệu Maven chính thức
+### Official Maven Documentation
 
-- [Maven Settings Reference — vị trí, cấu trúc và quy tắc hợp nhất](https://maven.apache.org/settings.html)
-- [Configuring Maven — các lớp cấu hình và Maven arguments](https://maven.apache.org/configure.html)
+- [Maven Settings Reference — locations, structure, and merge rules](https://maven.apache.org/settings.html)
+- [Configuring Maven — configuration layers and Maven arguments](https://maven.apache.org/configure.html)
 - [Guide to Configuring Maven — project, installation, user](https://maven.apache.org/guides/mini/guide-configuring-maven.html)
-- [Maven Help Plugin — help:effective-settings và an toàn password](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html)
-- [Introduction to Build Profiles — profile trong POM/settings](https://maven.apache.org/guides/introduction/introduction-to-profiles.html)
-- [Maven CLI Options Reference — -s và -gs](https://maven.apache.org/ref/3-LATEST/maven-embedder/cli.html)
+- [Maven Help Plugin — help:effective-settings and password safety](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html)
+- [Introduction to Build Profiles — profiles in POM/settings](https://maven.apache.org/guides/introduction/introduction-to-profiles.html)
+- [Maven CLI Options Reference — -s and -gs](https://maven.apache.org/ref/3-LATEST/maven-embedder/cli.html)

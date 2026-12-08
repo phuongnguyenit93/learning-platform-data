@@ -1,44 +1,44 @@
-# Ví dụ theo kịch bản
+# Scenario-Based Examples
 
-Một ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL) được tạo ra để diễn đạt một nhóm vấn đề trong một miền cụ thể. Người học có thể hiểu cú pháp riêng lẻ, nhưng để sử dụng DSL hiệu quả cần biết cách kết hợp type, expression, rule, query, workflow, event và API thành một giải pháp hoàn chỉnh. **Ví dụ theo kịch bản** giúp kết nối những khái niệm đó với nhu cầu thực tế: bắt đầu từ yêu cầu nghiệp vụ, mô hình hóa dữ liệu, viết chương trình DSL, xác định cách thực thi và kiểm tra kết quả.
+A Domain-Specific Language (DSL) is created to express a group of problems within a particular domain. Learners may understand individual syntax elements, yet to use a DSL effectively they need to know how to combine types, expressions, rules, queries, workflows, events, and APIs into a complete solution. **Scenario-based examples** connect those concepts to practical needs: starting from business requirements, modeling data, writing the DSL program, determining execution behavior, and verifying results.
 
-Một kịch bản tốt không chỉ đưa ra đoạn mã mẫu. Nó giải thích bối cảnh, dữ liệu đầu vào, quy tắc cần biểu đạt, quyết định thiết kế, kết quả mong đợi và các trường hợp biên. Người học cần thấy vì sao một cấu trúc DSL phù hợp với vấn đề, điều gì xảy ra khi dữ liệu thay đổi và cách kiểm thử để tránh hành vi ngoài dự kiến.
+A good scenario does not merely present a sample snippet. It explains the context, input data, rules to express, design decisions, expected outcomes, and edge cases. Learners need to see why a DSL construct fits the problem, what happens when data changes, and how to test to avoid unexpected behavior.
 
-Các ví dụ trong bài sử dụng cú pháp minh họa. Một DSL thực tế có thể dùng từ khóa, kiểu dữ liệu hoặc cách khai báo khác. Mục tiêu là học cách phân tích vấn đề và ánh xạ nó sang các thành phần của DSL, không ghi nhớ máy móc một cú pháp duy nhất.
+The examples in this lesson use illustrative syntax. An actual DSL may use different keywords, data types, or declaration forms. The goal is to learn how to analyze a problem and map it onto DSL components, rather than mechanically memorizing a single syntax.
 
-Bài học trình bày phương pháp đọc và xây dựng kịch bản, sau đó đi qua các tình huống về định giá, validation, truy vấn và báo cáo, workflow phê duyệt, xử lý event, policy truy cập, sinh tài liệu và chuyển đổi dữ liệu. Cuối cùng là cách kiểm thử, mở rộng và tự xây dựng kịch bản mới.
+This lesson presents an approach to reading and building scenarios, then walks through scenarios covering pricing, validation, querying and reporting, approval workflows, event processing, access policies, document generation, and data transformation. Finally, it covers how to test, extend, and create new scenarios yourself.
 
-## 1. Cách tiếp cận một kịch bản DSL
+## 1. How to Approach a DSL Scenario
 
-Trước khi viết DSL, hãy chuyển yêu cầu tự nhiên thành một mô hình có thể kiểm tra.
+Before writing DSL code, translate natural-language requirements into a testable model.
 
-### 1.1. Đọc yêu cầu nghiệp vụ
+### 1.1. Reading Business Requirements
 
-Một yêu cầu thường chứa:
-- Actor: ai thực hiện hoặc sử dụng chức năng.
-- Input: dữ liệu đầu vào.
-- Rule: điều kiện hoặc công thức.
-- Action: việc hệ thống cần thực hiện.
-- Output: kết quả cần tạo.
-- Constraint: giới hạn và điều kiện hợp lệ.
-- Exception: trường hợp từ chối hoặc lỗi.
-- Audit: thông tin cần lưu lại.
+A requirement typically contains:
+- Actor: who performs or uses the feature.
+- Input: incoming data.
+- Rule: condition or formula.
+- Action: what the system needs to do.
+- Output: result to produce.
+- Constraint: limits and validity conditions.
+- Exception: rejection or error cases.
+- Audit: information that must be recorded.
 
-Ví dụ yêu cầu “khách hàng hạng Gold được giảm 10% cho đơn hàng từ 500.000 đồng, nhưng không áp dụng cho sản phẩm đang giảm giá” có thể phân tích:
+For example, the requirement "Gold tier customers receive a 10% discount on orders from 500,000 VND, excluding items already on sale" can be analyzed as:
 
-| Thành phần | Nội dung |
+| Component | Content |
 | --- | --- |
-| Actor | Hệ thống tính giá |
-| Input | Hạng khách hàng, tổng tiền, danh sách sản phẩm |
-| Rule | Gold, tổng tiền đạt ngưỡng, không có sản phẩm đã giảm |
-| Action | Tính discount |
-| Output | Số tiền giảm và tổng sau giảm |
-| Constraint | Không giảm vượt tổng tiền |
-| Exception | Input thiếu hoặc số tiền âm |
+| Actor | Pricing system |
+| Input | Customer tier, total amount, list of items |
+| Rule | Gold, total amount reaches threshold, no already-discounted items |
+| Action | Calculate discount |
+| Output | Discount amount and total after discount |
+| Constraint | Discount must not exceed order total |
+| Exception | Missing input or negative amount |
 
-### 1.2. Xác định mô hình dữ liệu
+### 1.2. Defining the Data Model
 
-Không bắt đầu từ cú pháp. Hãy xác định entity, record, enum và kiểu dữ liệu cần dùng.
+Do not start from syntax. Identify the entities, records, enums, and data types needed.
 
 ~~~text
 enum CustomerTier {
@@ -61,36 +61,36 @@ record Order {
 }
 ~~~
 
-Mô hình dữ liệu giúp type checker kiểm tra field và expression, đồng thời làm rõ các giá trị có thể null hoặc nằm trong miền nào.
+The data model helps the type checker verify fields and expressions while clarifying which values may be null or fall within specific domains.
 
-### 1.3. Tách điều kiện, phép tính và hành động
+### 1.3. Separating Conditions, Computations, and Actions
 
-Một kịch bản có thể có ba nhóm logic:
-- Điều kiện quyết định một rule có áp dụng hay không.
-- Phép tính tạo ra giá trị.
-- Hành động làm thay đổi hệ thống hoặc gọi service.
+A scenario may have three groups of logic:
+- Conditions deciding whether a rule applies.
+- Computations producing values.
+- Actions mutating the system or calling services.
 
-Nếu DSL hỗ trợ expression thuần, hãy dùng expression cho điều kiện và phép tính. Side effect nên đi qua action hoặc capability được kiểm soát.
+If the DSL supports pure expressions, use expressions for conditions and computations. Side effects should go through controlled actions or capabilities.
 
-### 1.4. Xác định kết quả mong đợi
+### 1.4. Defining Expected Results
 
-Ví dụ cần có input cụ thể và output cụ thể. Nếu chỉ viết một đoạn DSL mà không cho biết kết quả, người học khó biết chương trình có hoạt động đúng không.
+Examples need concrete inputs and concrete outputs. Writing a DSL snippet without specifying the result makes it hard for learners to know whether the program works correctly.
 
-### 1.5. Liệt kê trường hợp biên
+### 1.5. Listing Edge Cases
 
-Ít nhất hãy xem xét:
-- Input rỗng.
-- Giá trị null.
-- Giá trị bằng ngưỡng.
-- Giá trị ngay dưới và ngay trên ngưỡng.
-- Duplicate.
-- Sai kiểu.
-- Quyền không đủ.
-- Timeout hoặc dependency lỗi.
+At minimum, consider:
+- Empty input.
+- Null values.
+- Values equal to thresholds.
+- Values immediately below and above thresholds.
+- Duplicates.
+- Type mismatches.
+- Insufficient permissions.
+- Timeouts or dependency failures.
 
-### 1.6. Vòng đời thực thi
+### 1.6. Execution Lifecycle
 
-Một kịch bản thường đi qua:
+A scenario typically goes through:
 
 ~~~text
 Requirement
@@ -117,23 +117,23 @@ Expected Result
 Tests and Diagnostics
 ~~~
 
-Việc hiểu pipeline giúp phân biệt lỗi cú pháp, lỗi kiểu, lỗi validation và lỗi runtime.
+Understanding this pipeline helps distinguish syntax errors, type errors, validation errors, and runtime errors.
 
-## 2. Kịch bản 1: Tính giá và giảm giá đơn hàng
+## 2. Scenario 1: Order Pricing and Discounts
 
-Kịch bản định giá phù hợp để học record, enum, expression, điều kiện, hàm và kiểm thử boundary value.
+The pricing scenario is well suited for learning records, enums, expressions, conditionals, functions, and boundary-value testing.
 
-### 2.1. Yêu cầu
+### 2.1. Requirements
 
-Một cửa hàng có chính sách:
-- Khách hàng GOLD được giảm 10%.
-- Khách hàng SILVER được giảm 5%.
-- STANDARD không được giảm theo hạng.
-- Đơn từ 1.000.000 đồng được giảm thêm 3%.
-- Sản phẩm đã có khuyến mại không được tính vào ưu đãi theo hạng.
-- Tổng giảm không vượt tổng giá trị đơn.
+A store has the following policy:
+- GOLD customers receive a 10% discount.
+- SILVER customers receive a 5% discount.
+- STANDARD receives no tier discount.
+- Orders from 1,000,000 VND receive an additional 3% discount.
+- Items already under a promotion are excluded from the tier discount.
+- Total discount cannot exceed the order's total value.
 
-### 2.2. Mô hình dữ liệu
+### 2.2. Data Model
 
 ~~~text
 enum CustomerTier {
@@ -156,7 +156,7 @@ record Order {
 }
 ~~~
 
-### 2.3. Hàm tính tổng tiền
+### 2.3. Total Calculation Functions
 
 ~~~text
 function lineTotal(item: Item): Decimal {
@@ -168,9 +168,9 @@ function orderTotal(order: Order): Decimal {
 }
 ~~~
 
-Nếu DSL không có lambda hoặc aggregate, có thể dùng cú pháp collection operation khác. Điều quan trọng là tổng tiền được tính từ quantity và unitPrice theo kiểu Decimal.
+If the DSL lacks lambdas or aggregates, another collection operation syntax can be used. What matters is calculating totals from quantity and unitPrice using the Decimal type.
 
-### 2.4. Xác định tỷ lệ giảm theo hạng
+### 2.4. Determining the Tier Discount Rate
 
 ~~~text
 function tierRate(tier: CustomerTier): Decimal {
@@ -186,9 +186,9 @@ function tierRate(tier: CustomerTier): Decimal {
 }
 ~~~
 
-Hàm này là expression thuần: cùng input sẽ luôn trả cùng kết quả.
+This function is a pure expression: the same input always returns the same result.
 
-### 2.5. Loại sản phẩm đã có khuyến mại
+### 2.5. Excluding Already-Promoted Items
 
 ~~~text
 function eligibleSubtotal(order: Order): Decimal {
@@ -198,9 +198,9 @@ function eligibleSubtotal(order: Order): Decimal {
 }
 ~~~
 
-Chỉ phần subtotal đủ điều kiện được dùng để tính ưu đãi theo hạng. Điều này tránh áp dụng hai chương trình lên cùng một sản phẩm nếu chính sách không cho phép.
+Only the eligible subtotal is used to compute the tier discount. This avoids stacking two promotions on the same item when policy disallows it.
 
-### 2.6. Tính kết quả
+### 2.6. Computing the Result
 
 ~~~text
 record PriceResult {
@@ -231,7 +231,7 @@ function calculatePrice(order: Order): PriceResult {
 }
 ~~~
 
-### 2.7. Ví dụ đầu vào
+### 2.7. Sample Input
 
 ~~~text
 Order {
@@ -244,9 +244,9 @@ Order {
 }
 ~~~
 
-Tổng trước giảm là 900.000 đồng. Subtotal đủ điều kiện theo hạng là 400.000 đồng. Vì tổng đơn chưa đạt 1.000.000 đồng, ưu đãi theo hạng là 40.000 đồng và ưu đãi theo ngưỡng đơn hàng là 0.
+The pre-discount total is 900,000 VND. The eligible subtotal for the tier discount is 400,000 VND. Because the order total has not reached 1,000,000 VND, the tier discount is 40,000 VND and the order-threshold discount is 0.
 
-Kết quả:
+Result:
 
 ~~~text
 PriceResult {
@@ -258,38 +258,38 @@ PriceResult {
 }
 ~~~
 
-### 2.8. Trường hợp biên
+### 2.8. Edge Cases
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Order không có item | Tổng tiền bằng 0 |
-| Quantity bằng 0 | Bị validation từ chối hoặc line total bằng 0 theo policy |
-| Unit price âm | Input không hợp lệ |
-| Tổng tiền đúng 1.000.000 | Được áp dụng ngưỡng nếu điều kiện là lớn hơn hoặc bằng |
-| Tất cả item đã khuyến mại | Tier discount bằng 0 |
-| Discount lớn hơn subtotal | Final total không âm |
+| Order with no items | Total amount equals 0 |
+| Quantity equals 0 | Rejected by validation or line total equals 0 per policy |
+| Negative unit price | Invalid input |
+| Total equals exactly 1,000,000 | Threshold applies if condition is greater-than-or-equal |
+| All items already discounted | Tier discount equals 0 |
+| Discount greater than subtotal | Final total is non-negative |
 
-### 2.9. Điều học được
+### 2.9. Takeaways
 
-Kịch bản này kết hợp type, record, enum, function, filter, aggregate và conditional expression. Nó cũng cho thấy chính sách nghiệp vụ cần được diễn đạt tách bạch: subtotal đủ điều kiện khác tổng đơn, và mỗi loại discount có thể dùng một cơ sở tính khác nhau.
+This scenario combines types, records, enums, functions, filters, aggregates, and conditional expressions. It also shows that business policies must be expressed distinctly: eligible subtotal differs from order total, and each discount type may use a different calculation basis.
 
-## 3. Kịch bản 2: Validation hồ sơ đăng ký
+## 3. Scenario 2: Business Registration Validation
 
-Validation DSL thường dùng để kiểm tra dữ liệu trước khi lưu hoặc chuyển sang bước tiếp theo.
+Validation DSLs are commonly used to check data before saving or proceeding to the next step.
 
-### 3.1. Yêu cầu
+### 3.1. Requirements
 
-Một hồ sơ đăng ký doanh nghiệp cần:
-- Có mã số thuế.
-- Có tên doanh nghiệp.
-- Email liên hệ hợp lệ.
-- Ngày thành lập không ở tương lai.
-- Vốn điều lệ lớn hơn 0.
-- Nếu loại hình là COMPANY thì phải có người đại diện.
+A business registration record requires:
+- A tax code.
+- A business name.
+- A valid contact email.
+- An establishment date not in the future.
+- Charter capital greater than 0.
+- If the business type is COMPANY, a legal representative is required.
 
-Một số lỗi là bắt buộc phải sửa; một số cảnh báo chỉ yêu cầu người dùng xác nhận.
+Some errors must block submission; some warnings only require user confirmation.
 
-### 3.2. Mô hình dữ liệu
+### 3.2. Data Model
 
 ~~~text
 enum BusinessType {
@@ -308,58 +308,58 @@ record Registration {
 }
 ~~~
 
-Dấu hỏi sau kiểu thể hiện field có thể null trong cú pháp minh họa.
+The question mark after a type indicates a nullable field in the illustrative syntax.
 
-### 3.3. Khai báo rule
+### 3.3. Declaring Rules
 
 ~~~text
 rule TAX_CODE_REQUIRED {
   when registration.taxCode == null
   severity ERROR
-  message "Mã số thuế là bắt buộc"
+  message "Tax code is required"
 }
 
 rule LEGAL_NAME_REQUIRED {
   when registration.legalName == null
     or trim(registration.legalName) == ""
   severity ERROR
-  message "Tên doanh nghiệp không được để trống"
+  message "Business name cannot be blank"
 }
 
 rule CAPITAL_POSITIVE {
   when registration.charterCapital == null
     or registration.charterCapital <= 0
   severity ERROR
-  message "Vốn điều lệ phải lớn hơn 0"
+  message "Charter capital must be greater than 0"
 }
 ~~~
 
-### 3.4. Rule có điều kiện
+### 3.4. Conditional Rules
 
 ~~~text
 rule REPRESENTATIVE_REQUIRED {
   when registration.businessType == COMPANY
     and registration.representativeName == null
   severity ERROR
-  message "Doanh nghiệp cần khai báo người đại diện"
+  message "Company registration must declare a representative"
 }
 ~~~
 
-Rule chỉ áp dụng khi loại hình là COMPANY. Với HOUSEHOLD, điều kiện này không tạo lỗi.
+This rule applies only when the type is COMPANY. For HOUSEHOLD, this condition produces no error.
 
-### 3.5. Validation theo thời gian
+### 3.5. Time-Based Validation
 
 ~~~text
 rule ESTABLISHED_DATE_NOT_FUTURE {
   when registration.establishedDate > executionContext.today
   severity ERROR
-  message "Ngày thành lập không thể ở tương lai"
+  message "Establishment date cannot be in the future"
 }
 ~~~
 
-Dùng execution context để truyền ngày hiện tại giúp test có thể tái lập. Nếu rule tự đọc đồng hồ hệ thống, cùng input có thể cho kết quả khác ở các thời điểm khác nhau.
+Passing the current date via an execution context makes tests reproducible. If rules read the system clock directly, the same input can yield different results at different times.
 
-### 3.6. Tập hợp kết quả validation
+### 3.6. Collecting Validation Results
 
 ~~~text
 record ValidationIssue {
@@ -375,11 +375,11 @@ record ValidationResult {
 }
 ~~~
 
-Một validator có thể chạy toàn bộ rule và trả nhiều issue thay vì dừng ở lỗi đầu tiên.
+A validator can execute all rules and return multiple issues instead of stopping at the first error.
 
-### 3.7. Ví dụ kết quả
+### 3.7. Sample Result
 
-Với hồ sơ thiếu taxCode, email sai định dạng và không có representativeName dù loại hình là COMPANY, kết quả có thể là:
+For a registration missing taxCode, with a malformed email, and missing representativeName despite businessType being COMPANY, the result may be:
 
 ~~~text
 ValidationResult {
@@ -392,34 +392,34 @@ ValidationResult {
 }
 ~~~
 
-### 3.8. Error và warning
+### 3.8. Errors and Warnings
 
-Không phải mọi rule đều phải chặn lưu:
-- ERROR: dữ liệu không thể được chấp nhận.
-- WARNING: dữ liệu có thể hợp lệ nhưng cần xem xét.
-- INFO: thông tin bổ sung.
+Not every rule needs to block saving:
+- ERROR: data cannot be accepted.
+- WARNING: data may be valid but needs review.
+- INFO: supplemental information.
 
-Workflow hoặc form UI có thể xử lý từng severity khác nhau.
+Workflows or form UIs can handle each severity differently.
 
-### 3.9. Điều học được
+### 3.9. Takeaways
 
-Kịch bản validation thể hiện cách biến yêu cầu thành các rule nhỏ, có code ổn định, severity và message. Rule nên độc lập, dễ test và không có side effect.
+The validation scenario demonstrates turning requirements into small, independent rules with stable codes, severities, and messages. Rules should be independent, easy to test, and free of side effects.
 
-## 4. Kịch bản 3: Truy vấn và tạo báo cáo doanh thu
+## 4. Scenario 3: Querying and Generating Revenue Reports
 
-Query DSL phù hợp khi cần chọn dữ liệu, lọc, join, grouping và projection.
+A query DSL is suitable for selecting data, filtering, joining, grouping, and projecting.
 
-### 4.1. Yêu cầu
+### 4.1. Requirements
 
-Báo cáo cần:
-- Chỉ lấy đơn hàng đã thanh toán.
-- Giới hạn trong một khoảng thời gian.
-- Nhóm theo cửa hàng.
-- Tính số đơn và doanh thu.
-- Sắp xếp theo doanh thu giảm dần.
-- Chỉ hiển thị 10 cửa hàng đứng đầu.
+The report must:
+- Include only paid orders.
+- Restrict to a time period.
+- Group by store.
+- Compute order count and revenue.
+- Sort by revenue descending.
+- Display only the top 10 stores.
 
-### 4.2. Mô hình
+### 4.2. Model
 
 ~~~text
 record Order {
@@ -448,9 +448,9 @@ order by revenue desc
 limit 10
 ~~~
 
-Khoảng thời gian dùng cận dưới inclusive và cận trên exclusive. Cách này giúp ghép các khoảng liền nhau mà không đếm trùng thời điểm ở ranh giới.
+The time range uses an inclusive lower bound and an exclusive upper bound. This lets adjacent periods concatenate without double-counting boundary timestamps.
 
-### 4.4. Join tên cửa hàng
+### 4.4. Joining Store Names
 
 ~~~text
 from Order as order
@@ -472,7 +472,7 @@ order by revenue desc
 limit 10
 ~~~
 
-### 4.5. Output type
+### 4.5. Output Type
 
 ~~~text
 record StoreRevenue {
@@ -483,35 +483,35 @@ record StoreRevenue {
 }
 ~~~
 
-### 4.6. Các vấn đề cần chú ý
+### 4.6. Considerations
 
-- Nếu paidAt null, record không thỏa điều kiện thời gian.
-- Nếu store không còn tồn tại, inner join loại đơn đó; left join có thể giữ nhưng storeName nullable.
-- Nếu có hoàn tiền, cần xác định revenue là gross hay net.
-- Nếu currency khác nhau, không cộng trực tiếp trước khi quy đổi.
-- Pagination cần sort key ổn định, có thể thêm storeId làm tie-breaker.
-- Query cần index phù hợp trên status, paidAt và storeId.
+- If paidAt is null, the record does not satisfy the time condition.
+- If a store no longer exists, an inner join excludes that order; a left join keeps it with a nullable storeName.
+- If refunds exist, clarify whether revenue is gross or net.
+- If currencies differ, do not sum directly before converting.
+- Pagination needs a stable sort key, potentially adding storeId as a tie-breaker.
+- The query needs appropriate indexes on status, paidAt, and storeId.
 
-### 4.7. Kiểm thử
+### 4.7. Testing
 
-Dùng dữ liệu nhỏ với kết quả tính tay:
-- Một cửa hàng có hai đơn đã thanh toán.
-- Một đơn pending.
-- Một đơn nằm ngoài khoảng.
-- Một đơn có paidAt null.
-- Hai cửa hàng có doanh thu bằng nhau.
+Use small data with hand-calculated results:
+- One store with two paid orders.
+- One pending order.
+- One order outside the time range.
+- One order with paidAt null.
+- Two stores with equal revenue.
 
-Kiểm tra cả số lượng và giá trị tổng hợp.
+Verify both counts and aggregated totals.
 
-## 5. Kịch bản 4: Workflow phê duyệt chi phí
+## 5. Scenario 4: Expense Approval Workflow
 
-Workflow DSL mô tả trạng thái, event, guard và action trong một quy trình kéo dài.
+A workflow DSL describes states, events, guards, and actions in a long-running process.
 
-### 5.1. Yêu cầu
+### 5.1. Requirements
 
-Nhân viên gửi yêu cầu thanh toán chi phí. Quản lý phê duyệt hoặc từ chối. Nếu số tiền vượt hạn mức quản lý, yêu cầu phải được chuyển đến giám đốc. Khi được phê duyệt cuối cùng, hệ thống tạo lệnh thanh toán.
+An employee submits an expense reimbursement request. A manager approves or rejects it. If the amount exceeds the manager's approval limit, the request must be escalated to a director. Upon final approval, the system initiates a payment order.
 
-### 5.2. Trạng thái
+### 5.2. States
 
 ~~~text
 DRAFT
@@ -540,7 +540,7 @@ context ExpenseRequest {
 }
 ~~~
 
-### 5.4. Transition
+### 5.4. Transitions
 
 ~~~text
 initial state DRAFT
@@ -579,47 +579,47 @@ transition PAYMENT_PENDING -> FAILED
   on payment.failed
 ~~~
 
-### 5.5. Guard và separation of duties
+### 5.5. Guards and Separation of Duties
 
-Guard có thể yêu cầu người phê duyệt không phải người tạo yêu cầu:
+A guard can require that the approver is not the requester:
 
 ~~~text
 when currentActor.id != request.employeeId
   and currentActor.hasRole("MANAGER")
 ~~~
 
-Danh tính actor phải đến từ security context đáng tin cậy của host. Không nhận role do client tự khai báo.
+Actor identity must come from the host's trusted security context. Never trust roles self-declared by the client.
 
-### 5.6. Action
+### 5.6. Actions
 
-Khi vào PAYMENT_PENDING, workflow có thể gọi payment service với idempotency key. Nếu event payment.succeeded được giao nhiều lần, runtime cần deduplicate để không ghi nhận thanh toán lặp.
+Upon entering PAYMENT_PENDING, the workflow can invoke the payment service with an idempotency key. If the payment.succeeded event is delivered multiple times, the runtime must deduplicate so the payment is not recorded twice.
 
-### 5.7. Timeout
+### 5.7. Timeouts
 
-Nếu quản lý không phản hồi trong thời hạn, workflow có thể:
-- Gửi reminder.
-- Escalate lên người quản lý cấp cao hơn.
-- Chuyển sang OVERDUE.
-- Giữ nguyên trạng thái và tạo task cho bộ phận vận hành.
+If the manager does not respond within the deadline, the workflow can:
+- Send a reminder.
+- Escalate to a higher-level manager.
+- Transition to OVERDUE.
+- Keep the current state and create an operations task.
 
-Timeout là một trigger độc lập, không phải một trạng thái tự động xuất hiện chỉ vì thời gian đã trôi qua.
+A timeout is an explicit independent trigger, not a state that appears automatically simply because time has passed.
 
-### 5.8. Điều học được
+### 5.8. Takeaways
 
-Kịch bản workflow cho thấy state mô tả giai đoạn, event kích hoạt chuyển tiếp, guard quyết định quyền hoặc điều kiện nghiệp vụ và action tạo side effect. Cần lưu state bền vững, xử lý event trùng và xác định retry.
+The workflow scenario shows that states represent stages, events trigger transitions, guards enforce permissions or business conditions, and actions produce side effects. Durable state persistence, duplicate event handling, and retry policies are required.
 
-## 6. Kịch bản 5: Phản ứng với event tồn kho
+## 6. Scenario 5: Reacting to Inventory Events
 
-Event-driven DSL mô tả cách hệ thống phản ứng với sự kiện được phát ra từ các thành phần khác.
+An event-driven DSL describes how a system reacts to events emitted by other components.
 
-### 6.1. Yêu cầu
+### 6.1. Requirements
 
-Khi số lượng tồn kho của sản phẩm xuống dưới mức an toàn:
-- Gửi cảnh báo cho người phụ trách.
-- Tạo đề nghị bổ sung hàng nếu chưa có đề nghị đang mở.
-- Không tạo đề nghị lặp khi cùng một event được giao nhiều lần.
+When a product's available inventory drops below the safety threshold:
+- Send an alert to the stock owner.
+- Create a replenishment draft if no open replenishment request exists.
+- Do not create duplicate requests when the same event is delivered multiple times.
 
-### 6.2. Event schema
+### 6.2. Event Schema
 
 ~~~text
 event InventoryLevelChanged {
@@ -650,34 +650,34 @@ do {
 
 ### 6.4. Idempotency
 
-Event ID giúp nhận biết delivery trùng. Nhưng chỉ lưu event ID sau khi side effect hoàn tất có thể tạo race hoặc mất đồng bộ. Có thể dùng inbox record trong cùng transaction với trạng thái xử lý, hoặc API action idempotent.
+Event IDs help detect duplicate deliveries. However, saving the event ID only after side effects finish can introduce race conditions or desynchronization. An inbox record in the same transaction as processing state, or idempotent action APIs, can be used.
 
-### 6.5. Event ordering
+### 6.5. Event Ordering
 
-Nếu event cũ đến sau event mới, rule không nên ghi đè mức tồn kho hiện tại bằng dữ liệu stale. Có thể dùng sequence number hoặc đọc snapshot mới từ inventory service.
+If an older event arrives after a newer event, the rule should not overwrite current inventory state with stale data. Use sequence numbers or read a fresh snapshot from the inventory service.
 
-### 6.6. Failure handling
+### 6.6. Failure Handling
 
-Nếu notification service lỗi:
-- Retry theo backoff.
-- Không tạo nhiều replenishment request.
-- Ghi execution status.
-- Đưa vào dead-letter sau số lần thử.
-- Cho phép operator replay có kiểm soát.
+If the notification service fails:
+- Retry with backoff.
+- Do not create multiple replenishment requests.
+- Record execution status.
+- Move to a dead-letter queue after max attempts.
+- Allow controlled operator replay.
 
-### 6.7. Điều học được
+### 6.7. Takeaways
 
-Kịch bản event giúp phân biệt event với command, dùng correlation và idempotency, xử lý duplicate, ordering và retry. DSL không nên giả định message chỉ được giao một lần.
+The event scenario helps distinguish events from commands, apply correlation and idempotency, and handle duplicates, ordering, and retries. A DSL must not assume messages are delivered only once.
 
-## 7. Kịch bản 6: Policy kiểm soát truy cập
+## 7. Scenario 6: Access Control Policy
 
-Policy DSL có thể biểu diễn quyết định cho phép hoặc từ chối một hành động dựa trên subject, resource, action và context.
+A policy DSL expresses decisions to allow or deny an action based on subject, resource, action, and context.
 
-### 7.1. Yêu cầu
+### 7.1. Requirements
 
-Nhân viên chỉ được xem hồ sơ khách hàng thuộc chi nhánh của mình. Quản lý chi nhánh được xem mọi hồ sơ trong chi nhánh. Nhân viên hỗ trợ có thể xem một số field đã mask.
+Employees may only view customer records belonging to their branch. Branch managers may view all records in their branch. Support staff may view a subset of masked fields.
 
-### 7.2. Mô hình policy
+### 7.2. Policy Model
 
 ~~~text
 record Subject {
@@ -721,13 +721,13 @@ policy customerRead {
 }
 ~~~
 
-### 7.4. Deny by default
+### 7.4. Deny by Default
 
-Nếu không có rule nào cho phép, quyết định là deny. Điều này tránh vô tình mở quyền khi thêm một role hoặc resource type mới.
+If no rule allows access, the decision is deny. This prevents accidentally granting access when a new role or resource type is introduced.
 
-### 7.5. Field-level policy
+### 7.5. Field-Level Policy
 
-Có thể quyết định field nào được trả về:
+It is possible to determine which fields are returned:
 
 ~~~text
 if subject.role == SUPPORT {
@@ -739,35 +739,35 @@ if subject.role == SUPPORT {
 }
 ~~~
 
-Tuy nhiên, masking và authorization cần được thực hiện tại service có thẩm quyền. Không dựa riêng vào UI hoặc projection do client điều khiển.
+However, masking and authorization must be enforced at an authoritative service. Do not rely solely on UI or client-controlled projections.
 
-### 7.6. Policy testing
+### 7.6. Policy Testing
 
-Tạo bảng kiểm thử theo subject, resource, action và expected decision. Kiểm tra cả quyền đúng chi nhánh, sai chi nhánh, subject bị khóa, role không xác định và default deny.
+Build a test matrix across subject, resource, action, and expected decision. Test same-branch access, cross-branch denial, disabled subjects, unknown roles, and default deny.
 
-### 7.7. Điều học được
+### 7.7. Takeaways
 
-Policy DSL cần semantics rõ về precedence, deny/allow, default behavior và trusted identity. Một policy sai có thể làm lộ dữ liệu nên cần versioning, audit và test theo ma trận.
+Policy DSLs require clear semantics for precedence, deny/allow rules, default behavior, and trusted identity. A flawed policy can leak data, so versioning, auditing, and matrix testing are essential.
 
-## 8. Kịch bản 7: Sinh tài liệu từ template
+## 8. Scenario 7: Generating Documents from Templates
 
-Template DSL giúp tạo email, hợp đồng, báo cáo hoặc tài liệu dựa trên dữ liệu có cấu trúc.
+A template DSL helps generate emails, contracts, reports, or documents from structured data.
 
-### 8.1. Yêu cầu
+### 8.1. Requirements
 
-Tạo xác nhận đơn hàng gồm:
-- Tên khách hàng.
-- Mã đơn.
-- Danh sách sản phẩm.
-- Tổng tiền.
-- Ngày dự kiến giao.
-- Lời nhắn theo ngôn ngữ của khách.
+Generate an order confirmation containing:
+- Customer name.
+- Order ID.
+- List of items.
+- Total amount.
+- Estimated delivery date.
+- Greeting in the customer's language.
 
 ### 8.2. Template
 
 ~~~text
 document OrderConfirmation {
-  title: "Xác nhận đơn hàng"
+  title: "Order Confirmation"
 
   section greeting {
     if customer.locale == "vi-VN" {
@@ -778,55 +778,55 @@ document OrderConfirmation {
   }
 
   section orderInfo {
-    text "Mã đơn: " + order.id
+    text "Order ID: " + order.id
     table order.items {
-      column "Sản phẩm" = item.name
-      column "Số lượng" = item.quantity
-      column "Thành tiền" = formatMoney(item.total, customer.locale)
+      column "Item" = item.name
+      column "Quantity" = item.quantity
+      column "Amount" = formatMoney(item.total, customer.locale)
     }
   }
 
   section summary {
-    text "Tổng tiền: " + formatMoney(order.total, customer.locale)
-    text "Dự kiến giao: " + formatDate(order.estimatedDelivery)
+    text "Total: " + formatMoney(order.total, customer.locale)
+    text "Estimated delivery: " + formatDate(order.estimatedDelivery)
   }
 }
 ~~~
 
 ### 8.3. Escaping
 
-Dữ liệu người dùng phải được escape theo output context. HTML text, HTML attribute, URL, JavaScript và SQL có quy tắc khác nhau. Không nối input chưa kiểm soát vào raw markup.
+User data must be escaped according to output context. HTML text, HTML attributes, URLs, JavaScript, and SQL have different rules. Never concatenate untrusted input into raw markup.
 
 ### 8.4. Localization
 
-Format ngày, số và tiền phụ thuộc locale và timezone. Nên truyền locale rõ trong context thay vì dựa vào cấu hình máy chạy.
+Date, number, and currency formatting depend on locale and timezone. Pass locale explicitly in context rather than relying on the host machine configuration.
 
-### 8.5. Template security
+### 8.5. Template Security
 
-Template chỉ nên đọc data được cấp. Không cho phép include file tùy ý, truy cập network hoặc gọi hàm host không giới hạn.
+Templates should only read provided data. Disallow arbitrary file includes, network access, or unrestricted host function calls.
 
-### 8.6. Output validation
+### 8.6. Output Validation
 
-Giới hạn kích thước tài liệu, số dòng bảng và độ sâu nested section. Kiểm tra output type và encoding trước khi gửi hoặc lưu.
+Limit document size, table row count, and nested section depth. Validate output type and encoding before sending or storing.
 
-### 8.7. Điều học được
+### 8.7. Takeaways
 
-Kịch bản template kết hợp data binding, conditional, iteration, formatting và output generation. Security phụ thuộc vào context escaping và giới hạn capability.
+The template scenario combines data binding, conditionals, iteration, formatting, and output generation. Security depends on context-aware escaping and capability restrictions.
 
-## 9. Kịch bản 8: Chuyển đổi dữ liệu giữa hai schema
+## 9. Scenario 8: Transforming Data Between Two Schemas
 
-Integration DSL thường ánh xạ dữ liệu từ hệ thống nguồn sang contract của hệ thống đích.
+An integration DSL typically maps data from a source system to a target system's contract.
 
-### 9.1. Yêu cầu
+### 9.1. Requirements
 
-Một hệ thống bán hàng gửi order theo schema cũ. Hệ thống kho nhận schema mới:
-- customerCode đổi thành customerId.
-- itemCode đổi thành sku.
-- quantity phải là số nguyên dương.
-- currency phải chuẩn hóa theo ISO code.
-- Trường ghi chú có thể null.
+A sales system sends orders in a legacy schema. The warehouse system expects a new schema:
+- customerCode becomes customerId.
+- itemCode becomes sku.
+- quantity must be a positive integer.
+- currency must be normalized to an ISO code.
+- note field may be null.
 
-### 9.2. Source và target schema
+### 9.2. Source and Target Schemas
 
 ~~~text
 record LegacyOrder {
@@ -873,34 +873,34 @@ mapping legacyToWarehouse(source: LegacyOrder): WarehouseOrder {
 }
 ~~~
 
-### 9.4. Validation và error handling
+### 9.4. Validation and Error Handling
 
-Nếu qty là 1,5 thì toIntegerExact phải báo lỗi thay vì âm thầm làm tròn. Nếu currency code không hợp lệ, mapping cần tạo diagnostic có source field để người dùng biết dữ liệu nào gây lỗi.
+If qty is 1.5, toIntegerExact must report an error instead of silently rounding. If the currency code is invalid, the mapping must produce a diagnostic including the source field so users know which field failed.
 
 ### 9.5. Versioning
 
-Schema nguồn và đích cần version. Khi hệ thống kho thêm field required, mapping cũ có thể không còn hợp lệ. Có thể duy trì nhiều mapping version hoặc migration theo lộ trình.
+Source and target schemas must be versioned. When the warehouse adds a required field, legacy mappings may become invalid. Multiple mapping versions or staged migrations can be maintained.
 
 ### 9.6. Idempotency
 
-Nếu message order được giao lại, target system cần nhận biết cùng order version hoặc event ID để không tạo bản ghi trùng.
+If an order message is redelivered, the target system must recognize the same order version or event ID to avoid creating duplicate records.
 
-### 9.7. Điều học được
+### 9.7. Takeaways
 
-Mapping DSL cần type conversion tường minh, validation, error location, schema version và idempotency. Không nên che giấu lỗi chuyển kiểu bằng default tùy tiện.
+Mapping DSLs require explicit type conversions, validation, error locations, schema versions, and idempotency. Do not hide conversion errors behind arbitrary defaults.
 
-## 10. Kịch bản 9: Tự động phân tuyến yêu cầu hỗ trợ
+## 10. Scenario 9: Automated Support Ticket Routing
 
-Một DSL rule có thể phân loại ticket và chọn queue phù hợp.
+A rule DSL can classify tickets and select the appropriate queue.
 
-### 10.1. Yêu cầu
+### 10.1. Requirements
 
-- Ticket về thanh toán được gửi đến nhóm Billing.
-- Ticket có mức độ khẩn cấp cao được ưu tiên.
-- Khách hàng VIP được ưu tiên trong cùng mức độ.
-- Ticket thiếu thông tin cần được chuyển đến queue bổ sung dữ liệu.
+- Billing tickets are routed to the Billing team.
+- Urgent tickets receive priority.
+- VIP customers receive priority within the same urgency level.
+- Tickets missing required details must go to a queue for collecting additional information.
 
-### 10.2. Mô hình
+### 10.2. Model
 
 ~~~text
 enum TicketCategory {
@@ -925,7 +925,7 @@ record Ticket {
 }
 ~~~
 
-### 10.3. Rule
+### 10.3. Rules
 
 ~~~text
 rule routeTicket(ticket: Ticket): QueueName {
@@ -951,19 +951,19 @@ rule routeTicket(ticket: Ticket): QueueName {
 
 ### 10.4. Precedence
 
-Thứ tự điều kiện là một phần của chính sách. Nếu ticket vừa BILLING vừa URGENT, ví dụ trên gửi đến BILLING vì điều kiện đó được xét trước. Nếu yêu cầu nghiệp vụ muốn URGENT có ưu tiên cao nhất, cần đổi thứ tự hoặc biểu diễn bằng priority score.
+Condition ordering is part of the policy. If a ticket is both BILLING and URGENT, the example above routes it to BILLING because that condition is checked first. If business requirements dictate that URGENT takes highest priority, reorder the checks or express priority using a score.
 
-### 10.5. Rule conflict
+### 10.5. Rule Conflicts
 
-Nếu các rule được khai báo độc lập và cùng match, DSL cần quy tắc:
+If rules are declared independently and match simultaneously, the DSL needs a conflict resolution rule:
 - First match.
 - Highest priority.
 - Collect all actions.
 - Reject ambiguity.
 
-Không để thứ tự file hoặc thứ tự load vô tình quyết định routing.
+Never let file order or load order accidentally decide routing.
 
-### 10.6. Kiểm thử bảng quyết định
+### 10.6. Decision Table Testing
 
 | Category | Priority | Tier | Required details | Queue |
 | --- | --- | --- | --- | --- |
@@ -972,22 +972,22 @@ Không để thứ tự file hoặc thứ tự load vô tình quyết định ro
 | GENERAL | LOW | GOLD | Yes | VIP_SUPPORT |
 | BILLING | HIGH | GOLD | No | NEED_INFO |
 
-### 10.7. Điều học được
+### 10.7. Takeaways
 
-Kịch bản routing cho thấy rule precedence, decision table và thứ tự đánh giá có thể làm thay đổi kết quả. Bảng quyết định giúp kiểm thử tổ hợp điều kiện rõ ràng hơn.
+The routing scenario shows that rule precedence, decision tables, and evaluation order change outcomes. Decision tables make testing combinations of conditions clearer.
 
-## 11. Kịch bản 10: Tính phí theo bậc và giới hạn
+## 11. Scenario 10: Tiered Pricing with Caps
 
-Một DSL công thức có thể mô tả biểu giá theo bậc, ví dụ phí lưu trữ hoặc phí sử dụng API.
+A formula DSL can describe tiered pricing, such as storage fees or API usage fees.
 
-### 11.1. Yêu cầu
+### 11.1. Requirements
 
-- 1.000 request đầu miễn phí.
-- Từ request 1.001 đến 10.000: 20 đồng mỗi request.
-- Trên 10.000: 12 đồng mỗi request vượt ngưỡng.
-- Phí tháng không vượt 500.000 đồng.
+- First 1,000 requests are free.
+- Requests 1,001 to 10,000: 20 VND per request.
+- Above 10,000: 12 VND per request above the threshold.
+- Monthly fee does not exceed 500,000 VND.
 
-### 11.2. Công thức
+### 11.2. Formula
 
 ~~~text
 function calculateMonthlyFee(requestCount: Integer): Decimal {
@@ -1000,40 +1000,40 @@ function calculateMonthlyFee(requestCount: Integer): Decimal {
 }
 ~~~
 
-### 11.3. Kiểm tra biên
+### 11.3. Boundary Checks
 
-| Request count | Phí |
+| Request count | Fee |
 | ---: | ---: |
 | 0 | 0 |
-| 1.000 | 0 |
-| 1.001 | 20 |
-| 10.000 | 180.000 |
-| 10.001 | 180.012 |
-| Rất lớn | Tối đa 500.000 |
+| 1,000 | 0 |
+| 1,001 | 20 |
+| 10,000 | 180,000 |
+| 10,001 | 180,012 |
+| Very large | Capped at 500,000 |
 
-Biến firstTier không ảnh hưởng rawFee vì bậc đầu miễn phí; nó có thể được bỏ nếu DSL không cần dùng. Trong ví dụ thực tế, nên giữ công thức đơn giản và tránh biến thừa.
+The variable firstTier does not affect rawFee because the first tier is free; it can be omitted if the DSL does not need it. In practice, keep formulas simple and avoid unused variables.
 
-### 11.4. Kiểu số
+### 11.4. Numeric Types
 
-Nếu tính tiền, dùng Decimal hoặc kiểu tiền tệ có precision rõ. Không dùng floating-point nhị phân nếu rounding có thể làm sai số tiền.
+When computing money, use Decimal or a currency type with clear precision. Avoid binary floating-point if rounding could introduce monetary discrepancies.
 
-### 11.5. Điều học được
+### 11.5. Takeaways
 
-Biểu giá theo bậc cần định nghĩa cận trên, cận dưới, inclusive/exclusive, rounding và cap. Hãy test ngay tại các điểm chuyển bậc.
+Tiered pricing requires defining upper bounds, lower bounds, inclusive/exclusive boundaries, rounding, and caps. Always test right at tier transition points.
 
-## 12. Kịch bản 11: Phân loại dữ liệu theo mức độ nhạy cảm
+## 12. Scenario 11: Classifying Data by Sensitivity Level
 
-Một DSL policy có thể gắn nhãn dữ liệu và quy định cách sử dụng.
+A policy DSL can label data and specify how it may be used.
 
-### 12.1. Yêu cầu
+### 12.1. Requirements
 
-- Dữ liệu công khai có thể hiển thị rộng.
-- Dữ liệu nội bộ chỉ dành cho nhân viên.
-- Dữ liệu bí mật cần role cụ thể.
-- Dữ liệu cá nhân cần mask khi dùng cho hỗ trợ.
-- Không xuất dữ liệu bí mật sang môi trường thử nghiệm.
+- Public data can be displayed broadly.
+- Internal data is restricted to employees.
+- Confidential data requires specific roles.
+- Personal data must be masked when used for support.
+- Do not export confidential data to test environments.
 
-### 12.2. Phân loại
+### 12.2. Classification
 
 ~~~text
 enum DataClass {
@@ -1066,7 +1066,7 @@ policy canExport(field: Field, target: Environment): Boolean {
 
 ### 12.4. Masking
 
-Một policy riêng có thể quyết định cách trình bày:
+A separate policy can govern presentation:
 
 ~~~text
 if field.classification == PERSONAL
@@ -1075,30 +1075,30 @@ if field.classification == PERSONAL
 }
 ~~~
 
-Không được coi masking là authorization thay thế. Một số dữ liệu vẫn có thể nhạy cảm ngay cả khi đã che một phần.
+Do not treat masking as a substitute for authorization. Some data remains sensitive even when partially obscured.
 
-### 12.5. Audit
+### 12.5. Auditing
 
-Ghi ai truy cập hoặc export, dữ liệu thuộc classification nào, mục đích, môi trường và policy version. Không log nguyên giá trị cá nhân nếu không cần.
+Log who accessed or exported data, its classification, purpose, environment, and policy version. Do not log raw personal values unnecessarily.
 
-### 12.6. Điều học được
+### 12.6. Takeaways
 
-Kịch bản phân loại dữ liệu cho thấy policy DSL có thể hỗ trợ data governance, nhưng enforcement cần nằm ở boundary đáng tin cậy. Không chỉ dựa vào quy tắc do client gửi.
+The data classification scenario shows that a policy DSL can support data governance, provided enforcement sits at a trusted boundary rather than relying on client-supplied rules.
 
-## 13. Kịch bản 12: Tạo workflow xử lý hoàn tiền
+## 13. Scenario 12: Building a Refund Processing Workflow
 
-Refund là ví dụ có side effect, trạng thái và compensation.
+Refunds illustrate side effects, state tracking, and compensation.
 
-### 13.1. Yêu cầu
+### 13.1. Requirements
 
-- Nhận yêu cầu hoàn tiền.
-- Kiểm tra đơn đã thanh toán.
-- Kiểm tra số tiền không vượt số tiền có thể hoàn.
-- Yêu cầu duyệt nếu số tiền lớn.
-- Gọi payment provider.
-- Ghi nhận kết quả và thông báo khách hàng.
+- Receive a refund request.
+- Verify the order was paid.
+- Verify the requested amount does not exceed the refundable balance.
+- Require approval if the amount is large.
+- Call the payment provider.
+- Record the outcome and notify the customer.
 
-### 13.2. Trạng thái
+### 13.2. States
 
 ~~~text
 REQUESTED
@@ -1150,31 +1150,31 @@ workflow refundRequest(request: RefundRequest) {
 }
 ~~~
 
-### 13.4. Kiểm tra nghiệp vụ
+### 13.4. Business Validation
 
-Validation cần kiểm tra:
-- Payment tồn tại.
-- Payment đã capture.
-- Refund amount dương.
-- Tổng refund hiện tại cộng refund mới không vượt amount đã capture.
-- Request thuộc đúng tenant.
-- Currency tương thích.
+Validation must verify:
+- Payment exists.
+- Payment has been captured.
+- Refund amount is positive.
+- Current refunds plus new refund do not exceed captured amount.
+- Request belongs to the correct tenant.
+- Currency is compatible.
 
-### 13.5. Idempotency và trạng thái không rõ
+### 13.5. Idempotency and Unknown State
 
-Nếu request timeout sau khi provider đã xử lý refund nhưng response không đến, không được gửi một refund mới với key khác. Dùng idempotency key ổn định và reconciliation query để xác định kết quả.
+If a request times out after the provider processed the refund but before the response arrives, never send a new refund with a different key. Use a stable idempotency key and a reconciliation query to determine the outcome.
 
-### 13.6. Compensation và manual review
+### 13.6. Compensation and Manual Review
 
-Nếu refund đã thành công nhưng ghi nhận nội bộ thất bại, không thể đơn giản gọi refund lần nữa. Cần reconcile trạng thái provider, ghi lại kết quả hoặc chuyển sang manual review.
+If the refund succeeded at the provider but internal recording failed, you cannot simply call refund again. Reconcile the provider's state, record the outcome, or route to manual review.
 
-### 13.7. Điều học được
+### 13.7. Takeaways
 
-Workflow có side effect cần state persistence, idempotency, timeout, retry và reconciliation. Lỗi mạng không đồng nghĩa thao tác nghiệp vụ chưa xảy ra.
+Workflows with side effects require state persistence, idempotency, timeouts, retries, and reconciliation. A network error does not mean the business operation did not happen.
 
-## 14. Kịch bản 13: Sinh schema từ mô hình DSL
+## 14. Scenario 13: Generating Schemas from a DSL Model
 
-Một DSL khai báo domain model có thể sinh JSON Schema, SQL DDL hoặc API contract.
+A DSL declaring domain models can generate JSON Schema, SQL DDL, or API contracts.
 
 ### 14.1. Model
 
@@ -1190,99 +1190,99 @@ entity Customer {
 
 ### 14.2. Target JSON Schema
 
-Một generator có thể tạo schema tương đương:
-- id là required.
-- name là string.
-- email có format email và unique metadata nếu target hỗ trợ.
-- createdAt là date-time.
-- status có enum và default.
+A generator can produce an equivalent schema:
+- id is required.
+- name is a string.
+- email has format email and unique metadata if supported by the target.
+- createdAt is date-time.
+- status has enum values and default.
 
 ### 14.3. Target SQL
 
-Generator SQL có thể tạo:
+A SQL generator can emit:
 - Primary key.
 - Not null.
 - Unique constraint.
 - Timestamp column.
 - Default value.
-- Index theo policy.
+- Indexes per policy.
 
-### 14.4. Mapping semantics
+### 14.4. Mapping Semantics
 
-Không phải mọi constraint đều có biểu diễn tương đương ở mọi target. Nếu JSON Schema không hỗ trợ một quy tắc cross-field, generator có thể cần extension hoặc diagnostic.
+Not every constraint has an equivalent representation in every target. If JSON Schema cannot express a cross-field rule, the generator may need an extension or emit a diagnostic.
 
 ### 14.5. Reproducibility
 
-Cùng model, generator version và target profile nên tạo output xác định. Lưu generator version và configuration trong artifact metadata.
+The same model, generator version, and target profile should yield deterministic output. Record generator version and configuration in artifact metadata.
 
-### 14.6. Điều học được
+### 14.6. Takeaways
 
-Kịch bản code generation cho thấy một mô hình logic có thể có nhiều target. Cần định nghĩa mapping semantics và báo rõ constraint không thể biểu diễn.
+The code generation scenario shows that one logical model can have multiple targets. Define mapping semantics and report constraints that cannot be represented.
 
-## 15. Cách đọc và so sánh các kịch bản
+## 15. How to Read and Compare Scenarios
 
-Các kịch bản có thể dùng chung một quy trình phân tích dù domain khác nhau.
+Scenarios can share a common analysis workflow despite differing domains.
 
-### 15.1. Xác định loại bài toán
+### 15.1. Identify Problem Type
 
-| Loại bài toán | Thành phần DSL thường dùng |
+| Problem Type | Common DSL Components |
 | --- | --- |
-| Công thức | Type, expression, function |
-| Validation | Rule, predicate, diagnostic |
-| Truy vấn | Source, filter, join, group, projection |
-| Workflow | State, event, transition, action |
-| Event processing | Event schema, handler, idempotency |
-| Authorization | Subject, resource, policy, decision |
-| Template | Binding, condition, iteration, formatter |
-| Data mapping | Schema, conversion, validation |
-| Code generation | Model, target, generator, artifact |
+| Formula | Types, expressions, functions |
+| Validation | Rules, predicates, diagnostics |
+| Query | Sources, filters, joins, grouping, projection |
+| Workflow | States, events, transitions, actions |
+| Event processing | Event schemas, handlers, idempotency |
+| Authorization | Subjects, resources, policies, decisions |
+| Template | Bindings, conditions, iteration, formatters |
+| Data mapping | Schemas, conversions, validation |
+| Code generation | Models, targets, generators, artifacts |
 
-### 15.2. Xác định pure và side effect
+### 15.2. Distinguish Pure Logic and Side Effects
 
-Đánh dấu thành phần nào chỉ tính toán và thành phần nào thay đổi hệ thống. Pure expression dễ test và tái sử dụng; action cần permission, timeout, retry và audit.
+Mark which parts only compute and which mutate the system. Pure expressions are easy to test and reuse; actions require permissions, timeouts, retries, and auditing.
 
-### 15.3. Xác định execution context
+### 15.3. Identify Execution Context
 
-Một số kết quả phụ thuộc:
-- User hiện tại.
+Some results depend on:
+- Current user.
 - Tenant.
-- Thời gian.
+- Time.
 - Locale.
 - Environment.
 - Policy version.
-- External data snapshot.
+- External data snapshots.
 
-Đưa các giá trị này vào context rõ ràng để test và replay.
+Pass these values explicitly in context for testing and replay.
 
-### 15.4. Xác định failure behavior
+### 15.4. Identify Failure Behavior
 
-Không chỉ mô tả happy path. Hãy xác định:
-- Input sai.
-- Dependency lỗi.
-- Timeout.
+Do not describe only the happy path. Specify:
+- Invalid input.
+- Dependency failure.
+- Timeouts.
 - Permission denied.
-- Duplicate event.
+- Duplicate events.
 - Partial success.
-- Retry exhausted.
+- Retries exhausted.
 - Manual intervention.
 
-### 15.5. Xác định observability
+### 15.5. Identify Observability
 
-Một kịch bản vận hành được cần có:
+An operable scenario requires:
 - Execution ID.
-- Diagnostic code.
-- State history nếu có.
-- Audit event.
-- Duration và outcome.
-- Liên kết tới source hoặc artifact.
+- Diagnostic codes.
+- State history if applicable.
+- Audit events.
+- Duration and outcome.
+- Links to source or artifacts.
 
-## 16. Thiết kế test case từ kịch bản
+## 16. Designing Test Cases from Scenarios
 
-Mỗi kịch bản nên tạo test suite bao phủ cả kết quả bình thường và trường hợp biên.
+Each scenario should produce a test suite covering normal outcomes and edge cases.
 
-### 16.1. Example-based test
+### 16.1. Example-Based Tests
 
-Đưa input cụ thể và expected output:
+Supply concrete inputs and expected outputs:
 
 ~~~text
 test "gold customer receives tier discount" {
@@ -1292,29 +1292,29 @@ test "gold customer receives tier discount" {
 }
 ~~~
 
-### 16.2. Boundary-value test
+### 16.2. Boundary-Value Tests
 
-Nếu rule dùng ngưỡng 1.000.000, test:
-- 999.999.
-- 1.000.000.
-- 1.000.001.
+If a rule uses a threshold of 1,000,000, test:
+- 999,999.
+- 1,000,000.
+- 1,000,001.
 
-Điều này phát hiện lỗi dùng lớn hơn thay vì lớn hơn hoặc bằng.
+This catches off-by-one bugs such as using greater-than instead of greater-than-or-equal.
 
-### 16.3. Equivalence partitioning
+### 16.3. Equivalence Partitioning
 
-Chia input thành nhóm có hành vi tương tự:
-- Customer tier hợp lệ.
-- Customer tier không hợp lệ.
-- Amount dương.
-- Amount bằng 0.
-- Amount âm.
+Group inputs with similar behavior:
+- Valid customer tiers.
+- Invalid customer tiers.
+- Positive amounts.
+- Zero amounts.
+- Negative amounts.
 
-Chọn representative từ mỗi nhóm.
+Pick a representative from each partition.
 
-### 16.4. Decision table
+### 16.4. Decision Tables
 
-Với nhiều điều kiện, decision table giúp tránh bỏ sót tổ hợp:
+With multiple conditions, a decision table prevents missing combinations:
 
 | Active | Tier | Amount threshold | Expected discount |
 | --- | --- | --- | --- |
@@ -1323,40 +1323,40 @@ Với nhiều điều kiện, decision table giúp tránh bỏ sót tổ hợp:
 | Yes | STANDARD | Met | Order |
 | No | GOLD | Met | None |
 
-### 16.5. State transition test
+### 16.5. State Transition Tests
 
-Với workflow, test từng transition:
+For workflows, test each transition:
 - Source state.
 - Event.
 - Guard.
 - Target state.
 - Action.
-- Invalid event.
+- Invalid events.
 
-### 16.6. Property-based test
+### 16.6. Property-Based Tests
 
-Kiểm tra tính chất tổng quát:
-- Final price không âm.
-- Discount không vượt subtotal.
-- Refund không vượt amount đã capture.
-- Policy default deny.
-- Một event ID chỉ tạo một side effect logic.
+Check general invariants:
+- Final price is non-negative.
+- Discount does not exceed subtotal.
+- Refund does not exceed captured amount.
+- Policy defaults to deny.
+- One event ID produces one logical side effect.
 
-### 16.7. Golden test cho code generation
+### 16.7. Golden Tests for Code Generation
 
-Lưu expected generated output hoặc semantic representation. So sánh sau mỗi thay đổi compiler. Nếu output text có yếu tố không ổn định, chuẩn hóa hoặc so sánh AST/IR.
+Store expected generated output or semantic representations. Compare after each compiler change. If text output has unstable elements, normalize or compare AST/IR.
 
-### 16.8. Integration test
+### 16.8. Integration Tests
 
-Kiểm tra host API, database, message broker và sandbox. Mock giúp unit test nhanh nhưng không thay integration test cho các boundary quan trọng.
+Test host APIs, databases, message brokers, and sandboxes. Mocks speed up unit tests, but do not replace integration tests across critical boundaries.
 
-## 17. Tổ chức thư viện ví dụ DSL
+## 17. Organizing a DSL Example Library
 
-Một thư viện ví dụ có cấu trúc giúp người học tìm đúng mẫu và tái sử dụng an toàn.
+A structured example library helps learners find the right patterns and reuse them safely.
 
-### 17.1. Phân loại theo domain
+### 17.1. Categorizing by Domain
 
-Có thể chia:
+Can be grouped into:
 - Commerce.
 - Finance.
 - Support.
@@ -1367,9 +1367,9 @@ Có thể chia:
 - Workflow.
 - Document generation.
 
-### 17.2. Phân loại theo kỹ thuật
+### 17.2. Categorizing by Technique
 
-Cũng có thể gắn tag:
+Can also be tagged:
 - Expression.
 - Type.
 - Validation.
@@ -1381,85 +1381,85 @@ Cũng có thể gắn tag:
 - Mapping.
 - Code generation.
 
-### 17.3. Mỗi ví dụ nên có metadata
+### 17.3. Each Example Should Have Metadata
 
-Một ví dụ nên ghi:
-- Tên.
+An example should record:
+- Name.
 - Domain.
 - DSL version.
-- Feature được sử dụng.
+- Features used.
 - Input schema.
 - Expected output.
-- Required capability.
+- Required capabilities.
 - Security profile.
 - Test cases.
 - Limitations.
 
-### 17.4. Ví dụ tối thiểu và ví dụ hoàn chỉnh
+### 17.4. Minimal vs. Complete Examples
 
-Ví dụ tối thiểu giải thích một feature. Ví dụ hoàn chỉnh thể hiện cách nhiều feature kết hợp trong một tình huống thực tế.
+A minimal example explains a single feature. A complete example demonstrates how multiple features combine in a realistic situation.
 
-Không nên bắt đầu mọi bài bằng một chương trình quá lớn. Hãy giới thiệu khái niệm nhỏ, rồi mở rộng dần.
+Do not start every lesson with an overly large program. Introduce small concepts first, then expand gradually.
 
-### 17.5. Version compatibility
+### 17.5. Version Compatibility
 
-Ví dụ cần chỉ rõ DSL version và runtime version. Khi syntax hoặc API thay đổi, cập nhật ví dụ và giữ lịch sử tương thích nếu cần.
+Examples must state the DSL version and runtime version. When syntax or APIs change, update examples and retain compatibility history if needed.
 
-### 17.6. Không đưa secret vào ví dụ
+### 17.6. Never Put Secrets in Examples
 
-Dùng placeholder và fixture giả. Không commit credential, customer data hoặc endpoint nội bộ vào thư viện học tập.
+Use placeholders and synthetic fixtures. Do not commit credentials, customer data, or internal endpoints into a learning library.
 
-## 18. Chuyển từ yêu cầu tự nhiên sang DSL
+## 18. Translating Natural Requirements into DSL
 
-Một phương pháp hữu ích là lập bảng ánh xạ trước khi viết code.
+A useful technique is building a mapping table before writing code.
 
-| Câu trong yêu cầu | Câu hỏi phân tích | Thành phần DSL |
+| Phrase in Requirement | Analysis Question | DSL Component |
 | --- | --- | --- |
-| Khi đơn được thanh toán | Sự kiện nào xảy ra? | Event trigger |
-| Nếu tổng tiền lớn hơn ngưỡng | Điều kiện gì? | Guard hoặc predicate |
-| Tính phí theo khoảng cách | Công thức nào? | Function/expression |
-| Chỉ lấy đơn trong tháng | Tập dữ liệu nào? | Query filter |
-| Gom theo cửa hàng | Nhóm theo khóa nào? | Grouping |
-| Gửi email xác nhận | Side effect nào? | Action/capability |
-| Chờ quản lý duyệt | Trạng thái nào? | Workflow state |
-| Không cho tenant khác đọc | Quyền nào cần kiểm tra? | Access policy |
+| When an order is paid | What event occurred? | Event trigger |
+| If total exceeds threshold | What condition? | Guard or predicate |
+| Calculate fee by distance | What formula? | Function/expression |
+| Only orders within the month | Which dataset? | Query filter |
+| Group by store | Group by which key? | Grouping |
+| Send confirmation email | What side effect? | Action/capability |
+| Wait for manager approval | What state? | Workflow state |
+| Disallow other tenants reading | What permission check? | Access policy |
 
-### 18.1. Không dịch từng từ thành cú pháp
+### 18.1. Do Not Translate Word-for-Word into Syntax
 
-Yêu cầu nghiệp vụ thường chứa nhiều ý trong một câu. Hãy phân tích điều kiện và quan hệ trước, sau đó chọn construct DSL.
+Business requirements often pack multiple ideas into one sentence. Analyze conditions and relationships first, then choose DSL constructs.
 
-### 18.2. Làm rõ từ ngữ mơ hồ
+### 18.2. Clarify Ambiguous Terms
 
-Các từ như “gần đây”, “lớn”, “đủ điều kiện”, “ưu tiên” cần định nghĩa:
-- Khoảng thời gian cụ thể.
-- Ngưỡng.
-- Thứ tự ưu tiên.
-- Nguồn dữ liệu.
-- Cách xử lý null.
+Words like "recent", "large", "eligible", and "priority" need concrete definitions:
+- Exact time window.
+- Thresholds.
+- Priority ordering.
+- Data source.
+- Null handling.
 
-### 18.3. Chọn abstraction phù hợp
+### 18.3. Choose Appropriate Abstractions
 
-Một điều kiện chỉ dùng một lần có thể là expression. Một quy tắc được dùng ở nhiều nơi có thể trở thành named predicate. Một chuỗi hành động kéo dài có thể cần workflow thay vì một function lớn.
+A one-off condition can be an inline expression. A rule reused in multiple places can become a named predicate. A long-running sequence of actions may require a workflow rather than one large function.
 
-### 18.4. Giữ business meaning trong tên
+### 18.4. Preserve Business Meaning in Names
 
-Tên như canApproveExpense hoặc eligibleForDiscount diễn đạt mục đích tốt hơn tên như check1 hoặc flagA.
+Names like canApproveExpense or eligibleForDiscount convey purpose better than check1 or flagA.
 
-## 19. Debug một kịch bản DSL
+## 19. Debugging a DSL Scenario
 
-Khi output không như mong đợi, điều tra theo các lớp.
+When output differs from expectations, investigate layer by layer.
 
-### 19.1. Kiểm tra input
+### 19.1. Inspect Input
 
-Xác nhận dữ liệu thật, nullability, timezone, currency, enum và default. Nhiều lỗi DSL thực ra bắt nguồn từ input sai.
+Verify real data, nullability, timezone, currency, enums, and defaults. Many DSL bugs actually stem from bad input.
 
-### 19.2. Kiểm tra parse và type
+### 19.2. Check Parsing and Types
 
-Nếu parser hoặc type checker báo lỗi, xem diagnostic code và source range. Không tiếp tục debug runtime khi chương trình chưa compile hợp lệ.
+If the parser or type checker reports errors, inspect the diagnostic code and source range. Do not debug runtime behavior before the program compiles validly.
 
-### 19.3. Kiểm tra giá trị trung gian
+### 19.3. Inspect Intermediate Values
 
-Tạm biểu diễn các bước tính toán thành biến có tên:
+Temporarily assign computation steps to named variables:
 
 ~~~text
 let subtotal = calculateSubtotal(order)
@@ -1468,168 +1468,167 @@ let rate = tierRate(order.customerTier)
 let discount = eligible * rate
 ~~~
 
-Điều này giúp thấy bước nào tạo giá trị bất ngờ.
+This reveals which step produces an unexpected value.
 
-### 19.4. Kiểm tra branch
+### 19.4. Check Branches
 
-Xem điều kiện nào true hoặc false. Với rule có nhiều nhánh, ghi decision trace hoặc dùng debugger nếu runtime hỗ trợ.
+Observe which conditions evaluate to true or false. For multi-branch rules, log a decision trace or use a debugger if supported by the runtime.
 
-### 19.5. Kiểm tra side effect
+### 19.5. Check Side Effects
 
-Xác minh action được gọi bao nhiêu lần, với input nào và outcome nào. Dùng idempotency để tránh debug gây giao dịch lặp.
+Verify how many times actions were called, with what inputs, and what outcomes. Use idempotency so debugging does not cause duplicate transactions.
 
-### 19.6. Kiểm tra state và event
+### 19.6. Check State and Events
 
-Với workflow, xem state history, event ID, correlation ID và guard result. Event có thể bị giao sai instance hoặc đến không đúng thứ tự.
+For workflows, inspect state history, event IDs, correlation IDs, and guard results. Events may have been routed to the wrong instance or arrived out of order.
 
-### 19.7. Kiểm tra policy
+### 19.7. Check Policies
 
-Với authorization, ghi decision code và policy version. Tránh log toàn bộ dữ liệu nhạy cảm để tìm lý do deny.
+For authorization, record decision codes and policy versions. Avoid logging full sensitive payloads just to find out why access was denied.
 
-## 20. Bảo mật trong ví dụ học tập
+## 20. Security in Learning Examples
 
-Ví dụ ngắn thường bỏ qua bảo mật để tập trung vào cú pháp, nhưng người học cần biết ranh giới thực tế.
+Short examples often omit security to focus on syntax, yet learners need to know practical boundaries.
 
-### 20.1. Không tin input
+### 20.1. Do Not Trust Input
 
-Validate input tại boundary. DSL không nên tự giả định dữ liệu từ form, API hoặc file import đã hợp lệ.
+Validate inputs at boundaries. A DSL should not assume data from forms, APIs, or imported files is already valid.
 
-### 20.2. Không tin identity do chương trình khai báo
+### 20.2. Do Not Trust Program-Declared Identity
 
-User, role và tenant context phải đến từ host đã xác thực. Không cho source DSL tự nâng quyền bằng cách gán role.
+User, role, and tenant context must come from the authenticated host. Never let DSL source elevate privileges by assigning roles itself.
 
-### 20.3. Hạn chế capability
+### 20.3. Restrict Capabilities
 
-Ví dụ query chỉ cần read capability. Ví dụ định giá chỉ cần input record. Ví dụ workflow chỉ cần các action cụ thể.
+Query examples only need read capabilities. Pricing examples only need input records. Workflow examples only need specific actions.
 
-### 20.4. Resource limit
+### 20.4. Resource Limits
 
-Đặt giới hạn cho query rows, execution time, recursion, collection size, output size và số action.
+Enforce limits on query rows, execution time, recursion, collection sizes, output sizes, and action counts.
 
-### 20.5. Không expose secret
+### 20.5. Do Not Expose Secrets
 
-Ví dụ dùng reference hoặc mock provider. Không đưa token và password thật vào source.
+Examples should use references or mock providers. Never put real tokens or passwords in source.
 
-### 20.6. Kiểm tra output
+### 20.6. Validate Outputs
 
-Host kiểm tra schema, range và business invariant trước khi ghi hoặc trả kết quả.
+The host verifies schemas, ranges, and business invariants before persisting or returning results.
 
-## 21. Mở rộng một kịch bản theo từng giai đoạn
+## 21. Extending a Scenario in Stages
 
-Một ví dụ học tập có thể phát triển theo các cấp:
+A learning example can evolve through progressive stages:
 
-1. **Cấp 1 — Expression:** tính một giá trị từ input.
-2. **Cấp 2 — Function:** đặt tên và tái sử dụng công thức.
-3. **Cấp 3 — Rule:** thêm điều kiện và diagnostic.
-4. **Cấp 4 — Data access:** đọc dữ liệu qua query hoặc capability.
-5. **Cấp 5 — Workflow:** mô hình hóa trạng thái và event.
-6. **Cấp 6 — Integration:** gọi service và xử lý kết quả bất đồng bộ.
-7. **Cấp 7 — Operations:** thêm audit, metrics, retry và recovery.
+1. **Stage 1 — Expression:** compute a single value from input.
+2. **Stage 2 — Function:** name and reuse the formula.
+3. **Stage 3 — Rule:** add conditions and diagnostics.
+4. **Stage 4 — Data access:** read data through queries or capabilities.
+5. **Stage 5 — Workflow:** model states and events.
+6. **Stage 6 — Integration:** invoke services and handle async results.
+7. **Stage 7 — Operations:** add auditing, metrics, retries, and recovery.
 
-### 21.1. Giữ từng bước có thể chạy
+### 21.1. Keep Each Step Runnable
 
-Sau mỗi giai đoạn, chương trình nên parse, validate hoặc test được. Tránh thêm nhiều feature cùng lúc khiến khó xác định lỗi bắt đầu từ đâu.
+After each stage, the program should parse, validate, or pass tests. Avoid adding multiple features at once, which makes it hard to pinpoint where a bug started.
 
-### 21.2. Giữ output ổn định
+### 21.2. Keep Outputs Stable
 
-Khi thêm feature, tạo regression test để đảm bảo các trường hợp cũ vẫn cho kết quả như trước.
+When adding features, write regression tests to verify that existing cases still yield the expected results.
 
-### 21.3. Đánh giá abstraction
+### 21.3. Evaluate Abstractions
 
-Nếu một abstraction chỉ được dùng một lần và làm ví dụ khó hiểu, có thể chưa cần đưa vào. Nếu logic lặp lại hoặc có ý nghĩa nghiệp vụ, abstraction có thể làm chương trình rõ hơn.
+If an abstraction is used only once and makes the example harder to read, it may not be needed yet. If logic repeats or carries business meaning, an abstraction can clarify the program.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-Các bài tập sau có thể dùng để tự luyện hoặc làm nội dung workshop.
+The following exercises can be used for self-practice or workshops.
 
-### Bài tập 1: Giá thành viên
+### Exercise 1: Membership Pricing
 
-Tạo function tính giá theo hạng thành viên. Thêm ngưỡng đơn hàng và giới hạn discount tối đa. Viết test tại các boundary.
+Create a function computing prices by membership tier. Add an order-total threshold and a maximum discount cap. Write tests at all boundaries.
 
-### Bài tập 2: Validation đơn hàng
+### Exercise 2: Order Validation
 
-Kiểm tra:
-- Có ít nhất một item.
-- Quantity dương.
-- Unit price không âm.
-- Địa chỉ giao hàng có đủ trường.
-- Currency được hỗ trợ.
+Validate:
+- At least one item.
+- Positive quantity.
+- Non-negative unit price.
+- Complete shipping address fields.
+- Supported currency.
 
-Trả về tất cả diagnostic cùng field liên quan.
+Return all diagnostics alongside related fields.
 
-### Bài tập 3: Báo cáo khách hàng
+### Exercise 3: Customer Report
 
-Lấy khách hàng có ít nhất ba đơn trong một khoảng thời gian. Chiếu customer ID, tên, số đơn và tổng chi tiêu. Sắp xếp theo tổng chi tiêu.
+Find customers with at least three orders within a time range. Project customer ID, name, order count, and total spend. Sort by total spend.
 
-### Bài tập 4: Workflow nghỉ phép
+### Exercise 4: Leave Request Workflow
 
-Mô hình hóa DRAFT, SUBMITTED, APPROVED, REJECTED và CANCELLED. Kiểm tra người tạo không được tự phê duyệt. Thêm timeout cho bước chờ quản lý.
+Model DRAFT, SUBMITTED, APPROVED, REJECTED, and CANCELLED. Enforce that the requester cannot approve their own request. Add a timeout for the manager-approval step.
 
-### Bài tập 5: Event cảnh báo tồn kho
+### Exercise 5: Inventory Alert Event
 
-Nhận event thay đổi tồn kho. Gửi cảnh báo khi dưới ngưỡng. Xử lý duplicate event và event đến sai thứ tự.
+Receive inventory change events. Send an alert when below threshold. Handle duplicate events and out-of-order events.
 
-### Bài tập 6: Access policy
+### Exercise 6: Access Policy
 
-Tạo policy đọc hồ sơ theo role và branch. Mặc định deny. Viết decision table cho các tổ hợp subject và resource.
+Build a policy for reading records by role and branch. Default deny. Write a decision table covering subject and resource combinations.
 
-### Bài tập 7: Template hóa đơn
+### Exercise 7: Invoice Template
 
-Sinh hóa đơn từ order record. Hỗ trợ locale, format tiền và danh sách item. Escape nội dung và giới hạn output.
+Generate an invoice from an order record. Support locale, currency formatting, and item lists. Escape content and bound output.
 
-### Bài tập 8: Mapping schema
+### Exercise 8: Schema Mapping
 
-Chuyển dữ liệu từ schema version 1 sang version 2. Kiểm tra conversion lỗi, field bắt buộc và compatibility.
+Transform data from schema version 1 to version 2. Test conversion errors, required fields, and compatibility.
 
-### Bài tập 9: Query phí sử dụng
+### Exercise 9: Usage Fee Query
 
-Tính phí theo bậc từ usage record. Thêm cap, rounding và currency. Test giá trị ngay dưới và trên mỗi ngưỡng.
+Calculate tiered fees from usage records. Add caps, rounding, and currency. Test values just below and above each threshold.
 
-### Bài tập 10: Tích hợp thanh toán
+### Exercise 10: Payment Integration
 
-Mô hình hóa yêu cầu thanh toán bất đồng bộ. Xử lý accepted, declined, timeout, duplicate callback và reconciliation.
+Model an asynchronous payment request. Handle accepted, declined, timeout, duplicate callbacks, and reconciliation.
 
-## 23. Tiêu chí đánh giá một ví dụ DSL tốt
+## 23. Criteria for Evaluating a Good DSL Example
 
-Một ví dụ hữu ích cần giúp người học hiểu cả vấn đề lẫn cách giải quyết.
+A helpful example should teach both the problem and the solution.
 
-### 23.1. Bối cảnh rõ
+### 23.1. Clear Context
 
-Người học biết ai sử dụng, mục đích gì và dữ liệu đến từ đâu.
+Learners know who uses it, for what purpose, and where the data comes from.
 
-### 23.2. Mô hình phù hợp
+### 23.2. Suitable Model
 
-Type và schema biểu diễn đúng khái niệm miền. Nullability, enum và constraint được khai báo rõ.
+Types and schemas accurately reflect domain concepts. Nullability, enums, and constraints are explicitly declared.
 
-### 23.3. Cú pháp tập trung vào feature
+### 23.3. Feature-Focused Syntax
 
-Ví dụ làm nổi bật khái niệm đang học. Không đưa nhiều abstraction không liên quan vào cùng một đoạn.
+The example highlights the concept being taught. Do not mix unrelated abstractions into one snippet.
 
-### 23.4. Output có thể kiểm chứng
+### 23.4. Verifiable Output
 
-Có input cụ thể, expected output hoặc state transition mong đợi.
+Includes concrete inputs, expected outputs, or expected state transitions.
 
-### 23.5. Có trường hợp biên
+### 23.5. Includes Edge Cases
 
-Ví dụ không chỉ chạy với dữ liệu lý tưởng. Nó cần cho thấy behavior với null, boundary, duplicate và error.
+The example does not run only on ideal data. It demonstrates behavior with nulls, boundaries, duplicates, and errors.
 
-### 23.6. Có giới hạn và giả định
+### 23.6. States Limits and Assumptions
 
-Nêu rõ phần nào là cú pháp minh họa, feature nào phụ thuộc runtime hoặc provider, và giả định nào được dùng.
+Clearly marks illustrative syntax, runtime- or provider-dependent features, and underlying assumptions.
 
-### 23.7. Có security context
+### 23.7. Includes Security Context
 
-Không dùng ví dụ để dạy một pattern nguy hiểm như raw SQL, arbitrary network hoặc quyền truy cập không giới hạn mà không giải thích boundary.
+Do not use examples to teach dangerous patterns like raw SQL, arbitrary network access, or unrestricted permissions without explaining boundaries.
 
-### 23.8. Có thể tái lập
+### 23.8. Reproducible
 
-Ghi version DSL, input fixture, runtime version hoặc dependency cần thiết. Không phụ thuộc vào dữ liệu production không thể chia sẻ.
+Records DSL version, input fixtures, runtime version, or required dependencies. Does not depend on non-shareable production data.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Ví dụ theo kịch bản giúp người học nhìn thấy cách DSL giải quyết một vấn đề từ yêu cầu nghiệp vụ đến dữ liệu, rule, query, workflow, event, policy và output. Các tình huống định giá, validation, báo cáo, phê duyệt, event tồn kho, kiểm soát truy cập, template, mapping và code generation cho thấy mỗi loại bài toán cần một tập construct phù hợp.
+Scenario-based examples help learners see how a DSL solves a problem from business requirements through data, rules, queries, workflows, events, policies, and outputs. Scenarios covering pricing, validation, reporting, approvals, inventory events, access control, templates, mapping, and code generation demonstrate that each problem type calls for a fitting set of constructs.
 
-Khi xây dựng một ví dụ, hãy bắt đầu từ actor, input, rule, action, output và constraint. Mô hình hóa dữ liệu trước khi viết cú pháp, tách expression thuần khỏi side effect, xác định kết quả mong đợi và kiểm thử cả trường hợp biên. Với workflow và integration, cần thêm state persistence, idempotency, timeout, retry và audit. Với policy và dữ liệu, cần trusted identity, least privilege và enforcement tại host boundary.
+When building an example, start with actors, inputs, rules, actions, outputs, and constraints. Model data before writing syntax, separate pure expressions from side effects, specify expected results, and test edge cases. For workflows and integrations, include state persistence, idempotency, timeouts, retries, and auditing. For policies and data, require trusted identity, least privilege, and enforcement at host boundaries.
 
-Một thư viện ví dụ tốt có nhiều cấp độ, có thể chạy lại, ghi rõ version và đi kèm test. Người học không chỉ sao chép đoạn mã mà còn hiểu cách chọn abstraction, dự đoán hành vi và kiểm chứng kết quả. Khi phương pháp phân tích kịch bản trở thành thói quen, họ có thể tự chuyển những yêu cầu mới thành chương trình DSL rõ ràng, an toàn và dễ bảo trì.
-
+A strong example library spans multiple levels, is runnable, specifies versions, and ships with tests. Learners do not just copy code—they understand how to choose abstractions, predict behavior, and verify outcomes. Once scenario analysis becomes second nature, they can translate new requirements into clear, safe, and maintainable DSL programs on their own.

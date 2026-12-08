@@ -1,20 +1,20 @@
-# Chẩn đoán plugin không tìm thấy, xung đột classpath và sai phiên bản trong Gradle
+# Diagnosing Plugin Not Found, Classpath Conflicts, and Version Mismatches in Gradle
 
-## 1. Vì sao lỗi plugin thường xuất hiện trước cả khi biên dịch Java?
+## 1. Why Do Plugin Errors Often Appear Before Java Compilation Even Starts?
 
-Plugin là thành phần mở rộng **chính Gradle build**: nó có thể tạo task, configuration, extension và quy tắc xử lý project. Trước khi thực hiện `compileJava` hoặc `test`, Gradle phải đọc settings/build scripts, **giải quyết plugin request**, đưa mã plugin vào classpath thích hợp rồi **áp dụng plugin**.
+A plugin is a component that extends **the Gradle build itself**: it can create tasks, configurations, extensions, and project processing rules. Before executing `compileJava` or `test`, Gradle must evaluate settings/build scripts, **resolve plugin requests**, place plugin code onto the appropriate classpath, and **apply the plugins**.
 
-Vì vậy, một lỗi ở khối `plugins { ... }` có thể khiến build thất bại ngay khi chạy `./gradlew help`, dù mã Java hoàn toàn hợp lệ.
+Therefore, an error in the `plugins { ... }` block can cause the build to fail even when running `./gradlew help`, despite completely valid Java code.
 
-Ba nhóm lỗi cần phân biệt:
+Three categories of errors to distinguish:
 
-1. **Plugin không tìm thấy (not found / unknown plugin):** Gradle không xác định được plugin ID/phiên bản hoặc không tải được plugin marker/implementation ở các nguồn đã cấu hình.
-2. **Xung đột plugin classpath:** plugin đã được đưa vào classpath từ một đường khác, nhưng build lại yêu cầu phiên bản không phù hợp hoặc Gradle không thể xác nhận phiên bản đã có; cũng có thể có xung đột các thư viện mà plugin sử dụng.
-3. **Sai phiên bản/tương thích:** plugin tồn tại và được tải về, nhưng phiên bản plugin, phiên bản Gradle Wrapper, JVM chạy Gradle, API plugin hoặc môi trường thực thi không tương thích.
+1. **Plugin not found (not found / unknown plugin):** Gradle cannot identify the plugin ID/version or cannot download the plugin marker/implementation from configured sources.
+2. **Plugin classpath conflict:** the plugin has already been brought onto the classpath via another path, yet the build requests an incompatible version or Gradle cannot verify the existing version; conflicts may also occur among libraries used by plugins.
+3. **Version/compatibility mismatch:** the plugin exists and downloads, yet the plugin version, Gradle Wrapper version, JVM running Gradle, plugin API, or runtime environment are incompatible.
 
-Các lỗi này **không đồng nghĩa** với dependency Java của ứng dụng bị thiếu. Thêm `implementation("...")` vào dependency của app sẽ không tự sửa việc Gradle chưa tải được một plugin được khai báo trong `plugins`.
+These errors **do not mean** an application Java dependency is missing. Adding `implementation("...")` to the app's dependencies will not fix Gradle's failure to load a plugin declared in `plugins`.
 
-Mô hình phân tích:
+Diagnostic model:
 
 ```text
 settings.gradle(.kts)
@@ -24,38 +24,38 @@ settings.gradle(.kts)
     v
 plugins { id("...") version "..." }
     |
-    +-- 1. Có nhận ra plugin ID và nguồn không?
-    |       Không -> lỗi plugin not found / missing version / marker
+    +-- 1. Are the plugin ID and source recognized?
+    |       No -> plugin not found / missing version / marker error
     |
-    +-- 2. Có giải quyết được artifact và classpath không?
-    |       Không -> lỗi network, credentials, artifact, xung đột version
+    +-- 2. Can the artifact and classpath be resolved?
+    |       No -> network, credentials, artifact, version conflict error
     |
-    +-- 3. Có áp dụng được plugin vào đúng target không?
-    |       Không -> lỗi tương thích Gradle API/JVM/extension/loại plugin
+    +-- 3. Can the plugin be applied to the right target?
+    |       No -> Gradle API/JVM/extension/plugin type compatibility error
     |
     v
 Project model: tasks, configurations, extensions
     |
     v
-compileJava / test / run / các task khác
+compileJava / test / run / other tasks
 ```
 
-Sơ đồ mô tả cách chẩn đoán; không phải mọi Gradle phiên bản đều in đúng những dòng log này. Trong thực tế cần đọc **lỗi đầu tiên có ý nghĩa**, phần `What went wrong` và `Caused by` trong stacktrace.
+This diagram describes a diagnostic approach; not every Gradle version prints these exact log lines. In practice, read the **first meaningful error**, the `What went wrong` section, and `Caused by` in the stacktrace.
 
-## 2. Phân biệt plugin Gradle và thư viện Java
+## 2. Distinguishing Gradle Plugins from Java Libraries
 
-| Đặc điểm | Plugin dùng trong build | Thư viện ứng dụng |
+| Characteristic | Plugin Used in Build | Application Library |
 | --- | --- | --- |
-| Mục đích | Mở rộng build logic của Gradle | Cung cấp class/API cho Java code |
-| Ví dụ | `application`, `java-library`, `io.github.ben-manes.versions` | `org.apache.commons:commons-lang3:3.14.0` |
-| Cách khai báo hiện đại | `plugins { id("...") version "..." }` | `dependencies { implementation("...") }` |
-| Nguồn thường dùng | `pluginManagement.repositories` và included plugin builds | `dependencyResolutionManagement.repositories` hoặc `repositories` |
-| Thời điểm có thể lỗi | Trong settings/build configuration, trước task | Khi configuration cần dependency được resolve hoặc task chạy |
-| Cú pháp version | Plugin ID + version (với external plugin cần biết version) | Group + artifact + version hoặc version constraint |
-| Dùng `dependencyInsight`? | Không phải công cụ chính để giải quyết plugin request | Rất hữu ích cho dependency graph của app |
-| Dùng `buildEnvironment`? | Có thể xem buildscript classpath, đặc biệt với legacy plugin application | Không thay thế `dependencies --configuration ...` |
+| Purpose | Extends Gradle build logic | Provides classes/APIs for Java code |
+| Examples | `application`, `java-library`, `io.github.ben-manes.versions` | `org.apache.commons:commons-lang3:3.14.0` |
+| Modern declaration | `plugins { id("...") version "..." }` | `dependencies { implementation("...") }` |
+| Typical sources | `pluginManagement.repositories` and included plugin builds | `dependencyResolutionManagement.repositories` or `repositories` |
+| When failures occur | During settings/build configuration, before tasks | When configuration needing the dependency resolves or tasks run |
+| Version syntax | Plugin ID + version (for external plugins needing a version) | Group + artifact + version or version constraint |
+| Use `dependencyInsight`? | Not the primary tool for resolving plugin requests | Very useful for the app's dependency graph |
+| Use `buildEnvironment`? | Inspects the buildscript classpath, especially with legacy plugin application | Does not replace `dependencies --configuration ...` |
 
-Hai câu sau khác nhau:
+These two statements are different:
 
 ```kotlin
 plugins {
@@ -69,11 +69,11 @@ dependencies {
 }
 ```
 
-Khối thứ nhất yêu cầu **plugin để chạy build**. Khối thứ hai yêu cầu **thư viện trên classpath Java**. Chúng có thể sử dụng những repository khác nhau.
+The first block requests a **plugin to run the build**. The second block requests a **library on the Java classpath**. They may use completely different repositories.
 
-### 2.1. Core plugins không cần tải từ Plugin Portal
+### 2.1. Core Plugins Do Not Need Downloading from the Plugin Portal
 
-Plugin tích hợp của Gradle như `java`, `java-library`, `application`, `base` có thể được áp dụng trực tiếp:
+Built-in Gradle plugins such as `java`, `java-library`, `application`, and `base` can be applied directly:
 
 ```kotlin
 plugins {
@@ -81,7 +81,7 @@ plugins {
 }
 ```
 
-Hoặc:
+Or:
 
 ```kotlin
 plugins {
@@ -89,13 +89,13 @@ plugins {
 }
 ```
 
-**Không gắn phiên bản tùy ý cho core plugin.** Ví dụ `id("java") version "1.0"` là yêu cầu sai về ý nghĩa: core plugin đã đi kèm Gradle distribution, không cần một phiên bản độc lập trên Plugin Portal.
+**Do not attach arbitrary versions to core plugins.** For example, `id("java") version "1.0"` is semantically invalid: core plugins ship with the Gradle distribution and do not have independent versions on the Plugin Portal.
 
-Nếu `application { ... }` hoặc `implementation(...)` báo không tồn tại, hãy xác nhận project đã áp dụng plugin tạo extension/configuration tương ứng, thay vì vội thêm Maven repository.
+If `application { ... }` or `implementation(...)` reports missing, confirm the project applied the plugin that creates the corresponding extension/configuration instead of hastily adding Maven repositories.
 
-## 3. Plugin ID, version, marker artifact và implementation artifact
+## 3. Plugin ID, Version, Marker Artifact, and Implementation Artifact
 
-Trong DSL `plugins`:
+In the `plugins` DSL:
 
 ```kotlin
 plugins {
@@ -103,7 +103,7 @@ plugins {
 }
 ```
 
-Gradle nhận **plugin ID** và **plugin version**, chứ không trực tiếp nhận tọa độ Maven của JAR thực thi. Với plugin bên ngoài được publish theo cơ chế chuẩn, nó có thể tìm **plugin marker artifact**. Theo quy ước Maven, marker có dạng:
+Gradle receives a **plugin ID** and **plugin version**, rather than the Maven coordinates of the executable JAR directly. For external plugins published via standard conventions, it looks up a **plugin marker artifact**. By Maven convention, the marker has the form:
 
 ```text
 group    = <plugin-id>
@@ -111,7 +111,7 @@ artifact = <plugin-id>.gradle.plugin
 version  = <plugin-version>
 ```
 
-Với ví dụ trên:
+For the example above:
 
 ```text
 io.github.ben-manes.versions:
@@ -119,23 +119,23 @@ io.github.ben-manes.versions.gradle.plugin:
 0.67.0
 ```
 
-Marker thường là metadata/POM hướng tới artifact thực thi plugin và các dependency kèm theo; **marker không nhất thiết là JAR chứa lớp plugin**.
+The marker is normally metadata/POM pointing to the plugin's implementation artifact and its accompanying dependencies; **the marker is not necessarily the JAR containing the plugin classes**.
 
-Điểm thực tế:
+Practical points:
 
-- Repository plugin phải phục vụ **marker và artifact triển khai**, hoặc build phải cung cấp mapping thích hợp qua `pluginManagement.resolutionStrategy`.
-- Một kho Maven chỉ có JAR triển khai nhưng **không có marker đúng plugin ID/version** có thể khiến `plugins` báo không tìm thấy plugin.
-- Nếu marker tìm được nhưng artifact triển khai/transitive dependency bị thiếu hoặc không tải được, lỗi có thể ở bước giải quyết classpath.
-- Một ID Java package và Maven group trông giống nhau **không có nghĩa** chúng cùng một tọa độ.
+- A plugin repository must serve **both the marker and the implementation artifact**, or the build must supply an appropriate mapping via `pluginManagement.resolutionStrategy`.
+- A Maven repository holding only the implementation JAR **without a matching marker for the plugin ID/version** can cause `plugins` to report the plugin as not found.
+- If the marker is found yet the implementation artifact/transitive dependencies are missing or fail to download, the error occurs during classpath resolution.
+- A Java package name and a Maven group looking similar **does not mean** they share the exact same coordinates.
 
-Không nên thử đoán bừa Maven coordinates từ plugin ID rồi thêm `implementation(...)` vào ứng dụng. Đây là hai classpath phục vụ hai mục đích khác nhau.
+Do not blindly guess Maven coordinates from a plugin ID and add `implementation(...)` to the application. Those are two separate classpaths serving two different purposes.
 
-### 3.1. Plugin request hợp lệ nhưng marker bị thiếu
+### 3.1. Valid Plugin Request, Missing Marker
 
-Giả sử một kho công ty phát hành plugin thực thi `com.acme.gradle:build-rules-plugin:1.2.3`, nhưng không publish marker cho ID `com.acme.build.rules`. Khi đó, một giải pháp **có kiểm soát** là mapping plugin ID thành artifact:
+Suppose a company repository publishes the plugin implementation `com.acme.gradle:build-rules-plugin:1.2.3`, but has not published a marker for ID `com.acme.build.rules`. A **controlled** solution is mapping the plugin ID to the artifact:
 
 ```kotlin
-// settings.gradle.kts: ví dụ riêng, URL/tọa độ là giả định.
+// settings.gradle.kts: standalone example; URL/coordinates are hypothetical.
 pluginManagement {
     repositories {
         maven {
@@ -153,15 +153,15 @@ pluginManagement {
 }
 ```
 
-Đoạn trên **không chạy độc lập nếu kho giả không tồn tại**. Nó minh họa nơi sửa lỗi marker; artifact đích vẫn phải chứa plugin descriptor/implementation phù hợp, server phải cho quyền truy cập và plugin phải tương thích với Gradle đang dùng.
+The snippet above **will not run standalone if the hypothetical repository does not exist**. It illustrates where to fix missing markers; the target artifact must still contain a valid plugin descriptor/implementation, the server must grant access, and the plugin must be compatible with your Gradle version.
 
-Không sử dụng `useModule` như cách “bỏ qua bảo mật”: nó chỉ thay quy tắc ánh xạ từ ID sang artifact, không xác nhận nội dung artifact là đáng tin.
+Do not treat `useModule` as "bypassing security": it only changes the ID-to-artifact mapping rule, without verifying that artifact contents are trustworthy.
 
-## 4. Hai tập repository dễ bị nhầm
+## 4. Two Repository Sets Commonly Confused
 
-Gradle có **luồng giải quyết plugin** riêng với **luồng giải quyết dependency của ứng dụng**.
+Gradle separates **plugin resolution** from **application dependency resolution**.
 
-**`settings.gradle.kts` đúng mục đích:**
+**Purpose-built `settings.gradle.kts`:**
 
 ```kotlin
 pluginManagement {
@@ -180,18 +180,18 @@ rootProject.name = "plugin-diagnostic-lab"
 include("app")
 ```
 
-- `pluginManagement.repositories`: nơi Gradle tìm plugin bên ngoài cho khối `plugins`. Plugin Portal là nguồn phổ biến; có thể thêm Google Maven hoặc kho nội bộ nếu plugin yêu cầu.
-- `dependencyResolutionManagement.repositories`: nơi Gradle tìm dependency thông thường của các project, ví dụ commons-lang3.
-- `publishing.repositories`: nơi **đẩy artifact** khi publish; không tự biến thành plugin repository để tải dependency.
-- `buildscript.repositories`: repository của buildscript classpath theo cách áp dụng plugin legacy; khác luồng `plugins` hiện đại.
+- `pluginManagement.repositories`: where Gradle finds external plugins for the `plugins` block. Plugin Portal is a common source; Google Maven or internal repositories can be added if plugins require them.
+- `dependencyResolutionManagement.repositories`: where Gradle finds ordinary project dependencies, such as commons-lang3.
+- `publishing.repositories`: where artifacts are **pushed** during publishing; does not become a plugin repository for downloading dependencies.
+- `buildscript.repositories`: repository for the buildscript classpath under legacy plugin application; differs from the modern `plugins` flow.
 
-**Sai lầm rất phổ biến:** thêm `mavenCentral()` vào `repositories` của `app/build.gradle.kts` rồi mong lỗi `Plugin not found` tự biến mất. Nếu plugin đang được resolve bằng `plugins`, cần kiểm tra `pluginManagement` và marker/implementation.
+**Very common mistake:** adding `mavenCentral()` into `app/build.gradle.kts` `repositories` and expecting a `Plugin not found` error to disappear. If the plugin is resolved via `plugins`, check `pluginManagement` and marker/implementation artifacts.
 
-### 4.1. Gradle Plugin Portal có phải Maven Central không?
+### 4.1. Is the Gradle Plugin Portal the Same as Maven Central?
 
-Không. Plugin Portal là dịch vụ/kho phục vụ plugin marker và các artifact liên quan. Maven Central là repository phổ biến cho thư viện JVM. Cùng một plugin có thể có artifact triển khai ở nơi khác marker, và cấu hình resolution có thể yêu cầu nhiều repository phù hợp.
+No. The Plugin Portal is a service/repository serving plugin markers and related artifacts. Maven Central is a popular repository for JVM libraries. Even for a single plugin, the implementation artifact may reside elsewhere than the marker, so resolution may require multiple appropriate repositories.
 
-Khi plugin của Android cần Google Maven, một cấu hình thường gặp trong build Android là:
+When Android plugins require Google Maven, a common configuration in Android builds is:
 
 ```kotlin
 pluginManagement {
@@ -203,30 +203,30 @@ pluginManagement {
 }
 ```
 
-Đây là **cấu hình minh họa cho Android build**, không phải yêu cầu cho project Java thuần ở mục 9. Chỉ thêm những kho bạn thực sự tin cậy/cần dùng và tuân thủ policy của tổ chức.
+This is an **illustrative configuration for Android builds**, not required for the pure Java project in Section 9. Only add repositories you actually trust/need and comply with organizational policy.
 
-### 4.2. Thứ tự và policy repository có ý nghĩa
+### 4.2. Repository Ordering and Policy Matter
 
-Khi nhiều plugin repositories được khai báo, thứ tự, khả năng truy cập và marker/implementation quyết định việc resolve. Không nên đưa kho lạ lên đầu danh sách chỉ để “thử xem có hết lỗi không”; Gradle plugin chạy code với quyền của build, nên nguồn plugin phải được đánh giá cẩn thận.
+When multiple plugin repositories are declared, order, reachability, and markers/implementations determine resolution. Do not put an unfamiliar repository at the top just to "see if the error goes away"; Gradle plugins execute code with build permissions, so plugin sources must be carefully vetted.
 
-Với kho nội bộ, kiểm tra:
+For internal repositories, verify:
 
-1. URL repository, HTTPS/TLS và proxy.
-2. Quyền đọc marker artifact và implementation artifact.
-3. Nếu kho là proxy, upstream Gradle Plugin Portal/Maven cần được cấu hình đúng.
-4. Chính sách publish marker khi tạo plugin bằng `java-gradle-plugin`.
-5. Xác thực qua secret/CI environment, không ghi token vào Git.
+1. Repository URL, HTTPS/TLS, and proxy settings.
+2. Read permissions for both marker artifacts and implementation artifacts.
+3. If the repo is a proxy, upstream Gradle Plugin Portal/Maven must be configured properly.
+4. Marker publication policies when authoring plugins with `java-gradle-plugin`.
+5. Authentication via secrets/CI environment, never committing tokens to Git.
 
-## 5. Lỗi plugin “not found”: phân loại trước khi sửa
+## 5. Plugin "not found" Errors: Classify Before Fixing
 
-Một số thông báo thường gặp (diễn đạt có thể thay đổi theo Gradle version):
+Common messages (wording can vary by Gradle version):
 
 ```text
 Plugin [id: 'com.example.missing', version: '1.0.0']
 was not found in any of the following sources
 ```
 
-Hoặc:
+Or:
 
 ```text
 Plugin [id: 'io.github.ben-manes.versions']
@@ -234,25 +234,25 @@ was not found ...
 Plugin Repositories (plugin dependency must include a version number...)
 ```
 
-Các nguyên nhân có thể khác nhau:
+Possible causes differ:
 
-| Nguyên nhân | Dấu hiệu | Hướng khắc phục |
+| Cause | Symptom | Resolution |
 | --- | --- | --- |
-| Viết sai plugin ID | Plugin Portal hoặc tài liệu plugin ghi ID khác | Kiểm tra ID chính xác và namespace của plugin |
-| Bỏ version của external plugin | Request ID không có version và không có mặc định trong `pluginManagement`/classpath | Khai báo version một lần đúng nơi |
-| Version chưa được publish | Plugin ID đúng nhưng marker/version không tìm thấy | Chọn version thật, đã công bố và tương thích |
-| Repository plugin không đúng | Chỉ có Maven Central trong project repositories | Sửa `pluginManagement.repositories` |
-| Kho không có plugin marker | Có JAR triển khai nhưng thiếu marker ID/version | Publish marker hoặc mapping `useModule` hợp lệ |
-| Plugin nằm trong included build nhưng chưa include | ID convention plugin không được nhận diện | Dùng `pluginManagement.includeBuild("build-logic")` ở settings |
-| Lỗi proxy/TLS/401/403 | Không tải được metadata/artifact | Kiểm tra mạng, chứng chỉ, quyền |
-| Đang dùng `--offline` khi chưa cache | Gradle không có đủ marker/implementation trong cache | Chạy online hợp lệ hoặc chuẩn bị cache |
-| Viết sai ngữ cảnh plugin | Settings plugin áp dụng ở project hoặc ngược lại | Dùng đúng loại target/settings/project |
+| Typo in plugin ID | Plugin Portal or plugin docs show a different ID | Verify exact ID and plugin namespace |
+| Omitted external plugin version | ID request lacks a version and has no default in `pluginManagement`/classpath | Declare the version once in the proper place |
+| Version not published | Plugin ID is right, yet marker/version not found | Choose a real, published, compatible version |
+| Wrong plugin repository | Only Maven Central is in project repositories | Fix `pluginManagement.repositories` |
+| Repo lacks plugin marker | Implementation JAR exists, missing ID/version marker | Publish marker or add valid `useModule` mapping |
+| Plugin lives in un-included build | Convention plugin ID not recognized | Add `pluginManagement.includeBuild("build-logic")` in settings |
+| Proxy/TLS/401/403 error | Cannot fetch metadata/artifacts | Check network, certificates, and permissions |
+| Using `--offline` with empty cache | Gradle lacks complete marker/implementation in cache | Run online legitimately or populate cache |
+| Wrong plugin context | Settings plugin applied to project or vice versa | Use matching target/settings/project |
 
-**Thứ tự kiểm tra:** đọc plugin ID + version trong thông báo → xem ID/version có thật không → xem plugin repositories thực tế → xem mạng/credential/cache → chỉ sau đó mới nghi ngờ một lỗi của mã plugin.
+**Inspection order:** read plugin ID + version in the message → verify whether the ID/version actually exists → check actual plugin repositories → check network/credentials/cache → only then suspect a bug in plugin code.
 
-### 5.1. Plugin version có thể lấy từ đâu?
+### 5.1. Where Can a Plugin Version Come From?
 
-Với plugin bên ngoài, version có thể được đặt ở chính request:
+For external plugins, the version can be placed on the request itself:
 
 ```kotlin
 plugins {
@@ -260,10 +260,10 @@ plugins {
 }
 ```
 
-Hoặc làm mặc định trong `pluginManagement`:
+Or set as a default in `pluginManagement`:
 
 ```kotlin
-// settings.gradle.kts: cấu hình thay thế cho cách trên.
+// settings.gradle.kts: alternative configuration to the above.
 pluginManagement {
     repositories {
         gradlePluginPortal()
@@ -274,7 +274,7 @@ pluginManagement {
 }
 ```
 
-Khi đã khai báo default đúng theo `pluginManagement`, project có thể yêu cầu ID mà không ghi version:
+Once a default is declared in `pluginManagement`, the project can request the ID without a version:
 
 ```kotlin
 plugins {
@@ -282,9 +282,9 @@ plugins {
 }
 ```
 
-Đây là **hai phương án khác nhau**, không phải ba mảnh code cần dán cùng lúc. Hãy chọn một nơi sở hữu version để tránh tình trạng một module xin `0.67.0`, module khác lại xin `0.65.0`.
+These are **two different alternatives**, not three snippets to paste simultaneously. Choose one owner for the version so one module does not ask for `0.67.0` while another asks for `0.65.0`.
 
-### 5.2. Alias trong version catalog cũng tạo plugin request
+### 5.2. Aliases in Version Catalogs Also Create Plugin Requests
 
 TOML:
 
@@ -293,7 +293,7 @@ TOML:
 versions = { id = "io.github.ben-manes.versions", version = "0.67.0" }
 ```
 
-Trong project:
+In a project:
 
 ```kotlin
 plugins {
@@ -301,27 +301,27 @@ plugins {
 }
 ```
 
-Catalog giúp tên/version nhất quán, nhưng **không tự tải plugin** và không thay cấu hình plugin repositories. Khi lỗi, hãy đọc **ID/version thật mà alias trỏ tới**, không chỉ tên alias `versions`.
+Catalogs keep names/versions consistent, yet **do not download plugins themselves** and do not replace plugin repository configuration. On error, inspect the **actual ID/version the alias points to**, not just the `versions` alias name.
 
-## 6. Xung đột plugin classpath: “đã có plugin với phiên bản khác”
+## 6. Plugin Classpath Conflicts: "already on the classpath with a different version"
 
-Một lỗi điển hình khi nhiều module hoặc build logic cố khai báo phiên bản plugin riêng:
+A classic error when multiple modules or build logic try to declare separate plugin versions:
 
 ```text
 The request for this plugin could not be satisfied because
 the plugin is already on the classpath with a different version
 ```
 
-Thông báo có thể cho biết phiên bản đã có, hoặc trong một tình huống khác:
+The message may state the existing version, or in another situation:
 
 ```text
 The plugin is already on the classpath with an unknown version,
 so compatibility cannot be checked
 ```
 
-Hai dạng trên **không** có nghĩa Java application đang có hai version commons-lang3. Đây là vấn đề plugin được nạp vào **build/plugin classpath**, trước khi lập runtime classpath cho Java app.
+Neither form means the Java application has two versions of commons-lang3. This is an issue with plugins loaded onto the **build/plugin classpath**, before constructing the Java app's runtime classpath.
 
-### 6.1. Tình huống root đã khai báo một version
+### 6.1. Scenario Where Root Declared a Version
 
 **Root `build.gradle.kts`:**
 
@@ -331,7 +331,7 @@ plugins {
 }
 ```
 
-**Child `app/build.gradle.kts` — ví dụ cố ý sai:**
+**Child `app/build.gradle.kts` — intentionally wrong example:**
 
 ```kotlin
 plugins {
@@ -340,9 +340,9 @@ plugins {
 }
 ```
 
-Root đã đưa plugin version `0.67.0` vào classpath chung theo cơ chế `apply false`, nhưng child yêu cầu version `0.65.0`. Gradle có thể từ chối ngay khi giải quyết plugin request vì **đã có plugin ở version khác trên classpath**.
+Root already placed plugin version `0.67.0` onto the shared classpath via `apply false`, yet child asks for version `0.65.0`. Gradle rejects it during plugin request resolution because **the plugin is already on the classpath with a different version**.
 
-**Child `app/build.gradle.kts` — phương án phù hợp:**
+**Child `app/build.gradle.kts` — proper approach:**
 
 ```kotlin
 plugins {
@@ -351,42 +351,42 @@ plugins {
 }
 ```
 
-Version được sở hữu ở root, child chỉ yêu cầu **áp dụng plugin đã có**, không xin một phiên bản khác. `apply false` nghĩa là root chưa áp dụng plugin vào chính root, không có nghĩa plugin đã được gỡ khỏi classpath.
+The version is owned at root; the child only requests **applying the existing plugin**, without asking for another version. `apply false` means root did not apply the plugin to root itself, not that the plugin was removed from the classpath.
 
-**Không để hai đoạn child trên cùng tồn tại.** Đây là một thí nghiệm có chủ đích: thử bản sai trong bản sao project, quan sát lỗi rồi thay bằng phương án đúng.
+**Do not keep both child snippets at the same time.** This is an intentional experiment: try the wrong version in a copy of the project, observe the error, then switch to the correct one.
 
-### 6.2. Vì sao “unknown version” khó xử lý hơn?
+### 6.2. Why Is "unknown version" Harder to Troubleshoot?
 
-Plugin có thể đã xuất hiện trên classpath do:
+A plugin may already be on the classpath due to:
 
-- `buildscript.dependencies.classpath` của cơ chế legacy;
-- một plugin/convention plugin khác đưa mã plugin vào classpath;
-- cấu hình build logic hoặc included build;
-- settings/plugin đã nạp plugin từ một đường khác;
-- nhiều nguồn nạp cùng implementation mà không có version metadata Gradle kiểm chứng được.
+- legacy `buildscript.dependencies.classpath`;
+- another plugin/convention plugin bringing the plugin code onto the classpath;
+- build logic or included build configuration;
+- settings/plugins loading the plugin from another path;
+- multiple sources loading the same implementation without version metadata Gradle can verify.
 
-Nếu sau đó dùng `plugins { id("...") version "..." }`, Gradle có thể không xác nhận được phiên bản đang có trên classpath, nên từ chối versioned request.
+If `plugins { id("...") version "..." }` is subsequently used, Gradle cannot confirm which version is already on the classpath, so it rejects the versioned request.
 
-**Quy trình xử lý:** tìm **nơi plugin được nạp lần đầu** → thống nhất version ở một nơi → tại nơi áp dụng lại, dùng request **không có version** nếu classpath đã cung cấp plugin đúng → bỏ đường nạp trùng hoặc tách build classpath có chủ đích.
+**Troubleshooting workflow:** locate **where the plugin was loaded first** → unify the version in one place → where re-applied, use an **unversioned** request if the classpath already supplies the right plugin → remove duplicate loading paths or intentionally isolate build classpaths.
 
-Đừng vội “fix” bằng cách thêm một version thứ ba. Nếu không biết plugin nào đã tạo classpath, đọc root build, settings, convention plugin và legacy buildscript trước khi đổi version.
+Do not rush to "fix" it by introducing a third version. If you do not know which plugin created the classpath, read the root build, settings, convention plugins, and legacy buildscripts before changing versions.
 
-### 6.3. Phân biệt xung đột plugin với dependency của Java app
+### 6.3. Distinguishing Plugin Conflicts from Java App Dependencies
 
-`dependencies { implementation("com.foo:lib:1.0") }` đóng góp vào compile/runtime classpath của **mã ứng dụng**. `buildscript { dependencies { classpath("...") } }` đóng góp vào **classpath chạy build logic**. Hai luồng này không tự thay thế nhau.
+`dependencies { implementation("com.foo:lib:1.0") }` contributes to the **application code's** compile/runtime classpath. `buildscript { dependencies { classpath("...") } }` contributes to the **build logic execution classpath**. The two streams do not substitute for one another.
 
-Vì vậy:
+Therefore:
 
-- Lỗi `plugin already on classpath`: xem plugin DSL, pluginManagement, buildscript và convention/build-logic.
-- Lỗi Java `NoClassDefFoundError` ở `:app:run`: xem `runtimeClasspath` và packaging của app.
-- Lỗi plugin `NoSuchMethodError` khi **áp dụng plugin**: xem Gradle/plugin API và thư viện plugin sử dụng; không chỉ xem dependency Java của app.
+- `plugin already on classpath` errors: check plugin DSL, `pluginManagement`, `buildscript`, and convention/`build-logic`.
+- Java `NoClassDefFoundError` during `:app:run`: check `runtimeClasspath` and app packaging.
+- Plugin `NoSuchMethodError` while **applying a plugin**: check Gradle/plugin APIs and libraries used by the plugin; do not only inspect app Java dependencies.
 
-## 7. Plugin classpath và cách áp dụng legacy `buildscript`
+## 7. Plugin Classpath and Legacy `buildscript` Application
 
-Trước DSL `plugins` hiện đại, một plugin có thể được tải như dependency của buildscript rồi áp dụng bằng `apply`. Ví dụ riêng **không kết hợp với ví dụ `plugins` cùng plugin ID**:
+Before the modern `plugins` DSL, plugins were loaded as buildscript dependencies and applied via `apply`. Standalone example **not to be combined with the `plugins` example for the same plugin ID**:
 
 ```kotlin
-// build.gradle.kts: phong cách legacy, chỉ dùng nếu dự án yêu cầu.
+// build.gradle.kts: legacy style, only use if required by the project.
 buildscript {
     repositories {
         gradlePluginPortal()
@@ -399,39 +399,39 @@ buildscript {
 apply(plugin = "io.github.ben-manes.versions")
 ```
 
-Nó có classpath riêng cho build logic. Nếu bạn vừa thêm artifact ở đây vừa yêu cầu cùng plugin trong `plugins` với một version, có thể tạo xung đột hoặc lỗi “unknown version”, tùy đường nạp.
+This creates a separate classpath for build logic. If you both add the artifact here and request the same plugin with a version in `plugins`, it can cause a conflict or an "unknown version" error, depending on loading paths.
 
-**Khuyến nghị:** với build mới, ưu tiên `plugins` và quản lý version/repositories trong `pluginManagement` hoặc version catalog. Chỉ duy trì `buildscript` nếu cần tương thích với plugin/cấu trúc legacy hoặc có một lý do kỹ thuật cụ thể.
+**Recommendation:** for new builds, prefer `plugins` and manage versions/repositories in `pluginManagement` or a version catalog. Only retain `buildscript` if compatibility with legacy plugins/structures or a specific technical reason demands it.
 
-Lệnh giúp xem buildscript classpath:
+Command to inspect the buildscript classpath:
 
 ```bash
 ./gradlew :app:buildEnvironment
 ```
 
-Với plugin theo `plugins`, output `buildEnvironment` cũng có thể giúp quan sát những artifact trên classpath trong một số cấu trúc, nhưng **không phải lệnh duy nhất hoặc luôn đầy đủ** để giải thích plugin resolution. Kết hợp nó với `--info`, settings/build scripts và stacktrace.
+For plugins using `plugins`, `buildEnvironment` output can also help observe artifacts on the classpath in some setups, though it is **not the sole or always complete command** for explaining plugin resolution. Combine it with `--info`, settings/build scripts, and stacktraces.
 
-## 8. Sai phiên bản: phân biệt bốn lớp tương thích
+## 8. Version Mismatches: Distinguishing Four Compatibility Layers
 
-“Plugin sai phiên bản” không phải một lỗi duy nhất.
+"Wrong plugin version" is not a single failure mode.
 
-| Lớp | Vấn đề | Biểu hiện thường gặp |
+| Layer | Problem | Common Symptom |
 | --- | --- | --- |
-| Plugin ID/version publication | Version yêu cầu chưa được phát hành | `Plugin ... was not found`, marker/version không tồn tại |
-| Plugin ↔ Gradle API | Plugin dùng API không có ở Gradle Wrapper hiện tại | Lỗi apply plugin, `NoSuchMethodError`, incompatibility message |
-| Plugin ↔ JVM chạy Gradle | Class plugin được biên dịch cho Java mới hơn runtime JVM | `UnsupportedClassVersionError` / class file major version |
-| Plugin ↔ plugin dependencies | Hai plugin kéo version thư viện build logic không tương thích | `ClassNotFoundException`, `NoSuchMethodError`, linkage errors |
-| Plugin ↔ loại target | Settings plugin bị áp dụng ở project hoặc ngược lại | “must be applied in the settings script” hoặc lỗi khi apply |
-| Plugin ↔ project DSL/model | Plugin áp dụng được nhưng extension/task không có như code kỳ vọng | `Unresolved reference`, unknown extension/task, cấu hình sai |
+| Plugin ID/version publication | Requested version has not been released | `Plugin ... was not found`, missing marker/version |
+| Plugin ↔ Gradle API | Plugin uses API absent in current Gradle Wrapper | Error applying plugin, `NoSuchMethodError`, incompatibility message |
+| Plugin ↔ JVM running Gradle | Plugin classes compiled for newer Java than runtime JVM | `UnsupportedClassVersionError` / class file major version |
+| Plugin ↔ plugin dependencies | Two plugins pull incompatible build-logic library versions | `ClassNotFoundException`, `NoSuchMethodError`, linkage errors |
+| Plugin ↔ target type | Settings plugin applied to project or vice versa | "must be applied in the settings script" or apply error |
+| Plugin ↔ project DSL/model | Plugin applies, yet expected extension/task is missing | `Unresolved reference`, unknown extension/task, misconfiguration |
 
-### 8.1. Gradle Wrapper khác Java toolchain
+### 8.1. Gradle Wrapper Differs from Java Toolchain
 
-Hai khái niệm:
+Two concepts:
 
-- **JVM chạy Gradle:** Java runtime dùng để khởi động Gradle daemon và chạy build logic/plugin.
-- **Java toolchain:** JDK được chọn để biên dịch/test/chạy code Java theo những task đã cấu hình.
+- **JVM running Gradle:** the Java runtime launching the Gradle daemon and running build logic/plugins.
+- **Java toolchain:** the JDK selected to compile/test/run Java code for configured tasks.
 
-Ví dụ:
+Example:
 
 ```kotlin
 java {
@@ -439,61 +439,61 @@ java {
 }
 ```
 
-Cấu hình này chọn Java 17 **cho task Java**, không bảo đảm plugin được chạy bởi Java 17 nếu Gradle daemon thực tế đang dùng JVM khác. Nếu plugin yêu cầu một JVM tối thiểu, cần kiểm tra JVM đang chạy Gradle.
+This setting chooses Java 17 **for Java tasks**; it does not ensure plugins run on Java 17 if the Gradle daemon itself uses a different JVM. If a plugin requires a minimum JVM, check the JVM running Gradle.
 
-Lệnh:
+Commands:
 
 ```bash
 ./gradlew --version
 java -version
 ```
 
-`./gradlew --version` là nguồn quan trọng để xem **Gradle version, JVM được dùng và môi trường launcher/daemon được báo cáo**. `java -version` ở terminal giúp biết Java trong PATH, nhưng IDE hoặc Gradle daemon có thể dùng JDK khác. Đừng suy ra JVM của Gradle chỉ từ lệnh `java -version`.
+`./gradlew --version` is the key source showing the **Gradle version, active JVM, and reported launcher/daemon environment**. `java -version` in the terminal shows the Java on PATH, though an IDE or Gradle daemon may use a different JDK. Do not infer Gradle's JVM from `java -version` alone.
 
-### 8.2. Class file major version
+### 8.2. Class File Major Version
 
-Nếu log có:
+If the log shows:
 
 ```text
 UnsupportedClassVersionError
 Unsupported class file major version ...
 ```
 
-có thể JVM đang chạy Gradle không đọc được bytecode mà plugin hoặc một dependency plugin đã biên dịch. Ví dụ class file major version `61` là Java 17; major version `65` là Java 21. Đây là dấu hiệu để đối chiếu phiên bản Java, không phải lệnh sửa bằng cách thay `sourceCompatibility` của ứng dụng.
+the JVM running Gradle cannot read bytecode compiled into the plugin or one of its dependencies. For instance, class file major version `61` is Java 17; major version `65` is Java 21. This is a clue to compare Java versions, not something fixed by changing the application's `sourceCompatibility`.
 
-Cách xử lý: kiểm tra yêu cầu Java tối thiểu của plugin và ma trận Gradle↔JDK; nâng **JVM chạy Gradle** hoặc chọn plugin/Gradle tương thích theo chính sách của dự án. Đừng nâng bừa Gradle/JDK trên CI mà chưa thử build.
+Resolution: check the plugin's minimum Java requirement and the Gradle↔JDK matrix; upgrade the **JVM running Gradle** or pick a compatible plugin/Gradle version per project policy. Do not blindly upgrade Gradle/JDK on CI without testing the build first.
 
-### 8.3. Plugin dùng API Gradle mới hơn Wrapper
+### 8.3. Plugin Uses a Newer Gradle API Than the Wrapper
 
-Một plugin được publish hợp lệ có thể được tải thành công nhưng thất bại khi apply vì dùng API chỉ tồn tại ở phiên bản Gradle mới hơn. Biểu hiện có thể là `NoSuchMethodError`, `NoClassDefFoundError` hoặc thông báo rõ về minimum Gradle version.
+A validly published plugin can download cleanly yet fail on apply because it uses an API added in a newer Gradle version. Symptoms can be `NoSuchMethodError`, `NoClassDefFoundError`, or an explicit minimum Gradle version message.
 
-Đó **không phải lỗi repository**. Thêm `gradlePluginPortal()` lần nữa hoặc `--refresh-dependencies` không tạo API mà Wrapper hiện tại chưa có.
+That is **not a repository error**. Adding `gradlePluginPortal()` again or passing `--refresh-dependencies` will not conjure an API missing from your current Wrapper.
 
-**Đối chiếu ba nguồn:** phiên bản Gradle Wrapper của repo, release notes/compatibility matrix của plugin, và JDK dùng để chạy Gradle. Sau đó chọn một cặp phiên bản tương thích đã được kiểm thử.
+**Cross-check three sources:** the repo's Gradle Wrapper version, the plugin's release notes/compatibility matrix, and the JDK running Gradle. Then select a tested compatible version pair.
 
-### 8.4. Không suy ra version “mới nhất” luôn đúng
+### 8.4. Do Not Assume "Latest" Is Always Right
 
-Một plugin mới hơn có thể yêu cầu Gradle/JVM mới hơn hoặc thay đổi plugin ID, API, task name. Trước khi nâng version:
+A newer plugin may require a newer Gradle/JVM or change plugin IDs, APIs, or task names. Before upgrading a version:
 
-1. Đọc release notes và yêu cầu minimum Gradle/JDK.
-2. Kiểm tra ID có đổi tên/deprecate không.
-3. Nâng Gradle Wrapper khi có lý do và theo ma trận tương thích.
-4. Thử build và tasks trong một nhánh riêng.
-5. Chạy test và CI tương tự môi trường production.
-6. Review những plugin dependencies và quyền truy cập nếu plugin nhận thêm repository.
+1. Read release notes and minimum Gradle/JDK requirements.
+2. Check if the ID was renamed or deprecated.
+3. Upgrade the Gradle Wrapper deliberately according to the compatibility matrix.
+4. Test the build and tasks on a separate branch.
+5. Run tests and CI matching the production environment.
+6. Review plugin dependencies and permissions if a plugin adds repositories.
 
-Không dùng version động như `latest.release` cho một plugin build quan trọng chỉ vì muốn tránh thao tác cập nhật. Plugin là mã được thực thi trong build và có ảnh hưởng sâu tới công cụ.
+Do not use dynamic versions like `latest.release` for a critical build plugin just to avoid maintenance updates. Plugins are executable code inside your build with deep impact on tooling.
 
-## 9. Dự án Java 17 có thể chạy: kiểm chứng plugin resolution thành công
+## 9. Runnable Java 17 Project: Verifying Successful Plugin Resolution
 
-Ví dụ sau dùng Gradle Kotlin DSL và **hai plugin**:
+The following example uses Gradle Kotlin DSL and **two plugins**:
 
-- `application`: core plugin đi kèm Gradle, không cần version ngoài.
-- `io.github.ben-manes.versions` version `0.67.0`: external plugin được phát hành trên Gradle Plugin Portal, cung cấp task `dependencyUpdates`.
+- `application`: core plugin bundled with Gradle, needing no external version.
+- `io.github.ben-manes.versions` version `0.67.0`: external plugin published on the Gradle Plugin Portal, providing the `dependencyUpdates` task.
 
-Plugin thứ hai chỉ là một **plugin ví dụ có ID/version cụ thể**, không bắt buộc trong mọi ứng dụng Java. Ở thời điểm viết bài, có phiên bản này trên Plugin Portal; khi tái sử dụng cần đối chiếu phiên bản tương thích với Gradle Wrapper đang dùng.
+The second plugin is simply an **example plugin with a concrete ID/version**, not mandatory for all Java apps. At the time of writing, this version exists on the Plugin Portal; when reusing, check compatibility with your active Gradle Wrapper.
 
-### 9.1. Cây thư mục
+### 9.1. Directory Tree
 
 ```text
 plugin-diagnostic-lab/
@@ -505,7 +505,7 @@ plugin-diagnostic-lab/
 │           └── java/
 │               └── demo/
 │                   └── Main.java
-└── gradle/wrapper/...  (được tạo khi có Wrapper)
+└── gradle/wrapper/...  (generated when Wrapper is present)
 ```
 
 **File `settings.gradle.kts`:**
@@ -566,17 +566,17 @@ public final class Main {
 }
 ```
 
-### 9.2. Kiểm tra điều kiện chạy
+### 9.2. Checking Execution Prerequisites
 
-Cần có Gradle Wrapper phù hợp, JDK/toolchain 17 và kết nối Internet khi plugin/artifact chưa được cache. Với thư mục mới chưa có Wrapper, một bản Gradle tương thích đã được cài trên máy có thể tạo Wrapper lần đầu:
+You need a matching Gradle Wrapper, JDK/toolchain 17, and Internet access if the plugin/artifact is not yet cached. In a new directory without a Wrapper, a compatible local Gradle installation can generate the Wrapper initially:
 
 ```bash
 gradle wrapper
 ```
 
-Nếu bản Gradle cài đặt quá cũ để áp dụng plugin trước khi tạo Wrapper, cần tạo Wrapper từ một cấu hình tối thiểu tương thích hoặc nâng Gradle cài đặt trước khi thêm plugin bên ngoài. Không nên lặp vô hạn `gradle wrapper` với cùng một tổ hợp version không tương thích.
+If the pre-installed Gradle is too old to apply the plugin before generating the Wrapper, generate the Wrapper from a minimal compatible setup or upgrade the installed Gradle before adding external plugins. Do not run `gradle wrapper` in an endless loop with the same incompatible version combination.
 
-Chạy trên Linux/macOS:
+Run on Linux/macOS:
 
 ```bash
 ./gradlew --version
@@ -584,7 +584,7 @@ Chạy trên Linux/macOS:
 ./gradlew :app:run --quiet
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat --version
@@ -592,42 +592,42 @@ Trên Windows PowerShell:
 .\gradlew.bat :app:run --quiet
 ```
 
-Stdout do chương trình Java in ra, nếu build thành công:
+Stdout printed by the Java program if the build succeeds:
 
 ```text
 Plugin diagnosis works
 ```
 
-`StringUtils.capitalize` chỉ viết hoa ký tự đầu của chuỗi, nên output **không** phải `Plugin Diagnosis Works`. Lệnh `--quiet` giảm log Gradle, nhưng môi trường có thể còn thông báo ngoài stdout ứng dụng.
+`StringUtils.capitalize` only capitalizes the first character of the string, so output is **not** `Plugin Diagnosis Works`. `--quiet` reduces Gradle logs, though the environment may still emit messages outside app stdout.
 
-Với `:app:tasks --all`, bạn có thể tìm task `dependencyUpdates` do plugin bên ngoài cung cấp. Task `run` đến từ `application`. Dùng thêm:
+In `:app:tasks --all`, you can find the `dependencyUpdates` task provided by the external plugin. The `run` task comes from `application`. Optionally run:
 
 ```bash
 ./gradlew :app:dependencyUpdates --console=plain
 ```
 
-Báo cáo của `dependencyUpdates` phụ thuộc những phiên bản hiện có trong repositories và metadata tại thời điểm chạy, **không có một stdout cố định** để học thuộc. Việc task tồn tại chứng minh plugin đã được áp dụng và cung cấp task; nó không có nghĩa mọi dependency của ứng dụng đều cần nâng cấp.
+`dependencyUpdates` reports depend on versions available in repositories and metadata at runtime, and **have no fixed stdout** to memorize. The presence of the task proves the plugin was applied and exposed its task; it does not mean every app dependency needs upgrading.
 
-### 9.3. Kiểm chứng ba lớp độc lập
+### 9.3. Three Independent Verification Layers
 
-| Phép kiểm tra | Điều chứng minh |
+| Check | What It Proves |
 | --- | --- |
-| `./gradlew --version` | Wrapper/Gradle/JVM thực tế đang dùng |
-| `:app:tasks --all` có `dependencyUpdates` | External plugin đã được nạp và áp dụng vào `:app` |
-| `:app:tasks --all` có `run` | Core application plugin đã được áp dụng |
-| `:app:run` in `Plugin diagnosis works` | Java code đã compile, dependency commons-lang3 resolve và runtime hoạt động |
-| `:app:dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath` | Version thư viện Java được chọn trong runtime graph |
-| `:app:buildEnvironment` | Một góc nhìn buildscript classpath, có thể hỗ trợ điều tra plugin loading |
+| `./gradlew --version` | Actual Wrapper/Gradle/JVM in use |
+| `:app:tasks --all` shows `dependencyUpdates` | External plugin was loaded and applied to `:app` |
+| `:app:tasks --all` shows `run` | Core application plugin was applied |
+| `:app:run` prints `Plugin diagnosis works` | Java code compiled, commons-lang3 resolved, and runtime works |
+| `:app:dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath` | Selected Java library version in the runtime graph |
+| `:app:buildEnvironment` | A view of the buildscript classpath, useful for investigating plugin loading |
 
-Nếu `dependencyUpdates` tồn tại nhưng `:app:run` lỗi thiếu commons-lang3, plugin resolution có thể **đã thành công**, còn vấn đề nằm ở project dependency repositories hoặc Java runtime. Đừng trộn hai loại lỗi.
+If `dependencyUpdates` exists while `:app:run` fails due to missing commons-lang3, plugin resolution **succeeded**, and the issue lies in project dependency repositories or Java runtime. Do not conflate the two error types.
 
-## 10. Ba thí nghiệm lỗi có chủ đích — mỗi lần chỉ đổi một yếu tố
+## 10. Three Intentional Fault Experiments — Change One Factor at a Time
 
-Các ví dụ dưới đây dùng **bản sao** project mục 9. Những đoạn “sai” **không phải cấu hình để dùng lâu dài**. Mỗi lần hãy quan sát log rồi khôi phục bản chạy thành công trước khi chuyển thí nghiệm.
+The examples below use a **copy** of the Section 9 project. These "wrong" snippets **are not configurations to keep long-term**. Observe the log each time, then restore the working setup before moving to the next experiment.
 
-### 10.1. Thí nghiệm 1: sai plugin ID
+### 10.1. Experiment 1: Wrong Plugin ID
 
-Thay trong `app/build.gradle.kts`:
+Replace in `app/build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -636,15 +636,15 @@ plugins {
 }
 ```
 
-Plugin giả định không được phát hành; Gradle sẽ cố resolve ở các nguồn đã cấu hình và dự kiến báo **plugin not found**, không chạy tới `Main.main`.
+The hypothetical plugin is unpublished; Gradle attempts resolution against configured sources and is expected to fail with **plugin not found** without reaching `Main.main`.
 
-Cần kiểm tra: ID viết đúng chưa, plugin thực sự đã publish không, repository nào chứa marker, mạng/credential có hoạt động không. **Không chữa lỗi bằng cách thêm một JAR vào `implementation`**.
+Check: is the ID spelled right, is the plugin actually published, which repository hosts the marker, and do network/credentials work? **Do not "fix" this by adding a JAR to `implementation`**.
 
-Khôi phục `id("io.github.ben-manes.versions") version "0.67.0"` sau thử nghiệm.
+Restore `id("io.github.ben-manes.versions") version "0.67.0"` afterward.
 
-### 10.2. Thí nghiệm 2: thiếu version của external plugin
+### 10.2. Experiment 2: Missing External Plugin Version
 
-Thay bằng:
+Replace with:
 
 ```kotlin
 plugins {
@@ -653,13 +653,13 @@ plugins {
 }
 ```
 
-Trong **project mẫu không có version default hoặc plugin đã nạp từ root**, Gradle có thể báo plugin repository request thiếu version hoặc plugin không tìm thấy. **Không được tổng quát hóa rằng plugin bên ngoài luôn phải ghi version ngay ở child:** khi đã có version default ở `pluginManagement` hoặc plugin đã được nạp qua root/apply false, child **có thể và nên** chỉ ghi ID.
+In this **sample project with no default version or root-loaded plugin**, Gradle reports a plugin repository request missing a version or plugin not found. **Do not overgeneralize that external plugins must always write versions in child projects:** when a default version is set in `pluginManagement` or the plugin is loaded via root/`apply false`, child projects **can and should** write only the ID.
 
-Khôi phục version trực tiếp, hoặc chuyển sang một trong những phương án sở hữu version tập trung ở mục 11.
+Restore the inline version, or switch to one of the centralized version ownership strategies in Section 11.
 
-### 10.3. Thí nghiệm 3: version plugin không được publish
+### 10.3. Experiment 3: Unpublished Plugin Version
 
-Thay bằng:
+Replace with:
 
 ```kotlin
 plugins {
@@ -668,13 +668,13 @@ plugins {
 }
 ```
 
-Gradle có thể tìm đúng ID/repository nhưng không có marker/artifact tương ứng version này. Nó sẽ báo lỗi resolution, thường gần với `Plugin ... was not found`.
+Gradle may find the right ID/repository yet find no marker/artifact for this version. It reports a resolution error, usually close to `Plugin ... was not found`.
 
-Bước sửa là chọn một version **thực sự tồn tại**, đồng thời xem yêu cầu tương thích Gradle/JVM. Nếu repository không kết nối được, chọn đúng version vẫn chưa đủ.
+The fix is choosing a version that **actually exists**, while verifying Gradle/JVM compatibility. If the repository is unreachable, choosing the right version alone is still not enough.
 
-## 11. Thí nghiệm xung đột phiên bản giữa root và child
+## 11. Root vs. Child Version Conflict Experiment
 
-Thay đổi **cách quản lý version của project mẫu** như sau; đây là **phương án thay thế**, không sử dụng đồng thời với cách child tự ghi version trong mục 9.
+Change the **version management of the sample project** as follows; this is an **alternative approach**, not to be combined simultaneously with child inline versions from Section 9.
 
 **Root `build.gradle.kts`:**
 
@@ -684,7 +684,7 @@ plugins {
 }
 ```
 
-**Child `app/build.gradle.kts` — phần `plugins` đúng:**
+**Child `app/build.gradle.kts` — correct `plugins` section:**
 
 ```kotlin
 plugins {
@@ -693,9 +693,9 @@ plugins {
 }
 ```
 
-Những phần còn lại của `app/build.gradle.kts` (toolchain, application, dependencies) giữ nguyên như mục 9. Khi root đã sở hữu version, child chỉ cần ID. Đây là một cấu trúc thường dùng trong multi-project builds.
+Keep the rest of `app/build.gradle.kts` (toolchain, application, dependencies) identical to Section 9. When root owns the version, child only needs the ID. This is a common structure in multi-project builds.
 
-**Child — cấu hình cố ý sai để xem xung đột:**
+**Child — intentionally wrong config to observe conflict:**
 
 ```kotlin
 plugins {
@@ -704,20 +704,20 @@ plugins {
 }
 ```
 
-Lúc này root đã đưa version `0.67.0` vào classpath, nhưng child yêu cầu `0.65.0`. Gradle thường báo plugin đã có trên classpath với **different version**, trước khi chạy Java.
+Now root already placed version `0.67.0` onto the classpath, yet child requests `0.65.0`. Gradle normally reports the plugin is already on the classpath with a **different version**, before running Java.
 
-**Cách sửa:** trở lại khối child **không có version**, hoặc loại bỏ chiến lược root apply-false và chọn một chiến lược khai báo version nhất quán khác. Không sử dụng hai version cùng lúc rồi cho rằng Gradle sẽ thực hiện version conflict resolution như các dependency của ứng dụng.
+**Fix:** return to the **unversioned** child block, or remove the root apply-false strategy and choose another consistent version declaration strategy. Do not specify two versions at once and assume Gradle will perform version conflict resolution like it does for application dependencies.
 
-### 11.1. Cách khác: dùng version catalog
+### 11.1. Alternative: Using a Version Catalog
 
-Tạo `gradle/libs.versions.toml`:
+Create `gradle/libs.versions.toml`:
 
 ```toml
 [plugins]
 versions = { id = "io.github.ben-manes.versions", version = "0.67.0" }
 ```
 
-Trong project, dùng:
+In the project, use:
 
 ```kotlin
 plugins {
@@ -726,13 +726,13 @@ plugins {
 }
 ```
 
-Đây là lựa chọn **thay cho** `id(...) version ...` trong child. Với root apply-false hoặc settings plugin đã nạp cùng plugin, hãy đánh giá việc alias có đưa version vào request lần nữa hay không; trong môi trường có plugin classpath/version conflict, cú pháp ID **không version** thường rõ ràng hơn tại nơi áp dụng lại.
+This is an option **replacing** `id(...) version ...` in child. If root apply-false or a settings plugin already loaded the same plugin, check whether the alias introduces a version into the request again; in setups prone to plugin classpath/version conflicts, the **unversioned** ID syntax is often clearer at re-application sites.
 
-Catalog không biến plugin ID thành alias Maven và không tự cung cấp plugin marker; repository vẫn do `pluginManagement` giải quyết.
+Catalogs do not turn plugin IDs into Maven aliases and do not supply plugin markers; repositories are still handled by `pluginManagement`.
 
-## 12. Convention plugin hoặc included build báo “not found”
+## 12. Convention Plugin or Included Build Reports "not found"
 
-Một công ty có thể tự xây plugin `acme.java-conventions` trong included build tên `build-logic`. Khi project viết:
+A company may write a custom `acme.java-conventions` plugin inside an included build named `build-logic`. When a project writes:
 
 ```kotlin
 plugins {
@@ -740,9 +740,9 @@ plugins {
 }
 ```
 
-mà Gradle báo không tìm thấy, **đừng mặc định plugin này nằm trên Plugin Portal**. Nó có thể chỉ tồn tại trong source của repository.
+and Gradle reports it not found, **do not assume this plugin lives on the Plugin Portal**. It may only exist in repository sources.
 
-**`settings.gradle.kts` có thể cần:**
+**`settings.gradle.kts` may need:**
 
 ```kotlin
 pluginManagement {
@@ -753,24 +753,24 @@ pluginManagement {
 }
 ```
 
-Precompiled script plugin `build-logic/src/main/kotlin/acme.java-conventions.gradle.kts` sẽ cung cấp ID tương ứng khi build-logic áp dụng cấu hình plugin phát triển thích hợp, ví dụ plugin `kotlin-dsl`. Đây là **đoạn minh họa về cấu trúc**, không phải toàn bộ included build runnable.
+A precompiled script plugin `build-logic/src/main/kotlin/acme.java-conventions.gradle.kts` supplies the corresponding ID once `build-logic` applies the appropriate plugin development configuration, such as `kotlin-dsl`. This is a **structural illustration**, not a complete runnable included build.
 
 Checklist:
 
-1. Đường dẫn `build-logic` có tồn tại và được include đúng không?
-2. Build-logic có settings/build.gradle phù hợp, có thể build không?
-3. Plugin ID có khớp tên precompiled script hoặc ID được đăng ký trong `gradlePlugin { plugins { ... } }` không?
-4. Plugin là project plugin hay settings plugin? Có áp dụng ở đúng target không?
-5. Build-logic có các plugin dependencies/Gradle version phù hợp không?
-6. Log cho thấy “plugin không tìm thấy” hay “compile build-logic thất bại”? Đây là hai lỗi khác nhau.
+1. Does the `build-logic` path exist and is it included properly?
+2. Does `build-logic` have valid settings/build.gradle files and can it build?
+3. Does the plugin ID match the precompiled script filename or an ID registered in `gradlePlugin { plugins { ... } }`?
+4. Is the plugin a project plugin or settings plugin? Is it applied to the right target?
+5. Does `build-logic` have compatible plugin dependencies/Gradle version?
+6. Does the log say "plugin not found" or "build-logic compilation failed"? Those are two different errors.
 
-Nếu compile build-logic báo Kotlin compilation error, sửa source/plugin dependencies ở build-logic; thêm Plugin Portal ở project app không tự chữa mã Kotlin bị lỗi.
+If compiling `build-logic` reports a Kotlin compilation error, fix the sources/plugin dependencies inside `build-logic`; adding Plugin Portal to the app project will not fix broken Kotlin code.
 
-## 13. Nhìn đúng chỗ khi có lỗi classloader hoặc plugin dependency
+## 13. Looking in the Right Place for Classloader or Plugin Dependency Errors
 
-Một plugin Java/Kotlin có thể dùng thư viện nội bộ của chính nó. Các implementation dependencies này nằm trên **classpath phục vụ plugin**, không phải classpath runtime của ứng dụng.
+A Java/Kotlin plugin may use its own internal libraries. Those implementation dependencies live on the **plugin's classpath**, not the application's runtime classpath.
 
-Dấu hiệu có thể gồm:
+Symptoms can include:
 
 ```text
 java.lang.NoSuchMethodError: ...
@@ -779,31 +779,31 @@ java.lang.ClassCastException: ...
 java.util.ServiceConfigurationError: ...
 ```
 
-Không phải mọi lỗi trên đều do version conflict; chúng cũng có thể xuất phát từ plugin bug, Java binary incompatibility hoặc cấu hình sai. Chẩn đoán bằng cách:
+Not all such errors come from version conflicts; they can also stem from plugin bugs, Java binary incompatibilities, or misconfiguration. Diagnose by:
 
-1. Xem stacktrace xác định class thuộc **plugin nào** và lỗi xảy ra trong configuration hay task execution.
-2. Kiểm tra plugin versions đang được yêu cầu, đã có trên classpath và được convention plugin đưa vào.
-3. Kiểm tra legacy `buildscript` và plugin dependencies của build-logic.
-4. So sánh với phiên bản Gradle Wrapper và JVM.
-5. Thử bản plugin được nhà phát hành xác nhận tương thích trên môi trường kiểm soát.
-6. Giữ thay đổi nhỏ, chỉ sửa một đường nạp/version mỗi lần.
+1. Reading the stacktrace to identify **which plugin** owns the class and whether failure happened during configuration or task execution.
+2. Checking requested plugin versions, versions already on the classpath, and versions brought in by convention plugins.
+3. Checking legacy `buildscript` blocks and `build-logic` plugin dependencies.
+4. Comparing against the Gradle Wrapper and JVM versions.
+5. Testing a plugin release confirmed compatible by the publisher in a controlled environment.
+6. Keeping changes small, adjusting one loading path/version at a time.
 
-**Đừng vội thêm `implementation("...")` của app** để vá một class bị thiếu khi chính Gradle đang áp dụng plugin. Library app thường không nằm trên buildscript classpath của plugin.
+**Do not rush to add app `implementation("...")`** to patch a missing class while Gradle is applying a plugin. App libraries do not normally sit on a plugin's buildscript classpath.
 
-### 13.1. `NoSuchMethodError` từ plugin khác `NoSuchMethodError` từ Java app
+### 13.1. Plugin `NoSuchMethodError` vs. Java App `NoSuchMethodError`
 
-| Thời điểm lỗi | Nơi cần xem trước |
+| When Error Occurs | Where to Look First |
 | --- | --- |
-| Đang evaluate `settings.gradle.kts` | Settings plugin/pluginManagement và Gradle API |
-| Đang evaluate `build.gradle.kts` | Project plugin/classpath/extension, phiên bản Gradle |
-| Trong task do plugin cung cấp | Implementation dependencies/plugin version, task inputs, Gradle API |
-| Khi chạy `java`/`run` của app | Java runtimeClasspath, version và JAR đóng gói |
+| Evaluating `settings.gradle.kts` | Settings plugins/`pluginManagement` and Gradle API |
+| Evaluating `build.gradle.kts` | Project plugins/classpath/extensions, Gradle version |
+| Inside a task provided by a plugin | Implementation dependencies/plugin version, task inputs, Gradle API |
+| Running app `java`/`run` | Java `runtimeClasspath`, versions, and packaged JAR |
 
-Đọc stacktrace để biết **lệnh gọi nào và class nào** phát sinh lỗi. Cùng một tên exception chưa đủ để kết luận đây là “plugin classpath conflict”.
+Read the stacktrace to see **which call and which class** raised the error. The same exception class name is not enough to conclude it is a "plugin classpath conflict".
 
-## 14. Công cụ chẩn đoán theo đúng thứ tự
+## 14. Diagnostic Tools in the Right Order
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 ./gradlew --version
@@ -813,7 +813,7 @@ Trên Linux/macOS:
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat --version
@@ -823,170 +823,170 @@ Trên Windows PowerShell:
 .\gradlew.bat :app:dependencies --configuration runtimeClasspath
 ```
 
-**Đọc kết quả đúng chức năng:**
+**Reading results according to their purpose:**
 
-- `--version`: biết Gradle Wrapper/JVM thực tế.
-- `help --stacktrace --info`: chạy một task gần như tối thiểu, nhưng vẫn thực hiện cấu hình build nên bộc lộ lỗi plugin sớm.
-- `:app:tasks --all`: sau khi plugin được áp dụng, kiểm tra task nó tạo có xuất hiện trong đúng project không.
-- `:app:buildEnvironment`: góc nhìn buildscript classpath, có giá trị đặc biệt với legacy `buildscript` và một số đường nạp plugin.
-- `:app:dependencies --configuration runtimeClasspath`: **Java app dependencies**, không phải một lệnh đọc tất cả plugin markers.
-- `dependencyInsight`: dùng cho module trên app compile/runtime graph, **không phải công cụ đầu tiên cho lỗi plugin not found**.
+- `--version`: reveals the actual Gradle Wrapper/JVM.
+- `help --stacktrace --info`: runs a minimal task while still executing build configuration, surfacing plugin errors early.
+- `:app:tasks --all`: after a plugin applies, verifies its created tasks appear in the target project.
+- `:app:buildEnvironment`: inspects the buildscript classpath, particularly valuable for legacy `buildscript` and certain plugin loading paths.
+- `:app:dependencies --configuration runtimeClasspath`: **Java app dependencies**, not a tool for inspecting all plugin markers.
+- `dependencyInsight`: used for modules in the app's compile/runtime graph, **not the primary tool for plugin-not-found errors**.
 
-### 14.1. Dùng `--debug` khi cần, nhưng bảo vệ secret
+### 14.1. Use `--debug` When Needed, While Protecting Secrets
 
-`--debug` có thể rất dài và có nhiều thông tin về URLs, request, môi trường, classloader hoặc cache. Chỉ dùng khi `--info`/`--stacktrace` không đủ, và **xóa/redact token, user names, private URLs nếu cần trước khi gửi log cho người khác**.
+`--debug` can be huge and contain details about URLs, requests, environment, classloaders, or caches. Only use it when `--info`/`--stacktrace` are insufficient, and **redact tokens, usernames, and private URLs if needed before sharing logs with others**.
 
-Không khẳng định debug log luôn an toàn để dán công khai. Với kho plugin nội bộ, thông tin endpoint và error response có thể nhạy cảm.
+Never assume debug logs are safe to paste publicly. With internal plugin repositories, endpoint metadata and error responses can be sensitive.
 
-### 14.2. Kiểm tra offline/cache đúng phạm vi
+### 14.2. Checking Offline/Cache Within Scope
 
 ```bash
 ./gradlew :app:help --offline --console=plain
 ./gradlew :app:help --refresh-dependencies --info --console=plain
 ```
 
-- `--offline`: không gọi remote repos; nếu marker/implementation/plugin dependencies chưa có đủ cache, build có thể fail. Nó **không tự chuyển sang `mavenLocal()`**.
-- `--refresh-dependencies`: kiểm tra lại dependency metadata/cache theo cơ chế Gradle; nó không tự sửa plugin ID sai, version chưa publish, kho bị 403 hoặc plugin không tương thích JVM.
-- `clean`: dọn output project, không phải cơ chế xóa toàn bộ plugin cache hay sửa classloader conflict.
+- `--offline`: skips remote repos; if markers/implementations/plugin dependencies are missing from cache, the build fails. It **does not fall back to `mavenLocal()` automatically**.
+- `--refresh-dependencies`: re-checks dependency metadata/cache per Gradle rules; it does not fix wrong plugin IDs, unpublished versions, 403 repositories, or JVM-incompatible plugins.
+- `clean`: clears project outputs, and is not a mechanism to wipe the entire plugin cache or fix classloader conflicts.
 
-Không xóa `~/.gradle/caches` như bước đầu tiên. Việc xóa cache có thể khiến CI/laptop mất khả năng chạy offline mà chưa giải quyết nguyên nhân thật.
+Do not delete `~/.gradle/caches` as your first step. Deleting caches can break offline runs on CI/laptops without fixing the root cause.
 
-## 15. Checklist quyết định: lỗi thuộc bước nào?
+## 15. Decision Checklist: Which Step Failed?
 
 ```text
-./gradlew help THẤT BẠI
+./gradlew help FAILS
           |
           v
-A. Có "Plugin ... was not found"?
-    | Có -> kiểm ID, version, pluginManagement.repositories,
-    |         marker/implementation, credentials, network, offline.
+A. "Plugin ... was not found"?
+    | Yes -> check ID, version, pluginManagement.repositories,
+    |        marker/implementation, credentials, network, offline.
     |
-    | Không
+    | No
     v
-B. Có "already on the classpath"?
-    | Có -> tìm nơi đã nạp plugin, phiên bản root/settings,
-    |         buildscript/build-logic, bỏ version trùng ở child.
+B. "already on the classpath"?
+    | Yes -> find where plugin was loaded, root/settings versions,
+    |        buildscript/build-logic, drop duplicate version in child.
     |
-    | Không
+    | No
     v
-C. Có lỗi khi áp dụng plugin?
-    | Có -> xem plugin↔Gradle API, JVM, target plugin,
-    |         stacktrace và plugin implementation dependencies.
+C. Error while applying plugin?
+    | Yes -> check plugin↔Gradle API, JVM, plugin target,
+    |        stacktrace, and plugin implementation dependencies.
     |
-    | Không
+    | No
     v
-D. Chỉ lỗi khi task Java/test/run?
-    | Có -> xem project dependencies/classpath/task-specific config;
-    |         không nhất thiết là plugin resolution.
+D. Fails only in Java/test/run tasks?
+    | Yes -> check project dependencies/classpath/task-specific config;
+    |        not necessarily plugin resolution.
     |
     v
-Xác minh sau sửa:
+Verify after fix:
   help -> tasks -> compile/test/run -> CI
 ```
 
-Cây quyết định dùng để khoanh vùng, không thay thế đọc error đầy đủ. Đôi khi một lỗi network xuất hiện ngay dưới thông báo plugin not found; đôi khi root cause sâu hơn là lỗi xác thực hoặc thiếu artifact implementation. Hãy phân tích `Caused by` thay vì chỉ copy dòng đầu.
+The decision tree narrows down the area, not a substitute for reading the full error. Sometimes a network error surfaces right under a plugin-not-found message; sometimes the deeper root cause is an auth failure or missing implementation artifact. Analyze `Caused by` instead of copying only the first line.
 
-## 16. Ma trận lỗi thường gặp và cách sửa
+## 16. Common Error Matrix and Fixes
 
-| Triệu chứng | Vấn đề có thể | Hành động phù hợp |
+| Symptom | Possible Issue | Appropriate Action |
 | --- | --- | --- |
-| `Plugin ... was not found` | ID/phiên bản/repository/marker không đúng | Kiểm tra Portal hoặc kho nội bộ; đọc pluginManagement |
-| `plugin dependency must include a version number` | External plugin request thiếu version | Khai báo version một nơi hoặc default trong pluginManagement |
-| `already on the classpath with a different version` | Root đã nạp X, child yêu cầu Y | Bỏ version ở child hoặc thống nhất nơi sở hữu version |
-| `already on the classpath with an unknown version` | Plugin được nạp qua nguồn không có version metadata kiểm chứng | Tìm buildscript/convention/settings classpath; tránh request version lần hai |
-| `UnsupportedClassVersionError` | JVM chạy Gradle quá cũ so với bytecode plugin | Đối chiếu Java runtime, Gradle và minimum Java của plugin |
-| `NoSuchMethodError` khi apply plugin | Plugin dùng Gradle API hoặc transitive dependency không tương thích | Xem stacktrace, plugin release notes, wrapper |
-| Plugin ID đúng nhưng không có task mong muốn | Plugin áp dụng sai project/target hoặc task name đã đổi | Chạy `:project:tasks --all`, xem tài liệu đúng version |
-| `Unresolved reference` tới extension của plugin | Plugin chưa được áp dụng hoặc Kotlin DSL scope sai | Kiểm tra `plugins` và accessor/model |
-| Task bị báo not found ở root | Plugin chỉ áp dụng ở `:app` | Chạy `:app:taskName` thay cho `:taskName` |
-| `401 Unauthorized` / `403 Forbidden` | Kho nội bộ yêu cầu xác thực/quyền | Cấp secret/permissions đúng, không hardcode token |
-| TLS/PKIX/SSL handshake | Chứng chỉ/proxy/JDK truststore | Kiểm tra mạng, certificate và JDK của Gradle |
-| `Could not resolve plugin artifact` | Marker có nhưng implementation/transitive dependency lỗi | Kiểm tra artifact, marker POM, proxy/upstream |
-| Chạy online được, offline lỗi | Cache plugin/dependency chưa đủ | Dùng online build hợp lệ và cache phù hợp |
-| IDE Sync lỗi, CLI Wrapper chạy | IDE dùng Gradle JVM/version hoặc settings khác | So sánh Gradle JVM, Wrapper và environment |
-| Plugin cập nhật rồi build vỡ | Plugin version mới đổi API/minimum Gradle/JDK | Kiểm tra release notes, phục hồi version đã biết tốt |
-| Android plugin not found | Thiếu `google()`/version/AGP compatibility | Cấu hình pluginManagement đúng và xem ma trận AGP |
-| Convention plugin not found | Thiếu `includeBuild`, sai ID hoặc build-logic không compile | Kiểm tra settings và precompiled plugin |
-| Lỗi `implementation(...)`/`application { ... }` | Plugin tạo configuration/extension chưa được áp dụng | Thêm core plugin phù hợp, không thêm kho bừa |
-| `NoClassDefFoundError` chỉ trong `:app:run` | Thiếu thư viện runtime của app | Xem `runtimeClasspath` thay vì plugin marker |
+| `Plugin ... was not found` | Wrong ID/version/repository/marker | Check Portal or internal repo; inspect `pluginManagement` |
+| `plugin dependency must include a version number` | External plugin request lacks version | Declare version once or set default in `pluginManagement` |
+| `already on the classpath with a different version` | Root loaded X, child requests Y | Remove version in child or unify version owner |
+| `already on the classpath with an unknown version` | Plugin loaded via source without verifiable version metadata | Check `buildscript`/convention/settings classpaths; avoid second versioned request |
+| `UnsupportedClassVersionError` | JVM running Gradle is older than plugin bytecode | Check Java runtime, Gradle, and plugin's minimum Java |
+| `NoSuchMethodError` on plugin apply | Plugin uses incompatible Gradle API or transitive dependency | Inspect stacktrace, plugin release notes, wrapper |
+| Plugin ID right, yet expected task missing | Plugin applied to wrong project/target or task was renamed | Run `:project:tasks --all`, check docs for exact version |
+| `Unresolved reference` to plugin extension | Plugin not applied or wrong Kotlin DSL scope | Check `plugins` and accessor/model |
+| Task reported not found at root | Plugin only applied in `:app` | Run `:app:taskName` instead of `:taskName` |
+| `401 Unauthorized` / `403 Forbidden` | Internal repo requires auth/permissions | Supply proper secrets/permissions; never hardcode tokens |
+| TLS/PKIX/SSL handshake | Certificate/proxy/JDK truststore issue | Check network, certificates, and Gradle's JDK |
+| `Could not resolve plugin artifact` | Marker exists, yet implementation/transitive dependency failed | Check artifact, marker POM, proxy/upstream |
+| Works online, fails offline | Incomplete plugin/dependency cache | Run valid online build with proper cache |
+| IDE Sync fails, CLI Wrapper works | IDE uses different Gradle JVM/version or settings | Compare Gradle JVM, Wrapper, and environment |
+| Plugin upgraded and build broke | Newer plugin changed API/minimum Gradle/JDK | Read release notes, roll back to known good version |
+| Android plugin not found | Missing `google()`/version/AGP compatibility | Configure `pluginManagement` properly and check AGP matrix |
+| Convention plugin not found | Missing `includeBuild`, wrong ID, or `build-logic` fails to compile | Check settings and precompiled plugin |
+| Errors on `implementation(...)`/`application { ... }` | Plugin creating configuration/extension not applied | Add appropriate core plugin; do not add random repos |
+| `NoClassDefFoundError` only in `:app:run` | Missing app runtime library | Inspect `runtimeClasspath` instead of plugin markers |
 
-## 17. Quy trình sửa lỗi thực tế cho nhóm phát triển
+## 17. Practical Troubleshooting Workflow for Development Teams
 
-Một quy trình ngắn, có thể dùng trong PR:
+A short workflow usable in PRs:
 
-**Bước 1 — giữ nguyên bằng chứng.** Lưu Gradle Wrapper version, JVM, plugin ID/version, command gây lỗi và phần stacktrace có `Caused by`. Không xóa cache hoặc nâng nhiều version trước khi đọc thông báo.
+**Step 1 — Preserve evidence.** Save Gradle Wrapper version, JVM, plugin ID/version, failing command, and the `Caused by` portion of the stacktrace. Do not clear caches or bump multiple versions before reading the message.
 
-**Bước 2 — đặt lỗi vào đúng pha.** Plugin resolution, plugin application, script compilation, task configuration hay task execution? Nếu `help` cũng fail, lỗi nhiều khả năng nằm trước logic Java.
+**Step 2 — Place the error in the right phase.** Plugin resolution, plugin application, script compilation, task configuration, or task execution? If `help` fails too, the error likely precedes Java logic.
 
-**Bước 3 — kiểm tra nguồn plugin.** Khối `pluginManagement` ở settings; plugin ID/version; marker; implementation; plugin nội bộ/included build nếu có. Nếu server báo 403, xác thực quyền trước khi thử sửa mã.
+**Step 3 — Inspect plugin sources.** `pluginManagement` in settings; plugin ID/version; marker; implementation; internal plugin/included build if any. If the server returns 403, verify permissions before editing code.
 
-**Bước 4 — xác định chủ sở hữu version.** Version đặt trong child, root `apply false`, `pluginManagement.plugins`, version catalog hay legacy `buildscript`? Tránh để hai đường nạp cùng plugin với hai versions khác nhau.
+**Step 4 — Identify the version owner.** Is the version set in child, root `apply false`, `pluginManagement.plugins`, version catalog, or legacy `buildscript`? Avoid loading the same plugin via two paths with two versions.
 
-**Bước 5 — kiểm tra ma trận tương thích.** Wrapper Gradle, Java chạy Gradle, plugin minimum requirements và dependencies plugin. Java toolchain 17 trong app không thay cho JVM chạy Gradle.
+**Step 5 — Check compatibility matrices.** Gradle Wrapper, Java running Gradle, plugin minimum requirements, and plugin dependencies. Java toolchain 17 in the app does not replace the JVM running Gradle.
 
-**Bước 6 — sửa một nguyên nhân.** Ví dụ đổi plugin ID sai, thêm repo đúng, bỏ version ở child, nâng Wrapper có kiểm thử hoặc sửa includeBuild. Không thêm cả ba repositories và nâng mọi plugin cùng lúc nếu không biết thao tác nào có tác dụng.
+**Step 6 — Fix one cause.** For example, fix a typoed plugin ID, add the right repo, remove the version in child, upgrade Wrapper deliberately, or fix `includeBuild`. Do not add three repositories and upgrade every plugin simultaneously without knowing which change helps.
 
-**Bước 7 — xác minh từ đơn giản đến đầy đủ.** Chạy `help`, `tasks --all`, sau đó `compileJava`/`test`/`run`. Với plugin cung cấp task riêng, chạy đúng task đó ở project phù hợp.
+**Step 7 — Verify from simple to full.** Run `help`, `tasks --all`, then `compileJava`/`test`/`run`. For plugins providing dedicated tasks, run that exact task in the target project.
 
-**Bước 8 — CI/IDE.** Nếu CLI chạy nhưng CI/IDE lỗi, đối chiếu Wrapper, Gradle JVM, environment variables, proxy/credentials và policy. Bảo đảm bản sửa không chỉ hoạt động trên máy có cache hoặc `mavenLocal()` cá nhân.
+**Step 8 — CI/IDE.** If CLI works while CI/IDE fails, compare Wrapper, Gradle JVM, environment variables, proxy/credentials, and policies. Ensure the fix does not rely solely on a local cache or personal `mavenLocal()`.
 
-### 17.1. Không vô tình làm giảm bảo mật để sửa nhanh
+### 17.1. Do Not Accidentally Lower Security for a Quick Fix
 
-Plugin có thể chạy mã trong build, đọc file và môi trường tùy quyền process. Khi một repository plugin không hoạt động, **không nên**:
+Plugins can run code during the build, reading files and environment variables under process permissions. When a plugin repository fails, **never**:
 
-- Thêm URL HTTP không bảo mật chỉ để vượt lỗi TLS.
-- Hardcode token/password vào build script hoặc commit `gradle.properties` chứa secret.
-- Tải một JAR không rõ nguồn rồi nạp bằng `buildscript.classpath`.
-- Tắt kiểm tra chứng chỉ mà chưa điều tra CA/proxy đúng cách.
-- Dùng một version động chưa kiểm chứng trên CI chỉ vì version cố định không tìm được.
+- Add insecure HTTP URLs just to bypass TLS errors.
+- Hardcode tokens/passwords into build scripts or commit `gradle.properties` containing secrets.
+- Download an unverified JAR and load it via `buildscript.classpath`.
+- Disable certificate verification without investigating CA/proxy configuration properly.
+- Use an unverified dynamic version in CI just because a fixed version failed to resolve.
 
-Ưu tiên repository được tổ chức phê duyệt, xác thực và quyền tối thiểu; review việc nâng cấp plugin như một thay đổi build logic có khả năng ảnh hưởng toàn dự án.
+Prefer organization-approved repositories, authentication, and least privilege; review plugin upgrades as build logic changes capable of impacting the whole project.
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercises
 
-**Bài tập A — nhận diện luồng repository.** Từ settings ở mục 9, chỉ ra plugin external được tìm ở đâu và commons-lang3 được tìm ở đâu. Nếu bỏ `gradlePluginPortal()` nhưng giữ `mavenCentral()` trong dependencyResolutionManagement, vì sao plugin có thể lỗi ngay cả khi Maven Central hoạt động?
+**Exercise A — Identify repository flows.** From settings in Section 9, indicate where external plugins are fetched and where commons-lang3 is fetched. If you remove `gradlePluginPortal()` while keeping `mavenCentral()` in `dependencyResolutionManagement`, why can the plugin fail even when Maven Central works?
 
-**Bài tập B — plugin ID sai.** Thử `com.example.plugin-does-not-exist` ở mục 10.1, đọc `What went wrong`. Lỗi ở plugin resolution hay Java compilation? Khôi phục ID/version chính xác.
+**Exercise B — Wrong plugin ID.** Try `com.example.plugin-does-not-exist` in Section 10.1 and read `What went wrong`. Is the error in plugin resolution or Java compilation? Restore the exact ID/version.
 
-**Bài tập C — thiếu version.** Xóa version của external plugin khi project không có default/root classpath. Quan sát lỗi, rồi đưa version vào `pluginManagement.plugins` thay vì child và thử lại.
+**Exercise C — Missing version.** Remove the external plugin's version when the project has no default/root classpath. Observe the error, then put the version in `pluginManagement.plugins` instead of child and retry.
 
-**Bài tập D — classpath conflict.** Chuyển project sang root `apply false` ở mục 11, thử child request version `0.65.0`, đọc lỗi và sửa bằng ID không có version. Vì sao `apply false` vẫn liên quan đến classpath?
+**Exercise D — Classpath conflict.** Switch the project to root `apply false` from Section 11, try requesting version `0.65.0` in child, read the error, and fix with an unversioned ID. Why does `apply false` still affect the classpath?
 
-**Bài tập E — Java và plugin classpath.** Bỏ `implementation("org.apache.commons:commons-lang3:3.14.0")` của app nhưng giữ plugin. Xem sự khác biệt giữa lỗi biên dịch thiếu `StringUtils` và lỗi plugin not found.
+**Exercise E — Java vs. plugin classpath.** Remove `implementation("org.apache.commons:commons-lang3:3.14.0")` from app while keeping the plugin. Observe the difference between a compile error missing `StringUtils` and a plugin-not-found error.
 
-**Bài tập F — JVM vs toolchain.** Dùng `./gradlew --version` và `java -version` ghi lại Java runtime thực tế. Giải thích vì sao `toolchain.languageVersion.set(JavaLanguageVersion.of(17))` không phải bằng chứng plugin được chạy bằng Java 17.
+**Exercise F — JVM vs. toolchain.** Use `./gradlew --version` and `java -version` to record the actual Java runtime. Explain why `toolchain.languageVersion.set(JavaLanguageVersion.of(17))` does not prove plugins are running on Java 17.
 
-**Bài tập G — phiên bản plugin không tương thích.** Trong một nhánh thử nghiệm, chọn một plugin/Gradle version pair mà tài liệu công bố rõ không tương thích, quan sát thông báo apply failure và khôi phục bản tốt. Không cố hạ JVM đến môi trường mất an toàn hoặc làm hỏng project chính.
+**Exercise G — Incompatible plugin version.** On a test branch, choose a plugin/Gradle version pair documented as incompatible, observe the apply failure message, and restore the good version. Do not downgrade the JVM to an insecure environment or break the main project.
 
-**Bài tập H — convention plugin.** Mô tả một included build cung cấp plugin `acme.java-conventions`. Nếu Gradle không tìm thấy nó, cần kiểm tra `includeBuild`, plugin ID và build-logic compilation như thế nào?
+**Exercise H — Convention plugin.** Describe an included build providing `acme.java-conventions`. If Gradle cannot find it, how should you check `includeBuild`, the plugin ID, and `build-logic` compilation?
 
-**Bài tập I — offline.** Sau khi resolve plugin và dependency thành công online, chạy `--offline`. Nếu nó fail trên môi trường mới, giải thích vì sao lockfile hoặc Gradle Wrapper không tự chứa plugin artifacts.
+**Exercise I — Offline.** After resolving plugins and dependencies online, run `--offline`. If it fails in a fresh environment, explain why lockfiles or the Gradle Wrapper do not automatically bundle plugin artifacts.
 
-**Bài tập J — log và bảo mật.** Giả định kho plugin riêng báo `401 Unauthorized`. Đề xuất cách kiểm tra token/quyền mà không in secret vào log; nêu vì sao thêm một plugin repository công khai không phải câu trả lời đúng cho plugin nội bộ.
+**Exercise J — Logs and security.** Suppose a private plugin repo returns `401 Unauthorized`. Propose how to verify tokens/permissions without printing secrets to logs; explain why adding a public plugin repository is not the right answer for an internal plugin.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Plugin Gradle khác dependency Java ứng dụng ở điểm nào?
-2. Plugin marker artifact có phải JAR thực thi của plugin không?
-3. Tọa độ marker Maven được suy ra từ plugin ID/version thế nào?
-4. Kho nào phục vụ `plugins`, kho nào phục vụ `implementation`?
-5. Khi nào external plugin có thể được khai báo không version ở project?
-6. `apply false` có nghĩa là plugin chưa nằm trên classpath không?
-7. Vì sao child request version `0.65.0` có thể xung đột với root `0.67.0`?
-8. Lỗi “unknown version” khác “different version” về bằng chứng nào?
-9. `buildscript.dependencies.classpath` khác `implementation` ra sao?
-10. Khi nào dùng `pluginManagement.resolutionStrategy.useModule`?
-11. Vì sao Java toolchain 17 không tự bảo đảm JVM chạy Gradle là Java 17?
-12. Lỗi `NoSuchMethodError` khi apply plugin gợi ý kiểm tra gì?
-13. `dependencyInsight` có phải lệnh chính để tìm plugin marker không?
-14. `:app:tasks --all` có thể chứng minh điều gì sau khi plugin áp dụng thành công?
-15. Vì sao plugin có thể not found khi project dependency repositories đúng?
-16. Có thể áp dụng settings plugin trong `app/build.gradle.kts` tùy ý không?
-17. `--refresh-dependencies` có chữa được plugin ID sai hoặc API không tương thích không?
-18. Vì sao cần xác minh cả CLI, IDE và CI sau khi sửa plugin?
-19. Tại sao không nên tắt TLS verification hoặc dùng repository lạ để sửa nhanh?
-20. Nếu lỗi xảy ra trước `compileJava`, ưu tiên chẩn đoán pha nào?
+1. How does a Gradle plugin differ from an application Java dependency?
+2. Is a plugin marker artifact the plugin's executable JAR?
+3. How are Maven marker coordinates derived from a plugin ID/version?
+4. Which repository serves `plugins`, and which serves `implementation`?
+5. When can an external plugin be declared without a version in a project?
+6. Does `apply false` mean the plugin is not on the classpath?
+7. Why can a child requesting version `0.65.0` conflict with root's `0.67.0`?
+8. What evidence distinguishes "unknown version" from "different version"?
+9. How does `buildscript.dependencies.classpath` differ from `implementation`?
+10. When do you use `pluginManagement.resolutionStrategy.useModule`?
+11. Why doesn't Java toolchain 17 guarantee the JVM running Gradle is Java 17?
+12. What does `NoSuchMethodError` during plugin apply suggest checking?
+13. Is `dependencyInsight` the main command to look up plugin markers?
+14. What can `:app:tasks --all` prove after a plugin applies successfully?
+15. Why can a plugin be not found when project dependency repositories are valid?
+16. Can a settings plugin be arbitrarily applied inside `app/build.gradle.kts`?
+17. Does `--refresh-dependencies` fix a typoed plugin ID or an incompatible API?
+18. Why verify across CLI, IDE, and CI after fixing a plugin issue?
+19. Why shouldn't you disable TLS verification or add unknown repositories for a quick fix?
+20. If an error happens before `compileJava`, which phase should you diagnose first?
 
-**Tài liệu chính thức để đối chiếu:** [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html), [Gradle — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html), [Gradle Plugin Portal](https://plugins.gradle.org/), [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html).
+**Official reference documentation:** [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html), [Gradle — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html), [Gradle Plugin Portal](https://plugins.gradle.org/), [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html).
 
-**Ghi nhớ:** Khi Gradle báo lỗi plugin, trước tiên hãy **xác định pha thất bại**. “Not found” thường liên quan ID/version/marker/repository; “already on classpath” gợi ý plugin đã được nạp và có vấn đề khai báo phiên bản; lỗi apply/runtime plugin gợi ý Gradle API/JVM/plugin dependencies không tương thích. Dùng đúng nơi cấu hình plugin, sở hữu version ở một chỗ, đọc stacktrace và đối chiếu Wrapper/JVM trước khi sửa; đừng nhầm classpath plugin với classpath Java app.
+**Remember:** When Gradle reports a plugin error, first **identify the failing phase**. "Not found" usually points to ID/version/marker/repository; "already on classpath" suggests the plugin is already loaded with a version declaration issue; apply/runtime plugin errors suggest incompatible Gradle API/JVM/plugin dependencies. Use the proper plugin configuration location, own versions in one place, read stacktraces, and compare Wrapper/JVM versions before changing things; never confuse the plugin classpath with the Java app classpath.

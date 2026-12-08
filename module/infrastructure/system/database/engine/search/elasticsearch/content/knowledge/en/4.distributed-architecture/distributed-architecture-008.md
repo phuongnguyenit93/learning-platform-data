@@ -1,73 +1,73 @@
-# Ranh giới truy vấn một index, nhiều index và nhiều cluster
+# Query boundaries across a single index, multiple indices, and multiple clusters
 
-## 1. Vì sao phải xác định ranh giới của truy vấn?
+## 1. Why must query boundaries be defined?
 
-Trong chương **Kiến trúc phân tán** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, cần phân biệt ba phạm vi tìm kiếm mà Elasticsearch hỗ trợ:
+In the **Distributed Architecture** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, you must distinguish three search scopes supported by Elasticsearch:
 
-1. **Một index** trong cluster hiện tại: tìm trong tập document thuộc một index cụ thể.
-2. **Nhiều index** trong cùng cluster: tìm đồng thời trên một tập index, alias hoặc data stream được chỉ định.
-3. **Nhiều cluster**: tìm kiếm liên cụm (*cross-cluster search*, viết tắt **CCS**) thông qua các remote cluster đã được cấu hình và cấp quyền.
+1. **Single index** within the current cluster: search documents belonging to one specific index.
+2. **Multiple indices** within the same cluster: search simultaneously across a designated set of indices, aliases, or data streams.
+3. **Multiple clusters**: **cross-cluster search** (**CCS**) via configured and authorized remote clusters.
 
-Điều khác biệt không chỉ là chuỗi URL. Phạm vi tìm kiếm ảnh hưởng tới **document có thể được trả về**, **số shard được truy vấn**, **khả năng so sánh điểm relevance**, **tính tương thích mapping**, **chi phí mạng**, **cách phân quyền**, **khả năng xảy ra kết quả thiếu do lỗi** và **cách vận hành**.
+The difference is not merely a URL path. Query scope impacts **which documents can be returned**, **how many shards are queried**, **comparability of relevance scores**, **mapping compatibility**, **network cost**, **authorization**, **likelihood of partial results on failure**, and **operations**.
 
-Giả sử nền tảng thương mại điện tử có dữ liệu:
+Suppose an e-commerce platform stores:
 
-- `products-2025`: danh mục sản phẩm năm trước, nằm trong cluster hiện tại.
-- `products-2026`: danh mục mới, nằm trong cluster hiện tại.
-- `archive:products-2024`: danh mục lịch sử trên cluster ở trung tâm lưu trữ, với `archive` là tên **remote cluster** đã cấu hình.
+- `products-2025`: last year's product catalog, in the current cluster.
+- `products-2026`: new catalog, in the current cluster.
+- `archive:products-2024`: historical catalog on an archive-center cluster, where `archive` is the configured **remote cluster** name.
 
-Người dùng gõ “tai nghe chống ồn dưới hai triệu”. Tùy API được gọi, ứng dụng có thể trả kết quả từ một năm, cả hai năm của cluster hiện tại hoặc bao gồm cả dữ liệu lưu trữ từ xa. Muốn hệ thống hoạt động chính xác, phải xác định rõ phạm vi nghiệp vụ trước khi tối ưu truy vấn.
+A user types "noise cancelling headphones under two million." Depending on the API called, the application might return results from one year, both years in the current cluster, or also include remote archive data. For accurate system behavior, define the business scope clearly before optimizing queries.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-- Giải thích sự khác nhau giữa **index, alias, data stream, shard, node, cluster và remote cluster alias**.
-- Viết đúng đường dẫn `_search` cho ba phạm vi, đọc được `_index` trong kết quả.
-- Mô tả luồng thực thi tìm kiếm phân tán và các chi phí tăng thêm khi mở rộng phạm vi.
-- Phát hiện xung đột mapping, analyzer, cách tính relevance và aggregation giữa nhiều nguồn.
-- Phân biệt CCS với replication/sao chép dữ liệu và với Multi Search API (`_msearch`).
-- Biết cách đánh giá lỗi, kết quả một phần, bảo mật và quan sát khi tìm kiếm qua nhiều cluster.
+- Explain differences among **index, alias, data stream, shard, node, cluster, and remote cluster alias**.
+- Write correct `_search` paths for all three scopes and interpret `_index` in results.
+- Describe distributed search execution flow and additional costs when expanding scope.
+- Spot conflicts in mappings, analyzers, relevance scoring, and aggregations across multiple sources.
+- Distinguish CCS from replication/data copying and from the Multi Search API (`_msearch`).
+- Assess errors, partial results, security, and observability when searching across multiple clusters.
 
-> Các ví dụ dùng Elasticsearch REST API. Giả định cluster cục bộ có các index minh họa. Ví dụ CCS **chỉ hoạt động** khi remote cluster đã được thiết lập kết nối và quyền truy cập. Một lệnh `_search` không tự tạo kết nối liên cluster.
+> Examples use the Elasticsearch REST API. Local indices are assumed to exist on the local cluster. CCS examples **only work** once remote cluster connectivity and access privileges are configured. A `_search` command never establishes cross-cluster connections on its own.
 
-## 2. Các khái niệm phải phân biệt
+## 2. Concepts to distinguish
 
-| Khái niệm | Bản chất | Vai trò trong truy vấn |
+| Concept | Nature | Role in queries |
 | --- | --- | --- |
-| **Document** | Bản ghi JSON có `_id` và `_source` | Đơn vị dữ liệu được lập chỉ mục và trả về |
-| **Index** | Không gian lập chỉ mục các document theo mapping/settings | Đích tìm kiếm thông dụng trong path |
-| **Primary shard** | Phân vùng chính của một index | Một phần dữ liệu mà truy vấn phải truy cập |
-| **Replica shard** | Bản sao của primary shard | Có thể phục vụ tìm kiếm; tăng tính sẵn sàng |
-| **Node** | Tiến trình Elasticsearch trong cluster | Chứa shard và/hoặc nhận, điều phối request |
-| **Cluster** | Tập node cùng quản lý trạng thái cluster và index | Ranh giới quản lý metadata và phân bổ shard |
-| **Index alias** | Tên logic trỏ tới một hoặc nhiều index | Ẩn tên index vật lý, hỗ trợ chuyển đổi index |
-| **Data stream** | Tên logic cho dữ liệu dạng sự kiện/chuỗi thời gian, có các backing index | Tìm trên dữ liệu nhiều thế hệ backing index |
-| **Remote cluster alias** | Tên cụm từ xa đã cấu hình trên cluster gửi request | Tiền tố `alias:target` cho CCS |
+| **Document** | JSON record with `_id` and `_source` | Unit of data indexed and returned |
+| **Index** | Indexing namespace for documents with shared mapping/settings | Common search target in the request path |
+| **Primary shard** | Primary partition of an index | Portion of data that queries must access |
+| **Replica shard** | Copy of a primary shard | Can serve searches; increases availability |
+| **Node** | Elasticsearch process in a cluster | Holds shards and/or receives and coordinates requests |
+| **Cluster** | Collection of nodes jointly managing cluster state and indices | Boundary for metadata management and shard allocation |
+| **Index alias** | Logical name pointing to one or more indices | Abstracts physical index names and aids cutovers |
+| **Data stream** | Logical name for time-series/event data backed by backing indices | Queries across multiple generations of backing indices |
+| **Remote cluster alias** | Name of a remote cluster configured on the requesting cluster | `alias:target` prefix used for CCS |
 
-Một **index có nhiều shard** vẫn là **một index**. Một alias trỏ tới hai index không biến hai index thành một index vật lý. Một **remote cluster alias** không phải là **index alias**: dấu hai chấm trong `archive:products-2024` dùng để chỉ ra ranh giới cluster.
+A **multi-shard index** is still **one index**. An alias pointing to two indices does not turn them into a single physical index. A **remote cluster alias** is not an **index alias**: the colon in `archive:products-2024` marks a cluster boundary.
 
-### 2.1. Minh họa ba ranh giới
+### 2.1. Illustrating the three boundaries
 
 ```mermaid
 flowchart TB
-  App["Ứng dụng tìm kiếm"] --> Coordinator["Coordinating node của cluster hiện tại"]
-  subgraph Local["Cluster hiện tại"]
+  App["Search application"] --> Coordinator["Coordinating node of current cluster"]
+  subgraph Local["Current cluster"]
     Coordinator --> L1["Index: products-2025"]
     Coordinator --> L2["Index: products-2026"]
-    L1 --> S1["Các primary/replica shard"]
-    L2 --> S2["Các primary/replica shard"]
+    L1 --> S1["Primary/replica shards"]
+    L2 --> S2["Primary/replica shards"]
   end
   Coordinator -->|"CCS: archive:products-2024"| Remote["Remote cluster: archive"]
-  subgraph Archive["Cluster lưu trữ"]
+  subgraph Archive["Archive cluster"]
     Remote --> A1["Index: products-2024"]
-    A1 --> S3["Các shard của remote index"]
+    A1 --> S3["Shards of remote index"]
   end
 ```
 
-Sơ đồ lược giản: một coordinating node có thể điều phối tìm kiếm tới các shard cục bộ hoặc phối hợp với remote cluster. Cách chuyển tiếp cụ thể phụ thuộc chế độ kết nối CCS và tối ưu thực thi; điều quan trọng là **phạm vi nhiều cluster có thêm ranh giới mạng và quản trị**.
+Simplified diagram: a coordinating node can dispatch searches to local shards or coordinate with remote clusters. Exact forwarding depends on CCS connection mode and execution optimizations; the key point is that **multi-cluster scope adds network and administrative boundaries**.
 
-## 3. Truy vấn một index: ranh giới nhỏ nhất, dễ kiểm soát
+## 3. Single-index search: the smallest, most controllable boundary
 
-Giả sử index `products-2026` có mapping nhất quán:
+Suppose index `products-2026` has a consistent mapping:
 
 ```http
 PUT /products-2026
@@ -83,19 +83,19 @@ PUT /products-2026
 }
 ```
 
-Ví dụ document:
+Sample document:
 
 ```http
 PUT /products-2026/_doc/101?refresh=wait_for
 {
-  "name": "Tai nghe Bluetooth chống ồn",
+  "name": "Noise cancelling Bluetooth headphones",
   "category": "audio",
   "price": 1490000,
   "created_at": "2026-11-01"
 }
 ```
 
-Tìm toàn văn trong **một** index:
+Full-text search inside **one** index:
 
 ```http
 GET /products-2026/_search
@@ -104,7 +104,7 @@ GET /products-2026/_search
   "query": {
     "bool": {
       "must": [
-        { "match": { "name": "tai nghe chống ồn" } }
+        { "match": { "name": "noise cancelling headphones" } }
       ],
       "filter": [
         { "term": { "category": "audio" } },
@@ -115,14 +115,14 @@ GET /products-2026/_search
 }
 ```
 
-Request trên chỉ chọn document của `products-2026`, ngay cả khi cluster có hàng trăm index khác. Truy vấn có thể được phân phối tới nhiều shard nếu index được chia shard; **một index không đồng nghĩa một node hoặc một shard**.
+This request only considers documents in `products-2026`, even if the cluster holds hundreds of other indices. The query may still span multiple shards if the index is sharded; **one index does not mean one node or one shard**.
 
-### 3.1. Luồng truy vấn ở mức shard
+### 3.1. Shard-level query flow
 
-Elasticsearch thường xử lý tìm kiếm phân tán qua hai giai đoạn logic:
+Elasticsearch typically executes distributed search across two logical phases:
 
-1. **Query phase:** coordinating node định tuyến request đến các bản shard đủ điều kiện (thông thường một bản trong mỗi nhóm primary/replica). Shard tìm top kết quả và gửi metadata, điểm xếp hạng về node điều phối.
-2. **Fetch phase:** coordinator chọn top kết quả toàn cục, yêu cầu các shard liên quan trả nội dung document cần thiết, rồi ghép thành một phản hồi.
+1. **Query phase:** the coordinating node routes the request to eligible shard copies (usually one per primary/replica group). Shards find top hits and return metadata and scores to the coordinator.
+2. **Fetch phase:** the coordinator picks the global top hits, requests the needed document contents from the relevant shards, and assembles one response.
 
 ```mermaid
 sequenceDiagram
@@ -135,26 +135,26 @@ sequenceDiagram
     N->>S1: Query phase
     S0-->>N: Top hits + score
     S1-->>N: Top hits + score
-    N->>S0: Fetch document được chọn
-    N->>S1: Fetch document được chọn
+    N->>S0: Fetch selected documents
+    N->>S1: Fetch selected documents
     S0-->>N: _source
     S1-->>N: _source
     N-->>C: Hits + aggregations + metadata
 ```
 
-Sơ đồ giúp hiểu phân phối công việc, nhưng không phải mọi truy vấn hay tối ưu thực thi đều tạo đúng chuỗi thông điệp như vậy. Aggregation cũng có các bước tính cục bộ và hợp nhất ở cấp điều phối.
+The diagram helps visualize work distribution, though not every query or optimization produces this exact message sequence. Aggregations also perform local collection and coordinator-level merging.
 
-### 3.2. Khi nào nên chỉ tìm một index?
+### 3.2. When should you search only one index?
 
-Đây là lựa chọn tự nhiên khi một index biểu diễn đúng một không gian dữ liệu mà người dùng muốn truy xuất, ví dụ danh mục hiện hành, bảng tra cứu sự kiện riêng hoặc tập document của một ứng dụng.
+This is the natural choice when one index represents the exact dataset a user wants to query, such as the active catalog, a dedicated event lookup table, or one application's documents.
 
-Ưu điểm là dễ kiểm soát phạm vi, mapping, analyzer, bộ lọc và quyền truy cập; số shard cần phối hợp thường nhỏ hơn so với việc chọn nhiều index. Tuy nhiên, ngay cả một index cũng có thể lớn, chứa rất nhiều shard hoặc truy vấn vector/aggregation nặng: **phạm vi nhỏ chưa bảo đảm độ trễ thấp**.
+Advantages include tight control over scope, mappings, analyzers, filters, and access privileges; fewer shards normally need coordination than multi-index queries. Still, even a single index can be huge, hold many shards, or run heavy vector/aggregation queries: **a narrow boundary alone does not guarantee low latency**.
 
-## 4. Truy vấn nhiều index trong cùng một cluster
+## 4. Multi-index search within the same cluster
 
-Khi dữ liệu được tách theo năm, loại document, vòng đời index hay yêu cầu triển khai, một lần tìm kiếm có thể cần chạm tới nhiều index của cùng cluster.
+When data is split by year, document type, index lifecycle, or deployment needs, a single search may need to touch multiple indices in the same cluster.
 
-Có ba cách chỉ định phổ biến:
+Three common targeting styles:
 
 ```http
 GET /products-2025,products-2026/_search
@@ -168,9 +168,9 @@ GET /products-*/_search
 GET /products-read/_search
 ```
 
-Hai dòng đầu dùng **danh sách index** và **wildcard**. Dòng thứ ba giả định `products-read` là một **index alias** đã được quản trị viên cấu hình trỏ tới một hoặc nhiều index.
+The first two use an **index list** and a **wildcard**. The third assumes `products-read` is an **index alias** configured by administrators to point to one or more indices.
 
-### 4.1. Một Query DSL được áp dụng lên nhiều index
+### 4.1. One Query DSL applied across multiple indices
 
 ```http
 GET /products-2025,products-2026/_search
@@ -180,7 +180,7 @@ GET /products-2025,products-2026/_search
   "query": {
     "bool": {
       "must": [
-        { "match": { "name": "tai nghe chống ồn" } }
+        { "match": { "name": "noise cancelling headphones" } }
       ],
       "filter": [
         { "term": { "category": "audio" } },
@@ -195,9 +195,9 @@ GET /products-2025,products-2026/_search
 }
 ```
 
-Về mặt API, đây vẫn là **một yêu cầu tìm kiếm** với một Query DSL. Elasticsearch xác định các index đích, các shard liên quan, chạy phần thích hợp của truy vấn và hợp nhất hits/aggregations. `size: 20` là giới hạn kết quả trả về cuối cùng cho một yêu cầu, **không phải 20 kết quả cho mỗi index**.
+At the API level, this remains **a single search request** with one Query DSL body. Elasticsearch resolves the target indices and shards, runs the query, and merges hits and aggregations. `size: 20` limits the final combined results for the request, **not 20 results per index**.
 
-Một hit thường có trường `_index` để nhận biết nguồn:
+Each hit includes `_index` to identify its source:
 
 ```json
 {
@@ -208,7 +208,7 @@ Một hit thường có trường `_index` để nhận biết nguồn:
         "_id": "101",
         "_score": 1.72,
         "_source": {
-          "name": "Tai nghe Bluetooth chống ồn",
+          "name": "Noise cancelling Bluetooth headphones",
           "category": "audio",
           "price": 1490000
         }
@@ -218,34 +218,34 @@ Một hit thường có trường `_index` để nhận biết nguồn:
 }
 ```
 
-Đây là đoạn minh họa rút gọn; điểm `_score` và thứ tự hits thực tế phụ thuộc dữ liệu, analyzer, shard và phiên bản.
+This is an abbreviated illustration; actual `_score` and hit order depend on data, analyzers, shards, and version.
 
-Nếu hai index đều có document mang `_id = 101`, đó vẫn là **hai document khác nhau**. Muốn định danh ổn định giữa nhiều index, ứng dụng cần xét ít nhất **cặp (`_index`, `_id`)** và thêm ngữ cảnh cluster nếu có CCS.
+If two indices both contain a document with `_id = 101`, they remain **two distinct documents**. For stable identification across multiple indices, applications should track at least the **(`_index`, `_id`) pair**, plus cluster context under CCS.
 
-### 4.2. Wildcard, alias và data stream khác nhau ở đâu?
+### 4.2. How do wildcards, aliases, and data streams differ?
 
-| Cách chọn đích | Ví dụ | Đặc điểm và rủi ro |
+| Target selector | Example | Characteristics and risks |
 | --- | --- | --- |
-| Index rõ tên | `products-2025,products-2026` | Phạm vi tường minh, ứng dụng phải cập nhật khi có index mới |
-| Wildcard | `products-*` | Tự khớp các index theo tên; có thể chọn thêm index không mong muốn |
-| Index alias | `products-read` | Tên logic do cluster quản lý; có thể trỏ nhiều index, hỗ trợ filter/routing trong cấu hình alias |
-| Data stream | `logs-app` | Truy vấn thông qua tên stream, dữ liệu nằm trong các backing index; phù hợp sự kiện có trường thời gian |
-| Remote cluster target | `archive:products-*` | Chuyển phạm vi sang cluster khác; chỉ có ý nghĩa khi remote alias đã được thiết lập |
+| Explicit index list | `products-2025,products-2026` | Explicit scope; app must update when new indices are added |
+| Wildcard | `products-*` | Matches indices by name pattern; may inadvertently include unintended indices |
+| Index alias | `products-read` | Cluster-managed logical name; can point to multiple indices and define alias filters/routing |
+| Data stream | `logs-app` | Queried by stream name while data lives in backing indices; suited for time-stamped events |
+| Remote cluster target | `archive:products-*` | Extends scope to another cluster; meaningful only when remote alias is configured |
 
-**Alias không phải ranh giới bảo mật.** Cấu hình alias filter không thay thế quyền truy cập index hoặc document-level security khi hệ thống cần hạn chế dữ liệu.
+**Aliases are not a security boundary.** An alias filter does not replace index permissions or document-level security when restricting data access is required.
 
-Kiểm tra tên alias và những index được phân giải:
+Inspect alias definitions and resolved indices:
 
 ```http
 GET /_alias/products-read
 GET /_resolve/index/products-*
 ```
 
-API `_resolve/index` giúp quan sát các index, alias và data stream trùng biểu thức đích. Một truy vấn wildcard không nhất thiết bao gồm mọi hidden index; hành vi phụ thuộc tùy chọn mở rộng wildcard và trạng thái index.
+`_resolve/index` reveals which indices, aliases, and data streams match a target expression. A wildcard query does not necessarily include hidden indices; behavior depends on wildcard expansion options and index states.
 
-### 4.3. Truy vấn một alias có nhiều index vẫn là một search
+### 4.3. Searching a multi-index alias is still one search
 
-Ví dụ quản trị viên duy trì alias `products-read`:
+Suppose an administrator maintains the `products-read` alias:
 
 ```http
 POST /_aliases
@@ -267,58 +267,58 @@ POST /_aliases
 }
 ```
 
-Khi đó `GET /products-read/_search` tìm trên cả hai index. Trong quá trình đổi thế hệ index, alias có thể giúp ứng dụng giữ một tên truy vấn ổn định, còn nhóm vận hành chủ động thay đổi index vật lý.
+Then `GET /products-read/_search` searches both indices. During index generation rollovers, an alias keeps the query surface stable for the application while operations swap underlying physical indices.
 
-**Đừng nhầm alias đọc với alias ghi.** Nếu alias trỏ đến nhiều index, thao tác ghi cần một write index được xác định thích hợp (hoặc cách ghi khác); không nên suy luận rằng Elasticsearch sẽ tự phân phối thao tác ghi vào mọi index được alias trỏ đến.
+**Do not confuse a read alias with a write alias.** When an alias points to multiple indices, writes require a designated write index (or another write pattern); never assume Elasticsearch automatically distributes writes across every index behind an alias.
 
-### 4.4. Khi nào chọn nhiều index?
+### 4.4. When should you search multiple indices?
 
-- Dữ liệu được phân tách theo thời gian (như log theo ngày/tháng hoặc dữ liệu sản phẩm theo năm).
-- Ứng dụng cần tìm trên nhiều loại nguồn có cùng ý nghĩa trường truy vấn.
-- Cần giữ phiên bản index cũ và mới trong quá trình chuyển dữ liệu.
-- Muốn tạo một bề mặt tìm kiếm thống nhất qua alias hoặc data stream.
+- Data is partitioned by time (such as daily/monthly logs or annual product catalogs).
+- The application needs to search multiple source types sharing compatible query field semantics.
+- Both old and new index versions must remain searchable during data migrations.
+- You want a unified search surface via an alias or data stream.
 
-Nếu tất cả document thuộc cùng một cấu trúc và vòng đời tương đồng, việc tách hàng trăm index nhỏ chỉ để “phân tán” có thể làm tăng overhead metadata, shard và công việc điều phối. Lựa chọn index layout phải dựa trên dữ liệu và tải thực tế.
+If all documents share the same structure and lifecycle, splitting them into hundreds of tiny indices just to "distribute" data can bloat metadata, shards, and coordination work. Base index layout on real data and load.
 
-## 5. Ranh giới kỹ thuật khi tìm trên nhiều index
+## 5. Technical boundaries when searching multiple indices
 
-### 5.1. Mapping phải tương thích với phép toán
+### 5.1. Mappings must be compatible with operations
 
-Giả sử `products-2025.price` là `long`, nhưng `products-2026.price` là `keyword`. Truy vấn `range`, `sort` hoặc `avg` trên `price` có thể gặp lỗi hoặc cho ý nghĩa khác nhau theo index.
+Suppose `products-2025.price` is `long`, while `products-2026.price` is `keyword`. `range`, `sort`, or `avg` queries on `price` may fail or behave inconsistently across those indices.
 
-Ngược lại, nếu một index **không có** trường `name`, truy vấn `match` trên trường đó thường không tạo hit từ index ấy; với aggregation, document không có giá trị trường có thể bị bỏ qua hoặc được xử lý theo tham số `missing` phù hợp.
+Conversely, if one index **lacks** the `name` field, a `match` query on `name` generally yields no hits from that index; in aggregations, documents missing the field are skipped or handled via a `missing` parameter if provided.
 
-Kiểm tra khả năng dùng trường giữa các index:
+Check field capabilities across indices:
 
 ```http
 GET /products-2025,products-2026/_field_caps?fields=name,category,price,created_at
 ```
 
-`_field_caps` cho biết kiểu trường và những khả năng như search/aggregation theo các index. Nên dùng kết quả để xác định xung đột schema trước khi triển khai truy vấn kết hợp.
+`_field_caps` reports field types and capabilities such as searchability and aggregatability across indices. Use it to detect schema conflicts before deploying combined queries.
 
-| Trường | Mapping nhất quán mong muốn | Lý do |
+| Field | Desired consistent mapping | Reason |
 | --- | --- | --- |
-| `name` | `text` với chính sách analyzer có chủ đích | Truy vấn full-text có ngữ nghĩa tương đương |
-| `category` | `keyword` | `term`/`terms aggregation` cần khớp giá trị thống nhất |
-| `price` | Kiểu số tương thích và cùng đơn vị tiền | `range`, `sort`, `avg` không sai ý nghĩa |
-| `created_at` | `date` với quy ước múi giờ | Sắp xếp, lọc thời gian và histogram |
-| `embedding` | Cấu hình vector tương thích mô hình/dimension | Truy hồi vector cần không gian biểu diễn nhất quán |
+| `name` | `text` with intentional analyzer policy | Equivalent full-text search semantics |
+| `category` | `keyword` | `term`/`terms aggregation` requires consistent exact matching |
+| `price` | Compatible numeric type and same currency unit | `range`, `sort`, `avg` remain meaningful |
+| `created_at` | `date` with timezone convention | Consistent sorting, time filtering, and histograms |
+| `embedding` | Compatible vector model/dimensions | Vector retrieval requires a consistent embedding space |
 
-Nếu nhiều index dùng analyzer khác nhau, cùng chuỗi “tai nghe” có thể tạo token khác nhau; điều này ảnh hưởng trực tiếp tới document khớp và relevance scoring. Cần chuẩn hóa phương pháp phân tích văn bản khi các nguồn được gộp thành cùng một trải nghiệm tìm kiếm.
+If indices use different analyzers, the same string "headphones" can produce different tokens, directly affecting matched documents and relevance scores. Standardize text analysis when merging sources into a single search experience.
 
-### 5.2. Một bảng kết quả không có nghĩa điểm relevance tuyệt đối như nhau
+### 5.2. One result list does not imply identical absolute relevance scales
 
-Với tìm kiếm toàn văn, Elasticsearch thường sử dụng BM25 hoặc similarity đã cấu hình để tính `_score`. Điểm có thể chịu ảnh hưởng của tần suất từ, độ dài trường, thống kê shard và cách phân tích text.
+For full-text search, Elasticsearch typically computes `_score` using BM25 or the configured similarity. Scores are influenced by term frequencies, field lengths, shard statistics, and text analysis.
 
-Khi tìm trên nhiều index:
+When searching across multiple indices:
 
-- Index có corpus ngắn và index có corpus dài có phân bố thuật ngữ rất khác nhau.
-- Hai index có thể dùng mapping, analyzer hoặc similarity khác nhau.
-- Điểm đến từ các shard không mặc nhiên là một thang đo xác suất hoặc thước đo nghiệp vụ chung.
+- An index with a short corpus and one with a long corpus have very different term distributions.
+- Two indices may use different mappings, analyzers, or similarities.
+- Scores from different shards are not inherently a universal probability or business scale.
 
-Cần kiểm thử ranking bằng bộ truy vấn và nhãn đánh giá; có thể dùng boost, filter, chuẩn hóa dữ liệu, rank fusion hoặc các chiến lược xếp hạng khác tùy use case. **Đừng cộng hoặc so sánh `_score` giữa các truy vấn độc lập như thể đó là xác suất.**
+Test ranking with query sets and relevance judgments; apply boosts, filters, data normalization, rank fusion, or other ranking strategies as appropriate. **Never add or compare `_score` values across independent queries as if they were probabilities.**
 
-### 5.3. Aggregation trên nhiều index là phép tổng hợp trên tập document khớp
+### 5.3. Multi-index aggregations combine across matching documents
 
 ```http
 GET /products-2025,products-2026/_search
@@ -341,51 +341,51 @@ GET /products-2025,products-2026/_search
 }
 ```
 
-`avg_price` tính trung bình trên các document phù hợp ở cả hai index. Nếu mỗi index dùng đơn vị tiền, tỷ giá hoặc quy tắc dữ liệu khác nhau, kết quả số học có thể đúng nhưng **sai ý nghĩa nghiệp vụ**.
+`avg_price` computes the average across matching documents in both indices. If each index uses a different currency, exchange rate, or data rule, the arithmetic can succeed while being **meaningless from a business standpoint**.
 
-`by_year` ở ví dụ dùng `_index` để phân nhóm theo tên index, không tự đọc một trường `year`. Tên index không phải dữ liệu thời gian chuẩn hóa; nếu ứng dụng thực sự cần phân tích theo năm, nên lập chỉ mục một trường ngày/niên độ có quy tắc rõ ràng.
+`by_year` in the example groups by `_index` name rather than reading a `year` field. Index names are not standardized temporal data; if the application needs annual breakdowns, index an explicit date or year field consistently.
 
-Aggregation phân tán có bước hợp nhất kết quả cục bộ. Một số aggregation, đặc biệt `terms` với kích thước bucket hạn chế, có thể có sai số đếm hoặc cần cấu hình, đánh giá kỹ khi yêu cầu thống kê chính xác.
+Distributed aggregations merge local shard results. Certain aggregations—especially `terms` with bounded bucket sizes—can exhibit counting approximations and warrant tuning and careful validation when exact statistics are needed.
 
-### 5.4. Mở rộng phạm vi làm tăng fan-out
+### 5.4. Expanding scope increases fan-out
 
-Giả sử mỗi index có 5 primary shard và dùng một bản cho mỗi shard khi tìm kiếm:
+Suppose each index has 5 primary shards and uses one copy per shard during search:
 
-| Phạm vi | Index được chọn | Nhóm shard phải xét, theo ví dụ |
+| Scope | Selected indices | Shard groups evaluated, per example |
 | --- | ---: | ---: |
-| Một index | 1 | 5 |
-| Năm index | 5 | 25 |
-| Hai mươi index | 20 | 100 |
+| Single index | 1 | 5 |
+| Five indices | 5 | 25 |
+| Twenty indices | 20 | 100 |
 
-Bảng chỉ minh họa: số shard thực sự được truy vấn có thể giảm vì routing, tối ưu chọn shard, pruning hoặc các thiết lập liên quan; replica là lựa chọn bản để phục vụ truy vấn, không mặc nhiên nhân đôi số shard group cần tìm.
+Illustrative table: the actual number of queried shards can shrink due to routing, shard selection optimizations, pruning, or related settings; replicas offer copy choices for serving queries rather than doubling the logical shard groups searched.
 
-Nhiều shard hơn có thể làm tăng chi phí điều phối, kết nối, CPU, bộ nhớ và thời gian hợp nhất. Một truy vấn `size: 10` vẫn có thể phải xử lý nhiều ứng viên trên các shard để chọn ra 10 kết quả cuối.
+More shards increase coordination, connection, CPU, memory, and merge overhead. Even a `size: 10` query may still process many candidates across shards to pick the final 10 results.
 
-## 6. Truy vấn nhiều cluster bằng Cross-Cluster Search
+## 6. Searching across clusters with Cross-Cluster Search
 
-Khi các index nằm ở **những cluster độc lập**, đường dẫn nhiều index thông thường **không tự xuyên qua ranh giới cluster**. Cần cấu hình **remote cluster** cho cluster nhận request, rồi dùng tên remote alias làm tiền tố.
+When indices reside in **independent clusters**, standard multi-index paths **do not cross cluster boundaries**. You must configure a **remote cluster** on the receiving cluster and prefix targets with its remote alias.
 
-Ví dụ trên cluster hiện tại đã kết nối tới remote cluster tên `archive`:
+Suppose the current cluster is connected to a remote cluster named `archive`:
 
 ```http
 GET /archive:products-2024/_search
 {
   "query": {
     "match": {
-      "name": "tai nghe"
+      "name": "headphones"
     }
   }
 }
 ```
 
-Dấu `:` trong `archive:products-2024` phân biệt:
+The `:` in `archive:products-2024` separates:
 
-- `archive`: tên remote cluster **trong cấu hình của cluster hiện tại**.
-- `products-2024`: index ở cluster từ xa.
+- `archive`: the remote cluster name **in the current cluster's configuration**.
+- `products-2024`: the index on the remote cluster.
 
-Đây vẫn là `_search` và có thể dùng Query DSL thông thường, trong giới hạn tính năng và tương thích phiên bản giữa các cluster.
+This remains a `_search` call supporting standard Query DSL, within feature and version compatibility limits across clusters.
 
-### 6.1. Kết hợp dữ liệu cục bộ và từ xa
+### 6.1. Combining local and remote data
 
 ```http
 GET /products-2026,archive:products-2024/_search
@@ -395,7 +395,7 @@ GET /products-2026,archive:products-2024/_search
   "query": {
     "bool": {
       "must": [
-        { "match": { "name": "tai nghe chống ồn" } }
+        { "match": { "name": "noise cancelling headphones" } }
       ],
       "filter": [
         { "term": { "category": "audio" } },
@@ -409,35 +409,35 @@ GET /products-2026,archive:products-2024/_search
 }
 ```
 
-Request tìm trên `products-2026` cục bộ và `products-2024` thuộc `archive`. Nếu có nhiều remote cluster đã cấu hình, danh sách đích có thể gồm các tiền tố khác nhau:
+This request searches local `products-2026` and `products-2024` on `archive`. When multiple remote clusters are configured, target lists can include multiple prefixes:
 
 ```http
 GET /products-2026,archive:products-2024,region-west:products-2026/_search
 ```
 
-Điều này hữu ích khi doanh nghiệp vận hành dữ liệu theo **khu vực địa lý, bộ phận, môi trường** hoặc lưu trữ lịch sử bằng nhiều cụm độc lập.
+This is useful when organizations operate data across **regions, departments, environments**, or independent historical archive clusters.
 
-### 6.2. Điều kiện cần có trước khi CCS hoạt động
+### 6.2. Prerequisites before CCS works
 
-1. Cluster gửi request được cấu hình nhận biết remote alias, ví dụ `archive`.
-2. Các endpoint giữa cluster kết nối được qua mạng và chế độ kết nối remote phù hợp (chẳng hạn **sniff** hoặc **proxy**, tùy hệ thống).
-3. Bảo mật liên cluster được triển khai đúng cơ chế phiên bản đang sử dụng: xác thực, TLS, chứng chỉ/API key hoặc mô hình trust phù hợp và phân quyền dữ liệu.
-4. Phiên bản và tính năng giữa các cluster tương thích theo yêu cầu của Elasticsearch.
-5. Index đích tồn tại và người dùng/ứng dụng được cấp quyền cần thiết.
+1. The requesting cluster is configured to recognize the remote alias, e.g., `archive`.
+2. Endpoints between clusters have network connectivity and an appropriate remote connection mode (such as **sniff** or **proxy**, depending on architecture).
+3. Inter-cluster security is configured properly for your version: authentication, TLS, certificates/API keys or trust model, and data authorization.
+4. Cluster versions and features are compatible per Elasticsearch requirements.
+5. Target indices exist and the caller/application holds required privileges.
 
-Không tự ý mở cổng transport hoặc vô hiệu hóa bảo mật của remote cluster. Cơ chế kết nối và chi tiết quyền truy cập thay đổi theo kiến trúc Elasticsearch triển khai; cần thực hiện phần thiết lập theo tài liệu vận hành của phiên bản đang dùng.
+Never open transport ports indiscriminately or disable remote cluster security. Connection mechanics and permission details vary by Elasticsearch deployment architecture; follow operational documentation for your version.
 
-Kiểm tra trạng thái remote cluster từ cluster hiện tại:
+Inspect remote cluster status from the local cluster:
 
 ```http
 GET /_remote/info
 ```
 
-Phản hồi cho biết thông tin cấu hình/kết nối của các remote cluster đã đăng ký. Nếu `archive` không xuất hiện, sai tên hoặc không kết nối được, truy vấn `archive:...` sẽ không có điều kiện thực thi như mong đợi. Việc một remote alias đã được đăng ký **chưa bảo đảm** mọi index trên remote đều đọc được: quyền truy cập và trạng thái shard vẫn phải phù hợp.
+The response displays configuration and connection status for registered remote clusters. If `archive` is missing, misspelled, or disconnected, `archive:...` queries cannot execute as expected. Having a registered remote alias **does not guarantee** every remote index is readable: permissions and shard health still apply.
 
-### 6.3. Một request CCS được phối hợp như thế nào?
+### 6.3. How is a CCS request coordinated?
 
-Ở mức khái quát:
+At a high level:
 
 ```mermaid
 sequenceDiagram
@@ -447,33 +447,33 @@ sequenceDiagram
     participant Remote as Remote cluster
     participant RS as Remote shard
     App->>Local: GET /products-2026,archive:products-2024/_search
-    Local->>LS: Query các shard local
-    Local->>Remote: Gửi phần truy vấn remote
-    Remote->>RS: Thực thi trên remote shard
-    RS-->>Remote: Kết quả từng shard
-    Remote-->>Local: Kết quả remote
-    LS-->>Local: Kết quả local
-    Local-->>App: Gộp hits, aggregations, trạng thái cluster
+    Local->>LS: Query local shards
+    Local->>Remote: Send remote query portion
+    Remote->>RS: Execute on remote shards
+    RS-->>Remote: Per-shard results
+    Remote-->>Local: Remote results
+    LS-->>Local: Local results
+    Local-->>App: Merged hits, aggregations, cluster status
 ```
 
-Cách tối ưu số lượt mạng và phối hợp tìm kiếm cụ thể phụ thuộc cấu hình CCS, loại truy vấn và phiên bản. Luồng trên cho thấy vì sao truy vấn liên cluster có thêm **độ trễ mạng và điểm lỗi độc lập** so với truy vấn nhiều index trong một cluster.
+Exact network round trips and coordination optimizations depend on CCS configuration, query type, and version. The flow highlights why cross-cluster queries add **network latency and independent failure points** compared to local multi-index search.
 
-### 6.4. Nhận diện nguồn cluster trong kết quả
+### 6.4. Identifying the source cluster in results
 
-Với CCS, các hit từ xa có thể thể hiện `_index` theo dạng gồm tên remote cluster, ví dụ `archive:products-2024`, còn hit cục bộ mang tên index cục bộ. Cần kiểm tra phản hồi thực tế theo phiên bản sử dụng và giữ nguồn cluster khi ánh xạ sang đối tượng của ứng dụng.
+In CCS, remote hits can display `_index` prefixed with the remote cluster name, such as `archive:products-2024`, whereas local hits carry the local index name. Check real responses on your version and preserve cluster provenance when mapping to application objects.
 
-Một ứng dụng gộp nhiều cluster không nên xem mỗi `_id` là khóa duy nhất toàn hệ thống. Định danh an toàn về mặt nghiệp vụ cần có **cluster/source + index + document ID** hoặc một ID chuẩn hóa do ứng dụng quản lý.
+An application merging multiple clusters should never treat `_id` alone as a global primary key. A safe business identifier needs **cluster/source + index + document ID** or an application-managed normalized ID.
 
-## 7. Kết quả một phần và trạng thái lỗi ở ranh giới cluster
+## 7. Partial results and failure states at cluster boundaries
 
-Các dạng lỗi thường gặp trong CCS:
+Common CCS failure modes:
 
-- Remote cluster ngắt kết nối, không tìm thấy qua mạng hoặc quá thời gian chờ.
-- Remote cluster còn sống nhưng index không tồn tại hoặc thiếu quyền truy cập.
-- Có shard failed do lỗi truy vấn, mapping, thiếu tài nguyên hoặc node.
-- Cluster chỉ trả được một phần dữ liệu vì remote không khả dụng và cấu hình cho phép bỏ qua.
+- Remote cluster disconnects, becomes unreachable on the network, or times out.
+- Remote cluster is alive, yet the index is missing or access is denied.
+- Shards fail due to query errors, mapping conflicts, or node/resource issues.
+- The cluster returns only partial data because a remote is unavailable and configuration permits skipping it.
 
-Khi CCS thành công hoặc được xử lý theo chính sách bỏ qua remote, phản hồi tìm kiếm có thể chứa metadata `_clusters` cho biết số cluster được tham gia, thành công, bỏ qua hoặc thất bại; ngoài ra có `_shards` về trạng thái shard. Ví dụ cấu trúc minh họa:
+When CCS succeeds or handles a skipped remote, the search response may contain `_clusters` metadata reporting participating, successful, skipped, or failed clusters, alongside `_shards` for shard status. Illustrative example:
 
 ```json
 {
@@ -497,249 +497,249 @@ Khi CCS thành công hoặc được xử lý theo chính sách bỏ qua remote,
 }
 ```
 
-Đây chỉ là một mô hình phản hồi rút gọn, không phải giá trị được bảo đảm trong lab. Metadata và trạng thái chi tiết có thể khác giữa các phiên bản hoặc cấu hình CCS.
+This is only a simplified response model, not a guaranteed lab output. Detailed metadata and status fields can vary across versions and CCS modes.
 
-**Quy tắc thực tế:** HTTP thành công và có `hits` **không đủ** để kết luận mọi cluster mục tiêu đã tham gia. Ứng dụng cần phân biệt:
+**Practical rule:** HTTP success and non-empty `hits` are **not enough** to conclude every target cluster participated. Applications must distinguish:
 
-- **Thành công đầy đủ:** tất cả nguồn bắt buộc đã phản hồi hợp lệ.
-- **Thành công một phần:** dữ liệu từ một số nguồn có thể thiếu nhưng trải nghiệm cho phép tiếp tục; phải có nhãn hiển thị/trạng thái tương ứng nếu ảnh hưởng quyết định người dùng.
-- **Thất bại:** remote bắt buộc không khả dụng, lỗi quyền truy cập hoặc truy vấn không thể thực hiện.
+- **Full success:** all required sources responded validly.
+- **Partial success:** data from some sources may be missing while UX permits continuing; display an appropriate status/warning if user decisions depend on completeness.
+- **Failure:** a required remote is unavailable, authorization failed, or the query could not run.
 
-### 7.1. Chính sách `skip_unavailable`
+### 7.1. The `skip_unavailable` policy
 
-Remote cluster có tùy chọn `skip_unavailable` để điều khiển cách xử lý khi **cluster từ xa không khả dụng**. Khi chính sách cho phép bỏ qua, một truy vấn có thể tiếp tục với các cluster còn sẵn sàng; khi không cho phép, sự cố remote có thể làm toàn bộ CCS thất bại.
+Remote cluster settings include `skip_unavailable` to control behavior when a **remote cluster is unreachable**. When skipping is permitted, a query can continue across available clusters; when disallowed, a remote outage fails the entire CCS request.
 
-Đừng phụ thuộc vào **giá trị mặc định** của tùy chọn này mà không kiểm tra phiên bản và cấu hình đang chạy. Với nghiệp vụ thống kê, kiểm toán hoặc báo cáo tài chính, bỏ qua nguồn có thể tạo kết quả sai lệch nghiêm trọng dù request không báo HTTP lỗi. Với màn hình gợi ý ít quan trọng, trả kết quả cục bộ và thông báo thiếu dữ liệu remote đôi khi phù hợp hơn.
+Do not rely on **default values** of this setting without verifying your running version and configuration. For statistics, auditing, or financial reporting, silently skipping a source can yield severely misleading totals even without an HTTP error. For non-critical recommendation widgets, returning local results with a notice about missing remote data may be acceptable.
 
-### 7.2. Metadata về lỗi của shard cũng quan trọng
+### 7.2. Shard-level failure metadata matters too
 
-Ngay cả trong một cluster, nếu policy cho phép **partial search results**, response có thể chứa hits khi có shard bị lỗi. Kiểm tra `_shards.failed`, chi tiết `failures` (nếu có), trạng thái CCS và các cờ kiểm soát lỗi thay vì chỉ nhìn `hits.hits`.
+Even within one cluster, if policy allows **partial search results**, a response may return hits despite failed shards. Check `_shards.failed`, `failures` details (if present), CCS cluster status, and failure-control flags instead of checking `hits.hits` alone.
 
-Khi một cluster hoặc shard mất kết nối, retry không thể được quyết định đơn giản bằng “gửi lại ngay”: cần đặt timeout, backoff, giới hạn số lần thử lại và tránh tăng tải lên các node đang phục hồi.
+When a cluster or shard drops out, retries should not simply "resend immediately": apply timeouts, backoff, retry caps, and avoid hammering recovering nodes.
 
-## 8. Cross-Cluster Search khác Cross-Cluster Replication thế nào?
+## 8. How does Cross-Cluster Search differ from Cross-Cluster Replication?
 
-Hai khái niệm dễ bị nhầm vì đều dùng chữ “cross-cluster”.
+Two concepts often confused because both say "cross-cluster":
 
-| Khía cạnh | Cross-Cluster Search (CCS) | Cross-Cluster Replication (CCR) |
+| Aspect | Cross-Cluster Search (CCS) | Cross-Cluster Replication (CCR) |
 | --- | --- | --- |
-| Mục đích | Truy vấn dữ liệu trên cluster từ xa | Sao chép chỉ mục từ leader sang follower cluster |
-| Dữ liệu | Đọc từ cluster chứa dữ liệu vào thời điểm truy vấn | Có bản dữ liệu follower theo cơ chế replication |
-| Phụ thuộc khi đọc | Phụ thuộc đường kết nối và trạng thái remote mục tiêu | Truy vấn follower nội bộ có thể không cần liên lạc leader ngay lúc đọc, nếu dữ liệu đã được sao chép |
-| Độ trễ | Có thêm round-trip, fan-out và latency mạng | Có độ trễ replication và chi phí lưu trữ bản sao |
-| Trường hợp dùng | Tìm kiếm hợp nhất giữa vùng, cluster nghiệp vụ và archive | Phục vụ đọc gần người dùng, kế hoạch DR, bản sao dữ liệu giữa cluster |
-| Tính toàn vẹn | Không tạo giao dịch xuyên cluster | Không biến hai cluster thành một cơ sở dữ liệu giao dịch đồng bộ |
+| Purpose | Query data residing on remote clusters | Replicate indices from a leader cluster to a follower cluster |
+| Data | Reads from clusters holding data at query time | Maintains a local follower copy via replication |
+| Read dependency | Depends on network link and target remote health | Querying a local follower needs no live link to leader at read time once data is replicated |
+| Latency | Adds cross-cluster round trips, fan-out, and WAN latency | Incurs replication lag and duplicate storage cost |
+| Use cases | Federated search across regions, domain clusters, and archives | Local low-latency reads near users, DR plans, inter-cluster copies |
+| Transactionality | Does not create cross-cluster transactions | Does not turn two clusters into a synchronous transactional database |
 
-CCR có điều kiện hỗ trợ, quyền và yêu cầu giấy phép/tính năng riêng tùy phiên bản, cấu hình triển khai. Có thể kết hợp CCS và CCR trong một kiến trúc lớn, nhưng phải rõ **nơi dữ liệu gốc nằm, nơi dữ liệu bản sao nằm và ai chịu trách nhiệm khi đồng bộ trễ**.
+CCR has specific version, privilege, license/feature, and deployment requirements. CCS and CCR can be combined in large architectures, provided you clarify **where authoritative data lives, where replicas live, and who handles replication lag**.
 
-Một tùy chọn khác là **index lại dữ liệu vào một cluster tìm kiếm tập trung**, sau đó tìm nhiều index nội bộ. Phương án này giảm phụ thuộc mạng khi đọc nhưng tăng chi phí pipeline đồng bộ, lưu trữ và độ trễ cập nhật.
+Another option is **reindexing/ingesting data into a central search cluster** and searching locally across multiple indices. This cuts read-time network dependencies at the cost of sync pipeline overhead, duplicate storage, and update lag.
 
-## 9. Đối chiếu ba phạm vi với một ví dụ thống nhất
+## 9. Comparing the three scopes with a unified example
 
-Giả sử có ba kho dữ liệu:
+Suppose there are three data stores:
 
-| Nguồn | Vị trí | Đích Elasticsearch | Dữ liệu dự kiến |
+| Source | Location | Elasticsearch target | Expected data |
 | --- | --- | --- | --- |
-| Kho hiện tại | Cluster local | `products-2026` | Sản phẩm mới |
-| Kho lịch sử gần | Cluster local | `products-2025` | Sản phẩm năm trước |
-| Kho lưu trữ | Remote cluster `archive` | `products-2024` | Sản phẩm cũ hơn |
+| Current catalog | Local cluster | `products-2026` | New products |
+| Recent history | Local cluster | `products-2025` | Last year's products |
+| Archive | Remote cluster `archive` | `products-2024` | Older products |
 
-Cùng một từ khóa “tai nghe”, cách truy vấn khác nhau:
+For the same keyword "headphones", the three query scopes look like:
 
-**A. Một index**
+**A. Single index**
 
 ```http
 GET /products-2026/_search
 {
-  "query": { "match": { "name": "tai nghe" } },
+  "query": { "match": { "name": "headphones" } },
   "size": 10
 }
 ```
 
-Chỉ xét `products-2026` trong cluster hiện tại.
+Searches only `products-2026` in the current cluster.
 
-**B. Nhiều index, một cluster**
+**B. Multiple indices, single cluster**
 
 ```http
 GET /products-2025,products-2026/_search
 {
-  "query": { "match": { "name": "tai nghe" } },
+  "query": { "match": { "name": "headphones" } },
   "size": 10
 }
 ```
 
-Xét hai index local và hợp nhất hits thành một phản hồi tìm kiếm.
+Searches both local indices and merges hits into one search response.
 
-**C. Nhiều cluster**
+**C. Multiple clusters**
 
 ```http
 GET /products-2025,products-2026,archive:products-2024/_search
 {
-  "query": { "match": { "name": "tai nghe" } },
+  "query": { "match": { "name": "headphones" } },
   "size": 10
 }
 ```
 
-Xét hai index local và một index trên remote cluster. Cần chú ý thêm kết nối, quyền truy cập, tương thích schema và khả năng thiếu dữ liệu remote.
+Searches two local indices and one index on a remote cluster. Requires extra attention to connectivity, permissions, schema compatibility, and missing remote data handling.
 
-**Ba lệnh không nhất thiết trả cùng số kết quả, tổng số document hay top 10**. Mở rộng phạm vi thay đổi tập tài liệu ứng viên, thống kê relevance và tập aggregation. Nếu chỉ cần đếm chính xác số hits thay vì xem top hits, cân nhắc API và thiết lập phù hợp với yêu cầu; khi tìm bằng `_search`, `track_total_hits` có thể giúp yêu cầu đếm chính xác hơn nhưng cũng tăng chi phí.
+**These three calls will not necessarily return the same hit counts, totals, or top 10.** Expanding scope changes candidate documents, relevance statistics, and aggregation totals. If you only need exact match counts without top hits, pick APIs and settings suited to that requirement; when using `_search`, `track_total_hits` provides exact counts at additional cost.
 
-## 10. Khác biệt giữa multi-index search và Multi Search API
+## 10. Difference between multi-index search and the Multi Search API
 
-Hai khái niệm rất dễ nhầm:
+Two easily confused concepts:
 
-| Cách gọi | Ví dụ | Số truy vấn logic | Phản hồi |
+| Invocation | Example | Logical queries | Response |
 | --- | --- | --- | --- |
-| Search trên nhiều index | `GET /a,b/_search` | Một Query DSL chạy trên hai đích | Một đối tượng `hits` / `aggregations` |
-| Multi Search API | `POST /_msearch` | Nhiều search body độc lập trong NDJSON | Mảng `responses[]`, mỗi phần tử ứng với một search |
-| CCS | `GET /a,remote:b/_search` | Một Query DSL có đích ở nhiều cluster | Kết quả search gộp và metadata liên cluster |
+| Search across multiple indices | `GET /a,b/_search` | One Query DSL running across two targets | Single `hits` / `aggregations` object |
+| Multi Search API | `POST /_msearch` | Multiple independent search bodies in NDJSON | `responses[]` array, one element per search |
+| CCS | `GET /a,remote:b/_search` | One Query DSL targeting multiple clusters | Merged search results and cross-cluster metadata |
 
-Một `_msearch` có thể bao gồm nhiều truy vấn hướng đến cùng index hoặc những index khác nhau. Tùy phiên bản và quyền truy cập, các search con còn có thể đặt remote target. Tuy nhiên, **msearch không có nghĩa mặc định là tìm kiếm nhiều cluster**.
+An `_msearch` call can bundle multiple queries targeting the same index or different indices. Depending on version and privileges, sub-searches can also specify remote targets. However, **`msearch` does not inherently mean multi-cluster search**.
 
-Ví dụ một Multi Search trả hai kết quả độc lập:
+Example of a Multi Search returning two independent results:
 
 ```http
 POST /_msearch
 {"index":"products-2026"}
-{"query":{"match":{"name":"tai nghe"}},"size":5}
+{"query":{"match":{"name":"headphones"}},"size":5}
 {"index":"products-2025"}
 {"query":{"term":{"category":"audio"}},"size":0,"aggs":{"by_category":{"terms":{"field":"category"}}}}
 ```
 
-Đây là **NDJSON**, không phải JSON object thông thường: mỗi dòng là một object, các cặp header/body theo thứ tự và dòng cuối phải có newline. Response có `responses[0]`, `responses[1]`. Trong khi đó `GET /products-2025,products-2026/_search` trả một bảng hits chung, có thể cần chuẩn hóa relevance qua các nguồn.
+This payload is **NDJSON**, not a standard JSON object: each line is an object, alternating header/body pairs, ending with a trailing newline. The response contains `responses[0]` and `responses[1]`. In contrast, `GET /products-2025,products-2026/_search` returns a single combined hit list, which may require cross-source relevance normalization.
 
-## 11. Hiệu năng và tính nhất quán thay đổi thế nào theo ranh giới?
+## 11. How do performance and consistency change across boundaries?
 
-### 11.1. Độ trễ và tài nguyên
+### 11.1. Latency and resources
 
-| Yếu tố | Một index | Nhiều index local | Nhiều cluster |
+| Factor | Single index | Multiple local indices | Multiple clusters |
 | --- | --- | --- | --- |
-| Số shard fan-out | Theo shard của một index | Tăng theo các index được chọn | Gồm shard local và remote |
-| Chi phí điều phối | Trong cluster | Hợp nhất nhiều shard/index | Thêm điều phối liên cluster và mạng |
-| Tác động của mapping khác nhau | Thường đồng nhất trong một index | Phải đối chiếu giữa index | Phải đối chiếu cả cluster |
-| Độ trễ mạng | Chủ yếu nội cluster | Chủ yếu nội cluster | Có thêm kết nối WAN/LAN giữa cluster |
-| Lỗi nguồn | Node/shard/index | Nhiều index/shard | Cả lỗi remote cluster và kết nối |
-| Quản trị bảo mật | Quyền với index local | Quyền cho nhiều index | Quyền local và remote, kết nối và trust |
+| Shard fan-out | Per shards of one index | Grows across selected indices | Includes both local and remote shards |
+| Coordination overhead | Within cluster | Merges across many shards/indices | Adds cross-cluster coordination and network |
+| Schema mismatch impact | Usually uniform within one index | Must verify across indices | Must verify across clusters |
+| Network latency | Mostly intra-cluster | Mostly intra-cluster | Adds inter-cluster WAN/LAN links |
+| Failure sources | Node/shard/index | Multiple indices/shards | Also remote cluster and link outages |
+| Security administration | Local index privileges | Multi-index privileges | Local + remote privileges, connectivity, and trust |
 
-Không thể kết luận CCS **luôn chậm hơn** mọi truy vấn local: tổng latency còn phụ thuộc số shard, kích thước dữ liệu, tải, cache, topology và cách lập index. Nhưng CCS có **thêm các thành phần cần đo** và các failure mode từ mạng/cluster từ xa.
+You cannot conclude CCS is **always slower** than every local query: total latency still depends on shard count, data size, load, caches, topology, and indexing design. However, CCS introduces **more components to measure** and additional network/remote failure modes.
 
-### 11.2. Lưu ý với pagination và top hits
+### 11.2. Notes on pagination and top hits
 
-Phân trang kiểu `from + size` rất sâu có thể buộc các shard và coordinator giữ nhiều ứng viên; khi fan-out lớn, chi phí càng đáng kể. Với danh sách dài, có thể nghiên cứu `search_after` và point-in-time (PIT) **trong phạm vi được phiên bản/API hỗ trợ**, đồng thời dùng sort ổn định và kiểm thử khi document thay đổi.
+Deep `from + size` pagination forces shards and the coordinator to buffer many candidates; under large fan-out, costs escalate sharply. For deep traversal, investigate `search_after` and Point in Time (PIT) **within version/API support limits**, alongside stable sort keys and tests under concurrent document updates.
 
-Trong trường hợp nhiều cluster, cần kiểm tra ràng buộc PIT/CCS và client cụ thể trước khi áp dụng; không mặc định mọi cách phân trang của một index đều hoạt động như nhau trên CCS.
+For multi-cluster queries, verify PIT/CCS compatibility and client support before adopting; do not assume every single-index pagination technique behaves identically under CCS.
 
-### 11.3. Không có một snapshot giao dịch xuyên mọi index/cluster
+### 11.3. No single transactional snapshot across all indices/clusters
 
-Các search có thể đọc trạng thái **near real-time** đã refresh ở từng shard. Khi nhiều nguồn được hợp nhất, một yêu cầu tìm kiếm **không biến hệ thống thành một giao dịch ACID nhất quán trên mọi index hoặc cluster**. Một sản phẩm vừa được cập nhật ở cluster A nhưng chưa được đồng bộ sang cluster B có thể cho kết quả lệch.
+Searches read **near real-time** refreshed state per shard. Combining multiple sources in one search request **does not turn the system into an ACID transaction across indices or clusters**. A product updated on cluster A but not yet synced to cluster B can produce divergent results.
 
-Đối với báo cáo có yêu cầu chính xác tại cùng thời điểm, cần xác định rõ thời điểm chốt dữ liệu, độ trễ replication, cách ghi nhận phiên bản, giao thức ingest và việc kiểm tra lại dữ liệu nguồn trước khi ra quyết định nghiệp vụ.
+For reports requiring point-in-time accuracy, clearly define data cutoff times, replication lag, versioning, ingest protocols, and source-of-truth reconciliation before driving business decisions.
 
-### 11.4. Đặt timeout và giới hạn công việc
+### 11.4. Set timeouts and bound work
 
-Tùy yêu cầu, cân nhắc `timeout` của search, giới hạn `size`, cắt giảm tập index qua wildcard/alias được thiết kế tốt, chọn shard qua routing khi phù hợp và giới hạn concurrency. Dùng `profile` để phân tích truy vấn thử nghiệm; profiling có overhead, không phải công cụ bật liên tục cho mọi request production.
+Where appropriate, configure search `timeout`, cap `size`, narrow targets using well-designed wildcards/aliases, prune shards with routing when suitable, and cap concurrency. Use `profile` in test queries to diagnose bottlenecks; profiling adds overhead and should not be left enabled on all production traffic.
 
-Một điều kiện filter đúng và phép aggregation gọn có thể đem lại cải thiện lớn hơn việc tạo thêm node nếu vấn đề gốc nằm ở truy vấn.
+A well-targeted filter and concise aggregation often yield larger gains than adding nodes when the root bottleneck is query design.
 
-## 12. Bảo mật và ranh giới dữ liệu
+## 12. Security and data boundaries
 
-Phạm vi tìm kiếm chính là phạm vi dữ liệu mà một identity có thể yêu cầu. Khi mở rộng từ một index lên nhiều index/cluster:
+Query scope defines the data boundary an identity can access. As you expand from one index to multiple indices or clusters:
 
-- **Quyền truy cập:** tài khoản/role phải có quyền với từng index, data stream hoặc nguồn remote cần truy vấn. Không cấp wildcard `*` rộng hơn nhu cầu thực tế.
-- **Kết nối liên cluster:** cấu hình trust, xác thực và TLS theo cơ chế hỗ trợ của phiên bản; bảo vệ khóa và chứng chỉ. Không ghi credentials vào ví dụ, log hoặc URL.
-- **Vùng dữ liệu:** CCS có thể đưa nội dung truy vấn và kết quả qua ranh giới khu vực/đơn vị; phải xét yêu cầu lưu trú dữ liệu, kiểm toán và hạn chế thông tin nhạy cảm.
-- **Alias filter:** tiện cho tổ chức dữ liệu, nhưng không thay thế kiểm soát truy cập bảo mật.
-- **Tính đủ của dữ liệu:** nếu remote bị bỏ qua, báo cáo/counter không được trình bày như tổng số toàn hệ thống.
+- **Access privileges:** accounts/roles must be granted permissions on each queried index, data stream, or remote source. Never grant broad `*` wildcards beyond real needs.
+- **Inter-cluster links:** configure trust, authentication, and TLS per your version's supported model; protect keys and certificates. Never embed credentials in examples, logs, or URLs.
+- **Data residency:** CCS can transmit query criteria and results across regional or organizational boundaries; evaluate residency rules, auditing, and sensitive-data restrictions.
+- **Alias filters:** helpful for organizing views, but never a substitute for security access control.
+- **Data completeness:** if a remote cluster was skipped, dashboards and counters must never present partial totals as global system counts.
 
-Nếu ứng dụng hiển thị kết quả gộp từ nhiều cluster của các đội khác nhau, nên hiển thị rõ nguồn khi người dùng cần truy vết, kiểm toán hoặc thao tác tiếp trên document.
+When applications display merged hits from multiple clusters managed by different teams, surface the source explicitly whenever users need traceability, auditing, or follow-up actions on a document.
 
-## 13. API kiểm tra và quy trình chẩn đoán
+## 13. Inspection APIs and diagnostic workflow
 
-| API | Dùng khi nào | Câu hỏi giúp trả lời |
+| API | When to use | Question it helps answer |
 | --- | --- | --- |
-| `GET /_resolve/index/products-*` | Trước khi tìm bằng wildcard hoặc alias | Biểu thức đích được phân giải thành những index nào? |
-| `GET /_alias/products-read` | Kiểm tra một alias | Alias đang trỏ đến những index nào? |
-| `GET /products-2025,products-2026/_field_caps?fields=name,price` | Trước khi tìm/aggregate nhiều index | Kiểu và khả năng sử dụng field có nhất quán không? |
-| `GET /_cat/indices/products-*?v` | Quan sát index local | Index nào hiện tồn tại? |
-| `GET /_cat/shards/products-*?v` | Điều tra fan-out và phân bổ | Dữ liệu được chia vào những shard/node nào? |
-| `GET /_remote/info` | Trước khi dùng CCS | Remote alias nào đã cấu hình và trạng thái ra sao? |
-| `GET /_cluster/health?pretty` | Khi truy vấn chậm/lỗi shard | Cluster local có vấn đề phân bổ không? |
-| `GET /products-2026/_search?profile=true` | Tìm nguyên nhân truy vấn chậm trong lab | Phần nào của query tốn thời gian trên shard? |
+| `GET /_resolve/index/products-*` | Before searching via wildcard or alias | Which exact indices does the target expression resolve to? |
+| `GET /_alias/products-read` | Inspecting an alias | Which indices does the alias point to? |
+| `GET /products-2025,products-2026/_field_caps?fields=name,price` | Before multi-index search/aggregations | Are field types and capabilities consistent? |
+| `GET /_cat/indices/products-*?v` | Inspecting local indices | Which indices currently exist? |
+| `GET /_cat/shards/products-*?v` | Investigating fan-out and allocation | Which shards/nodes hold the data? |
+| `GET /_remote/info` | Before using CCS | Which remote aliases are configured and what is their status? |
+| `GET /_cluster/health?pretty` | When queries are slow or shards fail | Does the local cluster have allocation issues? |
+| `GET /products-2026/_search?profile=true` | Diagnosing slow queries in a lab | Which query parts consume time on shards? |
 
-**Quy trình chẩn đoán đề xuất:**
+**Recommended diagnostic workflow:**
 
-1. **Xác nhận đích:** tên index/alias/remote alias có đúng không? Wildcard có chọn thừa hoặc thiếu index không?
-2. **Xác nhận quyền:** identity có quyền đọc tất cả nguồn mục tiêu không?
-3. **Kiểm tra mapping:** dùng `_field_caps`, kiểm tra analyzer và định dạng số/ngày.
-4. **Kiểm tra cluster/shard:** xem health, trạng thái node, shard failed/unassigned; với CCS xem `_remote/info` và metadata `_clusters`.
-5. **Đo thời gian:** so sánh truy vấn cùng body lần lượt trên một index, nhiều index local, rồi CCS; ghi số shard, latency, kích thước kết quả và tỷ lệ lỗi.
-6. **Kiểm tra tính đầy đủ:** so sánh kết quả với phạm vi nghiệp vụ thực; làm rõ có nguồn bị skip hoặc dữ liệu đồng bộ trễ không.
+1. **Verify targets:** are index/alias/remote alias names correct? Is a wildcard over- or under-matching?
+2. **Verify privileges:** does the identity have read access to every target source?
+3. **Check mappings:** use `_field_caps`, checking analyzers and number/date formats.
+4. **Check cluster/shards:** inspect health, node states, and failed/unassigned shards; for CCS, check `_remote/info` and `_clusters` metadata.
+5. **Measure timing:** benchmark the same query body across one index, multiple local indices, and CCS; record shard counts, latency, result sizes, and error rates.
+6. **Verify completeness:** compare output against true business scope; check if any source was skipped or delayed by replication lag.
 
-Không nên đo hiệu năng bằng cách so sánh ba request có query, bộ lọc, dữ liệu hoặc kích thước tập kết quả khác nhau mà không ghi nhận những yếu tố đó.
+Never benchmark by comparing three requests that differ in query clauses, filters, datasets, or result sizes without controlling for those variables.
 
-## 14. Các quyết định thiết kế thường gặp
+## 14. Common design decisions
 
-### Kịch bản A: tìm sản phẩm hiện hành trên một cluster
+### Scenario A: searching active products on one cluster
 
-**Yêu cầu:** Người dùng chỉ thấy hàng còn bán; dữ liệu giao dịch nằm trên CSDL nghiệp vụ, Elasticsearch là nơi phục vụ tìm kiếm.
+**Requirement:** Users see only active catalog items; transactional truth lives in a relational database while Elasticsearch serves search.
 
-**Đề xuất:** Duy trì một alias như `products-live` trỏ tới index hiện hành; ứng dụng gọi `GET /products-live/_search`. Khi đổi index, cập nhật alias trong quy trình triển khai. Giá/tồn kho quan trọng cần được xác nhận lại với nguồn giao dịch trước khi chốt đơn.
+**Proposal:** Maintain an alias like `products-live` pointing to the active index; the app calls `GET /products-live/_search`. During index swaps, update the alias via deployment automation. Critical price/stock values must be revalidated against the transactional source before order checkout.
 
-**Vì sao:** Bề mặt tìm kiếm ổn định và phạm vi rõ ràng, ứng dụng không cần hard-code thế hệ index mới.
+**Why:** Provides a stable search surface and clear scope without hardcoding index generations in application code.
 
-### Kịch bản B: truy vấn nhật ký nhiều ngày
+### Scenario B: querying multi-day logs
 
-**Yêu cầu:** Tra log ứng dụng theo thời gian trên nhiều backing index.
+**Requirement:** Search application logs across time spanning multiple backing indices.
 
-**Đề xuất:** Dùng data stream hoặc chiến lược index theo thời gian, luôn lọc khoảng `@timestamp` phù hợp; tránh wildcard chọn mọi index từ trước đến nay nếu người dùng chỉ cần 24 giờ gần nhất.
+**Proposal:** Use a data stream or time-based index strategy, always filtering appropriately on `@timestamp`; avoid wildcards matching every historical index when users only query the last 24 hours.
 
-**Vì sao:** Giảm lượng shard cần xét nếu hệ thống có cơ chế chọn shard và thời gian, đồng thời giúp giải thích phạm vi dữ liệu.
+**Why:** Cuts evaluated shards when shard/time pruning applies, and keeps data scope transparent.
 
-### Kịch bản C: nhiều vùng vận hành cluster độc lập
+### Scenario C: multiple regions running independent clusters
 
-**Yêu cầu:** Giao diện quản trị có chế độ xem hợp nhất dữ liệu ở từng vùng.
+**Requirement:** An admin console provides a unified view across regional clusters.
 
-**Đề xuất:** Cân nhắc CCS, cấu hình remote cluster và role riêng, xác định cluster nào là bắt buộc, hiển thị trạng thái thiếu nguồn nếu có. Đo network latency, xung đột schema, khả năng truy vấn khi một vùng mất kết nối.
+**Proposal:** Consider CCS with configured remote clusters and dedicated roles, define which clusters are mandatory, and display missing-source indicators if applicable. Measure network latency, schema conflicts, and behavior when one region disconnects.
 
-**Vì sao:** CCS phục vụ federation ở thời điểm đọc mà không nhất thiết sao chép toàn bộ dữ liệu về một nơi. Nếu latency mạng và yêu cầu offline là vấn đề lớn, nghiên cứu phương án replication hoặc ingest tập trung.
+**Why:** CCS enables read-time federation without copying all data into one place. If WAN latency or offline availability is unacceptable, evaluate replication or centralized ingestion instead.
 
-### Kịch bản D: hai sản phẩm có cùng `_id` ở hai index
+### Scenario D: two products share `_id` across two indices
 
-**Yêu cầu:** Giao diện kết quả có nút mở chi tiết sản phẩm.
+**Requirement:** Search results include links to open product details.
 
-**Đề xuất:** Khi tạo đường dẫn chi tiết, lưu định danh nguồn cùng ID. Trong nhiều cluster, cần thêm cluster/source hoặc chuẩn hóa ID nghiệp vụ độc lập.
+**Proposal:** Store source provenance alongside the ID when building detail routes. Across multiple clusters, include cluster/source or use globally unique normalized business IDs.
 
-**Vì sao:** `_id` chỉ là định danh document trong phạm vi index; dữ liệu gộp dễ trùng ID.
+**Why:** `_id` only identifies documents within one index; merged search results easily encounter colliding IDs.
 
-## 15. Bài tập thực hành và câu hỏi kiểm tra
+## 15. Hands-on exercises and review questions
 
-### Bài tập 1 — Chọn phạm vi
+### Exercise 1 — Choosing scope
 
-Có ba index local `products-2024`, `products-2025`, `products-2026` và một cluster từ xa `archive` chứa `products-2023`.
+There are three local indices `products-2024`, `products-2025`, `products-2026` and a remote cluster `archive` containing `products-2023`.
 
-Viết đường dẫn `_search` cho các nhu cầu:
+Write the `_search` paths for each requirement:
 
-1. Chỉ tìm danh mục hiện tại.
-2. Tìm trên cả ba năm ở cluster hiện tại.
-3. Tìm trên index hiện tại và năm 2023 ở cluster lưu trữ.
-4. Tìm trên một alias `products-read` được cấu hình trỏ ba index local.
+1. Search only the current catalog.
+2. Search across all three years in the current cluster.
+3. Search the current index plus 2023 on the archive cluster.
+4. Search a configured alias `products-read` pointing to the three local indices.
 
-**Gợi ý:** lần lượt dùng index rõ tên, danh sách index hoặc wildcard, tiền tố `archive:` và tên alias. Giải thích cluster nào cần còn hoạt động trong mỗi trường hợp.
+**Hint:** use the explicit index name, comma-separated list or wildcard, `archive:` prefix, and alias name respectively. Explain which clusters must be reachable in each case.
 
-### Bài tập 2 — Phát hiện rủi ro mapping
+### Exercise 2 — Detecting mapping risks
 
-Index `products-2025` có `price` kiểu `long`, `category` kiểu `keyword`; index `products-2026` có `price` kiểu `keyword`, `category` kiểu `text`.
+Index `products-2025` maps `price` as `long` and `category` as `keyword`; index `products-2026` maps `price` as `keyword` and `category` as `text`.
 
-Hãy trả lời:
+Answer:
 
-- Truy vấn `range` với `price` trên cả hai index có nguy cơ gì?
-- Có thể dùng `terms aggregation` trên `category` như nhau không?
-- API nào giúp kiểm tra khả năng của field trước khi triển khai?
-- Nên chuẩn hóa mapping/analyzer thế nào nếu hai index cần hợp nhất vào một UI?
+- What risk arises when running a `range` query on `price` across both indices?
+- Can `terms aggregation` on `category` run identically across both?
+- Which API checks field capabilities before deployment?
+- How should mappings/analyzers be standardized if both indices feed a unified UI?
 
-### Bài tập 3 — Tính đủ của kết quả CCS
+### Exercise 3 — CCS result completeness
 
-Ứng dụng gửi:
+An application sends:
 
 ```http
 GET /products-2026,archive:products-2024/_search
@@ -749,34 +749,34 @@ GET /products-2026,archive:products-2024/_search
 }
 ```
 
-Giả sử remote cluster `archive` tạm thời không thể truy cập và chính sách hiện tại cho phép bỏ qua cluster ấy.
+Suppose remote cluster `archive` is temporarily unreachable and current policy permits skipping it.
 
-- Một response HTTP thành công có chứng minh đủ dữ liệu hai cluster không?
-- Trường phản hồi nào cho biết tình trạng thực thi liên cluster?
-- UI báo cáo tổng số sản phẩm toàn hệ thống nên hiển thị thế nào khi thiếu nguồn?
-- Nếu `archive` là nguồn bắt buộc, cần thay đổi nguyên tắc xử lý lỗi ra sao?
+- Does a successful HTTP response prove data from both clusters is complete?
+- Which response fields report cross-cluster execution status?
+- How should a UI displaying total system product counts behave when a source is missing?
+- If `archive` is mandatory, how should error-handling rules change?
 
-### Bài tập 4 — Đánh giá hiệu năng
+### Exercise 4 — Performance evaluation
 
-Trên môi trường kiểm thử phù hợp, chạy cùng một Query DSL trên một index, hai index local và một phạm vi có remote cluster. Ghi lại:
+In a suitable test environment, run the same Query DSL against one index, two local indices, and a scope including a remote cluster. Record:
 
-| Thử nghiệm | Số index mục tiêu | Số shard thực thi | Thời gian | Shard/cluster lỗi | Kết luận |
+| Test | Target indices | Executed shards | Duration | Failed shards/clusters | Conclusion |
 | --- | ---: | ---: | ---: | --- | --- |
-| Một index | … | … | … | … | … |
-| Hai index local | … | … | … | … | … |
+| Single index | … | … | … | … | … |
+| Two local indices | … | … | … | … | … |
 | CCS | … | … | … | … | … |
 
-Dùng số liệu thực thu được. Nếu chưa có remote cluster, không cần tạo cluster mới để hoàn thành phần lý thuyết; nêu điều kiện cần bổ sung để có thể đo CCS.
+Use actual measured numbers. If no remote cluster is available, do not spin up a new cluster just for the theory section; note the prerequisites needed to benchmark CCS.
 
-### Câu hỏi ghi nhớ
+### Review questions
 
-1. Một index chia 10 shard là tìm trên một hay mười index? Vì sao?
-2. `GET /a,b/_search` khác `POST /_msearch` ở mức kết quả logic thế nào?
-3. Alias index và alias remote cluster khác nhau ở đâu?
-4. Khi tìm trên nhiều index có mapping khác nhau, `_field_caps` giúp nhận diện điều gì?
-5. Vì sao điểm `_score` và aggregation có thể khó so sánh khi dữ liệu phân tán ở nhiều nguồn?
-6. Tại sao replica của một index không tương đương một remote cluster độc lập?
-7. CCS có tự đồng bộ dữ liệu từ remote về local không?
-8. Làm sao nhận biết trường hợp “thành công một phần” khi một remote cluster không khả dụng?
+1. Is searching an index split into 10 shards searching one index or ten indices? Why?
+2. How does `GET /a,b/_search` differ from `POST /_msearch` in logical result structure?
+3. How do an index alias and a remote cluster alias differ?
+4. When searching multiple indices with differing mappings, what does `_field_caps` reveal?
+5. Why can `_score` and aggregations be hard to compare when data spans multiple sources?
+6. Why is an index's replica not equivalent to an independent remote cluster?
+7. Does CCS automatically replicate data from remote to local?
+8. How do you detect "partial success" when a remote cluster is unavailable?
 
-**Ghi nhớ:** ranh giới của `_search` được quyết định bởi **đích trong đường dẫn và cấu hình cluster**. Tìm một index, nhiều index local và nhiều cluster đều có thể dùng Query DSL, nhưng khác nhau ở nơi dữ liệu được đọc, cách phối hợp shard, độ tin cậy của kết quả, yêu cầu schema, hiệu năng và bảo mật. Chọn phạm vi từ nhu cầu dữ liệu trước, sau đó mới điều chỉnh query và tối ưu tài nguyên.
+**Key takeaway:** `_search` boundaries are governed by **request path targets and cluster configuration**. Single-index, multi-index local, and multi-cluster searches all support Query DSL, yet differ in where data is read, shard coordination, result reliability, schema constraints, performance, and security. Choose the boundary from data requirements first, then tune queries and resources.

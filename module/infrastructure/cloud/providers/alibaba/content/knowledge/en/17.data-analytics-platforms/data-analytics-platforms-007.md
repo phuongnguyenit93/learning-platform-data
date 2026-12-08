@@ -1,55 +1,55 @@
-# AnalyticDB và lựa chọn hệ thống truy vấn phân tích trên Alibaba Cloud
+# AnalyticDB and Choosing an Analytical Query System on Alibaba Cloud
 
-> **Chương:** Nền tảng dữ liệu và phân tích
+> **Chapter:** Data and Analytics Platforms
 >
 > **Module:** `CLOUD_PROVIDERS_ALIBABA`
 >
-> **Bối cảnh:** Tìm hiểu cách xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, phân quyền, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless và tích hợp sự kiện. Người học thực hành thiết kế hạ tầng an toàn, có khả năng mở rộng, giám sát và kiểm soát chi phí.
+> **Context:** Learn how to build and operate applications on Alibaba Cloud—from accounts, authorization, VPC, ECS, OSS, and databases to containers, serverless, and event integration. Learners practice designing secure, scalable, monitored, and cost-controlled infrastructure.
 
-Một hệ thống học trực tuyến chạy Spring Boot trên ECS hoặc ACK, lưu đơn hàng/đăng ký trong ApsaraDB RDS, media trên OSS, event clickstream trong Simple Log Service (SLS) hoặc Kafka. Ban quản trị muốn xem doanh thu theo giờ, tỷ lệ hoàn thành khóa học theo cohort, phân bổ người học theo vùng và phân tích hành vi truy cập nhiều tháng. Nếu thực hiện tất cả `JOIN`, `COUNT(DISTINCT)` và `GROUP BY` nặng trên RDS giao dịch, ứng dụng OLTP có thể bị chậm trong giờ cao điểm.
+An online learning platform runs Spring Boot on ECS or ACK, persists orders and enrollments in ApsaraDB RDS, stores media on OSS, and captures clickstream events in Simple Log Service (SLS) or Kafka. Leadership wants hourly revenue, cohort course-completion rates, regional learner distributions, and multi-month behavior analytics. Running all heavy `JOIN`, `COUNT(DISTINCT)`, and `GROUP BY` queries directly against the transactional RDS can slow down the OLTP application during peak traffic.
 
-Một giải pháp thường dùng là **tách nguồn giao dịch (OLTP) khỏi nền tảng phân tích (OLAP)**: giữ RDS làm *source of truth*, chuyển hoặc truy vấn dữ liệu qua một hệ thống phù hợp như **AnalyticDB for MySQL**, **AnalyticDB for PostgreSQL**, **Hologres**, **MaxCompute** hoặc **ApsaraDB for ClickHouse**. Không có hệ thống nào tối ưu mọi loại truy vấn, mọi độ mới dữ liệu và mọi mức ngân sách.
+A standard solution is **separating transactional storage (OLTP) from analytical processing (OLAP)**: keep RDS as the *source of truth*, and replicate or query data through an appropriate engine such as **AnalyticDB for MySQL**, **AnalyticDB for PostgreSQL**, **Hologres**, **MaxCompute**, or **ApsaraDB for ClickHouse**. No single system optimizes every query shape, freshness target, and budget.
 
-Bài này tập trung **AnalyticDB và cách lựa chọn hệ thống truy vấn phân tích**, từ kiến trúc MPP, kho dữ liệu/lakehouse, dữ liệu đồng bộ bằng DTS/DataWorks/Flink, thiết kế bảng, SQL, khả năng cập nhật, isolation, bảo mật, vận hành và TCO. Sản phẩm, Edition, Region, quota và chính sách billing thay đổi theo thời điểm; các số QPS, kích thước, chi phí trong bài là **giả định lab**, không phải benchmark hoặc báo giá của Alibaba Cloud.
+This lesson covers **AnalyticDB and choosing an analytical query system**, spanning MPP architecture, data warehousing/lakehouses, ingestion via DTS/DataWorks/Flink, table design, SQL, mutation capabilities, isolation, security, operations, and TCO. Products, Editions, Regions, quotas, and billing policies evolve over time; QPS figures, sizes, and costs in this lesson are **lab assumptions**, not Alibaba Cloud benchmarks or quotes.
 
-**Lưu ý cập nhật 29/11/2026:** AnalyticDB for MySQL có **Enterprise Edition** và **Basic Edition** mới. Các tài liệu cũ vẫn mô tả Data Warehouse Edition (reserved/elastic) và Data Lakehouse Edition; hướng dẫn chính thức 2026 nêu **Data Lakehouse Edition không còn được mở mua mới**. Phải phân biệt tính năng của cluster hiện có với Edition người dùng mới có thể chọn trong console.
+**Update Note (29/11/2026):** AnalyticDB for MySQL offers newer **Enterprise Edition** and **Basic Edition**. Legacy docs still describe Data Warehouse Edition (reserved/elastic) and Data Lakehouse Edition; official 2026 guidance states that **Data Lakehouse Edition is no longer open for new purchases**. Always distinguish existing cluster capabilities from Editions available to new buyers in the console.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt workload **OLTP**, **OLAP**, **HTAP**, batch, near-real-time và interactive serving.
-2. Giải thích tại sao **MPP**, columnar storage, vectorized execution, distribution keys và partition pruning phù hợp truy vấn phân tích lớn.
-3. Phân biệt **AnalyticDB for MySQL** với **AnalyticDB for PostgreSQL** về engine/protocol, SQL compatibility, kiến trúc, editions và hướng ứng dụng.
-4. Mô tả vai trò riêng của **MaxCompute, Hologres, ApsaraDB for ClickHouse, OSS data lake** và công cụ ETL/CDC khi cần chọn thay thế hoặc kết hợp AnalyticDB.
-5. Xác định KPI **data freshness, p95/p99 query latency, concurrency, scanned bytes, data size, update/delete semantics, cost per successful query** để lập shortlist.
-6. Thiết kế luồng dữ liệu RDS → DTS/DataWorks → AnalyticDB và luồng OSS/SLS/Kafka → lakehouse/analytics, biết giới hạn CDC, schema drift và duplicate events.
-7. Xây mô hình **fact/dimension**, khai báo grain, thiết kế distribution/partition keys để giảm skew, data shuffle, full scan và phí.
-8. Chạy SQL aggregation, cohort/funnel và reconciliation trên dataset lab; phân biệt logic SQL phổ quát và DDL đặc thù từng engine.
-9. Kết nối ứng dụng/BI tới endpoint phân tích private qua JDBC đúng engine, phân quyền database và RAM tách biệt, bảo vệ PII.
-10. Lập kế hoạch benchmark, HA/DR, monitoring, query isolation, budget và runbook xử lý truy vấn chậm hoặc dữ liệu báo cáo chậm cập nhật.
+1. Distinguish **OLTP**, **OLAP**, **HTAP**, batch, near-real-time, and interactive serving workloads.
+2. Explain why **MPP**, columnar storage, vectorized execution, distribution keys, and partition pruning suit large-scale analytics.
+3. Differentiate **AnalyticDB for MySQL** and **AnalyticDB for PostgreSQL** across engines/protocols, SQL compatibility, architectures, editions, and use cases.
+4. Describe the distinct roles of **MaxCompute, Hologres, ApsaraDB for ClickHouse, OSS data lakes**, and ETL/CDC tools when replacing or pairing with AnalyticDB.
+5. Define KPIs—**data freshness, p95/p99 query latency, concurrency, bytes scanned, dataset size, update/delete semantics, cost per successful query**—to build a shortlist.
+6. Design RDS → DTS/DataWorks → AnalyticDB flows and OSS/SLS/Kafka → lakehouse/analytics pipelines, recognizing CDC limits, schema drift, and duplicate events.
+7. Build **fact/dimension** models, specify grain, and select distribution/partition keys to minimize skew, data shuffles, full scans, and costs.
+8. Execute aggregation, cohort/funnel, and reconciliation SQL on a lab dataset, distinguishing portable SQL logic from engine-specific DDL.
+9. Connect applications/BI to private analytics endpoints via the proper JDBC driver, separate database and RAM permissions, and protect PII.
+10. Plan benchmarks, HA/DR, monitoring, query isolation, budgets, and runbooks for slow queries or stale reports.
 
-## 2. Khởi đầu từ workload: OLTP khác OLAP ra sao?
+## 2. Starting with the Workload: How OLTP Differs from OLAP
 
-| Khía cạnh | OLTP: phục vụ nghiệp vụ | OLAP: phục vụ phân tích |
+| Aspect | OLTP: Serving Operations | OLAP: Serving Analytics |
 |---|---|---|
-| Ví dụ | `POST /enrollments`, ghi thanh toán | Doanh thu theo tuần, retention theo cohort, phân tích funnel |
-| Query điển hình | Tra theo PK, update một vài dòng, transaction ngắn | Scan nhiều dòng, aggregate, join, window functions |
-| Yêu cầu cốt lõi | Đúng giao dịch, unique constraints, latency thấp | Throughput quét/aggregate, latency phân tích, query concurrency |
-| Mô hình lưu trữ | B-tree/row-oriented hữu ích cho point lookups | Columnar/MPP hữu ích khi đọc ít cột trên rất nhiều dòng |
-| Data freshness | Cần thấy ghi ngay theo transaction semantics | Tùy trường hợp: từ mili-giây/giây đến giờ/ngày |
-| Đổi schema | Tối ưu tính đúng đắn CRUD | Có thể denormalize, partition, aggregate/materialized view |
-| Người dùng | Web/mobile API, service nội bộ | Analyst, BI, dashboard, ML feature pipeline |
-| Ví dụ sản phẩm | RDS, PolarDB (tùy mode) | AnalyticDB, Hologres, MaxCompute, ClickHouse |
+| Example | `POST /enrollments`, recording payments | Weekly revenue, cohort retention, funnel analysis |
+| Typical queries | PK lookups, updating a few rows, short transactions | Scanning many rows, aggregations, joins, window functions |
+| Core requirement | Transaction integrity, unique constraints, low latency | Scan/aggregate throughput, analytical latency, query concurrency |
+| Storage model | B-tree/row-oriented suited for point lookups | Columnar/MPP suited for reading few columns across vast rows |
+| Data freshness | Immediate read-after-write per transaction semantics | Varies: milliseconds/seconds to hours/days |
+| Schema style | Normalized for CRUD correctness | Denormalized, partitioned, aggregates/materialized views |
+| Consumers | Web/mobile APIs, internal services | Analysts, BI, dashboards, ML feature pipelines |
+| Product examples | RDS, PolarDB (depending on mode) | AnalyticDB, Hologres, MaxCompute, ClickHouse |
 
-**Một truy vấn SELECT không tự động là OLAP.** Đọc một course row theo primary key là OLTP dù chỉ có SELECT; đọc hàng tỷ enrollment events để phân tích cohort là OLAP dù cũng chỉ dùng SELECT. Phân loại theo **data access pattern, lượng dữ liệu quét và độ trễ/độ đồng thời**, không theo từ khóa SQL.
+**A `SELECT` query is not automatically OLAP.** Fetching one course row by primary key is OLTP even though it uses `SELECT`; scanning billions of enrollment events for cohort retention is OLAP even though it also uses `SELECT`. Classify by **data access pattern, scan volume, and latency/concurrency profile**, not SQL keywords.
 
-### 2.1. Vì sao không nên để báo cáo chiếm tài nguyên RDS?
+### 2.1. Why Should Reports Not Consume RDS Resources?
 
-Giả sử RDS phục vụ ứng dụng học viên; một báo cáo chạy:
+Suppose RDS serves student traffic and a report runs:
 
 ```sql
--- SQL minh họa dùng trên lớp phân tích, không chạy không giới hạn trên RDS prod
+-- Illustrative SQL for the analytics layer; do not run unbounded on prod RDS
 SELECT course_id, COUNT(*) AS enrollments
 FROM enrollments
 WHERE created_at >= '2026-11-01'
@@ -58,22 +58,22 @@ ORDER BY enrollments DESC
 LIMIT 20;
 ```
 
-Với vài chục nghìn dòng và index tốt, RDS có thể xử lý nhanh. Nhưng nếu thêm hàng trăm triệu dòng, nhiều JOIN, nhiều người dùng BI chạy đồng thời, full table scan/sort/temporary data có thể tiêu tốn CPU/RAM/IOPS của RDS, ảnh hưởng query ghi giao dịch. Dùng read replica có thể là phương án trung gian, nhưng replica không tự biến row-store thành một engine MPP tối ưu cho quét dữ liệu lớn.
+With tens of thousands of rows and good indexes, RDS handles this easily. Yet once rows reach hundreds of millions with multi-table joins and concurrent BI users, full scans, sorts, and temp spills saturate RDS CPU/RAM/IOPS and degrade checkout writes. Adding a read replica helps partially, but a replica does not turn a row store into an MPP engine optimized for massive scans.
 
-### 2.2. Độ mới dữ liệu và độ trễ truy vấn là hai SLO khác nhau
+### 2.2. Data Freshness and Query Latency Are Two Different SLOs
 
-- **Data freshness / freshness lag:** thời gian từ khi một transaction hoàn tất ở nguồn đến khi báo cáo nhìn thấy nó.
-- **Query latency:** thời gian chạy SQL khi dữ liệu đã có trong hệ phân tích.
+- **Data freshness / freshness lag:** elapsed time from transaction commit at the source until reports observe it.
+- **Query latency:** SQL execution time once data already sits in the analytical engine.
 - **End-to-end dashboard latency:** ingestion lag + scheduling/refresh + query execution + network/rendering.
-- **Read-after-write correctness:** nếu dashboard hiển thị “đã thanh toán”, phải hiểu nguồn dữ liệu được coi là authoritative nào.
+- **Read-after-write correctness:** when a dashboard displays "paid," define which source is treated as authoritative.
 
-Một engine trả SQL trong 100 ms không đồng nghĩa dashboard chứa sự kiện mới nhất 100 ms trước. Nếu DTS còn lag 8 phút, câu query nhanh vẫn trả dữ liệu cũ.
+An engine returning SQL in 100 ms does not mean the dashboard shows events from 100 ms ago. If DTS lags by 8 minutes, fast queries still serve stale data.
 
-## 3. Cơ chế kỹ thuật của hệ thống truy vấn phân tích
+## 3. Technical Mechanisms of Analytical Query Systems
 
 ### 3.1. MPP — Massively Parallel Processing
 
-Trong MPP, dữ liệu được chia lên nhiều workers/segments; coordinator lập kế hoạch truy vấn và phân công workers chạy scan/filter/join/aggregate song song.
+In MPP, data is distributed across multiple workers/segments; a coordinator plans the query and dispatches parallel scan, filter, join, and aggregate tasks across workers.
 
 ```mermaid
 flowchart LR
@@ -87,206 +87,206 @@ flowchart LR
     R --> BI
 ```
 
-MPP có thể tăng throughput với dữ liệu lớn, nhưng không phải phép màu: nếu một worker chứa 90% dữ liệu (**data skew**) hoặc mọi JOIN phải shuffle dữ liệu qua mạng, bottleneck vẫn xảy ra. Benchmark phải xem **skew, network shuffle, spill, memory, scan bytes**, không chỉ số cores.
+MPP boosts throughput on large datasets, yet it is no silver bullet: if one worker holds 90% of the data (**data skew**) or every `JOIN` shuffles massive volumes across the network, bottlenecks persist. Benchmarks must track **skew, network shuffles, spills, memory, and bytes scanned**, not core counts alone.
 
-### 3.2. Columnar storage và vectorized execution
+### 3.2. Columnar Storage and Vectorized Execution
 
-Row-store lưu các thuộc tính của một row gần nhau; column-store gom các giá trị của cùng một column, có lợi khi:
+Row stores keep all attributes of one row adjacent; column stores group values of the same column together, benefiting queries when:
 
-- Query chỉ đọc 3 cột trong bảng 80 cột.
-- Dữ liệu cùng kiểu nén tốt, giảm network/disk I/O.
-- CPU xử lý nhiều giá trị theo batch (vectorized), giảm overhead per-row.
-- Aggregate `SUM`, `COUNT`, `GROUP BY` và filter trên hàng triệu/billions rows.
+- A query reads 3 columns out of an 80-column table.
+- Uniform column types compress tightly, cutting network and disk I/O.
+- CPUs process column batches together (vectorized execution), slashing per-row overhead.
+- Aggregating `SUM`, `COUNT`, `GROUP BY`, and filters over millions or billions of rows.
 
-**Column-store không luôn tốt hơn row-store:** nếu cần cập nhật một row liên tục, point updates/transactions ngắn, row-store và index thích hợp có thể có lợi. AnalyticDB for PostgreSQL hỗ trợ row/column/hybrid layouts theo version/mode; Hologres có nhiều storage layouts. Chọn theo workload.
+**Column stores do not beat row stores everywhere:** frequent single-row updates, point lookups, and short transactions favor row stores and proper indexes. AnalyticDB for PostgreSQL supports row/column/hybrid layouts depending on version/mode; Hologres also offers multiple storage layouts. Pick based on workload.
 
-### 3.3. Distribution key, partition key và materialized view
+### 3.3. Distribution Keys, Partition Keys, and Materialized Views
 
-| Khái niệm | Tác dụng | Chọn sai gây gì? |
+| Concept | Effect | Consequence of Poor Choice |
 |---|---|---|
-| **Distribution/sharding key** | Phân phối rows đều lên workers; co-locate các JOIN keys | Skew, hot worker, network shuffle lớn |
-| **Partition key** | Tổ chức dữ liệu theo thời gian/nhóm, loại partitions không cần quét | Full scan, quá nhiều partitions, retention khó |
-| **Clustering/sort/index** | Tăng filter pruning và giảm random I/O | Index quá tốn memory, write overhead |
-| **Materialized view/aggregate table** | Lưu kết quả tổng hợp đã tính để query nhanh | Refresh lag, consistency phức tạp, storage/compute thêm |
-| **Resource group/compute isolation** | Chia khả năng tính toán cho ETL, BI và serving | Query batch làm chiếm hết tài nguyên của API |
-| **Workload management** | Timeout, memory/concurrency quota, priority | Một người chạy query lớn làm nghẽn cả cluster |
+| **Distribution/sharding key** | Spreads rows evenly across workers; co-locates JOIN keys | Skew, hot worker, heavy network shuffles |
+| **Partition key** | Groups data by time/category to skip irrelevant partitions | Full scans, excessive partitions, painful retention |
+| **Clustering/sort/index** | Improves filter pruning and cuts random I/O | Bloated index memory, write overhead |
+| **Materialized view/aggregate table** | Stores precomputed summaries for fast reads | Refresh lag, consistency complexity, extra storage/compute |
+| **Resource group/compute isolation** | Separates compute pools for ETL, BI, and serving | Batch queries starve interactive APIs |
+| **Workload management** | Timeouts, memory/concurrency quotas, priorities | One runaway user query stalls the cluster |
 
-Ví dụ: bảng enrollment có hàng trăm triệu dòng; `student_id` có cardinality cao có thể là distribution key tốt nếu thường join theo student, nhưng nếu truy vấn chính theo `course_id`, nên kiểm các phương án khác qua EXPLAIN/benchmark. Dùng ngày như distribution key thường gây skew theo khung thời gian truy cập; ngày phù hợp hơn cho **partition/pruning**.
+Example: an `enrollments` table with hundreds of millions of rows might distribute cleanly by high-cardinality `student_id` if most joins use `student_id`, whereas if primary queries join on `course_id`, test alternatives via EXPLAIN/benchmarks. Using a date as the distribution key often creates hot workers on busy days; dates belong in **partition/pruning keys**.
 
-## 4. AnalyticDB for MySQL: kho dữ liệu MPP tương thích MySQL
+## 4. AnalyticDB for MySQL: MySQL-Compatible MPP Data Warehouse
 
-**AnalyticDB for MySQL** là hệ thống OLAP managed, hỗ trợ SQL/MySQL protocol, ingest dữ liệu từ RDS, PolarDB, OSS, Kafka, SLS và các nguồn khác. Người dùng có thể truy vấn từ BI tools/MySQL JDBC hoặc chạy SQL qua console, kết hợp **XIHE analytical engine** và Spark/lakehouse theo Edition.
+**AnalyticDB for MySQL** is a managed OLAP system supporting SQL and the MySQL protocol, ingesting from RDS, PolarDB, OSS, Kafka, SLS, and other sources. Clients query via BI tools or MySQL JDBC or run SQL in the console, combining the **XIHE analytical engine** with Spark/lakehouse capabilities depending on Edition.
 
-### 4.1. Các Edition và vòng đời sản phẩm năm 2026
+### 4.1. Editions and Product Lifecycle in 2026
 
-| Edition/mode | Cơ chế/định hướng | Phù hợp | Cảnh báo |
+| Edition/Mode | Mechanism / Direction | Best Suited For | Warning |
 |---|---|---|---|
-| **Enterprise Edition** (mới) | Kết hợp reserved+elastic compute, multi-replica storage, có HA | Workloads production, high concurrency và tiered storage | Kiểm Region, capacity, HA topology, billing theo cluster |
-| **Basic Edition** (mới) | Single-replica storage, tính năng SQL tương tự nhưng **không HA** | Lab/dev/test, phân tích không yêu cầu availability cao | Không dùng làm nền production quan trọng chỉ vì rẻ |
-| **Data Warehouse Edition reserved mode** (legacy) | Compute/storage coupled, shared-nothing | Workload ổn định, reserved throughput | Scale có thể cần data movement; không lấy tính năng của edition khác |
-| **Data Warehouse Edition elastic mode** (legacy) | Compute/storage decoupled, resource groups | Workload giờ cao điểm theo lịch, isolation | Phụ thuộc cấu hình/version hiện có |
-| **Data Lakehouse Edition (V3)** (legacy) | Serverless/lakehouse, XIHE + Spark, external data | Lakehouse/ETL, data lake query | **Không còn mở mua mới** theo hướng dẫn chính thức năm 2026 |
+| **Enterprise Edition** (new) | Combines reserved + elastic compute, multi-replica storage, HA | Production workloads, high concurrency, tiered storage | Verify Region, capacity, HA topology, cluster billing |
+| **Basic Edition** (new) | Single-replica storage, similar SQL features, **no HA** | Labs/dev/test, non-critical analytics | Do not use for critical production solely due to price |
+| **Data Warehouse Edition reserved mode** (legacy) | Coupled compute/storage, shared-nothing | Steady workloads, reserved throughput | Scaling may require data movement; lacks newer edition features |
+| **Data Warehouse Edition elastic mode** (legacy) | Decoupled compute/storage, resource groups | Scheduled peak workloads, isolation | Dependent on existing config/version |
+| **Data Lakehouse Edition (V3)** (legacy) | Serverless/lakehouse, XIHE + Spark, external data | Lakehouse/ETL, data lake queries | **No longer open for new purchases** per 2026 official docs |
 
-**Không nói Enterprise và Basic chỉ là đổi tên reserved/elastic:** đây là dòng hợp nhất nhiều năng lực cũ, với billing model và HA khác nhau. Các trang mô tả Data Warehouse reserved/elastic vẫn hữu ích cho **cluster đã tồn tại** hoặc khi phân tích kiến trúc, nhưng khi mua mới phải kiểm **edition khả dụng trong console**.
+**Do not describe Enterprise and Basic as mere renames of reserved/elastic:** this is a consolidated generation with distinct billing and HA models. Legacy Data Warehouse reserved/elastic docs remain relevant for **existing clusters** or architectural study, while new purchases must check **editions available in the console**.
 
-Nguồn tham khảo: [Editions (09/2026)](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/product-overview/editions) và [Getting started Enterprise/Basic (09/2026)](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/getting-started/getting-started-with-analyticdb-for-mysql).
+References: [Editions (09/2026)](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/product-overview/editions) and [Getting started Enterprise/Basic (09/2026)](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/getting-started/getting-started-with-analyticdb-for-mysql).
 
-### 4.2. Tại sao chọn AnalyticDB for MySQL?
+### 4.2. Why Choose AnalyticDB for MySQL?
 
-- Ứng dụng/reporting đã ở hệ sinh thái MySQL, cần driver/BI tooling quen thuộc.
-- Phân tích tương tác trên dữ liệu được ingest thường xuyên, tách CPU của SQL phân tích khỏi RDS.
-- Nhu cầu nhiều truy vấn aggregate, lọc đa chiều, phân tích hành vi và xây wide tables.
-- Có thể ingest từ RDS MySQL qua DTS (full + incremental), OSS/DataWorks, pipelines khác.
-- Muốn query data warehouse và, với Edition phù hợp, kết nối data lake cùng Spark/XIHE engines.
-- Cần linh hoạt theo workload thông qua reserved+elastic compute và resource isolation.
+- Existing applications/reporting already live in the MySQL ecosystem with familiar drivers/BI tools.
+- Interactive analytics on frequently ingested data, offloading analytical SQL CPU from RDS.
+- Multi-dimensional filtering, heavy aggregations, behavioral analytics, and wide tables.
+- Clean ingestion from RDS MySQL via DTS (full + incremental), OSS/DataWorks, or other pipelines.
+- Unified warehouse querying plus—on supported Editions—data lake connectivity with Spark/XIHE.
+- Workload elasticity via reserved + elastic compute and resource isolation.
 
-**SQL MySQL-compatible không có nghĩa AnalyticDB có transaction/constraint/optimizer giống RDS MySQL 8.0 từng chi tiết.** Phải kiểm DDL, data types, indexes, `UPDATE/DELETE` semantics, transaction support, stored procedures, SQL modes và JDBC behavior theo engine version.
+**MySQL-compatible SQL does not mean AnalyticDB mirrors every RDS MySQL 8.0 transaction, constraint, or optimizer detail.** Verify DDL, types, indexes, `UPDATE/DELETE` semantics, transactions, stored procedures, SQL modes, and JDBC behavior for your exact engine version.
 
-### 4.3. Một lỗi thiết kế thường gặp
+### 4.3. A Common Design Mistake
 
-Đừng dùng AnalyticDB làm database giao dịch chính cho checkout chỉ vì hỗ trợ INSERT/UPDATE. RDS cần bảo đảm invariants payment, unique constraints, point reads/writes và transaction isolation; AnalyticDB dành cho **serving aggregate/report**. Có thể có tính năng HTAP nhưng phải xác minh correctness/performance thay vì thay OLTP bằng OLAP vô điều kiện.
+Never use AnalyticDB as your primary transactional checkout database simply because it supports `INSERT`/`UPDATE`. RDS must protect payment invariants, unique constraints, point reads/writes, and transaction isolation; AnalyticDB serves **reporting and analytical aggregates**. Even where HTAP features exist, validate correctness and performance rather than blindly replacing OLTP with OLAP.
 
-## 5. AnalyticDB for PostgreSQL: MPP tương thích PostgreSQL/Greenplum
+## 5. AnalyticDB for PostgreSQL: PostgreSQL/Greenplum-Compatible MPP
 
-**AnalyticDB for PostgreSQL** là kho dữ liệu phân tích MPP, sử dụng coordinator và compute segments, có SQL/JDBC/ODBC tương thích hệ sinh thái PostgreSQL và Greenplum, cùng một mức Oracle compatibility theo version. Nó hỗ trợ các phân tích quy mô lớn, PostGIS/geospatial, JSON/JSONB và một số ML/vector features tùy version/edition.
+**AnalyticDB for PostgreSQL** is an MPP analytical warehouse built around coordinator and compute segments, offering SQL/JDBC/ODBC compatibility with the PostgreSQL and Greenplum ecosystems plus levels of Oracle compatibility depending on version. It supports large-scale analytics, PostGIS/geospatial, JSON/JSONB, and selected ML/vector capabilities per version/edition.
 
-### 5.1. Hai deployment modes cần phân biệt
+### 5.1. Two Deployment Modes to Distinguish
 
-| Mode | Kiến trúc | Trường hợp nên xét |
+| Mode | Architecture | When to Consider |
 |---|---|---|
-| **Elastic storage mode** | Shared-nothing MPP trên ECS + ESSD, scale theo compute/storage model của edition | Workload tương đối ổn định, quản lý nhiều SQL analysts |
-| **Serverless mode** | Shared-storage, tách compute/storage, local cache + OSS | Query demand biến động, không muốn giữ resource cố định như mode cũ |
+| **Elastic storage mode** | Shared-nothing MPP on ECS + ESSD, scaled per edition's compute/storage model | Relatively steady workloads, many SQL analysts |
+| **Serverless mode** | Shared-storage, compute/storage decoupled, local cache + OSS | Variable query demand without holding fixed capacity like legacy mode |
 
-Trong tài liệu 2026, AnalyticDB PostgreSQL có các phiên bản 4.3, 6.0 và 7.0; **storage model/partition/replicated table/Beam hybrid** khác nhau theo version. Đừng sao chép `DISTRIBUTED REPLICATED` vào V4.3 (theo tài liệu, chưa hỗ trợ), hay dùng Beam hybrid vào V6.0 (chỉ V7.0 hỗ trợ theo hướng dẫn).
+In 2026 documentation, AnalyticDB for PostgreSQL spans versions 4.3, 6.0, and 7.0; **storage models, partitioning, replicated tables, and Beam hybrid storage** vary across versions. Never copy `DISTRIBUTED REPLICATED` onto V4.3 (unsupported per docs) or Beam hybrid onto V6.0 (supported only in V7.0 per guidance).
 
-### 5.2. Khi nào nó phù hợp hơn AnalyticDB for MySQL?
+### 5.2. When Does It Fit Better Than AnalyticDB for MySQL?
 
-- Đội dữ liệu sử dụng SQL PostgreSQL/Greenplum, nhiều phép phân tích phức tạp, spatial/geography với PostGIS hoặc công cụ PG/JDBC.
-- Workload cần phân phối bảng và co-location JOIN trên MPP, thiết kế theo distribution keys.
-- Có query/window/CTE/JSONB/các extension được **xác minh hỗ trợ** theo edition.
-- Chạy BI/ETL xử lý dataset lớn và cần mode HA/compute elasticity cụ thể.
-- Muốn khai thác vector/AI/RAG features tích hợp **nếu phiên bản và Region hỗ trợ**.
+- Data teams rely on PostgreSQL/Greenplum SQL, complex analytics, PostGIS spatial features, or PG/JDBC tooling.
+- Workloads leverage MPP table distribution and co-located JOINs tuned by distribution keys.
+- Queries rely on CTEs, window functions, JSONB, or extensions **verified as supported** in your edition.
+- Running large BI/ETL datasets needing specific HA or compute elasticity modes.
+- Leveraging built-in vector/AI/RAG capabilities **where supported by version and Region**.
 
-**Không chọn chỉ vì cùng PostgreSQL wire protocol.** RDS for PostgreSQL là OLTP managed PostgreSQL; AnalyticDB for PostgreSQL là MPP analytics. Migration application OLTP không tự tương thích về stored procedures, constraints, concurrency hay transaction semantics.
+**Do not choose solely for PostgreSQL wire compatibility.** RDS for PostgreSQL is managed OLTP; AnalyticDB for PostgreSQL is MPP analytics. Migrating an OLTP app directly will hit differences in stored procedures, constraints, concurrency, and transaction semantics.
 
-Nguồn: [ADB PostgreSQL overview (06/2026)](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/product-overview/overview-product-overview), [Architecture and terms](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/product-overview/terms-product-introduction).
+Sources: [ADB PostgreSQL overview (06/2026)](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/product-overview/overview-product-overview), [Architecture and terms](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/product-overview/terms-product-introduction).
 
-## 6. Hệ thống thay thế hoặc phối hợp: chọn theo latency và data platform
+## 6. Alternative or Complementary Systems: Choosing by Latency and Platform
 
-### 6.1. Hologres — dữ liệu gần thời gian thực và online serving
+### 6.1. Hologres — Near-Real-Time Data and Online Serving
 
-**Hologres** là hệ thống real-time data warehouse PostgreSQL-compatible tích hợp Flink, MaxCompute và DataWorks. Điểm mạnh là ingest/updates tốc độ cao, SQL interactive latency thấp và hỗ trợ online high-concurrency serving (dimension lookup, dashboards, audience segmentation) khi được cấu hình đúng.
+**Hologres** is a PostgreSQL-compatible real-time data warehouse integrated with Flink, MaxCompute, and DataWorks. Its strengths lie in high-speed ingestion/updates, low-latency interactive SQL, and high-concurrency online serving (dimension lookups, dashboards, audience segmentation) when properly configured.
 
-Chọn Hologres nếu:
-- Data từ Flink/Kafka cần hiển thị nhanh (seconds-level hoặc nhanh hơn theo pipeline và workload).
-- API/BI cần truy vấn phân tích nhiều chiều với p95 thấp trên dữ liệu liên tục cập nhật.
-- Muốn cùng nền tảng phục vụ interactive reporting và point-serving theo storage layout phù hợp.
-- Đã có MaxCompute offline tables và muốn tăng tốc truy vấn một phần dữ liệu.
+Choose Hologres if:
+- Flink/Kafka data must become visible rapidly (seconds-level or faster depending on pipeline and workload).
+- APIs/BI require low-p95 multi-dimensional queries over continuously updated data.
+- One platform needs to serve both interactive reporting and point lookups via appropriate storage layouts.
+- You already run MaxCompute offline tables and want to accelerate querying hot subsets.
 
-Không gán “Hologres luôn nhanh hơn AnalyticDB”: query performance, concurrency, ingestion, cost và tính năng phụ thuộc schema, Edition/Region và plan; phải POC.
+Never claim "Hologres is always faster than AnalyticDB": performance, concurrency, ingestion, cost, and features depend on schemas, Editions/Regions, and query plans—always POC.
 
-Nguồn: [Hologres product overview (09/2026)](https://www.alibabacloud.com/help/en/hologres/product-overview/what-is-hologres), [Hologres real-time use cases](https://www.alibabacloud.com/help/en/hologres/product-overview/scenarios).
+Sources: [Hologres product overview (09/2026)](https://www.alibabacloud.com/help/en/hologres/product-overview/what-is-hologres), [Hologres real-time use cases](https://www.alibabacloud.com/help/en/hologres/product-overview/scenarios).
 
-### 6.2. MaxCompute — kho dữ liệu quy mô lớn, batch và near-real-time
+### 6.2. MaxCompute — Large-Scale, Batch, and Near-Real-Time Warehousing
 
-**MaxCompute**, tên cũ ODPS, là nền tảng managed/serverless data warehouse dành cho SQL/ETL, batch processing, data science và workload quy mô lớn. **Không nên mô tả MaxCompute năm 2026 là “chỉ chạy batch qua đêm”:** phiên bản hiện hành có Delta tables, incremental processing, short query acceleration **MCQA 2.0**, và các lựa chọn gần thời gian thực theo tính năng/Edition. Tuy nhiên mục tiêu performance/latency cho dashboard concurrent vẫn phải đo; Hologres thường được cân nhắc làm tầng serving tương tác trên MaxCompute.
+**MaxCompute**, formerly ODPS, is a managed/serverless data warehouse for SQL/ETL, batch processing, data science, and massive datasets. **Do not characterize MaxCompute in 2026 as "strictly overnight batch":** current releases support Delta tables, incremental processing, **MCQA 2.0** short-query acceleration, and near-real-time capabilities per feature/Edition. Still, concurrent dashboard latency targets must be measured; Hologres is commonly paired as the interactive serving tier over MaxCompute.
 
-Chọn MaxCompute nếu:
-- Dữ liệu khối lượng rất lớn và nhiều job scheduled/ETL/data science.
-- Ưu tiên trả chi phí theo tài nguyên thực dùng, partition retention, governance, nền dữ liệu lịch sử.
-- Muốn kết hợp với DataWorks, PAI, Hologres và OSS lake.
-- Dashboard có thể nhận dữ liệu batch/near-real-time theo business SLO.
+Choose MaxCompute if:
+- Datasets are massive with many scheduled ETL/data science jobs.
+- You prioritize pay-as-you-go compute, partition retention, governance, and a central historical store.
+- You integrate with DataWorks, PAI, Hologres, and an OSS lake.
+- Dashboards accept batch or near-real-time freshness per business SLOs.
 
-Nguồn: [MaxCompute product overview (10/2026)](https://www.alibabacloud.com/help/en/maxcompute/user-guide/what-is-maxcompute).
+Source: [MaxCompute product overview (10/2026)](https://www.alibabacloud.com/help/en/maxcompute/user-guide/what-is-maxcompute).
 
-### 6.3. ApsaraDB for ClickHouse — OLAP columnar và SQL analytics
+### 6.3. ApsaraDB for ClickHouse — Columnar OLAP and SQL Analytics
 
-**ApsaraDB for ClickHouse** cung cấp ClickHouse managed, có column-oriented storage, vectorized execution và nén cho scan/aggregate nhanh. Cân nhắc cho telemetry/event analytics, user profiling, wide-table aggregation và interactive reports khi ClickHouse SQL/dialect phù hợp.
+**ApsaraDB for ClickHouse** offers managed ClickHouse with columnar storage, vectorized execution, and compression for fast scans/aggregations. Consider it for telemetry/event analytics, user profiling, wide-table aggregations, and interactive reports when ClickHouse SQL suits your team.
 
-- Có **Enterprise Edition** và **Community-compatible Edition** theo tài liệu 2026; kiểm khác biệt về khả năng và giá.
-- Ingestion/update/delete/merge trees, sampling, materialized views và phân vùng có semantics khác MySQL/PostgreSQL.
-- Không dùng ClickHouse như RDS OLTP nếu workload đòi hỏi point updates/transactions chặt mà engine không hỗ trợ theo yêu cầu.
-- Quản trị MergeTree ordering/partitions và ingestion batching là yếu tố quan trọng với latency/TCO.
+- Offers **Enterprise Edition** and **Community-compatible Edition** per 2026 docs; compare capabilities and pricing.
+- Ingestion, updates/deletes, MergeTree merges, sampling, materialized views, and partitioning have semantics distinct from MySQL/PostgreSQL.
+- Never treat ClickHouse like OLTP RDS if your workload needs frequent single-row ACID updates/transactions.
+- Managing MergeTree sort keys/partitions and batching inserts is crucial for latency and TCO.
 
-Nguồn: [ApsaraDB for ClickHouse overview](https://www.alibabacloud.com/help/en/clickhouse/product-overview/what-is-apsaradb-for-clickhouse).
+Source: [ApsaraDB for ClickHouse overview](https://www.alibabacloud.com/help/en/clickhouse/product-overview/what-is-apsaradb-for-clickhouse).
 
-### 6.4. OSS data lake, EMR/Spark/Trino và DataWorks
+### 6.4. OSS Data Lakes, EMR/Spark/Trino, and DataWorks
 
-**OSS** là nơi lưu object/files, không phải RDBMS; có thể lưu Parquet, ORC, CSV, JSON, Apache Iceberg/Paimon/Hudi tables theo pipeline/engine hỗ trợ. **DataWorks** là dịch vụ orchestration/integration/development/governance, **không tự nó là database analytical query engine**. **EMR/Spark/Trino/Hive** có thể là engines query dữ liệu trên OSS, cần provisioning/operation và metadata/catalog phù hợp.
+**OSS** is object/file storage, not an RDBMS; it holds Parquet, ORC, CSV, JSON, and Apache Iceberg/Paimon/Hudi tables when managed by supporting engines/pipelines. **DataWorks** is an orchestration/integration/development/governance service—**not a database analytical query engine itself**. **EMR/Spark/Trino/Hive** query OSS data, requiring cluster/engine provisioning and catalog metadata.
 
-Chọn lakehouse/OSS-first nếu:
-- Muốn giữ dữ liệu thô dài hạn, chia sẻ với nhiều engines/ML.
-- Có nhiều nguồn phi cấu trúc và structured events cần schema-on-read/ELT.
-- Query không phải lúc nào cần p95 100 ms, có thể batch/ad hoc theo tài nguyên tính toán.
-- Chấp nhận quản lý file sizing, partitions, table formats, catalog, compaction, lake permissions.
+Choose lakehouse/OSS-first if:
+- You want long-term raw data retention shared across multiple engines and ML tools.
+- Diverse unstructured and structured events need schema-on-read/ELT.
+- Queries do not uniformly require 100 ms p95 and can run batch/ad-hoc against elastic compute.
+- Your team accepts managing file sizing, partitions, table formats, catalogs, compaction, and lake permissions.
 
-Không nói “truy vấn OSS là miễn phí”: object request/scanned bytes/compute/metadata/egress và file nhỏ có thể phát sinh phí và giảm hiệu năng.
+Never assume "querying OSS is free": object API requests, bytes scanned, compute, metadata, egress, and tiny files all generate costs and latency.
 
-## 7. Bảng so sánh lựa chọn hệ phân tích
+## 7. Analytical System Comparison Matrix
 
-| Hệ thống | Mục tiêu điển hình | Query/SQL ecosystem | Freshness/serving | Điều phải xác minh |
+| System | Typical Sweet Spot | Query/SQL Ecosystem | Freshness/Serving | Must Verify |
 |---|---|---|---|---|
-| **RDS read replica** | Report nhỏ/vừa, muốn ít thay đổi | MySQL/PG/SQL Server | Phụ thuộc replica lag và query size | BI có ảnh hưởng OLTP/replica không? |
-| **AnalyticDB for MySQL** | OLAP SQL high-concurrency, BI trên dữ liệu MySQL/các nguồn | MySQL protocol, XIHE/Spark theo Edition | Batch hoặc near-real-time qua ingestion pipeline | Enterprise vs Basic, data distribution, query concurrency |
-| **AnalyticDB for PostgreSQL** | MPP SQL, PG/Greenplum ecosystem, spatial/complex joins | PostgreSQL/Greenplum/JDBC/ODBC | Tùy ingestion và instance mode | Version, distribution, storage mode, extension |
-| **Hologres** | Real-time dashboard, online analytical serving | PostgreSQL-compatible | Thường được chọn cho realtime/high-concurrency; đo E2E | Flink integration, storage layout, update consistency |
-| **MaxCompute** | Large-scale warehouse, offline/near-real-time ETL/data science | MaxCompute SQL + MCQA/Delta theo phiên bản | Scheduled hoặc near-real-time features | Job time, acceleration, scan/cost, serving requirements |
-| **ApsaraDB ClickHouse** | Columnar ad hoc/time-series/event aggregates | ClickHouse SQL | Tùy ingestion/merge/query profile | UPDATE/DELETE model, sort key, batch ingest, concurrency |
-| **OSS + lake query** | Data lake nhiều loại dữ liệu, open formats | Spark/Trino/XIHE/... | Tùy engine/cache/table format | Catalog, small files, compute/scan/metadata costs |
+| **RDS read replica** | Small/medium reports needing minimal changes | MySQL/PG/SQL Server | Depends on replica lag and query size | Does BI impact OLTP/replicas? |
+| **AnalyticDB for MySQL** | High-concurrency OLAP SQL/BI over MySQL and multi-source data | MySQL protocol, XIHE/Spark per Edition | Batch or near-real-time via ingestion pipelines | Enterprise vs. Basic, data distribution, query concurrency |
+| **AnalyticDB for PostgreSQL** | MPP SQL, PG/Greenplum ecosystem, spatial/complex joins | PostgreSQL/Greenplum/JDBC/ODBC | Depends on ingestion and instance mode | Version, distribution, storage mode, extensions |
+| **Hologres** | Real-time dashboards, online analytical serving | PostgreSQL-compatible | Often chosen for real-time/high concurrency; measure E2E | Flink integration, storage layout, update consistency |
+| **MaxCompute** | Massive warehouse, offline/near-real-time ETL/data science | MaxCompute SQL + MCQA/Delta per version | Scheduled or near-real-time features | Job runtime, acceleration, scan/cost, serving needs |
+| **ApsaraDB ClickHouse** | Columnar ad-hoc/time-series/event aggregates | ClickHouse SQL | Depends on ingestion/merge/query profile | UPDATE/DELETE model, sort keys, batch ingest, concurrency |
+| **OSS + lake query** | Multi-format data lake, open formats | Spark/Trino/XIHE/... | Depends on engine/cache/table format | Catalog, small files, compute/scan/metadata costs |
 
-Bảng là **phân loại định hướng**, không phải SLA hoặc khẳng định hệ thống A luôn nhanh/rẻ hơn B. Một kiến trúc có thể đồng thời có MaxCompute để lưu/làm sạch lịch sử và Hologres/AnalyticDB để phục vụ BI/APIs.
+This table is a **directional guide**, not an SLA or claim that System A is always faster or cheaper than B. Architectures often combine MaxCompute for historical storage/cleansing with Hologres or AnalyticDB for BI/API serving.
 
-### 7.1. Những câu hỏi không thể bỏ qua khi shortlist
+### 7.1. Mandatory Questions for Shortlisting
 
-1. Dữ liệu bao nhiêu GiB/TiB/PiB và tăng bao nhiêu mỗi tháng?
-2. Có bao nhiêu người dùng BI/API query đồng thời ở peak?
-3. p50/p95/p99 query latency cần bao nhiêu, với SQL loại nào?
-4. **Data freshness SLO** là 1 giây, 1 phút, 15 phút hay ngày hôm trước?
-5. Workload có UPDATE/DELETE/GDPR requests thường xuyên không? CDC connector hỗ trợ chứ?
-6. Có phải giữ MySQL/PG/ClickHouse SQL dialect, JDBC drivers, BI tools?
-7. Top SQL: filter/joins/time-window/group-by/window functions/vector/geospatial?
-8. Có bao nhiêu storage tiers, partitions, retention và data lifecycle?
-9. Cần quy định tách PII, region residency, KMS, audit, cross-account access?
-10. Chi phí cluster luôn bật, ingest/compute scanned, DTS/DataWorks/BI/OSS và vận hành?
-11. RPO/RTO query serving quan trọng đến đâu; chấp nhận reporting bị chậm khi pipelines lỗi?
-12. Đội biết quản trị engine nào, phương án migration/rollback và hỗ trợ incident?
+1. How many GiB/TiB/PiB exist today and how fast does data grow monthly?
+2. How many BI/API users query concurrently at peak?
+3. What p50/p95/p99 query latencies are needed, and for which SQL patterns?
+4. Is the **data freshness SLO** 1 second, 1 minute, 15 minutes, or next morning?
+5. Does the workload require frequent `UPDATE`/`DELETE`/GDPR erasures, and do CDC connectors support them?
+6. Must existing MySQL/PG/ClickHouse SQL dialects, JDBC drivers, or BI tools stay unchanged?
+7. What are the top SQL patterns: filters, joins, time windows, group-bys, window functions, vectors, geospatial?
+8. What storage tiers, partitions, retention windows, and lifecycles apply?
+9. What PII isolation, region residency, KMS, auditing, and cross-account rules apply?
+10. What are the always-on cluster, scan/compute, DTS/DataWorks/BI/OSS, and operations costs?
+11. How critical are query-serving RPO/RTO; can reporting degrade gracefully during pipeline outages?
+12. Which engines can the team operate, migrate, roll back, and support during incidents?
 
-## 8. Decision tree: từ nhu cầu đến hệ thống thử nghiệm
+## 8. Decision Tree: From Requirements to POC Candidates
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu phân tích dữ liệu"] --> B{"Report nhỏ, ít concurrency,\nđáp ứng trên RDS replica?"}
-    B -->|"Có"| R["Thử tối ưu SQL + RDS read replica\n(không ảnh hưởng writer)"]
-    B -->|"Không"| C{"Nhu cầu data freshness?"}
-    C -->|"Offline/batch, data rất lớn"| M["Shortlist MaxCompute\nvà OSS lake query"]
-    C -->|"Seconds-level + online serving"| H["Shortlist Hologres\nvà AnalyticDB appropriate Edition"]
-    C -->|"Minutes-level tương tác"| D{"SQL ecosystem hiện tại?"}
-    D -->|"MySQL"| MY["AnalyticDB for MySQL\nEnterprise/Basic theo HA"]
+    A["Data analytics requirements"] --> B{"Small reports, low concurrency,\nserved by RDS replica?"}
+    B -->|"Yes"| R["Try SQL tuning + RDS read replica\n(protect writer)"]
+    B -->|"No"| C{"Data freshness requirement?"}
+    C -->|"Offline/batch, massive data"| M["Shortlist MaxCompute\nand OSS lake query"]
+    C -->|"Seconds-level + online serving"| H["Shortlist Hologres\nand matching AnalyticDB Edition"]
+    C -->|"Minutes-level interactive"| D{"Existing SQL ecosystem?"}
+    D -->|"MySQL"| MY["AnalyticDB for MySQL\nEnterprise/Basic per HA"]
     D -->|"PostgreSQL/Greenplum"| PG["AnalyticDB for PostgreSQL"]
     D -->|"ClickHouse SQL/wide-column events"| CH["ApsaraDB for ClickHouse"]
-    R --> P["POC cùng dataset,\nquery mix, concurrency, freshness, TCO"]
+    R --> P["POC with same dataset,\nquery mix, concurrency, freshness, TCO"]
     M --> P
     H --> P
     MY --> P
     PG --> P
     CH --> P
-    P --> Q{"Pass correctness + SLO + budget?"}
-    Q -->|"Không"| T["Tune schema/pipeline hoặc chọn kiến trúc khác"]
-    Q -->|"Có"| U["Chọn sản phẩm/Edition + DR + governance"]
+    P --> Q{"Passes correctness + SLO + budget?"}
+    Q -->|"No"| T["Tune schema/pipeline or pick another architecture"]
+    Q -->|"Yes"| U["Select product/Edition + DR + governance"]
 ```
 
-Nếu BI chỉ chạy vài truy vấn trên 200.000 rows/ngày, có thể chưa cần một cluster OLAP riêng; tối ưu SQL/indexes và read replica là lựa chọn thực dụng. Nếu workload lên hàng chục tỷ events và 5.000 dashboard viewers đồng thời, cần POC hệ tương tác cùng giới hạn concurrency và chi phí, không chỉ nâng RDS instance.
+If BI runs only a few queries over 200,000 rows/day, a dedicated OLAP cluster may be unnecessary; SQL/index tuning and a read replica are pragmatic. Once workloads reach tens of billions of events and 5,000 concurrent dashboard viewers, run a POC on an interactive engine with concurrency caps and TCO modeling rather than endlessly scaling RDS.
 
-## 9. Kiến trúc tham chiếu: OLTP → analytics phục vụ dashboard
+## 9. Reference Architecture: OLTP → Dashboard-Serving Analytics
 
 ```mermaid
 flowchart TB
-    Web["Web/Mobile học viên"] --> ALB["ALB / API Gateway"]
-    ALB --> App["Spring Boot trên ACK/ECS"]
-    App --> RDS[("RDS MySQL/PG\nGiao dịch authoritative")]
+    Web["Learner Web/Mobile"] --> ALB["ALB / API Gateway"]
+    ALB --> App["Spring Boot on ACK/ECS"]
+    App --> RDS[("RDS MySQL/PG\nAuthoritative transactions")]
     App --> OSS[("OSS/CDN\nvideo, files")]
-    App --> MQ["Kafka/SLS events\nhành vi người học"]
-    RDS --> DTS["DTS full + incremental CDC\nhoặc DataWorks batch"]
+    App --> MQ["Kafka/SLS events\nlearner behavior"]
+    RDS --> DTS["DTS full + incremental CDC\nor DataWorks batch"]
     MQ --> Flink["Flink/DataWorks transform\nschema, dedup, events"]
     OSS --> Lake["OSS Parquet/Iceberg\nraw/bronze/silver"]
     DTS --> OLAP[("AnalyticDB MySQL/PG\ncurated analytical tables")]
@@ -301,54 +301,54 @@ flowchart TB
     API --> ALB
 ```
 
-Đây là **kiến trúc lựa chọn**, không phải yêu cầu mua và vận hành đồng thời tất cả sản phẩm. Một MVP chỉ có RDS → DTS → AnalyticDB → BI là hợp lý. Khi cần near-real-time event analytics, có thể tăng Flink/Hologres. Khi cần lưu lịch sử lâu dài/open table formats, thêm OSS/MaxCompute là một phương án.
+This is a **menu of options**, not a mandate to buy and run every product simultaneously. An MVP of RDS → DTS → AnalyticDB → BI is completely sensible. Add Flink/Hologres when real-time event analytics arise, or OSS/MaxCompute when long-term history and open table formats are needed.
 
-### 9.1. Những điểm bảo mật và lỗi data pipeline
+### 9.1. Security and Pipeline Failure Points
 
-- RDS là **nguồn chân lý** cho enrollment/payment. AnalyticDB chỉ sao chép hoặc tổng hợp.
-- DTS job yêu cầu account có quyền đọc log/replication/schema theo hướng dẫn; **không** cấp root database cho mọi pipeline.
-- Full sync tạo tải đọc lên RDS, có thể ảnh hưởng OLTP; chạy ngoài peak hoặc throttling.
-- Incremental CDC có thể lag, duplicate/out-of-order events hoặc không đồng bộ DDL/foreign key semantics.
-- Kafka/SLS events cần idempotency, partition ordering và dead-letter queues khi không parse được.
-- Report API phải chặn SQL injection và giới hạn truy vấn theo tenant; database read-only account không thay được authorization business.
-- Governance phải theo dõi PII từ source tới destination/OSS/BI exports; đừng coi “bản sao analytics” là dữ liệu công khai.
-- Dữ liệu OSS media và dữ liệu metadata cần lifecycle riêng, không đưa trực tiếp video binary vào bảng phân tích.
+- RDS remains the **source of truth** for enrollments and payments; AnalyticDB holds replicated or aggregated copies.
+- DTS tasks need accounts scoped to log/replication/schema reads per docs; **never** grant database root to every pipeline.
+- Full syncs place read load on RDS that can affect OLTP; run off-peak or throttle.
+- Incremental CDC can lag, emit duplicates/out-of-order events, or omit DDL/foreign-key semantics.
+- Kafka/SLS streams need idempotency, partition ordering, and dead-letter queues for unparseable records.
+- Reporting APIs must prevent SQL injection and enforce tenant filters; a read-only DB account does not enforce business authorization.
+- Governance must track PII end-to-end across destinations, OSS, and BI exports—never treat an "analytics copy" as public data.
+- OSS media binaries and analytical metadata need distinct lifecycles; never dump video binaries into analytical tables.
 
-## 10. Ingestion: DTS, DataWorks, Flink và OSS không giống nhau
+## 10. Ingestion: DTS, DataWorks, Flink, and OSS Are Not Interchangeable
 
-| Công cụ | Chức năng chính | Ưu tiên cho trường hợp |
+| Tool | Primary Function | Preferred Use Case |
 |---|---|---|
-| **DTS** | Di chuyển/đồng bộ database schema, full data và incremental CDC theo source/destination matrix | RDS MySQL → AnalyticDB MySQL cập nhật gần realtime |
-| **DataWorks Data Integration** | ETL/ELT theo task, batch hoặc sync theo connector | Load OSS/CSV/DB, orchestration, quality rules |
-| **Realtime Compute for Apache Flink** | Stateful stream processing, event-time/window, continuous SQL | Kafka/SLS events → Hologres/AnalyticDB theo connector |
-| **OSS raw lake** | Lưu data files giá trị bền vững; không tự query SQL | Lịch sử logs, snapshots, exports, Parquet/Iceberg/Paimon |
-| **MaxCompute** | SQL/scheduled/incremental computation trên warehouse/lake | Data transformation và curated tables quy mô lớn |
-| **Application outbox/CDC** | Đảm bảo event từ transaction source được phát có kiểm soát | Chính xác hơn với event phục vụ analytics và audit |
+| **DTS** | Migrates/syncs database schemas, full snapshots, and incremental CDC per source/target matrix | RDS MySQL → AnalyticDB MySQL near-real-time sync |
+| **DataWorks Data Integration** | Task-based ETL/ELT, batch or connector syncs | Loading OSS/CSV/DBs, orchestration, quality rules |
+| **Realtime Compute for Apache Flink** | Stateful stream processing, event-time/windows, continuous SQL | Kafka/SLS events → Hologres/AnalyticDB per connector |
+| **OSS raw lake** | Durable object/file storage; does not execute SQL directly | Log history, snapshots, exports, Parquet/Iceberg/Paimon |
+| **MaxCompute** | Large-scale scheduled/incremental SQL computation | Massive transformations and curated tables |
+| **Application outbox/CDC** | Emits controlled events tied to source transactions | Higher fidelity for analytical and auditable events |
 
-### 10.1. DTS RDS MySQL → AnalyticDB for MySQL: giới hạn thực tế
+### 10.1. DTS RDS MySQL → AnalyticDB for MySQL: Practical Limits
 
-Tài liệu DTS cập nhật **08/10/2026** xác nhận luồng RDS MySQL → AnalyticDB MySQL. Khi thiết kế cần:
+DTS docs updated **October 8, 2026** confirm the RDS MySQL → AnalyticDB MySQL pipeline. When designing:
 
-1. **Kiểm bảng nguồn có primary key** hoặc unique constraints theo đúng task specification. Không giả định CDC có thể bảo đảm đúng đắn trên bảng không key.
-2. Bật/giữ binlog phù hợp; tài liệu chỉ ra `binlog_row_image=FULL` trong luồng V3 để tránh mất dữ liệu ở một số DDL/UPDATE cases.
-3. **Foreign keys** của source không được schema sync sang target trong kịch bản V3 theo tài liệu; không tin ràng buộc target tự giống OLTP.
-4. Cascade update/delete có thể tạo **data inconsistency** trong full/incremental sync; kiểm loại nghiệp vụ và đối soát.
-5. DTS full load tiêu thụ tài nguyên source và destination; đặt QPS/CPU alert và kế hoạch chạy ngoài giờ peak.
-6. Theo dõi incremental lag, task errors, skipped DDL và **data validation** chứ không chỉ nhìn trạng thái “Running”.
-7. Không coi “one-way sync” là backup/PITR hoặc phương án failback sang OLTP.
-8. Chỉ cấp database/source IAM và network whitelist tối thiểu cho DTS, kiểm quyền resource group/Region.
+1. **Verify source tables have primary keys** or unique constraints per task specification. Never assume CDC preserves correctness on keyless tables.
+2. Enable proper binlog settings; docs specify `binlog_row_image=FULL` in V3 flows to avoid missing column data on certain DDL/UPDATE cases.
+3. Source **foreign keys** are not synced to the target schema in V3 per docs; do not rely on target constraints to mimic OLTP.
+4. Cascade updates/deletes can cause **data inconsistency** during full/incremental sync; inspect business operations and reconcile.
+5. DTS full loads consume source and target resources; set QPS/CPU alerts and schedule off-peak.
+6. Monitor incremental lag, task errors, skipped DDL, and **data validation**—not just "Running" status.
+7. Never treat one-way sync as a backup/PITR or OLTP failback mechanism.
+8. Grant least-privilege DB/source IAM and network whitelists to DTS; verify resource group/Region permissions.
 
-Nguồn: [DTS RDS MySQL → ADB MySQL (10/2026)](https://www.alibabacloud.com/help/en/dts/user-guide/synchronize-data-from-an-apsaradb-rds-instance-to-an-analyticdb-for-mysql-cluster), [DTS RDS MySQL → ADB MySQL V3](https://www.alibabacloud.com/help/en/dts/user-guide/synchronize-data-from-an-apsaradb-rds-for-mysql-instance-to-an-analyticdb-for-mysql-v3-0-cluster).
+Sources: [DTS RDS MySQL → ADB MySQL (10/2026)](https://www.alibabacloud.com/help/en/dts/user-guide/synchronize-data-from-an-apsaradb-rds-instance-to-an-analyticdb-for-mysql-cluster), [DTS RDS MySQL → ADB MySQL V3](https://www.alibabacloud.com/help/en/dts/user-guide/synchronize-data-from-an-apsaradb-rds-for-mysql-instance-to-an-analyticdb-for-mysql-v3-0-cluster).
 
-### 10.2. DataWorks và OSS
+### 10.2. DataWorks and OSS
 
-DataWorks hỗ trợ cấu hình nguồn RDS/OSS và target ADB MySQL, chọn source schema/columns, sync task và resource group. Nhưng **không phải** cứ có một DataWorks job là dữ liệu được stream liên tục; xem scheduling period, incremental connector và visibility latency.
+DataWorks configures RDS/OSS sources targeting ADB MySQL with column mappings, sync tasks, and resource groups. However, **having a DataWorks job does not mean data streams continuously**; check scheduling intervals, incremental connectors, and visibility lag.
 
-Tài liệu [DataWorks import RDS MySQL → ADB (09/2026)](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/user-guide/use-dataworks-to-import-data-4) mô tả đơn giản hóa import nhỏ; [OSS → ADB](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/user-guide/use-dataworks-to-import-data-5) hướng dẫn nguồn file. Khi dataset tăng lớn, ưu tiên scalable ingestion, batching và file formats thay vì load từng row.
+Docs for [DataWorks import RDS MySQL → ADB (09/2026)](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/user-guide/use-dataworks-to-import-data-4) cover simplified small imports, while [OSS → ADB](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/user-guide/use-dataworks-to-import-data-5) covers file sources. As datasets grow, use scalable batching and columnar file formats rather than row-by-row loads.
 
-### 10.3. Freshness budget của một dashboard
+### 10.3. Freshness Budget for a Dashboard
 
-Giả sử product yêu cầu “số đăng ký cập nhật trong 60 giây”:
+Suppose product requires "enrollments updated within 60 seconds":
 
 ```text
 Freshness budget = CDC capture lag
@@ -357,71 +357,72 @@ Freshness budget = CDC capture lag
                  + warehouse commit/visibility lag
                  + BI refresh/cache lag
 
-Mục tiêu ví dụ:
+Illustrative targets:
 Source COMMIT → DTS 15 s → transform 10 s → write 5 s
-             → BI refresh 20 s = tổng 50 s (theo P95 đo thật)
+             → BI refresh 20 s = 50 s total (measured at P95)
 ```
 
-Đây là **phép tính giả định**, không phải cam kết độ trễ của DTS/Flink/ADB/Hologres. Nếu một mắt xích chậm hơn, end-to-end không đạt SLO dù SQL query rất nhanh. Cần event timestamps và dashboard hiển thị **last updated / data as of** để người dùng hiểu dữ liệu đang ở thời điểm nào.
-## 11. Mô hình dữ liệu phân tích: grain, fact, dimension, SCD
+This is a **hypothetical breakdown**, not a latency SLA for DTS, Flink, ADB, or Hologres. If any hop slips, end-to-end SLOs fail no matter how fast SQL executes. Track event timestamps and display **`last updated / data as of`** on dashboards so viewers know data currency.
 
-### 11.1. Từ OLTP normalized đến star schema
+## 11. Analytical Data Modeling: Grain, Facts, Dimensions, SCD
 
-Trong RDS, bảng `students`, `courses`, `enrollments`, `payments` thường được chuẩn hóa phục vụ tính đúng đắn transaction. Ở hệ OLAP, có thể dùng **star schema** gồm fact tables nhiều hàng và dimension tables để tối ưu phân tích đa chiều.
+### 11.1. From Normalized OLTP to Star Schema
+
+In RDS, `students`, `courses`, `enrollments`, and `payments` are normalized for transactional integrity. In OLAP, a **star schema** separates large fact tables from dimension tables for fast multi-dimensional slicing.
 
 ```mermaid
 flowchart TB
-    FE["fact_enrollment_event\nmột row / event_id"] --> DC["dim_course\ncourse_id, category, instructor"]
+    FE["fact_enrollment_event\none row / event_id"] --> DC["dim_course\ncourse_id, category, instructor"]
     FE --> DS["dim_student\nstudent_id, region, cohort"]
     FE --> DT["dim_date\ncalendar_date, month, quarter"]
     FE --> DN["dim_tenant\ntenant_id, business unit"]
-    FP["fact_payment\nmột row / payment transaction"] --> DC
+    FP["fact_payment\none row / payment transaction"] --> DC
     FP --> DS
     FP --> DT
     FP --> DN
 ```
 
-- **Fact table:** số lượng đăng ký, số tiền, event học tập, thời điểm.
-- **Dimension:** khóa học, danh mục, Region, calendar, business unit.
-- **Grain:** một row biểu diễn sự kiện gì; ví dụ **một enrollment event**, không phải “một sinh viên”.
-- **Surrogate/business key:** định danh ổn định để dedup, JOIN và theo dõi thay đổi.
-- **Slowly Changing Dimension (SCD):** thuộc tính thay đổi theo thời gian. Type 1 ghi đè hiện tại, Type 2 giữ effective_from/effective_to để report dựa trên thuộc tính lúc transaction xảy ra.
+- **Fact table:** enrollment counts, monetary amounts, learning events, timestamps.
+- **Dimension:** courses, categories, Regions, calendar, business units.
+- **Grain:** what one row represents—e.g., **one enrollment event**, not "one student."
+- **Surrogate/business keys:** stable identifiers for deduplication, joins, and change tracking.
+- **Slowly Changing Dimension (SCD):** attributes that evolve over time. Type 1 overwrites current state; Type 2 tracks `effective_from`/`effective_to` so historical reports preserve attributes as of transaction time.
 
-**Không JOIN fact tables khác grain rồi SUM trực tiếp:** nếu một enrollment có 3 payment attempts và 5 activity events, JOIN cả ba có thể nhân 15 bản ghi, làm tăng doanh thu giả. Aggregate mỗi bảng về grain thích hợp trước khi JOIN.
+**Never join two fact tables at different grains and `SUM` directly:** if one enrollment has 3 payment attempts and 5 activity events, joining both yields 15 rows and multiplies revenue. Pre-aggregate each fact to a common grain before joining.
 
-### 11.2. Các bảng mẫu
+### 11.2. Sample Tables
 
-| Bảng | Grain | Khóa nghiệp vụ | Trường phân tích |
+| Table | Grain | Business Key | Analytical Columns |
 |---|---|---|---|
-| `fact_enrollment` | Một lần đăng ký khóa học | `enrollment_id` | tenant_id, course_id, student_id, enrolled_at, status |
-| `fact_payment` | Một transaction thanh toán | `payment_id` | tenant_id, enrollment_id, amount, currency, paid_at |
-| `fact_learning_event` | Một learning event idempotent | `event_id` | student_id, course_id, event_type, duration_ms, occurred_at |
-| `dim_course` | Một khóa học theo SCD policy | `course_id` | title, category, instructor, effective_from/to |
-| `dim_student` | Một sinh viên/snapshot | `student_id` | region, cohort, joined_at |
-| `dim_date` | Một ngày | `calendar_date` | day, month, quarter, year |
+| `fact_enrollment` | One course enrollment | `enrollment_id` | `tenant_id, course_id, student_id, enrolled_at, status` |
+| `fact_payment` | One payment transaction | `payment_id` | `tenant_id, enrollment_id, amount, currency, paid_at` |
+| `fact_learning_event` | One idempotent learning event | `event_id` | `student_id, course_id, event_type, duration_ms, occurred_at` |
+| `dim_course` | One course per SCD policy | `course_id` | `title, category, instructor, effective_from/to` |
+| `dim_student` | One student/snapshot | `student_id` | `region, cohort, joined_at` |
+| `dim_date` | One calendar day | `calendar_date` | `day, month, quarter, year` |
 
-**Privacy-by-design:** không copy email, số điện thoại hoặc thông tin payment nhạy cảm vào data mart nếu báo cáo chỉ cần IDs ẩn danh/cohort/amount. Phải có retention, erasure/correction propagation, masking và quyền export.
+**Privacy-by-design:** exclude emails, phone numbers, and sensitive payment details from analytical marts when anonymized IDs, cohorts, and amounts suffice. Enforce retention, erasure/correction propagation, masking, and export controls.
 
-### 11.3. Event semantics ảnh hưởng trực tiếp COUNT/SUM
+### 11.3. Event Semantics Directly Impact COUNT/SUM
 
-- Kafka/SLS delivery có thể **at-least-once**: trùng `event_id` khi retry; cần dedup.
-- `PAID`, `REFUNDED`, `CANCELLED` là các trạng thái khác nhau; doanh thu thực không thể SUM mọi row.
-- Không cộng VND và USD nếu chưa quy đổi theo tỷ giá/FX date nhất quán.
-- Lưu timestamp UTC, derive business calendar date theo múi giờ báo cáo.
-- Late-arriving events và sửa/xóa dữ liệu cần watermark, upsert/retraction hoặc rebuild aggregates có chính sách.
-- Đối chiếu business invariants với RDS: số đơn đã thanh toán, tổng tiền, số lượng enrollments theo tenant.
+- Kafka/SLS delivery is often **at-least-once**: retries duplicate `event_id`; deduplicate!
+- `PAID`, `REFUNDED`, and `CANCELLED` carry different meanings; true revenue cannot `SUM` every row blindly.
+- Never sum VND and USD without consistent FX conversion and rate dates.
+- Store UTC timestamps and derive business calendar dates in the reporting timezone.
+- Late-arriving events and updates/deletes require watermarks, upserts/retractions, or controlled aggregate rebuilds.
+- Reconcile business invariants with RDS: paid order counts, total amounts, and enrollments per tenant.
 
-## 12. AnalyticDB for MySQL: thiết kế distribution và partition
+## 12. AnalyticDB for MySQL: Distribution and Partition Design
 
-### 12.1. Phân phối bằng hash key có cardinality cao
+### 12.1. Distributing by a High-Cardinality Hash Key
 
-Với AnalyticDB for MySQL, `DISTRIBUTED BY HASH(event_id)` dùng hash distribution. Theo tài liệu Alibaba, key nên phân bố đều, có cardinality cao, có ích cho JOIN/filter khi phù hợp. Không chọn `event_day` làm distribution key chỉ vì mọi report có filter ngày: các giao dịch cùng ngày có thể tập trung lên một số workers gây skew.
+In AnalyticDB for MySQL, `DISTRIBUTED BY HASH(event_id)` uses hash distribution. Per Alibaba docs, pick a high-cardinality, evenly distributed key that aligns with common joins/filters. Never pick `event_day` as the distribution key simply because reports filter by date: rows from a single day concentrate onto a subset of workers and cause skew.
 
-**Partition key** tổ chức dữ liệu theo thời gian/nhóm để pruning và retention. Theo SQL V3, các clauses `PARTITION BY VALUE (...)` và `LIFECYCLE` tồn tại cho table formats phù hợp, nhưng số lifecycle/retention semantics khác giữa loại bảng/Edition; không sao chép một số giả rồi gọi là “giữ N ngày” trên mọi sản phẩm.
+**Partition keys** organize data by time/group for pruning and retention. In V3 SQL, `PARTITION BY VALUE (...)` and `LIFECYCLE` apply to compatible table formats, yet retention/lifecycle behavior varies across table types and Editions; never copy a placeholder number expecting identical "keep N days" behavior everywhere.
 
-### 12.2. DDL lab AnalyticDB for MySQL V3
+### 12.2. AnalyticDB for MySQL V3 Lab DDL
 
-**Chỉ chạy trên database lab được cấp phép, theo Edition/version hỗ trợ SQL này.** Mẫu dùng một table đơn giản, không bật retention tự xóa để tránh mất dữ liệu ngoài dự kiến:
+**Run only in an authorized lab database on an Edition/version supporting this SQL.** This sample omits auto-delete retention to avoid accidental data loss:
 
 ```sql
 CREATE DATABASE IF NOT EXISTS lms_analytics;
@@ -455,39 +456,39 @@ GROUP BY tenant_id, event_day
 ORDER BY tenant_id, event_day;
 ```
 
-**Giải thích:** `event_id` là unique key của lab, không khẳng định có đủ columns cho business logic thực tế; `tenant_id` phải được enforce ở Reporting API và DB privileges; `event_day` dùng DATE đơn giản hóa timezone. Trong production, lưu timestamp UTC và currency, có model dedup/refund, fact grain và CDC riêng.
+**Explanation:** `event_id` acts as a lab unique key without claiming completeness for real business logic; `tenant_id` must be enforced by the Reporting API and DB privileges; `event_day` uses `DATE` to simplify timezones. Production requires UTC timestamps, currencies, dedup/refund models, explicit fact grain, and CDC.
 
-### 12.3. Khi nào thêm partition?
+### 12.3. When to Add Partitions
 
-Mẫu **chỉ mô tả clause**, cần điều chỉnh theo CREATE TABLE docs của Edition thực:
+Clause illustration only—verify against your Edition's `CREATE TABLE` docs:
 
 ```sql
--- Chỉ minh họa; kiểm quy tắc data type/retention trước khi dùng:
+-- Illustrative only; verify data type and retention rules before using:
 -- PARTITION BY VALUE (event_day)
 -- LIFECYCLE <APPROVED_RETENTION_SETTING>
 ```
 
-Nếu query chỉ xem 7 ngày gần nhất trong bảng giữ 24 tháng, partition pruning giúp tránh scan nhiều partitions. Nhưng quá nhiều partitions nhỏ hoặc retention sai sẽ tăng metadata costs hoặc xóa dữ liệu còn cần lưu theo pháp lý.
+If queries scan only the past 7 days across 24 months of history, partition pruning skips most partitions. Still, too many tiny partitions or misconfigured retention can inflate metadata overhead or delete legally required data.
 
-### 12.4. Hash key event_id có lúc không tối ưu JOIN
+### 12.4. Hash Key `event_id` May Not Optimize Joins
 
-Query chủ yếu JOIN `course_id` với `dim_course` có thể phải shuffle rows nếu fact phân phối theo `event_id`. Trong POC hãy thử `DISTRIBUTED BY HASH(course_id)`/`student_id` với dataset giả tương đương rồi so:
+Queries joining predominantly on `course_id` with `dim_course` will shuffle rows if the fact table distributes by `event_id`. In a POC, compare `DISTRIBUTED BY HASH(course_id)` or `student_id` on a representative dataset, measuring:
 
-- Network shuffle bytes, worker skew, p95 latency.
-- Insert and update throughput, memory/spill.
-- Partition pruning/scan bytes.
-- Data redistribution cost khi thay distribution key.
+- Network shuffle bytes, worker skew, and p95 latency.
+- Insert/update throughput and memory/spill.
+- Partition pruning and scanned bytes.
+- Data redistribution cost when changing keys.
 
-Đừng thay key của bảng hàng tỷ rows trực tiếp trong production. Thường cần tạo bảng mới, backfill + incremental updates, validate checksum, đổi views/consumers và rollback plan.
+Never alter distribution keys in-place on billion-row production tables. Build a new table, backfill + stream incremental updates, validate checksums, cut over views/consumers, and keep a rollback plan.
 
-Nguồn: [ADB MySQL schema design](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/use-cases/schema-design), [ADB MySQL table optimization FAQ](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/support/databases-and-tables).
+Sources: [ADB MySQL schema design](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/use-cases/schema-design), [ADB MySQL table optimization FAQ](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/support/databases-and-tables).
 
-## 13. AnalyticDB for PostgreSQL: row/column storage và MPP distribution
+## 13. AnalyticDB for PostgreSQL: Row/Column Storage and MPP Distribution
 
-### 13.1. Mẫu bảng phân tích row-oriented
+### 13.1. Row-Oriented Analytical Table Sample
 
 ```sql
--- SQL dành cho AnalyticDB for PostgreSQL, KHÔNG phải RDS MySQL.
+-- SQL for AnalyticDB for PostgreSQL, NOT RDS MySQL.
 CREATE TABLE lms_enrollment_events (
     event_id BIGINT,
     tenant_id TEXT,
@@ -514,11 +515,11 @@ GROUP BY tenant_id, event_day
 ORDER BY tenant_id, event_day;
 ```
 
-Đây là mẫu row-oriented mặc định theo các deployment modes phù hợp. Một bảng column-oriented append-heavy **chỉ với engine/version hỗ trợ**:
+This creates a default row-oriented table per compatible deployment modes. An append-heavy column-oriented table applies **only on supporting engines/versions**:
 
 ```sql
--- CHỈ dùng nếu edition/version ADB PG hỗ trợ append-only column store.
--- Serverless mode có giới hạn WITH storage_parameter theo tài liệu 2026.
+-- ONLY use if your ADB PG edition/version supports append-only column storage.
+-- Serverless mode restricts certain WITH storage_parameters per 2026 docs.
 CREATE TABLE lms_events_columnar (
     event_id BIGINT,
     tenant_id TEXT,
@@ -529,24 +530,24 @@ WITH (appendonly=true, orientation=column)
 DISTRIBUTED BY (event_id);
 ```
 
-**Cảnh báo:** Serverless mode không hỗ trợ một số `WITH storage_parameter`; Beam hybrid row-column chỉ có V7.0; `DISTRIBUTED REPLICATED` được hỗ trợ từ V6.0, không có ở V4.3. Kiểm docs đúng version/Region trước khi copy SQL.
+**Warning:** Serverless mode does not support certain `WITH storage_parameter` clauses; Beam hybrid row-column storage exists only in V7.0; `DISTRIBUTED REPLICATED` is supported from V6.0 onward, not V4.3. Check version/Region docs before copying SQL.
 
-### 13.2. Chiến lược distribution trong ADB PostgreSQL
+### 13.2. Distribution Strategies in ADB PostgreSQL
 
-- **Hash distribution:** `DISTRIBUTED BY(student_id)` khi nhiều joins theo student và data cân đối.
-- **Random distribution:** `DISTRIBUTED RANDOMLY` khi không có key phù hợp; JOIN thường phải shuffle.
-- **Replicated dimension:** `DISTRIBUTED REPLICATED` cho bảng dimension nhỏ trên **version có hỗ trợ**, tránh duplicate storage cho bảng lớn.
-- **Columnar storage:** phù hợp append/batch load + scan ít columns; row-oriented hữu ích cho point updates; hybrid theo version/Edition.
+- **Hash distribution:** `DISTRIBUTED BY(student_id)` when joins frequently use `student_id` and values distribute evenly.
+- **Random distribution:** `DISTRIBUTED RANDOMLY` when no clear key fits; joins typically require shuffles.
+- **Replicated dimension:** `DISTRIBUTED REPLICATED` for small dimensions on **supporting versions**; avoid duplicating huge tables.
+- **Columnar storage:** suits append/batch loads + narrow-column scans; row-oriented suits point updates; hybrid depends on version/Edition.
 
-`EXPLAIN` chỉ cho plan; `EXPLAIN ANALYZE` **thực thi query** và có thể tiêu thụ đáng kể compute. Thử trên lab có giới hạn.
+`EXPLAIN` shows the plan only; `EXPLAIN ANALYZE` **executes the query** and can consume significant compute. Test carefully within lab limits.
 
-Nguồn: [ADB PostgreSQL Manage tables](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/developer-reference/manage-tables), [Table distribution](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/developer-reference/define-table-distribution), [Storage models](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/user-guide/storage-models).
+Sources: [ADB PostgreSQL Manage tables](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/developer-reference/manage-tables), [Table distribution](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/developer-reference/define-table-distribution), [Storage models](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/user-guide/storage-models).
 
-## 14. SQL báo cáo: revenue, cohort và funnel
+## 14. Reporting SQL: Revenue, Cohorts, and Funnels
 
-Các ví dụ SQL dùng để giải thích logic. Function ngày, JSON, identifier quoting và optimizer hints khác giữa MySQL/PG/ClickHouse/MaxCompute; phải chuyển đổi theo dialect/Edition.
+These SQL examples illustrate analytical logic. Date functions, JSON syntax, identifier quoting, and optimizer hints differ across MySQL, PG, ClickHouse, and MaxCompute; adapt to your dialect and Edition.
 
-### 14.1. Doanh thu theo khóa học
+### 14.1. Revenue by Course
 
 ```sql
 SELECT tenant_id, course_id,
@@ -561,14 +562,14 @@ ORDER BY total_revenue DESC
 LIMIT 20;
 ```
 
-Trong production phải dedup `payment_id`, trừ refunds/chargebacks, có currency, timezone và trạng thái transaction authoritative. Nếu một payment có nhiều event retried, `COUNT(*)` không phải số payment thực.
+Production must deduplicate `payment_id`, deduct refunds/chargebacks, enforce currency/timezones, and verify authoritative transaction states. If a payment emits multiple retried events, `COUNT(*)` overstates real payments.
 
-### 14.2. Cohort retention theo tháng
+### 14.2. Monthly Cohort Retention
 
-Logic: tháng đăng ký đầu của mỗi student → mỗi tháng còn hoạt động → số người còn giữ lại.
+Logic: each student's first enrollment month → each month they remain active → retained student count.
 
 ```sql
--- SQL khái quát, yêu cầu ETL tạo các bảng monthly ở dưới.
+-- Conceptual SQL; requires ETL to populate the monthly tables below.
 WITH first_enrollment AS (
     SELECT tenant_id, student_id, MIN(enrolled_month) AS cohort_month
     FROM analytics_enrollment_monthly
@@ -589,9 +590,9 @@ GROUP BY f.tenant_id, f.cohort_month, a.active_month
 ORDER BY f.tenant_id, f.cohort_month, a.active_month;
 ```
 
-**Hai bảng monthly không được tạo bởi DDL mục 12**; phải xây chúng qua DataWorks/ETL. Tính retention rate còn cần mẫu số cohort size, quy tắc người active, xử lý tháng chưa hoàn tất và late events.
+**These two monthly tables are not created by Section 12's DDL**; populate them via DataWorks/ETL. Computing retention percentages also requires cohort denominators, active-user rules, handling incomplete current months, and late events.
 
-### 14.3. Funnel VIEW → ENROLL → PAID
+### 14.3. Funnel: VIEW → ENROLL → PAID
 
 ```sql
 SELECT tenant_id, course_id,
@@ -602,88 +603,89 @@ FROM lms_analytics.enrollment_events
 GROUP BY tenant_id, course_id;
 ```
 
-Query chỉ đếm người xuất hiện ở mỗi trạng thái, **chưa bảo đảm đúng thứ tự event-time funnel**. Funnel thực phải kiểm step order, same-session/attribution windows, bot filtering, dedup và event timestamps.
+This query merely counts users appearing at each stage **without enforcing chronological event-time step order**. True funnels must verify step ordering, session/attribution windows, bot filtering, deduplication, and timestamps.
 
-## 15. Tối ưu SQL: EXPLAIN trước khi tăng tài nguyên
+## 15. SQL Optimization: EXPLAIN Before Adding Resources
 
-### 15.1. Quy trình phân tích query chậm
+### 15.1. Slow-Query Analysis Process
 
-1. Xác định query fingerprint, sample parameters, dataset size, query time và concurrent queries.
-2. Kiểm filter trên partition key: có pruning hay full scan nhiều tháng?
-3. Kiểm data distribution/skew: một worker xử lý hầu hết rows?
-4. Kiểm JOIN plan: broadcast/repartition shuffle/large fact-fact join?
-5. Kiểm statistics/cardinality và query optimizer; refresh stats nếu được hỗ trợ.
-6. Kiểm sort/group-by: spills sang disk, memory quota, distinct count.
-7. Kiểm số cột đọc: `SELECT *` trên bảng wide columns.
-8. Kiểm network/cluster resources và workload management/group throttling.
-9. Thử rewrite SQL, pre-aggregation/materialized views hoặc thay distribution/partition trong POC.
-10. Benchmark lại với **cùng dataset, concurrency, warm-up, cache state và SLO**.
+1. Capture query fingerprint, sample parameters, dataset size, runtime, and concurrency.
+2. Check partition key filters: is pruning working or scanning months of data?
+3. Check data distribution/skew: is one worker handling almost all rows?
+4. Inspect JOIN plans: broadcast vs. repartition shuffle vs. large fact-to-fact joins.
+5. Check table statistics/cardinality; refresh stats where supported.
+6. Check sort/group-by operations: disk spills, memory quotas, distinct counts.
+7. Check projected columns: avoid `SELECT *` on wide tables.
+8. Check network/cluster resources and workload management/group throttling.
+9. Test SQL rewrites, pre-aggregations/materialized views, or distribution/partition tweaks in POC.
+10. Re-benchmark using **identical datasets, concurrency, cache warm-up state, and SLOs**.
 
-### 15.2. Anti-patterns
+### 15.2. Anti-Patterns
 
-| Anti-pattern | Hệ quả | Hướng xử lý |
+| Anti-Pattern | Consequence | Fix |
 |---|---|---|
-| `SELECT *` trên fact 80 cột | Quét nhiều bytes | Chọn cột cần |
-| Bọc partition key bằng function trong WHERE | Có thể mất partition pruning | Filter typed range trực tiếp |
-| JOIN hai fact rất lớn trước aggregate | Shuffle/memory lớn | Aggregate theo grain trước |
-| Distribution theo ngày/hot course | Worker skew | Key cardinality/balance cao |
-| BI nhiều users cùng chạy SQL dài | Query queue dài | Resource groups, query limits, materialized view |
-| Event datetime không thống nhất UTC | Mất/nhân ngày theo timezone | UTC + business date conversion |
-| Count clickstream raw | Duplicates làm sai metrics | Dedup event_id và retractions |
-| Report quét 24 tháng trên từng page view | Phí và độ trễ | Partition, summaries/cached dashboards |
-| Partition mỗi student | Metadata overhead cực lớn | Partition time, hash distribute ID |
-| Query timeout rồi retry vô hạn | Retry storm và bill tăng | Deadline/retry budget/cancellation |
-| Tăng Edition để “chữa” SQL thiếu filter | Tăng phí, chưa chắc nhanh | EXPLAIN/optimize trước |
+| `SELECT *` on an 80-column fact | Excessive bytes scanned | Select only needed columns |
+| Wrapping partition key in functions in `WHERE` | Breaks partition pruning | Filter typed ranges directly |
+| Joining two massive facts before aggregating | Heavy shuffles/memory spills | Pre-aggregate to common grain first |
+| Distributing by date or hot course | Worker skew | High-cardinality balanced key |
+| Many BI users firing long SQL concurrently | Long query queues | Resource groups, query caps, materialized views |
+| Unstandardized local event datetimes | Missing/shifted days across timezones | Store UTC + business date conversion |
+| Counting raw clickstream directly | Duplicates distort metrics | Deduplicate `event_id` and handle retractions |
+| Reports scanning 24 months of raw page views | High cost and latency | Partitioning, summary marts, cached dashboards |
+| Partitioning per student | Extreme metadata overhead | Partition by time; hash-distribute by ID |
+| Infinite retries on query timeouts | Retry storms and runaway bills | Deadlines, retry budgets, cancellation |
+| Upgrading Edition to "fix" unfiltered SQL | Higher cost without guaranteed speedup | Inspect EXPLAIN and optimize queries first |
 
-### 15.3. Materialized views và freshness
+### 15.3. Materialized Views and Freshness
 
-Materialized views/aggregate tables giảm query runtime nhưng có **refresh/maintenance cost** và staleness. ADB for PostgreSQL/Hologres hỗ trợ incremental/real-time materialized views tùy version và query shapes. Phải đo song song **p95 query và result freshness**, không gọi “view luôn realtime” nếu pipeline/refresh lag.
+Materialized views and aggregate tables speed up reads at the cost of **refresh/maintenance compute** and potential staleness. ADB for PostgreSQL and Hologres support incremental/real-time materialized views depending on version and query shapes. Measure **both p95 query speed and result freshness**—never call a view "real-time" if upstream pipelines or refreshes lag.
 
-## 16. Bảo mật: RAM, VPC, database SQL grants và BI authorization
+## 16. Security: RAM, VPC, Database SQL Grants, and BI Authorization
 
-### 16.1. Bốn ranh giới bảo mật
+### 16.1. Four Security Boundaries
 
-| Tầng | Kiểm cái gì? | Sai lầm thường gặp |
+| Layer | Controls What? | Common Mistake |
 |---|---|---|
-| **Alibaba Cloud RAM** | Ai tạo/xóa/sửa cluster, KMS, DTS, DataWorks/billing | Cấp cloud FullAccess cho Reporting API |
-| **VPC/private endpoint/allowlist** | Process nào kết nối TCP tới DB | Mở public endpoint/0.0.0.0/0 để sửa timeout |
-| **Database account/GRANT** | Ai SELECT tables, CREATE DDL, UPDATE/DELETE | BI tool dùng privileged DB account |
-| **Application/BI auth** | User thuộc tenant/course nào, được xem report nào | Tin client gửi tenantId và query không kiểm |
+| **Alibaba Cloud RAM** | Who creates/deletes/modifies clusters, KMS, DTS, DataWorks/billing | Granting cloud FullAccess to Reporting API |
+| **VPC/private endpoint/allowlist** | Which processes can open TCP connections to DB | Opening public endpoints / `0.0.0.0/0` to "fix" timeouts |
+| **Database accounts/`GRANT`** | Who can `SELECT`, `CREATE DDL`, `UPDATE/DELETE` | Sharing privileged DB accounts with BI tools |
+| **Application/BI auth** | Which tenant/course a user owns and which reports they see | Trusting client-sent `tenantId` without validation |
 
-Được kết nối qua network hoặc RAM role **không đồng nghĩa** có quyền SQL. Kubernetes RBAC của Pod cũng không tự cấp SQL permission trên AnalyticDB.
+Network reachability or RAM roles **do not grant SQL privileges**. Kubernetes Pod RBAC likewise does not grant SQL permissions inside AnalyticDB.
 
-### 16.2. Kết nối private và TLS
+### 16.2. Private Connectivity and TLS
 
-- Tạo cluster/reporting endpoint ở Region phù hợp, chọn internal endpoint nếu hỗ trợ.
-- Allowlist IP/CIDR hoặc security group theo sản phẩm; với ACK phải xác định egress source IP thực, với DataWorks phải xác định resource group network.
-- Bật TLS nếu engine/edition hỗ trợ, verify certificate/hostname, quản lý CA/truststore; không tắt validation để “cho chạy” production.
-- Không nhúng database password vào image, `application.yml` commit, bash history hay BI dashboard link; dùng secrets manager/RAM/RRSA đúng nhu cầu.
-- Với on-premises BI, ưu tiên VPN/private connectivity/controlled bastion hơn public database rộng.
-- Kiểm residency/cross-region/cross-account khi dùng warehouse/OSS lake và vendor connectors.
+- Provision clusters/reporting endpoints in the right Region using internal endpoints where supported.
+- Configure IP/CIDR allowlists or security groups accurately: verify real ACK egress source IPs and DataWorks resource group networks.
+- Enable TLS where supported, verifying certificates/hostnames and managing CAs/truststores—never disable validation in production.
+- Never embed DB passwords in container images, committed `application.yml`, bash history, or BI links; use Secrets Manager/RAM/RRSA.
+- For on-premises BI, prefer VPNs, private connectivity, or controlled bastions over wide public database access.
+- Verify data residency, cross-region, and cross-account rules across warehouses, OSS lakes, and external connectors.
 
-### 16.3. Governance cho dữ liệu analytics
+### 16.3. Governance for Analytical Data
 
-- Phân loại `public/internal/confidential/restricted`; chỉ copy fields được phê duyệt.
-- Masking/pseudonymization, row/column access controls hoặc authorized views, không coi dữ liệu analytics là public.
-- Audit SQL, export CSV/Excel, quyền tải xuống OSS, thay đổi policy.
-- Quản lý retention/lifecycle, data erasure và correction propagation từ OLTP.
-- Hạn chế high-cardinality metric labels chứa user IDs hoặc PII; log chỉ các SQL fingerprints đã redacted.
-- Database backup/DR và event logs có quy tắc phân quyền độc lập.
+- Classify data as `public/internal/confidential/restricted`; replicate only approved columns.
+- Apply masking/pseudonymization, row/column access controls, or authorized views—never assume analytical copies are public.
+- Audit SQL queries, CSV/Excel exports, OSS downloads, and policy changes.
+- Enforce retention/lifecycle, data erasure, and OLTP correction propagation.
+- Avoid high-cardinality metric labels carrying user IDs or PII; log only redacted SQL fingerprints.
+- Enforce independent access controls on database backups, DR copies, and event logs.
 
-### 16.4. Kiểm tính đúng đắn dữ liệu tài chính
+### 16.4. Financial Data Integrity
 
-AnalyticDB có thể lưu aggregated revenues nhưng **không nên là nguồn duy nhất** cho quyết định thanh toán/chuyển tiền. Khoản refund, duplicate events, multi-currency conversion và late arriving transactions cần reconciliation với RDS authoritative ledger; privacy/financial compliance không biến mất khi sao dữ liệu sang warehouse.
-## 17. Spring Boot Reporting API: tách kết nối OLTP và OLAP
+AnalyticDB stores aggregated revenues, yet **should never serve as the sole authoritative source for payment/settlement decisions**. Refunds, duplicate events, multi-currency FX conversions, and late arrivals must reconcile against the authoritative RDS ledger; privacy and financial compliance apply equally to analytical copies.
 
-### 17.1. Một ứng dụng có hai datasource, hai mục đích
+## 17. Spring Boot Reporting API: Separating OLTP and OLAP Connections
 
-- **OLTP datasource RDS:** phục vụ enrollment, payment, cập nhật hồ sơ/khóa học; yêu cầu ACID và nhất quán.
-- **Analytics datasource AnalyticDB/Hologres:** chỉ đọc curated reporting tables; giới hạn concurrency và query time độc lập.
-- Không chuyển toàn bộ `@Transactional`/JPA repositories sang AnalyticDB bằng cách thay JDBC URL.
-- Khi hệ thống analytics outage, API giao dịch vẫn phục vụ; reporting API có thể trả `503` hoặc kết quả cache hợp lệ đã ghi **data_as_of**.
-- BI user chỉ được query tenant đã xác thực, thời gian cho phép và những báo cáo được duyệt.
+### 17.1. One Application, Two DataSources, Two Purposes
 
-Ví dụ Spring Boot 3.x skeleton với nguồn giao dịch mặc định và reporting datasource được tạo riêng:
+- **OLTP datasource (RDS):** handles enrollments, payments, and profile/course updates requiring ACID consistency.
+- **Analytics datasource (AnalyticDB/Hologres):** read-only access to curated reporting tables with independent concurrency and query timeouts.
+- Never point `@Transactional` JPA repositories at AnalyticDB simply by swapping the JDBC URL.
+- If the analytics engine goes down, transactional checkout APIs keep running; the reporting API can return `503` or valid cached results labeled with `data_as_of`.
+- BI callers may only query their authenticated tenant, allowed time windows, and approved reports.
+
+Spring Boot 3.x skeleton separating the default OLTP datasource from a custom reporting datasource:
 
 ```yaml
 spring:
@@ -705,23 +707,23 @@ app:
     max-concurrent-queries: 8
 ```
 
-**Lưu ý:** prefix `app.reporting.datasource` chưa được Spring Boot tự biến thành DataSource. Phải định nghĩa `@ConfigurationProperties` + `@Bean` cho HikariDataSource/`JdbcTemplate` cùng qualifier, đánh dấu `@Primary` cho OLTP nếu có nhiều beans và quản lý transaction manager riêng. Tùy phiên bản Hikari, cấu hình `jdbc-url` khi bind trực tiếp khác `url` của Spring Boot DataSource auto config. Các số là thông số **lab**, phải tuning theo query latency, database concurrency và số Pods.
+**Note:** `app.reporting.datasource` is not auto-configured into a `DataSource` by Spring Boot. You must bind `@ConfigurationProperties` + `@Bean` for the `HikariDataSource`/`JdbcTemplate` with qualifiers, mark the OLTP datasource `@Primary`, and manage transaction managers separately. Depending on Hikari versions, direct binding uses `jdbc-url` rather than Spring Boot's auto-config `url`. Numeric defaults above are **lab settings** to tune against query latency, DB concurrency, and Pod replicas.
 
-### 17.2. JDBC connection strings
+### 17.2. JDBC Connection Strings
 
-| Engine | Ví dụ URL cấu trúc | Driver cần |
+| Engine | URL Structure Example | Required Driver |
 |---|---|---|
-| ADB for MySQL | `jdbc:mysql://<ADB_MYSQL_PRIVATE_ENDPOINT>:3306/lms_analytics` | MySQL JDBC có TLS |
-| ADB for PostgreSQL | `jdbc:postgresql://<ADB_PG_PRIVATE_ENDPOINT>:5432/lms_analytics` | PostgreSQL JDBC có TLS |
-| Hologres | PostgreSQL-protocol JDBC với endpoint/port thực của instance | PostgreSQL JDBC |
-| ClickHouse | ClickHouse JDBC URL theo edition/driver/endpoint được cung cấp | ClickHouse JDBC |
-| MaxCompute | MaxCompute JDBC/SDK/SQL gateway theo tài liệu sản phẩm | Driver/SDK MaxCompute |
+| ADB for MySQL | `jdbc:mysql://<ADB_MYSQL_PRIVATE_ENDPOINT>:3306/lms_analytics` | MySQL JDBC with TLS |
+| ADB for PostgreSQL | `jdbc:postgresql://<ADB_PG_PRIVATE_ENDPOINT>:5432/lms_analytics` | PostgreSQL JDBC with TLS |
+| Hologres | PostgreSQL-protocol JDBC with real instance endpoint/port | PostgreSQL JDBC |
+| ClickHouse | ClickHouse JDBC URL per provided edition/driver/endpoint | ClickHouse JDBC |
+| MaxCompute | MaxCompute JDBC/SDK/SQL gateway per product docs | MaxCompute driver/SDK |
 
-Port chỉ là **mặc định thường gặp**; không cam kết mọi edition/Region. Đọc endpoint thực trong console, cấu hình trusted CA và account SQL thích hợp. Theo [ADB MySQL JDBC docs (07/2026)](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/user-guide/java), dùng MySQL driver và port mặc định 3306 khi endpoint cấu hình tương ứng.
+Ports shown are **common defaults**, not guaranteed across all editions/Regions. Retrieve real endpoints from the console, configure trusted CAs, and use least-privilege SQL accounts. Per [ADB MySQL JDBC docs (07/2026)](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/user-guide/java), use the MySQL driver with default port 3306 when endpoints match.
 
-### 17.3. Parameterized SQL và row-level authorization
+### 17.3. Parameterized SQL and Row-Level Authorization
 
-Mẫu Java **skeleton** với `JdbcTemplate` (đã inject từ reporting datasource):
+Java **skeleton** using an injected reporting `JdbcTemplate`:
 
 ```java
 public List<CourseRevenueRow> reportRevenue(
@@ -754,179 +756,179 @@ public List<CourseRevenueRow> reportRevenue(
 }
 ```
 
-Đây là mã minh họa cấu trúc, **không phải một class Java hoàn chỉnh**: thiếu imports, DI, records, errors và bean config. Java text block yêu cầu Java version hỗ trợ. Không đưa arbitrary SQL từ client vào JDBC. Nếu report cho phép sort/group field, dùng whitelist/enum và SQL builder có parameterized inputs; bind tenant từ authenticated principal thay vì tin `?tenantId=...`.
+This structural snippet **is not a complete Java class** (omits imports, DI, records, error handling, and bean wiring). Text blocks require a compatible Java version. Never pass arbitrary client SQL into JDBC. If clients choose sort/group columns, enforce a strict allowlist/enum with parameterized values and bind `tenant` from the authenticated principal rather than trusting `?tenantId=...`.
 
-### 17.4. Bảo vệ database khỏi traffic BI
+### 17.4. Shielding the Database from BI Traffic
 
-- Giới hạn số report requests/user/tenant và SQL concurrency/global quota.
-- Set statement timeout/budget, memory and result-size limits thích hợp.
-- Caching kết quả 15–60 giây có thể giảm queries, nhưng phải kiểm freshness và không cache PII chung nhiều users.
-- Với RDS OLTP outage, không dùng số liệu warehouse để xác nhận thanh toán trong giao dịch.
-- Ghi `data_as_of` từ pipeline watermark, không dùng timestamp `SELECT NOW()` tại BI rồi khẳng định data mới nhất.
-- Theo dõi `query_timeout`, `db_pool_pending`, p95 report API và bytes scanned per request.
+- Rate-limit report requests per user/tenant and cap global SQL concurrency.
+- Enforce statement timeouts, memory caps, and result-size limits.
+- Caching results for 15–60 seconds lowers load, provided freshness matches requirements and PII is never shared across caches.
+- During an RDS OLTP outage, never substitute warehouse data to authorize live payments.
+- Source `data_as_of` from pipeline watermarks rather than `SELECT NOW()` at query time.
+- Monitor `query_timeout`, `db_pool_pending`, p95 API latency, and bytes scanned per request.
 
-## 18. Lab A — AnalyticDB for MySQL để xây dashboard doanh thu
+## 18. Lab A — AnalyticDB for MySQL Revenue Dashboard
 
-**Mục tiêu:** tạo cluster lab, nhập dữ liệu giả, chạy các SQL aggregate cơ bản, đo thời gian và thiết kế luồng CDC RDS → AnalyticDB.
+**Objective:** provision a lab cluster, load synthetic data, run basic SQL aggregates, measure timings, and design an RDS → AnalyticDB CDC pipeline.
 
-### 18.1. Điều kiện và an toàn
+### 18.1. Prerequisites and Safety
 
-- Alibaba Cloud account/Region lab đã được ủy quyền, budget, owner, lịch cleanup.
-- **Basic Edition** cho lab không cần HA; nếu muốn test HA production, xem Enterprise Edition. Không mở mua mới Data Lakehouse Edition legacy.
-- Private endpoint/whitelist đúng nguồn truy cập từ ECS/ACK/BI; tài khoản DDL và reporting reader tách biệt.
-- Có thể chạy SQL console hoặc MySQL JDBC; không phải tạo RDS thật nếu không có ngân sách.
-- Data chỉ là rows giả, không chứa PII học viên.
-- Giới hạn concurrency và query time; không stress tenant/cluster shared.
+- Authorized Alibaba Cloud lab account/Region with budget, owner, and cleanup schedule.
+- **Basic Edition** for non-HA labs; choose Enterprise Edition to test production HA. Do not provision legacy Data Lakehouse Edition.
+- Private endpoint/whitelists matching ECS/ACK/BI sources; separate DDL accounts from reporting read accounts.
+- Run via SQL console or MySQL JDBC; skip creating a live RDS if outside budget.
+- Use strictly synthetic rows with zero student PII.
+- Cap concurrency and query runtime; never stress shared clusters/tenants.
 
-### 18.2. Quy trình thực hiện
+### 18.2. Procedure
 
-1. Trong **AnalyticDB for MySQL console**, chọn Region/Edition/SKU phù hợp, ghi cluster ID, vSwitch, VPC, node/compute resource và storage.
-2. Tạo database account có quyền schema cần thiết để dựng dữ liệu; tạo read-only account dành riêng cho BI.
-3. Cấu hình internal endpoint/whitelist/TLS và kiểm kết nối bằng console/MySQL JDBC.
-4. Chạy `CREATE DATABASE`/`CREATE TABLE`/`INSERT` ở mục 12, xác nhận số row của bảng lab là 5.
-5. Chạy SQL revenue per tenant/day và top course, đọc output đối chiếu thủ công:
-   - Tenant `t-13` có hai payment events × 199.000 = 398.000 (đơn vị lab).
-   - Tenant `t-28` chưa có `PAID` trong mẫu → paid_amount = 0.
-6. Dùng `EXPLAIN` xem plan cơ bản, phân biệt filter/aggregate, distribution.
-7. Nếu có workload generator an toàn, thêm một tập events giả nhỏ và đo p50/p95, query memory, bytes scanned.
-8. Thử BI/reporting account `SELECT` được và `DROP/DELETE` bị từ chối, **chỉ trong schema lab**.
-9. Nếu có RDS MySQL lab: cấu hình DTS full + incremental theo prerequisites; đo full-load impact, CDC lag, data reconciliation, duplicate/cascade pitfalls.
-10. Ghi bill theo ngày và dọn cluster/ingestion resources sau lab, xác minh không giữ chargeable nodes/datasets ngoài dự kiến.
+1. In the **AnalyticDB for MySQL console**, pick Region/Edition/SKU and record cluster ID, vSwitch, VPC, compute nodes, and storage.
+2. Create a schema-owner account for data setup and a separate read-only account for BI.
+3. Configure internal endpoints, whitelists, and TLS; verify connectivity via console or MySQL JDBC.
+4. Execute `CREATE DATABASE`/`CREATE TABLE`/`INSERT` from Section 12 and confirm 5 rows.
+5. Run revenue-by-tenant/day and top-course SQL, reconciling manually:
+   - Tenant `t-13` has two payment events × 199,000 = 398,000 (lab units).
+   - Tenant `t-28` has no `PAID` rows in sample → `paid_amount = 0`.
+6. Run `EXPLAIN` to inspect filters, aggregations, and data distribution.
+7. If using a safe workload generator, load a small synthetic batch and capture p50/p95, query memory, and bytes scanned.
+8. Verify the BI account succeeds on `SELECT` and is denied on `DROP`/`DELETE`, **strictly inside the lab schema**.
+9. If a lab RDS MySQL is available: configure DTS full + incremental per prerequisites; measure full-load impact, CDC lag, reconciliation, and duplicate/cascade edge cases.
+10. Record daily costs and delete lab cluster/ingestion resources afterward to stop charges.
 
-**Không kết luận “ADB phục vụ một tỷ rows dưới một giây” từ bảng 5 rows.** SQL lab chứng minh cú pháp và workflow, còn hiệu năng cần POC dataset đại diện.
+**Never conclude "ADB serves a billion rows sub-second" from a 5-row lab table.** Small lab runs prove syntax and workflows; performance claims require a representative POC dataset.
 
-### 18.3. Chế độ thất bại cần kiểm
+### 18.3. Failure Modes to Verify
 
-- Query BI thiếu tenant filter → **fail security requirement**.
-- Source RDS có UPDATE/DELETE nhưng DTS task không hỗ trợ một kiểu thay đổi → target lệch, cần đối soát.
-- DTS lag 8 phút nhưng BI hiển thị “real-time” → **fail freshness**.
-- Basic Edition gặp instance failure → thiếu HA; không khuyến nghị cho báo cáo production quan trọng.
-- Metadata/secret credentials lộ trong CI logs → fail governance; dừng và xử lý incident.
+- BI query missing tenant filter → **fails security check**.
+- Source RDS executes UPDATE/DELETE unsupported by a DTS task mode → target diverges, requiring reconciliation.
+- DTS lags 8 minutes while BI displays "real-time" → **fails freshness check**.
+- Basic Edition suffers an instance failure → lacks HA; unsuitable for critical production reporting.
+- Credentials/metadata leaked in CI logs → fails governance; halt and execute incident response.
 
-## 19. Lab B — AnalyticDB for PostgreSQL: distribution và column store
+## 19. Lab B — AnalyticDB for PostgreSQL: Distribution and Column Store
 
-**Mục tiêu:** tìm hiểu MPP distribution qua plan, dùng SQL PostgreSQL tương thích và kiểm hiệu quả row/column storage **chỉ trong version hỗ trợ**.
+**Objective:** understand MPP distribution plans, use PostgreSQL-compatible SQL, and test row vs. column storage **strictly within supported versions**.
 
-1. Tạo một AnalyticDB for PostgreSQL instance lab có permission/VPC/Region phù hợp.
-2. Ghi rõ V4.3/V6.0/V7.0, **elastic storage hoặc serverless mode**.
-3. Dựng row-oriented table ở mục 13 và query aggregate.
-4. Đọc `EXPLAIN`, xác định worker distribution, data movement.
-5. Nếu mode hỗ trợ `WITH (appendonly=true, orientation=column)`, tạo columnar table trên dataset giả; với serverless có giới hạn `WITH` thì bỏ qua.
-6. Load dữ liệu với cùng schema/query, kiểm read/aggregation latency, insert throughput và memory/disk.
-7. Thử `DISTRIBUTED BY (student_id)` trên bảng clone lab nếu muốn so JOIN co-location.
-8. Chỉ thử `DISTRIBUTED REPLICATED` cho small dimension ở **V6.0+** và không so trên bảng khổng lồ.
-9. Kết nối với PostgreSQL JDBC read-only/TLS, test failure/timeout.
-10. Ghi query plans, dữ liệu đo, cost và cleanup resources theo owner.
+1. Provision an authorized lab AnalyticDB for PostgreSQL instance in the target VPC/Region.
+2. Record exact version (V4.3/V6.0/V7.0) and mode (**elastic storage or serverless**).
+3. Create the row-oriented table from Section 13 and run aggregate queries.
+4. Inspect `EXPLAIN` for worker distribution and data motion.
+5. If your mode supports `WITH (appendonly=true, orientation=column)`, create a columnar table with synthetic data; skip if serverless mode restricts `WITH`.
+6. Load matching data/queries and compare read/aggregation latency, insert throughput, and memory/disk footprint.
+7. Test `DISTRIBUTED BY (student_id)` on a cloned lab table to observe JOIN co-location.
+8. Test `DISTRIBUTED REPLICATED` only on small dimensions in **V6.0+**, never on huge tables.
+9. Connect via read-only PostgreSQL JDBC over TLS and test timeout/failure handling.
+10. Document query plans, measurements, costs, and tear down resources cleanly.
 
-Khi so sánh row/column, hãy kiểm warmed caches, dataset size, concurrency và run multiple iterations; một lần chạy query không đủ kết luận. Không gán compatibility của RDS PG native lên AnalyticDB PG mà không kiểm functions/transaction details.
+When comparing row vs. column stores, control for warmed caches, dataset size, concurrency, and multiple iterations—a single query timing is inconclusive. Never assume native RDS PG compatibility for functions or transaction semantics without testing on AnalyticDB PG.
 
-## 20. Lab C — POC lựa chọn MaxCompute, Hologres, ClickHouse
+## 20. Lab C — POC Selecting Among MaxCompute, Hologres, and ClickHouse
 
-Lab này **không bắt buộc tạo ba cluster khác nhau**. Thực hành là lập POC matrix và thực thi trên các dịch vụ được cấp ngân sách.
+This lab **does not require provisioning three separate live clusters**. Complete a fair POC comparison matrix and run live tests only on services covered by your budget.
 
-### 20.1. Ba hồ sơ workload giả định
+### 20.1. Three Hypothetical Workload Profiles
 
 | Profile | Workload | Shortlist |
 |---|---|---|
-| **A — Báo cáo tài chính đêm** | 8 TiB logs, batch SQL 2 giờ/ngày, data trễ 24h chấp nhận | MaxCompute + OSS data lake, hoặc ADB Enterprise lakehouse |
-| **B — Dashboard chiến dịch** | 200 GiB/ngày Kafka events, freshness <15 s, 500 concurrent viewers | Hologres + Flink, so với ADB real-time ingest |
-| **C — Ad hoc events** | 10 tỷ rows nhiều dimensions và SQL wide-table analytics | ApsaraDB ClickHouse vs AnalyticDB theo actual query mix |
+| **A — Nightly financial reports** | 8 TiB logs, 2 hours/day batch SQL, 24h lag acceptable | MaxCompute + OSS data lake, or ADB Enterprise lakehouse |
+| **B — Campaign dashboard** | 200 GiB/day Kafka events, <15 s freshness, 500 concurrent viewers | Hologres + Flink vs. ADB real-time ingest |
+| **C — Ad-hoc events** | 10 billion multi-dimensional rows, wide-table analytics | ApsaraDB ClickHouse vs. AnalyticDB per actual query mix |
 
-Các số này **không phải sizing/throughput đã chứng minh**. Mỗi lựa chọn phải có POC với SKU cụ thể và số đo.
+These figures are **not proven sizing/throughput limits**. Validate every choice with a POC using exact SKUs and measurements.
 
-### 20.2. Cách so công bằng
+### 20.2. How to Compare Fairly
 
-- Same dataset, schema semantics, timezone, data quality rules và masking.
-- Same query suite (revenue, cohort, funnel, multi-dimensional filter).
-- Same base/peak concurrency, warm-up và query budgets.
-- Same ingestion pattern: batch, streaming, duplicates, upserts, late events, deletes.
-- Same freshness objective đo **source-to-query visibility** chứ không chỉ query duration.
-- Compare query p50/p95/p99, throughput, queue time, scanned bytes, cost/query.
-- Assess driver/BI compatibility, export governance, DR/recovery and Region availability.
-- Measure TCO gồm compute/storage, ingestion/DTS/DataWorks/Flink, network/OSS, logs và vận hành.
+- Identical dataset, schema semantics, timezones, data quality rules, and masking.
+- Identical query suite (revenue, cohort, funnel, multi-dimensional filters).
+- Identical baseline/peak concurrency, warm-up, and query budgets.
+- Identical ingestion patterns: batch, streaming, duplicates, upserts, late events, deletes.
+- Identical freshness definition measured **source-to-query visibility**, not query runtime alone.
+- Compare p50/p95/p99 query latency, throughput, queue times, scanned bytes, and cost/query.
+- Evaluate driver/BI compatibility, export governance, DR/recovery, and Region availability.
+- Measure full TCO: compute/storage, DTS/DataWorks/Flink ingestion, OSS/networking, logs, and ops effort.
 
-**Tiêu chí PASS:** đạt data correctness, freshness, interactive SLA và budget đồng thời, không chỉ p50 query nhanh nhất.
+**PASS criterion:** satisfies data correctness, freshness, interactive SLAs, and budget simultaneously—not merely the fastest p50 query.
 
-## 21. Vận hành HA, backup và recovery cho analytics
+## 21. Operating HA, Backups, and Recovery for Analytics
 
-### 21.1. HA khác phục hồi dữ liệu
+### 21.1. HA Differs from Data Recovery
 
-- **HA:** replica/multi-AZ tự phục vụ khi một node lỗi theo SKU/Edition, nhưng application vẫn có thể bị reset connections.
-- **Backup/PITR:** khôi phục khi dữ liệu bị xóa nhầm, schema đổi sai hoặc pipeline ghi sai. Availability replica không giúp chống logical corruption được replicate.
-- **RPO:** lượng dữ liệu có thể mất khi phục hồi; với warehouse **được rebuild từ source** có thể lựa chọn RPO khác OLTP nhưng vẫn cần retention của source/binlogs.
-- **RTO:** mất bao lâu để có báo cáo hợp lệ trở lại, gồm restore, replay CDC, warm cache, validation và BI reconnect.
-- **Region DR:** cross-region copies, network/IAM, KMS, endpoint failover, DataWorks/DTS tasks và audit logs đều phải nằm trong DR plan.
+- **HA:** multi-replica/multi-AZ failover handles node crashes per SKU/Edition, though applications may experience connection resets.
+- **Backup/PITR:** restores accidental deletions, bad schema migrations, or corrupt pipeline writes. Replicating corrupt data across HA replicas does not protect against logical errors.
+- **RPO:** maximum acceptable data loss; warehouses **rebuilt from upstream sources** can define RPO differently from OLTP, provided source/binlog retention suffices.
+- **RTO:** total time until reports recover, covering restore, CDC replay, cache warm-up, validation, and BI reconnection.
+- **Region DR:** cross-region copies, network/IAM, KMS, endpoint failover, DataWorks/DTS tasks, and audit logs must all be planned.
 
-### 21.2. Edition tạo khác biệt HA
+### 21.2. Edition Drives HA Capabilities
 
-- ADB MySQL **Enterprise Edition** multi-replica storage, phù hợp production HA theo contract/config; **Basic Edition** single replica, không có HA.
-- ADB PostgreSQL availability phụ thuộc instance mode, deployment topology và Region; đừng suy “serverless = mọi lỗi tự phục hồi ngay”.
-- Hologres/MaxCompute/ClickHouse có SLA/backup/failover riêng; xem edition/region/DR features cụ thể.
-- Cần kết nối JDBC retry có deadline, không retry không giới hạn truy vấn quá nặng khi failover.
+- ADB MySQL **Enterprise Edition** provides multi-replica storage suited for production HA per contract/config; **Basic Edition** is single-replica without HA.
+- ADB PostgreSQL availability depends on instance mode, topology, and Region; never assume "serverless = zero downtime ever."
+- Hologres, MaxCompute, and ClickHouse carry distinct SLAs/backup/failover mechanics per edition and Region.
+- Configure bounded JDBC connection retries; avoid infinite retries of heavy queries during failovers.
 
-### 21.3. Recovery khi pipeline sai dữ liệu
+### 21.3. Recovery When a Pipeline Corrupts Data
 
-Tình huống: job Flink xử lý duplicate events và làm tổng doanh thu tăng hai lần.
+Scenario: a Flink job processes duplicate events and doubles total revenue.
 
-1. **Giữ evidence**: source offsets/CDC positions, job version, query snapshot, audit logs.
-2. Ngừng hoặc cô lập writer lỗi, không xóa source data.
-3. Xác định phạm vi sai theo tenant/time/partitions.
-4. Sửa transform/dedup logic trong staging và kiểm event replay.
-5. Rebuild partitions/tables bị ảnh hưởng từ **source authoritative** hoặc validated data lake snapshot.
-6. Chạy reconciliation: row counts, distinct event IDs, payment sums và business invariants.
-7. Chuyển BI report sang curated table đã kiểm, công bố lại data_as_of.
-8. Ghi RTO, quan sát lỗi trở lại và đóng incident.
+1. **Preserve evidence:** source offsets/CDC positions, job versions, query snapshots, audit logs.
+2. Stop or isolate the faulty writer without deleting source data.
+3. Scope the corruption by tenant, time range, and partitions.
+4. Fix transform/dedup logic in staging and validate event replay.
+5. Rebuild affected partitions/tables from the **authoritative source** or validated data lake snapshot.
+6. Run reconciliation: row counts, distinct event IDs, monetary sums, and business invariants.
+7. Cut BI reports back to the verified curated table and publish updated `data_as_of`.
+8. Record actual RTO, monitor for recurrence, and close the incident.
 
-**Không xóa toàn bộ analytical warehouse làm “rollback” tự động** nếu chưa biết dữ liệu nguồn còn đủ log/retention để rebuild, và không sửa/rollback RDS production chỉ vì bản sao báo cáo sai.
+**Never wipe the entire analytical warehouse as an automatic "rollback"** without verifying source logs/retention can rebuild everything, and never roll back production RDS because an analytical replica is wrong.
 
-## 22. Giám sát: query latency và freshness phải cùng nằm trên dashboard
+## 22. Monitoring: Query Latency and Freshness Together on One Dashboard
 
-| Metric | Nguồn quan sát | Ý nghĩa |
+| Metric | Source | Meaning |
 |---|---|---|
-| Query p50/p95/p99 | AnalyticDB/Hologres/ClickHouse query metrics, APM | User-facing report latency |
-| Query queue wait | Workload/resource group metrics | Concurrency vs capacity |
-| Scanned bytes/rows | Query profile/explain | Có pruning hay full scan? |
-| CPU/memory/Spill | Worker/segment/resource group metrics | Skew, memory pressure |
-| Worker skew | Per-worker/task stats | Distribution key không đều |
-| Query timeout/cancellation | Engine/BI API logs | Retry storms và UX errors |
-| DTS/CDC lag | DTS task/offsets, DataWorks schedule | Data freshness error |
-| End-to-end event age | Event timestamp → warehouse visibility | Freshness SLO thật |
-| Reconciliation diff | SQL data quality tasks | Business correctness |
-| Storage hot/cold/cache | Engine billing/metrics | Storage cost và pruning |
-| OSS scanned/read requests | OSS logs/compute metrics | Lake query expenses |
-| BI export/access audit | Quick BI/SQL audit/ActionTrail | Data leakage/unauthorized report |
-| Dashboard 4xx/5xx | ALB/API metrics | Authorization/availability |
-| Compute/billing spike | Cost Management, Budgets | SQL runaway/scheduled jobs |
+| Query p50/p95/p99 | AnalyticDB/Hologres/ClickHouse metrics, APM | User-facing report latency |
+| Query queue wait | Workload/resource group metrics | Concurrency vs. capacity |
+| Scanned bytes/rows | Query profile / EXPLAIN | Pruning vs. full scan |
+| CPU/memory/spill | Worker/segment/resource group metrics | Skew and memory pressure |
+| Worker skew | Per-worker/task stats | Imbalanced distribution key |
+| Query timeouts/cancellations | Engine/BI API logs | Retry storms and UX errors |
+| DTS/CDC lag | DTS task/offsets, DataWorks schedules | Data freshness degradation |
+| End-to-end event age | Event timestamp → warehouse visibility | Real freshness SLO |
+| Reconciliation diff | SQL data quality jobs | Business correctness |
+| Hot/cold/cache storage | Engine billing/metrics | Storage cost and pruning |
+| OSS scan/read requests | OSS logs/compute metrics | Lake query expenses |
+| BI export/access audit | Quick BI/SQL audit/ActionTrail | Data leaks / unauthorized reports |
+| Dashboard 4xx/5xx | ALB/API metrics | Auth and availability |
+| Compute/billing spikes | Cost Management, Budgets | Runaway SQL or scheduled jobs |
 
-### 22.1. Định nghĩa một SLO có thể đo
+### 22.1. Defining a Measurable SLO
 
-Ví dụ cho bảng điều khiển đào tạo (giả định):
+Hypothetical training dashboard targets:
 
 ```text
-Dashboard query latency p95:      < 800 ms
+Dashboard query latency p95:       < 800 ms
 Dashboard data freshness p95:      < 60 s
-Data correctness reconciliation: >= 99.99% accepted records
+Data correctness reconciliation:   >= 99.99% accepted records
 Dashboard monthly availability:    99.9% target
 Reporting API max concurrency:     40 queries per app group
 Query timeout:                     15 s
 Worst-case source log replay:      24 h after pipeline outage
 ```
 
-Các giá trị minh họa, **không đại diện SLA của sản phẩm**. Nếu ứng dụng có 50 Pods và mỗi Pod mở 10 JDBC connections phân tích, hệ thống có thể có 500 connections; cần dự toán scheduler/memory/queue concurrency ở engine. Với p95 freshness, dùng đồng hồ synchronized, event-time/commit-time chính xác, tránh hiểu “timestamp latest row” như freshness toàn dataset.
+Illustrative only—**not product SLAs**. If 50 app Pods each maintain an analytics pool of 10 JDBC connections, that creates 500 connections before counting BI tools; size engine concurrency, queues, and memory accordingly. For p95 freshness, rely on synchronized clocks and true event/commit times—never mistake `MAX(row_timestamp)` for full dataset freshness.
 
-### 22.2. Alert theo triệu chứng, không chỉ CPU
+### 22.2. Alert on Symptoms, Not CPU Alone
 
-- **Freshness lag** > SLO trong 5 phút → pipeline/DTS/DataWorks incident.
-- **p95 query** tăng trong khi ingest bình thường → scan/skew/concurrency/plan.
-- **Row count/checksum divergence** ở fact payment → data quality incident.
-- **Bytes scanned per dashboard view** tăng bất thường → query không có partition filter.
+- **Freshness lag** > SLO for 5 min → pipeline/DTS/DataWorks incident.
+- **p95 query latency** rises while ingestion is normal → scan/skew/concurrency/plan regression.
+- **Row count/checksum divergence** in payment facts → data quality incident.
+- **Bytes scanned per dashboard view** jumps → query missing partition filters.
 - **Storage API/OSS errors** → external table/catalog/connectivity issue.
-- **Quota exceeded** → query rejected/queueing, budget/resource group.
-- **Unauthorized export** → security incident dù data warehouse query thành công.
+- **Quota exceeded** → query rejections/queueing, budget/resource group cap.
+- **Unauthorized export** → security incident even when queries succeed.
 
-## 23. Tổng chi phí sở hữu: đừng chỉ tính phí cluster
+## 23. Total Cost of Ownership: Look Beyond Cluster Fees
 
-### 23.1. TCO model
+### 23.1. TCO Model
 
 ```text
 Monthly analytics TCO =
@@ -934,44 +936,44 @@ Monthly analytics TCO =
   + hot/cold/cache/table storage
   + backups/replicas and disaster recovery
   + DTS/DataWorks/Flink/SLS/Kafka ingestion and transformation
-  + OSS scans, storage API, network / cross-region egress
-  + BI licensing, query APIs and result/export storage
-  + KMS, audit logs, monitoring and retention
+  + OSS scans, storage APIs, network / cross-region egress
+  + BI licensing, query APIs, and result/export storage
+  + KMS, audit logs, monitoring, and retention
   + data quality/reconciliation jobs
   + DBA/platform/SRE operations and incident recovery
 ```
 
-**AnalyticDB MySQL Enterprise/Basic** có dimension compute/storage/API requests/backup; modes cũ có reserved/elastic resource groups. **AnalyticDB PostgreSQL** tính compute/storage theo mode/Edition. **MaxCompute** tính storage và compute/task, **Hologres** compute+storage, **ClickHouse** cluster/storage/billing theo Edition. Phải dùng calculator và invoice thực tại Region/SKU.
+**AnalyticDB MySQL Enterprise/Basic** bills compute, storage, API requests, and backups (legacy modes use reserved/elastic resource groups). **AnalyticDB PostgreSQL** bills compute/storage per mode/Edition. **MaxCompute** bills storage and compute/tasks; **Hologres** bills compute + storage; **ClickHouse** bills cluster/storage per Edition. Always check the pricing calculator and real invoices for your Region/SKU.
 
-### 23.2. Ví dụ TCO thuần giả định
+### 23.2. Purely Hypothetical TCO Comparison
 
-| Hạng mục | Phương án A (USD/tháng giả định) | Phương án B (USD/tháng giả định) |
+| Item | Option A (Hypothetical USD/mo) | Option B (Hypothetical USD/mo) |
 |---|---:|---:|
 | Analytical compute | 650 | 390 |
-| Storage + backup | 210 | 330 |
+| Storage + backups | 210 | 330 |
 | DTS/DataWorks/Flink | 180 | 260 |
 | OSS/network | 65 | 95 |
 | BI/monitoring/audit | 120 | 145 |
-| **Tổng** | **1.225** | **1.220** |
+| **Total** | **1,225** | **1,220** |
 
-Đây là phép cộng minh họa, **không phải giá Alibaba Cloud năm 2026**. Phương án B có thể rẻ hơn 5 USD/tháng nhưng p95 latency không đạt yêu cầu; khi đó A mới có giá trị nghiệp vụ. Ngược lại, với workload batch chạy 2 giờ/ngày, engine serverless/auto-suspend có thể kinh tế hơn cluster luôn bật dù tốc độ đỉnh không cao nhất.
+Illustrative math only, **not 2026 Alibaba Cloud prices**. Option B looks \$5/month cheaper yet fails p95 latency SLOs, making Option A the viable business choice. Conversely, for a batch workload running 2 hours/day, serverless/auto-suspend engines can beat always-on clusters even with lower peak speeds.
 
-### 23.3. Chi phí dễ bị bỏ quên
+### 23.3. Easily Overlooked Costs
 
-- DataWorks exclusive resource group, DTS full-load + incremental task và logs.
-- Một BI dashboard refresh mỗi 5 giây với 500 viewers có thể tạo nhiều queries; result cache/scheduling giảm phí.
-- OSS file nhỏ tăng metadata requests/scan overhead; compaction/partition tuning cần compute.
-- Query spill/failed queries và auto retries cũng tiêu thụ tài nguyên.
-- Data quality job scan toàn bộ dataset hằng ngày có thể đắt hơn dashboard.
-- Cross-region copies, KMS encryption and logging retention.
-- Export dataset chứa PII tới OSS hoặc máy BI phát sinh security và data lifecycle risk.
-- Tài nguyên lab không được xóa sau POC tiếp tục tính phí.
+- DataWorks exclusive resource groups, DTS full-load + incremental tasks, and logs.
+- A BI dashboard auto-refreshing every 5 seconds for 500 viewers generates heavy query volume; caching and scheduled refreshes cut waste.
+- Small OSS files drive metadata requests and scan overhead; compaction and partition tuning consume compute.
+- Query spills, failed queries, and automatic retries consume billable resources.
+- Daily full-dataset DQ jobs can cost more than dashboards.
+- Cross-region copies, KMS encryption, and log retention.
+- Exporting PII datasets to OSS or BI desktops introduces security and data-lifecycle liabilities.
+- Forgotten POC/lab resources left running continuously accrue charges.
 
-## 24. Quy trình migration và cutover một reporting workload
+## 24. Migration and Cutover Workflow for a Reporting Workload
 
-### 24.1. Không gọi OLTP-to-OLAP replication là “thay database”
+### 24.1. OLTP-to-OLAP Replication Is Not "Database Replacement"
 
-Mục tiêu thường là **thêm tầng phân tích**, giữ RDS authoritative. Cutover chỉ đổi **nguồn trả lời báo cáo**, không phải chuyển transaction writes sang AnalyticDB. Rủi ro chính là BI trả kết quả không khớp, latency không đạt hoặc data freshness không đủ.
+The goal is usually **adding an analytical tier** while keeping RDS authoritative. Cutover redirects **report reads**, never transactional writes. Key risks are mismatched BI results, missed latency SLOs, or stale data.
 
 ```mermaid
 flowchart TD
@@ -990,149 +992,149 @@ flowchart TD
     L --> M["Retire old report path after retention"]
 ```
 
-### 24.2. Checklist trước canary
+### 24.2. Pre-Canary Checklist
 
-1. Có baseline reports từ RDS/read replica và expected aggregation.
-2. Có dataset cùng thời điểm snapshot và CDC vị trí offset/binlog.
-3. Validate row counts, distinct key counts và money sums theo tenant/date.
-4. Có giới hạn record age/lag; BI hiển thị data-as-of.
-5. Có SQL auth/tenant scoping và export governance.
-6. Query p95/p99, concurrency queue và cost under load được đo.
-7. Có rollback traffic routing, không phá dữ liệu OLTP.
-8. Pipeline errors/DDL drift có alert và runbook.
-9. Source log retention đủ cho replay trong RTO.
-10. Release/BI owner, dashboards và migration ticket được ghi nhận.
+1. Baseline reports captured from RDS/read replica with expected aggregations.
+2. Consistent snapshot timestamp and CDC binlog/offset position established.
+3. Row counts, distinct key counts, and monetary sums validated per tenant/date.
+4. Record age/lag caps verified; BI displays `data_as_of`.
+5. SQL auth, tenant scoping, and export governance verified.
+6. Query p95/p99, concurrency queues, and cost measured under load.
+7. Traffic rollback routing tested without impacting OLTP data.
+8. Alerts and runbooks active for pipeline errors and DDL drift.
+9. Source log retention sufficient for replay within RTO.
+10. Release/BI owners, dashboards, and migration tickets logged.
 
-### 24.3. Khi rollback báo cáo
+### 24.3. Rolling Back Reports Safely
 
-- Chỉ quay traffic BI/API về nguồn cũ nếu query semantics còn đúng, không làm full scan RDS writer quá mức.
-- Nếu source cũ là RDS read replica, phải kiểm lag và capacity đủ; đặt rate limit để tránh phá OLTP.
-- Báo cáo đã export sai cần xác định người nhận và quy trình correction, không chỉ sửa query.
-- Giữ analytical data/tables để điều tra, không xóa ngay rồi mất evidence.
-- Không reverse-sync tất cả dữ liệu từ warehouse trở lại RDS; OLAP target không phải authoritative source.
+- Route BI/API reads back to the prior source only if query semantics match and without overloading the RDS writer with full scans.
+- If falling back to an RDS read replica, check replica lag/capacity and enforce rate limits to protect OLTP.
+- If bad reports were exported, identify recipients and issue corrections—do not just patch the SQL.
+- Preserve analytical tables/logs for post-incident investigation rather than deleting evidence.
+- Never reverse-sync all analytical data back into RDS; the OLAP target is not authoritative.
 
-## 25. Troubleshooting theo đúng lớp lỗi
+## 25. Troubleshooting by Fault Layer
 
-| Triệu chứng | Lớp lỗi khả dĩ | Cách điều tra |
+| Symptom | Likely Fault Layer | Investigation |
 |---|---|---|
-| JDBC tới ADB MySQL timeout | VPC/whitelist/endpoint/TLS | Kiểm internal endpoint, source IP, routes, port, CA |
-| RAM role FullAccess nhưng `SELECT` bị denied | Cloud IAM ≠ SQL grants | Kiểm database account/schema/roles |
-| Reporting API đọc được tenant khác | Authorization/key/data policy | Bind tenant từ authenticated principal, authorized views |
-| DTS task Running nhưng ADB không có rows | Mapping/full sync/schema permission | Task logs, table selection, failed DDL |
-| DTS lag 8 phút, BI ghi “real-time” | CDC/backlog/BI cache | Watermark, event age, refresh interval |
-| Foreign keys từ RDS không có ở ADB | DTS schema sync limitations | Data quality rules và reconciliation |
-| Revenue nhân đôi | Duplicate events/JOIN grain | Dedup payment_id và pre-aggregation |
-| ADB MySQL reject cú pháp SQL dù MySQL driver kết nối được | Dialect/Edition support | Kiểm DDL/UPDATE/INDEX engine docs |
-| ADB PostgreSQL V4.3 reject `DISTRIBUTED REPLICATED` | Version limitation | Dùng hash/random hoặc nâng version có kế hoạch |
-| ADB PG serverless reject `WITH appendonly` | Storage mode limitation | Chọn syntax mode được hỗ trợ |
-| Query p50 tốt nhưng p99 xấu tại peak | Queue/resource group, spill, skew | Query profile, concurrency limit, memory |
-| Một worker 100% CPU | Hash distribution skew | Kiểm cardinality và hot partition |
-| Fact-to-fact JOIN rất chậm | Network shuffle/grain | Co-location, pre-aggregate, explain |
-| Query 7 ngày vẫn scan 24 tháng | Không có pruning | Typed time filter, partition design |
-| `COUNT(DISTINCT)` OOM | High-cardinality aggregation | Pre-aggregate hoặc approximate khi cho phép |
-| SQL báo cáo sai ngày | Timezone/late events | UTC, business timezone, watermark |
-| ADB MySQL Basic outage | Không có HA | Enterprise/recovery plan phù hợp |
-| OSS lake scan quá lâu | Small files, partition/catalog | Compaction, columnar formats, pruning |
-| DTS full-load làm RDS writer chậm | Source load | Throttle, off-peak window, metrics |
-| Hologres dashboard chậm cập nhật | Flink sink/offset/visibility | Job health, source timestamp, watermark |
-| MaxCompute job hoàn thành nhưng BI còn số cũ | Downstream refresh/cache | Last materialization, Hologres/BI sync |
-| ClickHouse báo cáo update/delete sai | MergeTree/mutation semantics | Data model/dedup/reconciliation |
-| BI kết nối đứt sau failover | JDBC socket stale | Retry bounded, pool validation, DNS |
-| TCO tăng khi traffic không đổi | Full scans/BI refresh/storage | Billing breakdown/query scans |
-| Data Lakehouse Edition không mở mua mới | Product lifecycle | Chọn Enterprise/Basic đang hỗ trợ |
+| JDBC to ADB MySQL times out | VPC/whitelist/endpoint/TLS | Check internal endpoint, source IP, routes, port, CA |
+| RAM role has FullAccess yet `SELECT` denied | Cloud IAM ≠ SQL grants | Check database accounts/schemas/roles |
+| Reporting API reads another tenant | App auth / key / data policy | Bind tenant from authenticated principal; use authorized views |
+| DTS task Running yet ADB empty | Mapping/full sync/schema permissions | Check task logs, table selection, failed DDL |
+| DTS lags 8 min while BI says "real-time" | CDC/backlog/BI cache | Check watermarks, event age, refresh intervals |
+| RDS foreign keys missing in ADB | DTS schema sync limitations | Implement DQ rules and reconciliation |
+| Revenue doubled | Duplicate events / JOIN grain | Deduplicate `payment_id` and pre-aggregate |
+| ADB MySQL rejects SQL syntax despite MySQL driver | Dialect/Edition support | Check DDL/UPDATE/INDEX engine docs |
+| ADB PG V4.3 rejects `DISTRIBUTED REPLICATED` | Version limitation | Use hash/random or plan version upgrade |
+| ADB PG serverless rejects `WITH appendonly` | Storage mode limitation | Use mode-supported syntax |
+| Query p50 fast yet p99 bad at peak | Queue/resource group, spills, skew | Query profiles, concurrency limits, memory |
+| One worker at 100% CPU | Hash distribution skew | Check key cardinality and hot partitions |
+| Fact-to-fact JOIN very slow | Network shuffle / grain | Co-location, pre-aggregation, EXPLAIN |
+| 7-day query scans 24 months | Missing pruning | Typed time predicates, partition design |
+| `COUNT(DISTINCT)` OOM | High-cardinality aggregation | Pre-aggregate or approximate where permitted |
+| SQL reports wrong calendar date | Timezone / late events | UTC, business timezone, watermarks |
+| ADB MySQL Basic outage | Lacks HA | Plan Enterprise Edition or recovery strategy |
+| OSS lake scan very slow | Small files, partitions/catalogs | Compaction, columnar formats, pruning |
+| DTS full load slows RDS writer | Source read load | Throttle, move off-peak, monitor metrics |
+| Hologres dashboard updates slowly | Flink sink/offset/visibility | Job health, source timestamps, watermarks |
+| MaxCompute job succeeds yet BI shows stale figures | Downstream refresh/cache | Latest materialization, Hologres/BI sync |
+| ClickHouse reports inaccurate updates/deletes | MergeTree/mutation semantics | Data model, dedup, reconciliation |
+| BI connections break after failover | Stale JDBC sockets | Bounded retries, pool validation, DNS |
+| TCO climbs while traffic stays flat | Full scans, BI refreshes, storage growth | Billing breakdown / query scans |
+| Data Lakehouse Edition unavailable for new purchase | Product lifecycle | Choose supported Enterprise/Basic Edition |
 
-### 25.1. Runbook 10 bước
+### 25.1. 10-Step Runbook
 
-1. Xác nhận **cluster/Edition/Region, query/report, tenant và SLO** thực tế.
-2. Kiểm auth: RAM principal, database account, BI roles, tenant filters.
-3. Kiểm network private, whitelist, TLS, JDBC connection pool.
-4. Tách latency **source → pipeline → query → BI render** bằng timestamps.
-5. Đọc DTS/Flink/DataWorks logs, source offsets, lags và schema drift.
-6. Đọc EXPLAIN/profile, dữ liệu quét, workers, skew, spill và query queue.
-7. Kiểm đúngness: duplicate/late events, missing deletes, currency/timezone, joins.
-8. Kiểm quotas, cost/resource group và concurrent BI sessions.
-9. Sửa đúng lớp trong lab, giữ before/after queries và cost bằng chứng.
-10. Canary/rollback đường báo cáo với rate limit để bảo vệ RDS; viết incident review.
+1. Confirm actual **cluster/Edition/Region, query/report, tenant, and SLO**.
+2. Verify auth: RAM principal, DB account, BI roles, and tenant filters.
+3. Verify private networking, whitelists, TLS, and JDBC connection pools.
+4. Break down **source → pipeline → query → BI render** latency using timestamps.
+5. Inspect DTS/Flink/DataWorks logs, source offsets, lag, and schema drift.
+6. Inspect `EXPLAIN`/profiles, bytes scanned, workers, skew, spills, and queues.
+7. Check correctness: duplicates/late events, missing deletes, currency/timezone, joins.
+8. Check quotas, cost/resource groups, and concurrent BI sessions.
+9. Fix at the right layer in a lab, capturing before/after queries and cost evidence.
+10. Canary/roll back reporting routes with rate limits protecting RDS, and write an incident review.
 
-**Không sửa mọi query chậm bằng cách tăng compute**, cũng không “khắc phục” dữ liệu BI lỗi bằng cách xóa RDS source hoặc cho mọi user SQL admin.
+**Never fix every slow query by adding compute**, and never "fix" broken BI metrics by deleting RDS source rows or granting SQL admin to everyone.
 
-## 26. Ma trận kiểm thử 40 tình huống
+## 26. 40-Scenario Verification Matrix
 
-| ID | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected Outcome |
 |---|---|---|
-| T1 | RDS phục vụ checkout và BI scan nhiều bảng | Đánh giá ảnh hưởng OLTP, không dùng writer vô hạn |
-| T2 | BI nhỏ trên RDS read replica | Có thể chưa cần warehouse riêng |
-| T3 | 10 tỷ events cần aggregate nhiều chiều | POC MPP/columnar và chi phí |
-| T4 | ADB MySQL Enterprise Edition | Multi-replica, kiểm HA/SLA theo SKU |
-| T5 | ADB MySQL Basic Edition | Single replica, không có HA |
-| T6 | Data Lakehouse Edition menu mua mới năm 2026 | Không mặc định còn mua được |
-| T7 | DDL mode legacy áp lên Enterprise | Kiểm tương thích syntax/Edition |
-| T8 | ADB PG V4.3 tạo replicated distribution | Không được hỗ trợ |
-| T9 | ADB PG V7.0 dùng Beam hybrid | Kiểm mode/version và DDL |
-| T10 | ADB PG serverless dùng WITH appendonly | Có thể không hỗ trợ storage parameters |
-| T11 | MaxCompute bị gọi “chỉ batch qua đêm” | Bỏ sót near-real-time/MCQA 2.0 |
-| T12 | Hologres query nhanh nhưng Flink lag | Freshness không đạt |
-| T13 | ClickHouse có workload row UPDATE liên tục | Test mutation semantics, không coi là OLTP |
-| T14 | Hash distribution theo ngày quá ít distinct | Skew, worker nóng |
-| T15 | Partition ngày và query giới hạn 7 ngày | Pruning giảm scanned bytes khi đúng |
-| T16 | JOIN fact payment và event khác grain | SUM bị nhân, cần aggregate trước |
-| T17 | Event retry tạo trùng payment_id | Dedupe và đối soát doanh thu |
-| T18 | SUM doanh thu VND với USD | Cần currency/group/FX policy |
-| T19 | Reporting API tin tenantId từ client | Fail authorization |
-| T20 | Read-only account thử DELETE ở lab | Denied theo SQL grant |
-| T21 | Private endpoint không allowlist source IP | Connection fail, không mở 0.0.0.0/0 |
-| T22 | TLS hostname không khớp | Reject connection, không tắt verify |
-| T23 | MySQL JDBC URL đưa vào Hologres | Sai wire protocol/driver |
-| T24 | DTS RDS nguồn không đáp ứng yêu cầu PK | Task/consistency risk |
-| T25 | DTS schema sync không chuyển foreign keys | Không dựa target constraints để giữ OLTP invariants |
-| T26 | DTS full load chạy giờ peak | Load RDS tăng; throttle/đổi lịch |
-| T27 | DTS Running nhưng incremental lag lớn | Alert freshness và data_as_of |
-| T28 | DataWorks job chạy mỗi giờ, SLO 15 giây | Không đạt thiết kế freshness |
-| T29 | Kafka events out-of-order/duplicate | Watermark, dedup, idempotent sink |
-| T30 | OSS có hàng triệu small files | Compaction/partition/catalog tuning |
-| T31 | Query không có time filter trên fact lớn | Full scan, cần query guardrail |
-| T32 | 500 viewers chạy report đồng thời | Đo queue/concurrency/cached result |
-| T33 | 16 MPP workers, một worker 90% load | Skew/data distribution issue |
-| T34 | Analytics outage nhưng RDS khỏe | Reporting degrade, checkout vẫn hoạt động |
-| T35 | SQL 100 ms và CDC lag 10 phút | Không gọi số liệu realtime |
-| T36 | GDPR/erasure ở nguồn không đến target | Privacy data quality fail |
-| T37 | Restore warehouse nhưng chưa replay CDC | Dữ liệu cũ, chưa đạt RPO |
-| T38 | BI canary target có SUM khác source | Chặn cutover, reconciliation |
-| T39 | 30 Pods, mỗi analytics pool max 4 | 120 max JDBC connections chưa tính BI |
-| T40 | Engine rẻ nhưng query SLO/freshness fail | Không chọn dù price/core thấp |
+| T1 | RDS serves checkout while BI scans multi-table joins | Assess OLTP impact; avoid unbounded BI on writer |
+| T2 | Small BI workload on RDS read replica | Dedicated warehouse may not be needed yet |
+| T3 | 10B events needing multi-dimensional aggregates | Run MPP/columnar POC and cost model |
+| T4 | ADB MySQL Enterprise Edition | Multi-replica; verify HA/SLA per SKU |
+| T5 | ADB MySQL Basic Edition | Single replica; no HA |
+| T6 | Data Lakehouse Edition in 2026 purchase menu | Not open for new purchases by default |
+| T7 | Legacy DDL mode applied to Enterprise | Verify syntax/Edition compatibility |
+| T8 | ADB PG V4.3 `DISTRIBUTED REPLICATED` | Unsupported |
+| T9 | ADB PG V7.0 Beam hybrid | Verify mode/version and DDL |
+| T10 | ADB PG serverless with `WITH appendonly` | Storage parameters may be unsupported |
+| T11 | Calling MaxCompute "strictly overnight batch" | Misses near-real-time / MCQA 2.0 features |
+| T12 | Fast Hologres queries with lagging Flink | Freshness SLO fails |
+| T13 | ClickHouse under continuous single-row `UPDATE`s | Test mutation semantics; do not treat as OLTP |
+| T14 | Hash distribution on low-cardinality date | Skew and hot worker |
+| T15 | Daily partitions with 7-day filter | Pruning cuts bytes scanned when valid |
+| T16 | Joining payment and event facts at different grains | `SUM` inflated; pre-aggregate first |
+| T17 | Retried event duplicates `payment_id` | Deduplicate and reconcile revenue |
+| T18 | Summing VND and USD revenue together | Enforce currency grouping / FX policy |
+| T19 | Reporting API trusts client-supplied `tenantId` | Fails authorization |
+| T20 | Read-only account attempts `DELETE` in lab | Denied by SQL grants |
+| T21 | Private endpoint missing source IP allowlist | Connection fails; never open `0.0.0.0/0` |
+| T22 | TLS hostname mismatch | Reject connection; never disable verification |
+| T23 | MySQL JDBC URL pointed at Hologres | Wrong wire protocol/driver |
+| T24 | DTS source RDS table lacks PK requirement | Task/consistency risk |
+| T25 | DTS schema sync omits foreign keys | Do not rely on target FKs for OLTP invariants |
+| T26 | DTS full load runs at peak hours | RDS load spikes; throttle / reschedule |
+| T27 | DTS Running with large incremental lag | Trigger freshness alert and update `data_as_of` |
+| T28 | Hourly DataWorks job vs. 15-second freshness SLO | Fails freshness architecture |
+| T29 | Out-of-order / duplicate Kafka events | Watermarks, dedup, idempotent sink |
+| T30 | OSS holds millions of small files | Compaction, partition, and catalog tuning |
+| T31 | Large fact query missing time filter | Full scan; enforce query guardrails |
+| T32 | 500 concurrent dashboard viewers | Measure queue/concurrency/cached results |
+| T33 | 16 MPP workers, one at 90% load | Skew / distribution key issue |
+| T34 | Analytics outage while RDS healthy | Reporting degrades; checkout stays up |
+| T35 | 100 ms SQL with 10-minute CDC lag | Cannot claim real-time metrics |
+| T36 | Source GDPR/erasure missing from target | Privacy data-quality failure |
+| T37 | Warehouse restored without replaying CDC | Stale data; RPO unmet |
+| T38 | BI canary target `SUM` diverges from source | Block cutover; reconcile |
+| T39 | 30 Pods × max pool 4 analytics connections | 120 max JDBC connections before BI tools |
+| T40 | Cheaper engine fails query SLO/freshness | Rejected despite lower price/core |
 
-**Các ca failover, xóa dữ liệu, tải cao, kiểm quyền SQL chỉ thực hiện với lab được ủy quyền**, không trên production data hoặc shared cluster.
+**Failover, deletion, high-load, and SQL privilege tests must run strictly in authorized labs**, never against production data or shared clusters.
 
-## 27. Case study lựa chọn nền tảng phân tích
+## 27. Analytics Platform Selection Case Study
 
-Một công ty đào tạo có 1,5 triệu sinh viên, 80 triệu enrollments và 2 tỷ learning events. RDS MySQL lưu giao dịch 1,2 TiB; OSS lưu logs. Dashboard có 120 analysts/viewers, yêu cầu p95 truy vấn dưới 1 giây và data freshness dưới 60 giây; báo cáo tài chính theo năm chấp nhận batch 1–2 giờ.
+An edtech company has 1.5 million learners, 80 million enrollments, and 2 billion learning events. RDS MySQL stores 1.2 TiB of transactions; OSS holds logs. Dashboards serve 120 analysts/viewers needing <1 s p95 query latency and <60 s data freshness; annual finance reports accept 1–2 hour batch runs.
 
-| Phương án | Thiết kế | Lợi thế | Rủi ro cần kiểm |
+| Option | Architecture | Advantages | Risks to Verify |
 |---|---|---|---|
-| A | RDS read replica + BI SQL | Ít sản phẩm, dễ vận hành | Scan lớn/concurrency phá replica, lag |
-| B | RDS → DTS → ADB MySQL Enterprise → BI | MySQL SQL, MPP/HA, gần nguồn | CDC, partition, freshness, TCO |
-| C | RDS/Kafka → Flink → Hologres và MaxCompute | Real-time serving + historical warehouse | Nhiều components, schema, ops |
-| D | OSS+MaxCompute → ClickHouse serving | Open data lake + OLAP columnar | Double storage, ingestion/cost, dialect |
+| A | RDS read replica + BI SQL | Fewer services, easy ops | Heavy scans/concurrency overload replica, lag |
+| B | RDS → DTS → ADB MySQL Enterprise → BI | MySQL SQL, MPP/HA, close to source | CDC, partitioning, freshness, TCO |
+| C | RDS/Kafka → Flink → Hologres and MaxCompute | Real-time serving + historical warehouse | More components, schemas, ops overhead |
+| D | OSS + MaxCompute → ClickHouse serving | Open lake + columnar OLAP | Dual storage, ingestion/cost, dialect |
 
-### 27.1. Những gì học viên cần nộp
+### 27.1. Learner Deliverables
 
-1. Phân loại report nào OLTP, report nào OLAP và xác định source of truth.
-2. Ghi p95/p99 query latency, freshness, concurrency, dataset size, availability và data retention.
-3. Shortlist hai kiến trúc, loại những phương án không phù hợp có lý do.
-4. Chọn AnalyticDB MySQL **Enterprise/Basic** đúng mục tiêu HA và tình trạng mua mới năm 2026.
-5. Thiết kế RDS → DTS full/incremental, tính full-load impact và binlog/foreign-key caveats.
-6. Với clickstream, tạo Kafka/SLS → Flink/DataWorks → OLAP, có event dedup/late event strategy.
-7. Vẽ schema fact/dimension, grain, SCD, distribution/partition.
-8. Viết revenue/cohort/funnel SQL, tách executable lab khỏi conceptual SQL.
-9. Đề xuất freshness budget từng hop và timestamp `data_as_of`.
-10. Thiết kế VPC/TLS, SQL read-only, BI tenant permissions và privacy.
-11. Lập benchmark same dataset/query mix/concurrency và đo TCO query.
-12. Đánh giá RPO/RTO, backup, replay CDC và DR Region.
-13. Lập canary/rollback route cho BI mà không chuyển OLTP writes.
-14. Xây reconciliation alerts cho paid amount/unique users.
-15. Thiết kế dashboard vận hành và budget guardrails.
+1. Classify which reports are OLTP vs. OLAP and identify the source of truth.
+2. Specify p95/p99 query latency, freshness, concurrency, dataset size, availability, and retention.
+3. Shortlist two architectures and justify rejecting the others.
+4. Select AnalyticDB MySQL **Enterprise vs. Basic** matching HA goals and 2026 purchase availability.
+5. Design RDS → DTS full/incremental sync, accounting for full-load impact and binlog/FK caveats.
+6. For clickstream, design Kafka/SLS → Flink/DataWorks → OLAP with dedup/late-event rules.
+7. Design fact/dimension schemas, grain, SCDs, distribution, and partitions.
+8. Write revenue/cohort/funnel SQL separating executable lab SQL from conceptual SQL.
+9. Document hop-by-hop freshness budgets and `data_as_of` timestamps.
+10. Design VPC/TLS, read-only SQL grants, BI tenant isolation, and privacy controls.
+11. Benchmark on equal datasets/query mixes/concurrency and compute cost per query.
+12. Evaluate RPO/RTO, backups, CDC replay, and DR Region plans.
+13. Design BI canary/rollback routing without moving OLTP writes.
+14. Build reconciliation alerts for paid amounts and unique users.
+15. Design operational dashboards and budget guardrails.
 
-### 27.2. Mẫu Architecture Decision Record
+### 27.2. Architecture Decision Record Template
 
 ```text
 Decision ID / Review date:
@@ -1155,83 +1157,83 @@ Canary routing and rollback:
 Owner and re-evaluation date:
 ```
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. **Mọi SELECT đều là OLAP?** Không, point lookup theo PK thường là OLTP.
-2. **MPP là gì?** Chia dữ liệu/compute lên nhiều workers, coordinator merge kết quả.
-3. **Columnar phù hợp khi nào?** Quét nhiều rows nhưng chỉ cần một số ít columns.
-4. **Distribution key giống partition key?** Không, một cái phân phối workers, một cái pruning/lifecycle.
-5. **p95 SQL 100 ms có bảo đảm data freshness 100 ms?** Không.
-6. **ADB MySQL Edition mới năm 2026?** Enterprise multi-replica và Basic single-replica.
-7. **Data Lakehouse Edition còn mở mua mới?** Không theo Getting Started chính thức.
-8. **ADB PostgreSQL V4.3 có replicated table?** Không, tính năng có từ V6.0.
-9. **Serverless ADB PG hỗ trợ mọi WITH storage model?** Không.
-10. **ADB PostgreSQL giống RDS PostgreSQL?** Không; một bên MPP OLAP, một bên OLTP.
-11. **Hologres được dùng cho gì?** Real-time analytics/interactive online serving.
-12. **MaxCompute năm 2026 chỉ chạy offline?** Không; có near-real-time/MCQA acceleration.
-13. **ClickHouse có mặc định tốt cho OLTP row updates?** Không, cần test mutation semantics.
-14. **DataWorks là database query engine?** Không, chủ yếu integration/orchestration.
-15. **DTS tự đồng bộ mọi foreign keys/DDL?** Không; có giới hạn theo nguồn/đích.
-16. **Vì sao cần key để CDC?** Định danh rows/dedup/cập nhật chính xác.
-17. **JOIN fact khác grain dễ sai gì?** Nhân rows dẫn tới COUNT/SUM sai.
-18. **Cohort retention cần denominator?** Số người thuộc cohort ban đầu.
-19. **Funnel COUNT(DISTINCT) đã đúng thứ tự sự kiện?** Chưa, phải xét event-time.
-20. **RAM FullAccess tự cấp SQL SELECT?** Không.
-21. **TenantId từ query parameter đã đủ xác thực?** Không.
-22. **DTS Running và lag 8 phút thì dashboard realtime?** Không.
-23. **Basic Edition thích hợp HA production?** Không nếu cần HA.
-24. **ADB analytics thay được RDS thanh toán?** Không mặc định.
-25. **Điều gì phải đo trong POC?** Correctness, freshness, p95/p99, concurrency và TCO.
-26. **Query thiếu partition filter nên tăng nodes?** Không nên trước khi xem EXPLAIN.
-27. **BI exports có thể lộ PII?** Có, cần masking/permissions/audit.
-28. **Rollback báo cáo có nghĩa chuyển database writes?** Không.
-29. **Restore warehouse xong đã đủ RTO?** Chưa, phải replay/validate/BI reconnect.
-30. **Một engine thắng mọi bài toán analytics?** Không.
+1. **Is every `SELECT` query OLAP?** No—point lookups by PK are typically OLTP.
+2. **What is MPP?** Distributing data and compute across multiple workers while a coordinator merges results.
+3. **When does columnar storage fit?** Scanning millions/billions of rows while reading only a few columns.
+4. **Is a distribution key the same as a partition key?** No—one distributes rows across workers, the other prunes data and manages lifecycles.
+5. **Does 100 ms p95 SQL guarantee 100 ms data freshness?** No.
+6. **What are the newer 2026 ADB MySQL Editions?** Enterprise (multi-replica) and Basic (single-replica).
+7. **Is Data Lakehouse Edition still open for new purchases?** No, per official Getting Started guidance.
+8. **Does ADB PostgreSQL V4.3 support replicated tables?** No—that feature starts in V6.0.
+9. **Does serverless ADB PG support every `WITH` storage model?** No.
+10. **Is ADB PostgreSQL identical to RDS PostgreSQL?** No; one is MPP OLAP, the other is OLTP.
+11. **What is Hologres used for?** Real-time analytics and interactive online serving.
+12. **Does MaxCompute in 2026 run strictly offline?** No; it supports near-real-time features and MCQA acceleration.
+13. **Is ClickHouse suited by default for OLTP row updates?** No; mutation semantics must be tested.
+14. **Is DataWorks a database query engine?** No; it primarily handles integration and orchestration.
+15. **Does DTS automatically sync all foreign keys and DDL?** No; limits depend on source/target pairs.
+16. **Why do CDC pipelines require keys?** To identify rows, deduplicate, and apply updates accurately.
+17. **What goes wrong when joining fact tables at different grains?** Row multiplication inflates `COUNT`/`SUM`.
+18. **What denominator does cohort retention require?** The initial cohort size.
+19. **Does funnel `COUNT(DISTINCT)` verify event order?** No; event-time sequence must be enforced.
+20. **Does RAM FullAccess grant SQL `SELECT` automatically?** No.
+21. **Is `tenantId` from a query parameter sufficient authorization?** No.
+22. **If DTS is Running with 8-minute lag, is the dashboard real-time?** No.
+23. **Does Basic Edition suit HA production?** No, if HA is required.
+24. **Can ADB analytics replace RDS for payment transactions?** Not by default.
+25. **What must a POC measure?** Correctness, freshness, p95/p99, concurrency, and TCO.
+26. **Should you add nodes to fix a query lacking partition filters?** Not before inspecting `EXPLAIN`.
+27. **Can BI exports leak PII?** Yes; enforce masking, permissions, and auditing.
+28. **Does rolling back a report switch database writes?** No.
+29. **Once a warehouse backup finishes restoring, is RTO complete?** No—you still need CDC replay, validation, and BI reconnection.
+30. **Does one engine win every analytics workload?** No.
 
-## 29. Sai lầm thường gặp và cách phòng tránh
+## 29. Common Pitfalls and Prevention
 
-- Dùng warehouse làm nguồn chính xác thanh toán chỉ vì SQL aggregate nhanh.
-- Gắn nhãn “real-time” mà không đo commit-to-query visibility và watermark.
-- Áp bảng giá/mode legacy của AnalyticDB cho instance mua mới năm 2026.
-- So marketing QPS khi dataset, concurrency và SKU khác nhau.
-- Quên dedup/idempotency, để doanh thu report tăng sai.
-- Bỏ filter tenant vì warehouse “chỉ chạy trong VPC”.
-- Dùng privileged database account cho BI/dashboard.
-- Cho analysts chạy full scans không giới hạn và retries không ngân sách.
-- Đổi distribution/partition production khi chưa có backfill/validation/rollback.
-- Chạy DTS full load peak khiến OLTP chậm hoặc không khả dụng.
-- Coi replica HA là backup cho logical deletion.
-- Tính cost/core mà quên scanned bytes, BI refresh, DataWorks/Flink/SLS.
-- Không đối soát nguồn/đích sau failed DDL/cascade events.
-- Xóa RDS/log nguồn ngay sau canary khi vẫn có thể cần replay.
-- Không có runbook phân biệt query latency và data freshness.
+- Using an analytical warehouse as the payment source of truth merely because SQL aggregates run fast.
+- Labeling a dashboard "real-time" without measuring commit-to-query visibility and watermarks.
+- Applying legacy AnalyticDB pricing/modes to new 2026 instances.
+- Comparing marketing QPS across different datasets, concurrencies, and SKUs.
+- Skipping dedup/idempotency, inflating reported revenue.
+- Omitting tenant filters because the warehouse "runs inside a VPC."
+- Connecting BI/dashboards with privileged database accounts.
+- Letting analysts run unbounded full scans and budget-free retries.
+- Changing production distribution/partition keys without backfill, validation, and rollback plans.
+- Running DTS full loads during peak hours, degrading or breaking OLTP.
+- Treating HA replicas as backups against logical deletions.
+- Pricing by cost/core while ignoring scanned bytes, BI refreshes, DataWorks, Flink, and SLS.
+- Skipping source-to-target reconciliation after failed DDL or cascade events.
+- Purging RDS/source logs right after canary cutover while replay might still be needed.
+- Lacking runbooks separating query latency from data freshness.
 
-## 30. Tài liệu tham khảo chính thức (đối chiếu đến 29/11/2026)
+## 30. Official References (Checked Through 29/11/2026)
 
 1. [AnalyticDB for MySQL — Product overview](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/product-overview/what-is-analyticdb-for-mysql): MPP, MySQL protocol, data sources.
-2. [AnalyticDB MySQL — Editions (09/2026)](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/product-overview/editions): Enterprise/Basic và editions legacy.
-3. [AnalyticDB MySQL — Getting Started Enterprise/Basic](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/getting-started/getting-started-with-analyticdb-for-mysql): Data Lakehouse Edition không mở mua mới.
+2. [AnalyticDB MySQL — Editions (09/2026)](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/product-overview/editions): Enterprise/Basic and legacy editions.
+3. [AnalyticDB MySQL — Getting Started Enterprise/Basic](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/getting-started/getting-started-with-analyticdb-for-mysql): Data Lakehouse Edition unavailable for new purchases.
 4. [AnalyticDB MySQL — Compute layer](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/product-overview/compute-layer): reserved/elastic/serverless models.
-5. [AnalyticDB MySQL — Supported data sources](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/user-guide/supported-data-sources): RDS/OSS/Kafka/SLS, ingestion.
-6. [AnalyticDB MySQL — Schema design](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/use-cases/schema-design): distribution and partition.
-7. [AnalyticDB MySQL — JDBC](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/user-guide/java): MySQL JDBC client và default port.
+5. [AnalyticDB MySQL — Supported data sources](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/user-guide/supported-data-sources): RDS/OSS/Kafka/SLS ingestion.
+6. [AnalyticDB MySQL — Schema design](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/use-cases/schema-design): distribution and partitioning.
+7. [AnalyticDB MySQL — JDBC](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/user-guide/java): MySQL JDBC client and default port.
 8. [AnalyticDB MySQL — Billing](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/product-overview/billable-items-of-enterprise-edition): compute/storage/API items.
 9. [AnalyticDB for PostgreSQL — Overview](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/product-overview/overview-product-overview): MPP/Serverless, SQL.
-10. [ADB PostgreSQL — Execution engine](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/product-overview/execution-engine): vectorized/JIT.
-11. [ADB PostgreSQL — Manage tables](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/developer-reference/manage-tables): CREATE TABLE.
+10. [ADB PostgreSQL — Execution engine](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/product-overview/execution-engine): vectorized/JIT execution.
+11. [ADB PostgreSQL — Manage tables](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/developer-reference/manage-tables): `CREATE TABLE`.
 12. [ADB PostgreSQL — Table distribution](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/developer-reference/define-table-distribution): hash/random/replicated.
 13. [ADB PostgreSQL — Storage models](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-postgresql/user-guide/storage-models): row/column/hybrid.
 14. [DTS RDS MySQL → ADB MySQL (10/2026)](https://www.alibabacloud.com/help/en/dts/user-guide/synchronize-data-from-an-apsaradb-rds-instance-to-an-analyticdb-for-mysql-cluster): full/incremental.
-15. [DTS RDS MySQL → ADB MySQL V3](https://www.alibabacloud.com/help/en/dts/user-guide/synchronize-data-from-an-apsaradb-rds-for-mysql-instance-to-an-analyticdb-for-mysql-v3-0-cluster): binlog/foreign key/cascade constraints.
+15. [DTS RDS MySQL → ADB MySQL V3](https://www.alibabacloud.com/help/en/dts/user-guide/synchronize-data-from-an-apsaradb-rds-for-mysql-instance-to-an-analyticdb-for-mysql-v3-0-cluster): binlog/foreign-key/cascade constraints.
 16. [DTS supported databases](https://www.alibabacloud.com/help/en/dts/product-overview/supported-databases/): support matrix.
 17. [DataWorks — Import RDS to ADB](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/user-guide/use-dataworks-to-import-data-4): sync job.
 18. [DataWorks — Import OSS to ADB](https://www.alibabacloud.com/help/en/analyticdb/analyticdb-for-mysql/user-guide/use-dataworks-to-import-data-5): data lake source.
 19. [Hologres — What is Hologres?](https://www.alibabacloud.com/help/en/hologres/product-overview/what-is-hologres): real-time OLAP.
-20. [Hologres — Scenarios](https://www.alibabacloud.com/help/en/hologres/product-overview/scenarios): dashboard/Flink/online serving.
+20. [Hologres — Scenarios](https://www.alibabacloud.com/help/en/hologres/product-overview/scenarios): dashboards/Flink/online serving.
 21. [MaxCompute — Overview (10/2026)](https://www.alibabacloud.com/help/en/maxcompute/user-guide/what-is-maxcompute): serverless, near-real-time, MCQA.
 22. [MaxCompute — Storage overview](https://www.alibabacloud.com/help/en/maxcompute/user-guide/storage-overview): tiers/columnar/data lifecycle.
 23. [ApsaraDB for ClickHouse — Product overview](https://www.alibabacloud.com/help/en/clickhouse/product-overview/what-is-apsaradb-for-clickhouse): managed ClickHouse/editions.
 24. [ClickHouse — Typical scenarios](https://www.alibabacloud.com/help/en/clickhouse/product-overview/typical-scenarios): wide-table BI/events.
-25. [Alibaba Cloud Pricing](https://www.alibabacloud.com/pricing): tra giá theo Region/SKU, không thay đo bill thật.
+25. [Alibaba Cloud Pricing](https://www.alibabacloud.com/pricing): check rates by Region/SKU; never substitute for real billing measurements.
 
-**Ghi nhớ:** **AnalyticDB for MySQL** phù hợp SQL OLAP tương thích MySQL và ingestion đa nguồn; **AnalyticDB for PostgreSQL** mạnh về MPP theo hệ sinh thái PG/Greenplum; **Hologres** cho real-time interactive/online serving; **MaxCompute** cho warehouse quy mô lớn và cả incremental/near-real-time features mới; **ClickHouse** cho columnar event analytics. Chọn bằng **correctness, data freshness, query latency/concurrency, security, operational fit và TCO đo được**, không chỉ tên sản phẩm hay QPS quảng cáo.
+**Remember:** **AnalyticDB for MySQL** suits MySQL-compatible OLAP SQL and multi-source ingestion; **AnalyticDB for PostgreSQL** brings MPP to the PG/Greenplum ecosystem; **Hologres** excels at real-time interactive/online serving; **MaxCompute** anchors large-scale warehousing alongside newer incremental/near-real-time features; and **ClickHouse** targets columnar event analytics. Choose based on **correctness, data freshness, query latency/concurrency, security, operational fit, and measured TCO**—never on product hype or marketing QPS alone.

@@ -1,108 +1,108 @@
-# Chặn khối trong phép xử lý ma trận và dãy
+# Blocking in Matrix and Array Processing
 
-**Chặn khối** (*blocking/tiling*) là cách chia dữ liệu và phép tính thành các **khối vừa với bộ nhớ nhanh** để tăng **tính cục bộ truy cập** (*locality of reference*), giảm việc mang đi mang lại dữ liệu giữa các tầng bộ nhớ. Ý tưởng cốt lõi không phải thay công thức toán học của bài toán mà là **đổi thứ tự và phạm vi thực hiện phép tính** sao cho một khối dữ liệu đã tải vào cache/RAM được **tái sử dụng nhiều lần trước khi bị đẩy ra**.
+**Blocking** (*tiling*) is the technique of dividing data and computation into **blocks sized to fit fast memory** to increase **locality of reference** and reduce shuttling data back and forth across memory tiers. The core idea is not changing the problem's mathematical formula, but **reordering and scoping computation** so that a data block loaded into cache or RAM is **reused many times before eviction**.
 
-Với ma trận lưu **row-major**, truy cập liên tiếp theo cột thay vì theo hàng có thể làm rất nhiều cache line hoặc trang bộ nhớ được tải chỉ để dùng một số ít phần tử. Với dữ liệu **ngoài RAM**, truy cập ngẫu nhiên từng phần tử còn có thể tạo nhiều yêu cầu đọc đĩa/SSD và tăng seek/IOPS. Chia khối giúp biến phần việc thành các lần đọc/ghi tuần tự hoặc những *tile* được tái sử dụng, thay vì liên tục đi qua toàn bộ dữ liệu lớn theo thứ tự bất lợi.
+For a **row-major** matrix, stepping consecutively down columns instead of across rows can force many cache lines or memory pages to be fetched only to use a tiny fraction of their elements. For **out-of-RAM** data, random element-by-element accesses can generate excessive disk/SSD read requests, driving up seeks and IOPS. Blocking turns work into sequential reads/writes or reusable *tiles*, instead of repeatedly sweeping across large datasets in an unfavorable order.
 
-Ví dụ quen thuộc:
-- Nhân hai ma trận chữ nhật `A_{m×p}·B_{p×n}`: tích mỗi ô cần nhiều phần tử A và B, nhưng có thể **nhân từng tile** và cộng dồn vào tile kết quả.
-- Chuyển vị ma trận: phải đổi cả hàng thành cột, gây truy cập **bước nhảy lớn** nếu đi theo cách ngây thơ; dùng tile vuông giúp giới hạn vùng làm việc.
-- Tổng tiền tố của một dãy: mỗi khối có thể tính **prefix cục bộ**, sau đó dùng tổng các khối trước để **điều chỉnh offset** cho đúng.
-- Tính tổng cửa sổ, convolution hoặc stencil: mỗi tile kết quả cần **vùng chồng lấn (halo)** của đầu vào; bỏ halo làm sai kết quả ở biên.
+Familiar examples:
+- Multiplying two rectangular matrices `A_{m×p}·B_{p×n}`: each cell needs many A and B elements, yet we can **multiply tile-by-tile** and accumulate into output tiles.
+- Matrix transposition: turns rows into columns, creating **large-stride** accesses if done naively; square tiling constrains the active working region.
+- Prefix sum of a sequence: each block computes a **local prefix**, then uses preceding block totals to **adjust offsets** properly.
+- Sliding window sums, convolution, or stencils: each output tile needs an **overlapping input region (halo)**; omitting the halo corrupts boundaries.
 
-Bài thuộc nhóm **Ngoài bộ nhớ** của **Computer Science Algorithms**, đề bài **Chặn khối trong phép xử lý ma trận và dãy**. Vì vậy ta sẽ phân biệt **cache blocking khi tất cả dữ liệu đã nằm trong RAM** với **out-of-core/external-memory blocking khi dữ liệu không vừa RAM**, trình bày mô hình I/O với bộ nhớ nhanh M và đơn vị chuyển B, phân tích điều kiện chọn tile size và đường truy cập, minh họa bằng **chương trình Java 17+ chạy độc lập**, và kiểm tra bằng hàng trăm nghìn lượt đối chiếu với thuật toán tham chiếu.
+This lesson belongs to the **External Memory** group of **Computer Science Algorithms**, titled **Blocking in Matrix and Array Processing**. Accordingly, we will distinguish **cache blocking when all data already resides in RAM** from **out-of-core/external-memory blocking when data exceeds RAM**, present the I/O model with fast memory M and transfer unit B, analyze tile sizing and access paths, demonstrate with a **standalone Java 17+ program**, and verify across hundreds of thousands of checks against reference algorithms.
 
-**Mục tiêu:** đọc được một vòng lặp ma trận và chỉ ra stride/tái sử dụng dữ liệu; tự viết loop tiling cho nhân và chuyển vị ma trận chữ nhật, không bỏ sót phần khối cuối; hiểu vì sao **blocking không tự giảm `O(mpn)` phép nhân-cộng**; tính đúng offset và halo cho dãy; biết khi nào cần dùng **FileChannel/stream/buffer tile thật** thay vì chỉ đổi vòng lặp trên mảng RAM; chọn cỡ khối bằng mô hình bộ nhớ và đo thực nghiệm; xử lý padding, overflow, aliasing, biên và trường hợp một chiều bằng 0.
+**Goals:** read a matrix loop nest and identify stride and data reuse; write loop tiling for rectangular matrix multiplication and transposition without dropping partial edge tiles; understand why **blocking does not by itself reduce `O(mpn)` multiply-adds**; compute sequence offsets and halos accurately; recognize when **real `FileChannel`/stream/tile buffers** are required rather than merely rearranging RAM array loops; choose block size via memory modeling and benchmarking; handle padding, overflow, aliasing, boundaries, and zero-length dimensions.
 
-## 1. Bối cảnh: bộ nhớ là nhiều tầng, không phải một mảng phẳng
+## 1. Context: Memory Is Hierarchical, Not One Flat Array
 
-Một chương trình Java nhìn thấy `long[]` như một mảng phẳng, nhưng phần cứng thực hiện các lần đọc/ghi qua những tầng có tốc độ và dung lượng rất khác nhau:
+A Java program sees `long[]` as a flat array, yet hardware performs reads and writes across tiers with vastly different speeds and capacities:
 
-1. **Thanh ghi và bộ nhớ cache nhỏ** (thường L1): nhanh, dung lượng hạn chế.
-2. **Các tầng cache lớn hơn** (L2, LLC/L3): chậm hơn nhưng chứa được nhiều dữ liệu.
-3. **RAM:** chứa heap và các cấu trúc lớn, nhưng băng thông/độ trễ khác cache.
-4. **SSD/HDD hoặc lưu trữ từ xa:** dung lượng lớn, chi phí một truy cập nhỏ ngẫu nhiên thường đắt hơn nhiều so với đọc tuần tự.
-5. **Mạng/phân tán:** khi dữ liệu trên worker khác, phép chuyển còn có latency và serialization.
+1. **Registers and small caches** (typically L1): fast, tightly constrained capacity.
+2. **Larger caches** (L2, LLC/L3): slower while holding more data.
+3. **RAM:** holds the heap and large structures, with bandwidth/latency distinct from CPU caches.
+4. **SSD/HDD or remote storage:** huge capacity, where small random accesses typically cost far more than sequential reads.
+5. **Network/distributed storage:** when data lives on remote workers, transfers also incur latency and serialization.
 
-Khi CPU dùng một phần tử từ mảng, hệ thống thường mang cả một **cache line** vào cache, không chỉ vài byte của phần tử đó. Khi ứng dụng đọc file, hệ điều hành và thiết bị lưu trữ cũng xử lý theo **page/block/buffer** có kích thước hữu hạn.
+When the CPU accesses an array element, hardware typically brings an entire **cache line** into cache, not just that element's bytes. When an application reads a file, the OS and storage device likewise transfer finite-sized **pages/blocks/buffers**.
 
-Vì vậy **cùng một số phép toán số học** có thể có thời gian chạy rất khác nhau nếu một cách:
-- Liên tục sử dụng những phần tử gần nhau trong RAM;
-- Giữ được A/B/C tile trong cache;
-- Đọc file theo các khối liên tiếp;
-- Tránh chuyển dữ liệu giữa bộ nhớ chậm và nhanh nhiều lần.
+Consequently, **the exact same arithmetic operations** can have vastly different runtimes when one approach:
+- Repeatedly accesses nearby elements in RAM;
+- Keeps A/B/C tiles resident in cache;
+- Reads files in contiguous blocks;
+- Avoids transferring data back and forth between slow and fast memory repeatedly.
 
-### Ví dụ locality theo hàng và cột
+### Row vs. Column Locality Example
 
-Một ma trận `m×n` dùng `long[]` row-major có vị trí:
+An `m×n` row-major `long[]` matrix stores element `(i,j)` at:
 
 **`index(i,j)=i·n+j`**.
 
-Với một phần tử long thường chiếm 8 byte, hai giá trị `A[i][j]` và `A[i][j+1]` kề nhau trong mảng phẳng. Nếu đi tiếp `A[i+1][j]`, địa chỉ tăng khoảng **`n·8 byte`** thay vì 8 byte.
+Since a `long` typically takes 8 bytes, `A[i][j]` and `A[i][j+1]` sit adjacent in the flat array. Moving to `A[i+1][j]` advances the address by **`n·8 bytes`** instead of 8 bytes.
 
-Ví dụ n=4096:
-- Đi theo hàng, mỗi bước trong j di chuyển **8 byte**.
-- Đi theo cột, mỗi bước trong i di chuyển **4096·8=32768 byte**.
+For example, with n=4096:
+- Stepping along a row advances **8 bytes** per step in j.
+- Stepping along a column advances **4096·8=32768 bytes** per step in i.
 
-Nếu cache line có 64 byte thì về mặt kích thước có thể chứa 8 long liên tiếp. Một vòng lặp theo hàng có cơ hội dùng nhiều long trên cùng cache line; vòng theo cột có thể khiến mỗi bước truy cập một line/trang khác. **Số cache miss thực tế còn phụ thuộc bộ nhớ, prefetcher, liên kết cache, layout, kích thước dữ liệu và những truy cập khác**, nên không được từ chênh lệch stride tự suy ra tỷ lệ tăng tốc chính xác.
+A 64-byte cache line has room for 8 consecutive `long`s. A row-wise loop can utilize multiple `long`s from the same cache line, whereas a column-wise loop can touch a different cache line or page on every step. **Actual cache misses also depend on cache size, prefetcher behavior, associativity, layout, data size, and concurrent accesses**, so one cannot deduce exact speedup ratios from stride alone.
 
-## 2. Mô hình I/O: M và B
+## 2. The I/O Model: M and B
 
-Để phân tích thuật toán **ngoài bộ nhớ**, ta thường dùng mô hình hai tầng:
-- **`M`:** số phần tử dữ liệu có thể giữ trong **bộ nhớ nhanh**.
-- **`B`:** số phần tử liên tiếp được chuyển trong **một I/O block**.
-- Dữ liệu còn lại ở **bộ nhớ chậm**.
-- **Chi phí I/O** là số lần chuyển block giữa hai tầng, không chỉ số phép cộng/nhân CPU.
+To analyze **external-memory** algorithms, we commonly use a two-level model:
+- **`M`:** number of data elements holdable in **fast memory**.
+- **`B`:** number of consecutive elements transferred in **one I/O block**.
+- Remaining data resides in **slow memory**.
+- **I/O cost** is the number of block transfers between the two tiers, not CPU adds/multiplies alone.
 
-Lưu ý: ở đây **M và B được tính theo số phần tử**, không phải byte. Nếu một phần tử dùng s byte và có RAM ngân sách R byte, có thể ước tính `M≈R/s` sau khi đã trừ overhead, scratch, runtime và dữ liệu khác.
+Note: here **M and B are measured in elements**, not bytes. If one element occupies s bytes and the RAM budget is R bytes, roughly `M≈R/s` after subtracting overhead, scratch space, runtime, and other data.
 
-### Quét tuần tự một dãy
+### Sequential Scan of an Array
 
-Nếu có N phần tử nằm liên tiếp trên lưu trữ, mỗi I/O đọc được B phần tử, một lần quét cần khoảng:
+If N elements lie contiguously on storage and each I/O reads B elements, one full scan takes roughly:
 
-**`⌈N/B⌉` lần chuyển block**, tức **`Θ(N/B)` I/O** trong mô hình lý tưởng.
+**`⌈N/B⌉` block transfers**, i.e., **`Θ(N/B)` I/Os** in the ideal model.
 
-Vẫn phải thực hiện Θ(N) lượt xử lý CPU nếu cần xem mọi phần tử. **Blocking không biến N phép cộng thành N/B phép cộng**; nó giảm số lần truy cập **tầng chậm** theo đơn vị block.
+The CPU still performs Θ(N) work if every element must be inspected. **Blocking does not turn N additions into N/B additions**; it reduces slow-memory accesses to block units.
 
-### Truy cập ngẫu nhiên có thể đắt hơn
+### Random Access Can Be Far Costlier
 
-Nếu các lần truy cập rải ra nhiều block và ít tái sử dụng, một phép truy cập có thể gây một lần chuyển block, khiến số I/O gần với số phần tử được truy cập thay vì N/B. Trong thực tế, page cache/prefetch và thiết bị SSD có thể thay đổi kết quả, nhưng ý tưởng locality vẫn còn giá trị.
+If accesses scatter across many blocks with little reuse, each access can trigger its own block transfer, driving I/O near the accessed element count instead of N/B. In practice, page caches, prefetching, and SSD characteristics affect actual behavior, yet locality remains fundamental.
 
-### Blocking trong cache và ngoài RAM khác nhau
+### Cache Blocking vs. Out-of-RAM Blocking Differ
 
-**Cache tiling:** dữ liệu A, B, C đều được giữ trong các mảng heap RAM; ta chỉ sắp xếp vòng lặp để CPU sử dụng cache tốt hơn. **Không có nghĩa chương trình đã dùng thuật toán out-of-core**.
+**Cache tiling:** matrices A, B, and C all reside in RAM heap arrays; we merely reorder loops for better CPU cache utilization. **This does not mean the program is an out-of-core algorithm.**
 
-**Out-of-core tiling:** dữ liệu thực sự nằm ở file/thiết bị hoặc một tập dữ liệu vượt RAM; chương trình chỉ tải một số tile vào buffer RAM, xử lý, ghi lại rồi giải phóng/đổi buffer. Phải quản lý **read/write offsets, I/O block alignment, eviction, persistence, buffer capacity**. Chỉ đổi vòng for trong code Java dùng ba `long[]` lớn **không** tự làm dữ liệu vượt RAM trở nên chạy được.
+**Out-of-core tiling:** data actually lives in files/devices or exceeds RAM; the program loads only a few tiles into RAM buffers, computes, writes back, and frees/swaps buffers. It requires managing **read/write offsets, I/O block alignment, eviction, persistence, and buffer capacity**. Merely rewriting `for` loops in Java over three huge `long[]` arrays **does not** magically allow datasets larger than RAM to run.
 
-## 3. Các thuật ngữ cần phân biệt
+## 3. Terminology to Distinguish
 
-**Block:** nhóm dữ liệu được xử lý như một đơn vị. Kích thước khối có thể nói theo **phần tử**, **byte**, **hàng/cột** hoặc **số trang**. Cần ghi rõ đơn vị.
+**Block:** a group of data handled as one unit. Block size may be stated in **elements**, **bytes**, **rows/columns**, or **pages**—always specify units.
 
-**Tile:** một khối con hai chiều (hoặc nhiều chiều) của ma trận/tensor, thường có kích thước `b_i×b_j`. Từ “tile” giúp phân biệt vùng hình chữ nhật trong không gian chỉ số với block I/O vật lý.
+**Tile:** a 2D (or multidimensional) sub-block of a matrix/tensor, typically sized `b_i×b_j`. "Tile" distinguishes a rectangular index-space region from a physical I/O block.
 
-**Panel:** một dải dài, ví dụ A[i0:i1,k0:k1] hoặc B[k0:k1,j0:j1], dùng khi nhân ma trận.
+**Panel:** a long strip, such as `A[i0:i1,k0:k1]` or `B[k0:k1,j0:j1]`, used in matrix multiplication.
 
-**Working set:** lượng dữ liệu mà một pha tính toán cần giữ gần nhau để tận dụng tái sử dụng.
+**Working set:** the amount of data a computational phase needs to keep close together to exploit reuse.
 
-**Packing:** sao chép một tile/panel từ layout gốc có stride bất lợi sang một buffer liên tục, dễ vectorize hoặc truy cập theo hàng; tốn chi phí copy nhưng có thể giúp khi tile được dùng lại nhiều lần.
+**Packing:** copying a tile/panel from an unfavorable-stride source layout into a contiguous buffer for easier vectorization or row-wise access; costs a copy, yet pays off when the tile is reused many times.
 
-**Halo/ghost cells:** những phần tử ngoài tile đầu ra nhưng **cần đọc** để tính kết quả tại biên tile, ví dụ cửa sổ chiều rộng w hoặc stencil 2D.
+**Halo / ghost cells:** elements outside an output tile that **must be read** to compute values at the tile's boundary, e.g., for window width w or a 2D stencil.
 
-**Prefetch/double buffering:** chuẩn bị tile kế tiếp khi đang xử lý tile hiện tại, với giả thiết có I/O bất đồng bộ hoặc cơ chế pipeline phù hợp; cần thêm buffer và đồng bộ.
+**Prefetch / double buffering:** preparing the next tile while computing on the current tile, assuming asynchronous I/O or suitable pipelining; requires extra buffers and synchronization.
 
-**Blocking factor b:** số phần tử/hàng/cột trong một chiều khối. Không phải luôn chọn một b cho mọi chiều; ma trận chữ nhật hoặc cache/vector width khác nhau có thể cần ba tham số `b_i,b_j,b_k`.
+**Blocking factor b:** elements/rows/columns along one block dimension. One does not always pick a single b for all dimensions; rectangular shapes or asymmetric cache/vector widths may use three parameters `b_i,b_j,b_k`.
 
-## 4. Chặn khối ma trận nhân: bắt đầu từ công thức
+## 4. Matrix Multiplication Blocking: Starting from the Formula
 
-Cho:
+Given:
 
-**`A∈ℤ^{m×p}`** và **`B∈ℤ^{p×n}`**.
+**`A∈ℤ^{m×p}`** and **`B∈ℤ^{p×n}`**.
 
-Ma trận tích `C=A·B` có kích thước **`m×n`**, với:
+The product matrix `C=A·B` has dimensions **`m×n`**, where:
 
 **`C[i,j]=Σ_{k=0}^{p−1}A[i,k]·B[k,j]`**.
 
-### Thuật toán tham chiếu ba vòng
+### Three-Loop Reference Algorithm
 
 ~~~text
 for i = 0..m-1:
@@ -113,9 +113,9 @@ for i = 0..m-1:
         C[i,j] = sum
 ~~~
 
-Tổng phép nhân/cộng khoảng **`Θ(mpn)`**. Khi B ở dạng row-major, vòng k bên trong đọc B[k,j] với stride n, có thể bất lợi cho cache. Mỗi kết quả C[i,j] cũng độc lập, nhưng dữ liệu A và B có thể bị đọc lại rất nhiều giữa các ô.
+Total multiply-adds scale as **`Θ(mpn)`**. When B is row-major, the inner `k` loop reads `B[k,j]` with stride n, which is cache-unfriendly. Output cells `C[i,j]` are independent, yet A and B elements are re-read repeatedly across cells.
 
-### Đổi thứ tự vòng lặp: i-k-j
+### Loop Reordering: `i-k-j`
 
 ~~~text
 initialize C to zeros
@@ -126,22 +126,22 @@ for i = 0..m-1:
             C[i,j] += aik * B[k,j]
 ~~~
 
-Ưu điểm:
-- `A[i,k]` chỉ tải một lần trong vòng j bên trong.
-- `B[k,j]` đi theo **hàng B liên tục**.
-- `C[i,j]` cũng được cập nhật liên tiếp theo j.
+Advantages:
+- `A[i,k]` is loaded once per inner `j` loop.
+- `B[k,j]` streams along **contiguous B rows**.
+- `C[i,j]` updates contiguously along `j`.
 
-Nhược điểm: nếu cả một hàng B/C quá dài để giữ tốt trong cache hoặc nhiều hàng B liên tục được quét lại cho mỗi i, dữ liệu vẫn có thể bị thay ra liên tục. **Loop reordering** là một tối ưu cục bộ; **tiling** giới hạn working set hơn nữa.
+Disadvantage: if a single row of B/C is too wide for cache, or many consecutive B rows are scanned repeatedly across `i`, data still gets evicted continuously. **Loop reordering** is a local optimization; **tiling** bounds the working set further.
 
-## 5. Nhân ma trận theo tile
+## 5. Tiled Matrix Multiplication
 
-Chọn một block size `b≥1`. Chia ba chiều thành từng đoạn:
+Choose a block size `b≥1`. Split the three dimensions into segments:
 
 - `i∈[i0,min(m,i0+b))`.
 - `k∈[k0,min(p,k0+b))`.
 - `j∈[j0,min(n,j0+b))`.
 
-Với từng bộ tile (i0,k0,j0), cộng đóng góp của panel A và panel B vào tile C tương ứng.
+For each tile triple `(i0,k0,j0)`, accumulate the product of the A tile and B tile into the corresponding C tile.
 
 Pseudocode:
 
@@ -158,32 +158,32 @@ for i0 in blocks(0,m,b):
                         C[i,j] += aik * B[k,j]
 ~~~
 
-Điều quan trọng:
-1. **`C` khởi tạo bằng 0** đúng một lần.
-2. Mọi **k tile** đóng góp vào cùng C[i,j] phải được cộng dồn; không được gán đè kết quả C khi chuyển sang k0 tiếp theo.
-3. Tile cuối có thể nhỏ hơn b; dùng min/chặn biên thay vì giả định kích thước chia hết cho b.
-4. Cần đúng thứ tự **i,k,j** trong các vòng trong nếu muốn đọc B và cập nhật C liên tục theo j.
-5. Hàng A và B có thể dùng lại trong một tile; thời gian thực tế phụ thuộc b, layout và cache.
+Key details:
+1. **`C` is zero-initialized** exactly once.
+2. Every **k tile** contributing to the same `C[i,j]` must accumulate (`+=`); never overwrite C when advancing to the next `k0`.
+3. Trailing tiles may be smaller than b; use `min`/boundary clamping instead of assuming dimensions are multiples of b.
+4. Keep the inner loop order **`i,k,j`** to read B and update C contiguously along `j`.
+5. Rows of A and B get reused within each tile; real speedups depend on b, layout, and cache.
 
-### Chứng minh không mất hoặc đếm đôi tích
+### Proof That No Term Is Dropped or Double-Counted
 
-Một phép hạng `A[i,k]·B[k,j]` ứng với một bộ ba chỉ số hợp lệ (i,k,j). Tập chỉ số i, k, j được phân hoạch thành các khối không chồng nhau theo từng chiều, nên bộ ba này thuộc **duy nhất một** tổ hợp tile (i0,k0,j0).
+Each product term `A[i,k]·B[k,j]` corresponds to one valid index triple `(i,k,j)`. Since index ranges along i, k, and j are partitioned into disjoint blocks, every triple belongs to **exactly one** tile combination `(i0,k0,j0)`.
 
-Các vòng trong của tile đó tính đúng phép hạng và cộng vào C[i,j]. Vì mọi bộ ba được xét một lần, sau tất cả tile ta có đúng:
+That tile's inner loops compute the exact product term and add it to `C[i,j]`. Because every triple is visited once, after all tiles finish we have exact equality:
 
 **`C[i,j]=Σ_kA[i,k]·B[k,j]`**.
 
-Chứng minh này dựa vào số học nguyên chính xác/không overflow. Nếu sử dụng `double`, việc đổi thứ tự các phép cộng có thể thay đổi sai số làm tròn; kết quả có thể **khác bit** dù cùng công thức thực.
+This proof relies on exact, overflow-free integer arithmetic. With `double`, changing addition order alters floating-point rounding; results can **differ bit-for-bit** despite implementing the same mathematical formula.
 
-### Matrix dimensions phải khớp
+### Matrix Dimensions Must Match
 
-Nếu A là m×p và B là q×n, phép nhân chỉ hợp lệ khi **p=q**. Không được lặng lẽ dùng min(p,q) để bỏ phần dư, vì như vậy đổi bài toán.
+If A is m×p and B is q×n, multiplication is valid only when **p=q**. Never silently take `min(p,q)` to discard mismatches, as that alters the problem.
 
-Với p=0, tích theo quy ước có tổng rỗng bằng 0, C là ma trận zero m×n. Code mẫu hỗ trợ tình huống này bằng cách lưu riêng số hàng/cột, không suy shape chỉ từ chiều dài flat array.
+When p=0, the empty sum is 0 by convention, yielding an m×n zero matrix C. The sample code supports this by storing row/column counts explicitly rather than inferring shape solely from flat array length.
 
-## 6. Ví dụ nhân ma trận chữ nhật
+## 6. Rectangular Matrix Multiplication Example
 
-Cho:
+Given:
 
 ~~~text
 A (2x3) = [
@@ -198,7 +198,7 @@ B (3x2) = [
 ]
 ~~~
 
-Ma trận tích:
+Product matrix:
 
 **`C[0,0]=1·7+2·9+3·11=58`**.
 
@@ -208,7 +208,7 @@ Ma trận tích:
 
 **`C[1,1]=4·8+5·10+6·12=154`**.
 
-Kết quả:
+Result:
 
 ~~~text
 C (2x2) = [
@@ -217,99 +217,99 @@ C (2x2) = [
 ]
 ~~~
 
-Với tile size b=2:
-- i chỉ có một tile [0,2).
-- k được chia thành [0,2) và [2,3).
-- j có một tile [0,2).
+With tile size b=2:
+- `i` has one tile `[0,2)`.
+- `k` splits into `[0,2)` and `[2,3)`.
+- `j` has one tile `[0,2)`.
 
-Sau k tile đầu, C có đóng góp của k=0,1; sau k tile sau, cộng thêm k=2. Phần k cuối chỉ dài 1, nhưng không có phần tử nào bị bỏ.
+After the first `k` tile, C holds contributions from `k=0,1`; after the second `k` tile, `k=2` is added. The final `k` slice has length 1, yet no element is skipped.
 
-**Không** chỉ test ma trận vuông n×n chia hết cho b. Chính các kích thước 2×3, 3×2 làm lộ lỗi ở những tile cuối không đầy.
+**Never** test only square `n×n` matrices divisible by b. Rectangular sizes like 2×3 and 3×2 immediately expose bugs in partial trailing tiles.
 
-## 7. Chọn block size b theo working set
+## 7. Choosing Block Size b from Working Set
 
-Xét tile vuông b×b của A, B và C, mỗi phần tử dùng s byte. Một ước lượng thô để giữ **ba tile** trong bộ nhớ nhanh là:
+Consider square `b×b` tiles of A, B, and C, each element occupying s bytes. A rough estimate to hold **three tiles** in fast memory is:
 
 **`3·b²·s ≤ M_bytes`**.
 
-Nếu s=8 byte cho long và ngân sách gần 32 KiB:
+With s=8 bytes for `long` and a roughly 32 KiB budget:
 
-**`3·32²·8=24.576 byte≈24 KiB`**.
+**`3·32²·8=24,576 bytes≈24 KiB`**.
 
-Vì vậy b=32 là một điểm thử có cơ sở, **không phải tối ưu mặc định**. Cần chừa bộ nhớ cho stack, code, tags, biến khác và cache associativity; ma trận thực tế còn có stride và alignment.
+Thus b=32 is a principled starting point, **not a universal optimal default**. Leave room for stack, code, cache tags, other variables, and set associativity; real matrices also exhibit stride and alignment effects.
 
-### Không đồng nhất tile working set với cấp phát mới
+### Do Not Confuse Tile Working Set with Fresh Allocations
 
-Chương trình Java bên dưới **không copy riêng** ba tile ra ba buffer; nó truy cập những dải của mảng A/B/C sẵn có. Công thức 3b²s mô tả lượng dữ liệu logic cần giữ gần nhau trong cache, không phải lượng bộ nhớ đã được JVM cấp phát cho ba tile.
+The Java program below **does not copy** three tiles into three separate buffers; it accesses subranges of existing A/B/C arrays. The `3b²s` formula estimates the logical working set to keep cache-resident, not newly allocated JVM heap memory.
 
-Nếu muốn **out-of-core** thật, cần **cấp buffer tile** rồi đọc từ file; khi đó ước lượng RAM trở thành ràng buộc cấp phát thực. Cần cộng buffer I/O, output, metadata và số tile hoạt động đồng thời.
+For true **out-of-core** execution, you **must allocate tile buffers** and read from files; RAM budgeting then governs real allocations. Add I/O buffers, output, metadata, and simultaneously active tiles.
 
-### Tại sao b quá nhỏ cũng không tốt?
+### Why Is Too Small a b Poor?
 
-Nếu b=1, mỗi tile chỉ xử lý một phép nhân-cộng: không tận dụng được nhiều tái sử dụng, tăng số lần đi qua cấu trúc vòng và overhead. Với b lớn hơn, có thể giảm số lần tải lại các panel.
+If b=1, each tile executes a single multiply-add: no reuse is gained, and loop overhead dominates. Larger b amortizes panel reloads.
 
-### Tại sao b quá lớn có thể chậm?
+### Why Can Too Large a b Slow Down?
 
-Nếu ba tile không vừa trong cache phù hợp, các dòng cache mới đẩy các dòng đang được dùng ra, tạo **capacity misses**. Tile lớn cũng làm vùng update C và B trải trên nhiều dòng bộ nhớ; vectorization/TLB/NUMA có thể bị ảnh hưởng.
+If three tiles overflow the target cache, newly loaded cache lines evict lines still in use, causing **capacity misses**. Oversized tiles also spread B and C accesses across wide memory spans, hurting vectorization, TLB, and NUMA behavior.
 
-### Tại sao không có b “đúng” cho mọi máy?
+### Why Is No Single b "Right" for Every Machine?
 
-Block size phụ thuộc:
-- L1/L2/L3 và cache line của máy.
-- Độ dài vector SIMD và thư viện BLAS/JIT.
-- Kích thước loại phần tử float/double/long.
-- Shape m,p,n và tỷ lệ các chiều.
-- Số thread, mức chia sẻ LLC.
-- Row-major, column-major, packed panel.
-- Ngân sách RAM/page size/throughput thiết bị.
-- Cách benchmark và thực tế dữ liệu có vừa cache hay không.
+Optimal block size depends on:
+- Machine L1/L2/L3 cache capacities and cache line size.
+- SIMD vector width and BLAS/JIT behavior.
+- Element type size (`float`/`double`/`long`).
+- Shapes m, p, n and aspect ratios.
+- Thread count and shared LLC contention.
+- Row-major, column-major, or packed-panel layouts.
+- RAM budget, page size, and device throughput.
+- Benchmarking methodology and whether data fits in cache.
 
-Một giải pháp hiệu năng cao thường dùng **multi-level blocking**, ví dụ tile lớn cho LLC và tile nhỏ cho L1/SIMD, không chỉ một b.
+High-performance implementations commonly use **multi-level blocking**, such as large tiles for LLC and small tiles for L1/SIMD, rather than a single b.
 
-## 8. Blocking không làm giảm số phép toán đại số
+## 8. Blocking Does Not Reduce Algebraic Operation Count
 
-Nhân ma trận cổ điển vẫn xét m·p·n phép nhân (ngoại trừ các tối ưu bỏ qua zero hoặc thuật toán nhân ma trận khác). Blocking chỉ **sắp xếp lại** chúng.
+Classical matrix multiplication still evaluates m·p·n multiplications (barring zero-skipping or distinct algebraic algorithms). Blocking only **reorders** them.
 
-**Thời gian tính toán đại số:** **`Θ(mpn)`** với thuật toán nhân ma trận thông thường.
+**Algebraic time complexity:** **`Θ(mpn)`** for standard matrix multiplication.
 
-**Lợi ích kỳ vọng:** ít cache miss/ít block I/O hơn, tăng throughput CPU, giảm số lần tải lại dữ liệu và tăng khả năng vector hóa khi viết đúng dạng.
+**Expected gains:** fewer cache misses / block I/Os, higher CPU throughput, fewer redundant data reloads, and better vectorization when written cleanly.
 
-Không thể từ phân tích tile suy ra “đã đổi phép nhân ma trận `O(n³)` thành `O(n²)`”. Nếu muốn giảm số phép nhân trong mô hình đại số, đó là nhóm thuật toán khác như Strassen (với các giả thiết/đánh đổi riêng), không phải chỉ loop tiling.
+Never claim from tile analysis that "blocking turned `O(n³)` matrix multiplication into `O(n²)`." Reducing algebraic multiplication counts requires different algorithms like Strassen (with their own assumptions and trade-offs), not loop tiling.
 
-### Cận I/O kinh điển cho nhân ma trận vuông
+### Classic I/O Lower Bound for Square Matrix Multiplication
 
-Trong một mô hình bộ nhớ ngoài lý tưởng, tính nhân ma trận n×n **bằng thuật toán cổ điển** với M phần tử bộ nhớ nhanh và chuyển mỗi block B phần tử, một cận chi phí chuyển dữ liệu có dạng:
+In an ideal external-memory model, multiplying `n×n` matrices **using classical algorithms** with M fast-memory elements and block transfers of B elements has a well-known data-transfer bound of the form:
 
 **`Ω(n³/(B·√M)+n²/B)`**,
 
-theo những điều kiện thường dùng về mô hình I/O, khả năng khởi tạo/lưu output và thuật toán cổ điển. Với tile b≈√M và cách tổ chức I/O phù hợp, blocking có thể **tiệm cận cận này** về bậc I/O. Những hằng số, điều kiện “tall cache”, block alignment, layout file và giới hạn RAM phải được phân tích riêng.
+under standard I/O model conditions on initialization/output persistence and classical arithmetic. With tile size b≈√M and appropriate I/O scheduling, blocking can **asymptotically match this bound** in I/O complexity. Constants, the "tall cache" condition, block alignment, file layouts, and RAM caps must be analyzed separately.
 
-**Đừng áp công thức này máy móc** cho mọi nhân ma trận chữ nhật, mọi thư viện hay thuật toán nhân nhanh; cũng không coi đây là số lần Java gọi `get()`. Nó là mô hình đếm **chuyển block giữa hai tầng bộ nhớ**.
+**Do not mechanically apply this formula** to arbitrary rectangular shapes, arbitrary libraries, or fast matrix multiplication algorithms; nor equate it with Java `.get()` calls. It models **block transfers between two memory levels**.
 
-### Đếm thô cho tile out-of-core
+### Rough Out-of-Core Tile Count
 
-Với ma trận vuông chia gần đều thành (n/b) tile mỗi chiều:
-- Có khoảng `(n/b)³` bộ ba tile A/B/C được nhân và cộng.
-- Mỗi bộ ba dùng O(b²) phần tử đầu vào.
-- Nếu giữ C tile trong RAM qua toàn bộ k0, giảm số lần đọc/ghi C.
-- Lượng dữ liệu tải A/B thô ~`O((n/b)³·b²)=O(n³/b)` phần tử; nếu các tile được lưu và tải theo block liên tục thì tương đương ~`O(n³/(bB))` block I/O, cộng chi phí đọc/ghi kết quả.
+For square matrices split roughly into `(n/b)` tiles per side:
+- Roughly `(n/b)³` triples of A/B/C tiles multiply and accumulate.
+- Each triple uses O(b²) input elements.
+- Holding a C tile in RAM across all `k0` avoids repeated C reads/writes.
+- Raw A/B element loads scale roughly as `O((n/b)³·b²)=O(n³/b)`; when tiles are stored and fetched in contiguous B-element blocks, this corresponds to `O(n³/(bB))` block I/Os, plus output read/write cost.
 
-Đây là **ước lượng mô hình** dưới layout/buffer phù hợp, không phải cam kết cho file row-major bất kỳ. Đọc một tile từ nhiều hàng xa nhau có thể cần nhiều truy cập nhỏ hoặc seek; **physical layout** quyết định hiệu quả.
+This is a **model estimate assuming suitable layout and buffering**, not a promise for arbitrary row-major files. Reading a tile across many distant rows can trigger small scattered reads or seeks; **physical layout** governs real efficiency.
 
-## 9. Cache blocking vs out-of-core: hai vòng lặp khác nhau
+## 9. Cache Blocking vs. Out-of-Core: Two Different Loops
 
-### Khi các ma trận đều có trong RAM
+### When Matrices All Fit in RAM
 
-Code demo giữ:
-- A trong `long[]`;
-- B trong `long[]`;
-- C trong `long[]`.
+The demo code stores:
+- A in `long[]`;
+- B in `long[]`;
+- C in `long[]`.
 
-Ba mảng tổng cộng cần **`8·(mp+pn+mn)` byte dữ liệu long** (chưa tính object overhead). Nếu chúng vừa RAM, loop tiling chủ yếu cố tối ưu **cache**.
+Together the three arrays require **`8·(mp+pn+mn)` bytes of `long` data** (excluding object overhead). When they fit in RAM, loop tiling mainly optimizes **CPU cache usage**.
 
-### Khi ma trận vượt RAM
+### When Matrices Exceed RAM
 
-Một kiến trúc out-of-core hợp lý có thể dùng thứ tự:
+A sound out-of-core architecture follows:
 
 ~~~text
 for each output tile (i0,j0):
@@ -321,53 +321,53 @@ for each output tile (i0,j0):
     writeTile(fileC, i0, j0, Ctile)
 ~~~
 
-Ý nghĩa:
-- Ctile được **giữ trong RAM** trong suốt tất cả k0.
-- Sau khi cộng xong mọi đóng góp, chỉ **ghi Ctile một lần**.
-- A/B tile được nạp theo nhu cầu; có thể cache panel ở cấp cao hơn để giảm đọc lặp.
-- Bộ nhớ RAM phải đủ cho các tile đang hoạt động, metadata và bộ đệm đọc/ghi.
+Meaning:
+- `Ctile` stays **resident in RAM** across all `k0`.
+- After all contributions finish, `Ctile` is **written once**.
+- A/B tiles load on demand; higher-level panel caching can cut repeated reads.
+- RAM must accommodate active tiles, metadata, and read/write buffers.
 
-Nếu output file cần tồn tại từ trước, phải định nghĩa rõ việc zero-initialize/overwrite và crash recovery; không dùng nội dung file chưa khởi tạo làm accumulator.
+If the output file can pre-exist, define zero-initialization/overwrite and crash recovery clearly; never accumulate on top of uninitialized file contents.
 
-**Code Java chạy được ở mục 19 là cache-tiled in-memory**, không thực hiện readTile/writeTile từ file. Việc dùng pseudocode out-of-core ở đây giúp hiểu cách nâng cấp thiết kế, **không** được xem code demo là một bộ xử lý ma trận lớn hơn RAM.
+**The runnable Java code in section 19 is cache-tiled in-memory**, performing no file `readTile`/`writeTile`. Showing the out-of-core pseudocode here clarifies how to scale the design; **never** treat the demo code as capable of processing matrices larger than RAM.
 
-## 10. File layout và truy cập tile
+## 10. File Layout and Tile Access
 
-Một ma trận lưu row-major trong file chứa các hàng nối tiếp. Một tile b×b nằm trong:
-- b phần của b hàng khác nhau;
-- mỗi đoạn hàng có b phần tử liên tiếp;
-- khoảng cách giữa hai đoạn hàng theo stride n.
+A row-major matrix stored in a file places rows consecutively. A `b×b` tile spans:
+- b slices across b distinct rows;
+- each row slice having b consecutive elements;
+- stride n separating consecutive row slices.
 
-Đọc tile như một block b² phần tử liên tục có thể **sai**, trừ khi file đã được lưu theo **blocked layout**. Với row-major phải đọc b đoạn hàng tại đúng offsets hoặc dùng một buffer strip đã giải mã.
+Reading a tile as one contiguous `b²`-element block would be **wrong**, unless the file uses a **blocked/tiled layout**. Row-major files require reading b row slices at exact offsets or decoding through a strip buffer.
 
-Các lựa chọn:
+Options:
 
-**Row-major file:** dễ đọc tuần tự từng hàng, nhưng đọc các tile hẹp có thể tạo nhiều I/O nhỏ.
+**Row-major file:** easy sequential row reads, yet reading narrow tiles can issue many small I/Os.
 
-**Tiled file layout:** lưu các tile theo một thứ tự được chọn, ví dụ các tile hàng trước; một tile có thể được đọc bằng một hoặc vài I/O lớn. Thường có thêm metadata/offset mapping.
+**Tiled file layout:** stores tiles sequentially in a chosen order (e.g., tile-row-major); each tile reads in one or a few large I/Os. Requires extra metadata/offset mapping.
 
-**Memory-mapped file:** có thể truy cập file như bộ nhớ ảo nhưng **không đảm bảo** locality hoặc RAM usage tự tốt. Page faults vẫn xảy ra; cần pattern truy cập đúng và chú ý hành vi map/unmap.
+**Memory-mapped file:** exposes files as virtual memory, yet **does not automatically guarantee** good locality or bounded RAM usage. Page faults still occur; access patterns and map/unmap behavior must still be managed.
 
-**ByteBuffer/FileChannel:** phù hợp Java để đọc một vùng file vào buffer có dung lượng hữu hạn. Với `long` cần đồng nhất **endianness**, kiểm số byte đọc, EOF, short read, file offset và giới hạn kích thước buffer.
+**`ByteBuffer`/`FileChannel`:** well-suited in Java for reading file regions into bounded buffers. For `long`s, enforce consistent **endianness**, verify bytes read, handle EOF and short reads, track file offsets, and cap buffer sizes.
 
-### Nên align tile theo B không?
+### Should Tiles Align to B?
 
-Nếu một block I/O vật lý chứa B phần tử, đọc tile bằng những đoạn có kích thước b không phù hợp có thể gây I/O thừa. Nên chọn:
-- kích thước đoạn đọc/ghi là bội số hợp lý của page/block/buffer khi có thể;
-- tile shape hợp lý với file layout;
-- double buffering nếu thiết bị và runtime cho phép overlap đọc/ghi với tính toán.
+If a physical I/O block holds B elements, reading tiles in misaligned lengths b can cause extra I/O. Prefer:
+- read/write slice sizes that are clean multiples of page/block/buffer size where possible;
+- tile shapes aligned with file layout;
+- double buffering when the device and runtime support overlapping I/O with computation.
 
-Không có một quy tắc “tile size bằng page size” đúng cho cả bài: **tile dữ liệu** có thể là hàng nghìn phần tử và chứa nhiều page vật lý.
+There is no single rule saying "tile size equals page size" for the whole problem: a **data tile** may span thousands of elements across many physical pages.
 
-## 11. Chuyển vị ma trận: một phép toán không nhân nhưng rất nhạy locality
+## 11. Matrix Transposition: Multiply-Free Yet Locality-Sensitive
 
-Cho A kích thước m×n. Ma trận chuyển vị `T=Aᵀ` có kích thước n×m:
+Given an `m×n` matrix A, its transpose `T=Aᵀ` has shape `n×m`:
 
 **`T[j,i]=A[i,j]`**.
 
-Độ phức tạp tính toán có cận **Θ(mn)** vì phải ghi mn phần tử vào kết quả, nhưng hiệu năng bộ nhớ có thể rất khác theo thứ tự lặp.
+Computational complexity has bound **Θ(mn)** because mn elements must be written, yet memory performance varies sharply with loop order.
 
-### Phiên bản tham chiếu
+### Reference Version
 
 ~~~text
 for i = 0..m-1:
@@ -375,14 +375,14 @@ for i = 0..m-1:
         T[j,i] = A[i,j]
 ~~~
 
-Trong row-major:
-- Đọc A[i,j] theo j là **liên tục**.
-- Ghi T[j,i] theo j nhảy một bước stride m.
-- Nếu m lớn, các lần ghi liên tiếp có thể đụng nhiều cache lines/pages khác nhau.
+In row-major layout:
+- Reading `A[i,j]` along `j` is **contiguous**.
+- Writing `T[j,i]` along `j` jumps by stride m.
+- When m is large, consecutive writes touch distinct cache lines or pages.
 
-Đổi thành j ngoài và i trong sẽ giúp ghi T liên tục nhưng làm **đọc A có stride n**. Không thể đồng thời tuyến tính hóa cả đọc và ghi bằng một thứ tự vòng đơn giản cho mọi shape.
+Swapping loops to `j` outer and `i` inner makes T writes contiguous while giving **A reads stride n**. No simple two-loop nest can make both reads and writes contiguous simultaneously for general shapes.
 
-### Chuyển vị theo tile
+### Tiled Transposition
 
 ~~~text
 for i0 in blocks(0,m,b):
@@ -392,15 +392,15 @@ for i0 in blocks(0,m,b):
                 T[j,i] = A[i,j]
 ~~~
 
-Một tile đầu vào b×b và một tile output tương ứng b×b có thể được tái sử dụng trong vùng cache hữu hạn. Trong tile, một phía vẫn có stride, nhưng toàn bộ working set được hạn chế và thường được xử lý trước khi đi tile khác.
+One `b×b` input tile and its corresponding `b×b` output tile stay reusable within bounded cache. Inside a tile one side still strides, yet the entire working set is small and typically completes before advancing to the next tile.
 
-Công thức indexing:
+Indexing formulas:
 - A row-major index: **`i·n+j`**.
 - T row-major index: **`j·m+i`**.
 
-Nếu nhầm `j·n+i`, chỉ những bài vuông tình cờ có cùng m=n mới có thể che lỗi; với ma trận chữ nhật rất dễ sai.
+Mistakenly writing `j·n+i` happens to pass only on square matrices where `m=n`; rectangular matrices catch it immediately.
 
-### Ví dụ 2×3
+### 2×3 Example
 
 ~~~text
 A = [
@@ -415,47 +415,47 @@ transpose(A) = [
 ]
 ~~~
 
-T kích thước **3×2**, không phải 2×3.
+T has shape **3×2**, not 2×3.
 
-### In-place transpose khó hơn
+### In-Place Transposition Is Harder
 
-Đối với ma trận vuông liên tục, có thể viết thuật toán đổi chỗ các cặp đối xứng qua đường chéo; blocked in-place transpose cần cẩn thận với hai tile (i,j) và (j,i), không được ghi đè dữ liệu chưa đọc.
+For contiguous square matrices, symmetric pairs across the diagonal can be swapped; blocked in-place transposition must handle `(i,j)` and `(j,i)` tile pairs carefully to avoid overwriting unread data.
 
-Đối với **ma trận chữ nhật**, việc chuyển vị **in-place** trên một mảng phẳng là một phép hoán vị chỉ số không đơn giản; không thể chỉ đổi metadata rows/cols mà giữ y nguyên mảng nếu vẫn muốn nội dung theo row-major của T. Demo chọn **output mới**, bảo toàn A.
+For **rectangular matrices**, **in-place** transposition in a flat array is a nontrivial index permutation; one cannot merely swap row/col metadata without reordering elements if row-major layout of T is expected. The demo allocates a **new output**, preserving A.
 
-## 12. Dãy một chiều: blocking không chỉ là cắt thành từng phần độc lập
+## 12. 1D Arrays: Blocking Is Not Always Independent Chunks
 
-Với một dãy `a₀,...,a_{N−1}`, chia thành khối:
+Given a 1D array `a₀,...,a_{N−1}`, split into blocks:
 
 **`[0,b),[b,2b),...`**,
 
-khối cuối có thể ngắn hơn b. Cách này rất hữu ích khi:
-- đọc file theo buffer thay vì `read()` từng byte;
-- xử lý dữ liệu trên CPU theo các tile vừa cache;
-- làm việc song song từng chunk;
-- giới hạn memory cho một pipeline;
-- tái sử dụng kết quả tạm trong một vùng nhỏ.
+where the last block may be shorter than b. This helps when:
+- reading files via buffers instead of byte-by-byte `read()`;
+- processing data on CPU in cache-sized chunks;
+- parallelizing chunk-by-chunk;
+- bounding pipeline memory;
+- reusing temporary results in a small region.
 
-Nhưng có hai nhóm phép toán:
-1. **Độc lập theo khối:** ví dụ mỗi phần tử biến đổi `f(a_i)`, có thể xử lý từng khối mà không cần dữ liệu từ khối khác.
-2. **Phụ thuộc giữa khối:** ví dụ prefix sum, moving average, cửa sổ, stencil. Nếu bỏ thông tin biên, kết quả sẽ **sai**.
+However, operations fall into two categories:
+1. **Block-independent:** e.g., elementwise `f(a_i)`, where each block computes without needing other blocks' data.
+2. **Cross-block dependent:** e.g., prefix sums, moving averages, sliding windows, stencils. Ignoring boundary dependencies yields **wrong** results.
 
-Chủ đề **“chặn khối trong phép xử lý ma trận và dãy”** yêu cầu đặc biệt chú ý nhóm thứ hai.
+The topic **"Blocking in Matrix and Array Processing"** requires special care for this second category.
 
-## 13. Tổng tiền tố theo khối: tách phép tính và ghép offset
+## 13. Blocked Prefix Sum: Splitting Computation and Propagating Offsets
 
-Định nghĩa prefix sum inclusive:
+Inclusive prefix sum is defined as:
 
 **`p[i]=Σ_{j=0}^{i}a[j]`**.
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [3, -1, 4, -2, 5]
 p = [3,  2, 6,  4, 9]
 ~~~
 
-Nếu chia khối b=2:
+Splitting into blocks of size b=2:
 
 ~~~text
 Block 0: [ 3,-1]      local prefix = [3,2], total=2
@@ -463,18 +463,18 @@ Block 1: [ 4,-2]      local prefix = [4,2], total=2
 Block 2: [ 5]         local prefix = [5],   total=5
 ~~~
 
-Gộp bằng offset:
-- Block 0 có carry trước nó =0, giữ [3,2].
-- Block 1 có carry=2, sửa [4,2] thành **[6,4]**.
-- Block 2 có carry=2+2=4, sửa [5] thành **[9]**.
+Combining via offsets:
+- Block 0 has preceding carry 0, keeping `[3,2]`.
+- Block 1 has carry 2, shifting `[4,2]` to **`[6,4]`**.
+- Block 2 has carry 2+2=4, shifting `[5]` to **`[9]`**.
 
-Kết quả toàn dãy: **[3,2,6,4,9]**.
+Global result: **`[3,2,6,4,9]`**.
 
-### Thuật toán hai pha
+### Two-Phase Algorithm
 
-**Pha 1:** tính prefix cục bộ cho từng khối và tổng của từng khối.
+**Phase 1:** compute each block's local prefixes and block total.
 
-**Pha 2:** chạy qua các khối theo thứ tự, duy trì `carry` là tổng tất cả các khối **trước khối hiện tại**, cộng carry vào mọi prefix cục bộ của khối, rồi cập nhật carry += tổng khối.
+**Phase 2:** sweep blocks in order, maintaining `carry` as the sum of all blocks **preceding the current block**, adding `carry` to every local prefix in the block, then updating `carry += blockTotal`.
 
 Pseudocode:
 
@@ -493,59 +493,59 @@ for each block q in increasing order:
     carry += total[q]
 ~~~
 
-### Chứng minh đúng
+### Proof of Correctness
 
-Một index i thuộc khối q. Tổng tiền tố toàn cục chia thành:
-- tổng tất cả phần tử của các khối trước q;
-- tổng những phần tử từ đầu khối q đến i.
+Let index i belong to block q. The global prefix sum splits into:
+- the sum of all elements in blocks preceding q;
+- the sum of elements from the start of block q up to i.
 
-Phần thứ nhất chính là carry; phần thứ hai chính là localPrefix[i]. Do đó:
+The first part is `carry`; the second part is `localPrefix[i]`. Thus:
 
 **`globalPrefix[i]=carryBeforeBlock(q)+localPrefix[i]`**.
 
-Cách tính không thiếu hoặc đếm đôi phần tử.
+No element is dropped or double-counted.
 
-### Khi nào cách hai pha đáng dùng?
+### When Is the Two-Phase Approach Useful?
 
-Dạng hai pha có ích khi muốn **song song hóa local scan**, ghi block totals rồi xử lý offsets, hoặc xử lý dữ liệu trên các chunk khác nhau.
+Two-phase scan is valuable for **parallelizing local scans**, writing block totals then applying offsets, or processing independent chunks out-of-core.
 
-**Không mặc định hai pha tốt hơn streaming một lượt:** nếu chỉ muốn prefix sum tuần tự, một biến `running` cập nhật xuyên khối đã đủ O(N) thời gian, O(1) state và một lần đọc. Bản Java dùng hai pha **để minh họa phụ thuộc liên khối** và cách ghép đúng, không tuyên bố giảm số thao tác so với vòng for đơn giản.
+**Do not assume two phases beat a single-pass stream:** for sequential prefix sum, a single `running` accumulator across elements runs in O(N) time, O(1) state, and one read pass. The Java code uses two phases **to illustrate inter-block dependencies** and offset combining, not to claim fewer operations than a simple loop.
 
-### Tổng tiền tố với overflow
+### Prefix Sums and Overflow
 
-Code dùng `Math.addExact` cho long để phát hiện overflow. Nếu mọi prefix toàn cục nằm trong long nhưng một **local block prefix tạm thời** vượt long rồi sau đó được bù bởi carry âm ở khối trước, chương trình vẫn có thể ném lỗi. Vì vậy hợp đồng demo cần bảo đảm **mọi tổng trung gian mà từng pha tính đều biểu diễn được bằng long**, hoặc dùng BigInteger nếu muốn hỗ trợ toàn bộ miền toán học.
+The code uses `Math.addExact` on `long` to detect overflow. Even if all final global prefixes fit in `long`, if an intermediate **local block prefix** overflows `long` before a negative carry from an earlier block would bring it back in range, `Math.addExact` will still throw. Thus the demo contract assumes **every intermediate sum computed by each phase fits in `long`**, or `BigInteger` must be used for the full mathematical integer domain.
 
-## 14. Cửa sổ trượt và halo giữa các khối
+## 14. Sliding Windows and Halos Across Blocks
 
-Một truy vấn cửa sổ có chiều rộng w≥1:
+A sliding window query of width w≥1 computes:
 
 **`s[i]=a[i]+a[i+1]+...+a[i+w−1]`**,
 
-với `0≤i≤N−w`.
+for `0≤i≤N−w`.
 
-Số output khi w≤N là:
+When w≤N, the output count is:
 
 **`count=N−w+1`**.
 
-Nếu w>N, không có cửa sổ đầy đủ và output là mảng rỗng theo hợp đồng demo.
+If w>N, no full window fits and the output is empty under the demo contract.
 
-### Vì sao mỗi tile output cần halo?
+### Why Does Each Output Tile Need a Halo?
 
-Giả sử ta chia **các chỉ số output** thành khối:
+Suppose we partition **output indices** into blocks:
 
 **`i∈[s,e)`**.
 
-Để tính mọi s[i] trong tile này, cần những phần tử input từ:
+Computing every `s[i]` in this tile requires input elements from:
 
-**`a[s] tới a[e+w−2]`**,
+**`a[s]` through `a[e+w−2]`**,
 
-hay đoạn nửa mở:
+i.e., the half-open interval:
 
 **`input[s,e+w−1)`**.
 
-Vùng output có e−s vị trí, nhưng input tile cần **`(e−s)+(w−1)`** phần tử. **w−1 phần tử cuối là halo bên phải** để những cửa sổ gần biên output vẫn đọc được dữ liệu ở khối kế tiếp.
+The output region has `e−s` positions, while the input tile needs **`(e−s)+(w−1)`** elements. The **trailing w−1 elements form the right halo** so windows near the tile boundary still read data extending into the next block.
 
-### Ví dụ mảng 5 phần tử, w=3, tile output b=2
+### Example: 5-Element Array, w=3, Output Tile b=2
 
 ~~~text
 a = [3, -1, 4, -2, 5]
@@ -556,72 +556,72 @@ s[2] = 4 + (-2) + 5  = 7
 output = [6,1,7]
 ~~~
 
-Với tile output đầu tiên [0,2), ta cần input [0,4), tức [3,−1,4,−2]; hai phần tử **4,−2** giúp tính output vị trí 1. Tile thứ hai [2,3) cần input [2,5), gồm [4,−2,5].
+For the first output tile `[0,2)`, we need input `[0,4)`, i.e., `[3,−1,4,−2]`; the two extra elements **4,−2** compute output index 1. The second tile `[2,3)` needs input `[2,5)`, i.e., `[4,−2,5]`.
 
-Nếu chỉ nạp đúng 2 item input cho tile output đầu rồi tính cả hai cửa sổ, phần s[0]/s[1] sẽ thiếu dữ liệu. Chỉ chia input thành các khối độc lập mà không truyền halo là sai.
+Loading only 2 input items for the first output tile would lack data for `s[0]`/`s[1]`. Splitting input into disjoint chunks without halos produces wrong results.
 
-### Cách tính trong một tile bằng prefix cục bộ
+### Computing Within a Tile via Local Prefix Sums
 
-Với input tile [start,inputEnd), tạo:
+Given input tile `[start,inputEnd)`, compute:
 
 **`localPrefix[0]=0`**,  
 **`localPrefix[j+1]=localPrefix[j]+a[start+j]`**.
 
-Cho output ở vị trí i trong [start,end):
+For output at index i in `[start,end)`:
 
 **`s[i]=localPrefix[(i−start)+w]−localPrefix[i−start]`**.
 
-Do mỗi tile có phần tử cần thiết, công thức đúng tại mọi biên. Code Java thực hiện cách này và chỉ dùng một buffer prefix cục bộ kích thước **`tileOutputSize+w`**.
+Because each tile includes the required halo, this formula is exact at every boundary. The Java code uses this method with a local prefix buffer of size **`tileOutputSize+w`**.
 
-### Phân tích overhead halo
+### Halo Overhead Analysis
 
-Nếu có Q output và tile output size b, số tile khoảng `⌈Q/b⌉`. Mỗi tile đọc khoảng b+w−1 phần tử đầu vào; tổng số phần tử được xem có thể gần:
+With Q outputs and output tile size b, there are roughly `⌈Q/b⌉` tiles. Each tile reads roughly `b+w−1` input elements; total element inspections scale near:
 
 **`O(Q+⌈Q/b⌉·(w−1))`**,
 
-thay vì O(Q) nếu có kỹ thuật **giữ overlap** giữa các tile. Nếu w lớn mà b rất nhỏ, overhead halo có thể đáng kể.
+instead of O(Q) unless **overlap is retained** between tiles. If w is large and b is very small, halo overhead can be substantial.
 
-Với riêng **tổng cửa sổ** tuần tự, công thức rolling sum:
+Specifically for a sequential **window sum**, a rolling sum:
 
 **`nextSum=currentSum−a[i]+a[i+w]`**
 
-cho O(N) thời gian sau khi có cửa sổ đầu tiên, không cần tạo lại toàn bộ halo cho mỗi tile. Cách block-local prefix minh họa **cơ chế chia việc song song/out-of-core** và kiểm biên, không nhất thiết là giải pháp nhanh nhất cho phép toán này.
+takes O(N) time after the first window without rebuilding halos per tile. Block-local prefixes illustrate **parallel/out-of-core work partitioning** and boundary handling, not necessarily the fastest algorithm for plain window sums.
 
-## 15. Halo trong stencil và convolution 2D
+## 15. Halos in 2D Stencils and Convolutions
 
-Với một stencil hai chiều bán kính r:
-- Mỗi output pixel dùng các input trong một vùng phụ thuộc xung quanh (ví dụ kernel (2r+1)×(2r+1)).
-- Tile output b×b cần input rộng khoảng **`(b+2r)×(b+2r)`** ở các tile không sát biên.
-- Những pixel ở r mép phải/trái/trên/dưới là **halo/ghost zone**.
+For a 2D stencil of radius r:
+- Each output pixel depends on a surrounding neighborhood (e.g., a `(2r+1)×(2r+1)` kernel).
+- An output tile `b×b` requires an input region roughly **`(b+2r)×(b+2r)`** for interior tiles.
+- The outer r-pixel border on left/right/top/bottom is the **halo / ghost zone**.
 
-Cần định nghĩa rõ biên toàn ảnh:
+Global boundary rules must be defined explicitly:
 - Zero-padding.
 - Reflect/mirror.
 - Replicate/clamp.
-- Wrap-around (chu kỳ).
-- Chỉ tính valid region.
+- Wrap-around (periodic).
+- Valid region only.
 
-Không được tự cho các giá trị ngoài ảnh bằng 0 nếu bài yêu cầu phản xạ hoặc valid convolution.
+Never default out-of-bounds pixels to 0 if the specification calls for reflection or valid convolution.
 
-### Chi phí tái đọc halo
+### Halo Re-Read Cost
 
-Các tile cạnh nhau có vùng halo chồng lấn. Nếu mỗi tile được tải riêng từ file, một số phần tử input có thể bị đọc nhiều lần. Để tối ưu, giữ các hàng/cột chồng lấn trong buffer, xử lý tile theo thứ tự thuận lợi, hoặc bố trí tile lớn vừa với RAM. Trade-off giữa tăng tile và tăng RAM cần đo.
+Adjacent tiles have overlapping halos. Loading each tile independently from disk re-reads shared border elements. To optimize, retain overlapping rows/columns in buffers, traverse tiles in an advantageous order, or size tiles large enough within RAM. Measure the trade-off between larger tiles and RAM consumption.
 
-### Parallel processing và cập nhật tại chỗ
+### Parallel Processing and In-Place Updates
 
-Nếu stencil mỗi bước cần **dữ liệu ở trạng thái trước bước**, không được cho worker này ghi đè input trong lúc worker khác vẫn cần đọc giá trị cũ. Cần dùng **double buffer** (input và output riêng), đồng bộ theo iteration, hoặc một lịch cập nhật có chứng minh bảo toàn phụ thuộc.
+When each stencil step requires **values from the previous step**, one worker must never overwrite input positions that another worker still needs to read. Use **double buffering** (separate input and output buffers), per-iteration barriers, or a dependency-preserving schedule.
 
-Ví dụ chuyển vị cũng sử dụng output mới để tránh aliasing; nhân ma trận không được tùy tiện cho output C cùng vùng nhớ với A/B nếu thuật toán sẽ làm mất dữ liệu đầu vào.
+Similarly, transposition allocates a separate output to avoid aliasing, and matrix multiplication must never alias output C with A or B when updates would clobber unread inputs.
 
-## 16. Khối cuối không đầy: nguồn lỗi phổ biến nhất
+## 16. Incomplete Trailing Blocks: The Most Common Bug Source
 
-Giả sử N=10 và b=4, các khối phải là:
+Suppose N=10 and b=4; the blocks must be:
 
 **`[0,4),[4,8),[8,10)`**.
 
-Khối cuối chỉ có 2 phần tử. Nếu luôn chạy vòng trong b bước mà không kiểm end, sẽ truy cập index 10/11 ngoài mảng. Nếu chỉ chạy floor(N/b) khối, sẽ **bỏ mất hai phần tử cuối**.
+The final block holds only 2 elements. Running an inner loop for b steps without clamping `end` accesses out-of-bounds indices 10 and 11. Running only `floor(N/b)` blocks **drops the final two elements**.
 
-Cách viết ổn định cho mọi kích thước:
+A safe loop pattern for all sizes:
 
 ~~~text
 start = 0
@@ -631,70 +631,70 @@ while start < N:
     start = end
 ~~~
 
-Công thức `start+min(b,N−start)` còn tránh một trường hợp **overflow int tạm thời** mà biểu thức `min(N,start+b)` có thể gặp nếu start+b vượt giới hạn int. Bản Java dùng dạng này.
+Writing `start+min(b,N−start)` also avoids **transient `int` overflow** that `min(N,start+b)` can suffer when `start+b` exceeds `Integer.MAX_VALUE`. The Java code uses this pattern.
 
-Với ma trận, phải xử lý **cả ba chiều** i,k,j: m,p,n có thể không chia hết cho b và thậm chí bằng 0.
+For matrices, handle **all three dimensions** i, k, j: m, p, and n may not divide evenly by b and may even equal 0.
 
-## 17. Tổ chức dữ liệu ma trận trong Java
+## 17. Matrix Representation in Java
 
-Để kiểm soát locality, demo dùng ma trận dày đặc trong **một mảng `long[]` row-major**:
+To control locality, the demo stores dense matrices in a **single row-major `long[]` array**:
 
 **`data[i·cols+j]`**.
 
-Không dùng mặc định `long[][]` trong hot loop, vì Java array-of-arrays là nhiều object hàng riêng: thuận tiện đọc code nhưng layout toàn ma trận trong heap không nhất thiết là một vùng liên tục duy nhất. `long[]` cho một vùng liên tục và công thức index rõ ràng.
+Avoid defaulting to `long[][]` in hot loops, because a Java array-of-arrays allocates separate row objects: convenient to read, yet not guaranteed to sit contiguously in heap. Flat `long[]` gives a single contiguous region and explicit index arithmetic.
 
-### Lợi ích và giới hạn của flat array
+### Benefits and Limits of Flat Arrays
 
-- Dễ kiểm shape/stride.
-- Dễ duyệt theo hàng.
-- Dễ nối với buffer/file format row-major.
-- Giảm dereference giữa nhiều object hàng.
+- Easy shape/stride validation.
+- Easy row-wise traversal.
+- Maps directly to row-major buffers and file formats.
+- Eliminates per-row pointer indirection.
 
-Nhưng:
-- Java array bị giới hạn bởi kích thước int và thực tế RAM.
-- `rows·cols` có thể overflow int nếu nhân trực tiếp; dùng **`Math.multiplyExact(rows,cols)`**.
-- Bố trí thread có thể gây false sharing nếu nhiều thread ghi các vùng gần nhau trên cùng cache line.
-- Với ma trận cực lớn hoặc sparse, cần cấu trúc khác như memory mapping, chunked arrays, CSR/CSC hoặc lưu file tile.
+However:
+- Java arrays are bounded by `int` indexing and heap RAM.
+- `rows·cols` can overflow `int` if multiplied naively; use **`Math.multiplyExact(rows,cols)`**.
+- Multithreaded writes to adjacent cells on the same cache line can suffer false sharing.
+- Huge or sparse matrices need memory mapping, chunked arrays, CSR/CSC, or tiled file formats.
 
-### Vì sao không cấp mảng bằng số phần tử b² cho toàn ma trận?
+### Why Not Allocate the Whole Matrix Sized as `b²`?
 
-Cây/mảng kết quả có shape m×n thực. Tile chỉ là **phạm vi chỉ số** hoạt động tại một thời điểm, không làm thay đổi shape đầu ra. Nếu dữ liệu vượt RAM, việc cấp C toàn kích thước lại càng không khả thi; phải ghi output từng tile sang file.
+The result matrix has true shape `m×n`. A tile is merely the **active index window** at one time, never changing the output shape. For out-of-RAM data, allocating full C in heap is impossible anyway; output tiles must stream out to files.
 
-## 18. Yêu cầu về độ đúng khi đổi thứ tự phép tính
+## 18. Correctness Requirements When Reordering Operations
 
-### Với số nguyên chính xác
+### Exact Integers
 
-Nhân ma trận dùng các tổng tích; việc nhóm các số nguyên không đổi kết quả nếu không overflow. Bản demo dùng `long` và **`Math.addExact/Math.multiplyExact`** để phát hiện trường hợp không thể biểu diễn kết quả trung gian.
+Matrix multiplication computes sums of products; regrouping integer additions leaves results unchanged absent overflow. The demo uses `long` with **`Math.addExact`/`Math.multiplyExact`** to catch unrepresentable intermediate results.
 
-### Với float/double
+### Float / Double
 
-Thứ tự cộng ảnh hưởng làm tròn; blocked multiply có thể cho kết quả khác phiên bản i-j-k từng bit, nhất là khi dữ liệu có giá trị lớn/nhỏ xen kẽ. Một bộ test số thực phải dùng tiêu chí sai số phù hợp như absolute/relative tolerance và xét trường hợp cancellation/NaN/Inf, chứ không khẳng định `Arrays.equals` luôn đúng.
+Addition order alters rounding; blocked multiplication can differ bit-for-bit from `i-j-k`, especially with mixed huge and tiny magnitudes. Floating-point tests must use appropriate absolute/relative tolerances and check cancellation/NaN/Inf rather than asserting `Arrays.equals`.
 
-### Với phép toán không kết hợp
+### Non-Associative Operations
 
-Không được tùy ý blocking rồi đổi thứ tự nếu phép toán yêu cầu thứ tự nghiêm ngặt hoặc có side effects. Ví dụ tính toán có phụ thuộc trạng thái, đọc/ghi xen kẽ, hoặc phép trừ được nhóm sai có thể ra kết quả khác. **Chặn khối an toàn cần giữ phụ thuộc dữ liệu và ngữ nghĩa phép toán**, không chỉ giới hạn vòng lặp.
+Never arbitrarily block and reorder operations with strict ordering dependencies or side effects. Stateful computations, interleaved reads/writes, or misgrouped subtractions can change results. **Safe blocking must preserve data dependencies and operator semantics**, not merely chop up loops.
 
-### Với lỗi overflow
+### Overflow Behavior
 
-`Math.addExact` ném `ArithmeticException` nếu cộng long vượt miền. Nó giúp tránh im lặng trả kết quả sai nhưng không làm thuật toán có số học vô hạn; với dữ liệu cần độ chính xác lớn hơn long, dùng BigInteger hoặc miền modulo theo yêu cầu.
+`Math.addExact` throws `ArithmeticException` when `long` addition overflows. It prevents silent corruption, though it does not give arbitrary-precision arithmetic; use `BigInteger` or modular arithmetic when larger ranges are required.
 
-Một triển khai có thể đã ghi một phần output trước khi gặp ArithmeticException; chương trình demo không cam kết **atomic rollback** khi xảy ra overflow.
+An out-of-core implementation could already have written partial output before throwing `ArithmeticException`; the demo does not promise **atomic rollback** on overflow.
 
-## 19. Chương trình Java 17+ độc lập
+## 19. Standalone Java 17+ Program
 
-Tệp **`BlockingMatrixArrayDemo.java`** bao gồm bốn phần:
-1. **`multiplyBlocked`:** nhân ma trận chữ nhật theo tile i-k-j, trả một Matrix mới.
-2. **`transposeBlocked`:** chuyển vị theo tile với output mới.
-3. **`prefixBlocked`:** prefix sum theo hai pha local prefix + block offsets.
-4. **`windowSumsBlocked`:** cửa sổ trượt chia theo output tile, tính prefix cục bộ trên input có **halo**.
+File **`BlockingMatrixArrayDemo.java`** includes four parts:
+1. **`multiplyBlocked`:** rectangular matrix multiplication via `i-k-j` tiles, returning a new `Matrix`.
+2. **`transposeBlocked`:** tiled transposition into a new output.
+3. **`prefixBlocked`:** two-phase prefix sum using local prefixes + block offsets.
+4. **`windowSumsBlocked`:** sliding window sums partitioned by output tile, computing local prefixes over input plus **halo**.
 
-Mỗi hàm có một **thuật toán tham chiếu không blocked**:
-- Nhân i-j-k trực tiếp.
-- Chuyển vị toàn ma trận trực tiếp.
-- Prefix cộng một vòng.
-- Cửa sổ tính lại tổng từ đầu cho từng vị trí.
+Each method has an **unblocked reference algorithm**:
+- Direct `i-j-k` multiplication.
+- Direct full-matrix transposition.
+- Single-loop running prefix sum.
+- Per-position direct window sum.
 
-Kiểm thử ngẫu nhiên so mỗi bản blocked với bản tham chiếu trên các shape, kích thước tile và trường hợp biên khác nhau. Không in một số liệu “tăng tốc” chưa benchmark: mục tiêu của chương trình là **đúng và hiểu cách chặn khối**, không giả lập hiệu năng cache.
+Randomized tests compare every blocked implementation against its reference across shapes, block sizes, and edge cases. No unbenchmarked "speedup" claims are printed: the goal is **correctness and understanding blocking**, not simulating cache speed.
 
 ~~~java
 import java.util.Arrays;
@@ -1153,14 +1153,14 @@ public final class BlockingMatrixArrayDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac -encoding UTF-8 BlockingMatrixArrayDemo.java
 java BlockingMatrixArrayDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Blocked multiply 2x3 x 3x2: [[58, 64], [139, 154]]
@@ -1174,341 +1174,341 @@ Invalid tile: rejected
 Randomized reference checks: 45000 PASS
 ~~~
 
-### Giải thích từng dòng kết quả
+### Line-by-Line Output Explanation
 
-**Blocked multiply:** ma trận A 2×3 và B 3×2 cho C 2×2 bằng [[58,64],[139,154]], gồm cả tile k cuối dài 1 khi block size=2.
+**Blocked multiply:** 2×3 A times 3×2 B yields 2×2 C equal to `[[58,64],[139,154]]`, including the length-1 trailing `k` tile when block size=2.
 
-**Blocked transpose:** chuyển vị A cho shape 3×2 và các hàng [1,4], [2,5], [3,6].
+**Blocked transpose:** transposing A gives shape 3×2 with rows `[1,4]`, `[2,5]`, `[3,6]`.
 
-**Blocked prefix:** hai bước local prefix và carry trên dãy [3,−1,4,−2,5] trả đúng [3,2,6,4,9] dù khối cuối chỉ dài 1.
+**Blocked prefix:** two-phase local prefixes and carry on `[3,−1,4,−2,5]` accurately return `[3,2,6,4,9]` even with a length-1 final block.
 
-**Blocked window:** độ rộng 3, output tile size 2: cần halo để trả ba tổng cửa sổ [6,1,7]. Kết quả được tính lại bằng prefix **nội bộ từng tile**, không dùng prefix toàn dãy.
+**Blocked window:** width 3, output tile size 2: requires a halo to return the three window sums `[6,1,7]`. Results are computed via **tile-local** prefixes rather than a global prefix array.
 
-**Zero inner dimension:** nhân shape (2×0)·(0×4) hợp lệ và cho ma trận 2×4 có 8 số 0. Vì có một chiều p=0, không có phép nhân nào diễn ra.
+**Zero inner dimension:** multiplying `(2×0)·(0×4)` is valid and produces a 2×4 matrix of 8 zeros. Since inner dimension p=0, zero multiplications occur.
 
-**Zero-row transpose:** ma trận shape 0×3 có 0 phần tử, nhưng chuyển vị có shape **3×0** chứ không phải 0×0. Lưu shape tách với số phần tử giúp giữ ý nghĩa này.
+**Zero-row transpose:** a 0×3 matrix has 0 elements, yet its transpose has shape **3×0**, not 0×0. Storing shape separately from element count preserves this distinction.
 
-**Invalid shape:** (2×3)·(4×2) không tương thích, ném IllegalArgumentException thay vì âm thầm sửa shape.
+**Invalid shape:** `(2×3)·(4×2)` is incompatible, throwing `IllegalArgumentException` rather than silently altering shapes.
 
-**Invalid tile:** block size 0 không hợp lệ; nếu cho 0, vòng `start=end` không tiến và có thể lặp vô hạn. Vì vậy phải từ chối ngay.
+**Invalid tile:** block size 0 is invalid; permitting 0 would leave `start=end` stalled in an infinite loop. It is rejected immediately.
 
-**Randomized reference checks:** 45.000 lượt so sánh gồm 10.000 lượt nhân ma trận, 12.000 chuyển vị, 15.000 tổng tiền tố và 8.000 cửa sổ. Chỉ in PASS khi mọi cặp kết quả **trùng chính xác** trên những dữ liệu nguyên nhỏ đã chọn.
+**Randomized reference checks:** 45,000 comparisons comprising 10,000 matrix multiplications, 12,000 transpositions, 15,000 prefix sums, and 8,000 sliding windows. Prints PASS only when every pair matches **element-for-element** across the tested small integer datasets.
 
-## 20. Cách kiểm thử một thuật toán blocking
+## 20. How to Test a Blocking Algorithm
 
-Blocking có nhiều vòng lặp chỉ số nên dễ mắc lỗi dù ý tưởng đúng. Để kiểm thử hiệu quả, nên có **thuật toán tham chiếu độc lập không blocking** và bao phủ nhiều ranh giới tile.
+Blocking uses many index loops, making off-by-one bugs easy despite sound logic. Test thoroughly against an **unblocked independent reference algorithm** covering diverse tile boundaries.
 
-### Nhân ma trận
+### Matrix Multiplication
 
-- Mạng kích thước m×p và p×n với m,p,n có thể bằng 0.
-- Kích thước không chia hết block: 2×3 nhân 3×2 với b=2; 7×5 nhân 5×4 với b=3.
-- Block nhỏ hơn, bằng, lớn hơn cả ma trận.
-- Mảng gồm toàn số 0.
-- Mảng có số âm, số dương và nhiều giá trị bằng nhau.
-- Trường hợp một chiều rất nhỏ: 1×p nhân p×1.
-- Trường hợp p=0, output zero.
-- Shape không khớp phải ném lỗi.
+- Shapes m×p and p×n where m, p, n may be 0.
+- Non-divisible dimensions: 2×3 times 3×2 with b=2; 7×5 times 5×4 with b=3.
+- Block size smaller than, equal to, and larger than matrix dimensions.
+- All-zero matrices.
+- Negative, positive, and repeated values.
+- Thin edge shapes: 1×p times p×1.
+- p=0 yielding zero output.
+- Mismatched inner shapes throwing errors.
 
-Oracle: nhân i-j-k độc lập và so **mọi ô** cùng shape, không chỉ checksum.
+Oracle: independent `i-j-k` multiplication comparing **every cell** and shape, not just checksums.
 
-### Chuyển vị
+### Transposition
 
-- Matrix chữ nhật 2×3 và 3×2.
-- Shape 0×n và m×0.
-- Mảng n=1, m=1.
-- Tile cuối không đủ b.
-- Chuyển vị **hai lần** phải khôi phục ma trận gốc, gồm cả shape.
-- Input phải không bị thay đổi nếu API hứa out-of-place.
+- Rectangular 2×3 and 3×2 matrices.
+- Shapes 0×n and m×0.
+- Single-dimension n=1, m=1.
+- Partial final tiles smaller than b.
+- Transposing **twice** must recover the exact original matrix and shape.
+- Inputs must remain unmodified if the API promises out-of-place operation.
 
-### Prefix theo khối
+### Blocked Prefix
 
-- Dãy rỗng và một phần tử.
-- Toàn số âm.
-- Xen kẽ dấu để kiểm carry âm/dương.
+- Empty and single-element arrays.
+- All negative values.
+- Alternating signs testing positive/negative carries.
 - Block size 1.
-- Block size lớn hơn N.
-- N không chia hết b.
+- Block size greater than N.
+- N not divisible by b.
 
-Oracle: quét một lần giữ running sum.
+Oracle: single-pass scan maintaining a running sum.
 
-### Window và halo
+### Windows and Halos
 
-- w=1 (không có halo).
-- w=N (chỉ một output).
-- w>N (output rỗng).
-- Tile output size 1.
-- Tile output size lớn hơn số output.
-- w lớn hơn tile output size, đảm bảo halo có thể dài hơn chính tile.
-- Dãy tăng, giảm hoặc nhiều số âm.
+- w=1 (no halo).
+- w=N (single output).
+- w>N (empty output).
+- Output tile size 1.
+- Output tile size larger than output count.
+- w larger than output tile size, verifying halos longer than the tile itself.
+- Ascending, descending, or negative-heavy arrays.
 
-Oracle: với mỗi output, cộng trực tiếp w phần tử. Nếu ranh giới sai, nó thường lộ ở tile đầu hoặc tile cuối.
+Oracle: for each output position, sum w elements directly. Boundary bugs usually surface in the first or last tile.
 
-### Bộ test độc lập đã chạy
+### Independent Extended Test Run
 
-Một mô hình kiểm thử riêng thực hiện:
-- **12.000** ma trận nhân ngẫu nhiên chữ nhật, mỗi trường hợp so với phép nhân tham chiếu ở **6 block sizes** — **72.000 đối chiếu**.
-- **15.000** ma trận chuyển vị ngẫu nhiên, so với vòng i-j ở **6 block sizes** — **90.000 đối chiếu**.
-- **22.000** dãy prefix, mỗi dãy ở **7 block sizes** — **154.000 đối chiếu**.
-- **18.000** dãy cửa sổ, mỗi dãy ở **6 block sizes** — **108.000 đối chiếu**.
+A separate verification harness ran:
+- **12,000** random rectangular matrix multiplications, each checked against the reference across **6 block sizes** — **72,000 comparisons**.
+- **15,000** random matrix transpositions, checked against `i-j` across **6 block sizes** — **90,000 comparisons**.
+- **22,000** prefix arrays across **7 block sizes** — **154,000 comparisons**.
+- **18,000** window arrays across **6 block sizes** — **108,000 comparisons**.
 
-Tổng **67.000 bộ dữ liệu** và **424.000 lượt đối chiếu độc lập**, tất cả khớp. Đây là kiểm thử tính đúng mô hình trên input nhỏ và vừa, **không chứng minh tính đúng bằng thử nghiệm trên mọi input** và **không đo mức tăng tốc cache/I/O**. Chứng minh phân hoạch bộ ba (i,k,j), công thức chuyển vị và phân rã prefix/halo mới là cơ sở lý thuyết.
+Totaling **67,000 datasets** and **424,000 independent comparisons**, all matching. This tests model correctness on small/medium inputs, **without proving universal correctness by testing alone** and **without measuring cache/I/O speedup**. Mathematical proofs of `(i,k,j)` triple partitioning, transposition indexing, and prefix/halo decomposition remain the theoretical foundation.
 
-## 21. Độ phức tạp chi tiết của bốn phương pháp
+## 21. Detailed Complexity of the Four Methods
 
-| Thuật toán | Phép toán chính | Bộ nhớ ngoài input/output | Điều kiện |
+| Algorithm | Primary operations | Memory beyond input/output | Conditions |
 |---|---|---|---|
-| Nhân ma trận chữ nhật blocked | **`O(mpn)`** | O(1) trong code in-memory không pack tile | Cần lưu A/B/C trong RAM |
-| Chuyển vị ma trận blocked | **`O(mn)`** | O(1) ngoài output mới | Đọc/ghi theo tile |
-| Prefix hai pha blocked | **`O(N)`** | **`O(⌈N/b⌉)`** block totals, ngoài output | Bảo toàn carry |
-| Window sums theo block-local prefix | **`O(Q+⌈Q/b⌉·(w−1))`**, `Q=max(0,N−w+1)` | **`O(min(b,Q)+w)`** scratch, ngoài output | Đọc đủ halo |
+| Blocked rectangular matrix multiply | **`O(mpn)`** | O(1) in-memory without tile packing | Needs A/B/C in RAM |
+| Blocked matrix transpose | **`O(mn)`** | O(1) beyond new output | Tile-by-tile reads/writes |
+| Blocked two-phase prefix | **`O(N)`** | **`O(⌈N/b⌉)`** block totals beyond output | Preserves carry |
+| Block-local prefix window sums | **`O(Q+⌈Q/b⌉·(w−1))`**, `Q=max(0,N−w+1)` | **`O(min(b,Q)+w)`** scratch beyond output | Reads full halo |
 
-**Phân biệt:** các công thức thời gian trên tính theo số bước thuật toán; **I/O complexity** trong mô hình ngoài RAM còn phụ thuộc cách tile được đọc và ghi thành block B. Chương trình Java không đo I/O cấp thiết bị và không dùng external files.
+**Distinction:** the time bounds above count algorithmic steps; **I/O complexity** out-of-RAM additionally depends on how tiles map to B-element block transfers. The Java program measures no device I/O and uses no external files.
 
-### Đánh đổi thời gian/bộ nhớ của window tiles
+### Time/Memory Trade-Off of Window Tiles
 
-Nếu w lớn và b nhỏ, mỗi tile đọc lại w−1 halo và thuật toán có thể chậm hơn rolling sum một lượt. Có thể:
-- Chọn b đủ lớn trong khả năng cache/RAM.
-- Giữ lại overlap giữa các tile thay vì nạp lại.
-- Dùng rolling sum nếu mục tiêu chỉ là tổng cửa sổ tuần tự.
-- Dùng two-dimensional tiling/FFT/convolution chuyên dụng nếu bài toán là xử lý tín hiệu phức tạp.
+If w is large and b is small, every tile re-reads w−1 halo elements, potentially running slower than a single-pass rolling sum. Alternatives:
+- Pick b sufficiently large within cache/RAM limits.
+- Carry overlapping regions across tiles instead of re-reading.
+- Use a rolling sum if only sequential window sums are needed.
+- Use specialized 2D tiling, FFT, or convolution routines for complex signal processing.
 
-Không chọn “blocked” chỉ vì nó có tên hấp dẫn; phải xem **phụ thuộc dữ liệu, tổng lượng I/O và throughput thật**.
+Never choose "blocked" solely because the name sounds fast; analyze **data dependencies, total I/O volume, and real throughput**.
 
-## 22. Đánh giá hiệu năng mà không tự lừa mình
+## 22. Benchmarking Without Fooling Yourself
 
-Một benchmark có ý nghĩa nên so các triển khai trên **cùng dữ liệu** và có kiểm chứng kết quả:
+A meaningful benchmark compares implementations on **identical data** with verified outputs:
 
-1. **Baseline**: thuật toán tham chiếu đúng, không blocked.
-2. **Loop-reordered baseline**: ví dụ nhân i-k-j, giúp tách lợi ích do **đổi thứ tự vòng** khỏi lợi ích do **tiling**.
-3. **Các tile size**: b=8,16,32,64,128 hoặc những giá trị phù hợp machine, cùng kích thước dữ liệu.
-4. **Các shape**: vuông, rất cao/mỏng, rất rộng/thấp, bội số tile và không bội số.
-5. **Các mức dữ liệu**: vừa L1/L2/LLC, vừa RAM nhưng vượt cache, lớn hơn RAM (nếu có xử lý file thực).
-6. **Warm-up JVM/JIT**: chạy đủ trước khi đo để tránh kết luận từ compilation/cold start.
-7. **Ngăn loại bỏ phép tính**: tiêu thụ checksum hoặc kiểm output sau khi chạy, tránh benchmark chỉ đo vòng lặp không có tác dụng.
-8. **Nhiều lần chạy**: median/percentiles, sai số và thứ tự thực thi thay đổi để giảm tác động hệ thống.
-9. **Ghi môi trường**: CPU, core count, heap size, GC, Java version, cache, SSD, file system, thread count.
-10. **Đo riêng**: throughput phép nhân, cache misses (nếu có profiler), số page faults, bytes read/written, IOPS và latency khi out-of-core.
+1. **Baseline**: correct unblocked reference algorithm.
+2. **Loop-reordered baseline**: e.g., `i-k-j` multiply, separating gains from **loop order** vs. **tiling**.
+3. **Multiple tile sizes**: b=8, 16, 32, 64, 128 or machine-appropriate values across data sizes.
+4. **Multiple shapes**: square, tall/thin, wide/short, multiples of b, and non-multiples.
+5. **Data scales**: fitting in L1/L2/LLC, fitting in RAM beyond cache, and exceeding RAM (with real file I/O).
+6. **JVM/JIT warm-up**: run enough warmup iterations to avoid measuring cold compilation.
+7. **Prevent dead-code elimination**: consume checksums or validate outputs post-run so the compiler does not optimize loops away.
+8. **Repeated trials**: report medians/percentiles, variance, and randomize run order to reduce system drift.
+9. **Document environment**: CPU, cores, heap size, GC, Java version, caches, SSD, filesystem, thread count.
+10. **Separate metrics**: arithmetic throughput, cache misses (via profiler), page faults, bytes read/written, IOPS, and out-of-core latency.
 
-### Không dùng Stopwatch một lần cho kết luận “x nhanh gấp 20 lần”
+### Do Not Use One Stopwatch Run to Claim "20× Speedup"
 
-Một lần chạy có thể bị ảnh hưởng bởi cold cache, GC, OS page cache, turbo boost, scheduler và quá trình khác. Với dữ liệu nhỏ, overhead `System.nanoTime()` và setup có thể chiếm phần đáng kể. Khi đo file I/O, phải nói rõ **cold-cache** hay **warm-cache**, và không tự gọi file lớn hơn RAM là benchmark “truy cập đĩa thật” nếu OS cache vẫn có thể giữ phần lớn dữ liệu.
+A single run is skewed by cold caches, GC, OS page cache, turbo boost, OS scheduling, and background jobs. On small inputs, `System.nanoTime()` and setup overhead can dominate. When measuring file I/O, distinguish **cold-cache** vs. **warm-cache**, and never call a file larger than RAM a "true disk benchmark" if the OS page cache retains most of the file.
 
-### Phân biệt throughput và latency
+### Distinguish Throughput from Latency
 
-Blocking có thể tăng **throughput** bằng cách xử lý nhiều item trong một batch, nhưng đôi khi tăng **latency** của item đầu tiên do đợi gom đủ block. Trong streaming thời gian thực, có thể cần block nhỏ hơn hoặc cơ chế flush theo thời gian.
+Blocking can boost **throughput** by batching work, yet sometimes increases **latency** to the first output item while waiting for a full block. Real-time streaming may need smaller blocks or time-based flushing.
 
-## 23. Tránh dữ liệu bị ghi đè hoặc aliasing
+## 23. Avoiding Overwriting or Aliasing Data
 
-Một tối ưu bằng tile có thể vô tình ghi ra vùng đang được phép tính khác sử dụng:
+Tile optimizations can accidentally write over memory still needed by another computation:
 
-- **Matrix multiplication:** nếu C trùng data array với A hoặc B, các cập nhật của C có thể phá dữ liệu đầu vào chưa được đọc; cần output riêng hoặc thuật toán in-place có chứng minh cụ thể.
-- **Transpose:** với output riêng thì đơn giản; in-place rectangular transpose cần quản lý hoán vị index hoặc buffer phụ.
-- **Prefix:** nếu output dùng cùng array với input, hai pha phải phân tích xem dữ liệu gốc còn cần cho các block khác hay không. Mã demo chọn output mới, không chấp nhận aliasing.
-- **Stencil:** đọc dữ liệu “thời điểm trước” và ghi “thời điểm sau” cần double buffering hoặc lịch phù hợp.
-- **Parallel blocks:** mỗi worker nên ghi một vùng output riêng hoặc dùng đồng bộ nếu có phần overlap thật sự.
+- **Matrix multiplication:** if C aliases A or B's backing array, C updates corrupt unread input entries; use separate output or a proven in-place algorithm.
+- **Transpose:** separate output is simple; in-place rectangular transposition requires index-cycle permutations or auxiliary buffers.
+- **Prefix:** if output shares input's array, both phases must check whether original input values are still needed elsewhere. The demo allocates fresh output, disallowing aliasing.
+- **Stencil:** reading "previous step" and writing "next step" needs double buffering or a valid schedule.
+- **Parallel blocks:** each worker should own disjoint output regions or synchronize properly on shared overlaps.
 
-Nếu hai worker cùng ghi một ô C[i,j] khi nhân tile theo k0 khác nhau, sẽ có **data race**. Một cách chia song song an toàn là mỗi worker sở hữu một **tile output C riêng**, và cộng tuần tự các k tile trong worker đó; hoặc dùng reduction có đồng bộ đã thiết kế.
+If two threads write to the same `C[i,j]` across different `k0` tiles, a **data race** occurs. A clean parallel decomposition assigns each worker its own **C output tiles**, iterating sequentially over `k` inside that worker, or uses synchronized reductions.
 
-## 24. Chặn khối và xử lý ngoài bộ nhớ trên Java
+## 24. Blocking and Out-of-Memory Processing in Java
 
-### Khi dùng stream/file
+### When Using Streams/Files
 
-Một pipeline ngoài RAM có thể:
-- Đọc input theo một buffer ByteBuffer hữu hạn, không gọi `Files.readAllBytes` cho file rất lớn.
-- Định nghĩa rõ `blockBytes` và số phần tử `elementCount`.
-- Decode dữ liệu theo endianness đúng; kiểm số byte thực tế đọc.
-- Xử lý trong RAM rồi ghi kết quả theo buffer.
-- Giữ một **carry** giữa các block với prefix/scan.
-- Giữ **halo** ở biên các block đối với cửa sổ/stencil.
-- Cân nhắc direct buffer/off-heap khi đo thấy có lợi, nhưng kiểm dung lượng bộ nhớ ngoài heap và GC.
-- Ghi metadata để khôi phục shape, dimensions và index.
+An out-of-RAM pipeline typically:
+- Reads inputs through a bounded `ByteBuffer`, never calling `Files.readAllBytes` on huge files.
+- Defines `blockBytes` and `elementCount` explicitly.
+- Decodes with consistent endianness and verifies actual bytes read.
+- Processes in RAM and writes outputs via buffers.
+- Carries a **running carry** across blocks for prefix/scans.
+- Retains **halos** at block boundaries for windows/stencils.
+- Considers direct/off-heap buffers when benchmarks justify them, budgeting off-heap and GC carefully.
+- Persists metadata to recover shapes, dimensions, and indices.
 
-### Short reads và short writes
+### Short Reads and Short Writes
 
-Với Java `FileChannel.read(ByteBuffer)` hoặc `write(ByteBuffer)`, một lần gọi **không luôn đảm bảo** đã đọc/ghi hết toàn bộ buffer được yêu cầu. Code thực tế cần vòng lặp cho tới khi đủ byte hoặc gặp EOF/lỗi theo hợp đồng.
+With Java `FileChannel.read(ByteBuffer)` or `write(ByteBuffer)`, a single call is **not guaranteed** to transfer the entire requested buffer. Real code must loop until all bytes transfer or EOF/error occurs per contract.
 
-Một tile được yêu cầu 32 KiB nhưng chỉ nhận 16 KiB không thể coi như “tile cuối” nếu file còn dữ liệu và short read chỉ là tình huống tạm thời. Phải phân biệt **end-of-file thực** với **đọc chưa đủ**.
+Receiving 16 KiB on a 32 KiB tile read cannot be treated as "the final tile" if the file continues and a transient short read occurred. Distinguish **true EOF** from **partial transfers**.
 
-### Định dạng file và shape
+### File Format and Shape
 
-Nếu file lưu long row-major:
-- Địa chỉ byte của phần tử A[i,j] theo data offset có dạng `base+8·(i·cols+j)`, với dữ liệu little/big endian được quy định.
-- Cần kiểm offset nhân không overflow long.
-- Khi đọc tile hình chữ nhật, không được nhầm b hàng mỗi hàng b phần tử với một đoạn b² liên tiếp.
-- Nếu có compression, một random tile có thể phải giải nén cả block nén; layout lại ảnh hưởng mạnh đến chi phí.
+For row-major `long` files:
+- Byte offset of `A[i,j]` from `base` is `base+8·(i·cols+j)` under a documented big/little-endian layout.
+- Guard against `long` multiplication overflow when computing offsets.
+- When reading rectangular tiles, do not mistake b rows of b elements each for one contiguous `b²` slice.
+- With compression, accessing one random tile may decompress an entire compressed block; layout strongly affects cost.
 
-### Dữ liệu thực không vừa RAM
+### Data Truly Exceeding RAM
 
-Nếu A/B/C trên heap cộng lại vượt RAM, hệ thống có thể rơi vào paging liên tục, GC pressure hoặc lỗi cấp phát. Đó **không phải** một chiến lược out-of-core hiệu quả. Cần chủ động giới hạn buffer/heap và quản lý file tiles như mục 9.
+If heap-allocated A, B, and C together exceed RAM, the JVM suffers thrashing, heavy GC pressure, or allocation failures. That is **not** an effective out-of-core strategy. Explicitly cap buffers/heap and manage file-backed tiles as in section 9.
 
-## 25. Lựa chọn b theo đặc điểm xử lý
+## 25. Choosing b Based on Workload Characteristics
 
-### Bài ma trận rất nhỏ
+### Very Small Matrices
 
-Nếu mọi thứ vừa L1, thêm nhiều lớp for tile có thể làm code chậm hơn. Cần benchmark trên kích thước thật; đôi khi loop i-k-j hoặc thư viện tối ưu đã đủ.
+If everything fits in L1, adding tile loops can slow execution. Benchmark on real sizes; simple `i-k-j` loops or tuned libraries may suffice.
 
-### Bài ma trận lớn trên CPU
+### Large Matrices on CPU
 
-Xét:
+Consider:
 - Packed panels.
 - Vectorization.
-- Multi-level blocking theo L1/L2/LLC.
-- Khởi tạo/giữ accumulator C trong registers hoặc tile nhỏ.
-- Tối ưu b_i,b_j,b_k riêng.
-- Chia output tiles cho các thread để tránh ghi đè.
-- BLAS/Java Vector API/native library khi phù hợp và được phép.
+- Multi-level blocking across L1/L2/LLC.
+- Keeping C accumulators in registers or tiny tiles.
+- Tuning `b_i,b_j,b_k` separately.
+- Partitioning output tiles across threads to avoid write contention.
+- BLAS, the Java Vector API, or native libraries when appropriate and permitted.
 
-### Bài ngoài RAM
+### Out-of-RAM Workloads
 
-Xét:
-- RAM ngân sách để chứa tile và buffer.
-- Block I/O B, kích thước page/stripe.
-- File layout tiled hay row-major.
-- Số lần phải đọc A/B panel.
-- Giữ C tile xuyên các k blocks.
-- Số IOPS do đọc nhiều đoạn nhỏ; latency.
-- Double buffering và async I/O.
-- Checkpoint/resume cho job dài.
+Consider:
+- RAM budget for tiles and buffers.
+- I/O block B, page/stripe size.
+- Tiled vs. row-major file layout.
+- How often A/B panels must be re-read.
+- Retaining C tiles across `k` blocks.
+- IOPS from small slice reads and latency.
+- Double buffering and async I/O.
+- Checkpointing/resume for long jobs.
 
-### Dãy có phụ thuộc cục bộ
+### Locally Dependent Sequences
 
-Nếu mỗi output cần w item liên tiếp, kích thước input tile là outputTile+w−1. Tăng b giúp giảm tỷ lệ overhead halo:
+If each output depends on w consecutive items, input tile size is `outputTile+w−1`. Growing b shrinks the fractional halo overhead:
 
-**`overheadFraction≈(w−1)/b`** cho tile đầy.
+**`overheadFraction≈(w−1)/b`** for full tiles.
 
-Nhưng b lớn tốn buffer hơn và có thể vượt cache. Nếu w≫b, thuật toán window tile với halo lặp lại nhiều dữ liệu; cân nhắc rolling computation hoặc giữ overlap.
+Yet large b needs bigger buffers and may spill out of cache. When `w≫b`, tiled windows repeatedly re-read halos; consider rolling computations or preserving overlaps.
 
-## 26. Những lỗi thường gặp
+## 26. Common Mistakes
 
-1. **Nhầm cache tiling trên ba mảng RAM với thuật toán ngoài bộ nhớ thực sự**.
-2. **Nói blocking giảm nhân ma trận O(n³) xuống O(n²)** chỉ vì ít cache misses.
-3. **Quên cộng dồn C qua mọi k tile**; ghi đè C sau mỗi k block.
-4. **Chỉ chạy floor(N/b) tile**, bỏ khối cuối không đầy.
-5. **Tự cộng b vào start mà không xét overflow int** ở kích thước rất lớn.
-6. **Dùng sai shape m×p·p×n** hoặc không kiểm inner dimensions.
-7. **Chỉ test m=p=n chia hết b**, bỏ lỗi chữ nhật và biên.
-8. **Nhầm row-major index i·cols+j với j·rows+i** ở ma trận không chuyển vị.
-9. **Dùng cùng một index công thức cho A và Aᵀ** khiến transpose sai.
-10. **Chuyển vị in-place rectangular bằng cách chỉ đổi metadata** mà không đổi array.
-11. **Cho C alias với A/B khi nhân**, phá phần tử chưa đọc.
-12. **Bỏ qua khả năng dữ liệu B/C truy cập stride lớn** khi chỉ đổi loop bên ngoài.
-13. **Lựa chọn b bằng cảm giác**, không xét working set/cache/page.
-14. **Chọn b sao cho 3b²s bằng toàn bộ cache** và không chừa không gian cho dữ liệu khác.
-15. **Nghĩ tile b×b luôn liên tục trong file row-major**, trong khi gồm nhiều đoạn hàng.
-16. **Đọc một tile từ file chỉ bằng một read(b²)** khi layout không tiled.
-17. **Không phân biệt page size B và tile dimension b**, dùng sai đơn vị.
-18. **Đếm phép cộng CPU thay cho số block I/O** khi phân tích external-memory.
-19. **Cho mỗi lần FileChannel.read phải trả đủ requested bytes**.
-20. **Không kiểm EOF, short read/write và endianness** khi đọc file binary.
-21. **Coi memory mapping tự động tối ưu locality** bất kể access pattern.
-22. **Không lưu shape khi dữ liệu có chiều 0**, làm mất thông tin 0×n hay m×0.
-23. **Bỏ qua overflow rows·cols** và cấp phát mảng kích thước âm.
-24. **Dùng int cho tổng tích rất lớn**, tạo overflow âm thầm.
-25. **Dùng Math.addExact nhưng tuyên bố có rollback atomic** sau ngoại lệ.
-26. **Dùng double mà bắt kết quả blocked bằng exact bits của baseline** trên mọi input.
-27. **Đổi thứ tự các phép toán có phụ thuộc hoặc không kết hợp** mà không phân tích.
-28. **Chặn khối prefix nhưng không cộng carry của các khối trước**.
-29. **Cộng carry sau khi đã cập nhật blockTotal bằng prefix toàn cục**, vô tình cộng lặp.
-30. **Không reset local running khi bắt đầu khối prefix mới** trong phương pháp hai pha.
-31. **Cho hai pha prefix luôn nhanh hơn streaming một lượt**.
-32. **Tính cửa sổ ở biên tile nhưng không nạp halo**.
-33. **Đọc halo theo w thay vì w−1**, có thể thừa một vị trí hoặc vượt mảng.
-34. **Kết thúc input tile ở end+w thay vì end+w−1** trong đoạn nửa mở.
-35. **Chỉ test window w nhỏ hơn tile**, bỏ ca halo lớn hơn tile.
-36. **Không tính lại halo overhead khi b rất nhỏ/w rất lớn**.
-37. **Cho blocked window luôn O(N)** bất kể b,w**, dù có tái đọc nhiều halo.
-38. **Gọi một out-of-core scan O(N/B) phép toán CPU** — chỉ là số block I/O lý tưởng.
-39. **Không xét tile reads qua nhiều hàng gây seek** khi lưu file row-major.
-40. **Cho buffer tile b² đủ cho cả A/B/C và metadata**, bỏ chi phí phụ.
-41. **Chia output C theo k block giữa các thread mà không đồng bộ**, tạo race.
-42. **Cho worker stencil ghi đè input của worker khác**, sai phụ thuộc thời gian.
-43. **Không tính chi phí đóng gói/giải nén tile**, benchmark thiếu phần đáng kể.
-44. **Benchmark một lần không warm-up JVM**, kết luận tốc độ thiếu đáng tin.
-45. **So cold-cache baseline với warm-cache blocked**, đo không công bằng.
-46. **So checksum mà không so shape/nội dung**, bỏ bug hoán vị chỉ số.
-47. **Tưởng O(1) scratch của in-memory tiled đồng nghĩa O(1) RAM tổng**, quên A/B/C vẫn ở heap.
-48. **Bỏ qua local buffer + output allocation của window/prefix**.
-49. **Chọn b lớn hơn dữ liệu và tin rằng luôn tăng tốc**.
-50. **Tự áp cận I/O n³/(B√M) vào mọi nhân ma trận và mọi thuật toán**, không nêu giả thiết.
-51. **Không kiểm trường hợp p=0 khi nhân**, trả shape sai hoặc truy cập không tồn tại.
-52. **Không kiểm tile size 0/âm**, có thể gây vòng lặp không tiến.
-53. **Không xác định input toàn bộ có fit RAM hay không**, chọn sai kiến trúc.
-54. **Không phân biệt throughput với latency** khi dùng blocking trong streaming.
-55. **Không đo bytes read/written/IOPS khi mục tiêu là tối ưu ngoài bộ nhớ**.
-56. **Không giữ ownership của output tile khi đa luồng**, tạo false sharing hoặc data race.
-57. **Sử dụng buffered stream nhưng vẫn gọi read() từng phần tử không cần thiết**, overhead lớn.
-58. **Cho rằng nhiều block nhỏ luôn tốt** mà bỏ overhead scheduling/file I/O.
-59. **Không dùng thuật toán oracle khác cấu trúc**, có thể lặp cùng bug.
-60. **Tuyên bố speedup từ phép đếm mà chưa benchmark trên thiết bị thật**.
+1. **Confusing cache tiling on three RAM arrays with a real external-memory algorithm**.
+2. **Claiming blocking cuts `O(n³)` matrix multiplication down to `O(n²)`** merely due to fewer cache misses.
+3. **Forgetting to accumulate C across all k tiles**; overwriting C after each k block.
+4. **Running only `floor(N/b)` tiles**, dropping partial trailing blocks.
+5. **Adding b to `start` without guarding against `int` overflow** at huge sizes.
+6. **Mixing up `m×p · p×n` shapes** or skipping inner-dimension checks.
+7. **Testing only `m=p=n` divisible by b**, missing rectangular and edge bugs.
+8. **Confusing row-major `i·cols+j` with `j·rows+i`** on untransposed matrices.
+9. **Using the same indexing formula for A and `Aᵀ`**, corrupting transposition.
+10. **Attempting in-place rectangular transpose by swapping metadata** without permuting data.
+11. **Aliasing C with A or B during multiplication**, overwriting unread elements.
+12. **Ignoring huge stride on B or C** when reordering only outer loops.
+13. **Picking b by guesswork** without considering working set, cache, or pages.
+14. **Picking b so `3b²s` fills 100% of cache**, leaving zero room for other data.
+15. **Assuming a `b×b` tile is contiguous in a row-major file**, when it spans b row slices.
+16. **Reading a tile from a non-tiled file via a single `read(b²)`**.
+17. **Confusing I/O page size B with tile dimension b**, mixing units.
+18. **Counting CPU additions instead of block I/Os** in external-memory analysis.
+19. **Assuming every `FileChannel.read` returns all requested bytes**.
+20. **Omitting checks for EOF, short reads/writes, and endianness** on binary files.
+21. **Assuming memory mapping optimizes locality automatically** regardless of access pattern.
+22. **Omitting shape metadata when dimensions can be 0**, losing `0×n` vs. `m×0`.
+23. **Ignoring `rows·cols` overflow**, allocating negative-sized arrays.
+24. **Using `int` for large dot products**, causing silent overflow.
+25. **Using `Math.addExact` while claiming atomic rollback** on exceptions.
+26. **Requiring blocked `double` outputs to match baseline bit-for-bit** on all inputs.
+27. **Reordering dependent or non-associative operations** without analysis.
+28. **Blocking prefix sums while forgetting carries from earlier blocks**.
+29. **Adding carry after computing block totals from global prefixes**, double-adding carries.
+30. **Forgetting to reset local `running` at each prefix block** in two-phase scans.
+31. **Claiming two-phase prefix always beats a single-pass stream**.
+32. **Computing window tiles at boundaries without loading the halo**.
+33. **Reading a halo of w instead of w−1**, over-reading by one or hitting out-of-bounds.
+34. **Ending the input tile at `end+w` instead of `end+w−1`** in half-open intervals.
+35. **Testing only `w < tile`**, missing cases where the halo exceeds tile size.
+36. **Ignoring halo overhead when b is tiny or w is huge**.
+37. **Claiming blocked windows are always O(N)** regardless of b and w, despite halo re-reads.
+38. **Calling an out-of-core scan "O(N/B) CPU operations"**—it is an ideal block I/O count.
+39. **Ignoring multi-row tile reads causing seeks** in row-major files.
+40. **Assuming a `b²` tile buffer covers A/B/C and metadata**, omitting overhead.
+41. **Splitting C across k blocks among threads without synchronization**, causing data races.
+42. **Letting stencil workers overwrite another worker's inputs**, breaking step dependencies.
+43. **Omitting tile packing/unpacking costs**, skewing benchmarks.
+44. **Benchmarking once without JVM warm-up**, yielding unreliable timings.
+45. **Comparing a cold-cache baseline against a warm-cache blocked run**, creating unfair measurements.
+46. **Comparing checksums instead of shapes and values**, missing index-swap bugs.
+47. **Treating O(1) scratch in in-memory tiling as O(1) total RAM**, forgetting A/B/C on heap.
+48. **Ignoring local buffers and output allocations for windows/prefixes**.
+49. **Choosing b larger than the data and assuming speedup**.
+50. **Blindly applying `n³/(B√M)` to every matrix multiply and algorithm** without stating assumptions.
+51. **Not testing `p=0` in multiplication**, returning wrong shapes or invalid accesses.
+52. **Not rejecting `0` or negative tile sizes**, risking non-advancing loops.
+53. **Failing to check whether full input fits in RAM**, choosing the wrong architecture.
+54. **Confusing throughput and latency** when using blocking in streaming.
+55. **Not measuring bytes read/written and IOPS** when optimizing for external memory.
+56. **Not preserving output-tile ownership in multithreading**, causing false sharing or races.
+57. **Wrapping a buffered stream yet still calling unnecessary per-element `read()`**, adding overhead.
+58. **Assuming many tiny blocks are always better**, ignoring scheduling and file I/O overhead.
+59. **Not using a structurally independent oracle**, potentially duplicating the same bug.
+60. **Claiming speedups from operation counts without real-device benchmarks**.
 
-## 27. Bài tập tự luyện
+## 27. Practice Exercises
 
-**Bài 1 — Stride row-major.** Với `long[]` mô tả ma trận 1024×4096, tính chênh lệch byte của hai ô kề hàng và hai ô kề cột. Vì sao duyệt theo hàng có lợi?
+**Exercise 1 — Row-Major Stride.** For a `long[]` representing a 1024×4096 matrix, compute the byte offset between row-adjacent cells and column-adjacent cells. Why is row traversal advantageous?
 
-**Bài 2 — Loop order.** Viết nhân ma trận i-j-k và i-k-j. So sánh những phần tử A/B/C được đọc liên tục trong hai cách.
+**Exercise 2 — Loop Order.** Write `i-j-k` and `i-k-j` matrix multiplication. Compare which elements of A, B, and C are read contiguously in each version.
 
-**Bài 3 — Tile multiply.** Với A 2×3 và B 3×2 ở mục 6, tile=2, ghi đóng góp vào C sau k tile [0,2) rồi sau [2,3). Kiểm [[58,64],[139,154]].
+**Exercise 3 — Tile Multiply.** For A 2×3 and B 3×2 from section 6 with `tile=2`, trace contributions to C after `k` tile `[0,2)` and then `[2,3)`. Verify `[[58,64],[139,154]]`.
 
-**Bài 4 — Rectangular.** Tạo A 7×5, B 5×4, chọn b=3, liệt kê tất cả i0/k0/j0 và độ dài tile cuối.
+**Exercise 4 — Rectangular.** Construct A 7×5 and B 5×4, pick b=3, and list all `i0`/`k0`/`j0` intervals plus trailing tile lengths.
 
-**Bài 5 — Identity zero inner.** Tính shape/kết quả của (2×0)·(0×4) và chuyển vị 0×3. Vì sao chỉ lưu data.length không đủ để suy shape?
+**Exercise 5 — Zero Inner Identity.** Compute shape and values of `(2×0)·(0×4)` and transpose of `0×3`. Why is `data.length` alone insufficient to reconstruct shape?
 
-**Bài 6 — Chuyển vị.** Với A 2×3, tự tính index của A[1,2] và T[2,1] trong hai mảng flat row-major. Kiểm cùng giá trị 6.
+**Exercise 6 — Transposition.** For A 2×3, compute flat row-major indices of `A[1,2]` and `T[2,1]`. Verify both hold 6.
 
-**Bài 7 — RAM budget.** Với bộ nhớ cache ngân sách 48 KiB, phần tử double 8 byte, ước lượng b lớn nhất sao cho ba tile b×b chiếm không quá 70% ngân sách. Tại sao b tính được chỉ là điểm bắt đầu benchmark?
+**Exercise 7 — RAM Budget.** With a 48 KiB cache budget and 8-byte `double` elements, estimate the largest b so three `b×b` tiles use ≤70% of the budget. Why is this b only a benchmark starting point?
 
-**Bài 8 — I/O scan.** Với N=10⁸ phần tử và một I/O block B=4096 phần tử, tính số block lý tưởng cho một lượt quét và phân biệt với số phép toán CPU.
+**Exercise 8 — I/O Scan.** With N=10⁸ elements and an I/O block of B=4096 elements, compute ideal block transfers for one scan and distinguish from CPU operations.
 
-**Bài 9 — Out-of-core.** Giả sử A/B/C không vừa RAM, chỉ có RAM cho ba tile b×b. Viết pseudocode đọc tile và ghi Ctile sau khi cộng đủ k blocks.
+**Exercise 9 — Out-of-Core.** Suppose A/B/C exceed RAM, with RAM enough for three `b×b` tiles. Write pseudocode reading tiles and writing `Ctile` after accumulating all k blocks.
 
-**Bài 10 — File layout.** Chứng minh tile 4×4 trong ma trận row-major 1000 cột không phải một đoạn 16 phần tử liên tiếp, trừ khi format file được tile hóa.
+**Exercise 10 — File Layout.** Prove that a 4×4 tile in a 1000-column row-major matrix is not a contiguous 16-element slice unless the file uses a tiled format.
 
-**Bài 11 — Prefix.** Chia [3,−1,4,−2,5] thành tile b=2, tính local prefix, blockTotal và carry rồi ghép thành [3,2,6,4,9].
+**Exercise 11 — Prefix.** Split `[3,−1,4,−2,5]` into tiles of b=2, compute local prefixes, `blockTotal`, and `carry`, and combine into `[3,2,6,4,9]`.
 
-**Bài 12 — Window halo.** Với N=10,w=4,outputTile=3, liệt kê mỗi block output [s,e) và input [s,e+w−1). Đếm số lần dữ liệu input bị đọc nếu không giữ overlap.
+**Exercise 12 — Window Halo.** With N=10, w=4, `outputTile=3`, list each output block `[s,e)` and input range `[s,e+w−1)`. Count total input reads if overlap is not retained.
 
-**Bài 13 — Stencil 2D.** Với kernel 5×5, bán kính r=2 và output tile 32×32, ước lượng kích thước vùng input cần đọc cho tile ở giữa ảnh.
+**Exercise 13 — 2D Stencil.** With a 5×5 kernel (radius r=2) and 32×32 output tile, estimate the input region needed for an interior tile.
 
-**Bài 14 — Alias.** Cho ví dụ nhân ma trận C cùng array với A làm output sai vì một phần tử A bị ghi đè trước khi dùng xong.
+**Exercise 14 — Alias.** Give an example where `C` sharing an array with `A` during multiplication produces wrong output because an A entry is overwritten before reuse.
 
-**Bài 15 — Overflow.** Nếu mỗi phần tử có trị tuyệt đối 10⁹ và p=10⁵, ước lượng cận tổng độ lớn một ô C và kiểm long có đủ không.
+**Exercise 15 — Overflow.** If each entry has magnitude `10⁹` and `p=10⁵`, bound a cell sum in C and check whether `long` suffices.
 
-**Bài 16 — Floating point.** Tạo ma trận có các số rất lớn/nhỏ đối dấu, so i-j-k với blocked trên double. Vì sao kết quả có thể khác một vài bit?
+**Exercise 16 — Floating Point.** Create a matrix mixing huge opposite-sign numbers with tiny numbers, and compare `i-j-k` vs. blocked on `double`. Why can bits differ?
 
-**Bài 17 — Benchmark.** Đo nhiều lần b∈{8,16,32,64} trên ma trận 64×64, 512×512 và 2048×2048, có warm-up và output validation. Ghi thời gian median, throughput và heap usage.
+**Exercise 17 — Benchmark.** Measure repeated runs for `b∈{8,16,32,64}` on 64×64, 512×512, and 2048×2048 matrices with warm-up and output validation. Record median time, throughput, and heap usage.
 
-**Bài 18 — Parallel tiles.** Thiết kế phân chia theo output Ctile cho nhiều thread để không có hai thread cùng ghi một ô C.
+**Exercise 18 — Parallel Tiles.** Partition C output tiles across threads so no two threads ever write the same C cell.
 
-**Bài 19 — Nâng cấp ra file.** Thiết kế cách đọc tile row-major bằng FileChannel, ghi rõ offsets/short reads/endianness và kiểm đúng trên một file test nhỏ.
+**Exercise 19 — Scaling to Files.** Design `FileChannel` row-major tile reading, specifying offsets, short reads, and endianness, and verify on a small test file.
 
-**Bài 20 — Halo overhead.** So chi phí blocked window với rolling sum khi w=1000,b=32 và khi w=3,b=1024. Trường hợp nào hợp lý để giữ overlapping input giữa các tile?
+**Exercise 20 — Halo Overhead.** Compare blocked window cost against rolling sum for `w=1000,b=32` vs. `w=3,b=1024`. When does retaining overlapping input between tiles make sense?
 
-## 28. Checklist chọn blocking trong thực tế
+## 28. Checklist for Choosing Blocking in Practice
 
-- Đã xác định chính xác **đơn vị đo khối** (elements, byte, cache line, page)?
-- Có biết mảng/ma trận lưu **row-major, column-major hay tiled**?
-- Đã tính **stride** của các truy cập nóng?
-- Đã phân biệt **cache tiling trên RAM** với **out-of-core file processing**?
-- Có biết ngân sách memory M và I/O block B trong mô hình đang dùng?
-- Cần giữ A/B/C tile hoặc input/output/halo trong RAM đến bao giờ?
-- Đã chọn tile size sao cho working set vừa cache/buffer mà vẫn có headroom?
-- Nếu nhân ma trận, có cộng dồn đủ **mọi k tile** vào C?
-- Có đảm bảo một bộ ba (i,k,j) được xét đúng một lần?
-- Có hỗ trợ shape ma trận **chữ nhật** và chiều bằng 0?
-- Có xử lý khối cuối bằng min thay vì bỏ hoặc truy cập vượt biên?
-- Có khởi tạo C đúng và tránh aliasing với A/B?
-- Nếu chuyển vị, có dùng index `j·m+i` cho output?
-- Nếu prefix theo khối, đã ghép carry từ **tất cả khối trước**?
-- Nếu window/stencil, có đọc đủ **halo** và định nghĩa biên?
-- Có tính overhead đọc lại halo theo w và b?
-- Có đủ kiểu số và chính sách overflow/precision?
-- Nếu dữ liệu ngoài RAM, đã có **readTile/writeTile thực** và file layout phù hợp?
-- Đã xử lý short reads/writes, EOF, alignment, endian và lỗi I/O?
-- Có tránh race nếu các worker xử lý tile song song?
-- Có oracle không blocked để so **toàn bộ output**?
-- Có test b=1, b>dimensions, n=0, n=1, mọi tile cuối và width>N?
-- Có benchmark đúng warm-up, nhiều lần, cùng input và có validation?
-- Có đo cache/I/O khi mục tiêu là giảm transfer thay vì chỉ đếm phép cộng?
-- Có chọn đơn giản hơn (loop reorder, rolling sum, streaming carry) khi nó đã tốt?
+- Have exact **block units** (elements, bytes, cache lines, pages) been defined?
+- Do you know whether arrays/matrices are **row-major, column-major, or tiled**?
+- Have you computed **strides** of hot accesses?
+- Have you distinguished **in-RAM cache tiling** from **out-of-core file processing**?
+- Do you know memory budget M and I/O block B in your model?
+- How long must A/B/C tiles or input/output/halos stay resident in RAM?
+- Is tile size chosen so the working set fits cache/buffers with headroom?
+- For matrix multiplication, does C accumulate across **all k tiles**?
+- Is every `(i,k,j)` triple visited exactly once?
+- Are **rectangular** shapes and zero dimensions supported?
+- Are partial trailing blocks handled with `min` rather than dropped or accessed out of bounds?
+- Is C initialized properly and protected from aliasing A/B?
+- For transposition, is output indexed via `j·m+i`?
+- For blocked prefix sums, is the carry from **all preceding blocks** added?
+- For windows/stencils, is the full **halo** read and boundary behavior defined?
+- Is halo re-read overhead accounted for given w and b?
+- Are numeric types, overflow handling, and precision policies adequate?
+- For out-of-RAM data, are **real `readTile`/`writeTile`** and proper file layouts implemented?
+- Are short reads/writes, EOF, alignment, endianness, and I/O errors handled?
+- Are data races avoided when workers process tiles concurrently?
+- Is an unblocked oracle used to verify the **entire output**?
+- Have b=1, b>dimensions, n=0, n=1, trailing edge tiles, and `width>N` been tested?
+- Are benchmarks run with warm-up, multiple trials, identical inputs, and validation?
+- Are cache/I/O metrics measured when the goal is reducing transfers rather than just counting arithmetic?
+- Are simpler options (loop reordering, rolling sums, streaming carries) preferred when already sufficient?
 
-**Kết luận:** chặn khối là một kỹ thuật **tổ chức lại truy cập dữ liệu**, không phải một công thức làm giảm số phép nhân/cộng của bài toán. Với ma trận, loop tiling cải thiện cơ hội tái sử dụng A/B/C trong cache; chuyển vị theo tile hạn chế vùng đọc/ghi có stride; với dãy, **prefix phải có carry giữa các khối**, còn cửa sổ/stencil phải có **halo** ở biên. Khi dữ liệu thực sự vượt RAM, cần một kiến trúc **đọc/ghi tile từ file** và phân tích số chuyển block B với ngân sách RAM M; một chương trình chỉ dùng `long[]` trên heap mới là **in-memory cache blocking**. Thiết kế tốt phải giữ đúng shape, thứ tự tính toán, biên và số học, sau đó mới chọn b theo phần cứng và benchmark bằng kết quả đã được đối chiếu với một oracle độc lập.
+**Conclusion:** Blocking is a technique for **reorganizing data access**, not a formula that lowers the mathematical multiply/add count of a problem. For matrices, loop tiling improves cache reuse across A/B/C; tiled transposition constrains strided reads/writes; for arrays, **blocked prefix sums require propagating carries across blocks**, while windows/stencils require boundary **halos**. When data genuinely exceeds RAM, an architecture that **reads/writes file-backed tiles** and analyzes B-block transfers under RAM budget M is necessary; code operating solely on heap `long[]` arrays is strictly **in-memory cache blocking**. Sound design preserves shapes, evaluation order, boundaries, and arithmetic semantics first, then tunes b to the hardware and validates benchmarks against an independent oracle.

@@ -1,40 +1,40 @@
-# Cạnh tranh cập nhật và các tình huống lost update
+# Update Contention and Lost Update Scenarios
 
-Trong một hệ thống có nhiều người dùng hoặc tiến trình cùng hoạt động, hai yêu cầu có thể đọc và thay đổi cùng một dữ liệu gần như đồng thời. Mỗi yêu cầu có thể hợp lệ khi xét riêng, nhưng kết quả kết hợp lại có thể làm mất một thay đổi hoặc phá vỡ quy tắc nghiệp vụ. Hiện tượng này thường xuất hiện khi hệ thống thực hiện chuỗi đọc, tính toán rồi ghi mà không kiểm soát việc dữ liệu đã bị thay đổi bởi một giao dịch khác.
+In a system where multiple users or processes operate simultaneously, two requests can read and modify the same data nearly at the same time. Each request may be valid in isolation, yet their combined outcome can lose an update or violate a business rule. This phenomenon commonly occurs when a system executes a read-compute-write sequence without checking whether another transaction modified the data in the meantime.
 
-Một ví dụ điển hình là **lost update (mất cập nhật)**: hai giao dịch cùng đọc một giá trị cũ, mỗi giao dịch tính ra một giá trị mới, sau đó giao dịch ghi sau ghi đè kết quả của giao dịch ghi trước. Hệ thống vẫn có thể trả về thành công cho cả hai yêu cầu, nhưng một thay đổi đã biến mất.
+A classic example is a **lost update**: two transactions read the same stale value, each computes a new value, and the later write overwrites the result of the earlier write. The system may still return success for both requests, even though one change has vanished.
 
-Trong Domain-Driven Design (DDD), cạnh tranh cập nhật liên quan trực tiếp đến invariant, aggregate và consistency boundary. Aggregate root có trách nhiệm bảo vệ quy tắc của aggregate, nhưng việc nhiều giao dịch cùng thay đổi một aggregate vẫn cần cơ chế concurrency control ở tầng persistence hoặc database. Bài học này giải thích lost update, các dạng bất thường khi truy cập đồng thời và cách lựa chọn chiến lược bảo vệ dữ liệu.
+In Domain-Driven Design (DDD), update contention relates directly to invariants, aggregates, and consistency boundaries. The aggregate root is responsible for protecting the aggregate's rules, yet concurrent transactions modifying the same aggregate still require concurrency control at the persistence or database layer. This lesson explains lost updates, other concurrency anomalies, and how to select a data protection strategy.
 
-## 1. Cạnh tranh cập nhật là gì?
+## 1. What is Update Contention?
 
-**Cạnh tranh cập nhật (concurrent update)** xảy ra khi nhiều giao dịch hoặc tiến trình cùng đọc, kiểm tra hoặc thay đổi một phần dữ liệu có liên quan trong khoảng thời gian chồng lấn. Các giao dịch có thể chạy trên nhiều thread, nhiều instance ứng dụng hoặc nhiều máy chủ. Vì vậy, chỉ dùng `synchronized` trong một JVM không đủ để bảo vệ dữ liệu được nhiều instance cùng truy cập.
+**Concurrent update contention** occurs when multiple transactions or processes read, validate, or modify related data over overlapping time windows. Those transactions may run across multiple threads, multiple application instances, or multiple servers. Therefore, using `synchronized` inside a single JVM is insufficient to protect data accessed concurrently by multiple instances.
 
-Ví dụ, một kho chỉ còn 1 sản phẩm. Hai khách hàng gần như đồng thời đặt mỗi người 1 sản phẩm. Cả hai yêu cầu cùng đọc số lượng còn lại là 1 và kết luận rằng có thể đặt hàng. Nếu không có cơ chế phối hợp, hệ thống có thể xác nhận hai đơn trong khi chỉ có một sản phẩm.
+For example, a warehouse has only 1 unit of a product left. Two customers almost simultaneously order 1 unit each. Both requests read the remaining quantity as 1 and conclude the order can be placed. Without coordination, the system may confirm two orders when only one unit exists.
 
-Một ví dụ khác là số dư tài khoản. Số dư ban đầu là 1.000.000 VND. Hai giao dịch độc lập cùng rút 100.000 VND. Nếu cả hai cùng đọc số dư ban đầu và ghi số dư mới là 900.000 VND, hệ thống chỉ phản ánh một lần rút dù đã chấp nhận hai giao dịch.
+Another example is an account balance. The initial balance is 1,000,000 VND. Two independent transactions each withdraw 100,000 VND. If both read the initial balance and write a new balance of 900,000 VND, the system reflects only one withdrawal despite accepting both transactions.
 
-Vấn đề không nằm ở việc các request đến cùng thời điểm một cách tuyệt đối. Chỉ cần khoảng thời gian đọc và ghi của chúng chồng lấn, một giao dịch có thể dùng dữ liệu đã cũ khi quyết định ghi.
+The issue is not that requests arrive at the exact same instant. As long as their read-and-write windows overlap, a transaction can make a write decision based on stale data.
 
-## 2. Lost update: một thay đổi bị ghi đè
+## 2. Lost Update: One Change Overwrites Another
 
-Lost update thường xảy ra với thao tác read-modify-write: đọc giá trị hiện tại, tính giá trị mới trong ứng dụng rồi ghi lại toàn bộ giá trị mới.
+Lost updates typically happen in read-modify-write operations: reading the current value, computing a new value in the application, and writing back the entire new value.
 
-Giả sử số lượng tồn kho ban đầu là 10. Hai giao dịch A và B đều muốn giảm số lượng đi 1.
+Suppose initial inventory quantity is 10. Two transactions A and B both want to decrement the quantity by 1.
 
-| Thời điểm | Giao dịch A | Giao dịch B | Giá trị trong database |
+| Time | Transaction A | Transaction B | Value in database |
 | --- | --- | --- | ---: |
-| 1 | Đọc số lượng = 10 | | 10 |
-| 2 | | Đọc số lượng = 10 | 10 |
-| 3 | Tính số lượng mới = 9 | | 10 |
-| 4 | | Tính số lượng mới = 9 | 10 |
-| 5 | Ghi số lượng = 9 | | 9 |
-| 6 | | Ghi số lượng = 9 | 9 |
+| 1 | Read quantity = 10 | | 10 |
+| 2 | | Read quantity = 10 | 10 |
+| 3 | Compute new quantity = 9 | | 10 |
+| 4 | | Compute new quantity = 9 | 10 |
+| 5 | Write quantity = 9 | | 9 |
+| 6 | | Write quantity = 9 | 9 |
 
-Kết quả cuối cùng là 9, trong khi hai lần giảm lẽ ra phải đưa số lượng về 8. Lần ghi của B đã ghi đè kết quả mà A vừa lưu.
+The final result is 9, whereas two decrements should have brought the quantity to 8. B's write overwrote the result that A had just saved.
 
 ```text
-Ban đầu: quantity = 10
+Initial: quantity = 10
 
 Transaction A                 Transaction B
 -------------                 -------------
@@ -44,40 +44,40 @@ WRITE 9                       WRITE 9
        \                       /
         +---- final = 9 ------+
 
-Kết quả mong đợi nếu cả hai lần giảm được ghi nhận: 8
+Expected result if both decrements were preserved: 8
 ```
 
-Điểm nguy hiểm là cả hai giao dịch có thể kết thúc mà không có lỗi kỹ thuật. Nếu ứng dụng không kiểm tra xung đột, log có thể cho thấy hai request thành công trong khi dữ liệu cuối cùng chỉ chứa một thay đổi.
+The dangerous aspect is that both transactions can finish without any technical error. If the application does not check for conflicts, logs may show two successful requests while the final data reflects only one change.
 
-### 2.1. Lost update không chỉ xảy ra với phép cộng trừ
+### 2.1. Lost updates do not occur only with addition and subtraction
 
-Hiện tượng này có thể xảy ra với nhiều loại dữ liệu:
+This phenomenon can happen across many kinds of data:
 
-- Hai nhân viên sửa cùng hồ sơ khách hàng, người lưu sau ghi đè địa chỉ hoặc số điện thoại người trước vừa cập nhật.
-- Hai tiến trình cập nhật trạng thái đơn hàng dựa trên cùng một trạng thái cũ.
-- Hai giao dịch điều chỉnh hạn mức hoặc số dư tài khoản.
-- Một tác vụ nền cập nhật toàn bộ bản ghi từ snapshot cũ, làm mất trường vừa được cập nhật bởi request khác.
-- Hai người cùng chỉnh sửa nội dung tài liệu hoặc cấu hình.
+- Two staff members edit the same customer profile, and the second save overwrites the address or phone number the first person just updated.
+- Two processes update an order's status based on the same stale status.
+- Two transactions adjust an account limit or balance.
+- A background task updates an entire record from a stale snapshot, losing a field that was just modified by another request.
+- Two users edit the same document content or configuration concurrently.
 
-Không phải mọi lần ghi đè đều là lost update. Nếu nghiệp vụ quy định rõ “giá trị mới nhất được ưu tiên”, ghi sau có thể là hành vi mong muốn. Lost update là vấn đề khi một thay đổi đáng lẽ phải được bảo toàn nhưng bị mất do thiếu kiểm soát cạnh tranh.
+Not every overwrite is a lost update. If the business explicitly specifies "latest value wins," overwriting earlier edits may be the intended behavior. A lost update is a problem when a change that should have been preserved is lost due to missing concurrency control.
 
-## 3. Phân biệt lost update với các bất thường đồng thời khác
+## 3. Distinguishing Lost Updates from Other Concurrency Anomalies
 
-Lost update là một dạng vấn đề concurrency, nhưng không phải dạng duy nhất. Nhận diện đúng hiện tượng giúp chọn cơ chế bảo vệ phù hợp.
+Lost updates are one form of concurrency issue, but not the only one. Identifying the exact phenomenon helps select the right protection mechanism.
 
-| Hiện tượng | Mô tả | Ví dụ |
+| Phenomenon | Description | Example |
 | --- | --- | --- |
-| Lost update | Một lần ghi dựa trên dữ liệu cũ ghi đè thay đổi của giao dịch khác | Hai lần giảm tồn kho cùng đọc 10 rồi đều ghi 9 |
-| Dirty read | Một giao dịch đọc dữ liệu chưa commit của giao dịch khác | B đọc số dư do A cập nhật, sau đó A rollback |
-| Non-repeatable read | Cùng một truy vấn đọc một hàng nhiều lần nhưng thấy giá trị khác do giao dịch khác đã commit | A đọc trạng thái đơn là `PENDING`, B đổi thành `CONFIRMED`, A đọc lại thấy `CONFIRMED` |
-| Phantom read | Cùng một điều kiện truy vấn trả về tập hàng khác nhau giữa các lần đọc | A đếm các đơn đang chờ, B thêm đơn mới, A đếm lại thấy số lượng tăng |
-| Write skew | Các giao dịch đọc cùng một tập dữ liệu rồi ghi những hàng khác nhau, khiến invariant chung bị vi phạm | Hai bác sĩ cùng thấy người kia đang trực nên mỗi người tự rời ca, kết quả không còn ai trực |
+| Lost update | A write based on stale data overwrites another transaction's change | Two inventory decrements both read 10 and both write 9 |
+| Dirty read | A transaction reads uncommitted data from another transaction | B reads a balance updated by A, and then A rolls back |
+| Non-repeatable read | The same query reads a row multiple times and sees different values because another transaction committed | A reads order status as `PENDING`, B changes it to `CONFIRMED`, A reads again and sees `CONFIRMED` |
+| Phantom read | The same query predicate returns a different set of rows between reads | A counts pending orders, B inserts a new order, A recounts and sees the count increased |
+| Write skew | Transactions read the same dataset and write different rows, violating a shared invariant | Two doctors each see the other is on call so each goes off call, leaving nobody on call |
 
-Các hệ quản trị cơ sở dữ liệu và mức isolation có thể xử lý những bất thường này khác nhau. Không nên suy ra rằng chọn một mức isolation có tên giống nhau sẽ tạo cùng hành vi trên mọi database. Cần kiểm tra tài liệu của hệ quản trị đang sử dụng và kiểm thử với lịch giao dịch thực tế.
+Different database management systems and isolation levels handle these anomalies differently. Never assume that choosing an isolation level with the same name produces identical behavior across every database. Consult the documentation for your specific database engine and test with realistic concurrent transaction schedules.
 
-## 4. Vì sao kiểm tra invariant trong domain model vẫn chưa đủ?
+## 4. Why Checking Invariants Inside the Domain Model Alone Is Insufficient
 
-Giả sử aggregate `InventoryItem` có phương thức:
+Suppose the `InventoryItem` aggregate has the following method:
 
 ```java
 public void reserve(int quantity) {
@@ -91,38 +91,38 @@ public void reserve(int quantity) {
 }
 ```
 
-Phương thức này bảo vệ invariant trong một lần thực thi trên trạng thái mà aggregate đang giữ. Tuy nhiên, hai request có thể tải hai instance từ cùng một phiên bản database. Mỗi instance đều thấy `available = 1`; cả hai lần gọi `reserve(1)` đều thành công trong bộ nhớ. Nếu repository lưu mà không phát hiện một instance đã cũ, cả hai có thể ghi `available = 0`.
+This method protects the invariant during a single execution on the state held by that aggregate instance. However, two requests can load two separate instances from the same database version. Both instances see `available = 1`; both calls to `reserve(1)` succeed in memory. If the repository saves without detecting that one instance is stale, both can write `available = 0`.
 
-Vì vậy cần phân biệt:
+Therefore, distinguish among:
 
-- **Domain invariant:** quy tắc nghiệp vụ mà aggregate phải bảo vệ, chẳng hạn số lượng khả dụng không được âm.
-- **Concurrency control:** cơ chế phát hiện hoặc ngăn các giao dịch cạnh tranh khiến trạng thái lưu trữ vi phạm quy tắc.
-- **Transaction boundary:** phạm vi các thay đổi được commit hoặc rollback cùng nhau.
+- **Domain invariant:** the business rule the aggregate must protect, such as available quantity never being negative.
+- **Concurrency control:** the mechanism that detects or prevents competing transactions from causing stored state to violate rules.
+- **Transaction boundary:** the scope of changes that commit or roll back together.
 
-Aggregate root cung cấp cổng thay đổi và kiểm tra quy tắc. Database hoặc persistence adapter cần bảo đảm thay đổi đó không được ghi đè bởi một giao dịch cạnh tranh mà không có phát hiện xung đột.
+The aggregate root provides the change gateway and checks rules. The database or persistence adapter must ensure that change cannot be overwritten by a competing transaction without conflict detection.
 
-## 5. Optimistic concurrency: phát hiện xung đột khi lưu
+## 5. Optimistic Concurrency: Detecting Conflicts on Save
 
-**Optimistic concurrency control (kiểm soát đồng thời lạc quan)** giả định xung đột không xảy ra quá thường xuyên. Giao dịch có thể đọc và xử lý dữ liệu mà không khóa lâu, nhưng khi ghi phải xác nhận dữ liệu vẫn ở phiên bản mà nó đã đọc.
+**Optimistic concurrency control** assumes conflicts occur relatively rarely. A transaction can read and process data without holding long locks, but when writing it must confirm that the data is still at the version it read.
 
-Một cách triển khai phổ biến là thêm trường `version` vào aggregate hoặc bản ghi. Mỗi lần cập nhật thành công, version tăng lên. Khi lưu, repository chỉ cập nhật nếu version hiện tại trong database vẫn bằng version đã đọc.
+A common implementation adds a `version` field to the aggregate or record. Each successful update increments the version. When saving, the repository updates only if the current version in the database still equals the version that was read.
 
-### 5.1. Minh họa bằng version
+### 5.1. Illustration using version
 
-Giả sử bản ghi tồn kho có `available = 10` và `version = 4`.
+Suppose an inventory record has `available = 10` and `version = 4`.
 
-| Thời điểm | Giao dịch A | Giao dịch B |
+| Time | Transaction A | Transaction B |
 | --- | --- | --- |
-| 1 | Đọc `available=10, version=4` | |
-| 2 | | Đọc `available=10, version=4` |
-| 3 | Tính `available=9` | Tính `available=9` |
-| 4 | Cập nhật với điều kiện `version=4`, tăng version lên 5 | |
-| 5 | Thành công | Cập nhật với điều kiện `version=4` |
-| 6 | | Không có hàng nào được cập nhật: xung đột |
+| 1 | Read `available=10, version=4` | |
+| 2 | | Read `available=10, version=4` |
+| 3 | Compute `available=9` | Compute `available=9` |
+| 4 | Update where `version=4`, increment version to 5 | |
+| 5 | Succeeds | Update where `version=4` |
+| 6 | | Zero rows updated: conflict |
 
-Giao dịch B không được phép âm thầm ghi đè kết quả A. Ứng dụng có thể tải lại trạng thái mới, đánh giá lại yêu cầu và thử lại hoặc trả về lỗi xung đột để người gọi quyết định.
+Transaction B is not allowed to silently overwrite A's result. The application can reload the latest state, re-evaluate the request and retry, or return a conflict error for the caller to decide.
 
-### 5.2. SQL dùng version
+### 5.2. SQL using version
 
 ```sql
 UPDATE inventory_item
@@ -132,16 +132,16 @@ WHERE id = :id
   AND version = :expected_version;
 ```
 
-Ứng dụng phải kiểm tra số hàng được cập nhật:
+The application must check the number of updated rows:
 
-- `1`: cập nhật thành công; version đã khớp.
-- `0`: bản ghi không tồn tại hoặc version đã thay đổi; cần phân biệt hai trường hợp nếu nghiệp vụ cần.
+- `1`: update succeeded; version matched.
+- `0`: record does not exist or version changed; distinguish between the two cases if the business requires it.
 
-Điều kiện version khiến thao tác ghi trở thành một phép kiểm tra và cập nhật nguyên tử ở database. Nó không yêu cầu khóa pessimistic trong suốt thời gian ứng dụng tính toán.
+The version predicate turns the write into an atomic check-and-update in the database. It does not require holding a pessimistic lock while the application computes.
 
 ### 5.3. JPA `@Version`
 
-Với JPA, có thể khai báo trường version để provider tự thêm điều kiện kiểm tra khi cập nhật:
+With JPA, you can declare a version field so the provider automatically adds the check condition on update:
 
 ```java
 @Entity
@@ -156,29 +156,29 @@ public class InventoryItemEntity {
 }
 ```
 
-Khi hai transaction cùng tải version 4, transaction lưu trước sẽ tăng version. Transaction lưu sau với version cũ sẽ gặp optimistic locking failure, thường được thể hiện qua `OptimisticLockException` hoặc exception được Spring chuyển đổi tương ứng.
+When two transactions both load version 4, the transaction that saves first increments the version. The transaction saving later with the stale version encounters an optimistic locking failure, typically surfaced as `OptimisticLockException` or a corresponding Spring-translated exception.
 
-Không nên tự tăng trường `version` trong domain model nếu JPA đã quản lý nó bằng `@Version`. Cần xác định rõ version là chi tiết persistence hay là một phần của hợp đồng concurrency ở application layer.
+Do not manually increment the `version` field inside the domain model if JPA already manages it via `@Version`. Clarify whether the version is a persistence detail or part of the concurrency contract at the application layer.
 
-### 5.4. Xử lý xung đột và retry
+### 5.4. Conflict handling and retry
 
-Khi phát hiện xung đột, không nên chỉ lặp lại câu lệnh ghi với cùng dữ liệu cũ. Cần:
+When a conflict is detected, do not simply replay the write statement with the same stale data. Instead:
 
-1. Rollback transaction hiện tại.
-2. Tải lại aggregate mới nhất trong một transaction mới.
-3. Kiểm tra lại command và invariant trên trạng thái mới.
-4. Thực hiện lại hành vi nếu vẫn hợp lệ.
-5. Nếu điều kiện không còn thỏa, trả kết quả nghiệp vụ phù hợp.
+1. Roll back the current transaction.
+2. Reload the latest aggregate in a new transaction.
+3. Re-validate the command and invariants against the fresh state.
+4. Re-execute the behavior if still valid.
+5. If conditions no longer hold, return the appropriate business outcome.
 
-Ví dụ, hai khách cùng mua sản phẩm cuối cùng. Request thua cuộc cần tải lại tồn kho, thấy số lượng bằng 0 và nhận kết quả hết hàng; không được tự động áp dụng phép giảm trên dữ liệu cũ.
+For example, two customers simultaneously try to buy the last item. The losing request must reload inventory, see quantity equal to 0, and receive an out-of-stock result; it must not automatically apply the decrement on stale data.
 
-Retry cần có giới hạn và backoff phù hợp để tránh tạo vòng lặp khi hệ thống đang quá tải. Với thao tác có tác dụng phụ bên ngoài, phải thiết kế idempotency hoặc tách tác dụng phụ khỏi transaction retry để không gửi thanh toán hay thông báo nhiều lần.
+Retries must have a bounded limit and appropriate backoff to avoid creating retry loops when the system is overloaded. For operations with external side effects, design idempotency or decouple side effects from the retryable transaction so payments or notifications are not sent multiple times.
 
-## 6. Pessimistic concurrency: khóa trước khi thay đổi
+## 6. Pessimistic Concurrency: Locking Before Modifying
 
-**Pessimistic concurrency control (kiểm soát đồng thời bi quan)** giả định xung đột có khả năng xảy ra và khóa dữ liệu để các giao dịch khác phải chờ hoặc không thể thay đổi cùng vùng dữ liệu trong thời gian khóa.
+**Pessimistic concurrency control** assumes conflicts are likely and locks data so other transactions must wait or are blocked from modifying the same data range during the lock duration.
 
-Với database quan hệ, một cách phổ biến là dùng `SELECT ... FOR UPDATE` trong transaction:
+In relational databases, a common approach uses `SELECT ... FOR UPDATE` inside a transaction:
 
 ```sql
 BEGIN;
@@ -188,7 +188,7 @@ FROM inventory_item
 WHERE id = :id
 FOR UPDATE;
 
--- Ứng dụng kiểm tra số lượng và thực hiện cập nhật.
+-- Application checks quantity and performs update.
 UPDATE inventory_item
 SET available = available - :quantity
 WHERE id = :id;
@@ -196,26 +196,26 @@ WHERE id = :id;
 COMMIT;
 ```
 
-Giao dịch khác muốn khóa cùng hàng phải chờ cho đến khi transaction hiện tại commit hoặc rollback. Sau khi có quyền tiếp tục, giao dịch sau cần đọc trạng thái phù hợp với semantics của database và kiểm tra lại điều kiện.
+Another transaction trying to lock the same row must wait until the current transaction commits or rolls back. Once allowed to proceed, the subsequent transaction must read the state according to database semantics and re-check conditions.
 
-### 6.1. Khi nào nên dùng pessimistic locking?
+### 6.1. When should pessimistic locking be used?
 
-Có thể cân nhắc khi:
+Consider it when:
 
-- Xung đột cập nhật xảy ra thường xuyên.
-- Chi phí retry cao hoặc thao tác khó thực hiện lại.
-- Một tài nguyên có tính tranh chấp cao và cần tuần tự hóa thao tác.
-- Nghiệp vụ yêu cầu khóa một hàng hoặc tập dữ liệu trong một transaction ngắn.
+- Update conflicts happen frequently.
+- Retry cost is high or the operation is difficult to re-run.
+- A resource experiences high contention and operations need serialization.
+- The business requires locking a row or dataset within a short transaction.
 
-### 6.2. Chi phí và rủi ro
+### 6.2. Costs and risks
 
-Khóa làm giảm khả năng xử lý song song. Nếu transaction giữ khóa quá lâu, các request khác phải chờ, throughput giảm và timeout tăng. Khóa nhiều hàng theo thứ tự khác nhau có thể gây deadlock. Hệ thống cần xử lý deadlock bằng cách rollback và thử lại có kiểm soát khi phù hợp.
+Locking reduces parallelism. If a transaction holds a lock too long, other requests must wait, throughput drops, and timeouts rise. Locking multiple rows in inconsistent orders can cause deadlocks. The system must handle deadlocks by rolling back and performing controlled retries when appropriate.
 
-Không giữ khóa database trong lúc gọi API bên ngoài hoặc chờ người dùng nhập dữ liệu. Transaction nên ngắn và chỉ bao gồm những thao tác database cần thiết.
+Never hold database locks while calling external APIs or waiting for user input. Transactions should be short and include only the necessary database operations.
 
-## 7. Cập nhật nguyên tử bằng một câu lệnh có điều kiện
+## 7. Atomic Updates via a Conditional Single Statement
 
-Một số lost update có thể tránh bằng cách chuyển phép tính vào database để thực hiện như một thao tác nguyên tử. Thay vì đọc số lượng, trừ ở Java rồi ghi giá trị mới, ứng dụng có thể yêu cầu database giảm trực tiếp nếu điều kiện còn đủ hàng.
+Some lost updates can be avoided by moving the computation into the database so it executes as an atomic operation. Rather than reading the quantity, subtracting in Java, and writing the new value, the application asks the database to decrement directly if sufficient stock remains.
 
 ```sql
 UPDATE inventory_item
@@ -224,44 +224,44 @@ WHERE id = :id
   AND available >= :quantity;
 ```
 
-Sau câu lệnh, kiểm tra số hàng được cập nhật:
+After the statement, inspect the number of updated rows:
 
-- `1`: đã giữ được số lượng yêu cầu.
-- `0`: không tìm thấy mặt hàng hoặc số lượng không đủ; có thể truy vấn thêm để phân biệt nếu cần.
+- `1`: the requested quantity was reserved.
+- `0`: the item was not found or stock was insufficient; query further to distinguish if needed.
 
-Database thực hiện điều kiện và cập nhật trên cùng thao tác, do đó hai request không thể cùng tiêu thụ một đơn vị tồn kho cuối cùng bằng cách đọc cùng giá trị cũ rồi ghi đè.
+The database evaluates the predicate and performs the update in one operation, so two requests cannot both consume the last unit in stock by reading the same old value and overwriting.
 
-### 7.1. Ưu điểm và giới hạn
+### 7.1. Advantages and limitations
 
-Ưu điểm của conditional update là thao tác ngắn, giảm round trip và không cần tải toàn bộ aggregate nếu quy tắc có thể biểu diễn an toàn trong một câu lệnh.
+The advantage of a conditional update is that the operation is short, reduces round trips, and avoids loading the full aggregate when the rule can be safely expressed in a single statement.
 
-Tuy nhiên, không nên đẩy mọi domain behavior vào SQL. Nếu hành vi cần kiểm tra nhiều invariant, phát domain event, cập nhật các object nội bộ hoặc áp dụng chính sách phức tạp, nhóm vẫn cần mô hình miền và transaction phù hợp. Conditional update phù hợp với những thao tác có điều kiện rõ và có thể bảo vệ nguyên tử ở database.
+However, do not push all domain behavior into SQL. If the behavior needs to validate multiple invariants, emit domain events, update internal child objects, or apply complex policies, the team still needs a domain model and an appropriate transaction. Conditional updates are well suited for operations with clear conditions that can be atomically enforced at the database.
 
-## 8. Isolation level và vai trò của database
+## 8. Isolation Levels and the Role of the Database
 
-Transaction isolation xác định mức độ một giao dịch được cô lập khỏi những thay đổi của giao dịch khác. Các hệ quản trị thường cung cấp các mức như `READ UNCOMMITTED`, `READ COMMITTED`, `REPEATABLE READ` và `SERIALIZABLE`, nhưng semantics cụ thể và cơ chế triển khai có thể khác nhau.
+Transaction isolation defines the degree to which a transaction is isolated from changes made by other transactions. Databases commonly provide levels such as `READ UNCOMMITTED`, `READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE`, though exact semantics and implementation mechanisms vary.
 
-| Isolation level | Ý nghĩa khái quát | Điều cần lưu ý |
+| Isolation level | General meaning | Points to watch |
 | --- | --- | --- |
-| Read Uncommitted | Có thể cho phép đọc dữ liệu chưa commit | Có nguy cơ dirty read; ít phù hợp với nghiệp vụ cần độ tin cậy cao |
-| Read Committed | Chỉ đọc dữ liệu đã commit | Không tự động ngăn mọi lost update hoặc write skew trên mọi hệ quản trị |
-| Repeatable Read | Giữ kết quả đọc ổn định theo semantics của database | Cách xử lý phantom và lost update phụ thuộc hệ quản trị, có thể dùng snapshot hoặc khóa |
-| Serializable | Kết quả tương đương một thứ tự thực thi tuần tự | Có thể phát sinh serialization failure; ứng dụng cần xử lý retry |
+| Read Uncommitted | May allow reading uncommitted data | Risk of dirty reads; rarely suitable for business operations requiring high reliability |
+| Read Committed | Reads only committed data | Does not automatically prevent all lost updates or write skew across all databases |
+| Repeatable Read | Keeps read results stable according to database semantics | Handling of phantoms and lost updates depends on the DBMS, which may use snapshots or locks |
+| Serializable | Outcome equivalent to some serial execution order | Can raise serialization failures; application must handle retries |
 
-Không nên coi isolation level là giải pháp duy nhất cho mọi invariant. Ví dụ, một invariant nghiệp vụ có thể liên quan đến nhiều aggregate hoặc nhiều hệ thống; transaction của một database không thể tự bảo vệ quy tắc xuyên qua cổng thanh toán bên ngoài.
+Do not treat isolation levels as the sole solution for every invariant. For example, a business invariant may span multiple aggregates or multiple systems; a single database transaction cannot on its own enforce rules across an external payment gateway.
 
-Nhóm cần hiểu semantics của database đang sử dụng, dùng ràng buộc database khi phù hợp và kiểm thử lịch giao dịch cạnh tranh. Isolation level cao hơn thường có chi phí về khóa, retry hoặc khả năng xử lý song song.
+Teams must understand the semantics of their chosen database, use database constraints where suitable, and test concurrent transaction schedules. Higher isolation levels typically incur costs in locking, retries, or reduced concurrency.
 
-## 9. Write skew: mỗi giao dịch hợp lệ nhưng kết quả chung sai
+## 9. Write Skew: Each Transaction Is Valid, Yet the Combined Outcome Is Wrong
 
-Lost update thường ghi đè cùng một hàng. **Write skew** là tình huống tinh vi hơn: hai giao dịch đọc cùng một tập dữ liệu, mỗi giao dịch ghi một hàng khác nhau, nên không nhất thiết có xung đột ghi trên cùng một hàng. Tuy nhiên, kết quả kết hợp lại vi phạm một invariant chung.
+Lost updates usually overwrite the same row. **Write skew** is more subtle: two transactions read the same dataset and each writes to a different row, so there is not necessarily a write conflict on the same row. Yet the combined result violates a shared invariant.
 
-Ví dụ, một bệnh viện yêu cầu luôn có ít nhất một bác sĩ trực. Hiện có hai bác sĩ A và B đang trực. Hai giao dịch cùng đọc trạng thái và thấy có hai người trực:
+For example, a hospital requires at least one doctor on call at all times. Currently two doctors, A and B, are on call. Two transactions both read the state and see two doctors on call:
 
-- Giao dịch A kiểm tra thấy B vẫn trực, nên cho phép A rời ca và cập nhật `A.on_call = false`.
-- Giao dịch B kiểm tra thấy A vẫn trực, nên cho phép B rời ca và cập nhật `B.on_call = false`.
+- Transaction A sees that B is still on call, so it allows A to leave the shift and sets `A.on_call = false`.
+- Transaction B sees that A is still on call, so it allows B to leave the shift and sets `B.on_call = false`.
 
-Hai giao dịch ghi hai hàng khác nhau. Nếu isolation và thiết kế không phát hiện xung đột trên invariant chung, cả hai có thể commit và kết quả là không còn bác sĩ nào trực.
+The two transactions write two different rows. If the isolation level and design fail to detect conflicts over the shared invariant, both can commit, leaving zero doctors on call.
 
 ```text
 Initial state: A.on_call = true, B.on_call = true
@@ -276,33 +276,33 @@ Commit                        Commit
 Final state: A=false, B=false  -> invariant violated
 ```
 
-### 9.1. Vì sao version trên từng aggregate có thể chưa đủ?
+### 9.1. Why per-aggregate versioning may not be enough
 
-Nếu A và B là hai aggregate riêng, optimistic version của aggregate A chỉ phát hiện một giao dịch khác cùng sửa A. Tương tự với B. Hai giao dịch sửa hai aggregate khác nhau nên không có version nào xung đột, dù invariant “ít nhất một người trực” liên quan đến cả hai.
+If A and B are two separate aggregates, the optimistic version of aggregate A only detects another transaction concurrently modifying A. The same applies to B. Since the two transactions modify different aggregates, neither version conflicts—even though the invariant "at least one doctor on call" involves both.
 
-Đây là dấu hiệu invariant có thể đang nằm ngoài ranh giới aggregate hiện tại hoặc cần một cơ chế phối hợp mạnh hơn.
+This is a sign that the invariant may lie outside the current aggregate boundary or require a stronger coordination mechanism.
 
-### 9.2. Các cách xử lý
+### 9.2. Ways to handle it
 
-Tùy nghiệp vụ, có thể:
+Depending on the business domain, you can:
 
-- Gom thông tin quyết định vào một aggregate hoặc một bản ghi điều phối có cùng invariant.
-- Khóa một hàng đại diện cho lịch trực trước khi kiểm tra và cập nhật.
-- Dùng transaction `SERIALIZABLE` và xử lý serialization failure.
-- Dùng constraint hoặc cấu trúc dữ liệu được database bảo vệ nếu có thể biểu diễn invariant.
-- Thiết kế một quy trình điều phối duy nhất để cấp quyền thay đổi trạng thái.
+- Consolidate the decision data into a single aggregate or a coordination record sharing the same invariant.
+- Lock a row representing the on-call schedule before checking and updating.
+- Use `SERIALIZABLE` transactions and handle serialization failures.
+- Use database-enforced constraints or data structures if the invariant can be expressed that way.
+- Design a single coordination process to grant state-change authorization.
 
-Không phải lúc nào cũng nên gom các bác sĩ thành một aggregate lớn. Cần cân nhắc tần suất thay đổi, phạm vi nghiệp vụ và cách tổ chức lịch trực. Điều quan trọng là nhận diện invariant chung và chọn cơ chế bảo vệ nó một cách rõ ràng.
+It is not always right to merge all doctors into one giant aggregate. Consider change frequency, business scope, and how schedules are organized. What matters is identifying the shared invariant and choosing an explicit mechanism to protect it.
 
-## 10. Aggregate boundary và concurrency control trong DDD
+## 10. Aggregate Boundaries and Concurrency Control in DDD
 
-Aggregate xác định ranh giới nhất quán logic. Khi một command thay đổi aggregate, root kiểm tra invariant và repository lưu thay đổi. Tuy nhiên, để bảo vệ invariant trước nhiều request đồng thời, hệ thống cần phối hợp ba phần:
+An aggregate defines a logical consistency boundary. When a command modifies an aggregate, the root checks invariants and the repository persists the change. To protect invariants against concurrent requests, however, the system must coordinate three parts:
 
-1. **Domain model:** xác định invariant và chỉ cung cấp hành vi hợp lệ.
-2. **Application/repository:** xác định transaction, tải aggregate, lưu và diễn giải xung đột.
-3. **Database hoặc cơ chế lưu trữ:** thực hiện atomic update, version check, lock hoặc isolation phù hợp.
+1. **Domain model:** defines invariants and exposes only valid behaviors.
+2. **Application/repository:** manages transactions, loads aggregates, saves changes, and translates conflicts.
+3. **Database or storage engine:** enforces atomic updates, version checks, locks, or appropriate isolation.
 
-Một luồng điển hình:
+A typical flow:
 
 ```text
 Command
@@ -324,166 +324,166 @@ Repository saves with version/lock condition
    +---- conflict ---> Rollback / reload / retry or reject
 ```
 
-### 10.1. Một command thường thay đổi một aggregate
+### 10.1. One command typically modifies one aggregate
 
-Thiết kế DDD thường hướng đến một transaction ghi cho một aggregate. Điều này giúp invariant có ranh giới rõ và giảm xung đột giữa các thao tác không liên quan.
+DDD design generally aims for one write transaction per aggregate. This keeps invariant boundaries clear and minimizes conflicts between unrelated operations.
 
-Nếu một use case cần thay đổi nhiều aggregate, nhóm nên xem xét liệu có thể chia thành các bước, dùng domain event hoặc saga, và chấp nhận eventual consistency hay không. Nếu nghiệp vụ yêu cầu một invariant tức thời xuyên nhiều aggregate, cần một cơ chế bảo vệ rõ ràng như transaction có isolation phù hợp, khóa điều phối hoặc tái thiết kế mô hình.
+If a use case needs to update multiple aggregates, consider whether it can be split into steps using domain events or a saga and accept eventual consistency. If the business requires an immediate invariant across multiple aggregates, provide an explicit protection mechanism such as appropriate transaction isolation, a coordination lock, or model redesign.
 
-### 10.2. Version là chi tiết kỹ thuật hay dữ liệu miền?
+### 10.2. Is version a technical detail or domain data?
 
-Trong nhiều hệ thống, version chỉ phục vụ optimistic locking và thuộc persistence/application layer. Nó không cần xuất hiện trong ngôn ngữ nghiệp vụ.
+In many systems, `version` serves only optimistic locking and belongs to the persistence/application layer. It does not need to appear in the ubiquitous business language.
 
-Tuy nhiên, một số API công khai có thể dùng version hoặc ETag để client gửi điều kiện cập nhật, ví dụ `If-Match`. Khi đó version trở thành một phần của hợp đồng kỹ thuật ở ranh giới, nhưng vẫn không nhất thiết là thuộc tính nghiệp vụ của entity.
+However, some public APIs use version or ETag for clients to send update preconditions, such as `If-Match`. In that case, version becomes part of the technical contract at the boundary, though still not necessarily a business attribute of the entity.
 
-## 11. Chọn chiến lược phù hợp
+## 11. Choosing the Right Strategy
 
-Không có một cơ chế concurrency duy nhất tốt nhất cho mọi trường hợp. Lựa chọn phụ thuộc vào tần suất xung đột, thời gian transaction, mức độ phức tạp của invariant và khả năng retry.
+No single concurrency mechanism is best for every case. The choice depends on conflict frequency, transaction duration, invariant complexity, and retry feasibility.
 
-| Chiến lược | Cách hoạt động | Phù hợp khi | Chi phí hoặc giới hạn |
+| Strategy | How it works | Best suited when | Cost or limitation |
 | --- | --- | --- | --- |
-| Optimistic locking/version | Kiểm tra version khi lưu, từ chối bản ghi cũ | Xung đột tương đối hiếm, transaction ngắn | Cần xử lý conflict và retry |
-| Pessimistic locking | Khóa dữ liệu trong transaction | Xung đột cao, cần tuần tự hóa thao tác | Chờ khóa, deadlock, giảm throughput |
-| Atomic conditional update | Kiểm tra điều kiện và cập nhật trong một câu lệnh | Quy tắc đơn giản có thể biểu diễn tại database | Logic phức tạp khó đặt hoàn toàn trong SQL |
-| Unique/check constraint | Database từ chối trạng thái vi phạm ràng buộc | Invariant có thể biểu diễn bằng constraint | Không diễn đạt được mọi quy tắc liên đối tượng |
-| Serializable transaction | Database bảo đảm kết quả tương đương tuần tự | Invariant phụ thuộc nhiều hàng trong một database | Có thể abort và cần retry; chi phí cao hơn |
-| Coordination record/aggregate | Tuần tự hóa quyết định qua một điểm chung | Nhiều đối tượng chia sẻ một invariant | Có thể tạo điểm nóng và cần thiết kế throughput |
+| Optimistic locking/version | Checks version on save, rejects stale writes | Conflicts are relatively rare, transactions are short | Requires conflict handling and retry |
+| Pessimistic locking | Locks data during the transaction | Contention is high, operations need serialization | Lock wait, deadlocks, lower throughput |
+| Atomic conditional update | Checks condition and updates in one statement | Simple rules expressible at the database | Complex logic is hard to put wholly in SQL |
+| Unique/check constraint | Database rejects states violating constraints | Invariants expressible as constraints | Cannot express all cross-object rules |
+| Serializable transaction | Database guarantees outcome equivalent to serial order | Invariants span multiple rows in one database | May abort and need retries; higher overhead |
+| Coordination record/aggregate | Serializes decisions through a shared point | Multiple objects share an invariant | Can create hot spots and requires throughput design |
 
-Trong thực tế, có thể kết hợp các chiến lược. Ví dụ, dùng optimistic locking cho aggregate, unique constraint cho mã nghiệp vụ, conditional update cho số lượng tồn kho và idempotency key cho request từ đối tác.
+In practice, strategies can be combined. For example, use optimistic locking for aggregates, unique constraints for business codes, conditional updates for inventory counts, and idempotency keys for partner requests.
 
-## 12. Idempotency, retry và xử lý command trùng
+## 12. Idempotency, Retry, and Handling Duplicate Commands
 
-Retry là cách thường dùng để xử lý optimistic conflict hoặc lỗi tạm thời. Tuy nhiên, retry có thể khiến cùng một yêu cầu được thực hiện nhiều lần. Cần phân biệt:
+Retries are commonly used to handle optimistic conflicts or transient errors. However, retrying can cause the same request to execute multiple times. Distinguish among:
 
-- **Concurrency control** bảo vệ dữ liệu khi nhiều thao tác cạnh tranh.
-- **Idempotency** bảo đảm việc gửi lại cùng một yêu cầu không tạo thêm tác dụng phụ ngoài dự kiến.
-- **Deduplication** nhận diện và loại bỏ thông điệp hoặc command trùng theo một khóa hoặc chính sách.
+- **Concurrency control** protects data when multiple operations compete.
+- **Idempotency** ensures resending the same request does not produce unintended extra side effects.
+- **Deduplication** identifies and discards duplicate messages or commands using a key or policy.
 
-Ba cơ chế này bổ trợ nhau nhưng không thay thế nhau. Version check không tự ngăn một webhook được xử lý hai lần ở hai transaction tuần tự. Idempotency key cũng không tự ngăn hai command khác nhau cùng tiêu thụ sản phẩm cuối cùng.
+These three mechanisms complement one another without replacing one another. A version check does not prevent a webhook from being processed twice across two sequential transactions. Nor does an idempotency key prevent two different commands from concurrently consuming the last unit of inventory.
 
-Ví dụ, API đặt hàng nhận header `Idempotency-Key`. Hệ thống lưu khóa cùng kết quả xử lý. Nếu client gửi lại cùng khóa sau timeout, hệ thống trả lại kết quả đã ghi nhận thay vì tạo thêm đơn. Trong khi đó, aggregate tồn kho vẫn cần concurrency control để hai khách khác nhau không cùng đặt một sản phẩm cuối cùng.
+For example, an order placement API accepts an `Idempotency-Key` header. The system stores the key alongside the processing outcome. If the client resends the same key after a timeout, the system returns the recorded outcome instead of creating another order. Meanwhile, the inventory aggregate still requires concurrency control so two different customers cannot both order the last item.
 
-## 13. Cách kiểm thử lost update và concurrency
+## 13. How to Test Lost Updates and Concurrency
 
-Kiểm thử concurrency cần tạo ra sự chồng lấn có chủ đích giữa các giao dịch. Chỉ gọi tuần tự hai lần thường không tái hiện được race condition.
+Concurrency tests must intentionally create overlap between transactions. Simply calling an operation twice sequentially usually will not reproduce race conditions.
 
-### 13.1. Xác định invariant trước
+### 13.1. Identify the invariants first
 
-Ví dụ:
+Examples:
 
-- Số lượng tồn kho không bao giờ âm.
-- Một mã hợp đồng chỉ được cấp cho một hợp đồng trong phạm vi quy định.
-- Số dư tài khoản không được thấp hơn hạn mức cho phép.
-- Luôn có ít nhất một người trực trong một ca.
-- Một đơn không thể vừa được hủy vừa được xác nhận theo hai luồng cạnh tranh.
+- Inventory quantity is never negative.
+- A contract code is issued to at most one contract within its defined scope.
+- An account balance never drops below the allowed limit.
+- At least one person is always on call per shift.
+- An order cannot be both canceled and confirmed by two competing flows.
 
-### 13.2. Tạo hai transaction chạy đồng thời
+### 13.2. Run two concurrent transactions
 
-Dùng hai connection hoặc hai transaction độc lập. Có thể sử dụng barrier hoặc latch trong kiểm thử để bảo đảm cả hai transaction đã đọc cùng phiên bản trước khi tiếp tục ghi.
+Use two independent connections or transactions. Barriers or latches can be used in tests to ensure both transactions read the same version before proceeding to write.
 
-Kịch bản kiểm thử lost update:
+Lost update test scenario:
 
-1. Tạo tồn kho ban đầu bằng 1.
-2. Khởi chạy hai transaction, mỗi transaction yêu cầu giữ 1 sản phẩm.
-3. Điều phối để cả hai cùng đọc trạng thái trước khi ghi nếu đang kiểm tra optimistic/pessimistic behavior.
-4. Cho hai transaction tiếp tục.
-5. Xác nhận chỉ một transaction thành công.
-6. Xác nhận số lượng tồn kho cuối cùng bằng 0, không âm và chỉ có một reservation hợp lệ.
+1. Seed initial inventory equal to 1.
+2. Start two transactions, each requesting to reserve 1 item.
+3. Coordinate so both read state before writing when testing optimistic/pessimistic behavior.
+4. Release both transactions to proceed.
+5. Assert that only one transaction succeeds.
+6. Assert that final inventory equals 0, is non-negative, and only one valid reservation exists.
 
-### 13.3. Kiểm thử cả kết quả và tác dụng phụ
+### 13.3. Test both outcomes and side effects
 
-Không chỉ kiểm tra giá trị database. Cần xác nhận:
+Do not inspect only database values. Verify:
 
-- Có bao nhiêu command được chấp nhận?
-- Có bao nhiêu domain event hoặc integration event được ghi nhận?
-- Có giao dịch thanh toán hoặc thông báo nào bị gửi trùng không?
-- Request thua cuộc nhận lỗi xung đột hay kết quả hết hàng?
-- Retry có tải lại dữ liệu và kiểm tra lại invariant không?
+- How many commands were accepted?
+- How many domain events or integration events were recorded?
+- Were any payments or notifications sent twice?
+- Did the losing request receive a conflict error or an out-of-stock outcome?
+- Did retries reload data and re-evaluate invariants?
 
-### 13.4. Dùng đúng database khi kiểm thử
+### 13.4. Test against the real database engine
 
-Hành vi lock và isolation có thể khác giữa H2, PostgreSQL, MySQL, SQL Server hoặc các hệ quản trị khác. Nếu ứng dụng chạy trên một database cụ thể, nên có integration test trên đúng hệ quản trị hoặc một môi trường tương đương để kiểm chứng semantics quan trọng.
+Locking and isolation behavior can differ across H2, PostgreSQL, MySQL, SQL Server, and other database systems. If an application runs on a specific database in production, run integration tests against that same DBMS or an equivalent environment to verify critical semantics.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 | --- | --- | --- |
-| Cho rằng kiểm tra invariant trong Java đủ để chống concurrency | Hai instance cũ có thể cùng vượt qua kiểm tra rồi ghi đè nhau | Kết hợp domain rule với version, lock hoặc atomic update |
-| Chỉ dùng `synchronized` trong ứng dụng nhiều instance | Mỗi JVM có khóa riêng, không bảo vệ database dùng chung | Dùng cơ chế concurrency ở database hoặc distributed coordination phù hợp |
-| Ghi toàn bộ object từ snapshot cũ | Thay đổi của request khác bị mất | Dùng optimistic version hoặc cập nhật nguyên tử có điều kiện |
-| Retry với cùng dữ liệu cũ | Xung đột lặp lại hoặc ghi sai trạng thái | Rollback, tải lại và thực thi lại command trên dữ liệu mới |
-| Giữ pessimistic lock trong lúc gọi API ngoài | Khóa lâu, timeout và deadlock | Giữ transaction ngắn; điều phối lời gọi ngoài bằng workflow |
-| Cho rằng `READ COMMITTED` luôn ngăn lost update | Hành vi khác nhau theo database và câu lệnh | Kiểm tra semantics thực tế, dùng version hoặc atomic update khi cần |
-| Chỉ version từng aggregate dù invariant nằm trên nhiều aggregate | Write skew vẫn có thể xảy ra | Bảo vệ invariant chung bằng constraint, lock, serializable hoặc ranh giới phù hợp |
-| Nhầm idempotency với concurrency control | Request trùng được xử lý an toàn nhưng hai request khác nhau vẫn tranh chấp | Dùng mỗi cơ chế cho đúng loại vấn đề |
-| Chỉ kiểm thử tuần tự | Race condition không được phát hiện | Tạo test với transaction và connection chạy đồng thời |
-| Bỏ qua tác dụng phụ khi retry | Thanh toán, email hoặc message có thể bị gửi nhiều lần | Dùng idempotency, outbox và tách tác dụng phụ khỏi transaction retry |
+| Assuming invariant checks in Java suffice against concurrency | Two stale instances can both pass checks and overwrite each other | Combine domain rules with versioning, locking, or atomic updates |
+| Using only `synchronized` in a multi-instance application | Each JVM has its own lock and does not protect the shared database | Use database-level concurrency control or suitable distributed coordination |
+| Overwriting entire objects from stale snapshots | Changes from another request are lost | Use optimistic versioning or conditional atomic updates |
+| Retrying with the same stale data | Repeated conflicts or writing invalid state | Roll back, reload, and re-execute the command on fresh data |
+| Holding pessimistic locks during external API calls | Long locks, timeouts, and deadlocks | Keep transactions short; coordinate external calls via workflows |
+| Assuming `READ COMMITTED` always prevents lost updates | Behavior varies across databases and statements | Check actual semantics and use versioning or atomic updates when needed |
+| Versioning only individual aggregates for cross-aggregate invariants | Write skew can still occur | Protect shared invariants via constraints, locks, serializable isolation, or better boundaries |
+| Confusing idempotency with concurrency control | Duplicate requests are handled safely, yet distinct requests still race | Apply each mechanism to the problem it solves |
+| Testing only sequentially | Race conditions go undetected | Write tests with concurrent transactions and connections |
+| Ignoring side effects on retry | Payments, emails, or messages may be sent multiple times | Use idempotency, outbox, and separate side effects from retryable transactions |
 
-## 15. Quy trình xử lý cạnh tranh cập nhật
+## 15. Workflow for Resolving Update Contention
 
-Khi phát hiện dữ liệu bị mất hoặc invariant bị vi phạm trong môi trường có nhiều request, nhóm có thể phân tích theo trình tự sau.
+When lost data or violated invariants appear under multi-request load, teams can analyze the problem in sequence:
 
-### Bước 1: Xác định invariant bị ảnh hưởng
+### Step 1: Identify the affected invariant
 
-Mô tả trạng thái nào phải luôn đúng và thao tác nào có thể làm thay đổi trạng thái đó. Phân biệt lỗi dữ liệu với hành vi nghiệp vụ được cho phép.
+Describe which state must always remain true and which operations can change it. Distinguish data corruption bugs from permitted business behavior.
 
-### Bước 2: Thu thập lịch giao dịch
+### Step 2: Capture the transaction schedule
 
-Ghi lại thứ tự đọc, tính toán, khóa, ghi và commit của các transaction. Tìm xem chúng đọc cùng version hay cùng tập dữ liệu không, có ghi cùng hàng không và có tác dụng phụ bên ngoài không.
+Trace the order of reads, computations, locks, writes, and commits across transactions. Check whether they read the same version or dataset, write the same rows, and trigger external side effects.
 
-### Bước 3: Xác định phạm vi invariant
+### Step 3: Determine the invariant's scope
 
-Kiểm tra invariant nằm trong một aggregate, nhiều aggregate trong cùng database hay xuyên qua nhiều hệ thống. Phạm vi này quyết định cơ chế concurrency có thể áp dụng.
+Check whether the invariant lies within one aggregate, across multiple aggregates in the same database, or across multiple systems. This scope dictates which concurrency mechanisms apply.
 
-### Bước 4: Chọn cơ chế bảo vệ
+### Step 4: Choose a protection mechanism
 
-Chọn optimistic version, pessimistic lock, atomic conditional update, constraint hoặc serializable transaction dựa trên tần suất xung đột và yêu cầu nghiệp vụ. Không thêm khóa nếu một câu lệnh nguyên tử đơn giản đã đủ.
+Select optimistic versioning, pessimistic locking, atomic conditional updates, constraints, or serializable transactions based on conflict frequency and business requirements. Avoid adding locks if a simple atomic statement suffices.
 
-### Bước 5: Xác định cách xử lý conflict
+### Step 5: Define conflict handling
 
-Quyết định khi xung đột thì tự retry, yêu cầu người dùng tải lại, từ chối command hay chạy một quy trình nghiệp vụ khác. Retry phải thực hiện trên trạng thái mới và có giới hạn.
+Decide whether on conflict the system automatically retries, asks the user to reload, rejects the command, or runs an alternative business workflow. Retries must operate on fresh state and be bounded.
 
-### Bước 6: Bảo vệ tác dụng phụ
+### Step 6: Protect side effects
 
-Nếu command gửi payment, email hoặc message, xác định cách ngăn thực hiện trùng khi retry. Cân nhắc idempotency key, outbox, inbox hoặc đối soát tùy kiến trúc.
+If the command sends a payment, email, or message, define how to prevent duplicate execution on retry. Consider idempotency keys, outbox, inbox, or reconciliation depending on architecture.
 
-### Bước 7: Kiểm thử bằng transaction đồng thời
+### Step 7: Test with concurrent transactions
 
-Tạo lịch giao dịch tái hiện lỗi, chạy trên database mục tiêu và xác nhận invariant, kết quả command cùng các tác dụng phụ đều đúng.
+Reproduce the schedule causing the bug, run it against the target database, and verify that invariants, command outcomes, and side effects are all correct.
 
-### Bước 8: Theo dõi sau triển khai
+### Step 8: Monitor after deployment
 
-Theo dõi tỷ lệ optimistic conflict, lock wait, deadlock, retry, lỗi constraint và thời gian xử lý. Các chỉ số này giúp nhận ra aggregate quá nóng hoặc ranh giới cần điều chỉnh.
+Track optimistic conflict rates, lock waits, deadlocks, retries, constraint violations, and processing times. These metrics expose hot aggregates or boundaries that need adjustment.
 
-## 16. Nguyên tắc thực hành
+## 16. Practical Principles
 
-Khi thiết kế và vận hành hệ thống có nhiều cập nhật đồng thời, nhóm nên nhớ:
+When designing and operating systems with concurrent updates, remember:
 
-- **Bắt đầu từ invariant.** Xác định điều gì không được phép xảy ra trước khi chọn công nghệ khóa.
-- **Nhận diện read-modify-write.** Chuỗi đọc, tính toán và ghi thường là nơi dễ xuất hiện lost update.
-- **Không chỉ dựa vào kiểm tra trong bộ nhớ.** Trạng thái có thể đã thay đổi ở transaction khác trước khi lưu.
-- **Dùng optimistic locking khi xung đột ít.** Version giúp phát hiện bản ghi cũ và cho phép xử lý lại trên trạng thái mới.
-- **Dùng pessimistic locking khi cần tuần tự hóa.** Giữ transaction ngắn và quản lý deadlock.
-- **Dùng atomic conditional update cho quy tắc đơn giản.** Kiểm tra điều kiện và cập nhật trong cùng thao tác database.
-- **Hiểu isolation của database thực tế.** Không suy đoán semantics chỉ từ tên mức isolation.
-- **Nhận diện write skew.** Version trên từng aggregate có thể không bảo vệ invariant chung giữa nhiều aggregate.
-- **Tách concurrency control khỏi idempotency.** Một cơ chế bảo vệ cập nhật cạnh tranh, cơ chế kia bảo vệ việc gửi lại cùng yêu cầu.
-- **Thiết kế retry có kiểm soát.** Rollback, tải lại, kiểm tra lại quy tắc và không lặp tác dụng phụ.
-- **Kiểm thử bằng transaction đồng thời.** Tái hiện lịch đọc/ghi thực tế trên database mục tiêu.
+- **Start from invariants.** Define what must never happen before choosing locking technology.
+- **Spot read-modify-write patterns.** Sequences of reading, computing, and writing are prime spots for lost updates.
+- **Do not rely solely on in-memory checks.** State may already have changed in another transaction before saving.
+- **Use optimistic locking when conflicts are infrequent.** Versioning detects stale reads and allows re-evaluation on fresh state.
+- **Use pessimistic locking when serialization is required.** Keep transactions short and manage deadlocks.
+- **Use atomic conditional updates for simple rules.** Combine condition check and update in a single database operation.
+- **Understand actual database isolation.** Never infer semantics solely from isolation level names.
+- **Watch for write skew.** Per-aggregate versions may not protect shared cross-aggregate invariants.
+- **Separate concurrency control from idempotency.** One protects competing updates; the other protects duplicate delivery of the same request.
+- **Design controlled retries.** Roll back, reload, re-check rules, and avoid duplicating side effects.
+- **Test with concurrent transactions.** Reproduce realistic read/write schedules against the target database.
 
-Lost update là hậu quả của việc một giao dịch ghi dựa trên trạng thái cũ mà không phát hiện thay đổi đã xảy ra. Trong DDD, aggregate và invariant xác định điều gì cần được bảo vệ; optimistic locking, pessimistic locking, atomic update, constraint và isolation cung cấp cơ chế thực thi việc bảo vệ đó. Khi phạm vi invariant, chiến lược concurrency và cách xử lý xung đột được thiết kế cùng nhau, hệ thống có thể duy trì tính đúng đắn ngay cả khi nhiều người dùng và tiến trình cập nhật đồng thời.
+Lost updates are the consequence of a transaction writing based on stale state without detecting intervening changes. In DDD, aggregates and invariants define what must be protected; optimistic locking, pessimistic locking, atomic updates, constraints, and isolation provide the enforcement mechanisms. When invariant scope, concurrency strategy, and conflict handling are designed together, a system maintains correctness even when many users and processes update concurrently.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Lost update là gì? Hãy mô tả một lịch giao dịch khiến hai lần giảm tồn kho chỉ được ghi nhận thành một lần.
-2. Vì sao một phương thức aggregate kiểm tra `available >= quantity` vẫn chưa đủ để ngăn hai request cùng giữ sản phẩm cuối cùng?
-3. Phân biệt lost update, dirty read, non-repeatable read, phantom read và write skew.
-4. Optimistic locking dùng version để phát hiện xung đột như thế nào?
-5. Khi optimistic conflict xảy ra, vì sao cần rollback và tải lại aggregate trước khi retry?
-6. Pessimistic locking phù hợp trong tình huống nào và có những chi phí gì?
-7. Conditional update trong SQL bảo vệ thao tác giảm tồn kho như thế nào?
-8. Vì sao không nên giả định `READ COMMITTED` ngăn mọi lost update trên tất cả database?
-9. Write skew có thể xảy ra như thế nào khi hai transaction sửa hai aggregate khác nhau?
-10. Vì sao version riêng của từng aggregate có thể không bảo vệ invariant nằm trên nhiều aggregate?
-11. Phân biệt concurrency control với idempotency và deduplication.
-12. Hãy thiết kế một bài kiểm thử hai transaction cùng cập nhật tài nguyên cuối cùng, nêu invariant, cơ chế bảo vệ và kết quả mong đợi.
+1. What is a lost update? Describe a transaction schedule where two inventory decrements end up recorded as only one.
+2. Why is an aggregate method checking `available >= quantity` insufficient to stop two requests from reserving the last item?
+3. Distinguish among lost update, dirty read, non-repeatable read, phantom read, and write skew.
+4. How does optimistic locking use a version field to detect conflicts?
+5. When an optimistic conflict occurs, why must you roll back and reload the aggregate before retrying?
+6. In which scenarios is pessimistic locking suitable, and what costs does it carry?
+7. How does a SQL conditional update protect an inventory decrement operation?
+8. Why should you not assume `READ COMMITTED` prevents every lost update across all databases?
+9. How can write skew happen when two transactions modify two different aggregates?
+10. Why might per-aggregate versioning fail to protect an invariant spanning multiple aggregates?
+11. Distinguish concurrency control from idempotency and deduplication.
+12. Design a test with two transactions updating the last unit of a resource, specifying the invariant, protection mechanism, and expected outcomes.

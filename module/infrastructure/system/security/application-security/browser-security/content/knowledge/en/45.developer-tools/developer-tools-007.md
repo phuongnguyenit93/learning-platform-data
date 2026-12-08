@@ -1,143 +1,143 @@
-# Production debugging
+# Production Debugging
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xây dựng quy trình điều tra lỗi trên website production bằng browser DevTools mà không làm lộ dữ liệu người dùng.
-- Thu thập thông tin tái hiện gồm browser/version, URL đã làm sạch, thời điểm, request ID và điều kiện mạng.
-- Dùng Network, Console, Issues, Security, Application, Sources và Performance để khoanh vùng lỗi.
-- Phân tích lỗi CORS, preflight, cookie, CSP, mixed content, service worker, cache và storage.
-- Dùng source map, error monitoring và HAR đúng cách mà không công khai source hoặc credential.
-- Phân biệt lỗi client, lỗi backend, lỗi CDN/proxy và lỗi do trạng thái browser.
-- Lập báo cáo sự cố có bằng chứng đủ để xử lý nhưng không chứa token, cookie hoặc dữ liệu cá nhân không cần thiết.
+- Build a workflow to investigate bugs on a production website using browser DevTools without exposing user data.
+- Collect reproduction information including browser/version, sanitized URLs, timestamps, request IDs, and network conditions.
+- Use Network, Console, Issues, Security, Application, Sources, and Performance to isolate failures.
+- Analyze errors involving CORS, preflight, cookies, CSP, mixed content, service workers, caching, and storage.
+- Use source maps, error monitoring, and HAR files properly without exposing source code or credentials.
+- Distinguish client bugs, backend bugs, CDN/proxy bugs, and browser-state issues.
+- Write incident reports with sufficient actionable evidence without containing unnecessary tokens, cookies, or personal data.
 
-## 1. Production debugging là gì?
+## 1. What Is Production Debugging?
 
-Production debugging là quá trình điều tra hành vi không đúng trên môi trường người dùng thật hoặc môi trường gần với production. Lỗi có thể chỉ xảy ra với một browser version, một thiết bị, một tài khoản, một vùng địa lý, một trạng thái cache, một service worker cũ hoặc một điều kiện mạng cụ thể. Vì vậy, việc tái hiện chính xác và thu thập bằng chứng có kiểm soát quan trọng hơn việc thử thay đổi ngẫu nhiên trên trang đang chạy.
+Production debugging is the process of investigating incorrect behavior in real user environments or production-like environments. A bug might occur only on a specific browser version, device, account, geographic region, cache state, stale service worker, or network condition. Therefore, accurate reproduction and controlled evidence collection matter more than making random trial changes on a live page.
 
-Trong ứng dụng web, DevTools giúp quan sát request/response, JavaScript exception, DOM, storage, cookie, certificate, security headers và hiệu năng. Tuy nhiên, DevTools hiển thị cả dữ liệu nhạy cảm mà browser đang xử lý. Network request có thể chứa session cookie, bearer token, thông tin cá nhân hoặc payload nghiệp vụ; Application panel có thể hiển thị cookie và storage; heap snapshot có thể giữ chuỗi bí mật trong bộ nhớ.
+In web applications, DevTools helps observe requests/responses, JavaScript exceptions, DOM, storage, cookies, certificates, security headers, and performance. However, DevTools also displays sensitive data the browser is processing. Network requests may carry session cookies, bearer tokens, personal info, or business payloads; the Application panel can show cookies and storage; heap snapshots can hold secret strings in memory.
 
-Một quy trình production debugging tốt cần đồng thời đạt ba mục tiêu:
+A sound production debugging process must achieve three goals simultaneously:
 
-1. Xác định lỗi xảy ra ở đâu và trong điều kiện nào.
-2. Thu thập bằng chứng đủ để đội phát triển hoặc vận hành kiểm tra lại.
-3. Giảm nguy cơ làm thay đổi trạng thái người dùng hoặc sao chép dữ liệu nhạy cảm ra khỏi môi trường được kiểm soát.
+1. Identify where the bug occurs and under what conditions.
+2. Gather enough evidence for development or operations teams to verify and fix it.
+3. Minimize the risk of mutating user state or copying sensitive data outside controlled environments.
 
-DevTools là công cụ quan sát và thử nghiệm cục bộ. Nó không thay thế log server, distributed tracing, metrics, alerting, RUM (Real User Monitoring) hoặc quy trình incident response.
+DevTools is a local observation and experimentation tool. It does not replace server logs, distributed tracing, metrics, alerting, RUM (Real User Monitoring), or incident response processes.
 
-## 2. Bắt đầu bằng phạm vi và thông tin tái hiện
+## 2. Starting with Scope and Reproduction Info
 
-Trước khi mở rộng điều tra, hãy mô tả hành vi lỗi theo một mẫu thống nhất. Tránh ghi nguyên URL chứa token, query nhạy cảm hoặc dữ liệu cá nhân vào ticket.
+Before broadening an investigation, describe the failing behavior using a consistent template. Avoid putting raw URLs containing tokens, sensitive query parameters, or personal data into tickets.
 
-Thông tin hữu ích gồm:
+Useful information includes:
 
-- Thời điểm xảy ra lỗi và múi giờ.
-- Môi trường, hostname và route đã loại bỏ dữ liệu nhạy cảm.
-- Browser, phiên bản, hệ điều hành và loại thiết bị.
-- Người dùng có gặp lỗi ở mọi lần thử hay chỉ một lần; có tái hiện được trên tài khoản thử nghiệm không.
-- Hành động ngay trước khi lỗi xuất hiện.
-- Kết quả mong đợi và kết quả thực tế.
-- Request/correlation ID do hệ thống cấp, nếu có.
-- Trạng thái mạng, VPN/proxy, tab mới/cũ, cache và service worker khi có liên quan.
-- Phạm vi ảnh hưởng: một người, một tenant, một browser, một vùng hay toàn bộ người dùng.
+- Timestamp of failure and timezone.
+- Environment, hostname, and route with sensitive data stripped.
+- Browser, version, OS, and device type.
+- Whether the user encounters the error every attempt or once; whether it reproduces on a test account.
+- Action immediately preceding the error.
+- Expected result and actual result.
+- System-issued request/correlation ID, if available.
+- Network state, VPN/proxy, new/old tab, cache, and service worker if relevant.
+- Impact scope: one user, one tenant, one browser, one region, or all users.
 
-Ví dụ báo cáo ban đầu:
+Initial report example:
 
 ```text
-Thời điểm: 2026-11-22 09:15 UTC
-Browser: Chromium-based browser, version đã ghi nhận trong ticket
-Route: /account/overview (đã loại bỏ query riêng tư)
-Hành động: mở trang sau khi đăng nhập
-Kết quả: API /api/account trả 401, giao diện chuyển về trang đăng nhập
-Tần suất: tái hiện 3/3 lần trong profile thử nghiệm
+Timestamp: 2026-11-22 09:15 UTC
+Browser: Chromium-based browser, version noted in ticket
+Route: /account/overview (private query stripped)
+Action: open page after logging in
+Result: API /api/account returned 401, UI redirected to login page
+Frequency: reproduced 3/3 times in test profile
 Request ID: req-7f31-demo
-Phạm vi: một tenant thử nghiệm
+Scope: single test tenant
 ```
 
-Đây là dữ liệu minh họa. Khi ghi nhận thực tế, không đưa username, email, session ID, cookie, token hoặc body nghiệp vụ vào ví dụ công khai.
+This is illustrative data. When recording real cases, do not include usernames, emails, session IDs, cookies, tokens, or business payloads in public examples.
 
-### 2.1. Phân biệt lỗi người dùng và lỗi hệ thống
+### 2.1. Distinguishing User Issues from System Bugs
 
-Một lần tải thất bại có thể do:
+A failed load can stem from:
 
-- JavaScript exception hoặc lỗi logic phía client.
-- Request không được gửi vì code không chạy, bị abort hoặc bị chặn bởi browser.
-- DNS, TLS, proxy, mạng di động hoặc timeout.
-- Backend trả status lỗi hoặc dữ liệu không đúng schema.
-- CORS/preflight, CSP, Permissions Policy hoặc mixed content chặn thao tác.
-- Cookie không được gửi do Domain, Path, Secure, SameSite, partitioning hoặc browser privacy policy.
-- Cache, service worker hoặc BFCache cung cấp trạng thái cũ.
-- Extension, privacy tool hoặc cấu hình browser thay đổi hành vi.
+- JavaScript exceptions or client-side logic bugs.
+- Requests not sent because code did not execute, was aborted, or was blocked by the browser.
+- DNS, TLS, proxy, mobile network, or timeouts.
+- Backend returning error statuses or schema-invalid data.
+- CORS/preflight, CSP, Permissions Policy, or mixed content blocking the operation.
+- Cookies not sent due to `Domain`, `Path`, `Secure`, `SameSite`, partitioning, or browser privacy policies.
+- Cache, service workers, or BFCache serving stale state.
+- Extensions, privacy tools, or browser configuration altering behavior.
 
-Không kết luận “backend lỗi” chỉ từ một dòng `Failed to fetch`. Cần xác định request có xuất hiện trong Network hay không, browser có chặn request trước khi gửi không và server có ghi nhận request ID tương ứng không.
+Do not conclude "backend bug" solely from a `Failed to fetch` line. Determine whether the request appears in Network, whether the browser blocked it before sending, and whether the server logged the corresponding request ID.
 
-## 3. Quy trình điều tra an toàn
+## 3. Safe Investigation Workflow
 
-Một trình tự thực tế:
+A practical sequence:
 
-1. Xác nhận phạm vi ảnh hưởng và chọn tài khoản/test data phù hợp.
-2. Ghi browser/version, route đã làm sạch, thời điểm và request ID.
-3. Mở DevTools trước khi tái hiện; bật Preserve log khi lỗi xảy ra qua redirect hoặc navigation.
-4. Tái hiện một lần có kiểm soát và ghi lại request đầu tiên thất bại, không tạo vòng lặp tải hoặc gửi lặp thao tác ghi dữ liệu.
-5. Đối chiếu Console, Network, Issues và các header liên quan.
-6. Kiểm tra trạng thái cookie/storage/service worker/cache nếu giả thuyết liên quan.
-7. Đối chiếu request ID với log backend, gateway và CDN.
-8. Tạo bản tái hiện tối thiểu bằng tài khoản test hoặc staging.
-9. Ghi kết luận, bằng chứng đã làm sạch, giả thuyết đã loại trừ và bước tiếp theo.
+1. Confirm impact scope and pick an appropriate test account/data.
+2. Record browser/version, sanitized route, timestamp, and request ID.
+3. Open DevTools before reproducing; enable Preserve log when errors occur across redirects or navigations.
+4. Reproduce once in a controlled manner and record the first failing request; avoid reload loops or repeatedly sending write operations.
+5. Cross-check Console, Network, Issues, and relevant headers.
+6. Inspect cookie/storage/service worker/cache state if hypotheses point there.
+7. Correlate the request ID with backend, gateway, and CDN logs.
+8. Create a minimal reproduction using a test account or staging.
+9. Document conclusions, sanitized evidence, ruled-out hypotheses, and next steps.
 
-Trong production, ưu tiên thao tác chỉ đọc. Tránh gửi lại form thanh toán, tạo đơn, xóa dữ liệu, đổi quyền, refresh token hoặc thực hiện thao tác có side effect chỉ để xem lỗi. Nếu cần tái hiện hành động ghi dữ liệu, dùng tài khoản và resource thử nghiệm được cho phép.
+In production, prefer read-only actions. Avoid re-submitting payment forms, creating orders, deleting data, changing permissions, refreshing tokens, or performing side-effecting operations just to view an error. If reproducing a write action is necessary, use authorized test accounts and test resources.
 
-## 4. Network panel: điều tra request và response
+## 4. Network Panel: Investigating Requests and Responses
 
-Network panel thường là điểm bắt đầu hữu ích nhất vì nó cho biết browser đã gửi gì, nhận gì và request nào bị chặn.
+The Network panel is usually the most useful starting point because it shows what the browser sent, what it received, and which requests were blocked.
 
-### 4.1. Cấu hình quan sát
+### 4.1. Observation Settings
 
-Các tùy chọn thường dùng:
+Common options:
 
-| Tùy chọn | Tác dụng | Lưu ý |
+| Option | Effect | Notes |
 | --- | --- | --- |
-| Preserve log | Giữ request qua navigation/redirect. | Có thể giữ cả request nhạy cảm lâu hơn trong DevTools. Tắt và xóa log khi kết thúc. |
-| Disable cache | Bỏ qua browser HTTP cache khi DevTools đang mở trong điều kiện được hỗ trợ. | Làm thay đổi hành vi đang điều tra; chỉ bật để so sánh, không coi là trạng thái production mặc định. |
-| Throttling | Mô phỏng mạng chậm hoặc offline. | Dùng để kiểm tra khả năng tái hiện, không đại diện chính xác mạng người dùng. |
-| Filter | Lọc Fetch/XHR, Doc, JS, CSS, Img, WS hoặc request theo từ khóa. | Không chia sẻ filter/query có chứa dữ liệu nhạy cảm. |
-| Initiator | Cho biết script, document hoặc call stack khởi tạo request. | Hữu ích để tìm code gọi API hoặc tải tài nguyên. |
-| Timing | Hiển thị queueing, DNS, connect, TLS, request/response và download. | So sánh nhiều request để tìm bottleneck. |
+| Preserve log | Retains requests across navigations/redirects. | May keep sensitive requests in DevTools longer. Turn off and clear logs when finished. |
+| Disable cache | Bypasses browser HTTP cache while DevTools is open under supported conditions. | Alters the behavior under investigation; enable only to compare, not as default production state. |
+| Throttling | Simulates slow networks or offline. | Used to test reproducibility; does not accurately represent real user networks. |
+| Filter | Filters Fetch/XHR, Doc, JS, CSS, Img, WS, or requests by keyword. | Do not share filters/queries containing sensitive data. |
+| Initiator | Shows the script, document, or call stack that triggered the request. | Useful for finding code calling APIs or loading assets. |
+| Timing | Shows queueing, DNS, connect, TLS, request/response, and download. | Compare multiple requests to find bottlenecks. |
 
-Đừng bật `Disable cache` ngay từ đầu nếu nghi ngờ lỗi chỉ xảy ra do cache. Hãy quan sát trạng thái ban đầu trước, sau đó thử một lần với cache disabled để so sánh.
+Do not turn on `Disable cache` from the start if you suspect the bug only happens due to caching. Observe the initial state first, then try once with cache disabled to compare.
 
-### 4.2. Đọc request/response
+### 4.2. Reading Requests and Responses
 
-Với request lỗi, kiểm tra theo thứ tự:
+For failing requests, check in order:
 
-- Request URL: đúng host/path/method chưa; loại bỏ query nhạy cảm khi ghi báo cáo.
-- Status: 2xx, 3xx, 4xx, 5xx hay `(failed)`.
-- Request headers: `Origin`, `Accept`, `Content-Type`, `Authorization`, `Cookie` và header tùy chỉnh có cần thiết không. Không copy giá trị bí mật.
-- Response headers: `Content-Type`, `Cache-Control`, `Set-Cookie`, CORS headers, CSP và request ID.
-- Payload/response: schema, error code, field bị thiếu hoặc định dạng bất thường; không xuất payload chứa dữ liệu cá nhân.
-- Initiator: file, dòng hoặc stack đã tạo request.
-- Timing/Size: request chậm ở DNS, TLS, server processing hay download.
+- Request URL: verify host/path/method; strip sensitive queries when writing reports.
+- Status: 2xx, 3xx, 4xx, 5xx, or `(failed)`.
+- Request headers: `Origin`, `Accept`, `Content-Type`, `Authorization`, `Cookie`, and whether custom headers are needed. Do not copy secret values.
+- Response headers: `Content-Type`, `Cache-Control`, `Set-Cookie`, CORS headers, CSP, and request ID.
+- Payload/response: schema, error codes, missing fields, or abnormal formatting; do not export payloads containing personal data.
+- Initiator: file, line, or stack that created the request.
+- Timing/Size: whether the request slowed in DNS, TLS, server processing, or download.
 
-Một request `200` không đảm bảo thao tác nghiệp vụ thành công; response có thể chứa lỗi trong JSON hoặc dữ liệu không hợp lệ. Ngược lại, `304` là phản hồi cache validation bình thường, không phải lỗi server. Hãy đọc status, header và body theo hợp đồng API.
+A `200` request does not guarantee the business operation succeeded; the response may contain an error inside JSON or invalid data. Conversely, `304` is a normal cache validation response, not a server error. Read status, headers, and body against the API contract.
 
-### 4.3. Phân biệt request bị browser chặn với lỗi server
+### 4.3. Distinguishing Browser-Blocked Requests from Server Errors
 
-Nếu request không xuất hiện trong Network, có thể code chưa gọi, bị exception trước đó, bị chặn bởi policy hoặc request được xử lý ở service worker. Nếu Network hiển thị `(blocked:csp)`, `blocked by client`, CORS error hoặc mixed-content warning, cần kiểm tra lý do chặn cụ thể.
+If a request does not appear in Network, the code may not have executed, hit an earlier exception, been blocked by policy, or been handled by a service worker. If Network shows `(blocked:csp)`, `blocked by client`, a CORS error, or a mixed-content warning, check the exact blocking reason.
 
-Nếu request xuất hiện và có status HTTP, browser đã nhận được response từ một tầng nào đó; tầng đó có thể là service worker, cache, CDN, proxy hoặc origin server. Dùng response header như `Age`, `Via`, `X-Cache` hoặc request ID nếu hạ tầng cung cấp để đối chiếu. Không giả định mọi response đều đến từ application server.
+If the request appears and has an HTTP status, the browser received a response from some layer; that layer could be a service worker, cache, CDN, proxy, or origin server. Use response headers like `Age`, `Via`, `X-Cache`, or infrastructure request IDs to correlate. Do not assume every response came from the application server.
 
-## 5. Console và lỗi JavaScript
+## 5. Console and JavaScript Errors
 
-Console giúp xác định exception, rejected Promise, warning của browser và thông báo policy. Khi điều tra:
+The Console helps pinpoint exceptions, rejected Promises, browser warnings, and policy messages. During investigation:
 
-- Giữ stack trace đầy đủ, file và line number.
-- Phân biệt exception đầu tiên với lỗi phát sinh dây chuyền sau đó.
-- Kiểm tra unhandled Promise rejection và lỗi async.
-- Tìm CSP violation, CORS, cookie deprecation/blocking, mixed content và lỗi service worker.
-- Ghi lại browser version vì thông báo và hành vi có thể thay đổi giữa phiên bản.
+- Preserve full stack traces, filenames, and line numbers.
+- Distinguish the first exception from cascading errors that follow.
+- Check unhandled Promise rejections and async errors.
+- Look for CSP violations, CORS, cookie deprecation/blocking, mixed content, and service worker errors.
+- Note browser version since messages and behavior can change across versions.
 
-Ví dụ lỗi:
+Error example:
 
 ```text
 Uncaught TypeError: Cannot read properties of undefined (reading 'id')
@@ -145,68 +145,68 @@ Uncaught TypeError: Cannot read properties of undefined (reading 'id')
     at loadAccount (account.js:42:7)
 ```
 
-Stack trace chỉ ra nơi exception xuất hiện; cần truy ngược dữ liệu đầu vào và request đã tạo trạng thái đó. Đừng sửa bằng cách thêm optional chaining ở mọi nơi mà chưa hiểu vì sao dữ liệu thiếu.
+The stack trace shows where the exception occurred; trace backward to input data and requests that produced that state. Do not fix by adding optional chaining everywhere without understanding why the data was missing.
 
-### 5.1. Source maps
+### 5.1. Source Maps
 
-Production JavaScript thường được bundle/minify. Source map ánh xạ vị trí trong bundle về source gốc để stack trace dễ đọc hơn.
+Production JavaScript is usually bundled/minified. Source maps map positions in the bundle back to original source so stack traces are easier to read.
 
-Có hai cách triển khai phổ biến:
+There are two common deployment models:
 
-- Public source map: file `.map` được triển khai và browser có thể tải xuống. Cách này tiện cho debugging nhưng có thể tiết lộ source, tên module, cấu trúc nội bộ và comment.
-- Private source map: build artifact được upload riêng đến error monitoring/observability service; file map không được phục vụ công khai cùng website. Đây thường là lựa chọn phù hợp cho ứng dụng có source nội bộ.
+- Public source maps: `.map` files are deployed and browsers can download them. This is convenient for debugging but can disclose source code, module names, internal structure, and comments.
+- Private source maps: build artifacts are uploaded separately to an error monitoring/observability service; map files are not served publicly alongside the website. This is usually the right choice for applications with internal source code.
 
-Source map không phải cơ chế bảo mật cho secret. Không đưa API key, token, private config hoặc dữ liệu người dùng vào source gốc rồi hy vọng không ai xem được map. Secret không được đóng gói vào client bundle ngay từ đầu.
+Source maps are not a security mechanism for secrets. Never place API keys, tokens, private config, or user data in original source hoping nobody will view the map. Secrets must not be bundled into client bundles in the first place.
 
-Khi source map không khớp:
+When source maps mismatch:
 
-1. Xác nhận release/build ID trong error event.
-2. Xác nhận source map thuộc đúng bundle hash đang chạy.
-3. Kiểm tra pipeline upload map đã hoàn tất trước khi event được xử lý.
-4. Kiểm tra URL asset, release name và debug ID theo công cụ đang dùng.
-5. Không thay source map của release khác để ép stack trace hiển thị.
+1. Verify the release/build ID in the error event.
+2. Verify the source map belongs to the exact running bundle hash.
+3. Verify the map upload pipeline finished before events were processed.
+4. Check asset URLs, release names, and debug IDs per the tool in use.
+5. Do not swap in a source map from another release to force stack traces to render.
 
-### 5.2. Không chạy code tùy ý trong Console production
+### 5.2. Do Not Run Arbitrary Code in Production Console
 
-Console có thể thực thi JavaScript trong ngữ cảnh trang đang mở. Code chạy ở đây có thể đọc DOM, gọi API bằng session hiện tại hoặc thay đổi dữ liệu. Không paste snippet từ ticket, chat hoặc website lạ vào Console. Chỉ chạy lệnh đã được review, hiểu rõ tác dụng và được phép trên môi trường đó.
+The Console can execute JavaScript in the context of the open page. Code run here can read the DOM, call APIs using the active session, or modify data. Do not paste snippets from tickets, chats, or unfamiliar websites into the Console. Run only commands that have been reviewed, whose effects are fully understood, and that are permitted in that environment.
 
-Không dùng Console để trích xuất cookie, token hoặc dữ liệu cá nhân nhằm gửi cho người khác. Với cookie `HttpOnly`, JavaScript trang không đọc được qua `document.cookie`, nhưng DevTools hoặc công cụ debug có thể hiển thị thông tin tương ứng; coi mọi bản sao là dữ liệu nhạy cảm.
+Do not use the Console to extract cookies, tokens, or personal data to send to others. For `HttpOnly` cookies, page JavaScript cannot read them via `document.cookie`, though DevTools or debug tools may display corresponding info; treat any copy as sensitive data.
 
-## 6. Issues và Security panels
+## 6. Issues and Security Panels
 
-### 6.1. Issues panel
+### 6.1. Issues Panel
 
-Issues panel tổng hợp một số vấn đề browser phát hiện, ví dụ cookie bị chặn hoặc sắp thay đổi hành vi, CORS, deprecation, mixed content hay vấn đề về policy. Mỗi issue thường cung cấp mô tả, request/document liên quan và gợi ý khắc phục.
+The Issues panel aggregates certain browser-detected problems, such as blocked cookies or upcoming behavior changes, CORS, deprecations, mixed content, or policy issues. Each issue usually provides a description, related requests/documents, and remediation hints.
 
-Khi xử lý issue:
+When addressing an issue:
 
-- Xác định URL và resource liên quan.
-- Đọc chi tiết lý do browser nêu, không chỉ dựa vào biểu tượng warning.
-- Kiểm tra response header và request context.
-- Phân biệt warning tương thích với lỗi chặn thực tế.
-- Kiểm thử trên browser/version mà sản phẩm hỗ trợ.
+- Identify the related URLs and resources.
+- Read the detailed reason given by the browser rather than relying only on the warning icon.
+- Check response headers and request context.
+- Distinguish compatibility warnings from actual blocking errors.
+- Test on browser/versions supported by the product.
 
-### 6.2. Security panel
+### 6.2. Security Panel
 
-Security panel trong Chromium-based DevTools giúp xem thông tin bảo mật của trang và origin, chẳng hạn certificate/TLS, nguồn không an toàn hoặc nội dung mixed. Giao diện cụ thể tùy browser.
+The Security panel in Chromium-based DevTools shows security details of the page and origin, such as certificates/TLS, insecure origins, or mixed content. Exact UI varies by browser.
 
-Khi trang báo “Not secure” hoặc có mixed content:
+When a page reports "Not secure" or mixed content:
 
-1. Kiểm tra certificate có hợp lệ, đúng hostname và còn hạn không.
-2. Kiểm tra chain, issuer và thời gian hệ thống nếu có lỗi TLS.
-3. Xác định tài nguyên HTTP được tải từ document HTTPS.
-4. Kiểm tra redirect từ HTTPS xuống HTTP.
-5. Sửa URL tài nguyên và cấu hình HTTPS ở server/CDN; không bỏ cảnh báo certificate ở client như cách khắc phục.
+1. Check whether the certificate is valid, matches the hostname, and is unexpired.
+2. Check chain, issuer, and system clock if there are TLS errors.
+3. Identify HTTP resources loaded from an HTTPS document.
+4. Check for redirects downgrading from HTTPS to HTTP.
+5. Fix resource URLs and HTTPS configuration on the server/CDN; never bypass certificate warnings on the client as a fix.
 
-Một trang HTTPS có thể vẫn có vấn đề nếu script, iframe hoặc API được tải qua HTTP. Browser có thể tự nâng cấp hoặc chặn mixed content tùy loại tài nguyên; không dựa vào hành vi tự động này.
+An HTTPS page can still have issues if scripts, iframes, or APIs are loaded over HTTP. Browsers may auto-upgrade or block mixed content depending on resource type; do not rely on this automatic behavior.
 
-## 7. Debug CORS và preflight
+## 7. Debugging CORS and Preflight
 
-Khi JavaScript gọi API cross-origin, kiểm tra request trong Network và tìm request `OPTIONS` nếu có preflight.
+When JavaScript calls a cross-origin API, inspect the request in Network and look for an `OPTIONS` request if there is a preflight.
 
-Preflight thường xảy ra khi request không phải “simple request” theo quy tắc CORS, ví dụ dùng method/headers không nằm trong nhóm được cho phép hoặc có content type không safelisted. Browser gửi `OPTIONS` để hỏi server có cho phép origin, method và header dự kiến không.
+Preflight typically happens when a request is not a "simple request" under CORS rules, such as using methods/headers outside the allowed set or a non-safelisted content type. The browser sends `OPTIONS` to ask the server whether the intended origin, method, and headers are allowed.
 
-Ví dụ request preflight:
+Example preflight request:
 
 ```http
 OPTIONS /api/report HTTP/1.1
@@ -215,7 +215,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization, content-type
 ```
 
-Response cần phù hợp với request:
+The response must match the request:
 
 ```http
 HTTP/1.1 204 No Content
@@ -225,256 +225,256 @@ Access-Control-Allow-Headers: Authorization, Content-Type
 Vary: Origin
 ```
 
-Nếu request dùng credentials, server cần trả origin cụ thể và `Access-Control-Allow-Credentials: true`; wildcard `Access-Control-Allow-Origin: *` không hợp lệ với credentialed CORS response. Browser cũng áp dụng quy tắc cookie riêng, nên CORS đúng chưa chắc cookie sẽ được gửi.
+If the request uses credentials, the server must return a specific origin and `Access-Control-Allow-Credentials: true`; wildcard `Access-Control-Allow-Origin: *` is invalid for credentialed CORS responses. Browsers also apply separate cookie rules, so valid CORS does not guarantee cookies will be sent.
 
-Checklist điều tra:
+Investigation checklist:
 
-- Request có được gửi không, hay preflight bị chặn?
-- `Origin` có đúng scheme/host/port không?
-- `Access-Control-Allow-Origin` có khớp chính xác origin được phép không?
-- Method và mọi request header có nằm trong allowlist không?
-- Nếu dùng credentials, có `Access-Control-Allow-Credentials: true` và origin cụ thể không?
-- Response có `Vary: Origin` khi origin được phản chiếu theo allowlist không?
-- CDN có cache preflight/response theo key phù hợp không?
-- Server có xử lý `OPTIONS` trước authentication middleware theo kiến trúc không?
+- Was the request sent, or was the preflight blocked?
+- Does `Origin` match the exact scheme/host/port?
+- Does `Access-Control-Allow-Origin` match the allowed origin exactly?
+- Are the method and all request headers in the allowlist?
+- If using credentials, are `Access-Control-Allow-Credentials: true` and a specific origin present?
+- Does the response include `Vary: Origin` when the origin is reflected from an allowlist?
+- Does the CDN cache preflight/responses with appropriate keys?
+- Does the server handle `OPTIONS` before authentication middleware per architecture?
 
-Không khắc phục CORS bằng cách bật `Access-Control-Allow-Origin: *` cho mọi route hoặc dùng `mode: "no-cors"`. Hãy xác định client nào cần đọc response và cấp quyền tối thiểu.
+Do not fix CORS by turning on `Access-Control-Allow-Origin: *` on every route or using `mode: "no-cors"`. Identify which clients need to read the response and grant least privilege.
 
-## 8. Debug cookie và session
+## 8. Debugging Cookies and Sessions
 
-Cookie có thể không được gửi dù JavaScript gọi đúng endpoint. Trong Network, kiểm tra phần Cookies hoặc blocked reason của request nếu browser hiển thị.
+Cookies may fail to send even when JavaScript calls the right endpoint. In Network, check the request's Cookies section or blocked reasons if shown by the browser.
 
-Các thuộc tính cần rà soát:
+Attributes to review:
 
-| Thuộc tính | Câu hỏi khi debug |
+| Attribute | Questions When Debugging |
 | --- | --- |
-| Domain/host-only | Cookie có thuộc host request hay chỉ host khác? Có khai báo Domain quá rộng không? |
-| Path | Request path có khớp cookie Path không? |
-| Secure | Request có HTTPS không? |
-| SameSite | Điều hướng/request đang same-site hay cross-site? Cookie `Lax`, `Strict` hay `None` có phù hợp không? |
-| HttpOnly | Cookie có được JavaScript đọc hay chỉ được browser gửi? Không cần bỏ HttpOnly để debug. |
-| Expiration | Cookie đã hết hạn hoặc bị session cleanup chưa? |
-| Partitioned | Cookie có gắn partition key và đang ở đúng top-level site không? |
-| Browser privacy settings | Third-party cookie hoặc storage access có bị hạn chế không? |
+| Domain/host-only | Does the cookie belong to the request host or a different host? Is `Domain` declared too broadly? |
+| Path | Does the request path match the cookie `Path`? |
+| Secure | Is the request over HTTPS? |
+| SameSite | Is the navigation/request same-site or cross-site? Are `Lax`, `Strict`, or `None` appropriate? |
+| HttpOnly | Is the cookie read by JavaScript or only sent by the browser? No need to remove `HttpOnly` to debug. |
+| Expiration | Has the cookie expired or been removed by session cleanup? |
+| Partitioned | Does the cookie carry a partition key and is it on the right top-level site? |
+| Browser privacy settings | Are third-party cookies or storage access restricted? |
 
-Đừng sửa bằng cách bỏ `Secure`, `HttpOnly` hoặc đặt `SameSite=None` đại trà. Xác định chính xác request context và policy cần có. Khi dùng `SameSite=None`, cookie cần `Secure`; browser vẫn có thể hạn chế third-party cookie theo chính sách riêng tư.
+Do not fix issues by dropping `Secure`, `HttpOnly`, or setting `SameSite=None` everywhere. Determine the exact request context and required policy. When using `SameSite=None`, cookies require `Secure`; browsers may still restrict third-party cookies under privacy policies.
 
-Khi kiểm tra session lỗi:
+When troubleshooting failing sessions:
 
-1. Xác nhận request có cookie/session hay không mà không copy giá trị.
-2. Đối chiếu session ID hoặc request ID qua hệ thống log được bảo vệ.
-3. Kiểm tra cookie domain/path/SameSite/partitioning và thời điểm hết hạn.
-4. Kiểm tra backend có revoke session, rotate session ID hoặc từ chối do CSRF/risk policy không.
-5. Kiểm tra tab khác có đang dùng session cũ hay không.
+1. Confirm whether the request carries cookies/sessions without copying values.
+2. Correlate session ID or request ID through protected logging systems.
+3. Check cookie domain/path/`SameSite`/partitioning and expiration time.
+4. Check whether the backend revoked the session, rotated the session ID, or rejected it due to CSRF/risk policy.
+5. Check whether another tab is using a stale session.
 
-## 9. Debug CSP và security headers
+## 9. Debugging CSP and Security Headers
 
-CSP violation thường xuất hiện trong Console và có thể được gửi đến endpoint report nếu policy cấu hình báo cáo. Hãy tìm directive bị vi phạm, resource URL và initiator.
+CSP violations typically appear in the Console and may be sent to a reporting endpoint if configured in the policy. Find the violated directive, resource URL, and initiator.
 
-Ví dụ:
+Example:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-random-per-response'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ```
 
-Khi script bị chặn:
+When a script is blocked:
 
-- Xác định script là first-party, third-party, inline hay dynamic.
-- Kiểm tra directive cụ thể (`script-src`, `script-src-elem`, `script-src-attr` nếu được áp dụng).
-- Kiểm tra nonce có được tạo mới cho response và khớp thuộc tính script không.
-- Kiểm tra hash có khớp chính xác nội dung inline không.
-- Kiểm tra CDN/proxy có làm thay đổi header hoặc HTML không.
-- Nếu đang rollout, so sánh `Content-Security-Policy-Report-Only` với enforcing policy.
+- Identify whether the script is first-party, third-party, inline, or dynamic.
+- Check the specific directive (`script-src`, `script-src-elem`, `script-src-attr` if applicable).
+- Verify whether a fresh nonce was generated per response and matches the script attribute.
+- Verify whether hashes match the exact inline content.
+- Check whether a CDN/proxy altered headers or HTML.
+- If rolling out, compare `Content-Security-Policy-Report-Only` with the enforcing policy.
 
-Không thêm `'unsafe-inline'` hoặc `*` chỉ để làm lỗi biến mất. Nếu policy mới chặn một tính năng hợp lệ, tìm nguồn script/endpoint cụ thể rồi cập nhật allowlist có chủ đích.
+Do not add `'unsafe-inline'` or `*` just to make errors disappear. If a new policy blocks a legitimate feature, locate the specific script/endpoint source and update the allowlist deliberately.
 
-### 9.1. Các header liên quan khác
+### 9.1. Other Related Headers
 
-Khi điều tra browser security, có thể cần xem:
+When investigating browser security, you may need to inspect:
 
-- `Strict-Transport-Security`: browser có ghi nhớ yêu cầu HTTPS cho host không.
-- `X-Content-Type-Options: nosniff`: response script/style có MIME type phù hợp không.
-- `Cross-Origin-Opener-Policy` (COOP): browsing context có bị tách khỏi opener không.
-- `Cross-Origin-Embedder-Policy` (COEP): tài nguyên cross-origin có đáp ứng yêu cầu embed không.
-- `Cross-Origin-Resource-Policy` (CORP): resource có cho phép context cross-origin tải không.
-- `Permissions-Policy`: feature như camera, microphone hoặc geolocation có bị giới hạn không.
-- `Referrer-Policy`: request có gửi lượng referrer dự kiến không.
-- `frame-ancestors` trong CSP hoặc `X-Frame-Options`: trang có bị chặn khi nhúng iframe không.
+- `Strict-Transport-Security`: whether the browser remembers the HTTPS requirement for the host.
+- `X-Content-Type-Options: nosniff`: whether script/style responses have matching MIME types.
+- `Cross-Origin-Opener-Policy` (COOP): whether the browsing context is isolated from its opener.
+- `Cross-Origin-Embedder-Policy` (COEP): whether cross-origin resources meet embedding requirements.
+- `Cross-Origin-Resource-Policy` (CORP): whether a resource permits loading from cross-origin contexts.
+- `Permissions-Policy`: whether features like camera, microphone, or geolocation are restricted.
+- `Referrer-Policy`: whether requests send the expected amount of referrer info.
+- `frame-ancestors` in CSP or `X-Frame-Options`: whether the page is blocked when embedded in an iframe.
 
-Một request bị chặn bởi CORP/COEP có thể không phải lỗi CORS. Đọc thông báo Console và header tương ứng để xác định cơ chế đang áp dụng.
+A request blocked by CORP/COEP may not be a CORS error. Read Console messages and corresponding headers to identify which mechanism is active.
 
-## 10. Debug service worker, Cache Storage và offline
+## 10. Debugging Service Workers, Cache Storage, and Offline
 
-Service worker có thể thay đổi response mà trang nhận được. Nếu Network cho thấy response không giống origin server, kiểm tra service worker trước khi kết luận backend trả sai.
+Service workers can modify the responses a page receives. If Network shows a response that differs from the origin server, inspect the service worker before concluding the backend returned bad data.
 
-Trong Application panel:
+In the Application panel:
 
-- Xem service worker registration, scope, trạng thái activated/waiting và script URL.
-- Kiểm tra Cache Storage và tên cache.
-- Xem Local Storage, IndexedDB và cookie theo origin/partition khi browser hỗ trợ hiển thị.
-- Thử bypass service worker để so sánh một lần có kiểm soát.
-- Kiểm tra update lifecycle: worker mới có đang waiting vì tab cũ vẫn mở không.
+- Check service worker registration, scope, `activated`/`waiting` state, and script URL.
+- Check Cache Storage and cache names.
+- Inspect Local Storage, IndexedDB, and cookies per origin/partition if supported by the browser UI.
+- Try bypassing the service worker for a controlled comparison once.
+- Check the update lifecycle: whether a new worker is `waiting` because old tabs are still open.
 
-Nếu lỗi chỉ xuất hiện sau deploy:
+If a bug appears only after deployment:
 
-1. Ghi nhận build/version của HTML, JS bundle và service worker.
-2. Kiểm tra HTML mới có tham chiếu asset hash cũ hoặc ngược lại không.
-3. Kiểm tra cache version và cleanup trong `activate`.
-4. Kiểm tra worker cũ có đang phục vụ response từ Cache Storage không.
-5. So sánh với một profile test mới hoặc bypass worker; không xóa storage người dùng thật chỉ để thử.
+1. Record build/version of HTML, JS bundles, and the service worker.
+2. Check whether new HTML references old asset hashes or vice versa.
+3. Check cache versioning and cleanup in `activate`.
+4. Check whether an old worker is serving responses from Cache Storage.
+5. Compare with a fresh test profile or bypass worker; do not wipe real users' storage just to test.
 
-Không nhấn “Clear site data” trên profile người dùng thật khi chưa hiểu tác động. Thao tác này có thể xóa session, dữ liệu offline, IndexedDB và dữ liệu chưa đồng bộ. Dùng profile test hoặc staging để xác nhận giả thuyết.
+Do not click "Clear site data" on a real user profile without understanding the impact. That action can delete sessions, offline data, IndexedDB, and unsynced data. Use a test profile or staging to confirm hypotheses.
 
-## 11. Debug browser storage và privacy behavior
+## 11. Debugging Browser Storage and Privacy Behavior
 
-Application/Storage panel có thể giúp kiểm tra cookie, localStorage, sessionStorage, IndexedDB, Cache Storage và service worker. Khi so sánh hành vi, ghi rõ top-level site, frame origin và browser profile vì storage partitioning có thể làm cùng third-party origin nhận vùng dữ liệu khác nhau.
+The Application/Storage panel helps inspect cookies, `localStorage`, `sessionStorage`, `IndexedDB`, Cache Storage, and service workers. When comparing behavior, note top-level site, frame origin, and browser profile because storage partitioning can give the same third-party origin different data buckets.
 
-Nếu iframe không thấy session hoặc storage:
+If an iframe cannot see a session or storage:
 
-- Xác định iframe là same-origin, same-site hay cross-site với trang cha.
-- Kiểm tra cookie SameSite, third-party cookie policy và partitioned cookie.
-- Kiểm tra Storage Access API nếu ứng dụng có use case hợp lệ cần unpartitioned state.
-- Kiểm tra storage key/partition được browser hiển thị nếu có.
-- Kiểm tra API có bị chặn trong third-party context không.
-- Thử top-level navigation đến origin nhúng để phân biệt first-party state và third-party partition.
+- Determine whether the iframe is same-origin, same-site, or cross-site relative to the parent page.
+- Check cookie `SameSite`, third-party cookie policies, and partitioned cookies.
+- Check the Storage Access API if the app has a valid use case needing unpartitioned state.
+- Check storage keys/partitions displayed by the browser if available.
+- Check whether APIs are blocked in third-party contexts.
+- Test top-level navigation to the embedded origin to distinguish first-party state from third-party partitions.
 
-Không giả định localStorage của iframe giống localStorage khi origin đó được mở trực tiếp ở top-level. Không dùng dữ liệu người dùng thật để kiểm tra partitioning nếu có thể tạo fixture test.
+Do not assume an iframe's `localStorage` matches `localStorage` when that origin is opened directly at top-level. Do not use real user data to test partitioning when test fixtures can be created.
 
-## 12. Performance và memory trong production
+## 12. Performance and Memory in Production
 
-Performance panel giúp xác định long task, layout/recalculate style, scripting, rendering, network và các hoạt động tốn thời gian. Memory panel có thể chụp heap snapshot hoặc theo dõi allocation.
+The Performance panel helps identify long tasks, layout/style recalculation, scripting, rendering, network, and time-consuming operations. The Memory panel can capture heap snapshots or track allocations.
 
-Khi điều tra chậm:
+When investigating slowness:
 
-- Xác định thao tác người dùng cụ thể và thời gian bắt đầu/kết thúc.
-- Phân biệt thời gian chờ network với thời gian main thread bị block.
-- Tìm long task, layout thrashing, repeated DOM updates và event handler chạy quá nhiều.
-- So sánh cold load với warm load và cache enabled/disabled.
-- Kiểm tra bundle size, lazy loading, font/image và third-party script.
-- Dùng Performance trace có thời lượng ngắn và tái hiện trên tài khoản thử nghiệm.
+- Identify the specific user action and start/end times.
+- Distinguish network wait time from main-thread blocking time.
+- Look for long tasks, layout thrashing, repeated DOM updates, and event handlers firing excessively.
+- Compare cold loads with warm loads and cache enabled/disabled.
+- Inspect bundle sizes, lazy loading, fonts/images, and third-party scripts.
+- Use short-duration Performance traces and reproduce on a test account.
 
-Heap snapshot có thể chứa token, nội dung form, email, dữ liệu hồ sơ hoặc response API trong JavaScript heap. Không tải snapshot từ production lên ticket hoặc gửi qua chat công khai. Nếu cần phân tích sâu, dùng tài khoản test và lưu artifact trong hệ thống nội bộ có kiểm soát truy cập.
+Heap snapshots can contain tokens, form contents, emails, profile data, or API responses in the JavaScript heap. Do not upload snapshots from production into tickets or send them in public chats. If deep analysis is needed, use a test account and store artifacts in an access-controlled internal system.
 
-### 12.1. Long task và UI freeze
+### 12.1. Long Tasks and UI Freezes
 
-Nếu UI đứng nhưng request đã hoàn tất, kiểm tra main thread. Một callback đồng bộ lớn, parse JSON lớn, render hàng nghìn node hoặc xử lý ảnh có thể làm trang không phản hồi.
+If the UI freezes even though requests have completed, inspect the main thread. A large synchronous callback, huge JSON parse, rendering thousands of nodes, or image processing can make the page unresponsive.
 
-Không kết luận do CPU server chỉ vì người dùng thấy spinner lâu. So sánh request timing với Performance trace. Nếu network nhanh nhưng main thread bận, tối ưu code phía client; nếu request chờ lâu ở server, đối chiếu trace backend.
+Do not blame server CPU solely because users see a spinner for a long time. Compare request timing with a Performance trace. If network is fast while the main thread is busy, optimize client code; if requests wait long on the server, correlate with backend traces.
 
-## 13. Debug WebSocket và kết nối thời gian thực
+## 13. Debugging WebSockets and Real-Time Connections
 
-Với WebSocket, kiểm tra request handshake và trạng thái `101 Switching Protocols`, sau đó xem Frames/Messages nếu DevTools hỗ trợ.
+For WebSockets, inspect the handshake request and `101 Switching Protocols` status, then view Frames/Messages if DevTools supports it.
 
-Các điểm cần rà soát:
+Items to review:
 
-- URL `wss://` hay `ws://`; production nên dùng TLS.
-- Header `Origin` và allowlist origin ở server.
-- Cookie/session có được gửi trong handshake theo policy không.
-- Server có xác thực và authorize channel/topic sau handshake không.
-- Ping/pong, close code, reconnect và backoff có hợp lý không.
-- Message schema, kích thước và rate limit có được kiểm tra không.
-- Token có bị ghi vào query string hoặc log không.
+- `wss://` vs. `ws://` URL; production should use TLS.
+- `Origin` header and server origin allowlist.
+- Whether cookies/sessions are sent during handshake per policy.
+- Whether the server authenticates and authorizes channels/topics after handshake.
+- Whether ping/pong, close codes, reconnect, and backoff are reasonable.
+- Whether message schema, size, and rate limits are enforced.
+- Whether tokens are written into query strings or logs.
 
-Handshake thành công không chứng minh mọi message đều hợp lệ. Server vẫn phải kiểm tra quyền cho từng channel và hành động. Khi chia sẻ log, loại bỏ nội dung message chứa dữ liệu cá nhân hoặc credential.
+A successful handshake does not prove all messages are authorized. The server must still check permissions for each channel and action. When sharing logs, strip message payloads containing personal data or credentials.
 
-## 14. HAR, screenshot và bằng chứng debug
+## 14. HAR, Screenshots, and Debug Evidence
 
-HAR (HTTP Archive) có thể ghi request/response headers, URL, timing và đôi khi body. Nó hữu ích để chuyển một lỗi Network cho nhóm khác, nhưng có thể chứa cookie, authorization header, query token, form body và dữ liệu cá nhân.
+HAR (HTTP Archive) can capture request/response headers, URLs, timings, and sometimes bodies. It is helpful for handing off a Network bug to another team, but can contain cookies, authorization headers, query tokens, form bodies, and personal data.
 
-Trước khi chia sẻ HAR:
+Before sharing a HAR:
 
-1. Dùng tài khoản test và tái hiện tối thiểu nếu có thể.
-2. Chỉ ghi lại khoảng thời gian và request cần thiết.
-3. Xóa `Cookie`, `Set-Cookie`, `Authorization`, API key, signed URL và token khỏi URL/header/body.
-4. Xóa email, số điện thoại, ID hồ sơ, dữ liệu thanh toán và nội dung form không cần thiết.
-5. Kiểm tra redirect chain và response body, không chỉ phần header.
-6. Mở file HAR đã làm sạch như văn bản và tìm lại các chuỗi bí mật phổ biến trước khi gửi.
-7. Chia sẻ qua hệ thống nội bộ có quyền truy cập và retention phù hợp.
+1. Use a test account and minimal reproduction whenever possible.
+2. Capture only the needed timeframe and requests.
+3. Remove `Cookie`, `Set-Cookie`, `Authorization`, API keys, signed URLs, and tokens from URLs/headers/bodies.
+4. Remove emails, phone numbers, profile IDs, payment data, and unnecessary form contents.
+5. Check redirect chains and response bodies, not just headers.
+6. Open the sanitized HAR file as plain text and search for common secret strings before sending.
+7. Share through internal systems with appropriate access control and retention.
 
-Tùy chọn “sanitized HAR” của DevTools có thể loại bỏ một số header nhạy cảm, nhưng không đảm bảo xóa mọi secret trong query string, payload hoặc response body. Luôn kiểm tra thủ công bản xuất trước khi chia sẻ.
+DevTools' "sanitized HAR" option may strip certain sensitive headers, but does not guarantee removal of all secrets in query strings, payloads, or response bodies. Always inspect exported files manually before sharing.
 
-Screenshot cũng có thể hiển thị URL, tên người dùng, email, cookie panel hoặc nội dung trang. Crop vùng không cần thiết và che dữ liệu trước khi gửi. Không coi việc ẩn một phần trên ảnh gốc là xóa dữ liệu nếu file gốc vẫn được đính kèm.
+Screenshots can also reveal URLs, usernames, emails, cookie panels, or page content. Crop unnecessary regions and mask data before sending. Do not treat hiding part of an image over the original as deleting data if the original file remains attached.
 
-## 15. Source maps và observability trong production
+## 15. Source Maps and Observability in Production
 
-Debugging không nên phụ thuộc vào việc người vận hành phải mở từng tab người dùng. Hệ thống production nên có telemetry phù hợp:
+Debugging should not depend on operators opening individual users' tabs. Production systems should have proper telemetry:
 
-- Error monitoring thu stack trace, release/build ID và browser metadata.
-- RUM ghi thời gian tải, web vitals, lỗi resource và hành vi tổng hợp.
-- Distributed tracing nối request ID giữa browser, gateway và backend.
-- Structured logs ghi event code, status, duration và principal/tenant identifier đã được kiểm soát.
-- Metrics cho tỷ lệ lỗi, latency, timeout, CORS/CSP violation và browser breakdown.
-- Alert dựa trên ngưỡng và xu hướng, không chỉ một exception đơn lẻ.
+- Error monitoring capturing stack traces, release/build IDs, and browser metadata.
+- RUM recording load times, web vitals, resource errors, and aggregate behavior.
+- Distributed tracing linking request IDs across browser, gateway, and backend.
+- Structured logs recording event codes, statuses, durations, and controlled principal/tenant identifiers.
+- Metrics for error rates, latency, timeouts, CORS/CSP violations, and browser breakdowns.
+- Alerts based on thresholds and trends rather than single isolated exceptions.
 
-Thiết kế telemetry theo data minimization:
+Design telemetry with data minimization:
 
-- Không thu thập token, cookie, password, payment data hoặc nội dung form.
-- Không gửi toàn bộ `location.href`; chuẩn hóa route và loại query/fragment.
-- Không ghi request/response body mặc định; chỉ thu field đã allowlist và được phép.
-- Pseudonymize user/tenant identifier khi có thể; kiểm soát quyền truy cập và retention.
-- Không bật session replay trên trang nhạy cảm nếu chưa có masking/consent và đánh giá phù hợp.
-- Kiểm tra SDK bên thứ ba không tự thu thập URL, input hoặc DOM nhạy cảm.
+- Do not collect tokens, cookies, passwords, payment data, or form contents.
+- Do not send full `location.href`; normalize routes and strip queries/fragments.
+- Do not log request/response bodies by default; capture only allowlisted and approved fields.
+- Pseudonymize user/tenant identifiers where possible; control access permissions and retention.
+- Do not enable session replay on sensitive pages without masking, consent, and proper review.
+- Verify third-party SDKs do not automatically capture sensitive URLs, inputs, or DOM content.
 
-Source map nên được liên kết với release chính xác và lưu trong hệ thống observability có kiểm soát. Không public source map chỉ để stack trace dễ đọc nếu source nội bộ không nên công khai.
+Source maps should be linked to the exact release and stored in an access-controlled observability system. Do not make source maps public just to make stack traces readable if internal source should not be public.
 
-## 16. Một số tình huống production thường gặp
+## 16. Common Production Scenarios
 
-| Triệu chứng | Bằng chứng cần xem | Hướng điều tra |
+| Symptom | Evidence to Inspect | Investigation Direction |
 | --- | --- | --- |
-| Trang trắng sau deploy | Console exception, document/JS status, release ID, source map. | Asset hash, bundle mismatch, lỗi runtime và cache HTML. |
-| API trả 401 sau thời gian idle | Cookie blocked reason, request headers, session expiry và backend request ID. | Session timeout, cookie expiry, refresh flow, tab stale hoặc clock skew. |
-| API cross-origin thất bại | OPTIONS preflight, `Origin`, CORS response headers và Console. | Allowlist origin/method/header, credentials và CDN cache key. |
-| Login redirect lặp | Redirect chain, cookie, `state`, callback URL đã làm sạch và server logs. | Cookie không được gửi, callback mismatch, session rotation hoặc redirect URI. |
-| Script bị chặn | CSP violation, initiator, nonce/hash và response CSP. | Script nguồn mới, inline code hoặc policy deploy không đồng bộ. |
-| Iframe không đọc được session | Top-level site, frame origin, cookie SameSite/Partitioned và storage access. | Third-party cookie restriction, partitioning hoặc permission. |
-| Nội dung cũ sau deploy | `Age`, cache status, service worker version, Cache Storage. | CDN/browser cache, stale HTML hoặc worker cũ. |
-| Trang chậm nhưng API nhanh | Performance trace, long task, layout và main-thread activity. | JS parse/render, DOM lớn, third-party script hoặc memory pressure. |
-| Download không bắt đầu | Response status, Content-Disposition, MIME, blocked download và Console. | Authorization, browser download policy, header hoặc popup/user activation. |
-| WebSocket đóng liên tục | Handshake, close code, timing, network changes và server logs. | TLS, origin/auth, proxy timeout, reconnect hoặc server capacity. |
+| Blank page after deploy | Console exceptions, document/JS status, release ID, source maps. | Asset hashes, bundle mismatches, runtime errors, and HTML caching. |
+| API returns 401 after idle period | Cookie blocked reason, request headers, session expiry, and backend request ID. | Session timeout, cookie expiry, refresh flow, stale tab, or clock skew. |
+| Cross-origin API fails | `OPTIONS` preflight, `Origin`, CORS response headers, and Console. | Origin/method/header allowlist, credentials, and CDN cache key. |
+| Login redirect loop | Redirect chain, cookies, `state`, sanitized callback URL, and server logs. | Cookies not sent, callback mismatch, session rotation, or redirect URI. |
+| Script blocked | CSP violation, initiator, nonce/hash, and response CSP. | New script source, inline code, or out-of-sync policy deployment. |
+| Iframe cannot read session | Top-level site, frame origin, cookie `SameSite`/`Partitioned`, and storage access. | Third-party cookie restriction, partitioning, or permissions. |
+| Stale content after deploy | `Age`, cache status, service worker version, Cache Storage. | CDN/browser cache, stale HTML, or old worker. |
+| Slow page despite fast API | Performance trace, long tasks, layout, and main-thread activity. | JS parse/render, large DOM, third-party scripts, or memory pressure. |
+| Download fails to start | Response status, `Content-Disposition`, MIME, blocked download, and Console. | Authorization, browser download policy, headers, or popup/user activation. |
+| WebSocket repeatedly closes | Handshake, close code, timing, network changes, and server logs. | TLS, origin/auth, proxy timeout, reconnect, or server capacity. |
 
-## 17. Những lỗi thường gặp khi debug production
+## 17. Common Mistakes in Production Debugging
 
-| Lỗi | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 | --- | --- | --- |
-| Copy nguyên HAR vào ticket | Lộ cookie, token, query và dữ liệu người dùng. | Dùng tài khoản test, sanitize rồi kiểm tra lại toàn bộ file. |
-| Dùng Disable cache ngay từ đầu | Che mất lỗi do cache hoặc service worker. | Quan sát trạng thái gốc trước, sau đó so sánh có/không cache. |
-| Clear site data trên profile thật | Mất session và dữ liệu offline/chưa đồng bộ. | Dùng profile test hoặc staging; chỉ xóa khi hiểu tác động và được phép. |
-| Chạy snippet lạ trong Console | Code có thể thao tác bằng session người dùng hiện tại. | Review code, giới hạn scope và chỉ chạy trong môi trường được phép. |
-| Thử lại thao tác ghi dữ liệu nhiều lần | Tạo đơn, thanh toán hoặc thay đổi dữ liệu trùng lặp. | Dùng test fixture/idempotency key và chỉ tái hiện có kiểm soát. |
-| Kết luận từ một status hoặc một log | Bỏ qua cache, proxy, service worker hoặc browser policy. | Kết hợp Network, Console, request ID và backend trace. |
-| Public source map để debug nhanh | Tiết lộ cấu trúc source và comment nội bộ. | Upload map riêng theo release vào observability. |
-| Tắt CSP/CORS/SameSite để hết lỗi | Tạo lỗ hổng bảo mật hoặc che nguyên nhân. | Xác định directive/attribute cụ thể và sửa cấu hình tối thiểu. |
-| Thu thập quá nhiều telemetry | Tăng rủi ro quyền riêng tư và lộ dữ liệu. | Data minimization, allowlist, masking và retention. |
-| Dùng remote debugging không kiểm soát | Có thể mở quyền truy cập dữ liệu và điều khiển browser profile. | Chỉ dùng trong môi trường test, giới hạn local access và tắt sau phiên. |
+| Pasting raw HAR into tickets | Leaks cookies, tokens, queries, and user data. | Use test accounts, sanitize, and re-inspect the entire file. |
+| Using Disable cache from the start | Hides bugs caused by caches or service workers. | Observe baseline state first, then compare with/without cache. |
+| Clearing site data on real profiles | Loses sessions and offline/unsynced data. | Use test profiles or staging; clear only when impact is understood and authorized. |
+| Running unfamiliar snippets in Console | Code can act with the current user's session. | Review code, limit scope, and run only in authorized environments. |
+| Retrying write operations repeatedly | Creates duplicate orders, payments, or data mutations. | Use test fixtures/idempotency keys and reproduce in a controlled way. |
+| Concluding from one status or one log | Misses caches, proxies, service workers, or browser policies. | Combine Network, Console, request IDs, and backend traces. |
+| Making source maps public for quick debugging | Exposes source structure and internal comments. | Upload maps privately per release to observability. |
+| Disabling CSP/CORS/SameSite to clear errors | Introduces security vulnerabilities or masks root cause. | Identify the specific directive/attribute and apply minimal config fixes. |
+| Collecting excessive telemetry | Increases privacy and data-leakage risk. | Data minimization, allowlisting, masking, and retention. |
+| Using uncontrolled remote debugging | Can expose data access and browser profile control. | Use only in test environments, restrict local access, and shut down after session. |
 
-## 18. Checklist kết thúc phiên debug
+## 18. End-of-Session Debugging Checklist
 
-Trước khi đóng DevTools hoặc gửi kết quả:
+Before closing DevTools or sending results:
 
-- Đã xác định browser/version, thời điểm, route và request ID chưa?
-- Đã phân biệt request bị browser chặn với response lỗi từ server chưa?
-- Đã đối chiếu Network, Console và log backend/CDN chưa?
-- Đã kiểm tra cookie, CORS, CSP, cache hoặc service worker khi có dấu hiệu liên quan chưa?
-- Đã ghi rõ bước tái hiện bằng tài khoản/test data chưa?
-- HAR, screenshot, console log và trace đã được kiểm tra dữ liệu nhạy cảm chưa?
-- Có bật Preserve log, Disable cache, throttling hoặc breakpoint làm thay đổi hành vi không? Đã ghi nhận và khôi phục trạng thái phù hợp chưa?
-- Có thay đổi dữ liệu hoặc trạng thái production trong quá trình thử không? Nếu có, đã ghi lại và xử lý theo quy trình chưa?
-- Đã tắt capture và đóng tab/profile debug không cần thiết chưa?
-- Kết luận có phân biệt rõ bằng chứng, giả thuyết và phần chưa xác minh không?
+- Have browser/version, timestamp, route, and request ID been recorded?
+- Have browser-blocked requests been distinguished from server error responses?
+- Have Network, Console, and backend/CDN logs been cross-checked?
+- Have cookies, CORS, CSP, caching, or service workers been checked where symptoms point to them?
+- Are reproduction steps documented using test accounts/data?
+- Have HARs, screenshots, console logs, and traces been checked for sensitive data?
+- Did enabling Preserve log, Disable cache, throttling, or breakpoints alter behavior? Has state been recorded and restored properly?
+- Was any production data or state modified during testing? If so, was it recorded and handled per procedure?
+- Have captures been stopped and unneeded debug tabs/profiles closed?
+- Does the conclusion clearly separate evidence, hypotheses, and unverified parts?
 
-## 19. Bài thực hành
+## 19. Hands-On Labs
 
-Tạo một ứng dụng staging có trang đăng nhập, API cùng origin, API cross-origin, iframe và service worker. Dùng hai tài khoản thử nghiệm và dữ liệu giả.
+Build a staging application with a login page, same-origin API, cross-origin API, iframe, and service worker. Use two test accounts and dummy data.
 
-1. Mở DevTools trước khi tải trang, bật Preserve log và tái hiện một redirect login.
-2. Phân tích request API thành công và một request trả 401; đối chiếu cookie blocked reason và request ID.
-3. Tạo lỗi CORS có kiểm soát; kiểm tra preflight và sửa allowlist origin/method/header tối thiểu.
-4. Tạo một CSP violation trong staging; tìm directive, initiator và nonce/hash cần thiết.
-5. Cập nhật service worker nhưng giữ tab cũ mở; quan sát waiting/activated và response từ Cache Storage.
-6. Dùng Performance panel để ghi một thao tác chậm; phân biệt thời gian network với long task trên main thread.
-7. Tạo source map cho build staging và liên kết với release ID trong error monitoring.
-8. Xuất HAR, loại bỏ cookie/token/query/body nhạy cảm và kiểm tra lại trước khi lưu vào ticket thử nghiệm.
-9. Viết báo cáo gồm điều kiện tái hiện, bằng chứng, nguyên nhân đã xác nhận, giả thuyết còn lại và đề xuất sửa.
-10. Kết thúc phiên bằng cách tắt capture, xóa dữ liệu debug không cần thiết và khôi phục cài đặt DevTools đã thay đổi.
+1. Open DevTools before loading the page, enable Preserve log, and reproduce a login redirect.
+2. Analyze a successful API request and a `401`-returning request; cross-check cookie blocked reasons and request IDs.
+3. Trigger a controlled CORS error; inspect the preflight and configure the minimal origin/method/header allowlist fix.
+4. Trigger a CSP violation in staging; locate the directive, initiator, and required nonce/hash.
+5. Update the service worker while keeping an old tab open; observe `waiting`/`activated` states and responses from Cache Storage.
+6. Use the Performance panel to record a slow action; distinguish network time from long tasks on the main thread.
+7. Generate source maps for the staging build and link them with the release ID in error monitoring.
+8. Export a HAR, strip sensitive cookies/tokens/queries/bodies, and recheck before saving into a test ticket.
+9. Write a report covering reproduction conditions, evidence, confirmed root cause, remaining hypotheses, and remediation proposals.
+10. End the session by stopping capture, clearing unneeded debug data, and restoring modified DevTools settings.
 
-Hoàn thành bài thực hành khi bạn có thể tái hiện một lỗi browser, xác định request hoặc policy gây ra lỗi, đối chiếu được bằng chứng client với log server, và chia sẻ báo cáo đã làm sạch mà không để lộ credential hay dữ liệu người dùng.
+You complete the exercise when you can reproduce a browser bug, identify the request or policy causing it, correlate client evidence with server logs, and share a sanitized report without leaking credentials or user data.

@@ -1,73 +1,73 @@
-# Lấy mẫu luồng bằng reservoir sampling
+# Stream Sampling with Reservoir Sampling
 
-## Tổng quan và mục tiêu
+## Overview and Objectives
 
-**Reservoir sampling** là thuật toán lấy mẫu từ **luồng dữ liệu (data stream)** khi chưa biết trước số phần tử N, không thể giữ toàn bộ dữ liệu trong RAM hoặc chỉ được phép duyệt nguồn một lần. Bài toán cơ bản là chọn **k vị trí xuất hiện khác nhau** trong luồng sao cho, sau khi đã nhìn thấy N≥k phần tử, **mọi tập con k vị trí** của N vị trí xuất hiện với xác suất bằng nhau.
+**Reservoir sampling** is an algorithm for sampling from a **data stream** when the element count N is unknown in advance, all data cannot fit in RAM, or the source may be scanned only once. The fundamental problem is selecting **k distinct occurrence positions** in the stream so that, after seeing N≥k elements, **every k-position subset** of the N positions appears with equal probability.
 
-Với `R` là tập vị trí được giữ, mục tiêu chính xác là:
+With `R` denoting the retained position set, the exact objective is:
 
-**`P(R=S)=1/C(N,k)`** với mọi tập `S⊆{1,...,N}` có `|S|=k`.
+**`P(R=S)=1/C(N,k)`** for every subset `S⊆{1,...,N}` with `|S|=k`.
 
-Từ đó, xác suất một occurrence bất kỳ được chọn là **`k/N`**. Đây là **lấy mẫu đồng đều không hoàn lại** (*uniform sampling without replacement*). Chỉ số vị trí, không phải giá trị nội dung, xác định occurrence: luồng `[A,A,B]` có ba occurrence, nên với k=1 xác suất trả nhãn A là 2/3 và nhãn B là 1/3, dù chỉ có hai giá trị phân biệt.
+Consequently, any single occurrence is chosen with probability **`k/N`**. This is **uniform sampling without replacement**. Position index, not content value, defines an occurrence: the stream `[A,A,B]` has three occurrences, so for k=1 the probability of returning label A is 2/3 and label B is 1/3, even though there are only two distinct values.
 
-Thuật toán cổ điển **Algorithm R** đạt yêu cầu với một lần đi qua luồng, **O(N) kỳ vọng thời gian**, **O(k) bộ nhớ** và không phải biết N khi bắt đầu. Khi stream chưa kết thúc, trạng thái hiện tại vẫn là một mẫu đều trên **tiền tố hữu hạn đã đọc**. Bài thuộc nhóm **Trực tuyến và luồng** trong **Computer Science Algorithms**, chủ đề **Lấy mẫu luồng bằng reservoir sampling**.
+The classic **Algorithm R** achieves this in a single pass over the stream, in **O(N) expected time**, **O(k) memory**, and without needing to know N at the start. While the stream has not ended, the current state remains a uniform sample over the **finite prefix read so far**. This lesson belongs to the **Online and Streaming** group in **Computer Science Algorithms**, under **Stream Sampling with Reservoir Sampling**.
 
-Sau bài này, bạn có thể giải thích Algorithm R bằng xác suất, chứng minh cả phân phối **uniform k-subset** chứ không chỉ xác suất xuất hiện từng phần tử, tự cài đặt Java 17+, xử lý k=0/N<k/trọng số trùng/counter lớn, kiểm tra độc lập bằng liệt kê tất cả ticket histories, và phân biệt reservoir thông thường với sampling có hoàn lại, weighted sampling, sliding-window sampling và sampling phân tán.
+After this lesson, you will be able to explain Algorithm R probabilistically, prove the full **uniform k-subset** distribution (not just individual inclusion probabilities), implement it yourself in Java 17+, handle k=0 / N<k / duplicate values / large counters, verify independently by enumerating all ticket histories, and distinguish basic reservoir sampling from sampling with replacement, weighted sampling, sliding-window sampling, and distributed sampling.
 
-## 1. Hợp đồng bài toán online
+## 1. The Online Problem Contract
 
-Xét luồng gồm các occurrence liên tiếp:
+Consider a stream of consecutive occurrences:
 
-**`x₁,x₂,...,x_N`**, trong đó N chưa chắc được biết trước.
+**`x₁,x₂,...,x_N`**, where N is not necessarily known upfront.
 
-Người gọi chọn **một số nguyên k≥0** trước khi xử lý. Sau khi đã thấy t occurrence, ta muốn giữ:
+The caller picks **an integer k≥0** before processing. After seeing t occurrences, we want to retain:
 
-**`min(k,t)` occurrence phân biệt**, đại diện đều cho các vị trí 1..t.
+**`min(k,t)` distinct occurrences**, uniformly representing positions 1..t.
 
-Các trường hợp biên:
+Boundary cases:
 
-| Điều kiện | Hành vi |
+| Condition | Behavior |
 |---|---|
-| `N=0`, bất kỳ k≥0 | Reservoir rỗng |
-| `k=0`, bất kỳ N | Reservoir rỗng, nhưng vẫn có thể ghi nhận `seen=N` |
-| `0<N<k` | Giữ toàn bộ N occurrence, không tự lặp phần tử |
-| `N=k` | Giữ toàn bộ N occurrence |
-| `N>k>0` | Giữ k vị trí phân biệt, mỗi k-subset có xác suất `1/C(N,k)` |
+| `N=0`, any k≥0 | Empty reservoir |
+| `k=0`, any N | Empty reservoir, though `seen=N` may still be recorded |
+| `0<N<k` | Keep all N occurrences, without duplicating elements |
+| `N=k` | Keep all N occurrences |
+| `N>k>0` | Keep k distinct positions, each k-subset with probability `1/C(N,k)` |
 
-Nếu N<k, **không thể** lấy k vị trí khác nhau từ chỉ N vị trí. Để có hợp đồng hữu ích, chương trình trả toàn bộ N vị trí. Nếu ứng dụng bắt buộc có đúng k item, phải quyết định cách báo **thiếu dữ liệu**, không tự nhân đôi item và vẫn gọi đó là “without replacement”.
+If N<k, it is **impossible** to pick k distinct positions from only N positions. For a useful contract, the program returns all N positions. If an application strictly requires k items, it must decide how to signal **insufficient data**, rather than duplicating items while still calling it "without replacement."
 
-### Giá trị trùng không phải cùng occurrence
+### Duplicate Values Are Not the Same Occurrence
 
-Giả sử một event log có hai record cùng nội dung JSON nhưng đến ở hai thời điểm khác nhau. Với reservoir sampling thông thường, chúng là **hai occurrence riêng**, mỗi occurrence có cơ hội như nhau. Nếu muốn lấy mẫu theo **distinct key** (mỗi ID duy nhất chỉ tính một lần), đó là một bài toán streaming khác: cần chính sách nhận diện trùng, khả năng lưu hoặc xấp xỉ tập keys, và cách kiểm chứng riêng.
+Suppose an event log has two records with identical JSON content arriving at two different times. For standard reservoir sampling, they are **two separate occurrences**, each with an equal chance. If you want to sample by **distinct key** (counting each unique ID once), that is a different streaming problem requiring duplicate-detection rules, storing or approximating the key set, and a separate verification method.
 
-### Một lần đi qua là gì?
+### What Is a Single Pass?
 
-Thuật toán nhận từng item từ iterator, file reader, API stream hoặc message consumer, rồi quyết định giữ/bỏ. Một item bị loại không được yêu cầu đọc lại khi item khác đến. Sau mỗi lần xử lý, reservoir vẫn có thể xuất một **snapshot** hợp lệ; snapshot ấy chỉ đại diện cho prefix đã đọc, không đại diện cho các item tương lai.
+The algorithm receives items one by one from an iterator, file reader, API stream, or message consumer, and decides keep/drop. A discarded item cannot be requested again when later items arrive. After any step, the reservoir can still emit a valid **snapshot**; that snapshot represents only the prefix read so far, not future items.
 
-## 2. So sánh với cách lưu hết rồi shuffle
+## 2. Comparison with Store-All-Then-Shuffle
 
-Nếu có RAM O(N) và N biết trước, có thể đọc hết dữ liệu vào mảng, shuffle bằng **Fisher–Yates**, rồi lấy k item đầu. Với nguồn random đủ tốt, cách đó cũng cho một uniform k-subset nhưng cần **O(N) bộ nhớ** và không thể trả mẫu hoàn tất cho quần thể chưa đọc hết.
+If O(N) RAM is available and N is known upfront, you could read everything into an array, shuffle with **Fisher–Yates**, and take the first k items. With a good random source, that also yields a uniform k-subset, yet requires **O(N) memory** and cannot produce an ongoing sample before reading the entire population.
 
-Reservoir sampling khác ở chỗ giữ tối đa k item trong bộ nhớ:
-- Khi chưa đủ k, giữ item mới.
-- Khi đã đủ k, xét item mới với xác suất phụ thuộc **số item đã thấy**.
-- Nếu quyết định chấp nhận item mới, thay ngẫu nhiên một slot cũ.
-- Khi luồng kết thúc, reservoir hiện tại là kết quả.
+Reservoir sampling differs by keeping at most k items in memory:
+- While fewer than k have arrived, keep the new item.
+- Once k are held, consider each new item with probability depending on **items seen so far**.
+- If accepted, randomly replace one existing slot.
+- When the stream ends, the current reservoir is the result.
 
-Chi phí lưu trữ phụ thuộc k, không phụ thuộc N. Đây là lợi thế lớn của **thuật toán streaming**.
+Storage cost depends on k, not N. That is the major advantage of a **streaming algorithm**.
 
-## 3. Algorithm R — quy tắc cập nhật
+## 3. Algorithm R — Update Rule
 
-Đánh số **lần xuất hiện bắt đầu từ 1** và gọi t là số occurrence đã xử lý **sau khi nhận item mới**. Mảng reservoir dùng **slot index bắt đầu từ 0**.
+Number **occurrences starting at 1** and let t be the number of occurrences processed **after receiving the new item**. The reservoir array uses **0-based slot indices**.
 
-**Bước khởi tạo:** khi t≤k, đưa `x_t` vào slot t−1; chưa sinh vé thay thế.
+**Initialization step:** while t≤k, place `x_t` into slot t−1; no replacement ticket is drawn.
 
-**Bước online:** khi t>k:
-1. Sinh một vé nguyên ngẫu nhiên **j đồng đều trong `[0,t)`**, tức 0≤j<t.
-2. Nếu **j<k**, gán `reservoir[j]=x_t`.
-3. Nếu **j≥k**, bỏ qua `x_t`; reservoir không đổi.
+**Online step:** when t>k:
+1. Draw a uniformly random integer ticket **j in `[0,t)`**, i.e., 0≤j<t.
+2. If **j<k**, set `reservoir[j]=x_t`.
+3. If **j≥k**, discard `x_t`; the reservoir is unchanged.
 
-Với k=0, không cần sinh vé, chỉ cập nhật bộ đếm nếu ứng dụng cần biết N.
+When k=0, no ticket needs to be drawn; just update the counter if the application needs N.
 
 Pseudocode:
 
@@ -94,106 +94,106 @@ RESERVOIR_SAMPLE(stream, k, rng):
     return {items: reservoir, seen: seen, requested: k}
 ~~~
 
-### Vì sao xác suất chấp nhận item mới là k/t?
+### Why Is the New Item Accepted with Probability k/t?
 
-Trong t vé nguyên đồng khả năng 0,1,...,t−1, có **đúng k vé** 0..k−1 khiến item mới được đưa vào reservoir:
+Out of t equiprobable integer tickets 0,1,...,t−1, **exactly k tickets** 0..k−1 cause the new item to enter the reservoir:
 
-**`P(x_t được nhận)=k/t`**, với t>k.
+**`P(x_t accepted)=k/t`**, for t>k.
 
-Nếu được chấp nhận, slot thay thế có xác suất có điều kiện **1/k** cho mỗi slot. Nhưng xác suất một slot cụ thể bị thay **không điều kiện** là **1/t**, vì vé bắt buộc phải bằng đúng slot đó.
+If accepted, each slot has conditional replacement probability **1/k**. Yet the **unconditional** probability a specific slot is replaced is **1/t**, because the ticket must hit that exact slot.
 
-**Điểm dễ sai:** “rút slot từ 0..k−1 rồi thay” sẽ thay ở mọi bước, ưu tiên item mới bất thường. Phải rút từ **toàn bộ phạm vi 0..t−1**, chỉ thay nếu vé nhỏ hơn k.
+**Common pitfall:** "pick a slot from 0..k−1 and replace it" replaces on every step, heavily biasing toward recent items. You must draw from the **full range 0..t−1**, replacing only if the ticket is below k.
 
-## 4. Ví dụ từng item: k=2
+## 4. Item-by-Item Example: k=2
 
-Luồng: **`A,B,C,D,E,F`**. Yêu cầu k=2. Để dễ theo dõi, giả sử vé cho bốn lần sau khi đã đầy lần lượt là **[1,3,0,5]**.
+Stream: **`A,B,C,D,E,F`**. Requested k=2. To trace clearly, suppose the tickets for the four steps after filling are **[1,3,0,5]**.
 
-| Item | t | Vé j | Quyết định | Các slot reservoir |
+| Item | t | Ticket j | Decision | Reservoir slots |
 |---|---:|---:|---|---|
-| A | 1 | Không dùng | Thêm vào slot 0 | [A] |
-| B | 2 | Không dùng | Thêm vào slot 1 | [A,B] |
-| C | 3 | 1 | 1<2, thay slot 1 | [A,C] |
-| D | 4 | 3 | 3≥2, bỏ | [A,C] |
-| E | 5 | 0 | 0<2, thay slot 0 | [E,C] |
-| F | 6 | 5 | 5≥2, bỏ | [E,C] |
+| A | 1 | Not used | Append to slot 0 | [A] |
+| B | 2 | Not used | Append to slot 1 | [A,B] |
+| C | 3 | 1 | 1<2, replace slot 1 | [A,C] |
+| D | 4 | 3 | 3≥2, discard | [A,C] |
+| E | 5 | 0 | 0<2, replace slot 0 | [E,C] |
+| F | 6 | 5 | 5≥2, discard | [E,C] |
 
-Kết quả của **chuỗi vé minh họa** là **[E,C]**. Đây không phải một kết quả “cố định” của mọi lần chạy Algorithm R; cùng luồng/k có thể cho một trong C(6,2)=15 tập khác nhau.
+The result for this **illustrative ticket sequence** is **[E,C]**. This is not a "fixed" outcome of every Algorithm R run; the same stream/k can produce any of the C(6,2)=15 subsets.
 
-### Ranh giới cần ghi nhớ
+### Boundaries to Remember
 
-- t=3, phạm vi hợp lệ của j: 0,1,2; xác suất C được nhận là **2/3**.
-- t=4, j: 0,1,2,3; xác suất D được nhận là **2/4**.
-- t=5, j: 0..4; xác suất E được nhận là **2/5**.
-- t=6, j: 0..5; xác suất F được nhận là **2/6**.
+- t=3, valid range for j: 0,1,2; acceptance probability for C is **2/3**.
+- t=4, j: 0,1,2,3; acceptance probability for D is **2/4**.
+- t=5, j: 0..4; acceptance probability for E is **2/5**.
+- t=6, j: 0..5; acceptance probability for F is **2/6**.
 
-**Không** rút j∈[0,t], vì sẽ có t+1 giá trị và phân phối sai. **Không** dùng điều kiện j≤k; phải là **j<k** vì slot hợp lệ chỉ là 0..k−1.
+Do **not** draw j∈[0,t], which has t+1 values and skews the distribution. Do **not** use condition j≤k; it must be **j<k** since valid slots are only 0..k−1.
 
-### Mảng kết quả có giữ thứ tự stream không?
+### Does the Result Array Preserve Stream Order?
 
-Không. [E,C] là **thứ tự slot**, không phải thứ tự arrival (C đến trước E). Uniformity được định nghĩa trên **tập con không có thứ tự**. Muốn xuất theo thứ tự đến, hãy giữ `(arrivalIndex,item)` và sort k item cuối cùng theo arrivalIndex, tốn O(k log k). Nếu muốn một **hoán vị ngẫu nhiên đều** của các item được chọn, cần shuffle thêm: Algorithm R không hứa mảng slot là một hoán vị đều.
+No. [E,C] is **slot order**, not arrival order (C arrived before E). Uniformity is defined on **unordered subsets**. To output in arrival order, store `(arrivalIndex,item)` and sort the final k items by `arrivalIndex`, costing O(k log k). If you need a **uniform random permutation** of the selected items, shuffle afterwards: Algorithm R does not promise slot order is a uniform permutation.
 
-## 5. Chứng minh xác suất inclusion k/t
+## 5. Proof of Inclusion Probability k/t
 
-Ta chứng minh bằng quy nạp rằng sau khi nhìn thấy t≥k>0 occurrence, **mỗi occurrence trong t occurrence có xác suất được giữ bằng k/t**.
+We prove by induction that after seeing t≥k>0 occurrences, **each of the t occurrences has retention probability k/t**.
 
-**Cơ sở t=k:** tất cả k item đầu nằm trong reservoir, nên mỗi item có xác suất inclusion 1=k/k.
+**Base case t=k:** all first k items are in the reservoir, so each has inclusion probability 1=k/k.
 
-**Bước quy nạp:** giả sử sau t item, một item cũ x được giữ với xác suất k/t. Khi item thứ t+1 tới, rút j đồng đều từ 0..t. Nếu x hiện đang ở slot r, nó bị thay **chỉ khi j=r**, xác suất **1/(t+1)**. Vì vậy xác suất nó không bị thay **có điều kiện đang được giữ** là:
+**Inductive step:** assume after t items, a prior item x is retained with probability k/t. When item t+1 arrives, draw j uniformly from 0..t. If x is currently in slot r, it is replaced **only if j=r**, with probability **1/(t+1)**. Thus its probability of not being replaced **conditioned on being retained** is:
 
 **`1−1/(t+1)=t/(t+1)`**.
 
-Do đó:
+Hence:
 
-**`P(x vẫn ở reservoir sau t+1)=(k/t)·(t/(t+1))=k/(t+1)`**.
+**`P(x still in reservoir after t+1)=(k/t)·(t/(t+1))=k/(t+1)`**.
 
-Với item mới, xác suất được giữ bằng số vé j<k trên tổng t+1 vé:
+For the new item, its retention probability is the count of tickets j<k over t+1 total tickets:
 
-**`P(x_{t+1} được giữ)=k/(t+1)`**.
+**`P(x_{t+1} retained)=k/(t+1)`**.
 
-Suy ra mỗi item cũ và mới đều có cùng inclusion probability k/(t+1).
+Thus both old and new items share inclusion probability k/(t+1).
 
-### Cẩn thận: marginal chưa phải uniform k-subset
+### Caution: Marginals Alone Do Not Prove Uniform k-Subsets
 
-Nếu mọi item có xác suất được chọn k/t, điều ấy **không tự chứng minh** mọi tập k item đều có xác suất bằng nhau. Một phân phối có thể thiên lệch về một số **cặp/tập con** nhưng vẫn giữ tỷ lệ xuất hiện từng item. Vì vậy để giải trọn bài “uniform k-subset”, cần thêm chứng minh ở mục sau.
+Having every item selected with probability k/t **does not automatically prove** all k-item subsets have equal probability. A distribution can favor certain **pairs/subsets** while preserving per-item selection probabilities. Therefore, to fully solve "uniform k-subset," we need the stronger proof in the next section.
 
-## 6. Chứng minh mạnh — mọi k-subset có xác suất đúng bằng 1/C(t,k)
+## 6. Strong Proof — Every k-Subset Has Probability Exactly 1/C(t,k)
 
-Ký hiệu `R_t` là **tập chỉ số occurrence**, bỏ qua thứ tự slot. Ta chứng minh với mọi t≥k>0:
+Let `R_t` denote the **set of occurrence indices**, ignoring slot order. We prove for all t≥k>0:
 
-**`P(R_t=S)=1/C(t,k)`** cho mỗi tập `S⊆{1,...,t}` có đúng k phần tử.
+**`P(R_t=S)=1/C(t,k)`** for every subset `S⊆{1,...,t}` of size exactly k.
 
-**Cơ sở t=k:** chỉ có tập {1,...,k}; nó được giữ với xác suất 1, bằng 1/C(k,k).
+**Base case t=k:** only the subset {1,...,k} exists; it is retained with probability 1, equal to 1/C(k,k).
 
-**Bước t→t+1:** giả sử `R_t` uniform trên C(t,k) tập.
+**Step t→t+1:** assume `R_t` is uniform over the C(t,k) subsets.
 
-**Trường hợp A — S không chứa item mới (t+1).** Để R_{t+1}=S, cần R_t=S rồi không thay slot nào. Xác suất không thay là (t+1−k)/(t+1), vì có t+1−k vé j≥k. Do đó:
+**Case A — S does not contain the new item (t+1).** For R_{t+1}=S, we must have R_t=S and then replace no slot. The probability of no replacement is (t+1−k)/(t+1), since there are t+1−k tickets j≥k. Hence:
 
 **`P(R_{t+1}=S)=[1/C(t,k)]·[(t+1−k)/(t+1)]=1/C(t+1,k)`**.
 
-Đẳng thức cuối dùng:
+The final equality uses:
 
 **`C(t+1,k)=C(t,k)·(t+1)/(t+1−k)`**.
 
-**Trường hợp B — S có item mới (t+1).** Bỏ item mới khỏi S còn k−1 item cũ, gọi là A. Để tạo S, trước bước mới reservoir phải chứa **A và thêm đúng một item cũ x không thuộc A**, sau đó item mới phải thay đúng slot của x.
+**Case B — S contains the new item (t+1).** Removing the new item from S leaves k−1 old items, call this A. To form S, before the new step the reservoir must hold **A plus one old item x not in A**, and then the new item must replace x's exact slot.
 
-Trong t item cũ có **t−(k−1)=t−k+1** lựa chọn x. Mỗi tập cũ A∪{x} có xác suất 1/C(t,k). Với tập ấy, vé phải trúng đúng slot x, xác suất 1/(t+1). Các lựa chọn x loại trừ nhau, vậy:
+Among the t old items there are **t−(k−1)=t−k+1** choices for x. Each old set A∪{x} has probability 1/C(t,k). Given that set, the ticket must hit x's slot, probability 1/(t+1). The choices of x are mutually exclusive, so:
 
 **`P(R_{t+1}=S)=[t−k+1]/[C(t,k)·(t+1)]=1/C(t+1,k)`**.
 
-Hai trường hợp bao phủ mọi tập k vị trí thuộc 1..t+1. Suy ra Algorithm R tạo **uniform k-subset thực sự**, không chỉ inclusion đúng tỷ lệ.
+Both cases cover all k-position subsets of 1..t+1. Thus Algorithm R produces a **true uniform k-subset**, not merely equal marginal inclusion rates.
 
-Với k=0, chỉ có tập rỗng, xác suất 1. Với t<k, reservoir là toàn bộ t occurrence; công thức chọn k phần tử trong t không áp dụng vì k>t.
+For k=0, only the empty set exists, with probability 1. For t<k, the reservoir is all t occurrences; choosing k elements from t does not apply since k>t.
 
-### Hệ quả: mẫu không hoàn lại
+### Corollary: Sampling Without Replacement
 
-Mỗi slot chỉ chứa một occurrence; khi item mới được nhận, nó **thay** một occurrence cũ chứ không tạo thêm slot. Vì vậy một occurrence không thể hiện diện ở hai slot. Khi t≥k, kích thước mẫu luôn đúng k.
+Each slot holds one occurrence; when a new item is accepted, it **replaces** an old occurrence rather than adding a slot. Hence an occurrence cannot appear in two slots. Whenever t≥k, sample size is always exactly k.
 
-## 7. Trường hợp k=1
+## 7. The k=1 Case
 
-Với k=1, thuật toán trở thành:
-- Chọn item đầu tiên.
-- Khi item thứ t≥2 tới, **thay item hiện tại với xác suất 1/t**.
-- Nếu không thay, giữ item cũ.
+With k=1, the algorithm simplifies to:
+- Pick the first item.
+- When the t-th item (t≥2) arrives, **replace the current item with probability 1/t**.
+- Otherwise, keep the existing item.
 
 Pseudocode:
 
@@ -211,57 +211,57 @@ for item in stream:
 return selected
 ~~~
 
-Xét xác suất item đầu tiên còn được giữ sau N item:
+Consider the probability the first item remains retained after N items:
 
 **`1·(1−1/2)·(1−1/3)·...·(1−1/N)`**
 
 = **`1·(1/2)·(2/3)·...·((N−1)/N)=1/N`**.
 
-Các item tới sau cũng có xác suất cuối 1/N theo quy nạp. Đây là cách chọn **một item đồng đều từ iterator chưa biết trước số phần tử** với bộ nhớ O(1).
+Later items also have final probability 1/N by induction. This is how to pick **one uniform item from an iterator of unknown length** in O(1) memory.
 
-## 8. Số ngẫu nhiên bounded trong Java
+## 8. Bounded Random Numbers in Java
 
-Trong Java 17+, giao diện `java.util.random.RandomGenerator` cung cấp:
+In Java 17+, the `java.util.random.RandomGenerator` interface provides:
 
 ~~~java
 long ticket = rng.nextLong(seen);
 ~~~
 
-Khi `seen>0`, lệnh này tạo vé thuộc khoảng **[0,seen)** theo hợp đồng random bounded. Nó phù hợp với `long seen`, tránh giới hạn `int` khi luồng có hơn khoảng 2,1 tỷ item.
+When `seen>0`, this generates a ticket in **[0,seen)** per the bounded-random contract. It aligns with `long seen`, avoiding `int` limits when streams exceed roughly 2.1 billion items.
 
-**Không thay bằng:**
+**Do not replace with:**
 
 ~~~java
 long ticket = rng.nextLong() % seen; // Wrong
 ~~~
 
-Vì `nextLong()` có thể âm nên `%` có thể tạo vé âm; hơn nữa miền RNG không nhất thiết chia hết cho seen nên có **modulo bias**. Dùng `Math.abs` cũng không an toàn với `Long.MIN_VALUE`: `Math.abs(Long.MIN_VALUE)` vẫn âm trong số học long có dấu.
+Because `nextLong()` can be negative, `%` can yield negative tickets; moreover, the RNG range need not be divisible by `seen`, introducing **modulo bias**. Using `Math.abs` is also unsafe on `Long.MIN_VALUE`: `Math.abs(Long.MIN_VALUE)` stays negative in signed `long` arithmetic.
 
-**Không dùng `Math.random()*seen` ép long** nếu cần sample integer đều chính xác trên miền seen rất lớn; double có số bit độ chính xác hữu hạn nên không đại diện đủ mọi ticket có thể có.
+**Do not use `(long)(Math.random()*seen)`** if exact uniform integers over huge `seen` ranges are needed; `double` has finite precision bits and cannot represent every possible ticket.
 
-### Seed và bảo mật
+### Seeds and Security
 
-`SplittableRandom` có seed nên tiện tạo unit test tái lập. Nó không phải nguồn ngẫu nhiên mật mã. Nếu việc chọn mẫu liên quan tới quyền lợi, chống thao túng hoặc có đối thủ chủ động, phải chọn nguồn ngẫu nhiên phù hợp threat model (ví dụ `SecureRandom` và chính sách seed/permission), rồi kiểm tra hệ thống. Bản thân công thức reservoir đúng không đảm bảo an toàn bảo mật của RNG.
+`SplittableRandom` supports seeds, making reproducible unit tests convenient. It is not a cryptographic randomness source. If sampling affects fairness, anti-manipulation, or faces an active adversary, pick an RNG matching the threat model (e.g., `SecureRandom` and proper seed/permission policies), and verify the whole system. A correct reservoir formula alone does not guarantee RNG security.
 
-### Long.MAX_VALUE và overflow
+### Long.MAX_VALUE and Overflow
 
-Bộ đếm có thể được lưu trong `long`. Trước khi tăng từ `Long.MAX_VALUE`, phải báo lỗi: nếu cho wrap, counter âm và `nextLong(bound)` nhận bound không hợp lệ. Code mẫu kiểm overflow **trước khi đổi trạng thái**.
+Counters can be stored in `long`. Before incrementing past `Long.MAX_VALUE`, an error must be raised: wrapping makes the counter negative and `nextLong(bound)` fails on a non-positive bound. The sample code checks overflow **before mutating state**.
 
-## 9. Java 17+ hoàn chỉnh: Reservoir nhận item tăng dần
+## 9. Complete Java 17+: Incremental Reservoir Sampler
 
-Ví dụ sau là chương trình Java 17+ tự chạy, không cần thư viện ngoài JDK. Nó định nghĩa:
+The following example is a self-contained Java 17+ program requiring no external libraries. It defines:
 
-- `Reservoir<T>`: có trạng thái, lưu tối đa k occurrence, cập nhật qua `accept(T item)`.
-- `Snapshot<T>`: báo danh sách đã giữ, số item đã đọc và số lượng k yêu cầu.
-- `usingRandom`: gắn `RandomGenerator.nextLong(bound)` cho các bước đã đầy.
-- `sample`: đọc hết một `Iterable` hữu hạn; với live stream vô hạn, gọi `accept` theo sự kiện và lấy snapshot khi cần.
-- `ScriptedTickets`: ticket source kiểm thử, **không phải RNG thật**, dùng chuỗi vé [1,3,0,5].
-- `exhaustiveUniformityChecks`: liệt kê mọi ticket history nhỏ để kiểm **mọi tập con** có cùng số lần xuất hiện.
-- `randomInvariantChecks`: xác nhận kích thước, ID occurrence duy nhất và bộ đếm trên 117.800 bộ luồng/khả năng k.
+- `Reservoir<T>`: stateful, retains up to k occurrences, updated via `accept(T item)`.
+- `Snapshot<T>`: reports retained items, read count `seen`, and requested `k`.
+- `usingRandom`: wires `RandomGenerator.nextLong(bound)` for full-cache steps.
+- `sample`: consumes a finite `Iterable`; for an infinite live stream, call `accept` per event and take `snapshot` when needed.
+- `ScriptedTickets`: test-only ticket source, **not a real RNG**, using ticket sequence [1,3,0,5].
+- `exhaustiveUniformityChecks`: enumerates all small ticket histories to verify **every subset** has the exact same history count.
+- `randomInvariantChecks`: checks size, unique occurrence IDs, and counters across 117,800 stream/k configurations.
 
-Vì `List.copyOf` tạo danh sách **không cho sửa cấu trúc**, `snapshot().items()` không thể thêm/xóa; tuy nhiên nó chỉ sao chép references, **không deep-copy** object T. Ví dụ không nhận item null. Một instance `Reservoir<T>` có trạng thái mutable, **không thread-safe** nếu nhiều thread cùng `accept` không đồng bộ.
+Because `List.copyOf` returns an **unmodifiable** list structure, `snapshot().items()` cannot have elements added/removed; however, it copies only references, **not deep-copying** mutable `T` objects. The example rejects null items. A `Reservoir<T>` instance has mutable state and is **not thread-safe** if multiple threads call `accept` unsynchronized.
 
-Lưu tệp **`ReservoirSamplingDemo.java`**:
+Save file **`ReservoirSamplingDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -600,14 +600,14 @@ public final class ReservoirSamplingDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ~~~bash
 javac -encoding UTF-8 ReservoirSamplingDemo.java
 java ReservoirSamplingDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Scripted k=2: [E, C]; seen=6
@@ -621,304 +621,304 @@ Exhaustive subset distributions: 45 PASS
 Random stream invariants: 117800 PASS
 ~~~
 
-### Đọc ý nghĩa đầu ra
+### Reading the Output
 
-- **Scripted:** rút đúng bốn vé minh họa 1,3,0,5, nên nhận [E,C] và seen=6.
-- **Empty stream:** chưa có item, nên size=0 dù k=3.
-- **k=0:** đọc sáu occurrence nhưng không lưu gì, seen vẫn bằng 6.
-- **k>n:** yêu cầu 5 nhưng mới có 3, trả cả [A,B,C], không lặp.
-- **Seeded:** chỉ in **bất biến xác định** size/unique/seen, không ghi một danh sách ngẫu nhiên cụ thể phụ thuộc chi tiết PRNG.
-- **Negative k:** sai hợp đồng, ném IllegalArgumentException.
-- **Invalid scripted ticket:** fake source trả 99 khi bound=3, bị từ chối trước khi tăng counter; bộ sinh Java bounded thật phải tuân thủ bound.
-- **Exhaustive distributions:** kiểm đều trên **mọi k-subset**, không phải 45 lần random.
-- **Random invariants:** kiểm 117.800 cấu hình N/k/trial, có nhiều trường hợp k=0 và N<k.
+- **Scripted:** drew the exact four illustrative tickets 1,3,0,5, giving [E,C] and seen=6.
+- **Empty stream:** no items yet, so size=0 even with k=3.
+- **k=0:** read six occurrences while storing nothing, `seen` still equals 6.
+- **k>n:** requested 5 yet only 3 exist, returns all [A,B,C], no duplicates.
+- **Seeded:** prints only **deterministic invariants** size/unique/seen, without hardcoding a specific random list tied to PRNG details.
+- **Negative k:** violates contract, throws `IllegalArgumentException`.
+- **Invalid scripted ticket:** fake source returns 99 when bound=3, rejected before incrementing the counter; real Java bounded generators must obey the bound.
+- **Exhaustive distributions:** checks uniformity over **every k-subset**, not 45 random runs.
+- **Random invariants:** tests 117,800 N/k/trial configurations, including many k=0 and N<k cases.
 
-### Sao chép và mutable item
+### Copying and Mutable Items
 
-`List.copyOf(slots)` trả snapshot cấu trúc không sửa được. Nhưng nếu T là một object mutable, bản snapshot chỉ giữ **cùng tham chiếu**, nên đổi nội dung object ở nơi khác vẫn có thể ảnh hưởng giá trị quan sát. Nếu cần snapshot dữ liệu bất biến, tạo deep copy hoặc giữ record/value object immutable.
+`List.copyOf(slots)` returns an unmodifiable structural snapshot. However, if `T` is a mutable object, the snapshot keeps **the same references**, so mutating objects elsewhere can still alter observed values. If immutable data snapshots are needed, deep-copy or use immutable records/value objects.
 
-### Thread safety
+### Thread Safety
 
-Một Reservoir chứa `seen` và `slots` mutable. Hai thread gọi `accept` cùng lúc mà không khóa có thể mất cập nhật, thay slot sai hoặc làm hỏng tính ngẫu nhiên. Cần serialize sự kiện vào một sampler, dùng synchronization rõ ràng, hoặc phân shard và merge bằng thuật toán được chứng minh đúng.
+A `Reservoir` holds mutable `seen` and `slots`. Two threads calling `accept` concurrently without locking can lose updates, overwrite slots wrongly, or corrupt randomness. Serialize events into one sampler, use explicit synchronization, or shard and merge using a proven algorithm.
 
-## 10. Oracle vét cạn mọi chuỗi ticket
+## 10. Exhaustive Oracle over All Ticket Sequences
 
-Để kiểm phân phối, chỉ chạy ngẫu nhiên vài trăm lần là chưa mạnh: một bug off-by-one có thể hiếm xảy ra. Với N nhỏ, ta có thể **liệt kê tất cả ticket histories** của Algorithm R và đếm tập con kết quả.
+To test distributions, running a few hundred random trials is weak: an off-by-one bug might occur rarely. For small N, we can **enumerate all ticket histories** of Algorithm R and count resulting subsets.
 
-Ví dụ N=6, k=2:
-- t=3 rút từ 3 vé.
-- t=4 rút từ 4 vé.
-- t=5 rút từ 5 vé.
-- t=6 rút từ 6 vé.
+Example N=6, k=2:
+- t=3 draws from 3 tickets.
+- t=4 draws from 4 tickets.
+- t=5 draws from 5 tickets.
+- t=6 draws from 6 tickets.
 
-Tổng history:
+Total histories:
 
 **`3·4·5·6=360`**.
 
-Số tập con 2 vị trí trong 6 vị trí:
+Number of 2-position subsets of 6 positions:
 
 **`C(6,2)=15`**.
 
-Nếu thuật toán uniform thật, mỗi tập con phải xuất hiện đúng **`360/15=24`** history. Bộ kiểm thử liệt kê độc lập đã xác nhận đúng **24 lần cho mỗi tập**. Khi mỗi history đồng xác suất 1/360, xác suất của mỗi tập là 24/360=1/15.
+If the algorithm is truly uniform, every subset must appear in **`360/15=24`** histories. The independent enumeration suite confirmed **24 times per subset**. When every history has equal probability 1/360, each subset's probability is 24/360=1/15.
 
-Với `k=0`, thuật toán **không rút ticket**, nên chỉ có một history (mẫu rỗng) chứ không nên nhân số các vé không hề sử dụng. Với `k=N`, chỉ có một tập N vị trí và cũng không rút ticket replacement.
+When `k=0`, the algorithm **draws no tickets**, so there is only one history (the empty sample) rather than multiplying unused ticket ranges. When `k=N`, there is only one N-position subset and likewise no replacement tickets are drawn.
 
-### Kết quả kiểm thử độc lập
+### Independent Test Results
 
-Mô hình tham chiếu chạy **45 cặp (N,k) với 0≤k≤N≤8**, tổng **79.448 lịch sử vé**, xác nhận mỗi tập con k vị trí có cùng số history trong mỗi cặp. Ngoài ra, **25.000 luồng ngẫu nhiên**, tương ứng **1.237.327 lần xử lý item**, được kiểm từng prefix: số phần tử bằng min(k,t), không lặp ID occurrence và không có item tới từ tương lai. Tất cả đạt.
+The reference model ran **45 (N,k) pairs with 0≤k≤N≤8**, totaling **79,448 ticket histories**, confirming every k-position subset had the same history count in each pair. Additionally, **25,000 random streams**, corresponding to **1,237,327 item steps**, were verified prefix-by-prefix: element count equals min(k,t), no repeated occurrence IDs, and no items from the future. All passed.
 
-Đây là cách bổ trợ kiểm chứng mạnh cho code, nhưng **không thay thế** chứng minh quy nạp cho mọi N.
+This is a strong complementary verification for code, yet **does not replace** the inductive proof for all N.
 
-## 11. Độ phức tạp của Algorithm R
+## 11. Complexity of Algorithm R
 
-Với N item và k mẫu:
+For N items and k samples:
 
-| Hoạt động | Thời gian | Bộ nhớ |
+| Operation | Time | Memory |
 |---|---:|---:|
-| Nhận một item khi chưa đầy | O(1) amortized | Tăng một slot |
-| Nhận một item khi đầy | O(1) kỳ vọng | O(1) phụ |
-| Toàn bộ N item | **O(N) kỳ vọng** | **O(min(k,N))** |
-| Lấy snapshot sao chép | O(min(k,N)) | O(min(k,N)) tạm |
-| Sort k kết quả theo arrival | O(k log k) | Tùy thuật toán sort |
-| Mẫu k=1 | O(N) | O(1) |
+| Accept an item before full | O(1) amortized | Grows by one slot |
+| Accept an item when full | O(1) expected | O(1) auxiliary |
+| Full N items | **O(N) expected** | **O(min(k,N))** |
+| Copy snapshot | O(min(k,N)) | O(min(k,N)) temporary |
+| Sort k results by arrival | O(k log k) | Depends on sort algorithm |
+| Sample k=1 | O(N) | O(1) |
 
-Tính O(1) kỳ vọng cho một vé bounded xét các phép toán 64-bit và RNG có thao tác expected constant-time; những implementation dùng rejection sampling có thể mất nhiều hơn một lần lấy bit trong một số lượt.
+The O(1) expected cost per bounded ticket assumes 64-bit arithmetic and an RNG with expected constant-time operation; implementations using rejection sampling may draw multiple bits on some steps.
 
-**Không** gọi toàn pipeline O(N) nếu ứng dụng lấy snapshot và copy k item sau **mỗi** sự kiện: N snapshot có thể tạo O(Nk) công việc thêm. Bản thân vòng cập nhật Algorithm R vẫn O(N).
+Do **not** call the whole pipeline O(N) if the application takes and copies a k-item snapshot after **every** event: N snapshots can add O(Nk) extra work. Algorithm R's update loop itself remains O(N).
 
-**Không** nhầm O(k) slots với đúng O(k) bytes: nếu mỗi item chứa payload hàng MB, bộ nhớ thực lớn hơn theo kích thước của các item. Khi chỉ cần tham chiếu/ID, lưu token ngắn có thể giảm chi phí nhưng phải bảo đảm item thực tế vẫn truy cập được về sau.
+Do **not** confuse O(k) slots with strictly O(k) bytes: if each item carries megabyte payloads, real memory scales with item size. When only references/IDs are needed, storing short tokens can cut memory, provided the actual items remain accessible later.
 
-## 12. Uniform subset không phải uniform order
+## 12. Uniform Subset Is Not Uniform Order
 
-Reservoir được hiểu là **tập occurrence**. Thứ tự trong slots có thể phụ thuộc lịch sử cập nhật. Khi N=k, nó chắc chắn là thứ tự arrival, không phải một trong k! hoán vị đều.
+A reservoir should be understood as a **set of occurrences**. Slot order can depend on update history. When N=k, it is deterministically arrival order, not one of the k! uniform permutations.
 
-Nếu ứng dụng cần:
-- **Tập k item không thứ tự:** dùng reservoir trực tiếp.
-- **Tập k item sắp theo thời gian đến:** lưu arrivalIndex và sort ở cuối.
-- **Một hoán vị ngẫu nhiên đều của k item được chọn:** shuffle mẫu bằng Fisher–Yates sau khi sampling.
-- **k lượt lấy mẫu có hoàn lại:** sử dụng một bài toán khác, có thể chạy k sampler k=1 độc lập nếu cần một lượt stream.
+If the application needs:
+- **An unordered set of k items:** use the reservoir directly.
+- **A set of k items ordered by arrival time:** store `arrivalIndex` and sort at the end.
+- **A uniform random permutation of the k chosen items:** shuffle the sample with Fisher–Yates after sampling.
+- **k draws with replacement:** that is a different problem; you can run k independent k=1 samplers if a single pass over the stream is needed.
 
-### Một sample không phải nhiều sample độc lập
+### One Sample Is Not Multiple Independent Samples
 
-Gọi `snapshot()` nhiều lần sau khi stream đã kết thúc không tạo nhiều lần rút. Đó chỉ là cùng một reservoir. Nếu cần m mẫu k-item độc lập từ một stream không lưu, một cách đơn giản là duy trì m sampler độc lập, chi phí khoảng O(mN) thao tác và O(mk) bộ nhớ.
+Calling `snapshot()` multiple times after a stream ends does not create multiple draws. It is just the same reservoir. If you need m independent k-item samples from an unstored stream, a simple way is maintaining m independent samplers, costing roughly O(mN) operations and O(mk) memory.
 
-## 13. Stream vô hạn và thời điểm chốt mẫu
+## 13. Infinite Streams and Sample Cutoff Time
 
-Một luồng thực sự vô hạn không có N cuối để ta tạo mẫu “uniform trên mọi occurrence trong vô hạn item”: không tồn tại một xác suất dương bằng nhau cho vô hạn đếm được các vị trí mà tổng xác suất bằng 1.
+A truly infinite stream has no final N to produce a sample "uniform over all occurrences in infinitely many items": there is no positive equal probability for countably infinite positions that sums to 1.
 
-Reservoir sampling tránh vấn đề này bằng một bảo đảm khác: **sau mọi tiền tố hữu hạn t** ta có mẫu đều từ t item đã thấy. Người dùng có thể chụp một snapshot lúc t=1000, rồi tiếp tục nhận item và chụp snapshot khác lúc t=10000.
+Reservoir sampling avoids this issue with a different guarantee: **after any finite prefix t**, we hold a uniform sample of the t items seen so far. The user can take a snapshot at t=1000, continue receiving items, and take another snapshot at t=10000.
 
-Nếu thời điểm **dừng** được chọn một cách thiên lệch dựa trên nội dung reservoir, phân phối có điều kiện theo cơ chế dừng có thể không còn uniform theo cách hiển nhiên. Ví dụ “chỉ dừng khi mẫu chứa nhãn A” sẽ thiên về A khi phân tích các run đã dừng. Khi dùng một snapshot để suy luận thống kê, phải ghi rõ **quần thể tiền tố**, thời điểm chốt và chính sách dừng.
+If the **stopping** time is chosen in a biased way based on reservoir contents, the conditional distribution given the stopping rule may no longer be uniform in the obvious way. For example, "stop only when the sample contains label A" biases toward A across stopped runs. When using a snapshot for statistical inference, explicitly state the **prefix population**, cutoff time, and stopping policy.
 
-## 14. Có tăng/giảm k giữa chừng được không?
+## 14. Can k Be Increased or Decreased Mid-Stream?
 
-Algorithm R chuẩn giả định k **đã cố định**.
+Standard Algorithm R assumes k is **fixed**.
 
-**Tăng k:** nếu đã đọc một triệu item với k=5 rồi muốn k=100, những item bị bỏ không còn trong RAM. Không thể tự mở rộng mảng thêm 95 chỗ để tạo mẫu 100 đều từ toàn bộ lịch sử. Muốn hỗ trợ tăng k cần lưu thêm thông tin/đọc lại nguồn hoặc một thuật toán khác.
+**Increasing k:** if a million items were read with k=5 and now you want k=100, discarded items are no longer in RAM. You cannot simply grow the array by 95 slots to get a uniform sample of 100 from the whole history. Supporting increasing k requires retaining more information, re-reading the source, or another algorithm.
 
-**Giảm k:** nếu đang có một mẫu uniform kích thước k và muốn r≤k, ta có thể lấy **một tập r item đều không hoàn lại từ chính k item đó**. Khi ấy nhờ đối xứng tổ hợp, kết quả là một mẫu r đều từ N item đã qua. Nếu tiếp tục xử lý luồng, phải cập nhật chính sách tương lai với r mới và bảo đảm toàn bộ quy trình giữ phân phối đúng.
+**Decreasing k:** if you already have a uniform sample of size k and want r≤k, you can draw **a uniform r-item subset without replacement from those k items themselves**. By combinatorial symmetry, the result is a uniform r-sample from the N items passed. If continuing to process the stream, future logic must be updated for the new r and the overall process verified to preserve distribution.
 
-**Thay đổi động:** đòi hỏi mô hình riêng; không đơn giản thay biến k trong Algorithm R đang chạy mà không xét lịch sử.
+**Dynamic changes:** require a dedicated model; you cannot simply mutate variable k inside a running Algorithm R without accounting for history.
 
-## 15. Sample có trọng số khác gì uniform reservoir?
+## 15. How Does Weighted Sampling Differ from Uniform Reservoir?
 
-Algorithm R coi **mỗi occurrence có trọng số bằng nhau**. Nếu một occurrence có w=100 và occurrence khác w=1, Algorithm R không tự cho mục đầu “cơ hội gấp 100 lần”.
+Algorithm R treats **every occurrence as having equal weight**. If one occurrence has w=100 and another has w=1, Algorithm R does not automatically give the first item "100 times the chance."
 
-Có các thuật toán **weighted reservoir sampling** riêng. Một họ dùng khóa ưu tiên độc lập cho từng item có trọng số w>0:
+Separate **weighted reservoir sampling** algorithms exist. One family assigns an independent priority key to each item with weight w>0:
 
-**`key=U^(1/w)`**, U đồng đều trên (0,1),
+**`key=U^(1/w)`**, U uniform on (0,1),
 
-rồi giữ k khóa lớn nhất. Một cách tính tương đương về thứ tự trong mô hình số học lý tưởng là dùng:
+and retains the k largest keys. An order-equivalent computation in ideal arithmetic uses:
 
-**`priority=−ln(U)/w`** và giữ k priority nhỏ nhất.
+**`priority=−ln(U)/w`** and retains the k smallest priorities.
 
-Với k>1, xác suất inclusion của mỗi item trong những scheme weighted without replacement **không thể tùy tiện viết thành k·w/W**; chính sách chọn k item và phân phối kết quả phải được định nghĩa rõ. Tất cả các vấn đề w=0, w âm, underflow/log/tie và độ chính xác số thực cần xử lý riêng.
+For k>1, the inclusion probability of each item in weighted without-replacement schemes **cannot casually be written as k·w/W**; the k-item selection policy and resulting distribution must be defined explicitly. Issues with w=0, negative w, underflow/log/ties, and floating-point precision must all be handled separately.
 
-**Mã Java trong bài không làm weighted sampling.** Việc thêm một tham số weight vào `accept` mà giữ quy tắc j như cũ không làm nó thành một thuật toán weighted đúng.
+**The Java code in this lesson does not do weighted sampling.** Adding a weight parameter to `accept` while keeping the same j rule does not turn it into a correct weighted algorithm.
 
-## 16. Sliding window và dữ liệu mới hơn
+## 16. Sliding Windows and Fresher Data
 
-Nếu dashboard chỉ muốn 100 event ngẫu nhiên trong **5 phút gần nhất**, Algorithm R trên **toàn bộ lịch sử** không đúng yêu cầu. Nó vẫn có thể giữ một event rất cũ với xác suất tương ứng, vì reservoir đại diện đều cho tất cả item trước thời điểm snapshot.
+If a dashboard wants only 100 random events from the **last 5 minutes**, Algorithm R over the **entire history** does not fit. It can still retain a very old event with its corresponding probability, because the reservoir uniformly represents all items prior to snapshot time.
 
-Đừng chỉ xóa slot chứa event hết hạn rồi chèn item mới để “bù”: những event vẫn nằm trong cửa sổ nhưng đã bị loại từ trước không thể tự khôi phục. Phân phối trên cửa sổ có thể bị lệch.
+Do not simply delete a slot containing an expired event and insert a new item to "make up for it": events still inside the window that were evicted earlier cannot magically be restored. The window distribution becomes skewed.
 
-Cần một **sliding-window sampling** chuyên dụng, hoặc giữ đủ dữ liệu trong cửa sổ và lấy mẫu từ đó khi kích thước cửa sổ chấp nhận được. Nếu mục tiêu là ưu tiên dữ liệu mới bằng **time decay**, đó là weighted/decayed sampling với phân phối phải định nghĩa riêng.
+A dedicated **sliding-window sampling** algorithm is required, or keep all data in the window and sample from it when window size is acceptable. If the goal is preferring newer data via **time decay**, that is weighted/decayed sampling with its own specified distribution.
 
-## 17. Lấy mẫu từ nhiều shard
+## 17. Sampling Across Multiple Shards
 
-Cho hai shard:
-- Shard A có 1000 item, local reservoir k=1.
-- Shard B có 1 item, local reservoir k=1.
+Given two shards:
+- Shard A has 1000 items, local reservoir k=1.
+- Shard B has 1 item, local reservoir k=1.
 
-Nếu coordinator chọn đều một trong **hai local sample**, item duy nhất ở B có xác suất **1/2**. Nhưng uniform trên toàn bộ 1001 item yêu cầu nó có xác suất **1/1001**. Vậy không được ghép reservoir của nhiều shard bằng cách **chọn đều shard** khi kích thước shard khác nhau.
+If the coordinator picks uniformly between **the two local samples**, the sole item in B gets probability **1/2**. Yet uniformity over all 1001 items requires probability **1/1001**. Thus you must not merge reservoirs across shards by **picking shards uniformly** when shard sizes differ.
 
-Với k=1, có thể merge đúng bằng cách:
-1. Mỗi shard cung cấp N_shard và một item uniform trong shard.
-2. Chọn shard A với xác suất N_A/(N_A+N_B), shard B với xác suất N_B/(N_A+N_B).
-3. Trả item sample của shard được chọn.
+For k=1, a correct merge works by:
+1. Each shard provides N_shard and one uniform item from its shard.
+2. Pick shard A with probability N_A/(N_A+N_B), shard B with probability N_B/(N_A+N_B).
+3. Return the chosen shard's sampled item.
 
-Mỗi item trong shard A có xác suất `N_A/(N_A+N_B)·1/N_A=1/(N_A+N_B)`; tương tự shard B.
+Each item in shard A gets probability `N_A/(N_A+N_B)·1/N_A=1/(N_A+N_B)`; likewise for shard B.
 
-Với k>1, một lựa chọn khác là **priority/bottom-k sampling**: gán khóa ngẫu nhiên độc lập cho mỗi occurrence và chọn k khóa nhỏ nhất toàn cục. Mỗi shard chỉ cần gửi **k khóa nhỏ nhất của shard**, vì một item không nằm trong top k của chính shard không thể lọt top k toàn cục. Coordinator giữ k khóa tốt nhất từ hợp ứng viên. Phải giải quyết tie/collision và seed/độc lập khóa đúng để có phân phối mục tiêu. Đây là **một thuật toán liên quan**, không phải “ghép tùy tiện nhiều reservoir Algorithm R là đúng”.
+For k>1, another option is **priority / bottom-k sampling**: assign an independent random key to each occurrence and keep the globally k smallest keys. Each shard only needs to send **its shard's k smallest keys**, since an item not in its own shard's top k cannot make the global top k. The coordinator keeps the best k keys from the union of candidates. Ties/collisions and seed/key independence must be handled properly to achieve the target distribution. This is **a related algorithm**, not "merging arbitrary Algorithm R reservoirs works."
 
-## 18. Dùng mẫu để ước lượng thống kê
+## 18. Using Samples for Statistical Estimation
 
-Giả sử sau N≥k>0 occurrence, mỗi item có một đại lượng số y_i. Trung bình quần thể là:
+Suppose after N≥k>0 occurrences, each item has a numerical value y_i. The population mean is:
 
 **`μ=(1/N)Σ_{i=1}^{N}y_i`**.
 
-Trung bình mẫu reservoir:
+The reservoir sample mean is:
 
 **`ȳ=(1/k)Σ_{i∈R}y_i`**.
 
-Vì mỗi vị trí có inclusion probability k/N, tính kỳ vọng:
+Because every position has inclusion probability k/N, taking expectation gives:
 
 **`E[ȳ]=(1/k)Σ_i P(i∈R)y_i=(1/k)Σ_i(k/N)y_i=μ`**.
 
-Tức là **trung bình mẫu không chệch** cho trung bình quần thể dưới giả thiết chốt tiền tố N phù hợp. Muốn ước lượng tổng, có thể dùng `T̂=N·ȳ`.
+That is, the **sample mean is an unbiased estimator** of the population mean under appropriate prefix cutoff N. To estimate the total, one can use `T̂=N·ȳ`.
 
-Tuy nhiên:
-- Mẫu hữu hạn vẫn có **sai số sampling**; không phải lúc nào ȳ=μ.
-- Các item trong một mẫu không hoàn lại **không độc lập hoàn toàn** theo sự kiện được chọn; công thức phương sai phải phù hợp sampling without replacement.
-- Nhóm hiếm có thể **không được chọn lần nào** khi k nhỏ.
-- Với k=0 không có trung bình mẫu; với k≥N ta có toàn bộ quần thể và không có sai số sampling.
-- Nếu dùng phân tầng, time decay hay weighted sampling, phải sửa cách ước lượng để tránh bias.
+However:
+- A finite sample still has **sampling error**; ȳ does not always equal μ.
+- Items in a without-replacement sample are **not completely independent** in selection; variance formulas must match sampling without replacement.
+- Rare groups may **never be selected** when k is small.
+- When k=0 there is no sample mean; when k≥N we have the whole population and zero sampling error.
+- If using stratification, time decay, or weighted sampling, estimators must be adjusted to avoid bias.
 
-## 19. Các biến thể và hướng tối ưu nâng cao
+## 19. Variants and Advanced Optimizations
 
-**Vitter/skip-based reservoir sampling:** khi N cực lớn và k nhỏ, xác suất nhận item mới ngày càng thấp. Các thuật toán skip-based tính số item có thể bỏ trước lần nhận tiếp, giảm số lần lấy RNG trong một số mô hình. Phải dùng phân phối skip **đúng**; không tự ước lượng bằng một hằng số tùy ý. Nếu vẫn phải đọc và parse mọi message, tổng chi phí I/O có thể không giảm tương ứng.
+**Vitter / skip-based reservoir sampling:** when N is huge and k is small, the acceptance probability for new items drops steadily. Skip-based algorithms compute how many items can be skipped before the next acceptance, reducing RNG calls in some models. The **exact** skip distribution must be used; do not approximate with an arbitrary constant. If every message still must be read and parsed, total I/O cost may not drop proportionally.
 
-**Priority sampling (bottom-k):** gán một khóa random cho mỗi occurrence rồi giữ k khóa nhỏ nhất. Có thể dùng heap O(k) bộ nhớ, hỗ trợ merge shard thuận tiện, nhưng phải bảo đảm nguồn khóa và xử lý tie. Nếu dùng heap, chi phí cập nhật một item được nhận có thể O(log k); tổng chi phí phụ thuộc số item được nhận và cách cài đặt.
+**Priority sampling (bottom-k):** assigns a random key to each occurrence and keeps the k smallest keys. Can use an O(k)-memory heap and supports convenient shard merging, though key sources and ties must be handled. With a heap, updating an accepted item can take O(log k); total cost depends on accepted item count and implementation.
 
-**Bernoulli sampling:** cho mỗi item vào mẫu với xác suất p độc lập. Kích thước mẫu là ngẫu nhiên với kỳ vọng Np; không đảm bảo đúng k. Không gọi nó là reservoir fixed-k.
+**Bernoulli sampling:** includes each item independently with probability p. Sample size is random with expectation Np; does not guarantee exactly k. Do not call it fixed-k reservoir sampling.
 
-**Sampling with replacement:** trả k lượt rút có thể trùng occurrence; có thể dùng k sampler độc lập k=1 trên cùng luồng nếu yêu cầu phù hợp. Nó có phân phối khác uniform k-subset.
+**Sampling with replacement:** returns k draws that may repeat occurrences; can run k independent k=1 samplers on the same stream if appropriate. It has a different distribution from a uniform k-subset.
 
-**Distinct sampling:** chọn theo ID phân biệt chứ không theo lần xuất hiện. Cần mô hình duplicate detection và thuật toán cho distinct keys; không tự giả định Reservoir<T> đã loại trùng values.
+**Distinct sampling:** selects by distinct ID rather than by occurrence. Requires a duplicate-detection model and distinct-key algorithm; never assume `Reservoir<T>` deduplicates values.
 
-## 20. Đặt Algorithm R vào kiến trúc hệ thống
+## 20. Placing Algorithm R in System Architecture
 
-Với luồng file lớn, gọi `accept` trong vòng đọc file; nếu muốn sample toàn bộ file, **phải đọc đến hết**. Dừng sau 1000 dòng vì “mẫu có đủ k item rồi” sẽ lấy mẫu chỉ từ **1000 dòng đầu**, thiên lệch nếu định nghĩa quần thể là toàn bộ file.
+For large file streams, call `accept` inside the file-reading loop; to sample the entire file, **read until the end**. Stopping after 1000 lines because "the sample already has k items" samples only from the **first 1000 lines**, which is biased if the population is defined as the entire file.
 
-Với message broker live, có thể giữ một sampler cho mỗi partition hoặc cho mỗi nhóm dữ liệu, nhưng nếu cần mẫu uniform **toàn bộ hệ thống**, phải thiết kế chiến lược phân phối/merge đúng như mục 17. Không nên dùng cùng sampler mutable từ nhiều consumer thread mà không đồng bộ.
+With live message brokers, you can keep one sampler per partition or per data group, yet if a **system-wide** uniform sample is needed, design a proper distributed/merge strategy as in Section 17. Do not share the same mutable sampler across multiple consumer threads without synchronization.
 
-Với dữ liệu IoT, có thể lấy snapshot theo từng phiên đo xác định (ví dụ 24 giờ). Nhưng nếu mục tiêu là “mỗi giờ gần nhất” với cửa sổ trượt theo thời gian, phải dùng thuật toán cửa sổ, không chỉ lấy snapshot từ reservoir toàn lịch sử.
+For IoT data, snapshots can be taken per defined measurement session (e.g., 24 hours). Yet if the goal is "the latest hour" as a time-based sliding window, use a window algorithm rather than taking snapshots from a full-history reservoir.
 
-Với ứng dụng bảo mật hoặc bốc thăm nhạy cảm, cần đảm bảo pipeline không cho phép sửa dữ liệu trước/đang sampling, không lộ state RNG, có log kiểm toán thích hợp và cơ chế kiểm chứng kết quả. Reservoir đúng xác suất **chưa đủ** để bảo đảm công bằng trước một đối thủ điều khiển nguồn hoặc thời điểm dừng.
+In security-sensitive or lottery applications, ensure the pipeline prevents data tampering before/during sampling, keeps RNG state private, maintains proper audit logs, and supports result verification. A probabilistically correct reservoir is **not enough** to guarantee fairness against an adversary controlling the source or stopping time.
 
-## 21. Lỗi thường gặp
+## 21. Common Mistakes
 
-1. Rút `j∈[0,t]` thay vì [0,t), khiến có t+1 vé.
-2. Dùng `j≤k` thay vì j<k, có thể ghi ngoài slot.
-3. Cho item mới luôn vào mẫu và chỉ random slot bị thay.
-4. Dùng xác suất 1/k cho mọi item sau khi đầy thay vì k/t.
-5. Nhầm chỉ số slot 0-based với thứ tự item 1-based.
-6. Không tăng seen đúng một lần cho mỗi occurrence.
-7. Dùng `int seen` khi N có thể vượt 2³¹−1.
-8. Cho seen tràn Long.MAX_VALUE thành âm.
-9. Dùng `nextLong()%t` hoặc Math.abs rồi modulo, gây bias hoặc số âm.
-10. Dùng `Math.random()*t` ở t rất lớn và đòi uniform integer chính xác.
-11. Không xét k=0, luồng rỗng hay N<k.
-12. Lặp item để đủ k khi N<k, đổi thành sampling có hoàn lại.
-13. Cho phép k âm hoặc không kiểm constructor.
-14. Xem hai occurrence có value giống nhau là cùng một occurrence.
-15. Dùng HashSet của giá trị trong test cho luồng có duplicate values.
-16. Coi thứ tự reservoir là thứ tự arrival.
-17. Coi thứ tự các slot là hoán vị ngẫu nhiên đều.
-18. Chỉ chứng minh xác suất inclusion k/N rồi tuyên bố toàn bộ k-subset uniform.
-19. Bắt tần suất random trong 100 thử phải đúng bằng xác suất lý thuyết.
-20. Reset seed mỗi lần nhận item khiến ticket sequence bị lệch.
-21. Tưởng snapshot nhiều lần sau một luồng là nhiều mẫu độc lập.
-22. Dùng Algorithm R fixed-k cho sampling có hoàn lại.
-23. Tăng k khi đã loại item nhưng không thể khôi phục.
-24. Dùng reservoir toàn lịch sử để làm sliding-window sample.
-25. Xóa item cũ rồi fill ngẫu nhiên, không chứng minh phân phối window.
-26. Thêm weight vào logic thay slot tùy tiện, không còn uniform/weighted đúng.
-27. Nói weighted inclusion k*w/W luôn đúng với k>1.
-28. Merge các shard reservoir ngang nhau dù shard có số lượng khác nhau.
-29. Ghép local samples rồi cắt k đầu mà không có cơ chế đúng.
-30. Dừng đọc nguồn trước khi quần thể mong muốn kết thúc.
-31. Dùng snapshot từ tiền tố để suy luận về item chưa xuất hiện.
-32. Không ghi lại seen/N khi báo thống kê.
-33. Dùng stopping time phụ thuộc vào reservoir mà bỏ qua bias.
-34. Chia sẻ một sampler mutable giữa thread không đồng bộ.
-35. Xem List.copyOf là deep copy của item mutable.
-36. Snapshot O(k) sau từng item nhưng vẫn báo toàn pipeline O(N).
-37. Cho seed cố định đồng nghĩa bảo mật.
-38. Lưu object reference tới buffer được tái sử dụng rồi payload mẫu thay đổi.
-39. Chỉ test k=N, không test t>k khi thực sự dùng replacement.
-40. Không test ticket k−1, k và t−1.
-41. Dùng oracle kiểm thử gọi chính sampler thay vì độc lập liệt kê ticket histories.
-42. Tưởng k sampler k=1 độc lập tương đương một sample k không hoàn lại.
-43. Không định nghĩa chính xác sample theo occurrence/unique key/weight.
-44. Bỏ qua việc source có thể ném lỗi giữa stream và snapshot chưa phải mẫu cuối.
-45. Tuyên bố lấy mẫu đều trên luồng vô hạn như đã đọc hết N vô hạn.
-46. Tưởng tất cả item có inclusion đúng là chứng minh mọi tập con có xác suất bằng nhau.
-47. Không mô tả RNG có bounded rejection/cost trong phân tích phức tạp.
-48. Cho top-k priority và Algorithm R là một implementation giống hệt nhau.
-49. Không giữ tính độc lập của khóa/nguồn vé trong mô hình phân tán.
-50. Dùng thuật toán streaming sai yêu cầu time-decayed/stratified sampling.
+1. Drawing `j∈[0,t]` instead of `[0,t)`, yielding t+1 tickets.
+2. Using `j≤k` instead of `j<k`, potentially writing out of bounds.
+3. Always putting the new item into the sample and only randomizing which slot gets replaced.
+4. Using probability 1/k for every item after filling instead of k/t.
+5. Confusing 0-based slot indices with 1-based item positions.
+6. Failing to increment `seen` exactly once per occurrence.
+7. Using `int seen` when N may exceed 2³¹−1.
+8. Letting `seen` overflow `Long.MAX_VALUE` into negative values.
+9. Using `nextLong()%t` or `Math.abs` then modulo, causing bias or negative numbers.
+10. Using `Math.random()*t` for huge t while demanding exact uniform integers.
+11. Ignoring k=0, empty streams, or N<k.
+12. Repeating items to reach k when N<k, turning it into sampling with replacement.
+13. Allowing negative k or not validating in the constructor.
+14. Treating two occurrences with equal values as the same occurrence.
+15. Using a `HashSet` of values in tests on streams with duplicate values.
+16. Treating reservoir order as arrival order.
+17. Treating slot order as a uniform random permutation.
+18. Proving only inclusion probability k/N and claiming the full k-subset is uniform.
+19. Expecting random frequencies in 100 trials to match theoretical probabilities exactly.
+20. Resetting the seed on each arriving item, skewing the ticket sequence.
+21. Thinking multiple `snapshot()` calls after one stream yield independent samples.
+22. Using fixed-k Algorithm R for sampling with replacement.
+23. Increasing k after items have already been discarded and cannot be recovered.
+24. Using a full-history reservoir as a sliding-window sample.
+25. Deleting expired items and refilling randomly without proving the window distribution.
+26. Adding weights to slot-replacement logic arbitrarily, yielding neither uniform nor valid weighted sampling.
+27. Saying weighted inclusion `k*w/W` always holds for k>1.
+28. Merging shard reservoirs equally even when shards have different sizes.
+29. Concatenating local samples and taking the first k without a valid mechanism.
+30. Stopping source reads before the intended population ends.
+31. Using a prefix snapshot to draw conclusions about unseen items.
+32. Omitting `seen`/N when reporting statistics.
+33. Using a reservoir-dependent stopping time while ignoring bias.
+34. Sharing a mutable sampler across threads without synchronization.
+35. Treating `List.copyOf` as a deep copy of mutable items.
+36. Taking an O(k) snapshot after every item while claiming the whole pipeline is O(N).
+37. Assuming a fixed seed implies security.
+38. Storing object references to a reused buffer whose payload later mutates.
+39. Testing only k=N, never t>k where replacement actually runs.
+40. Failing to test boundary tickets k−1, k, and t−1.
+41. Using a test oracle that calls the sampler itself instead of independently enumerating ticket histories.
+42. Thinking k independent k=1 samplers equal one size-k sample without replacement.
+43. Not defining precisely whether sampling is by occurrence, unique key, or weight.
+44. Ignoring that a source may throw mid-stream, leaving a snapshot incomplete.
+45. Claiming uniform sampling over an infinite stream as if reading all infinitely many N items.
+46. Thinking equal per-item inclusion proves all subsets are equiprobable.
+47. Ignoring RNG bounded-rejection/cost in complexity analysis.
+48. Assuming top-k priority sampling and Algorithm R have identical implementations.
+49. Failing to preserve key/ticket-source independence in distributed models.
+50. Using the wrong streaming algorithm for time-decayed or stratified sampling.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-**Bài 1 — Scripted R:** Với A..F, k=2 và vé [1,3,0,5], viết bảng trạng thái. Giải thích tại sao D và F không được giữ.
+**Exercise 1 — Scripted R:** With A..F, k=2, and tickets [1,3,0,5], write out the state table. Explain why D and F are not kept.
 
-**Bài 2 — Xác suất inclusion:** Chứng minh item cũ có xác suất k/t sau khi đã thấy t item bằng quy nạp; giải thích xác suất một slot cụ thể bị thay là 1/(t+1).
+**Exercise 2 — Inclusion Probability:** Prove an old item has probability k/t after seeing t items by induction; explain why a specific slot is replaced with probability 1/(t+1).
 
-**Bài 3 — Uniform k-subset:** Chứng minh hai trường hợp tập đích S chứa/không chứa item mới. Tại sao có t−k+1 khả năng item cũ bị thay ở trường hợp có item mới?
+**Exercise 3 — Uniform k-Subset:** Prove the two cases where target set S contains/omits the new item. Why are there t−k+1 choices for the replaced old item when S contains the new item?
 
-**Bài 4 — Exhaustive histories:** Với N=5,k=2, liệt kê mọi chuỗi ticket, đếm các bitmask cuối cùng. Mọi C(5,2)=10 tập con có số history như nhau không?
+**Exercise 4 — Exhaustive Histories:** With N=5, k=2, enumerate all ticket sequences and count final bitmasks. Do all C(5,2)=10 subsets have the same history count?
 
-**Bài 5 — K=1:** Viết sampler k=1 không cần ArrayList. Chứng minh mỗi item trong N item có xác suất 1/N.
+**Exercise 5 — K=1:** Write a k=1 sampler without an `ArrayList`. Prove each of N items has probability 1/N.
 
-**Bài 6 — Biên k=0/N<k:** Kiểm thử N=0,k=0; N=0,k=5; N=3,k=0; N=3,k=5. Đối chiếu seen và size.
+**Exercise 6 — Edge Cases k=0 / N<k:** Test N=0,k=0; N=0,k=5; N=3,k=0; N=3,k=5. Check `seen` and `size`.
 
-**Bài 7 — Giá trị trùng:** Với stream [A,A,B],k=1, tính xác suất từng occurrence và xác suất theo label.
+**Exercise 7 — Duplicate Values:** With stream [A,A,B], k=1, compute probabilities per occurrence and per label.
 
-**Bài 8 — Ranh giới vé:** Khi t=10,k=3, xác định hành động của vé 0,2,3,9,10. Vé 10 có hợp lệ không?
+**Exercise 8 — Ticket Boundaries:** When t=10, k=3, determine the action for tickets 0, 2, 3, 9, 10. Is ticket 10 valid?
 
-**Bài 9 — RNG không thiên lệch:** Giải thích vì sao `nextLong()%t` không đúng và thay bằng `nextLong(t)`. Xét Long.MIN_VALUE.
+**Exercise 9 — Unbiased RNG:** Explain why `nextLong()%t` is wrong and replace it with `nextLong(t)`. Consider `Long.MIN_VALUE`.
 
-**Bài 10 — Sort theo arrival:** Thay T bằng record gồm index và payload, lấy snapshot k item rồi sort theo index; chứng minh không làm đổi tập được chọn.
+**Exercise 10 — Sort by Arrival:** Replace T with a record containing index and payload, take a k-item snapshot, and sort by index; prove this does not alter the chosen subset.
 
-**Bài 11 — Nhiều sample:** Duy trì 3 reservoir độc lập cùng k=5 trên một stream; so với gọi snapshot ba lần trên một sampler.
+**Exercise 11 — Multiple Samples:** Maintain 3 independent reservoirs with k=5 on one stream; compare with calling `snapshot` three times on one sampler.
 
-**Bài 12 — Sliding window:** Tạo một luồng dài rồi cho thấy Algorithm R có thể giữ item ngoài 100 item gần nhất, chứng minh nó không thỏa yêu cầu window.
+**Exercise 12 — Sliding Window:** Create a long stream and show Algorithm R can retain items outside the last 100 items, proving it does not satisfy a window requirement.
 
-**Bài 13 — Merge shard:** Với N_A=1000,N_B=1,k=1, tính xác suất của item B nếu chọn đều hai shard và nếu chọn shard tỷ lệ số item.
+**Exercise 13 — Merging Shards:** With N_A=1000, N_B=1, k=1, compute item B's probability when picking shards uniformly vs. proportionally to item count.
 
-**Bài 14 — K tăng:** Giải thích tại sao không thể tăng k=5 lên 100 sau khi đã thấy một triệu item nếu không lưu thêm dữ liệu.
+**Exercise 14 — Increasing K:** Explain why k=5 cannot be increased to 100 after seeing one million items without storing extra data.
 
-**Bài 15 — Thống kê:** Chứng minh ȳ không chệch cho trung bình của N occurrence với sample uniform k≥1, nêu điều kiện stopping.
+**Exercise 15 — Statistics:** Prove ȳ is unbiased for the mean of N occurrences with a uniform k≥1 sample, stating stopping conditions.
 
-**Bài 16 — Weighted keys:** Tìm hiểu key=U^(1/w) và so với Algorithm R uniform; giải thích cần xử lý trọng số 0.
+**Exercise 16 — Weighted Keys:** Study key=U^(1/w) and compare with uniform Algorithm R; explain why weight 0 needs handling.
 
-**Bài 17 — Performance:** Với N=10 triệu,k=1000, đo throughput một lượt, số lần snapshot, bộ nhớ và chi phí RNG; khi nào skip-based algorithm có ích?
+**Exercise 17 — Performance:** With N=10 million, k=1000, measure single-pass throughput, snapshot count, memory, and RNG cost; when do skip-based algorithms help?
 
-## 23. Checklist trước khi dùng
+## 23. Pre-Use Checklist
 
-- Đã xác nhận **sample theo occurrence**, không phải distinct values?
-- Đã xác nhận **không hoàn lại**, k cố định và biết trước?
-- k≥0; xử lý luồng rỗng, N<k, k=0?
-- seen đếm đúng số item đã nhìn thấy?
-- Khi chưa đủ k, thêm item mà không rút ticket?
-- Khi đã đầy, rút **j uniform [0,seen)**?
-- Chỉ thay khi **j<k**, và index j luôn hợp lệ?
-- Đã dùng bounded RNG như nextLong(seen), không modulo?
-- Bộ đếm long có chặn overflow?
-- Đã hiểu random seed dùng để debug, không phải bảo mật?
-- Đã phân biệt tập con uniform với thứ tự slot?
-- Nếu stream có duplicate values, có test theo occurrence IDs?
-- Nếu cần snapshot theo arrival, có lưu sequence number?
-- Có ghi seen cùng sample để giải thích quần thể?
-- Nếu gọi snapshot rất thường xuyên, đã tính O(k) copy mỗi lần?
-- Có dùng cách an toàn nếu nhiều thread cùng đẩy dữ liệu?
-- Nếu dữ liệu phân tán, có merge có chứng minh theo shard sizes/priority?
-- Nếu cần weighted, with-replacement, sliding-window hay time decay, có chọn thuật toán khác?
-- Có test mọi ticket histories trên N nhỏ và kiểm uniform k-subset?
-- Có test luồng ngẫu nhiên và mọi trạng thái size=min(k,t)?
-- Có test k−1/k/t−1, duplicate values, long bound, invalid ticket?
-- Nếu dùng sampling để suy luận thống kê, có tính sai số mẫu và stopping bias?
-- Không tuyên bố mẫu hoàn tất đại diện cho luồng vô hạn?
+- Confirmed **sampling by occurrence**, not distinct values?
+- Confirmed **without replacement**, with k fixed and known upfront?
+- k≥0; handled empty streams, N<k, k=0?
+- Does `seen` count every observed item exactly once?
+- While fewer than k, items added without drawing a ticket?
+- Once full, drawing **j uniform on [0,seen)**?
+- Replacing only when **j<k**, with j always a valid index?
+- Using bounded RNG like `nextLong(seen)`, not modulo?
+- Does the `long` counter guard against overflow?
+- Understood that random seeds are for debugging, not security?
+- Distinguished uniform subsets from slot order?
+- If the stream has duplicate values, tested using occurrence IDs?
+- If arrival-ordered snapshots are needed, stored sequence numbers?
+- Recorded `seen` alongside the sample to document the population?
+- If calling `snapshot` very frequently, accounted for O(k) copies per call?
+- Used thread-safe mechanisms if multiple threads push data?
+- If distributed, merged with a proof using shard sizes/priorities?
+- If weighted, with-replacement, sliding-window, or time-decayed is needed, chose a different algorithm?
+- Tested all ticket histories on small N and checked uniform k-subsets?
+- Tested random streams and verified `size=min(k,t)` at every state?
+- Tested k−1/k/t−1, duplicate values, `long` bounds, and invalid tickets?
+- If using sampling for statistical inference, accounted for sampling error and stopping bias?
+- Avoided claiming a finite sample represents an infinite stream?
 
-**Kết luận:** Algorithm R giữ k occurrence đầu tiên rồi, với occurrence thứ t>k, rút vé nguyên đồng đều **j∈[0,t)**; **j<k** thì thay slot j, ngược lại bỏ item mới. Sau N≥k item, mọi tập con k vị trí có xác suất **1/C(N,k)** và mỗi occurrence có inclusion probability **k/N**. Thuật toán chỉ duyệt luồng một lần với **O(N) thời gian kỳ vọng, O(k) bộ nhớ**, phù hợp dữ liệu lớn và N chưa biết trước. Kết quả đại diện cho một **tiền tố hữu hạn**, không tự áp dụng cho weighted, sliding-window, distinct keys hoặc gộp nhiều shard. Chứng minh quy nạp, RNG bounded đúng, ranh giới vé và kiểm thử exhaustive trên N nhỏ là những yếu tố quan trọng nhất của một cài đặt đáng tin cậy.
+**Conclusion:** Algorithm R retains the first k occurrences and then, for the t-th occurrence (t>k), draws a uniform integer ticket **j∈[0,t)**; if **j<k**, it replaces slot j, otherwise it discards the new item. After N≥k items, every k-position subset has probability **1/C(N,k)** and every occurrence has inclusion probability **k/N**. The algorithm traverses the stream in a single pass in **O(N) expected time and O(k) memory**, suited for large data and unknown N. Results represent a **finite prefix** and do not automatically extend to weighted, sliding-window, distinct-key, or multi-shard settings. Inductive proofs, proper bounded RNGs, ticket boundaries, and exhaustive testing on small N are the pillars of a reliable implementation.

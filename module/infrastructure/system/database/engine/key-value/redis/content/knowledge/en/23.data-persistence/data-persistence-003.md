@@ -1,32 +1,32 @@
-# Lịch tạo RDB và điều kiện lỗi ghi dữ liệu trong Redis
+# RDB Save Schedule and Write-Error Conditions in Redis
 
-## 1. Mục tiêu và ngữ cảnh
+## 1. Objectives and Context
 
-Redis là hệ thống dữ liệu chủ yếu phục vụ thao tác trên bộ nhớ, nhưng dữ liệu trong RAM có thể mất khi process dừng, máy chủ lỗi hoặc mất điện. **RDB (Redis Database snapshot)** là một trong những cơ chế Redis dùng để lưu trạng thái dữ liệu ra đĩa. Redis có thể tạo RDB thủ công, hoặc tự động dựa trên **thời gian đã trôi qua và số thay đổi dữ liệu**.
+Redis is primarily an in-memory data store, yet RAM data can be lost when the process stops, the server fails, or power drops. **RDB (Redis Database snapshot)** is one mechanism Redis uses to persist data state to disk. Redis can create RDB snapshots manually or automatically based on **elapsed time and number of data changes**.
 
-Một vấn đề vận hành quan trọng là: **nếu Redis được cấu hình tạo RDB nhưng lần lưu gần nhất thất bại thì điều gì xảy ra với các lệnh ghi?** Với cấu hình bảo vệ mặc định thường gặp `stop-writes-on-bgsave-error yes`, Redis có thể **từ chối những lệnh có khả năng sửa dữ liệu** và trả lỗi `MISCONF` để cảnh báo rằng việc ghi bền đang gặp vấn đề.
+A critical operational question is: **if Redis is configured to create RDB snapshots but the latest save fails, what happens to write commands?** With the common default safeguard `stop-writes-on-bgsave-error yes`, Redis may **reject commands capable of modifying data** and return a `MISCONF` error to alert that durable saving is broken.
 
-Bài thuộc chương **Lưu trữ bền vững** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`. Bài kết nối RDB với vận hành cache, giao dịch, replication, clustering, Java client và chẩn đoán hiệu năng.
+This lesson belongs to the **Data Persistence** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. It connects RDB to cache operations, transactions, replication, clustering, Java clients, and performance diagnostics.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích RDB snapshot là gì, lúc nào snapshot được bắt đầu và dữ liệu nào nằm trong snapshot.
-2. Viết và diễn giải các quy tắc `save <seconds> <changes>`, gồm nhiều quy tắc và `save ""`.
-3. Phân biệt `SAVE`, `BGSAVE`, `BGSAVE SCHEDULE`, `LASTSAVE` và `INFO persistence`.
-4. Nhận diện các nguyên nhân lưu RDB thất bại: hết đĩa, sai quyền, `fork()` lỗi, thiếu bộ nhớ hoặc lỗi hệ thống file.
-5. Hiểu khi nào Redis trả `MISCONF` và vì sao **không nên vội tắt `stop-writes-on-bgsave-error`** để “chữa” production.
-6. Đọc chỉ số và log để xác định snapshot đã thành công, đang chạy, bị lên lịch hay lỗi.
-7. Xây dựng runbook xử lý sự cố và giám sát từ Java một cách an toàn.
-8. Phân biệt RDB với AOF, replication và backup, đồng thời nêu được giới hạn RPO/RTO.
+1. Explain what an RDB snapshot is, when a snapshot starts, and which data ends up inside it.
+2. Write and interpret `save <seconds> <changes>` rules, including multiple rules and `save ""`.
+3. Distinguish `SAVE`, `BGSAVE`, `BGSAVE SCHEDULE`, `LASTSAVE`, and `INFO persistence`.
+4. Identify causes of RDB save failures: full disk, bad permissions, `fork()` errors, insufficient memory, or filesystem errors.
+5. Understand when Redis returns `MISCONF` and why you **should not hastily disable `stop-writes-on-bgsave-error`** to "fix" production.
+6. Read metrics and logs to determine whether a snapshot succeeded, is running, is scheduled, or failed.
+7. Build incident runbooks and safe Java monitoring.
+8. Distinguish RDB from AOF, replication, and backups, while stating RPO/RTO limits.
 
-> **Quy tắc an toàn:** mọi lệnh `CONFIG SET`, `CONFIG REWRITE`, `SAVE`, `BGSAVE` hoặc thay đổi quyền/đĩa trong bài phải được đánh giá theo quyền vận hành. Không chạy lệnh làm hỏng persistence, tắt cơ chế bảo vệ ghi hoặc xóa RDB trên Redis production chỉ để tái hiện lỗi.
+> **Safety rule:** any `CONFIG SET`, `CONFIG REWRITE`, `SAVE`, `BGSAVE`, or permission/disk changes in this lesson must be evaluated against operational authority. Never run commands that break persistence, disable write protection, or delete RDB files on production Redis just to reproduce errors.
 
-## 2. Redis lưu dữ liệu ở đâu và RDB đóng vai trò gì?
+## 2. Where Does Redis Store Data and What Role Does RDB Play?
 
-Để trả lời truy vấn nhanh, Redis chủ yếu thao tác với dữ liệu trong RAM. Cơ chế persistence cho phép một trạng thái dữ liệu được lưu trên ổ đĩa để phục hồi khi restart.
+To answer queries rapidly, Redis operates primarily on data in RAM. Persistence mechanisms allow a data state to be saved on disk for recovery on restart.
 
 ```text
-                     Ứng dụng Java
+                     Java Application
                           |
                       SET / HSET /
                     ZADD / XADD ...
@@ -34,81 +34,81 @@ Sau bài học, bạn có thể:
                           v
                   +----------------+
                   | Redis in-memory|
-                  | dataset hiện tại|
+                  | current dataset|
                   +----------------+
                           |
-        Quy tắc save hoặc BGSAVE thủ công
+         save rules or manual BGSAVE
                           |
                           v
-                 Fork tiến trình con
+                  Fork child process
                           |
-                Snapshot trạng thái
-                  ở thời điểm fork
-                          |
-                          v
-               File RDB tạm trên đĩa
-                          |
-                  Ghi hoàn tất
+                Snapshot state at
+                    fork time
                           |
                           v
-            Thay thế RDB cũ bằng RDB mới
+               Temporary RDB on disk
+                          |
+                   Write completes
+                          |
+                          v
+            Replace old RDB with new RDB
 ```
 
-Một RDB file thường có tên như `dump.rdb`, phụ thuộc các cấu hình `dbfilename` và `dir`. Nó biểu diễn **một ảnh chụp dữ liệu tại một thời điểm**. Không phải một log chứa riêng từng thay đổi được ghi sau snapshot.
+An RDB file is usually named like `dump.rdb`, depending on `dbfilename` and `dir` settings. It represents **a point-in-time snapshot of data**. It is not a log recording every individual change written after the snapshot.
 
-### 2.1. Dữ liệu ghi sau khi BGSAVE bắt đầu có vào file vừa tạo không?
+### 2.1. Do Writes After BGSAVE Starts Enter the Newly Created File?
 
-Về bản chất, **không**: RDB được dựng từ trạng thái dataset ở thời điểm snapshot bắt đầu, dựa trên cơ chế `fork()` và copy-on-write. Parent Redis tiếp tục nhận lệnh và có thể thay đổi dữ liệu, nhưng child ghi trạng thái snapshot mà nó nhìn thấy.
+Fundamentally, **no**: RDB is built from the dataset state when the snapshot begins, relying on `fork()` and copy-on-write. The Redis parent continues accepting commands and may mutate data, while the child writes the snapshot state it sees.
 
-Ví dụ:
+Example:
 
 ```text
 10:00:00  SET account:balance 100
-10:00:05  BGSAVE bắt đầu, child có snapshot balance=100
-10:00:06  SET account:balance 150  (parent đã đổi RAM)
-10:00:11  BGSAVE thành công
+10:00:05  BGSAVE starts, child holds snapshot balance=100
+10:00:06  SET account:balance 150  (parent updated RAM)
+10:00:11  BGSAVE succeeds
 
-File RDB từ lần BGSAVE này:
+RDB file from this BGSAVE:
    account:balance = 100
 
-Redis đang chạy ở RAM:
+Live Redis in RAM:
    account:balance = 150
 ```
 
-Nếu Redis crash ngay sau 10:00:11 và chỉ phục hồi từ RDB vừa tạo, cập nhật `150` có thể mất. **Lệnh SET trả OK không có nghĩa dữ liệu ấy đã nằm trong RDB.**
+If Redis crashes right after 10:00:11 and recovers solely from the newly created RDB, the update `150` can be lost. **A `SET` returning OK does not mean that data is inside the RDB.**
 
-### 2.2. Một snapshot không đồng nghĩa không thể mất dữ liệu
+### 2.2. A Snapshot Does Not Mean Data Cannot Be Lost
 
-RDB giúp phục hồi về một trạng thái đã lưu thành công. Nhưng nó không ghi mọi mutation ngay tức thời, do đó các thay đổi **sau snapshot gần nhất** có thể mất khi sự cố xảy ra.
+RDB enables recovering to a successfully saved state. However, it does not persist every mutation instantaneously, so changes **after the latest snapshot** can be lost when an incident happens.
 
-Trong yêu cầu nghiệp vụ, nên phân biệt:
+In business requirements, distinguish:
 
-- **RPO (Recovery Point Objective):** chấp nhận mất dữ liệu tối đa trong khoảng nào.
-- **RTO (Recovery Time Objective):** cần khôi phục dịch vụ trong bao lâu.
-- **Persistence:** dữ liệu được ghi xuống phương tiện lưu trữ theo cơ chế nào.
-- **Backup:** bản sao có thể khôi phục ở vị trí/định dạng thích hợp, tách khỏi rủi ro của hệ thống nguồn.
-- **Replication:** bản sao dữ liệu giữa các Redis instance, không tự bảo đảm không mất ghi đã được ACK khi failover bất đồng bộ.
+- **RPO (Recovery Point Objective):** maximum time/amount of data loss acceptable.
+- **RTO (Recovery Time Objective):** how long service restoration is allowed to take.
+- **Persistence:** the mechanism by which data is written to storage media.
+- **Backup:** a recoverable copy in an appropriate location/format, isolated from source system risks.
+- **Replication:** data copies across Redis instances; does not guarantee zero loss of ACKed writes during asynchronous failover.
 
-RDB là một phần của chiến lược bền vững; nó **không tự thay thế** AOF, backup, replication hoặc quy trình khôi phục đã diễn tập.
+RDB is part of a durability strategy; it **does not automatically replace** AOF, backups, replication, or rehearsed recovery procedures.
 
-## 3. Cấu hình lịch tự động với save
+## 3. Configuring Automatic Schedules with save
 
-Trong `redis.conf`, cú pháp cấu hình RDB thường là:
+In `redis.conf`, RDB configuration syntax is typically:
 
 ```conf
 save <seconds> <changes>
 ```
 
-Mỗi quy tắc có hai điều kiện phải **đồng thời** đạt:
+Each rule has two conditions that must be met **simultaneously**:
 
-1. Đã trôi qua ít nhất `seconds` giây kể từ mốc lưu liên quan.
-2. Có ít nhất `changes` thay đổi dữ liệu được Redis theo dõi.
+1. At least `seconds` seconds have elapsed since the relevant save checkpoint.
+2. At least `changes` data modifications tracked by Redis have occurred.
 
-Khi **có nhiều quy tắc**, chỉ cần **một quy tắc** thỏa hai điều kiện để Redis cố gắng bắt đầu lưu tự động, nếu môi trường và trạng thái tiến trình cho phép.
+When **multiple rules exist**, only **one rule** needs to satisfy both conditions for Redis to attempt starting an automatic save, if the environment and process state allow.
 
-### 3.1. Ví dụ ba quy tắc thường gặp
+### 3.1. Example of Three Common Rules
 
-Cấu hình minh họa phổ biến trong những phiên bản Redis hiện đại:
+Common illustrative configuration in modern Redis versions:
 
 ```conf
 save 3600 1
@@ -116,33 +116,33 @@ save 300 100
 save 60 10000
 ```
 
-Có thể đọc như sau:
+This can be read as:
 
-| Quy tắc | Thời gian tối thiểu | Số thay đổi tối thiểu | Ý nghĩa |
+| Rule | Minimum Time | Minimum Changes | Meaning |
 | --- | ---: | ---: | --- |
-| `save 3600 1` | 3.600 giây (1 giờ) | 1 | Sau khoảng một giờ, nếu dữ liệu có thay đổi, đủ điều kiện save |
-| `save 300 100` | 300 giây (5 phút) | 100 | Sau khoảng năm phút, nếu có ít nhất 100 thay đổi |
-| `save 60 10000` | 60 giây (1 phút) | 10.000 | Sau khoảng một phút, nếu lượng thay đổi rất cao |
+| `save 3600 1` | 3,600 seconds (1 hour) | 1 | After about one hour, if data changed, eligible to save |
+| `save 300 100` | 300 seconds (5 minutes) | 100 | After about five minutes, if at least 100 changes occurred |
+| `save 60 10000` | 60 seconds (1 minute) | 10,000 | After about one minute, if change volume is very high |
 
-Các quy tắc này có quan hệ **OR**:
+These rules have an **OR** relationship:
 
 ```text
-Save tự động nếu:
+Auto-save if:
     (elapsed >= 3600  AND changes >= 1)
  OR (elapsed >= 300   AND changes >= 100)
  OR (elapsed >= 60    AND changes >= 10000)
 
-và Redis có thể bắt đầu BGSAVE
-trong trạng thái vận hành hiện tại.
+and Redis can start BGSAVE
+in its current operational state.
 ```
 
-Đây là **ví dụ cấu hình**, không phải lời khẳng định mọi bản Redis, container image và dịch vụ được quản lý đều có mặc định giống nhau. Luôn đọc giá trị hiệu lực ở instance thật.
+This is an **example configuration**, not an assertion that every Redis build, container image, and managed service shares identical defaults. Always read effective values from the live instance.
 
-### 3.2. “Changes” không có nghĩa số key phân biệt
+### 3.2. "Changes" Does Not Mean Distinct Keys
 
-`changes` là số thay đổi dữ liệu mà Redis theo dõi, **không nhất thiết là số key khác nhau**.
+`changes` is the count of data modifications tracked by Redis, **not necessarily the count of distinct keys**.
 
-Ví dụ:
+Example:
 
 ```redis
 INCR demo:rdb:counter
@@ -150,66 +150,66 @@ INCR demo:rdb:counter
 INCR demo:rdb:counter
 ```
 
-Các lệnh trên có thể làm tăng số thay đổi dù chỉ tác động **một key**. Vì vậy, không được diễn giải `save 300 100` thành “nếu có 100 key khác nhau bị sửa”.
+These commands increment the change count even though they affect only **one key**. Thus, do not interpret `save 300 100` as "if 100 distinct keys are modified".
 
-Cũng không suy rằng 100 request gửi tới Redis đều tạo 100 thay đổi: những lệnh chỉ đọc hoặc thao tác không làm thay đổi dataset không được tính theo cách tương đương với mutation.
+Nor should you assume 100 requests sent to Redis create 100 changes: read-only commands or operations that do not alter the dataset are not counted equivalently to mutations.
 
-### 3.3. Lịch điều kiện không phải đồng hồ chụp ảnh đúng giờ
+### 3.3. Conditional Schedule Is Not an Exact-Time Snapshot Clock
 
-`save 300 100` **không** có nghĩa cứ đúng 00:00, 00:05, 00:10 Redis chụp ảnh; càng không phải bảo đảm một snapshot hoàn thành trong 300 giây kể từ lệnh ghi cuối.
+`save 300 100` **does not** mean Redis takes a snapshot right at 00:00, 00:05, 00:10; much less does it guarantee a snapshot finishes within 300 seconds of the last write.
 
-Redis xem xét điều kiện trong vòng vận hành của server. Thời điểm thực sự có thể bị ảnh hưởng bởi:
+Redis evaluates conditions in its server event loop. Actual timing can be affected by:
 
-- Chưa đủ số thay đổi.
-- Redis đang tạo RDB hoặc đang xử lý một tác vụ persistence khác.
-- Không thể `fork()` do thiếu tài nguyên.
-- Đĩa chậm, I/O bị nghẽn hoặc tạo snapshot lâu.
-- Lỗi lưu RDB trước đó và lịch retry.
-- Phiên bản Redis và thiết lập quản lý persistence.
+- Insufficient change count.
+- Redis already running an RDB save or another persistence task.
+- Inability to `fork()` due to resource shortages.
+- Slow disk, congested I/O, or slow snapshot creation.
+- Previous RDB save errors and retry scheduling.
+- Redis version and persistence management settings.
 
-**Quy tắc save tạo điều kiện để thử tạo snapshot**, không phải SLA về độ trễ lưu hay giới hạn RPO tuyệt đối.
+**Save rules establish eligibility to attempt a snapshot**, not a save latency SLA or an absolute RPO cap.
 
-## 4. Bài toán về lịch: tính thời điểm có thể BGSAVE
+## 4. Schedule Exercise: Calculating When BGSAVE Can Run
 
-Giả sử vừa có một snapshot thành công lúc 12:00:00, cấu hình chỉ có:
+Suppose a successful snapshot just completed at 12:00:00, and the config has only:
 
 ```conf
 save 300 100
 ```
 
-Theo các sự kiện minh họa:
+Across illustrative events:
 
-| Thời điểm | Thay đổi kể từ mốc theo dõi | Đã đủ 300 giây? | Đủ cả hai điều kiện? |
+| Time | Changes Since Tracking Point | 300 Seconds Elapsed? | Both Conditions Met? |
 | --- | ---: | --- | --- |
-| 12:02:00 | 500 | Chưa | Chưa |
-| 12:04:59 | 600 | Chưa | Chưa |
-| 12:05:01 | 50 | Có | Chưa |
-| 12:05:10 | 120 | Có | Có; Redis có thể bắt đầu BGSAVE |
+| 12:02:00 | 500 | Not yet | No |
+| 12:04:59 | 600 | Not yet | No |
+| 12:05:01 | 50 | Yes | No |
+| 12:05:10 | 120 | Yes | Yes; Redis can start BGSAVE |
 
-Bảng chỉ là các **kịch bản độc lập** về giá trị quan sát, không phải một chuỗi bộ đếm bắt buộc đi theo thứ tự tăng như mô phỏng chính xác runtime. Mục tiêu là phân biệt hai điều kiện.
+The table shows **independent observation scenarios**, not a monotonically increasing counter sequence simulating exact runtime behavior. The goal is separating the two conditions.
 
-### 4.1. Với nhiều quy tắc, quy tắc nào đạt trước sẽ kích hoạt
+### 4.1. With Multiple Rules, Whichever Triggers First Applies
 
-Nếu cấu hình thêm:
+If config also includes:
 
 ```conf
 save 60 10000
 save 300 100
 ```
 
-và ứng dụng ghi 20.000 thay đổi trong 30 giây, điều kiện của quy tắc `save 60 10000` **chưa đạt về thời gian**. Đến sau mốc 60 giây và có đủ thay đổi, Redis có thể khởi chạy một snapshot mà không cần chờ mốc 300 giây.
+and the application performs 20,000 changes in 30 seconds, `save 60 10000` has **not yet met its time condition**. Once past 60 seconds with enough changes, Redis can launch a snapshot without waiting for the 300-second mark.
 
-Ngược lại, ứng dụng ít ghi có thể không thỏa các ngưỡng lớn nhưng đến 1 giờ thì quy tắc `save 3600 1` mới trở nên phù hợp.
+Conversely, a low-write application might miss the larger thresholds and only become eligible under `save 3600 1` at the 1-hour mark.
 
-### 4.2. Không suy RPO trực tiếp từ rule ngắn nhất
+### 4.2. Do Not Deduce RPO Directly from the Shortest Rule
 
-Nếu cấu hình `save 60 10000`, không có căn cứ để nói “mất tối đa 60 giây dữ liệu”. Với lưu lượng ít, Redis có thể không đạt ngưỡng 10.000 thay đổi và không tạo snapshot trong nhiều giờ, trừ khi quy tắc khác kích hoạt hoặc có BGSAVE thủ công.
+If `save 60 10000` is configured, there is no basis to claim "at most 60 seconds of data lost". Under light traffic, Redis may stay under 10,000 changes and not create a snapshot for hours, unless another rule fires or manual BGSAVE runs.
 
-Ngoài ra, một snapshot có thể mất nhiều giây/phút và vẫn có thể thất bại. RPO phải được định nghĩa và đo theo **thời điểm snapshot thành công, lịch AOF và kịch bản crash thực tế**.
+Furthermore, a snapshot can take seconds/minutes and can still fail. RPO must be defined and measured using **successful snapshot timestamps, AOF schedules, and real crash scenarios**.
 
-## 5. Kiểm tra cấu hình RDB đang hiệu lực
+## 5. Checking Effective RDB Configuration
 
-Không đoán Redis đang dùng `redis.conf` nào, nhất là với container, Kubernetes hoặc Redis được quản lý. Đọc trạng thái thực tế bằng:
+Do not guess which `redis.conf` Redis uses, especially with containers, Kubernetes, or managed Redis. Read live state via:
 
 ```redis
 CONFIG GET save
@@ -219,78 +219,78 @@ CONFIG GET dbfilename
 CONFIG GET appendonly
 ```
 
-Những lệnh này có thể cần Redis ACL cho nhóm admin; một số dịch vụ được quản lý giới hạn quyền xem/sửa cấu hình.
+These commands may require admin Redis ACLs; some managed services restrict viewing or editing configuration.
 
-### 5.1. Diễn giải CONFIG GET save
+### 5.1. Interpreting CONFIG GET save
 
-Ví dụ dữ liệu cấu hình trả về:
+Example configuration output:
 
 ```text
 save
 3600 1 300 100 60 10000
 ```
 
-Ý nghĩa là ba cặp điều kiện. Định dạng trả về có thể là một cặp tên/chuỗi ở RESP2 hoặc cấu trúc map ở RESP3.
+This means three condition pairs. The return format may be a flat name/string pair in RESP2 or a map structure in RESP3.
 
-Nếu trả chuỗi rỗng cho `save`, không có quy tắc snapshot RDB **tự động theo thay đổi/thời gian**. Điều này **không có nghĩa** lệnh `BGSAVE` thủ công bị cấm, và cũng **không có nghĩa** Redis không có AOF.
+If an empty string returns for `save`, there are no **automatic time/change-based** RDB snapshot rules. This **does not mean** manual `BGSAVE` is forbidden, nor does it mean Redis lacks AOF.
 
-### 5.2. Cấu hình thay đổi trong lúc chạy và lưu vào file
+### 5.2. Runtime Config Changes vs. Persisting to File
 
-Trên Redis được quyền quản lý, cấu hình có thể thay đổi runtime bằng:
+On an instance you are authorized to administer, runtime config can be changed via:
 
 ```redis
 CONFIG SET save "300 100 60 10000"
 ```
 
-Đây là ví dụ cú pháp, **không phải bước bắt buộc** trong bài và không được thực thi trên production khi chưa có kế hoạch/ủy quyền.
+This is a syntax example, **not a required step** in this lesson, and must never be run on production without planning and authorization.
 
-`CONFIG SET` thay đổi cấu hình **đang chạy**, nhưng không nhất thiết ghi vào file cấu hình sẽ được dùng sau restart. Redis có lệnh:
+`CONFIG SET` changes the **running** config, but does not necessarily update the config file used after a restart. Redis provides:
 
 ```redis
 CONFIG REWRITE
 ```
 
-để viết lại file cấu hình hiệu lực khi server đã khởi động từ file phù hợp. Trên hệ điều phối, cấu hình nguồn có thể nằm ở Helm/ConfigMap/manifest thay vì file nội bộ; không dựa vào `CONFIG REWRITE` để thay thế quy trình quản lý cấu hình chuẩn của tổ chức.
+to rewrite the active configuration file when the server started from a suitable file. In orchestrated environments, source config may live in Helm/ConfigMaps/manifests rather than a local file; do not rely on `CONFIG REWRITE` to bypass standard configuration management.
 
-### 5.3. Tắt lịch RDB bằng save ""
+### 5.3. Disabling the RDB Schedule with save ""
 
-Cấu hình:
+Configuration:
 
 ```conf
 save ""
 ```
 
-tắt **lịch snapshot RDB tự động** dựa trên ngưỡng thay đổi. Điều này có thể phù hợp nếu đã chọn AOF hoặc persistence khác và hiểu rủi ro.
+disables the **automatic RDB snapshot schedule** based on change thresholds. This may fit if AOF or another persistence mechanism is chosen and risks are understood.
 
-**Cảnh báo:** không dùng `save ""` như một “cách sửa” nhanh khi đĩa hỏng mà chưa có phương án bền vững. Nếu không bật AOF hoặc cơ chế lưu khác, Redis có thể tiếp tục nhận ghi nhưng **không tạo điểm khôi phục mới** theo lịch RDB.
+**Warning:** do not use `save ""` as a quick "fix" when disk fails without another durable strategy. Without AOF or other persistence, Redis continues accepting writes yet **creates no new recovery points** via RDB schedules.
 
-## 6. SAVE, BGSAVE và BGSAVE SCHEDULE khác nhau thế nào?
+## 6. How Do SAVE, BGSAVE, and BGSAVE SCHEDULE Differ?
 
-Redis cung cấp những lệnh khác nhau để yêu cầu snapshot.
+Redis provides distinct commands to request snapshots.
 
-| Lệnh | Cách thực hiện | Tình huống điển hình | Rủi ro/cần lưu ý |
+| Command | Execution | Typical Scenario | Risks / Notes |
 | --- | --- | --- | --- |
-| `SAVE` | Lưu **đồng bộ**, Redis chặn phục vụ lệnh khác trong lúc ghi snapshot | Bài lab nhỏ hoặc vận hành cực kỳ có kiểm soát | Có thể gây gián đoạn dịch vụ đáng kể |
-| `BGSAVE` | Tạo tiến trình con ghi RDB, parent tiếp tục nhận lệnh | Snapshot thủ công, kiểm chứng sau sửa lỗi | Cần `fork()`, RAM/COW, I/O; câu trả lời “started” chưa phải success |
-| `BGSAVE SCHEDULE` | Yêu cầu lên lịch BGSAVE khi đang có AOF rewrite | Khi BGSAVE chưa bắt đầu được vì AOF rewrite | “Scheduled” chưa phải completed; cần theo dõi |
-| `LASTSAVE` | Trả timestamp lần lưu DB **thành công** gần nhất | Đối chiếu trước/sau BGSAVE | Không cho biết có bao nhiêu write đã xảy ra sau đó |
-| `INFO persistence` | Trả trạng thái chi tiết của persistence | Giám sát và chẩn đoán | Một chỉ số không thay thế log và kiểm tra đĩa |
+| `SAVE` | **Synchronous** save; Redis blocks serving other commands during write | Small labs or tightly controlled maintenance | Can cause major service disruption |
+| `BGSAVE` | Spawns child to write RDB; parent keeps accepting commands | Manual snapshots, post-fix verification | Needs `fork()`, RAM/COW, I/O; "started" reply is not success |
+| `BGSAVE SCHEDULE` | Requests queuing BGSAVE when an AOF rewrite is active | When BGSAVE cannot start immediately due to AOF rewrite | "Scheduled" is not completed; monitor status |
+| `LASTSAVE` | Returns timestamp of latest **successful** DB save | Comparing before/after BGSAVE | Does not show how many writes occurred afterward |
+| `INFO persistence` | Returns detailed persistence status | Monitoring and diagnostics | Single metrics do not replace logs and disk checks |
 
-### 6.1. BGSAVE trả về gì?
+### 6.1. What Does BGSAVE Return?
 
 ```redis
 BGSAVE
 ```
 
-Nếu khởi chạy thành công, Redis thường trả phản hồi kiểu:
+If launched successfully, Redis typically replies with something like:
 
 ```text
 Background saving started
 ```
 
-Đó là **bắt đầu**, chưa phải thông báo rằng RDB đã được ghi thành công.
+That is **started**, not confirmation that RDB finished writing cleanly.
 
-Nếu đang có background save khác, lệnh có thể trả lỗi. Nếu AOF rewrite đang chạy, `BGSAVE` có thể bị từ chối do Redis tránh đồng thời hai tác vụ persistence nặng.
+If another background save is running, the command may return an error. If an AOF rewrite is running, `BGSAVE` may be rejected because Redis avoids concurrent heavy persistence tasks.
 
 ### 6.2. BGSAVE SCHEDULE
 
@@ -298,97 +298,97 @@ Nếu đang có background save khác, lệnh có thể trả lỗi. Nếu AOF r
 BGSAVE SCHEDULE
 ```
 
-Khi AOF rewrite đang chạy, Redis có thể chấp nhận yêu cầu và trả thông báo:
+When an AOF rewrite is underway, Redis can accept the request and reply:
 
 ```text
 Background saving scheduled
 ```
 
-Khi đó phải theo dõi `INFO persistence` để biết lúc nào snapshot thực sự bắt đầu và hoàn tất. `SCHEDULE` không bảo đảm BGSAVE luôn thành công và không phải cách bỏ qua lỗi `fork()`, đầy đĩa hoặc sai quyền.
+You must then monitor `INFO persistence` to see when the snapshot actually starts and finishes. `SCHEDULE` does not guarantee BGSAVE will succeed and is not a way around `fork()` errors, full disks, or bad permissions.
 
-### 6.3. SAVE có nên dùng trong production?
+### 6.3. Should SAVE Be Used in Production?
 
-Thông thường **không nên** dùng `SAVE` trực tiếp trên Redis đang phục vụ traffic cao, vì đây là thao tác chặn các lệnh khác trong suốt thời gian lưu. Đối với dữ liệu lớn, có thể gây timeout hàng loạt.
+Normally **do not** run `SAVE` directly on Redis serving live traffic, as it blocks all other commands throughout the write duration. On large datasets, it can trigger widespread timeouts.
 
-Ưu tiên `BGSAVE` trong quy trình đã kiểm soát, nhưng vẫn phải kiểm tra tài nguyên, latency và trạng thái AOF rewrite. Đừng nhầm từ “background” thành “không có chi phí”: `fork()`, copy-on-write và ghi file vẫn tiêu tốn CPU/RAM/I/O.
+Prefer `BGSAVE` inside controlled workflows, while still checking resources, latency, and AOF rewrite status. Do not mistake "background" for "zero cost": `fork()`, copy-on-write, and file writes still consume CPU/RAM/I/O.
 
-## 7. BGSAVE hoạt động bên trong ra sao?
+## 7. How Does BGSAVE Work Internally?
 
-Một quy trình đơn giản:
+Simplified workflow:
 
 ```text
-                 Redis parent (đang phục vụ client)
+                 Redis parent (serving clients)
                            |
-                    bắt đầu BGSAVE
+                    starts BGSAVE
                            |
                          fork()
                       /          \
                      v            v
                 Parent          Child
-             tiếp tục ghi       dữ liệu nhìn thấy
-               dữ liệu          tại lúc fork
+            continues writes     sees data at
+                to RAM            fork time
                      |            |
-                Page COW      ghi file RDB tạm
+                Page COW      writes temp RDB file
                      |            |
-                     |          fsync/đóng file
+                     |          fsync/close file
                      |            |
-                     |         thay thế RDB cũ
+                     |         replaces old RDB
                      |            |
-                     +------<- kết quả child
+                     +------<- child result
                            |
-                  cập nhật INFO persistence
+                  updates INFO persistence
 ```
 
-Child tiến hành ghi nội dung snapshot vào file tạm và khi thành công sẽ thay thế RDB cũ theo cơ chế an toàn của Redis. Parent tiếp tục cập nhật dataset trong RAM.
+The child writes snapshot contents to a temporary file and, upon success, replaces the old RDB safely per Redis mechanics. The parent keeps updating the dataset in RAM.
 
-### 7.1. Copy-on-write và bộ nhớ
+### 7.1. Copy-on-Write and Memory
 
-Trên hệ điều hành hỗ trợ `fork()`, parent và child ban đầu chia sẻ các trang bộ nhớ; khi parent sửa dữ liệu trong lúc child đang ghi, hệ điều hành có thể phải tạo bản sao các trang bị thay đổi (**copy-on-write — COW**).
+On OSes supporting `fork()`, parent and child initially share memory pages; when the parent modifies data while the child writes, the OS may copy modified pages (**copy-on-write — COW**).
 
-Hệ quả:
+Consequences:
 
-- Data set lớn có thể khiến `fork()` tốn thời gian và làm tăng latency ngắn hạn.
-- Tốc độ ghi cao trong lúc BGSAVE có thể làm tăng lượng memory COW.
-- Máy chủ có RAM sát giới hạn có thể không đủ tài nguyên.
-- Linux kernel overcommit và môi trường container có thể ảnh hưởng khả năng fork.
-- Redis ghi RDB thành công không có nghĩa lúc nào cũng nên chạy quá dày.
+- Large datasets can make `fork()` slow and cause brief latency spikes.
+- High write rates during BGSAVE can increase COW memory usage.
+- Servers near RAM limits may lack sufficient resources.
+- Linux kernel overcommit and container environments can affect fork capability.
+- RDB succeeding does not mean it should run overly frequently.
 
-`INFO persistence` có chỉ số `rdb_last_cow_size` để tham khảo lượng memory COW cho lần BGSAVE trước, tùy phiên bản hỗ trợ.
+`INFO persistence` exposes `rdb_last_cow_size` to inspect COW memory from the prior BGSAVE, depending on version support.
 
-### 7.2. RDB file nằm ở đâu?
+### 7.2. Where Is the RDB File Located?
 
-Xem:
+Check:
 
 ```redis
 CONFIG GET dir
 CONFIG GET dbfilename
 ```
 
-Ví dụ nếu:
+For instance, if:
 
 ```text
 dir        = /var/lib/redis
 dbfilename = dump.rdb
 ```
 
-thì file mục tiêu thường là `/var/lib/redis/dump.rdb`. Nhưng đường dẫn thực tế phải được xác minh theo cấu hình, quyền và cách mount volume. Container path có thể khác đường dẫn host.
+then the target file is typically `/var/lib/redis/dump.rdb`. Always verify the actual path against config, permissions, and volume mounts. Container paths can differ from host paths.
 
-**Không xóa/di chuyển file RDB của production khi Redis đang hoạt động** mà chưa có quy trình backup/restore và kế hoạch bảo vệ dữ liệu.
+**Do not delete or move production RDB files while Redis is running** without a backup/restore workflow and data protection plan.
 
-### 7.3. BGSAVE không nhất thiết làm gián đoạn toàn bộ Redis
+### 7.3. BGSAVE Does Not Inherently Halt All of Redis
 
-Parent tiếp tục phục vụ client, nhưng vẫn có:
-- Trễ tại thời điểm `fork()`.
-- Áp lực memory do COW.
-- I/O đĩa tăng, tác động các dịch vụ khác cùng volume.
-- Chi phí CPU cho nén/serialize.
-- Tranh chấp khi AOF rewrite hoặc backup chạy đồng thời.
+The parent keeps serving clients, yet there remain:
+- Delay at `fork()` time.
+- Memory pressure from COW.
+- Elevated disk I/O impacting other services sharing the volume.
+- CPU cost for compression/serialization.
+- Contention when AOF rewrites or backups run concurrently.
 
-Vì vậy, lịch RDB nên được thiết kế cùng capacity planning chứ không chỉ bằng cách giảm `seconds`.
+Therefore, RDB schedules should be designed alongside capacity planning rather than just lowering `seconds`.
 
-## 8. Kiểm tra một lần BGSAVE đã hoàn thành thành công
+## 8. Confirming That a BGSAVE Finished Successfully
 
-Ba tín hiệu quan trọng:
+Three key signals:
 
 ```redis
 LASTSAVE
@@ -398,69 +398,69 @@ CONFIG GET save
 
 ### 8.1. LASTSAVE
 
-`LASTSAVE` trả **Unix timestamp** thời điểm Redis lưu DB thành công gần nhất. Dùng để theo dõi:
+`LASTSAVE` returns the **Unix timestamp** when Redis last saved the DB successfully. Use it to track:
 
-1. Ghi timestamp ban đầu.
-2. Yêu cầu `BGSAVE`.
-3. Theo dõi trạng thái BGSAVE.
-4. Đọc `LASTSAVE` lại sau khi `rdb_bgsave_in_progress = 0`.
-5. Xác minh `rdb_last_bgsave_status = ok` và timestamp phù hợp.
+1. Record the initial timestamp.
+2. Invoke `BGSAVE`.
+3. Monitor BGSAVE status.
+4. Re-read `LASTSAVE` after `rdb_bgsave_in_progress = 0`.
+5. Verify `rdb_last_bgsave_status = ok` and a matching timestamp.
 
-Lưu ý `LASTSAVE` có độ phân giải tính bằng **giây**. Nếu hai lần snapshot thành công trong cùng một giây, timestamp có thể không tăng rõ ràng; **không** dùng một phép so sánh timestamp duy nhất làm bằng chứng tuyệt đối trong mọi bài test.
+Note `LASTSAVE` has **one-second** resolution. If two snapshots finish within the same second, the timestamp may not visibly advance; **never** rely on a single timestamp comparison as absolute proof in tests.
 
-### 8.2. Các trường INFO persistence
+### 8.2. INFO persistence Fields
 
 ```redis
 INFO persistence
 ```
 
-Những trường có ích:
+Useful fields:
 
-| Trường | Ý nghĩa | Cách diễn giải |
+| Field | Meaning | Interpretation |
 | --- | --- | --- |
-| `rdb_bgsave_in_progress` | Có BGSAVE đang chạy không | `1` đang chạy, `0` không chạy |
-| `rdb_last_bgsave_status` | Trạng thái lần BGSAVE gần nhất | `ok` hoặc `err` |
-| `rdb_last_save_time` | Thời điểm lưu thành công gần nhất (epoch) | Đánh giá độ cũ của snapshot |
-| `rdb_changes_since_last_save` | Số thay đổi dataset kể từ mốc save được Redis theo dõi | Dùng cùng lịch `save`, không phải số key phân biệt |
-| `rdb_last_bgsave_time_sec` | Thời lượng lần BGSAVE trước, giây | Đánh giá performance |
-| `rdb_current_bgsave_time_sec` | Thời lượng BGSAVE đang chạy, nếu có | Phát hiện BGSAVE kéo dài |
-| `rdb_last_cow_size` | Bộ nhớ COW của lần save trước, byte | Áp lực RAM khi snapshot |
-| `aof_enabled` | AOF đang bật không | Không có AOF nếu `0`, còn phải xem cấu hình khác |
-| `aof_rewrite_in_progress` | AOF rewrite đang chạy không | Giải thích một số trạng thái BGSAVE phải chờ |
-| `aof_last_write_status` | Ghi AOF gần nhất có lỗi không | Tách lỗi AOF và lỗi RDB |
+| `rdb_bgsave_in_progress` | Is BGSAVE running | `1` running, `0` idle |
+| `rdb_last_bgsave_status` | Status of latest BGSAVE | `ok` or `err` |
+| `rdb_last_save_time` | Last successful save time (epoch) | Gauge snapshot age |
+| `rdb_changes_since_last_save` | Dataset changes tracked since last save point | Used with `save` schedule, not distinct key count |
+| `rdb_last_bgsave_time_sec` | Duration of prior BGSAVE, seconds | Assess performance |
+| `rdb_current_bgsave_time_sec` | Duration of active BGSAVE, if running | Detect long-running BGSAVE |
+| `rdb_last_cow_size` | COW memory of prior save, bytes | RAM pressure during snapshots |
+| `aof_enabled` | Is AOF enabled | No AOF if `0`; check other settings too |
+| `aof_rewrite_in_progress` | Is AOF rewrite running | Explains some waiting BGSAVE states |
+| `aof_last_write_status` | Any error on latest AOF write | Separate AOF errors from RDB errors |
 
-Tên trường hoặc tập trường có thể khác theo phiên bản; chỉ sử dụng các chỉ số server thực sự trả về, và theo dõi cả log nếu status bất thường.
+Field names or presence may vary by version; only use fields the server actually returns, and inspect logs if status is abnormal.
 
-### 8.3. “Không đang chạy” không có nghĩa “thành công”
+### 8.3. "Not Running" Does Not Mean "Succeeded"
 
-`rdb_bgsave_in_progress:0` chỉ có nghĩa **không có BGSAVE đang chạy ngay lúc quan sát**. Có thể vì:
+`rdb_bgsave_in_progress:0` merely means **no BGSAVE is running at the instant observed**. This could be because:
 
-- Chưa đủ điều kiện để bắt đầu.
-- Snapshot vừa thành công.
-- Snapshot vừa thất bại.
-- Không bật lịch tự động.
-- Lệnh bị từ chối trước khi tạo child.
+- Trigger conditions were not yet met.
+- A snapshot just succeeded.
+- A snapshot just failed.
+- Automatic schedule is disabled.
+- The command was rejected before spawning a child.
 
-Phải kết hợp `rdb_last_bgsave_status`, `rdb_last_save_time`, cấu hình `save` và log mới có kết luận đúng.
+Combine `rdb_last_bgsave_status`, `rdb_last_save_time`, `save` configuration, and logs to draw accurate conclusions.
 
-### 8.4. Không chỉ nhìn giá trị ok
+### 8.4. Do Not Look Only at ok
 
-`rdb_last_bgsave_status:ok` có thể là trạng thái của một lần save **đã lâu**. Nếu snapshot gần nhất đã quá cũ so với yêu cầu RPO, hệ thống vẫn có rủi ro dù status không phải `err`.
+`rdb_last_bgsave_status:ok` might reflect a save from **long ago**. If the latest snapshot is too stale relative to RPO requirements, risk remains even though status is not `err`.
 
-Cần theo dõi:
+Monitor:
 - `age_seconds = now - rdb_last_save_time`.
-- Thời điểm thay đổi gần nhất/dirty state.
-- Cấu hình `save` và AOF.
-- Số lần lỗi liên tiếp.
-- Khối lượng dữ liệu và tốc độ thay đổi.
+- Last change time/dirty state.
+- `save` and AOF configuration.
+- Consecutive error count.
+- Data volume and change rate.
 
-## 9. Khi lưu RDB thất bại: điều gì xảy ra với lệnh ghi?
+## 9. When RDB Saving Fails: What Happens to Write Commands?
 
-Đây là trọng tâm thứ hai của bài.
+This is the second core focus of the lesson.
 
-Nếu Redis được cấu hình tạo RDB và có `stop-writes-on-bgsave-error yes`, khi snapshot nền thất bại trong điều kiện bảo vệ tương ứng, Redis có thể **từ chối các lệnh có khả năng thay đổi dataset**.
+If Redis is configured to save RDBs and has `stop-writes-on-bgsave-error yes`, when a background snapshot fails under the corresponding protection rules, Redis can **reject commands that may modify the dataset**.
 
-Thông báo lỗi thường gặp:
+Common error message:
 
 ```text
 MISCONF Redis is configured to save RDB snapshots,
@@ -471,168 +471,168 @@ during writes if RDB snapshotting fails
 (stop-writes-on-bgsave-error option).
 ```
 
-Đây là **lỗi bảo vệ**, không phải Redis đột nhiên “quên mật khẩu” hoặc key bị sai kiểu.
+This is a **protective error**, not Redis suddenly "forgetting passwords" or key type mismatches.
 
-### 9.1. Vì sao Redis chọn chặn ghi?
+### 9.1. Why Does Redis Choose to Block Writes?
 
-Nếu Redis tiếp tục tiếp nhận hàng triệu ghi trong RAM dù không thể lưu RDB, tổ chức có thể tưởng dữ liệu vẫn đang được bảo vệ. Redis chọn **fail closed đối với thao tác ghi** theo policy đã cấu hình, để người vận hành sớm nhận ra vấn đề persistence.
+If Redis continued accepting millions of in-RAM writes despite being unable to save RDBs, organizations could falsely believe data was protected. Redis chooses to **fail closed on write operations** per configured policy so operators quickly notice persistence failures.
 
-Điều này đánh đổi:
-- Tăng tính hiển lộ của rủi ro mất dữ liệu.
-- Nhưng có thể làm API ghi dữ liệu trả lỗi, gây giảm khả dụng.
+This trades off:
+- Increasing visibility of data loss risk.
+- Potentially causing write APIs to return errors, reducing availability.
 
-Quyết định bật/tắt cơ chế này phải dựa trên **mức độ quan trọng của dữ liệu và kế hoạch vận hành**, không chỉ dựa trên mong muốn dashboard “hết báo đỏ”.
+Deciding whether to enable/disable this mechanism must rest on **data criticality and operational plans**, not simply wanting dashboards to "stop showing red".
 
-### 9.2. Các loại thao tác bị tác động
+### 9.2. Operations Affected
 
-Khi điều kiện chặn ghi RDB đang có hiệu lực:
+When the RDB write-blocking condition is active:
 
-| Lệnh/tác vụ | Kỳ vọng |
+| Command/Operation | Expectation |
 | --- | --- |
-| `SET cache:key value` | Có thể bị từ chối bằng `MISCONF` |
-| `HSET order:42 status PAID` | Có thể bị từ chối |
-| `INCR counters:views` | Có thể bị từ chối |
-| `XADD stream:* ...` | Có thể bị từ chối |
-| `ZADD ranking ...` | Có thể bị từ chối |
-| `GET cache:key` | Thường vẫn đọc được |
-| `HGET order:42 status` | Thường vẫn đọc được |
-| `PING` | Thường vẫn phục vụ để kiểm tra kết nối |
-| `INFO persistence` | Dùng chẩn đoán, nếu ACL cho phép |
+| `SET cache:key value` | Can be rejected with `MISCONF` |
+| `HSET order:42 status PAID` | Can be rejected |
+| `INCR counters:views` | Can be rejected |
+| `XADD stream:* ...` | Can be rejected |
+| `ZADD ranking ...` | Can be rejected |
+| `GET cache:key` | Usually remains readable |
+| `HGET order:42 status` | Usually remains readable |
+| `PING` | Usually still served for connection checks |
+| `INFO persistence` | Used for diagnostics, if ACLs permit |
 
-Redis bảo vệ theo loại lệnh có thể sửa dataset; không nên chỉ kiểm tra một lệnh `SET` rồi suy mọi command khác hoạt động tương tự, nhất là lệnh phức tạp, module hoặc Lua script. Hãy kiểm tra theo phiên bản và các loại lệnh nghiệp vụ đang dùng.
+Redis protects by whether commands may mutate the dataset; do not test just `SET` and assume every command behaves identically, especially complex commands, modules, or Lua scripts. Verify against your version and business commands.
 
-### 9.3. Lỗi RDB khác lỗi AOF
+### 9.3. RDB Errors Differ from AOF Errors
 
-Redis cũng có thể trả `MISCONF` nếu **ghi AOF** thất bại. Nhưng:
+Redis can also return `MISCONF` if **AOF writing** fails. However:
 
-- `rdb_last_bgsave_status:err` gợi ý lỗi snapshot RDB.
-- `aof_last_write_status:err` gợi ý lỗi ghi append-only file.
-- `stop-writes-on-bgsave-error` là tùy chọn riêng cho **lỗi snapshot RDB**, không trực tiếp tắt/chỉnh hành vi lỗi ghi AOF.
+- `rdb_last_bgsave_status:err` suggests an RDB snapshot failure.
+- `aof_last_write_status:err` suggests an append-only file write error.
+- `stop-writes-on-bgsave-error` applies specifically to **RDB snapshot errors**, not directly disabling/altering AOF write error behavior.
 
-Đừng phân loại mọi `MISCONF` thành “RDB hết đĩa”; hãy đọc đầy đủ thông báo, `INFO persistence` và log.
+Do not classify every `MISCONF` as "RDB disk full"; read the full message, `INFO persistence`, and logs.
 
-## 10. Nguyên nhân điển hình khiến BGSAVE thất bại
+## 10. Typical Causes of BGSAVE Failures
 
-| Nguyên nhân | Dấu hiệu | Cách kiểm tra |
+| Cause | Symptoms | How to Check |
 | --- | --- | --- |
-| Disk đầy | `No space left on device`, tạo file tạm thất bại | Dung lượng filesystem nơi Redis ghi RDB |
-| Sai quyền | `Permission denied` | Quyền user Redis trên thư mục và file đích |
-| Filesystem read-only | Lỗi `Read-only file system` | Mount option, volume status, storage sự cố |
-| `fork()` thất bại | `Can't save in background: fork...` hoặc log thiếu RAM | RAM, swap, process limits, overcommit |
-| RAM thiếu do COW | BGSAVE quá nặng, OOM killer/process bị kill | Memory RSS, COW, container limit, OOM events |
-| I/O hoặc ổ đĩa lỗi | `Input/output error`, ghi/rename thất bại | Kernel/storage logs, health volume |
-| Thư mục không tồn tại | Không tạo được temp RDB | `CONFIG GET dir`, mount path |
-| Tắc nghẽn persistence | AOF rewrite đang chạy, BGSAVE chưa khởi động | `aof_rewrite_in_progress`, log |
-| Quyền ghi của container sai | Process UID/GID không được ghi volume | Mount ownership, security context |
+| Disk full | `No space left on device`, temp file creation fails | Filesystem space where Redis writes RDB |
+| Wrong permissions | `Permission denied` | Redis user permissions on directory and target file |
+| Read-only filesystem | `Read-only file system` error | Mount options, volume state, storage incidents |
+| `fork()` failure | `Can't save in background: fork...` or low-RAM logs | RAM, swap, process limits, overcommit |
+| OOM due to COW | Heavy BGSAVE, OOM killer/process terminated | Memory RSS, COW, container limits, OOM events |
+| Disk or I/O error | `Input/output error`, write/rename fails | Kernel/storage logs, volume health |
+| Directory missing | Cannot create temp RDB | `CONFIG GET dir`, mount paths |
+| Persistence contention | AOF rewrite active, BGSAVE not yet started | `aof_rewrite_in_progress`, logs |
+| Container write permission mismatch | Process UID/GID cannot write to volume | Mount ownership, security context |
 
-Không vội tăng memory hoặc chạy lại BGSAVE nhiều lần trước khi xác nhận nguyên nhân. Những lần fork liên tục có thể làm Redis thêm thiếu RAM, tăng latency và kéo dài sự cố.
+Do not hastily raise memory or re-run BGSAVE repeatedly before confirming the cause. Repeated forks can starve Redis of RAM, spike latency, and prolong incidents.
 
-### 10.1. Full disk và quyền trên thư mục
+### 10.1. Full Disk and Directory Permissions
 
-Redis cần tạo file RDB tạm trong đường dẫn lưu, rồi thay thế file mục tiêu. Vì vậy, không chỉ file `dump.rdb` cần hợp lệ; **thư mục chứa** cũng cần quyền ghi, đủ đĩa và khả năng rename file.
+Redis needs to create a temporary RDB file in the save directory, then replace the target file. Thus, not just `dump.rdb` must be valid; the **containing directory** also needs write permissions, disk space, and rename ability.
 
-Đọc cấu hình:
+Read configuration:
 
 ```redis
 CONFIG GET dir
 CONFIG GET dbfilename
 ```
 
-Sau đó người vận hành có quyền OS phù hợp mới kiểm tra filesystem. Không chạy lệnh xóa tệp hoặc sửa quyền tùy tiện từ ứng dụng Java.
+Authorized OS operators should then inspect the filesystem. Never delete files or adjust permissions arbitrarily from a Java application.
 
-### 10.2. fork, Linux memory overcommit và container
+### 10.2. fork, Linux Memory Overcommit, and Containers
 
-BGSAVE cần tạo child process. Một hệ thống Linux thiếu bộ nhớ hoặc cấu hình memory overcommit quá chặt có thể làm `fork()` thất bại. Tài liệu Redis có đề cập khuyến nghị vận hành `vm.overcommit_memory = 1` trong môi trường Linux thích hợp.
+BGSAVE requires creating a child process. A Linux system low on memory or with strict memory overcommit settings can fail `fork()`. Redis documentation recommends `vm.overcommit_memory = 1` in suitable Linux environments.
 
-Tuy nhiên, đây là **cấu hình kernel có phạm vi hệ thống**. Không coi việc bật overcommit là sửa mọi lỗi; phải kiểm tra giới hạn RAM container/cgroup, lượng dữ liệu Redis, page COW và thực tế OOM. Thay đổi kernel setting cần quyền và quy trình của đội hạ tầng.
+However, this is a **system-wide kernel configuration**. Do not treat enabling overcommit as fixing everything; check container/cgroup RAM limits, Redis data volume, COW pages, and actual OOM behavior. Kernel changes require infrastructure team approval and processes.
 
-### 10.3. AOF rewrite không phải lỗi RDB
+### 10.3. AOF Rewrite Is Not an RDB Error
 
-Nếu Redis báo đang có AOF rewrite, BGSAVE có thể **chưa được khởi chạy vì tài nguyên background persistence đang bận**, chứ chưa hẳn có lỗi ghi RDB xuống đĩa.
+If Redis reports an active AOF rewrite, BGSAVE may simply be **deferred because background persistence resources are busy**, rather than having an RDB disk write failure.
 
-Kiểm tra:
+Check:
 
 ```redis
 INFO persistence
 ```
 
-Quan sát `aof_rewrite_in_progress` và `rdb_bgsave_in_progress`. Nếu phù hợp, `BGSAVE SCHEDULE` cho phép lên lịch save sau rewrite. **Phân biệt lỗi “đang bận” với lỗi “lần save đã chạy nhưng thất bại”.**
+Observe `aof_rewrite_in_progress` and `rdb_bgsave_in_progress`. When appropriate, `BGSAVE SCHEDULE` queues saving after the rewrite. **Distinguish "busy" errors from "save ran and failed" errors.**
 
-## 11. Giải thích stop-writes-on-bgsave-error
+## 11. Explaining stop-writes-on-bgsave-error
 
-Cấu hình:
+Configuration:
 
 ```conf
 stop-writes-on-bgsave-error yes
 ```
 
-đặt Redis vào chế độ bảo vệ khi cơ chế RDB đang gặp lỗi lưu thích hợp. Trong những cấu hình Redis OSS thông dụng, `yes` là lựa chọn mặc định; cần kiểm tra instance thực bằng:
+puts Redis into protective mode when the RDB mechanism encounters save errors. In common Redis OSS configs, `yes` is default; verify on your live instance via:
 
 ```redis
 CONFIG GET stop-writes-on-bgsave-error
 ```
 
-### 11.1. Tình huống lỗi từng bước
+### 11.1. Step-by-Step Failure Scenario
 
 ```text
-1. Redis được cấu hình snapshot RDB theo lịch.
-2. Dataset thay đổi đủ điều kiện save.
-3. Redis cố chạy BGSAVE.
-4. BGSAVE thất bại (ví dụ: disk full).
+1. Redis is configured for scheduled RDB snapshots.
+2. Dataset changes satisfy a save condition.
+3. Redis attempts to run BGSAVE.
+4. BGSAVE fails (e.g., disk full).
 5. INFO persistence:
       rdb_last_bgsave_status:err
 6. stop-writes-on-bgsave-error = yes
-7. Client SET/HSET/INCR... nhận MISCONF.
-8. Client GET/INFO vẫn có thể đọc phục vụ chẩn đoán.
+7. Clients calling SET/HSET/INCR... receive MISCONF.
+8. Clients calling GET/INFO can still read for diagnostics.
 ```
 
-Sau khi nguyên nhân lỗi được khắc phục, chạy snapshot thành công theo quy trình có kiểm soát. Redis có thể **tự cho phép ghi trở lại** khi nhận thấy trạng thái lưu RDB đã phục hồi.
+Once the root error is resolved, run a successful snapshot under controlled procedures. Redis can **automatically re-allow writes** once it observes RDB saving has recovered.
 
-### 11.2. Có thể đổi thành no không?
+### 11.2. Can It Be Changed to no?
 
-Có tùy chọn:
+The option exists:
 
 ```conf
 stop-writes-on-bgsave-error no
 ```
 
-và có thể được chỉnh ở runtime bởi người có quyền khi phiên bản/triển khai cho phép. Nhưng đây là **quyết định rủi ro**, không phải cách khắc phục nguyên nhân:
+and can be toggled at runtime by authorized personnel when supported by the version/deployment. However, this is a **risk decision**, not a root-cause fix:
 
-- Redis có thể tiếp tục nhận write vào RAM.
-- RDB vẫn có thể **không lưu được**.
-- Những thay đổi mới có thể **mất toàn bộ** nếu máy hỏng trước khi có snapshot hợp lệ.
-- Ứng dụng không còn nhận cùng tín hiệu cảnh báo `MISCONF` cho lỗi RDB đó.
-- Nếu AOF bị lỗi, công tắc này không tự chữa được AOF.
+- Redis continues accepting writes into RAM.
+- RDB may still **fail to save**.
+- New changes can be **completely lost** if the machine fails before a valid snapshot occurs.
+- Applications no longer receive the `MISCONF` alert signal for that RDB failure.
+- If AOF is broken, this switch does not fix AOF.
 
-**Không khuyến nghị vô hiệu hóa bảo vệ chỉ để API hết lỗi**. Chỉ được cân nhắc khi có quan sát tốt, backup/AOF/nguồn tái tạo dữ liệu đáng tin và người sở hữu dữ liệu chấp thuận mức rủi ro.
+**Disabling protection just to stop API errors is not recommended.** Only consider it with solid observability, reliable backup/AOF/data-recreation sources, and data owners accepting the risk.
 
-### 11.3. Bản chất của thay đổi tạm thời
+### 11.3. Nature of Temporary Changes
 
-Nếu một hệ thống chỉ giữ **cache có thể tái tạo hoàn toàn** từ database, có thể cân nhắc chính sách availability cao hơn durability của cache. Ngược lại, với Redis giữ trạng thái đơn hàng, giao dịch hoặc queue quan trọng, tắt bảo vệ khi RDB hỏng có thể làm tăng mất mát.
+If a system holds only **fully rebuildable caches** from a database, you might prioritize availability over cache durability. Conversely, if Redis holds order state, transactions, or critical queues, disabling protection when RDB fails can increase loss.
 
-Cùng một Redis command nhưng **giá trị nghiệp vụ của dữ liệu** có thể khiến hai service chọn chính sách khác nhau.
+Even with identical Redis commands, the **business value of the data** can lead two services to pick different policies.
 
-### 11.4. Nếu save "" thì sao?
+### 11.4. What If save "" Is Set?
 
-Khi không có lịch RDB tự động và dữ liệu được bảo vệ bằng AOF hoặc giải pháp khác, ngữ nghĩa chặn ghi do **lỗi snapshot RDB theo chính sách `save`** có thể không áp dụng như trường hợp RDB được bật. Không nên dùng điều này như mẹo bypass sự cố: cần xác định đầy đủ cấu hình AOF và mục tiêu persistence.
+With no automatic RDB schedule and data protected by AOF or other means, write blocking triggered by **scheduled `save` RDB snapshot failures** may not apply as when RDB is enabled. Do not use this as a trick to bypass incidents: fully verify AOF settings and persistence objectives.
 
-## 12. Runbook: xử lý MISCONF do lỗi RDB
+## 12. Runbook: Handling MISCONF Caused by RDB Errors
 
-**Mục tiêu:** khôi phục khả năng tạo snapshot và khả năng ghi dữ liệu, nhưng không phá hỏng bản dữ liệu còn phục hồi được.
+**Goal:** restore snapshot capability and write availability without destroying recoverable data.
 
-### Bước 1. Xác định phạm vi và mức độ ảnh hưởng
+### Step 1. Determine Scope and Impact
 
-- Instance nào bị `MISCONF`? Standalone, primary, replica, Redis Cluster shard nào?
-- Có bao nhiêu API đang nhận write error?
-- `GET`/`INFO` còn trả lời không?
-- Dữ liệu đang nằm trong RAM có còn phục vụ đọc không?
-- Redis có AOF hay chỉ RDB?
-- Có backup/replica phù hợp không?
-- Từ lúc nào không có snapshot thành công?
+- Which instance reports `MISCONF`? Standalone, primary, replica, which Redis Cluster shard?
+- How many APIs are receiving write errors?
+- Do `GET`/`INFO` still respond?
+- Is in-RAM data still serving reads?
+- Does Redis have AOF or only RDB?
+- Are suitable backups/replicas available?
+- Since when has no snapshot succeeded?
 
-Không restart Redis vội: nếu chỉ còn dữ liệu mới trong RAM mà snapshot/AOF không hoạt động, restart có thể làm mất phần dữ liệu chưa được ghi bền.
+Do not rush to restart Redis: if recent data exists only in RAM while snapshot/AOF is broken, restarting can wipe unpersisted data.
 
-### Bước 2. Thu thập dữ kiện **chỉ đọc**
+### Step 2. Collect **Read-Only** Evidence
 
 ```redis
 INFO persistence
@@ -644,11 +644,11 @@ CONFIG GET dbfilename
 CONFIG GET appendonly
 ```
 
-Ghi nhận giá trị `rdb_last_bgsave_status`, `rdb_last_save_time`, `rdb_bgsave_in_progress` và `aof_last_write_status`. Đây là bộ dữ kiện phân biệt hỏng RDB, hỏng AOF hoặc một sự cố khác.
+Record `rdb_last_bgsave_status`, `rdb_last_save_time`, `rdb_bgsave_in_progress`, and `aof_last_write_status`. These facts separate RDB corruption, AOF failures, or other faults.
 
-### Bước 3. Đọc log Redis và quan sát hệ điều hành
+### Step 3. Inspect Redis Logs and OS State
 
-Tìm các chuỗi như:
+Look for messages such as:
 
 ```text
 Failed opening the temp RDB file ...
@@ -659,150 +659,150 @@ Read-only file system
 Background saving terminated with error
 ```
 
-Log là dữ liệu **để điều tra**, không phải lệnh cần copy chạy. Kiểm tra filesystem, dung lượng volume, quyền UID/GID, trạng thái kernel/OOM và container. Không xóa RDB cũ, AOF hoặc backup chưa xác minh.
+Logs are **investigative evidence**, not commands to copy-paste and run. Check filesystem, volume capacity, UID/GID permissions, kernel/OOM state, and containers. Never delete old RDB, AOF, or unverified backups.
 
-### Bước 4. Sửa **nguyên nhân gốc**
+### Step 4. Fix the **Root Cause**
 
-Ví dụ:
+Examples:
 
-- Mở rộng/khắc phục disk full trên đúng volume.
-- Sửa quyền ghi của thư mục trong quy trình vận hành.
-- Khắc phục lỗi mount read-only hoặc storage I/O.
-- Cấp đủ memory, xem overcommit/cgroup và áp lực COW.
-- Chờ/giải quyết AOF rewrite hợp lệ trước khi yêu cầu snapshot.
-- Điều chỉnh lịch snapshot/tải nếu `fork` và COW liên tục gây áp lực.
+- Expand or resolve disk full on the exact volume.
+- Fix directory write permissions per operational processes.
+- Fix read-only mount or storage I/O faults.
+- Allocate sufficient memory; check overcommit/cgroup and COW pressure.
+- Wait for/resolve valid AOF rewrites before requesting snapshots.
+- Adjust snapshot schedules/load if `fork` and COW continually strain resources.
 
-Không có một lệnh Redis duy nhất chữa được mọi nguyên nhân lỗi hệ điều hành.
+No single Redis command cures all OS-level failure causes.
 
-### Bước 5. Yêu cầu tạo snapshot có kiểm soát
+### Step 5. Request a Controlled Snapshot
 
-Nếu môi trường cho phép và không có tác vụ persistence khác cản trở:
+If the environment allows and no conflicting persistence task blocks it:
 
 ```redis
 BGSAVE
 ```
 
-Nếu đang AOF rewrite và yêu cầu được phép lên lịch:
+If AOF rewrite is active and queuing is allowed:
 
 ```redis
 BGSAVE SCHEDULE
 ```
 
-**Không chạy lặp vô hạn**. BGSAVE trả “started” hoặc “scheduled” không có nghĩa dữ liệu đã lưu thành công.
+**Do not loop indefinitely.** BGSAVE returning "started" or "scheduled" does not mean data saved successfully.
 
-### Bước 6. Xác nhận kết quả và phục hồi ghi
+### Step 6. Verify Results and Write Recovery
 
 ```redis
 INFO persistence
 LASTSAVE
 ```
 
-Kiểm tra:
+Check:
 
-- `rdb_bgsave_in_progress:0` sau khi hoàn tất.
+- `rdb_bgsave_in_progress:0` once finished.
 - `rdb_last_bgsave_status:ok`.
-- `rdb_last_save_time` phù hợp với lần save vừa chạy.
-- Log không còn lỗi ghi RDB.
-- Dung lượng/permission của nơi lưu được xử lý.
-- Kiểm thử một write **ở key thử nghiệm được phép**, không sửa dữ liệu nghiệp vụ nhạy cảm.
-- Các API ghi trở lại bình thường và không còn `MISCONF`.
+- `rdb_last_save_time` matches the recent save.
+- Logs show no more RDB write errors.
+- Storage space/permissions are resolved.
+- Test a write **on an authorized test key**, avoiding sensitive business data.
+- Write APIs resume normally without `MISCONF`.
 
-Nếu vẫn lỗi, tiếp tục điều tra hoặc chuyển theo quy trình incident; không kết luận thành công chỉ vì `BGSAVE` trả thông báo bắt đầu.
+If errors remain, continue investigating or escalate per incident process; never declare success just because `BGSAVE` returned started.
 
-### Bước 7. Đối soát và ngăn tái diễn
+### Step 7. Reconcile and Prevent Recurrence
 
-Sau khi khôi phục, đối soát những request đã bị từ chối, những giao dịch đã timeout hoặc những write có kết quả không chắc chắn. Khi client retry, cần xét idempotency để tránh ghi trùng.
+After recovery, reconcile rejected requests, timed-out transactions, or uncertain writes. When clients retry, ensure idempotency to avoid duplicate writes.
 
-Thiết lập cảnh báo cho snapshot age, `rdb_last_bgsave_status`, RAM COW, dung lượng đĩa, thời lượng BGSAVE và lỗi write. Bổ sung runbook phù hợp với chế độ AOF/replication/backup của tổ chức.
+Configure alerts for snapshot age, `rdb_last_bgsave_status`, COW RAM, disk space, BGSAVE duration, and write errors. Update runbooks aligned with your organization's AOF/replication/backup setup.
 
-## 13. Không dùng các thao tác nguy hiểm để thử lỗi trên production
+## 13. Do Not Use Dangerous Actions to Test Errors in Production
 
-Một số cách kiểm thử **không nên thực hiện** trên Redis dùng chung:
+Practices **never to perform** on shared Redis:
 
-- Cố làm đầy volume để BGSAVE thất bại.
-- `chmod` hoặc `chown` sai thư mục dữ liệu để gây permission denied.
-- Tắt bảo vệ `stop-writes-on-bgsave-error` rồi xem Redis còn nhận write không.
-- `CONFIG SET save ""` rồi restart để “chứng minh” mất dữ liệu.
-- `SAVE` trên dataset lớn đang phục vụ người dùng.
-- Xóa `dump.rdb` hoặc AOF đang dùng.
-- Gọi `DEBUG SEGFAULT`/kill process trên production.
-- Tự chạy reshard/failover chỉ để thử một bài nhỏ.
+- Deliberately filling volumes to make BGSAVE fail.
+- Running `chmod` or `chown` wrongly on data directories to trigger permission denied.
+- Disabling `stop-writes-on-bgsave-error` just to see if Redis keeps accepting writes.
+- Running `CONFIG SET save ""` and restarting to "prove" data loss.
+- Running `SAVE` on large live datasets.
+- Deleting live `dump.rdb` or active AOF files.
+- Invoking `DEBUG SEGFAULT`/killing production processes.
+- Running resharding/failover just to test a small scenario.
 
-**Thay thế an toàn:** dùng Redis lab tách biệt hoặc test có fault injection được hạ tầng kiểm soát; kiểm thử unit logic phản ứng với `MISCONF` bằng stub, rồi test tích hợp chỉ đọc trạng thái bình thường trên instance hợp lệ.
+**Safe alternative:** use an isolated lab Redis or infra-controlled fault-injection tests; unit test `MISCONF`-handling logic with stubs, then run read-only status integration tests on valid instances.
 
-## 14. Lịch RDB trong Redis Cluster và replication
+## 14. RDB Schedules in Redis Cluster and Replication
 
-### 14.1. Mỗi node có trạng thái persistence riêng
+### 14.1. Each Node Has Independent Persistence State
 
-Trong Redis Cluster, dữ liệu được chia theo nhiều primary và replica. Không có một file RDB duy nhất đại diện cho trạng thái nguyên tử của **toàn bộ cluster**.
+In Redis Cluster, data is partitioned across multiple primaries and replicas. No single RDB file represents an atomic state of the **entire cluster**.
 
-Ví dụ:
+Example:
 
 ```text
 Redis Cluster:
-   Primary A (slots một phần) -> RDB A, lastsave A
-   Primary B (slots một phần) -> RDB B, lastsave B
-   Primary C (slots một phần) -> RDB C, lastsave C
+   Primary A (partial slots) -> RDB A, lastsave A
+   Primary B (partial slots) -> RDB B, lastsave B
+   Primary C (partial slots) -> RDB C, lastsave C
 
-   Replica A -> RDB/ghi bền theo cấu hình replica
-   Replica B -> RDB/ghi bền theo cấu hình replica
-   Replica C -> RDB/ghi bền theo cấu hình replica
+   Replica A -> RDB/persistence per replica config
+   Replica B -> RDB/persistence per replica config
+   Replica C -> RDB/persistence per replica config
 ```
 
-Nếu `INFO persistence` trên A báo `ok`, điều đó không chứng minh B và C đều lưu thành công.
+If `INFO persistence` on A reports `ok`, that does not prove B and C saved cleanly.
 
-### 14.2. Replication không tự thay thế snapshot
+### 14.2. Replication Does Not Replace Snapshots
 
-Redis replication thường **bất đồng bộ**. Nếu primary nhận một write, trả thành công, rồi mất trước khi replica nhận/cất dữ liệu, failover có thể gây mất write mới nhất.
+Redis replication is normally **asynchronous**. If a primary accepts a write, replies success, and dies before the replica receives/stores it, failover can lose the newest writes.
 
-`WAIT` có thể giúp chờ replica xác nhận nhận dữ liệu theo điều kiện nhất định, nhưng **không biến Redis thành hệ thống đồng bộ hoàn toàn**. Cần đánh giá durability và consistency theo ứng dụng, không chỉ dựa trên số replica.
+`WAIT` can wait for replicas to acknowledge receiving data under set conditions, yet **does not turn Redis into a fully synchronous system**. Evaluate durability and consistency per application, not just replica count.
 
-### 14.3. BGSAVE và full synchronization
+### 14.3. BGSAVE and Full Synchronization
 
-Trong một số quy trình replication, Redis có thể cần tạo snapshot RDB hoặc sử dụng cơ chế liên quan để cung cấp dữ liệu khi replica full sync. Lỗi `fork()`, memory hoặc disk có thể ảnh hưởng cả khả năng đồng bộ replica, không chỉ RDB backup.
+In certain replication workflows, Redis may need an RDB snapshot or related mechanism to ship data during replica full syncs. `fork()`, memory, or disk errors can disrupt replica synchronization as well, not only RDB backups.
 
-### 14.4. Backup cluster cần orchestration
+### 14.4. Cluster Backups Need Orchestration
 
-Nếu muốn khôi phục toàn cluster tại một mốc nhất quán, chỉ thu thập ngẫu nhiên file RDB từ các node ở các thời điểm khác nhau có thể tạo trạng thái không nhất quán xuyên shard. Cần chiến lược backup được thiết kế cho topology, dữ liệu và ứng dụng, kèm diễn tập restore.
+If you want to restore an entire cluster at a consistent point, randomly collecting RDB files from nodes at staggered times can leave cross-shard inconsistencies. You need a backup strategy tailored to topology, data, and application, backed by restore drills.
 
-## 15. RDB và AOF: lựa chọn theo RPO/RTO
+## 15. RDB vs. AOF: Choosing by RPO/RTO
 
-Hai cơ chế persistence chính của Redis:
+Redis's two primary persistence mechanisms:
 
-| Đặc điểm | RDB | AOF |
+| Characteristic | RDB | AOF |
 | --- | --- | --- |
-| Dạng dữ liệu | Snapshot nhị phân của dataset | Nhật ký các thao tác ghi, có thể được rewrite |
-| Tần suất | Theo quy tắc `save` hoặc BGSAVE/SAVE thủ công | Theo policy append/fsync |
-| Mức mất dữ liệu sau crash | Có thể mất từ snapshot gần nhất | Phụ thuộc `appendfsync` và trạng thái hệ thống |
-| Khởi động lại | Thường phục hồi snapshot nhanh với file gọn | Có thể replay log; bản mới hỗ trợ multi-part AOF/RDB preamble |
-| Dung lượng | Tập trung trạng thái tại một thời điểm | Log có thể lớn trước rewrite |
-| Chi phí runtime | `fork()`, COW, I/O snapshot | Ghi liên tục, fsync, rewrite |
-| Failure signal | `rdb_last_bgsave_status`, `MISCONF` theo bảo vệ RDB | `aof_last_write_status` và lỗi ghi AOF |
-| Có đủ đảm bảo đúng một lần? | Không | Không |
+| Data format | Binary snapshot of dataset | Log of mutating operations, rewritable |
+| Frequency | Per `save` rules or manual BGSAVE/SAVE | Per append/fsync policy |
+| Crash loss scope | Potentially since latest snapshot | Depends on `appendfsync` and system state |
+| Restart | Often fast snapshot load with compact file | Replays log; newer Redis supports multi-part AOF/RDB preamble |
+| Size | Point-in-time state snapshot | Log can grow large before rewrite |
+| Runtime cost | `fork()`, COW, snapshot I/O | Continuous writes, fsync, rewrites |
+| Failure signal | `rdb_last_bgsave_status`, `MISCONF` via RDB guard | `aof_last_write_status` and AOF write errors |
+| Guarantees exactly-once? | No | No |
 
-### 15.1. appendfsync everysec không phải “đảm bảo tuyệt đối không mất dữ liệu”
+### 15.1. appendfsync everysec Is Not an "Absolute Zero-Loss Guarantee"
 
-Nếu AOF được bật với `appendfsync everysec`, Redis cố gắng đồng bộ vào đĩa theo chu kỳ. Một lỗi power/process có thể làm mất những thay đổi chưa được fsync. Không đánh đồng “ghi vào AOF buffer” với “đã được lưu bền trên phương tiện”.
+If AOF is enabled with `appendfsync everysec`, Redis attempts to sync to disk periodically. Power/process crashes can still lose un-fsynced changes. Never equate "written to AOF buffer" with "durably stored on media".
 
-### 15.2. Khi cả RDB và AOF cùng bật
+### 15.2. When Both RDB and AOF Are Enabled
 
-Redis có thể dùng AOF để khôi phục khi restart vì nó thường chứa dữ liệu cập nhật hơn RDB, theo quy tắc phiên bản/triển khai. Nhưng cần giám sát **cả hai** cơ chế thay vì chỉ lấy `rdb_last_bgsave_status:ok` làm tiêu chí an toàn.
+Redis can use AOF to recover on restart because it usually holds fresher data than RDB, per version/deployment rules. Still, monitor **both** mechanisms instead of treating `rdb_last_bgsave_status:ok` alone as safety proof.
 
-### 15.3. Snapshot quá cũ chưa chắc là sự cố nếu RDB không phải cơ chế chính
+### 15.3. An Old Snapshot Is Not Necessarily an Incident If RDB Isn't Primary
 
-Nếu instance chỉ dùng AOF hoặc được thiết kế như cache có thể tái tạo, “không có RDB mới mỗi phút” có thể đúng thiết kế. Hệ thống giám sát cần hiểu **cấu hình hiệu lực và mục tiêu nghiệp vụ**, không áp một ngưỡng toàn bộ Redis.
+If an instance uses AOF-only or acts as a rebuildable cache, "no new RDB every minute" may match design. Monitoring systems must understand each node's persistence policy to avoid false alarms.
 
-### 15.4. RDB không thay thế backup ngoài node
+### 15.4. RDB Does Not Replace Offsite Backups
 
-Nếu disk/volume chứa Redis bị hỏng, file RDB trên cùng volume có thể mất. Nếu vận hành vô tình xóa key và BGSAVE ghi trạng thái sau khi xóa, RDB mới sẽ phản ánh dữ liệu đã bị xóa.
+If the disk/volume holding Redis fails, the RDB file on that same volume can be lost. If an operator accidentally deletes keys and BGSAVE captures the post-deletion state, the new RDB reflects the deleted data.
 
-Cần có bản sao được kiểm soát, retention và khả năng khôi phục độc lập. Bảo vệ file backup bằng phân quyền, mã hóa phù hợp và kiểm tra tính khôi phục được.
+Maintain controlled copies, retention, and independent restore capabilities. Protect backups with permissions, appropriate encryption, and recoverability tests.
 
-## 16. Theo dõi sức khỏe RDB qua Java/Jedis
+## 16. Monitoring RDB Health via Java/Jedis
 
-Ứng dụng Java nên **quan sát** persistence, không tự thay đổi cấu hình RDB hoặc gọi `BGSAVE` trong mỗi request HTTP.
+Java applications should **observe** persistence, not alter RDB settings or invoke `BGSAVE` inside every HTTP request.
 
-Ví dụ dùng Jedis, giả định dự án có dependency phù hợp và kết nối Redis lab có quyền đọc `INFO persistence`:
+Jedis example, assuming the project has the dependency and connects to a lab Redis allowing `INFO persistence`:
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -861,64 +861,64 @@ public final class RedisRdbHealthProbe {
 }
 ```
 
-### 16.1. Vì sao probe cần biết cấu hình?
+### 16.1. Why Does the Probe Need Configuration Context?
 
-Nếu `save ""` và AOF bật, snapshot age lâu không nhất thiết là sự cố. Tầng quan sát cần lấy `CONFIG GET save` khi quyền cho phép, hoặc có metadata cấu hình được quản lý từ deployment, để chọn ngưỡng cảnh báo hợp lý.
+If `save ""` and AOF is enabled, an old snapshot age is not necessarily an incident. Observability layers should read `CONFIG GET save` when permitted, or read deployment config metadata, to set sensible alert thresholds.
 
-Một probe không biết môi trường mà đặt “RDB age > 60 giây là DOWN” có thể tạo hàng loạt **false positive**.
+A context-blind probe setting "RDB age > 60 seconds is DOWN" can flood **false positives**.
 
-### 16.2. Không nên cho mỗi HTTP request tự chạy INFO
+### 16.2. Do Not Run INFO on Every HTTP Request
 
-Trong production, chỉ thu thập metrics theo nhịp hợp lý, ví dụ exporter/agent vài chục giây một lần, rồi đưa vào dashboard. `INFO` vốn khá nhẹ so với lưu RDB, nhưng gọi quá nhiều từ mọi request là không cần thiết.
+In production, collect metrics at sensible intervals, e.g., an exporter/agent every few dozen seconds, feeding dashboards. `INFO` is lightweight compared to writing RDBs, yet calling it on every request is unnecessary.
 
-### 16.3. Phân biệt trạng thái với kết quả nghiệp vụ
+### 16.3. Distinguish Status from Business Outcome
 
-Nếu service ghi `SET` nhận `MISCONF`, hãy trả lỗi phù hợp, không tự chuyển thành `200 OK`. Nếu request có thể đã được gửi nhưng mất reply, cần xem xét idempotency và đối soát khi retry. Metrics RDB chỉ giúp chẩn đoán nguyên nhân, không chứng minh mỗi write đã commit vào nguồn dữ liệu bên ngoài Redis.
+If a service writing `SET` receives `MISCONF`, return an appropriate error—do not translate it to `200 OK`. If a request may have been sent yet lost its reply, address idempotency and reconciliation on retry. RDB metrics help diagnose causes; they do not prove each write committed to data sources outside Redis.
 
-### 16.4. Redis Cluster cần kiểm tra từng primary
+### 16.4. Redis Cluster Requires Inspecting Every Primary
 
-Ví dụ trên dùng một `Jedis` kết nối vào một instance, chỉ phản ánh **node đó**. Khi chạy Cluster, ứng dụng giám sát phải kết nối/thu thập `INFO persistence` từ tất cả primary/replica cần quan sát, không lấy node đầu tiên làm đại diện cho toàn cluster.
+The snippet above connects one `Jedis` to one instance, reflecting only **that node**. In Cluster mode, monitoring must collect `INFO persistence` from all observed primaries/replicas rather than treating the first node as representative of the entire cluster.
 
-## 17. Thiết kế alerting dựa trên nhiều điều kiện
+## 17. Designing Multi-Condition Alerting
 
-Một dashboard persistence nên có những số liệu:
+A persistence dashboard should track:
 
-- `rdb_last_bgsave_status`: lỗi/ok.
-- `rdb_bgsave_in_progress`: trạng thái đang chạy.
-- `rdb_last_save_time` và snapshot age.
-- `rdb_last_bgsave_time_sec`: thời lượng save.
-- `rdb_last_cow_size`: mức RAM copy-on-write.
-- `rdb_changes_since_last_save`: mức thay đổi chưa được phản ánh qua một mốc save.
-- `aof_enabled` và `aof_last_write_status` nếu có AOF.
-- Dung lượng disk còn trống và I/O latency.
-- Lỗi `MISCONF`/write failures trên client.
+- `rdb_last_bgsave_status`: err/ok.
+- `rdb_bgsave_in_progress`: running state.
+- `rdb_last_save_time` and snapshot age.
+- `rdb_last_bgsave_time_sec`: save duration.
+- `rdb_last_cow_size`: copy-on-write RAM usage.
+- `rdb_changes_since_last_save`: changes not yet captured in a save point.
+- `aof_enabled` and `aof_last_write_status` if AOF is active.
+- Free disk space and I/O latency.
+- Client `MISCONF`/write failures.
 - Memory RSS, fork latency, container OOM events.
 
-### 17.1. Ma trận cảnh báo tham khảo
+### 17.1. Reference Alert Matrix
 
-| Tình huống | Mức ưu tiên | Điều kiện giải thích |
+| Condition | Priority | Explanatory Context |
 | --- | --- | --- |
-| RDB bật, `rdb_last_bgsave_status=err` | Cao | Nguy cơ không thể lưu snapshot |
-| API bắt đầu nhận `MISCONF` | Cao | Đã ảnh hưởng khả năng ghi dữ liệu |
-| Snapshot age tăng quá mục tiêu | Trung bình/Cao | Cần xét lịch save, số changes và AOF |
-| BGSAVE kéo dài bất thường | Trung bình | Disk I/O, size, COW, tải server |
-| Disk gần hết | Trung bình/Cao | Dễ gây lỗi tạo file tạm RDB |
-| RDB disabled theo chủ đích, AOF healthy | Theo policy | Không cảnh báo như một lỗi RDB mặc định |
-| Mỗi snapshot làm COW tăng rất cao | Trung bình/Cao | Rủi ro OOM và latency trong lần sau |
+| RDB enabled, `rdb_last_bgsave_status=err` | High | Risk of inability to save snapshots |
+| APIs start receiving `MISCONF` | High | Write capability already affected |
+| Snapshot age exceeds target | Medium/High | Evaluate save schedule, change count, and AOF |
+| BGSAVE runs unusually long | Medium | Disk I/O, size, COW, server load |
+| Disk nearly full | Medium/High | Likely to fail temp RDB creation |
+| RDB intentionally disabled, AOF healthy | Per policy | Do not alert as a default RDB error |
+| Each snapshot spikes COW high | Medium/High | OOM and latency risk on future runs |
 
-Ngưỡng thực tế phải theo SLO, mức dữ liệu, cỡ RAM/disk và lịch snapshot. Một ngưỡng cho mọi cluster sẽ khó hữu ích.
+Actual thresholds must fit SLOs, data volumes, RAM/disk sizing, and snapshot schedules. A single threshold for all clusters is rarely helpful.
 
-### 17.2. Alerting cần phản ánh rủi ro, không chỉ thay đổi biến
+### 17.2. Alerting Must Reflect Risk, Not Just Variable Changes
 
-Trường hợp `rdb_last_bgsave_status:ok` nhưng save cuối cách đây 10 ngày có thể đáng lo nếu Redis cần snapshot hằng giờ; còn môi trường cache AOF-only có thể hoàn toàn bình thường.
+`rdb_last_bgsave_status:ok` with a 10-day-old last save is alarming if Redis needs hourly snapshots, yet completely normal in an AOF-only cache environment.
 
-Tương tự, snapshot thất bại **một lần** rồi save thành công có thể không còn chặn ghi nhưng vẫn cần postmortem nếu lỗi là disk pressure lặp lại.
+Similarly, a snapshot failing **once** then succeeding may lift write blocking, yet still warrants a postmortem if the root cause was recurring disk pressure.
 
-## 18. Bài lab A — Quan sát cấu hình và snapshot
+## 18. Lab A — Observing Config and Snapshots
 
-Tất cả ví dụ thực hành dùng Redis **độc lập, không chứa dữ liệu thật**. Đừng thay đổi `redis.conf` hoặc cấu hình runtime của hệ thống chung chỉ để chạy bài.
+All hands-on examples use an **isolated Redis holding no real data**. Never alter `redis.conf` or runtime settings of shared systems just to run exercises.
 
-### 18.1. Chuẩn bị key demo
+### 18.1. Prepare Demo Keys
 
 ```redis
 SET demo:rdb:lesson:counter 0
@@ -926,7 +926,7 @@ HSET demo:rdb:lesson:user name "An" city "Da Nang"
 INCR demo:rdb:lesson:counter
 ```
 
-### 18.2. Đọc cấu hình
+### 18.2. Read Configuration
 
 ```redis
 CONFIG GET save
@@ -936,48 +936,48 @@ CONFIG GET stop-writes-on-bgsave-error
 CONFIG GET appendonly
 ```
 
-Ghi chú:
-- Có những quy tắc `save` nào?
-- Có bật `stop-writes-on-bgsave-error` không?
-- Đường dẫn RDB dự kiến ở đâu?
-- Có bật AOF không?
+Note:
+- Which `save` rules exist?
+- Is `stop-writes-on-bgsave-error` enabled?
+- Where is the expected RDB path?
+- Is AOF enabled?
 
-### 18.3. Đọc số liệu trước BGSAVE
+### 18.3. Read Metrics Before BGSAVE
 
 ```redis
 LASTSAVE
 INFO persistence
 ```
 
-Ghi lại `rdb_last_save_time`, `rdb_changes_since_last_save`, `rdb_bgsave_in_progress` và `rdb_last_bgsave_status`.
+Record `rdb_last_save_time`, `rdb_changes_since_last_save`, `rdb_bgsave_in_progress`, and `rdb_last_bgsave_status`.
 
-### 18.4. Yêu cầu save nền trên Redis lab
+### 18.4. Request Background Save on Lab Redis
 
 ```redis
 BGSAVE
 ```
 
-Nếu được phép và không có tác vụ background persistence khác, Redis sẽ trả thông báo bắt đầu. Kiểm tra lại:
+If permitted and no other background persistence task conflicts, Redis returns a start message. Check again:
 
 ```redis
 INFO persistence
 LASTSAVE
 ```
 
-Không kết luận thành công cho tới khi BGSAVE kết thúc và status `ok`.
+Do not conclude success until BGSAVE finishes and status is `ok`.
 
-### 18.5. Kiểm tra dữ liệu vẫn đọc được
+### 18.5. Verify Data Remains Readable
 
 ```redis
 GET demo:rdb:lesson:counter
 HGETALL demo:rdb:lesson:user
 ```
 
-BGSAVE thường cho phép parent tiếp tục nhận lệnh trong lúc child lưu. Lưu ý data có thể tiếp tục được cập nhật sau mốc snapshot.
+BGSAVE normally lets the parent keep accepting commands while the child saves. Note that data can continue mutating past the snapshot point.
 
-## 19. Bài lab B — Diễn giải lịch save
+## 19. Lab B — Interpreting Save Schedules
 
-Giả sử các quy tắc:
+Given the rules:
 
 ```conf
 save 900 1
@@ -985,53 +985,53 @@ save 300 10
 save 60 10000
 ```
 
-Hãy đánh giá các tình huống:
+Evaluate the scenarios:
 
-| Tình huống | Thời gian đã trôi | Số thay đổi | Có quy tắc nào thỏa? |
+| Scenario | Elapsed Time | Change Count | Any Rule Satisfied? |
 | --- | ---: | ---: | --- |
-| A | 30 giây | 20.000 | Không |
-| B | 70 giây | 20.000 | Có: `save 60 10000` |
-| C | 320 giây | 12 | Có: `save 300 10` |
-| D | 800 giây | 2 | Không |
-| E | 920 giây | 2 | Có: `save 900 1` |
+| A | 30 seconds | 20,000 | No |
+| B | 70 seconds | 20,000 | Yes: `save 60 10000` |
+| C | 320 seconds | 12 | Yes: `save 300 10` |
+| D | 800 seconds | 2 | No |
+| E | 920 seconds | 2 | Yes: `save 900 1` |
 
-Những kết quả này nói về **đủ điều kiện kích hoạt**, không cam kết snapshot đã hoàn tất thành công.
+These outcomes reflect **trigger eligibility**, not a guarantee that snapshots completed cleanly.
 
-### 19.1. Tại sao C có thể save dù không đủ 10.000 changes?
+### 19.1. Why Can C Save Despite Fewer Than 10,000 Changes?
 
-Vì nhiều quy tắc tạo thành phép **OR**. `save 300 10` đủ điều kiện mà không cần chờ `save 60 10000`.
+Because multiple rules combine via **OR**. `save 300 10` qualifies without waiting for `save 60 10000`.
 
-### 19.2. Tại sao A chưa save dù có 20.000 changes?
+### 19.2. Why Hasn't A Saved Despite 20,000 Changes?
 
-Vì vẫn chưa đủ thời gian của bất kỳ quy tắc nào. `save 60 10000` yêu cầu ít nhất 60 giây **và** ít nhất 10.000 thay đổi.
+Because no rule's time condition is met yet. `save 60 10000` requires at least 60 seconds **and** at least 10,000 changes.
 
-### 19.3. Một quy tắc có tạo lịch định kỳ cố định không?
+### 19.3. Does a Rule Create a Fixed Periodic Schedule?
 
-Không. Nếu không có thay đổi dữ liệu, Redis không cần chụp lại dataset chỉ vì đủ thời gian; nếu snapshot đang bận/lỗi, thời điểm thực tế còn bị dời. Không thiết kế SLA chỉ từ việc đọc một con số `seconds`.
+No. If data does not change, Redis does not snapshot simply because time elapsed; if snapshots are busy/failing, actual execution shifts. Never design SLAs by reading a `seconds` number alone.
 
-## 20. Bài lab C — Phân biệt ba trạng thái BGSAVE
+## 20. Lab C — Distinguishing Three BGSAVE States
 
-Xem các trường được server báo:
+Inspect server-reported fields:
 
 ```redis
 INFO persistence
 LASTSAVE
 ```
 
-Phân loại:
+Classify:
 
-| Tình huống | `rdb_bgsave_in_progress` | `rdb_last_bgsave_status` | Kết luận |
+| Scenario | `rdb_bgsave_in_progress` | `rdb_last_bgsave_status` | Conclusion |
 | --- | --- | --- | --- |
-| Đang ghi RDB mới | `1` | Có thể là trạng thái lần trước | Chưa hoàn tất; chờ |
-| Không chạy, lần gần nhất thành công | `0` | `ok` | Lần đã hoàn tất gần nhất thành công; xem timestamp |
-| Không chạy, lần gần nhất thất bại | `0` | `err` | Cần kiểm tra log/nguyên nhân |
-| Không có save theo lịch | `0` | Có thể `ok` từ mốc cũ | Kiểm tra `CONFIG GET save` và AOF |
+| Writing new RDB | `1` | May reflect prior run status | Incomplete; wait |
+| Idle, latest succeeded | `0` | `ok` | Latest completed run succeeded; check timestamp |
+| Idle, latest failed | `0` | `err` | Inspect logs/cause |
+| No scheduled saves | `0` | May be `ok` from an old point | Check `CONFIG GET save` and AOF |
 
-**Câu hỏi:** nếu `BGSAVE` trả “Background saving started”, bạn có được ghi vào ticket “backup completed” ngay không? Tại sao?
+**Question:** if `BGSAVE` returns "Background saving started", can you mark the ticket "backup completed" right away? Why or why not?
 
-## 21. Bài lab D — Nhận diện MISCONF an toàn
+## 21. Lab D — Safely Identifying MISCONF
 
-**Không cần và không nên phá disk/quyền trên production để tái hiện.** Dùng một mẫu lỗi giả lập:
+**Never break disks or permissions in production to reproduce this.** Use a simulated error sample:
 
 ```text
 (error) MISCONF Redis is configured to save RDB snapshots,
@@ -1039,7 +1039,7 @@ but it's currently unable to persist to disk...
 (stop-writes-on-bgsave-error option).
 ```
 
-Giả sử kiểm tra thấy:
+Suppose inspection shows:
 
 ```text
 rdb_last_bgsave_status:err
@@ -1048,99 +1048,99 @@ aof_last_write_status:ok
 stop-writes-on-bgsave-error:yes
 ```
 
-Hãy trả lời:
+Answer:
 
-1. Lỗi nghiêng về RDB hay AOF?
-2. Vì sao `GET` có thể vẫn hoạt động nhưng `SET` trả `MISCONF`?
-3. Cần kiểm tra log, filesystem và quyền gì trước khi restart?
-4. Vì sao `BGSAVE` trả “started” chưa đủ để mở lại traffic ghi?
-5. Khi nào người vận hành có thể cân nhắc `stop-writes-on-bgsave-error no`, và rủi ro của lựa chọn đó?
-6. Nếu dataset chứa giao dịch bắt buộc, tại sao nguồn dữ liệu chính/backup là yếu tố sống còn?
+1. Does the error point to RDB or AOF?
+2. Why might `GET` still work while `SET` returns `MISCONF`?
+3. Which logs, filesystems, and permissions must be checked before restarting?
+4. Why is `BGSAVE` returning "started" insufficient to reopen write traffic?
+5. When might operators consider `stop-writes-on-bgsave-error no`, and what is that choice's risk?
+6. If the dataset holds mandatory transactions, why are authoritative sources/backups vital?
 
-Đây là bài **phân tích tình huống**, không yêu cầu chạy command phá persistence.
+This is a **scenario analysis** exercise; no commands breaking persistence are required.
 
-## 22. Bài tập thiết kế: cache, queue và trạng thái đơn hàng
+## 22. Design Exercise: Cache, Queue, and Order State
 
-Ba service dùng Redis với yêu cầu khác nhau:
+Three services use Redis with distinct requirements:
 
-1. **Image cache:** dữ liệu có thể tải lại từ object storage, cache miss chỉ làm tăng latency.
-2. **Session store:** mất session có thể buộc user đăng nhập lại.
-3. **Order processing:** mất trạng thái xử lý có thể tạo giao dịch sai hoặc job bị bỏ sót.
+1. **Image cache:** data can be re-fetched from object storage; cache misses only add latency.
+2. **Session store:** losing sessions may force users to log in again.
+3. **Order processing:** losing processing state can cause incorrect transactions or dropped jobs.
 
-### 22.1. Chọn policy theo giá trị dữ liệu
+### 22.1. Choosing Policies by Data Value
 
-| Service | Rủi ro khi mất một snapshot | Chính sách cần đánh giá |
+| Service | Risk of Losing One Snapshot | Policy to Evaluate |
 | --- | --- | --- |
-| Cache | Có thể tái tạo, chủ yếu tăng tải backend | RDB tùy chọn, TTL phù hợp, giới hạn rủi ro |
-| Session | Ảnh hưởng trải nghiệm/đăng nhập | AOF/RDB theo SLA, replication và chiến lược khôi phục |
-| Order processing | Có thể gây mất tác vụ quan trọng | Durable queue/log, DB nguồn sự thật, outbox/idempotency; không dựa độc nhất RDB |
+| Cache | Rebuildable, mainly increases backend load | Optional RDB, proper TTLs, rate limits |
+| Session | Affects UX/logins | AOF/RDB per SLA, replication, and recovery strategy |
+| Order processing | Can lose critical jobs | Durable queue/log, authoritative DB, outbox/idempotency; never rely solely on RDB |
 
-### 22.2. Câu hỏi kiến trúc
+### 22.2. Architecture Questions
 
-- Nếu `save 300 100`, một service chỉ ghi 10 lần mỗi giờ có thể phải chờ bao lâu cho snapshot tự động?
-- Bật thêm `save 3600 1` giải quyết được điều kiện nào, và điều gì vẫn không được bảo đảm?
-- Vì sao một Redis replica không bảo đảm mọi write vừa được primary ACK sẽ không mất?
-- Có nên dùng Redis Pub/Sub để truyền thông báo “snapshot thành công” làm cơ chế backup không?
-- Nếu Redis chạy trong container với ephemeral filesystem, file `dump.rdb` có thực sự tồn tại qua việc tái tạo pod không?
-- Làm sao biết một node Cluster đã save tốt nhưng node khác chưa save?
-- Khi nào nên kiểm tra bản khôi phục thực tế thay vì chỉ kiểm tra timestamp `LASTSAVE`?
+- With `save 300 100`, how long might a service making only 10 writes per hour wait for an automatic snapshot?
+- Adding `save 3600 1` addresses which condition, and what remains unguaranteed?
+- Why doesn't a Redis replica guarantee every write just ACKed by the primary won't be lost?
+- Should Redis Pub/Sub be used to deliver "snapshot succeeded" notifications as a backup mechanism?
+- If Redis runs in a container with an ephemeral filesystem, does `dump.rdb` truly survive pod recreation?
+- How do you detect when one Cluster node saves cleanly while another fails?
+- When should you test actual restoration instead of merely checking the `LASTSAVE` timestamp?
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đọc `save 60 1000` thành “cứ 60 giây save” | Hiểu sai lịch | Phải đủ cả thời gian **và** số thay đổi |
-| Đọc ba quy tắc `save` thành AND | Snapshot không được dự đoán đúng | Các quy tắc kết hợp bằng OR |
-| Nghĩ `changes` = số key phân biệt | Sai điều kiện kích hoạt | Dựa trên số thay đổi Redis theo dõi |
-| Coi BGSAVE started = saved | Báo backup thành công sớm | Kiểm tra status, thời gian, file/log |
-| `rdb_bgsave_in_progress=0` nghĩa đã thành công | Bỏ qua lần save lỗi | Kiểm tra `rdb_last_bgsave_status` |
-| `rdb_last_bgsave_status=ok` nghĩa snapshot mới | Có thể đã rất cũ | Xem `rdb_last_save_time`/RPO |
-| Coi `LASTSAVE` tăng là bằng chứng mọi write đã lưu | Bỏ qua write sau fork | RDB chỉ chứa ảnh tại mốc snapshot |
-| Dùng `SAVE` trên instance lớn | Block client, gây timeout | Dùng BGSAVE có kiểm soát |
-| Tưởng BGSAVE không tốn RAM | OOM/fork fail | Đo COW, RSS, giới hạn container |
-| Coi `MISCONF` là lỗi xác thực | Sửa sai phần mềm | Đọc thông báo, INFO và log |
-| Tắt `stop-writes-on-bgsave-error` ngay | Nhận ghi nhưng persistence vẫn hỏng | Sửa nguyên nhân trước, đánh giá rủi ro |
-| Tắt lịch RDB mà không bật AOF/backup | Dữ liệu chỉ còn RAM | Thiết kế durability đầy đủ |
-| Chỉ kiểm tra một primary trong Cluster | Bỏ lỗi trên shard khác | Thu thập INFO của từng node |
-| Coi replication là backup | Mất/xóa dữ liệu lan sang replica | Sao lưu độc lập, test restore |
-| Coi AOF always 100% an toàn | Bỏ qua fsync, lỗi đĩa, failover | Đánh giá policy thực tế |
-| Retry write sau timeout không idempotent | Có thể ghi trùng | Request ID, đối soát và retry có kiểm soát |
-| Không kiểm tra permission thư mục | Snapshot ghi file tạm lỗi | Kiểm tra dir, mount và user Redis |
-| Đặt RDB cùng volume không có bản sao | Lỗi volume làm mất cả dữ liệu và RDB | Backup ngoài node/volume |
-| Thay `CONFIG SET` nhưng quên cấu hình nguồn | Restart đổi lịch bất ngờ | Đồng bộ config file/manifest qua quản lý cấu hình |
+| Reading `save 60 1000` as "save every 60 seconds" | Misunderstands schedule | Both time **and** change count must be met |
+| Reading three `save` rules as AND | Snapshots mispredicted | Rules combine via OR |
+| Thinking `changes` = distinct keys | Wrong trigger expectations | Based on mutations Redis tracks |
+| Treating BGSAVE started = saved | Prematurely declares backup complete | Check status, duration, file/logs |
+| `rdb_bgsave_in_progress=0` means success | Misses failed saves | Inspect `rdb_last_bgsave_status` |
+| `rdb_last_bgsave_status=ok` means fresh snapshot | Snapshot may be stale | Check `rdb_last_save_time`/RPO |
+| Treating advancing `LASTSAVE` as proof all writes saved | Overlooks post-fork writes | RDB only contains snapshot-time image |
+| Running `SAVE` on large instances | Blocks clients, causes timeouts | Use controlled BGSAVE |
+| Assuming BGSAVE uses no RAM | OOM/fork failures | Measure COW, RSS, container limits |
+| Treating `MISCONF` as auth failure | Fixes wrong component | Read message, INFO, and logs |
+| Immediately disabling `stop-writes-on-bgsave-error` | Accepts writes while persistence stays broken | Fix root cause first, evaluate risk |
+| Disabling RDB schedule without AOF/backup | Data lives only in RAM | Design complete durability |
+| Checking only one primary in Cluster | Misses failures on other shards | Collect INFO from every node |
+| Treating replication as backup | Deletions/errors propagate to replicas | Independent backups, restore tests |
+| Treating AOF always as 100% safe | Ignores fsync, disk failure, failover | Evaluate real policies |
+| Non-idempotent retries after write timeout | Duplicate writes possible | Request IDs, reconciliation, controlled retries |
+| Ignoring directory permissions | Temp snapshot file writes fail | Check dir, mounts, and Redis user |
+| Keeping RDB solely on same volume | Volume failure destroys data and RDB | Off-node/volume backups |
+| Changing `CONFIG SET` and forgetting source config | Restarts revert schedule unexpectedly | Sync config files/manifests via config management |
 
-## 24. Checklist production cho RDB
+## 24. Production Checklist for RDB
 
-1. **Đã phân loại dữ liệu?** Cache tái tạo được hay trạng thái nghiệp vụ cần bền vững?
-2. **Đã xác định RPO/RTO?** Không suy RPO chỉ từ số giây trong `save`.
-3. **Đã đọc cấu hình thực tế?** `CONFIG GET save` và `appendonly` trên đúng instance.
-4. **Đã hiểu các điều kiện?** Mỗi rule là AND, nhiều rule là OR.
-5. **Đã rõ file path?** `dir`, `dbfilename`, quyền, dung lượng, volume persistence.
-6. **Đã có kế hoạch fork/COW?** Đủ memory, tính ảnh hưởng của snapshot lên latency.
-7. **Đã kiểm tra BGSAVE success?** Không chỉ xem lệnh bắt đầu, mà theo dõi status hoàn tất.
-8. **Đã cấu hình alerting?** `rdb_last_bgsave_status`, age, duration, disk, write failures.
-9. **Đã hiểu MISCONF?** Lỗi ghi có thể bị chặn khi RDB save thất bại.
-10. **Không tắt fail-safe tùy tiện?** `stop-writes-on-bgsave-error no` cần phê duyệt rủi ro.
-11. **Đã tách lỗi AOF?** `aof_last_write_status`, `aof_enabled`, AOF rewrite.
-12. **Đã giám sát từng node?** Cluster và replica có tình trạng riêng.
-13. **Đã có backup độc lập?** Lưu trữ ngoài host/volume và retention phù hợp.
-14. **Đã test restore?** File tồn tại chưa đủ; phải khôi phục và kiểm tra dữ liệu trong lab.
-15. **Đã xử lý retry an toàn?** Timeout/write error không được chuyển thành success giả.
-16. **Đã kiểm thử vận hành?** Disk pressure, failover, restart và phiên bản Redis trên môi trường tách biệt.
-17. **Đã bảo vệ quyền?** Admin commands và file RDB không cho mọi application user chỉnh sửa.
-18. **Đã quản lý cấu hình nguồn?** Hạn chế drift giữa runtime, redis.conf và hệ điều phối.
-19. **Đã xem SLA của ứng dụng Java?** Metrics persistence chỉ là tín hiệu hệ thống, không thay nghiệp vụ ACK.
-20. **Đã diễn tập xử lý sự cố?** Có runbook, người chịu trách nhiệm và phương án khôi phục đã thử.
+1. **Data classified?** Rebuildable cache or business state needing durability?
+2. **RPO/RTO defined?** Never infer RPO solely from `seconds` in `save`.
+3. **Live config inspected?** `CONFIG GET save` and `appendonly` on the exact instance.
+4. **Conditions understood?** Each rule is AND; multiple rules are OR.
+5. **File path verified?** `dir`, `dbfilename`, permissions, space, volume persistence.
+6. **Fork/COW planned?** Enough memory; snapshot latency impact accounted for.
+7. **BGSAVE success verified?** Don't stop at start reply; monitor completion status.
+8. **Alerting configured?** `rdb_last_bgsave_status`, age, duration, disk, write failures.
+9. **MISCONF understood?** Writes can be blocked when RDB saving fails.
+10. **Fail-safe left intact?** `stop-writes-on-bgsave-error no` requires risk approval.
+11. **AOF errors separated?** `aof_last_write_status`, `aof_enabled`, AOF rewrites.
+12. **Every node monitored?** Cluster shards and replicas have separate states.
+13. **Independent backups exist?** Stored off-host/volume with proper retention.
+14. **Restores tested?** File presence is not enough; restore and check data in lab.
+15. **Retries handled safely?** Timeouts/write errors never turned into fake successes.
+16. **Operations tested?** Disk pressure, failover, restarts, and Redis version tested in isolation.
+17. **Permissions protected?** Admin commands and RDB files locked down from general app users.
+18. **Source config managed?** Minimize drift between runtime, `redis.conf`, and orchestration.
+19. **Java SLAs aligned?** Persistence metrics are system signals, not business ACKs.
+20. **Incidents rehearsed?** Runbooks, owners, and tested recovery procedures ready.
 
-## 25. Tài liệu tham khảo chính thức
+## 25. Official References
 
-- Redis — [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/): snapshotting, copy-on-write, AOF và giới hạn durability.
-- Redis — [BGSAVE](https://redis.io/docs/latest/commands/bgsave/): lưu nền, `SCHEDULE` và trạng thái trả về.
-- Redis — [SAVE](https://redis.io/docs/latest/commands/save/): lưu đồng bộ và giới hạn blocking.
-- Redis — [LASTSAVE](https://redis.io/docs/latest/commands/lastsave/): thời điểm lưu thành công gần nhất.
-- Redis — [INFO](https://redis.io/docs/latest/commands/info/): các trường quan sát `persistence`.
-- Redis — [CONFIG GET](https://redis.io/docs/latest/commands/config-get/), [CONFIG SET](https://redis.io/docs/latest/commands/config-set/), [CONFIG REWRITE](https://redis.io/docs/latest/commands/config-rewrite/): cấu hình runtime và lưu cấu hình.
-- Redis — [MISCONF error](https://redis.io/docs/latest/develop/reference/errors/common/misconf/): nguyên nhân lỗi ghi do RDB/AOF và cách chẩn đoán.
-- Redis — [redis.conf](https://github.com/redis/redis/blob/unstable/redis.conf): mô tả tùy chọn `save` và `stop-writes-on-bgsave-error`; kiểm tra phiên bản Redis thật thay vì dùng cấu hình `unstable` làm mặc định tuyệt đối.
+- Redis — [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/): snapshotting, copy-on-write, AOF, and durability limits.
+- Redis — [BGSAVE](https://redis.io/docs/latest/commands/bgsave/): background saving, `SCHEDULE`, and return status.
+- Redis — [SAVE](https://redis.io/docs/latest/commands/save/): synchronous saving and blocking limits.
+- Redis — [LASTSAVE](https://redis.io/docs/latest/commands/lastsave/): timestamp of most recent successful save.
+- Redis — [INFO](https://redis.io/docs/latest/commands/info/): `persistence` observability fields.
+- Redis — [CONFIG GET](https://redis.io/docs/latest/commands/config-get/), [CONFIG SET](https://redis.io/docs/latest/commands/config-set/), [CONFIG REWRITE](https://redis.io/docs/latest/commands/config-rewrite/): runtime config and persisting config.
+- Redis — [MISCONF error](https://redis.io/docs/latest/develop/reference/errors/common/misconf/): causes of RDB/AOF write errors and diagnostics.
+- Redis — [redis.conf](https://github.com/redis/redis/blob/unstable/redis.conf): descriptions of `save` and `stop-writes-on-bgsave-error`; inspect your real Redis version instead of treating `unstable` as absolute defaults.
 
-**Kết luận:** lịch tạo RDB trong Redis là **điều kiện kết hợp thời gian và số thay đổi**, không phải cron cố định hay bảo đảm mất dữ liệu tối đa bằng chính con số `seconds`. `BGSAVE` giúp Redis tạo snapshot nền nhưng phản hồi “started” chưa chứng minh hoàn tất; cần kiểm tra `INFO persistence`, `LASTSAVE` và log. Khi RDB thất bại, `stop-writes-on-bgsave-error yes` có thể chủ động chặn ghi để cảnh báo rủi ro — đó là tín hiệu phải điều tra, **không phải lý do mặc định để tắt bảo vệ**. Kiến trúc bền vững cần phối hợp RDB/AOF, backup/restore, giám sát từng node, kiểm soát tài nguyên và xử lý lỗi an toàn trong ứng dụng Java.
+**Conclusion:** RDB scheduling in Redis is a **combined condition of elapsed time and modification counts**, not a fixed cron or a guarantee limiting data loss to `seconds`. `BGSAVE` enables background snapshotting, yet a "started" reply does not prove completion; verify `INFO persistence`, `LASTSAVE`, and logs. When RDB fails, `stop-writes-on-bgsave-error yes` proactively blocks writes to warn of risk—this is an alert to investigate, **not a reason to blindly disable protection**. Durable architectures combine RDB/AOF, backup/restore, per-node monitoring, resource sizing, and safe error handling in Java applications.

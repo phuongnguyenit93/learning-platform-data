@@ -1,99 +1,99 @@
-# Build cô lập (hermetic build) và kiểm soát đầu vào bên ngoài
+# Hermetic Builds and Controlling External Inputs
 
-Một dự án Java có thể build thành công trên máy lập trình viên nhưng thất bại trên CI, hoặc tạo artifact khác dù mã nguồn không đổi. Nguyên nhân có thể đến từ JDK khác phiên bản, dependency được cập nhật ngầm, plugin khác nguồn, biến môi trường khác nhau, file cục bộ còn sót, thời gian hệ thống, công cụ native hoặc dịch vụ mạng thay đổi.
+A Java project can build successfully on a developer's machine yet fail on CI, or produce a different artifact even when the source code is unchanged. Causes can include a different JDK version, silently updated dependencies, plugins from different sources, differing environment variables, leftover local files, system time, native tools, or changing network services.
 
-**Hermetic build** (build cô lập) là cách tổ chức build sao cho kết quả chỉ phụ thuộc vào tập đầu vào đã được xác định và kiểm soát. Build không vô tình dựa vào trạng thái máy, dịch vụ bên ngoài hoặc dữ liệu không được khai báo. Khi cùng tập đầu vào và công cụ được sử dụng, build có thể tạo kết quả nhất quán và dễ tái lập hơn.
+A **hermetic build** (isolated build) is a way of structuring a build so that its output depends solely on an identified and controlled set of inputs. The build does not accidentally rely on machine state, external services, or undeclared data. When the same set of inputs and tools are used, the build yields more consistent and reproducible results.
 
-Với Gradle, để tiến gần tới một build hermetic, cần kiểm soát dependency, plugin, Gradle Wrapper, JDK/toolchain, cấu hình, biến môi trường, công cụ ngoài, file system và network access. Đồng thời, task cần khai báo đầy đủ input/output để Gradle hiểu dữ liệu nào ảnh hưởng kết quả.
+With Gradle, moving toward a hermetic build requires controlling dependencies, plugins, the Gradle Wrapper, JDK/toolchain, configuration, environment variables, external tools, filesystem access, and network access. At the same time, tasks must declare complete inputs/outputs so Gradle knows which data affects results.
 
-## 1. Hermetic build là gì?
+## 1. What Is a Hermetic Build?
 
-Một build được xem là hermetic khi quá trình tạo artifact chỉ đọc những đầu vào đã được xác định, không phụ thuộc ngầm vào trạng thái không được kiểm soát bên ngoài phạm vi build.
+A build is considered hermetic when artifact creation reads only specified inputs and does not implicitly depend on uncontrolled state outside the build scope.
 
 ```text
-Đầu vào đã kiểm soát
-  ├── Source code và resources
-  ├── Build scripts và plugin versions
-  ├── Dependency versions và metadata
-  ├── Gradle distribution và JDK/toolchain
-  ├── Compiler options và task configuration
-  ├── Environment values được khai báo
-  └── Công cụ ngoài đã pin phiên bản
+Controlled inputs
+  ├── Source code and resources
+  ├── Build scripts and plugin versions
+  ├── Dependency versions and metadata
+  ├── Gradle distribution and JDK/toolchain
+  ├── Compiler options and task configuration
+  ├── Declared environment values
+  └── Version-pinned external tools
              |
              v
        Hermetic build
              |
              v
-       Artifact đã xác định
+    Deterministic artifact
 ```
 
-Một build không hermetic có thể vô tình đọc:
+A non-hermetic build can accidentally read:
 
-- File cấu hình nằm trong thư mục home của developer.
-- Dependency có version động vừa được cập nhật trên repository.
-- Biến môi trường trên máy CI nhưng không được khai báo trong build.
-- Thời gian hiện tại hoặc timezone của máy.
-- Executable cài global có version khác nhau giữa các máy.
-- Nội dung tải từ URL `latest` trong lúc chạy task.
-- File output cũ còn nằm trong workspace.
+- Configuration files inside a developer's home directory.
+- Dependencies with dynamic versions recently updated in a repository.
+- Environment variables on a CI machine that are not declared in the build.
+- Current machine time or timezone.
+- Globally installed executables with different versions across machines.
+- Content downloaded from a `latest` URL during task execution.
+- Stale output files left in the workspace.
 
-Những yếu tố này có thể làm kết quả khác nhau mà người chạy không nhận ra nguyên nhân.
+These factors can make results differ without the runner realizing the cause.
 
-## 2. Phân biệt hermetic, deterministic và reproducible build
+## 2. Distinguishing Hermetic, Deterministic, and Reproducible Builds
 
-Ba thuật ngữ có liên quan nhưng mô tả các thuộc tính khác nhau.
+The three terms are related but describe distinct properties.
 
-| Khái niệm | Câu hỏi chính | Ý nghĩa |
+| Concept | Core Question | Meaning |
 |---|---|---|
-| Hermetic build | Build có dùng đầu vào ngoài danh sách đã kiểm soát không? | Cô lập build khỏi trạng thái và dịch vụ không được khai báo |
-| Deterministic build | Với cùng đầu vào, một lần chạy có luôn đưa ra cùng kết quả không? | Loại bỏ sự ngẫu nhiên hoặc phụ thuộc thời điểm trong hành vi build |
-| Reproducible build | Người khác có thể build lại từ cùng đầu vào và nhận cùng output không? | Kết quả có thể tái tạo, thường hướng tới artifact giống byte-for-byte |
+| Hermetic build | Does the build use inputs outside the controlled list? | Isolates the build from undeclared state and services |
+| Deterministic build | Given the same inputs, does a run always yield the same result? | Eliminates randomness or time-dependence in build behavior |
+| Reproducible build | Can someone else rebuild from the same inputs and get the same output? | Output can be recreated, typically aiming for byte-for-byte identical artifacts |
 
-Build hermetic tạo điều kiện cho reproducibility, nhưng không tự động bảo đảm artifact giống hệt byte-for-byte. Ví dụ, task vẫn ghi timestamp hiện tại vào JAR dù dependency và toolchain đã được pin. Khi đó đầu vào đã kiểm soát nhưng output vẫn thay đổi theo thời gian.
+A hermetic build creates favorable conditions for reproducibility, though it does not automatically guarantee byte-for-byte identical artifacts. For instance, a task might still write the current timestamp into a JAR even though dependencies and toolchain are pinned. In that case, inputs are controlled while output still varies with time.
 
-Ngược lại, hai lần build trên cùng một máy có thể tình cờ tạo cùng output dù build vẫn phụ thuộc vào một file local không được khai báo. Kết quả giống nhau trong vài lần chạy chưa chứng minh build hermetic.
+Conversely, two builds on the same machine might happen to produce the same output even though the build still relies on an undeclared local file. Identical results across a few runs do not prove a build is hermetic.
 
-Trong thực tế, nên hướng tới cả ba thuộc tính: xác định và cô lập đầu vào; làm cho task có hành vi xác định với những đầu vào đó; kiểm tra môi trường khác có thể tái tạo artifact tương ứng.
+In practice, aim for all three properties: identify and isolate inputs; make tasks behave deterministically with those inputs; verify another environment can recreate the corresponding artifact.
 
-## 3. Vì sao cần cô lập build?
+## 3. Why Isolate Builds?
 
-Hermetic build hữu ích trong nhiều tình huống:
+Hermetic builds help in many situations:
 
-- **CI đáng tin cậy:** build không phụ thuộc phần mềm hoặc file riêng trên một runner cụ thể.
-- **Tái lập lỗi:** có thể tạo lại điều kiện gây lỗi bằng cùng phiên bản dependency và toolchain.
-- **Bảo mật chuỗi cung ứng:** giảm khả năng build bị thay đổi bởi dependency hoặc script tải ngầm từ nguồn không được kiểm soát.
-- **Build cache chính xác:** cache chỉ an toàn khi các đầu vào ảnh hưởng output được mô tả đầy đủ.
-- **Phát hành có thể truy vết:** biết artifact được tạo từ commit, dependency, plugin, JDK và cấu hình nào.
-- **Phát triển nhóm:** máy developer và CI có môi trường gần nhau, giảm lỗi kiểu “máy tôi chạy được”.
-- **Kiểm toán:** có thể giải thích nguồn gốc và cách tạo artifact.
+- **Reliable CI:** builds do not depend on custom software or files on a specific runner.
+- **Bug reproduction:** failure conditions can be recreated with the same dependency and toolchain versions.
+- **Supply-chain security:** reduces the risk of builds being altered by dependencies or scripts silently fetched from uncontrolled sources.
+- **Accurate build cache:** caching is only safe when all inputs affecting output are fully described.
+- **Traceable releases:** know which commit, dependencies, plugins, JDK, and configuration produced the artifact.
+- **Team development:** developer machines and CI share close environments, reducing "works on my machine" errors.
+- **Auditing:** ability to explain an artifact's origin and how it was produced.
 
-Hermetic build đặc biệt quan trọng với thư viện, ứng dụng phát hành thường xuyên và hệ thống có yêu cầu tuân thủ. Những nguyên tắc cơ bản cũng hữu ích với project nhỏ: pin version, dùng Wrapper, khai báo task inputs và tránh đọc trạng thái máy tùy tiện.
+Hermetic builds are especially important for libraries, frequently released applications, and systems with compliance requirements. Basic principles also benefit small projects: pin versions, use a Wrapper, declare task inputs, and avoid reading arbitrary machine state.
 
-## 4. Kiểm kê các đầu vào bên ngoài
+## 4. Inventorying External Inputs
 
-Trước khi cô lập build, hãy liệt kê dữ liệu có thể ảnh hưởng kết quả. Với dự án Java/Gradle, có thể chia thành các nhóm:
+Before isolating a build, list data that can affect results. For Java/Gradle projects, these can be grouped into:
 
-| Nhóm đầu vào | Ví dụ | Cách kiểm soát |
+| Input Group | Example | How to Control |
 |---|---|---|
-| Build tool | Gradle distribution, plugin versions | Gradle Wrapper, version cố định, checksum |
-| Java toolchain | JDK vendor, version, implementation | Java toolchain và môi trường toolchain được quản lý |
-| Dependency | JAR, POM, Gradle Module Metadata | Version xác định, platform, locking, verification |
-| Repository | Maven Central, kho nội bộ, Maven local | Repository allowlist, mirror, content filters |
-| Environment | Biến môi trường, system/project properties | Cung cấp rõ ràng, khai báo task input khi ảnh hưởng output |
-| File system | File trong home, working directory, file tạm | Chỉ đọc file được khai báo, dùng project/build directory |
-| Network | HTTP API, URL `latest`, Git remote | Tải trước, pin dữ liệu, giới hạn network |
-| Công cụ ngoài | Docker, protoc, Node, native compiler | Pin version, checksum/image digest và đường dẫn tool |
-| Thời gian | Timestamp, timezone, ngày hiện tại | Cố định nguồn thời gian hoặc loại timestamp khỏi output |
-| Hệ điều hành | Locale, encoding, line ending, permissions | Chuẩn hóa môi trường và cách xử lý file |
-| Trạng thái cục bộ | Cache, output cũ, Maven local | Kiểm soát cache, workspace sạch, tránh nguồn không khai báo |
+| Build tool | Gradle distribution, plugin versions | Gradle Wrapper, explicit versions, checksums |
+| Java toolchain | JDK vendor, version, implementation | Java toolchain and managed toolchain environment |
+| Dependencies | JARs, POMs, Gradle Module Metadata | Explicit versions, platforms, locking, verification |
+| Repositories | Maven Central, internal repos, Maven local | Repository allowlist, mirrors, content filters |
+| Environment | Environment variables, system/project properties | Supply explicitly, declare task inputs when affecting output |
+| Filesystem | Files in home, working directory, temp files | Read only declared files, use project/build directories |
+| Network | HTTP APIs, `latest` URLs, Git remotes | Pre-fetch, pin data, restrict network |
+| External tools | Docker, `protoc`, Node, native compilers | Pin versions, checksums/image digests, and tool paths |
+| Time | Timestamps, timezone, current date | Fix time source or omit timestamps from output |
+| Operating system | Locale, encoding, line endings, permissions | Standardize environment and file handling |
+| Local state | Caches, stale outputs, Maven local | Control caches, clean workspaces, avoid undeclared sources |
 
-Một dữ liệu chỉ cần được đưa vào danh sách nếu nó thực sự ảnh hưởng cấu hình, task hoặc artifact. Khi task đọc dữ liệu bên ngoài, cần xác định dữ liệu đến từ đâu và có thể thay đổi giữa các lần chạy hay không.
+Data only needs to be listed if it actually affects configuration, tasks, or artifacts. When a task reads external data, identify where the data comes from and whether it can change between runs.
 
-## 5. Khóa phiên bản Gradle bằng Wrapper
+## 5. Locking the Gradle Version with the Wrapper
 
-Nếu mỗi developer cài một Gradle version khác nhau, hành vi build có thể khác do thay đổi trong Gradle, plugin API hoặc dependency resolution. Gradle Wrapper giúp project xác định distribution cần dùng.
+If every developer installs a different Gradle version, build behavior can vary due to changes in Gradle, plugin APIs, or dependency resolution. The Gradle Wrapper lets the project specify the exact distribution to use.
 
-Các file thường được commit:
+Files typically committed:
 
 ```text
 gradlew
@@ -102,34 +102,34 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ```
 
-Trong `gradle-wrapper.properties`:
+In `gradle-wrapper.properties`:
 
 ```properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-8.10.2-bin.zip
 # Add distributionSha256Sum with the official checksum for this distribution.
 ```
 
-Version `8.10.2` chỉ là ví dụ. Project cần chọn phiên bản phù hợp với plugin và JDK được hỗ trợ. Khi có checksum chính thức của distribution, khai báo `distributionSha256Sum` giúp Wrapper xác minh file tải về.
+Version `8.10.2` is only an example. The project must pick a version compatible with supported plugins and JDK. When the distribution's official checksum is available, declaring `distributionSha256Sum` lets the Wrapper verify the downloaded file.
 
-Chạy build qua Wrapper:
+Run builds via the Wrapper:
 
 ```bash
 ./gradlew build
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat build
 ```
 
-Wrapper không tự pin JDK, plugin hoặc dependency; đó là những đầu vào riêng cần được kiểm soát.
+The Wrapper does not automatically pin the JDK, plugins, or dependencies; those are separate inputs that must be controlled.
 
-## 6. Khóa plugin và build logic
+## 6. Locking Plugins and Build Logic
 
-Plugin Gradle có thể thêm task, thay đổi dependency resolution hoặc tác động cách đóng gói. Nếu plugin không có version rõ ràng hoặc được lấy từ repository không ổn định, build có thể thay đổi theo thời gian.
+Gradle plugins can add tasks, alter dependency resolution, or impact packaging. If a plugin lacks an explicit version or comes from an unstable repository, the build can change over time.
 
-Với plugin DSL, khai báo version cụ thể:
+With the plugins DSL, declare explicit versions:
 
 ```kotlin
 plugins {
@@ -138,7 +138,7 @@ plugins {
 }
 ```
 
-Có thể quản lý version ở settings:
+Versions can be managed in settings:
 
 ```kotlin
 pluginManagement {
@@ -152,33 +152,33 @@ pluginManagement {
 }
 ```
 
-Nếu sử dụng convention plugin trong `build-logic` hoặc `buildSrc`, cần quản lý version dependency của chính build logic. Không để build logic phụ thuộc plugin version động hoặc một JAR chỉ tồn tại trên máy developer.
+When using convention plugins in `build-logic` or `buildSrc`, manage dependency versions of the build logic itself. Do not let build logic depend on dynamic plugin versions or a JAR existing only on a developer's machine.
 
-Included build cũng là đầu vào của build. Nếu plugin được phát triển từ source trong cùng workspace, cần kiểm soát commit của source build và dependency mà nó sử dụng.
+Included builds are also build inputs. If a plugin is built from source in the same workspace, control the commit of that source build and the dependencies it consumes.
 
-## 7. Pin Java toolchain và compiler
+## 7. Pinning the Java Toolchain and Compiler
 
-Gradle Java toolchain giúp khai báo phiên bản Java cần dùng cho các task Java:
+Gradle Java toolchains let you declare the Java version required for Java tasks:
 
 ```kotlin
 java {
     toolchain {
         languageVersion.set(JavaLanguageVersion.of(21))
-        // Chỉ định vendor nếu chính sách yêu cầu.
+        // Specify vendor if required by policy.
         // vendor.set(JvmVendorSpec.ADOPTIUM)
     }
 }
 ```
 
-Toolchain giúp Gradle chọn JDK phù hợp cho compiler/test tasks. Để build nhất quán, cần quan tâm thêm:
+The toolchain lets Gradle select the right JDK for compiler/test tasks. For consistent builds, also consider:
 
-- Vendor và implementation nếu chúng ảnh hưởng kết quả hoặc chính sách runtime.
-- Nguồn cung cấp JDK trên CI và máy developer.
-- Cách toolchain được cài đặt hoặc tải xuống.
-- Phiên bản Java dùng để chạy Gradle, vì nó có thể khác toolchain dùng để compile.
-- Compiler options như `--release`, encoding và lint flags.
+- Vendor and implementation if they affect output or runtime policy.
+- Source providing JDKs on CI and developer machines.
+- How toolchains are installed or downloaded.
+- The Java version running Gradle itself, which may differ from the compilation toolchain.
+- Compiler options such as `--release`, encoding, and lint flags.
 
-Ví dụ:
+Example:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -187,24 +187,24 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-`languageVersion` giúp chọn toolchain, còn `options.release` xác định API/language target mà compiler dùng để biên dịch. Hai thuộc tính có vai trò liên quan nhưng không giống nhau.
+`languageVersion` selects the toolchain, whereas `options.release` defines the API/language target used by the compiler. These two properties have related but distinct roles.
 
-Nếu CI tự tải JDK, cần kiểm soát repository/toolchain resolver và version được tải. Nếu JDK đã được cài trong container image, hãy pin image bằng digest hoặc dùng image version bất biến.
+If CI downloads JDKs automatically, control the toolchain resolver/repository and downloaded version. If the JDK is pre-installed in a container image, pin the image by digest or use an immutable versioned image.
 
-## 8. Kiểm soát dependency và metadata
+## 8. Controlling Dependencies and Metadata
 
-Dependency là một nguồn biến động phổ biến. Tránh version động trong build cần tái lập:
+Dependencies are a common source of volatility. Avoid dynamic versions in builds needing reproducibility:
 
 ```groovy
-// Không ổn định cho build phát hành
+// Unstable for release builds
 implementation 'com.example:client:1.+'
 implementation 'com.example:client:latest.release'
 
-// Phiên bản cụ thể
+// Explicit version
 implementation 'com.example:client:1.4.2'
 ```
 
-Version cụ thể giảm việc dependency được nâng ngầm theo thời gian. Với nhiều thư viện có quan hệ phiên bản, dùng BOM hoặc Gradle platform để quản lý đồng bộ:
+Explicit versions reduce silent dependency upgrades over time. For multiple libraries sharing version relationships, use a BOM or Gradle platform for aligned management:
 
 ```kotlin
 dependencies {
@@ -213,11 +213,11 @@ dependencies {
 }
 ```
 
-Platform đưa constraints vào dependency graph. Nó không tự đảm bảo mọi artifact được giữ nguyên nếu không có lock hoặc policy tương ứng.
+A platform introduces constraints into the dependency graph. It does not by itself guarantee every artifact stays identical without locking or an equivalent policy.
 
-### Dependency locking
+### Dependency Locking
 
-Dependency locking ghi lại version thực tế được chọn cho các configuration đã bật locking:
+Dependency locking records the actual versions selected for configurations with locking enabled:
 
 ```kotlin
 dependencyLocking {
@@ -225,31 +225,31 @@ dependencyLocking {
 }
 ```
 
-Sau khi resolve các configuration cần thiết, có thể ghi lock state:
+After resolving the required configurations, write the lock state:
 
 ```bash
 ./gradlew build --write-locks
 ```
 
-Lockfile được quản lý trong version control giúp lần resolve sau dùng lại version đã chốt theo chính sách. Khi nâng BOM hoặc dependency, review diff của lockfile như một phần thay đổi mã nguồn.
+Lockfiles managed in version control ensure future resolutions reuse the approved versions per policy. When upgrading a BOM or dependency, review the lockfile diff as part of the source code change.
 
-### Dependency verification
+### Dependency Verification
 
-Gradle có thể kiểm tra checksum hoặc chữ ký của artifact theo metadata verification. Ví dụ tạo metadata checksum ban đầu:
+Gradle can check artifact checksums or signatures against verification metadata. For example, to generate initial checksum metadata:
 
 ```bash
 ./gradlew --write-verification-metadata sha256 help
 ```
 
-File `gradle/verification-metadata.xml` được tạo/cập nhật cần được kiểm tra và commit. Không coi checksum tự thu thập từ một nguồn chưa xác minh là bằng chứng nguồn đó đáng tin; cần xác nhận artifact và checksum theo quy trình của tổ chức.
+The created/updated `gradle/verification-metadata.xml` file must be reviewed and committed. Do not treat checksums collected automatically from an unverified source as proof that the source is trustworthy; verify artifacts and checksums according to organizational procedures.
 
-Locking trả lời “version nào đã được chọn?”, còn verification trả lời “artifact tải về có khớp metadata tin cậy không?”. Hai cơ chế bổ sung cho nhau.
+Locking answers "which version was selected?", while verification answers "does the downloaded artifact match trusted metadata?". Both mechanisms complement each other.
 
-## 9. Kiểm soát repository và tránh nguồn dependency ẩn
+## 9. Controlling Repositories and Avoiding Hidden Dependency Sources
 
-Một build có thể resolve dependency từ Maven Central, repository nội bộ, Maven local hoặc repository được thêm bởi plugin. Nếu mỗi máy dùng repository khác nhau, cùng tọa độ dependency có thể cho kết quả khác.
+A build can resolve dependencies from Maven Central, internal repositories, Maven local, or repositories added by plugins. If each machine uses different repositories, the same dependency coordinates can yield different results.
 
-Trong multi-project build, có thể quản lý repository tập trung trong settings:
+In multi-project builds, centralize repositories in settings:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -264,9 +264,9 @@ dependencyResolutionManagement {
 }
 ```
 
-Chọn repository có chủ đích và dùng content filters hoặc `exclusiveContent` để giới hạn namespace nội bộ. Tránh khai báo `mavenLocal()` trong build phát hành nếu không có lý do rõ ràng, vì Maven local repository là trạng thái riêng của từng máy và có thể chứa artifact chưa được publish chính thức.
+Choose repositories intentionally and use content filters or `exclusiveContent` to restrict internal namespaces. Avoid declaring `mavenLocal()` in release builds unless clearly justified, because the Maven local repository is machine-specific state and may hold artifacts that were never officially published.
 
-Với dependency từ file local, đặt file trong repository hoặc một vị trí được kiểm soát và khai báo rõ:
+For dependencies from local files, place files inside the repository or a controlled location and declare them explicitly:
 
 ```kotlin
 dependencies {
@@ -274,32 +274,32 @@ dependencies {
 }
 ```
 
-File local cần được quản lý trong version control hoặc cung cấp qua artifact store có version và checksum rõ ràng. Không tham chiếu đường dẫn tùy ý như `C:/Users/name/Desktop/client.jar`.
+Local files should be tracked in version control or supplied via an artifact store with clear versions and checksums. Do not reference arbitrary paths such as `C:/Users/name/Desktop/client.jar`.
 
-## 10. Offline mode: hữu ích nhưng chưa đủ để tạo hermetic build
+## 10. Offline Mode: Useful, Not Sufficient for a Hermetic Build
 
-Gradle hỗ trợ offline mode:
+Gradle supports offline mode:
 
 ```bash
 ./gradlew build --offline
 ```
 
-Ở chế độ này, Gradle chỉ sử dụng dependency đã có trong cache cục bộ; nếu thiếu artifact cần thiết, dependency resolution sẽ thất bại thay vì tải từ repository.
+In this mode, Gradle uses only dependencies already present in the local cache; if a required artifact is missing, dependency resolution fails instead of downloading from repositories.
 
-Offline mode hữu ích để kiểm tra build có thể resolve dependency từ dữ liệu đã cache hay không. Nhưng nó không tự chặn mọi network access trong build:
+Offline mode is useful for testing whether a build can resolve dependencies from cached data. However, it does not automatically block all network access during the build:
 
-- Custom task có thể gọi HTTP client trực tiếp.
-- Plugin có thể thực hiện network request trong code riêng.
-- Script có thể chạy `curl`, `git fetch` hoặc công cụ ngoài.
-- Process con có thể truy cập mạng mà Gradle không kiểm soát.
+- Custom tasks can invoke an HTTP client directly.
+- Plugins can make network requests in their own code.
+- Scripts can run `curl`, `git fetch`, or external tools.
+- Child processes can access the network outside Gradle's control.
 
-Vì vậy, offline mode là một lớp kiểm soát dependency resolution, không phải sandbox network hoàn chỉnh. Để kiểm tra hermeticity mạnh hơn, hãy chạy build trong container/VM hoặc sandbox có network policy chặn truy cập ngoài, sau khi dependency cần thiết đã được cung cấp.
+Therefore, offline mode is one layer of dependency resolution control, not a complete network sandbox. For stronger hermeticity verification, run the build inside a container/VM or sandbox with a network policy blocking outbound access once required dependencies have been provisioned.
 
-## 11. Kiểm soát network và dữ liệu tải từ bên ngoài
+## 11. Controlling Network Access and Externally Downloaded Data
 
-Một task tải schema, OpenAPI document, package hoặc dữ liệu cấu hình từ URL trong lúc build làm kết quả phụ thuộc trạng thái dịch vụ từ xa.
+A task downloading schemas, OpenAPI documents, packages, or config data from a URL during the build makes results depend on remote service state.
 
-Ví dụ thiết kế không ổn định:
+Unstable design example:
 
 ```groovy
 tasks.register('downloadSchema') {
@@ -313,24 +313,24 @@ tasks.register('downloadSchema') {
 }
 ```
 
-URL `latest` có thể trả nội dung khác ở lần build tiếp theo. Task cũng không khai báo remote content là input; Gradle khó biết khi nào output cần cập nhật hoặc cache còn hợp lệ.
+A `latest` URL can return different content on the next build. The task also fails to declare remote content as an input; Gradle cannot easily tell when output needs updating or whether the cache remains valid.
 
-Các cách cải thiện:
+Ways to improve:
 
-- Lấy dữ liệu trước build và đưa vào source-controlled input hoặc artifact repository có version.
-- Pin version hoặc commit/hash của dữ liệu từ xa.
-- Kiểm tra checksum/signature trước khi sử dụng.
-- Tách bước fetch có kiểm soát khỏi bước compile/package.
-- Đưa file đã tải vào task qua `@InputFile` hoặc `@InputFiles`.
-- Chặn network trong giai đoạn build chính để phát hiện truy cập ngoài không được khai báo.
+- Fetch data prior to the build and store it as source-controlled input or in a versioned artifact repository.
+- Pin the version or commit/hash of remote data.
+- Verify checksums/signatures before using.
+- Separate controlled fetching steps from compile/package steps.
+- Pass the downloaded file into tasks via `@InputFile` or `@InputFiles`.
+- Block network access during the main build phase to detect undeclared external fetches.
 
-Nếu bắt buộc phải tải dữ liệu, hãy coi quá trình tải là một bước riêng có nguồn, version, checksum, timeout và policy rõ ràng. Không để compiler task hoặc task đóng gói tự truy cập Internet.
+If downloading data is unavoidable, treat fetching as a separate step with an explicit source, version, checksum, timeout, and policy. Do not let compiler or packaging tasks reach out to the Internet on their own.
 
-## 12. Khai báo biến môi trường và project property thành task input
+## 12. Declaring Environment Variables and Project Properties as Task Inputs
 
-Biến môi trường là đầu vào bên ngoài nếu task đọc giá trị đó và dùng để tạo output. Nếu task lấy `BUILD_LABEL` nhưng không khai báo giá trị là input, Gradle có thể đánh giá output vẫn hợp lệ dù biến môi trường đã thay đổi.
+An environment variable is an external input if a task reads its value to produce output. If a task reads `BUILD_LABEL` without declaring the value as an input, Gradle may consider the output valid even after the environment variable changed.
 
-Ví dụ custom task với input tường minh:
+Example custom task with an explicit input:
 
 ```kotlin
 abstract class GenerateBuildInfo : DefaultTask() {
@@ -356,27 +356,27 @@ tasks.register<GenerateBuildInfo>("generateBuildInfo") {
 }
 ```
 
-`buildLabel` được đánh dấu `@Input`, nên giá trị lấy từ environment provider tham gia kiểm tra trạng thái task. Khi `BUILD_LABEL` đổi, Gradle có thể nhận ra input thay đổi và thực hiện lại task.
+`buildLabel` is annotated with `@Input`, so the value from the environment provider participates in task state checks. When `BUILD_LABEL` changes, Gradle detects the input change and re-executes the task.
 
-Nếu giá trị đến từ project property:
+If the value comes from a project property:
 
 ```bash
 ./gradlew generateBuildInfo -PbuildLabel=release-2026-11
 ```
 
-Có thể nối provider tương ứng vào property của task. Tránh đọc `System.getenv()` tùy tiện bên trong `@TaskAction` mà không mô tả nó trong input property.
+You can wire the corresponding provider into the task property. Avoid calling `System.getenv()` arbitrarily inside `@TaskAction` without modeling it as an input property.
 
-### Phân biệt cấu hình build và task input
+### Distinguishing Build Configuration from Task Inputs
 
-Một biến môi trường có thể được đọc trong configuration phase để quyết định task nào được đăng ký, hoặc được đọc trong task action để tạo output. Hai trường hợp cần được xử lý theo đúng API Gradle và yêu cầu configuration cache.
+An environment variable may be read during the configuration phase to decide which tasks to register, or read during a task action to generate output. Both cases must be handled according to Gradle APIs and configuration cache rules.
 
-Ưu tiên Provider API để lấy giá trị, truyền giá trị qua property có kiểu và tránh đọc global process state tùy tiện. Nếu một giá trị thay đổi task graph, nó là một phần của cấu hình build; nếu nó chỉ thay đổi output của task, khai báo nó là task input.
+Prefer the Provider API to read values, pass them through typed properties, and avoid accessing arbitrary global process state. If a value alters the task graph, it is part of build configuration; if it only changes task output, declare it as a task input.
 
-Không đưa secret vào file output hoặc log. Credentials dùng để xác thực thường không nên ảnh hưởng nội dung artifact; nếu task cần secret để truy cập dịch vụ, hãy cấp qua secret store và tránh cache hoặc ghi lại giá trị đó.
+Never put secrets into output files or logs. Authentication credentials should normally not affect artifact contents; if a task needs a secret to reach a service, supply it via a secret store and avoid caching or logging its value.
 
-## 13. Kiểm soát file system và working directory
+## 13. Controlling the Filesystem and Working Directory
 
-Build có thể vô tình phụ thuộc vào file nằm ngoài repository:
+A build can accidentally depend on files outside the repository:
 
 ```groovy
 tasks.register('readLocalConfig') {
@@ -387,9 +387,9 @@ tasks.register('readLocalConfig') {
 }
 ```
 
-Task này đọc file khác nhau trên mỗi máy. File đó không được khai báo là input, nên build không thể tái lập chỉ từ repository.
+This task reads a different file on every machine. That file is not declared as an input, so the build cannot be reproduced from the repository alone.
 
-Thay vào đó, đặt file cấu hình cần thiết trong project hoặc cung cấp qua property/input được xác định rõ:
+Instead, place needed config files inside the project or supply them via an explicitly defined property/input:
 
 ```kotlin
 abstract class ValidateConfig : DefaultTask() {
@@ -408,29 +408,29 @@ tasks.register<ValidateConfig>("validateConfig") {
 }
 ```
 
-Dùng `layout.projectDirectory`, `layout.buildDirectory` và Provider API để biểu diễn đường dẫn theo project thay vì ghép chuỗi tuyệt đối phụ thuộc máy. Tránh ghi output ra thư mục home, working directory hoặc thư mục dùng chung không được task sở hữu.
+Use `layout.projectDirectory`, `layout.buildDirectory`, and the Provider API to express paths relative to the project rather than concatenating machine-dependent absolute strings. Avoid writing outputs to the home directory, working directory, or shared directories not owned by the task.
 
-Đường dẫn tuyệt đối có thể xuất hiện trong log hoặc metadata nếu tool ghi chúng vào artifact. Với mục tiêu reproducible build, tránh nhúng đường dẫn workspace cụ thể vào output hoặc dùng cơ chế path normalization của công cụ.
+Absolute paths can appear in logs or metadata if tools write them into artifacts. For reproducible builds, avoid embedding specific workspace paths in output or use tool path-normalization mechanisms.
 
-## 14. Kiểm soát thời gian, locale, encoding và thứ tự file
+## 14. Controlling Time, Locale, Encoding, and File Ordering
 
-Một build có thể phụ thuộc vào thời gian hiện tại mà không nhận ra:
+A build can depend on the current time unintentionally:
 
 ```java
 String generatedAt = java.time.Instant.now().toString();
 ```
 
-Nếu giá trị này được ghi vào generated source hoặc resource, hai lần build cùng commit sẽ tạo output khác nhau. Những yếu tố khác cũng có thể gây khác biệt:
+If this value is written into generated source or resources, two builds of the same commit produce different outputs. Other factors can also cause divergence:
 
-- Timezone hệ thống.
-- Locale ảnh hưởng định dạng số/ngày hoặc sắp xếp chuỗi.
-- Default charset của JVM.
-- Line endings của file.
-- Thứ tự duyệt file từ filesystem.
-- Timestamp và metadata trong archive.
-- Quyền file hoặc owner được ghi vào package.
+- System timezone.
+- Locale affecting number/date formatting or string sorting.
+- Default JVM charset.
+- File line endings.
+- Filesystem file traversal order.
+- Timestamps and metadata in archives.
+- File permissions or ownership recorded in packages.
 
-Một số cách kiểm soát:
+Some control mechanisms:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -438,7 +438,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Sắp xếp danh sách file trước khi tạo output:
+Sort file lists before generating output:
 
 ```kotlin
 val sourceNames = fileTree("src/main/java")
@@ -447,7 +447,7 @@ val sourceNames = fileTree("src/main/java")
     .sorted()
 ```
 
-Với archive task, Gradle cung cấp thuộc tính hỗ trợ output có thứ tự và timestamp ổn định:
+For archive tasks, Gradle provides properties supporting ordered outputs and stable timestamps:
 
 ```groovy
 tasks.withType(AbstractArchiveTask).configureEach {
@@ -456,15 +456,15 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ```
 
-Kiểm tra Gradle version và loại archive task đang dùng; các thuộc tính này kiểm soát metadata/order của archive nhưng không loại bỏ mọi nguồn không xác định trong file bên trong.
+Check your Gradle version and archive task types; these properties control archive metadata/order, though they do not eliminate all non-determinism inside internal files.
 
-Nếu cần timestamp trong artifact, dùng giá trị được kiểm soát như build metadata đã cung cấp rõ ràng, hoặc cơ chế `SOURCE_DATE_EPOCH` khi tool đang sử dụng hỗ trợ. Không giả định mọi plugin tự hiểu biến này.
+If a timestamp is required in the artifact, use a controlled value such as explicitly provided build metadata, or the `SOURCE_DATE_EPOCH` convention when supported by the tools in use. Do not assume every plugin honors this variable automatically.
 
-## 15. Kiểm soát công cụ ngoài và process con
+## 15. Controlling External Tools and Child Processes
 
-Task có thể gọi `docker`, `protoc`, `node`, `npm`, `git`, compiler native hoặc shell script. Nếu chỉ dựa vào tên executable trong `PATH`, máy khác có thể chạy một phiên bản khác.
+Tasks can invoke `docker`, `protoc`, `node`, `npm`, `git`, native compilers, or shell scripts. Relying solely on executable names in `PATH` allows different machines to run different versions.
 
-Ví dụ rủi ro:
+Risky example:
 
 ```groovy
 tasks.register('generateProto', Exec) {
@@ -472,57 +472,57 @@ tasks.register('generateProto', Exec) {
 }
 ```
 
-Lệnh trên phụ thuộc executable `protoc` nào xuất hiện đầu tiên trong `PATH`. Phiên bản có thể khác giữa developer và CI.
+This command depends on whichever `protoc` executable appears first in `PATH`. Versions can differ between developer machines and CI.
 
-Để kiểm soát:
+To control this:
 
-- Dùng plugin hoặc toolchain chuyên dụng có version xác định nếu có.
-- Pin version của tool và nguồn phân phối.
-- Xác minh checksum của binary hoặc container image.
-- Đưa executable vào môi trường build đã pin, ví dụ container image theo digest.
-- Khai báo binary, input files, options và output directories của task.
-- Tránh gọi `git describe` hoặc đọc trạng thái working tree nếu giá trị đó không được đưa vào build metadata một cách tường minh.
+- Use dedicated plugins or toolchains with fixed versions when available.
+- Pin tool versions and distribution sources.
+- Verify checksums of binaries or container images.
+- Bake executables into a pinned build environment, such as a container image referenced by digest.
+- Declare task binaries, input files, options, and output directories.
+- Avoid invoking `git describe` or reading working tree state unless that value is intentionally part of build metadata.
 
-`Exec` task phù hợp cho một số thao tác đơn giản, nhưng với task quan trọng cần cân nhắc custom task type có property input/output đầy đủ. Gradle cần biết cả phiên bản tool và dữ liệu mà tool đọc để đánh giá output đúng.
+The `Exec` task suits simple actions, while critical tasks should consider custom task types with complete input/output properties. Gradle needs to know both the tool version and the data the tool reads to evaluate outputs accurately.
 
-## 16. Container và sandbox cho build
+## 16. Containers and Sandboxing for Builds
 
-Container image có thể cung cấp môi trường thống nhất: hệ điều hành, JDK, công cụ native và một số thiết lập. Ví dụ CI có thể chạy build trong image đã pin:
+Container images can provide a consistent environment: OS, JDK, native tools, and base settings. For example, CI can run builds inside a pinned image:
 
 ```text
 registry.example.com/build/java21-gradle:2026.11@sha256:<image-digest>
 ```
 
-Dùng digest giúp tham chiếu nội dung image cụ thể; tag như `latest` có thể trỏ tới image khác theo thời gian. Image cần được build, scan và quản lý version như một đầu vào của build.
+Using a digest references specific image content; tags like `latest` can point to different images over time. Images should be built, scanned, and versioned as build inputs.
 
-Container một mình chưa chắc tạo ra hermetic build. Container vẫn có thể:
+A container alone does not guarantee a hermetic build. A container can still:
 
-- Truy cập Internet và tải dependency mới.
-- Mount thư mục host chứa file không được kiểm soát.
-- Đọc biến môi trường khác nhau từ runner.
-- Dùng volume cache có trạng thái cũ.
-- Gọi dịch vụ ngoài qua network.
-- Ghi output phụ thuộc thời gian hoặc thứ tự file.
+- Access the Internet and download new dependencies.
+- Mount host directories containing uncontrolled files.
+- Read differing environment variables from the runner.
+- Reuse volume caches holding stale state.
+- Call external services over the network.
+- Write outputs dependent on time or file order.
 
-Sandbox chặt hơn còn kiểm soát filesystem mount, network access, environment variables, process permissions và toolchain. Trong giai đoạn build chính, có thể cho phép đọc source, toolchain và dependency cache đã chuẩn bị, đồng thời chặn network hoặc truy cập thư mục host không cần thiết.
+Stricter sandboxing also controls filesystem mounts, network access, environment variables, process permissions, and toolchains. During the main build phase, you can allow reading source, toolchains, and pre-populated dependency caches while blocking outbound network and unnecessary host directories.
 
-### Chuẩn bị dependency trước khi chạy sandbox offline
+### Preparing Dependencies Before Running an Offline Sandbox
 
-Một quy trình thường dùng:
+A common workflow:
 
-1. Resolve và tải dependency/plugin cần thiết trong bước chuẩn bị có kiểm soát.
-2. Lưu dependency cache hoặc mirror đã xác minh.
-3. Khởi chạy build trong môi trường có network access bị giới hạn.
-4. Chạy Gradle với `--offline` để dependency resolution không truy cập repository.
-5. Kiểm tra task/plugin/custom scripts không tạo network request ngoài cơ chế dependency resolution.
+1. Resolve and download required dependencies/plugins in a controlled preparation step.
+2. Save the dependency cache or verified mirror.
+3. Launch the build in an environment with restricted network access.
+4. Run Gradle with `--offline` so dependency resolution does not query repositories.
+5. Verify tasks/plugins/custom scripts do not make network requests outside dependency resolution.
 
-Nếu dependency chưa có trong cache, build offline sẽ thất bại. Đó là tín hiệu đầu vào chưa được chuẩn bị đầy đủ, không phải lý do để âm thầm bật lại network trong bước build phát hành.
+If a dependency is missing from the cache, the offline build fails. That is a signal that inputs were not fully provisioned, not a reason to silently re-enable network access in the release build step.
 
-## 17. Build cache và hermeticity
+## 17. Build Cache and Hermeticity
 
-Gradle build cache lưu output của task để tái sử dụng khi task có cùng input theo cache key. Điều này tăng tốc build, nhưng cache chỉ đáng tin khi task khai báo đủ input/output và action tạo kết quả xác định.
+The Gradle build cache stores task outputs to reuse when tasks have identical inputs per cache key. This speeds up builds, yet caching is only reliable when tasks declare complete inputs/outputs and actions are deterministic.
 
-Ví dụ task có lỗi vì đọc đầu vào ẩn:
+Example of a buggy task reading hidden inputs:
 
 ```kotlin
 abstract class GenerateVersionFile : DefaultTask() {
@@ -531,82 +531,82 @@ abstract class GenerateVersionFile : DefaultTask() {
 
     @TaskAction
     fun generate() {
-        // Không tốt: giá trị này chưa được khai báo là input.
+        // Bad: this value is not declared as an input.
         val version = System.getenv("APP_VERSION") ?: "local"
         outputFile.get().asFile.writeText("version=" + version + "\n")
     }
 }
 ```
 
-Nếu `APP_VERSION` đổi nhưng Gradle không biết đó là input, task có thể bị coi là `UP-TO-DATE` hoặc output cache được tái sử dụng không phù hợp.
+If `APP_VERSION` changes without Gradle knowing it is an input, the task may be marked `UP-TO-DATE` or reuse an inappropriate cached output.
 
-Sửa bằng cách chuyển giá trị thành property `@Input` như ví dụ ở phần trước. Khi task input được khai báo đầy đủ, Gradle có thể tính trạng thái/cache key dựa trên dữ liệu đó.
+Fix this by making the value an `@Input` property as shown earlier. Once task inputs are fully declared, Gradle can compute task state/cache keys from that data.
 
-Hermeticity và build cache không đồng nghĩa:
+Hermeticity and build cache are not synonymous:
 
-- Hermeticity kiểm soát nguồn dữ liệu mà build được phép sử dụng.
-- Build cache tái sử dụng output dựa trên input đã khai báo.
-- Task không hermetic có thể làm cache trả output sai nếu input ẩn không nằm trong cache key.
-- Tắt cache không làm task tự trở nên hermetic; nó chỉ buộc thực thi action thay vì tái sử dụng output cache.
+- Hermeticity controls which data sources a build is permitted to use.
+- Build cache reuses outputs based on declared inputs.
+- Non-hermetic tasks can cause the cache to return wrong outputs if hidden inputs are missing from the cache key.
+- Disabling the cache does not make a task hermetic; it only forces the action to execute instead of reusing cached outputs.
 
-Với remote build cache, chỉ dùng cache server có quyền truy cập và nguồn gốc đáng tin cậy. Output được cache có thể trở thành đầu vào của build khác, vì vậy cần kiểm soát ai có quyền ghi và đọc cache.
+For remote build caches, only use cache servers with controlled access and trustworthy provenance. Cached outputs can become inputs to other builds, so control who has write and read access.
 
-## 18. Configuration cache và tính cô lập
+## 18. Configuration Cache and Isolation
 
-Gradle Configuration Cache lưu kết quả cấu hình build để lần chạy sau có thể bỏ qua một phần configuration phase. Nó không phải dependency cache hoặc build cache.
+The Gradle Configuration Cache stores build configuration results so later runs can skip part of the configuration phase. It is neither the dependency cache nor the build cache.
 
-Configuration cache hoạt động tốt hơn khi build logic dùng Provider API, tránh truy cập global state tùy tiện và không giữ các đối tượng Gradle không được hỗ trợ trong task action. Ví dụ, truyền giá trị qua task property thay vì để task action truy cập trực tiếp `Project` hoặc đọc environment rải rác.
+Configuration cache works best when build logic uses the Provider API, avoids arbitrary global state access, and does not capture unsupported Gradle objects inside task actions. For example, pass values via task properties instead of having task actions access `Project` directly or read environment variables arbitrarily.
 
-Có thể thử kiểm tra:
+You can test this with:
 
 ```bash
 ./gradlew build --configuration-cache
 ```
 
-Nếu build logic không tương thích, Gradle có thể báo những vị trí cần sửa. Configuration cache giúp kiểm soát và tăng tốc configuration; bật nó không chứng minh build hermetic hoặc reproducible.
+If build logic is incompatible, Gradle reports locations to fix. Configuration cache helps enforce discipline and speed up configuration; enabling it does not prove a build is hermetic or reproducible.
 
-Cũng cần phân biệt hermetic build với Gradle Isolated Projects. Isolated Projects liên quan tới cô lập cấu hình giữa các project trong multi-project build và khả năng cấu hình song song; nó không thay thế việc pin dependency, toolchain, environment hoặc chặn network.
+Also distinguish hermetic builds from Gradle Isolated Projects. Isolated Projects deals with isolating configuration between subprojects in multi-project builds and enabling parallel configuration; it does not replace pinning dependencies, toolchains, environment, or restricting network access.
 
-## 19. Kiểm chứng build có thực sự cô lập
+## 19. Verifying That a Build Is Actually Isolated
 
-Không thể kết luận build hermetic chỉ bằng cách đọc một file build script. Cần thử build trong môi trường sạch và quan sát các nguồn đầu vào.
+You cannot conclude a build is hermetic merely by reading a build script. Test the build in clean environments and observe input sources.
 
-### Mức 1: môi trường mới
+### Level 1: Fresh Environment
 
-- Dùng checkout sạch của commit cần kiểm tra.
-- Dùng Gradle Wrapper và JDK/toolchain đã xác định.
-- Không dùng Maven local hoặc file riêng trong home.
-- Không restore build output cũ không được kiểm soát.
+- Use a clean checkout of the commit under test.
+- Use the defined Gradle Wrapper and JDK/toolchain.
+- Do not use Maven local or personal files in home.
+- Do not restore uncontrolled stale build outputs.
 
-### Mức 2: offline dependency resolution
+### Level 2: Offline Dependency Resolution
 
 ```bash
 ./gradlew clean build --offline
 ```
 
-Lệnh này xác nhận dependency cần thiết có sẵn trong cache và Gradle không cần truy cập repository trong quá trình resolve. Nó chưa chứng minh custom task hoặc process con không truy cập mạng.
+This command confirms required dependencies are present in the cache and Gradle needs no repository access during resolution. It does not prove custom tasks or child processes avoid the network.
 
-### Mức 3: sandbox/network restriction
+### Level 3: Sandbox/Network Restriction
 
-Chạy build trong container hoặc runner không có quyền truy cập Internet, chỉ mount các thư mục cần thiết. Nếu build thất bại vì cố tải dữ liệu hoặc đọc file host, đó là dấu hiệu có input bên ngoài chưa được kiểm soát.
+Run the build in a container or runner without Internet access, mounting only required directories. If the build fails attempting to fetch data or read host files, that indicates uncontrolled external inputs.
 
-### Mức 4: build hai lần từ môi trường độc lập
+### Level 4: Two Independent Builds
 
-Tạo hai workspace sạch, cùng commit và cùng bộ tool/dependency. So sánh artifact:
+Create two clean workspaces with the same commit and identical tools/dependencies. Compare artifacts:
 
 ```bash
 sha256sum build/libs/application.jar
 ```
 
-Nếu checksum khác, điều tra timestamp, thứ tự entry, generated metadata, đường dẫn tuyệt đối, compiler/tool version hoặc dữ liệu môi trường. Nếu checksum giống nhau, đó là bằng chứng tốt hơn về reproducibility trong điều kiện đã thử, nhưng không chứng minh mọi môi trường và mọi input đều đã được kiểm soát.
+If checksums differ, investigate timestamps, entry order, generated metadata, absolute paths, compiler/tool versions, or environment data. Matching checksums provide stronger evidence of reproducibility under the tested conditions, though they do not prove every environment and every input are controlled.
 
-### Mức 5: kiểm tra nguồn gốc
+### Level 5: Provenance Inspection
 
-Lưu lại commit, Gradle version, JDK vendor/version, plugin versions, lockfiles, verification metadata, container digest và checksum artifact. Thông tin này giúp người khác tái tạo và kiểm tra nguồn gốc build.
+Record the commit, Gradle version, JDK vendor/version, plugin versions, lockfiles, verification metadata, container digest, and artifact checksum. This lets others recreate and verify the build's origin.
 
-## 20. Ví dụ cấu hình một build Java có đầu vào rõ ràng
+## 20. Example Configuration of a Java Build with Explicit Inputs
 
-Ví dụ dưới đây kết hợp một số cơ chế thường dùng. Version cụ thể cần được chọn theo compatibility matrix của project.
+The example below combines several common mechanisms. Specific versions must be chosen based on the project's compatibility matrix.
 
 ```kotlin
 plugins {
@@ -646,22 +646,22 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ```
 
-Cùng với cấu hình này, project cần:
+Along with this configuration, the project must:
 
-- Commit Gradle Wrapper và khai báo checksum distribution phù hợp.
-- Pin plugin version nếu dùng plugin bên ngoài.
-- Tạo, review và commit dependency lockfiles.
-- Tạo và review dependency verification metadata.
-- Cấp JDK 21 từ nguồn toolchain được kiểm soát.
-- Tránh task đọc file ngoài repository hoặc tải dữ liệu `latest`.
-- Khai báo input/output cho custom task.
-- Chạy build trong môi trường CI được pin và giới hạn network.
+- Commit the Gradle Wrapper and declare the appropriate distribution checksum.
+- Pin plugin versions if external plugins are used.
+- Generate, review, and commit dependency lockfiles.
+- Generate and review dependency verification metadata.
+- Provide JDK 21 from a controlled toolchain source.
+- Avoid tasks reading files outside the repository or fetching `latest` data.
+- Declare inputs/outputs for custom tasks.
+- Run builds in a pinned, network-restricted CI environment.
 
-Một đoạn build script tốt là một phần của hermetic build; môi trường và cách pipeline thực thi cũng cần được kiểm soát.
+A clean build script is one part of a hermetic build; the environment and how the pipeline executes it must also be controlled.
 
-## 21. Thiết kế quy trình CI cho build cô lập
+## 21. Designing a CI Pipeline for Hermetic Builds
 
-Một pipeline có thể chia thành các giai đoạn:
+A pipeline can be divided into stages:
 
 ```mermaid
 flowchart TD
@@ -673,36 +673,36 @@ flowchart TD
     F --> G[Publish immutable artifact]
 ```
 
-Một số nguyên tắc:
+Some principles:
 
-1. **Checkout commit xác định:** không build từ branch có thể thay đổi giữa các bước.
-2. **Pin môi trường:** dùng image digest, Wrapper, JDK/toolchain và tool versions xác định.
-3. **Resolve từ nguồn được duyệt:** dùng repository mirror và dependency verification.
-4. **Không cập nhật dependency ngầm:** tránh dynamic version hoặc snapshot trong build phát hành nếu chưa có quy trình kiểm soát.
-5. **Giới hạn network:** sau khi chuẩn bị đầu vào, chặn network trong bước compile/package nếu quy trình cho phép.
-6. **Không tái sử dụng workspace không kiểm soát:** cache chỉ giữ dữ liệu có cơ chế key và ownership rõ.
-7. **Kiểm tra artifact:** tạo checksum, metadata build và kiểm tra nội dung cần thiết.
-8. **Publish artifact bất biến:** không ghi đè release version đã công bố.
+1. **Check out an exact commit:** do not build from a branch that can move between steps.
+2. **Pin the environment:** use image digests, Wrapper, JDK/toolchain, and fixed tool versions.
+3. **Resolve from approved sources:** use repository mirrors and dependency verification.
+4. **Prevent silent dependency updates:** avoid dynamic versions or snapshots in release builds unless governed by a controlled workflow.
+5. **Restrict network:** after provisioning inputs, block network access during compile/package if the workflow allows.
+6. **Avoid uncontrolled workspace reuse:** caches should only retain data with clear keys and ownership.
+7. **Inspect artifacts:** generate checksums, build metadata, and inspect needed contents.
+8. **Publish immutable artifacts:** do not overwrite already-published release versions.
 
-Nếu CI cần upload kết quả, publish nên là bước tách biệt có credentials tối thiểu. Credentials không nên được cấp cho task compile/test không cần quyền ghi repository.
+If CI must upload results, publishing should be a separate step with minimal credentials. Credentials should not be exposed to compile/test tasks that do not need repository write access.
 
-## 22. Chẩn đoán khi build local và CI khác nhau
+## 22. Diagnosing Differences Between Local and CI Builds
 
-Khi cùng commit nhưng hai môi trường tạo kết quả khác, hãy so sánh đầu vào theo nhóm:
+When the same commit produces different results in two environments, compare inputs by group:
 
-| Dấu hiệu | Đầu vào cần kiểm tra |
+| Symptom | Inputs to Inspect |
 |---|---|
-| Compile error chỉ trên CI | JDK/toolchain, compiler options, environment, dependency resolution |
-| Test pass local nhưng fail CI | Timezone, locale, service ngoài, port, dữ liệu test và thứ tự thực thi |
-| Artifact khác checksum | Timestamp, archive ordering, generated metadata, compiler/tool versions, absolute paths |
-| Dependency khác version | Lockfiles, dynamic versions, repository order, metadata cache, platform/constraints |
-| Task `UP-TO-DATE` dù output đáng lẽ đổi | Task input khai báo thiếu, file/environment input bị ẩn |
-| Build offline thất bại | Dependency/plugin/tool chưa được cache hoặc task đang tải dữ liệu ngoài |
-| Build chỉ chạy được trên máy developer | File trong home, Maven local, executable trong PATH hoặc credentials riêng |
-| Build cache trả output không đúng | Task input/output không đầy đủ hoặc cache server không đáng tin |
-| Plugin resolution khác nhau | Plugin versions, plugin repositories và settings configuration |
+| Compile error only on CI | JDK/toolchain, compiler options, environment, dependency resolution |
+| Tests pass locally, fail on CI | Timezone, locale, external services, ports, test data, and execution order |
+| Artifacts have different checksums | Timestamps, archive ordering, generated metadata, compiler/tool versions, absolute paths |
+| Different dependency versions | Lockfiles, dynamic versions, repository order, metadata cache, platforms/constraints |
+| Task `UP-TO-DATE` though output should change | Under-declared task inputs, hidden file/environment inputs |
+| Offline build fails | Uncached dependency/plugin/tool or task downloading external data |
+| Build works only on developer machine | Files in home, Maven local, executables in PATH, or private credentials |
+| Build cache returns wrong output | Incomplete task inputs/outputs or untrusted cache server |
+| Plugin resolution differs | Plugin versions, plugin repositories, and settings configuration |
 
-Các lệnh hỗ trợ:
+Helpful commands:
 
 ```bash
 ./gradlew --version
@@ -712,59 +712,59 @@ Các lệnh hỗ trợ:
 ./gradlew build --configuration-cache
 ```
 
-Đừng vội xóa mọi cache khi gặp khác biệt. Trước tiên ghi lại version và graph đang được resolve; xóa cache có thể làm biến mất bằng chứng về trạng thái đã gây lỗi. Sau đó mới thử clean hoặc chạy trong workspace mới để phân biệt output cũ với input không ổn định.
+Do not rush to wipe all caches when encountering a difference. First record the resolved versions and graph; wiping caches can erase evidence of the state that caused the error. Only then test clean builds or fresh workspaces to separate stale output from unstable inputs.
 
-## 23. Các mức độ cô lập và cách triển khai thực tế
+## 23. Levels of Isolation and Practical Rollout
 
-Không phải mọi dự án đều cần sandbox nghiêm ngặt ngay từ đầu. Có thể nâng mức kiểm soát theo nhu cầu:
+Not every project needs a strict sandbox from day one. Controls can be raised incrementally:
 
-| Mức | Thực hành | Giá trị mang lại |
+| Level | Practices | Value Delivered |
 |---|---|---|
-| Cơ bản | Wrapper, version cụ thể, toolchain, encoding | Giảm khác biệt giữa máy |
-| Có kiểm soát dependency | Platform/BOM, locking, verification, repository policy | Dependency graph và artifact rõ nguồn |
-| Task-aware | Khai báo đầy đủ input/output, bỏ file/env ẩn | Incremental build và cache chính xác hơn |
-| Môi trường cố định | Container image digest, tool versions, workspace sạch | Giảm khác biệt môi trường |
-| Network-restricted | Chuẩn bị dependency trước, build offline trong sandbox | Phát hiện và ngăn truy cập mạng ngoài dự kiến |
-| Reproducibility verification | Build độc lập hai lần, so checksum và provenance | Có bằng chứng artifact tái tạo được |
+| Basic | Wrapper, explicit versions, toolchain, encoding | Reduces differences across machines |
+| Dependency-controlled | Platform/BOM, locking, verification, repository policy | Clear dependency graph and artifact provenance |
+| Task-aware | Complete input/output declarations, remove hidden files/env | More accurate incremental builds and caching |
+| Pinned environment | Container image digest, tool versions, clean workspace | Reduces environmental variance |
+| Network-restricted | Pre-fetch dependencies, build offline in sandbox | Detects and blocks unexpected network calls |
+| Reproducibility verification | Two independent builds, compare checksums and provenance | Evidence that artifacts can be recreated |
 
-Có thể bắt đầu bằng những thay đổi ít tốn công nhưng có tác động lớn: commit Wrapper, pin plugin/dependency, dùng Java toolchain, khai báo task input/output và loại `mavenLocal()` khỏi build phát hành. Sau đó mới bổ sung container digest, network sandbox và kiểm chứng byte-for-byte.
+Start with low-effort, high-impact changes: commit the Wrapper, pin plugins/dependencies, use a Java toolchain, declare task inputs/outputs, and remove `mavenLocal()` from release builds. Then add container digests, network sandboxing, and byte-for-byte checks.
 
-## 24. Những nhầm lẫn thường gặp
+## 24. Common Confusions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Confusion | Accurate Understanding |
 |---|---|
-| Dùng Gradle Wrapper là build đã hermetic | Wrapper chỉ pin Gradle distribution; JDK, plugin, dependency, environment và network vẫn cần kiểm soát. |
-| Chạy `--offline` là chặn toàn bộ network | Offline mode ảnh hưởng dependency resolution của Gradle; custom task và process con vẫn có thể truy cập mạng. |
-| Dùng container là đủ | Container vẫn có thể dùng network, mount file host và nhận environment thay đổi. |
-| Pin dependency version bảo đảm artifact không đổi | Cùng version có thể bị thay nội dung ở repository không tuân thủ immutability; cần verification và nguồn tin cậy. |
-| Dependency locking thay thế dependency verification | Locking chốt version được chọn; verification kiểm tra nội dung artifact. |
-| Build cache làm build hermetic | Cache dựa vào input khai báo; input ẩn có thể khiến cache trả output sai. |
-| `clean` làm mọi đầu vào trở nên xác định | Clean xóa build output; nó không pin toolchain, dependency hoặc network data. |
-| Hai checksum giống nhau chứng minh build luôn reproducible | Chỉ chứng minh hai artifact trong hai lần thử cụ thể giống byte; cần xác định phạm vi môi trường và đầu vào đã thử. |
-| Cùng source commit luôn tạo cùng output | Plugin, dependency, JDK, environment, timestamp và công cụ ngoài có thể khác. |
-| Mọi biến môi trường đều cần đưa vào mọi task | Chỉ giá trị thực sự ảnh hưởng cấu hình hoặc output mới cần khai báo ở phạm vi tương ứng. |
+| Using Gradle Wrapper makes the build hermetic | The Wrapper only pins the Gradle distribution; JDK, plugins, dependencies, environment, and network still need control. |
+| Running `--offline` blocks all network | Offline mode affects Gradle's dependency resolution; custom tasks and child processes can still access the network. |
+| Using a container is enough | Containers can still use the network, mount host files, and receive changing environment variables. |
+| Pinning dependency versions guarantees unchanged artifacts | The same version can be replaced in repositories lacking immutability; verification and trusted sources are needed. |
+| Dependency locking replaces dependency verification | Locking pins selected versions; verification checks artifact content. |
+| Build cache makes builds hermetic | Caching relies on declared inputs; hidden inputs can cause stale outputs to be returned. |
+| `clean` makes all inputs deterministic | Clean deletes build outputs; it does not pin toolchains, dependencies, or network data. |
+| Two matching checksums prove the build is always reproducible | It only proves those two specific builds matched bytes; the tested environment and input scope must be defined. |
+| Same source commit always yields same output | Plugins, dependencies, JDK, environment, timestamps, and external tools can differ. |
+| Every environment variable must be passed to every task | Only values actually affecting configuration or output need declaring in the relevant scope. |
 
-## 25. Quy trình xây dựng hermetic build cho một dự án Java
+## 25. Steps to Build Hermetic Builds for a Java Project
 
-Có thể triển khai theo thứ tự sau:
+Implement in this order:
 
-1. **Lập danh sách đầu vào:** source, resources, settings/build scripts, plugin, dependency, toolchain, environment, file system, network và tool ngoài.
-2. **Pin build tool:** commit Wrapper, cố định Gradle version và xác minh distribution checksum.
-3. **Pin plugin và JDK:** dùng plugin version rõ ràng, Java toolchain và nguồn cung cấp toolchain được kiểm soát.
-4. **Ổn định dependency:** dùng version cụ thể, platform/BOM, dependency locking và verification metadata.
-5. **Giới hạn repository:** dùng nguồn được duyệt, mirror nội bộ, content filters và tránh dependency từ local machine.
-6. **Khai báo task input/output:** mọi file, property, environment value và tool ảnh hưởng output phải được mô tả.
-7. **Loại bỏ network ẩn:** tải dữ liệu trước, pin version/hash và không gọi URL `latest` trong task build chính.
-8. **Chuẩn hóa môi trường:** encoding, locale, timezone, filesystem path, container image và công cụ native.
-9. **Kiểm soát output:** archive order/timestamps, generated files, workspace và staging directory.
-10. **Thử offline và sandbox:** chạy build với dependency đã chuẩn bị và network policy giới hạn.
-11. **So sánh artifact độc lập:** build từ hai workspace sạch và so checksum.
-12. **Ghi provenance:** lưu commit, toolchain, dependency locks, verification metadata, image digest và artifact checksum.
+1. **Inventory inputs:** source, resources, settings/build scripts, plugins, dependencies, toolchain, environment, filesystem, network, and external tools.
+2. **Pin the build tool:** commit the Wrapper, pin Gradle version, and verify distribution checksum.
+3. **Pin plugins and JDK:** use explicit plugin versions, Java toolchain, and controlled toolchain provisioning.
+4. **Stabilize dependencies:** use explicit versions, platforms/BOMs, dependency locking, and verification metadata.
+5. **Restrict repositories:** use approved sources, internal mirrors, content filters, and avoid local-machine dependencies.
+6. **Declare task inputs/outputs:** every file, property, environment value, and tool affecting output must be described.
+7. **Eliminate hidden network access:** pre-fetch data, pin versions/hashes, and avoid `latest` URLs in main build tasks.
+8. **Standardize the environment:** encoding, locale, timezone, filesystem paths, container image, and native tools.
+9. **Control outputs:** archive order/timestamps, generated files, workspace, and staging directories.
+10. **Test offline and sandboxed:** build with pre-fetched dependencies and restricted network policy.
+11. **Compare artifacts independently:** build from two clean workspaces and compare checksums.
+12. **Record provenance:** save commit, toolchain, dependency locks, verification metadata, image digest, and artifact checksum.
 
-Không cần giải quyết tất cả trong một lần. Hãy bắt đầu từ nguồn đầu vào gây khác biệt thực tế nhất, sau đó mở rộng phạm vi kiểm soát.
+You do not need to solve everything at once. Start with the input source causing the greatest practical differences, then expand control coverage.
 
-## 26. Nguyên tắc cần ghi nhớ
+## 26. Principles to Remember
 
-Hermetic build bảo đảm quá trình build chỉ sử dụng những đầu vào đã xác định và kiểm soát. Muốn đạt điều đó, cần pin Gradle Wrapper, plugin, JDK/toolchain, dependency và công cụ ngoài; quản lý repository và credentials; khai báo rõ file, property và environment values mà task đọc; loại bỏ network request và trạng thái máy không được kiểm soát.
+A hermetic build ensures the build process uses only identified and controlled inputs. Achieving this requires pinning the Gradle Wrapper, plugins, JDK/toolchain, dependencies, and external tools; managing repositories and credentials; explicitly declaring files, properties, and environment values read by tasks; and eliminating uncontrolled network requests and machine state.
 
-`--offline`, container, dependency locking, verification và build cache là các công cụ hỗ trợ những phần khác nhau. Không công cụ đơn lẻ nào tự làm build hermetic. Build cache chỉ đáng tin khi task inputs đầy đủ; offline mode không chặn process con; container vẫn có thể nhận dữ liệu ngoài; clean không sửa đầu vào động. Khi build chạy trong môi trường giới hạn, từ tập đầu vào đã pin và có thể tái tạo, nhóm có cơ sở tốt hơn để tạo artifact ổn định, truy vết được và kiểm chứng reproducibility.
+`--offline`, containers, dependency locking, verification, and build caching are tools supporting different parts of this goal. No single tool makes a build hermetic by itself. The build cache is only reliable when task inputs are complete; offline mode does not block child processes; containers can still pull external data; `clean` does not fix dynamic inputs. When a build runs in a restricted environment from a pinned, reproducible input set, teams have a solid basis for producing stable, traceable artifacts and verifying reproducibility.

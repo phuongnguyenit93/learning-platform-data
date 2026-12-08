@@ -1,24 +1,24 @@
-# Không serialize entity domain trực tiếp ra API
+# Do not serialize domain entities directly to APIs
 
-Một entity trong domain hoặc ORM mô tả dữ liệu và trạng thái mà ứng dụng cần quản lý. Nó thường chứa nhiều thuộc tính nội bộ, quan hệ giữa các bảng, thông tin phục vụ persistence và quy tắc nghiệp vụ. API response lại là hợp đồng dữ liệu dành cho một nhóm client cụ thể. Hai mục đích này khác nhau, vì vậy không nên trả trực tiếp entity domain từ controller để framework tự serialize thành JSON.
+An entity in a domain or ORM layer describes the data and state an application needs to manage. It typically contains many internal attributes, relationships across tables, persistence metadata, and business rules. An API response, by contrast, is a data contract intended for a specific group of clients. Because these two purposes differ, you should not return domain entities directly from controllers and let the framework automatically serialize them into JSON.
 
-Ví dụ, entity `User` có thể chứa `passwordHash`, `roles`, `mfaSecret`, `internalNote`, `deletedAt` và quan hệ tới `Organization`. Người dùng chỉ cần xem tên hiển thị và email. Nếu controller trả entity nguyên vẹn, một thay đổi nhỏ trong model hoặc cấu hình Jackson có thể vô tình làm lộ thuộc tính nội bộ, dữ liệu của object liên quan hoặc cấu trúc database.
+For example, a `User` entity might contain `passwordHash`, `roles`, `mfaSecret`, `internalNote`, `deletedAt`, and a relationship to `Organization`. The user only needs to view their display name and email. If the controller returns the intact entity, a minor change in the model or Jackson configuration can accidentally expose internal attributes, data from related objects, or database structure.
 
-Trong API Security, output filtering là việc quyết định rõ **ai được đọc thuộc tính nào của object nào trong ngữ cảnh nào**. Cách phổ biến là tạo response DTO hoặc projection riêng cho từng use case, ánh xạ tường minh từ domain model sau khi đã xác minh quyền. Request DTO cũng cần tách riêng để client chỉ gửi được những trường mà chức năng cho phép thay đổi.
+In API Security, output filtering means explicitly deciding **who is allowed to read which attribute of which object in which context**. The common approach is to create a dedicated response DTO or projection for each use case, mapped explicitly from the domain model after verifying permissions. Request DTOs must also be separated so clients can submit only the fields that the operation allows modifying.
 
-## 1. Entity domain và API representation phục vụ hai mục đích khác nhau
+## 1. Domain entities and API representations serve two different purposes
 
-Entity thường được thiết kế để biểu diễn trạng thái và quan hệ của domain, hỗ trợ persistence và thực thi nghiệp vụ. API representation được thiết kế để truyền dữ liệu vừa đủ cho một chức năng, với tên trường, cấu trúc và mức chi tiết ổn định.
+Entities are typically designed to represent domain state and relationships, support persistence, and enforce business rules. API representations are designed to transmit just enough data for a function, with stable field names, structure, and level of detail.
 
 | Domain entity | API DTO/representation |
 |---|---|
-| Phản ánh mô hình nghiệp vụ và persistence | Phản ánh hợp đồng mà client được phép sử dụng |
-| Có thể chứa ID nội bộ, trạng thái kỹ thuật và dữ liệu nhạy cảm | Chỉ chứa trường cần thiết cho use case |
-| Có quan hệ ORM, lazy proxy hoặc collection | Có cấu trúc phẳng hoặc lồng nhau có chủ đích |
-| Có thể thay đổi theo refactor database/domain | Nên thay đổi có kiểm soát theo version API |
-| Có thể được cập nhật bởi domain service | Là dữ liệu trao đổi; không nên được xem là nguồn trạng thái đáng tin cậy |
+| Reflects the business and persistence model | Reflects the contract clients are permitted to use |
+| May contain internal IDs, technical states, and sensitive data | Contains only fields necessary for the use case |
+| Has ORM relationships, lazy proxies, or collections | Has an intentionally flat or nested structure |
+| May change with database/domain refactoring | Should change in a controlled manner by API version |
+| May be updated by domain services | Is exchange data; should not be treated as a trusted source of state |
 
-Ví dụ entity người dùng:
+Example user entity:
 
 ```java
 @Entity
@@ -42,46 +42,46 @@ public class User {
 }
 ```
 
-Entity này có các trường cần cho xác thực, quản trị và persistence. Một trang hồ sơ công khai có thể chỉ cần `displayName` và ảnh đại diện. Trả toàn bộ entity sẽ tạo nguy cơ lộ `passwordHash`, `mfaSecret`, ghi chú nội bộ, role hoặc dữ liệu tổ chức.
+This entity contains fields needed for authentication, administration, and persistence. A public profile page may only need `displayName` and an avatar. Returning the entire entity creates the risk of exposing `passwordHash`, `mfaSecret`, internal notes, roles, or organization data.
 
-## 2. Rủi ro khi serialize entity trực tiếp
+## 2. Risks of serializing entities directly
 
-### Lộ thuộc tính nhạy cảm hoặc nội bộ
+### Exposing sensitive or internal attributes
 
-Framework serializer thường duyệt các thuộc tính có thể truy cập theo cấu hình. Khi entity có thêm field mới, field đó có thể tự xuất hiện trong response dù người viết controller không chủ ý công khai nó. Những thuộc tính nguy hiểm thường gồm:
+Framework serializers usually traverse accessible properties according to configuration. When a new field is added to an entity, that field may automatically appear in responses even though the controller author did not intend to publish it. Dangerous attributes commonly include:
 
-- Password hash, reset token, MFA secret, API key hoặc thông tin xác thực.
-- Vai trò, quyền nội bộ, cờ quản trị hoặc trạng thái kiểm duyệt.
-- Ghi chú nhân viên, lý do khóa tài khoản, risk score và dữ liệu điều tra.
-- Số dư, giá vốn, chiết khấu nội bộ hoặc thông tin thanh toán không dành cho client đó.
-- ID nội bộ, foreign key, tên bảng/cột hoặc thông tin hạ tầng không cần thiết.
-- Dữ liệu cá nhân của object liên quan như địa chỉ, email hoặc số điện thoại.
+- Password hashes, reset tokens, MFA secrets, API keys, or authentication credentials.
+- Roles, internal permissions, administrative flags, or moderation statuses.
+- Staff notes, account lock reasons, risk scores, and investigation data.
+- Account balances, cost prices, internal discounts, or payment details not meant for that client.
+- Internal IDs, foreign keys, table/column names, or unnecessary infrastructure details.
+- Personal data of related objects such as addresses, emails, or phone numbers.
 
-Một response có thể không chứa password rõ nhưng vẫn làm lộ password hash hoặc secret dùng để xác thực. Không xem hash là dữ liệu công khai.
+A response may not contain a plaintext password yet still leak a password hash or authentication secret. Never treat hashes as public data.
 
-### Lộ dữ liệu qua quan hệ lồng nhau
+### Data exposure through nested relationships
 
-Entity `Order` có thể tham chiếu `Customer`, `Payment`, `Address` và `Employee`. Khi serialize entity, serializer có thể đi theo quan hệ và đưa dữ liệu của các object liên quan vào response. Quyền xem đơn hàng không tự động cho phép xem mọi thuộc tính của khách hàng, thông tin thanh toán hoặc ghi chú nhân viên.
+An `Order` entity might reference `Customer`, `Payment`, `Address`, and `Employee`. When serializing an entity, the serializer can follow relationships and include data from related objects in the response. Permission to view an order does not automatically grant permission to view every customer attribute, payment detail, or staff note.
 
-Quan hệ ORM cũng có thể tạo vòng tham chiếu, ví dụ `Order.customer.orders`. Điều này có thể gây lỗi đệ quy, response rất lớn hoặc vô tình phơi bày cả collection không liên quan. Các annotation xử lý vòng lặp chỉ thay đổi cách serialize; chúng không quyết định người gọi có quyền xem dữ liệu hay không.
+ORM relationships can also create circular references, such as `Order.customer.orders`. This can cause recursion errors, massive responses, or unintended exposure of unrelated collections. Cycle-handling annotations only alter how serialization behaves; they do not determine whether the caller is authorized to read the data.
 
-### Phụ thuộc vào cấu trúc ORM và hiệu năng
+### Coupling to ORM structure and performance
 
-Entity có thể chứa lazy proxy và collection. Serialize trực tiếp có thể kích hoạt truy vấn ngoài dự kiến, gây N+1 query, tải dữ liệu lớn hoặc lỗi `LazyInitializationException` khi persistence context đã đóng. Một response tưởng như đơn giản có thể khiến ORM tải cả graph object.
+Entities can contain lazy proxies and collections. Direct serialization can trigger unexpected queries, cause N+1 queries, load large volumes of data, or throw `LazyInitializationException` once the persistence context is closed. A seemingly simple response can cause the ORM to load an entire object graph.
 
-### Rò rỉ chi tiết triển khai và khóa chặt API vào database
+### Leaking implementation details and locking the API to the database
 
-Khi response phản ánh trực tiếp entity, đổi tên field, quan hệ hoặc kiểu dữ liệu trong domain có thể làm thay đổi API ngoài ý muốn. Client bị phụ thuộc vào cấu trúc persistence; việc refactor database trở thành thay đổi hợp đồng API.
+When responses mirror entities directly, renaming fields, relationships, or data types in the domain can unintentionally break or alter the API. Clients become coupled to the persistence structure; database refactoring becomes an API contract change.
 
-### Tạo đường ghi dữ liệu ngoài ý muốn
+### Creating unintended data write paths
 
-Nếu cùng entity được dùng để nhận request body và trả response, client có thể gửi thêm trường như `role`, `ownerId`, `tenantId`, `enabled` hoặc `status`. Việc bind trực tiếp body vào entity có thể dẫn tới mass assignment/overposting. Tách response DTO và request DTO giúp kiểm soát hai hướng dữ liệu riêng biệt.
+If the same entity is used both to bind request bodies and to return responses, clients may submit extra fields such as `role`, `ownerId`, `tenantId`, `enabled`, or `status`. Binding bodies directly into entities can lead to mass assignment/overposting. Separating response DTOs and request DTOs enables independent control over both directions of data flow.
 
-## 3. Dùng response DTO theo allowlist
+## 3. Use allowlist-based response DTOs
 
-Response DTO định nghĩa chính xác các trường được phép xuất hiện trong response. Hãy ưu tiên allowlist: khai báo trường cần trả thay vì lấy toàn bộ entity rồi cố gắng loại bỏ vài field nhạy cảm.
+A response DTO defines the exact fields allowed to appear in a response. Prefer an allowlist: declare the fields to return rather than taking the whole entity and trying to exclude a few sensitive fields.
 
-Ví dụ:
+Example:
 
 ```java
 public record UserProfileResponse(
@@ -91,7 +91,7 @@ public record UserProfileResponse(
 ) {}
 ```
 
-Controller trả DTO:
+Controller returns the DTO:
 
 ```java
 @GetMapping("/api/v1/profile")
@@ -101,7 +101,7 @@ public UserProfileResponse getProfile(@AuthenticationPrincipal Jwt jwt) {
 }
 ```
 
-Service hoặc mapper ánh xạ các trường được phép:
+Service or mapper maps the permitted fields:
 
 ```java
 @Transactional(readOnly = true)
@@ -117,25 +117,25 @@ public UserProfileResponse getProfile(UUID userId) {
 }
 ```
 
-Trong ví dụ này, `passwordHash`, `mfaSecret`, `internalNote`, `roles` và quan hệ `organization` không nằm trong DTO nên không được serialize. Khi entity có thêm field, response không tự động mở rộng theo.
+In this example, `passwordHash`, `mfaSecret`, `internalNote`, `roles`, and the `organization` relationship are absent from the DTO and therefore are not serialized. When fields are added to the entity, the response does not expand automatically.
 
-DTO không tự thực hiện authorization. Trước khi ánh xạ, service vẫn phải xác minh người gọi có quyền xem đúng user và từng thuộc tính. Với endpoint xem hồ sơ của người khác, cần policy riêng thay vì thay `userId` tùy ý từ path rồi trả cùng DTO.
+DTOs do not perform authorization by themselves. Before mapping, the service must still verify that the caller is permitted to view the specific user and each attribute. For an endpoint viewing another person's profile, use a dedicated policy rather than accepting an arbitrary `userId` from the path and returning the same DTO.
 
-## 4. Tạo DTO riêng cho từng use case
+## 4. Create dedicated DTOs per use case
 
-Không nên tạo một DTO khổng lồ có mọi field rồi dùng chung cho hồ sơ cá nhân, màn hình quản trị, danh sách tìm kiếm và báo cáo. Mỗi use case có nhu cầu dữ liệu và quyền khác nhau.
+Do not build one giant DTO containing every field and share it across personal profiles, admin screens, search lists, and reports. Each use case has different data requirements and permissions.
 
-Ví dụ:
+Example:
 
-| Use case | Response DTO có thể dùng | Trường điển hình |
+| Use case | Suitable response DTO | Typical fields |
 |---|---|---|
-| Hồ sơ cá nhân | `UserProfileResponse` | ID, display name, email của chính user |
-| Danh sách nhân viên | `UserListItemResponse` | ID, tên, trạng thái công việc được phép xem |
-| Quản trị tài khoản | `UserAdminDetailResponse` | Trường quản trị cần thiết theo quyền admin |
-| Hồ sơ công khai | `PublicUserResponse` | Tên hiển thị, ảnh, thông tin công khai |
-| Báo cáo tổng hợp | `UserMetricsResponse` | Số liệu tổng hợp, không xuất field cá nhân không cần thiết |
+| Personal profile | `UserProfileResponse` | The user's own ID, display name, and email |
+| Employee directory | `UserListItemResponse` | ID, name, and work status allowed to be viewed |
+| Account administration | `UserAdminDetailResponse` | Administrative fields required under admin permissions |
+| Public profile | `PublicUserResponse` | Display name, avatar, and public information |
+| Aggregate report | `UserMetricsResponse` | Aggregated figures without outputting unnecessary personal fields |
 
-Ví dụ DTO cho quản trị:
+Example administrative DTO:
 
 ```java
 public record UserAdminDetailResponse(
@@ -148,15 +148,15 @@ public record UserAdminDetailResponse(
 ) {}
 ```
 
-Ngay cả DTO quản trị cũng không nên chứa `passwordHash`, MFA secret hoặc token. Role, quyền và ghi chú nội bộ chỉ được thêm nếu use case thực sự cần, có policy field-level và audit phù hợp.
+Even administrative DTOs should not contain `passwordHash`, MFA secrets, or tokens. Roles, permissions, and internal notes should be added only if the use case truly requires them, backed by field-level policies and appropriate auditing.
 
-Đừng suy ra quyền chỉ từ tên DTO. `UserAdminDetailResponse` không tự bảo vệ endpoint; controller/service phải kiểm tra permission và object scope. DTO là ranh giới dữ liệu đầu ra, authorization là ranh giới quyết định ai được nhận dữ liệu đó.
+Do not infer permissions solely from a DTO's name. `UserAdminDetailResponse` does not protect the endpoint by itself; the controller/service must verify permissions and object scope. DTOs are the outbound data boundary, while authorization is the boundary deciding who may receive that data.
 
-## 5. Tách request DTO khỏi response DTO
+## 5. Separate request DTOs from response DTOs
 
-Request DTO xác định các trường client được phép gửi cho một hành động. Response DTO xác định các trường server được phép trả về. Hai cấu trúc có thể khác nhau hoàn toàn.
+A request DTO defines the fields a client is permitted to submit for an action. A response DTO defines the fields the server is permitted to return. The two structures can differ completely.
 
-Ví dụ request đổi tên hiển thị:
+Example request to change display name:
 
 ```java
 public record UpdateProfileRequest(
@@ -177,12 +177,12 @@ public UserProfileResponse updateProfile(
 }
 ```
 
-Client không thể gửi `role`, `enabled`, `tenantId`, `emailVerified` hoặc `passwordHash` qua DTO này. Nếu muốn đổi email hoặc mật khẩu, hãy tạo use case và request DTO riêng với xác minh bổ sung, thay vì mở rộng một endpoint cập nhật hồ sơ chung.
+Clients cannot submit `role`, `enabled`, `tenantId`, `emailVerified`, or `passwordHash` through this DTO. To change an email address or password, create a dedicated use case and request DTO with additional verification instead of expanding a generic profile update endpoint.
 
-Không bind trực tiếp JSON vào JPA entity:
+Do not bind JSON directly into a JPA entity:
 
 ```java
-// Không nên: client có thể gửi thêm thuộc tính mà entity cho phép bind.
+// Avoid: clients can submit additional attributes that the entity allows binding.
 @PutMapping("/api/v1/users/{id}")
 public User update(@PathVariable UUID id, @RequestBody User user) {
     user.setId(id);
@@ -190,22 +190,22 @@ public User update(@PathVariable UUID id, @RequestBody User user) {
 }
 ```
 
-Ngay cả khi dùng DTO, service vẫn cần kiểm tra quyền ghi từng field và trạng thái nghiệp vụ. DTO chỉ giới hạn schema đầu vào; nó không chứng minh caller được phép sửa object.
+Even when using DTOs, the service must still check write permissions for each field and business state. A DTO restricts only the input schema; it does not prove the caller is authorized to modify the object.
 
-## 6. Lọc thuộc tính theo principal và ngữ cảnh
+## 6. Filter attributes by principal and context
 
-Một object có thể được nhiều nhóm người xem với mức dữ liệu khác nhau. Ví dụ, người mua xem đơn hàng của mình, nhân viên hỗ trợ xem thông tin cần cho xử lý, còn nhân viên tài chính xem dữ liệu thanh toán theo phạm vi được cấp.
+An object can be viewed by multiple user groups with varying levels of data. For example, a buyer views their own order, support staff view details needed for handling, and finance staff view payment data within their granted scope.
 
-| Principal/ngữ cảnh | Có thể được xem | Cần ẩn hoặc giới hạn |
+| Principal/context | May view | Must hide or restrict |
 |---|---|---|
-| Chủ đơn hàng | Mã đơn, mặt hàng, trạng thái, địa chỉ giao hàng của mình | Ghi chú nội bộ, thông tin nhân viên khác không liên quan |
-| Nhân viên hỗ trợ | Mã đơn, trạng thái, thông tin liên hệ cần xử lý | Dữ liệu thanh toán đầy đủ, thông tin ngoài phạm vi hỗ trợ |
-| Nhân viên tài chính | Tổng tiền, trạng thái thanh toán, chứng từ được cấp quyền | Dữ liệu cá nhân không phục vụ nghiệp vụ |
-| Người dùng công khai | Tên hiển thị và dữ liệu công khai | Email riêng, địa chỉ, trạng thái nội bộ |
+| Order owner | Own order ID, items, status, shipping address | Internal notes, unrelated staff information |
+| Support staff | Order ID, status, contact information needed for handling | Full payment data, information outside support scope |
+| Finance staff | Total amount, payment status, authorized records | Personal data not serving business needs |
+| Public user | Display name and public data | Private email, address, internal status |
 
-Có thể dùng DTO khác nhau hoặc mapper nhận context để quyết định field. Nếu mapper nhận context, phải bảo đảm context được tạo từ security principal đã xác minh, không lấy `role` hoặc `isAdmin` từ query/body.
+Different DTOs or a context-aware mapper can be used to determine fields. If the mapper receives context, ensure the context is constructed from the verified security principal rather than reading `role` or `isAdmin` from query/body parameters.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 public OrderResponse toResponse(Order order, Viewer viewer) {
@@ -220,11 +220,11 @@ public OrderResponse toResponse(Order order, Viewer viewer) {
 }
 ```
 
-Đây chỉ là minh họa cho field-level policy. Trong ứng dụng thật, hãy xác định rõ `null` có nghĩa là bị ẩn hay dữ liệu thực sự rỗng. Với một số API, nên dùng DTO riêng hoặc omit field theo schema có chủ đích để client không nhầm lẫn. Policy phải được kiểm thử theo principal, tenant và trạng thái object.
+This only illustrates a field-level policy. In real applications, clearly define whether `null` means hidden or genuinely empty data. For some APIs, use separate DTOs or intentionally omit fields according to the schema so clients are not confused. Policies must be tested across principals, tenants, and object states.
 
-## 7. Tránh lộ dữ liệu qua object lồng nhau
+## 7. Avoid data exposure through nested objects
 
-DTO lồng nhau cũng cần được thiết kế theo allowlist. Ví dụ response đơn hàng:
+Nested DTOs must also be designed with an allowlist. Example order response:
 
 ```java
 public record OrderResponse(
@@ -247,15 +247,15 @@ public record OrderLineResponse(
 ) {}
 ```
 
-Không đặt trực tiếp `Customer`, `Product`, `Payment` hoặc `Employee` entity vào DTO. Hãy tạo summary DTO chứa các field cần thiết. Nếu cần thông tin thanh toán, tạo `PaymentSummaryResponse` riêng với dữ liệu phù hợp cho principal và use case.
+Do not place `Customer`, `Product`, `Payment`, or `Employee` entities directly inside a DTO. Create summary DTOs containing only the necessary fields. If payment information is needed, create a dedicated `PaymentSummaryResponse` with data appropriate for the principal and use case.
 
-Khi response chứa danh sách con, kiểm tra quyền trên từng object liên quan. Ví dụ, một order có thể tham chiếu địa chỉ giao hàng đã bị xóa hoặc một sản phẩm thuộc catalog khác. Không dựa vào việc object cha đã được phép đọc để tự động trả toàn bộ graph.
+When a response contains nested lists, verify permissions on each related object. For instance, an order might reference a deleted shipping address or a product belonging to another catalog. Do not rely on permission to read the parent object to automatically return the entire graph.
 
-## 8. Projection để chỉ truy vấn dữ liệu cần trả
+## 8. Projections to query only the data to be returned
 
-DTO filtering ở tầng mapping giúp kiểm soát output, nhưng nếu repository tải cả entity graph với các secret field hoặc collection lớn thì vẫn tốn tài nguyên và tăng nguy cơ vô tình sử dụng sai. Với danh sách hoặc báo cáo, có thể dùng projection để chỉ truy vấn cột cần thiết.
+DTO filtering at the mapping layer controls output, yet if the repository loads an entire entity graph with secret fields or large collections, it still wastes resources and increases the risk of accidental misuse. For lists or reports, projections can query only the required columns.
 
-Ví dụ interface projection của Spring Data:
+Example Spring Data interface projection:
 
 ```java
 public interface UserListProjection {
@@ -279,15 +279,15 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 }
 ```
 
-Projection giúp chỉ lấy trường cần thiết và có thể giảm tải entity graph. Tuy nhiên, điều kiện `organizationId` phải được lấy từ phạm vi đã xác minh hoặc được kiểm tra bởi policy; không tin tenant ID do client tự chọn. Projection cũng không tự thay thế field-level authorization nếu các principal khác nhau có quyền khác nhau trên cùng dữ liệu.
+Projections fetch only the needed fields and can reduce entity graph loading. However, the `organizationId` condition must come from a verified scope or be checked by policy; do not trust a client-chosen tenant ID. Projections also do not replace field-level authorization when different principals have different permissions over the same data.
 
-Với dữ liệu phức tạp, có thể dùng constructor projection hoặc query trả DTO trực tiếp. Hãy giới hạn page size, sort field và số lượng bản ghi để tránh endpoint danh sách trở thành nguồn tiêu thụ tài nguyên không giới hạn.
+For complex data, constructor projections or queries returning DTOs directly can be used. Restrict page size, sort fields, and record counts so list endpoints do not become an unbounded resource consumption vector.
 
-## 9. Mapper rõ ràng và tránh ánh xạ tự động quá rộng
+## 9. Explicit mappers and avoiding overly broad automatic mapping
 
-Mapper giúp tách domain model khỏi API contract. Với các response nhạy cảm, ánh xạ tường minh thường dễ review hơn việc tự động copy mọi field cùng tên.
+Mappers decouple domain models from API contracts. For sensitive responses, explicit mapping is typically easier to review than automatically copying every matching field name.
 
-Ví dụ mapper thủ công:
+Example manual mapper:
 
 ```java
 public final class UserMapper {
@@ -303,68 +303,68 @@ public final class UserMapper {
 }
 ```
 
-Nếu dùng MapStruct hoặc thư viện tương tự, hãy khai báo rõ mapping và cấu hình phát hiện unmapped target/source phù hợp. Với DTO chứa dữ liệu nhạy cảm, không dùng chế độ tự động copy mọi thuộc tính rồi chỉ bỏ qua một vài field; khi entity thêm field, mapper cần khiến reviewer chú ý thay đổi.
+If using MapStruct or a similar library, declare mappings explicitly and configure appropriate unmapped target/source checks. For DTOs containing sensitive data, avoid modes that automatically copy all attributes while excluding only a few fields; when a field is added to an entity, the mapper should draw reviewer attention to the change.
 
-Nên đặt mapper gần use case hoặc module API, không để entity tự cung cấp `toJson()` chứa toàn bộ dữ liệu. Việc tạo representation phải nằm trong lớp chịu trách nhiệm hợp đồng API và có thể nhận policy/context khi cần.
+Place mappers near the use case or API module rather than having entities provide `toJson()` containing all data. Constructing representations belongs in the layer responsible for the API contract and can accept policy/context when needed.
 
-## 10. Không dựa vào `@JsonIgnore` như lớp bảo mật duy nhất
+## 10. Do not rely on `@JsonIgnore` as the sole security layer
 
-Jackson có các annotation như `@JsonIgnore`, `@JsonProperty`, `@JsonView`, `@JsonManagedReference` và `@JsonBackReference`. Chúng hữu ích cho serialization, nhưng không thay thế DTO và authorization.
+Jackson provides annotations such as `@JsonIgnore`, `@JsonProperty`, `@JsonView`, `@JsonManagedReference`, and `@JsonBackReference`. They are useful for serialization, but they do not replace DTOs and authorization.
 
-Các giới hạn cần lưu ý:
+Limitations to keep in mind:
 
-- `@JsonIgnore` trên entity có thể bị thay đổi hoặc bỏ quên khi model được tái sử dụng ở endpoint khác.
-- Hành vi đọc/ghi JSON có thể thay đổi theo `JsonProperty.Access`, mix-in hoặc cấu hình deserializer; không suy ra input allowlist chỉ từ một annotation output.
-- `@JsonView` dễ tạo nhiều view và khó kiểm soát khi endpoint kết hợp nhiều object hoặc role.
-- `@JsonManagedReference`/`@JsonBackReference` xử lý một số vòng tham chiếu, không xác định quyền đọc object liên quan.
-- Mix-in hoặc custom serializer có thể làm hành vi output phụ thuộc cấu hình toàn cục, khó thấy tại controller.
+- `@JsonIgnore` on an entity can be altered or forgotten when the model is reused at another endpoint.
+- JSON read/write behavior can change due to `JsonProperty.Access`, mix-ins, or deserializer configuration; do not infer an input allowlist solely from an output annotation.
+- `@JsonView` easily proliferates views and becomes hard to control when endpoints combine multiple objects or roles.
+- `@JsonManagedReference`/`@JsonBackReference` handle certain circular references, not read authorization on related objects.
+- Mix-ins or custom serializers can make output behavior depend on global configuration, which is hard to see at the controller.
 
-Có thể dùng annotation để bổ sung hoặc phòng vệ, nhưng response contract vẫn nên được thể hiện bằng DTO riêng. Không đánh dấu `passwordHash` bằng `@JsonIgnore` rồi xem entity đã an toàn để trả ra mọi endpoint.
+Annotations can be used for defense-in-depth, yet the response contract should still be expressed via dedicated DTOs. Do not mark `passwordHash` with `@JsonIgnore` and assume the entity is safe to return from every endpoint.
 
-## 11. Kiểm soát polymorphic serialization và deserialization
+## 11. Control polymorphic serialization and deserialization
 
-Một số hệ thống dùng kiểu đa hình hoặc cấu hình Jackson polymorphic typing để serialize/deserialize nhiều subtype. Nếu client có thể điều khiển type metadata và ứng dụng cho phép khởi tạo kiểu không mong muốn, bề mặt tấn công có thể mở rộng đáng kể.
+Some systems use polymorphic types or configure Jackson polymorphic typing to serialize/deserialize multiple subtypes. If clients can control type metadata and the application allows instantiating unexpected types, the attack surface can expand significantly.
 
-Không bật default typing rộng cho dữ liệu JSON không đáng tin cậy. Nếu cần polymorphism, dùng allowlist subtype rõ ràng, schema ổn định và DTO cụ thể. Không cho client chọn class Java tùy ý qua field như `@class`. Request DTO nên biểu diễn loại hành động bằng enum hoặc discriminator đã được kiểm tra, rồi service ánh xạ tới xử lý hợp lệ.
+Do not enable broad default typing for untrusted JSON data. If polymorphism is needed, use an explicit subtype allowlist, a stable schema, and concrete DTOs. Do not let clients pick arbitrary Java classes via fields like `@class`. Request DTOs should represent action types using a validated enum or discriminator, which the service then maps to a valid handler.
 
-## 12. Không để serializer quyết định truy vấn dữ liệu
+## 12. Do not let the serializer drive database queries
 
-Serialize entity có thể kích hoạt lazy loading hoặc làm lộ dữ liệu qua quan hệ. Hãy xác định dữ liệu cần trả ngay trong query hoặc use case, dùng projection/fetch plan phù hợp và ánh xạ sang DTO trong phạm vi transaction có kiểm soát.
+Serializing entities can trigger lazy loading or leak data through relationships. Determine the data to be returned right in the query or use case, use an appropriate projection/fetch plan, and map to a DTO within a controlled transaction scope.
 
-Một số nguyên tắc:
+Key principles:
 
-- Tránh trả collection entity không giới hạn; dùng pagination hoặc cursor.
-- Tránh để serializer gọi getter có side effect hoặc getter kích hoạt truy vấn lớn.
-- Tránh quan hệ hai chiều trong DTO; response graph phải có cấu trúc hữu hạn.
-- Không dùng `EAGER` cho mọi quan hệ chỉ để tránh lỗi lazy loading; điều đó có thể tải quá nhiều dữ liệu.
-- Theo dõi số query, kích thước response và latency của endpoint.
-- Dùng projection cho danh sách/báo cáo và query chi tiết riêng cho use case cần dữ liệu sâu.
+- Avoid returning unbounded entity collections; use pagination or cursors.
+- Avoid letting serializers invoke getters that have side effects or trigger large queries.
+- Avoid bidirectional relationships in DTOs; the response graph must have a finite structure.
+- Do not set `EAGER` on every relationship merely to avoid lazy-loading errors; that can load excessive data.
+- Monitor query counts, response sizes, and endpoint latency.
+- Use projections for lists/reports and dedicated detail queries for use cases requiring deeper data.
 
-## 13. Output filtering và cache
+## 13. Output filtering and caching
 
-Khi response khác nhau theo user, role, tenant hoặc quyền field-level, cache cần phân biệt đúng ngữ cảnh. Nếu cache dùng chung key cho hai principal nhưng response của người thứ nhất chứa nhiều field hơn, người thứ hai có thể nhận dữ liệu không được phép.
+When responses vary by user, role, tenant, or field-level permissions, caches must distinguish contexts accurately. If a cache shares a key across two principals and the first principal's response contains more fields, the second principal may receive unauthorized data.
 
-Hãy cân nhắc:
+Consider:
 
-- Không cache response nhạy cảm dùng chung nếu chưa có key partition phù hợp.
-- Dùng `Cache-Control: private` hoặc `no-store` cho dữ liệu cá nhân/nhạy cảm theo chính sách.
-- Nếu cache theo tenant/user/permission context, đảm bảo key phản ánh mọi yếu tố làm thay đổi representation.
-- Khi quyền bị thu hồi, có cơ chế invalidation hoặc TTL phù hợp để response cũ không tiếp tục được phục vụ.
-- Kiểm tra cache ở CDN, reverse proxy, gateway và browser, không chỉ cache trong ứng dụng.
+- Do not cache shared sensitive responses without proper key partitioning.
+- Use `Cache-Control: private` or `no-store` for personal/sensitive data according to policy.
+- If caching by tenant/user/permission context, ensure the cache key reflects every factor that alters the representation.
+- When permissions are revoked, have an invalidation mechanism or suitable TTL so stale responses are no longer served.
+- Check caching at CDNs, reverse proxies, gateways, and browsers, not only in-application caches.
 
-Không dùng `Vary: Authorization` như giải pháp tự động cho mọi cache. Cần hiểu hành vi cache của từng proxy/CDN và tránh lưu raw credential vào cache key hoặc log. Với response nhạy cảm, `no-store` thường đơn giản và an toàn hơn.
+Do not treat `Vary: Authorization` as an automatic solution for all caches. Understand each proxy/CDN's caching behavior and avoid storing raw credentials in cache keys or logs. For sensitive responses, `no-store` is usually simpler and safer.
 
-## 14. Lỗi và response metadata cũng có thể làm lộ thông tin
+## 14. Errors and response metadata can also leak information
 
-Output filtering không chỉ áp dụng cho response thành công. Error response có thể để lộ stack trace, câu SQL, tên class, đường dẫn file, dữ liệu đầu vào hoặc sự tồn tại của object.
+Output filtering applies not only to successful responses. Error responses can expose stack traces, SQL statements, class names, file paths, input data, or object existence.
 
-Hãy dùng error DTO ổn định, ví dụ Problem Details, chỉ chứa mã lỗi công khai, thông báo phù hợp và request ID. Log nội bộ có thể giữ thông tin kỹ thuật cần điều tra nhưng phải được kiểm soát quyền truy cập và không ghi secret.
+Use a stable error DTO, such as Problem Details, containing only a public error code, an appropriate message, and a request ID. Internal logs can retain technical details needed for investigation, but access must be controlled and secrets must not be recorded.
 
-Các header như `ETag`, `Location`, `Link`, pagination metadata và số lượng bản ghi cũng có thể tiết lộ thông tin. Chỉ trả metadata cần thiết và không để count hoặc URL tham chiếu làm lộ object ngoài phạm vi tenant.
+Headers such as `ETag`, `Location`, `Link`, pagination metadata, and record counts can also disclose information. Return only necessary metadata and do not let counts or reference URLs expose objects outside the tenant scope.
 
-## 15. Ví dụ hoàn chỉnh: đọc đơn hàng theo quyền người dùng
+## 15. Complete example: reading an order according to user permissions
 
-Giả sử chủ đơn hàng được xem địa chỉ giao hàng, nhân viên hỗ trợ được xem trạng thái và tên khách hàng, còn nhân viên tài chính được xem tổng tiền và trạng thái thanh toán. Có thể tách DTO theo use case:
+Suppose the order owner may view the shipping address, support staff may view the status and customer name, and finance staff may view the total amount and payment status. DTOs can be split by use case:
 
 ```java
 public record CustomerOrderResponse(
@@ -389,7 +389,7 @@ public record FinanceOrderResponse(
 ) {}
 ```
 
-Service xác minh object và role trước khi tạo representation:
+The service verifies object and role permissions before constructing the representation:
 
 ```java
 @Transactional(readOnly = true)
@@ -413,28 +413,28 @@ public Object getOrder(UUID orderId, Viewer viewer) {
 }
 ```
 
-Đây là ví dụ khái niệm; trong code thực tế nên dùng kiểu return thống nhất hoặc tách endpoint/handler theo hợp đồng API. `findVisibleOrder` phải ràng buộc tenant và quyền object trong truy vấn hoặc policy; `Viewer` phải được xây từ principal đã xác minh. Không dùng `isCustomer()` hoặc authority do client gửi.
+This is a conceptual example; real code should use a unified return type or separate endpoints/handlers aligned with the API contract. `findVisibleOrder` must enforce tenant and object permissions in the query or policy; `Viewer` must be built from a verified principal. Do not rely on `isCustomer()` or authorities sent by the client.
 
-Nếu API chỉ có một endpoint cho nhiều loại principal, OpenAPI/schema cần mô tả rõ các response variant và client phải xử lý đúng. Với API công khai ổn định, các endpoint riêng thường dễ hiểu và dễ kiểm thử hơn một response thay đổi tùy role.
+If an API has only one endpoint for multiple principal types, OpenAPI/schemas must clearly describe the response variants and clients must handle them properly. For stable public APIs, separate endpoints are often easier to understand and test than a response that changes shape by role.
 
-## 16. Kiểm thử output filtering
+## 16. Testing output filtering
 
-Kiểm thử phải xác nhận trường được phép có mặt và trường bị cấm thực sự không xuất hiện trong JSON. Không chỉ kiểm tra status code hoặc DTO Java.
+Tests must confirm that permitted fields are present and prohibited fields truly do not appear in JSON. Do not check only status codes or Java DTOs.
 
-| Nhóm test | Ca kiểm thử |
+| Test category | Test cases |
 |---|---|
-| Sensitive fields | Response không chứa password hash, MFA secret, token, internal note hoặc secret khác |
-| Role-based fields | User thường không thấy field quản trị; support không thấy dữ liệu tài chính ngoài phạm vi |
-| Object scope | User A không nhận dữ liệu order/customer của B hoặc tenant khác |
-| Nested object | DTO con không vô tình chứa entity hoặc collection nhạy cảm |
-| Mass assignment | Request gửi thêm `role`, `ownerId`, `tenantId`, `enabled` không làm thay đổi dữ liệu |
-| Serialization | Không có vòng lặp, lazy-loading ngoài ý muốn hoặc response graph quá lớn |
-| Cache | Response của principal/tenant này không được phục vụ cho principal/tenant khác |
-| Error output | Không có stack trace, SQL, class name hoặc dữ liệu nhạy cảm trong lỗi |
-| Schema contract | Thay đổi entity không tự thêm field vào API response |
-| Pagination | Count, sort và page chỉ phản ánh object caller được phép xem |
+| Sensitive fields | Responses do not contain password hashes, MFA secrets, tokens, internal notes, or other secrets |
+| Role-based fields | Regular users do not see administrative fields; support does not see out-of-scope financial data |
+| Object scope | User A does not receive order/customer data belonging to B or another tenant |
+| Nested objects | Child DTOs do not accidentally contain entities or sensitive collections |
+| Mass assignment | Requests sending extra `role`, `ownerId`, `tenantId`, `enabled` do not alter data |
+| Serialization | No reference cycles, unintended lazy loading, or oversized response graphs |
+| Cache | Responses for one principal/tenant are never served to another principal/tenant |
+| Error output | No stack traces, SQL, class names, or sensitive data in errors |
+| Schema contract | Entity changes do not automatically add fields to API responses |
+| Pagination | Counts, sorting, and pages reflect only objects the caller is permitted to view |
 
-Ví dụ kiểm tra JSON bằng Spring MockMvc:
+Example JSON verification using Spring MockMvc:
 
 ```java
 mockMvc.perform(get("/api/v1/profile")
@@ -447,40 +447,40 @@ mockMvc.perform(get("/api/v1/profile")
     .andExpect(jsonPath("$.internalNote").doesNotExist());
 ```
 
-Test cần tạo entity có giá trị sentinel ở các field nhạy cảm để phát hiện trường hợp serializer vô tình đưa chúng ra. Nên có test cho từng role, tenant và use case, đồng thời kiểm tra response body thực tế sau khi qua Jackson, filter, advice và gateway nếu có.
+Tests should populate entities with sentinel values in sensitive fields to detect cases where the serializer accidentally outputs them. Have tests for every role, tenant, and use case, and verify the actual response body after passing through Jackson, filters, advice, and gateways if applicable.
 
-## 17. Quy trình review khi thêm field hoặc endpoint
+## 17. Review process when adding fields or endpoints
 
-Mỗi khi thêm field vào entity, thêm quan hệ ORM hoặc tạo endpoint mới, hãy rà soát:
+Whenever adding a field to an entity, adding an ORM relationship, or creating a new endpoint, review:
 
-1. Field có thuộc API contract không? Nếu có, use case nào cần nó?
-2. Principal nào được đọc field và trong phạm vi object/tenant nào?
-3. Field có nhạy cảm, nội bộ hoặc có thể hỗ trợ suy luận dữ liệu khác không?
-4. DTO nào cần thay đổi? Có thể dùng projection hoặc summary DTO không?
-5. Mapper có đang copy field tự động quá rộng không?
-6. Response cache, log, error handler và OpenAPI schema có bị ảnh hưởng không?
-7. Test có xác nhận field được phép và field bị cấm cho từng role không?
+1. Does the field belong to the API contract? If so, which use case needs it?
+2. Which principals may read the field, and within which object/tenant scope?
+3. Is the field sensitive, internal, or capable of enabling inference of other data?
+4. Which DTOs need to change? Can a projection or summary DTO be used?
+5. Is the mapper copying fields automatically too broadly?
+6. Are response caches, logs, error handlers, and OpenAPI schemas affected?
+7. Do tests verify permitted fields and prohibited fields for each role?
 
-Không coi việc field mới không xuất hiện trên giao diện là bằng chứng nó không thể truy cập. Client có thể gọi API trực tiếp và đọc toàn bộ response JSON.
+Do not treat the fact that a new field is not displayed in the UI as proof that it cannot be accessed. Clients can call the API directly and read the entire JSON response.
 
-## 18. Checklist không serialize entity trực tiếp
+## 18. Checklist for not serializing entities directly
 
-- [ ] Controller không trả JPA/domain entity trực tiếp cho API client.
-- [ ] Mỗi use case có request DTO và response DTO phù hợp.
-- [ ] DTO dùng allowlist, chỉ chứa field cần thiết và được phép công khai.
-- [ ] Quyền object, tenant và field được kiểm tra trước khi mapping/trả dữ liệu.
-- [ ] Không bind request body trực tiếp vào entity; tránh mass assignment.
-- [ ] DTO lồng nhau không chứa entity hoặc collection không giới hạn.
-- [ ] Projection/query chỉ lấy dữ liệu cần thiết cho response.
-- [ ] Mapper không copy tự động quá rộng; mapping nhạy cảm được review tường minh.
-- [ ] Annotation Jackson không được xem là lớp authorization duy nhất.
-- [ ] Polymorphic deserialization chỉ cho phép subtype được allowlist.
-- [ ] Lazy loading, N+1 query, vòng tham chiếu và kích thước response được kiểm soát.
-- [ ] Cache được phân vùng theo principal/tenant hoặc tắt cache cho dữ liệu nhạy cảm.
-- [ ] Error response và metadata không làm lộ thông tin nội bộ.
-- [ ] Test kiểm tra JSON thực tế, nested fields, role, tenant và mass assignment.
-- [ ] Thay đổi entity không tự động làm thay đổi API contract.
+- [ ] Controllers do not return JPA/domain entities directly to API clients.
+- [ ] Each use case has appropriate request DTOs and response DTOs.
+- [ ] DTOs use allowlists, containing only necessary and publicly permitted fields.
+- [ ] Object, tenant, and field permissions are checked before mapping/returning data.
+- [ ] Request bodies are not bound directly to entities; mass assignment is prevented.
+- [ ] Nested DTOs do not contain entities or unbounded collections.
+- [ ] Projections/queries fetch only the data needed for the response.
+- [ ] Mappers do not copy automatically too broadly; sensitive mappings are explicitly reviewed.
+- [ ] Jackson annotations are not treated as the sole authorization layer.
+- [ ] Polymorphic deserialization permits only allowlisted subtypes.
+- [ ] Lazy loading, N+1 queries, circular references, and response size are controlled.
+- [ ] Caches are partitioned by principal/tenant or disabled for sensitive data.
+- [ ] Error responses and metadata do not expose internal information.
+- [ ] Tests verify actual JSON, nested fields, roles, tenants, and mass assignment.
+- [ ] Entity changes do not automatically alter the API contract.
 
-## Kết luận
+## Conclusion
 
-Domain entity được thiết kế để quản lý trạng thái và quan hệ của ứng dụng; API response được thiết kế để công bố đúng dữ liệu cho một use case và principal cụ thể. Serialize entity trực tiếp làm tăng nguy cơ lộ field nhạy cảm, lộ object lồng nhau, mass assignment, phụ thuộc ORM và thay đổi API ngoài ý muốn. Hãy dùng request/response DTO hoặc projection theo allowlist, ánh xạ tường minh sau khi kiểm tra quyền object và property, đồng thời kiểm thử JSON thực tế qua serializer. Cách làm này giúp API giữ hợp đồng ổn định và chỉ trả đúng dữ liệu mà caller được phép nhận.
+Domain entities are designed to manage application state and relationships; API responses are designed to publish the right data for a specific use case and principal. Serializing entities directly increases the risk of exposing sensitive fields, leaking nested objects, mass assignment, ORM coupling, and unintended API changes. Use allowlist-based request/response DTOs or projections, map explicitly after checking object and property permissions, and test the actual JSON produced through the serializer. This keeps the API contract stable and ensures it returns only the data the caller is authorized to receive.

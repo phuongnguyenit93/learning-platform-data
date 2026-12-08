@@ -1,54 +1,54 @@
-# Token được mong đợi
+# Expected Tokens
 
-Khi parser đọc một chương trình DSL, nó liên tục kiểm tra token hiện tại có phù hợp với cấu trúc ngữ pháp đang được phân tích hay không. Nếu grammar yêu cầu một token nhưng đầu vào cung cấp token khác, parser cần giải thích rõ điều nó đang chờ. Thông tin đó được gọi là **token được mong đợi (expected token)**.
+When a parser reads a DSL program, it continuously checks whether the current token matches the grammar construct being parsed. If the grammar requires one token yet the input provides another, the parser needs to explain clearly what it was waiting for. That information is called the **expected token**.
 
-Chẩn đoán “token được mong đợi” là một phần quan trọng của trải nghiệm sử dụng DSL. Thay vì chỉ nói “lỗi cú pháp”, parser có thể cho biết nó đang cần dấu `)`, dấu `}`, từ khóa `then`, dấu `:` hoặc một biểu thức, trong khi thực tế lại gặp token nào. Thông báo tốt còn chỉ ra vị trí, ngữ cảnh và cách sửa có khả năng đúng.
+"Expected token" diagnostics are a vital part of the DSL user experience. Instead of merely saying "syntax error", the parser can report that it needed `)`, `}`, the keyword `then`, `:`, or an expression, while actually encountering another specific token. Good messages also point out location, context, and likely fixes.
 
-## 1. Token được mong đợi là gì?
+## 1. What is an expected token?
 
-Parser thường hoạt động trên luồng token do lexer tạo ra. Ở mỗi bước, parser có một trạng thái hoặc một hàm grammar đang xử lý. Trạng thái đó xác định những token nào có thể xuất hiện hợp lệ tiếp theo.
+Parsers typically operate on a stream of tokens produced by the lexer. At each step, the parser is in a state or executing a grammar function. That state determines which tokens can validly appear next.
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 let total price * quantity;
 ```
 
-Giả sử grammar khai báo biến là:
+Suppose the variable declaration grammar is:
 
 ```text
 VariableDeclaration -> "let" IDENTIFIER "=" Expression ";"
 ```
 
-Sau khi đọc `let` và `total`, parser cần token `=`. Nhưng token hiện tại là identifier `price`. Chẩn đoán có thể nói:
+After reading `let` and `total`, the parser requires the `=` token. However, the current token is the identifier `price`. The diagnostic may state:
 
 ```text
 Expected "=" after variable name "total".
 Found identifier "price".
 ```
 
-Trong thông báo này:
+In this message:
 
-- **Expected token:** `=` — token mà grammar yêu cầu ở vị trí hiện tại.
-- **Actual token:** `price` — token parser thực sự nhìn thấy.
-- **Context:** sau tên biến trong khai báo `let`.
-- **Source location:** vị trí của `price` hoặc khoảng vị trí nơi parser phát hiện lỗi.
+- **Expected token:** `=` — the token required by the grammar at the current position.
+- **Actual token:** `price` — the token the parser actually saw.
+- **Context:** after variable name in a `let` declaration.
+- **Source location:** the position of `price` or the span where the parser detected the error.
 
-Expected token không phải lúc nào cũng là một token duy nhất. Có những vị trí grammar cho phép nhiều lựa chọn, chẳng hạn một biểu thức có thể bắt đầu bằng identifier, number, string, dấu ngoặc mở hoặc toán tử một ngôi. Khi đó parser nên báo một tập token hoặc diễn đạt theo khái niệm dễ hiểu như “Expected an expression”.
+An expected token is not always a single token. Some grammar positions allow multiple alternatives—for instance, an expression can start with an identifier, number, string, opening parenthesis, or unary operator. In such cases, the parser should report a token set or express it in an intuitive concept like "Expected an expression".
 
-## 2. Expected token và actual token
+## 2. Expected token vs. actual token
 
-Để mô tả lỗi cú pháp chính xác, cần phân biệt điều parser cần với điều đầu vào cung cấp.
+To describe syntax errors accurately, distinguish what the parser needs from what the input supplies.
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Expected token | Token hoặc nhóm token hợp lệ ở vị trí hiện tại | `RIGHT_PAREN`, `SEMICOLON`, `IDENTIFIER` |
-| Actual token | Token hiện tại trong luồng đầu vào | `COMMA`, `NUMBER`, `EOF` |
-| Lexeme | Văn bản cụ thể tạo ra token | `)`, `42`, `customer` |
-| Context | Cấu trúc grammar đang được phân tích | Danh sách tham số, khai báo entity, điều kiện rule |
-| Source span | Vị trí trong tệp nguồn liên quan đến lỗi | Tệp, dòng, cột hoặc offset |
+| Expected token | Valid token or token group at current position | `RIGHT_PAREN`, `SEMICOLON`, `IDENTIFIER` |
+| Actual token | Current token in the input stream | `COMMA`, `NUMBER`, `EOF` |
+| Lexeme | Concrete text producing the token | `)`, `42`, `customer` |
+| Context | Grammar construct currently being parsed | Parameter list, entity declaration, rule condition |
+| Source span | Location in source file related to the error | File, line, column, or offset |
 
-Ví dụ:
+Example:
 
 ```text
 rule freeShipping {
@@ -56,19 +56,19 @@ rule freeShipping {
     then shipping.fee = 0
 ```
 
-Parser gặp EOF khi vẫn cần `}` để đóng khối rule. Expected token là `RIGHT_BRACE`; actual token là EOF. Thông báo nên nêu rằng khối `rule` chưa được đóng, thay vì nói chung chung “unexpected end of file”.
+The parser encounters EOF while still needing `}` to close the `rule` block. The expected token is `RIGHT_BRACE`; the actual token is `EOF`. The message should state that the `rule` block was not closed, rather than saying generically "unexpected end of file".
 
-### 2.1. Token kind và lexeme
+### 2.1. Token kind and lexeme
 
-Parser thường so sánh token kind, không chỉ so sánh văn bản. Ví dụ, các từ `let`, `if` và `rule` có thể được lexer phân loại thành các token riêng `LET`, `IF` và `RULE`. Với identifier, token kind là `IDENTIFIER`, còn lexeme là tên cụ thể như `customer`.
+Parsers usually compare token kinds, not just raw text. For example, `let`, `if`, and `rule` may be classified by the lexer into distinct tokens `LET`, `IF`, and `RULE`. For an identifier, the token kind is `IDENTIFIER`, while the lexeme is the specific name like `customer`.
 
-Trong diagnostic, dùng cả hai khi hữu ích: tên loại token giúp mô tả cấu trúc, còn lexeme giúp người viết nhận ra chính xác đoạn văn bản gây lỗi.
+In diagnostics, use both when helpful: token kind helps describe structure, while lexeme helps the author recognize the exact offending text.
 
-### 2.2. EOF cũng là một token
+### 2.2. EOF is also a token
 
-EOF (end of file) biểu thị đã hết đầu vào. Nó không phải ký tự do người dùng viết, nhưng parser cần xem nó như một token đặc biệt để xử lý trường hợp cấu trúc chưa hoàn chỉnh.
+EOF (end of file) marks the end of input. It is not a character written by the user, yet the parser must treat it as a special token to handle incomplete constructs.
 
-Ví dụ:
+Example:
 
 ```text
 entity Customer {
@@ -76,15 +76,15 @@ entity Customer {
 
 ```
 
-Khi gặp EOF, parser đang mong `}`. Diagnostic nên nói “Expected `}` to close entity `Customer`, but reached end of file.”
+When hitting EOF, the parser expects `}`. The diagnostic should say "Expected `}` to close entity `Customer`, but reached end of file."
 
-## 3. Expected-token set được xác định như thế nào?
+## 3. How is the expected-token set determined?
 
-Expected-token set là tập token có thể xuất hiện hợp lệ tiếp theo theo grammar và trạng thái parser hiện tại. Nó không nên là danh sách token phổ biến của toàn bộ ngôn ngữ.
+The expected-token set is the set of tokens that can validly appear next given the grammar and current parser state. It should not be a list of common tokens from the whole language.
 
-### 3.1. Tập token đầu vào của một quy tắc
+### 3.1. Starting token set of a rule
 
-Ví dụ grammar:
+Example grammar:
 
 ```text
 Primary -> NUMBER
@@ -95,51 +95,51 @@ Primary -> NUMBER
          | "false"
 ```
 
-Khi parser đang ở `parsePrimary`, tập token được mong đợi có thể là:
+When the parser is in `parsePrimary`, the expected-token set may be:
 
 ```text
 { NUMBER, STRING, IDENTIFIER, LEFT_PAREN, TRUE, FALSE }
 ```
 
-Nếu parser gặp `RIGHT_BRACE`, thông báo có thể là “Expected an expression” và phần chi tiết liệt kê một số lựa chọn phù hợp. Cách diễn đạt theo khái niệm thường dễ hiểu hơn việc đưa ra toàn bộ token nội bộ.
+If the parser encounters `RIGHT_BRACE`, the message can say "Expected an expression" and detail a few appropriate choices. Conceptual phrasing is usually clearer than dumping all internal tokens.
 
 ### 3.2. FIRST set
 
-Trong lý thuyết phân tích cú pháp, `FIRST(X)` là tập terminal có thể xuất hiện đầu tiên trong chuỗi được sinh từ ký hiệu X. Với grammar:
+In parsing theory, `FIRST(X)` is the set of terminals that can appear first in strings derived from symbol `X`. Given the grammar:
 
 ```text
 Primary -> NUMBER | IDENTIFIER | "(" Expression ")"
 ```
 
-`FIRST(Primary)` gồm `NUMBER`, `IDENTIFIER` và `LEFT_PAREN`.
+`FIRST(Primary)` includes `NUMBER`, `IDENTIFIER`, and `LEFT_PAREN`.
 
-Parser dự đoán có thể dùng FIRST set để quyết định nhánh và để tạo expected-token set khi một cấu trúc cần bắt đầu.
+A predictive parser can use FIRST sets to pick branches and construct the expected-token set when a construct must begin.
 
-### 3.3. FOLLOW set và điểm kết thúc cấu trúc
+### 3.3. FOLLOW set and construct endpoints
 
-`FOLLOW(A)` là tập terminal có thể xuất hiện ngay sau nonterminal A trong một dẫn xuất hợp lệ. Tập này hữu ích khi parser xử lý cấu trúc tùy chọn hoặc danh sách lặp.
+`FOLLOW(A)` is the set of terminals that can appear immediately after nonterminal `A` in a valid derivation. This set is useful when the parser handles optional constructs or repeated lists.
 
-Ví dụ:
+Example:
 
 ```text
 Block -> "{" Statement* "}"
 ```
 
-Trong block, parser tiếp tục đọc statement cho đến khi gặp `RIGHT_BRACE`. Nếu gặp token không thể bắt đầu statement và cũng không phải `RIGHT_BRACE`, parser có thể báo expected statement hoặc `}` tùy ngữ cảnh.
+Inside a block, the parser keeps reading statements until it meets `RIGHT_BRACE`. If it encounters a token that neither starts a statement nor is `RIGHT_BRACE`, the parser can report expected statement or `}` depending on context.
 
-FOLLOW giúp xác định token nào có thể kết thúc một cấu trúc. Vì vậy, expected-token set đôi khi là hợp của FIRST của cấu trúc tiếp theo và FOLLOW của cấu trúc hiện tại.
+FOLLOW helps identify which tokens can end a construct. Thus, the expected-token set is sometimes the union of FIRST of the next construct and FOLLOW of the current construct.
 
-### 3.4. Expected token phụ thuộc trạng thái parser
+### 3.4. Expected tokens depend on parser state
 
-Cùng một token có thể hợp lệ ở nơi này nhưng không hợp lệ ở nơi khác. `COMMA` có thể hợp lệ giữa hai tham số, nhưng không hợp lệ ngay sau từ khóa `if` nếu grammar yêu cầu dấu `(`.
+The same token may be valid in one place and invalid in another. `COMMA` is valid between two parameters, yet invalid right after `if` if the grammar requires `(`.
 
-Vì vậy, diagnostic phải được tạo từ vị trí parser thực sự đang đứng, không chỉ từ danh sách token toàn cục mà ngôn ngữ hỗ trợ.
+Therefore, diagnostics must be built from the parser's actual current position, not merely from a global list of supported language tokens.
 
-## 4. Hàm consume/expect trong recursive descent parser
+## 4. `consume`/`expect` helpers in recursive descent parsers
 
-Trong recursive descent, một hàm tiện ích thường được dùng để yêu cầu một token cụ thể. Tên hàm có thể là `consume`, `expect`, `matchRequired` hoặc tên tương tự.
+In recursive descent, a helper function is commonly used to require a specific token. It may be named `consume`, `expect`, `matchRequired`, or similar.
 
-Ví dụ mã giả:
+Pseudocode example:
 
 ```text
 consume(expectedKind, message):
@@ -154,7 +154,7 @@ consume(expectedKind, message):
     )
 ```
 
-Khi phân tích khai báo:
+When parsing a declaration:
 
 ```text
 parseVariableDeclaration():
@@ -165,84 +165,84 @@ parseVariableDeclaration():
     return VariableDeclaration(name, initializer)
 ```
 
-Mỗi lần `consume` thất bại, parser biết token cần có và có thể lấy token hiện tại để đưa vào diagnostic. Việc truyền thông điệp theo ngữ cảnh giúp lỗi cụ thể hơn.
+Whenever `consume` fails, the parser knows the required token and can capture the current token for the diagnostic. Passing contextual messages makes errors much more specific.
 
-### 4.1. Không phải mọi lỗi đều nên dùng consume
+### 4.1. Not every error should use `consume`
 
-`consume` phù hợp khi grammar yêu cầu một token cụ thể tại vị trí xác định. Khi parser đang chọn giữa nhiều cấu trúc, nên dùng `match`, lookahead hoặc một hàm phân tích con để xác định lựa chọn. Nếu gọi `consume` quá sớm, parser có thể báo lỗi sai ngữ cảnh.
+`consume` fits when the grammar demands a specific token at a definite spot. When choosing among multiple constructs, use `match`, lookahead, or a sub-parser to determine the choice. Calling `consume` too early can cause the parser to report an error in the wrong context.
 
-### 4.2. Expected set có nhiều lựa chọn
+### 4.2. Expected sets with multiple choices
 
-Một helper tổng quát có thể nhận nhiều loại token:
+A general helper can accept multiple token kinds:
 
 ```text
 expectOneOf({IDENTIFIER, NUMBER, STRING}, "Expected a value")
 ```
 
-Nếu token hiện tại không thuộc tập, diagnostic có thể hiển thị “Expected a value (identifier, number or string), found `}`.” Trong thực tế, parser có thể ưu tiên một nhãn khái niệm thay cho tên token nội bộ.
+If the current token is not in the set, the diagnostic can display "Expected a value (identifier, number or string), found `}`." In practice, the parser may prefer a conceptual label over internal token names.
 
-## 5. Viết thông báo lỗi dễ hiểu
+## 5. Writing understandable error messages
 
-Một thông báo lỗi tốt cần ngắn gọn, chính xác và có thể hành động. Nó nên trả lời ba câu hỏi: parser mong gì, parser gặp gì và người dùng có thể sửa thế nào.
+A good error message must be concise, accurate, and actionable. It should answer three questions: what did the parser expect, what did it find, and how can the user fix it?
 
-### 5.1. Mẫu thông báo cơ bản
+### 5.1. Basic message template
 
-Có thể dùng mẫu:
+A template can be used:
 
 ```text
 Expected <expected>, but found <actual>.
 <context or hint>
 ```
 
-Ví dụ:
+Example:
 
 ```text
 Expected ":" after property name "email", but found "String".
 Use: email: String
 ```
 
-Thông báo này cho biết dấu `:` bị thiếu sau tên thuộc tính. Nó còn cung cấp một ví dụ cú pháp đúng.
+This message tells the user `:` is missing after the property name, and supplies a valid syntax example.
 
-### 5.2. Nêu ngữ cảnh cụ thể
+### 5.2. Providing specific context
 
-Thông báo “Expected `}`” hữu ích hơn “Syntax error”, nhưng “Expected `}` to close the `entity Customer` block” còn hữu ích hơn vì người dùng biết dấu đóng thuộc về cấu trúc nào.
+Saying "Expected `}`" is better than "Syntax error", yet saying "Expected `}` to close the `entity Customer` block" is even better because the user knows which construct the closing brace belongs to.
 
-Ngữ cảnh có thể gồm:
+Context can include:
 
-- Tên khai báo hiện tại, ví dụ `Customer` hoặc `freeShipping`.
-- Vị trí trong cấu trúc, ví dụ sau tên thuộc tính hoặc trước nhánh `else`.
-- Tên hàm hoặc rule đang được phân tích.
-- Danh sách tham số hoặc phần tử đang đọc.
-- Tệp import hoặc module liên quan nếu lỗi nằm ở cấu trúc nhiều tệp.
+- Current declaration name, e.g., `Customer` or `freeShipping`.
+- Position within a construct, e.g., after a property name or before an `else` branch.
+- Name of the function or rule being parsed.
+- Parameter or element list currently being read.
+- Related import file or module if the error spans a multi-file construct.
 
-### 5.3. Hiển thị actual token phù hợp
+### 5.3. Displaying the actual token properly
 
-Với identifier hoặc literal, có thể hiển thị lexeme trong dấu nháy. Với token dấu câu, hiển thị ký hiệu. Với EOF, dùng “end of file” hoặc “end of input”.
+For identifiers or literals, display the lexeme in quotes. For punctuation tokens, display the symbol. For EOF, use "end of file" or "end of input".
 
-Không nên in trực tiếp các tên enum nội bộ như `TOKEN_RIGHT_PAREN` cho người dùng nếu có thể chuyển thành `)` hoặc “closing parenthesis”.
+Avoid printing raw internal enum names like `TOKEN_RIGHT_PAREN` to users when they can be rendered as `)` or "closing parenthesis".
 
-### 5.4. Tránh liệt kê quá nhiều lựa chọn
+### 5.4. Avoiding listing too many options
 
-Một biểu thức có thể bắt đầu bằng hàng chục token do nhiều tính năng mở rộng. In toàn bộ danh sách có thể khiến thông báo khó đọc.
+An expression might begin with dozens of tokens due to language extensions. Printing the entire list makes the message hard to read.
 
-Có thể:
+Options:
 
-- Gom token thành nhóm khái niệm như “expression”, “type name” hoặc “statement”.
-- Chỉ hiển thị một số lựa chọn tiêu biểu.
-- Đưa danh sách chi tiết vào phần mở rộng của diagnostic hoặc IDE.
-- Dùng ngữ cảnh để thu hẹp expected set.
+- Group tokens into conceptual categories such as "expression", "type name", or "statement".
+- Display only a few representative choices.
+- Put the detailed list into an expanded diagnostic field or IDE view.
+- Use context to narrow down the expected set.
 
-### 5.5. Phân biệt expected token với gợi ý sửa
+### 5.5. Distinguishing expected tokens from fix suggestions
 
-Expected token là kết luận dựa trên grammar. Gợi ý sửa là phỏng đoán về ý định người viết. Ví dụ, khi parser cần `)` nhưng gặp `{`, có thể gợi ý rằng người viết quên đóng điều kiện. Gợi ý phải được trình bày như khả năng, không được khẳng định chắc chắn khi có nhiều cách sửa.
+An expected token is a deduction from the grammar. A fix suggestion is a guess about author intent. For example, when the parser needs `)` yet finds `{`, it can suggest the author forgot to close the condition. Suggestions must be presented as possibilities, not asserted as certainties when multiple repairs exist.
 
-## 6. Vị trí lỗi và source span
+## 6. Error location and source span
 
-Diagnostic cần trỏ đến vị trí có ý nghĩa. Parser thường có thể gắn lỗi vào token hiện tại, nhưng đôi khi vị trí tốt nhất là ngay trước token đó hoặc tại token mở đầu cấu trúc chưa hoàn tất.
+Diagnostics must point to a meaningful spot. The parser can usually attach errors to the current token, though sometimes the best location is right before that token or at the opening token of an incomplete construct.
 
-### 6.1. Vị trí token hiện tại
+### 6.1. Current token position
 
-Khi parser gặp một token không được mong đợi, vị trí token đó là vị trí tự nhiên để đánh dấu lỗi.
+When the parser hits an unexpected token, that token's location is the natural place to mark the error.
 
 ```text
 let total price * quantity;
@@ -250,11 +250,11 @@ let total price * quantity;
 Expected "=" after variable name.
 ```
 
-### 6.2. Vị trí token bị thiếu
+### 6.2. Missing token position
 
-Với token bị thiếu, không có lexeme thực tế để đánh dấu. Có thể đặt diagnostic ở vị trí hiện tại, tức trước token tiếp theo, hoặc gắn vào token trước đó.
+For a missing token, there is no actual lexeme to mark. The diagnostic can be placed at the current position—before the next token—or attached to the preceding token.
 
-Ví dụ:
+Example:
 
 ```text
 let total = 10
@@ -262,27 +262,27 @@ let total = 10
 Expected ";" after variable declaration.
 ```
 
-### 6.3. Source span của cấu trúc mở
+### 6.3. Source span of the opening construct
 
-Với dấu `}` bị thiếu, parser có thể lưu span của `{` để thông báo:
+For a missing `}`, the parser can save the span of `{` to report:
 
 ```text
 Unclosed block. Expected "}" to match "{" opened at line 4, column 18.
 ```
 
-Cách này giúp người dùng tìm được điểm mở tương ứng thay vì chỉ nhìn EOF ở cuối tệp.
+This helps the user locate the matching opener instead of staring only at EOF at the bottom of the file.
 
-### 6.4. Unicode và cách tính cột
+### 6.4. Unicode and column calculation
 
-Văn bản Unicode khiến byte offset, UTF-16 code unit, code point và cột hiển thị có thể khác nhau. Lexer và parser cần giữ source span theo một quy ước ổn định, sau đó chuyển đổi sang đơn vị mà editor hoặc giao thức tích hợp yêu cầu.
+Unicode text causes byte offsets, UTF-16 code units, code points, and visual columns to diverge. Lexer and parser must maintain source spans under a stable convention, then convert to the unit required by the editor or integration protocol.
 
-Không nên tự cộng một cột cho mỗi byte UTF-8. Với ký tự nhiều byte hoặc grapheme gồm nhiều code point, vị trí đánh dấu có thể lệch nếu hệ thống không thống nhất cách tính.
+Never assume one column per UTF-8 byte. With multibyte characters or multi-code-point graphemes, error markers will drift if systems disagree on counting.
 
-## 7. Expected token trong các tình huống grammar phổ biến
+## 7. Expected tokens in common grammar situations
 
-### 7.1. Thiếu dấu phân cách
+### 7.1. Missing delimiter
 
-Ví dụ:
+Example:
 
 ```text
 entity Customer {
@@ -290,57 +290,57 @@ entity Customer {
 }
 ```
 
-Nếu grammar yêu cầu `name: String`, parser gặp `String` khi đang chờ `:`. Thông báo:
+If the grammar requires `name: String`, the parser encounters `String` while expecting `:`. Message:
 
 ```text
 Expected ":" after property name "name", found type name "String".
 ```
 
-### 7.2. Thiếu dấu đóng
+### 7.2. Missing closing delimiter
 
-Ví dụ:
+Example:
 
 ```text
 notifyCustomer(order;
 ```
 
-Parser cần `RIGHT_PAREN` nhưng gặp `SEMICOLON`. Diagnostic:
+The parser expects `RIGHT_PAREN` yet meets `SEMICOLON`. Diagnostic:
 
 ```text
 Expected ")" to close the argument list, found ";".
 ```
 
-### 7.3. Thiếu biểu thức
+### 7.3. Missing expression
 
-Ví dụ:
+Example:
 
 ```text
 when order.total >= then
 ```
 
-Sau toán tử `>=`, parser cần một biểu thức. Token `then` là từ khóa bắt đầu phần tiếp theo, nên lỗi có thể là:
+After the `>=` operator, the parser expects an expression. The `then` token is the keyword starting the next clause, so the error can be:
 
 ```text
 Expected an expression after ">=", found "then".
 ```
 
-### 7.4. Thiếu tên sau từ khóa
+### 7.4. Missing name after keyword
 
-Ví dụ:
+Example:
 
 ```text
 entity {
 ```
 
-Sau `entity`, parser cần identifier làm tên entity. Diagnostic:
+After `entity`, the parser needs an identifier as the entity name. Diagnostic:
 
 ```text
 Expected an entity name after "entity", found "{".
 ```
 
-### 7.5. Thiếu token ở cuối tệp
+### 7.5. Missing token at end of file
 
-Ví dụ:
+Example:
 
 ```text
 workflow fulfillOrder {
@@ -348,53 +348,53 @@ workflow fulfillOrder {
     step chargePayment
 ```
 
-Parser cần `}` để đóng workflow nhưng gặp EOF:
+The parser needs `}` to close the workflow yet meets EOF:
 
 ```text
 Unexpected end of file. Expected "}" to close workflow "fulfillOrder".
 ```
 
-## 8. Expected token và phục hồi lỗi
+## 8. Expected tokens and error recovery
 
-Báo lỗi và phục hồi lỗi là hai việc liên quan nhưng khác nhau. Parser có thể phát hiện expected token sai, rồi quyết định có thể tự sửa tạm thời để tiếp tục phân tích hay phải dừng.
+Reporting an error and recovering from an error are related yet distinct activities. The parser can detect a mismatched expected token, then decide whether to perform a temporary local repair to continue or stop.
 
-Các chiến lược phổ biến gồm insertion, deletion, panic-mode synchronization và tạo error node.
+Common strategies include insertion, deletion, panic-mode synchronization, and creating error nodes.
 
-### 8.1. Chèn token giả định (single-token insertion)
+### 8.1. Single-token insertion
 
-Parser có thể giả định người viết quên một token đơn giản, chẳng hạn `)` hoặc `;`, chèn token tổng hợp vào luồng phân tích rồi tiếp tục.
+The parser can assume the author forgot a simple token such as `)` or `;`, insert a synthetic token into the parse stream, and proceed.
 
-Ví dụ:
+Example:
 
 ```text
 notifyCustomer(order;
 ```
 
-Parser có thể chèn `)` trước `;` để tiếp tục:
+The parser can insert `)` before `;` to proceed:
 
 ```text
 notifyCustomer(order);
 ```
 
-Nhưng parser phải đánh dấu token được chèn là synthetic và giữ diagnostic. Không nên âm thầm sửa chương trình rồi coi như không có lỗi.
+However, the parser must mark the inserted token as synthetic and keep the diagnostic. Never silently fix the program and pretend there is no error.
 
-### 8.2. Xóa token thừa (single-token deletion)
+### 8.2. Single-token deletion
 
-Nếu token hiện tại có vẻ thừa và token tiếp theo khớp expected token, parser có thể bỏ qua token hiện tại.
+If the current token looks extraneous and the next token matches the expected token, the parser can skip the current token.
 
-Ví dụ:
+Example:
 
 ```text
 let total = = 10;
 ```
 
-Parser có thể phát hiện `=` thứ hai là token thừa vì sau khi bỏ nó, `NUMBER` có thể bắt đầu biểu thức. Tuy nhiên, quyết định này cần thận trọng: token hiện tại có thể không thừa mà là dấu hiệu của lỗi lớn hơn.
+The parser can detect that the second `=` is redundant because after dropping it, `NUMBER` can start an expression. Still, this decision needs caution: the current token may not be extraneous, but a symptom of a larger mistake.
 
 ### 8.3. Panic-mode synchronization
 
-Khi parser không thể sửa cục bộ một cách an toàn, nó có thể bỏ qua token đến điểm đồng bộ như `;`, `}` hoặc từ khóa bắt đầu khai báo tiếp theo.
+When the parser cannot safely repair locally, it can skip tokens until reaching a synchronization point such as `;`, `}`, or a keyword starting the next declaration.
 
-Ví dụ mã giả:
+Pseudocode example:
 
 ```text
 synchronize():
@@ -407,19 +407,19 @@ synchronize():
         advance()
 ```
 
-Điểm đồng bộ cần phù hợp với grammar. Nếu parser đồng bộ quá sớm, nó có thể báo nhiều lỗi thứ cấp; nếu bỏ qua quá xa, nó có thể làm mất cả cấu trúc hợp lệ tiếp theo.
+Synchronization points must match the grammar. If the parser synchronizes too early, it may emit many secondary errors; if it skips too far, it may discard the next valid construct.
 
-### 8.4. Error node
+### 8.4. Error nodes
 
-Parser phục vụ IDE có thể tạo `ErrorExpression`, `ErrorType` hoặc `ErrorStatement` để giữ hình dạng cây và cho phép các bước sau tiếp tục làm việc trên phần hợp lệ.
+An IDE-oriented parser can emit `ErrorExpression`, `ErrorType`, or `ErrorStatement` to preserve tree shape and let downstream passes keep working on valid sections.
 
-Node lỗi cần chứa source span và trạng thái lỗi. Semantic analyzer phải tránh tạo thêm nhiều diagnostic vô ích từ cùng một node lỗi.
+Error nodes need to carry source spans and error status. The semantic analyzer must avoid producing useless extra diagnostics from the same error node.
 
-## 9. Phân biệt lỗi gốc và lỗi dây chuyền
+## 9. Distinguishing root errors and cascading errors
 
-Một lỗi cú pháp có thể khiến parser hiểu sai phần tiếp theo và phát sinh nhiều thông báo không liên quan. Đây là lỗi dây chuyền (cascading errors).
+One syntax error can cause the parser to misread subsequent input and produce many unrelated messages. These are cascading errors.
 
-Ví dụ:
+Example:
 
 ```text
 entity Customer {
@@ -429,121 +429,121 @@ entity Customer {
 }
 ```
 
-Thiếu dấu `:` sau `email` là lỗi gốc. Nếu parser không phục hồi đúng, nó có thể báo thêm lỗi ở `age`, dấu `}` hoặc các cấu trúc sau dù chúng vốn hợp lệ.
+Missing `:` after `email` is the root error. If the parser fails to recover properly, it may report extra errors on `age`, `}`, or later constructs even though they are valid.
 
-Để giảm lỗi dây chuyền:
+To reduce cascading errors:
 
-- Phục hồi tại ranh giới cấu trúc phù hợp.
-- Giữ node lỗi cho phần không thể phân tích.
-- Tránh chạy kiểm tra ngữ nghĩa sâu trên vùng AST đã lỗi nếu điều đó chỉ tạo lỗi thứ cấp.
-- Gộp diagnostic trùng lặp hoặc phụ thuộc trực tiếp vào cùng một lỗi gốc.
-- Tiếp tục phân tích các khai báo độc lập khi có thể.
+- Recover at appropriate structural boundaries.
+- Retain error nodes for unparseable regions.
+- Avoid running deep semantic checks on broken AST regions when that only generates secondary errors.
+- Merge duplicate diagnostics or ones directly dependent on the same root error.
+- Continue parsing independent declarations whenever possible.
 
-## 10. Expected token trong grammar mơ hồ
+## 10. Expected tokens in ambiguous grammars
 
-Khi nhiều nhánh grammar có tiền tố chung, expected-token set có thể lớn hoặc phụ thuộc vào lookahead. Parser cần tránh báo một token cụ thể quá sớm.
+When multiple grammar branches share a common prefix, the expected-token set may be large or depend on lookahead. The parser must avoid reporting one specific token too early.
 
-Ví dụ grammar:
+Grammar example:
 
 ```text
 Statement -> IDENTIFIER "=" Expression ";"
            | IDENTIFIER "(" Arguments ")" ";"
 ```
 
-Sau khi đọc `IDENTIFIER`, parser chưa thể biết đây là phép gán hay lời gọi hàm. Token tiếp theo cần là `=` hoặc `(`. Nếu token tiếp theo là `;`, expected set tại điểm đó có thể là `{EQUAL, LEFT_PAREN}`.
+After reading `IDENTIFIER`, the parser cannot yet tell whether this is an assignment or a function call. The next token must be `=` or `(`. If the next token is `;`, the expected set at that point can be `{EQUAL, LEFT_PAREN}`.
 
-Thông báo thân thiện:
+Friendly message:
 
 ```text
 Expected "=" for an assignment or "(" for a function call after "process".
 Found ";".
 ```
 
-Nếu grammar được left-factor, parser có thể đọc identifier trước rồi chọn nhánh dựa trên token tiếp theo. Diagnostic khi đó phản ánh chính xác lựa chọn còn lại.
+If the grammar is left-factored, the parser can read the identifier first and choose the branch based on the next token. Diagnostics then accurately reflect the remaining choices.
 
-### 10.1. Không báo expected token của nhánh đã bị loại
+### 10.1. Do not report expected tokens from eliminated branches
 
-Trong parser có backtracking, một nhánh thử có thể thất bại trước khi nhánh khác được chọn. Diagnostic cuối cùng không nên đơn giản lấy lỗi đầu tiên hoặc ghép mọi token mà tất cả nhánh từng mong đợi.
+In backtracking parsers, a trial branch may fail before another branch is chosen. The final diagnostic should not simply take the first failure or union every token every branch ever expected.
 
-Parser có thể giữ lỗi sâu nhất (farthest failure), hợp nhất expected set tại cùng vị trí hoặc chọn thông điệp theo nhánh có ngữ cảnh rõ nhất. Cách hợp nhất cần tránh tạo danh sách token gây nhiễu.
+The parser can keep the deepest failure (farthest failure), merge expected sets at that same position, or choose the message from the branch with the clearest context. Merging must avoid creating noisy token lists.
 
-### 10.2. Expected set theo điểm thất bại sâu nhất
+### 10.2. Expected sets at the farthest failure point
 
-Với backtracking, parser thường lưu vị trí token mà tại đó một nhánh đi xa nhất trước khi thất bại. Nếu nhiều nhánh thất bại tại cùng vị trí, expected set có thể được hợp nhất. Cách này thường cho chẩn đoán tốt hơn việc báo token mà nhánh đầu tiên cần ngay từ đầu.
+With backtracking, parsers often track the token index where a branch progressed farthest before failing. If multiple branches fail at that same index, their expected sets can be merged. This typically yields better diagnostics than reporting what the first branch wanted at the very beginning.
 
-## 11. Gợi ý sửa lỗi (quick fixes)
+## 11. Fix suggestions (quick fixes)
 
-Expected token có thể là cơ sở cho gợi ý sửa, nhưng không phải mọi lỗi đều có một cách sửa duy nhất.
+Expected tokens can form the basis for fix suggestions, yet not every error has a single repair.
 
-Ví dụ:
+Examples:
 
-| Tình huống | Gợi ý có thể đưa ra |
+| Situation | Possible suggestion |
 |---|---|
-| Thiếu `;` trước khai báo tiếp theo | Chèn `;` ở cuối câu lệnh trước |
-| Thiếu `)` trước `{` | Chèn `)` để đóng điều kiện |
-| Thiếu `:` giữa tên thuộc tính và kiểu | Chèn `:` sau tên thuộc tính |
-| Dùng nhầm keyword trong vị trí identifier | Đổi tên hoặc escape identifier nếu DSL hỗ trợ |
-| Thiếu `}` ở EOF | Chèn `}` để đóng block đang mở |
+| Missing `;` before next declaration | Insert `;` at end of previous statement |
+| Missing `)` before `{` | Insert `)` to close condition |
+| Missing `:` between property name and type | Insert `:` after property name |
+| Keyword mistakenly used in identifier position | Rename or escape identifier if DSL supports it |
+| Missing `}` at EOF | Insert `}` to close open block |
 
-### 11.1. Khi nào có thể tự động sửa?
+### 11.1. When can fixes be applied automatically?
 
-Quick fix có thể được áp dụng tự động khi vị trí và token bị thiếu gần như chắc chắn, chẳng hạn thiếu dấu `;` ngay trước một khai báo mới. Với lỗi có nhiều cách sửa, nên hiển thị gợi ý để người dùng chọn.
+A quick fix can be applied automatically when the missing token and position are nearly certain, such as a missing `;` right before a new declaration. For errors with multiple fixes, show suggestions for the user to choose from.
 
-### 11.2. Không thay đổi nội dung âm thầm
+### 11.2. Never alter content silently
 
-Parser hoặc IDE không nên tự ghi lại mã nguồn mà không thông báo. Nếu dùng token tổng hợp để tiếp tục phân tích, trạng thái đó phải được đánh dấu và diagnostic phải còn hiển thị.
+The parser or IDE should never rewrite source code without informing the user. If synthetic tokens are used to continue parsing, that state must be flagged and the diagnostic must remain visible.
 
-## 12. Expected token trong parser sinh tự động và parser thủ công
+## 12. Expected tokens in generated vs. hand-written parsers
 
-Parser có thể được viết thủ công bằng recursive descent hoặc sinh từ grammar bằng công cụ parser generator. Cả hai đều cần thông tin expected token, nhưng cách thu thập khác nhau.
+Parsers may be hand-written with recursive descent or generated from a grammar by a parser generator. Both need expected-token information, though collection differs.
 
-### 12.1. Parser thủ công
+### 12.1. Hand-written parsers
 
-Với recursive descent, hàm `consume` hoặc `expect` biết token cụ thể đang yêu cầu. Với lựa chọn nhiều nhánh, parser có thể cung cấp tập token rõ ràng hoặc mô tả theo khái niệm.
+With recursive descent, `consume` or `expect` knows the exact required token. For multi-branch choices, the parser can supply an explicit token set or conceptual description.
 
-Ưu điểm là dễ viết thông điệp gắn với ngữ cảnh nghiệp vụ, ví dụ “Expected a currency code after `amount`”. Hạn chế là nếu mỗi hàm tự xây dựng diagnostic theo cách khác nhau, thông điệp có thể thiếu nhất quán.
+An advantage is ease of writing messages tied to business context, e.g., "Expected a currency code after `amount`". A drawback is that if each function builds diagnostics differently, messages can lack consistency.
 
-### 12.2. Parser generator
+### 12.2. Parser generators
 
-Parser generator thường có thể suy ra expected-token set từ trạng thái parser và bảng phân tích. Một số công cụ cung cấp danh sách token hợp lệ tại điểm lỗi.
+Parser generators can typically derive expected-token sets from parser states and parse tables. Some tools provide the list of valid tokens at the failure point.
 
-Tuy nhiên, danh sách suy ra từ trạng thái máy có thể chứa token nội bộ hoặc lựa chọn quá chi tiết. Lớp diagnostic của DSL nên chuyển chúng thành tên hiển thị, nhóm khái niệm và thông điệp có ngữ cảnh.
+However, lists derived from state machines may contain internal tokens or overly granular alternatives. The DSL diagnostic layer should map them to display names, conceptual groups, and contextual messages.
 
-### 12.3. Dùng chung lớp diagnostic
+### 12.3. Sharing a unified diagnostic layer
 
-Dù parser được viết thủ công hay sinh tự động, nên có một cấu trúc diagnostic thống nhất:
+Whether the parser is hand-written or generated, there should be a unified diagnostic structure:
 
 ```text
 Diagnostic
 ├── code: PARSE_EXPECTED_TOKEN
 ├── severity: ERROR
 ├── message: Expected ")" to close argument list
-├── primarySpan: vị trí token hiện tại
+├── primarySpan: current token location
 ├── expected: { RIGHT_PAREN }
 ├── actual: SEMICOLON
 ├── context: CallExpression
-└── relatedSpans: vị trí dấu "(" mở danh sách
+└── relatedSpans: location of opening "("
 ```
 
-Nhờ đó, terminal, IDE, formatter và Language Server có thể hiển thị cùng một lỗi theo các cách phù hợp.
+This allows terminals, IDEs, formatters, and Language Servers to render the same error appropriately.
 
-## 13. Expected token và ngữ cảnh DSL
+## 13. Expected tokens and DSL context
 
-DSL thường có thuật ngữ miền riêng. Diagnostic nên diễn đạt expected token theo khái niệm mà người dùng hiểu, không chỉ theo thuật ngữ parser.
+DSLs often have domain-specific terminology. Diagnostics should express expected tokens in concepts users understand, not purely in parser jargon.
 
-Ví dụ:
+For example:
 
 ```text
 Expected an entity name after "entity".
 ```
 
-thân thiện hơn:
+is friendlier than:
 
 ```text
 Expected IDENTIFIER token.
 ```
 
-Với một DSL mô tả quy tắc:
+For a rule-description DSL:
 
 ```text
 rule freeShipping {
@@ -552,34 +552,34 @@ rule freeShipping {
 }
 ```
 
-Thông báo phù hợp có thể là:
+An appropriate message could be:
 
 ```text
 Expected a value or expression after ">=" in the rule condition.
 Found keyword "then".
 ```
 
-Parser biết mình đang ở điều kiện của rule, vì vậy có thể dùng thuật ngữ “rule condition”. Đây là lợi thế của việc truyền context vào các hàm parse hoặc giữ thông tin cấu trúc đang mở.
+The parser knows it is inside a rule condition, so it can use the term "rule condition". This is a benefit of passing context into parse functions or tracking active open constructs.
 
-## 14. Expected token trong danh sách và dấu phẩy
+## 14. Expected tokens in lists and commas
 
-Các danh sách tham số, thuộc tính hoặc phần tử thường có quy tắc dấu phân cách.
+Parameter, property, or element lists typically follow delimiter rules.
 
-Ví dụ:
+Example:
 
 ```text
 call notifyCustomer(order, customer);
 ```
 
-Grammar có thể là:
+Grammar might be:
 
 ```text
 Arguments -> Expression ("," Expression)*
 ```
 
-Sau khi parser đọc một biểu thức trong danh sách, token tiếp theo được mong đợi có thể là `COMMA` để bắt đầu phần tử tiếp theo hoặc `RIGHT_PAREN` để kết thúc danh sách.
+After reading an expression in the list, the next expected token can be `COMMA` to start another element or `RIGHT_PAREN` to close the list.
 
-Ví dụ lỗi:
+Error example:
 
 ```text
 call notifyCustomer(order customer);
@@ -591,13 +591,13 @@ Diagnostic:
 Expected "," or ")" after the first argument, found identifier "customer".
 ```
 
-Nếu parser biết số lượng tham số và chữ ký hàm, nó có thể cung cấp thông báo chuyên biệt hơn, nhưng việc kiểm tra chữ ký thường thuộc semantic analysis sau khi cú pháp đã được phân tích.
+If the parser knows parameter counts and function signatures, it can offer more specialized messages, though signature checks usually belong to semantic analysis after parsing completes.
 
-## 15. Expected token và dấu đóng tương ứng
+## 15. Expected tokens and matching closing delimiters
 
-Các dấu ngoặc và dấu khối thường có cặp mở/đóng: `(` với `)`, `[` với `]`, `{` với `}`. Parser nên lưu vị trí dấu mở để khi thiếu dấu đóng có thể đưa ra related location.
+Parentheses, brackets, and braces come in open/close pairs: `(` with `)`, `[` with `]`, `{` with `}`. The parser should retain the opening delimiter's position so missing closing delimiters can supply a related location.
 
-Ví dụ:
+Example:
 
 ```text
 workflow processOrder {
@@ -607,20 +607,20 @@ workflow processOrder {
 }
 ```
 
-Parser gặp `{` khi đang mong `)` để đóng điều kiện. Diagnostic có thể chỉ cả vị trí dấu `(`:
+The parser sees `{` while expecting `)` to close the condition. The diagnostic can point to both the `(` position:
 
 ```text
 Expected ")" after the condition, found "{".
 The matching "(" is at line 2, column 8.
 ```
 
-Thông tin dấu mở giúp người dùng xác định vị trí cần sửa, nhất là khi cấu trúc lồng nhau sâu.
+The opening location helps the user spot where to fix, especially in deeply nested code.
 
-## 16. Thiết kế cấu trúc diagnostic
+## 16. Designing the diagnostic structure
 
-Một hệ thống parser nên lưu dữ liệu lỗi có cấu trúc thay vì chỉ tạo một chuỗi message.
+A parser system should store structured error data rather than building only a message string.
 
-Ví dụ mô hình:
+Example model:
 
 ```text
 ParseDiagnostic
@@ -635,77 +635,77 @@ ParseDiagnostic
 └── suggestedFixes
 ```
 
-### 16.1. Error code ổn định
+### 16.1. Stable error codes
 
-Mã như `PARSE_EXPECTED_TOKEN` có thể được IDE hoặc công cụ CI sử dụng để lọc và xử lý. Message có thể thay đổi theo phiên bản hoặc ngôn ngữ hiển thị, nhưng error code nên ổn định hơn.
+Codes such as `PARSE_EXPECTED_TOKEN` can be used by IDEs or CI tools for filtering and handling. Messages may evolve across versions or display languages, while error codes should remain stable.
 
-### 16.2. Expected set có cấu trúc
+### 16.2. Structured expected sets
 
-Giữ expected token dưới dạng enum hoặc tập token kind giúp terminal renderer, IDE và test sử dụng cùng dữ liệu. Không nên chỉ phân tích ngược chuỗi message để lấy token được mong đợi.
+Keeping expected tokens as enums or sets of token kinds enables terminal renderers, IDEs, and tests to consume the same data. Never parse a formatted message string backward to extract expected tokens.
 
 ### 16.3. Related locations
 
-Với dấu đóng bị thiếu, related span có thể trỏ đến dấu mở. Với tên sai, related span có thể trỏ đến khai báo gần giống. Những vị trí phụ này giúp diagnostic có ngữ cảnh mà không làm message chính quá dài.
+For a missing closing delimiter, a related span can point to the opener. For a misspelled name, a related span can point to a similar declaration. These secondary positions provide context without bloating the main message.
 
-### 16.4. Diagnostic không phải là AST
+### 16.4. Diagnostics are not AST
 
-Thông tin lỗi có thể được lưu riêng với AST hoặc gắn vào error node. Tách riêng giúp các công cụ thu thập lỗi thống nhất; error node giúp giữ cấu trúc cây để tiếp tục phân tích. Hai cách có thể được kết hợp.
+Error information can be stored separately from the AST or attached to error nodes. Separating them lets tools collect errors uniformly; error nodes preserve tree shape to continue analysis. Both approaches can be combined.
 
-## 17. Các lỗi thường gặp khi tạo expected-token message
+## 17. Common mistakes when generating expected-token messages
 
-| Vấn đề | Vì sao gây khó hiểu | Cách cải thiện |
+| Problem | Why it is confusing | How to improve |
 |---|---|---|
-| Chỉ ghi “Syntax error” | Không cho biết cần gì hoặc gặp gì | Nêu expected và actual token |
-| Hiển thị tên enum nội bộ | Người dùng không biết `TOKEN_RPAREN` là gì | Dùng ký hiệu hoặc tên thân thiện như `)` |
-| Liệt kê toàn bộ token của DSL | Expected set quá rộng và không liên quan | Tính theo parser state và gom nhóm khái niệm |
-| Báo lỗi ở đầu câu lệnh | Người dùng khó tìm điểm sai | Gắn primary span vào token gây lỗi hoặc điểm thiếu |
-| Không xử lý EOF riêng | Thông báo “found EOF” khó hiểu | Dùng “unexpected end of file/input” |
-| Chỉ báo token thiếu, không có context | Không biết cấu trúc nào chưa hoàn tất | Nêu tên block, khai báo hoặc danh sách |
-| Gợi ý sửa như một sự thật | Có thể dẫn người dùng sửa sai | Phân biệt expected token với suggested fix |
-| Ghép lỗi từ mọi nhánh backtracking | Expected set rất dài và nhiễu | Dùng điểm thất bại sâu nhất và context phù hợp |
-| Phục hồi nhưng không đánh dấu token tổng hợp | AST có thể bị hiểu nhầm là hoàn toàn hợp lệ | Giữ diagnostic và đánh dấu synthetic token/node |
+| Saying only "Syntax error" | Does not state what was needed or found | State expected and actual tokens |
+| Displaying internal enum names | Users do not know what `TOKEN_RPAREN` is | Use symbols or friendly names like `)` |
+| Listing every token in the DSL | Expected set is too broad and irrelevant | Compute from parser state and group conceptually |
+| Reporting error at start of statement | Hard for users to find the bad spot | Attach primary span to offending token or missing spot |
+| Not handling EOF specially | "Found EOF" is cryptic | Use "unexpected end of file/input" |
+| Reporting missing token without context | Unclear which construct is incomplete | Name the block, declaration, or list |
+| Presenting a fix hint as fact | Can mislead users into a wrong edit | Distinguish expected token from suggested fix |
+| Merging errors from all backtracking branches | Expected set is huge and noisy | Use farthest failure point and matching context |
+| Recovering without marking synthetic tokens | AST can be mistaken as completely valid | Keep diagnostic and flag synthetic tokens/nodes |
 
-## 18. Kiểm thử expected-token diagnostics
+## 18. Testing expected-token diagnostics
 
-Kiểm thử chẩn đoán nên xác nhận dữ liệu lỗi được tạo đúng cho các trường hợp cụ thể. Mỗi test có thể kiểm tra error code, expected set, actual token, source span và message chính.
+Diagnostic tests should verify that error data is produced properly for specific cases. Each test can assert error code, expected set, actual token, source span, and main message.
 
-Các trường hợp thường cần có:
+Cases typically needed:
 
-- Thiếu dấu `=` trong khai báo biến.
-- Thiếu `:` trong khai báo thuộc tính.
-- Thiếu `)` trong lời gọi hàm hoặc điều kiện.
-- Thiếu `}` ở cuối block hoặc cuối tệp.
-- Thiếu biểu thức sau toán tử.
-- Token không hợp lệ ở đầu câu lệnh.
-- Một vị trí có nhiều expected token hợp lệ.
-- EOF trong danh sách, biểu thức hoặc cấu trúc lồng nhau.
-- Backtracking với nhiều nhánh có tiền tố chung.
-- Lỗi sau ký tự Unicode nhiều byte để kiểm tra source location.
-- Phục hồi lỗi không tạo quá nhiều diagnostic dây chuyền.
+- Missing `=` in variable declarations.
+- Missing `:` in property declarations.
+- Missing `)` in function calls or conditions.
+- Missing `}` at block end or EOF.
+- Missing expression after an operator.
+- Invalid token at start of statement.
+- Position with multiple valid expected tokens.
+- EOF inside lists, expressions, or nested structures.
+- Backtracking with multiple branches sharing a prefix.
+- Error after multibyte Unicode characters to verify source location.
+- Error recovery without generating excessive cascading diagnostics.
 
-Test nên dựa trên source DSL thực tế và so sánh span theo quy ước của parser. Nếu message có thể được bản địa hóa, test có thể ưu tiên error code và structured fields thay vì phụ thuộc toàn bộ câu chữ.
+Tests should run on real DSL source and compare spans against the parser's conventions. If messages may be localized, tests can prioritize error codes and structured fields over relying entirely on exact phrasing.
 
-## 19. Nguyên tắc thiết kế expected-token diagnostics
+## 19. Design principles for expected-token diagnostics
 
-Khi xây dựng parser cho DSL, có thể áp dụng các nguyên tắc sau:
+When building a DSL parser, apply these principles:
 
-1. **Tính expected set từ trạng thái grammar hiện tại.** Không dùng một danh sách token chung cho toàn ngôn ngữ.
-2. **Phân biệt expected và actual.** Nêu rõ parser cần gì và đang gặp gì.
-3. **Đưa ngữ cảnh vào thông báo.** Nói rõ đang ở khai báo, điều kiện, danh sách tham số hay block nào.
-4. **Xử lý EOF như trường hợp riêng.** Nêu cấu trúc chưa được đóng hoặc thành phần còn thiếu.
-5. **Dùng tên token thân thiện.** Hiển thị `)` thay cho enum nội bộ.
-6. **Giữ source span và related span.** Cho phép IDE đánh dấu lỗi và vị trí mở tương ứng.
-7. **Tách diagnostic khỏi quick fix.** Expected token là thông tin grammar; sửa lỗi là đề xuất có thể cần xác nhận.
-8. **Quản lý backtracking.** Chọn lỗi có giá trị nhất, thường dựa trên điểm thất bại sâu nhất và expected set phù hợp.
-9. **Phục hồi có kiểm soát.** Chèn/xóa token giả định hoặc đồng bộ chỉ khi có cơ sở; luôn giữ trạng thái lỗi.
-10. **Giảm lỗi dây chuyền.** Không tiếp tục báo những lỗi thứ cấp không hữu ích từ cùng một vùng cú pháp đã hỏng.
-11. **Dùng structured diagnostic.** Cung cấp error code, expected kinds, actual token, span và context cho mọi công cụ.
-12. **Kiểm thử cả nội dung lẫn vị trí.** Một message đúng nhưng trỏ sai dòng/cột vẫn gây khó khăn cho người dùng.
+1. **Compute the expected set from the current grammar state.** Never use a global token list for the whole language.
+2. **Distinguish expected from actual.** Clearly state what the parser needs and what it found.
+3. **Include context in messages.** State which declaration, condition, parameter list, or block is active.
+4. **Handle EOF as a dedicated case.** State which construct is unclosed or what element is missing.
+5. **Use friendly token names.** Display `)` instead of internal enums.
+6. **Keep source spans and related spans.** Enable IDEs to highlight errors and matching openers.
+7. **Separate diagnostics from quick fixes.** Expected tokens are grammar facts; fixes are suggestions that may need confirmation.
+8. **Manage backtracking.** Pick the most informative error, usually from the farthest failure point and matching context.
+9. **Controlled recovery.** Insert/delete assumed tokens or synchronize only when justified; always preserve error state.
+10. **Curb cascading errors.** Avoid emitting unhelpful secondary errors from an already broken syntax region.
+11. **Use structured diagnostics.** Provide error code, expected kinds, actual token, span, and context to all tools.
+12. **Test both content and location.** An accurate message pointing to the wrong line/column still frustrates users.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Token được mong đợi là thông tin cho biết parser cần nhận token hoặc nhóm token nào tại vị trí hiện tại theo grammar. Khi kết hợp với actual token, ngữ cảnh và source span, nó tạo thành một chẩn đoán cú pháp có thể giúp người viết hiểu và sửa lỗi.
+An expected token indicates which token or token group a parser needs at the current position according to the grammar. Combined with actual token, context, and source span, it forms a syntax diagnostic that helps authors understand and resolve errors.
 
-Expected-token set cần được xác định từ trạng thái parser, FIRST/FOLLOW hoặc các lựa chọn grammar đang hợp lệ. Parser nên phân biệt token thiếu, token thừa, token sai và EOF; đồng thời có chiến lược phục hồi phù hợp để tránh lỗi dây chuyền. Với parser có backtracking, cần tổng hợp expected set cẩn thận để không đưa ra danh sách gây nhiễu.
+The expected-token set should be derived from parser state, FIRST/FOLLOW sets, or active grammar alternatives. The parser should distinguish missing tokens, extra tokens, wrong tokens, and EOF, while applying suitable recovery strategies to prevent cascading errors. In backtracking parsers, expected sets must be aggregated carefully to avoid noisy lists.
 
-Một DSL dễ sử dụng không chỉ phát hiện đầu vào sai mà còn giải thích rõ cấu trúc đang chờ, vị trí cần sửa và những lựa chọn hợp lệ. Diagnostic có cấu trúc, source mapping chính xác và gợi ý sửa có kiểm soát giúp parser trở thành một phần hữu ích của trải nghiệm phát triển DSL.
+A user-friendly DSL not only catches invalid input but also clearly explains the awaited construct, the spot to repair, and the valid options. Structured diagnostics, accurate source mapping, and controlled fix suggestions turn the parser into an effective part of the DSL development experience.

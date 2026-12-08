@@ -1,21 +1,21 @@
-# Bài toán ba lô phân số và giới hạn của lựa chọn theo tỷ lệ
+# The Fractional Knapsack Problem and Limits of Ratio-Based Selection
 
-## 1. Bài toán: nên lấy món nào trước?
+## 1. Problem: Which Item Should Be Taken First?
 
-Cho n loại vật phẩm. Mỗi vật phẩm i có **trọng lượng w[i]** và **giá trị v[i]**. Một ba lô có sức chứa tối đa W. Ta muốn lấy các vật phẩm để **tổng giá trị lớn nhất**, đồng thời tổng trọng lượng không vượt W.
+Given n item types. Each item i has **weight w[i]** and **value v[i]**. A knapsack has maximum capacity W. We want to select items to **maximize total value**, while keeping total weight at most W.
 
-Điểm quan trọng nhất là xác định vật phẩm có **được chia ra hay không**:
+The most important distinction is whether items **can be divided**:
 
-- **Ba lô phân số (fractional knapsack):** có thể lấy một tỷ lệ bất kỳ x[i] từ 0 đến 1 của từng vật phẩm. Nếu lấy 40% vật phẩm thì chịu 40% trọng lượng và nhận 40% giá trị.
-- **Ba lô 0/1 (0/1 knapsack):** phải lấy trọn hoặc không lấy một vật phẩm; x[i] chỉ được là 0 hoặc 1.
+- **Fractional knapsack:** we can take any fraction x[i] from 0 to 1 of each item. Taking 40% of an item incurs 40% of its weight and yields 40% of its value.
+- **0/1 knapsack:** we must take an item whole or not at all; x[i] can only be 0 or 1.
 
-Ở ba lô phân số với các giả thiết thông thường, **chiến lược tham lam theo tỷ lệ giá trị/trọng lượng** là tối ưu. Ở ba lô 0/1, chính chiến lược ấy có thể cho đáp án sai.
+In fractional knapsack under standard assumptions, the **greedy strategy by value-to-weight ratio** is optimal. In 0/1 knapsack, that exact same strategy can give the wrong answer.
 
-Vì hai bài có tên gần giống nhau, đừng viết thuật toán ngay sau khi thấy chữ “ba lô”. Hãy kiểm tra quyền chia vật phẩm, ý nghĩa của giá trị nhận được khi chia, số ràng buộc sức chứa, và các điều kiện chọn cùng/bỏ cùng.
+Because the two problems have nearly identical names, do not start coding as soon as you see the word "knapsack." Check whether items are divisible, how value scales when split, how many capacity constraints exist, and any co-selection/exclusion rules.
 
-### Mô hình toán học
+### Mathematical Model
 
-Cho các trọng lượng w[i] > 0, giá trị v[i] ≥ 0, và W ≥ 0. Với ba lô phân số, đặt x[i] là phần vật phẩm i được lấy:
+Given weights w[i] > 0, values v[i] ≥ 0, and W ≥ 0. For fractional knapsack, let x[i] be the fraction of item i taken:
 
 ~~~text
 maximize    sum(v[i] * x[i])
@@ -24,52 +24,52 @@ subject to  sum(w[i] * x[i]) <= W
             0 <= x[i] <= 1
 ~~~
 
-Đây là mô hình với **một ràng buộc tài nguyên tuyến tính**, ngoài các cận của x[i]. Khi chia vật phẩm theo tỷ lệ x[i], cả chi phí lẫn lợi ích cũng phải tăng **tuyến tính** theo x[i]. Nếu vật phẩm chỉ phát sinh giá trị khi lấy đủ, có phí kích hoạt cố định hoặc có điều kiện kết hợp với vật phẩm khác, mô hình đã thay đổi.
+This is a model with **one linear resource constraint**, besides bounds on x[i]. When splitting an item by fraction x[i], both cost and benefit must scale **linearly** with x[i]. If an item yields value only when taken whole, has a fixed activation fee, or interacts with other items, the model has changed.
 
-**Mục tiêu và ràng buộc phải được nói rõ:** “không vượt W” khác “phải dùng chính xác W”. Với giá trị không âm, ta có thể để thừa chỗ nếu vật phẩm đã hết hoặc chỉ còn vật phẩm giá trị 0; không bắt buộc nhét thêm vật phẩm không có ích.
+**Objective and constraints must be clear:** "at most W" differs from "must use exactly W." With non-negative values, space may be left unused if items run out or only zero-value items remain; there is no requirement to stuff in useless items.
 
-## 2. Mật độ giá trị: tỷ lệ nào đang được tối đa?
+## 2. Value Density: Which Ratio Is Being Maximized?
 
-Với w[i] > 0, định nghĩa **mật độ giá trị** (value density):
+For w[i] > 0, define **value density**:
 
 ~~~text
 density[i] = v[i] / w[i]
 ~~~
 
-Nó cho biết một đơn vị trọng lượng của vật phẩm i tạo ra bao nhiêu đơn vị giá trị. Đây là tiêu chí phù hợp khi có thể chuyển một lượng trọng lượng nhỏ từ vật phẩm này sang vật phẩm khác mà giá trị tăng giảm tương ứng.
+It measures how many units of value one unit of weight of item i produces. This is the right criterion when a small amount of weight can be shifted from one item to another with proportional value gain/loss.
 
-Ví dụ có ba vật phẩm:
+Example with three items:
 
-| Vật phẩm | Trọng lượng | Giá trị | Giá trị / trọng lượng |
+| Item | Weight | Value | Value / weight |
 | --- | ---: | ---: | ---: |
 | A | 10 | 60 | 6 |
 | B | 20 | 100 | 5 |
 | C | 30 | 120 | 4 |
 
-Sức chứa ba lô W=50. Mật độ giảm dần là A, B, C. Ta lấy:
+Knapsack capacity W=50. Descending density order is A, B, C. We take:
 
-1. A trọn: dùng 10 đơn vị trọng lượng, nhận 60 giá trị; còn chỗ 40.
-2. B trọn: dùng thêm 20, nhận thêm 100; còn chỗ 20.
-3. C chỉ lấy 20/30 = 2/3: dùng nốt 20, nhận (2/3)×120 = 80.
+1. All of A: uses 10 weight, gains 60 value; 40 capacity left.
+2. All of B: uses 20 more, gains 100 more; 20 capacity left.
+3. Only 20/30 = 2/3 of C: uses remaining 20, gains (2/3)×120 = 80.
 
-**Tổng giá trị = 60 + 100 + 80 = 240**, tổng trọng lượng = 50.
+**Total value = 60 + 100 + 80 = 240**, total weight = 50.
 
-Nếu chỉ nhìn vào **giá trị tuyệt đối** mà chọn C trước vì C có giá trị 120 lớn nhất, ta có thể bỏ lỡ những phần vật phẩm tạo giá trị tốt hơn trên cùng một đơn vị sức chứa. Nếu chỉ nhìn vào **trọng lượng nhỏ nhất** mà chọn A trước, bước đầu trùng với mật độ trong ví dụ này nhưng không có lý do chung để luôn đúng.
+Looking only at **absolute value** and picking C first because C has the highest value 120 can forfeit better value-per-unit-capacity portions. Looking only at **smallest weight** and picking A first happens to match density here, yet has no general reason to stay right.
 
-Tỷ lệ được tính trên **cùng đơn vị đo**; nếu một trọng lượng ghi bằng gram và một trọng lượng ghi bằng kilogram, phải chuẩn hóa trước. Nếu giá trị là chi phí cần **giảm thiểu** thay vì lợi ích cần tối đa hóa, không thể dùng nguyên tiêu chí trên mà không đổi bài toán.
+Ratios must be computed in the **same unit of measurement**; if one weight is in grams and another in kilograms, normalize first. If values are costs to **minimize** rather than benefits to maximize, the same criterion cannot be reused without reformulating the problem.
 
-## 3. Thuật toán tham lam cho ba lô phân số
+## 3. Greedy Algorithm for Fractional Knapsack
 
-Với các vật phẩm độc lập, mỗi vật phẩm lấy tối đa một lần và được chia tùy ý, thuật toán gồm:
+With independent items, each usable at most once and arbitrarily divisible, the algorithm is:
 
-1. Kiểm tra W≥0, mọi w[i]>0 và v[i]≥0.
-2. Tính hoặc so sánh các tỷ lệ v[i]/w[i], sắp vật phẩm **theo mật độ giảm dần**.
-3. Giữ biến remaining = W.
-4. Xét từng vật phẩm theo thứ tự. Nếu còn chỗ, lấy lượng trọng lượng t = min(w[i], remaining), tức lấy phần x[i] = t / w[i].
-5. Tăng giá trị kết quả thêm v[i] × x[i], giảm remaining đi t.
-6. Khi remaining=0, dừng; nếu đã xét hết vật phẩm mà ba lô chưa đầy, trả tổng giá trị đạt được.
+1. Validate W≥0, all w[i]>0, and v[i]≥0.
+2. Compute or compare ratios v[i]/w[i], sorting items **by descending density**.
+3. Maintain `remaining = W`.
+4. Inspect each item in order. If space remains, take weight `t = min(w[i], remaining)`, i.e., fraction `x[i] = t / w[i]`.
+5. Add `v[i] × x[i]` to the answer, reduce `remaining` by t.
+6. Stop when `remaining=0`; if items finish while the knapsack is not full, return total value achieved.
 
-Giả mã (miền trọng lượng và giá trị không âm đã được xác nhận):
+Pseudocode (non-negative weights/values domain already validated):
 
 ~~~text
 fractionalKnapsack(items, capacity):
@@ -91,31 +91,31 @@ fractionalKnapsack(items, capacity):
     return answer
 ~~~
 
-Dòng lấy fraction là **phép chia số thực/rational**, không phải phép chia nguyên bỏ phần thập phân. Trong Java, nếu dùng kiểu nguyên cho takenWeight và weight, phải ép kiểu trước khi chia nếu muốn nhận tỷ lệ nhỏ hơn 1.
+Computing `fraction` is **floating-point/rational division**, not truncating integer division. In Java, if `takenWeight` and `weight` are integers, cast before dividing to get fractions below 1.
 
-### Bất biến khi duyệt
+### Scan Invariant
 
-Sau khi xử lý k vật phẩm đầu tiên theo thứ tự mật độ giảm dần:
+After processing the first k items in descending density order:
 
-- Ta không vượt sức chứa ban đầu, và mỗi vật phẩm đã xét chỉ được lấy với tỷ lệ trong [0,1].
-- Phần vật phẩm đã chọn ưu tiên mật độ cao hơn trước phần có mật độ thấp hơn; nếu đã lấy một vật phẩm mật độ thấp trong khi vẫn còn vật phẩm mật độ cao chưa lấy đủ thì có thể cải thiện bằng phép trao đổi.
-- Giá trị answer đúng bằng tổng v[i]×x[i] của các phần đã lấy; remaining đúng bằng W trừ trọng lượng đã dùng.
+- We have not exceeded initial capacity, and each processed item is taken in ratio [0,1].
+- Chosen portions favor higher-density items over lower-density ones; if a lower-density item were taken while a higher-density item remained incomplete, an exchange could improve the result.
+- `answer` equals the exact sum of `v[i]×x[i]` for taken parts; `remaining` equals W minus used weight.
 
-Nếu remaining vừa về 0 thì không còn chỗ để nhận thêm vật phẩm; những vật phẩm chưa xét đều không có mật độ cao hơn nhóm đã xét. Nếu hết vật phẩm mà remaining>0, đã lấy hết mọi vật phẩm có giá trị dương và không còn lựa chọn nào cải thiện mục tiêu.
+If `remaining` hits 0, no space remains for further items; unexamined items have density no higher than the examined group. If items run out with `remaining>0`, all positive-value items have been taken and no choice remains to improve the objective.
 
-**Tối ưu không đòi hỏi mọi vật phẩm đều được lấy một phần**. Trong lời giải tham lam chuẩn, các vật phẩm mật độ cao được lấy trọn, sau đó nhiều nhất **một** vật phẩm được lấy một phần trước khi ba lô đầy; các vật phẩm còn lại bị bỏ. Khi có nhiều vật phẩm cùng tỷ lệ, có thể tồn tại nhiều nghiệm tối ưu, kể cả nghiệm có nhiều phần vật phẩm; nhưng luôn có thể chọn một nghiệm tối ưu theo cách tham lam vừa nêu.
+**Optimality does not require every item to be fractional.** In the standard greedy solution, high-density items are taken whole, at most **one** item is taken fractionally at the capacity boundary, and remaining items are skipped. When multiple items tie on ratio, multiple optimal solutions may exist, including ones splitting several items; yet an optimal solution of the greedy structure described above always exists.
 
-## 4. Vì sao lựa chọn theo tỷ lệ là tối ưu? Chứng minh trao đổi
+## 4. Why Is Ratio Selection Optimal? Exchange Proof
 
-Không nên kết luận tham lam đúng chỉ từ vài ví dụ. **Lập luận trao đổi (exchange argument)** cho thấy bất kỳ lời giải phân số khả thi nào cũng có thể được biến đổi để ưu tiên các vật phẩm mật độ cao mà không làm giảm tổng giá trị.
+Do not conclude greedy works merely from a few examples. The **exchange argument** shows any feasible fractional solution can be transformed to favor high-density items without reducing total value.
 
-Giả sử đã sắp tỷ lệ d[1] ≥ d[2] ≥ ... ≥ d[n], với d[i]=v[i]/w[i]. Xét một lời giải khả thi bất kỳ và hai vật phẩm i<j:
+Suppose ratios are sorted `d[1] ≥ d[2] ≥ ... ≥ d[n]`, with `d[i]=v[i]/w[i]`. Consider any feasible solution and two items `i<j`:
 
-- Vật phẩm i có mật độ **không thấp hơn** vật phẩm j.
-- Vật phẩm i chưa được lấy hết: x[i]<1.
-- Vật phẩm j đang được lấy một phần dương: x[j]>0.
+- Item i has density **at least as high** as item j.
+- Item i is not yet fully taken: `x[i]<1`.
+- Item j is taken in a positive amount: `x[j]>0`.
 
-Ta có thể chuyển một lượng trọng lượng δ từ j sang i, với:
+We can shift a weight amount δ from j to i, with:
 
 ~~~text
 delta = min((1 - x[i]) * w[i], x[j] * w[j])
@@ -124,151 +124,151 @@ x[i] = x[i] + delta / w[i]
 x[j] = x[j] - delta / w[j]
 ~~~
 
-Lượng trọng lượng tổng cộng **không đổi**, vì ta thêm δ ở i và bớt δ ở j. Các tỷ lệ vẫn trong [0,1]. Mức tăng giá trị là:
+Total weight is **unchanged**, because we add δ to i and subtract δ from j. Fractions remain in [0,1]. Value gain is:
 
 ~~~text
 delta * (d[i] - d[j]) >= 0
 ~~~
 
-Nếu d[i]>d[j] và δ>0 thì giá trị tăng nghiêm ngặt. Nếu hai mật độ bằng nhau, tổng giá trị không đổi, nên ta có thể phá hòa theo một quy tắc bất kỳ.
+If `d[i]>d[j]` and `δ>0`, value increases strictly. If two densities tie, total value is unchanged, so ties can be broken arbitrarily.
 
-Lặp ý tưởng ấy, có thể biến một nghiệm tối ưu thành nghiệm mà **mọi vật phẩm mật độ cao được lấy trọn trước khi lấy vật phẩm mật độ thấp hơn**, trừ tối đa một vật phẩm ở ranh giới sức chứa. Đó chính là cấu trúc kết quả của thuật toán tham lam.
+Repeating this idea transforms an optimal solution into one where **all higher-density items are taken whole before any lower-density item is taken**, except at most one item at the capacity boundary. That is precisely the structure produced by the greedy algorithm.
 
-### Những giả thiết nào đã được dùng?
+### Which Assumptions Were Used?
 
-Lập luận trên phụ thuộc vào tất cả điều kiện:
+The argument above depends on all of these conditions:
 
-1. **Có thể lấy phần tùy ý** của mỗi vật phẩm, không bị giới hạn vào 0 hoặc 1.
-2. **Giá trị và trọng lượng tuyến tính** theo phần được lấy: x nhân v và x nhân w.
-3. **Một ràng buộc sức chứa cộng dồn**, không có quy tắc phụ thuộc giữa các vật phẩm.
-4. **Mỗi vật phẩm có trọng lượng dương**, để density xác định và đổi δ/w hợp lệ.
-5. **Giá trị không âm**, để việc dùng thêm sức chứa cho phần vật phẩm có lợi không làm giảm mục tiêu.
+1. **Arbitrary fractions may be taken** of each item, not restricted to 0 or 1.
+2. **Value and weight scale linearly** with the fraction taken: x times v and x times w.
+3. **A single additive capacity constraint**, with no inter-item dependency rules.
+4. **Every item has positive weight**, so density is well-defined and dividing δ/w is valid.
+5. **Non-negative values**, so filling remaining capacity with beneficial parts never lowers the objective.
 
-Bỏ một trong các giả thiết quan trọng ấy có thể làm phép trao đổi không còn hợp lệ. Ví dụ với ba lô 0/1, không thể “rút 5 đơn vị trọng lượng” khỏi một món phải lấy nguyên chiếc; với ràng buộc “chỉ được chọn tối đa một món”, phép chuyển một ít trọng lượng từ món này sang món khác có thể làm vi phạm số món được chọn.
+Dropping any key assumption can invalidate the exchange. For example, in 0/1 knapsack one cannot "withdraw 5 weight units" from an item that must be taken whole; with a "select at most one item" constraint, shifting some weight from one item to another could violate item count.
 
-**Greedy-choice property** không đồng nghĩa với mọi tỷ lệ đều đúng. Ta phải xác định đúng tỷ lệ, chứng minh lựa chọn ở bước đầu có thể là một phần của nghiệm tối ưu, rồi chứng minh các bước sau giải phần sức chứa còn lại theo cùng cấu trúc.
+The **greedy-choice property** does not mean just any ratio works. You must identify the right ratio, prove the first-step choice can belong to an optimal solution, and prove later steps solve remaining capacity with the same structure.
 
-## 5. Giới hạn quan trọng nhất: ba lô 0/1
+## 5. Most Important Limitation: 0/1 Knapsack
 
-Đổi điều kiện x[i] từ đoạn liên tục [0,1] thành tập rời rạc {0,1}, ta có **bài toán ba lô 0/1**. Giờ mỗi vật phẩm phải được lấy cả món hoặc bỏ cả món.
+Changing `x[i]` from the continuous interval `[0,1]` to the discrete set `{0,1}` yields the **0/1 knapsack problem**. Now every item must be taken whole or skipped whole.
 
-Xét lại A, B, C và W=50:
+Revisit A, B, C with W=50:
 
-| Vật phẩm | Trọng lượng | Giá trị | Mật độ |
+| Item | Weight | Value | Density |
 | --- | ---: | ---: | ---: |
 | A | 10 | 60 | 6 |
 | B | 20 | 100 | 5 |
 | C | 30 | 120 | 4 |
 
-**Tham lam theo mật độ nhưng bắt buộc lấy nguyên món:**
+**Greedy by density while forced to take whole items:**
 
-1. Lấy A, còn 40; tổng giá trị 60.
-2. Lấy B, còn 20; tổng giá trị 160.
-3. C nặng 30 nên không lấy được; thuật toán dừng với **160**.
+1. Take A, 40 left; total value 60.
+2. Take B, 20 left; total value 160.
+3. C weighs 30 and cannot fit; algorithm stops with **160**.
 
-**Nghiệm tối ưu 0/1:** lấy B+C, dùng đúng 20+30=50, tổng giá trị 100+120=**220**. Nghiệm này **bỏ qua A dù A có mật độ cao nhất**. Như vậy, tham lam mật độ cho 0/1 thất bại: 160 < 220.
+**Optimal 0/1 solution:** take B+C, using exactly 20+30=50, total value 100+120=**220**. This solution **skips A even though A has the highest density**. Thus, density greedy fails for 0/1: 160 < 220.
 
-**Cùng dữ liệu nhưng ba loại kết quả:**
+**Same data, three different outcomes:**
 
-- Ba lô **phân số**: A trọn + B trọn + 2/3 C = **240**.
-- Ba lô **0/1 dùng greedy mật độ**: A+B = **160**.
-- Ba lô **0/1 tối ưu**: B+C = **220**.
+- **Fractional** knapsack: whole A + whole B + 2/3 C = **240**.
+- **0/1 using density greedy**: A+B = **160**.
+- **0/1 optimal**: B+C = **220**.
 
-Giá trị phân số 240 không phải nghiệm hợp lệ cho bài 0/1 vì C chỉ được lấy một phần. Nhưng nó có thể được dùng làm **cận trên** đối với bài 0/1 dưới cùng dữ liệu và cùng sức chứa: cho phép lấy phần chỉ mở rộng tập nghiệm, nên giá trị tối ưu của bài mở rộng **không nhỏ hơn** giá trị tối ưu 0/1. Cận trên này hữu ích trong một số thuật toán tìm kiếm nhánh-cận (branch and bound), nhưng không tự cho ra nghiệm nguyên tối ưu.
+The fractional value 240 is not a valid 0/1 solution because C was split. However, it can serve as an **upper bound** for 0/1 under the same items and capacity: allowing fractions only enlarges the feasible set, so the relaxed optimal value is **at least** the 0/1 optimal value. This upper bound is useful in branch-and-bound search, though it does not directly yield an integer optimal solution.
 
-### Tại sao chứng minh trao đổi bị hỏng?
+### Why Did the Exchange Proof Break?
 
-Trong bài phân số, ta có thể giảm một ít C và tăng một ít A để giữ trọng lượng và cải thiện giá trị. Với 0/1, không được lấy một phần hoặc trả lại một phần; sự hoán đổi có thể buộc bỏ cả C, lấy A và để thừa chỗ. Không có bảo đảm rằng tập vật phẩm sau hoán đổi vẫn tốt hơn.
+In the fractional problem, we could decrease C slightly and increase A slightly while keeping weight fixed and improving value. Under 0/1, partial taking or returning is forbidden; swapping can force dropping all of C, taking A, and leaving slack space. There is no guarantee the swapped item set is better.
 
-Đây là bài học chung khi đánh giá tham lam: **một phản ví dụ nhỏ đủ bác bỏ tính đúng cho toàn bộ loại bài**, dù thuật toán vẫn cho đáp án đúng trên rất nhiều bộ dữ liệu.
+This is a general lesson when evaluating greedy: **one small counterexample suffices to refute correctness for the whole problem class**, even if the algorithm gets the right answer on many datasets.
 
-## 6. Các kiểu lựa chọn có vẻ hợp lý nhưng không bảo đảm tối ưu 0/1
+## 6. Plausible-Looking Choices That Do Not Guarantee 0/1 Optimality
 
-Ngoài tỷ lệ v/w, có thể nghĩ tới hai tiêu chí khác. Chúng đều dễ thất bại ở ba lô 0/1.
+Besides `v/w`, two other criteria come to mind. Both easily fail on 0/1 knapsack.
 
-### Chọn giá trị tuyệt đối lớn nhất trước
+### Pick Highest Absolute Value First
 
-Sức chứa W=10, có hai vật phẩm:
+Capacity W=10, three items:
 
-- X: trọng lượng 9, giá trị 10.
-- Y: trọng lượng 5, giá trị 9.
-- Z: trọng lượng 5, giá trị 9.
+- X: weight 9, value 10.
+- Y: weight 5, value 9.
+- Z: weight 5, value 9.
 
-Chọn X trước theo giá trị lớn nhất được 10, còn chỗ 1. Nhưng chọn Y+Z dùng đúng 10, nhận **18**. Giá trị đơn món lớn không đồng nghĩa với tổ hợp tốt nhất.
+Picking X first by highest value gives 10, leaving 1 space. Yet picking Y+Z uses exact capacity 10 and yields **18**. High single-item value does not mean the best combination.
 
-### Chọn món nhẹ nhất trước
+### Pick Lightest Item First
 
-Sức chứa W=10:
+Capacity W=10:
 
-- X: trọng lượng 1, giá trị 1.
-- Y: trọng lượng 10, giá trị 100.
+- X: weight 1, value 1.
+- Y: weight 10, value 100.
 
-Nếu luôn lấy món nhẹ nhất, ta lấy X và còn 9, không thể lấy Y; tổng chỉ **1**, trong khi chọn Y được **100**.
+Always picking the lightest item takes X and leaves 9, unable to fit Y; total is just **1**, whereas picking Y yields **100**.
 
-Tất cả ví dụ này nhắc rằng **độ lớn giá trị**, **độ nhẹ** và **mật độ giá trị** là thông tin cục bộ. Bài toán 0/1 phụ thuộc vào tổ hợp rời rạc và cách các trọng lượng ghép với sức chứa. Không có một quy tắc chọn cục bộ trong số ba tiêu chí kể trên giải được mọi trường hợp 0/1.
+All these examples remind us that **value magnitude**, **lightness**, and **value density** are local properties. The 0/1 problem depends on discrete combinations and how weights pack into capacity. None of those three local selection rules solves all 0/1 instances.
 
-### Một trường hợp đặc biệt greedy có thể đúng
+### A Special Case Where Greedy Can Work
 
-Nếu mọi vật phẩm có **cùng trọng lượng dương** và chỉ có ràng buộc sức chứa, chọn các vật phẩm giá trị cao nhất trước là tối ưu: mỗi món tiêu hao đúng cùng lượng sức chứa, nên thay một món giá trị thấp bằng một món giá trị cao không làm tăng trọng lượng. Khi mọi trọng lượng bằng nhau, sắp theo giá trị cũng tương đương sắp theo mật độ.
+If all items have the **same positive weight** and only a capacity constraint applies, picking the highest-value items first is optimal: every item consumes the exact same capacity, so replacing a lower-value item with a higher-value item does not increase weight. When all weights are equal, sorting by value is also equivalent to sorting by density.
 
-Điều đó không biến quy tắc mật độ thành lời giải tổng quát cho 0/1; nó chỉ chỉ ra **giả thiết bổ sung** có thể làm tham lam trở nên đúng.
+That does not make the density rule a general 0/1 solution; it only points out an **extra assumption** under which greedy becomes valid.
 
-## 7. Các giới hạn khác của lựa chọn theo tỷ lệ
+## 7. Other Limitations of Ratio-Based Selection
 
-### 7.1 Nhiều ràng buộc tài nguyên
+### 7.1 Multiple Resource Constraints
 
-Nếu mỗi vật phẩm tiêu hao cả **trọng lượng** lẫn **thể tích**, ta có hai bất đẳng thức, không còn chỉ một W. Tỷ lệ v/w chỉ đo hiệu quả theo trọng lượng và có thể chọn món quá tốn thể tích.
+If every item consumes both **weight** and **volume**, we have two inequalities rather than just W. The `v/w` ratio only measures efficiency per unit weight and might pick an item overly expensive in volume.
 
-Ví dụ được phép lấy phân số và có sức chứa trọng lượng W=10, thể tích V=5:
+Example allowing fractions with weight capacity W=10 and volume capacity V=5:
 
-| Vật phẩm | Trọng lượng | Thể tích | Giá trị | v/w |
+| Item | Weight | Volume | Value | v/w |
 | --- | ---: | ---: | ---: | ---: |
 | A | 2 | 5 | 20 | 10 |
 | B | 10 | 1 | 50 | 5 |
 
-Greedy chỉ nhìn v/w lấy A trọn, dùng hết V, đạt 20. Nhưng chỉ lấy B trọn đã thỏa cả W và V, đạt **50**. Lựa chọn theo một tỷ lệ đơn lẻ vì thế không giải bài toán **ba lô nhiều chiều** nói chung, kể cả khi cho phép chia vật phẩm.
+Greedy looking only at `v/w` takes all of A, exhausting V and getting 20. Yet taking all of B satisfies both W and V, getting **50**. Selecting by a single ratio therefore fails to solve the **multidimensional knapsack** problem in general, even when splitting items is allowed.
 
-### 7.2 Ràng buộc nhóm, tiền điều kiện hoặc số lượng món
+### 7.2 Group, Prerequisite, or Cardinality Constraints
 
-Nếu yêu cầu “chỉ chọn tối đa một món”, ví dụ A=(w=1,v=2) và B=(w=10,v=15) với W=10, mật độ A là 2 còn B là 1,5. Chọn A theo mật độ được giá trị 2, nhưng chọn B được 15. Nếu bắt buộc chọn cả nhóm, chọn theo từng món riêng có thể tạo tổ hợp không hợp lệ.
+If required to "pick at most one item," e.g. A=(w=1,v=2) and B=(w=10,v=15) with W=10, density of A is 2 while B is 1.5. Picking A by density yields 2, whereas picking B yields 15. If required to pick whole groups together, item-by-item selection can produce invalid combinations.
 
-Nếu một món chỉ có ích khi một món khác được chọn, hoặc có phí kích hoạt/khoản thưởng khi hoàn thành đủ nhóm, giá trị không còn là tổng tuyến tính v[i]×x[i]. Không thể dùng chứng minh trao đổi tiêu chuẩn.
+If an item helps only when another item is chosen, or carries an activation fee / group-completion bonus, value is no longer a linear sum `v[i]×x[i]`. The standard exchange proof cannot be used.
 
-### 7.3 Giá trị phi tuyến theo phần được lấy
+### 7.3 Non-Linear Value by Fraction Taken
 
-Ví dụ một chai thuốc chỉ có tác dụng khi dùng đủ liều, hoặc một sản phẩm chỉ có giá trị nếu giao đủ nguyên kiện. Lấy 30% khối lượng không chắc mang 30% giá trị. Khi ấy bài toán không phải fractional knapsack tuyến tính, dù về vật lý có thể chia vật phẩm.
+For instance, a bottle of medicine works only when a full dose is taken, or a product has value only if delivered as an intact unit. Taking 30% of the mass need not deliver 30% of the value. Then the problem is not linear fractional knapsack, even if the item is physically divisible.
 
-### 7.4 Mục tiêu khác tối đa hóa giá trị dưới một sức chứa
+### 7.4 Objectives Other Than Maximizing Value Under One Capacity
 
-Nếu muốn **đạt giá trị tối thiểu với trọng lượng nhỏ nhất**, **phải dùng đúng W**, **cân bằng nhiều ba lô**, hoặc **tối đa hóa một hàm lợi ích có chi phí cố định**, quy tắc sắp v/w có thể không áp dụng trực tiếp. Trước tiên phải viết lại mục tiêu, miền biến, ràng buộc; sau đó mới tìm chứng minh tham lam riêng.
+If you want to **reach a minimum value with smallest weight**, **use exact capacity W**, **balance multiple knapsacks**, or **maximize a utility function with fixed costs**, sorting by `v/w` may not apply directly. First rewrite the objective, variable domains, and constraints; then look for a dedicated greedy proof.
 
-### 7.5 Giá trị âm, trọng lượng bằng 0 và vô hạn
+### 7.5 Negative Values, Zero Weight, and Infinity
 
-Ở mô hình chuẩn, w>0 và v≥0. Nếu vật phẩm có v<0 và không bắt buộc phải lấy, phần ấy chỉ làm giảm mục tiêu nên có thể bỏ qua; vì vậy thuật toán minh họa **từ chối** giá trị âm để giữ hợp đồng rõ ràng.
+In the standard model, w>0 and v≥0. If an item has v<0 and is optional, taking any part of it lowers the objective and can be skipped; thus the demo algorithm **rejects** negative values to keep the contract clean.
 
-Nếu w=0 và v>0, vật phẩm “miễn phí sức chứa” nên lấy trọn có lợi, nhưng tỷ lệ v/w không xác định. Phải tách xử lý riêng nếu đề bài cho phép. Với w=0,v=0 thì lấy hay không đều không ảnh hưởng mục tiêu; với trọng lượng âm, ý nghĩa tài nguyên thay đổi hoàn toàn và không thể áp dụng thuật toán này như cũ.
+If w=0 and v>0, the item is "capacity-free" so taking all of it helps, yet ratio `v/w` is undefined. Handle separately if allowed by the problem. With w=0,v=0, taking it or not leaves the objective unchanged; with negative weights, resource semantics change completely and this algorithm cannot be applied as-is.
 
-Nếu W=0, mọi vật phẩm có trọng lượng dương đều không lấy được, đáp án là 0. Nếu W≥tổng mọi trọng lượng, có thể lấy tất cả vật phẩm giá trị dương, và giá trị tối ưu bằng tổng giá trị của chúng. **Không nên** cố ép ba lô phải đầy khi không còn vật phẩm tạo lợi ích.
+If W=0, no positive-weight item can be taken and the answer is 0. If W≥sum of all weights, all positive-value items can be taken, and optimal value equals the sum of their values. **Do not** force the knapsack full when no beneficial items remain.
 
-## 8. So sánh tỷ lệ chính xác và tránh lỗi số học
+## 8. Comparing Ratios Exactly and Avoiding Arithmetic Bugs
 
-Một lỗi cài đặt phổ biến là tính tỷ lệ theo **phép chia nguyên**:
+A common implementation bug is computing ratios via **integer division**:
 
 ~~~java
-long ratio = value / weight; // Mat phan thap phan.
+long ratio = value / weight; // Truncates fractional part.
 ~~~
 
-Ví dụ 5/3 và 4/3 cùng bị làm tròn xuống thành 1, mặc dù mật độ thật khác nhau. Nếu dùng double, tỷ lệ có thể bị sai khác do làm tròn, và ở dữ liệu cực trị phép chia double có thể gây mất độ chính xác khi phân biệt hai tỷ lệ rất gần nhau.
+For example, 5/3 and 4/3 both truncate down to 1, even though true densities differ. Using `double` can suffer rounding discrepancies, and at extreme values `double` division can lose precision when distinguishing two very close ratios.
 
-Với v,w là **long không âm/dương**, ta có thể so sánh hai mật độ vA/wA và vB/wB bằng cách nhân chéo:
+For non-negative `v` and positive `w` of type `long`, we can compare two densities `vA/wA` and `vB/wB` via cross-multiplication:
 
 ~~~text
 vA/wA > vB/wB
-    khi va chi khi
-vA*wB > vB*wA            (vi wA, wB > 0)
+    if and only if
+vA*wB > vB*wA            (since wA, wB > 0)
 ~~~
 
-Nhưng không được nhân trực tiếp bằng long nếu kết quả có thể tràn. Có thể dùng **BigInteger** cho hai tích trong Java để xếp thứ tự một cách chính xác:
+However, never multiply directly in `long` if the product could overflow. Use **`BigInteger`** for the two products in Java to order accurately:
 
 ~~~java
 BigInteger left = BigInteger.valueOf(a.value())
@@ -278,35 +278,35 @@ BigInteger right = BigInteger.valueOf(b.value())
 int comparison = left.compareTo(right);
 ~~~
 
-Nếu comparison dương thì A có mật độ lớn hơn B. Dùng BigInteger ở phép so sánh để tránh tràn dù cả v và w riêng lẻ đều nằm trong long.
+If `comparison` is positive, A has greater density than B. Using `BigInteger` for comparison avoids overflow even when both `v` and `w` individually fit in `long`.
 
-**Không dùng** comparator dạng (int)(b.value()/b.weight() - a.value()/a.weight()) vì ép kiểu và làm tròn có thể khiến hai tỷ lệ khác nhau bị coi bằng nhau hoặc làm comparator không nhất quán. Với số nguyên rất lớn, cũng không nên xây comparator bằng phép trừ của hai tích long.
+**Never write** a comparator like `(int)(b.value()/b.weight() - a.value()/a.weight())` because casting and truncation can make unequal ratios tie or break comparator consistency. With huge integers, avoid subtracting two `long` products in a comparator as well.
 
-### Tính giá trị phần lẻ
+### Computing Fractional Value
 
-Sau khi xác định thứ tự chính xác, giá trị nhận được từ phần vật phẩm là:
+Once exact order is established, the value gained from a fractional item is:
 
 ~~~text
 gained = value * (takenWeight / originalWeight)
 ~~~
 
-Đây là một số hữu tỷ chính xác nếu mọi thông số là số nguyên. Chuyển sang double giúp minh họa nhưng có sai số số học dấu phẩy động. Trong ứng dụng tính tiền cần chính xác tuyệt đối, cân nhắc **BigDecimal với quy tắc làm tròn rõ ràng**, hoặc giữ tử số/mẫu số bằng BigInteger đến khi xuất kết quả. Không được lẫn giá trị làm tròn của từng phần với tiêu chí so sánh mật độ nếu cần chứng minh tối ưu chính xác.
+This is an exact rational number when all inputs are integers. Converting to `double` aids illustration but introduces floating-point rounding error. In financial applications needing exact precision, consider **`BigDecimal` with explicit rounding rules**, or keep numerator/denominator in `BigInteger` until output formatting. Do not confuse rounded per-item display values with the exact density comparison criterion when exact optimality is needed.
 
-### Hòa tỷ lệ và tính xác định
+### Ratio Ties and Determinism
 
-Nếu hai vật phẩm có cùng v/w, lấy vật phẩm nào trước trong phần sức chứa còn lại đều cho **cùng giá trị tối ưu** trong mô hình chuẩn, nhưng danh sách món được lấy có thể khác nhau. Để kiểm thử dễ tái lập, có thể phá hòa bằng tên hoặc chỉ số ban đầu. Cách phá hòa không chứng minh tính đúng; tính đúng đến từ việc các mật độ bằng nhau cho cùng giá trị trên mỗi đơn vị trọng lượng.
+If two items share the exact same `v/w`, taking either first in remaining capacity yields the **same optimal value** in the standard model, though the list of taken items may differ. For reproducible tests, break ties by name or initial index. Tie-breaking does not prove correctness; correctness comes from equal-density items providing identical value per unit weight.
 
-## 9. Java 17+: thuật toán phân số và phản ví dụ 0/1
+## 9. Java 17+: Fractional Algorithm and 0/1 Counterexample
 
-Chương trình dưới đây dùng **Java 17** và một ví dụ dữ liệu nhỏ nhưng phân biệt được ba kết quả: greedy phân số 240, greedy mật độ 0/1 chỉ 160 và nghiệm 0/1 tối ưu 220.
+The program below uses **Java 17** and a small dataset that distinguishes all three outcomes: fractional greedy 240, 0/1 density greedy only 160, and 0/1 optimal 220.
 
-- Record Item lưu id, trọng lượng long dương và giá trị long không âm.
-- Comparator so sánh tỷ lệ bằng tích chéo BigInteger để tránh tràn và phá hòa theo id.
-- fractionalKnapsack dùng một bản sao danh sách đầu vào, không chỉnh sửa dữ liệu nguồn.
-- zeroOneGreedyByDensity chỉ minh họa **phương pháp sai trên 0/1 nói chung**.
-- bruteForceZeroOneDemo duyệt tất cả tập con để làm đối chứng **chỉ với n≤20**, không phải thuật toán khả thi cho n lớn.
+- Record `Item` stores `id`, positive `long` weight, and non-negative `long` value.
+- Comparator compares ratios via `BigInteger` cross-multiplication to prevent overflow and breaks ties by `id`.
+- `fractionalKnapsack` uses a copy of the input list without mutating caller data.
+- `zeroOneGreedyByDensity` illustrates **the flawed approach on general 0/1**.
+- `bruteForceZeroOneDemo` enumerates all subsets as a reference **only for n≤20**, not a viable algorithm for large n.
 
-Lưu vào tệp **FractionalKnapsackDemo.java**:
+Save to file **FractionalKnapsackDemo.java**:
 
 ~~~java
 import java.math.BigInteger;
@@ -333,7 +333,7 @@ public class FractionalKnapsackDemo {
 
     record Result(List<Pick> picks, double totalValue, long usedWeight) {}
 
-    // Ty le giam dan; khong nhan cheo bang long vi co the tran.
+    // Descending ratio; avoid long cross-multiplication due to overflow risk.
     private static final Comparator<Item> HIGH_DENSITY_FIRST = (a, b) -> {
         BigInteger left = BigInteger.valueOf(b.value())
                 .multiply(BigInteger.valueOf(a.weight()));
@@ -364,7 +364,7 @@ public class FractionalKnapsackDemo {
                 break;
             }
             if (item.value() == 0) {
-                continue; // Khong can chiem cho cho gia tri bang 0.
+                continue; // No need to consume space for zero value.
             }
 
             long taken = Math.min(remaining, item.weight());
@@ -378,7 +378,7 @@ public class FractionalKnapsackDemo {
         return new Result(List.copyOf(chosen), total, capacity - remaining);
     }
 
-    // Chi minh hoa: chon nguyen mon theo mat do KHONG toi uu cho 0/1.
+    // Demonstration only: picking whole items by density is NOT optimal for 0/1.
     static long zeroOneGreedyByDensity(List<Item> items, long capacity) {
         List<Item> sorted = new ArrayList<>(items);
         sorted.sort(HIGH_DENSITY_FIRST);
@@ -394,7 +394,7 @@ public class FractionalKnapsackDemo {
         return value;
     }
 
-    // Duyet tap con de kiem tra vi du nho; O(n * 2^n).
+    // Enumerate subsets to verify small examples; O(n * 2^n).
     static long bruteForceZeroOneDemo(List<Item> items, long capacity) {
         if (items.size() > 20) {
             throw new IllegalArgumentException("demo supports n <= 20");
@@ -454,14 +454,14 @@ public class FractionalKnapsackDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac FractionalKnapsackDemo.java
 java FractionalKnapsackDemo
 ~~~
 
-**Stdout chính xác** cho bộ dữ liệu trong main:
+**Exact stdout** for the dataset in `main`:
 
 ~~~text
 A: 10/10, gained=60.0
@@ -473,34 +473,34 @@ capacity zero = 0.0
 0/1 optimal = 220
 ~~~
 
-### Đọc kết quả và ràng buộc API
+### Interpreting Results and API Constraints
 
-Fractional dùng trọng lượng 10+20+20=50; lấy đúng 2/3 vật phẩm C nên thu được 80 từ C. Bài 0/1 dùng greedy mật độ sẽ không thể lấy nguyên C với 20 chỗ còn lại, cho 160. Duyệt các tập con nhỏ xác nhận B+C dùng đúng 50 và có giá trị 220.
+Fractional uses weights 10+20+20=50; taking exactly 2/3 of item C yields 80 from C. 0/1 using density greedy cannot fit whole C into the 20 remaining space, yielding 160. Small-subset enumeration confirms B+C uses exactly 50 and achieves value 220.
 
-Hàm fractionalKnapsack từ chối capacity âm và item null; record Item từ chối id rỗng, trọng lượng không dương, giá trị âm. Danh sách đầu vào không bị sắp xếp tại chỗ. Bản ghi Pick lưu lượng **trọng lượng** đã lấy, không chỉ cờ đã chọn, nên có thể thể hiện một phần vật phẩm; totalValue dùng double để dễ in minh họa và không hứa độ chính xác tiền tệ tuyệt đối.
+`fractionalKnapsack` rejects negative capacity and null items; record `Item` rejects blank id, non-positive weight, and negative value. The input list is not sorted in place. Record `Pick` stores the taken **weight** rather than just a boolean flag so it can represent fractional items; `totalValue` uses `double` for clean demo printing and does not promise exact monetary precision.
 
-Hai hàm 0/1 là **phần minh họa trên dữ liệu hợp lệ**. Trong mã, zeroOneGreedyByDensity không kiểm tra lại mọi tiền điều kiện; nó nhận chính danh sách Item được kiểm soát từ main. bruteForceZeroOneDemo chỉ dùng để làm đối chứng với n≤20, vì số tập con tăng theo 2^n.
+The two 0/1 methods are **demonstration helpers on valid data**. In code, `zeroOneGreedyByDensity` does not re-validate every precondition; it receives the controlled `Item` list from `main`. `bruteForceZeroOneDemo` is only for verification with n≤20, as subset count grows as 2^n.
 
-### Độ phức tạp của mã
+### Code Complexity
 
-| Hàm | Thời gian | Bộ nhớ phụ | Chức năng |
+| Method | Time | Auxiliary memory | Role |
 | --- | --- | --- | --- |
-| fractionalKnapsack | O(n log n) so sánh tỷ lệ với dữ liệu long có độ rộng cố định + O(n) quét | O(n) cho danh sách đã sắp và các Pick | Tối ưu bài phân số |
-| zeroOneGreedyByDensity | O(n log n) | O(n) | Heuristic 0/1, có thể sai |
-| bruteForceZeroOneDemo | O(n×2^n) | O(1) ngoài danh sách đầu vào và biến cục bộ | Kiểm tra tối ưu trên ví dụ nhỏ |
+| fractionalKnapsack | O(n log n) ratio comparisons on fixed-width long data + O(n) scan | O(n) for sorted list and Picks | Optimal for fractional problem |
+| zeroOneGreedyByDensity | O(n log n) | O(n) | 0/1 heuristic, can be wrong |
+| bruteForceZeroOneDemo | O(n×2^n) | O(1) excluding input list and locals | Verifying optimum on small examples |
 
-Comparator dùng BigInteger nên một lần so sánh có chi phí cao hơn phép so sánh double thường; với các toán hạng long có độ rộng tối đa 64 bit, các tích có số bit bị chặn, nên số phép so sánh vẫn O(n log n) trong mô hình độ rộng máy cố định. Nếu trọng lượng/giá trị là số nguyên độ dài không giới hạn, phải tính thêm chi phí số học lớn.
+Because the comparator uses `BigInteger`, a single comparison costs more than a plain `double` comparison; for `long` operands up to 64 bits, products have bounded bit width, so comparisons remain O(n log n) in the fixed-machine-word model. If weights/values are arbitrary-precision integers, large-integer arithmetic cost must be included.
 
-Nếu không cần danh sách Pick và chỉ cần tổng giá trị, có thể không lưu các lựa chọn và dùng thêm ít bộ nhớ hơn **sau khi đã sắp xếp**; nhưng bản sao danh sách để sắp vẫn có kích thước O(n) trong ví dụ. Các thuật toán sắp xếp trực tiếp trên một mảng sửa được có thể có chi phí bộ nhớ khác.
+If the `Pick` list is not needed and only total value is wanted, one can skip storing picks and use slightly less memory **after sorting**; however, the copied list for sorting is still O(n) in the example. Sorting in place on a mutable array may have different space characteristics.
 
-## 10. Cách giải bài 0/1 thay cho tỷ lệ tham lam
+## 10. Solving 0/1 Instead of Ratio Greedy
 
-Khi phải lấy nguyên món và **trọng lượng là số nguyên không âm**, một lựa chọn quen thuộc là quy hoạch động (dynamic programming) theo sức chứa:
+When whole items must be taken and **weights are non-negative integers**, a familiar choice is dynamic programming (DP) by capacity:
 
 ~~~text
-dp[c] = tong gia tri lon nhat voi tong trong luong khong vuot c
+dp[c] = maximum total value with total weight at most c
 
-khoi tao dp[c] = 0 voi moi c trong [0, W]
+initialize dp[c] = 0 for all c in [0, W]
 
 for each item (weight, value):
     for c from W down to weight:
@@ -509,28 +509,28 @@ for each item (weight, value):
 answer = dp[W]
 ~~~
 
-Vòng c chạy **giảm dần** để mỗi vật phẩm chỉ được dùng một lần. Nếu duyệt tăng dần, giá trị của cùng vật phẩm có thể đã được cập nhật ở các cận nhỏ hơn và bị dùng lại trong cùng lượt, vô tình biến bài 0/1 thành **unbounded knapsack** (được lấy nhiều lần).
+The loop over `c` runs **descending** so each item is used at most once. Iterating ascending could reuse values updated from the same item at smaller capacities in the same pass, inadvertently turning 0/1 into **unbounded knapsack** (unlimited copies allowed).
 
-Với n vật phẩm và W sức chứa nguyên, phiên bản DP này cần O(nW) thời gian và O(W) bộ nhớ. Đây là **độ phức tạp giả đa thức (pseudo-polynomial)**: W có thể rất lớn nếu được mã hóa bằng nhiều bit, nên O(nW) không phải thời gian đa thức theo kích thước bit của đầu vào.
+With n items and integer capacity W, this DP takes O(nW) time and O(W) space. This is **pseudo-polynomial complexity**: W can be enormous when encoded in many bits, so O(nW) is not polynomial time in the bit-length of the input.
 
-Nếu W rất lớn hoặc trọng lượng không phải số nguyên nhỏ, có thể cân nhắc DP theo tổng giá trị (khi giá trị phù hợp), meet-in-the-middle cho n vừa, branch and bound với cận trên phân số, phương pháp xấp xỉ như FPTAS dưới giả thiết phù hợp, hoặc thuật toán tối ưu phù hợp với kích thước và ràng buộc.
+If W is huge or weights are not small integers, consider DP by total value (when values are small), meet-in-the-middle for moderate n, branch-and-bound with fractional upper bounds, approximation schemes like FPTAS under proper assumptions, or another solver matching the scale and constraints.
 
-**Phân biệt rõ:** ba lô phân số chuẩn có thuật toán tham lam tối ưu O(n log n), trong khi ba lô 0/1 tổng quát là bài toán tổ hợp khó hơn nhiều. Việc hai bài có hàm mục tiêu gần giống nhau không cho phép chuyển chứng minh tham lam từ bài này sang bài kia.
+**Distinguish clearly:** standard fractional knapsack has an O(n log n) optimal greedy algorithm, whereas general 0/1 knapsack is a much harder combinatorial problem. Having nearly identical objective functions does not let you transfer a greedy proof from one to the other.
 
-### Upper bound từ thư giãn phân số
+### Upper Bound from Fractional Relaxation
 
-Trong tìm kiếm nghiệm 0/1, có thể tính **cận trên giá trị** bằng cách cho phép các vật phẩm chưa quyết định được lấy phân số trong phần sức chứa còn lại. Nếu cận trên này không vượt qua nghiệm nguyên tốt nhất đã biết, không cần duyệt tiếp nhánh ấy. Nhưng **cận trên không phải nghiệm 0/1**; mọi lời giải cuối cùng vẫn phải chọn nguyên món.
+When searching for a 0/1 solution, one can compute a **value upper bound** by allowing undecided items to be taken fractionally in the remaining capacity. If that upper bound does not beat the best integer solution found so far, that branch needs no further exploration. Yet **an upper bound is not a 0/1 solution**; any final solution must still choose whole items.
 
-## 11. Lặp lại nhiều truy vấn sức chứa: tiền xử lý theo tỷ lệ
+## 11. Repeated Capacity Queries: Ratio Preprocessing
 
-Giả sử **cùng một danh sách vật phẩm** được hỏi nhiều lần với các sức chứa W khác nhau. Thay vì sắp lại vật phẩm cho từng W:
+Suppose **the same item list** is queried repeatedly with different capacities W. Rather than re-sorting items for every W:
 
-1. Sắp vật phẩm một lần theo tỷ lệ giảm dần.
-2. Dựng prefixWeight[k] = tổng trọng lượng k vật phẩm đầu, prefixValue[k] = tổng giá trị của chúng.
-3. Với truy vấn W, tìm bằng binary search số vật phẩm đầu tiên có thể lấy trọn.
-4. Nếu còn sức chứa và còn vật phẩm, lấy phần còn lại của vật phẩm ngay sau nhóm trọn.
+1. Sort items once by descending density.
+2. Build `prefixWeight[k]` = total weight of the first k items, `prefixValue[k]` = total value of them.
+3. For query W, use binary search to find the most initial items that fit whole.
+4. If capacity and items remain, take the fractional remainder from the item right after the whole group.
 
-Một công thức với k vật phẩm đầu đã lấy trọn là:
+Formula when the first k items are taken whole:
 
 ~~~text
 used = prefixWeight[k]
@@ -541,60 +541,60 @@ if k < n:
     value += extra / weight[k] * value[k]
 ~~~
 
-Với dữ liệu cố định có w>0, prefixWeight tăng nghiêm ngặt. Có thể dùng upper bound trên prefixWeight để tìm số vật phẩm lấy trọn; nếu W≥tổng trọng lượng thì lấy tất cả. Phải xử lý riêng vật phẩm giá trị 0 nếu không muốn điền vô ích.
+For fixed data with `w>0`, `prefixWeight` increases strictly. An upper-bound binary search on `prefixWeight` finds the count of whole items; if `W ≥ total weight`, take everything. Handle zero-value items separately if avoiding pointless filling is desired.
 
-**Chi phí:** sắp O(n log n) và dựng prefix O(n), sau đó mỗi truy vấn có thể O(log n), bộ nhớ bổ sung O(n). Cần tránh tràn khi cộng các trọng lượng/giá trị long trong prefix; nếu tổng có thể vượt long thì dùng biểu diễn đủ rộng. Trong bài chỉ hỏi **một** sức chứa, tạo cả bảng prefix không nhất thiết có lợi.
+**Cost:** sorting O(n log n) and building prefixes O(n), then each query runs in O(log n) with O(n) extra space. Beware overflow when summing `long` weights/values into prefix arrays; if totals can exceed `long`, use a wider representation. When only **one** capacity is queried, building full prefix tables is not necessarily worthwhile.
 
-Với danh sách vật phẩm thay đổi giữa các truy vấn (giá trị, trọng lượng hoặc việc thêm/xóa món), thứ tự tỷ lệ và các tổng prefix có thể trở nên **lỗi thời**. Phải cập nhật hoặc xây lại, không được dùng dữ liệu cũ rồi tuyên bố kết quả tối ưu.
+If the item list changes between queries (values, weights, or additions/removals), the ratio order and prefix sums become **stale**. They must be updated or rebuilt rather than using outdated data and claiming optimal answers.
 
-## 12. Kiểm thử theo thuộc tính, không chỉ theo ví dụ
+## 12. Property-Based Testing, Not Just Example Testing
 
-Một bộ kiểm thử tốt nên xác minh cả điều kiện khả thi, giá trị và **tính tối ưu** trong miền bài phân số.
+A good test suite should verify feasibility, value, and **optimality** within the fractional domain.
 
-### Tính khả thi và hậu điều kiện
+### Feasibility and Postconditions
 
-- Với mỗi vật phẩm, 0≤x[i]≤1; khi có trọng lượng w[i]>0, 0≤takenWeight[i]≤w[i].
-- Tổng trọng lượng đã lấy không vượt W.
-- Tổng giá trị bằng tổng v[i]×x[i] theo quy ước số học đã chọn.
-- Không phát sinh vật phẩm không có trong đầu vào và không lấy cùng vật phẩm quá 100%.
-- Nếu W=0, nghiệm rỗng có giá trị 0; nếu n=0, kết quả là 0.
-- Khi mọi giá trị không âm, tăng W **không thể làm giảm** giá trị tối ưu.
-- Nếu W≥tổng mọi trọng lượng dương và các vật phẩm đều có giá trị không âm, giá trị tối ưu bằng tổng tất cả giá trị dương.
+- For each item, `0≤x[i]≤1`; when weight `w[i]>0`, `0≤takenWeight[i]≤w[i]`.
+- Total taken weight does not exceed W.
+- Total value equals the sum of `v[i]×x[i]` under the chosen arithmetic convention.
+- No non-input items are invented and no item is taken more than 100%.
+- If W=0, the empty solution has value 0; if n=0, result is 0.
+- When all values are non-negative, increasing W **cannot decrease** the optimal value.
+- If W ≥ sum of all positive weights and all items have non-negative value, optimal value equals the sum of all positive values.
 
-### Kiểm tra tính tối ưu
+### Optimality Checks
 
-- Với các vật phẩm đã được lấy một phần, mọi vật phẩm có mật độ **lớn hơn** phải được lấy trọn (trừ trường hợp giá trị bằng 0 không cần lấy).
-- Khi W nhỏ hơn tổng trọng lượng của các vật phẩm có giá trị dương, thuật toán chuẩn dùng hết sức chứa; không để chỗ trống khi còn phần vật phẩm mật độ dương có thể lấy.
-- Nếu nhiều vật phẩm có cùng mật độ, thay đổi thứ tự giữa chúng không làm đổi tổng giá trị tối ưu, dù danh sách Pick có thể đổi.
-- Với n nhỏ, có thể so với một lời giải phân số được xây bằng cách kiểm tra mọi thứ tự biên hoặc một bộ giải quy hoạch tuyến tính chính xác; không được dùng nghiệm 0/1 như “đáp án chuẩn” cho bài phân số.
-- Để bác bỏ lời giải tham lam 0/1, dùng phản ví dụ A,B,C đã nêu; kết quả 160 của heuristic khác 220 của tối ưu.
+- Relative to any item taken partially, every item with **strictly higher** density must be taken whole (except zero-value items that need not be taken).
+- When W is less than total weight of positive-value items, the standard algorithm fills capacity completely; no space is left empty while positive-density item mass remains available.
+- If multiple items tie in density, reordering among them leaves total optimal value unchanged, though the `Pick` list may change.
+- For small n, compare against a fractional solution built by checking all boundary orderings or an exact linear programming solver; do not use the 0/1 optimum as "ground truth" for the fractional problem.
+- To refute greedy 0/1, use the A,B,C counterexample above; heuristic result 160 differs from optimum 220.
 
-### Bộ ca biên
+### Edge-Case Suite
 
-| Trường hợp | Hành vi mong đợi |
+| Case | Expected behavior |
 | --- | --- |
-| Không có vật phẩm, W≥0 | Giá trị 0, không có Pick |
-| W=0 | Giá trị 0, không dùng sức chứa |
-| W nhỏ hơn mọi trọng lượng | Có thể lấy một phần vật phẩm mật độ cao nhất |
-| W bằng tổng trọng lượng | Lấy toàn bộ vật phẩm có giá trị dương |
-| Hai mật độ bằng nhau | Có nhiều nghiệm tối ưu; tổng giá trị không đổi |
-| Giá trị 0 | Không cần dùng sức chứa cho món ấy |
-| Trọng lượng 0 | Bị từ chối bởi API minh họa; nếu mở rộng, xử lý riêng |
-| Giá trị âm | Bị từ chối bởi API minh họa |
-| W âm, item null, id trống | Bị từ chối theo hợp đồng |
-| Giá trị và trọng lượng long rất lớn | Comparator nhân chéo BigInteger không tràn; totalValue double có thể làm tròn |
-| Bài 0/1 dùng A,B,C, W=50 | Greedy mật độ 160, tối ưu nguyên 220 |
-| Bài phân số dùng A,B,C, W=50 | Tối ưu 240 |
+| No items, W≥0 | Value 0, empty Picks |
+| W=0 | Value 0, zero capacity used |
+| W smaller than all weights | Can take a fraction of the highest-density item |
+| W equals total weight | Takes all positive-value items |
+| Two equal densities | Multiple optimal solutions; total value unchanged |
+| Value 0 | No need to consume capacity for that item |
+| Weight 0 | Rejected by demo API; if extended, handle separately |
+| Negative value | Rejected by demo API |
+| Negative W, null item, blank id | Rejected per contract |
+| Huge `long` value and weight | `BigInteger` cross-multiplication comparator avoids overflow; `double` totalValue may round |
+| 0/1 using A,B,C, W=50 | Density greedy 160, integer optimum 220 |
+| Fractional using A,B,C, W=50 | Optimum 240 |
 
-### Bài tập tự luyện
+### Self-Practice Exercises
 
-1. Cho các vật phẩm (w,v) lần lượt là (4,20), (6,18), (10,50), W=12. Tính mật độ, sắp thứ tự, xác định phần được lấy của từng vật phẩm và giá trị tối ưu phân số. Giải thích vì sao chọn theo giá trị tuyệt đối có thể khác chọn theo mật độ.
-2. Với A=(10,60), B=(20,100), C=(30,120), W=50, liệt kê mọi tổ hợp 0/1 khả thi và chứng minh tối ưu 220; so với đáp án phân số 240.
-3. Tạo phản ví dụ cho ba chiến lược 0/1: chọn món nhẹ nhất, chọn giá trị lớn nhất, chọn tỷ lệ lớn nhất. Nêu rõ điều kiện dung lượng và nghiệm tốt hơn.
-4. Cho hai vật phẩm có v/w bằng nhau. Chứng minh đổi một lượng trọng lượng δ từ vật phẩm này sang vật phẩm kia giữ nguyên tổng giá trị khi vẫn giữ tính khả thi.
-5. Sửa yêu cầu thành mỗi món còn có thể tích và ba lô bị giới hạn cả W,V. Dùng ví dụ A,B trong bài để giải thích vì sao density theo trọng lượng không đủ.
-6. Viết DP 0/1 theo sức chứa nguyên W và giải thích vì sao vòng lặp c cần đi **giảm**. Thử với một món duy nhất để phát hiện lỗi dùng lại cùng món.
-7. Với 100.000 vật phẩm và nhiều truy vấn W, đề xuất cách dùng prefixWeight/prefixValue và binary search trên danh sách đã sắp theo mật độ. Phân tích chi phí dựng, chi phí truy vấn và cách invalidation khi vật phẩm đổi.
-8. Nếu giá trị và trọng lượng là long gần cực đại, so sánh hai tỷ lệ bằng tích chéo an toàn; giải thích vì sao ép phép tính sang double hoặc nhân long trực tiếp có thể gây sai lệch.
+1. Given items `(w,v)` as `(4,20)`, `(6,18)`, `(10,50)` and `W=12`. Compute densities, sort, determine the fraction taken of each item, and find the fractional optimal value. Explain why picking by absolute value can differ from picking by density.
+2. With `A=(10,60)`, `B=(20,100)`, `C=(30,120)`, `W=50`, list all feasible 0/1 combinations and prove optimum 220; compare against fractional answer 240.
+3. Construct counterexamples for three 0/1 strategies: lightest item first, highest value first, highest ratio first. State capacity conditions and the better solution.
+4. Given two items with equal `v/w`. Prove that shifting weight `δ` from one to the other keeps total value unchanged while maintaining feasibility.
+5. Modify the specification so each item also has a volume and the knapsack is bounded by both `W` and `V`. Use the A, B example in this lesson to explain why weight-only density is insufficient.
+6. Write 0/1 DP over integer capacity `W` and explain why the `c` loop must go **downward**. Test with a single item to catch the reuse-same-item bug.
+7. With 100,000 items and many `W` queries, design a solution using `prefixWeight`/`prefixValue` and binary search over the density-sorted list. Analyze build cost, query cost, and invalidation when items change.
+8. If values and weights are `long` values near `Long.MAX_VALUE`, compare two ratios via overflow-safe cross-multiplication; explain why casting to `double` or multiplying `long` directly can cause errors.
 
-**Kết luận:** ba lô phân số là một bài học mẫu về tham lam vì có **tính chất lựa chọn tham lam được chứng minh bằng trao đổi**: lấy giá trị lớn nhất trên mỗi đơn vị trọng lượng trước không bao giờ làm giảm chất lượng nghiệm khi mọi vật phẩm được chia tuyến tính và chỉ có một tài nguyên. Khi chuyển sang ba lô **0/1**, thêm ràng buộc hoặc đổi hàm giá trị, lập luận trao đổi có thể không còn đúng. Hãy kiểm tra **mô hình và chứng minh** trước khi tin vào một tỷ lệ có vẻ hợp lý.
+**Conclusion:** fractional knapsack is a textbook greedy lesson because it has a **greedy-choice property proved by exchange**: taking the highest value per unit weight first never degrades solution quality when all items are linearly divisible under one resource constraint. When switching to **0/1** knapsack, adding constraints, or changing the value function, the exchange argument may fail. Always verify the **model and proof** before trusting a plausible-looking ratio.

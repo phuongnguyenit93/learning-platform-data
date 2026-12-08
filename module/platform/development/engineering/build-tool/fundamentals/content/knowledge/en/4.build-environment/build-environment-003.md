@@ -1,105 +1,105 @@
-# Phân biệt JDK chạy công cụ build, JDK biên dịch và JDK chạy ứng dụng
+# Distinguishing Build Tool JDK, Compiler JDK, and Application Runtime JDK
 
-Trong một dự án Java, cụm từ “dùng Java phiên bản 17” có thể đang nói đến nhiều việc khác nhau: dùng Java 17 để chạy Maven hoặc Gradle, dùng trình biên dịch của JDK 17 để tạo bytecode, hoặc chạy ứng dụng bằng JVM 17 sau khi triển khai. Ba việc này liên quan với nhau nhưng không bắt buộc phải dùng cùng một JDK.
+In a Java project, the phrase "using Java version 17" can refer to several different things: using Java 17 to run Maven or Gradle, using the JDK 17 compiler to generate bytecode, or running the application on JVM 17 after deployment. These three things are related, but they do not have to use the same JDK.
 
-Khi cấu hình môi trường build, cần tách rõ ba vai trò:
+When configuring a build environment, three roles should be clearly separated:
 
-1. **JDK chạy công cụ build:** JVM đang chạy Maven, Gradle và các plugin của chúng.
-2. **JDK biên dịch:** JDK cung cấp `javac` (hoặc compiler được cấu hình) để biên dịch mã nguồn Java.
-3. **JDK chạy ứng dụng:** Java runtime trên môi trường thực thi ứng dụng, chẳng hạn máy chủ, máy người dùng hoặc container.
+1. **Build tool JDK:** the JVM running Maven, Gradle, and their plugins.
+2. **Compiler JDK:** the JDK providing `javac` (or the configured compiler) to compile Java source code.
+3. **Application runtime JDK:** the Java runtime in the application execution environment, such as a server, user machine, or container.
 
-Một dự án có thể dùng JDK 21 để chạy Gradle, dùng JDK 17 làm compiler toolchain và tạo bytecode tương thích Java 17, sau đó chạy ứng dụng trên Java 17. Đây là cấu hình hợp lệ nếu phiên bản Gradle và plugin hỗ trợ JDK 21, compiler JDK 17 được cài hoặc được cung cấp cho build, và các dependency của ứng dụng cũng tương thích Java 17.
+A project can use JDK 21 to run Gradle, use JDK 17 as the compiler toolchain and produce Java 17-compatible bytecode, and then run the application on Java 17. This is a valid configuration as long as the Gradle and plugin versions support JDK 21, a JDK 17 compiler is installed or provisioned for the build, and the application's dependencies are also compatible with Java 17.
 
-## 1. Ba vai trò Java trong một quy trình build
+## 1. Three Java Roles in a Build Process
 
-### 1.1. JDK chạy công cụ build
+### 1.1. Build Tool JDK
 
-Maven và Gradle được viết để chạy trên JVM. Khi bạn gọi `mvn`, `mvnw`, `gradle` hoặc `gradlew`, một tiến trình Java được khởi chạy để thực thi build tool. JDK cung cấp JVM cho tiến trình đó được gọi ở đây là **build JDK** hoặc **JDK chạy công cụ build**.
+Maven and Gradle are written to run on the JVM. When you invoke `mvn`, `mvnw`, `gradle`, or `gradlew`, a Java process is launched to run the build tool. The JDK providing the JVM for that process is referred to here as the **build JDK** or **build tool JDK**.
 
-JDK này quyết định môi trường Java mà bản thân Maven/Gradle và các plugin đang chạy trong đó nhìn thấy. Phiên bản build tool có yêu cầu riêng về những phiên bản Java được hỗ trợ để chạy. Ví dụ, một bản Gradle cũ có thể không chạy được trên JDK mới, dù mã nguồn của dự án hoàn toàn có thể biên dịch bằng phiên bản Java đó. Tương tự, một plugin Maven hoặc Gradle có thể có giới hạn tương thích riêng.
+This JDK determines the Java environment seen by Maven/Gradle itself and the plugins running inside it. A build tool version has its own requirements regarding which Java versions are supported to run it. For example, an older Gradle version may not run on a newer JDK, even if the project's source code can be compiled with that Java version. Similarly, a Maven or Gradle plugin may have its own compatibility limits.
 
-Thông thường, build JDK được xác định qua `JAVA_HOME` và `PATH`. Với Gradle, daemon JVM còn có thể được điều khiển bằng cấu hình như `org.gradle.java.home` hoặc cơ chế chọn JVM cho daemon ở các phiên bản Gradle hỗ trợ. Vì Gradle có thể giữ một daemon chạy nền, JVM của tiến trình gọi lệnh và JVM của daemon cần được phân biệt khi chẩn đoán.
+Normally, the build JDK is determined via `JAVA_HOME` and `PATH`. With Gradle, the daemon JVM can also be controlled via settings like `org.gradle.java.home` or daemon JVM selection mechanisms in supported Gradle versions. Because Gradle can keep a daemon running in the background, the invoking process's JVM and the daemon's JVM must be distinguished during diagnosis.
 
-Build JDK không tự động quyết định phiên bản bytecode ứng dụng. Nếu Gradle chạy trên JDK 21, điều đó không có nghĩa ứng dụng bắt buộc phải chạy trên Java 21. Muốn chọn JDK biên dịch và mức tương thích của ứng dụng, cần cấu hình riêng.
+The build JDK does not automatically determine the application's bytecode version. If Gradle runs on JDK 21, that does not mean the application must run on Java 21. To choose the compiler JDK and the application's compatibility level, separate configuration is needed.
 
-### 1.2. JDK biên dịch
+### 1.2. Compiler JDK
 
-JDK biên dịch là bộ JDK cung cấp compiler dùng để chuyển mã nguồn `.java` thành bytecode `.class`. Với compiler Java chuẩn, chương trình biên dịch là `javac`.
+The compiler JDK is the JDK that provides the compiler used to translate `.java` source code into `.class` bytecode. For the standard Java compiler, that program is `javac`.
 
-Nếu không cấu hình toolchain riêng, build tool thường dùng compiler thuộc JDK đang chạy tiến trình build. Khi đó build JDK và compiler JDK có thể là cùng một bản cài đặt. Tuy nhiên, Maven và Gradle đều có cơ chế để dự án chọn compiler JDK riêng, tách khỏi JDK đang chạy build tool.
+If no separate toolchain is configured, build tools typically use the compiler from the JDK currently running the build process. In that case, the build JDK and compiler JDK may be the same installation. However, both Maven and Gradle provide mechanisms for a project to select a separate compiler JDK, decoupled from the JDK running the build tool.
 
-Cần phân biệt hai lựa chọn sau:
+Two choices should be distinguished:
 
-- **Compiler JDK:** phiên bản JDK thực sự cung cấp `javac`.
-- **Java release mục tiêu:** phiên bản ngôn ngữ, bytecode và API Java mà mã nguồn được phép sử dụng.
+- **Compiler JDK:** the JDK version that actually provides `javac`.
+- **Target Java release:** the Java language, bytecode, and API version that the source code is allowed to use.
 
-Hai lựa chọn này không đồng nghĩa. Ví dụ, compiler JDK 21 có thể biên dịch mã nguồn cho Java 17 bằng tùy chọn `--release 17`. Khi đó compiler vẫn là `javac` của JDK 21, còn kết quả được giới hạn theo nền tảng Java 17. Ngược lại, chỉ cài JDK 17 không tự đảm bảo mọi module đều được biên dịch cho Java 17 nếu cấu hình dự án yêu cầu một phiên bản khác hoặc plugin không áp dụng tùy chọn tương ứng.
+These two choices are not synonymous. For example, a JDK 21 compiler can compile source code for Java 17 using the `--release 17` option. In that case, the compiler is still `javac` from JDK 21, while the output is constrained to the Java 17 platform. Conversely, merely installing JDK 17 does not guarantee every module is compiled for Java 17 if the project configuration requests another version or a plugin does not apply the corresponding option.
 
-Tùy chọn `--release N` của `javac` kết hợp mức ngôn ngữ nguồn, định dạng bytecode đích và tập API Java công khai tương ứng với release N. Đây là cách đáng tin cậy để biên dịch bằng JDK mới nhưng giữ khả năng tương thích với một phiên bản Java cũ hơn mà compiler hỗ trợ.
+The `--release N` option of `javac` combines the source language level, target bytecode format, and the public Java APIs corresponding to release N. This is a reliable way to compile with a newer JDK while preserving compatibility with an older Java version supported by the compiler.
 
-### 1.3. JDK chạy ứng dụng
+### 1.3. Application Runtime JDK
 
-Sau khi biên dịch và đóng gói, ứng dụng cần một môi trường Java để chạy. JVM trong môi trường đó đọc bytecode, nạp lớp, thực thi mã và cung cấp các API runtime. Ta gọi phiên bản Java ở đây là **runtime Java** hoặc **Java runtime chạy ứng dụng**.
+After compilation and packaging, the application needs a Java environment to run. The JVM in that environment reads bytecode, loads classes, executes code, and provides runtime APIs. Here we call this Java version the **Java runtime** or **application runtime Java**.
 
-Trong môi trường phát triển, runtime thường đến từ JDK cài trên máy. Khi triển khai, ứng dụng có thể chạy trên một bản JDK đầy đủ hoặc một runtime image phù hợp; nhiều môi trường trước đây dùng JRE riêng. Điều quan trọng là môi trường triển khai phải cung cấp JVM và các API mà ứng dụng cùng dependency cần đến.
+In a development environment, the runtime usually comes from a JDK installed on the machine. When deployed, the application can run on a full JDK or an appropriate runtime image; many environments previously used a standalone JRE. What matters is that the deployment environment provides the JVM and APIs required by the application and its dependencies.
 
-Runtime của ứng dụng có thể khác build JDK. Ví dụ, build chạy trên JDK 21 nhưng ứng dụng được biên dịch cho Java 17 và triển khai trên Java 17. Nếu ứng dụng được biên dịch cho Java 21, môi trường Java 17 không thể chạy bytecode đó và thường báo lỗi phiên bản class file không được hỗ trợ.
+The application's runtime can differ from the build JDK. For example, the build runs on JDK 21 while the application is compiled for Java 17 and deployed on Java 17. If the application is compiled for Java 21, a Java 17 environment cannot run that bytecode and will typically fail with an unsupported class file version error.
 
-Ngoài phiên bản bytecode, runtime còn phải có các API mà ứng dụng và thư viện sử dụng. Một thư viện phụ thuộc được biên dịch cho Java 21 có thể khiến ứng dụng không chạy trên Java 17, ngay cả khi mã nguồn của ứng dụng được biên dịch với `--release 17`. Vì vậy, cần kiểm tra cả dependency graph và yêu cầu Java tối thiểu của từng thư viện.
+In addition to bytecode version, the runtime must also provide the APIs used by the application and libraries. A dependency compiled for Java 21 can prevent the application from running on Java 17, even if the application's own source code was compiled with `--release 17`. Therefore, inspect the dependency graph and minimum Java requirements of each library as well.
 
-## 2. Hình dung ba JDK trong cùng một luồng
+## 2. Visualizing the Three JDKs in One Flow
 
 ```mermaid
 flowchart TD
-    A[Máy build hoặc CI] --> B[JDK chạy công cụ build]
-    B --> C[Maven hoặc Gradle và plugin]
-    C --> D[Chọn compiler JDK / javac]
-    D --> E[Biên dịch theo Java release mục tiêu]
+    A[Build machine or CI] --> B[Build tool JDK]
+    B --> C[Maven or Gradle and plugins]
+    C --> D[Select compiler JDK / javac]
+    D --> E[Compile for target Java release]
     E --> F[JAR / WAR / artifact]
-    F --> G[Môi trường triển khai]
-    G --> H[JDK hoặc Java runtime chạy ứng dụng]
+    F --> G[Deployment environment]
+    G --> H[Application runtime JDK or Java runtime]
 ```
 
-Sơ đồ thể hiện ba điểm cần cấu hình và kiểm tra. Build tool chạy trong JVM thứ nhất; compiler được chọn cho bước biên dịch; artifact được chạy trong runtime của môi trường đích. Một dự án nhỏ có thể dùng cùng một JDK cho cả ba điểm. Một dự án cần hỗ trợ nhiều phiên bản Java hoặc chạy trên CI có thể tách chúng ra.
+The diagram shows three points to configure and verify. The build tool runs in the first JVM; the compiler is selected for the compilation step; the artifact runs in the target environment's runtime. A small project can use the same JDK for all three points. A project supporting multiple Java versions or running on CI may separate them.
 
-| Vai trò | Câu hỏi cần trả lời | Cách kiểm tra thường dùng |
+| Role | Question to Answer | Common Ways to Check |
 |---|---|---|
-| Build JDK | Maven/Gradle đang chạy bằng Java nào? | `mvn -version`, `./gradlew --version`, thông tin JVM của daemon |
-| Compiler JDK | `javac` nào đang biên dịch mã nguồn? | Cấu hình toolchain, log compiler, `javac -version` tại đúng môi trường |
-| Java release mục tiêu | Bytecode và API nào được phép dùng? | `--release`, `maven.compiler.release`, `options.release` hoặc cấu hình tương ứng |
-| Runtime ứng dụng | Ứng dụng thực tế sẽ chạy trên Java nào? | `java -version` tại máy/container triển khai và cấu hình runtime image |
+| Build JDK | Which Java is Maven/Gradle running on? | `mvn -version`, `./gradlew --version`, daemon JVM info |
+| Compiler JDK | Which `javac` is compiling source code? | Toolchain configuration, compiler logs, `javac -version` in the exact environment |
+| Target Java release | Which bytecode and APIs are allowed? | `--release`, `maven.compiler.release`, `options.release`, or equivalent config |
+| Application runtime | Which Java will the application actually run on? | `java -version` on the deployment machine/container and runtime image config |
 
-## 3. Vì sao không nên gộp ba vai trò thành một?
+## 3. Why Should the Three Roles Not Be Lumped Together?
 
-### 3.1. Yêu cầu của build tool khác yêu cầu của ứng dụng
+### 3.1. Build Tool Requirements Differ from Application Requirements
 
-Build tool và plugin là những chương trình Java riêng. Chúng có thể cần một JDK mới để hoạt động, trong khi sản phẩm mà chúng tạo ra vẫn phải chạy trên một Java cũ hơn để đáp ứng môi trường khách hàng.
+Build tools and plugins are separate Java programs. They may need a newer JDK to run, while the product they build must still run on an older Java to match customer environments.
 
-Ví dụ, nhóm có thể cần phiên bản Gradle mới để sử dụng plugin hoặc tính năng build hiện tại. Gradle phiên bản đó yêu cầu JDK 17 trở lên để chạy. Tuy nhiên, sản phẩm vẫn cần hỗ trợ máy chủ Java 11. Khi đó cần chọn build JDK được Gradle hỗ trợ, rồi cấu hình compiler để tạo kết quả tương thích Java 11 nếu compiler và các dependency cho phép.
+For example, a team may need a newer Gradle version to use current plugins or build features. That Gradle version requires JDK 17 or newer to run. However, the product still needs to support Java 11 servers. In that case, choose a build JDK supported by Gradle, then configure the compiler to produce Java 11-compatible output if the compiler and dependencies allow it.
 
-Không nên hạ build JDK chỉ vì runtime của ứng dụng cũ hơn. Trước hết phải kiểm tra yêu cầu chạy của build tool, sau đó tách cấu hình biên dịch và runtime sản phẩm.
+Do not downgrade the build JDK just because the application runtime is older. First check the execution requirements of the build tool, then separate the compilation and product runtime configurations.
 
-### 3.2. Dùng compiler mới để tạo ứng dụng cho runtime cũ
+### 3.2. Using a Newer Compiler to Build Applications for an Older Runtime
 
-Một compiler mới có thể hỗ trợ nhiều release cũ hơn. Chẳng hạn, JDK 21 có thể biên dịch mã nguồn cho Java 17 bằng `--release 17`. Cách này giúp nhóm dùng compiler và công cụ hiện đại mà vẫn phát hành ứng dụng cho môi trường Java 17.
+A newer compiler can support multiple older releases. For instance, JDK 21 can compile source code for Java 17 using `--release 17`. This lets a team use a modern compiler and tools while still releasing applications for a Java 17 environment.
 
-Tuy nhiên, `--release` không làm mọi dependency tự động tương thích. Nếu một JAR trong classpath chỉ hỗ trợ Java 21, ứng dụng vẫn có thể thất bại khi chạy trên Java 17. Cần kiểm tra bytecode và yêu cầu runtime của toàn bộ dependency.
+However, `--release` does not automatically make all dependencies compatible. If a JAR on the classpath only supports Java 21, the application can still fail when running on Java 17. Check the bytecode and runtime requirements of all dependencies.
 
-### 3.3. Kiểm thử có thể chạy trên một runtime khác
+### 3.3. Tests May Run on a Different Runtime
 
-Build JDK, compiler JDK và runtime production là ba vai trò chính, nhưng một dự án còn có thể có **test runtime**. Test runtime là JVM chạy các bài kiểm thử. Công cụ có thể chạy test bằng JDK được chọn qua toolchain hoặc bằng JVM khác được cấu hình riêng.
+Build JDK, compiler JDK, and production runtime are the three primary roles, but a project can also have a **test runtime**. The test runtime is the JVM running tests. Tools can run tests using a JDK selected via toolchain or a separately configured JVM.
 
-Nếu production dùng Java 17, chỉ chạy test trên Java 21 chưa đủ để chứng minh ứng dụng tương thích Java 17. Nên có ít nhất một lượt kiểm thử trên đúng phiên bản runtime mục tiêu, đặc biệt khi dự án hỗ trợ nhiều phiên bản Java.
+If production uses Java 17, running tests only on Java 21 is not enough to prove Java 17 compatibility. Run at least one test pass on the exact target runtime version, especially when the project supports multiple Java versions.
 
-## 4. Biến môi trường và lệnh kiểm tra trên máy
+## 4. Environment Variables and Local Inspection Commands
 
-### 4.1. `JAVA_HOME` và `PATH`
+### 4.1. `JAVA_HOME` and `PATH`
 
-`JAVA_HOME` thường trỏ đến thư mục cài đặt JDK mà công cụ dòng lệnh hoặc script build sẽ sử dụng. `PATH` quyết định shell tìm thấy lệnh `java`, `javac`, `mvn` hoặc các script khác ở đâu.
+`JAVA_HOME` usually points to the JDK installation directory used by command-line tools or build scripts. `PATH` determines where the shell finds `java`, `javac`, `mvn`, or other scripts.
 
-Hai biến này có liên quan nhưng không giống nhau. Bạn có thể đặt `JAVA_HOME` trỏ đến JDK 17 trong khi `PATH` vẫn tìm thấy `java.exe` của JDK 21 trước. Khi đó một số công cụ dùng `JAVA_HOME`, còn lệnh `java` chạy trực tiếp lại dùng đường dẫn được tìm thấy trước trong `PATH`.
+These two variables are related but not the same. You can set `JAVA_HOME` to JDK 17 while `PATH` still finds JDK 21's `java.exe` first. In that case, some tools use `JAVA_HOME`, whereas running `java` directly uses the path found first in `PATH`.
 
-Trên Windows PowerShell, kiểm tra bằng:
+On Windows PowerShell, check with:
 
 ```powershell
 $env:JAVA_HOME
@@ -109,14 +109,14 @@ java -version
 javac -version
 ```
 
-Để xem tất cả vị trí `java` có thể được tìm thấy trong `PATH`:
+To see all locations where `java` can be found in `PATH`:
 
 ```powershell
 where.exe java
 where.exe javac
 ```
 
-Trên macOS hoặc Linux:
+On macOS or Linux:
 
 ```bash
 echo "$JAVA_HOME"
@@ -128,58 +128,58 @@ which -a java
 which -a javac
 ```
 
-Nếu `java -version` và `javac -version` cho kết quả thuộc hai phiên bản khác nhau, hãy kiểm tra thứ tự `PATH`, `JAVA_HOME` và cấu hình của IDE hoặc build tool. Không nên chỉ nhìn một lệnh rồi kết luận toàn bộ môi trường đang dùng cùng một JDK.
+If `java -version` and `javac -version` return two different versions, check the `PATH` order, `JAVA_HOME`, and IDE or build tool configurations. Do not look at just one command and assume the entire environment uses the same JDK.
 
-### 4.2. Kiểm tra JDK chạy Maven
+### 4.2. Checking the JDK Running Maven
 
-Dùng Maven Wrapper nếu dự án có cung cấp wrapper:
+Use the Maven Wrapper if the project provides one:
 
 ```bash
 ./mvnw -version
 ```
 
-Hoặc trên Windows:
+Or on Windows:
 
 ```powershell
 .\mvnw.cmd -version
 ```
 
-Kết quả hiển thị phiên bản Maven và thông tin Java mà Maven đang chạy cùng, bao gồm Java version và Java home. Đây là thông tin về JVM chạy Maven. Nó chưa chứng minh compiler plugin đang sử dụng đúng JDK mà bạn muốn, vì compiler có thể được chọn qua Maven Toolchains.
+The output shows the Maven version and details about the Java that Maven is running with, including Java version and Java home. This describes the JVM running Maven. It does not prove the compiler plugin is using the JDK you expect, because the compiler may be selected via Maven Toolchains.
 
-### 4.3. Kiểm tra JDK chạy Gradle
+### 4.3. Checking the JDK Running Gradle
 
-Dùng Gradle Wrapper:
+Use the Gradle Wrapper:
 
 ```bash
 ./gradlew --version
 ```
 
-Hoặc trên Windows:
+Or on Windows:
 
 ```powershell
 .\gradlew.bat --version
 ```
 
-Kết quả cho biết phiên bản Gradle và thông tin JVM liên quan. Tùy phiên bản Gradle, phần hiển thị có thể phân biệt Launcher JVM và Daemon JVM. Launcher JVM khởi chạy wrapper/Gradle client; Daemon JVM thực thi build lâu dài. Nếu hai thông tin khác nhau, hãy xem `JAVA_HOME`, `org.gradle.java.home` và cấu hình JVM của daemon.
+The output reports the Gradle version and related JVM details. Depending on the Gradle version, the output may distinguish between Launcher JVM and Daemon JVM. The Launcher JVM launches the wrapper/Gradle client; the Daemon JVM executes long-lived builds. If the two values differ, inspect `JAVA_HOME`, `org.gradle.java.home`, and daemon JVM configuration.
 
-### 4.4. IDE có thể dùng JDK riêng
+### 4.4. IDEs May Use Separate JDKs
 
-IDE thường có ít nhất hai lựa chọn dễ bị nhầm:
+IDEs usually have at least two settings that are easily confused:
 
-- JDK của project/module, dùng để hiểu mã nguồn, gợi ý API hoặc cấu hình mức ngôn ngữ.
-- JDK dùng để chạy Maven/Gradle trong IDE, tức JVM khởi chạy build tool.
+- The project/module JDK, used to understand source code, suggest APIs, or configure the language level.
+- The JDK used to run Maven/Gradle inside the IDE, i.e., the JVM launching the build tool.
 
-Một số IDE còn có cấu hình JDK cho từng module hoặc từng run configuration. Vì vậy, build từ terminal thành công không đảm bảo build được gọi từ IDE dùng cùng JDK, và ngược lại. Khi kết quả khác nhau, hãy so sánh thông tin JVM trong log của hai cách chạy.
+Some IDEs also have per-module or per-run-configuration JDK settings. Therefore, a build succeeding from the terminal does not guarantee a build invoked from the IDE uses the same JDK, and vice versa. When results differ, compare the JVM info in the logs of both runs.
 
-## 5. Cấu hình Maven để tách build JDK và compiler JDK
+## 5. Configuring Maven to Separate Build JDK and Compiler JDK
 
-Maven thường chạy bằng JDK được chọn qua môi trường shell hoặc cấu hình chạy Maven. Nếu không chọn toolchain, Maven Compiler Plugin thường sử dụng compiler thuộc JDK đang chạy Maven. Để dùng compiler JDK khác, có thể cấu hình Maven Toolchains.
+Maven typically runs with the JDK selected via the shell environment or Maven execution settings. If no toolchain is selected, Maven Compiler Plugin usually uses the compiler from the JDK running Maven. To use a different compiler JDK, Maven Toolchains can be configured.
 
-### 5.1. Chọn JDK chạy Maven
+### 5.1. Selecting the JDK Running Maven
 
-Ví dụ trên máy có JDK 21, đặt `JAVA_HOME` đến JDK 21 trước khi chạy wrapper. Cú pháp đường dẫn phụ thuộc hệ điều hành và cách cài đặt.
+For example, on a machine with JDK 21, set `JAVA_HOME` to JDK 21 before running the wrapper. Path syntax depends on the OS and installation method.
 
-Trên PowerShell, ví dụ:
+In PowerShell, for example:
 
 ```powershell
 $env:JAVA_HOME = 'C:\Java\jdk-21'
@@ -187,19 +187,19 @@ $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 .\mvnw.cmd -version
 ```
 
-Đây là thiết lập cho phiên PowerShell hiện tại. Sau đó Maven Wrapper sẽ chạy bằng Java mà môi trường đó chọn, miễn là phiên bản Maven đang dùng hỗ trợ JDK 21.
+This configures the current PowerShell session. Maven Wrapper will then run using the Java selected by that environment, provided the Maven version supports JDK 21.
 
-### 5.2. Khai báo compiler JDK bằng Maven Toolchains
+### 5.2. Declaring Compiler JDK with Maven Toolchains
 
-Maven Toolchains cho phép dự án yêu cầu một loại toolchain, còn mỗi máy phát triển hoặc máy CI ánh xạ yêu cầu đó đến đường dẫn JDK đã cài.
+Maven Toolchains lets a project request a toolchain type, while each developer machine or CI machine maps that request to an installed JDK path.
 
-Trên máy cần cấu hình file `toolchains.xml`, thường đặt tại:
+On the machine, configure a `toolchains.xml` file, typically located at:
 
 ```text
 ${user.home}/.m2/toolchains.xml
 ```
 
-Ví dụ nội dung cho JDK 17:
+Example content for JDK 17:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -216,9 +216,9 @@ Ví dụ nội dung cho JDK 17:
 </toolchains>
 ```
 
-Thay `/path/to/jdk-17` bằng đường dẫn cài JDK 17 thực tế trên máy. Trên Windows, đường dẫn có thể là `C:\Java\jdk-17`. File này thường chứa đường dẫn cục bộ, do đó không nên commit một đường dẫn chỉ đúng trên máy của một lập trình viên vào repository chung.
+Replace `/path/to/jdk-17` with the actual JDK 17 installation path on the machine. On Windows, the path could be `C:\Java\jdk-17`. This file usually contains local paths, so do not commit a path valid only on one developer's machine to a shared repository.
 
-Trong POM, cấu hình Maven Toolchains Plugin để chọn JDK 17 từ toolchain đã khai báo:
+In the POM, configure the Maven Toolchains Plugin to select JDK 17 from the declared toolchains:
 
 ```xml
 <build>
@@ -246,11 +246,11 @@ Trong POM, cấu hình Maven Toolchains Plugin để chọn JDK 17 từ toolchai
 </build>
 ```
 
-Khi toolchain được chọn, các plugin Maven có hỗ trợ toolchain có thể sử dụng JDK đó. Maven Compiler Plugin hỗ trợ toolchain để chạy compiler từ JDK đã chọn. Hãy kiểm tra phiên bản plugin mà dự án đang quản lý và log build để xác nhận compiler thực tế.
+Once a toolchain is selected, toolchain-aware Maven plugins can use that JDK. Maven Compiler Plugin supports toolchains to run the compiler from the chosen JDK. Check the plugin version managed by your project and the build logs to confirm the actual compiler.
 
-### 5.3. Đặt Java release mục tiêu
+### 5.3. Setting the Target Java Release
 
-Trong POM, có thể khai báo mức release cần tạo:
+In the POM, you can declare the target release level:
 
 ```xml
 <properties>
@@ -258,46 +258,46 @@ Trong POM, có thể khai báo mức release cần tạo:
 </properties>
 ```
 
-Trong dự án thực tế, nên quản lý phiên bản Maven Compiler Plugin tường minh và bảo đảm phiên bản plugin hỗ trợ thuộc tính `maven.compiler.release`. Toolchain chọn JDK cung cấp compiler; thuộc tính release giới hạn ngôn ngữ, bytecode và API Java được dùng. Hai cấu hình này giải quyết hai vấn đề khác nhau.
+In real projects, manage the Maven Compiler Plugin version explicitly and ensure that the plugin version supports the `maven.compiler.release` property. The toolchain selects the JDK providing the compiler; the release property constrains the language, bytecode, and Java APIs used. These two configurations solve two different problems.
 
-### 5.4. Đọc cấu hình Maven đúng cách
+### 5.4. Reading Maven Configuration Correctly
 
-Khi đọc POM, hãy phân biệt:
+When reading a POM, distinguish between:
 
-- `JAVA_HOME` và Java home trong `mvn -version`: JDK chạy Maven.
-- Maven Toolchains và `toolchains.xml`: JDK được chọn cho plugin có hỗ trợ toolchain.
-- `maven.compiler.release`: phiên bản Java mà compiler được yêu cầu nhắm đến.
-- Maven Surefire/Failsafe hoặc plugin test: JVM thực tế dùng để chạy test, có thể cần cấu hình hoặc toolchain tương ứng.
+- `JAVA_HOME` and Java home in `mvn -version`: the JDK running Maven.
+- Maven Toolchains and `toolchains.xml`: the JDK selected for toolchain-aware plugins.
+- `maven.compiler.release`: the Java version the compiler is asked to target.
+- Maven Surefire/Failsafe or test plugins: the actual JVM used to run tests, which may need corresponding configuration or a toolchain.
 
-Không nên kết luận compiler JDK chỉ từ `mvn -version`. Nếu build dùng toolchain, Java home của Maven và Java home của compiler có thể khác nhau.
+Do not deduce the compiler JDK solely from `mvn -version`. If the build uses toolchains, Maven's Java home and the compiler's Java home can differ.
 
-## 6. Cấu hình Gradle để tách daemon JVM và compiler JDK
+## 6. Configuring Gradle to Separate Daemon JVM and Compiler JDK
 
-Gradle có khái niệm Java Toolchains. Đây là cơ chế quan trọng để chọn JDK cho các tác vụ Java mà không bắt buộc Gradle daemon phải chạy trên cùng JDK.
+Gradle has the concept of Java Toolchains. This is a key mechanism for selecting a JDK for Java tasks without forcing the Gradle daemon to run on the same JDK.
 
-### 6.1. Chọn JDK chạy Gradle daemon
+### 6.1. Selecting the JDK Running the Gradle Daemon
 
-Gradle Wrapper chọn phiên bản Gradle của dự án; nó không tự chọn phiên bản JDK cho ứng dụng. JVM chạy Gradle thường được xác định từ môi trường khởi chạy, trong đó có `JAVA_HOME`. Có thể cấu hình `org.gradle.java.home` trong `gradle.properties` để chọn Java home cho Gradle build process/daemon.
+The Gradle Wrapper selects the project's Gradle version; it does not automatically choose the application's JDK version. The JVM running Gradle is usually determined from the launch environment, including `JAVA_HOME`. You can configure `org.gradle.java.home` in `gradle.properties` to select the Java home for the Gradle build process/daemon.
 
-Ví dụ cấu hình cục bộ:
+Local configuration example:
 
 ```properties
 org.gradle.java.home=/path/to/jdk-21
 ```
 
-Đường dẫn này phụ thuộc máy và hệ điều hành. Nếu đặt trong file `gradle.properties` của repository, đường dẫn tuyệt đối có thể làm build của đồng đội hoặc CI thất bại. Thường nên đặt cấu hình máy cá nhân ở file properties người dùng hoặc thiết lập môi trường CI tương ứng. Các phiên bản Gradle mới còn hỗ trợ cơ chế daemon JVM criteria để nhóm mô tả yêu cầu JVM của daemon theo cách phù hợp hơn; cần kiểm tra tính năng tương thích với phiên bản wrapper đang dùng.
+This path depends on the machine and operating system. If placed in the repository's `gradle.properties`, an absolute path can break teammates' or CI builds. Usually, per-machine settings should be placed in the user properties file or set up in the CI environment accordingly. Newer Gradle versions also support daemon JVM criteria so teams can describe daemon JVM requirements in a more portable way; check feature compatibility with the wrapper version in use.
 
-Sau khi thay đổi JVM của daemon, kiểm tra lại:
+After changing the daemon's JVM, check again:
 
 ```bash
 ./gradlew --version
 ```
 
-Nếu daemon cũ vẫn còn chạy, Gradle có thể khởi tạo daemon phù hợp khác. Khi chẩn đoán, hãy đọc thông tin JVM trong output và không giả định mọi tiến trình Java trên máy đều dùng cùng JDK.
+If an old daemon is still running, Gradle may start a different compatible daemon. When diagnosing, read the JVM info in the output and do not assume all Java processes on the machine use the same JDK.
 
-### 6.2. Chọn compiler JDK bằng Java Toolchains
+### 6.2. Selecting the Compiler JDK with Java Toolchains
 
-Trong `build.gradle.kts`, plugin Java có thể khai báo toolchain như sau:
+In `build.gradle.kts`, the Java plugin can declare a toolchain as follows:
 
 ```kotlin
 plugins {
@@ -311,19 +311,19 @@ java {
 }
 ```
 
-Cấu hình này yêu cầu Gradle dùng JDK 17 cho các tác vụ Java được tích hợp với toolchain, như biên dịch Java và các launcher liên quan đến test hoặc Javadoc. Gradle daemon vẫn có thể chạy bằng JDK 21 nếu phiên bản Gradle hỗ trợ JDK 21.
+This configuration tells Gradle to use JDK 17 for toolchain-integrated Java tasks, such as Java compilation and test or Javadoc launchers. The Gradle daemon can still run on JDK 21 if the Gradle version supports JDK 21.
 
-Gradle cần tìm thấy JDK 17 trên máy hoặc có cấu hình cho phép tải/cung cấp toolchain. Có thể xem các JDK được phát hiện bằng task:
+Gradle needs to find JDK 17 on the machine or have configuration allowing toolchain download/provisioning. You can inspect detected JDKs with the task:
 
 ```bash
 ./gradlew javaToolchains
 ```
 
-Nếu không tìm thấy JDK mong muốn, hãy kiểm tra đường dẫn cài đặt, cấu hình phát hiện toolchain và quyền truy cập mạng nếu dự án dựa vào cơ chế tự cung cấp JDK.
+If the desired JDK is not found, check installation paths, toolchain detection settings, and network access if the project relies on auto-provisioning JDKs.
 
-### 6.3. Đặt Java release mục tiêu trong Gradle
+### 6.3. Setting the Target Java Release in Gradle
 
-Có thể cấu hình compiler để chỉ sử dụng API và tạo bytecode cho Java 17:
+You can configure the compiler to use APIs and generate bytecode only for Java 17:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -331,79 +331,79 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Ở đây, `java.toolchain` chọn JDK cung cấp compiler; `options.release` đặt release mục tiêu. Trong ví dụ này, cả hai cùng là 17 để dễ hiểu. Một trường hợp khác hợp lệ là dùng compiler JDK 21 nhưng đặt `options.release = 17`, miễn là toolchain và phiên bản Gradle hỗ trợ tổ hợp đó.
+Here, `java.toolchain` selects the JDK providing the compiler; `options.release` sets the target release. In this example, both are 17 for simplicity. Another valid case is using a JDK 21 compiler while setting `options.release = 17`, provided the toolchain and Gradle version support that combination.
 
-Không nên chỉ dựa vào `sourceCompatibility` và `targetCompatibility` để chọn compiler. Hai thuộc tính này mô tả mức tương thích nguồn và bytecode của compile task, nhưng không tự chọn JDK chạy Gradle hoặc JDK cung cấp compiler. Để giới hạn API Java theo release, ưu tiên `options.release` khi compiler hỗ trợ.
+Do not rely solely on `sourceCompatibility` and `targetCompatibility` to select a compiler. These two properties describe the source and bytecode compatibility levels of the compile task, but do not themselves select the JDK running Gradle or the JDK providing the compiler. To restrict Java APIs by release, prefer `options.release` when the compiler supports it.
 
-### 6.4. Chạy ứng dụng bằng Gradle và chạy ở production
+### 6.4. Running the Application with Gradle vs. Running in Production
 
-Khi dùng plugin `application`, tác vụ `run` có thể dùng Java launcher từ toolchain đã cấu hình. Điều đó hữu ích khi chạy thử ứng dụng tại máy phát triển. Nhưng môi trường production vẫn do cấu hình triển khai quyết định: máy chủ, service, container image hoặc nền tảng cloud có thể dùng một Java runtime khác.
+When using the `application` plugin, the `run` task can use the Java launcher from the configured toolchain. That is useful when testing the application on a development machine. However, the production environment is still determined by deployment configuration: the server, service, container image, or cloud platform may use a different Java runtime.
 
-Vì vậy, cần kiểm tra cả cấu hình Gradle lẫn môi trường đích. Cấu hình toolchain giúp chuẩn hóa compile/test trong build; nó không tự cài đặt hay thay đổi Java trên máy chủ production.
+Therefore, check both the Gradle configuration and the target environment. Toolchain configuration standardizes compile/test in the build; it does not install or change Java on production servers.
 
-## 7. `sourceCompatibility`, `targetCompatibility` và `--release` khác nhau thế nào?
+## 7. How Do `sourceCompatibility`, `targetCompatibility`, and `--release` Differ?
 
-Đây là một nguồn nhầm lẫn thường gặp khi cấu hình Java.
+This is a common source of confusion when configuring Java.
 
-| Cấu hình | Vai trò | Có chọn JDK chạy build không? | Có giới hạn API Java theo release không? |
+| Setting | Role | Selects Build JDK? | Restricts Java APIs by Release? |
 |---|---|---:|---:|
-| `JAVA_HOME` / `org.gradle.java.home` | Chọn môi trường Java chạy build tool hoặc daemon theo cơ chế tương ứng | Có | Không |
-| Maven/Gradle toolchain | Chọn JDK/compiler hoặc launcher cho các tác vụ hỗ trợ toolchain | Không chọn JVM chạy build tool | Không tự thay thế release target |
-| `sourceCompatibility` | Chỉ định mức cú pháp/ngôn ngữ nguồn mà compiler chấp nhận | Không | Không đầy đủ |
-| `targetCompatibility` | Chỉ định mức bytecode mục tiêu | Không | Không đầy đủ |
-| `--release N` / `options.release` / `maven.compiler.release` | Chỉ định release Java gồm ngôn ngữ, bytecode và API chuẩn tương ứng | Không | Có |
-| Java runtime trên production | JVM thực thi ứng dụng đã đóng gói | Không | Là môi trường phải tương thích với artifact và dependency |
+| `JAVA_HOME` / `org.gradle.java.home` | Selects the Java environment running the build tool or daemon per the corresponding mechanism | Yes | No |
+| Maven/Gradle toolchain | Selects the JDK/compiler or launcher for toolchain-aware tasks | Does not select the build tool JVM | Does not replace release target |
+| `sourceCompatibility` | Specifies the source syntax/language level accepted by the compiler | No | Incomplete |
+| `targetCompatibility` | Specifies the target bytecode level | No | Incomplete |
+| `--release N` / `options.release` / `maven.compiler.release` | Specifies the Java release including corresponding language, bytecode, and standard APIs | No | Yes |
+| Production Java runtime | JVM executing the packaged application | No | Environment that must be compatible with artifact and dependencies |
 
-Ví dụ, nếu compiler JDK 21 được gọi với `-source 17 -target 17`, mã nguồn và bytecode được đặt ở mức 17 nhưng compiler có thể vẫn cho phép tham chiếu một API chỉ có từ Java 21 nếu API đó có mặt trong JDK biên dịch. Khi chạy trên Java 17, ứng dụng có thể gặp `NoSuchMethodError` hoặc `NoClassDefFoundError`. `--release 17` giải quyết phần giới hạn API chuẩn này bằng cách biên dịch theo API của Java 17.
+For example, if a JDK 21 compiler is invoked with `-source 17 -target 17`, source and bytecode are set to level 17, but the compiler may still allow referencing an API introduced only in Java 21 because that API is present in the compiling JDK. When running on Java 17, the application may throw `NoSuchMethodError` or `NoClassDefFoundError`. `--release 17` solves this standard-API restriction by compiling against Java 17's APIs.
 
-`--release` không kiểm tra toàn bộ thư viện bên thứ ba thay bạn. Các dependency vẫn phải được chọn phiên bản hỗ trợ runtime mục tiêu.
+`--release` does not verify all third-party libraries for you. Dependencies must still be chosen in versions that support the target runtime.
 
-## 8. Ví dụ thực tế: build trên JDK 21, phát hành cho Java 17
+## 8. Practical Example: Build on JDK 21, Release for Java 17
 
-Giả sử nhóm có các yêu cầu:
+Suppose a team has the following requirements:
 
-- Dùng phiên bản Gradle hiện tại và phiên bản đó yêu cầu JDK 21 để chạy.
-- Dùng compiler JDK 17 để thống nhất với môi trường phát triển của nhóm.
-- Phát hành ứng dụng để chạy trên máy chủ Java 17.
-- Kiểm thử trên Java 17 trước khi phát hành.
+- Use a current Gradle version that requires JDK 21 to run.
+- Use a JDK 17 compiler to align with the team's development environment.
+- Release the application to run on Java 17 servers.
+- Run tests on Java 17 before release.
 
-Ma trận cấu hình:
+Configuration matrix:
 
-| Thành phần | Phiên bản trong ví dụ | Lý do |
+| Component | Version in Example | Reason |
 |---|---:|---|
-| Gradle daemon JVM | JDK 21 | Đáp ứng yêu cầu chạy của Gradle và plugin |
-| Compiler toolchain | JDK 17 | Dùng compiler JDK 17 để biên dịch |
-| Java release | 17 | Giới hạn bytecode và API chuẩn ở Java 17 |
-| Test runtime | Java 17 | Kiểm tra hành vi trên runtime mục tiêu |
-| Production runtime | Java 17 | Môi trường chạy ứng dụng |
+| Gradle daemon JVM | JDK 21 | Meets execution requirements of Gradle and plugins |
+| Compiler toolchain | JDK 17 | Uses JDK 17 compiler to compile |
+| Java release | 17 | Restricts bytecode and standard APIs to Java 17 |
+| Test runtime | Java 17 | Verifies behavior on the target runtime |
+| Production runtime | Java 17 | Environment running the application |
 
-Trong trường hợp này, có thể đặt `JAVA_HOME` hoặc daemon JVM criteria để Gradle chạy bằng JDK 21, đồng thời khai báo Java toolchain 17 và release 17 trong build script. Pipeline CI cần có cả JDK 21 và JDK 17, hoặc có cơ chế cung cấp toolchain JDK 17 được dự án cho phép.
+In this case, `JAVA_HOME` or daemon JVM criteria can be set so Gradle runs with JDK 21, while declaring Java toolchain 17 and release 17 in the build script. The CI pipeline needs both JDK 21 and JDK 17, or a project-approved mechanism to provision toolchain JDK 17.
 
-Nếu nhóm quyết định dùng compiler JDK 21 nhưng vẫn phát hành cho Java 17, có thể thay compiler toolchain thành 21 và giữ `options.release = 17`. Cấu hình đó cũng hợp lệ, nhưng phải kiểm tra phiên bản Gradle, compiler và dependency tương ứng.
+If the team decides to use the JDK 21 compiler while still releasing for Java 17, they can change the compiler toolchain to 21 and keep `options.release = 17`. That configuration is also valid, provided the corresponding Gradle, compiler, and dependency versions are verified.
 
-Một ví dụ khác là dự án hỗ trợ Java 11 nhưng build tool mới yêu cầu Java 17. Khi đó build JDK có thể là 17, compiler JDK có thể là 17, release mục tiêu là 11 và production runtime là Java 11. Điều kiện là compiler hỗ trợ release 11, tất cả dependency hỗ trợ Java 11 và các plugin build hoạt động đúng trên JDK 17.
+Another example is a project supporting Java 11 while a newer build tool requires Java 17. In that case, the build JDK can be 17, the compiler JDK can be 17, the target release 11, and the production runtime Java 11. The conditions are that the compiler supports release 11, all dependencies support Java 11, and the build plugins work properly on JDK 17.
 
-## 9. Kiểm tra artifact có tương thích với runtime mục tiêu không
+## 9. Checking Whether an Artifact Is Compatible with the Target Runtime
 
-Sau khi build, cần xác nhận artifact thực sự được tạo theo release dự kiến.
+After building, verify that the artifact was actually produced according to the intended release.
 
-### 9.1. Kiểm tra phiên bản bytecode
+### 9.1. Checking Bytecode Version
 
-Lệnh `javap -verbose` có thể hiển thị thông tin class file:
+The `javap -verbose` command can display class file information:
 
 ```bash
 javap -verbose -classpath target/classes com.example.App
 ```
 
-Với Gradle, đường dẫn class output mặc định thường là:
+With Gradle, the default compiled classes output path is usually:
 
 ```bash
 javap -verbose -classpath build/classes/java/main com.example.App
 ```
 
-Trong output, tìm `major version`. Một số giá trị thường gặp:
+In the output, look for `major version`. Common values:
 
-| Java release | Class file major version |
+| Java Release | Class File Major Version |
 |---:|---:|
 | Java 8 | 52 |
 | Java 11 | 55 |
@@ -411,70 +411,70 @@ Trong output, tìm `major version`. Một số giá trị thường gặp:
 | Java 21 | 65 |
 | Java 25 | 69 |
 
-Ví dụ, major version 61 tương ứng bytecode Java 17. Kiểm tra một class giúp xác nhận class đó, nhưng một ứng dụng có thể chứa nhiều class đến từ dependency khác nhau. Để đánh giá toàn bộ artifact, cần xem dependency và kiểm tra các class được đóng gói.
+For example, major version 61 corresponds to Java 17 bytecode. Checking one class confirms that class, but an application can contain many classes coming from different dependencies. To assess the entire artifact, inspect dependencies and check packaged classes.
 
-### 9.2. Chạy bằng đúng runtime mục tiêu
+### 9.2. Running on the Exact Target Runtime
 
-Nếu có JDK/runtime Java 17, hãy chạy artifact trong một môi trường dùng Java 17:
+If you have a Java 17 JDK/runtime, run the artifact in an environment using Java 17:
 
 ```bash
 java -version
 java -jar app.jar
 ```
 
-Lệnh `java -version` cần được chạy trong đúng shell, container hoặc máy chủ sẽ thực thi ứng dụng. Nếu chạy qua Docker, hãy kiểm tra base image và command khởi chạy trong Dockerfile. Nếu chạy bằng service manager, hãy kiểm tra đường dẫn Java mà service thực sự gọi; nó có thể khác Java trong terminal của người dùng.
+`java -version` must be run in the exact shell, container, or server that will execute the application. If running via Docker, check the base image and startup command in the Dockerfile. If running via a service manager, check the Java path the service actually invokes; it may differ from the Java in a user's terminal.
 
-### 9.3. Kiểm tra dependency
+### 9.3. Checking Dependencies
 
-Ứng dụng có thể có class file của dependency mới hơn class file của chính ứng dụng. Khi cần hỗ trợ Java 17, hãy kiểm tra:
+An application may contain dependency class files newer than the application's own class files. When needing to support Java 17, check:
 
-- phiên bản Java tối thiểu được thư viện công bố hỗ trợ;
-- class file của các dependency quan trọng;
-- các API Java được thư viện sử dụng;
-- dependency bắc cầu được chọn thực tế;
-- plugin hoặc agent chạy cùng ứng dụng có yêu cầu JDK riêng hay không.
+- the minimum Java version officially supported by each library;
+- the class files of critical dependencies;
+- Java APIs used by those libraries;
+- transitive dependencies actually resolved;
+- whether plugins or agents running alongside the application have separate JDK requirements.
 
-Nếu ứng dụng khởi động thất bại với lỗi phiên bản class file, hãy tìm lớp gây lỗi trong stack trace và xác định JAR chứa lớp đó. Không nên chỉ hạ release của mã nguồn ứng dụng rồi cho rằng vấn đề đã được giải quyết.
+If the application fails to start with a class file version error, locate the offending class in the stack trace and identify the JAR containing that class. Do not simply lower your application source code's release and assume the problem is solved.
 
-## 10. Những lỗi thường gặp và cách xác định đúng nguyên nhân
+## 10. Common Errors and How to Identify the Root Cause
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Fix |
 |---|---|---|
-| Maven/Gradle không khởi chạy trên máy | Build tool không hỗ trợ JDK đang được dùng, hoặc `JAVA_HOME`/`PATH` trỏ sai | Xem `mvn -version` hoặc `gradlew --version`; đối chiếu yêu cầu Java của phiên bản build tool |
-| Build chạy ở terminal nhưng lỗi trong IDE | IDE dùng JDK chạy Maven/Gradle khác terminal | Kiểm tra Gradle JVM/Maven runner JDK trong IDE và so sánh log |
-| `javac` mới hơn Java runtime production | Compiler tạo bytecode hoặc sử dụng API không tương thích runtime | Chọn toolchain và `--release` phù hợp; kiểm tra dependency; chạy test trên runtime mục tiêu |
-| Đã đặt `sourceCompatibility` nhưng vẫn gặp API không tồn tại | Source/target không giới hạn đầy đủ API của JDK compiler mới | Dùng `--release` hoặc cấu hình release tương ứng |
-| Maven báo không tìm thấy toolchain | `toolchains.xml` thiếu, sai đường dẫn hoặc không khớp yêu cầu version/vendor | Kiểm tra file toolchains ở đúng user home, đường dẫn JDK và log chọn toolchain |
-| Gradle không tìm thấy JDK toolchain | JDK chưa cài, chưa được phát hiện hoặc không có cấu hình cung cấp toolchain | Chạy `javaToolchains`, cấu hình đường dẫn cài đặt hoặc cơ chế provision được phép |
-| Ứng dụng báo `UnsupportedClassVersionError` | JVM chạy ứng dụng cũ hơn bytecode của một lớp được nạp | Xác định lớp/JAR gây lỗi, kiểm tra major version và nâng runtime hoặc build lại dependency tương thích |
-| Ứng dụng báo `NoSuchMethodError` hoặc `NoClassDefFoundError` | Runtime thiếu API hoặc phiên bản dependency không phù hợp | Kiểm tra API Java và dependency thực tế, không chỉ kiểm tra class file của mã ứng dụng |
-| Test thành công trên máy phát triển nhưng lỗi ở production | Test JVM khác runtime production, hoặc môi trường production thiếu cấu hình/thư viện | Chạy test trên Java mục tiêu và kiểm tra môi trường triển khai |
+| Maven/Gradle fails to start on the machine | Build tool does not support the JDK being used, or `JAVA_HOME`/`PATH` points wrongly | Check `mvn -version` or `gradlew --version`; compare against the build tool version's Java requirements |
+| Build works in terminal but fails in IDE | IDE uses a different JDK to run Maven/Gradle than the terminal | Check Gradle JVM/Maven runner JDK in the IDE and compare logs |
+| `javac` is newer than production Java runtime | Compiler produces bytecode or uses APIs incompatible with runtime | Choose appropriate toolchain and `--release`; check dependencies; run tests on target runtime |
+| `sourceCompatibility` set, yet missing API error occurs | Source/target does not fully restrict APIs of a newer compiler JDK | Use `--release` or corresponding release configuration |
+| Maven reports toolchain not found | `toolchains.xml` missing, wrong path, or does not match version/vendor requirement | Check toolchains file in the right user home, JDK path, and toolchain selection logs |
+| Gradle cannot find JDK toolchain | JDK not installed, not detected, or no allowed provisioning config | Run `javaToolchains`, configure installation paths or allowed provisioning |
+| Application throws `UnsupportedClassVersionError` | JVM running the application is older than the bytecode of a loaded class | Identify offending class/JAR, check major version, and upgrade runtime or rebuild/replace compatible dependency |
+| Application throws `NoSuchMethodError` or `NoClassDefFoundError` | Runtime lacks API or dependency version mismatch | Check Java APIs and actual dependencies, not just application class files |
+| Tests pass on dev machine but fail in production | Test JVM differs from production runtime, or production lacks config/libraries | Run tests on target Java and inspect deployment environment |
 
-### 10.1. `UnsupportedClassVersionError` có ý nghĩa gì?
+### 10.1. What Does `UnsupportedClassVersionError` Mean?
 
-Lỗi này thường xuất hiện khi JVM cố nạp một class được biên dịch cho phiên bản Java mới hơn phiên bản JVM đang chạy hỗ trợ. Ví dụ, một class được biên dịch cho Java 21 không thể được JVM Java 17 nạp bình thường.
+This error usually appears when the JVM attempts to load a class compiled for a newer Java version than the running JVM supports. For example, a class compiled for Java 21 cannot normally be loaded by a Java 17 JVM.
 
-Quy trình xử lý:
+Troubleshooting steps:
 
-1. Xác định class xuất hiện trong thông báo lỗi hoặc stack trace.
-2. Tìm JAR hoặc module chứa class đó.
-3. Kiểm tra major version của class bằng `javap -verbose` hoặc công cụ phân tích bytecode.
-4. Xác định dependency nào đưa class đó vào ứng dụng.
-5. Chọn một trong hai hướng: nâng runtime nếu sản phẩm cho phép, hoặc dùng phiên bản dependency/build phù hợp với runtime mục tiêu.
+1. Identify the class appearing in the error message or stack trace.
+2. Find the JAR or module containing that class.
+3. Check the class's major version using `javap -verbose` or a bytecode analysis tool.
+4. Identify which dependency brings that class into the application.
+5. Choose one of two paths: upgrade the runtime if the product allows, or use a dependency/build version compatible with the target runtime.
 
-### 10.2. Vì sao đổi `JAVA_HOME` có thể không giải quyết lỗi compiler?
+### 10.2. Why Might Changing `JAVA_HOME` Not Fix a Compiler Error?
 
-Đổi `JAVA_HOME` chủ yếu thay đổi JDK chạy tiến trình build. Nếu Maven Toolchains hoặc Gradle Java Toolchains đang chọn compiler JDK riêng, compiler có thể vẫn dùng JDK cũ hoặc không tìm được JDK được yêu cầu. Sau khi đổi `JAVA_HOME`, cần kiểm tra cả build JVM và toolchain compiler.
+Changing `JAVA_HOME` mainly changes the JDK running the build process. If Maven Toolchains or Gradle Java Toolchains is selecting a separate compiler JDK, the compiler may still use the old JDK or fail to find the requested JDK. After changing `JAVA_HOME`, check both the build JVM and the compiler toolchain.
 
-### 10.3. Vì sao đổi compiler JDK không làm Gradle chạy được?
+### 10.3. Why Doesn't Changing the Compiler JDK Make Gradle Run?
 
-Compiler toolchain chỉ được dùng sau khi Gradle đã khởi chạy và cấu hình build. Nếu JVM chạy Gradle không tương thích với phiên bản Gradle, build sẽ dừng trước khi task compile được thực hiện. Phải chọn build JDK được phiên bản Gradle hỗ trợ trước, sau đó mới chọn compiler toolchain.
+The compiler toolchain is only used after Gradle has launched and configured the build. If the JVM running Gradle is incompatible with the Gradle version, the build will stop before compilation tasks execute. You must select a build JDK supported by that Gradle version first, and then choose the compiler toolchain.
 
-## 11. Cấu hình môi trường build trong CI
+## 11. Configuring the Build Environment in CI
 
-CI cần tái hiện được các vai trò Java mà dự án yêu cầu. Một pipeline có thể thiết lập build JDK trước, sau đó cung cấp compiler toolchain và chạy test trên runtime mục tiêu.
+CI needs to reproduce the Java roles the project requires. A pipeline can set up the build JDK first, then provide the compiler toolchain and run tests on the target runtime.
 
-Một trình tự khái niệm:
+A conceptual sequence:
 
 ```mermaid
 flowchart TD
@@ -488,39 +488,39 @@ flowchart TD
     H --> I[Publish or deploy]
 ```
 
-Khi thiết kế pipeline, hãy bảo đảm:
+When designing a pipeline, ensure:
 
-- phiên bản build tool được khóa bằng Maven Wrapper hoặc Gradle Wrapper;
-- JDK chạy build đáp ứng yêu cầu của build tool và plugin;
-- compiler toolchain được cài hoặc được cung cấp ổn định;
-- release mục tiêu được khai báo rõ trong cấu hình build;
-- test được chạy trên ít nhất runtime quan trọng của sản phẩm;
-- image hoặc máy triển khai sử dụng Java runtime đúng phiên bản;
-- log lưu lại thông tin JDK và build tool để có thể truy vết khi lỗi.
+- the build tool version is locked via Maven Wrapper or Gradle Wrapper;
+- the build JDK meets the requirements of the build tool and plugins;
+- the compiler toolchain is installed or provisioned reliably;
+- the target release is explicitly declared in the build configuration;
+- tests are run on at least the primary product runtime;
+- deployment images or machines use the exact Java runtime version;
+- logs record JDK and build tool info for traceability on failure.
 
-Không nên đưa đường dẫn JDK cục bộ của một máy lập trình viên vào cấu hình chung. Thay vào đó, dùng biến môi trường của CI, cấu hình cài đặt toolchain của runner hoặc cơ chế cung cấp JDK được tổ chức quản lý. Nếu dùng cache, hãy tính đến phiên bản JDK và toolchain trong khóa cache khi chúng ảnh hưởng đến đầu ra.
+Do not put a developer machine's local JDK paths into shared configuration. Instead, use CI environment variables, runner toolchain setup configs, or an organization-managed JDK provisioning mechanism. If caching is used, include JDK and toolchain versions in the cache key when they affect outputs.
 
-## 12. Checklist xác định đúng JDK ở từng giai đoạn
+## 12. Checklist to Identify the Right JDK at Each Stage
 
-Khi một dự án có vấn đề về phiên bản Java, hãy lần lượt trả lời các câu hỏi sau:
+When a project has Java version issues, answer these questions in order:
 
-1. Maven hoặc Gradle đang chạy trên JDK nào? Kiểm tra bằng `mvn -version` hoặc `gradlew --version`.
-2. Phiên bản Maven/Gradle và các plugin có hỗ trợ JDK chạy build đó không?
-3. Compiler JDK được chọn từ build JVM hay từ Maven/Gradle toolchain?
-4. Compiler thực tế là phiên bản nào? Xem cấu hình và log của compile task.
-5. Java release mục tiêu là bao nhiêu? Kiểm tra `maven.compiler.release`, `options.release` hoặc cấu hình tương đương.
-6. Test được chạy bằng JVM nào? Có kiểm thử trên runtime mục tiêu không?
-7. Dependency trực tiếp và bắc cầu có hỗ trợ runtime mục tiêu không?
-8. Máy chủ hoặc container production thực sự chạy Java phiên bản nào?
-9. Artifact được tạo có class file và API phù hợp với runtime đó không?
+1. Which JDK is Maven or Gradle running on? Check with `mvn -version` or `gradlew --version`.
+2. Do the Maven/Gradle version and plugins support that build JDK?
+3. Is the compiler JDK taken from the build JVM or from a Maven/Gradle toolchain?
+4. What is the actual compiler version? Inspect configuration and compile task logs.
+5. What is the target Java release? Check `maven.compiler.release`, `options.release`, or equivalent config.
+6. Which JVM runs tests? Are tests executed on the target runtime?
+7. Do direct and transitive dependencies support the target runtime?
+8. Which Java version does the production server or container actually run?
+9. Do the produced artifacts have class files and APIs compatible with that runtime?
 
-Các câu hỏi này giúp xác định đúng lớp cấu hình cần thay đổi. Nếu lỗi nằm ở việc Gradle không chạy được, hãy xử lý build JVM. Nếu lỗi nằm ở bytecode hoặc API, hãy kiểm tra compiler toolchain và release. Nếu ứng dụng khởi động thất bại trên máy chủ, hãy kiểm tra runtime production cùng dependency.
+These questions help pinpoint the exact configuration layer that needs to change. If the error is that Gradle cannot start, address the build JVM. If the error involves bytecode or APIs, inspect the compiler toolchain and release. If the application fails to start on the server, inspect the production runtime along with dependencies.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài 1 — Quan sát môi trường hiện tại
+### Exercise 1 — Observe the Current Environment
 
-Trên máy phát triển, ghi lại kết quả của:
+On your development machine, record the output of:
 
 ```bash
 java -version
@@ -529,37 +529,37 @@ javac -version
 ./gradlew --version
 ```
 
-Nếu dự án chỉ dùng một trong hai build tool, chạy lệnh tương ứng. Ghi rõ JDK nào xuất hiện ở từng kết quả và xác định `JAVA_HOME` đang trỏ đến đâu.
+If the project uses only one of the two build tools, run the corresponding command. Note which JDK appears in each result and determine where `JAVA_HOME` points.
 
-### Bài 2 — Tách Gradle daemon JVM và compiler toolchain
+### Exercise 2 — Separate Gradle Daemon JVM and Compiler Toolchain
 
-Với một dự án Gradle có thể chạy trên JDK 21, cấu hình daemon chạy bằng JDK 21 và Java toolchain dùng JDK 17. Đặt release mục tiêu là 17. Chạy compile và task `javaToolchains`, sau đó ghi lại JDK được phát hiện và compiler được chọn.
+With a Gradle project that can run on JDK 21, configure the daemon to run with JDK 21 and the Java toolchain to use JDK 17. Set the target release to 17. Run compile and the `javaToolchains` task, then record the detected JDKs and the selected compiler.
 
-Mục tiêu là quan sát rằng Gradle có thể chạy trên một JVM và gọi compiler từ một JDK khác. Nếu máy không có JDK 17, hãy cấu hình toolchain provisioning theo chính sách của dự án hoặc cài JDK phù hợp trước khi chạy bài tập.
+The goal is to observe that Gradle can run on one JVM and invoke the compiler from a different JDK. If the machine lacks JDK 17, configure toolchain provisioning per project policy or install a matching JDK before running the exercise.
 
-### Bài 3 — Tách Maven JVM và compiler toolchain
+### Exercise 3 — Separate Maven JVM and Compiler Toolchain
 
-Chạy Maven bằng JDK 21. Cấu hình Maven Toolchains để chọn JDK 17 cho compiler, đồng thời đặt `maven.compiler.release` là 17. Xác nhận Maven hiển thị Java 21 ở thông tin chạy Maven và log compiler cho thấy toolchain JDK 17 được chọn.
+Run Maven using JDK 21. Configure Maven Toolchains to select JDK 17 for the compiler, while setting `maven.compiler.release` to 17. Confirm that Maven shows Java 21 in its runtime info and compiler logs show the JDK 17 toolchain being selected.
 
-### Bài 4 — Kiểm tra runtime đích
+### Exercise 4 — Verify the Target Runtime
 
-Tạo artifact với release 17, sau đó chạy bằng Java 17. Nếu có thể, thử chạy trên Java 11 để quan sát khác biệt. Kiểm tra class file major version và đọc lỗi nếu runtime không tương thích. Không dùng kết quả chạy trên JDK mới hơn làm bằng chứng duy nhất cho khả năng tương thích với JDK cũ.
+Build an artifact with release 17, then run it using Java 17. If possible, try running it on Java 11 to observe the difference. Check the class file major version and read the error if the runtime is incompatible. Do not use a successful run on a newer JDK as sole proof of compatibility with an older JDK.
 
-### Bài 5 — Mô tả ma trận Java của dự án
+### Exercise 5 — Document Your Project's Java Matrix
 
-Viết một bảng cho dự án thực tế gồm build JDK, compiler JDK, release mục tiêu, test runtime và production runtime. Với mỗi giá trị, ghi file cấu hình hoặc bước CI chịu trách nhiệm chọn phiên bản đó. Nếu hai vai trò đang dùng chung một JDK, ghi rõ đó là lựa chọn có chủ đích hay chỉ là mặc định hiện tại.
+Write a table for a real project listing build JDK, compiler JDK, target release, test runtime, and production runtime. For each value, note the configuration file or CI step responsible for selecting that version. If two roles share the same JDK, note whether that is an intentional choice or merely the current default.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. JDK chạy Maven/Gradle có bắt buộc phải giống JDK biên dịch không? Vì sao?
-2. `JAVA_HOME` thường ảnh hưởng đến vai trò nào?
-3. Maven Toolchains và Gradle Java Toolchains giải quyết vấn đề gì?
-4. Toolchain có tự quyết định Java release mục tiêu không?
-5. `sourceCompatibility` và `targetCompatibility` khác `--release` ở điểm nào?
-6. Vì sao compiler JDK 21 có thể tạo bytecode tương thích Java 17?
-7. Vì sao `--release 17` chưa đảm bảo mọi dependency chạy được trên Java 17?
-8. Làm thế nào kiểm tra JVM đang chạy Gradle daemon?
-9. Vì sao cần kiểm thử ứng dụng trên runtime mục tiêu?
-10. Khi gặp `UnsupportedClassVersionError`, cần xác định điều gì trước khi thay đổi `JAVA_HOME`?
+1. Must the JDK running Maven/Gradle be the same as the compiler JDK? Why?
+2. Which role does `JAVA_HOME` typically affect?
+3. What problem do Maven Toolchains and Gradle Java Toolchains solve?
+4. Does a toolchain automatically determine the target Java release?
+5. How do `sourceCompatibility` and `targetCompatibility` differ from `--release`?
+6. Why can a JDK 21 compiler generate Java 17-compatible bytecode?
+7. Why does `--release 17` not guarantee all dependencies run on Java 17?
+8. How do you check the JVM running the Gradle daemon?
+9. Why is it necessary to test the application on the target runtime?
+10. When encountering `UnsupportedClassVersionError`, what should you identify before changing `JAVA_HOME`?
 
-Khi trả lời được các câu hỏi trên, bạn có thể đọc cấu hình môi trường build và xác định mỗi phiên bản Java đang phục vụ vai trò nào. Đây là kỹ năng quan trọng để làm việc với nhiều JDK trên máy phát triển, duy trì build ổn định trên CI và phát hành ứng dụng tương thích với môi trường chạy thực tế.
+When you can answer the questions above, you can read build environment configurations and identify which role each Java version serves. This is an essential skill for working with multiple JDKs on a development machine, keeping CI builds stable, and releasing applications compatible with the actual runtime environment.

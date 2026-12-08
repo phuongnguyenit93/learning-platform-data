@@ -1,136 +1,136 @@
-# Thiết kế thông báo làm mới dữ liệu và đồng bộ máy khách bằng Redis
+# Designing Data Refresh Notifications and Client Synchronization with Redis
 
-Trong hệ thống nhiều ứng dụng hoặc nhiều instance Java, dữ liệu có thể được lưu tại database, Redis và cache cục bộ của từng tiến trình. Khi người dùng đổi hồ sơ, cập nhật tồn kho hoặc thay cấu hình, những tiến trình khác cần biết **dữ liệu nào đã thay đổi** để tránh phục vụ giá trị cũ. Một lựa chọn quen thuộc là **Redis Pub/Sub**: bên ghi phát một thông báo, các bên đang theo dõi channel nhận thông báo và làm mới hoặc vô hiệu hóa cache của mình.
+In a system spanning multiple applications or Java instances, data may live in a database, Redis, and per-process local caches. When a user updates their profile, inventory changes, or configuration shifts, other processes need to know **which data changed** to avoid serving stale values. A familiar option is **Redis Pub/Sub**: the writer emits a notification, listening processes receive it, and they refresh or invalidate their caches.
 
-Tuy nhiên, **Pub/Sub không phải hệ thống giao hàng bảo đảm**. Redis không giữ lịch sử message để subscriber nhận lại sau khi mất kết nối, không có cơ chế ACK riêng cho mỗi subscriber và không tự phát lại bản tin bị bỏ lỡ. Vì vậy, kiến trúc đúng không thể chỉ là “ghi xong thì `PUBLISH`, mọi client chắc chắn sẽ đồng bộ”. Cần chọn hợp đồng thông báo, cách kiểm tra version, chiến lược làm mới, xử lý race condition, cơ chế tái đồng bộ và giải pháp thay thế khi việc bỏ sót là không chấp nhận được.
+However, **Pub/Sub is not a guaranteed delivery system**. Redis keeps no message history for subscribers to catch up after disconnects, has no per-subscriber ACK mechanism, and does not automatically replay missed messages. Thus, a sound architecture cannot simply say "write, then `PUBLISH`, and every client is guaranteed to stay synced". You must design notification contracts, version checks, refresh strategies, race-condition protections, resynchronization paths, and alternatives when zero message loss is mandatory.
 
-Bài học thuộc chương **Pub/Sub và thông báo** của mô-đun Redis, liên hệ với String, Hash, Set, Sorted Set, Streams, TTL, cache, replication, clustering, Java client và giám sát vận hành. Trọng tâm là **thiết kế thông báo làm mới dữ liệu và đồng bộ máy khách**, từ một ví dụ thực hành đơn giản đến các quyết định production.
+This lesson belongs to the **Pub/Sub and Notifications** chapter of the Redis module, connecting with String, Hash, Set, Sorted Set, Streams, TTL, caching, replication, clustering, Java clients, and operational monitoring. The focus is **designing data refresh notifications and client synchronization**, progressing from a simple hands-on example to production decisions.
 
-> **Phạm vi:** Ví dụ dùng Redis dành riêng cho thực hành và các key/channel bắt đầu bằng `demo:notify:` hoặc `app:cache:`. Không bật keyspace notifications hoặc thay cấu hình Redis dùng chung nếu chưa đánh giá tác động và quyền quản trị. Những ví dụ Java minh họa nguyên tắc; ứng dụng production cần bổ sung bảo mật, giám sát, đóng kết nối và kiểm thử với phiên bản client thật.
+> **Scope:** Examples use a dedicated practice Redis instance and keys/channels starting with `demo:notify:` or `app:cache:`. Never enable keyspace notifications or alter shared Redis configurations without assessing impact and admin permissions. Java examples illustrate core principles; production apps must add security, monitoring, clean connection closing, and testing against real client versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả luồng **ghi dữ liệu → phát invalidation → subscriber cập nhật cache → người đọc nhận phiên bản mới**.
-2. Dùng `SUBSCRIBE`, `PSUBSCRIBE` và `PUBLISH` để phát thông báo, hiểu kết quả `PUBLISH` **không phải xác nhận xử lý nghiệp vụ**.
-3. Phân biệt **cache invalidation**, **refresh notification**, **push toàn bộ dữ liệu** và **tín hiệu thay đổi có version**.
-4. Giải thích ngữ nghĩa **at-most-once** của Redis Pub/Sub, các tình huống mất message và giới hạn khi subscriber disconnect.
-5. Thiết kế payload nhỏ có `entity`, `id`, `version`, `action` và thông tin an toàn cần thiết, không gửi dữ liệu nhạy cảm không cần thiết.
-6. Xử lý thông báo đến trễ, đảo thứ tự, fetch cũ đang chạy dở và ghi đè cache mới bằng dữ liệu cũ.
-7. Định nghĩa cơ chế **reconnect + resync + TTL fallback + reconciliation**, ngay cả khi Pub/Sub có vẻ hoạt động tốt.
-8. Phân biệt Pub/Sub ứng dụng với **keyspace notifications** và **server-assisted client-side caching (`CLIENT TRACKING`)**.
-9. Lựa chọn khi nào nên dùng **Redis Streams/consumer group hoặc transactional outbox** thay vì Pub/Sub.
-10. Viết một ví dụ Java Lettuce có subscriber connection riêng, xử lý callback nhanh và cơ chế phát hiện quá tải.
-11. Hiểu thiết kế global Pub/Sub và sharded Pub/Sub trong Redis Cluster, cũng như chi phí fan-out.
-12. Kiểm thử race condition, mất kết nối và các chỉ số vận hành của cơ chế đồng bộ dữ liệu.
+1. Describe the flow **write data → emit invalidation → subscriber updates cache → reader gets new version**.
+2. Use `SUBSCRIBE`, `PSUBSCRIBE`, and `PUBLISH` to send notifications, understanding `PUBLISH` output **is not a business processing ACK**.
+3. Distinguish **cache invalidation**, **refresh notifications**, **pushing full data**, and **versioned change signals**.
+4. Explain Redis Pub/Sub's **at-most-once** semantics, message-loss scenarios, and disconnect limits.
+5. Design compact payloads carrying `entity`, `id`, `version`, `action`, and safe metadata without leaking sensitive data unnecessarily.
+6. Handle delayed, out-of-order notifications, in-flight stale fetches, and overwriting newer cache entries with older data.
+7. Define **reconnect + resync + TTL fallback + reconciliation**, even when Pub/Sub appears healthy.
+8. Distinguish application Pub/Sub from **keyspace notifications** and **server-assisted client-side caching (`CLIENT TRACKING`)**.
+9. Choose when **Redis Streams/consumer groups or transactional outboxes** must replace Pub/Sub.
+10. Write a Java Lettuce example with a dedicated subscriber connection, fast callbacks, and overload detection.
+11. Understand global Pub/Sub vs. sharded Pub/Sub in Redis Cluster, plus fan-out bandwidth costs.
+12. Test race conditions, disconnections, and operational metrics for data synchronization.
 
-## 2. Bài toán đồng bộ dữ liệu trong hệ thống nhiều máy khách
+## 2. The client synchronization problem in multi-instance systems
 
-Giả sử một ứng dụng quản lý tài khoản có:
+Suppose an account management application has:
 
-- **Database** là nguồn chính của tên hiển thị, trạng thái và quyền người dùng.
-- **Redis** chứa hồ sơ đã cache theo key `user:42:profile`.
-- **Java API A, B, C** có cache RAM cục bộ để giảm số lượt gọi Redis.
-- **Browser** kết nối tới backend qua HTTP, WebSocket hoặc Server-Sent Events (SSE).
+- **Database** as the authoritative source for display names, statuses, and permissions.
+- **Redis** holding cached profiles under `user:42:profile`.
+- **Java APIs A, B, C** maintaining local in-RAM caches to reduce Redis calls.
+- **Browsers** connected to backends via HTTP, WebSockets, or Server-Sent Events (SSE).
 
-Khi người dùng 42 đổi tên từ `Linh` thành `Linh Nguyễn`, những nơi còn giữ tên cũ cần được cập nhật hoặc loại bỏ.
+When user 42 changes their name from `Linh` to `Linh Nguyễn`, any layer holding the old name must update or evict it.
 
 ```mermaid
 flowchart LR
-    Writer["API A: cập nhật hồ sơ"] --> DB["Nguồn dữ liệu chính"]
+    Writer["API A: update profile"] --> DB["Primary data source"]
     DB --> Cache["Redis key user:42:profile"]
     Writer -->|"PUBLISH invalidate user:42, v18"| Pub["Redis Pub/Sub"]
     Pub --> B["API B: local cache"]
     Pub --> C["API C: local cache"]
     B -->|"cache miss / refetch"| Cache
     C -->|"cache miss / refetch"| Cache
-    B --> Browser["WebSocket/SSE/HTTP tới browser"]
+    B --> Browser["WebSocket/SSE/HTTP to browser"]
 ```
 
-Luồng trên chỉ là **mô hình thông thường**, không phải một giao dịch phân tán. Nếu database đã commit nhưng tiến trình writer crash trước khi `PUBLISH`, các API còn lại có thể không được báo ngay. Nếu một subscriber đang mất kết nối, nó sẽ không nhận được Pub/Sub message đã phát trong thời gian đó.
+This flow is merely the **typical happy path**, not a distributed transaction. If the database commits and the writer crashes before `PUBLISH`, other APIs won't be notified immediately. If a subscriber is temporarily disconnected, it misses Pub/Sub messages sent during that interval.
 
-**Nguyên tắc nền tảng:** thông báo giúp tăng **tốc độ hội tụ về trạng thái mới**, nhưng nguồn dữ liệu và cơ chế tái đồng bộ mới quyết định hệ thống có thể phục hồi chính xác sau sự cố hay không.
+**Foundational rule:** notifications accelerate **convergence toward fresh state**, while the authoritative data source and resynchronization paths determine whether the system recovers accurately after failures.
 
-### 2.1. Phân biệt các lớp cache
+### 2.1. Distinguishing cache layers
 
-| Lớp | Ví dụ | Cách làm mới phù hợp |
+| Layer | Example | Appropriate refresh strategy |
 | --- | --- | --- |
-| Database nguồn | PostgreSQL/MySQL hoặc nguồn nghiệp vụ | Transaction và version của bản ghi |
-| Redis data cache | `user:42:profile` | Ghi lại/invalidate theo quy tắc cache |
-| JVM local cache | Caffeine/ConcurrentHashMap | Xóa key hoặc làm mới khi nhận tín hiệu |
-| Browser state | Dữ liệu màn hình hồ sơ | SSE/WebSocket hoặc refetch HTTP |
-| CDN/proxy cache | HTTP response công khai | TTL, purge/invalidation riêng theo nền tảng |
+| Authoritative DB | PostgreSQL/MySQL or domain store | Transactions and record versions |
+| Redis data cache | `user:42:profile` | Rewrite/invalidate per cache policy |
+| JVM local cache | Caffeine/ConcurrentHashMap | Evict key or refresh upon signal |
+| Browser state | Profile screen data | SSE/WebSocket or HTTP refetch |
+| CDN/proxy cache | Public HTTP responses | Platform-specific TTLs and purge/invalidation |
 
-Một lệnh `PUBLISH` tới Redis **không trực tiếp làm browser nhận message**. Browser thường cần một gateway/service được phép subscribe Redis và chuyển thông báo qua WebSocket/SSE, hoặc đơn giản nhận biết dữ liệu cũ rồi gọi HTTP để lấy lại.
+A `PUBLISH` command to Redis **never pushes directly to browsers**. Browsers generally require a backend gateway authorized to subscribe to Redis and forward notices via WebSocket/SSE, or simply detect staleness and issue an HTTP refetch.
 
-## 3. Redis Pub/Sub vận hành thế nào?
+## 3. How does Redis Pub/Sub operate?
 
-Các lệnh cơ bản:
+Core commands:
 
-| Lệnh | Chức năng | Đặc tính |
+| Command | Function | Characteristics |
 | --- | --- | --- |
-| `SUBSCRIBE channel [channel ...]` | Theo dõi các channel cụ thể | Giữ kết nối cho việc nhận message |
-| `PSUBSCRIBE pattern [pattern ...]` | Theo dõi channel bằng glob pattern | Ví dụ `app:cache:*` |
-| `PUBLISH channel message` | Phát message | Không ghi message vào lịch sử |
-| `UNSUBSCRIBE [channel ...]` | Bỏ subscribe theo channel | Dùng trên connection subscriber |
-| `PUNSUBSCRIBE [pattern ...]` | Bỏ pattern subscription | Chỉ áp dụng pattern |
-| `PUBSUB CHANNELS [pattern]` | Xem channel đang có subscriber theo phạm vi lệnh | Không phải danh sách message |
-| `PUBSUB NUMSUB [channel ...]` | Xem số subscriber theo channel được hỏi | Không chứng minh ai đã xử lý thành công |
+| `SUBSCRIBE channel [channel ...]` | Watch specific channels | Keeps connection open to receive messages |
+| `PSUBSCRIBE pattern [pattern ...]` | Watch channels via glob pattern | E.g., `app:cache:*` |
+| `PUBLISH channel message` | Emit message | Persists no message history |
+| `UNSUBSCRIBE [channel ...]` | Drop channel subscriptions | Issued on subscriber connection |
+| `PUNSUBSCRIBE [pattern ...]` | Drop pattern subscriptions | Applies only to patterns |
+| `PUBSUB CHANNELS [pattern]` | Inspect channels with active subscribers per scope | Not a message history list |
+| `PUBSUB NUMSUB [channel ...]` | Inspect subscriber counts for queried channels | Does not prove anyone finished processing |
 
-### 3.1. Hai terminal tối thiểu
+### 3.1. Minimal two-terminal lab
 
-**Terminal A:** mở một subscriber và giữ nguyên tiến trình:
+**Terminal A:** open a subscriber and keep the process running:
 
 ```bash
 redis-cli SUBSCRIBE app:cache:invalidate
 ```
 
-**Terminal B:** gửi một message:
+**Terminal B:** send a message:
 
 ```bash
 redis-cli PUBLISH app:cache:invalidate '{"entity":"user","id":"42","version":18,"action":"invalidate"}'
 ```
 
-Terminal A sẽ thấy channel và nội dung JSON text dưới dạng sự kiện `message`. Redis không phân tích JSON này để quyết định key nào cần xóa; **subscriber tự giải mã và thực thi logic ứng dụng**.
+Terminal A displays the channel and JSON text as a `message` event. Redis does not parse this JSON to figure out which keys to delete; **the subscriber decodes it and executes application logic**.
 
-Phản hồi `PUBLISH` thường là số client đã nhận phát tin theo ngữ nghĩa publish/subscription của Redis tại thời điểm đó. Nếu trả `1`, **không** có nghĩa subscriber đã xóa cache thành công, đã đọc từ database mới hay browser đã hiển thị dữ liệu mới.
+The `PUBLISH` reply is typically the count of clients targeted per Redis's publish/subscription semantics at that instant. Returning `1` **does not** prove the subscriber cleared its cache, read fresh data from the DB, or updated any browser UI.
 
-### 3.2. Thử trường hợp không có subscriber
+### 3.2. Testing with no subscribers
 
-Đóng Terminal A rồi chạy lại Terminal B:
+Close Terminal A and re-run Terminal B:
 
 ```bash
 redis-cli PUBLISH app:cache:invalidate '{"entity":"user","id":"42","version":19,"action":"invalidate"}'
 ```
 
-Nếu không có subscriber phù hợp, phản hồi có thể bằng `0`. Message **không được giữ lại** để khi Terminal A đăng ký lại thì nhận bản tin cũ.
+With no matching subscribers, the reply can be `0`. The message **is not held back** so Terminal A could receive it upon re-subscribing.
 
-Đây là hành vi thiết kế của Pub/Sub, không phải sự cố mà Redis cần phục hồi bằng replay. Nếu nghiệp vụ bắt buộc lưu và xử lý mọi sự kiện, cần một mô hình khác.
+This is Pub/Sub's intended design, not a failure Redis recovers via replay. Whenever every event must be retained and processed, choose a different model.
 
-### 3.3. Pattern subscription
+### 3.3. Pattern subscriptions
 
 ```bash
 redis-cli PSUBSCRIBE 'app:cache:*'
 ```
 
-Một subscriber theo pattern có thể nhận thông báo trên `app:cache:invalidate`, `app:cache:refresh`... Kết quả thường là loại `pmessage` với thông tin pattern, channel thật và payload.
+A pattern subscriber receives notifications on `app:cache:invalidate`, `app:cache:refresh`, etc. Replies arrive as `pmessage` frames carrying the pattern, actual channel, and payload.
 
-**Không mở pattern quá rộng** như `*` trên Redis đang chạy nhiều dịch vụ: nó có thể nhận lượng message khổng lồ và tạo rủi ro lộ metadata giữa ứng dụng. Dùng namespace channel cùng ACL phù hợp.
+**Never open overly broad patterns** like `*` on a Redis shared by multiple services: it can flood the subscriber with massive traffic and leak metadata across apps. Pair channel namespaces with strict ACLs.
 
-## 4. Ngữ nghĩa giao nhận: tại sao phải thiết kế cho việc bỏ sót?
+## 4. Delivery semantics: why design for missed messages?
 
-Redis Pub/Sub có ngữ nghĩa **at-most-once** đối với message được phát tới subscriber: thông báo không được tự động phát lại khi client đã bỏ lỡ. Kênh Pub/Sub không có backlog theo từng subscriber, không có delivery count, pending list hay `XACK`.
+Redis Pub/Sub has **at-most-once** semantics for emitted messages: notifications are never automatically re-emitted once missed by a client. Pub/Sub channels have no per-subscriber backlogs, delivery counters, pending lists, or `XACK`.
 
-Những tình huống bỏ sót:
+Scenarios causing missed messages:
 
-- Subscriber khởi động **sau** khi message đã được publish.
-- Subscriber tạm mất mạng hoặc reconnect đúng lúc writer phát thông báo.
-- Subscriber xử lý chậm, mất khả năng theo kịp hoặc bị ngắt kết nối vì giới hạn buffer/chính sách hệ thống.
-- API instance restart, deploy hoặc bị kill.
-- Redis failover/reconfiguration làm connection bị gián đoạn.
-- Phần mềm subscriber nhận được message nhưng crash trước khi thực hiện invalidate.
-- Thread callback không block nhưng hàng đợi xử lý cục bộ bị đầy và ứng dụng chủ động bỏ message.
+- Subscriber starts **after** the message was published.
+- Subscriber briefly loses network or is reconnecting right as the writer publishes.
+- Subscriber processes slowly, falls behind, or is severed by buffer limits / server policy.
+- API instance restarts, deploys, or gets killed.
+- Redis failover/reconfiguration interrupts connections.
+- Subscriber software receives the message yet crashes before invalidating.
+- Callback thread doesn't block, but the local worker queue overflows and drops messages.
 
 ```mermaid
 sequenceDiagram
@@ -142,26 +142,26 @@ sequenceDiagram
     B->>B: invalidate cache
     B-xR: disconnect
     W->>R: PUBLISH invalidate user:42 v19
-    Note over R,B: B bỏ lỡ v19; Redis không giữ backlog
+    Note over R,B: B misses v19; Redis keeps no backlog
     B->>R: reconnect + SUBSCRIBE
-    Note over B: Phải resync/TTL fallback, không chỉ đợi message mới
+    Note over B: Must resync/TTL fallback, not just wait for new messages
 ```
 
-### 4.1. Mức độ bảo đảm cần đặt đúng tên
+### 4.1. Naming the guarantees accurately
 
-- **Pub/Sub nhận ngay khi đang subscribe:** hữu ích cho thông báo realtime tương đối nhanh.
-- **Không có ACK của nghiệp vụ:** sender không biết subscriber đã invalidate thành công.
-- **Không có replay:** subscriber reconnect sẽ không tự lấy message cũ.
-- **Không có exactly-once:** nếu ứng dụng tự phát lại, có thể xử lý một thông báo nhiều lần.
-- **Thứ tự tương đối:** các message qua cùng luồng publish/server có thể được quan sát theo thứ tự phục vụ tương ứng, nhưng không nên suy ra một **thứ tự toàn cục xuyên nhiều channel, nhiều writer, shard và lần reconnect**.
+- **Pub/Sub delivers promptly while subscribed:** helpful for low-latency real-time hints.
+- **No business ACK:** senders don't know if subscribers invalidated successfully.
+- **No replay:** reconnecting subscribers won't receive past messages automatically.
+- **No exactly-once:** if applications republish, notifications can execute multiple times.
+- **Relative ordering:** messages on the same publish path/server may appear in service order, yet never infer **global order across multiple channels, writers, shards, and reconnects**.
 
-Với cache invalidation, việc **xử lý cùng một thông báo hai lần** thường chấp nhận được nếu thao tác idempotent. Nhưng việc **bỏ sót thông báo** vẫn có thể khiến dữ liệu cũ lưu lâu; đó là lý do cần TTL, version và resync.
+For cache invalidation, **processing the same notification twice** is usually benign if invalidation is idempotent. **Missing a notification**, however, lets stale data linger; hence TTLs, versions, and resyncs are essential.
 
-## 5. Chọn mô hình thông báo: invalidate, refresh hay gửi dữ liệu đầy đủ?
+## 5. Choosing a notification pattern: invalidate, refresh, or push full data?
 
-Ba kiểu payload hay gặp:
+Three common payload styles:
 
-### 5.1. Invalidation: thông báo rằng cache không còn đáng tin
+### 5.1. Invalidation: signaling cache is no longer trustworthy
 
 ```json
 {
@@ -173,18 +173,18 @@ Ba kiểu payload hay gặp:
 }
 ```
 
-Khi nhận, subscriber **xóa hoặc đánh dấu stale** mục `user:42:profile` trong cache cục bộ. Lần đọc tiếp theo lấy bản mới từ nguồn.
+Upon receipt, subscribers **evict or mark stale** `user:42:profile` in local cache. The next read loads the fresh copy from the source.
 
-Ưu điểm:
+Pros:
 
-- Payload nhỏ, không phải phát toàn bộ hồ sơ.
-- Không đưa thông tin người dùng nhạy cảm lên channel.
-- Thao tác `invalidate(key)` thường dễ làm idempotent.
-- Subscriber có quyền quyết định lúc nào fetch; tránh refetch khi không có ai đọc.
+- Small payload; avoids broadcasting entire profiles.
+- Keeps sensitive user data off Pub/Sub channels.
+- `invalidate(key)` is easily made idempotent.
+- Subscribers decide when to fetch, avoiding wasted fetches for unread entries.
 
-Nhược điểm: request sau đó có thể chịu cache miss hoặc nhiều instance cùng fetch tạo thác tải lên nguồn. Cần single-flight/coalescing, giới hạn concurrency và TTL phù hợp.
+Cons: subsequent requests incur cache misses, or many instances fetching at once can cause a thundering herd on the source. Mitigate with single-flight/coalescing, concurrency caps, and sensible TTLs.
 
-### 5.2. Refresh hint: chủ động lấy lại dữ liệu
+### 5.2. Refresh hint: proactively fetching fresh data
 
 ```json
 {
@@ -196,11 +196,11 @@ Nhược điểm: request sau đó có thể chịu cache miss hoặc nhiều in
 }
 ```
 
-Subscriber nhận message và đặt công việc **lấy lại bản mới** vào queue xử lý riêng. Phù hợp nếu muốn cache nóng luôn sẵn sàng hoặc dữ liệu cần được đồng bộ sớm.
+Subscribers receive the message and schedule a **background fetch** on a dedicated queue. Suits hot caches that must stay warm or configs needing rapid propagation.
 
-Nhược điểm: nếu 1.000 instance cùng refetch một key lớn, thông báo một lần có thể gây **refresh storm**. Cần debounce, random jitter, giới hạn số fetch đồng thời hoặc phân tầng cache.
+Cons: if 1,000 instances simultaneously refetch a large key, one publish triggers a **refresh storm**. Use debouncing, random jitter, concurrent-fetch caps, or tiered caching.
 
-### 5.3. Push toàn bộ dữ liệu
+### 5.3. Pushing full data
 
 ```json
 {
@@ -213,21 +213,21 @@ Nhược điểm: nếu 1.000 instance cùng refetch một key lớn, thông bá
 }
 ```
 
-Có thể giảm một lần read-back nếu payload nhỏ, công khai với đúng subscriber và không cần soát nguồn lại. Nhưng rủi ro:
+Saves a read-back round trip when payloads are small, non-sensitive to all subscribers, and don't need source revalidation. Risks:
 
-- Message lớn nhân với số subscriber gây nhiều network traffic.
-- Đến chậm có thể ghi đè phiên bản mới.
-- Dữ liệu nhạy cảm lan tới nhiều connection.
-- Mỗi client phải tương thích với schema/phiên bản payload.
-- Nếu bỏ sót, client vẫn cần đường resync.
+- Large payloads multiplied by subscriber count consume heavy bandwidth.
+- Delayed arrivals can overwrite newer versions.
+- Sensitive fields broadcast to every connection.
+- Every client must remain compatible with payload schema versions.
+- Missed messages still require a separate resync path.
 
-**Khuyến nghị cho nhiều cache ứng dụng:** bắt đầu từ **invalidation kèm entity ID và version**, chỉ push dữ liệu khi có lý do hiệu năng/chất lượng rõ và quyền truy cập phù hợp.
+**Recommendation for most app caches:** start with **invalidation carrying entity ID + version**; push full payloads only with clear performance/consistency justification and strict access control.
 
-## 6. Thiết kế channel, payload và version
+## 6. Designing channels, payloads, and versions
 
-### 6.1. Quy ước channel
+### 6.1. Channel conventions
 
-Một quy ước có thể là:
+A clear convention:
 
 ```text
 app:cache:invalidate
@@ -236,13 +236,13 @@ app:config:changed
 app:inventory:changed
 ```
 
-**Channel không nhất thiết là key Redis**. `PUBLISH app:cache:invalidate ...` không tạo String/Hash key `app:cache:invalidate` và `DEL app:cache:invalidate` không xóa lịch sử Pub/Sub vì không có lịch sử đó.
+**Channels are not Redis keys.** `PUBLISH app:cache:invalidate ...` creates no String/Hash key `app:cache:invalidate`, and `DEL app:cache:invalidate` deletes no Pub/Sub history because none exists.
 
-Có thể chia theo domain để giới hạn fan-out. Không tạo channel theo thông tin bí mật hay theo từng kết nối browser nếu không có nhu cầu và cơ chế phân quyền rõ ràng.
+Split channels by domain to limit fan-out. Avoid spawning per-secret or per-browser-socket channels without clear necessity and authorization controls.
 
-### 6.2. Envelope có version
+### 6.2. Versioned envelope
 
-Ví dụ chuẩn hóa:
+Standardized example:
 
 ```json
 {
@@ -257,52 +257,52 @@ Ví dụ chuẩn hóa:
 }
 ```
 
-Các field phục vụ mục tiêu khác nhau:
+Each field serves a distinct purpose:
 
-| Field | Ý nghĩa | Lưu ý |
+| Field | Meaning | Note |
 | --- | --- | --- |
-| `schemaVersion` | Phiên bản định dạng event | Không đồng nghĩa phiên bản dữ liệu |
-| `eventId` | ID của thông báo | Giúp log/deduplicate, không tạo replay trong Pub/Sub |
-| `type` | Loại thay đổi nghiệp vụ | Không nhét toàn bộ thông tin nhạy cảm vào type |
-| `entity` / `id` | Bản ghi cần invalidate | Cần validate để không xóa nhầm namespace |
-| `version` | Thứ tự cập nhật **của thực thể** | Phải tăng/được gán đúng tại nguồn, không tự lấy từ đồng hồ |
-| `action` | Invalidate, refresh hoặc replace | Subscriber phải định nghĩa hành vi từng action |
-| `publishedAt` | Thời điểm phát, hữu ích cho metric | Đồng hồ không đủ để quyết định dữ liệu nào mới hơn |
+| `schemaVersion` | Event envelope format version | Distinct from the data record's version |
+| `eventId` | Notification ID | Aids logging/dedup; creates no Pub/Sub replay |
+| `type` | Business change type | Avoid packing sensitive details into `type` |
+| `entity` / `id` | Record to invalidate | Validate to prevent evicting wrong namespaces |
+| `version` | Update order **for this entity** | Must be assigned/incremented at source, not from local clocks |
+| `action` | Invalidate, refresh, or replace | Subscribers must define behavior for each action |
+| `publishedAt` | Emission timestamp for metrics | Clocks alone cannot determine which data is newer |
 
-Một **version tăng đơn điệu theo từng entity** hoặc một sequence được nguồn quản lý giúp subscriber không ghi đè bản mới bởi event cũ. `publishedAt` có thể giúp quan sát độ trễ nhưng **không phải** khóa phiên bản chắc chắn: đồng hồ giữa máy có thể lệch và thời gian publish không phản ánh thứ tự commit.
+A **per-entity monotonically increasing version** or source-managed sequence keeps stale events from overwriting newer data. `publishedAt` helps measure lag, yet **is not** a reliable version key: host clocks drift and publish time does not reflect commit order.
 
-### 6.3. Không dùng message làm nguồn dữ liệu chính
+### 6.3. Never make messages the primary data source
 
-Một event `invalidate` phải gắn với một **nguồn dữ liệu có thể đọc lại**: database, Redis key hoặc API có version. Nếu subscriber chỉ biết “dữ liệu đã đổi” nhưng không thể tải trạng thái cuối cùng, Pub/Sub không tự cung cấp dữ liệu đó.
+An `invalidate` event must correspond to a **re-readable data source**: database, Redis key, or versioned API. If subscribers know "data changed" yet have nowhere to fetch the latest state, Pub/Sub won't supply it.
 
-Đặt câu hỏi trước triển khai: “Một subscriber mất mạng trong 30 phút rồi quay lại sẽ lấy đúng trạng thái ở đâu?” Nếu không trả lời được, thiết kế vẫn thiếu đường phục hồi.
+Ask before deploying: "If a subscriber loses network for 30 minutes and returns, where does it get the exact current state?" Without an answer, recovery is incomplete.
 
-## 7. Luồng cập nhật và thứ tự write → publish
+## 7. Update flows and write → publish ordering
 
-Một phương án đơn giản khi **Redis cũng là nơi giữ dữ liệu mới nhất**:
+A simple approach when **Redis also holds the latest data**:
 
 ```text
-1. Ghi dữ liệu user:42:profile version=18 vào Redis.
+1. Write user:42:profile version=18 to Redis.
 2. PUBLISH app:cache:invalidate (user,42,18).
-3. Subscriber xóa cache JVM và tải lại khi cần.
+3. Subscribers evict JVM cache and reload on demand.
 ```
 
-**Không nên phát “đã cập nhật” trước khi dữ liệu mới thật sự có thể được đọc.** Nếu publish trước write, subscriber có thể refetch đúng lúc nguồn còn phiên bản cũ.
+**Never announce "updated" before the new data is actually readable.** Publishing before writing causes subscribers to refetch while the source still holds the old version.
 
-### 7.1. Hai lệnh riêng không phải giao dịch
+### 7.1. Two separate commands are not a transaction
 
-Ví dụ hai lệnh độc lập:
+Example with two independent commands:
 
 ```bash
 redis-cli HSET demo:notify:user:42 name 'Linh Nguyen' version 18
 redis-cli PUBLISH app:cache:invalidate '{"entity":"user","id":"42","version":18,"action":"invalidate"}'
 ```
 
-Có một khoảng trống giữa `HSET` và `PUBLISH`; tiến trình có thể chết sau khi ghi nhưng trước khi publish. Khi đó cache của subscriber khác chỉ trở nên đúng qua TTL/resync hoặc các cơ chế bổ sung.
+There is a gap between `HSET` and `PUBLISH`; the process could crash after writing and before publishing. Other subscribers' caches then converge only via TTLs, resyncs, or fallback paths.
 
-### 7.2. Nếu dữ liệu và publish cùng ở Redis, có thể gom bằng MULTI/EXEC
+### 7.2. When data and publish share Redis, MULTI/EXEC can group them
 
-Trong **cùng một phiên `redis-cli` tương tác**:
+In **the same interactive `redis-cli` session**:
 
 ```redis
 MULTI
@@ -311,23 +311,23 @@ PUBLISH app:cache:invalidate {"entity":"user","id":"42","version":19,"action":"i
 EXEC
 ```
 
-Redis queue hai lệnh, rồi thực thi chúng theo thứ tự khi `EXEC` chạy, không để client khác chen command vào giữa. Vì lệnh `PUBLISH` đứng sau `HSET`, subscriber xử lý message sẽ có cơ sở đọc lại dữ liệu đã cập nhật trên primary phù hợp.
+Redis queues both commands and executes them sequentially on `EXEC` without interleaving other clients' commands. Because `PUBLISH` follows `HSET`, subscribers reacting to the message can read updated data from the appropriate primary.
 
-Nhưng:
+However:
 
-- `MULTI/EXEC` **không rollback những thay đổi đã thực thi** khi một lệnh phát sinh lỗi runtime.
-- Nếu client mất phản hồi `EXEC`, không thể tự biết transaction đã chạy hay chưa.
-- Redis Pub/Sub vẫn **không phát lại** message khi subscriber vắng mặt.
-- Giá trị `version 19` trong lab được gán thủ công; trong hệ thống nhiều writer phải có cơ chế tăng phiên bản/compare-and-set đúng.
-- Nếu subscriber đọc **replica**, replication bất đồng bộ có thể khiến nó đọc phiên bản cũ dù primary đã cập nhật.
+- `MULTI/EXEC` **does not roll back prior commands** if a later command errors at runtime.
+- If the client loses the `EXEC` reply, it cannot know automatically whether the transaction ran.
+- Redis Pub/Sub still **does not replay** messages to absent subscribers.
+- `version 19` in the lab is hardcoded; multi-writer systems need atomic increments or compare-and-set.
+- If subscribers read from a **replica**, asynchronous replication may serve stale data even after the primary updated.
 
-**Transaction giúp tổ chức hai thao tác cùng Redis**, không biến Redis Pub/Sub thành hàng đợi bền vững.
+**Transactions organize co-located Redis operations**; they do not turn Redis Pub/Sub into a durable queue.
 
-### 7.3. Nếu nguồn chính là database ngoài Redis
+### 7.3. When the primary source is an external database
 
-Ví dụ PostgreSQL commit thay đổi rồi Java gọi `PUBLISH` Redis. Không có transaction Redis nào có thể tự gộp nguyên tử **PostgreSQL COMMIT + Redis PUBLISH**.
+Suppose PostgreSQL commits a change and Java calls Redis `PUBLISH`. No Redis transaction can atomically bind **PostgreSQL COMMIT + Redis PUBLISH**.
 
-Với thông báo chỉ để giảm độ trễ cache, có thể chấp nhận bỏ sót và dựa vào TTL/resync. Nếu yêu cầu **phải phát thông báo cho mọi thay đổi đã commit**, nên cân nhắc **transactional outbox**:
+For latency-saving cache hints, missing an occasional publish is acceptable via TTL/resync fallbacks. If **every committed change must emit an event**, consider a **transactional outbox**:
 
 ```text
 Database transaction:
@@ -335,32 +335,32 @@ Database transaction:
   INSERT outbox(eventId, entityId, version, type)
 COMMIT
 
-Outbox relay (retry được):
-  đọc outbox -> ghi sự kiện vào stream/broker bền vững
-  đánh dấu đã chuyển thành công (idempotent)
+Outbox relay (retryable):
+  read outbox -> write event to durable stream/broker
+  mark transferred (idempotent)
 
 Consumers:
-  đọc stream/broker -> áp dụng idempotent -> ACK
-  có thể PUBLISH thêm invalidate như nhánh nhanh
+  read stream/broker -> apply idempotently -> ACK
+  optionally also PUBLISH invalidate as a fast path
 ```
 
-Outbox giúp tránh khoảng trống “DB commit nhưng sự kiện chưa được ghi nhận”. Tuy nhiên, bản thân relay có thể phát lại event nên consumer vẫn cần idempotency. **Chỉ PUBLISH từ outbox** mà không có kênh bền vững đến consumer vẫn không bảo đảm mọi subscriber nhận được.
+Outboxes close the "DB committed but event never recorded" gap. Because relays themselves can redeliver, consumers still need idempotency. **Calling only `PUBLISH` from an outbox** without a durable consumer channel still cannot guarantee every subscriber receives it.
 
-## 8. Cache invalidation đúng: nhận event không được ghi đè bản mới
+## 8. Correct cache invalidation: incoming events must not overwrite newer entries
 
-Một quy tắc tối thiểu khi cache lưu cả giá trị và version:
+A minimal rule when caches store both values and versions:
 
 ```text
-Cache local hiện có user:42, version=18.
+Local cache currently holds user:42, version=18.
 
-Nhận invalidate version=19:
-  nếu cached.version < 19:
-      xóa/đánh dấu stale user:42
-  ngược lại:
-      bỏ qua vì cache đã không cũ hơn event
+Receive invalidate version=19:
+  if cached.version < 19:
+      evict / mark stale user:42
+  else:
+      ignore since cache is already at least as new
 ```
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 onInvalidation(event):
@@ -374,16 +374,16 @@ onInvalidation(event):
         localCache.invalidate(key)
 ```
 
-Không nên lấy payload event từ client không tin cậy rồi dùng trực tiếp làm key tùy ý hoặc thực hiện hành động quyền cao. Mọi event cần được parse, giới hạn kích thước và validate schema.
+Never take event payloads from untrusted clients and use them directly as arbitrary keys or privileged actions. Parse, bound payload sizes, and validate schemas strictly.
 
-### 8.1. Thông báo cũ đến sau thông báo mới
+### 8.1. Old notifications arriving after newer ones
 
-Giả sử một cache đã có version 21, nhưng message version 20 đến trễ:
+Suppose a cache holds version 21, and a delayed version 20 message arrives:
 
-- Với **invalidation**, xóa cache v21 là thao tác thừa; hệ thống vẫn đúng nhưng giảm hiệu năng.
-- Với **push replacement**, ghi dữ liệu v20 đè v21 là **sai**.
+- With **invalidation**, evicting v21 cache is wasteful work; correctness holds, performance dips.
+- With **push replacement**, overwriting v21 with v20 data is **wrong**.
 
-Vì thế khi push dữ liệu, phải làm update có điều kiện:
+Therefore, push replacements must perform conditional updates:
 
 ```text
 if event.version > cached.version:
@@ -392,45 +392,45 @@ else:
     ignore
 ```
 
-Điều kiện này bảo vệ khỏi thông báo cũ. Nó không tự phát hiện tất cả thông báo bị mất; cần resync và nguồn version đáng tin cậy.
+This guards against out-of-order stale messages. It does not detect missed messages on its own; resyncs and authoritative versions remain essential.
 
-### 8.2. Version phải gắn với dữ liệu chứ không chỉ message
+### 8.2. Versions must bind to data commits, not just messages
 
-Nếu writer A và B cùng cập nhật entity, một bộ đếm event ngoài nguồn có thể tăng không trùng nhưng vẫn không phản ánh đúng thứ tự commit của dữ liệu. Version phải được cấp/kiểm soát trong đường ghi có tính nhất quán, chẳng hạn optimistic locking ở DB hoặc lệnh update có điều kiện ở Redis.
+If writers A and B update the same entity concurrently, an external event counter might avoid duplicates yet still misrepresent actual commit order. Versions must be issued/enforced on the consistent write path—such as DB optimistic locking or conditional Redis updates.
 
-Không chỉ lấy timestamp trên máy phát và xem giá trị lớn nhất luôn là dữ liệu mới nhất.
+Never rely on publisher machine timestamps expecting the largest timestamp to always represent the latest data.
 
-## 9. Race condition: invalidate trong lúc một request đang tải dữ liệu
+## 9. Race condition: invalidation while a request is loading data
 
-Đây là một lỗi rất dễ lọt qua kiểm thử đơn giản:
+This bug easily slips past simple tests:
 
 ```mermaid
 sequenceDiagram
     participant Q as Request
     participant C as Local Cache
-    participant D as Nguồn dữ liệu
+    participant D as Data Source
     participant S as Subscriber
-    Q->>C: cache miss, bắt đầu load user:42
-    Q->>D: GET profile (đọc v17)
-    Note over Q,D: Load v17 đang chậm
+    Q->>C: cache miss, start loading user:42
+    Q->>D: GET profile (reads v17)
+    Note over Q,D: Slow load of v17
     S->>C: invalidate user:42 v18
-    C->>C: xóa entry (nếu có)
-    D-->>Q: trả v17
-    Q->>C: put v17 sau invalidate
-    Note over C: Cache trở lại dữ liệu stale nếu không có guard
+    C->>C: remove entry (if present)
+    D-->>Q: returns v17
+    Q->>C: put v17 after invalidate
+    Note over C: Cache reverts to stale data without a guard
 ```
 
-Subscriber đã invalidate đúng nhưng request cũ **điền lại phiên bản cũ** vào cache sau đó. Chỉ gọi `cache.invalidate(key)` trong callback **không đủ**.
+The subscriber invalidated properly, yet the slower in-flight request **populated the stale version** afterward. Calling `cache.invalidate(key)` alone in the callback **is not enough**.
 
-### 9.1. Bảo vệ bằng generation/epoch
+### 9.1. Guarding with generations/epochs
 
-Một cách thiết kế:
+One design:
 
-1. Mỗi key local có `generation` hoặc `invalidationEpoch`.
-2. Trước khi bắt đầu load từ nguồn, request ghi nhớ generation hiện tại.
-3. Khi nhận invalidate, tăng generation và đánh dấu version tối thiểu cần có.
-4. Khi load trả về, chỉ cache kết quả nếu **generation chưa thay đổi** và version của dữ liệu đáp ứng điều kiện tối thiểu.
-5. Nếu generation đổi, bỏ kết quả cũ hoặc đọc lại theo chính sách.
+1. Each local key tracks a `generation` or `invalidationEpoch`.
+2. Before loading from the source, the request captures the current generation.
+3. On invalidation, increment the generation and record the minimum acceptable version.
+4. When the load returns, populate the cache only if the **generation has not changed** and the fetched data version meets the minimum.
+5. If generation changed, discard the stale cache fill or re-read per policy.
 
 ```text
 load(key):
@@ -449,238 +449,238 @@ load(key):
     return data
 ```
 
-Đây là **pseudocode**, không phải atomic operation thật của ConcurrentHashMap. Các bước kiểm tra và ghi cache phải được phối hợp phù hợp để subscriber không thể invalidate **giữa check và put** mà vẫn cho phép put stale. Có thể dùng per-key lock, thao tác cập nhật có điều kiện hoặc metadata version bất biến trong cấu trúc cache.
+This is **pseudocode**, not a real atomic `ConcurrentHashMap` operation. Checking and populating the cache must be coordinated so a subscriber cannot invalidate **between check and put** and still allow a stale write. Use per-key locks, conditional compute operations, or immutable version metadata inside the cache structure.
 
-### 9.2. Tránh refresh storm
+### 9.2. Preventing refresh storms
 
-Nếu 500 instance cùng nhận event v18 rồi lập tức tải hồ sơ, nguồn có thể bị đột biến tải. Những lựa chọn:
+If 500 instances receive event v18 and immediately reload the profile, the source suffers a traffic spike. Options:
 
-- Invalidate **lazy** rồi load khi có request thật.
-- Single-flight: nhiều request cùng key chia sẻ một lượt load.
-- Debounce các event liên tiếp theo entity trong khoảng ngắn.
-- Jitter nhỏ trên refresh chủ động.
-- Giới hạn số fetch đang chạy và backpressure.
-- Nếu phù hợp, đọc từ Redis data cache trung gian thay vì đổ toàn bộ xuống DB.
+- **Lazy invalidation**, reloading only on actual incoming reads.
+- **Single-flight**: concurrent requests for the same key share one source fetch.
+- **Debouncing** rapid consecutive events per entity within a short window.
+- **Small jitter** on proactive refreshes.
+- **Bounding in-flight fetches** and applying backpressure.
+- Reading from an intermediate Redis data cache rather than hitting the DB directly when appropriate.
 
-Không áp dụng jitter bằng cách giữ dữ liệu đã biết sai thêm nhiều phút cho những thao tác cần tính đúng ngay (ví dụ phân quyền). Với dữ liệu bảo mật/quan trọng, thiết kế nguồn kiểm tra có tính nhất quán cao hơn.
+Never add multi-minute jitter that keeps known-wrong data around for security-critical operations (like access control). For sensitive data, query a stronger-consistency source.
 
-## 10. Reconnect, resubscribe và resynchronization
+## 10. Reconnect, resubscribe, and resynchronization
 
-**Quy tắc then chốt:** reconnect chỉ phục hồi **kênh nhận message từ thời điểm mới**, không bù các message đã phát trong khi subscriber offline.
+**Key rule:** reconnecting only restores **the channel for future messages**; it never backfills messages emitted while offline.
 
-Một state machine tối thiểu:
+A minimal state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Connecting
-    Connecting --> Subscribed: Kết nối + subscribe thành công
-    Subscribed --> Suspect: Disconnect, lỗi callback hoặc queue overflow
+    Connecting --> Subscribed: Connect + subscribe OK
+    Subscribed --> Suspect: Disconnect, callback error, or queue overflow
     Suspect --> Reconnecting: Backoff
-    Reconnecting --> Resyncing: Subscribe lại
-    Resyncing --> Subscribed: Kiểm chứng/tải lại dữ liệu
-    Reconnecting --> Reconnecting: Retry có giới hạn và jitter
+    Reconnecting --> Resyncing: Re-subscribe
+    Resyncing --> Subscribed: Verify / reload data
+    Reconnecting --> Reconnecting: Bounded retries with jitter
 ```
 
-### 10.1. Cần làm gì sau reconnect?
+### 10.1. What should happen after reconnect?
 
-Có ít nhất ba chiến lược:
+At least three strategies exist:
 
-**A. Xóa toàn bộ local cache rồi nạp lại khi cần**
+**A. Clear the entire local cache and reload on demand**
 
-- Đơn giản, bảo đảm không tiếp tục tin những entry tồn tại từ trước thời gian bị mất thông báo.
-- Có thể gây cache miss bùng nổ sau reconnect, nên dùng lazy reload/single-flight.
+- Simple; guarantees no pre-outage entries stay trusted.
+- Can cause post-reconnect miss bursts; pair with lazy reloads / single-flight.
 
-**B. So sánh version và tải phần đã đổi**
+**B. Compare versions and fetch only changed records**
 
-- Nguồn có thể cung cấp danh sách entity có version cao hơn mốc đồng bộ đã biết.
-- Cần API/query đáng tin cậy; Pub/Sub không tự cho danh sách thay đổi trong khoảng offline.
+- Source exposes entities whose versions exceed the last known sync checkpoint.
+- Requires reliable query APIs; Pub/Sub will not tell you what changed offline.
 
-**C. Replay từ một log bền vững**
+**C. Replay from a durable log**
 
-- Dùng Redis Streams, database change log, outbox/broker có offset.
-- Khôi phục các thay đổi bỏ sót rồi tiếp tục nhận thông báo realtime.
+- Use Redis Streams, a database change log, or an offset-based outbox/broker.
+- Recover missed changes, then resume real-time notifications.
 
-Chọn theo quy mô cache và mức độ nghiêm trọng của stale data. Nếu cache chỉ giữ vài nghìn key, **clear-on-reconnect** thường là phương án đơn giản. Nếu cache hàng triệu key, cần cơ chế version/reconciliation hoặc thiết kế cache theo tầng.
+Choose based on cache size and stale-data severity. For a few thousand keys, **clear-on-reconnect** is straightforward. For millions of keys, use version reconciliation or tiered caches.
 
-### 10.2. Thứ tự resubscribe và full resync
+### 10.2. Order of resubscribe and full resync
 
-Một trình tự thiết kế hợp lý:
+A sound sequence:
 
-1. Đặt cache vào trạng thái **suspect/stale** ngay khi mất kết nối hoặc phát hiện queue overflow.
-2. Thiết lập lại kết nối Pub/Sub và **xác nhận subscribe thành công**.
-3. Thực hiện full resync hoặc invalidation local; mọi message đến trong quá trình này phải được giữ/áp dụng đúng version.
-4. Chỉ đánh dấu `HEALTHY` khi có thể bảo đảm kết quả đọc không dùng các entry cũ chưa được kiểm chứng.
-5. Tiếp tục theo dõi disconnect/queue đầy và lặp quy trình khi cần.
+1. Mark the cache **suspect/stale** immediately on disconnect or queue overflow.
+2. Re-establish the Pub/Sub connection and **confirm subscription ACKs**.
+3. Run full resync or local invalidation; any messages arriving during this step must be buffered/applied with proper version checks.
+4. Mark `HEALTHY` only once reads are guaranteed not to serve unverified stale entries.
+5. Keep monitoring disconnects/overflows and repeat whenever needed.
 
-Tránh “resync xong mới subscribe” mà không có bước đối soát, vì update có thể xảy ra trong khoảng giữa và lại bị bỏ lỡ. Cũng không nên clear cache một lần rồi **không theo dõi message tới giữa quá trình fetch**; version/generation vẫn cần được duy trì.
+Avoid "resync first, then subscribe" without reconciliation, as updates occurring in between would be missed. Likewise, never clear cache once while **ignoring messages arriving mid-fetch**; versions/generations must still apply.
 
-### 10.3. TTL fallback và periodic reconciliation
+### 10.3. TTL fallback and periodic reconciliation
 
-Nếu bỏ sót một invalidation, local cache với TTL hữu hạn sẽ tự hết hạn sau một thời gian; đây là **giới hạn trên xấp xỉ của thời gian stale trong điều kiện cache được refresh đúng**, không phải SLA tức thì do Pub/Sub bảo đảm.
+If an invalidation is missed, a finite local cache TTL eventually expires the entry; this sets an **approximate upper bound on staleness assuming proper refreshes**, not an instant SLA provided by Pub/Sub.
 
-Có thể kết hợp:
+Combine:
 
-- TTL local cache hữu hạn.
-- Jitter trên TTL để tránh nhiều key hết hạn cùng lúc.
-- Periodic refresh/check version cho các key quan trọng.
-- Cảnh báo khi subscriber disconnect hoặc cache chưa resync xong.
-- Read-through từ nguồn khi phiên bản cache không đủ tin cậy.
+- Finite local cache TTLs.
+- TTL jitter so keys don't all expire simultaneously.
+- Periodic refreshes/version checks for critical keys.
+- Alerts when subscribers disconnect or resync stalls.
+- Read-through from source when cache versions are uncertain.
 
-**Không dùng local cache TTL dài vô hạn** cho dữ liệu quyền truy cập, số dư hoặc trạng thái có yêu cầu chặt chẽ nếu đường duy nhất để làm mới là Pub/Sub best effort.
+**Never set infinite/extremely long local TTLs** for permissions, balances, or strict state if best-effort Pub/Sub is the sole refresh path.
 
-## 11. Phân biệt application Pub/Sub và keyspace notifications
+## 11. Distinguishing application Pub/Sub from keyspace notifications
 
-Redis có hai khái niệm dễ bị nhầm:
+Redis has two easily confused concepts:
 
-- **Application Pub/Sub:** ứng dụng tự `PUBLISH` payload theo hợp đồng do mình định nghĩa.
-- **Keyspace notifications:** Redis phát thông báo về **sự kiện trên key**, ví dụ key hết hạn hoặc bị xóa, khi cấu hình tương ứng được bật.
+- **Application Pub/Sub:** the app explicitly `PUBLISH`es payloads matching its own contract.
+- **Keyspace notifications:** Redis emits alerts about **key events**, such as expirations or deletions, when configured.
 
-Keyspace notifications cũng sử dụng cơ chế Pub/Sub, nên **không có bảo đảm replay hay giao hàng bền vững**.
+Keyspace notifications also run over Pub/Sub, offering **no replay or durable delivery guarantees**.
 
-### 11.1. Bật nhận thông báo key hết hạn trên Redis lab
+### 11.1. Enabling key-expiration notifications in lab Redis
 
-Chỉ thực hiện khi có quyền quản trị môi trường lab riêng:
+Only run when you hold admin rights on an isolated lab environment:
 
 ```bash
 redis-cli CONFIG GET notify-keyspace-events
 redis-cli CONFIG SET notify-keyspace-events Ex
 ```
 
-Trong giá trị `Ex`:
+In `Ex`:
 
-- `E`: bật **keyevent channel**, ví dụ `__keyevent@0__:expired`.
-- `x`: chọn nhóm sự kiện **expired**.
+- `E`: enables **keyevent channels**, e.g., `__keyevent@0__:expired`.
+- `x`: selects **expired** events.
 
-Mở Terminal A:
+Open Terminal A:
 
 ```bash
 redis-cli SUBSCRIBE '__keyevent@0__:expired'
 ```
 
-Ở Terminal B:
+In Terminal B:
 
 ```bash
 redis-cli SET demo:notify:expire-example value EX 3
 ```
 
-Khi key được Redis xử lý là hết hạn, subscriber có thể nhận payload chứa tên key `demo:notify:expire-example`. Thời điểm nhận **không nhất thiết trùng chính xác mốc TTL vừa về 0**, vì cơ chế expiration của Redis không phải scheduler phát sự kiện đúng từng mili giây.
+When Redis processes the key's expiration, the subscriber can receive a payload holding `demo:notify:expire-example`. Arrival time **does not necessarily match the exact instant TTL hits 0**, because Redis expiration is not a millisecond-exact event scheduler.
 
-### 11.2. Các lưu ý rất quan trọng
+### 11.2. Critical caveats
 
-- Cấu hình `notify-keyspace-events` có chi phí, **không bật mọi loại event** nếu không cần.
-- Keyevent/keyspace notifications là **best effort**. Client tắt hoặc offline có thể bỏ lỡ.
-- Sự kiện `expired` không có nội dung value của key đã hết hạn.
-- Sự kiện `DEL` không giống `expired`; muốn nhận cả delete cần đúng nhóm sự kiện tương ứng.
-- Database number trong channel (ví dụ `@0`) phải đúng database được dùng; Redis Cluster có giới hạn database phù hợp với cách vận hành Cluster.
-- Không dựa keyspace notifications làm hệ thống **job scheduling bảo đảm thực thi đúng giờ** hoặc audit log đầy đủ.
-- `CONFIG SET` có thể bị hạn chế bởi managed Redis/ACL; ứng dụng không nên tự đổi config production khi startup.
+- `notify-keyspace-events` adds overhead; **do not enable all event types** needlessly.
+- Keyevent/keyspace notifications are **best effort**. Offline clients miss them.
+- `expired` events omit the expired key's value.
+- `DEL` differs from `expired`; capturing deletions requires enabling generic delete flags.
+- The database number in the channel (e.g., `@0`) must match the active DB; Redis Cluster restricts databases per Cluster rules.
+- Never use keyspace notifications as a **guaranteed on-time job scheduler** or complete audit log.
+- `CONFIG SET` may be disabled by managed Redis/ACLs; apps should not alter production config on startup.
 
-Khi mục tiêu chỉ là invalidate một loại cache ở đúng thời điểm ứng dụng đã commit, **application event có version** thường biểu đạt ý nghĩa nghiệp vụ rõ hơn event keyspace thô.
+When the goal is simply invalidating caches right after application commits, **versioned application events** express business semantics much more clearly than raw keyspace events.
 
 ## 12. CLIENT TRACKING: server-assisted client-side caching
 
-Redis hỗ trợ **server-assisted client-side caching** từ Redis 6.0 thông qua `CLIENT TRACKING`. Cơ chế này giải quyết bài toán gần giống invalidation cache, nhưng khác với application Pub/Sub:
+Since Redis 6.0, Redis supports **server-assisted client-side caching** via `CLIENT TRACKING`. It addresses a similar cache invalidation problem, yet differs from application Pub/Sub:
 
-- Redis theo dõi hoặc suy ra những key client có thể đang cache.
-- Khi key thay đổi, Redis có thể gửi **invalidation message** theo cấu hình tracking.
-- Ứng dụng/driver quản lý local cache và xử lý invalidation.
-- Không cần service nghiệp vụ `PUBLISH` một message thủ công mỗi lần ghi **nếu cơ chế tracking phù hợp**.
-- Nó **không** thay thế hoàn toàn yêu cầu consistency ứng dụng, reconnect, TTL hoặc invalidation của nguồn dữ liệu ngoài Redis.
+- Redis tracks or infers which keys a client may be caching.
+- When a key changes, Redis sends an **invalidation message** per tracking configuration.
+- The application/driver manages local cache entries and handles invalidations.
+- Services do not need to manually `PUBLISH` on every write **when tracking fits**.
+- It **does not** eliminate application consistency requirements, reconnects, TTLs, or invalidating data originating outside Redis.
 
-### 12.1. Tracking theo key đã đọc
+### 12.1. Tracking keys read by the client
 
-Dùng một **String key riêng** để ví dụ `GET` và `SET` có kiểu dữ liệu thống nhất. Chuẩn bị ở Terminal C:
+Use a **dedicated String key** so `GET` and `SET` operate on a consistent type. Prepare in Terminal C:
 
 ```bash
 redis-cli SET demo:notify:tracking:profile:42 '{"name":"Old"}'
 ```
 
-Mở **Terminal A** bằng một client RESP3 có hỗ trợ xử lý invalidation push, rồi bật tracking và đọc key:
+Open **Terminal A** with a RESP3 client supporting invalidation push frames, enable tracking, and read the key:
 
 ```redis
 CLIENT TRACKING ON
 GET demo:notify:tracking:profile:42
 ```
 
-**Terminal B** thay đổi cùng String key:
+**Terminal B** modifies that same String key:
 
 ```bash
 redis-cli SET demo:notify:tracking:profile:42 '{"name":"New"}'
 ```
 
-Connection A có thể nhận invalidation cho key đã đọc theo cách client/RESP hỗ trợ. Để quan sát đúng luồng, phải **thiết lập tracking trước GET và chỉ SET sau khi GET hoàn tất**. Trên `redis-cli` cần chọn RESP3, ví dụ kết nối bằng `redis-cli -3` nếu phiên bản hỗ trợ, và driver phải xử lý push message thay vì đọc response theo giả định mỗi request chỉ có một reply.
+Connection A receives an invalidation for the read key as supported by client/RESP. To observe the flow cleanly, **enable tracking before `GET` and run `SET` only after `GET` completes**. With `redis-cli`, enable RESP3 via `redis-cli -3` where supported, and drivers must handle push frames rather than assuming one reply per request.
 
-### 12.2. Các chế độ có ý nghĩa vận hành
+### 12.2. Operational modes
 
-| Tùy chọn | Mục tiêu | Đánh đổi |
+| Option | Goal | Trade-off |
 | --- | --- | --- |
-| `CLIENT TRACKING ON` | Theo dõi key phù hợp với truy cập client | Server phải quản lý metadata tracking theo chế độ |
-| `BCAST` | Phát invalidation theo broadcast/prefix thay vì bảng key đọc cụ thể | Nhiều invalidation hơn, giảm nhu cầu theo dõi từng key |
-| `PREFIX` | Giới hạn namespace trong chế độ phù hợp | Phải thiết kế prefix tránh chồng lấn ngoài ý muốn |
-| `OPTIN` | Chỉ track những command được client chủ động đánh dấu | Cần API client phối hợp `CLIENT CACHING YES` |
-| `OPTOUT` | Track theo mặc định trừ những command được loại trừ | Có thể track quá rộng nếu không kiểm soát |
-| `NOLOOP` | Giảm invalidation do chính client thực hiện | Client phải tự cập nhật/xóa local cache sau write của mình |
-| `REDIRECT` | Điều hướng invalidation sang một connection thích hợp, hữu ích với RESP2 | Quản lý receiver và reconnect phức tạp hơn |
+| `CLIENT TRACKING ON` | Track keys accessed by client | Server maintains per-client tracking metadata |
+| `BCAST` | Broadcast invalidations by prefix rather than tracking exact keys read | More invalidations; less server per-key state |
+| `PREFIX` | Restrict namespaces in broadcast mode | Requires designing prefixes to avoid unwanted overlaps |
+| `OPTIN` | Track only commands explicitly flagged by client | Needs client API coordination (`CLIENT CACHING YES`) |
+| `OPTOUT` | Track by default except excluded commands | Can over-track if left unchecked |
+| `NOLOOP` | Suppress invalidations caused by the client's own writes | Client must update/evict local cache on its own writes |
+| `REDIRECT` | Redirect invalidations to a separate connection, helpful for RESP2 | More complex receiver and reconnect management |
 
-**Phân biệt:** `CLIENT TRACKING` là cơ chế invalidation do Redis hỗ trợ, **không phải** “subscriber của `app:cache:invalidate` tự nhiên nhận mọi thay đổi Hash/String”.
+**Distinction:** `CLIENT TRACKING` is a Redis-managed invalidation feature, **not** "subscribers to `app:cache:invalidate` automatically receiving every Hash/String mutation".
 
-### 12.3. Khi nào dùng tracking thay application Pub/Sub?
+### 12.3. When to use tracking vs. application Pub/Sub?
 
-Ưu tiên đánh giá tracking khi:
+Prefer evaluating tracking when:
 
-- Nguồn cache là Redis key thật, ứng dụng chỉ cần biết key nào đã thay đổi.
-- Driver hỗ trợ RESP/Push hoặc cách nhận invalidation tương thích.
-- Số lượng key cache cục bộ và pattern truy cập phù hợp với mode tracking.
-- Không cần payload nghiệp vụ như `order.status.changed` hoặc `entityVersion` từ database ngoài Redis.
+- Cached values correspond directly to real Redis keys and you only need to know which keys changed.
+- Drivers support RESP/Push or compatible invalidation handling.
+- Local cache size and access patterns suit tracking modes.
+- You do not need domain payloads like `order.status.changed` or `entityVersion` from external DBs.
 
-Ưu tiên application Pub/Sub khi:
+Prefer application Pub/Sub when:
 
-- Sự kiện cần mang ý nghĩa domain (cập nhật quyền, đổi cấu hình).
-- Một thay đổi ở DB dẫn tới invalidate nhiều cache key theo quy tắc nghiệp vụ.
-- Subscriber không chỉ là cache client, mà còn là service cần làm hành động nhẹ có khả năng bỏ sót chấp nhận được.
+- Events carry domain meaning (permission updates, config rollouts).
+- One DB change invalidates multiple derived cache keys by business rules.
+- Subscribers are services executing lightweight droppable actions, not just caches.
 
-Nếu **không được phép bỏ sót**, cả tracking lẫn Pub/Sub best effort đều cần cơ chế phục hồi bổ sung hoặc được thay thế bằng một log bền vững.
+Whenever **events cannot be missed**, both best-effort tracking and best-effort Pub/Sub need supplemental recovery or replacement by a durable log.
 
-## 13. Redis Streams và outbox: khi bỏ sót thông báo là không thể chấp nhận
+## 13. Redis Streams and outbox: when missed notifications are unacceptable
 
-Một thông báo “cấu hình thay đổi, hãy đọc lại khi nào tiện” có thể chấp nhận Pub/Sub + TTL. Nhưng “mỗi thanh toán phải được đối soát”, “mỗi đơn hàng phải được gửi tới kho”, hoặc “mọi thay đổi phải được audit” không thể dựa riêng Pub/Sub.
+"Config changed, re-read when convenient" tolerates Pub/Sub + TTLs. However, "every payment must reconcile", "every order must reach the warehouse", or "every mutation must be audited" cannot rely solely on Pub/Sub.
 
-### 13.1. Pub/Sub khác Streams
+### 13.1. Pub/Sub vs. Streams
 
-| Thuộc tính | Redis Pub/Sub | Redis Streams |
+| Property | Redis Pub/Sub | Redis Streams |
 | --- | --- | --- |
-| Lưu message để đọc lại | Không | Có, theo retention và vòng đời Stream |
-| Consumer offline nhận sự kiện cũ | Không tự nhận | Có thể đọc theo ID/offset nếu dữ liệu còn |
-| ACK xử lý qua consumer group | Không | Có `XACK` |
-| Pending Entries List | Không | Có với consumer group |
-| Broadcast một message tới mọi subscriber hiện có | Phù hợp | Nhiều consumer group/reader có thể đọc độc lập |
-| Tổ chức worker chia việc | Không phải hàng đợi công việc bền vững | Consumer group giúp phân chia việc |
-| At-most-once theo Pub/Sub | Có | Ứng dụng có thể thiết kế at-least-once, không tự exactly-once |
-| Phục hồi sau crash | Chỉ bằng cơ chế ngoài Pub/Sub | Offset/PEL/retry, nếu retention đủ |
-| Phù hợp | Invalidation nhanh, tín hiệu nhẹ | Công việc cần replay/ACK/durability tốt hơn |
+| Store messages for re-reading | No | Yes, per Stream retention and lifecycle |
+| Offline consumer gets past events | Not automatically | Can read by ID/offset while data remains |
+| Consumer-group ACK | No | Yes via `XACK` |
+| Pending Entries List | No | Yes with consumer groups |
+| Broadcast one message to all current listeners | Suitable | Multiple consumer groups/readers read independently |
+| Worker task distribution | Not a durable work queue | Consumer groups distribute tasks |
+| At-most-once like Pub/Sub | Yes | Apps can build at-least-once; not auto exactly-once |
+| Crash recovery | Only outside Pub/Sub | Offset/PEL/retries while retention holds |
+| Suitable for | Fast invalidation, lightweight hints | Work needing replay/ACK/stronger durability |
 
-Redis Streams vẫn cần cấu hình persistence, retention, idempotency và theo dõi consumer group. Một Stream bị trim quá sớm cũng có thể mất payload trước khi worker xử lý.
+Redis Streams still require persistence config, retention sizing, idempotency, and consumer-group monitoring. A Stream trimmed too aggressively can still drop payloads before workers process them.
 
-### 13.2. Kiến trúc kết hợp: log bền vững + Pub/Sub realtime
+### 13.2. Hybrid architecture: durable log + real-time Pub/Sub
 
 ```mermaid
 flowchart LR
     DB["Database + outbox"] --> Relay["Outbox relay"]
     Relay --> Stream["Redis Stream / durable broker"]
     Relay --> Pub["Redis Pub/Sub: hint"]
-    Pub --> Cache["API local cache<br/>invalidate nhanh"]
-    Stream --> Worker["Consumer có ACK + replay"]
+    Pub --> Cache["API local cache<br/>fast invalidation"]
+    Stream --> Worker["Consumer with ACK + replay"]
     Worker --> DB
     Cache -->|"Miss / resync"| DB
 ```
 
-- Pub/Sub là **đường nhanh** để những client đang online xóa cache.
-- Stream/broker là **đường có thể phục hồi** cho những tác vụ phải được xử lý.
-- Outbox giữ liên kết giữa database commit và sự kiện cần chuyển đi.
-- Consumer phải có idempotency vì replay/đổi owner có thể gây xử lý trùng.
-- Không nên phát từ một luồng mà không có nguồn kiểm tra version nếu tính chính xác dữ liệu quan trọng.
+- Pub/Sub is the **fast path** for online clients to drop caches quickly.
+- Stream/broker is the **recoverable path** for mandatory tasks.
+- Outbox preserves atomicity between database commits and emitted events.
+- Consumers need idempotency since replays/claims can re-deliver events.
+- Never emit from a stream lacking version checks when data accuracy is critical.
 
-### 13.3. Ví dụ tạo thông báo bền vững trong Stream
+### 13.3. Example creating durable notifications in a Stream
 
 ```bash
 redis-cli XADD demo:notify:changes '*' \
@@ -688,27 +688,27 @@ redis-cli XADD demo:notify:changes '*' \
 redis-cli XRANGE demo:notify:changes - +
 ```
 
-Stream entry có ID và tồn tại để đọc lại cho tới khi bị xóa/trim. Nhưng **`XADD` không tự đưa message vào channel Pub/Sub**; muốn đường nhanh, ứng dụng hoặc một relay phải publish thêm, và cần quản lý lỗi giữa hai thao tác.
+Stream entries carry IDs and remain readable until deleted/trimmed. However, **`XADD` does not automatically publish into Pub/Sub channels**; for a fast path, the application or relay must also publish and manage partial-failure modes between the two calls.
 
-## 14. Redis Cluster: global và sharded Pub/Sub
+## 14. Redis Cluster: global and sharded Pub/Sub
 
-Redis Cluster có hai kiểu phân phối liên quan:
+Redis Cluster supports two distribution modes:
 
-### 14.1. Global Pub/Sub với `PUBLISH`/`SUBSCRIBE`
+### 14.1. Global Pub/Sub with `PUBLISH`/`SUBSCRIBE`
 
-Global Pub/Sub cho phép channel được publish và các subscriber phù hợp nhận message qua cơ chế phân phối của Cluster. Tùy topology và số node, việc phát rộng có thể tạo thêm traffic trong Cluster.
+Global Pub/Sub lets messages published on one node reach matching subscribers on other nodes via Cluster propagation. Depending on topology and node counts, cluster-wide broadcasting adds inter-node traffic.
 
-Không mặc định chi phí bằng một lần gửi cho mọi hệ thống, đặc biệt khi lượng channel/message lớn và nhiều subscriber.
+Never assume cost equals a single send in every system, especially with high channel/message volumes and large subscriber counts.
 
-### 14.2. Sharded Pub/Sub từ Redis 7.0
+### 14.2. Sharded Pub/Sub from Redis 7.0
 
-Redis 7.0 bổ sung **sharded Pub/Sub** với:
+Redis 7.0 adds **sharded Pub/Sub** with:
 
 - `SSUBSCRIBE shard-channel [shard-channel ...]`
 - `SPUBLISH shard-channel message`
-- `SUNSUBSCRIBE` và các lệnh kiểm kê shard subscription liên quan.
+- `SUNSUBSCRIBE` and related shard-subscription inspection commands.
 
-Channel shard có hash slot, giúp hạn chế phạm vi phát tin tới shard sở hữu slot (và node liên quan), thay vì broadcast rộng toàn Cluster. Ví dụ ý tưởng trên Redis Cluster lab:
+Shard channels map to hash slots, scoping distribution to the slot-owning shard (and related nodes) instead of broadcasting cluster-wide. Lab illustration on Redis Cluster:
 
 **Terminal A (cluster-aware):**
 
@@ -722,23 +722,23 @@ redis-cli -c -p 7000 SSUBSCRIBE 'notify:{tenant42}:invalidate'
 redis-cli -c -p 7000 SPUBLISH 'notify:{tenant42}:invalidate' '{"id":"user:42","version":21}'
 ```
 
-Lưu ý khi thực hành:
+Lab notes:
 
-- `7000` là cổng **minh họa**; node và slot thật phụ thuộc Cluster.
-- Client/library phải hỗ trợ các lệnh shard Pub/Sub, đúng định tuyến slot và reconnect.
-- `SPUBLISH` không phải alias thay thế tự động cho `PUBLISH`; subscriber `SUBSCRIBE` thường không tương đương subscriber `SSUBSCRIBE`.
-- Sharded Pub/Sub giúp giới hạn fan-out, **không biến thông báo thành bền vững hay có replay**.
-- Hash tag ảnh hưởng slot và nơi phân phối; không gom toàn bộ tenant vào một tag `{global}` vì dễ tạo hot shard.
+- `7000` is an **illustrative** port; real nodes and slots depend on your Cluster.
+- Clients/libraries must support sharded Pub/Sub commands, slot routing, and reconnects.
+- `SPUBLISH` is not an automatic drop-in alias for `PUBLISH`; ordinary `SUBSCRIBE` listeners do not match `SSUBSCRIBE` listeners.
+- Sharded Pub/Sub limits fan-out scope; it **does not make notifications durable or replayable**.
+- Hash tags determine slots and distribution; never collapse all tenants under `{global}`, which creates a hot shard.
 
-### 14.3. Version, ordering và reconnect trong Cluster
+### 14.3. Versioning, ordering, and reconnects in Cluster
 
-Ở nhiều shard/connection, không có một thứ tự tất cả message thuộc mọi entity được đảm bảo chỉ vì có Pub/Sub. Thiết kế **version theo entity** và khôi phục từ nguồn quan trọng hơn việc dựa vào thứ tự nhận qua các connection.
+Across multiple shards/connections, Pub/Sub guarantees no cross-entity global ordering. Designing **per-entity versions** and source recovery matters far more than relying on arrival order across connections.
 
-Nếu sử dụng sharded Pub/Sub cho hệ thống đa tenant, cần theo dõi việc cân bằng shard, hot channel, topology change và khả năng client subscribe lại sau failover.
+When using sharded Pub/Sub in multi-tenant setups, monitor shard balance, hot channels, topology changes, and client re-subscription after failovers.
 
-## 15. Java Lettuce: subscriber riêng và xử lý callback nhẹ
+## 15. Java Lettuce: dedicated subscriber and lightweight callbacks
 
-Ví dụ này dùng **Lettuce** trên Redis standalone, Java 17. Một connection Pub/Sub dành cho subscription; connection thường dùng để publish hoặc đọc/ghi dữ liệu. Trong callback, ta chỉ đưa message vào một queue hữu hạn, tránh gọi database hoặc Redis blocking ngay trên thread xử lý event của client.
+This example uses **Lettuce** on standalone Redis with Java 17. A Pub/Sub connection handles subscriptions; a normal connection handles publishing and data reads/writes. Inside callbacks, messages are merely queued into a bounded queue—never running slow database or blocking Redis calls on the client's event thread.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -769,13 +769,13 @@ public final class RedisInvalidationDemo {
                 @Override
                 public void message(String channel, String message) {
                     if (CHANNEL.equals(channel) && !inbox.offer(message)) {
-                        // Không drop im lặng khi queue local đã đầy.
+                        // Never drop silently when local queue overflows.
                         resyncRequired.set(true);
                     }
                 }
             });
 
-            // Đăng ký trước khi publish thử.
+            // Subscribe before test publish.
             subscriber.sync().subscribe(CHANNEL);
 
             writer.sync().hset("demo:notify:user:42", "name", "Linh");
@@ -792,8 +792,8 @@ public final class RedisInvalidationDemo {
             } else if (event == null) {
                 System.out.println("No event observed; check connection");
             } else {
-                // Demo chỉ in. Production phải parse JSON/validate version
-                // rồi invalidate hoặc lịch trình refresh cache.
+                // Demo prints only. Production must parse JSON, validate version,
+                // and invalidate or schedule cache refresh.
                 System.out.println("Invalidation event: " + event);
             }
 
@@ -805,17 +805,17 @@ public final class RedisInvalidationDemo {
 }
 ```
 
-**Giới hạn cố ý của ví dụ:**
+**Intentional limitations of this example:**
 
-- `hset` và `publish` là **hai lệnh riêng**, vì vậy không nguyên tử theo nghiệp vụ. Nếu dữ liệu gốc cũng nằm trong Redis và cần ranh giới update + publish, dùng `MULTI/EXEC` hoặc script/Function phù hợp sau khi validate.
-- `inbox.offer` không block callback, nhưng nếu queue đầy ta đánh dấu `resyncRequired`. Ứng dụng thật cần metric và worker tiêu thụ queue liên tục.
-- Code chỉ nhận một message; **không phải daemon subscription production**, chưa có reconnect/resubscribe và cache version/generation.
-- `poll` hết timeout không chứng minh Redis mất message; cần xem subscriber readiness, channel, ACL và tình trạng kết nối.
-- Tạo nhiều subscriber connection có chi phí tài nguyên; cần quản lý vòng đời và kênh theo service, không mở một connection mới cho mỗi HTTP request.
-- Java driver có thể dispatch callback trên thread xử lý I/O/event, nên **không block callback** với HTTP, database hoặc sleep.
-- Sử dụng Redis Cluster cần `RedisClusterClient`/API subscription tương thích, không tự cho một RedisClient standalone đủ mọi shard.
+- `hset` and `publish` are **two separate commands**, hence non-atomic. If source data also lives in Redis and you need a grouped update + publish boundary, use `MULTI/EXEC` or an appropriate script/Function after validation.
+- `inbox.offer` does not block the callback, yet sets `resyncRequired` if full. Real apps need metrics and a continuous consumer worker.
+- This snippet receives a single message; it **is not a production subscription daemon**, lacking reconnect/resubscribe and cache versions/generations.
+- A `poll` timeout does not prove Redis lost the message; check subscriber readiness, channels, ACLs, and connection state.
+- Subscriber connections consume resources; manage lifecycles and channels per service rather than opening a connection per HTTP request.
+- Java drivers may dispatch callbacks on I/O/event threads, so **never block callbacks** with HTTP, DB calls, or sleeps.
+- Redis Cluster requires `RedisClusterClient` and compatible subscription APIs; never assume a standalone `RedisClient` handles all shards.
 
-### 15.1. Xử lý ở tầng service thay vì in log
+### 15.1. Service-layer processing instead of console logging
 
 Pseudocode:
 
@@ -849,24 +849,24 @@ onReconnect():
     markCacheHealthy()
 ```
 
-Nên quản lý cache, receiver và resync trong một component duy nhất thay vì rải logic subscribe ở nhiều controller Java.
+Keep cache, receiver, and resync management inside a single cohesive component rather than scattering subscribe logic across Java controllers.
 
-## 16. Từ backend tới browser: WebSocket, SSE và cache HTTP
+## 16. From backend to browser: WebSocket, SSE, and HTTP cache
 
-Không cấp thông tin Redis connection hay ACL credentials cho browser để browser subscribe trực tiếp. Backend có thể nhận Pub/Sub rồi quyết định có thông báo tới browser nào được phép xem entity đó.
+Never hand Redis connection info or ACL credentials to browsers so they can subscribe directly. Backends receive Pub/Sub events and decide which browsers are authorized to see updates for each entity.
 
-### 16.1. Luồng gợi ý
+### 16.1. Recommended flow
 
 ```text
-Java backend subscribe Redis
-    -> validate type/id/version
-    -> kiểm tra quyền/tenant
-    -> gửi WebSocket/SSE event nhỏ tới phiên browser liên quan
-    -> browser đánh dấu dữ liệu stale
-    -> browser gọi HTTP GET có authorization để lấy bản mới
+Java backend subscribes to Redis
+    -> validates type/id/version
+    -> enforces tenant/user permissions
+    -> sends compact WebSocket/SSE event to relevant browser sessions
+    -> browser marks data stale
+    -> browser calls authorized HTTP GET for fresh copy
 ```
 
-Chỉ gửi event:
+Emit only a minimal event:
 
 ```json
 {
@@ -876,80 +876,80 @@ Chỉ gửi event:
 }
 ```
 
-Tránh gửi thẳng toàn bộ hồ sơ nhạy cảm qua broadcast chung. Một browser có thể bị ngắt kết nối trong lúc offline nên WebSocket/SSE **cũng cần cơ chế tải lại** khi reconnect, mở tab hoặc focus ứng dụng.
+Avoid pushing full sensitive profiles over broad broadcasts. Because browsers can disconnect while offline, WebSocket/SSE clients **also need reload triggers** on reconnect, tab open, or window focus.
 
-### 16.2. Cache HTTP và client state
+### 16.2. HTTP caches and client state
 
-Ngay cả khi browser nhận sự kiện và gọi GET, CDN hoặc browser HTTP cache có thể trả bản cũ nếu TTL, ETag hoặc cache key không đúng. Nên sử dụng:
+Even after a browser receives an event and calls `GET`, CDNs or browser HTTP caches may return stale responses if TTLs, ETags, or cache keys are misconfigured. Use:
 
-- ETag hoặc version được kiểm soát ở HTTP API.
-- Quy tắc `Cache-Control` phù hợp với mức độ nhạy cảm.
-- Conditional request/validation nếu dùng HTTP caching.
-- UI không ghi đè response mới bằng request cũ hoàn thành sau.
-- Refetch sau reconnect/visibility change khi trạng thái yêu cầu.
+- ETags or explicit versions controlled by the HTTP API.
+- `Cache-Control` headers suited to data sensitivity.
+- Conditional requests / validation when using HTTP caching.
+- UI logic that never lets a slower older response overwrite a newer one.
+- Refetches after reconnect or visibility changes when fresh state matters.
 
-Pub/Sub là tín hiệu trong kiến trúc; **không tự xóa mọi cache HTTP, CDN hay React/Vue query cache**.
+Pub/Sub is an architectural signal; **it does not automatically flush HTTP, CDN, or React/Vue query caches**.
 
-## 17. Phân quyền, tenant isolation và bảo mật thông báo
+## 17. Authorization, tenant isolation, and notification security
 
-Pub/Sub có thể mang metadata đủ để suy ra hành vi người dùng. Trong một ứng dụng đa tenant, không nên cho một subscriber không liên quan nhận thông báo của toàn bộ tenant.
+Pub/Sub can leak enough metadata to infer user behavior. In multi-tenant apps, unrelated subscribers should not receive events for every tenant.
 
-Biện pháp thiết kế:
+Design controls:
 
-1. Chia channel theo domain hoặc tenant khi cần và giới hạn người subscribe.
-2. Dùng Redis ACL với quyền command và **channel patterns** phù hợp bản Redis.
-3. Không đưa access token, cookie, dữ liệu thẻ, thông tin cá nhân đầy đủ vào message.
-4. Validate `schemaVersion`, `entity`, `id`, `version` và giới hạn bytes payload.
-5. Không dùng tên key/channel lấy trực tiếp từ user input mà không kiểm tra namespace.
-6. Backend gửi tới browser phải kiểm tra authorization tại **thời điểm phát** và khi HTTP refetch.
-7. Log event ID/type/version thay vì lưu payload nhạy cảm nguyên văn.
-8. Nếu có yêu cầu audit, ghi vào hệ thống log bền vững; Pub/Sub không thay audit trail.
+1. Split channels by domain or tenant when appropriate and restrict subscribers.
+2. Enforce Redis ACLs with command and **channel pattern** permissions per Redis version.
+3. Never include access tokens, cookies, card details, or full personal profiles in messages.
+4. Validate `schemaVersion`, `entity`, `id`, `version`, and payload byte sizes.
+5. Never construct key/channel names directly from unvalidated user input.
+6. Backends pushing to browsers must check authorization both at **push time** and on **HTTP refetch**.
+7. Log event ID/type/version rather than raw sensitive payloads.
+8. When auditing is required, log to a durable system; Pub/Sub never replaces an audit trail.
 
-Ví dụ kênh `app:tenant42:invalidate` làm giảm phạm vi gửi, nhưng **tên channel không tự thực thi authorization**. ACL và tầng ứng dụng vẫn phải kiểm soát ai có thể phát hoặc nhận.
+For example, `app:tenant42:invalidate` narrows delivery scope, yet **channel names do not enforce authorization**. ACLs and application checks must still control who publishes and reads.
 
-## 18. Hiệu năng: fan-out, payload và tắc nghẽn subscriber
+## 18. Performance: fan-out, payloads, and subscriber bottlenecks
 
-Nếu một publisher phát 100 message/s, mỗi message 2 KB và có 500 subscriber cần nhận:
+If a publisher sends 100 messages/s, 2 KB each, to 500 matching subscribers:
 
 \[
 100 \times 2{,}000 \times 500
 = 100{,}000{,}000\ \text{byte/s}
 \]
 
-Đây là khoảng **100 MB/s payload chuyển tới subscriber** theo mô hình đơn giản, chưa tính overhead giao thức, định tuyến qua Cluster, TLS và phân phối theo node. Một message nhỏ có thể biến thành chi phí mạng đáng kể khi fan-out cao.
+That equals roughly **100 MB/s of payload delivered to subscribers** in a simplified model, excluding protocol overhead, Cluster routing, TLS, and node distribution. Small messages quickly become heavy network traffic under high fan-out.
 
-### 18.1. Nguồn tải thường gặp
+### 18.1. Common sources of load
 
-| Nguồn | Tác động | Giải pháp |
+| Source | Impact | Mitigation |
 | --- | --- | --- |
-| Payload chứa toàn bộ document lớn | Network/buffer tăng theo subscriber | Publish ID + version hoặc projection nhỏ |
-| Mỗi update phát nhiều channel trùng | Nhiều lần invalidation | Coalesce theo entity/version |
-| Wildcard subscription rất rộng | Subscriber nhận nhiều event không dùng | Namespace/ACL/pattern cụ thể |
-| Subscriber xử lý DB trong callback | Tắc I/O thread và nhận message chậm | Hàng đợi hữu hạn + worker async |
-| Queue local không giới hạn | Java heap tăng, OOM | Giới hạn capacity và backpressure/resync |
-| 1.000 client cùng refresh một key | Thác tải lên Redis/DB | Lazy invalidate, single-flight, jitter |
-| Hot channel trên Cluster | Network/CPU tập trung | Sharded Pub/Sub khi phù hợp |
-| Client reconnect đồng loạt | Burst subscribe + full reload | Backoff jitter và chia lượt resync |
-| Local cache TTL rất dài | Bỏ sót message làm stale kéo dài | TTL + reconcile/strong-read paths |
+| Payloads containing full large documents | Network/buffer growth multiplied by subscribers | Publish ID + version or slim projections |
+| Each update publishing to many duplicate channels | Redundant invalidations | Coalesce by entity/version |
+| Very broad wildcard subscriptions | Subscribers process unneeded events | Specific namespaces, ACLs, patterns |
+| Subscribers running DB calls in callbacks | Blocks I/O threads, slows reads | Bounded queue + async workers |
+| Unbounded local queues | JVM heap growth, OOM | Cap capacity and apply backpressure/resync |
+| 1,000 clients refreshing one key at once | Thundering herd on Redis/DB | Lazy invalidation, single-flight, jitter |
+| Hot channel on Cluster | Concentrated network/CPU | Sharded Pub/Sub where appropriate |
+| Synchronized client reconnects | Subscribe burst + reload spike | Backoff jitter and staggered resyncs |
+| Very long local cache TTLs | Missed messages cause prolonged staleness | Shorter TTLs + reconciliation / strong-read paths |
 
-Không nên thay một lỗi stale data bằng một hệ thống refresh quá hung hãn khiến Redis hoặc database quá tải.
+Never trade a stale-data bug for an overly aggressive refresh loop that overwhelms Redis or the database.
 
-### 18.2. Chọn invalidation trước refresh nóng
+### 18.2. Prefer invalidation before eager refresh
 
-Nếu entity được đọc rất ít, **invalidate và lazy reload** thường tiết kiệm hơn. Nếu cấu hình được mọi request đọc và cực nhỏ, **refresh có giới hạn** có thể giữ latency ổn định. Quyết định dựa trên:
+If an entity is rarely read, **invalidate and lazy-reload** saves substantial work. If tiny config entries are read by every request, **bounded eager refresh** keeps latency steady. Base your choice on:
 
-- Tần suất ghi so với đọc.
-- Kích thước object.
-- Số subscriber.
-- Ngân sách stale tối đa.
-- Sức chịu tải của nguồn dữ liệu.
-- Tỷ lệ miss sau invalidation.
+- Write-to-read ratio.
+- Object size.
+- Subscriber count.
+- Maximum staleness budget.
+- Source datastore capacity.
+- Miss rate following invalidations.
 
-## 19. Giám sát và chẩn đoán thông báo
+## 19. Monitoring and diagnosing notifications
 
-Một hệ thống chỉ đo số lần `PUBLISH` là chưa đủ.
+Measuring only `PUBLISH` counts is not enough.
 
-### 19.1. Lệnh kiểm tra trên Redis lab
+### 19.1. Inspection commands on lab Redis
 
 ```bash
 redis-cli PUBSUB CHANNELS 'app:cache:*'
@@ -961,49 +961,49 @@ redis-cli INFO memory
 redis-cli SLOWLOG GET 10
 ```
 
-Ý nghĩa:
+Meanings:
 
-- `PUBSUB CHANNELS` liệt kê channel theo phạm vi đang có subscription, **không liệt kê message cũ**.
-- `PUBSUB NUMSUB` cho biết số subscriber trên channel trong phạm vi server/lệnh; với Cluster cần hiểu cách đếm và node đang hỏi, không suy ra số người dùng cuối.
-- `INFO clients` giúp quan sát client/connection, không chứng minh subscriber đã làm mới cache.
-- `INFO commandstats` và `INFO stats` cung cấp thống kê hoạt động lệnh/message theo trường có sẵn trong phiên bản Redis.
-- `SLOWLOG` hữu ích cho command nặng nhưng không thể hiện toàn bộ thời gian callback Java hay tải browser.
+- `PUBSUB CHANNELS` lists channels with active subscriptions within scope, **not past messages**.
+- `PUBSUB NUMSUB` reports subscriber count per channel within server/command scope; in Cluster, mind node-local scope and never infer end-user counts.
+- `INFO clients` monitors client connections without proving caches were invalidated.
+- `INFO commandstats` and `INFO stats` expose command/message counters available in your Redis version.
+- `SLOWLOG` flags slow Redis commands, not full Java callback latency or browser load.
 
-### 19.2. Metric ở Java và nghiệp vụ
+### 19.2. Java and business metrics
 
-| Metric | Tại sao cần |
+| Metric | Why it matters |
 | --- | --- |
-| Subscriber connected/subscribed | Biết instance nào có thể nhận message |
-| Reconnect count/duration | Phát hiện khoảng gián đoạn |
-| Message received by type/channel | Ước lượng lưu lượng vào |
-| Callback queue depth và dropped events | Phát hiện quá tải local |
-| Invalidation applied/ignored by version | Phân biệt thay đổi hữu ích và message cũ |
-| Cache hit/miss rate | Đo hiệu quả cache |
-| Refresh success/error/timeout | Phát hiện nguồn không lấy được bản mới |
-| Resync duration và cache suspect time | Đánh giá thời gian hệ thống có thể stale |
-| Version lag/stale-read sampling | Kiểm tra chất lượng hội tụ thực tế |
-| p95/p99 request latency | Đo tác động lên người dùng |
-| Fan-out và payload size | Đánh giá CPU/network |
-| Browser reconnect/refetch | Phát hiện lớp UI không hội tụ |
+| Subscriber connected / subscribed | Identifies which instances can receive messages |
+| Reconnect count / duration | Exposes disconnection windows |
+| Messages received by type / channel | Estimates inbound load |
+| Callback queue depth and dropped events | Detects local overload |
+| Invalidations applied / ignored by version | Separates useful updates from stale arrivals |
+| Cache hit / miss rate | Measures cache efficiency |
+| Refresh success / error / timeout | Detects source fetch failures |
+| Resync duration and suspect-cache time | Quantifies staleness windows |
+| Version lag / stale-read sampling | Measures real-world convergence quality |
+| p95/p99 request latency | Measures user-facing impact |
+| Fan-out and payload size | Estimates CPU/network load |
+| Browser reconnect / refetch | Spots UI convergence issues |
 
-**Không có ACK per-subscriber trong Redis Pub/Sub.** Nếu muốn đo “tất cả 50 API đã nhận và áp dụng v18”, ứng dụng phải xây giao thức acknowledgement riêng hoặc dùng hệ thống bền vững. Một số `PUBLISH` return count cao không thay thế metric này.
+**Redis Pub/Sub has no per-subscriber ACK.** To confirm "all 50 API instances received and applied v18", build your own application acknowledgment protocol or use a durable system. A high `PUBLISH` return count is no substitute.
 
-### 19.3. Checklist chẩn đoán khi cache vẫn cũ
+### 19.3. Checklist when caches remain stale
 
-1. Xác minh nguồn dữ liệu đã được commit và có version mới.
-2. Kiểm tra writer publish **sau** khi data mới có thể đọc.
-3. Kiểm tra channel và namespace trên cả publisher/subscriber.
-4. Xác minh subscriber đang online tại thời điểm phát, hoặc đã resync sau reconnect.
-5. Kiểm tra ACL cho publish/subscribe và định tuyến Cluster/sharded Pub/Sub.
-6. Kiểm tra lỗi parse JSON, version và xử lý callback queue.
-7. Xác minh cache entry cũ đã bị invalidate và không bị request fetch cũ điền lại.
-8. Kiểm tra browser/WebSocket/SSE hoặc HTTP/CDN cache nếu dữ liệu cũ xuất hiện ở UI.
-9. Đánh giá các metric dropped event, overflow, reconnect và resync.
-10. Nếu không thể bỏ sót, chuyển luồng sang Stream/outbox/consumer có ACK.
+1. Confirm the source data actually committed with the new version.
+2. Verify the writer published **after** the new data became readable.
+3. Check channel names and namespaces on both publisher and subscriber.
+4. Confirm subscribers were online when emitted, or ran resync after reconnecting.
+5. Verify publish/subscribe ACLs and Cluster/sharded Pub/Sub routing.
+6. Inspect JSON parse errors, version checks, and callback queue processing.
+7. Confirm old cache entries were evicted and not repopulated by in-flight stale fetches.
+8. Check browser/WebSocket/SSE or HTTP/CDN caches if stale data shows up in UI.
+9. Inspect dropped events, overflows, reconnects, and resync metrics.
+10. If zero-loss is required, migrate the flow to a Stream/outbox/ACK consumer.
 
-## 20. Lab tổng hợp: hai subscriber và một nguồn dữ liệu
+## 20. Comprehensive lab: two subscribers and one data source
 
-### Bước 1. Mở hai subscriber ở terminal riêng
+### Step 1. Open two subscribers in separate terminals
 
 **Terminal A:**
 
@@ -1017,7 +1017,7 @@ redis-cli SUBSCRIBE app:cache:invalidate
 redis-cli SUBSCRIBE app:cache:invalidate
 ```
 
-### Bước 2. Ghi dữ liệu và phát thông báo
+### Step 2. Write data and emit notification
 
 **Terminal C:**
 
@@ -1026,9 +1026,9 @@ redis-cli HSET demo:notify:user:42 name 'Linh' version 1
 redis-cli PUBLISH app:cache:invalidate '{"entity":"user","id":"42","version":1,"action":"invalidate"}'
 ```
 
-Nếu A và B đều đang subscribe, cả hai có thể nhận message. Lệnh `PUBLISH` có thể trả `2` khi đúng hai subscriber phù hợp đang nhận, nhưng điều đó **không phải ACK** rằng cả hai đã cập nhật cache.
+With A and B subscribed, both receive the message. `PUBLISH` returns `2` when those two subscribers match, yet this **is not an ACK** that either updated its cache.
 
-### Bước 3. Tạo phiên bản mới
+### Step 3. Create a new version
 
 ```bash
 redis-cli HSET demo:notify:user:42 name 'Linh Nguyen' version 2
@@ -1036,143 +1036,142 @@ redis-cli PUBLISH app:cache:invalidate '{"entity":"user","id":"42","version":2,"
 redis-cli HGETALL demo:notify:user:42
 ```
 
-Kỳ vọng logic xử lý ở subscriber:
+Expected subscriber handling logic:
 
 ```text
 Receive user:42 version=2
-  cache chứa version=1 -> invalidate
-  cache chứa version=2 -> bỏ qua
-  cache chứa version=3 -> bỏ qua event cũ
-Next read -> load version mới từ nguồn
+  cache holds version=1 -> invalidate
+  cache holds version=2 -> ignore
+  cache holds version=3 -> ignore older event
+Next read -> load fresh version from source
 ```
 
-### Bước 4. Mô phỏng mất kết nối
+### Step 4. Simulate disconnection
 
-1. Đóng Terminal B.
-2. Ở C, ghi version 3 và publish.
-3. Mở lại B với `SUBSCRIBE`.
-4. Quan sát B **không tự nhận lại** thông báo version 3 đã mất.
-5. Theo chính sách ứng dụng, thực hiện **clear-on-reconnect hoặc version resync**.
+1. Close Terminal B.
+2. In C, write version 3 and publish.
+3. Reopen B with `SUBSCRIBE`.
+4. Observe B **does not automatically receive** the missed version 3 notification.
+5. Per application policy, run **clear-on-reconnect or version resync**.
 
 ```bash
 redis-cli HSET demo:notify:user:42 name 'Linh v3' version 3
 redis-cli PUBLISH app:cache:invalidate '{"entity":"user","id":"42","version":3,"action":"invalidate"}'
 ```
 
-### Bước 5. Kiểm tra trạng thái cuối
+### Step 5. Verify final state
 
 ```bash
 redis-cli HGETALL demo:notify:user:42
 redis-cli PUBSUB NUMSUB app:cache:invalidate
 ```
 
-Có thể dùng thêm một request API tự triển khai để chứng minh local cache trả version 3 sau resync. **Chỉ nhìn output của Redis CLI không đủ chứng minh cache JVM/browser đã đúng**.
+Additionally run an API request in your app to verify the local cache serves version 3 after resync. **Inspecting Redis CLI output alone never proves JVM/browser caches are accurate.**
 
-### Bước 6. Dọn dữ liệu lab
+### Step 6. Clean up lab data
 
 ```bash
 redis-cli UNLINK demo:notify:user:42
 ```
 
-Đóng các subscriber trong terminal tương ứng. `UNLINK` chỉ xóa **key lab**, không có “xóa channel Pub/Sub” vì channel không lưu message như key. Không dùng `FLUSHDB` hoặc `FLUSHALL` trên Redis chia sẻ.
+Exit subscribers in their respective terminals. `UNLINK` removes only the **lab key**; there is no "delete Pub/Sub channel" because channels store no messages as keys. Never run `FLUSHDB` or `FLUSHALL` on shared Redis.
 
-## 21. Bài tập và đáp án
+## 21. Exercises and answers
 
-**Câu 1.** API A đã gọi `PUBLISH` và Redis trả `3`. Có thể kết luận ba API subscriber đã làm mới cache thành công không?
+**Q1.** API A calls `PUBLISH` and Redis returns `3`. Can you conclude three subscriber APIs successfully refreshed their caches?
 
-**Đáp án:** Không. Kết quả publish không phải ACK nghiệp vụ. Subscriber có thể đang nhận nhưng chưa xử lý, gặp lỗi callback hoặc crash sau khi nhận.
+**Answer:** No. Publish return count is not a business ACK. Subscribers may have received without processing yet, failed in callbacks, or crashed right after receipt.
 
-**Câu 2.** API B mất kết nối 20 giây rồi subscribe lại. Nó có nhận các Pub/Sub message từ khoảng offline không?
+**Q2.** API B loses connectivity for 20 seconds and re-subscribes. Does it receive Pub/Sub messages sent during the offline window?
 
-**Đáp án:** Không tự động. Redis Pub/Sub không có backlog/replay. Cần resync, TTL fallback hoặc một log bền vững.
+**Answer:** Not automatically. Redis Pub/Sub has no backlog/replay. You need resyncs, TTL fallbacks, or a durable log.
 
-**Câu 3.** Khi chỉ muốn báo rằng hồ sơ user 42 đã thay đổi, nên phát toàn bộ hồ sơ chứa email, ngày sinh, địa chỉ không?
+**Q3.** When merely signaling that user 42's profile changed, should you broadcast the full profile with email, birth date, and address?
 
-**Đáp án:** Thường không. Payload `entity/id/version/action=invalidate` nhỏ hơn, giảm rủi ro lộ dữ liệu và cho subscriber refetch qua nguồn có phân quyền.
+**Answer:** Usually no. An `entity/id/version/action=invalidate` payload is smaller, limits data exposure, and lets subscribers refetch via authorized paths.
 
-**Câu 4.** Redis Cluster có nhiều node. `SPUBLISH` và `PUBLISH` giống nhau hoàn toàn không?
+**Q4.** Redis Cluster has multiple nodes. Are `SPUBLISH` and `PUBLISH` completely identical?
 
-**Đáp án:** Không. `SPUBLISH/SSUBSCRIBE` thuộc sharded Pub/Sub (Redis 7+) và dùng hash slot/channel shard để giới hạn phạm vi; global Pub/Sub dùng `PUBLISH/SUBSCRIBE`. Cả hai vẫn không tự replay.
+**Answer:** No. `SPUBLISH/SSUBSCRIBE` belong to sharded Pub/Sub (Redis 7+) and use hash slots/channel shards to narrow propagation; global Pub/Sub uses `PUBLISH/SUBSCRIBE`. Neither auto-replays missed messages.
 
-**Câu 5.** Subscriber vừa nhận invalidate v18 trong lúc một request đang fetch v17. Vì sao xóa cache ngay vẫn chưa đủ?
+**Q5.** A subscriber receives `invalidate v18` while a request is fetching `v17`. Why isn't evicting the cache immediately enough?
 
-**Đáp án:** Request có thể hoàn tất sau và ghi lại v17. Cần generation/fencing và so sánh version trước khi cache fill.
+**Answer:** The request may complete afterward and write `v17` back into cache. You need generation/fencing and version comparisons before populating cache.
 
-**Câu 6.** Vì sao không nên dùng thời điểm `publishedAt` làm version dữ liệu chính?
+**Q6.** Why shouldn't `publishedAt` be the primary data version?
 
-**Đáp án:** Đồng hồ các máy có thể lệch, thứ tự publish có thể khác thứ tự commit và replay có thể phát muộn. Version nên gắn với commit của entity ở nguồn.
+**Answer:** Host clocks drift, publish order can differ from commit order, and replays can arrive late. Versions should tie to entity commits at the source.
 
-**Câu 7.** Sự kiện `__keyevent@0__:expired` có bảo đảm phát đúng giây TTL bằng 0 và đến mọi subscriber không?
+**Q7.** Does `__keyevent@0__:expired` guarantee firing at the exact second TTL hits 0 and reaching every subscriber?
 
-**Đáp án:** Không. Redis phát event khi expiration được xử lý, và keyspace notification vẫn là Pub/Sub best effort. Không dùng làm scheduler/audit bảo đảm.
+**Answer:** No. Redis emits events when expiration runs, and keyspace notifications remain best-effort Pub/Sub. Never treat them as guaranteed schedulers or audit logs.
 
-**Câu 8.** `CLIENT TRACKING` có thể thay toàn bộ application Pub/Sub không?
+**Q8.** Can `CLIENT TRACKING` replace all application Pub/Sub?
 
-**Đáp án:** Không trong mọi trường hợp. Tracking phù hợp invalidation theo key Redis mà client cache; application Pub/Sub có thể chứa sự kiện domain và thay đổi từ DB ngoài. Cả hai cần thiết kế reconnect/resync khi correctness quan trọng.
+**Answer:** Not in all cases. Tracking suits invalidating cached Redis keys; application Pub/Sub carries domain events and updates from external DBs. Both still need reconnect/resync designs when correctness matters.
 
-**Câu 9.** Sau database commit, process chết trước `PUBLISH`. Dùng `MULTI/EXEC` trên Redis có bảo đảm event đến mọi client không?
+**Q9.** After a database commit, the process crashes before `PUBLISH`. Does Redis `MULTI/EXEC` guarantee events reach every client?
 
-**Đáp án:** Không. Transaction Redis không bao phủ commit ở DB khác và Pub/Sub không lưu event để replay. Khi cần không mất sự kiện, dùng outbox + log/broker bền vững.
+**Answer:** No. Redis transactions cannot span external DB commits, and Pub/Sub stores no events for replay. When zero event loss is required, use outbox + durable log/broker.
 
-**Câu 10.** Nếu subscriber cache local có version 23 và nhận thông báo invalidate v22, phải ghi lại bản v22 không?
+**Q10.** If a subscriber's local cache holds version 23 and receives an `invalidate v22` notice, should it overwrite with v22?
 
-**Đáp án:** Không. Cache hiện tại đã mới hơn event; bỏ qua hoặc giữ nguyên. Với push replacement, bắt buộc không ghi đè phiên bản mới bằng bản cũ.
+**Answer:** No. The cache is already newer than the event; ignore or leave it intact. For push replacements, never overwrite newer versions with older payloads.
 
-**Câu 11.** Một channel gửi 100 message/s, payload 2 KB, 500 subscriber. Tại sao không nên publish toàn bộ document?
+**Q11.** A channel sends 100 messages/s, 2 KB payloads, to 500 subscribers. Why shouldn't you publish entire documents?
 
-**Đáp án:** Fan-out có thể tương đương khoảng 100 MB/s payload theo phép tính minh họa, chưa tính overhead; subscriber và network phải gánh bản dữ liệu lớn. Invalidation nhỏ thường hiệu quả hơn.
+**Answer:** Fan-out equals about 100 MB/s of payload per the illustrative math before overhead; subscribers and networks bear heavy loads. Compact invalidations are usually far more efficient.
 
-**Câu 12.** Yêu cầu “mọi giao dịch thanh toán đều phải có consumer xử lý và ACK” nên dùng Pub/Sub thuần không?
+**Q12.** Should "every payment transaction must be processed and ACKed by a consumer" use plain Pub/Sub?
 
-**Đáp án:** Không. Redis Streams với consumer groups và retention thích hợp, hoặc broker bền vững cùng outbox/idempotency, phù hợp hơn Pub/Sub at-most-once.
+**Answer:** No. Redis Streams with consumer groups and proper retention, or a durable broker with outbox/idempotency, suits far better than at-most-once Pub/Sub.
 
-## 22. Checklist thiết kế production
+## 22. Production design checklist
 
-Trước khi đưa cơ chế đồng bộ khách hàng vào production, hãy xác nhận:
+Before shipping client synchronization to production, verify:
 
-1. **Nguồn chính:** dữ liệu thật nằm ở đâu và subscriber refetch từ đâu sau khi bỏ sót?
-2. **Ngữ nghĩa:** sự kiện chỉ là invalidate hint hay công việc bắt buộc xử lý?
-3. **Payload:** có `entity`, `id`, `version`, `action`, `schemaVersion` và kích thước giới hạn?
-4. **Bảo mật:** channel/ACL/tenant đúng, không phát dữ liệu nhạy cảm cho subscriber không liên quan?
-5. **Thứ tự:** version gắn với commit và được so sánh khi event đến muộn?
-6. **Đồng thời:** request fetch cũ không thể cache fill sau invalidate mà không qua kiểm tra generation?
-7. **Write/publish:** đã xác định khoảng trống giữa DB commit và PUBLISH? Cần outbox không?
-8. **Kết nối:** subscriber dùng connection riêng, xử lý reconnect/resubscribe có xác nhận?
-9. **Resync:** sau offline/queue overflow có clear cache, check version hoặc replay log không?
-10. **TTL:** local cache có expiry hữu hạn và jitter hoặc read-through phù hợp?
-11. **Thác tải:** đã có single-flight, debounce, bounded refresh và rate limit?
-12. **Keyspace events:** nếu bật, đã cấu hình đúng sự kiện, DB và hiểu không bảo đảm delivery?
-13. **CLIENT TRACKING:** nếu dùng, driver có nhận invalidation RESP2/RESP3 và xử lý NOLOOP không?
-14. **Cluster:** global/sharded Pub/Sub được chọn đúng topology; Redis 7+ nếu dùng sharded?
-15. **Java:** callback nhanh, queue hữu hạn, có xử lý overflow và không block I/O thread?
-16. **Browser:** HTTP/WebSocket/SSE có phân quyền và tự refetch sau reconnect/visibility change?
-17. **Observability:** có metric reconnect, queue drop, resync duration, stale reads và cache version lag?
-18. **Test:** đã mô phỏng disconnect, publish 0 subscriber, duplicate/out-of-order và fetch-in-flight?
-19. **Durability:** nếu phải nhận mọi event, đã dùng Streams/outbox/broker bền vững và ACK/idempotency?
-20. **Vận hành:** có kế hoạch rollback khi phiên bản schema event hoặc driver Redis thay đổi?
+1. **Primary source:** where does authoritative data live, and where do subscribers refetch after gaps?
+2. **Semantics:** are events droppable invalidation hints or mandatory work items?
+3. **Payload:** includes `entity`, `id`, `version`, `action`, `schemaVersion`, and bounded byte size?
+4. **Security:** proper channels/ACLs/tenant rules, no sensitive data sent to unrelated subscribers?
+5. **Ordering:** versions tied to commits and compared on late arrivals?
+6. **Concurrency:** slow stale fetches cannot populate cache post-invalidation without generation checks?
+7. **Write/publish:** assessed the gap between DB commit and PUBLISH? Is an outbox needed?
+8. **Connections:** subscriber uses a dedicated connection with confirmed reconnect/resubscribe?
+9. **Resync:** after offline gaps or queue overflows, do you clear cache, check versions, or replay a log?
+10. **TTL:** do local caches have finite TTLs with jitter or read-through safeguards?
+11. **Thundering herds:** implemented single-flight, debouncing, bounded refreshes, and rate limits?
+12. **Keyspace events:** if enabled, configured exact event flags, DBs, and accounted for best-effort delivery?
+13. **CLIENT TRACKING:** if used, does the driver handle RESP2/RESP3 invalidations and `NOLOOP`?
+14. **Cluster:** selected global vs. sharded Pub/Sub properly for topology; Redis 7+ for sharded?
+15. **Java:** fast callbacks, bounded queues, overflow handling, never blocking I/O threads?
+16. **Browser:** HTTP/WebSocket/SSE enforce authorization and refetch on reconnect/visibility change?
+17. **Observability:** metrics for reconnects, queue drops, resync durations, stale reads, and cache version lag?
+18. **Tests:** simulated disconnects, 0-subscriber publishes, duplicates/out-of-order, and in-flight fetches?
+19. **Durability:** if every event must arrive, used Streams/outbox/durable broker with ACK/idempotency?
+20. **Operations:** rollback plan when event schemas or Redis drivers change?
 
-## 23. Ghi nhớ
+## 23. Key takeaways
 
-- **Redis Pub/Sub là cơ chế phát tín hiệu nhanh, không phải lịch sử sự kiện bền vững.** Subscriber offline bỏ lỡ message và reconnect không tự replay.
-- **`PUBLISH` return count không phải ACK xử lý nghiệp vụ**. Subscriber nhận được message vẫn có thể lỗi trước khi áp dụng.
-- **Thông báo invalidation thường nên mang ID + version thay vì toàn bộ document**, giảm băng thông, rủi ro dữ liệu nhạy cảm và lỗi merge.
-- **Version phải gắn với commit dữ liệu** và được so sánh khi message đến muộn; timestamp không thay thế version đáng tin cậy.
-- **Race giữa fetch cũ và invalidation mới** cần generation/epoch hoặc kiểm tra có điều kiện trước khi cache fill.
-- **Reconnect phải có resync**, TTL fallback, full clear hoặc replay từ log; không chỉ subscribe lại rồi tiếp tục tin cache cũ.
-- **Keyspace notifications cũng best effort**; sự kiện `expired` không phải bộ hẹn giờ có giao nhận chắc chắn.
-- **`CLIENT TRACKING`** là invalidation do Redis hỗ trợ theo key, khác thông báo domain do ứng dụng phát qua Pub/Sub.
-- **Redis Streams/consumer group/outbox** phù hợp hơn nếu không được bỏ sót công việc hoặc cần ACK/replay.
-- **Sharded Pub/Sub trong Redis 7+** giới hạn phạm vi phát theo slot, nhưng không nâng ngữ nghĩa giao nhận thành durable.
-- **Java subscriber phải có connection và lifecycle riêng**, callback không block, queue hữu hạn và cơ chế xử lý overflow.
-- **Một thông báo là tín hiệu để kiểm tra/đồng bộ**, không phải bằng chứng mọi client đã có dữ liệu mới.
+- **Redis Pub/Sub is a fast signaling mechanism, not a durable event history.** Offline subscribers miss messages and reconnects do not auto-replay.
+- **`PUBLISH` return counts are not business processing ACKs.** Subscribers receiving messages can still fail before applying them.
+- **Invalidation notifications should usually carry ID + version rather than full documents**, reducing bandwidth, sensitive-data exposure, and merge bugs.
+- **Versions must tie to data commits** and be compared on delayed arrivals; timestamps cannot replace reliable versions.
+- **Races between slow stale fetches and fresh invalidations** require generations/epochs or conditional checks before populating caches.
+- **Reconnects require resynchronization**—TTL fallbacks, full clears, or log replays—never just re-subscribing and trusting old caches.
+- **Keyspace notifications are also best effort**; `expired` events are not guaranteed-delivery timers.
+- **`CLIENT TRACKING`** is Redis-assisted per-key invalidation, distinct from application-published domain events over Pub/Sub.
+- **Redis Streams/consumer groups/outboxes** fit whenever work must not be dropped or requires ACKs/replay.
+- **Sharded Pub/Sub in Redis 7+** narrows broadcast scope by slot without making delivery durable.
+- **Java subscribers need dedicated connections and lifecycles**, non-blocking callbacks, bounded queues, and overflow handling.
+- **A notification is a prompt to check/sync**, never proof every client holds fresh data.
 
-Thiết kế tốt dùng Pub/Sub để tăng tốc hội tụ dữ liệu giữa các máy khách, nhưng **tính đúng đắn lâu dài phải dựa vào nguồn dữ liệu có version, đường tái đồng bộ, bảo vệ race condition và cơ chế giao nhận bền vững khi nghiệp vụ yêu cầu**.
+Sound designs use Pub/Sub to accelerate client data convergence, while **long-term correctness relies on versioned data sources, resync paths, race-condition guards, and durable delivery mechanisms where business rules demand them**.
 
-### Tài liệu Redis tham khảo
+### Redis reference documentation
 
 - [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/)
 - [Redis keyspace notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/)
 - [Redis client-side caching](https://redis.io/docs/latest/develop/reference/client-side-caching/)
 - [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/)
 - [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
-

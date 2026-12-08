@@ -1,31 +1,31 @@
-﻿# Sắp xếp và chọn tài nguyên bằng sort, first và last
+﻿# Sorting and Selecting Resources with `sort`, `first`, and `last`
 
-## Mục tiêu
+## Objectives
 
-Apache Ant có thể làm việc với các tập tài nguyên thay vì chỉ với từng tệp riêng lẻ. Một tập tài nguyên có thể đến từ FileSet, DirSet, Path hoặc một resource collection khác. Khi cần lấy tài nguyên theo thứ tự nhất định, Ant cung cấp các resource collection để sắp xếp và chọn một phần của tập hợp.
+Apache Ant can work with collections of resources rather than only with individual files. A resource collection can come from a FileSet, DirSet, Path, or another resource collection. When you need to obtain resources in a specific order, Ant provides resource collections to sort and select a portion of a collection.
 
-Ba kiểu cần phân biệt là:
+The three types to distinguish are:
 
-- **sort** tạo một resource collection mới với các tài nguyên được sắp xếp theo comparator.
-- **first** chọn một số tài nguyên ở đầu collection.
-- **last** chọn một số tài nguyên ở cuối collection.
+- **sort** creates a new resource collection with resources ordered by a comparator.
+- **first** selects a number of resources from the beginning of a collection.
+- **last** selects a number of resources from the end of a collection.
 
-Chúng có thể kết hợp với nhau. Ví dụ, muốn lấy tệp JAR có tên đứng đầu theo thứ tự chữ cái, hãy sắp xếp danh sách JAR theo tên rồi chọn phần tử đầu. Muốn lấy tệp được sửa đổi gần đây nhất, hãy sắp xếp theo ngày sửa đổi rồi chọn phần tử cuối.
+They can be combined together. For example, to get the JAR file whose name comes first alphabetically, sort the JAR list by name and then select the first element. To get the most recently modified file, sort by modification date and then select the last element.
 
-Điều quan trọng là **first và last không tự sắp xếp tài nguyên**. Chúng chọn dựa trên thứ tự hiện có của collection đầu vào. Nếu kết quả cần có ý nghĩa như “tên nhỏ nhất”, “tệp cũ nhất” hoặc “tệp mới nhất”, hãy đặt sort trước first hoặc last.
+Crucially, **first and last do not sort resources on their own**. They select based on the existing order of the input collection. If the result needs to mean "smallest name", "oldest file", or "newest file", place `sort` inside `first` or `last`.
 
-## 1. Resource collection trong Ant
+## 1. Resource Collections in Ant
 
-Resource collection là một tập hợp các tài nguyên mà task có thể xử lý. Tài nguyên có thể là tệp, thư mục hoặc các loại resource khác được Ant hỗ trợ.
+A resource collection is a set of resources that a task can process. A resource can be a file, a directory, or another resource type supported by Ant.
 
-Một số nguồn thường gặp:
+Some common sources:
 
-- FileSet chọn các tệp từ cây thư mục.
-- DirSet chọn các thư mục từ cây thư mục.
-- Path kết hợp nhiều phần tử đường dẫn, FileSet, DirSet hoặc collection phù hợp.
-- Các resource collection như sort, first và last biến đổi hoặc lọc tập hợp đầu vào.
+- FileSet selects files from a directory tree.
+- DirSet selects directories from a directory tree.
+- Path combines multiple path elements, FileSets, DirSets, or compatible collections.
+- Resource collections such as `sort`, `first`, and `last` transform or filter an input set.
 
-Ví dụ, FileSet lấy tất cả tệp JAR ở thư mục lib:
+For example, a FileSet taking all JAR files in the `lib` directory:
 
 ~~~xml
 <fileset id="all.jars" dir="lib">
@@ -33,7 +33,7 @@ Ví dụ, FileSet lấy tất cả tệp JAR ở thư mục lib:
 </fileset>
 ~~~
 
-FileSet này là nguồn tài nguyên. Ta có thể đặt nó trong Path để tái sử dụng:
+This FileSet is a resource source. We can place it inside a Path for reuse:
 
 ~~~xml
 <path id="library.path">
@@ -41,13 +41,13 @@ FileSet này là nguồn tài nguyên. Ta có thể đặt nó trong Path để 
 </path>
 ~~~
 
-Sau đó, một resource collection khác có thể nhận Path này làm đầu vào. Việc sắp xếp hay chọn tài nguyên không thay đổi các tệp trên đĩa; nó chỉ tạo ra một tập kết quả được tổ chức theo quy tắc đã khai báo.
+Then, another resource collection can take this Path as input. Sorting or selecting resources does not alter the files on disk; it only produces a result set organized according to the declared rules.
 
-## 2. sort: sắp xếp tài nguyên
+## 2. `sort`: Sorting Resources
 
-### 2.1. Cấu trúc cơ bản
+### 2.1. Basic Structure
 
-sort nhận một resource collection và một comparator để quyết định thứ tự:
+`sort` takes a resource collection and a comparator to determine ordering:
 
 ~~~xml
 <sort>
@@ -58,13 +58,13 @@ sort nhận một resource collection và một comparator để quyết định
 </sort>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- FileSet cung cấp các tệp JAR cần sắp xếp.
-- name là comparator so sánh theo tên tài nguyên.
-- sort trả về collection đã được sắp xếp theo comparator đó.
+- FileSet supplies the JAR files to sort.
+- `name` is the comparator comparing by resource name.
+- `sort` returns the collection ordered by that comparator.
 
-Có thể đặt sort trong một Path để dùng ở nhiều task:
+You can place `sort` inside a Path for use across multiple tasks:
 
 ~~~xml
 <path id="sorted.libraries">
@@ -77,23 +77,23 @@ Có thể đặt sort trong một Path để dùng ở nhiều task:
 </path>
 ~~~
 
-Path này chứa các tài nguyên theo thứ tự do sort tạo ra. Task nhận Path có thể xử lý chúng theo thứ tự đó.
+This Path contains the resources in the order produced by `sort`. A task receiving the Path can process them in that order.
 
-### 2.2. Comparator là gì?
+### 2.2. What Is a Comparator?
 
-Comparator là quy tắc so sánh hai tài nguyên. Nó quyết định tài nguyên nào đứng trước và tài nguyên nào đứng sau trong kết quả sort.
+A comparator is a rule for comparing two resources. It determines which resource comes before and which comes after in the `sort` result.
 
-Một số comparator thường dùng:
+Some commonly used comparators:
 
-| Comparator | Tiêu chí sắp xếp | Trường hợp sử dụng |
+| Comparator | Sort Criterion | Use Case |
 |---|---|---|
-| name | Tên tài nguyên | Sắp xếp tệp theo tên |
-| date | Thời điểm sửa đổi gần nhất | Tìm tệp cũ nhất hoặc mới nhất |
-| size | Kích thước tài nguyên | Xếp tệp từ nhỏ đến lớn hoặc ngược lại qua thứ tự đảo |
-| exists | Trạng thái tồn tại của tài nguyên | Nhóm tài nguyên tồn tại và không tồn tại |
-| type | Loại tài nguyên | Phân loại tệp và thư mục |
+| name | Resource name | Sorting files by name |
+| date | Last modification timestamp | Finding the oldest or newest file |
+| size | Resource size | Ordering files from smallest to largest or vice versa via reversed order |
+| exists | Existence status of the resource | Grouping existing and non-existing resources |
+| type | Resource type | Separating files and directories |
 
-Comparator được khai báo lồng trong sort. Ví dụ, sắp xếp tệp cấu hình theo tên:
+The comparator is declared nested inside `sort`. For example, sorting configuration files by name:
 
 ~~~xml
 <sort>
@@ -104,7 +104,7 @@ Comparator được khai báo lồng trong sort. Ví dụ, sắp xếp tệp c�
 </sort>
 ~~~
 
-Hoặc sắp xếp các tài nguyên theo ngày sửa đổi:
+Or sorting resources by modification date:
 
 ~~~xml
 <sort>
@@ -115,11 +115,11 @@ Hoặc sắp xếp các tài nguyên theo ngày sửa đổi:
 </sort>
 ~~~
 
-Khi dùng date, thứ tự được so sánh dựa trên thời điểm sửa đổi của tài nguyên. Kết hợp với first hoặc last sẽ giúp chọn tệp cũ nhất hoặc mới nhất.
+When using `date`, the order is compared based on the resource's modification time. Combining it with `first` or `last` helps select the oldest or newest file.
 
-### 2.3. Sắp xếp theo tên
+### 2.3. Sorting by Name
 
-Comparator name hữu ích khi cần kết quả có thứ tự dễ dự đoán:
+The `name` comparator is useful when you need a predictable order:
 
 ~~~xml
 <sort>
@@ -130,7 +130,7 @@ Comparator name hữu ích khi cần kết quả có thứ tự dễ dự đoán
 </sort>
 ~~~
 
-Giả sử thư mục lib có:
+Suppose the `lib` directory contains:
 
 ~~~text
 zeta.jar
@@ -138,7 +138,7 @@ alpha.jar
 core.jar
 ~~~
 
-Kết quả theo thứ tự tên tăng dần sẽ là:
+The result in ascending name order will be:
 
 ~~~text
 alpha.jar
@@ -146,11 +146,11 @@ core.jar
 zeta.jar
 ~~~
 
-Sort chỉ thay đổi thứ tự trong collection trả về. Nó không đổi tên tệp, không di chuyển tệp và không sắp xếp lại thư mục vật lý trên ổ đĩa.
+`sort` only changes the order in the returned collection. It does not rename files, move files, or rearrange physical directories on disk.
 
-### 2.4. Sắp xếp theo ngày sửa đổi
+### 2.4. Sorting by Modification Date
 
-Comparator date dùng thời điểm sửa đổi của tài nguyên:
+The `date` comparator uses the modification timestamp of a resource:
 
 ~~~xml
 <sort>
@@ -161,26 +161,26 @@ Comparator date dùng thời điểm sửa đổi của tài nguyên:
 </sort>
 ~~~
 
-Với thứ tự thời gian tăng dần, tệp cũ hơn đứng trước và tệp mới hơn đứng sau. Vì vậy:
+In ascending chronological order, older files come first and newer files come later. Therefore:
 
-- first sau sort date chọn tệp cũ nhất.
-- last sau sort date chọn tệp mới nhất.
+- `first` after `sort` `date` selects the oldest file.
+- `last` after `sort` `date` selects the newest file.
 
-Ví dụ, nếu các tệp có thời điểm sửa đổi như sau:
+For example, if the files have the following modification times:
 
-| Tệp | Thời điểm sửa đổi |
+| File | Modification Time |
 |---|---|
 | app-1.0.zip | 08:00 |
 | app-1.1.zip | 10:30 |
 | app-1.2.zip | 14:15 |
 
-Sau khi sắp xếp theo date, thứ tự là 1.0, 1.1, 1.2. Chọn last sẽ lấy app-1.2.zip.
+After sorting by `date`, the order is `1.0`, `1.1`, `1.2`. Selecting `last` retrieves `app-1.2.zip`.
 
-Ngày sửa đổi là metadata của hệ thống tệp. Nó không nhất thiết phản ánh phiên bản phần mềm hoặc thời điểm phát hành theo quy ước nghiệp vụ. Nếu cần chọn phiên bản lớn nhất theo số phiên bản, hãy dùng quy tắc so sánh phù hợp với định dạng phiên bản thay vì mặc định coi tên hoặc ngày sửa đổi là phiên bản.
+Modification date is filesystem metadata. It does not necessarily reflect the software version or release time according to business conventions. If you need to select the highest version by version number, use a comparison rule suited to the version format rather than assuming filename or modification date equals version.
 
-### 2.5. Sắp xếp theo kích thước
+### 2.5. Sorting by Size
 
-Comparator size so sánh kích thước tài nguyên. Ví dụ:
+The `size` comparator compares resource sizes. Example:
 
 ~~~xml
 <sort>
@@ -191,13 +191,13 @@ Comparator size so sánh kích thước tài nguyên. Ví dụ:
 </sort>
 ~~~
 
-Sau sort size, các tài nguyên được xếp theo kích thước. Kết hợp first để lấy tài nguyên nhỏ nhất, hoặc last để lấy tài nguyên lớn nhất.
+After sorting by `size`, resources are ordered by size. Combine with `first` to get the smallest resource, or `last` to get the largest resource.
 
-Nếu nhiều tệp có cùng kích thước, comparator này không tự tạo ra một tiêu chí nghiệp vụ phụ như tên phiên bản. Khi kết quả cần ổn định giữa những tài nguyên đồng hạng, hãy xác định tiêu chí phụ rõ ràng và kiểm tra cách comparator của phiên bản Ant đang dùng xử lý trường hợp bằng nhau.
+If multiple files have the same size, this comparator does not automatically introduce a secondary business criterion like version name. When results need to be stable among tied resources, define a clear secondary criterion and check how the comparator in your Ant version handles ties.
 
-### 2.6. sort không thay đổi nguồn đầu vào
+### 2.6. `sort` Does Not Modify the Input Source
 
-Có thể tái sử dụng cùng một nguồn để tạo các thứ tự khác nhau:
+You can reuse the same source to create different orderings:
 
 ~~~xml
 <path id="all.libraries">
@@ -221,13 +221,13 @@ Có thể tái sử dụng cùng một nguồn để tạo các thứ tự khác
 </path>
 ~~~
 
-Hai Path kết quả áp dụng hai comparator khác nhau lên cùng nguồn. Khai báo này không sửa FileSet hoặc thay đổi tệp JAR trên đĩa.
+The two resulting Paths apply two different comparators to the same source. This declaration does not modify the FileSet or change the JAR files on disk.
 
-## 3. first: chọn tài nguyên ở đầu collection
+## 3. `first`: Selecting Resources from the Start of a Collection
 
-### 3.1. Cấu trúc cơ bản
+### 3.1. Basic Structure
 
-first lấy tài nguyên ở đầu collection đầu vào. Thuộc tính count quy định số lượng tài nguyên cần lấy:
+`first` takes resources from the beginning of an input collection. The `count` attribute specifies how many resources to take:
 
 ~~~xml
 <first count="1">
@@ -237,9 +237,9 @@ first lấy tài nguyên ở đầu collection đầu vào. Thuộc tính count 
 </first>
 ~~~
 
-Ví dụ này chọn một tài nguyên đầu tiên từ FileSet. Nếu không chỉ định thứ tự trước đó, “đầu tiên” chỉ có nghĩa là phần tử đầu trong thứ tự collection cung cấp; không thể suy ra nó là tệp có tên nhỏ nhất hoặc tệp mới nhất.
+This example selects the first resource from the FileSet. Without specifying a prior order, "first" simply means the first element in the order supplied by the collection; you cannot infer that it is the file with the smallest name or the newest file.
 
-Để chọn tệp có tên đứng đầu theo thứ tự chữ cái, kết hợp first với sort:
+To select the file whose name comes first alphabetically, combine `first` with `sort`:
 
 ~~~xml
 <first count="1">
@@ -252,15 +252,15 @@ Ví dụ này chọn một tài nguyên đầu tiên từ FileSet. Nếu không 
 </first>
 ~~~
 
-Trình tự xử lý là:
+The processing sequence is:
 
-1. FileSet thu thập các tệp JAR.
-2. sort sắp xếp chúng theo tên.
-3. first lấy một tài nguyên đầu tiên của kết quả đã sắp xếp.
+1. FileSet collects the JAR files.
+2. `sort` orders them by name.
+3. `first` takes the first resource from the sorted result.
 
-### 3.2. Chọn nhiều tài nguyên đầu tiên
+### 3.2. Selecting Multiple Leading Resources
 
-count có thể lớn hơn một để lấy một nhóm phần tử ở đầu collection:
+`count` can be greater than one to take a group of elements from the start of the collection:
 
 ~~~xml
 <first count="3">
@@ -273,15 +273,15 @@ count có thể lớn hơn một để lấy một nhóm phần tử ở đầu 
 </first>
 ~~~
 
-Ví dụ lấy ba tài nguyên đầu tiên sau khi sắp xếp theo tên. Nó hữu ích khi cần xử lý một số lượng giới hạn tài nguyên theo thứ tự đã xác định.
+This example takes the first three resources after sorting by name. It is useful when you need to process a limited number of resources in a defined order.
 
-Nếu collection có ít tài nguyên hơn count, kết quả chỉ có những tài nguyên hiện có. first không tự tạo thêm phần tử để đủ số lượng yêu cầu.
+If the collection has fewer resources than `count`, the result contains only the available resources. `first` does not synthesize extra elements to meet the requested count.
 
-## 4. last: chọn tài nguyên ở cuối collection
+## 4. `last`: Selecting Resources from the End of a Collection
 
-### 4.1. Cấu trúc cơ bản
+### 4.1. Basic Structure
 
-last lấy tài nguyên ở cuối collection đầu vào:
+`last` takes resources from the end of an input collection:
 
 ~~~xml
 <last count="1">
@@ -291,9 +291,9 @@ last lấy tài nguyên ở cuối collection đầu vào:
 </last>
 ~~~
 
-Tương tự first, last không tự sắp xếp. Nếu nguồn đầu vào không được sắp xếp theo tiêu chí cụ thể, phần tử cuối chỉ là phần tử cuối trong thứ tự mà nguồn cung cấp.
+Like `first`, `last` does not sort on its own. If the input source is not sorted by a specific criterion, the last element is merely the last element in the order supplied by the source.
 
-Để chọn tên tệp đứng cuối theo thứ tự chữ cái, đặt last sau sort name:
+To select the filename that comes last alphabetically, place `last` around `sort` `name`:
 
 ~~~xml
 <last count="1">
@@ -306,9 +306,9 @@ Tương tự first, last không tự sắp xếp. Nếu nguồn đầu vào khô
 </last>
 ~~~
 
-### 4.2. Chọn tệp được sửa đổi gần đây nhất
+### 4.2. Selecting the Most Recently Modified File
 
-Một trường hợp sử dụng phổ biến là lấy bản archive mới nhất theo thời gian sửa đổi:
+A common use case is retrieving the latest archive by modification time:
 
 ~~~xml
 <last count="1">
@@ -321,11 +321,11 @@ Một trường hợp sử dụng phổ biến là lấy bản archive mới nh�
 </last>
 ~~~
 
-sort date đặt tài nguyên cũ hơn trước và mới hơn sau; last chọn phần tử ở cuối, tức tài nguyên có thời điểm sửa đổi mới nhất trong tập đã quét.
+`sort` `date` places older resources first and newer ones later; `last` selects the element at the end, i.e., the resource with the newest modification time in the scanned set.
 
-Ngược lại, nếu muốn tệp cũ nhất, dùng first với cùng comparator date.
+Conversely, if you want the oldest file, use `first` with the same `date` comparator.
 
-### 4.3. Chọn nhiều tài nguyên cuối cùng
+### 4.3. Selecting Multiple Trailing Resources
 
 ~~~xml
 <last count="3">
@@ -338,15 +338,15 @@ Ngược lại, nếu muốn tệp cũ nhất, dùng first với cùng comparato
 </last>
 ~~~
 
-Cấu hình này lấy ba tài nguyên nằm cuối collection đã sắp xếp theo ngày sửa đổi. Nó phù hợp khi muốn xử lý một nhóm archive gần đây nhất, chẳng hạn sao lưu hoặc báo cáo một số bản build gần nhất.
+This configuration takes the last three resources in the collection sorted by modification date. It is suitable when you want to process a group of the most recent archives, such as backing up or reporting on several recent builds.
 
-Hãy phân biệt việc chọn “ba tệp mới nhất theo ngày sửa đổi” với “ba phiên bản có số phiên bản cao nhất”. Hai khái niệm chỉ trùng nhau nếu quy trình đặt tên và cập nhật metadata bảo đảm điều đó.
+Distinguish between selecting "the three newest files by modification date" and "the three releases with the highest version numbers". The two concepts coincide only if your naming and metadata update process guarantees it.
 
-## 5. Kết hợp sort, first và last
+## 5. Combining `sort`, `first`, and `last`
 
-### 5.1. Sắp xếp trước, chọn sau
+### 5.1. Sort First, Select After
 
-Một quy trình thường gặp có dạng:
+A common pattern has the form:
 
 ~~~xml
 <first count="1">
@@ -359,32 +359,32 @@ Một quy trình thường gặp có dạng:
 </first>
 ~~~
 
-Có thể đọc cấu trúc từ trong ra ngoài:
+You can read the structure from the inside out:
 
-- FileSet xác định nguồn tài nguyên.
-- sort quy định thứ tự.
-- first hoặc last lấy một phần từ collection đã sắp xếp.
+- FileSet defines the resource source.
+- `sort` defines the order.
+- `first` or `last` takes a portion from the sorted collection.
 
-Thứ tự lồng nhau rất quan trọng. Nếu đặt first bên ngoài sort như ví dụ, Ant sắp xếp toàn bộ nguồn rồi mới chọn phần tử đầu. Nếu chọn trước rồi mới sắp xếp, kết quả chỉ là sắp xếp một tập con đã được chọn theo thứ tự đầu vào; hai quy trình không tương đương.
+Nesting order is critical. Placing `first` outside `sort` as in the example causes Ant to sort the entire source and then select the first element. Selecting first and sorting afterward only sorts a subset already chosen in input order; the two workflows are not equivalent.
 
-### 5.2. So sánh các yêu cầu thường gặp
+### 5.2. Comparing Common Requirements
 
-| Yêu cầu | Cấu trúc |
+| Requirement | Structure |
 |---|---|
-| Tệp có tên nhỏ nhất | first + sort + name |
-| Tệp có tên lớn nhất | last + sort + name |
-| Tệp cũ nhất | first + sort + date |
-| Tệp mới nhất | last + sort + date |
-| Tệp nhỏ nhất | first + sort + size |
-| Tệp lớn nhất | last + sort + size |
-| Ba tệp có tên đầu tiên | first count="3" + sort + name |
-| Ba tệp được sửa đổi gần đây nhất | last count="3" + sort + date |
+| File with smallest name | first + sort + name |
+| File with largest name | last + sort + name |
+| Oldest file | first + sort + date |
+| Newest file | last + sort + date |
+| Smallest file | first + sort + size |
+| Largest file | last + sort + size |
+| First three files by name | first count="3" + sort + name |
+| Three most recently modified files | last count="3" + sort + date |
 
-Các cụm “nhỏ nhất” và “lớn nhất” trong bảng nói về thứ tự của comparator tương ứng. Với date, đó là thời điểm sửa đổi; với size, đó là kích thước; với name, đó là phép so sánh tên.
+The terms "smallest" and "largest" in the table refer to the order of the corresponding comparator. For `date`, it is modification time; for `size`, it is size; for `name`, it is name comparison.
 
-### 5.3. Kết hợp với Path để tái sử dụng
+### 5.3. Combining with Path for Reuse
 
-Có thể đặt các collection thành Path có ID rồi tham chiếu lại:
+You can assign collections to Paths with IDs and reference them later:
 
 ~~~xml
 <project name="resource-selection" default="inspect" basedir=".">
@@ -423,23 +423,23 @@ Có thể đặt các collection thành Path có ID rồi tham chiếu lại:
 </project>
 ~~~
 
-Ở đây:
+Here:
 
-1. all.archives là nguồn ban đầu.
-2. archives.by.date là nguồn đã sắp xếp theo thời gian sửa đổi.
-3. newest.archive chọn phần tử cuối.
-4. oldest.archive chọn phần tử đầu.
-5. target inspect chuyển kết quả thành chuỗi để hiển thị trong log.
+1. `all.archives` is the initial source.
+2. `archives.by.date` is the source sorted by modification time.
+3. `newest.archive` selects the last element.
+4. `oldest.archive` selects the first element.
+5. The `inspect` target converts the results to strings for display in the log.
 
-Việc đặt collection vào Path có ID giúp tránh lặp lại cùng một FileSet ở nhiều nơi, đồng thời làm rõ nguồn nào được sắp xếp và nguồn nào được chọn.
+Placing collections in Paths with IDs avoids repeating the same FileSet in multiple places, while clarifying which source is sorted and which is selected.
 
-## 6. Dùng kết quả trong task
+## 6. Using Results in Tasks
 
-Resource collection không chỉ dùng để in danh sách. Nhiều task Ant chấp nhận resource collection lồng bên trong và có thể xử lý trực tiếp kết quả sort, first hoặc last.
+Resource collections are not only for printing lists. Many Ant tasks accept nested resource collections and can directly process the results of `sort`, `first`, or `last`.
 
-### 6.1. Sao chép một tệp được chọn
+### 6.1. Copying a Selected File
 
-Ví dụ sao chép JAR có tên đứng đầu:
+Example copying the JAR whose name comes first:
 
 ~~~xml
 <target name="copy-first-library">
@@ -456,9 +456,9 @@ Ví dụ sao chép JAR có tên đứng đầu:
 </target>
 ~~~
 
-Task copy nhận một resource collection chỉ chứa tài nguyên đã được chọn. Việc sao chép chỉ diễn ra khi target chạy; first và sort không tự di chuyển hoặc thay đổi tệp nguồn.
+The `copy` task receives a resource collection containing only the selected resource. Copying happens only when the target runs; `first` and `sort` do not move or alter source files on their own.
 
-### 6.2. Sao chép archive mới nhất
+### 6.2. Copying the Latest Archive
 
 ~~~xml
 <target name="copy-latest-release">
@@ -475,11 +475,11 @@ Task copy nhận một resource collection chỉ chứa tài nguyên đã đư�
 </target>
 ~~~
 
-Ví dụ này chọn một archive có thời điểm sửa đổi mới nhất rồi giao cho copy. Nếu thư mục releases không có tệp ZIP nào, collection kết quả rỗng và không có tệp nào được sao chép. Nếu quy trình yêu cầu phải có ít nhất một archive, cần bổ sung bước kiểm tra sự tồn tại trước khi copy.
+This example selects the archive with the latest modification time and passes it to `copy`. If the `releases` directory has no ZIP files, the resulting collection is empty and no files are copied. If the workflow requires at least one archive, add an existence check step before copying.
 
-### 6.3. Chọn một tài nguyên trong classpath
+### 6.3. Selecting a Resource in a Classpath
 
-Có thể đưa kết quả chọn vào Path:
+You can place the selection result into a Path:
 
 ~~~xml
 <path id="one.library">
@@ -494,63 +494,63 @@ Có thể đưa kết quả chọn vào Path:
 </path>
 ~~~
 
-Task biên dịch hoặc task khác có hỗ trợ thuộc tính classpath dạng Path có thể tham chiếu ID này. Cách làm hữu ích khi chỉ cần một phần tử từ một tập thư viện theo quy tắc đã định.
+A compilation task or another task supporting a Path classpath attribute can reference this ID. This is useful when only one element from a library set is needed according to a defined rule.
 
-Tuy nhiên, classpath của ứng dụng thường cần toàn bộ các thư viện phụ thuộc. Chỉ dùng first hoặc last khi yêu cầu thực sự là chọn một hoặc một nhóm nhỏ tài nguyên, không áp dụng như một cách rút gọn classpath tùy tiện.
+However, an application's classpath typically requires all dependent libraries. Only use `first` or `last` when the actual requirement is selecting one or a small subset of resources, not as a way to arbitrarily truncate a classpath.
 
-## 7. Xử lý thứ tự bằng nhau và tính ổn định
+## 7. Handling Ties and Stability
 
-### 7.1. Hai tài nguyên có cùng giá trị comparator
+### 7.1. Two Resources with the Same Comparator Value
 
-Nếu hai tệp có cùng tên so sánh, cùng thời điểm sửa đổi hoặc cùng kích thước, comparator đang dùng không phân biệt được chúng theo tiêu chí đó.
+If two files have the same comparison name, the same modification timestamp, or the same size, the comparator in use cannot distinguish between them on that criterion.
 
-Ví dụ, hai archive có thể cùng timestamp do được sao chép từ cùng một nguồn. Khi đó, chỉ sort date không đủ để thể hiện quy tắc chọn mang ý nghĩa nghiệp vụ.
+For example, two archives might share the same timestamp because they were copied from the same source. In that case, sorting by `date` alone is insufficient to express a meaningful business selection rule.
 
-Trước khi dùng last để lấy “tệp mới nhất”, hãy xác định:
+Before using `last` to get "the newest file", determine:
 
-- Timestamp có thực sự được cập nhật theo từng lần phát hành không?
-- Có khả năng hai tệp có cùng timestamp không?
-- Nếu bằng nhau, quy tắc chọn nào được chấp nhận?
+- Are timestamps genuinely updated for each release?
+- Is it possible for two files to have the same timestamp?
+- In case of a tie, which selection rule is acceptable?
 
-Nếu cần một kết quả duy nhất và có thể tái lập, hãy thiết kế thêm tiêu chí phân biệt phù hợp hoặc đặt tên tệp sao cho có thể sắp xếp theo quy ước nghiệp vụ.
+If a unique and reproducible result is required, design an additional distinguishing criterion or name files so they can be sorted according to business conventions.
 
-### 7.2. Không suy ra phiên bản từ tên một cách tùy tiện
+### 7.2. Do Not Arbitrarily Infer Versions from Names
 
-Sắp xếp tên thường là so sánh chuỗi, không phải so sánh số phiên bản theo quy tắc semantic versioning.
+Name sorting is typically string comparison, not numeric version comparison following semantic versioning rules.
 
-Ví dụ tên:
+Example names:
 
 ~~~text
 app-1.9.zip
 app-1.10.zip
 ~~~
 
-Thứ tự từ điển có thể không giống thứ tự phiên bản mà con người mong đợi. Vì vậy, sort name không phải lúc nào cũng chọn được bản phát hành mới nhất về mặt phiên bản.
+Lexicographical order may differ from the version order humans expect. Therefore, sorting by `name` does not always select the latest release by version.
 
-Nếu tên có số phiên bản, hãy dùng quy ước đặt tên có độ rộng cố định khi phù hợp, hoặc xây dựng bước xác định phiên bản chuyên biệt. Không coi kết quả sort name là phiên bản lớn nhất nếu chưa kiểm tra quy tắc so sánh.
+If names contain version numbers, use fixed-width naming conventions when appropriate, or build a dedicated version-determination step. Do not treat a `name` sort result as the highest version without checking the comparison rules.
 
-### 7.3. Không dựa vào thứ tự quét ngẫu nhiên
+### 7.3. Do Not Rely on Arbitrary Scan Order
 
-FileSet xác định những tệp nào khớp pattern, nhưng nếu yêu cầu nghiệp vụ phụ thuộc vào thứ tự, hãy dùng sort để chỉ rõ tiêu chí. Không nên dùng first hoặc last trực tiếp rồi giả định Ant luôn trả về cùng một tệp trên mọi môi trường.
+FileSet determines which files match a pattern, but if business requirements depend on order, use `sort` to explicitly state the criterion. Do not use `first` or `last` directly and assume Ant will always return the same file across all environments.
 
-Thứ tự có thể bị ảnh hưởng bởi cấu trúc thư mục, hệ thống tệp, cách tạo tài nguyên hoặc cách collection được xây dựng. Sắp xếp rõ ràng làm cho ý định của buildfile dễ hiểu và dễ kiểm tra hơn.
+Order can be affected by directory structure, filesystem, how resources are created, or how the collection is built. Explicit sorting makes the buildfile's intent easier to understand and verify.
 
-## 8. Các lỗi thường gặp
+## 8. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| first luôn lấy một tệp khác dự kiến | Nguồn chưa được sort theo tiêu chí mong muốn | Đặt sort bên trong first |
-| last không lấy tệp mới nhất | Collection chưa được sắp xếp theo date hoặc comparator không phản ánh thời điểm phát hành | Dùng sort date rồi last |
-| Không có kết quả | FileSet rỗng, pattern sai hoặc thư mục gốc không có tài nguyên phù hợp | Kiểm tra dir, include và exclude |
-| Kết quả thay đổi giữa các môi trường | Dựa vào thứ tự nguồn mà không sắp xếp rõ ràng | Chọn comparator tường minh |
-| Tệp có phiên bản cao hơn không được chọn | Sort name so sánh chuỗi, không so sánh phiên bản số | Dùng quy tắc phiên bản phù hợp |
-| Chỉ có một vài tệp được xử lý | count giới hạn số lượng được chọn | Kiểm tra giá trị count |
-| Sort không hoạt động như mong muốn | Comparator không phù hợp với loại tài nguyên hoặc dữ liệu | Chọn comparator đúng và kiểm tra metadata |
-| Task không nhận collection | Task hoặc thuộc tính đang dùng không hỗ trợ resource collection đó | Kiểm tra cách task nhận Path/resource collection trong phiên bản Ant đang dùng |
+| `first` always picks a different file than expected | Source has not been sorted by the desired criterion | Place `sort` inside `first` |
+| `last` does not pick the newest file | Collection is not sorted by `date` or comparator does not reflect release time | Use `sort` `date` then `last` |
+| No results | FileSet is empty, pattern is wrong, or root directory has no matching resources | Check `dir`, `include`, and `exclude` |
+| Results vary across environments | Relying on source order without explicit sorting | Choose an explicit comparator |
+| File with higher version is not selected | `name` sort compares strings, not numeric versions | Use an appropriate versioning rule |
+| Only a few files are processed | `count` limits the number selected | Check the `count` value |
+| Sort does not behave as expected | Comparator does not match the resource type or data | Choose the right comparator and check metadata |
+| Task does not accept collection | Task or attribute in use does not support that resource collection | Check how the task accepts Path/resource collections in your Ant version |
 
-### 8.1. Kiểm tra nguồn trước khi chọn
+### 8.1. Checking the Source Before Selecting
 
-Trước tiên, hãy xác nhận FileSet có tài nguyên:
+First, confirm that the FileSet has resources:
 
 ~~~xml
 <path id="all.jars">
@@ -565,11 +565,11 @@ Trước tiên, hãy xác nhận FileSet có tài nguyên:
 </target>
 ~~~
 
-Sau khi xác nhận nguồn không rỗng, mới thêm sort và first/last. Cách này giúp tách lỗi chọn tài nguyên khỏi lỗi cấu hình thư mục hoặc pattern.
+Only after confirming the source is non-empty should you add `sort` and `first`/`last`. This helps separate resource selection bugs from directory or pattern configuration errors.
 
-### 8.2. Kiểm tra số lượng sau khi chọn
+### 8.2. Checking the Count After Selecting
 
-Đặt count một cách tường minh để người đọc thấy rõ mục đích:
+Set `count` explicitly so readers clearly see the intent:
 
 ~~~xml
 <first count="1">
@@ -582,40 +582,40 @@ Sau khi xác nhận nguồn không rỗng, mới thêm sort và first/last. Các
 </first>
 ~~~
 
-Nếu cần ba tài nguyên, dùng count bằng ba. Đừng nhầm count là giới hạn số lượng đầu vào cho sort; nó là số tài nguyên mà first hoặc last trả về.
+If three resources are needed, use `count` equal to three. Do not confuse `count` with an input limit for `sort`; it is the number of resources returned by `first` or `last`.
 
-### 8.3. Kiểm tra phiên bản Ant
+### 8.3. Checking the Ant Version
 
-sort, first và last là các resource collection. Buildfile cần chạy bằng phiên bản Ant có hỗ trợ các kiểu resource collection và comparator được sử dụng.
+`sort`, `first`, and `last` are resource collections. The buildfile must run with an Ant version that supports the resource collection types and comparators used.
 
-Nếu build chạy ở nhiều máy, hãy thống nhất phiên bản Ant trong môi trường phát triển và CI. Khi Ant báo lỗi không nhận diện nested element hoặc resource collection, kiểm tra phiên bản công cụ và cú pháp của kiểu dữ liệu tương ứng trước khi thay đổi logic chọn.
+If builds run across multiple machines, standardize the Ant version across development and CI environments. When Ant reports an unrecognized nested element or resource collection, check the tool version and syntax for that data type before changing selection logic.
 
-## 9. Bảng quyết định
+## 9. Decision Table
 
-| Câu hỏi | Cách xử lý |
+| Question | Approach |
 |---|---|
-| Muốn sắp xếp toàn bộ tài nguyên theo tên? | Dùng sort với name |
-| Muốn chọn tệp có tên đứng đầu? | Dùng first bao quanh sort name |
-| Muốn chọn tệp có tên đứng cuối? | Dùng last bao quanh sort name |
-| Muốn lấy tệp cũ nhất theo timestamp? | Dùng first bao quanh sort date |
-| Muốn lấy tệp mới nhất theo timestamp? | Dùng last bao quanh sort date |
-| Muốn lấy vài phần tử đầu hoặc cuối? | Đặt count trên first hoặc last |
-| Muốn dùng cùng nguồn cho nhiều lựa chọn? | Khai báo nguồn có ID rồi tham chiếu lại |
-| Muốn thay đổi tệp trên đĩa? | Dùng task như copy, move hoặc delete sau khi chọn |
-| Muốn chọn phiên bản cao nhất? | Dùng quy tắc so sánh phiên bản, không mặc định dựa vào tên chuỗi |
+| Want to sort all resources by name? | Use `sort` with `name` |
+| Want to select the file with the leading name? | Use `first` wrapping `sort` `name` |
+| Want to select the file with the trailing name? | Use `last` wrapping `sort` `name` |
+| Want to get the oldest file by timestamp? | Use `first` wrapping `sort` `date` |
+| Want to get the newest file by timestamp? | Use `last` wrapping `sort` `date` |
+| Want to get several leading or trailing elements? | Set `count` on `first` or `last` |
+| Want to use the same source for multiple selections? | Declare the source with an ID and reference it |
+| Want to modify files on disk? | Use tasks like `copy`, `move`, or `delete` after selecting |
+| Want to select the highest version? | Use a version comparison rule; do not rely on string names by default |
 
-## 10. Tự kiểm tra khi kết hợp sort, first và last
+## 10. Self-Check When Combining `sort`, `first`, and `last`
 
-Trước khi đưa resource collection vào target, hãy tự trả lời:
+Before placing a resource collection into a target, ask yourself:
 
-1. Nguồn tài nguyên là FileSet, DirSet, Path hay collection nào?
-2. Nguồn có thể rỗng không? Nếu rỗng, target cần xử lý ra sao?
-3. Tiêu chí sắp xếp là tên, ngày sửa đổi, kích thước hay loại tài nguyên?
-4. Comparator có thực sự đại diện cho khái niệm “đầu tiên” hoặc “mới nhất” mà yêu cầu cần không?
-5. first hoặc last được đặt sau sort hay đang chọn trực tiếp từ thứ tự nguồn?
-6. count có đúng với số lượng cần xử lý không?
-7. Có trường hợp hai tài nguyên bằng nhau theo comparator không?
-8. Task nhận kết quả có hỗ trợ resource collection đang dùng không?
-9. Có cần kiểm tra và hiển thị danh sách kết quả trước khi thực hiện thao tác trên tệp không?
+1. Is the resource source a FileSet, DirSet, Path, or another collection?
+2. Can the source be empty? If empty, how should the target handle it?
+3. Is the sorting criterion name, modification date, size, or resource type?
+4. Does the comparator truly represent the concept of "first" or "newest" required by the task?
+5. Is `first` or `last` placed after `sort`, or is it selecting directly from source order?
+6. Does `count` match the number of items to process?
+7. Could two resources tie according to the comparator?
+8. Does the receiving task support the resource collection being used?
+9. Should the resulting list be inspected and displayed before performing file operations?
 
-Khi viết buildfile, hãy xem sort là bước định nghĩa thứ tự, còn first và last là bước lấy một phần collection theo thứ tự đó. Tách rõ hai trách nhiệm giúp quy tắc chọn tài nguyên minh bạch, có thể tái sử dụng và ít phụ thuộc vào thứ tự quét mặc định.
+When writing buildfiles, treat `sort` as the step that defines ordering, and `first` and `last` as steps that take a slice of the collection in that order. Separating these two responsibilities makes resource selection rules transparent, reusable, and less dependent on default scan order.

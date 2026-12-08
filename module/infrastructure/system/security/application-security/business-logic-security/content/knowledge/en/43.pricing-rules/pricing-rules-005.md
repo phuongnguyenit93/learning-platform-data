@@ -1,138 +1,138 @@
-# Quyền xem giá theo khách hàng — Customer price visibility
+# Customer price visibility
 
-## 1. Giá khách hàng được xem là một quyết định phân quyền
+## 1. Customer-visible prices are an authorization decision
 
-Trong chương **Pricing Rules**, customer price visibility là việc quyết định **ai được xem loại giá nào, của khách hàng nào, cho sản phẩm và ngữ cảnh nào**. Với giá hợp đồng, giá đại lý hoặc giá thương lượng, một con số có thể là dữ liệu riêng của một tài khoản khách hàng chứ không phải thuộc tính công khai của sản phẩm.
+In the **Pricing Rules** chapter, customer price visibility is deciding **who may view which type of price, belonging to which customer, for which product and context**. With contract prices, distributor prices, or negotiated prices, a number can be private data belonging to a customer account rather than a public attribute of the product.
 
-Ví dụ giả định cùng một sản phẩm:
+Hypothetical example for the same product:
 
-| Dữ liệu giá | Giá trị minh họa | Đối tượng có thể được xem |
+| Price data | Illustrative value | Who may view it |
 | --- | ---: | --- |
-| Giá niêm yết công khai | 1.000.000 VND | Người xem danh mục công khai |
-| Giá hợp đồng của khách A | 850.000 VND | Người được cấp quyền xem giá trong tài khoản A |
-| Giá hợp đồng của khách B | 750.000 VND | Người được cấp quyền tương ứng trong tài khoản B |
-| Giá vốn nội bộ | 600.000 VND | Vai trò nội bộ được phép xem giá vốn |
+| Public list price | 1,000,000 VND | Public catalog viewers |
+| Customer A contract price | 850,000 VND | Users authorized to view prices in account A |
+| Customer B contract price | 750,000 VND | Correspondingly authorized users in account B |
+| Internal cost price | 600,000 VND | Internal roles permitted to view cost prices |
 
-Khách A biết mã sản phẩm không có nghĩa họ được xem giá của B. Một nhân viên có quyền hỗ trợ đơn hàng cũng không tự có quyền xem giá vốn hay toàn bộ bảng giá của mọi khách hàng.
+Customer A knowing a product code does not mean they may view B's price. An employee authorized to support orders also does not automatically have permission to view cost prices or every customer's full price list.
 
-Lỗi nghiệp vụ thường xuất hiện khi hệ thống:
+Business logic flaws commonly arise when the system:
 
-- Cho client truyền `customerId`, `priceListId` hoặc `tier` rồi dùng trực tiếp để lấy giá.
-- Gửi tất cả giá về trình duyệt và chỉ ẩn những cột không được phép xem.
-- Cache giá theo sản phẩm, làm khách sau nhận giá riêng của khách trước.
-- Cho dùng một báo giá của tài khoản khác để đặt hàng với mức giá thấp hơn.
-- Hiển thị giá hợp lệ khi xem nhưng không kiểm tra lại điều kiện lúc áp dụng.
+- Lets the client pass `customerId`, `priceListId`, or `tier` and uses it directly to fetch prices.
+- Sends all prices to the browser and merely hides unauthorized columns.
+- Caches prices by product, causing a later customer to receive the previous customer's private price.
+- Allows using another account's quote to place an order at a lower price.
+- Displays a valid price when viewing without re-checking conditions at application time.
 
-Trong phạm vi bảo mật logic nghiệp vụ, bài học cần bảo vệ cả **tính bí mật của giá** và **tính đúng đắn khi sử dụng giá**. Giá đã nhìn thấy không mặc nhiên là giá được phép đặt hàng trong mọi tình huống.
+Within business logic security, this lesson must protect both **price confidentiality** and **integrity when using prices**. A price that has been viewed is not automatically authorized for placing orders in every situation.
 
-## 2. Phân loại dữ liệu và tách các loại quyền
+## 2. Data classification and separating permission types
 
-### 2.1. Không phải mọi trường liên quan đến giá đều có cùng độ công khai
+### 2.1. Not all price-related fields share the same publicity
 
-| Nhóm dữ liệu | Ví dụ | Rủi ro nếu trả thừa |
+| Data category | Examples | Risk if over-exposed |
 | --- | --- | --- |
-| Giá công khai | Giá niêm yết, khuyến mại được công bố | Có thể được phép trả rộng theo chính sách |
-| Giá theo tài khoản | Giá hợp đồng, bảng giá đại lý | Lộ điều khoản thương mại riêng |
-| Điều kiện hưởng giá | Hạng khách, mức chiết khấu, ngưỡng doanh số | Lộ thông tin đàm phán hoặc cho phép suy giá |
-| Giá và chính sách nội bộ | Giá vốn, biên lợi nhuận, mức giảm tối đa | Lộ dữ liệu không thuộc nhu cầu của khách |
-| Bản nháp | Giá đang chờ duyệt, chiến dịch chưa phát hành | Lộ kế hoạch hoặc dùng giá chưa được phê duyệt |
-| Giá lịch sử | Giá trên báo giá, đơn hàng, chứng từ cũ | Truy cập sai khách hoặc diễn giải sai thời điểm |
+| Public prices | List price, published promotions | May be widely returnable per policy |
+| Account-specific prices | Contract prices, distributor price lists | Leaks private commercial terms |
+| Price eligibility conditions | Customer tier, discount rate, volume thresholds | Leaks negotiation info or enables price inference |
+| Internal prices and policies | Cost price, profit margin, max discount | Leaks data outside customer needs |
+| Drafts | Pending-approval prices, unpublished campaigns | Leaks plans or enables use of unapproved prices |
+| Historical prices | Prices on old quotes, orders, documents | Wrong-customer access or misinterpretation of timing |
 
-Tên hợp đồng, ID bảng giá hoặc phần trăm chiết khấu cũng có thể nhạy cảm dù response không trả `unitPrice`. Nếu giá niêm yết công khai là 1.000.000 VND và API tiết lộ B được giảm 25%, người đọc đã có thể suy ra giá 750.000 VND.
+Contract names, price list IDs, or discount percentages can also be sensitive even if the response omits `unitPrice`. If the public list price is 1,000,000 VND and an API reveals B gets 25% off, a reader can already deduce the 750,000 VND price.
 
-### 2.2. Quyền xem, áp dụng và sửa giá phải tách biệt
+### 2.2. Viewing, applying, and editing permissions must be separate
 
-| Hành động | Câu hỏi phân quyền |
+| Action | Authorization question |
 | --- | --- |
-| `VIEW_CUSTOMER_PRICE` | Người này được đọc giá của tài khoản này trong ngữ cảnh này không? |
-| `CREATE_CUSTOMER_QUOTE` | Người này được tạo báo giá cho chủ thể mua này không? |
-| `PLACE_ORDER` | Người này được chốt giao dịch theo báo giá và điều kiện hiện tại không? |
-| `APPROVE_PRICE_OVERRIDE` | Người này được duyệt ngoại lệ giá ở phạm vi/hạn mức nào? |
-| `EDIT_PRICE_POLICY` | Người này được thay cấu hình hoặc gán bảng giá cho ai? |
-| `VIEW_INTERNAL_COST` | Người này được đọc giá vốn hoặc biên lợi nhuận không? |
+| `VIEW_CUSTOMER_PRICE` | May this person read prices for this account in this context? |
+| `CREATE_CUSTOMER_QUOTE` | May this person create a quote for this purchasing subject? |
+| `PLACE_ORDER` | May this person finalize a transaction under this quote and current conditions? |
+| `APPROVE_PRICE_OVERRIDE` | Within what scope/limits may this person approve price exceptions? |
+| `EDIT_PRICE_POLICY` | Who may change configurations or assign price lists? |
+| `VIEW_INTERNAL_COST` | May this person read cost prices or profit margins? |
 
-Một người mua trong tổ chức có thể được xem giá và lập đề nghị nhưng không được duyệt đơn. Một nhân viên bán hàng có thể được xem giá trong danh mục khách được giao nhưng không được thay hạng khách để tự tạo chiết khấu.
+A buyer within an organization may view prices and submit requests without being authorized to approve orders. A sales representative may view prices in assigned customer catalogs without being allowed to change customer tiers to self-grant discounts.
 
-Ẩn nút đặt hàng hoặc ẩn cột giá là hành vi giao diện. Các quyền tương ứng phải được kiểm tra ở server cho từng đối tượng và từng hành động.
+Hiding order buttons or price columns is UI behavior. Corresponding permissions must be checked server-side for every object and every action.
 
-## 3. Mô hình quyết định quyền xem
+## 3. View-permission decision model
 
-Một quyết định có thể được biểu diễn:
+A decision can be expressed as:
 
 ```text
 CanViewPrice(actor, account, product, context, time)
-  = actor đã được xác thực nếu chính sách yêu cầu
-  AND actor được thao tác trong tenant của account
-  AND actor có quan hệ/quyền còn hiệu lực với account
-  AND sản phẩm và cửa hàng nằm trong phạm vi được phép
-  AND nguồn giá được gán đúng account và ngữ cảnh
-  AND phiên bản giá được phép công bố tại time
-  AND các trường trả về thuộc quyền đọc của actor
+  = actor is authenticated if required by policy
+  AND actor may operate in the account's tenant
+  AND actor holds a valid relationship/permission with the account
+  AND product and store are within allowed scope
+  AND price source is assigned to the exact account and context
+  AND price version is permitted to be published at time
+  AND returned fields fall within actor's read permissions
 ```
 
-Đây là các điều kiện đồng thời, không phải các lựa chọn thay thế. Kiểm tra “đã đăng nhập” hoặc “cùng tenant” chỉ đáp ứng một phần. Trong một tenant vẫn có thể có nhiều tài khoản mua hàng với các hợp đồng riêng.
+These are simultaneous conditions, not alternatives. Checking "logged in" or "same tenant" satisfies only part of the requirement. Within one tenant there may still be multiple purchasing accounts with separate contracts.
 
-Ngữ cảnh ảnh hưởng đến giá có thể gồm cửa hàng, kênh bán, SKU/biến thể, số lượng, currency, vùng giao hàng được xác minh, đơn vị tính và thời điểm. Chỉ dùng những chiều mà chính sách thật sự định nghĩa; mỗi chiều cần nguồn có thẩm quyền hoặc kiểm tra phù hợp.
+Context affecting prices may include store, sales channel, SKU/variant, quantity, currency, verified delivery zone, unit of measure, and timestamp. Use only dimensions actually defined by policy; each dimension needs an authoritative source or appropriate check.
 
-### 3.1. Quyền theo đối tượng
+### 3.1. Object-level authorization
 
-Request sau có một định danh do client chọn:
+The following request includes a client-chosen identifier:
 
 ```http
 GET /accounts/account-B/products/product-17/price
 ```
 
-Server phải kiểm tra actor có quyền xem giá trong `account-B`, không chỉ kiểm tra họ được gọi endpoint `/price`. ID ngẫu nhiên hoặc UUID không thay thế kiểm tra quyền.
+The server must verify the actor has permission to view prices in `account-B`, not merely that they can call the `/price` endpoint. Random IDs or UUIDs do not replace authorization checks.
 
-OWASP mô tả việc thay ID để truy cập đối tượng không thuộc quyền là Broken Object Level Authorization. Cơ chế kiểm tra phải áp dụng cho đúng đối tượng và hành động được yêu cầu. Xem [OWASP API1:2023 — Broken Object Level Authorization](https://github.com/OWASP/API-Security/blob/master/editions/2023/en/0xa1-broken-object-level-authorization.md).
+OWASP describes substituting IDs to access unauthorized objects as Broken Object Level Authorization. Checks must apply to the exact requested object and action. See [OWASP API1:2023 — Broken Object Level Authorization](https://github.com/OWASP/API-Security/blob/master/editions/2023/en/0xa1-broken-object-level-authorization.md).
 
-Trong mô hình B2B, so `actor.userId == accountId` thường không đúng: một người có thể đại diện nhiều tổ chức, và một tổ chức có nhiều người mua. Phải kiểm tra quan hệ thành viên, ủy quyền hoặc phạm vi quản lý thực tế.
+In B2B models, checking `actor.userId == accountId` is often wrong: one person may represent multiple organizations, and one organization may have multiple buyers. Verify actual membership, delegation, or management scope.
 
-### 3.2. Quyền theo thuộc tính
+### 3.2. Property-level authorization
 
-Một người có quyền xem sản phẩm vẫn có thể không được xem `contractPrice`, `costPrice`, `margin` hoặc thông tin giá của các khách khác. DTO cần phản ánh quyền ở cấp trường.
+Someone permitted to view a product may still be forbidden from seeing `contractPrice`, `costPrice`, `margin`, or other customers' pricing info. DTOs must reflect field-level permissions.
 
-OWASP API3 đề cập việc trả hoặc cho sửa các thuộc tính mà người dùng không có quyền, đồng thời khuyến nghị chọn rõ các trường cần công bố thay vì serialize toàn bộ đối tượng. Xem [OWASP API3:2023 — Broken Object Property Level Authorization](https://github.com/OWASP/API-Security/blob/master/editions/2023/en/0xa3-broken-object-property-level-authorization.md).
+OWASP API3 addresses returning or allowing edits to properties the user is not authorized to access, recommending explicit selection of exposed fields rather than serializing whole objects. See [OWASP API3:2023 — Broken Object Property Level Authorization](https://github.com/OWASP/API-Security/blob/master/editions/2023/en/0xa3-broken-object-property-level-authorization.md).
 
-### 3.3. Các bất biến cần giữ
+### 3.3. Invariants to maintain
 
-1. Không có giá hoặc thông tin suy ra giá riêng của chủ thể khác trong response, cache, lỗi hoặc kênh xuất dữ liệu không được cấp quyền.
-2. Bảng giá/hạng khách được chọn từ quan hệ có thẩm quyền, không do caller tự khai.
-3. Mọi đường đọc cùng áp dụng chính sách đối tượng và thuộc tính.
-4. Một kết quả giá luôn gắn đúng account, sản phẩm, số lượng, currency và phiên bản.
-5. Không có quyền hoặc chưa có giá không được biểu diễn ngầm thành giá bằng 0.
-6. Quyền áp dụng giá được kiểm tra riêng tại bước có hiệu ứng nghiệp vụ.
+1. No prices or price-inferable data belonging to another subject appear in unauthorized responses, caches, errors, or export channels.
+2. Price lists/customer tiers are selected from authoritative relationships, never self-declared by the caller.
+3. All read paths enforce the same object and property policies.
+4. Every price result remains bound to the right account, product, quantity, currency, and version.
+5. Lack of permission or missing prices must never be implicitly represented as a price of 0.
+6. Permission to apply a price is checked separately at steps with business effects.
 
-## 4. Thiết kế API chỉ công bố dữ liệu được phép
+## 4. Designing APIs to expose only authorized data
 
-### 4.1. Client đề nghị ngữ cảnh, server xác định quyền
+### 4.1. Client proposes context, server determines authorization
 
-Một API đọc giá theo tài khoản có thể nhận:
+An account-scoped price-read API may accept:
 
 ```http
 GET /accounts/account-A/products/product-17/price
     ?storeId=store-1&quantity=2&currency=VND
 ```
 
-`accountId`, `storeId`, sản phẩm, số lượng và currency đều là dữ liệu chưa tin cậy cần kiểm tra. Server lấy actor từ danh tính đã xác thực, xác minh quyền trên account/store, rồi suy bảng giá và điều kiện được hưởng.
+`accountId`, `storeId`, product, quantity, and currency are all untrusted inputs requiring validation. The server derives the actor from authenticated identity, verifies rights on account/store, and resolves entitled price lists and conditions.
 
-Không mở các tham số như `tier=VIP`, `priceListId=contract-B` hoặc `includeInternalCost=true` cho client thường rồi coi chúng là cấu hình đã được duyệt. Nếu có API nội bộ hỗ trợ chọn bảng giá, quyền chọn phải được kiểm tra riêng theo phạm vi và mục đích.
+Do not expose parameters like `tier=VIP`, `priceListId=contract-B`, or `includeInternalCost=true` to regular clients and treat them as approved settings. If an internal API supports selecting a price list, selection rights must be verified separately by scope and purpose.
 
-Quy trình đọc điển hình:
+Typical read flow:
 
 ```text
-Xác thực danh tính và phạm vi tenant
-  → Xác minh actor được xem giá cho account được chọn
-  → Kiểm tra ngữ cảnh sản phẩm/cửa hàng/số lượng/currency
-  → Suy nguồn giá đã công bố từ cấu hình có thẩm quyền
-  → Đọc/tính projection cho đúng khách và phiên bản
-  → Chọn các trường được phép trả
-  → Áp chính sách cache và trả kết quả
+Authenticate identity and tenant scope
+  → Verify actor may view prices for the chosen account
+  → Validate product/store/quantity/currency context
+  → Resolve published price source from authoritative configuration
+  → Read/compute projection for the exact customer and version
+  → Select fields permitted to be returned
+  → Apply cache policy and return result
 ```
 
-### 4.2. Response có ý nghĩa rõ ràng
+### 4.2. Responses with clear semantics
 
-Một response minh họa cho giá dòng hàng, chưa gồm vận chuyển và các khoản được tính ở bước sau:
+An illustrative response for line-item price, excluding shipping and downstream components:
 
 ```json
 {
@@ -151,23 +151,23 @@ Một response minh họa cho giá dòng hàng, chưa gồm vận chuyển và c
 }
 ```
 
-Thời điểm trên là dữ liệu minh họa cho một phiên bản có hiệu lực, không phải lời hứa rằng mọi quyền sẽ được giữ đến ngày đó. Quyền truy cập và khả năng dùng giá còn phải theo chính sách của từng bước.
+The timestamp is illustrative of an active version, not a promise that all rights will be preserved until that date. Access and price usability still follow each step's policy.
 
-Response không cần chứa giá của B, toàn bộ bậc giá nội bộ, giá vốn, biên lợi nhuận hoặc lý do xếp hạng khách nếu những thông tin đó không thuộc hợp đồng API. Trường `basis` giúp người xem biết đây là giá hàng hóa hay tổng thanh toán hoàn chỉnh.
+The response must not include B's prices, full internal price tiers, cost price, profit margins, or customer tiering rationale unless those belong to the API contract. The `basis` field informs consumers whether this is merchandise-only or a complete payable total.
 
-Nếu nghiệp vụ không công bố giá, có thể trả trạng thái như `REQUEST_QUOTE` cho đối tượng vốn được phép xem thông tin đó. Nếu caller không có quyền đối tượng, dùng phản hồi từ chối/không tìm thấy theo chính sách API mà không tiết lộ giá hoặc sự tồn tại của hợp đồng riêng.
+If the business does not publish a price, it can return a status like `REQUEST_QUOTE` for subjects otherwise authorized to view that information. If the caller lacks object permission, return an access-denied or not-found response per API policy without revealing prices or the existence of private contracts.
 
-Không dùng `amountMinor="0"` cho “không có quyền”, “chưa có bảng giá” hoặc “pricing service lỗi”. Giá miễn phí hợp lệ phải là một kết quả giá được tính và công bố rõ ràng, không phải giá trị mặc định khi thiếu dữ liệu.
+Never use `amountMinor="0"` for "unauthorized", "no price list", or "pricing service error". A valid free price must be an explicitly calculated and published result, not a fallback default for missing data.
 
-### 4.3. Giới hạn dữ liệu từ nguồn đến đầu ra
+### 4.3. Restrict data from source to output
 
-Nếu có thể, query/repository chỉ đọc projection cần cho response trong phạm vi đã được kiểm tra. Việc load toàn bộ giá rồi lọc trước khi serialize làm tăng nguy cơ dữ liệu thừa đi vào log, cache hoặc nhánh lỗi.
+Whenever possible, queries/repositories should read only the projection needed for the response within the verified scope. Loading all prices and filtering just before serialization increases the risk of excess data entering logs, caches, or error branches.
 
-Lọc ở repository không thay thế quyền thuộc tính ở tầng công bố. Ngược lại, DTO an toàn cũng không sửa được một query dùng sai account. Hai lớp cần có hợp đồng nhất quán.
+Filtering at the repository does not replace property-level authorization at the presentation layer. Conversely, a safe DTO cannot fix a query executed against the wrong account. Both layers need a consistent contract.
 
-## 5. Ví dụ Java: đọc giá qua phạm vi đã được cấp quyền
+## 5. Java example: reading prices through an authorized scope
 
-Ví dụ Java 17 dưới đây minh họa ranh giới giữa phân quyền, nguồn giá và DTO công bố. Các interface là hợp đồng cần được triển khai theo mô hình thành viên/ủy quyền của hệ thống; không có phép so sánh ID đơn lẻ nào thay thế toàn bộ chính sách.
+The Java 17 example below illustrates the boundary between authorization, price source, and published DTO. The interfaces are contracts to implement according to the system's membership/delegation model; no single ID comparison replaces full policy.
 
 ```java
 import java.math.BigInteger;
@@ -272,121 +272,121 @@ final class CustomerPriceReadService {
 }
 ```
 
-Các tiền điều kiện phải được giữ khi áp dụng:
+Preconditions that must hold when applying this:
 
-- `Actor` được tạo từ danh tính đã xác thực và ngữ cảnh tenant đã được kiểm tra. Không bind record này trực tiếp từ JSON hoặc header tùy ý.
-- `requirePriceRead` kiểm tra quan hệ hiện hành, quyền xem giá, phạm vi cửa hàng và điều kiện cần thiết. Nó suy assignment từ nguồn tin cậy.
-- `resolvePublished` dùng toàn bộ scope để chọn giá đã công bố và còn hiệu lực. Không tìm theo một `productId` rồi lấy giá đầu tiên trong bảng.
-- Giới hạn số lượng, scale và độ dài là lựa chọn cho ví dụ. Production phải thống nhất với sản phẩm và hợp đồng tiền.
-- Projection không chứa giá vốn hoặc giá của khách khác. DTO không serialize entity nội bộ và không công bố assignment/permission version chỉ vì chúng có trong scope.
-- Giá bằng 0 có thể là giá miễn phí hợp lệ; trường hợp thiếu dữ liệu đi qua nhánh lỗi riêng, không bị đổi thành 0.
-- Cơ chế ánh xạ lỗi HTTP phải giữ chính sách không tiết lộ dữ liệu. `IllegalStateException` trong ví dụ không phải một response lỗi hoàn chỉnh.
+- `Actor` is built from authenticated identity and verified tenant context. Never bind this record directly from JSON or arbitrary headers.
+- `requirePriceRead` checks active relationships, price-read permissions, store scope, and required conditions. It derives assignments from trusted sources.
+- `resolvePublished` uses the entire scope to select a published and effective price. Never query by `productId` alone and take the first row in the table.
+- Quantity, scale, and length limits are example choices. Production must align with product and monetary contracts.
+- Projections contain neither cost prices nor other customers' prices. DTOs never serialize internal entities and never expose assignment/permission versions simply because they exist in the scope.
+- Zero can be a valid free price; missing-data cases take a separate error branch rather than turning into 0.
+- HTTP error mapping must uphold non-disclosure policies. `IllegalStateException` in the example is not a complete error response.
 
-`ReadScope` là kiểu nội bộ biểu diễn kết quả phân quyền; việc có một record không tự tạo ranh giới bảo mật nếu code khác cho client tự xây scope. Những đường đọc khác cũng phải đi qua chính sách tương ứng.
+`ReadScope` is an internal type representing an authorization decision; having a record does not create a security boundary if other code lets clients construct scopes themselves. Other read paths must go through corresponding policies.
 
-Ví dụ chỉ trả giá xem trước của dòng hàng. Nó chưa tạo một báo giá có quyền sử dụng, giữ hạn mức khuyến mại, đặt hàng hoặc bảo đảm tính nguyên tử với một thao tác mua sau đó.
+The example only returns a preview price for line items. It does not yet create a usable quote, hold promotional budgets, place an order, or ensure atomicity with a subsequent purchase.
 
-## 6. Áp chính sách ở mọi đường truy cập
+## 6. Enforce policy across every access path
 
-### 6.1. Query cần giữ đầy đủ phạm vi
+### 6.1. Queries must preserve full scope
 
-Một bảng giá theo khách có thể cần khóa logic gồm tenant, account hoặc assignment, cửa hàng/kênh, sản phẩm, currency, đơn vị tính, bậc số lượng và phiên bản hiệu lực. Query thiếu một chiều có thể trả một hàng có số tiền hợp lệ nhưng thuộc khách khác.
+A customer-specific price table may require a logical key covering tenant, account or assignment, store/channel, product, currency, unit of measure, quantity tier, and effective version. A query missing one dimension can return a row with a valid number belonging to another customer.
 
-Không giải quyết nhiều giá khớp bằng `LIMIT 1` hoặc “giá thấp nhất” nếu chính sách không định nghĩa như vậy. Cần thứ tự ưu tiên rõ ràng giữa giá công khai, hợp đồng, chương trình và ngoại lệ; dữ liệu mâu thuẫn phải được phát hiện thay vì vô tình chọn giá thuận lợi nhất.
+Do not resolve multiple matching prices using `LIMIT 1` or "lowest price" unless policy defines that. Explicit precedence is required across public, contract, campaign, and exception prices; conflicting data must be detected rather than accidentally picking the most favorable price.
 
-Nếu dùng row-level security ở DB, cần cấu hình đúng vai trò và phạm vi phiên kết nối. Nó có thể hỗ trợ giới hạn hàng nhưng không tự loại bỏ trường nhạy cảm hoặc kiểm tra đầy đủ điều kiện áp dụng giá. Service vẫn cần hợp đồng phân quyền và projection.
+If using database row-level security, configure connection session roles and scopes properly. It helps restrict rows, but does not automatically strip sensitive fields or check full price-application conditions. Services still need authorization and projection contracts.
 
-### 6.2. Thành viên nhiều tài khoản và người được ủy quyền
+### 6.2. Multi-account members and delegated users
 
-Người dùng được chọn tài khoản mua hàng nếu họ có quyền tương ứng, nhưng lựa chọn đó chỉ là đề nghị ngữ cảnh. Server phải xác minh quan hệ còn hiệu lực với account đã chọn.
+Users may choose a purchasing account if they hold corresponding permissions, yet that choice is only a context proposal. The server must verify an active relationship with the selected account.
 
-Nhân viên hỗ trợ hoặc người bán thao tác thay khách cần quyền ủy quyền có phạm vi. Audit nên giữ cả actor thực và account/chủ thể được đại diện. Không thay toàn bộ danh tính actor bằng khách rồi làm mất dấu vết ai đã đọc hoặc tạo báo giá.
+Support staff or sellers acting on behalf of customers need scoped delegation permissions. Audits should record both the real actor and the represented account/subject. Never replace the actor's entire identity with the customer's and lose track of who read or created a quote.
 
-Một quyền quản trị sản phẩm không tự bao gồm quyền xem mọi hợp đồng khách. Nếu có chức năng hỗ trợ đặc quyền hoặc truy cập ngoại lệ, nó cần mục đích, phạm vi và ghi nhận riêng; không dùng cờ `isInternal=true` do request gửi.
+Product administration rights do not automatically include permission to view every customer contract. If privileged support or exception access exists, it needs a dedicated purpose, scope, and logging; never rely on a request-sent `isInternal=true` flag.
 
-### 6.3. Danh sách, batch và GraphQL
+### 6.3. Lists, batches, and GraphQL
 
-Endpoint lấy nhiều sản phẩm hoặc nhiều account phải kiểm tra từng phạm vi. Một phần tử hợp lệ trong request không cấp quyền cho các phần tử còn lại.
+Endpoints fetching multiple products or multiple accounts must check every scope. One valid item in a request does not authorize the remaining items.
 
-Có thể chọn trả toàn bộ lỗi hoặc kết quả từng phần theo hợp đồng API, nhưng phần bị từ chối không được mang theo giá, contract ID hoặc thông tin phân biệt khách khác. Tổng số dòng, tổng tiền hoặc thứ tự xếp hạng cũng không được vô tình phản ánh các giá bị lọc.
+Depending on the API contract, one may fail the whole request or return partial results, but rejected items must not carry prices, contract IDs, or information distinguishing other customers. Total row counts, total sums, or sort rankings must also not inadvertently reflect filtered-out prices.
 
-Trong GraphQL, resolver cho giá và trường nhạy cảm cần chính sách riêng. Một người có quyền đọc `Product.name` không tự được đọc `Product.customerPrices`. Alias, truy vấn lồng hoặc DataLoader không được làm mất account/tenant của từng phần tử; loader cache chỉ theo product ID có thể trả nhầm giá.
+In GraphQL, resolvers for prices and sensitive fields need dedicated policies. Someone allowed to read `Product.name` is not automatically allowed to read `Product.customerPrices`. Aliases, nested queries, or DataLoaders must not drop each item's account/tenant; a loader caching only by product ID can return the wrong price.
 
-API export, ứng dụng mobile và endpoint cũ cũng là các đường công bố. Chỉ sửa một màn hình web không đóng được các đường đọc còn lại.
+Export APIs, mobile apps, and legacy endpoints are also publication paths. Fixing only one web screen leaves remaining read paths open.
 
-## 7. Cache, CDN và chuyển tài khoản
+## 7. Caches, CDNs, and account switching
 
-### 7.1. Phân biệt cache tính giá với cache response
+### 7.1. Distinguish calculation caches from response caches
 
-Có hai loại dữ liệu khác nhau:
+There are different cache types:
 
-| Loại cache | Có thể chứa | Điều kiện an toàn |
+| Cache type | May contain | Safety conditions |
 | --- | --- | --- |
-| Cache dữ liệu/quy tắc nội bộ | Bảng giá đã công bố, phiên bản quy tắc | Không tự cấp quyền đọc; lookup giữ phạm vi và hiệu lực |
-| Cache kết quả tính | Giá theo assignment và toàn bộ ngữ cảnh ảnh hưởng | Cùng ngữ cảnh thật sự, không tái dùng khi điều kiện thay đổi |
-| Cache response cho khách | Giá, account ID và metadata đã công bố | Ràng buộc đối tượng được đọc và kiểm tra quyền trước khi trả |
+| Internal data/rule cache | Published price lists, rule versions | Does not grant read permission; lookups preserve scope and validity |
+| Calculation result cache | Price by assignment and full affecting context | Strictly identical context; never reused when conditions change |
+| Customer response cache | Published price, account ID, and metadata | Bound to authorized viewer and permission checked before serving |
 
-Hai khách có thể tình cờ nhận cùng số tiền nhưng không có nghĩa được dùng chung response. Body có thể chứa account ID, điều kiện hoặc nguồn giá riêng; quyền vẫn cần được kiểm tra.
+Two customers happening to get the same amount does not mean they may share a response. The body may contain account IDs, conditions, or private price sources; permissions still must be checked.
 
-Khóa cache phải bao gồm các chiều quyết định kết quả, chẳng hạn tenant, account/assignment, product, quantity tier, store/channel, currency, phiên bản giá và quy tắc hiệu lực. Nếu cache cả quyết định quyền, cần xử lý phiên bản quyền, thu hồi và thời hạn chấp nhận rõ ràng.
+Cache keys must include every dimension determining the result, such as tenant, account/assignment, product, quantity tier, store/channel, currency, price version, and validity rules. If caching authorization decisions as well, handle permission versions, revocation, and clear acceptance windows.
 
-Bỏ sót một chiều có thể là lỗi bảo mật: cache theo `productId` làm giá A rơi vào response cho B; cache theo `accountId` mà thiếu store/currency có thể khiến giá được áp sai điều kiện.
+Omitting one dimension can be a security bug: caching by `productId` leaks A's price into B's response; caching by `accountId` without store/currency can apply prices under wrong conditions.
 
-### 7.2. HTTP cache cần cấu hình chủ động
+### 7.2. HTTP caching requires active configuration
 
-Một endpoint giá riêng có thể chọn chính sách không lưu response ở cache HTTP:
+A private-price endpoint may choose a policy disallowing HTTP caching of responses:
 
 ```http
 Cache-Control: private, no-store
 ```
 
-Theo RFC 9111, `private` không cho shared cache lưu response khi dùng dạng không liệt kê trường; `no-store` yêu cầu cache không lưu response theo quy tắc của chỉ thị. Các header này không thay thế phân quyền hoặc bảo đảm dữ liệu đã bị sao chép sẽ biến mất. Xem [RFC 9111: Cache-Control response directives](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2).
+Per RFC 9111, `private` forbids shared caches from storing the response when used in its unqualified form; `no-store` instructs caches not to store the response per the directive's rules. These headers do not replace authorization or guarantee copied data disappears. See [RFC 9111: Cache-Control response directives](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2).
 
-Nếu sản phẩm chủ động cho cache riêng ở client hoặc có thiết kế CDN cá nhân hóa, cần một mô hình cô lập và thu hồi phù hợp. Không bật `public`/`s-maxage` cho response có giá riêng chỉ vì muốn giảm tải. Đăng nhập bằng cookie cũng không tự biến mọi cấu hình CDN thành an toàn.
+If the product deliberately uses client-side private caching or a personalized CDN design, an appropriate isolation and revocation model is needed. Never enable `public`/`s-maxage` on responses containing private prices solely to reduce load. Cookie-based authentication also does not automatically make every CDN configuration safe.
 
-`Vary` có thể giúp phân biệt representation theo header, nhưng không tự kiểm tra quan hệ người dùng với account. `Vary: Accept-Language` không cô lập giá hợp đồng; một khóa cache có nhiều biến thể vẫn có thể cấp dữ liệu sai quyền.
+`Vary` can distinguish representations by header, but does not verify a user's relationship to an account. `Vary: Accept-Language` does not isolate contract prices; a single cache key with multiple variants can still serve unauthorized data.
 
-Nếu dùng ETag/conditional request, origin phải kiểm tra quyền trước khi trả nội dung hoặc xác nhận tái sử dụng bản riêng. Không dùng cùng một validator cho những representation khác phạm vi rồi để client tái dùng body không phù hợp.
+If using ETags/conditional requests, the origin must verify authorization before returning content or confirming reuse of a private copy. Never use the same validator for different-scoped representations and let clients reuse inappropriate bodies.
 
-### 7.3. Cache ứng dụng và trạng thái frontend
+### 7.3. Application caches and frontend state
 
-HTTP header không tự dọn query cache, local storage, service worker hoặc cache tùy biến trong ứng dụng. Các thành phần này cần chính sách theo danh tính/account và xử lý logout/chuyển tài khoản.
+HTTP headers do not automatically clear query caches, local storage, service workers, or custom app caches. These components need identity/account-scoped policies and cleanup on logout or account switching.
 
-Một cuộc đua thường gặp:
-
-```text
-+ Người dùng đang xem account A, request giá A chưa trả về
-+ Người dùng chuyển sang account B
-+ Response giá A trả về muộn
-+ Giao diện B hiển thị giá A nếu chỉ lưu state theo productId
-```
-
-Frontend nên gắn request và response với ngữ cảnh account/version hiện hành, bỏ qua response cũ và cập nhật đồng thời nhãn account, giá, currency cùng các hành động. Hủy request cũ có thể hỗ trợ, nhưng vẫn cần kiểm tra ngữ cảnh khi nhận response.
-
-Khi thoát hoặc mất quyền, xóa các dữ liệu riêng trong state do ứng dụng kiểm soát theo chính sách. Việc này giảm trả nhầm dữ liệu trên client; server vẫn phải kiểm tra lại quyền cho request mới. Không thể thu hồi triệt để một mức giá đã được người có quyền đọc và tự sao chép trước đó.
-
-## 8. Từ quyền xem giá đến quyền áp dụng giá
-
-### 8.1. Đọc giá không cấp một quyền sử dụng vô hạn
-
-Một kết quả xem trước có thể phụ thuộc số lượng, cửa hàng, currency và thời điểm. Người dùng không được giữ con số đó rồi áp cho SKU khác, số lượng khác hoặc tài khoản khác.
-
-Một báo giá có thể lưu:
+A common race condition:
 
 ```text
-+ tenant / account / chủ thể được phép sử dụng
-+ sản phẩm, biến thể, số lượng và đơn vị tính
-+ currency, amount và các thành phần có ý nghĩa
-+ nguồn giá, phiên bản chính sách và điều kiện áp dụng
-+ cửa hàng/kênh và các điều kiện giao dịch liên quan
-+ hạn dùng, trạng thái và quy tắc số lần sử dụng
++ User is viewing account A; price request for A has not returned yet
++ User switches to account B
++ Response for A's price arrives late
++ B's UI displays A's price if state is keyed only by productId
 ```
 
-Biết `quoteId` không mặc nhiên là quyền đọc hoặc dùng báo giá. Nếu có chức năng chia sẻ bằng bearer link, đó phải là một cơ chế cấp quyền được thiết kế rõ về phạm vi và thời hạn; không suy quyền chỉ từ việc URL chứa UUID khó đoán.
+The frontend should tag requests and responses with current account/version context, discard stale responses, and update account labels, prices, currencies, and actions atomically. Canceling old requests helps, yet checking context upon receipt remains necessary.
 
-### 8.2. Luồng chốt đơn cần kiểm tra lại bất biến
+Upon logout or permission loss, clear private data in application-controlled state per policy. This reduces wrong-data display on the client; the server must still re-check permissions on new requests. Knowledge already read and copied by an authorized user cannot be retroactively erased.
 
-Một API đặt hàng hẹp có thể nhận:
+## 8. From view permission to price application permission
+
+### 8.1. Reading a price does not grant an unlimited right to use it
+
+A preview result may depend on quantity, store, currency, and time. Users must not hold that figure and apply it to another SKU, quantity, or account.
+
+A quote may store:
+
+```text
++ tenant / account / authorized subject
++ product, variant, quantity, and unit of measure
++ currency, amount, and meaningful components
++ price source, policy version, and applicability conditions
++ store/channel and relevant transaction conditions
++ expiration, status, and usage-count rules
+```
+
+Knowing `quoteId` does not automatically grant permission to read or use the quote. If sharing via bearer links exists, it must be an explicitly designed authorization mechanism with scope and expiration; never infer permission simply because a URL holds an unguessable UUID.
+
+### 8.2. Order-finalization flow must re-verify invariants
+
+A narrow order-creation API might accept:
 
 ```http
 POST /accounts/account-A/orders
@@ -399,194 +399,193 @@ Content-Type: application/json
 }
 ```
 
-Server không lấy `unitPrice`, `tier`, `discountPercent` hoặc `approved=true` từ request để thay thế dữ liệu đã chốt.
+The server does not take `unitPrice`, `tier`, `discountPercent`, or `approved=true` from the request to replace finalized data.
 
 ```text
-+ Xác thực actor và phạm vi account
++ Authenticate actor and account scope
 + BEGIN
-+   Claim idempotency key hoặc trả kết quả cũ sau kiểm tra quyền
-+   Khóa/kiểm soát phiên bản quote và đối tượng nguồn cần thiết
-+   Kiểm tra quyền đặt hàng cho account, không chỉ quyền xem giá
-+   Kiểm tra quote thuộc đúng chủ thể được sử dụng
-+   Kiểm tra trạng thái, hạn dùng, sản phẩm, số lượng và currency
-+   Kiểm tra điều kiện hợp đồng/giá theo chính sách tại lúc chốt
-+   Kiểm tra phê duyệt hoặc hạn mức nếu nghiệp vụ yêu cầu
-+   Giữ/tiêu thụ quyền lợi có hạn mức bằng thao tác nguyên tử
-+   Tạo order từ money snapshot được chấp nhận
-+   Ghi kết quả idempotency và outbox nếu cần
++   Claim idempotency key or return old result after permission check
++   Lock/version-check quote and required source objects
++   Verify order-placement permission for account, not just price-view permission
++   Verify quote belongs to the authorized subject
++   Verify state, expiration, product, quantity, and currency
++   Verify contract/price conditions per policy at finalization
++   Verify approval or limits if required by business logic
++   Hold/consume capped entitlements atomically
++   Create order from accepted money snapshot
++   Write idempotency result and outbox if needed
 + COMMIT
 ```
 
-Quy tắc cho báo giá còn hiệu lực sau khi bảng giá thay đổi phải được định nghĩa: giữ snapshot đã cam kết hoặc yêu cầu báo giá/xác nhận mới. Không âm thầm dùng một giá khác với nội dung được xác nhận.
+Rules for quotes remaining valid after price list changes must be defined: honor the committed snapshot or require re-quoting/re-confirmation. Never silently use a different price from the confirmed content.
 
-Nếu chính sách yêu cầu chặn ngay khi quyền mua bị thu hồi, quyết định chốt cần tham chiếu quyền hiện hành tại ranh giới có thẩm quyền. Chỉ lưu một `permissionVersion` trong quote không tự ngăn cuộc đua với thao tác thu hồi.
+If policy requires immediate blocking when buying rights are revoked, the finalization decision must reference active permissions at an authoritative boundary. Storing only a `permissionVersion` inside the quote does not prevent races with revocation operations.
 
-### 8.3. Idempotency và giới hạn sử dụng
+### 8.3. Idempotency and usage limits
 
-Idempotency key cần có phạm vi phù hợp với tenant/account/loại thao tác và fingerprint của command. Cùng key nhưng đổi account hoặc quote phải bị từ chối, không trả kết quả đơn của chủ thể khác.
+Idempotency keys need scoping matching tenant/account/operation type and command fingerprint. Same key with a changed account or quote must be rejected, never returning another subject's order result.
 
-Ngoài khóa request, cần ràng buộc số lần dùng quote hoặc quyền lợi theo hợp đồng. Một quote được thiết kế dùng một lần phải được consume nguyên tử; đổi key không được tạo thêm đơn. Nếu quote cho phép nhiều lần dùng, vẫn cần kiểm soát hạn mức và điều kiện mỗi lần.
+Beyond request locking, constrain quote or entitlement usage counts per contract. A single-use quote must be consumed atomically; changing keys must not create another order. If a quote permits multiple uses, still enforce limits and conditions each time.
 
-Luồng xem giá hoặc tải lại trang không được tự tiêu thụ coupon, ngân sách chiết khấu hoặc số lần dùng báo giá. Các hiệu ứng này thuộc thao tác nghiệp vụ được xác định; việc ghi audit đọc không nên bị nhầm với việc thực hiện mua hàng.
+Viewing prices or reloading pages must not consume coupons, discount budgets, or quote usage counts. Those effects belong to defined business operations; read-audit logging must not be confused with executing a purchase.
 
-Ẩn giá khỏi UI cũng không đủ ngăn người dùng đoán và gửi giá thấp. Hàng rào toàn vẹn là server tự chọn giá hợp lệ và so khớp đối tượng nguồn khi tạo đơn.
+Hiding prices from the UI is also insufficient to stop users from guessing and submitting low prices. The integrity guardrail is the server selecting valid prices and matching source objects at order creation.
 
-## 9. Vòng đời giá, quyền và phê duyệt
+## 9. Lifecycle of prices, permissions, and approvals
 
-### 9.1. Chỉ công bố phiên bản được phép
+### 9.1. Publish only authorized versions
 
-Một vòng đời giá minh họa:
+An illustrative price lifecycle:
 
 ```text
 +DRAFT → IN_REVIEW → APPROVED → PUBLISHED → RETIRED
-+```
-
-Những vai trò được xem giá đang duyệt có thể khác người mua được xem giá đã phát hành. Endpoint khách hàng không được mở bản nháp bằng một tham số như `preview=true` nếu không có quyền preview riêng.
-
-Các thay đổi gán bảng giá, đưa giá riêng thành công khai, nâng hạng khách hoặc thêm sản phẩm vào hợp đồng đều có ảnh hưởng quyền lợi và bí mật thương mại. Cần kiểm tra quyền sửa theo đúng phạm vi; khi có phê duyệt, phải gắn phê duyệt với nội dung/phiên bản cụ thể.
-
-Không chỉ bảo vệ cột amount. Một nhân viên không được sửa giá nhưng sửa `customerTier=VIP` hoặc gán account vào bảng giá tốt hơn vẫn có thể tạo cùng hiệu ứng giảm giá.
-
-### 9.2. Thu hồi quyền và thay đổi quan hệ
-
-Một membership có thể bị tạm dừng, hết hạn hoặc thu hồi trong khi cache còn nóng. Một hợp đồng có thể ngừng áp dụng cho giao dịch mới nhưng chứng từ cũ vẫn cần chính sách đọc riêng.
-
-Cần xác định:
-
-- Quyền nào chấm dứt cho request mới và từ thời điểm nào.
-- Báo giá đã phát hành còn được dùng theo điều kiện nào.
-- Job export đang chờ có tiếp tục được chạy hoặc tải về không.
-- Cache quyết định quyền được vô hiệu hóa hoặc kiểm tra phiên bản ra sao.
-- Quyền đọc đơn hàng/chứng từ lịch sử được đánh giá theo chính sách nào.
-
-Đọc quyền từ cache có TTL ngắn vẫn có khoảng trễ. Nếu cam kết thu hồi tại một ranh giới chặt, phải có giao thức kiểm tra/đồng bộ đủ mạnh ở ranh giới đó; không mô tả một cơ chế nhất quán cuối cùng như thể quyền đã biến mất ngay trên mọi bản sao.
-
-Thu hồi ngăn những lần truy cập tiếp theo theo chính sách, không xóa được kiến thức mà người trước đó có quyền đã nhận. Vì vậy cần giảm dữ liệu trả về ngay từ đầu, đồng thời kiểm soát các kênh xuất/sao chép do hệ thống cung cấp.
-
-### 9.3. Khi pricing service hoặc cấu hình không sẵn sàng
-
-Không có được một quyết định giá riêng đáng tin cậy không đồng nghĩa với được chọn giá thấp nhất, giá của khách trước hoặc giá bằng 0.
-
-Nếu sản phẩm cho phép hiển thị giá công khai như một lựa chọn riêng, phải lấy nó từ nguồn công khai được phép và gắn nhãn đúng vai trò. Không giả làm giá hợp đồng của account đang xem. Việc có được đặt hàng theo giá công khai hay cần lấy lại báo giá phải theo luồng áp dụng giá.
-
-Nếu không thể xác định đúng quyền hoặc nguồn giá, dừng công bố phần riêng và trả trạng thái/lỗi phù hợp. Khả năng sẵn sàng không được đạt bằng cách mở quyền đọc dữ liệu của khách khác.
-
-## 10. Những đường rò rỉ ngoài response giá chính
-
-### 10.1. HTML, dữ liệu khởi tạo và tài nguyên công khai
-
-Không gửi tất cả giá trong HTML rồi dùng CSS/JavaScript ẩn cột riêng. Người nhận có thể đọc source, hydration state, network response hoặc biến JavaScript.
-
-Với server-side rendering, dữ liệu dùng để dựng trang cũng phải là projection đã được phân quyền. Cache trang hoặc payload khởi tạo phải giữ ngữ cảnh tương ứng. Không nhúng bảng giá hợp đồng thật vào bundle frontend hoặc dữ liệu mẫu được phát công khai.
-
-Structured data cho công cụ tìm kiếm, thẻ social preview và feed sản phẩm chỉ nên chứa dữ liệu được phép công khai. `robots.txt` hoặc `noindex` có thể tác động việc khám phá/lập chỉ mục nhưng không phải kiểm soát quyền truy cập giá riêng.
-
-### 10.2. Tìm kiếm, lọc, sắp xếp và thống kê
-
-Có thể không trả giá trực tiếp nhưng vẫn làm lộ nó qua các phép hỏi:
-
-```text
-+ Sản phẩm có giá của account B thấp hơn 800.000 không?
-+ Sắp xếp toàn bộ khách theo mức chiết khấu rồi trả tên/ID
-+ Tính min/max giá hợp đồng trên những tài khoản không được đọc
-+ Trả số lượng khách thuộc một khoảng giá hẹp
 ```
 
-Bộ lọc, thứ tự và thống kê cũng là đầu ra của dữ liệu. Phải giới hạn tập dữ liệu được xét hoặc có chính sách công bố tổng hợp riêng. Không chỉ xóa trường `price` sau khi đã dùng giá bí mật để xếp hạng response.
+Roles permitted to view pending-approval prices may differ from buyers viewing published prices. Customer endpoints must not expose drafts via a parameter like `preview=true` without dedicated preview permissions.
 
-Chặn dò hàng loạt, giới hạn truy vấn và theo dõi hành vi có thể hỗ trợ, nhưng quyền đúng cho một request vẫn là điều kiện đầu tiên. Rate limit không hợp thức hóa một lần tiết lộ giá B cho A.
+Changes assigning price lists, making private prices public, upgrading customer tiers, or adding products to contracts all impact entitlements and commercial confidentiality. Edit permissions must be checked by exact scope; where approval applies, bind approvals to specific content/versions.
 
-### 10.3. Export và file tải về
+Do not protect only the amount column. An employee forbidden from editing prices who edits `customerTier=VIP` or assigns an account to a better price list can achieve the same discount effect.
 
-Job export cần gắn actor, phạm vi account, tập trường và điều kiện quyền phù hợp. Phải có quy tắc kiểm tra lúc tạo job, lúc chạy và lúc tải file; không dùng một tài khoản dịch vụ quyền rộng rồi bỏ mất phạm vi người yêu cầu.
+### 9.2. Permission revocation and relationship changes
 
-File kết quả phải nằm trong nơi có kiểm soát truy cập hoặc cơ chế chia sẻ có thời hạn được định nghĩa. Một URL tải file có ID khó đoán không tự giải quyết thu hồi quyền. File nhiều khách hoặc chứa trường nội bộ chỉ được tạo cho đối tượng được cấp quyền tương ứng.
+A membership can be suspended, expire, or be revoked while caches are warm. A contract may stop applying to new transactions while historical documents still need separate read policies.
 
-### 10.4. Lỗi, log và dữ liệu phân tích
+Define clearly:
 
-Lỗi từ chối không nên kèm câu như “Giá hợp đồng B là 750.000 nhưng bạn chỉ được dùng 850.000”. Các mã lỗi, đường dẫn và thông tin trace cũng không nên lộ toàn bộ điều kiện giá riêng.
+- Which permissions terminate for new requests and from what point in time.
+- Under what conditions already-issued quotes remain usable.
+- Whether pending export jobs may continue running or be downloaded.
+- How authorization decision caches are invalidated or version-checked.
+- Under which policy historical order/document reads are evaluated.
 
-Không đưa entity giá đầy đủ vào log debug hoặc error tracker. Hệ thống phân tích, session replay và dữ liệu hỗ trợ cần được xem như kênh công bố có đối tượng đọc riêng; chỉ gửi các trường cần thiết và có chính sách che/giới hạn phù hợp.
+Reading permissions from a short-TTL cache still introduces lag. If revocation is promised at a strict boundary, use a sufficiently strong check/synchronization protocol at that boundary; never describe an eventually consistent mechanism as if permissions vanished immediately across all replicas.
 
-Audit nghiệp vụ có thể lưu actor, account, hành động, kết quả, phiên bản quyền/giá và nguồn quyết định để điều tra. Giá trị nhạy cảm chỉ được lưu ở nơi có quyền và thời hạn phù hợp, không mặc định lặp lại trong mọi access log.
+Revocation blocks subsequent accesses per policy, without erasing knowledge previously received by an authorized user. Therefore minimize returned data from the outset while controlling export/copy channels provided by the system.
 
-## 11. Kiểm thử tình huống lạm dụng
+### 9.3. When pricing service or configuration is unavailable
 
-### 11.1. Ma trận quyền và đường đọc
+Failing to obtain a reliable private pricing decision does not justify picking the lowest price, the previous customer's price, or 0.
 
-| Tình huống | Kết quả cần chứng minh |
-| --- | --- |
-| Guest xem sản phẩm có giá công khai | Chỉ nhận dữ liệu công khai theo chính sách |
-| Người dùng chưa có quyền giá nhưng được xem catalog | Không nhận số tiền riêng; không dùng 0 làm placeholder |
-| Khách A thay account ID thành B trong cùng tenant | Không xem được giá/điều kiện hợp đồng của B |
-| Thay tenant hoặc store thuộc phạm vi khác | Bị từ chối theo quyền đối tượng |
-| Dùng UUID quote/price list của khách khác | Không được đọc hoặc dùng chỉ nhờ biết ID |
-| Tự gửi `tier=VIP`, `includeCost=true` hoặc assignment khác | Không thay được phạm vi công bố hoặc nguồn giá |
-| Người được ủy quyền trong phạm vi hợp lệ | Nhận đúng dữ liệu; audit giữ actor thực và account được đại diện |
-| Quyền ủy quyền hết hạn hoặc bị thu hồi | Request mới bị xử lý theo chính sách quyền hiện hành |
-| Người được xem giá nhưng không được đặt hàng | Xem được projection, không vượt quyền tạo đơn |
-| Giá nháp/chờ duyệt hoặc chương trình chưa phát hành | Không hiện ở endpoint khách hàng thường |
-| Chỉ được xem giá bán | Response không có giá vốn, margin, bảng giá khách khác hoặc điều kiện suy ra chúng |
-| Batch trộn phần tử được phép và không được phép | Không rò dữ liệu phần bị từ chối qua body, tổng, count hoặc lỗi |
-| GraphQL alias, resolver lồng hoặc DataLoader dùng cache | Từng giá vẫn giữ scope đúng; không trả thừa thuộc tính |
-| Endpoint cũ, mobile hoặc export | Cùng thực thi chính sách đọc tương ứng |
-| Cache đã được làm nóng bởi A rồi B đọc cùng sản phẩm | B không nhận giá/metadata riêng của A |
-| Cache hết hiệu lực giá hoặc quyền trong khi có request mới | Không dùng lại quyết định ngoài chính sách hiệu lực |
-| Conditional request với ETag từ tài khoản khác | Không dùng validator để tái sử dụng body riêng sai quyền |
-| Logout/chuyển account trong lúc response cũ đang về | Không hiển thị giá cũ trong ngữ cảnh account mới |
-| Đọc HTML, hydration state, JSON-LD, script hoặc feed | Không có dữ liệu riêng bị ẩn bằng giao diện |
-| Tìm kiếm/sắp xếp/lọc theo giá không được phép đọc | Không suy được giá bí mật từ kết quả |
-| Pricing service lỗi hoặc không có assignment hợp lệ | Không fallback thành 0 hoặc giá của người trước |
-| Giá miễn phí được cấu hình hợp lệ | Được phân biệt rõ với thiếu giá/không có quyền |
-| Chuyển SKU, số lượng hoặc currency sau khi xem giá | Không áp giá cũ ngoài điều kiện đã chốt |
-| Dùng quote A để tạo đơn cho account B | Bị từ chối; không có đơn hoặc hiệu ứng tiền sai |
-| Đổi giá/điều kiện sau phê duyệt | Cần phiên bản và quy trình xác nhận/phê duyệt phù hợp |
-| Hai lần consume một quote dùng một lần, key khác nhau | Chỉ một lần được chấp nhận theo ràng buộc nghiệp vụ |
-| Retry sau khi tạo đơn commit nhưng mất response | Trả kết quả cũ sau kiểm tra quyền, không tạo thêm đơn |
-| Xem trước/tải lại giá nhiều lần | Không tiêu thụ quota/coupon hoặc thực hiện đặt hàng |
-| Export được tạo trước khi mất quyền nhưng tải sau đó | Kết quả đúng chính sách quyền ở các giai đoạn được định nghĩa |
-| Đọc chứng từ lịch sử khi hợp đồng bán mới hết hiệu lực | Được đánh giá bằng chính sách lịch sử, không tự mở mọi giá hiện tại |
+If the product allows displaying public prices as a separate option, fetch them from an authorized public source and label their role clearly. Never masquerade them as the viewed account's contract price. Whether orders can be placed at public prices or require re-quoting must follow the price-application flow.
 
-Kiểm thử phải quan sát response thô và các side effect, không chỉ phần nhìn thấy trên UI. Với lỗi trả thừa thuộc tính, một test frontend không thấy cột giá vốn vẫn có thể bỏ sót `costPrice` trong JSON.
+If exact permissions or price sources cannot be determined, stop exposing private portions and return an appropriate status/error. Availability must never be achieved by opening read access to other customers' data.
 
-Kiểm thử cache nên chạy hai chủ thể theo cả hai thứ tự làm nóng và các ngữ cảnh khác currency/store/quantity. Kiểm thử chuyển tài khoản cần tạo response về ngược thứ tự. Những cuộc đua về thu hồi quyền hoặc consume quote cần điểm đồng bộ và cơ chế DB tương ứng.
+## 10. Leakage paths outside the main price response
 
-### 11.2. Tính chất cần giữ
+### 10.1. HTML, hydration data, and public assets
 
-Trong mô hình các bảng giá khách độc lập, có thể kiểm tra:
+Never send all prices in HTML and use CSS/JavaScript to hide private columns. Recipients can inspect page source, hydration state, network responses, or JavaScript variables.
+
+With server-side rendering, data used to render the page must also be an authorized projection. Page caches or bootstrap payloads must preserve corresponding context. Never embed real contract price lists in frontend bundles or publicly served sample data.
+
+Search-engine structured data, social preview tags, and product feeds should contain only publicly releasable data. `robots.txt` or `noindex` may affect discovery/indexing, but are not access controls for private prices.
+
+### 10.2. Search, filtering, sorting, and statistics
+
+Systems can leak prices indirectly without returning them directly via queries such as:
 
 ```text
-+ Đổi giá riêng của B không làm thay response dành cho A
-+ khi dữ liệu A được phép đọc và điều kiện của A giữ nguyên.
-+
-+ Không có quyền đọc một trường thì trường đó và dữ liệu tương đương
-+ không xuất hiện qua serializer, error, export hoặc thống kê không được cấp quyền.
-+
-+ Cùng product nhưng khác account không mặc nhiên dùng chung response.
-+
-+ Quyền xem giá không làm phát sinh quyền sửa hoặc quyền đặt hàng.
-+
-+ Replay một command không tạo thêm lần sử dụng quyền lợi hoặc thêm đơn.
-+```
++ Does the product cost less than 800,000 for account B?
++ Sort all customers by discount rate and return names/IDs
++ Compute min/max contract price across unreadable accounts
++ Return the count of customers in a narrow price range
+```
 
-Không cần chỉ dựa vào danh sách field cấm như `costPrice`: đổi tên thành `baseCost` vẫn có thể rò cùng dữ liệu. Nên xác định schema field được phép và kiểm tra nguồn/ngữ nghĩa của từng trường nhạy cảm.
+Filters, sort orders, and aggregations are also data outputs. Restrict the evaluated dataset or enforce dedicated aggregate-disclosure policies. Never merely strip the `price` field after using secret prices to rank the response.
 
-Đối với từ chối truy cập, kiểm tra không có số tiền, contract ID hoặc thông tin khác biệt không cần thiết trong body và header. Có thể xem xét dấu hiệu suy luận qua số lượng, mã lỗi và thời gian xử lý theo mức độ nhạy cảm, nhưng không tuyên bố một response “404 giống nhau” đã loại bỏ mọi kênh suy luận.
+Blocking bulk probing, rate limiting, and behavior monitoring can assist, yet proper authorization per request remains the primary requirement. Rate limits do not legitimize leaking B's price to A once.
 
-## 12. Những thiết kế cần xem lại
+### 10.3. Exports and downloadable files
 
-| Dấu hiệu | Rủi ro | Hướng xử lý |
+Export jobs must bind the actor, account scope, field set, and permission conditions. Enforce checks at job creation, execution, and file download; never run with a broad-privilege service account that drops the requester's scope.
+
+Output files must reside behind access controls or defined time-bounded sharing mechanisms. A download URL with an unguessable ID does not solve permission revocation. Multi-customer files or files with internal fields may only be generated for correspondingly authorized subjects.
+
+### 10.4. Errors, logs, and analytics data
+
+Rejection errors must not include messages like "Contract B price is 750,000 but you may only use 850,000." Error codes, paths, and trace details should also avoid leaking full private pricing conditions.
+
+Do not dump full price entities into debug logs or error trackers. Analytics, session replay, and support tooling must be treated as publication channels with separate audiences; send only necessary fields with appropriate masking/limits.
+
+Business audits may record actor, account, action, outcome, permission/price versions, and decision source for investigation. Sensitive values should be stored only where access controls and retention are appropriate, not repeated by default in every access log.
+
+## 11. Testing abuse scenarios
+
+### 11.1. Authorization and read-path matrix
+
+| Scenario | Result to prove |
+| --- | --- |
+| Guest views product with public price | Receives only public data per policy |
+| User lacks price permission but may view catalog | Receives no private amounts; never uses 0 as placeholder |
+| Customer A swaps account ID to B in same tenant | Cannot view B's prices or contract terms |
+| Swaps tenant or store to another scope | Rejected by object-level authorization |
+| Uses another customer's quote/price list UUID | Cannot read or use merely by knowing the ID |
+| Injects `tier=VIP`, `includeCost=true`, or another assignment | Does not alter exposed scope or price source |
+| Authorized delegate within valid scope | Receives right data; audit keeps real actor and represented account |
+| Delegation permission expires or is revoked | New requests handled under current permission policy |
+| Permitted to view prices but not place orders | Views projection, cannot bypass order-creation permission |
+| Draft/pending price or unstarted campaign | Does not appear on regular customer endpoints |
+| Permitted to view selling price only | Response lacks cost, margin, other customer lists, or inferable conditions |
+| Batch mixes permitted and unauthorized items | No data leaked for rejected items via body, totals, counts, or errors |
+| GraphQL aliases, nested resolvers, or cached DataLoader | Every price preserves exact scope; no extra properties returned |
+| Legacy endpoints, mobile, or exports | Enforce corresponding read policies consistently |
+| Cache warmed by A then B reads same product | B does not receive A's private prices or metadata |
+| Price or permission cache expires while new requests arrive | Never reuses decisions outside validity policy |
+| Conditional request with ETag from another account | Validator does not enable unauthorized reuse of private body |
+| Logout/account switch while old response is in flight | Old price never displayed in new account context |
+| Inspect HTML, hydration state, JSON-LD, scripts, or feeds | No private data hidden solely by UI |
+| Search/sort/filter by unreadable prices | Cannot infer secret prices from results |
+| Pricing service fails or no valid assignment | Never falls back to 0 or prior customer's price |
+| Validly configured free price | Clearly distinguished from missing price/lack of permission |
+| Swaps SKU, quantity, or currency after viewing price | Cannot apply old price outside finalized conditions |
+| Uses A's quote to create an order for account B | Rejected; no wrong order or monetary effect |
+| Changes price/conditions after approval | Requires versioning and proper confirmation/approval workflow |
+| Two attempts to consume single-use quote, different keys | Only one accepted per business constraint |
+| Retry after order commit with lost response | Returns old result after permission check, creates no extra order |
+| Repeated price previews/reloads | Does not consume quotas/coupons or place orders |
+| Export created before losing permission, downloaded afterward | Outcome matches permission policy at defined stages |
+| Reading historical documents when new sales contract expires | Evaluated under historical policy, does not open all current prices |
+
+Tests must observe raw responses and side effects, not merely what is visible in the UI. For property-overexposure flaws, a frontend test that does not see a cost column may still miss `costPrice` in JSON.
+
+Cache tests should run both subjects in both warm-up orders and across different currency/store/quantity contexts. Account-switch tests must force out-of-order responses. Permission-revocation or quote-consumption races require synchronization points and corresponding DB mechanisms.
+
+### 11.2. Properties to preserve
+
+In a model with independent customer price lists, one can verify:
+
+```text
++ Changing B's private price does not alter A's response
++ when A is authorized to read and A's conditions stay unchanged.
++
++ Without permission to read a field, that field and equivalent data
++ do not appear via serializer, errors, exports, or unauthorized stats.
++
++ Same product with different accounts does not by default share responses.
++
++ Permission to view prices does not create permission to edit or order.
++
++ Replaying a command does not create additional entitlement uses or orders.
+```
+
+Do not rely solely on a denylist of fields like `costPrice`: renaming to `baseCost` can still leak the same data. Define an allow-listed field schema and verify provenance/semantics of every sensitive field.
+
+For access denials, verify that no amounts, contract IDs, or unnecessary distinguishing details appear in bodies and headers. Inference via counts, error codes, and processing timing may be evaluated per sensitivity level, without claiming that a "uniform 404" eliminates every inference channel.
+
+## 12. Designs to re-examine
+
+| Red flag | Risk | Remediation |
 | --- | --- | --- |
-| Giá là trường luôn đi kèm Product entity | Mọi API sản phẩm có thể trả thừa giá riêng | Projection theo đối tượng, mục đích và quyền thuộc tính |
-| Client chọn customer tier hoặc price list trực tiếp | Tự chọn giá tốt hơn hoặc đọc hợp đồng khác | Server suy assignment từ quan hệ được kiểm tra |
-| Chỉ kiểm tra cùng tenant | Lộ giá giữa các account trong một tổ chức lớn | Kiểm tra quyền theo account và hành động |
-| Load mọi giá rồi ẩn bằng CSS | Dữ liệu đã tới người không có quyền | Không công bố dữ liệu ngoài projection cho phép |
-| Cache theo product ID | Trả giá khách trước cho khách sau | Khóa cache theo toàn bộ ngữ cảnh và phạm vi |
-| Giá lỗi được trả bằng 0 | Hiểu thành miễn phí và có thể tạo đơn sai | Trạng thái/lỗi riêng cho thiếu giá và thiếu quyền |
-| Có quyền xem thì được dùng mọi quote | Dùng giá khác khách hoặc khác điều kiện | Phân quyền áp dụng và binding quote khi chốt |
-| API thường an toàn nhưng export dùng tài khoản dịch vụ toàn quyền | Lộ dữ liệu qua file tải về | Truyền và kiểm tra phạm vi người yêu cầu suốt luồng |
-| Sửa hạng khách không qua kiểm soát giá | Thay giá gián tiếp mà không sửa amount | Bảo vệ mọi dữ liệu tạo quyền hưởng giá |
-| Bảng giá được duyệt nhưng assignment đổi tùy ý | Giá hợp lệ được cấp sai chủ thể | Phê duyệt và quyền sửa cho nội dung/phạm vi gán |
+| Price is a field always attached to the Product entity | Every product API may over-expose private prices | Projection by subject, purpose, and property permissions |
+| Client chooses customer tier or price list directly | Self-selects better prices or reads other contracts | Server derives assignment from verified relationships |
+| Checks only same tenant | Leaks prices across accounts in large organizations | Check authorization by account and action |
+| Loads all prices then hides via CSS | Data already reached unauthorized recipients | Never expose data outside permitted projections |
+| Caches by product ID | Serves prior customer's price to next customer | Key caches by full context and scope |
+| Failed price returned as 0 | Interpreted as free and may create wrong orders | Separate statuses/errors for missing price and missing permission |
+| View permission allows using any quote | Uses another customer's or different-condition price | Authorize application and bind quotes at finalization |
+| Regular API safe, but export uses full-privilege service account | Leaks data via downloadable files | Propagate and check requester scope end-to-end |
+| Edits customer tier outside price controls | Alters prices indirectly without touching amounts | Protect all data granting price entitlements |
+| Price list approved, but assignments edited arbitrarily | Valid prices granted to wrong subjects | Approval and edit permissions for assignment content/scope |
 
-Một cơ chế customer price visibility đạt yêu cầu khi giải thích được **ai đang xem, đại diện cho account nào, được thấy những trường nào, nguồn giá nào được phép dùng và điều kiện nào còn phải kiểm tra khi đặt hàng**. Những quyết định đó phải được giữ xuyên suốt query, serializer, cache và mọi kênh công bố dữ liệu.
-
+A customer price visibility mechanism meets requirements when it can explain **who is viewing, which account they represent, which fields they may see, which price sources they may use, and which conditions still require verification at order placement**. Those decisions must hold across queries, serializers, caches, and every data-publishing channel.

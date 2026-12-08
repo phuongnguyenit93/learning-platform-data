@@ -1,10 +1,10 @@
-# Kiểm tra nhiều tệp
+# Multi-File Checking
 
-Trong một DSL (*Domain-Specific Language* – ngôn ngữ chuyên biệt theo miền), chương trình có thể được chia thành nhiều tệp để tổ chức module, tái sử dụng định nghĩa và quản lý các phần của một hệ thống lớn. Một tệp có thể khai báo kiểu dữ liệu, tệp khác định nghĩa tài nguyên, quy tắc hoặc workflow sử dụng những kiểu đó. Vì vậy, việc phân tích một tệp riêng lẻ thường chưa đủ để xác định chương trình có hợp lệ hay không.
+In a DSL (*Domain-Specific Language*), a program can be split across multiple files to organize modules, reuse definitions, and manage parts of a large system. One file may declare data types, while another defines resources, rules, or workflows using those types. Therefore, analyzing a single file in isolation is often insufficient to determine whether a program is valid.
 
-**Kiểm tra nhiều tệp** (*multi-file semantic analysis*) là quá trình phân tích ngữ nghĩa có xét đến các khai báo, tham chiếu và phụ thuộc giữa nhiều tệp trong cùng một dự án hoặc workspace. Công cụ cần biết tệp nào thuộc module nào, symbol được khai báo ở đâu, tệp nào phụ thuộc tệp nào, thành phần nào được phép truy cập và thay đổi ở một tệp ảnh hưởng đến những tệp nào.
+**Multi-file checking** (*multi-file semantic analysis*) is the process of semantic analysis that accounts for declarations, references, and dependencies across multiple files within the same project or workspace. Tooling must know which file belongs to which module, where symbols are declared, which files depend on which, which members are accessible, and which files are impacted when one file changes.
 
-Ví dụ, một DSL triển khai dịch vụ có thể có ba tệp:
+For example, a service deployment DSL project might contain three files:
 
 ```text
 project/
@@ -13,26 +13,26 @@ project/
 └── service.dsl
 ```
 
-`models.dsl` khai báo kiểu `Customer`; `database.dsl` định nghĩa tài nguyên lưu trữ dùng kiểu đó; `service.dsl` khai báo dịch vụ và tham chiếu đến tài nguyên database. Mỗi tệp có thể hợp lệ về cú pháp khi đọc riêng, nhưng dự án vẫn sai ngữ nghĩa nếu `service.dsl` tham chiếu một tài nguyên không tồn tại hoặc dùng kiểu không tương thích.
+`models.dsl` declares the `Customer` type; `database.dsl` defines a storage resource using that type; `service.dsl` declares a service and references the database resource. Each file may be syntactically valid on its own, yet the project remains semantically invalid if `service.dsl` references a non-existent resource or uses an incompatible type.
 
-Kiểm tra nhiều tệp giúp phát hiện những vấn đề chỉ xuất hiện khi kết hợp các định nghĩa, đồng thời cung cấp thông tin để IDE, compiler và công cụ triển khai hiểu toàn bộ dự án.
+Multi-file checking detects issues that emerge only when definitions are combined, while providing the project-wide understanding needed by IDEs, compilers, and deployment tools.
 
-## 1. Vì sao cần kiểm tra nhiều tệp?
+## 1. Why is multi-file checking needed?
 
-Một tệp riêng lẻ chỉ thể hiện một phần chương trình. Khi DSL hỗ trợ module, import, tham chiếu chéo hoặc schema dùng chung, công cụ phải tổng hợp thông tin từ nhiều nguồn.
+A single file represents only one part of a program. When a DSL supports modules, imports, cross-references, or shared schemas, tooling must aggregate information across multiple sources.
 
-Những vấn đề thường chỉ phát hiện được ở cấp nhiều tệp gồm:
+Issues typically detectable only at the multi-file level include:
 
-- Một tên được tham chiếu nhưng chỉ được khai báo trong tệp khác mà chưa import.
-- Hai tệp khai báo trùng tên trong cùng namespace.
-- Một kiểu được dùng sai ở một tệp khác.
-- Một module phụ thuộc vào module không tồn tại hoặc không được khai báo.
-- Hai module tạo thành chu trình phụ thuộc bị cấm.
-- Một thành phần được khai báo là nội bộ nhưng bị truy cập từ module bên ngoài.
-- Một thay đổi schema làm các tệp tiêu thụ schema không còn hợp lệ.
-- Các phiên bản dependency không tương thích.
+- A name is referenced, yet declared only in another file without being imported.
+- Two files declare duplicate names within the same namespace.
+- A type is misused in another file.
+- A module depends on a non-existent or undeclared module.
+- Two modules form a forbidden dependency cycle.
+- A member declared internal is accessed from an outside module.
+- A schema change invalidates consuming files.
+- Incompatible dependency versions.
 
-Ví dụ:
+Example:
 
 ```text
 # models.dsl
@@ -53,40 +53,40 @@ namespace acme.api {
 }
 ```
 
-Để kiểm tra kiểu của thuộc tính `customer`, analyzer cần biết `acme.crm.Customer` được định nghĩa trong `models.dsl` và định nghĩa đó có thể truy cập được từ `service.dsl`.
+To check the type of the `customer` attribute, the analyzer must know that `acme.crm.Customer` is defined in `models.dsl` and is accessible from `service.dsl`.
 
-## 2. Phân biệt kiểm tra một tệp và kiểm tra nhiều tệp
+## 2. Distinguishing single-file and multi-file checking
 
-Kiểm tra một tệp thường tập trung vào nội dung của chính tệp đó. Kiểm tra nhiều tệp cần thêm thông tin về project, module và các quan hệ giữa nguồn.
+Single-file checking focuses on the contents of one file. Multi-file checking requires additional information about the project, modules, and cross-source relationships.
 
-| Nội dung kiểm tra | Một tệp | Nhiều tệp |
+| Check aspect | Single-file | Multi-file |
 |---|---|---|
-| Cú pháp | Kiểm tra grammar của tệp hiện tại | Kiểm tra cú pháp từng tệp trong tập nguồn |
-| Khai báo cục bộ | Phát hiện khai báo trùng trong phạm vi tệp | Phát hiện xung đột giữa các tệp cùng namespace hoặc module |
-| Tham chiếu tên | Có thể chỉ phân giải tên cục bộ và import đã biết | Phân giải tham chiếu đến symbol ở tệp hoặc module khác |
-| Kiểu dữ liệu | Kiểm tra kiểu trong phạm vi có sẵn | Kiểm tra tương thích kiểu giữa các định nghĩa liên tệp |
-| Phụ thuộc | Ít hoặc không có thông tin về đồ thị project | Xây dựng và kiểm tra đồ thị phụ thuộc |
-| Visibility | Kiểm tra phạm vi hiện tại | Kiểm tra quyền truy cập qua ranh giới module |
-| Thay đổi nguồn | Phân tích lại tệp hiện tại | Xác định các tệp phụ thuộc cần phân tích lại |
-| Diagnostic | Gắn lỗi vào tệp đang kiểm tra | Có thể trỏ đến nhiều tệp liên quan |
+| Syntax | Checks grammar of the current file | Checks syntax of each file in the source set |
+| Local declarations | Detects duplicate declarations within file scope | Detects conflicts across files in the same namespace or module |
+| Name references | May resolve only local names and known imports | Resolves references to symbols in other files or modules |
+| Data types | Checks types within locally available scope | Checks type compatibility across cross-file definitions |
+| Dependencies | Little or no project graph information | Builds and validates the dependency graph |
+| Visibility | Checks current scope | Enforces access permissions across module boundaries |
+| Source edits | Re-analyzes current file | Determines dependent files needing re-analysis |
+| Diagnostics | Attached to the checked file | May point across multiple related files |
 
-Kiểm tra nhiều tệp không thay thế lexer và parser của từng tệp. Thông thường, công cụ vẫn phân tích từ vựng và cú pháp từng tệp trước, sau đó kết hợp các kết quả để thực hiện semantic analysis ở cấp project.
+Multi-file checking does not replace per-file lexing and parsing. Typically, tooling still lexes and parses each file individually first, then combines the results to perform project-level semantic analysis.
 
-## 3. Đơn vị tổ chức: tệp, module, package và project
+## 3. Organizational units: file, module, package, and project
 
-Muốn phân tích nhiều tệp chính xác, DSL cần định nghĩa rõ các đơn vị tổ chức nguồn.
+To analyze multiple files accurately, a DSL must clearly define its source organization units.
 
-### 3.1. Tệp nguồn
+### 3.1. Source file
 
-Tệp nguồn là đơn vị lưu trữ văn bản. Mỗi tệp nên có định danh ổn định như URI hoặc đường dẫn chuẩn hóa để diagnostic có thể chỉ đúng vị trí.
+A source file is the textual storage unit. Each file should have a stable identifier, such as a URI or normalized path, so diagnostics can pinpoint exact locations.
 
-Một tệp có thể chứa một hoặc nhiều namespace, module hoặc declaration tùy quy tắc DSL. Không nên mặc định một tệp luôn tương ứng với đúng một module nếu ngôn ngữ không quy định điều đó.
+A file may contain one or more namespaces, modules, or declarations depending on DSL rules. Never assume a one-to-one mapping between a file and a module unless the language explicitly mandates it.
 
 ### 3.2. Module
 
-Module là đơn vị tổ chức logic và thường là đơn vị phụ thuộc. Module có thể công bố API, che giấu chi tiết nội bộ và khai báo dependency đến module khác.
+A module is the logical organizational unit and usually the unit of dependency. A module can expose public APIs, hide internal details, and declare dependencies on other modules.
 
-Ví dụ:
+Example:
 
 ```text
 module crm {
@@ -95,19 +95,19 @@ module crm {
 }
 ```
 
-Module `crm` có thể gồm nhiều tệp. Nếu DSL cho phép chia module thành nhiều tệp, analyzer cần hợp nhất các khai báo thuộc cùng module trước khi kiểm tra tham chiếu liên tệp.
+The `crm` module may span multiple files. If the DSL allows splitting a module across files, the analyzer must merge declarations belonging to the same module before validating cross-file references.
 
-### 3.3. Package và namespace
+### 3.3. Package and namespace
 
-Namespace tạo không gian tên cho symbol. Package có thể là đơn vị nhóm mã hoặc thư viện. Quan hệ giữa package, module và namespace khác nhau theo DSL, vì vậy đặc tả phải xác định cách ánh xạ từ tệp đến từng phạm vi.
+Namespaces create naming scopes for symbols. Packages may serve as groupings of code or libraries. Relationships among packages, modules, and namespaces vary by DSL, so the specification must define how files map to each scope.
 
-### 3.4. Project hoặc workspace
+### 3.4. Project or workspace
 
-Project/workspace là tập hợp các module, tệp cấu hình, dependency và tài nguyên mà công cụ xem là một đơn vị phân tích. Kiểm tra nhiều tệp thường cần một project context để xác định nguồn nào thuộc cùng chương trình.
+A project or workspace is the set of modules, configuration files, dependencies, and resources treated by tooling as a single analysis unit. Multi-file checking typically needs a project context to determine which sources belong to the same program.
 
-## 4. Pipeline phân tích ngữ nghĩa nhiều tệp
+## 4. Multi-file semantic analysis pipeline
 
-Một pipeline tổng quát có thể gồm các bước sau:
+A general pipeline may include the following steps:
 
 ```text
 Project configuration
@@ -137,43 +137,43 @@ Check types, visibility and domain rules
 Publish diagnostics and semantic results
 ```
 
-Các bước có thể được tổ chức khác nhau tùy compiler, nhưng việc tách nhiệm vụ giúp tránh phân giải tham chiếu khi symbol index chưa hoàn chỉnh.
+Steps can be organized differently depending on the compiler, but separating responsibilities prevents resolving references while the symbol index is still incomplete.
 
-### 4.1. Khám phá tệp nguồn
+### 4.1. Source file discovery
 
-Công cụ xác định tập tệp thuộc project dựa trên cấu hình, thư mục nguồn, danh sách module hoặc quy tắc include. Cần xác định rõ:
+Tooling identifies the project's file set from configuration, source directories, module lists, or include rules. It must specify:
 
-- Thư mục nào được xem là source root.
-- Phần mở rộng tệp DSL được hỗ trợ.
-- Tệp sinh tự động có được đưa vào phân tích không.
-- Tệp bị loại trừ hoặc nằm ngoài workspace được xử lý thế nào.
-- Import có thể tham chiếu ra ngoài project hay không.
+- Which directories count as source roots.
+- Which DSL file extensions are supported.
+- Whether generated files are included in analysis.
+- How excluded or out-of-workspace files are handled.
+- Whether imports can reference files outside the project.
 
-Không nên quét toàn bộ hệ thống tệp một cách tùy tiện. Tập nguồn cần có phạm vi và quy tắc xác định để kết quả phân tích có thể lặp lại.
+Avoid scanning the entire filesystem arbitrarily. The source set must have well-defined boundaries and deterministic rules so analysis results are reproducible.
 
-### 4.2. Phân tích cú pháp từng tệp
+### 4.2. Per-file parsing
 
-Lexer và parser xử lý từng tệp, tạo token, AST và diagnostic cú pháp. AST nên giữ source span và định danh tệp để những bước tiếp theo có thể truy ngược về nguồn.
+The lexer and parser process each file, producing tokens, an AST, and syntax diagnostics. The AST should preserve source spans and file identifiers so downstream stages can trace back to the source.
 
-Một tệp có lỗi cú pháp vẫn có thể tạo AST một phần nếu parser hỗ trợ phục hồi. Analyzer cần biết phần nào đáng tin cậy để tránh phát quá nhiều lỗi dây chuyền.
+A file with syntax errors may still yield a partial AST if the parser supports recovery. The analyzer must know which portions are reliable to avoid emitting cascading errors.
 
-### 4.3. Thu thập khai báo
+### 4.3. Declaration collection
 
-Sau khi parse, công cụ duyệt AST để thu thập symbol như model, function, resource, rule, workflow và constant. Mỗi symbol cần được gắn với module, namespace, visibility, loại symbol và vị trí khai báo.
+After parsing, tooling traverses ASTs to collect symbols such as models, functions, resources, rules, workflows, and constants. Each symbol must be tagged with its module, namespace, visibility, symbol kind, and declaration location.
 
-### 4.4. Xây dựng chỉ mục toàn project
+### 4.4. Building the project-wide index
 
-Các symbol được đưa vào symbol index hoặc symbol table dùng chung. Chỉ mục này cho phép tra cứu symbol từ nhiều tệp mà không cần đọc lại toàn bộ AST mỗi lần.
+Collected symbols are inserted into a shared symbol index or symbol table. This index enables looking up symbols from any file without re-reading every AST repeatedly.
 
-### 4.5. Phân giải tham chiếu và kiểm tra ngữ nghĩa
+### 4.5. Reference resolution and semantic checking
 
-Khi chỉ mục đã có các khai báo cần thiết, analyzer xử lý import, tên đầy đủ, tham chiếu kiểu, lời gọi hàm và ràng buộc miền. Sau đó, công cụ tổng hợp diagnostic và kết quả semantic.
+Once the index holds all required declarations, the analyzer processes imports, qualified names, type references, function calls, and domain constraints. Afterward, tooling aggregates diagnostics and semantic outputs.
 
-## 5. Thu thập symbol từ nhiều tệp
+## 5. Collecting symbols across multiple files
 
-**Symbol** là đại diện nội bộ cho một khai báo có thể được tham chiếu. Ví dụ, khai báo `model Customer` tạo một symbol có tên, loại, phạm vi và vị trí nguồn.
+A **symbol** is the internal representation of a referencable declaration. For instance, `model Customer` creates a symbol with a name, kind, scope, and source location.
 
-Một cấu trúc symbol minh họa:
+Illustrative symbol structure:
 
 ```text
 Symbol {
@@ -188,22 +188,22 @@ Symbol {
 }
 ```
 
-Các trường trên là mô hình khái niệm. Compiler thực tế có thể lưu thêm kiểu, generic parameters, documentation, modifiers, version và quan hệ kế thừa.
+These fields are a conceptual model. A real compiler may also store types, generic parameters, documentation, modifiers, versions, and inheritance relationships.
 
-### 5.1. Vì sao cần hai lượt xử lý?
+### 5.1. Why two passes are needed
 
-Nếu analyzer phân giải tên ngay khi đang đọc tệp đầu tiên, nó có thể gặp tham chiếu đến một symbol được khai báo ở tệp chưa được đọc. Điều đó dễ dẫn đến kết quả phụ thuộc thứ tự duyệt tệp.
+If the analyzer resolves names immediately while reading the first file, it may encounter references to symbols declared in files not yet read. That leads to results dependent on file traversal order.
 
-Một chiến lược phổ biến là:
+A common strategy is:
 
-1. **Declaration pass:** đọc AST của các tệp và thu thập khai báo vào chỉ mục.
-2. **Reference pass:** sau khi chỉ mục đã có các khai báo, phân giải tham chiếu và kiểm tra ngữ nghĩa.
+1. **Declaration pass:** read file ASTs and collect declarations into the index.
+2. **Reference pass:** once the index holds all declarations, resolve references and run semantic checks.
 
-Ví dụ, `service.dsl` có thể được parse trước `models.dsl`, nhưng `service.dsl` vẫn phân giải được `Customer` sau khi declaration pass hoàn tất.
+For example, `service.dsl` might be parsed before `models.dsl`, yet `service.dsl` still resolves `Customer` once the declaration pass completes.
 
-### 5.2. Khai báo trùng
+### 5.2. Duplicate declarations
 
-Hai tệp có thể vô tình khai báo cùng symbol trong một namespace:
+Two files might accidentally declare the same symbol in one namespace:
 
 ```text
 # customer-a.dsl
@@ -219,11 +219,11 @@ namespace acme.crm {
 }
 ```
 
-Nếu DSL không hỗ trợ partial declaration hoặc extension, đây là lỗi khai báo trùng. Diagnostic nên chỉ ra cả vị trí khai báo hiện tại và khai báo trước đó.
+If the DSL does not support partial declarations or extensions, this is a duplicate declaration error. Diagnostics should point to both the current declaration and the previous declaration.
 
-### 5.3. Khai báo một phần
+### 5.3. Partial declarations
 
-Một số DSL cho phép chia một định nghĩa thành nhiều phần bằng từ khóa như `partial` hoặc `extend`:
+Some DSLs allow splitting a definition across multiple parts using keywords such as `partial` or `extend`:
 
 ```text
 # customer-core.dsl
@@ -239,13 +239,13 @@ partial model Customer {
 }
 ```
 
-Nếu hỗ trợ, analyzer phải hợp nhất các phần theo quy tắc rõ ràng và phát hiện xung đột giữa các thành phần. Không nên coi mọi khai báo trùng tên là hợp lệ chỉ vì chúng ở các tệp khác nhau.
+If supported, the analyzer must merge parts according to explicit rules and detect conflicts between members. Never assume every duplicate-named declaration is valid merely because it appears in a different file.
 
-## 6. Import và đồ thị phụ thuộc
+## 6. Imports and dependency graphs
 
-Import thể hiện một tệp hoặc module cần sử dụng định nghĩa từ nơi khác. Các import tạo thành **đồ thị phụ thuộc** (*dependency graph*).
+Imports express that a file or module relies on definitions from elsewhere. Imports form a **dependency graph**.
 
-Ví dụ:
+Example:
 
 ```text
 # service.dsl
@@ -253,11 +253,11 @@ import acme.crm.Customer
 import acme.storage.Database
 ```
 
-`service.dsl` phụ thuộc vào module CRM và storage. Nếu `Database` lại phụ thuộc module `config`, đồ thị có thêm cạnh tương ứng.
+`service.dsl` depends on the CRM and storage modules. If `Database` in turn depends on the `config` module, the graph gains the corresponding edge.
 
-### 6.1. Đồ thị có hướng
+### 6.1. Directed graphs
 
-Có thể biểu diễn mỗi module là một đỉnh và mỗi dependency là một cạnh có hướng:
+Each module can be represented as a vertex and each dependency as a directed edge:
 
 ```text
 service ---> crm
@@ -265,32 +265,32 @@ service ---> crm
     +------> storage ---> config
 ```
 
-Hướng cạnh có thể được định nghĩa là “module sử dụng trỏ đến module được sử dụng”. Điều quan trọng là chọn một quy ước và dùng nhất quán trong thuật toán, thông báo lỗi và tài liệu.
+Edge direction can be defined as "consuming module points to depended-on module". What matters is picking one convention and applying it consistently across algorithms, error messages, and documentation.
 
-### 6.2. Xác thực dependency
+### 6.2. Validating dependencies
 
-Với mỗi import hoặc dependency, analyzer cần kiểm tra:
+For every import or dependency, the analyzer must verify:
 
-- Module đích có tồn tại không?
-- Tên module có được viết đúng namespace không?
-- Dependency có được khai báo trong project configuration không?
-- Phiên bản module có đáp ứng ràng buộc không?
-- Symbol được import có được export không?
-- Module đích có bị loại trừ hoặc không tương thích với target hiện tại không?
+- Does the target module exist?
+- Is the module name written with the right namespace?
+- Is the dependency declared in the project configuration?
+- Does the module version satisfy constraints?
+- Is the imported symbol exported?
+- Is the target module excluded or incompatible with the current target?
 
-Một module tồn tại trên đĩa nhưng không nằm trong dependency graph được phép chưa chắc có thể được import. Quyền sử dụng phải theo quy tắc project, không chỉ theo khả năng tìm thấy tệp.
+A module existing on disk outside the allowed dependency graph is not necessarily importable. Usage rights must obey project rules, not merely file discoverability.
 
-### 6.3. Dependency trực tiếp và gián tiếp
+### 6.3. Direct vs. transitive dependencies
 
-Nếu `A` phụ thuộc `B`, và `B` phụ thuộc `C`, thì `A` có dependency gián tiếp đến `C`. Một DSL có thể yêu cầu khai báo dependency trực tiếp trước khi tham chiếu symbol của `C`, hoặc cho phép dùng dependency bắc cầu.
+If `A` depends on `B` and `B` depends on `C`, then `A` has a transitive dependency on `C`. A DSL may require declaring a direct dependency before referencing `C`'s symbols, or it may permit transitive usage.
 
-Quy tắc này ảnh hưởng đến tính ổn định: nếu `A` chỉ hoạt động vì `B` tình cờ kéo `C` vào, thay đổi dependency của `B` có thể làm `A` hỏng. Nhiều hệ thống yêu cầu khai báo trực tiếp những module mà mã nguồn sử dụng.
+This rule affects stability: if `A` compiles only because `B` happens to pull in `C`, changing `B`'s dependencies can break `A`. Many systems require explicitly declaring every module directly used by the source.
 
-## 7. Phát hiện chu trình phụ thuộc
+## 7. Detecting dependency cycles
 
-Một chu trình phụ thuộc xuất hiện khi một module phụ thuộc trực tiếp hoặc gián tiếp vào chính nó.
+A dependency cycle occurs when a module depends directly or indirectly on itself.
 
-Ví dụ:
+Example:
 
 ```text
 module A imports B
@@ -298,25 +298,25 @@ module B imports C
 module C imports A
 ```
 
-Đồ thị có chu trình `A -> B -> C -> A`.
+The graph contains the cycle `A -> B -> C -> A`.
 
-### 7.1. Vì sao chu trình có thể là vấn đề?
+### 7.1. Why cycles can be problematic
 
-Chu trình có thể khiến việc xác định thứ tự khởi tạo, biên dịch hoặc nạp module trở nên khó khăn. Nếu các module cần symbol của nhau ngay trong giai đoạn khởi tạo, compiler có thể không biết định nghĩa nào cần hoàn tất trước.
+Cycles complicate determining initialization, compilation, or module load orders. If modules require each other's symbols during initialization, the compiler may not know which definition must complete first.
 
-Không phải mọi DSL đều cấm mọi loại chu trình. Một số hệ thống hỗ trợ tham chiếu kiểu vòng hoặc module có khai báo trước. Tuy nhiên, chúng vẫn cần quy tắc rõ về phần nào được phép tham chiếu trước và phần nào phải được khởi tạo sau.
+Not every DSL bans every kind of cycle. Some systems support mutual type references or modules with forward declarations. Even then, explicit rules are needed specifying what may be forward-referenced and what must be initialized later.
 
-### 7.2. Phát hiện bằng DFS
+### 7.2. Detection via DFS
 
-Một cách phổ biến là duyệt đồ thị bằng DFS và dùng ba trạng thái:
+A standard approach traverses the graph with DFS using three states:
 
-- `UNVISITED`: chưa duyệt.
-- `VISITING`: đang nằm trên đường duyệt hiện tại.
-- `VISITED`: đã duyệt xong.
+- `UNVISITED`: not yet visited.
+- `VISITING`: currently on the active traversal path.
+- `VISITED`: completely processed.
 
-Nếu gặp một đỉnh đang ở trạng thái `VISITING`, đã tìm thấy cạnh quay về một node trong đường đi hiện tại, tức là có chu trình.
+Encountering a vertex in the `VISITING` state means a back edge to a node on the current path was found—indicating a cycle.
 
-Mã giả:
+Pseudocode:
 
 ```text
 visit(module):
@@ -337,25 +337,25 @@ visit(module):
     state[module] = VISITED
 ```
 
-Đây là mã giả minh họa. Triển khai thực tế cần tránh báo lặp cùng một chu trình và xử lý module không thể tải được.
+This is illustrative pseudocode. A real implementation must avoid reporting the same cycle repeatedly and handle modules that fail to load.
 
-### 7.3. Sắp xếp topo
+### 7.3. Topological sorting
 
-Nếu đồ thị không có chu trình, có thể tạo thứ tự topo (*topological order*) để xử lý dependency trước module phụ thuộc.
+If the graph is acyclic, a **topological order** can be computed to process dependencies before dependent modules.
 
-Ví dụ:
+Example:
 
 ```text
 config -> storage -> service
 ```
 
-Theo quy ước cạnh “phụ thuộc trỏ đến dependency”, thứ tự xử lý hợp lý là `config`, rồi `storage`, rồi `service`. Nếu dùng hướng cạnh ngược, thứ tự kết quả cần được đảo phù hợp.
+Under the "dependent points to dependency" edge convention, the proper processing order is `config`, then `storage`, then `service`. If the reverse edge convention is used, reverse the resulting order accordingly.
 
-## 8. Phân giải tên giữa các tệp
+## 8. Cross-file name resolution
 
-Sau khi thu thập symbol và xác định import, analyzer có thể phân giải các tham chiếu trong AST.
+Once symbols are collected and imports validated, the analyzer can resolve references in the AST.
 
-Ví dụ:
+Example:
 
 ```text
 # models.dsl
@@ -375,37 +375,37 @@ namespace acme.api {
 }
 ```
 
-Analyzer xử lý tham chiếu `Customer` theo ngữ cảnh của `service.dsl`, tìm symbol đã import và gắn symbol reference đến khai báo trong `models.dsl`.
+The analyzer resolves `Customer` in the context of `service.dsl`, finds the imported symbol, and binds the reference to the declaration in `models.dsl`.
 
-### 8.1. Tên đơn giản
+### 8.1. Simple names
 
-Tên đơn giản như `Customer` có thể được tìm trong phạm vi cục bộ, namespace hiện tại, import tường minh hoặc các phạm vi khác theo thứ tự do DSL quy định.
+A simple name such as `Customer` can be looked up in local scope, current namespace, explicit imports, or other scopes in the precedence order specified by the DSL.
 
-### 8.2. Tên đầy đủ
+### 8.2. Qualified names
 
-Tên đầy đủ như `acme.crm.Customer` giảm phụ thuộc vào import và thường chỉ rõ namespace chứa symbol. Analyzer vẫn phải kiểm tra module tồn tại và symbol có thể truy cập được.
+A qualified name such as `acme.crm.Customer` reduces reliance on imports and explicitly names the containing namespace. The analyzer must still verify that the module exists and the symbol is accessible.
 
-### 8.3. Tên mơ hồ
+### 8.3. Ambiguous names
 
-Nếu hai module cùng export `Customer` và cả hai được import không alias, tên đơn giản có thể mơ hồ. Analyzer nên báo các ứng viên và yêu cầu người dùng dùng alias hoặc tên đầy đủ.
+If two modules both export `Customer` and both are imported without aliases, the simple name becomes ambiguous. The analyzer should list the candidates and ask the user to use an alias or qualified name.
 
-### 8.4. Tham chiếu chưa phân giải
+### 8.4. Unresolved references
 
-Nếu không tìm thấy symbol, diagnostic nên chỉ đến vị trí tham chiếu và có thể gợi ý:
+If no symbol is found, diagnostics should point to the reference site and may suggest:
 
-- Kiểm tra chính tả.
-- Thêm import.
-- Khai báo dependency.
-- Dùng tên đầy đủ.
-- Kiểm tra visibility hoặc phiên bản module.
+- Checking spelling.
+- Adding an import.
+- Declaring a dependency.
+- Using a qualified name.
+- Checking visibility or module version.
 
-Không nên báo một lỗi chung “unknown symbol” nếu analyzer có đủ thông tin để phân biệt symbol không tồn tại với symbol tồn tại nhưng không được phép truy cập.
+Avoid emitting a generic "unknown symbol" error when the analyzer has enough information to distinguish a non-existent symbol from an existing but inaccessible symbol.
 
-## 9. Kiểm tra visibility qua ranh giới tệp và module
+## 9. Checking visibility across file and module boundaries
 
-Visibility xác định phạm vi có thể sử dụng một khai báo. Các mức phổ biến có thể gồm public, internal, protected hoặc private, nhưng ý nghĩa cụ thể phụ thuộc DSL.
+Visibility determines where a declaration can be used. Common levels include `public`, `internal`, `protected`, or `private`, though exact semantics depend on the DSL.
 
-Ví dụ:
+Example:
 
 ```text
 # crm.dsl
@@ -423,15 +423,15 @@ module api {
 }
 ```
 
-`Customer` có thể được truy cập nếu module `crm` export nó. `CustomerIndex` không được truy cập từ module `api` nếu `internal` giới hạn symbol trong module `crm`.
+`Customer` is accessible if module `crm` exports it. `CustomerIndex` is inaccessible from module `api` if `internal` restricts the symbol to module `crm`.
 
-### 9.1. File-private và module-private
+### 9.1. File-private vs. module-private
 
-Một DSL cần phân biệt phạm vi chỉ trong tệp với phạm vi trong toàn module. Nếu `private` có nghĩa chỉ tệp hiện tại, một tệp khác trong cùng module cũng không được truy cập. Nếu `internal` có nghĩa toàn module, các tệp cùng module có thể sử dụng.
+A DSL must distinguish file-scoped privacy from module-wide visibility. If `private` means current file only, another file in the same module cannot access it. If `internal` means module-wide, files in the same module may use it.
 
-### 9.2. Export tường minh
+### 9.2. Explicit exports
 
-Một module có thể yêu cầu khai báo export:
+A module may require explicit export declarations:
 
 ```text
 module crm {
@@ -439,22 +439,22 @@ module crm {
 }
 ```
 
-Export tường minh tạo API công khai có kiểm soát. Analyzer cần kiểm tra symbol được export thực sự tồn tại và không vi phạm quy tắc visibility.
+Explicit exports create a controlled public API. The analyzer must verify that exported symbols actually exist and obey visibility rules.
 
-### 9.3. Kiểm tra quyền ở cả hai phía
+### 9.3. Checking permissions on both sides
 
-Để cho phép tham chiếu liên module, thông thường cần cả:
+To allow a cross-module reference, both conditions are typically needed:
 
-- Project/module hiện tại có dependency đến module đích.
-- Symbol đích được export hoặc có visibility cho phép.
+- The current project/module declares a dependency on the target module.
+- The target symbol is exported or has permissive visibility.
 
-Chỉ có một trong hai điều kiện là chưa đủ.
+Satisfying only one condition is insufficient.
 
-## 10. Kiểm tra kiểu dữ liệu liên tệp
+## 10. Cross-file type checking
 
-Khi một tệp dùng kiểu được định nghĩa ở tệp khác, analyzer phải kiểm tra kiểu đó và áp dụng các quy tắc tương thích.
+When one file uses a type defined in another file, the analyzer must inspect that type and apply compatibility rules.
 
-Ví dụ:
+Example:
 
 ```text
 # types.dsl
@@ -474,47 +474,47 @@ namespace acme.api {
 }
 ```
 
-Analyzer cần xác định `CustomerId` là alias của `String` hay một kiểu danh nghĩa riêng, rồi kiểm tra các giá trị được gán hoặc truyền vào thuộc tính.
+The analyzer must determine whether `CustomerId` is a transparent alias for `String` or a distinct nominal type, then validate values assigned or passed to the attribute.
 
-### 10.1. Kiểm tra tương thích kiểu
+### 10.1. Checking type compatibility
 
-Giả sử một hàm được khai báo ở module khác:
+Suppose a function is declared in another module:
 
 ```text
 # billing.dsl
 public function charge(amount: Money): Receipt
 ```
 
-Tệp gọi:
+Calling file:
 
 ```text
 # checkout.dsl
 receipt = billing.charge(order.total)
 ```
 
-Analyzer cần kiểm tra:
+The analyzer must verify:
 
-- `billing.charge` có tồn tại và được export không.
-- `order.total` có kiểu tương thích với `Money` không.
-- Các tham số có đúng số lượng và thứ tự không.
-- Kiểu trả về `Receipt` có được sử dụng hợp lệ không.
+- Does `billing.charge` exist and is it exported?
+- Is `order.total`'s type compatible with `Money`?
+- Do arguments match in count and order?
+- Is the return type `Receipt` used validly?
 
-### 10.2. Alias kiểu và kiểu danh nghĩa
+### 10.2. Type aliases vs. nominal types
 
-Nếu hai tệp định nghĩa:
+If two files define:
 
 ```text
 type CustomerId = String
 type OrderId = String
 ```
 
-DSL có thể xem cả hai tương đương `String` hoặc là hai kiểu danh nghĩa khác nhau. Trong trường hợp kiểu danh nghĩa, không thể truyền `OrderId` vào vị trí cần `CustomerId` chỉ vì cả hai có cùng kiểu nền.
+the DSL might treat both as equivalent to `String` or as two distinct nominal types. With nominal types, `OrderId` cannot be passed where `CustomerId` is expected merely because both share the same underlying type.
 
-Quy tắc này phải nhất quán trên toàn project để tránh một module kiểm tra kiểu khác module khác.
+This rule must apply uniformly across the entire project so one module does not type-check differently from another.
 
-### 10.3. Generic và ràng buộc kiểu
+### 10.3. Generics and type constraints
 
-Nếu module công bố kiểu generic:
+If a module exposes a generic type:
 
 ```text
 public model Repository<T> {
@@ -522,13 +522,13 @@ public model Repository<T> {
 }
 ```
 
-module sử dụng cần kiểm tra tham số kiểu và các constraint. Nếu `Repository<T>` yêu cầu `T` phải là `Persistable`, kiểu được truyền từ tệp khác cũng phải thỏa ràng buộc đó.
+consuming modules must check type arguments and constraints. If `Repository<T>` requires `T` to be `Persistable`, a type passed from another file must satisfy that bound as well.
 
-## 11. Kiểm tra kế thừa và interface liên tệp
+## 11. Cross-file inheritance and interface checking
 
-Quan hệ kế thừa hoặc triển khai interface có thể vượt qua ranh giới tệp và module.
+Inheritance and interface implementation relationships can span file and module boundaries.
 
-Ví dụ:
+Example:
 
 ```text
 # contracts.dsl
@@ -546,20 +546,20 @@ public model Customer implements Serializable {
 }
 ```
 
-Analyzer cần kiểm tra:
+The analyzer must verify:
 
-- Interface tồn tại và có thể truy cập.
-- Model triển khai đủ các thao tác bắt buộc.
-- Chữ ký thao tác tương thích.
-- Kiểu trả về và tham số đáp ứng hợp đồng.
-- Không có chu trình kế thừa bị cấm.
-- Các bất biến và quy tắc thay thế kiểu được giữ.
+- The interface exists and is accessible.
+- The model implements all required operations.
+- Operation signatures are compatible.
+- Return and parameter types satisfy the contract.
+- No forbidden inheritance cycles exist.
+- Substitution invariants and rules are preserved.
 
-Nếu interface thay đổi, những model triển khai nó ở tệp khác có thể cần được phân tích lại.
+If the interface changes, implementing models in other files may need to be re-analyzed.
 
-## 12. Kiểm tra ràng buộc miền xuyên nhiều tệp
+## 12. Cross-file domain constraint checking
 
-DSL thường biểu diễn các quy tắc nghiệp vụ không nằm gọn trong một tệp. Ví dụ, một workflow có thể tham chiếu schema, resource và policy được khai báo ở những module khác nhau.
+DSLs often express business rules that do not fit inside a single file. For instance, a workflow may reference schemas, resources, and policies declared across separate modules.
 
 ```text
 # schema.dsl
@@ -584,29 +584,29 @@ workflow submitOrder(order: Order) {
 }
 ```
 
-Semantic analyzer cần kiểm tra cả symbol, kiểu và quan hệ giữa các thành phần. Nếu `Order.total` đổi kiểu hoặc policy đổi chữ ký, workflow có thể không còn hợp lệ.
+The semantic analyzer must check symbols, types, and relationships across all components. If `Order.total` changes type or a policy alters its signature, the workflow may no longer be valid.
 
-### 12.1. Ràng buộc tham chiếu chéo
+### 12.1. Cross-reference constraints
 
-Một số quy tắc có thể yêu cầu:
+Rules may require:
 
-- Mọi resource được tham chiếu phải tồn tại.
-- Mọi workflow gọi phải được export.
-- Các tên cột trong query phải có trong schema.
-- Quan hệ giữa hai model phải tương thích về kiểu khóa.
-- Các rule được gọi phải nhận đúng kiểu đầu vào.
+- Every referenced resource must exist.
+- Every invoked workflow must be exported.
+- Column names in queries must exist in the schema.
+- Relationships between two models must have compatible key types.
+- Invoked rules must receive the expected input types.
 
-### 12.2. Quy tắc toàn cục
+### 12.2. Global rules
 
-Một số kiểm tra chỉ có thể thực hiện sau khi đã thu thập toàn bộ project, ví dụ tên resource phải duy nhất trong một namespace toàn cục hoặc mọi endpoint công khai phải có định danh duy nhất.
+Some checks can run only after collecting the entire project—for example, ensuring resource names are unique in a global namespace or all public endpoints have distinct identifiers.
 
-Các quy tắc này cần được xác định phạm vi: toàn tệp, module, project, workspace hay môi trường triển khai. Phạm vi càng rộng, công cụ càng cần quản lý tập nguồn và cache cẩn thận.
+These rules must declare their scope: file, module, project, workspace, or deployment environment. The broader the scope, the more carefully tooling must manage source sets and caches.
 
-## 13. Phiên bản dependency và tương thích
+## 13. Dependency versions and compatibility
 
-Một project có thể phụ thuộc nhiều module hoặc package với các phiên bản khác nhau.
+A project may depend on multiple modules or packages at different versions.
 
-Ví dụ:
+Example:
 
 ```text
 dependencies {
@@ -615,29 +615,29 @@ dependencies {
 }
 ```
 
-Analyzer hoặc dependency resolver cần xác định phiên bản thực tế của từng module, sau đó phân tích symbol dựa trên đúng API của phiên bản đã chọn.
+The analyzer or dependency resolver must determine the concrete version of each module, then analyze symbols against the exact API of that selected version.
 
-### 13.1. Dependency không tồn tại
+### 13.1. Missing dependencies
 
-Nếu module được yêu cầu không có trong registry hoặc cache hợp lệ, công cụ cần báo lỗi ở khai báo dependency, đồng thời tránh tạo hàng loạt lỗi “unknown symbol” không cần thiết cho mọi tham chiếu phụ thuộc module đó.
+If a requested module is absent from the registry or valid cache, tooling must report an error at the dependency declaration while avoiding flooding the user with "unknown symbol" errors for every reference relying on that module.
 
-### 13.2. Xung đột phiên bản
+### 13.2. Version conflicts
 
-Nếu hai module yêu cầu các phiên bản không tương thích của cùng một dependency, resolver cần áp dụng chính sách version constraint hoặc báo xung đột.
+If two modules demand incompatible versions of the same dependency, the resolver must apply version-constraint policies or report a conflict.
 
-### 13.3. API tương thích
+### 13.3. API compatibility
 
-Một dependency mới có thể giữ tên module nhưng xóa hoặc đổi kiểu một symbol. Analyzer cần dùng metadata của phiên bản đã resolve, không chỉ dựa vào tên module.
+A newer dependency version might keep the same module name while removing or changing the type of a symbol. The analyzer must use metadata from the resolved version rather than relying solely on the module name.
 
 ### 13.4. Reproducible analysis
 
-Để kết quả phân tích có thể lặp lại, project nên khóa hoặc ghi rõ phiên bản dependency đã chọn. Nếu mỗi lần chạy tự lấy phiên bản mới nhất, cùng một source có thể cho kết quả khác nhau theo thời gian.
+To keep analysis results reproducible, projects should lock or explicitly record resolved dependency versions. Automatically pulling "latest" on every run can cause the same source to yield different results over time.
 
-## 14. Diagnostic xuyên nhiều tệp
+## 14. Multi-file diagnostics
 
-Lỗi liên tệp thường cần thông tin từ nhiều vị trí. Một diagnostic có thể có vị trí chính ở nơi tham chiếu sai và related information ở nơi khai báo hoặc định nghĩa liên quan.
+Cross-file errors often require context from multiple locations. A diagnostic can carry a primary location at the invalid reference and related information at the related declaration or definition.
 
-Ví dụ, khai báo trùng:
+Example of a duplicate declaration:
 
 ```text
 # a.dsl
@@ -653,34 +653,34 @@ namespace acme.crm {
 }
 ```
 
-Diagnostic có thể hiển thị:
+Diagnostic output:
 
 ```text
 b.dsl:2:11: error DSL-NAME-0012: duplicate model 'Customer'
 Related location: a.dsl:2:11: previous declaration is here
 ```
 
-### 14.1. Vị trí chính và vị trí liên quan
+### 14.1. Primary and related locations
 
-Vị trí chính thường là nơi người dùng cần hành động, còn vị trí liên quan giải thích nguồn gốc hoặc nguyên nhân. Với lỗi tham chiếu chưa khai báo, vị trí chính là nơi sử dụng tên. Với lỗi khai báo trùng, vị trí chính thường là khai báo mới và vị trí liên quan là khai báo trước.
+The primary location is typically where the user should take action, while related locations explain the origin or cause. For undeclared reference errors, the primary location is the usage site. For duplicate declarations, the primary location is usually the new declaration and the related location points to the earlier one.
 
-### 14.2. Diagnostic khi dependency thiếu
+### 14.2. Diagnostics for missing dependencies
 
-Nếu `service.dsl` import module `crm` nhưng module không được resolve, công cụ nên báo lỗi tại import hoặc dependency declaration. Những tham chiếu tiếp theo đến `crm.Customer` có thể được đánh dấu là phụ thuộc chưa phân giải, nhưng nên tránh phát một diagnostic lặp lại cho mọi node nếu không cung cấp thông tin mới.
+If `service.dsl` imports `crm` and the module fails to resolve, tooling should report the error at the import or dependency declaration. Downstream references to `crm.Customer` can be marked as depending on an unresolved dependency without emitting repetitive diagnostics on every node unless they provide new information.
 
-### 14.3. Diagnostic ổn định trong IDE
+### 14.3. Stable diagnostics in IDEs
 
-Khi nhiều tệp được phân tích cùng lúc, IDE cần gắn diagnostic với URI và phiên bản tài liệu tương ứng. Nếu một tệp thay đổi trong lúc phân tích, kết quả cũ không nên được áp dụng lên nội dung mới.
+When multiple files are analyzed concurrently, the IDE must tie diagnostics to the corresponding document URI and version. If a file changes mid-analysis, stale results must never be applied to the newer content.
 
-## 15. Phân tích tăng dần nhiều tệp
+## 15. Incremental multi-file analysis
 
-Trong một project lớn, phân tích lại mọi tệp sau mỗi lần chỉnh sửa có thể tốn thời gian. **Phân tích tăng dần** (*incremental analysis*) chỉ cập nhật những phần bị ảnh hưởng bởi thay đổi.
+In large projects, re-analyzing every file after every edit can be slow. **Incremental analysis** updates only the parts affected by a change.
 
-Ví dụ, nếu người dùng sửa một biểu thức cục bộ trong `service.dsl`, công cụ có thể chỉ cần phân tích lại tệp đó. Nếu người dùng thay đổi chữ ký hàm công khai trong `billing.dsl`, các tệp đang gọi hàm đó có thể cần được kiểm tra lại.
+For instance, editing a local expression inside `service.dsl` may require re-analyzing only that file. Changing the signature of a public function in `billing.dsl` may require re-checking all files calling that function.
 
-### 15.1. Dependency graph ở mức tệp và symbol
+### 15.1. File-level and symbol-level dependency graphs
 
-Đồ thị module có thể quá thô để xác định chính xác phần cần phân tích lại. Một công cụ có thể lưu thêm dependency ở mức tệp hoặc symbol:
+A module-level graph can be too coarse to pinpoint what needs re-analysis. Tooling can also track file-level or symbol-level dependencies:
 
 ```text
 checkout.dsl -> billing.charge
@@ -688,92 +688,92 @@ report.dsl   -> billing.Receipt
 admin.dsl    -> crm.Customer
 ```
 
-Nếu chỉ `billing.charge` thay đổi, analyzer có thể ưu tiên `checkout.dsl` và những nơi sử dụng chữ ký đó, thay vì phân tích lại mọi tệp trong project.
+If only `billing.charge` changes, the analyzer can prioritize `checkout.dsl` and callers of that signature instead of re-analyzing every file in the project.
 
 ### 15.2. Invalidation
 
-Khi một symbol thay đổi, công cụ cần xác định cache hoặc kết quả nào đã lỗi thời. Những thay đổi có thể gây invalidation gồm:
+When a symbol changes, tooling must determine which caches or results are stale. Edits causing invalidation include:
 
-- Thêm hoặc xóa khai báo.
-- Đổi tên symbol hoặc namespace.
-- Thay đổi kiểu hoặc chữ ký.
-- Thay đổi visibility hoặc export.
-- Thay đổi inheritance/interface.
-- Thay đổi import hoặc dependency version.
-- Thay đổi quy tắc miền được dùng bởi module khác.
+- Adding or deleting a declaration.
+- Renaming a symbol or namespace.
+- Changing a type or signature.
+- Changing visibility or exports.
+- Changing inheritance or interfaces.
+- Changing imports or dependency versions.
+- Changing domain rules consumed by another module.
 
-### 15.3. Phân biệt thay đổi nội dung và thay đổi giao diện symbol
+### 15.3. Distinguishing body edits from symbol interface edits
 
-Một thay đổi trong phần thân hàm riêng tư có thể không ảnh hưởng các module khác nếu chữ ký và hợp đồng công khai không đổi. Ngược lại, đổi kiểu trả về của hàm công khai có thể ảnh hưởng mọi nơi gọi hàm.
+A change inside a private function body may not impact other modules if its public signature and contract remain unchanged. Conversely, changing a public function's return type can impact every caller.
 
-Compiler có thể dùng API fingerprint hoặc semantic hash để phát hiện thay đổi có ảnh hưởng đến người tiêu thụ. Cách này giúp giảm phạm vi phân tích lại.
+The compiler can use API fingerprints or semantic hashes to detect changes affecting consumers, narrowing the scope of re-analysis.
 
-### 15.4. Kết quả phân tích nhất quán
+### 15.4. Consistent analysis results
 
-Trong môi trường IDE, nhiều tệp có thể thay đổi gần như đồng thời. Analyzer cần tránh kết hợp AST của phiên bản mới ở một tệp với symbol index cũ ở tệp khác nếu điều đó tạo kết quả không nhất quán.
+In an IDE, multiple files can change nearly simultaneously. The analyzer must avoid combining a new-version AST from one file with a stale symbol index from another if doing so produces inconsistent results.
 
-Một chiến lược là gắn version hoặc snapshot ID cho từng lần phân tích project. Chỉ công bố kết quả khi các thành phần thuộc cùng snapshot hoặc khi công cụ đã xác nhận các dependency liên quan vẫn hợp lệ.
+One strategy assigns a version or snapshot ID to each project analysis pass, publishing results only when all components belong to the same snapshot or after verifying dependent inputs remain valid.
 
-## 16. Cache và hiệu năng
+## 16. Caching and performance
 
-Phân tích nhiều tệp thường cần cache để tránh parse và kiểm tra lặp lại.
+Multi-file analysis generally requires caching to avoid redundant parsing and checking.
 
-### 16.1. Cache AST
+### 16.1. AST cache
 
-Nếu nội dung tệp và phiên bản grammar không đổi, AST có thể được tái sử dụng. Cache cần xét cả encoding, cấu hình parser và các tùy chọn ảnh hưởng kết quả.
+If file contents and grammar version are unchanged, the AST can be reused. The cache key should account for encoding, parser configuration, and any options affecting output.
 
-### 16.2. Cache symbol index
+### 16.2. Symbol index cache
 
-Symbol index có thể được cache theo module hoặc project. Khi một khai báo thay đổi, chỉ phần index liên quan cần cập nhật nếu hệ thống hỗ trợ cập nhật tăng dần.
+The symbol index can be cached per module or project. When a declaration changes, only the affected index entries need updating if incremental updates are supported.
 
-### 16.3. Cache dependency resolution
+### 16.3. Dependency resolution cache
 
-Kết quả resolve module và version có thể được cache, nhưng cần invalidation khi project configuration, lockfile hoặc registry thay đổi.
+Module and version resolution results can be cached, but must be invalidated when project configuration, lockfiles, or registries change.
 
-### 16.4. Cache semantic result
+### 16.4. Semantic result cache
 
-Kết quả kiểm tra kiểu và ràng buộc có thể được tái sử dụng nếu đầu vào và mọi dependency ngữ nghĩa không đổi. Chỉ hash nội dung của một tệp là chưa đủ nếu tệp phụ thuộc vào symbol ở nơi khác.
+Type-checking and constraint results can be reused if inputs and all semantic dependencies remain unchanged. Hashing a single file's contents is insufficient when that file depends on symbols elsewhere.
 
-### 16.5. Tránh cache lỗi thời
+### 16.5. Avoiding stale caches
 
-Cache lỗi thời có thể tạo lỗi khó hiểu: người dùng đã sửa khai báo nhưng analyzer vẫn báo tên cũ hoặc kiểu cũ. Mỗi cache entry nên có khóa phản ánh các dependency có ảnh hưởng, và công cụ cần có cách xóa hoặc làm mới cache khi cần.
+Stale caches produce confusing errors: the user fixed a declaration, yet the analyzer still reports the old name or old type. Each cache entry should carry a key capturing all influencing dependencies, with mechanisms to clear or refresh caches when needed.
 
-## 17. Kiểm tra nhiều tệp trong IDE và Language Server
+## 17. Multi-file checking in IDEs and Language Servers
 
-IDE thường cần phân tích project trong khi người dùng đang chỉnh sửa. Mỗi tệp có thể ở một phiên bản chưa lưu khác với nội dung trên đĩa.
+IDEs must analyze projects while users are actively editing. Open files may hold unsaved buffers differing from disk contents.
 
-Một Language Server có thể quản lý:
+A Language Server can manage:
 
-- Danh sách tài liệu đang mở.
-- Nội dung mới nhất trong bộ nhớ của editor.
-- Phiên bản tài liệu.
-- AST và symbol index tương ứng.
-- Dependency graph.
-- Diagnostics theo tệp.
+- The list of open documents.
+- Latest in-memory editor contents.
+- Document versions.
+- Corresponding ASTs and symbol indexes.
+- The dependency graph.
+- Per-file diagnostics.
 
-### 17.1. Tệp chưa lưu
+### 17.1. Unsaved files
 
-Nếu `models.dsl` đang mở và có thay đổi chưa lưu, `service.dsl` nên được phân giải theo nội dung mới trong editor nếu hai tệp thuộc cùng workspace snapshot. Dùng nội dung trên đĩa cũ có thể làm IDE báo lỗi sai.
+If `models.dsl` is open with unsaved edits, `service.dsl` should resolve against the latest in-memory buffer if both belong to the same workspace snapshot. Reading stale disk contents causes the IDE to show false errors.
 
-### 17.2. Cập nhật tham chiếu
+### 17.2. Updating references
 
-Khi người dùng đổi tên một symbol, IDE cần tìm các tham chiếu đã được semantic analyzer liên kết với symbol identity đó. Chỉ tìm chuỗi trùng tên có thể sửa nhầm tham chiếu đến symbol khác.
+When renaming a symbol, the IDE must locate references bound to that exact symbol identity by the semantic analyzer. Pure text search risks modifying unrelated occurrences that happen to share the same spelling.
 
-### 17.3. Go to definition và find references
+### 17.3. Go to definition and find references
 
-Các tính năng này dựa trên symbol index liên tệp:
+These features rely on the cross-file symbol index:
 
-- Go to definition từ tham chiếu trong `service.dsl` đến khai báo ở `models.dsl`.
-- Find references từ một khai báo đến các tệp sử dụng symbol đó.
-- Rename cập nhật khai báo và các tham chiếu thực sự liên kết với symbol.
+- Go to definition jumps from a reference in `service.dsl` to its declaration in `models.dsl`.
+- Find references locates every file using a declared symbol.
+- Rename updates the declaration and every reference truly bound to that symbol.
 
-### 17.4. Diagnostic theo phiên bản tài liệu
+### 17.4. Version-tagged diagnostics
 
-Kết quả phân tích bất đồng bộ có thể đến sau khi người dùng đã sửa thêm nội dung. Server cần kiểm tra version trước khi gửi diagnostic để không gạch chân sai vị trí.
+Asynchronous analysis results may arrive after the user has made further edits. The server must check document versions before publishing diagnostics so squiggles do not appear at shifted positions.
 
-## 18. Tích hợp với build và CI
+## 18. Build and CI integration
 
-Kiểm tra nhiều tệp thường là bước trong quá trình build hoặc kiểm tra dự án. Công cụ CLI có thể cung cấp các chế độ:
+Multi-file checking is commonly a step in building or validating a project. A CLI tool may offer modes such as:
 
 ```text
 dsl check-file service.dsl
@@ -781,23 +781,23 @@ dsl check-project project.dslproj
 dsl build project.dslproj
 ```
 
-`check-file` có thể dùng các dependency đã resolve hoặc giới hạn phạm vi. `check-project` kiểm tra toàn bộ module và tham chiếu liên tệp. `build` có thể tiếp tục sinh mã hoặc artifact sau khi semantic analysis thành công.
+`check-file` may rely on already-resolved dependencies or limited scope. `check-project` checks all modules and cross-file references. `build` proceeds to code or artifact generation only after semantic analysis succeeds.
 
-### 18.1. Kiểm tra cục bộ và kiểm tra toàn project
+### 18.1. Local vs. whole-project checking
 
-Một công cụ có thể hỗ trợ chế độ nhanh để kiểm tra tệp đang mở và chế độ đầy đủ để kiểm tra mọi dependency. Cần hiển thị rõ chế độ nào đã chạy để người dùng không hiểu nhầm rằng một tệp đã hợp lệ đồng nghĩa cả project hợp lệ.
+Tooling can offer a fast mode for checking the open file and a full mode for checking all dependencies. Clearly indicate which mode ran so users do not mistake a valid single file for a valid whole project.
 
-### 18.2. Build reproducible
+### 18.2. Reproducible builds
 
-CI nên dùng cùng cấu hình project và dependency lock như môi trường phát triển. Nếu dependency được resolve khác nhau giữa máy local và CI, semantic analysis có thể cho kết quả khác.
+CI should use the exact same project configuration and dependency lock as local development. If dependencies resolve differently between local machines and CI, semantic analysis can diverge.
 
-### 18.3. Diagnostic machine-readable
+### 18.3. Machine-readable diagnostics
 
-Định dạng JSON hoặc SARIF có thể giúp CI tổng hợp lỗi từ nhiều tệp, gắn vị trí chính xác và liên kết với hệ thống review. Mỗi diagnostic cần giữ file URI, range, code, severity và thông tin liên quan nếu có.
+Formats such as JSON or SARIF help CI aggregate errors across files, attach exact locations, and integrate with code review systems. Each diagnostic should preserve file URI, range, code, severity, and related information if available.
 
-## 19. Ví dụ tổng hợp: kiểm tra một project gồm nhiều module
+## 19. Comprehensive example: checking a multi-module project
 
-Giả sử project có cấu trúc:
+Suppose a project has the following layout:
 
 ```text
 shop/
@@ -812,7 +812,7 @@ shop/
     └── registration.dsl
 ```
 
-Các nội dung:
+Contents:
 
 ```text
 # shared/types.dsl
@@ -859,63 +859,63 @@ module api {
 }
 ```
 
-Analyzer có thể thực hiện:
+The analyzer can execute:
 
-1. Đọc `project.dslproj` để xác định bốn module và dependency.
-2. Parse từng tệp, tạo AST cùng source span.
-3. Thu thập `CustomerId`, `Money`, `Customer`, `Invoice` và `register` vào symbol index.
-4. Xây dependency graph: `crm` phụ thuộc `shared`; `billing` phụ thuộc `shared` và `crm`; `api` phụ thuộc `crm` và `billing`.
-5. Kiểm tra graph không có chu trình theo chính sách của DSL.
-6. Resolve từng import và kiểm tra visibility.
-7. Kiểm tra kiểu của `Customer.id`, `Invoice.total` và tham số workflow.
-8. Phát diagnostics tại đúng tệp nếu một symbol thiếu hoặc kiểu không tương thích.
+1. Read `project.dslproj` to identify the four modules and their dependencies.
+2. Parse each file, creating ASTs with source spans.
+3. Collect `CustomerId`, `Money`, `Customer`, `Invoice`, and `register` into the symbol index.
+4. Build the dependency graph: `crm` depends on `shared`; `billing` depends on `shared` and `crm`; `api` depends on `crm` and `billing`.
+5. Verify the graph is acyclic per DSL policy.
+6. Resolve each import and check visibility.
+7. Type-check `Customer.id`, `Invoice.total`, and workflow parameters.
+8. Emit diagnostics on the exact file whenever a symbol is missing or a type is incompatible.
 
-Nếu `shared.Money` bị đổi từ `Decimal` sang một kiểu danh nghĩa khác, analyzer cần xác định các tệp tiêu thụ có còn tương thích không. `billing/invoice.dsl` và những tệp sử dụng `Invoice.total` có thể cần được kiểm tra lại.
+If `shared.Money` is changed from `Decimal` to a distinct nominal type, the analyzer must check whether consumers remain compatible. `billing/invoice.dsl` and any file using `Invoice.total` may need re-validation.
 
-## 20. Những sai lầm thường gặp
+## 20. Common mistakes
 
-**Phân giải tham chiếu ngay khi đọc từng tệp.** Nếu tệp khai báo symbol chưa được đọc, kết quả có thể phụ thuộc thứ tự duyệt tệp. Nên có bước thu thập khai báo trước khi phân giải tham chiếu liên tệp.
+**Resolving references immediately while reading each file.** If the file declaring a symbol has not been read yet, outcomes depend on file traversal order. Always run a declaration collection pass before resolving cross-file references.
 
-**Coi tệp và module là một.** Một module có thể gồm nhiều tệp hoặc một tệp có thể chứa nhiều namespace tùy DSL. Cần dùng đúng mô hình tổ chức của ngôn ngữ.
+**Equating files with modules.** A module can span multiple files, or one file can declare multiple namespaces depending on the DSL. Follow the language's actual organizational model.
 
-**Chỉ kiểm tra tên tồn tại mà không kiểm tra visibility.** Symbol có thể tồn tại nhưng không được export hoặc không nằm trong dependency được phép.
+**Checking name existence without checking visibility.** A symbol may exist yet remain unexported or outside allowed dependencies.
 
-**Không phát hiện khai báo trùng giữa các tệp.** Symbol index cần kiểm tra xung đột trên phạm vi đúng, đồng thời tôn trọng quy tắc partial/extension nếu DSL hỗ trợ.
+**Missing duplicate declarations across files.** The symbol index must detect conflicts within the proper scope while respecting partial/extension rules if supported.
 
-**Bỏ qua chu trình phụ thuộc.** Chu trình có thể làm việc nạp, khởi tạo hoặc biên dịch module không xác định. Cần phát hiện và báo đường đi tạo chu trình.
+**Ignoring dependency cycles.** Cycles can make module loading, initialization, or compilation indeterminate. Detect cycles and report the offending path.
 
-**Báo hàng loạt lỗi thứ cấp khi dependency thiếu.** Khi module chưa resolve, các tham chiếu bên trong module đó có thể chỉ là hậu quả. Diagnostic nên tập trung vào nguyên nhân gốc và hạn chế nhiễu.
+**Emitting floods of secondary errors on missing dependencies.** When a module fails to resolve, broken references inside it are often mere consequences. Focus diagnostics on the root cause and minimize noise.
 
-**Cache semantic result chỉ theo nội dung một tệp.** Kết quả còn phụ thuộc symbol, module version và cấu hình ở các tệp khác. Cache key cần phản ánh dependency ngữ nghĩa.
+**Caching semantic results solely by single-file content.** Results also depend on external symbols, module versions, and project configuration. Cache keys must capture semantic dependencies.
 
-**Dùng AST của các phiên bản tài liệu không đồng bộ.** IDE cần gắn kết quả với snapshot hoặc document version để tránh trộn nội dung cũ và mới.
+**Mixing ASTs from mismatched document versions.** IDEs must tie results to snapshots or document versions to avoid combining old and new contents.
 
-**Giả định dependency bắc cầu luôn được phép.** Một symbol có thể đến từ module gián tiếp, nhưng project có thể yêu cầu khai báo dependency trực tiếp.
+**Assuming transitive dependencies are always permitted.** A symbol may originate from an indirect dependency, yet the project may mandate explicit direct dependencies.
 
-## 21. Ghi nhớ
+## 21. Key takeaways
 
-- Kiểm tra nhiều tệp phân tích ngữ nghĩa trong bối cảnh project, module và dependency thay vì chỉ một tệp riêng lẻ.
-- Pipeline thường gồm khám phá nguồn, parse từng tệp, thu thập khai báo, xây symbol index, resolve tham chiếu và kiểm tra kiểu/quy tắc miền.
-- Declaration pass giúp kết quả không phụ thuộc thứ tự đọc tệp; reference pass dùng chỉ mục đã hoàn thiện để phân giải tên.
-- Import tạo quan hệ phụ thuộc; analyzer cần kiểm tra module tồn tại, phiên bản, visibility và quyền truy cập.
-- Dependency graph giúp phát hiện chu trình và xác định thứ tự xử lý module.
-- Kiểm tra liên tệp bao gồm tên, kiểu, kế thừa, interface, ràng buộc miền và tính duy nhất của khai báo.
-- Diagnostic có thể chỉ đến nhiều tệp, với một vị trí chính và thông tin liên quan.
-- Incremental analysis dùng dependency graph và invalidation để chỉ phân tích lại phần bị ảnh hưởng.
-- Cache phải tính đến dependency ngữ nghĩa và phiên bản module, không chỉ nội dung của một tệp.
-- IDE và CI cần kết quả nhất quán theo workspace snapshot, dependency lock và document version.
+- Multi-file checking performs semantic analysis within project, module, and dependency context rather than per file alone.
+- A typical pipeline covers source discovery, per-file parsing, declaration collection, symbol indexing, reference resolution, and type/domain checks.
+- A declaration pass removes dependence on file read order; a reference pass resolves names against the completed index.
+- Imports create dependency relationships; analyzers must verify module existence, versions, visibility, and access rights.
+- Dependency graphs detect cycles and establish module processing order.
+- Cross-file checks cover names, types, inheritance, interfaces, domain constraints, and declaration uniqueness.
+- Diagnostics can span multiple files using a primary location and related information.
+- Incremental analysis uses dependency graphs and invalidation to re-analyze only impacted portions.
+- Caches must incorporate semantic dependencies and module versions, not just a single file's text.
+- IDEs and CI rely on consistent workspace snapshots, dependency locks, and document versions.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Vì sao một tệp có thể hợp lệ về cú pháp nhưng toàn project vẫn sai ngữ nghĩa?
-2. Phân biệt kiểm tra một tệp với kiểm tra nhiều tệp.
-3. Declaration pass và reference pass có nhiệm vụ gì?
-4. Symbol index giúp analyzer giải quyết vấn đề nào?
-5. Import tạo ra quan hệ gì trong dependency graph?
-6. Vì sao cần phát hiện chu trình phụ thuộc? Nêu một cách phát hiện bằng DFS.
-7. Phân biệt symbol tồn tại nhưng không được truy cập với symbol không tồn tại.
-8. Khi một kiểu được đổi trong tệp dùng chung, những tệp tiêu thụ nào có thể cần phân tích lại?
-9. Diagnostic liên tệp nên sử dụng vị trí chính và related information như thế nào?
-10. Incremental analysis dùng dependency graph để giảm công việc ra sao?
-11. Vì sao cache kết quả ngữ nghĩa cần xét đến phiên bản module và các symbol phụ thuộc?
-12. Trong ví dụ project shop, hãy mô tả thứ tự phân tích hợp lý và những kiểm tra cần thực hiện trước khi build.
+1. Why can a file be syntactically valid while the whole project remains semantically invalid?
+2. Distinguish single-file checking from multi-file checking.
+3. What are the responsibilities of the declaration pass and the reference pass?
+4. What problem does a symbol index solve for the analyzer?
+5. What relationships do imports create in a dependency graph?
+6. Why must dependency cycles be detected? Outline one detection method using DFS.
+7. Distinguish an existing but inaccessible symbol from a non-existent symbol.
+8. When a type changes in a shared file, which consuming files may require re-analysis?
+9. How should cross-file diagnostics use primary locations and related information?
+10. How does incremental analysis use a dependency graph to reduce work?
+11. Why must semantic result caches account for module versions and dependent symbols?
+12. In the `shop` project example, describe a sound analysis order and the checks needed before building.

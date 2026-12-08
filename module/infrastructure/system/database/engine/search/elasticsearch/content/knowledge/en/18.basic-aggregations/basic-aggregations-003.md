@@ -1,29 +1,29 @@
-# Cardinality, độ chính xác xấp xỉ và precision_threshold trong Elasticsearch
+# Cardinality, Approximate Accuracy, and precision_threshold in Elasticsearch
 
-Một hệ thống thương mại điện tử có thể lưu hàng triệu đơn hàng, nhưng báo cáo kinh doanh thường cần biết **có bao nhiêu khách hàng khác nhau** đã mua hàng, có bao nhiêu khách hàng riêng biệt theo thương hiệu, hoặc số người dùng duy nhất trong từng khu vực. Đếm tổng document không trả lời được câu hỏi này vì một khách hàng có thể xuất hiện trong nhiều document.
+An e-commerce system may store millions of orders, yet business reports often need to know **how many distinct customers** placed orders, how many unique customers purchased per brand, or how many unique users exist in each region. Counting total documents cannot answer this question because a single customer can appear across multiple documents.
 
-Elasticsearch cung cấp **Cardinality aggregation** để ước lượng số giá trị khác nhau của một field. Aggregation này sử dụng thuật toán **HyperLogLog++ (HLL++)**, vì vậy kết quả là xấp xỉ và có thể có sai số. Tham số **precision_threshold** cho phép điều chỉnh sự đánh đổi giữa độ chính xác và bộ nhớ.
+Elasticsearch provides the **Cardinality aggregation** to estimate the number of distinct values of a field. This aggregation uses the **HyperLogLog++ (HLL++)** algorithm, so the result is approximate and may have some error. The **precision_threshold** parameter lets you tune the trade-off between accuracy and memory.
 
-Bài học thuộc chương **Aggregation cơ bản** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation và vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Nội dung tập trung vào distinct count, bản chất xấp xỉ của Cardinality aggregation và cách chọn precision_threshold theo workload.
+This lesson belongs to the **Basic Aggregations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document analytics—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—as well as shard administration, query optimization, security, backup, and Java/Spring Data Elasticsearch integration. This content focuses on distinct counts, the approximate nature of the Cardinality aggregation, and choosing `precision_threshold` for a workload.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt số document, số lần xuất hiện và số giá trị duy nhất.
-2. Viết Cardinality aggregation để đếm distinct value của một field.
-3. Giải thích ở mức thực hành cách HyperLogLog++ ước lượng cardinality.
-4. Hiểu vì sao kết quả không được bảo đảm chính xác tuyệt đối.
-5. Dùng precision_threshold và nắm giá trị mặc định 3.000, giới hạn tối đa 40.000.
-6. Đánh giá sự đánh đổi giữa độ chính xác, bộ nhớ và số bucket.
-7. Kết hợp cardinality với terms, filter và query context.
-8. Xử lý field thiếu, field nhiều giá trị và composite key.
-9. Phân biệt Cardinality aggregation với Terms và Composite aggregation.
-10. Đo sai số trên dữ liệu đại diện và chọn cấu hình phù hợp cho production.
+1. Distinguish document count, occurrence count, and distinct value count.
+2. Write a Cardinality aggregation to count distinct values of a field.
+3. Explain practically how HyperLogLog++ estimates cardinality.
+4. Understand why results are not guaranteed to be exact.
+5. Use `precision_threshold` and know its default value of 3,000 and maximum limit of 40,000.
+6. Evaluate trade-offs among accuracy, memory, and bucket count.
+7. Combine `cardinality` with `terms`, `filter`, and query contexts.
+8. Handle missing fields, multi-valued fields, and composite keys.
+9. Distinguish Cardinality aggregation from Terms and Composite aggregations.
+10. Measure error on representative data and choose an appropriate configuration for production.
 
-## 2. Cardinality là gì?
+## 2. What Is Cardinality?
 
-Cardinality là số lượng giá trị khác nhau trong một tập dữ liệu. Ví dụ:
+Cardinality is the number of distinct values in a dataset. For example:
 
 | Document | customer_id |
 |---|---|
@@ -33,19 +33,19 @@ Cardinality là số lượng giá trị khác nhau trong một tập dữ liệ
 | order-4 | c-03 |
 | order-5 | c-02 |
 
-Có 5 document, 5 lần xuất hiện của customer_id, nhưng chỉ có **3 customer_id duy nhất**: c-01, c-02 và c-03.
+There are 5 documents and 5 occurrences of `customer_id`, but only **3 unique `customer_id` values**: `c-01`, `c-02`, and `c-03`.
 
-Đây là các câu hỏi khác nhau:
+These are three different questions:
 
-- Số đơn hàng: đếm document.
-- Số lần khách hàng xuất hiện trong dữ liệu: đếm giá trị được ghi nhận.
-- Số khách hàng duy nhất: đếm distinct value.
+- Number of orders: count documents.
+- Number of times customers appear in the data: count recorded values.
+- Number of unique customers: count distinct values.
 
-Cardinality aggregation giải quyết câu hỏi thứ ba.
+The Cardinality aggregation answers the third question.
 
-### 2.1. Phân biệt với doc_count
+### 2.1. Distinguishing from doc_count
 
-Trong response của một bucket aggregation, Elasticsearch thường trả doc_count. Đây là số document thuộc bucket. Cardinality aggregation trả value, là ước lượng số giá trị duy nhất của field trong phạm vi bucket đó.
+In a bucket aggregation response, Elasticsearch typically returns `doc_count`, which is the number of documents in the bucket. The Cardinality aggregation returns `value`, which is the estimated number of unique field values within that bucket's scope.
 
 ```json
 {
@@ -65,16 +65,16 @@ Trong response của một bucket aggregation, Elasticsearch thường trả doc
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- doc_count: 1200 nghĩa là có 1.200 document thuộc bucket thương hiệu.
-- unique_customers.value: 730 là ước lượng có 730 customer_id khác nhau trong bucket.
+- `doc_count: 1200` means there are 1,200 documents in the brand bucket.
+- `unique_customers.value: 730` estimates there are 730 distinct `customer_id` values in the bucket.
 
-Không thể lấy doc_count thay cho distinct count vì cùng một customer có thể tạo nhiều document.
+You cannot use `doc_count` as a substitute for distinct count because the same customer can create multiple documents.
 
-## 3. Cú pháp Cardinality aggregation
+## 3. Cardinality Aggregation Syntax
 
-Truy vấn cơ bản:
+Basic query:
 
 ```http
 GET /orders/_search
@@ -90,15 +90,15 @@ GET /orders/_search
 }
 ```
 
-Các phần chính:
+Key parts:
 
-- size: 0 không yêu cầu danh sách hits; response tập trung vào aggregation.
-- aggs khai báo các phép tổng hợp.
-- unique_customers là tên do ứng dụng đặt cho aggregation.
-- cardinality chọn loại aggregation.
-- field chỉ định field cần đếm giá trị khác nhau.
+- `size: 0` omits the hits list; the response focuses on aggregations.
+- `aggs` declares the aggregations.
+- `unique_customers` is the application-defined name for the aggregation.
+- `cardinality` selects the aggregation type.
+- `field` specifies the field whose distinct values should be counted.
 
-Response có dạng:
+The response looks like:
 
 ```json
 {
@@ -117,61 +117,61 @@ Response có dạng:
 }
 ```
 
-Giá trị hits.total.value là tổng document khớp query; aggregations.unique_customers.value là cardinality estimate. Hai số đo có ý nghĩa khác nhau.
+`hits.total.value` is the total number of documents matching the query; `aggregations.unique_customers.value` is the cardinality estimate. The two metrics mean different things.
 
-## 4. Vì sao Elasticsearch dùng kết quả xấp xỉ?
+## 4. Why Does Elasticsearch Use Approximate Results?
 
-Nếu cần đếm chính xác mọi giá trị duy nhất trên hàng triệu hoặc hàng tỷ document, hệ thống phải theo dõi tập giá trị đã gặp. Một cách trực tiếp là lưu một cấu trúc chứa từng giá trị duy nhất, nhưng chi phí bộ nhớ có thể tăng theo cardinality và số nhóm cần tính.
+To count every unique value exactly across millions or billions of documents, the system must track the set of values seen so far. A straightforward approach stores a data structure containing every unique value, but memory cost can grow with cardinality and the number of groups being computed.
 
-Cardinality aggregation dùng thuật toán **HyperLogLog++** để ước lượng số phần tử khác nhau bằng một cấu trúc thống kê nhỏ gọn hơn nhiều so với lưu toàn bộ tập giá trị. Thuật toán dựa trên hash và các thống kê của hash để suy ra quy mô tập hợp.
+The Cardinality aggregation uses the **HyperLogLog++** algorithm to estimate the number of distinct elements with a much smaller statistical structure than storing the entire value set. The algorithm relies on hashing values and using hash statistics to infer set size.
 
-Đặc tính quan trọng:
+Key characteristics:
 
-- Có thể xử lý tập dữ liệu lớn mà không cần giữ toàn bộ giá trị duy nhất trong một tập chính xác ở coordinator.
-- Các sketch trên shard có thể được kết hợp để tạo kết quả toàn index.
-- Kết quả có thể lệch so với số đếm chính xác.
-- Độ chính xác có thể được điều chỉnh bằng precision_threshold, đổi lại cần thêm bộ nhớ.
+- Can process large datasets without holding every unique value in an exact set on the coordinator.
+- Per-shard sketches can be merged to produce an index-wide result.
+- Results can deviate from the exact count.
+- Accuracy can be tuned via `precision_threshold`, at the cost of additional memory.
 
-Đây là lựa chọn phù hợp cho dashboard, báo cáo xu hướng, phân tích hành vi và các chỉ số distinct count cần hiệu quả trên tập dữ liệu lớn. Nếu nghiệp vụ yêu cầu một con số kiểm toán chính xác tuyệt đối, cần chọn chiến lược khác hoặc đối chiếu bằng nguồn dữ liệu chính xác.
+This makes it well-suited for dashboards, trend reports, behavioral analytics, and distinct count metrics that need efficiency at large scale. If a business use case requires an exact auditable figure, choose another strategy or cross-check against an exact data source.
 
-### 4.1. Hình dung HLL++
+### 4.1. Visualizing HLL++
 
-Thay vì ghi nhớ từng customer_id đã thấy, thuật toán băm các giá trị rồi cập nhật các thống kê vào sketch. Sketch đại diện cho tập giá trị và được dùng để ước lượng kích thước tập hợp.
+Instead of remembering every `customer_id` seen, the algorithm hashes the values and updates statistics in a sketch. The sketch represents the value set and is used to estimate its size.
 
 ```mermaid
 flowchart TD
-    A["Các document trong index"] --> B["Đọc giá trị field"]
-    B --> C["Hash giá trị"]
-    C --> D["Cập nhật HLL++ sketch trên shard"]
-    D --> E["Kết hợp sketch từ các shard"]
-    E --> F["Ước lượng số giá trị duy nhất"]
+    A["Documents in index"] --> B["Read field values"]
+    B --> C["Hash values"]
+    C --> D["Update HLL++ sketch on shard"]
+    D --> E["Merge sketches from shards"]
+    E --> F["Estimate distinct value count"]
     F --> G["Cardinality value"]
 ```
 
-Sơ đồ mô tả luồng khái niệm. Chi tiết nội bộ của HLL++ phức tạp hơn; không cần tự triển khai thuật toán để sử dụng Cardinality aggregation.
+This diagram shows the conceptual flow. The internal details of HLL++ are more complex; you do not need to implement the algorithm yourself to use the Cardinality aggregation.
 
-### 4.2. Không nhầm xấp xỉ với ngẫu nhiên tùy ý
+### 4.2. Do Not Confuse Approximate with Arbitrary Randomness
 
-Kết quả có sai số thống kê có kiểm soát theo đặc tính thuật toán và cấu hình. Nó không phải số đo ngẫu nhiên hoàn toàn. Tuy nhiên, không nên giả định một query luôn trả đúng một giá trị cố định hoặc luôn sai theo cùng một tỷ lệ trên mọi cardinality, mapping và phân bố dữ liệu.
+The result has controlled statistical error governed by the algorithm's properties and configuration. It is not a completely random measurement. However, you should not assume a query will always return a fixed exact value or always deviate by the exact same percentage across all cardinalities, mappings, and data distributions.
 
-Khi cần biết sai số thực tế, hãy so sánh với một phép đếm chính xác trên tập dữ liệu kiểm thử có thể đối soát.
+When you need to know the actual error, compare against an exact count on a verifiable test dataset.
 
-## 5. precision_threshold điều khiển điều gì?
+## 5. What Does precision_threshold Control?
 
-precision_threshold là tham số của Cardinality aggregation để điều chỉnh mức chính xác mong muốn so với chi phí bộ nhớ.
+`precision_threshold` is a parameter on the Cardinality aggregation to tune the desired accuracy relative to memory cost.
 
-Quy tắc thường dùng:
+Common rules:
 
-| Thuộc tính | Giá trị |
+| Property | Value |
 |---|---:|
-| Mặc định | 3.000 |
-| Tối đa | 40.000 |
-| Giá trị vượt 40.000 | Được giới hạn ở mức tối đa 40.000 |
-| Mục đích | Điều chỉnh độ chính xác xấp xỉ và bộ nhớ |
+| Default | 3,000 |
+| Maximum | 40,000 |
+| Values above 40,000 | Capped at the maximum of 40,000 |
+| Purpose | Tunes approximate accuracy and memory usage |
 
-Các giá trị cardinality thấp hơn ngưỡng được kỳ vọng cho kết quả gần chính xác. Đây là **kỳ vọng về độ chính xác**, không phải cam kết rằng mọi kết quả dưới ngưỡng đều luôn chính xác tuyệt đối.
+Cardinalities below the threshold are expected to yield near-exact results. This is an **expectation of accuracy**, not a guarantee that every result below the threshold is always 100% exact.
 
-### 5.1. Cú pháp
+### 5.1. Syntax
 
 ```http
 GET /orders/_search
@@ -188,37 +188,37 @@ GET /orders/_search
 }
 ```
 
-Trong ví dụ, ứng dụng yêu cầu mức precision threshold 10.000 cho phép tính distinct customer_id. Điều này không có nghĩa kết quả bị giới hạn ở 10.000; cardinality thực tế có thể lớn hơn ngưỡng, nhưng độ chính xác tương đối sẽ giảm theo đặc tính thuật toán.
+In this example, the application requests a precision threshold of 10,000 for counting distinct `customer_id` values. This does not mean the result is capped at 10,000; the actual cardinality can exceed the threshold, though relative accuracy will decrease according to the algorithm's behavior.
 
-### 5.2. precision_threshold không phải giới hạn kết quả
+### 5.2. precision_threshold Is Not a Result Limit
 
-Một số cách hiểu sai:
+Common misconceptions:
 
-- Không phải size: không giới hạn số hit.
-- Không phải số bucket: không quyết định có bao nhiêu bucket được trả.
-- Không phải ngưỡng lọc: không loại document có ID vượt giá trị.
-- Không phải cam kết exact count dưới ngưỡng.
-- Không phải số lượng giá trị tối đa mà aggregation có thể đếm.
+- Not `size`: does not limit the number of hits.
+- Not bucket count: does not determine how many buckets are returned.
+- Not a filter threshold: does not exclude documents whose ID exceeds the value.
+- Not a guarantee of exact counts below the threshold.
+- Not the maximum number of values the aggregation can count.
 
-Đây là tham số cấu hình độ chính xác của ước lượng cardinality.
+It is an accuracy configuration parameter for cardinality estimation.
 
-### 5.3. Chọn giá trị nào?
+### 5.3. Which Value Should You Choose?
 
-Có thể bắt đầu từ:
+You can start from:
 
-- 3000 cho trường hợp thông thường, phù hợp giá trị mặc định.
-- 10000 khi distinct count quan trọng hơn và workload cho phép dùng thêm bộ nhớ.
-- 40000 khi cần độ chính xác cao hơn trong giới hạn hỗ trợ và đã benchmark chi phí.
+- `3000` for typical cases, matching the default value.
+- `10000` when distinct count accuracy matters more and the workload permits extra memory.
+- `40000` when higher accuracy is needed within supported limits and costs have been benchmarked.
 
-Không nên đặt 40.000 cho mọi aggregation chỉ vì đó là mức cao nhất. Hãy cân nhắc số bucket, số request đồng thời, kích thước shard và giới hạn bộ nhớ của cluster.
+Do not set `40000` for every aggregation simply because it is the highest allowed value. Consider the number of buckets, concurrent requests, shard sizes, and cluster memory limits.
 
-## 6. Độ chính xác và bộ nhớ
+## 6. Accuracy and Memory
 
-Tăng precision_threshold thường cải thiện độ chính xác của ước lượng, nhưng đồng thời tăng bộ nhớ cần cho sketch. Mức tiêu thụ còn phụ thuộc số lượng aggregation/bucket đang hoạt động và cách query được phân phối trên shard.
+Increasing `precision_threshold` generally improves estimate accuracy while increasing the memory needed for the sketch. Actual consumption also depends on the number of active aggregations/buckets and how the query is distributed across shards.
 
-Ví dụ, một cardinality aggregation toàn cục chỉ cần một phép ước lượng. Nhưng nếu đặt cardinality bên trong terms aggregation tạo ra hàng nghìn bucket, mỗi bucket có một phép distinct count riêng. Chi phí có thể tăng đáng kể.
+For example, a global cardinality aggregation needs only one estimation. However, if you place `cardinality` inside a `terms` aggregation that creates thousands of buckets, each bucket maintains its own distinct count estimation. The cost can increase substantially.
 
-### 6.1. Cardinality toàn cục và cardinality theo bucket
+### 6.1. Global Cardinality vs. Per-Bucket Cardinality
 
 ```http
 GET /orders/_search
@@ -249,32 +249,32 @@ GET /orders/_search
 }
 ```
 
-Query có:
+This query has:
 
-- Một sketch distinct customer ở cấp toàn cục.
-- Một sketch distinct customer cho mỗi bucket brand.
+- One distinct customer sketch at the global level.
+- One distinct customer sketch for each `brand` bucket.
 
-Nếu có nhiều brand hoặc nhiều tầng bucket, số sketch cần quản lý tăng lên. Không chỉ nhìn vào precision_threshold của một aggregation đơn lẻ; hãy nhìn toàn bộ cây aggregation.
+If there are many brands or multiple nested bucket levels, the number of sketches to manage grows. Do not look only at the `precision_threshold` of a single aggregation; inspect the entire aggregation tree.
 
-### 6.2. Tác động của số bucket
+### 6.2. Impact of Bucket Count
 
-| Cấu hình | Rủi ro chi phí |
+| Configuration | Cost risk |
 |---|---|
-| Một cardinality toàn cục | Thường dễ kiểm soát hơn |
-| Cardinality bên trong vài chục bucket | Có thêm sketch theo bucket |
-| Cardinality bên trong hàng nghìn bucket | Bộ nhớ và CPU có thể tăng đáng kể |
-| Nhiều cardinality agg trong một request | Tăng tổng tài nguyên của request |
-| Nhiều request đồng thời | Tăng áp lực tài nguyên trên cluster |
+| One global cardinality | Usually easier to control |
+| Cardinality inside a few dozen buckets | Adds per-bucket sketches |
+| Cardinality inside thousands of buckets | Memory and CPU can increase significantly |
+| Many cardinality aggs in one request | Increases total resource usage per request |
+| Many concurrent requests | Increases resource pressure on the cluster |
 
-Giảm số bucket không cần thiết, giới hạn kích thước terms, và chỉ dùng precision threshold cao ở những metric thực sự cần.
+Eliminate unnecessary buckets, limit `terms` size, and use high precision thresholds only on metrics that truly need them.
 
-### 6.3. Không có một con số bộ nhớ cố định cho mọi query
+### 6.3. There Is No Fixed Memory Number for Every Query
 
-Không nên suy ra bộ nhớ thực tế chỉ từ phép nhân precision_threshold với số bucket. Cách biểu diễn sketch, trạng thái cardinality, shard, phiên bản Elasticsearch và các chi tiết thực thi ảnh hưởng chi phí. Hãy dùng con số threshold như một nút điều chỉnh, rồi đo heap, circuit breaker, latency và tải khi chạy trên dữ liệu đại diện.
+You should not estimate actual memory usage simply by multiplying `precision_threshold` by the number of buckets. Sketch representation, cardinality state, shards, Elasticsearch version, and execution details all affect cost. Treat the threshold as a tuning knob, then measure heap, circuit breakers, latency, and load on representative data.
 
-## 7. Chuẩn bị index thực hành
+## 7. Preparing the Practice Index
 
-Ta tạo index cardinality_demo để minh họa distinct customer toàn cục, theo brand và theo region.
+We will create an index named `cardinality_demo` to demonstrate distinct customers globally, by brand, and by region.
 
 ### 7.1. Mapping
 
@@ -312,9 +312,9 @@ PUT /cardinality_demo
 }
 ```
 
-Các field dùng để distinct count như customer_id, brand, region và tags được khai báo là keyword, phù hợp với việc đếm giá trị nguyên vẹn.
+Fields used for distinct counting such as `customer_id`, `brand`, `region`, and `tags` are declared as `keyword`, suitable for counting intact values.
 
-### 7.2. Index dữ liệu mẫu
+### 7.2. Indexing Sample Data
 
 ```http
 PUT /cardinality_demo/_doc/o-001
@@ -415,9 +415,9 @@ PUT /cardinality_demo/_doc/o-008
 POST /cardinality_demo/_refresh
 ```
 
-Dữ liệu có 8 đơn hàng, 5 customer_id khác nhau được ghi nhận. Document o-008 không có customer_id để minh họa hành vi field thiếu. Khách hàng c-01 và c-02 xuất hiện ở cả hai brand; c-01 xuất hiện ở cả hai region.
+The dataset has 8 orders and 5 distinct `customer_id` values recorded. Document `o-008` omits `customer_id` to demonstrate missing-field behavior. Customers `c-01` and `c-02` appear across both brands; `c-01` appears in both regions.
 
-## 8. Đếm khách hàng duy nhất toàn index
+## 8. Counting Unique Customers Across the Entire Index
 
 ```http
 GET /cardinality_demo/_search
@@ -433,9 +433,9 @@ GET /cardinality_demo/_search
 }
 ```
 
-Với dữ liệu lab, số customer_id hiện diện thực tế là 5: c-01, c-02, c-03, c-04 và c-05. Do tập dữ liệu nhỏ, kết quả thường cho thấy con số này; về nguyên tắc, Cardinality aggregation vẫn là aggregation xấp xỉ và không phải hợp đồng exact count.
+In the lab dataset, the actual number of present `customer_id` values is 5: `c-01`, `c-02`, `c-03`, `c-04`, and `c-05`. Because the dataset is small, the result typically shows this exact number; in principle, however, the Cardinality aggregation remains an approximate aggregation and not an exact-count contract.
 
-### 8.1. Đếm nhiều field trong một request
+### 8.1. Counting Multiple Fields in One Request
 
 ```http
 GET /cardinality_demo/_search
@@ -461,19 +461,19 @@ GET /cardinality_demo/_search
 }
 ```
 
-Các aggregation độc lập và có thể được thực hiện trong cùng request. Với dữ liệu lab:
+The aggregations are independent and can be executed in the same request. In the lab dataset:
 
-- Có 5 customer_id không thiếu.
-- Có 8 order_id.
-- Có 2 region.
+- There are 5 non-missing `customer_id` values.
+- There are 8 `order_id` values.
+- There are 2 regions.
 
-Không cần chạy ba search request riêng nếu chúng dùng cùng tập document và cùng query context.
+There is no need to run three separate search requests if they share the same document set and query context.
 
-## 9. Cardinality theo từng bucket
+## 9. Cardinality per Bucket
 
-Một báo cáo thường cần biết số khách hàng riêng biệt theo từng thương hiệu, danh mục hoặc khu vực. Đặt Cardinality aggregation bên trong bucket aggregation để tính distinct count cho từng nhóm.
+A report often needs the number of distinct customers per brand, category, or region. Place a Cardinality aggregation inside a bucket aggregation to compute distinct counts for each group.
 
-### 9.1. Distinct customer theo brand
+### 9.1. Distinct Customers by Brand
 
 ```http
 GET /cardinality_demo/_search
@@ -498,16 +498,16 @@ GET /cardinality_demo/_search
 }
 ```
 
-Kết quả dự kiến theo dữ liệu lab:
+Expected results based on the lab data:
 
-| Brand | Số order (doc_count) | Customer duy nhất |
+| Brand | Orders (doc_count) | Unique customers |
 |---|---:|---:|
 | acme-audio | 4 | 4 |
 | sound-lab | 4 | 3 |
 
-Ở bucket sound-lab, document o-008 thiếu customer_id nên mặc định không đóng góp giá trị vào cardinality. Ba giá trị còn lại là c-01, c-02 và c-03.
+In the `sound-lab` bucket, document `o-008` is missing `customer_id`, so by default it does not contribute to cardinality. The remaining three values are `c-01`, `c-02`, and `c-03`.
 
-### 9.2. Distinct customer theo region
+### 9.2. Distinct Customers by Region
 
 ```http
 GET /cardinality_demo/_search
@@ -531,16 +531,16 @@ GET /cardinality_demo/_search
 }
 ```
 
-Kết quả theo dữ liệu lab:
+Results on the lab data:
 
-- north có c-01, c-02, c-04: 3 khách hàng.
-- south có c-01, c-03, c-05: 3 khách hàng.
+- `north` has `c-01`, `c-02`, `c-04`: 3 customers.
+- `south` has `c-01`, `c-03`, `c-05`: 3 customers.
 
-Nếu cộng 3 + 3 = 6, ta không thu được số khách hàng duy nhất toàn hệ thống vì c-01 xuất hiện ở cả hai region. Cardinality toàn cục là 5. **Distinct count của các bucket có thể chồng lấp; không được cộng các bucket để suy ra distinct count toàn cục.**
+Adding 3 + 3 = 6 does not yield the system-wide unique customer count because `c-01` appears in both regions. The global cardinality is 5. **Distinct counts across buckets can overlap; never sum buckets to infer a global distinct count.**
 
-### 9.3. Nhiều tầng bucket
+### 9.3. Multiple Bucket Levels
 
-Có thể lồng thêm category hoặc date histogram:
+You can nest another category or date histogram level:
 
 ```http
 GET /cardinality_demo/_search
@@ -573,11 +573,11 @@ GET /cardinality_demo/_search
 }
 ```
 
-Mỗi tổ hợp brand/category có một cardinality estimate riêng. Khi số bucket tăng theo tích của nhiều chiều, hãy đánh giá kỹ bộ nhớ và thời gian thực thi.
+Each brand/category combination has its own cardinality estimate. When bucket counts grow as the product of multiple dimensions, carefully evaluate memory and execution time.
 
-## 10. Kết hợp query và filter
+## 10. Combining Queries and Filters
 
-Aggregation mặc định hoạt động trên tập document đã được query chọn. Ví dụ chỉ đếm khách hàng trong tháng 11:
+Aggregations operate by default on the document set selected by the query. For example, counting customers only in November:
 
 ```http
 GET /cardinality_demo/_search
@@ -601,11 +601,11 @@ GET /cardinality_demo/_search
 }
 ```
 
-Nếu query có nhiều điều kiện như tenant, status và thời gian, mọi aggregation thông thường đều tính trên tập document khớp query đó.
+If the query contains multiple conditions such as tenant, status, and time range, all regular aggregations compute over the documents matching that query.
 
-### 10.1. Filter aggregation cho từng nhóm điều kiện
+### 10.1. Filter Aggregations for Condition Groups
 
-Nếu cần so sánh khách hàng duy nhất giữa các nhóm điều kiện trong cùng request:
+To compare unique customers across condition groups in the same request:
 
 ```http
 GET /cardinality_demo/_search
@@ -644,21 +644,21 @@ GET /cardinality_demo/_search
 }
 ```
 
-Filter aggregation tạo phạm vi riêng cho aggregation con. Đây là cách hữu ích để so sánh nhiều phân đoạn dữ liệu mà không phải gửi nhiều request.
+A `filter` aggregation creates an isolated scope for its child aggregations. This is a useful way to compare multiple data segments without sending multiple requests.
 
-### 10.2. Query filter và aggregation filter khác nhau
+### 10.2. Query Filters vs. Aggregation Filters
 
-- query giới hạn tập document cho hits và các aggregation thông thường.
-- filter aggregation tạo một bucket riêng với điều kiện của nó.
-- global aggregation (nếu sử dụng) là aggregation cấp cao nhất, có thể tính trên toàn bộ index scope và bỏ qua query ở cấp search; khi đó cần thêm filter con nếu muốn áp dụng lại điều kiện.
+- `query` restricts the document set for both hits and regular aggregations.
+- A `filter` aggregation creates a separate bucket with its own condition.
+- A `global` aggregation (if used) is a top-level aggregation that can compute over the entire index scope while ignoring the search-level query; in that case, add a child filter if you want to reapply conditions.
 
-Không đặt điều kiện tenant hoặc quyền truy cập chỉ bên trong một aggregation filter rồi nghĩ hits cũng được bảo vệ. Điều kiện phân quyền phải được áp dụng ở query/server-side phù hợp.
+Do not place tenant or access-control conditions only inside an aggregation filter and assume hits are also protected. Authorization filters must be enforced in the appropriate query/server-side layer.
 
-## 11. Field thiếu và tham số missing
+## 11. Missing Fields and the missing Parameter
 
-Mặc định, document không có giá trị cho field được đếm sẽ không đóng góp một giá trị distinct. Trong dữ liệu lab, o-008 thiếu customer_id nên không được tính trong kết quả unique customer mặc định.
+By default, documents without a value for the counted field do not contribute a distinct value. In the lab dataset, `o-008` lacks `customer_id`, so it is not included in the default unique customer result.
 
-Có thể cung cấp giá trị thay thế bằng missing:
+You can supply a fallback value using `missing`:
 
 ```http
 GET /cardinality_demo/_search
@@ -675,28 +675,28 @@ GET /cardinality_demo/_search
 }
 ```
 
-Khi có document thiếu customer_id, Elasticsearch dùng giá trị thay thế UNKNOWN cho các document đó. Nếu có nhiều document thiếu field, chúng cùng đại diện một giá trị UNKNOWN, không phải mỗi document tạo ra một giá trị khác nhau.
+When documents lack `customer_id`, Elasticsearch uses the fallback value `UNKNOWN` for them. If multiple documents lack the field, they together represent a single `UNKNOWN` value rather than each document producing a separate distinct value.
 
-### 11.1. Tránh va chạm với giá trị thật
+### 11.1. Avoiding Collisions with Real Values
 
-Nếu dữ liệu hợp lệ đã có customer_id bằng UNKNOWN, giá trị thay thế sẽ trùng với giá trị thật và cardinality chỉ đếm một giá trị. Hãy chọn sentinel được bảo đảm không xuất hiện trong dữ liệu, hoặc xử lý dữ liệu thiếu bằng một field chuẩn hóa riêng.
+If valid data already contains `customer_id` equal to `UNKNOWN`, the fallback value will collide with the real value and cardinality will count them as one value. Choose a sentinel guaranteed not to appear in real data, or handle missing data via a dedicated normalized field.
 
-### 11.2. Missing khác null và chuỗi rỗng
+### 11.2. Missing Differs from Null and Empty Strings
 
-Phân biệt các trường hợp:
+Distinguish these cases:
 
-- Field không xuất hiện trong document.
-- Field có giá trị null.
-- Field có chuỗi rỗng.
-- Field có giá trị placeholder như UNKNOWN.
+- Field absent from the document.
+- Field with a `null` value.
+- Field with an empty string.
+- Field with a placeholder value like `UNKNOWN`.
 
-Mapping, ingest pipeline và cách index JSON quyết định những trường hợp này có tạo indexed value hay không. Hãy chuẩn hóa quy ước dữ liệu trước khi diễn giải distinct count.
+Mapping, ingest pipelines, and JSON indexing determine whether these cases produce an indexed value. Standardize data conventions before interpreting distinct counts.
 
-## 12. Field nhiều giá trị và kiểu field
+## 12. Multi-Valued Fields and Field Types
 
-Cardinality aggregation xét các giá trị được index cho field. Nếu một document có nhiều giá trị, từng giá trị có thể tham gia vào tập distinct.
+The Cardinality aggregation evaluates the indexed values for a field. If a document has multiple values, each value can participate in the distinct set.
 
-Ví dụ một document:
+Example document:
 
 ```json
 {
@@ -705,11 +705,11 @@ Ví dụ một document:
 }
 ```
 
-Cardinality trên tags đếm các tag khác nhau trong toàn bộ tập document. Nó không đếm số document có tag và cũng không chỉ chọn một tag đầu tiên.
+Cardinality on `tags` counts distinct tags across the entire document set. It does not count documents that have tags, nor does it pick only the first tag.
 
-### 12.1. Ưu tiên keyword cho giá trị cần distinct
+### 12.1. Prefer keyword for Distinct Values
 
-Với dữ liệu text:
+For text data:
 
 ```json
 {
@@ -724,23 +724,23 @@ Với dữ liệu text:
 }
 ```
 
-Nếu cần đếm tên sản phẩm nguyên văn, dùng product_name.keyword thay vì field text đã phân tích. Nếu đếm trên text field, bạn có thể gặp fielddata limitation hoặc đếm các token đã phân tích thay vì giá trị gốc như mong muốn.
+If you need to count exact product names, use `product_name.keyword` instead of the analyzed `text` field. Counting on a `text` field may run into `fielddata` limitations or count analyzed tokens rather than original values as intended.
 
-### 12.2. Không bật fielddata chỉ để đếm chuỗi gốc
+### 12.2. Do Not Enable fielddata Just to Count Raw Strings
 
-Fielddata trên text có thể tiêu thụ đáng kể heap và thường không phải lựa chọn phù hợp cho distinct count của giá trị nguyên văn. Dùng keyword multi-field hoặc một field keyword được chuẩn hóa rõ ràng.
+`fielddata` on `text` can consume significant heap and is rarely the right choice for distinct counts of verbatim strings. Use a `keyword` multi-field or an explicitly normalized `keyword` field.
 
-### 12.3. Chuẩn hóa trước khi đếm
+### 12.3. Normalize Before Counting
 
-Nếu ACME, Acme và acme cần được xem là cùng một thương hiệu, hãy chuẩn hóa dữ liệu bằng ingest pipeline, application hoặc normalizer phù hợp trên keyword field. Cardinality đếm các term được index; nó không tự hiểu các biến thể chữ hoa/chữ thường là cùng một thực thể nếu mapping không chuẩn hóa chúng.
+If `ACME`, `Acme`, and `acme` should be treated as the same brand, normalize data using an ingest pipeline, the application, or an appropriate normalizer on the `keyword` field. Cardinality counts indexed terms; it does not automatically treat case variants as the same entity unless the mapping normalizes them.
 
-## 13. Đếm duy nhất trên nhiều field
+## 13. Counting Distinct Combinations Across Multiple Fields
 
-Cardinality aggregation nhận một field làm đầu vào. Nếu muốn đếm số cặp duy nhất như (customer_id, brand) hoặc (country, device_type), cần tạo một khóa đại diện cho tổ hợp.
+The Cardinality aggregation accepts a single field as input. If you want to count unique pairs such as `(customer_id, brand)` or `(country, device_type)`, you need to create a key representing the combination.
 
-### 13.1. Tạo composite key khi ingest
+### 13.1. Creating a Composite Key at Ingest Time
 
-Ví dụ thêm field customer_brand_key:
+For example, add a `customer_brand_key` field:
 
 ```json
 {
@@ -775,31 +775,31 @@ GET /orders/_search
 }
 ```
 
-Khóa phải được mã hóa không nhập nhằng. Nếu dùng ký tự phân cách đơn giản, cần bảo đảm giá trị thành phần không chứa delimiter theo cách gây collision; tốt hơn là dùng encoding có quy tắc hoặc tạo key ổn định trong ứng dụng.
+The key must be encoded unambiguously. If using a simple delimiter, ensure component values cannot contain the delimiter in a way that causes collisions; better yet, use structured encoding or generate a stable key in the application.
 
-### 13.2. Script và runtime field
+### 13.2. Scripts and Runtime Fields
 
-Có thể tạo giá trị tổng hợp bằng script/runtime field rồi đếm cardinality, nhưng script thường tốn chi phí CPU hơn field đã được index sẵn và có thể tạo nhiều allocation. Nếu đây là metric chạy thường xuyên, cân nhắc materialize composite key khi ingest để giảm công việc mỗi lần query.
+You can generate a combined value using a script or runtime field and then compute cardinality, but scripts typically incur higher CPU cost than pre-indexed fields and can cause extra allocations. If this metric runs frequently, consider materializing the composite key at ingest time to reduce per-query work.
 
-Không ghép chuỗi tùy tiện nếu hai bộ giá trị khác nhau có thể tạo ra cùng chuỗi kết quả. Một composite key sai sẽ làm distinct count thấp hơn thực tế.
+Do not concatenate strings arbitrarily if two different value pairs could produce the same resulting string. A flawed composite key will undercount the true distinct count.
 
-## 14. Cardinality và Terms/Composite aggregation
+## 14. Cardinality vs. Terms and Composite Aggregations
 
-Ba loại aggregation phục vụ các mục đích khác nhau:
+These three aggregations serve different purposes:
 
-| Aggregation | Kết quả | Đặc điểm |
+| Aggregation | Result | Characteristics |
 |---|---|---|
-| cardinality | Một số ước lượng distinct count | Gọn, phù hợp metric distinct count quy mô lớn |
-| terms | Các bucket theo giá trị phổ biến | Trả top buckets theo size/order; có giới hạn và phân phối shard cần cân nhắc |
-| composite | Các bucket theo key, có thể phân trang bằng after_key | Có thể duyệt toàn bộ key nếu đọc hết các trang; tốn nhiều request/công việc |
+| `cardinality` | A single estimated distinct count | Compact, suited for large-scale distinct count metrics |
+| `terms` | Buckets for popular values | Returns top buckets by `size`/`order`; has limits and shard distribution considerations |
+| `composite` | Buckets by key, paginated with `after_key` | Can iterate through all keys across pages; requires more requests/work |
 
-### 14.1. Vì sao không cộng bucket của Terms?
+### 14.1. Why Not Sum the Buckets of Terms?
 
-terms thường chỉ trả số bucket giới hạn bởi size và có thể bị ảnh hưởng bởi shard-level candidate selection. Nếu cardinality của field rất cao, response không nhất thiết chứa tất cả term. Cộng số bucket trả về không phải cách đáng tin cậy để lấy tổng số giá trị duy nhất.
+`terms` typically returns only a number of buckets bounded by `size` and can be affected by shard-level candidate selection. When field cardinality is high, the response does not necessarily contain all terms. Counting returned buckets is not a reliable way to obtain the total number of distinct values.
 
-### 14.2. Khi cần liệt kê tất cả giá trị duy nhất
+### 14.2. When You Need to Enumerate All Distinct Values
 
-Dùng Composite aggregation để duyệt key theo từng trang:
+Use the Composite aggregation to paginate through keys:
 
 ```http
 GET /orders/_search
@@ -824,9 +824,9 @@ GET /orders/_search
 }
 ```
 
-Nếu response có after_key, gửi trang tiếp theo với giá trị đó trong thuộc tính after. Lặp lại cho tới khi không còn trang tiếp theo. Khi đã duyệt hết các key trong cùng một tập dữ liệu ổn định, có thể đếm số bucket để có số distinct chính xác theo các giá trị được index.
+If the response includes `after_key`, send the next page request with that value in the `after` property. Repeat until there are no more pages. Once all keys have been iterated over a stable dataset, you can count the buckets to obtain an exact distinct count of indexed values.
 
-Ví dụ request trang tiếp theo (giá trị minh họa; trong thực tế phải dùng nguyên after_key nhận từ response):
+Example request for the next page (illustrative value; in practice always pass the exact `after_key` returned by the response):
 
 ```http
 GET /orders/_search
@@ -854,38 +854,38 @@ GET /orders/_search
 }
 ```
 
-Không tự tạo after từ key của bucket cuối cùng; hãy truyền đúng đối tượng after_key do Elasticsearch trả về, vì giá trị này mới là cursor hợp lệ cho trang kế tiếp.
+Do not construct `after` manually from the key of the last bucket; pass the exact `after_key` object returned by Elasticsearch, as that value is the valid cursor for the next page.
 
-Composite aggregation có thể tốn nhiều request và công việc hơn Cardinality aggregation. Nếu dữ liệu thay đổi trong khi duyệt, cần cân nhắc cơ chế đọc nhất quán phù hợp với phiên bản Elasticsearch và yêu cầu báo cáo.
+Composite aggregation can require more requests and work than Cardinality aggregation. If data changes while paginating, consider an appropriate consistent-read mechanism suited to your Elasticsearch version and reporting requirements.
 
-### 14.3. Chọn theo yêu cầu nghiệp vụ
+### 14.3. Choosing by Business Requirement
 
-- Dashboard cần metric nhanh, chấp nhận sai số nhỏ: Cardinality.
-- Cần top 10 brand hoặc top 20 category: Terms.
-- Cần xuất toàn bộ danh sách giá trị duy nhất: Composite với pagination đầy đủ.
-- Cần số liệu kiểm toán chính xác: dùng cách enumerate/đối soát chính xác và quản lý tính nhất quán dữ liệu.
+- Dashboard needing a fast metric where small error is acceptable: `cardinality`.
+- Need top 10 brands or top 20 categories: `terms`.
+- Need to export the complete list of unique values: `composite` with full pagination.
+- Need exact auditing figures: use exact enumeration/reconciliation and manage data consistency.
 
-## 15. Đo sai số và chọn precision_threshold
+## 15. Measuring Error and Choosing precision_threshold
 
-Không chọn threshold bằng cảm giác. Hãy lập một tập dữ liệu có thể tính distinct count chính xác ở ngoài Elasticsearch hoặc bằng cách enumerate toàn bộ key.
+Do not pick a threshold by guesswork. Build a dataset where you can determine the exact distinct count outside Elasticsearch or by enumerating all keys.
 
-### 15.1. Công thức sai số tương đối
+### 15.1. Relative Error Formula
 
-Gọi:
+Let:
 
-- exact là số giá trị duy nhất được xác định chính xác.
-- estimate là kết quả Cardinality aggregation.
+- `exact` be the exact number of unique values.
+- `estimate` be the Cardinality aggregation result.
 
-Sai số tương đối phần trăm:
+Relative percentage error:
 
 \[
 RelativeError(\%) =
 \frac{|estimate - exact|}{exact} \times 100
 \]
 
-Nếu exact = 0, không áp dụng phép chia; so sánh trực tiếp hai kết quả.
+If `exact = 0`, do not divide; compare the two results directly.
 
-### 15.2. Thử nhiều threshold
+### 15.2. Testing Multiple Thresholds
 
 ```http
 GET /orders/_search
@@ -914,69 +914,69 @@ GET /orders/_search
 }
 ```
 
-So sánh các estimate trên cùng một snapshot/tập document. Ghi lại:
+Compare the estimates on the same snapshot/document set. Record:
 
-- Giá trị estimate.
-- Sai số so với exact count.
-- Latency của request.
-- Heap/circuit breaker và tải cluster.
-- Số bucket nếu cardinality nằm trong bucket aggregation.
+- The estimated value.
+- Error relative to the exact count.
+- Request latency.
+- Heap/circuit breaker usage and cluster load.
+- Number of buckets if `cardinality` is nested inside a bucket aggregation.
 
-### 15.3. Ma trận thử nghiệm
+### 15.3. Test Matrix
 
-| Thử nghiệm | Cardinality thực tế | Threshold | Sai số | Latency | Bộ nhớ/tải |
+| Trial | Actual cardinality | Threshold | Error | Latency | Memory/load |
 |---|---:|---:|---:|---:|---|
-| A | 2.000 | 3.000 | Đo | Đo | Đo |
-| B | 2.000 | 10.000 | Đo | Đo | Đo |
-| C | 20.000 | 3.000 | Đo | Đo | Đo |
-| D | 20.000 | 10.000 | Đo | Đo | Đo |
-| E | 100.000 | 40.000 | Đo | Đo | Đo |
+| A | 2,000 | 3,000 | Measure | Measure | Measure |
+| B | 2,000 | 10,000 | Measure | Measure | Measure |
+| C | 20,000 | 3,000 | Measure | Measure | Measure |
+| D | 20,000 | 10,000 | Measure | Measure | Measure |
+| E | 100,000 | 40,000 | Measure | Measure | Measure |
 
-Không điền số liệu giả vào bảng. Chạy trên dữ liệu đại diện của hệ thống để xác định cấu hình đạt yêu cầu nghiệp vụ với chi phí chấp nhận được.
+Do not fill the table with made-up numbers. Run on data representative of your system to identify the configuration that meets business requirements at an acceptable cost.
 
-### 15.4. Chú ý phân bố dữ liệu
+### 15.4. Pay Attention to Data Distribution
 
-Hai tập dữ liệu có cùng số giá trị duy nhất nhưng phân bố khác nhau vẫn nên được đưa vào benchmark nếu chúng đại diện cho workload thực tế. Hãy thử cả:
+Two datasets with the same number of unique values but different distributions should still be included in benchmarks if they represent real workloads. Test:
 
-- Cardinality thấp và cao.
-- Phân bố đều và phân bố lệch.
-- Nhiều giá trị lặp lại và nhiều giá trị gần như duy nhất.
-- Một shard và nhiều shard.
-- Cardinality toàn cục và cardinality lồng trong nhiều bucket.
+- Low and high cardinality.
+- Uniform and skewed distributions.
+- Many repeated values and many near-unique values.
+- Single shard and multiple shards.
+- Global cardinality and cardinality nested inside many buckets.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-**Lỗi 1 — Nhầm doc_count với cardinality value.** doc_count đếm document trong bucket; cardinality ước lượng số giá trị khác nhau.
+**Pitfall 1 — Confusing `doc_count` with cardinality `value`.** `doc_count` counts documents in the bucket; `cardinality` estimates the number of distinct values.
 
-**Lỗi 2 — Coi cardinality là exact count.** Đây là aggregation xấp xỉ dùng HLL++; cần đối soát nếu nghiệp vụ yêu cầu chính xác tuyệt đối.
+**Pitfall 2 — Treating cardinality as an exact count.** It is an approximate aggregation using HLL++; cross-check if the business requires exact figures.
 
-**Lỗi 3 — Nghĩ precision_threshold là giới hạn số kết quả.** Nó điều chỉnh độ chính xác và bộ nhớ, không giới hạn cardinality đầu ra.
+**Pitfall 3 — Thinking `precision_threshold` limits the number of results.** It tunes accuracy and memory, not output cardinality.
 
-**Lỗi 4 — Nghĩ threshold dưới 40.000 bảo đảm exact.** Các giá trị dưới threshold được kỳ vọng gần chính xác, không phải cam kết tuyệt đối.
+**Pitfall 4 — Thinking a threshold below 40,000 guarantees exactness.** Values below the threshold are expected to be near-exact, not strictly guaranteed.
 
-**Lỗi 5 — Đặt threshold tối đa cho mọi query.** Sketch theo bucket và request đồng thời có thể làm chi phí tăng; chỉ tăng khi benchmark chứng minh cần thiết.
+**Pitfall 5 — Setting the maximum threshold on every query.** Per-bucket sketches and concurrent requests can drive up cost; only raise it when benchmarks prove it necessary.
 
-**Lỗi 6 — Cộng distinct count của các bucket.** Một giá trị có thể xuất hiện trong nhiều bucket, nên tổng bucket có thể đếm trùng.
+**Pitfall 6 — Summing distinct counts across buckets.** A single value can appear in multiple buckets, so summing buckets can double-count.
 
-**Lỗi 7 — Dùng Terms aggregation rồi cộng số bucket trả về.** Terms có giới hạn bucket và shard candidate selection; không phải công cụ đếm toàn bộ distinct key.
+**Pitfall 7 — Using Terms aggregation and counting returned buckets.** Terms has bucket limits and shard candidate selection; it is not a tool for counting all distinct keys.
 
-**Lỗi 8 — Đếm text field không đúng ý nghĩa.** Text được analyzer tách thành token; dùng keyword field/multi-field để đếm giá trị nguyên vẹn.
+**Pitfall 8 — Counting a `text` field with the wrong semantics.** `text` is tokenized by an analyzer; use a `keyword` field or multi-field to count intact values.
 
-**Lỗi 9 — Bỏ qua field thiếu.** Mặc định document thiếu field không đóng góp giá trị; nếu cần tính nhóm missing, dùng missing có kiểm soát.
+**Pitfall 9 — Ignoring missing fields.** By default, documents lacking the field contribute no value; if missing values must form a group, use `missing` carefully.
 
-**Lỗi 10 — Dùng missing sentinel có thể xuất hiện trong dữ liệu thật.** Giá trị thay thế va chạm với giá trị hợp lệ sẽ làm số distinct bị gộp.
+**Pitfall 10 — Using a `missing` sentinel that can appear in real data.** A fallback value colliding with a valid value merges their distinct counts.
 
-**Lỗi 11 — Ghép composite key không an toàn.** Delimiter collision khiến hai cặp khác nhau thành một key; dùng encoding không nhập nhằng.
+**Pitfall 11 — Unsafe composite key concatenation.** Delimiter collisions turn two different pairs into one key; use unambiguous encoding.
 
-**Lỗi 12 — Không tính số bucket.** Một cardinality aggregation toàn cục khác đáng kể về tài nguyên so với hàng nghìn cardinality sub-aggregation.
+**Pitfall 12 — Neglecting bucket counts.** One global cardinality aggregation differs dramatically in resource cost from thousands of cardinality sub-aggregations.
 
-**Lỗi 13 — So sánh kết quả trên các snapshot khác nhau.** Document mới/xóa giữa các lần chạy có thể làm sai lệch đánh giá threshold.
+**Pitfall 13 — Comparing results across different snapshots.** Inserted/deleted documents between runs can skew threshold evaluations.
 
-**Lỗi 14 — Dùng cardinality để liệt kê từng giá trị.** Cardinality chỉ trả số ước lượng; dùng Terms/Composite khi cần key và bucket.
+**Pitfall 14 — Using cardinality to list individual values.** Cardinality only returns an estimated count; use Terms or Composite when you need keys and buckets.
 
-## 17. Tích hợp Java API Client và Spring Data Elasticsearch
+## 17. Java API Client and Spring Data Elasticsearch Integration
 
-Ở tầng Java, Elasticsearch Java API Client hỗ trợ khai báo Cardinality aggregation trong Search request. Ví dụ minh họa cho client 8.x:
+In the Java layer, the Elasticsearch Java API Client supports declaring Cardinality aggregations in a Search request. Illustrative example for the 8.x client:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -1006,95 +1006,95 @@ public class CustomerMetricsService {
 }
 ```
 
-Đoạn code minh họa cách dựng aggregation; tên builder và kiểu dữ liệu cần đối chiếu với phiên bản Java API Client được khai báo trong dự án. Kết quả nằm trong aggregation map của response và được đọc theo tên unique_customers; nó không phải danh sách hit.
+This code illustrates how to build the aggregation; exact builder names and types should be verified against the Java API Client version declared in your project. The result resides in the response's aggregation map under the name `unique_customers`; it is not part of the hits list.
 
-Với Spring Data Elasticsearch, có thể dùng NativeQuery/NativeSearchQuery hoặc builder tương ứng phiên bản để tạo aggregation. Nên tách DTO kết quả metric khỏi entity document và viết integration test xác nhận response JSON/kiểu số.
+With Spring Data Elasticsearch, you can use `NativeQuery`/`NativeSearchQuery` or the version-appropriate builder to construct the aggregation. Separate metric result DTOs from document entities and write integration tests to verify the JSON response and numeric types.
 
-### 17.1. Đưa metric vào API
+### 17.1. Exposing the Metric in an API
 
-Khi trả distinct count cho dashboard:
+When returning distinct counts for a dashboard:
 
-- Ghi rõ đây là estimate nếu sử dụng Cardinality aggregation.
-- Tránh đặt tên field response như exactCustomerCount.
-- Có thể ghi nhận precision threshold cùng metadata metric để dễ vận hành.
-- Không dùng estimate làm số quyết toán nếu yêu cầu nghiệp vụ đòi hỏi số chính xác.
-- Kiểm soát quyền truy cập theo tenant và thời gian ở query context.
+- Explicitly state that the figure is an estimate when using Cardinality aggregation.
+- Avoid naming response fields `exactCustomerCount`.
+- Consider logging `precision_threshold` alongside metric metadata for operability.
+- Do not use estimates as settlement figures if the business requires exact numbers.
+- Enforce tenant and time-range access controls in the query context.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài 1 — Đếm distinct customer
+### Exercise 1 — Counting Distinct Customers
 
-Chạy Cardinality aggregation trên customer_id của index cardinality_demo. So sánh kết quả với danh sách giá trị customer_id khác nhau trong tám document.
+Run a Cardinality aggregation on `customer_id` in the `cardinality_demo` index. Compare the result with the list of distinct `customer_id` values across the eight documents.
 
-**Kết quả mong đợi:** phân biệt số order và số customer duy nhất; hiểu document thiếu field không được tính mặc định.
+**Expected outcome:** distinguish order count from unique customer count; understand that documents missing the field are excluded by default.
 
-### Bài 2 — So sánh doc_count và cardinality
+### Exercise 2 — Comparing doc_count and cardinality
 
-Chạy Terms aggregation theo brand, đặt Cardinality sub-aggregation theo customer_id. So sánh doc_count với unique_customers.value.
+Run a Terms aggregation on `brand` with a Cardinality sub-aggregation on `customer_id`. Compare `doc_count` with `unique_customers.value`.
 
-**Kết quả mong đợi:** giải thích một khách hàng có thể tạo nhiều order trong cùng brand.
+**Expected outcome:** explain that a single customer can place multiple orders within the same brand.
 
-### Bài 3 — Distinct theo region
+### Exercise 3 — Distinct by Region
 
-Tính unique customer theo north và south. Cộng hai kết quả rồi so với cardinality toàn cục.
+Compute unique customers for `north` and `south`. Sum the two results and compare against global cardinality.
 
-**Kết quả mong đợi:** nhận ra khách hàng c-01 xuất hiện ở hai region nên tổng bucket có thể đếm trùng.
+**Expected outcome:** recognize that customer `c-01` appears in both regions, so summing buckets double-counts.
 
-### Bài 4 — Missing value
+### Exercise 4 — Missing Values
 
-Chạy query mặc định, sau đó thêm missing: UNKNOWN. So sánh kết quả và giải thích vì sao o-008 tạo một giá trị thay thế duy nhất.
+Run the default query, then add `missing: UNKNOWN`. Compare results and explain why `o-008` creates a single fallback value.
 
-**Kết quả mong đợi:** hiểu missing không có nghĩa mỗi document thiếu field được tính là một distinct value riêng.
+**Expected outcome:** understand that `missing` does not treat each document lacking the field as a separate distinct value.
 
-### Bài 5 — precision_threshold
+### Exercise 5 — precision_threshold
 
-Tạo dữ liệu lớn hơn với số customer_id đã biết. Chạy cùng query ở threshold 3000, 10000 và 40000; so sánh estimate, exact count, latency và tài nguyên.
+Create a larger dataset with a known number of `customer_id` values. Run the same query with thresholds of 3000, 10000, and 40000; compare estimates, exact counts, latency, and resource usage.
 
-**Kết quả mong đợi:** lựa chọn threshold dựa trên độ chính xác và chi phí.
+**Expected outcome:** choose a threshold based on accuracy and cost.
 
-### Bài 6 — Composite key
+### Exercise 6 — Composite Key
 
-Tạo field customer_brand_key khi ingest, rồi đếm cardinality trên field này. Kiểm tra key có collision không với dữ liệu có delimiter trong thành phần.
+Create a `customer_brand_key` field at ingest time, then compute cardinality on it. Test whether the key suffers collisions when component values contain the delimiter.
 
-**Kết quả mong đợi:** đếm distinct pair bằng một field đã chuẩn hóa và không nhập nhằng.
+**Expected outcome:** count distinct pairs using a normalized, unambiguous field.
 
-### Bài 7 — Cardinality hay Composite?
+### Exercise 7 — Cardinality or Composite?
 
-Dùng Cardinality để lấy số unique customer; dùng Composite để phân trang toàn bộ customer key. Đo số request, thời gian và tài nguyên.
+Use Cardinality to get the unique customer count; use Composite to paginate all customer keys. Measure request count, duration, and resource usage.
 
-**Kết quả mong đợi:** phân biệt metric ước lượng với nhu cầu liệt kê/đếm chính xác toàn bộ key.
+**Expected outcome:** distinguish an approximate metric from the need to enumerate/count every key exactly.
 
-### Bài 8 — Viết service Java
+### Exercise 8 — Writing a Java Service
 
-Tạo service trả unique customer theo brand với threshold cấu hình được. Viết integration test kiểm tra aggregation name, response value và query filter tenant.
+Create a service returning unique customers per brand with a configurable threshold. Write an integration test verifying the aggregation name, response value, and tenant query filter.
 
-**Kết quả mong đợi:** tích hợp metric vào ứng dụng mà không nhầm estimate với exact count.
+**Expected outcome:** integrate the metric into an application without confusing an estimate for an exact count.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Cardinality là gì?
-2. Số document và số giá trị duy nhất khác nhau thế nào?
-3. Cardinality aggregation dùng thuật toán nào?
-4. Vì sao HyperLogLog++ phù hợp với distinct count quy mô lớn?
-5. Vì sao kết quả Cardinality là xấp xỉ?
-6. precision_threshold điều khiển điều gì?
-7. Giá trị mặc định và tối đa của precision_threshold là bao nhiêu?
-8. Threshold có phải giới hạn cardinality output không?
-9. Vì sao tăng threshold có thể làm tăng bộ nhớ?
-10. Tại sao cardinality sub-aggregation trong nhiều bucket có thể tốn tài nguyên?
-11. doc_count trong bucket khác unique_customers.value thế nào?
-12. Vì sao không thể cộng distinct count của các region để ra distinct count toàn cục?
-13. Document thiếu field được xử lý thế nào mặc định?
-14. missing thay thế field thiếu ra sao?
-15. Vì sao missing sentinel có thể tạo collision?
-16. Tại sao nên dùng keyword thay vì text cho distinct count của giá trị nguyên vẹn?
-17. Làm sao đếm cặp customer_id và brand?
-18. Khi nào Terms aggregation không phù hợp để đếm toàn bộ unique key?
-19. Composite aggregation giúp liệt kê distinct key như thế nào?
-20. Nên đo những yếu tố nào trước khi chọn precision_threshold cho production?
+1. What is cardinality?
+2. How do document count and unique value count differ?
+3. Which algorithm does the Cardinality aggregation use?
+4. Why is HyperLogLog++ well-suited for large-scale distinct counting?
+5. Why is the Cardinality result approximate?
+6. What does `precision_threshold` control?
+7. What are the default and maximum values of `precision_threshold`?
+8. Does the threshold limit the output cardinality?
+9. Why can raising the threshold increase memory usage?
+10. Why can cardinality sub-aggregations inside many buckets become resource-intensive?
+11. How does `doc_count` in a bucket differ from `unique_customers.value`?
+12. Why can't you sum distinct counts across regions to get global distinct count?
+13. How are documents missing the field handled by default?
+14. How does `missing` substitute for a missing field?
+15. Why can a `missing` sentinel cause collisions?
+16. Why should you use `keyword` instead of `text` for distinct counts of intact values?
+17. How do you count distinct `(customer_id, brand)` pairs?
+18. When is the Terms aggregation unsuitable for counting all unique keys?
+19. How does Composite aggregation help enumerate distinct keys?
+20. Which factors should you measure before choosing `precision_threshold` for production?
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-Cardinality aggregation dùng **HyperLogLog++** để ước lượng số giá trị khác nhau của một field. Kết quả trả về trong value là distinct count estimate; doc_count vẫn chỉ là số document trong bucket. Tham số precision_threshold điều chỉnh độ chính xác mong muốn và chi phí bộ nhớ, mặc định là **3.000**, tối đa **40.000**. Giá trị thấp hơn ngưỡng được kỳ vọng gần chính xác, nhưng không phải cam kết exact.
+The Cardinality aggregation uses **HyperLogLog++** to estimate the number of distinct values of a field. The value returned in `value` is a distinct count estimate; `doc_count` remains just the number of documents in the bucket. The `precision_threshold` parameter tunes desired accuracy and memory cost, defaulting to **3,000** with a maximum of **40,000**. Values below the threshold are expected to be near-exact, but not guaranteed exact.
 
-Hãy dùng Cardinality cho metric distinct count quy mô lớn khi chấp nhận sai số có kiểm soát. Dùng Terms để xem top bucket và Composite để duyệt key theo trang khi cần liệt kê toàn bộ. Khi đặt cardinality bên trong nhiều bucket, tăng threshold, xử lý missing hoặc đếm composite key, hãy kiểm tra chi phí và khả năng collision. Chọn cấu hình bằng benchmark trên dữ liệu đại diện và ghi rõ với người dùng dashboard rằng đây là một ước lượng.
+Use Cardinality for large-scale distinct count metrics when controlled error is acceptable. Use Terms to view top buckets and Composite to paginate keys when you need to enumerate everything. When placing cardinality inside many buckets, raising the threshold, handling missing values, or counting composite keys, evaluate resource costs and collision risks. Choose your configuration through benchmarks on representative data and clearly communicate to dashboard users that the figure is an estimate.

@@ -1,435 +1,435 @@
-# Chọn thời điểm dệt theo yêu cầu hệ thống
+# Choosing Weaving Timing Based on System Requirements
 
-## 1. Bài toán: dệt vào lúc nào, để đáp ứng yêu cầu gì?
+## 1. Problem Statement: When to Weave, and to Meet Which Requirements?
 
-Trong **Aspect-Oriented Programming (AOP)**, **weaving** là quá trình kết hợp phần hành vi của aspect với chương trình tại những **join point** được mô hình AOP hỗ trợ và được **pointcut** lựa chọn. Việc kết hợp có thể được thực hiện khi xây dựng mã, sau khi biên dịch nhưng trước khi triển khai, lúc class được nạp, hoặc bằng một cơ chế can thiệp lúc chương trình đang chạy. Mỗi thời điểm cho ta quyền kiểm soát, phạm vi, chi phí và rủi ro khác nhau.
+In **Aspect-Oriented Programming (AOP)**, **weaving** is the process of combining aspect behavior with a program at **join points** supported by the AOP model and selected by **pointcuts**. Composition can occur when building code, after compilation yet prior to deployment, when classes are loaded, or via an interception mechanism while the program is running. Each timing gives different control, scope, costs, and risks.
 
-Khi thiết kế một hệ thống cần AOP, câu hỏi đúng không phải chỉ là “compile-time weaving tốt hơn hay runtime weaving tốt hơn?”, mà là:
+When designing a system needing AOP, the right question is not simply "is compile-time weaving better or is runtime weaving better?", but rather:
 
-> **Những loại điểm nào bắt buộc phải can thiệp, công cụ đang dùng có thực hiện được ở thời điểm nào, ai kiểm soát artifact/loader/runtime, yêu cầu hiệu năng và vận hành ra sao, và bằng chứng nào chứng minh hệ thống thực sự đã được dệt đúng?**
+> **Which point kinds must be intercepted, at which timings can the tool in use perform weaving, who controls artifacts/loaders/runtime, what are the performance and operational requirements, and what evidence proves the system was actually woven properly?**
 
-Một cơ chế phù hợp cho một ứng dụng Java được build và triển khai nguyên khối chưa chắc phù hợp với ứng dụng plugin có nhiều classloader, môi trường khởi tạo linh hoạt, native executable, hoặc nơi không thể đụng vào bytecode của dependencies.
+A mechanism suited to a monolithically built and deployed Java application may not suit a plugin application with multiple classloaders, dynamic initialization environments, native executables, or situations where dependency bytecode cannot be touched.
 
-### Bạn sẽ học được gì?
+### What Will You Learn?
 
-1. Phân biệt **source/compile-time weaving**, **post-compile/binary weaving**, **load-time weaving**, **runtime instrumentation/retransformation** và **proxy/decorator interception**.
-2. Hiểu khác biệt giữa **thời điểm kết hợp hành vi**, **thời điểm kích hoạt advice** và **thời điểm runtime xảy ra join point**.
-3. Đánh giá trade-off: kiểm soát artifact, khả năng thay đổi chính sách, classloader/module, startup, build complexity, runtime overhead, rollback và bảo mật.
-4. Chọn một chiến lược bằng **ma trận yêu cầu**, không dựa trên lời quảng cáo hay tên gọi của kỹ thuật.
-5. Hiểu các giới hạn: method call khác method execution; proxy không tự bao phủ self-invocation; không phải mọi JVM runtime transformer có thể sửa tùy ý class đã nạp.
-6. Thiết kế quy trình QA chứng minh **phạm vi dệt**, **pointcut matched**, **advice runtime**, cùng ca negative/bypass.
-7. Chạy ví dụ Java 17 so sánh **decorator lắp ghép tường minh** với **dynamic proxy tạo khi chạy** mà không nhầm chúng với bytecode weaving.
+1. Distinguish **source/compile-time weaving**, **post-compile/binary weaving**, **load-time weaving**, **runtime instrumentation/retransformation**, and **proxy/decorator interception**.
+2. Understand differences among **behavior composition time**, **advice trigger time**, and **runtime join point occurrence**.
+3. Evaluate trade-offs: artifact control, policy mutability, classloaders/modules, startup, build complexity, runtime overhead, rollback, and security.
+4. Select a strategy using a **requirements matrix**, rather than marketing claims or technique labels.
+5. Understand limits: method call differs from method execution; proxies do not automatically cover self-invocation; not every JVM runtime transformer can arbitrarily edit loaded classes.
+6. Design a QA process proving **weaving scope**, **matched pointcuts**, **runtime advice**, plus negative/bypass cases.
+7. Run a Java 17 example comparing an **explicitly wired decorator** with a **runtime-created dynamic proxy** without confusing them with bytecode weaving.
 
-Bài tập trung vào AOP **nói chung**, gồm cả nguyên tắc cơ bản và các cân nhắc kiến trúc nâng cao. Không có một cú pháp cấu hình weaving chung cho mọi công cụ/ngôn ngữ.
+This lesson focuses on **general AOP**, covering both foundational principles and advanced architectural considerations. There is no single weaving configuration syntax universal across all tools/languages.
 
-## 2. Bốn khái niệm cần phân biệt trước khi chọn thời điểm
+## 2. Four Concepts to Distinguish Before Choosing Timing
 
-### 2.1. Join point là sự kiện hoặc điểm được mô hình hóa, không phải chỉ một dòng mã
+### 2.1. A Join Point Is a Modeled Event or Point, Not Merely a Line of Code
 
-Tùy mô hình AOP, join point có thể là method execution, method call, constructor execution, field access hoặc những sự kiện khác. Ví dụ một call site trong vòng lặp có thể gây ra nhiều lượt method execution.
+Depending on the AOP model, a join point can be method execution, method call, constructor execution, field access, or other events. For example, one call site inside a loop can trigger multiple method executions.
 
-Phải hỏi công cụ hỗ trợ **loại join point** cần thiết trước khi hỏi công cụ thực hiện weaving vào lúc nào. Nếu kỹ thuật chỉ có khả năng chặn interface invocation, thay đổi thời điểm tạo proxy không tự khiến nó chặn được mọi field access.
+Ask whether the tool supports the needed **join point kind** before asking when it weaves. If a technique only intercepts interface invocations, changing when proxies are constructed will not magically intercept direct field access.
 
-### 2.2. Pointcut là quy tắc chọn, weaving là cách kết hợp
+### 2.2. Pointcut Is the Selection Rule, Weaving Is Composition
 
-Một pointcut có thể mô tả “mọi execution của method được đánh dấu `@Observed`”. Nhưng có marker và pointcut khớp không đủ: class phải nằm trong phạm vi công cụ có thể xử lý, aspect được kích hoạt, artifact có hook, và đường runtime thực sự đến điểm đó.
+A pointcut may specify "every execution of methods annotated `@Observed`." Yet having markers and matching pointcuts is not enough: classes must lie within the tool's processable scope, aspects must be active, artifacts must carry hooks, and runtime execution must actually reach those points.
 
 ```text
-Class/artifact trong phạm vi công cụ có thể dệt?
+Class/artifact within tool's weaveable scope?
    |
-   +-- không --> không có hook từ cơ chế đó
+   +-- no ---> no hooks from that mechanism
    |
-   +-- có ----> join-point kind có được hỗ trợ?
+   +-- yes --> join-point kind supported?
                    |
-                   +-- không --> không chọn được loại điểm đó
+                   +-- no ---> cannot select that point kind
                    |
-                   +-- có ----> pointcut và điều kiện có khớp?
+                   +-- yes --> pointcut and conditions match?
                                    |
-                                   +-- không --> không có advice tương ứng
+                                   +-- no ---> no corresponding advice
                                    |
-                                   +-- có ----> runtime có occurrence?
+                                   +-- yes --> runtime occurrence?
                                                    |
-                                                   +-- không --> advice không chạy
+                                                   +-- no ---> advice does not run
                                                    |
-                                                   +-- có --> advice có thể kích hoạt
+                                                   +-- yes --> advice can fire
 ```
 
-Không suy ra advice đã chạy chỉ vì một công cụ liệt kê class đã biến đổi; cũng không suy ra weaving thất bại chỉ vì chương trình test chưa từng đi qua điểm đã chọn.
+Do not infer advice ran just because a tool lists transformed classes; nor infer weaving failed just because tests never traversed the selected point.
 
-### 2.3. “Dệt lúc runtime” có nhiều nghĩa khác nhau
+### 2.3. "Runtime Weaving" Means Different Things
 
-Cụm “runtime AOP” thường bị dùng rộng, có thể chỉ:
+The phrase "runtime AOP" is often used loosely and can refer to:
 
-- **Proxy/wrapper** được tạo khi chạy và nhận lời gọi qua proxy.
-- **Load-time weaving** khi class vừa được định nghĩa bởi loader.
-- **Instrumentation/retransformation** với class đã load, nếu runtime và công cụ hỗ trợ.
-- **Các hook do compiler chèn từ trước** nhưng được bật/tắt bằng điều kiện runtime.
-- **Cơ chế dynamic dispatch** hoặc interceptor trong framework.
+- **Proxies/wrappers** created at runtime that receive calls through the proxy.
+- **Load-time weaving** as classes are defined by a loader.
+- **Instrumentation/retransformation** of already-loaded classes, if supported by runtime and tool.
+- **Pre-inserted compiler hooks** toggled by runtime conditions.
+- **Dynamic dispatch** or interceptor mechanisms inside frameworks.
 
-Đây không phải cùng cơ chế. Chúng khác nhau ở **đơn vị bị tác động**, **điểm có thể chặn**, **khả năng tháo hook**, **quyền cấu hình** và **chi phí**.
+These are not the same mechanism. They differ in **unit affected**, **interceptable points**, **hook removal capability**, **configuration authority**, and **cost**.
 
-### 2.4. Phân biệt thời điểm “cài hook” với thời điểm “hook được gọi”
+### 2.4. Distinguish "Installing a Hook" from "Invoking a Hook"
 
-Một method được weave ở build time **không có nghĩa advice chạy lúc build**. Build chỉ kết hợp code hoặc tạo artifact chứa hook; khi chương trình chạy đến join point, advice mới được thực thi.
+A method woven at build time **does not mean advice runs at build time**. Builds only combine code or produce artifacts carrying hooks; when the running program hits a join point, advice executes.
 
-Ngược lại, runtime proxy được tạo khi chương trình chạy nhưng handler cũng chỉ chạy **khi caller gọi qua proxy**. Không phải việc tạo proxy đã thực hiện advice nghiệp vụ.
+Conversely, a runtime proxy is created while the program runs, yet its handler still executes **only when a caller invokes through the proxy**. Creating the proxy does not execute business advice.
 
-## 3. Bức tranh các chiến lược phổ biến
+## 3. Landscape of Common Strategies
 
-| Chiến lược | Khi kết hợp hành vi | Đơn vị bị xử lý | Cần lưu ý |
+| Strategy | When Behavior Is Combined | Unit Processed | Considerations |
 | --- | --- | --- | --- |
-| **Source-time / compile-time weaving** | Trong pipeline biên dịch hoặc biến đổi source/IR. | Source, AST/IR hoặc code đầu ra. | Cần tích hợp build/compiler; artifact thường được kiểm chứng trước chạy. |
-| **Post-compile / binary weaving** | Sau compile, trước package/deploy hoặc trước chạy. | Bytecode/binary đã biên dịch. | Có thể biến đổi artifact từ bước khác nhưng phải kiểm soát binary và tương thích. |
-| **Load-time weaving** | Khi class/module được runtime loader đưa vào sử dụng. | Định nghĩa class sắp load. | Phụ thuộc loader, thứ tự agent, quyền runtime và thời điểm đăng ký transformer. |
-| **Runtime retransformation/redefinition** | Sau khi class đã load, nếu API/runtime cho phép. | Một số class đã có trong process. | Có ràng buộc về loại thay đổi, quyền attach/agent, trạng thái đang chạy và rollback. |
-| **Runtime proxy/decorator** | Khi object hoặc wrapper được tạo/lắp ghép. | Object reference và những lời gọi đi qua wrapper. | Không đòi thay đổi bytecode của target, nhưng tập join point và đường gọi thường hẹp. |
+| **Source-time / compile-time weaving** | Inside compilation pipeline or source/IR transform. | Source, AST/IR, or output code. | Needs build/compiler integration; artifacts typically verified pre-run. |
+| **Post-compile / binary weaving** | After compilation, before package/deploy or before run. | Already-compiled bytecode/binaries. | Can transform artifacts from elsewhere, yet must manage binaries and compatibility. |
+| **Load-time weaving** | When runtime loaders bring classes/modules into use. | Class definition about to load. | Depends on loaders, agent order, runtime permissions, and transformer registration timing. |
+| **Runtime retransformation/redefinition** | After class load, if API/runtime allows. | Selected classes already in process. | Restricted on change kinds, attach/agent rights, live state, and rollback. |
+| **Runtime proxy/decorator** | When objects or wrappers are created/wired. | Object references and calls traversing wrappers. | Needs no target bytecode changes, yet join point set and call paths are usually narrow. |
 
-**Điểm quan trọng:** Đây là phân loại kiến trúc, không phải xếp hạng chất lượng. Một chương trình có thể kết hợp nhiều kỹ thuật. Phần “compile-time” của một hệ thống có thể phát sinh wrapper thay vì chèn mọi hook vào method body; phải xem điều gì thực sự được tạo và giới hạn join-point model.
+**Important:** This is an architectural taxonomy, not a quality ranking. A program can combine multiple techniques. A system's "compile-time" step might generate wrappers instead of injecting hooks into every method body; check what is actually generated and join-point model limits.
 
-## 4. Dệt ở thời điểm source/compile-time
+## 4. Source/Compile-Time Weaving
 
-### 4.1. Cơ chế khái quát
+### 4.1. General Mechanism
 
-Một công cụ có thể phân tích source, AST, intermediate representation hoặc cấu trúc compiler, tìm những điểm phù hợp, rồi sinh mã đã kết hợp advice.
+A tool analyzes source, AST, intermediate representation, or compiler structures, locates matching points, and emits code incorporating advice.
 
 ```text
-Source + mô tả aspect/pointcut
+Source + aspect/pointcut descriptions
           |
           v
 Compiler / source transformer
           |
           v
-Artifact đã kết hợp logic can thiệp
+Artifact incorporating interception logic
           |
           v
-Deploy -> runtime thực thi hook
+Deploy -> runtime executes hooks
 ```
 
-Đối với phần lớn pipeline được kiểm soát chặt chẽ, kết quả weaving có thể được xem là **một phần của sản phẩm build**. Có thể kiểm chứng trong CI, ký artifact, chạy test và triển khai chính xác binary đã được đánh giá.
+For tightly controlled pipelines, weaving outputs can be treated as **part of the build product**. They can be verified in CI, artifact-signed, tested, and deployed as the exact evaluated binaries.
 
-### 4.2. Ưu điểm thường có
+### 4.2. Typical Advantages
 
-- **Có cơ hội phát hiện lỗi sớm:** công cụ có thể báo một số lỗi matching, type/visibility hoặc transform trước triển khai.
-- **Tái lập artifact:** cùng source, dependency, compiler, flags và rule có thể tạo ra đầu ra được version hóa, kiểm thử, ký và rollout.
-- **Không bắt buộc chờ runtime classloading để chèn mọi hook:** một phần việc phân tích/biến đổi được hoàn tất trước khởi động.
-- **Dễ đối chiếu phạm vi:** có thể kiểm tra mã sau biến đổi, danh sách join-point shadow/hook nếu công cụ hỗ trợ.
-- **Phù hợp chính sách không cho phép runtime attach agent:** vì logic cần thiết có thể nằm sẵn trong artifact.
+- **Opportunity to catch errors early:** tools can report certain matching, type/visibility, or transformation errors before deployment.
+- **Reproducible artifacts:** identical source, dependencies, compiler, flags, and rules can emit versioned, tested, signed, and rolled-out outputs.
+- **No need to wait for runtime classloading to insert hooks:** part of analysis/transformation finishes pre-startup.
+- **Easier scope auditing:** transformed code or lists of join-point shadows/hooks can be inspected if supported by the tool.
+- **Fits policies banning runtime agent attachment:** necessary logic can reside directly inside the artifact.
 
-Không nên hứa “compile-time weaving luôn cho runtime overhead bằng 0”. Khi join point xảy ra, advice vẫn chạy và làm việc. Một số cơ chế có thêm kiểm tra động, cấp phát hoặc I/O; overhead thực tế phải đo.
+Never promise "compile-time weaving always has zero runtime overhead." When join points occur, advice still executes and does work. Some mechanisms add dynamic checks, allocations, or I/O; measure actual overhead.
 
-### 4.3. Đánh đổi và rủi ro
+### 4.3. Trade-Offs and Risks
 
-- Cần quyền điều chỉnh **build pipeline**; khó hơn nếu chỉ có một binary đóng, không có source hoặc không được phép thay đổi bước build.
-- Thời gian build, cache, incremental build và khả năng tái lập có thể bị ảnh hưởng.
-- Nếu thay đổi aspect/pointcut thường xuyên, có thể cần **rebuild + redeploy**.
-- Source/generated code do compiler khác sinh ra có thể không nằm trong transformer đã chọn.
-- Nhiều compiler plugin có thể xung đột về thứ tự hoặc cấu trúc AST/IR.
-- Native image/AOT và optimizer có thể tạo yêu cầu riêng; không tự cho rằng mọi công cụ source weaving tương thích.
+- Requires control over the **build pipeline**; harder with closed binaries, missing source, or unmodifiable build steps.
+- Build duration, caching, incremental builds, and reproducibility can be affected.
+- Frequent aspect/pointcut edits may require **rebuilds + redeploys**.
+- Source/generated code emitted by other compilers might sit outside the chosen transformer.
+- Multiple compiler plugins can conflict over ordering or AST/IR structures.
+- Native image/AOT and optimizers can impose separate requirements; do not assume all source-weaving tools are compatible.
 
-### 4.4. Khi nên cân nhắc
+### 4.4. When to Consider
 
-Phù hợp khi hệ thống:
+Suitable when a system:
 
-- Có quy trình build/release tập trung và có thể phát hành artifact đã qua QA.
-- Muốn kiểm soát chặt thay đổi mã và không muốn agent tùy ý biến đổi class trong production.
-- Không cần bật/tắt tập hook bằng thay đổi bytecode động ở runtime.
-- Cần độ phủ rộng ở các loại join point mà **công cụ compile-time đang xét thực sự hỗ trợ**.
+- Has centralized build/release pipelines and ships QA-verified artifacts.
+- Wants tight control over code changes and forbids arbitrary production class transformation agents.
+- Does not need toggling hook sets via dynamic runtime bytecode edits.
+- Needs broad coverage across join point kinds **actually supported by the compile-time tool under review**.
 
-**Phản ví dụ:** một nhóm vận hành chỉ có quyền cấu hình production, không có quyền build lại artifact. Dù compile-time weaving có nhiều ưu điểm, nó có thể không đáp ứng yêu cầu triển khai thực tế.
+**Counterexample:** an operations team only has production config rights and cannot rebuild artifacts. Despite compile-time weaving's strengths, it may not satisfy real deployment constraints.
 
-## 5. Dệt binary/post-compile trước triển khai
+## 5. Binary/Post-Compile Weaving Before Deployment
 
-### 5.1. Vị trí trong pipeline
+### 5.1. Position in the Pipeline
 
 ```text
-Source --compile--> bytecode gốc
+Source --compile--> original bytecode
                         |
                         v
                   binary weaver
                         |
                         v
-                bytecode đã dệt
+                  woven bytecode
                         |
                         v
-                 package/deploy
+                  package/deploy
 ```
 
-Lúc này hệ thống đã có binary nhưng chưa chạy. Một công cụ có thể sửa class file, assembly hoặc artifact phù hợp theo điều kiện được hỗ trợ.
+At this stage the system has binaries not yet running. A tool modifies class files, assemblies, or artifacts under supported conditions.
 
-### 5.2. Khi mô hình này có lợi
+### 5.2. When This Model Helps
 
-- Cần tách trách nhiệm giữa nhóm compile code nghiệp vụ và bước instrumentation.
-- Có nhiều ngôn ngữ nguồn tạo cùng định dạng trung gian/bytecode mà weaver tương thích.
-- Muốn inspect và kiểm chứng **artifact cuối** trước khi runtime.
-- Muốn tạo các biến thể artifact được dệt và không được dệt phục vụ rollout hoặc thử nghiệm hiệu năng.
+- Separating ownership between business code compilation and instrumentation.
+- Multiple source languages emitting a shared intermediate/bytecode format understood by the weaver.
+- Inspecting and verifying the **final artifact** prior to runtime.
+- Producing woven and unwoven artifact variants for rollouts or performance experiments.
 
-### 5.3. Điều kiện quan trọng
+### 5.3. Crucial Conditions
 
-- Có quyền **biến đổi và phân phối** artifact liên quan; phải xét licensing, chữ ký binary và chính sách chuỗi cung ứng phần mềm.
-- Phải có cách phân biệt artifact **chưa dệt / đã dệt** để tránh weave lặp gây hook trùng hoặc binary lỗi.
-- Nếu một thư viện đã được ký, bước biến đổi có thể làm chữ ký cũ không còn hợp lệ; quy trình packaging/signing phải tính tới.
-- Mapping source line và stack trace sau weaving có thể thay đổi; cần kiểm thử debug/diagnostic.
-- Kết quả dùng đúng compiler/weaver/runtime tương thích, không chỉ “classfile hợp lệ ở một máy”.
+- Rights to **modify and distribute** involved artifacts; check licensing, binary signatures, and software supply-chain policies.
+- Clear distinction between **unwoven / woven** artifacts to prevent double weaving causing duplicate hooks or broken binaries.
+- If a library is signed, transformation can invalidate old signatures; packaging/signing flows must account for it.
+- Source line mappings and stack traces post-weaving may shift; test debugging/diagnostics.
+- Output uses compatible compiler/weaver/runtime versions, not just "valid classfiles on one machine."
 
-### 5.4. Post-compile không đồng nghĩa load-time
+### 5.4. Post-Compile Is Not Load-Time
 
-Hai mô hình có thể cùng biến đổi bytecode, nhưng **thời điểm và trạng thái class khác nhau**: post-compile biến đổi file trước khi chạy; load-time can thiệp lúc class sắp được định nghĩa bởi loader. Điều này tác động đến kiểm thử, khả năng đảo chiều, ownership và độ phủ đối với những class được tạo/nạp riêng.
+Both models can transform bytecode, yet **timing and class state differ**: post-compile transforms files before execution; load-time intervenes just as a loader prepares to define classes. That impacts testing, reversibility, ownership, and coverage for dynamically generated/loaded classes.
 
-## 6. Load-time weaving: kết hợp khi class được nạp
+## 6. Load-Time Weaving: Combining When Classes Load
 
-### 6.1. Cơ chế tổng quát
+### 6.1. General Mechanism
 
-Một class transformer/classloader hoặc hook tương tự xử lý class trước khi nó được định nghĩa trong runtime.
+A class transformer, classloader, or similar hook processes classes before they are defined at runtime.
 
 ```text
-Runtime cần load class
+Runtime needs to load a class
          |
          v
 Classloader / transformer pipeline
          |
-         +-- class ngoài include --> không biến đổi
+         +-- class outside include --> leave unmodified
          |
-         +-- class hợp lệ -------> xét pointcut / weave
+         +-- eligible class ---------> evaluate pointcuts / weave
                                        |
                                        v
-                              Runtime định nghĩa class
+                              Runtime defines class
                                        |
                                        v
-                              Các invocation tương lai
+                              Future invocations
 ```
 
-Một class đã load trước khi công cụ được cài có thể **không được xử lý bởi load-time hook đó**, trừ khi có cơ chế riêng dành cho class đã load. Vì vậy thời điểm **attach agent/đăng ký transformer** và việc runtime có nhiều loader rất quan trọng.
+Classes loaded before the tool is installed may **miss that load-time hook**, unless a separate mechanism handles loaded classes. Therefore, **agent attach/transformer registration timing** and multi-loader runtime layouts matter greatly.
 
-### 6.2. Lợi ích
+### 6.2. Benefits
 
-- Có thể không cần phân phối binary đã biến đổi trước nếu runtime nhận transform ở lúc load.
-- Có thể áp dụng scope dựa trên classloader/module/metadata runtime mà build pipeline không biết hết.
-- Có thể phù hợp ứng dụng có **module/plugin được nạp động** nếu weaver được cấu hình và có quyền quan sát đúng loader.
-- Dễ điều chỉnh phần nào phạm vi cho các class **chưa load**, theo cách công cụ hỗ trợ.
+- Can avoid shipping pre-transformed binaries if runtime accepts load-time transformation.
+- Can scope using runtime classloader/module/metadata unavailable to the build pipeline.
+- Can suit applications with **dynamically loaded modules/plugins** if the weaver is configured and permitted to observe the right loaders.
+- Somewhat easier scope adjustments for **not-yet-loaded** classes, as supported by the tool.
 
-### 6.3. Đánh đổi
+### 6.3. Trade-Offs
 
-- **Startup/classloading overhead:** transformer có thể tốn CPU, allocation, I/O hoặc làm tăng độ trễ load class.
-- **Khả năng chẩn đoán:** phải phân biệt “class loader đã thử xử lý”, “class thực sự được biến đổi” và “pointcut có hook”.
-- **Classloader isolation:** một loader ngoài phạm vi có thể bỏ qua instrument.
-- **Thứ tự agent/transformer:** nhiều công cụ có thể cùng động vào bytecode.
-- **Quyền runtime:** môi trường có thể cấm attach/transformer hoặc module access.
-- **Rollback:** thay config có thể không xóa hook khỏi class đã nạp.
+- **Startup/classloading overhead:** transformers can consume CPU, allocations, I/O, or add class-load latency.
+- **Diagnosability:** must separate "class loader attempted," "class actually transformed," and "pointcut placed hook."
+- **Classloader isolation:** out-of-scope loaders can bypass instrumentation.
+- **Agent/transformer ordering:** multiple tools may touch the same bytecode.
+- **Runtime permissions:** environments may forbid attach/transformers or module access.
+- **Rollback:** config changes may not strip hooks from already-loaded classes.
 
-### 6.4. Không mặc định “load-time là dynamic hot-swap”
+### 6.4. Do Not Assume "Load-Time Equals Dynamic Hot-Swap"
 
-Một class thường được định nghĩa một lần trong một classloader; “load-time weaving” không tự có nghĩa có thể thay đổi mọi method đang chạy bất cứ lúc nào. Cần phân biệt **class chưa load sẽ dùng policy mới** với **class đã load đã có hình thái runtime riêng**.
+A class is typically defined once per classloader; "load-time weaving" does not automatically mean modifying any running method at any moment. Separate **unloaded classes picking up new policies** from **already-loaded classes retaining prior runtime definitions**.
 
-### 6.5. Khi phù hợp
+### 6.5. When Suitable
 
-Xem xét khi:
+Consider when:
 
-- Không muốn hoặc không thể build một artifact weaving trước.
-- Có quyền khởi tạo/configure loader hoặc JVM agent **trước khi các class mục tiêu được load**.
-- Cần instrumentation cho code nạp động theo quy tắc đã biết.
-- Chấp nhận chi phí startup và có đủ test trên cấu trúc loader/module thực.
+- Pre-weaving artifacts is undesirable or impossible.
+- You have authority to initialize/configure loaders or JVM agents **before target classes load**.
+- Instrumentation is needed for dynamically loaded code under known rules.
+- Startup overhead is acceptable and tests cover the real loader/module layout.
 
-## 7. Runtime instrumentation và class retransformation
+## 7. Runtime Instrumentation and Class Retransformation
 
-### 7.1. Tại sao đây là một lớp khác load-time?
+### 7.1. Why Is This a Distinct Layer from Load-Time?
 
-Có công cụ có thể đính vào một process đang chạy và yêu cầu runtime biến đổi hoặc định nghĩa lại **một số class đã load**. Trên JVM, các API instrumentation có khái niệm **retransform/redefine**; khả năng thật sự phải được runtime và agent công bố.
+Some tools attach to a running process and ask the runtime to transform or redefine **selected loaded classes**. On the JVM, instrumentation APIs expose **retransform/redefine**; actual capabilities must be declared by the runtime and agent.
 
-Không nên suy rằng có thể thêm/bớt mọi loại field, đổi class hierarchy, thay signature hoặc sửa mọi bytecode tùy ý trên class đã chạy. Có những giới hạn về **kiểu thay đổi**, class modifiability, quyền truy cập và trạng thái class.
+Never assume you can freely add/remove arbitrary fields, change class hierarchies, alter signatures, or patch any bytecode on running classes. Limits exist on **change kinds**, class modifiability, access permissions, and class state.
 
-### 7.2. Khi cần thiết
+### 7.2. When Needed
 
-- Chẩn đoán một hệ thống đang chạy mà việc redeploy tốn kém, nếu chính sách cho phép attach/instrument.
-- Bật một loại profiling/trace tạm thời để tìm bottleneck.
-- Cần thay đổi phạm vi đo ở runtime mà không muốn rebuild toàn bộ artifact, trong phạm vi engine hỗ trợ.
+- Diagnosing a running system where redeployment is costly, if policies allow attaching/instrumenting.
+- Temporarily enabling profiling/tracing to hunt bottlenecks.
+- Adjusting measurement scope at runtime without rebuilding all artifacts, within engine support.
 
-### 7.3. Rủi ro vận hành
+### 7.3. Operational Risks
 
-- Cần **quyền attach agent** và quy trình phê duyệt bảo mật.
-- Có thể cần dừng ngắn hoặc đồng bộ hóa tại safepoint khi retransform; chi phí phụ thuộc runtime.
-- Hai agent cùng instrument một class có thể tạo xung đột.
-- Một lần biến đổi sai có thể ảnh hưởng process đang phục vụ traffic.
-- Việc “tắt agent” không bảo đảm bytecode đã bị biến đổi được khôi phục đúng, trừ khi công cụ có cơ chế undo/retransform đáng tin.
-- Thay đổi class đang hoạt động có thể làm diagnostic và phiên bản hook khó truy vết.
+- Requires **agent attach permissions** and security approvals.
+- May incur brief pauses or safepoint synchronization during retransformation; cost depends on runtime.
+- Two agents instrumenting one class can conflict.
+- A bad transformation can impact live traffic-serving processes.
+- "Disabling the agent" does not guarantee modified bytecode reverts cleanly unless the tool provides reliable undo/retransformation.
+- Mutating live classes complicates diagnostics and hook version tracking.
 
-Vì vậy runtime modification cần **canary, rollback, observability, audit trail và thử nghiệm cùng runtime phiên bản thật**.
+Therefore runtime modification needs **canaries, rollback, observability, audit trails, and testing on the exact runtime version**.
 
-### 7.4. Một mục tiêu “bật/tắt logging” không nhất thiết cần retransform
+### 7.4. "Toggling Logging" Does Not Always Require Retransformation
 
-Nếu hook đã có sẵn, bật/tắt việc ghi log bằng config runtime có thể đủ mà không sửa class. Nhưng một hook đã cài vẫn có thể có overhead tối thiểu và điều kiện pointcut/runtime guard; phải đo.
+If hooks are already installed, toggling log emission via runtime config can suffice without touching classes. Still, installed hooks may retain minimal overhead and pointcut/runtime guard checks; measure it.
 
-Nên phân biệt:
+Distinguish:
 
-- **Cài hoặc gỡ điểm can thiệp** (structural change).
-- **Bật/tắt hành vi của advice đã cài** (behavior/config change).
-- **Lọc những event được ghi/hiển thị** (observability pipeline).
+- **Installing or removing interception points** (structural change).
+- **Enabling/disabling installed advice behavior** (behavior/config change).
+- **Filtering recorded/displayed events** (observability pipeline).
 
-Ba việc này có tác động khác nhau đến correctness và performance.
+These three have different correctness and performance impacts.
 
-## 8. Runtime proxy/decorator: không nhất thiết dệt bytecode
+## 8. Runtime Proxy/Decorator: Bytecode Weaving Is Not Always Necessary
 
-### 8.1. Dynamic proxy
+### 8.1. Dynamic Proxy
 
-Một proxy theo interface có thể nhận lời gọi từ caller, chạy handler rồi gọi target. Việc tạo proxy có thể xảy ra lúc runtime, nhưng target class **không tự bị biến đổi**.
+An interface proxy can receive calls from callers, execute handlers, and then invoke the target. Proxy creation can occur at runtime while the target class **remains untransformed**.
 
 ```text
 Caller --> Proxy --> Handler/advice --> Target
 Caller -------------------------------> Target   (bypass)
 ```
 
-Ưu điểm:
-- Có thể lắp ghép/tắt tại ranh giới tạo object.
-- Không nhất thiết cần thay đổi source/bytecode target.
-- Dễ kiểm thử từng wrapper và dependency injection theo hợp đồng.
+Advantages:
+- Can be wired/disabled at object-creation boundaries.
+- Does not require modifying target source/bytecode.
+- Easy to test individual wrappers and contract-based dependency injection.
 
-Giới hạn:
-- Caller có thể giữ target gốc và bỏ qua proxy.
-- Self-invocation trên `this` có thể không đi qua proxy.
-- JDK dynamic proxy theo interface không tự chặn constructor/field access.
-- Đối tượng, kiểu, identity và reflection của proxy có thể khác target.
+Limits:
+- Callers may hold the original target and bypass the proxy.
+- Self-invocation on `this` may not traverse the proxy.
+- Interface-based JDK dynamic proxies do not automatically intercept constructors/field accesses.
+- Object identity, types, and reflection on proxies may differ from targets.
 
-### 8.2. Explicit decorator
+### 8.2. Explicit Decorator
 
-Một decorator viết bằng Java thuần là wrapper triển khai cùng interface và gọi target. Nó có thể được **viết lúc development nhưng lắp ghép lúc build startup hoặc runtime**; không được gọi đó là “compile-time bytecode weaving” chỉ vì class decorator đã được compile.
+A decorator written in plain Java is a wrapper implementing the same interface and calling the target. It can be **written at dev time yet wired at build startup or runtime**; do not call it "compile-time bytecode weaving" just because the decorator class was compiled.
 
-Decorator có lợi khi cần nhìn thấy luồng rõ ràng và không cần join-point model phức tạp. Proxy có thể phù hợp khi nhiều interface methods cần handler thống nhất. Cả hai có thể dùng để minh họa sự lựa chọn **interception mechanism** nhưng không thay thế thảo luận về weaving thật.
+Decorators shine when explicit flow visibility is desired without complex join-point models. Proxies fit when many interface methods need uniform handling. Both illustrate **interception mechanism** choices without substituting for real weaving discussions.
 
-### 8.3. Khi nào proxy đáp ứng yêu cầu?
+### 8.3. When Do Proxies Meet Requirements?
 
-Nếu hệ thống chỉ cần chặn **lời gọi công khai qua một interface boundary đã kiểm soát**, proxy/decorator có thể là lựa chọn đơn giản.
+If the system only needs to intercept **public calls across a controlled interface boundary**, proxies/decorators may be the simplest option.
 
-Nếu cần can thiệp **field access, constructors, private methods** hoặc những lời gọi nội bộ không đi qua boundary, cần công cụ có join-point model và cơ chế phù hợp; không thể biến proxy thành công cụ toàn năng bằng một pattern include rộng.
+If interception is needed for **field accesses, constructors, private methods**, or internal calls bypassing boundaries, choose a tool with the right join-point model and mechanism; an include pattern cannot turn a proxy into an all-seeing engine.
 
-## 9. Ma trận yêu cầu để chọn thời điểm
+## 9. Requirements Matrix for Choosing Timing
 
-Bảng dưới là **khung quyết định định tính**, không phải số liệu benchmark hoặc cam kết về từng sản phẩm.
+The table below is a **qualitative decision framework**, not benchmark numbers or product guarantees.
 
-| Yêu cầu | Hướng thường đáng xem xét | Phải xác minh |
+| Requirement | Direction Worth Considering | What Must Be Verified |
 | --- | --- | --- |
-| Artifact phải được ký, review và tái lập trước deploy. | Compile-time hoặc post-compile weave có kiểm soát. | Artifact cuối đã được weave và ký đúng thứ tự. |
-| Không cho phép runtime agent/attach. | Build/binary weaving hoặc wrapper đã đóng gói. | Runtime không cần quyền transform. |
-| Chỉ có binary và không kiểm soát pipeline build. | Load-time/runtime instrumentation nếu được phép; hoặc proxy ở boundary khả dụng. | Licensing, agent privileges, classloader và tương thích. |
-| Nhiều plugin/classloader được nạp sau startup. | Load-time weaving theo loader; wrapper ở plugin boundary. | Transformer thấy đúng loader và class. |
-| Cần thay đổi instrumentation trong process đang chạy. | Runtime config trên hook sẵn có; retransformation khi cần và khả dụng. | Giới hạn modifiable class, rollback, phí tổn. |
-| Startup latency rất nhạy. | Dệt trước chạy hoặc proxy nhẹ đã đo kiểm. | Cost chuyển từ startup sang build/run thế nào? |
-| Cần can thiệp private/constructor/field. | Engine có mô hình join point rộng với compile/load-time weaving phù hợp. | Cú pháp, visibility, class constraints. |
-| Chỉ cần ghi log ở interface service boundary. | Decorator/dynamic proxy hoặc weaving có scope hẹp. | Mọi caller có thật qua wrapper không? |
-| Chính sách bảo mật không được bypass. | Bảo vệ ở trusted boundary/domain invariant, weaving chỉ hỗ trợ. | Không có đường truy cập bỏ qua bất biến. |
-| Muốn overhead có thể dự đoán và benchmark. | Mô hình nào cũng có thể phù hợp nếu đo đầy đủ. | Runtime occurrences, dynamic guards, logging cost. |
-| Cần canary/rollback trong production. | Artifact-based rollout hoặc instrumentation có cơ chế undo đã kiểm chứng. | Không nhầm “tắt config” với unweave class. |
-| Có native/AOT/deployment đóng. | Cơ chế được toolchain AOT hỗ trợ; thường cần tích hợp build sớm. | Reflection/proxy/agent availability và closed-world constraints. |
+| Artifacts must be signed, reviewed, and reproducible pre-deploy. | Controlled compile-time or post-compile weaving. | Final artifact was woven and signed in the right order. |
+| Runtime agents/attach forbidden. | Build/binary weaving or packaged wrappers. | Runtime requires no transformation privileges. |
+| Binary-only without build pipeline control. | Load-time/runtime instrumentation if allowed; or boundary proxies. | Licensing, agent privileges, classloaders, compatibility. |
+| Plugins/classloaders loaded post-startup. | Loader-scoped load-time weaving; plugin boundary wrappers. | Transformer sees right loaders and classes. |
+| Need instrumentation changes inside live process. | Runtime config on existing hooks; retransformation when needed/available. | Modifiable class limits, rollback, overhead. |
+| Startup latency highly sensitive. | Pre-runtime weaving or measured lightweight proxies. | How costs shift between startup and build/run. |
+| Must intercept private/constructor/field. | Engine with broad join-point model plus suitable compile/load-time weaving. | Syntax, visibility, class constraints. |
+| Only need logging at service interface boundaries. | Decorators/dynamic proxies or narrowly scoped weaving. | Do all callers actually traverse wrappers? |
+| Security policy must never be bypassed. | Enforce at trusted boundary/domain invariant; weaving only assists. | No access paths bypass the invariant. |
+| Want predictable, benchmarkable overhead. | Any model can fit if thoroughly measured. | Runtime occurrences, dynamic guards, logging cost. |
+| Need production canary/rollback. | Artifact-based rollouts or instrumentation with verified undo. | Do not confuse "config off" with unweaving classes. |
+| Native/AOT/closed deployments. | Mechanism supported by AOT toolchain; usually early build integration. | Reflection/proxy/agent availability and closed-world constraints. |
 
-Chọn thời điểm là **bài toán nhiều tiêu chí**. “Nhạy hiệu năng” không tự chỉ ra compile-time weaving; nếu advice ghi log mạng ở một hot path, bất cứ thời điểm weave nào cũng có thể gây chi phí lớn.
+Choosing timing is a **multi-criteria problem**. "Performance-sensitive" does not automatically imply compile-time weaving; if advice writes network logs on a hot path, any weaving timing can be expensive.
 
-## 10. Quy trình quyết định tám bước
+## 10. Eight-Step Decision Process
 
-### Bước 1 — Nêu concern và hợp đồng hành vi
+### Step 1 — State the Concern and Behavioral Contract
 
-Muốn đo thời gian, audit, retry, quản lý transaction hay kiểm soát quyền? Advice chỉ quan sát hay có thể đổi result/exception? Có bắt buộc không thể bị bypass?
+Are you timing, auditing, retrying, managing transactions, or enforcing permissions? Is advice observation-only or can it alter results/exceptions? Must bypasses be impossible?
 
-Nếu hành vi ảnh hưởng an toàn dữ liệu hoặc quyền truy cập, phải bảo vệ bằng **domain/trusted boundary** phù hợp trước; weaving có thể hỗ trợ nhưng không phải chứng cứ duy nhất rằng mọi đường đã được chặn.
+If behavior impacts data safety or authorization, protect it at an appropriate **domain/trusted boundary** first; weaving can support it, yet is not sole proof every path is guarded.
 
-### Bước 2 — Chọn join-point model cần thiết
+### Step 2 — Choose the Required Join-Point Model
 
-Ghi rõ:
-- Method call hay execution?
-- Constructor, field get/set hoặc event đặc thù?
-- Có cần biết caller, receiver runtime, arguments hay annotation?
-- Có cần bao quanh async **task completion**, chứ không chỉ method return?
+Specify clearly:
+- Method call or execution?
+- Constructor, field get/set, or specialized events?
+- Need caller, runtime receiver, arguments, or annotations?
+- Must it span async **task completion**, not merely method return?
 
-Nếu chỉ có proxy nhưng yêu cầu private field writes, kế hoạch không khả thi; cần thay đổi công cụ hoặc ranh giới kiến trúc.
+If you only have proxies while requiring private field writes, the plan is infeasible; change the tool or architectural boundary.
 
-### Bước 3 — Xác định ai sở hữu code/artifact
+### Step 3 — Identify Code/Artifact Ownership
 
-Hệ thống có:
-- Source code và quyền build?
-- Binary third-party nhưng không có source?
-- Module được tải từ bên ngoài sau deploy?
-- Artifact được ký hoặc yêu cầu supply-chain attestation?
-- Quy định không sửa binary của dependency?
+Does the system have:
+- Source code and build authority?
+- Third-party binaries without source?
+- Externally loaded modules post-deploy?
+- Signed artifacts or supply-chain attestation requirements?
+- Policies forbidding altering dependency binaries?
 
-Một công cụ weaving có thể về mặt kỹ thuật làm được nhưng bị chính sách phân phối hoặc quyền truy cập cấm.
+A weaving tool might technically succeed while being prohibited by distribution policies or access rules.
 
-### Bước 4 — Xác định thời điểm được phép thay đổi
+### Step 4 — Identify When Changes Are Permitted
 
-Nếu policy phải cố định theo release → dệt trước runtime thuận lợi cho QA. Nếu cần bật instrumentation trên một process đang chạy → xét runtime configuration/retransformation. Nếu class nạp động và agent có sẵn từ startup → load-time có thể phù hợp. Nếu chỉ cần đổi một wrapper ở module boundary → proxy/decorator có thể đủ.
+If policies lock per release -> pre-runtime weaving aids QA. If enabling instrumentation in a running process is needed -> evaluate runtime config/retransformation. If classes load dynamically and agents exist from startup -> load-time may fit. If changing only a wrapper at module boundaries -> proxies/decorators may suffice.
 
-### Bước 5 — Xác định startup, throughput và footprint
+### Step 5 — Quantify Startup, Throughput, and Footprint
 
-Đo các chi phí riêng:
-- **Build time** thêm vì weaving.
-- **Startup/classload time** thêm vì transformer.
-- **Memory/metadata footprint** của hook, proxy, cache.
-- **Steady-state overhead** khi join point xảy ra.
-- **Cost của advice**: log I/O, serialize, metrics cardinality, lock.
-- **Chi phí đổi cấu hình/rollout**.
+Measure distinct costs:
+- Extra **build time** from weaving.
+- Extra **startup/classload time** from transformers.
+- **Memory/metadata footprint** of hooks, proxies, caches.
+- **Steady-state overhead** when join points fire.
+- **Advice cost**: log I/O, serialization, metric cardinality, locks.
+- **Config change/rollout cost**.
 
-Không gộp tất cả thành một con số “AOP overhead”.
+Never collapse everything into one "AOP overhead" figure.
 
-### Bước 6 — Chọn chính sách include/exclude
+### Step 6 — Select Include/Exclude Policies
 
-Ưu tiên danh sách được phép có chủ đích, xác định class/module/package/loader được xét và loại trừ code instrumentation tránh recursion. Cần phân biệt **weaving eligibility** với **pointcut exclusion**: exclude cả class khỏi weaving có thể khiến nhiều aspect mất hook; exclude một pointcut có tác động hẹp hơn.
+Prefer explicit allowlists, specify eligible classes/modules/packages/loaders, and exclude instrumentation code to avoid recursion. Distinguish **weaving eligibility** from **pointcut exclusion**: excluding a whole class from weaving can strip hooks from multiple aspects; excluding one pointcut has narrower impact.
 
-Ghi rõ precedence nếu một class khớp cả include và exclude. Không giả định deny luôn thắng ở mọi công cụ; phải xác minh hợp đồng.
+Document precedence if a class matches both include and exclude. Never assume deny always wins across tools; verify the contract.
 
-### Bước 7 — Xây thử nghiệm đúng cùng runtime
+### Step 7 — Build Tests Matching Actual Runtime
 
-Không chỉ test biểu thức pointcut. Phải test:
-- Artifact/build output đã thực sự weave?
-- Classloader nào được transformer nhìn thấy?
-- Pointcut khớp join point nào?
-- Positive/negative runtime occurrences có advice đúng?
-- Trường hợp bypass proxy, self-call, async completion?
-- Errors/advice order/context/thread safety?
-- Hiệu năng dưới tải thực?
+Do not test only pointcut expressions. Test:
+- Did build/artifact outputs actually weave?
+- Which classloaders did the transformer see?
+- Which join points did pointcuts match?
+- Do positive/negative runtime occurrences trigger advice properly?
+- Proxy bypass, self-calls, async completion?
+- Error paths/advice order/context/thread safety?
+- Performance under realistic load?
 
-### Bước 8 — Có kế hoạch vận hành và quay lại
+### Step 8 — Have Operations and Rollback Plans
 
-Với build weaving: rollback artifact/version. Với load-time: quay config và restart/rollout nếu class đã load không thể unweave. Với runtime retransformation: xác nhận undo thật và hành vi khi agent bị lỗi. Với proxy: thay đổi wiring/reference theo policy, bảo đảm caller không giữ target gốc trái ý định.
+For build weaving: roll back artifact/version. For load-time: revert config and restart/rollout if loaded classes cannot unweave. For runtime retransformation: verify real undo and agent-failure behavior. For proxies: adjust wiring/references per policy, ensuring callers do not hold raw targets unintentionally.
 
-## 11. Ba tình huống chọn chiến lược chi tiết
+## 11. Three Detailed Strategy Selection Scenarios
 
-### Tình huống A — Ứng dụng xử lý giao dịch có release nghiêm ngặt
+### Scenario A — Strict-Release Transaction Processing Application
 
-**Yêu cầu:**
-- Code ứng dụng do team sở hữu.
-- Mọi artifact cần CI/test/scan/sign trước production.
-- Không cho phép attach agent động.
-- Cần log các method execution tại một số tầng ổn định.
+**Requirements:**
+- Application code owned by the team.
+- Every artifact needs CI/test/scan/signing prior to production.
+- Dynamic agent attachment is forbidden.
+- Need to log method executions at stable layers.
 
-**Hướng quyết định:** cân nhắc compile-time hoặc post-compile weaving nếu engine hỗ trợ join point, hoặc một interceptor/decorator cố định tại boundary khi đủ. Điểm quan trọng là **artifact cuối cùng chứa đúng hook và được QA trước khi ký/phân phối**.
+**Decision direction:** consider compile-time or post-compile weaving if the engine supports the join points, or fixed boundary interceptors/decorators when sufficient. Key point: **the final artifact carries the exact hooks and passes QA before signing/distribution**.
 
-**Không suy ra:** build weaving tự đảm bảo mọi policy bảo mật đã bao phủ; vẫn phải kiểm thử bypass, lỗi và transaction semantics.
+**Do not infer:** build weaving automatically covers every security policy; still test bypasses, errors, and transaction semantics.
 
-### Tình huống B — Nền tảng plugin nạp class động
+### Scenario B — Dynamic Plugin Platform
 
-**Yêu cầu:**
-- Plugin được nạp sau startup và có classloader riêng.
-- Không thể rebuild tất cả plugin khi host nâng cấp.
-- Cần đo latency ở những class/plugin đã được phép.
+**Requirements:**
+- Plugins load after startup with dedicated classloaders.
+- Cannot rebuild all plugins whenever the host upgrades.
+- Need to measure latency on permitted plugin classes.
 
-**Hướng quyết định:** load-time weaving có thể phù hợp nếu transformer được đăng ký trước plugin load và có quyền quan sát loader/plugin. Một decorator quanh **plugin API boundary** cũng có thể tốt hơn nếu chỉ cần đo lời gọi từ host.
+**Decision direction:** load-time weaving can fit if transformers register before plugin loading and have visibility into plugin loaders. A decorator around the **plugin API boundary** may also be superior if measuring host-to-plugin calls suffices.
 
-**Rủi ro cần kiểm tra:** tên class pattern đúng nhưng plugin dùng loader không qua transformer; version mismatch; unload plugin mà cache metadata/agent giữ classloader; plugin gọi nội bộ không qua API boundary.
+**Risks to check:** class patterns look right yet plugins use loaders unseen by the transformer; version mismatches; unloading plugins while agent metadata caches hold classloaders; internal plugin calls bypassing the API boundary.
 
-### Tình huống C — Điều tra sự cố production ngắn hạn
+### Scenario C — Short-Lived Production Incident Investigation
 
-**Yêu cầu:**
-- Hệ thống đã chạy, khó tái triển khai tức thì.
-- Cần thu thêm trace cho một số class trong khoảng thời gian giới hạn.
-- Hệ thống có chính sách cho phép công cụ chẩn đoán được cấp quyền.
+**Requirements:**
+- System is running; immediate redeployment is difficult.
+- Need temporary extra traces on select classes for a bounded window.
+- Policy permits authorized diagnostic tooling.
 
-**Hướng quyết định:** dùng hook đã cài sẵn và bật runtime config nếu có. Nếu chưa có hook, runtime instrumentation/retransformation có thể là lựa chọn **chỉ khi** runtime/agent hỗ trợ và có canary + rollback.
+**Decision direction:** flip runtime config on pre-installed hooks if available. If no hooks exist, runtime instrumentation/retransformation can be an option **only when** supported by runtime/agent with canary + rollback.
 
-**Rủi ro:** làm biến đổi class nhạy cảm khi đang phục vụ request; overhead làm sự cố tệ hơn; log lộ dữ liệu; không có cách unweave ổn định. Nên có TTL cho cấu hình chẩn đoán, sampling và kiểm soát truy cập.
+**Risks:** mutating sensitive classes while serving traffic; overhead worsening the incident; logs leaking data; lacking clean unweaving. Enforce TTLs on diagnostic configs, sampling, and access controls.
 
-## 12. Java 17 runnable: ranh giới khi lắp decorator và tạo dynamic proxy
+## 12. Runnable Java 17: Boundaries of Explicit Decorators vs. Runtime Dynamic Proxies
 
-Java chuẩn không có một API “dệt mọi join point” tổng quát. Để thấy khác biệt giữa **lắp một wrapper tường minh** và **tạo một proxy khi chạy**, ta dùng interface, target, decorator và JDK dynamic proxy.
+Standard Java lacks a general "weave every join point" API. To contrast **explicitly wiring a wrapper** with **creating a proxy at runtime**, we use an interface, target, decorator, and JDK dynamic proxy.
 
-**Quan trọng:** Chương trình dưới **không triển khai compile-time weaving, post-compile binary weaving, load-time transformer hay retransformation**. Nó chỉ minh họa hai mô hình interception dựa trên **object reference**. Dựa vào demo này không được kết luận bất kỳ bytecode nào đã bị dệt.
+**Important:** The program below **does not implement compile-time weaving, post-compile binary weaving, load-time transformers, or retransformation**. It illustrates only two interception models based on **object references**. Never conclude from this demo that any bytecode was woven.
 
-Tạo file **`WeavingTimingDecisionDemo.java`**:
+Create **`WeavingTimingDecisionDemo.java`**:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -511,14 +511,14 @@ public class WeavingTimingDecisionDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac WeavingTimingDecisionDemo.java
 java WeavingTimingDecisionDemo
 ```
 
-Stdout theo đúng thứ tự:
+Stdout in exact order:
 
 ```text
 TARGET A
@@ -539,151 +539,151 @@ TARGET DIRECT
 RESULT OK:DIRECT
 ```
 
-### 12.1. Direct target — không có interception
+### 12.1. Direct Target — No Interception
 
-`target.run("A")` và `target.run("DIRECT")` đi thẳng vào `RealWork`, vì thế chỉ có dòng TARGET/RESULT. Việc target có thể được bọc bằng decorator hay proxy ở chỗ khác không thay đổi call path của reference gốc.
+`target.run("A")` and `target.run("DIRECT")` go straight to `RealWork`, producing only TARGET/RESULT lines. Wrapping the target with a decorator or proxy elsewhere does not alter the call path of the raw reference.
 
-Đây là điều quan trọng khi cân nhắc proxy: **khả năng tạo wrapper khác với khả năng buộc mọi caller dùng wrapper**.
+This matters when considering proxies: **the ability to build a wrapper differs from the ability to force every caller to use it**.
 
-### 12.2. Decorator — lắp ghép được kiểm soát
+### 12.2. Decorator — Controlled Wiring
 
-`decorate(target)` tạo một object khác thực hiện `Work`. Code của decorator được viết tường minh, nhưng việc nó được lắp vào ứng dụng diễn ra khi chạy. Lời gọi `decorator.run("B")` in before, target, returning rồi kết quả.
+`decorate(target)` creates another object implementing `Work`. Decorator code is written explicitly, while wiring it into the application happens at runtime. Calling `decorator.run("B")` prints before, target, returning, then result.
 
-Không gọi hình thức này là “compiler đã weave body của `RealWork`”. Nó là composition/wrapping đã được lập trình viên tạo ra.
+Do not call this "the compiler wove the body of `RealWork`." It is developer-written composition/wrapping.
 
-### 12.3. Dynamic proxy — handler tạo khi chạy
+### 12.3. Dynamic Proxy — Handler Attached at Runtime
 
-`Proxy.newProxyInstance` sinh một object proxy triển khai `Work`; handler nhận invocation qua proxy. Handler dùng reflection để gọi target, ghi trước/sau và gỡ `InvocationTargetException` khi target ném lỗi.
+`Proxy.newProxyInstance` produces a proxy object implementing `Work`; the handler receives invocations through the proxy. The handler uses reflection to invoke the target, logs before/after, and unwraps `InvocationTargetException` when the target throws.
 
-Với `runtimeProxy.run("FAIL")`, target in `TARGET FAIL` rồi ném `IllegalStateException`; handler in `PROXY throwing IllegalStateException`, chuyển tiếp nguyên nhân để caller nhận `operation failed`.
+On `runtimeProxy.run("FAIL")`, target prints `TARGET FAIL` and throws `IllegalStateException`; the handler prints `PROXY throwing IllegalStateException` and forwards the cause so the caller catches `operation failed`.
 
-**Chú ý:** Code chỉ minh họa một method được caller gọi. Với một interface có các method kế thừa từ `Object`, overload hoặc default methods, handler thực tế cần cách xử lý chính xác những invocation đó theo hợp đồng; không dựa vào demo đơn giản để khẳng định proxy bao mọi trường hợp.
+**Note:** This code illustrates a single caller-invoked method. For interfaces with `Object`-inherited methods, overloads, or default methods, a real handler must dispatch those invocations properly per contract; do not rely on a simple demo to claim proxies handle every case.
 
-### 12.4. Kết luận từ demo — và giới hạn của kết luận
+### 12.4. Conclusions from the Demo — And Limits of Those Conclusions
 
-Bạn có thể chứng minh:
-- Decorator/proxy có thể tạo một boundary kiểm soát lời gọi.
-- Advice trong wrapper chạy **khi caller dùng wrapper**.
-- Direct call vào target không đi qua wrapper.
-- Có thể giữ nguyên kết quả/exception bằng cách tiếp tục gọi target đúng cách.
+You can prove:
+- Decorators/proxies can establish a call-controlling boundary.
+- Advice in wrappers runs **when callers use the wrapper**.
+- Direct calls to the target bypass the wrapper.
+- Results/exceptions can be preserved by forwarding to the target properly.
 
-Bạn **không thể** chứng minh:
-- Một class đã được compile-time/load-time weave.
-- Constructor, field hoặc private method đã có hook.
-- Công cụ AOP cụ thể hỗ trợ retransform class đã load.
-- Bản thân việc tạo proxy làm thay đổi bytecode của target.
-- Mọi caller của target đã được bao phủ.
+You **cannot** prove:
+- A class was compile-time/load-time woven.
+- Constructors, fields, or private methods have hooks.
+- Any specific AOP tool supports retransforming loaded classes.
+- Creating a proxy modifies target bytecode.
+- Every caller of the target is covered.
 
-Để kiểm chứng những điều đó, cần một công cụ weaving tương ứng và inspection/runtime tests cho chính artifact được chọn.
+To verify those, use an appropriate weaving tool and inspection/runtime tests on the chosen artifact itself.
 
-## 13. Chọn theo loại join point thay vì chỉ tên thời điểm
+## 13. Choose by Join Point Kind Rather Than Timing Label Alone
 
-### 13.1. Method execution và method call
+### 13.1. Method Execution vs. Method Call
 
-Một công cụ có thể phân biệt join point ở **phía method body bắt đầu thực thi** và join point ở **vị trí gọi method**. Một method có thể được gọi từ nhiều call site; một call site trong loop có thể chạy nhiều lần.
+A tool may distinguish join points where a **method body starts executing** from join points at **the site calling the method**. One method can be called from many sites; one call site in a loop can fire many times.
 
-Nếu yêu cầu đo mọi execution của một method, một hook ở implementation có thể phù hợp hơn hook ở một vài call site cụ thể. Nếu yêu cầu theo dõi caller cụ thể, method-call join point có thể cần thiết. Phải kiểm tra công cụ ở thời điểm weaving nào hỗ trợ từng loại điểm; không mặc định mọi kỹ thuật có cùng tập điểm.
+If measuring every execution of a method, a hook on the implementation may fit better than hooks at select call sites. If tracking specific callers, method-call join points may be necessary. Check which tool supports which point kinds at each weaving time; never assume every technique shares the same point set.
 
-### 13.2. Field access và constructor
+### 13.2. Field Access and Constructors
 
-JDK interface proxy không tự chặn việc đọc/ghi field hoặc tạo object trước khi có proxy. Một số công cụ weaving tại source/bytecode có thể hỗ trợ những điểm đó, nhưng cần xem giới hạn về visibility, class verification và định nghĩa join-point model.
+JDK interface proxies do not automatically intercept field reads/writes or object construction before a proxy exists. Some source/bytecode weaving tools support those points, subject to visibility, class verification, and join-point model definitions.
 
-Đây là ví dụ **loại điểm quan trọng hơn nhãn “compile/load/runtime”**. Chọn sai công cụ dù đúng thời điểm cũng không đáp ứng yêu cầu.
+This illustrates **point kind outranking the "compile/load/runtime" label**. Picking the wrong tool at the right timing still fails requirements.
 
-### 13.3. Self-invocation và recursion
+### 13.3. Self-Invocation and Recursion
 
-Nếu target gọi một method khác trên `this`, đường đó thường **không đi lại qua JDK proxy**. Với một engine weave trực tiếp vào body, kết quả có thể khác. Nếu yêu cầu đo mọi execution kể cả gọi nội bộ/đệ quy, cần kiểm tra bằng test thực chứ không suy từ chữ “AOP”.
+If the target calls another method on `this`, that path typically **does not re-enter a JDK proxy**. With an engine weaving directly into bodies, outcomes can differ. If all executions including internal/recursive calls must be measured, verify via real tests rather than inferring from the word "AOP."
 
-### 13.4. Async completion
+### 13.4. Async Completion
 
-Một around advice bao quanh method trả `CompletionStage` thường kết thúc khi method **trả handle**, không tự kéo dài tới lúc task hoàn thành. Nếu phải đo end-to-end latency, cần hook theo completion API hoặc join point khác mà công cụ hỗ trợ. Thời điểm cài hook vào class **không tự giải quyết lifecycle bất đồng bộ**.
+Around advice wrapping a method returning `CompletionStage` normally ends when the method **returns the handle**, not automatically when the task finishes. To measure end-to-end latency, hook the completion API or another join point supported by the tool. When hooks are installed on classes **does not solve asynchronous lifecycles by itself**.
 
-## 14. Hạn chế và tương thích công nghệ
+## 14. Technological Constraints and Compatibility
 
-### 14.1. Bytecode version và verifier
+### 14.1. Bytecode Version and Verifier
 
-Một transformer phải tạo output tương thích class file format và runtime verifier. Sau khi nâng compiler/JDK, một engine chưa hỗ trợ bytecode mới có thể lỗi khi load hoặc tạo instrumentation sai. Cần pin/test ma trận compiler, JDK, weaver và dependency thực.
+A transformer must emit output compatible with the class file format and runtime verifier. After upgrading compilers/JDKs, an engine not yet supporting newer bytecode can fail during loading or generate broken instrumentation. Pin and test the actual compiler, JDK, weaver, and dependency matrix.
 
-### 14.2. Debug symbols và stack trace
+### 14.2. Debug Symbols and Stack Traces
 
-Source-time/post-compile/load-time weaving có thể thay đổi số lượng instruction, frame, method phụ hoặc call stack. Công cụ có thể bảo toàn mapping tốt, nhưng không được hứa line numbers/stack traces giống trước khi weave trong mọi trường hợp. Cần kiểm thử logging, exception và profiling.
+Source-time/post-compile/load-time weaving can change instruction counts, frames, synthetic methods, or call stacks. Tools may preserve mappings well, yet never promise identical line numbers/stack traces pre- and post-weaving in all cases. Test logging, exceptions, and profiling.
 
-### 14.3. Reflection, module và security boundary
+### 14.3. Reflection, Modules, and Security Boundaries
 
-Một số agent/proxy dùng reflection hoặc cần module access. Quyền truy cập tại runtime có thể bị giới hạn. Cấu hình include một class không đủ để vượt quy định của module system hoặc policy bảo mật. Không nên mở rộng quyền runtime quá mức cần thiết chỉ để “cho weaving chạy”.
+Some agents/proxies use reflection or need module access. Runtime access may be restricted. Including a class in weaving config is insufficient to bypass module system rules or security policies. Avoid over-broadening runtime permissions merely to "get weaving working."
 
-### 14.4. Native image hoặc AOT
+### 14.4. Native Image or AOT
 
-Trong môi trường closed-world/AOT, nhiều khả năng runtime bytecode generation, reflection hoặc attach có thể không khả dụng giống một JVM động. Nếu hệ thống cần AOT/native, phải đánh giá toolchain từ sớm; một lựa chọn build-time có thể phù hợp, nhưng vẫn tùy framework, compiler, reflection configuration và cơ chế weaving được hỗ trợ.
+In closed-world/AOT environments, runtime bytecode generation, reflection, or attach may not exist as on a dynamic JVM. If AOT/native is required, evaluate the toolchain early; a build-time choice may fit, yet still depends on framework, compiler, reflection configs, and supported weaving mechanisms.
 
-### 14.5. Dynamic code generation
+### 14.5. Dynamic Code Generation
 
-Khi ứng dụng sinh class ở runtime, class đó có thể không tồn tại trong artifact build. Build-time weaving sẽ không tự xử lý mã chưa được tạo, trừ khi architecture đã biết cách instrument output trước hoặc trong quá trình sinh. Load-time transformer có thể thấy class sinh ra trong một số mô hình, nhưng cần đúng loader/hook; không có bảo đảm chung.
+When an application generates classes at runtime, those classes do not exist in build artifacts. Build-time weaving will not automatically process uncreated code unless the architecture explicitly instruments outputs before or during generation. Load-time transformers may observe generated classes in certain models, given the right loader/hook; there is no universal guarantee.
 
-## 15. Kiểm soát phạm vi, nhiều agent và khả năng trùng hook
+## 15. Scope Control, Multiple Agents, and Duplicate Hook Risks
 
-### 15.1. Include/exclude ở đúng tầng
+### 15.1. Include/Exclude at the Right Layer
 
-Một chính sách có thể gồm:
-- **Eligible classes/artifacts**: lớp nào được phép biến đổi.
-- **Join-point kind**: loại sự kiện nào engine hỗ trợ.
-- **Pointcut matcher**: method/annotation/arguments nào khớp.
-- **Runtime condition**: lượt xảy ra nào thỏa điều kiện động.
+A policy may comprise:
+- **Eligible classes/artifacts**: which classes may be transformed.
+- **Join-point kind**: which event kinds the engine supports.
+- **Pointcut matcher**: which methods/annotations/arguments match.
+- **Runtime condition**: which occurrences satisfy dynamic predicates.
 
-Exclude toàn bộ class khỏi weaving có thể tắt nhiều aspect trên class đó, trong khi điều kiện `NOT internal` ở một pointcut có thể chỉ tắt một advice. Cần xem hậu quả lên tracing, metrics, audit và logic kỹ thuật khác.
+Excluding an entire class from weaving can disable multiple aspects on that class, whereas a `NOT internal` condition on one pointcut disables only one advice. Check side effects on tracing, metrics, audits, and other technical logic.
 
-### 15.2. Hai weaver cùng chạm một class
+### 15.2. Two Weavers Touching the Same Class
 
-Nếu pipeline có nhiều compiler transform, binary weaver hoặc runtime agent, chúng có thể áp dụng trên output của nhau. Thứ tự biến đổi, tính idempotent và khả năng tương thích rất quan trọng.
+If a pipeline runs multiple compiler transforms, binary weavers, or runtime agents, they can act on one another's outputs. Transformation order, idempotency, and compatibility are critical.
 
-Tình huống thường phải kiểm:
-- Artifact đã được weave ở build nhưng runtime agent cũng instrument cùng method.
-- Một agent retransform class nhiều lần và thêm hook trùng.
-- Một transformer giả định cấu trúc bytecode gốc trong khi transformer trước đã đổi nó.
-- Pointcut rộng chọn cả code instrumentation gây vòng lặp `advice -> logger -> advice`.
+Situations requiring checks:
+- Build-woven artifact also instrumented on the same method by a runtime agent.
+- An agent retransforms a class repeatedly and injects duplicate hooks.
+- One transformer assumes original bytecode structure after a prior transformer changed it.
+- A broad pointcut catches instrumentation code itself, causing an `advice -> logger -> advice` loop.
 
-Cần có rule tránh biến đổi mã của chính logging/metrics/advice runtime khi không có chủ đích, đồng thời kiểm thử những chính sách khác không bị vô tình loại.
+Enforce rules preventing unintended transformation of logging/metrics/advice runtime code, while testing that unrelated policies are not accidentally excluded.
 
-### 15.3. Không xem mọi duplicate log là “weaving kép”
+### 15.3. Do Not Treat Every Duplicate Log as "Double Weaving"
 
-Hai advice riêng có thể cùng chọn một join point một cách hợp lệ. Một logical operation cũng có thể đi qua method call và execution join points, hoặc retry nhiều lần. Phải phân biệt **trùng hook ngoài ý định** với **nhiều sự kiện/advice có chủ đích** bằng correlation, attempt ID và thông tin về điểm can thiệp.
+Two distinct aspects can legitimately select the same join point. One logical operation can also traverse both method call and execution join points, or retry multiple times. Distinguish **unintended duplicate hooks** from **intentional multi-event/advice** using correlation IDs, attempt IDs, and interception-point info.
 
-## 16. Đánh giá hiệu năng bằng số đo đúng loại
+## 16. Evaluating Performance with the Right Metrics
 
-Một phương án có thể tăng **build time** nhưng giảm **startup transform time**. Một phương án khác có thể không làm chậm build nhưng tăng **classloading latency**. Proxy có thể thêm dispatch/reflection cost ở mỗi invocation. Những con số này khác nhau, không thể gọi chung là “chậm hơn”.
+One approach may increase **build time** while lowering **startup transform time**. Another may not slow builds yet increase **classloading latency**. Proxies can add per-invocation dispatch/reflection costs. These numbers measure different things and cannot simply be summed as "slower."
 
-### 16.1. Những metric nên thu
+### 16.1. Metrics Worth Collecting
 
-| Thời điểm | Metric có giá trị |
+| Timing | Valuable Metrics |
 | --- | --- |
-| Compile/build weaving | Thời gian compile/transform, kích thước artifact, số class được xử lý, cache misses. |
-| Post-compile binary weaving | Số bytecode artifacts thay đổi, thời gian patch, ký/verify, số lỗi class verification. |
-| Load-time weaving | Startup time, time spent transforming, số class load/transform, số lỗi loader. |
-| Runtime retransformation | Thời gian retransform, số class affected, mức gián đoạn, lỗi, thời gian rollback. |
-| Runtime proxy/decorator | Chi phí dispatch theo invocation, allocation, khả năng inline/optimize, call-path coverage. |
-| Mọi chiến lược | Advice invocation rate, CPU/memory, tail latency, I/O telemetry, GC, throughput. |
+| Compile/build weaving | Compile/transform duration, artifact size, processed class count, cache misses. |
+| Post-compile binary weaving | Modified bytecode artifact count, patch duration, signing/verify time, class verification error count. |
+| Load-time weaving | Startup time, time spent transforming, loaded/transformed class counts, loader error count. |
+| Runtime retransformation | Retransform time, affected class count, pause/disruption level, errors, rollback duration. |
+| Runtime proxy/decorator | Per-invocation dispatch cost, allocations, inlining/optimization behavior, call-path coverage. |
+| All strategies | Advice invocation rate, CPU/memory, tail latency, telemetry I/O, GC, throughput. |
 
-Một class eligible nhưng method ít được gọi có thể tạo overhead runtime rất thấp; một method hot path được gọi hàng triệu lần có thể tốn kém dù chỉ có một class được weave. Phải đo theo **runtime occurrences** và payload thực.
+An eligible class whose methods are rarely called adds minimal runtime overhead; a hot-path method called millions of times can be costly even with only one woven class. Measure by **runtime occurrences** and realistic payloads.
 
-### 16.2. Benchmark phải tách overhead của cơ chế khỏi overhead của advice
+### 16.2. Benchmarks Must Separate Mechanism Overhead from Advice Overhead
 
-Một phép đo có thể so sánh:
-1. Không instrument.
-2. Có hook nhưng advice rỗng/không ghi I/O.
-3. Có advice thực nhưng dùng sink giả có kiểm soát.
-4. Có logging/tracing production với sampling, queue và backend.
+Measurements can compare:
+1. Uninstrumented baseline.
+2. Hook installed with empty/no-I/O advice.
+3. Real advice using a controlled dummy sink.
+4. Production logging/tracing with sampling, queues, and backends.
 
-Nếu chỉ so AOP có log mạng với code không log, chênh lệch không chứng minh do **thời điểm weaving**. Đo p50/p95/p99 trong workload đại diện, kể cả startup/redeploy nếu đó là yêu cầu.
+Comparing AOP with network logging against unlogged code proves nothing about **weaving timing**. Measure p50/p95/p99 across representative workloads, including startup/redeploy when required.
 
-### 16.3. Yêu cầu ổn định cũng bao gồm failure mode
+### 16.3. Stability Requirements Also Include Failure Modes
 
-Một transformer lỗi lúc load có thể làm class không định nghĩa được, kéo sập startup. Một proxy handler lỗi có thể làm invocation thất bại. Một aspect ném exception trong cleanup có thể che lỗi target. Vì vậy đánh giá performance phải đi cùng **resilience/correctness**, không chỉ microbenchmark.
+A buggy transformer at load time can prevent class definition and crash startup. A failing proxy handler can fail invocations. An aspect throwing inside cleanup can mask target errors. Therefore, evaluate performance alongside **resilience/correctness**, not microbenchmarks alone.
 
-## 17. CI/CD, artifact provenance và rollback
+## 17. CI/CD, Artifact Provenance, and Rollback
 
-### 17.1. Với weaving trước runtime
+### 17.1. Pre-Runtime Weaving
 
-Pipeline gợi ý:
+Recommended pipeline:
 
 ```text
 Compile
@@ -696,185 +696,185 @@ Compile
   -> Promote / rollback artifact
 ```
 
-Đảm bảo **artifact được ký là artifact sẽ chạy**, không ký binary trước rồi weave sau khiến chữ ký không còn phản ánh bytes thực. Nếu hệ thống có SBOM và provenance, bước biến đổi phải được mô tả như một phần của build pipeline.
+Ensure **the signed artifact is the artifact that runs**; never sign binaries first and weave afterward, breaking signature alignment with actual bytes. If the system uses SBOMs and provenance, document transformation steps inside the build pipeline.
 
-### 17.2. Với load-time weaving
+### 17.2. Load-Time Weaving
 
-Pipeline vẫn cần kiểm thử với **cùng flags/agent order, classloader graph và quyền module** như production. Không đủ nếu unit tests chỉ chạy code mà chưa bật transformer.
+Pipelines still must test with the **exact flags/agent order, classloader graph, and module permissions** used in production. Unit tests running without the transformer enabled are insufficient.
 
-Rollout có thể cần restart để những class đã load nhận phiên bản weave mới. Không khẳng định restart luôn cần cho mọi engine; kiểm tra khả năng unweave/retransform của công cụ.
+Rollouts may require restarts for already-loaded classes to receive new woven versions. Do not assert restarts are universally needed across all engines; verify your tool's unweaving/retransformation support.
 
-### 17.3. Với runtime instrumentation
+### 17.3. Runtime Instrumentation
 
-Phải có:
-- Danh tính và quyền người/tiến trình được phép attach.
-- Danh sách class/pointcut nằm trong scope.
-- Canaries và ngưỡng dừng khi CPU/latency/error rate tăng.
-- Biện pháp không ghi dữ liệu nhạy cảm.
-- TTL cho cấu hình chẩn đoán.
-- Kiểm chứng cơ chế rollback/untransform thực tế.
-- Audit sự kiện thay đổi instrumentation.
+Ensure:
+- Identity and authorization of users/processes allowed to attach.
+- List of classes/pointcuts in scope.
+- Canaries and abort thresholds if CPU/latency/error rates spike.
+- Safeguards against recording sensitive data.
+- TTL for diagnostic configs.
+- Verified real rollback/untransform mechanisms.
+- Audit logs of instrumentation changes.
 
-Một “toggle OFF” có thể chỉ khiến advice không ghi log, trong khi bytecode vẫn bị biến đổi. Báo cáo rollout phải diễn đạt đúng điều đã thay đổi.
+A "toggle OFF" may merely stop advice from logging while transformed bytecode remains active. Rollout reports must accurately state what changed.
 
-## 18. Kiểm thử chứng minh lựa chọn thời điểm đáp ứng yêu cầu
+## 18. Tests Proving the Chosen Timing Meets Requirements
 
-### 18.1. Unit test cho bộ chọn policy
+### 18.1. Unit Tests for Policy Selectors
 
-Cho danh sách class/module đại diện:
+Given representative classes/modules:
 
-| Class/kiểu | Kỳ vọng |
+| Class/Type | Expectation |
 | --- | --- |
-| `app.orders.OrderService` | Được xét nếu nằm trong allowlist. |
-| `app.internal.Metrics` | Có thể loại khỏi pointcut/logging tránh recursion. |
-| `vendor.adapter.Client` | Theo policy có/không instrument dependencies. |
-| `app.generated.Mapper` | Phụ thuộc chiến lược generated-code rõ ràng. |
-| Class nested/bridge/synthetic | Theo tên binary/metadata thực, không đoán từ source. |
+| `app.orders.OrderService` | Included if on the allowlist. |
+| `app.internal.Metrics` | May be excluded from pointcuts/logging to avoid recursion. |
+| `vendor.adapter.Client` | Included or excluded per dependency instrumentation policy. |
+| `app.generated.Mapper` | Follows explicit generated-code strategy. |
+| Nested/bridge/synthetic classes | Tested by actual binary names/metadata, not source guesses. |
 
-Nếu engine có include/exclude ở cấp classloader/module, bổ sung test đúng ranh giới ấy.
+If the engine supports classloader/module includes/excludes, add tests at those exact boundaries.
 
-### 18.2. Build-time evidence
+### 18.2. Build-Time Evidence
 
-Với compile/post-compile weaving, kiểm tra binary thực:
-- Hook hoặc biến đổi có nằm trong artifact cuối không?
-- Tên method/descriptor còn đúng không?
-- Bytecode có verify trên runtime mục tiêu không?
-- Pointcut match đúng và không sinh duplicate advice?
-- Debug/exception behavior có đúng không?
+For compile/post-compile weaving, inspect real binaries:
+- Are hooks or transformations present in the final artifact?
+- Are method names/descriptors still valid?
+- Does bytecode verify on the target runtime?
+- Do pointcuts match cleanly without duplicate advice?
+- Is debug/exception behavior correct?
 
-Đừng chỉ tin build thành công: bước weaving có thể bị skip vì config, incremental cache hoặc artifact khác được deploy.
+Do not trust green builds alone: weaving can be skipped due to config, incremental caches, or deploying the wrong artifact.
 
-### 18.3. Load-time evidence
+### 18.3. Load-Time Evidence
 
-Với load-time:
-- Transformer được đăng ký **trước** thời điểm class mục tiêu load chưa?
-- Class nào được **xét** và class nào **thực sự transform**?
-- Classloader và module nào xử lý?
-- Có lỗi module access/verification không?
-- Những class có cùng tên nhưng khác loader có được xử lý đúng không?
+For load-time:
+- Was the transformer registered **before** target classes loaded?
+- Which classes were **inspected** vs. **actually transformed**?
+- Which classloaders and modules handled them?
+- Were there module access/verification errors?
+- Were identically named classes across loaders handled accurately?
 
-### 18.4. Runtime evidence
+### 18.4. Runtime Evidence
 
-Bất kể cơ chế:
-- **Positive:** join point đủ điều kiện, pointcut khớp, runtime xảy ra → advice đúng.
-- **Negative scope:** class nằm ngoài eligible không bị can thiệp ngoài ý định.
-- **Negative pointcut:** method không khớp không nhận advice đó.
-- **Bypass:** đường gọi trực tiếp vào target trong mô hình proxy được xác định rõ.
-- **Nested/self-call:** quan sát thực tế thay vì suy luận.
-- **Error path:** exception type/cause được bảo toàn theo hợp đồng.
-- **Async:** return handle vs task completion được phân loại đúng.
-- **Concurrency:** không rò context hoặc trộn state của các invocation.
-- **Performance:** chi phí phù hợp ngân sách tại workload thật.
+Regardless of mechanism:
+- **Positive:** eligible join point, matching pointcut, runtime occurrence -> right advice runs.
+- **Negative scope:** ineligible classes are not accidentally altered.
+- **Negative pointcut:** non-matching methods receive no advice.
+- **Bypass:** direct target calls in proxy models are explicitly accounted for.
+- **Nested/self-calls:** observed directly rather than assumed.
+- **Error paths:** exception types/causes preserved per contract.
+- **Async:** handle return vs. task completion classified properly.
+- **Concurrency:** no context leaks or cross-invocation state corruption.
+- **Performance:** cost fits budgets under real workloads.
 
-### 18.5. Test nâng cấp và rollback
+### 18.5. Upgrade and Rollback Tests
 
-Khi thay compiler/runtime/weaver:
-1. Rebuild với version mới.
-2. So artifact transformed và class counts.
-3. Chạy integration tests cho cả target và advice.
-4. So performance và startup.
-5. Deploy canary, theo dõi error/latency.
-6. Thử rollback đúng thủ tục khi có vấn đề.
+When updating compiler/runtime/weaver:
+1. Rebuild with the new version.
+2. Compare transformed artifacts and class counts.
+3. Run integration tests for both targets and advice.
+4. Compare performance and startup.
+5. Deploy canary and monitor errors/latency.
+6. Drill the exact rollback procedure on failure.
 
-Một chiến lược “có thể lắp trong runtime” nhưng **không có rollback an toàn** có thể kém phù hợp production hơn một artifact-based release dù việc cập nhật mất thêm thời gian.
+A strategy "attachable at runtime" yet **lacking safe rollback** can be less production-suitable than an artifact-based release even if updates take longer.
 
-## 19. Sai lầm thường gặp khi chọn thời điểm weaving
+## 19. Common Mistakes When Selecting Weaving Timing
 
-**“Compile-time weaving nghĩa là advice chạy khi biên dịch.”** Sai. Advice thường chạy khi runtime đến join point; compile-time là thời điểm cài logic.
+**"Compile-time weaving means advice runs at compile time."** False. Advice normally runs at runtime when reaching join points; compile-time is when logic is installed.
 
-**“Load-time weaving có thể sửa mọi class bất kỳ lúc nào.”** Sai. Class đã load cần cơ chế khác và có giới hạn riêng.
+**"Load-time weaving can modify any class at any time."** False. Already-loaded classes require separate mechanisms with their own limits.
 
-**“Đã có Java agent thì retransform được mọi thay đổi cấu trúc class.”** Sai. Phải xem runtime capabilities, class modifiability và giới hạn loại thay đổi.
+**"With a Java agent, any class structural change can be retransformed."** False. Check runtime capabilities, class modifiability, and allowed change kinds.
 
-**“Runtime proxy tức là bytecode của target đã được weave.”** Sai. Proxy có thể là object riêng; target ban đầu không bị sửa.
+**"Runtime proxy means target bytecode was woven."** False. Proxies can be separate objects; original targets stay unmodified.
 
-**“Chọn compile-time là hiệu năng runtime luôn tối ưu.”** Không có bảo đảm. Advice vẫn tạo chi phí và công cụ có trade-off riêng.
+**"Choosing compile-time always gives optimal runtime performance."** No guarantee. Advice still incurs costs and tools carry distinct trade-offs.
 
-**“Chọn load-time là không cần kiểm thử artifact.”** Sai. Binary gốc, transformer, cấu hình, classloader và runtime kết hợp mới tạo hành vi cuối.
+**"Choosing load-time means no artifact testing is needed."** False. Original binaries, transformers, configs, classloaders, and runtimes combine to produce final behavior.
 
-**“Pointcut match nên mọi caller sẽ chạy advice.”** Sai nếu caller bỏ qua proxy, join point không xảy ra hoặc class không được weave.
+**"Pointcut matches, so every caller runs advice."** False if callers bypass proxies, join points never occur, or classes were not woven.
 
-**“Hot reload config tức là unweave code đã cài.”** Không thể mặc định. Cần cơ chế undo/retransform được chứng minh.
+**"Hot-reloading config means unweaving installed code."** Cannot be assumed. Verified undo/retransformation mechanisms are required.
 
-**“Dệt trước runtime luôn bao được generated code.”** Chưa chắc mã ấy được sinh sau thời điểm dệt hoặc nằm ngoài build graph.
+**"Pre-runtime weaving always covers generated code."** Not if that code is generated after weaving or outside the build graph.
 
-**“Mọi app có cùng yêu cầu do đều dùng Java 17.”** Sai. Classloader, module, đóng gói, lifecycle, JIT, native image và chính sách vận hành khác nhau.
+**"All apps share the same requirements because they all use Java 17."** False. Classloaders, modules, packaging, lifecycles, JIT, native images, and operational policies differ.
 
-**“Một benchmark nhỏ đủ chọn chiến lược.”** Không. Phải tính build/startup/run overhead, failure modes, đổi chính sách, rollback và đúng join-point model.
+**"One small benchmark suffices to pick a strategy."** No. Account for build/startup/run overhead, failure modes, policy changes, rollbacks, and exact join-point models.
 
-**“Muốn bảo mật thì chỉ cần weave advice kiểm tra quyền.”** Không đủ khi có đường bypass hoặc biến đổi thiếu độ phủ. Authorization invariant cần được bảo đảm ở tầng tin cậy.
+**"For security, just weave permission-checking advice."** Insufficient when bypass paths exist or transformation lacks coverage. Authorization invariants belong at trusted layers.
 
-## 20. Bài tập quyết định
+## 20. Decision Exercises
 
-### Bài 1 — Runtime bị cấm attach agent
+### Exercise 1 — Runtime Forbids Agent Attachment
 
-Ứng dụng có source và CI kiểm soát chặt. Chính sách yêu cầu mọi binary cuối phải có chữ ký; runtime không cho attach agent. Bạn chọn hướng nào?
+An application owns source and has strict CI. Policy demands every final binary be signed; runtime forbids attaching agents. Which direction do you pick?
 
-**Đáp án gợi ý:** Xem xét compile-time/post-compile weaving hoặc wrapper đóng gói; nếu weave binary thì verify/test/sign **sau biến đổi**. Kiểm tra công cụ hỗ trợ join points cần thiết, không chọn chỉ vì tên kỹ thuật.
+**Suggested answer:** Consider compile-time/post-compile weaving or packaged wrappers; if binary-weaving, verify/test/sign **after transformation**. Verify the tool supports required join points rather than choosing by label alone.
 
-### Bài 2 — Chỉ có interface boundary
+### Exercise 2 — Interface Boundary Only
 
-Ứng dụng chỉ cần ghi trace khi gọi `PaymentPort.charge()`, mọi caller được quản lý qua cùng factory. Có nhất thiết phải bytecode weave không?
+The app only needs tracing when calling `PaymentPort.charge()`, and all callers obtain instances from one factory. Is bytecode weaving strictly necessary?
 
-**Đáp án:** Không nhất thiết. Decorator hoặc interface proxy có thể đủ nếu call path được bảo đảm và hợp đồng observability rõ; kiểm thử bypass/self-call.
+**Answer:** Not strictly. A decorator or interface proxy can suffice if call paths are enforced and observability contracts are clear; test bypass/self-calls.
 
-### Bài 3 — Plugin load sau startup
+### Exercise 3 — Plugins Loaded Post-Startup
 
-Host tải plugin qua loader riêng. Một load-time transformer chỉ gắn cho app classloader. Pattern class trông đúng nhưng không thấy advice. Nguyên nhân khả dĩ?
+A host loads plugins through dedicated loaders. A load-time transformer is attached only to the app classloader. Class patterns look right, yet no advice runs. Likely causes?
 
-**Đáp án:** Transformer không thấy plugin loader, hoặc plugin class đã load trước khi hook được cài, ngoài những khả năng khác như pointcut không khớp. Cần diagnostic classloader và thời điểm load.
+**Answer:** The transformer never sees plugin loaders, or plugin classes loaded before the hook installed, alongside possibilities like non-matching pointcuts. Check classloader and load-timing diagnostics.
 
-### Bài 4 — Cần thay đổi logging ngay trong production
+### Exercise 4 — Need to Toggle Logging Immediately in Production
 
-Nếu đã có hook nhưng có config runtime bật/tắt logging, có nhất thiết retransform class?
+If hooks already exist with runtime config toggling logging on/off, must classes be retransformed?
 
-**Đáp án:** Không. Có thể chỉ đổi policy của advice/hook có sẵn; cần đo overhead còn lại và giới hạn dữ liệu, không nhầm với unweave.
+**Answer:** No. You can just flip the existing advice/hook policy; measure residual overhead and data limits without confusing this with unweaving.
 
-### Bài 5 — Cần quan sát field writes
+### Exercise 5 — Need to Observe Field Writes
 
-JDK interface proxy đang chạy tốt cho method calls. Có thể thêm `@Observed` vào field để proxy tự chặn setter bypass và direct field writes không?
+JDK interface proxies work well for method calls. Can we add `@Observed` to a field so the proxy automatically catches setter bypasses and direct field writes?
 
-**Đáp án:** Không. Annotation chỉ là metadata; proxy không tự có field-access join point. Cần công cụ hỗ trợ loại điểm và cơ chế thích hợp.
+**Answer:** No. Annotations are just metadata; proxies do not gain field-access join points. You need a tool supporting that point kind and an appropriate mechanism.
 
-### Bài 6 — Đo end-to-end async
+### Exercise 6 — End-to-End Async Measurement
 
-Một around advice dệt ở compile time quanh method trả `CompletableFuture`, đo tới khi `proceed()` trả handle. Có phải đã đo hết task?
+A compile-time around advice wraps a method returning `CompletableFuture`, measuring until `proceed()` returns the handle. Has it measured the entire task?
 
-**Đáp án:** Không. Thời điểm dệt không đổi sự khác biệt giữa method return và task completion. Phải quan sát terminal event của future/task.
+**Answer:** No. Weaving timing does not remove the difference between method return and task completion. Observe the terminal event of the future/task.
 
-### Bài 7 — Rollback
+### Exercise 7 — Rollback
 
-Bạn tắt agent sau khi instrument class đang chạy. Điều đó bảo đảm method trở lại bytecode gốc chưa?
+You disable an agent after instrumenting a running class. Does that guarantee the method reverts to original bytecode?
 
-**Đáp án:** Không mặc định. Cần xem agent có undo/retransformation hay cần restart/rollback artifact; có thể chỉ tắt handler nhưng bytecode đã biến đổi vẫn tồn tại.
+**Answer:** Not by default. Check whether the agent performs undo/retransformation or if a restart/artifact rollback is required; disabling only a handler can leave transformed bytecode intact.
 
-### Bài 8 — Tối ưu hiệu năng
+### Exercise 8 — Performance Optimization
 
-Load-time weaving làm startup chậm đáng kể nhưng runtime throughput tương đương. Phần lớn deployment là serverless short-lived tasks. Hướng đánh giá?
+Load-time weaving slows startup significantly while steady-state throughput matches. Most deployments are short-lived serverless tasks. How should you evaluate?
 
-**Đáp án:** Startup/cold-start là yêu cầu trọng yếu; cân nhắc dệt trước runtime hoặc scope hẹp hơn, benchmark đúng workload và kiểm tra tính khả thi. Không khẳng định chiến lược mới chắc nhanh hơn khi chưa đo.
+**Answer:** Startup/cold-start is a critical requirement; consider pre-runtime weaving or narrower scope, benchmark the exact workload, and test feasibility. Do not assert the new strategy is definitely faster before measuring.
 
-## 21. Checklist chọn và quản trị thời điểm weaving
+## 21. Checklist for Choosing and Governing Weaving Timing
 
-1. **Mục tiêu:** Concern là gì, advice chỉ quan sát hay thay đổi hành vi?
-2. **Join points:** Call, execution, constructor, field hay event đặc thù?
-3. **Artifact ownership:** Có source, binary, quyền build/modify/sign/deploy không?
-4. **Thời điểm:** Class được sinh/load khi nào, có đổi policy trong process không?
-5. **Tool capability:** Compiler/weaver/agent hỗ trợ những điểm/kiểu bytecode nào?
-6. **Runtime policy:** Có cho phép agent, retransform, reflection/module access không?
-7. **Scope:** Những module/classloader/artifact nào đủ điều kiện, loại trừ ra sao?
-8. **Compatibility:** Compiler/JDK/native image/module, generated classes và dependencies thế nào?
-9. **Artifact evidence:** Có thể inspect transform output và verify bytes deploy không?
-10. **Runtime evidence:** Positive/negative tests có chứng minh hook và occurrence thực không?
-11. **Error semantics:** Exception, result, advice precedence và retry có được giữ đúng không?
-12. **Async semantics:** Chỉ method invocation hay toàn bộ task completion?
-13. **Performance:** Tách build/startup/retransform/invocation/advice I/O overhead chưa?
-14. **Privacy/security:** Có tránh dữ liệu nhạy cảm và bypass policy quan trọng không?
-15. **Operational change:** Cần hot config, canary, rollback và audit trail thế nào?
-16. **Maintenance:** Refactor/package/module updates có làm scope silently thay đổi không?
+1. **Goal:** What is the concern; is advice observation-only or behavior-modifying?
+2. **Join points:** Call, execution, constructor, field, or specialized events?
+3. **Artifact ownership:** Do you have source, binaries, and rights to build/modify/sign/deploy?
+4. **Timing:** When are classes generated/loaded; do policies change in-process?
+5. **Tool capability:** Which points/bytecode versions do compiler/weaver/agent support?
+6. **Runtime policy:** Are agents, retransformation, and reflection/module access permitted?
+7. **Scope:** Which modules/classloaders/artifacts are eligible, and how are exclusions handled?
+8. **Compatibility:** Compiler/JDK/native image/modules, generated classes, and dependencies?
+9. **Artifact evidence:** Can transform outputs be inspected and deployed bytes verified?
+10. **Runtime evidence:** Do positive/negative tests prove real hooks and occurrences?
+11. **Error semantics:** Are exceptions, results, advice precedence, and retries preserved properly?
+12. **Async semantics:** Method invocation only, or full task completion?
+13. **Performance:** Separated build/startup/retransform/invocation/advice I/O overhead?
+14. **Privacy/security:** Sensitive data protected and critical policies guarded against bypass?
+15. **Operational change:** What hot config, canary, rollback, and audit trails are needed?
+16. **Maintenance:** Can refactors/package/module updates silently alter scope?
 
-## Kết luận
+## Conclusion
 
-Không có thời điểm dệt AOP “tốt nhất cho mọi hệ thống”. **Compile/source-time** và **post-compile weaving** thuận lợi khi muốn kiểm soát, kiểm thử và phân phối artifact đã biến đổi trước runtime; **load-time weaving** phù hợp khi cần xử lý class lúc được nạp và quản lý loader; **runtime instrumentation** có thể mang lại linh hoạt trong giới hạn quyền và khả năng sửa class; **proxy/decorator** đơn giản hơn cho những boundary được kiểm soát nhưng không tự cung cấp mọi join point.
+There is no single AOP weaving timing that is "best for every system." **Compile/source-time** and **post-compile weaving** excel when you want to control, test, and distribute transformed artifacts before runtime; **load-time weaving** fits when classes must be handled as loaded and loaders are managed; **runtime instrumentation** offers flexibility within permission and class-modification limits; **proxies/decorators** are simpler for controlled boundaries yet do not provide every join point automatically.
 
-Hãy quyết định từ **yêu cầu join-point model, ownership artifact, khả năng vận hành, chi phí ở từng giai đoạn và bằng chứng QA**. Chọn đúng thời điểm chỉ là một phần: còn phải bảo đảm class nằm trong scope, pointcut khớp, hook đã cài và runtime thật sự đi qua nó. Một lựa chọn tốt là lựa chọn có thể **giải thích, kiểm thử, đo lường, triển khai và rollback** với rủi ro được kiểm soát.
+Decide from **join-point model requirements, artifact ownership, operability, per-phase costs, and QA evidence**. Picking the right timing is only part of the job: you must also ensure classes fall in scope, pointcuts match, hooks are installed, and runtime execution actually traverses them. A good choice is one you can **explain, test, measure, deploy, and roll back** with controlled risk.

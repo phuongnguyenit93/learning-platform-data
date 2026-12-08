@@ -1,21 +1,21 @@
-# Khớp kiểu trả về, danh sách tham số và mức truy cập trong Pointcut
+# Matching Return Types, Parameter Lists, and Visibility in Pointcuts
 
-## 1. Mục tiêu của việc khớp chữ ký phương thức
+## 1. Goal of Matching Method Signatures
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP), **pointcut** mô tả tập những *join point* (điểm thực thi có thể can thiệp) mà một chính sách cắt ngang muốn chọn. Với join point liên quan đến phương thức, một cách chọn thường gặp là dựa vào **chữ ký phương thức**: tên phương thức, kiểu khai báo, kiểu trả về, danh sách tham số và mức truy cập.
+In Aspect-Oriented Programming (AOP), a **pointcut** describes the set of *join points* (interceptable execution points) that a cross-cutting policy wants to select. For method-related join points, a common selection strategy relies on the **method signature**: method name, declaring type, return type, parameter list, and visibility.
 
-Ví dụ, ta muốn đo thời gian của những thao tác trả về `String`, nhận đúng một tham số `String`, và có mức truy cập `public`. Điều kiện này khác với yêu cầu “chọn mọi phương thức có chữ `find` trong tên”. Kiểu trả về và danh sách tham số giúp phân biệt các nhóm phương thức có cùng tên, còn mức truy cập giúp xác định điểm cần quan sát theo giao diện sử dụng của đối tượng.
+For example, we want to time operations that return `String`, take exactly one `String` parameter, and have `public` visibility. This condition differs from "select every method with `find` in its name." Return type and parameter list distinguish groups of methods sharing the same name, while visibility helps identify observation points along the object's usage interface.
 
-Điểm quan trọng: **khớp chữ ký không đồng nghĩa với thực thi advice**. Một biểu thức có thể mô tả đúng phương thức cần chọn nhưng cơ chế AOP đang dùng chưa chắc can thiệp được phương thức đó. Vì vậy cần hiểu hai việc độc lập:
+Important point: **matching a signature is not synonymous with executing advice**. An expression can describe the desired method accurately, yet the AOP mechanism in use may not be able to intercept that method. Therefore, two independent tasks must be understood:
 
-1. **Matching:** điều kiện pointcut có khớp với mô tả của một join point hay không?
-2. **Interception/weaving:** công cụ có thật sự đưa lời gọi hoặc lần thực thi ấy qua advice hay không?
+1. **Matching:** Does the pointcut condition match the description of a join point?
+2. **Interception/weaving:** Does the tool actually route that call or execution through advice?
 
-Bài này nói về khớp kiểu trả về, tham số, mức truy cập trong AOP tổng quát; mọi biểu thức minh họa sẽ được đánh dấu rõ là **mẫu khái niệm**, bởi các ngôn ngữ pointcut thực tế không hoàn toàn giống nhau.
+This article discusses matching return types, parameters, and visibility in general AOP; all illustrative expressions will be clearly marked as **conceptual patterns**, because real pointcut languages are not completely identical.
 
-## 2. Chữ ký phương thức gồm những thông tin nào?
+## 2. What Information Makes Up a Method Signature?
 
-Xét một lớp Java:
+Consider a Java class:
 
 ~~~java
 class ProductCatalog {
@@ -28,30 +28,30 @@ class ProductCatalog {
 }
 ~~~
 
-Ví dụ trên là mã minh họa cấu trúc (không chứa `main` để chạy trực tiếp).
+The example above is structural illustrative code (containing no `main` to run directly).
 
-Từ chữ ký của phương thức `find(String sku)`, ta nhận diện:
+From the signature of `find(String sku)`, we identify:
 
-- **Mức truy cập:** `public`.
-- **Kiểu trả về khai báo:** `String`.
-- **Tên phương thức:** `find`.
-- **Danh sách tham số:** một phần tử kiểu `String`.
-- **Lớp khai báo:** `ProductCatalog`.
-- **Tên biến tham số:** `sku`, chỉ giúp người đọc hiểu ý nghĩa; tên biến không phải thành phần dùng để overload phương thức Java và thông thường không phải dữ liệu bắt buộc của signature matching.
+- **Visibility:** `public`.
+- **Declared return type:** `String`.
+- **Method name:** `find`.
+- **Parameter list:** one element of type `String`.
+- **Declaring class:** `ProductCatalog`.
+- **Parameter variable name:** `sku`, which only helps readers understand meaning; variable names are not used to overload Java methods and are normally not required data for signature matching.
 
-Để diễn tả điều kiện một cách trực quan, có thể tưởng tượng khuôn mẫu:
+To express conditions intuitively, imagine the template:
 
 ~~~text
 [visibility] [return-type] [declaring-type].[method-name]([parameter-pattern])
 ~~~
 
-Đây là **ký pháp giảng giải**, không phải cú pháp bảo đảm hoạt động trong mọi engine AOP. Tùy công nghệ, pointcut có thể dùng mẫu tên, toán tử điều kiện, annotation, biểu thức lọc thời điểm thực thi, hay một API lập trình để thực hiện cùng ý định chọn điểm.
+This is **explanatory notation**, not syntax guaranteed to work in every AOP engine. Depending on technology, a pointcut may use name patterns, conditional operators, annotations, runtime filtering expressions, or a programmatic API to carry out the same selection intent.
 
-Chữ ký phương thức cũng không cho ta biết toàn bộ hoạt động tại runtime. Một phương thức có thể gọi nhiều phương thức khác, ném ngoại lệ, hoặc được triển khai lại trong lớp con. Tránh nhầm “chữ ký mô tả điểm” với “nghiệp vụ bên trong điểm”.
+A method signature also does not tell us everything happening at runtime. A method can call many other methods, throw exceptions, or be overridden in a subclass. Avoid confusing "a signature describing a point" with "the business logic inside the point."
 
-## 3. Khớp kiểu trả về: chính xác hay theo quan hệ kiểu?
+## 3. Matching Return Type: Exact or by Type Relationship?
 
-**Kiểu trả về khai báo** là kiểu đứng trước tên phương thức. Ví dụ:
+**Declared return type** is the type appearing before the method name. For example:
 
 ~~~java
 public String label() { return "ok"; }
@@ -61,31 +61,31 @@ public Integer boxedQuantity() { return 3; }
 public void reset() { }
 ~~~
 
-Các phương thức trên đều có thể có cùng loại kết quả runtime trong một số lần gọi, nhưng kiểu trả về *khai báo* của chúng khác nhau. `label()` khai báo `String`, còn `data()` khai báo `Object` dù nó trả về đối tượng `String` ở ví dụ. Một pointcut khớp kiểu khai báo `String` không nên tự suy ra `data()` sẽ khớp chỉ vì giá trị trả về hiện tại là chuỗi.
+These methods may all produce the same runtime kind of result on certain calls, but their *declared* return types differ. `label()` declares `String`, whereas `data()` declares `Object` even though it returns a `String` object in the example. A pointcut matching declared type `String` should not assume `data()` matches just because the current return value is a string.
 
-### 3.1. Khớp kiểu chính xác
+### 3.1. Exact Type Match
 
-Một điều kiện khớp **chính xác** `String` chọn phương thức có kiểu trả về khai báo tương ứng, nếu engine áp dụng quy tắc này. Trong Java Reflection, ta có thể kiểm tra:
+An **exact** match condition for `String` selects methods with the corresponding declared return type, if the engine applies this rule. In Java Reflection, we can check:
 
 ~~~java
 method.getReturnType() == String.class
 ~~~
 
-Với `void`, dùng `void.class`; với kiểu nguyên thủy, `int.class` khác `Integer.class`. Mẫu `Number` khác `int`, và `Integer` không tự đồng nhất với `int` khi so khớp chữ ký bằng `Class<?>`.
+For `void`, use `void.class`; for primitive types, `int.class` differs from `Integer.class`. The pattern `Number` differs from `int`, and `Integer` is not automatically equated with `int` when matching signatures using `Class<?>`.
 
-### 3.2. Khớp theo phân cấp kiểu
+### 3.2. Matching by Type Hierarchy
 
-Một cơ chế khác có thể cho phép điều kiện theo subtype hoặc tính gán được. Ví dụ, `Number.class.isAssignableFrom(Integer.class)` là `true`; nhưng `Number.class.isAssignableFrom(int.class)` là `false`. Nếu công cụ hỗ trợ điều kiện kiểu rộng hơn, hãy kiểm tra *hướng quan hệ kiểu* và khả năng khớp khai báo của công cụ. Không tự chuyển quy tắc reflection thành cú pháp pointcut của mọi engine.
+Another mechanism may allow conditions based on subtype or assignability. For example, `Number.class.isAssignableFrom(Integer.class)` is `true`; however, `Number.class.isAssignableFrom(int.class)` is `false`. If a tool supports broader type conditions, verify the *direction of the type relationship* and its declaration-matching behavior. Do not automatically translate reflection rules into pointcut syntax across engines.
 
-Điều kiện `Object` cũng không đồng nghĩa với “mọi kiểu trả về” dưới quy tắc gán được thông thường, bởi primitive và `void` cần xem xét riêng.
+An `Object` condition is also not synonymous with "any return type" under normal assignability rules, since primitives and `void` require separate consideration.
 
-### 3.3. Kiểu khai báo so với giá trị runtime
+### 3.3. Declared Type vs. Runtime Value
 
-`Object load()` có thể trả `new String("x")` trong lần gọi hiện tại và một kiểu khác lần sau. **Pointcut chọn theo chữ ký** thường quyết định dựa trên mô tả tĩnh của phương thức, không dựa vào loại đối tượng vừa trả về. Nếu chính sách muốn quyết định theo kết quả thực tế, đó có thể là điều kiện xử lý trong **advice sau khi thực thi**, không còn là cùng một điều kiện chỉ dựa vào chữ ký.
+`Object load()` might return `new String("x")` on the current call and another type next time. **Signature-based pointcuts** generally decide using the static description of the method, not the kind of object just returned. If a policy wants to decide based on the actual result, that can be handling logic inside **after-execution advice**, rather than the same signature-only condition.
 
-### 3.4. Covariant return và bridge method
+### 3.4. Covariant Return and Bridge Methods
 
-Java cho phép phương thức override trả về kiểu con phù hợp:
+Java allows overriding methods to return an appropriate subtype:
 
 ~~~java
 class Parent {
@@ -97,11 +97,11 @@ class Child extends Parent {
 }
 ~~~
 
-Khi xem chữ ký khai báo ở `Parent` và `Child`, kiểu trả về khác nhau. Trình biên dịch còn có thể sinh **bridge method** phục vụ đa hình hoặc generic erasure. Một công cụ phân tích bytecode có thể nhìn thấy phương thức tổng hợp mà người viết không chủ ý khai báo trực tiếp. Khi các pointcut chọn theo signature, cần xác minh engine xử lý bridge/synthetic method thế nào, và liệu một thao tác có bị ghi nhận hai lần không. Java Reflection cung cấp `Method.isBridge()` và `Method.isSynthetic()` để phân tích.
+When inspecting declared signatures in `Parent` and `Child`, the return types differ. The compiler may also generate a **bridge method** to support polymorphism or generic erasure. A bytecode-analyzing tool may see synthetic methods that the author did not directly write. When pointcuts select by signature, verify how the engine handles bridge/synthetic methods, and whether an operation could be recorded twice. Java Reflection provides `Method.isBridge()` and `Method.isSynthetic()` for analysis.
 
-## 4. Khớp danh sách tham số: số lượng, thứ tự và kiểu
+## 4. Matching Parameter Lists: Count, Order, and Type
 
-Tham số của một phương thức được phân biệt bởi **số lượng** và **kiểu theo thứ tự**. Ba phương thức sau là ba overload khác nhau:
+A method's parameters are distinguished by **count** and **types in order**. The following three methods are three different overloads:
 
 ~~~java
 void send(String value) { }
@@ -109,77 +109,77 @@ void send(String value, int attempts) { }
 void send(int attempts, String value) { }
 ~~~
 
-Nếu pointcut yêu cầu đúng `(String, int)`, nó không khớp `(String)` và cũng không khớp `(int, String)`. Đây là một trong những lỗi chọn nhầm phương thức phổ biến khi tên phương thức trùng nhau.
+If a pointcut requires exactly `(String, int)`, it matches neither `(String)` nor `(int, String)`. This is one of the most common mis-selection mistakes when method names coincide.
 
-Một số dạng điều kiện thường gặp:
+Some common condition forms:
 
-| Ý định | Cách hiểu |
+| Intent | Interpretation |
 | --- | --- |
-| Không tham số | Chọn phương thức có danh sách tham số rỗng `()` |
-| Chính xác một `String` | Danh sách có một phần tử kiểu `String` |
-| Chính xác `(String, int)` | Hai tham số theo đúng thứ tự và kiểu |
-| Tham số đầu là `String`, còn lại tùy ý | Cần cơ chế biểu diễn phần đuôi có độ dài linh hoạt |
-| Có bất kỳ danh sách tham số nào | Điều kiện không giới hạn số lượng/kiểu |
-| Tham số thuộc phân cấp `Number` | Phải làm rõ khớp chính xác hay subtype |
+| No parameters | Select methods with an empty parameter list `()` |
+| Exactly one `String` | List containing a single element of type `String` |
+| Exactly `(String, int)` | Two parameters in exact order and types |
+| First parameter `String`, rest arbitrary | Requires a mechanism to represent a variable-length tail |
+| Any parameter list | Condition unrestricted in count/types |
+| Parameter in the `Number` hierarchy | Must clarify exact match vs. subtype |
 
-Các ký hiệu wildcard như `*` hoặc `..` thường xuất hiện trong một số ngôn ngữ pointcut, nhưng **ý nghĩa và vị trí hợp lệ phụ thuộc công cụ**. Đừng mặc định `(..)` luôn có cùng nghĩa ở mọi công nghệ; ký pháp `String, ..` hay `*, String` cũng có thể được hỗ trợ khác nhau.
+Wildcard symbols like `*` or `..` frequently appear in some pointcut languages, but **their meaning and valid positions depend on the tool**. Do not assume `(..)` always means the same thing across technologies; notations like `String, ..` or `*, String` may also be supported differently.
 
-### 4.1. Primitive khác wrapper
+### 4.1. Primitives Differ from Wrappers
 
-`int` khác `Integer`; `long` khác `Long`. Java cho phép boxing/unboxing tại nhiều vị trí lời gọi, nhưng **kiểu tham số được khai báo** vẫn khác nhau. Chọn chữ ký `process(Integer)` không tự nhiên khớp mọi `process(int)` chỉ vì lời gọi Java có thể tự boxing.
+`int` differs from `Integer`; `long` differs from `Long`. Java allows boxing/unboxing at many call sites, yet **declared parameter types** remain distinct. Selecting signature `process(Integer)` does not naturally match every `process(int)` just because Java calls can autobox.
 
-### 4.2. Mảng và varargs
+### 4.2. Arrays and Varargs
 
-Khai báo `accept(String... values)` sử dụng varargs ở phía lời gọi, nhưng chữ ký phản chiếu của nó có **một tham số kiểu `String[]`**. Có thể kiểm tra `Method.isVarArgs()` nếu muốn phân biệt ý định varargs; dùng `getParameterTypes()` sẽ thấy kiểu mảng.
+Declaring `accept(String... values)` uses varargs on the caller side, but its reflected signature has **one parameter of type `String[]`**. You can check `Method.isVarArgs()` if you need to distinguish varargs intent; calling `getParameterTypes()` reveals an array type.
 
-Tương tự, `accept(String[])` và `accept(String...)` có cùng biểu diễn tham số ở mức chữ ký JVM, nên không thể overload hai khai báo ấy trong cùng một lớp chỉ bằng dấu ba chấm.
+Similarly, `accept(String[])` and `accept(String...)` share the same parameter representation at the JVM signature level, so you cannot overload both declarations in the same class simply using ellipsis.
 
-### 4.3. Generic và type erasure
+### 4.3. Generics and Type Erasure
 
-Với `List<String>` và `List<Integer>`, thông tin generic có thể còn trong metadata nhưng Java **erasure** khiến kiểu tham số runtime đều là `List` ở nhiều phép đối chiếu. Reflection `getParameterTypes()` trả về lớp thô; `getGenericParameterTypes()` cho thông tin generic nếu metadata được lưu. Một engine AOP có thể khớp signature sau erasure hoặc dùng metadata generic theo quy tắc riêng. Không khẳng định mọi pointcut phân biệt được `List<String>` với `List<Integer>`.
+With `List<String>` and `List<Integer>`, generic information may remain in metadata, but Java **erasure** makes both runtime parameter types `List` in many comparisons. Reflection's `getParameterTypes()` returns raw classes; `getGenericParameterTypes()` yields generic information if metadata is retained. An AOP engine may match post-erasure signatures or use generic metadata according to its own rules. Do not claim every pointcut distinguishes `List<String>` from `List<Integer>`.
 
-### 4.4. Tên tham số không phải khóa chính
+### 4.4. Parameter Names Are Not a Primary Key
 
-`pay(int amount)` và `pay(int value)` có cùng chữ ký overload theo kiểu tham số; đổi tên biến không tạo overload mới. Trong thực tế, metadata tên tham số có thể không được bảo toàn như source nếu cách biên dịch khác nhau, nên chọn pointcut theo kiểu và thứ tự tham số đáng tin hơn chọn theo tên biến.
+`pay(int amount)` and `pay(int value)` share the same overload signature by parameter types; renaming a variable does not create a new overload. In practice, parameter-name metadata may not be preserved as in source depending on compilation settings, so matching pointcuts by parameter type and order is more reliable than matching by variable name.
 
-### 4.5. Signature pattern khác binding giá trị thực tế
+### 4.5. Signature Patterns Differ from Binding Actual Values
 
-Có sự khác nhau giữa yêu cầu **“chỉ các phương thức có tham số kiểu `String`”** và **“chỉ những lần gọi mà giá trị `String` thực tế thỏa điều kiện nào đó”**. Trường hợp thứ nhất dựa trên chữ ký; trường hợp thứ hai cần ngữ cảnh runtime hoặc điều kiện trong advice. Kết hợp cả hai phải xác định chính xác thời điểm chọn, đặc biệt với `null`, subtype và overload.
+There is a difference between requiring **"only methods with a `String` parameter"** and **"only calls where the actual `String` value meets some condition."** The first relies on the signature; the second needs runtime context or conditions inside advice. Combining both requires specifying the exact selection time, especially with `null`, subtypes, and overloads.
 
-## 5. Khớp mức truy cập: public, protected, package-private, private
+## 5. Matching Visibility: `public`, `protected`, Package-Private, `private`
 
-Java có bốn mức truy cập cần hiểu khi chọn join point:
+Java has four visibility levels to understand when selecting join points:
 
-| Mức truy cập | Khai báo | Ý nghĩa chính trong Java | Điều cần nhớ khi áp dụng pointcut |
+| Visibility | Declaration | Main Meaning in Java | Things to Remember When Applying Pointcuts |
 | --- | --- | --- | --- |
-| **public** | `public` | Truy cập rộng rãi theo các ràng buộc module/type | Thường xuất hiện ở hợp đồng API nhưng chưa chắc mọi lời gọi được proxy chặn |
-| **protected** | `protected` | Truy cập trong package và ở subclass theo quy tắc Java | Có thể yêu cầu can thiệp trong class/subclass; phụ thuộc cơ chế |
-| **package-private** | Không ghi modifier truy cập | Truy cập trong cùng package | Không phải từ khóa `package-private` trong source |
-| **private** | `private` | Chỉ truy cập theo quy tắc private của Java | Proxy dựa trên override thường không thể override phương thức private |
+| **public** | `public` | Broad access subject to module/type constraints | Often appears on API contracts, though not guaranteed all calls are intercepted by proxies |
+| **protected** | `protected` | Access within package and subclasses per Java rules | May require interception inside class/subclass; depends on mechanism |
+| **package-private** | No access modifier written | Access within the same package | Not a keyword `package-private` in source |
+| **private** | `private` | Access only per Java private rules | Override-based proxies typically cannot override private methods |
 
-**Mức truy cập** là một đặc điểm của khai báo Java; **khả năng intercept** còn phụ thuộc cơ chế AOP. Một engine chỉ quan sát lời gọi đi qua interface công khai không đồng nghĩa với việc nó thực thi được advice tại bất kỳ method `private` nào trong đối tượng gốc. Ngược lại, một hệ thống weaving trong bytecode có thể hỗ trợ những join point không thể quan sát bằng proxy, nếu mô hình join point và vùng weaving cho phép.
+**Visibility** is a property of a Java declaration; **interceptability** also depends on the AOP mechanism. An engine that only observes calls passing through a public interface cannot thereby execute advice on any `private` method inside the original object. Conversely, a bytecode-weaving system may support join points unobservable by proxies, if its join point model and weaving region allow.
 
-### 5.1. Không nhầm với modifier khác
+### 5.1. Do Not Confuse with Other Modifiers
 
-`static`, `final`, `abstract` và `synchronized` không phải là bốn mức truy cập. Ví dụ, `public final boolean ready()` vẫn là **public**. Tuy nhiên `final` có thể hạn chế cơ chế proxy cần override phương thức; `static` không là lời gọi instance thông thường. Các chi tiết này quan trọng để đánh giá khả năng can thiệp, nhưng không được dùng thay cho phép lọc theo `public/protected/package-private/private`.
+`static`, `final`, `abstract`, and `synchronized` are not among the four visibility levels. For instance, `public final boolean ready()` is still **public**. However, `final` can restrict proxy mechanisms that need to override methods; `static` is not a normal instance call. These details matter when evaluating interceptability, but must not substitute for filtering by `public`/`protected`/package-private/`private`.
 
-### 5.2. Lớp khai báo và thành viên thực sự được quan sát
+### 5.2. Declaring Class vs. Member Actually Observed
 
-Một phương thức public trong một lớp không public, một phương thức được kế thừa, hoặc một method được override có thể được biểu diễn khác nhau ở caller, interface và implementation. Khi áp dụng pointcut, phải xác định engine dùng **chữ ký được nhìn tại vị trí gọi**, **chữ ký implementation**, hay **join point tại lần thực thi**. Các kết quả không phải lúc nào cũng tương đồng.
+A public method in a non-public class, an inherited method, or an overridden method can be represented differently at the caller, interface, and implementation. When applying a pointcut, determine whether the engine uses the **signature seen at the call site**, the **implementation signature**, or the **join point at execution**. Results do not always align.
 
-Với Java Reflection:
+With Java Reflection:
 
-- `Class.getMethods()` trả các phương thức public có thể truy cập theo API Reflection, gồm các thành viên kế thừa.
-- `Class.getDeclaredMethods()` trả phương thức được khai báo trực tiếp trong lớp, ở mọi mức truy cập, nhưng không trả các phương thức chỉ được kế thừa.
-- `Method.getModifiers()` kết hợp với `Modifier.isPublic()`, `isProtected()` và `isPrivate()` giúp kiểm tra mức truy cập. Nếu cả ba đều false, đó là package-private trong mô hình Java thông thường.
+- `Class.getMethods()` returns public methods accessible via the Reflection API, including inherited members.
+- `Class.getDeclaredMethods()` returns methods declared directly in the class, at all visibility levels, excluding purely inherited methods.
+- `Method.getModifiers()` combined with `Modifier.isPublic()`, `isProtected()`, and `isPrivate()` checks visibility. If all three are false, it is package-private in standard Java.
 
-Dù Reflection nhận diện được một phương thức private, điều đó **không chứng minh** công cụ AOP có thể đặt advice vào mọi lần thực thi private.
+Even if Reflection locates a private method, that **does not prove** an AOP tool can apply advice to every private execution.
 
-## 6. Ví dụ Java 17+: kiểm tra pointcut theo cả ba trục
+## 6. Java 17+ Example: Testing Pointcuts Across All Three Axes
 
-Ví dụ dưới đây sử dụng **Reflection để mô phỏng bước lựa chọn chữ ký**: mỗi hàm predicate đại diện cho một pointcut cụ thể; chương trình liệt kê phương thức khớp. Đây là ví dụ Java 17+ chạy độc lập, **không phải hệ thống weaving, cũng không chạy advice**. Việc không chạy advice là có chủ đích: trước hết ta cần kiểm chứng chính xác **bộ chọn** để tránh nhầm lẫn nó với cơ chế can thiệp.
+The example below uses **Reflection to simulate the signature-selection step**: each predicate represents a specific pointcut; the program lists matching methods. This is a standalone runnable Java 17+ example, **not a weaving system, nor does it run advice**. Omitting advice execution is intentional: first we must verify the **selector** accurately to avoid confusing it with the interception mechanism.
 
-Tạo tệp `SignaturePointcutDemo.java`:
+Create file `SignaturePointcutDemo.java`:
 
 ~~~java
 import java.lang.reflect.Method;
@@ -250,14 +250,14 @@ public class SignaturePointcutDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 SignaturePointcutDemo.java
 java SignaturePointcutDemo
 ~~~
 
-Đầu ra đã kiểm chứng:
+Verified output:
 
 ~~~text
 public String(String): find(String)
@@ -269,23 +269,23 @@ package-private int(): version()
 public boolean(): ready()
 ~~~
 
-**Giải thích kết quả:**
+**Output explanation:**
 
-1. `public String(String)` chỉ khớp `find(String)`; overload `find(String,int)` không có đúng một tham số.
-2. `public String(String,int)` chọn overload hai tham số theo đúng thứ tự.
-3. `protected Number(int,long)` chọn `total(int,long)`, không cần biết số thực tế được trả về.
-4. `private void()` chọn `refresh()` dù phương thức private không thể được proxy chặn theo mọi cơ chế. **Matching thành công không chứng minh advice sẽ chạy.**
-5. `public int()` không chọn `version()` vì `version()` là package-private.
-6. `package-private int()` chọn `version()`; modifier `static` không làm nó trở thành public.
-7. `public boolean()` chọn `ready()` dù phương thức có thêm modifier `final`.
+1. `public String(String)` matches only `find(String)`; overload `find(String,int)` does not have exactly one parameter.
+2. `public String(String,int)` selects the two-parameter overload in the exact order.
+3. `protected Number(int,long)` selects `total(int,long)`, regardless of the actual number returned.
+4. `private void()` selects `refresh()`, even though private methods cannot be intercepted by proxies under every mechanism. **Successful matching does not prove advice will run.**
+5. `public int()` does not select `version()` because `version()` is package-private.
+6. `package-private int()` selects `version()`; the `static` modifier does not make it public.
+7. `public boolean()` selects `ready()` even though the method also has the `final` modifier.
 
-`Arrays.equals(method.getParameterTypes(), parameters)` so kiểu khai báo và thứ tự tham số chính xác. `getDeclaredMethods()` được dùng để nhìn cả method private/protected của chính `Catalog`. Hàm `sorted()` giúp thứ tự in kết quả ổn định, tránh phụ thuộc thứ tự mà Reflection trả ra.
+`Arrays.equals(method.getParameterTypes(), parameters)` compares declared types and parameter order strictly. `getDeclaredMethods()` is used to inspect private/protected methods of `Catalog` itself. `sorted()` makes the print order deterministic, avoiding dependence on the order returned by Reflection.
 
-Nếu muốn dùng kết quả chọn của một predicate để làm pointcut trong cơ chế AOP thực, cần thêm bước gắn với **join point mà công cụ hỗ trợ** và kiểm thử advice ở đúng đường gọi. Chương trình này chỉ xác minh cú pháp Java và **logic lựa chọn chữ ký**.
+To turn a predicate's selection result into a pointcut in a real AOP mechanism, you still need to bind it to **join points supported by the tool** and test advice along actual call paths. This program only verifies Java syntax and **signature-selection logic**.
 
-## 7. Kết hợp ba trục trong một pointcut thực tế
+## 7. Combining Three Axes in a Practical Pointcut
 
-Một pointcut có thể ghép nhiều điều kiện bằng logic AND:
+A pointcut can combine multiple conditions using logical AND:
 
 ~~~text
 P(method) =
@@ -295,33 +295,33 @@ P(method) =
     AND method.parameterTypes == [String, int]
 ~~~
 
-Đây là **mô tả thuật toán chọn**, không phải một cú pháp dùng được ngay trong engine bất kỳ. Điều kiện ấy sẽ chọn `public String find(String,int)`, đồng thời loại bỏ `find(String)` vì số tham số khác, `protected Number total(int,long)` vì tên, kiểu trả về và mức truy cập khác.
+This is a **selection algorithm description**, not ready-to-run syntax in any particular engine. That condition selects `public String find(String,int)` while excluding `find(String)` due to parameter count, and `protected Number total(int,long)` due to name, return type, and visibility.
 
-Muốn chọn nhiều chữ ký có thể dùng logic OR giữa các điều kiện đã định nghĩa; muốn loại trừ utility method có thể dùng NOT ở nơi công cụ hỗ trợ. Lưu ý: pointcut quá rộng (ví dụ mọi phương thức public trả `String`) có thể bao cả getter và phương thức tiện ích không liên quan; pointcut quá hẹp (chỉ một overload) có thể bỏ sót những lời gọi mà nghiệp vụ cần audit.
+To select multiple signatures, use logical OR between defined conditions; to exclude utility methods, use NOT where the tool supports it. Note: overly broad pointcuts (e.g., all public methods returning `String`) can sweep in unrelated getters and helpers; overly narrow pointcuts (only one overload) can miss calls that business policy requires auditing.
 
-Một cách thực hành là lập **bảng phải khớp/không được khớp** trước khi hiện thực:
+A practical habit is building a **must-match / must-not-match table** before implementing:
 
-| Phương thức | Khớp `public String find(String,int)`? | Vì sao |
+| Method | Matches `public String find(String,int)`? | Why |
 | --- | --- | --- |
-| `public String find(String,int)` | Có | Tất cả điều kiện trùng |
-| `public String find(String)` | Không | Thiếu tham số `int` |
-| `protected String find(String,int)` | Không | Mức truy cập khác |
-| `public Object find(String,int)` | Không với khớp chính xác | Kiểu trả về khai báo khác |
-| `public String find(int,String)` | Không | Thứ tự tham số khác |
-| `public String lookup(String,int)` | Không | Tên khác |
+| `public String find(String,int)` | Yes | All conditions match |
+| `public String find(String)` | No | Missing `int` parameter |
+| `protected String find(String,int)` | No | Different visibility |
+| `public Object find(String,int)` | No for exact match | Different declared return type |
+| `public String find(int,String)` | No | Different parameter order |
+| `public String lookup(String,int)` | No | Different name |
 
-Bảng này là ví dụ cho bộ chọn **khớp chính xác tất cả thành phần**, không phải kết luận về một cú pháp pointcut cụ thể. Khi engine cho phép mẫu wildcard hoặc phép chọn theo subtype, các dòng có thể có kết quả khác theo chính sách đó.
+This table illustrates an **exact-match selector on all parts**, not a conclusion about any specific pointcut syntax. When an engine allows wildcards or subtype selection, rows may produce different results under that policy.
 
-## 8. Ranh giới của call và execution khi khớp chữ ký
+## 8. Call and Execution Boundaries When Matching Signatures
 
-AOP có thể mô tả hai điểm can thiệp khác nhau:
+AOP can describe two different interception points:
 
-- **Method call join point:** nơi mã gọi một phương thức. Nó gắn với phía caller và thông tin về lời gọi.
-- **Method execution join point:** nơi thân phương thức thực sự được thực thi. Nó gắn với phía callee/implementation.
+- **Method call join point:** where code calls a method. It is tied to the caller side and call information.
+- **Method execution join point:** where the method body actually executes. It is tied to the callee/implementation side.
 
-Nếu một biến khai báo theo interface nhưng đối tượng thật là implementation, chữ ký người gọi thấy có thể khác với chữ ký được phản chiếu trên method implementation, đặc biệt khi có override và kiểu trả về covariant. Ngoài ra, dynamic dispatch có thể chọn một thân phương thức khác với điều người đọc đoán từ tên biến.
+If a variable is declared by an interface while the actual object is an implementation, the signature seen by the caller may differ from the signature reflected on the implementation method, especially with overrides and covariant return types. Additionally, dynamic dispatch may choose a method body different from what a reader guesses from the variable name.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 interface Reader {
@@ -333,88 +333,88 @@ class JsonReader implements Reader {
 }
 ~~~
 
-Về khai báo, `Reader.read()` trả `Object`, còn `JsonReader.read()` trả `String`. Nếu công cụ phân biệt **call** với **execution**, dùng kiểu trả về trong bộ lọc phải hiểu nó gắn với join point nào, tránh tưởng rằng chỉ có một chữ ký duy nhất tồn tại ở mọi tầng.
+By declaration, `Reader.read()` returns `Object`, while `JsonReader.read()` returns `String`. If a tool distinguishes **call** from **execution**, filtering by return type requires knowing which join point it attaches to, rather than assuming a single signature exists across every layer.
 
-Đây cũng là lý do không nên bê nguyên một bộ predicate Reflection và mặc định nó tương đương với cả hai dạng pointcut. Reflection xem một `Method` cụ thể, trong khi engine AOP có thể định nghĩa quy tắc resolution theo điểm gọi, điểm thực thi, declaring type hoặc kiểu runtime.
+This is also why you should not take a set of Reflection predicates verbatim and assume they are equivalent to both forms of pointcuts. Reflection inspects a specific `Method`, whereas an AOP engine may define resolution rules by call site, execution site, declaring type, or runtime type.
 
-## 9. Các giới hạn can thiệp theo công cụ
+## 9. Interception Limits by Tool
 
-### 9.1. Chọn được không có nghĩa là chặn được
+### 9.1. Selectable Does Not Mean Interceptable
 
-Một chương trình Reflection có thể tìm `private void refresh()`. Một **proxy qua interface** lại chỉ can thiệp được lời gọi qua interface của nó. Nếu `refresh()` chỉ được gọi bên trong target thì proxy không nhìn thấy đường đó. Phương thức được đánh dấu `final` cũng có thể gây giới hạn với một proxy cần override, dù nó là `public`.
+A Reflection program can find `private void refresh()`. Yet an **interface-based proxy** can only intercept calls passing through its interface. If `refresh()` is only called internally on the target, the proxy never sees that path. Methods marked `final` can also pose limits for a proxy that needs to override methods, even when `public`.
 
-Một cơ chế **bytecode weaving** có thể can thiệp sâu hơn trong thân phương thức nếu nó thực sự hỗ trợ loại join point tương ứng và lớp chứa method nằm trong vùng được weaving. Không thể suy ra tính năng weaving từ việc một công cụ tự nhận là “AOP”.
+A **bytecode weaving** mechanism can reach deeper inside method bodies if it truly supports the corresponding join point kind and the class lies within the woven region. You cannot infer weaving capabilities just because a tool calls itself "AOP."
 
-### 9.2. Modifier và phạm vi truy cập khác biệt
+### 9.2. Differences in Modifiers and Access Scope
 
-Mức `private`, package-private, `protected` và `public` tuân theo quy tắc truy cập Java, nhưng khả năng phân giải chữ ký, gọi reflection, class visibility, module boundary, classloader và cách công cụ proxy/weaving hoạt động có thể giới hạn thêm. Trên JDK có module mạnh, “biết `Method` tồn tại” không đồng nghĩa “luôn được phép truy cập/instrument ở runtime”.
+`private`, package-private, `protected`, and `public` follow Java access rules, yet signature resolution, reflection invocation, class visibility, module boundaries, classloaders, and how proxies/weavers operate can introduce additional limits. On JDKs with strong encapsulation/modules, "knowing a `Method` exists" is not synonymous with "always permitted to access/instrument at runtime."
 
-### 9.3. Overload, override, bridge, synthetic
+### 9.3. Overload, Override, Bridge, Synthetic
 
-Pointcut chỉ dùng tên dễ chọn nhầm overload. Với override, engine có thể xem xét chữ ký khai báo và kiểu implementation. Với bridge/synthetic methods, hãy kiểm tra luật lọc của công cụ trước khi tính metrics hay audit để tránh ghi trùng. Đây là chi tiết nâng cao, nhưng có thể gây lỗi nếu tác động cắt ngang đòi hỏi chính xác số lần gọi.
+Name-only pointcuts easily match wrong overloads. For overrides, an engine may consider the declared signature and implementation type. For bridge/synthetic methods, check the tool's filtering rules before computing metrics or audits to avoid double counting. These are advanced details, yet they can cause bugs when cross-cutting behavior demands exact invocation counts.
 
-### 9.4. Generic và varargs không giữ nguyên hình thức source
+### 9.4. Generics and Varargs Do Not Retain Source Form
 
-Signature ở mức bytecode có thể khác cách người đọc hiểu từ mã nguồn có generic và varargs. Điều kiện pointcut cần dựa trên đúng loại metadata engine hỗ trợ. Nếu engine xử lý kiểu sau erasure, cố chọn `List<String>` chính xác có thể không có nghĩa như mong đợi.
+Bytecode-level signatures can differ from how a reader interprets source with generics and varargs. Pointcut conditions must rely on the exact metadata kind the engine supports. If the engine processes erased types, trying to select `List<String>` strictly may not mean what you expect.
 
-### 9.5. Phân biệt lựa chọn tĩnh và quyết định động
+### 9.5. Distinguishing Static Selection from Dynamic Decisions
 
-Bộ lọc `return type` và `parameter types` dựa trên khai báo thường có thể kiểm tra trước khi lời gọi chạy. Kiểm tra nội dung runtime, như `quantity > 0`, cần dữ liệu đối số trong lúc thực thi, hoặc lời khuyên xử lý trong advice. Không đánh đồng **matching một phương thức có tham số `int`** với **lọc những lời gọi có giá trị `int` dương**.
+`return type` and `parameter types` filters based on declarations can generally be evaluated before a call runs. Runtime content checks, such as `quantity > 0`, require argument data at execution time, or handling inside advice. Do not equate **matching a method with an `int` parameter** with **filtering calls that pass a positive `int` value**.
 
-## 10. Thiết kế và kiểm thử pointcut có thể bảo trì
+## 10. Designing and Testing Maintainable Pointcuts
 
-Một quy trình có thể áp dụng cho việc lựa chọn theo ba trục:
+A workflow you can apply for selection along these three axes:
 
-1. **Nêu đúng hành vi cắt ngang:** muốn audit, tracing, metrics hay ràng buộc truy cập nào? Nếu chính sách chỉ áp dụng cho giao diện API, mô tả ranh giới ấy trước.
-2. **Liệt kê các chữ ký mẫu:** bao gồm overload cùng tên, kiểu trả về khác, tham số đảo thứ tự và mức truy cập khác. Đây là bộ mẫu xác minh đầu tiên.
-3. **Chọn quy tắc so kiểu:** khớp chính xác, subtype hay wildcard? Primitive, wrapper, mảng, generic có ý nghĩa thế nào?
-4. **Chọn loại join point:** call hay execution, và phương thức thuộc interface hay implementation? Phạm vi can thiệp có hỗ trợ private/final/static hay không?
-5. **Kiểm tra matching độc lập:** như chương trình Reflection ở trên để rõ logic mong muốn; khi chuyển sang engine AOP, thêm bài kiểm tra thật trên engine.
-6. **Chạy qua ranh giới thực:** xác minh số lần advice chạy khi lời gọi đúng/không đúng điều kiện; kiểm tra trường hợp target được gọi trực tiếp, self-invocation và overload khác.
-7. **Kiểm tra kết quả và tác dụng phụ:** advice chỉ quan sát không nên vô tình thay kết quả, ngoại lệ, số lần chạy nghiệp vụ hoặc dữ liệu nhạy cảm.
+1. **State the exact cross-cutting behavior:** What auditing, tracing, metrics, or access constraint is desired? If the policy applies only to API interfaces, describe that boundary first.
+2. **List sample signatures:** Include same-name overloads, different return types, swapped parameter orders, and different visibility levels. This is your initial verification suite.
+3. **Choose type-matching rules:** Exact match, subtype, or wildcard? What do primitives, wrappers, arrays, and generics mean here?
+4. **Choose the join point kind:** Call or execution, and does the method belong to an interface or implementation? Does interception support `private`/`final`/`static`?
+5. **Verify matching independently:** As in the Reflection program above to clarify intended logic; when moving to an AOP engine, add real tests on the engine.
+6. **Run across real boundaries:** Verify how many times advice runs on matching/non-matching calls; check direct target calls, self-invocation, and other overloads.
+7. **Check results and side effects:** Purely observational advice must not accidentally alter return values, exceptions, business invocation counts, or leak sensitive data.
 
-Bảng kiểm thử tối thiểu cho một pointcut chọn `public String find(String,int)`:
+Minimum test table for a pointcut selecting `public String find(String,int)`:
 
-| Ca thử | Kỳ vọng matching | Kỳ vọng về advice khi engine hỗ trợ điểm tương ứng |
+| Test Case | Matching Expectation | Advice Expectation When Engine Supports the Point |
 | --- | --- | --- |
-| Gọi đúng overload với `("X", 2)` | Match | Chạy một lần theo chính sách |
-| Gọi `find("X")` | Không match | Không chạy |
-| Gọi phương thức cùng tên khác quyền truy cập | Không match | Không chạy |
-| Gọi method cùng tên nhưng kiểu trả về khác | Không match với exact type | Không chạy |
-| Gọi trực tiếp target bỏ qua proxy | Chữ ký vẫn match về mặt lý thuyết | Có thể không chạy vì bỏ qua ranh giới |
-| Gọi nội bộ `this.find(...)` | Chữ ký có thể match | Tùy proxy/weaving, phải kiểm chứng |
-| Có bridge method hoặc nhiều advice | Phụ thuộc bộ chọn và engine | Không được phát sinh audit trùng ngoài ý muốn |
+| Call matching overload with `("X", 2)` | Match | Runs once according to policy |
+| Call `find("X")` | No match | Does not run |
+| Call same-name method with different visibility | No match | Does not run |
+| Call same-name method with different return type | No match for exact type | Does not run |
+| Call target directly bypassing proxy | Signature still matches theoretically | May not run because boundary was bypassed |
+| Internal call `this.find(...)` | Signature may match | Depends on proxy/weaving; must verify |
+| Bridge method or multiple advices present | Depends on selector and engine | Must not produce unintended duplicate audits |
 
-## 11. Lỗi thường gặp khi khớp chữ ký
+## 11. Common Mistakes When Matching Signatures
 
-- **Nhầm `Object` với mọi kiểu trả về:** primitive và `void` cần xử lý riêng; phân biệt exact match với quan hệ assignability.
-- **Dựa vào kiểu của giá trị trả về runtime:** chữ ký mô tả kiểu *khai báo*, không phải giá trị ngẫu nhiên trong một lần chạy.
-- **Bỏ qua thứ tự tham số:** `(String,int)` khác `(int,String)`.
-- **Lẫn primitive với wrapper:** `int` và `Integer` là hai kiểu khai báo khác nhau.
-- **Coi varargs là nhiều tham số tùy ý:** `String...` tương ứng với một tham số mảng `String[]` ở JVM.
-- **Quên generic erasure và bridge methods:** có thể chọn sai hoặc ghi trùng trong các mô hình áp dụng theo bytecode.
-- **Coi package-private là một modifier viết trong source:** nó xuất hiện khi không ghi `public/protected/private`.
-- **Cho rằng public luôn chặn được và private luôn giống nhau giữa mọi engine:** khả năng can thiệp phụ thuộc proxy/weaving và điểm thực thi.
-- **Áp dụng mẫu wildcard mà chưa xác minh cú pháp:** ký hiệu và ý nghĩa phải dựa trên tài liệu của công cụ sử dụng.
-- **Chỉ kiểm thử predicate, bỏ kiểm thử advice thực tế:** matching đúng chưa đủ chứng minh pointcut chạy trên đường gọi thực.
+- **Confusing `Object` with all return types:** Primitives and `void` require separate handling; distinguish exact match from assignability.
+- **Relying on the type of a runtime return value:** A signature describes the *declared* type, not a specific value returned on one run.
+- **Ignoring parameter order:** `(String,int)` differs from `(int,String)`.
+- **Mixing up primitives and wrappers:** `int` and `Integer` are two distinct declared types.
+- **Treating varargs as an arbitrary number of parameters:** `String...` corresponds to one `String[]` array parameter in the JVM.
+- **Forgetting generic erasure and bridge methods:** Can cause mis-selection or duplicate recording in bytecode-based models.
+- **Treating package-private as a written source modifier:** It occurs when `public`/`protected`/`private` are omitted.
+- **Assuming `public` is always interceptable and `private` behaves identically across engines:** Interceptability depends on proxy/weaving and execution point.
+- **Applying wildcard patterns without verifying syntax:** Symbols and semantics must come from the documentation of the tool in use.
+- **Testing only predicates and skipping real advice tests:** Correct matching alone does not prove the pointcut runs along real call paths.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** `public String get(String)` và `public String get(String,int)` có cùng tên. Pointcut yêu cầu chính xác một tham số `String` chọn được phương thức nào?  
-**Đáp án:** Chỉ `get(String)`; số lượng tham số của overload còn lại khác.
+**Question 1.** `public String get(String)` and `public String get(String,int)` share the same name. Which method does a pointcut requiring exactly one `String` parameter select?  
+**Answer:** Only `get(String)`; the other overload has a different parameter count.
 
-**Câu 2.** `public Object get()` luôn trả về đối tượng `String` trong chương trình đang chạy. Quy tắc khớp kiểu trả về khai báo chính xác `String` có chọn `get()` không?  
-**Đáp án:** Không; kiểu trả về khai báo là `Object`.
+**Question 2.** `public Object get()` always returns a `String` object in a running program. Will a rule matching exact declared return type `String` select `get()`?  
+**Answer:** No; the declared return type is `Object`.
 
-**Câu 3.** `private void refresh()` có thể được Reflection tìm thấy bằng `getDeclaredMethods()`. Có đủ kết luận mọi engine proxy có thể chạy advice ở phương thức ấy không?  
-**Đáp án:** Không. Reflection dùng để xem metadata; can thiệp phụ thuộc join point model và kỹ thuật proxy/weaving.
+**Question 3.** `private void refresh()` can be found by Reflection via `getDeclaredMethods()`. Is that enough to conclude every proxy engine can run advice on that method?  
+**Answer:** No. Reflection inspects metadata; interception depends on the join point model and proxy/weaving technique.
 
-**Câu 4.** Khác biệt chính giữa `String... values` và `String[] values` khi đối chiếu signature JVM là gì?  
-**Đáp án:** Cả hai đều có một tham số kiểu `String[]`; có thể dùng thông tin varargs riêng để nhận biết cách khai báo/hành vi gọi.
+**Question 4.** What is the main difference between `String... values` and `String[] values` when comparing JVM signatures?  
+**Answer:** Both have a single parameter of type `String[]`; separate varargs metadata can be used to detect the declaration/call-site behavior.
 
-**Câu 5.** Muốn biết advice chạy đúng phải kiểm tra điều gì ngoài signature?  
-**Đáp án:** Loại join point call/execution, phạm vi proxy/weaving, đường gọi thực, thứ tự advice và số lần kích hoạt.
+**Question 5.** What else must be checked beyond the signature to know advice runs properly?  
+**Answer:** Join point kind (call/execution), proxy/weaving scope, actual call paths, advice ordering, and invocation count.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-Pointcut khớp chữ ký là cách chọn phương thức theo **kiểu trả về, danh sách tham số và mức truy cập**, thường kết hợp thêm tên và kiểu khai báo. Khi viết quy tắc, phải phân biệt **khớp chính xác với khớp theo quan hệ kiểu**, **kiểu khai báo với dữ liệu runtime**, **primitive với wrapper**, **overload với override**, và **signature matching với interception thực tế**. Thiết kế một bảng những phương thức phải/không được chọn, rồi kiểm thử trên đúng cơ chế AOP được sử dụng, sẽ giúp advice áp dụng đúng phạm vi mà vẫn giữ mã nghiệp vụ rõ ràng.
+Signature-matching pointcuts select methods by **return type, parameter list, and visibility**, typically combined with method name and declaring type. When writing rules, distinguish **exact match from type-relationship match**, **declared type from runtime data**, **primitives from wrappers**, **overloading from overriding**, and **signature matching from actual interception**. Designing a table of methods that must/must not be selected, and then testing on the actual AOP mechanism in use, helps advice apply to the right scope while keeping business code clean.

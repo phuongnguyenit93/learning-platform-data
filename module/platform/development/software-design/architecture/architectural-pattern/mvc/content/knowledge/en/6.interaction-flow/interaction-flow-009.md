@@ -1,96 +1,96 @@
-# Tránh vòng lặp cập nhật giữa Model và View
+# Avoiding Update Loops Between Model and View
 
-Trong mô hình **Model–View–Controller (MVC)**, Model quản lý trạng thái và quy tắc của ứng dụng, View trình bày trạng thái đó, còn Controller tiếp nhận tương tác và điều phối thay đổi. Khi người dùng sửa dữ liệu, View gửi ý định thao tác đến Controller; Controller gọi chức năng phù hợp để cập nhật Model; sau khi trạng thái thay đổi, View nhận dữ liệu mới và hiển thị lại.
+In the **Model–View–Controller (MVC)** pattern, the Model manages application state and rules, the View presents that state, and the Controller receives interactions and orchestrates changes. When a user edits data, the View sends the action intent to the Controller; the Controller calls the appropriate operation to update the Model; after state changes, the View receives the new data and re-renders.
 
-Chu trình này là cần thiết. Vấn đề xuất hiện khi một lần cập nhật lại kích hoạt chính đường xử lý đã tạo ra nó. Ví dụ, Model thông báo thay đổi, View cập nhật trường nhập, sự kiện thay đổi của trường lại được xem như thao tác mới của người dùng, Controller ghi ngược giá trị vào Model, rồi Model tiếp tục thông báo. Một thay đổi có thể tạo ra nhiều lần cập nhật lặp, gây tốn tài nguyên, nhấp nháy giao diện, ghi dữ liệu thừa hoặc thậm chí lặp vô hạn.
+This cycle is essential. Problems arise when an update triggers the very processing path that produced it. For instance, the Model notifies of a change, the View updates an input field, the field's change event is treated as a new user edit, the Controller writes the value back to the Model, and the Model notifies again. A single change can trigger multiple repeated updates, wasting resources, flickering the UI, writing redundant data, or even causing an infinite loop.
 
-Bài học này giải thích cách nhận diện vòng lặp cập nhật giữa Model và View, phân biệt sự kiện do người dùng tạo với cập nhật do chương trình thực hiện, và thiết kế luồng một chiều qua Controller để trạng thái luôn nhất quán.
+This lesson explains how to identify update loops between Model and View, distinguish user-initiated events from programmatic updates, and design a unidirectional flow through the Controller so state stays consistent.
 
-## 1. Chu trình cập nhật bình thường trong MVC
+## 1. The Normal Update Cycle in MVC
 
-Một tương tác hợp lệ thường có hai chiều truyền thông tin nhưng một chiều quyết định thay đổi:
+A valid interaction normally has two-way information flow yet one-way change decision:
 
-1. **Model → View:** View nhận trạng thái hiện tại và trình bày nó.
-2. **View → Controller:** View phát sự kiện khi người dùng thực hiện thao tác.
-3. **Controller → Model:** Controller chuyển thao tác thành lệnh hoặc yêu cầu cập nhật.
-4. **Model → View:** Sau khi trạng thái thay đổi, View được thông báo hoặc lấy snapshot mới để hiển thị.
+1. **Model → View:** View receives current state and renders it.
+2. **View → Controller:** View emits an event when the user performs an action.
+3. **Controller → Model:** Controller translates the action into a command or update request.
+4. **Model → View:** After state changes, the View is notified or pulls a new snapshot to render.
 
-Ví dụ, người dùng sửa tên hồ sơ:
+For example, a user edits a profile name:
 
-- View hiển thị tên hiện tại là “An”.
-- Người dùng nhập “An Nguyễn” và gửi thay đổi.
-- Controller tiếp nhận nội dung, kiểm tra dữ liệu đầu vào và gọi use case cập nhật hồ sơ.
-- Model lưu tên mới nếu hợp lệ.
-- View nhận trạng thái mới và hiển thị “An Nguyễn”.
+- View displays current name as "An".
+- User enters "An Nguyễn" and submits the change.
+- Controller receives the input, validates it, and invokes the update profile use case.
+- Model saves the new name if valid.
+- View receives the new state and displays "An Nguyễn".
 
-Luồng này có thể được minh họa như sau:
+This flow can be illustrated as follows:
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant V as View
     participant C as Controller
     participant M as Model
 
-    M-->>V: Trạng thái hiện tại
-    V-->>User: Hiển thị dữ liệu
-    User->>V: Sửa tên và gửi thao tác
+    M-->>V: Current state
+    V-->>User: Display data
+    User->>V: Edit name and submit
     V->>C: UserEdit(name)
     C->>M: updateName(name)
-    M->>M: Kiểm tra và cập nhật trạng thái
-    M-->>V: Thông báo trạng thái mới
-    V-->>User: Hiển thị tên mới
+    M->>M: Check and update state
+    M-->>V: Notify new state
+    V-->>User: Display new name
 ~~~
 
-Sự kiện từ Model quay lại View là bình thường. Điều cần tránh là View coi thao tác render dữ liệu như một tương tác mới của người dùng rồi phát lại cùng lệnh cập nhật.
+Events flowing from Model back to View are normal. What must be avoided is the View treating programmatic data rendering as a fresh user interaction and re-emitting the same update command.
 
-## 2. Vòng lặp cập nhật giữa Model và View là gì?
+## 2. What Is an Update Loop Between Model and View?
 
-Vòng lặp cập nhật (update loop hoặc feedback loop) xảy ra khi một thay đổi ở thành phần này kích hoạt thay đổi ở thành phần kia, rồi thay đổi đó lại kích hoạt ngược trở lại mà không có điều kiện dừng rõ ràng.
+An update loop (or feedback loop) occurs when a change in one component triggers a change in another component, which in turn triggers a change back without a clear stopping condition.
 
-Một chuỗi điển hình:
+A typical sequence:
 
-1. Model thay đổi thuộc tính `name`.
-2. Model phát thông báo cho View.
-3. View gọi `setText(name)` để cập nhật trường nhập.
-4. Listener của trường nhập phát sự kiện thay đổi.
-5. View chuyển sự kiện đó cho Controller như thể người dùng vừa nhập.
-6. Controller gọi lại `model.setName(name)`.
-7. Model phát thông báo lần nữa.
-8. Chu trình lặp lại.
+1. Model changes property `name`.
+2. Model fires a notification to the View.
+3. View calls `setText(name)` to update the input field.
+4. The input field's listener fires a change event.
+5. View forwards that event to the Controller as if the user had just typed it.
+6. Controller calls `model.setName(name)` again.
+7. Model fires a notification again.
+8. The cycle repeats.
 
 ~~~mermaid
 flowchart TD
-    M[Model thay đổi] --> N[Model thông báo]
-    N --> V[View render dữ liệu]
-    V --> E[Listener của View phát sự kiện]
-    E --> C[Controller nhận như thao tác người dùng]
-    C --> U[Controller cập nhật Model]
+    M[Model changes] --> N[Model notifies]
+    N --> V[View renders data]
+    V --> E[View listener fires event]
+    E --> C[Controller treats as user action]
+    C --> U[Controller updates Model]
     U --> M
     style E stroke:#c55,stroke-width:2px
 ~~~
 
-Không phải mọi vòng phản hồi đều vô hạn. Một số framework tự phát sự kiện khi code gọi setter; một số cơ chế binding có thể tự nhận diện thay đổi và ngừng khi giá trị không đổi. Tuy vậy, nếu không hiểu rõ hành vi của framework, ứng dụng có thể gặp cập nhật thừa hoặc vòng lặp khó phát hiện.
+Not every feedback loop is infinite. Some frameworks emit events automatically when code invokes a setter; some binding mechanisms detect equal values and stop when values do not change. Even so, without understanding framework behavior, an application can suffer redundant updates or subtle loops.
 
-## 3. Những nguyên nhân thường gặp
+## 3. Common Causes
 
-### 3.1. Cập nhật giao diện bị xem như thao tác của người dùng
+### 3.1. Programmatic UI Updates Treated as User Actions
 
-Đây là nguyên nhân phổ biến nhất. Nhiều UI toolkit phát thông báo property changed hoặc document changed ngay cả khi giá trị được thay đổi bằng code.
+This is the most common cause. Many UI toolkits emit property-changed or document-changed notifications even when values are updated by code.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Minh họa cách nối listener dễ tạo vòng lặp.
+// Illustrates listener wiring prone to creating a loop.
 model.addNameListener(view::setName);
 view.addNameListener(model::setName);
 ~~~
 
-Hai listener nối trực tiếp với nhau. Nếu `view.setName()` phát sự kiện giống thao tác nhập của người dùng, Model lại nhận một lệnh cập nhật mới.
+Both listeners are wired directly to each other. If `view.setName()` fires an event identical to user input, the Model receives a new update command again.
 
-### 3.2. Model phát thông báo dù giá trị không thay đổi
+### 3.2. Model Notifies Even When Value Has Not Changed
 
-Một setter đơn giản có thể luôn phát sự kiện:
+A naive setter might always emit an event:
 
 ~~~java
 public void setName(String name) {
@@ -99,76 +99,76 @@ public void setName(String name) {
 }
 ~~~
 
-Nếu View render lại đúng giá trị cũ và listener gửi nó về Model, Model tiếp tục phát thông báo. Dù không có thay đổi dữ liệu thực sự, toàn bộ chu trình vẫn chạy nhiều lần.
+If the View re-renders the exact same value and its listener sends it back to the Model, the Model keeps emitting notifications. Even with no actual data change, the full cycle runs repeatedly.
 
-### 3.3. Có nhiều nơi cùng giữ bản sao trạng thái
+### 3.3. Multiple Copies of State Held Across Places
 
-Ứng dụng có thể giữ tên hồ sơ trong Model, Controller, View model, component state và một biến JavaScript riêng. Khi mỗi bản sao có quyền ghi, chúng có thể cập nhật qua lại và ghi đè giá trị của nhau.
+An application may hold the profile name in the Model, Controller, ViewModel, component state, and a separate JavaScript variable. When each copy has write authority, they can update back and forth and overwrite one another.
 
-Ví dụ, Model chuẩn hóa tên thành “An Nguyễn”, View giữ bản nháp “  An Nguyễn  ”, rồi một listener khác lại gửi bản nháp chưa chuẩn hóa về Model. Các bản sao liên tục cố đồng bộ nhưng không thống nhất quy tắc chuyển đổi.
+For example, the Model normalizes the name to "An Nguyễn", the View holds a draft `"  An Nguyễn  "`, and another listener sends the unnormalized draft back to the Model. The copies continuously try to sync without agreeing on transformation rules.
 
-### 3.4. Biến đổi hai chiều không đối xứng
+### 3.4. Asymmetric Two-Way Transformations
 
-Một giá trị được định dạng khi hiển thị và phân tích ngược khi nhập có thể không còn giống ban đầu. Ví dụ:
+A value formatted for display and parsed back on input may not match the original. For instance:
 
-- Model lưu số `1234.50`.
-- View hiển thị `1.234,50` theo locale Việt Nam.
-- Listener phân tích chuỗi theo locale khác, tạo ra `1.2345` hoặc lỗi.
-- Model phát thông báo với giá trị đã thay đổi.
-- View định dạng lại và tiếp tục phát sự kiện.
+- Model stores number `1234.50`.
+- View displays `1.234,50` in Vietnamese locale.
+- Listener parses the string using a different locale, producing `1.2345` or an error.
+- Model emits notification with the altered value.
+- View reformats and keeps firing events.
 
-Định dạng và phân tích dữ liệu cần có quy tắc rõ, không nên tự động coi mọi thay đổi hiển thị là dữ liệu đầu vào mới.
+Formatting and parsing require explicit rules; never automatically treat every display formatting change as new user input.
 
-### 3.5. Listener được đăng ký nhiều lần hoặc không được gỡ bỏ
+### 3.5. Listeners Registered Multiple Times or Never Removed
 
-Khi một màn hình được mở lại, Controller hoặc View có thể đăng ký thêm listener mà không hủy listener cũ. Một thay đổi Model khi đó kích hoạt nhiều callback, mỗi callback lại cập nhật View hoặc Model. Đây có thể không phải vòng lặp vô hạn, nhưng tạo cảm giác cập nhật lặp và làm số lần xử lý tăng dần.
+When a screen reopens, the Controller or View may register an additional listener without removing the old one. A single Model change then triggers multiple callbacks, each updating the View or Model. While not strictly an infinite loop, it creates duplicate updates and escalates processing counts.
 
-### 3.6. Cập nhật bất đồng bộ đến sai thứ tự
+### 3.6. Asynchronous Updates Arriving Out of Order
 
-Một request lưu dữ liệu có thể hoàn tất sau một request mới hơn. Nếu phản hồi cũ ghi đè trạng thái mới trên View, người dùng thấy dữ liệu quay ngược. Nếu View tự gửi thay đổi bù lại, ứng dụng có thể tạo thêm các cập nhật không cần thiết.
+An older save request may complete after a newer request. If the older response overwrites newer state on the View, users see data jump backward. If the View automatically sends a compensating change back, the application generates further unnecessary updates.
 
-Với thao tác bất đồng bộ, cần kiểm soát phiên bản, thứ tự hoặc danh tính request để chỉ áp dụng kết quả còn phù hợp.
+For async operations, control versions, sequence numbers, or request identifiers so only still-relevant responses are applied.
 
-## 4. Phân biệt sự kiện người dùng và cập nhật do chương trình
+## 4. Distinguishing User Events from Programmatic Updates
 
-Đây là nguyên tắc quan trọng nhất để tránh vòng lặp.
+This is the single most important principle for avoiding loops.
 
-| Loại thay đổi | Ví dụ | Cách xử lý |
+| Change Type | Example | How to Handle |
 |---|---|---|
-| Sự kiện do người dùng | Người dùng gõ vào ô tên, chọn ngày, nhấn nút lưu | View phát sự kiện hoặc command đến Controller |
-| Cập nhật do render | Controller hoặc Model yêu cầu View hiển thị tên mới | View cập nhật giao diện, không phát lại command người dùng |
-| Cập nhật nội bộ của Model | Model chuẩn hóa dữ liệu, tính trạng thái dẫn xuất | Model phát thông báo thay đổi sau khi trạng thái thực sự đổi |
-| Phản hồi bất đồng bộ | Server trả về kết quả lưu hồ sơ | Controller kiểm tra phản hồi còn phù hợp rồi cập nhật Model/View |
+| User-initiated event | User types in name box, picks date, clicks Save | View emits event or command to Controller |
+| Render-driven update | Controller or Model asks View to display new name | View updates UI without re-emitting user command |
+| Internal Model update | Model normalizes data, computes derived state | Model notifies of change only after state actually changes |
+| Async response | Server returns profile save result | Controller verifies response is still current, then updates Model/View |
 
-Không nên dùng một callback chung cho mọi thay đổi nếu ứng dụng cần phân biệt nguồn gốc sự kiện. Tên và hợp đồng callback nên thể hiện ý nghĩa, ví dụ `onUserEditedName` thay vì `onNameChanged` nếu callback chỉ dành cho thao tác người dùng.
+Avoid using one generic callback for all changes if the app needs to distinguish event origins. Callback names and contracts should reflect intent, such as `onUserEditedName` instead of `onNameChanged` when the callback applies only to user actions.
 
-## 5. Thiết kế luồng một chiều qua Controller
+## 5. Designing Unidirectional Flow Through the Controller
 
-Một cách tổ chức dễ hiểu là để Controller kết nối View với Model:
+A clear organization lets the Controller bridge the View and the Model:
 
-- View gửi sự kiện có ý nghĩa về thao tác người dùng.
-- Controller nhận sự kiện và gọi lệnh nghiệp vụ.
-- Model thay đổi trạng thái và phát thông báo hoặc trả snapshot mới.
-- View chỉ render snapshot.
+- View emits meaningful events representing user actions.
+- Controller receives events and invokes business commands.
+- Model mutates state and emits notifications or returns a new snapshot.
+- View only renders the snapshot.
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] -->|Thao tác| V[View]
+    U[User] -->|Action| V[View]
     V -->|User event / command| C[Controller]
-    C -->|Gọi use case| M[Model]
+    C -->|Invoke use case| M[Model]
     M -->|State change / snapshot| C
     C -->|Render data| V
 ~~~
 
-Trong một số biến thể MVC, Model phát thông báo trực tiếp cho các View đang quan sát. Cách đó vẫn có thể hợp lệ nếu View chỉ cập nhật cách trình bày và không phát lại sự kiện người dùng. Với ứng dụng cần kiểm soát chặt luồng, Controller có thể làm trung gian nhận thông báo rồi yêu cầu View render.
+In some MVC variants, the Model notifies observing Views directly. That remains valid provided Views only update presentation and never re-emit user events. When strict flow control is needed, the Controller can act as intermediary receiving notifications and instructing the View to render.
 
-Điều quan trọng là Model không cần biết View cụ thể, còn View không được tự ý thay đổi Model khi chỉ đang hiển thị dữ liệu.
+Crucially, the Model does not need to know specific Views, and the View must never modify the Model merely while displaying data.
 
-## 6. Ví dụ Java: ngăn cập nhật do render phát ngược về Model
+## 6. Java Example: Preventing Render Updates from Firing Back to Model
 
-Giả sử một màn hình chỉnh sửa tên hồ sơ sử dụng một ô nhập. Ví dụ dưới đây là mã minh họa theo phong cách Java UI; API listener cụ thể tùy framework.
+Suppose a profile name editing screen uses a text input. The example below is illustrative Java UI-style code; exact listener APIs depend on the framework.
 
-### 6.1. Model chỉ thông báo khi trạng thái thực sự đổi
+### 6.1. Model Notifies Only When State Actually Changes
 
 ~~~java
 public record ProfileSnapshot(String displayName) {}
@@ -211,11 +211,11 @@ public class ProfileModel {
 }
 ~~~
 
-Model chuẩn hóa tên và so sánh với trạng thái hiện tại trước khi phát thông báo. Nếu giá trị không đổi, không có lý do để phát một sự kiện cập nhật mới.
+The Model normalizes the name and compares it with current state before emitting a notification. If the value did not change, there is no reason to emit a new update event.
 
-Trong ứng dụng thực tế, cần quản lý việc đăng ký và hủy listener theo vòng đời màn hình. Nếu Model được truy cập từ nhiều thread, danh sách listener và cách phát thông báo cũng cần cơ chế đồng bộ phù hợp.
+In real applications, manage listener registration and removal according to screen lifecycle. If the Model is accessed from multiple threads, the listener list and notification dispatch also require proper synchronization.
 
-### 6.2. View tách render khỏi sự kiện nhập của người dùng
+### 6.2. View Separates Rendering from User Input Events
 
 ~~~java
 public class ProfileView {
@@ -226,7 +226,7 @@ public class ProfileView {
         this.userEditHandler = handler;
     }
 
-    // Được gọi khi Model/Controller yêu cầu hiển thị snapshot.
+    // Called when Model/Controller asks to render a snapshot.
     public void render(ProfileSnapshot state) {
         rendering = true;
         try {
@@ -236,7 +236,7 @@ public class ProfileView {
         }
     }
 
-    // Được nối với listener của trường nhập.
+    // Attached to the input field's listener.
     private void handleTextChanged(String value) {
         if (rendering) {
             return;
@@ -247,11 +247,11 @@ public class ProfileView {
 }
 ~~~
 
-Khi View cập nhật trường nhập do render, cờ `rendering` ngăn listener phát lại một sự kiện người dùng. Cờ phải được đặt lại trong `finally` để không bị giữ ở trạng thái sai nếu thao tác cập nhật giao diện phát sinh lỗi.
+When the View updates the input field during rendering, the `rendering` flag prevents the listener from re-emitting a user event. The flag must be reset in a `finally` block so it never remains stuck in the wrong state if a UI update throws an error.
 
-Đây là kỹ thuật bảo vệ tại View, không phải cách thay thế cho thiết kế luồng một chiều. Một số framework cung cấp API cập nhật giá trị mà không phát sự kiện người dùng, hoặc phân biệt rõ event do code và event do người dùng; nên ưu tiên cơ chế chính thức của framework khi có.
+This is a defensive guard at the View, not a substitute for unidirectional flow design. Some frameworks provide APIs to set values without firing user events, or explicitly distinguish programmatic events from user events; prefer the framework's built-in mechanism whenever available.
 
-### 6.3. Controller nối các thành phần
+### 6.3. Controller Connects the Components
 
 ~~~java
 public class ProfileController {
@@ -288,13 +288,13 @@ public class ProfileController {
 }
 ~~~
 
-Controller là nơi kết nối sự kiện người dùng với lệnh cập nhật Model. Model thông báo snapshot mới; View render snapshot và không gửi ngược một sự kiện nhập giả. Phương thức `stop()` hủy subscription khi màn hình đóng; `start()` tránh đăng ký lặp nếu được gọi nhiều lần.
+The Controller bridges user events to Model update commands. The Model publishes a new snapshot; the View renders the snapshot without sending back a spurious input event. `stop()` cancels the subscription when the screen closes; `start()` prevents duplicate registration if called multiple times.
 
-## 7. Không phát thông báo khi trạng thái không đổi
+## 7. Do Not Notify When State Is Unchanged
 
-Kiểm tra thay đổi thực sự là một lớp bảo vệ hữu ích. Nếu Model phát sự kiện sau mọi lần gọi setter, các cập nhật lặp sẽ lan rộng.
+Checking for real state change is a useful safeguard. If the Model fires an event on every setter call, redundant updates cascade.
 
-Ví dụ:
+Example:
 
 ~~~java
 public void setQuantity(int newQuantity) {
@@ -307,87 +307,87 @@ public void setQuantity(int newQuantity) {
 }
 ~~~
 
-Với kiểu dữ liệu phức tạp, so sánh cần dựa trên ý nghĩa nghiệp vụ. Ví dụ, hai giá trị tiền có thể có cùng giá trị số nhưng scale khác nhau; nếu chính sách coi chúng tương đương, nên dùng phép so sánh phù hợp thay vì dựa vào cách biểu diễn thô. Không nên phát thông báo chỉ vì một object mới được tạo nếu nội dung của nó không đổi.
+For complex types, equality checks should rely on business meaning. For instance, two monetary values might share the same numeric amount with different scales; if policy treats them as equivalent, use an appropriate semantic comparison rather than raw representation. Never notify merely because a new object instance was constructed if its content did not change.
 
-Kiểm tra bằng nhau không giải quyết được mọi vòng lặp. Nếu mỗi lần render tạo ra giá trị khác nhau do thời gian, định dạng, số ngẫu nhiên hoặc chuẩn hóa không ổn định, chu trình vẫn có thể tiếp diễn. Cần bảo đảm hàm chuyển đổi có kết quả ổn định và có chủ sở hữu rõ.
+Equality checks alone do not solve every loop. If each render produces a slightly different value due to timestamps, formatting, random numbers, or unstable normalization, the cycle can continue. Ensure transformation functions are deterministic with clear ownership.
 
-## 8. Cẩn trọng với binding hai chiều
+## 8. Be Careful with Two-Way Binding
 
-Một số framework cung cấp cơ chế two-way binding để tự đồng bộ thuộc tính Model và View. Cơ chế này tiện lợi cho biểu mẫu đơn giản, nhưng cần hiểu rõ khi nào binding ghi dữ liệu và khi nào nó phát sự kiện.
+Some frameworks offer two-way binding to automatically sync Model and View properties. This is convenient for simple forms, yet requires understanding exactly when binding writes data and when it emits events.
 
-Ví dụ khái quát:
+Conceptual illustration:
 
 ~~~text
 Model.name  <---- two-way binding ---->  TextField.text
 ~~~
 
-Nếu cả hai phía cùng áp dụng formatter, validator hoặc setter có tác dụng phụ, thay đổi ở một phía có thể kích hoạt thay đổi ngược ở phía kia.
+If both sides apply formatters, validators, or setters with side effects, a change on one side can trigger a reverse change on the other.
 
-Hãy áp dụng các nguyên tắc sau:
+Apply these principles:
 
-- Chỉ dùng binding hai chiều cho giá trị đơn giản có quy tắc chuyển đổi rõ ràng.
-- Tách giá trị đang nhập (draft) khỏi giá trị nghiệp vụ đã được xác nhận nếu dữ liệu cần validation hoặc lưu có điều kiện.
-- Dùng converter/parser có xử lý lỗi và locale nhất quán.
-- Kiểm tra giá trị trước khi ghi ngược để tránh cập nhật không đổi.
-- Tránh đặt tác dụng phụ như lưu cơ sở dữ liệu hoặc phát lệnh nghiệp vụ trong setter được binding gọi tự động.
-- Khi framework hỗ trợ, phân biệt cập nhật từ code với thao tác người dùng hoặc dùng cơ chế suspend/unbind trong lúc render.
+- Use two-way binding only for simple values with clear conversion rules.
+- Separate work-in-progress input (draft) from confirmed business values when data requires validation or conditional persistence.
+- Use converters/parsers with consistent error handling and locale rules.
+- Check equality before writing back to avoid no-op updates.
+- Avoid placing side effects like database saves or business commands inside setters called automatically by binding.
+- When supported by the framework, distinguish programmatic updates from user actions or suspend/unbind during render.
 
-Với nghiệp vụ phức tạp, luồng một chiều qua Controller thường dễ theo dõi hơn việc để binding tự động quyết định lúc nào Model được thay đổi.
+For complex business logic, unidirectional flow through the Controller is usually easier to trace than letting automatic binding decide when the Model changes.
 
-## 9. Phân biệt trạng thái bản nháp và trạng thái đã lưu
+## 9. Separating Draft State and Committed State
 
-Không phải mọi ký tự người dùng gõ đều cần ghi ngay vào Model nghiệp vụ. Một biểu mẫu có thể có trạng thái bản nháp riêng:
+Not every keystroke a user types belongs immediately in the business Model. A form can maintain its own draft state:
 
-- **Draft state:** nội dung người dùng đang chỉnh sửa, có thể chưa hợp lệ hoặc chưa hoàn tất.
-- **Committed state:** trạng thái đã được kiểm tra và chấp nhận bởi use case.
+- **Draft state:** content the user is actively editing, possibly incomplete or invalid.
+- **Committed state:** state validated and accepted by the use case.
 
-Ví dụ, khi người dùng nhập số lượng, View có thể giữ chuỗi `"12x"` trong lúc nhập. Chuỗi đó chưa phải số lượng hợp lệ để ghi vào Model. Khi người dùng gửi biểu mẫu, Controller chuyển chuỗi thành kiểu số, kiểm tra định dạng rồi gọi use case. Model kiểm tra tiếp quy tắc nghiệp vụ như số lượng có sẵn.
+For example, while typing a quantity, the View may temporarily hold `"12x"`. That string is not yet a valid quantity to write into the Model. When the user submits the form, the Controller parses the string into a number, checks formatting, and invokes the use case. The Model then enforces business rules such as available stock.
 
-Việc tách draft và committed state tránh cho Model liên tục nhận các giá trị tạm thời, không hợp lệ, đồng thời giảm nguy cơ binding hai chiều tạo vòng lặp.
+Separating draft and committed state spares the Model from continuously receiving transient, invalid inputs while reducing the chance of two-way binding creating loops.
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng nhập] --> D[Draft state trong View]
+    U[User types] --> D[Draft state in View]
     D -->|Submit| C[Controller]
-    C --> V[Kiểm tra định dạng]
-    V -->|Không hợp lệ| E[Trả lỗi cho View]
-    V -->|Hợp lệ| M[Model / Use case]
-    M --> R[Kiểm tra quy tắc và cập nhật]
+    C --> V[Validate format]
+    V -->|Invalid| E[Return errors to View]
+    V -->|Valid| M[Model / Use case]
+    M --> R[Check rules and update]
     R --> S[Committed state]
-    S --> W[View render snapshot]
+    S --> W[View renders snapshot]
 ~~~
 
-## 10. Cập nhật bất đồng bộ và thứ tự phản hồi
+## 10. Asynchronous Updates and Response Ordering
 
-Trong ứng dụng web, người dùng có thể sửa dữ liệu nhiều lần trước khi request trước hoàn tất. Ví dụ:
+In web applications, users may edit data multiple times before an earlier request finishes. For example:
 
-1. Người dùng đổi địa chỉ thành A và gửi request thứ nhất.
-2. Người dùng đổi địa chỉ thành B và gửi request thứ hai.
-3. Request thứ hai hoàn tất trước và hiển thị B.
-4. Request thứ nhất hoàn tất sau và ghi đè A lên giao diện.
+1. User changes address to A and sends request 1.
+2. User changes address to B and sends request 2.
+3. Request 2 finishes first and displays B.
+4. Request 1 finishes later and overwrites the UI with A.
 
-Đây là vấn đề thứ tự cập nhật, có thể tạo cảm giác View và Model liên tục đổi qua lại. Cách xử lý gồm:
+This is an update ordering issue that can make the View and Model appear to flip back and forth. Mitigations include:
 
-- Gắn version hoặc request identifier cho mỗi lần gửi.
-- Chỉ áp dụng phản hồi nếu nó còn tương ứng với phiên bản mới nhất.
-- Dùng optimistic concurrency hoặc version field khi nhiều thao tác có thể ghi cùng một bản ghi.
-- Hủy request cũ nếu thao tác và nền tảng cho phép.
-- Phân biệt trạng thái đang lưu, đã lưu và lưu thất bại.
+- Attaching a version or request identifier to each submission.
+- Applying responses only if they still correspond to the latest version.
+- Using optimistic concurrency or a version field when multiple operations can write the same record.
+- Canceling superseded requests if the operation and platform allow.
+- Clearly distinguishing saving, saved, and save-failed states.
 
-Không nên dùng debounce hoặc delay như biện pháp duy nhất để bảo vệ tính đúng đắn. Debounce có thể giảm số request khi người dùng nhập liên tục, nhưng không đảm bảo phản hồi luôn về đúng thứ tự.
+Do not rely on debounce or delay as the sole correctness mechanism. Debouncing reduces request volume during rapid typing, but does not guarantee responses arrive in order.
 
-## 11. Quản lý vòng đời listener và subscription
+## 11. Managing Listener and Subscription Lifecycles
 
-Một listener được đăng ký là một liên kết cần được quản lý. Khi View hoặc Controller không còn sử dụng, cần gỡ listener để tránh callback cũ tiếp tục chạy.
+A registered listener is a link that must be managed. When a View or Controller is disposed, remove listeners so stale callbacks do not keep firing.
 
-Các dấu hiệu cần kiểm tra:
+Warning signs to check for:
 
-- Mở một màn hình nhiều lần làm số lần callback tăng theo mỗi lần mở.
-- Model vẫn giữ tham chiếu đến View đã đóng.
-- Một thay đổi duy nhất làm nhiều View cũ cùng render.
-- Callback cũ ghi đè dữ liệu của màn hình hiện tại.
+- Opening a screen multiple times increases callback counts on each open.
+- The Model retains references to closed Views.
+- A single change triggers multiple stale Views to re-render.
+- Stale callbacks overwrite data on the active screen.
 
-Một subscription có thể trả về handle để hủy:
+A subscription can return a handle for cancellation:
 
 ~~~java
 public interface Subscription extends AutoCloseable {
@@ -396,23 +396,23 @@ public interface Subscription extends AutoCloseable {
 }
 ~~~
 
-Controller giữ handle và gọi `close()` khi màn hình kết thúc. Cách triển khai cụ thể phụ thuộc framework, nhưng nguyên tắc là mỗi listener phải có vòng đời rõ ràng.
+The Controller holds the handle and calls `close()` when the screen ends. Specific implementation details depend on the framework, yet the rule holds: every listener must have an explicit lifecycle.
 
-## 12. Kiểm thử để phát hiện vòng lặp cập nhật
+## 12. Testing to Detect Update Loops
 
-Kiểm thử không chỉ xác minh giá trị cuối cùng. Cần kiểm tra số lần cập nhật và số lần thông báo để phát hiện chu trình thừa.
+Tests should check more than the final value. Verify update counts and notification counts to catch redundant cycles.
 
-Các tình huống nên kiểm tra:
+Scenarios to test:
 
-1. Khi Model thay đổi một lần, View nhận một lần render phù hợp.
-2. Khi View render bằng code, Controller không nhận một sự kiện nhập giả.
-3. Khi người dùng sửa giá trị, Controller gửi đúng một lệnh cập nhật.
-4. Khi Model nhận lại giá trị tương đương, không phát thông báo mới.
-5. Khi mở và đóng màn hình nhiều lần, listener cũ không còn hoạt động.
-6. Khi hai request hoàn tất sai thứ tự, phản hồi cũ không ghi đè trạng thái mới.
-7. Khi validation thất bại, draft state vẫn có thể hiển thị để người dùng sửa mà không ghi dữ liệu sai vào Model.
+1. When the Model changes once, the View receives one corresponding render.
+2. When the View renders programmatically, the Controller receives no spurious input event.
+3. When the user edits a value, the Controller dispatches exactly one update command.
+4. When the Model receives an equivalent value again, no new notification is emitted.
+5. Opening and closing a screen repeatedly leaves no stale listeners active.
+6. When two async requests complete out of order, the older response does not overwrite newer state.
+7. When validation fails, draft state remains displayable for correction without writing bad data into the Model.
 
-Ví dụ kiểm tra số lần thông báo:
+Example checking notification count:
 
 ~~~java
 AtomicInteger notifications = new AtomicInteger();
@@ -421,49 +421,49 @@ model.addListener(snapshot -> notifications.incrementAndGet());
 model.rename("An Nguyễn");
 assertEquals(1, notifications.get());
 
-// Gán lại cùng giá trị không tạo thông báo mới.
+// Assigning the same value again produces no new notification.
 model.rename("An Nguyễn");
 assertEquals(1, notifications.get());
 ~~~
 
-Trong test giao diện, có thể đếm số lần handler do người dùng gọi được kích hoạt trong lúc render. Kết quả mong đợi là render chương trình không phát lệnh cập nhật ngược.
+In UI tests, count how many times user-input handlers fire during programmatic rendering. The expectation is that programmatic rendering never triggers reverse update commands.
 
-## 13. Những cách xử lý dễ gây vấn đề
+## 13. Approaches That Often Cause Problems
 
-### Chỉ thêm một cờ boolean ở Controller
+### Adding Only a Boolean Flag in the Controller
 
-Cờ `updating` có thể ngăn callback lặp trong một số trường hợp, nhưng nếu có nhiều luồng hoặc nhiều thuộc tính cùng cập nhật, cờ dùng chung có thể chặn nhầm sự kiện hợp lệ. Nếu dùng cờ, cần giới hạn phạm vi, bảo đảm reset bằng `finally` và hiểu rõ thread thực thi.
+An `updating` flag can block feedback callbacks in simple cases, yet with multiple threads or multiple properties updating together, a shared flag can suppress valid events. If using a flag, narrow its scope, guarantee reset via `finally`, and understand execution threads.
 
-### Dùng delay để chờ vòng lặp tự dừng
+### Using Delays to Wait for Loops to Stop
 
-Thêm `sleep`, timer hoặc debounce không sửa được nguyên nhân về nguồn sự kiện và quyền sở hữu trạng thái. Nó có thể chỉ làm vòng lặp chậm hơn hoặc che giấu race condition.
+Adding `sleep`, timers, or debounces does not fix the root cause regarding event origin and state ownership. It merely slows the loop down or hides race conditions.
 
-### Ghi Model trong mọi callback thay đổi giao diện
+### Writing to the Model in Every UI Change Callback
 
-Không phải mọi thay đổi của thuộc tính UI đều là ý định nghiệp vụ. Cập nhật do render, thay đổi focus, định dạng hoặc khôi phục giá trị có thể phát callback. Hãy phát command rõ ràng từ thao tác người dùng.
+Not every UI property change represents business intent. Programmatic renders, focus changes, formatting, or value restorations can all trigger callbacks. Emit explicit commands only from user actions.
 
-### Để View và Model gọi setter của nhau trực tiếp
+### Letting View and Model Call Each Other's Setters Directly
 
-Hai chiều liên kết trực tiếp làm luồng khó quan sát và khó kiểm soát. Hãy để Controller hoặc cơ chế binding có quy tắc rõ làm trung gian.
+Direct bidirectional coupling makes flow hard to observe and control. Use the Controller or a well-governed binding mechanism as the intermediary.
 
-### Phát thông báo trong lúc Model còn ở trạng thái chưa hoàn chỉnh
+### Emitting Notifications While the Model Is in an Incomplete State
 
-Nếu một use case cập nhật nhiều thuộc tính, phát thông báo sau từng setter có thể khiến View render các trạng thái trung gian. Có thể gom thay đổi thành một thao tác hoặc phát snapshot sau khi cập nhật hoàn tất.
+If a use case updates multiple properties, notifying after each setter causes the View to render inconsistent intermediate states. Batch changes into one operation or publish a snapshot after the update finishes.
 
-## 14. Checklist review luồng cập nhật Model–View
+## 14. Checklist for Reviewing Model–View Update Flows
 
-- [ ] Model là nguồn sự thật cho trạng thái nghiệp vụ đã được xác nhận.
-- [ ] View phân biệt sự kiện người dùng với cập nhật do render.
-- [ ] Controller tiếp nhận command và điều phối thay đổi Model.
-- [ ] View không ghi Model chỉ vì đang hiển thị snapshot mới.
-- [ ] Model chỉ phát thông báo khi trạng thái thực sự thay đổi.
-- [ ] Các phép chuyển đổi hai chiều có quy tắc parse/format ổn định.
-- [ ] Draft state được tách khỏi committed state khi biểu mẫu cần validation.
-- [ ] Listener được đăng ký một lần và gỡ bỏ đúng vòng đời.
-- [ ] Phản hồi bất đồng bộ cũ không ghi đè trạng thái mới.
-- [ ] Các cập nhật liên quan có thể được gom thành một lần thông báo nhất quán.
-- [ ] Kiểm thử xác minh cả giá trị cuối và số lần callback/render.
+- [ ] Model is the source of truth for confirmed business state.
+- [ ] View distinguishes user events from render-driven updates.
+- [ ] Controller receives commands and orchestrates Model mutations.
+- [ ] View never mutates the Model merely because it is rendering a new snapshot.
+- [ ] Model emits notifications only when state genuinely changes.
+- [ ] Two-way conversions use deterministic parse/format rules.
+- [ ] Draft state is separated from committed state when forms need validation.
+- [ ] Listeners are registered once and removed according to lifecycle.
+- [ ] Stale async responses cannot overwrite newer state.
+- [ ] Related updates are grouped into a single consistent notification.
+- [ ] Tests verify both final values and callback/render counts.
 
-## Kết luận
+## Conclusion
 
-Vòng lặp cập nhật giữa Model và View xuất hiện khi một thay đổi được phản hồi bằng một cập nhật ngược không cần thiết, thường do sự kiện render bị hiểu nhầm là thao tác người dùng, setter luôn phát thông báo hoặc nhiều nơi cùng giữ quyền ghi trạng thái. Hãy giữ Model làm nguồn sự thật, để View phát sự kiện người dùng đến Controller, chỉ render dữ liệu từ Model và thông báo khi trạng thái thực sự thay đổi. Khi cần binding hai chiều, hãy kiểm soát nguồn sự kiện, tách dữ liệu bản nháp khỏi dữ liệu đã xác nhận và quản lý vòng đời listener. Những ranh giới rõ ràng giúp giao diện cập nhật ổn định, tránh ghi thừa và giữ luồng tương tác MVC dễ kiểm thử.
+Update loops between Model and View arise when a change triggers an unnecessary reverse update—commonly because render events are mistaken for user input, setters always notify, or multiple layers hold write authority over state. Keep the Model as the source of truth, have Views emit user events to the Controller, render only Model data, and notify only when state genuinely changes. When two-way binding is needed, control event origins, separate draft inputs from committed data, and manage listener lifecycles. Clear boundaries keep UI updates stable, prevent redundant writes, and keep MVC interaction flows testable.

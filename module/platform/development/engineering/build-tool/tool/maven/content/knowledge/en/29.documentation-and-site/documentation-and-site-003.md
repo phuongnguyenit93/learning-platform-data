@@ -1,41 +1,41 @@
-# Cấu hình tên, điều hướng và nội dung trang dự án với Maven Site Plugin
+# Configuring Project Name, Navigation, and Page Content with Maven Site Plugin
 
-## 1. Tổng quan: website tài liệu là một sản phẩm của Maven
+## 1. Overview: A Documentation Website Is a Maven Product
 
-Một project Maven có thể xuất bản **website tài liệu** bên cạnh JAR/WAR và test reports. Site không được viết như một file HTML đơn lẻ rồi bỏ vào `target/`: Apache Maven Site Plugin tổ chức việc sinh site từ **metadata của POM**, **site descriptor** và **nội dung nguồn** do Apache Maven Doxia chuyển thành HTML.
+A Maven project can publish a **documentation website** alongside its JAR/WAR and test reports. A site is not written as a standalone HTML file dropped into `target/`: Apache Maven Site Plugin orchestrates site generation from **POM metadata**, the **site descriptor**, and **source content** converted into HTML by Apache Maven Doxia.
 
-Ba nhóm nguồn chính:
+Three primary source groups:
 
-1. **`pom.xml`:** tên và mô tả project (`name`, `description`, `url`), thông tin tổ chức/developer/SCM/license khi có, cấu hình Site Plugin và reporting plugins.
-2. **`src/site/site.xml`:** tên site, giao diện/skin, banner, breadcrumbs, links và menu trỏ đến các trang HTML.
-3. **`src/site/markdown/`**, `apt/`, `fml/`, `xdoc/` và `resources/`: văn bản hướng dẫn, FAQ, hình ảnh/CSS, các tệp tĩnh.
+1. **`pom.xml`:** project name and description (`name`, `description`, `url`), organization/developer/SCM/license info when present, and Site Plugin and reporting plugin configurations.
+2. **`src/site/site.xml`:** site name, theme/skin, banners, breadcrumbs, links, and menus pointing to HTML pages.
+3. **`src/site/markdown/`**, `apt/`, `fml/`, `xdoc/`, and `resources/`: authored guides, FAQs, images/CSS, and static files.
 
-Mục tiêu học là cấu hình tên, điều hướng và nội dung **khớp nhau**. Ví dụ một menu ghi “Hướng dẫn chạy” nhưng `href="usage.html"` thì phải có một trang `usage.html` được sinh từ nguồn tương ứng, thường là `src/site/markdown/usage.md`.
+The learning goal is to configure names, navigation, and content so they **match**. For example, if a menu says "Usage Guide" with `href="usage.html"`, there must be a `usage.html` page generated from its corresponding source, typically `src/site/markdown/usage.md`.
 
-**Phạm vi:** bài dùng Maven 3.9.x, Java 17 và một phiên bản được pin của Maven Site Plugin (`3.22.0`) để minh họa. Giao diện/theme và chính xác tên report HTML có thể khác khi thay plugin/skin versions; đừng áp dụng mù quáng các ví dụ Site Plugin 2.x với schema DECORATION đời cũ.
+**Scope:** this lesson uses Maven 3.9.x, Java 17, and a pinned version of Maven Site Plugin (`3.22.0`) for illustration. Theme/appearance and exact report HTML filenames may vary when changing plugin/skin versions; do not blindly apply Site Plugin 2.x examples with the legacy DECORATION schema.
 
-## 2. Ba lớp cấu hình khác nhau
+## 2. Three Different Configuration Layers
 
-| Nguồn | Chức năng | Ví dụ |
+| Source | Function | Example |
 | --- | --- | --- |
-| POM `<name>` | Project display name, thường là site title mặc định. | `Greeting Service - Demo` |
-| POM `<description>` | Project metadata, được hiển thị ở các báo cáo tương ứng. | `Website Maven cho Java 17` |
-| POM `<url>` | Địa chỉ web công khai dự kiến cho project. | `https://example.org/greeting/` |
-| POM `groupId:artifactId:version` | Tọa độ artifact Maven, **không phải nhãn menu**. | `org.example.docs:greeting-site:1.0.0` |
-| `site.xml` attribute `site@name` | Site title tùy chỉnh, có thể khác POM name. | `Tài liệu Greeting Service` |
-| `site.xml` `body/menu/item` | Nhãn và đường dẫn điều hướng. | `Hướng dẫn chạy → usage.html` |
-| `site.xml` `links/breadcrumbs` | Liên kết chung và phân cấp điều hướng. | Home → Greeting |
-| `site.xml` `skin` | Template/CSS/theme render trang. | Maven Fluido Skin |
-| `src/site/markdown/*.md` | Nội dung tài liệu tự viết. | `index.md`, `usage.md` |
-| `src/site/resources/*` | Logo, hình ảnh, CSS/static assets. | `images/greeting.svg` |
-| POM `reporting/plugins` | Báo cáo sinh tự động từ Maven project. | Summary, dependency info |
-| `target/site` | HTML/asset output **được tạo**, không phải source. | `index.html` |
+| POM `<name>` | Project display name, often the default site title. | `Greeting Service - Demo` |
+| POM `<description>` | Project metadata, shown in corresponding reports. | `Maven website for Java 17` |
+| POM `<url>` | Intended public web address for the project. | `https://example.org/greeting/` |
+| POM `groupId:artifactId:version` | Maven artifact coordinates, **not a menu label**. | `org.example.docs:greeting-site:1.0.0` |
+| `site.xml` attribute `site@name` | Custom site title, may differ from POM name. | `Greeting Service Documentation` |
+| `site.xml` `body/menu/item` | Navigation label and path. | `Usage Guide → usage.html` |
+| `site.xml` `links/breadcrumbs` | General links and navigation hierarchy. | Home → Greeting |
+| `site.xml` `skin` | Page rendering template/CSS/theme. | Maven Fluido Skin |
+| `src/site/markdown/*.md` | Authored documentation content. | `index.md`, `usage.md` |
+| `src/site/resources/*` | Logos, images, CSS/static assets. | `images/greeting.svg` |
+| POM `reporting/plugins` | Reports auto-generated from the Maven project. | Summary, dependency info |
+| `target/site` | **Generated** HTML/asset output, not source. | `index.html` |
 
-**Không nhầm:** đổi `<name>` không đổi `artifactId`; đổi `site@name` không đổi tên file Markdown; đổi `item@name` không đổi `href`; `project.url` không mặc định là nơi Maven deploy site.
+**Do not confuse:** changing `<name>` does not change `artifactId`; changing `site@name` does not change Markdown filenames; changing `item@name` does not change `href`; `project.url` is not by default where Maven deploys the site.
 
-## 3. Cấu trúc một project có tài liệu và mã Java
+## 3. Structure of a Project with Documentation and Java Code
 
-Project thực hành có đầy đủ POM, Java source, site descriptor và bốn trang Markdown:
+The hands-on project has a complete POM, Java source, site descriptor, and four Markdown pages:
 
 ~~~text
 greeting-site/
@@ -53,7 +53,7 @@ greeting-site/
             └── images/greeting.svg
 ~~~
 
-Sau khi chạy `mvn site`, kết quả quan trọng thường là:
+After running `mvn site`, typical key outputs are:
 
 ~~~text
 target/site/
@@ -63,10 +63,10 @@ target/site/
 ├── faq.html
 ├── images/greeting.svg
 ├── css/
-└── ... các assets và reports khác ...
+└── ... other assets and reports ...
 ~~~
 
-**Luồng xử lý:**
+**Processing flow:**
 
 ~~~text
 pom.xml metadata + reporting
@@ -81,11 +81,11 @@ src/site/resources/** (static assets)
       target/site/*.html
 ~~~
 
-Không sửa trực tiếp `target/site/index.html` rồi mong thay đổi giữ nguyên: `target/` là build output, sẽ bị làm mới trong những lần build/clean tiếp theo. Muốn cập nhật nội dung, sửa đúng file dưới `src/site/` và build lại.
+Do not edit `target/site/index.html` directly expecting changes to persist: `target/` is build output and will be overwritten on subsequent builds/cleans. To update content, edit the appropriate file under `src/site/` and rebuild.
 
-## 4. POM đầy đủ: tên project, Site Plugin và reporting
+## 4. Complete POM: Project Name, Site Plugin, and Reporting
 
-Tệp `greeting-site/pom.xml`:
+File `greeting-site/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -100,7 +100,7 @@ Tệp `greeting-site/pom.xml`:
     <packaging>jar</packaging>
 
     <name>Greeting Service - Demo</name>
-    <description>Website tai lieu Maven cho ung dung Java 17.</description>
+    <description>Maven documentation website for a Java 17 application.</description>
     <url>https://example.org/greeting/</url>
 
     <organization>
@@ -151,24 +151,24 @@ Tệp `greeting-site/pom.xml`:
 </project>
 ~~~
 
-POM này là **tệp hoàn chỉnh**, không phụ thuộc parent corporate hoặc BOM ngoài ví dụ. Namespace `org.example.docs` là giả định, không đại diện artifact đã có trên Maven Central. URL `https://example.org/greeting/` là một ví dụ thuộc miền dành cho tài liệu, **không phải website đã triển khai**; website local vẫn build được dù URL đó không phục vụ nội dung.
+This POM is a **complete file**, independent of any external corporate parent or BOM. The namespace `org.example.docs` is fictional and does not represent an artifact on Maven Central. The URL `https://example.org/greeting/` is a documentation-reserved example domain, **not a deployed website**; the local website builds fine even if that URL serves no content.
 
-Ý nghĩa:
+Meaning:
 
-- `groupId/artifactId/version` là danh tính Maven artifact. `<name>` là metadata, không tác động GAV.
-- `<description>` và `<organization>` phục vụ thông tin dự án và những reports phù hợp, không thay phần nội dung Markdown tự viết.
-- `maven.compiler.release=17` yêu cầu toolchain JDK tương thích, không tự cài JDK.
-- `maven-site-plugin:3.22.0` được pin version trong `build/plugins` để site generation không vô tình đổi phiên bản plugin.
-- `maven-project-info-reports-plugin:3.9.0` thuộc **`reporting/plugins`** để sinh report content.
-- `reportSets` chọn ba reports tiêu biểu thay vì cố tạo mọi report có thể có.
-- `project.reporting.outputEncoding=UTF-8` giúp đầu ra text giữ chữ Unicode khi plugin hỗ trợ.
-- Chưa có `distributionManagement.site`, nên không có remote deployment setup.
+- `groupId/artifactId/version` is the Maven artifact identity. `<name>` is metadata and does not affect GAV.
+- `<description>` and `<organization>` populate project info and relevant reports, without replacing authored Markdown content.
+- `maven.compiler.release=17` requires a compatible JDK toolchain; it does not install a JDK.
+- `maven-site-plugin:3.22.0` has its version pinned in `build/plugins` so site generation does not unexpectedly change plugin versions.
+- `maven-project-info-reports-plugin:3.9.0` belongs in **`reporting/plugins`** to generate report content.
+- `reportSets` chooses three representative reports instead of trying to generate every possible report.
+- `project.reporting.outputEncoding=UTF-8` keeps text output preserving Unicode characters when supported by plugins.
+- There is no `distributionManagement.site`, so no remote deployment is configured.
 
-Với Maven, `reporting` và `build/plugins` **không đồng nghĩa**: reporting plugins sinh nội dung báo cáo của site, trong khi build plugin configurations điều khiển các goals/lifecycles của Maven.
+In Maven, `reporting` and `build/plugins` **are not synonymous**: reporting plugins generate site report content, whereas build plugin configurations govern Maven goals/lifecycles.
 
-## 5. Site descriptor: file src/site/site.xml đầy đủ
+## 5. Site Descriptor: Complete `src/site/site.xml` File
 
-Tệp `greeting-site/src/site/site.xml`:
+File `greeting-site/src/site/site.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -176,7 +176,7 @@ Tệp `greeting-site/src/site/site.xml`:
       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
       xsi:schemaLocation="http://maven.apache.org/SITE/2.1.0
         https://maven.apache.org/xsd/site-2.1.0.xsd"
-      name="Tài liệu Greeting Service">
+      name="Greeting Service Documentation">
 
     <bannerLeft href="index.html">
         <image src="images/greeting.svg" alt="Greeting Service"/>
@@ -202,13 +202,13 @@ Tệp `greeting-site/src/site/site.xml`:
             <item name="Java 17" href="https://docs.oracle.com/en/java/javase/17/"/>
         </links>
 
-        <menu name="Bắt đầu">
-            <item name="Tổng quan" href="index.html"/>
-            <item name="Hướng dẫn chạy" href="usage.html"/>
+        <menu name="Getting Started">
+            <item name="Overview" href="index.html"/>
+            <item name="Usage Guide" href="usage.html"/>
         </menu>
 
-        <menu name="Tham khảo">
-            <item name="Kiến trúc" href="architecture.html"/>
+        <menu name="Reference">
+            <item name="Architecture" href="architecture.html"/>
             <item name="FAQ" href="faq.html"/>
         </menu>
 
@@ -217,154 +217,154 @@ Tệp `greeting-site/src/site/site.xml`:
 </site>
 ~~~
 
-Đây là **site descriptor hoàn chỉnh** cho ví dụ. Schema dùng site descriptor v2 của Maven Site Plugin; không nên trộn mẫu `DECORATION` legacy vào cùng XML mà chưa đọc migration guide.
+This is the **complete site descriptor** for the example. The schema uses Maven Site Plugin's site descriptor v2; do not mix legacy `DECORATION` examples into the same XML without reading the migration guide.
 
-### site@name và project.name
+### `site@name` and `project.name`
 
-`site@name="Tài liệu Greeting Service"` **override title website** dù POM `<name>Greeting Service - Demo</name>`. Nếu bỏ attribute `name` trong descriptor, plugin có thể dùng giá trị `project.name` làm site title mặc định.
+`site@name="Greeting Service Documentation"` **overrides the website title** even though POM `<name>Greeting Service - Demo</name>`. If you omit the `name` attribute in the descriptor, the plugin can use `project.name` as the default site title.
 
-**Không phải hai file POM bị mâu thuẫn:** project name và website title phục vụ những lớp hiển thị khác nhau. Còn `artifactId=greeting-site` không đổi.
+**The two files are not conflicting:** project name and website title serve different display layers. Meanwhile, `artifactId=greeting-site` remains unchanged.
 
-### bannerLeft và skin
+### `bannerLeft` and `skin`
 
-`bannerLeft/image@src` trỏ tới **đường dẫn tài nguyên trong output site**, `images/greeting.svg`, không phải `src/site/resources/images/greeting.svg`. `skin` quyết định bộ template/CSS. Maven Fluido Skin là skin được Maven cung cấp trong hệ sinh thái Apache; ví dụ pin `2.1.0` cho consistency.
+`bannerLeft/image@src` points to the **resource path in the output site**, `images/greeting.svg`, not `src/site/resources/images/greeting.svg`. `skin` determines the template/CSS bundle. Maven Fluido Skin is provided by Maven in the Apache ecosystem; the example pins `2.1.0` for consistency.
 
-### links, breadcrumbs, menu
+### `links`, `breadcrumbs`, `menu`
 
-`links` tạo thanh link chung; `breadcrumbs` là đường dẫn phân cấp; `menu` chứa các navigation item. **Đổi nhãn** `item@name` không đổi URL; `href` phải khớp trang HTML sinh ra.
+`links` creates a general link bar; `breadcrumbs` provides the hierarchical trail; `menu` contains navigation items. **Changing the label** `item@name` does not change the URL; `href` must match the generated HTML page.
 
-### report menu
+### Report Menu
 
-`<menu ref="reports"/>` không chứa link thủ công; Maven tạo nó theo các reports được sinh. Khi không có reports thích hợp hoặc build report fail, đừng trông chờ menu có nội dung như dự kiến.
+`<menu ref="reports"/>` contains no manual links; Maven populates it based on generated reports. When no suitable reports exist or report building fails, do not expect the menu to contain expected items.
 
-## 6. File Markdown trang chủ: index.md
+## 6. Homepage Markdown File: `index.md`
 
-Tệp `greeting-site/src/site/markdown/index.md`:
+File `greeting-site/src/site/markdown/index.md`:
 
 ~~~markdown
 # Greeting Service
 
-Chào mừng đến website tài liệu của **Greeting Service**.
+Welcome to the **Greeting Service** documentation website.
 
-Project minh họa một chương trình Java 17 được quản lý bằng Maven
-và một website sinh bằng Maven Site Plugin.
+This project demonstrates a Java 17 program managed with Maven
+and a website generated with Maven Site Plugin.
 
-## Bắt đầu
+## Getting Started
 
-Đọc [Hướng dẫn chạy](usage.html) để biên dịch và chạy Java.
+Read the [Usage Guide](usage.html) to compile and run Java.
 
-## Tài liệu
+## Documentation
 
-- [Kiến trúc](architecture.html)
+- [Architecture](architecture.html)
 - [FAQ](faq.html)
 - [Apache Maven](https://maven.apache.org/)
 
-## Maven artifact
+## Maven Artifact
 
-Tọa độ của ví dụ: org.example.docs:greeting-site:1.0.0.
+Example coordinates: org.example.docs:greeting-site:1.0.0.
 ~~~
 
-`src/site/markdown/index.md` sẽ tạo `target/site/index.html`. Tiêu đề H1 trong content là tiêu đề trang, **không đồng nghĩa với `site@name`**. Trang có thể dùng một H1 “Greeting Service”, trong khi browser title chứa “Tài liệu Greeting Service” cùng tên trang theo renderer/skin.
+`src/site/markdown/index.md` generates `target/site/index.html`. The H1 heading in the content is the page title, **not synonymous with `site@name`**. The page can have an H1 "Greeting Service", while the browser title contains "Greeting Service Documentation" along with the page title depending on the renderer/skin.
 
-Dòng version `1.0.0` ở trang chủ là văn bản **static** trong ví dụ. Nếu bump version trong POM, Maven **không tự tìm và thay mọi chuỗi 1.0.0** của Markdown. Muốn nội dung dynamic, cần cơ chế filtering/template phù hợp.
+The version line `1.0.0` on the homepage is **static** text in the example. If you bump the version in the POM, Maven **does not automatically find and replace every `1.0.0` string** in Markdown. For dynamic content, an appropriate filtering/templating mechanism is required.
 
-Các links nội bộ viết `usage.html`, `architecture.html`, `faq.html` vì người dùng duyệt **generated HTML**, không duyệt `src/site/markdown/*.md` của repository.
+Internal links are written as `usage.html`, `architecture.html`, and `faq.html` because users browse the **generated HTML**, not the repository's `src/site/markdown/*.md`.
 
-## 7. File hướng dẫn: usage.md
+## 7. Guide File: `usage.md`
 
-Tệp `greeting-site/src/site/markdown/usage.md`:
+File `greeting-site/src/site/markdown/usage.md`:
 
 ~~~markdown
-# Hướng dẫn chạy
+# Usage Guide
 
-Ứng dụng sử dụng **JDK 17+** và Maven 3.9.x.
+The application uses **JDK 17+** and Maven 3.9.x.
 
-## Biên dịch
+## Compilation
 
-Tại thư mục có pom.xml, thực thi lệnh
+In the directory containing pom.xml, execute
 `mvn -B -ntp clean verify`.
 
-## Chạy chương trình
+## Running the Program
 
-Sau khi Maven compile thành công, thực thi lệnh
+After Maven compiles successfully, execute
 `java -cp target/classes org.example.docs.Main`.
 
-Chương trình in: **Greeting site demo ready**.
+The program prints: **Greeting site demo ready**.
 
-## Xem website tài liệu
+## Viewing the Documentation Website
 
-Thực thi `mvn -B -ntp site`, rồi mở `target/site/index.html`.
+Execute `mvn -B -ntp site`, then open `target/site/index.html`.
 
-Trở lại [Trang chủ](index.html) hoặc đọc [Kiến trúc](architecture.html).
+Return to [Home](index.html) or read [Architecture](architecture.html).
 ~~~
 
-Các ``...`` bên trong đoạn ví dụ sẽ được thay thành backticks khi tạo Markdown hoàn chỉnh cho bài Knowledge; đây là cú pháp inline code hợp lệ trong `usage.md` và Doxia render thành code spans. Để tránh nhầm với source tệp đang hiển thị, hãy **chép đúng nội dung bên trong khung Markdown**; không chép dấu `~~~markdown` ở bên ngoài.
+The ``...`` inside the example snippet will be replaced with backticks when creating the final Markdown for the Knowledge lesson; this is valid inline code syntax in `usage.md` and Doxia renders it as code spans. To avoid confusion with the displayed source file, **copy the exact content inside the Markdown block**; do not copy the outer `~~~markdown` fences.
 
-Lệnh `mvn clean verify` dành cho Java build/test, còn `mvn site` tạo docs. Hai workflows bổ sung nhau.
+The `mvn clean verify` command is for Java build/test, while `mvn site` builds documentation. The two workflows complement each other.
 
-## 8. File kiến trúc: architecture.md
+## 8. Architecture File: `architecture.md`
 
-Tệp `greeting-site/src/site/markdown/architecture.md`:
+File `greeting-site/src/site/markdown/architecture.md`:
 
 ~~~markdown
-# Kiến trúc
+# Architecture
 
-Project có hai sản phẩm: Java JAR và website tài liệu.
+The project has two outputs: a Java JAR and a documentation website.
 
-## Cấu trúc trách nhiệm
+## Responsibility Structure
 
 - **pom.xml**: Maven GAV, Java release, plugins, project metadata.
-- **Main.java**: chương trình Java đơn giản.
+- **Main.java**: simple Java program.
 - **site.xml**: site title, skin, links, breadcrumbs, menus.
-- **src/site/markdown/**: nội dung trang tự viết.
-- **src/site/resources/**: assets tĩnh của website.
-- **target/site/**: kết quả HTML và reports do Maven sinh.
+- **src/site/markdown/**: authored page content.
+- **src/site/resources/**: static website assets.
+- **target/site/**: HTML and reports generated by Maven.
 
-## Luồng xây tài liệu
+## Documentation Build Flow
 
-1. Maven nạp POM và site descriptor.
-2. Doxia parse các file Markdown.
-3. Skin render HTML với menu và giao diện chung.
-4. Reporting plugins bổ sung reports theo POM configuration.
+1. Maven loads the POM and site descriptor.
+2. Doxia parses the Markdown files.
+3. The skin renders HTML with menus and shared layout.
+4. Reporting plugins add reports per POM configuration.
 
-Đọc [Hướng dẫn chạy](usage.html) hoặc trở lại [Trang chủ](index.html).
+Read the [Usage Guide](usage.html) or return to [Home](index.html).
 ~~~
 
-Một trang kiến trúc thực tế có thể chứa sơ đồ, constraints, quyết định thiết kế, API dependency graph và liên kết tới source. Không ghi credentials, private configuration hoặc bí mật công ty trong một site có thể được publish công khai.
+A real architecture page may include diagrams, constraints, design decisions, API dependency graphs, and links to source code. Do not write credentials, private configurations, or company secrets into a site that may be published publicly.
 
-## 9. File FAQ: faq.md
+## 9. FAQ File: `faq.md`
 
-Tệp `greeting-site/src/site/markdown/faq.md`:
+File `greeting-site/src/site/markdown/faq.md`:
 
 ~~~markdown
 # FAQ
 
-## Có cần chạy Maven Site để biên dịch Java?
+## Do I need to run Maven Site to compile Java?
 
-Không. Dùng `mvn clean verify` hoặc phase phù hợp để build Java.
+No. Use `mvn clean verify` or the appropriate phase to build Java.
 
-## Vì sao menu hiện nhưng bấm link không mở?
+## Why does the menu appear but clicking a link fails to open?
 
-Kiểm `href` trong site.xml có khớp file HTML được sinh
-trong `target/site` hay không.
+Check whether `href` in site.xml matches the generated HTML file
+in `target/site`.
 
-## Đổi project.name có đổi artifactId không?
+## Does changing project.name change artifactId?
 
-Không. Tên project là metadata, artifactId là tọa độ Maven.
+No. The project name is metadata; artifactId is a Maven coordinate.
 
-## Xem website local trước khi publish được không?
+## Can I preview the website locally before publishing?
 
-Có. Chạy `mvn site`, rồi mở `target/site/index.html`.
-Đối với multi-module, dùng `site:stage` khi cần kiểm link giữa modules.
+Yes. Run `mvn site`, then open `target/site/index.html`.
+For multi-module projects, use `site:stage` when checking cross-module links.
 
-[Trang chủ](index.html)
+[Home](index.html)
 ~~~
 
-FAQ có thể dùng FML (`src/site/fml/faq.fml`) nếu đội muốn định dạng hỏi-đáp riêng của Doxia, nhưng Markdown đủ cho demo. **Không tạo cả hai file Markdown FAQ và FML FAQ nếu chúng cùng sinh `faq.html`**, vì các output có thể collision/ghi đè.
+FAQs can use FML (`src/site/fml/faq.fml`) if a team wants Doxia's dedicated Q&A format, though Markdown suffices for the demo. **Do not create both a Markdown FAQ and an FML FAQ if both generate `faq.html`**, as the outputs may collide/overwrite each other.
 
-## 10. Logo SVG và static resources
+## 10. SVG Logo and Static Resources
 
-Tệp `greeting-site/src/site/resources/images/greeting.svg`:
+File `greeting-site/src/site/resources/images/greeting.svg`:
 
 ~~~xml
 <svg xmlns="http://www.w3.org/2000/svg"
@@ -377,15 +377,15 @@ Tệp `greeting-site/src/site/resources/images/greeting.svg`:
 </svg>
 ~~~
 
-Maven Site Plugin sẽ copy tệp static resource đến `target/site/images/greeting.svg`. Trong `site.xml`, banner trỏ đến `images/greeting.svg` là **đường dẫn trong generated website**.
+Maven Site Plugin copies the static resource file to `target/site/images/greeting.svg`. In `site.xml`, the banner points to `images/greeting.svg`, which is the **path in the generated website**.
 
-Bạn cũng có thể dùng `src/site/resources/css/site.css` cho custom style theo tài liệu Maven Site Plugin. Cẩn thận với skin CSS selectors và nguy cơ làm giảm khả năng truy cập. Trong demo, chưa cần custom CSS; pin skin version để giảm khác biệt giữa các build.
+You can also use `src/site/resources/css/site.css` for custom styles per Maven Site Plugin documentation. Be cautious with skin CSS selectors and the risk of degrading accessibility. In the demo, custom CSS is unnecessary; pin the skin version to reduce differences across builds.
 
-Logo trong ví dụ là hình vector tự tạo bằng SVG markup, không tải từ Internet. Nếu dùng logo công ty thật, kiểm quyền thương hiệu và bảo đảm file logo được copy lên hosting; không trỏ tới file tuyệt đối trên máy phát triển.
+The logo in the example is a self-created vector graphic using SVG markup, not downloaded from the Internet. If using a real company logo, verify brand permissions and ensure the logo file is copied to hosting; do not point to an absolute path on a developer's machine.
 
-## 11. Java source để kiểm Maven build độc lập
+## 11. Java Source for Independent Maven Build Verification
 
-Tệp `greeting-site/src/main/java/org/example/docs/Main.java`:
+File `greeting-site/src/main/java/org/example/docs/Main.java`:
 
 ~~~java
 package org.example.docs;
@@ -400,32 +400,32 @@ public final class Main {
 }
 ~~~
 
-Đây là chương trình Java 17 đầy đủ và không dùng thư viện ngoài JDK. Chạy:
+This is a complete Java 17 program with no libraries outside the JDK. Run:
 
 ~~~bash
 mvn -B -ntp clean verify
 java -cp target/classes org.example.docs.Main
 ~~~
 
-**Stdout chính xác của riêng lệnh Java:**
+**Exact stdout of the Java command alone:**
 
 ~~~text
 Greeting site demo ready
 ~~~
 
-Maven build có log riêng; không trình bày một dòng output Java ở trên như toàn bộ stdout của `mvn clean verify`.
+The Maven build has its own log; do not present that single Java output line as the entire stdout of `mvn clean verify`.
 
-Chương trình không có Java `Main-Class` được ghi vào JAR manifest, nên **không** dùng `java -jar target/greeting-site-1.0.0.jar` như một phép thử tương đương. `java -cp target/classes` gọi trực tiếp fully qualified `Main`.
+The program has no Java `Main-Class` written into the JAR manifest, so do **not** use `java -jar target/greeting-site-1.0.0.jar` as an equivalent test. `java -cp target/classes` invokes the fully qualified `Main` directly.
 
-## 12. Tạo website và xác minh các file kết quả
+## 12. Generating the Website and Verifying Output Files
 
-Tại project root:
+At the project root:
 
 ~~~bash
 mvn -B -ntp site
 ~~~
 
-Khi Site Plugin/reporting/skin dependencies resolve thành công, những file chính sẽ xuất hiện:
+When Site Plugin/reporting/skin dependencies resolve successfully, these key files appear:
 
 ~~~text
 target/site/index.html
@@ -435,39 +435,39 @@ target/site/faq.html
 target/site/images/greeting.svg
 ~~~
 
-Một số báo cáo có thể xuất thêm trang HTML như `summary.html`, `dependency-info.html`, `plugins.html` theo reporting plugin/version. Output còn có CSS, images và JS assets của skin. Danh sách trên chỉ mô tả các kết quả trọng tâm.
+Some reports may output additional HTML pages such as `summary.html`, `dependency-info.html`, and `plugins.html` depending on the reporting plugin/version. The output also includes skin CSS, images, and JS assets. The list above only describes key results.
 
-Để kiểm cả code và documentation:
+To verify both code and documentation:
 
 ~~~bash
 mvn -B -ntp clean verify
 mvn -B -ntp site
 ~~~
 
-**Phân biệt lifecycle:** `mvn site` tạo website; không được coi nó là bước thay cho `mvn verify`. `mvn package` cũng không mặc định tạo đầy đủ tài liệu site.
+**Distinguish lifecycles:** `mvn site` generates the website; do not treat it as a replacement for `mvn verify`. `mvn package` also does not generate full site documentation by default.
 
-Mở `target/site/index.html` trong browser và bấm từng menu item. Với các trang tĩnh đơn module, local preview thường đủ xem navigation. Nếu `file://` khiến asset loading bị hạn chế, có thể dùng một local HTTP server được phép để preview. Multi-module cần kiểm layout đã stage, vì các thư mục `target/site` riêng không giống deployed tree.
+Open `target/site/index.html` in a browser and click each menu item. For single-module static pages, local preview is usually enough to inspect navigation. If `file://` restricts asset loading, use a permitted local HTTP server to preview. Multi-module projects require checking the staged layout, because individual `target/site` folders do not match the deployed tree.
 
-## 13. Bản đồ href của ví dụ
+## 13. Example `href` Map
 
-| Nút/nhãn | `href` | Đích cần tồn tại |
+| Button/label | `href` | Target that must exist |
 | --- | --- | --- |
 | Banner image | `images/greeting.svg` | `target/site/images/greeting.svg` |
 | Breadcrumb `Greeting Service` | `index.html` | `target/site/index.html` |
-| Menu “Tổng quan” | `index.html` | `target/site/index.html` |
-| Menu “Hướng dẫn chạy” | `usage.html` | `target/site/usage.html` |
-| Menu “Kiến trúc” | `architecture.html` | `target/site/architecture.html` |
-| Menu “FAQ” | `faq.html` | `target/site/faq.html` |
-| Menu `ref="reports"` | do plugin tạo | report HTML thực sự được sinh |
-| Thanh “Apache Maven” | `https://maven.apache.org/` | website bên ngoài |
+| Menu "Overview" | `index.html` | `target/site/index.html` |
+| Menu "Usage Guide" | `usage.html` | `target/site/usage.html` |
+| Menu "Architecture" | `architecture.html` | `target/site/architecture.html` |
+| Menu "FAQ" | `faq.html` | `target/site/faq.html` |
+| Menu `ref="reports"` | generated by plugin | actual generated report HTML |
+| Bar "Apache Maven" | `https://maven.apache.org/` | external website |
 
-Đổi `item name="FAQ"` thành `item name="Trợ giúp"` **không bắt buộc rename `faq.md`**. Chỉ đổi nhãn hiển thị.
+Changing `item name="FAQ"` to `item name="Help"` **does not require renaming `faq.md`**. It only changes the display label.
 
-Ngược lại, rename source `usage.md` thành `how-to.md` dẫn tới output `how-to.html`, thì menu/hyperlinks vẫn trỏ `usage.html` sẽ hỏng nếu không cập nhật hoặc tạo redirect. Đây là một dạng **tương thích URL tài liệu** cần review giống đường dẫn API.
+Conversely, renaming source `usage.md` to `how-to.md` leads to output `how-to.html`, so menus/hyperlinks still pointing to `usage.html` will break unless updated or redirected. This is a form of **documentation URL compatibility** that should be reviewed like API paths.
 
-## 14. Links, breadcrumbs, menus và preset reports
+## 14. Links, Breadcrumbs, Menus, and Preset Reports
 
-Bốn thành phần có vị trí và ý nghĩa khác nhau:
+Four components with distinct positions and purposes:
 
 ~~~xml
 <body>
@@ -480,23 +480,23 @@ Bốn thành phần có vị trí và ý nghĩa khác nhau:
         <item name="Apache Maven" href="https://maven.apache.org/"/>
     </links>
 
-    <menu name="Bắt đầu">
-        <item name="Tổng quan" href="index.html"/>
-        <item name="Hướng dẫn" href="usage.html"/>
+    <menu name="Getting Started">
+        <item name="Overview" href="index.html"/>
+        <item name="Guide" href="usage.html"/>
     </menu>
 
     <menu ref="reports"/>
 </body>
 ~~~
 
-Đây là **mảnh nằm trong `site.xml`**, không phải XML độc lập. Với skin hỗ trợ:
+This is a **snippet inside `site.xml`**, not standalone XML. With a supporting skin:
 
-- `breadcrumbs` hiển thị vị trí phân cấp của project/site.
-- `links` hiển thị liên kết chung, thường gần banner.
-- `menu` chứa nhóm navigation, thường sidebar hoặc topbar theo skin config.
-- `menu ref="reports"` tạo menu theo reports đã được tạo.
+- `breadcrumbs` shows the project/site hierarchy position.
+- `links` shows general links, typically near the banner.
+- `menu` contains navigation groups, typically sidebar or topbar depending on skin config.
+- `menu ref="reports"` generates a menu for reports that were produced.
 
-Một số preset menu refs:
+Some preset menu refs:
 
 ~~~xml
 <menu ref="reports"/>
@@ -504,15 +504,15 @@ Một số preset menu refs:
 <menu ref="modules"/>
 ~~~
 
-`reports` liên kết reporting output; `parent` liên kết parent site; `modules` dành cho child module site links khi thích hợp. Các cú pháp menu cũ kiểu `${reports}`/`${modules}`/`${parent}` được tài liệu Site Plugin đánh dấu deprecated; ưu tiên `ref` cho sites mới.
+`reports` links to reporting output; `parent` links to the parent site; `modules` is for child module site links when applicable. Legacy menu syntaxes like `${reports}`/`${modules}`/`${parent}` are marked deprecated in Site Plugin docs; prefer `ref` for new sites.
 
-**Cẩn trọng:** `<menu ref="modules"/>` không khai báo Maven reactor modules. `<modules><module>...</module></modules>` trong POM mới làm việc đó.
+**Be careful:** `<menu ref="modules"/>` does not declare Maven reactor modules. `<modules><module>...</module></modules>` in the POM does that.
 
-## 15. Reporting: vì sao phải cấu hình trong POM?
+## 15. Reporting: Why Must It Be Configured in the POM?
 
-Maven Project Info Reports Plugin có các goals như project summary, dependencies, dependency-info, licenses, SCM, plugins, modules. Chúng đọc Maven project metadata/dependency model và sinh báo cáo HTML.
+Maven Project Info Reports Plugin has goals such as project summary, dependencies, dependency-info, licenses, SCM, plugins, and modules. They read the Maven project metadata/dependency model and generate HTML reports.
 
-Ví dụ plugin trong `<reporting>`:
+Example plugin in `<reporting>`:
 
 ~~~xml
 <reporting>
@@ -536,47 +536,47 @@ Ví dụ plugin trong `<reporting>`:
 </reporting>
 ~~~
 
-Mảnh này giống phần reporting của POM mẫu:
+This snippet matches the reporting section of the sample POM:
 
-- `summary` là báo cáo tổng quan về project metadata.
-- `dependency-info` gợi ý cấu hình dependency coordinates cho consumers.
-- `plugins` cho thấy Maven build plugins được dùng.
+- `summary` is the overview report of project metadata.
+- `dependency-info` provides dependency coordinate snippets for consumers.
+- `plugins` shows the Maven build plugins used.
 
-Đưa các report links vào navigation bằng `<menu ref="reports"/>`. **Chỉ thêm menu không khiến mọi report mục tiêu tự tồn tại**: phải có reporting plugin, goal được chọn, plugin chạy thành công và output HTML.
+Bring report links into navigation with `<menu ref="reports"/>`. **Adding the menu alone does not make every target report exist**: you must have the reporting plugin, selected goals, successful plugin execution, and HTML output.
 
-Nếu menu “Project Reports” thiếu, kiểm effective POM của module, plugin version, reportSets và Maven Site logs; không tự điền `href="summary.html"` cho một file chưa được sinh.
+If the "Project Reports" menu is missing, inspect the module's effective POM, plugin version, `reportSets`, and Maven Site logs; do not manually enter `href="summary.html"` for a file that has not been generated.
 
-## 16. Chọn Markdown, APT, FML hay XDoc?
+## 16. Choosing Markdown, APT, FML, or XDoc?
 
-Maven Doxia có thể đọc nhiều ngôn ngữ markup; các thư mục source thường dùng:
+Maven Doxia can read multiple markup languages; common source directories:
 
-| Source | Mục đích | Output |
+| Source | Purpose | Output |
 | --- | --- | --- |
-| `src/site/markdown/usage.md` | Tài liệu hướng dẫn hiện đại. | `usage.html` |
-| `src/site/apt/legacy.apt` | Tài liệu Almost Plain Text cũ. | `legacy.html` |
-| `src/site/fml/general.fml` | FAQ dạng FML. | `general.html` |
-| `src/site/xdoc/reference.xml` | Tài liệu XDoc/XML. | `reference.html` |
-| `src/site/resources/images/diagram.png` | Asset tĩnh không qua markup conversion. | `images/diagram.png` |
+| `src/site/markdown/usage.md` | Modern guide documentation. | `usage.html` |
+| `src/site/apt/legacy.apt` | Legacy Almost Plain Text documentation. | `legacy.html` |
+| `src/site/fml/general.fml` | FML-formatted FAQ. | `general.html` |
+| `src/site/xdoc/reference.xml` | XDoc/XML documentation. | `reference.html` |
+| `src/site/resources/images/diagram.png` | Static asset bypassing markup conversion. | `images/diagram.png` |
 
-Markdown được hỗ trợ trong các Maven Site Plugin thế hệ mới (từ 3.3 theo tài liệu). Nhưng parser **không tự tương đương mọi extension của GitHub-Flavored Markdown**, MDX/JSX hoặc Mermaid: hãy đối chiếu với Doxia/plugin version và thêm extension có hỗ trợ khi cần.
+Markdown is supported in modern Maven Site Plugin generations (since 3.3 per documentation). However, the parser **is not automatically equivalent to every GitHub-Flavored Markdown extension**, MDX/JSX, or Mermaid: verify against your Doxia/plugin version and add supported extensions when needed.
 
-Nếu hai tệp nguồn khác format nhưng sinh **cùng tên HTML đích**, có thể xảy ra va chạm. Vì vậy không đồng thời tạo `markdown/faq.md` và `fml/faq.fml` nếu cả hai được ánh xạ tới `faq.html`.
+If two source files in different formats produce the **same target HTML filename**, a collision can occur. Therefore, do not create both `markdown/faq.md` and `fml/faq.fml` if both map to `faq.html`.
 
-Nguồn Markdown và media cần được version control; HTML cuối trong `target/site` có thể được lưu như CI artifact, không phải source of truth.
+Markdown sources and media should be in version control; the final HTML in `target/site` can be saved as a CI artifact, not as the source of truth.
 
-## 17. site.xml không phải sitemap.xml hoặc web server config
+## 17. `site.xml` Is Not `sitemap.xml` or a Web Server Config
 
-Ba thứ này đều có chữ “site” nhưng không cùng vai trò:
+These three all involve "site" or "map" concepts but do not share roles:
 
-- `src/site/site.xml`: **Maven Site Descriptor**, nơi cấu hình site title, menu, links, breadcrumbs và skin.
-- `sitemap.xml`: sơ đồ URL cho máy tìm kiếm/crawler nếu project phát hành theo tiêu chuẩn đó.
-- Nginx/Apache HTTP Server config: cấu hình phục vụ website trên môi trường triển khai, **ngoài phạm vi trực tiếp của Site Plugin**.
+- `src/site/site.xml`: **Maven Site Descriptor**, where site title, menus, links, breadcrumbs, and skin are configured.
+- `sitemap.xml`: URL map for search engines/crawlers if the project publishes according to that standard.
+- Nginx/Apache HTTP Server config: configuration for serving the website in a deployment environment, **outside the direct scope of Site Plugin**.
 
-`mvn site` không cần chạy một server web để xuất HTML local. Nó cũng không tự sinh sitemap.xml theo mọi plugin version mặc định. Nếu nhóm cần sitemap/SEO, cấu hình plugin hoặc deployment pipeline phù hợp sau khi xác định nhu cầu, không đặt nhầm XML sitemap vào đường dẫn `src/site/site.xml`.
+`mvn site` does not need to run a web server to output local HTML. Nor does it automatically generate `sitemap.xml` by default across all plugin versions. If a team needs a sitemap/SEO, configure an appropriate plugin or deployment pipeline after determining requirements; do not mistakenly place an XML sitemap at `src/site/site.xml`.
 
-## 18. Skin, banner và tùy chỉnh giao diện
+## 18. Skin, Banner, and Appearance Customization
 
-`skin` là một artifact template/CSS/resources. Ví dụ:
+A `skin` is a template/CSS/resources artifact. Example:
 
 ~~~xml
 <skin>
@@ -586,9 +586,9 @@ Ba thứ này đều có chữ “site” nhưng không cùng vai trò:
 </skin>
 ~~~
 
-Pin skin version giúp giảm thay đổi bất ngờ của site output. Nếu không khai báo skin, Maven Site Plugin có default skin, nhưng giao diện/version cụ thể phụ thuộc plugin và môi trường.
+Pinning the skin version helps reduce unexpected changes in site output. If no skin is declared, Maven Site Plugin uses a default skin, though its exact appearance/version depends on the plugin and environment.
 
-Một số skin như Fluido có custom settings:
+Some skins like Fluido have custom settings:
 
 ~~~xml
 <custom>
@@ -599,34 +599,34 @@ Một số skin như Fluido có custom settings:
 </custom>
 ~~~
 
-Đây là **mảnh tùy chọn** trong site descriptor, không thuộc full demo site.xml. Skin khác có thể không hiểu các properties này; vì vậy cần xem tài liệu skin được chọn và kiểm browser output. Các URL trong banner và img src phải đúng relative paths/HTTPS remote URLs thật.
+This is an **optional snippet** in the site descriptor, not part of the full demo `site.xml`. Other skins may not understand these properties; therefore, check the documentation for the chosen skin and inspect browser output. URLs in banners and `img src` must be valid relative paths or real HTTPS remote URLs.
 
-Khi muốn đổi một màu hoặc font, hãy dùng `src/site/resources/css/site.css` hoặc cấu hình skin hỗ trợ; không edit `target/site/css/*` trực tiếp vì output sẽ bị tạo lại.
+When you want to change a color or font, use `src/site/resources/css/site.css` or supported skin settings; do not edit `target/site/css/*` directly because the output will be regenerated.
 
-## 19. Tên website và project version hiển thị
+## 19. Website Name and Displayed Project Version
 
-Descriptor có:
+The descriptor has:
 
 ~~~xml
 <publishDate position="right"/>
 <version position="left"/>
 ~~~
 
-`publishDate` và `version` cho phép hiển thị thông tin ngày và project version theo renderer/skin. Đây là **metadata hiển thị**, không phải release tag hoặc chứng chỉ artifact đã publish.
+`publishDate` and `version` allow displaying date and project version information per the renderer/skin. These are **display metadata**, not a release tag or certificate of a published artifact.
 
-Nếu muốn ẩn ngày build nhằm giảm output thay đổi, các docs mô tả:
+If you want to hide the build date to reduce output churn, the docs describe:
 
 ~~~xml
 <publishDate position="none"/>
 ~~~
 
-Tùy mục tiêu, chọn hiển thị hoặc ẩn, rồi kiểm với skin thực tế. Nếu website cần đảm bảo provenance, ghi source SHA/build ID ở release records; chỉ hiển thị `version=1.0.0` không chứng minh files được tạo từ commit nào.
+Depending on your goal, choose to display or hide it, then verify with the actual skin. If the website needs to guarantee provenance, record the source SHA/build ID in release records; merely displaying `version=1.0.0` does not prove which commit generated the files.
 
-**Độc lập:** Maven artifact version thay đổi từ `1.0.0` sang `1.1.0` có thể làm phần version ở site header thay đổi, nhưng Markdown tự viết chứa literal “1.0.0” sẽ không tự đổi trừ khi bạn chỉnh text hoặc bật filtering/template.
+**Independent:** changing the Maven artifact version from `1.0.0` to `1.1.0` can update the version in the site header, whereas authored Markdown containing literal "1.0.0" will not change automatically unless you edit the text or enable filtering/templating.
 
-## 20. Property interpolation và Velocity template trong nội dung
+## 20. Property Interpolation and Velocity Templates in Content
 
-`site.xml` có hỗ trợ expressions Maven như:
+`site.xml` supports Maven expressions such as:
 
 ~~~text
 ${project.name}
@@ -634,25 +634,25 @@ ${project.version}
 ${project.organization.name}
 ~~~
 
-theo quy tắc Site Descriptor interpolation. Nhưng một file Markdown thông thường chứa:
+according to Site Descriptor interpolation rules. However, an ordinary Markdown file containing:
 
 ~~~text
 Version: ${project.version}
 ~~~
 
-**không được mặc định bảo đảm** giá trị tự thay trong mọi project/plugin config. Muốn chèn dynamic values vào content, xem **Filtering Content** và templating của Maven Site Plugin.
+**is not guaranteed by default** to substitute the value in every project/plugin config. To inject dynamic values into content, consult **Filtering Content** and templating in Maven Site Plugin.
 
-Với Velocity-based content `.vm`, có một bẫy: Velocity coi `##` là comment một dòng, trong khi Markdown dùng `##` để viết heading cấp hai. Vì vậy template Markdown kiểu `.md.vm` cần escape/cơ chế tương thích theo tài liệu Doxia/Velocity; nếu không các headings có thể mất trong HTML.
+With Velocity-based `.vm` content, there is a trap: Velocity treats `##` as a single-line comment, whereas Markdown uses `##` for level-two headings. Thus, Markdown templates like `.md.vm` require escaping or a compatible mechanism per Doxia/Velocity docs; otherwise headings may disappear from the HTML.
 
-**Giải pháp an toàn:** chỉ dùng template/filtering khi thật sự cần, kiểm output HTML và giữ Markdown plain cho các trang static. Không trộn cú pháp Maven/Velocity mà không có kiểm thử.
+**Safe approach:** use templates/filtering only when truly needed, inspect the HTML output, and keep static pages as plain Markdown. Do not mix Maven/Velocity syntax without testing.
 
-## 21. Sinh site, stage và deploy là ba thao tác riêng
+## 21. Generating, Staging, and Deploying a Site Are Three Separate Operations
 
-- `mvn site`: sinh site local (mặc định dưới `target/site`).
-- `site:stage`: đặt site output vào một **staging tree** để kiểm layout/links theo cấu trúc phân phối, đặc biệt multi-module.
-- `site:deploy` hoặc site-deploy lifecycle: publish site tới đích `distributionManagement.site` với protocol/auth phù hợp.
+- `mvn site`: generates the local site (by default under `target/site`).
+- `site:stage`: places site output into a **staging tree** to verify layout/links according to the distribution structure, especially for multi-module projects.
+- `site:deploy` or the `site-deploy` lifecycle: publishes the site to the `distributionManagement.site` destination with an appropriate protocol/auth.
 
-Ví dụ cấu hình **chỉ minh họa** cho remote site:
+**Illustrative-only** configuration example for a remote site:
 
 ~~~xml
 <distributionManagement>
@@ -663,13 +663,13 @@ Ví dụ cấu hình **chỉ minh họa** cho remote site:
 </distributionManagement>
 ~~~
 
-`docs.example.org` là placeholder domain dành cho tài liệu, không phải host được cấp quyền trong bài. `project.url` là địa chỉ dự kiến public, không phải lệnh publish và không thay `distributionManagement.site`. Credentials thường ở Maven settings/CI secret store, **không hard-code password vào POM**.
+`docs.example.org` is a documentation placeholder domain, not an authorized host in this lesson. `project.url` is the intended public address, not a publish command, and does not replace `distributionManagement.site`. Credentials normally belong in Maven settings/CI secret stores; **never hardcode passwords into the POM**.
 
-**Không chạy deploy trên remote site chưa được cấp quyền.** Bài demo chỉ cần local generation và đọc HTML. Với GitHub Pages/SCM-based hosting, có thể dùng Maven SCM Publish Plugin hoặc CI deployment riêng; Maven Site Plugin không tự cấu hình GitHub Pages chỉ vì `<url>` trỏ GitHub.
+**Do not run deploy against an unauthorized remote site.** The demo lesson only requires local generation and reading HTML. For GitHub Pages/SCM-based hosting, you can use Maven SCM Publish Plugin or a dedicated CI deployment; Maven Site Plugin does not automatically configure GitHub Pages merely because `<url>` points to GitHub.
 
-## 22. Multi-module site và các liên kết parent/child
+## 22. Multi-Module Sites and Parent/Child Links
 
-Một Maven reactor có:
+A Maven reactor has:
 
 ~~~text
 my-project/
@@ -678,7 +678,7 @@ my-project/
 └── cli/pom.xml
 ~~~
 
-Sau `mvn site` từ root, các modules thường có site output riêng:
+After `mvn site` from the root, modules usually have separate site outputs:
 
 ~~~text
 my-project/target/site/
@@ -686,26 +686,26 @@ my-project/api/target/site/
 my-project/cli/target/site/
 ~~~
 
-Các đường dẫn **local** này khác **deployed multi-module tree**, nên link từ parent site sang child module site có thể không hoạt động khi chỉ mở các file `target/site` riêng lẻ.
+These **local** paths differ from the **deployed multi-module tree**, so links from the parent site to child module sites may not work when opening individual `target/site` files alone.
 
-Các preset menu thường dùng ở site descriptor khi phù hợp:
+Common preset menus in the site descriptor when appropriate:
 
 ~~~xml
 <menu ref="parent"/>
 <menu ref="modules"/>
 ~~~
 
-Chúng hỗ trợ navigation theo quan hệ project; **không tạo reactor modules**. Module nào tồn tại được định nghĩa bởi `<modules>` trong POM. Apache Maven khuyến nghị dùng `site:stage` để kiểm tree và links giữa modules trước khi deploy.
+They support navigation based on project relationships; **they do not create reactor modules**. Which modules exist is defined by `<modules>` in the POM. Apache Maven recommends using `site:stage` to verify the tree and cross-module links before deploying.
 
-Khi làm multi-module sites, hãy cân nhắc nội dung parent là tổng quan sản phẩm, còn child sites chứa tài liệu API/CLI riêng. Báo cáo dependency/reporting ở mỗi child cũng là báo cáo của module tương ứng, không luôn giống report root.
+When building multi-module sites, consider making the parent content a product overview while child sites hold module-specific API/CLI documentation. Dependency/reporting outputs in each child are also that module's reports, not always identical to the root report.
 
-## 23. Kế thừa site descriptor từ parent POM
+## 23. Inheriting the Site Descriptor from a Parent POM
 
-Site descriptor có inheritance theo Maven site model, nhưng menu merge rules riêng với POM dependencies.
+The site descriptor follows Maven site model inheritance, with menu merge rules separate from POM dependencies.
 
-Với Maven 3, nếu child cần site descriptor của **parent POM đã install/deploy**, cần **attach descriptor** vào parent artifact khi phù hợp. Tài liệu Maven nêu goal `site:attach-descriptor`; việc này không còn được kích hoạt tự động trong lifecycle Maven 3 cho mọi parent packaging `pom`.
+In Maven 3, if a child needs the site descriptor of an **installed/deployed parent POM**, you need to **attach the descriptor** to the parent artifact when appropriate. Maven documentation specifies the `site:attach-descriptor` goal; this is no longer triggered automatically in the Maven 3 lifecycle for every `pom`-packaged parent.
 
-Ví dụ một mảnh cấu hình trong parent project:
+Example configuration snippet in a parent project:
 
 ~~~xml
 <plugin>
@@ -723,62 +723,62 @@ Ví dụ một mảnh cấu hình trong parent project:
 </plugin>
 ~~~
 
-Đây **không phải POM đầy đủ**, không cần trong single-module demo. Khi dùng parent/shared site descriptor:
+This is **not a complete POM**, and is unnecessary in the single-module demo. When using a parent/shared site descriptor:
 
-1. Bảo đảm child `<parent>` trỏ đúng parent GAV.
-2. Bảo đảm parent descriptor đã được attach/resolve đúng build/repository context.
-3. Kiểm `links` và `breadcrumbs` được kế thừa/tích lũy theo quy tắc.
-4. Với menus, có các thuộc tính `inherit="top"`/`inherit="bottom"` cho vị trí menu được kế thừa theo tài liệu multi-module site.
-5. Dùng `site:effective-site` để kiểm descriptor cuối sau interpolation/inheritance.
-6. Stage sites để xác minh parent/child href trong đúng deployed layout.
+1. Ensure the child's `<parent>` points to the correct parent GAV.
+2. Ensure the parent descriptor is attached/resolved properly in the build/repository context.
+3. Check that `links` and `breadcrumbs` are inherited/accumulated according to rules.
+4. For menus, attributes `inherit="top"`/`inherit="bottom"` exist for inherited menu placement per multi-module site docs.
+5. Use `site:effective-site` to inspect the final descriptor after interpolation/inheritance.
+6. Stage sites to verify parent/child `href`s in the right deployed layout.
 
-Đừng mặc định một aggregator dùng `<modules>` là parent của mọi child; inheritance chỉ xảy ra khi child thực sự ghi `<parent>` thích hợp.
+Do not assume an aggregator using `<modules>` is the parent of every child; inheritance occurs only when a child explicitly specifies the appropriate `<parent>`.
 
-## 24. Kiểm site title bằng help:evaluate và effective-site
+## 24. Checking the Site Title with `help:evaluate` and `effective-site`
 
-Hai lệnh xem hai lớp khác nhau:
+Two commands inspect two different layers:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -Dexpression=project.name -q -DforceStdout
 mvn -B -ntp org.apache.maven.plugins:maven-site-plugin:3.22.0:effective-site
 ~~~
 
-Lệnh Help Plugin với project demo trả giá trị Maven model:
+The Help Plugin command on the demo project returns the Maven model value:
 
 ~~~text
 Greeting Service - Demo
 ~~~
 
-Trong khi descriptor có title:
+While the descriptor has the title:
 
 ~~~text
-Tài liệu Greeting Service
+Greeting Service Documentation
 ~~~
 
-Chúng khác nhau **một cách có chủ đích**. Goal `site:effective-site` cung cấp effective descriptor (sau inheritance/interpolation) để kiểm menu/skin/tên site mà renderer nhận, đặc biệt hữu ích khi có parent và nhiều module.
+They differ **intentionally**. The `site:effective-site` goal provides the effective descriptor (after inheritance/interpolation) to check the menu/skin/site name received by the renderer, which is especially useful with parents and multiple modules.
 
-Không cố “chữa” sự khác nhau giữa hai tên bằng cách đổi GAV của project.
+Do not try to "fix" the difference between the two names by changing the project's GAV.
 
-## 25. Site testing và accessibility
+## 25. Site Testing and Accessibility
 
-Một site tạo thành công chưa bảo đảm navigation tốt hoặc an toàn khi công bố. Kiểm:
+A successfully generated site does not guarantee good navigation or safety to publish. Verify:
 
-- **Sự tồn tại** của `index.html`, `usage.html`, `architecture.html`, `faq.html`.
-- **Link đúng đích** trong menu, breadcrumbs, links và giữa các Markdown pages.
-- **Đường dẫn asset** như `images/greeting.svg` thực sự có trong output.
-- **Chữ Unicode/UTF-8** hiển thị tiếng Việt đúng.
-- **Alt text** cho ảnh, headings H1/H2 rõ, labels mô tả đích.
-- **Contrast, keyboard focus, responsive layout** với skin version đang dùng.
-- **Giới hạn public information**: không publish secret config, private issue links, credentials hoặc reports nhạy cảm.
-- **Báo cáo đúng module** khi build nhiều modules.
-- **No broken external links** do URL thay đổi hoặc test environment không truy cập được.
-- **Version/provenance** được quản lý tách khỏi trang tĩnh.
+- **Existence** of `index.html`, `usage.html`, `architecture.html`, `faq.html`.
+- **Correct target links** in menus, breadcrumbs, links, and across Markdown pages.
+- **Asset paths** such as `images/greeting.svg` actually present in output.
+- **Unicode/UTF-8 characters** displaying Vietnamese text properly.
+- **Alt text** on images, clear H1/H2 headings, descriptive labels.
+- **Contrast, keyboard focus, responsive layout** with the skin version in use.
+- **Public information limits**: do not publish secret configs, private issue links, credentials, or sensitive reports.
+- **Correct module reports** when building multiple modules.
+- **No broken external links** caused by changed URLs or inaccessible test environments.
+- **Version/provenance** managed separately from static pages.
 
-Website được sinh từ Markdown/POM không tự đạt mọi tiêu chuẩn accessibility hoặc link integrity. Với docs quan trọng, thêm link checker/HTML tests và kiểm thủ công trong browser.
+A website generated from Markdown/POM does not automatically meet all accessibility or link integrity standards. For important docs, add a link checker/HTML tests and manually verify in a browser.
 
-## 26. CI workflow: build và lưu site, không tự publish
+## 26. CI Workflow: Build and Archive the Site Without Auto-Publishing
 
-Một workflow GitHub Actions **minh họa**:
+An **illustrative** GitHub Actions workflow:
 
 ~~~yaml
 name: Verify Maven Site
@@ -813,90 +813,90 @@ jobs:
           path: target/site/
 ~~~
 
-Workflow này chỉ xác minh một số file và upload **CI artifact để review**, không deploy production website. Lệnh `test -f` chạy được trên Ubuntu runner. Trong production, nên pin Maven distribution qua Maven Wrapper đã commit hoặc CI toolchain policy; ví dụ hiện chưa tạo `mvnw` nên không giả định file đó tồn tại.
+This workflow only verifies a few files and uploads a **CI artifact for review**; it does not deploy a production website. The `test -f` commands work on an Ubuntu runner. In production, pin the Maven distribution via a committed Maven Wrapper or CI toolchain policy; the current example has not created `mvnw`, so do not assume that file exists.
 
-Muốn publish, bổ sung một bước riêng với approval, quyền hosting, branch protection và kiểm links/security; không tự nâng `mvn site` thành thao tác deploy.
+To publish, add a separate step with approval, hosting permissions, branch protection, and link/security checks; do not promote `mvn site` into a deployment operation on its own.
 
-## 27. Lỗi thường gặp
+## 27. Common Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Tên site khác POM `<name>`. | `site@name` đã override. | Xem `site.xml` và effective-site. |
-| Đổi POM name nhưng browser title không đổi. | Site có tên riêng; hoặc site chưa rebuild. | Kiểm descriptor và chạy `mvn site` lại. |
-| Menu không hiện như mong muốn. | `site.xml` sai path/schema, skin render khác. | Kiểm `src/site/site.xml`, log và browser. |
-| Menu trỏ 404. | `item@href` không khớp generated HTML. | So `href` với `target/site`. |
-| Viết `usage.md` trong `src/main/resources` nhưng không có trang web. | Đặt sai source directory. | Dùng `src/site/markdown/usage.md`. |
-| Logo không có. | Thiếu file `resources/images` hoặc banner src sai. | So output `target/site/images` và `image@src`. |
-| `menu ref="reports"` trống. | Reporting goal không chạy/tạo output. | Kiểm `<reporting>`, logs, reportSets. |
-| Markdown source còn H1 nhưng output page mất heading. | Đang dùng Velocity template `.vm` với `##` bị coi comment. | Escape theo tài liệu hoặc dùng Markdown thường. |
-| `${project.version}` hiện nguyên trong trang. | Chưa bật site filtering/templating. | Chọn cơ chế đúng, không đoán mọi property tự được render. |
-| Parent/child links hỏng khi mở local HTML. | Local multi-module output tree khác deployed layout. | Stage site trước khi kiểm. |
-| Child không nhận parent menu/skin. | Descriptor chưa attach/resolve hoặc menu inheritance config khác. | Kiểm `site:attach-descriptor`, `effective-site`. |
-| `mvn package` không tạo docs. | Site lifecycle tách khỏi default lifecycle. | Chạy `mvn site`. |
-| `mvn site` pass nhưng Java integration tests chưa pass. | Site generation không thay `verify`. | Chạy hai quality gates riêng. |
-| Site local đúng nhưng remote không publish. | Thiếu `distributionManagement.site`/credentials/protocol. | Thiết lập theo quyền quản trị, không dựa `project.url`. |
-| Trang có dấu tiếng Việt lỗi font/encoding. | Source và reporting output encodings không khớp. | Kiểm UTF-8 và rendered browser. |
-| 2 file source cùng ra `faq.html`. | Markdown và FML output path collision. | Giữ một canonical source cho mỗi trang. |
-| Styles khác sau dependency/plugin upgrade. | Skin/plugin versions chưa pin hoặc incompatible. | Pin và kiểm visual regression. |
+| Site name differs from POM `<name>`. | `site@name` overrode it. | Check `site.xml` and `effective-site`. |
+| Changed POM name, but browser title did not change. | Site has its own name, or site was not rebuilt. | Check descriptor and re-run `mvn site`. |
+| Menu does not appear as expected. | Wrong `site.xml` path/schema, skin renders differently. | Check `src/site/site.xml`, logs, and browser. |
+| Menu points to 404. | `item@href` does not match generated HTML. | Compare `href` with `target/site`. |
+| Wrote `usage.md` in `src/main/resources` but no webpage. | Placed in wrong source directory. | Use `src/site/markdown/usage.md`. |
+| Logo is missing. | Missing `resources/images` file or wrong banner `src`. | Compare `target/site/images` output and `image@src`. |
+| `menu ref="reports"` is empty. | Reporting goal did not run/produce output. | Check `<reporting>`, logs, `reportSets`. |
+| Markdown source has H1, but output page loses heading. | Using Velocity template `.vm` where `##` is treated as comment. | Escape per docs or use plain Markdown. |
+| `${project.version}` appears literally on the page. | Site filtering/templating not enabled. | Choose the right mechanism; do not assume every property auto-renders. |
+| Parent/child links break when opening local HTML. | Local multi-module output tree differs from deployed layout. | Stage the site before checking. |
+| Child does not receive parent menu/skin. | Descriptor not attached/resolved or different menu inheritance config. | Check `site:attach-descriptor`, `effective-site`. |
+| `mvn package` does not generate docs. | Site lifecycle is separate from default lifecycle. | Run `mvn site`. |
+| `mvn site` passes, but Java integration tests have not passed. | Site generation does not replace `verify`. | Run two separate quality gates. |
+| Local site is right, but remote does not publish. | Missing `distributionManagement.site`/credentials/protocol. | Configure with admin permissions; do not rely on `project.url`. |
+| Page with Vietnamese diacritics has garbled font/encoding. | Source and reporting output encodings mismatch. | Check UTF-8 and rendered browser output. |
+| 2 source files both output `faq.html`. | Markdown and FML output path collision. | Keep one canonical source per page. |
+| Styles change after dependency/plugin upgrade. | Skin/plugin versions unpinned or incompatible. | Pin versions and check visual regression. |
 
-**Debug theo thứ tự:** `pom.xml` name/url/reporting → `src/site/site.xml` name/menu/href → `src/site/markdown/*` → `mvn site` logs → `target/site` → báo cáo và skin → browser/stage preview.
+**Debug in order:** `pom.xml` name/url/reporting → `src/site/site.xml` name/menu/href → `src/site/markdown/*` → `mvn site` logs → `target/site` → reports and skin → browser/stage preview.
 
-## 28. Checklist review dự án
+## 28. Project Review Checklist
 
-- [ ] POM `name/description/url` đúng ý, không nhầm với GAV.
-- [ ] Site title `site@name` được chủ đích đặt hoặc để dùng POM name.
-- [ ] Descriptor dùng namespace/schema phù hợp và XML well formed.
-- [ ] Skin và Site Plugin có versions phù hợp, được pin.
-- [ ] Tất cả menu labels rõ nghĩa, href trỏ đúng output HTML.
-- [ ] `links`, `breadcrumbs` và `menus` được kiểm độc lập theo skin.
-- [ ] `index.md` có H1 và link tới trang cần thiết.
-- [ ] Các trang Markdown nằm ở `src/site/markdown/`.
-- [ ] Không có hai nguồn cùng output HTML filename.
-- [ ] Logo/ảnh/CSS nằm dưới `src/site/resources/`, đường dẫn không phụ thuộc máy dev.
-- [ ] Reporting goals được chọn đúng và `menu ref="reports"` có dữ liệu thật.
-- [ ] UTF-8 được sử dụng và dấu tiếng Việt hiển thị chính xác.
-- [ ] `mvn clean verify` đã kiểm mã, `mvn site` đã sinh docs; không trộn hai điều kiện.
-- [ ] Đã bấm thử links/kiểm file trong `target/site` sau khi build.
-- [ ] Nếu multi-module, đã kiểm links ở staging/deployed layout.
-- [ ] Nếu dùng shared parent site, đã xem attach descriptor/inheritance.
-- [ ] Không chứa secrets và nội dung chưa được phép public.
-- [ ] Pipeline CI lưu generated docs cho review trước deploy.
-- [ ] Địa chỉ public project.url và deployment target được quản lý riêng.
+- [ ] POM `name/description/url` are intentional, not confused with GAV.
+- [ ] Site title `site@name` is intentionally set or left to use POM name.
+- [ ] Descriptor uses appropriate namespace/schema and well-formed XML.
+- [ ] Skin and Site Plugin have compatible, pinned versions.
+- [ ] All menu labels are meaningful and `href`s point to valid output HTML.
+- [ ] `links`, `breadcrumbs`, and `menus` are checked independently against the skin.
+- [ ] `index.md` has an H1 and links to needed pages.
+- [ ] Markdown pages reside in `src/site/markdown/`.
+- [ ] No two sources share the same output HTML filename.
+- [ ] Logos/images/CSS are under `src/site/resources/`, with paths independent of a dev machine.
+- [ ] Reporting goals are properly selected and `menu ref="reports"` has real data.
+- [ ] UTF-8 is used and Vietnamese diacritics render accurately.
+- [ ] `mvn clean verify` tested code and `mvn site` built docs; the two conditions are not conflated.
+- [ ] Links/files in `target/site` have been clicked/checked after build.
+- [ ] If multi-module, links have been verified in staging/deployed layout.
+- [ ] If using a shared parent site, `attach-descriptor`/inheritance has been checked.
+- [ ] Contains no secrets or content not approved for public release.
+- [ ] CI archives generated docs for review before deploy.
+- [ ] Public `project.url` and deployment target are managed separately.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-1. **POM `<name>` có đổi Maven `artifactId` không?** Không; name là metadata, artifactId là tọa độ artifact.
-2. **Tên site lấy từ đâu?** Có thể lấy từ POM project.name hoặc được override bằng attribute `name` của `<site>` trong site.xml.
-3. **Đường dẫn descriptor là gì?** `src/site/site.xml` theo cấu trúc mặc định.
-4. **`src/site/markdown/usage.md` tạo file nào?** Thường là `target/site/usage.html`.
-5. **Menu trỏ tới `usage.md` hay `usage.html`?** Trang HTML đã được sinh, thường `usage.html`.
-6. **`links` có giống `breadcrumbs` không?** Không: liên kết chung và phân cấp điều hướng có mục đích khác.
-7. **`menu ref="reports"` có tự sinh report plugin?** Không; nó liên kết các reports đã được tạo.
-8. **Cấu hình project-info reports nằm ở đâu?** Thường trong POM `<reporting><plugins>...`.
-9. **`skin` có đổi compiled Java class?** Không; skin là template/CSS của website.
-10. **`mvn site` có tự deploy tới project.url?** Không; publishing là workflow riêng.
-11. **Vì sao parent/child links có thể hỏng ở local `target/site`?** Vì output directory hierarchy khác site tree sau stage/deploy.
-12. **Tại sao hai source files không nên cùng tạo `faq.html`?** Có thể collision hoặc ghi đè output.
-13. **Làm sao kiểm effective descriptor?** Goal `site:effective-site` với phiên bản plugin phù hợp.
-14. **Đổi file `faq.md` thành `help.md` cần làm gì?** Cập nhật `href` và các nội dung links/redirect policy.
-15. **Thêm `${project.version}` vào Markdown có tự sinh version không?** Không mặc định; cần filtering/template đúng.
-16. **Site build thành công có chứng minh JUnit/integration tests pass không?** Không; Java lifecycle quality gates là riêng.
-17. **Logo trong `src/site/resources/images` được truy cập ở output thế nào?** Theo đường dẫn output `images/...`.
-18. **Tại sao không sửa HTML trong `target/site`?** Vì đó là generated output, sẽ bị ghi lại ở build sau.
+1. **Does POM `<name>` change Maven `artifactId`?** No; `name` is metadata, while `artifactId` is an artifact coordinate.
+2. **Where does the site name come from?** It can come from POM `project.name` or be overridden via the `name` attribute of `<site>` in `site.xml`.
+3. **What is the descriptor path?** `src/site/site.xml` under the default structure.
+4. **What file does `src/site/markdown/usage.md` generate?** Typically `target/site/usage.html`.
+5. **Does the menu point to `usage.md` or `usage.html`?** The generated HTML page, typically `usage.html`.
+6. **Are `links` the same as `breadcrumbs`?** No: general links and hierarchical navigation serve different purposes.
+7. **Does `menu ref="reports"` automatically run report plugins?** No; it links to reports that have been generated.
+8. **Where are project-info reports configured?** Typically in POM `<reporting><plugins>...`.
+9. **Does `skin` change compiled Java classes?** No; a skin is the website's template/CSS.
+10. **Does `mvn site` automatically deploy to `project.url`?** No; publishing is a separate workflow.
+11. **Why can parent/child links break in local `target/site`?** Because the output directory hierarchy differs from the site tree after stage/deploy.
+12. **Why should two source files not both generate `faq.html`?** Outputs can collide or overwrite each other.
+13. **How do you inspect the effective descriptor?** Use the `site:effective-site` goal with the appropriate plugin version.
+14. **If `faq.md` is renamed to `help.md`, what must be done?** Update `href` and content links/redirect policy.
+15. **Does adding `${project.version}` to Markdown automatically render the version?** Not by default; proper filtering/templating is needed.
+16. **Does a successful site build prove JUnit/integration tests pass?** No; Java lifecycle quality gates are separate.
+17. **How is a logo in `src/site/resources/images` accessed in output?** Via the output path `images/...`.
+18. **Why should you not edit HTML in `target/site`?** Because it is generated output and will be overwritten on the next build.
 
-## 30. Tài liệu tham khảo chính thức
+## 30. Official References
 
-- [Apache Maven Site Plugin — Introduction](https://maven.apache.org/plugins/maven-site-plugin/): kiến trúc, lifecycle và site goals.
+- [Apache Maven Site Plugin — Introduction](https://maven.apache.org/plugins/maven-site-plugin/): architecture, lifecycle, and site goals.
 - [Apache Maven Site Plugin — Configuring the Site Descriptor](https://maven.apache.org/plugins/maven-site-plugin/examples/sitedescriptor.html): site title, menus, links, breadcrumbs, banners, skin.
 - [Apache Maven Site Plugin — Creating Content](https://maven.apache.org/plugins/maven-site-plugin/examples/creating-content.html): Markdown, APT, FML, XDoc, resources.
-- [Apache Maven Site Plugin — Configuring Reports](https://maven.apache.org/plugins/maven-site-plugin/examples/configuring-reports.html): `reporting`, reportSets và preset reports menu.
-- [Apache Maven Site Plugin — Building a Multi-Module Site](https://maven.apache.org/plugins/maven-site-plugin/examples/multimodule.html): staging/deploy và descriptor inheritance.
-- [Apache Maven Site Plugin — Filtering Content](https://maven.apache.org/plugins/maven-site-plugin/examples/filtering.html): property interpolation trong trang.
-- [Apache Maven — Guide to Creating a Site](https://maven.apache.org/guides/mini/guide-site.html): cấu trúc source, output site và deployment.
-- [Apache Maven — Multi-module Sites Guide](https://maven.apache.org/guides/mini/guide-multimodule-site.html): link và site:stage.
-- [Apache Maven Project Info Reports Plugin](https://maven.apache.org/plugins/maven-project-info-reports-plugin/): các reporting goals và metadata.
-- [Apache Maven Fluido Skin](https://maven.apache.org/skins/maven-fluido-skin/): theme và options.
+- [Apache Maven Site Plugin — Configuring Reports](https://maven.apache.org/plugins/maven-site-plugin/examples/configuring-reports.html): `reporting`, `reportSets`, and preset reports menu.
+- [Apache Maven Site Plugin — Building a Multi-Module Site](https://maven.apache.org/plugins/maven-site-plugin/examples/multimodule.html): staging/deploy and descriptor inheritance.
+- [Apache Maven Site Plugin — Filtering Content](https://maven.apache.org/plugins/maven-site-plugin/examples/filtering.html): property interpolation in pages.
+- [Apache Maven — Guide to Creating a Site](https://maven.apache.org/guides/mini/guide-site.html): source structure, site output, and deployment.
+- [Apache Maven — Multi-module Sites Guide](https://maven.apache.org/guides/mini/guide-multimodule-site.html): links and `site:stage`.
+- [Apache Maven Project Info Reports Plugin](https://maven.apache.org/plugins/maven-project-info-reports-plugin/): reporting goals and metadata.
+- [Apache Maven Fluido Skin](https://maven.apache.org/skins/maven-fluido-skin/): themes and options.
 - [Apache Maven POM Reference](https://maven.apache.org/pom.html): project name/description/url/reporting/distributionManagement.
-- [Apache Maven Site Descriptor Reference](https://maven.apache.org/doxia/doxia-sitetools/doxia-decoration-model/): descriptor schema và các XML elements.
+- [Apache Maven Site Descriptor Reference](https://maven.apache.org/doxia/doxia-sitetools/doxia-decoration-model/): descriptor schema and XML elements.
 
-**Kết luận:** Tên website, cây điều hướng và nội dung trang dự án là ba lớp cấu hình độc lập nhưng phải nhất quán. Dùng `pom.xml` để cung cấp Maven metadata và reports, `src/site/site.xml` để chọn site title/skin/menus/links/breadcrumbs, và `src/site/markdown/*` để viết nội dung. Chạy `mvn site` để xuất `target/site`, kiểm từng URL thật; với nhiều module, thêm kiểm tra site staging. Không coi `project.url` là deployment target hoặc coi trang HTML đẹp là bằng chứng Java tests đã chạy.
+**Conclusion:** Website name, navigation tree, and project page content are three independent configuration layers that must stay consistent. Use `pom.xml` to supply Maven metadata and reports, `src/site/site.xml` to choose site title/skin/menus/links/breadcrumbs, and `src/site/markdown/*` to write content. Run `mvn site` to output `target/site`, and check every real URL; with multiple modules, add site staging checks. Never treat `project.url` as a deployment target or treat a pretty HTML page as proof that Java tests ran.

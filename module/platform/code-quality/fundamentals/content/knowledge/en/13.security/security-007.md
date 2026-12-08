@@ -1,89 +1,89 @@
-# Xử lý thất bại của kiểm tra an toàn theo hợp đồng
+# Handling Security Check Failures According to Contract
 
-Giả sử một API chỉ cho phép chủ tài liệu đọc nội dung riêng tư. Khi dịch vụ kiểm tra quyền trả lời **không đủ quyền**, API phải từ chối. Nhưng nếu dịch vụ kiểm tra quyền **bị timeout**, hệ thống phải làm gì? Trả nội dung để giữ trải nghiệm thông suốt, trả “không có quyền”, hay thông báo chưa thể xác minh quyền?
+Suppose an API allows only a document's owner to read private content. When the authorization service replies **insufficient permissions**, the API must deny access. Yet if the authorization service **times out**, what should the system do? Return the content to keep the experience smooth, return "unauthorized," or report that permissions could not yet be verified?
 
-Một câu trả lời sai có thể làm lộ dữ liệu; một câu trả lời mơ hồ có thể khiến phía gọi xử lý sai loại lỗi. Vì thế, **khả năng xử lý thất bại của một kiểm tra an toàn phải được xác định ngay trong hợp đồng**, chứ không được quyết định tình cờ bằng một khối catch hoặc giá trị mặc định.
+A wrong answer can leak data; an ambiguous answer can cause callers to mishandle the error category. Therefore, **how a security check handles failure must be defined right in the contract**, rather than left to happenstance in a `catch` block or default value.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chất lượng mã gắn với tính đáng tin cậy, dễ hiểu và dễ thay đổi. Ở chương **Bảo mật**, xử lý thất bại đúng nghĩa là giữ được **bất biến bảo mật** ngay cả khi đầu vào sai, dữ liệu thiếu, dịch vụ phụ thuộc gặp lỗi hoặc chương trình không nhận được kết quả kiểm tra rõ ràng.
+In the **CODE_QUALITY_FUNDAMENTALS** module, code quality ties directly to reliability, understandability, and maintainability. In the **Security** chapter, proper failure handling means preserving **security invariants** even when inputs are invalid, data is missing, dependent services fail, or the program receives no clear check result.
 
-## 1. Kiểm tra an toàn có thể thất bại theo nhiều cách
+## 1. Security Checks Can Fail in Multiple Ways
 
-Các kiểm tra an toàn thường gặp trong ứng dụng Java:
+Common security checks in Java applications:
 
-- **Xác thực (authentication):** Có đủ bằng chứng rằng danh tính yêu cầu là hợp lệ không?
-- **Phân quyền (authorization):** Danh tính đã xác thực có quyền thực hiện hành động trên tài nguyên cụ thể không?
-- **Kiểm tra dữ liệu đầu vào:** Dữ liệu có đáp ứng hợp đồng, giới hạn và định dạng an toàn không?
-- **Kiểm tra bất biến nghiệp vụ nhạy cảm:** Một lệnh chi tiền có vượt hạn mức hoặc bị thực hiện lặp không?
-- **Kiểm tra ràng buộc tài nguyên:** Người dùng có thuộc đúng tenant, nhóm, vai trò hoặc phạm vi truy cập không?
-- **Kiểm tra giới hạn lạm dụng:** Yêu cầu có vượt giới hạn được áp dụng cho tài khoản hoặc thao tác không?
+- **Authentication:** Is there sufficient evidence that the claimed identity is valid?
+- **Authorization:** Does the authenticated identity have permission to perform the action on the specific resource?
+- **Input validation:** Does the data satisfy the contract, limits, and safe formats?
+- **Sensitive business invariants:** Does a payout exceed limits or duplicate an earlier execution?
+- **Resource constraint checks:** Does the user belong to the right tenant, group, role, or access scope?
+- **Abuse limit checks:** Does the request exceed limits applied to the account or operation?
 
-Các kiểm tra này không cùng một nghĩa, nên cũng không nên có cùng một phản hồi khi thất bại.
+These checks do not share the same meaning, so they should not share the same failure response.
 
-| Kết quả quan sát | Ý nghĩa | Hành vi an toàn thường phù hợp |
+| Observed Outcome | Meaning | Usually Appropriate Safe Behavior |
 | --- | --- | --- |
-| **Được phép (PERMIT)** | Có bằng chứng hợp lệ đáp ứng chính sách ở thời điểm đánh giá. | Tiếp tục thao tác trong phạm vi được cấp. |
-| **Bị từ chối (DENY)** | Đánh giá thành công nhưng chính sách không cho phép. | Không thực hiện thao tác được bảo vệ; phản hồi theo hợp đồng quyền. |
-| **Không xác định (INDETERMINATE)** | Chưa đủ bằng chứng đáng tin cậy để quyết định cho phép hay từ chối. | Không thực hiện thao tác được bảo vệ; báo trạng thái chưa xác minh được. |
-| **Yêu cầu không hợp lệ** | Không thể đánh giá đúng vì dữ liệu đầu vào sai hợp đồng. | Từ chối đầu vào; không gây tác dụng phụ. |
-| **Lỗi lập trình/vi phạm hợp đồng nội bộ** | Kiểm tra trả null ngoài hợp đồng, ném lỗi không dự kiến hoặc dữ liệu chính sách bất nhất. | Không mặc định cho phép; ghi nhận và xử lý sự cố. |
+| **PERMIT** | Valid evidence satisfies policy at evaluation time. | Proceed with the operation within granted scope. |
+| **DENY** | Evaluation succeeded and policy disallows access. | Do not perform the protected operation; respond per permission contract. |
+| **INDETERMINATE** | Insufficient reliable evidence to decide allow or deny. | Do not perform the protected operation; report unverified status. |
+| **Invalid request** | Cannot evaluate properly because input violates contract. | Reject input; cause no side effects. |
+| **Programming bug / internal contract violation** | Check returns unexpected null, throws unexpected error, or policy data is inconsistent. | Never default to allow; log and handle as an incident. |
 
-Điểm cốt lõi: **DENY và INDETERMINATE đều không cấp quyền**, nhưng chúng **không có cùng nguyên nhân**. Gộp cả hai thành “người dùng không có quyền” có thể che giấu sự cố hạ tầng; gộp cả hai thành “lỗi server” làm phát sinh cảnh báo không cần thiết cho những lượt từ chối bình thường.
+Core takeaway: **Both DENY and INDETERMINATE withhold permission**, yet they **do not share the same cause**. Merging both into "user lacks permission" hides infrastructure outages; merging both into "server error" triggers noisy alerts for ordinary permission denials.
 
-## 2. Hợp đồng phải nói rõ điều gì?
+## 2. What Must the Contract State Explicitly?
 
-Một hợp đồng kiểm tra an toàn tốt cần xác định tối thiểu:
+A sound security-check contract should specify at least:
 
-1. **Đầu vào đáng tin cậy:** Danh tính và quyền hạn được lấy từ đâu? Có tin dữ liệu do client tự khai hay không?
-2. **Đối tượng được bảo vệ:** Tài nguyên, hành động, tenant hoặc phạm vi truy cập nào đang được đánh giá?
-3. **Bằng chứng cho phép:** Điều kiện nào phải đúng mới trả PERMIT?
-4. **Bằng chứng từ chối:** Trạng thái nào dẫn tới DENY?
-5. **Trường hợp không xác định:** Timeout, thiếu chính sách, cache cũ hoặc lỗi phụ thuộc được biểu diễn thế nào?
-6. **Tác động của quyết định:** PERMIT cho phép thao tác nào, trong thời gian và phạm vi nào?
-7. **Đường thất bại:** Điều gì phải **không xảy ra** khi kiểm tra chưa xác nhận được quyền?
-8. **Quan sát và phản hồi:** API trả mã gì; log và metric cần ghi gì mà không làm lộ dữ liệu nhạy cảm?
+1. **Trusted inputs:** Where do identity and permissions come from? Is any client-claimed data trusted?
+2. **Protected target:** Which resource, action, tenant, or access scope is being evaluated?
+3. **Permit evidence:** What conditions must hold to return PERMIT?
+4. **Deny evidence:** What states yield DENY?
+5. **Indeterminate cases:** How are timeouts, missing policies, stale caches, or dependency errors represented?
+6. **Effect of decision:** Which operation does PERMIT authorize, for how long, and within what scope?
+7. **Failure path:** What must **never happen** when the check has not confirmed permission?
+8. **Observability and response:** What code does the API return, and what do logs/metrics record without leaking sensitive data?
 
-Ví dụ hợp đồng kiểm tra quyền đọc tài liệu:
+Example document-read authorization contract:
 
-> Để đọc nội dung tài liệu, hệ thống phải nhận được quyết định **PERMIT** từ chính sách truy cập đáng tin cậy cho đúng **actorId, documentId và phạm vi tenant**. Nếu quyết định là DENY, không trả nội dung. Nếu kết quả chưa xác định, không trả nội dung và báo lỗi kiểm tra quyền chưa sẵn sàng. Mọi trường hợp thiếu đầu vào bắt buộc phải dừng trước khi đọc tài liệu.
+> To read document content, the system must receive a **PERMIT** decision from the trusted access policy for the exact **actorId, documentId, and tenant scope**. If the decision is DENY, do not return content. If the result is indeterminate, do not return content and report that the permission check is unavailable. Any case missing required inputs must stop before reading the document.
 
-Đây là **hợp đồng của ca sử dụng giả định**. Mô hình bảo mật thật có thể có thêm quy tắc chia sẻ, phân cấp quyền, hiệu lực quyền theo thời gian hoặc kiểm soát theo thuộc tính.
+This is a **hypothetical use-case contract**. Real security models may include sharing rules, permission hierarchies, time-bounded grants, or attribute-based controls.
 
-## 3. Fail-closed, fail-open và sự đánh đổi
+## 3. Fail-Closed, Fail-Open, and Tradeoffs
 
-**Fail-closed (mặc định không cho phép khi không xác minh được)** là nguyên tắc thường dùng ở các thao tác có rủi ro bảo mật cao: nếu không có bằng chứng hợp lệ để cho phép, hệ thống **không tiến hành hành động được bảo vệ**.
+**Fail-closed (defaulting to disallow when unable to verify)** is the standard principle for high-security-risk operations: without valid evidence permitting access, the system **does not execute the protected action**.
 
-**Fail-open (vẫn cho phép khi cơ chế kiểm tra gặp lỗi)** nghĩa là hệ thống cho phép hành động trong một số tình huống chưa có kết quả kiểm tra xác nhận. Điều này có thể tăng khả năng sẵn sàng, nhưng đồng thời có thể tạo lỗ hổng nếu được áp dụng không đúng ngữ cảnh.
+**Fail-open (allowing through when the check mechanism errors)** means the system permits the action in some situations lacking a confirmed check result. While this can increase availability, it can also create vulnerabilities when applied in the wrong context.
 
-| Tình huống | Cách xử lý nên cân nhắc | Vì sao |
+| Situation | Handling to Consider | Why |
 | --- | --- | --- |
-| Đọc hồ sơ riêng tư, không xác định được quyền | **Không trả nội dung**; báo chưa thể xác minh quyền. | Tránh tiết lộ thông tin không được phép. |
-| Chuyển tiền, không xác nhận được hạn mức | **Không thực hiện lệnh chuyển mới** cho đến khi có bằng chứng phù hợp. | Hạn chế tác dụng phụ không thể hoàn tác dễ dàng. |
-| Gửi email marketing, bộ chọn cá nhân hóa lỗi | Có thể **bỏ cá nhân hóa** nếu chính sách cho phép và vẫn có quyền gửi. | Giảm chức năng không thiết yếu mà vẫn giữ yêu cầu bảo mật. |
-| Hiển thị trang nội dung công khai, thành phần gợi ý lỗi | Có thể hiển thị nội dung công khai mà không có gợi ý. | Nội dung không cần quyền riêng và phương án thay thế đã được phép. |
-| Kiểm tra giới hạn lạm dụng không sẵn sàng | Cần chính sách rõ theo rủi ro, có thể thắt chặt hoặc hạn chế tải. | Không nên tự mặc định vô hiệu hóa kiểm soát. |
+| Reading private records when permissions are indeterminate | **Do not return content**; report inability to verify permissions. | Avoid disclosing unauthorized information. |
+| Transferring funds when limits cannot be confirmed | **Do not execute new transfer** until proper evidence exists. | Limit side effects that are hard to undo. |
+| Sending marketing emails when personalization selector fails | May **omit personalization** if policy allows and send permission still holds. | Degrade non-essential features while preserving security rules. |
+| Rendering public content page when recommendation widget fails | May display public content without recommendations. | Content requires no private access and fallback is already permitted. |
+| Abuse-limit check unavailable | Requires clear risk-based policy, possibly tightening or throttling load. | Should not silently disable protection by default. |
 
-**Fail-closed không đồng nghĩa mọi lỗi đều phải trả 403.** Nếu hệ thống chưa thể đánh giá quyền vì lỗi phụ thuộc, nó vẫn phải chặn hành động, nhưng phản hồi bên ngoài có thể là **503 Service Unavailable**, không phải khẳng định người dùng chắc chắn bị cấm.
+**Fail-closed does not mean every error must return 403.** If the system could not evaluate permissions due to a dependency outage, it must still block the action, yet the external response can be **503 Service Unavailable**, rather than asserting the user is definitively forbidden.
 
-Cũng không nên biến fail-closed thành “mất khả năng truy cập vĩnh viễn”. Hệ thống cần khả năng phục hồi, giới hạn lỗi, giám sát và cách thử lại an toàn khi điều kiện đã được khôi phục.
+Nor should fail-closed become "permanent loss of access." Systems need resilience, fault isolation, monitoring, and safe retries once conditions recover.
 
-## 4. Một lỗi nguy hiểm: bắt mọi ngoại lệ rồi mặc định cho phép
+## 4. A Dangerous Bug: Catching Every Exception and Defaulting to Allow
 
-Đoạn mã sau vi phạm nguyên tắc bảo vệ khi kiểm tra quyền gặp lỗi:
+The following code violates safe-handling principles when a permission check fails:
 
 ~~~java
 boolean canReadDocument(String actorId, long documentId) {
     try {
         return authorizationService.isAllowed(actorId, documentId);
     } catch (RuntimeException failure) {
-        // SAI: chỉ vì hệ thống kiểm tra quyền lỗi mà cho phép đọc.
+        // WRONG: granting read access just because the permission check failed.
         return true;
     }
 }
 ~~~
 
-Nếu dịch vụ phân quyền timeout hoặc ném ngoại lệ, phương thức trả true. Trong tình huống xấu, sự cố hạ tầng tạo ra **cửa sổ truy cập trái phép**.
+If the authorization service times out or throws an exception, the method returns `true`. In adverse conditions, an infrastructure glitch opens an **unauthorized access window**.
 
-Một cách viết khác nhìn có vẻ an toàn hơn nhưng vẫn có vấn đề:
+Another version looks safer at first glance yet remains problematic:
 
 ~~~java
 boolean canReadDocument(String actorId, long documentId) {
@@ -95,13 +95,13 @@ boolean canReadDocument(String actorId, long documentId) {
 }
 ~~~
 
-Cách này không cho phép truy cập khi lỗi, nhưng **che mất nguyên nhân**: false có thể nghĩa là chính sách từ chối hoặc chưa thể kiểm tra vì dịch vụ hỏng. Nếu tầng API luôn trả 403, đội vận hành có thể không nhận ra lỗi phụ thuộc; client cũng không biết lúc nào nên thử lại.
+This avoids granting access on error, yet **hides the cause**: `false` can mean either policy denied access or the check failed because a service broke. If the API layer always returns 403, operations may miss a dependency outage and clients will not know when retrying makes sense.
 
-Cần tách **quyết định chính sách** khỏi **khả năng thu được quyết định**.
+Separate **policy decision** from **ability to obtain a decision**.
 
-## 5. Biểu diễn ba trạng thái quyết định một cách tường minh
+## 5. Explicitly Representing Three Decision States
 
-Khi một kiểm tra có thể trả về ba nhóm kết quả, một boolean đôi khi quá nghèo thông tin.
+When a check can yield three outcome groups, a boolean is often too impoverished.
 
 ~~~java
 enum AccessDecision {
@@ -111,34 +111,34 @@ enum AccessDecision {
 }
 ~~~
 
-Ý nghĩa trong hợp đồng:
+Contract semantics:
 
-- **PERMIT:** chính sách đã xác nhận được quyền cho đúng yêu cầu.
-- **DENY:** chính sách đã đánh giá và từ chối.
-- **INDETERMINATE:** không có quyết định đáng tin cậy; không được suy ra PERMIT.
- 
-Ngoài enum, lỗi giao tiếp với nhà cung cấp chính sách có thể được biểu diễn bằng **ngoại lệ có kiểu riêng** hoặc một kiểu kết quả chứa nguyên nhân. Thiết kế nào được chọn cũng cần bảo đảm không nhầm **lỗi mạng** với **quyết định từ chối**.
+- **PERMIT:** policy confirmed permission for this exact request.
+- **DENY:** policy evaluated and rejected access.
+- **INDETERMINATE:** no trustworthy decision; must never be inferred as PERMIT.
 
-Sơ đồ luồng quyết định:
+Besides an enum, communication failures with a policy provider can be represented with a **typed exception** or a result object carrying the cause. Whichever design is chosen must guarantee **network errors** are never confused with **deny decisions**.
+
+Decision flow diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu đọc tài liệu"] --> B{"Đầu vào và ngữ cảnh xác thực hợp lệ?"}
-    B -- "Không" --> C["Dừng trước khi truy cập tài liệu"]
-    B -- "Có" --> D["Đánh giá quyền cho actor + resource + tenant"]
-    D --> E{"Có quyết định đáng tin cậy?"}
-    E -- "Không" --> F["INDETERMINATE: chặn đọc, báo sự cố"]
-    E -- "Có" --> G{"PERMIT?"}
-    G -- "Không" --> H["DENY: chặn đọc"]
-    G -- "Có" --> I["Đọc tài liệu trong phạm vi quyền"]
-    I --> J["Trả nội dung được phép"]
+    A["Receive document read request"] --> B{"Inputs and auth context valid?"}
+    B -- "No" --> C["Stop before accessing document"]
+    B -- "Yes" --> D["Evaluate permission for actor + resource + tenant"]
+    D --> E{"Reliable decision obtained?"}
+    E -- "No" --> F["INDETERMINATE: block read, report fault"]
+    E -- "Yes" --> G{"PERMIT?"}
+    G -- "No" --> H["DENY: block read"]
+    G -- "Yes" --> I["Read document within granted scope"]
+    I --> J["Return permitted content"]
 ~~~
 
-**Không có đường đi** từ DENY hoặc INDETERMINATE tới bước đọc tài liệu. Đây là một tính chất có thể viết thành assertion trong kiểm thử.
+**There is no path** from DENY or INDETERMINATE to the document-reading step. That is a property you can assert directly in tests.
 
-## 6. Ví dụ Java 17: kiểm tra quyền trước khi đọc dữ liệu
+## 6. Java 17 Example: Checking Permissions Before Reading Data
 
-Ví dụ dưới đây tập trung vào **hợp đồng kiểm soát truy cập**, không phụ thuộc framework HTTP. Để chạy trong dự án thật, dịch vụ phải nhận **actorId từ ngữ cảnh xác thực đã được máy chủ kiểm chứng**, không lấy trực tiếp từ trường tùy ý do client gửi.
+The example below focuses on the **access-control contract**, independent of HTTP frameworks. In a real project, the service must receive **actorId from a server-verified authentication context**, never straight from an arbitrary client-sent field.
 
 ~~~java
 import java.util.Objects;
@@ -208,7 +208,7 @@ public final class SecureDocumentService {
                     "Authorization check unavailable", cause);
         }
 
-        // Không coi kết quả null hoặc chưa xác định là được phép.
+        // Never treat null or indeterminate results as permitted.
         if (decision == null || decision == Decision.INDETERMINATE) {
             throw new AccessIndeterminateException(
                     "Authorization not established", null);
@@ -218,31 +218,31 @@ public final class SecureDocumentService {
             throw new AccessDeniedException();
         }
 
-        // Chỉ PERMIT mới được tới điểm đọc dữ liệu.
+        // Only PERMIT may reach data retrieval.
         return documents.readBody(documentId);
     }
 }
 ~~~
 
-### Hợp đồng của các thành phần
+### Component Contracts
 
-**AccessPolicy** phải thực thi chính sách cho đúng người gọi và đúng tài nguyên. Nó trả một trong ba giá trị Decision; nếu không giao tiếp được với nhà cung cấp chính sách, nó có thể ném PolicyProviderUnavailableException. Đoạn ví dụ coi **null là vi phạm hợp đồng** và xử lý theo hướng không cấp quyền.
+**AccessPolicy** must evaluate policy for the right caller and resource. It returns one of the three `Decision` values; if unable to reach the policy provider, it may throw `PolicyProviderUnavailableException`. The example treats **null as a contract violation** and handles it by withholding access.
 
-**DocumentReader** là ranh giới truy xuất dữ liệu. Nó chỉ được gọi **sau khi có PERMIT**. Trong hệ thống thật, nó còn phải tuân thủ tenant isolation và chính sách lọc dữ liệu; tránh để thông tin tài nguyên bị lộ qua truy vấn không phù hợp.
+**DocumentReader** is the data-retrieval boundary. It must only be invoked **after PERMIT**. In a real system, it must also honor tenant isolation and data filtering policies to avoid leaking resource info through improper queries.
 
-**SecureDocumentService** không tự định nghĩa mọi quy tắc phân quyền. Nó đảm bảo điều kiện quan trọng của luồng gọi: **không có PERMIT thì không đọc tài liệu**.
+**SecureDocumentService** does not define every authorization rule itself. It guarantees the critical invariant of the call flow: **without PERMIT, never read the document**.
 
-### Vì sao không bắt mọi RuntimeException?
+### Why Not Catch Every RuntimeException?
 
-Khối catch chỉ xử lý **PolicyProviderUnavailableException** được xác định trong hợp đồng. Nếu AccessPolicy ném một NullPointerException do lỗi lập trình, nó không bị âm thầm chuyển thành “người dùng không có quyền”. Lỗi vẫn làm lời gọi thất bại trước bước đọc và có thể được xử lý ở tầng biên bằng phản hồi lỗi hệ thống.
+The `catch` block handles only the contract-defined **PolicyProviderUnavailableException**. If `AccessPolicy` throws a `NullPointerException` due to a programming bug, it is not silently turned into "user lacks permission." The call still fails before the read step and can be handled at the edge as a system error response.
 
-Dịch vụ trong ví dụ chưa ghi log để tránh ràng buộc vào logging framework. Trong sản phẩm thật, log phải chứa **loại lỗi, request ID và vị trí phụ thuộc**, nhưng không đưa stack trace hoặc thông tin tài liệu bí mật vào phản hồi công khai.
+The service omits logging to avoid coupling to a logging framework. In production, logs must record **error type, request ID, and dependency point**, without putting stack traces or confidential document contents into public responses.
 
-## 7. Kiểm thử không chỉ xem exception mà còn xem tác dụng phụ
+## 7. Test Not Only Exceptions, But Also Side Effects
 
-Mục tiêu quan trọng nhất của các ca từ chối là **DocumentReader không được gọi**. Nếu kiểm thử chỉ xác nhận ném AccessDeniedException mà không kiểm tra lời gọi đọc, một bản triển khai sai vẫn có thể đọc dữ liệu rồi mới ném ngoại lệ.
+The top goal in denial cases is **DocumentReader must not be called**. If a test only asserts `AccessDeniedException` without verifying read calls, a buggy implementation could read the data first and throw afterward.
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -350,158 +350,158 @@ class SecureDocumentServiceTest {
 }
 ~~~
 
-Các ca trên minh họa **đường cho phép, từ chối, không xác định, trả null ngoài hợp đồng, lỗi phụ thuộc và đầu vào không hợp lệ**. Chúng chứng minh thuộc tính của **luồng service trong ví dụ**, chưa phải bằng chứng đầy đủ về phân quyền ngoài thực tế. Cần kiểm thử chính sách với dữ liệu quyền thật, cấu hình xác thực, tenant isolation và cách ánh xạ lỗi HTTP trong môi trường tích hợp.
+These cases illustrate **permit, deny, indeterminate, contract-violating null, dependency failure, and invalid input paths**. They prove properties of the **service flow in the example**, not full proof of real-world authorization. Actual permission data, authentication configs, tenant isolation, and HTTP error mappings must still be tested in an integration environment.
 
-### Ma trận kiểm thử bổ sung
+### Supplementary Test Matrix
 
-| Tình huống | Kết quả kỳ vọng | Điều phải không xảy ra |
+| Scenario | Expected Outcome | What Must Not Happen |
 | --- | --- | --- |
-| Actor không có quyền | DENY, không trả nội dung. | Không đọc hoặc tiết lộ tài liệu. |
-| Actor có quyền trên tài liệu khác | DENY cho tài liệu hiện tại. | Không dùng quyết định quyền của tài liệu khác. |
-| Provider timeout | INDETERMINATE/lỗi phụ thuộc. | Không tự PERMIT hoặc trả nội dung. |
-| Provider trả null ngoài hợp đồng | Thất bại an toàn và ghi nhận sự cố. | Không coi null là mặc định cho phép. |
-| Tenant khác | Từ chối theo chính sách. | Không đọc dữ liệu xuyên tenant. |
-| Token hết hạn hoặc chữ ký không hợp lệ | Không chấp nhận danh tính. | Không thực hiện hành động được bảo vệ. |
-| Tài liệu bị đổi chủ trong lúc xử lý | Áp dụng cơ chế nhất quán phù hợp. | Không dùng quyền cũ để tiết lộ trái chính sách. |
-| Yêu cầu thiếu định danh | Từ chối đầu vào. | Không truy cập dữ liệu hoặc gọi phụ thuộc không cần thiết. |
+| Actor lacks permission | DENY, no content returned. | Do not read or disclose document. |
+| Actor has permission on another document | DENY for the current document. | Do not reuse a decision from another document. |
+| Provider timeout | INDETERMINATE / dependency error. | Do not auto-PERMIT or return content. |
+| Provider returns contract-violating null | Fail safely and record incident. | Do not treat null as allow by default. |
+| Different tenant | Denied per policy. | Do not read cross-tenant data. |
+| Expired token or invalid signature | Identity rejected. | Do not execute protected action. |
+| Document ownership changes mid-flight | Apply appropriate consistency mechanism. | Do not use stale permission to leak against policy. |
+| Request missing identifier | Input rejected. | Do not access data or make unnecessary dependency calls. |
 
-## 8. Phản hồi API: từ chối quyền khác với lỗi kiểm tra quyền
+## 8. API Responses: Policy Denial Differs from Check Failure
 
-Trong HTTP API, nên phân biệt **quyết định chính sách** với **lỗi không thể đánh giá chính sách**:
+In HTTP APIs, distinguish **policy decisions** from **inability to evaluate policy**:
 
-| Trường hợp | HTTP status thường phù hợp | Nội dung công khai |
+| Case | Usually Appropriate HTTP Status | Public Body |
 | --- | --- | --- |
-| Thiếu token hoặc token xác thực không hợp lệ | **401 Unauthorized** | Yêu cầu xác thực theo hợp đồng; tránh nêu thông tin nhạy cảm. |
-| Danh tính đã xác thực nhưng không đủ quyền | **403 Forbidden** | Thông báo không được phép, theo chính sách hiển thị. |
-| Cần tránh tiết lộ tài nguyên có tồn tại hay không | **404 Not Found** có thể phù hợp | Không khẳng định quyền hoặc sự tồn tại của tài nguyên với người không được biết. |
-| Request thiếu/sai định danh bắt buộc | **400 Bad Request** | Chỉ ra dữ liệu cần sửa khi an toàn. |
-| Nhà cung cấp phân quyền không khả dụng | **503 Service Unavailable** thường phù hợp | Tạm thời không thể kiểm tra quyền; request ID; không nêu cấu trúc hệ thống. |
-| Lỗi lập trình không dự kiến | **500 Internal Server Error** | Thông báo chung và khả năng tra cứu qua request ID. |
+| Missing or invalid authentication token | **401 Unauthorized** | Request authentication per contract; avoid sensitive info. |
+| Authenticated identity lacking permission | **403 Forbidden** | Unauthorized notice, per disclosure policy. |
+| Need to avoid disclosing whether resource exists | **404 Not Found** may fit | Do not confirm permissions or resource existence to unauthorized users. |
+| Request missing/invalid required identifier | **400 Bad Request** | Indicate fixable field errors when safe. |
+| Authorization provider unavailable | **503 Service Unavailable** often fits | Temporarily unable to verify access; request ID; omit system internals. |
+| Unexpected programming error | **500 Internal Server Error** | Generic message and traceability via request ID. |
 
-Đây là **gợi ý ánh xạ**, không phải quy định duy nhất cho mọi giao thức. Một policy engine có thể được triển khai cùng tiến trình, qua mạng hoặc qua cơ chế khác; mã lỗi phải phù hợp với hợp đồng API thực tế.
+These are **mapping guidelines**, not a single rigid rule for all protocols. A policy engine might run in-process, over the network, or via another mechanism; error codes must match the real API contract.
 
-Ví dụ phản hồi khi chưa thể xác minh quyền:
+Example response when permissions cannot yet be verified:
 
 ~~~json
 {
   "code": "AUTHORIZATION_UNAVAILABLE",
-  "message": "Chưa thể xác minh quyền truy cập. Vui lòng thử lại sau.",
+  "message": "Unable to verify access permissions right now. Please try again later.",
   "requestId": "req-2a9c"
 }
 ~~~
 
-Ví dụ phản hồi cho người không đủ quyền:
+Example response for insufficient permissions:
 
 ~~~json
 {
   "code": "ACCESS_DENIED",
-  "message": "Bạn không được phép thực hiện thao tác này.",
+  "message": "You are not permitted to perform this operation.",
   "requestId": "req-2a9c"
 }
 ~~~
 
-Không trả cho client dữ liệu như **câu truy vấn nội bộ, cấu trúc tài nguyên, stack trace, khóa API, điều kiện quyền chi tiết của người khác hoặc danh tính chủ tài liệu**. Đôi khi ngay cả việc phân biệt “tài liệu không tồn tại” và “tài liệu thuộc người khác” cũng làm rò rỉ thông tin. Cần thiết kế phản hồi theo **chính sách tiết lộ thông tin**.
+Never return **internal queries, resource schemas, stack traces, API keys, others' detailed permission rules, or owner identities** to clients. Sometimes even distinguishing "document does not exist" from "document belongs to someone else" leaks information. Design responses around an **information disclosure policy**.
 
-## 9. Không tin vào giá trị do client tự khai
+## 9. Do Not Trust Client-Claimed Values
 
-Một lớp bảo vệ có thể được viết đúng về mặt điều kiện nhưng vẫn sai vì **nguồn dữ liệu được tin tưởng**.
+A guard can have right conditional logic yet still fail because of **which data source it trusts**.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
-// SAI: actorId được lấy từ request body do client toàn quyền sửa.
+// WRONG: actorId comes from a request body freely editable by the client.
 String actorId = request.actorId();
 return secureDocumentService.read(actorId, request.documentId());
 ~~~
 
-Nếu client tự gửi actorId của một người khác, mọi quy tắc kiểm tra quyền dựa trên ID đó có thể bị áp dụng sai.
+If the client supplies someone else's `actorId`, every permission rule built on that ID can be misapplied.
 
-Cách tổ chức phù hợp hơn:
+Better structure:
 
 ~~~java
-// Ví dụ cấu trúc: principalId đến từ thành phần xác thực server.
+// Structural example: principalId comes from the server's auth component.
 String actorId = authenticatedPrincipal.getId();
 long documentId = request.documentId();
 
 return secureDocumentService.read(actorId, documentId);
 ~~~
 
-Các kiểu **request** và **authenticatedPrincipal** là thành phần giả định, chỉ minh họa **nguồn gốc tin cậy**. Hệ thống thật phải kiểm tra chữ ký hoặc phiên xác thực, thời hạn, đối tượng phát hành, phạm vi/claim cần thiết và cơ chế thu hồi theo mô hình xác thực đang dùng.
+`request` and `authenticatedPrincipal` are hypothetical types merely illustrating **trusted provenance**. Real systems must verify signatures or auth sessions, expiration, issuer, required scopes/claims, and revocation per the active auth model.
 
-Quy tắc bảo mật phải gắn với **ngữ cảnh chính xác**: danh tính, tài nguyên, tenant, hành động và điều kiện liên quan. Chỉ xác minh “người này đã đăng nhập” không chứng minh họ có quyền đọc bất kỳ tài liệu nào.
+Security rules must tie to **accurate context**: identity, resource, tenant, action, and relevant conditions. Verifying "this user logged in" does not prove they have permission to read any document.
 
-## 10. Cẩn trọng với cache, fallback và quyết định quyền cũ
+## 10. Be Careful with Caches, Fallbacks, and Stale Permission Decisions
 
-Để tăng tốc, hệ thống có thể cache quyết định phân quyền. Nhưng **cache cũ có thể khiến quyền đã bị thu hồi vẫn được sử dụng** nếu thời hạn, khóa cache hoặc quy tắc vô hiệu hóa không phù hợp.
+For speed, systems often cache authorization decisions. Yet **stale caches can allow revoked permissions to remain usable** if TTLs, cache keys, or invalidation rules are wrong.
 
-Một quyết định cache tối thiểu cần liên hệ với đúng:
+A cached decision should minimally bind to the exact:
 
-- **Danh tính** đã được xác thực.
-- **Tài nguyên** đang được truy cập.
-- **Hành động** cần thực hiện (đọc, sửa, xóa, chuyển tiền...).
-- **Tenant/phạm vi** áp dụng.
-- **Phiên bản chính sách** hoặc thời gian hiệu lực nếu mô hình đòi hỏi.
+- Authenticated **identity**.
+- Accessed **resource**.
+- Requested **action** (read, edit, delete, transfer...).
+- Applicable **tenant/scope**.
+- **Policy version** or validity window if required by the model.
 
-Nếu khóa cache chỉ dựa trên actorId, một kết quả PERMIT cho tài liệu A có thể bị tái sử dụng sai với tài liệu B.
+If a cache key contains only `actorId`, a PERMIT result for document A can be wrongly reused for document B.
 
-Khi chính sách từ xa không khả dụng, không nên âm thầm sử dụng một PERMIT cũ **chỉ vì nó có sẵn**. Có những hệ thống cho phép kiểm tra bằng dữ liệu cục bộ hoặc cache được xác thực còn hiệu lực; đó phải là **chiến lược được thiết kế và giới hạn rõ**. Khi không có bằng chứng đáp ứng hợp đồng, thao tác được bảo vệ phải dừng.
+When remote policy is unavailable, do not silently use a stale PERMIT **just because it happens to exist**. Some systems allow checking against locally cached, verified evidence still within validity; that must be an **explicitly designed and bounded strategy**. Without contract-compliant evidence, the protected operation must stop.
 
-**Fallback an toàn** không nhất thiết là mở quyền. Ví dụ, nếu không xác minh được quyền xem số dư, UI có thể hiển thị “Chưa thể tải số dư” thay vì hiển thị dữ liệu nhạy cảm từ một nguồn không được phép.
+**Safe fallback** does not necessarily mean granting access. For example, if balance-viewing permissions cannot be verified, the UI can display "Unable to load balance right now" instead of displaying sensitive data from an unauthorized source.
 
-## 11. Kiểm tra an toàn và lỗi giữa các bước: TOCTOU
+## 11. Security Checks and Errors Across Steps: TOCTOU
 
-**Time-of-check to time-of-use (TOCTOU)** là vấn đề khi điều kiện đã được kiểm tra nhưng **trạng thái thay đổi trước khi hành động được thực hiện**.
+**Time-of-check to time-of-use (TOCTOU)** arises when a condition was verified yet **state changes before the action executes**.
 
-Ví dụ:
+Example:
 
 ~~~text
-1. Kiểm tra user A có quyền sửa tài liệu X -> PERMIT.
-2. Chính sách chia sẻ của tài liệu X bị thay đổi; user A mất quyền.
-3. Yêu cầu cũ vẫn tiếp tục ghi dữ liệu vào X.
+1. Check user A's permission to edit document X -> PERMIT.
+2. Document X's sharing policy changes; user A loses permission.
+3. The in-flight request still proceeds to write data to X.
 ~~~
 
-Một check đúng ở bước 1 chưa đủ chứng minh bước 3 hợp lệ theo hợp đồng nếu quyền có thể thay đổi giữa hai bước và hệ thống yêu cầu quyết định có hiệu lực đến lúc cập nhật.
+A valid check at step 1 does not prove step 3 remains valid per contract if permissions can change in between and the system requires permissions to hold through update time.
 
-Các biện pháp cần xem xét theo hệ thống:
+Mechanisms to consider per system:
 
-- **Gắn quyết định với tài nguyên và phiên bản trạng thái** phù hợp.
-- **Kiểm tra và ghi trong cùng ranh giới nhất quán** khi cơ sở dữ liệu hỗ trợ.
-- **Thực thi điều kiện quyền ngay tại thao tác cập nhật** thay vì chỉ dựa vào kiểm tra từ trước.
-- **Dùng optimistic locking/version** nếu yêu cầu phụ thuộc trạng thái vừa đọc.
-- **Giới hạn tuổi của bằng chứng quyền** nếu phải sử dụng token hoặc cache.
+- **Tie decisions to resources and state versions** appropriately.
+- **Check and write within the same consistency boundary** when supported by the database.
+- **Enforce permission conditions directly in the update operation** rather than relying solely on a prior check.
+- **Use optimistic locking/versioning** when requests depend on recently read state.
+- **Bound the age of permission evidence** if tokens or caches must be used.
 
-Không phải mọi thay đổi quyền đều cần transaction phân tán; phải chọn cơ chế theo mô hình nhất quán và rủi ro thật. Điều quan trọng là không hiểu “đã check một lần” thành “an toàn trong mọi thời điểm tiếp theo”.
+Not every permission change needs distributed transactions; pick mechanisms fitting the consistency model and real risk. What matters is not treating "checked once" as "safe at all future moments."
 
-## 12. Phân biệt lỗi đầu vào, nghiệp vụ, hạ tầng và lỗi bảo mật
+## 12. Distinguishing Input, Business, Infrastructure, and Security Failures
 
-Có những tình huống cùng trả về “không thực hiện được”, nhưng cách khắc phục rất khác:
+Different scenarios can all produce "cannot complete," yet their remediation differs sharply:
 
-| Tình huống | Nhóm nguyên nhân | Cách phản hồi |
+| Scenario | Root Cause Category | Response Approach |
 | --- | --- | --- |
-| documentId là 0 hoặc âm | Sai hợp đồng đầu vào. | Báo dữ liệu không hợp lệ. |
-| Người dùng không có quyền trên tài liệu | Quyết định bảo mật DENY. | Chặn truy cập, phản hồi theo chính sách. |
-| Quyền không xác minh được vì policy service timeout | Lỗi phụ thuộc, quyết định INDETERMINATE. | Chặn truy cập và báo sự cố kiểm tra quyền. |
-| Đơn đã hủy nên không thể giao hàng | Từ chối nghiệp vụ. | Không biến thành lỗi phân quyền. |
-| CSDL không đọc được nội dung tài liệu sau PERMIT | Lỗi truy xuất dữ liệu. | Không trả dữ liệu giả; phản hồi lỗi hệ thống phù hợp. |
-| Policy component ném exception lập trình không dự kiến | Lỗi nội bộ cần điều tra. | Không tiếp tục như có PERMIT, ghi nhận lỗi. |
+| `documentId` is 0 or negative | Input contract violation. | Report invalid input data. |
+| User lacks permission on document | Security decision DENY. | Block access, respond per policy. |
+| Permission unverified due to policy service timeout | Dependency failure, INDETERMINATE decision. | Block access and report permission-check fault. |
+| Order already cancelled so cannot ship | Business rejection. | Do not convert into an authorization error. |
+| DB fails to read document body after PERMIT | Data retrieval failure. | Never return fake data; return appropriate system error. |
+| Policy component throws unexpected programming exception | Internal bug needing investigation. | Never continue as PERMIT; log error. |
 
-Một nguyên tắc hữu ích: **chính sách quyết định ai được phép làm gì; hạ tầng quyết định hệ thống có thực thi và xác minh được hay không**. Đừng để timeout trở thành PERMIT, cũng đừng che timeout thành DENY rồi mất khả năng giám sát.
+Useful rule of thumb: **policy decides who may do what; infrastructure determines whether the system can verify and execute it**. Do not let timeouts turn into PERMIT, and do not disguise timeouts as DENY and lose visibility.
 
-## 13. Ghi log và giám sát mà không làm lộ dữ liệu
+## 13. Logging and Monitoring Without Leaking Data
 
-Khả năng quan sát giúp trả lời **lỗi do chính sách, do phụ thuộc hay do dữ liệu**. Tuy nhiên, log bảo mật cũng phải được bảo vệ khỏi lộ dữ liệu.
+Observability helps answer whether **failures stem from policy, dependencies, or data**. However, security logs must also be protected from leaking data.
 
-Những tín hiệu cần tách riêng:
+Signals to keep separate:
 
-| Tín hiệu | Ý nghĩa vận hành |
+| Signal | Operational Meaning |
 | --- | --- |
-| Số lượt PERMIT/DENY theo luồng và hành động | Theo dõi xu hướng sử dụng và phát hiện bất thường, không mặc nhiên coi DENY là lỗi máy chủ. |
-| Tỷ lệ INDETERMINATE hoặc timeout của policy | Cho biết khả năng kiểm tra quyền đang suy giảm. |
-| Số lỗi hợp đồng của policy (null, trạng thái không hợp lệ) | Có thể cho thấy lỗi tích hợp hoặc lập trình. |
-| Số yêu cầu bị chặn trước khi gọi phụ thuộc | Hỗ trợ chứng minh guard hoạt động đúng. |
-| Số thay đổi cấu hình/chính sách | Hỗ trợ điều tra nguyên nhân khi hành vi quyền thay đổi. |
+| PERMIT/DENY counts by flow and action | Track usage trends and anomalies; do not assume DENY is a server error. |
+| INDETERMINATE rate or policy timeouts | Indicates permission-checking capability is degrading. |
+| Policy contract errors (null, invalid state) | May indicate integration or programming bugs. |
+| Requests blocked before calling dependencies | Helps prove guards work as intended. |
+| Config/policy change counts | Aids root-cause investigation when permission behavior shifts. |
 
-Ví dụ log nội bộ có cấu trúc:
+Example structured internal log:
 
 ~~~text
 level=ERROR
@@ -513,96 +513,96 @@ decision=INDETERMINATE
 elapsedMs=1200
 ~~~
 
-Không ghi token, secret, nội dung tài liệu, thông tin cá nhân không cần thiết hoặc toàn bộ payload vào log. Nếu cần phân tích theo chủ thể, sử dụng định danh theo chính sách logging và retention, tránh đặt thông tin nhạy cảm vào nhãn metric có cardinality lớn.
+Never log tokens, secrets, document contents, unnecessary personal info, or entire payloads. If per-subject analysis is needed, use identifiers compliant with logging and retention policies, avoiding placing sensitive info in high-cardinality metric labels.
 
-Đối với phản hồi bên ngoài, chỉ cung cấp **mã lỗi ổn định, thông báo an toàn và request ID**. Thông tin chi tiết để điều tra được lưu trong hệ thống quan sát có kiểm soát truy cập.
+For external responses, return only **stable error codes, safe messages, and request IDs**. Diagnostic details stay in access-controlled observability systems.
 
-## 14. Khả năng sẵn sàng và bảo mật cần được thiết kế cùng nhau
+## 14. Availability and Security Must Be Designed Together
 
-Fail-closed bảo vệ tài nguyên khi không có bằng chứng, nhưng một policy service không ổn định có thể làm giảm tính sẵn sàng. Để tránh lựa chọn giữa “an toàn nhưng thường xuyên lỗi” và “hoạt động nhưng mất kiểm soát”, có thể:
+Fail-closed protects resources when evidence is missing, yet an unstable policy service can degrade availability. To avoid choosing between "safe but frequently down" and "up but uncontrolled," consider:
 
-1. **Giảm phụ thuộc không cần thiết** trong đường kiểm tra quyền, nhưng không bỏ các điều kiện bắt buộc.
-2. **Thiết kế timeout và deadline** phù hợp với thời gian phản hồi API.
-3. **Dùng cơ chế phục hồi an toàn**, như retry giới hạn cho phép kiểm tra chỉ đọc, circuit breaker và giám sát phụ thuộc.
-4. **Cân nhắc bằng chứng quyền cục bộ đã được xác minh** khi hợp đồng cho phép, có hiệu lực và khả năng thu hồi rõ.
-5. **Tách chức năng công khai khỏi thao tác nhạy cảm** để một sự cố phân quyền không nhất thiết làm toàn bộ trang công khai ngừng hoạt động.
-6. **Chuẩn bị quy trình sự cố**: cách xác định policy outage, khôi phục, đánh giá lượt truy cập thất bại và xử lý cảnh báo.
+1. **Remove unnecessary dependencies** from the permission-check path without dropping mandatory conditions.
+2. **Design timeouts and deadlines** aligned with API response budgets.
+3. **Use safe resilience patterns**, such as bounded retries for read-only checks, circuit breakers, and dependency monitoring.
+4. **Consider verified local permission evidence** when allowed by contract, with clear validity windows and revocation capability.
+5. **Isolate public features from sensitive operations** so an authorization outage need not take down entirely public pages.
+6. **Prepare incident runbooks**: how to detect policy outages, recover, review failed access attempts, and handle alerts.
 
-Việc retry kiểm tra quyền có thể phù hợp hơn retry **thao tác có tác dụng phụ**. Ví dụ nếu lỗi xảy ra sau khi một lệnh chuyển tiền đã được gửi đi, timeout không cho biết giao dịch có thực hiện hay chưa. Cần thiết kế đối soát và idempotency riêng; không suy ra “chưa chuyển” chỉ từ việc thiếu phản hồi.
+Retrying a permission check is often safer than retrying **operations with side effects**. For instance, if failure occurs after a payout command is dispatched, a timeout does not tell you whether the transfer executed. Separate reconciliation and idempotency are needed; never infer "not transferred" merely from a missing response.
 
-## 15. Những anti-pattern cần nhận diện
+## 15. Anti-Patterns to Recognize
 
-| Anti-pattern | Vì sao nguy hiểm | Hướng cải thiện |
+| Anti-Pattern | Why Dangerous | Improvement Direction |
 | --- | --- | --- |
-| **catch(Exception) → return true** | Lỗi kiểm tra quyền biến thành cho phép truy cập. | Chỉ PERMIT đáng tin cậy mới cấp quyền. |
-| **catch(Exception) → return false** cho mọi tình huống | Trộn DENY với outage, làm mờ nguyên nhân. | Tách quyết định và lỗi đánh giá; giữ nguyên nhân. |
-| **null được hiểu là PERMIT mặc định** | Vi phạm hợp đồng không gây dừng an toàn. | Xem null là INDETERMINATE hoặc lỗi nội bộ. |
-| **Dùng actorId từ body** | Client có thể mạo danh bằng cách thay trường tự khai. | Lấy danh tính từ cơ chế xác thực của server. |
-| **Kiểm tra role chung, không kiểm tra object** | Người có vai trò đọc tài liệu có thể đọc tài liệu của tenant khác. | Ràng buộc quyền vào đúng tài nguyên/hành động/phạm vi. |
-| **Dùng PERMIT cache không xét hiệu lực** | Quyền cũ có thể tiếp tục được dùng sau thu hồi. | Thiết kế khóa, TTL, phiên bản và invalidation phù hợp. |
-| **Kiểm tra sau khi đọc/ghi nhạy cảm** | Tác dụng phụ đã xảy ra trước khi từ chối. | Chặn tại ranh giới cần thiết; bảo vệ TOCTOU. |
-| **Trả lỗi chi tiết nội bộ cho client** | Có thể làm lộ cấu trúc quyền hoặc dữ liệu tài nguyên. | Tách lỗi công khai và log nội bộ. |
+| **catch(Exception) → return true** | Check failures turn into granted access. | Only trustworthy PERMIT grants access. |
+| **catch(Exception) → return false** everywhere | Mixes DENY with outages, obscuring root causes. | Separate decisions from evaluation faults; preserve cause. |
+| **null treated as default PERMIT** | Contract violations fail to stop safely. | Treat null as INDETERMINATE or internal error. |
+| **Taking actorId from body** | Clients can spoof identities by editing claimed fields. | Extract identity from server authentication mechanisms. |
+| **Generic role checks without object checks** | A user with a document-reader role can read another tenant's documents. | Bind permissions to exact resource/action/scope. |
+| **Using PERMIT caches without checking validity** | Revoked permissions remain active. | Design keys, TTLs, versions, and invalidation properly. |
+| **Checking after sensitive read/write** | Side effects already occurred before denial. | Guard at the required boundary; prevent TOCTOU. |
+| **Returning internal error details to client** | Can expose permission structure or resource data. | Separate public errors from internal logs. |
 
-Không áp dụng các quy tắc này một cách máy móc cho mọi tính năng. Ví dụ nội dung hoàn toàn công khai không cần được “phân quyền” bằng một dịch vụ trung tâm. Nhưng nếu **hợp đồng nói cần kiểm tra quyền**, việc bỏ qua kiểm tra khi lỗi phải được xem là **thay đổi chính sách bảo mật**, không phải mẹo cải thiện trải nghiệm.
+Do not apply these rules mechanically to every feature. Completely public content does not need central-service "authorization." Yet if the **contract states a permission check is required**, skipping that check on error must be treated as a **security policy change**, not a UX tweak.
 
-## 16. Quy trình review một luồng kiểm tra an toàn
+## 16. Review Workflow for a Security-Check Flow
 
-Khi review mã truy cập dữ liệu hoặc thực hiện thao tác nhạy cảm, có thể đi theo trình tự:
+When reviewing code that accesses data or performs sensitive actions, follow this sequence:
 
-1. **Xác định tài nguyên và hành động.** Đang bảo vệ đọc, sửa, xóa, xuất dữ liệu hay giao dịch nào?
-2. **Viết hợp đồng PERMIT.** Điều kiện nào phải được chứng minh trước khi cho phép?
-3. **Tách DENY với INDETERMINATE.** Đường lỗi phụ thuộc có được biểu diễn riêng không?
-4. **Kiểm tra nguồn tin cậy.** Danh tính, quyền, tenant, phiên bản tài nguyên đến từ đâu?
-5. **Theo dõi điểm có tác dụng phụ.** Đọc dữ liệu, ghi CSDL, gửi sự kiện hoặc gọi thanh toán ở bước nào?
-6. **Chứng minh đường thất bại không chạm điểm bảo vệ.** Test DENY, timeout, null, exception và đầu vào sai; assert cả **không gọi dependency**.
-7. **Xem tính nhất quán theo thời gian.** Quyền có thể thay đổi giữa check và use không?
-8. **Đánh giá phản hồi/log.** Mã lỗi đủ rõ cho client/ops mà không tiết lộ thông tin nhạy cảm không?
-9. **Kiểm chứng tích hợp.** Với framework thật, cấu hình xác thực, policy và interceptor có hoạt động ở đúng ranh giới không?
+1. **Identify resource and action.** Which read, edit, delete, export, or transaction is protected?
+2. **Write the PERMIT contract.** Which conditions must be proven before allowing?
+3. **Separate DENY from INDETERMINATE.** Are dependency error paths explicitly represented?
+4. **Verify trusted sources.** Where do identity, permissions, tenant, and resource version come from?
+5. **Trace side-effect points.** At which step do DB reads, DB writes, events, or payments happen?
+6. **Prove failure paths never touch protected sinks.** Test DENY, timeout, null, exceptions, and invalid inputs; assert **dependencies are not called**.
+7. **Check consistency over time.** Can permissions change between check and use?
+8. **Evaluate responses/logs.** Are error codes clear to clients/ops without leaking sensitive details?
+9. **Verify integration.** With the real framework, do auth config, policy, and interceptors enforce at the right boundary?
 
-Một câu hỏi mạnh trong review: **“Nếu thành phần kiểm tra quyền bị tắt ngay lúc này, dữ liệu hoặc hành động được bảo vệ có còn có đường đi nào tới người dùng không?”**. Nếu có, phải hiểu rõ liệu đó là **đường đi công khai có chủ đích** hay một đường bỏ qua kiểm soát.
+A powerful review question: **"If the authorization component were turned off right now, is there any path left for the protected data or action to reach the user?"** If yes, verify whether that is an **intentional public path** or an unguarded bypass.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-### Tình huống A — Provider timeout
+### Case A — Provider Timeout
 
-Một API hồ sơ sức khỏe gọi policy service. Nếu sau 1 giây chưa nhận được câu trả lời, phương thức kiểm tra quyền trả true để người dùng không phải chờ.
+A health-records API calls a policy service. If no reply arrives within 1 second, the check method returns `true` so users don't have to wait.
 
-**Câu hỏi:** Lỗi nằm ở đâu?
+**Question:** Where is the flaw?
 
-**Gợi ý:** Timeout không cung cấp bằng chứng được phép. Với dữ liệu riêng tư, không nên trả nội dung khi không có PERMIT. Phải giữ riêng tín hiệu lỗi phụ thuộc và có thông báo tạm thời phù hợp.
+**Hint:** A timeout provides no evidence of permission. For private data, never return content without PERMIT. Keep dependency failure signals separate and return an appropriate temporary unavailability message.
 
-### Tình huống B — DENY và outage cùng trả 403
+### Case B — DENY and Outage Both Return 403
 
-Một service trả false khi người dùng không đủ quyền, đồng thời cũng trả false khi policy service bị lỗi. Controller chuyển mọi false thành 403.
+A service returns `false` when the user lacks permission, and also returns `false` when the policy service errors. The controller converts all `false` results into 403.
 
-**Câu hỏi:** Về mặt bảo vệ dữ liệu có thể chưa bị mở quyền, nhưng vấn đề chất lượng nào còn tồn tại?
+**Question:** Data protection might hold, yet what quality issue remains?
 
-**Gợi ý:** Nguyên nhân từ chối và lỗi khả dụng bị trộn, khó giám sát và có thể dẫn phía gọi tới hành động không phù hợp. Cần phản hồi nội bộ phân biệt hai loại, đồng thời vẫn không cấp quyền.
+**Hint:** Denial reasons and availability faults are conflated, hindering monitoring and potentially misleading callers. Internally distinguish both causes while still withholding access.
 
-### Tình huống C — Kết quả cache không đúng phạm vi
+### Case C — Improperly Scoped Cache Result
 
-Hệ thống cache PERMIT bằng khóa chỉ gồm actorId. Người dùng có quyền trên tài liệu X và sau đó yêu cầu xem tài liệu Y.
+The system caches PERMIT using a key containing only `actorId`. A user has permission on document X and then requests document Y.
 
-**Câu hỏi:** Điều gì có thể xảy ra?
+**Question:** What can happen?
 
-**Gợi ý:** Quyết định quyền cho X bị dùng sai cho Y. Khóa và hiệu lực cache phải gắn với đầy đủ tài nguyên, hành động và ngữ cảnh liên quan.
+**Hint:** The permission decision for X gets wrongly applied to Y. Cache keys and validity must bind to full resource, action, and relevant context.
 
-### Tình huống D — Kiểm tra sau thao tác
+### Case D — Post-Operation Check
 
-Một API xuất dữ liệu người dùng gọi database để lấy toàn bộ bản ghi, rồi mới kiểm tra quyền và ném AccessDeniedException.
+A user-export API queries the database for all records first, then checks permissions and throws `AccessDeniedException`.
 
-**Câu hỏi:** Việc ném ngoại lệ đã đủ chứng minh an toàn chưa?
+**Question:** Does throwing the exception prove safety?
 
-**Gợi ý:** Chưa. Dữ liệu có thể đã đi qua log, bộ đệm, bộ nhớ dùng chung hoặc tác dụng phụ khác trước khi kiểm tra. Cần kiểm tra quyền tại ranh giới thích hợp và xác minh dữ liệu không được đọc hoặc tiết lộ trái phép.
+**Hint:** No. Data may already have passed through logs, buffers, shared memory, or other side effects before the check. Enforce permissions at the right boundary and verify unauthorized data is never read or leaked.
 
-### Tình huống E — Lỗi ngẫu nhiên ở policy
+### Case E — Uncovered Random Policy Faults
 
-Một test chỉ assertThrows(AccessDeniedException.class) khi policy trả DENY. Không có test timeout và không kiểm tra DocumentReader có được gọi hay không.
+A test only runs `assertThrows(AccessDeniedException.class)` when policy returns DENY. There are no timeout tests and no check on whether `DocumentReader` was invoked.
 
-**Câu hỏi:** Nên bổ sung loại bằng chứng nào?
+**Question:** What evidence should be added?
 
-**Gợi ý:** Ca INDETERMINATE, null ngoài hợp đồng, lỗi provider, đầu vào sai; kết quả mong đợi là **không có đường đọc tài liệu**. Kiểm thử tích hợp cho xác thực và policy thật cũng cần được cân nhắc.
+**Hint:** INDETERMINATE, contract-violating null, provider failures, and invalid inputs; expected outcome is **zero calls to document reading**. Integration tests covering real auth and policy should also be considered.
 
 ---
 
-**Ghi nhớ:** Khi kiểm tra an toàn thất bại, **không có bằng chứng cho phép thì không được coi như đã được cấp quyền**. Hãy xác định hợp đồng rõ cho PERMIT, DENY và INDETERMINATE; chặn tác dụng phụ trước khi kiểm tra thành công; phân biệt lỗi hạ tầng với quyết định chính sách; và dùng kiểm thử để chứng minh **đường thất bại không thể vượt qua ranh giới bảo vệ**.
+**Key Takeaways:** When a security check fails, **absence of permission evidence must never be treated as granted access**. Define clear contracts for PERMIT, DENY, and INDETERMINATE; block side effects until checks succeed; distinguish infrastructure faults from policy denials; and use tests to prove **failure paths cannot cross the protection boundary**.

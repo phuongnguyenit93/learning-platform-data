@@ -1,114 +1,114 @@
-# Thiết kế đơn giản theo nhu cầu đã được hiểu
+# Simple Design Based on Currently Understood Needs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích ý nghĩa của **Simple Design** trong **Extreme Programming (XP)**: xây giải pháp đơn giản nhất **đáp ứng yêu cầu hiện đã được hiểu và các ràng buộc chất lượng bắt buộc**.
-2. Phân biệt **đơn giản** với **sơ sài**, phân biệt nguyên tắc **YAGNI** với việc bỏ qua những rủi ro cần xử lý ngay.
-3. Sử dụng bốn quy tắc thiết kế đơn giản thường được diễn đạt theo tư tưởng XP: kiểm thử đạt, bộc lộ ý định, tránh trùng lặp tri thức và giữ ít thành phần không cần thiết.
-4. Kết hợp **test-first/TDD, refactoring, tích hợp liên tục, phản hồi sớm** để cải tiến cấu trúc code khi yêu cầu được làm rõ.
-5. Đưa ra quyết định phù hợp khi cân nhắc abstraction, interface, framework, tối ưu hiệu năng, kiến trúc tương lai và các phụ thuộc khó đảo ngược.
-6. Xây dựng một lát cắt tính năng có giá trị, thiết kế đủ đơn giản để kiểm chứng, đồng thời giữ an toàn dữ liệu, bảo mật và khả năng vận hành.
+1. Explain the meaning of **Simple Design** in **Extreme Programming (XP)**: building the simplest solution that **meets currently understood requirements and mandatory quality constraints**.
+2. Distinguish **simple** from **sloppy**, and distinguish the **YAGNI** principle from ignoring risks that must be addressed immediately.
+3. Apply the four rules of simple design commonly expressed in XP thinking: passes tests, reveals intention, avoids knowledge duplication, and keeps no unnecessary elements.
+4. Combine **test-first/TDD, refactoring, continuous integration, and early feedback** to evolve code structure as requirements become clearer.
+5. Make sound decisions when weighing abstractions, interfaces, frameworks, performance tuning, future architecture, and hard-to-reverse dependencies.
+6. Build a valuable feature slice designed simply enough to verify while preserving data safety, security, and operability.
 
-## 1. Bài toán: thiết kế quá nhiều trước khi thực sự biết cần gì
+## 1. The Problem: Designing Too Much Before Knowing What Is Actually Needed
 
-Giả sử một đội phát triển nền tảng học trực tuyến nhận user story:
+Suppose a team building an online learning platform receives a user story:
 
-> **Là** học viên đã đăng nhập, **tôi muốn** mở lại bài học hợp lệ gần nhất **để** không phải tự tìm bài đã dừng.
+> **As a** signed-in learner, **I want** to reopen my latest valid lesson **so that** I do not have to search for where I stopped.
 
-Một cách tiếp cận là dành nhiều tuần thiết kế một **Learning Progress Orchestration Platform** tổng quát cho mọi loại nội dung, nhiều nhà cung cấp lưu trữ, đồng bộ ngoại tuyến, gợi ý bài bằng trí tuệ nhân tạo và quản lý hàng chục chính sách xung đột. Những khả năng này có thể hữu ích trong tương lai, nhưng **chưa có bằng chứng** rằng chúng cần cho story hiện tại.
+One approach is spending weeks designing a generic **Learning Progress Orchestration Platform** for every content type, multiple storage providers, offline sync, AI lesson recommendations, and dozens of conflict-resolution policies. Those capabilities might be useful someday, yet **no evidence exists** that they are needed for the current story.
 
-Một cách khác là hỏi:
+Another approach is asking:
 
-- Với lát cắt sắp giao, **hành vi nào** thật sự phải đúng?
-- Dữ liệu, API và quyền truy cập hiện có cho phép gì?
-- Điều gì **đã rõ**, điều gì mới là **giả định**?
-- Có rủi ro chất lượng hoặc kiến trúc nào **khó sửa về sau** nên xử lý ngay?
-- Đâu là thiết kế **nhỏ, dễ hiểu, có thể kiểm chứng và thay đổi** nhất đáp ứng các điều kiện đó?
+- For the slice about to ship, **which behaviors** must truly be right?
+- What do existing data, APIs, and access permissions allow?
+- What is **already clear**, and what is merely an **assumption**?
+- Are there quality or architectural risks **hard to fix later** that should be handled now?
+- What is the **smallest, clearest, most verifiable and changeable** design meeting those conditions?
 
-Đây là tinh thần của **Simple Design** trong XP: **làm đủ tốt cho hiện tại, duy trì khả năng thay đổi cho tương lai**.
+That is the spirit of **Simple Design** in XP: **do well enough for today while keeping the ability to change for tomorrow**.
 
-> Thiết kế đơn giản không có nghĩa là viết ít code bằng mọi giá. Nó có nghĩa không tạo thêm cấu trúc, hành vi và sự phức tạp **khi chưa có lý do thực tế**, nhưng vẫn đáp ứng nhu cầu và chất lượng đã biết.
+> Simple design does not mean writing the fewest lines of code at all costs. It means not adding extra structure, behavior, and complexity **without a real reason**, while still meeting known needs and quality.
 
-Nếu làm đúng, đội có thể cung cấp một Increment dùng được, nhận phản hồi sớm rồi phát triển hệ thống theo những điều đã học. Nếu làm sai thành “cứ code tạm trước”, đội sẽ tích lũy lỗi, phụ thuộc cứng và nợ kỹ thuật.
+Done right, the team delivers a usable Increment, gets early feedback, and grows the system from what it learns. Done wrong as "just hack it for now," the team piles up bugs, rigid coupling, and technical debt.
 
-## 2. Vị trí của Simple Design trong Extreme Programming
+## 2. Where Simple Design Fits in Extreme Programming
 
-**Extreme Programming (XP)** là một cách tiếp cận Agile nhấn mạnh phản hồi nhanh và những thực hành kỹ thuật giúp thay đổi phần mềm an toàn. XP thường được gắn với các giá trị **giao tiếp, đơn giản, phản hồi, can đảm và tôn trọng**.
+**Extreme Programming (XP)** is an Agile approach emphasizing fast feedback and engineering practices that make software safe to change. XP is commonly associated with the values **communication, simplicity, feedback, courage, and respect**.
 
-Simple Design không hoạt động đơn lẻ:
+Simple Design does not work in isolation:
 
-| Thực hành XP | Hỗ trợ thiết kế đơn giản như thế nào? | Tình huống minh họa |
-| --- | --- | --- |
-| **Small releases / incremental delivery** | Giao lát cắt nhỏ để sớm xác minh giả định, tránh thiết kế cho nhiều khả năng chưa dùng. | Đầu tiên mở đúng bài gần nhất khi có mạng, chưa giải quyết toàn bộ offline. |
-| **Test-Driven Development (TDD)** | Bắt đầu từ hành vi mong đợi, chỉ viết phần code cần để đạt test rồi refactor. | Viết test cho quy tắc “chọn bài mới nhất còn quyền”. |
-| **Refactoring** | Cải thiện cấu trúc mà không chủ ý thay đổi hành vi quan sát được. | Tách điều kiện lọc quyền thành một hàm rõ nghĩa sau khi test đã bảo vệ. |
-| **Continuous Integration (CI)** | Phát hiện sai lệch khi thay đổi nhỏ được tích hợp thường xuyên. | Mỗi thay đổi luồng tiến độ chạy test liên quan. |
-| **Pair programming** | Hai người cùng xem giả định, tên gọi, tình huống biên và thiết kế. | Một người đề xuất interface mới, người kia hỏi có biến thể thực tế nào cần nó. |
-| **Collective code ownership** | Đội cùng chịu trách nhiệm cải tiến code, giảm rào cản “chỉ một người dám sửa”. | Người thấy trùng quy tắc có thể refactor an toàn cùng test. |
-| **Customer collaboration và feedback** | Làm rõ điều người dùng thực sự cần, tránh thiết kế theo sở thích kỹ thuật. | Product Owner xác nhận “gần nhất” theo bản ghi hợp lệ. |
-| **Sustainable pace** | Tránh sửa chữa vội, thiếu test vì làm việc kéo dài quá mức. | Giữ nhịp refactor/test và giao tăng dần. |
+| XP Practice | How Does It Support Simple Design? | Illustrative Situation |
+|---|---|---|
+| **Small releases / incremental delivery** | Ships small slices to validate assumptions early, avoiding designing for unused options. | First open latest lesson while online, before solving full offline mode. |
+| **Test-Driven Development (TDD)** | Starts from expected behavior, writes only code needed to pass tests, then refactors. | Write tests for the rule "pick latest lesson still having access." |
+| **Refactoring** | Improves structure without intentionally changing observable behavior. | Extract permission filtering into a clear helper once tests guard it. |
+| **Continuous Integration (CI)** | Catches mismatches when small changes are integrated frequently. | Every change to progress flow runs related tests. |
+| **Pair programming** | Two people examine assumptions, naming, edge cases, and design together. | One suggests a new interface; the other asks if any real variant needs it. |
+| **Collective code ownership** | Team shares responsibility for improving code, reducing "only one person dares edit" barriers. | Someone spotting duplicated rules can safely refactor alongside tests. |
+| **Customer collaboration and feedback** | Clarifies what users actually need, avoiding engineering for personal preference. | Product Owner confirms "latest" means latest valid recorded progress. |
+| **Sustainable pace** | Prevents rushed hacks without tests caused by chronic overwork. | Maintains steady rhythm of refactoring, testing, and incremental delivery. |
 
-Các thực hành này tăng cường lẫn nhau. Chỉ nhắc “YAGNI” nhưng không có test, không tích hợp thường xuyên và không chừa không gian refactor sẽ khiến việc đổi hướng trở nên đắt đỏ.
+These practices reinforce each other. Merely repeating "YAGNI" without tests, frequent integration, and space to refactor makes changing direction expensive.
 
-### Quan hệ với Scrum và Kanban
+### Relationship with Scrum and Kanban
 
-- **Scrum** giúp đội tập trung vào Product Goal, Sprint Goal và Increment đáp ứng Definition of Done. Simple Design hỗ trợ Developers tạo ra Increment phù hợp mà không mang theo cấu trúc chưa cần.
-- **Kanban** giúp nhìn WIP, thời gian chờ, cycle time và lỗi lặp lại. Thiết kế đơn giản, test tốt và thay đổi nhỏ có thể giảm thời gian review/tích hợp, nhưng tác động cần được đo thay vì mặc nhiên cho là có.
-- **XP** cung cấp các thực hành kỹ thuật và hợp tác để thay đổi phần mềm đáng tin cậy.
+- **Scrum** focuses the team on Product Goal, Sprint Goal, and an Increment meeting Definition of Done. Simple Design helps Developers produce a fitting Increment without carrying unneeded structure.
+- **Kanban** makes WIP, wait time, cycle time, and recurring defects visible. Simple design, good tests, and small changes can reduce review/integration time, though impact should be measured rather than assumed.
+- **XP** supplies engineering and collaborative practices for changing software reliably.
 
-Không bắt buộc dùng Scrum, Kanban và XP đồng thời. Điều quan trọng là chọn cơ chế phù hợp với loại công việc, cách nhận phản hồi và mức rủi ro.
+You do not have to use Scrum, Kanban, and XP simultaneously. What matters is choosing mechanisms suited to the work type, feedback style, and risk level.
 
-## 3. Thế nào là “nhu cầu đã được hiểu”?
+## 3. What Does "Understood Needs" Mean?
 
-Từ “đã được hiểu” **không đồng nghĩa** mọi yêu cầu tương lai đều đã được đặc tả. Nó chỉ điều đội đã đủ căn cứ xác nhận **để đưa ra quyết định thiết kế cho lát cắt hiện tại**.
+"Understood" **does not mean** every future requirement has been specified. It means the team has enough confirmed basis **to make design decisions for the current slice**.
 
-Ví dụ với tính năng “Tiếp tục học”:
+For example, with "Resume Learning":
 
-| Mức độ hiểu biết | Nội dung | Hành động phù hợp |
-| --- | --- | --- |
-| **Đã xác nhận** | Học viên chỉ thấy tiến độ của tài khoản mình, chỉ mở nội dung còn quyền. | Thiết kế và test phân quyền ngay. |
-| **Đã xác nhận** | Lát cắt đầu cần mở **bài học gần nhất**, chưa cần vị trí video từng giây. | Tập trung vào định danh bài, chưa xây engine đồng bộ thời gian phát. |
-| **Giả định cần kiểm tra** | API hiện có trả dữ liệu tiến độ theo thứ tự ổn định. | Làm contract/integration test hoặc spike ngắn. |
-| **Câu hỏi nghiệp vụ mở** | Nếu hai bản ghi có cùng thời điểm xác nhận, chọn bản nào? | Đưa ví dụ để Product Owner hoặc người có thẩm quyền chốt quy tắc. |
-| **Ý tưởng xa hơn** | Xem offline trên mọi thiết bị, đồng bộ ghi chú và video. | Giữ trong backlog/hoạt động khám phá; chưa biến thành framework bắt buộc của lát cắt đầu. |
-| **Ràng buộc đã biết** | Thay đổi phải không làm lộ dữ liệu, không làm hỏng tiến độ hiện có. | Đưa vào thiết kế, kiểm thử và Definition of Done áp dụng. |
+| Level of Understanding | Content | Appropriate Action |
+|---|---|---|
+| **Confirmed** | Learners see only their own account's progress and open only permitted content. | Design and test authorization immediately. |
+| **Confirmed** | First slice needs the **latest lesson**, not per-second video timestamps. | Focus on lesson identity; defer building a playback-time sync engine. |
+| **Assumption to verify** | Existing API returns progress records in stable order. | Run a contract/integration test or short spike. |
+| **Open business question** | If two records share the exact same confirmation timestamp, which wins? | Bring examples so the Product Owner or authority locks the rule. |
+| **Distant idea** | Offline viewing across devices, syncing notes and videos. | Keep in backlog/discovery; do not turn into a mandatory framework for slice one. |
+| **Known constraint** | Changes must not leak data or corrupt existing progress. | Build into design, tests, and applicable Definition of Done. |
 
-### Nhu cầu không chỉ là tính năng
+### Needs Are Not Just Features
 
-Điều đã biết còn có thể gồm **phi chức năng**:
+What is known also includes **non-functional requirements**:
 
-- Quyền truy cập, bảo vệ dữ liệu cá nhân, khả năng kiểm toán.
-- Tính nhất quán khi ghi dữ liệu hoặc xử lý yêu cầu gửi lại.
-- Giới hạn hiệu năng theo thiết bị, số người dùng và tải đã xác nhận.
-- Khả năng truy cập cho người dùng có nhu cầu hỗ trợ.
-- Khôi phục khi triển khai thất bại, di chuyển dữ liệu an toàn.
-- Nghĩa vụ hợp đồng, tuân thủ hoặc API đối tác.
+- Access control, personal data protection, auditability.
+- Consistency when writing data or handling retried requests.
+- Performance limits for target devices, user counts, and verified load.
+- Accessibility for users needing assistive support.
+- Recovery from failed deployments and safe data migrations.
+- Contractual, compliance, or partner API obligations.
 
-Không thể loại các điều này khỏi thiết kế chỉ vì chúng “không xuất hiện trong một câu user story”. **Đơn giản là đáp ứng đúng các điều cần đạt**, không phải chỉ đáp ứng luồng lý tưởng.
+These cannot be omitted from design merely because they "do not appear in a one-sentence user story." **Simplicity means meeting what actually needs to be met**, not only the happy path.
 
-## 4. Simple Design khác thiết kế sơ sài ở đâu?
+## 4. Where Does Simple Design Differ from Sloppy Design?
 
-| Thiết kế đơn giản có chủ đích | Thiết kế sơ sài hoặc cẩu thả |
-| --- | --- |
-| Đáp ứng các yêu cầu và ràng buộc **đã được xác nhận**. | Chỉ giải quyết một ví dụ đẹp nhất và bỏ ngoại lệ quan trọng. |
-| Có test và bằng chứng rằng các hành vi cần thiết hoạt động. | “Tôi chạy thử bằng tay thấy được” rồi bỏ qua hồi quy. |
-| Cấu trúc nhỏ, tên rõ, dễ hiểu và dễ thay đổi. | Dồn nhiều quy tắc vào một hàm bí hiểm để giảm số dòng. |
-| Chưa tạo abstraction không có người dùng thực tế. | Không phân tách ngay cả khi hai trách nhiệm độc lập đã làm code khó sửa. |
-| Bảo vệ dữ liệu, phân quyền và chất lượng thiết yếu ngay từ đầu. | Hoãn quyền truy cập hoặc kiểm thử dữ liệu đến “Sprint sau”. |
-| Có thể tiến hóa qua thay đổi nhỏ và refactor an toàn. | Chồng các bản vá mà không bao giờ trả nợ thiết kế. |
-| Ghi giả định, rủi ro và điểm đánh giá lại. | Không ai biết vì sao code được viết như vậy. |
+| Intentional Simple Design | Sloppy or Careless Design |
+|---|---|
+| Meets **confirmed** requirements and constraints. | Solves only one happy example and skips vital edge cases. |
+| Backed by tests and evidence that needed behaviors work. | "I clicked through manually and it worked," skipping regressions. |
+| Small structure, clear names, easy to understand and change. | Crams multiple rules into one cryptic function to save lines. |
+| Avoids creating abstractions with no real users. | Refuses to split even when two independent responsibilities make edits painful. |
+| Protects data, authorization, and essential quality from the start. | Defers access control or data checks until "next Sprint." |
+| Evolves through small changes and safe refactoring. | Piles patches on top without ever paying down design issues. |
+| Records assumptions, risks, and review checkpoints. | Nobody knows why code was written that way. |
 
-Một lớp **rất ngắn nhưng có điều kiện rối, tên biến mơ hồ, không test** không hẳn đơn giản. Ngược lại, một thành phần có thêm kiểm tra phân quyền, logging và kiểm thử có thể dài hơn nhưng là **thiết kế đơn giản nhất để đáp ứng chất lượng thực tế**.
+A **very short class with tangled conditions, vague variable names, and zero tests** is not truly simple. Conversely, a component adding authorization checks, logging, and tests may be longer yet still be the **simplest design meeting real quality**.
 
-## 5. YAGNI: chưa cần thì đừng xây
+## 5. YAGNI: If You Don't Need It Yet, Don't Build It
 
-**YAGNI** là viết tắt của **You Aren't Gonna Need It**: đừng triển khai khả năng chỉ vì nghĩ **có thể một ngày nào đó sẽ cần**. Trong XP, điều này giúp tránh đầu tư sớm vào những giả định dễ sai.
+**YAGNI** stands for **You Aren't Gonna Need It**: do not implement capabilities solely because you think **someday they might be needed**. In XP, this prevents premature investment in error-prone guesses.
 
-### Ví dụ thiết kế sớm quá mức
+### Example of Premature Overengineering
 
-Story hiện tại chỉ cần mở bài gần nhất. Một kiến trúc đề xuất gồm:
+The current story only needs opening the latest lesson. A proposed architecture includes:
 
 ~~~text
 LearningProgressEngine
@@ -121,82 +121,82 @@ LearningProgressEngine
   +-- ResumeRecommendationOptimizer
 ~~~
 
-Nếu chưa có yêu cầu thực tế cho đa nhà cung cấp, đa loại nội dung hoặc đồng bộ offline, những lớp này làm tăng:
+Without real requirements for multiple providers, content types, or offline sync, these classes increase:
 
-- Số khái niệm mà developer/tester phải hiểu.
-- Số nhánh, cấu hình và trường hợp cần kiểm thử.
-- Chi phí tích hợp và gỡ lỗi.
-- Rủi ro chọn sai abstraction trước khi biết biến thể thực tế.
-- Chi phí duy trì API nội bộ chỉ để đáp ứng một dự đoán.
+- Concepts developers and testers must understand.
+- Branches, configurations, and cases needing tests.
+- Integration and debugging costs.
+- Risk of choosing the wrong abstraction before real variants appear.
+- Cost of maintaining internal APIs purely for a prediction.
 
-Một thiết kế đơn giản hơn có thể là:
+A simpler design might be:
 
 ~~~text
 ResumeController
   -> ResumeService
-       -> ProgressRepository hiện có
-       -> Kiểm tra quyền học qua dịch vụ hiện có
-       -> Chọn tiến độ hợp lệ gần nhất
+       -> Existing ProgressRepository
+       -> Check course access via existing service
+       -> Select latest valid progress
 ~~~
 
-**Đây cũng chỉ là sơ đồ minh họa.** Nếu hệ thống đã có một service phù hợp, không cần tạo thêm cả ba lớp mới. Nếu có ràng buộc giao dịch hoặc tích hợp phức tạp đã xác nhận, phải biểu diễn nó trong thiết kế.
+**This is also just an illustrative sketch.** If a suitable service already exists, do not add three new wrapper classes. If confirmed transaction or complex integration constraints exist, represent them in the design.
 
-### YAGNI không có nghĩa là...
+### YAGNI Does Not Mean...
 
-- Bỏ thiết kế bảo mật hoặc phân quyền vì “chưa có yêu cầu UI”.
-- Không làm test hoặc bỏ Definition of Done để viết code nhanh.
-- Trì hoãn một thay đổi migration khó đảo ngược đã biết rõ.
-- Từ chối mọi abstraction, interface hoặc tối ưu dù đã có nhu cầu và bằng chứng.
-- Không ghi nhận các câu hỏi mở và giả định quan trọng.
-- Luôn chọn giải pháp nhanh nhất trong hôm nay bất kể tổng chi phí thay đổi.
+- Skipping security or authorization design because "there is no UI requirement yet."
+- Skipping tests or dropping Definition of Done to code faster.
+- Delaying a known hard-to-reverse migration change.
+- Rejecting all abstractions, interfaces, or optimizations when real need and evidence exist.
+- Failing to record key open questions and assumptions.
+- Always picking today's fastest hack regardless of total cost of change.
 
-### Câu hỏi quyết định
+### Decision Question
 
-Trước khi thêm một thành phần “phòng tương lai”, hãy hỏi:
+Before adding a "future-proofing" component, ask:
 
-> “**Hiện tại** có hành vi, rủi ro hoặc quyết định đã xác nhận nào buộc chúng ta cần thành phần này không? Nếu chưa, chi phí bổ sung về sau là gì và khả năng thay đổi sau này có thực sự khó không?”
+> "**Right now**, is there any confirmed behavior, risk, or decision forcing us to need this component? If not, what does adding it later cost, and is changing it later truly hard?"
 
-Nếu phần bổ sung rất rẻ sau này, dễ đảo ngược và hiện không tạo giá trị, YAGNI thường ủng hộ **chưa làm**. Nếu quyết định liên quan mã hóa dữ liệu, hợp đồng đối tác hoặc schema khó di chuyển, nghiên cứu sớm có thể hợp lý.
+If adding it later is cheap, reversible, and adds zero current value, YAGNI usually favors **waiting**. If a decision involves data encryption, partner contracts, or hard-to-migrate schemas, early investigation may make sense.
 
-## 6. Bốn quy tắc thiết kế đơn giản như một công cụ rà soát
+## 6. Four Rules of Simple Design as a Review Tool
 
-Một cách diễn đạt quen thuộc của **bốn quy tắc thiết kế đơn giản** trong truyền thống XP là:
+A familiar expression of the **four rules of simple design** in XP tradition is:
 
-1. **Các bài kiểm thử cần thiết đều đạt** (*passes tests*).
-2. **Code bộc lộ rõ ý định** (*reveals intention*).
-3. **Không có trùng lặp không cần thiết** (*no duplication*).
-4. **Số thành phần không nhiều hơn mức cần thiết** (*fewest elements*).
+1. **Necessary tests pass** (*passes tests*).
+2. **Code clearly reveals intention** (*reveals intention*).
+3. **No unnecessary duplication** (*no duplication*).
+4. **No more elements than necessary** (*fewest elements*).
 
-Các phiên bản diễn đạt và thứ tự có thể khác nhau trong tài liệu/thực hành; đây là **các nguyên tắc suy nghĩ**, không phải một thuật toán chấm điểm chính xác.
+Wording and ordering vary across books and teams; these are **thinking heuristics**, not a precise scoring algorithm.
 
-### 6.1. Tests pass: đúng hành vi trước
+### 6.1. Passes Tests: Right Behavior First
 
-Đội có một tập kiểm thử phản ánh hành vi và rủi ro quan trọng. Test xanh cung cấp **bằng chứng có giới hạn** rằng phần đã được kiểm tra đáp ứng mong đợi, chứ không chứng minh hệ thống không còn lỗi.
+The team maintains tests reflecting critical behaviors and risks. Passing tests give **bounded evidence** that tested parts meet expectations—they do not prove the system has zero bugs.
 
-Ví dụ với “Tiếp tục học”, các trường hợp phải được cân nhắc gồm:
+For "Resume Learning," cases to consider include:
 
-- Một bài hợp lệ: mở đúng bài.
-- Nhiều bài: chọn bài hợp lệ gần nhất theo quy tắc đã chốt.
-- Bài thuộc tài khoản khác: không được lộ dữ liệu.
-- Khóa đã hết quyền: không mở nội dung trái quyền.
-- Không có dữ liệu: hiển thị trạng thái phù hợp.
-- Dịch vụ lỗi hoặc dữ liệu xung đột: xử lý theo chính sách đã xác nhận.
+- One valid lesson: opens the right lesson.
+- Multiple lessons: picks the latest valid one per agreed rules.
+- Lesson belonging to another account: must not leak data.
+- Expired course access: must not open restricted content.
+- No data: displays appropriate state.
+- Service failure or conflicting data: handles per confirmed policy.
 
-### 6.2. Reveals intention: tên và cấu trúc nói được “vì sao”
+### 6.2. Reveals Intention: Names and Structure Explain "Why"
 
-So sánh:
+Compare:
 
 ~~~java
-// Khó hiểu: các tên không bộc lộ quy tắc
+// Hard to understand: names hide the rule
 boolean ok(Progress p, String a, Set<String> s) {
     return p.accountId().equals(a) && s.contains(p.courseId());
 }
 ~~~
 
-Với:
+With:
 
 ~~~java
-// Rõ nghĩa hơn trong ngữ cảnh lọc tiến độ
+// Clearer meaning in the progress-filtering context
 boolean belongsToCurrentAccountAndAccessibleCourse(
         Progress progress,
         String currentAccountId,
@@ -206,86 +206,86 @@ boolean belongsToCurrentAccountAndAccessibleCourse(
 }
 ~~~
 
-Không phải mọi biểu thức đều cần một phương thức dài như trên; đôi khi tên predicate, kiểu dữ liệu hoặc hàm nhỏ đã đủ. Mục tiêu là người đọc hiểu **quy tắc nghiệp vụ** mà không phải lần theo hàng loạt lớp.
+Not every expression needs a long method like that; sometimes a well-named predicate, type, or tiny helper suffices. The goal is letting readers grasp the **business rule** without tracing through a chain of classes.
 
-### 6.3. No duplication: loại bỏ trùng lặp tri thức
+### 6.3. No Duplication: Eliminate Duplicated Knowledge
 
-Hai đoạn code giống nhau về cú pháp chưa chắc chứa **cùng một quy tắc**. Ví dụ hai màn hình có kiểm tra dữ liệu trông giống nhau nhưng theo hai chính sách nghiệp vụ khác nhau: gộp vội vào một hàm tổng quát có thể tạo **sự phụ thuộc sai**.
+Two syntactically similar code blocks do not necessarily hold **the same rule**. For instance, two screens might have similar-looking validation under two distinct business policies: merging them prematurely into one generic function creates **wrong coupling**.
 
-Ngược lại, nếu ba nơi phải dùng cùng quy tắc **“chỉ tài khoản đang đăng nhập xem tiến độ của chính mình”**, cần xem xét đặt chính sách tại nơi có thẩm quyền và dùng lại đúng cách, thay vì chép ba biểu thức dễ lệch nhau.
+Conversely, if three places enforce the exact same rule **"only the signed-in account views its own progress,"** consider placing that policy in an authoritative spot and reusing it properly instead of copy-pasting three expressions that can drift apart.
 
-**Tránh cả hai cực đoan:**
+**Avoid both extremes:**
 
-- Trùng lặp quy tắc bắt buộc làm các nơi hành xử khác nhau.
-- Abstraction hóa quá sớm chỉ vì hai đoạn code trông giống nhau.
+- Duplicating mandatory rules so places behave inconsistently.
+- Prematurely abstracting merely because two snippets look alike syntactically.
 
-### 6.4. Fewest elements: không thêm khái niệm nếu không cần
+### 6.4. Fewest Elements: Do Not Add Unneeded Concepts
 
-Không có lý do để tạo một **ProviderFactory**, **StrategyRegistry** và **AbstractResumeManager** cho duy nhất một nguồn dữ liệu cố định nếu việc dùng chúng không mang lợi ích hiện tại.
+There is no reason to create a **ProviderFactory**, **StrategyRegistry**, and **AbstractResumeManager** for a single fixed data source if doing so brings no current benefit.
 
-Nhưng một interface có thể hợp lý khi:
+Yet an interface can make sense when:
 
-- Có **hai cách triển khai thực sự** cần thay đổi hoặc kiểm chứng.
-- Hợp đồng giữa hai hệ thống/nhóm đã tồn tại, cần ranh giới ổn định.
-- Có yêu cầu thử nghiệm hoặc thay thế phụ thuộc ngoài đã xác nhận.
-- Một boundary kiến trúc thật sự giúp bảo vệ module quan trọng khỏi biến động bên ngoài.
+- There are **two real implementations** needing selection or verification.
+- A contract between two systems/teams already exists, needing a stable boundary.
+- A confirmed testing or external-dependency substitution need exists.
+- An architectural boundary genuinely shields a vital module from external volatility.
 
-Nguyên tắc là **ít thành phần cần thiết nhất**, không phải “càng ít class càng tốt”. Gộp mọi thứ vào một God Class có thể giảm số class nhưng tăng độ phức tạp thực tế.
+The rule is **fewest necessary elements**, not "fewest possible classes." Stuffing everything into a God Class cuts class count while raising real complexity.
 
-## 7. Quy trình thiết kế đơn giản bắt đầu từ user story
+## 7. Simple Design Workflow Starting from a User Story
 
-Một workflow có thể dùng cho từng lát cắt:
+A workflow usable for each slice:
 
-1. **Hiểu kết quả người dùng:** Ai cần gì, vì sao?
-2. **Làm rõ bằng ví dụ:** Các trường hợp thành công, ranh giới, không có dữ liệu, lỗi quan trọng.
-3. **Phân biệt điều chắc và giả định:** API, dữ liệu, quyền, tính nhất quán, phụ thuộc.
-4. **Xác định ràng buộc chất lượng:** Bảo mật, hiệu năng có căn cứ, DoD, vận hành, khả năng rollback.
-5. **Chọn thiết kế nhỏ nhất đáp ứng được:** Tận dụng thành phần hiện có, chưa xây những lựa chọn tương lai không cần.
-6. **Viết kiểm thử và triển khai từng hành vi:** Dùng TDD khi phù hợp; tích hợp thường xuyên.
-7. **Refactor khi test bảo vệ hành vi:** Sửa tên, tách trách nhiệm, loại bỏ trùng lặp tri thức.
-8. **Giao Increment và lấy phản hồi:** Xem người dùng có đạt kết quả không, cập nhật backlog.
-9. **Tiến hóa thiết kế khi có nhu cầu mới:** Không giữ nguyên cấu trúc cũ bằng mọi giá.
+1. **Understand user outcome:** Who needs what, and why?
+2. **Clarify with examples:** Success path, boundaries, empty data, critical errors.
+3. **Separate certainty from assumptions:** APIs, data, permissions, consistency, dependencies.
+4. **Identify quality constraints:** Security, evidence-backed performance, DoD, ops, rollback capability.
+5. **Choose the smallest sufficient design:** Reuse existing components; skip unrequested future options.
+6. **Write tests and implement behavior bit by bit:** Use TDD where suitable; integrate frequently.
+7. **Refactor while tests guard behavior:** Improve names, separate responsibilities, eliminate knowledge duplication.
+8. **Deliver Increment and gather feedback:** Check if users achieve the outcome; update backlog.
+9. **Evolve design when new needs arise:** Never cling to old structure at all costs.
 
 ~~~mermaid
 flowchart TD
-    A["User story + kết quả cần tạo"] --> B["Ví dụ + tiêu chí chấp nhận"]
-    B --> C["Kiểm tra rủi ro, ràng buộc và giả định"]
-    C --> D{"Đủ hiểu biết để thiết kế lát cắt?"}
-    D -- "Chưa" --> E["Trao đổi hoặc spike có giới hạn"]
+    A["User story + desired outcome"] --> B["Examples + acceptance criteria"]
+    B --> C["Check risks, constraints, and assumptions"]
+    C --> D{"Enough clarity to design slice?"}
+    D -- "Not yet" --> E["Discuss or run timeboxed spike"]
     E --> C
-    D -- "Rồi" --> F["Thiết kế nhỏ nhất đáp ứng hiện tại"]
-    F --> G["Test trước / code nhỏ / refactor"]
-    G --> H["CI + kiểm chứng tích hợp + DoD"]
-    H --> I{"Đáp ứng nhu cầu và chất lượng?"}
-    I -- "Chưa" --> G
-    I -- "Rồi" --> J["Increment + phản hồi"]
-    J --> K["Nhu cầu mới được xác nhận"]
+    D -- "Yes" --> F["Smallest design meeting current needs"]
+    F --> G["Test-first / small code / refactor"]
+    G --> H["CI + integration checks + DoD"]
+    H --> I{"Meets needs and quality?"}
+    I -- "Not yet" --> G
+    I -- "Yes" --> J["Increment + feedback"]
+    J --> K["New confirmed need"]
     K --> B
 ~~~
 
-Đây là **chu trình thực hành**, không phải quy định XP bắt buộc tổ chức họp hoặc ghi tài liệu riêng cho từng mũi tên. Với lỗi nhỏ có hành vi đã rõ, vòng lặp có thể diễn ra rất nhanh; với dữ liệu nhạy cảm hoặc hợp đồng đối tác, có thể cần thêm bằng chứng và kiểm soát.
+This is a **practical cycle**, not an XP rule mandating separate meetings or docs for every arrow. For small bugs with clear behavior, the loop runs fast; for sensitive data or partner contracts, extra evidence and controls apply.
 
-## 8. Ví dụ xuyên suốt: chọn bài học gần nhất bằng thiết kế đơn giản
+## 8. End-to-End Example: Picking the Latest Lesson with Simple Design
 
-### 8.1. Chốt phạm vi đầu tiên
+### 8.1. Locking the First Scope
 
 Story:
 
-> **Là** học viên đã đăng nhập, **tôi muốn** mở bài học hợp lệ gần nhất **để** tiếp tục mà không mất công tìm lại.
+> **As a** signed-in learner, **I want** to open the latest valid lesson **so that** I can resume without manually searching.
 
-Giả sử Product Owner và đội xác nhận các quy tắc **cho ví dụ học tập**:
+Suppose the Product Owner and team confirm rules **for this learning example**:
 
-1. Chỉ tính tiến độ thuộc tài khoản đang đăng nhập.
-2. Chỉ tính bài thuộc các khóa học tài khoản **hiện còn quyền**.
-3. Chọn bản ghi có thời điểm lưu đã được máy chủ xác nhận **mới nhất** trong các bản ghi hợp lệ.
-4. Nếu không có bản ghi hợp lệ, trả kết quả **không có bài để tiếp tục**.
-5. Khi hai bản ghi có cùng thời điểm, quy tắc ưu tiên **chưa được quyết định**; cần đưa ra ví dụ và làm rõ trước khi phần xử lý đó được giao.
+1. Count only progress belonging to the signed-in account.
+2. Count only lessons from courses the account **currently has access to**.
+3. Pick the record with the **most recent** server-confirmed save timestamp among valid records.
+4. If no valid record exists, return **no lesson to resume**.
+5. If two records share the same timestamp, the tie-breaker rule is **not yet decided**; raise examples and clarify before shipping that edge case.
 
-Trong sản phẩm thực tế, việc xác thực tài khoản và quyền học phải được kiểm tra ở **ranh giới có thẩm quyền**; code chọn tiến độ dưới đây chỉ minh họa một phần logic nghiệp vụ, không thể thay thế bảo mật dịch vụ.
+In a real product, authentication and course access must be enforced at an **authoritative boundary**; the selection code below illustrates only one piece of business logic and cannot replace service-level security.
 
-### 8.2. Thiết kế dễ hiểu trước khi có nhu cầu tổng quát hóa
+### 8.2. Understandable Design Before Generalizing
 
-Ta có thể mô tả một đối tượng tiến độ và một hàm chọn:
+We can model a progress record and a selector:
 
 ~~~java
 import java.time.Instant;
@@ -315,26 +315,26 @@ final class ResumeSelector {
 }
 ~~~
 
-**Vì sao đây là một điểm bắt đầu đơn giản?**
+**Why is this a simple starting point?**
 
-- Hành vi hiện tại có thể diễn đạt ngắn: lọc theo chủ tài khoản, lọc quyền rồi chọn thời điểm mới nhất.
-- Không có **StrategyFactory**, **PolicyRegistry** hoặc khả năng offline chưa cần.
-- Trả về **Optional** để biểu diễn trường hợp không có bản ghi hợp lệ.
-- Có thể kiểm thử logic thuần mà không cần khởi động toàn bộ ứng dụng.
+- Current behavior reads concisely: filter by account owner, filter by access, pick latest timestamp.
+- No **StrategyFactory**, **PolicyRegistry**, or unneeded offline scaffolding.
+- Returns **Optional** to represent having no eligible record.
+- Pure logic can be unit-tested without booting the entire application.
 
-**Những giới hạn phải nói rõ:**
+**Limitations that must be stated clearly:**
 
-- **currentAccountId** phải lấy từ ngữ cảnh xác thực phía server, không tin tham số tài khoản do client tùy ý khai báo.
-- **accessibleCourseIds** phải được cung cấp bởi nguồn quyền có thẩm quyền và được kiểm tra ở thời điểm cần thiết; logic này không tự bảo vệ endpoint khỏi truy vấn trái quyền.
-- Ví dụ giả định các trường không null và dữ liệu được chuẩn hóa. Dữ liệu không hợp lệ phải có chính sách xử lý phù hợp.
-- Nếu hai bản ghi có cùng **savedAt**, hàm **max** với comparator hiện tại không xác định một quy tắc nghiệp vụ ưu tiên minh bạch; cần bổ sung khi quy tắc được xác nhận.
-- Nếu dữ liệu lớn, truy vấn/bộ lọc phù hợp có thể cần được thực hiện ở tầng lưu trữ để tránh tải toàn bộ tiến độ vào bộ nhớ; đó là **quyết định có căn cứ về tải và kiến trúc**.
+- **currentAccountId** must come from server-side authentication context, never trusting an arbitrary client-supplied account parameter.
+- **accessibleCourseIds** must be supplied by an authoritative permission source and checked at the right moment; this logic alone does not protect endpoints from unauthorized queries.
+- The example assumes non-null fields and normalized data. Invalid data requires explicit handling policy.
+- If two records share the exact **savedAt**, **max** with this comparator does not enforce an explicit business tie-breaker; add one once confirmed.
+- At large data scale, filtering/querying may need to happen in the storage layer to avoid loading all progress into memory; that is an **evidence-based load and architectural decision**.
 
-Điều quan trọng không phải mẫu code này “là tối ưu”, mà là **mỗi cấu trúc đều có lý do từ nhu cầu đã biết**.
+What matters is not claiming this code sample is "optimal," but that **every structure has a reason grounded in known needs**.
 
-### 8.3. Kiểm thử những hành vi cốt lõi
+### 8.3. Testing Core Behaviors
 
-Ví dụ JUnit 5, giả sử **Progress** và **ResumeSelector** ở cùng phạm vi truy cập phù hợp:
+JUnit 5 example, assuming **Progress** and **ResumeSelector** have suitable package/visibility access:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -385,11 +385,11 @@ class ResumeSelectorTest {
 }
 ~~~
 
-Ba test giúp xác nhận **một phần** hành vi, không phải toàn bộ chất lượng sản phẩm. Cần thêm kiểm thử API, session, phân quyền phía server, lỗi lưu trữ, hiệu năng và tương tác với hệ thống thật theo rủi ro và Definition of Done.
+Three tests verify **part** of behavior, not whole-product quality. API, session, server-side authorization, storage error, performance, and real integration tests are still needed per risk and Definition of Done.
 
-### 8.4. Tại sao chưa tạo interface?
+### 8.4. Why Not Create an Interface Yet?
 
-Nếu hiện chỉ có một cách chọn tiến độ và một nguồn dữ liệu, chưa có lý do bắt buộc để tạo:
+If there is currently one selection approach and one data source, there is no compelling reason to create:
 
 ~~~text
 IResumeSelector
@@ -398,103 +398,103 @@ IResumeSelector
           -> ProgressPolicyFactory
 ~~~
 
-Một lớp **ResumeSelector** rõ ràng có thể là đủ. Khi thực sự có yêu cầu “đề xuất bài chưa học” hoặc “đồng bộ phiên bản theo nhiều thiết bị”, nhóm mới đánh giá **điểm biến thiên** và chỗ đặt abstraction phù hợp.
+A clear **ResumeSelector** class can suffice. Only when real needs arrive—like "recommend unstarted lessons" or "multi-device version sync"—does the team evaluate **points of variation** and where an abstraction belongs.
 
-### 8.5. Không cứng nhắc giữ thiết kế đơn giản ban đầu
+### 8.5. Do Not Cling Rigidly to the Initial Simple Design
 
-Nếu sau thử nghiệm người dùng xác nhận:
+If user trials later confirm:
 
-- Bài học dạng video cần vị trí phát được đồng bộ.
-- PDF chỉ cần ghi trang đã đọc.
-- Tiến độ được cập nhật từ hai thiết bị và phải xử lý phiên bản.
+- Video lessons need playback position synced.
+- PDFs only need last-read page recorded.
+- Progress updates arrive from two devices and require versioning.
 
-Khi đó có **những khác biệt nghiệp vụ thực tế**. Nhóm có thể tách các chính sách đã được xác nhận, bổ sung lớp hoặc interface có ý nghĩa và refactor với test đang bảo vệ hành vi cũ. YAGNI **không phải lời cấm tiến hóa kiến trúc**.
+Then **real domain differences** exist. The team can separate confirmed policies, introduce meaningful classes or interfaces, and refactor protected by tests guarding old behavior. YAGNI **is not a ban on evolving architecture**.
 
-## 9. TDD giúp thiết kế dựa trên hành vi thay vì dự đoán
+## 9. TDD Drives Design from Behavior Instead of Speculation
 
-**Test-Driven Development (TDD)** thường được thực hành theo vòng:
+**Test-Driven Development (TDD)** is commonly practiced via the cycle:
 
-1. **Red:** Viết một kiểm thử nhỏ cho hành vi mong muốn; thấy test thất bại vì hành vi chưa có.
-2. **Green:** Viết lượng code tối thiểu **đúng và đủ** để test đạt.
-3. **Refactor:** Cải thiện cấu trúc mà vẫn giữ hành vi, chạy test lại.
+1. **Red:** Write a small test for desired behavior; see it fail because the behavior does not exist yet.
+2. **Green:** Write minimal **accurate and sufficient** code to pass the test.
+3. **Refactor:** Improve structure while keeping behavior intact; re-run tests.
 
 ~~~mermaid
 flowchart LR
-    R["RED: một test hành vi nhỏ thất bại"] --> G["GREEN: code đơn giản để test đạt"]
-    G --> F["REFACTOR: làm rõ, loại trùng lặp, giữ hành vi"]
-    F --> N["Kiểm tra và chọn ví dụ tiếp theo"]
+    R["RED: one small behavior test fails"] --> G["GREEN: simple code to pass test"]
+    G --> F["REFACTOR: clarify, remove duplication, keep behavior"]
+    F --> N["Verify and pick next example"]
     N --> R
 ~~~
 
-### Ví dụ đi từng bước
+### Step-by-Step Example
 
-Với **ResumeSelector**:
+For **ResumeSelector**:
 
-**Vòng 1:** Test “không có tiến độ thì trả empty”. Code có thể chỉ cần trả **Optional.empty()**. Đây là hành vi nhỏ đầu tiên, chưa đủ toàn bộ yêu cầu.
+**Cycle 1:** Test "returns empty when there is no progress." Code might simply return **Optional.empty()**. That is the first tiny behavior, not yet the full requirement.
 
-**Vòng 2:** Test “một bản ghi hợp lệ thì chọn bản ghi đó”. Bổ sung logic lọc đơn giản.
+**Cycle 2:** Test "returns the single valid record." Add basic filtering logic.
 
-**Vòng 3:** Test “hai bản ghi hợp lệ có thời điểm khác nhau thì chọn mới hơn”. Thêm phép so sánh **savedAt**.
+**Cycle 3:** Test "given two valid records at different times, picks the newer one." Add **savedAt** comparison.
 
-**Vòng 4:** Test “bản ghi mới hơn của tài khoản B không ảnh hưởng A”. Bổ sung điều kiện tài khoản.
+**Cycle 4:** Test "newer record from account B does not affect A." Add account filter.
 
-**Vòng 5:** Test “khóa đã hết quyền bị loại”. Bổ sung điều kiện quyền truy cập.
+**Cycle 5:** Test "expired-access course is excluded." Add access condition.
 
-**Vòng 6:** Refactor tên hàm, nhóm các điều kiện hợp lý, loại đoạn trùng lặp và chạy lại test.
+**Cycle 6:** Refactor method names, group predicates cleanly, eliminate duplication, re-run tests.
 
-Đây là một trình tự minh họa. Trong dự án thực, thứ tự test nên xét mức rủi ro; quy tắc **không lộ dữ liệu tài khoản khác** cần được kiểm tra sớm, không đợi sản phẩm chạy đến cuối Sprint.
+This is an illustrative sequence. In real projects, test ordering should reflect risk; rules like **never leaking another account's data** deserve early verification, not waiting until Sprint end.
 
-### TDD không đồng nghĩa “chỉ cần unit test”
+### TDD Does Not Mean "Unit Tests Are All We Need"
 
-TDD giúp cải thiện thiết kế của một phần logic, nhưng:
+TDD improves the design of a slice of logic, yet:
 
-- Không tự xác nhận nhu cầu người dùng là đúng.
-- Không tự kiểm tra quyền truy cập ở tầng API hoặc chính sách dữ liệu.
-- Không chứng minh hiệu năng khi có tải cao.
-- Không thay thế kiểm thử tích hợp, thăm dò, khả năng sử dụng hoặc kiểm tra bảo mật.
+- Does not automatically confirm user needs are right.
+- Does not automatically verify API-layer authorization or data policies.
+- Does not prove performance under heavy load.
+- Does not replace integration, exploratory, usability, or security testing.
 
-Vì vậy, hãy dùng TDD **kết hợp tiêu chí chấp nhận, DoD và phản hồi từ increment thực tế**.
+Therefore, pair TDD with **acceptance criteria, DoD, and feedback from real Increments**.
 
-## 10. Refactoring: cải thiện cấu trúc khi có bằng chứng
+## 10. Refactoring: Improving Structure When Evidence Warrants
 
-**Refactoring** là thay đổi cấu trúc bên trong code mà **không cố ý thay đổi hành vi quan sát được**. Nó là phần quan trọng giúp thiết kế đơn giản không biến thành tích lũy bản vá.
+**Refactoring** is changing internal code structure without **intentionally changing observable behavior**. It is essential to keep simple design from turning into an accumulation of patches.
 
-### Khi nào refactor?
+### When to Refactor?
 
-- Một tên hàm hoặc biến không còn biểu thị đúng ý nghĩa nghiệp vụ.
-- Hai nơi đã xuất hiện **cùng một quy tắc** và bắt đầu lệch nhau.
-- Một hàm đang có nhiều trách nhiệm độc lập.
-- Logic có nhiều nhánh gây khó kiểm thử.
-- Phụ thuộc bên ngoài làm code khó thay đổi hoặc khó kiểm chứng.
-- Thêm một yêu cầu thực tế khiến cấu trúc hiện tại không còn rõ.
+- A method or variable name no longer expresses true business meaning.
+- Two places carry **the same rule** and start drifting apart.
+- One method carries multiple independent responsibilities.
+- Deeply nested branches make testing hard.
+- External dependencies make code hard to alter or verify.
+- Adding a real requirement reveals the current structure is unclear.
 
-### Cách refactor an toàn
+### How to Refactor Safely
 
-1. Bảo đảm hiểu **hành vi hiện tại**, bổ sung characterization test nếu code cũ thiếu test.
-2. Chọn một thay đổi nhỏ như **rename**, **extract method** hoặc tách trách nhiệm.
-3. Chạy test liên quan và kiểm tra tích hợp phù hợp sau thay đổi.
-4. Giữ nhịp commit nhỏ, code review rõ ý định và tích hợp sớm.
-5. Nếu phát hiện thay đổi hành vi nghiệp vụ, **tách khỏi refactor thuần túy** và xác nhận yêu cầu.
+1. Ensure you understand **current behavior**; add characterization tests if legacy code lacks coverage.
+2. Pick one small step such as **rename**, **extract method**, or separating responsibilities.
+3. Run related tests and appropriate integration checks after the change.
+4. Keep commits small, review intent clearly, and integrate early.
+5. If a business behavior change is spotted, **separate it from pure refactoring** and confirm requirements.
 
-### Ví dụ phân biệt refactor và thay đổi tính năng
+### Examples Distinguishing Refactoring from Behavioral Change
 
-| Thao tác | Có phải refactor thuần túy? | Giải thích |
-| --- | --- | --- |
-| Đổi tên hàm **getLatest** thành **latestAccessible** và sửa các chỗ gọi, hành vi không đổi | Có thể | Tăng khả năng bộc lộ ý định. |
-| Tách phép lọc quyền thành một hàm dùng chung nhưng vẫn cùng chính sách | Có thể | Cần test chứng minh hành vi không đổi. |
-| Thay điều kiện “chọn mới nhất theo savedAt” bằng “chọn lessonId lớn nhất” | Không | Thay quy tắc chọn bài. |
-| Bổ sung xử lý xung đột đồng bộ theo version mới | Không thuần túy | Có hành vi/điều kiện nghiệp vụ mới. |
-| Bỏ kiểm tra quyền truy cập để code ngắn hơn | Không và không an toàn | Làm thay đổi hành vi và tăng rủi ro lộ dữ liệu. |
+| Operation | Pure Refactoring? | Explanation |
+|---|---|---|
+| Rename **getLatest** to **latestAccessible** and update callers; behavior unchanged | Potentially yes | Improves intention clarity. |
+| Extract permission filter into a shared helper using the exact same policy | Potentially yes | Needs tests proving behavior stays identical. |
+| Change rule from "latest by savedAt" to "highest lessonId" | No | Alters lesson-selection rule. |
+| Add version-based sync conflict resolution | Not pure | Introduces new business behavior/conditions. |
+| Remove access check to make code shorter | No and unsafe | Changes behavior and raises data-leak risk. |
 
-### Refactor liên tục không có nghĩa sửa mọi thứ
+### Continuous Refactoring Does Not Mean Rewriting Everything
 
-Đội cần cân nhắc chi phí và rủi ro. Một cấu trúc hơi dư nhưng ổn định có thể chưa cần thay nếu không cản trở mục tiêu; ngược lại, một điểm trùng quy tắc phân quyền dễ gây lỗi nghiêm trọng cần được xử lý sớm.
+Teams must weigh cost and risk. Slightly verbose yet stable code may stay untouched if it impedes nothing; conversely, duplicated authorization logic prone to severe bugs deserves early cleanup.
 
-## 11. “Đơn giản nhất” không phải “ít dòng code nhất”
+## 11. "Simplest" Is Not "Fewest Lines of Code"
 
-Người mới học XP đôi khi tìm cách nén mọi logic thành một biểu thức hoặc một lớp lớn. Đó có thể là **tối ưu số ký tự**, không phải tối ưu khả năng hiểu và thay đổi.
+Newcomers to XP sometimes compress all logic into a one-liner or one giant class. That optimizes **character count**, not understandability or changeability.
 
-### Ví dụ biểu thức ngắn nhưng khó duy trì
+### Example of Short but Hard-to-Maintain Code
 
 ~~~java
 return all.stream().filter(p -> p.accountId().equals(a) &&
@@ -502,447 +502,447 @@ return all.stream().filter(p -> p.accountId().equals(a) &&
         .max(Comparator.comparing(Progress::savedAt));
 ~~~
 
-Đoạn này có thể đủ ngắn nhưng đặt nhiều quy tắc trong một biểu thức, và một số điều kiện có thể cần xử lý lỗi riêng. Nếu yêu cầu và test chưa rõ, viết gọn không làm tăng tính đúng đắn.
+This looks compact yet packs multiple rules into one expression, and some conditions may require distinct error handling. When requirements and tests are still evolving, terseness adds zero correctness.
 
-Khi logic lớn lên, nhóm có thể dùng một **hàm hoặc đối tượng nghiệp vụ đặt tên rõ** cho chính sách đã được xác nhận. Không nên lập tức tạo cả hệ thống Rule Engine.
+As logic grows, the team can extract a **well-named business method or policy object** for confirmed rules—without jumping straight to a full Rule Engine.
 
-### Tư duy đánh giá cấu trúc
+### Mindset for Evaluating Structure
 
-Hỏi:
+Ask:
 
-1. Người khác có hiểu hành vi mà không phải giải mã tên biến?
-2. Có điểm nào buộc sửa nhiều nơi vì cùng một quy tắc đã bị sao chép?
-3. Có lớp/interface nào chỉ chuyển tiếp một lời gọi mà không bảo vệ ranh giới hoặc mô tả vai trò thực sự?
-4. Thay một yêu cầu hiện đã biết có cần sửa hàng chục chỗ không?
-5. Đội có thể kiểm thử logic độc lập và kiểm chứng hệ thống tích hợp không?
+1. Can someone else understand behavior without decoding variable names?
+2. Must edits happen in multiple places because one rule was copy-pasted?
+3. Do classes/interfaces merely forward calls without guarding a boundary or expressing a real role?
+4. Does changing one currently known requirement touch dozens of files?
+5. Can the team unit-test logic independently and verify the integrated system?
 
-Đơn giản là **ít gánh nặng nhận thức và ít phụ thuộc không cần thiết** trong khi hành vi vẫn đúng, không phải code ngắn nhất.
+Simplicity means **low cognitive load and few unneeded dependencies** while behavior stays accurate—not shortest code.
 
-## 12. Quyết định khi nào cần abstraction
+## 12. Deciding When an Abstraction Is Needed
 
-**Abstraction** có ích khi mô tả một ý nghĩa chung hoặc ranh giới thay đổi đã được xác nhận. Nó trở thành chi phí khi chỉ dựa trên dự đoán.
+**Abstraction** helps when capturing a shared meaning or a confirmed boundary of change. It becomes pure overhead when built solely on speculation.
 
-### Tình huống 1 — Chỉ một implementation thực tế
+### Case 1 — Only One Real Implementation
 
-Đội đang dùng một **ProgressRepository** hiện có và chỉ một chính sách chọn bài. Nếu thiết kế hiện tại đơn giản, thêm **ProgressRepositoryProviderFactory** và **SelectorStrategyFactory** khó tạo giá trị.
+The team uses an existing **ProgressRepository** and one selection policy. If current design is clear, adding **ProgressRepositoryProviderFactory** and **SelectorStrategyFactory** adds little value.
 
-**Hướng ưu tiên:** Dùng thành phần sẵn có, đặt tên rõ và giữ kiểm thử.
+**Preferred direction:** Use existing parts, name clearly, maintain tests.
 
-### Tình huống 2 — Có hai nguồn thật sự cần hỗ trợ
+### Case 2 — Two Real Sources Must Be Supported
 
-Sản phẩm phải đọc tiến độ từ hệ thống cũ và hệ thống mới trong giai đoạn migration. Đây là nhu cầu thực tế có điều kiện rõ.
+The product must read progress from both a legacy system and a new system during migration. This is a real need with clear conditions.
 
-**Có thể cân nhắc** một interface mô tả hành vi đọc tiến độ thống nhất, với hai adapter. Cần thiết kế chuyển đổi dữ liệu, kiểm thử hợp đồng và chiến lược khôi phục; không chỉ tạo interface cho đẹp kiến trúc.
+**Consider** an interface defining unified progress reading with two adapters. Design data conversion, contract tests, and rollback strategies—do not just add an interface for architectural aesthetics.
 
-### Tình huống 3 — Hai quy tắc trông giống nhau nhưng nghĩa khác
+### Case 3 — Two Rules Look Similar Yet Mean Different Things
 
-Một quy tắc chọn **bài gần nhất đã xem**, quy tắc khác chọn **bài được gợi ý học tiếp**. Cả hai có thể lọc và sắp xếp dữ liệu, nhưng mục tiêu khác nhau.
+One rule picks **most recently viewed lesson**; another picks **recommended next lesson**. Both filter and sort records, yet serve different goals.
 
-**Không nên** vội gộp vào một “GenericProgressSelectionEngine” với 20 tham số tùy chọn. Có thể giữ hai hàm rõ nghĩa cho đến khi xuất hiện phần tri thức chung thật sự.
+**Avoid** rushing them into a "GenericProgressSelectionEngine" with 20 optional flags. Keep two clearly named methods until genuinely shared domain knowledge emerges.
 
-### Tình huống 4 — Biên kiến trúc khó đảo ngược
+### Case 4 — Hard-to-Reverse Architectural Boundary
 
-Nếu ứng dụng sẽ xử lý dữ liệu cá nhân giữa các tổ chức khác nhau, cần có ranh giới quyền truy cập, kiểm toán và cách cô lập dữ liệu **đã được xác nhận**. Một adapter hoặc service boundary ở đây có thể là thiết kế **cần thiết ngay**, không phải overengineering.
+If the app will handle personal data across distinct organizations, **confirmed** access boundaries, auditing, and tenant isolation are mandatory. An adapter or service boundary here can be **immediately necessary design**, not overengineering.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Câu hỏi | Nghiêng về giữ đơn giản | Nghiêng về tạo abstraction có chủ đích |
-| --- | --- | --- |
-| Đã có nhiều biến thể thật sự? | Chỉ một trường hợp, biến thể còn là ý tưởng | Có ít nhất hai biến thể được xác nhận, cần đổi/chọn theo chính sách |
-| Biến thể có cùng **ý nghĩa nghiệp vụ**? | Chỉ giống cú pháp, mục tiêu khác nhau | Cùng một hợp đồng hành vi |
-| Có test bảo vệ trước khi tách? | Chưa, cần đặc tả hành vi và kiểm chứng | Có test có ý nghĩa cho hợp đồng và các biến thể |
-| Ranh giới có khó đổi về sau? | Dễ bổ sung khi xuất hiện yêu cầu | Dữ liệu, hệ thống ngoài, nghĩa vụ hoặc migration có rủi ro cao |
-| Lợi ích hiện tại có rõ? | Chỉ nêu “sẽ mở rộng trong tương lai” | Giảm phụ thuộc/cải thiện test hoặc đáp ứng nhu cầu đang tồn tại |
+| Question | Leans Toward Keeping Simple | Leans Toward Purposeful Abstraction |
+|---|---|---|
+| Are multiple real variants present? | Only one case; variants are still ideas | At least two confirmed variants needing policy selection |
+| Do variants share **business meaning**? | Only syntactic similarity; different goals | Same behavioral contract |
+| Do protective tests exist before splitting? | Not yet; specify and verify behavior first | Meaningful tests cover contract and variants |
+| Is the boundary hard to change later? | Easy to add when demand arrives | High-risk data, external systems, obligations, or migrations |
+| Is current benefit concrete? | Only "for future extensibility" | Cuts coupling, improves testing, or meets an active need |
 
-## 13. Thiết kế đơn giản và lựa chọn kiến trúc khó đảo ngược
+## 13. Simple Design and Hard-to-Reverse Architectural Choices
 
-YAGNI đặc biệt hữu ích với **quyết định dễ đổi**, nhưng cần thận trọng khi lựa chọn làm ảnh hưởng lâu dài tới dữ liệu, vận hành hoặc giao tiếp giữa hệ thống.
+YAGNI shines for **easily reversible decisions**, yet warrants care when choices carry long-term impact on data, operations, or inter-system contracts.
 
-### Phân loại quyết định
+### Decision Classification
 
-| Quyết định | Khả năng đảo ngược điển hình | Cách tiếp cận |
-| --- | --- | --- |
-| Đổi tên hàm hoặc chia nhỏ module nội bộ có test | Tương đối dễ | Quyết định đơn giản, refactor khi có nhu cầu. |
-| Chọn vị trí hiển thị nút qua một thử nghiệm UI | Thường dễ | Làm lát cắt nhỏ và lấy phản hồi nhanh. |
-| Đổi công nghệ lưu trữ cho dữ liệu quan trọng | Có thể khó và tốn kém | Nghiên cứu migration, sao lưu, rollback và rủi ro từ sớm. |
-| Công bố API công khai cho nhiều đối tác | Khó đổi vì có người dùng ngoài | Làm rõ hợp đồng, tương thích và cơ chế phiên bản. |
-| Lựa chọn mô hình phân quyền hoặc lưu dữ liệu nhạy cảm | Rủi ro cao | Đưa bảo mật, tuân thủ và thử nghiệm vào thiết kế từ đầu. |
-| Đưa mọi logic vào một thư viện tương lai chưa có consumer | Thường là lựa chọn có thể hoãn | Áp dụng YAGNI; đợi nhu cầu và điểm biến thiên rõ. |
+| Decision | Typical Reversibility | Approach |
+|---|---|---|
+| Renaming a method or splitting an internal tested module | Relatively easy | Keep simple; refactor when needed. |
+| Picking button placement via a UI experiment | Usually easy | Build a small slice and gather fast feedback. |
+| Changing storage technology for critical data | Potentially hard and costly | Investigate migration, backups, rollback, and risks early. |
+| Publishing a public API to many partners | Hard to change due to external consumers | Clarify contracts, compatibility, and versioning. |
+| Choosing authorization model or sensitive-data storage | High risk | Bake security, compliance, and tests into design from the start. |
+| Extracting all logic into a future library with zero consumers | Often deferrable | Apply YAGNI; wait for real consumers and variation points. |
 
-### Sơ đồ tư duy quyết định
+### Decision Thinking Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Có đề xuất thêm tầng/kiểu/khả năng mới"] --> B{"Đã có nhu cầu hoặc ràng buộc được xác nhận?"}
-    B -- "Có" --> C["Chọn thiết kế nhỏ nhất đáp ứng điều kiện đó"]
-    B -- "Chưa" --> D{"Nếu hoãn, thay đổi sau này có khó đảo ngược hoặc nguy hiểm?"}
-    D -- "Không" --> E["Hoãn, ghi giả định, giữ thiết kế gọn"]
-    D -- "Có" --> F["Khám phá rủi ro và bằng chứng trước quyết định"]
+    A["Proposal to add new layer/type/capability"] --> B{"Confirmed need or constraint exists?"}
+    B -- "Yes" --> C["Pick smallest design meeting that condition"]
+    B -- "No" --> D{"If deferred, is changing later hard to reverse or risky?"}
+    D -- "No" --> E["Defer, log assumption, keep design lean"]
+    D -- "Yes" --> F["Explore risks and evidence before deciding"]
     F --> C
-    C --> G["Test, tích hợp, xem chất lượng và phản hồi"]
+    C --> G["Test, integrate, inspect quality and feedback"]
     E --> G
 ~~~
 
-Không phải mọi quyết định sẽ rơi vào “có/không” rõ ràng. Nếu bất định lớn, một **spike có giới hạn** hoặc nguyên mẫu an toàn có thể giúp thay cho tranh luận cảm tính.
+Not every choice falls cleanly into "yes/no." Under high uncertainty, a **timeboxed spike** or safe prototype beats opinion debates.
 
-## 14. Thiết kế đơn giản gắn với kiểm soát chất lượng
+## 14. Simple Design Tied to Quality Controls
 
-Một số đội nhầm “simple” với “tránh quy trình và test”. Trong sản phẩm thật, những kiểm soát cần thiết giúp giữ thiết kế dễ thay đổi mà không tạo rủi ro khó xử lý.
+Some teams confuse "simple" with "skipping process and tests." In real products, necessary controls keep design changeable without creating unmanageable risk.
 
-### 14.1. Bảo mật và phân quyền
+### 14.1. Security and Authorization
 
-Đối với tiến độ học:
+For learning progress:
 
-- Danh tính tài khoản cần đến từ **cơ chế xác thực có thẩm quyền**.
-- Quyền truy cập không chỉ được kiểm tra bằng việc ẩn nút ở giao diện.
-- Các truy vấn phải tránh lộ dữ liệu của tài khoản/tenant khác.
-- Cần kiểm chứng cả trường hợp chuyển tài khoản trên cùng thiết bị.
+- Account identity must come from an **authoritative authentication mechanism**.
+- Authorization must never rely solely on hiding a UI button.
+- Queries must prevent leaking data across accounts or tenants.
+- Account-switching on a shared device must also be verified.
 
-**Đơn giản** là có một chính sách quyền rõ và test đáng tin, không phải bỏ nó khỏi lát cắt đầu.
+**Simplicity** means having a clear permission policy and trustworthy tests—not omitting them from slice one.
 
-### 14.2. Tính toàn vẹn dữ liệu và gửi yêu cầu lặp
+### 14.2. Data Integrity and Retried Requests
 
-Khi user story thật sự có ghi tiến độ hoặc đồng bộ, phải hỏi:
+When a user story actually writes progress or syncs state, ask:
 
-- Nếu request được gửi lại do mất mạng, có gây ghi trùng không?
-- Hai thiết bị cùng cập nhật, quy tắc xung đột được quyết định thế nào?
-- “Đã lưu” có nghĩa là máy chủ đã xác nhận hay mới nằm trong bộ nhớ client?
-- Có cách khôi phục sau lỗi ghi dữ liệu không?
+- If a request retries due to network loss, does it cause duplicate writes?
+- If two devices update simultaneously, how are conflicts resolved?
+- Does "Saved" mean server-confirmed or only sitting in client memory?
+- Is there recovery after a failed write?
 
-Không cần thiết kế engine xung đột cho mọi trường hợp tương lai, nhưng **không được giả vờ dữ liệu đã an toàn** nếu luồng hiện tại có nguy cơ ghi sai.
+You need not build a conflict engine for every future scenario, yet **never pretend data is safe** if current flows risk corrupting writes.
 
-### 14.3. Hiệu năng và khả năng mở rộng
+### 14.3. Performance and Scalability
 
-**Không tối ưu trước khi có căn cứ** khác với **bỏ qua dấu hiệu hiệu năng đã biết**. Hàm lọc một danh sách tiến độ trong bộ nhớ có thể ổn cho ví dụ nhỏ; với hàng triệu bản ghi, cần đo tải, thiết kế truy vấn/index hoặc phân trang phù hợp.
+**Not optimizing prematurely** differs from **ignoring known performance realities**. Filtering a progress list in memory works for a small example; with millions of rows, measure load and design storage queries, indexes, or pagination accordingly.
 
-Đừng đặt một ngưỡng giả như “mọi API dưới 50 ms” nếu không có yêu cầu, cách đo và dữ liệu nền. Nhưng nếu SLO, hợp đồng hoặc khả năng sử dụng đã được xác nhận, nó phải được xem ngay trong thiết kế và kiểm thử.
+Do not invent arbitrary thresholds like "every API under 50 ms" without requirements, measurement methods, and baselines. Yet when SLOs, contracts, or usability needs are confirmed, address them right in design and testing.
 
-### 14.4. Khả năng vận hành và thay đổi an toàn
+### 14.4. Operability and Safe Change
 
-Một giải pháp nhỏ vẫn nên có những điều kiện phù hợp:
+Even a small solution deserves sound operational hygiene:
 
-- Tín hiệu lỗi đủ để chẩn đoán, không log dữ liệu nhạy cảm trái chính sách.
-- Cách triển khai hoặc rollback được xem xét theo rủi ro.
-- Test tích hợp và hồi quy quan trọng chạy khi thay đổi.
-- Tài liệu/hợp đồng được cập nhật khi có thay đổi ảnh hưởng bên khác.
+- Enough error signals to diagnose issues without logging sensitive data against policy.
+- Deployment or rollback paths matched to risk.
+- Key integration and regression tests running on change.
+- Updated docs/contracts whenever external boundaries shift.
 
-**Definition of Done** trong Scrum hoặc chính sách chất lượng của đội giúp xác định ngưỡng thực tế. Không dùng sự đơn giản làm lý do để đặt trạng thái Done khi phần mềm chưa an toàn.
+**Definition of Done** in Scrum or the team's quality policy sets the practical bar. Never invoke simplicity as an excuse to mark unsafe software Done.
 
-## 15. Ví dụ tiếp theo: khi có yêu cầu mới thật sự
+## 15. Follow-Up Example: When a Real New Requirement Arrives
 
-Sau khi lát cắt “Tiếp tục học” được dùng, đội nhận được phản hồi mới:
+After the "Resume Learning" slice goes live, the team gets new feedback:
 
-> “Học viên trên điện thoại muốn tiếp tục đúng **vị trí video** đã dừng, kể cả khi đã xem trên laptop.”
+> "Learners on phones want to resume at the exact **video timestamp** where they paused, even when they watched on a laptop."
 
-### 15.1. Không vội mở rộng toàn bộ kiến trúc
+### 15.1. Do Not Rush to Expand the Entire Architecture
 
-Trước tiên cần hỏi:
+First ask:
 
-- Loại nội dung nào có vị trí phát: video, podcast, bài đọc?
-- Thiết bị nào nằm trong phạm vi ưu tiên?
-- Vị trí được xác nhận như thế nào, độ chính xác cần thiết là gì?
-- Khi hai thiết bị cập nhật cùng lúc, người dùng mong điều gì?
-- Những yêu cầu về bản quyền và dữ liệu đã biết?
+- Which content types have playback positions: video, podcasts, readings?
+- Which devices fall inside priority scope?
+- How are timestamps confirmed, and what precision is needed?
+- When two devices update simultaneously, what do users expect?
+- What copyright and data requirements are known?
 
-Lát cắt đầu có thể chỉ hỗ trợ **video trên hai loại thiết bị được xác nhận**, chưa cần offline hay mọi loại nội dung.
+The first slice might support only **video across two confirmed device types**, without offline mode or every content format yet.
 
-### 15.2. Tiến hóa khi có biến thể thật
+### 15.2. Evolving When Real Variants Appear
 
-Ban đầu, **ResumeSelector** chọn **bài**. Yêu cầu mới cần chính sách về **vị trí trong video**. Đội có thể:
+Initially, **ResumeSelector** picked a **lesson**. The new request needs a policy for **position within a video**. The team can:
 
-1. Thêm test cho vị trí phát đã xác nhận của một video.
-2. Thử contract API của hệ thống phát video.
-3. Xây logic lưu và đọc vị trí tối thiểu.
-4. Bảo đảm những bài không phải video vẫn hoạt động.
-5. Khi có hai luồng thật sự khác nhau, cân nhắc tách chính sách theo **loại tiến độ** thay vì thêm vô số điều kiện vào một hàm.
+1. Add tests for confirmed video playback position.
+2. Verify the video player's API contract.
+3. Build minimal position storage and retrieval logic.
+4. Keep non-video lessons working intact.
+5. Once two genuinely distinct flows exist, consider separating policies by **progress type** rather than cramming endless conditionals into one method.
 
-Nếu sau vài lần thay đổi code xuất hiện ba triển khai **thực sự** dùng chung hợp đồng, đó mới là dữ liệu để tạo abstraction phù hợp.
+If over several changes three **real** implementations emerge sharing one contract, that provides concrete evidence for an appropriate abstraction.
 
-### 15.3. Nguyên tắc “làm lại đúng lúc”
+### 15.3. The Principle of "Reworking at the Right Time"
 
-Không nên giữ một thiết kế cũ chỉ vì “chúng ta đã chọn đơn giản”. Thiết kế đơn giản theo nhu cầu đã biết **phải tiến hóa** khi nhu cầu đổi. Lúc đó test và refactoring giúp thay đổi có kiểm soát, tránh nợ kỹ thuật phát triển thành một hệ thống không ai muốn sửa.
+Never cling to an old design merely because "we chose simple." Simple design based on known needs **must evolve** as needs change. Tests and refactoring enable controlled evolution so technical debt never ossifies into code nobody dares touch.
 
-## 16. Thảo luận chi phí: thiết kế trước hay trả chi phí sau?
+## 16. Cost Discussion: Design Upfront or Pay Later?
 
-Không có quy tắc rằng **mọi chi phí thiết kế sớm đều lãng phí** hay **mọi khoản hoãn đều rẻ**. Quyết định nên xét xác suất sử dụng, hậu quả khi sai và mức độ dễ thay đổi.
+There is no rule that **all upfront design is waste** or **all deferral is cheap**. Decisions should weigh likelihood of use, consequence of being wrong, and ease of change.
 
-### Một ma trận suy nghĩ định tính
+### A Qualitative Thinking Matrix
 
-| Nhu cầu tương lai | Chi phí thay đổi về sau | Phương án thường hợp lý |
-| --- | --- | --- |
-| Chưa được xác nhận | Dễ thêm sau, ít ảnh hưởng dữ liệu | **YAGNI:** chưa triển khai, ghi giả định. |
-| Đã được xác nhận | Dễ thay đổi | Làm lát cắt nhỏ đúng thời điểm, không cần framework tổng quát. |
-| Chưa chắc nhưng rủi ro nếu sai rất cao | Khó đảo ngược | **Khám phá sớm:** spike, kiểm chứng, chuẩn bị biện pháp an toàn; không nhất thiết xây toàn bộ. |
-| Đã bắt buộc theo hợp đồng/tuân thủ | Khó hoặc tốn chi phí đổi | Thiết kế và kiểm tra ràng buộc ngay từ đầu. |
+| Future Need | Cost of Changing Later | Usually Sensible Approach |
+|---|---|---|
+| Unconfirmed | Easy to add later, low data impact | **YAGNI:** do not implement yet; record assumption. |
+| Confirmed | Easy to change | Build small slice at the right moment; skip generic frameworks. |
+| Uncertain yet high-consequence if wrong | Hard to reverse | **Explore early:** spike, verify, prepare safeguards; need not build everything. |
+| Contractually/compliance mandatory | Hard or costly to change | Design and test constraints from the start. |
 
-### Ví dụ hai hướng đối lập
+### Two Opposite Extremes
 
-**Quá thiết kế:** Tạo lớp **OfflineConflictResolutionStrategyFactory** trước khi có người dùng offline, chỉ vì kiến trúc có vẻ “đẹp”.
+**Over-designed:** Building **OfflineConflictResolutionStrategyFactory** before any offline users exist, merely for an "elegant" architecture.
 
-**Thiếu thiết kế:** Để mọi request đọc tiến độ theo **accountId do client gửi**, rồi tính chuyện phân quyền ở Sprint sau. Đây là sai lầm về bảo mật, không phải YAGNI.
+**Under-designed:** Letting every progress request trust a **client-supplied accountId** and planning authorization for next Sprint. That is a security flaw, not YAGNI.
 
-**Cân bằng:** Chỉ xây luồng mở bài gần nhất nhưng kiểm tra danh tính và quyền truy cập có thẩm quyền, test các ca quan trọng, giữ ranh giới dữ liệu đủ để có thể phát triển an toàn.
+**Balanced:** Build only the latest-lesson flow while verifying authoritative identity and permissions, testing key cases, and keeping data boundaries clean enough to grow safely.
 
-## 17. Các “mùi thiết kế” cần quan sát
+## 17. "Design Smells" to Watch For
 
-Một số dấu hiệu gợi ý code đang phức tạp hơn mức cần thiết:
+Signs suggesting code may be more complex than needed:
 
-| Dấu hiệu | Câu hỏi cần hỏi | Hướng xử lý có thể thử |
-| --- | --- | --- |
-| Nhiều interface chỉ có một implementation và không có ranh giới thật | Vì sao cần interface này **ngay bây giờ**? | Bỏ tầng trung gian không mang giá trị nếu không ảnh hưởng hợp đồng. |
-| Factory tạo một đối tượng cố định | Có biến thể cấu hình thực tế nào không? | Khởi tạo trực tiếp hoặc dùng cơ chế DI hiện có nếu phù hợp. |
-| Nhiều tham số boolean điều khiển cùng một hàm | Có phải đang gộp các quy tắc nghiệp vụ khác nhau? | Tách hàm/tên theo ý nghĩa đã xác nhận. |
-| Hai nơi chép cùng logic phân quyền | Có nguy cơ lệch chính sách và lỗi dữ liệu không? | Đưa quy tắc về nơi có thẩm quyền, thêm test. |
-| Một hàm vừa đọc DB, kiểm tra quyền, tính điểm, gửi email và vẽ UI | Có nhiều lý do thay đổi không liên quan? | Tách theo trách nhiệm với kiểm thử và biên rõ. |
-| API nội bộ có hàng chục tùy chọn chưa dùng | Các tùy chọn có người dùng thật không? | Thu hẹp contract hiện tại; xem tương thích trước khi xóa. |
-| “Refactor” làm thay đổi hành vi người dùng | Có cần quyết định sản phẩm và test chấp nhận mới không? | Tách refactor khỏi thay đổi tính năng. |
-| Code rất ngắn nhưng khó hiểu | Tên gọi, hàm và kiểu dữ liệu có rõ ý định không? | Tối ưu khả năng đọc, không tối ưu số ký tự. |
-| Ít test, nhiều sửa nóng | Có cơ chế bảo vệ khi tiến hóa thiết kế không? | Viết characterization/integration test rồi refactor dần. |
+| Signal | Question to Ask | Action to Try |
+|---|---|---|
+| Many interfaces with one implementation and no real boundary | Why is this interface needed **right now**? | Remove middle layers adding no value if contracts allow. |
+| Factory creating one fixed object | Are there real configuration variants? | Instantiate directly or use existing DI cleanly. |
+| Multiple boolean flags steering one method | Are distinct business rules bundled together? | Split functions/names by confirmed meanings. |
+| Same authorization logic copied in two places | Risk of policy drift and data bugs? | Consolidate into authoritative place and add tests. |
+| One method queries DB, checks permissions, computes score, emails, and renders UI | Multiple unrelated reasons to change? | Separate responsibilities with tests and clean boundaries. |
+| Internal API has dozens of unused options | Do options have real consumers? | Narrow current contract; check compatibility before removing. |
+| "Refactoring" alters user behavior | Are product decisions and new acceptance tests needed? | Separate refactoring from feature changes. |
+| Very short code that is cryptic | Do names, functions, and types reveal intent? | Optimize readability, not character count. |
+| Few tests, frequent hotfixes | Is there a safety net for evolving design? | Add characterization/integration tests, then refactor gradually. |
 
-Một **code smell** là tín hiệu để điều tra, không phải chứng cứ chắc chắn rằng thiết kế sai. Một lớp có interface vẫn có thể đúng vì nghĩa vụ tương thích hoặc ranh giới bảo mật; xem bối cảnh trước khi xóa.
+A **code smell** is an investigative cue, not guaranteed proof of bad design. An interface may still be justified by compatibility obligations or security boundaries; check context before deleting.
 
-## 18. Tình huống thực tế: hai cách triển khai cùng một story
+## 18. Real-World Scenario: Two Ways to Implement the Same Story
 
-### Bối cảnh
+### Context
 
-Một Scrum Team có Sprint Goal:
+A Scrum Team has a Sprint Goal:
 
-> “Học viên có thể mở lại đúng bài học hợp lệ gần nhất từ trang chủ trên thiết bị thường dùng.”
+> "Learners can reopen their latest valid accessible lesson from the home page on their usual device."
 
-Các yêu cầu hiện đã hiểu: một tài khoản được xác thực, tiến độ do dịch vụ hiện có cung cấp, quyền học phải được kiểm tra, giao diện cần xử lý không có dữ liệu và lỗi đọc.
+Currently understood requirements: authenticated account, progress supplied by an existing service, course access checked, UI handles empty state and read errors.
 
-### Phương án A — Thiết kế dự đoán quá xa
+### Option A — Over-Speculative Upfront Design
 
-Đội dành phần lớn Sprint để thiết kế:
+The team spends most of the Sprint designing:
 
-- Bộ chọn nhà cung cấp tiến độ có thể cắm plugin.
-- Engine quy tắc tiến độ cho video, PDF, bài kiểm tra, nội dung offline và tương lai.
-- Lớp ánh xạ dữ liệu tổng quát có nhiều cấp kế thừa.
-- Bộ cấu hình cho hai mươi biến thể chưa tồn tại.
+- A pluggable progress-provider selector.
+- A progress rules engine for video, PDF, quizzes, offline content, and future formats.
+- A multi-level generic data-mapping hierarchy.
+- Configuration schemas for twenty nonexistent variants.
 
-Đến cuối Sprint, các lớp đã code và unit test riêng nhưng **chưa có luồng người dùng tích hợp đạt DoD**. Team chỉ có thể trình bày sơ đồ kiến trúc.
+At Sprint end, classes are coded and unit-tested individually, yet **no integrated user flow meets DoD**. The team can only present architecture diagrams.
 
-**Vấn đề:** Công việc chưa tạo được Increment usable phục vụ Sprint Goal. Thiết kế có thể sai khi người dùng thực sự cho phản hồi.
+**Problem:** Work failed to produce a usable Increment serving the Sprint Goal. The design might also prove wrong once real users respond.
 
-### Phương án B — Thiết kế đơn giản theo nhu cầu đã biết
+### Option B — Simple Design for Known Needs
 
-Đội:
+The team:
 
-1. Trao đổi ba ví dụ nghiệp vụ chính, ca phân quyền và lỗi quan trọng.
-2. Xác minh contract của API tiến độ hiện có.
-3. Tạo logic chọn bài hợp lệ nhỏ và test trước các quy tắc.
-4. Tích hợp UI–API–dữ liệu, bảo vệ phân quyền phía server.
-5. Chạy test hồi quy, kiểm tra thông báo lỗi, đáp ứng DoD.
-6. Cho một nhóm người dùng thử và quan sát khả năng tìm lại bài.
+1. Clarifies three core business examples, authorization cases, and key errors.
+2. Verifies the existing progress API contract.
+3. Builds small valid-lesson selection logic, testing rules first.
+4. Integrates UI–API–data with server-side permission checks.
+5. Runs regression tests, checks error messages, meets DoD.
+6. Lets a cohort try it and observes lesson-finding ease.
 
-Kết quả có thể là **một Increment sớm**. Khi phản hồi cho thấy người học cần vị trí video, nhóm tiếp tục làm rõ và mở rộng đúng phần cần.
+Result: **an early usable Increment**. When feedback later shows learners want video timestamps, the team clarifies and expands exactly what is needed.
 
-### Đánh giá công bằng
+### Fair Assessment
 
-Không thể khẳng định phương án B **luôn** tốt hơn nếu môi trường thật có một hợp đồng bắt buộc cho nhiều loại nội dung hoặc migration khó đảo ngược ngay trong Sprint. Trong bối cảnh đã nêu, **không có bằng chứng cho các biến thể xa**, nên B phù hợp hơn với ý định Agile và XP.
+One cannot claim Option B is **always** better if a real environment already has a binding contract for multiple content types or an irreversible migration inside the Sprint. Given the stated context—**zero evidence for distant variants**—Option B fits Agile and XP intent far better.
 
-| Tiêu chí | Phương án A | Phương án B |
-| --- | --- | --- |
-| Đáp ứng nhu cầu hiện được xác nhận | Chưa có luồng tích hợp | Tập trung giao luồng dùng được |
-| Cơ hội nhận phản hồi | Muộn, chủ yếu từ sơ đồ | Sớm, từ sản phẩm hoạt động |
-| Chi phí cấu trúc chưa được chứng minh | Cao | Thấp hơn |
-| Kiểm soát bảo mật và chất lượng | Có nguy cơ bị trì hoãn nếu không tích hợp | Đưa vào lát cắt và DoD |
-| Tiềm năng phát triển tiếp | Có nhiều extension point nhưng chưa chắc đúng | Có test và refactoring để tiến hóa khi nhu cầu rõ |
+| Criterion | Option A | Option B |
+|---|---|---|
+| Meets currently confirmed needs | No integrated flow yet | Focused on delivering usable flow |
+| Opportunity for feedback | Late, mainly from diagrams | Early, from working software |
+| Cost of unproven structure | High | Lower |
+| Security & quality control | Risks deferral without integration | Built into slice and DoD |
+| Future growth potential | Many extension points, uncertain fit | Tests and refactoring support evolution as needs clarify |
 
-**Điểm học:** “Thiết kế cho thay đổi” có thể có nghĩa **giữ code rõ, nhỏ và an toàn để sửa**, chứ không cần đoán đúng mọi biến thể tương lai.
+**Key lesson:** "Designing for change" can mean **keeping code clear, small, and safe to edit**, without guessing every future variant upfront.
 
-## 19. Phối hợp người sản phẩm, developer và tester
+## 19. Collaboration Among Product, Developers, and Testers
 
-Simple Design cần **thông tin đúng** về nhu cầu, chứ không chỉ kỹ năng viết code. Một cuộc trao đổi ngắn theo các góc nhìn **Product Owner/nghiệp vụ – Developer – Tester** có thể ngăn thiết kế sai từ đầu.
+Simple Design requires **accurate information** about needs, not just coding skill. A short conversation across **Product Owner/business – Developer – Tester** perspectives prevents flawed design upfront.
 
-### Ví dụ đối thoại
+### Dialogue Example
 
-> **Product Owner:** “Chúng ta muốn học viên mở lại bài gần nhất.”
+> **Product Owner:** "We want learners to reopen their latest lesson."
 >
-> **Developer:** “Nếu bài mới nhất thuộc khóa đã hết quyền thì sao?”
+> **Developer:** "What if the latest lesson belongs to a course whose access expired?"
 >
-> **Tester:** “Hãy thử ví dụ: tài khoản A có bài khóa X lúc 9 giờ còn quyền và bài khóa Y lúc 10 giờ đã hết quyền. Mục tiêu là gì?”
+> **Tester:** "Let's check an example: account A has course X at 9 AM with access and course Y at 10 AM expired. What should happen?"
 >
-> **Product Owner:** “Chỉ đưa A tới bài mà A còn quyền. Nếu không có bài hợp lệ, hiển thị gợi ý bắt đầu khóa học.”
+> **Product Owner:** "Only route A to a lesson A still has access to. If none are valid, show a prompt to start a course."
 >
-> **Developer:** “Vậy lát cắt này chưa cần engine gợi ý hoặc offline, nhưng cần kiểm tra quyền ở dịch vụ và test trường hợp hai khóa.”
+> **Developer:** "Then this slice needs no recommendation engine or offline sync, yet must verify permissions in the service and test the two-course scenario."
 
-Đầu ra hữu ích là **quy tắc đã được thống nhất, ví dụ kiểm chứng và giới hạn phạm vi**. Đây là cách giảm overengineering và tránh thiếu thiết kế vì hiểu sai nghiệp vụ.
+Useful outputs are **agreed rules, verifiable examples, and scope limits**. This cuts both overengineering and under-design from misunderstood domain rules.
 
-### Khi nào cần hỏi tiếp?
+### When Must We Ask Further?
 
-Một số câu hỏi ảnh hưởng trực tiếp đến tính đúng đắn phải được giải quyết trước khi tính năng hoàn thành:
+Questions directly impacting correctness must be settled before completion:
 
-- Nếu hai bản ghi cùng thời điểm, ưu tiên thế nào?
-- Nếu tài khoản đã bị thu hồi quyền ngay sau khi trang chủ tải, kiểm tra lại khi mở bài ra sao?
-- API nào cung cấp danh tính và quyền đáng tin?
-- Khi không đọc được tiến độ, giao diện cần hiển thị gì?
-- Dữ liệu cá nhân phải được xử lý và lưu dấu thế nào theo chính sách?
+- If two records share a timestamp, how is priority broken?
+- If access was revoked right after the home page loaded, how is it re-checked on opening the lesson?
+- Which API supplies trustworthy identity and permissions?
+- When progress cannot be read, what should the UI show?
+- How must personal data be handled and logged per policy?
 
-Những câu hỏi về đồng bộ offline cho nhiều loại nội dung có thể chờ khi chưa nằm trong phạm vi hiện tại.
+Questions about offline sync across multiple formats can wait while out of current scope.
 
-## 20. Thực hành theo chu trình ngắn trong một Sprint
+## 20. Practicing in Short Loops Inside a Sprint
 
-Một kế hoạch thực hành có thể như sau:
+An illustrative practice flow:
 
-| Mốc thực hiện minh họa | Hoạt động | Bằng chứng cần có |
-| --- | --- | --- |
-| Bắt đầu | Xác nhận user story, tiêu chí chấp nhận, rủi ro và phần không thuộc phạm vi | Ví dụ nghiệp vụ và quyết định rõ |
-| Trước khi code nhiều | Contract test API và phác thảo một luồng xuyên suốt | Không bỏ sót phụ thuộc quan trọng |
-| Các vòng nhỏ | Red–Green–Refactor cho từng quy tắc; pairing khi hữu ích | Test đạt, code rõ, không tạo tầng chưa cần |
-| Trong Sprint | Merge nhỏ, CI, kiểm thử API/UI và quyền | Increment tích hợp không làm hỏng phần cũ |
-| Trước khi gọi Done | Xem Definition of Done và các ràng buộc chất lượng | Phần mềm dùng được với hành vi đúng |
-| Sau khi có Increment | Demo/nhận phản hồi sớm; kiểm tra Product Goal và Sprint Goal | Quyết định mở rộng hoặc thay đổi backlog |
-| Retrospective | Đánh giá chờ review, lỗi tích hợp, thay đổi khó và giả định sai | Một cải tiến kỹ thuật/trao đổi có thể thử tiếp |
+| Milestone | Activity | Evidence Needed |
+|---|---|---|
+| Start | Confirm user story, acceptance criteria, risks, out-of-scope bounds | Business examples and clear decisions |
+| Before heavy coding | Contract-test API and sketch one end-to-end path | No overlooked critical dependencies |
+| Short loops | Red–Green–Refactor per rule; pair where helpful | Tests pass, code clear, no unneeded layers |
+| Mid-Sprint | Small merges, CI, API/UI and permission tests | Integrated Increment breaks nothing old |
+| Before calling Done | Review Definition of Done and quality constraints | Usable software with accurate behavior |
+| After Increment | Demo / gather early feedback; check Product Goal and Sprint Goal | Decision to expand or adjust backlog |
+| Retrospective | Inspect review waits, integration bugs, hard edits, wrong assumptions | One technical/collaboration improvement to try next |
 
-### Chỉ số nên theo dõi một cách tỉnh táo
+### Metrics to Watch Sober-Mindedly
 
-- **Cycle time:** Lát cắt mất bao lâu từ bắt đầu đến Done? Có chờ review hoặc kiểm thử?
-- **Work item age:** Việc nào đang già đi vì yêu cầu chưa rõ hoặc cấu trúc khó sửa?
-- **Lỗi hồi quy và lỗi thoát ra sản xuất:** Thiết kế/test có giữ an toàn khi thay đổi không?
-- **Thời gian từ ý tưởng đến phản hồi người dùng:** Có xác minh đúng nhu cầu đủ sớm không?
-- **Số lần làm lại do hiểu sai yêu cầu:** Đối thoại và ví dụ có hiệu quả hơn không?
+- **Cycle time:** How long from start to Done? Are items waiting on review or test?
+- **Work item age:** Which items age because requirements are unclear or code is hard to change?
+- **Regressions and escaped bugs:** Are design and tests keeping changes safe?
+- **Time from idea to user feedback:** Are we validating the right need early enough?
+- **Rework rounds from misunderstood requirements:** Are dialogues and examples helping?
 
-Không dùng **số class ít hơn**, **số dòng code giảm** hoặc **story point tăng** như bằng chứng tự động của thiết kế tốt. Chúng chỉ là số liệu kỹ thuật cần ngữ cảnh; **giá trị và chất lượng thực tế** mới là trọng tâm.
+Never use **fewer classes**, **fewer lines of code**, or **higher story points** as automatic proof of good design. Those are technical numbers needing context; **real value and quality** are what matter.
 
-## 21. Sai lầm thường gặp
+## 21. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
-| --- | --- | --- |
-| **“Càng ít code càng đơn giản.”** | Code khó đọc, khó test, nhiều điều kiện ẩn. | Ưu tiên bộc lộ ý định, cấu trúc nhỏ và trách nhiệm rõ. |
-| **“YAGNI nghĩa là bỏ qua lỗi biên.”** | Lộ dữ liệu, mất tiến độ hoặc sai giao dịch. | Giữ yêu cầu an toàn và chất lượng đã biết ở mọi lát cắt. |
-| **“Phải có interface cho mọi class.”** | Tăng số loại và khả năng cấu hình chưa có người dùng. | Chỉ tạo boundary khi có hợp đồng/biến thể/rủi ro hiện tại. |
-| **“Không cần refactor vì đã chọn Simple Design.”** | Cấu trúc đơn giản ban đầu trở thành đống vá sau thay đổi. | Refactor nhỏ, có test, khi nhu cầu được hiểu thêm. |
-| **“Trùng vài dòng là phải tạo thư viện chung.”** | Gộp các quy tắc khác nghĩa và tạo phụ thuộc sai. | Tìm trùng lặp **tri thức** chứ không chỉ cú pháp. |
-| **“Unit test xanh là đã Done.”** | Bỏ sót tích hợp, quyền truy cập và hành vi người dùng. | Kết hợp acceptance criteria, integration test và DoD. |
-| **“Thiết kế mọi loại nội dung từ hôm nay.”** | Mất thời gian, tăng cấu trúc không có giá trị xác nhận. | Chia lát cắt, thử nhu cầu rồi mở rộng. |
-| **“Đã ghi nhận nhu cầu tương lai thì phải triển khai sẵn.”** | Backlog bị biến thành hệ thống cấu hình khổng lồ. | Ghi giả định, chỉ nghiên cứu sớm điều khó đảo ngược. |
-| **“Refactor là lúc đổi luôn quy tắc nghiệp vụ.”** | Khó phân biệt lỗi hồi quy với thay đổi chức năng. | Tách thay đổi hành vi và xác nhận tiêu chí riêng. |
-| **“Thiết kế đơn giản nghĩa là không cần tài liệu.”** | Quyết định quan trọng và phụ thuộc không minh bạch. | Ghi ngắn gọn ranh giới, giả định, hợp đồng và lý do cần thiết. |
-| **“Cứ đợi user phàn nàn rồi mới nghĩ bảo mật.”** | Hậu quả dữ liệu có thể không thể khắc phục. | Xử lý ràng buộc bảo mật/tuân thủ từ đầu. |
-| **“Simple Design là quy tắc bất biến.”** | Đội cố giữ cấu trúc cũ dù nhu cầu mới đã rõ. | Tiến hóa thiết kế bằng test, refactor và phản hồi. |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| **"Fewer lines means simpler."** | Hard-to-read, hard-to-test code with hidden branches. | Prioritize revealing intent, small structure, clear responsibilities. |
+| **"YAGNI means skipping edge cases."** | Data leaks, lost progress, broken transactions. | Enforce known safety and quality rules in every slice. |
+| **"Every class needs an interface."** | Proliferates unused types and configuration. | Introduce boundaries only for active contracts, variants, or risks. |
+| **"No refactoring needed because we picked Simple Design."** | Clean initial structure decays into patches after changes. | Refactor incrementally with tests as understanding grows. |
+| **"Two similar lines demand a shared library."** | Merges unrelated rules and creates bad coupling. | Remove duplication of **knowledge**, not mere syntax. |
+| **"Green unit tests mean Done."** | Misses integration, authorization, and user behavior. | Combine acceptance criteria, integration tests, and DoD. |
+| **"Design every content type today."** | Wastes time and builds unvalidated structure. | Ship slices, test demand, then expand. |
+| **"Known future ideas must be implemented now."** | Turns product into a bloated configuration engine. | Record assumptions; explore early only if hard to reverse. |
+| **"Refactoring is the time to tweak business rules."** | Hard to tell regressions from intended changes. | Separate behavioral changes and verify new criteria independently. |
+| **"Simple design means zero documentation."** | Key decisions and dependencies grow opaque. | Document boundaries, assumptions, contracts, and non-obvious rationale briefly. |
+| **"Wait for user complaints before thinking about security."** | Data damage can be irreversible. | Address security and compliance constraints from the start. |
+| **"Simple Design means freezing the initial structure."** | Team clings to outdated design even after new needs clarify. | Evolve design with tests, refactoring, and feedback. |
 
-## 22. Bài tập thực hành
+## 22. Hands-On Exercises
 
-### Bài tập 1 — Chọn thiết kế đơn giản hơn
+### Exercise 1 — Pick the Simpler Design
 
-Story: “Học viên có thể mở bài học hợp lệ gần nhất khi đăng nhập.”
+Story: "Signed-in learners can open their latest valid accessible lesson."
 
-Nhóm có hai đề xuất:
+Two proposals:
 
-- **A:** Xây plugin framework cho nhiều nhà cung cấp dữ liệu tiến độ, video offline, gợi ý bài và AI.
-- **B:** Sử dụng API hiện có, kiểm tra quyền phía server, chọn bài hợp lệ mới nhất và viết test cho các ca đã xác nhận.
+- **A:** Build a plugin framework for multiple progress providers, offline video, lesson recommendations, and AI.
+- **B:** Use the existing API, enforce server-side authorization, select the latest valid lesson, and test confirmed cases.
 
-**Yêu cầu:** Chọn phương án ban đầu phù hợp với những dữ kiện đã có, giải thích khi nào A hoặc một phần của A có thể trở nên hợp lý.
+**Task:** Choose the initial option fitting known facts, and explain when A—or part of A—could become justified.
 
-**Gợi ý:** Dựa vào nhu cầu hiện tại và rủi ro khó đảo ngược, không chỉ dựa vào số lượng lớp.
+**Hint:** Weigh current needs and hard-to-reverse risks, not just class count.
 
-### Bài tập 2 — Nhận diện YAGNI và rủi ro không được hoãn
+### Exercise 2 — Spot YAGNI vs. Un-Deferrable Risks
 
-Hãy phân loại các đề xuất sau thành **cần ngay**, **cần xác minh trước**, hoặc **có thể hoãn**:
+Classify each proposal into **needed now**, **verify upfront**, or **can defer**:
 
-1. Kiểm tra tài khoản đang đăng nhập có quyền đọc tiến độ.
-2. Hỗ trợ đồng bộ offline cho năm loại nội dung chưa có người dùng.
-3. Kiểm tra cách API hiện tại xử lý dữ liệu trùng.
-4. Tạo factory chọn một trong bảy database chưa có kế hoạch dùng.
-5. Bổ sung kiểm thử không lộ dữ liệu tài khoản khác.
-6. Khảo sát migration khi schema sản xuất sắp phải đổi theo hợp đồng.
+1. Verify the signed-in account has permission to read progress.
+2. Support offline sync for five content types with no users yet.
+3. Check how the existing API handles duplicate records.
+4. Build a factory picking among seven unused databases.
+5. Add tests ensuring another account's data cannot leak.
+6. Investigate migration for a production schema change already mandated by contract.
 
-**Gợi ý:** (1), (5) thuộc điều kiện an toàn hiện tại; (3), (6) có thể cần xác minh sớm; (2), (4) thường có thể hoãn nếu chưa có ràng buộc thật.
+**Hint:** (1), (5) belong to current safety conditions; (3), (6) may warrant early verification; (2), (4) can usually wait without real constraints.
 
-### Bài tập 3 — Áp dụng bốn quy tắc Simple Design
+### Exercise 3 — Apply the Four Rules of Simple Design
 
-Giả sử một hàm Java dài 150 dòng:
+Suppose a 150-line Java method:
 
-- Gọi API lấy tiến độ, kiểm tra quyền, sắp xếp, tạo thông báo và ghi log.
-- Có hai đoạn kiểm tra quyền giống nhau nhưng một đoạn thiếu điều kiện tenant.
-- Biến được đặt tên **a**, **b**, **x**.
-- Có ba interface chỉ có một implementation, chưa có biến thể thật.
-- Test chỉ bao phủ một luồng happy path.
+- Calls an API for progress, checks permissions, sorts, builds notifications, and writes logs.
+- Has two similar permission blocks, one missing a tenant check.
+- Uses variables named **a**, **b**, **x**.
+- Uses three single-implementation interfaces with no real variants.
+- Has tests covering only one happy path.
 
-**Yêu cầu:** Đề xuất thứ tự cải tiến có kiểm soát theo các ý **test đạt, rõ ý định, tránh trùng lặp và bỏ cấu trúc chưa cần**. Chỉ rõ thay đổi nào là refactor và thay đổi nào đòi xác nhận nghiệp vụ/bảo mật.
+**Task:** Propose a controlled improvement sequence following **passes tests, reveals intention, avoids duplication, removes unneeded structure**. Identify which edits are pure refactorings and which require business/security confirmation.
 
-**Gợi ý:** Cần xử lý rủi ro tenant và bổ sung test trước; không tái cấu trúc lớn khi chưa có bằng chứng hành vi.
+**Hint:** Fix the tenant risk and add tests first; never perform large restructurings without behavioral verification.
 
-### Bài tập 4 — Viết kiểm thử TDD trước
+### Exercise 4 — Write TDD Tests First
 
-Với **ResumeSelector** trong bài, viết thêm ít nhất ba test cho:
+For **ResumeSelector** in this lesson, write at least three additional tests covering:
 
-- Có tiến độ mới hơn thuộc tài khoản khác.
-- Khóa mới nhất đã hết quyền truy cập.
-- Danh sách bản ghi trống.
+- Newer progress belonging to a different account.
+- Latest course whose access expired.
+- Empty record list.
 
-**Yêu cầu nâng cao:** Đưa ra một ví dụ hai bản ghi **cùng thời điểm** và mô tả **câu hỏi nghiệp vụ cần làm rõ** trước khi chọn luật xử lý. Không tự thêm quy tắc ngẫu nhiên rồi coi là đúng yêu cầu.
+**Advanced task:** Provide an example of two records **at the exact same timestamp** and describe the **business question to clarify** before picking a tie-breaker. Never invent an arbitrary rule and call it required.
 
-### Bài tập 5 — Phân biệt refactor với thay đổi hành vi
+### Exercise 5 — Distinguish Refactoring from Behavioral Change
 
-Cho các thao tác:
+Given operations:
 
-A. Đổi tên hàm để rõ ý định, không đổi logic.
+A. Rename a method to reveal intent, logic unchanged.
 
-B. Chuyển từ chọn theo **savedAt** sang chọn theo **lessonId**.
+B. Switch from picking by **savedAt** to picking by **lessonId**.
 
-C. Tách điều kiện lọc quyền thành hàm dùng chung, có test giữ nguyên hành vi.
+C. Extract permission filter into a shared helper, with tests keeping behavior unchanged.
 
-D. Thêm xử lý xung đột cho hai thiết bị theo chính sách mới.
+D. Add two-device conflict resolution under a new policy.
 
-E. Xóa một interface không còn dùng, bảo đảm code gọi vẫn giữ nguyên hành vi.
+E. Delete an unused interface, ensuring callers keep identical behavior.
 
-**Yêu cầu:** Phân loại refactor hay thay đổi chức năng và nêu kiểm thử cần thiết.
+**Task:** Classify each as refactoring or functional change and state needed tests.
 
-**Gợi ý:** A, C, E có thể là refactor; B, D là thay đổi hành vi. Việc “có thể” phụ thuộc việc không vô tình đổi contract hoặc chính sách bảo mật.
+**Hint:** A, C, E can be refactorings; B, D are behavioral changes. "Can be" depends on not accidentally altering contracts or security policy.
 
-### Bài tập 6 — Thiết kế cho tương lai nhưng không dự đoán quá mức
+### Exercise 6 — Design for Tomorrow Without Over-Speculating
 
-Hệ thống hiện chỉ hỗ trợ bài video. Tổ chức **đã ký hợp đồng** sẽ mở PDF và podcast trong một giai đoạn tới, nhưng quy tắc lưu tiến độ của từng loại chưa rõ.
+The system currently supports only video lessons. The organization **already signed a contract** to launch PDFs and podcasts next phase, though progress-tracking rules per format remain unclear.
 
-**Yêu cầu:** Đề xuất việc cần nghiên cứu bây giờ, ranh giới kiến trúc nào đáng chuẩn bị và những phần nào nên đợi khi có ví dụ nghiệp vụ. Nêu ít nhất một quyết định **khó đảo ngược** và cách kiểm chứng.
+**Task:** Propose what to research now, which architectural boundaries deserve prep, and what should wait for business examples. Name at least one **hard-to-reverse** decision and how to verify it.
 
-**Gợi ý:** Có thể cần xem schema và contract về loại nội dung, nhưng chưa cần xây một rule engine đầy đủ nếu chưa biết các chính sách. Đặt timebox cho spike thay vì làm “framework tương lai” vô hạn.
+**Hint:** Checking content-type schemas and contracts may matter now, yet building a full rule engine before knowing policies does not. Timebox spikes instead of building an open-ended "future framework."
 
-### Bài tập 7 — Kiểm chứng bằng Increment thực
+### Exercise 7 — Verify Through a Real Increment
 
-Hai đội cùng triển khai user story “Tiếp tục học”:
+Two teams implement "Resume Learning":
 
-- Đội A có 12 lớp abstraction và 30 unit test nhưng chưa có luồng UI–API–dữ liệu chạy cùng nhau.
-- Đội B có ít lớp hơn, test nghiệp vụ, kiểm thử phân quyền, CI đạt và luồng tích hợp đáp ứng DoD.
+- Team A has 12 abstraction classes and 30 unit tests yet no integrated UI–API–data flow.
+- Team B has fewer classes, business tests, authorization tests, green CI, and an integrated flow meeting DoD.
 
-**Yêu cầu:** Nêu điều gì có thể kết luận và điều gì **chưa thể** kết luận về thiết kế dài hạn của hai đội. Đề xuất phản hồi cần lấy từ người dùng và tín hiệu kỹ thuật cần theo dõi.
+**Task:** State what can and **cannot yet** be concluded about the two teams' long-term designs. Propose user feedback to gather and technical signals to monitor.
 
-**Gợi ý:** Increment usable và đạt DoD là bằng chứng về giá trị hiện tại. Không thể chỉ nhìn số lớp hoặc số test để kết luận toàn bộ khả năng mở rộng tương lai.
+**Hint:** A usable DoD-compliant Increment proves current value. Class counts or test counts alone cannot predict full long-term extensibility.
 
-## 23. Checklist trước khi chọn thiết kế
+## 23. Pre-Design Decision Checklist
 
-Trước khi thêm lớp, interface hoặc một khả năng mới, đội có thể tự hỏi:
+Before introducing a new class, interface, or capability, the team can ask:
 
-- [ ] Chúng ta đã hiểu **người dùng cần kết quả gì** và vì sao?
-- [ ] Các ví dụ luồng chính, ngoại lệ và rủi ro trọng yếu đã được xác nhận?
-- [ ] Đã phân biệt **yêu cầu hiện tại** với **ý tưởng tương lai** và giả định?
-- [ ] Có thể tận dụng thành phần đã tồn tại thay vì tạo tầng mới?
-- [ ] Mỗi abstraction/interface đề xuất có **lý do hiện tại** rõ ràng?
-- [ ] Code có tên và cấu trúc giúp người khác hiểu ý định?
-- [ ] Có trùng lặp **quy tắc nghiệp vụ** đáng loại bỏ không?
-- [ ] Có đang gộp những quy tắc chỉ **giống cú pháp nhưng khác ý nghĩa** không?
-- [ ] Thiết kế có thể được kiểm chứng bằng test và Increment tích hợp?
-- [ ] Có ràng buộc bảo mật, quyền riêng tư, tính toàn vẹn dữ liệu, hiệu năng hoặc vận hành không được hoãn?
-- [ ] Một quyết định khó đảo ngược có cần được khám phá trước khi bắt đầu code?
-- [ ] Có cách refactor an toàn khi nhu cầu mới được xác nhận?
-- [ ] TDD, CI, code review và phản hồi người dùng được áp dụng ở mức phù hợp?
-- [ ] Thiết kế không tạo thêm quá nhiều tùy chọn hoặc điểm mở rộng chưa có người dùng?
-- [ ] Có đang chọn **giải pháp nhỏ nhất đáp ứng hiện tại**, không phải chỉ ít ký tự nhất?
-- [ ] Khi có thay đổi, nhóm có thể giải thích lý do và cập nhật cấu trúc thay vì chỉ thêm bản vá?
+- [ ] Do we understand **what outcome users need** and why?
+- [ ] Are examples of main flow, edge cases, and key risks confirmed?
+- [ ] Did we separate **current requirements** from **future ideas** and assumptions?
+- [ ] Can existing components be reused instead of adding new layers?
+- [ ] Does every proposed abstraction/interface have a clear **present reason**?
+- [ ] Do names and structure help others read intent?
+- [ ] Is there **business-rule duplication** worth eliminating?
+- [ ] Are we avoiding merging rules that look **syntactically similar yet differ in meaning**?
+- [ ] Can the design be verified with tests and an integrated Increment?
+- [ ] Are security, privacy, data integrity, performance, or operational constraints respected?
+- [ ] Must any hard-to-reverse decision be explored before coding?
+- [ ] Is there a safe path to refactor when new needs are confirmed?
+- [ ] Are TDD, CI, code review, and user feedback applied appropriately?
+- [ ] Does the design avoid adding unused options or extension points?
+- [ ] Are we picking the **smallest solution meeting current needs**, not merely fewest characters?
+- [ ] When changes arrive, can the team explain why and update structure instead of piling on patches?
 
-Checklist là công cụ thảo luận, không phải một cổng phê duyệt hình thức bắt buộc. Một thay đổi rất nhỏ có thể không cần hồ sơ kiến trúc; một migration dữ liệu lớn cần bằng chứng và kế hoạch an toàn chi tiết hơn.
+This checklist is a discussion aid, not a mandatory formal approval gate. Tiny changes need no architecture dossier; major data migrations require detailed evidence and safety plans.
 
-## 24. Tổng kết
+## 24. Summary
 
-- **Simple Design trong XP** là thiết kế nhỏ, rõ ràng và đúng với **nhu cầu, rủi ro và chất lượng đã được hiểu**, đồng thời giữ khả năng phát triển khi có thông tin mới.
-- **YAGNI** chống xây chức năng/abstraction vì dự đoán tương lai, **không chống** bảo mật, kiểm thử, dữ liệu chính xác hoặc ràng buộc bắt buộc hiện tại.
-- **Bốn quy tắc tư duy hữu ích:** các test cần thiết đạt; code thể hiện ý định; loại bỏ trùng lặp tri thức; không có thành phần dư thừa.
-- **TDD và refactoring** giúp code phát triển từ hành vi đã xác nhận qua những bước nhỏ; CI và kiểm thử tích hợp bảo vệ toàn bộ Increment.
-- **Tránh cả overengineering lẫn underengineering:** Một framework khổng lồ chưa cần và một đoạn code ngắn nhưng lộ dữ liệu đều không phải thiết kế đơn giản tốt.
-- **Thiết kế theo lát cắt giá trị:** Xây luồng dùng được, đáp ứng DoD, nhận phản hồi sớm rồi tiếp tục mở rộng khi nhu cầu thật sự xuất hiện.
-- **Quyết định khó đảo ngược cần được đánh giá sớm**, nhất là schema, bảo mật, quyền riêng tư, API công khai và nghĩa vụ tuân thủ.
-- **Giá trị của thiết kế thể hiện ở khả năng thay đổi an toàn và giao sản phẩm có ích**, không phải số lớp, số dòng code hay số lần nói “YAGNI”.
+- **Simple Design in XP** means a small, clear design faithful to **currently understood needs, risks, and quality**, while staying adaptable as new insight arrives.
+- **YAGNI** opposes building speculative features or abstractions for the future—**never** security, tests, accurate data, or current mandatory constraints.
+- **Four useful thinking rules:** necessary tests pass; code reveals intention; eliminate knowledge duplication; avoid redundant elements.
+- **TDD and refactoring** grow code from confirmed behaviors in small steps; CI and integration tests protect the whole Increment.
+- **Avoid both overengineering and underengineering:** Neither an unused giant framework nor a short snippet that leaks data is good simple design.
+- **Design by value slices:** Build a usable flow meeting DoD, gather early feedback, then expand when demand actually materializes.
+- **Evaluate hard-to-reverse decisions early**, especially schemas, security, privacy, public APIs, and compliance obligations.
+- **A design's worth shows in safe changeability and useful shipped software**, not class counts, line counts, or how often someone says "YAGNI."
 
-Khi phải chọn giữa một kiến trúc tổng quát cho hàng chục kịch bản tương lai và một thiết kế nhỏ cho lát cắt đang làm, hãy hỏi: **“Điều gì đã được xác nhận, điều gì chưa biết, và thiết kế nào ít phức tạp nhất mà vẫn giúp chúng ta giao giá trị an toàn và thay đổi được khi học thêm?”**
+When choosing between a generic architecture for dozens of hypothetical futures and a small design for the active slice, ask: **"What is confirmed, what remains unknown, and which design carries the least complexity while still delivering value safely and staying changeable as we learn more?"**

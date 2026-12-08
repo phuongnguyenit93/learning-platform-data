@@ -1,33 +1,33 @@
-# Manager và các thao tác quản lý ứng dụng
+# Manager and Application Management Operations
 
-Trong Apache Tomcat, **Manager web application** là công cụ quản trị các ứng dụng web đang triển khai trên một Host. Người vận hành có thể dùng giao diện trình duyệt để kiểm tra trạng thái hoặc dùng HTTP API để triển khai WAR, liệt kê ứng dụng, start, stop, reload, undeploy và xem một số thông tin chẩn đoán. Manager rất hữu ích cho quy trình release, nhưng nếu bị lộ quyền truy cập, nó cũng có thể trở thành cửa ngõ triển khai mã tùy ý vào container.
+In Apache Tomcat, the **Manager web application** is an administrative tool for managing web applications deployed on a Host. Operators can use the browser interface to inspect status or use the HTTP API to deploy WARs, list applications, start, stop, reload, undeploy, and view certain diagnostic information. Manager is very useful for release workflows, but if access permissions are exposed, it can also become an entry point for deploying arbitrary code into the container.
 
-Để sử dụng an toàn, cần hiểu đồng thời **phạm vi quyền của Manager**, **hậu quả từng thao tác** và **cách bảo vệ điểm cuối quản trị**. Ví dụ, lệnh `stop` chỉ dừng Context đang chạy; `undeploy` còn có thể xóa WAR và các thư mục ứng dụng trong `appBase`. Lệnh `reload` khởi động lại web application, nhưng không đồng nghĩa restart toàn bộ JVM Tomcat hay chắc chắn đọc lại một WAR được triển khai trực tiếp từ archive.
+To use it safely, you must simultaneously understand **Manager's permission scope**, **the consequences of each operation**, and **how to protect administrative endpoints**. For example, the `stop` command only stops a running Context; `undeploy` can also delete the WAR and application directories in `appBase`. The `reload` command restarts the web application, but it does not equate to restarting the entire Tomcat JVM or guaranteeing that a WAR deployed directly from an archive will be re-read.
 
-Bài học áp dụng cho công tác vận hành Apache Tomcat như servlet container trong ứng dụng web Java, đặc biệt khi triển khai, giám sát, xử lý sự cố và tự động hóa release cho môi trường production.
+This lesson applies to operating Apache Tomcat as a servlet container in Java web applications, especially when deploying, monitoring, troubleshooting, and automating releases for production environments.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Manager web application với `Manager` quản lý `HttpSession` và Host Manager.
-- Truy cập đúng các giao diện `/manager/html`, `/manager/text`, `/manager/status` và `/manager/jmxproxy`.
-- Giải thích bốn role `manager-gui`, `manager-script`, `manager-jmx`, `manager-status` và vấn đề CSRF.
-- Giới hạn truy cập Manager bằng HTTPS, VPN/private network, `RemoteCIDRValve` và quyền tài khoản tối thiểu.
-- Thực hiện an toàn các thao tác list, deploy, reload, start, stop và undeploy; biết trường hợp cần restart Tomcat.
-- Hiểu tham số `path`, `version`, `update`, `war` và cơ chế parallel deployment.
-- Theo dõi số session và các chức năng chẩn đoán TLS, thread, JVM; nhận ra thao tác có rủi ro.
-- Thiết kế pipeline deploy WAR có xác minh, health check, rollback và audit.
-- Chẩn đoán lỗi 401/403/404, `FAIL`, xung đột Context, sự cố WAR/classloader và lỗi kết nối quản trị.
+- Distinguish the Manager web application from the `Manager` that manages `HttpSession` and from Host Manager.
+- Properly access the `/manager/html`, `/manager/text`, `/manager/status`, and `/manager/jmxproxy` interfaces.
+- Explain the four roles `manager-gui`, `manager-script`, `manager-jmx`, `manager-status`, and the CSRF issue.
+- Restrict access to Manager using HTTPS, a VPN/private network, `RemoteCIDRValve`, and least-privilege accounts.
+- Safely perform list, deploy, reload, start, stop, and undeploy operations; know when a Tomcat restart is required.
+- Understand the `path`, `version`, `update`, and `war` parameters as well as the parallel deployment mechanism.
+- Monitor session counts and TLS, thread, and JVM diagnostic features; recognize risky operations.
+- Design a WAR deployment pipeline with verification, health checks, rollback, and auditing.
+- Diagnose 401/403/404 errors, `FAIL` responses, Context conflicts, WAR/classloader issues, and administrative connection errors.
 
-## 1. Manager web application nằm ở đâu?
+## 1. Where Does the Manager Web Application Reside?
 
-Một bản cài Tomcat thông thường có ứng dụng Manager dưới Context path `/manager`, nếu bản phân phối không loại bỏ ứng dụng này. Manager chạy **bên trong chính Tomcat**, sử dụng quyền quản lý Host/Context được container cấp để thực hiện thao tác. Đây không phải một REST API nghiệp vụ của WAR do bạn phát triển.
+A standard Tomcat installation includes the Manager application under the `/manager` Context path, provided the distribution does not remove this application. Manager runs **inside Tomcat itself**, using the Host/Context management privileges granted by the container to perform operations. It is not a business REST API of a WAR you developed.
 
 ```text
 Administrator / CI runner
           |
-          | HTTPS qua private network, VPN hoặc bastion
+          | HTTPS via private network, VPN, or bastion
           v
 Reverse proxy / Firewall / Access control
           |
@@ -40,37 +40,37 @@ Host: app.internal.example.test
           +-- Context /manager
           |      |
           |      +-- HTML, text, status, JMX proxy
-          |      +-- Manager servlet -> quản trị Context
+          |      +-- Manager servlet -> manage Contexts
           |
-          +-- Context /catalog      (WAR ứng dụng)
-          +-- Context /reports      (WAR ứng dụng)
-          +-- Context /admin-api    (WAR ứng dụng)
+          +-- Context /catalog      (application WAR)
+          +-- Context /reports      (application WAR)
+          +-- Context /admin-api    (application WAR)
 ```
 
-Manager được gắn với **Host chứa nó**. Nếu Tomcat chạy nhiều virtual Host, một Manager ở Host A không mặc nhiên quản lý ứng dụng trên Host B. Việc cài Manager cho Host bổ sung phải được cấu hình riêng và chỉ thực hiện khi cần.
+Manager is bound to **the Host that contains it**. If Tomcat runs multiple virtual Hosts, a Manager on Host A does not automatically manage applications on Host B. Installing Manager for additional Hosts must be configured separately and only performed when needed.
 
-### 1.1. Ba khái niệm rất dễ nhầm
+### 1.1. Three Easily Confused Concepts
 
-| Tên | Chức năng | Ví dụ |
+| Name | Function | Example |
 |---|---|---|
-| **Manager web application** | Quản trị triển khai và trạng thái các web application | `/manager/html`, `/manager/text/list` |
-| **Catalina Session Manager** | Quản lý `HttpSession` của từng Context | `StandardManager`, `PersistentManager`, `DeltaManager` |
-| **Host Manager web application** | Quản lý virtual Host của Tomcat | `/host-manager/html`, role `admin-gui` |
+| **Manager web application** | Manages deployment and status of web applications | `/manager/html`, `/manager/text/list` |
+| **Catalina Session Manager** | Manages `HttpSession` for each Context | `StandardManager`, `PersistentManager`, `DeltaManager` |
+| **Host Manager web application** | Manages Tomcat virtual Hosts | `/host-manager/html`, role `admin-gui` |
 
-Không dùng role `manager-script` để thay thế role của Host Manager. Manager cũng không phải công cụ quản trị hệ điều hành, không phải cửa sổ shell của máy chủ và không trực tiếp thay thế việc restart JVM khi thay cấu hình cấp Server/Service/Connector.
+Do not use the `manager-script` role as a substitute for Host Manager roles. Manager is also not an OS administration tool, not a server shell window, and does not directly replace restarting the JVM when changing Server/Service/Connector-level configurations.
 
-## 2. Bốn giao diện của ứng dụng Manager
+## 2. Four Interfaces of the Manager Application
 
-Tomcat chia Manager theo giao diện và nhu cầu sử dụng:
+Tomcat divides Manager by interface and usage needs:
 
-| Đường dẫn mặc định | Mục đích | Người dùng phù hợp |
+| Default Path | Purpose | Intended User |
 |---|---|---|
-| `/manager/html` | Giao diện HTML để xem và thao tác ứng dụng | Người vận hành có quyền GUI |
-| `/manager/text/*` | HTTP text API, phản hồi đơn giản cho script | CI/CD hoặc automation được cấp quyền deploy |
-| `/manager/status`, `/manager/status/all` | Thông tin JVM, bộ nhớ, Connector và thread | Giám sát hoặc người vận hành chỉ đọc |
-| `/manager/jmxproxy/*` | Proxy tới JMX/MBean có thể đọc **và thay đổi** nội bộ | Quản trị viên rất tin cậy, môi trường được cô lập |
+| `/manager/html` | HTML interface for viewing and operating applications | Operators with GUI permissions |
+| `/manager/text/*` | HTTP text API with simple responses for scripts | CI/CD or automation granted deploy permissions |
+| `/manager/status`, `/manager/status/all` | JVM, memory, Connector, and thread information | Monitoring or read-only operators |
+| `/manager/jmxproxy/*` | Proxy to JMX/MBeans capable of reading **and modifying** internal state | Highly trusted administrators in isolated environments |
 
-Ví dụ URL khi chạy nội bộ ở cổng 8443:
+Example URLs when running locally on port 8443:
 
 ```text
 https://localhost:8443/manager/html
@@ -79,30 +79,30 @@ https://localhost:8443/manager/status
 https://localhost:8443/manager/jmxproxy/
 ```
 
-Đường dẫn có thể khác nếu ứng dụng Manager được triển khai dưới Context khác; không giả định Manager luôn có sẵn trong một Tomcat nhúng (embedded) hoặc bản phân phối đã harden. Có những môi trường production chủ động **không triển khai** Manager và chỉ deploy WAR qua pipeline/công cụ hạ tầng riêng.
+Paths may differ if the Manager application is deployed under a different Context; do not assume Manager is always available in an embedded Tomcat or a hardened distribution. Some production environments deliberately **do not deploy** Manager and only deploy WARs through separate pipelines or infrastructure tooling.
 
-### 2.1. Manager không giống một API CRUD thông thường
+### 2.1. Manager Is Not Like a Standard CRUD API
 
-Text API của Tomcat có những lệnh dùng HTTP **GET** nhưng lại làm thay đổi trạng thái, chẳng hạn `/start`, `/stop`, `/reload` và `/undeploy`. Đây là đặc điểm giao diện quản trị của Tomcat, **không phải lời khuyên thiết kế REST**. Không để crawler, trình duyệt, proxy cache hoặc một trang không tin cậy tự do gọi những URL đó.
+Tomcat's text API has commands that use HTTP **GET** yet modify state, such as `/start`, `/stop`, `/reload`, and `/undeploy`. This is a characteristic of Tomcat's administrative interface, **not REST design advice**. Do not allow crawlers, browsers, proxy caches, or untrusted pages to freely call those URLs.
 
-Vì text và JMX proxy **không có mức chống CSRF như giao diện HTML**, chỉ cho tài khoản automation dùng các endpoint này từ môi trường quản trị được kiểm soát.
+Because text and JMX proxy **do not have the same level of CSRF protection as the HTML interface**, only allow automation accounts to call these endpoints from controlled management environments.
 
-## 3. Phân quyền truy cập Manager
+## 3. Manager Access Permissions
 
-Một bản cài mặc định thường **không cấp role manager-xxx cho tài khoản nào** trong `$CATALINA_BASE/conf/tomcat-users.xml`. Dù URL Manager tồn tại, người dùng vẫn phải được xác thực và có role phù hợp.
+A default installation usually **does not grant any `manager-xxx` role to any account** in `$CATALINA_BASE/conf/tomcat-users.xml`. Even if the Manager URL exists, users must still be authenticated and hold the appropriate role.
 
-| Role | Quyền cho phép | Khuyến nghị |
+| Role | Allowed Permissions | Recommendation |
 |---|---|---|
-| `manager-gui` | Giao diện HTML và trang status | Dùng cho người vận hành trực tiếp |
-| `manager-status` | Chỉ trang thông tin status | Dùng cho nhu cầu đọc/giám sát, nếu thật sự cần |
-| `manager-script` | Text API và trang status | Dành riêng cho CI runner/service account |
-| `manager-jmx` | JMX proxy và status | Quyền rất mạnh, hạn chế tối đa |
+| `manager-gui` | HTML interface and status pages | Use for direct human operators |
+| `manager-status` | Status information pages only | Use for read/monitoring needs, if truly necessary |
+| `manager-script` | Text API and status pages | Dedicated to CI runners/service accounts |
+| `manager-jmx` | JMX proxy and status | Very powerful privilege; restrict to the minimum |
 
-**Không gộp `manager-gui` với `manager-script` hoặc `manager-jmx` trên cùng một tài khoản.** Tài liệu Tomcat khuyến cáo tách các role này vì giao diện HTML có biện pháp bảo vệ CSRF trong khi text/JMX không thể được bảo vệ theo cách tương đương. Nếu người dùng đăng nhập vào text/JMX bằng trình duyệt, session/credential của trình duyệt có thể tạo rủi ro khi truy cập trang khác.
+**Do not combine `manager-gui` with `manager-script` or `manager-jmx` on the same account.** Tomcat documentation recommends separating these roles because the HTML interface has CSRF protections whereas text/JMX cannot be protected in an equivalent way. If a user logs into text/JMX using a browser, the browser's session/credentials can create risks when visiting other pages.
 
-### 3.1. Ví dụ tài khoản riêng cho lab
+### 3.1. Example of Separate Accounts for a Lab
 
-Ví dụ trong `$CATALINA_BASE/conf/tomcat-users.xml` khi Realm đang dùng UserDatabase/MemoryUserDatabase:
+Example in `$CATALINA_BASE/conf/tomcat-users.xml` when the Realm uses UserDatabase/MemoryUserDatabase:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -125,28 +125,28 @@ Ví dụ trong `$CATALINA_BASE/conf/tomcat-users.xml` khi Realm đang dùng User
 </tomcat-users>
 ```
 
-Các chuỗi `REPLACE_WITH_VALID_HASH` **không phải credential dùng được**. Hash phải được tạo và xác minh theo `CredentialHandler` mà Realm thực tế sử dụng. Đừng thay đổi thuật toán/hash của Realm mà không có kế hoạch migration. Trong production nên dùng tài khoản danh định hoặc service account riêng, secret manager và cơ chế rotation/thu hồi theo chính sách.
+The `REPLACE_WITH_VALID_HASH` strings **are not usable credentials**. Hashes must be generated and verified according to the `CredentialHandler` actually used by the Realm. Do not change the Realm's algorithm/hash without a migration plan. In production, use named accounts or dedicated service accounts, a secret manager, and policy-driven rotation/revocation mechanisms.
 
-Nếu Tomcat dùng `DataSourceRealm` hoặc `JNDIRealm`, user/role nằm trong DB/LDAP chứ không nhất thiết ở `tomcat-users.xml`. Vẫn phải cấp đúng role `manager-xxx` và xác minh Realm mà Context `/manager` thực sự sử dụng.
+If Tomcat uses `DataSourceRealm` or `JNDIRealm`, users/roles reside in a DB/LDAP rather than necessarily in `tomcat-users.xml`. You must still assign the right `manager-xxx` roles and verify which Realm the `/manager` Context actually uses.
 
-### 3.2. 401 khác 403
+### 3.2. 401 vs. 403
 
-- **401 Unauthorized**: chưa cung cấp credential hoặc credential không hợp lệ; Manager thường dùng HTTP BASIC challenge.
-- **403 Forbidden**: danh tính đã xác thực nhưng không có role đúng, hoặc truy cập bị chặn bởi Valve/điều kiện bảo mật.
-- **404 Not Found**: có thể không có ứng dụng Manager, sai Host/Context path, hoặc ứng dụng đích đã dừng.
+- **401 Unauthorized**: credentials not provided or invalid; Manager typically uses an HTTP BASIC challenge.
+- **403 Forbidden**: identity is authenticated but lacks the proper role, or access is blocked by a Valve/security condition.
+- **404 Not Found**: Manager application may not exist, wrong Host/Context path, or the target application is stopped.
 
-Không cố “sửa” 403 bằng cách cấp toàn bộ role cho một user. Kiểm tra log và từng lớp kiểm soát IP, Realm, role, Connector/proxy trước khi đổi quyền.
+Do not try to "fix" a 403 by granting all roles to one user. Check logs and each layer of IP, Realm, role, and Connector/proxy controls before changing permissions.
 
-## 4. Khóa truy cập ở lớp mạng trước khi mở Manager
+## 4. Lock Down Network Access Before Opening Manager
 
-Một quản trị API cho phép deploy WAR có khả năng dẫn tới thực thi code trong JVM Tomcat. Vì vậy, **không expose `/manager` trực tiếp ra Internet công cộng**. Cách bố trí thực tế nên là private interface, VPN, bastion hoặc management reverse proxy đã được xác thực, cộng thêm firewall/allowlist và TLS.
+An administrative API that allows deploying WARs can lead to code execution inside the Tomcat JVM. Therefore, **do not expose `/manager` directly to the public Internet**. A practical setup should use a private interface, VPN, bastion, or authenticated management reverse proxy, combined with a firewall/allowlist and TLS.
 
 ```text
 Internet
    |
-   +--> Public load balancer --> /catalog (ứng dụng công khai)
+   +--> Public load balancer --> /catalog (public application)
    |
-   X   /manager  (không public route)
+   X   /manager  (no public route)
 
 Admin VPN / CI subnet
    |
@@ -154,11 +154,11 @@ Admin VPN / CI subnet
                          (IP allowlist + authentication)
 ```
 
-Không dùng đường dẫn URL khó đoán để thay thế kiểm soát truy cập. Reverse proxy/WAF có thể tăng một lớp phòng vệ, nhưng role của Tomcat và IP allowlist vẫn cần được duy trì.
+Do not use hard-to-guess URL paths as a substitute for access control. A reverse proxy/WAF can add a layer of defense, but Tomcat roles and IP allowlists still need to be maintained.
 
-### 4.1. Giới hạn địa chỉ bằng RemoteCIDRValve
+### 4.1. Restricting Addresses with RemoteCIDRValve
 
-Đối với Context của Manager, tài liệu Tomcat minh họa:
+For the Manager Context, Tomcat documentation illustrates:
 
 ```xml
 <Context privileged="true">
@@ -167,43 +167,43 @@ Không dùng đường dẫn URL khó đoán để thay thế kiểm soát truy 
 </Context>
 ```
 
-Chèn `Valve` này vào **Context descriptor Manager đang được dùng thực tế** (có thể nằm trong `META-INF/context.xml` của ứng dụng hoặc `$CATALINA_BASE/conf/Catalina/localhost/manager.xml` tùy cách đóng gói). Không thay thế cả descriptor có sẵn nếu nó còn cấu hình chống CSRF/cookie/session hoặc thuộc tính cần thiết khác.
+Insert this `Valve` into **the Manager Context descriptor actually in use** (which may be in the application's `META-INF/context.xml` or `$CATALINA_BASE/conf/Catalina/localhost/manager.xml` depending on packaging). Do not replace an existing descriptor wholesale if it also contains CSRF protection, cookie/session settings, or other required attributes.
 
-Ví dụ chỉ cho phép loopback. Trong hạ tầng quản trị từ xa, hãy duy trì mạng riêng hoặc proxy tin cậy thay vì sửa allowlist thành `0.0.0.0/0`. Khi proxy đứng trước Tomcat, cần biết IP thực tế mà `RemoteCIDRValve` thấy là IP proxy hay IP client; nếu dùng `RemoteIpValve`/`X-Forwarded-For` thì chỉ tin header do proxy đã xác thực phát sinh. Đánh giá cấu hình thực tế trước khi nới allowlist.
+The example allows only loopback. In remote management infrastructure, maintain a private network or trusted proxy rather than changing the allowlist to `0.0.0.0/0`. When a proxy sits in front of Tomcat, you must know whether the IP seen by `RemoteCIDRValve` is the proxy IP or the client IP; if using `RemoteIpValve`/`X-Forwarded-For`, only trust headers generated by an authenticated proxy. Evaluate the actual configuration before widening the allowlist.
 
-### 4.2. HTTPS và HTTP BASIC
+### 4.2. HTTPS and HTTP BASIC
 
-Manager text API dùng BASIC authentication. BASIC truyền credential ở dạng có thể giải mã từ header; chỉ dựa vào Base64 không bảo vệ mật khẩu. Dùng **HTTPS với xác minh certificate** từ client tới endpoint quản trị và mã hóa/mạng tin cậy trên mọi hop chứa header credential.
+The Manager text API uses BASIC authentication. BASIC transmits credentials in a decodable form in the header; relying solely on Base64 does not protect passwords. Use **HTTPS with certificate verification** from the client to the management endpoint, and encryption/trusted networks on every hop carrying credential headers.
 
-Không dùng `curl -k`, tắt certificate verification hoặc truyền tên/mật khẩu trong URL ở production. Không log `Authorization` header, cookie quản trị, secret hoặc toàn bộ response JMX chứa thông tin nhạy cảm.
+Do not use `curl -k`, disable certificate verification, or pass usernames/passwords in URLs in production. Do not log `Authorization` headers, administrative cookies, secrets, or full JMX responses containing sensitive information.
 
-### 4.3. Cần xóa Manager khỏi production không?
+### 4.3. Should Manager Be Removed from Production?
 
-Nếu đội vận hành **không cần quản trị bằng Manager**, không triển khai web application Manager vào instance đó là cách giảm bề mặt tấn công. Nếu pipeline cần dùng Manager, chỉ cài trên Host/instance quản trị phù hợp và giới hạn quyền. Quyết định theo operational requirements, không phải dựa trên việc Tomcat có kèm ứng dụng Manager sẵn.
+If operations teams **do not need to manage via Manager**, not deploying the Manager web application on that instance reduces the attack surface. If the pipeline must use Manager, install it only on appropriate administrative Hosts/instances and restrict permissions. Base the decision on operational requirements, not on the fact that Tomcat ships with the Manager application bundled.
 
-## 5. Giao diện HTML: quản trị thủ công
+## 5. HTML Interface: Manual Administration
 
-Mở địa chỉ nội bộ đã được phép, ví dụ:
+Open an authorized internal address, for example:
 
 ```text
 https://admin.internal.example.test/manager/html
 ```
 
-Sau khi xác thực bằng tài khoản `manager-gui`, giao diện thường hiển thị các ứng dụng trong Host cùng trạng thái đang chạy, số session và các thao tác quản trị:
+After authenticating with a `manager-gui` account, the interface typically displays applications in the Host along with running status, session counts, and administrative actions:
 
-- Xem `Context path`, trạng thái chạy/dừng và session count.
-- Chọn `Start`, `Stop`, `Reload` cho ứng dụng phù hợp.
-- Deploy WAR từ máy quản trị hoặc từ nguồn đã được chuẩn bị theo chế độ mà Manager hỗ trợ.
-- Undeploy ứng dụng; có thể xóa artifact trong `appBase`.
-- Xem thông tin server/status và một số chức năng chẩn đoán.
+- View `Context path`, running/stopped state, and session count.
+- Select `Start`, `Stop`, `Reload` for the appropriate application.
+- Deploy a WAR from the admin machine or from a prepared source according to the modes Manager supports.
+- Undeploy an application; this may delete artifacts in `appBase`.
+- View server/status information and certain diagnostic functions.
 
-Trước khi bấm thao tác tác động trạng thái, xác nhận **Host**, **Context path**, **phiên bản ứng dụng** và môi trường (lab/staging/production). Một lần click nhầm `Undeploy` khác xa `Stop`: nó có thể xóa WAR và thư mục triển khai.
+Before clicking any state-changing operation, verify the **Host**, **Context path**, **application version**, and environment (lab/staging/production). One accidental click on `Undeploy` is very different from `Stop`: it can delete the WAR and deployment directory.
 
-Giao diện HTML có biện pháp CSRF chuyên dụng, nhưng không nên coi đây là quyền truy cập an toàn nếu tài khoản bị chia sẻ, máy trạm bị xâm nhập hoặc đường truyền không được bảo vệ.
+The HTML interface has dedicated CSRF protection, but it should not be considered safe access if accounts are shared, workstations are compromised, or the transport channel is unprotected.
 
-## 6. Text API: giao diện cho script và CI/CD
+## 6. Text API: Interface for Scripts and CI/CD
 
-Text API dùng các URL dưới `/manager/text`. Các thao tác thông thường trả nội dung văn bản bắt đầu bằng `OK -` khi thành công hoặc `FAIL -` khi lỗi:
+The Text API uses URLs under `/manager/text`. Standard operations return plain-text bodies starting with `OK -` on success or `FAIL -` on error:
 
 ```text
 OK - Listed applications for virtual host localhost
@@ -212,53 +212,53 @@ OK - Listed applications for virtual host localhost
 /:running:4:ROOT
 ```
 
-Hoặc:
+Or:
 
 ```text
 FAIL - Application already exists at path /catalog
 ```
 
-**Tự động hóa phải kiểm tra cả HTTP status và nội dung kết quả**, không chỉ đánh giá `curl` exit code bằng 0. Nhiều lỗi thuộc nghiệp vụ Manager được mô tả bằng dòng `FAIL -` trong phần body. Tránh parse output bằng giả định mọi phiên bản đều có cùng định dạng chi tiết; dựa trên prefix thành công/thất bại và kiểm thử bản Tomcat đích.
+**Automation must check both the HTTP status and the response body content**, rather than just checking that `curl`'s exit code is 0. Many Manager business-level errors are reported via a `FAIL -` line in the body. Avoid parsing output by assuming every version shares the exact same detail format; rely on the success/failure prefix and test against the target Tomcat version.
 
-### 6.1. Các tham số chung
+### 6.1. Common Parameters
 
-| Tham số | Ý nghĩa | Lưu ý |
+| Parameter | Meaning | Notes |
 |---|---|---|
-| `path` | Context path có dấu `/` ở đầu | ROOT application dùng `path=/` |
-| `version` | Phiên bản cho parallel deployment | Kết hợp `path` và `version` xác định duy nhất Context có version |
-| `war` | WAR hoặc thư mục triển khai trên filesystem của Tomcat, tùy biến thể deploy | Một đường dẫn `file:` là **đường dẫn trên server**, không phải client |
-| `config` | URL descriptor Context XML dùng cho một số kiểu deploy | Quyền mạnh; cần kiểm soát nguồn XML |
-| `update=true` | Thay thế ứng dụng đang có thông qua undeploy/deploy | Có thể gây downtime/mất session; không phải rollback tự động |
-| `tag` | Nhãn cho artifact được deploy qua chức năng có hỗ trợ tag | Phục vụ deploy lại từ bản WAR Manager đã lưu, phụ thuộc nơi lưu |
+| `path` | Context path with a leading `/` | The ROOT application uses `path=/` |
+| `version` | Version for parallel deployment | Combining `path` and `version` uniquely identifies a versioned Context |
+| `war` | WAR or deployment directory on Tomcat's filesystem, depending on the deploy variant | A `file:` path is a **path on the server**, not on the client |
+| `config` | Context XML descriptor URL used for certain deploy modes | Powerful privilege; the XML source must be controlled |
+| `update=true` | Replaces an existing application via undeploy/deploy | Can cause downtime/session loss; not an automatic rollback |
+| `tag` | Label for an artifact deployed via tag-supporting features | Used to redeploy from a WAR saved by Manager, depending on storage location |
 
-Không truyền Context path tự do từ input người dùng không tin cậy vào pipeline deploy. Validate allowlist path/Host/version; tránh để automation thao tác nhầm `/`, `/manager` hoặc ứng dụng khác.
+Do not pass arbitrary Context paths from untrusted user input into a deploy pipeline. Validate against an allowlist of path/Host/version; avoid letting automation accidentally operate on `/`, `/manager`, or another application.
 
-### 6.2. Cách xác thực từ dòng lệnh
+### 6.2. How to Authenticate from the Command Line
 
-Trong lab với cổng TLS hợp lệ:
+In a lab with a valid TLS port:
 
 ```bash
-# curl sẽ hỏi mật khẩu nếu chỉ truyền username và có terminal.
+# curl prompts for a password if only the username is passed in a terminal.
 curl --basic --user lab-deployer \
   "https://localhost:8443/manager/text/list"
 ```
 
-Trong CI/CD không tương tác, lấy secret từ vault/secret manager qua cơ chế runner đã hỗ trợ, hoặc dùng file `.netrc` tạm có permission phù hợp do pipeline tạo. **Không** đưa mật khẩu vào shell history, URL, source code, log build hoặc các biến được in ra bởi `set -x`.
+In non-interactive CI/CD, retrieve secrets from a vault/secret manager via a supported runner mechanism, or use a temporary `.netrc` file with appropriate permissions created by the pipeline. **Do not** put passwords into shell history, URLs, source code, build logs, or variables printed by `set -x`.
 
-Các ví dụ có thao tác thay đổi trạng thái trong bài này **chỉ để học hoặc chạy trong môi trường được phê duyệt**; chúng không được thực thi khi soạn bài.
+Examples with state-changing operations in this lesson are **for learning or running only in approved environments**; they were not executed while authoring this lesson.
 
-## 7. Những lệnh đọc thông tin trước khi triển khai
+## 7. Read-Only Information Commands Before Deployment
 
-Điều kiện đầu tiên của một release là biết đích deploy hiện ở trạng thái nào.
+The first prerequisite of a release is knowing the current state of the deployment target.
 
-### 7.1. Liệt kê Context
+### 7.1. Listing Contexts
 
 ```bash
 curl --basic --user lab-deployer \
   "https://localhost:8443/manager/text/list"
 ```
 
-Ví dụ response:
+Example response:
 
 ```text
 OK - Listed applications for virtual host localhost
@@ -268,244 +268,244 @@ OK - Listed applications for virtual host localhost
 /:running:0:ROOT
 ```
 
-Mỗi dòng gồm Context path, trạng thái `running`/`stopped`, số active sessions và tên hiển thị của ứng dụng; định dạng/version cụ thể có thể thay đổi ở parallel deployment.
+Each line contains the Context path, `running`/`stopped` state, active session count, and application display name; exact formatting/version details may vary with parallel deployment.
 
-### 7.2. Server info và status
+### 7.2. Server Info and Status
 
 ```bash
-# Text API: version Tomcat, JVM và hệ điều hành.
+# Text API: Tomcat, JVM, and operating system versions.
 curl --basic --user lab-deployer \
   "https://localhost:8443/manager/text/serverinfo"
 
-# Status endpoint: thông tin server, connector, memory và thread.
-# Tài khoản chỉ có manager-status có thể dùng chức năng này.
+# Status endpoint: server, connector, memory, and thread information.
+# An account with only manager-status can use this feature.
 curl --basic --user lab-observer \
   "https://localhost:8443/manager/status?JSON=true"
 ```
 
-`/manager/status` còn có dạng HTML, XML hoặc JSON tùy tham số/phiên bản. Endpoint hiển thị dữ liệu vận hành có thể nhạy cảm; chỉ cung cấp cho mạng/công cụ giám sát đã được cấp quyền. Không mở status công khai chỉ vì nó không trực tiếp deploy WAR.
+`/manager/status` is also available in HTML, XML, or JSON depending on parameters/version. The endpoint exposes operational data that may be sensitive; provide it only to authorized monitoring networks/tools. Do not open status publicly just because it does not directly deploy a WAR.
 
-### 7.3. Liệt kê Global JNDI Resources
+### 7.3. Listing Global JNDI Resources
 
 ```text
 /manager/text/resources
 /manager/text/resources?type=javax.sql.DataSource
 ```
 
-Lệnh liệt kê resource JNDI cấp global phù hợp với kiểu được yêu cầu. Nó hữu ích khi kiểm tra DataSource/Realm nhưng **không** thay thế kiểm tra datasource được ứng dụng nhìn thấy qua `ResourceLink`. Cũng không nên hiển thị danh sách resource nội bộ cho mọi account giám sát.
+This command lists global-level JNDI resources matching the requested type. It is useful when checking DataSources/Realms, but **does not** replace checking datasources visible to an application via `ResourceLink`. Nor should internal resource lists be exposed to every monitoring account.
 
-## 8. Deploy WAR từ máy quản trị bằng HTTP PUT
+## 8. Deploying a WAR from an Admin Machine via HTTP PUT
 
-Đây là tính năng quan trọng nhất của Manager text API. Client gửi bytes của WAR qua **HTTP PUT**, Manager cài artifact vào `appBase` của Host và khởi động Context.
+This is the most important feature of the Manager text API. The client sends the WAR bytes via **HTTP PUT**, and Manager installs the artifact into the Host's `appBase` and starts the Context.
 
-Ví dụ với WAR đã được build và kiểm tra:
+Example with a built and verified WAR:
 
 ```bash
-# CHỈ LAB/STAGING. Không chạy nếu context /catalog đã có
-# và chưa có phương án xử lý hiện trạng.
+# LAB/STAGING ONLY. Do not run if context /catalog already exists
+# without a plan for handling the existing state.
 curl --basic --user lab-deployer \
   --upload-file ./catalog.war \
   "https://localhost:8443/manager/text/deploy?path=/catalog"
 ```
 
-`curl --upload-file` mặc định dùng HTTP PUT. Nếu deploy thành công, body thường có dạng:
+`curl --upload-file` uses HTTP PUT by default. If the deploy succeeds, the body usually looks like:
 
 ```text
 OK - Deployed application at context path /catalog
 ```
 
-Nếu `/catalog` đã tồn tại, deploy không có `update=true` thường trả `FAIL`. Không tự động undeploy ứng dụng cũ ngay lập tức để vượt lỗi. Trước khi thay thế bản đang chạy, phải quyết định cách giữ session, chuẩn bị rollback, theo dõi request và thời gian downtime chấp nhận được.
+If `/catalog` already exists, deploying without `update=true` typically returns `FAIL`. Do not immediately auto-undeploy the old application just to bypass the error. Before replacing a running release, you must decide how to preserve sessions, prepare rollback, monitor requests, and account for acceptable downtime.
 
-### 8.1. Phân biệt local path và remote upload
+### 8.1. Distinguishing Local Path vs. Remote Upload
 
-| Cách | Request | WAR nằm ở đâu? |
+| Method | Request | Where Is the WAR Located? |
 |---|---|---|
-| Remote upload | HTTP `PUT /manager/text/deploy?path=/catalog` với WAR bytes | Trên **máy chạy curl** rồi tải lên Tomcat |
-| Server-local deploy | HTTP `GET /manager/text/deploy?war=file:/.../catalog.war` | Trên **filesystem của máy chạy Tomcat** |
-| Deploy theo Context XML | HTTP GET với `config=file:/.../context.xml` | Descriptor nằm trên máy Tomcat |
-| Deploy từ `appBase` | HTTP GET với `war` tương đối hoặc tên WAR được hỗ trợ | Artifact đã ở Host appBase |
+| Remote upload | HTTP `PUT /manager/text/deploy?path=/catalog` with WAR bytes | On **the machine running curl**, then uploaded to Tomcat |
+| Server-local deploy | HTTP `GET /manager/text/deploy?war=file:/.../catalog.war` | On **the filesystem of the machine running Tomcat** |
+| Context XML deploy | HTTP GET with `config=file:/.../context.xml` | Descriptor resides on the Tomcat machine |
+| Deploy from `appBase` | HTTP GET with relative `war` or supported WAR name | Artifact is already in the Host's appBase |
 
-Các biến thể GET trên có thể **thay đổi cấu hình/triển khai**, không phải truy vấn chỉ đọc. Đặc biệt, cho phép deploy từ file URL bên ngoài `appBase` có thể tăng quyền truy cập filesystem của tài khoản Tomcat. Thuộc tính Host `deployXML` và cấu hình nguồn triển khai cần được đánh giá bảo mật.
+The GET variants above can **modify configuration/deployments**, not act as read-only queries. In particular, allowing deployment from a file URL outside `appBase` can expand filesystem access for the Tomcat account. The Host `deployXML` attribute and deployment source configuration require security review.
 
-### 8.2. Những việc cần kiểm tra trước PUT
+### 8.2. Pre-PUT Checklist
 
-1. WAR có checksum/nguồn build được xác minh, không lấy artifact không rõ nguồn.
-2. WAR phù hợp Tomcat/JDK: Tomcat 9 dùng `javax.servlet`, Tomcat 10+ dùng `jakarta.servlet`.
-3. Context path đúng và chưa có bản đang chạy ngoài dự tính.
-4. Các dependency trong `WEB-INF/lib`/`WEB-INF/classes` và `WEB-INF/web.xml` đúng chuẩn.
-5. Secret, JNDI, database schema và environment configuration đã sẵn sàng.
-6. Có bản artifact cũ, release tag, change record và quy trình rollback.
-7. CI runner có quyền `manager-script` nhưng không có `manager-jmx` hoặc `manager-gui`.
+1. The WAR has a verified checksum/build source; never use artifacts of unknown origin.
+2. The WAR matches the Tomcat/JDK target: Tomcat 9 uses `javax.servlet`, Tomcat 10+ uses `jakarta.servlet`.
+3. The Context path is correct and no unexpected running deployment exists.
+4. Dependencies in `WEB-INF/lib`/`WEB-INF/classes` and `WEB-INF/web.xml` are properly packaged.
+5. Secrets, JNDI, database schemas, and environment configurations are ready.
+6. The previous artifact, release tag, change record, and rollback procedure are in place.
+7. The CI runner has `manager-script` permission, without `manager-jmx` or `manager-gui`.
 
-## 9. Thay thế ứng dụng với update=true
+## 9. Replacing an Application with `update=true`
 
-`update=true` cho phép deploy mới thay thế Context đang tồn tại:
+`update=true` allows a new deploy to replace an existing Context:
 
 ```bash
-# CÓ THỂ GÂY DOWNTIME VÀ LÀM MẤT SESSION.
-# Chỉ chạy khi đã được phê duyệt trong môi trường đúng.
+# MAY CAUSE DOWNTIME AND SESSION LOSS.
+# Run only when approved in the correct environment.
 curl --basic --user lab-deployer \
   --upload-file ./catalog-v2.war \
   "https://localhost:8443/manager/text/deploy?path=/catalog&update=true"
 ```
 
-Theo Manager How-To, khi chọn `update=true`, ứng dụng cũ có thể được **undeploy trước** khi cài bản mới. Vì vậy:
+According to the Manager How-To, when `update=true` is selected, the old application may be **undeployed before** installing the new version. Therefore:
 
-- Không coi đây là rolling update không gián đoạn.
-- Session trong RAM của phiên cũ có thể mất; còn persistent/distributed session phải được kiểm thử về serialization và compatibility.
-- Artifact cũ có thể bị xóa khỏi `appBase`; bản dự phòng phải nằm ngoài đường dẫn bị thao tác.
-- Nếu deploy mới thất bại, bạn có thể phải chủ động triển khai lại bản trước.
-- Không đặt file uploads hoặc dữ liệu lâu dài của người dùng trong thư mục sẽ bị undeploy.
+- Do not treat this as a non-disruptive rolling update.
+- In-memory sessions of the old version may be lost; persistent/distributed sessions must be tested for serialization and compatibility.
+- The old artifact may be deleted from `appBase`; backups must reside outside paths manipulated by Manager.
+- If the new deploy fails, you may have to actively redeploy the previous version.
+- Do not store uploaded files or long-lived user data inside a directory that will be undeployed.
 
-Với hệ thống yêu cầu liên tục, ưu tiên release có canary/blue-green, load balancer và nhiều instance, hoặc cân nhắc parallel deployment của Tomcat trong phạm vi nó thực sự hỗ trợ.
+For systems requiring continuity, prefer canary/blue-green releases, a load balancer with multiple instances, or consider Tomcat's parallel deployment within the limits it actually supports.
 
-## 10. Parallel deployment: nhiều phiên bản cùng Context path
+## 10. Parallel Deployment: Multiple Versions on the Same Context Path
 
-Tomcat hỗ trợ **parallel deployment**: nhiều phiên bản của cùng Context path được triển khai song song. Quy ước tên WAR gồm hai dấu thăng `##`:
+Tomcat supports **parallel deployment**: multiple versions of the same Context path deployed side by side. The WAR naming convention uses two hash marks `##`:
 
 ```text
 catalog##20261128-01.war
 catalog##20261128-02.war
 ```
 
-Ví dụ text API:
+Text API example:
 
 ```bash
-# Deploy một phiên bản cụ thể của /catalog
+# Deploy a specific version of /catalog
 curl --basic --user lab-deployer \
   --upload-file ./catalog-v2.war \
   "https://localhost:8443/manager/text/deploy?path=/catalog&version=20261128-02"
 ```
 
-Khi `path=/catalog` và `version=20261128-02`, tên Context kết hợp tương ứng là `catalog##20261128-02` theo quy tắc đặt tên của Tomcat. Ở triển khai theo hướng chuẩn, request mới có thể được chọn vào bản mới hơn, trong khi request còn mang session ID của bản cũ có thể tiếp tục ở version cũ cho đến khi session đó kết thúc.
+With `path=/catalog` and `version=20261128-02`, the resulting Context name is `catalog##20261128-02` under Tomcat's naming rules. Under standard deployment behavior, new requests can be routed to the newer version, while requests still carrying a session ID from the older version can continue on the older version until that session ends.
 
-**Đây không phải giải pháp tự động bảo đảm zero-downtime**:
+**This is not an automatic zero-downtime guarantee**:
 
-- Server phải có đủ bộ nhớ/CPU để chạy song song nhiều classloader và session manager.
-- Hai phiên bản có thể tương tác cùng DB; migration schema phải tương thích trước/sau.
-- Không đảm bảo mọi request đang chờ/connection đều được chuyển tiếp liền mạch.
-- Phải quan sát số session ở từng version và chỉ gỡ bản cũ sau khi có quyết định drain/expire.
-- Cần quy ước rollback: chuyển traffic/phiên mới, kiểm thử lại rồi dọn phiên bản không còn cần.
+- The server must have enough memory/CPU to run multiple classloaders and session managers concurrently.
+- Both versions may interact with the same DB; schema migrations must be forward/backward compatible.
+- Not all pending requests/connections are guaranteed to transition seamlessly.
+- You must observe session counts per version and only remove the old version after a drain/expiration decision.
+- A rollback convention is needed: shift new traffic/sessions, re-test, then clean up unneeded versions.
 
-Khi dùng parallel deployment, nhiều thao tác Manager cần cả `path` **và** `version` để chọn đúng version; chỉ truyền path có thể mơ hồ hoặc tác động sai bản. Luôn xác nhận kết quả `/manager/text/list` trước khi stop/undeploy.
+When using parallel deployment, many Manager operations require both `path` **and** `version` to select the exact version; passing only the path can be ambiguous or affect the wrong version. Always confirm `/manager/text/list` output before stopping or undeploying.
 
-## 11. So sánh reload, start, stop và undeploy
+## 11. Comparing `reload`, `start`, `stop`, and `undeploy`
 
-Đây là phần quan trọng nhất để tránh xóa nhầm artifact.
+This is the most critical section for avoiding accidental artifact deletion.
 
-| Thao tác | Đường dẫn text API | Hệ quả | Mức rủi ro |
+| Operation | Text API Path | Consequence | Risk Level |
 |---|---|---|---|
-| `list` | `/list` | Đọc trạng thái các Context | Thấp, nhưng có thể lộ metadata |
-| `reload` | `/reload?path=/catalog` | Dừng và khởi tạo lại webapp/Context để đọc class/config phù hợp | Trung bình–cao; có gián đoạn |
-| `stop` | `/stop?path=/catalog` | Dừng Context, **giữ artifact đã deploy** | Cao; người dùng nhận lỗi 404 khi app dừng |
-| `start` | `/start?path=/catalog` | Chạy lại Context đã dừng | Trung bình; startup có thể thất bại |
-| `undeploy` | `/undeploy?path=/catalog` | Gỡ Context **và có thể xóa WAR, directory, Context XML** trong appBase/xmlBase | **Rất cao, phá hủy artifact** |
-| `deploy update` | `/deploy?path=/catalog&update=true` | Gỡ bản cũ rồi cài bản mới theo quy tắc Manager | Rất cao nếu không có rollback |
+| `list` | `/list` | Reads Context states | Low, though it can expose metadata |
+| `reload` | `/reload?path=/catalog` | Stops and reinitializes the webapp/Context to pick up eligible class/config changes | Medium–high; causes disruption |
+| `stop` | `/stop?path=/catalog` | Stops the Context, **keeping deployed artifacts** | High; users receive 404 while app is stopped |
+| `start` | `/start?path=/catalog` | Starts a stopped Context again | Medium; startup may fail |
+| `undeploy` | `/undeploy?path=/catalog` | Removes the Context **and may delete the WAR, directory, and Context XML** in appBase/xmlBase | **Very high; destroys artifacts** |
+| `deploy update` | `/deploy?path=/catalog&update=true` | Removes the old version then installs the new one per Manager rules | Very high without rollback |
 
-### 11.1. Reload là gì?
+### 11.1. What Is `reload`?
 
 ```bash
-# LAB: yêu cầu Context /catalog reload.
+# LAB: request Context /catalog reload.
 curl --basic --user lab-deployer \
   "https://localhost:8443/manager/text/reload?path=/catalog"
 ```
 
-`reload` thường hữu ích khi ứng dụng đã deploy ở dạng **thư mục giải nén** và bạn thay file trong `WEB-INF/classes` hoặc `WEB-INF/lib`. Tomcat sẽ stop/start vòng đời webapp, tạo classloader mới phù hợp và chạy lại các callback lifecycle. Thread/pool do app tạo phải dọn đúng trong `contextDestroyed` và hook tương đương.
+`reload` is mainly useful when the application is deployed as an **unpacked directory** and you replace files in `WEB-INF/classes` or `WEB-INF/lib`. Tomcat stops and starts the webapp lifecycle, creates a new appropriate classloader, and re-runs lifecycle callbacks. Threads/pools created by the app must be properly cleaned up in `contextDestroyed` and equivalent hooks.
 
-**Cảnh báo:** Manager How-To nói rằng reload để lấy thay đổi class/`web.xml` **không được hỗ trợ khi webapp được deploy trực tiếp từ WAR mà không giải nén**. Trong trường hợp đó cần deploy lại WAR hoặc dùng `update` thích hợp. Reload cũng không tự đọc lại `server.xml` hay làm mới class đã nạp bởi Common loader của Tomcat.
+**Warning:** The Manager How-To states that reloading to pick up class/`web.xml` changes **is not supported when the webapp is deployed directly from an unpacked-disabled WAR**. In that case you must redeploy the WAR or use an appropriate `update`. Reload also does not re-read `server.xml` or refresh classes loaded by Tomcat's Common loader.
 
-### 11.2. Stop/start có làm mất session không?
+### 11.2. Does `stop`/`start` Lose Sessions?
 
-`stop` khiến ứng dụng không còn nhận request; Manager How-To mô tả client có thể nhận **404** khi Context đang stopped. Khi start lại, session có được phục hồi không còn tùy `StandardManager`/`PersistentManager`, cấu hình persistence, khả năng serialize và vòng đời thực tế. Không mặc định stop/start bảo toàn session.
+`stop` prevents the application from receiving requests; the Manager How-To notes that clients may receive **404** while the Context is stopped. When started again, whether sessions are restored depends on `StandardManager`/`PersistentManager`, persistence configuration, serializability, and the actual lifecycle. Do not assume `stop`/`start` preserves sessions by default.
 
-Ví dụ:
+Example:
 
 ```bash
-# Chỉ thực hiện trong khung bảo trì đã duyệt.
+# Run only during an approved maintenance window.
 curl --basic --user lab-deployer \
   "https://localhost:8443/manager/text/stop?path=/catalog"
 
-# Sau khi kiểm tra điều kiện phục vụ trở lại.
+# After verifying conditions to serve traffic again.
 curl --basic --user lab-deployer \
   "https://localhost:8443/manager/text/start?path=/catalog"
 ```
 
-### 11.3. Undeploy nguy hiểm hơn stop
+### 11.3. `undeploy` Is More Dangerous Than `stop`
 
 ```bash
-# DESTRUCTIVE: minh họa, KHÔNG tự chạy trên máy thật.
+# DESTRUCTIVE: illustrative only, DO NOT run blindly on a real machine.
 curl --basic --user lab-deployer \
   "https://localhost:8443/manager/text/undeploy?path=/catalog"
 ```
 
-Theo tài liệu Tomcat, `undeploy` có thể xóa các artifact nằm trong Host `appBase`, gồm WAR, thư mục giải nén và descriptor XML tương ứng trong `xmlBase`. Nếu thư mục webapp chứa dữ liệu được viết trực tiếp bởi ứng dụng, dữ liệu đó có thể mất. **Không** dùng `undeploy` chỉ để ngăn truy cập tạm thời; dùng `stop` nếu mục tiêu chỉ là cho ứng dụng ngừng phục vụ.
+Per Tomcat documentation, `undeploy` can delete artifacts located in the Host's `appBase`, including the WAR, the unpacked directory, and the corresponding XML descriptor in `xmlBase`. If the webapp directory contains data written directly by the application, that data can be lost. **Do not** use `undeploy` merely to block access temporarily; use `stop` if the goal is simply to take the application offline.
 
-Với Context lấy `docBase` bên ngoài `appBase`, quy tắc xóa có khác; vẫn phải xác định deployment model cụ thể trước khi thực hiện. Hãy giữ backup không nằm trong vùng Manager có thể xóa.
+For Contexts with a `docBase` outside `appBase`, deletion rules differ; you must still verify the specific deployment model before proceeding. Keep backups outside areas Manager can delete.
 
-## 12. Quản lý phiên làm việc qua Manager
+## 12. Managing Sessions via Manager
 
-Manager có thể xem số session và thống kê timeout của một ứng dụng:
+Manager can display session counts and timeout statistics for an application:
 
 ```bash
 curl --basic --user lab-deployer \
   "https://localhost:8443/manager/text/sessions?path=/catalog"
 ```
 
-Nội dung thường báo default session inactive interval và phân bố session theo khoảng idle. Điều này giúp quyết định thời điểm dọn version cũ trong parallel deployment hoặc đánh giá ảnh hưởng khi stop/reload.
+The output typically reports the default session inactive interval and session distribution across idle intervals. This helps decide when to clean up an old version in parallel deployment or assess the impact of `stop`/`reload`.
 
-### 12.1. Expire session theo thời gian idle
+### 12.1. Expiring Sessions by Idle Time
 
 ```text
 /manager/text/expire?path=/catalog&idle=30
 ```
 
-Tham số `idle=30` nghĩa là expire những session không hoạt động lâu hơn 30 phút theo semantics Manager. **`idle=0` có thể expire tất cả session** của Context, khiến người dùng bị logout hoặc mất state. Đây là thao tác thay đổi trạng thái cần được phê duyệt.
+The `idle=30` parameter means expiring sessions inactive for longer than 30 minutes per Manager semantics. **`idle=0` can expire all sessions** of the Context, logging users out or causing state loss. This is a state-changing operation requiring approval.
 
-Theo Manager How-To, `/sessions` và `/expire` dùng chung chức năng thống kê/expire; khác biệt quan trọng là **sự hiện diện của tham số `idle`**. Đừng thêm `idle=0` chỉ để xem thống kê. Việc expire không thay thế việc logout/token revocation của hệ thống identity khác.
+According to the Manager How-To, `/sessions` and `/expire` share the statistics/expiration function; the key difference is **the presence of the `idle` parameter**. Do not add `idle=0` just to view statistics. Expiring sessions does not replace logout/token revocation in external identity systems.
 
-### 12.2. Không đồng nhất session với người dùng online
+### 12.2. Do Not Equate Sessions with Online Users
 
-Một người có thể có nhiều phiên trên nhiều thiết bị, một phiên có thể chưa xác thực, và cluster có thể tạo bản sao. Số active sessions là tín hiệu vận hành chứ không phải con số người dùng đang online chính xác.
+One user can have multiple sessions across multiple devices, a session may be unauthenticated, and clusters may replicate sessions. Active session count is an operational signal, not an exact count of online users.
 
-## 13. Chẩn đoán bổ sung từ text API
+## 13. Additional Diagnostics from the Text API
 
-Manager cung cấp một số endpoint chẩn đoán hữu ích:
+Manager provides several useful diagnostic endpoints:
 
-| Endpoint | Mục đích | Cảnh báo |
+| Endpoint | Purpose | Warning |
 |---|---|---|
-| `/manager/text/serverinfo` | Version Tomcat/OS/JVM | Metadata hệ thống nhạy cảm |
-| `/manager/text/resources` | Global JNDI resources | Không lộ thông tin cấu hình cho user thường |
-| `/manager/text/threaddump` | Lấy thread dump | Output lớn, chứa tên class/stack nội bộ |
-| `/manager/text/vminfo` | Thông tin VM | Có thể lộ environment/properties |
-| `/manager/text/sslConnectorCiphers` | Cipher TLS cấu hình | Đối chiếu version và cipher policy |
-| `/manager/text/sslConnectorCerts` | Certificate chain đang cấu hình | Hữu ích khi chuẩn bị rotate cert |
-| `/manager/text/sslConnectorTrustedCerts` | Certificate dùng cho trust | Kiểm tra mTLS/trust chain |
-| `/manager/text/sslReload` | Reload file TLS certificate/key | **Thay đổi trạng thái**, không parse lại `server.xml` |
-| `/manager/text/findleaks` | Tìm dấu hiệu webapp classloader leak | **Kích hoạt full GC**, có thể ảnh hưởng latency |
+| `/manager/text/serverinfo` | Tomcat/OS/JVM versions | Sensitive system metadata |
+| `/manager/text/resources` | Global JNDI resources | Do not expose configuration details to regular users |
+| `/manager/text/threaddump` | Captures a thread dump | Large output containing internal class names/stacks |
+| `/manager/text/vminfo` | VM information | Can expose environment/properties |
+| `/manager/text/sslConnectorCiphers` | Configured TLS ciphers | Verify against version and cipher policy |
+| `/manager/text/sslConnectorCerts` | Configured certificate chains | Useful when preparing certificate rotation |
+| `/manager/text/sslConnectorTrustedCerts` | Certificates used for trust | Check mTLS/trust chains |
+| `/manager/text/sslReload` | Reloads TLS certificate/key files | **Changes state**; does not re-parse `server.xml` |
+| `/manager/text/findleaks` | Looks for webapp classloader leak signs | **Triggers full GC**; can impact latency |
 
-Không để CI gọi `findleaks` theo lịch mặc định trong production; full GC có thể gây ngưng phục vụ tùy heap/JVM. Kết quả chỉ là dấu hiệu, cần xác minh bằng profiler/heap analysis và GC roots. Lệnh `sslReload` chỉ reload các TLS configuration files phù hợp sau khi chứng chỉ đã được cập nhật; không làm Tomcat đọc lại mọi thuộc tính trong `server.xml`.
+Do not let CI call `findleaks` on a default schedule in production; a full GC can stall service depending on heap/JVM. Results are only indicators and must be verified with a profiler/heap analysis and GC roots. `sslReload` only reloads eligible TLS configuration files after certificates have been updated; it does not make Tomcat re-read all attributes in `server.xml`.
 
-### 13.1. Save configuration cũng là thao tác nhạy cảm
+### 13.1. Saving Configuration Is Also a Sensitive Operation
 
-`/manager/text/save` có thể yêu cầu ghi lại cấu hình server hoặc Context nếu StoreConfig MBean/`StoreConfigLifecycleListener` đã được thiết lập. Nó **có thể sửa file cấu hình** và tạo backup theo cách Tomcat hỗ trợ. Không coi đây là nút “lưu tiến độ” vô hại. Trong hệ thống quản lý cấu hình bằng Git/IaC, hãy ưu tiên sửa nguồn chính thức, review rồi triển khai lại, tránh thay đổi cấu hình ngoài quy trình.
+`/manager/text/save` can request writing out server or Context configuration if the StoreConfig MBean/`StoreConfigLifecycleListener` is configured. It **can modify configuration files** and create backups as supported by Tomcat. Do not treat this as a harmless "save progress" button. In Git/IaC-managed configurations, prefer editing the official source, reviewing, and redeploying rather than mutating configuration out-of-band.
 
-## 14. JMX Proxy: quyền truy cập rất mạnh
+## 14. JMX Proxy: Very Powerful Access
 
-`/manager/jmxproxy` cung cấp giao diện HTTP tới MBean/JMX. Nó có thể đọc trạng thái, gọi operation và sửa thuộc tính nội bộ nếu MBean cho phép. Tài liệu Tomcat mô tả quyền này tương đương mức quản trị rất cao.
+`/manager/jmxproxy` provides an HTTP interface to MBeans/JMX. It can read state, invoke operations, and modify internal attributes if the MBean permits. Tomcat documentation describes this privilege as equivalent to very high administrative access.
 
-Không cấp `manager-jmx` cho account triển khai thông thường. Nếu cần monitoring qua JMX, cân nhắc phương án **read-only hoặc export metric có phạm vi rõ ràng**, bảo vệ network và secret, thay vì mở JMX proxy rộng rãi. Một MBean có thể thay đổi cấu hình, kích hoạt GC hoặc thao tác nội bộ ngoài phạm vi một Context.
+Do not grant `manager-jmx` to regular deployment accounts. If monitoring via JMX is needed, consider a **read-only or scoped metric exporter**, protected by network and secrets, rather than broadly opening JMX proxy. An MBean can alter configuration, trigger GC, or perform internal operations beyond the scope of a single Context.
 
-Đặc biệt, Manager JMX proxy là **HTTP endpoint của webapp**, không phải cổng remote JMX/RMI của JVM. Mở JMX/RMI riêng là một chủ đề bảo mật khác, cần TLS/auth/firewall riêng.
+In particular, Manager JMX proxy is a **webapp HTTP endpoint**, not the JVM's remote JMX/RMI port. Opening JMX/RMI separately is a distinct security topic requiring its own TLS/auth/firewall controls.
 
-## 15. Quy trình CI/CD sử dụng Manager text API an toàn
+## 15. Secure CI/CD Workflow Using the Manager Text API
 
-Một pipeline tốt không dừng ở việc nhận chữ `OK` từ deploy. Cần kiểm tra artifact, trạng thái Context và hành vi ứng dụng trước khi thông báo release thành công.
+A good pipeline does not stop at receiving `OK` from deploy. It must verify the artifact, Context state, and application behavior before declaring a release successful.
 
 ```text
 Source -> Build -> Tests -> Security/SBOM -> WAR checksum
                                         |
                                         v
-                               Approval/Change record
+                              Approval/Change record
                                         |
                                         v
                            CI runner (private network)
@@ -524,9 +524,9 @@ Source -> Build -> Tests -> Security/SBOM -> WAR checksum
                           Promote          Rollback plan
 ```
 
-### 15.1. Kiểm tra body và exit code
+### 15.1. Checking Body and Exit Code
 
-Ví dụ script Bash **minh họa** dùng file netrc bảo vệ bởi CI runner. File credentials phải được tạo từ secret manager, không commit:
+Illustrative Bash script using a netrc file protected by the CI runner. Credential files must be generated from a secret manager, never committed:
 
 ```bash
 #!/usr/bin/env bash
@@ -534,9 +534,9 @@ set -euo pipefail
 
 manager_url="https://admin.internal.example.test/manager/text"
 war="./catalog.war"
-netrc="/secure/ci/manager.netrc" # Ví dụ file chỉ runner được đọc.
+netrc="/secure/ci/manager.netrc" # Example file readable only by the runner.
 
-# Chỉ deploy khi Context /catalog chưa tồn tại; không dùng update ở đây.
+# Deploy only when Context /catalog does not yet exist; do not use update here.
 response="$(
   curl --silent --show-error --fail-with-body \
     --netrc-file "$netrc" \
@@ -552,135 +552,135 @@ case "$response" in
     ;;
 esac
 
-# Cần bước health/smoke test riêng trước khi công bố release PASS.
+# Separate health/smoke tests are required before declaring the release PASS.
 ```
 
-`--fail-with-body` yêu cầu phiên bản curl hỗ trợ tùy chọn này; nó giúp nhận biết HTTP error status nhưng không thay thế kiểm tra body `OK -`. Nếu có lỗi trong `$(...)` dưới `set -e`, shell cần dừng pipeline; pipeline thật còn phải xử lý secrets, retry idempotency và báo cáo lỗi theo chuẩn tổ chức.
+`--fail-with-body` requires a curl version that supports this option; it helps detect HTTP error statuses but does not replace checking the `OK -` body. If an error occurs inside `$(...)` under `set -e`, the shell should stop the pipeline; a real pipeline must also handle secrets, idempotent retries, and error reporting per organizational standards.
 
-Trước khi đưa script vào CI, thử trên staging và tránh log toàn bộ body nếu có thể chứa metadata nhạy cảm. Script trên không phải một giải pháp release đầy đủ: không có health probe, no-op detection, artifact promotion hoặc rollback thực thi.
+Before putting the script into CI, test it on staging and avoid logging the full body if it might contain sensitive metadata. The script above is not a complete release solution: it lacks health probes, no-op detection, artifact promotion, or executable rollback.
 
-### 15.2. Không retry deploy mù quáng
+### 15.2. Do Not Retry Deployments Blindly
 
-Nếu client timeout trong lúc PUT, phía Tomcat có thể đã cài xong WAR. Retry cùng `path` có thể nhận `FAIL` vì ứng dụng đã tồn tại. Trước khi retry:
+If the client times out during PUT, Tomcat may have already finished installing the WAR. Retrying with the same `path` may return `FAIL` because the application already exists. Before retrying:
 
-1. Gọi `/manager/text/list`, xác định Context/path/version hiện có.
-2. Kiểm tra log deploy và checksum/tên artifact phát hành.
-3. Chạy smoke test xem bản nào đang phục vụ.
-4. Chỉ deploy lại khi biết trạng thái đích rõ ràng.
+1. Call `/manager/text/list` to determine existing Contexts/paths/versions.
+2. Check deploy logs and the released artifact checksum/name.
+3. Run a smoke test to see which version is currently serving.
+4. Only redeploy once the target state is clearly known.
 
-Không tự thêm `update=true` vào retry vô điều kiện. Điều đó có thể phá hủy ứng dụng đang hoạt động tốt do một timeout phía client.
+Do not unconditionally add `update=true` to retries. That could disrupt a healthy running application due to a client-side timeout.
 
-## 16. Rollback và dọn dẹp sau release
+## 16. Rollback and Post-Release Cleanup
 
-Rollback phải dựa trên artifact đã được lưu trong kho immutable, không dựa vào việc WAR cũ có thể còn trong `webapps`. Một chiến lược:
+Rollback must rely on artifacts stored in an immutable repository, not on whether the old WAR happens to remain in `webapps`. One strategy:
 
-1. Gắn version/checksum cho mỗi WAR và ghi lịch sử release.
-2. Lưu artifact cũ trong artifact repository nằm ngoài `appBase`.
-3. Trước release, kiểm tra database migration có tương thích rollback không.
-4. Nếu dùng parallel deployment, giữ bản cũ đến khi bản mới đạt health metrics và session draining phù hợp.
-5. Nếu dùng update-in-place, chuẩn bị quy trình redeploy bản cũ đã kiểm thử và dự báo downtime.
-6. Khi rollback, xác minh session, DB schema, security policy và classloader không giữ thread/resource leak.
-7. Chỉ sau khi hoàn tất xác minh mới dọn WAR cũ và cập nhật change record.
+1. Tag each WAR with a version/checksum and record release history.
+2. Store old artifacts in an artifact repository outside `appBase`.
+3. Before release, verify whether database migrations are rollback-compatible.
+4. If using parallel deployment, keep the old version until the new version meets health metrics and appropriate session draining.
+5. If using update-in-place, prepare a tested procedure to redeploy the old version and estimate downtime.
+6. On rollback, verify that sessions, DB schema, security policies, and classloaders do not retain thread/resource leaks.
+7. Only after verification is complete should you clean up old WARs and update the change record.
 
-Không dùng `/undeploy` làm thao tác “dọn cache”. Gỡ sai Context có thể xóa đúng WAR đang phục vụ hoặc ảnh hưởng toàn bộ user trong Context đó.
+Do not use `/undeploy` as a "clear cache" action. Removing the wrong Context can delete the live serving WAR or affect all users in that Context.
 
-## 17. Phân biệt Manager với những cách triển khai khác
+## 17. Distinguishing Manager from Other Deployment Methods
 
-| Cách triển khai | Khi nào phù hợp | Giới hạn/cảnh báo |
+| Deployment Method | When Appropriate | Limitations/Warnings |
 |---|---|---|
-| Tomcat Manager HTML | Quản trị thủ công, lab, thao tác có phê duyệt | Phụ thuộc tài khoản/browser, cần bảo vệ endpoint |
-| Manager text API | CI/CD đơn giản, server có Manager được kiểm soát | Endpoint có quyền deploy, phải kiểm soát secret và network |
-| Copy WAR vào Host `appBase` | Quy trình cấu hình/automation có filesystem access | `autoDeploy`/`deployOnStartup` và quy tắc tên Context ảnh hưởng thời điểm deploy |
-| Context descriptor/XML | Triển khai với `docBase`/Resource/Context config được quản lý | Không nên để user không tin cậy tự chỉ định XML/file path |
-| Blue-green nhiều Tomcat instances | Hệ thống cần hạn chế downtime/rủi ro | Cần load balancer, rollout, kiểm tra DB/schema |
-| Embedded Tomcat trong ứng dụng | Ứng dụng đóng gói chạy như process riêng | Thường **không** có Manager webapp mặc định; deploy qua release của process |
+| Tomcat Manager HTML | Manual administration, labs, approved operations | Depends on account/browser; endpoint must be protected |
+| Manager text API | Simple CI/CD, servers with controlled Manager | Endpoint has deploy rights; secrets and network must be controlled |
+| Copy WAR to Host `appBase` | Configuration/automation workflows with filesystem access | `autoDeploy`/`deployOnStartup` and Context naming rules affect deploy timing |
+| Context descriptor/XML | Deployments with managed `docBase`/Resource/Context config | Untrusted users should not specify arbitrary XML/file paths |
+| Blue-green multiple Tomcat instances | Systems needing minimal downtime/risk | Requires load balancer, rollout, DB/schema checks |
+| Embedded Tomcat in application | Packaged application running as its own process | Usually **has no** default Manager webapp; deployed via process release |
 
-Không so sánh Manager deploy WAR với restart JVM theo nghĩa một thao tác thay thế hoàn toàn thao tác kia. Thay đổi `server.xml`, Connector, Common classloader, native library hay JVM system properties thường cần restart đúng phạm vi server. Reload Context không cập nhật các thành phần sống ở tầng cha.
+Do not equate a Manager WAR deploy with a JVM restart in the sense of one operation fully replacing the other. Changes to `server.xml`, Connectors, the Common classloader, native libraries, or JVM system properties generally require restarting at the appropriate server scope. Reloading a Context does not update parent-tier components.
 
-## 18. Các lỗi thường gặp và cách chẩn đoán
+## 18. Common Errors and Diagnosis
 
-| Hiện tượng | Khả năng xảy ra | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `/manager/html` trả 404 | Manager chưa được cài, sai Host/Context path | Kiểm tra danh sách ứng dụng Host và đường dẫn triển khai |
-| BASIC challenge lặp lại (401) | Sai password, Realm/credential hash không khớp | Kiểm tra Realm, auth logs và account, không in password |
-| 403 khi gọi text API | Có `manager-gui` nhưng thiếu `manager-script` hoặc IP Valve chặn | Kiểm tra role, IP nguồn thực tế và manager Context |
-| GUI từ chối thao tác vì CSRF token | Token HTML sai/hết hạn hoặc dùng sai session | Mở lại trang Manager để nhận token mới; giữ tài khoản GUI tách biệt text/JMX |
-| Response `FAIL - Application already exists` | Context path đã được dùng | Gọi `list`; chọn version/update theo release plan |
-| Deploy WAR thành công nhưng app không chạy | Servlet/Jakarta API sai, thiếu class, lỗi `web.xml`/listener | Đọc log Catalina/Host/Context và stack trace |
-| Reload không nhận class mới | Ứng dụng triển khai trực tiếp từ WAR, hoặc class ở Common | Redeploy WAR hoặc restart container đúng phạm vi |
-| App stopped trả 404 | Manager `stop` đã làm Context unavailable | Kiểm tra `list`, sau phê duyệt mới `start` |
-| Start thất bại | DB/Resource unavailable, JNDI, class loading, config | Kiểm tra root cause của Context startup failure |
-| Undeploy xóa dữ liệu | File nằm trong `appBase`/document root | Phục hồi backup và chuyển state lâu dài ra khỏi vùng deploy |
-| PUT timeout | Mạng chập chờn hoặc backend deploy lâu | Kiểm tra `list`/logs trước khi retry, không update mù |
-| Version không khớp | `path`/`version` sai với parallel deployment | Kiểm tra tên `##version` trong `list` |
-| CI báo OK nhưng app lỗi | Không có health/smoke test, response không parse đúng | Kiểm tra prefix `OK` và test API sau deploy |
-| Status trả dữ liệu lạ/khác | Host không đúng, phiên bản khác, quyền status | Kiểm tra host header, version và account |
-| `findleaks` gây latency | Lệnh kích hoạt full GC | Không gọi khi tải cao; dùng profiling trên staging |
+| `/manager/html` returns 404 | Manager not installed, wrong Host/Context path | Check Host application list and deployment path |
+| Repeated BASIC challenge (401) | Wrong password, Realm/credential hash mismatch | Check Realm, auth logs, and account without printing passwords |
+| 403 when calling text API | Has `manager-gui` but lacks `manager-script`, or blocked by IP Valve | Check roles, actual source IP, and manager Context |
+| GUI rejects action due to CSRF token | HTML token invalid/expired or wrong session | Reopen Manager page to get a fresh token; keep GUI accounts separate from text/JMX |
+| Response `FAIL - Application already exists` | Context path already in use | Call `list`; choose version/update per release plan |
+| WAR deploy succeeds but app fails to start | Wrong Servlet/Jakarta API, missing classes, `web.xml`/listener error | Read Catalina/Host/Context logs and stack trace |
+| Reload does not pick up new classes | App deployed directly from WAR, or classes in Common | Redeploy WAR or restart container at proper scope |
+| Stopped app returns 404 | Manager `stop` made the Context unavailable | Check `list`; only `start` after approval |
+| Start fails | DB/Resource unavailable, JNDI, class loading, config | Check root cause of Context startup failure |
+| Undeploy deletes data | Files located inside `appBase`/document root | Restore backup and move durable state outside deploy area |
+| PUT timeout | Unstable network or slow backend deploy | Check `list`/logs before retrying; do not update blindly |
+| Version mismatch | Wrong `path`/`version` with parallel deployment | Check `##version` names in `list` |
+| CI reports OK but app is broken | No health/smoke test, response not parsed properly | Check `OK` prefix and test API post-deploy |
+| Status returns unexpected data | Wrong Host, different version, status permission | Check Host header, version, and account |
+| `findleaks` causes latency | Command triggers full GC | Do not invoke under high load; use profiling in staging |
 
-### 18.1. Luồng điều tra cụ thể khi deploy thất bại
+### 18.1. Concrete Investigation Flow When a Deploy Fails
 
-1. Xác định đúng base URL, Host, Context path và Tomcat version.
-2. Phân biệt lỗi HTTP `401/403/404` từ lỗi text `FAIL` của Manager.
-3. Gọi `/manager/text/list` để biết Context có tồn tại và trạng thái nào.
-4. Kiểm tra WAR có đúng file và checksum; biết server-side `file:` hay client-side PUT.
-5. Đọc log Host/Catalina/Context ngay tại timestamp deploy.
-6. Kiểm tra Servlet version tương thích, `WEB-INF/web.xml`, `WEB-INF/lib`, JNDI, DB và environment.
-7. Nếu Context cũ đang tồn tại, quyết định rollback/parallel/update theo runbook, không xóa thủ công.
-8. Khi app start, gọi health/smoke tests và quan sát error rate/latency/session.
-9. Ghi lại root cause, thao tác khôi phục và bản artifact đã deploy.
+1. Confirm the exact base URL, Host, Context path, and Tomcat version.
+2. Distinguish HTTP `401/403/404` errors from Manager text `FAIL` errors.
+3. Call `/manager/text/list` to see whether the Context exists and in what state.
+4. Verify the WAR file and checksum; know whether it is server-side `file:` or client-side PUT.
+5. Read Host/Catalina/Context logs right at the deploy timestamp.
+6. Check Servlet version compatibility, `WEB-INF/web.xml`, `WEB-INF/lib`, JNDI, DB, and environment.
+7. If an old Context exists, decide rollback/parallel/update per runbook; do not delete manually.
+8. Once the app starts, call health/smoke tests and monitor error rate/latency/sessions.
+9. Record the root cause, recovery steps, and deployed artifact version.
 
-## 19. Bài thực hành trên Tomcat lab
+## 19. Hands-On Lab on Tomcat
 
-**Chuẩn bị:** một instance Tomcat lab riêng, Manager được triển khai, TLS certificate tin cậy trong lab, tài khoản `manager-gui` và `manager-script` tách biệt, Manager chỉ truy cập từ localhost/VPN. Chuẩn bị một WAR `catalog.war` nhỏ có endpoint `/health`, không chứa dữ liệu thật.
+**Preparation:** an isolated lab Tomcat instance, Manager deployed, trusted TLS certificate in the lab, separate `manager-gui` and `manager-script` accounts, and Manager accessible only from localhost/VPN. Prepare a small `catalog.war` with a `/health` endpoint and no real data.
 
-Các bước:
+Steps:
 
-1. Xác nhận `/manager/html` hoạt động và `RemoteCIDRValve` chỉ cho phép địa chỉ lab.
-2. Truy cập `/manager/text/list` bằng account script; kiểm tra không lẫn account GUI.
-3. Deploy WAR bằng PUT ở `path=/catalog`; lưu body phản hồi.
-4. Gọi `/catalog/health` và `/manager/text/list` để xác nhận Context `running`.
-5. Xem `/manager/text/sessions?path=/catalog` và ghi số session ban đầu.
-6. Trên lab có backup, thử `stop` rồi `start`; ghi trạng thái, HTTP response và log vòng đời.
-7. Chỉnh một class ở phiên bản unpacked, thử `reload` và so sánh với trường hợp WAR không unpack.
-8. Deploy song song bản `catalog##v2.war` bằng `path` và `version`; quan sát các version trong `list`.
-9. Khi không còn session cần giữ và đã backup, thử `undeploy` đúng một version test; kiểm tra artifact nào bị xóa.
-10. Trong lần test cố tình deploy trùng `path`, quan sát phản hồi `FAIL` và thực hành xử lý không dùng `update=true` ngay.
-11. Ghi biên bản release/rollback và xóa account, WAR, file secret lab sau khi hoàn tất.
+1. Verify `/manager/html` works and `RemoteCIDRValve` allows only lab addresses.
+2. Access `/manager/text/list` with the script account; verify it is not mixed with the GUI account.
+3. Deploy the WAR via PUT at `path=/catalog`; save the response body.
+4. Call `/catalog/health` and `/manager/text/list` to confirm the Context is `running`.
+5. View `/manager/text/sessions?path=/catalog` and note the initial session count.
+6. In the lab with a backup, try `stop` then `start`; record state, HTTP response, and lifecycle logs.
+7. Modify a class in an unpacked version, try `reload`, and compare with a non-unpacked WAR.
+8. Deploy `catalog##v2.war` in parallel using `path` and `version`; observe the versions in `list`.
+9. When no sessions need to be kept and a backup exists, try `undeploy` on a single test version; inspect which artifacts are deleted.
+10. Intentionally deploy with a duplicate `path`, observe the `FAIL` response, and practice handling it without immediately using `update=true`.
+11. Write a release/rollback record and delete the lab accounts, WAR, and secret files upon completion.
 
-Kết quả cần thu được là bảng phân biệt ý nghĩa `deploy`, `reload`, `stop`, `start` và `undeploy`, cùng bằng chứng từ text response, log và health checks. Bài thực hành không đòi hỏi mở Manager ra mạng Internet.
+The expected outcome is a comparison table distinguishing `deploy`, `reload`, `stop`, `start`, and `undeploy`, along with evidence from text responses, logs, and health checks. The lab does not require exposing Manager to the Internet.
 
-## 20. Checklist vận hành an toàn
+## 20. Safe Operations Checklist
 
-- [ ] Manager chỉ nằm trên management network/VPN/bastion; không công khai ra Internet.
-- [ ] Endpoint quản trị dùng HTTPS, client xác minh certificate, mọi hop tới Tomcat được bảo vệ.
-- [ ] `RemoteCIDRValve` hoặc lớp network allowlist chỉ cấp IP cần thiết.
-- [ ] `manager-gui`, `manager-script`, `manager-status`, `manager-jmx` được phân quyền tối thiểu và tách account.
-- [ ] Không kết hợp `manager-gui` với `manager-script`/`manager-jmx` trên một tài khoản.
-- [ ] Secrets nằm trong secret manager/CI credential store; không log header BASIC hay mật khẩu.
-- [ ] Đã xác minh đúng virtual Host, Context path và `version` trước thao tác.
-- [ ] `update=true` và `undeploy` chỉ dùng khi có kế hoạch rollback/backup và phê duyệt.
-- [ ] Ứng dụng không ghi dữ liệu dài hạn vào WAR/webapps directory có thể bị xóa.
-- [ ] Parallel deployment có kiểm tra session draining và tương thích DB schema.
-- [ ] Pipeline xác minh cả HTTP status, prefix `OK/FAIL` và health/smoke test.
-- [ ] Không retry deploy mù quáng sau timeout.
-- [ ] Không dùng `findleaks`/full GC trên production theo lịch không kiểm soát.
-- [ ] Theo dõi cert TLS, log deploy, JMX/status access và error rate.
-- [ ] Có runbook rollback, audit trail, artifact checksum và tách quyền reviewer/deployer.
-- [ ] Không nhầm Manager Context với Host Manager, session Manager hoặc thao tác restart JVM.
+- [ ] Manager is only on a management network/VPN/bastion; not exposed to the Internet.
+- [ ] Management endpoints use HTTPS, clients verify certificates, and every hop to Tomcat is protected.
+- [ ] `RemoteCIDRValve` or network allowlist grants only required IPs.
+- [ ] `manager-gui`, `manager-script`, `manager-status`, and `manager-jmx` follow least privilege and separate accounts.
+- [ ] `manager-gui` is not combined with `manager-script`/`manager-jmx` on one account.
+- [ ] Secrets live in a secret manager/CI credential store; BASIC headers or passwords are never logged.
+- [ ] Target virtual Host, Context path, and `version` are verified before acting.
+- [ ] `update=true` and `undeploy` are used only with rollback/backup plans and approval.
+- [ ] Applications do not write durable data into WAR/webapps directories that could be deleted.
+- [ ] Parallel deployment verifies session draining and DB schema compatibility.
+- [ ] Pipelines verify HTTP status, the `OK/FAIL` prefix, and health/smoke tests.
+- [ ] Deployments are not retried blindly after a timeout.
+- [ ] `findleaks`/full GC is not run on an uncontrolled schedule in production.
+- [ ] TLS certificates, deploy logs, JMX/status access, and error rates are monitored.
+- [ ] Rollback runbooks, audit trails, artifact checksums, and reviewer/deployer separation exist.
+- [ ] Manager Context is not confused with Host Manager, session Manager, or a JVM restart.
 
-## 21. Những điểm cần nhớ
+## 21. Key Takeaways
 
-- Tomcat Manager là một **ứng dụng web có đặc quyền quản trị Context**, không phải chức năng miễn phí an toàn để lộ Internet.
-- `/manager/html` phù hợp thao tác người dùng; `/manager/text` dành cho automation; `/manager/status` để quan sát; `/manager/jmxproxy` rất mạnh và phải hạn chế.
-- Bốn role `manager-gui`, `manager-status`, `manager-script` và `manager-jmx` có mục đích khác nhau; không gom role GUI với text/JMX.
-- `deploy` bằng HTTP PUT có thể tải WAR từ client; biến thể file URL chạy trên filesystem máy Tomcat.
-- `reload` khởi động lại webapp; `stop` giữ artifact nhưng ngừng phục vụ; `undeploy` có thể xóa WAR/thư mục/Context descriptor.
-- `update=true` có thể gỡ bản cũ trước khi cài bản mới, vì vậy không bảo đảm zero-downtime.
-- Parallel deployment cần chỉ rõ `path + version`, giám sát session và kiểm tra compatibility.
-- `findleaks` kích hoạt GC; `sslReload` không parse lại `server.xml`; Manager không thay thế restart JVM.
-- Kết quả vận hành phải được xác nhận bằng log, health checks, trạng thái Context và bản artifact, không chỉ bằng dòng `OK`.
+- Tomcat Manager is a **web application with privileged Context administration**, not a harmless feature safe to expose to the Internet.
+- `/manager/html` suits human operators; `/manager/text` is for automation; `/manager/status` is for observation; `/manager/jmxproxy` is very powerful and must be restricted.
+- The four roles `manager-gui`, `manager-status`, `manager-script`, and `manager-jmx` serve distinct purposes; do not combine GUI roles with text/JMX.
+- `deploy` via HTTP PUT uploads a WAR from the client; the file URL variant runs on the Tomcat machine's filesystem.
+- `reload` restarts the webapp; `stop` preserves artifacts while halting service; `undeploy` can delete the WAR/directory/Context descriptor.
+- `update=true` may remove the old version before installing the new one, so it does not guarantee zero-downtime.
+- Parallel deployment requires specifying `path + version`, monitoring sessions, and checking compatibility.
+- `findleaks` triggers GC; `sslReload` does not re-parse `server.xml`; Manager does not replace a JVM restart.
+- Operational outcomes must be confirmed via logs, health checks, Context state, and artifact identity, not solely by an `OK` line.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 11 — Manager App How-To](https://tomcat.apache.org/tomcat-11.0-doc/manager-howto.html)
 - [Apache Tomcat 10.1 — Manager App How-To](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html)
@@ -690,4 +690,4 @@ Kết quả cần thu được là bảng phân biệt ý nghĩa `deploy`, `relo
 - [Apache Tomcat 11 — Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html)
 - [Apache Tomcat 11 — RemoteCIDRValve](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html)
 
-Quản trị từ xa hiệu quả không chỉ là biết đường dẫn lệnh Manager. Khi hiểu **role, phạm vi Host/Context, hậu quả của từng thao tác, trạng thái session, kiểm tra artifact và lớp bảo vệ mạng**, bạn có thể tự động hóa triển khai và xử lý sự cố Tomcat mà không vô tình làm mất ứng dụng hoặc mở một bề mặt tấn công có đặc quyền cao.
+Effective remote administration is not just knowing Manager command paths. When you understand **roles, Host/Context scope, the consequences of each operation, session state, artifact verification, and network protection layers**, you can automate Tomcat deployments and troubleshooting without accidentally losing applications or opening a high-privilege attack surface.

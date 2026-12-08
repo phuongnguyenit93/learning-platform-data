@@ -1,183 +1,183 @@
-# Lựa chọn không lưu bền, RDB, AOF hoặc kết hợp
+# Choosing No Persistence, RDB, AOF, or a Combined Approach
 
-## 1. Vì sao phải chọn chính sách lưu bền cho Redis?
+## 1. Why Must You Choose a Persistence Policy for Redis?
 
-Redis thường được sử dụng để lưu cache, session, counter, Sorted Set xếp hạng, Stream sự kiện, dữ liệu ứng dụng cần truy cập nhanh và những cấu trúc khóa–giá trị khác. Dữ liệu được thao tác chủ yếu trong bộ nhớ, giúp thời gian đáp ứng thấp. Tuy nhiên, **một lệnh ghi thành công trên Redis không tự đồng nghĩa dữ liệu đã an toàn trên đĩa hoặc sẽ tồn tại sau khi node mất điện**.
+Redis is commonly used to store caches, sessions, counters, ranking Sorted Sets, event Streams, fast-access application data, and other key-value structures. Data is primarily manipulated in memory, providing low response times. However, **a successful write command on Redis does not automatically mean the data is safe on disk or will survive after a node power loss**.
 
-Với hệ thống Java có nhiều instance và Redis replication/Cluster, câu hỏi cần trả lời không chỉ là “có bật persistence không?”, mà còn là:
+With a Java system that has multiple instances and Redis replication/Cluster, the question to answer is not just "should persistence be enabled?", but also:
 
-- Nếu tiến trình Redis crash ngay sau khi trả OK, **được phép mất bao nhiêu dữ liệu**?
-- Nếu máy chủ hoặc volume hỏng, **mất bao lâu để khôi phục dịch vụ và dữ liệu**?
-- Dữ liệu nào **có thể dựng lại** từ database, message broker hoặc API khác?
-- Disk I/O, RAM, CPU và tốc độ ghi của workload có chịu được snapshot hay ghi log liên tục không?
-- Khi replica được promote, Redis đã ghi AOF/RDB có bảo đảm **không mất một bản ghi đã xác nhận** không?
-- Ai sao lưu, thử khôi phục và kiểm chứng kết quả sau khi khởi động lại?
+- If the Redis process crashes right after returning OK, **how much data is allowed to be lost**?
+- If the server or volume fails, **how long does it take to restore the service and data**?
+- Which data **can be rebuilt** from a database, message broker, or other API?
+- Can disk I/O, RAM, CPU, and the workload's write rate handle snapshots or continuous log writing?
+- When a replica is promoted, does Redis's AOF/RDB persistence guarantee **not losing an acknowledged record**?
+- Who backs up, tests restoration, and verifies the result after a restart?
 
-Redis có những lựa chọn phổ biến:
+Redis has common options:
 
-1. **Không lưu bền tự động**: dùng dữ liệu như cache có thể tạo lại.
-2. **RDB**: ghi ảnh chụp (*snapshot*) dữ liệu vào file theo lịch hoặc theo yêu cầu.
-3. **AOF**: ghi nhật ký những thao tác làm thay đổi dữ liệu để phục hồi bằng replay.
-4. **RDB + AOF**: bật đồng thời hai cơ chế, tận dụng ưu điểm và chấp nhận chi phí của cả hai.
+1. **No automatic persistence**: used for data like caches that can be recreated.
+2. **RDB**: writes a data snapshot (*snapshot*) to a file on a schedule or on demand.
+3. **AOF**: logs operations that modify data for recovery via replay.
+4. **RDB + AOF**: enables both mechanisms simultaneously, leveraging the advantages and accepting the costs of both.
 
 ~~~mermaid
 flowchart TD
-    A["Workload Redis: cache, session, queue, state"] --> B{"Có nguồn dữ liệu khác để dựng lại?"}
-    B -- "Có, mất cache chấp nhận được" --> C["Cân nhắc không persistence"]
-    B -- "Không / cần giữ state" --> D{"RPO chấp nhận được?"}
-    D -- "Có thể mất từ snapshot gần nhất" --> E["Cân nhắc RDB"]
-    D -- "Muốn giảm cửa sổ mất dữ liệu" --> F["Cân nhắc AOF"]
-    F --> G{"Cần thêm snapshot/backup tiện lợi?"}
-    G -- "Có" --> H["AOF + RDB"]
-    G -- "Không" --> I["AOF với fsync policy phù hợp"]
-    E --> J["Backup + diễn tập restore + đo RPO/RTO"]
+    A["Redis workload: cache, session, queue, state"] --> B{"Is there another data source to rebuild from?"}
+    B -- "Yes, cache loss is acceptable" --> C["Consider no persistence"]
+    B -- "No / need to retain state" --> D{"Acceptable RPO?"}
+    D -- "Can lose data since latest snapshot" --> E["Consider RDB"]
+    D -- "Want to reduce data loss window" --> F["Consider AOF"]
+    F --> G{"Need convenient extra snapshot/backup?"}
+    G -- "Yes" --> H["AOF + RDB"]
+    G -- "No" --> I["AOF with suitable fsync policy"]
+    E --> J["Backup + restore drill + measure RPO/RTO"]
     H --> J
     I --> J
-    C --> K["Kế hoạch warm-up + fallback"]
+    C --> K["Warm-up plan + fallback"]
 ~~~
 
-**Lưu ý:** sơ đồ giúp định hướng, không thay thế bài kiểm tra sự cố thực tế. Một yêu cầu **không được mất bất kỳ giao dịch nào** có thể cần nguồn ghi bền vững/đồng thuận khác Redis hoặc giao thức ứng dụng bổ sung; không có lựa chọn persistence nào tự bảo đảm mọi ghi đã được client nhận ACK đều tồn tại sau mọi kiểu failover.
+**Note:** the diagram provides guidance and does not replace real failure tests. A requirement **not to lose any transaction** may require a durable/consensus write source other than Redis or an additional application protocol; no persistence option alone guarantees that every write acknowledged to a client survives every type of failover.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **dữ liệu trong RAM**, **snapshot RDB**, **nhật ký AOF**, **replication** và **backup**.
-2. Giải thích chính sách **save**, **BGSAVE**, **appendonly**, **appendfsync**, **BGREWRITEAOF** và tác động hiệu năng.
-3. Chọn giữa bốn chế độ theo **RPO, RTO, write rate, disk, RAM, khả năng dựng lại và mức độ quan trọng của dữ liệu**.
-4. Hiểu vì sao **bật cả RDB và AOF** không có nghĩa Redis thực hiện commit bền vững kiểu giao dịch SQL.
-5. Đọc **INFO persistence**, kiểm tra cấu hình thật và xây quy trình backup/restore an toàn.
-6. Thiết kế Redis cho ứng dụng Java có retry, idempotency, replication và Cluster, biết phải đối soát khi kết quả ghi chưa chắc chắn.
+1. Distinguish between **data in RAM**, **RDB snapshots**, **AOF logs**, **replication**, and **backups**.
+2. Explain **save** policies, **BGSAVE**, **appendonly**, **appendfsync**, **BGREWRITEAOF**, and their performance impact.
+3. Choose among the four modes based on **RPO, RTO, write rate, disk, RAM, rebuildability, and data criticality**.
+4. Understand why **enabling both RDB and AOF** does not mean Redis performs SQL-style transactional durable commits.
+5. Read **INFO persistence**, verify actual configuration, and build a safe backup/restore workflow.
+6. Design Redis for Java applications with retries, idempotency, replication, and Cluster, knowing when to reconcile uncertain write outcomes.
 
-## 2. Khái niệm nền tảng: durability, RPO, RTO và phạm vi sự cố
+## 2. Foundational Concepts: Durability, RPO, RTO, and Failure Scope
 
-### 2.1. Redis xử lý ghi trong RAM trước khi nói đến khôi phục
+### 2.1. Redis Processes Writes in RAM Before Considering Recovery
 
-Một câu lệnh như:
+A command sequence such as:
 
 ~~~bash
 redis-cli -p 6379 SET lab:persistence:cart:42 "2-items"
 redis-cli -p 6379 GET lab:persistence:cart:42
 ~~~
 
-có thể trả **OK** và giá trị vừa ghi. Điều đó chứng minh Redis primary hiện tại đang phục vụ trạng thái tương ứng, **không chứng minh file snapshot đã chứa key hoặc log AOF đã được fsync xuống thiết bị lưu trữ**.
+may return **OK** and the newly written value. That proves the current Redis primary is serving the corresponding state; it **does not prove the snapshot file already contains the key or that the AOF log has been fsynced to the storage device**.
 
-Tính nguyên tử của lệnh, thứ tự xử lý trên một primary, tính bền vững của file và khả năng không mất cập nhật sau failover là **những tính chất khác nhau**.
+Command atomicity, processing order on a primary, file durability, and the ability not to lose updates after failover are **different properties**.
 
-### 2.2. RPO và RTO đo hai loại thiệt hại khác nhau
+### 2.2. RPO and RTO Measure Two Different Types of Impact
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 | --- | --- | --- |
-| **RPO — Recovery Point Objective** | Chấp nhận mất tối đa bao nhiêu dữ liệu sau sự cố? | Mất không quá 30 giây cập nhật |
-| **RTO — Recovery Time Objective** | Cho phép mất bao lâu để dịch vụ/dữ liệu hoạt động trở lại? | Khôi phục trong vòng 5 phút |
-| **Durability** | Sau khi ghi được chấp nhận, dữ liệu có còn tồn tại qua dạng lỗi đang xét không? | Crash tiến trình, mất nguồn, hỏng ổ |
-| **Availability** | Hệ thống có thể tiếp tục phục vụ khi một node hỏng không? | Replica được promote |
-| **Consistency sau khôi phục** | Dữ liệu phục hồi có phù hợp với trạng thái các hệ thống liên quan không? | Đơn hàng SQL và cache Redis khớp nhau |
+| **RPO — Recovery Point Objective** | What is the maximum amount of data loss acceptable after an incident? | Lose no more than 30 seconds of updates |
+| **RTO — Recovery Time Objective** | How long is the service/data allowed to take to become operational again? | Restore within 5 minutes |
+| **Durability** | After a write is accepted, does the data survive the failure mode under consideration? | Process crash, power loss, disk failure |
+| **Availability** | Can the system continue serving when a node fails? | Replica is promoted |
+| **Post-recovery Consistency** | Does the recovered data align with the state of related systems? | SQL orders and Redis cache match |
 
-RPO/RTO là **mục tiêu cần kiểm chứng**, không phải giá trị Redis tự cấp bằng một tùy chọn cấu hình. Ví dụ, RDB snapshot gần nhất cách thời điểm sự cố 8 phút có thể khiến các thay đổi sau snapshot mất nếu không còn nguồn khác. AOF với fsync mỗi giây thường cho cửa sổ mất dữ liệu nhỏ hơn khi crash thông thường, nhưng không bảo đảm một ngưỡng tuyệt đối dưới mọi tình huống I/O/failover.
+RPO/RTO are **objectives that must be verified**, not values Redis automatically guarantees via a single configuration option. For example, if the latest RDB snapshot was 8 minutes before an incident, changes after the snapshot can be lost if no other source exists. AOF with per-second fsync usually yields a smaller data loss window during ordinary crashes, but does not guarantee an absolute threshold under all I/O/failover scenarios.
 
-### 2.3. Xác định mô hình lỗi trước khi chọn chế độ
+### 2.3. Define the Failure Model Before Choosing a Mode
 
-| Sự cố | Không persistence | RDB | AOF | RDB + AOF |
+| Incident | No Persistence | RDB | AOF | RDB + AOF |
 | --- | --- | --- | --- | --- |
-| Khởi động lại tiến trình, RAM mất | Dữ liệu chỉ có trong RAM không được tự phục hồi | Nạp snapshot có sẵn | Replay log hợp lệ | Thường ưu tiên dữ liệu AOF khi AOF bật và dùng được |
-| Crash giữa hai kỳ snapshot | Mất trạng thái nếu không có nguồn khác | Mất thay đổi sau snapshot thành công gần nhất | Phụ thuộc mức log đã được ghi/fsync | AOF vẫn là đường khôi phục gần nhất nếu hợp lệ |
-| Mất cả disk/volume | Không có file để nạp | File tại volume đó cũng mất | File tại volume đó cũng mất | Cả hai cũng mất nếu cùng vị trí |
-| Replication/failover bất đồng bộ | Có thể mất ghi chưa nhân bản | Vẫn có thể mất ghi chưa nhân bản | Vẫn có thể mất ghi chưa nhân bản | Vẫn có thể mất ghi chưa nhân bản |
-| Xóa nhầm key hợp lệ rồi persistence ghi nhận | Dữ liệu đã bị xóa khỏi RAM | Snapshot mới có thể không còn key | Log có thể replay thao tác DEL | Hai cơ chế không ngăn xóa nhầm |
+| Process restart, RAM lost | Data only in RAM is not automatically recovered | Loads available snapshot | Replays valid log | Usually prefers AOF data when AOF is enabled and usable |
+| Crash between two snapshots | Loses state if no other source exists | Loses changes after the latest successful snapshot | Depends on how much log was written/fsynced | AOF remains the most recent recovery path if valid |
+| Entire disk/volume lost | No file to load | File on that volume is also lost | File on that volume is also lost | Both are lost if in the same location |
+| Asynchronous replication/failover | Can lose unreplicated writes | Can still lose unreplicated writes | Can still lose unreplicated writes | Can still lose unreplicated writes |
+| Accidental deletion of valid keys then persisted | Data already deleted from RAM | New snapshot may no longer contain the key | Log may replay the DEL operation | Two mechanisms do not prevent accidental deletion |
 
-**Persistence không thay thế backup**, và **replica không thay thế backup**: một lệnh DEL nhầm hoặc lỗi ứng dụng có thể lan sang replica và được đưa vào cả RDB/AOF. Muốn khôi phục phiên bản dữ liệu trước sự cố logic phải có bản sao lưu được lưu tách biệt, retention và kiểm thử restore.
+**Persistence does not replace backup**, and **a replica does not replace backup**: an accidental DEL command or application bug can propagate to replicas and be recorded in both RDB and AOF. Recovering a version of data prior to a logical error requires separate backups, retention, and restore testing.
 
-### 2.4. Tính chất mà một lựa chọn không cung cấp
+### 2.4. Properties That a Single Option Does Not Provide
 
-Không nên đồng nhất:
+Do not conflate:
 
-- **Atomicity**: một INCR đã thực thi nguyên tử trên primary.
-- **Replication**: một replica đã nhận cùng thay đổi tại một thời điểm nào đó.
-- **Persistence**: Redis đã ghi dữ liệu/log ra nơi lưu trữ.
-- **Backup**: có bản sao độc lập có thể phục hồi sau xóa nhầm/hỏng volume.
-- **Cross-system transaction**: Redis và database SQL cùng commit hoặc rollback; Redis persistence không cung cấp điều này.
+- **Atomicity**: an INCR executed atomically on the primary.
+- **Replication**: a replica has received the same change at some point in time.
+- **Persistence**: Redis has written data/logs to storage.
+- **Backup**: an independent copy exists that can be recovered after accidental deletion/volume failure.
+- **Cross-system transaction**: Redis and a SQL database committing or rolling back together; Redis persistence does not provide this.
 
-Một hệ thống đòi hỏi chính xác số dư tài khoản hoặc trạng thái thanh toán phải quản lý idempotency, transaction và nguồn dữ liệu có thẩm quyền tương ứng; không thể thay thế chỉ bằng cách bật appendonly.
+A system requiring exact account balances or payment states must manage idempotency, transactions, and the corresponding authoritative data source; it cannot be replaced simply by enabling appendonly.
 
-## 3. Chế độ không lưu bền: nhanh, đơn giản, nhưng chỉ dùng khi mất dữ liệu được phép
+## 3. No-Persistence Mode: Fast, Simple, Only Used When Data Loss Is Permitted
 
-### 3.1. Khi nào nên cân nhắc?
+### 3.1. When Should It Be Considered?
 
-Phù hợp khi Redis chỉ là **lớp cache có thể tạo lại**:
+Suitable when Redis is strictly a **rebuildable cache layer**:
 
-- Cache HTTP/API, kết quả truy vấn database, feature flag được nạp từ cấu hình nguồn.
-- Dữ liệu tạm thời có TTL ngắn, người dùng chấp nhận cache miss sau restart.
-- Job trạng thái được ghi ở nơi khác, Redis chỉ giữ một bản tăng tốc truy cập.
-- Môi trường test/lab cần khởi động sạch và không dựa vào trạng thái cũ.
+- HTTP/API cache, database query results, feature flags loaded from a source configuration.
+- Temporary data with short TTLs where users tolerate cache misses after a restart.
+- Job states persisted elsewhere, with Redis holding only an access-acceleration copy.
+- Test/lab environments needing clean startups without relying on stale state.
 
-Không phù hợp nếu Redis là **nguồn duy nhất** của session không thể làm mới, transaction chưa được ghi nơi khác, hàng đợi công việc chưa có bản sao, hoặc counter dùng để tính tiền.
+Unsuitable if Redis is the **sole source** of non-renewable sessions, transactions not recorded elsewhere, unbacked work queues, or billing counters.
 
-### 3.2. Cấu hình minh họa
+### 3.2. Illustrative Configuration
 
 ~~~conf
-# redis.conf: vô hiệu snapshot tự động và AOF
+# redis.conf: disable automatic snapshots and AOF
 save ""
 appendonly no
 ~~~
 
-**save ""** loại bỏ các quy tắc snapshot tự động, còn **appendonly no** tắt AOF. Không nhầm với việc Redis không thể được yêu cầu chụp RDB thủ công: lệnh **SAVE/BGSAVE** hoặc một số thao tác shutdown vẫn có thể tạo snapshot khi được gọi/chỉ định. Một bản RDB cũ nằm sẵn trong thư mục dữ liệu cũng có thể ảnh hưởng việc nạp khi khởi động; cần quản lý file, volume và lifecycle thay vì chỉ nhìn hai dòng config.
+**save ""** removes automatic snapshot rules, while **appendonly no** disables AOF. Do not confuse this with Redis being unable to take manual RDB snapshots: **SAVE/BGSAVE** commands or certain shutdown operations can still create snapshots when invoked/specified. An old RDB file lying in the data directory can also affect startup loading; files, volumes, and lifecycles must be managed rather than just looking at two config lines.
 
-Không thay đổi những tùy chọn trên trên Redis production khi chưa hiểu dữ liệu hiện tại, vai trò của node và đường phục hồi. Những ví dụ config trong bài chỉ dành cho một instance lab đã được phép quản trị.
+Do not change these options on production Redis without understanding the current data, the node's role, and the recovery path. The config examples in this lesson are only for a lab instance you are authorized to administer.
 
-### 3.3. Rủi ro lớn nhất không chỉ là mất RAM
+### 3.3. The Biggest Risk Is Not Just Losing RAM
 
-Nếu một node không persistence restart:
+If a non-persistent node restarts:
 
 ~~~text
-Redis restart -> key cache biến mất
+Redis restart -> cached keys disappear
         |
         v
-Hàng nghìn request đồng thời cache miss
+Thousands of concurrent requests cache miss
         |
         v
-Database/source-of-truth tăng tải đột biến
+Database/source-of-truth experiences a sudden load spike
 ~~~
 
-Do đó, dù không cần file để phục hồi trạng thái Redis, hệ thống vẫn phải có **kế hoạch warm-up**:
+Therefore, even when no file is needed to restore Redis state, the system still needs a **warm-up plan**:
 
-1. Giới hạn số request đồng thời đi xuống database trong thời gian cache rỗng.
-2. Sử dụng cache-aside, TTL với jitter, request coalescing/single-flight để tránh nhiều client đồng thời rebuild cùng một key.
-3. Đặt timeout/circuit breaker và chính sách phục vụ kết quả thay thế nếu nguồn dữ liệu quá tải.
-4. Theo dõi cache hit ratio, miss spike, DB p95/p99 và thời gian warm-up.
+1. Limit concurrent requests hitting the database while the cache is empty.
+2. Use cache-aside, TTL with jitter, and request coalescing/single-flight to prevent multiple clients from rebuilding the same key simultaneously.
+3. Set timeouts/circuit breakers and fallback response policies if the data source is overloaded.
+4. Monitor cache hit ratio, miss spikes, DB p95/p99, and warm-up time.
 
-**Đổi lấy hiệu năng vận hành bằng cách tắt persistence chỉ đúng khi chi phí dựng lại cache thực sự chấp nhận được.**
+**Trading persistence for operational performance is only valid when the cost of rebuilding the cache is genuinely acceptable.**
 
-### 3.4. Một replica không làm chế độ này trở nên bền vững
+### 3.4. A Replica Does Not Make This Mode Durable
 
-Nếu primary/replica đều không persistence nhưng replication vẫn hoạt động, replica có thể phục vụ failover khi một node chết. Tuy vậy, nếu tất cả node restart hoặc replica được promote khi chưa nhận đủ ghi, dữ liệu không được bảo đảm giữ nguyên. Replication là cơ chế **sao chép trạng thái đang sống**, không phải bản sao lưu độc lập theo thời gian.
+If both primary and replica have persistence disabled while replication is active, the replica can serve failover when a node dies. However, if all nodes restart or a replica is promoted before receiving all writes, data preservation is not guaranteed. Replication is a mechanism for **copying live state**, not an independent point-in-time backup.
 
-## 4. RDB: snapshot định kỳ của tập dữ liệu
+## 4. RDB: Periodic Dataset Snapshots
 
-### 4.1. RDB lưu những gì?
+### 4.1. What Does RDB Store?
 
-**RDB (Redis Database)** là file ảnh chụp trạng thái dữ liệu Redis tại một thời điểm, thường có tên **dump.rdb** tùy **dbfilename**. Redis có thể tạo snapshot khi đạt những điều kiện **save** được cấu hình hoặc khi quản trị viên chủ động yêu cầu.
+**RDB (Redis Database)** is a point-in-time snapshot file of Redis data state, typically named **dump.rdb** depending on **dbfilename**. Redis can create snapshots when configured **save** conditions are met or when an administrator explicitly requests one.
 
 ~~~mermaid
 sequenceDiagram
     participant W as Java writers
     participant P as Redis primary
-    participant C as Tiến trình nền tạo RDB
+    participant C as Background RDB process
     participant D as Disk
     W->>P: SET/HSET/ZADD...
-    P->>C: BGSAVE (fork/chụp trạng thái)
-    C->>D: Ghi ảnh chụp vào file tạm
-    W->>P: Ghi dữ liệu mới trong lúc BGSAVE
-    C->>D: Hoàn thành và thay file RDB theo cơ chế an toàn
-    Note over P,D: RDB phản ánh snapshot, không gồm mọi ghi sau mốc bắt đầu
+    P->>C: BGSAVE (fork/capture state)
+    C->>D: Write snapshot to temporary file
+    W->>P: Write new data during BGSAVE
+    C->>D: Finish and replace RDB file safely
+    Note over P,D: RDB reflects the snapshot, excluding writes after start time
 ~~~
 
-Khi dùng **BGSAVE**, Redis fork một child để thực hiện lưu snapshot. Parent thường tiếp tục phục vụ request. Cơ chế **copy-on-write (CoW)** của hệ điều hành giúp hai tiến trình chia sẻ trang bộ nhớ cho đến khi có ghi thay đổi. Vì thế, snapshot không đòi hỏi dừng mọi request trong suốt quá trình ghi file, nhưng vẫn có chi phí CPU, RAM, disk I/O và thời gian fork.
+When using **BGSAVE**, Redis forks a child to write the snapshot. The parent typically continues serving requests. The OS **copy-on-write (CoW)** mechanism lets both processes share memory pages until a modifying write occurs. Consequently, snapshots do not require halting all requests for the entire file write, but still incur CPU, RAM, disk I/O, and fork time costs.
 
-### 4.2. Cấu hình save theo thời gian và số thay đổi
+### 4.2. Save Configuration by Time and Change Count
 
 ~~~conf
-# Các con số dưới đây chỉ là ví dụ cho instance lab.
+# The numbers below are examples for a lab instance only.
 save 900 1
 save 300 100
 save 60 10000
@@ -185,11 +185,11 @@ dbfilename dump.rdb
 dir /var/lib/redis
 ~~~
 
-Một dòng **save seconds changes** có ý nghĩa: nếu ít nhất **changes** lần thay đổi được ghi nhận trong khoảng ít nhất **seconds**, Redis có thể kích hoạt snapshot nền theo điều kiện save. Các dòng khác nhau là **những điều kiện thay thế**, không phải phải đồng thời thỏa tất cả. Việc snapshot thực tế còn phụ thuộc khả năng chạy background save, tình trạng lỗi, cấu hình và tải.
+A line **save seconds changes** means: if at least **changes** modifications are recorded over at least **seconds**, Redis may trigger a background snapshot per the save condition. Different lines are **alternative conditions**, not all required simultaneously. Actual snapshotting also depends on background save availability, error status, configuration, and load.
 
-Đây **không phải** cam kết “snapshot chính xác cứ 60 giây một lần”; khi không đủ số thay đổi hoặc BGSAVE gặp sự cố, khoảng cách giữa các snapshot có thể dài hơn.
+This is **not** a guarantee to "snapshot precisely every 60 seconds"; when change counts are insufficient or BGSAVE encounters issues, intervals between snapshots can be longer.
 
-### 4.3. BGSAVE, SAVE và LASTSAVE
+### 4.3. BGSAVE, SAVE, and LASTSAVE
 
 ~~~bash
 redis-cli -p 6379 BGSAVE
@@ -197,80 +197,80 @@ redis-cli -p 6379 LASTSAVE
 redis-cli -p 6379 INFO persistence
 ~~~
 
-- **BGSAVE** yêu cầu lưu ảnh chụp ở tiến trình nền và trả kết quả chấp nhận yêu cầu; **không chứng minh snapshot đã hoàn tất ngay khi lệnh trả về**.
-- **LASTSAVE** cho timestamp Unix của lần snapshot thành công gần nhất; so sánh trước/sau BGSAVE và kiểm tra **rdb_bgsave_in_progress**, **rdb_last_bgsave_status** để xác nhận.
-- **SAVE** thực hiện lưu theo cách đồng bộ và có thể **chặn các client khác trong lúc ghi**; thường tránh dùng trên production, đặc biệt tập dữ liệu lớn.
+- **BGSAVE** requests saving a snapshot in a background process and returns acceptance of the request; **it does not prove the snapshot completed immediately when the command returns**.
+- **LASTSAVE** returns the Unix timestamp of the most recent successful snapshot; compare before/after BGSAVE and check **rdb_bgsave_in_progress** and **rdb_last_bgsave_status** to confirm.
+- **SAVE** performs the save synchronously and can **block other clients during the write**; generally avoided in production, especially for large datasets.
 
-Không chạy BGSAVE lặp liên tục chỉ để “tăng độ an toàn”; việc tạo snapshot quá dày có thể gây disk contention, CoW tăng mạnh và giảm hiệu năng.
+Do not repeatedly run BGSAVE in a tight loop just to "increase safety"; creating snapshots too frequently can cause disk contention, surging CoW, and degraded performance.
 
-### 4.4. Ưu điểm RDB
+### 4.4. RDB Advantages
 
-| Lợi ích | Vì sao có ích |
+| Benefit | Why It Is Useful |
 | --- | --- |
-| File snapshot tương đối gọn | Phù hợp sao lưu định kỳ và chuyển file |
-| Khôi phục một ảnh dữ liệu tại thời điểm xác định | Thuận lợi cho DR/seed replica nếu snapshot hợp lệ |
-| Không phải fsync từng lệnh ghi ở mô hình chỉ RDB | Overhead ghi thường thấp hơn AOF fsync thường xuyên |
-| Có mốc dữ liệu rõ ràng | Dễ diễn tập restore một trạng thái kiểm thử |
+| Relatively compact snapshot file | Suitable for periodic backups and file transfers |
+| Restores a data image at a defined point in time | Convenient for DR/seeding replicas if the snapshot is valid |
+| No per-write fsync in an RDB-only model | Write overhead is usually lower than frequent AOF fsync |
+| Clear data checkpoint | Easy to rehearse restoring a test state |
 
-### 4.5. Hạn chế RDB
+### 4.5. RDB Limitations
 
-- **RPO phụ thuộc thời điểm snapshot cuối**: các ghi xảy ra sau snapshot có thể mất nếu node crash và không còn nguồn khác.
-- Fork có thể tạo **độ trễ đột biến** khi vùng nhớ lớn hoặc hạ tầng thiếu tài nguyên.
-- **CoW** có thể làm RAM tăng trong lúc snapshot, nhất là workload ghi cập nhật liên tục.
-- Ghi file snapshot cần đủ **dung lượng và băng thông disk**.
-- Nếu disk đầy hoặc quyền file sai, BGSAVE có thể thất bại; cần cảnh báo và hiểu chính sách chặn ghi khi snapshot lỗi.
+- **RPO depends on the last snapshot time**: writes after the snapshot can be lost if the node crashes and no other source exists.
+- Forking can cause **latency spikes** when memory regions are large or infrastructure lacks resources.
+- **CoW** can increase RAM usage during snapshots, especially under heavy update workloads.
+- Writing the snapshot file requires sufficient **disk space and bandwidth**.
+- If disk is full or file permissions are wrong, BGSAVE can fail; alerts and understanding the write-blocking policy on snapshot errors are required.
 
-**RDB phù hợp khi chấp nhận phục hồi từ mốc snapshot, cần file backup gọn và hiểu rõ cửa sổ mất dữ liệu.**
+**RDB is suitable when recovering from a snapshot checkpoint is acceptable, compact backup files are needed, and the data loss window is clearly understood.**
 
-## 5. AOF: nhật ký ghi và chính sách đồng bộ xuống đĩa
+## 5. AOF: Write Log and Disk Sync Policy
 
-### 5.1. Append Only File khác RDB ở đâu?
+### 5.1. How Does Append Only File Differ from RDB?
 
-**AOF (Append Only File)** ghi lại các thao tác làm thay đổi trạng thái dữ liệu theo dạng nhật ký mà Redis có thể dùng để xây lại dữ liệu khi khởi động. Thay vì chỉ dựa vào snapshot ở các mốc, Redis có thể ghi những thay đổi liên tục vào AOF.
+**AOF (Append Only File)** records operations that modify data state in a log format that Redis can use to rebuild data on startup. Instead of relying solely on periodic snapshots, Redis can continuously record changes into the AOF.
 
 ~~~text
 Client --> Redis primary (RAM)
                 |
-                +--> Append lệnh ghi vào AOF
+                +--> Append write command to AOF
                            |
-                           +--> fsync theo chính sách cấu hình
+                           +--> fsync per configured policy
                                       |
-                                      +--> Restart: load/replay dữ liệu hợp lệ
+                                      +--> Restart: load/replay valid data
 ~~~
 
-Không hiểu cơ chế này thành việc Redis append **mọi dòng lệnh người dùng nhập** nguyên xi: Redis cần tạo log ở định dạng và thứ tự hợp lệ phục vụ phục hồi. Một số thao tác có thể được biểu diễn lại hoặc ghi theo cách tương thích với cơ chế AOF. AOF không phải audit log dành cho người đọc, và không nên dùng để dựng danh sách chính xác “ai đã thao tác gì, khi nào”.
+Do not interpret this mechanism as Redis appending **every user-entered command line** verbatim: Redis must produce logs in a valid format and order for recovery. Some operations may be re-represented or recorded in ways compatible with the AOF mechanism. AOF is not a human-readable audit log and should not be used to reconstruct an exact list of "who did what, when".
 
-### 5.2. Các cấu hình AOF quan trọng
+### 5.2. Important AOF Configurations
 
 ~~~conf
 appendonly yes
 appendfsync everysec
 ~~~
 
-**appendonly yes** bật nhật ký AOF. **appendfsync** quyết định mức độ thường xuyên Redis yêu cầu hệ điều hành đồng bộ dữ liệu đã ghi xuống nơi lưu trữ bền vững.
+**appendonly yes** enables the AOF log. **appendfsync** determines how frequently Redis asks the OS to sync written data to durable storage.
 
-| Chính sách | Hành vi gần đúng | Ưu điểm | Rủi ro/chi phí |
+| Policy | Approximate Behavior | Advantages | Risks/Costs |
 | --- | --- | --- | --- |
-| **appendfsync always** | Yêu cầu fsync thường xuyên cho dữ liệu mới ghi theo chính sách | Giảm cửa sổ mất dữ liệu do crash thông thường | Latency ghi và I/O cao; không phải bảo đảm tuyệt đối qua mọi hỏng hóc |
-| **appendfsync everysec** | Thực hiện fsync định kỳ, thường khoảng mỗi giây | Điểm cân bằng phổ biến giữa hiệu năng và tính bền | Có thể mất phần log chưa fsync khi crash; I/O chậm có thể làm cửa sổ dài hơn |
-| **appendfsync no** | Để hệ điều hành quyết định thời điểm đồng bộ | Giảm ép fsync từ Redis | Có thể mất nhiều cập nhật hơn nếu crash/mất nguồn |
+| **appendfsync always** | Requests frequent fsync for newly written data per policy | Reduces data loss window in ordinary crashes | High write latency and I/O; not an absolute guarantee across all failures |
+| **appendfsync everysec** | Performs fsync periodically, usually around every second | Common balance between performance and durability | Can lose un-fsynced log tail on crash; slow I/O can widen the window |
+| **appendfsync no** | Lets the OS decide when to sync | Reduces Redis-forced fsync overhead | Can lose more updates on crash/power loss |
 
-**Ghi nhận trong page cache của OS khác với fsync xuống thiết bị.** Khi tiến trình Redis crash nhưng kernel và disk còn tốt, một số dữ liệu đã write vẫn có thể được flush sau đó; khi mất nguồn/OS crash, những byte chưa bền có thể biến mất. RPO không thể suy ra chỉ từ tên tùy chọn mà cần xét **kiểu sự cố**.
+**Writing to the OS page cache differs from fsyncing to the device.** When the Redis process crashes while the kernel and disk remain healthy, some written data may still be flushed later; on power loss or OS crash, unpersisted bytes can disappear. RPO cannot be deduced from the option name alone without considering the **failure type**.
 
-### 5.3. Không nên diễn đạt everysec là “mất tối đa đúng một giây”
+### 5.3. Do Not Describe everysec as "Losing at Most Exactly One Second"
 
-Với **appendfsync everysec**, Redis thường đồng bộ định kỳ để giảm cửa sổ mất dữ liệu. Tuy vậy:
+With **appendfsync everysec**, Redis typically syncs periodically to shrink the data loss window. However:
 
-- Disk hoặc hệ điều hành có thể chậm/đang bị tắc I/O.
-- Quá trình AOF rewrite/backup, tải ghi cao và độ trễ fsync có thể tác động thời gian.
-- Mất nguồn, filesystem, controller hoặc ổ đĩa có thể thất bại ngoài giả định lý tưởng.
-- Failover có thể promote replica chưa nhận một số ghi, bất kể primary trước đó dùng everysec.
+- The disk or OS can be slow or experiencing I/O congestion.
+- AOF rewrite/backup processes, high write load, and fsync latency can affect timing.
+- Power, filesystem, controller, or drive failures can break ideal assumptions.
+- Failover can promote a replica that has not received some writes, regardless of whether the prior primary used everysec.
 
-Do đó, nói “thường chỉ có thể mất khoảng một giây cập nhật trong crash thông thường khi mọi thứ vận hành như thiết kế” thận trọng hơn một **SLA RPO ≤ 1 giây tuyệt đối**. Nếu doanh nghiệp yêu cầu RPO 0 cho tiền tệ, phải xem xét cơ chế giao dịch/durability chặt hơn và nguồn sự thật ở lớp khác.
+Therefore, saying "it usually risks losing only about one second of updates in an ordinary crash when everything operates as designed" is more accurate than claiming an **absolute RPO ≤ 1 second SLA**. If the business requires RPO 0 for financial data, stricter transaction/durability mechanisms and an authoritative source at another layer must be considered.
 
-### 5.4. AOF tăng kích thước theo lịch sử ghi
+### 5.4. AOF Grows in Size with Write History
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli -p 6379 SET lab:persistence:counter 0
@@ -279,54 +279,54 @@ redis-cli -p 6379 INCR lab:persistence:counter
 redis-cli -p 6379 INCR lab:persistence:counter
 ~~~
 
-Giá trị logic cuối là 3, nhưng log có thể biểu diễn nhiều thao tác thay đổi theo thời gian. Nếu chỉ append mãi mà không tái tổ chức, kích thước AOF có thể lớn hơn đáng kể trạng thái dữ liệu hiện tại.
+The final logical value is 3, yet the log may represent many mutations over time. If it only appends forever without reorganization, AOF size can grow significantly larger than the current data state.
 
-Vì vậy Redis hỗ trợ **AOF rewrite** để tái tạo biểu diễn gọn hơn của trạng thái đã tích lũy, không phải bằng cách xóa những lệnh ngay trong luồng ghi đang hoạt động một cách tùy tiện.
+Hence Redis supports **AOF rewrite** to regenerate a more compact representation of the accumulated state, rather than arbitrarily deleting commands inside an active write stream.
 
-### 5.5. Lợi ích và hạn chế của AOF
+### 5.5. Advantages and Limitations of AOF
 
-**Ưu điểm:** ghi nhật ký gần liên tục; thường giảm cửa sổ mất dữ liệu so với RDB định kỳ; điều chỉnh mức fsync; có thể phục hồi bằng replay từ log hợp lệ.
+**Advantages:** near-continuous logging; typically smaller data loss window than periodic RDB; tunable fsync levels; recoverable by replaying valid logs.
 
-**Hạn chế:** tăng disk write và latency, log cần rewrite để quản lý dung lượng, replay có thể tốn thời gian, AOF có thể bị **truncated/corrupted**, và file trên cùng volume không bảo vệ trước mất volume/xóa nhầm.
+**Limitations:** increased disk writes and latency, logs require rewriting to manage space, replay can be time-consuming, AOF can become **truncated/corrupted**, and files on the same volume do not protect against volume loss or accidental deletion.
 
-## 6. AOF rewrite và định dạng nhiều phần: cần hiểu trước khi backup
+## 6. AOF Rewrite and Multi-Part Format: Understand Before Backing Up
 
-### 6.1. Rewrite không có nghĩa “chạy lại mọi lệnh trên production”
+### 6.1. Rewrite Does Not Mean "Re-Running Every Command on Production"
 
-**BGREWRITEAOF** yêu cầu Redis tái tạo AOF ở chế độ nền, dựa trên trạng thái dữ liệu để rút gọn log cần thiết cho lần khởi động kế tiếp. Ví dụ, một key đã được INCR hàng triệu lần nhưng hiện chỉ có một giá trị có thể được diễn đạt bằng trạng thái cuối tương ứng khi xây lại base.
+**BGREWRITEAOF** instructs Redis to rebuild the AOF in the background based on current data state to compact the log needed for the next startup. For example, a key incremented millions of times that currently holds a single value can be expressed by its corresponding final state when rebuilding the base.
 
 ~~~bash
-# Chỉ chạy trên Redis lab hoặc instance đã được phép quản trị.
+# Run only on lab Redis or an instance you are authorized to administer.
 redis-cli -p 6379 BGREWRITEAOF
 redis-cli -p 6379 INFO persistence
 ~~~
 
-Lệnh trả về việc rewrite đã được lên lịch/bắt đầu **không chứng minh rewrite đã hoàn thành thành công**. Theo dõi **aof_rewrite_in_progress**, **aof_last_bgrewrite_status**, kích thước AOF và disk free sau khi xử lý xong.
+The command returning that rewrite has been scheduled/started **does not prove rewrite has completed successfully**. Monitor **aof_rewrite_in_progress**, **aof_last_bgrewrite_status**, AOF size, and free disk space after completion.
 
-### 6.2. Redis 7+ và multi-part AOF
+### 6.2. Redis 7+ and Multi-Part AOF
 
-Với những phiên bản Redis hiện đại, đặc biệt từ **Redis 7**, AOF thường được quản lý dưới dạng nhiều thành phần:
+In modern Redis versions, especially from **Redis 7**, AOF is typically managed as multiple parts:
 
-- **Base AOF**: biểu diễn trạng thái dữ liệu nền tại một mốc. Có thể dùng dạng lệnh hoặc phần mở đầu **RDB preamble** theo cấu hình.
-- **Incremental AOF**: ghi các cập nhật mới phát sinh sau mốc base tương ứng.
-- **Manifest**: ghi danh sách/quan hệ các phần file cần nạp đúng thứ tự.
+- **Base AOF**: represents the baseline data state at a checkpoint. May use command format or an **RDB preamble** depending on configuration.
+- **Incremental AOF**: records new updates occurring after the corresponding base checkpoint.
+- **Manifest**: records the list/relationship of file parts that must be loaded in the correct order.
 
 ~~~text
 data directory
   appendonlydir/
-    appendonly.aof.manifest           <- khai báo thành phần AOF đang hoạt động
+    appendonly.aof.manifest           <- declares active AOF components
     appendonly.aof.<generation>.base.rdb
     appendonly.aof.<generation>.incr.aof
-    ... (tên file/extension tùy phiên bản, cấu hình)
+    ... (filenames/extensions vary by version and config)
 ~~~
 
-Đây là **sơ đồ tên file minh họa**, không phải hợp đồng mọi Redis 7/8 đều dùng chính xác những tên hoặc extension đó. Các phiên bản cũ có thể dùng một file AOF đơn; Redis mới có thể thay đổi cách tổ chức file khi rewrite hoặc khi phục hồi.
+This is an **illustrative filename layout**, not a contract that every Redis 7/8 version uses those exact names or extensions. Older versions may use a single AOF file; newer Redis versions may change file organization during rewrite or recovery.
 
-**Hệ quả vận hành:** không copy duy nhất “appendonly.aof” theo thói quen cũ khi server đang dùng multi-part AOF. Muốn backup nhất quán phải xem xét **manifest và các file base/incremental tương ứng**, thời điểm rewrite đang diễn ra và khả năng snapshot volume/filesystem đúng cách.
+**Operational consequence:** do not copy only "appendonly.aof" out of old habit when the server uses multi-part AOF. A consistent backup requires handling the **manifest and its corresponding base/incremental files**, accounting for any ongoing rewrite, and using proper volume/filesystem snapshots.
 
-### 6.3. RDB preamble trong AOF không đồng nghĩa bật snapshot RDB riêng
+### 6.3. RDB Preamble in AOF Does Not Mean Separate RDB Snapshots Are Enabled
 
-Một cấu hình quen thuộc:
+A familiar configuration:
 
 ~~~conf
 appendonly yes
@@ -334,44 +334,44 @@ appendfsync everysec
 aof-use-rdb-preamble yes
 ~~~
 
-Khi AOF rewrite sử dụng RDB preamble, phần base có thể được lưu ở **định dạng RDB** để tăng hiệu quả lưu/nạp, trong khi các phần incremental vẫn thể hiện những thay đổi sau đó. Điều này **không có nghĩa** instance đã bật **các quy tắc save RDB định kỳ**.
+When AOF rewrite uses an RDB preamble, the base portion can be stored in **RDB format** to improve save/load efficiency, while incremental parts still capture subsequent changes. This **does not mean** the instance has enabled **periodic RDB save rules**.
 
-Phân biệt:
+Distinguish between:
 
-- **Snapshot RDB độc lập** theo lệnh BGSAVE hoặc điều kiện save.
-- **Base AOF dạng RDB preamble** như một phần của cơ chế AOF rewrite.
+- **Independent RDB snapshots** via BGSAVE commands or save conditions.
+- **Base AOF in RDB preamble form** as part of the AOF rewrite mechanism.
 
-Cả hai đều có thể dùng định dạng RDB ở một điểm, nhưng mục tiêu, lịch, filename và cách khôi phục không hoàn toàn giống nhau.
+Both may use RDB format at one point, but their purpose, schedule, filename, and recovery method are not identical.
 
-### 6.4. Chi phí rewrite
+### 6.4. Rewrite Cost
 
-BGREWRITEAOF thường sử dụng công việc nền/fork và có thể dẫn tới **CoW memory**, I/O lớn, thay đổi bộ nhớ đệm và độ trễ. Khi workload ghi cao, incremental AOF trong lúc rewrite vẫn tăng, nên tổng disk I/O và dung lượng tạm thời có thể lớn hơn trạng thái ổn định.
+BGREWRITEAOF typically uses background work/forking and can cause **CoW memory**, heavy I/O, cache churn, and latency. Under high write workloads, the incremental AOF continues growing during rewrite, so total disk I/O and temporary space usage can exceed steady state.
 
-Không đặt rewrite dày đặc để cố giảm vài MB AOF; phải quan sát **aof_current_size**, **aof_base_size**, rewrite progress, disk utilization và latency trước khi điều chỉnh ngưỡng tự động.
+Do not configure frequent rewrites just to shave off a few MB of AOF; observe **aof_current_size**, **aof_base_size**, rewrite progress, disk utilization, and latency before tuning automatic thresholds.
 
-### 6.5. Khi AOF bị truncated hoặc hỏng
+### 6.5. When AOF Is Truncated or Corrupted
 
-Một sự cố nguồn/disk có thể khiến phần cuối AOF chưa hoàn chỉnh. Redis có cơ chế khởi động và những tùy chọn xử lý AOF bị cắt cụt tùy phiên bản/config (ví dụ **aof-load-truncated**), nhưng **không nên dựa vào đó như bằng chứng không mất dữ liệu**.
+A power/disk incident can leave the tail of the AOF incomplete. Redis has startup mechanisms and options to handle truncated AOFs depending on version/config (e.g., **aof-load-truncated**), but **you must not rely on this as proof of zero data loss**.
 
-Quy trình an toàn khi gặp lỗi:
+Safe procedure when encountering errors:
 
-1. **Dừng thao tác ghi vào bản dữ liệu đang lỗi**, giữ log và file gốc.
-2. Tạo **bản sao nguyên trạng** của cả tập AOF liên quan trước khi sửa chữa.
-3. Xác định phiên bản Redis, cơ chế single/multi-part, manifest và lỗi được báo.
-4. Chỉ dùng công cụ kiểm tra/sửa AOF như **redis-check-aof** theo hướng dẫn phù hợp với đúng phiên bản và sau khi có backup; thao tác sửa có thể **cắt bỏ dữ liệu cuối log**.
-5. Khởi động thử trong môi trường cô lập và đối soát với nguồn dữ liệu/backup.
-6. Chỉ đưa kết quả phục hồi vào production sau khi chấp nhận rõ mức mất dữ liệu.
+1. **Stop writes to the corrupted data copy**, preserving logs and original files.
+2. Create an **exact copy** of the entire related AOF set before repairing.
+3. Identify the Redis version, single/multi-part mechanism, manifest, and reported error.
+4. Only use AOF check/repair tools like **redis-check-aof** following version-specific documentation and after taking a backup; repair operations may **truncate data at the end of the log**.
+5. Test starting up in an isolated environment and reconcile against data sources/backups.
+6. Only bring the recovered result into production after explicitly accepting the level of data loss.
 
-Không sửa manifest, xóa file incremental hoặc chạy lệnh fix trên file duy nhất chưa sao lưu chỉ vì Redis không khởi động được.
+Do not edit the manifest, delete incremental files, or run fix commands on the sole unbacked file just because Redis fails to start.
 
-## 7. Bật kết hợp RDB và AOF: tăng lựa chọn phục hồi, không phải hai bản copy độc lập
+## 7. Enabling Both RDB and AOF: More Recovery Options, Not Two Independent Copies
 
-### 7.1. Cấu hình minh họa
+### 7.1. Illustrative Configuration
 
 ~~~conf
-# Ví dụ cấu hình, không áp dụng mù lên instance đang có dữ liệu quan trọng.
+# Example config; do not apply blindly to an instance with critical data.
 save 900 1
-save 300 100
+save 300 10
 save 60 10000
 
 appendonly yes
@@ -379,101 +379,101 @@ appendfsync everysec
 aof-use-rdb-preamble yes
 ~~~
 
-Redis có thể duy trì **các snapshot RDB riêng** và **dữ liệu AOF** trên cùng instance. Khi Redis khởi động với AOF bật và tập file AOF hợp lệ, Redis thường ưu tiên **nạp từ AOF** vì nó có thể chứa những cập nhật mới hơn snapshot RDB; không nên đoán Redis sẽ tự động hợp nhất mọi thứ bằng cách “nạp RDB rồi replay AOF bất kỳ”.
+Redis can maintain **separate RDB snapshots** and **AOF data** on the same instance. When Redis starts with AOF enabled and a valid AOF file set, Redis typically prioritizes **loading from AOF** because it likely contains newer updates than the RDB snapshot; do not assume Redis will automatically merge everything by "loading RDB then replaying any arbitrary AOF".
 
-Với multi-part AOF, phần base và incremental của chính tập AOF được nạp theo **manifest** của cơ chế đó. Không trộn một file RDB tự chọn với một incremental AOF không cùng thế hệ rồi coi là một quy trình restore hợp lệ.
+With multi-part AOF, the base and incremental parts of that AOF set are loaded according to that mechanism's **manifest**. Do not mix a handpicked RDB file with an incremental AOF from a different generation and treat it as a valid restore procedure.
 
-### 7.2. Vì sao vẫn cần RDB khi đã dùng AOF?
+### 7.2. Why Keep RDB When Already Using AOF?
 
-Một số lý do thực tế:
+Some practical reasons:
 
-- Có **snapshot độc lập** dễ lưu trữ, vận chuyển và thử khôi phục.
-- Có thể xây chính sách backup theo mốc, giữ nhiều phiên bản RDB để khôi phục lỗi logic.
-- Có thêm phương án phục hồi hoặc điều tra khi AOF gặp sự cố, dù dữ liệu trong snapshot có thể cũ hơn.
-- Có thể phục vụ yêu cầu DR và kiểm toán backup theo mốc thời gian.
+- Having an **independent snapshot** that is easy to store, transfer, and test-restore.
+- Building a point-in-time backup policy, retaining multiple RDB versions to recover from logical errors.
+- Having an additional recovery or investigation option if AOF encounters issues, even though snapshot data may be older.
+- Meeting DR and point-in-time backup audit requirements.
 
-Nhưng mỗi lần BGSAVE và BGREWRITEAOF đều tiêu thụ tài nguyên; chạy cả hai trên node tải cao cần **dự phòng RAM/IO/CPU** và lịch phối hợp phù hợp.
+However, every BGSAVE and BGREWRITEAOF consumes resources; running both on a high-load node requires **RAM/IO/CPU headroom** and coordinated scheduling.
 
-### 7.3. Khi bật cả hai, cửa sổ mất dữ liệu phụ thuộc đường restore
+### 7.3. When Both Are Enabled, the Loss Window Depends on the Restore Path
 
-Ví dụ:
+Example:
 
 ~~~text
-10:00:00  RDB snapshot thành công
-10:04:00  AOF chứa các ghi đến 10:04:00
-10:04:01  Server mất điện
+10:00:00  RDB snapshot succeeded
+10:04:00  AOF contains writes up to 10:04:00
+10:04:01  Server loses power
 ~~~
 
-Nếu tập AOF phục hồi được, dữ liệu thường gần 10:04 hơn RDB 10:00. Nếu AOF không dùng được và phải khôi phục từ RDB 10:00, có thể mất thêm nhiều phút cập nhật. **Bật RDB không cải thiện tần suất fsync AOF**, mà bổ sung một điểm phục hồi độc lập theo chính sách snapshot.
+If the AOF set is recoverable, data will usually be closer to 10:04 than the 10:00 RDB. If AOF is unusable and you must restore from the 10:00 RDB, several additional minutes of updates may be lost. **Enabling RDB does not improve AOF fsync frequency**; it adds an independent recovery point per the snapshot policy.
 
-Tất cả những mốc trên là ví dụ; trên hệ thật phải xét AOF đã fsync đến đâu, timestamp của RDB, tính hợp lệ của file và thời điểm node/replica được phục hồi.
+All timestamps above are examples; on a real system, you must check how far AOF had fsynced, the RDB timestamp, file validity, and when nodes/replicas were recovered.
 
-### 7.4. Kết hợp không thay cho backup tách biệt
+### 7.4. Combining Both Does Not Replace Isolated Backups
 
-Nếu RDB và AOF đều được lưu trên cùng một ổ bị phá hủy, cả hai đều biến mất. Nếu hacker có quyền xóa toàn bộ volume, hoặc người vận hành nhầm lệnh phá dữ liệu và Redis ghi lại thao tác đó, hai file trên cùng máy không thể cung cấp lịch sử độc lập đáng tin cậy.
+If RDB and AOF are stored on the same destroyed drive, both disappear. If an attacker gains permission to wipe the entire volume, or an operator mistakenly runs a destructive command that Redis persists, two files on the same machine cannot provide reliable independent history.
 
-**Thiết kế backup vẫn phải có tách biệt về vị trí, phân quyền, retention, kiểm thử phục hồi và ít nhất một bản sao không dễ bị sửa/xóa cùng với nguồn.**
+**Backup design must still include location separation, access control, retention, restore testing, and at least one copy not easily modified/deleted alongside the source.**
 
-## 8. Ma trận chọn chế độ theo workload và RPO/RTO
+## 8. Mode Selection Matrix by Workload and RPO/RTO
 
-### 8.1. So sánh thực tế
+### 8.1. Practical Comparison
 
-| Tiêu chí | Không persistence | Chỉ RDB | Chỉ AOF | RDB + AOF |
+| Criterion | No Persistence | RDB Only | AOF Only | RDB + AOF |
 | --- | --- | --- | --- | --- |
-| Mục tiêu chính | Cache có thể dựng lại | Snapshot theo mốc | Nhật ký thay đổi gần liên tục | Có cả log gần đây và snapshot |
-| Khôi phục sau restart | Không tự phục hồi RAM đã mất | Nạp snapshot gần nhất | Nạp/replay AOF hợp lệ | Thường nạp theo AOF hợp lệ khi AOF bật |
-| Cửa sổ mất cập nhật | Có thể toàn bộ trạng thái node | Sau snapshot cuối | Phụ thuộc fsync/IO | Phụ thuộc AOF khi khôi phục theo AOF; RDB là mốc dự phòng |
-| I/O định kỳ | Thấp do persistence | Spike khi snapshot | Ghi log và fsync liên tục | Cộng chi phí hai cơ chế |
-| RAM tạm thời cho fork/CoW | Không do RDB/AOF rewrite | Có khi BGSAVE | Có thể có khi BGREWRITEAOF | Có thể có từ cả hai loại background task |
-| Khả năng backup theo thời điểm | Cần dựng lại từ nguồn | Tốt với snapshot đã kiểm tra | Cần sao lưu nhất quán tập AOF | Linh hoạt nhưng phức tạp hơn |
-| Phức tạp vận hành | Thấp ở file, cao ở warm-up | Trung bình | Trung bình–cao | Cao hơn |
-| Phù hợp nhất | Cache thuần, dữ liệu có nguồn thật | State chấp nhận mất vài mốc gần đây | State cần RPO nhỏ hơn và chịu được AOF | State quan trọng, cần nhiều đường phục hồi |
+| Primary goal | Rebuildable cache | Point-in-time snapshots | Near-continuous change log | Both recent logs and snapshots |
+| Recovery after restart | Does not auto-recover lost RAM | Loads latest snapshot | Loads/replays valid AOF | Usually loads valid AOF when AOF is enabled |
+| Update loss window | Potentially entire node state | After last snapshot | Depends on fsync/IO | Depends on AOF when restoring via AOF; RDB serves as fallback checkpoint |
+| Periodic I/O | Low from persistence | Spikes during snapshots | Continuous log writes and fsync | Combined cost of both mechanisms |
+| Temporary RAM for fork/CoW | None from RDB/AOF rewrite | Present during BGSAVE | Possible during BGREWRITEAOF | Possible from both types of background tasks |
+| Point-in-time backup capability | Must rebuild from source | Good with verified snapshots | Requires consistent AOF set backup | Flexible but more complex |
+| Operational complexity | Low for files, high for warm-up | Medium | Medium–high | Higher |
+| Best suited for | Pure cache, data with authoritative source | State tolerating loss of recent checkpoints | State needing smaller RPO and tolerating AOF | Critical state requiring multiple recovery paths |
 
-**Không nên đọc bảng như một hệ xếp hạng tuyệt đối.** Ví dụ AOF thường có RPO tốt hơn RDB nhưng nếu disk bị mất, không có backup nào thì kết quả cũng là mất toàn bộ. RDB có thể nạp nhanh và đơn giản, nhưng với dataset lớn hoặc bộ nhớ hạn chế vẫn có thể kéo dài RTO.
+**Do not read this table as an absolute ranking.** For instance, AOF generally has better RPO than RDB, yet if a disk is lost without backups, the result is still total loss. RDB can load quickly and simply, but with large datasets or limited memory it can still extend RTO.
 
-### 8.2. Bốn tình huống thiết kế điển hình
+### 8.2. Four Typical Design Scenarios
 
-**Tình huống A — Cache catalog:** database PostgreSQL là nguồn chính xác, Redis chỉ giữ các bản ghi đọc nhiều và TTL vài phút. Chấp nhận mất toàn bộ cache sau restart, nhưng phải có cache warming/backpressure. **Không persistence** có thể là lựa chọn tốt nếu nguồn DB chịu được miss burst.
+**Scenario A — Catalog cache:** PostgreSQL is the authoritative source; Redis only holds frequently read records with a few minutes TTL. Losing the entire cache on restart is acceptable, provided cache warming/backpressure exists. **No persistence** can be a good choice if the source DB can handle miss bursts.
 
-**Tình huống B — Dữ liệu phân tích tạm:** Redis giữ trạng thái đếm/aggregation đang tính, có thể tái nạp nhưng tốn chi phí. Chấp nhận mất dữ liệu từ snapshot gần nhất và có lịch backup. **RDB** có thể đủ nếu RPO/RTO được đo và sản phẩm chấp nhận rollback.
+**Scenario B — Temporary analytics data:** Redis holds in-progress counters/aggregations that can be reloaded at high cost. Losing data since the latest snapshot is acceptable and a backup schedule exists. **RDB** may suffice if RPO/RTO are measured and the product accepts rollback.
 
-**Tình huống C — State công việc khó dựng lại:** một worker ghi nhiều thay đổi không dễ replay; cần giảm cửa sổ mất cập nhật. **AOF everysec/always tùy mục tiêu** có thể phù hợp hơn RDB-only, với chi phí I/O và giới hạn khi failover cần được đánh giá.
+**Scenario C — Hard-to-rebuild job state:** a worker writes many changes not easily replayed; the update loss window must be minimized. **AOF everysec/always depending on goals** may fit better than RDB-only, with I/O costs and failover limits evaluated.
 
-**Tình huống D — Redis giữ nhiều loại state quan trọng:** muốn AOF để phục hồi gần đây, thêm RDB độc lập để backup/DR và kiểm thử restore. **Kết hợp RDB + AOF** có thể là lựa chọn cân bằng, nhưng phải tính kỹ tài nguyên fork/CoW, backup consistency và quy trình khôi phục.
+**Scenario D — Redis holding diverse critical state:** you want AOF for recent recovery, plus independent RDB for backup/DR and restore testing. **Combining RDB + AOF** can be a balanced choice, provided fork/CoW resources, backup consistency, and restore procedures are carefully planned.
 
-### 8.3. Đặt số liệu trước khi quyết định
+### 8.3. Establish Numbers Before Deciding
 
-Giả sử một hệ thống có:
+Suppose a system has:
 
 ~~~text
-Write rate trung bình: 5.000 thao tác thay đổi/giây
-RPO mục tiêu:         <= 15 giây
-RTO mục tiêu:         <= 10 phút
-Dung lượng RAM:       16 GiB
-Số node Redis:        1 primary + 1 replica
+Average write rate:   5,000 mutating operations/second
+Target RPO:           <= 15 seconds
+Target RTO:           <= 10 minutes
+RAM capacity:         16 GiB
+Redis nodes:          1 primary + 1 replica
 ~~~
 
-Nếu chỉ RDB với snapshot cách nhau vài phút, **rủi ro mất dữ liệu sau snapshot** có thể không phù hợp RPO 15 giây. AOF everysec có thể giảm cửa sổ trong crash thông thường, nhưng **không tự chứng minh RPO 15 giây** trước lỗi disk, failover replica chậm hoặc vận hành backup sai. Cần thử nghiệm ghi tải, ép lỗi kiểm soát và đo dữ liệu phục hồi.
+With RDB-only snapshots spaced minutes apart, **data loss risk after a snapshot** may fail a 15-second RPO. AOF everysec can shrink the window in ordinary crashes, but **does not automatically prove a 15-second RPO** against disk failure, slow replica failover, or faulty backup operations. You must run write-load tests, controlled fault injection, and measure recovered data.
 
-Đồng thời, cần ước lượng **AOF bytes/s** và **disk bandwidth**, không chỉ số lệnh/s: một lệnh HSET giá trị 1 KiB khác nhiều lệnh INCR chỉ vài byte. RTO 10 phút còn phụ thuộc tốc độ nạp file, CPU/disk phục hồi, kích thước dataset và warm-up kết nối Java.
+At the same time, estimate **AOF bytes/s** and **disk bandwidth**, not just commands/s: a 1 KiB HSET value differs greatly from a few-byte INCR. A 10-minute RTO also depends on file load speed, recovery CPU/disk, dataset size, and Java connection warm-up.
 
-### 8.4. Công thức tính chi phí mất dữ liệu sơ bộ
+### 8.4. Preliminary Data Loss Estimation Formula
 
-Nếu ghi trung bình \(W\) thay đổi/giây và một sự cố làm mất \(\Delta t\) giây ghi mới nhất, số thao tác có khả năng cần đối soát gần đúng:
+If writes average \(W\) mutations/second and an incident loses the latest \(\Delta t\) seconds of writes, the approximate number of operations potentially needing reconciliation is:
 
 \[
 \text{lost operations} \approx W \times \Delta t
 \]
 
-Ví dụ **5.000 ghi/giây × 10 giây = khoảng 50.000 thao tác** cần kiểm tra sau sự cố. Đây là số thao tác, **không phải** số key duy nhất hoặc số bản ghi nghiệp vụ bị mất: nhiều thao tác có thể cùng cập nhật một key, một số lệnh idempotent, một số lệnh ảnh hưởng nhiều field.
+For example, **5,000 writes/sec × 10 sec = approximately 50,000 operations** to verify after an incident. This is an operation count, **not** the number of unique keys or business records lost: many operations may update the same key, some commands are idempotent, and some affect multiple fields.
 
-Không suy ra lượng dữ liệu mất chính xác chỉ bằng phép tính này; phải đối soát với nguồn sự thật, event log và trạng thái đã được client nhận ACK.
+Do not deduce exact business data loss solely from this calculation; reconcile against the source of truth, event logs, and states acknowledged to clients.
 
-## 9. Cấu hình và quan sát trạng thái persistence đúng cách
+## 9. Properly Configuring and Observing Persistence State
 
-### 9.1. Không lấy file redis.conf làm bằng chứng duy nhất
+### 9.1. Do Not Treat redis.conf as the Sole Proof
 
-Redis có thể được chạy qua container, systemd, command-line flags hoặc managed Redis với cấu hình khác file bạn đang xem. Muốn biết instance hiện hành đang hoạt động ra sao, hãy hỏi **chính endpoint Redis mà ứng dụng đang kết nối**:
+Redis can run via containers, systemd, command-line flags, or managed Redis with configurations differing from the file you are viewing. To know how the live instance is actually operating, query **the exact Redis endpoint the application connects to**:
 
 ~~~bash
 redis-cli -p 6379 CONFIG GET save
@@ -484,100 +484,100 @@ redis-cli -p 6379 CONFIG GET dbfilename
 redis-cli -p 6379 INFO persistence
 ~~~
 
-Một số môi trường managed/ACL giới hạn CONFIG GET. Khi đó đọc thông số qua dashboard/provider và kiểm chứng bằng phương pháp được phép; đừng nới ACL hoặc dùng tài khoản quản trị chỉ để chạy một bài kiểm tra.
+Some managed/ACL environments restrict CONFIG GET. In those cases, read parameters via the provider dashboard and verify using authorized methods; do not relax ACLs or use admin credentials just to run a test.
 
-**CONFIG GET trả cấu hình hiện hành**, không tự chứng minh file disk đang ghi thành công. **INFO persistence** và log hệ thống mới giúp đánh giá các lỗi gần đây và hoạt động thực.
+**CONFIG GET returns active runtime config**, not proof that disk files are successfully writing. **INFO persistence** and system logs help evaluate recent errors and actual behavior.
 
-### 9.2. Các trường hữu ích trong INFO persistence
+### 9.2. Useful Fields in INFO persistence
 
-| Trường thường gặp | Ý nghĩa để chẩn đoán |
+| Common Field | Diagnostic Meaning |
 | --- | --- |
-| **rdb_bgsave_in_progress** | Có tiến trình lưu snapshot RDB nền đang chạy hay không |
-| **rdb_last_bgsave_status** | Trạng thái thành công/thất bại của lần BGSAVE gần nhất |
-| **rdb_last_save_time** | Thời điểm snapshot gần nhất được ghi nhận |
-| **rdb_changes_since_last_save** | Mức thay đổi được theo dõi từ snapshot gần nhất |
-| **aof_enabled** | AOF có được bật hay không |
-| **aof_rewrite_in_progress** | Có đang rewrite AOF hay không |
-| **aof_last_bgrewrite_status** | Trạng thái của lần AOF rewrite gần nhất |
-| **aof_last_write_status** | Có lỗi ghi AOF đã được ghi nhận hay không |
-| **aof_current_size** | Kích thước logic/được báo cáo của AOF hiện hành |
-| **aof_base_size** | Mốc tham chiếu cho đánh giá mức tăng AOF so với base |
-| **aof_delayed_fsync** | Số lần fsync bị trễ theo metric phiên bản hỗ trợ |
+| **rdb_bgsave_in_progress** | Whether a background RDB snapshot save is currently running |
+| **rdb_last_bgsave_status** | Success/failure status of the latest BGSAVE |
+| **rdb_last_save_time** | Timestamp recorded for the latest snapshot |
+| **rdb_changes_since_last_save** | Tracked changes since the latest snapshot |
+| **aof_enabled** | Whether AOF is enabled |
+| **aof_rewrite_in_progress** | Whether an AOF rewrite is currently running |
+| **aof_last_bgrewrite_status** | Status of the latest AOF rewrite |
+| **aof_last_write_status** | Whether an AOF write error has been recorded |
+| **aof_current_size** | Logical/reported size of the current AOF |
+| **aof_base_size** | Baseline reference for evaluating AOF growth relative to base |
+| **aof_delayed_fsync** | Count of delayed fsyncs per version-supported metrics |
 
-Tên metric, đơn vị và số field có thể khác theo **phiên bản Redis, chế độ persistence và môi trường managed**. Trường bị thiếu **không** tự đồng nghĩa Redis bị lỗi; cần đọc tài liệu đúng version và so sánh trước/sau một thay đổi có kiểm soát.
+Field names, units, and counts can vary by **Redis version, persistence mode, and managed environment**. A missing field does **not** automatically mean Redis is broken; consult version-specific docs and compare before/after a controlled change.
 
-Ví dụ quy trình quan sát:
+Example observation workflow:
 
 ~~~text
-1. Kiểm tra CONFIG GET appendonly / save.
-2. Đọc INFO persistence, ghi nhận rdb_last_bgsave_status và aof_last_write_status.
-3. Xem disk free, disk latency, log Redis và hệ điều hành.
-4. Khi thấy lỗi, kiểm tra từ thời điểm nào Redis không thể lưu bền.
-5. Đối chiếu với yêu cầu RPO/RTO và đường phục hồi dự phòng.
+1. Check CONFIG GET appendonly / save.
+2. Read INFO persistence, noting rdb_last_bgsave_status and aof_last_write_status.
+3. Inspect free disk space, disk latency, Redis logs, and OS logs.
+4. When errors appear, determine since when Redis has been unable to persist.
+5. Cross-reference against RPO/RTO requirements and fallback recovery paths.
 ~~~
 
-### 9.3. stop-writes-on-bgsave-error và lỗi disk
+### 9.3. stop-writes-on-bgsave-error and Disk Errors
 
-Khi RDB được cấu hình và việc lưu snapshot gặp lỗi, Redis có tùy chọn như **stop-writes-on-bgsave-error** để ngừng nhận một số thao tác ghi theo chính sách, tránh tiếp tục tạo cảm giác an toàn khi persistence đang thất bại.
+When RDB is configured and snapshot saving fails, Redis has options like **stop-writes-on-bgsave-error** to stop accepting certain write operations by policy, avoiding giving a false sense of security while persistence is failing.
 
-Khi gặp:
+When encountering:
 
 ~~~text
 MISCONF Redis is configured to save RDB snapshots,
 but it is currently unable to persist on disk
 ~~~
 
-đừng “sửa” bằng cách vội tắt cơ chế bảo vệ ghi trên production. Cần điều tra:
+do not "fix" it by hastily disabling the write protection in production. Investigate:
 
-- Volume có đầy không, inode còn không?
-- User chạy Redis có quyền ghi thư mục và file không?
-- BGSAVE thất bại do fork, RAM/CoW, kernel policy hoặc lỗi I/O?
-- Khi nào snapshot cuối thành công và có backup độc lập nào?
-- Có cách giảm tải/tăng dung lượng hoặc chuyển traffic an toàn không?
+- Is the volume full or out of inodes?
+- Does the Redis user have write permissions on the directory and file?
+- Did BGSAVE fail due to fork, RAM/CoW, kernel policy, or I/O errors?
+- When did the last snapshot succeed, and are there independent backups?
+- Can load be reduced, storage expanded, or traffic safely shifted?
 
-Sau khắc phục, xác nhận snapshot/AOF hoạt động thật. **Một phản hồi ghi thành công khi cơ chế bảo vệ bị vô hiệu không chứng minh durability đã trở lại.**
+After remediation, confirm snapshot/AOF actually works. **A successful write response while protection is disabled does not prove durability has returned.**
 
-### 9.4. CONFIG SET và CONFIG REWRITE không phải thao tác vô hại
+### 9.4. CONFIG SET and CONFIG REWRITE Are Not Harmless Operations
 
-Trong môi trường được phép quản trị, Redis có thể hỗ trợ đổi cấu hình runtime bằng **CONFIG SET**. Nhưng:
+In environments allowing administration, Redis may support runtime configuration changes via **CONFIG SET**. However:
 
-- Một số tham số đổi được lúc chạy, một số không hoặc có hạn chế theo version.
-- Đổi runtime có thể kích hoạt công việc nền, tăng disk I/O, latency và RAM.
-- **CONFIG REWRITE** có thể ghi cấu hình về file, nếu có file phù hợp và quyền ghi; môi trường container/managed có thể không hỗ trợ.
-- Khi server restart hoặc được orchestration khởi tạo lại, cấu hình runtime chưa được lưu/không được quản lý trong IaC có thể **mất hiệu lực**.
+- Some parameters can be changed at runtime while others cannot or have version limits.
+- Runtime changes can trigger background tasks, increasing disk I/O, latency, and RAM.
+- **CONFIG REWRITE** can write config back to a file if an appropriate file and write permissions exist; container/managed environments may not support it.
+- When the server restarts or is recreated by orchestration, runtime config not saved or managed in IaC can **lose effect**.
 
-**Không chạy CONFIG SET appendonly yes/no trên instance có dữ liệu quan trọng chỉ để thực hành.** Hãy tạo Redis lab riêng với cấu hình chủ động ngay từ lúc khởi động, rồi đo sự khác biệt trên node đó.
+**Do not run CONFIG SET appendonly yes/no on an instance with critical data just to practice.** Spin up a dedicated lab Redis with explicit startup configuration, then measure differences on that node.
 
-## 10. Chi phí RAM, CPU, disk và ảnh hưởng lên latency Java
+## 10. RAM, CPU, Disk Costs and Impact on Java Latency
 
-### 10.1. Fork và copy-on-write
+### 10.1. Fork and Copy-on-Write
 
-Khi Redis tạo tiến trình nền phục vụ BGSAVE hoặc một số dạng AOF rewrite, parent vẫn tiếp tục xử lý ghi. Trang bộ nhớ bị sửa sau khi fork có thể phải **sao chép theo copy-on-write**. Tác động:
+When Redis spawns a background process for BGSAVE or certain forms of AOF rewrite, the parent continues handling writes. Memory pages modified after the fork may need to be **copied via copy-on-write**. Impacts:
 
 ~~~text
-Redis dataset lớn + write rate cao
+Large Redis dataset + high write rate
          |
-         +--> fork có thể gây latency spike
-         +--> parent ghi làm tăng số trang CoW
-         +--> RAM thực tế có thể tăng đáng kể
-         +--> child ghi RDB/AOF base dùng disk I/O
+         +--> fork can cause a latency spike
+         +--> parent writes increase CoW pages
+         +--> actual RAM usage can grow significantly
+         +--> child writing RDB/AOF base consumes disk I/O
 ~~~
 
-Một node có **maxmemory 8 GiB** và RAM vật lý chỉ nhỉnh hơn 8 GiB không tự chắc an toàn cho fork, CoW, client buffers, allocator overhead và page cache. Phải dự phòng headroom dựa trên workload. **maxmemory không phải giới hạn cứng cho toàn bộ RSS của Redis và child process**.
+A node with **maxmemory 8 GiB** and physical RAM only slightly above 8 GiB is not automatically safe for fork, CoW, client buffers, allocator overhead, and page cache. Headroom must be provisioned based on workload. **maxmemory is not a hard cap for total RSS of Redis and child processes.**
 
-### 10.2. Disk bandwidth và fsync có thể ảnh hưởng p99
+### 10.2. Disk Bandwidth and fsync Can Affect p99
 
-AOF appendfsync always có thể đòi hỏi độ trễ lưu bền thấp ở đường ghi. Nếu disk đang phục vụ snapshot, rewrite hoặc các container khác, p95/p99 của SET/HSET/INCR có thể tăng.
+AOF appendfsync always can demand low persistence latency on the write path. If the disk is serving snapshots, rewrites, or other containers, p95/p99 of SET/HSET/INCR may rise.
 
-Các metric cần ghép khi phân tích:
+Metrics to correlate during analysis:
 
-| Nơi đo | Chỉ số |
+| Where to Measure | Indicators |
 | --- | --- |
-| Java/Lettuce | Command latency p50/p95/p99, timeout, retry, connection pool wait |
-| Redis | INFO persistence, INFO memory, INFO stats, SLOWLOG, LATENCY nếu bật |
-| Hệ điều hành | Disk throughput, disk utilization, I/O wait, fsync latency, filesystem errors |
-| Container/VM | CPU throttling, memory limit, OOM kill, volume quota |
-| Ứng dụng | Tỷ lệ timeout ghi có kết quả chưa xác định, request replay/đối soát |
+| Java/Lettuce | Command latency p50/p95/p99, timeouts, retries, connection pool wait |
+| Redis | INFO persistence, INFO memory, INFO stats, SLOWLOG, LATENCY if enabled |
+| Operating System | Disk throughput, disk utilization, I/O wait, fsync latency, filesystem errors |
+| Container/VM | CPU throttling, memory limit, OOM kills, volume quota |
+| Application | Rate of write timeouts with unknown outcomes, request replay/reconciliation |
 
 ~~~bash
 redis-cli -p 6379 INFO persistence
@@ -587,95 +587,95 @@ redis-cli -p 6379 SLOWLOG GET 10
 redis-cli -p 6379 LATENCY LATEST
 ~~~
 
-**SLOWLOG** không bao gồm toàn bộ thời gian socket/network/client queue, còn LATENCY monitor phụ thuộc cấu hình thu thập. Không thấy lệnh chậm trong SLOWLOG **không chứng minh** Java không bị latency do disk/connection ở một lớp khác.
+**SLOWLOG** does not include full socket/network/client queue time, and LATENCY monitor depends on collection settings. Seeing no slow commands in SLOWLOG **does not prove** Java is free from disk/connection latency at another layer.
 
-### 10.3. Chạy snapshot và rewrite cùng thời điểm cần cân nhắc
+### 10.3. Running Snapshots and Rewrites Concurrently Requires Consideration
 
-Một RDB BGSAVE lớn và AOF rewrite cũng có thể cần công việc background, fork/CoW và dùng disk. Redis có cơ chế điều phối/trì hoãn các background job tùy phiên bản, nhưng **đừng tự giả định mọi thứ sẽ chạy song song miễn phí hoặc không ảnh hưởng throughput**.
+A large RDB BGSAVE and an AOF rewrite can both require background jobs, fork/CoW, and disk usage. Redis has coordination/deferral mechanisms for background jobs depending on version, but **never assume everything runs in parallel for free or without throughput impact**.
 
-Nếu có lịch sao lưu bên ngoài và auto rewrite, theo dõi các khoảng giao nhau và độ trễ. Có thể điều chỉnh lịch nghiệp vụ hoặc năng lực IO để tránh giờ cao điểm, sau khi đo chứ không điều chỉnh ngẫu nhiên.
+If external backup schedules and auto-rewrites exist, monitor overlaps and latency. Business schedules or IO capacity can be adjusted to avoid peak hours, based on measurements rather than random guesses.
 
-### 10.4. Kiểm tra độ trễ startup
+### 10.4. Checking Startup Latency
 
-RTO không chỉ là thời gian boot tiến trình:
+RTO is not just process boot time:
 
 ~~~text
-Thời gian khởi động Redis
-    + thời gian nạp RDB/AOF
-    + thời gian bắt kịp replication / failover
-    + thời gian chuyển DNS/endpoint
-    + warm-up cache/client
-    + kiểm tra ứng dụng sẵn sàng phục vụ
+Redis startup time
+    + RDB/AOF loading time
+    + replication / failover catch-up time
+    + DNS/endpoint switch time
+    + cache/client warm-up
+    + application readiness verification
 ~~~
 
-Một Redis có thể trả PING trước hoặc sau những bước vận hành khác tùy môi trường; readiness của ứng dụng cần xác định rõ mức tải, dữ liệu còn đủ và các dependency có hoạt động chưa. Nếu phải load dataset lớn từ AOF, cần diễn tập restore thay vì chỉ đo restart trên dữ liệu nhỏ.
+Redis may answer PING before or after other operational steps depending on the environment; application readiness must clearly verify load levels, data completeness, and dependency health. If loading a large dataset from AOF is required, rehearse restoration rather than measuring restarts only on small datasets.
 
-### 10.5. Eviction và expired key không giống dữ liệu bị mất do persistence
+### 10.5. Eviction and Expired Keys Differ from Persistence Data Loss
 
-Redis có thể tự xóa key khi TTL hết hạn và có thể evict key theo chính sách **maxmemory-policy**. Nếu sau restart một key không còn, nguyên nhân có thể là:
+Redis can automatically delete keys when TTL expires and can evict keys under **maxmemory-policy**. If a key is missing after restart, possible reasons include:
 
-- Key chưa từng nằm trong snapshot/AOF đã phục hồi.
-- Key **đã hết TTL**, Redis loại bỏ khi nạp/truy cập theo ngữ nghĩa expiration.
-- Key đã bị DEL hoặc bị eviction trước khi lưu.
-- Ứng dụng đã ghi vào **database index/endpoint** khác.
+- The key was never in the restored snapshot/AOF.
+- The key's **TTL expired**, and Redis removed it on load/access per expiration semantics.
+- The key was deleted via DEL or evicted before saving.
+- The application wrote to a different **database index/endpoint**.
 
-Không kết luận “RDB bị lỗi” chỉ vì một key TTL 30 giây không còn sau khi restore 10 phút. Kiểm chứng bằng key không có TTL trong lab và ghi lại timestamp/TTL của các key có thời hạn.
+Do not conclude "RDB is broken" just because a key with a 30-second TTL is gone after a 10-minute restore. Verify with non-TTL keys in the lab and record timestamps/TTLs of expiring keys.
 
-## 11. Backup và restore: thử khôi phục mới biết mức bền thực tế
+## 11. Backup and Restore: Only Testing Restoration Reveals Real Durability
 
-### 11.1. Phân biệt ba lớp khôi phục
+### 11.1. Distinguish Three Recovery Layers
 
-| Lớp | Công dụng | Không thay thế được gì? |
+| Layer | Purpose | What It Cannot Replace |
 | --- | --- | --- |
-| **Persistence tại node** | Nạp lại dữ liệu sau restart/crash với file còn nguyên | Không bảo vệ mất toàn bộ volume |
-| **Replica / Sentinel / Cluster failover** | Tiếp tục phục vụ khi node mất | Không giữ lịch sử trước xóa nhầm hoặc bảo đảm ghi mới nhất đã replicate |
-| **Backup độc lập** | Khôi phục sau mất volume, lỗi logic, ransomware, sửa nhầm | Không tự giúp traffic tiếp tục tức thời nếu chưa có DR plan |
+| **Node-level persistence** | Reloads data after restart/crash when files remain intact | Does not protect against entire volume loss |
+| **Replica / Sentinel / Cluster failover** | Continues serving when a node fails | Does not keep history before accidental deletion or guarantee latest writes were replicated |
+| **Independent backup** | Recovers from volume loss, logic bugs, ransomware, accidental edits | Does not automatically resume traffic instantaneously without a DR plan |
 
-Một kiến trúc đáng tin cần xem cả ba thay vì chọn chỉ một.
+A reliable architecture evaluates all three rather than picking just one.
 
-### 11.2. Sao lưu RDB theo mốc
+### 11.2. Point-in-Time RDB Backup
 
-Quy trình mẫu ở mức vận hành:
+Sample operational procedure:
 
-1. Xác định node nguồn, quyền truy cập, disk free và thời điểm lưu.
-2. Yêu cầu **BGSAVE** trong thời gian phù hợp nếu cần snapshot mới.
-3. Chờ **rdb_bgsave_in_progress=0**, kiểm tra **rdb_last_bgsave_status=ok** và **LASTSAVE** đã cập nhật nếu mong đợi.
-4. Sao chép **file RDB hoàn chỉnh** đến vị trí lưu backup riêng theo công cụ được phép.
-5. Ghi metadata: môi trường/cluster, Redis version, thời gian snapshot, checksum, kích thước và khoá mã hóa nếu dùng.
-6. Thử phục hồi backup ở môi trường cô lập, kiểm tra dữ liệu và TTL, sau đó xác nhận backup có thể dùng.
+1. Identify source node, access permissions, free disk space, and save time.
+2. Request **BGSAVE** during an appropriate window if a fresh snapshot is needed.
+3. Wait for **rdb_bgsave_in_progress=0**, verify **rdb_last_bgsave_status=ok** and that **LASTSAVE** updated as expected.
+4. Copy the **completed RDB file** to a separate backup location using authorized tools.
+5. Record metadata: environment/cluster, Redis version, snapshot time, checksum, size, and encryption key if used.
+6. Test restoring the backup in an isolated environment, inspect data and TTLs, then confirm the backup is usable.
 
-Việc file **dump.rdb** tồn tại không chứng minh nó là snapshot mới nhất hay đủ dữ liệu. Nếu BGSAVE thất bại, file cũ có thể vẫn còn. Không gọi việc “đã copy xong” là **backup thành công** khi chưa kiểm chứng phục hồi.
+The mere existence of **dump.rdb** does not prove it is the latest snapshot or contains complete data. If BGSAVE failed, the old file may still sit there. Do not declare "copy finished" as a **successful backup** without verifying restoration.
 
-### 11.3. Sao lưu AOF nhiều phần
+### 11.3. Backing Up Multi-Part AOF
 
-Với Redis dùng multi-part AOF, phải lấy một bộ **base, incremental và manifest tương thích với cùng trạng thái logic**. Copy từng file trong khi BGREWRITEAOF thay đổi manifest có thể tạo một backup không nhất quán.
+With Redis using multi-part AOF, you must capture a **base, incremental, and manifest set consistent with the same logical state**. Copying individual files while BGREWRITEAOF alters the manifest can produce an inconsistent backup.
 
-Hãy dùng một cơ chế hỗ trợ **quiesce, snapshot filesystem/volume nhất quán hoặc quy trình backup tương thích Redis version**; không tự gộp các phần file lấy tại những mốc khác nhau. Giữ nguyên metadata và kiểm tra file trên máy restore test.
+Use a mechanism supporting **quiesce, consistent filesystem/volume snapshots, or Redis-version-compatible backup procedures**; do not manually combine file parts captured at different moments. Preserve metadata and verify files on a restore test machine.
 
-Nếu có RDB snapshot độc lập đáng tin và nguồn log nghiệp vụ, có thể chọn backup bằng RDB và replay sự kiện theo thiết kế; nhưng **không** coi một RDB từ ngày hôm qua có khả năng tạo lại mọi cập nhật nếu event log không tồn tại.
+If you have reliable independent RDB snapshots and business event logs, you can choose RDB backup plus event replay by design; however, **never** assume yesterday's RDB can recreate all updates if event logs do not exist.
 
-### 11.4. Restore phải thực hiện thử ở môi trường cô lập trước
+### 11.4. Restores Must Be Tested in an Isolated Environment First
 
-Quy trình mẫu:
+Sample workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận backup + metadata"] --> B["Xác minh checksum/phiên bản/quyền"]
-    B --> C["Tạo Redis instance cô lập, volume trống"]
-    C --> D["Đặt đúng tập RDB hoặc AOF phù hợp"]
-    D --> E["Khởi động và đọc log loading"]
-    E --> F["Kiểm tra số key, loại dữ liệu, TTL và mẫu giá trị"]
-    F --> G["Đối soát nghiệp vụ, đo thời gian khôi phục"]
-    G --> H{"Đạt RPO/RTO và dữ liệu đúng?"}
-    H -- "Có" --> I["Phê duyệt DR/cutover theo quy trình"]
-    H -- "Không" --> J["Điều tra và chọn bản backup khác"]
+    A["Receive backup + metadata"] --> B["Verify checksum/version/permissions"]
+    B --> C["Create isolated Redis instance, empty volume"]
+    C --> D["Place appropriate RDB or AOF file set"]
+    D --> E["Start up and inspect loading logs"]
+    E --> F["Check key counts, data types, TTLs, and sample values"]
+    F --> G["Reconcile business data, measure restore duration"]
+    G --> H{"Meets RPO/RTO and data correctness?"}
+    H -- "Yes" --> I["Approve DR/cutover per procedure"]
+    H -- "No" --> J["Investigate and select another backup"]
 ~~~
 
-**Không** copy file backup đè lên data directory của một Redis production đang chạy. Không đưa một bản phục hồi chưa kiểm chứng vào endpoint đang phục vụ request ghi thật. Nếu Redis cũ bật AOF mà bạn chỉ đặt RDB mới, Redis có thể vẫn nạp AOF cũ theo cấu hình; hãy khởi tạo một môi trường restore có cấu hình và tập file **phù hợp đúng dự định**.
+**Do not** copy backup files over the data directory of a running production Redis. Do not route an unverified restoration to an endpoint serving live write requests. If the old Redis had AOF enabled and you only drop in a new RDB, Redis may still load the old AOF per configuration; spin up a restore environment with config and file sets **matching your exact intent**.
 
-### 11.5. Cần kiểm tra dữ liệu theo ngữ nghĩa, không chỉ DBSIZE
+### 11.5. Check Data Semantically, Not Just DBSIZE
 
-Sau restore có thể kiểm tra:
+After restoring, you can verify:
 
 ~~~bash
 redis-cli -p 6389 PING
@@ -686,48 +686,48 @@ redis-cli -p 6389 TTL lab:persistence:cart:42
 redis-cli -p 6389 INFO persistence
 ~~~
 
-**DBSIZE** là số key trong một logical Redis database tại thời điểm đọc; không phải chứng cứ mọi bản ghi nghiệp vụ đã khớp. Trong Cluster, các database logical có giới hạn khác standalone và DBSIZE trên một node không phải tổng toàn Cluster. Kiểm tra **mẫu key**, phân phối kiểu dữ liệu, count của tập quan trọng và đối chiếu với database/event ID nếu nghiệp vụ yêu cầu.
+**DBSIZE** is the key count in a single logical Redis database at read time; it is not proof that all business records match. In Cluster, logical databases differ from standalone limits and DBSIZE on one node is not the Cluster total. Inspect **sample keys**, data type distributions, counts of critical sets, and cross-check against database/event IDs if required by the business.
 
-### 11.6. Chiến lược bảo mật backup
+### 11.6. Backup Security Strategy
 
-RDB và AOF có thể chứa dữ liệu nhạy cảm theo schema ứng dụng, bao gồm token, session, email hoặc giá trị cache từ database. Nên:
+RDB and AOF can contain sensitive data per application schemas, including tokens, sessions, emails, or cached database values. You should:
 
-- Dùng mã hóa backup **at rest** và bảo vệ vận chuyển qua kết nối đáng tin.
-- Tách quyền đọc backup khỏi quyền quản trị Redis trực tiếp.
-- Áp dụng retention, audit log, hạn chế tải bản backup xuống máy cá nhân.
-- Kiểm thử restore vào môi trường có quyền phù hợp và xóa bản tạm theo chính sách.
-- Giữ một bản backup không dễ bị sửa/xóa cùng với dữ liệu nguồn nếu mô hình rủi ro cần.
+- Encrypt backups **at rest** and protect transit over trusted connections.
+- Separate backup read access from direct Redis admin privileges.
+- Apply retention, audit logging, and restrict downloading backups to personal machines.
+- Test restores in properly authorized environments and purge temporary copies per policy.
+- Retain a backup copy not easily altered/deleted alongside source data if the threat model requires it.
 
-Không gửi file dump hoặc AOF thô lên một dịch vụ phân tích công khai khi chưa được phép, vì tên key và value có thể chứa thông tin bảo mật.
+Do not upload raw dump or AOF files to public analysis services without authorization, as key names and values may contain confidential information.
 
-## 12. Thực hành: đối chiếu không persistence, RDB và AOF trên ba instance riêng
+## 12. Hands-On: Comparing No Persistence, RDB, and AOF on Three Separate Instances
 
-### 12.1. Quy tắc an toàn của bài lab
+### 12.1. Lab Safety Rules
 
-**Không** tắt persistence trên Redis production rồi restart để “kiểm chứng”. Bài lab cần ba **Redis container/instance cô lập**, không có dữ liệu thật:
+**Do not** disable persistence on production Redis and restart to "verify". The lab requires three **isolated Redis containers/instances** containing no real data:
 
-| Instance | Cổng host | Chế độ |
+| Instance | Host Port | Mode |
 | --- | ---: | --- |
-| **redis-no-persist-lab** | 6388 | Không snapshot, không AOF |
-| **redis-rdb-lab** | 6389 | Chỉ RDB, snapshot được yêu cầu thủ công |
-| **redis-aof-lab** | 6390 | Chỉ AOF, appendfsync everysec |
+| **redis-no-persist-lab** | 6388 | No snapshots, no AOF |
+| **redis-rdb-lab** | 6389 | RDB only, manual snapshot requested |
+| **redis-aof-lab** | 6390 | AOF only, appendfsync everysec |
 
-Các ví dụ Docker dưới đây dành cho **shell kiểu Bash/WSL** có Docker và image Redis tương ứng đã được cho phép. Trên Windows PowerShell, cách truyền đối số chuỗi rỗng có thể khác; có thể dùng WSL/Git Bash hoặc tạo file config riêng trong môi trường lab. Không chạy các lệnh Docker trên server chia sẻ nếu tên container/cổng đã có người sử dụng.
+The Docker examples below are for **Bash/WSL-style shells** with Docker and an authorized Redis image. On Windows PowerShell, passing empty-string arguments may differ; you can use WSL/Git Bash or create separate config files in the lab environment. Do not run Docker commands on shared servers if container names/ports are already in use.
 
-Docker image **redis:7.4** là một ví dụ phiên bản đã biết hỗ trợ các cơ chế nêu trong bài; hãy thay bằng image Redis đã được đội vận hành kiểm chứng nếu môi trường không có tag đó. Container dùng **writable layer của chính container** để quan sát restart; **xóa container là xóa dữ liệu lab** nếu không mount volume riêng.
+Docker image **redis:7.4** is an example version known to support the mechanisms in this lesson; substitute a Redis image verified by your ops team if that tag is unavailable. Containers use **their own writable layer** to observe restarts; **deleting a container deletes lab data** unless a separate volume is mounted.
 
-### 12.2. Khởi động ba Redis cô lập
+### 12.2. Start Three Isolated Redis Instances
 
 ~~~bash
-# Chỉ tạo mới nếu ba tên container dưới đây chưa tồn tại.
+# Create only if the three container names below do not already exist.
 docker run -d --name redis-no-persist-lab -p 127.0.0.1:6388:6379 redis:7.4 redis-server --save "" --appendonly no
 docker run -d --name redis-rdb-lab -p 127.0.0.1:6389:6379 redis:7.4 redis-server --save 60 1 --appendonly no
 docker run -d --name redis-aof-lab -p 127.0.0.1:6390:6379 redis:7.4 redis-server --save "" --appendonly yes --appendfsync everysec
 ~~~
 
-Trong ví dụ Docker **không có -v volume**, việc **docker restart** cùng container giữ writable layer, khác với **docker rm** rồi tạo container mới. Nếu mục tiêu là kiểm tra mất cả volume, cần một bài DR khác có backup được lưu độc lập.
+In Docker examples **without `-v` volumes**, **docker restart** on the same container preserves its writable layer, unlike **docker rm** followed by creating a new container. If the goal is testing total volume loss, a separate DR exercise with independently stored backups is needed.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker exec redis-no-persist-lab redis-cli PING
@@ -739,9 +739,9 @@ docker exec redis-rdb-lab redis-cli CONFIG GET save
 docker exec redis-aof-lab redis-cli CONFIG GET appendfsync
 ~~~
 
-Mỗi PING nên trả **PONG**. Nếu không, xem log của đúng container lab; không kết luận dữ liệu bị mất khi container thực ra chưa khởi động thành công.
+Each PING should return **PONG**. If not, inspect the logs of that specific lab container; do not conclude data was lost when the container actually failed to start.
 
-### 12.3. Thử chế độ không persistence
+### 12.3. Test No-Persistence Mode
 
 ~~~bash
 docker exec redis-no-persist-lab redis-cli SET lab:persistence:marker no-persist
@@ -750,11 +750,11 @@ docker restart redis-no-persist-lab
 docker exec redis-no-persist-lab redis-cli GET lab:persistence:marker
 ~~~
 
-Trên container **vừa tạo sạch**, không bật cả RDB lẫn AOF và không gọi BGSAVE thủ công, kết quả sau restart thông thường là **nil**. Điều này chứng minh **trạng thái RAM không được tự ghi ra file** cho kịch bản lab; không phải chứng minh Redis không thể được backup bằng cách khác.
+On a **cleanly created** container with both RDB and AOF disabled and no manual BGSAVE invoked, the result after restart is typically **nil**. This demonstrates **RAM state is not automatically written to file** for this lab scenario; it does not prove Redis cannot be backed up by other means.
 
-Nếu vẫn nhận giá trị cũ, kiểm tra cấu hình thực tế, dữ liệu file có sẵn từ một instance trước, volume được mount hoặc việc đang truy vấn nhầm endpoint.
+If the old value persists, check active configuration, pre-existing files from a prior instance, mounted volumes, or whether you are querying the wrong endpoint.
 
-### 12.4. Thử RDB sau khi BGSAVE thành công
+### 12.4. Test RDB After a Successful BGSAVE
 
 ~~~bash
 docker exec redis-rdb-lab redis-cli SET lab:persistence:marker rdb-value
@@ -763,9 +763,9 @@ docker exec redis-rdb-lab redis-cli INFO persistence
 docker exec redis-rdb-lab redis-cli LASTSAVE
 ~~~
 
-**Đừng restart ngay sau câu BGSAVE**: nó chỉ phát lệnh bắt đầu background save. Hãy đợi **rdb_bgsave_in_progress=0** và **rdb_last_bgsave_status=ok**, kiểm tra **LASTSAVE** đã có mốc thành công phù hợp.
+**Do not restart immediately after the BGSAVE command**: it only initiates background saving. Wait until **rdb_bgsave_in_progress=0** and **rdb_last_bgsave_status=ok**, and check that **LASTSAVE** reflects an updated success timestamp.
 
-Sau khi có bằng chứng BGSAVE thành công:
+Once you have evidence of a successful BGSAVE:
 
 ~~~bash
 docker restart redis-rdb-lab
@@ -773,11 +773,11 @@ docker exec redis-rdb-lab redis-cli GET lab:persistence:marker
 docker exec redis-rdb-lab redis-cli INFO persistence
 ~~~
 
-Key **lab:persistence:marker** không đặt TTL, nên thường khôi phục thành **rdb-value** từ RDB trong container được giữ nguyên writable layer.
+The key **lab:persistence:marker** has no TTL, so it normally restores to **rdb-value** from the RDB preserved in the container's writable layer.
 
-**Giới hạn:** vì bài lab chủ động tạo snapshot ngay trước restart, nó **không kiểm chứng rủi ro mất cập nhật** khi crash giữa các snapshot. Muốn kiểm tra RPO, cần kịch bản khởi tạo/sửa dữ liệu **sau** snapshot, ép lỗi ở môi trường test và biết chính xác loại restart/crash mô phỏng.
+**Limitation:** because this lab explicitly triggers a snapshot right before restart, it **does not test update loss risk** when crashing between snapshots. To test RPO, you need a scenario creating/modifying data **after** a snapshot, injecting faults in a test environment, and knowing the exact restart/crash type simulated.
 
-### 12.5. Thử AOF và quan sát trạng thái fsync/rewrite
+### 12.5. Test AOF and Observe fsync/rewrite Status
 
 ~~~bash
 docker exec redis-aof-lab redis-cli SET lab:persistence:marker aof-value
@@ -786,7 +786,7 @@ docker exec redis-aof-lab redis-cli INCR lab:persistence:counter
 docker exec redis-aof-lab redis-cli INFO persistence
 ~~~
 
-Do AOF bật và container còn nguyên writable layer, sau khi dữ liệu đã được ghi/sync theo điều kiện bình thường:
+With AOF enabled and the container writable layer intact, after data has been written/synced under normal conditions:
 
 ~~~bash
 docker restart redis-aof-lab
@@ -794,42 +794,42 @@ docker exec redis-aof-lab redis-cli GET lab:persistence:marker
 docker exec redis-aof-lab redis-cli GET lab:persistence:counter
 ~~~
 
-Kết quả thường thấy là **aof-value** và **2**. Tuy nhiên, **docker restart là một shutdown tương đối có trật tự**, không mô phỏng mất điện đột ngột, controller lỗi hoặc replica promotion. Vì thế bài lab chỉ kiểm tra khởi động lại từ AOF hợp lệ, **không chứng minh fsync everysec có RPO tuyệt đối bằng không**.
+Typical results are **aof-value** and **2**. However, **docker restart is a relatively orderly shutdown**, not a simulation of sudden power loss, controller failure, or replica promotion. Thus this lab only checks restarting from a valid AOF; **it does not prove fsync everysec has an absolute zero RPO**.
 
-Nếu muốn quan sát rewrite:
+To observe a rewrite:
 
 ~~~bash
 docker exec redis-aof-lab redis-cli BGREWRITEAOF
 docker exec redis-aof-lab redis-cli INFO persistence
 ~~~
 
-Đợi rewrite hoàn tất rồi kiểm tra trạng thái; không kết luận thành công ngay khi BGREWRITEAOF được chấp nhận. Không sửa file manifest trực tiếp trong container.
+Wait for rewrite completion before checking status; do not assume success the moment BGREWRITEAOF is accepted. Do not edit manifest files directly inside the container.
 
-### 12.6. Dọn môi trường lab
+### 12.6. Clean Up the Lab Environment
 
 ~~~bash
-# Lệnh này XÓA ba container đã tạo và mọi dữ liệu trong writable layer của chúng.
-# Chỉ chạy sau khi bạn chắc chắn đó là container lab do chính mình sở hữu.
+# This command DELETES the three created containers and all data in their writable layers.
+# Run only after confirming these are lab containers you own.
 docker rm -f redis-no-persist-lab redis-rdb-lab redis-aof-lab
 ~~~
 
-Không dùng **FLUSHALL**, không thay đổi config trên Redis cổng 6379 đang phục vụ các ứng dụng khác, và không xóa container/volume ngoài phạm vi lab.
+Do not use **FLUSHALL**, do not alter config on Redis port 6379 serving other applications, and do not delete containers/volumes outside the lab scope.
 
-### 12.7. Bảng kỳ vọng của bài thực hành
+### 12.7. Lab Expectation Table
 
-| Kiểm tra | Không persistence | RDB sau BGSAVE | AOF everysec |
+| Check | No Persistence | RDB After BGSAVE | AOF everysec |
 | --- | --- | --- | --- |
-| SET trước restart | Thành công trong RAM | Thành công trong RAM | Thành công trong RAM |
-| Có cơ chế tự lưu trạng thái? | Không | Có snapshot được yêu cầu/tự động theo cấu hình | Có log AOF |
-| Restart **cùng container** sau lưu thành công | Key thường mất | Key thường còn | Key thường còn |
-| Có chứng minh mất điện không mất dữ liệu? | Không | Không | Không |
-| Có backup độc lập chưa? | Chưa | Chưa | Chưa |
+| SET before restart | Succeeds in RAM | Succeeds in RAM | Succeeds in RAM |
+| Automatic state-saving mechanism? | No | Snapshot requested/automatic per config | AOF log present |
+| Restart **same container** after successful save | Key usually lost | Key usually preserved | Key usually preserved |
+| Proves zero data loss on power failure? | No | No | No |
+| Independent backup yet? | No | No | No |
 
-## 13. Ứng dụng Java: persistence thay đổi cách xử lý sự cố, không thay API SET/GET
+## 13. Java Applications: Persistence Changes Incident Handling, Not SET/GET APIs
 
-### 13.1. Java client không “bật durability” bằng một SET
+### 13.1. Java Clients Do Not "Enable Durability" with a SET
 
-Với Lettuce, Java có thể gửi SET/HSET/INCR tương tự ở mọi chế độ Redis:
+With Lettuce, Java can send SET/HSET/INCR similarly across all Redis modes:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -851,7 +851,7 @@ public final class RedisPersistenceObservationDemo {
             System.out.println("GET: " +
                     redis.get("lab:persistence:java:marker"));
 
-            // Chỉ quan sát: không tự chuyển chế độ persistence từ ứng dụng.
+            // Observation only: do not toggle persistence modes from application code.
             System.out.println(redis.info("persistence"));
         } finally {
             client.shutdown();
@@ -860,246 +860,246 @@ public final class RedisPersistenceObservationDemo {
 }
 ~~~
 
-Đoạn mã giả định Redis RDB lab đang chạy ở port 6389 và client có quyền lệnh INFO. **SET trả OK không đồng nghĩa BGSAVE đã thành công**. Kết quả INFO phải được đọc/giải nghĩa theo version thực tế. Ví dụ chỉ dùng key riêng lab, không cần thay đổi cấu hình server.
+This snippet assumes the RDB lab Redis is running on port 6389 and the client has permission for the INFO command. **SET returning OK does not mean BGSAVE succeeded**. INFO output must be parsed/interpreted according to the actual version. The example uses lab-only keys and makes no server config changes.
 
-### 13.2. Tách “đã ghi Redis” khỏi “đã bền vững” trong hợp đồng API
+### 13.2. Separate "Written to Redis" from "Durable" in API Contracts
 
-Ví dụ API nhận cập nhật giỏ hàng:
+Example API accepting shopping cart updates:
 
 ~~~text
 POST /cart/items
     -> validate payload
     -> HSET Redis cart
-    -> Redis trả OK
+    -> Redis returns OK
     -> HTTP 200
 ~~~
 
-Nếu Redis chỉ là **cache của giỏ hàng có bản chính trong database**, HTTP 200 có thể dựa trên việc **database đã commit**, còn Redis HSET chỉ là tối ưu. Nếu Redis là **nguồn duy nhất của giỏ hàng**, việc trả HTTP 200 sau HSET phải được đánh giá cùng chính sách persistence, RPO, khả năng ghi thất bại và trải nghiệm người dùng sau failover.
+If Redis is only a **cart cache with the primary record in a database**, HTTP 200 can rely on the **database commit**, while Redis HSET is merely an optimization. If Redis is the **sole source of the cart**, returning HTTP 200 after HSET must be evaluated alongside persistence policy, RPO, write failure handling, and user experience after failover.
 
-Nên định nghĩa trạng thái:
+Define clear states:
 
-- **Committed to authoritative source:** nguồn ghi chính xác đã xác nhận hoàn tất theo hợp đồng của nó.
-- **Cached in Redis:** Redis đã phản hồi lệnh cập nhật cache.
-- **Persisted/replicated as required:** đạt thêm mức xác nhận theo chính sách kỹ thuật nếu có.
+- **Committed to authoritative source:** the authoritative store confirmed completion per its contract.
+- **Cached in Redis:** Redis replied to the cache update command.
+- **Persisted/replicated as required:** met any additional technical confirmation level if applicable.
 
-Không đặt tên một trạng thái là **DURABLE_SUCCESS** nếu chỉ kiểm tra SET trả OK.
+Do not name a state **DURABLE_SUCCESS** if you only checked that SET returned OK.
 
-### 13.3. WAIT và WAITAOF: xác nhận bổ sung, không phải thuốc chữa mọi loại failover
+### 13.3. WAIT and WAITAOF: Additional Confirmation, Not a Cure-All for Failover
 
-Redis có **WAIT** để đợi các replica xác nhận đã nhận đến một mức ghi tương ứng theo giao thức; điều đó giúp biết thêm về replication progress, nhưng **không tự bảo đảm mỗi replica đã fsync log bền vững**.
+Redis has **WAIT** to wait for replicas to acknowledge receipt up to a corresponding write offset per protocol; this gives insight into replication progress, but **does not guarantee each replica has fsynced logs durably**.
 
-Một số phiên bản Redis mới có **WAITAOF** để đợi các điều kiện xác nhận AOF fsync từ local/replica tương ứng, với các yêu cầu cấu hình và hạn chế lệnh cụ thể. Khi cân nhắc dùng, phải:
+Some newer Redis versions have **WAITAOF** to wait for local/replica AOF fsync confirmation conditions, subject to specific configuration requirements and command restrictions. When considering its use:
 
-1. Kiểm tra **version và mức hỗ trợ** của Redis/managed provider.
-2. Biết AOF có bật trên những node cần xác nhận hay không.
-3. Hiểu phản hồi là **số xác nhận** và điều kiện timeout, không chỉ một boolean.
-4. Tính toán chi phí latency khi cần đợi disk/replica.
-5. Không coi WAIT/WAITAOF là **giao thức đồng thuận xuyên mọi failover** hoặc transaction chung với SQL.
+1. Verify **version and support level** of Redis/managed provider.
+2. Know whether AOF is enabled on the nodes expected to acknowledge.
+3. Understand the reply is an **acknowledgement count** and timeout condition, not just a boolean.
+4. Account for latency cost when waiting for disk/replicas.
+5. Do not treat WAIT/WAITAOF as a **consensus protocol across all failovers** or a shared transaction with SQL.
 
-Không tự thêm WAIT/WAITAOF sau mọi lệnh GET hay request latency thấp mà chưa có yêu cầu durability tương ứng.
+Do not blindly add WAIT/WAITAOF after every GET or low-latency request without a matching durability requirement.
 
-### 13.4. Retry sau timeout vẫn cần idempotency
+### 13.4. Retrying After Timeouts Still Requires Idempotency
 
-Ví dụ Java gửi **INCR bookings:count**, Redis tăng counter thành công nhưng reply bị mất. Nếu Java retry INCR, số đếm có thể tăng hai lần. **AOF always cũng không ngăn double processing**, vì nó chỉ liên quan ghi log, không nhận diện hai request thuộc cùng một tác vụ.
+Suppose Java sends **INCR bookings:count**, Redis increments the counter successfully, but the reply is lost. If Java retries INCR, the counter can be incremented twice. **Even AOF always does not prevent double processing**, because it only concerns log writing and does not recognize two requests belonging to the same logical operation.
 
-Một mẫu an toàn hơn:
+A safer pattern:
 
 ~~~text
-Client gửi requestId cố định
-    -> Java validate + kiểm tra idempotency
-    -> lệnh nguyên tử/Lua cập nhật trạng thái và marker cùng Redis slot
-    -> lưu kết quả theo requestId
-    -> trả kết quả hoặc cho phép truy vấn lại khi timeout
+Client sends fixed requestId
+    -> Java validates + checks idempotency
+    -> atomic command/Lua updates state and marker in the same Redis slot
+    -> stores result keyed by requestId
+    -> returns result or allows querying again on timeout
 ~~~
 
-Nếu database khác Redis là nguồn sự thật hoặc có thanh toán bên ngoài, cần idempotency/outbox ở đúng hệ thống có thẩm quyền. Không dùng persistence như một sự thay thế cho unique constraint hoặc transactional outbox.
+If a database other than Redis is the source of truth or external payments are involved, idempotency/outbox belongs in that authoritative system. Do not use persistence as a substitute for unique constraints or transactional outboxes.
 
-### 13.5. Khi ứng dụng dùng Redis Streams
+### 13.5. When Applications Use Redis Streams
 
-Stream entry và metadata consumer group cũng thuộc dữ liệu Redis cần được bảo vệ theo cơ chế persistence được chọn. Nếu AOF/RDB không chứa những entry/ACK gần nhất và node cần phục hồi, consumer có thể:
+Stream entries and consumer group metadata are also Redis data subject to the chosen persistence mechanism. If AOF/RDB lacks recent entries/ACKs and the node must recover, consumers may:
 
-- Không còn một entry vừa được XADD nhưng chưa bền.
-- Nhìn thấy lại pending hoặc entry tưởng đã ACK trong trạng thái trước sự cố.
-- Gặp sự không khớp giữa side effect đã commit tại database và trạng thái Redis.
+- Lose an entry that was recently XADDed but not yet persisted.
+- Re-observe pending or previously ACKed entries in a pre-incident state.
+- Encounter mismatches between committed database side effects and Redis state.
 
-Do đó, thiết kế **at-least-once handler/idempotent consumer**, outbox/inbox hoặc event store bền vững phù hợp hơn là giả định bật AOF sẽ tự cho exactly-once.
+Therefore, designing **at-least-once handlers/idempotent consumers**, outbox/inbox patterns, or durable event stores is far safer than assuming enabling AOF automatically gives exactly-once semantics.
 
-### 13.6. Cache-aside với Redis không persistence
+### 13.6. Cache-Aside with Non-Persistent Redis
 
 ~~~mermaid
 flowchart TD
     A["Java GET product"] --> B["Redis GET cache"]
     B --> C{"Cache hit?"}
-    C -- "Có" --> D["Trả kết quả cache"]
-    C -- "Không / Redis restart" --> E["Đọc database nguồn"]
+    C -- "Yes" --> D["Return cached result"]
+    C -- "No / Redis restart" --> E["Read source database"]
     E --> F["SET Redis TTL + jitter"]
-    F --> G["Trả kết quả từ nguồn"]
+    F --> G["Return result from source"]
 ~~~
 
-Khi Redis mất dữ liệu, đường truy cập DB vẫn tạo được kết quả đúng nhưng có thể quá tải vì miss storm. Nên thêm single-flight theo key, giới hạn concurrency và exponential backoff/circuit breaker khi upstream yếu. TTL jitter giảm hiện tượng rất nhiều key hết hạn cùng lúc.
+When Redis loses data, the DB read path still yields accurate results but risks overload from a miss storm. Add per-key single-flight, concurrency limits, and exponential backoff/circuit breakers when upstreams are weak. TTL jitter reduces massive simultaneous expirations.
 
-Không cần bật AOF cho mọi cache chỉ vì lo mất hit ratio; hãy đo chi phí warm-up so với chi phí persistence và mức độ sẵn sàng của source-of-truth.
+Do not enable AOF for every cache solely out of fear of losing hit ratio; measure warm-up cost against persistence overhead and source-of-truth availability.
 
-## 14. Những lỗi persistence thường gặp và cách chẩn đoán
+## 14. Common Persistence Errors and Diagnostics
 
-### 14.1. Phân loại sự cố theo triệu chứng
+### 14.1. Categorizing Incidents by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra/khắc phục |
+| Symptom | Possible Cause | Troubleshooting/Remediation Direction |
 | --- | --- | --- |
-| Redis restart và key mất | Không persistence, snapshot quá cũ, AOF chưa bật hoặc nạp sai endpoint | CONFIG GET save/appendonly, log load, backup và mốc ghi |
-| **MISCONF** về RDB | Snapshot gần nhất lỗi và có chính sách chặn ghi | INFO persistence, disk, RAM, quyền file, log fork/BGSAVE |
-| **rdb_last_bgsave_status:err** | BGSAVE thất bại | Kiểm tra dung lượng disk, permission, RAM/CoW, filesystem |
-| **aof_last_write_status:err** | Lỗi ghi AOF | Kiểm tra volume, quota, log, filesystem và ảnh hưởng tới write availability |
-| AOF/Redis không khởi động | Log bị truncated, manifest thiếu hoặc file không tương thích | Giữ bản gốc, kiểm tra đúng phiên bản và thử restore cô lập |
-| Snapshot/AOF tăng dung lượng bất thường | Write rate cao, rewrite không chạy được/đang lỗi | Theo dõi aof_current_size, rewrite status, disk free |
-| Latency p99 tăng khi BGSAVE | Fork/CoW, disk contention, workload ghi mạnh | Memory headroom, disk latency, INFO, benchmark |
-| OOM khi rewrite/snapshot | RAM thiếu cho CoW, buffers và child process | Dự phòng RAM, giảm tải, tăng capacity, xem cấu hình |
-| Restore thành công nhưng giá trị cũ | RDB cũ, AOF được nạp thay RDB, backup nhầm mốc | Kiểm tra file/thư mục, manifest, config và timestamp |
-| Key có TTL biến mất sau restore | TTL đã hết khi restore hoặc key đã bị expire/evict | Đối chiếu thời gian/TTL và chính sách eviction |
-| Ghi thành công nhưng failover mất cập nhật | Replica chưa nhận đủ ghi, replication bất đồng bộ | INFO replication, xác nhận ghi, RPO và đối soát |
-| Disk/volume mất | Không có backup độc lập | Khôi phục backup từ nơi lưu khác; sửa chiến lược DR |
-| Xóa nhầm key rồi AOF ghi nhận lệnh DEL | Persistence faithfully lưu thay đổi sai | Restore backup tại mốc trước lỗi, đối soát và sửa ứng dụng |
-| Node mới chưa nạp đầy dataset | Startup/restore/replica sync chưa hoàn tất | Readiness, log loading, replica sync và kiểm tra key |
-| Chỉ có file AOF base nhưng thiếu manifest/incremental | Backup multi-part không đủ bộ | Dùng bản backup nhất quán khác; không ghép tùy tiện |
+| Redis restarts and keys vanish | No persistence, stale snapshot, AOF disabled, or wrong endpoint loaded | CONFIG GET save/appendonly, load logs, backups, and write timestamps |
+| **MISCONF** regarding RDB | Latest snapshot failed with write-blocking policy active | INFO persistence, disk, RAM, file permissions, fork/BGSAVE logs |
+| **rdb_last_bgsave_status:err** | BGSAVE failed | Check disk space, permissions, RAM/CoW, filesystem |
+| **aof_last_write_status:err** | AOF write error | Check volume, quota, logs, filesystem, and impact on write availability |
+| AOF/Redis fails to start | Log truncated, missing manifest, or incompatible file | Keep original files, inspect with matching version, test isolated restore |
+| Snapshot/AOF size grows abnormally | High write rate, rewrite blocked or failing | Monitor aof_current_size, rewrite status, free disk space |
+| p99 latency spikes during BGSAVE | Fork/CoW, disk contention, heavy write workload | Memory headroom, disk latency, INFO, benchmarks |
+| OOM during rewrite/snapshot | Insufficient RAM for CoW, buffers, and child process | Provision RAM, reduce load, scale capacity, review config |
+| Restore succeeds but values are stale | Old RDB, AOF loaded instead of RDB, wrong checkpoint backup | Check files/directories, manifest, config, and timestamps |
+| Keys with TTL vanish after restore | TTL expired before restore or keys were evicted | Compare times/TTLs and eviction policy |
+| Write succeeded but lost on failover | Replica had not received writes, async replication | INFO replication, write confirmation, RPO, and reconciliation |
+| Disk/volume lost | No independent backup | Restore backup from external storage; fix DR strategy |
+| Accidental key deletion persisted in AOF | Persistence faithfully recorded the bad change | Restore backup from before the error, reconcile, fix app |
+| New node lacks full dataset | Startup/restore/replica sync incomplete | Readiness checks, loading logs, replica sync, and key checks |
+| Only AOF base file present without manifest/incremental | Incomplete multi-part backup | Use another consistent backup; do not stitch parts arbitrarily |
 
-### 14.2. Chẩn đoán theo bốn lớp
+### 14.2. Four-Layer Diagnostics
 
-**Lớp cấu hình:** xác định Redis server version, thực tế **save/appendonly/appendfsync**, vị trí thư mục data, tên file và cách container/orchestrator giữ volume.
+**Configuration layer:** determine Redis server version, effective **save/appendonly/appendfsync**, data directory location, filenames, and how containers/orchestrators persist volumes.
 
-**Lớp thực thi:** nhìn **INFO persistence**, log BGSAVE/BGREWRITEAOF/AOF fsync, timeline giữa sự cố và lần lưu cuối.
+**Execution layer:** examine **INFO persistence**, BGSAVE/BGREWRITEAOF/AOF fsync logs, and the timeline between incident and last save.
 
-**Lớp tài nguyên:** đo RAM/CoW, disk space, I/O wait, quota, filesystem error, output buffer và OOM kill.
+**Resource layer:** measure RAM/CoW, disk space, I/O wait, quotas, filesystem errors, output buffers, and OOM kills.
 
-**Lớp nghiệp vụ:** kiểm tra các request ID đã được xác nhận, event còn thiếu, số dư/đơn hàng ở hệ thống nguồn và khả năng replay an toàn. Một server nạp file thành công **không chứng minh nghiệp vụ đã nhất quán**.
+**Business layer:** inspect acknowledged request IDs, missing events, balances/orders in source systems, and safe replay capability. A server loading a file cleanly **does not prove business consistency**.
 
-### 14.3. Không bật lại ghi một cách mù quáng khi persistence hỏng
+### 14.3. Do Not Blindly Re-Enable Writes When Persistence Is Broken
 
-Khi Redis đang chặn ghi do lỗi RDB, có thể người vận hành nghĩ tới việc tắt **stop-writes-on-bgsave-error** để hệ thống hết lỗi. Điều này có thể che giấu một vấn đề nghiêm trọng:
+When Redis blocks writes due to an RDB error, operators might think of disabling **stop-writes-on-bgsave-error** to clear errors. This can mask a severe issue:
 
 ~~~text
-Disk đầy
-    -> BGSAVE thất bại
-    -> Redis chặn một số lệnh ghi để cảnh báo
-    -> Tắt bảo vệ, ứng dụng tiếp tục ghi trong RAM
-    -> Node crash, không có bản lưu mới
-    -> Mất nhiều dữ liệu hơn dự kiến
+Disk full
+    -> BGSAVE fails
+    -> Redis blocks certain write commands as a warning
+    -> Protection disabled; app continues writing in RAM
+    -> Node crashes; no new saved copy exists
+    -> More data lost than anticipated
 ~~~
 
-Đúng hơn là **khắc phục nguyên nhân lưu bền thất bại**, đánh giá mức chấp nhận rủi ro nghiệp vụ trước khi cho phép tiếp tục ghi và kiểm tra thực tế backup/DR. Không đưa ra thay đổi vận hành có khả năng mất dữ liệu chỉ vì một dashboard đang báo đỏ.
+Instead, **fix the root persistence failure**, assess business risk tolerance before allowing writes to resume, and verify actual backups/DR. Never make operational changes risking data loss just to make a red dashboard turn green.
 
-### 14.4. Thay đổi cấu hình sau khi Redis đã có dữ liệu
+### 14.4. Changing Configuration After Redis Already Holds Data
 
-Chuyển từ **RDB-only sang AOF** hoặc từ **AOF sang không persistence** không đơn thuần đổi một dòng config:
+Switching from **RDB-only to AOF** or from **AOF to no persistence** is not merely changing one config line:
 
-- Việc bật AOF trên instance đang có dataset có thể cần tạo trạng thái AOF ban đầu và công việc nền phù hợp.
-- File hiện có và cấu hình được dùng khi **restart** quyết định Redis sẽ nạp nguồn nào.
-- Container volume/permission và manifest thay đổi theo version; backup phải theo đúng phiên bản/cơ chế.
-- Nếu một mode bị vô hiệu nhưng file cũ còn trên disk, cần quy trình quản trị tránh nạp dữ liệu cũ ngoài ý muốn.
-- Trong Sentinel/Cluster, thay đổi trên một node không đủ chứng minh toàn bộ cụm đang có cùng chính sách.
+- Enabling AOF on a populated instance may require generating initial AOF state and appropriate background work.
+- Existing files and config used on **restart** dictate which source Redis loads.
+- Container volumes/permissions and manifests vary by version; backups must follow the matching version/mechanism.
+- If a mode is disabled while old files remain on disk, administrative procedures are needed to avoid unintentionally loading stale data.
+- In Sentinel/Cluster, changing one node does not prove the entire cluster shares the policy.
 
-Hãy lập **migration plan** gồm backup, test trên dữ liệu sao chép, giới hạn downtime, xác minh sau restart, monitor và rollback. **Không áp dụng thẳng lệnh CONFIG SET appendonly no trên primary production chỉ để tiết kiệm disk.**
+Create a **migration plan** covering backups, testing on copied data, downtime bounds, post-restart verification, monitoring, and rollback. **Do not run CONFIG SET appendonly no directly on a production primary just to save disk space.**
 
-## 15. Checklist lựa chọn và câu hỏi tự kiểm tra
+## 15. Selection Checklist and Self-Check Questions
 
-### 15.1. Checklist triển khai
+### 15.1. Deployment Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 | --- | --- |
-| Dữ liệu Redis có thể dựng lại từ nguồn khác không? | Xác định source-of-truth và chi phí rebuild |
-| Redis đang giữ cache hay state nghiệp vụ duy nhất? | Sơ đồ luồng đọc/ghi và tính quan trọng của từng key |
-| RPO chấp nhận bao nhiêu giây/phút? | Mục tiêu được chủ nghiệp vụ đồng ý và có test lỗi |
-| RTO bao lâu? | Kết quả diễn tập khởi động/nạp dataset/cutover |
-| Cần RDB hay AOF theo workload? | Decision matrix và số liệu write rate/size |
-| Chọn appendfsync gì? | Benchmark latency p95/p99, I/O và RPO đo được |
-| Có đủ RAM khi BGSAVE/BGREWRITEAOF? | Headroom fork/CoW trong workload ghi cao |
-| File AOF có multi-part/manifest không? | Phiên bản Redis và quy trình backup nhất quán |
-| Có monitoring khi lưu lỗi? | INFO persistence, alert cho RDB/AOF status và disk |
-| Các file persistence đặt ở đâu? | Volume bền, disk quota và chính sách quyền truy cập |
-| Backup có độc lập khỏi node không? | Storage khác và retention/versioning |
-| Backup đã thử restore chưa? | Restore drill, kiểm tra mẫu key và dữ liệu nghiệp vụ |
-| Primary và replica đang lưu bền thế nào? | Cấu hình/kiểm tra từng node, không chỉ primary |
-| Đã thử failover mất ghi chưa? | Kịch bản replication lag và đối soát |
-| Java client có xử lý timeout không chắc kết quả? | Idempotency key, operation log và retry policy |
-| Có kế hoạch warm-up sau restore? | Giới hạn cache miss và DB concurrency |
-| Có dữ liệu nhạy cảm trong AOF/RDB? | Backup encryption, ACL, TLS và retention |
+| Can Redis data be rebuilt from another source? | Identify source-of-truth and rebuild cost |
+| Does Redis hold cache or sole business state? | Read/write flow diagram and criticality of each key |
+| What RPO in seconds/minutes is acceptable? | Target agreed by business owners and fault-tested |
+| What is the target RTO? | Drill results for startup/dataset loading/cutover |
+| RDB or AOF needed per workload? | Decision matrix and write rate/size metrics |
+| Which appendfsync setting? | Latency p95/p99 benchmarks, I/O, and measured RPO |
+| Enough RAM during BGSAVE/BGREWRITEAOF? | Fork/CoW headroom under high write workloads |
+| Are AOF files multi-part/manifest? | Redis version and consistent backup process |
+| Monitoring in place for save errors? | INFO persistence, alerts for RDB/AOF status and disk |
+| Where are persistence files stored? | Durable volume, disk quota, and access permissions |
+| Are backups independent from the node? | Separate storage and retention/versioning |
+| Have backups been test-restored? | Restore drill, checking sample keys and business data |
+| How are primary and replicas persisting? | Config/checks on every node, not just primary |
+| Tested failover write loss? | Replication lag scenarios and reconciliation |
+| Does Java handle uncertain timeout outcomes? | Idempotency keys, operation logs, and retry policy |
+| Is there a post-restore warm-up plan? | Cache miss limits and DB concurrency controls |
+| Sensitive data in AOF/RDB? | Backup encryption, ACL, TLS, and retention |
 
-### 15.2. Những nhận định sai cần tránh
+### 15.2. Misconceptions to Avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Redis trả OK thì dữ liệu chắc chắn nằm trên SSD.” | Phản hồi lệnh và fsync là hai mức xác nhận khác nhau. |
-| “Không persistence thì Redis không thể tạo file RDB.” | Vẫn có thể có snapshot thủ công/file cũ khi được yêu cầu. |
-| “RDB cứ đúng 60 giây sẽ luôn lưu một lần.” | Quy tắc save dựa thời gian và số thay đổi, có thể bị hoãn/lỗi. |
-| “BGSAVE trả thành công nghĩa là file đã ghi xong.” | Phải đợi background save hoàn tất và kiểm tra trạng thái. |
-| “RDB không tốn RAM vì chạy nền.” | Fork và CoW có thể làm RAM tăng. |
-| “AOF everysec bảo đảm mất tối đa đúng một giây trong mọi lỗi.” | I/O/failover/hạ tầng có thể làm cửa sổ khác. |
-| “AOF always tạo RPO 0 tuyệt đối trong Redis Cluster.” | Còn replication, failover, lỗi thiết bị và phạm vi xác nhận. |
-| “AOF mãi lớn mà không thể rút gọn.” | Redis có BGREWRITEAOF, với chi phí I/O/CoW. |
-| “AOF Redis 7 chỉ cần backup một file appendonly.aof.” | Multi-part AOF có base, incremental và manifest. |
-| “AOF có RDB preamble nghĩa là bật RDB snapshot định kỳ.” | Base AOF và snapshot RDB độc lập có vòng đời khác nhau. |
-| “Bật RDB + AOF là hai bản backup ngoài site.” | Hai loại file trên cùng volume vẫn có thể cùng mất. |
-| “Replica thay thế backup.” | Replication có thể lan truyền xóa nhầm và mất ghi chưa đồng bộ. |
-| “WAIT là fsync hoặc consensus.” | WAIT xác nhận replication progress theo điều kiện, không thay mọi bảo đảm durability. |
-| “Key TTL biến mất sau restore nghĩa là file lỗi.” | Key có thể hết hạn theo thời gian thực. |
-| “Khôi phục DBSIZE khớp thì mọi nghiệp vụ chính xác.” | Cần đối chiếu nội dung, request ID, event và TTL. |
-| “Persistence sẽ chặn mọi request gửi trùng.” | Cần idempotency ở tầng nghiệp vụ. |
+| "Redis returned OK, so data is definitely on SSD." | Command reply and fsync are two separate confirmation levels. |
+| "With no persistence, Redis cannot create RDB files." | Manual snapshots or old files can still exist when triggered. |
+| "RDB always saves exactly every 60 seconds." | Save rules depend on time and change count, and can be delayed/fail. |
+| "BGSAVE returning success means the file finished writing." | You must wait for background save completion and check status. |
+| "RDB uses no RAM because it runs in the background." | Fork and CoW can increase RAM usage. |
+| "AOF everysec guarantees losing at most one second on any error." | I/O/failover/infrastructure can widen the window. |
+| "AOF always gives absolute RPO 0 in Redis Cluster." | Replication, failover, hardware failures, and confirmation scope still apply. |
+| "AOF grows forever and cannot be compacted." | Redis has BGREWRITEAOF, at the cost of I/O/CoW. |
+| "Redis 7 AOF only needs backing up one appendonly.aof file." | Multi-part AOF has base, incremental, and manifest files. |
+| "AOF with RDB preamble means periodic RDB snapshots are on." | Base AOF and independent RDB snapshots have separate lifecycles. |
+| "Enabling RDB + AOF equals two offsite backups." | Both file sets on the same volume can be lost together. |
+| "Replicas replace backups." | Replication can propagate accidental deletes and lose un-synced writes. |
+| "WAIT is fsync or consensus." | WAIT confirms replication progress conditionally, not full durability. |
+| "TTL keys missing after restore mean file corruption." | Keys may have expired in real wall-clock time. |
+| "Restored DBSIZE matches, so all business data is accurate." | Content, request IDs, events, and TTLs must be reconciled. |
+| "Persistence blocks all duplicate requests." | Idempotency is needed at the business layer. |
 
-### 15.3. Câu hỏi tự kiểm tra
+### 15.3. Self-Check Questions
 
-1. Vì sao SET trả OK không đủ kết luận dữ liệu đã được fsync?
-2. Khác biệt giữa **RPO** và **RTO** là gì? Hãy cho ví dụ cụ thể.
-3. Khi nào **không persistence** là lựa chọn có chủ đích chứ không phải sai cấu hình?
-4. Cấu hình **save ""** và **appendonly no** có ý nghĩa gì? BGSAVE thủ công còn liên quan không?
-5. Vì sao RDB thường có cửa sổ mất dữ liệu từ snapshot cuối đến lúc crash?
-6. BGSAVE làm Redis phục vụ request đồng thời như thế nào, và CoW gây chi phí gì?
-7. **appendfsync always**, **everysec** và **no** đánh đổi những gì?
-8. Vì sao không thể hứa RPO ≤ 1 giây tuyệt đối chỉ vì bật **appendfsync everysec**?
-9. **BGREWRITEAOF** giải quyết vấn đề gì và có thể gây ảnh hưởng gì đến latency?
-10. Redis 7 multi-part AOF gồm những thành phần logic nào? Vì sao manifest quan trọng?
-11. **aof-use-rdb-preamble yes** khác việc bật RDB save rules như thế nào?
-12. Khi bật RDB và AOF, Redis thường ưu tiên nguồn nào khi startup và vì sao?
-13. Nếu cả RDB và AOF cùng nằm trên volume mất hoàn toàn, liệu bật kết hợp có cứu được dữ liệu không?
-14. Vì sao một replica bất đồng bộ không phải bản backup và không bảo đảm mọi ghi đã ACK đều còn sau failover?
-15. Redis báo **MISCONF** do lưu RDB lỗi, hướng xử lý tốt hơn việc tắt chặn ghi là gì?
-16. Kết quả **LASTSAVE** và **rdb_last_bgsave_status** khác gì một phản hồi BGSAVE mới được chấp nhận?
-17. Vì sao Docker restart trong bài lab không chứng minh chống mất điện hoặc failover?
-18. Khi restore RDB thành công nhưng một key có TTL 30 giây biến mất, nguyên nhân nào cần kiểm tra?
-19. Java gọi INCR rồi timeout; persistence có ngăn việc retry tăng counter lần hai không?
-20. Hãy đề xuất kịch bản diễn tập DR để kiểm tra RPO/RTO của một Redis Cluster nhiều primary.
+1. Why is SET returning OK insufficient to conclude data was fsynced?
+2. What is the difference between **RPO** and **RTO**? Give concrete examples.
+3. When is **no persistence** an intentional choice rather than a misconfiguration?
+4. What do **save ""** and **appendonly no** mean? Is manual BGSAVE still relevant?
+5. Why does RDB typically have a data loss window from the last snapshot to crash?
+6. How does BGSAVE let Redis serve concurrent requests, and what cost does CoW incur?
+7. What do **appendfsync always**, **everysec**, and **no** trade off?
+8. Why can't you promise absolute RPO ≤ 1 second merely by enabling **appendfsync everysec**?
+9. What problem does **BGREWRITEAOF** solve, and how can it affect latency?
+10. What logical components make up Redis 7 multi-part AOF? Why is the manifest critical?
+11. How does **aof-use-rdb-preamble yes** differ from enabling RDB save rules?
+12. When both RDB and AOF are enabled, which source does Redis usually prefer on startup and why?
+13. If both RDB and AOF reside on a completely lost volume, does enabling both save the data?
+14. Why is an asynchronous replica not a backup, and why doesn't it guarantee all ACKed writes survive failover?
+15. When Redis reports **MISCONF** due to RDB save errors, what is a better course of action than disabling write protection?
+16. How do **LASTSAVE** and **rdb_last_bgsave_status** differ from an accepted BGSAVE reply?
+17. Why doesn't a Docker restart in the lab prove resistance to power loss or failover?
+18. When an RDB restore succeeds yet a key with a 30-second TTL is missing, what causes should be checked?
+19. Java calls INCR and times out; does persistence prevent a retry from incrementing the counter twice?
+20. Propose a DR drill scenario to test RPO/RTO of a multi-primary Redis Cluster.
 
-### 15.4. Gợi ý trả lời
+### 15.4. Suggested Answers
 
-1. Redis có thể xác nhận thao tác khi dữ liệu vẫn trong RAM/page cache; fsync theo chính sách riêng.
-2. RPO là độ mất dữ liệu cho phép; RTO là thời gian phục hồi cho phép.
-3. Cache thuần có nguồn dựng lại và chấp nhận cold start.
-4. Vô hiệu snapshot tự động và AOF; snapshot thủ công vẫn có thể được tạo.
-5. Các ghi sau snapshot không nằm trong ảnh dữ liệu cũ.
-6. Child process ghi file trong khi parent phục vụ; những trang sửa có thể bị copy theo CoW.
-7. Tần suất ép lưu xuống disk đối lại với latency, I/O và cửa sổ mất dữ liệu.
-8. Disk/OS chậm, failover và lỗi thiết bị không tuân theo giả định thời gian lý tưởng.
-9. Tạo lại biểu diễn AOF gọn, nhưng cần fork/CoW và disk I/O.
-10. Base, incremental và manifest tương thích; manifest chỉ ra tập file được nạp.
-11. RDB preamble là phần base của AOF, không phải lịch snapshot RDB riêng.
-12. Thường nạp AOF hợp lệ khi AOF bật, vì có thể chứa trạng thái mới hơn RDB.
-13. Không; phải có backup độc lập.
-14. Replica có thể chưa nhận ghi cuối và nhận cả thao tác xóa nhầm.
-15. Kiểm tra disk, permission, RAM/fork, log và trạng thái backup; sửa nguyên nhân.
-16. BGSAVE trả việc chấp nhận yêu cầu; các metric cần xác nhận background save đã hoàn tất.
-17. Restart có trật tự khác mất nguồn/crash bất ngờ, và không mô phỏng replica promotion.
-18. TTL hết thời gian, eviction/xóa trước đó hoặc nạp nhầm dataset.
-19. Không; cần idempotency và đối soát.
-20. Ghi request ID/timestamp, gây lỗi kiểm soát, khôi phục từ các nguồn được hỗ trợ trên từng shard, đối soát và đo độ trễ end-to-end.
+1. Redis may acknowledge an operation while data is still in RAM/page cache; fsync runs on its own policy.
+2. RPO is acceptable data loss; RTO is acceptable recovery time.
+3. Pure caches with a rebuildable source and tolerance for cold starts.
+4. Disables automatic snapshots and AOF; manual snapshots can still be created.
+5. Writes after the snapshot are absent from the older data image.
+6. A child process writes the file while the parent serves clients; modified pages may be copied via CoW.
+7. Frequency of forced disk flushes traded against latency, I/O, and data loss window.
+8. Slow disk/OS, failover, and device failures break ideal timing assumptions.
+9. Regenerates a compact AOF representation, but requires fork/CoW and disk I/O.
+10. Compatible base, incremental, and manifest; the manifest specifies which file set to load.
+11. RDB preamble is the AOF base portion, not a separate RDB snapshot schedule.
+12. Usually loads valid AOF when AOF is enabled, as it likely reflects newer state than RDB.
+13. No; independent backups are required.
+14. A replica may lack the latest writes and also replicates accidental deletions.
+15. Inspect disk, permissions, RAM/fork, logs, and backup state; resolve the root cause.
+16. BGSAVE returns request acceptance; metrics are required to confirm background save completion.
+17. An orderly restart differs from sudden power loss/crash and does not simulate replica promotion.
+18. Expired TTL, prior eviction/deletion, or loading the wrong dataset.
+19. No; idempotency and reconciliation are required.
+20. Log request IDs/timestamps, inject controlled faults, recover from supported sources per shard, reconcile, and measure end-to-end latency.
 
-### 15.5. Bài tập thiết kế
+### 15.5. Design Exercise
 
-Thiết kế persistence cho ba dịch vụ cùng dùng Redis:
+Design persistence for three services sharing Redis:
 
-**Dịch vụ A — Cache sản phẩm:** PostgreSQL là nguồn dữ liệu chuẩn, Redis TTL 5 phút, 80.000 request/giây, cho phép mất toàn bộ cache.
+**Service A — Product cache:** PostgreSQL is the authoritative data source, Redis TTL 5 minutes, 80,000 requests/second, total cache loss allowed.
 
-**Dịch vụ B — Leaderboard:** Redis Sorted Set cập nhật 500 lần/giây, mất tối đa 5 phút điểm là chấp nhận được nếu có backup và replay log ứng dụng.
+**Service B — Leaderboard:** Redis Sorted Set updated 500 times/second, losing up to 5 minutes of scores is acceptable given backups and application log replay.
 
-**Dịch vụ C — Stream công việc quan trọng:** Redis Streams nhận 20.000 sự kiện/giây, một số worker đang xử lý đơn hàng và ghi PostgreSQL, yêu cầu không double-charge và có RTO dưới 15 phút.
+**Service C — Critical job stream:** Redis Streams receives 20,000 events/second, workers process orders and write to PostgreSQL, requiring no double-charging and RTO under 15 minutes.
 
-Với mỗi dịch vụ, hãy chọn **không persistence / RDB / AOF / kết hợp**, giải thích RPO/RTO, dự tính chi phí RAM/disk, cách backup/restore và điều kiện fallback khi Redis gặp sự cố. Đối với C, giải thích vì sao **AOF không thay thế idempotent handler, outbox và transactional state tại nguồn có thẩm quyền**.
+For each service, choose **no persistence / RDB / AOF / combined**, explain RPO/RTO, estimate RAM/disk costs, describe backup/restore, and define fallback conditions when Redis fails. For C, explain why **AOF does not replace idempotent handlers, outboxes, and transactional state at the authoritative source**.
 
-**Kết luận:** Lựa chọn lưu bền Redis là một **quyết định về mức mất dữ liệu có thể chấp nhận và khả năng phục hồi**, không chỉ là việc bật một tùy chọn trong redis.conf. **Không persistence** phù hợp cache có thể dựng lại; **RDB** cho ảnh chụp định kỳ và điểm backup thuận tiện; **AOF** giảm cửa sổ mất dữ liệu theo chính sách fsync; **RDB + AOF** bổ sung lựa chọn phục hồi với chi phí vận hành cao hơn. Hãy xác nhận bằng **INFO persistence, thử restore, theo dõi disk/RAM, đo RPO/RTO và đối soát nghiệp vụ**, đồng thời tách rạch ròi persistence khỏi replication, backup và idempotency trong ứng dụng Java.
+**Conclusion:** Choosing Redis persistence is a **decision about acceptable data loss and recoverability**, not merely toggling an option in `redis.conf`. **No persistence** fits rebuildable caches; **RDB** gives periodic snapshots and convenient backup points; **AOF** narrows the data loss window per fsync policy; **RDB + AOF** adds recovery choices at higher operational cost. Verify with **INFO persistence, restore tests, disk/RAM monitoring, RPO/RTO measurements, and business reconciliation**, while keeping persistence distinct from replication, backups, and idempotency in Java applications.

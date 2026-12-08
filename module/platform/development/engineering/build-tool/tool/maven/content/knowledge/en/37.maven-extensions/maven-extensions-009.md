@@ -1,87 +1,87 @@
-# Phân biệt build extension, core extension và plugin thông thường trong Apache Maven
+# Distinguishing Build Extensions, Core Extensions, and Ordinary Plugins in Apache Maven
 
-## 1. Đặt vấn đề: ba cơ chế đều mở rộng Maven nhưng không thay thế nhau
+## 1. Problem Statement: Three Mechanisms All Extend Maven, Yet Do Not Replace Each Other
 
-Apache Maven là công cụ tổ chức project model, build lifecycles và thực thi **plugin goals**. Hầu hết công việc build Java — compile, unit test, đóng JAR, tạo Javadoc, chạy code generator hoặc deploy — chỉ cần Maven **plugin thông thường**. Khi cần thêm loại `packaging`, đăng ký Maven component/transport, hoặc thay đổi hành vi Maven từ lúc khởi tạo session, ta có thể cần **extension**.
+Apache Maven organizes project models, build lifecycles, and executes **plugin goals**. Most Java build tasks—compiling, unit testing, packaging JARs, generating Javadoc, running code generators, or deploying—need only an **ordinary Maven plugin**. When you need to add a `packaging` type, register a Maven component/transport, or alter Maven behavior from session startup, you may need an **extension**.
 
-Có ba cơ chế phải phân biệt:
+Three mechanisms must be distinguished:
 
-1. **Ordinary Maven plugin**: JAR có một hoặc nhiều **Mojo goals**; Maven gọi goal trực tiếp từ CLI hoặc theo lifecycle phase. Ví dụ `maven-compiler-plugin:compile`, `maven-surefire-plugin:test`, `maven-jar-plugin:jar`.
-2. **Build extension**: JAR được Maven nạp khi xử lý project/build context, muộn hơn core extension. Nó có thể đăng ký components, transports hoặc lifecycle mappings khi artifact thật sự triển khai các extension points. Hai cách POM: `<build><extensions><extension>` và `<build><plugins><plugin><extensions>true</extensions>`.
-3. **Core extension**: JAR được Maven nạp **sớm trong bootstrap**, trước khi xây dựng đầy đủ project model/execution plan. Khai phổ biến tại `.mvn/extensions.xml`. Dùng cho những tính năng cần can thiệp Maven core/session đủ sớm; không chỉ là “plugin chạy sớm hơn”.
+1. **Ordinary Maven plugin**: A JAR containing one or more **Mojo goals**; Maven invokes goals directly from the CLI or via a lifecycle phase. Examples: `maven-compiler-plugin:compile`, `maven-surefire-plugin:test`, `maven-jar-plugin:jar`.
+2. **Build extension**: A JAR loaded by Maven when processing the project/build context, later than a core extension. It can register components, transports, or lifecycle mappings when the artifact actually implements extension points. Two POM forms: `<build><extensions><extension>` and `<build><plugins><plugin><extensions>true</extensions>`.
+3. **Core extension**: A JAR loaded by Maven **early during bootstrap**, before building the full project model/execution plan. Commonly declared in `.mvn/extensions.xml`. Used for features that must intercept Maven core/session early enough; it is not merely a "plugin that runs earlier."
 
-**Nguyên tắc:** đừng bật `<extensions>true</extensions>` cho mọi plugin; cũng đừng dùng core extension để giải quyết một task chỉ cần `@Mojo` chạy ở `verify`. Extensions thay thời điểm/phạm vi nạp code, có rủi ro classloading/tương thích/bảo mật lớn hơn ordinary plugin.
+**Core principle:** do not enable `<extensions>true</extensions>` on every plugin; likewise, do not use a core extension to solve a task that only needs a `@Mojo` running at `verify`. Extensions change when and how broadly code loads, bringing higher classloading, compatibility, and security risk than ordinary plugins.
 
-### Bạn sẽ học được
+### What You Will Learn
 
-- So sánh chức năng, loading time, POM descriptors, classloaders, phạm vi tác động và khả năng triển khai.
-- Phân biệt plugin goal/Mojo với lifecycle phase và custom packaging.
-- Tạo plugin Java 17 với `maven-plugin-plugin:3.16.0`, `@Mojo` và descriptor `META-INF/maven/plugin.xml`.
-- Gọi custom goal trực tiếp và bind nó vào `validate` trong một consumer POM.
-- Hiểu Apache Felix Maven Bundle Plugin dùng `extensions=true` để cung cấp packaging `bundle`.
-- So sánh **cùng Apache Maven Build Cache Extension 1.3.0** khi khai ở POM `build/extensions` và ở `.mvn/extensions.xml`.
-- Hiểu Maven 3.9+, Maven 3.10+ và Maven 4 có khác biệt về extension descriptor, APIs và global locations.
-- Chẩn đoán `Unknown packaging`, missing plugin descriptor, classloading conflicts, extension resolution, goals không chạy và bootstrap errors.
-- Chọn cơ chế ít phạm vi tác động nhất; bảo vệ CI secrets, pinned versions và khả năng tái lập.
+- Compare functionality, loading time, POM descriptors, classloaders, impact scope, and deployability.
+- Distinguish plugin goals/Mojos from lifecycle phases and custom packagings.
+- Build a Java 17 plugin with `maven-plugin-plugin:3.16.0`, `@Mojo`, and descriptor `META-INF/maven/plugin.xml`.
+- Invoke a custom goal directly and bind it to `validate` in a consumer POM.
+- Understand how Apache Felix Maven Bundle Plugin uses `extensions=true` to provide `bundle` packaging.
+- Compare the **same Apache Maven Build Cache Extension 1.3.0** declared in POM `build/extensions` vs. `.mvn/extensions.xml`.
+- Understand differences across Maven 3.9+, Maven 3.10+, and Maven 4 in extension descriptors, APIs, and global locations.
+- Diagnose `Unknown packaging`, missing plugin descriptors, classloading conflicts, extension resolution, goals not running, and bootstrap errors.
+- Pick the narrowest-impact mechanism; protect CI secrets, pinned versions, and reproducibility.
 
-## 2. Bảng so sánh cốt lõi
+## 2. Core Comparison Table
 
-| Tiêu chí | Plugin thông thường | Build extension | Core extension |
+| Criterion | Ordinary Plugin | Build Extension | Core Extension |
 | --- | --- | --- | --- |
-| Mục đích | Thực thi task/goal | Mở rộng Maven cho project/build | Can thiệp core/session lúc khởi tạo |
-| Nạp khi nào | Khi cần thực thi goal / lập execution plan | Muộn, khi xử lý POM/project | Sớm, trước phần lớn project evaluation |
-| Vị trí | `build/plugins/plugin` | `build/extensions/extension` hoặc plugin `extensions=true` | `.mvn/extensions.xml` hoặc các cơ chế core |
-| Có Mojo goal? | Thường có | Có thể có hoặc không | Có thể không |
-| Bản chất | Executable goal/plugin descriptor | Maven component/SPIs/lifecycle mappings | Core components/SPIs, early hooks |
-| Ví dụ | Compiler, Surefire, custom `greet` | Felix Bundle Plugin, build cache khai trong POM | Build cache khai trong `.mvn/extensions.xml` |
-| Classloading | Plugin realm riêng | Build extension realm, project realm liên quan | Core extension classloader/container |
-| Phạm vi | Goal khi được gọi | Project/build context | Maven runtime/session sớm hơn |
-| Dùng khi nào | Mặc định | Custom packaging hoặc build extension points | Early lifecycle, EventSpy/core behavior |
-| Rủi ro | Cần pin plugin/deps | Thêm dependency-injection/lifecycle interactions | Có thể ảnh hưởng bootstrap và toàn build |
+| Purpose | Execute a task/goal | Extend Maven for a project/build | Hook core/session at startup |
+| When loaded | When executing goals / building execution plan | Late, when processing POM/project | Early, before most project evaluation |
+| Location | `build/plugins/plugin` | `build/extensions/extension` or plugin `extensions=true` | `.mvn/extensions.xml` or core mechanisms |
+| Has Mojo goals? | Usually yes | May or may not | May not |
+| Nature | Executable goal/plugin descriptor | Maven components/SPIs/lifecycle mappings | Core components/SPIs, early hooks |
+| Examples | Compiler, Surefire, custom `greet` | Felix Bundle Plugin, build cache in POM | Build cache in `.mvn/extensions.xml` |
+| Classloading | Dedicated plugin realm | Build extension realm, related project realm | Core extension classloader/container |
+| Scope | Goal when invoked | Project/build context | Earlier Maven runtime/session |
+| When to use | By default | Custom packaging or build extension points | Early lifecycle, EventSpy/core behavior |
+| Risk | Must pin plugin/deps | Adds DI/lifecycle interactions | Can affect bootstrap and entire build |
 
-Từ `extension` còn là **đuôi file artifact** (`.jar`, `.pom`). Đừng nhầm artifact file extension với Maven build/core extension. Tương tự, thêm JAR vào `<dependencies>` chỉ để ứng dụng compile/runtime, không tự đăng ký JAR đó làm Maven plugin hoặc extension.
+The word `extension` also refers to **artifact file extensions** (`.jar`, `.pom`). Do not confuse artifact file extensions with Maven build/core extensions. Likewise, adding a JAR to `<dependencies>` only supplies application compile/runtime classes; it never registers that JAR as a Maven plugin or extension.
 
-### 2.1. Sơ đồ loading
+### 2.1. Loading Flow Diagram
 
 ~~~text
 mvn command + user/global settings + .mvn/
                      |
                      v
             Maven bootstrap/session
-            CORE EXTENSIONS nạp sớm
+            CORE EXTENSIONS loaded early
                      |
                      v
           POM/project model processing
-           BUILD EXTENSIONS nạp muộn
+           BUILD EXTENSIONS loaded late
                      |
                      v
        Packaging lifecycle mappings, goals
                      |
                      v
-       Ordinary PLUGIN MOJOS thực thi
+       Ordinary PLUGIN MOJOS execute
        validate -> compile -> test -> package ...
                      |
                      v
-              Output artifacts
+               Output artifacts
 ~~~
 
-Sơ đồ này **khái quát**, không phải mọi classloading step nội bộ của Maven. Điểm chính là một callback lúc session bắt đầu có thể đã đi qua trước khi Maven đọc `build/extensions` từ POM, còn `.mvn/extensions.xml` có thể đăng ký extension kịp thời.
+This diagram is **conceptual**, not every internal Maven classloading step. The key point is that a callback at session start may already have fired before Maven reads `build/extensions` from the POM, whereas `.mvn/extensions.xml` registers the extension in time.
 
-## 3. Mojo, plugin, goal, phase, packaging: năm khái niệm không giống nhau
+## 3. Mojo, Plugin, Goal, Phase, Packaging: Five Distinct Concepts
 
-**Mojo** là một class thực thi Maven plugin action, thường `extends AbstractMojo` và có `execute()`. **Goal** là tên thao tác được Maven plugin descriptor công bố. Một plugin chứa một hoặc nhiều goals. **Phase** (`validate`, `compile`, `package`, `verify`, `install`, `deploy`) nằm trong Maven lifecycle. **Execution/binding** quyết định goal nào được chạy tại phase nào. **Packaging** (`jar`, `war`, `pom`, `bundle`...) ảnh hưởng tập goals mặc định được Maven bind.
+A **Mojo** is a class implementing a Maven plugin action, typically `extends AbstractMojo` with `execute()`. A **Goal** is an operation name published by the Maven plugin descriptor. A plugin contains one or more goals. A **Phase** (`validate`, `compile`, `package`, `verify`, `install`, `deploy`) belongs to a Maven lifecycle. **Execution/binding** determines which goal runs at which phase. **Packaging** (`jar`, `war`, `pom`, `bundle`, ...) determines the default set of goals Maven binds.
 
-Ví dụ Maven `jar` lifecycle thường gọi resources, compiler, surefire và jar goals ở những phases phù hợp. Vì vậy `mvn package` có thể compile/test/package dù POM không khai một execution thủ công cho từng goal.
+For example, Maven's `jar` lifecycle normally binds resources, compiler, surefire, and jar goals to appropriate phases. Thus `mvn package` can compile/test/package even when the POM declares no manual execution for each goal.
 
-Đối với custom plugin:
+For custom plugins:
 
-- `@Mojo(name="greet")` định nghĩa goal `greet`.
-- `@Mojo(defaultPhase=VALIDATE)` chỉ định default phase cho goal **khi được binding theo cách có hiệu lực**, không tự khiến mọi `mvn validate` chạy goal đó.
-- `<executions><execution><phase>validate</phase><goals><goal>greet</goal>` trong consumer POM mới là một cách rõ ràng để đăng ký execution.
-- `pluginManagement` quản lý cấu hình/version cho plugin khi được dùng; không tạo custom execution mới chỉ vì có entry quản lý.
-- `reporting/plugins` tạo reports cho Maven Site; reporting plugin không mặc nhiên là build/core extension.
+- `@Mojo(name="greet")` defines the `greet` goal.
+- `@Mojo(defaultPhase=VALIDATE)` specifies a default phase for the goal **when bound in a supported way**; it does not make every `mvn validate` automatically run the goal.
+- `<executions><execution><phase>validate</phase><goals><goal>greet</goal>` in the consumer POM is an explicit way to register an execution.
+- `pluginManagement` manages versions/config for plugins when used; it does not create new custom executions merely from having a managed entry.
+- `reporting/plugins` generates reports for Maven Site; a reporting plugin is not automatically a build/core extension.
 
-### 3.1. Ví dụ plugin bình thường
+### 3.1. Ordinary Plugin Example
 
 ~~~xml
 <build>
@@ -98,17 +98,17 @@ Ví dụ Maven `jar` lifecycle thường gọi resources, compiler, surefire và
 </build>
 ~~~
 
-Đây là một **POM fragment**, không phải toàn project. Compiler Plugin có `compile` và `testCompile` goals, không cần `extensions=true` để làm công việc thường ngày.
+This is a **POM fragment**, not a complete project. Compiler Plugin provides `compile` and `testCompile` goals and does not need `extensions=true` for routine builds.
 
-### 3.2. Plugin class realm không phải application classpath
+### 3.2. Plugin Class Realm Is Not the Application Classpath
 
-Maven quản lý plugin realm riêng để nạp Mojo và plugin dependencies. Một dependency trong `project.dependencies` không tự xuất hiện trong plugin realm, và `plugin.dependencies` không mặc nhiên đóng vào runtime JAR của ứng dụng. Đừng dùng `extensions=true` để chữa tùy tiện một `ClassNotFoundException` do khai dependencies sai.
+Maven manages a dedicated plugin realm to load Mojos and plugin dependencies. A dependency in `project.dependencies` does not automatically appear in the plugin realm, and `plugin.dependencies` are not bundled into the application's runtime JAR by default. Do not flip `extensions=true` arbitrarily to "fix" a `ClassNotFoundException` caused by misdeclared dependencies.
 
-## 4. Lab 1: tự tạo một Maven plugin Java 17 với goal `greet`
+## 4. Lab 1: Creating a Java 17 Maven Plugin with Goal `greet`
 
-Lab này hoàn toàn có thể chạy bằng Java 17/Maven 3.9.x khi máy tải được Maven Plugin Tools và APIs. **Không cần core/build extension**.
+This lab runs cleanly with Java 17/Maven 3.9.x once Maven Plugin Tools and APIs can be downloaded. **No core/build extension is needed**.
 
-### 4.1. Cấu trúc
+### 4.1. Layout
 
 ~~~text
 maven-greeting-plugin/
@@ -119,11 +119,11 @@ greeting-consumer/
 └── pom.xml
 ~~~
 
-Đầu tiên build `maven-greeting-plugin` và install vào local repo; sau đó consumer dùng artifact `dev.example:maven-greeting-plugin:1.0.0`. Dùng phiên bản `maven-plugin-tools:3.16.0` đã được Maven Plugin Tools phát hành, `maven-plugin-api:3.9.16` (scope `provided`) và JDK 17; những phiên bản này minh họa Maven 3 API, không khẳng định tương thích với mọi Maven 4 prerelease.
+First build `maven-greeting-plugin` and install it into the local repo; then the consumer uses `dev.example:maven-greeting-plugin:1.0.0`. The lab uses released `maven-plugin-tools:3.16.0`, `maven-plugin-api:3.9.16` (`provided` scope), and JDK 17; these versions demonstrate the Maven 3 API and do not claim compatibility with every Maven 4 prerelease.
 
-### 4.2. POM đầy đủ của plugin project
+### 4.2. Complete Plugin Project POM
 
-Tạo `maven-greeting-plugin/pom.xml`:
+Create `maven-greeting-plugin/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -179,11 +179,11 @@ Tạo `maven-greeting-plugin/pom.xml`:
 </project>
 ~~~
 
-`packaging=maven-plugin` kích hoạt lifecycle mapping cho **tạo Maven plugin** và quá trình sinh descriptor. Nó **không tự biến JAR này thành build extension**. `maven-plugin-api` và `maven-plugin-annotations` dùng `provided` vì Maven runtime cung cấp API tương ứng.
+`packaging=maven-plugin` activates the lifecycle mapping for **building a Maven plugin** and generating its descriptor. It **does not turn this JAR into a build extension**. `maven-plugin-api` and `maven-plugin-annotations` use `provided` because the Maven runtime supplies those APIs.
 
-### 4.3. Code GreetMojo.java đầy đủ
+### 4.3. Complete `GreetMojo.java` Code
 
-Tạo `src/main/java/dev/example/mojo/GreetMojo.java`:
+Create `src/main/java/dev/example/mojo/GreetMojo.java`:
 
 ~~~java
 package dev.example.mojo;
@@ -218,17 +218,17 @@ public final class GreetMojo extends AbstractMojo {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `@Mojo(name="greet")` tạo descriptor cho goal `greet`.
-- `@Parameter` cho phép cấu hình bằng `-Dgreeting.name=Java` hoặc `<configuration>`.
-- `execute()` là nơi thực thi code, log qua Maven.
-- `threadSafe=true` chỉ phù hợp nếu Mojo thật sự an toàn khi chạy Maven parallel builds.
-- `defaultPhase` không tự thêm goal vào mọi lifecycle không có execution.
+- `@Mojo(name="greet")` generates the descriptor for goal `greet`.
+- `@Parameter` permits configuration via `-Dgreeting.name=Java` or `<configuration>`.
+- `execute()` runs the code and logs through Maven.
+- `threadSafe=true` is appropriate only if the Mojo is genuinely safe under parallel Maven builds.
+- `defaultPhase` does not automatically add the goal to every lifecycle lacking an execution.
 
-### 4.4. Build và xem descriptor
+### 4.4. Building and Inspecting the Descriptor
 
-Trong thư mục `maven-greeting-plugin`:
+Inside `maven-greeting-plugin`:
 
 ~~~bash
 java -version
@@ -237,27 +237,27 @@ mvn -B -ntp clean install
 jar tf target/maven-greeting-plugin-1.0.0.jar
 ~~~
 
-Sau khi thành công, JAR cần chứa `dev/example/mojo/GreetMojo.class` và `META-INF/maven/plugin.xml`. Đó là **descriptor** Maven dùng để biết goals/parameters. `jar tf` còn có những entries khác. Nếu descriptor thiếu, xem packaging `maven-plugin` và `maven-plugin-plugin`.
+When successful, the JAR must contain `dev/example/mojo/GreetMojo.class` and `META-INF/maven/plugin.xml`. That is the **descriptor** Maven uses to discover goals/parameters. `jar tf` will list other entries as well. If the descriptor is missing, inspect `maven-plugin` packaging and `maven-plugin-plugin`.
 
-### 4.5. Gọi goal trực tiếp
+### 4.5. Invoking the Goal Directly
 
-Sau khi plugin đã `install`:
+After the plugin is `install`ed:
 
 ~~~bash
 mvn -B -ntp dev.example:maven-greeting-plugin:1.0.0:greet -Dgreeting.name=Java
 ~~~
 
-Dòng thông điệp do Mojo ghi ra trong Maven logs:
+The message line logged by the Mojo in Maven logs:
 
 ~~~text
 Hello from Maven plugin, Java!
 ~~~
 
-Đó là **dòng dự kiến từ code**, không phải toàn bộ stdout Maven. Không cần `.mvn/extensions.xml` và không cần `extensions=true`.
+That is the **expected line from the code**, not the entire Maven stdout. Neither `.mvn/extensions.xml` nor `extensions=true` is needed.
 
-### 4.6. POM đầy đủ của consumer bind goal vào `validate`
+### 4.6. Complete Consumer POM Binding the Goal to `validate`
 
-Tạo `greeting-consumer/pom.xml`:
+Create `greeting-consumer/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -295,33 +295,33 @@ Tạo `greeting-consumer/pom.xml`:
 </project>
 ~~~
 
-Chạy từ `greeting-consumer`:
+Run from `greeting-consumer`:
 
 ~~~bash
 mvn -B -ntp validate
 ~~~
 
-Dòng thông điệp dự kiến:
+Expected message line:
 
 ~~~text
 Hello from Maven plugin, Team!
 ~~~
 
-Maven thực thi goal vì `<execution>` đã bind `greet` vào `validate`. Nếu xóa execution, chỉ còn plugin declaration/ `@Mojo(defaultPhase)` thì `mvn validate` **không tự gọi** custom goal.
+Maven executes the goal because `<execution>` bound `greet` to `validate`. If you delete the execution, leaving only the plugin declaration and `@Mojo(defaultPhase)`, `mvn validate` **does not automatically run** the custom goal.
 
-### 4.7. Cách kiểm plugin mà không gọi goal
+### 4.7. Inspecting a Plugin Without Running the Goal
 
 ~~~bash
 mvn -B -ntp help:describe -Dplugin=dev.example:maven-greeting-plugin:1.0.0 -Dgoal=greet -Ddetail
 ~~~
 
-Help Plugin đọc plugin descriptor và trình bày goals/parameters; **nó không chạy `GreetMojo.execute()`**. Nếu CLI prefix `greeting:greet` không resolve vì custom `groupId` chưa có trong pluginGroups metadata, dùng GAV goal đầy đủ như ví dụ bên trên.
+Help Plugin reads the plugin descriptor and displays goals/parameters; **it does not run `GreetMojo.execute()`**. If CLI prefix `greeting:greet` fails to resolve because custom `groupId` is not in `pluginGroups` metadata, invoke the full GAV goal as shown above.
 
-## 5. Build extension: hai cơ chế đăng ký trong POM
+## 5. Build Extensions: Two Registration Mechanisms in the POM
 
-### 5.1. Khai `<build><extensions>`
+### 5.1. Declaring `<build><extensions>`
 
-Ví dụ artifact chuyên cung cấp components:
+Example artifact dedicated to supplying components:
 
 ~~~xml
 <build>
@@ -335,11 +335,11 @@ Ví dụ artifact chuyên cung cấp components:
 </build>
 ~~~
 
-Đây là POM fragment, không phải `<dependencies>`. Maven tải JAR extension để đăng ký components vào project/build context. Apache Maven Build Cache Extension **1.3.0** hỗ trợ cách này, nhưng docs **ưu tiên khai core extension** qua `.mvn/extensions.xml` do cần cơ hội tích hợp sâu hơn vào Maven runtime.
+This is a POM fragment, not `<dependencies>`. Maven downloads the extension JAR to register components in the project/build context. Apache Maven Build Cache Extension **1.3.0** supports this form, though docs **prefer core extension** registration via `.mvn/extensions.xml` for deeper integration with the Maven runtime.
 
-### 5.2. Khai plugin có `<extensions>true</extensions>`
+### 5.2. Declaring a Plugin with `<extensions>true</extensions>`
 
-Ví dụ plugin vừa cung cấp goals vừa cung cấp build extension components:
+Example plugin providing both goals and build extension components:
 
 ~~~xml
 <build>
@@ -360,20 +360,20 @@ Ví dụ plugin vừa cung cấp goals vừa cung cấp build extension componen
 </build>
 ~~~
 
-Apache Felix Maven Bundle Plugin có goal `bundle` và hỗ trợ `packaging=bundle` thông qua extension/lifecycle mapping. Bản `6.2.0` xuất hiện trong Apache release catalog ngày 18/09/2026; dự án nên kiểm tương thích bản Maven/JDK thực tế.
+Apache Felix Maven Bundle Plugin provides the `bundle` goal and supports `packaging=bundle` via its extension/lifecycle mapping. Version `6.2.0` appears in the Apache release catalog dated 2026-09-18; projects should verify compatibility with their actual Maven/JDK versions.
 
-**Sự khác nhau về XML:**
-- `build/extensions/extension` khai artifact bằng `<extension>` số ít.
-- `build/plugins/plugin/extensions` là cờ boolean `<extensions>true</extensions>` cho plugin.
-- Không đặt `extensions=true` trên mọi compiler/test plugin. Chỉ bật khi docs của artifact yêu cầu.
+**XML differences:**
+- `build/extensions/extension` declares an artifact using singular `<extension>`.
+- `build/plugins/plugin/extensions` is a boolean flag `<extensions>true</extensions>` on a plugin.
+- Do not add `extensions=true` to every compiler or test plugin. Enable it only when the artifact's documentation requires it.
 
-### 5.3. Thời điểm nạp
+### 5.3. Load Timing
 
-Theo Maven Using Extensions Guide, build extensions được nạp **muộn** so với core extensions. Chúng tác động tới project realm và Maven components phù hợp, nhưng không thể quay ngược thời gian để nhận những callbacks đã chạy khi Maven khởi tạo session. Extension nào thật sự cần `afterSessionStart` hoặc early EventSpy phải xem xét core-loading.
+Per the Maven Using Extensions Guide, build extensions load **late** relative to core extensions. They affect the project realm and eligible Maven components, yet cannot turn back the clock to receive callbacks that already fired when Maven initialized the session. Any extension truly needing `afterSessionStart` or an early `EventSpy` must use core loading.
 
-## 6. Lab 2: build extension tạo custom packaging `bundle`
+## 6. Lab 2: Build Extension Providing Custom Packaging `bundle`
 
-### 6.1. Thư mục và môi trường
+### 6.1. Directory and Environment
 
 ~~~text
 osgi-demo/
@@ -381,11 +381,11 @@ osgi-demo/
 └── src/main/java/dev/example/osgi/GreetingService.java
 ~~~
 
-Yêu cầu JDK 17+, Maven 3.9.x có thể resolve Felix Maven Bundle Plugin. Đoạn code sau chỉ minh họa packaging OSGi, không yêu cầu OSGi container/runtime.
+Requires JDK 17+ and Maven 3.9.x able to resolve Felix Maven Bundle Plugin. The code below only illustrates OSGi packaging and requires no OSGi container/runtime.
 
 ### 6.2. Full POM
 
-Tạo `osgi-demo/pom.xml`:
+Create `osgi-demo/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -428,11 +428,11 @@ Tạo `osgi-demo/pom.xml`:
 </project>
 ~~~
 
-`bundle` không phải packaging Maven core mặc định như `jar` hoặc `war`. Felix build extension phải giúp Maven biết lifecycle mapping cho `bundle`. Nếu chỉ đổi `packaging=jar` thành `bundle` và không kích hoạt extension, có thể gặp `Unknown packaging: bundle`.
+`bundle` is not a built-in Maven core packaging like `jar` or `war`. The Felix build extension teaches Maven the lifecycle mapping for `bundle`. Switching `packaging=jar` to `bundle` without enabling the extension causes `Unknown packaging: bundle`.
 
-### 6.3. Java 17 source
+### 6.3. Java 17 Source
 
-Tạo `src/main/java/dev/example/osgi/GreetingService.java`:
+Create `src/main/java/dev/example/osgi/GreetingService.java`:
 
 ~~~java
 package dev.example.osgi;
@@ -451,9 +451,9 @@ public final class GreetingService {
 }
 ~~~
 
-### 6.4. Build, chạy Java và kiểm manifest
+### 6.4. Building, Running Java, and Inspecting the Manifest
 
-Trong `osgi-demo`:
+Inside `osgi-demo`:
 
 ~~~bash
 mvn -B -ntp clean package
@@ -461,13 +461,13 @@ java -cp target/classes dev.example.osgi.GreetingService
 jar tf target/osgi-demo-1.0.0.jar
 ~~~
 
-Stdout của Java main:
+Java main stdout:
 
 ~~~text
 OSGi build extension OK
 ~~~
 
-Các dấu hiệu cần tìm trong JAR gồm `dev/example/osgi/GreetingService.class` và `META-INF/MANIFEST.MF`. Có thể trích manifest ở thư mục `inspect` riêng:
+Entries to look for inside the JAR include `dev/example/osgi/GreetingService.class` and `META-INF/MANIFEST.MF`. Extract the manifest in a dedicated `inspect` folder:
 
 ~~~bash
 mkdir -p inspect
@@ -476,19 +476,19 @@ jar xf ../target/osgi-demo-1.0.0.jar META-INF/MANIFEST.MF
 cat META-INF/MANIFEST.MF
 ~~~
 
-Lệnh `mkdir -p`, `cat` dành cho Linux/macOS; trên Windows PowerShell dùng `New-Item -ItemType Directory` và `Get-Content`. Manifest thường có OSGi headers như `Bundle-SymbolicName`, `Bundle-ManifestVersion`, `Export-Package`. Không khẳng định toàn bộ manifest bytes, vì Bnd/plugin có thể sinh thêm metadata.
+`mkdir -p` and `cat` are for Linux/macOS; in Windows PowerShell use `New-Item -ItemType Directory` and `Get-Content`. The manifest normally contains OSGi headers such as `Bundle-SymbolicName`, `Bundle-ManifestVersion`, and `Export-Package`. Do not assert exact full manifest bytes, since Bnd/the plugin may generate additional metadata.
 
-### 6.5. Bỏ extension để thấy sự khác biệt
+### 6.5. Removing the Extension to Observe the Difference
 
-Nếu bạn xóa `<extensions>true</extensions>` nhưng giữ `<packaging>bundle</packaging>`, Maven có thể fail trước khi compile do không nhận loại packaging. Thêm lại `extensions=true` để khôi phục. Trong tình huống chỉ muốn tạo OSGi manifest mà vẫn giữ `jar` packaging, Felix docs có cách bind `bundle:manifest` và JAR plugin để đóng gói manifest, **không nhất thiết** phải đổi packaging sang `bundle`.
+If you remove `<extensions>true</extensions>` while keeping `<packaging>bundle</packaging>`, Maven fails before compilation because it does not recognize the packaging type. Restore `extensions=true` to recover. When you only want an OSGi manifest while keeping `jar` packaging, Felix docs explain how to bind `bundle:manifest` with the JAR plugin to package the manifest without switching packaging to `bundle`.
 
-## 7. Core extension: được nạp khi Maven bootstrap
+## 7. Core Extensions: Loaded During Maven Bootstrap
 
-### 7.1. Cấu hình thông dụng `.mvn/extensions.xml`
+### 7.1. Common Configuration `.mvn/extensions.xml`
 
-Core extension project-level được Maven hỗ trợ từ **3.3.1**. File nằm trong directory `.mvn` tại root Maven project/multimodule.
+Project-level core extensions have been supported by Maven since **3.3.1**. The file lives inside the `.mvn` directory at the Maven project/multi-module root.
 
-Ví dụ dùng Apache Maven Build Cache Extension `1.3.0`:
+Example using Apache Maven Build Cache Extension `1.3.0`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -504,13 +504,13 @@ Ví dụ dùng Apache Maven Build Cache Extension `1.3.0`:
 </extensions>
 ~~~
 
-`extensions.xml` là Maven **core descriptor**; không phải POM. `<extensions>` là root, `<extension>` có GAV; không cần `<executions>` hoặc `<extensions>true</extensions>`.
+`extensions.xml` is a Maven **core descriptor**, not a POM. `<extensions>` is the root, `<extension>` holds GAV; no `<executions>` or `<extensions>true</extensions>` is needed.
 
-**Version caveat:** Maven 3.3.1 biết cơ chế core descriptor, nhưng **Build Cache Extension 1.3.0 yêu cầu Maven 3.9.0+** theo Apache docs. XML 1.0.0 chỉ dùng các fields cơ bản. Maven 3-LATEST có descriptor schema `EXTENSIONS/1.1.0` bổ sung `classLoadingStrategy`; Maven 4 có schema `1.2.0` và `configuration` — dùng đúng schema theo Maven runtime.
+**Version caveat:** Maven 3.3.1 introduced the core descriptor mechanism, yet **Build Cache Extension 1.3.0 requires Maven 3.9.0+** per Apache docs. XML 1.0.0 uses only basic fields. Maven 3-LATEST offers descriptor schema `EXTENSIONS/1.1.0` adding `classLoadingStrategy`; Maven 4 offers schema `1.2.0` and `configuration`—always use the schema matching your Maven runtime.
 
-### 7.2. Lab 3: core cache extension trên project Java 17
+### 7.2. Lab 3: Core Cache Extension on a Java 17 Project
 
-Tạo thư mục:
+Create directory:
 
 ~~~text
 cache-core-demo/
@@ -520,7 +520,7 @@ cache-core-demo/
 └── src/main/java/dev/example/cache/CacheDemo.java
 ~~~
 
-File `.mvn/extensions.xml` có nội dung như mục 7.1. POM **đầy đủ**:
+`.mvn/extensions.xml` has the content from section 7.1. **Complete** POM:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -551,7 +551,7 @@ File `.mvn/extensions.xml` có nội dung như mục 7.1. POM **đầy đủ**:
 </project>
 ~~~
 
-Tạo `src/main/java/dev/example/cache/CacheDemo.java`:
+Create `src/main/java/dev/example/cache/CacheDemo.java`:
 
 ~~~java
 package dev.example.cache;
@@ -566,7 +566,7 @@ public final class CacheDemo {
 }
 ~~~
 
-Dùng JDK 17/Maven 3.9.0+:
+With JDK 17/Maven 3.9.0+:
 
 ~~~bash
 mvn -version
@@ -580,17 +580,17 @@ Java stdout:
 CORE EXTENSION PROJECT OK
 ~~~
 
-Để xác nhận **extension đã được Maven nạp**, phải xem startup/cache-related logs, cache configuration và build-cache data theo docs. `BUILD SUCCESS` hoặc Java stdout trên đây **không tự chứng minh cache hit**. Cache extension 1.3.0 có thể tạo `build-cache` directory bên cạnh local Maven repo và thông tin `buildinfo.xml`. Có thể tắt cache trong một run để đối chiếu:
+To confirm **the extension was loaded by Maven**, inspect startup/cache-related logs, cache configuration, and build-cache data per the docs. `BUILD SUCCESS` or Java stdout above **does not by itself prove a cache hit**. Cache extension 1.3.0 can create a `build-cache` directory next to the local Maven repo and write `buildinfo.xml`. You can disable caching for a single run to compare:
 
 ~~~bash
 mvn -B -ntp -Dmaven.build.cache.enabled=false clean package
 ~~~
 
-Cờ này chỉ có ý nghĩa với Build Cache Extension được nạp. Đừng tự suy Java main sẽ thay đổi output khi cache hit hay miss.
+This flag only has effect when the Build Cache Extension is loaded. Do not assume Java main output changes on cache hit vs. miss.
 
-### 7.3. Cùng một artifact ở `build/extensions`: nạp khác thời điểm
+### 7.3. Same Artifact in `build/extensions`: Different Load Timing
 
-Thay vì core descriptor, bạn có thể chọn **một** phương án khai trong `pom.xml`:
+Instead of the core descriptor, you can choose **one** alternative in `pom.xml`:
 
 ~~~xml
 <build>
@@ -604,62 +604,62 @@ Thay vì core descriptor, bạn có thể chọn **một** phương án khai tro
 </build>
 ~~~
 
-Apache Maven Build Cache docs xác nhận cả POM build extension và `.mvn/extensions.xml`, **ưu tiên core** vì cho phép tích hợp sâu/sớm hơn với Maven API. Không khai cùng cache extension **cả ở POM lẫn .mvn** rồi coi là tăng độ tin cậy; nạp lặp có thể gây behavior khó dự đoán.
+Apache Maven Build Cache docs support both POM build extension and `.mvn/extensions.xml`, **preferring core** for deeper/earlier Maven API integration. Do not declare the same cache extension **in both POM and `.mvn`** thinking it improves reliability; duplicate registration can cause unpredictable behavior.
 
-### 7.4. Vì sao core extension nạp sớm cần thiết?
+### 7.4. Why Is Early Core Extension Loading Necessary?
 
-Một custom lifecycle participant có thể muốn nhận `afterSessionStart`; nếu chỉ được Maven đăng ký khi đọc POM build extension thì callback này đã xảy ra. Maven 3 lifecycle extension guide nêu đây là khác biệt thực tế của early/late loading.
+A custom lifecycle participant may want to receive `afterSessionStart`; if Maven only registered it while reading a POM build extension, that callback would already have passed. The Maven 3 lifecycle extension guide highlights this as a practical distinction between early and late loading.
 
-Một số core extensions có thể tác động tới Maven dependency injection components hoặc resolver behavior. Vì vậy chúng dễ gặp API/classloader compatibility conflicts hơn một ordinary Mojo chỉ xử lý file sau phase compile.
+Some core extensions interact with Maven dependency injection components or resolver behavior. Consequently, they are more prone to API/classloader compatibility conflicts than an ordinary Mojo operating on files after `compile`.
 
-## 8. Các phương pháp đăng ký core extension khác
+## 8. Other Ways to Register Core Extensions
 
-Maven Guide to Using Extensions và Configuring Maven ghi nhận:
+Maven's Guide to Using Extensions and Configuring Maven note:
 
-| Cách | Phạm vi | Lưu ý |
+| Method | Scope | Notes |
 | --- | --- | --- |
-| `.mvn/extensions.xml` | Project/multimodule | Phổ biến, có thể version control |
-| `-Dmaven.ext.class.path=...` | Invocation/CLI Maven 3.x | Phụ thuộc JAR local và runtime support |
-| `${maven.home}/lib/ext` | Maven installation | Global cho bản Maven đó, khó chuẩn hóa nếu mỗi máy khác |
-| `${user.home}/.m2/extensions.xml` | User (Maven 3.10+) | Có thể ảnh hưởng nhiều dự án cùng user |
-| `${maven.home}/conf/extensions.xml` | Installation (Maven 3.10+) | Scope rộng, cần quản trị |
+| `.mvn/extensions.xml` | Project/multi-module | Most common; can be version-controlled |
+| `-Dmaven.ext.class.path=...` | Maven 3.x CLI invocation | Depends on local JARs and runtime support |
+| `${maven.home}/lib/ext` | Maven installation | Global to that Maven install; hard to standardize across machines |
+| `${user.home}/.m2/extensions.xml` | User (Maven 3.10+) | Can affect multiple projects for the same user |
+| `${maven.home}/conf/extensions.xml` | Installation (Maven 3.10+) | Broad scope; requires governance |
 
-Các settings/config đó không biến core extension thành `plugin goal`. `.mvn/maven.config` cũng là file **khác**: nó lưu CLI arguments, không thay `.mvn/extensions.xml`.
+Those settings/configs do not turn a core extension into a `plugin goal`. `.mvn/maven.config` is also a **different file**: it stores CLI arguments, not a replacement for `.mvn/extensions.xml`.
 
-**Rủi ro quan trọng:** source repository từ người không tin cậy có thể chứa `.mvn/extensions.xml` khiến Maven tải/khởi chạy extension trước khi bạn tới `compile`. Không cấp token phát hành cho PR builds không được tin cậy; kiểm extension GAV, version, source provenance và quyền trước khi chạy.
+**Critical risk:** an untrusted source repository can include `.mvn/extensions.xml`, causing Maven to download and run an extension before reaching `compile`. Never supply release tokens to untrusted PR builds; verify extension GAV, version, source provenance, and permissions before running.
 
-## 9. Classloading và component registration
+## 9. Classloading and Component Registration
 
-### 9.1. Plugin realm
+### 9.1. Plugin Realm
 
-Plugin goals chạy trong class realm được Maven chuẩn bị cho plugin. Trong consumer project, `build/plugins/plugin/dependencies` có thể bổ sung dependencies cho chính plugin, không mặc định đóng chúng vào main application artifact.
+Plugin goals execute in a class realm prepared by Maven for that plugin. In a consumer project, `build/plugins/plugin/dependencies` can supply extra dependencies to that plugin itself, without bundling them into the main application artifact.
 
-### 9.2. Build extension realms
+### 9.2. Build Extension Realms
 
-Theo Maven Classloading Guide, mỗi build extension và mỗi plugin được đánh dấu `extensions=true` có extension realm riêng; các Sisu/Plexus components được discover/đăng ký trong Maven container. Project realm nhìn thấy APIs/classes được expose từ những build extensions áp dụng. Các extension realms không tự chia sẻ toàn bộ private dependency classes của nhau. Vì vậy “build extension A có JAR X thì plugin B chắc chắn import được X” là suy luận nguy hiểm.
+Per the Maven Classloading Guide, each build extension and each plugin marked `extensions=true` gets its own extension realm; Sisu/Plexus components are discovered and registered in the Maven container. The project realm sees APIs/classes exported by active build extensions. Extension realms do not automatically share all private dependency classes with each other. Hence assuming "build extension A has JAR X, so plugin B can import X" is risky.
 
-### 9.3. Core extension realm
+### 9.3. Core Extension Realm
 
-Core extension được nạp sớm vào core classloading/container phù hợp. Các APIs core của Maven 3 và Maven 4 có thể khác nhau, và một implementation cụ thể có thể dùng Sisu/JSR-330/Plexus SPIs. Đừng coi `NoClassDefFoundError` khi nâng Maven 4 là dấu hiệu chỉ thiếu library trong application POM; có thể là binary incompatibility của extension với Maven core.
+Core extensions load early into the appropriate core classloading/container setup. Core APIs between Maven 3 and Maven 4 can differ, and implementations may use Sisu/JSR-330/Plexus SPIs. Do not treat a `NoClassDefFoundError` during a Maven 4 upgrade as a missing library in the application POM; it may be a binary incompatibility between the extension and Maven core.
 
-### 9.4. classLoadingStrategy
+### 9.4. `classLoadingStrategy`
 
-Core descriptor schema mới có `classLoadingStrategy` như `self-first`, `parent-first` và `plugin` theo Maven 3-LATEST docs. Không chỉnh strategy tùy ý hoặc copy tag vào schema 1.0.0; cần xác nhận runtime và API cụ thể.
+Newer core descriptor schemas offer `classLoadingStrategy` values such as `self-first`, `parent-first`, and `plugin` per Maven 3-LATEST docs. Do not tweak the strategy arbitrarily or copy the tag into a 1.0.0 schema; verify exact runtime and API support first.
 
-## 10. Viết một core/build extension tùy chỉnh khác viết Mojo
+## 10. Writing a Custom Core/Build Extension vs. Writing a Mojo
 
-Trong Maven 3, các extension points có thể gồm:
+In Maven 3, extension points can include:
 
-- `org.apache.maven.AbstractMavenLifecycleParticipant` cho lifecycle callbacks.
-- `org.apache.maven.eventspy.AbstractEventSpy` cho events.
-- JSR-330/Sisu/Plexus components để Maven resolve bằng dependency injection.
-- Components quản lý lifecycle/packaging mapping hoặc transport.
+- `org.apache.maven.AbstractMavenLifecycleParticipant` for lifecycle callbacks.
+- `org.apache.maven.eventspy.AbstractEventSpy` for events.
+- JSR-330/Sisu/Plexus components resolved via Maven dependency injection.
+- Components managing lifecycle/packaging mappings or transports.
 
-Một extension không tự được discover chỉ vì có Java class với method `execute()`. Nó cần **đúng Maven SPI và component metadata/index**.
+An extension is not discovered just because it has a Java class with an `execute()` method. It needs the **right Maven SPI and component metadata/index**.
 
-### 10.1. Code minh họa Maven 3 lifecycle SPI
+### 10.1. Illustrative Maven 3 Lifecycle SPI Code
 
-Đây là **fragment minh họa** chứ không phải một Java project runnable độc lập; để build thực tế cần POM Maven extension, `maven-core` scope `provided`, `javax.inject`/Sisu indexing và Maven 3 API version phù hợp:
+This is an **illustrative fragment**, not a standalone runnable Java project; building it for real requires a Maven extension POM, `maven-core` in `provided` scope, `javax.inject`/Sisu indexing, and a matching Maven 3 API version:
 
 ~~~java
 import javax.inject.Named;
@@ -682,56 +682,56 @@ public final class AuditLifecycleExtension
 }
 ~~~
 
-Không chạy class bằng `java AuditLifecycleExtension` và mong Maven tự gọi. Phải package, generate metadata và đăng ký extension. Với Maven 4, kiểm migration API/documentation thay vì dùng nguyên Maven 3 internals.
+Do not run the class with `java AuditLifecycleExtension` expecting Maven to invoke it. It must be packaged, have metadata generated, and be registered as an extension. For Maven 4, consult migration API/documentation rather than copying Maven 3 internals verbatim.
 
-### 10.2. Cơ chế nào dùng cho policy check ở `verify`?
+### 10.2. Which Mechanism Fits a Policy Check at `verify`?
 
-Một security/quality check chỉ cần đọc compiled classes và báo PASS/FAIL ở `verify` nên là **ordinary Mojo**. Viết core extension cho việc đó làm tăng coupling/khó debug mà không tạo giá trị. Core extension chỉ nên được chọn khi phải quan sát/thay đổi Maven **trước khi project execution plan được hình thành**.
+A security/quality check that reads compiled classes and reports PASS/FAIL at `verify` should be an **ordinary Mojo**. Writing a core extension for it adds coupling and debugging pain without adding value. Choose a core extension only when you must observe or alter Maven **before the project execution plan is constructed**.
 
-## 11. Cây quyết định chọn đúng công cụ
+## 11. Decision Tree for Picking the Right Tool
 
 ~~~text
-Có cần một task/goal ở build lifecycle?
+Do you need a task/goal in the build lifecycle?
        |
-       +-- CÓ --> ordinary Maven plugin / Mojo
-       |           -> bind goal vào phase bằng executions
+       +-- YES --> ordinary Maven plugin / Mojo
+       |           -> bind goal to phase via executions
        |
-       +-- KHÔNG --> Cần packaging/lifecycle mapping mới,
-                     component cho project/build?
-                      |
-                      +-- CÓ --> build extension
-                      |           -> build/extensions
-                      |           -> hoặc plugin extensions=true
-                      |
-                      +-- KHÔNG --> Cần hook Maven sớm hơn POM,
-                                    core/session behavior?
-                                     |
-                                     +-- CÓ --> core extension
-                                     |           -> .mvn/extensions.xml
-                                     |
-                                     +-- KHÔNG --> project dependency,
-                                                 settings hoặc tool khác
+       +-- NO  --> Do you need a new packaging/lifecycle mapping,
+                   or a project/build component?
+                    |
+                    +-- YES --> build extension
+                    |           -> build/extensions
+                    |           -> or plugin extensions=true
+                    |
+                    +-- NO  --> Do you need a Maven hook earlier than POM,
+                                core/session behavior?
+                                 |
+                                 +-- YES --> core extension
+                                 |           -> .mvn/extensions.xml
+                                 |
+                                 +-- NO  --> project dependency,
+                                             settings, or another tool
 ~~~
 
-Ví dụ chọn:
+Selection examples:
 
-| Tình huống | Chọn gì? | Vì sao? |
+| Scenario | What to Choose? | Why? |
 | --- | --- | --- |
-| Compile Java 17 | Compiler plugin | Goal đã có |
-| Chạy JUnit | Surefire/Failsafe plugin | Test goal |
-| Generate source | Codegen plugin ở `generate-sources` | Không cần core hook |
-| Custom `greet` | Ordinary `@Mojo` | Một action với tham số |
-| OSGi `bundle` packaging | Felix build extension | Đăng ký packaging mapping |
-| Build cache Maven-level | Apache Maven Build Cache core extension | Docs khuyên early registration |
-| Need `afterSessionStart` callback | Core extension | Build extension muộn |
-| Download thư viện ứng dụng | `project.dependencies` | Không phải Maven extension |
-| Maven plugin cần thư viện riêng | Plugin POM/dependencies | Đúng realm |
-| Site report | Reporting plugin | Report goal, không phải core |
-| Repo credential config | `settings.xml` | Không cần viết extension để có username |
+| Compile Java 17 | Compiler plugin | Goal already exists |
+| Run JUnit | Surefire/Failsafe plugin | Test goal |
+| Generate sources | Codegen plugin at `generate-sources` | No core hook needed |
+| Custom `greet` | Ordinary `@Mojo` | Single action with parameters |
+| OSGi `bundle` packaging | Felix build extension | Registers packaging mapping |
+| Maven-level build cache | Apache Maven Build Cache core extension | Docs recommend early registration |
+| Need `afterSessionStart` callback | Core extension | Build extension loads too late |
+| Download app library | `project.dependencies` | Not a Maven extension |
+| Maven plugin needs its own library | Plugin POM/dependencies | Correct realm |
+| Site report | Reporting plugin | Report goal, not core |
+| Repo credential config | `settings.xml` | No extension needed for credentials |
 
-## 12. Multi-module, inheritance và project boundaries
+## 12. Multi-Module, Inheritance, and Project Boundaries
 
-Trong reactor:
+In a reactor:
 
 ~~~text
 company-parent/
@@ -740,206 +740,206 @@ company-parent/
 └── osgi-module/pom.xml   packaging=bundle
 ~~~
 
-- Parent có thể quản lý plugin versions trong `pluginManagement` nhưng không tự tạo execution mới.
-- `app` không cần Felix extension chỉ vì `osgi-module` dùng `bundle` packaging.
-- Build extensions chịu ảnh hưởng project POM/inheritance và extension realm của project; không giả định mọi child nhìn thấy mọi classes.
-- Core `.mvn/extensions.xml` thường ở root project/multimodule directory Maven đang gọi, nên có thể ảnh hưởng toàn Maven session/reactor.
-- Thay core extension có thể làm behavior của nhiều modules khác nhau; cần full build/regression tests.
-- Parallel Maven `-T` đòi custom Mojo/extension quản lý shared state đúng, không chỉ đặt `threadSafe=true` rồi hy vọng.
+- The parent can manage plugin versions in `pluginManagement`, without automatically creating new executions.
+- `app` does not need the Felix extension just because `osgi-module` uses `bundle` packaging.
+- Build extensions are affected by project POM/inheritance and the project's extension realm; do not assume every child sees every class.
+- Core `.mvn/extensions.xml` typically sits at the root project/multi-module directory Maven is invoked on, affecting the whole Maven session/reactor.
+- Changing a core extension can alter behavior across many modules; run full build/regression tests.
+- Parallel Maven `-T` requires custom Mojos/extensions to manage shared state properly, not merely setting `threadSafe=true` and hoping.
 
-## 13. Vấn đề tương thích Maven 3.9, 3.10 và Maven 4
+## 13. Compatibility Across Maven 3.9, 3.10, and Maven 4
 
 ### 13.1. Maven 3.9.x
 
-`.mvn/extensions.xml` được hỗ trợ từ Maven 3.3.1, nhưng **Build Cache Extension 1.3.0** yêu cầu Maven 3.9+. Các ví dụ tự tạo plugin bên trên dùng `maven-plugin-api 3.9.16` và Plugin Tools 3.16.0; hãy kiểm exact Maven version/Java toolchain trong CI.
+`.mvn/extensions.xml` has been supported since Maven 3.3.1, while **Build Cache Extension 1.3.0** requires Maven 3.9+. The custom plugin examples above use `maven-plugin-api` `3.9.16` and Plugin Tools `3.16.0`; verify exact Maven version and Java toolchain in CI.
 
 ### 13.2. Maven 3.10+
 
-Maven còn đọc `user.home/.m2/extensions.xml` và `maven.home/conf/extensions.xml`, ngoài project core descriptor. Các entries đó có thể gây khác biệt behavior giữa laptop và CI dù source POM giống nhau.
+Maven also reads `user.home/.m2/extensions.xml` and `maven.home/conf/extensions.xml` in addition to the project core descriptor. Those entries can cause different behavior between a laptop and CI despite identical POM sources.
 
 ### 13.3. Maven 4
 
-Maven 4 có APIs, descriptor schema và plugin tooling riêng, bao gồm core descriptor 1.2.0 với cấu hình mới. Các extensions dựa Maven 3 internals có thể cần nâng cấp/migration. Không chỉ đổi Maven Wrapper sang Maven 4 và tuyên bố compatibility mà chưa chạy integration tests. Những field `classLoadingStrategy`/ `configuration` phải dùng đúng model schema/version.
+Maven 4 introduces its own APIs, descriptor schemas, and plugin tooling, including core descriptor 1.2.0 with new configuration elements. Extensions relying on Maven 3 internals may need upgrades/migration. Never simply point the Maven Wrapper at Maven 4 and claim compatibility without running integration tests. Fields like `classLoadingStrategy`/`configuration` must match the exact model schema/version.
 
-## 14. Chẩn đoán lỗi plugin và extensions
+## 14. Diagnosing Plugin and Extension Errors
 
 ### 14.1. `Unknown packaging: bundle`
 
-Maven chưa nhận lifecycle mapping; kiểm Felix Plugin version, `extensions=true` và repository resolution. Không sửa bằng cách thêm `<dependency>maven-bundle-plugin</dependency>` vào runtime project.
+Maven has not received the lifecycle mapping; check Felix Plugin version, `extensions=true`, and repository resolution. Do not try to fix it by adding `<dependency>maven-bundle-plugin</dependency>` to the runtime project.
 
-### 14.2. Custom goal không chạy
+### 14.2. Custom Goal Does Not Run
 
-`@Mojo(defaultPhase)` không tự bind vào mọi POM. Kiểm `build/plugins/plugin/executions` và goals. `pluginManagement` có thể chỉ quản lý version. `mvn help:describe` để xem goal nhưng không chạy nó.
+`@Mojo(defaultPhase)` does not auto-bind across all POMs. Check `build/plugins/plugin/executions` and goals. `pluginManagement` may only be managing the version. `mvn help:describe` inspects a goal without running it.
 
 ### 14.3. `No plugin descriptor found`
 
-Kiểm `<packaging>maven-plugin</packaging>` trong plugin producer, Maven Plugin Tools `descriptor` goal, version, class annotations và `META-INF/maven/plugin.xml` trong JAR. Không thêm core extension để chữa.
+Check `<packaging>maven-plugin</packaging>` in the plugin producer, Maven Plugin Tools `descriptor` goal, version, class annotations, and `META-INF/maven/plugin.xml` in the JAR. Do not add a core extension to fix it.
 
 ### 14.4. `No plugin found for prefix`
 
-Custom `groupId=dev.example` có thể không nằm trong default `pluginGroups`. Gọi fully qualified `dev.example:maven-greeting-plugin:1.0.0:greet` sau local install/remote deploy.
+Custom `groupId=dev.example` may not be in default `pluginGroups`. Invoke fully-qualified `dev.example:maven-greeting-plugin:1.0.0:greet` after local install or remote deploy.
 
-### 14.5. Core extension không nạp
+### 14.5. Core Extension Fails to Load
 
-Kiểm vị trí `.mvn/extensions.xml`, descriptor XML và GAV, Maven version, repository/mirror/credentials/TLS có tải extension artifact được trong bootstrap không. Khi early resolution fail, `help:effective-pom` thậm chí không chạy được.
+Check `.mvn/extensions.xml` location, XML descriptor and GAV, Maven version, and whether repository/mirror/credentials/TLS can fetch the extension artifact during bootstrap. When early resolution fails, even `help:effective-pom` cannot run.
 
-### 14.6. Core extension nạp nhưng build vẫn `BUILD SUCCESS` không đổi
+### 14.6. Core Extension Loads Yet Build Completes Unchanged (`BUILD SUCCESS`)
 
-Một số extensions chỉ thay Maven runtime behavior (cache, listeners, metrics) chứ không sinh visible goal. Kiểm loading logs, cấu hình extension, cách xác nhận cache hits/events, và compare với disabled behavior.
+Some extensions only alter Maven runtime behavior (cache, listeners, metrics) rather than exposing a visible goal. Check loading logs, extension config, cache hits/events verification, and compare against disabled behavior.
 
-### 14.7. Early callback không chạy với build extension
+### 14.7. Early Callback Does Not Fire with a Build Extension
 
-`afterSessionStart` có thể đã diễn ra trước khi build extension được đăng ký. Dùng core extension khi SPI yêu cầu, không giả định đổi `<phase>` ở plugin execution sẽ sửa.
+`afterSessionStart` may already have occurred before the build extension was registered. Use a core extension when the SPI requires it; changing `<phase>` on a plugin execution will not fix it.
 
 ### 14.8. `ClassNotFoundException`, `NoClassDefFoundError`
 
-Kiểm realm chứa class, extension/plugin transitive dependency version, `provided` scopes, JDK/Maven API compatibility. Đừng đưa JAR tùy ý vào Maven `lib/ext` hoặc dựa project classpath để chữa mọi lỗi.
+Check which realm contains the class, extension/plugin transitive dependency versions, `provided` scopes, and JDK/Maven API compatibility. Never drop arbitrary JARs into Maven's `lib/ext` or lean on the project classpath to fix everything.
 
-### 14.9. `NoSuchMethodError` sau nâng Maven
+### 14.9. `NoSuchMethodError` After Upgrading Maven
 
-Extension compile với Maven APIs khác runtime, có thể vỡ binary compatibility. Pin Maven Wrapper, nâng extension version được hỗ trợ và chạy integration tests trước khi merge.
+The extension was compiled against different Maven APIs than the runtime, breaking binary compatibility. Pin the Maven Wrapper, upgrade to a supported extension version, and run integration tests before merging.
 
-### 14.10. Extension bị khai hai lần
+### 14.10. Extension Declared Twice
 
-Nếu Build Cache Extension vừa có ở POM `build/extensions` vừa ở `.mvn/extensions.xml`, behavior có thể khó đoán. Chọn một mechanism theo docs; đừng dùng cả hai làm fallback.
+If Build Cache Extension is in both POM `build/extensions` and `.mvn/extensions.xml`, behavior can become unpredictable. Pick one mechanism per the docs; do not use both as a fallback.
 
-### 14.11. Tài liệu plugin cũ gợi ý classloading flags mới
+### 14.11. Older Docs vs. New Classloading Flags
 
-Maven 3/4 có schema/version khác; không copy `classLoadingStrategy` hoặc `configuration` vào descriptor cũ khi parser không hỗ trợ. Đọc Maven Embedder CoreExtensions Reference đúng phiên bản.
+Maven 3/4 have different schemas/versions; do not copy `classLoadingStrategy` or `configuration` into an older descriptor when the parser does not support it. Read the Maven Embedder CoreExtensions Reference for your exact version.
 
-### 14.12. Local Maven cache che lỗi
+### 14.12. Local Maven Cache Masks Errors
 
-`mvn -o` có thể chạy trên laptop nhưng extension/plugin mới chưa cache ở CI. Dùng `mvn -B -ntp -Dmaven.repo.local=./.m2-isolated clean package` để kiểm independent resolution khi được phép network; không xóa `~/.m2` vội.
+`mvn -o` may succeed on a laptop while a new extension/plugin is uncached in CI. Use `mvn -B -ntp -Dmaven.repo.local=./.m2-isolated clean package` to test independent resolution when network access is permitted; do not rush to delete `~/.m2`.
 
-### 14.13. Bootstrap extension làm lộ secrets
+### 14.13. Bootstrap Extension Leaks Secrets
 
-Core extension được nạp sớm và là executable code trong Maven process. Audit `.mvn/extensions.xml` từ PR, không cấp release token cho untrusted builds, pin artifacts và giữ credentials trong CI secrets manager.
+Core extensions load early and are executable code inside the Maven process. Audit `.mvn/extensions.xml` in PRs, withhold release tokens from untrusted builds, pin artifacts, and store credentials in a CI secrets manager.
 
-### 14.14. Plugin test phase không cần early hook
+### 14.14. Test-Phase Plugin Needs No Early Hook
 
-Nếu plugin chỉ cần chạy tests hoặc generate report, sử dụng ordinary plugin goal là đủ. Chuyển thành extension làm mở rộng quyền và coupling không cần thiết.
+If a plugin only runs tests or generates a report, an ordinary plugin goal suffices. Converting it into an extension widens privileges and coupling unnecessarily.
 
-## 15. Quy trình kiểm tra thực tế
+## 15. Practical Verification Workflow
 
-### Bước 1 — phiên bản Maven/JDK
+### Step 1 — Maven/JDK Versions
 
 ~~~bash
 mvn -version
 java -version
 ~~~
 
-Trong project có Maven Wrapper dùng `./mvnw -version` hoặc `mvnw.cmd -version`. Cần biết runtime để chọn đúng plugin/extension APIs.
+In projects with Maven Wrapper, run `./mvnw -version` or `mvnw.cmd -version`. Know the runtime so you choose compatible plugin/extension APIs.
 
-### Bước 2 — xem effective POM
+### Step 2 — Inspect the Effective POM
 
 ~~~bash
 mvn -B -ntp help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Xem `build/plugins`, `build/extensions`, pluginManagement, executions, packaging, profiles. Core descriptor `.mvn/extensions.xml` nằm ngoài effective POM, cần đọc file riêng.
+Inspect `build/plugins`, `build/extensions`, `pluginManagement`, `executions`, `packaging`, and `profiles`. Core descriptor `.mvn/extensions.xml` sits outside the effective POM and must be read separately.
 
-### Bước 3 — xem Maven plugin goals
+### Step 3 — Inspect Maven Plugin Goals
 
 ~~~bash
 mvn -B -ntp help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.14.0 -Dgoal=compile -Ddetail
 ~~~
 
-`help:describe` xem descriptor, không chạy `compile`. Để chạy goal, dùng `compiler:compile` hoặc `mvn compile` theo lifecycle.
+`help:describe` reads the descriptor without running `compile`. To execute the goal, run `compiler:compile` or `mvn compile` through the lifecycle.
 
-### Bước 4 — kiểm JAR plugin descriptor
+### Step 4 — Inspect the JAR Plugin Descriptor
 
 ~~~bash
 jar tf target/maven-greeting-plugin-1.0.0.jar
 ~~~
 
-Tìm `META-INF/maven/plugin.xml`. Nếu JAR là ordinary application library không có descriptor, không gọi nó như Maven plugin.
+Look for `META-INF/maven/plugin.xml`. If the JAR is an ordinary application library without a descriptor, do not invoke it as a Maven plugin.
 
-### Bước 5 — kiểm build extension packaging
+### Step 5 — Verify Build Extension Packaging
 
-Với Felix, check `packaging=bundle` và `extensions=true`, sau đó xem manifest `Bundle-SymbolicName`. Nếu Maven fail từ model-building, debug `Unknown packaging` thay vì sửa Java source.
+With Felix, check `packaging=bundle` and `extensions=true`, then inspect manifest `Bundle-SymbolicName`. If Maven fails during model-building, debug `Unknown packaging` instead of editing Java source.
 
-### Bước 6 — kiểm core extension startup
+### Step 6 — Verify Core Extension Startup
 
-Xem `.mvn/extensions.xml`, Maven runtime, extension GAV, cache extension INFO logs và local cache data. Tránh in `-X` logs chứa corporate paths/URLs/secrets lên public issues.
+Inspect `.mvn/extensions.xml`, Maven runtime, extension GAV, cache extension INFO logs, and local cache data. Avoid posting `-X` logs containing corporate paths/URLs/secrets to public issues.
 
-### Bước 7 — so sánh trong CI
+### Step 7 — Compare in CI
 
-Chạy clean build từ independent workspace/cache; dùng pinned Maven/JDK/plugin versions, kiểm behavior khi extension enabled/disabled theo docs. Với build cache, so correctness của outputs, không chỉ thời gian nhanh/chậm.
+Run a clean build in an independent workspace/cache with pinned Maven/JDK/plugin versions, and compare behavior with the extension enabled vs. disabled per docs. For build caching, verify output correctness, not merely build speed.
 
-## 16. Checklist chọn và triển khai
+## 16. Selection and Implementation Checklist
 
-- [ ] Tác vụ chỉ cần goal hay thật sự cần Maven component/lifecycle hook?
-- [ ] Đã ưu tiên ordinary plugin nếu đủ.
-- [ ] Có POM plugin `packaging=maven-plugin` và `plugin.xml` descriptor nếu tự viết Mojo.
-- [ ] Custom goal có `executions` hoặc được gọi trực tiếp; không dựa vào `defaultPhase` một mình.
-- [ ] Đã pin plugin versions, Maven runtime và JDK.
-- [ ] Biết `build/extensions/extension` khác plugin `extensions=true`.
-- [ ] Không nhầm runtime dependencies với extension/plugin classpath.
-- [ ] Custom `packaging` có provider/lifecycle mapping đúng.
-- [ ] Core descriptor ở đúng `.mvn/extensions.xml` với schema phù hợp.
-- [ ] Không double-load cùng extension ở POM và core descriptor.
-- [ ] Có kiểm Maven 3.9/3.10/4 compatibility khi nâng version.
-- [ ] Đã kiểm class realms, Sisu/Plexus registration nếu viết extension.
-- [ ] Extension artifact được resolve qua repository/HTTPS/mirror hợp lệ.
-- [ ] Không bật core extension toàn installation nếu chỉ cần một project.
-- [ ] Có regression tests cho multi-module/parallel build.
-- [ ] Có review/pin/audit extension artifacts như code thực thi.
-- [ ] CI secrets không cấp cho PR builds không tin cậy.
-- [ ] Core cache extension có correctness checks và không chỉ đo tốc độ.
+- [ ] Does the task need only a goal, or genuinely a Maven component/lifecycle hook?
+- [ ] Preferred an ordinary plugin if sufficient.
+- [ ] Plugin producer has `packaging=maven-plugin` and `plugin.xml` descriptor if authoring a Mojo.
+- [ ] Custom goals have `executions` or are invoked directly; never rely on `defaultPhase` alone.
+- [ ] Plugin versions, Maven runtime, and JDK are pinned.
+- [ ] Understand `build/extensions/extension` vs. plugin `extensions=true`.
+- [ ] Do not confuse runtime dependencies with extension/plugin classpaths.
+- [ ] Custom `packaging` has a valid provider/lifecycle mapping.
+- [ ] Core descriptor sits at `.mvn/extensions.xml` with a matching schema.
+- [ ] No duplicate loading of the same extension in both POM and core descriptor.
+- [ ] Checked Maven 3.9/3.10/4 compatibility when upgrading versions.
+- [ ] Checked class realms and Sisu/Plexus registration if writing an extension.
+- [ ] Extension artifact resolves through an authorized repository/HTTPS/mirror.
+- [ ] Do not enable a core extension installation-wide if only one project needs it.
+- [ ] Regression tests cover multi-module/parallel builds.
+- [ ] Extension artifacts are reviewed/pinned/audited as executable code.
+- [ ] CI secrets are withheld from untrusted PR builds.
+- [ ] Core cache extension has correctness checks rather than speed measurements alone.
 
-## 17. Bài tập và đáp án
+## 17. Exercises and Answers
 
-**1.** Maven Compiler Plugin có cần `<extensions>true</extensions>` không? — **Không:** là ordinary plugin với goal `compile`.
+**1.** Does Maven Compiler Plugin need `<extensions>true</extensions>`? — **No:** it is an ordinary plugin providing the `compile` goal.
 
-**2.** `@Mojo(defaultPhase=VALIDATE)` đã tự bind goal vào mọi project chưa? — **Chưa:** cần execution hoặc invocation.
+**2.** Does `@Mojo(defaultPhase=VALIDATE)` automatically bind the goal to every project? — **Not yet:** an execution or direct invocation is needed.
 
-**3.** Vì sao `<packaging>bundle</packaging>` có thể lỗi `Unknown packaging`? — **Vì** Maven chưa nhận lifecycle mapping từ Felix build extension.
+**3.** Why might `<packaging>bundle</packaging>` fail with `Unknown packaging`? — **Because** Maven has not received the lifecycle mapping from the Felix build extension.
 
-**4.** Build Cache Extension 1.3.0 đặt trong `.mvn/extensions.xml` thuộc loại nào? — **Core extension registration**, nạp sớm.
+**4.** What registration type is Build Cache Extension 1.3.0 in `.mvn/extensions.xml`? — **Core extension registration**, loaded early.
 
-**5.** Cùng JAR đặt trong `<build><extensions>` thuộc loại nào? — **Build extension registration**, nạp muộn hơn; docs hỗ trợ cả hai.
+**5.** What registration type is the same JAR in `<build><extensions>`? — **Build extension registration**, loaded later; docs support both.
 
-**6.** Project `dependencies` có thể tự thay Maven lifecycle mapping không? — **Không:** đó là classpath ứng dụng, không phải extension registration.
+**6.** Can project `dependencies` alter Maven's lifecycle mapping? — **No:** that is the application classpath, not extension registration.
 
-**7.** `mvn help:describe` có gọi `GreetMojo.execute()` không? — **Không:** chỉ đọc metadata/descriptor.
+**7.** Does `mvn help:describe` call `GreetMojo.execute()`? — **No:** it only reads metadata/descriptor.
 
-**8.** `pluginManagement` có tự tạo Mojo execution mới không? — **Không** nếu goal chưa được bind hay gọi.
+**8.** Does `pluginManagement` create new Mojo executions by itself? — **No**, unless the goal is bound or invoked.
 
-**9.** Muốn bắt `afterSessionStart`, build extension trong POM đủ chưa? — **Thường chưa:** callback sớm đã qua, xem core extension.
+**9.** To catch `afterSessionStart`, is a POM build extension sufficient? — **Usually not:** the early callback already fired; consider a core extension.
 
-**10.** `.mvn/extensions.xml` có yêu cầu artifact chứa Mojo goals không? — **Không**, nó có thể chỉ cung cấp components.
+**10.** Does `.mvn/extensions.xml` require the artifact to contain Mojo goals? — **No**, it may supply only components.
 
-**11.** `maven-greeting-plugin-1.0.0.jar` thiếu `META-INF/maven/plugin.xml` thì sao? — **Maven không đọc được đúng plugin descriptor/goals**; sửa Plugin Tools packaging.
+**11.** What happens if `maven-greeting-plugin-1.0.0.jar` lacks `META-INF/maven/plugin.xml`? — **Maven cannot read the plugin descriptor/goals properly**; fix Plugin Tools packaging.
 
-**12.** `mvn -o` chạy trên laptop nhưng core extension fail trên CI là Maven bug? — **Không nhất thiết:** CI chưa cache extension artifact hoặc settings khác.
+**12.** `mvn -o` works on a laptop yet the core extension fails in CI—is it a Maven bug? — **Not necessarily:** CI may not have cached the extension artifact or uses different settings.
 
-**13.** User-level `.m2/extensions.xml` có trong Maven 3.10+ ảnh hưởng gì? — **Có thể** tác động nhiều builds của user, dù project POM không khai.
+**13.** What impact does user-level `.m2/extensions.xml` in Maven 3.10+ have? — **It can** affect many of the user's builds even when a project POM omits it.
 
-**14.** Maven 4 dùng nguyên Java extension internals Maven 3 mà không test được không? — **Không nên:** API/descriptor/classloader có thể thay.
+**14.** Can Maven 4 reuse Java extensions built on Maven 3 internals without testing? — **No:** APIs/descriptors/classloaders may change.
 
-**15.** Bật `extensions=true` làm Surefire nhanh hơn không? — **Không tự động:** đó là cơ chế load, không phải optimizer.
+**15.** Does enabling `extensions=true` make Surefire faster? — **Not automatically:** it is a loading mechanism, not an optimizer.
 
-**16.** Plugin bình thường có thể làm việc nguy hiểm không? — **Có:** mọi build code cần trust; extensions còn có thể nạp sớm/rộng hơn.
+**16.** Can an ordinary plugin do dangerous things? — **Yes:** all build code requires trust; extensions can additionally load earlier/more broadly.
 
-**17.** Một extension JAR có phải được dùng ở cả core và build mode không? — **Không:** chỉ khi docs của artifact nói rõ hỗ trợ cả hai.
+**17.** Must every extension JAR work in both core and build modes? — **No:** only when the artifact's docs explicitly state support for both.
 
-**18.** Không cần packaging mới mà vẫn muốn OSGi manifest thì sao? — **Có thể** dùng Felix goal tạo manifest và Maven JAR Plugin theo hướng dẫn Felix, giữ `jar` packaging.
+**18.** What if you want an OSGi manifest without a custom packaging? — **You can** use the Felix goal to generate the manifest alongside the Maven JAR Plugin per Felix docs, keeping `jar` packaging.
 
-## 18. Tài liệu chính thức
+## 18. Official Documentation
 
-1. [Maven — Using Extensions](https://maven.apache.org/guides/mini/guide-using-extensions.html): định nghĩa core/build extension và đăng ký.
-2. [Maven — Classloading](https://maven.apache.org/guides/mini/guide-maven-classloading.html): class realms cho core/build/project/plugin.
-3. [Maven — Configuring Maven](https://maven.apache.org/configure.html): `.mvn/extensions.xml` và user/global descriptors từ 3.10+.
-4. [Maven — Core Extensions Descriptor](https://maven.apache.org/ref/3-LATEST/maven-embedder/core-extensions.html): core GAV, schema, classLoadingStrategy.
-5. [Maven 4 — Core Extensions Descriptor](https://maven.apache.org/components/ref/4.0.0-rc-7/api/maven-api-cli/core-extensions.html): schema `1.2.0` và cấu hình mới.
+1. [Maven — Using Extensions](https://maven.apache.org/guides/mini/guide-using-extensions.html): defining and registering core/build extensions.
+2. [Maven — Classloading](https://maven.apache.org/guides/mini/guide-maven-classloading.html): class realms for core/build/project/plugin.
+3. [Maven — Configuring Maven](https://maven.apache.org/configure.html): `.mvn/extensions.xml` and user/global descriptors from 3.10+.
+4. [Maven — Core Extensions Descriptor](https://maven.apache.org/ref/3-LATEST/maven-embedder/core-extensions.html): core GAV, schema, `classLoadingStrategy`.
+5. [Maven 4 — Core Extensions Descriptor](https://maven.apache.org/components/ref/4.0.0-rc-7/api/maven-api-cli/core-extensions.html): schema `1.2.0` and new configuration.
 6. [Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): lifecycle, phases, packaging mappings.
 7. [Maven — Plugin Configuration](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): plugin versions, build/reporting plugins.
 8. [Maven — Plugin Development](https://maven.apache.org/guides/plugin/guide-java-plugin-development): Java Maven plugin producer POM.
 9. [Maven Plugin Tools — Annotations](https://maven.apache.org/plugin-tools/maven-plugin-plugin/examples/using-annotations.html): `@Mojo`, `@Parameter`, descriptor.
-10. [Maven — Maven 3 Lifecycle Extensions](https://maven.apache.org/examples/maven-3-lifecycle-extensions.html): AbstractMavenLifecycleParticipant, early callbacks.
-11. [Maven — Extension Demo Study](https://maven.apache.org/components/studies/extension-demo/): các cơ chế nạp extension.
+10. [Maven — Maven 3 Lifecycle Extensions](https://maven.apache.org/examples/maven-3-lifecycle-extensions.html): `AbstractMavenLifecycleParticipant`, early callbacks.
+11. [Maven — Extension Demo Study](https://maven.apache.org/components/studies/extension-demo/): extension loading mechanisms.
 12. [Maven Build Cache Extension 1.3.0](https://maven.apache.org/extensions/maven-build-cache-extension/): core/build loading options, Maven requirement.
-13. [Maven Build Cache Usage](https://maven.apache.org/extensions/maven-build-cache-extension-1.3.0/usage.html): activation, cache config và disable.
-14. [Apache Felix — Maven Bundle Plugin](https://felix.apache.org/documentation/subprojects/apache-felix-maven-bundle-plugin-bnd.html): `bundle` packaging, `extensions=true` và bnd manifest.
-15. [Apache Felix Release Catalog](https://release-catalog.apache.org/felix-maven-bundle-plugin/index.html): version `6.2.0` released 18/09/2026.
-16. [Maven — Artifact Coordinates](https://maven.apache.org/repositories/artifacts.html): build extension khác artifact file extension.
+13. [Maven Build Cache Usage](https://maven.apache.org/extensions/maven-build-cache-extension-1.3.0/usage.html): activation, cache config, and disabling.
+14. [Apache Felix — Maven Bundle Plugin](https://felix.apache.org/documentation/subprojects/apache-felix-maven-bundle-plugin-bnd.html): `bundle` packaging, `extensions=true`, and bnd manifest.
+15. [Apache Felix Release Catalog](https://release-catalog.apache.org/felix-maven-bundle-plugin/index.html): version `6.2.0` released 2026-09-18.
+16. [Maven — Artifact Coordinates](https://maven.apache.org/repositories/artifacts.html): build extensions vs. artifact file extensions.

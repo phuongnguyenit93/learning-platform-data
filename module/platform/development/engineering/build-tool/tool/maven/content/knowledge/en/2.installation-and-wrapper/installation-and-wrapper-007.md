@@ -1,21 +1,21 @@
-# Chạy mvnw hoặc mvnw.cmd nhất quán giữa các môi trường
+# Running mvnw or mvnw.cmd Consistently Across Environments
 
-## 1. Mục tiêu và ý nghĩa
+## 1. Purpose and Significance
 
-Trong một dự án Maven, **Maven Wrapper** cung cấp hai điểm vào để chạy cùng một phiên bản Maven đã chọn cho dự án:
+In a Maven project, **Maven Wrapper** provides two entry points to run the exact Maven version chosen for the project:
 
-- **mvnw**: script dành cho shell tương thích POSIX, thường dùng trên Linux và macOS; cũng dùng được trong Git Bash nếu môi trường đáp ứng yêu cầu.
-- **mvnw.cmd**: script batch dành cho Windows, chạy từ Command Prompt (cmd.exe) hoặc được PowerShell gọi như một chương trình bên ngoài.
+- **mvnw**: script for POSIX-compatible shells, typically used on Linux and macOS; also usable in Git Bash if the environment meets the requirements.
+- **mvnw.cmd**: batch script for Windows, run from Command Prompt (cmd.exe) or invoked by PowerShell as an external program.
 
-Khi repository đã chứa Wrapper, các thành viên và hệ thống CI gọi script tương ứng với hệ điều hành, thay vì phụ thuộc vào phiên bản Maven toàn cục từ lệnh **mvn**. Cả hai script đọc cấu hình Wrapper của **cùng dự án** để tải (khi cần) và chạy bản phân phối Maven đã chỉ định.
+Once the repository contains the Wrapper, team members and CI systems invoke the script matching their OS instead of relying on a global Maven version via the **mvn** command. Both scripts read the Wrapper configuration of **the same project** to download (when needed) and run the specified Maven distribution.
 
-**Kết quả mong muốn:** một câu lệnh build về mặt ý nghĩa (**clean verify**, **package**, **test**...) được thực thi bằng **cùng phiên bản Maven** trên máy phát triển và CI, mặc dù tên script và cách ghi đường dẫn khác nhau theo hệ điều hành.
+**Expected outcome:** a semantically identical build command (**clean verify**, **package**, **test**...) executes with **the same Maven version** on developer machines and CI, even though script names and path syntax differ across operating systems.
 
-Wrapper **không tự cài JDK**, không đóng băng hệ điều hành hoặc toàn bộ dependency và không đảm bảo mọi kết quả build giống nhau nếu Java, profile, plugin, biến môi trường hay cấu hình khác nhau. Ta phải kiểm soát những yếu tố đó riêng.
+The Wrapper **does not automatically install a JDK**, does not freeze the OS or all dependencies, and does not guarantee identical build results if Java, profiles, plugins, environment variables, or settings differ. Those factors must be controlled separately.
 
-## 2. Các tệp cần có trong repository
+## 2. Files Required in the Repository
 
-Cấu trúc thường gặp:
+Typical layout:
 
 ~~~text
 wrapper-demo/
@@ -32,44 +32,44 @@ wrapper-demo/
         └── java/
 ~~~
 
-Tệp **.mvn/wrapper/maven-wrapper.properties** chứa **distributionUrl** trỏ đến bản phân phối Maven của dự án. Ví dụ một URL cho Maven 3.9.9:
+The file **.mvn/wrapper/maven-wrapper.properties** contains **distributionUrl** pointing to the project's Maven distribution. Example URL for Maven 3.9.9:
 
 ~~~properties
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip
 ~~~
 
-URL trên chỉ là ví dụ về **một phiên bản được cố định**; dự án thực tế chọn phiên bản đáp ứng yêu cầu kỹ thuật và chính sách nâng cấp của nhóm. Cần commit cả script lẫn tệp properties để người khác dùng chính xác cấu hình đó.
+The URL above is only an example of **one pinned version**; real projects pick a version meeting technical requirements and the team's upgrade policy. Commit both the scripts and the properties file so everyone uses that exact configuration.
 
-Tùy **kiểu Wrapper**, thư mục .mvn/wrapper/ có thể chứa thêm **maven-wrapper.jar** hoặc **MavenWrapperDownloader.java**. Với kiểu **only-script** của Apache Maven Wrapper hiện đại, hai script có thể trực tiếp tải Maven, nên **không có JAR wrapper** là điều bình thường. Không tự kết luận bộ Wrapper bị thiếu chỉ vì không thấy tệp JAR.
+Depending on the **Wrapper type**, `.mvn/wrapper/` may also contain **maven-wrapper.jar** or **MavenWrapperDownloader.java**. With the **only-script** type of modern Apache Maven Wrapper, the two scripts can download Maven directly, so **having no wrapper JAR** is normal. Do not assume the Wrapper is incomplete just because no JAR file is visible.
 
-Khi Maven chưa có trong bộ nhớ đệm Wrapper, lần chạy đầu tải và giải nén bản phân phối theo **distributionUrl**, thường lưu dưới thư mục **~/.m2/wrapper/dists** (hoặc vị trí do cấu hình môi trường quyết định). Các lần sau thường tái sử dụng bản đã tải. Việc tải Maven và việc tải dependency/plugin từ repository Maven là hai hoạt động khác nhau.
+When Maven is not yet in the Wrapper cache, the first run downloads and extracts the distribution according to **distributionUrl**, typically storing it under **~/.m2/wrapper/dists** (or a location determined by environment settings). Subsequent runs usually reuse the downloaded distribution. Downloading Maven and downloading dependencies/plugins from Maven repositories are two separate operations.
 
-## 3. Câu lệnh chuẩn trên từng hệ điều hành
+## 3. Standard Commands on Each Operating System
 
-**Đứng tại thư mục gốc repository** (nơi có pom.xml, mvnw và mvnw.cmd) trước khi chạy.
+**Stand at the repository root directory** (where `pom.xml`, `mvnw`, and `mvnw.cmd` reside) before running.
 
-| Môi trường | Kiểm tra Maven Wrapper đang chạy | Build có kiểm thử theo các pha đã cấu hình |
+| Environment | Check running Maven Wrapper | Build with tests per configured phases |
 | --- | --- | --- |
 | Linux, macOS (Bash, sh, zsh) | **./mvnw --version** | **./mvnw -B -ntp clean verify** |
 | Windows PowerShell | **.\mvnw.cmd --version** | **.\mvnw.cmd -B -ntp clean verify** |
 | Windows Command Prompt (cmd.exe) | **mvnw.cmd --version** | **mvnw.cmd -B -ntp clean verify** |
 | Windows Git Bash | **./mvnw --version** | **./mvnw -B -ntp clean verify** |
 
-**Tại sao khác cú pháp?**
+**Why does the syntax differ?**
 
-- **./** trên hệ POSIX chỉ tệp thực thi **mvnw** trong thư mục hiện tại. Script cần quyền thực thi; shell tương thích POSIX phải có sẵn.
-- **.\** trong PowerShell chỉ tệp **mvnw.cmd** ở thư mục hiện tại; PowerShell mặc định không tìm chương trình trong thư mục hiện tại nếu chỉ nhập tên trần.
-- **cmd.exe** tìm lệnh trong thư mục hiện tại, vì vậy có thể gọi **mvnw.cmd**. Cách viết **.\mvnw.cmd** cũng có thể dùng khi muốn tường minh.
-- **Git Bash trên Windows** có môi trường shell kiểu POSIX nên thường chạy được **./mvnw**; với PowerShell hoặc cmd.exe, sử dụng **mvnw.cmd** là lựa chọn rõ ràng.
+- **./** on POSIX systems specifies the executable **mvnw** in the current directory. The script needs execute permission; a POSIX-compatible shell must be available.
+- **.\** in PowerShell specifies **mvnw.cmd** in the current directory; PowerShell by default does not look up programs in the current directory when given a bare name.
+- **cmd.exe** searches the current directory for commands, so **mvnw.cmd** can be invoked directly. **.\mvnw.cmd** can also be used when you want to be explicit.
+- **Git Bash on Windows** provides a POSIX-style shell environment so **./mvnw** usually works; for PowerShell or cmd.exe, **mvnw.cmd** is the explicit choice.
 
-Các tham số sau tên script là **tham số Maven**:
+Arguments following the script name are **Maven arguments**:
 
-- **--version** (hoặc **-v**) hiển thị phiên bản Maven và Java mà quá trình build thực sự sử dụng.
-- **-B** bật batch mode, phù hợp CI và log không tương tác.
-- **-ntp** tắt tiến độ truyền tải, giúp log gọn hơn; tính năng này có trong Maven 3.9.9 ở ví dụ.
-- **clean verify** yêu cầu dọn kết quả build rồi chạy các pha của lifecycle default đến **verify**. Test chỉ được chạy khi dự án có test hợp lệ và plugin/thiết lập nhận diện chúng.
+- **--version** (or **-v**) displays the Maven and Java versions actually used by the build process.
+- **-B** enables batch mode, suitable for CI and non-interactive logs.
+- **-ntp** suppresses transfer progress output, keeping logs concise; this option is available in Maven 3.9.9 in the example.
+- **clean verify** cleans previous build outputs and runs the default lifecycle up to **verify**. Tests run only when the project has valid tests and plugins/settings recognize them.
 
-Các ví dụ dưới đây là **những lệnh tương đương**, không cần thực hiện tất cả trên một máy.
+The examples below are **equivalent commands**; you do not need to run all of them on one machine.
 
 **Linux/macOS — terminal:**
 
@@ -95,53 +95,53 @@ mvnw.cmd --version
 mvnw.cmd -B -ntp clean verify
 ~~~
 
-Đường dẫn **/duong-dan/den/wrapper-demo** và **C:\du-an\wrapper-demo** ở trên là ví dụ về vị trí thư mục: thay bằng thư mục repository thực tế.
+The paths **/duong-dan/den/wrapper-demo** and **C:\du-an\wrapper-demo** above are directory location examples: replace them with your actual repository directory.
 
-## 4. Wrapper vận hành như thế nào?
+## 4. How Does the Wrapper Operate?
 
 ~~~text
-Người phát triển hoặc CI
+Developer or CI
           |
-          | gọi ./mvnw hoặc .\mvnw.cmd
+          | invokes ./mvnw or .\mvnw.cmd
           v
-Script Wrapper của repository
+Repository Wrapper script
           |
-          | đọc .mvn/wrapper/maven-wrapper.properties
+          | reads .mvn/wrapper/maven-wrapper.properties
           v
-Phân phối Maven đã cố định phiên bản
+Pinned Maven distribution
           |
-          | nếu chưa có: tải và giải nén vào bộ đệm
+          | if missing: downloads and extracts into cache
           v
-Maven thực thi các mục tiêu được truyền vào
+Maven executes the passed goals
           |
-          +--> đọc pom.xml và settings hiệu lực
-          +--> giải quyết dependency/plugin
-          +--> chạy lifecycle / goal tương ứng
+          +--> reads pom.xml and effective settings
+          +--> resolves dependencies/plugins
+          +--> runs corresponding lifecycle / goals
           v
-Kết quả build và mã thoát của tiến trình
+Build result and process exit code
 ~~~
 
-Ví dụ, trên Linux lệnh:
+For example, on Linux the command:
 
 ~~~bash
 ./mvnw -B -ntp clean verify
 ~~~
 
-và trên Windows PowerShell lệnh:
+and in Windows PowerShell the command:
 
 ~~~powershell
 .\mvnw.cmd -B -ntp clean verify
 ~~~
 
-cùng truyền **-B -ntp clean verify** đến Maven. Cách gọi script khác nhau để phù hợp shell; yêu cầu build và **distributionUrl** là chung.
+both pass **-B -ntp clean verify** to Maven. Script invocation differs to match the shell; the build request and **distributionUrl** are shared.
 
-**Kiểm tra thực tế:** chạy lệnh **--version** trên mỗi môi trường. Đối chiếu dòng **Apache Maven** với phiên bản cố định trong properties và dòng **Java version** với phiên bản Java dự án yêu cầu. Đừng chỉ kiểm tra **mvn --version**, vì đó có thể là bản Maven cài riêng trên máy.
+**Practical verification:** run **--version** in each environment. Compare the **Apache Maven** line against the pinned version in properties and the **Java version** line against the project's required Java version. Do not check **mvn --version** alone, as that may point to a separate Maven installed on the machine.
 
-## 5. Ví dụ thực hành từ một dự án Java 17
+## 5. Hands-On Example from a Java 17 Project
 
-Ví dụ này cho thấy một dự án Maven nhỏ có thể được build bằng Wrapper trên cả Windows lẫn Linux/macOS. Các tệp Java và POM dưới đây là **nội dung đầy đủ có thể dùng để thực hành**; các script Wrapper được **Maven Wrapper Plugin sinh ra**, không tự viết tay.
+This example shows how a small Maven project can be built using the Wrapper on both Windows and Linux/macOS. The Java and POM files below are **complete contents you can use for practice**; the Wrapper scripts are **generated by Maven Wrapper Plugin**, not written by hand.
 
-**Bước 1 — tạo pom.xml:**
+**Step 1 — create pom.xml:**
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -171,9 +171,9 @@ Ví dụ này cho thấy một dự án Maven nhỏ có thể được build b�
 </project>
 ~~~
 
-Ở đây **maven.compiler.release=17** yêu cầu Java bytecode/API tương thích Java 17. Máy build cần một JDK hỗ trợ mục tiêu release này. Đã cố định phiên bản Maven Compiler Plugin để tránh phụ thuộc hoàn toàn vào plugin mặc định của một môi trường.
+Here **maven.compiler.release=17** requires Java bytecode/API compatibility with Java 17. The build machine needs a JDK supporting this release target. The Maven Compiler Plugin version is pinned to avoid relying purely on an environment's default plugin.
 
-**Bước 2 — tạo src/main/java/vn/example/HelloWrapper.java:**
+**Step 2 — create src/main/java/vn/example/HelloWrapper.java:**
 
 ~~~java
 package vn.example;
@@ -188,18 +188,18 @@ public final class HelloWrapper {
 }
 ~~~
 
-**Bước 3 — người chuẩn bị dự án tạo Wrapper một lần.** Nếu dự án chưa có Wrapper, người duy trì cần Maven cài sẵn để chạy mục tiêu tạo script. Ví dụ lệnh trên terminal POSIX:
+**Step 3 — the project initializer generates the Wrapper once.** If the project does not yet have a Wrapper, a maintainer needs a pre-installed Maven to run the script-generation goal. Example command in a POSIX terminal:
 
 ~~~bash
 mvn wrapper:wrapper -Dmaven=3.9.9 -Dtype=only-script
 ~~~
 
-Lệnh này cài các tệp Wrapper và chọn Maven **3.9.9** làm phiên bản phân phối. Nếu dự án **đã có Wrapper**, bỏ qua bước tạo; đừng tái tạo ở mỗi lần build. Commit các tệp được sinh ra để đồng đội không phải cài Maven toàn cục. Đối với Windows PowerShell khi thực hiện bước chuẩn bị, có thể đặt đối số dạng **"-Dmaven=3.9.9"** trong dấu nháy nếu cần để shell truyền nguyên vẹn.
+This command installs the Wrapper files and selects Maven **3.9.9** as the distribution version. If the project **already has a Wrapper**, skip generation; do not regenerate it on every build. Commit the generated files so teammates do not have to install Maven globally. In Windows PowerShell during preparation, you can quote arguments like **"-Dmaven=3.9.9"** if needed so the shell passes them intact.
 
-**Bước 4 — chạy bằng Wrapper:**
+**Step 4 — run via the Wrapper:**
 
 ~~~bash
-# Linux/macOS hoặc Git Bash
+# Linux/macOS or Git Bash
 ./mvnw --version
 ./mvnw -B -ntp clean verify
 java -cp target/wrapper-demo-1.0.0.jar vn.example.HelloWrapper
@@ -212,24 +212,24 @@ java -cp target/wrapper-demo-1.0.0.jar vn.example.HelloWrapper
 java -cp target\wrapper-demo-1.0.0.jar vn.example.HelloWrapper
 ~~~
 
-Lệnh **verify** chạy build và tạo JAR ở pha package của packaging **jar**; ví dụ **không tạo bài kiểm thử**, nên không nên diễn giải log “BUILD SUCCESS” thành bằng chứng đã có test chạy. Lệnh **java -cp ...** chạy lớp main từ JAR. **Đầu ra chính xác của riêng lệnh Java cuối cùng**:
+**verify** runs the build and creates the JAR during the `package` phase for **jar** packaging; this example **creates no tests**, so do not interpret a "BUILD SUCCESS" log as proof that tests ran. **java -cp ...** runs the main class from the JAR. **Exact output of the final Java command alone**:
 
 ~~~text
 Xin chào từ Maven Wrapper!
 ~~~
 
-Đây là JAR thông thường, chưa gắn **Main-Class** trong manifest, nên dùng **java -cp ... tên.package.Lớp**. Chạy **java -jar** sẽ cần cấu hình manifest phù hợp. Hai nền tảng sinh cùng tên artifact theo POM là **target/wrapper-demo-1.0.0.jar**, nhưng byte của artifact không nhất thiết luôn trùng nếu có yếu tố build không tái lập.
+This is a standard JAR without **Main-Class** set in the manifest, so we use **java -cp ... package.ClassName**. Running **java -jar** would require appropriate manifest configuration. Both platforms produce the same artifact name per the POM, **target/wrapper-demo-1.0.0.jar**, though artifact bytes may not always be identical if non-reproducible build factors are present.
 
-## 6. Quyền thực thi và việc lưu Wrapper vào Git
+## 6. Execute Permissions and Storing the Wrapper in Git
 
-Trên Linux/macOS, nếu gặp **Permission denied** khi gọi **./mvnw**, kiểm tra quyền thực thi của script:
+On Linux/macOS, if you hit **Permission denied** when invoking **./mvnw**, check the script's execute permission:
 
 ~~~bash
 chmod +x mvnw
 ./mvnw --version
 ~~~
 
-Để bảo toàn quyền thực thi khi checkout sang máy khác, đưa bit executable của **mvnw** vào Git index:
+To preserve execute permission when checked out on other machines, record the executable bit of **mvnw** in the Git index:
 
 ~~~bash
 git add mvnw mvnw.cmd .mvn/wrapper/
@@ -237,22 +237,22 @@ git update-index --chmod=+x mvnw
 git diff --cached --summary
 ~~~
 
-Git sẽ lưu quyền executable cho script POSIX. Trên Windows, việc thay đổi file mode có thể không được phát hiện tự động, nên **git update-index --chmod=+x mvnw** giúp đặt rõ bit này trong index. Kiểm tra diff đã staged trước khi commit.
+Git stores the executable bit for the POSIX script. On Windows, file mode changes may not be detected automatically, so **git update-index --chmod=+x mvnw** explicitly sets this bit in the index. Inspect the staged diff before committing.
 
-Đảm bảo **mvnw** giữ line ending phù hợp môi trường shell POSIX (thường **LF**) để tránh lỗi dạng **bad interpreter** do ký tự CRLF. Một quy tắc .gitattributes thường hữu ích là:
+Ensure **mvnw** retains line endings suited for POSIX shells (typically **LF**) to prevent **bad interpreter** errors caused by CRLF characters. A `.gitattributes` rule is often helpful:
 
 ~~~gitattributes
 mvnw text eol=lf
 mvnw.cmd text eol=crlf
 ~~~
 
-Điều này kiểm soát line ending, **không thay thế** việc lưu bit executable trong Git. Trong repository vốn có quy tắc line ending khác, hãy phối hợp với cấu hình chung trước khi bổ sung.
+This controls line endings and **does not replace** storing the executable bit in Git. In repositories that already have different line-ending rules, coordinate with the existing configuration before adding these lines.
 
-**Đừng bỏ sót thư mục .mvn/wrapper/** khi commit. Script hiện diện mà thiếu **maven-wrapper.properties** sẽ khiến việc xác định/tải phiên bản Maven không đúng kỳ vọng. Với type **bin** hoặc **source**, commit những thành phần bổ sung tương ứng mà Wrapper Plugin tạo ra.
+**Do not omit .mvn/wrapper/** when committing. Having scripts without **maven-wrapper.properties** prevents identifying/downloading the expected Maven version. For **bin** or **source** types, commit the corresponding additional files generated by the Wrapper Plugin.
 
-## 7. Dùng cùng nguyên tắc trong CI
+## 7. Applying the Same Principle in CI
 
-Nên để CI chạy **script từ repository** và chủ động cài JDK theo yêu cầu của POM. Ví dụ GitHub Actions kiểm tra trên Ubuntu và Windows:
+Have CI run **the script from the repository** and explicitly install the JDK required by the POM. Example GitHub Actions workflow testing on Ubuntu and Windows:
 
 ~~~yaml
 name: Maven Wrapper Build
@@ -284,60 +284,60 @@ jobs:
         run: .\mvnw.cmd -B -ntp clean verify
 ~~~
 
-Dự án thực tế cần đặt workflow dưới **.github/workflows/**. Ví dụ này minh họa cách gọi Wrapper; các phiên bản action trong workflow cần được nhóm quản lý theo chính sách CI của mình.
+Real projects place workflows under **.github/workflows/**. This example illustrates how to invoke the Wrapper; action versions in workflows should be managed by your team according to CI policy.
 
-Ở job Linux, script **mvnw** phải có quyền thực thi sau checkout. Ở job Windows, PowerShell gọi trực tiếp **.\mvnw.cmd**. Cả hai dùng chung POM và properties từ cùng commit, cùng Java 17 được cài bởi bước setup.
+In the Linux job, **mvnw** must have execute permission after checkout. In the Windows job, PowerShell invokes **.\mvnw.cmd** directly. Both use the shared POM and properties from the same commit, along with Java 17 installed by the setup step.
 
-Có thể điều chỉnh workflow cho macOS hoặc các JDK khác, nhưng nên chạy đúng tổ hợp môi trường sản phẩm thực sự hỗ trợ. Nếu dùng script trong Docker/CI shell khác, áp dụng cú pháp của shell đó; chẳng hạn trong container Linux thông thường vẫn là **./mvnw**.
+You can adapt the workflow for macOS or other JDKs, though you should test the actual environment combinations the product supports. When running scripts in Docker or another CI shell, apply that shell's syntax; for example, standard Linux containers still use **./mvnw**.
 
-## 8. Điều kiện để “nhất quán” có ý nghĩa
+## 8. Conditions for "Consistency" to Be Meaningful
 
-**Cùng phiên bản Maven là cần thiết nhưng chưa đủ.** Khi kết quả giữa hai máy khác nhau, kiểm tra lần lượt các yếu tố sau:
+**Matching the Maven version is necessary but not sufficient.** When results differ between two machines, check these factors in turn:
 
-| Yếu tố | Cách giữ nhất quán |
+| Factor | How to keep consistent |
 | --- | --- |
-| Phiên bản Maven | Commit và dùng chung **.mvn/wrapper/maven-wrapper.properties**, luôn chạy **mvnw/mvnw.cmd** của repository. |
-| Phiên bản JDK | Khai báo **maven.compiler.release**, cài đúng JDK trên CI, so sánh dòng Java trong **Wrapper --version**. |
-| Dependency và plugin | Khai báo/phân phối phiên bản ổn định trong POM/parent; tránh phụ thuộc vào **SNAPSHOT**, version range hoặc plugin version thiếu kiểm soát nếu cần build tái lập. |
-| Profile và biến môi trường | Kiểm tra **-P**, **-D**, **JAVA_HOME**, **MAVEN_OPTS**, thông số hệ điều hành và secrets/cấu hình tác động đến build. |
-| Repository và mirror | Quản lý **settings.xml**, proxy, certificate, mirror; tránh để các máy vô tình dùng nguồn artifact khác nhau. |
-| Thư mục làm việc | Gọi Wrapper ở gốc dự án, giữ đường dẫn và lệnh nhất quán giữa local/CI. |
-| File mode và line endings | Giữ executable bit cho **mvnw** và line ending phù hợp shell POSIX. |
+| Maven version | Commit and share **.mvn/wrapper/maven-wrapper.properties**, and always run the repository's **mvnw/mvnw.cmd**. |
+| JDK version | Declare **maven.compiler.release**, install the right JDK on CI, and compare the Java line in **Wrapper --version**. |
+| Dependencies and plugins | Declare/manage stable versions in POM/parent; avoid uncontrolled **SNAPSHOT**s, version ranges, or unpinned plugin versions when reproducible builds are required. |
+| Profiles and environment variables | Check **-P**, **-D**, **JAVA_HOME**, **MAVEN_OPTS**, OS parameters, and secrets/settings affecting the build. |
+| Repositories and mirrors | Manage **settings.xml**, proxies, certificates, and mirrors; prevent machines from unintentionally pulling from different artifact sources. |
+| Working directory | Invoke the Wrapper from the project root, keeping paths and commands consistent across local/CI. |
+| File modes and line endings | Keep the executable bit on **mvnw** and POSIX-compatible line endings. |
 
-Ví dụ, **./mvnw --version** có thể hiển thị đúng Maven 3.9.9 ở cả hai máy, nhưng một máy dùng JDK 17, máy kia dùng JDK 21. Nếu dự án cần Java 17, nên quản lý JDK rõ ràng; Wrapper không tự đổi phiên bản JDK.
+For example, **./mvnw --version** may display the exact Maven 3.9.9 on both machines while one uses JDK 17 and the other uses JDK 21. If the project targets Java 17, manage the JDK explicitly; the Wrapper does not switch JDK versions on its own.
 
-Tương tự, nếu một người dùng **./mvnw -DskipTests package** còn CI chạy **./mvnw clean verify**, hai lần build không kiểm tra cùng điều kiện. Chuẩn hóa **goals, options và profile** cùng với phiên bản Maven. Không bỏ test chỉ để làm một môi trường “xanh”.
+Similarly, if one person runs **./mvnw -DskipTests package** while CI runs **./mvnw clean verify**, the two builds are not testing the same conditions. Standardize **goals, options, and profiles** alongside the Maven version. Never skip tests just to make an environment "green".
 
-## 9. Xử lý lỗi thường gặp
+## 9. Common Troubleshooting
 
-**Lỗi 1 — Linux/macOS báo “Permission denied”.** Script không có bit executable. Dùng **chmod +x mvnw**, kiểm tra quyền trong Git index và commit quyền này để checkout ở CI cũng chạy được.
+**Error 1 — Linux/macOS reports "Permission denied".** The script lacks the executable bit. Run **chmod +x mvnw**, check the mode in the Git index, and commit the permission so CI checkouts run properly too.
 
-**Lỗi 2 — PowerShell báo không nhận diện được “mvnw.cmd”.** PowerShell không tự tìm file trong thư mục hiện tại theo tên trần. Chuyển đến gốc dự án rồi chạy **.\mvnw.cmd --version**. Nếu vẫn không thấy, kiểm tra rằng repository có **mvnw.cmd**.
+**Error 2 — PowerShell does not recognize "mvnw.cmd".** PowerShell does not resolve files in the current directory by bare name. Change to the project root and run **.\mvnw.cmd --version**. If still missing, verify the repository contains **mvnw.cmd**.
 
-**Lỗi 3 — “bad interpreter” hoặc ký tự ^M trong script mvnw.** Kiểm tra line ending **LF** của tệp POSIX; dùng .gitattributes nếu phù hợp. Không chạy **mvnw.cmd** như một shell script trên Linux.
+**Error 3 — "bad interpreter" or ^M characters in mvnw.** Check **LF** line endings on the POSIX script; use `.gitattributes` if appropriate. Do not run **mvnw.cmd** as a Linux shell script.
 
-**Lỗi 4 — “JAVA_HOME is not defined correctly” hoặc “java not found”.** Cài JDK phù hợp, đặt **JAVA_HOME** tới thư mục gốc của JDK theo hệ điều hành và đảm bảo Java truy cập được từ môi trường chạy. Kiểm tra **java -version** và **Wrapper --version**. Wrapper chọn phiên bản Maven, nhưng vẫn cần Java để chạy Maven.
+**Error 4 — "JAVA_HOME is not defined correctly" or "java not found".** Install a suitable JDK, point **JAVA_HOME** to the OS-specific JDK root directory, and make sure Java is accessible from the execution environment. Check **java -version** and **Wrapper --version**. The Wrapper selects the Maven version, but still needs Java to run Maven.
 
-**Lỗi 5 — Download Maven thất bại: DNS, proxy, TLS, HTTP hoặc offline.** Mở **.mvn/wrapper/maven-wrapper.properties** và kiểm tra **distributionUrl**; xác nhận mạng, proxy, chứng chỉ và quyền truy cập nguồn phân phối. Với kiểu **only-script**, quá trình tải dựa vào công cụ hệ điều hành như curl/wget (POSIX) hoặc PowerShell (Windows). Lần đầu cần truy cập được URL hoặc đã có bản phân phối trong bộ đệm. Tùy chọn Maven **-o** không thể tự giải quyết một bản phân phối Wrapper chưa được tải.
+**Error 5 — Maven download fails: DNS, proxy, TLS, HTTP, or offline.** Open **.mvn/wrapper/maven-wrapper.properties** and inspect **distributionUrl**; check network, proxy, certificates, and distribution source permissions. With **only-script**, downloading relies on OS utilities such as curl/wget (POSIX) or PowerShell (Windows). The first run requires reaching the URL or already having the distribution cached. Maven's **-o** option cannot resolve a Wrapper distribution that has not yet been downloaded.
 
-**Lỗi 6 — Một người dùng Maven khác phiên bản CI.** Kiểm tra cả hai có gọi **mvnw/mvnw.cmd** từ cùng commit và dùng cùng **distributionUrl** hay không. Một bên chạy **mvn** toàn cục có thể đang dùng phiên bản khác. So sánh **--version** trực tiếp từ Wrapper.
+**Error 6 — Someone runs a different Maven version than CI.** Check whether both invoke **mvnw/mvnw.cmd** from the same commit and use the same **distributionUrl**. A side running global **mvn** may be using a different version. Compare **--version** directly from the Wrapper.
 
-**Lỗi 7 — Build thành công trên Windows nhưng thất bại trên Linux.** Kiểm tra khác biệt chữ hoa/chữ thường của tên tệp, dấu phân cách đường dẫn, executable bit, charset, timezone, JDK, profile và lệnh đã chạy. Sửa cấu hình/script để portable thay vì cho rằng Wrapper sẽ tự chuẩn hóa mọi đặc điểm của hệ điều hành.
+**Error 7 — Build succeeds on Windows but fails on Linux.** Check filename case sensitivity, path separators, executable bits, charsets, timezones, JDKs, profiles, and exact commands run. Fix configuration/scripts to be portable rather than expecting the Wrapper to normalize every OS difference.
 
-**Lỗi 8 — CI treo vì câu hỏi tương tác hoặc log tải quá dài.** Dùng **-B** để bật batch mode và **-ntp** nếu phiên bản Maven hỗ trợ. Xem mã thoát và log lỗi thực; đừng chỉ dựa vào dòng cuối.
+**Error 8 — CI hangs on interactive prompts or logs grow too long from download progress.** Pass **-B** for batch mode and **-ntp** if supported by the Maven version. Inspect exit codes and actual error logs; do not rely solely on the final line.
 
-**Lỗi 9 — Nghi ngờ tệp Maven tải về hoặc nguồn phân phối.** Kiểm tra URL đáng tin cậy. Apache Maven Wrapper hỗ trợ khóa **distributionSha256Sum** (và **wrapperSha256Sum** khi áp dụng cho wrapper JAR) trong properties để kiểm chứng SHA-256; chỉ khai báo checksum đã đối chiếu với đúng bản phân phối, tuyệt đối không tự đoán giá trị.
+**Error 9 — Untrusted downloaded Maven file or distribution source.** Verify a trusted URL. Apache Maven Wrapper supports **distributionSha256Sum** (and **wrapperSha256Sum** where applicable for the wrapper JAR) in properties to validate SHA-256; specify only checksums verified against the exact distribution, and never guess values.
 
-## 10. Quy trình đề xuất cho nhóm
+## 10. Recommended Team Workflow
 
-1. **Chuẩn bị Wrapper một lần** cho repository và chọn phiên bản Maven phù hợp; commit **mvnw**, **mvnw.cmd**, **.mvn/wrapper/** cùng POM.
-2. **Thống nhất lệnh build** trong README và CI: **./mvnw -B -ntp clean verify** trên POSIX; **.\mvnw.cmd -B -ntp clean verify** trên PowerShell; cú pháp cmd.exe tương ứng.
-3. **Cố định JDK và các dependency/plugin quan trọng**; kiểm tra thực tế bằng **Wrapper --version** trên từng hệ điều hành được hỗ trợ.
-4. **Kiểm thử qua ít nhất các môi trường cần hỗ trợ**; xem xét khả năng chạy từ checkout sạch với cache trống để phát hiện lỗi Wrapper, quyền thực thi hoặc mạng bootstrap.
-5. **Nâng phiên bản Maven có kiểm soát**: sửa cấu hình Wrapper qua quy trình duy trì được chấp nhận, chạy CI đầy đủ, review thay đổi rồi commit chung với mã nguồn nếu cần.
+1. **Set up the Wrapper once** for the repository and choose an appropriate Maven version; commit **mvnw**, **mvnw.cmd**, and **.mvn/wrapper/** alongside the POM.
+2. **Standardize build commands** in README and CI: **./mvnw -B -ntp clean verify** on POSIX; **.\mvnw.cmd -B -ntp clean verify** in PowerShell; corresponding cmd.exe syntax.
+3. **Pin JDK and key dependencies/plugins**; verify in practice using **Wrapper --version** on each supported operating system.
+4. **Test across at least the required target environments**; consider running from a clean checkout with an empty cache to catch Wrapper, execute-permission, or bootstrap networking issues.
+5. **Upgrade Maven in a controlled way**: update Wrapper configuration through an accepted maintenance process, run full CI, review changes, and commit with source code as needed.
 
-Như vậy, **mvnw** và **mvnw.cmd** là hai cách khởi chạy theo hệ điều hành của **cùng cơ chế Maven Wrapper**. Sự nhất quán đến từ việc mọi môi trường lấy phiên bản Maven, POM, JDK yêu cầu và câu lệnh build từ cấu hình dự án được quản lý, thay vì lệ thuộc vào cài đặt Maven riêng của từng máy.
+Thus, **mvnw** and **mvnw.cmd** are two OS-specific launchers for **the same Maven Wrapper mechanism**. Consistency comes from every environment drawing the Maven version, POM, required JDK, and build commands from managed project configuration, rather than depending on machine-specific Maven installations.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 - [Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/)
 - [Apache Maven Wrapper Plugin — Usage](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/usage.html)

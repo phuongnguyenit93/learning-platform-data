@@ -1,121 +1,121 @@
-# Chia để trị và kết hợp lời giải các bài toán con
+# Divide and Conquer and Combining Subproblem Solutions
 
-Một tập dữ liệu có một triệu bản ghi có thể khó xử lý nếu ta cố giải toàn bộ trong một bước. Nhưng nếu tách nó thành các phần nhỏ hơn, giải từng phần rồi ghép kết quả, bài toán có thể trở nên dễ hiểu, dễ chứng minh và đôi khi nhanh hơn đáng kể. Đó là tư tưởng của **chia để trị** (*divide and conquer*), một kỹ thuật thiết kế thuật toán xuất hiện trong sắp xếp, tìm kiếm, nhân số lớn, xử lý hình ảnh, hình học tính toán và nhiều hệ thống xử lý dữ liệu.
+A dataset with one million records can be hard to handle if you try to solve everything in a single pass. Yet if you split it into smaller pieces, solve each piece, and merge the results, the problem can become easier to understand, easier to prove, and sometimes significantly faster. That is the core idea of **divide and conquer**, an algorithm design technique appearing in sorting, searching, large-integer multiplication, image processing, computational geometry, and many data-processing systems.
 
-Điều quan trọng không chỉ là **chia bài toán**. Một lời giải đầy đủ phải trả lời: *Chia theo tiêu chí nào? Mỗi bài toán con có cùng bản chất với bài toán gốc không? Khi nào dừng? Lời giải con được kết hợp thế nào để tạo ra đáp án đúng? Chi phí chia và kết hợp có làm mất lợi ích của việc chia nhỏ không?*
+What matters is not just **splitting the problem**. A complete solution must answer: *By what criterion do we divide? Does each subproblem share the same nature as the original? When do we stop? How are sub-solutions combined to produce the right answer? Do divide and combine costs erase the benefit of splitting?*
 
-Trong chương **Thiết kế thuật toán**, bài học này tập trung vào ba bước cốt lõi: **chia (divide) – giải (conquer) – kết hợp (combine)**. Những lập luận được nối với logic, quy nạp, độ phức tạp, cấu trúc dữ liệu và các tình huống hệ thống máy tính như xử lý dữ liệu lớn, bộ nhớ và mạng.
+Within the **Algorithm Design** chapter, this lesson focuses on three core steps: **divide – conquer – combine**. Arguments connect to logic, induction, complexity, data structures, and computer system contexts such as large-scale data processing, memory, and networking.
 
-## 1. Chia để trị là gì?
+## 1. What Is Divide and Conquer?
 
-**Chia để trị** là chiến lược giải một bài toán bằng cách:
+**Divide and conquer** is a strategy that solves a problem by:
 
-1. **Chia:** phân rã đầu vào thành một số bài toán con có kích thước nhỏ hơn.
-2. **Trị:** giải các bài toán con, thường bằng cách áp dụng đệ quy cùng chiến lược; khi bài toán đủ nhỏ thì giải trực tiếp.
-3. **Kết hợp:** ghép hoặc chọn kết quả các bài toán con để thu được lời giải cho bài toán ban đầu.
+1. **Divide:** decomposing the input into a number of smaller subproblems.
+2. **Conquer:** solving the subproblems, typically by applying the same strategy recursively; when a subproblem is small enough, solve it directly.
+3. **Combine:** merging or selecting the subproblem results to obtain a solution for the original problem.
 
-Mẫu mô tả:
+Conceptual template:
 
 ~~~text
 SOLVE(problem):
-    nếu problem thuộc trường hợp cơ sở:
-        trả về lời giải trực tiếp
+    if problem is in base case:
+        return direct solution
 
     subproblems = DIVIDE(problem)
     results = []
 
-    for mỗi subproblem:
+    for each subproblem:
         results.append(SOLVE(subproblem))
 
     return COMBINE(results, problem)
 ~~~
 
-Trong thực tế, giai đoạn **chia** có thể chỉ tính một chỉ số giữa, hoặc có thể tốn công tạo bản sao dữ liệu. Giai đoạn **kết hợp** có thể chỉ trả kết quả của một nhánh, nhưng cũng có thể phải duyệt toàn bộ đầu vào.
+In practice, the **divide** step might only compute a midpoint index, or it might spend effort copying data. The **combine** step might simply return one branch's result, or it might traverse the entire input.
 
-### 1.1. Cấu trúc cây lời gọi
+### 1.1. Call Tree Structure
 
-Giả sử chia một dãy tám phần tử thành hai nửa ở mỗi cấp:
+Suppose we split an eight-element sequence into two halves at each level:
 
 ~~~text
-                    [8 phần tử]
-                    /         \
-              [4 phần tử]   [4 phần tử]
-               /    \         /    \
-             [2]    [2]     [2]    [2]
-             / \    / \     / \    / \
-            [1][1] [1][1] [1][1] [1][1]
+                    [8 elements]
+                    /          \
+              [4 elements]    [4 elements]
+               /     \          /     \
+             [2]     [2]      [2]     [2]
+             / \     / \      / \     / \
+           [1] [1] [1] [1]  [1] [1] [1] [1]
 
-Các nút lá: giải trực tiếp.
-Các nút trong: kết hợp kết quả hai nhánh con.
+Leaf nodes: solved directly.
+Internal nodes: combine results of the two child branches.
 ~~~
 
-Với phép chia đôi cân đối, số **cấp chia** là khoảng \(\log_2 n\). Nhưng **số cấp** không phải **tổng số công việc**: nếu mỗi cấp xử lý tổng cộng \(n\) phần tử, toàn bộ thời gian vẫn có thể là \(\Theta(n\log n)\).
+With balanced halving, the number of **division levels** is roughly \(\log_2 n\). Yet **number of levels** is not **total work**: if each level processes a total of \(n\) elements, overall time can still be \(\Theta(n\log n)\).
 
-### 1.2. Ba câu hỏi phải phân biệt
+### 1.2. Three Questions to Keep Distinct
 
-| Câu hỏi | Ý nghĩa | Ví dụ |
+| Question | Meaning | Example |
 | --- | --- | --- |
-| **Chia thế nào?** | Xác định những phần nào phải giải và thông tin nào được chuyển cho mỗi phần | Chia mảng ở chỉ số giữa. |
-| **Kết hợp thế nào?** | Từ các lời giải con, tạo đáp án của bài toán cha theo đúng đặc tả | Trộn hai dãy đã sắp xếp thành một dãy đã sắp xếp. |
-| **Có tiến triển không?** | Mỗi lời gọi con có nhỏ hơn và cuối cùng chạm trường hợp cơ sở không? | Kích thước \(n\) giảm về 1. |
+| **How to divide?** | Determine which parts must be solved and what information each part receives | Split an array at its midpoint index. |
+| **How to combine?** | Construct the parent problem's answer from sub-solutions per spec | Merge two sorted sequences into one sorted sequence. |
+| **Is there progress?** | Is every subcall smaller and guaranteed to reach a base case? | Size \(n\) decreases toward 1. |
 
-Một thuật toán chỉ “gọi chính nó” nhưng không giảm quy mô, hoặc không có cách ghép đáp án con đúng, **chưa phải lời giải chia để trị hợp lệ**.
+An algorithm that merely “calls itself” without shrinking size, or lacks a sound way to combine sub-answers, is **not yet a valid divide-and-conquer solution**.
 
-## 2. Điều kiện để áp dụng chia để trị hiệu quả
+## 2. Conditions for Applying Divide and Conquer Effectively
 
-Không phải bài toán nào chia nhỏ cũng tốt. Nên khảo sát bốn đặc tính.
+Not every problem benefits from splitting. Examine four properties.
 
-### 2.1. Bài toán con giữ được cấu trúc của bài toán gốc
+### 2.1. Subproblems Preserve the Structure of the Original Problem
 
-Ví dụ, “sắp xếp một mảng” có thể phân thành “sắp xếp nửa trái” và “sắp xếp nửa phải”. Hai bài toán con vẫn là **bài toán sắp xếp**. Đối với việc đếm số bài học trong một cây, mỗi cây con vẫn là một **cây cần đếm**.
+For example, “sort an array” splits into “sort the left half” and “sort the right half.” Both subproblems are still **sorting problems**. Similarly, counting lessons in a tree leaves each subtree as a **tree to count**.
 
-Sự tương đồng này giúp tái sử dụng một quy tắc đệ quy, thay vì phải thiết kế thuật toán hoàn toàn khác ở mỗi cấp.
+This self-similarity lets us reuse one recursive rule instead of designing a completely different algorithm at every level.
 
-### 2.2. Có trường hợp cơ sở chính xác
+### 2.2. Exact Base Cases Exist
 
-Sắp xếp mảng 0 hoặc 1 phần tử không cần phân rã thêm: nó đã có thứ tự. Nếu bài toán đệ quy liên tục chia một mảng rỗng nhưng không dừng, chương trình có thể gặp lỗi ngăn xếp.
+Sorting an array of 0 or 1 element needs no further splitting: it is already ordered. If a recursive algorithm keeps splitting an empty array without stopping, the program will suffer a stack error.
 
-Trường hợp cơ sở phải phù hợp **toàn bộ miền đầu vào**. Nếu thuật toán tính tổng đoạn con **không rỗng**, trường hợp đầu vào rỗng cần được từ chối hoặc định nghĩa riêng; không nên âm thầm coi đáp án là 0 nếu đặc tả không cho phép.
+Base cases must fit the **entire input domain**. If an algorithm computes the maximum **non-empty** subarray sum, an empty input should be rejected or separately specified—never silently treated as returning 0 if the contract forbids it.
 
-### 2.3. Có cách kết hợp đúng
+### 2.3. A Correct Combine Step Exists
 
-Giải hai nửa riêng lẻ **không luôn đủ**. Ví dụ:
+Solving both halves independently is **not always enough**. For example:
 
-- Sắp xếp: hai nửa đã có thứ tự nhưng toàn dãy **chưa chắc** có thứ tự; phải trộn.
-- Tìm tổng lớn nhất của một đoạn liên tiếp: đoạn tốt nhất có thể **băng qua ranh giới** hai nửa; phải xét thêm trường hợp băng qua.
-- Tìm lớn nhất của tập: đáp án toàn tập là giá trị lớn hơn giữa hai đáp án con; kết hợp rất đơn giản.
+- Sorting: both halves are ordered, yet the whole sequence is **not yet** ordered; they must be merged.
+- Maximum contiguous subarray sum: the best subarray may **cross the boundary** between the two halves; the crossing case must also be checked.
+- Maximum element of a set: the overall answer is the larger of the two sub-answers; combining is trivial.
 
-Phần kết hợp quyết định liệu việc chia có **bảo toàn thông tin cần thiết** để khôi phục kết quả toàn cục hay không.
+The combine step determines whether splitting **preserves the information needed** to recover the global answer.
 
-### 2.4. Chi phí chia và kết hợp có chấp nhận được
+### 2.4. Divide and Combine Costs Are Acceptable
 
-Nếu mỗi lần chia hoặc ghép phải làm quá nhiều việc, thuật toán có thể kém hơn cách giải trực tiếp. Chia để trị thường mang lợi ích rõ khi:
+If dividing or merging takes too much work per step, the algorithm can perform worse than a direct method. Divide and conquer typically pays off when:
 
-- Các bài toán con nhỏ hơn đáng kể và có thể giải cùng một cách.
-- Kết hợp đủ hiệu quả.
-- Các phần con không khiến cùng một trạng thái bị giải lặp quá nhiều.
-- Chi phí tạo bản sao, cấp phát, truy cập bộ nhớ và truyền mạng không vượt lợi ích.
+- Subproblems are substantially smaller and solved uniformly.
+- Combining is sufficiently efficient.
+- Subproblems do not repeatedly recompute the exact same state.
+- Copying, allocation, memory access, and network transfer costs do not outweigh the algorithmic gain.
 
-Ở quy mô thực tế, một chiến lược **ít lời gọi hơn nhưng ghép quá tốn kém** có thể chậm hơn một thuật toán lặp đơn giản.
+At real-world scale, a strategy with **fewer calls but expensive merging** can run slower than a simple iterative algorithm.
 
-## 3. Ví dụ trung tâm: sắp xếp trộn (merge sort)
+## 3. Central Example: Merge Sort
 
-Giả sử cần sắp xếp dãy:
+Suppose we want to sort the sequence:
 
 ~~~text
 [8, 3, 5, 1, 6, 2]
 ~~~
 
-Thay vì tìm vị trí đúng của từng phần tử trong toàn dãy, **merge sort** dùng ba bước:
+Instead of searching for the final spot of each element across the entire sequence, **merge sort** uses three steps:
 
-1. Chia dãy thành hai phần gần bằng nhau.
-2. Sắp xếp đệ quy từng phần.
-3. **Trộn** hai dãy con đã sắp xếp để tạo ra dãy có thứ tự.
+1. Split the sequence into two nearly equal halves.
+2. Recursively sort each half.
+3. **Merge** the two sorted halves into one ordered sequence.
 
-### 3.1. Vết chia và kết hợp
+### 3.1. Trace of Splitting and Combining
 
 ~~~text
-Chia:
+Divide:
                 [8, 3, 5, 1, 6, 2]
                     /          \
               [8, 3, 5]      [1, 6, 2]
@@ -124,7 +124,7 @@ Chia:
                    /   \            /   \
                  [3]   [5]        [6]   [2]
 
-Kết hợp (từ dưới lên):
+Combine (bottom-up):
                  [3] + [5]       -> [3, 5]
                  [6] + [2]       -> [2, 6]
                  [8] + [3, 5]    -> [3, 5, 8]
@@ -132,51 +132,51 @@ Kết hợp (từ dưới lên):
           [3, 5, 8] + [1, 2, 6]  -> [1, 2, 3, 5, 6, 8]
 ~~~
 
-**Bài toán con** là “sắp xếp một dãy”. **Cơ sở** là dãy dài không quá 1. **Kết hợp** là thuật toán trộn hai dãy đã sắp xếp.
+The **subproblem** is “sort a sequence.” The **base case** is length at most 1. The **combine** step is merging two sorted sequences.
 
-### 3.2. Thuật toán trộn hai dãy đã sắp xếp
+### 3.2. Merging Two Sorted Sequences
 
-Giả sử `left` và `right` đều đã được sắp xếp không giảm. Dùng hai con trỏ `i` và `j`:
+Assume `left` and `right` are both sorted non-decreasingly. Use two pointers `i` and `j`:
 
 ~~~text
 MERGE(left, right):
     i = 0; j = 0
     result = []
 
-    khi i < length(left) VÀ j < length(right):
-        nếu left[i] <= right[j]:
-            đưa left[i] vào result
-            tăng i
-        ngược lại:
-            đưa right[j] vào result
-            tăng j
+    while i < length(left) AND j < length(right):
+        if left[i] <= right[j]:
+            append left[i] to result
+            increment i
+        else:
+            append right[j] to result
+            increment j
 
-    đưa toàn bộ phần còn lại của left vào result
-    đưa toàn bộ phần còn lại của right vào result
-    trả result
+    append all remaining elements of left to result
+    append all remaining elements of right to result
+    return result
 ~~~
 
-**Tại sao chọn phần tử nhỏ hơn ở đầu một trong hai dãy?** Vì mỗi dãy con đã có thứ tự, phần tử nhỏ nhất chưa dùng của nó nằm ngay tại vị trí con trỏ. Nhỏ hơn trong hai phần tử đầu này chính là nhỏ nhất trong **tất cả phần tử còn lại**.
+**Why pick the smaller element at the front of one of the two sequences?** Because each subsequence is sorted, its smallest unused element sits right at its pointer. The smaller of those two front elements is the smallest among **all remaining elements**.
 
-Ví dụ:
+Example:
 
 ~~~text
 left  = [3, 5, 8]
 right = [1, 2, 6]
 
-Chọn 1 (right)  -> [1]
-Chọn 2 (right)  -> [1, 2]
-Chọn 3 (left)   -> [1, 2, 3]
-Chọn 5 (left)   -> [1, 2, 3, 5]
-Chọn 6 (right)  -> [1, 2, 3, 5, 6]
-Chép 8          -> [1, 2, 3, 5, 6, 8]
+Pick 1 (right)  -> [1]
+Pick 2 (right)  -> [1, 2]
+Pick 3 (left)   -> [1, 2, 3]
+Pick 5 (left)   -> [1, 2, 3, 5]
+Pick 6 (right)  -> [1, 2, 3, 5, 6]
+Copy 8          -> [1, 2, 3, 5, 6, 8]
 ~~~
 
-### 3.3. Triển khai Python
+### 3.3. Python Implementation
 
 ~~~python
 def merge(left, right):
-    """Trộn hai danh sách đã sắp không giảm thành danh sách mới."""
+    """Merge two non-decreasingly sorted lists into a new list."""
     i = j = 0
     result = []
 
@@ -194,7 +194,7 @@ def merge(left, right):
 
 
 def merge_sort(values):
-    """Trả một danh sách mới đã sắp xếp, không sửa values."""
+    """Return a new sorted list without mutating values."""
     n = len(values)
     if n <= 1:
         return values.copy()
@@ -211,119 +211,119 @@ assert merge_sort([8, 3, 5, 1, 6, 2]) == [1, 2, 3, 5, 6, 8]
 assert merge_sort([4, 2, 4, -1]) == [-1, 2, 4, 4]
 ~~~
 
-Trong ví dụ này, `merge_sort` dùng các lát cắt danh sách để tạo bài toán con và trả **danh sách mới**. Đây là bản dễ học, không phải triển khai ít cấp phát nhất.
+In this example, `merge_sort` uses list slices to build subproblems and returns a **new list**. This version prioritizes readability over minimizing allocations.
 
-### 3.4. Ổn định thứ tự (stability)
+### 3.4. Order Stability
 
-Thuật toán sắp xếp **ổn định** giữ nguyên thứ tự tương đối của các phần tử có **khóa so sánh bằng nhau**. Trong `merge`, khi hai giá trị bằng nhau ta chọn **phần tử từ dãy bên trái trước** bằng điều kiện `<=`. Điều đó giữ thứ tự tương đối của các phần tử bằng nhau qua mỗi lần trộn, với giả thiết mỗi nửa cũng đã được sắp xếp ổn định.
+A **stable** sorting algorithm preserves the relative order of elements with **equal comparison keys**. In `merge`, when two values are equal we choose **the element from the left list first** via `<=`. That preserves relative order of equal elements across every merge, assuming both halves were also stably sorted.
 
-Ví dụ các bài học có cùng độ ưu tiên:
+Example of lessons sharing the same priority:
 
 ~~~text
-Trước sắp xếp:
+Before sorting:
 (2, "A"), (1, "X"), (2, "B")
 
-Sắp ổn định theo trường priority:
+Stable sort by priority field:
 (1, "X"), (2, "A"), (2, "B")
 ~~~
 
-Đoạn `merge` bên trên dùng so sánh trực tiếp các phần tử, phù hợp với số và các kiểu có quan hệ thứ tự thích hợp. Nếu sắp đối tượng theo trường `priority`, phải sửa phép so sánh để dùng **khóa** thay vì so sánh toàn bộ đối tượng. Tính ổn định đặc biệt quan trọng trong sắp xếp nhiều tiêu chí.
+The `merge` code above compares elements directly, suitable for numbers and types with a proper total order. If sorting objects by a `priority` field, change the comparison to use the **key** rather than comparing whole objects. Stability is especially important in multi-key sorting.
 
-## 4. Vì sao merge sort đúng? Quy nạp và bất biến
+## 4. Why Is Merge Sort Correct? Induction and Invariants
 
-Đặc tả: với mọi danh sách hữu hạn gồm các phần tử có quan hệ thứ tự nhất quán, hàm trả một danh sách:
+Specification: for any finite list of elements with a consistent ordering relation, the function returns a list that:
 
-1. Được sắp xếp **không giảm**.
-2. Chứa **đúng các phần tử đầu vào với cùng số lần xuất hiện**.
-3. Với cách trộn ổn định đã chọn, giữ thứ tự tương đối của các phần tử có khóa bằng nhau.
+1. Is sorted **non-decreasingly**.
+2. Contains **the exact same input elements with the same multiplicities**.
+3. Under the chosen stable merge, preserves the relative order of equal-key elements.
 
-Để chứng minh, cần giải quyết **hai mức**: thuật toán `MERGE` có đúng không, và thuật toán `MERGE_SORT` dựa trên nó có đúng không.
+Proving this requires **two levels**: is `MERGE` correct, and is `MERGE_SORT` built upon it correct?
 
-### 4.1. Bất biến của bước trộn
+### 4.1. Invariant of the Merge Step
 
-Giả sử hai dãy con `left` và `right` đã được sắp xếp. Trước mỗi vòng lặp của `merge`, ta duy trì:
+Assume `left` and `right` are already sorted. Before each loop iteration of `merge`, we maintain:
 
-- `result` có thứ tự không giảm.
-- `result` chứa chính xác những phần tử đã lấy khỏi các tiền tố `left[:i]` và `right[:j]`.
-- Mọi phần tử trong `result` không lớn hơn bất kỳ phần tử **chưa lấy** nào; nếu còn cả hai dãy, phần tử nhỏ nhất chưa lấy nằm tại `left[i]` hoặc `right[j]`.
+- `result` is sorted non-decreasingly.
+- `result` contains exactly the elements taken from the prefixes `left[:i]` and `right[:j]`.
+- Every element in `result` is no larger than any **untaken** element; if both lists still have elements, the smallest untaken element sits at `left[i]` or `right[j]`.
 
-**Khởi tạo:** `result` rỗng; cả ba điều kiện đúng.
+**Initialization:** `result` is empty; all three conditions hold.
 
-**Duy trì:** chọn phần tử nhỏ hơn ở đầu một trong hai phần còn lại. Do hai phần con đã sắp, phần tử này không lớn hơn các phần tử chưa lấy. Thêm nó vào cuối `result` không làm hỏng thứ tự và không làm mất/nhân bản phần tử.
+**Maintenance:** we pick the smaller front element from the two remaining parts. Because both parts are sorted, this element is no larger than any remaining untaken element. Appending it to `result` preserves sorted order and neither drops nor duplicates elements.
 
-**Kết thúc:** khi một dãy hết, phần còn lại của dãy kia đã được sắp. Vì các phần tử đã lấy trước không lớn hơn phần tử còn lại, nối phần đuôi vào `result` vẫn giữ thứ tự. Mỗi phần tử được đưa vào kết quả đúng một lần.
+**Termination:** once one list is exhausted, the remainder of the other list is already sorted. Since all previously picked elements are no larger than the remaining elements, appending the tail preserves order. Every element enters the output exactly once.
 
-Vì con trỏ `i` hoặc `j` tăng ở mỗi vòng, số phần tử chưa xử lý giảm. Bước trộn dừng sau hữu hạn thao tác.
+Because either `i` or `j` advances on every iteration, the count of unprocessed elements shrinks. Merging terminates after finitely many steps.
 
-### 4.2. Chứng minh merge sort bằng quy nạp mạnh theo độ dài
+### 4.2. Proving Merge Sort by Strong Induction on Length
 
-Gọi \(P(n)\): “`merge_sort` trả đúng một phiên bản đã sắp xếp của mọi danh sách dài \(n\)”.
+Let \(P(n)\): “`merge_sort` returns a correctly sorted version of every list of length \(n\).”
 
-**Cơ sở:** với \(n=0\) hoặc \(n=1\), danh sách đã có thứ tự và `values.copy()` giữ nguyên các phần tử.
+**Base case:** for \(n=0\) or \(n=1\), the list is already sorted and `values.copy()` preserves its elements.
 
-**Bước quy nạp:** xét \(n\ge2\). Chia dãy thành hai phần có độ dài \(\lfloor n/2\rfloor\) và \(\lceil n/2\rceil\), đều nhỏ hơn \(n\). Theo giả thiết quy nạp mạnh, hai lời gọi con trả đúng hai dãy đã sắp xếp và bảo toàn các phần tử trong từng nửa.
+**Inductive step:** consider \(n\ge2\). Splitting creates two halves of lengths \(\lfloor n/2\rfloor\) and \(\lceil n/2\rceil\), both strictly less than \(n\). By the strong inductive hypothesis, both subcalls return correctly sorted lists preserving the elements of their respective halves.
 
-Theo chứng minh `merge`, trộn hai kết quả sẽ tạo một dãy đã sắp và chứa đúng tất cả phần tử hai nửa, tức đúng các phần tử của dãy ban đầu. Vậy \(P(n)\) đúng.
+By the correctness proof of `merge`, merging those two results produces a sorted list containing all elements from both halves—that is, the exact multiset of the original list. Hence \(P(n)\) holds.
 
-**Tính dừng:** mỗi lời gọi khi \(n>1\) tạo các bài toán con có độ dài nhỏ hơn \(n\). Độ dài là số nguyên không âm và cuối cùng đạt 0 hoặc 1. Do đó thuật toán dừng với mọi danh sách hữu hạn.
+**Termination:** every call with \(n>1\) creates subproblems of strictly smaller length. Length is a non-negative integer and eventually reaches 0 or 1. Thus the algorithm terminates for every finite list.
 
-Chứng minh này cho thấy **bước kết hợp là cầu nối logic** giữa giả thiết “mỗi bài toán con đúng” và kết luận “bài toán cha đúng”.
+This proof shows that the **combine step is the logical bridge** between “every subproblem is correct” and “the parent problem is correct.”
 
-## 5. Phân tích thời gian và bộ nhớ của merge sort
+## 5. Time and Memory Analysis of Merge Sort
 
-Đặt \(T(n)\) là chi phí chạy thuật toán trên dãy \(n\) phần tử theo mô hình:
+Let \(T(n)\) be the runtime cost on an \(n\)-element sequence under the model:
 
-- So sánh hai phần tử và truy cập phần tử có chi phí hằng số.
-- Trộn hai dãy có tổng \(n\) phần tử tốn \(\Theta(n)\).
-- Chia dãy thành các phần gần cân đối; việc tạo lát cắt Python cũng tốn thời gian tỷ lệ số phần tử được sao chép.
+- Comparing two elements and accessing an element take constant cost.
+- Merging two sequences totaling \(n\) elements takes \(\Theta(n)\).
+- Splitting into nearly balanced halves; creating Python slices also takes time proportional to the copied slice length.
 
-Ta có hệ thức truy hồi điển hình:
+We obtain the standard recurrence:
 
 \[
 T(n)=T(\lfloor n/2\rfloor)+T(\lceil n/2\rceil)+\Theta(n),
 \qquad n\ge2,
 \]
 
-với \(T(0),T(1)=\Theta(1)\).
+with \(T(0),T(1)=\Theta(1)\).
 
-Khi giả sử \(n\) là lũy thừa của 2 để trình bày ngắn:
+Assuming \(n\) is a power of 2 for concise presentation:
 
 \[
 T(n)=2T(n/2)+\Theta(n).
 \]
 
-### 5.1. Đếm công việc theo từng cấp
+### 5.1. Counting Work Level by Level
 
-Ở cấp đầu tiên, phép trộn xử lý \(n\) phần tử. Ở cấp tiếp theo, có hai phép trộn trên hai phần cỡ \(n/2\), tổng công việc vẫn khoảng \(n\). Tiếp tục, ở mỗi cấp:
+At the top level, merging processes \(n\) elements. At the next level, two merges run on halves of size \(n/2\), still totaling roughly \(n\) work. Continuing, at every level:
 
 \[
-\text{số bài toán con}\times\text{chi phí mỗi bài toán}
+\text{number of subproblems}\times\text{work per subproblem}
 \approx n.
 \]
 
-Có khoảng \(\log_2n\) cấp mà công việc ghép đáng kể, nên:
+There are roughly \(\log_2 n\) levels with significant merge work, so:
 
 \[
 \boxed{T(n)=\Theta(n\log n)}.
 \]
 
-Điều quan trọng là **không** kết luận \(\Theta(\log n)\) chỉ vì cây lời gọi có độ sâu \(\log n\). Ở mỗi độ sâu, nhiều nhánh cùng thực hiện công việc.
+Crucially, **do not** conclude \(\Theta(\log n)\) merely because the call tree has depth \(\log n\). At every depth, multiple branches perform work simultaneously.
 
-### 5.2. Bộ nhớ phụ và chi phí sao chép
+### 5.2. Auxiliary Memory and Copy Cost
 
-Với bản Python dùng `values[:mid]`, `values[mid:]` và tạo danh sách kết quả mới, bộ nhớ bổ sung đỉnh nhìn chung là **\(O(n)\)**, tính cả các lát cắt và danh sách kết quả đang tồn tại. Độ sâu ngăn xếp lời gọi là **\(O(\log n)\)** khi chia gần đôi.
+For the Python version using `values[:mid]`, `values[mid:]`, and creating new result lists, peak extra memory is **\(O(n)\)** overall, accounting for live slices and result lists. Call stack depth is **\(O(\log n)\)** under balanced halving.
 
-Các bản merge sort dùng mảng phụ tái sử dụng có thể tránh tạo nhiều lát cắt. Trong nhiều triển khai sắp xếp trộn trên mảng, vẫn cần **\(O(n)\)** bộ nhớ phụ để trộn. Với cấu trúc danh sách liên kết và kỹ thuật nối nút phù hợp, cách tổ chức bộ nhớ có thể khác.
+Merge sort implementations that reuse a single auxiliary buffer avoid creating repeated slices. Still, most array-based merge sort implementations need **\(O(n)\)** auxiliary space for merging. With linked lists and pointer relinking, memory organization can differ.
 
-**Thời gian \(O(n\log n)\)** không đồng nghĩa **bộ nhớ \(O(\log n)\)**: phải tính cả dữ liệu dùng để kết hợp, không chỉ chiều sâu đệ quy.
+**Time \(O(n\log n)\)** does not mean **memory \(O(\log n)\)**: you must count auxiliary data used for combining, not only recursion depth.
 
-## 6. Tìm kiếm nhị phân: khi chỉ cần giải một bài toán con
+## 6. Binary Search: When Only One Subproblem Needs Solving
 
-Chia để trị không nhất thiết phải giải **cả hai nửa**. Nếu dãy đã sắp xếp, khi tìm một mục tiêu ta có thể loại bỏ một nửa ngay sau một phép so sánh.
+Divide and conquer does not always have to solve **both halves**. If a sequence is sorted, searching for a target can eliminate half the space after a single comparison.
 
 ~~~python
 def binary_search(sorted_values, target):
-    lo, hi = 0, len(sorted_values)  # Khoảng [lo, hi)
+    lo, hi = 0, len(sorted_values)  # Interval [lo, hi)
 
     while lo < hi:
         mid = lo + (hi - lo) // 2
@@ -342,76 +342,76 @@ assert binary_search([1, 3, 5, 8], 5) == 2
 assert binary_search([1, 3, 5, 8], 6) == -1
 ~~~
 
-Ở phiên bản này, **đầu ra là chỉ số của một lần xuất hiện bất kỳ**, không bảo đảm **lần xuất hiện đầu tiên** nếu dữ liệu có phần tử trùng. Nếu đặc tả đòi vị trí đầu tiên, cần dùng một biến thể tìm ranh giới trái.
+In this version, **the output is the index of any occurrence**, not guaranteed to be the **first occurrence** if duplicates exist. If the specification demands the first position, use a left-boundary variant.
 
-### 6.1. Vai trò ba bước
+### 6.1. Role of the Three Steps
 
-| Bước | Tìm kiếm nhị phân |
+| Step | Binary Search |
 | --- | --- |
-| Chia | Xác định `mid` và phân biệt nửa trái/nửa phải. |
-| Trị | Tiếp tục tìm trong **một nửa có khả năng chứa mục tiêu**, hoặc trả ngay khi tìm thấy. |
-| Kết hợp | Không cần trộn hai đáp án: trả trực tiếp vị trí tìm được hoặc không tìm thấy. |
+| Divide | Compute `mid` and distinguish left/right halves. |
+| Conquer | Search **the one half that can contain target**, or return immediately on match. |
+| Combine | No merging of two answers needed: return the found index or not-found directly. |
 
-Đối với quy trình gọi đệ quy, chi phí có dạng:
+For the recursive formulation, cost follows:
 
 \[
 T(n)=T(\lfloor n/2\rfloor)+\Theta(1),
 \]
 
-và thời gian \(\Theta(\log n)\) ở trường hợp xấu nhất với \(n\ge2\), trong mô hình truy cập mảng và so sánh \(O(1)\). Bản lặp dùng **\(O(1)\)** bộ nhớ phụ; bản đệ quy thông thường thêm **\(O(\log n)\)** bộ nhớ ngăn xếp.
+yielding \(\Theta(\log n)\) worst-case time for \(n\ge2\), assuming \(O(1)\) array access and comparison. The iterative version uses **\(O(1)\)** auxiliary memory; a typical recursive version adds **\(O(\log n)\)** stack space.
 
-Về phân loại, một số tài liệu dùng thuật ngữ **giảm để trị (decrease and conquer)** cho những thuật toán chỉ giữ một bài toán con sau mỗi bước; số khác xem tìm nhị phân là ví dụ đơn giản của chia để trị. Khác biệt tên gọi không thay đổi bản chất: **nhờ đặc tính dữ liệu đã sắp, ta loại được phần không cần giải**.
+In taxonomy, some texts classify algorithms that keep only one subproblem per step as **decrease and conquer**, while others view binary search as a degenerate divide-and-conquer example. The naming distinction does not change the essence: **sortedness lets us discard the unnecessary half**.
 
-### 6.2. Điều kiện quyết định tính đúng
+### 6.2. The Condition Determining Correctness
 
-Nếu dãy không sắp xếp, một phần tử ở giữa nhỏ hơn mục tiêu **không** chứng minh rằng mọi phần tử bên trái nhỏ hơn mục tiêu. Lý do để loại bỏ một nửa đã bị phá vỡ. Do đó, **tiền điều kiện** là phần bắt buộc của thiết kế, không phải một chú thích tùy chọn.
+If the sequence is unsorted, a middle element smaller than target does **not** prove every element to its left is smaller than target. The justification for discarding a half breaks down. Thus, the **precondition** is a mandatory part of the design, not an optional comment.
 
-## 7. Kết hợp khó hơn: đoạn con có tổng lớn nhất
+## 7. Harder Combine: Maximum Contiguous Subarray Sum
 
-Bài toán **maximum subarray** yêu cầu: cho một dãy số nguyên **không rỗng**, tìm một **đoạn liên tiếp không rỗng** có tổng lớn nhất.
+The **maximum subarray** problem asks: given a **non-empty** list of integers, find a **non-empty contiguous subarray** with the largest sum.
 
-Ví dụ:
+Example:
 
 ~~~text
-Dãy:        [-2, 1, -3, 4, -1, 2, 1, -5, 4]
-Đoạn chọn:              [4, -1, 2, 1]
-Tổng:                  4 - 1 + 2 + 1 = 6
+Sequence:   [-2, 1, -3, 4, -1, 2, 1, -5, 4]
+Chosen:                [4, -1, 2, 1]
+Sum:                   4 - 1 + 2 + 1 = 6
 ~~~
 
-Ta có thể chia dãy ở vị trí giữa thành nửa trái và nửa phải. Đoạn tối ưu của toàn dãy thuộc **một trong ba loại**:
+We can split the sequence at the midpoint into a left half and a right half. The optimal subarray of the entire sequence falls into **one of three cases**:
 
-1. Nằm **hoàn toàn bên trái**.
-2. Nằm **hoàn toàn bên phải**.
-3. **Cắt qua ranh giới** giữa hai nửa.
+1. Lies **entirely in the left half**.
+2. Lies **entirely in the right half**.
+3. **Crosses the boundary** between the two halves.
 
-Nếu chỉ lấy đáp án lớn hơn trong hai nửa, ta sẽ bỏ sót trường hợp thứ ba.
+Taking only the larger answer from the two halves would miss the third case.
 
-### 7.1. Tìm đoạn tốt nhất cắt qua ranh giới
+### 7.1. Finding the Best Crossing Subarray
 
-Gọi `mid` là vị trí đầu tiên của nửa phải trong khoảng \([lo,hi)\). Một đoạn **cắt qua ranh giới** bắt buộc:
+Let `mid` be the first index of the right half in \([lo,hi)\). A **boundary-crossing** subarray must:
 
-- Kết thúc phần bên trái ở chỉ số `mid-1`.
-- Bắt đầu phần bên phải ở chỉ số `mid`.
+- End its left portion at index `mid-1`.
+- Start its right portion at index `mid`.
 
-Vì vậy, nó là tổng của:
+Therefore, its sum is the sum of:
 
-- Một **hậu tố không rỗng lớn nhất** của nửa trái.
-- Một **tiền tố không rỗng lớn nhất** của nửa phải.
+- A **maximum non-empty suffix** of the left half.
+- A **maximum non-empty prefix** of the right half.
 
-Ta duyệt từ `mid-1` ngược về `lo` để tìm hậu tố có tổng lớn nhất; duyệt từ `mid` tới `hi-1` để tìm tiền tố có tổng lớn nhất. Tổng của hai giá trị là tổng tốt nhất cho một đoạn cắt qua ranh giới.
+Scan backward from `mid-1` down to `lo` to find the maximum-sum suffix; scan forward from `mid` to `hi-1` to find the maximum-sum prefix. Adding those two yields the best crossing subarray sum.
 
-Đó là cách **kết hợp lời giải con với thông tin bổ sung**: chỉ có tổng tốt nhất mỗi nửa là chưa đủ; cần tính thêm các trường hợp vượt ranh giới.
+This demonstrates **combining sub-solutions with extra information**: the best sum inside each half alone is not enough; crossing candidates must also be computed.
 
-### 7.2. Triển khai tham chiếu
+### 7.2. Reference Implementation
 
 ~~~python
 def max_subarray_divide_conquer(values):
-    """Trả (tổng lớn nhất, start, end), đoạn [start, end).
+    """Return (max_sum, start, end) for slice [start, end).
 
-    Tiền điều kiện: values là danh sách số nguyên không rỗng.
+    Precondition: values is a non-empty list of integers.
     """
     if not values:
-        raise ValueError("Đoạn con phải không rỗng")
+        raise ValueError("Subarray must be non-empty")
 
     def solve(lo, hi):
         if hi - lo == 1:
@@ -453,56 +453,56 @@ assert max_subarray_divide_conquer([-4, -2, -9]) == (-2, 1, 2)
 assert max_subarray_divide_conquer([7]) == (7, 0, 1)
 ~~~
 
-**Chú ý về số âm:** khi yêu cầu đoạn con **không rỗng**, đoạn tốt nhất của dãy toàn số âm có tổng âm. Không được tùy tiện khởi tạo tổng tối ưu toàn cục bằng 0 rồi trả đoạn rỗng.
+**Note on negative numbers:** when a **non-empty** subarray is required, the best subarray of an all-negative array has a negative sum. Never arbitrarily initialize a global best sum to 0 and return an empty slice.
 
-Với các đoạn có tổng bằng nhau, bản cài đặt chọn kết quả đầu tiên theo thứ tự kiểm tra `best_left`, `best_right`, `crossing`. Nếu cần quy tắc phá hòa cụ thể như “ưu tiên đoạn ngắn nhất” hoặc “chỉ số bắt đầu nhỏ nhất”, phải đặc tả và thay quy tắc so sánh.
+For ties with equal sums, this implementation selects the first encountered in the order `best_left`, `best_right`, `crossing`. If a specific tie-breaker is needed—such as “shortest subarray” or “smallest start index”—specify it and adjust the comparison key.
 
-### 7.3. Chứng minh tính đúng
+### 7.3. Correctness Proof
 
-Chứng minh bằng quy nạp theo độ dài \([lo,hi)\):
+Proof by induction on the length of \([lo,hi)\):
 
-**Cơ sở:** đoạn dài 1 có đúng một đoạn con không rỗng, nên trả chính phần tử đó là đúng.
+**Base case:** a segment of length 1 has exactly one non-empty subarray, so returning that single element is correct.
 
-**Bước quy nạp:** giả sử lời gọi trên nửa trái và nửa phải tìm đúng đoạn tốt nhất của từng nửa. Mọi đoạn liên tiếp của toàn khoảng hoặc nằm gọn trong một nửa, hoặc chứa cả `mid-1` và `mid`. Hai loại đầu đã được xét bằng hai lời gọi con; loại cuối được xét bằng tổng của hậu tố trái lớn nhất và tiền tố phải lớn nhất. Chọn tổng lớn nhất trong ba ứng viên sẽ cho đoạn tối ưu toàn khoảng.
+**Inductive step:** assume the recursive calls on the left and right halves find the best subarray in each half. Every contiguous subarray of the whole interval either lies wholly within one half or contains both `mid-1` and `mid`. The first two types are covered by the two subcalls; the last type is covered by summing the maximum left suffix and maximum right prefix. Taking the maximum over these three candidates produces the global optimum for the interval.
 
-**Tính dừng:** khi độ dài \(n>1\), hai khoảng con đều ngắn hơn; cuối cùng độ dài bằng 1.
+**Termination:** whenever length \(n>1\), both subintervals are strictly shorter; eventually length equals 1.
 
-### 7.4. Chi phí và một phương án tốt hơn
+### 7.4. Cost and a Better Alternative
 
-Hai lời gọi con mỗi lần xử lý khoảng cỡ \(n/2\). Việc tìm hậu tố trái và tiền tố phải tốn \(\Theta(n)\), nên:
+Each call spawns two subcalls of size roughly \(n/2\). Finding the left suffix and right prefix takes \(\Theta(n)\), so:
 
 \[
 T(n)=2T(n/2)+\Theta(n)=\Theta(n\log n).
 \]
 
-Hàm dùng chỉ số `lo,hi`, không tạo lát cắt; bộ nhớ phụ ngoài dữ liệu đầu vào chủ yếu là **ngăn xếp đệ quy \(O(\log n)\)** và các biến cục bộ hằng số mỗi lời gọi.
+The function passes indices `lo,hi` without slicing; auxiliary space beyond input data is mainly the **\(O(\log n)\) recursion stack** and constant locals per frame.
 
-Tuy nhiên, bài toán này còn có **thuật toán Kadane** dùng quy hoạch trạng thái tuyến tính, chạy trong **\(O(n)\)** thời gian và \(O(1)\) bộ nhớ phụ nếu chỉ cần giá trị/tọa độ, với cách cập nhật thích hợp. Vì vậy, ví dụ này rất hữu ích để hiểu **kết hợp đáp án con**, nhưng không có nghĩa chia để trị luôn là thiết kế nhanh nhất cho mọi bài toán.
+However, this problem also admits **Kadane's algorithm** via linear state tracking, running in **\(O(n)\)** time and \(O(1)\) auxiliary memory for value and indices with suitable updates. Thus, this example excels at teaching **how to combine sub-answers**, without implying divide and conquer is always the fastest design for every problem.
 
-## 8. Kết hợp thông minh để giảm số bài toán con: nhân Karatsuba
+## 8. Smart Combining to Reduce Subproblems: Karatsuba Multiplication
 
-Không phải lúc nào lời giải con chỉ cần ghép danh sách. Đôi khi **biến đổi đại số ở bước kết hợp** giúp ta giảm số phép tính con đáng kể.
+Combining sub-solutions does not always mean merging lists. Sometimes an **algebraic transformation in the combine step** reduces the number of recursive multiplications significantly.
 
-Đối với hai số nguyên không âm lớn \(x,y\), chọn một cơ số \(B\ge2\) và số chữ số \(m\) để viết:
+For two large non-negative integers \(x,y\), choose a base \(B\ge2\) and digit split \(m\) so that:
 
 \[
 x=x_1B^m+x_0,\qquad
 y=y_1B^m+y_0.
 \]
 
-Nhân theo cách khai triển thông thường:
+Standard expansion gives:
 
 \[
 xy=x_1y_1B^{2m}+(x_1y_0+x_0y_1)B^m+x_0y_0.
 \]
 
-Cách này dường như cần **bốn** phép nhân con cỡ một nửa:
+This appears to require **four** half-size multiplications:
 
 \[
 x_1y_1,\quad x_1y_0,\quad x_0y_1,\quad x_0y_0.
 \]
 
-Ý tưởng **Karatsuba** chỉ cần **ba** phép nhân con:
+**Karatsuba's idea** needs only **three** sub-multiplications:
 
 \[
 z_2=x_1y_1,\qquad z_0=x_0y_0,
@@ -512,21 +512,21 @@ z_2=x_1y_1,\qquad z_0=x_0y_0,
 z_s=(x_1+x_0)(y_1+y_0).
 \]
 
-Khi đó:
+Then:
 
 \[
 x_1y_0+x_0y_1=z_s-z_2-z_0.
 \]
 
-Vì vậy:
+Therefore:
 
 \[
 \boxed{xy=z_2B^{2m}+(z_s-z_2-z_0)B^m+z_0.}
 \]
 
-### 8.1. Ví dụ với số nhỏ
+### 8.1. Small-Number Example
 
-Chọn \(B=10\), \(m=1\), \(x=12\), \(y=34\):
+Take \(B=10\), \(m=1\), \(x=12\), \(y=34\):
 
 ~~~text
 x1=1, x0=2
@@ -540,237 +540,237 @@ middle = 21-3-8 = 10
 xy = 3*100 + 10*10 + 8 = 408
 ~~~
 
-### 8.2. Phân tích
+### 8.2. Analysis
 
-Với \(n\) là số chữ số của đầu vào và phép cộng/trừ/split trên các số \(n\) chữ số được tính chi phí \(O(n)\), Karatsuba có truy hồi điển hình:
+With \(n\) digits in the inputs and \(O(n)\) cost for additions, subtractions, and shifts/splits on \(n\)-digit numbers, Karatsuba satisfies the typical recurrence:
 
 \[
 T(n)=3T(n/2)+\Theta(n).
 \]
 
-Do đó:
+Hence:
 
 \[
 T(n)=\Theta(n^{\log_2 3})
 \approx\Theta(n^{1{,}585}).
 \]
 
-Nó cải thiện về mặt tiệm cận so với phương pháp nhân theo từng cặp chữ số có chi phí \(\Theta(n^2)\) trong mô hình thông thường. Nhưng với số nhỏ, hằng số và chi phí gọi hàm khiến phép nhân trực tiếp có thể nhanh hơn. Thực tế các thư viện số nguyên lớn đã có những thuật toán nội bộ tối ưu; không nên triển khai Karatsuba tự viết rồi mặc định nó sẽ nhanh hơn phép nhân chuẩn của ngôn ngữ.
+This improves asymptotically over standard grade-school digit-by-digit multiplication costing \(\Theta(n^2)\). Yet for small numbers, constant factors and call overhead make direct multiplication faster. Production big-integer libraries already implement tuned internal algorithms; never hand-roll Karatsuba and assume it beats the language's built-in multiplication.
 
-**Bài học thiết kế:** đôi khi bước **kết hợp** không chỉ dùng các kết quả có sẵn mà còn giúp **định nghĩa lại những bài toán con cần giải** theo cách tiết kiệm công việc.
+**Design lesson:** sometimes the **combine** step does more than assemble existing outputs—it lets us **redefine the subproblems** to save work.
 
-## 9. Hệ thức truy hồi: mô tả chi phí chia – giải – kết hợp
+## 9. Recurrence Relations: Describing Divide–Conquer–Combine Cost
 
-Một dạng phổ biến với các bài toán con **cân đối** là:
+A common template for **balanced** subproblems is:
 
 \[
 \boxed{T(n)=aT(n/b)+f(n),}
 \]
 
-trong đó:
+where:
 
-- \(n\): kích thước bài toán gốc.
-- \(a\): số lời gọi con ở mỗi bước (thường là hằng số).
-- \(n/b\): kích thước xấp xỉ của mỗi bài toán con, với \(b>1\).
-- \(f(n)\): chi phí **chia, kết hợp và công việc ngoài lời gọi con**.
-- \(T(1)\): chi phí của trường hợp cơ sở.
+- \(n\): original problem size.
+- \(a\): number of recursive subcalls per step (usually constant).
+- \(n/b\): approximate size of each subproblem, with \(b>1\).
+- \(f(n)\): cost of **dividing, combining, and work outside the subcalls**.
+- \(T(1)\): base-case cost.
 
-Khi \(n\) không chia hết cho \(b\), truy hồi thực tế dùng làm tròn lên/xuống. Các công thức tiệm cận thường vẫn áp dụng nếu những thay đổi do làm tròn đáp ứng các giả thiết của phân tích.
+When \(n\) is not divisible by \(b\), actual recurrences use floor/ceiling rounding. Asymptotic bounds generally still hold when rounding perturbations satisfy the theorem's assumptions.
 
-### 9.1. Phân biệt hệ thức tính giá trị và hệ thức tính thời gian
+### 9.1. Distinguish Value Recurrences from Runtime Recurrences
 
-Ví dụ `sum(n) = n + sum(n-1)` mô tả **giá trị** của phép tính tổng. Nhưng để tìm thời gian, ta xét:
+For instance, `sum(n) = n + sum(n-1)` describes the **value** of a sum. To find runtime, we write:
 
 \[
 T(n)=T(n-1)+\Theta(1).
 \]
 
-Tương tự, merge sort không có “giá trị trả về” bằng \(2T(n/2)+n\). Công thức đó mô tả **chi phí thực thi**, không phải danh sách đã sắp xếp.
+Similarly, merge sort does not “return a value” equal to \(2T(n/2)+n\). That equation describes **execution cost**, not the sorted list.
 
-### 9.2. Cây truy hồi và công việc từng cấp
+### 9.2. Recursion Tree and Per-Level Work
 
-Với:
+For:
 
 \[
 T(n)=aT(n/b)+f(n),
 \]
 
-ở cấp \(i\) có khoảng \(a^i\) bài toán con, mỗi bài cỡ \(n/b^i\). Công việc **ngoài các lời gọi con** tại cấp này xấp xỉ:
+at level \(i\) there are roughly \(a^i\) subproblems, each of size \(n/b^i\). Work **outside the subcalls** at that level is approximately:
 
 \[
 a^i f(n/b^i).
 \]
 
-Chiều sâu đến trường hợp kích thước 1 là khoảng \(\log_b n\). Vì vậy, muốn ước lượng tổng thời gian, ta cộng công việc **tất cả các cấp**, bao gồm chi phí ở lá.
+Depth down to size 1 is about \(\log_b n\). Thus, to estimate total time, sum the work **across all levels**, including leaf costs.
 
-Ví dụ:
+Examples:
 
-| Truy hồi | Công việc điển hình | Thời gian |
+| Recurrence | Typical Work Pattern | Runtime |
 | --- | --- | --- |
-| \(T(n)=T(n/2)+\Theta(1)\) | Một nhánh, chi phí hằng số/cấp | \(\Theta(\log n)\) |
-| \(T(n)=2T(n/2)+\Theta(1)\) | Có khoảng \(n\) nút/lá | \(\Theta(n)\) |
-| \(T(n)=2T(n/2)+\Theta(n)\) | Khoảng \(n\) công việc mỗi cấp | \(\Theta(n\log n)\) |
-| \(T(n)=3T(n/2)+\Theta(n)\) | Số lá tăng nhanh hơn công việc một cấp trộn | \(\Theta(n^{\log_2 3})\) |
-| \(T(n)=2T(n/2)+\Theta(n^2)\) | Công việc gần gốc chi phối | \(\Theta(n^2)\) |
+| \(T(n)=T(n/2)+\Theta(1)\) | Single branch, constant work/level | \(\Theta(\log n)\) |
+| \(T(n)=2T(n/2)+\Theta(1)\) | About \(n\) nodes/leaves | \(\Theta(n)\) |
+| \(T(n)=2T(n/2)+\Theta(n)\) | About \(n\) work per level | \(\Theta(n\log n)\) |
+| \(T(n)=3T(n/2)+\Theta(n)\) | Leaf count grows faster than one merge level | \(\Theta(n^{\log_2 3})\) |
+| \(T(n)=2T(n/2)+\Theta(n^2)\) | Root-level work dominates | \(\Theta(n^2)\) |
 
-Những kết quả trên giả định các hệ thức thực sự mô tả thuật toán đang phân tích, kích thước đầu vào hợp lệ và \(T(1)=\Theta(1)\).
+These results assume the recurrences accurately model the algorithm, input sizes are valid, and \(T(1)=\Theta(1)\).
 
-## 10. Định lý Master: công cụ phân tích các truy hồi cân đối
+## 10. The Master Theorem: A Tool for Balanced Recurrences
 
-**Định lý Master** giúp giải nhiều truy hồi dạng \(T(n)=aT(n/b)+f(n)\). Đặt:
+The **Master Theorem** solves many recurrences of the form \(T(n)=aT(n/b)+f(n)\). Set:
 
 \[
 c=\log_b a.
 \]
 
-Đại lượng \(n^c\) có thể xem là quy mô chi phí xuất phát từ **cấu trúc phân nhánh** của cây truy hồi. Ta so sánh \(f(n)\) với \(n^c\).
+The term \(n^c\) represents the cost scale arising from the **branching structure** of the recursion tree. Compare \(f(n)\) against \(n^c\).
 
-### 10.1. Trường hợp 1 — công việc ở lá chi phối
+### 10.1. Case 1 — Leaf Work Dominates
 
-Nếu tồn tại \(\varepsilon>0\) sao cho:
+If there exists \(\varepsilon>0\) such that:
 
 \[
 f(n)=O(n^{c-\varepsilon}),
 \]
 
-thì dưới các giả thiết tiêu chuẩn:
+then under standard assumptions:
 
 \[
 T(n)=\Theta(n^c).
 \]
 
-Ví dụ:
+Example:
 
 \[
 T(n)=4T(n/2)+\Theta(n).
 \]
 
-Ở đây \(c=\log_2 4=2\), còn \(f(n)=\Theta(n)\) nhỏ hơn \(n^2\) một bậc đa thức. Do đó \(T(n)=\Theta(n^2)\).
+Here \(c=\log_2 4=2\), while \(f(n)=\Theta(n)\) is polynomially smaller than \(n^2\). Hence \(T(n)=\Theta(n^2)\).
 
-### 10.2. Trường hợp 2 — công việc các cấp tương đối cân bằng
+### 10.2. Case 2 — Work Across Levels Is Balanced
 
-Khi:
+When:
 
 \[
 f(n)=\Theta(n^c),
 \]
 
-ta có:
+we have:
 
 \[
 T(n)=\Theta(n^c\log n).
 \]
 
-Ví dụ merge sort:
+Merge sort example:
 
 \[
 T(n)=2T(n/2)+\Theta(n).
 \]
 
-Với \(a=b=2\), \(c=1\), và \(f(n)=\Theta(n^1)\), suy ra:
+With \(a=b=2\), \(c=1\), and \(f(n)=\Theta(n^1)\), it follows that:
 
 \[
 T(n)=\Theta(n\log n).
 \]
 
-Một mở rộng thường gặp: nếu \(f(n)=\Theta(n^c\log^k n)\) với \(k\ge0\), ta được \(\Theta(n^c\log^{k+1} n)\), trong phiên bản định lý hỗ trợ dạng này.
+A common extension: if \(f(n)=\Theta(n^c\log^k n)\) with \(k\ge0\), we obtain \(\Theta(n^c\log^{k+1} n)\) under the theorem's polylogarithmic extension.
 
-### 10.3. Trường hợp 3 — công việc gần gốc chi phối
+### 10.3. Case 3 — Root-Level Work Dominates
 
-Nếu tồn tại \(\varepsilon>0\) sao cho:
+If there exists \(\varepsilon>0\) such that:
 
 \[
 f(n)=\Omega(n^{c+\varepsilon}),
 \]
 
-và thỏa **điều kiện chính quy** (regularity), chẳng hạn có hằng \(0<q<1\) để \(a f(n/b)\le q f(n)\) với \(n\) đủ lớn, thì:
+and the **regularity condition** holds—for instance, there is a constant \(0<q<1\) such that \(a f(n/b)\le q f(n)\) for sufficiently large \(n\)—then:
 
 \[
 T(n)=\Theta(f(n)).
 \]
 
-Ví dụ:
+Example:
 
 \[
 T(n)=2T(n/2)+\Theta(n^2)
 \]
 
-có \(c=1\), \(f(n)=\Theta(n^2)\), và \(2(n/2)^2=n^2/2\) đáp ứng điều kiện chính quy. Vậy \(T(n)=\Theta(n^2)\).
+has \(c=1\), \(f(n)=\Theta(n^2)\), and \(2(n/2)^2=n^2/2\) satisfies regularity. Thus \(T(n)=\Theta(n^2)\).
 
-### 10.4. Giới hạn của định lý Master
+### 10.4. Limits of the Master Theorem
 
-Không nên áp dụng máy móc khi:
+Do not apply the Master Theorem mechanically when:
 
-- Hai bài toán con có kích thước **không cân đối hoặc không cùng tỷ lệ**, như \(T(n/3)+T(2n/3)+\Theta(n)\).
-- Số lời gọi con hoặc tỷ lệ chia **phụ thuộc vào \(n\)** theo cách không phù hợp dạng chuẩn.
-- \(f(n)\) không thuộc các trường hợp định lý đang dùng, hoặc thiếu điều kiện chính quy.
-- Có **các bài toán con trùng lặp** nhưng thuật toán lưu cache khiến số lần thực hiện khác hẳn cây gọi ngây thơ.
-- Có chi phí I/O, đồng bộ hoặc truyền mạng làm mô hình \(f(n)\) không còn phản ánh chi phí quan trọng.
+- Subproblems have **unequal or non-uniform ratios**, such as \(T(n/3)+T(2n/3)+\Theta(n)\).
+- Subcall counts or split ratios **depend on \(n\)** in a non-standard way.
+- \(f(n)\) falls between the theorem's cases or fails the regularity condition.
+- There are **overlapping subproblems** and caching changes execution counts completely from the naive call tree.
+- I/O, synchronization, or network transfer costs dominate so \(f(n)\) no longer reflects critical cost.
 
-Trong những trường hợp đó, có thể dùng **cây truy hồi, thế (substitution), quy nạp, hoặc một định lý khác**. Kỹ năng quan trọng không phải chỉ thuộc công thức, mà là **xây truy hồi đúng từ hành vi thuật toán**.
+In those cases, use **recursion trees, substitution, induction, or another theorem**. The vital skill is not memorizing formulas, but **writing an accurate recurrence from algorithm behavior**.
 
-## 11. Phân chia cân đối và chi phí kết hợp
+## 11. Balanced Splitting and Combination Cost
 
-Chia một bài toán thành hai phần không có nghĩa tự động được cây cân đối.
+Splitting a problem into two parts does not automatically yield a balanced tree.
 
-### 11.1. Chia lệch có thể làm thuật toán chậm
+### 11.1. Skewed Splits Can Slow an Algorithm Down
 
-Giả sử một thuật toán tại mỗi bước tạo hai phần có kích thước \(1\) và \(n-1\), sau đó làm thêm \(\Theta(n)\) công việc. Khi đó:
+Suppose at each step an algorithm creates parts of size \(1\) and \(n-1\), plus \(\Theta(n)\) work. Then:
 
 \[
 T(n)=T(n-1)+T(1)+\Theta(n)
 =T(n-1)+\Theta(n).
 \]
 
-Tổng chi phí:
+Total cost:
 
 \[
 \Theta(n+(n-1)+\cdots+1)=\Theta(n^2).
 \]
 
-Trong khi đó, nếu chia gần đôi và kết hợp \(\Theta(n)\), công thức thường là \(\Theta(n\log n)\).
+By contrast, splitting roughly in half with \(\Theta(n)\) combining usually gives \(\Theta(n\log n)\).
 
-**Quicksort** là ví dụ nổi bật: sau bước **phân hoạch** (*partition*), hai phần có kích thước phụ thuộc vào vị trí pivot. Nếu thường xuyên chia rất lệch, trường hợp xấu nhất có thể là \(\Theta(n^2)\). Với cách chọn pivot ngẫu nhiên phù hợp và giả thiết thường dùng, thời gian **kỳ vọng** là \(\Theta(n\log n)\).
+**Quicksort** is a prime example: after **partitioning**, the two part sizes depend on the pivot position. If splits are consistently skewed, worst-case runtime can reach \(\Theta(n^2)\). With appropriate randomized pivot selection and standard assumptions, **expected** runtime is \(\Theta(n\log n)\).
 
-Quicksort không cần một bước **trộn hai dãy đã sắp** như merge sort: công việc định vị các phần tử tương đối so với pivot đã được thực hiện ở **bước phân hoạch**, và sau khi hai phần con được sắp, việc ghép thứ tự chủ yếu là sự sắp đặt đã có.
+Quicksort does not need a **merge of two sorted arrays** like merge sort: positioning elements relative to the pivot happens during **partitioning**, and once both subarrays are sorted, the overall order is already in place.
 
-### 11.2. Chi phí tạo dữ liệu con
+### 11.2. Cost of Constructing Sub-Inputs
 
-Hai cách chia cùng số phần tử nhưng có chi phí khác nhau:
+Two ways to split the same elements can incur different costs:
 
 ~~~python
-# Cách dễ hiểu nhưng tạo danh sách mới
+# Easy to read, but allocates new lists
 left = values[:mid]
 right = values[mid:]
 
-# Cách chỉ truyền biên, không sao chép phần tử
+# Passes index bounds only, without copying elements
 def solve_range(values, lo, hi):
-    # Xử lý trên khoảng [lo, hi) của cùng một mảng
+    # Operates on [lo, hi) of the same array
     ...
 ~~~
 
-Lát cắt của `list` trong Python tạo bản sao vùng dữ liệu được chọn, tốn thời gian và bộ nhớ theo độ dài phần cắt. Truyền hai chỉ số thường chỉ tốn một lượng thông tin nhỏ, nhưng khiến thuật toán phải cẩn thận với **quy ước khoảng** và việc sửa dữ liệu dùng chung.
+Python `list` slicing copies the sliced region, spending time and memory proportional to slice length. Passing two indices transfers only small metadata, though it requires care with **interval conventions** and shared data mutation.
 
-Đánh đổi giữa hai cách tùy mục tiêu: **dễ đọc, ít lỗi chỉ số, giảm cấp phát hay cho phép xử lý song song**.
+The trade-off depends on your goals: **readability, fewer index bugs, lower allocation, or enabling parallel execution**.
 
-### 11.3. Kết hợp có thể là nút thắt
+### 11.3. Combining Can Be the Bottleneck
 
-Trong merge sort, mỗi lần trộn phải đọc hầu hết các phần tử của hai nửa, nên chi phí kết hợp là \(\Theta(n)\). Với bài toán tìm giá trị lớn nhất, kết hợp chỉ là một phép lấy `max`, tốn \(\Theta(1)\) sau khi có hai đáp án con.
+In merge sort, every merge reads almost all elements of both halves, so combine cost is \(\Theta(n)\). In finding the maximum element, combining is just one `max` call, taking \(\Theta(1)\) once both sub-answers return.
 
-Nếu lời giải con không mang đủ thông tin, kết hợp có thể buộc **quét lại dữ liệu** hoặc thực hiện thêm các phép tính đắt tiền. Đôi khi thiết kế trạng thái trả về phong phú hơn lại giảm công việc:
+If sub-solutions carry insufficient information, combining may force **rescanning data** or expensive recomputation. Sometimes returning a richer summary reduces work:
 
-- Tính tổng đoạn con lớn nhất có thể trả đồng thời **tổng toàn đoạn, tiền tố tốt nhất, hậu tố tốt nhất, đoạn con tốt nhất** để kết hợp từ hai nửa bằng công thức hằng số.
-- Một cây tìm kiếm có thể lưu **kích thước cây con** để nhanh chóng trả lời truy vấn thứ tự, với trách nhiệm cập nhật metadata khi cây thay đổi.
+- Maximum subarray can simultaneously return **(total sum, best prefix, best suffix, best subarray)** so two halves combine in constant time.
+- A search tree can store **subtree sizes** to answer order-statistic queries fast, at the cost of updating metadata on tree edits.
 
-Điểm chung là chọn **thông tin tóm tắt đủ để kết hợp**, thay vì lưu mọi chi tiết hoặc thiếu thông tin cần thiết.
+The common principle is choosing **sufficient summary information to combine**, rather than keeping every detail or omitting vital pieces.
 
-## 12. Đệ quy, chia để trị và quy hoạch động: phân biệt đúng
+## 12. Distinguishing Recursion, Divide and Conquer, and Dynamic Programming
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa.
+These three concepts are related but not synonymous.
 
-### 12.1. Đệ quy là cách diễn đạt một quy tắc
+### 12.1. Recursion Is a Way to Express a Rule
 
-Một hàm đệ quy có thể gọi lại chính nó:
+A recursive function calls itself:
 
 ~~~python
 def factorial(n):
@@ -779,80 +779,80 @@ def factorial(n):
     return n * factorial(n - 1)
 ~~~
 
-Đây là công thức giảm từ \(n\) xuống \(n-1\), không phải ví dụ điển hình của việc chia bài toán thành **nhiều phần độc lập**. Đệ quy là cơ chế tổ chức lời giải; chia để trị là chiến lược thiết kế có thể dùng đệ quy hoặc thực hiện theo cách lặp/từ dưới lên.
+This reduces \(n\) to \(n-1\); it is not a canonical example of splitting into **multiple independent parts**. Recursion is an implementation mechanism; divide and conquer is a design strategy that can be written recursively or iteratively / bottom-up.
 
-### 12.2. Chia để trị thường hướng tới những phần tương đối độc lập
+### 12.2. Divide and Conquer Usually Targets Disjoint Parts
 
-Ở merge sort, hai nửa không chứa cùng một phần tử. Ta giải chúng riêng rồi trộn. Những lời gọi con này không yêu cầu tính lại cùng một trạng thái bài toán theo cách phổ biến trong Fibonacci ngây thơ.
+In merge sort, the two halves share no elements. We solve them separately and merge. Those subcalls do not repeatedly solve the exact same state the way naive Fibonacci does.
 
-### 12.3. Quy hoạch động giúp xử lý bài toán con trùng lặp
+### 12.3. Dynamic Programming Handles Overlapping Subproblems
 
-Hãy xem Fibonacci:
+Consider Fibonacci:
 
 \[
 F(n)=F(n-1)+F(n-2).
 \]
 
-Nếu gọi đệ quy trực tiếp, `F(n-2)` có thể xuất hiện ở nhiều nhánh. Cây lời gọi có **các bài toán con trùng nhau**, nên nhiều kết quả bị tính lại:
+Called recursively directly, `F(n-2)` appears across multiple branches. The call tree has **overlapping subproblems**, recomputing the same values repeatedly:
 
 ~~~text
 F(5)
 ├── F(4)
 │   ├── F(3)
 │   └── F(2)
-└── F(3)   <- F(3) bị tính lần nữa
+└── F(3)   <- F(3) is computed again
 ~~~
 
-**Memoization** lưu kết quả `F(k)` đã tính để lần gặp sau tra lại. Tính mỗi trạng thái khác nhau một lần có thể giảm số bài toán con tính thực tế từ cấp số mũ về \(O(n)\) trong mô hình phép cộng chi phí hằng số. Với \(n\) rất lớn, chi phí phép toán trên số nguyên nhiều chữ số cũng cần được tính nếu phân tích chính xác ở mức bit.
+**Memoization** caches computed `F(k)` values for lookup. Computing each distinct state once cuts actual subproblem evaluations from exponential down to \(O(n)\) under constant-cost addition. For very large \(n\), multi-digit integer addition cost must also be counted under bit-level analysis.
 
-| Khái niệm | Câu hỏi trung tâm |
+| Concept | Core Question |
 | --- | --- |
-| **Đệ quy** | Lời giải được định nghĩa dựa trên lời gọi nhỏ hơn thế nào? |
-| **Chia để trị** | Chia thành những bài toán con nào và ghép đáp án ra sao? |
-| **Quy hoạch động** | Những trạng thái con nào bị lặp, và làm sao lưu/tái sử dụng kết quả? |
+| **Recursion** | How is the solution defined in terms of smaller calls? |
+| **Divide and conquer** | Into which subproblems do we split, and how do we combine answers? |
+| **Dynamic programming** | Which subproblem states repeat, and how do we store/reuse results? |
 
-Không nên mặc định **mọi đệ quy nhiều nhánh** đều là chia để trị hiệu quả. Phải xem phần con có độc lập hay trùng lặp và tổng số công việc là bao nhiêu.
+Never assume **every multi-branch recursion** is efficient divide and conquer. Check whether subproblems are disjoint or overlapping and compute the total work.
 
-## 13. Chia để trị trong hệ thống dữ liệu thực tế
+## 13. Divide and Conquer in Real-World Data Systems
 
-Chiến lược chia nhỏ và kết hợp rất hữu ích ngoài các ví dụ mảng trong RAM, nhưng **môi trường thực thi thay đổi chi phí**.
+Splitting and combining work well beyond in-RAM arrays, though the **execution environment changes the costs**.
 
-### 13.1. Sắp xếp ngoài bộ nhớ (external merge sort)
+### 13.1. External Merge Sort
 
-Khi dữ liệu quá lớn để chứa trong RAM:
+When data exceeds RAM:
 
-1. Đọc từng khối dữ liệu đủ nhỏ để xử lý trong bộ nhớ.
-2. Sắp xếp các khối thành những **run** đã sắp thứ tự và ghi xuống thiết bị lưu trữ.
-3. Trộn nhiều run đã sắp thành những run lớn hơn, có thể qua nhiều lượt.
-4. Thu được một chuỗi cuối cùng đã sắp xếp.
+1. Read chunks small enough to sort in memory.
+2. Sort each chunk into sorted **runs** and write them to storage.
+3. Merge sorted runs into larger runs, possibly across multiple passes.
+4. Obtain a final sorted sequence.
 
-Đây vẫn là tinh thần **chia – giải – kết hợp**, nhưng chi phí chủ yếu có thể nằm ở **đọc/ghi đĩa**, số lượt truyền dữ liệu và bộ đệm, không chỉ số phép so sánh. Trộn nhiều đường (*multiway merge*) thường dùng hàng đợi ưu tiên để chọn phần tử đầu nhỏ nhất trong các run.
+This follows the **divide – conquer – combine** spirit, yet dominant costs lie in **disk reads/writes**, pass count, and buffer sizing rather than CPU comparisons alone. Multiway merging typically uses a priority queue to pick the smallest front element across runs.
 
-### 13.2. Thống kê phân tán: kết hợp kết quả không được sai ngữ nghĩa
+### 13.2. Distributed Statistics: Never Combine Semantics Wrongly
 
-Giả sử các máy cùng xử lý những phân đoạn dữ liệu **không chồng lặp**, mỗi máy tính tổng điểm và số lượng bản ghi của mình:
+Suppose machines process **disjoint** data shards, each computing its sum and record count:
 
 ~~~text
-Máy A: 10 bản ghi, tổng = 50, trung bình = 5
-Máy B: 100 bản ghi, tổng = 900, trung bình = 9
+Machine A: 10 records, sum = 50, mean = 5
+Machine B: 100 records, sum = 900, mean = 9
 ~~~
 
-Nếu chỉ lấy **trung bình của hai trung bình**:
+If you merely take the **average of the two means**:
 
 \[
 \frac{5+9}{2}=7,
 \]
 
-ta có kết quả **sai** cho toàn bộ 110 bản ghi, vì hai phân đoạn có kích thước khác nhau.
+you get the **wrong** result for the 110 records, because the two shards have different sizes.
 
-Để kết hợp đúng, mỗi lời giải con nên trả **cặp (tổng, số lượng)**:
+To combine accurately, each sub-solution should return **(sum, count)**:
 
 \[
 (S_1,N_1)\oplus(S_2,N_2)
 =(S_1+S_2,N_1+N_2).
 \]
 
-Sau khi ghép:
+After merging:
 
 \[
 \overline x=\frac{S_1+S_2}{N_1+N_2}
@@ -873,60 +873,60 @@ assert (total, count) == (950, 110)
 assert abs(total / count - 950 / 110) < 1e-12
 ~~~
 
-Nếu các phân đoạn độc lập, bao phủ đúng dữ liệu và không có bản ghi trùng, phép kết hợp cặp tổng/đếm có tính **kết hợp** (*associative*) về mặt số học lý tưởng:
+When shards are disjoint, cover the data completely, and contain no duplicates, combining `(sum, count)` pairs is **associative** in ideal arithmetic:
 
 \[
 (a\oplus b)\oplus c=a\oplus(b\oplus c).
 \]
 
-Nhờ vậy, có thể ghép các phần theo nhiều dạng cây khác nhau. Tuy nhiên, số dấu phẩy động hữu hạn có sai số làm tròn, nên thứ tự cộng khác nhau **có thể** làm kết quả cuối lệch chút ít. Với yêu cầu độ chính xác cao, cần mô tả mô hình số học hoặc kỹ thuật tổng ổn định phù hợp.
+This allows combining partials in any tree shape. However, finite floating-point numbers suffer rounding error, so summation order **can** cause minor final differences. When high precision is required, specify the numeric model or use compensated summation.
 
-**Thông điệp quan trọng:** trước khi chia công việc lên nhiều máy, phải xác định **đủ dữ liệu tóm tắt để kết hợp đúng**.
+**Key takeaway:** before distributing work across machines, define **sufficient summary state to combine accurately**.
 
-### 13.3. Chia dữ liệu có thể gây chi phí mạng
+### 13.3. Splitting Data Incurs Network Cost
 
-Trong một hệ thống phân tán, chia nhỏ có thể làm tăng:
+In a distributed system, splitting can increase:
 
-- Chi phí **truyền các phần dữ liệu** đến các máy.
-- Chi phí **đồng bộ** và chờ nhánh chậm nhất.
-- Chi phí **tái thử** khi một nhánh thất bại.
-- Chi phí **gộp kết quả**, nhất là khi cần chuyển nhiều dữ liệu qua mạng.
-- Rủi ro kết quả trùng/lạc nếu hệ thống xử lý sự kiện theo cơ chế giao ít nhất một lần.
+- Cost of **shipping data partitions** to workers.
+- Cost of **synchronization** and waiting for the slowest straggler.
+- Cost of **retries** when a branch fails.
+- Cost of **merging results**, especially if large payloads cross the network.
+- Risk of duplicate/missing results under at-least-once event delivery.
 
-Vì vậy, một thuật toán có thời gian CPU tốt trên một máy chưa chắc có độ trễ đầu cuối tốt khi phân tán. Cần xem **băng thông, độ trễ mạng, dung lượng bộ nhớ, nhất quán dữ liệu và kích thước các phần**.
+Hence an algorithm with great single-machine CPU time may not deliver low end-to-end distributed latency. Account for **bandwidth, network latency, memory capacity, data consistency, and partition sizes**.
 
-### 13.4. Cơ sở dữ liệu và xử lý truy vấn
+### 13.4. Databases and Query Processing
 
-Hệ quản trị cơ sở dữ liệu có thể chia công việc thành quét từng phân vùng, tính tổng hợp từng phần, rồi gộp kết quả. Nhưng điều này phải dựa vào **tính chất của phép toán**:
+A database engine can split work by scanning partitions, computing partial aggregates, and merging them. That relies on **operator properties**:
 
-- Tổng, đếm: có thể ghép bằng cộng nếu phân hoạch không chồng lặp.
-- Trung bình: cần lưu **tổng và số lượng**, không chỉ trung bình từng phân đoạn.
-- Tìm giá trị lớn nhất: ghép bằng phép `max`.
-- Loại bỏ trùng: có thể cần tập khóa hoặc cơ chế tương đương; không thể chỉ cộng các số đếm từng phần nếu các phần có phần tử trùng.
+- Sum, count: combinable via addition if partitions are disjoint.
+- Average: requires keeping **sum and count**, not just per-partition averages.
+- Maximum: combinable via `max`.
+- Distinct / deduplication: may need key sets or equivalent structures; you cannot simply add per-partition distinct counts if values overlap across partitions.
 
-Một biểu thức SQL có thể chỉ nêu **kết quả cần lấy**; bộ tối ưu truy vấn quyết định cách chia, dùng chỉ mục và kết hợp. Thuật toán ở tầng lưu trữ cần được đánh giá bằng cả chi phí I/O và tài nguyên hệ thống.
+An SQL expression may specify only the **desired output**; the query optimizer decides partitioning, index usage, and combination. Storage-layer algorithms must be evaluated on both I/O and system resources.
 
-## 14. Chia để trị và xử lý song song
+## 14. Divide and Conquer and Parallel Execution
 
-Hai lời gọi con độc lập có thể **tiến hành đồng thời** trên nhiều luồng hoặc nhiều máy. Nhưng việc có hai nhánh không bảo đảm chương trình sẽ tự động chạy nhanh hơn.
+Two independent subcalls can **run concurrently** on multiple threads or machines. Yet having two branches does not automatically guarantee speedup.
 
-Ta cần phân biệt:
+Distinguish:
 
-- **Work \(W\):** tổng lượng công việc nếu cộng tất cả các thao tác.
-- **Span \(S\)** (hay *critical-path length*): độ dài đường phụ thuộc dài nhất, tức phần việc không thể rút ngắn chỉ bằng cho các nhánh độc lập chạy đồng thời.
-- **Số bộ xử lý \(p\):** tài nguyên có thể chạy các phần độc lập.
+- **Work \(W\):** total operations if all work is summed sequentially.
+- **Span \(S\)** (or *critical-path length*): length of the longest dependency chain—work that cannot be shortened simply by running independent branches concurrently.
+- **Processor count \(p\):** resources available to run independent tasks.
 
-Trong mô hình song song lý tưởng:
+In an ideal parallel model:
 
 \[
 T_p\ge\max(W/p,S).
 \]
 
-Đây là **cận dưới**; không phải cam kết đạt đúng thời gian ấy. Chi phí tạo tác vụ, cấp phát, truyền dữ liệu và đồng bộ có thể làm thời gian thực lớn hơn nhiều.
+This is a **lower bound**, not a guaranteed runtime. Task creation, allocation, data transfer, and synchronization overhead can make actual runtime much higher.
 
-### 14.1. Ví dụ cộng tổng theo cây
+### 14.1. Tree-Based Parallel Sum Example
 
-Chia dãy thành hai nửa, tính tổng hai nửa song song, cuối cùng cộng hai kết quả:
+Split a sequence in half, sum both halves in parallel, then add the two results:
 
 ~~~text
 sum([a,b,c,d,e,f,g,h])
@@ -936,151 +936,151 @@ sum([a,b,c,d])       sum([e,f,g,h])
 sum(a,b)  sum(c,d)     sum(e,f) sum(g,h)
 ~~~
 
-Nếu có đủ bộ xử lý, mỗi bước cộng tốn thời gian hằng số và việc phân hoạch không tạo chi phí đáng kể, **tổng công việc** là \(\Theta(n)\) còn **span** của cây cộng cân đối là \(\Theta(\log n)\). Nhưng khi chạy trên một máy với đầu vào nhỏ, overhead tạo tác vụ có thể khiến cách cộng tuần tự nhanh hơn.
+With enough processors, constant-time addition, and negligible partitioning overhead, **total work** is \(\Theta(n)\) while the **span** of the balanced sum tree is \(\Theta(\log n)\). Yet on one machine with small input, task-spawning overhead can make sequential summation faster.
 
-### 14.2. Parallel merge sort có nút thắt kết hợp
+### 14.2. Parallel Merge Sort Has a Combine Bottleneck
 
-Trong bản merge sort đơn giản, hai nhánh sắp xếp có thể song song, nhưng phép trộn cuối **theo phiên bản tuần tự** tốn \(\Theta(n)\). Do đó, đường găng vẫn có một bước tuyến tính ở mức gốc. Nếu muốn cải thiện hơn nữa, cần **thuật toán trộn song song** hoặc thay thiết kế, chứ không chỉ chạy hai lời gọi con bằng hai luồng.
+In basic merge sort, the two sorting branches can run in parallel, yet the final **sequential merge** takes \(\Theta(n)\). Thus, the critical path still has a linear step at the root. Improving span further requires a **parallel merge algorithm** or a different design, not just spawning threads for the two subcalls.
 
-**Quy tắc thiết kế:** xác định rõ phần nào độc lập, phần nào phải chờ và phần kết hợp có thể song song được hay không.
+**Design rule:** clearly identify what is independent, what must wait, and whether the combine step itself can be parallelized.
 
-## 15. Những lỗi thường gặp khi thiết kế chia để trị
+## 15. Common Pitfalls in Divide-and-Conquer Design
 
-| Lỗi | Biểu hiện | Hệ quả | Cách sửa |
+| Mistake | Symptom | Consequence | Fix |
 | --- | --- | --- | --- |
-| **Chia nhưng không giảm quy mô** | Gọi lại trên đúng khoảng \([lo,hi)\) cũ | Có thể không dừng | Chứng minh độ đo kích thước giảm ở mọi nhánh. |
-| **Thiếu trường hợp cơ sở** | Chia mãi mảng rỗng hoặc một phần tử | Tràn stack / vòng gọi vô hạn | Định nghĩa rõ dữ liệu nhỏ nhất và kết quả trực tiếp. |
-| **Kết hợp thiếu trường hợp** | Chỉ xét đoạn tốt nhất ở hai nửa | Bỏ sót đoạn tối ưu cắt ranh giới | Phân loại mọi dạng đáp án trước khi chọn hàm kết hợp. |
-| **Trộn sai quy tắc** | Chọn phần tử lớn hơn trước khi tạo dãy tăng | Kết quả không sắp xếp | Chứng minh bất biến trộn và thử các dữ liệu trùng/biên. |
-| **Chia quá lệch** | Một nhánh dài \(n-1\), một nhánh dài 1 | Cây sâu và thời gian có thể thành \(\Theta(n^2)\) | Chọn chiến lược phân hoạch phù hợp và phân tích trường hợp xấu. |
-| **Nhầm độ sâu với tổng công việc** | Cây sâu \(\log n\) nên kết luận luôn \(O(\log n)\) | Bỏ qua mọi nhánh khác | Cộng công việc của từng cấp hoặc giải truy hồi. |
-| **Bỏ qua sao chép** | Tạo lát cắt mỗi lời gọi nhưng tính chi phí chia bằng 0 | Ước lượng sai thời gian/bộ nhớ | Tính chi phí phân hoạch, cấp phát, trộn và stack. |
-| **Giải lặp cùng trạng thái** | Fibonacci đệ quy ngây thơ | Cây lời gọi bùng nổ | Xem xét memoization hoặc quy hoạch động. |
-| **Gộp kết quả sai ngữ nghĩa** | Trung bình các trung bình của hai nhóm khác cỡ | Kết quả thống kê sai | Trả thông tin tóm tắt đủ, ví dụ tổng và số lượng. |
-| **Không xác định xử lý hòa** | Hai đoạn tổng lớn nhất bằng nhau | Các bản triển khai trả kết quả khác nhau | Quy định luật chọn khi nhiều đáp án hợp lệ. |
-| **Cho rằng song song luôn nhanh** | Chia thành hàng nghìn tác vụ nhỏ | Tăng overhead và chi phí đồng bộ | Đặt ngưỡng xử lý tuần tự, đo thực nghiệm. |
-| **Quên tính nhất quán dữ liệu** | Các nhánh cùng sửa dữ liệu chung | Race condition và kết quả không xác định | Dùng phân vùng độc lập, kết hợp có kiểm soát, cơ chế đồng bộ khi cần. |
+| **Splitting without shrinking size** | Recursing on the exact same \([lo,hi)\) | May never terminate | Prove size metric decreases on every branch. |
+| **Missing base case** | Splitting empty or 1-element arrays forever | Stack overflow / infinite recursion | Define smallest inputs and direct answers clearly. |
+| **Combine omits cases** | Checking only best subarray in left and right halves | Misses optimal boundary-crossing subarray | Partition all solution types before writing combine. |
+| **Wrong merge rule** | Picking larger element first when building ascending output | Unsorted result | Prove merge invariant and test duplicates/boundaries. |
+| **Overly skewed splits** | One branch size \(n-1\), other size 1 | Deep tree and \(\Theta(n^2)\) time | Choose a balanced partitioning strategy and analyze worst case. |
+| **Confusing depth with total work** | Tree depth \(\log n\) claimed as \(O(\log n)\) runtime | Ignores work across all branches | Sum work per level or solve the recurrence. |
+| **Ignoring slice copy costs** | Slicing every call while counting divide cost as 0 | Underestimates time/memory | Count partitioning, allocation, merging, and stack costs. |
+| **Recomputing identical states** | Naive recursive Fibonacci | Exponential call-tree blowup | Consider memoization or dynamic programming. |
+| **Semantically invalid combining** | Averaging averages of unequal-sized shards | Wrong statistics | Return sufficient summaries, e.g. `(sum, count)`. |
+| **Unspecified tie-breaking** | Two equal maximum subarrays exist | Different implementations return different slices | Specify selection rules when multiple answers are valid. |
+| **Assuming parallelism is always faster** | Spawning thousands of tiny tasks | High scheduling/sync overhead | Set a sequential threshold and benchmark empirically. |
+| **Ignoring data consistency** | Branches mutate shared state concurrently | Race conditions and non-determinism | Use disjoint partitions, controlled combining, and synchronization when needed. |
 
-### 15.1. Một ví dụ lỗi phân hoạch
+### 15.1. Example of a Partitioning Bug
 
-Trong bài toán đệ quy dùng khoảng nửa mở \([lo,hi)\), nếu `mid=lo+(hi-lo)//2` và \(hi-lo=1\), việc gọi lại trên \([lo,mid)\) và \([mid,hi)\) sẽ tạo một nửa rỗng, một nửa **dài 1 như ban đầu**. Nếu không xử lý cơ sở \(n\le1\), một nhánh không nhỏ đi.
+In a recursive algorithm on half-open intervals \([lo,hi)\), if `mid=lo+(hi-lo)//2` and \(hi-lo=1\), recursing on \([lo,mid)\) and \([mid,hi)\) yields one empty half and one half of **length 1—identical to the input**. Without a base case for \(n\le1\), one branch never shrinks.
 
-**Cách sửa:** đặt cơ sở trước khi chia và chứng minh rằng mọi lời gọi đệ quy ở nhánh còn lại có kích thước **nghiêm ngặt nhỏ hơn**.
+**Fix:** place the base case before splitting and prove every recursive call receives a **strictly smaller** size.
 
-### 15.2. Khi nào nên dừng chia sớm?
+### 15.2. When to Stop Dividing Early?
 
-Trong thư viện sắp xếp thực tế, có thể chuyển sang phương pháp đơn giản cho đoạn rất nhỏ, chẳng hạn insertion sort, vì chi phí gọi đệ quy và tạo cấu trúc phụ trở nên tương đối lớn ở kích thước nhỏ.
+Production sorting libraries often switch to a simpler method on tiny segments, such as insertion sort, because recursion overhead and auxiliary allocations outweigh benefits at small sizes.
 
-Ngưỡng chuyển phương pháp là **lựa chọn thiết kế dựa trên đo đạc**, không phải một số cố định đúng cho mọi ngôn ngữ, CPU, kiểu dữ liệu và môi trường.
+The switching threshold is a **measurement-driven design choice**, not a universal constant across all languages, CPUs, data types, and environments.
 
-## 16. Quy trình thiết kế một lời giải chia để trị
+## 16. Checklist for Designing a Divide-and-Conquer Solution
 
-Khi gặp bài toán mới, có thể áp dụng checklist theo thứ tự:
+When facing a new problem, follow these steps in order:
 
-**Bước 1 — Đặc tả.** Xác định đầu vào, đầu ra, tiền điều kiện, trường hợp không có lời giải và quy tắc chọn khi có nhiều đáp án.
+**Step 1 — Specification.** Define inputs, outputs, preconditions, no-solution cases, and tie-breaking rules.
 
-**Bước 2 — Chọn cách chia.** Mỗi phần có cùng kiểu bài toán không? Các phần cân đối không? Có chồng lặp hoặc dùng chung dữ liệu không?
+**Step 2 — Splitting strategy.** Does each piece have the same problem type? Are pieces balanced? Is there overlap or shared data?
 
-**Bước 3 — Chọn trường hợp cơ sở.** Đoạn rỗng, một phần tử hoặc kích thước ngưỡng sẽ được xử lý trực tiếp như thế nào?
+**Step 3 — Base cases.** How are empty, single-element, or threshold-sized inputs handled directly?
 
-**Bước 4 — Thiết kế kết quả con.** Chỉ trả một giá trị có đủ để ghép đáp án không? Có cần trả thêm thông tin như ranh giới, tổng, tiền tố, hậu tố hoặc số lượng?
+**Step 4 — Subproblem return shape.** Is a single value enough to combine? Do we also need boundaries, total sum, prefix, suffix, or count?
 
-**Bước 5 — Chứng minh kết hợp.** Phân loại **mọi** kiểu lời giải của bài toán cha, rồi cho thấy hàm kết hợp xét đủ các khả năng.
+**Step 5 — Prove the combine step.** Classify **every** possible solution form for the parent problem, then show the combine function covers all of them.
 
-**Bước 6 — Chứng minh tính dừng.** Xác định độ đo không âm giảm ở mỗi nhánh, ví dụ độ dài đoạn \(n\), số nút cây con hoặc kích thước miền tìm kiếm.
+**Step 6 — Prove termination.** Identify a non-negative metric that strictly decreases on every branch, such as segment length \(n\), subtree node count, or search space size.
 
-**Bước 7 — Xây truy hồi.** Ghi số bài toán con, kích thước mỗi bài toán con và chi phí ngoài lời gọi con. Phân biệt phần công việc trùng lặp với phần dùng cache.
+**Step 7 — Build the recurrence.** Write subproblem count, subproblem sizes, and non-recursive work. Distinguish disjoint work from memoized state reuse.
 
-**Bước 8 — Phân tích bộ nhớ và hệ thống.** Tính cả ngăn xếp, bản sao dữ liệu, bộ đệm trộn, I/O, truyền mạng và đồng bộ khi phù hợp.
+**Step 8 — Analyze memory and system costs.** Include stack frames, slices/copies, merge buffers, I/O, network transfer, and synchronization where relevant.
 
-**Bước 9 — Kiểm thử và so sánh.** Kiểm tra đầu vào nhỏ, rỗng, trùng, biên, lệch, tất cả âm hoặc các trường hợp đặc thù; đối chiếu với một lời giải tham chiếu đơn giản.
+**Step 9 — Test and compare.** Test small, empty, duplicate, boundary, skewed, all-negative, and edge inputs; cross-check against a simple reference solution.
 
-**Bước 10 — Đo thực tế.** Sau khi bảo đảm tính đúng, so sánh hiệu năng trên dữ liệu và môi trường đại diện. Không mặc định chia để trị tốt hơn mọi phương án khác.
+**Step 10 — Benchmark in context.** After verifying correctness, compare performance on representative data and environments. Never assume divide and conquer beats every alternative.
 
-## 17. Bài tập thực hành có đáp án phân tích
+## 17. Practice Exercises with Analytical Solutions
 
-### Bài 1 — Chỉ ra ba bước trong merge sort
+### Exercise 1 — Identify the Three Steps in Merge Sort
 
-**Đề:** Với dãy `[9, 1, 7, 2]`, hãy mô tả chia, trị, kết hợp.
+**Prompt:** For `[9, 1, 7, 2]`, describe divide, conquer, and combine.
 
-**Gợi ý giải:** chia thành `[9,1]` và `[7,2]`; tiếp tục đến từng phần tử; trộn thành `[1,9]` và `[2,7]`; cuối cùng trộn thành `[1,2,7,9]`. Chỉ sắp hai nửa mà **không trộn** thì dãy gốc chưa có thứ tự.
+**Solution guide:** divide into `[9,1]` and `[7,2]`; continue down to single elements; merge into `[1,9]` and `[2,7]`; finally merge into `[1,2,7,9]`. Sorting both halves **without merging** leaves the full list unsorted.
 
-### Bài 2 — Vì sao trộn cần hai con trỏ?
+### Exercise 2 — Why Does Merging Need Two Pointers?
 
-**Đề:** Hai dãy `[1,4,8]` và `[2,4,9]` đã sắp. Hãy cho kết quả và giải thích cách giữ ổn định.
+**Prompt:** Two sorted lists `[1,4,8]` and `[2,4,9]` are given. Give the merged result and explain how stability is maintained.
 
-**Gợi ý giải:** kết quả `[1,2,4,4,8,9]`. Duy trì con trỏ ở phần tử nhỏ nhất chưa dùng của mỗi dãy, chọn phần tử nhỏ hơn. Khi khóa bằng nhau, lấy phần tử từ dãy **trái trước** để giữ thứ tự tương đối của các phần tử có cùng khóa.
+**Solution guide:** result `[1,2,4,4,8,9]`. Keep a pointer at the smallest unused element of each list, picking the smaller element. On equal keys, take from the **left list first** to preserve relative order of equal-key items.
 
-### Bài 3 — Cây truy hồi
+### Exercise 3 — Recursion Tree
 
-**Đề:** Cho \(T(n)=2T(n/2)+\Theta(1)\), \(T(1)=\Theta(1)\), với \(n\) là lũy thừa của 2. Chi phí là bao nhiêu?
+**Prompt:** Given \(T(n)=2T(n/2)+\Theta(1)\), \(T(1)=\Theta(1)\), with \(n\) a power of 2. What is the cost?
 
-**Gợi ý giải:** có khoảng \(n\) lá, mỗi nút trả chi phí hằng số, tổng số nút là \(2n-1\). Vậy \(T(n)=\Theta(n)\), **không phải** \(\Theta(\log n)\) dù độ sâu cây là \(\log_2 n\).
+**Solution guide:** there are about \(n\) leaves, each node pays constant cost, and total nodes equal \(2n-1\). Hence \(T(n)=\Theta(n)\), **not** \(\Theta(\log n)\) despite the tree depth being \(\log_2 n\).
 
-### Bài 4 — Một nhánh hay hai nhánh
+### Exercise 4 — One Branch vs. Two Branches
 
-**Đề:** So sánh \(T_1(n)=T_1(n/2)+\Theta(1)\) và \(T_2(n)=2T_2(n/2)+\Theta(1)\).
+**Prompt:** Compare \(T_1(n)=T_1(n/2)+\Theta(1)\) and \(T_2(n)=2T_2(n/2)+\Theta(1)\).
 
-**Gợi ý giải:** \(T_1(n)=\Theta(\log n)\) vì chỉ theo **một nhánh**; \(T_2(n)=\Theta(n)\) vì phải giải **hai nhánh**, nên tổng số nút trong cây tăng theo \(n\). Số nhánh được giải quyết làm thay đổi thời gian ngay cả khi kích thước từng nhánh đều giảm một nửa.
+**Solution guide:** \(T_1(n)=\Theta(\log n)\) because it follows only **one branch**; \(T_2(n)=\Theta(n)\) because it solves **two branches**, making the total tree node count grow as \(n\). The number of branches solved changes runtime even when subproblem size halves in both.
 
-### Bài 5 — Đoạn tốt nhất băng qua ranh giới
+### Exercise 5 — Optimal Subarray Crossing the Boundary
 
-**Đề:** Với `[4,-1,2,-3]`, chia ở giữa thành `[4,-1]` và `[2,-3]`. Có thể chỉ lấy đáp án tốt nhất của mỗi nửa không?
+**Prompt:** For `[4,-1,2,-3]`, split in the middle into `[4,-1]` and `[2,-3]`. Can we simply take the better answer from each half?
 
-**Gợi ý giải:** không. Đoạn tốt nhất của nửa trái là `[4]` có tổng 4; nửa phải là `[2]` có tổng 2. Nhưng đoạn `[4,-1,2]` **băng qua ranh giới** có tổng 5, lớn hơn cả hai. Cần tính hậu tố trái tốt nhất và tiền tố phải tốt nhất.
+**Solution guide:** no. The left half's best subarray is `[4]` with sum 4; the right half's is `[2]` with sum 2. Yet `[4,-1,2]` **crosses the boundary** with sum 5, beating both. We must compute the best left suffix and best right prefix.
 
-### Bài 6 — Tính độ phức tạp của Karatsuba
+### Exercise 6 — Compute Karatsuba's Complexity
 
-**Đề:** Giải truy hồi \(T(n)=3T(n/2)+\Theta(n)\) và so sánh với \(\Theta(n^2)\).
+**Prompt:** Solve \(T(n)=3T(n/2)+\Theta(n)\) and compare with \(\Theta(n^2)\).
 
-**Gợi ý giải:** \(a=3,b=2,c=\log_2 3\approx1{,}585\). Vì \(f(n)=\Theta(n)\) nhỏ hơn \(n^c\) một bậc đa thức, \(T(n)=\Theta(n^c)\), tăng chậm hơn \(n^2\) về tiệm cận. Điều đó không khẳng định nhanh hơn trên mọi đầu vào nhỏ.
+**Solution guide:** \(a=3,b=2,c=\log_2 3\approx1{,}585\). Because \(f(n)=\Theta(n)\) is polynomially smaller than \(n^c\), \(T(n)=\Theta(n^c)\), growing asymptotically slower than \(n^2\). This does not guarantee it is faster on every small input.
 
-### Bài 7 — Tính trung bình của hai nhóm
+### Exercise 7 — Combining Means of Two Groups
 
-**Đề:** Nhóm A có 2 giá trị trung bình bằng 10; nhóm B có 8 giá trị trung bình bằng 5. Trung bình toàn bộ là bao nhiêu? Vì sao không được tính \((10+5)/2\)?
+**Prompt:** Group A has 2 values averaging 10; group B has 8 values averaging 5. What is the overall mean? Why can't we compute \((10+5)/2\)?
 
-**Gợi ý giải:** tổng A là 20, tổng B là 40, tổng cộng 60 trên 10 giá trị, nên trung bình bằng **6**. Trung bình của hai trung bình là 7,5, **sai** vì hai nhóm có số phần tử khác nhau. Cần ghép **(tổng, số lượng)** rồi chia ở cuối.
+**Solution guide:** A's sum is 20, B's sum is 40, total sum 60 across 10 values, so the overall mean is **6**. Averaging the two means gives 7.5, **wrong** because group sizes differ. Combine **(sum, count)** pairs and divide at the end.
 
-### Bài 8 — Chia lệch
+### Exercise 8 — Skewed Splits
 
-**Đề:** Một thuật toán chia \(n\) phần tử thành 1 phần tử và \(n-1\) phần tử, mỗi bước tốn thêm \(\Theta(n)\). Ước lượng thời gian.
+**Prompt:** An algorithm splits \(n\) elements into 1 element and \(n-1\) elements, spending \(\Theta(n)\) extra work per step. Estimate the runtime.
 
-**Gợi ý giải:** \(T(n)=T(n-1)+\Theta(n)\); cộng \(n+(n-1)+\cdots+1\) được \(\Theta(n^2)\). Chia nhỏ **không bảo đảm** tối ưu nếu cây gọi quá lệch.
+**Solution guide:** \(T(n)=T(n-1)+\Theta(n)\); summing \(n+(n-1)+\cdots+1\) yields \(\Theta(n^2)\). Splitting **does not guarantee** speed if the call tree is badly skewed.
 
-### Bài 9 — Chọn thiết kế cho dữ liệu lớn
+### Exercise 9 — Choosing a Design for Large Data
 
-**Đề:** Một tập tệp 100 GB phải được sắp xếp nhưng bộ nhớ RAM chỉ đủ để đọc từng phần nhỏ. Có nên nạp toàn bộ vào RAM để chạy merge sort trong bộ nhớ không?
+**Prompt:** A 100 GB dataset must be sorted, but RAM only holds a small fraction at a time. Should we load everything into RAM to run in-memory merge sort?
 
-**Gợi ý giải:** không phù hợp với giới hạn bộ nhớ. Có thể tạo các run đã sắp xếp trên đĩa rồi thực hiện **external merge sort**. Khi phân tích cần quan tâm đến số lần đọc/ghi và kích thước buffer, không chỉ phép so sánh.
+**Solution guide:** unsuitable for the memory constraint. Instead create sorted runs on disk and perform **external merge sort**. Analysis must consider disk I/O passes and buffer sizes, not just comparisons.
 
-### Bài 10 — Chứng minh kết hợp
+### Exercise 10 — Proving a Combine Step
 
-**Đề:** Một cây nhị phân có giá trị tại mỗi nút. Hàm đệ quy lấy giá trị lớn nhất ở cây con trái và phải rồi trả giá trị lớn nhất trong ba giá trị: gốc, trái, phải. Cần chứng minh gì?
+**Prompt:** A binary tree stores a value at each node. A recursive function finds the maximum in the left and right subtrees and returns the maximum among three values: root, left, right. What must be proved?
 
-**Gợi ý giải:** cơ sở là nút lá, trả chính giá trị nút. Với nút có con, giả sử kết quả lớn nhất của từng cây con là đúng; mọi nút toàn cây nằm ở gốc hoặc một trong hai cây con, nên lấy `max` ba giá trị xét đủ mọi trường hợp. Nếu cây con có thể rỗng, cần định nghĩa cách bỏ qua nhánh rỗng hoặc dùng giá trị trung hòa phù hợp; không được chọn tùy ý 0 khi dữ liệu có thể toàn số âm.
+**Solution guide:** base case is a leaf node returning its own value. For internal nodes, assume each subtree's maximum is correct; every node in the tree is either the root or in one of the two subtrees, so taking `max` over the three covers all cases. If subtrees can be empty, define how empty branches are skipped or use an appropriate identity element; never arbitrarily use 0 when all values may be negative.
 
-## 18. Khung ghi nhớ
+## 18. Summary Reference Frame
 
 ~~~text
-CHIA ĐỂ TRỊ
+DIVIDE AND CONQUER
     |
-    +--> DIVIDE: Chia thành những bài toán con nào?
-    |        Kích thước giảm? Có cân đối? Có sao chép?
+    +--> DIVIDE: Which subproblems do we split into?
+    |        Does size shrink? Balanced? Any copying?
     |
-    +--> CONQUER: Giải từng bài toán con ra sao?
-    |        Cơ sở? Đệ quy? Có trùng trạng thái?
+    +--> CONQUER: How is each subproblem solved?
+    |        Base case? Recursion? Overlapping states?
     |
-    +--> COMBINE: Ghép đáp án nào để giải bài toán cha?
-    |        Có xét hết trường hợp cắt ranh giới?
-    |        Thông tin tóm tắt đã đủ chưa?
+    +--> COMBINE: Which answers merge to solve the parent?
+    |        Are crossing cases handled?
+    |        Is summary data sufficient?
     |
-    +--> VERIFY: Cơ sở đúng? Quy nạp đúng? Có dừng?
+    +--> VERIFY: Base case sound? Induction sound? Terminates?
     |
-    +--> ANALYZE: T(n), bộ nhớ, I/O, mạng, song song?
+    +--> ANALYZE: T(n), memory, I/O, network, parallelism?
     |
-    +--> TEST: Dữ liệu biên, trùng, lệch, số âm, lỗi?
+    +--> TEST: Boundaries, duplicates, skew, negatives, errors?
 ~~~
 
-**Kết luận:** Chia để trị không phải thao tác “cắt bài toán ra rồi hy vọng từng phần sẽ giải quyết được”. Nó là một thiết kế có cấu trúc: **định nghĩa các bài toán con đúng, giải chúng theo một quy tắc có tiến triển, và kết hợp kết quả để bảo đảm đáp án toàn cục**. Merge sort cho thấy tầm quan trọng của bước trộn; tìm kiếm nhị phân cho thấy có thể loại bỏ một nhánh; tổng đoạn con lớn nhất cho thấy phải xét lời giải cắt ranh giới; Karatsuba cho thấy biến đổi đại số có thể giảm số phép tính con.
+**Conclusion:** Divide and conquer is not “chop up a problem and hope each piece works out.” It is a structured design: **define valid subproblems, solve them with guaranteed progress, and combine their results to ensure global correctness**. Merge sort highlights the power of merging; binary search shows that one branch can sometimes be pruned; maximum subarray shows why boundary-crossing cases matter; Karatsuba shows algebraic combining can cut subproblem counts.
 
-Khi đi cùng **chứng minh quy nạp, bất biến, truy hồi độ phức tạp và đánh giá bộ nhớ**, chia để trị trở thành công cụ nền tảng để thiết kế thuật toán có thể kiểm chứng. Khi áp dụng vào **hệ điều hành, mạng và cơ sở dữ liệu**, người thiết kế còn phải tính chi phí chia dữ liệu, đồng bộ và kết hợp; mục tiêu cuối cùng vẫn là **kết quả đúng với mức tài nguyên phù hợp bối cảnh thực tế**.
+Paired with **inductive proofs, invariants, complexity recurrences, and memory accounting**, divide and conquer becomes a foundational tool for building verifiable algorithms. Applied to **operating systems, networks, and databases**, engineers must also factor in partitioning, synchronization, and merge overhead; the ultimate goal remains **correct results within resource budgets suited to real-world constraints**.

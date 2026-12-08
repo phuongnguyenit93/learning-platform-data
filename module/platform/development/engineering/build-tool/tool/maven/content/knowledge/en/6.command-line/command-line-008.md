@@ -1,39 +1,39 @@
-# Làm mới kiểm tra phụ thuộc bằng Maven `-U` và giới hạn của tùy chọn này
+# Refreshing Dependency Checks with Maven `-U` and Its Limitations
 
-## 1. Vấn đề `-U` giải quyết: Maven không hỏi repository ở mọi lần build
+## 1. The Problem `-U` Solves: Maven Does Not Query Repositories on Every Build
 
-Khi một dự án Java khai báo dependency trong `pom.xml`, Maven phải tìm được artifact tương ứng để biên dịch, kiểm thử hoặc chạy plugin. Nó thường tra cứu **local repository** (mặc định `~/.m2/repository`) và, khi cần, **remote repositories** như Maven Central hoặc repository nội bộ của tổ chức.
+When a Java project declares dependencies in `pom.xml`, Maven must locate the corresponding artifacts to compile, test, or run plugins. It normally checks the **local repository** (default `~/.m2/repository`) and, when needed, **remote repositories** such as Maven Central or an organization's internal repository.
 
-Local repository chứa những artifact đã tải cùng metadata và thông tin về các lần truy xuất. Cơ chế cache giúp nhiều lần build không phải tải lại cùng một JAR hay gọi network liên tục. Đồng thời Maven có **chính sách thời điểm kiểm tra cập nhật** (`updatePolicy`) của repository. Vì vậy, một bản `SNAPSHOT` mới có thể đã được phát hành lên server nhưng lần build hiện tại vẫn dùng bản local trước đó cho tới lúc được phép kiểm tra lại.
+The local repository stores downloaded artifacts along with metadata and retrieval history. Caching prevents repeated builds from re-downloading the same JAR or hitting the network constantly. At the same time, Maven follows a **repository update-check policy** (`updatePolicy`). As a result, a new `SNAPSHOT` may have been published to the server while the current build keeps using the earlier local copy until the next check interval elapses.
 
-Maven cũng có thể **ghi nhớ một lần phân giải thất bại**. Ví dụ ở lần trước nó tìm `com.example:shared-api:1.2.0` nhưng repository chưa có artifact này; lần chạy sau có thể báo việc tra cứu đã bị cache và chưa đến thời điểm thử lại. Sau khi phía phát hành upload artifact, bạn muốn Maven thử ngay mà không phải đợi hết chu kỳ kiểm tra.
+Maven can also **cache a failed resolution**. For example, if a previous run looked for `com.example:shared-api:1.2.0` before the artifact was uploaded, the next run may report that the lookup failure was cached and the retry interval has not expired. Once the publisher uploads the artifact, you want Maven to retry immediately without waiting for the policy window to expire.
 
-`-U` là tùy chọn giúp xử lý đúng hai tình huống đó. Tuy nhiên, nó không phải nút “nâng cấp toàn bộ thư viện” và không thay thế việc sửa cấu hình khi dependency hoặc repository thực sự sai.
+`-U` addresses exactly those two scenarios. However, it is not a "upgrade all libraries" button and is no substitute for fixing broken dependency or repository configurations.
 
-## 2. Chính xác `-U` có nghĩa là gì?
+## 2. What Does `-U` Actually Mean?
 
-Cờ dòng lệnh `-U` là dạng viết ngắn của `--update-snapshots`. Trong Maven CLI, ý nghĩa thực tế được tài liệu chính thức mô tả là **buộc kiểm tra các bản release đang thiếu và các bản SNAPSHOT có cập nhật trên remote repositories**.
+The command-line flag `-U` is shorthand for `--update-snapshots`. In the Maven CLI, official documentation defines its behavior as **forcing a check for missing releases and updated snapshots on remote repositories**.
 
-Hai phần cần nhớ:
+Two parts to remember:
 
-1. **SNAPSHOT đã có tại local:** Maven được yêu cầu hỏi remote xem có bản SNAPSHOT mới hơn cho tọa độ đang được phân giải không. Nếu metadata/binary cần dùng đã thay đổi và repository truy cập được, Maven có thể tải nội dung mới.
-2. **Release chưa được phân giải thành công:** Nếu một lần tìm artifact release từng thất bại và kết quả thất bại đang bị cache, `-U` cho phép thử kiểm tra lại ngay, ngay cả khi chưa hết khoảng chờ theo update policy. Nó **không** buộc tải lại một release đã có sẵn và được phân giải thành công ở local repository.
+1. **Local SNAPSHOT already exists:** Maven is instructed to ask the remote repository whether a newer SNAPSHOT exists for the resolved coordinates. If the relevant metadata or binary has changed and the repository is reachable, Maven can download the new version.
+2. **Unresolved release:** If an earlier lookup for a release artifact failed and that failure is cached, `-U` lets Maven retry immediately even if the update-policy interval has not elapsed. It does **not** force re-downloading a release artifact that is already present and successfully resolved in the local repository.
 
-Nói cách khác, `-U` **ép kiểm tra khả năng cập nhật hoặc thử lại việc tìm artifact**, chứ không bảo đảm có một tệp mới được tải xuống. Nếu remote không có bản mới, cache đã đúng, server không truy cập được hoặc không cho phép tải SNAPSHOT, build có thể không khác gì lần trước.
+In other words, `-U` **forces an update check or resolution retry**, rather than guaranteeing that a new file will be downloaded. If the remote has no newer build, the cache is already up to date, the server is unreachable, or SNAPSHOTs are disabled, the build may behave identically to before.
 
-**Điểm dễ hiểu sai:** tên `--update-snapshots` nhấn mạnh SNAPSHOT, nhưng hành vi vẫn bao gồm việc **thử lại đối với release đang thiếu**. Đây là hành vi đã được mô tả trong Maven CLI chính thức; không nên kết luận rằng `-U` “chỉ tác động SNAPSHOT”.
+**Common misunderstanding:** the name `--update-snapshots` emphasizes SNAPSHOTs, yet its behavior also includes **retrying missing releases**. This is documented in the official Maven CLI; do not assume `-U` "only affects SNAPSHOTs".
 
-## 3. SNAPSHOT, release và cached failure khác nhau thế nào?
+## 3. How Do SNAPSHOTs, Releases, and Cached Failures Differ?
 
-### 3.1. SNAPSHOT là tọa độ có thể trỏ đến bản build thay đổi
+### 3.1. A SNAPSHOT Coordinate Can Point to a Changing Build
 
-Giả sử một module khác đã xuất bản:
+Suppose another module published:
 
 ```text
 com.example.team:shared-api:2.4-SNAPSHOT
 ```
 
-Dự án consumer có đoạn POM sau (đây là **đoạn trích minh họa**, cần repository chứa artifact này để build được):
+A consumer project has this POM snippet (an **illustrative snippet** requiring a repository hosting that artifact to build):
 
 ```xml
 <dependency>
@@ -43,47 +43,47 @@ Dự án consumer có đoạn POM sau (đây là **đoạn trích minh họa**, 
 </dependency>
 ```
 
-Bên phát hành có thể tiếp tục triển khai những bản build mới dưới cùng **base version** `2.4-SNAPSHOT`. Remote repository thường có metadata để ánh xạ base version sang bản snapshot đã phát hành theo timestamp/build number. Maven có thể dựa vào metadata này để chọn bản hiện tại khi được phép kiểm tra.
+The publisher can continue deploying new builds under the same **base version** `2.4-SNAPSHOT`. Remote repositories typically maintain metadata mapping the base version to a published snapshot by timestamp and build number. Maven consults this metadata to select the latest build when permitted to check.
 
-Tình huống:
+Scenario:
 
-- Sáng: consumer tải bản `2.4-SNAPSHOT` đang có trên server.
-- Trưa: nhóm phát hành upload một bản snapshot mới cùng base version.
-- Chiều: consumer build lại. Nếu chưa đến thời điểm kiểm tra theo cache policy, Maven có thể dùng bản local từ sáng.
-- Chạy `mvn -U test`: Maven buộc kiểm tra cập nhật ở remote; nếu tìm thấy snapshot phù hợp mới hơn, nó tải/cập nhật thông tin cần thiết rồi build với bản đã phân giải.
+- Morning: consumer downloads the `2.4-SNAPSHOT` currently on the server.
+- Noon: publisher uploads a newer snapshot under the same base version.
+- Afternoon: consumer rebuilds. If the cache update window has not expired, Maven may reuse the morning local copy.
+- Running `mvn -U test`: Maven forces a remote update check; if a newer matching snapshot exists, it downloads/updates the required files and builds with the newly resolved version.
 
-`-U` **không tạo bản snapshot mới**, không thực hiện `deploy` cho producer và không đổi dependency từ `2.4-SNAPSHOT` thành một version khác như `2.5-SNAPSHOT`.
+`-U` **does not create a new snapshot**, does not run `deploy` on the producer, and does not change the dependency from `2.4-SNAPSHOT` to another version like `2.5-SNAPSHOT`.
 
-### 3.2. Release thường được xem là artifact bất biến theo tọa độ
+### 3.2. Releases Are Treated as Immutable Coordinates
 
-Ví dụ:
+Example:
 
 ```text
 org.apache.commons:commons-lang3:3.17.0
 ```
 
-Nếu tệp release `3.17.0` đã có và được giải quyết thành công trong local repository, chạy `mvn -U verify` **không có nghĩa Maven phải tải lại JAR release này**. Phiên bản khai báo trong POM vẫn là `3.17.0`. Nếu bạn muốn dùng release `3.18.0`, cần cập nhật khai báo/`dependencyManagement` hoặc cấu hình phiên bản tương ứng sau khi xác nhận release đó tồn tại và phù hợp.
+If release `3.17.0` is already present and successfully resolved in the local repository, running `mvn -U verify` **does not force Maven to re-download this release JAR**. The version declared in the POM remains `3.17.0`. To use release `3.18.0`, you must update the POM declaration/`dependencyManagement` or version configuration after verifying that `3.18.0` exists and is compatible.
 
-Tuy nhiên, giả sử lúc trước Maven đã tìm `3.17.0` nhưng repository trả về “not found” hoặc lần tra cứu lỗi và việc **phân giải release bị cache là thất bại**. Khi artifact có thể truy cập lại, `-U` cho phép Maven thử tìm ngay thay vì phải chờ hết chu kỳ kiểm tra. Nếu tọa độ sai hoặc server vẫn không có artifact, ép thử lại cũng tiếp tục thất bại.
+However, suppose Maven previously looked up `3.17.0` when the repository returned "not found" or errored out, and **the release resolution was cached as failed**. Once the artifact becomes accessible again, `-U` lets Maven check immediately instead of waiting for the retry window. If the coordinates are wrong or the server still lacks the artifact, forcing a retry will still fail.
 
-### 3.3. Bảng quyết định nhanh
+### 3.3. Quick Decision Table
 
-| Tình huống khi chạy build | `mvn -U ...` có tác dụng gì? | Điều không được kỳ vọng |
+| Build Scenario | What Does `mvn -U ...` Do? | What Not to Expect |
 | --- | --- | --- |
-| SNAPSHOT đã cache, remote có bản mới cùng base version | Buộc kiểm tra; có thể tải bản mới phù hợp | Không đổi `2.4-SNAPSHOT` thành `2.5-SNAPSHOT` |
-| SNAPSHOT chưa có bản mới | Có thể kiểm tra và tiếp tục dùng bản đã có | Không tự tạo artifact mới |
-| Release chưa tải được, lỗi “cached” | Buộc thử kiểm tra lại remote | Không biến tọa độ không tồn tại thành hợp lệ |
-| Release đã tải và phân giải thành công | Thông thường tiếp tục dùng tệp release local | Không tải lại toàn bộ release chỉ vì có `-U` |
-| Muốn đổi dependency từ bản release A sang B | Vẫn phải đổi version/config thích hợp | Không tự nâng phiên bản trong POM |
-| Repository offline, sai URL hoặc không có quyền | Không giải quyết được lỗi mạng/quyền | Không “vượt” proxy, xác thực hay server |
-| SNAPSHOT chỉ nằm ở máy producer, chưa được publish | Không thấy được qua remote repository | Không truy cập được local repository của máy khác |
-| Dependency xung đột phiên bản trong dependency tree | Phân giải theo cùng quy tắc phiên bản | Không tự quyết định bản đúng cho ứng dụng |
+| Cached SNAPSHOT, remote has newer build of same base version | Forces a check; may download the newer matching build | Does not change `2.4-SNAPSHOT` into `2.5-SNAPSHOT` |
+| No newer SNAPSHOT exists | May check and continue using existing local copy | Does not create new artifacts |
+| Missing release with "cached" failure error | Forces an immediate retry against remote | Does not make nonexistent coordinates valid |
+| Release already downloaded and resolved | Normally continues using the local release file | Does not re-download all releases just because `-U` is set |
+| Need to upgrade dependency from release A to B | Still must edit POM version/config | Does not upgrade versions in the POM |
+| Repository offline, wrong URL, or unauthorized | Cannot fix network/permission issues | Does not bypass proxies, auth, or servers |
+| SNAPSHOT exists only on producer's machine, unpublished | Invisible through remote repositories | Cannot access another machine's local repository |
+| Conflicting dependency versions in dependency tree | Resolved by standard version mediation rules | Does not pick the "best version" for your code automatically |
 
-## 4. Cách dùng `-U` trong dòng lệnh
+## 4. Using `-U` on the Command Line
 
-`-U` là **tùy chọn cho lần chạy Maven hiện tại**, không phải lifecycle phase, plugin goal hay thay đổi lưu vào `pom.xml`.
+`-U` is an **option for the current Maven invocation**, not a lifecycle phase, plugin goal, or persistent edit to `pom.xml`.
 
-Các lệnh thông dụng:
+Common commands:
 
 ```bash
 mvn -U test
@@ -92,34 +92,34 @@ mvn --update-snapshots package
 mvn -U dependency:tree
 ```
 
-- `mvn -U test`: thực hiện lifecycle đến `test`, đồng thời yêu cầu kiểm tra cập nhật theo cơ chế `-U` cho các artifact cần phân giải.
-- `mvn -U clean verify`: dọn output build ở `target/`, sau đó chạy lifecycle đến `verify`; `-U` tác động cách Maven kiểm tra artifact từ repository.
-- `mvn --update-snapshots package`: giống sử dụng `-U` nhưng viết tên dài.
-- `mvn -U dependency:tree`: yêu cầu Maven phân giải dependencies cho goal hiển thị cây phụ thuộc; hữu ích để xem version nào đang được sử dụng. Goal của Maven Dependency Plugin có thể phải được tải vào lần chạy đầu.
+- `mvn -U test`: executes the lifecycle up to `test`, requesting `-U` update checks for resolved artifacts.
+- `mvn -U clean verify`: cleans `target/` build outputs, then runs the lifecycle up to `verify`; `-U` affects how Maven checks artifacts from repositories.
+- `mvn --update-snapshots package`: identical to `-U`, using the long flag name.
+- `mvn -U dependency:tree`: asks Maven to resolve dependencies for the tree goal; useful for checking which versions are in use. The Maven Dependency Plugin goal may need to be downloaded on the first run.
 
-Bạn cũng có thể đặt cờ sau các goal, ví dụ `mvn clean verify -U`, nhưng đặt trước goal giúp người đọc dễ nhận ra nó là tùy chọn CLI.
+You can also place the flag after goals, such as `mvn clean verify -U`, though putting options before targets makes it clear they are CLI flags.
 
-Nếu dự án đã có Maven Wrapper, lệnh tương đương trên Linux/macOS là:
+If the project includes Maven Wrapper, the equivalent on Linux/macOS is:
 
 ```bash
 ./mvnw -U clean verify
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\mvnw.cmd -U clean verify
 ```
 
-Wrapper chỉ dùng được khi dự án đã cung cấp đầy đủ script và cấu hình wrapper. Nó giúp dùng Maven distribution mà dự án quy định, nhưng không tự đồng bộ Java runtime hay quyền truy cập repository.
+Wrapper only works when the project provides the wrapper scripts and configuration. It enforces the project's Maven distribution, not the Java runtime or repository permissions.
 
-**Không nhầm `-U` với `-o`:** `mvn -o test` là chế độ offline, không truy cập remote. Kết hợp `-o -U` không khiến Maven tải được nội dung mới từ server khi offline.
+**Do not confuse `-U` with `-o`:** `mvn -o test` runs offline without contacting remotes. Combining `-o -U` will not make Maven fetch updates from a server while offline.
 
-## 5. Ví dụ chạy được với Java 17: quan sát `-U` trong một project nhỏ
+## 5. Runnable Java 17 Example: Observing `-U` in a Small Project
 
-Ví dụ này cố ý dùng **release dependency** cho unit test, để chứng minh `-U` có thể chạy bình thường mà **không đổi version** hoặc bắt buộc tải lại thư viện đã có. Sau đó mục 6 sẽ giải thích riêng kịch bản SNAPSHOT nội bộ.
+This example deliberately uses a **release dependency** for unit tests to prove `-U` runs normally without changing versions or re-downloading already-cached libraries. Section 6 then explains an internal SNAPSHOT scenario separately.
 
-### 5.1. Tạo bộ khung
+### 5.1. Project Layout
 
 ```text
 maven-update-demo/
@@ -133,9 +133,9 @@ maven-update-demo/
             └── com/example/mavenupdate/AppTest.java
 ```
 
-Bạn cần JDK 17 trở lên và Maven hỗ trợ JDK đang dùng. Lệnh `mvn -version` sẽ cho biết JDK thật sự mà Maven sử dụng. Nếu plugin/dependency chưa có ở local repository, Maven cần kết nối repository để tải trong lần đầu.
+You need JDK 17 or newer and a compatible Maven installation. `mvn -version` shows which JDK Maven actually uses. If plugins or dependencies are absent from the local repository, Maven needs repository access on the first run.
 
-### 5.2. Tệp `pom.xml` hoàn chỉnh
+### 5.2. Complete `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -179,9 +179,9 @@ Bạn cần JDK 17 trở lên và Maven hỗ trợ JDK đang dùng. Lệnh `mvn 
 </project>
 ```
 
-Trong POM này, `junit-jupiter:5.11.4` là release dependency dùng cho test; Compiler Plugin và Surefire Plugin cũng khai báo version cụ thể. Cờ `-U` **không sửa bất kỳ version nào trong POM**. `maven.compiler.release=17` chỉ yêu cầu đầu ra tương thích Java 17; bạn vẫn cần JDK có khả năng biên dịch với `--release 17`.
+In this POM, `junit-jupiter:5.11.4` is a release test dependency; Compiler Plugin and Surefire Plugin also declare explicit versions. The `-U` flag **does not edit any version in the POM**. `maven.compiler.release=17` only requests Java 17 bytecode compatibility; you still need a JDK capable of compiling with `--release 17`.
 
-### 5.3. Tệp `src/main/java/com/example/mavenupdate/App.java`
+### 5.3. `src/main/java/com/example/mavenupdate/App.java`
 
 ```java
 package com.example.mavenupdate;
@@ -200,7 +200,7 @@ public final class App {
 }
 ```
 
-### 5.4. Tệp `src/test/java/com/example/mavenupdate/AppTest.java`
+### 5.4. `src/test/java/com/example/mavenupdate/AppTest.java`
 
 ```java
 package com.example.mavenupdate;
@@ -216,11 +216,11 @@ class AppTest {
 }
 ```
 
-Test dùng JUnit 5, tên lớp `AppTest` để Surefire nhận diện. Nó xác nhận giá trị trả về của chương trình, không phụ thuộc vào output log Maven.
+The test uses JUnit 5, named `AppTest` so Surefire discovers it. It verifies the return value of the program and does not depend on Maven log output.
 
-### 5.5. Chạy và đọc kết quả đúng cách
+### 5.5. Running and Reading Results Properly
 
-Trong thư mục `maven-update-demo` (nơi có `pom.xml`):
+In `maven-update-demo` (where `pom.xml` resides):
 
 ```bash
 mvn -version
@@ -229,34 +229,34 @@ mvn -U clean verify
 java -cp target/classes com.example.mavenupdate.App
 ```
 
-Lệnh Java cuối in **chính xác**:
+The final Java command prints **exactly**:
 
 ```text
 Maven -U demo
 ```
 
-Hai lần gọi Maven đều build cùng một project; không có SNAPSHOT dependency nào trong POM, nên `-U` **không tạo sự khác biệt bắt buộc về version hoặc output**. Lần đầu có thể tải plugin/JUnit, lần sau tận dụng cache. Thông báo tải file, thời gian và log Surefire không phải stdout cố định; xem test report trong `target/surefire-reports` nếu cần.
+Both Maven runs build the exact same project; there are no SNAPSHOT dependencies in the POM, so `-U` **causes no mandatory difference in versions or output**. The first run may download plugins/JUnit, while the second uses the cache. Download notices, timings, and Surefire logs are not fixed stdout; inspect test reports under `target/surefire-reports` if needed.
 
-Đây là điểm học tập quan trọng: **chạy thành công với `-U` không chứng minh đã cập nhật bất kỳ dependency nào**. Để kiểm chứng hiệu quả `-U`, phải biết có SNAPSHOT mới trên remote hoặc có một lần phân giải release bị cache thất bại và giờ artifact đã truy cập được.
+This is a key lesson: **a passing build with `-U` does not prove any dependency was updated**. To verify `-U`'s effect, there must be a newer SNAPSHOT on the remote or a previously cached failed release lookup that is now reachable.
 
-## 6. Thí nghiệm tư duy: khi cùng `SNAPSHOT` có nhiều bản được deploy
+## 6. Thought Experiment: When Multiple Builds of the Same `SNAPSHOT` Are Deployed
 
-Giả sử một nhóm phát hành thư viện nội bộ `com.example.team:shared-api:2.4-SNAPSHOT` vào **snapshot repository** mà consumer đã cấu hình và được cấp quyền. Cần phân biệt hành động của producer và consumer:
+Suppose a team publishes an internal library `com.example.team:shared-api:2.4-SNAPSHOT` to a **snapshot repository** that the consumer has configured and can access. Distinguish producer and consumer actions:
 
-| Thời điểm | Producer / remote repository | Consumer |
+| Time | Producer / Remote Repository | Consumer |
 | --- | --- | --- |
-| T1 | Xuất bản bản SNAPSHOT thứ nhất | `mvn test` tải bản hiện có |
-| T2 | Xuất bản bản SNAPSHOT thứ hai cùng `2.4-SNAPSHOT` | Chưa build lại |
-| T3 | Remote chứa bản mới | `mvn test` có thể vẫn dùng bản đã cache do update policy |
-| T4 | Không có thêm lần deploy | `mvn -U test` buộc kiểm tra; có thể tải bản SNAPSHOT mới và dùng cho lần build đó |
+| T1 | Publishes first SNAPSHOT build | `mvn test` downloads current build |
+| T2 | Publishes second SNAPSHOT build under same `2.4-SNAPSHOT` | Has not rebuilt yet |
+| T3 | Remote holds newer build | `mvn test` may still use cached build due to update policy |
+| T4 | No additional deploy | `mvn -U test` forces check; may download newer SNAPSHOT and use it in that build |
 
-Trước khi thử, kiểm tra rằng **producer đã deploy** artifact mới lên **đúng repository** mà consumer nhìn thấy. Nếu producer chỉ chạy `mvn package` trên máy riêng, consumer không thể nhìn thấy một tệp nằm ở `target/` của máy đó. `mvn install` cũng chỉ cài vào **local repository của máy đang chạy**, không phát hành lên remote.
+Before testing, verify the **producer actually ran `deploy`** of the new artifact to the **exact repository** visible to the consumer. If the producer only ran `mvn package` locally, the consumer cannot see a file sitting in that machine's `target/`. `mvn install` also only installs into **that machine's local repository**, not to a remote repository.
 
-Nếu consumer và producer thuộc cùng một multi-module Maven reactor, khi build đúng reactor, Maven có thể sử dụng output module tương ứng trực tiếp. `-U` chủ yếu hữu ích khi dự án phải **phân giải artifact từ repository**; nó không thay thế việc thêm module vào reactor hoặc build/publish module đúng nơi.
+If consumer and producer belong to the same multi-module Maven reactor, building the proper reactor lets Maven use the module's output directly. `-U` is primarily useful when a project must **resolve artifacts from a remote repository**; it does not replace adding modules to a reactor or building/publishing modules to the right place.
 
-## 7. `updatePolicy` và vì sao Maven không luôn kiểm tra mọi lúc
+## 7. `updatePolicy` and Why Maven Does Not Check Remote Every Time
 
-Tần suất truy cập remote được điều khiển bởi chính sách repository. Trong cấu hình POM hoặc `settings.xml`, policy của `releases` và `snapshots` có thể được khai báo riêng. Đoạn XML sau chỉ minh họa **phần chính sách bên trong một repository**:
+Remote access frequency is governed by repository policy. In POM or `settings.xml` configuration, `releases` and `snapshots` policies can be configured separately. The XML snippet below illustrates only **the policy section inside a repository definition**:
 
 ```xml
 <snapshots>
@@ -265,77 +265,77 @@ Tần suất truy cập remote được điều khiển bởi chính sách repos
 </snapshots>
 ```
 
-Nó không phải POM độc lập; cần đặt trong `<repository>` hoặc cấu hình repository phù hợp. Tương tự, phần `<releases>` có chính sách riêng.
+It is not a standalone POM; it belongs inside `<repository>` or an appropriate repository block. Similarly, `<releases>` has its own policy block.
 
-Các giá trị `updatePolicy` phổ biến:
+Common `updatePolicy` values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `always` | Thường xuyên kiểm tra cập nhật mỗi lần phân giải thích hợp |
-| `daily` | Kiểm tra theo ngày; thường là mặc định |
-| `interval:60` | Khoảng kiểm tra 60 phút |
-| `never` | Không chủ động kiểm tra lại artifact đã có theo chu kỳ thông thường |
+| `always` | Always check for updates on every eligible resolution |
+| `daily` | Check once per day; usually the default |
+| `interval:60` | Check interval of 60 minutes |
+| `never` | Do not periodically recheck already-downloaded artifacts |
 
-Cờ `-U` yêu cầu Maven **ép kiểm tra trong lần chạy đó** đối với các trường hợp mà cờ này áp dụng, thay vì chỉ chờ chính sách thời gian thông thường. Nhưng `-U` **không tự bật SNAPSHOT trong repository bị cấu hình `<snapshots><enabled>false</enabled></snapshots>`**, không biến Central thành kho phát hành snapshot nội bộ, và không thay thế URL, mirror, quyền hay xác thực.
+The `-U` flag tells Maven to **force checks during that run** for applicable artifacts rather than waiting on the usual time-based policy. However, `-U` **does not enable SNAPSHOTs in a repository configured with `<snapshots><enabled>false</enabled></snapshots>`**, does not turn Maven Central into an internal snapshot host, and does not bypass URLs, mirrors, permissions, or authentication.
 
-**Local và remote repository là hai khái niệm khác nhau:**
+**Local and remote repositories are distinct concepts:**
 
-- `~/.m2/repository`: thư mục cache/cài đặt artifact trên máy (đường dẫn thực tế có thể được chỉnh trong Maven settings).
-- Repository từ xa: nguồn mà Maven kết nối để tìm artifact/metadata qua URL được cấu hình.
-- `.lastUpdated` và metadata cục bộ có thể lưu trạng thái lần kiểm tra hoặc lỗi truy xuất, nhưng không nên dựa vào việc xóa ngẫu nhiên các tệp này như giải pháp đầu tiên.
+- `~/.m2/repository`: the local cache/install directory on your machine (actual path can be changed in Maven settings).
+- Remote repository: the server Maven connects to via configured URLs to fetch artifacts and metadata.
+- `.lastUpdated` files and local metadata record check timestamps or failed attempts, though blindly deleting those files should not be your first reflex.
 
-Không cần thay `updatePolicy` toàn cục thành `always` chỉ vì một lần gặp bản snapshot cũ: việc đó có thể gây nhiều lần truy cập mạng không cần thiết. Một lệnh `mvn -U ...` có phạm vi hẹp hơn và dễ kiểm soát.
+Avoid changing global `updatePolicy` to `always` just because you once hit a stale snapshot: that can trigger unnecessary network checks on every build. An on-demand `mvn -U ...` is narrower and easier to control.
 
-## 8. Những giới hạn bắt buộc phải hiểu về `-U`
+## 8. Mandatory Limitations to Understand About `-U`
 
-### 8.1. Không nâng version trong POM
+### 8.1. Does Not Bump Versions in the POM
 
-Dependency khai báo `1.4.0` vẫn là `1.4.0`. Cờ `-U` không dò bản mới nhất rồi viết lại thành `1.5.0`, không sửa BOM/`dependencyManagement`, và không thay version plugin được ghim. Để nâng cấp dependency, phải chọn version, kiểm tra tương thích, chỉnh POM/quản lý version và chạy test. Có thể dùng Maven Versions Plugin để **xem/gợi ý** các version khi cần, nhưng đó là thao tác khác `-U`.
+A dependency declared as `1.4.0` remains `1.4.0`. `-U` does not search for newer releases and rewrite it to `1.5.0`, does not edit BOMs/`dependencyManagement`, and does not change pinned plugin versions. To upgrade a dependency, pick a version, verify compatibility, update the POM/version management, and run tests. You can use the Maven Versions Plugin to **check/suggest** newer versions when needed, which is separate from `-U`.
 
-### 8.2. Không tải lại tất cả release JAR đã cache
+### 8.2. Does Not Re-Download All Cached Release JARs
 
-Một release đã có tại local repository và được phân giải thành công thông thường sẽ tiếp tục được sử dụng. Nếu nghi ngờ một artifact release bị hỏng hoặc local cache bị sai, `-U` **không phải** công cụ bảo đảm tải lại chính file đó. Cần chẩn đoán nguyên nhân, có thể dùng cơ chế xóa cache **có chọn lọc** bằng Maven Dependency Plugin hoặc tác vụ quản trị cache phù hợp; đừng xóa toàn bộ `.m2` theo phản xạ.
+A release already present and successfully resolved in the local repository continues to be reused. If you suspect a cached release artifact is corrupted or wrong, `-U` is **not** guaranteed to re-fetch that file. Diagnose the cause, and consider **selective** cache purging via the Maven Dependency Plugin or proper cache management rather than wiping `.m2` indiscriminately.
 
-### 8.3. Không khắc phục tọa độ hoặc repository sai
+### 8.3. Does Not Fix Wrong Coordinates or Misconfigured Repositories
 
-Nếu POM ghi sai `groupId`, `artifactId`, version, classifier hoặc type, thì tra cứu lại bao nhiêu lần cũng có thể cho cùng lỗi. Nếu SNAPSHOT chỉ có ở repo nội bộ nhưng consumer chỉ trỏ đến Maven Central hoặc snapshots bị disable, `-U` không sửa cấu hình đó.
+If the POM specifies an incorrect `groupId`, `artifactId`, version, classifier, or type, retrying endlessly will keep failing with the same error. If a SNAPSHOT lives in an internal repository while the consumer only points to Maven Central or has snapshots disabled, `-U` will not fix that configuration.
 
-### 8.4. Không vượt qua lỗi mạng, proxy, TLS, auth hoặc rate limit
+### 8.4. Does Not Bypass Network, Proxy, TLS, Auth, or Rate-Limit Errors
 
-`401 Unauthorized`, `403 Forbidden`, lỗi chứng chỉ, proxy, DNS, timeout hay `429 Too Many Requests` là vấn đề kết nối/quyền/hạn mức. `-U` có thể tạo thêm yêu cầu kiểm tra nhưng không giải quyết các nguyên nhân ấy; lặp lại quá thường xuyên còn có thể làm tình trạng throttling nặng hơn.
+`401 Unauthorized`, `403 Forbidden`, certificate errors, proxy issues, DNS failures, timeouts, or `429 Too Many Requests` are connectivity, permission, or quota issues. `-U` only issues extra check requests without solving those causes; hammering retries can even worsen rate throttling.
 
-### 8.5. Không bảo đảm đã có SNAPSHOT mới
+### 8.5. Does Not Guarantee a New SNAPSHOT Exists
 
-Maven chỉ có thể tải thứ repository thực sự phục vụ. Ngay cả khi producer nói “đã build xong”, cần phân biệt giữa `package`, `install` và `deploy`, cũng như việc metadata repo/proxy có đồng bộ chưa. Ngoài ra, không phải mọi version `-SNAPSHOT` đều được phép truy cập từ bất kỳ repository nào.
+Maven can only download what the repository actually serves. Even when a producer says "the build finished", distinguish `package`, `install`, and `deploy`, as well as whether repository/proxy metadata has synced. Also, not every `-SNAPSHOT` version is served from every repository.
 
-### 8.6. Không thay thế dependency mediation
+### 8.6. Does Not Replace Dependency Mediation
 
-Khi hai thư viện kéo các phiên bản khác nhau của một transitive dependency, Maven vẫn áp dụng cơ chế giải quyết version. `-U` không tự chọn “phiên bản tốt nhất” cho code và không làm biến mất các lỗi API binary như `NoSuchMethodError`. Dùng `mvn dependency:tree` và khai báo/`dependencyManagement` thích hợp để xử lý mâu thuẫn.
+When two libraries pull in different versions of a transitive dependency, Maven still applies its standard version mediation rules. `-U` does not pick the "best version" for your application or eliminate binary compatibility errors like `NoSuchMethodError`. Use `mvn dependency:tree` and explicit declarations/`dependencyManagement` to resolve conflicts.
 
-### 8.7. Không sửa mã, chạy thêm bài test hay dọn local repository
+### 8.7. Does Not Fix Code, Run Extra Tests, or Clean the Local Repository
 
-`-U` không sửa source, không bổ sung test, không xóa `target/` và không dọn `~/.m2/repository`. `clean` là lifecycle riêng để dọn đầu ra build; `test`/`verify` quyết định các bước build và kiểm thử. Vì thế `mvn -U clean verify` kết hợp **ba ý nghĩa khác nhau** trong một lệnh.
+`-U` does not edit source code, add tests, delete `target/`, or clean `~/.m2/repository`. `clean` is a separate lifecycle for clearing build outputs; `test`/`verify` control build and test steps. Thus `mvn -U clean verify` combines **three distinct effects** in one command.
 
-### 8.8. Cờ có hiệu lực trong lần gọi Maven đó
+### 8.8. Applies Only to the Current Maven Invocation
 
-`mvn -U verify` không tự thay đổi POM để mọi lần `mvn verify` về sau luôn ép kiểm tra. Nếu cần policy lâu dài, hãy xem xét cấu hình repository, quy trình CI và cách quản lý SNAPSHOT, thay vì nhầm cờ lệnh một lần với cấu hình vĩnh viễn.
+`mvn -U verify` does not modify the POM so that future `mvn verify` runs keep forcing checks. For long-term policy, inspect repository configuration, CI workflows, and SNAPSHOT management rather than confusing a one-time CLI flag with permanent settings.
 
-## 9. Cách chẩn đoán khi dependency “không chịu cập nhật”
+## 9. Diagnosing When a Dependency "Refuses to Update"
 
-Bắt đầu từ đúng thông báo lỗi và loại phiên bản, thay vì chỉ thử lặp lại `-U`.
+Start from the actual error message and version type instead of repeatedly running `-U`.
 
-| Dấu hiệu | Hành động đúng trọng tâm |
+| Symptom | Focused Action |
 | --- | --- |
-| Dùng `x.y-SNAPSHOT` nhưng nghi ngờ bản local cũ | Xác nhận bản mới đã deploy lên đúng snapshot repo; thử `mvn -U test` và xem log resolution |
-| Lỗi nói việc phân giải đã “cached” và sẽ chưa retry | Xác nhận artifact giờ đã tồn tại/URL đúng; thử `mvn -U test` một lần |
-| Release `x.y.z` đã tải nhưng muốn release mới | Chọn version mới rồi sửa POM/BOM; `-U` không tự nâng version |
-| Maven không tìm thấy snapshot mặc dù đã deploy | Kiểm tra repo/mirror/profile, `snapshots enabled`, quyền và metadata |
-| Một thành phần chạy trên máy producer nhưng máy consumer không tìm thấy | Xác nhận producer đã `deploy` tới kho chia sẻ hoặc reactor/local repo sử dụng đúng |
-| `401`/`403`/`429`, proxy, TLS hoặc timeout | Khắc phục xác thực/hạ tầng/throttling; không ép check liên tục |
-| `NoSuchMethodError` hoặc hành vi không tương thích | Kiểm tra dependency tree, classpath và version mediation |
-| Đang chạy `-o` | Tắt offline và bảo đảm remote truy cập được trước khi thử cập nhật |
+| Using `x.y-SNAPSHOT` and suspecting stale local copy | Confirm the new build was deployed to the right snapshot repo; run `mvn -U test` and inspect resolution logs |
+| Error says resolution was "cached" and will not retry yet | Confirm the artifact now exists / URL is right; try `mvn -U test` once |
+| Release `x.y.z` is downloaded but you want a newer release | Pick the new version and update POM/BOM; `-U` never upgrades versions |
+| Maven cannot find snapshot even though it was deployed | Check repo/mirror/profile, `snapshots enabled`, permissions, and metadata |
+| Component works on producer machine but consumer cannot find it | Confirm producer ran `deploy` to a shared repo, or reactor/local repo matches |
+| `401`/`403`/`429`, proxy, TLS, or timeout errors | Fix authentication, infrastructure, or throttling; do not force constant retries |
+| `NoSuchMethodError` or incompatible runtime behavior | Inspect dependency tree, classpath, and version mediation |
+| Running with `-o` | Turn off offline mode and ensure remote access before trying to update |
 
-Các lệnh hữu ích, chạy ở thư mục có `pom.xml`:
+Useful commands to run in the directory containing `pom.xml`:
 
 ```bash
 mvn -version
@@ -344,35 +344,35 @@ mvn help:effective-pom
 mvn -U -e test
 ```
 
-- `mvn -version`: xác nhận phiên bản Maven và JDK.
-- `mvn dependency:tree`: xem dependency nào đang tham gia, cả transitive.
-- `mvn help:effective-pom`: xem version/config hiệu lực sau kế thừa và quản lý dependency.
-- `mvn -U -e test`: retry/check update theo `-U` và in stack trace lỗi nếu cần.
+- `mvn -version`: confirms Maven and JDK versions.
+- `mvn dependency:tree`: shows resolved dependencies, including transitive ones.
+- `mvn help:effective-pom`: shows effective versions and config after inheritance and dependency management.
+- `mvn -U -e test`: forces update/retry checks with `-U` and prints error stack traces if needed.
 
-Khi cần chẩn đoán sâu có thể dùng `mvn -U -X test` để xem debug; log có thể dài và phản ánh cấu hình repository, vì vậy cần xử lý thông tin nhạy cảm trước khi chia sẻ. Nếu nghi mirror/repository được cấu hình sai, xem `settings.xml` hiệu lực và POM, nhất là `mirrors`, `profiles`, `repositories`, `pluginRepositories` và quyền sử dụng kho.
+For deeper diagnostics, `mvn -U -X test` displays debug logs; logs can be verbose and reveal repository config, so sanitize sensitive details before sharing. If suspecting misconfigured mirrors/repositories, inspect effective `settings.xml` and POM—especially `mirrors`, `profiles`, `repositories`, `pluginRepositories`, and repository permissions.
 
-**Lưu ý về Maven version:** chi tiết CLI có thể thay đổi giữa các nhánh Maven. Với một công cụ cụ thể, kiểm tra `mvn -h`. Các phiên bản Maven mới có thể bổ sung tùy chọn riêng để kiểm tra artifact/metadata; kiến thức cốt lõi của `-U` trong bài vẫn là **kiểm tra missing releases và updated snapshots**, không phải nâng cấp tự động mọi dependency.
+**Maven version note:** CLI details can change across Maven releases. Check `mvn -h` for your exact tool. Newer Maven versions may introduce additional options for artifact/metadata checks; the core rule for `-U` remains **checking for missing releases and updated snapshots**, not auto-upgrading every dependency.
 
-## 10. Thực hành kiểm chứng đúng tác dụng của `-U`
+## 10. Exercises to Verify What `-U` Really Does
 
-**Bài tập 1 — trường hợp chỉ có release.** Chạy ví dụ Java 17 ở mục 5 hai lần, lần sau thêm `-U`. Kiểm tra JUnit vẫn là `5.11.4` trong POM và unit test vẫn PASS. Kết quả này **không** đủ để kết luận Maven đã tải phiên bản dependency mới.
+**Exercise 1 — Release-only case.** Run the Java 17 example from section 5 twice, adding `-U` on the second run. Verify JUnit remains `5.11.4` in the POM and unit tests still PASS. That outcome alone is **not** enough to conclude Maven downloaded any new dependency version.
 
-**Bài tập 2 — trường hợp SNAPSHOT nội bộ (khi có quyền dùng repository).** Nhờ module producer phát hành hai bản SNAPSHOT liên tiếp vào cùng remote repo theo quy trình nhóm. Consumer chạy `mvn test` rồi `mvn -U test`. So sánh metadata, log resolution và tính năng đã thay đổi. Đừng giả định có bản mới chỉ từ thông báo `BUILD SUCCESS`.
+**Exercise 2 — Internal SNAPSHOT case (when repository access is available).** Have a producer module deploy two consecutive SNAPSHOT builds to the same remote repository following team workflow. On the consumer, run `mvn test` and then `mvn -U test`. Compare metadata, resolution logs, and changed behavior. Never assume a new version was picked up solely from `BUILD SUCCESS`.
 
-**Bài tập 3 — giải thích lỗi.** Với mỗi trường hợp dưới đây, quyết định `-U` có thể giúp không:
+**Exercise 3 — Explain outcomes.** For each case below, decide whether `-U` can help:
 
-1. Release `1.0.0` đã cache, muốn dùng `1.1.0`: **không**, cần đổi version.
-2. Release `1.0.0` từng bị báo thiếu, giờ đã xuất bản: **có thể giúp**, vì buộc thử lại.
-3. SNAPSHOT cùng base version mới deploy trên repo đang bật snapshots: **có thể giúp**, vì buộc kiểm tra cập nhật.
-4. Đang offline: **không tải được bản mới**, dù kèm `-U`.
-5. Sai `groupId` hoặc bị `403`: **không sửa được**, cần xử lý tọa độ/quyền.
+1. Release `1.0.0` is already cached, and you want `1.1.0`: **no**, you must change the declared version.
+2. Release `1.0.0` previously failed as missing, and has now been published: **yes**, because it forces a retry.
+3. A newer SNAPSHOT with the same base version was deployed to a snapshots-enabled repo: **yes**, because it forces an update check.
+4. Running offline: **cannot fetch updates**, even with `-U`.
+5. Wrong `groupId` or `403` error: **cannot fix**, requires fixing coordinates or permissions.
 
-Cách nhớ: **`-U` là yêu cầu kiểm tra lại remote trong một lần build, dành cho SNAPSHOT cập nhật và release chưa tìm được; nó không đồng nghĩa “update tất cả thư viện”.**
+Rule of thumb: **`-U` requests a remote recheck for a single build, aimed at updated SNAPSHOTs and missing releases; it does not mean "update all libraries".**
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Apache Maven — CLI Options Reference (Maven 3)](https://maven.apache.org/ref/3-LATEST/maven-embedder/cli.html)
 - [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories)
-- [Apache Maven — Settings Reference: repositories và updatePolicy](https://maven.apache.org/settings.html)
+- [Apache Maven — Settings Reference: repositories and updatePolicy](https://maven.apache.org/settings.html)
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-lifecycle.html)

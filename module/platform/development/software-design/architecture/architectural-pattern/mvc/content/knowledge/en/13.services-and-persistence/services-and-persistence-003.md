@@ -1,55 +1,55 @@
-# Controller phối hợp ca sử dụng thay vì thao tác lưu trữ trực tiếp
+# Controllers Coordinate Use Cases Instead of Direct Persistence Operations
 
-Trong MVC, Controller tiếp nhận request và điều phối tương tác giữa giao diện web với phần nghiệp vụ. Khi xử lý một yêu cầu như tạo công việc, giao việc hoặc hoàn thành công việc, Controller nên gọi một ca sử dụng (use case) ở tầng ứng dụng. Ca sử dụng phối hợp Model, repository và các dịch vụ cần thiết để hoàn thành hành động. Controller sau đó chuyển kết quả thành View, redirect hoặc HTTP response.
+In MVC, the Controller receives requests and coordinates the interaction between the web interface and the business logic. When handling a request such as creating a task, assigning a task, or completing a task, the Controller should invoke a use case in the application layer. The use case coordinates the Model, repositories, and required services to complete the action. The Controller then turns the result into a View, redirect, or HTTP response.
 
-Controller không nên tự viết SQL, gọi `EntityManager`, mở transaction hoặc trực tiếp điều khiển chi tiết ORM để thực hiện một chức năng. Những thao tác đó thuộc ranh giới lưu trữ và tầng ứng dụng. Khi Controller phụ thuộc trực tiếp vào cơ sở dữ liệu, mã HTTP bị gắn với cấu trúc persistence; quy tắc nghiệp vụ dễ bị lặp giữa nhiều endpoint và khó tái sử dụng từ API, tác vụ nền hoặc message consumer.
+A Controller should not write SQL directly, invoke `EntityManager`, open transactions, or directly manipulate ORM details to perform a feature. Those operations belong to the persistence boundary and application layer. When a Controller depends directly on the database, HTTP code becomes coupled to persistence structures; business rules are easily duplicated across endpoints and become difficult to reuse from APIs, background jobs, or message consumers.
 
-Ví dụ, khi người dùng gửi biểu mẫu tạo công việc, Controller đọc và kiểm tra dữ liệu request, chuyển nó thành `CreateTaskCommand`, rồi gọi `CreateTaskUseCase`. Dịch vụ ứng dụng tạo đối tượng miền, bảo vệ quy tắc, lưu qua `TaskRepository` trong transaction và trả mã định danh. Controller dùng kết quả đó để chuyển hướng đến trang chi tiết hoặc trả response JSON.
+For example, when a user submits a task creation form, the Controller reads and validates the request data, turns it into a `CreateTaskCommand`, and calls `CreateTaskUseCase`. The application service creates the domain object, enforces rules, persists via `TaskRepository` inside a transaction, and returns the identifier. The Controller uses that result to redirect to the details page or return a JSON response.
 
-## Phân chia trách nhiệm trong luồng MVC
+## Separation of Responsibilities in an MVC Flow
 
-Một luồng MVC điển hình có thể phân chia như sau:
+A typical MVC flow can be divided as follows:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| Controller | Nhận request, chuyển đổi đầu vào, gọi use case, chọn response | Nhận `POST /tasks` và gọi `createTask.handle(command)` |
-| Application service / use case | Điều phối một hành động ứng dụng, phối hợp Model và port, xác định transaction | Tạo công việc và lưu thay đổi |
-| Model / domain service | Bảo vệ bất biến và quyết định nghiệp vụ | Từ chối hoàn thành công việc đã hủy |
-| Repository port | Cung cấp hợp đồng đọc/ghi dữ liệu cho ứng dụng | `TaskRepository.save(task)` |
-| Repository adapter | Thực hiện hợp đồng bằng JPA, JDBC hoặc công nghệ khác | `JpaTaskRepositoryAdapter` |
-| View / response mapper | Trình bày kết quả hoặc chuyển dữ liệu thành response | Render `tasks/details` hoặc trả JSON |
+| Controller | Receive request, convert input, invoke use case, choose response | Receive `POST /tasks` and call `createTask.handle(command)` |
+| Application service / use case | Orchestrate an application action, coordinate Model and ports, define transaction | Create task and save changes |
+| Model / domain service | Protect invariants and make business decisions | Reject completing a cancelled task |
+| Repository port | Provide data read/write contract for the application | `TaskRepository.save(task)` |
+| Repository adapter | Implement the contract using JPA, JDBC, or another technology | `JpaTaskRepositoryAdapter` |
+| View / response mapper | Present the result or convert data into a response | Render `tasks/details` or return JSON |
 
-Controller điều phối ở ranh giới giao tiếp; application service điều phối ở cấp use case. Hai loại điều phối này khác nhau. Controller biết HTTP, form và tên View; application service biết hành động ứng dụng, command, Model và các port cần thiết. Application service không nên biết URL, session HTTP hay template HTML.
+The Controller coordinates at the delivery boundary; the application service coordinates at the use case level. These two kinds of coordination differ. The Controller knows about HTTP, forms, and View names; the application service knows about application actions, commands, the Model, and required ports. The application service should not know about URLs, HTTP sessions, or HTML templates.
 
 ```mermaid
 flowchart TD
-    A[Trình duyệt / API client] -->|HTTP request| B[Router / Dispatcher]
+    A[Browser / API client] -->|HTTP request| B[Router / Dispatcher]
     B --> C[Controller]
-    C -->|Command hoặc Query| D[Application Service]
+    C -->|Command or Query| D[Application Service]
     D --> E[Model / Domain Service]
     D --> F[Repository Port]
     F --> G[Repository Adapter]
     G --> H[(Database)]
-    D -->|Kết quả use case| C
+    D -->|Use case result| C
     C --> I[View / Response]
     I --> A
 ```
 
-Sơ đồ cho thấy Controller không cần biết adapter đang dùng JPA hay JDBC. Nó chỉ cần hợp đồng use case. Application service sử dụng repository port để đọc và ghi; adapter thực hiện chi tiết lưu trữ ở phía hạ tầng.
+The diagram shows that the Controller does not need to know whether the adapter uses JPA or JDBC. It only needs the use case contract. The application service uses the repository port for reading and writing; the adapter implements storage details in the infrastructure layer.
 
-## Ca sử dụng là đơn vị điều phối nghiệp vụ
+## Use Cases Are the Unit of Business Orchestration
 
-Ca sử dụng mô tả một mục tiêu mà người dùng hoặc hệ thống muốn đạt được, chẳng hạn:
+A use case describes a goal that a user or system wants to achieve, such as:
 
-- tạo một công việc;
-- đổi tiêu đề công việc;
-- giao công việc cho thành viên;
-- đánh dấu công việc hoàn thành;
-- tìm danh sách công việc mà người dùng có quyền xem.
+- creating a task;
+- renaming a task;
+- assigning a task to a team member;
+- marking a task as completed;
+- retrieving the list of tasks a user is permitted to view.
 
-Một use case có thể gồm nhiều bước: tải dữ liệu, kiểm tra quyền, đánh giá quy tắc, gọi hành vi Model, lưu kết quả và phát sinh tác động tiếp theo. Những bước này nên được gom ở tầng ứng dụng để mọi adapter đầu vào có thể sử dụng cùng một quy trình.
+A use case may consist of multiple steps: loading data, checking permissions, evaluating rules, invoking Model behavior, persisting results, and triggering follow-up effects. These steps should be grouped in the application layer so that all input adapters can share the same workflow.
 
-Ví dụ, `CreateTaskUseCase` có thể nhận một command thay vì nhận trực tiếp `HttpServletRequest` hoặc form object của Spring:
+For example, `CreateTaskUseCase` can accept a command instead of directly taking an `HttpServletRequest` or a Spring form object:
 
 ```java
 public record CreateTaskCommand(
@@ -63,9 +63,9 @@ public interface CreateTaskUseCase {
 }
 ```
 
-Command thể hiện dữ liệu mà use case cần. Nó không chứa những chi tiết chỉ có ý nghĩa với HTTP như header, cookie, session hoặc tên template. Nếu cùng use case được gọi từ REST API, giao diện HTML hoặc tác vụ nền, mỗi adapter có thể chuyển dữ liệu của mình thành command tương ứng.
+The command represents the data the use case needs. It contains no HTTP-only details such as headers, cookies, sessions, or template names. If the same use case is invoked from a REST API, an HTML UI, or a background job, each adapter can translate its own input into the corresponding command.
 
-### Application service thực hiện use case
+### Application Service Implementing the Use Case
 
 ```java
 @Service
@@ -95,13 +95,13 @@ public class CreateTaskService implements CreateTaskUseCase {
 }
 ```
 
-Dịch vụ ứng dụng thực hiện trình tự của use case: tạo Model qua factory, sau đó lưu qua repository. `Task.create(...)` chịu trách nhiệm kiểm tra các bất biến thuộc về công việc. Ví dụ này giả định `TaskRepository`, `TaskIdGenerator`, `TaskId`, `UserId` và `Task` là các kiểu thuộc ứng dụng/miền đã được định nghĩa.
+The application service executes the use case sequence: creating the Model via a factory, then persisting it through the repository. `Task.create(...)` is responsible for enforcing invariants belonging to a task. This example assumes `TaskRepository`, `TaskIdGenerator`, `TaskId`, `UserId`, and `Task` are already defined application/domain types.
 
-`@Transactional` đặt transaction quanh use case trong ứng dụng Spring. Khi phương thức kết thúc bình thường, transaction có thể commit theo cấu hình; khi có lỗi phù hợp, transaction được rollback theo quy tắc rollback của Spring. Với hệ thống khác, dùng cơ chế transaction tương ứng. Không nên đặt transaction trong Controller vì Controller không phải ranh giới nghiệp vụ ổn định và một use case có thể được gọi từ nhiều kênh.
+`@Transactional` wraps the use case in a transaction in a Spring application. When the method finishes normally, the transaction can commit according to configuration; when an appropriate error occurs, the transaction is rolled back according to Spring's rollback rules. For other frameworks, use the corresponding transaction mechanism. Transactions should not be placed in the Controller because the Controller is not a stable business boundary and a single use case may be invoked from multiple channels.
 
-## Repository cung cấp hợp đồng, adapter thực hiện lưu trữ
+## Repositories Provide Contracts, Adapters Implement Persistence
 
-Application service cần đọc và ghi dữ liệu nhưng không cần biết câu lệnh SQL hoặc chi tiết ORM. Repository port cung cấp hợp đồng phù hợp với nhu cầu của use case:
+The application service needs to read and write data without knowing SQL statements or ORM details. A repository port provides a contract suited to the needs of the use case:
 
 ```java
 public interface TaskRepository {
@@ -110,7 +110,7 @@ public interface TaskRepository {
 }
 ```
 
-Adapter hạ tầng triển khai hợp đồng này:
+An infrastructure adapter implements this contract:
 
 ```java
 @Repository
@@ -138,15 +138,15 @@ public class JpaTaskRepositoryAdapter implements TaskRepository {
 }
 ```
 
-Adapter chuyển giữa đối tượng miền `Task` và entity persistence. Nếu ứng dụng dùng chung một class cho domain entity và JPA entity thì mapper có thể không cần thiết; điều quan trọng là Controller không phụ thuộc trực tiếp vào chi tiết lưu trữ. Khi cần thay đổi công nghệ, test hoặc cấu trúc dữ liệu, ranh giới repository giúp giới hạn phần mã bị ảnh hưởng.
+The adapter converts between the `Task` domain object and the persistence entity. If an application uses the same class for both the domain entity and JPA entity, the mapper might not be needed; what matters is that the Controller does not depend directly on storage details. When technology, tests, or data structures need to change, the repository boundary limits the code affected.
 
-Không phải mọi truy vấn đều cần một repository method theo từng câu SQL. Truy vấn đọc phức tạp cho màn hình báo cáo có thể phù hợp với query service hoặc read model riêng. Dù cách tổ chức nào, Controller vẫn nên gọi hợp đồng ứng dụng thay vì tự tạo truy vấn.
+Not every query needs a dedicated repository method per SQL statement. Complex read queries for reporting screens may fit a separate query service or read model. Regardless of organization, the Controller should call application contracts rather than constructing queries itself.
 
-## Controller gọi use case và chọn response
+## Controllers Invoke Use Cases and Select Responses
 
-Controller nhận request, kiểm tra dữ liệu tại ranh giới web, tạo command và gọi use case. Sau đó Controller chọn cách phản hồi theo loại client.
+The Controller receives the request, validates data at the web boundary, builds a command, and calls the use case. The Controller then selects how to respond depending on the client type.
 
-### Ví dụ Controller render HTML
+### HTML-Rendering Controller Example
 
 ```java
 @Controller
@@ -175,17 +175,17 @@ public class TaskController {
                 userIdFrom(principal)));
 
         redirectAttributes.addFlashAttribute(
-                "message", "Đã tạo công việc");
+                "message", "Task created");
         return "redirect:/tasks/" + id.value();
     }
 }
 ```
 
-Controller không biết cách tạo ID, cách lưu entity hoặc transaction được thực hiện ra sao. Nó chỉ chuyển form thành command, gọi use case và chuyển kết quả thành redirect. Dữ liệu người thực hiện được lấy từ principal đã xác thực; không tin `actorId` do client tự gửi.
+The Controller does not know how IDs are generated, how entities are saved, or how transactions are managed. It simply translates the form into a command, invokes the use case, and turns the result into a redirect. Actor information is taken from the authenticated principal; never trust an `actorId` sent by the client.
 
-### Ví dụ Controller trả JSON
+### JSON-Returning Controller Example
 
-Cùng use case có thể được gọi từ REST adapter:
+The same use case can be called from a REST adapter:
 
 ```java
 @RestController
@@ -214,25 +214,25 @@ public class TaskApiController {
 }
 ```
 
-Hai Controller có thể dùng cùng use case nhưng có request DTO và response khác nhau. Application service không phải viết lại chỉ vì giao diện HTML và API dùng giao thức trình bày khác nhau.
+Both Controllers can share the same use case while having different request DTOs and responses. The application service does not need to be rewritten just because HTML UI and API use different presentation protocols.
 
-## Vì sao Controller không nên thao tác lưu trữ trực tiếp?
+## Why Should Controllers Not Perform Persistence Operations Directly?
 
-Để Controller gọi thẳng repository hoặc `EntityManager` có thể tiện trong một ví dụ rất nhỏ, nhưng khi ứng dụng phát triển, cách làm này thường tạo ra các vấn đề:
+Letting a Controller call repositories or `EntityManager` directly might feel convenient in a tiny example, but as an application grows, this approach creates several problems:
 
-1. **Trộn giao tiếp với nghiệp vụ:** phương thức Controller vừa đọc HTTP, vừa quyết định hành động, vừa lưu dữ liệu.
-2. **Lặp quy trình:** nhiều endpoint có thể lặp kiểm tra quyền, kiểm tra trạng thái, cập nhật và lưu theo những cách không nhất quán.
-3. **Khó tái sử dụng:** tác vụ nền hoặc message consumer phải gọi lại Controller hoặc sao chép logic để thực hiện cùng use case.
-4. **Khó kiểm thử:** muốn kiểm tra quy tắc phải khởi tạo tầng web hoặc mock quá nhiều chi tiết persistence trong Controller.
-5. **Rò rỉ persistence:** Controller có thể trả entity ORM trực tiếp, làm lộ cấu trúc lưu trữ hoặc kích hoạt lazy loading trong lúc render.
-6. **Khó quản lý transaction:** transaction bị gắn với handler cụ thể, trong khi use case có thể gồm nhiều bước cần nguyên tử.
-7. **Khó thay đổi công nghệ:** lớp web phụ thuộc vào JPA, JDBC hoặc câu SQL cụ thể.
+1. **Mixing delivery with business logic:** Controller methods read HTTP, decide actions, and persist data all at once.
+2. **Duplicated workflows:** multiple endpoints end up repeating permission checks, state validations, updates, and saves inconsistently.
+3. **Hard to reuse:** background tasks or message consumers have to call the Controller or duplicate logic to perform the same use case.
+4. **Hard to test:** testing business rules requires initializing the web layer or mocking excessive persistence details inside the Controller.
+5. **Persistence leakage:** Controllers may return ORM entities directly, exposing storage structures or triggering lazy loading during rendering.
+6. **Hard to manage transactions:** transactions become tied to specific handlers, whereas a use case may involve multiple steps requiring atomicity.
+7. **Hard to change technology:** the web layer depends on JPA, JDBC, or specific SQL statements.
 
-Tách use case không phải để tạo thêm lớp hình thức. Nó tạo một nơi ổn định để đặt trình tự nghiệp vụ và ranh giới transaction, giúp nhiều adapter dùng lại cùng hành động.
+Separating use cases is not about adding ceremonial layers. It establishes a stable place for business sequences and transaction boundaries, allowing multiple adapters to reuse the same action.
 
-## Đọc dữ liệu cũng nên qua hợp đồng ứng dụng
+## Reading Data Should Also Go Through Application Contracts
 
-Không chỉ thao tác ghi mới cần use case. Với request đọc, Controller có thể gọi query service hoặc application query handler để lấy dữ liệu dành cho View.
+Not only write operations need use cases. For read requests, the Controller can call a query service or application query handler to obtain data tailored for the View.
 
 ```java
 public interface GetTaskDetailsQuery {
@@ -258,19 +258,19 @@ public class GetTaskDetailsService implements GetTaskDetailsQuery {
 }
 ```
 
-Query service có thể trả một projection hoặc View Model đã được chuẩn bị cho màn hình. `@Transactional(readOnly = true)` là gợi ý cho transaction chỉ đọc trong một số cấu hình; nó không tự động bảo đảm mọi cơ sở dữ liệu hoặc provider đều chặn ghi. Repository đọc có thể được tối ưu riêng mà không buộc phải tải toàn bộ entity graph.
+A query service can return a projection or View Model prepared for the screen. `@Transactional(readOnly = true)` is a hint for read-only transactions in certain configurations; it does not automatically guarantee that every database or provider blocks writes. Read repositories can be optimized independently without forcing the entire entity graph to be loaded.
 
-Đối với ứng dụng nhỏ, Controller có thể gọi một service cung cấp cả query và command. Khi số lượng truy vấn, cách tối ưu và mô hình đọc khác biệt rõ, tách query service giúp giữ trách nhiệm dễ hiểu. Dù lựa chọn nào, Controller không nên tự nối SQL hoặc điều khiển ORM.
+In small applications, a Controller can call a service that provides both queries and commands. When query volume, optimization strategies, and read models diverge significantly, separating a query service helps keep responsibilities clear. Either way, the Controller should not assemble SQL or manipulate the ORM itself.
 
-## Đặt transaction ở ranh giới use case
+## Placing Transactions at the Use Case Boundary
 
-Một use case có thể cần nhiều thao tác lưu trữ phải thành công hoặc thất bại cùng nhau. Ví dụ, khi chuyển công việc sang dự án khác, hệ thống có thể cần tải công việc, tải dự án đích, kiểm tra quyền, cập nhật quan hệ và ghi sự kiện thay đổi.
+A use case may require multiple persistence operations to succeed or fail together. For example, moving a task to another project may require loading the task, loading the target project, checking permissions, updating associations, and recording a change event.
 
-Nếu mỗi repository tự mở và commit transaction riêng, một phần thay đổi có thể được lưu trong khi phần còn lại thất bại. Application service thường là nơi phù hợp để xác định transaction bao trùm toàn bộ use case.
+If each repository opens and commits its own transaction, part of the changes could be persisted while the rest fail. The application service is usually the appropriate place to define a transaction covering the entire use case.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Controller
     participant Service as AssignTaskService
     participant TaskRepo as TaskRepository
@@ -280,132 +280,132 @@ sequenceDiagram
 
     User->>Controller: POST /tasks/42/assign
     Controller->>Service: assign(command)
-    Note over Service,DB: Bắt đầu transaction use case
+    Note over Service,DB: Start use case transaction
     Service->>TaskRepo: findById(42)
     TaskRepo->>DB: SELECT task
     DB-->>TaskRepo: Task record
     TaskRepo-->>Service: Task
-    Service->>ProjectRepo: load project và kiểm tra quyền
+    Service->>ProjectRepo: load project and check permissions
     ProjectRepo->>DB: SELECT project
     DB-->>ProjectRepo: Project record
     ProjectRepo-->>Service: Project
     Service->>Model: task.assignTo(userId)
-    Model-->>Service: Trạng thái mới hoặc lỗi quy tắc
+    Model-->>Service: New state or rule error
     Service->>TaskRepo: save(task)
     TaskRepo->>DB: UPDATE task
-    DB-->>TaskRepo: Thành công
-    TaskRepo-->>Service: Đã lưu
+    DB-->>TaskRepo: Success
+    TaskRepo-->>Service: Saved
     Note over Service,DB: Commit transaction
-    Service-->>Controller: Kết quả use case
+    Service-->>Controller: Use case result
     Controller-->>User: Redirect / response
 ```
 
-Sơ đồ minh họa transaction bao quanh use case. Nếu Model từ chối hành động hoặc lưu trữ thất bại, transaction có thể rollback theo cấu hình. Chỉ trả kết quả thành công sau khi thao tác hoàn tất theo hợp đồng.
+The diagram illustrates a transaction wrapping the use case. If the Model rejects the action or persistence fails, the transaction can roll back as configured. Success is returned only after operations complete according to the contract.
 
-### Tác động bên ngoài và Outbox
+### External Side Effects and the Outbox
 
-Gửi email, gọi API đối tác hoặc publish message không tự động tham gia transaction cơ sở dữ liệu. Nếu service ghi dữ liệu rồi gửi email nhưng email thất bại, hai hệ thống có trạng thái khác nhau. Nếu gửi email trước rồi transaction rollback, người nhận lại nhận thông báo cho một thay đổi chưa được lưu.
+Sending emails, calling partner APIs, or publishing messages do not automatically participate in database transactions. If a service writes data and then sends an email, but the email fails, the two systems have inconsistent states. If the email is sent first and the transaction rolls back, the recipient receives notification for an unsaved change.
 
-Với sự kiện cần gửi đáng tin cậy, có thể ghi một bản ghi outbox trong cùng transaction với thay đổi nghiệp vụ. Một worker đọc outbox sau commit và gửi sự kiện, có retry và idempotency. Đây là một quyết định kiến trúc bổ sung; không cần dùng Outbox cho mọi thông báo không quan trọng.
+For events that must be delivered reliably, an outbox record can be written in the same transaction as the business change. A worker reads the outbox after commit and dispatches the event with retry and idempotency. This is an additional architectural decision; there is no need to use an Outbox for every minor notification.
 
-## Phân biệt lỗi request và lỗi use case
+## Distinguishing Request Errors from Use Case Errors
 
-Controller và application service có thể trả về những nhóm lỗi khác nhau:
+Controllers and application services can surface different categories of errors:
 
-| Nhóm lỗi | Ví dụ | Nơi thường phát hiện | Cách Controller phản hồi |
+| Error Category | Example | Typically Detected At | How the Controller Responds |
 |---|---|---|---|
-| Binding / validation | Ngày sai định dạng, tiêu đề rỗng | Binder hoặc validator tại ranh giới web | Trả lại form hoặc 400 |
-| Không tìm thấy | Công việc không tồn tại | Query/use case hoặc repository result | 404 hoặc trang not found |
-| Không có quyền | Người dùng không được sửa công việc | Security layer hoặc use case/policy | 403 hoặc response theo chính sách |
-| Vi phạm quy tắc | Công việc đã hủy không thể hoàn thành | Model/domain service | Thông báo nghiệp vụ hoặc 409 |
-| Lỗi hạ tầng | Database không khả dụng | Repository adapter | 500 hoặc lỗi dịch vụ phù hợp |
+| Binding / validation | Invalid date format, blank title | Binder or validator at web boundary | Re-render form or 400 |
+| Not found | Task does not exist | Query/use case or repository result | 404 or not-found page |
+| Unauthorized | User is not allowed to edit task | Security layer or use case/policy | 403 or response per policy |
+| Rule violation | Cancelled task cannot be completed | Model/domain service | Business message or 409 |
+| Infrastructure error | Database unavailable | Repository adapter | 500 or appropriate service error |
 
-Không nên để Controller biết chi tiết exception của JPA hoặc SQL. Adapter lưu trữ có thể chuyển lỗi hạ tầng thành lỗi kỹ thuật của ứng dụng; cơ chế xử lý lỗi chung ánh xạ chúng thành response an toàn. Với ứng dụng lớn, `@ControllerAdvice` có thể tập trung xử lý exception và định dạng lỗi cho các Controller.
+Controllers should not know JPA or SQL exception details. Storage adapters can translate infrastructure failures into application-level technical errors; centralized error handling maps them into safe responses. In larger applications, `@ControllerAdvice` can centralize exception handling and error formatting across Controllers.
 
-## Bảo mật khi điều phối use case
+## Security When Orchestrating Use Cases
 
-Tách application service không tự động bảo đảm bảo mật. Luồng xử lý vẫn cần:
+Separating an application service does not automatically ensure security. The flow still needs to:
 
-- xác thực danh tính ở cơ chế bảo mật của ứng dụng;
-- lấy ID người thực hiện từ ngữ cảnh đã xác thực, không tin ID hoặc role client gửi;
-- kiểm tra quyền trên endpoint và đúng tài nguyên;
-- giới hạn trường đầu vào bằng request DTO/form object;
-- kiểm tra quy tắc trạng thái trong Model hoặc dịch vụ nghiệp vụ;
-- dùng parameter binding trong truy vấn, không nối chuỗi SQL từ dữ liệu request;
-- mã hóa đầu ra phù hợp khi render HTML;
-- bảo vệ request thay đổi trạng thái khỏi CSRF khi dùng cookie/session.
+- authenticate identity via the application's security mechanism;
+- extract the actor ID from the authenticated context, never trusting client-supplied IDs or roles;
+- check permissions on the endpoint and on the specific resource;
+- restrict input fields using request DTOs/form objects;
+- enforce state rules inside the Model or domain services;
+- use parameter binding in queries instead of concatenating request strings into SQL;
+- encode output appropriately when rendering HTML;
+- protect state-changing requests against CSRF when using cookies/sessions.
 
-View có thể ẩn nút thao tác để giao diện rõ ràng, nhưng Controller hoặc security layer và application service vẫn phải bảo vệ hành động ở phía máy chủ. Một request trực tiếp không đi qua View vẫn phải chịu cùng quy tắc.
+The View may hide action buttons to keep the UI clean, but the Controller or security layer and the application service must still enforce actions on the server side. Direct requests bypassing the View must remain subject to the exact same rules.
 
-## Kiểm thử theo từng ranh giới
+## Testing Along Each Boundary
 
-Khi Controller chỉ điều phối, có thể kiểm thử từng phần tập trung hơn:
+When the Controller only orchestrates, each layer can be tested in a focused way:
 
-### Kiểm thử Controller
+### Testing Controllers
 
-- route và phương thức HTTP được ánh xạ đúng;
-- dữ liệu request được bind và validate đúng;
-- Controller gọi use case với command/query phù hợp;
-- response chọn đúng View, redirect, status code và DTO;
-- lỗi use case được chuyển thành phản hồi theo hợp đồng.
+- routes and HTTP methods map correctly;
+- request data binds and validates properly;
+- the Controller invokes the use case with the expected command/query;
+- the response selects the right View, redirect, status code, and DTO;
+- use case errors are translated into responses according to contract.
 
-Có thể dùng Spring MockMvc để gửi request mà không cần khởi chạy toàn bộ máy chủ web. Mock application service trong kiểm thử Controller để tập trung vào ranh giới HTTP.
+Spring `MockMvc` can be used to send requests without starting the full web server. Mock the application service in Controller tests to focus on the HTTP boundary.
 
-### Kiểm thử application service
+### Testing Application Services
 
-- use case tải đúng đối tượng qua repository;
-- gọi đúng hành vi Model hoặc domain policy;
-- lưu khi hành động thành công;
-- không lưu khi quy tắc từ chối;
-- transaction và lỗi được xử lý theo kỳ vọng.
+- the use case loads the right objects through repositories;
+- it invokes the right Model behavior or domain policies;
+- it saves when the action succeeds;
+- it does not save when rules reject the action;
+- transactions and errors behave as expected.
 
-Có thể dùng repository giả hoặc mock cho unit test điều phối. Những hành vi phụ thuộc transaction thực, khóa hoặc truy vấn nên có kiểm thử tích hợp riêng.
+Fake repositories or mocks can be used for orchestration unit tests. Behaviors depending on real transactions, locks, or queries should have dedicated integration tests.
 
-### Kiểm thử repository adapter
+### Testing Repository Adapters
 
-- mapping giữa entity persistence và Model đúng;
-- truy vấn trả kết quả đúng;
-- thay đổi được lưu và tải lại;
-- transaction, constraint và locking hoạt động đúng trên database thử nghiệm.
+- mapping between persistence entities and the Model is accurate;
+- queries return expected results;
+- changes are saved and reloaded intact;
+- transactions, constraints, and locking work properly against a test database.
 
-Không cần kiểm tra câu SQL trong mọi bài kiểm thử Controller. Hãy kiểm tra hành vi qua hợp đồng; kiểm thử adapter tập trung vào việc triển khai hợp đồng lưu trữ.
+There is no need to assert SQL statements in every Controller test. Test behavior through contracts; adapter tests focus on the storage implementation of the contract.
 
-## Những dấu hiệu Controller đang làm quá nhiều
+## Signs a Controller Is Doing Too Much
 
-- Controller có `EntityManager`, `JdbcTemplate` hoặc `DataSource` chỉ để thực hiện use case.
-- Controller mở transaction hoặc tự quản lý commit/rollback.
-- Một handler chứa nhiều truy vấn, nhiều bước nghiệp vụ và nhiều lần cập nhật entity.
-- Nhiều Controller lặp lại cùng quy trình kiểm tra trạng thái và lưu dữ liệu.
-- Controller trả entity ORM trực tiếp cho View hoặc JSON serializer.
-- Tác vụ nền phải gọi Controller hoặc sao chép logic từ handler để thực hiện cùng hành động.
-- Kiểm thử quy tắc cần khởi tạo cả MVC context dù không liên quan HTTP.
+- A Controller holds `EntityManager`, `JdbcTemplate`, or `DataSource` just to execute use cases.
+- A Controller opens transactions or manually manages commits/rollbacks.
+- A single handler contains multiple queries, multiple business steps, and multiple entity updates.
+- Multiple Controllers duplicate the same status checks and data-saving workflow.
+- A Controller returns ORM entities directly to Views or JSON serializers.
+- Background jobs have to call the Controller or copy logic from handlers to perform the same action.
+- Testing business rules requires initializing the entire MVC context even though HTTP is irrelevant.
 
-Khi gặp các dấu hiệu này, hãy xác định use case, chuyển trình tự nghiệp vụ sang application service, đặt hợp đồng lưu trữ ở repository và giữ chi tiết công nghệ trong adapter. Đừng tách lớp chỉ vì muốn có thêm interface; mỗi ranh giới cần thể hiện trách nhiệm hoặc phụ thuộc cần kiểm soát.
+When encountering these signs, identify the use case, move the business sequence into an application service, put persistence contracts in a repository, and keep technical details in adapters. Do not split classes just for extra interfaces; every boundary should represent a clear responsibility or a dependency worth controlling.
 
-## Quy trình thiết kế một endpoint theo use case
+## Workflow for Designing a Use-Case-Driven Endpoint
 
-Khi triển khai một chức năng MVC mới, có thể đi theo trình tự:
+When implementing a new MVC feature, follow this sequence:
 
-1. **Mô tả mục tiêu:** người dùng muốn đạt kết quả gì và điều kiện thành công là gì?
-2. **Xác định hợp đồng HTTP:** route, method, request DTO, response hoặc View.
-3. **Xác định command/query:** dữ liệu ứng dụng cần để thực hiện use case, tách khỏi chi tiết HTTP.
-4. **Xác định quy tắc:** bất biến nào thuộc entity, chính sách nào cần domain service và quyền nào cần kiểm tra?
-5. **Xác định dữ liệu:** repository hoặc query port nào cần thiết; dữ liệu đọc có thể dùng projection nào?
-6. **Đặt transaction:** những thao tác nào cần cùng thành công hoặc rollback?
-7. **Triển khai Controller:** bind, validate, tạo command/query, gọi use case và ánh xạ response.
-8. **Kiểm thử theo ranh giới:** Controller, application service, Model và adapter lưu trữ có kiểm thử phù hợp.
+1. **Describe the goal:** what outcome does the user want to achieve and what are the success conditions?
+2. **Define the HTTP contract:** route, method, request DTO, response or View.
+3. **Define the command/query:** application data needed to run the use case, decoupled from HTTP details.
+4. **Identify rules:** which invariants belong to entities, which policies require domain services, and which permissions must be checked?
+5. **Identify data:** which repository or query ports are needed; which projection can reads use?
+6. **Place transactions:** which operations must succeed or roll back together?
+7. **Implement the Controller:** bind, validate, build command/query, invoke use case, and map response.
+8. **Test by boundary:** ensure Controllers, application services, Models, and storage adapters have appropriate tests.
 
-## Câu hỏi tự đánh giá
+## Self-Assessment Questions
 
-Khi review một Controller, hãy tự hỏi:
+When reviewing a Controller, ask:
 
-1. Controller có chủ yếu tiếp nhận request và chọn response không?
-2. Trình tự nghiệp vụ có được đặt trong một use case có thể gọi từ nhiều adapter không?
-3. Controller có phụ thuộc trực tiếp vào SQL, ORM hoặc chi tiết database không?
-4. Repository có cung cấp hợp đồng phù hợp với ứng dụng và che giấu implementation không?
-5. Quy tắc trạng thái được bảo vệ trong Model hoặc domain service chưa?
-6. Transaction có bao trùm đúng use case cần tính nguyên tử không?
-7. Lỗi nghiệp vụ và lỗi hạ tầng có được ánh xạ thành response an toàn không?
-8. Có thể kiểm thử Controller mà không cần kiểm thử lại toàn bộ nghiệp vụ và persistence không?
+1. Does the Controller primarily receive requests and select responses?
+2. Is the business sequence placed in a use case callable from multiple adapters?
+3. Does the Controller depend directly on SQL, ORM, or database details?
+4. Does the repository provide an application-friendly contract while hiding implementation details?
+5. Are state rules protected inside the Model or domain services?
+6. Does the transaction wrap the exact use case requiring atomicity?
+7. Are business errors and infrastructure failures mapped to safe responses?
+8. Can the Controller be tested without re-testing all business rules and persistence?
 
-Controller nên là điểm vào của luồng web và người điều phối kết quả trở lại giao diện. Application service thực hiện use case, Model bảo vệ quy tắc, repository cung cấp hợp đồng lưu trữ và adapter triển khai hợp đồng đó bằng công nghệ cụ thể. Cách tổ chức này giữ MVC rõ trách nhiệm, giúp nghiệp vụ tái sử dụng được từ nhiều kênh và làm cho thay đổi ở giao diện hoặc persistence ít lan sang phần còn lại.
+The Controller should serve as the entry point for the web flow and coordinator returning results to the interface. The application service executes the use case, the Model protects rules, the repository provides the storage contract, and the adapter implements that contract with specific technology. Organizing MVC this way keeps responsibilities clear, allows business logic to be reused across channels, and minimizes ripple effects when the UI or persistence changes.

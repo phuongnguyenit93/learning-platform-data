@@ -1,30 +1,30 @@
-# Tạo index với settings và mappings tường minh
+# Creating an Index with Explicit Settings and Mappings
 
-## 1. Vì sao nên khai báo index trước khi ghi document?
+## 1. Why Declare an Index Before Writing Documents?
 
-Giả sử một ứng dụng Spring Boot lưu sản phẩm vào Elasticsearch để tìm kiếm tên hàng, lọc theo giá, thống kê danh mục và sau này bổ sung tìm kiếm vector. Nếu ứng dụng lập chỉ mục ngay mà không thiết kế trước cấu trúc, Elasticsearch có thể tự tạo index và suy luận kiểu trường từ document đầu tiên. Cách này thuận tiện để thử nghiệm, nhưng có thể khiến schema bị quyết định bởi dữ liệu đến tình cờ.
+Suppose a Spring Boot application stores products in Elasticsearch to search product names, filter by price, aggregate categories, and later add vector search. If the application indexes documents right away without designing the structure beforehand, Elasticsearch may auto-create the index and infer field types from the first document. This is convenient for experimentation, but it can let accidental incoming data dictate your schema.
 
-Ví dụ, document đầu tiên gửi `"price": "1290000"` dưới dạng chuỗi có thể tạo ra kết quả mapping không như ý muốn; trường `name` cần full-text search lại có thể bị dùng sai cho exact filter hoặc sort; đối tượng lồng nhau có thể không giữ được quan hệ giữa các cặp thuộc tính; và nhiều tên trường phát sinh động có thể dẫn đến **mapping explosion**.
+For example, the first document sending `"price": "1290000"` as a string can produce unintended mapping results; a `name` field intended for full-text search might be misused for exact filtering or sorting; nested objects might not preserve relationships between attribute pairs; and many dynamically generated field names can lead to **mapping explosion**.
 
-Vì vậy, với index phục vụ nghiệp vụ, nên tạo index bằng một yêu cầu **Create Index API** có `settings` và `mappings` tường minh. Đây là bước đưa quyết định về cấu trúc dữ liệu, vận hành shard và cách tìm kiếm vào một hợp đồng có thể kiểm tra, review và triển khai nhất quán.
+Therefore, for business-serving indices, you should create the index using a **Create Index API** request with explicit `settings` and `mappings`. This puts decisions about data structure, shard operations, and search behavior into a contract that can be inspected, reviewed, and deployed consistently.
 
-Bài thuộc chương **Index và alias** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Các ví dụ gắn trực tiếp với mục tiêu học lập chỉ mục document, full-text search, Query DSL, relevance scoring, aggregation, mở rộng sang vector search, quản trị shard và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Indexes and Aliases** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. The examples connect directly to learning document indexing, full-text search, Query DSL, relevance scoring, aggregations, extending to vector search, shard management, and Java/Spring Data Elasticsearch integration.
 
-### Sau bài học, bạn sẽ làm được gì?
+### What Will You Be Able to Do After This Lesson?
 
-1. Phân biệt `settings`, `mappings` và `aliases` trong một yêu cầu tạo index.
-2. Chọn các kiểu field phù hợp cho tìm kiếm toàn văn, lọc, sort, aggregation và dữ liệu lồng nhau.
-3. Cấu hình analyzer và normalizer có chủ đích, hiểu tác động đến dữ liệu đã lập chỉ mục.
-4. Tạo index, nạp document, truy vấn và xác minh schema qua REST API.
-5. Nhận diện settings có thể chỉnh sau khi tạo index và thay đổi mapping nào cần tạo index mới/reindex.
-6. Áp dụng alias đọc/ghi để giảm phụ thuộc giữa tên index vật lý và ứng dụng Java/Spring.
+1. Distinguish `settings`, `mappings`, and `aliases` in an index creation request.
+2. Choose appropriate field types for full-text search, filtering, sorting, aggregations, and nested data.
+3. Configure analyzers and normalizers deliberately and understand their impact on already-indexed data.
+4. Create an index, ingest documents, query, and verify the schema via the REST API.
+5. Identify which settings can be adjusted after index creation and which mapping changes require creating a new index/reindexing.
+6. Apply read/write aliases to decouple physical index names from Java/Spring applications.
 
-## 2. Ba thành phần quan trọng khi tạo index
+## 2. Three Important Components When Creating an Index
 
-Cấu trúc cơ bản:
+Basic structure:
 
 ```http
-PUT /<ten-index>
+PUT /<index-name>
 {
   "settings": {
     "...": "..."
@@ -38,25 +38,25 @@ PUT /<ten-index>
 }
 ```
 
-`<ten-index>` là placeholder, cần thay bằng tên index thật khi chạy. Trong Kibana Dev Tools, câu lệnh `PUT /...` đã mang ý nghĩa HTTP method và path; khi dùng curl hoặc Java client, request phải được gửi tới endpoint cluster có xác thực phù hợp.
+`<index-name>` is a placeholder and must be replaced with an actual index name when executing. In Kibana Dev Tools, the `PUT /...` statement already carries the HTTP method and path; when using curl or a Java client, the request must be sent to a cluster endpoint with appropriate authentication.
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question Answered | Examples |
 |---|---|---|
-| `settings` | Index lưu và xử lý dữ liệu với cấu hình vận hành nào? | Số primary shard, số replica, refresh interval, định nghĩa analyzer/normalizer. |
-| `mappings` | Mỗi field có kiểu, cách lập chỉ mục và cách truy vấn nào? | `name: text`, `sku: keyword`, `price: long`, `created_at: date`. |
-| `aliases` | Ứng dụng dùng tên logic nào để đọc/ghi index? | `catalog-products-read`, `catalog-products-write`. |
+| `settings` | With what operational configuration does the index store and process data? | Number of primary shards, number of replicas, refresh interval, analyzer/normalizer definitions. |
+| `mappings` | What type, indexing method, and query behavior does each field have? | `name: text`, `sku: keyword`, `price: long`, `created_at: date`. |
+| `aliases` | Which logical names does the application use to read/write the index? | `catalog-products-read`, `catalog-products-write`. |
 
-Các phần này liên quan nhưng không thay thế nhau. Tăng replica không sửa kiểu field; thay `keyword` thành `text` không đổi số shard; tạo alias không tự copy document. Index thực sự chứa dữ liệu ở các primary shard và bản sao replica.
+These parts are related but do not replace one another. Increasing replicas does not fix a field type; changing `keyword` to `text` does not change the shard count; creating an alias does not automatically copy documents. The index actually holds data in its primary shards and replica copies.
 
-**Nguyên tắc:** chọn schema dựa trên hành vi đọc/ghi dự kiến. Hãy hỏi người dùng sẽ truy vấn field bằng `term`, `match`, `range`, `sort`, `aggregation` hay `knn` trước khi chọn mapping.
+**Rule of thumb:** choose your schema based on expected read/write behavior. Ask whether users will query a field with `term`, `match`, `range`, `sort`, `aggregation`, or `knn` before choosing its mapping.
 
-## 3. Settings: quyết định cấu hình vận hành của index
+## 3. Settings: Determining the Operational Configuration of an Index
 
-### 3.1. Primary shard và replica
+### 3.1. Primary Shards and Replicas
 
-`number_of_shards` quy định số **primary shard** khi tạo index. Mỗi primary shard là một Lucene index độc lập; một index nhiều shard có thể phân phối dữ liệu và xử lý truy vấn trên nhiều node. `number_of_replicas` quy định số bản sao của **mỗi** primary shard nhằm tăng tính sẵn sàng và khả năng phục vụ truy vấn đọc.
+`number_of_shards` specifies the number of **primary shards** when creating an index. Each primary shard is an independent Lucene index; a multi-shard index can distribute data and process queries across multiple nodes. `number_of_replicas` specifies the number of copies of **each** primary shard to increase availability and read query capacity.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -67,17 +67,17 @@ Ví dụ:
 }
 ```
 
-Về mặt logic, cấu hình này yêu cầu **2 primary + 2 replica = 4 shard copies**. Cluster cần đủ node và điều kiện phân bổ để các replica được gán; primary và replica cùng shard không được đặt trên cùng một node.
+Logically, this configuration requests **2 primary + 2 replica = 4 shard copies**. The cluster needs enough nodes and allocation conditions for the replicas to be assigned; a primary and a replica of the same shard cannot be placed on the same node.
 
-- Với **cluster một node để học**, `number_of_replicas: 0` giúp index có thể ở trạng thái green nếu các primary đều sẵn sàng. Không nên đem lựa chọn này làm chuẩn cho production đòi hỏi chịu lỗi node.
-- Với **production**, chọn replica theo yêu cầu chịu lỗi, mức tải đọc, số node và khả năng lưu trữ. Replica không thay thế backup/snapshot.
-- Không có quy tắc “càng nhiều shard càng nhanh”: shard quá nhỏ gây overhead metadata, coordination và segment; shard quá lớn gây áp lực I/O, recovery và song song hóa.
+- For a **single-node learning cluster**, `number_of_replicas: 0` allows the index to stay in a green state if all primaries are ready. Do not treat this choice as a standard for production environments that require node fault tolerance.
+- For **production**, choose replicas based on fault-tolerance requirements, read load, node count, and storage capacity. Replicas do not replace backups/snapshots.
+- There is no "more shards always equals faster" rule: shards that are too small cause metadata, coordination, and segment overhead; shards that are too large create I/O, recovery, and parallelization bottlenecks.
 
-`number_of_shards` là lựa chọn quan trọng lúc tạo index, thường không sửa trực tiếp bằng Update Settings API. Nếu cần cơ cấu shard khác, hãy xem các cơ chế split/shrink với điều kiện tương ứng hoặc tạo index mới và reindex. `number_of_replicas` có thể cập nhật động.
+`number_of_shards` is an important choice at index creation time and usually cannot be modified directly via the Update Settings API. If you need a different shard layout, look into split/shrink mechanisms under their respective preconditions, or create a new index and reindex. `number_of_replicas` can be updated dynamically.
 
-### 3.2. Refresh interval và Near Real-Time
+### 3.2. Refresh Interval and Near Real-Time
 
-`index.refresh_interval` kiểm soát chu kỳ Elasticsearch làm những thay đổi lập chỉ mục trở nên khả kiến với searcher. Ví dụ:
+`index.refresh_interval` controls how often Elasticsearch makes indexing changes visible to searchers. Example:
 
 ```json
 {
@@ -87,18 +87,18 @@ Về mặt logic, cấu hình này yêu cầu **2 primary + 2 replica = 4 shard 
 }
 ```
 
-Refresh không đồng nghĩa flush/translog fsync. Sau khi ghi thành công, `GET` theo ID có thể thấy thay đổi trước khi `_search` nhìn thấy. Khi cần một document tìm được ngay sau thao tác ghi, cân nhắc `refresh=wait_for` cho request cụ thể; tránh ép `refresh=true` sau từng document trong một luồng ghi lớn.
+Refresh is not synonymous with flush/translog fsync. After a successful write, `GET` by ID may see the change before `_search` does. When a document needs to be searchable immediately after a write operation, consider `refresh=wait_for` for that specific request; avoid forcing `refresh=true` after every document in a high-throughput write stream.
 
-Giá trị và hành vi refresh mặc định có thể thay đổi theo phiên bản hoặc môi trường triển khai. Khai báo rõ một giá trị phù hợp workload nếu dự án cần kết quả nhất quán giữa các môi trường, đồng thời đo tác động trên cluster thực tế.
+Default refresh values and behaviors may vary by version or deployment environment. Explicitly declare a value suited to your workload if the project needs consistent results across environments, and measure the impact on a real cluster.
 
-### 3.3. Analyzer và normalizer cũng nằm trong settings
+### 3.3. Analyzers and Normalizers Also Live in Settings
 
-Một số trường trong mappings chỉ **tham chiếu tên analyzer/normalizer**, còn định nghĩa của chúng thuộc `settings.analysis`:
+Some fields in mappings only **reference an analyzer/normalizer name**, while their definitions belong in `settings.analysis`:
 
-- **Analyzer** biến văn bản thành token khi index và thường cả khi search; có thể gồm char filter, tokenizer, token filter. Dùng cho `text`.
-- **Normalizer** chuẩn hóa giá trị `keyword` thành một token, phù hợp exact term, sort và aggregation cần chuẩn hóa hoa/thường hoặc dấu.
+- **Analyzer** turns text into tokens at index time and usually at search time as well; it can include char filters, a tokenizer, and token filters. Used for `text`.
+- **Normalizer** normalizes a `keyword` value into a single token, suited for exact terms, sorting, and aggregations that need case or diacritic normalization.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -122,32 +122,32 @@ Ví dụ:
 }
 ```
 
-Ở đây `asciifolding` hỗ trợ tìm từ không dấu so với từ có dấu, nhưng không thay thế thuật toán tách từ tiếng Việt chuyên dụng. Ví dụ “bàn phím” có thể được chuẩn hóa thành dạng không dấu; độ chính xác relevance thực tế còn phụ thuộc tokenizer, từ ghép, synonym và ngôn ngữ dữ liệu.
+Here `asciifolding` helps match accentless queries against accented words, but it does not replace a dedicated Vietnamese word segmentation algorithm. For example, "bàn phím" can be normalized to its accentless form; actual relevance accuracy still depends on the tokenizer, compound words, synonyms, and data language.
 
-Không gắn `normalizer` vào field `text` hoặc `analyzer` vào field `keyword` theo kiểu tùy ý. Mỗi kiểu field có những tham số phù hợp riêng. Cần kiểm tra analyzer qua `_analyze` trước khi nạp dữ liệu lớn.
+Do not arbitrarily attach a `normalizer` to a `text` field or an `analyzer` to a `keyword` field. Each field type has its own valid parameters. Test analyzers via `_analyze` before ingesting large datasets.
 
-## 4. Mappings: định nghĩa dữ liệu mà truy vấn sẽ thấy
+## 4. Mappings: Defining the Data Queries Will See
 
-### 4.1. Chọn field type từ nhu cầu nghiệp vụ
+### 4.1. Choosing Field Types from Business Needs
 
-| Dữ liệu | Mapping thường phù hợp | Truy vấn thường gặp | Điểm cần lưu ý |
+| Data | Typical Mapping | Common Queries | Points to Note |
 |---|---|---|---|
-| Tên/mô tả sản phẩm | `text` | `match`, `multi_match`, full-text relevance | Văn bản được phân tích thành token; không sort/terms aggregation trực tiếp theo cách thông thường. |
-| SKU, mã đơn, trạng thái | `keyword` | `term`, `terms`, filter, sort, aggregation | Giữ giá trị để so khớp chính xác, có thể kết hợp normalizer. |
-| Giá tiền nguyên | `long` hoặc kiểu numeric phù hợp | `range`, sort, sum/avg | Tránh float cho số tiền cần biểu diễn chính xác; chọn đơn vị nhỏ nhất nếu hợp lý. |
-| Số lượng tồn kho | `integer` hoặc `long` | `range`, filter | Chọn kiểu đủ khoảng giá trị. |
-| Cờ hiển thị/bán hàng | `boolean` | `term` | Giá trị JSON `true`/`false`. |
-| Thời điểm tạo/cập nhật | `date` | `range`, date histogram | Thống nhất định dạng và múi giờ dữ liệu. |
-| Nhãn/tags | `keyword` | `terms`, aggregation | Một field có thể chứa mảng chuỗi mà không cần khai báo kiểu array riêng. |
-| Tọa độ | `geo_point` | Geo distance/bounding box | Dùng khi bài toán có tìm theo vị trí. |
-| Danh sách cặp object phải giữ tính liên kết | `nested` | `nested` query | Tốn chi phí hơn `object` nhưng tránh cross-object match sai. |
-| Vector embedding | `dense_vector` | kNN/vector similarity | Cần xác định số chiều, khả năng index, metric và giới hạn theo phiên bản/provider. |
+| Product name/description | `text` | `match`, `multi_match`, full-text relevance | Text is analyzed into tokens; cannot be sorted or terms-aggregated directly in the usual way. |
+| SKU, order code, status | `keyword` | `term`, `terms`, filter, sort, aggregation | Preserves the value for exact matching; can be combined with a normalizer. |
+| Integer price | `long` or suitable numeric type | `range`, sort, sum/avg | Avoid float for monetary amounts requiring exact representation; choose the smallest unit if appropriate. |
+| Stock quantity | `integer` or `long` | `range`, filter | Choose a type covering the required value range. |
+| Visibility/sales flag | `boolean` | `term` | JSON values `true`/`false`. |
+| Created/updated timestamp | `date` | `range`, date histogram | Standardize data format and time zone. |
+| Labels/tags | `keyword` | `terms`, aggregation | A field can hold an array of strings without declaring a separate array type. |
+| Coordinates | `geo_point` | Geo distance/bounding box | Used when the problem involves location-based search. |
+| List of object pairs that must stay linked | `nested` | `nested` query | Higher cost than `object`, but prevents incorrect cross-object matches. |
+| Vector embedding | `dense_vector` | kNN/vector similarity | Must specify dimensions, indexing capability, metric, and limits by version/provider. |
 
-Trong Elasticsearch, field JSON có thể là một giá trị hoặc mảng nhiều giá trị cùng kiểu; thường **không có loại mapping `array` riêng**. Nếu dữ liệu là mảng object và cần hai điều kiện khớp trên *cùng một phần tử*, dùng `nested` thay vì `object`.
+In Elasticsearch, a JSON field can be a single value or an array of multiple values of the same type; there is usually **no separate `array` mapping type**. If the data is an array of objects and two conditions must match on *the same element*, use `nested` instead of `object`.
 
-### 4.2. Một field có thể cần hai cách lập chỉ mục
+### 4.2. One Field May Need Two Indexing Methods
 
-Tên sản phẩm cần `match` theo câu, nhưng giao diện lại cần sort hoặc exact aggregation theo tên. Có thể khai báo **multi-fields**:
+A product name needs `match` by phrase, yet the UI also needs sorting or exact aggregation by name. You can declare **multi-fields**:
 
 ```json
 {
@@ -164,29 +164,29 @@ Tên sản phẩm cần `match` theo câu, nhưng giao diện lại cần sort h
 }
 ```
 
-- `name` được phân tích để full-text search.
-- `name.raw` là subfield `keyword` cho sort, exact filter/aggregation khi giá trị không bị loại bởi `ignore_above`.
-- `ignore_above` ở đây hạn chế index giá trị dài cho subfield keyword; `_source.name` vẫn lưu nội dung gốc nếu `_source` được bật.
+- `name` is analyzed for full-text search.
+- `name.raw` is a `keyword` subfield for sorting and exact filtering/aggregation when the value is not excluded by `ignore_above`.
+- `ignore_above` here limits indexing long values for the keyword subfield; `_source.name` still stores the original content if `_source` is enabled.
 
-Không nên bật `fielddata` trên một field `text` chỉ để sort/aggregation khi một subfield `keyword` đáp ứng nhu cầu. Điều đó có thể tạo áp lực lớn lên heap.
+Do not enable `fielddata` on a `text` field just to sort/aggregate when a `keyword` subfield meets the need. Doing so can put heavy pressure on the heap.
 
-### 4.3. Kiểm soát dynamic mapping
+### 4.3. Controlling Dynamic Mapping
 
-`mappings.dynamic` quyết định Elasticsearch xử lý **field mới** chưa được khai báo ra sao:
+`mappings.dynamic` determines how Elasticsearch handles **new fields** that have not been declared:
 
-| Giá trị | Ý nghĩa | Khi cân nhắc |
+| Value | Meaning | When to Consider |
 |---|---|---|
-| `true` | Có thể tự thêm mapping cho field mới theo suy luận kiểu | Prototype, dữ liệu có schema mở và được kiểm soát. |
-| `false` | Không tự thêm field mới vào mapping; giá trị vẫn có thể còn trong `_source` nhưng không được index/search qua field ấy | Chấp nhận payload mở nhưng giới hạn schema tìm kiếm. |
-| `strict` | Từ chối document chứa field mới chưa được cho phép tại vị trí áp dụng | Hợp đồng schema rõ, phát hiện lỗi producer sớm. |
+| `true` | Can automatically add mappings for new fields via type inference | Prototyping, open-schema data under controlled input. |
+| `false` | Does not automatically add new fields to mapping; values may still remain in `_source` but are not indexed/searchable via that field | Accepting open payloads while bounding the searchable schema. |
+| `strict` | Rejects documents containing undeclared new fields at the applied level | Clear schema contract, catching producer errors early. |
 
-**`dynamic: "strict"` không có nghĩa document chỉ được chứa giá trị không null hoặc phải có đầy đủ mọi field.** Nó chủ yếu chặn *tên field lạ*. Kiểm tra field bắt buộc, độ dài, giá trị enum và quy tắc nghiệp vụ vẫn cần có ở ứng dụng hoặc pipeline ingest thích hợp.
+**`dynamic: "strict"` does not mean a document must contain only non-null values or must include every field.** It mainly blocks *unknown field names*. Validating required fields, lengths, enum values, and business rules still belongs in the application or an appropriate ingest pipeline.
 
-## 5. Thực hành: tạo index sản phẩm đầy đủ bằng REST
+## 5. Hands-on: Creating a Complete Product Index via REST
 
-Ví dụ sau dùng một cluster Elasticsearch tự quản lý hoặc triển khai có hỗ trợ settings tương ứng. Chạy bằng Kibana Dev Tools trên môi trường học tập; index `catalog-products-v1` nên chưa tồn tại. Ví dụ chủ động chọn 2 primary và 0 replica để chạy được trên cluster một node; production phải xem xét tăng replica theo mục tiêu chịu lỗi.
+The following example uses a self-managed Elasticsearch cluster or a deployment supporting the corresponding settings. Run it in Kibana Dev Tools in a learning environment; the index `catalog-products-v1` should not exist yet. The example intentionally chooses 2 primaries and 0 replicas so it can run on a single-node cluster; production must consider increasing replicas according to fault-tolerance goals.
 
-### Bước 1 — Gửi Create Index API
+### Step 1 — Send the Create Index API Request
 
 ```http
 PUT /catalog-products-v1
@@ -276,19 +276,19 @@ PUT /catalog-products-v1
 }
 ```
 
-Giải thích các quyết định chính:
+Explanation of key decisions:
 
-1. **Index vật lý có version `v1`:** tách version của schema khỏi đường dẫn của ứng dụng.
-2. **2 primary, 0 replica:** chỉ phục vụ bài lab một node, không phải cấu hình HA.
-3. **`refresh_interval=1s`:** yêu cầu refresh định kỳ; đây không phải cam kết kết quả tìm kiếm xuất hiện chính xác sau 1 giây.
-4. **`sku` có normalizer lowercase:** so khớp mã sản phẩm không phụ thuộc hoa/thường; giữ ID của document là một quyết định độc lập với mapping field `sku`.
-5. **`name` có `text` và `name.raw`:** hỗ trợ cả relevance scoring lẫn exact sort/aggregation.
-6. **`price_vnd: long`:** lưu tiền theo VND nguyên để tránh sai số dấu chấm động; nếu lưu tiền tệ có phần lẻ thì chọn đơn vị nhỏ nhất hoặc mô hình số phù hợp.
-7. **`attributes: nested`:** giữ cặp key/value thuộc cùng một phần tử khi truy vấn.
-8. **`dynamic: strict`:** client gửi field lạ sẽ bị từ chối để phát hiện khác biệt schema.
-9. **Hai alias:** ứng dụng tìm kiếm qua `catalog-products-read` và ghi qua `catalog-products-write`.
+1. **Physical index has version `v1`:** decouples the schema version from the application's request path.
+2. **2 primaries, 0 replicas:** only for a single-node lab, not an HA configuration.
+3. **`refresh_interval=1s`:** requests periodic refresh; this is not a guarantee that search results appear in exactly 1 second.
+4. **`sku` has a lowercase normalizer:** matches product codes case-insensitively; choosing the document ID is an independent decision from mapping the `sku` field.
+5. **`name` has `text` and `name.raw`:** supports both relevance scoring and exact sorting/aggregation.
+6. **`price_vnd: long`:** stores prices as integer VND to avoid floating-point rounding issues; if storing currencies with fractional parts, choose the smallest unit or an appropriate numeric model.
+7. **`attributes: nested`:** keeps key/value pairs belonging to the same element together during queries.
+8. **`dynamic: strict`:** clients sending unknown fields are rejected to catch schema drift.
+9. **Two aliases:** the application searches via `catalog-products-read` and writes via `catalog-products-write`.
 
-Phản hồi tạo index thành công có thể chứa:
+A successful index creation response may contain:
 
 ```json
 {
@@ -298,9 +298,9 @@ Phản hồi tạo index thành công có thể chứa:
 }
 ```
 
-`acknowledged` liên quan việc cluster chấp nhận thay đổi metadata; `shards_acknowledged` phản ánh việc các bản sao shard cần thiết đã được khởi động theo ngữ nghĩa của Create Index API. Đừng suy rằng đã có document hoặc mọi replica của mọi thời điểm tương lai đều sẵn sàng chỉ từ phản hồi tạo index.
+`acknowledged` relates to the cluster accepting the metadata change; `shards_acknowledged` reflects whether the required shard copies were started according to the semantics of the Create Index API. Do not infer that documents already exist or that all replicas at every future point in time are ready solely from the index creation response.
 
-### Bước 2 — Kiểm tra index và cấu hình đã lưu
+### Step 2 — Inspect the Index and Stored Configuration
 
 ```http
 HEAD /catalog-products-v1
@@ -318,9 +318,9 @@ GET /_alias/catalog-products-write
 GET /_cat/shards/catalog-products-v1?v
 ```
 
-`HEAD` hữu ích để biết tài nguyên tồn tại (thông qua HTTP status). `_settings` cho biết cài đặt thực tế, kể cả những thiết lập mặc định được Elasticsearch bổ sung; `_mapping` giúp so schema được tạo với bản thiết kế. `_cat/shards` cho biết phân bố shard hiện tại.
+`HEAD` is useful to check whether a resource exists (via HTTP status). `_settings` shows the actual settings, including defaults added by Elasticsearch; `_mapping` lets you compare the created schema against the design. `_cat/shards` shows the current shard distribution.
 
-### Bước 3 — Thử analyzer trước khi lập chỉ mục
+### Step 3 — Test the Analyzer Before Indexing
 
 ```http
 POST /catalog-products-v1/_analyze
@@ -330,9 +330,9 @@ POST /catalog-products-v1/_analyze
 }
 ```
 
-Quan sát danh sách token. Với tokenizer standard và các filter trên, các token đơn giản như `ban`, `phim`, `co`, `khong`, `day` có thể xuất hiện. Analyzer này **không hiểu cụm từ tiếng Việt như một từ ghép chuyên biệt**; nếu dự án cần xử lý từ ghép, đồng nghĩa hoặc phân tích ngôn ngữ nâng cao, phải thử nghiệm giải pháp analyzer khác và đánh giá relevance thực tế.
+Observe the token list. With the standard tokenizer and the filters above, simple tokens such as `ban`, `phim`, `co`, `khong`, `day` can appear. This analyzer **does not understand Vietnamese phrases as specialized compound words**; if a project needs compound words, synonyms, or advanced linguistic analysis, you must test other analyzer solutions and evaluate real-world relevance.
 
-Đối với field normalizer, có thể dùng:
+For a field with a normalizer, you can use:
 
 ```http
 POST /catalog-products-v1/_analyze
@@ -342,9 +342,9 @@ POST /catalog-products-v1/_analyze
 }
 ```
 
-Kết quả minh họa phải cho thấy giá trị được chuẩn hóa về chữ thường, nhưng không chia thành nhiều token chỉ vì có dấu gạch ngang.
+The illustrative result should show the value normalized to lowercase, without being split into multiple tokens just because of the hyphen.
 
-### Bước 4 — Ghi document qua alias write
+### Step 4 — Write a Document via the Write Alias
 
 ```http
 PUT /catalog-products-write/_doc/p-1001?refresh=wait_for
@@ -366,21 +366,21 @@ PUT /catalog-products-write/_doc/p-1001?refresh=wait_for
 }
 ```
 
-Ở đây:
+Here:
 
-- `p-1001` trong đường dẫn là metadata `_id` của document. Field `product_id` trong JSON được index riêng theo mapping; Elasticsearch không tự đồng bộ hai giá trị này.
-- `refresh=wait_for` giúp request đợi đến khi thao tác trở nên khả kiến với tìm kiếm. Nó phù hợp cho bài lab; khi nạp dữ liệu lớn nên cân nhắc Bulk và refresh theo chu kỳ.
-- Do `dynamic=strict`, document chỉ dùng các field đã khai báo. Trường `attributes` nhận một mảng hai nested object.
+- `p-1001` in the path is the document's `_id` metadata. The `product_id` field in the JSON is indexed separately according to the mapping; Elasticsearch does not automatically synchronize these two values.
+- `refresh=wait_for` makes the request wait until the operation becomes visible to search. It is suitable for labs; when ingesting large volumes, consider Bulk and periodic refresh.
+- Because `dynamic=strict`, the document only uses declared fields. The `attributes` field accepts an array of two nested objects.
 
-### Bước 5 — Lấy document qua alias read
+### Step 5 — Retrieve the Document via the Read Alias
 
 ```http
 GET /catalog-products-read/_doc/p-1001
 ```
 
-Phản hồi có `_index` trỏ về concrete index `catalog-products-v1`, `_id` là `p-1001`, và `_source` chứa JSON sản phẩm. Alias hiện trỏ một index nên GET theo ID có thể xác định đích; nếu về sau alias đọc trỏ nhiều index, nên dùng search hoặc xác định index vật lý để GET.
+The response has `_index` pointing to the concrete index `catalog-products-v1`, `_id` as `p-1001`, and `_source` containing the product JSON. The alias currently points to one index, so GET by ID can resolve a target; if the read alias later points to multiple indices, use search or specify the physical index for GET.
 
-### Bước 6 — Full-text search, filter và sort
+### Step 6 — Full-Text Search, Filter, and Sort
 
 ```http
 GET /catalog-products-read/_search
@@ -426,11 +426,11 @@ GET /catalog-products-read/_search
 }
 ```
 
-`match` trên `name` được phân tích theo analyzer. `term` trên `active` và `range` trên `price_vnd` kiểm tra giá trị đã được index. `terms` aggregation trên `category` hoạt động vì field là `keyword`, trong khi `name.raw` có thể dùng để sort/exact match khi cần.
+`match` on `name` is analyzed using the analyzer. `term` on `active` and `range` on `price_vnd` check indexed values. The `terms` aggregation on `category` works because the field is `keyword`, while `name.raw` can be used for sorting/exact matching when needed.
 
-**Điểm đáng chú ý:** mapping phục vụ Query DSL. Một schema khai báo đúng kiểu trường giúp tránh những workaround tốn heap hoặc sai ngữ nghĩa khi truy vấn.
+**Key takeaway:** mappings serve the Query DSL. A schema that declares proper field types avoids heap-heavy workarounds or semantic errors at query time.
 
-### Bước 7 — Truy vấn nested đúng cặp key/value
+### Step 7 — Querying Nested Objects for Exact Key/Value Pairs
 
 ```http
 GET /catalog-products-read/_search
@@ -451,9 +451,9 @@ GET /catalog-products-read/_search
 }
 ```
 
-Hai điều kiện cùng nằm trong một `nested` query nên phải khớp với **cùng một nested object**. Nếu `attributes` chỉ là kiểu `object` thông thường, dữ liệu mảng object có thể bị làm phẳng theo field và cho kết quả sai khi “key” thuộc phần tử A còn “value” thuộc phần tử B.
+Both conditions sit inside the same `nested` query, so they must match **the same nested object**. If `attributes` were only a regular `object` type, array-of-objects data could be flattened per field and produce false matches where "key" comes from element A and "value" comes from element B.
 
-### Bước 8 — Thử nghiệm phát hiện field ngoài schema
+### Step 8 — Testing Out-of-Schema Field Detection
 
 ```http
 PUT /catalog-products-write/_doc/p-1002
@@ -466,49 +466,49 @@ PUT /catalog-products-write/_doc/p-1002
 }
 ```
 
-Vì root mapping khai báo `dynamic: strict`, thao tác trên bị từ chối do field `unexpected_color` chưa được phép. Nếu đây là thuộc tính nghiệp vụ cần tìm kiếm, cần chủ động thêm field vào mapping hoặc sửa mô hình dữ liệu; không tự chuyển `dynamic` về `true` để che lỗi producer.
+Because the root mapping declares `dynamic: strict`, the operation above is rejected since the `unexpected_color` field is not permitted. If this is a business attribute that needs to be searched, intentionally add the field to the mapping or revise the data model; do not blindly switch `dynamic` back to `true` to hide producer bugs.
 
-## 6. Những quyết định mapping thường gây sai trong ứng dụng
+## 6. Mapping Decisions That Often Cause Application Bugs
 
-### 6.1. Dùng `text` cho tất cả chuỗi
+### 6.1. Using `text` for All Strings
 
-Một field có kiểu `text` được phân tích thành token. Nó rất phù hợp cho full-text search nhưng không phù hợp nếu mục tiêu là so khớp chính xác một mã hoặc dùng `terms` aggregation trên nguyên chuỗi. Nên dùng `keyword` cho SKU, trạng thái, country code, category và một số field ID; dùng multi-fields khi cần cả hai nhu cầu.
+A `text` field is analyzed into tokens. It is great for full-text search, but unsuitable if the goal is exact matching on a code or running a `terms` aggregation over the whole string. Use `keyword` for SKU, status, country code, category, and certain ID fields; use multi-fields when both needs exist.
 
-### 6.2. Dùng `keyword` cho mô tả dài
+### 6.2. Using `keyword` for Long Descriptions
 
-`keyword` coi nguyên chuỗi là một giá trị. Truy vấn `term` đòi hỏi giá trị khớp theo ngữ nghĩa kiểu field, không tự hiểu từ đơn trong câu như `match` trên `text`. Mô tả sản phẩm dài thường cần `text` với analyzer đã kiểm chứng.
+`keyword` treats the entire string as a single value. A `term` query requires a value matching the field type semantics and does not automatically match individual words within a sentence like `match` on `text`. Long product descriptions usually need `text` with a verified analyzer.
 
-### 6.3. Lưu số thành chuỗi
+### 6.3. Storing Numbers as Strings
 
-Nếu `price_vnd` là `keyword`, lọc giá `gte/lte` hoặc sort có thể xử lý theo thứ tự chữ thay vì numeric. Điều này gây lỗi tinh vi: chuỗi `"100"` đứng trước `"20"` theo thứ tự từ điển. Khai báo numeric field phù hợp, gửi JSON number và kiểm tra dữ liệu nguồn trước khi index.
+If `price_vnd` is `keyword`, `gte/lte` price filters or sorting can operate lexicographically instead of numerically. This causes subtle bugs: the string `"100"` sorts before `"20"` lexicographically. Declare an appropriate numeric field, send JSON numbers, and validate source data before indexing.
 
-### 6.4. Hiểu sai object, nested và flattened
+### 6.4. Misunderstanding `object`, `nested`, and `flattened`
 
-Mảng object thông thường không giữ chắc quan hệ các field theo từng phần tử trong truy vấn. `nested` duy trì quan hệ đó nhưng mỗi phần tử nested có thể cần thêm Lucene document nội bộ, tăng chi phí lưu/truy vấn. Với key-value map có số khóa thay đổi rất nhiều, có thể xem xét `flattened` khi nhu cầu tìm kiếm chủ yếu theo key/value đơn giản; đây là lựa chọn schema có đánh đổi về kiểu dữ liệu và truy vấn.
+Regular object arrays do not preserve per-element field relationships in queries. `nested` preserves that relationship, but each nested element can require an internal Lucene document, increasing storage and query cost. For key-value maps with highly variable keys, you can consider `flattened` when search needs are mostly simple key/value lookups; this is a schema trade-off affecting data types and queries.
 
-### 6.5. Để dữ liệu động tạo quá nhiều field
+### 6.5. Letting Dynamic Data Create Too Many Fields
 
-Nếu payload có hàng nghìn tên thuộc tính biến thiên như `event.property_123`, `event.property_124`, dynamic mapping có thể tăng field count và memory metadata. Cần mô hình hóa field động, đặt giới hạn mapping thích hợp, cân nhắc `flattened` hoặc chỉ index các thuộc tính có nhu cầu truy vấn.
+If payloads contain thousands of variable attribute names such as `event.property_123`, `event.property_124`, dynamic mapping can increase field counts and metadata memory usage. Model dynamic fields carefully, set appropriate mapping limits, consider `flattened`, or index only the attributes that actually need querying.
 
-### 6.6. Nhầm `_source` với mapping
+### 6.6. Confusing `_source` with Mapping
 
-`_source` là bản JSON nguồn được lưu theo hành vi cấu hình; mapping quyết định field được lập chỉ mục và truy vấn như thế nào. Một field có trong `_source` không nhất thiết được index, ví dụ khi `dynamic=false`. Ngược lại, subfield `name.raw` được index nhưng không phải một khóa JSON độc lập trong `_source`.
+`_source` is the stored source JSON according to configuration; mapping determines how fields are indexed and queried. A field present in `_source` is not necessarily indexed—for example when `dynamic=false`. Conversely, the `name.raw` subfield is indexed but is not a standalone JSON key in `_source`.
 
-## 7. Settings và mappings có thể thay đổi đến mức nào?
+## 7. How Far Can Settings and Mappings Be Changed?
 
-Không phải mọi thay đổi đều có thể thực hiện trực tiếp trên index đang hoạt động.
+Not every change can be applied directly to an active index.
 
-| Nhu cầu thay đổi | Cách xử lý điển hình | Lý do |
+| Change Needed | Typical Approach | Reason |
 |---|---|---|
-| Đổi số replica | Update Index Settings | `number_of_replicas` là setting động. |
-| Đổi refresh interval | Update Index Settings | `refresh_interval` thường có thể cập nhật động. |
-| Thêm field mới chưa tồn tại | Update Mapping API | Cho phép mở rộng mapping phù hợp mà không bắt buộc tạo index mới. |
-| Đổi field `price_vnd` từ `keyword` thành `long` | Tạo index mới, reindex dữ liệu | Kiểu đã lập chỉ mục không thể đổi trực tiếp tùy ý. |
-| Đổi analyzer của field `name` đã index | Tạo index mới, reindex | Token của document cũ không được lập chỉ mục lại chỉ bằng cách sửa setting. |
-| Đổi số primary shard | Xem split/shrink khi đủ điều kiện hoặc tạo/reindex | Không cập nhật số primary shard trực tiếp bằng lệnh settings thông thường. |
-| Đổi cấu trúc nested/object | Thường tạo index mới, reindex | Cách lưu và truy vấn Lucene khác nhau. |
+| Change replica count | Update Index Settings | `number_of_replicas` is a dynamic setting. |
+| Change refresh interval | Update Index Settings | `refresh_interval` can generally be updated dynamically. |
+| Add a new field that does not exist yet | Update Mapping API | Allows valid mapping expansion without requiring a new index. |
+| Change `price_vnd` field from `keyword` to `long` | Create new index, reindex data | Already-indexed field types cannot be changed arbitrarily in place. |
+| Change analyzer of an already-indexed `name` field | Create new index, reindex | Tokens of existing documents are not re-indexed just by editing a setting. |
+| Change primary shard count | Consider split/shrink when eligible, or create/reindex | Primary shard count cannot be updated directly with regular settings commands. |
+| Change nested/object structure | Usually create new index, reindex | Lucene storage and query structures differ. |
 
-### Thay đổi setting động
+### Changing Dynamic Settings
 
 ```http
 PUT /catalog-products-v1/_settings
@@ -520,9 +520,9 @@ PUT /catalog-products-v1/_settings
 }
 ```
 
-Nếu chạy trên cluster **một node**, tăng replica lên 1 sẽ khiến bản sao không thể phân bổ trên cùng node với primary; cluster/index có thể chuyển yellow do replica chưa được gán. Đối với lab một node, có thể chỉ chỉnh `refresh_interval` và giữ replica bằng 0.
+If running on a **single-node** cluster, increasing replicas to 1 prevents the replica from being allocated on the same node as the primary; the cluster/index may turn yellow due to unassigned replicas. For a single-node lab, you can adjust only `refresh_interval` and keep replicas at 0.
 
-### Thêm field mới có chủ đích
+### Deliberately Adding a New Field
 
 ```http
 PUT /catalog-products-v1/_mapping
@@ -535,19 +535,19 @@ PUT /catalog-products-v1/_mapping
 }
 ```
 
-Lệnh thêm mapping cho field mới; nó **không tự điền giá trị `brand` cho document cũ**. Nếu muốn tìm theo brand của dữ liệu hiện tại, cần cập nhật/reindex các document từ nguồn dữ liệu phù hợp. Không thể sử dụng cách này để đổi `name` từ `text` sang `keyword` đang tồn tại.
+This command adds a mapping for a new field; it **does not automatically populate `brand` values for existing documents**. If you want to search by brand on existing data, you must update/reindex documents from an appropriate data source. You cannot use this method to change an existing `name` field from `text` to `keyword`.
 
-### Chuyển schema với index mới và alias
+### Switching Schemas with a New Index and Aliases
 
-Khi phải thay kiểu trường hoặc analyzer, quy trình an toàn hơn là **version index**:
+When you must change a field type or analyzer, the safer workflow is **index versioning**:
 
-1. Tạo `catalog-products-v2` với settings/mappings mong muốn, kiểm tra analyzer và số shard.
-2. Nạp dữ liệu từ hệ nguồn hoặc dùng Reindex API khi nguồn trong Elasticsearch phù hợp.
-3. Xử lý thay đổi dữ liệu phát sinh trong lúc chuyển, bằng cơ chế đóng băng ghi ngắn, catch-up từ event log hoặc chiến lược đồng bộ được thiết kế.
-4. Đối soát document, các truy vấn quan trọng, aggregation và độ trễ.
-5. Chuyển alias đọc/ghi bằng `POST /_aliases`, xác minh trạng thái, rồi mới cân nhắc xóa v1.
+1. Create `catalog-products-v2` with the desired settings/mappings, verifying analyzers and shard count.
+2. Load data from the source system or use the Reindex API when an Elasticsearch source is appropriate.
+3. Handle data changes occurring during migration via a brief write freeze, catch-up from an event log, or a designed synchronization strategy.
+4. Reconcile documents, key queries, aggregations, and latency.
+5. Switch read/write aliases using `POST /_aliases`, verify status, and only then consider deleting v1.
 
-Ví dụ reindex ở môi trường thử nghiệm khi v2 đã tồn tại và đã khai báo schema:
+Reindex example in a test environment once v2 exists and has its schema declared:
 
 ```http
 POST /_reindex
@@ -561,9 +561,9 @@ POST /_reindex
 }
 ```
 
-`_reindex` không tự sao chép settings/mappings của nguồn sang đích, nên phải tạo v2 trước. Lệnh cũng không tự đảm bảo nhận đủ những bản ghi tiếp tục thay đổi ở nguồn trong suốt thời gian sao chép.
+`_reindex` does not automatically copy settings/mappings from source to destination, so v2 must be created first. The command also does not automatically guarantee capturing records that continue changing on the source during the copy.
 
-Sau khi v2 đã sẵn sàng, có thể chuyển alias:
+Once v2 is ready, you can switch aliases:
 
 ```http
 POST /_aliases
@@ -598,13 +598,13 @@ POST /_aliases
 }
 ```
 
-Các cập nhật alias được gửi chung để thay đổi metadata nhất quán ở mức API; vẫn phải kiểm tra phản hồi và trạng thái alias, cũng như bảo đảm công việc đồng bộ dữ liệu được thực hiện đúng. **Chuyển alias không chuyển dữ liệu và không biến Elasticsearch thành transaction đa hệ thống.**
+Alias updates are submitted together to change metadata consistently at the API level; you still must inspect the response and alias state, as well as ensure data synchronization is properly completed. **Switching aliases does not move data and does not turn Elasticsearch into a cross-system transaction.**
 
-## 8. Index template: cách áp dụng schema cho nhiều index
+## 8. Index Templates: Applying a Schema to Multiple Indices
 
-Nếu ứng dụng cần tạo nhiều index theo thế hệ hoặc môi trường, viết tay JSON cho từng index dễ dẫn đến lệch cấu hình. **Composable index template** cho phép định nghĩa settings/mappings/aliases cho các index mới khớp mẫu tên.
+If an application needs to create multiple indices across generations or environments, hand-writing JSON for every index easily leads to configuration drift. A **composable index template** lets you define settings/mappings/aliases for new indices matching a name pattern.
 
-Ví dụ template tối giản dành cho một dòng index riêng; trong dự án thật cần thống nhất nó với cấu hình analyzer/mapping đầy đủ:
+Example of a minimal template for a separate index series; in a real project, align it with the complete analyzer/mapping configuration:
 
 ```http
 PUT /_index_template/catalog-products-template
@@ -629,19 +629,19 @@ PUT /_index_template/catalog-products-template
 }
 ```
 
-Template trên mang tính minh họa cách khai báo. Nó **không sửa ngược** `catalog-products-v1` đã tạo; chỉ được xét khi tạo index mới khớp mẫu. Nếu tạo `catalog-products-v2` và cần đầy đủ mapping từ bài lab, phải cung cấp schema đầy đủ bằng template hoặc Create Index API, không mặc định rằng ví dụ template rút gọn là tương đương với v1.
+The template above illustrates the declaration syntax. It **does not retroactively modify** the already-created `catalog-products-v1`; it is only evaluated when creating a new index matching the pattern. If you create `catalog-products-v2` and need the full mapping from the lab, provide the complete schema via the template or Create Index API—do not assume the shortened template example is equivalent to v1.
 
-Kiểm tra xem template nào sẽ được áp dụng cho một tên index giả định:
+Check which template would apply to a hypothetical index name:
 
 ```http
 POST /_index_template/_simulate_index/catalog-products-v3
 ```
 
-Khi nhiều template cùng khớp một index, priority và quy tắc kết hợp component template quyết định cấu hình hiệu lực. Với dự án có template hệ thống tích hợp sẵn (logs, metrics, data streams), tránh dùng index pattern quá rộng hoặc priority gây ghi đè ngoài ý muốn. Cần hiểu rõ tên index vật lý khác với **alias** và **data stream**; data stream có yêu cầu template và lifecycle riêng.
+When multiple templates match an index, priority and component template composition rules determine the effective configuration. In projects with built-in system templates (logs, metrics, data streams), avoid overly broad index patterns or priorities that cause unintended overrides. Understand clearly how a physical index name differs from an **alias** and a **data stream**; data streams have their own template and lifecycle requirements.
 
-## 9. Cấu hình liên quan vector search và một số kiểu dữ liệu đặc biệt
+## 9. Configurations Related to Vector Search and Special Data Types
 
-Mô hình index sản phẩm có thể mở rộng với vector embedding để hỗ trợ semantic search. Một field vector phải được thiết kế trước về **số chiều** và **cách đo tương đồng**. Ví dụ ý tưởng khai báo:
+A product index model can be extended with vector embeddings to support semantic search. A vector field must be designed upfront in terms of **dimensions** and **similarity metric**. Conceptual declaration example:
 
 ```json
 {
@@ -658,26 +658,26 @@ Mô hình index sản phẩm có thể mở rộng với vector embedding để 
 }
 ```
 
-Đoạn trên là một **ví dụ mapping cho index riêng**, không phải body đầy đủ để thêm trực tiếp vào index bài lab đã có schema strict. Nó giả định model sinh embedding 384 chiều. Những lựa chọn index options, lượng tử hóa, giới hạn số chiều và cách xử lý vector phụ thuộc phiên bản Elasticsearch và loại triển khai; cần kiểm tra khả năng hỗ trợ trước khi tạo production index.
+The snippet above is a **mapping example for a separate index**, not a complete body to add directly into the lab index that already has a strict schema. It assumes an embedding model producing 384 dimensions. Index options, quantization, dimension limits, and vector handling depend on the Elasticsearch version and deployment type; verify support before creating a production index.
 
-Đổi sang model embedding có số chiều khác thường đòi hỏi **field/vector index mới và tái tạo embedding**. Không nên cố nhét vector 768 chiều vào một field đã khai báo 384 chiều. Chất lượng vector search còn phụ thuộc dữ liệu, model, kết hợp filter metadata và cách chọn approximate/exact search.
+Switching to an embedding model with a different dimensionality usually requires **a new field/vector index and regenerating embeddings**. Do not try to force 768-dimensional vectors into a field declared with 384 dimensions. Vector search quality also depends on data, the model, metadata filter combinations, and choosing approximate vs. exact search.
 
-Các nhu cầu như `geo_point`, `join`, `flattened` hoặc custom similarity cũng cần chọn mapping có chủ đích dựa trên truy vấn thật. Chỉ thêm cấu trúc mà ứng dụng sẽ sử dụng, vì mỗi lựa chọn có chi phí index/storage/search.
+Needs such as `geo_point`, `join`, `flattened`, or custom similarity also require deliberate mapping choices based on real queries. Only add structures the application will actually use, as every choice carries indexing/storage/search cost.
 
-## 10. Tích hợp trong Java và Spring Data Elasticsearch
+## 10. Integration in Java and Spring Data Elasticsearch
 
-Một ứng dụng Java thường nên quản lý việc tạo index như bước provisioning/migration có kiểm soát, thay vì để mọi instance khi khởi động tự thử tạo cùng một index. Điều này giúp kiểm tra lỗi schema và triển khai cùng phiên bản index một cách minh bạch.
+A Java application should generally manage index creation as a controlled provisioning/migration step, rather than having every instance attempt to create the same index on startup. This makes schema error checking and deploying consistent index versions transparent.
 
-### Java API Client: tạo index với các kiểu field cơ bản
+### Java API Client: Creating an Index with Basic Field Types
 
-Ví dụ rút gọn minh họa API typed của Elasticsearch Java API Client. Bài thực hành REST phía trên vẫn là nguồn cấu hình đầy đủ hơn cho analyzer, nested mapping và alias:
+This condensed example illustrates the typed API of the Elasticsearch Java API Client. The REST hands-on section above remains the fuller reference for analyzers, nested mappings, and aliases:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.mapping.DynamicMapping;
 import co.elastic.clients.elasticsearch.indices.CreateIndexResponse;
 
-// client là ElasticsearchClient đã cấu hình với cluster.
+// client is an ElasticsearchClient configured for the cluster.
 CreateIndexResponse result = client.indices().create(c -> c
     .index("catalog-products-java-v1")
     .settings(s -> s
@@ -694,23 +694,23 @@ CreateIndexResponse result = client.indices().create(c -> c
 System.out.println(result.acknowledged());
 ```
 
-Tên API cụ thể có thể thay đổi khi nâng cấp client, nên dùng phiên bản Java API Client tương thích với server và kiểm tra tài liệu của phiên bản đó. Tên index ví dụ `catalog-products-java-v1` được chọn riêng để tránh đụng index lab đã tạo.
+Specific API names can change when upgrading the client, so use a Java API Client version compatible with the server and check that version's documentation. The example index name `catalog-products-java-v1` is chosen separately to avoid colliding with the lab index already created.
 
-Với cấu hình mappings dài, có thể đưa JSON đã review vào quy trình migration/deployment thay vì lặp toàn bộ schema bằng builder ở nhiều service. Quan trọng là mọi môi trường áp dụng cùng schema nguồn đã kiểm soát phiên bản.
+For large mappings configurations, you can feed reviewed JSON into a migration/deployment pipeline rather than repeating the entire schema via builders across multiple services. What matters is that every environment applies the same version-controlled source schema.
 
-### Spring Data Elasticsearch và quản lý schema
+### Spring Data Elasticsearch and Schema Management
 
-Spring Data Elasticsearch hỗ trợ annotation mapping trên entity, ví dụ `@Document`, `@Field` và API quản lý index. Tuy nhiên, tự động tạo mapping từ Java class không phải lúc nào cũng thể hiện đầy đủ analyzer, normalizer, nested, custom settings hay chiến lược alias production.
+Spring Data Elasticsearch supports mapping annotations on entities, such as `@Document`, `@Field`, and index management APIs. However, auto-generating mappings from Java classes does not always fully express custom analyzers, normalizers, nested fields, custom settings, or production alias strategies.
 
-Trong hệ thống nhiều service:
+In a multi-service system:
 
-- Chọn **một điểm chịu trách nhiệm tạo/migrate index**.
-- Giữ schema trong file cấu hình hoặc migration có review và version.
-- Ánh xạ Java field với kiểu Elasticsearch có chủ đích, đồng bộ quy ước tên JSON.
-- Đọc/ghi qua alias logic khi yêu cầu chuyển schema mà không đổi code client.
-- Nếu bật cơ chế tạo index tự động của framework, xác định rõ thời điểm, quyền và kết quả khi index đã tồn tại.
+- Pick **a single point responsible for creating/migrating indices**.
+- Keep the schema in reviewed, version-controlled config files or migrations.
+- Map Java fields to Elasticsearch types deliberately, aligning JSON naming conventions.
+- Read/write through logical aliases when schema switches are needed without changing client code.
+- If framework auto-index creation is enabled, explicitly define when it runs, what permissions it uses, and what happens if the index already exists.
 
-Ví dụ cấu hình ứng dụng:
+Example application configuration:
 
 ```yaml
 search:
@@ -719,24 +719,24 @@ search:
     write-alias: catalog-products-write
 ```
 
-Đây là thuộc tính cấu hình **do ứng dụng tự định nghĩa**, không phải khóa mặc định của Spring Boot. Ứng dụng tự binding các giá trị này vào service/repository tương ứng.
+These are **application-defined** configuration properties, not default Spring Boot keys. The application binds these values into the corresponding services/repositories itself.
 
-## 11. Những lỗi thường gặp khi tạo index
+## 11. Common Errors When Creating an Index
 
-| Triệu chứng/lỗi | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom/Error | Cause to Check | Resolution |
 |---|---|---|
-| `resource_already_exists_exception` | Index đã tồn tại | Kiểm tra `HEAD`/`GET`, so schema đã có; không xóa index đang chứa dữ liệu chỉ để chạy lại script. |
-| `invalid_index_name_exception` | Tên sai quy tắc: chữ hoa, ký tự không hợp lệ, prefix đặc biệt | Chọn tên chữ thường ổn định, ví dụ `catalog-products-v1`. |
-| `mapper_parsing_exception` | JSON/mapping không hợp lệ, field type hoặc option không khớp | Kiểm tra đường dẫn settings/mappings và tên tham số; thử Create Index trên index lab mới. |
-| `strict_dynamic_mapping_exception` | Document chứa field chưa khai báo dưới `dynamic: strict` | Sửa producer hoặc cập nhật schema có chủ đích. |
-| `document_parsing_exception` | Giá trị document không parse được theo kiểu field | Kiểm tra kiểu JSON, định dạng date, số và dữ liệu nguồn. |
-| Không tìm thấy văn bản có dấu/không dấu như mong đợi | Analyzer/tokenization chưa phù hợp | Dùng `_analyze`, so index-time và search-time analyzer. |
-| Không sort/aggregate được `text` | Field thiếu keyword multi-field | Dùng `name.raw`/`keyword` phù hợp; reindex khi cần bổ sung giá trị cũ cho subfield mới. |
-| Index yellow sau khi tạo | Replica chưa được phân bổ, thường do chỉ có một node | Kiểm tra `_cat/shards` và mục tiêu HA; không coi yellow là mất primary. |
-| API ghi qua alias thất bại | Alias không có write index rõ ràng khi trỏ nhiều index | Dùng `is_write_index` và kiểm tra `GET /_alias/...`. |
-| Đổi mapping nhưng search cũ vẫn không đúng | Document trước đó chưa có token/field mới | Reindex hoặc cập nhật dữ liệu để xây lại inverted index. |
+| `resource_already_exists_exception` | Index already exists | Check with `HEAD`/`GET`, compare existing schema; do not delete an index containing data just to rerun a script. |
+| `invalid_index_name_exception` | Name violates rules: uppercase letters, invalid characters, special prefixes | Pick a stable lowercase name, e.g., `catalog-products-v1`. |
+| `mapper_parsing_exception` | Invalid JSON/mapping, mismatched field type or option | Check settings/mappings paths and parameter names; test Create Index on a new lab index. |
+| `strict_dynamic_mapping_exception` | Document contains an undeclared field under `dynamic: strict` | Fix the producer or update the schema deliberately. |
+| `document_parsing_exception` | Document value cannot be parsed as the field type | Check JSON types, date formats, numbers, and source data. |
+| Accented/accentless text does not match as expected | Analyzer/tokenization does not fit | Use `_analyze`, compare index-time and search-time analyzers. |
+| Cannot sort/aggregate on `text` | Field lacks a keyword multi-field | Use `name.raw`/`keyword` appropriately; reindex when historical values are needed for a new subfield. |
+| Index is yellow after creation | Replicas are unassigned, often due to having only one node | Check `_cat/shards` and HA goals; do not assume yellow means primary loss. |
+| Writing via alias fails | Alias lacks an unambiguous write index when pointing to multiple indices | Use `is_write_index` and check `GET /_alias/...`. |
+| Changed mapping, but old searches are still wrong | Earlier documents lack the new tokens/fields | Reindex or update data to rebuild the inverted index. |
 
-Khi tạo index thất bại, hãy đọc **error type và reason** trong JSON phản hồi, không chỉ nhìn HTTP status. Nếu cần xác nhận cluster/index healthy, dùng:
+When index creation fails, read the **error type and reason** in the JSON response rather than looking only at the HTTP status. To verify whether the cluster/index is healthy, use:
 
 ```http
 GET /_cluster/health/catalog-products-v1
@@ -746,53 +746,53 @@ GET /_cat/indices/catalog-products-v1?v
 GET /_cat/shards/catalog-products-v1?v
 ```
 
-Tài khoản cần có quyền tạo và quản lý index tương ứng. Trong hệ thống production, cấu hình quyền cho dịch vụ runtime thường khác tài khoản provisioning; hạn chế quyền create/delete index của ứng dụng khi không cần thiết. Cơ chế alias hay `dynamic=strict` không thay thế phân quyền.
+The account needs permissions to create and manage the corresponding indices. In production systems, runtime service permissions are usually separate from provisioning accounts; restrict create/delete index permissions for applications when unnecessary. Aliases or `dynamic=strict` do not replace authorization.
 
-## 12. Đưa schema vào quy trình phát triển và kiểm tra
+## 12. Integrating Schemas into Development and Testing Workflows
 
-Một bản định nghĩa index tốt không chỉ là JSON hợp lệ. Nó nên trả lời được những câu hỏi sau:
+A good index definition is not just valid JSON. It should answer the following questions:
 
-1. **Workload:** có bao nhiêu document, dung lượng tăng thế nào, tỷ lệ ghi/tìm kiếm, yêu cầu latency và availability ra sao?
-2. **Shard:** số primary/replica dựa trên quy mô thật hay chỉ copy từ ví dụ khác? Có kế hoạch thay đổi khi dữ liệu lớn lên không?
-3. **Field types:** field nào dùng full-text, field nào filter/sort/aggregation, field nào cần nested hoặc vector?
-4. **Analysis:** analyzer/normalizer xử lý đúng dữ liệu tiếng Việt và SKU chưa? Có ví dụ đầu vào/đầu ra đã kiểm tra bằng `_analyze` không?
-5. **Schema evolution:** ai được phép thêm field? Các thay đổi không tương thích sẽ tạo v2/reindex thế nào?
-6. **Alias:** service chỉ biết logical alias hay đang hard-code index vật lý? Có write index xác định không?
-7. **Durability:** replica, snapshot và phục hồi lỗi đã được thiết kế? Replica không phải backup.
-8. **Observability:** đã đo refresh, search latency, shard size, số field và lỗi mapping/ingest chưa?
+1. **Workload:** how many documents, how fast does storage grow, what is the write/search ratio, and what are the latency and availability requirements?
+2. **Shards:** are primary/replica counts based on actual scale or copied from another example? Is there a plan for when data grows?
+3. **Field types:** which fields are for full-text, which for filtering/sorting/aggregations, and which need nested or vector types?
+4. **Analysis:** do the analyzer/normalizer handle Vietnamese data and SKUs properly? Are there input/output examples verified with `_analyze`?
+5. **Schema evolution:** who is allowed to add fields? How will incompatible changes create v2/reindex?
+6. **Aliases:** do services only know logical aliases or are they hard-coding physical indices? Is there a clearly defined write index?
+7. **Durability:** have replicas, snapshots, and failure recovery been designed? Replicas are not backups.
+8. **Observability:** have refresh, search latency, shard size, field count, and mapping/ingest errors been measured?
 
-Ở môi trường phát triển, có thể thực hiện bài kiểm thử thủ công trước khi tích hợp:
+In development environments, you can perform manual verification before integration:
 
-- Tạo index mới với cấu hình dự định dùng.
-- Gọi `GET /<index>/_mapping` và `GET /<index>/_settings` để xác nhận.
-- Gửi document mẫu chuẩn và một document có field sai để kiểm tra `dynamic=strict`.
-- Thử full-text match, exact term, range, sort, aggregation và nested query đúng case sử dụng.
-- Thử refresh/search sau khi ghi, xem alias đọc/ghi.
-- Thử kịch bản thêm field và chuyển index version trên dữ liệu mô phỏng.
+- Create a new index with the intended configuration.
+- Call `GET /<index>/_mapping` and `GET /<index>/_settings` to confirm.
+- Send a valid sample document and a document with an invalid field to verify `dynamic=strict`.
+- Test full-text match, exact term, range, sort, aggregation, and nested queries matching real use cases.
+- Test refresh/search after writing, and check read/write aliases.
+- Test adding a field and switching index versions on simulated data.
 
-Chỉ sau khi schema hoạt động ổn định mới nên cho pipeline ingest lớn ghi dữ liệu vào index thật.
+Only after the schema behaves reliably should a large ingest pipeline write data into a real index.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Khi nào nên khai báo `number_of_shards` và `number_of_replicas` ngay từ Create Index API? Setting nào có thể thay đổi động?
-2. Vì sao field `sku` nên là `keyword`, còn `name` thường là `text`? Khi nào cần `name.raw`?
-3. Analyzer và normalizer khác nhau thế nào? Chúng được khai báo ở phần nào của Create Index API?
-4. `dynamic: strict` có ngăn document thiếu trường `price_vnd` không? Có ngăn trường chưa khai báo không?
-5. Vì sao mảng object `attributes` cần `nested` nếu query phải khớp cặp `key/value` trên cùng một phần tử?
-6. Sau khi tạo index, ứng dụng muốn đổi `name` sang analyzer hoàn toàn khác. Có thể chỉ gọi Update Settings rồi mọi document cũ tự đổi token không?
-7. Vì sao replica 1 có thể làm một index yellow trên cluster một node? Có nghĩa dữ liệu primary đã mất không?
-8. Create Index API có thể khai báo alias đọc/ghi ngay từ đầu không? Tại sao cần `is_write_index` khi alias có nhiều đích?
-9. Reindex dữ liệu từ v1 sang v2 có tự chuyển mappings/settings và những document mới phát sinh trong khi reindex chạy không?
-10. Nếu bổ sung `dense_vector` cho semantic search, tại sao phải đồng bộ số chiều với model embedding và kiểm tra compatibility trước khi triển khai?
+1. When should `number_of_shards` and `number_of_replicas` be declared upfront in the Create Index API? Which setting can be changed dynamically?
+2. Why should the `sku` field be `keyword`, while `name` is usually `text`? When is `name.raw` needed?
+3. How do analyzers and normalizers differ? Where are they declared in the Create Index API?
+4. Does `dynamic: strict` reject a document missing the `price_vnd` field? Does it reject an undeclared field?
+5. Why does the `attributes` object array require `nested` if queries must match `key/value` pairs on the same element?
+6. After creating an index, the application wants to switch `name` to a completely different analyzer. Can you just call Update Settings and have all old documents automatically re-tokenize?
+7. Why can replica 1 make an index yellow on a single-node cluster? Does that mean primary data is lost?
+8. Can the Create Index API declare read/write aliases from the start? Why is `is_write_index` needed when an alias has multiple targets?
+9. Does reindexing data from v1 to v2 automatically transfer mappings/settings and new documents arriving while reindexing runs?
+10. If adding `dense_vector` for semantic search, why must dimensions align with the embedding model and compatibility be checked before deployment?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Create index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-create) — cấu trúc `settings`, `mappings` và `aliases` khi tạo index.
-- [Index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules) — cấu hình shard, refresh và các settings liên quan.
-- [Mapping](https://www.elastic.co/docs/manage-data/data-store/mapping) — kiểu field, dynamic mapping và cập nhật schema.
-- [Analyzer](https://www.elastic.co/docs/manage-data/data-store/text-analysis/anatomy-of-an-analyzer) — thành phần tokenizer/filter và cơ chế phân tích văn bản.
-- [Aliases](https://www.elastic.co/docs/manage-data/data-store/aliases) — read/write aliases và chuyển đích index.
-- [Index templates](https://www.elastic.co/docs/manage-data/data-store/templates) — áp dụng cấu hình cho các index được tạo trong tương lai.
-- [Reindex API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-reindex) — sao chép lại dữ liệu sang index có schema mới.
+- [Create index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-create) — structure of `settings`, `mappings`, and `aliases` when creating an index.
+- [Index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules) — shard, refresh, and related settings configuration.
+- [Mapping](https://www.elastic.co/docs/manage-data/data-store/mapping) — field types, dynamic mapping, and schema updates.
+- [Analyzer](https://www.elastic.co/docs/manage-data/data-store/text-analysis/anatomy-of-an-analyzer) — tokenizer/filter components and text analysis mechanism.
+- [Aliases](https://www.elastic.co/docs/manage-data/data-store/aliases) — read/write aliases and switching index targets.
+- [Index templates](https://www.elastic.co/docs/manage-data/data-store/templates) — applying configurations to future indices.
+- [Reindex API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-reindex) — copying data into an index with a new schema.
 
-**Kết luận:** tạo index với `settings` và `mappings` tường minh giúp nhóm phát triển kiểm soát **cách dữ liệu được lưu, phân tích, lập chỉ mục và truy vấn** từ đầu. `settings` quyết định đặc tính vận hành; `mappings` quyết định ngữ nghĩa field; `aliases` tạo một hợp đồng tên ổn định cho ứng dụng. Khi cần thay đổi không tương thích, hãy tạo index version mới, nạp và đối soát dữ liệu, sau đó chuyển alias có kiểm soát. Đây là nền tảng đáng tin cậy cho full-text search, aggregation, vector search và tích hợp Elasticsearch trong Java/Spring Boot.
+**Conclusion:** creating an index with explicit `settings` and `mappings` lets development teams control **how data is stored, analyzed, indexed, and queried** from the start. `settings` governs operational characteristics; `mappings` governs field semantics; `aliases` provides a stable naming contract for applications. When incompatible changes are required, create a new index version, ingest and reconcile data, and then switch aliases in a controlled manner. This provides a reliable foundation for full-text search, aggregations, vector search, and Elasticsearch integration in Java/Spring Boot.

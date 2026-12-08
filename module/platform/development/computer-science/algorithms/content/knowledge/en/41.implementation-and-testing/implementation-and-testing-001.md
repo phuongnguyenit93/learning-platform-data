@@ -1,12 +1,12 @@
-# Ánh xạ giả mã sang kiểu dữ liệu và giao diện hàm
+# Mapping Pseudocode to Data Types and Function Interfaces
 
-**Ánh xạ giả mã sang chương trình** không chỉ là đổi `FOR` thành `for`, `IF` thành `if`. Người lập trình phải quyết định những khái niệm trừu tượng trong thuật toán — “mảng đã sắp”, “vị trí”, “đoạn”, “đỉnh”, “không tìm thấy”, “đường đi”, “đáp án” — được biểu diễn bằng **kiểu dữ liệu nào**, các hàm nhận/trả **giá trị gì**, các ràng buộc đầu vào được kiểm tra ở đâu, liệu hàm có được sửa input không, và phải chứng minh/kiểm thử thế nào.
+**Mapping pseudocode to a program** is not just replacing `FOR` with `for` and `IF` with `if`. The programmer must decide which **data types** represent the abstract concepts in the algorithm — "sorted array", "position", "range", "vertex", "not found", "path", "answer" — what values the functions accept and return, where input constraints are checked, whether a function may mutate its input, and how to prove and test correctness.
 
-Bài thuộc **Cài đặt và kiểm thử** trong Computer Science Algorithms, tập trung vào **“Ánh xạ giả mã sang kiểu dữ liệu và giao diện hàm”**. Tài liệu xây dựng quy trình từ đặc tả tới Java 17+, giải thích cách chọn `int[]`, `long`, `List`, `record`, `OptionalInt`, quy ước đoạn nửa mở, tính bất biến, lỗi chỉ số và overflow. Hai ví dụ chạy xuyên suốt là **binary search lower/upper bound** và **BFS đường đi ngắn nhất trên đồ thị không trọng số**. Mỗi ví dụ có chữ ký hàm, tiền/hậu điều kiện, chứng minh, chương trình Java độc lập, stdout và phép kiểm thử bằng oracle khác thuật toán.
+This lesson belongs to **Implementation and Testing** in Computer Science Algorithms, focusing on **"Mapping Pseudocode to Data Types and Function Interfaces"**. The document builds a workflow from specification to Java 17+, explaining how to choose `int[]`, `long`, `List`, `record`, `OptionalInt`, half-open range conventions, invariants, indexing bugs, and overflow. The two running examples are **binary search lower/upper bound** and **BFS shortest paths on an unweighted graph**. Each example includes function signatures, pre/postconditions, proofs, standalone Java code, stdout, and verification using an independent oracle based on a different algorithm.
 
-## 1. Từ giả mã tới hợp đồng hàm
+## 1. From Pseudocode to Function Contracts
 
-Cho giả mã:
+Given the pseudocode:
 
 ~~~text
 LOWER_BOUND(A, x):
@@ -21,89 +21,89 @@ LOWER_BOUND(A, x):
     return l
 ~~~
 
-Trước khi dịch, cần trả lời:
+Before translating, we must answer:
 
-1. `A` là mảng truy cập ngẫu nhiên hay luồng chỉ đọc tuần tự?
-2. `A` đã sắp tăng **không giảm** hay hàm phải tự sắp?
-3. Các vị trí đánh số từ 0 hay 1?
-4. `r` là chỉ số phần tử hay **biên phải không bao gồm**?
-5. Khi x không xuất hiện, trả kết quả gì?
-6. Có giá trị lặp lại không? Khi có, muốn phần tử đầu hay bất kỳ phần tử nào?
-7. Mảng rỗng có hợp lệ không?
-8. Có được thay đổi mảng input không?
-9. Độ phức tạp mong đợi là O(log n) hay O(n)?
-10. Input sai là trường hợp hợp lệ không có kết quả hay là lỗi hợp đồng?
+1. Is `A` a random-access array or a sequential read-only stream?
+2. Is `A` already sorted in **nondecreasing** order, or must the function sort it itself?
+3. Are positions 0-based or 1-based?
+4. Is `r` an element index or an **exclusive right boundary**?
+5. When x does not appear, what result is returned?
+6. Are duplicate values allowed? When present, do we want the first element or any element?
+7. Is an empty array valid?
+8. Is mutating the input array allowed?
+9. Is the expected complexity O(log n) or O(n)?
+10. Is invalid input a valid "no result" case or a contract violation?
 
-Chỉ sau khi đã định nghĩa các câu trả lời, việc dịch từng bước sang Java mới không mơ hồ.
+Only after defining these answers does step-by-step translation into Java become unambiguous.
 
-### Năm lớp cài đặt
+### Five Implementation Layers
 
-| Lớp | Câu hỏi chính | Ví dụ |
+| Layer | Key Question | Example |
 | --- | --- | --- |
-| Biểu diễn | Dữ liệu được lưu dưới dạng nào? | `int[]` cho dãy, danh sách kề cho đồ thị |
-| API | Nhận những tham số gì, trả kiểu nào? | `int lowerBound(int[],int)` |
-| Hợp đồng | Tiền điều kiện, hậu điều kiện, ngoại lệ, quyền sửa input? | Mảng đã sort, không mutate |
-| Bất biến | Điều nào đúng sau mỗi bước? | Đáp án nằm trong [lo,hi] |
-| Kiểm chứng | Làm sao phát hiện lệch khỏi giả mã? | Oracle quét tuyến tính/Floyd–Warshall |
+| Representation | How is the data stored? | `int[]` for a sequence, adjacency list for a graph |
+| API | What parameters does it take, and what type does it return? | `int lowerBound(int[],int)` |
+| Contract | Preconditions, postconditions, exceptions, input mutation rights? | Array is sorted, no mutation |
+| Invariant | What holds true after each step? | Answer lies in [lo,hi] |
+| Verification | How to detect deviation from pseudocode? | Linear scan / Floyd–Warshall oracle |
 
-**Một chương trình biên dịch được chưa chứng minh nó biểu diễn đúng bài toán.**
+**A program that compiles does not prove it models the problem correctly.**
 
-## 2. Chọn kiểu dữ liệu theo miền và thao tác
+## 2. Choosing Data Types by Domain and Operations
 
-| Khái niệm | Java 17+ | Lưu ý |
+| Concept | Java 17+ | Notes |
 | --- | --- | --- |
-| Chỉ số mảng, số đỉnh thông thường | `int` | Chỉ số hợp lệ 0..n−1 |
-| Số nguyên một phần tử | `int` hoặc `long` | Xét miền đầu vào |
-| Tổng nhiều phần tử int | `long` | Tránh overflow int |
-| Tổng vượt long | `BigInteger` | Đúng số học nguyên tùy ý |
-| Dãy số cố định | `int[]`, `long[]` | Truy cập O(1), mutable |
-| Dãy động | `ArrayList<T>` | Boxing với `Integer` và chi phí chèn/xóa |
-| Hàng đợi FIFO | `ArrayDeque<T>` | Phù hợp BFS |
-| Heap ưu tiên | `PriorityQueue<T>` | Không thay được FIFO khi thuật toán cần FIFO |
-| Tập có mặt | `HashSet<T>` | Trung bình O(1), không cam kết thứ tự duyệt |
-| Bảng ánh xạ | `HashMap<K,V>` | Phân biệt key không tồn tại |
-| Kết quả nhiều trường | `record` hoặc lớp riêng | Có tên trường, giảm lẫn vị trí |
-| Có thể không có một chỉ số | `OptionalInt` | Phân biệt “vắng mặt” với index=0 |
-| Khoảng chỉ số | `record IndexRange` | Bảo vệ ràng buộc l≤r |
-| Đồ thị thưa | `List<List<Integer>>` | Danh sách kề O(V+E) |
-| Trạng thái thuật toán | Mảng, record/lớp chuyên biệt | Không lộ sentinel nhầm nghĩa |
+| Array index, typical vertex count | `int` | Valid indices 0..n−1 |
+| Single integer element | `int` or `long` | Consider input domain |
+| Sum of multiple `int` elements | `long` | Avoid `int` overflow |
+| Sum exceeding `long` | `BigInteger` | Exact arbitrary-precision integer arithmetic |
+| Fixed-length sequence | `int[]`, `long[]` | O(1) access, mutable |
+| Dynamic sequence | `ArrayList<T>` | Boxing overhead with `Integer` and insert/delete cost |
+| FIFO queue | `ArrayDeque<T>` | Suitable for BFS |
+| Priority heap | `PriorityQueue<T>` | Cannot replace FIFO when the algorithm requires FIFO |
+| Membership set | `HashSet<T>` | Average O(1), no guaranteed iteration order |
+| Lookup map | `HashMap<K,V>` | Distinguishes missing keys |
+| Multi-field result | `record` or dedicated class | Named fields reduce positional confusion |
+| Possibly absent index | `OptionalInt` | Distinguishes "absent" from index=0 |
+| Index interval | `record IndexRange` | Enforces l≤r constraint |
+| Sparse graph | `List<List<Integer>>` | Adjacency list O(V+E) |
+| Algorithm state | Arrays, dedicated record/class | Do not expose ambiguous sentinels |
 
-**Không tối đa hóa số lượng class** nếu chỉ cần một số nguyên, nhưng cũng không ép một kết quả nhiều ý nghĩa thành `int[][]` với những hàng đánh số bí ẩn.
+**Do not proliferate classes unnecessarily** if only a single integer is needed, yet do not cram a multi-meaning result into an `int[][]` with cryptic numbered rows either.
 
-## 3. Chỉ số 0-based và đoạn nửa mở [l,r)
+## 3. 0-Based Indexing and Half-Open Ranges [l,r)
 
-Trong mã này mọi mảng có chỉ số phần tử `0..n−1`, còn đoạn [l,r) hợp lệ nếu:
+In this codebase, all arrays have element indices `0..n−1`, and a range [l,r) is valid if:
 
 \[
 0\le l\le r\le n.
 \]
 
-Đoạn chứa l nhưng không chứa r; độ dài là r−l.
+The range includes l and excludes r; its length is r−l.
 
-| n=6, dãy [1,2,2,2,5,9] | Diễn giải |
+| n=6, sequence [1,2,2,2,5,9] | Interpretation |
 | --- | --- |
-| [0,6) | Toàn bộ sáu phần tử |
-| [1,4) | Ba phần tử bằng 2 |
-| [3,3) | Đoạn rỗng |
-| [6,6) | Đoạn rỗng cuối mảng |
-| [0,7) | Không hợp lệ vì r>n |
-| [4,2) | Không hợp lệ vì l>r |
+| [0,6) | All six elements |
+| [1,4) | Three elements equal to 2 |
+| [3,3) | Empty range |
+| [6,6) | Empty range at the end of the array |
+| [0,7) | Invalid because r>n |
+| [4,2) | Invalid because l>r |
 
-Đặc biệt, **n là biên phải hợp lệ nhưng không phải chỉ số phần tử hợp lệ**. Trong binary search, hi=n có thể xuất hiện và kết quả trả n có thể đúng; nhưng truy cập `a[n]` là lỗi.
+In particular, **n is a valid right boundary but not a valid element index**. In binary search, hi=n can occur and returning n can be correct; however, accessing `a[n]` is an error.
 
-Nếu đề bài dùng đoạn đóng [l,r], cần chuyển sang [l,r+1) một cách nhất quán và đảm bảo r<n. Không đổi quy ước giữa code, output và oracle.
+If a problem statement uses closed intervals [l,r], convert consistently to [l,r+1) and ensure r<n. Do not switch conventions between code, output, and oracle.
 
-### Record cho khoảng
+### A Record for Ranges
 
-`record IndexRange(int fromInclusive,int toExclusive)` có thể kiểm `from≥0`, `to≥from` và cung cấp method `length()`. Nhưng record không biết n của mảng cụ thể, nên hàm dùng nó vẫn phải kiểm `to≤n`.
+`record IndexRange(int fromInclusive,int toExclusive)` can check `from≥0`, `to≥from` and provide a `length()` method. However, the record does not know the n of a specific array, so any function using it must still check `to≤n`.
 
-Đây là ví dụ về việc **đặt ràng buộc ở đúng tầng**: kiểm tính hợp lệ độc lập dữ liệu trong constructor, kiểm phụ thuộc dữ liệu tại method tiêu thụ.
+This is an example of **enforcing constraints at the right layer**: check data-independent validity in the constructor, and data-dependent bounds in the consuming method.
 
-## 4. Tiền điều kiện, hậu điều kiện, bất biến
+## 4. Preconditions, Postconditions, and Invariants
 
-**Tiền điều kiện:** những gì caller phải đảm bảo trước khi gọi hàm. Lower bound yêu cầu mảng **đã sắp không giảm**.
+**Precondition:** what the caller must guarantee before calling the function. Lower bound requires the array to be **sorted in nondecreasing order**.
 
-**Hậu điều kiện:** điều được đảm bảo khi trả về thành công. Với p=lowerBound(a,key):
+**Postcondition:** what is guaranteed upon successful return. For p=lowerBound(a,key):
 
 \[
 0\le p\le n,\quad
@@ -111,66 +111,66 @@ a[i]<key\ (i<p),\quad
 a[i]\ge key\ (i\ge p).
 \]
 
-Vậy p là chỉ số đầu tiên có giá trị ≥key, hoặc n nếu không có.
+Thus p is the first index with value ≥key, or n if none exists.
 
-**Bất biến vòng lặp:** sau từng vòng của binary search, đáp án vẫn thuộc đoạn ứng viên [lo,hi]; mỗi bước giảm hi−lo nên vòng lặp kết thúc.
+**Loop invariant:** after each iteration of binary search, the answer remains in the candidate range [lo,hi]; each step reduces hi−lo, so the loop terminates.
 
-### Có nên kiểm “đã sort” ở mỗi lời gọi?
+### Should We Check "Is Sorted" on Every Call?
 
-Kiểm đủ từng cặp a[i]≤a[i+1] tốn O(n), làm mất độ phức tạp O(log n). Một API hiệu quả có thể ghi **precondition** và tin vào caller. Nếu muốn tự bảo đảm, cung cấp `sortedCopy(input)` O(n log n) trước khi tìm kiếm nhiều lần. Không lặng lẽ thêm quét O(n) vào một hàm được hứa O(log n).
+Checking every pair a[i]≤a[i+1] takes O(n), destroying the O(log n) complexity. An efficient API can document the **precondition** and trust the caller. If self-protection is desired, provide `sortedCopy(input)` in O(n log n) before running multiple searches. Never silently add an O(n) scan to a function promised to be O(log n).
 
-## 5. Vị trí chèn khác với phần tử đã tìm thấy
+## 5. Insertion Point vs. Found Element
 
-Giả sử:
+Suppose:
 
 `sorted=[1,2,2,2,5,9]`.
 
-**Lower bound**: chỉ số đầu có giá trị ≥key.
+**Lower bound**: first index with value ≥key.
 
 - key=2 → 1.
-- key=3 → 4, **dù 3 không xuất hiện**.
+- key=3 → 4, **even though 3 does not appear**.
 - key=−5 → 0.
 - key=99 → 6=n.
 
-**Upper bound**: chỉ số đầu có giá trị >key.
+**Upper bound**: first index with value >key.
 
 - key=2 → 4.
 - key=3 → 4.
 - key=99 → 6.
 
-**Equal range** của key=2 là [1,4), gồm ba phần tử.
+**Equal range** for key=2 is [1,4), consisting of three elements.
 
-**First occurrence** phải báo “không có phần tử” khi key=3 hoặc 99. Cần một hợp đồng khác:
+**First occurrence** must report "element not found" when key=3 or 99. A different contract is needed:
 
 `OptionalInt firstOccurrence(int[] sorted,int key)`.
 
-Nếu không có key, trả `OptionalInt.empty()`. Nếu có key ở index0, trả `OptionalInt.of(0)`. Không lấy 0 làm sentinel vì 0 là chỉ số hợp lệ. Sentinel −1 có thể dùng trong API đơn giản nếu ghi rõ, nhưng `OptionalInt` làm ý nghĩa vắng mặt hiển nhiên hơn.
+If key is absent, return `OptionalInt.empty()`. If key is at index 0, return `OptionalInt.of(0)`. Never use 0 as a sentinel because 0 is a valid index. A sentinel of −1 may be used in a simple API if clearly documented, but `OptionalInt` makes absence explicit.
 
-### So sánh đúng là một phần của đặc tả
+### The Exact Comparison Is Part of the Specification
 
-Trong lower bound điều kiện là `a[mid]<target`. Nếu đổi thành `a[mid]<=target` thì kết quả trở thành **upper bound**. Một ký tự nhỏ có thể thay toàn bộ ý nghĩa API khi có giá trị trùng.
+In lower bound, the condition is `a[mid]<target`. Changing it to `a[mid]<=target` turns the result into **upper bound**. One small character can change the entire meaning of the API when duplicates exist.
 
-Mid nên viết:
+Mid should be written:
 
 `int mid=lo+(hi-lo)/2;`
 
-thay vì `(lo+hi)/2` để tránh khả năng cộng hai chỉ số lớn gây tràn int.
+instead of `(lo+hi)/2` to avoid the possibility of adding two large indices causing `int` overflow.
 
-## 6. Bất biến và chứng minh lower bound
+## 6. Invariant and Proof of Lower Bound
 
-Bắt đầu lo=0, hi=n. Xét vị trí p đầu tiên mà a[p]≥target, hoặc p=n.
+Start with lo=0, hi=n. Consider the first position p where a[p]≥target, or p=n.
 
-- Ban đầu p∈[0,n].
-- Nếu a[mid]<target, mọi vị trí i≤mid đều có a[i]<target vì mảng không giảm. Vậy p≥mid+1, gán lo=mid+1 không loại đáp án.
-- Nếu a[mid]≥target, đáp án p≤mid, gán hi=mid không loại đáp án.
-- Khi lo<hi, mid nằm trong [lo,hi−1], nên đoạn ứng viên giảm.
-- Khi lo=hi, p=lo và hàm trả đúng vị trí.
+- Initially p∈[0,n].
+- If a[mid]<target, every position i≤mid has a[i]<target because the array is nondecreasing. Thus p≥mid+1, so setting lo=mid+1 does not discard the answer.
+- If a[mid]≥target, the answer satisfies p≤mid, so setting hi=mid does not discard the answer.
+- When lo<hi, mid lies in [lo,hi−1], so the candidate range shrinks.
+- When lo=hi, p=lo and the function returns the exact position.
 
-Không cần mảng có các phần tử khác nhau. Các phần tử bằng nhau chính là nơi lower và upper bound thể hiện sự khác biệt.
+Distinct elements are not required. Equal elements are precisely where lower bound and upper bound show their difference.
 
-## 7. Ownership và đột biến dữ liệu
+## 7. Ownership and Data Mutation
 
-Giả mã “SORT(A)” không nói rõ liệu A có bị sửa. Java `Arrays.sort(int[])` **sort tại chỗ**, đổi thứ tự input. Nếu caller cần giữ bản gốc, cài:
+Pseudocode `"SORT(A)"` does not specify whether A is modified. Java's `Arrays.sort(int[])` **sorts in-place**, altering the input order. If the caller needs to preserve the original, implement:
 
 ~~~java
 static int[] sortedCopy(int[] input) {
@@ -181,59 +181,59 @@ static int[] sortedCopy(int[] input) {
 }
 ~~~
 
-Với `input=[9,2,2,1,5,2]`, `sortedCopy(input)` trả `[1,2,2,2,5,9]` nhưng input vẫn y nguyên.
+With `input=[9,2,2,1,5,2]`, `sortedCopy(input)` returns `[1,2,2,2,5,9]` while `input` remains unchanged.
 
-`int[] alias=input;` **không phải copy**: hai biến trỏ vào cùng mảng. Với danh sách lồng nhau, sao chép chỉ danh sách ngoài là **shallow copy**; các danh sách trong vẫn có thể sửa nếu chưa được bảo vệ.
+`int[] alias=input;` is **not a copy**: both variables point to the same array. With nested lists, copying only the outer list is a **shallow copy**; inner lists can still be modified unless protected.
 
-Chữ ký hàm nên ghi rõ **đọc input**, **mutate input**, hay **trả snapshot**. API trả dữ liệu mutable mà không nêu quyền sở hữu là nguồn gây lỗi khó tìm, đặc biệt khi test liên tiếp hoặc nhiều luồng dùng chung.
+Function signatures should clearly state whether they **read input**, **mutate input**, or **return a snapshot**. An API returning mutable data without stating ownership is a source of subtle bugs, especially across consecutive tests or shared threads.
 
-## 8. Mã số cho kết quả rỗng khác lỗi input
+## 8. Encoding Empty Results Differently from Input Errors
 
-| Tình huống | Là lỗi không? | Kết quả/hành vi hợp lý |
+| Situation | Is it an error? | Reasonable result / behavior |
 | --- | --- | --- |
-| Tìm key không tồn tại trong mảng đã sort | Không | `OptionalInt.empty()` |
-| LowerBound lớn hơn mọi phần tử | Không | n |
-| Tổng đoạn hợp lệ [n,n) | Không | 0 |
-| BFS không đến được đỉnh đích | Không | Khoảng cách empty, đường đi [] |
-| BFS tới chính source | Không | Khoảng cách 0, đường đi [source] |
-| Chỉ số source=n | Có | `IllegalArgumentException` |
-| Đoạn [l,r) có l>r | Có | `IllegalArgumentException` |
-| Cạnh trỏ tới vertex ngoài 0..n−1 | Có | `IllegalArgumentException` |
-| Input array null | Có | `Objects.requireNonNull` |
+| Searching for a non-existent key in a sorted array | No | `OptionalInt.empty()` |
+| LowerBound greater than all elements | No | n |
+| Sum of valid empty range [n,n) | No | 0 |
+| BFS cannot reach target vertex | No | Empty distance, path [] |
+| BFS to the source itself | No | Distance 0, path [source] |
+| Index source=n | Yes | `IllegalArgumentException` |
+| Range [l,r) with l>r | Yes | `IllegalArgumentException` |
+| Edge pointing outside 0..n−1 | Yes | `IllegalArgumentException` |
+| Null input array | Yes | `Objects.requireNonNull` |
 
-Không chuyển mọi thứ về 0: 0 có thể là tổng rỗng hợp lệ, chỉ số hợp lệ và khoảng cách từ source tới chính nó.
+Do not collapse everything to 0: 0 can be a valid empty sum, a valid index, and the distance from source to itself.
 
-## 9. Chọn long cho tổng, không chỉ nhìn kiểu phần tử
+## 9. Choosing `long` for Sums, Not Just Looking at Element Type
 
-Với:
+Given:
 
 `[2147483647,2147483647]`
 
-tổng chính xác là:
+the exact sum is:
 
 \[
 2\times2{,}147{,}483{,}647
 =4{,}294{,}967{,}294,
 \]
 
-lớn hơn `Integer.MAX_VALUE`. Vì vậy dùng accumulator `long`:
+which exceeds `Integer.MAX_VALUE`. Therefore use a `long` accumulator:
 
 ~~~java
 long sum = 0L;
 for (int x : values) sum += x;
 ~~~
 
-Nếu tính tích hai `int` rồi gán sang long, cần ép kiểu **trước** phép nhân:
+When multiplying two `int` values and assigning to `long`, cast **before** multiplication:
 
 `long product=(long)a*b;`
 
-không phải `long product=a*b;` vì phép nhân int có thể tràn trước khi được gán.
+not `long product=a*b;` because `int` multiplication can overflow before assignment.
 
-`long` cũng có giới hạn. Nếu dữ liệu có thể vượt 64 bit, dùng `BigInteger` hoặc chính sách kiểm overflow rõ ràng. Với Java, `Math.addExact` và `Math.multiplyExact` phát hiện tràn và ném ngoại lệ, nhưng phải xử lý phù hợp hợp đồng.
+`long` also has limits. If data may exceed 64 bits, use `BigInteger` or an explicit overflow-checking policy. In Java, `Math.addExact` and `Math.multiplyExact` detect overflow and throw an exception, which must be handled in accordance with the contract.
 
-## 10. Ánh xạ giả mã BFS sang cấu trúc graph
+## 10. Mapping BFS Pseudocode to Graph Structures
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 BFS(G, source):
@@ -252,38 +252,38 @@ BFS(G, source):
     return distance, parent
 ~~~
 
-Các quyết định triển khai phải được làm rõ:
+Implementation decisions to clarify:
 
-- Đỉnh là `int`, đánh số 0..V−1.
-- Graph trong ví dụ **có hướng, không trọng số**.
-- Input builder nhận `int[][] edges`, mỗi hàng đúng hai endpoint.
-- Graph thuật toán dùng `List<List<Integer>>`, tức danh sách kề.
-- Hàng xóm được giữ **đúng thứ tự các cạnh nguồn**.
-- Được phép có self-loop và duplicate edge.
-- BFS dùng `ArrayDeque<Integer>` làm **FIFO queue**.
-- `distance[v]=−1` nội bộ biểu thị chưa được thăm/không reachable.
-- `parent[v]=−1` với source hoặc unreachable.
-- Bên ngoài cung cấp `OptionalInt distanceTo(v)`, `List<Integer> pathTo(v)`.
+- Vertices are `int`, numbered 0..V−1.
+- The graph in this example is **directed and unweighted**.
+- The input builder accepts `int[][] edges`, each row having exactly two endpoints.
+- The algorithm graph uses `List<List<Integer>>`, i.e., adjacency lists.
+- Neighbors are kept in **the exact order of the source edges**.
+- Self-loops and duplicate edges are allowed.
+- BFS uses `ArrayDeque<Integer>` as a **FIFO queue**.
+- Internally, `distance[v]=−1` represents unvisited / unreachable.
+- `parent[v]=−1` for source or unreachable vertices.
+- Externally, provide `OptionalInt distanceTo(v)`, `List<Integer> pathTo(v)`.
 
-### Vì sao chọn adjacency list?
+### Why Choose an Adjacency List?
 
-Với V đỉnh và E cạnh, danh sách kề cần O(V+E) bộ nhớ; khi BFS xử lý một đỉnh, chỉ duyệt những neighbor thật sự của nó. Ma trận kề V×V cần O(V²) bộ nhớ và có thể phải quét V cột để tìm neighbor. Danh sách cạnh thuần O(E) nhưng nếu mỗi lần tìm neighbor lại duyệt toàn bộ E cạnh, thời gian BFS có thể tăng đáng kể.
+With V vertices and E edges, an adjacency list needs O(V+E) memory; when BFS processes a vertex, it only iterates over its actual neighbors. A V×V adjacency matrix needs O(V²) memory and may have to scan V columns to find neighbors. A plain edge list uses O(E) memory, but scanning all E edges on every neighbor lookup would greatly increase BFS time.
 
-### Có hướng không tự thành vô hướng
+### Directed Does Not Automatically Mean Undirected
 
-Nếu có cạnh `0→1`, graph có hướng không tự có cạnh `1→0`. Với đồ thị vô hướng, builder phải thêm cả hai chiều hoặc input đã liệt kê hai chiều đầy đủ. Không được thay đổi ngữ nghĩa loại đồ thị khi chuyển giả mã sang code.
+If there is an edge `0→1`, a directed graph does not automatically have `1→0`. For an undirected graph, the builder must add both directions or the input must list both directions explicitly. Never alter graph-type semantics when translating pseudocode to code.
 
-## 11. BfsResult: kết quả nhiều trường có ý nghĩa
+## 11. `BfsResult`: A Meaningful Multi-Field Result
 
-Chữ ký:
+Signature:
 
 `BfsResult bfs(List<List<Integer>> adjacency,int source)`.
 
-Record chứa:
+Record fields:
 
-- `source`: đỉnh xuất phát.
-- `distance[]`: khoảng cách số cạnh, hoặc −1 khi unreachable.
-- `parent[]`: một cây đường đi ngắn nhất theo thứ tự BFS.
+- `source`: starting vertex.
+- `distance[]`: edge count distance, or −1 when unreachable.
+- `parent[]`: a shortest-path tree according to BFS order.
 
 Public API:
 
@@ -291,64 +291,64 @@ Public API:
 
 `List<Integer> pathTo(int target)`
 
-**Không dùng `int[][]` không giải thích** với hàng 0 là distance, hàng 1 là parent. Dùng record có tên trường giúp IDE và người đọc hiểu đúng nghĩa.
+**Do not use an undocumented `int[][]`** where row 0 is distance and row 1 is parent. Using a record with named fields helps both IDEs and readers understand the exact meaning.
 
-### Đường đi hợp lệ
+### Valid Paths
 
-Nếu target tới được, `pathTo(target)` trả danh sách đỉnh từ source tới target, **bao gồm hai đầu**, với:
+If target is reachable, `pathTo(target)` returns the list of vertices from source to target, **inclusive of both endpoints**, with:
 
 \[
 \operatorname{path.size()}=\operatorname{distance}[target]+1.
 \]
 
-Nếu không tới được, trả `List.of()`. Với target=source, trả `[source]`, không rỗng.
+If unreachable, return `List.of()`. When target=source, return `[source]`, non-empty.
 
-Parent chain của một đỉnh reachable giảm distance đi 1 ở mỗi cạnh; vì thế kết thúc tại source, không thể chứa chu trình.
+The parent chain of a reachable vertex decreases distance by 1 at each edge; therefore it terminates at source and cannot contain cycles.
 
-### Phòng vệ chống mutate kết quả
+### Defending Against Result Mutation
 
-Record chứa mảng vẫn có dữ liệu mutable. Mã minh họa clone `distance` và `parent` trong constructor, đồng thời clone ở accessor; vì vậy:
+A record containing arrays still holds mutable data. The sample code clones `distance` and `parent` in the constructor and also clones in the accessors; therefore:
 
 ~~~java
 int[] copy = result.distance();
 copy[0] = 999;
 ~~~
 
-không sửa giá trị mà `result.distanceTo(0)` nhìn thấy. `pathTo` trả `List.copyOf` không thể chỉnh sửa từ caller.
+does not alter the value seen by `result.distanceTo(0)`. `pathTo` returns `List.copyOf`, which cannot be modified by the caller.
 
-**Chi phí:** lấy cả mảng qua accessor là O(V) vì sao chép; lấy một khoảng cách qua `distanceTo` O(1). Có thể thiết kế API khác cho ứng dụng hiệu năng cao, nhưng phải công bố rõ vấn đề ownership.
+**Cost:** retrieving the full array via the accessor is O(V) due to cloning; retrieving a single distance via `distanceTo` is O(1). High-performance applications can design a different API, provided ownership is explicitly documented.
 
-## 12. Tiền điều kiện và hậu điều kiện BFS
+## 12. BFS Preconditions and Postconditions
 
-Tiền điều kiện:
+Preconditions:
 
-1. Graph không null.
-2. Mọi danh sách kề khác null.
-3. Mọi endpoint hợp lệ 0..V−1; không có neighbor null.
-4. Source hợp lệ.
-5. Graph không bị sửa đồng thời trong khi BFS chạy.
+1. Graph is non-null.
+2. Every adjacency list is non-null.
+3. Every endpoint is valid in 0..V−1; no null neighbor.
+4. Source is valid.
+5. Graph is not concurrently modified while BFS runs.
 
-BFS trên graph rỗng không có source hợp lệ, nên `bfs(empty,0)` phải báo lỗi. Nhưng builder `directedGraph(0,new int[0][2])` hoàn toàn có thể trả một graph rỗng hợp lệ.
+BFS on an empty graph has no valid source, so `bfs(empty,0)` must throw an error. However, the builder `directedGraph(0,new int[0][2])` can legitimately return a valid empty graph.
 
-Hậu điều kiện:
+Postconditions:
 
 - `distance[source]=0`.
-- Mọi đỉnh reachable có distance bằng số cạnh tối thiểu.
-- Đỉnh unreachable có distance/parent nội bộ bằng −1.
-- Đỉnh reachable khác source có parent là một đỉnh có cạnh dẫn tới nó và distance(parent)=distance(v)−1.
-- Đường đi trả ra chỉ dùng cạnh thật và có số cạnh bằng distance.
+- Every reachable vertex has distance equal to the minimum number of edges.
+- Unreachable vertices have internal distance/parent equal to −1.
+- Every reachable vertex other than source has a parent with an edge leading to it and distance(parent)=distance(v)−1.
+- Returned paths use only actual edges and have edge count equal to distance.
 
-### Chứng minh BFS đúng
+### Proof of BFS Correctness
 
-FIFO queue khiến các đỉnh được thăm theo các **lớp khoảng cách**. Source thuộc lớp0; mọi neighbor mới của một đỉnh lớp d sẽ thuộc lớp d+1. Nếu có đường đi ngắn hơn tới một đỉnh, đỉnh đó đã phải được phát hiện từ một lớp trước. Vì vậy gán distance **lần đầu khi enqueue** là tối ưu.
+A FIFO queue causes vertices to be visited in **distance layers**. Source belongs to layer 0; every newly discovered neighbor of a layer-d vertex belongs to layer d+1. If a shorter path to a vertex existed, that vertex would have been discovered in an earlier layer. Therefore assigning distance **upon first enqueue** is optimal.
 
-Đánh dấu ngay lúc enqueue, không đợi lúc dequeue, ngăn cùng một đỉnh được đưa vào queue nhiều lần qua các cạnh khác nhau.
+Marking visited upon enqueue rather than waiting until dequeue prevents the same vertex from being enqueued multiple times via different edges.
 
-Với adjacency list, mỗi đỉnh được dequeue tối đa một lần và mỗi cạnh được xem tối đa một lần, cho thời gian O(V+E), bộ nhớ phụ O(V). Nếu validate toàn bộ adjacency trước khi chạy, phần kiểm tra cũng O(V+E).
+With an adjacency list, each vertex is dequeued at most once and each edge is inspected at most once, giving O(V+E) time and O(V) auxiliary space. Validating the entire adjacency structure beforehand also takes O(V+E).
 
-## 13. Ví dụ BFS có đường đi không duy nhất
+## 13. BFS Example with Non-Unique Paths
 
-Graph gồm sáu đỉnh và các cạnh có hướng:
+Graph with six vertices and directed edges:
 
 ~~~text
 0 -> 1
@@ -359,25 +359,25 @@ Graph gồm sáu đỉnh và các cạnh có hướng:
 5 -> 5
 ~~~
 
-Từ source=0:
+From source=0:
 
 `distance=[0,1,1,2,3,-1]`.
 
 `parent=[-1,0,0,1,3,-1]`.
 
-- Từ 0 tới 4 có đường đi `[0,1,3,4]`, dài ba cạnh.
-- Đỉnh 5 không reachable, distanceTo(5)=empty, pathTo(5)=[].
-- Đường đi tới source 0 là `[0]`, dài 0 cạnh.
+- From 0 to 4 there is path `[0,1,3,4]`, length three edges.
+- Vertex 5 is unreachable, distanceTo(5)=empty, pathTo(5)=[].
+- Path to source 0 is `[0]`, length 0 edges.
 
-Graph cũng có đường ngắn nhất `[0,2,3,4]`. Nếu đổi thứ tự neighbor của 0, BFS có thể chọn parent[3]=2 thay vì 1; **cả hai hợp lệ**. Không nên viết test khẳng định mảng parent phải giống một oracle duy nhất khi không có yêu cầu về tie-breaking.
+The graph also has shortest path `[0,2,3,4]`. Reordering neighbors of 0 can make BFS choose parent[3]=2 instead of 1; **both are valid**. Do not write tests asserting that the parent array must match a single oracle when no tie-breaking rule is specified.
 
-Từ source=5 chỉ đi được tới chính 5 vì có self-loop, nên distance là `[-1,-1,-1,-1,-1,0]` và pathTo(5)=[5].
+From source=5, only 5 itself is reachable due to the self-loop, so distance is `[-1,-1,-1,-1,-1,0]` and pathTo(5)=[5].
 
-## 14. Kiểm thử độc lập thay vì chép thuật toán làm oracle
+## 14. Independent Testing Instead of Copying the Algorithm as an Oracle
 
-### Binary search
+### Binary Search
 
-Oracle dùng **quét tuyến tính**:
+The oracle uses **linear scan**:
 
 ~~~text
 linearLower(a, key):
@@ -393,52 +393,52 @@ linearUpper(a, key):
     return i
 ~~~
 
-Hai oracle không dùng vòng chia đôi, giảm rủi ro cùng mắc lỗi mid hay off-by-one. Trong test, so `lowerBound`/`upperBound` với oracle trên những mảng **đã sort**.
+These two oracles do not use bisection loops, reducing the risk of sharing midpoint or off-by-one bugs. In tests, compare `lowerBound`/`upperBound` against the oracle on **sorted** arrays.
 
-### Range sum
+### Range Sum
 
-Oracle cộng từng phần tử [l,r), dùng long. Không chỉ so hai phiên bản cùng công thức dùng chung hàm trợ giúp nếu đang kiểm tra chính hàm trợ giúp ấy.
+The oracle sums elements one by one over [l,r) using `long`. Do not merely compare two implementations sharing the same formula or helper if you are testing that very helper.
 
 ### BFS
 
-Oracle trên graph nhỏ dùng **Floyd–Warshall**:
+The oracle on small graphs uses **Floyd–Warshall**:
 
-1. d[i][i]=0, các cặp khác INF.
-2. Với cạnh u→v, gán `d[u][v]=min(d[u][v],1)`.
-3. Với mọi k,i,j, thử đường i→k→j.
-4. So hàng d[source][v] với distance của BFS.
+1. d[i][i]=0, all other pairs INF.
+2. For edge u→v, set `d[u][v]=min(d[u][v],1)`.
+3. For all k,i,j, try path i→k→j.
+4. Compare row d[source][v] with BFS distances.
 
-**Lưu ý tự vòng:** self-loop v→v phải giữ khoảng cách 0; vì thế **min** rất quan trọng. Gán cứng d[v][v]=1 là lỗi oracle, không phải lỗi BFS.
+**Self-loop note:** a self-loop v→v must keep distance 0; thus **`min`** is essential. Hardcoding d[v][v]=1 is an oracle bug, not a BFS bug.
 
-Đối với đường đi, kiểm:
+For paths, verify:
 
-- Nếu unreachable, path rỗng.
-- Nếu reachable, đầu path=source, cuối path=target.
-- Mỗi cặp đỉnh liên tiếp là cạnh hợp lệ.
-- Số cạnh trên path bằng distance tối ưu.
+- If unreachable, path is empty.
+- If reachable, start of path=source, end of path=target.
+- Each consecutive pair of vertices is a valid edge.
+- Number of edges on path equals optimal distance.
 
-Không bắt buộc một parent array cụ thể khi nhiều shortest paths đồng độ dài.
+Do not enforce a single parent array when multiple shortest paths have equal length.
 
-## 15. Bảng ánh xạ giả mã → Java API
+## 15. Pseudocode → Java API Mapping Table
 
-| Ý nghĩa | Giao diện Java | Hợp đồng |
+| Meaning | Java Interface | Contract |
 | --- | --- | --- |
-| Tạo bản sao đã sắp | `int[] sortedCopy(int[])` | Không sửa input |
-| Vị trí đầu có giá trị ≥key | `int lowerBound(int[],int)` | Input đã sort; trả 0..n |
-| Vị trí đầu có giá trị >key | `int upperBound(int[],int)` | Input đã sort; trả 0..n |
-| Dải các giá trị bằng key | `IndexRange equalRange(int[],int)` | [lower,upper) |
-| Vị trí xuất hiện đầu tiên | `OptionalInt firstOccurrence(int[],int)` | Rỗng khi không có |
-| Tổng một đoạn | `long rangeSum(int[],IndexRange)` | Dãy không sửa, r≤n |
-| Tạo đồ thị có hướng | `List<List<Integer>> directedGraph(int,int[][])` | Input cạnh hợp lệ, snapshot |
-| Khoảng cách BFS và cha | `BfsResult bfs(List<List<Integer>>,int)` | Source hợp lệ, graph chỉ đọc |
-| Khoảng cách tới một đỉnh | `OptionalInt distanceTo(int)` | Unreachable → empty |
-| Một đường đi ngắn nhất | `List<Integer> pathTo(int)` | Unreachable → [] |
+| Create sorted copy | `int[] sortedCopy(int[])` | Does not mutate input |
+| First position ≥key | `int lowerBound(int[],int)` | Input sorted; returns 0..n |
+| First position >key | `int upperBound(int[],int)` | Input sorted; returns 0..n |
+| Span of values equal to key | `IndexRange equalRange(int[],int)` | [lower,upper) |
+| First occurrence position | `OptionalInt firstOccurrence(int[],int)` | Empty if absent |
+| Sum of a range | `long rangeSum(int[],IndexRange)` | Array unmodified, r≤n |
+| Build directed graph | `List<List<Integer>> directedGraph(int,int[][])` | Valid edge input, snapshot |
+| BFS distances and parents | `BfsResult bfs(List<List<Integer>>,int)` | Valid source, read-only graph |
+| Distance to a vertex | `OptionalInt distanceTo(int)` | Unreachable → empty |
+| A shortest path | `List<Integer> pathTo(int)` | Unreachable → [] |
 
-Những chữ ký này là một quyết định thiết kế **cụ thể**, không phải cách duy nhất. Một dự án có thể dùng sealed result types, wrapper graph hoặc generic types. Điều cần giữ là **ngữ nghĩa rõ và kiểm thử được**.
+These signatures are one **concrete** design decision, not the only one. A project could use sealed result types, graph wrappers, or generic types. What must be preserved is **clear and testable semantics**.
 
-## 16. Java 17+ — chương trình đầy đủ
+## 16. Java 17+ — Complete Program
 
-Lưu đoạn code dưới đây với tên **`PseudocodeToJavaDemo.java`**. Chương trình chỉ dùng JDK, có thể chạy bằng Java 17 trở lên. Các hàm thuật toán không đọc `System.in` hoặc in `System.out`; tầng `main` mới định dạng kết quả. Nhờ đó test có thể gọi trực tiếp từng hàm.
+Save the code below as **`PseudocodeToJavaDemo.java`**. The program uses only the JDK and runs on Java 17 or higher. Algorithm functions do not read `System.in` or print to `System.out`; only the `main` layer formats results. This lets tests invoke every function directly.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -890,14 +890,14 @@ public class PseudocodeToJavaDemo {
 }
 ~~~
 
-### Lệnh biên dịch và chạy
+### Compile and Run Commands
 
 ~~~bash
 javac -encoding UTF-8 PseudocodeToJavaDemo.java
 java PseudocodeToJavaDemo
 ~~~
 
-### Đầu ra dự kiến
+### Expected Output
 
 ~~~text
 original=[9, 2, 2, 1, 5, 2]
@@ -922,251 +922,251 @@ searchRandom=PASS (700 datasets, 17500 queries)
 graphRandom=PASS (350 graphs)
 ~~~
 
-### Ý nghĩa kết quả
+### Meaning of the Results
 
-- **original/sorted:** input giữ [9,2,2,1,5,2], bản sao đã sort là [1,2,2,2,5,9].
-- **key=2:** lower=1, upper=4, equalRange dài 3 và first=1.
-- **key=3:** vị trí chèn là 4, nhưng first=empty vì key không có.
-- **key=−5/99:** vị trí chèn nằm đầu/cuối mảng, không phải lỗi.
-- **empty:** input rỗng và đoạn [0,0) đều hợp lệ.
-- **range:** tổng ba số 2 ở [1,4) là 6.
-- **wide sum:** hai `Integer.MAX_VALUE` cho tổng 4.294.967.294 khi dùng long.
-- **graph:** sáu đỉnh, sáu cạnh có hướng, bao gồm self-loop 5→5.
-- **bfs source=0:** khoảng cách [0,1,1,2,3,−1], parent [−1,0,0,1,3,−1].
-- **bfs to4:** ba cạnh, path [0,1,3,4]. **bfs to5:** unreachable nên distance empty và path [].
-- **bfs from5:** chỉ tới được đỉnh5, distanceTo(5)=0, pathTo(5)=[5].
-- **snapshot:** sửa mảng clone không phá record nội bộ, nên distance0 vẫn 0.
-- **invalidRange/invalidVertex/invalidEdge:** phân biệt rõ input sai với kết quả hợp lệ rỗng.
-- **searchRandom:** 700 dataset, mỗi dataset 25 target và 25 đoạn, so binary search/tổng với oracle quét trực tiếp.
-- **graphRandom:** 350 graph, so BFS với Floyd–Warshall và kiểm cạnh, độ dài, hai đầu mỗi path.
+- **original/sorted:** input keeps [9,2,2,1,5,2], sorted copy is [1,2,2,2,5,9].
+- **key=2:** lower=1, upper=4, equalRange has length 3 and first=1.
+- **key=3:** insertion point is 4, but first=empty because key is absent.
+- **key=−5/99:** insertion points lie at the start/end of the array, not an error.
+- **empty:** empty input and range [0,0) are both valid.
+- **range:** sum of three 2s at [1,4) is 6.
+- **wide sum:** two `Integer.MAX_VALUE`s yield sum 4,294,967,294 when using `long`.
+- **graph:** six vertices, six directed edges, including self-loop 5→5.
+- **bfs source=0:** distances [0,1,1,2,3,−1], parent [−1,0,0,1,3,−1].
+- **bfs to4:** three edges, path [0,1,3,4]. **bfs to5:** unreachable so distance empty and path [].
+- **bfs from5:** reaches only vertex 5, distanceTo(5)=0, pathTo(5)=[5].
+- **snapshot:** modifying the cloned array does not corrupt the internal record, so distance0 remains 0.
+- **invalidRange/invalidVertex/invalidEdge:** clearly separates invalid input from valid empty results.
+- **searchRandom:** 700 datasets, each with 25 targets and 25 ranges, comparing binary search/sum against direct scan oracles.
+- **graphRandom:** 350 graphs, comparing BFS against Floyd–Warshall and checking edges, length, and both endpoints of each path.
 
-**Lưu ý:** các dòng PASS chứng minh cài đặt phù hợp trên những input đã thử, không tự thay thế lập luận bất biến và các tiền/hậu điều kiện.
+**Note:** PASS lines confirm the implementation matches on the tested inputs; they do not replace invariant reasoning and pre/postconditions.
 
-## 17. Bảng truy vết đặc tả ↔ kiểu ↔ test
+## 17. Traceability Table: Specification ↔ Type ↔ Test
 
-| Ý trong giả mã | Hợp đồng Java | Test phải có |
+| Idea in Pseudocode | Java Contract | Required Tests |
 | --- | --- | --- |
-| A đã sắp | `int[] sorted` là tiền điều kiện | Trùng, âm, cực trị; input không được lặng lẽ sort |
-| Vị trí đầu ≥x | `lowerBound` trả 0..n | Oracle linearLower |
-| Vị trí đầu >x | `upperBound` trả 0..n | Oracle linearUpper |
-| X không tồn tại | `OptionalInt.empty()` | Key absent ở đầu/giữa/cuối |
-| Đoạn [l,r) | `IndexRange`, `r≤n` | l=r, r=n, l>r, r>n |
-| Tổng có thể lớn | `long` | Hai Integer.MAX_VALUE |
-| Graph có hướng | Chỉ thêm from→to | Không tạo chiều ngược |
-| BFS khoảng cách tối thiểu | FIFO queue, dist[] | Floyd oracle |
-| Unreachable | Internal −1, API Optional | Đỉnh cô lập |
-| Nhiều đường đi ngắn nhất | Path hợp lệ, không ép parent duy nhất | Graph hình thoi |
-| Không sửa kết quả | Defensive copies | Sửa snapshot rồi đọc lại |
+| A is sorted | `int[] sorted` is a precondition | Duplicates, negatives, extremes; input not silently sorted |
+| First position ≥x | `lowerBound` returns 0..n | `linearLower` oracle |
+| First position >x | `upperBound` returns 0..n | `linearUpper` oracle |
+| x does not exist | `OptionalInt.empty()` | Absent key at start/middle/end |
+| Range [l,r) | `IndexRange`, `r≤n` | l=r, r=n, l>r, r>n |
+| Sum may be large | `long` | Two `Integer.MAX_VALUE`s |
+| Directed graph | Only add from→to | Do not create reverse edge |
+| BFS minimum distance | FIFO queue, dist[] | Floyd oracle |
+| Unreachable | Internal −1, Optional API | Isolated vertex |
+| Multiple shortest paths | Valid path, do not enforce unique parent | Diamond graph |
+| Do not mutate result | Defensive copies | Mutate snapshot then re-read |
 
-Bảng truy vết này làm rõ vì sao mỗi case test tồn tại. Nếu thay đổi một hợp đồng, phải xem lại cả **dạng trả về**, **mã thuật toán** và **oracle**.
+This traceability table clarifies why each test case exists. Changing a contract requires reviewing the **return type**, **algorithm code**, and **oracle**.
 
-## 18. Độ phức tạp phải bao gồm cả chi phí API
+## 18. Complexity Must Include API Costs
 
-| Method | Thời gian | Bộ nhớ bổ sung |
+| Method | Time | Auxiliary Memory |
 | --- | --- | --- |
-| `sortedCopy` | O(n log n) | O(n) do clone, chưa tính stack |
+| `sortedCopy` | O(n log n) | O(n) for clone, excluding sort stack |
 | `lowerBound/upperBound` | O(log n) | O(1) |
 | `equalRange/firstOccurrence` | O(log n) | O(1) |
 | `rangeSum` | O(r−l) | O(1) |
 | `directedGraph` | O(V+E) | O(V+E) |
-| `bfs` | O(V+E) | O(V) ngoài graph |
+| `bfs` | O(V+E) | O(V) beyond graph |
 | `distanceTo` | O(1) | O(1) |
-| `pathTo` | O(L), L là số đỉnh trong path | O(L) |
-| `BfsResult.distance()` | O(V) vì clone | O(V) |
+| `pathTo` | O(L), L is number of vertices in path | O(L) |
+| `BfsResult.distance()` | O(V) due to clone | O(V) |
 | `floydDistances` | O(V³) | O(V²) |
 
-`rangeSum` trong ví dụ cố ý là thuật toán tuyến tính để minh họa kiểu trả về và hợp đồng đoạn; nếu cần nhiều truy vấn tổng, có thể dùng prefix sums, Fenwick tree hoặc segment tree phù hợp.
+`rangeSum` in the example is intentionally linear to illustrate the return type and range contract; if many sum queries are needed, prefix sums, a Fenwick tree, or a segment tree can be used as appropriate.
 
-`floydDistances` cố ý chậm hơn BFS; nó là **oracle độc lập trên input nhỏ**, không phải đề xuất dùng Floyd để giải BFS quy mô lớn.
+`floydDistances` is intentionally slower than BFS; it is an **independent oracle on small inputs**, not a recommendation to use Floyd for large-scale BFS.
 
-## 19. Những điều cần kiểm tra trong Java trước khi tối ưu
+## 19. Things to Check in Java Before Optimizing
 
-### Kiểu số và overflow
+### Numeric Types and Overflow
 
-Giả mã dùng số nguyên toán học có thể không nêu giới hạn. Java `int` và `long` đều có giới hạn cố định. Không có phép chuyển kiểu sau một phép toán đã tràn để khôi phục đáp án đúng.
+Pseudocode using mathematical integers may omit bounds. Java `int` and `long` both have fixed limits. No cast after an overflowing operation can recover the right answer.
 
-### Quyền sửa dữ liệu
+### Data Mutation Rights
 
-`Arrays.sort(a)` làm thay a. `a.clone()` tạo bản sao riêng. `List.copyOf` chỉ làm bất biến cấu trúc list và không deep-copy object mutable bên trong. Nếu input là object mutable, phải có ownership và snapshot policy.
+`Arrays.sort(a)` mutates `a`. `a.clone()` creates an independent copy. `List.copyOf` only makes the list structure unmodifiable and does not deep-copy mutable objects inside. If inputs are mutable objects, define an ownership and snapshot policy.
 
-### Null và empty
+### Null vs. Empty
 
-Mảng null khác mảng rỗng. Graph n=0 là một dữ liệu hợp lệ để biểu diễn, nhưng không có source hợp lệ để bắt đầu BFS. Đầu vào thiếu trường quan trọng nên có exception hoặc kiểu lỗi rõ.
+A null array differs from an empty array. A graph with n=0 is valid data to represent, but has no valid source to start BFS. Inputs missing required fields should raise clear exceptions or error types.
 
-### Trạng thái “không có”
+### "Absent" State
 
-Index0, distance0 và tổng0 có thể là giá trị thật. Không lấy chúng làm mã lỗi. Dùng Optional hoặc sentinel nằm ngoài miền hợp lệ với hợp đồng nhất quán.
+Index 0, distance 0, and sum 0 can be real values. Never use them as error codes. Use `Optional` or a sentinel outside the valid domain under a consistent contract.
 
-### Data structure đúng thao tác
+### Right Data Structure for the Operations
 
-BFS cần FIFO. `ArrayDeque.removeFirst()` có O(1) amortized; `ArrayList.remove(0)` dịch các phần tử O(n). `PriorityQueue.poll()` chọn theo priority, không giữ FIFO; thay vào BFS sẽ biến đổi giả mã.
+BFS needs FIFO. `ArrayDeque.removeFirst()` is amortized O(1); `ArrayList.remove(0)` shifts elements in O(n). `PriorityQueue.poll()` selects by priority, not FIFO; substituting it into BFS alters the pseudocode.
 
-### Tie breaking và tính đúng
+### Tie-Breaking and Correctness
 
-Nếu có nhiều đường đi ngắn nhất, BFS có thể trả nhiều parent tree hợp lệ. Chỉ so khoảng cách và tính hợp lệ của path, trừ khi đề yêu cầu rõ cách phá hòa.
+When multiple shortest paths exist, BFS may return different valid parent trees. Only compare distances and path validity, unless the problem specifies a tie-breaking rule.
 
-## 20. Checklist test ranh giới
+## 20. Boundary Test Checklist
 
-**Mảng:** rỗng; một phần tử; tất cả phần tử bằng nhau; số âm; min/max int; key nhỏ/lớn hơn mọi phần tử; nhiều duplicate; đoạn [0,n), [i,i), [n,n); input không bị mutate.
+**Arrays:** empty; single element; all equal elements; negatives; min/max `int`; key smaller/larger than all elements; many duplicates; ranges [0,n), [i,i), [n,n); input not mutated.
 
-**Đồ thị:** một đỉnh; không cạnh; đỉnh cô lập; self-loop; duplicate edge; chu trình; nhiều shortest paths; cạnh một chiều; source unreachable tới một số đỉnh; source sai; neighbor ngoài miền; pathTo(source) có đúng một đỉnh.
+**Graphs:** one vertex; no edges; isolated vertex; self-loop; duplicate edges; cycles; multiple shortest paths; one-way edges; source unreachable to some vertices; invalid source; out-of-range neighbor; `pathTo(source)` has exactly one vertex.
 
-**Kết quả:** sửa mảng clone và xác nhận BfsResult không đổi; invalid range và invalid edge ném exception; key không có cho OptionalInt.empty chứ không trả “giá trị 0 giả”.
+**Results:** mutate cloned array and verify `BfsResult` unchanged; invalid range and invalid edge throw exceptions; missing key yields `OptionalInt.empty` rather than a "fake 0 value".
 
-**Property-based testing:** sinh input ngẫu nhiên có seed cố định để tái lập lỗi; nếu test fail, in seed, n và các input tối thiểu hóa được. Có thể thêm phép biến đổi **metamorphic** như thêm một đỉnh cô lập không làm thay khoảng cách giữa các đỉnh cũ, hoặc thêm bản sao của cạnh cũ không làm giảm khoảng cách ngắn nhất.
+**Property-based testing:** generate random inputs with a fixed seed to reproduce failures; on failure, print seed, n, and a shrinkable input. Add **metamorphic** transformations such as adding an isolated vertex does not change distances among existing vertices, or adding a duplicate of an existing edge does not decrease shortest distances.
 
-## 21. Lỗi thường gặp khi ánh xạ giả mã
+## 21. Common Mistakes When Mapping Pseudocode
 
-1. Dịch từng câu lệnh mà không xác định tiền điều kiện.
-2. Biến một vị trí chèn thành kết quả “đã tìm thấy”.
-3. Dùng chỉ số 0 làm sentinel vắng mặt.
-4. Nhầm 0-based và 1-based.
-5. Dùng đoạn đóng [l,r] nhưng lặp i<r.
-6. Dùng đoạn nửa mở nhưng vẫn truy cập a[r].
-7. Lấy `(lo+hi)/2` khi hai biên có thể overflow.
-8. Đổi `<` thành `<=` trong lower bound.
-9. Không test duplicate keys.
-10. Tin rằng Java `Arrays.sort` không sửa input.
-11. Viết `int[] alias=input` rồi tưởng đã copy.
-12. Dùng int cho tổng có thể vượt 32 bit.
-13. Nhân `int*int` rồi mới gán long.
-14. Dùng comparator `a-b` với int cực trị gây overflow.
-15. Tạo record chứa array nhưng trả accessor mảng nội bộ.
-16. Gọi shallow copy là deep copy.
-17. Dùng null và empty giống nhau.
-18. Dùng một `int[][]` không có tên trường cho kết quả nhiều ý nghĩa.
-19. Đưa graph vô hướng vào builder có hướng mà không nói rõ.
-20. Không validate endpoint của cạnh.
-21. Dùng PriorityQueue thay ArrayDeque cho BFS.
-22. Đánh dấu visited khi dequeue, đưa một đỉnh vào queue nhiều lần.
-23. Dùng distance=0 cho unreachable.
-24. Path tới source trả [].
-25. Path tới đỉnh unreachable lại trả [target].
-26. Kiểm một parent array duy nhất khi có nhiều shortest paths.
-27. Dùng cùng thuật toán để tạo expected output và gọi đó là oracle độc lập.
-28. Gán self-loop u→u thành d[u][u]=1 trong Floyd.
-29. Không thử n=0, n=1 hoặc r=n.
-30. Chỉ test “không ném exception” mà không đối chiếu hậu điều kiện.
-31. Chỉ đo thời gian hàm core mà quên chi phí clone và chuyển đổi dữ liệu.
-32. Lẫn lộn lỗi hợp đồng với kết quả hợp lệ không tồn tại.
+1. Translating statement-by-statement without defining preconditions.
+2. Turning an insertion point into a "found" result.
+3. Using index 0 as the absence sentinel.
+4. Confusing 0-based and 1-based indexing.
+5. Using closed range [l,r] while looping i<r.
+6. Using half-open range while still accessing a[r].
+7. Computing `(lo+hi)/2` when boundaries can overflow.
+8. Changing `<` to `<=` in lower bound.
+9. Failing to test duplicate keys.
+10. Believing Java's `Arrays.sort` does not mutate input.
+11. Writing `int[] alias=input` and thinking it copied.
+12. Using `int` for sums that can exceed 32 bits.
+13. Multiplying `int*int` before assigning to `long`.
+14. Using comparator `a-b` with extreme `int` values causing overflow.
+15. Creating a record holding an array whose accessor returns the internal array.
+16. Calling a shallow copy a deep copy.
+17. Treating `null` and empty the same way.
+18. Using an unnamed `int[][]` for a multi-meaning result.
+19. Passing an undirected graph to a directed builder without clarification.
+20. Failing to validate edge endpoints.
+21. Using `PriorityQueue` instead of `ArrayDeque` for BFS.
+22. Marking visited upon dequeue, pushing the same vertex into the queue multiple times.
+23. Using distance=0 for unreachable.
+24. Returning [] for path to source.
+25. Returning [target] for path to an unreachable vertex.
+26. Asserting a single parent array when multiple shortest paths exist.
+27. Using the same algorithm to generate expected output and calling it an independent oracle.
+28. Setting self-loop u→u to d[u][u]=1 in Floyd.
+29. Omitting tests for n=0, n=1, or r=n.
+30. Testing only "does not throw" without checking postconditions.
+31. Measuring only core function time while ignoring clone and conversion overhead.
+32. Confusing contract errors with valid empty results.
 
-## 22. Bài tập có lời giải
+## 22. Exercises with Solutions
 
-**Bài 1.** Vì sao không chỉ đổi cú pháp giả mã? **Đáp án:** cần xác định kiểu, hợp đồng, bất biến và ngữ nghĩa trả về.
+**Exercise 1.** Why isn't translating pseudocode just changing syntax? **Answer:** you must define types, contracts, invariants, and return semantics.
 
-**Bài 2.** Tiền điều kiện của lowerBound? **Đáp án:** mảng đã sort không giảm.
+**Exercise 2.** Precondition of `lowerBound`? **Answer:** array sorted in nondecreasing order.
 
-**Bài 3.** LowerBound trả giá trị thuộc đoạn nào? **Đáp án:** [0,n], **có thể bằng n**.
+**Exercise 3.** What range of values does `lowerBound` return? **Answer:** [0,n], **inclusive of n**.
 
-**Bài 4.** Với [1,2,2,2,5,9], lowerBound(2)? **Đáp án:** 1.
+**Exercise 4.** Given [1,2,2,2,5,9], what is `lowerBound(2)`? **Answer:** 1.
 
-**Bài 5.** UpperBound(2)? **Đáp án:** 4.
+**Exercise 5.** `upperBound(2)`? **Answer:** 4.
 
-**Bài 6.** EqualRange(2)? **Đáp án:** [1,4).
+**Exercise 6.** `equalRange(2)`? **Answer:** [1,4).
 
-**Bài 7.** Số lần xuất hiện của key2? **Đáp án:** 4−1=3.
+**Exercise 7.** Number of occurrences of key=2? **Answer:** 4−1=3.
 
-**Bài 8.** LowerBound(3) mặc dù không có 3? **Đáp án:** 4, vị trí chèn.
+**Exercise 8.** `lowerBound(3)` even though 3 is absent? **Answer:** 4, the insertion point.
 
-**Bài 9.** FirstOccurrence(3)? **Đáp án:** OptionalInt.empty().
+**Exercise 9.** `firstOccurrence(3)`? **Answer:** `OptionalInt.empty()`.
 
-**Bài 10.** LowerBound(−5)? **Đáp án:** 0.
+**Exercise 10.** `lowerBound(−5)`? **Answer:** 0.
 
-**Bài 11.** LowerBound(99)? **Đáp án:** 6.
+**Exercise 11.** `lowerBound(99)`? **Answer:** 6.
 
-**Bài 12.** Mảng rỗng lowerBound(7)? **Đáp án:** 0.
+**Exercise 12.** Empty array `lowerBound(7)`? **Answer:** 0.
 
-**Bài 13.** Vì sao 0 không phải sentinel tìm kiếm tốt? **Đáp án:** 0 là index thật hợp lệ.
+**Exercise 13.** Why is 0 not a good search sentinel? **Answer:** 0 is a valid real index.
 
-**Bài 14.** Mid an toàn hơn nên viết thế nào? **Đáp án:** `lo+(hi-lo)/2`.
+**Exercise 14.** How should a safer `mid` be written? **Answer:** `lo+(hi-lo)/2`.
 
-**Bài 15.** Đoạn [2,5) có mấy phần tử? **Đáp án:** 3.
+**Exercise 15.** How many elements does [2,5) have? **Answer:** 3.
 
-**Bài 16.** [n,n) có hợp lệ? **Đáp án:** có, đoạn rỗng cuối.
+**Exercise 16.** Is [n,n) valid? **Answer:** yes, the trailing empty range.
 
-**Bài 17.** [4,2) có hợp lệ? **Đáp án:** không.
+**Exercise 17.** Is [4,2) valid? **Answer:** no.
 
-**Bài 18.** Arrays.sort(a) có thay a? **Đáp án:** có, sort tại chỗ.
+**Exercise 18.** Does `Arrays.sort(a)` modify `a`? **Answer:** yes, it sorts in-place.
 
-**Bài 19.** Làm sao giữ input chưa sort? **Đáp án:** clone rồi sort bản sao.
+**Exercise 19.** How to keep the unsorted input intact? **Answer:** clone first and sort the copy.
 
-**Bài 20.** `int[] b=a` là clone không? **Đáp án:** không, chỉ copy tham chiếu.
+**Exercise 20.** Is `int[] b=a` a clone? **Answer:** no, it only copies the reference.
 
-**Bài 21.** Tổng hai Integer.MAX_VALUE bằng gì? **Đáp án:** 4294967294, cần long.
+**Exercise 21.** What is the sum of two `Integer.MAX_VALUE`s? **Answer:** 4,294,967,294, requiring `long`.
 
-**Bài 22.** Nhân int theo miền long như thế nào? **Đáp án:** `(long)a*b`.
+**Exercise 22.** How to multiply `int` values in the `long` domain? **Answer:** `(long)a*b`.
 
-**Bài 23.** Dùng kiểu gì cho BFS queue? **Đáp án:** ArrayDeque FIFO.
+**Exercise 23.** What type is used for the BFS queue? **Answer:** `ArrayDeque` FIFO.
 
-**Bài 24.** V=6, source=6 có hợp lệ không? **Đáp án:** không.
+**Exercise 24.** With V=6, is source=6 valid? **Answer:** no.
 
-**Bài 25.** Cạnh 0→1 có tự có 1→0? **Đáp án:** không trong graph có hướng.
+**Exercise 25.** Does edge 0→1 automatically imply 1→0? **Answer:** no in a directed graph.
 
-**Bài 26.** Khoảng cách source tới chính nó? **Đáp án:** 0.
+**Exercise 26.** Distance from source to itself? **Answer:** 0.
 
-**Bài 27.** Distance nội bộ cho unreachable? **Đáp án:** −1 theo hợp đồng demo.
+**Exercise 27.** Internal distance for unreachable? **Answer:** −1 per the demo contract.
 
-**Bài 28.** distanceTo(unreachable) trả gì? **Đáp án:** OptionalInt.empty.
+**Exercise 28.** What does `distanceTo(unreachable)` return? **Answer:** `OptionalInt.empty`.
 
-**Bài 29.** pathTo(source) trả gì? **Đáp án:** [source].
+**Exercise 29.** What does `pathTo(source)` return? **Answer:** `[source]`.
 
-**Bài 30.** pathTo(unreachable) trả gì? **Đáp án:** [].
+**Exercise 30.** What does `pathTo(unreachable)` return? **Answer:** `[]`.
 
-**Bài 31.** Đồ thị có nhiều shortest paths thì parent có duy nhất không? **Đáp án:** không.
+**Exercise 31.** In a graph with multiple shortest paths, is `parent` unique? **Answer:** no.
 
-**Bài 32.** Trong graph mẫu, distance từ 0 tới 4? **Đáp án:** 3.
+**Exercise 32.** In the sample graph, what is the distance from 0 to 4? **Answer:** 3.
 
-**Bài 33.** Một đường đi từ 0 tới 4? **Đáp án:** [0,1,3,4].
+**Exercise 33.** A path from 0 to 4? **Answer:** [0,1,3,4].
 
-**Bài 34.** Từ 0 đến 5 có path? **Đáp án:** không.
+**Exercise 34.** Is there a path from 0 to 5? **Answer:** no.
 
-**Bài 35.** Vì sao cần clone mảng trong BfsResult? **Đáp án:** caller không thể sửa trạng thái nội bộ.
+**Exercise 35.** Why clone arrays inside `BfsResult`? **Answer:** so callers cannot mutate internal state.
 
-**Bài 36.** Lấy cả distance[] bằng accessor có chi phí gì? **Đáp án:** O(V) do clone.
+**Exercise 36.** What is the cost of retrieving the full `distance[]` via the accessor? **Answer:** O(V) due to cloning.
 
-**Bài 37.** distanceTo(v) sau khi BFS chạy? **Đáp án:** O(1).
+**Exercise 37.** `distanceTo(v)` after BFS runs? **Answer:** O(1).
 
-**Bài 38.** BFS dùng danh sách kề tốn bao nhiêu? **Đáp án:** O(V+E).
+**Exercise 38.** How much does BFS using an adjacency list take? **Answer:** O(V+E).
 
-**Bài 39.** Floyd–Warshall tốn bao nhiêu? **Đáp án:** O(V³).
+**Exercise 39.** How much does Floyd–Warshall take? **Answer:** O(V³).
 
-**Bài 40.** Self-loop v→v làm khoảng cách v đến v thành 1? **Đáp án:** không, vẫn 0.
+**Exercise 40.** Does self-loop v→v make distance from v to v equal to 1? **Answer:** no, still 0.
 
-**Bài 41.** Khi kiểm BFS cần so parent đúng từng vị trí với Floyd? **Đáp án:** không; Floyd kiểm khoảng cách, còn path kiểm tính hợp lệ.
+**Exercise 41.** When testing BFS, should we compare `parent` element-by-element against Floyd? **Answer:** no; Floyd verifies distances, while paths are checked for validity.
 
-**Bài 42.** Not found và bad input có giống nhau không? **Đáp án:** không; not found hợp lệ, bad input vi phạm hợp đồng.
+**Exercise 42.** Are "not found" and "bad input" the same? **Answer:** no; "not found" is valid, "bad input" violates the contract.
 
-**Bài 43.** Vì sao nên tách thuật toán khỏi System.in/out? **Đáp án:** dễ gọi trực tiếp và kiểm với oracle.
+**Exercise 43.** Why separate algorithms from `System.in`/`out`? **Answer:** makes direct invocation and oracle testing easy.
 
-**Bài 44.** 350 graph random PASS có chứng minh mọi input đúng? **Đáp án:** không; test bổ trợ chứng minh bất biến.
+**Exercise 44.** Does 350 random graphs PASS prove all inputs are correct? **Answer:** no; tests complement invariant proofs.
 
-## 23. Checklist trước khi giao mã
+## 23. Pre-Delivery Code Checklist
 
-1. Đã hiểu nguyên văn mục tiêu và điều kiện của giả mã?
-2. Input/output và trạng thái trung gian có kiểu rõ?
-3. Chỉ số 0-based hay 1-based đã thống nhất?
-4. Khoảng là [l,r) hay [l,r]?
-5. Mọi hàm có tiền/hậu điều kiện?
-6. Có mô tả tình huống “không tìm thấy”?
-7. Kết quả không tồn tại có dùng Optional/sentinel không nhập nhằng?
-8. Lỗi input có khác kết quả hợp lệ rỗng?
-9. Đã kiểm overflow của sum, product và mid?
-10. Có định nghĩa quyền sửa input, clone hay in-place?
-11. Có kiểm list snapshot/record array mutable?
-12. Độ phức tạp có tính cả API và validation?
-13. Binary search có đúng quy tắc lower/upper?
-14. Có test duplicate, key ngoài miền và mảng rỗng?
-15. Graph có quy ước hướng cạnh, self-loop và duplicate?
-16. BFS có dùng FIFO, đánh dấu visited khi enqueue?
-17. Unreachable và source self có kết quả đúng?
-18. Có test nhiều đường đi ngắn nhất mà không áp một parent duy nhất?
-19. Có oracle quét tuyến tính cho lower bound?
-20. Có oracle Floyd độc lập trên graph nhỏ?
-21. Có test endpoint của đường đi và mọi cạnh liên tiếp?
-22. Có test source/index/range không hợp lệ?
-23. Có kiểm result object không bị sửa qua accessor?
-24. Có tách parse, algorithm core, result và format output?
-25. Có đo hiệu năng trên kích thước thực tế?
-26. Có hiểu rằng test hữu hạn không thay thế chứng minh?
+1. Are the exact goal and conditions of the pseudocode understood?
+2. Do inputs, outputs, and intermediate states have clear types?
+3. Is 0-based or 1-based indexing consistent?
+4. Are ranges [l,r) or [l,r]?
+5. Does every function have preconditions and postconditions?
+6. Is the "not found" case documented?
+7. Do absent results use `Optional` or an unambiguous sentinel?
+8. Are input errors distinguished from valid empty results?
+9. Have sums, products, and `mid` been checked for overflow?
+10. Are input mutation rights, cloning, or in-place behavior defined?
+11. Are list snapshots and mutable record arrays checked?
+12. Does complexity account for API and validation costs?
+13. Does binary search follow lower/upper rules properly?
+14. Are duplicates, out-of-range keys, and empty arrays tested?
+15. Does the graph specify edge direction, self-loops, and duplicates?
+16. Does BFS use FIFO and mark visited upon enqueue?
+17. Do unreachable vertices and source-to-self return right results?
+18. Are multiple shortest paths tested without enforcing a single parent?
+19. Is there a linear-scan oracle for lower bound?
+20. Is there an independent Floyd oracle on small graphs?
+21. Are path endpoints and every consecutive edge tested?
+22. Are invalid source/index/range inputs tested?
+23. Is the result object tested against mutation via accessors?
+24. Are parsing, algorithm core, result, and output formatting separated?
+25. Is performance measured on realistic sizes?
+26. Is it understood that finite tests do not replace a proof?
 
-**Kết luận:** chuyển giả mã thành Java đúng nghĩa là ánh xạ **dữ liệu → kiểu → giao diện → hợp đồng → bất biến → kiểm thử**. Với binary search, cần phân biệt **vị trí chèn** và **phần tử tồn tại**; với BFS, phải định nghĩa rõ graph, source, khoảng cách, parent và path. `IndexRange`, `OptionalInt`, `BfsResult`, kiểu `long` và defensive copies giải quyết nhiều nhập nhằng thường gặp. Oracle độc lập và trường hợp biên xác nhận rằng phần cài đặt vẫn mang đúng ý nghĩa của giả mã ban đầu.
+**Conclusion:** turning pseudocode into Java properly means mapping **data → types → interfaces → contracts → invariants → tests**. For binary search, distinguish **insertion point** from **existing element**; for BFS, clearly define graph, source, distance, parent, and path. `IndexRange`, `OptionalInt`, `BfsResult`, `long`, and defensive copies eliminate many common ambiguities. Independent oracles and boundary cases confirm that the implementation preserves the exact meaning of the original pseudocode.

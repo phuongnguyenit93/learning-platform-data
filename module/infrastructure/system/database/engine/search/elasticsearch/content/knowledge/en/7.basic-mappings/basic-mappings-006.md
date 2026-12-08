@@ -1,39 +1,39 @@
-# Kiểu boolean, IP, binary và các trường chuyên biệt
+# `boolean`, `ip`, `binary`, and Specialized Field Types
 
-Khi đưa document JSON vào Elasticsearch, **mapping** xác định mỗi trường sẽ được phân tích, lập chỉ mục, lưu trữ và truy vấn như thế nào. Việc chọn đúng kiểu dữ liệu tác động trực tiếp đến độ chính xác của Query DSL, chi phí lưu trữ, tốc độ tìm kiếm, khả năng aggregation và cả chất lượng relevance scoring. Không phải dữ liệu nào trông giống chuỗi JSON cũng nên được mapping thành `text` hoặc `keyword`.
+When ingesting JSON documents into Elasticsearch, **mapping** determines how each field will be analyzed, indexed, stored, and queried. Choosing the right data type directly impacts Query DSL accuracy, storage cost, search speed, aggregation capabilities, and even relevance scoring quality. Not every value that looks like a JSON string should be mapped as `text` or `keyword`.
 
-Bài học thuộc chương **Mapping cơ bản** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Trọng tâm là ba kiểu **`boolean`**, **`ip`**, **`binary`**, sau đó mở rộng sang những kiểu chuyên biệt cho log, dữ liệu linh hoạt, phiên bản phần mềm, gợi ý tìm kiếm, vị trí, xếp hạng và vector. Các ví dụ thực hành dùng REST API để có thể áp dụng lại bằng Elasticsearch Java API Client hoặc Spring Data Elasticsearch.
+This lesson belongs to the **Basic Mappings** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The focus is on three core types—**`boolean`**, **`ip`**, and **`binary`**—followed by specialized types for logs, flexible data, software versions, search suggestions, locations, ranking, and vectors. Hands-on examples use the REST API so they can be re-applied with the Elasticsearch Java API Client or Spring Data Elasticsearch.
 
-## 1. Chọn kiểu trường từ nhu cầu truy vấn
+## 1. Choosing Field Types From Query Needs
 
-Một giá trị JSON có thể được biểu diễn bằng nhiều kiểu mapping, nhưng mục đích sử dụng sẽ khác nhau:
+A JSON value can be represented by multiple mapping types, each serving different purposes:
 
-| Giá trị dữ liệu | Kiểu phù hợp | Điều kiện và khả năng cần thiết |
+| Data Value | Suitable Type | Required Conditions and Capabilities |
 | --- | --- | --- |
-| `true`/`false`: bị chặn, còn hàng | `boolean` | Filter chính xác, đếm theo trạng thái |
-| `192.0.2.10`, `2001:db8::7` | `ip` | So khớp IPv4/IPv6, tìm theo mạng CIDR |
-| Dãy byte chữ ký, payload mẫu | `binary` | Giữ dữ liệu dạng Base64, không cần tìm kiếm toàn văn |
-| `"production"` giống nhau trong cả index | `constant_keyword` | Giá trị chung cố định cho mọi document |
-| Chuỗi log dài, cấu trúc khó đoán | `wildcard` | Tìm pattern ký tự trong dữ liệu máy sinh |
-| Map JSON có nhiều key thay đổi | `flattened` | Tránh tăng số field mapping quá mức |
-| Phiên bản `"2.10.0"` | `version` | So sánh theo thứ tự phiên bản thay vì thứ tự chuỗi |
-| Số điểm tín hiệu ranking | `rank_feature` | Tác động vào `_score` với truy vấn chuyên dụng |
-| Tọa độ vĩ độ/kinh độ | `geo_point` | Lọc khoảng cách, truy vấn vị trí |
-| Embedding của văn bản | `dense_vector` | Tìm kiếm tương đồng vector |
+| `true`/`false`: blocked, in stock | `boolean` | Exact filtering, counting by status |
+| `192.0.2.10`, `2001:db8::7` | `ip` | IPv4/IPv6 matching, CIDR network lookup |
+| Signature byte sequence, payload sample | `binary` | Store Base64 data, no full-text search needed |
+| `"production"` identical across the entire index | `constant_keyword` | Fixed shared value for every document |
+| Long log strings with unpredictable structure | `wildcard` | Character pattern search in machine-generated data |
+| JSON map with many changing keys | `flattened` | Avoid excessive mapping field count growth |
+| Version `"2.10.0"` | `version` | Compare by version order instead of string order |
+| Ranking signal score | `rank_feature` | Influence `_score` using dedicated queries |
+| Latitude/longitude coordinates | `geo_point` | Distance filtering, location queries |
+| Text embeddings | `dense_vector` | Vector similarity search |
 
-**Nguyên tắc:** xác định trước các thao tác cần hỗ trợ: `term`, `range`, lọc CIDR, `match`, sort, aggregation, truy vấn vector hoặc chỉ đọc lại `_source`. Một kiểu dùng tốt để lưu dữ liệu chưa chắc phù hợp để lọc, tìm kiếm hay tính toán.
+**Principle:** identify the operations to support upfront: `term`, `range`, CIDR filtering, `match`, sorting, aggregations, vector queries, or just reading `_source` back. A type that works well for storing data is not necessarily suitable for filtering, searching, or computation.
 
-### 1.1. Ba thuộc tính thường gây nhầm lẫn
+### 1.1. Three Commonly Confused Properties
 
-- **`index`**: có xây dựng cấu trúc phục vụ truy vấn hay không. Tắt `index` thường làm giảm khả năng/tốc độ tìm kiếm; một số kiểu hỗ trợ truy vấn chậm hơn nhờ `doc_values` dù `index: false`.
-- **`doc_values`**: lưu dữ liệu theo cột để phục vụ sort, aggregation hoặc script khi kiểu trường hỗ trợ. Với nhiều kiểu có cấu trúc như `boolean` và `ip`, mặc định bật.
-- **`store`**: lưu riêng giá trị trường để lấy lại qua `stored_fields`; khác với việc trường tồn tại trong **`_source`**, vốn thường được Elasticsearch giữ lại theo cấu hình mặc định.
+- **`index`**: whether to build structures for querying. Disabling `index` usually reduces searchability/speed; some types support slower queries via `doc_values` even with `index: false`.
+- **`doc_values`**: stores data in columnar form to serve sorting, aggregations, or scripts when supported by the field type. Enabled by default for many structured types such as `boolean` and `ip`.
+- **`store`**: separately stores a field's value for retrieval via `stored_fields`; distinct from the field existing in **`_source`**, which Elasticsearch generally retains by default configuration.
 
-Chọn mapping dựa trên thao tác thực tế thay vì bật/tắt các tùy chọn để tiết kiệm đĩa một cách tùy tiện. Khi đã lập chỉ mục dữ liệu, việc thay đổi kiểu của trường hiện hữu thường đòi hỏi tạo index mới và **reindex**.
+Choose mappings based on actual operations rather than arbitrarily toggling options to save disk space. Once data is indexed, changing the type of an existing field usually requires creating a new index and **reindexing**.
 
-## 2. Kiểu boolean: trạng thái đúng/sai
+## 2. The `boolean` Type: True/False States
 
-Kiểu **`boolean`** biểu diễn cờ có hai giá trị logic. Ví dụ `blocked`, `published`, `in_stock`, `is_active`.
+The **`boolean`** type represents flags with two logical values—for example `blocked`, `published`, `in_stock`, `is_active`.
 
 ~~~json
 {
@@ -55,11 +55,11 @@ Document:
 }
 ~~~
 
-Elasticsearch có quy tắc tiếp nhận một số dạng chuỗi cho trường boolean, nhưng **nên gửi boolean JSON `true`/`false` nhất quán** từ ứng dụng. Không lưu cùng trường dưới các giá trị tùy tiện như `"yes"`, `"no"` hoặc `"0"` rồi dựa vào ép kiểu ngầm định.
+Elasticsearch has rules that accept certain string forms for boolean fields, but **applications should consistently send JSON booleans `true`/`false`**. Do not store arbitrary values like `"yes"`, `"no"`, or `"0"` in the same field and rely on implicit coercion.
 
-### 2.1. Truy vấn boolean
+### 2.1. Querying Booleans
 
-Để lọc các sự kiện bị chặn, dùng `term` trong ngữ cảnh `filter`:
+To filter blocked events, use `term` in a `filter` context:
 
 ~~~json
 {
@@ -73,21 +73,21 @@ Elasticsearch có quy tắc tiếp nhận một số dạng chuỗi cho trườn
 }
 ~~~
 
-Trường boolean cũng có thể dùng trong **terms aggregation** để đếm document theo trạng thái. Với filter, kết quả có hoặc không có document là quan trọng; giá trị `_score` không phải mục tiêu.
+Boolean fields can also be used in **terms aggregations** to count documents by status. For filters, whether a document matches or not is what matters; `_score` is not the goal.
 
-### 2.2. false khác missing và null
+### 2.2. `false` Differs From Missing and `null`
 
-Ba trạng thái đầu vào thường bị đánh đồng:
+Three input states are often conflated:
 
-| Dữ liệu nguồn | Ý nghĩa | Một `term` với `false` có khớp? |
+| Source Data | Meaning | Does a `term` Query With `false` Match? |
 | --- | --- | --- |
-| `"blocked": false` | Có giá trị false tường minh | Có |
-| `"blocked": null` | Giá trị null, mặc định được xử lý như không có giá trị lập chỉ mục | Không |
-| Không có key `blocked` | Trường vắng mặt | Không |
+| `"blocked": false` | Explicit false value | Yes |
+| `"blocked": null` | Null value, treated by default as having no indexed value | No |
+| Missing `blocked` key | Field absent | No |
 
-Mặc định, `null` không phải giá trị false. Tùy kiểu trường, có thể thiết lập **`null_value`** để thay thế *explicit null* khi lập chỉ mục, nhưng **không tự bổ sung giá trị cho document hoàn toàn thiếu trường**. Khi nghiệp vụ cần phân biệt “chưa xác định” với false, nên lưu và truy vấn theo mô hình ba trạng thái rõ ràng thay vì ép mọi trường hợp về false.
+By default, `null` is not `false`. Depending on the field type, **`null_value`** can be configured to substitute for *explicit null* at index time, but it **does not automatically supply values for documents missing the field entirely**. When business logic needs to distinguish "unknown" from false, store and query using an explicit three-state model rather than coercing everything to false.
 
-Ví dụ, `exists` tìm document có giá trị được lập chỉ mục ở trường đó:
+For example, `exists` finds documents with an indexed value in that field:
 
 ~~~json
 {
@@ -99,11 +99,11 @@ Ví dụ, `exists` tìm document có giá trị được lập chỉ mục ở t
 }
 ~~~
 
-Trường `boolean` phù hợp cho filter hoặc aggregation theo trạng thái. Với mã trạng thái nhiều nhãn (`"pending"`, `"approved"`, `"rejected"`), dùng **`keyword`** hoặc một mô hình enum ở tầng ứng dụng thay vì cố gắng biểu diễn bằng boolean.
+A `boolean` field fits status filters or aggregations. For multi-label status codes (`"pending"`, `"approved"`, `"rejected"`), use **`keyword`** or an application-layer enum model instead of forcing booleans.
 
-## 3. Kiểu ip: địa chỉ IPv4 và IPv6
+## 3. The `ip` Type: IPv4 and IPv6 Addresses
 
-Trường **`ip`** cho phép Elasticsearch hiểu giá trị là địa chỉ mạng IPv4 hoặc IPv6. Điều này hữu ích với log truy cập, log bảo mật, địa chỉ client, địa chỉ server hoặc dữ liệu phân tích mạng.
+The **`ip`** field lets Elasticsearch understand values as IPv4 or IPv6 network addresses. This is useful for access logs, security logs, client addresses, server addresses, or network analytics data.
 
 ~~~json
 {
@@ -117,7 +117,7 @@ Trường **`ip`** cho phép Elasticsearch hiểu giá trị là địa chỉ m�
 }
 ~~~
 
-Ví dụ giá trị hợp lệ:
+Examples of valid values:
 
 ~~~json
 {
@@ -125,7 +125,7 @@ Ví dụ giá trị hợp lệ:
 }
 ~~~
 
-hoặc:
+or:
 
 ~~~json
 {
@@ -133,11 +133,11 @@ hoặc:
 }
 ~~~
 
-Hai dải ví dụ `192.0.2.0/24` và `2001:db8::/32` được dành cho tài liệu, không phải địa chỉ thật của môi trường triển khai.
+The two example ranges `192.0.2.0/24` and `2001:db8::/32` are reserved for documentation, not real deployment addresses.
 
-### 3.1. Term query với địa chỉ hoặc mạng CIDR
+### 3.1. `term` Queries With Addresses or CIDR Blocks
 
-Tìm địa chỉ chính xác:
+Find an exact address:
 
 ~~~json
 {
@@ -149,7 +149,7 @@ Tìm địa chỉ chính xác:
 }
 ~~~
 
-Tìm mọi IP thuộc mạng CIDR:
+Find all IPs within a CIDR network:
 
 ~~~json
 {
@@ -161,24 +161,24 @@ Tìm mọi IP thuộc mạng CIDR:
 }
 ~~~
 
-Điều kiện này khớp những document có `client_ip` nằm trong dải được biểu diễn bởi CIDR. Tương tự, truy vấn `"2001:db8::/32"` áp dụng cho IPv6. Đây là lợi thế quan trọng so với việc lưu IP chỉ dưới kiểu `text` và so khớp chuỗi.
+This condition matches documents whose `client_ip` lies within the range represented by the CIDR block. Similarly, querying `"2001:db8::/32"` applies to IPv6. This is a major advantage over storing IPs solely as `text` and matching strings.
 
-### 3.2. ip và ip_range không giống nhau
+### 3.2. `ip` and `ip_range` Are Not the Same
 
-- **`ip`** lưu **một địa chỉ** trên mỗi giá trị trường, ví dụ `"192.0.2.10"`.
-- **`ip_range`** biểu diễn **một dải địa chỉ** (chẳng hạn một mạng được phép), để dùng với các phép truy vấn range phù hợp.
+- **`ip`** stores **one address** per field value, e.g. `"192.0.2.10"`.
+- **`ip_range`** represents **a range of addresses** (such as an allowed network), for use with appropriate range queries.
 
-Nếu bài toán là “sự kiện đến từ máy nào”, `ip` thường phù hợp. Nếu document phải biểu diễn “quy tắc tường lửa áp dụng cho một mạng địa chỉ”, cân nhắc `ip_range`. Một trường `ip` được tìm bằng biểu thức CIDR **không biến giá trị lưu trữ của field đó thành một dải IP**.
+If the problem is "which machine did the event come from," `ip` is usually appropriate. If a document represents "a firewall rule applying to an address block," consider `ip_range`. Querying an `ip` field with a CIDR expression **does not turn that field's stored value into an IP range**.
 
-### 3.3. Kiểm tra dữ liệu IP không hợp lệ
+### 3.3. Handling Invalid IP Data
 
-Elasticsearch có thể **từ chối document** nếu một giá trị `ip` sai định dạng. Với một số kiểu trường, tùy chọn `ignore_malformed: true` cho phép bỏ qua giá trị sai khi lập chỉ mục; điều này giúp pipeline tiếp tục nhưng có thể làm dữ liệu thiếu khả năng tìm kiếm mà người vận hành không nhận ra.
+Elasticsearch can **reject a document** if an `ip` value is malformed. For some field types, `ignore_malformed: true` skips invalid values during indexing; this keeps the pipeline moving but can leave data unsearchable without operators noticing.
 
-Nên chuẩn hóa và xác thực IP trước khi lập chỉ mục, theo dõi các trường bị bỏ qua và quyết định xử lý địa chỉ không hợp lệ ở tầng ingest pipeline hoặc ứng dụng. Cần phân biệt IPv4/IPv6, địa chỉ private/public và các chuỗi có thêm cổng như `"192.0.2.10:443"`: chuỗi IP kèm port không phải giá trị `ip` hợp lệ.
+Normalize and validate IPs before indexing, monitor ignored fields, and decide how to handle invalid addresses at the ingest pipeline or application layer. Distinguish IPv4/IPv6, private/public addresses, and strings with ports like `"192.0.2.10:443"`: an IP string with a port appended is not a valid `ip` value.
 
-## 4. Kiểu binary: lưu byte dưới dạng Base64
+## 4. The `binary` Type: Storing Bytes as Base64
 
-JSON không có kiểu dữ liệu byte array nguyên thủy. Elasticsearch cung cấp kiểu **`binary`** để nhận một **chuỗi Base64** đại diện cho dữ liệu nhị phân.
+JSON has no native byte array data type. Elasticsearch provides the **`binary`** type to accept a **Base64 string** representing binary data.
 
 ~~~json
 {
@@ -192,7 +192,7 @@ JSON không có kiểu dữ liệu byte array nguyên thủy. Elasticsearch cung
 }
 ~~~
 
-Ví dụ giá trị `"T0s="` là Base64 của chuỗi byte mang nội dung ASCII `OK`:
+For example, `"T0s="` is the Base64 encoding of the byte sequence containing ASCII `OK`:
 
 ~~~json
 {
@@ -200,40 +200,40 @@ Ví dụ giá trị `"T0s="` là Base64 của chuỗi byte mang nội dung ASCII
 }
 ~~~
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Trường `binary` **không searchable**; không thể dùng `match` hoặc `term` để tìm nội dung byte theo cách với `text`/`keyword`.
-- Mặc định `store: false` và `doc_values: false`. `store: false` **không có nghĩa** giá trị bị xóa khỏi `_source`; với cấu hình `_source` mặc định, document vẫn có thể trả về chuỗi Base64 ban đầu.
-- Chuỗi Base64 đưa vào field không được chứa ký tự xuống dòng nhúng giữa chuỗi.
-- Base64 là **encoding**, không phải cơ chế mã hóa bảo mật hoặc nén. Không sử dụng nó để che giấu thông tin nhạy cảm.
+- `binary` fields are **not searchable**; you cannot use `match` or `term` to search byte contents the way you do with `text`/`keyword`.
+- Defaults are `store: false` and `doc_values: false`. `store: false` **does not mean** the value is removed from `_source`; with default `_source` settings, the document can still return the original Base64 string.
+- Base64 strings passed into the field must not contain embedded newline characters.
+- Base64 is an **encoding**, not security encryption or compression. Do not use it to hide sensitive information.
 
-Trong nhiều hệ thống, ảnh, tệp hoặc gói dữ liệu nhị phân lớn nên lưu tại **object storage** hoặc kho tài liệu phù hợp; Elasticsearch lưu metadata, checksum, object key hoặc URL được bảo vệ để phục vụ tìm kiếm. Điều này giúp hạn chế dung lượng `_source`, băng thông và chi phí index/snapshot.
+In many systems, images, files, or large binary payloads should reside in **object storage** or a dedicated document store; Elasticsearch stores metadata, checksums, object keys, or protected URLs for search. This keeps `_source` size, bandwidth, and index/snapshot costs under control.
 
-### 4.1. Phân biệt binary, keyword và text
+### 4.1. Distinguishing `binary`, `keyword`, and `text`
 
-| Dữ liệu cần dùng | Lựa chọn hợp lý | Truy vấn kỳ vọng |
+| Data Needed | Sensible Choice | Expected Query |
 | --- | --- | --- |
-| Byte thuần cần giữ lại, không tìm theo nội dung | `binary` | Lấy lại qua `_source` nếu lưu |
-| Hash SHA-256 biểu diễn bằng chuỗi hex | `keyword` | `term` so khớp hash chính xác |
-| Nội dung văn bản cần tìm theo từ | `text` | `match`, analyzer, relevance |
-| Đường dẫn tệp/URL cần so khớp ký tự hoặc pattern | `keyword` hoặc `wildcard` tùy workload | `term`, `wildcard`, `regexp` |
+| Raw bytes to retain, no content search needed | `binary` | Retrieve via `_source` if stored |
+| SHA-256 hash represented as hex string | `keyword` | `term` exact hash match |
+| Text content needing word search | `text` | `match`, analyzers, relevance |
+| File path/URL needing character or pattern match | `keyword` or `wildcard` depending on workload | `term`, `wildcard`, `regexp` |
 
-Nếu cần tìm một payload theo checksum, nên lập chỉ mục **checksum riêng dưới `keyword`**, không mong Elasticsearch tự giải mã `binary` rồi xây inverted index cho bytes.
+If you need to look up a payload by checksum, index the **checksum separately as `keyword`** rather than expecting Elasticsearch to decode `binary` and build an inverted index over bytes.
 
-## 5. Thực hành kết hợp boolean, ip, binary và các kiểu chuyên biệt
+## 5. Hands-On Combining `boolean`, `ip`, `binary`, and Specialized Types
 
-Xây dựng một index log bảo mật nhỏ với các trường:
+Build a small security log index with the following fields:
 
-- `blocked`: cờ chặn truy cập.
-- `client_ip`: IP máy khách.
-- `payload_sample`: một mẫu byte ngắn từ thông điệp.
-- `attributes`: metadata linh hoạt của agent, môi trường, thành phần.
-- `service_version`: phiên bản dịch vụ.
-- `environment`: cùng giá trị `lab` cho toàn index.
-- `message_pattern`: chuỗi máy sinh có thể cần truy vấn pattern.
-- `risk_rank`: tín hiệu tăng mức độ ưu tiên kết quả.
+- `blocked`: access-blocked flag.
+- `client_ip`: client IP address.
+- `payload_sample`: a short byte sample from the message.
+- `attributes`: flexible metadata for agent, environment, and components.
+- `service_version`: service version.
+- `environment`: shared value `lab` across the entire index.
+- `message_pattern`: machine-generated string that may need pattern queries.
+- `risk_rank`: signal boosting result priority.
 
-### Bước 1. Tạo mapping tường minh
+### Step 1. Create Explicit Mapping
 
 ~~~http
 PUT /security-events-lab
@@ -255,9 +255,9 @@ PUT /security-events-lab
 }
 ~~~
 
-Cách tạo mapping này giúp field không bị suy diễn sai khi document đầu tiên chứa `null`, một chuỗi lạ hoặc metadata chưa đầy đủ. Ví dụ `risk_rank` là số dương dùng riêng cho ranking; nếu cần tính trung bình hoặc sắp xếp trực tiếp theo điểm, nên có một trường số thông thường khác.
+Creating this mapping prevents fields from being misinferred when the first document contains `null`, an unusual string, or incomplete metadata. For instance, `risk_rank` is a positive number used solely for ranking; if you need to compute averages or sort directly by score, keep a separate standard numeric field.
 
-### Bước 2. Lập chỉ mục hai document
+### Step 2. Index Two Documents
 
 ~~~http
 PUT /security-events-lab/_doc/e-1?refresh=wait_for
@@ -299,9 +299,9 @@ PUT /security-events-lab/_doc/e-2?refresh=wait_for
 }
 ~~~
 
-`refresh=wait_for` dùng để dễ thử truy vấn ngay sau khi ghi. Trong luồng indexing khối lượng lớn, không mặc định gắn `refresh=wait_for` lên từng document; hãy chọn chiến lược refresh và Bulk API theo mục tiêu thông lượng.
+`refresh=wait_for` makes it easy to test queries right after writing. In high-volume indexing streams, do not attach `refresh=wait_for` to every document by default; choose a refresh strategy and the Bulk API according to throughput goals.
 
-### Bước 3. Lọc boolean kết hợp dải IP
+### Step 3. Filter Boolean Combined With IP Range
 
 ~~~http
 GET /security-events-lab/_search
@@ -317,9 +317,9 @@ GET /security-events-lab/_search
 }
 ~~~
 
-Trong bộ dữ liệu vừa tạo, kết quả kỳ vọng là document `e-1`: bị chặn và có IP nằm trong dải `192.0.2.0/24`. Document `e-2` không khớp vì `blocked=false` và là địa chỉ IPv6 khác dải.
+In the created dataset, the expected result is document `e-1`: blocked and having an IP within `192.0.2.0/24`. Document `e-2` does not match because `blocked=false` and its IPv6 address is in a different range.
 
-### Bước 4. Aggregation theo boolean
+### Step 4. Boolean Aggregation
 
 ~~~http
 GET /security-events-lab/_search
@@ -335,9 +335,9 @@ GET /security-events-lab/_search
 }
 ~~~
 
-Với dữ liệu mẫu, kỳ vọng có hai nhóm biểu diễn `true` và `false`, mỗi nhóm một document. Khi thiết kế báo cáo, kiểm tra định dạng bucket thực tế của phiên bản client/Elasticsearch thay vì ép trường boolean thành chuỗi trong document.
+With the sample data, expect two buckets representing `true` and `false`, each with one document. When designing reports, inspect the actual bucket formatting of your Elasticsearch/client version instead of forcing boolean fields into strings inside documents.
 
-### Bước 5. Đọc lại giá trị binary và mapping
+### Step 5. Read Back `binary` Values and Mapping
 
 ~~~http
 GET /security-events-lab/_doc/e-1
@@ -347,9 +347,9 @@ GET /security-events-lab/_mapping
 GET /security-events-lab/_field_caps?fields=blocked,client_ip,payload_sample
 ~~~
 
-Với `_source` mặc định, `GET` theo ID trả về `payload_sample` dưới dạng Base64. Điều đó **không có nghĩa trường binary có khả năng search**. Field capabilities giúp kiểm tra các field được hỗ trợ tìm kiếm và aggregation theo index; mapping cho biết type và những tham số đã cấu hình.
+With default `_source`, `GET` by ID returns `payload_sample` as Base64. That **does not mean the binary field is searchable**. Field capabilities inspect which fields support searching and aggregation across the index; mapping shows the configured types and parameters.
 
-### Bước 6. Truy vấn theo phiên bản phần mềm
+### Step 6. Query by Software Version
 
 ~~~http
 GET /security-events-lab/_search
@@ -365,9 +365,9 @@ GET /security-events-lab/_search
 }
 ~~~
 
-Kiểu `version` áp dụng quy tắc thứ tự phiên bản thích hợp: `2.10.0` được xếp **sau** `2.9.0`, khác với so sánh từ điển trên chuỗi thông thường. Query ví dụ có thể trả về cả hai document.
+The `version` type applies appropriate version ordering rules: `2.10.0` comes **after** `2.9.0`, unlike lexicographical comparison on ordinary strings. The example query can return both documents.
 
-### Bước 7. Dùng tín hiệu ranking
+### Step 7. Use Ranking Signals
 
 ~~~http
 GET /security-events-lab/_search
@@ -390,31 +390,31 @@ GET /security-events-lab/_search
 }
 ~~~
 
-`rank_feature` giúp điểm số xét thêm tín hiệu `risk_rank` bên cạnh mức liên quan văn bản. **Đây không phải field số tổng quát**: nó dành cho truy vấn xếp hạng, không hỗ trợ sort/aggregation như field numeric thông thường. Giá trị phải **dương nghiêm ngặt**, một giá trị cho mỗi document; zero hoặc số âm không hợp lệ.
+`rank_feature` lets the score incorporate the `risk_rank` signal alongside text relevance. **This is not a general-purpose numeric field**: it is meant for ranking queries and does not support sorting/aggregations like normal numeric fields. Values must be **strictly positive**, one value per document; zero or negative numbers are invalid.
 
-## 6. Những kiểu chuyên biệt nên biết và khi nào chọn
+## 6. Specialized Types Worth Knowing and When to Choose Them
 
-Không thể gộp mọi trường “đặc biệt” vào một nhóm có cùng chức năng. Hãy chọn theo bài toán và đánh đổi:
+You cannot lump all "special" fields into one group with identical capabilities. Choose according to the problem and trade-offs:
 
-| Nhóm | Kiểu mapping | Dữ liệu phù hợp | Giới hạn / lưu ý |
+| Group | Mapping Type | Suitable Data | Limitations / Notes |
 | --- | --- | --- | --- |
-| Keyword tối ưu | `constant_keyword` | Một giá trị chung trên toàn index | Không dành cho document có giá trị khác nhau |
-| Keyword tối ưu pattern | `wildcard` | Chuỗi máy sinh dài, có cardinality cao | Query pattern vẫn có chi phí; cần benchmark so với `keyword` |
-| Metadata linh hoạt | `flattened` | Map có số lượng/ tên key biến động | Mặc định các leaf là keyword, so sánh số/ngày theo dạng chuỗi |
-| Phiên bản phần mềm | `version` | SemVer và truy vấn theo phạm vi phiên bản | Dùng với version có định dạng phù hợp |
-| Tín hiệu liên quan | `rank_feature`, `rank_features` | Số dương cho boosting, feature thưa | Không dùng để sort/aggregation thông thường |
-| Gợi ý khi nhập | `search_as_you_type`, `completion` | Search-as-you-type, autocomplete | Cách lập chỉ mục và Query DSL khác `text` |
-| Dữ liệu địa lý | `geo_point`, `geo_shape` | Tọa độ, vùng/đa giác | Cần truy vấn geo phù hợp; `geo_point` khác `ip` |
-| Dữ liệu vector | `dense_vector`, `sparse_vector` | Embedding, tìm tương đồng ngữ nghĩa | Cần kiểm tra kích thước vector, cấu hình index và tài nguyên |
-| Đối tượng phức tạp | `object`, `nested`, `join` | Object JSON, các phần tử mảng liên quan, parent/child | `nested`/`join` tăng chi phí và cần truy vấn đúng kiểu |
-| Chỉ mục truy vấn | `percolator` | Lưu truy vấn để so khớp document mới | Ngữ nghĩa ngược với việc tìm document thông thường |
-| Chỉ số tổng hợp | `histogram`, `aggregate_metric_double` | Dữ liệu đã được tổng hợp trước | Không tương đương field số đơn giản; cần API aggregation hỗ trợ |
+| Optimized keyword | `constant_keyword` | A single shared value across the entire index | Not for documents with differing values |
+| Pattern-optimized keyword | `wildcard` | Long machine-generated strings with high cardinality | Pattern queries still carry cost; benchmark against `keyword` |
+| Flexible metadata | `flattened` | Maps with dynamic key counts/names | Leaves default to keyword; numeric/date comparisons behave as strings |
+| Software version | `version` | SemVer and version-range queries | Use with suitably formatted versions |
+| Relevance signals | `rank_feature`, `rank_features` | Positive numbers for boosting, sparse features | Not for normal sorting/aggregation |
+| Input suggestions | `search_as_you_type`, `completion` | Search-as-you-type, autocomplete | Indexing and Query DSL differ from `text` |
+| Geographic data | `geo_point`, `geo_shape` | Coordinates, regions/polygons | Requires appropriate geo queries; `geo_point` differs from `ip` |
+| Vector data | `dense_vector`, `sparse_vector` | Embeddings, semantic similarity search | Check vector dimensions, index config, and resources |
+| Complex objects | `object`, `nested`, `join` | JSON objects, correlated array elements, parent/child | `nested`/`join` increase cost and require matching query types |
+| Query index | `percolator` | Store queries to match new documents | Inverted semantics compared to normal document search |
+| Pre-aggregated metrics | `histogram`, `aggregate_metric_double` | Pre-aggregated data | Not equivalent to simple numeric fields; needs supporting aggregation APIs |
 
-Phần dưới làm rõ những trường hợp dễ chọn sai nhất.
+The subsections below clarify the most commonly mischosen cases.
 
-### 6.1. constant_keyword: giá trị chung cho toàn index
+### 6.1. `constant_keyword`: Shared Value Across the Index
 
-Khi mọi document trong một index đều mang `environment: "lab"`, field `constant_keyword` với `value: "lab"` là lựa chọn hợp lý. Mapping như ở lab có thể tối ưu việc lọc/aggregation đối với giá trị cố định.
+When every document in an index has `environment: "lab"`, a `constant_keyword` field with `value: "lab"` is a sensible choice. A mapping like the lab's can optimize filtering/aggregation for a fixed value.
 
 ~~~json
 {
@@ -425,11 +425,11 @@ Khi mọi document trong một index đều mang `environment: "lab"`, field `co
 }
 ~~~
 
-Không dùng field này khi cùng index chứa `"lab"`, `"staging"` và `"production"`: giá trị khác với constant đã định có thể khiến thao tác lập chỉ mục bị từ chối. Trong trường hợp nhiều giá trị, dùng `keyword` thay vì chia sai mô hình nghiệp vụ.
+Do not use this field when the same index mixes `"lab"`, `"staging"`, and `"production"`: a value differing from the defined constant can cause indexing to be rejected. In multi-value scenarios, use `keyword` instead of mismodeling the domain.
 
-### 6.2. wildcard: chuỗi máy sinh khó biết trước pattern
+### 6.2. `wildcard`: Machine-Generated Strings With Unpredictable Patterns
 
-Trường `wildcard` hữu ích cho dữ liệu như đường dẫn, user agent hoặc dòng log có nhiều ký tự biến động. Ví dụ:
+The `wildcard` field is helpful for data such as paths, user agents, or log lines with high character variability. Example:
 
 ~~~http
 GET /security-events-lab/_search
@@ -444,11 +444,11 @@ GET /security-events-lab/_search
 }
 ~~~
 
-Với dữ liệu mẫu, biểu thức có thể khớp `e-1`. Không giả định `wildcard` luôn nhanh hơn `keyword` hoặc `text`: hiệu quả phụ thuộc phân bố dữ liệu, pattern, chiều dài chuỗi và số lượng giá trị khác nhau. Truy vấn wildcard mở đầu bằng `*` có thể đắt; cần giới hạn đầu vào và thử nghiệm với dữ liệu thực.
+With the sample data, this expression can match `e-1`. Do not assume `wildcard` is always faster than `keyword` or `text`: efficiency depends on data distribution, patterns, string lengths, and cardinality. Wildcard queries starting with `*` can be expensive; constrain inputs and test with real data.
 
-### 6.3. flattened: map có nhiều key linh hoạt
+### 6.3. `flattened`: Maps With Many Flexible Keys
 
-Ví dụ `attributes` chứa `service`, `zone`, `attempts`. Nếu mỗi event bổ sung hàng trăm key tùy ý, dynamic mapping thông thường có thể làm số lượng field tăng rất lớn. `flattened` gom một object dưới một mapping field để giảm nguy cơ **mapping explosion**.
+For example, `attributes` holds `service`, `zone`, `attempts`. If each event adds hundreds of arbitrary keys, normal dynamic mapping can cause the field count to balloon. `flattened` groups an object under a single mapping field to reduce **mapping explosion** risk.
 
 ~~~http
 GET /security-events-lab/_search
@@ -461,21 +461,21 @@ GET /security-events-lab/_search
 }
 ~~~
 
-**Bẫy quan trọng:** leaf value trong `flattened` mặc định được xử lý như keyword, kể cả khi đầu vào có vẻ là số. Một `range` trên `attributes.attempts` có thể so sánh **theo chuỗi**: `"12"` không mang ngữ nghĩa numeric như `long`. Nếu cần range, sum, average trên số, nên **tách field số có mapping riêng** hoặc dùng khả năng khai báo typed subfield được phiên bản Elasticsearch hỗ trợ, rồi kiểm thử rõ kết quả.
+**Important trap:** leaf values inside `flattened` are treated as keywords by default, even when inputs look numeric. A `range` on `attributes.attempts` may compare **lexicographically as strings**: `"12"` does not carry `long` numeric semantics. If you need numeric ranges, sums, or averages, **separate out dedicated typed numeric fields** or use typed subfields if supported by your Elasticsearch version, and test results carefully.
 
-### 6.4. version: tránh lỗi so sánh phiên bản bằng chuỗi
+### 6.4. `version`: Avoiding String Version-Comparison Bugs
 
-Khi so sánh chuỗi thông thường, `"2.10.0"` có thể đứng **trước** `"2.9.0"` theo thứ tự từ điển vì ký tự `1` nhỏ hơn `9`. Kiểu `version` hiểu thứ tự theo quy tắc phiên bản và hỗ trợ các phép `range` thích hợp, kể cả thứ tự bản prerelease trong những trường hợp được hỗ trợ. Dùng cho phiên bản phần mềm, không dùng cho số lượng hay mã định danh tùy tiện.
+In standard string comparison, `"2.10.0"` can sort **before** `"2.9.0"` lexicographically because character `1` is less than `9`. The `version` type understands version ordering rules and supports appropriate `range` queries, including prerelease ordering in supported cases. Use it for software versions, not arbitrary quantities or identifiers.
 
-### 6.5. rank_feature: tín hiệu xếp hạng chuyên dụng
+### 6.5. `rank_feature`: Dedicated Ranking Signals
 
-Một bài toán tìm kiếm sản phẩm có thể có `popularity`, `sales_score` hoặc `quality_score`; nếu chủ yếu cần **boost kết quả**, `rank_feature` có thể phù hợp. Khi feature cao nghĩa là nên giảm độ liên quan, mapping hỗ trợ `positive_score_impact: false`, nhưng cần hiểu hiệu ứng với document thiếu feature và thiết kế mô hình ranking cẩn thận.
+A product search problem might have `popularity`, `sales_score`, or `quality_score`; if the primary goal is to **boost results**, `rank_feature` can fit. When a higher feature value should reduce relevance, mappings support `positive_score_impact: false`, though you must understand the effect on documents missing the feature and design the ranking model carefully.
 
-Nếu cần nhiều feature thưa, `rank_features` hỗ trợ một map gồm các feature có tên. Các giá trị vẫn phải dương; không nên xem nó như một object số cho mọi phép toán. Nếu muốn sort, histogram hoặc average của score, tạo thêm trường numeric thông thường.
+If many sparse features are needed, `rank_features` supports a map of named features. Values must still be positive; do not treat it as a general numeric object for arbitrary operations. If you want to sort, histogram, or average the score, add a regular numeric field.
 
-### 6.6. geo_point và dense_vector: hai dạng “tọa độ” khác bản chất
+### 6.6. `geo_point` and `dense_vector`: Two Fundamentally Different "Coordinates"
 
-`geo_point` mô tả **vị trí trên Trái Đất**, thường là cặp latitude/longitude:
+`geo_point` describes a **location on Earth**, usually a latitude/longitude pair:
 
 ~~~json
 {
@@ -486,7 +486,7 @@ Nếu cần nhiều feature thưa, `rank_features` hỗ trợ một map gồm c�
 }
 ~~~
 
-Field loại này phục vụ `geo_distance`, lọc theo vùng hoặc aggregation địa lý; **không phải** địa chỉ IPv4/IPv6. Ngược lại, `dense_vector` là một dãy số biểu diễn embedding do mô hình sinh ra:
+This field type serves `geo_distance`, bounding-box filtering, or geo aggregations; it is **not** an IPv4/IPv6 address. By contrast, `dense_vector` is an array of numbers representing a model-generated embedding:
 
 ~~~json
 {
@@ -494,98 +494,98 @@ Field loại này phục vụ `geo_distance`, lọc theo vùng hoặc aggregatio
 }
 ~~~
 
-Vector dùng cho tìm kiếm tương đồng hoặc semantic search, có yêu cầu riêng về **số chiều**, metric và cấu hình index. Trong thực tế số chiều phải khớp đầu ra của mô hình embedding. Đây là hai loại dữ liệu có không gian và thuật toán truy vấn khác nhau, dù đều có thể được gọi là “tọa độ”.
+Vectors are used for similarity search or semantic search, with specific requirements for **dimensions**, metric, and index configuration. In practice, dimensions must match the embedding model output. These are two data types with different spaces and query algorithms, even though both might be called "coordinates."
 
-### 6.7. nested, object và join khi document có cấu trúc
+### 6.7. `nested`, `object`, and `join` for Structured Documents
 
-Mặc định, một object thường được ánh xạ thành các đường dẫn field; với **mảng object**, việc tìm các điều kiện cùng lúc có thể vô tình khớp trên **hai phần tử khác nhau**. `nested` giữ sự liên hệ giữa các trường của từng phần tử để truy vấn `nested` chính xác. Nhưng nested tạo thêm công việc lập chỉ mục và truy vấn.
+By default, an object is mapped into field paths; with **arrays of objects**, querying multiple conditions simultaneously can accidentally match across **two different elements**. `nested` preserves the correlation between fields within each element so `nested` queries remain accurate. However, nested adds indexing and querying overhead.
 
-Kiểu `join` biểu diễn quan hệ parent/child trong **cùng index** khi có lý do rõ ràng; nó không thay thế phép join quan hệ tổng quát trong RDBMS. Khi thiết kế dữ liệu tìm kiếm, thường nên cân nhắc document hóa/phi chuẩn hóa có kiểm soát trước khi sử dụng join phức tạp.
+The `join` type expresses parent/child relationships within the **same index** when there is a clear justification; it does not replace general relational joins in an RDBMS. When designing search data, controlled document modeling/denormalization should generally be weighed before resorting to complex joins.
 
-## 7. Chiến lược mapping giúp tránh lỗi dữ liệu
+## 7. Mapping Strategies to Prevent Data Errors
 
-### 7.1. Xác định kiểu tường minh trước khi ingest
+### 7.1. Define Explicit Types Before Ingest
 
-Nếu để dynamic mapping tự đoán từ document đầu tiên, một trường có thể bị nhận sai kiểu. Ví dụ document đầu tiên có `"client_ip": "192.0.2.10"` mà không có mapping tường minh có thể tạo field chuỗi, khiến truy vấn CIDR không có ngữ nghĩa `ip`. Tương tự, một giá trị `"true"` gửi dưới dạng string có thể bị diễn giải khác `true` JSON.
+If dynamic mapping guesses from the first document, a field can receive the wrong type. For example, a first document with `"client_ip": "192.0.2.10"` without explicit mapping can create a string field, leaving CIDR queries without `ip` semantics. Likewise, a `"true"` string can be interpreted differently from JSON `true`.
 
-Làm rõ hợp đồng dữ liệu:
+Clarify the data contract:
 
-- Tầng Java/Spring gửi đúng JSON type: `boolean`, chuỗi IP hợp lệ và Base64 cho binary.
-- Ingest pipeline chịu trách nhiệm làm sạch, chuyển đổi hoặc từ chối giá trị bất hợp lệ khi cần.
-- Mapping ghi rõ field nào là `keyword`, `text`, `boolean`, `ip`, `binary` hoặc specialized type.
-- API đọc/truy vấn dựa trên loại field thực tế, không chỉ dựa trên tên trường.
+- The Java/Spring layer sends proper JSON types: `boolean`, valid IP strings, and Base64 for binary.
+- Ingest pipelines clean, transform, or reject invalid values as needed.
+- Mapping specifies which fields are `keyword`, `text`, `boolean`, `ip`, `binary`, or specialized types.
+- Read/query APIs rely on actual field types, not just field names.
 
-### 7.2. Kiểm soát null, mảng và dữ liệu sai kiểu
+### 7.2. Controlling Nulls, Arrays, and Mistyped Data
 
-Elasticsearch không yêu cầu một “array type” riêng cho phần lớn field: trường thường có thể chứa nhiều giá trị **cùng kiểu**, nhưng một số kiểu chuyên biệt như `rank_feature` chỉ chấp nhận một giá trị. Nếu field dùng để biểu diễn một flag đơn, không gửi mảng `[true, false]` rồi mong nó tự chọn một giá trị nghiệp vụ.
+Elasticsearch does not require a separate "array type" for most fields: a field can usually hold multiple values **of the same type**, though certain specialized types like `rank_feature` accept only a single value. If a field represents a single flag, do not send `[true, false]` and expect it to pick one business value automatically.
 
-Với `ignore_malformed`, đừng mặc định bật ở mọi nơi. Bỏ qua giá trị hỏng có thể làm dashboard và bộ lọc bỏ sót document mà người dùng không biết. Cần theo dõi lỗi, `_ignored` (khi có) và quyết định chế độ từ chối/đưa vào dead-letter queue theo yêu cầu chất lượng dữ liệu.
+With `ignore_malformed`, do not enable it everywhere by default. Silently skipping corrupted values can cause dashboards and filters to miss documents without users realizing it. Monitor errors, `_ignored` (where available), and choose reject/dead-letter-queue behavior according to data quality requirements.
 
-### 7.3. Có thể đổi type tại chỗ không?
+### 7.3. Can Types Be Changed in Place?
 
-Nếu `client_ip` đã được mapping là `keyword`, thông thường không thể cập nhật trực tiếp kiểu của chính field đó sang `ip` trong cùng index đã có dữ liệu.
+If `client_ip` was mapped as `keyword`, you generally cannot directly update that same field's type to `ip` in an index that already holds data.
 
-Quy trình phổ biến:
+Common workflow:
 
 ~~~mermaid
 flowchart LR
-    A["Index v1: mapping chưa phù hợp"] --> B["Tạo index v2: mapping đúng"]
-    B --> C["Reindex và chuẩn hóa dữ liệu"]
-    C --> D["Kiểm tra CIDR, bool, binary, ranking"]
-    D --> E["Đồng bộ thay đổi phát sinh"]
-    E --> F["Chuyển alias đọc/ghi có kiểm soát"]
+    A["Index v1: unsuitable mapping"] --> B["Create index v2: correct mapping"]
+    B --> C["Reindex and normalize data"]
+    C --> D["Verify CIDR, bool, binary, ranking"]
+    D --> E["Sync ongoing changes"]
+    E --> F["Switch read/write alias in a controlled way"]
 ~~~
 
-Khi reindex, chú ý những document có giá trị không hợp lệ đối với type mới; việc tạo index mới không tự sửa dữ liệu sai. Cần đối soát ID, sự kiện cập nhật/xóa và kiểm thử kết quả truy vấn. Chuyển alias nguyên tử giúp ứng dụng đổi tên đích nhất quán, nhưng **không tự đồng bộ document** đang thay đổi trong lúc migration.
+When reindexing, watch for documents with invalid values for the new type; creating a new index does not fix bad data by itself. Reconcile IDs, update/delete events, and test query results. Atomic alias switching keeps target names consistent for applications, but **does not automatically sync documents** changing during migration.
 
-### 7.4. Lưu trữ và hiệu năng
+### 7.4. Storage and Performance
 
-Không có kiểu mapping “mạnh nhất” cho mọi dữ liệu. Một số đánh đổi cần biết:
+There is no single "strongest" mapping type for all data. Key trade-offs to know:
 
-| Quyết định | Lợi ích | Đánh đổi |
+| Decision | Benefit | Trade-off |
 | --- | --- | --- |
-| `ip` thay `keyword` cho địa chỉ | CIDR và truy vấn mạng chính xác | Phải xác thực địa chỉ đầu vào |
-| `boolean` thay `keyword` cho flag | Filter/aggregation đúng ngữ nghĩa | Không biểu diễn được trạng thái nhiều nhãn |
-| `binary` cho payload | Biểu diễn bytes trong JSON qua Base64 | Không searchable, tăng kích thước dữ liệu |
-| `flattened` cho key động | Giảm nguy cơ mapping explosion | Giá trị mặc định có ngữ nghĩa keyword, hạn chế phép toán typed |
-| `wildcard` cho log pattern | Tối ưu một số kiểu tra cứu chuỗi máy sinh | Chi phí index/query cần benchmark |
-| `rank_feature` cho boosting | Được tối ưu cho use case scoring | Không dùng như numeric field để sort/aggregate |
+| `ip` instead of `keyword` for addresses | Accurate CIDR and network queries | Must validate input addresses |
+| `boolean` instead of `keyword` for flags | Semantically accurate filters/aggregations | Cannot represent multi-label states |
+| `binary` for payloads | Represent bytes in JSON via Base64 | Not searchable, increases data size |
+| `flattened` for dynamic keys | Reduces mapping explosion risk | Default values have keyword semantics, limited typed operations |
+| `wildcard` for log patterns | Optimizes certain machine-string lookups | Index/query cost must be benchmarked |
+| `rank_feature` for boosting | Optimized for scoring use cases | Cannot be used as numeric field for sorting/aggregating |
 
-Cấu hình `index`, `doc_values`, `store` cần xét từng kiểu và phiên bản. Không nên tắt `index` của một IP được lọc theo CIDR thường xuyên, hoặc tắt `doc_values` của boolean thường xuyên dùng aggregation, chỉ để tiết kiệm dung lượng chưa được đo đạc.
+Settings for `index`, `doc_values`, and `store` must be evaluated per type and version. Do not turn off `index` on an IP frequently filtered by CIDR, or turn off `doc_values` on a boolean frequently aggregated, merely for unmeasured disk savings.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Query IP theo CIDR không cho kết quả đúng | `client_ip` bị mapping là `text`/`keyword` | Kiểm tra `_mapping`, tạo index mới với `ip`, reindex |
-| Index document bị lỗi vì IP có `:443` | Trộn IP và port thành một chuỗi | Tách `client_ip` và `client_port`, validate IP |
-| `blocked=false` không khớp các document thiếu field | False khác null/missing | Xác định mô hình dữ liệu và xử lý missing rõ ràng |
-| Không thể `match` nội dung binary | `binary` không searchable | Tạo metadata/chuỗi được lập chỉ mục riêng |
-| So sánh `attributes.attempts` cho kết quả sai | `flattened` mặc định xử lý giá trị như keyword | Tách sang kiểu numeric hoặc typed subfield phù hợp |
-| Range phiên bản cho kết quả sai | Field đang dùng `keyword`, so sánh từ điển | Dùng kiểu `version` khi phù hợp |
-| Lỗi ghi với `rank_feature` bằng 0 | Kiểu này chỉ nhận số dương | Chuẩn hóa giá trị/thiếu field theo thiết kế ranking |
-| Mapping tăng hàng nghìn field | JSON metadata thay đổi quá nhiều key | Dùng `flattened`, giới hạn và quản lý schema |
-| Truy vấn wildcard quá chậm | Pattern không được kiểm soát, chi phí lớn | Giới hạn pattern, chọn mapping dựa trên benchmark |
-| Dữ liệu còn trong `_source` nhưng không search được | Trường không indexed hoặc chỉ là binary | Kiểm tra khả năng search và `doc_values` của field |
+| IP query by CIDR returns wrong results | `client_ip` mapped as `text`/`keyword` | Check `_mapping`, create new index with `ip`, reindex |
+| Document indexing fails due to IP having `:443` | Mixed IP and port in one string | Split `client_ip` and `client_port`, validate IP |
+| `blocked=false` misses documents lacking the field | `false` differs from null/missing | Define data model and handle missing explicitly |
+| Cannot `match` binary content | `binary` is not searchable | Create separately indexed metadata/strings |
+| Comparisons on `attributes.attempts` return wrong results | `flattened` defaults to keyword treatment | Extract to numeric type or suitable typed subfield |
+| Version range returns wrong results | Field uses `keyword` (lexicographical order) | Use `version` type when appropriate |
+| Write error with `rank_feature` equal to 0 | This type only accepts positive numbers | Normalize values/missing fields per ranking design |
+| Mapping grows by thousands of fields | JSON metadata varies too many keys | Use `flattened`, restrict and manage schema |
+| Wildcard queries are too slow | Uncontrolled patterns, high cost | Constrain patterns, choose mapping based on benchmarks |
+| Data exists in `_source` but cannot be searched | Field is unindexed or `binary` only | Check searchability and `doc_values` of the field |
 
-## 9. Câu hỏi và bài tập tự kiểm tra
+## 9. Self-Check Questions and Exercises
 
-1. Một hệ thống có field `blocked` gồm `true`, `false` và `null`. Vì sao `term blocked=false` không thể đồng thời biểu diễn các event chưa xác định trạng thái?
-2. Một bảng log lưu `client_ip` dưới `keyword`. Người dùng cần lọc tất cả địa chỉ thuộc `2001:db8::/32`. Vì sao `ip` phù hợp hơn và việc thay đổi mapping của index cũ thường làm thế nào?
-3. Một document chứa file PDF dạng Base64 và cần tìm theo nội dung PDF. Tại sao mapping toàn bộ Base64 thành `binary` chưa giải quyết tìm kiếm toàn văn? Đề xuất pipeline trích text và nơi lưu file gốc.
-4. Một index có trường `attributes.attempts` theo `flattened`, chứa các giá trị `2`, `12`, `100`. Phép range trên trường này có thể khác so sánh số như thế nào?
-5. Một nhóm muốn sort sản phẩm theo `risk_rank` và tính average của nó. Có nên chỉ dùng `rank_feature`? Giải thích lựa chọn kiểu field.
-6. Tại sao `"2.10.0"` và `"2.9.0"` là ví dụ điển hình cần xem xét `version` thay vì `keyword` khi làm range query?
-7. Khi nào `constant_keyword` tiết kiệm hơn về mặt ngữ nghĩa và vì sao nó không phù hợp nếu một index trộn nhiều môi trường?
-8. Hãy tạo index lab, lập chỉ mục hai document ở phần 5, chạy filter boolean+CIDR và aggregation; kiểm tra phản hồi `_mapping`, `_source` và khả năng truy vấn field binary.
+1. A system has a `blocked` field with `true`, `false`, and `null`. Why can't `term blocked=false` simultaneously represent events with an undetermined status?
+2. A log table stores `client_ip` as `keyword`. Users need to filter all addresses in `2001:db8::/32`. Why is `ip` better suited, and how is an old index's mapping normally changed?
+3. A document contains a Base64-encoded PDF file and needs full-text search over the PDF content. Why doesn't mapping the entire Base64 field as `binary` solve full-text search? Propose a text-extraction pipeline and storage location for the original file.
+4. An index has `attributes.attempts` mapped as `flattened`, containing values `2`, `12`, `100`. How can range queries on this field differ from numeric comparisons?
+5. A team wants to sort products by `risk_rank` and compute its average. Should they only use `rank_feature`? Explain the field type choice.
+6. Why are `"2.10.0"` and `"2.9.0"` classic examples for considering `version` instead of `keyword` in range queries?
+7. When is `constant_keyword` semantically more economical, and why is it unsuitable if one index mixes multiple environments?
+8. Create the lab index, index the two documents from Section 5, run the boolean+CIDR filter and aggregation; inspect the `_mapping` response, `_source`, and queryability of the binary field.
 
-## 10. Tổng kết kiến thức
+## 10. Knowledge Summary
 
-**`boolean`** dành cho cờ đúng/sai và khác với null/missing; **`ip`** hiểu IPv4/IPv6 và mạng CIDR; **`binary`** lưu bytes qua Base64 nhưng không lập chỉ mục để tìm kiếm nội dung. Những kiểu như **`flattened`**, **`version`**, **`wildcard`**, **`constant_keyword`** và **`rank_feature`** giải quyết các bài toán cụ thể, thường đi kèm giới hạn khác với kiểu cơ bản.
+**`boolean`** serves true/false flags and differs from null/missing; **`ip`** understands IPv4/IPv6 and CIDR networks; **`binary`** stores bytes via Base64 without indexing content for search. Specialized types like **`flattened`**, **`version`**, **`wildcard`**, **`constant_keyword`**, and **`rank_feature`** solve targeted problems and typically come with constraints distinct from basic types.
 
-Khi thiết kế mapping, hãy bắt đầu từ **cách ứng dụng tìm kiếm, lọc, tổng hợp và truy xuất dữ liệu**. Chọn đúng kiểu và kiểm thử bằng Query DSL sẽ giảm lỗi nghiệp vụ và tránh chi phí reindex về sau. Đây là nền tảng để đi sâu vào analyzer, relevance scoring, aggregation, vector search, tối ưu shard và tích hợp Elasticsearch vào Java/Spring Data Elasticsearch.
+When designing mappings, start from **how the application searches, filters, aggregates, and retrieves data**. Choosing the right types and verifying with Query DSL reduces business bugs and avoids future reindexing costs. This forms the basis for diving deeper into analyzers, relevance scoring, aggregations, vector search, shard optimization, and integrating Elasticsearch into Java/Spring Data Elasticsearch.
 
-### Tài liệu tham khảo
+### References
 
 - [Elasticsearch – Boolean field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/boolean)
 - [Elasticsearch – IP field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/ip)

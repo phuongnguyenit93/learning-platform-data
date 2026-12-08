@@ -1,23 +1,23 @@
-# Dệt khi biên dịch và yêu cầu đối với chuỗi xây dựng trong AOP
+# Compile-Time Weaving and Build Pipeline Requirements in AOP
 
-**Dệt khi biên dịch** (*compile-time weaving*, CTW) là cách kết hợp **aspect** với chương trình trong giai đoạn tạo mã thực thi. Công cụ biên dịch hoặc bộ dệt (*weaver*) sử dụng mã chương trình cơ sở, các định nghĩa aspect, pointcut, advice và thông tin kiểu để tạo **bytecode đã kết hợp hành vi bổ sung** ở những điểm can thiệp được hỗ trợ.
+**Compile-time weaving** (CTW) is the approach of combining an **aspect** with a program during the executable code generation phase. The compiler tool or **weaver** uses the base program code, aspect definitions, pointcuts, advice, and type information to produce **bytecode that incorporates additional behavior** at supported interception points.
 
-Điểm quan trọng nhất của bài: **weaving xảy ra ở thời điểm build; advice chạy về sau, khi chương trình thực thi một join point phù hợp**. Một aspect được khai báo trong nguồn không tự chạy. Việc biên dịch thành công chưa chứng minh artifact triển khai đã chứa bytecode được dệt; người xây dựng hệ thống còn phải kiểm soát chuỗi build, kiểm thử và đóng gói.
+The most important takeaway of this lesson is: **weaving occurs at build time; advice runs later, when the program executes a matching join point**. An aspect declared in source code does not run by itself. A successful compilation does not prove that the deployed artifact contains the woven bytecode; the system builder must also control the build pipeline, testing, and packaging.
 
-Bài trình bày **AOP cơ bản và nâng cao nói chung**, không gán chức năng của một công cụ riêng cho mọi hệ AOP. Những khả năng như field get/set, constructor, method call, method execution, binding và thứ tự advice phụ thuộc mô hình join point cùng công cụ dệt cụ thể.
+This lesson covers **general basic and advanced AOP**, without attributing the features of one specific tool to every AOP system. Capabilities such as field get/set, constructor, method call, method execution, binding, and advice ordering depend on the specific join point model and weaver tool.
 
-## 1. Sau bài học cần hiểu gì?
+## 1. What Should You Understand After This Lesson?
 
-- Đầu vào của compile-time weaving gồm những gì; thông tin nào là bắt buộc và thông tin nào phụ thuộc công cụ.
-- Bộ dệt tạo ra gì: file class, bytecode, artifact; vì sao không nhất thiết phải sửa file Java gốc.
-- Sự khác nhau giữa **compile-time**, **post-compile/binary**, **load-time** và **runtime proxy composition**.
-- Cách thiết kế pipeline để chỉ sử dụng **output đã weave** trong integration test, packaging và triển khai.
-- Cách cấu hình phạm vi lớp, dependency, classpath/module path, thứ tự aspect và mức JDK mục tiêu.
-- Cách quản lý incremental build, cache, generated code, double weaving, dependency runtime và bản phát hành.
-- Cách chứng minh pointcut khớp đúng nơi và advice thực sự được kích hoạt mà không đổi hợp đồng nghiệp vụ.
-- Những lỗi phổ biến khi build báo thành công nhưng chương trình không có advice.
+- What the inputs to compile-time weaving are; which information is required and which depends on the tool.
+- What the weaver produces: class files, bytecode, artifacts; why modifying the original Java files is not strictly necessary.
+- The differences among **compile-time**, **post-compile/binary**, **load-time**, and **runtime proxy composition**.
+- How to design a pipeline so that only the **woven output** is used in integration tests, packaging, and deployment.
+- How to configure class scope, dependencies, classpath/module path, aspect ordering, and target JDK level.
+- How to manage incremental builds, caches, generated code, double weaving, runtime dependencies, and releases.
+- How to prove that a pointcut matches the right locations and that advice actually triggers without altering the business contract.
+- Common mistakes when a build reports success yet the program has no advice.
 
-## 2. Bản đồ kiến trúc weaving
+## 2. Weaving Architecture Map
 
 ```text
     Base source / bytecode        Aspect definitions
@@ -46,27 +46,27 @@ Bài trình bày **AOP cơ bản và nâng cao nói chung**, không gán chức 
                  No advice   Advice executes
 ```
 
-Đây là sơ đồ **trách nhiệm logic**, không phải thuật toán cố định của một weaver. Khi công cụ tích hợp trực tiếp vào compiler, compile và weave có thể nằm trong một bước. Khi xử lý bytecode sau biên dịch, compiler và weaver là hai bước khác nhau.
+This is a diagram of **logical responsibilities**, not a fixed algorithm of a single weaver. When a tool integrates directly into the compiler, compile and weave may sit in a single step. When processing bytecode after compilation, the compiler and weaver are two separate steps.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **Base program** | Mã có chức năng nghiệp vụ cần giữ nguyên hợp đồng |
-| **Aspect** | Khía cạnh biểu diễn chính sách cắt ngang |
-| **Pointcut** | Chọn join point theo loại, chữ ký, kiểu, phạm vi, bối cảnh |
-| **Advice** | Hành vi trước/sau/bao quanh điểm được chọn |
-| **Join point model** | Quy định những điểm nào thực sự có thể can thiệp |
-| **Weaver** | Kết hợp hành vi aspect vào kết quả biên dịch |
-| **Weaving configuration** | Xác định đầu vào, include/exclude, thứ tự, tùy chọn |
-| **Woven output** | Mã chạy đã có cơ chế để kích hoạt advice |
-| **Runtime** | Nơi lời gọi xảy ra và advice thực sự được chạy |
+| **Base program** | Code with business functionality whose contract must be preserved |
+| **Aspect** | Module representing a cross-cutting concern/policy |
+| **Pointcut** | Selects join points by kind, signature, type, scope, and context |
+| **Advice** | Behavior before/after/around the selected points |
+| **Join point model** | Defines which points can actually be intercepted |
+| **Weaver** | Combines aspect behavior into the compilation result |
+| **Weaving configuration** | Specifies inputs, include/exclude, ordering, and options |
+| **Woven output** | Executable code that already has the mechanism to trigger advice |
+| **Runtime** | Where calls occur and advice is actually executed |
 
-Một lớp có thể được dệt thành công nhưng không có lời gọi nào chạm join point. Vì vậy **số lớp được weave khác số lần advice chạy**.
+A class can be successfully woven yet have no calls ever reach the join point. Therefore, **the number of woven classes differs from the number of times advice runs**.
 
-## 3. Những đầu vào của compile-time weaving
+## 3. Inputs to Compile-Time Weaving
 
-### 3.1. Chương trình cơ sở
+### 3.1. Base Program
 
-Một lớp Java thường:
+A typical Java class:
 
 ```java
 package example.order;
@@ -78,52 +78,52 @@ public final class OrderService {
 }
 ```
 
-Đây là **một tệp lớp độc lập** đặt ở `example/order/OrderService.java`, chưa có `main`. Một pointcut có thể muốn chọn thực thi `submit(String)`; một pointcut khác có thể chọn các **lời gọi** đến phương thức đó.
+This is a **standalone class file** located at `example/order/OrderService.java`, without a `main` method. One pointcut might want to select the execution of `submit(String)`; another pointcut might select **calls** to that method.
 
-Điểm **method execution** có vị trí ở phương thức đích, còn điểm **method call** có thể nằm ở mã chứa lời gọi phía người gọi. Nếu chỉ đưa một phía vào tập mã được weave, tập điểm can thiệp thực sự có thể khác nhau. Không nên xem hai loại điểm là tương đương.
+A **method execution** point is located at the target method, whereas a **method call** point may reside in the caller's code containing the invocation. If only one side is included in the set of woven code, the actual set of interception points may differ. The two kinds of points should not be treated as equivalent.
 
-### 3.2. Định nghĩa aspect
+### 3.2. Aspect Definitions
 
-Aspect thường chứa bộ lọc pointcut, một hoặc nhiều advice và đôi khi có trạng thái/precedence. Ví dụ mục tiêu kiến trúc:
-
-```text
-Chọn: thực thi example.order.OrderService.submit(String)
-Trước: ghi thời điểm bắt đầu
-Sau trả về: ghi thời lượng thành công
-Sau lỗi: ghi loại ngoại lệ
-Luôn dọn: khôi phục bối cảnh đo lường đã mở
-```
-
-Đây là **đặc tả ý tưởng**, không phải cú pháp AOP hay Java trực tiếp. Một công cụ thật phải cung cấp cú pháp có khả năng mô tả các điểm đó và cách binding dữ liệu.
-
-### 3.3. Thông tin kiểu và thư viện phụ thuộc
-
-Để biết pointcut có khớp không, weaver có thể cần:
-
-- Định nghĩa lớp, superclass, interface và chữ ký;
-- Modifier, annotation và kiểu tham số/return;
-- Mã hoặc thư viện mà advice gọi tới;
-- Classpath hoặc module path để phân giải kiểu;
-- Phiên bản compiler, weaver và mục tiêu bytecode/JVM.
-
-Nếu thiếu classpath, áp sai phiên bản dependency hoặc dùng phiên bản weaver không hỗ trợ mức bytecode đầu vào, build có thể lỗi hoặc tạo artifact không phù hợp. Tên cờ cấu hình rất khác nhau; **`javac` thông thường không tự hiểu một ngôn ngữ pointcut chuyên biệt chỉ vì có file aspect trong thư mục nguồn**.
-
-### 3.4. Cấu hình include/exclude và precedence
-
-Một chính sách chỉ dành cho cổng xử lý đơn hàng không nên tác động toàn bộ mã logging, serialization hoặc thư viện ngoài. Build cần biết tập lớp/bytecode nằm trong phạm vi công cụ xử lý. Bộ lọc pointcut lại quyết định **join point nào trong phạm vi ấy được chọn**.
-
-Nếu một class không nằm trong tập đầu vào weave, pointcut đúng tên của nó cũng chưa có hiệu lực. Nếu một lớp có nhiều aspect khớp, thứ tự có thể đổi ý nghĩa, chẳng hạn:
+An aspect typically contains pointcut filters, one or more pieces of advice, and sometimes state/precedence. Example of an architectural goal:
 
 ```text
-Timer(Retry(Operation))  -> đo cả chuỗi retry
-Retry(Timer(Operation))  -> đo mỗi lần thử nếu Timer chạy trong retry
+Select: execution of example.order.OrderService.submit(String)
+Before: record start timestamp
+After returning: record success duration
+After throwing: record exception type
+Always clean up: restore opened measurement context
 ```
 
-Thứ tự không nên được suy từ tên file; phải dùng quy tắc/cấu hình precedence của công nghệ và kiểm thử.
+This is a **conceptual specification**, not direct AOP or Java syntax. A real tool must provide syntax capable of describing those points and how data is bound.
 
-## 4. Đầu ra thực sự của compile-time weaving
+### 3.3. Type Information and Dependency Libraries
 
-Đầu ra thường là các file `.class` đã mang logic bổ sung, có thể được gói vào `.jar` hoặc artifact khác. Mã nguồn nghiệp vụ có thể **không bị sửa**, và cách weaver tổ chức bytecode không nhất thiết giống việc chèn thẳng câu `println` vào thân phương thức.
+To determine whether a pointcut matches, the weaver may need:
+
+- Class, superclass, interface definitions, and signatures;
+- Modifiers, annotations, and parameter/return types;
+- Code or libraries that the advice calls;
+- Classpath or module path for type resolution;
+- Compiler version, weaver version, and target bytecode/JVM level.
+
+If the classpath is missing entries, the wrong dependency version is applied, or a weaver version is used that does not support the input bytecode level, the build may fail or produce an unsuitable artifact. Configuration flag names vary widely; **standard `javac` does not automatically understand a specialized pointcut language merely because an aspect file exists in the source directory**.
+
+### 3.4. Include/Exclude Configuration and Precedence
+
+A policy intended only for the order processing gateway should not affect all logging, serialization, or external library code. The build needs to know which set of classes/bytecode is within the tool's processing scope. The pointcut filter in turn decides **which join points within that scope are selected**.
+
+If a class is not in the weave input set, a pointcut that names it correctly still has no effect. If a class has multiple matching aspects, ordering can change the meaning, for example:
+
+```text
+Timer(Retry(Operation))  -> measures the entire retry chain
+Retry(Timer(Operation))  -> measures each attempt if Timer runs inside retry
+```
+
+Ordering should not be inferred from file names; technology-specific precedence rules/configuration and tests must be used.
+
+## 4. Actual Output of Compile-Time Weaving
+
+The output typically consists of `.class` files carrying the additional logic, which may be packaged into a `.jar` or another artifact. The business source code can remain **unmodified**, and how the weaver organizes bytecode does not necessarily resemble inserting `println` statements directly into the method body.
 
 ```text
 Source + Aspect + Config
@@ -140,22 +140,22 @@ Source + Aspect + Config
                         JVM
 ```
 
-Cần tách hai khái niệm:
+Two concepts must be separated:
 
-- **Đầu ra trung gian**: thư mục class hoặc bytecode ngay sau bước weaving.
-- **Đầu ra triển khai**: JAR, image hoặc gói ứng dụng cuối cùng có những class sẽ được JVM nạp.
+- **Intermediate output**: the class directory or bytecode immediately after the weaving step.
+- **Deployment output**: the final JAR, image, or application bundle containing the classes that the JVM will load.
 
-Dự án có thể chạy bước weaving thành công nhưng đóng gói nhầm thư mục class gốc. Khi đó application JAR vẫn chạy được nghiệp vụ, song thiếu advice.
+A project may run the weaving step successfully yet mistakenly package the original class directory. In that case, the application JAR still runs the business logic, but lacks the advice.
 
-### 4.1. Không nhất thiết phải tồn tại lớp proxy
+### 4.1. A Proxy Class Does Not Necessarily Exist
 
-Khi CTW thực sự biến đổi bytecode ở method execution, một lời gọi tới đối tượng đích có thể đi qua logic đã dệt ngay tại phương thức đó theo mô hình công cụ. Điều này khác JDK dynamic proxy, nơi người gọi phải giữ đối tượng đại diện thay vì đối tượng gốc.
+When CTW actually transforms bytecode at method execution, a call to the target object can flow through the woven logic right at that method according to the tool's model. This differs from a JDK dynamic proxy, where the caller must hold the proxy object rather than the original target object.
 
-Tuy nhiên, **CTW không tự bảo đảm mọi điểm can thiệp**. Mô hình AOP, input class và loại join point vẫn giới hạn tập tác động.
+However, **CTW does not automatically guarantee every interception point**. The AOP model, input classes, and join point kinds still constrain the scope of effect.
 
-### 4.2. Đã weave khác đã kích hoạt advice
+### 4.2. Woven Does Not Mean Advice Invoked
 
-Có thể xảy ra:
+The following can happen:
 
 ```text
 Aspect defined:        YES
@@ -165,24 +165,24 @@ Join point executed:   NO
 Advice invoked:        NO
 ```
 
-Hoặc join point đã xảy ra nhưng một điều kiện runtime trong pointcut không thỏa. Việc bytecode đã chứa logic kiểm tra động không có nghĩa advice phải chạy cho mọi lượt thực thi.
+Or the join point occurred, yet a runtime condition in the pointcut was not satisfied. The fact that bytecode contains dynamic check logic does not mean advice must run on every execution.
 
-## 5. Các thời điểm dệt dễ nhầm với nhau
+## 5. Weaving Times Easily Confused with One Another
 
-| Kiểu kết hợp | Thời điểm | Đầu vào chính | Đầu ra chủ yếu |
+| Combination Type | Timing | Primary Input | Primary Output |
 | --- | --- | --- | --- |
-| **Compile-time weaving** | Trong bước compiler/weaver hiểu mã nguồn/aspect | Base source, aspect, thông tin kiểu | Class/artifact đã weave |
-| **Post-compile/binary weaving** | Sau compiler thường, trước sử dụng artifact | Class đã biên dịch, aspect | Binary đã biến đổi |
-| **Load-time weaving** | Trước khi JVM định nghĩa lớp | Bytecode lúc nạp, transformer/config | Class definition đã biến đổi trong JVM |
-| **Runtime proxy/interceptor** | Lúc tạo/lắp đại diện | Đối tượng, giao diện/lớp, interceptor | Proxy/đường gọi được bao quanh |
+| **Compile-time weaving** | During the compiler/weaver step that understands source/aspects | Base source, aspects, type information | Woven classes/artifact |
+| **Post-compile/binary weaving** | After standard compiler, before using the artifact | Compiled classes, aspects | Transformed binary |
+| **Load-time weaving** | Before the JVM defines the class | Bytecode at load time, transformer/config | Transformed class definition in the JVM |
+| **Runtime proxy/interceptor** | When creating/wiring the proxy | Target object, interfaces/class, interceptors | Wrapped proxy/call path |
 
-Điểm chung của compile-time và binary weaving là **có thể chuẩn bị artifact trước runtime**. Điểm khác: binary weaving xử lý bytecode sau một bước biên dịch trước đó, còn CTW tích hợp thao tác weave trong quá trình biên dịch.
+What compile-time and binary weaving share is that **artifacts can be prepared before runtime**. The difference: binary weaving processes bytecode after a prior compilation step, whereas CTW integrates the weaving operation into the compilation process.
 
-Load-time weaving có vấn đề riêng về class loader, thời điểm lớp được định nghĩa và khả năng biến đổi lớp đã nạp. Runtime proxy có vấn đề về **ai giữ tham chiếu proxy**. Không dùng những giới hạn của proxy để kết luận giới hạn cho tất cả hình thức CTW.
+Load-time weaving has its own concerns regarding class loaders, when classes are defined, and the ability to transform already-loaded classes. Runtime proxies have concerns regarding **who holds the proxy reference**. Do not use the limitations of proxies to conclude limitations for all forms of CTW.
 
-## 6. Chuỗi xây dựng đúng: đầu vào tới triển khai
+## 6. Proper Build Pipeline: From Inputs to Deployment
 
-Một pipeline có thể được mô hình hóa:
+A pipeline can be modeled as:
 
 ```text
 1. Resolve toolchain/dependencies
@@ -193,17 +193,17 @@ Một pipeline có thể được mô hình hóa:
 6. Publish, deploy, run smoke tests
 ```
 
-Đây là **giả mã quy trình**, không phải lệnh của một hệ build cụ thể. Nếu công cụ dùng binary weaving tách riêng, bước thứ 2 thành:
+This is **process pseudocode**, not commands of a specific build system. If the tool uses a separate binary weaving step, step 2 becomes:
 
 ```text
 compile base -> create original classes -> binary weave -> woven classes
 ```
 
-Với CTW tích hợp, bước `compileAndWeave` có thể là một task. Điều kiện quan trọng: **task kiểm thử AOP và task đóng gói phải phụ thuộc vào đầu ra đã weave**, không phụ thuộc song song vào original classes.
+With integrated CTW, the `compileAndWeave` step may be a single task. The critical condition is: **AOP test tasks and packaging tasks must depend on the woven output**, not depend in parallel on the original classes.
 
-### 6.1. Sai đồ thị phụ thuộc
+### 6.1. Broken Dependency Graph
 
-Đồ thị nguy hiểm:
+A dangerous graph:
 
 ```text
 compile -----+----> package
@@ -211,21 +211,21 @@ compile -----+----> package
              +----> weave
 ```
 
-Ở đây `package` có thể chạy mà không đợi `weave`. Cấu trúc mong muốn:
+Here, `package` can run without waiting for `weave`. The desired structure:
 
 ```text
 compile / weave ---> woven tests ---> package ---> artifact checks
 ```
 
-Hoặc trong build hai bước:
+Or in a two-step build:
 
 ```text
 compile ---> weave ---> woven tests ---> package
 ```
 
-Một bước test nghiệp vụ thuần có thể chạy sớm; nhưng không thể thay cho **integration test trên lớp đã weave**.
+A pure business-logic test step can run early; however, it cannot substitute for **integration tests on woven classes**.
 
-### 6.2. Ví dụ cấu trúc thư mục, không phải quy ước bắt buộc
+### 6.2. Example Directory Layout, Not a Mandatory Convention
 
 ```text
 project/
@@ -236,19 +236,19 @@ project/
   build/dist/application.jar
 ```
 
-Các đường dẫn này chỉ để hình dung đường dữ liệu. Không phải công cụ nào cũng dùng tệp aspect riêng hoặc hai thư mục class. Khi có cả bản gốc và bản woven, cần đánh dấu **chính xác task đọc/ghi từng thư mục** và bảo đảm packaging lấy đúng nguồn.
+These paths only illustrate data flow. Not every tool uses a separate aspect file or two class directories. When both original and woven versions exist, **the exact tasks reading/writing each directory** must be clearly marked and packaging must be guaranteed to pull from the right source.
 
-### 6.3. Test nên chạy ở đâu?
+### 6.3. Where Should Tests Run?
 
-Một tầng unit test có thể kiểm tra business logic chưa weave để chẩn đoán dễ hơn. Nhưng phải có test dùng **class sau weave** để kiểm tra advice; khi đóng gói xong nên có smoke/integration test chạy **artifact cuối** trong môi trường runtime tương thích.
+A unit test layer can verify unwoven business logic to make diagnosis easier. However, there must be tests using the **post-weave classes** to verify advice; and once packaged, there should be smoke/integration tests running the **final artifact** in a compatible runtime environment.
 
-Chỉ thấy unit test của base class pass không có nghĩa một around advice mới sẽ giữ nguyên kết quả và ngoại lệ.
+Seeing unit tests on the base class pass does not mean a new around advice preserves results and exceptions.
 
-## 7. Ví dụ Java 17: mô hình hành vi đầu ra đã dệt
+## 7. Java 17 Example: Modeling Woven Output Behavior
 
-**Lưu ý:** JDK 17 `javac` thông thường không cung cấp một trình biên dịch pointcut tổng quát. Ví dụ sau **viết tay mô hình kết quả logic sau weaving**, để học về điều kiện bảo toàn và thứ tự advice. Nó không tự thực hiện CTW và không chứng minh weaver thực nào tạo cùng cấu trúc wrapper.
+**Note:** Standard JDK 17 `javac` does not provide a general-purpose pointcut compiler. The following example **hand-writes a model of the post-weaving logical result** to study preservation conditions and advice ordering. It does not perform CTW itself and does not prove that any real weaver generates the same wrapper structure.
 
-Lưu nội dung thành `CompileWeavingIllustration.java`:
+Save the content as `CompileWeavingIllustration.java`:
 
 ```java
 public class CompileWeavingIllustration {
@@ -261,7 +261,7 @@ public class CompileWeavingIllustration {
         }
     }
 
-    // Mô hình hóa hành vi mà đầu ra đã kết hợp có thể thể hiện.
+    // Models the behavior that the woven output may exhibit.
     static final class WovenOrderService {
         private final OrderService target = new OrderService();
 
@@ -301,14 +301,14 @@ public class CompileWeavingIllustration {
 }
 ```
 
-Chạy với Java 17+:
+Run with Java 17+:
 
 ```bash
 javac -encoding UTF-8 CompileWeavingIllustration.java
 java CompileWeavingIllustration
 ```
 
-Kết quả:
+Output:
 
 ```text
 BASE ORDER:A
@@ -323,228 +323,228 @@ CALLER_ERROR invalid id
 END
 ```
 
-**Phân tích:** Trong đoạn mô hình hóa, `OrderService` là hành vi gốc, còn `WovenOrderService` biểu diễn một kết quả có before, after-returning, after-throwing và finally. Khi tác vụ thành công, người gọi vẫn nhận `ORDER:B`. Khi đầu vào là khoảng trắng, người gọi vẫn nhận ngoại lệ `IllegalArgumentException`; nhánh `[RETURN]` không chạy, nhưng cleanup kiểu `finally` vẫn diễn ra.
+**Analysis:** In this modeled snippet, `OrderService` is the original behavior, while `WovenOrderService` represents an outcome with before, after-returning, after-throwing, and finally behavior. When the operation succeeds, the caller still receives `ORDER:B`. When the input is whitespace, the caller still receives `IllegalArgumentException`; the `[RETURN]` branch does not run, yet `finally`-style cleanup still takes place.
 
-Một weaver CTW thật có thể chèn bytecode trực tiếp vào lớp, không tạo `WovenOrderService` như ví dụ. **Dùng chương trình này để học hợp đồng đầu ra**, rồi kiểm chứng một công cụ thật bằng artifact và integration test của chính nó.
+A real CTW weaver may insert bytecode directly into the class rather than generating a `WovenOrderService` as in the example. **Use this program to study the output contract**, then verify a real tool using its own artifacts and integration tests.
 
-### 7.1. Test nào chứng minh CTW thật?
+### 7.1. Which Tests Prove Real CTW?
 
-Không phải `javac` thành công với mã minh họa ở trên. Với một bộ dệt thật, cần:
+Not `javac` succeeding on the illustration code above. With a real weaver, you need to:
 
-1. Xác minh nó nhận định nghĩa aspect.
-2. Xác minh điểm thực thi cần chọn nằm trong phạm vi weaving.
-3. Xác minh output class/JAR sau weaving được tạo.
-4. Chạy bản output ấy và khẳng định advice chạy ở điểm đúng.
-5. Kiểm thử âm những điểm nằm ngoài pointcut.
-6. Xác minh kết quả và ngoại lệ nghiệp vụ được giữ nếu advice chỉ quan sát.
+1. Verify it recognizes aspect definitions.
+2. Verify the target execution points lie within the weaving scope.
+3. Verify the post-weaving output classes/JAR are generated.
+4. Run that output and assert that advice executes at the right points.
+5. Negatively test points outside the pointcut.
+6. Verify that business results and exceptions are preserved if advice is observation-only.
 
-Có thể dùng bytecode disassembler như `javap -c` để hỗ trợ tìm hiểu một class, nhưng hình dạng mã biến đổi phụ thuộc công cụ và bytecode tối ưu. Không nên dùng một mẫu lệnh máy duy nhất làm tiêu chí thành công cho mọi weaver.
+A bytecode disassembler such as `javap -c` can assist in inspecting a class, but the shape of transformed code depends on the tool and bytecode optimizations. A single instruction pattern should not be used as the success criterion for every weaver.
 
-## 8. Incremental build và bộ nhớ đệm
+## 8. Incremental Builds and Caching
 
-Ở những dự án lớn, build thường tái sử dụng output cũ. Với CTW, **định nghĩa aspect và cấu hình weaving phải được tính là đầu vào của task tạo class**.
+In large projects, builds often reuse old outputs. With CTW, **aspect definitions and weaving configuration must be treated as inputs to the class-producing task**.
 
-Ví dụ: source của `OrderService` không đổi nhưng pointcut chuyển từ `submit(String)` sang mọi overload `submit(..)`. Nếu cache chỉ theo dõi thay đổi source nghiệp vụ, class được tái sử dụng có thể vẫn chứa logic advice cũ.
+For example: the source of `OrderService` is unchanged, but the pointcut changes from `submit(String)` to all overloads `submit(..)`. If the cache only tracks changes in business source files, the reused class might still contain the old advice logic.
 
-Các thay đổi có thể làm output không còn hợp lệ:
+Changes that can invalidate the output:
 
-- Sửa thân advice;
-- Thêm, xóa hoặc thu hẹp pointcut;
-- Thay include/exclude, precedence;
-- Đổi phiên bản weaver hoặc mức bytecode;
-- Đổi dependency ảnh hưởng phân giải kiểu;
-- Thêm overload hoặc lớp mới;
-- Thay cấu trúc module/classpath.
+- Modifying an advice body;
+- Adding, removing, or narrowing a pointcut;
+- Changing include/exclude or precedence;
+- Changing weaver version or bytecode level;
+- Changing dependencies affecting type resolution;
+- Adding new overloads or classes;
+- Changing module/classpath structure.
 
-### 8.1. Kiểm thử build sạch và build gia tăng
+### 8.1. Testing Clean Builds and Incremental Builds
 
-Một ma trận nhỏ:
+A small matrix:
 
-| Thao tác | Kỳ vọng |
+| Action | Expectation |
 | --- | --- |
-| Sửa advice, không sửa business class | Build tạo output chứa advice mới |
-| Xóa aspect | Output mới không còn hành vi aspect bị xóa |
-| Thêm overload | Pointcut khớp đúng overload theo chính sách |
-| Đổi cấu hình exclude | Tập class được weave cập nhật |
-| Clean build so với incremental cùng input | Hành vi quan sát tương đương |
-| Đổi dependency/bytecode target | Toolchain phân giải lại tương thích |
+| Edit advice, do not edit business class | Build produces output containing the new advice |
+| Delete aspect | New output no longer has the removed aspect's behavior |
+| Add overload | Pointcut matches the right overloads per policy |
+| Change exclude configuration | Set of woven classes updates |
+| Clean build vs. incremental with same inputs | Equivalent observable behavior |
+| Change dependency/bytecode target | Toolchain resolves compatibly again |
 
-Không cần tắt toàn bộ cache; cần khai báo đúng **input và output của bước weave**, cùng phép test xác minh.
+There is no need to disable caching entirely; the **inputs and outputs of the weave step** must be properly declared, along with verification tests.
 
-## 9. Tránh double weaving và output hỗn hợp
+## 9. Avoiding Double Weaving and Mixed Outputs
 
-Nếu một class đã được dệt lại bị đưa qua cùng công cụ lần nữa, nó có thể:
+If an already-woven class is fed back through the same tool a second time, it may:
 
-- Chứa logic advice trùng lặp;
-- Có chuỗi chặn lồng nhau không chủ ý;
-- Tăng kích thước bytecode hoặc chi phí;
-- Hoặc bị công cụ phát hiện/từ chối.
+- Contain duplicated advice logic;
+- Have unintended nested interception chains;
+- Increase bytecode size or overhead;
+- Or be detected/rejected by the tool.
 
-Kết quả cụ thể phụ thuộc công cụ; **không mặc định mọi weaver có tính idempotent**. Thiết kế build nên có **một đường tạo output đã weave rõ ràng**, không để cả original và woven class cạnh tranh nhau trong classpath/packaging.
+The specific outcome depends on the tool; **do not assume every weaver is idempotent**. The build design should have **one clear path producing woven output**, without allowing both original and woven classes to compete in the classpath/packaging.
 
-Một lỗi khác là trộn class từ build cũ và build mới vào cùng thư mục. Cần đảm bảo task dọn output hay kiểm tra tính đầy đủ không làm xóa nhầm dữ liệu ngoài phạm vi nhưng cũng không mang file class lỗi thời vào artifact.
+Another mistake is mixing classes from old and new builds in the same directory. Ensure that output cleaning or completeness checks do not accidentally delete out-of-scope data while also preventing stale class files from entering the artifact.
 
-## 10. Runtime dependencies và compatibility
+## 10. Runtime Dependencies and Compatibility
 
-Output đã weave có thể tham chiếu đến code của aspect, helper hoặc thư viện runtime của công nghệ AOP. Dependency có ở **compile/weaving classpath** chưa chắc đã có trong **runtime classpath**.
+Woven output may reference aspect code, helpers, or the AOP technology's runtime library. A dependency present on the **compile/weaving classpath** is not guaranteed to be on the **runtime classpath**.
 
-Dấu hiệu lỗi:
+Failure symptoms:
 
-- Build và weaving đều thành công;
-- JAR được tạo;
-- Khi JVM nạp lớp hoặc chạy join point, xuất hiện `NoClassDefFoundError`, lỗi linkage hoặc lỗi cấu hình.
+- Both build and weaving succeed;
+- The JAR is created;
+- When the JVM loads the class or executes the join point, `NoClassDefFoundError`, linkage errors, or configuration errors appear.
 
-Cách kiểm tra là phân biệt:
+The check is to distinguish:
 
-- **Compiler/weaver tools** chỉ cần ở build;
-- **Runtime support classes** có thể cần lúc chạy output đã weave;
-- **Test helpers** chỉ cần ở test;
-- **Dependencies của advice** có thể khác dependencies trực tiếp của base class.
+- **Compiler/weaver tools** needed only at build time;
+- **Runtime support classes** potentially needed when running woven output;
+- **Test helpers** needed only in tests;
+- **Advice dependencies**, which may differ from the base class's direct dependencies.
 
-Ngoài ra cần đảm bảo bytecode phù hợp mức JVM đích. Nếu xuất bytecode cho mức cao hơn JVM triển khai, ứng dụng có thể lỗi khi tải lớp dù bước weaving đã thành công.
+Additionally, ensure the bytecode matches the target JVM level. If bytecode is emitted for a higher level than the deployment JVM, the application may fail during class loading even though the weaving step succeeded.
 
-### 10.1. Module và class loader
+### 10.1. Modules and Class Loaders
 
-JPMS định nghĩa các quan hệ `requires`, `exports`, `opens`, nhưng không tự thực hiện weaving. Các hạn chế reflection, quyền truy cập/module, class loader và bytecode transformation phải được kiểm chứng theo JVM/công cụ thật.
+JPMS defines `requires`, `exports`, and `opens` relationships, but does not perform weaving itself. Reflection restrictions, access/module permissions, class loaders, and bytecode transformations must be verified against the actual JVM/tool.
 
-Hai class cùng tên nhưng do hai loader khác nhau định nghĩa có thể là hai kiểu runtime riêng, nên tập lớp được weave và tập lớp chạy có thể không giống điều người thiết kế suy ra từ tên file.
+Two classes with the same name defined by two different loaders can be two distinct runtime types, so the set of woven classes and the set of running classes may differ from what the designer infers from file names.
 
-## 11. Pointcut tĩnh, điều kiện động và độ phủ thực thi
+## 11. Static Pointcuts, Dynamic Conditions, and Execution Coverage
 
-Một weaver có thể phân tích chữ ký, package và kiểu tại build. Nhưng giá trị đối số, target instance và ngữ cảnh chạy chỉ có ở runtime. Công cụ có thể chèn bộ kiểm tra điều kiện động trước khi advice chạy.
+A weaver can analyze signatures, packages, and types at build time. However, argument values, target instances, and execution context exist only at runtime. The tool may insert dynamic condition checks before advice runs.
 
 ```text
-Build:  nhận diện điểm method execution phù hợp
-        -> chèn logic cần thiết vào woven output
+Build:   identifies matching method execution points
+         -> inserts required logic into woven output
 
-Runtime: phương thức được gọi
-        -> kiểm tra điều kiện runtime (nếu có)
-        -> advice chạy nếu đúng
+Runtime: method is called
+         -> checks runtime condition (if any)
+         -> advice runs if true
 ```
 
-Đừng kết luận “lớp đã weave” nghĩa là advice luôn chạy trong mọi lần gọi. Một điểm có thể:
+Do not conclude "class is woven" means advice always runs on every call. A point might:
 
-- Không bao giờ được thực thi;
-- Có điều kiện runtime không thỏa;
-- Thuộc loại join point không được công cụ hỗ trợ thật;
-- Không nằm trong artifact đã triển khai;
-- Hoặc được chọn theo kiểu tĩnh khác dự kiến.
+- Never be executed;
+- Have a runtime condition evaluate to false;
+- Belong to a join point kind not actually supported by the tool;
+- Not be inside the deployed artifact;
+- Or be selected by a static type different from what was expected.
 
-**Matched scope, woven output và effective advice invocation** là ba điều phải kiểm chứng riêng.
+**Matched scope, woven output, and effective advice invocation** are three separate things that must each be verified.
 
-### 11.1. Kế thừa và overload
+### 11.1. Inheritance and Overloads
 
-Nếu lớp có `submit(String)` và `submit(String,int)`, pointcut theo tên chung có thể khớp cả hai tùy cú pháp. Chọn chữ ký hẹp khi chính sách chỉ dành cho một overload.
+If a class has `submit(String)` and `submit(String,int)`, a pointcut matching by general name may match both depending on syntax. Choose a narrow signature when the policy applies to only one overload.
 
-Với lớp con, bridge method do compiler sinh hoặc generic erasure, tên/kiểu nhìn ở source có thể khác tập phương thức mức bytecode. Cần dùng diagnostics của công cụ và test trên đường thực thi thật, không kết luận từ một biểu thức wildcard.
+With subclasses, compiler-generated bridge methods, or generic erasure, names/types visible in source may differ from the set of methods at the bytecode level. Use the tool's diagnostics and test on real execution paths rather than concluding from a single wildcard expression.
 
-## 12. QA sau weaving: bảo toàn hợp đồng
+## 12. Post-Weaving QA: Contract Preservation
 
-Bộ dệt có thể tạo bytecode hợp lệ nhưng advice vẫn làm sai chương trình. Với aspect chỉ quan sát, cần kiểm tra:
+A weaver may generate valid bytecode while the advice still breaks the program. For observation-only aspects, verify:
 
-- **Return:** giá trị trả về và `void`/`null`/primitive không bị thay sai.
-- **Throw:** lỗi nghiệp vụ gốc đi tới người gọi; logging/cleanup không vô tình che lỗi.
-- **Count:** gọi tiếp một lần nếu không có retry; không nhân đôi side effect.
-- **Order:** before/after/around, precedence và finally đúng.
-- **Scope:** điểm mong muốn được áp, điểm ngoài phạm vi không bị áp.
-- **Concurrency:** dữ liệu từng lần advice không bị lưu vào trạng thái dùng chung không an toàn.
-- **Async:** phương thức trả future chưa chắc future đã hoàn tất.
-- **Security:** những đường bắt buộc kiểm soát quyền không được bypass chỉ vì một class không được weave.
+- **Return:** return values and `void`/`null`/primitives are not erroneously altered.
+- **Throw:** original business errors reach the caller; logging/cleanup does not accidentally mask errors.
+- **Count:** proceeds once if there is no retry; does not duplicate side effects.
+- **Order:** before/after/around, precedence, and finally are correct.
+- **Scope:** intended points are covered, out-of-scope points are not affected.
+- **Concurrency:** per-invocation advice data is not stored in unsafe shared state.
+- **Async:** a method returning a future does not mean the future has completed.
+- **Security:** paths requiring permission checks are not bypassed simply because a class was not woven.
 
-Đây là yêu cầu **chất lượng sản phẩm**, không chỉ kiểm tra cú pháp AOP.
+These are **product quality** requirements, not merely AOP syntax checks.
 
-## 13. Ma trận kiểm thử pipeline
+## 13. Pipeline Test Matrix
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What Must Be Proven |
 | --- | --- |
-| Build sạch với aspect hợp lệ | Tạo woven output đúng |
-| Build thiếu aspect bắt buộc | Bước kiểm chứng thất bại rõ ràng |
-| Package sau weave | Artifact chứa bytecode mong muốn |
-| Artifact cuối khi chạy | Advice được gọi tại điểm khớp |
-| Method không khớp | Không chạy advice |
-| Overload tương tự | Khớp chính xác theo chính sách |
-| Trả về bình thường | Không đổi kết quả nếu chỉ theo dõi |
-| Ném ngoại lệ | Không nuốt/che lỗi |
-| Hai aspect cùng áp | Thứ tự đúng |
-| Source không đổi, aspect đổi | Cache invalidation đúng |
-| Weave hai lần ngoài ý muốn | Phát hiện hoặc ngăn cấu hình lỗi |
-| Thiếu runtime dependency | Smoke test phát hiện lỗi |
-| Thay toolchain/JDK | Kiểm tra tương thích bytecode |
-| Lớp ngoài phạm vi weaving | Không tuyên bố đã được can thiệp |
-| Giao dịch hoặc retry | Không tạo tác dụng phụ lặp ngoài hợp đồng |
+| Clean build with valid aspect | Produces correct woven output |
+| Build missing required aspect | Verification step fails clearly |
+| Packaging after weave | Artifact contains expected bytecode |
+| Final artifact at runtime | Advice is invoked at matching points |
+| Non-matching method | Advice does not run |
+| Similar overloads | Matches accurately according to policy |
+| Normal return | Does not change result if observation-only |
+| Exception thrown | Does not swallow/mask the error |
+| Two aspects both apply | Correct ordering |
+| Source unchanged, aspect changed | Correct cache invalidation |
+| Unintended double weaving | Detects or prevents misconfiguration |
+| Missing runtime dependency | Smoke test catches the failure |
+| Toolchain/JDK change | Bytecode compatibility checked |
+| Class outside weaving scope | Not claimed to have been intercepted |
+| Transaction or retry | Does not produce repeated out-of-contract side effects |
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Tưởng có file aspect là đủ | Không có bytecode đã kết hợp | Gọi đúng compiler/weaver |
-| Xem build success như advice success | Không biết advice chạy thật không | Test trên artifact cuối |
-| Package original class thay vì woven | Chạy thiếu chính sách | Ràng buộc đường input/output |
-| Unit test trước weaving thay integration test | Không kiểm tra advice | Thêm woven integration test |
-| Cache không theo dõi aspect/config | Hành vi cũ sau khi sửa | Khai báo đủ task inputs |
-| Weave lại output ngoài ý định | Có thể gây advice trùng | Kiểm soát một nguồn woven output |
-| Quên thư viện runtime của advice | Lỗi nạp lớp/linkage | Rà runtime dependencies |
-| Pointcut rộng theo tên | Khớp nhầm overload/phần nội bộ | Lọc chữ ký và phạm vi |
-| Không xét thứ tự aspect | Đo/retry/transaction sai | Xác minh precedence |
-| Đồng nhất CTW với proxy | Hiểu sai đường bypass | Phân biệt công nghệ và join point |
-| Chỉ test đường thành công | Không thấy ngoại lệ bị che | Test throw, finally, retry |
-| Dùng CTW cho chính sách bảo mật nhưng không đo coverage | Có thể bỏ sót đường truy cập | Kiểm tra điểm bắt buộc và đường đi vòng |
+| Thinking having an aspect file is enough | No woven bytecode produced | Invoke the proper compiler/weaver |
+| Treating build success as advice success | Unknown whether advice actually runs | Test on the final artifact |
+| Packaging original classes instead of woven ones | Runs without policies | Constrain input/output paths |
+| Pre-weaving unit tests replacing integration tests | Advice goes untested | Add woven integration tests |
+| Cache not tracking aspects/config | Stale behavior after edits | Declare full task inputs |
+| Unintentionally re-weaving output | May cause duplicate advice | Control a single source of woven output |
+| Forgetting advice runtime libraries | Class loading/linkage errors | Audit runtime dependencies |
+| Broad name-based pointcut | Accidentally matches overloads/internals | Filter signatures and scope |
+| Ignoring aspect ordering | Broken timing/retry/transaction behavior | Verify precedence |
+| Equating CTW with proxies | Misunderstands bypass paths | Distinguish technologies and join points |
+| Testing only happy paths | Masked exceptions go unnoticed | Test throw, finally, and retry |
+| Using CTW for security policy without coverage measurement | Access paths may be missed | Check mandatory points and bypass paths |
 
-## 15. Checklist áp dụng vào một dự án
+## 15. Project Adoption Checklist
 
-1. Xác định loại **join point** cần can thiệp và xác minh tool hỗ trợ.
-2. Đặt **aspect, pointcut, advice** trong bộ input chính thức của task CTW.
-3. Khóa phiên bản compiler/weaver, target JVM và dependency quan trọng.
-4. Nêu rõ **phạm vi lớp được weave**, include/exclude và precedence.
-5. Khai báo phụ thuộc build để output woven là điều kiện cho test/package.
-6. Không trộn original và woven classes trong artifact.
-7. Đảm bảo thay aspect/config làm build gia tăng cập nhật output.
-8. Chạy test dương/âm, normal/throw, thứ tự và tác dụng phụ.
-9. Chạy smoke test trên đúng JAR/image dự kiến triển khai.
-10. Kiểm tra runtime library của bytecode đã weave.
-11. Lưu định danh artifact và cấu hình build để tái lập/chẩn đoán.
-12. Có cách triển khai/rollback phiên bản khi advice mới gây lỗi.
+1. Identify the **join point** kinds to intercept and verify tool support.
+2. Place **aspects, pointcuts, and advice** in the official input set of the CTW task.
+3. Pin compiler/weaver versions, target JVM, and critical dependencies.
+4. Explicitly state the **scope of woven classes**, include/exclude rules, and precedence.
+5. Declare build dependencies so woven output is a prerequisite for testing/packaging.
+6. Do not mix original and woven classes inside the artifact.
+7. Ensure aspect/config changes cause incremental builds to update output.
+8. Run positive/negative, normal/throw, ordering, and side-effect tests.
+9. Run smoke tests on the exact JAR/image intended for deployment.
+10. Verify runtime libraries required by the woven bytecode.
+11. Record artifact identifiers and build configuration for reproducibility/diagnosis.
+12. Have a deployment/rollback path ready if new advice causes failures.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Bài 1.** Một bộ dệt chạy lúc 10:00 trong CI, phương thức khớp pointcut chạy lúc 10:30. Khi nào weaving và advice xảy ra?
+**Exercise 1.** A weaver runs at 10:00 in CI, and a method matching the pointcut runs at 10:30. When do weaving and advice occur?
 
-**Đáp án:** Weaving diễn ra lúc build 10:00; advice chạy lúc 10:30 khi join point xuất hiện và điều kiện được thỏa.
+**Answer:** Weaving occurs at build time at 10:00; advice executes at 10:30 when the join point occurs and conditions are satisfied.
 
-**Bài 2.** Compiler tạo `classes-original`, weaver tạo `classes-woven`, nhưng packaging lấy bản original. Vì sao không thấy advice?
+**Exercise 2.** The compiler produces `classes-original`, the weaver produces `classes-woven`, but packaging takes the original version. Why is no advice seen?
 
-**Đáp án:** Artifact triển khai không chứa output đã kết hợp. Cần ràng buộc task packaging lấy woven classes và test artifact cuối.
+**Answer:** The deployed artifact does not contain the woven output. The packaging task must be bound to take woven classes and the final artifact must be tested.
 
-**Bài 3.** Mã nghiệp vụ giữ nguyên, pointcut được mở rộng; incremental build lại giữ output cũ. Nguyên nhân?
+**Exercise 3.** Business code stays the same and the pointcut is broadened; incremental build keeps the old output. What is the cause?
 
-**Đáp án:** Bước weaving có thể thiếu định nghĩa aspect/config trong tập input dùng để invalidation cache. Phải khai báo đúng phụ thuộc.
+**Answer:** The weaving step may be missing aspect/config definitions in the input set used for cache invalidation. Dependencies must be properly declared.
 
-**Bài 4.** Bộ test trên base class pass trước weaving. Có thể khẳng định advice không làm đổi ngoại lệ hay không?
+**Exercise 4.** The unit test suite on the base class passes before weaving. Can we assert that advice does not alter exceptions?
 
-**Đáp án:** Không. Cần test trên output đã weave, gồm đường trả về, ném lỗi và những điểm ngoài pointcut.
+**Answer:** No. Testing must run on the woven output, including return paths, thrown errors, and points outside the pointcut.
 
-**Bài 5.** Vì sao method call join point trong mã `OrderService` không đồng nghĩa với method execution join point ở `PaymentService`?
+**Exercise 5.** Why is a method call join point inside `OrderService` code not synonymous with a method execution join point in `PaymentService`?
 
-**Đáp án:** Hai điểm ở hai vị trí/loại thao tác khác nhau. Weaver phải xử lý đúng mã chứa loại điểm mong muốn; chỉ tên phương thức không đủ.
+**Answer:** The two points are at different locations and operation types. The weaver must process the code containing the desired point kind; the method name alone is not enough.
 
-**Bài 6.** Vì sao `Timer(Retry(Operation))` có thể cho kết quả khác `Retry(Timer(Operation))`?
+**Exercise 6.** Why can `Timer(Retry(Operation))` yield a different result from `Retry(Timer(Operation))`?
 
-**Đáp án:** Với Timer ngoài, có thể đo toàn chuỗi retry; với Timer trong, có thể đo mỗi attempt. Cần xác minh thứ tự aspect thực tế.
+**Answer:** With Timer on the outside, it can measure the whole retry chain; with Timer inside, it can measure each attempt. Actual aspect ordering must be verified.
 
-**Bài 7.** Một class đã weave, nhưng advice chưa chạy. Có phải build sai?
+**Exercise 7.** A class is woven, yet advice has not run. Is the build necessarily wrong?
 
-**Đáp án:** Chưa chắc. Có thể join point chưa được thực thi hoặc điều kiện runtime không thỏa. Cần test đúng đường gọi trước khi kết luận.
+**Answer:** Not necessarily. The join point may not have been executed or a runtime condition may not have been met. Test the proper call path before concluding.
 
-**Bài 8.** CTW có bảo đảm tự chặn mọi lệnh ghi field trực tiếp không?
+**Exercise 8.** Does CTW guarantee automatically intercepting every direct field write?
 
-**Đáp án:** Không. Khả năng ấy phụ thuộc mô hình field-set join point, phạm vi mã được xử lý và công cụ dệt thật.
+**Answer:** No. That capability depends on the field-set join point model, the scope of processed code, and the actual weaver tool.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Compile-time weaving** kết hợp aspect khi tạo bytecode; **advice thực thi khi join point xảy ra ở runtime**.
-- Đầu vào gồm **base code, aspect, pointcut/advice, thông tin kiểu, dependency, compiler/weaver và cấu hình**.
-- Đầu ra là **woven class/artifact**, không nhất thiết sửa Java source.
-- **Compile-time** khác **post-compile/binary**, **load-time** và **runtime proxy**; mỗi cơ chế có đầu vào, đầu ra và phạm vi riêng.
-- Pipeline phải bảo đảm **đúng output woven được kiểm thử, đóng gói và triển khai**.
-- Cache/incremental build phải phụ thuộc aspect/config, không chỉ mã nền; tránh double weaving và thiếu runtime dependency.
-- Không công nhận AOP đã hoạt động đúng chỉ vì build xanh: cần xác minh **defined → selected → woven → executed**, gồm test dương/âm và bảo toàn hợp đồng nghiệp vụ.
+- **Compile-time weaving** combines aspects when producing bytecode; **advice executes when a join point occurs at runtime**.
+- Inputs include **base code, aspects, pointcuts/advice, type information, dependencies, compiler/weaver, and configuration**.
+- Output is **woven classes/artifacts**, without necessarily modifying Java source.
+- **Compile-time** differs from **post-compile/binary**, **load-time**, and **runtime proxies**; each mechanism has its own inputs, outputs, and scope.
+- The pipeline must guarantee that **the exact woven output is tested, packaged, and deployed**.
+- Cache/incremental builds must depend on aspects/config, not only base code; avoid double weaving and missing runtime dependencies.
+- Never assume AOP works properly just because the build is green: verify **defined -> selected -> woven -> executed**, including positive/negative tests and business contract preservation.

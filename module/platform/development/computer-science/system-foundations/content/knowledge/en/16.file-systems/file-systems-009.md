@@ -1,132 +1,132 @@
-# Page cache, dentry cache, inode cache và tính nhất quán quan sát được
+# Page Cache, Dentry Cache, Inode Cache, and Observable Consistency
 
-Khi một tiến trình mở đường dẫn như /var/log/app.log, đọc nội dung tệp rồi gọi stat() để lấy kích thước và thời gian sửa đổi, hệ điều hành không nhất thiết phải truy cập thiết bị lưu trữ cho mọi thao tác. Linux và nhiều hệ điều hành duy trì các cấu trúc trong RAM để tăng tốc truy cập dữ liệu và metadata của hệ thống tệp.
+When a process opens a path such as `/var/log/app.log`, reads file contents, and calls `stat()` to retrieve the size and modification time, the operating system does not necessarily access the storage device for every operation. Linux and many operating systems maintain structures in RAM to accelerate access to file system data and metadata.
 
-Ba nhóm cache quan trọng trong Linux là:
+Three important cache groups in Linux are:
 
-- **Page cache:** giữ dữ liệu nội dung tệp theo các trang hoặc folio để read(), write() và file-backed mmap có thể dùng lại dữ liệu trong RAM.
-- **Dentry cache (directory-entry cache):** giữ kết quả phân giải từng thành phần đường dẫn, liên kết tên trong thư mục với đối tượng inode tương ứng; nó cũng có thể giữ negative dentry để ghi nhớ tên không tồn tại.
-- **Inode cache:** giữ các đối tượng inode đang được dùng trong bộ nhớ, gồm metadata như loại tệp, quyền, owner, kích thước, timestamp và các tham chiếu đến dữ liệu tệp.
+- **Page cache:** holds file content data in pages or folios so `read()`, `write()`, and file-backed `mmap` can reuse data in RAM.
+- **Dentry cache (directory-entry cache):** holds the results of resolving each path component, linking a directory name to its corresponding inode object; it can also hold negative dentries to remember nonexistent names.
+- **Inode cache:** holds active inode objects in memory, including metadata such as file type, permissions, owner, size, timestamps, and references to file data.
 
-Các cache này có mục đích khác nhau nhưng phối hợp qua Virtual Filesystem (VFS). Chúng làm tăng tốc độ truy cập, giảm I/O và giúp nhiều tiến trình dùng chung dữ liệu đã có trong RAM. Tuy nhiên, cache cũng đặt ra câu hỏi: khi một tiến trình ghi tệp, tiến trình khác nhìn thấy thay đổi khi nào; metadata nào được cập nhật; dữ liệu đã nhìn thấy có đồng nghĩa đã bền vững sau mất điện hay chưa?
+These caches serve different purposes yet cooperate through the Virtual Filesystem (VFS). They speed up access, reduce I/O, and allow multiple processes to share data already in RAM. However, caching also raises questions: when one process writes a file, when do other processes see the change; which metadata is updated; and does visible data mean it is already durable across a power failure?
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, bài học này kết nối hệ thống tệp với bộ nhớ ảo, I/O, tiến trình và độ tin cậy. Ta sẽ theo dõi một đường dẫn từ VFS đến inode, phân biệt page/dentry/inode cache, hiểu buffered I/O, writeback, mmap, direct I/O, namespace và open-file semantics, rồi phân tích tính nhất quán quan sát được trong một máy và qua mạng.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this lesson connects file systems to virtual memory, I/O, processes, and reliability. We will trace a path from VFS to the inode, distinguish page/dentry/inode caches, understand buffered I/O, writeback, `mmap`, direct I/O, namespaces, and open-file semantics, and analyze observable consistency on a single machine and over a network.
 
-## 1. Vì sao hệ điều hành cần cache cho hệ thống tệp?
+## 1. Why does the operating system need file system caches?
 
-Thiết bị lưu trữ có độ trễ cao hơn RAM. Nếu mỗi lần mở đường dẫn, đọc một block hoặc lấy metadata đều phải chờ thiết bị, chương trình sẽ mất nhiều thời gian cho I/O.
+Storage devices have higher latency than RAM. If every path open, block read, or metadata fetch had to wait on the device, programs would spend significant time on I/O.
 
-Cache trong kernel giúp:
+Caches in the kernel help:
 
-- Tái sử dụng dữ liệu tệp vừa được đọc.
-- Gom nhiều lần ghi nhỏ thành các lần ghi lớn hơn.
-- Giảm số lần tra cứu thư mục và metadata.
-- Chia sẻ dữ liệu đã cache giữa nhiều tiến trình.
-- Che giấu một phần độ trễ thiết bị lưu trữ.
-- Tạo cơ chế trung gian để điều phối đọc/ghi giữa ứng dụng và filesystem.
+- Reuse recently read file data.
+- Coalesce many small writes into larger writes.
+- Reduce the number of directory and metadata lookups.
+- Share cached data across multiple processes.
+- Hide part of storage device latency.
+- Provide an intermediate mechanism to coordinate reads/writes between applications and the file system.
 
-Ví dụ, một web server phục vụ cùng một file cấu hình cho hàng nghìn request. Sau lần đọc đầu tiên, nội dung có thể đã nằm trong page cache. Các request sau có thể lấy dữ liệu từ RAM mà không cần đọc lại SSD.
+For example, a web server serves the same configuration file for thousands of requests. After the first read, the contents may already reside in the page cache. Subsequent requests can fetch the data from RAM without reading the SSD again.
 
-Cache cải thiện hiệu năng, nhưng dữ liệu trong cache có vòng đời và quy tắc đồng bộ riêng. Một byte đang nằm trong RAM có thể mới hơn dữ liệu trên thiết bị; một đường dẫn có thể được cache dù tên đã bị đổi; một inode có thể vẫn tồn tại sau khi tên tệp bị xóa.
+Caches improve performance, yet cached data has its own lifecycle and synchronization rules. A byte residing in RAM can be newer than the data on the device; a path can be cached even after a name was changed; an inode can still exist after the filename was deleted.
 
-## 2. VFS: lớp giao diện chung cho nhiều filesystem
+## 2. VFS: a common interface layer for multiple file systems
 
-Linux dùng **Virtual Filesystem Switch (VFS)** để cung cấp giao diện thống nhất cho các loại filesystem khác nhau như ext4, XFS, Btrfs, tmpfs, NFS và nhiều filesystem khác.
+Linux uses the **Virtual Filesystem Switch (VFS)** to provide a unified interface for different file system types such as ext4, XFS, Btrfs, tmpfs, NFS, and many others.
 
-Ứng dụng thường gọi các system call như:
+Applications typically invoke system calls such as:
 
-- open(), close()
-- read(), write()
-- stat(), fstat()
-- mkdir(), unlink(), rename()
-- mmap(), fsync(), fdatasync()
+- `open()`, `close()`
+- `read()`, `write()`
+- `stat()`, `fstat()`
+- `mkdir()`, `unlink()`, `rename()`
+- `mmap()`, `fsync()`, `fdatasync()`
 
-VFS điều phối các thao tác này đến filesystem phù hợp. Các đối tượng trung tâm thường được nhắc đến gồm:
+VFS dispatches these operations to the appropriate file system. Commonly referenced central objects include:
 
-| Đối tượng VFS | Vai trò |
+| VFS object | Role |
 |---|---|
-| Superblock | Mô tả một filesystem đang được mount |
-| Inode | Đại diện cho một đối tượng tệp/thư mục và metadata của nó |
-| Dentry | Đại diện cho một thành phần tên trong namespace thư mục và liên kết đến inode nếu có |
-| File object | Đại diện cho một lần mở tệp, giữ trạng thái như file offset và mode |
-| Address space mapping | Liên kết nội dung tệp với page cache |
+| Superblock | Describes a currently mounted file system |
+| Inode | Represents a file/directory object and its metadata |
+| Dentry | Represents a name component in the directory namespace and links to an inode if present |
+| File object | Represents one open instance of a file, holding state such as file offset and mode |
+| Address space mapping | Links file contents with the page cache |
 
-Tên cấu trúc nội bộ và chi tiết triển khai có thể thay đổi theo kernel. Các khái niệm này giúp hiểu cách VFS kết nối tên, đối tượng tệp, lần mở và dữ liệu được cache.
+Internal structure names and implementation details can vary across kernel versions. These concepts help explain how VFS connects names, file objects, open instances, and cached data.
 
-## 3. Đường đi khi mở một đường dẫn
+## 3. The path when opening a file
 
-Khi ứng dụng gọi open("/home/user/report.txt"), kernel phải phân giải từng thành phần đường dẫn:
+When an application calls `open("/home/user/report.txt")`, the kernel must resolve each path component:
 
-1. Xác định root hoặc current working directory làm điểm bắt đầu.
-2. Tra cứu thành phần thư mục đầu tiên.
-3. Tìm dentry tương ứng trong dentry cache.
-4. Nếu cần, filesystem đọc directory data hoặc tra cứu metadata trên storage.
-5. Lấy inode của thành phần đã tìm thấy.
-6. Tiếp tục phân giải thành phần tiếp theo.
-7. Khi đến tệp cuối, kiểm tra quyền truy cập và tạo file object cho lần mở.
+1. Determine root or current working directory as the starting point.
+2. Look up the first directory component.
+3. Search for the corresponding dentry in the dentry cache.
+4. If needed, the file system reads directory data or looks up metadata on storage.
+5. Obtain the inode of the found component.
+6. Continue resolving the next component.
+7. Upon reaching the final file, check access permissions and create a file object for the open instance.
 
 ~~~mermaid
 flowchart TD
     A["open(path)"] --> B["VFS path lookup"]
     B --> C{"Dentry cache hit?"}
-    C -->|Có| D["Dùng dentry đã cache"]
-    C -->|Không| E["Filesystem tra cứu thư mục"]
-    E --> F["Tạo/cập nhật dentry"]
-    D --> G["Lấy inode"]
+    C -->|Yes| D["Use cached dentry"]
+    C -->|No| E["File system looks up directory"]
+    E --> F["Create/update dentry"]
+    D --> G["Get inode"]
     F --> G
-    G --> H["Kiểm tra quyền và trạng thái"]
-    H --> I["Tạo file object / file descriptor"]
+    G --> H["Check permissions and state"]
+    H --> I["Create file object / file descriptor"]
 ~~~
 
-Nếu dentry cache có kết quả hợp lệ, kernel có thể tránh một phần công việc tra cứu. Với filesystem mạng hoặc filesystem có quy tắc revalidation riêng, kernel có thể cần hỏi server để xác minh cache vẫn còn đúng.
+If the dentry cache holds a valid entry, the kernel can avoid part of the lookup work. With network file systems or file systems with specific revalidation rules, the kernel may need to ask the server to verify the cache is still valid.
 
-## 4. Dentry là gì?
+## 4. What is a dentry?
 
-**Dentry** đại diện cho một tên trong một thư mục. Nó giúp VFS phân giải đường dẫn nhanh hơn bằng cách lưu quan hệ giữa:
+A **dentry** represents a name within a directory. It helps VFS resolve paths faster by storing the relationship between:
 
-- Thư mục cha.
-- Tên thành phần.
-- Inode tương ứng nếu tên tồn tại.
+- Parent directory.
+- Component name.
+- Corresponding inode if the name exists.
 
-Ví dụ đường dẫn /home/linh/docs/a.txt gồm các thành phần tên được tra cứu theo quan hệ thư mục cha-con. Dentry cache có thể giữ các quan hệ đó để lần truy cập tiếp theo không phải đọc lại directory metadata từ storage.
+For example, the path `/home/linh/docs/a.txt` consists of name components looked up along parent–child directory relationships. The dentry cache can retain those relationships so subsequent accesses do not need to re-read directory metadata from storage.
 
-Dentry không phải nội dung tệp. Nó chủ yếu giúp trả lời câu hỏi: tên này trong thư mục này trỏ đến đối tượng filesystem nào?
+A dentry is not file content. It primarily helps answer the question: which file system object does this name in this directory point to?
 
 ### Positive dentry
 
-Positive dentry là dentry gắn với một inode đã tìm thấy. Ví dụ, tên report.txt tồn tại trong thư mục và trỏ đến inode của tệp.
+A positive dentry is a dentry bound to a found inode. For example, the name `report.txt` exists in the directory and points to the file's inode.
 
 ### Negative dentry
 
-Negative dentry ghi nhớ kết quả tra cứu tên không tồn tại. Nếu ứng dụng liên tục kiểm tra một file cấu hình tùy chọn chưa được tạo, kernel có thể lưu kết quả “không có tên này” để tránh lặp lại việc tra cứu filesystem.
+A negative dentry remembers the lookup result of a nonexistent name. If an application repeatedly checks for an optional configuration file that has not been created yet, the kernel can cache the "no such name" result to avoid repeating file system lookups.
 
-Negative dentry cũng cần được cập nhật hoặc vô hiệu hóa khi tên mới được tạo. Nếu không, một lần tra cứu mới có thể tiếp tục thấy kết quả cũ. VFS và filesystem chịu trách nhiệm duy trì tính hợp lệ theo quy tắc của filesystem.
+Negative dentries must also be updated or invalidated when a new name is created. Otherwise, a new lookup could continue seeing the stale result. VFS and the file system are responsible for maintaining validity according to the file system's rules.
 
-## 5. Inode và inode cache
+## 5. Inodes and the inode cache
 
-**Inode** đại diện cho một đối tượng filesystem như file thường, thư mục, symbolic link, device node hoặc loại đối tượng khác. Inode chứa metadata, thường gồm:
+An **inode** represents a file system object such as a regular file, directory, symbolic link, device node, or another object type. An inode holds metadata, usually including:
 
-- File type và mode/permission bits.
-- Owner UID và group GID.
-- Kích thước tệp.
-- Timestamp như atime, mtime và ctime theo filesystem.
-- Số hard link.
-- Thông tin ánh xạ đến block/extent hoặc cấu trúc lưu trữ.
-- Các cờ và thuộc tính filesystem khác.
+- File type and mode/permission bits.
+- Owner UID and group GID.
+- File size.
+- Timestamps such as atime, mtime, and ctime per the file system.
+- Hard link count.
+- Mapping information to blocks/extents or storage structures.
+- Other file system flags and attributes.
 
-**Inode cache** giữ các đối tượng inode trong RAM khi chúng đang được sử dụng hoặc có thể tái sử dụng. Việc giữ inode giúp kernel không phải liên tục đọc metadata từ thiết bị khi nhiều tiến trình truy cập cùng một tệp.
+The **inode cache** retains inode objects in RAM while they are in use or potentially reusable. Caching inodes prevents the kernel from repeatedly reading metadata from the device when multiple processes access the same file.
 
-Inode không chứa tên tệp theo cách một path string chứa tên. Một inode có thể được tham chiếu bởi nhiều tên thông qua hard link. Tên nằm trong directory entry/dentry; inode đại diện cho đối tượng.
+An inode does not contain a filename the way a path string does. One inode can be referenced by multiple names through hard links. The name resides in the directory entry/dentry; the inode represents the object.
 
 ### Inode number
 
-Trên nhiều filesystem Unix-like, inode có số định danh trong phạm vi filesystem. Cặp filesystem/device và inode number thường được dùng để nhận diện đối tượng. Số inode không phải tên đường dẫn và có thể được tái sử dụng sau khi đối tượng không còn được tham chiếu.
+On many Unix-like file systems, an inode has an identifying number within the scope of the file system. The pair of file system/device and inode number is commonly used to identify an object. An inode number is not a pathname and can be reused after the object is no longer referenced.
 
-## 6. Page cache là gì?
+## 6. What is the page cache?
 
-**Page cache** giữ nội dung dữ liệu của file trong RAM. Kernel ánh xạ dữ liệu file theo offset vào các page/folio trong address_space mapping gắn với inode.
+The **page cache** holds file content data in RAM. The kernel maps file data by offset into pages/folios within the `address_space` mapping attached to the inode.
 
-Ví dụ tệp có kích thước 12 KiB và hệ thống dùng page 4 KiB:
+For example, a file of size 12 KiB on a system using 4 KiB pages:
 
 ~~~text
 File offsets:
@@ -140,121 +140,121 @@ index 1 -> bytes 4096..8191
 index 2 -> bytes 8192..12287
 ~~~
 
-Kích thước page và cách kernel tổ chức folio phụ thuộc kiến trúc và phiên bản kernel. Mô hình trên dùng page 4 KiB để minh họa.
+Page size and how the kernel organizes folios depend on architecture and kernel version. The model above uses 4 KiB pages for illustration.
 
-Page cache giúp:
+The page cache helps:
 
-- Phục vụ buffered read từ RAM khi dữ liệu đã có.
-- Giữ dữ liệu ghi mới trước khi writeback.
-- Dùng chung các trang file-backed giữa nhiều tiến trình.
-- Hỗ trợ file-backed mmap.
-- Tối ưu read-ahead và writeback.
+- Serve buffered reads from RAM when data is already present.
+- Hold newly written data prior to writeback.
+- Share file-backed pages across multiple processes.
+- Support file-backed `mmap`.
+- Optimize read-ahead and writeback.
 
-Page cache là cache dữ liệu file, khác với dentry cache và inode cache vốn chủ yếu phục vụ tên và metadata.
+The page cache caches file data, unlike the dentry cache and inode cache which primarily serve names and metadata.
 
-## 7. Buffered I/O: read() và write() đi qua page cache
+## 7. Buffered I/O: read() and write() go through the page cache
 
-Với buffered I/O thông thường trên Linux:
+With standard buffered I/O on Linux:
 
-### Đọc
+### Read
 
-1. Ứng dụng gọi read().
-2. Kernel kiểm tra page cache của file tại offset cần đọc.
-3. Nếu cache hit, dữ liệu được copy từ page cache vào buffer user space.
-4. Nếu cache miss, filesystem yêu cầu đọc từ storage, dữ liệu được đưa vào page cache.
-5. read() trả số byte đã đọc.
+1. The application calls `read()`.
+2. The kernel checks the file's page cache at the offset to be read.
+3. On a cache hit, data is copied from the page cache into the user-space buffer.
+4. On a cache miss, the file system requests a read from storage, and the data is placed into the page cache.
+5. `read()` returns the number of bytes read.
 
-### Ghi
+### Write
 
-1. Ứng dụng gọi write().
-2. Kernel copy dữ liệu từ user buffer vào page cache.
-3. Các trang liên quan được đánh dấu dirty.
-4. write() có thể trả về trước khi dữ liệu được ghi xuống thiết bị.
-5. Kernel writeback các trang dirty xuống filesystem/storage sau đó hoặc khi có yêu cầu đồng bộ.
+1. The application calls `write()`.
+2. The kernel copies data from the user buffer into the page cache.
+3. The affected pages are marked dirty.
+4. `write()` can return before the data is written down to the device.
+5. The kernel writes back dirty pages to the file system/storage later or when synchronization is requested.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng gọi read/write"] --> B["VFS và filesystem"]
+    A["Application calls read/write"] --> B["VFS and file system"]
     B --> C["Page cache"]
     C --> D{"Read cache hit?"}
-    D -->|Có| E["Copy dữ liệu đến user space"]
-    D -->|Không| F["Đọc từ storage vào page cache"]
+    D -->|Yes| E["Copy data to user space"]
+    D -->|No| F["Read from storage into page cache"]
     F --> E
-    C --> G["Với write: đánh dấu dirty"]
-    G --> H["Writeback về filesystem/storage"]
+    C --> G["For write: mark dirty"]
+    G --> H["Writeback to file system/storage"]
 ~~~
 
-Buffered I/O giúp giảm số lần I/O vật lý và gom ghi. Nhưng write() thành công thường chỉ xác nhận kernel đã nhận dữ liệu, không đồng nghĩa dữ liệu đã bền vững trên thiết bị.
+Buffered I/O reduces physical I/O counts and coalesces writes. However, a successful `write()` usually only confirms the kernel accepted the data; it does not mean the data is durable on the device.
 
-## 8. Dirty page và writeback
+## 8. Dirty pages and writeback
 
-Một page cache page/folio được đánh dấu **dirty** khi nội dung trong RAM đã thay đổi so với phiên bản cần ghi xuống filesystem/storage.
+A page cache page/folio is marked **dirty** when its contents in RAM have changed relative to the version that needs to be written to the file system/storage.
 
-Kernel có thể writeback dirty data theo nhiều lý do:
+The kernel can write back dirty data for several reasons:
 
-- Bộ nhớ chịu áp lực và cần thu hồi page.
-- Hết thời gian trì hoãn writeback.
-- Dirty-page threshold đạt ngưỡng.
-- Tiến trình gọi fsync() hoặc fdatasync().
-- Filesystem thực hiện checkpoint hoặc commit theo cơ chế riêng.
-- Unmount hoặc shutdown cần hoàn tất các thao tác đồng bộ.
+- Memory is under pressure and pages need to be reclaimed.
+- The writeback delay timeout expires.
+- Dirty-page thresholds are reached.
+- A process calls `fsync()` or `fdatasync()`.
+- The file system performs a checkpoint or commit per its own mechanism.
+- Unmount or shutdown requires completing sync operations.
 
-Writeback là quá trình ghi dữ liệu dirty từ cache xuống tầng lưu trữ. Nó có thể diễn ra bất đồng bộ, theo batch và không nhất thiết ngay sau write().
+Writeback is the process of writing dirty data from cache down to the storage layer. It can happen asynchronously, in batches, and not necessarily immediately after `write()`.
 
-### Writeback không giống eviction
+### Writeback is not the same as eviction
 
-- **Writeback:** ghi dữ liệu dirty xuống tầng lưu trữ.
-- **Eviction:** loại bỏ một trang khỏi cache để giải phóng RAM.
+- **Writeback:** writing dirty data down to the storage layer.
+- **Eviction:** removing a page from the cache to free RAM.
 
-Một trang dirty thường cần được writeback trước khi có thể loại bỏ an toàn. Trang clean có thể được loại bỏ và đọc lại sau nếu cần.
+A dirty page usually must be written back before it can be safely evicted. Clean pages can be evicted and read back later if needed.
 
-## 9. Page cache hit và cache miss
+## 9. Page cache hit and cache miss
 
-**Cache hit** xảy ra khi dữ liệu cần đọc đã có trong page cache và hợp lệ. **Cache miss** xảy ra khi kernel cần lấy dữ liệu từ storage hoặc tầng khác.
+A **cache hit** occurs when the data to be read is already in the page cache and valid. A **cache miss** occurs when the kernel must fetch the data from storage or another layer.
 
-Hit rate cao có thể giảm I/O và latency, nhưng không phải mục tiêu duy nhất:
+A high hit rate can reduce I/O and latency, yet it is not the sole goal:
 
-- Working set lớn hơn RAM có thể làm hit rate giảm.
-- Sequential scan có thể dùng read-ahead.
-- Random I/O có thể có pattern khác.
-- Một workload có thể cache metadata tốt nhưng dữ liệu file vẫn miss.
-- Direct I/O có thể bỏ qua page cache nên hit rate page cache không phản ánh toàn bộ hoạt động.
+- A working set larger than RAM can reduce the hit rate.
+- Sequential scans can benefit from read-ahead.
+- Random I/O can exhibit different patterns.
+- A workload may cache metadata well while file data still misses.
+- Direct I/O can bypass the page cache, so page cache hit rate does not reflect all activity.
 
-Một lần đọc đầu tiên thường tốn I/O hơn; lần đọc sau có thể nhanh hơn do dữ liệu còn trong cache. Tuy nhiên, cache có thể bị thu hồi, bị invalidated hoặc thay đổi do hoạt động của tiến trình khác.
+The first read usually incurs more I/O; subsequent reads can be faster because data remains in the cache. However, cached entries can be reclaimed, invalidated, or changed by another process's activity.
 
-## 10. Read-ahead và cache pollution
+## 10. Read-ahead and cache pollution
 
-Kernel có thể dự đoán ứng dụng sẽ đọc tiếp các vùng liền kề và chủ động nạp trước dữ liệu. Cơ chế này gọi là **read-ahead**.
+The kernel can predict that an application will read adjacent regions next and proactively prefetch data. This mechanism is called **read-ahead**.
 
-Read-ahead có ích với:
+Read-ahead helps with:
 
-- Đọc tuần tự file lớn.
-- Streaming media.
-- Quét dữ liệu theo block liên tiếp.
+- Sequential reading of large files.
+- Media streaming.
+- Scanning data across consecutive blocks.
 
-Nhưng nếu dự đoán sai hoặc workload truy cập ngẫu nhiên, read-ahead có thể nạp dữ liệu không được dùng, chiếm cache và đẩy dữ liệu hữu ích ra ngoài. Đây là một dạng cache pollution.
+However, if the prediction is wrong or the workload accesses randomly, read-ahead can load unused data, occupying cache space and evicting useful data. This is a form of cache pollution.
 
-Ứng dụng có thể cung cấp gợi ý truy cập qua các API như posix_fadvise() trên hệ thống hỗ trợ. Các gợi ý là advisory; kernel có quyền bỏ qua hoặc diễn giải theo chính sách riêng.
+Applications can provide access hints via APIs such as `posix_fadvise()` on supported systems. Hints are advisory; the kernel is free to ignore or interpret them according to its own policies.
 
-## 11. Dentry cache, inode cache và page cache khác nhau thế nào?
+## 11. How do dentry cache, inode cache, and page cache differ?
 
-| Cache | Cache cái gì? | Giúp tăng tốc thao tác nào? | Ví dụ |
+| Cache | What does it cache? | Which operations does it speed up? | Example |
 |---|---|---|---|
-| Dentry cache | Quan hệ tên trong thư mục và inode | Path lookup, kiểm tra tồn tại | Tìm /etc/hosts |
-| Inode cache | Đối tượng inode và metadata | stat, permission check, thao tác metadata | Lấy mode, owner, size |
-| Page cache | Nội dung dữ liệu file | read, buffered write, file-backed mmap | Đọc bytes trong log file |
+| Dentry cache | Directory name-to-inode relationships | Path lookup, existence checks | Looking up `/etc/hosts` |
+| Inode cache | Inode objects and metadata | `stat`, permission checks, metadata operations | Reading mode, owner, size |
+| Page cache | File data contents | `read`, buffered `write`, file-backed `mmap` | Reading bytes in a log file |
 
-Một lần open(path) có thể hưởng lợi từ dentry và inode cache. Một lần read() sau đó có thể hưởng lợi từ page cache. Ba cache thường phối hợp nhưng có thể có trạng thái hit/miss khác nhau.
+A single `open(path)` call can benefit from the dentry and inode caches. A subsequent `read()` can benefit from the page cache. The three caches cooperate yet can have different hit/miss states.
 
-Ví dụ:
+For example:
 
-- Dentry hit nhưng inode hoặc metadata cần được revalidate theo quy tắc filesystem mạng.
-- Inode đã có trong cache nhưng trang dữ liệu tương ứng chưa có trong page cache.
-- Page cache có dữ liệu nhưng ứng dụng vẫn cần tra đường dẫn hoặc dùng file descriptor hợp lệ để truy cập.
+- Dentry hit, yet the inode or metadata needs revalidation per network file system rules.
+- The inode is already in cache, yet the corresponding data pages are not yet in the page cache.
+- The page cache holds the data, yet the application still needs path lookup or a valid file descriptor to access it.
 
-## 12. Dentry và inode không phải cùng một thứ
+## 12. Dentries and inodes are not the same thing
 
-Một directory có các tên khác nhau có thể trỏ đến cùng inode thông qua hard link:
+A directory can have different names pointing to the same inode via hard links:
 
 ~~~text
 /home/linh/report.txt ----+
@@ -262,275 +262,275 @@ Một directory có các tên khác nhau có thể trỏ đến cùng inode thô
 /home/linh/archive.txt ---+
 ~~~
 
-Hai dentry có thể có tên khác nhau nhưng cùng trỏ đến một inode. Số hard link trong inode phản ánh số directory entry liên kết đến đối tượng theo semantics của filesystem.
+Two dentries can have different names yet point to the same inode. The hard link count in the inode reflects the number of directory entries linked to the object under file system semantics.
 
-Ngược lại, một tên có thể bị xóa khỏi directory namespace trong khi inode vẫn còn được giữ bởi file descriptor đang mở. Vì thế, tên, inode và file descriptor có vòng đời khác nhau.
+Conversely, a name can be deleted from the directory namespace while the inode is still held by an open file descriptor. Therefore, names, inodes, and file descriptors have distinct lifecycles.
 
-## 13. File descriptor, file object và inode
+## 13. File descriptors, file objects, and inodes
 
-Khi open() thành công, kernel tạo hoặc tham chiếu một file object cho lần mở và trả file descriptor cho tiến trình. File object giữ trạng thái của lần mở như:
+When `open()` succeeds, the kernel creates or references a file object for the open instance and returns a file descriptor to the process. The file object holds open-instance state such as:
 
-- File offset hiện tại.
-- Access mode và file status flags.
-- Tham chiếu đến dentry và inode.
-- Các trạng thái/operations phụ thuộc filesystem.
+- Current file offset.
+- Access mode and file status flags.
+- References to dentry and inode.
+- File-system-dependent state/operations.
 
-Hai lần open() cùng một path thường tạo hai open file description độc lập với file offset riêng. Hai descriptor được tạo bằng dup() hoặc kế thừa qua fork() có thể tham chiếu cùng open file description nên chia sẻ file offset.
+Two `open()` calls on the same path usually create two independent open file descriptions with separate file offsets. Two descriptors created via `dup()` or inherited across `fork()` can reference the same open file description and therefore share the file offset.
 
-Inode đại diện đối tượng filesystem; file object đại diện trạng thái của một lần mở; file descriptor là số nguyên trong bảng descriptor của tiến trình. Không nên đồng nhất ba khái niệm này.
+The inode represents the file system object; the file object represents the state of one open instance; the file descriptor is an integer in the process's descriptor table. Do not conflate these three concepts.
 
-## 14. unlink() và tệp vẫn còn tồn tại khi đang mở
+## 14. unlink() and files still existing while open
 
-Trên Unix-like systems, unlink() xóa một tên khỏi directory namespace. Nếu một tiến trình vẫn giữ file descriptor mở, dữ liệu và inode có thể tiếp tục tồn tại cho đến khi không còn hard link và không còn tham chiếu mở phù hợp.
+On Unix-like systems, `unlink()` removes a name from the directory namespace. If a process still holds an open file descriptor, the data and inode can continue existing until no hard links and no suitable open references remain.
 
-Ví dụ:
+Example:
 
-1. Process A mở /tmp/data.bin.
-2. Process B gọi unlink("/tmp/data.bin").
-3. Tra cứu path mới không còn thấy tên data.bin.
-4. Process A vẫn có thể đọc/ghi qua file descriptor đang mở.
-5. Khi file descriptor cuối cùng được đóng và link count bằng 0, filesystem có thể thu hồi inode và block.
+1. Process A opens `/tmp/data.bin`.
+2. Process B calls `unlink("/tmp/data.bin")`.
+3. New path lookups no longer find the name `data.bin`.
+4. Process A can still read/write through the open file descriptor.
+5. When the last file descriptor closes and the link count is 0, the file system can reclaim the inode and blocks.
 
-Điều này giải thích vì sao một file bị xóa khỏi thư mục nhưng dung lượng đĩa chưa được giải phóng ngay. Lệnh lsof hoặc công cụ tương đương có thể giúp tìm process đang giữ file đã unlink.
+This explains why a file deleted from a directory does not immediately free disk space. Commands like `lsof` or equivalent tools can help find processes holding unlinked files.
 
-## 15. rename() và tính nguyên tử của namespace
+## 15. rename() and namespace atomicity
 
-Trên cùng một filesystem, rename() thường cung cấp thay đổi namespace nguyên tử theo semantics của hệ thống: tiến trình quan sát tên đích sẽ thấy trạng thái trước hoặc sau thao tác, không thấy một nửa tên được đổi. Các điều kiện và giới hạn cụ thể phụ thuộc loại filesystem và trường hợp rename.
+Within the same file system, `rename()` typically provides an atomic namespace change per system semantics: a process observing the target name sees either the state before or after the operation, never a half-renamed name. Specific conditions and limits depend on file system type and the rename case.
 
-Mẫu ghi file an toàn thường dùng:
+A commonly used safe file-writing pattern:
 
-1. Tạo file tạm trong cùng filesystem.
-2. Ghi toàn bộ nội dung.
-3. fsync() file tạm nếu cần bảo đảm nội dung bền vững.
-4. rename() file tạm sang tên đích.
-5. fsync() thư mục cha nếu cần bảo đảm thay đổi directory entry bền vững qua crash.
+1. Create a temporary file on the same file system.
+2. Write the complete contents.
+3. `fsync()` the temporary file if durable content is needed.
+4. `rename()` the temporary file to the target name.
+5. `fsync()` the parent directory if the directory entry change must survive a crash.
 
-Atomic visibility và crash durability là hai bảo đảm khác nhau. rename() có thể làm tên mới xuất hiện nguyên tử với các tiến trình đang chạy, nhưng điều đó không tự chứng minh directory update đã bền vững sau mất điện.
+Atomic visibility and crash durability are two different guarantees. `rename()` can make the new name appear atomically to running processes, yet that does not by itself prove the directory update is durable after power loss.
 
-## 16. Tính nhất quán quan sát được giữa các tiến trình
+## 16. Observable consistency between processes
 
-Trên một máy và cùng một filesystem, nhiều tiến trình có thể quan sát dữ liệu thông qua page cache dùng chung. Khi một tiến trình ghi bằng buffered I/O, dữ liệu được cập nhật trong page cache; các lần đọc sau qua cache có thể thấy dữ liệu mới theo semantics của filesystem và hệ điều hành.
+On a single machine and the same file system, multiple processes can observe data through the shared page cache. When one process writes via buffered I/O, data is updated in the page cache; subsequent reads through the cache can see the new data according to file system and OS semantics.
 
-Tuy nhiên, không nên suy ra rằng mọi thao tác đồng thời đều tự động tạo thành một giao dịch nguyên tử:
+However, do not infer that concurrent operations automatically form an atomic transaction:
 
-- Hai tiến trình ghi chồng lấn cùng vùng byte có thể tạo kết quả phụ thuộc thứ tự.
-- Một lần write lớn có thể không được thực hiện toàn bộ trong một system call; partial write có thể xảy ra.
-- Một tiến trình đọc trong lúc tiến trình khác đang cập nhật file có thể quan sát trạng thái theo ranh giới và semantics cụ thể, không phải snapshot giao dịch tự động.
-- Metadata như size và timestamp có thể được cập nhật riêng với nội dung và được cache ở các lớp khác nhau.
+- Two processes writing overlapping byte ranges can produce order-dependent results.
+- A large `write` may not complete in a single system call; partial writes can occur.
+- A process reading while another process updates a file can observe state according to specific boundaries and semantics, not an automatic transactional snapshot.
+- Metadata such as size and timestamps can be updated separately from content and cached at different layers.
 
-Nếu nhiều tiến trình cùng cập nhật một file cấu trúc, ứng dụng cần lock, record format, atomic rename, append semantics hoặc protocol riêng. Page cache không thay thế synchronization.
+If multiple processes update a structured file concurrently, the application needs locks, record framing, atomic rename, append semantics, or a dedicated protocol. The page cache does not replace synchronization.
 
-## 17. Cache visibility không đồng nghĩa durability
+## 17. Cache visibility is not synonymous with durability
 
-Đây là một phân biệt quan trọng:
+This is a critical distinction:
 
-- **Visibility:** tiến trình khác có thể quan sát thay đổi qua các đường đọc của hệ thống.
-- **Durability:** thay đổi vẫn tồn tại sau crash hoặc mất điện theo hợp đồng của filesystem và thiết bị.
+- **Visibility:** another process can observe the change through the system's read paths.
+- **Durability:** the change survives a crash or power loss under the contract of the file system and device.
 
-Một write() có thể cập nhật page cache và làm dữ liệu mới được đọc thấy ngay, trong khi dirty page chưa được ghi xuống thiết bị. Nếu mất điện trước writeback, thay đổi có thể mất.
+A `write()` can update the page cache and make new data immediately readable while dirty pages have not yet been written to the device. If power fails before writeback, the change can be lost.
 
-Các API đồng bộ:
+Synchronization APIs:
 
-- fsync(fd): yêu cầu đồng bộ dữ liệu và metadata cần thiết của file theo semantics hệ thống.
-- fdatasync(fd): ưu tiên đồng bộ dữ liệu và metadata cần thiết để đọc lại dữ liệu, có thể bỏ qua metadata không cần thiết như một số timestamp.
-- sync()/syncfs(): yêu cầu đồng bộ rộng hơn ở phạm vi hệ thống hoặc filesystem.
+- `fsync(fd)`: requests syncing file data and required metadata per system semantics.
+- `fdatasync(fd)`: prioritizes syncing data and metadata needed to read that data back, potentially skipping unnecessary metadata such as certain timestamps.
+- `sync()`/`syncfs()`: requests broader synchronization at the system or file system scope.
 
-Semantics chi tiết phụ thuộc filesystem, kernel, mount options và thiết bị. Thiết bị lưu trữ cũng cần thực thi đúng flush/barrier và write-cache contract.
+Detailed semantics depend on the file system, kernel, mount options, and device. Storage devices must also properly implement flush/barrier and write-cache contracts.
 
-## 18. Vì sao fsync() không phải cache invalidation?
+## 18. Why is fsync() not cache invalidation?
 
-fsync() chủ yếu yêu cầu ghi dữ liệu và metadata cần thiết xuống tầng lưu trữ bền vững. Nó không có nghĩa xóa mọi page cache, dentry cache hoặc inode cache.
+`fsync()` primarily requests writing dirty data and required metadata down to durable storage. It does not mean clearing all page cache, dentry cache, or inode cache entries.
 
-Sau fsync():
+After `fsync()`:
 
-- Page cache vẫn có thể giữ bản sao clean để đọc nhanh.
-- Inode và dentry vẫn có thể nằm trong cache.
-- Tiến trình khác có thể tiếp tục dùng các đối tượng đã cache.
-- Dữ liệu đã được đồng bộ theo semantics của filesystem nhưng vẫn có thể được phục vụ từ RAM.
+- The page cache can still keep clean copies for fast reads.
+- Inodes and dentries can remain in cache.
+- Other processes can continue using cached objects.
+- Data is synced per file system semantics yet can still be served from RAM.
 
-**Writeback** và **cache invalidation** là hai hành động khác nhau. Writeback đẩy dữ liệu dirty xuống storage; invalidation làm một bản cache không còn được dùng và buộc lần truy cập sau phải lấy lại hoặc xác minh.
+**Writeback** and **cache invalidation** are two different actions. Writeback pushes dirty data down to storage; invalidation marks a cached copy unusable and forces subsequent accesses to fetch or verify it again.
 
-## 19. File-backed mmap và page cache
+## 19. File-backed mmap and the page cache
 
-Với file-backed mmap, vùng địa chỉ ảo của tiến trình được ánh xạ đến nội dung file. Trên Linux, các mapping file thông thường phối hợp với page cache; nhiều tiến trình có thể ánh xạ cùng file và chia sẻ các trang vật lý tương ứng.
+With file-backed `mmap`, a process's virtual address region is mapped to file contents. On Linux, regular file mappings cooperate with the page cache; multiple processes can map the same file and share the corresponding physical pages.
 
 ### MAP_SHARED
 
-Mapping dùng MAP_SHARED cho phép thay đổi trong mapping được chia sẻ với các mapping khác và được ghi lại vào file theo cơ chế writeback. Thời điểm ghi xuống storage không nhất thiết ngay lúc store vào memory.
+Mappings using `MAP_SHARED` allow changes in the mapping to be shared with other mappings and written back to the file via writeback mechanisms. The time of writing to storage is not necessarily immediately upon a memory store.
 
 ### MAP_PRIVATE
 
-Mapping dùng MAP_PRIVATE có semantics copy-on-write. Thay đổi của tiến trình không được xem là cập nhật file gốc và không được chia sẻ như thay đổi MAP_SHARED.
+Mappings using `MAP_PRIVATE` have copy-on-write semantics. A process's modifications are not treated as updates to the original file and are not shared like `MAP_SHARED` changes.
 
 ### msync()
 
-msync() yêu cầu đồng bộ các thay đổi của mapping xuống file theo flags và semantics hệ thống. MS_SYNC chờ hoàn tất theo yêu cầu; MS_ASYNC yêu cầu đồng bộ bất đồng bộ theo định nghĩa nền tảng. Cần xem tài liệu hệ điều hành để hiểu chính xác.
+`msync()` requests synchronizing mapping changes to the file according to system flags and semantics. `MS_SYNC` waits for completion as requested; `MS_ASYNC` requests asynchronous synchronization per platform definition. Consult OS documentation for exact behavior.
 
-Mmap giúp truy cập file như memory, nhưng không loại bỏ nhu cầu đồng bộ giữa các tiến trình. Nếu nhiều tiến trình cập nhật cấu trúc dùng chung, cần atomic operation, process-shared synchronization hoặc protocol dữ liệu phù hợp.
+`mmap` lets files be accessed like memory, yet does not eliminate the need for synchronization between processes. If multiple processes update shared structures, use atomic operations, process-shared synchronization, or an appropriate data protocol.
 
-## 20. Buffered I/O và mmap có thể cùng dùng page cache
+## 20. Buffered I/O and mmap can share the page cache
 
-Trên Linux, buffered read/write và file-backed mmap thường chia sẻ page cache của cùng file. Điều này giúp thay đổi qua một đường truy cập có thể được quan sát qua đường khác theo semantics của kernel.
+On Linux, buffered `read`/`write` and file-backed `mmap` normally share the same file's page cache. This allows changes made through one access path to be observed through the other per kernel semantics.
 
-Nhưng ứng dụng vẫn cần chú ý:
+Still, applications must watch out for:
 
-- Đồng bộ giữa các thread/process khi cập nhật dữ liệu có cấu trúc.
-- Tranh chấp khi truncate file trong lúc mapping còn tồn tại.
-- Lỗi SIGBUS có thể xảy ra khi tiến trình truy cập vùng mapping không còn được hỗ trợ bởi file sau khi file bị truncate theo tình huống cụ thể.
-- msync() và fsync() có vai trò đồng bộ khác nhau.
-- Không được coi một mapping là snapshot bất biến nếu file có thể bị tiến trình khác sửa.
+- Synchronization across threads/processes when updating structured data.
+- Races when truncating a file while a mapping still exists.
+- `SIGBUS` errors that can occur when a process accesses a mapped region no longer backed by the file after truncation in specific situations.
+- `msync()` and `fsync()` serving different synchronization roles.
+- Never treating a mapping as an immutable snapshot if the file can be modified by another process.
 
-## 21. Direct I/O và quan hệ với page cache
+## 21. Direct I/O and its relationship to the page cache
 
-Direct I/O, thường được yêu cầu bằng O_DIRECT trên Linux, cho phép I/O đi theo đường giảm hoặc bỏ qua page cache dữ liệu thông thường. Nó có thể hữu ích với database hoặc ứng dụng tự quản lý cache.
+Direct I/O, usually requested via `O_DIRECT` on Linux, lets I/O take a path that minimizes or bypasses the normal data page cache. It can be useful for databases or applications managing their own caches.
 
-Các yêu cầu thường gặp:
+Common requirements:
 
-- Buffer user-space cần alignment phù hợp.
-- Offset và độ dài I/O có thể phải thỏa alignment của filesystem/thiết bị.
-- Kích thước alignment phụ thuộc nền tảng và filesystem.
-- I/O có thể trả lỗi nếu không đáp ứng điều kiện.
+- User-space buffers must meet alignment requirements.
+- I/O offsets and lengths may have to satisfy file system/device alignment.
+- Alignment sizes depend on the platform and file system.
+- I/O can return errors if requirements are not met.
 
-Direct I/O không có nghĩa bỏ qua mọi cache trong hệ thống. Metadata vẫn có thể được cache; thiết bị hoặc controller có thể có cache riêng.
+Direct I/O does not mean bypassing every cache in the system. Metadata can still be cached; devices or controllers may have their own caches.
 
-### Trộn buffered I/O và direct I/O
+### Mixing buffered I/O and direct I/O
 
-Đọc/ghi cùng vùng file bằng buffered I/O và direct I/O có thể gây vấn đề nếu không phối hợp đúng. Kernel và filesystem có thể thực hiện một số bước đồng bộ hoặc invalidation, nhưng ứng dụng không nên dựa vào hành vi không được bảo đảm trên mọi filesystem.
+Reading/writing the same file region with both buffered I/O and direct I/O can cause issues if not properly coordinated. The kernel and file system may perform certain synchronization or invalidation steps, yet applications should not rely on behavior not guaranteed across every file system.
 
-Nếu cần trộn hai chế độ, hãy tuân theo tài liệu filesystem/kernel, tránh I/O chồng lấn không được đồng bộ và kiểm tra semantics trên nền tảng triển khai.
+If mixing both modes is necessary, follow file system/kernel documentation, avoid unsynchronized overlapping I/O, and test semantics on the target deployment platform.
 
-## 22. Invalidate và revalidate cache
+## 22. Cache invalidation and revalidation
 
-Cache chỉ hữu ích khi kernel có thể xác định bản sao còn hợp lệ. Khi namespace hoặc nội dung thay đổi, cache cần được cập nhật, invalidated hoặc revalidated.
+Caches are useful only when the kernel can tell whether a copy is still valid. When the namespace or contents change, caches must be updated, invalidated, or revalidated.
 
-Các tình huống:
+Scenarios:
 
-- Tạo file mới: negative dentry trước đó cần được thay thế bằng kết quả tồn tại.
-- Xóa file: dentry/name mapping cần phản ánh namespace mới.
-- Rename: quan hệ tên cha-con thay đổi.
-- Truncate: kích thước và các page cache page vượt EOF cần được xử lý.
-- Ghi file: page cache data và inode metadata như size/mtime có thể thay đổi.
-- Thay đổi từ bên ngoài hoặc qua filesystem mạng: client cần revalidate theo giao thức.
+- Creating a new file: a previous negative dentry must be replaced by an existing entry result.
+- Deleting a file: dentry/name mapping must reflect the updated namespace.
+- Renaming: parent–child name relationships change.
+- Truncating: size and page cache pages beyond EOF must be handled.
+- Writing a file: page cache data and inode metadata such as size/mtime can change.
+- External changes or changes over a network file system: the client must revalidate according to protocol.
 
-Trong một filesystem cục bộ, kernel có thể điều phối các thay đổi thông qua VFS và filesystem implementation. Với filesystem mạng, cache consistency có thể cần lease, timeout, callback invalidation hoặc close-to-open semantics.
+On a local file system, the kernel can coordinate changes through VFS and the file system implementation. On network file systems, cache consistency may require leases, timeouts, invalidation callbacks, or close-to-open semantics.
 
-## 23. Truncate và cache của nội dung file
+## 23. Truncate and file content caching
 
-Khi một file bị truncate nhỏ hơn:
+When a file is truncated smaller:
 
-1. Metadata inode cập nhật kích thước mới.
-2. Các vùng dữ liệu sau EOF không còn thuộc nội dung file hợp lệ.
-3. Page cache cần xử lý các trang hoặc phần trang nằm ngoài kích thước mới.
-4. Các mapping đang tồn tại có thể gặp hành vi đặc biệt khi truy cập vùng đã bị truncate.
+1. Inode metadata updates to the new size.
+2. Data regions past EOF no longer belong to valid file contents.
+3. The page cache must handle pages or partial pages beyond the new size.
+4. Existing mappings can exhibit specific behavior when accessing truncated regions.
 
-Một tiến trình khác đang giữ file descriptor không có nghĩa nó giữ snapshot cũ của toàn bộ file. File descriptor tham chiếu đối tượng đang tồn tại; nội dung và kích thước vẫn có thể thay đổi bởi tiến trình khác.
+Another process holding an open file descriptor does not mean it holds an old snapshot of the entire file. A file descriptor references an existing object; contents and size can still be changed by another process.
 
-Nếu ứng dụng cần phiên bản file bất biến, có thể dùng file mới rồi atomic rename, immutable object/versioning hoặc cơ chế snapshot của filesystem.
+If an application needs an immutable file version, it can write a new file and use atomic rename, immutable objects/versioning, or file system snapshot mechanisms.
 
-## 24. Timestamp và metadata cache
+## 24. Timestamps and metadata caching
 
-Các metadata như size, mtime, ctime và atime có thể được cập nhật hoặc cache theo quy tắc filesystem:
+Metadata such as size, mtime, ctime, and atime can be updated or cached according to file system rules:
 
-- mtime thường phản ánh thời điểm nội dung file thay đổi.
-- ctime thường phản ánh thời điểm metadata inode thay đổi, không phải creation time.
-- atime liên quan thời điểm truy cập; mount options như relatime/noatime có thể thay đổi tần suất cập nhật.
-- birth time/creation time có thể được hỗ trợ tùy filesystem nhưng không phải trường POSIX phổ quát.
+- `mtime` usually reflects when file contents changed.
+- `ctime` usually reflects when inode metadata changed, not creation time.
+- `atime` relates to access time; mount options such as `relatime`/`noatime` can alter update frequency.
+- Birth time/creation time may be supported depending on the file system, but is not a universal POSIX field.
 
-Metadata được quan sát qua stat() có thể có độ trễ hoặc semantics khác trên filesystem mạng. Timestamp có độ phân giải phụ thuộc filesystem. Không nên dùng mtime đơn độc làm cơ chế đồng bộ chính xác giữa nhiều tiến trình hoặc nhiều máy.
+Metadata observed via `stat()` can exhibit delays or different semantics on network file systems. Timestamp resolution depends on the file system. Do not use `mtime` alone as a precise synchronization mechanism across multiple processes or machines.
 
-## 25. Filesystem mạng: cache không còn chỉ nằm trong một kernel
+## 25. Network file systems: caching is no longer inside a single kernel
 
-Với NFS hoặc SMB, client có thể cache dữ liệu và metadata cục bộ để giảm round trip đến server. Khi nhiều client cùng truy cập một file, hệ thống cần quy tắc xác định cache nào còn hợp lệ.
+With NFS or SMB, clients can cache data and metadata locally to reduce round trips to the server. When multiple clients access the same file, the system needs rules to determine which cached data remains valid.
 
-Các cơ chế có thể gồm:
+Mechanisms may include:
 
-- Attribute cache timeout.
+- Attribute cache timeouts.
 - Close-to-open consistency.
-- Lease hoặc oplock.
-- Server callback/invalidation.
+- Leases or oplocks.
+- Server callbacks/invalidations.
 - File locking.
-- Revalidation khi open/stat/read.
+- Revalidation on `open`/`stat`/`read`.
 
-Mức bảo đảm khác nhau theo protocol, version, mount option, server và client implementation. Không nên mặc định một thao tác write trên client A lập tức được client B thấy trong mọi cấu hình.
+Guarantee levels vary by protocol, version, mount options, server, and client implementation. Never assume a write on client A is immediately visible on client B in all configurations.
 
-## 26. NFS và close-to-open consistency
+## 26. NFS and close-to-open consistency
 
-Một cách mô tả thường gặp cho NFS là **close-to-open consistency**: khi một client đóng file sau khi ghi, client khác mở file sau đó có cơ hội kiểm tra và lấy phiên bản mới theo quy tắc protocol/cache.
+A common description for NFS is **close-to-open consistency**: when one client closes a file after writing, another client opening the file afterward has an opportunity to check and obtain the new version according to protocol/cache rules.
 
-Điều này không đồng nghĩa mọi read đang mở trên client khác lập tức thấy mọi write. Client có thể đang giữ cache hoặc file handle đã mở; thời điểm revalidation phụ thuộc phiên bản NFS và cache policy.
+This does not mean every already-open read on another client immediately sees every write. A client may hold cached data or an already-open file handle; revalidation timing depends on the NFS version and cache policy.
 
-Với ứng dụng cần đồng bộ chặt chẽ giữa client, cần xác định protocol semantics, dùng locking hoặc coordination phù hợp và kiểm thử trên cấu hình thực tế.
+For applications requiring tight coordination across clients, verify protocol semantics, use locking or appropriate coordination, and test on the actual configuration.
 
-## 27. SMB lease và oplock
+## 27. SMB leases and oplocks
 
-SMB có các cơ chế lease/opportunistic lock cho phép client cache dữ liệu hoặc metadata trong một khoảng quyền được server cấp. Khi client khác yêu cầu truy cập xung đột, server có thể yêu cầu client đang giữ lease/oplock break hoặc flush/invalidate cache theo protocol.
+SMB provides lease/opportunistic lock mechanisms allowing a client to cache data or metadata within a server-granted permission scope. When another client requests conflicting access, the server can ask the client holding the lease/oplock to break or flush/invalidate its cache per the protocol.
 
-Mục tiêu là cân bằng hiệu năng cache phía client với khả năng nhiều client cùng truy cập file. Đây là một giao thức phối hợp giữa server và client, khác với page cache cục bộ trong một kernel.
+The goal is balancing client-side cache performance with multi-client file access. This is a server–client coordination protocol, distinct from a local page cache within a single kernel.
 
-## 28. Dentry/inode cache và namespace
+## 28. Dentry/inode caches and namespaces
 
-Namespace filesystem là tập hợp các tên và quan hệ thư mục có thể được tiến trình quan sát. Dentry cache tăng tốc tra cứu namespace nhưng không phải nguồn chân lý độc lập; trạng thái thật được quản lý bởi filesystem và các quy tắc VFS.
+A file system namespace is the set of names and directory relationships observable by processes. The dentry cache accelerates namespace lookups, yet is not an independent source of truth; true state is managed by the file system and VFS rules.
 
-Một số thao tác làm thay đổi namespace:
+Operations that alter the namespace:
 
-- mkdir() tạo directory entry.
-- link() tạo hard link.
-- symlink() tạo symbolic link.
-- unlink() xóa tên.
-- rename() di chuyển hoặc thay thế tên.
-- mount() gắn filesystem vào một điểm trong namespace.
+- `mkdir()` creates a directory entry.
+- `link()` creates a hard link.
+- `symlink()` creates a symbolic link.
+- `unlink()` deletes a name.
+- `rename()` moves or replaces a name.
+- `mount()` attaches a file system at a point in the namespace.
 
-Mount namespace có thể khiến hai tiến trình nhìn thấy các cây thư mục khác nhau dù dùng cùng kernel. Do đó, path lookup phụ thuộc namespace và root/cwd của tiến trình, không chỉ phụ thuộc tên chuỗi.
+Mount namespaces can cause two processes to see different directory trees even while sharing the same kernel. Therefore, path lookup depends on the process's namespace and root/cwd, not merely the path string.
 
-## 29. Permission check và cache
+## 29. Permission checks and caching
 
-Kernel có thể dùng inode metadata và dentry đã cache khi kiểm tra quyền truy cập. Nhưng quyền truy cập còn phụ thuộc:
+The kernel can use cached inode metadata and dentries when checking access permissions. Still, access control also depends on:
 
-- UID/GID và supplementary groups của tiến trình.
+- Process UID/GID and supplementary groups.
 - Mode bits.
-- POSIX ACL hoặc ACL mở rộng.
+- POSIX ACLs or extended ACLs.
 - Capabilities.
 - Mount flags.
-- LSM policy như SELinux/AppArmor.
-- Namespace và quyền đối với các thành phần đường dẫn.
+- LSM policies such as SELinux/AppArmor.
+- Namespace and permissions on path components.
 
-Không nên suy luận “dentry cache hit” đồng nghĩa bỏ qua kiểm tra quyền. Cache tăng tốc tra cứu; kernel vẫn phải áp dụng authorization rules phù hợp.
+Do not infer that a "dentry cache hit" means skipping permission checks. Caching accelerates lookup; the kernel must still enforce the relevant authorization rules.
 
-## 30. Page cache và bộ nhớ khả dụng
+## 30. Page cache and available memory
 
-Page cache dùng RAM không đồng nghĩa bộ nhớ bị lãng phí. Kernel có thể thu hồi nhiều trang clean khi ứng dụng cần RAM. Trang dirty cần writeback trước khi thu hồi an toàn.
+The page cache using RAM does not mean memory is wasted. The kernel can reclaim many clean pages when applications need RAM. Dirty pages require writeback before safe reclamation.
 
-Trên Linux, một phần RAM dùng cho file cache thường được tính trong các trường như Cached hoặc Buffers trong /proc/meminfo; cách phân loại thay đổi theo kernel. Trong container/cgroup, memory accounting có thể tính page cache vào giới hạn memory của cgroup.
+On Linux, part of the RAM used for file caching is commonly reported in fields such as `Cached` or `Buffers` in `/proc/meminfo`; classification varies by kernel version. Inside containers/cgroups, memory accounting may charge page cache usage against the cgroup's memory limit.
 
-Một tiến trình có thể bị memory pressure dù hệ thống còn nhiều RAM nhìn từ host, vì cgroup của nó đã chạm giới hạn. Do đó, cần phân biệt host memory và cgroup memory.
+A process can experience memory pressure even when the host shows plenty of free RAM overall, because its cgroup hit its limit. Therefore, distinguish host memory from cgroup memory.
 
-## 31. Reclaim và áp lực bộ nhớ
+## 31. Reclaim and memory pressure
 
-Khi thiếu RAM, kernel có thể reclaim page cache:
+When RAM runs low, the kernel can reclaim page cache:
 
-- Loại bỏ clean page có thể đọc lại từ file.
-- Writeback dirty page rồi mới thu hồi.
-- Dùng LRU-like policy hoặc các cơ chế reclaim hiện đại để ước lượng trang ít được dùng.
-- Thu hồi cache metadata nếu phù hợp.
+- Drop clean pages that can be re-read from the file.
+- Write back dirty pages before reclaiming them.
+- Use LRU-like policies or modern reclaim mechanisms to estimate least-recently-used pages.
+- Reclaim metadata caches if appropriate.
 
-Nếu workload liên tục quét file lớn, page cache có thể bị thay thế nhanh. Nếu ứng dụng giữ working set lớn và truy cập lặp lại, cache pressure có thể làm hit rate giảm.
+If a workload continuously scans large files, the page cache can churn rapidly. If an application holds a large working set with repeated access, cache pressure can lower hit rates.
 
-Memory pressure có thể gây writeback nhiều, tăng I/O latency và làm ứng dụng chậm dù CPU utilization thấp.
+Memory pressure can trigger heavy writeback, increase I/O latency, and slow down applications even when CPU utilization is low.
 
-## 32. Observability: xem cache và I/O từ đâu?
+## 32. Observability: where to inspect cache and I/O?
 
-Trên Linux, một số nguồn quan sát:
+On Linux, useful observation sources include:
 
-- /proc/meminfo: MemAvailable, Cached, Dirty, Writeback và các trường memory tổng quan.
-- /proc/vmstat: page faults, reclaim, workingset và các counter VM.
-- /proc/<pid>/io: số byte đọc/ghi được kernel ghi nhận theo tiến trình.
-- iostat: throughput, IOPS, utilization và latency thiết bị qua sysstat.
-- vmstat: hoạt động memory, paging, process và I/O tổng quan.
-- mount: tùy chọn mount filesystem.
-- stat, statx, findmnt: metadata tệp và mount.
-- strace: quan sát system call như openat, read, write, fsync, mmap.
+- `/proc/meminfo`: `MemAvailable`, `Cached`, `Dirty`, `Writeback`, and overall memory fields.
+- `/proc/vmstat`: page faults, reclaim, workingset, and VM counters.
+- `/proc/<pid>/io`: bytes read/written accounted by the kernel per process.
+- `iostat`: device throughput, IOPS, utilization, and latency via `sysstat`.
+- `vmstat`: overall memory, paging, process, and I/O activity.
+- `mount`: file system mount options.
+- `stat`, `statx`, `findmnt`: file metadata and mounts.
+- `strace`: observe system calls such as `openat`, `read`, `write`, `fsync`, `mmap`.
 
-Ví dụ:
+Examples:
 
 ~~~bash
 grep -E 'MemAvailable|Cached|Dirty|Writeback' /proc/meminfo
@@ -542,130 +542,130 @@ findmnt -T /var/log/app.log
 strace -e trace=openat,read,write,fsync -p PID
 ~~~
 
-Các trường và counter phụ thuộc kernel, quyền truy cập và công cụ đã cài. Major page fault có thể cần I/O để nạp dữ liệu; minor fault thường được xử lý mà không cần đọc dữ liệu từ storage, nhưng diễn giải chi tiết phụ thuộc loại mapping.
+Available fields and counters depend on kernel version, permissions, and installed tools. A major page fault may require I/O to load data; a minor fault is usually resolved without reading data from storage, though detailed interpretation depends on mapping type.
 
-## 33. Quan sát dentry và inode cache
+## 33. Observing dentry and inode caches
 
-Kernel không cung cấp một giao diện ổn định, phổ quát cho mọi chi tiết nội bộ dentry/inode cache. Trên Linux có thể xem một số thống kê tổng quan qua /proc/slabinfo hoặc công cụ slabtop:
+The kernel does not provide a single universal, stable interface for all internal dentry/inode cache details. On Linux, you can view summary statistics via `/proc/slabinfo` or the `slabtop` tool:
 
 ~~~bash
 sudo slabtop
 grep -E 'dentry|inode' /proc/slabinfo
 ~~~
 
-Các slab cache name có thể khác nhau theo kernel và filesystem. Thống kê slab cho biết mức cấp phát đối tượng kernel, không cho biết chính xác một path cụ thể sẽ hit hay miss.
+Slab cache names can vary by kernel and file system. Slab statistics show kernel object allocation counts; they do not tell you whether a specific path will hit or miss.
 
-Để điều tra path lookup chậm, có thể kết hợp strace, perf, tracepoint hoặc eBPF tool phù hợp với kernel. Tránh kết luận từ một con số tổng dentry/inode đang dùng mà không xem workload và tỷ lệ reclaim.
+To investigate slow path lookups, combine `strace`, `perf`, tracepoints, or eBPF tools compatible with the kernel. Avoid drawing conclusions from a single total dentry/inode count without inspecting the workload and reclaim rate.
 
-## 34. Thí nghiệm: đọc file lần đầu và lần thứ hai
+## 34. Experiment: first file read vs. second file read
 
-Một thí nghiệm đơn giản:
+A simple experiment:
 
-1. Chọn một file lớn hơn cache làm việc của ứng dụng nhưng không quá lớn với môi trường thử.
-2. Đọc tuần tự file và đo thời gian, throughput.
-3. Đọc lại ngay khi dữ liệu có thể vẫn còn trong page cache.
-4. So sánh thời gian và thiết bị I/O.
-5. Lặp lại với file khác hoặc sau memory pressure.
+1. Pick a file larger than the application's working buffers, yet not too large for the test environment.
+2. Read the file sequentially and measure elapsed time and throughput.
+3. Read it again immediately while the data may still sit in the page cache.
+4. Compare elapsed times and device I/O.
+5. Repeat with another file or after memory pressure.
 
-Lần đọc thứ hai có thể nhanh hơn do page cache hit. Tuy nhiên, kết quả chịu ảnh hưởng của read-ahead, storage cache, CPU cache, filesystem, compression, background I/O và memory pressure.
+The second read can be faster due to page cache hits. However, results are affected by read-ahead, storage caches, CPU caches, the file system, compression, background I/O, and memory pressure.
 
-Không dùng thao tác drop_caches trên máy production. Nếu cần kiểm tra cold-cache, chỉ thực hiện trong môi trường lab có kiểm soát và hiểu rằng lệnh đó ảnh hưởng toàn hệ thống.
+Do not use `drop_caches` on production machines. If you need cold-cache testing, perform it only in a controlled lab environment and understand that the command affects the entire system.
 
-## 35. Thí nghiệm: buffered write và fsync
+## 35. Experiment: buffered write vs. fsync
 
-So sánh hai chương trình:
+Compare two programs:
 
-- Chương trình A ghi dữ liệu bằng write() rồi đo thời gian write() trả về.
-- Chương trình B ghi cùng lượng dữ liệu rồi gọi fsync() và đo cả thời gian đồng bộ.
+- Program A writes data with `write()` and measures the time until `write()` returns.
+- Program B writes the same amount of data, calls `fsync()`, and measures total time including synchronization.
 
-Chương trình A có thể báo thời gian ngắn vì dữ liệu được copy vào page cache. Chương trình B tính cả thời gian chờ dữ liệu được đồng bộ theo semantics filesystem/storage.
+Program A can report short times because data is copied into the page cache. Program B includes the wait for data synchronization per file system/storage semantics.
 
-Kết quả fsync phụ thuộc thiết bị, write cache, filesystem, mount option và batching. Cần lặp lại với nhiều kích thước batch để thấy trade-off giữa throughput và durability.
+`fsync` timings depend on the device, write cache, file system, mount options, and batching. Repeat across multiple batch sizes to observe the trade-off between throughput and durability.
 
-## 36. Tình huống: hai tiến trình cùng sửa một file
+## 36. Scenario: two processes modifying one file concurrently
 
-Giả sử Process A và Process B cùng mở config.json:
+Suppose Process A and Process B both open `config.json`:
 
-1. A đọc nội dung hiện tại.
-2. B đọc cùng nội dung.
-3. A ghi một phiên bản mới.
-4. B ghi phiên bản được tạo từ bản cũ.
+1. A reads the current contents.
+2. B reads the same contents.
+3. A writes a new version.
+4. B writes a version built from the old copy.
 
-Nếu B ghi sau A, dữ liệu của A có thể bị ghi đè. Page cache có thể giúp cả hai truy cập cùng file data nhưng không tự phát hiện xung đột logic.
+If B writes after A, A's data can be overwritten. The page cache lets both access the same file data, yet does not automatically detect logical conflicts.
 
-Các cách thiết kế:
+Design approaches:
 
-- Dùng file lock hoặc lock ở tầng ứng dụng.
-- Ghi file tạm rồi atomic rename.
-- Dùng version number/compare-and-swap logic.
-- Lưu dữ liệu trong database nếu cần transaction.
-- Thiết kế append-only log nếu phù hợp.
+- Use file locks or application-level locks.
+- Write a temporary file and atomic rename.
+- Use version numbers / compare-and-swap logic.
+- Store data in a database if transactions are needed.
+- Design an append-only log if suitable.
 
-Atomic rename giúp thay thế một phiên bản file theo namespace; nó không tự hợp nhất các cập nhật đồng thời dựa trên cùng phiên bản cũ.
+Atomic rename replaces a file version in the namespace; it does not merge concurrent updates derived from the same stale base version.
 
-## 37. Tình huống: file bị xóa nhưng dung lượng không giảm
+## 37. Scenario: file deleted yet space does not decrease
 
-Một tiến trình mở file log lớn. Quản trị viên xóa tên file để giải phóng dung lượng, nhưng dung lượng filesystem không giảm.
+A process opens a large log file. An administrator deletes the filename to free space, yet file system free space does not increase.
 
-Giải thích:
+Explanation:
 
-- unlink() xóa directory entry.
-- File descriptor của tiến trình vẫn tham chiếu file object/inode.
-- Dữ liệu chỉ được thu hồi khi link count bằng 0 và không còn tham chiếu đang mở.
+- `unlink()` removes the directory entry.
+- The process's file descriptor still references the file object/inode.
+- Data is reclaimed only when the link count reaches 0 and no open references remain.
 
-Kiểm tra bằng lsof hoặc công cụ tương đương để tìm file deleted còn được process giữ. Khi process đóng descriptor hoặc kết thúc, filesystem có thể thu hồi block.
+Check with `lsof` or an equivalent tool to find deleted files still held by a process. Once the process closes the descriptor or exits, the file system can reclaim the blocks.
 
-## 38. Tình huống: dữ liệu đã đọc từ file nhưng mất sau crash
+## 38. Scenario: data already read from file is lost after a crash
 
-Một tiến trình gọi write(), sau đó tiến trình khác đọc thấy dữ liệu mới. Máy bị mất điện trước khi writeback hoàn tất.
+One process calls `write()`, and another process reads the new data. Power fails before writeback finishes.
 
-Điều này có thể xảy ra vì:
+This can happen because:
 
-- write() cập nhật page cache.
-- Reader quan sát dữ liệu mới trong RAM.
-- Dirty page chưa được flush bền vững.
-- Mất điện làm mất nội dung dirty chưa được ghi xuống thiết bị.
+- `write()` updated the page cache.
+- The reader observed the new data in RAM.
+- Dirty pages were not yet durably flushed.
+- Power loss wiped dirty contents not yet written to the device.
 
-Nếu ứng dụng cần durability, cần dùng fsync()/fdatasync() và thiết kế thứ tự đồng bộ phù hợp. Với file mới hoặc rename, có thể cần fsync cả file và thư mục cha. Thiết bị phải thực thi đúng flush semantics.
+If an application requires durability, use `fsync()`/`fdatasync()` and design an appropriate sync order. For newly created files or renames, you may need to `fsync` both the file and the parent directory. The device must properly honor flush semantics.
 
-## 39. Những hiểu nhầm thường gặp
+## 39. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Dentry cache chứa nội dung file | Dentry cache hỗ trợ phân giải tên; page cache giữ nội dung |
-| Inode chứa tên file | Inode đại diện đối tượng; tên nằm trong directory entry/dentry |
-| write() trả về nghĩa là dữ liệu đã xuống SSD | Buffered write thường có thể chỉ cập nhật page cache |
-| fsync() xóa page cache | fsync yêu cầu đồng bộ; cache clean vẫn có thể được giữ |
-| unlink() luôn giải phóng block ngay | File đang mở vẫn có thể giữ inode và dữ liệu |
-| mmap bỏ qua page cache | File-backed mmap trên Linux thường phối hợp với page cache |
-| MAP_PRIVATE ghi thay đổi về file gốc | MAP_PRIVATE dùng copy-on-write; thay đổi không được ghi về file gốc |
-| Page cache dùng RAM là RAM bị lãng phí | Clean page có thể được reclaim khi ứng dụng cần RAM |
-| Cache hit đồng nghĩa không cần kiểm tra quyền | Authorization vẫn phải tuân theo security rules |
-| NFS write lập tức hiển thị trên mọi client | Cache và consistency semantics phụ thuộc protocol/version/configuration |
-| Atomic rename đồng nghĩa crash durable | Atomic visibility và durability là hai bảo đảm khác nhau |
+| Dentry cache holds file contents | Dentry cache assists name resolution; page cache holds contents |
+| Inode stores the filename | Inode represents the object; names reside in directory entries/dentries |
+| `write()` returning means data reached the SSD | Buffered writes often only update the page cache |
+| `fsync()` clears the page cache | `fsync` requests durability sync; clean cached pages can remain |
+| `unlink()` always frees blocks immediately | Open files can still retain the inode and data |
+| `mmap` bypasses the page cache | File-backed `mmap` on Linux normally cooperates with the page cache |
+| `MAP_PRIVATE` writes changes back to the original file | `MAP_PRIVATE` uses copy-on-write; changes are not written back to the file |
+| Page cache using RAM is wasted RAM | Clean pages can be reclaimed when applications need RAM |
+| Cache hit means permission checks are skipped | Authorization must still follow security rules |
+| NFS writes appear immediately on every client | Cache and consistency semantics depend on protocol/version/configuration |
+| Atomic rename means crash durable | Atomic visibility and durability are two different guarantees |
 
-## 40. Checklist thiết kế và chẩn đoán
+## 40. Design and diagnostic checklist
 
-- [ ] Đã phân biệt dentry, inode, file object và file descriptor chưa?
-- [ ] Đã xác định dữ liệu nào nằm trong page cache và metadata nào được cache chưa?
-- [ ] Có hiểu đường đi VFS/path lookup cho workload đang điều tra không?
-- [ ] Buffered write có được phân biệt với writeback và fsync không?
-- [ ] Yêu cầu visibility và durability của ứng dụng đã được định nghĩa riêng chưa?
-- [ ] Ứng dụng có cần fsync file và thư mục sau create/rename không?
-- [ ] Nhiều process có cập nhật file đồng thời không, và protocol lock/version là gì?
-- [ ] Có dùng mmap, MAP_SHARED hoặc MAP_PRIVATE đúng semantics không?
-- [ ] Có trộn O_DIRECT với buffered I/O trên cùng vùng file không?
-- [ ] Có kiểm tra truncate và file descriptor đang mở không?
-- [ ] Filesystem mạng có cache timeout, lease hoặc close-to-open behavior nào?
-- [ ] Đã theo dõi Dirty, Writeback, page fault, reclaim và I/O latency chưa?
-- [ ] Đã phân biệt host memory với cgroup memory accounting chưa?
-- [ ] Có kiểm tra dentry/inode slab và path lookup khi metadata lookup chậm không?
-- [ ] Có kiểm thử crash/recovery nếu ứng dụng phụ thuộc durability không?
+- [ ] Distinguished dentry, inode, file object, and file descriptor?
+- [ ] Identified which data sits in the page cache and which metadata is cached?
+- [ ] Understood the VFS/path lookup path for the workload under investigation?
+- [ ] Separated buffered write from writeback and `fsync`?
+- [ ] Defined the application's visibility and durability requirements separately?
+- [ ] Checked whether the application needs `fsync` on both file and directory after create/rename?
+- [ ] Checked whether multiple processes update the file concurrently, and what the lock/version protocol is?
+- [ ] Used `mmap`, `MAP_SHARED`, or `MAP_PRIVATE` with proper semantics?
+- [ ] Checked whether `O_DIRECT` is mixed with buffered I/O on the same file region?
+- [ ] Checked truncation and open file descriptors?
+- [ ] Verified network file system cache timeouts, leases, or close-to-open behavior?
+- [ ] Monitored `Dirty`, `Writeback`, page faults, reclaim, and I/O latency?
+- [ ] Distinguished host memory from cgroup memory accounting?
+- [ ] Checked dentry/inode slabs and path lookups when metadata lookups are slow?
+- [ ] Tested crash/recovery if the application depends on durability?
 
-## 41. Kết nối với bộ nhớ, I/O và độ tin cậy
+## 41. Connecting to memory, I/O, and reliability
 
-Page cache, dentry cache và inode cache tối ưu ba loại công việc khác nhau. Dentry cache giúp phân giải tên trong namespace; inode cache giữ đối tượng và metadata; page cache giữ nội dung file. VFS kết nối các đối tượng này với system call và filesystem implementation. Buffered I/O và file-backed mmap thường dùng page cache; writeback đưa dirty data xuống storage; fsync/fdatasync thể hiện yêu cầu durability; direct I/O có thể giảm hoặc bỏ qua page cache dữ liệu theo điều kiện nền tảng.
+Page cache, dentry cache, and inode cache optimize three distinct kinds of work. The dentry cache speeds up name resolution in the namespace; the inode cache retains objects and metadata; the page cache holds file contents. VFS connects these objects to system calls and file system implementations. Buffered I/O and file-backed `mmap` usually use the page cache; writeback pushes dirty data to storage; `fsync`/`fdatasync` express durability requests; direct I/O can reduce or bypass the data page cache depending on platform conditions.
 
-Tính nhất quán quan sát được cần được phân tích theo đường truy cập và phạm vi: các tiến trình trên cùng kernel, các mapping của cùng file, các file descriptor còn mở, hay các client của filesystem mạng. Dữ liệu có thể visible trong page cache nhưng chưa durable; một tên có thể bị unlink trong khi inode vẫn được giữ; một replica NFS/SMB có thể cần revalidate trước khi thấy thay đổi từ client khác.
+Observable consistency must be analyzed by access path and scope: processes on the same kernel, mappings of the same file, open file descriptors, or clients of a network file system. Data can be visible in the page cache without yet being durable; a name can be unlinked while the inode is still retained; an NFS/SMB replica may need revalidation before seeing changes from another client.
 
-Khi thiết kế ứng dụng dùng file, hãy xác định rõ **đối tượng nào được chia sẻ, cập nhật nào cần atomic, tiến trình khác phải thấy thay đổi khi nào và dữ liệu phải bền vững ở thời điểm nào**. Sau đó chọn lock/versioning, rename, mmap synchronization, fsync và chính sách filesystem phù hợp. Điều này giúp khai thác cache để tăng hiệu năng mà vẫn giữ được semantics quan sát và độ tin cậy dữ liệu.
+When designing applications that use files, clearly specify **which object is shared, which updates must be atomic, when other processes must see changes, and when data must be durable**. Then select locking/versioning, rename, `mmap` synchronization, `fsync`, and file system policies accordingly. This allows leveraging caches for performance while preserving observable semantics and data reliability.

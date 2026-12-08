@@ -1,140 +1,140 @@
-# Chạy foreground trong container và truyền tín hiệu dừng
+# Running in the Foreground in Containers and Forwarding Stop Signals
 
-Khi Apache Tomcat chạy như một dịch vụ trên máy chủ truyền thống, quản trị viên có thể dùng systemd hoặc script để khởi động, dừng và giám sát tiến trình. Trong **Docker** hoặc **Kubernetes**, mô hình vận hành khác đi: runtime quản lý **tiến trình chính của container**. Khi triển khai phiên bản mới, thu nhỏ số replicas hoặc xóa Pod, hệ thống không thể chỉ “dừng một web application” theo cảm tính; nó phải **gửi tín hiệu cho đúng tiến trình**, cho Tomcat và ứng dụng đủ thời gian đóng tài nguyên, rồi kết thúc container trong deadline.
+When Apache Tomcat runs as a service on a traditional server, administrators can use systemd or scripts to start, stop, and monitor the process. In **Docker** or **Kubernetes**, the operational model changes: the runtime manages the **container's main process**. When deploying a new version, scaling down replicas, or deleting a Pod, the system cannot simply "stop a web application" intuitively; it must **send a signal to the right process**, give Tomcat and the application enough time to close resources, and terminate the container within the deadline.
 
-Vì vậy, hai yếu tố thường quyết định một bản triển khai có dừng sạch hay không:
+Therefore, two factors usually determine whether a deployment stops cleanly:
 
-1. **Tomcat hoặc tiến trình Java phải chạy ở foreground, dưới sự giám sát trực tiếp của container runtime**, thay vì được daemon hóa và chỉ giữ container sống bằng một lệnh `tail -f`.
-2. **Tín hiệu dừng (thường là `SIGTERM` trên Linux) phải đến đúng tiến trình Java**, để JVM có cơ hội chạy shutdown hooks, Tomcat dừng Connector/Context, application cleanup các background jobs và hệ thống điều phối chuyển traffic đi nơi khác.
+1. **Tomcat or the Java process must run in the foreground under direct supervision of the container runtime**, rather than being daemonized while keeping the container alive with a `tail -f` command.
+2. **The stop signal (typically `SIGTERM` on Linux) must reach the exact Java process**, giving the JVM a chance to run shutdown hooks, Tomcat to stop Connectors/Contexts, the application to clean up background jobs, and the orchestrator to shift traffic elsewhere.
 
-Nếu một shell wrapper không chuyển tiếp signal, container có thể bị ép `SIGKILL` khi hết thời gian chờ. Khi ấy request có thể bị cắt, session mất, giao dịch bị retry trùng, file tạm không được dọn và logs không ghi được nguyên nhân rõ ràng. Ngược lại, **có nhận SIGTERM cũng không tự đảm bảo “zero downtime”**: cần phối hợp readiness, load balancer draining, deadline của request, session/WebSocket và các dependency.
+If a shell wrapper fails to forward the signal, the container may be forcefully killed with `SIGKILL` when the wait period expires. In that case, active requests can be severed, sessions lost, transactions retried redundantly, temporary files left uncleaned, and logs may omit a clear root cause. Conversely, **receiving SIGTERM alone does not guarantee "zero downtime"**: it must be coordinated with readiness, load balancer draining, request deadlines, session/WebSocket handling, and dependencies.
 
-Bài học nằm trong chương **Dịch vụ và container** của module `RUNTIME_SERVLET_CONTAINER_TOMCAT`, tập trung vào Tomcat dưới dạng container runtime cho Java web apps: từ `catalina.sh run`, Dockerfile, `ENTRYPOINT`/`CMD`, PID 1 và tín hiệu POSIX tới graceful shutdown ở Docker Compose, Kubernetes và những bước xác minh production.
+This lesson belongs to the **Services and Containers** chapter of module `RUNTIME_SERVLET_CONTAINER_TOMCAT`, focusing on Tomcat as a container runtime for Java web apps: from `catalina.sh run`, Dockerfiles, `ENTRYPOINT`/`CMD`, PID 1, and POSIX signals to graceful shutdown in Docker Compose, Kubernetes, and production verification steps.
 
-> Phạm vi: các ví dụ Docker/Kubernetes giả định **Linux containers**. Trên Windows containers, mô hình signal và hành vi stop khác; không áp nguyên các ví dụ `SIGTERM`. Các lệnh/thuộc tính phụ thuộc phiên bản Tomcat, JDK, Docker và Kubernetes; luôn kiểm tra image và orchestration runtime được sử dụng. Code, YAML và Dockerfile bên dưới là **mẫu để tùy chỉnh/kiểm thử**, không phải bằng chứng đã chạy trên một hệ thống thực tế.
+> Scope: Docker/Kubernetes examples assume **Linux containers**. On Windows containers, the signal model and stop behavior differ; do not apply `SIGTERM` examples verbatim. Commands and attributes depend on Tomcat, JDK, Docker, and Kubernetes versions; always verify the image and orchestration runtime in use. Code, YAML, and Dockerfiles below are **templates to customize/test**, not evidence of execution on a live system.
 
-## 1. Foreground nghĩa là gì trong container?
+## 1. What Does Foreground Mean in a Container?
 
-**Foreground** ở đây có nghĩa tiến trình thực thi Tomcat/Java **không cố tình tách khỏi cây tiến trình mà container runtime đang giám sát**. Khi process chính thoát, container kết thúc; khi runtime gửi stop signal, process nhận và có cơ hội xử lý.
+**Foreground** here means the process executing Tomcat/Java **does not intentionally detach from the process tree monitored by the container runtime**. When the main process exits, the container terminates; when the runtime sends a stop signal, the process receives it and has a chance to handle it.
 
-Hình dung hai cách khởi động:
+Consider two startup approaches:
 
 ~~~mermaid
 flowchart TD
-    R[Docker / container runtime] --> G{Cách khởi động}
-    G -->|Đúng: foreground| J[Java / Tomcat process]
-    G -->|Sai: daemonize + tail| S[Shell PID 1]
+    R[Docker / container runtime] --> G{Startup approach}
+    G -->|Correct: foreground| J[Java / Tomcat process]
+    G -->|Wrong: daemonize + tail| S[Shell PID 1]
     S --> B[Tomcat background process]
-    S --> T[tail -f file log]
-    R -.->|SIGTERM tới PID 1| S
-    R -.->|Nếu PID 1 là Java| J
-    S -.->|Có thể không forward signal| B
+    S --> T[tail -f log file]
+    R -.->|SIGTERM to PID 1| S
+    R -.->|If PID 1 is Java| J
+    S -.->|May not forward signal| B
 ~~~
 
-### 1.1. Khi Tomcat chạy foreground
+### 1.1. When Tomcat Runs in the Foreground
 
-Một container chạy `catalina.sh run` hoặc `java -jar application.jar` theo cách phù hợp có đặc điểm:
+A container running `catalina.sh run` or `java -jar application.jar` properly has these characteristics:
 
-- Container có một tiến trình được runtime theo dõi liên tục; khi tiến trình chính chết, container không giả vờ còn khỏe chỉ vì một lệnh `tail` vẫn tồn tại.
-- Startup và error output có thể được gắn vào stdout/stderr để hệ thống log collection lấy dữ liệu.
-- Container runtime có đường gửi stop signal rõ ràng đến PID 1; nếu Java là PID 1 hoặc có init/wrapper chuyển tiếp đúng, JVM nhận được yêu cầu dừng.
-- Process exit code phản ánh tốt hơn trạng thái ứng dụng, giúp restart policy/health probes và alerts có ý nghĩa.
-- Khi deploy lại, có thể chủ động thực hiện graceful stop bằng deadline và quan sát thời điểm exit.
+- The container has a single process continuously monitored by the runtime; when the main process dies, the container does not pretend to be healthy merely because a `tail` command remains alive.
+- Startup and error output can be attached to stdout/stderr for log collection systems to ingest.
+- The container runtime has a clear path to send the stop signal to PID 1; if Java is PID 1 or an init/wrapper forwards properly, the JVM receives the stop request.
+- Process exit codes better reflect application state, making restart policies, health probes, and alerts meaningful.
+- During redeployment, graceful stop can be executed deliberately with a deadline and exit timing observed.
 
-**Foreground không nhất thiết yêu cầu Java luôn là PID 1.** Nếu dùng một init process tối giản như `tini` hoặc `docker run --init`, init có thể là PID 1 và **chuyển tiếp tín hiệu + thu hồi zombie children** cho Java. Điều kiện quan trọng là cây tiến trình và luồng signal đúng.
+**Foreground does not strictly require Java to always be PID 1.** If a minimal init process like `tini` or `docker run --init` is used, init can be PID 1 and **forward signals + reap zombie children** for Java. The essential requirement is that the process tree and signal flow are correct.
 
-### 1.2. Một container không cần chạy `service tomcat start`
+### 1.2. A Container Does Not Need `service tomcat start`
 
-Trong một VM có init system, câu lệnh `service tomcat start` hoặc `systemctl start tomcat` có thể khởi động daemon và trả quyền điều khiển về shell. Nhưng trong container tối giản, systemd thường không chạy; dùng lệnh quản trị service theo kiểu VM có thể thất bại hoặc khiến PID 1 không đại diện cho Tomcat.
+In a VM with an init system, `service tomcat start` or `systemctl start tomcat` may launch a daemon and return control to the shell. However, inside a minimal container, systemd usually does not run; using VM-style service management commands can fail or cause PID 1 not to represent Tomcat.
 
-Không nên thiết kế:
+Do not design:
 
 ~~~dockerfile
-# SAI: script start daemon rồi giữ container sống bằng tail.
+# WRONG: script starts daemon then keeps container alive with tail.
 CMD ["sh", "-c", "catalina.sh start && tail -f /usr/local/tomcat/logs/catalina.out"]
 ~~~
 
-Vì:
+Because:
 
-- `catalina.sh start` thường khởi động Tomcat theo cơ chế background/daemon-style.
-- PID 1 là shell/tail hoặc wrapper, không trực tiếp là lifecycle của JVM.
-- Nếu JVM chết, `tail` có thể vẫn chạy; container trông còn hoạt động dù app đã hỏng.
-- `docker stop` có thể gửi SIGTERM cho shell/tail mà không đến JVM.
-- Việc truyền exit status, log và cleanup trở nên thiếu tin cậy.
+- `catalina.sh start` normally starts Tomcat in background/daemon-style mode.
+- PID 1 is shell/tail or a wrapper, not the JVM lifecycle directly.
+- If the JVM dies, `tail` may keep running; the container looks alive even though the app is broken.
+- `docker stop` may send SIGTERM to shell/tail without reaching the JVM.
+- Exit status propagation, logging, and cleanup become unreliable.
 
-## 2. Phân biệt `catalina.sh run`, `start` và `stop`
+## 2. Distinguishing `catalina.sh run`, `start`, and `stop`
 
-Tomcat standalone có scripts như `catalina.sh`, `startup.sh` và `shutdown.sh` trong `CATALINA_HOME/bin`. Khi dùng Linux container image, cách gọi script có ảnh hưởng trực tiếp tới process tree.
+Standalone Tomcat provides scripts such as `catalina.sh`, `startup.sh`, and `shutdown.sh` in `CATALINA_HOME/bin`. When using Linux container images, how scripts are invoked directly affects the process tree.
 
-| Lệnh | Ý định | Trong container |
+| Command | Intent | In containers |
 |---|---|---|
-| `catalina.sh run` | Khởi động Tomcat ở foreground | **Thường phù hợp** khi dùng Tomcat standalone image |
-| `catalina.sh start` | Khởi động Tomcat ở background | Không phù hợp làm tiến trình chính nếu không có supervisor chuẩn |
-| `startup.sh` | Wrapper gọi cơ chế startup truyền thống | Không nên dùng làm main command của container |
-| `catalina.sh stop` | Cố yêu cầu Tomcat đang chạy dừng qua cơ chế script/bootstrap tương ứng | Không thay thế việc runtime gửi SIGTERM tới foreground process |
-| `shutdown.sh` | Wrapper shutdown server Tomcat độc lập | Chỉ phù hợp khi đã thiết lập đúng điều kiện điều khiển của Tomcat |
+| `catalina.sh run` | Start Tomcat in the foreground | **Usually suitable** when using standalone Tomcat images |
+| `catalina.sh start` | Start Tomcat in the background | Unsuitable as the main command without a proper supervisor |
+| `startup.sh` | Wrapper invoking traditional startup | Should not be used as the container's main command |
+| `catalina.sh stop` | Attempts to stop running Tomcat via script/bootstrap mechanism | Does not replace the runtime sending SIGTERM to the foreground process |
+| `shutdown.sh` | Standalone Tomcat server shutdown wrapper | Only suitable when Tomcat's control prerequisites are configured |
 
 ### 2.1. `catalina.sh run`
 
-Ví dụ chạy Tomcat trong thư mục đã cấu hình:
+Example running Tomcat in a configured directory:
 
 ~~~bash
 cd /usr/local/tomcat
 bin/catalina.sh run
 ~~~
 
-Trong nhiều bản Tomcat, nhánh `run` của script cuối cùng **`exec` Java process** để giữ JVM làm tiến trình chính. Nhưng không nên suy từ tên script mà khẳng định mọi bản image/custom wrapper đều có cùng process tree: hãy kiểm tra thực tế bằng `docker top`, `/proc/1/cmdline` hoặc công cụ tương đương trong runtime.
+In many Tomcat builds, the script's `run` branch ends with **`exec` into the Java process** to keep the JVM as the main process. Do not assume from the script name alone that every image or custom wrapper produces the exact same process tree: verify in practice via `docker top`, `/proc/1/cmdline`, or equivalent runtime tools.
 
-`run` **không phải lệnh giữ Tomcat trong vòng lặp giả tạo**. Nếu Tomcat exit, lệnh chính nên kết thúc để container có thể restart/alert. Một Tomcat đã dừng không nên được che bởi tiến trình phụ còn chạy.
+`run` **is not a command to keep Tomcat in an artificial loop**. If Tomcat exits, the main command should terminate so the container can restart/alert. A stopped Tomcat must not be masked by a secondary process still running.
 
 ### 2.2. `catalina.sh start`
 
-Lệnh này dành cho mô hình quản lý server theo kiểu daemon/background:
+This command is meant for daemon/background server management:
 
 ~~~bash
-# Không dùng làm main command duy nhất trong container.
+# Do not use as the sole main command in a container.
 bin/catalina.sh start
 ~~~
 
-Nếu script trả về sớm, PID 1/command có thể kết thúc và container tắt ngay. Một workaround kiểu thêm `tail -f` chỉ làm mất khả năng quản lý lifecycle. Nếu cần một supervisor vì thực sự có nhiều tiến trình, dùng supervisor có chức năng restart, reap và forward signal được kiểm thử, thay vì thêm tail.
+If the script returns early, PID 1/the command finishes and the container shuts down immediately. A workaround like appending `tail -f` only breaks lifecycle management. If a supervisor is genuinely needed for multiple processes, use a tested supervisor capable of restarting, reaping, and forwarding signals rather than appending `tail`.
 
-### 2.3. `catalina.sh stop` và shutdown port
+### 2.3. `catalina.sh stop` and the Shutdown Port
 
-Tomcat standalone từng hỗ trợ điều khiển stop qua cấu hình `<Server port="..." shutdown="...">` và bootstrap control. Nhiều deployment production **tắt shutdown port** bằng `port="-1"` vì không muốn expose một kênh quản trị không cần thiết.
+Standalone Tomcat historically supported stop control via `<Server port="..." shutdown="...">` and bootstrap control. Many production deployments **disable the shutdown port** with `port="-1"` to avoid exposing an unnecessary management channel.
 
-Vì vậy:
+Therefore:
 
-- `catalina.sh stop` không luôn hoạt động trong mọi image/configuration.
-- Nó không phải API mặc định của Docker/Kubernetes để dừng container.
-- Không bật một shutdown port công khai chỉ để stop container; đó là bề mặt tấn công không cần thiết.
-- Nếu image được thiết kế để quản lý bằng SIGTERM/PID 1, hãy sử dụng stop lifecycle của container runtime.
-- Hành vi Tomcat với JVM shutdown hook, connector pause và request drain cần được xác minh theo version và ứng dụng thực tế.
+- `catalina.sh stop` does not always work in every image/configuration.
+- It is not Docker/Kubernetes's default API for stopping containers.
+- Do not enable a public shutdown port just to stop containers; that creates unnecessary attack surface.
+- If the image is designed for SIGTERM/PID 1 management, use the container runtime's stop lifecycle.
+- Tomcat's behavior with JVM shutdown hooks, connector pauses, and request draining must be verified against your actual version and app.
 
-## 3. PID 1 và đường truyền tín hiệu trong Linux container
+## 3. PID 1 and Signal Propagation in Linux Containers
 
-Trong Linux PID namespace của container, process ID 1 có những trách nhiệm và semantics đặc biệt. Container runtime thông thường gửi tín hiệu dừng cho **main process/PID 1** mà nó quản lý. Nếu PID 1 là một shell script và JVM là process con, JVM không mặc nhiên nhận được SIGTERM theo cách bạn mong muốn.
+In a container's Linux PID namespace, process ID 1 has special responsibilities and semantics. The container runtime normally sends the stop signal to the **main process/PID 1** it manages. If PID 1 is a shell script and the JVM is a child process, the JVM does not automatically receive SIGTERM as expected.
 
-### 3.1. Exec form và shell form
+### 3.1. Exec Form and Shell Form
 
-Docker hỗ trợ hai hình thức của `ENTRYPOINT`/`CMD`:
+Docker supports two forms of `ENTRYPOINT`/`CMD`:
 
 ~~~dockerfile
-# Exec form: gọi chương trình trực tiếp, không tự thêm shell.
+# Exec form: invokes the program directly without wrapping in a shell.
 ENTRYPOINT ["java", "-jar", "/app/orders-service.jar"]
 ~~~
 
 ~~~dockerfile
-# Shell form: thông qua shell do image/runtime cấu hình.
+# Shell form: invokes via the shell configured by the image/runtime.
 ENTRYPOINT java -jar /app/orders-service.jar
 ~~~
 
-**Exec form là lựa chọn an toàn và dễ dự đoán hơn cho một chương trình Java.** Shell form thường tương đương thực thi qua `/bin/sh -c`; shell có thể không forward signal hoặc không đợi child đúng cách. Một số shell tối ưu bằng cách `exec` lệnh cuối, nhưng không được dựa vào hành vi đó như một bảo đảm portability.
+**Exec form is the safer and more predictable choice for a Java program.** Shell form usually runs via `/bin/sh -c`; the shell may not forward signals or wait for children properly. Some shells optimize by `exec`-ing the final command, but do not rely on that behavior as a portability guarantee.
 
-Khi dùng shell form có logic phức tạp, cách tốt hơn là script có `exec` tường minh để thay shell bằng Java/Tomcat process.
+When using shell logic for complex startup tasks, explicitly end the script with `exec` to replace the shell with the Java/Tomcat process.
 
-### 3.2. `exec` khác với gọi chương trình con
+### 3.2. `exec` vs. Spawning a Subprocess
 
-Script sai:
+Incorrect script:
 
 ~~~sh
 #!/bin/sh
@@ -142,35 +142,35 @@ set -eu
 
 echo "Starting orders..."
 java -jar /app/orders-service.jar
-# Shell vẫn là process cha, tín hiệu tới shell không tự được chuyển đúng.
+# The shell stays as parent; signals to the shell are not forwarded reliably.
 ~~~
 
-Script đúng khi không cần giữ supervisor:
+Correct script when no supervisor is needed:
 
 ~~~sh
 #!/bin/sh
 set -eu
 
 echo "Starting orders..."
-# Thao tác cấu hình nhanh, có giới hạn và không chạy ngầm.
+# Fast, bounded prep steps that do not run in the background.
 exec java -jar /app/orders-service.jar
 ~~~
 
-`exec` thay thế shell process bằng chương trình Java, **không sinh thêm một Java child phía dưới shell**. Với script wrapper được gọi làm PID 1, Java trở thành PID 1; điều này giúp Docker stop signal tới đúng JVM.
+`exec` replaces the shell process with the Java program, **without spawning a Java child underneath the shell**. With a wrapper script invoked as PID 1, Java becomes PID 1; this ensures Docker stop signals reach the JVM directly.
 
-### 3.3. Wrapper chuyển tiếp mọi tham số
+### 3.3. Wrapper Forwarding All Arguments
 
-Nếu image muốn giữ tính linh hoạt của `ENTRYPOINT`/`CMD`, dùng:
+If an image needs to keep `ENTRYPOINT`/`CMD` flexibility, use:
 
 ~~~sh
 #!/bin/sh
 set -eu
 
-# Ví dụ bước prepare cần thiết, không được start Tomcat nền ở đây.
+# Example required prep steps; do not background-start Tomcat here.
 exec "$@"
 ~~~
 
-Dockerfile tương ứng:
+Corresponding Dockerfile:
 
 ~~~dockerfile
 COPY docker/entrypoint.sh /opt/entrypoint.sh
@@ -180,30 +180,30 @@ ENTRYPOINT ["/opt/entrypoint.sh"]
 CMD ["catalina.sh", "run"]
 ~~~
 
-Ở đây `"$@"` giữ nguyên từng argument mà không nối tất cả thành một chuỗi lệnh dễ sai quotation. Đối với `exec "$@"`, process chính của script được thay bằng lệnh trong `CMD`. Điều này **chỉ đúng khi script thực sự kết thúc bằng exec** và không thêm một shell mới/daemon ở phía sau.
+Here `"$@"` preserves each individual argument without concatenating them into an error-prone string. With `exec "$@"`, the script's main process is replaced by the `CMD` command. This **only works when the script genuinely ends with `exec`** and does not leave another shell or daemon behind.
 
-### 3.4. Vì sao không dùng `nohup`, `&` và `tail`?
+### 3.4. Why Avoid `nohup`, `&`, and `tail`?
 
-Những patterns sau thường gây vấn đề:
+Patterns like these commonly cause trouble:
 
 ~~~sh
-# Không khuyến nghị cho tiến trình chính:
+# Not recommended for main processes:
 nohup java -jar app.jar >/tmp/app.log 2>&1 &
 tail -f /tmp/app.log
 ~~~
 
-Dấu `&` tách JVM khỏi tiến trình đang được container theo dõi. `nohup` chủ yếu liên quan `SIGHUP`, không tự dạy runtime cách graceful stop. `tail` có thể sống khi JVM chết; shutdown deadline và exit code trở nên sai lệch. Nếu cần chạy ứng dụng nền ở môi trường khác, hãy để systemd/service supervisor chịu trách nhiệm, không dùng một file log làm nguồn “liveness” của container.
+`&` detaches the JVM from the process tracked by the container. `nohup` mainly deals with `SIGHUP` and does not teach the runtime how to perform a graceful stop. `tail` can stay alive after the JVM dies; shutdown deadlines and exit codes become misleading. If background operation is needed elsewhere, let systemd/a service supervisor manage it rather than treating a log file as container "liveness".
 
-## 4. Khi nào cần init process như `tini`?
+## 4. When Is an Init Process Like `tini` Needed?
 
-Trong một container có duy nhất JVM, `java -jar`/`catalina.sh run` làm process chính thường đủ cho bài toán signal. Tuy nhiên, chương trình có thể tạo **child processes** (ví dụ gọi một native converter), và PID 1 trên Linux còn phải xử lý trách nhiệm **reap orphaned zombie children**. Một init process tối giản có thể giúp:
+In a container with only the JVM, running `java -jar`/`catalina.sh run` as the main process is usually sufficient for signals. However, a program may spawn **child processes** (e.g., invoking a native converter), and PID 1 on Linux is responsible for **reaping orphaned zombie children**. A minimal init process helps by:
 
-- Forward SIGTERM/SIGINT tới child process hoặc process group theo chế độ cấu hình.
-- Reap zombie processes để không tích lũy process entries.
-- Trả exit code của ứng dụng cho container runtime theo hành vi supervisor.
-- Không đòi chạy systemd đầy đủ trong container ứng dụng.
+- Forwarding SIGTERM/SIGINT to child processes or the process group per configured mode.
+- Reaping zombie processes so process table entries do not accumulate.
+- Returning the application's exit code to the container runtime per supervisor behavior.
+- Avoiding running a full systemd inside an application container.
 
-Docker có tùy chọn:
+Docker provides an option:
 
 ~~~bash
 docker run --init \
@@ -212,170 +212,170 @@ docker run --init \
   registry.example.test/orders-service:tested
 ~~~
 
-`registry.example.test` và tag `tested` là **giá trị minh họa**, không phải image công khai có thật. Khi dùng `--init`, **PID 1 có thể là init** và Java là child. Điều đó không sai, miễn init được thiết kế và kiểm chứng để forward signal/exit đúng.
+`registry.example.test` and tag `tested` are **illustrative placeholders**, not a real public image. With `--init`, **PID 1 may be init** and Java is its child. That is valid as long as init is designed and verified to forward signals and exit codes properly.
 
-**Không phải mọi process manager đều được phép thêm tự động vào Kubernetes.** Nếu dùng `tini` trong image/entrypoint, phải package đúng binary, cấu hình phiên bản được review và kiểm tra nó thật sự forward signal khi Pod bị terminate. Không nên tạo thêm supervisor chỉ vì sợ “Java là PID 1”: lựa chọn dựa trên process tree thực tế và nhu cầu reap child processes.
+**Not every process manager is allowed to be injected automatically in Kubernetes.** If packaging `tini` into an image/entrypoint, include a reviewed binary version and verify it actually forwards signals on Pod termination. Do not add a supervisor merely out of fear of "Java as PID 1": decide based on the real process tree and child-reaping requirements.
 
-### 4.1. Các trường hợp init không tự sửa
+### 4.1. Cases Init Cannot Fix by Itself
 
-- Custom Java thread không đáp ứng `interrupt` hay I/O bị block vô hạn.
-- Spring/Tomcat chưa có graceful shutdown logic.
-- Background queue consumer còn nhận message khi process sắp exit.
-- External side effects chưa idempotent.
-- Proxy gửi request mới vào instance đang drain.
-- Container bị SIGKILL/OOMKill trước khi task hoàn tất.
+- Custom Java threads ignoring `interrupt` or blocked indefinitely on I/O.
+- Spring/Tomcat lacking graceful shutdown logic.
+- Background queue consumers still accepting messages as the process exits.
+- Non-idempotent external side effects.
+- Proxies sending new requests to an instance already draining.
+- Container hit by SIGKILL/OOMKill before tasks complete.
 
-Init giúp **signal và child process management**, không thay application lifecycle.
+Init helps with **signal and child process management**, not application lifecycle logic.
 
-## 5. Chuỗi `docker stop`: SIGTERM, grace period, SIGKILL
+## 5. The `docker stop` Sequence: SIGTERM, Grace Period, SIGKILL
 
-Với Linux containers và image không tùy chỉnh stop signal, khi chạy `docker stop`, Docker thường gửi **SIGTERM** đến main process, đợi trong một khoảng thời gian rồi dùng **SIGKILL** nếu container không dừng. Image có thể khai báo `STOPSIGNAL` và CLI/Compose có thể điều chỉnh thời gian chờ. Vì vậy, cần kiểm tra **stop signal hiệu lực** thay vì cho rằng mọi image dùng đúng mặc định.
+For Linux containers without custom stop signals, running `docker stop` causes Docker to send **SIGTERM** to the main process, wait for a grace period, and then issue **SIGKILL** if the container has not stopped. An image may declare `STOPSIGNAL` and CLI/Compose may adjust the wait time. Always verify the **effective stop signal** rather than assuming every image uses defaults.
 
 ~~~mermaid
 sequenceDiagram
     participant O as Docker runtime
-    participant P as PID 1 (Java hoặc init)
+    participant P as PID 1 (Java or init)
     participant J as JVM / Tomcat
     participant A as Web application
-    O->>P: Stop signal (thường SIGTERM)
-    alt PID 1 là Java
-        P->>J: JVM bắt đầu shutdown
-    else PID 1 là init
-        P->>J: Init forward signal
+    O->>P: Stop signal (typically SIGTERM)
+    alt PID 1 is Java
+        P->>J: JVM starts shutdown
+    else PID 1 is init
+        P->>J: Init forwards signal
     end
     J->>A: Stop lifecycle / cleanup hooks
     A-->>J: Close DB/SDK, stop tasks, release resources
     J-->>O: Process exits within grace period
-    opt Vượt stop deadline
-        O->>P: SIGKILL (không có Java cleanup)
+    opt Stop deadline exceeded
+        O->>P: SIGKILL (no Java cleanup)
     end
 ~~~
 
-### 5.1. SIGTERM không phải SIGKILL
+### 5.1. SIGTERM Is Not SIGKILL
 
-- **SIGTERM (15)**: yêu cầu process chấm dứt; trên JVM thông thường kích hoạt đường Java shutdown. Đây là cơ hội để Tomcat dừng các dịch vụ và app cleanup.
-- **SIGINT (2)**: thường đến khi người dùng bấm Ctrl+C ở terminal, có thể kích hoạt đường shutdown phù hợp; không lấy hành vi Ctrl+C làm bằng chứng Docker stop giống hệt.
-- **SIGKILL (9)**: kernel chấm dứt process, không thể catch; Java shutdown hooks và `finally` của threads bị kill **không có cơ hội chạy**.
-- **OOMKill**: khi container/cgroup thiếu memory, process có thể bị kill đột ngột, không có graceful cleanup.
-- **Tín hiệu tùy biến**: Dockerfile `STOPSIGNAL` hoặc runtime stop signal có thể khác; chỉ dùng khi đã có contract ứng dụng rõ.
+- **SIGTERM (15):** asks the process to terminate; on standard JVMs it triggers Java shutdown. This is the window for Tomcat to stop services and the app to clean up.
+- **SIGINT (2):** typically sent on Ctrl+C in a terminal, which can also trigger shutdown; do not treat Ctrl+C behavior as proof that Docker stop behaves identically.
+- **SIGKILL (9):** kernel terminates the process uncatchably; Java shutdown hooks and `finally` blocks in killed threads **have no chance to run**.
+- **OOMKill:** when a container/cgroup runs out of memory, the process can be killed abruptly without graceful cleanup.
+- **Custom signals:** Dockerfile `STOPSIGNAL` or runtime stop signals may differ; use only with an explicit application contract.
 
-Không suy “container exit code 143 thì chắc chắn cleanup thành công”. Exit code thường thể hiện nguyên nhân process thoát theo quy ước shell/runtime (ví dụ 128 + signal), nhưng cách JVM xử lý signal và giá trị process trả về có thể khác; phải đối chiếu **logs, events, OOM flag và trạng thái ứng dụng**.
+Do not infer "container exit code 143 guarantees cleanup succeeded." Exit codes typically reflect why a process exited per shell/runtime convention (e.g., 128 + signal), yet how the JVM handles signals and what code it returns can vary; cross-check **logs, events, OOM flags, and application state**.
 
-### 5.2. Chạy lệnh stop với deadline có chủ đích
+### 5.2. Running Stop with an Intentional Deadline
 
 ~~~bash
-# Chỉ dùng với container staging/test đã tạo cho bài thực hành.
+# Use only on staging/test containers created for practice.
 docker stop --time 45 orders-demo
 docker inspect --format '{{.State.ExitCode}}' orders-demo
 docker logs --tail 100 orders-demo
 ~~~
 
-Tùy Docker version, `--time`/`-t` cấu hình số giây đợi trước khi kill. Không dùng `docker kill -s KILL` như “cách shutdown chuẩn”; nó bỏ qua cleanup và thường chỉ phù hợp fault-injection có kiểm soát hoặc trường hợp incident đặc biệt.
+Depending on Docker version, `--time`/`-t` configures seconds to wait before killing. Never use `docker kill -s KILL` as a "standard shutdown"; it skips cleanup and is only suited for controlled fault injection or special incident runbooks.
 
-### 5.3. Stop signal không làm ứng dụng tự động draining hoàn hảo
+### 5.3. Stop Signals Do Not Automatically Drain Traffic Cleanly
 
-Trong Docker đơn lẻ, runtime gửi SIGTERM cho container nhưng **không tự hiểu logic HTTP routing của load balancer phía ngoài**. Nếu có Nginx/LB, cần cơ chế rút instance khỏi traffic trước hoặc trong khi stop. Nếu proxy vẫn tiếp tục kết nối tới instance đang đóng, người dùng có thể thấy `502`/`503`/reset dù JVM nhận SIGTERM đúng.
+In standalone Docker, the runtime sends SIGTERM to the container **without understanding external load balancer HTTP routing logic**. With Nginx/an LB, remove the instance from traffic before or during stop. If the proxy keeps forwarding connections to a closing instance, users may see `502`/`503`/resets even though the JVM received SIGTERM properly.
 
-## 6. Java shutdown hook và lifecycle của Tomcat
+## 6. Java Shutdown Hooks and Tomcat Lifecycle
 
-Một Java process có thể đăng ký `Runtime.addShutdownHook(...)`. Khi JVM shutdown theo những trường hợp được hỗ trợ, các hooks có thể được chạy để đóng tài nguyên. Tomcat standalone có cơ chế lifecycle/shutdown của container; Spring Boot cũng đăng ký các bước đóng ApplicationContext và embedded server theo cơ chế của framework.
+A Java process can register `Runtime.addShutdownHook(...)`. When the JVM shuts down under supported conditions, hooks execute to close resources. Standalone Tomcat has container lifecycle/shutdown mechanisms; Spring Boot likewise registers shutdown steps for its ApplicationContext and embedded server.
 
-Không được hiểu đơn giản rằng: **“JVM đã nhận SIGTERM → mọi HTTP request tự hoàn tất thành công.”** JVM chỉ bắt đầu shutdown. Trình tự stop Connector, Context, background threads và mức hỗ trợ graceful requests phụ thuộc Tomcat/Boot version, workload và cấu hình.
+Do not oversimplify as: **"JVM received SIGTERM → all HTTP requests finish successfully."** The JVM only initiates shutdown. Stopping Connectors, Contexts, background threads, and supporting graceful requests depend on Tomcat/Boot versions, workloads, and configuration.
 
-### 6.1. Với Tomcat standalone trong container
+### 6.1. Standalone Tomcat in Containers
 
-Khi Java nhận signal, Tomcat có thể thực hiện các bước như:
+When Java receives the signal, Tomcat may execute steps such as:
 
-1. Bắt đầu quá trình shutdown qua JVM/container lifecycle.
-2. Dừng/đóng Connector theo cơ chế Tomcat được cấu hình.
-3. Dừng Context: Servlet/Filter/listener lifecycle tương ứng được gọi khi được hỗ trợ.
-4. Đóng JNDI resources, threads và background components **do Tomcat sở hữu**.
-5. Kết thúc JVM khi các hoạt động còn lại không ngăn process exit.
+1. Starting shutdown via the JVM/container lifecycle.
+2. Stopping/closing Connectors per configured Tomcat mechanism.
+3. Stopping Contexts: Servlet/Filter/listener lifecycle callbacks run where supported.
+4. Closing JNDI resources, threads, and background components **owned by Tomcat**.
+5. Exiting the JVM once remaining non-daemon activity stops blocking exit.
 
-**Không giả định thứ tự tuyệt đối của mọi callback.** Ví dụ một `ServletContextListener` cần dùng SDK để flush dữ liệu, nên phải xem resource nào đang được close trước; nếu app tự tạo SDK/Executor riêng, nó cũng phải quản lý shutdown của chính mình. Tomcat không biết tất cả resource library tạo ra.
+**Do not assume an absolute ordering of all callbacks.** For example, if a `ServletContextListener` needs an SDK to flush data, ensure resources are not closed prematurely; if the app creates its own SDKs/Executors, it must manage their shutdown itself. Tomcat does not know about every resource created by libraries.
 
-### 6.2. Với Spring Boot embedded Tomcat
+### 6.2. Spring Boot Embedded Tomcat
 
-Spring Boot có hỗ trợ graceful shutdown theo dòng framework/embedded server. Một ví dụ cấu hình Boot 3:
+Spring Boot supports graceful shutdown across compatible framework/embedded server versions. An example Boot 3 configuration:
 
 ~~~properties
 server.shutdown=graceful
 spring.lifecycle.timeout-per-shutdown-phase=30s
 ~~~
 
-Mục tiêu là cho phép request đang được xử lý kết thúc trong thời hạn của shutdown phase thay vì đóng ngay mọi thứ, theo khả năng của embedded Tomcat và framework.
+The goal is to let active requests finish within the shutdown phase timeout instead of abruptly closing everything, within the capabilities of embedded Tomcat and the framework.
 
-Nhưng vẫn cần kiểm chứng:
+Still verify:
 
-- Readiness và load balancer không gửi nhiều request mới vào instance đã bắt đầu shutdown.
-- HTTP workers và asynchronous request handling có kết thúc trong timeout hay không.
-- SDK HTTP/JDBC, message consumers, schedulers được dừng đúng lifecycle.
-- WebSocket/SSE và long polling có thể cần chính sách đóng và reconnect riêng.
-- Tổng thời gian shutdown **không vượt** Docker/Kubernetes grace period.
+- Readiness and the load balancer stop routing new requests to the shutting-down instance.
+- HTTP workers and asynchronous request handling complete within the timeout.
+- HTTP/JDBC SDKs, message consumers, and schedulers stop cleanly in lifecycle hooks.
+- WebSocket/SSE and long polling have explicit close and reconnect policies.
+- Total shutdown duration **does not exceed** the Docker/Kubernetes grace period.
 
-`spring.lifecycle.timeout-per-shutdown-phase` không phải một quyền “gia hạn” được Kubernetes tự chấp nhận. Nếu Pod bị SIGKILL sau 30 giây trong khi Boot vẫn chờ tối đa 60 giây, application cleanup sẽ bị cắt ở mốc Pod deadline.
+`spring.lifecycle.timeout-per-shutdown-phase` does not grant an automatic "extension" respected by Kubernetes. If the Pod receives SIGKILL at 30 seconds while Boot waits up to 60 seconds, application cleanup gets cut off at the Pod deadline.
 
-### 6.3. Không đăng ký shutdown hook trùng lặp thiếu kiểm soát
+### 6.3. Avoid Uncontrolled Duplicate Shutdown Hooks
 
-Khi ứng dụng đã có Spring Boot lifecycle, không nên tự đăng ký thêm JVM hook gọi `Tomcat.stop()` một lần nữa trên server do Spring sở hữu: dễ gây double shutdown, race hoặc nhầm thứ tự. Đối với raw embedded Tomcat thuần, hook có thể cần được chính ứng dụng đăng ký đúng một lần; với Boot, ưu tiên `@PreDestroy`, `DisposableBean` hoặc Spring lifecycle APIs cho resource của ứng dụng.
+When an app already has a Spring Boot lifecycle, do not register an extra JVM hook calling `Tomcat.stop()` on a server owned by Spring: it risks double shutdown, races, or ordering bugs. With raw bare embedded Tomcat, a hook may need to be registered once by the app; with Boot, prefer `@PreDestroy`, `DisposableBean`, or Spring lifecycle APIs for app resources.
 
-JVM shutdown hook **không dùng để thay `ServletContextListener.contextDestroyed()` trong bài toán hot redeploy WAR**: hot redeploy có thể chỉ dừng một Context khi JVM vẫn chạy, còn JVM shutdown hook chạy ở process shutdown.
+A JVM shutdown hook **cannot replace `ServletContextListener.contextDestroyed()` for hot WAR redeploys**: hot redeployment can stop a single Context while the JVM keeps running, whereas JVM shutdown hooks run on process shutdown.
 
-## 7. Dockerfile cho Tomcat standalone chạy foreground
+## 7. Dockerfile for Foreground Standalone Tomcat
 
-Ví dụ Dockerfile minh họa đưa một WAR vào image Tomcat và khởi động bằng `catalina.sh run`:
+An illustrative Dockerfile placing a WAR into a Tomcat image and starting via `catalina.sh run`:
 
 ~~~dockerfile
-# Chọn bản patch/digest Tomcat/JDK được phê duyệt trước release.
+# Select an approved Tomcat/JDK patch/digest before release.
 FROM tomcat:10.1-jdk17-temurin
 
-# Giả định đã build target/orders.war bằng pipeline riêng.
+# Assumes target/orders.war was built by a separate pipeline.
 COPY target/orders.war /usr/local/tomcat/webapps/orders.war
 
 EXPOSE 8080
 STOPSIGNAL SIGTERM
 
-# Command chính của container; không dùng startup.sh hoặc tail -f.
+# Main container command; do not use startup.sh or tail -f.
 CMD ["catalina.sh", "run"]
 ~~~
 
-**Đây là ví dụ Dockerfile chưa được build/test tại thời điểm viết.** Image tag có thể đổi theo thời gian; trong CI/production hãy pin image digest đã kiểm tra an ninh và license, chạy dependency/CVE scan và thực hiện smoke test trên image đã tạo.
+**This is an illustrative Dockerfile not built/tested at writing time.** Image tags can shift over time; in CI/production, pin a security- and license-verified image digest, run dependency/CVE scans, and smoke-test the built image.
 
-Cấu trúc WAR được đặt dưới `/usr/local/tomcat/webapps/orders.war` theo layout của image ví dụ, nên thường truy cập dưới Context path `/orders` nếu deploy đúng. Các image official/enterprise có thể thay CATALINA_BASE, auto-deploy policy và danh mục apps, vì vậy phải **kiểm tra image/runtime cụ thể**.
+The WAR is placed at `/usr/local/tomcat/webapps/orders.war` per the example image layout, so it usually serves under Context path `/orders` when deployed cleanly. Official/enterprise images may alter `CATALINA_BASE`, auto-deploy policies, and app directories, so **inspect your specific image/runtime**.
 
-### 7.1. Nên chạy non-root và thiết kế writable paths
+### 7.1. Run Non-Root and Design Writable Paths
 
-Một image gốc có thể khởi động bằng root hoặc user mặc định của nhà cung cấp. Với production, nên chạy với UID không có quyền root, nhưng không chỉ thêm `USER 10001` rồi kỳ vọng mọi thứ hoạt động:
+A base image may start as root or a vendor default user. For production, run under a non-root UID—but do not simply add `USER 10001` and assume everything works:
 
-- Tomcat cần đọc cấu hình, WAR, JARs, keystore/truststore.
-- Tomcat/ứng dụng có thể cần ghi logs, `work/`, `temp/` và upload staging.
-- Read-only root filesystem cần mount writable paths/volumes đúng quyền.
-- Port nhỏ hơn 1024 và Linux capabilities có yêu cầu khác; một listener 8080 thường thuận tiện hơn.
-- File quyền sở hữu và `fsGroup`/securityContext phải nhất quán giữa image và runtime.
-- Tránh mount host socket/docker daemon hoặc secrets không cần thiết vào container.
+- Tomcat needs read access to configs, WARs, JARs, and keystores/truststores.
+- Tomcat/the app may need write access to logs, `work/`, `temp/`, and upload staging.
+- Read-only root filesystems need writable paths/volumes mounted with proper permissions.
+- Ports below 1024 and Linux capabilities have distinct rules; an 8080 listener is usually more convenient.
+- File ownership and `fsGroup`/`securityContext` must align between image and runtime.
+- Avoid mounting host sockets/Docker daemon or unnecessary secrets into the container.
 
-**Không chạy bằng root chỉ để sửa một lỗi permission trên temporary directory.** Xác định path nào cần ghi, cấp quyền tối thiểu, rồi kiểm thử dưới UID thực tế.
+**Never run as root just to fix a permission error on a temporary directory.** Identify which paths need writes, grant minimal permissions, and test under the actual UID.
 
-### 7.2. Log: foreground khác redirect ra file
+### 7.2. Logs: Foreground vs. Redirecting to Files
 
-`catalina.sh run` khiến output của JVM dễ hiển thị qua stdout/stderr, nhưng **Tomcat JULI và AccessLogValve vẫn có thể ghi file riêng theo cấu hình**. `docker logs` không tự thu thập mọi file trong `logs/` hoặc file do AccessLogValve tạo.
+`catalina.sh run` makes JVM output easily visible on stdout/stderr, yet **Tomcat JULI and AccessLogValve may still write separate files per config**. `docker logs` does not automatically collect files inside `logs/` or files created by AccessLogValve.
 
-Một chiến lược có thể gồm:
+A logging strategy may include:
 
-- Console/structured application logs ra stdout/stderr.
-- Tomcat internal logs cần được route/collect theo logging configuration.
-- HTTP access logs ở ingress hoặc Tomcat, với retention và request ID.
-- Không ghi trùng logs vào cả stdout và nhiều files nếu không có nhu cầu.
-- Giới hạn disk/log size, quyền truy cập và dữ liệu nhạy cảm (Authorization, cookies, payload).
+- Console/structured application logs sent to stdout/stderr.
+- Tomcat internal logs routed/collected per logging configuration.
+- HTTP access logs at the ingress or Tomcat, with retention and request IDs.
+- Avoiding duplicate writes to both stdout and multiple files unnecessarily.
+- Bounding disk/log sizes, access rights, and sensitive fields (Authorization, cookies, payloads).
 
-Không làm container sống bằng `tail -f catalina.out` chỉ để “hiện được log”. Cấu hình log pipeline đúng thay vì bẻ sai process lifecycle.
+Never keep a container alive with `tail -f catalina.out` just to "show logs". Fix the logging pipeline instead of breaking process lifecycles.
 
-## 8. Dockerfile cho executable JAR với Tomcat nhúng
+## 8. Dockerfile for Executable JAR with Embedded Tomcat
 
-Với Spring Boot hoặc raw embedded Tomcat, tiến trình chính có thể là `java -jar`. Ví dụ:
+With Spring Boot or raw embedded Tomcat, the main process can be `java -jar`. Example:
 
 ~~~dockerfile
-# Trong CI cần chọn bản JDK/JRE base image có digest đã kiểm tra.
+# In CI, pick a JDK/JRE base image with a verified digest.
 FROM eclipse-temurin:17-jre
 
 WORKDIR /app
@@ -388,35 +388,35 @@ STOPSIGNAL SIGTERM
 ENTRYPOINT ["java", "-jar", "/app/orders-service.jar"]
 ~~~
 
-Ví dụ giả định JAR có manifest/launcher và đã package dependencies cần thiết. Không có Tomcat standalone trong image; Tomcat được tạo khi Spring Boot/application main khởi động.
+The example assumes a runnable JAR with manifest/launcher and packaged dependencies. There is no standalone Tomcat in the image; Tomcat starts inside Spring Boot/application `main`.
 
-Điều kiện triển khai:
+Deployment prerequisites:
 
-1. JAR phải thật sự chạy được ở clean runtime, không phụ thuộc Maven cache.
-2. Application logs nên được định tuyến rõ tới stdout/stderr hoặc collector đã cấu hình.
-3. Resource directories cần writable nếu app sử dụng temp/uploads/access logs.
-4. Spring Boot graceful shutdown phải được cấu hình và kiểm thử; `ENTRYPOINT` chỉ giải quyết **đường truyền signal**, không tự bảo đảm request drain.
-5. Các cổng và `server.address` phải phù hợp networking của container.
-6. JVM memory limits phải chừa native memory, metaspace, direct buffers và thread stacks ngoài heap.
-7. Build artifact không được chứa plaintext secrets hoặc private keys.
+1. The JAR runs cleanly in a clean runtime without Maven cache dependencies.
+2. Application logs route clearly to stdout/stderr or configured collectors.
+3. Resource directories are writable if the app uses temp/uploads/access logs.
+4. Spring Boot graceful shutdown is configured and tested; `ENTRYPOINT` solves **signal delivery**, not request draining by itself.
+5. Ports and `server.address` match container networking.
+6. JVM memory limits leave headroom for native memory, metaspace, direct buffers, and thread stacks outside heap.
+7. Build artifacts contain no plaintext secrets or private keys.
 
-### 8.1. Khác biệt với WAR trên standalone Tomcat
+### 8.1. Differences from WAR on Standalone Tomcat
 
-| Câu hỏi | WAR + `catalina.sh run` | Executable JAR + `java -jar` |
+| Question | WAR + `catalina.sh run` | Executable JAR + `java -jar` |
 |---|---|---|
-| Ai tạo Tomcat? | Catalina bootstrap của Tomcat standalone | Main/framework của ứng dụng |
-| Cấu hình server thường nằm đâu? | `CATALINA_BASE/conf`, image/environment | `application.properties`, environment, Java code |
-| Ai quản lý JVM shutdown? | Tomcat bootstrap/JVM/container | Spring Boot/app main/JVM/container |
-| Có thể hot redeploy WAR trong JVM không? | Có thể, tùy deployment policy | Thường thay toàn process/JAR |
-| Mỗi thay đổi Tomcat cần rebuild app? | Không nhất thiết, nếu Tomcat ngoài WAR | Thường có vì Tomcat là dependency |
-| Access log mặc định cùng chỗ? | Theo cấu hình Catalina/JULI/Valves | Theo embedded server/framework logging setup |
-| Foreground có quan trọng không? | Có | Có |
+| Who creates Tomcat? | Catalina bootstrap of standalone Tomcat | Application main/framework |
+| Where do server configs usually live? | `CATALINA_BASE/conf`, image/environment | `application.properties`, environment, Java code |
+| Who manages JVM shutdown? | Tomcat bootstrap/JVM/container | Spring Boot/app main/JVM/container |
+| Can you hot-redeploy WAR inside JVM? | Possible, per deployment policy | Typically replaces entire process/JAR |
+| Does every Tomcat update require app rebuild? | Not necessarily, if Tomcat is external to WAR | Usually yes, as Tomcat is a dependency |
+| Are default access logs in the same place? | Per Catalina/JULI/Valves config | Per embedded server/framework logging setup |
+| Does foreground matter? | Yes | Yes |
 
-**Kết luận nhỏ:** deployment artifact khác nhau nhưng yêu cầu về PID 1, signal và termination deadline không thay đổi.
+**Takeaway:** deployment artifacts differ, yet PID 1, signal delivery, and termination deadline requirements remain unchanged.
 
-## 9. Docker Compose: stop signal và thời gian chờ
+## 9. Docker Compose: Stop Signals and Grace Periods
 
-Docker Compose có thể mô tả stop behavior cho một service, nhưng điều đó không thay thế graceful shutdown trong Tomcat. Ví dụ file minh họa:
+Docker Compose can describe stop behavior for a service, though that does not replace graceful shutdown inside Tomcat. Illustrative example:
 
 ~~~yaml
 services:
@@ -431,40 +431,40 @@ services:
       SERVER_PORT: "8080"
 ~~~
 
-Các giá trị image chỉ là placeholders. Ý nghĩa:
+Image values are placeholders. Meanings:
 
-- `init: true` yêu cầu runtime thêm init process nhỏ theo khả năng Compose/Docker đã được hỗ trợ, giúp forward signal/reap children. Không phải ứng dụng nào cũng cần.
-- `stop_signal: SIGTERM` chọn tín hiệu dừng Linux; image và orchestrator vẫn cần được kiểm tra ở runtime thực tế.
-- `stop_grace_period: 45s` dành một khoảng thời gian trước khi cưỡng bức kết thúc nếu process chưa thoát.
-- Binding `127.0.0.1:8080:8080` chỉ publish lên localhost của host minh họa, giảm việc mở trực tiếp public backend; một ingress cấu hình khác có thể dùng network nội bộ thay vì host port.
-- `SERVER_PORT` chỉ có tác dụng nếu ứng dụng hỗ trợ property binding tương ứng (ví dụ Spring Boot). Với standalone Tomcat WAR, cấu hình Connector thường nằm ở `server.xml`/image config, không tự đọc `SERVER_PORT`.
+- `init: true` asks the runtime to add a small init process where supported by Compose/Docker to forward signals/reap children. Not every app needs it.
+- `stop_signal: SIGTERM` selects the Linux stop signal; image and orchestrator still require runtime testing.
+- `stop_grace_period: 45s` allows a wait interval before forced termination if the process has not exited.
+- Binding `127.0.0.1:8080:8080` publishes only on the illustrative host's loopback, reducing direct public backend exposure; another ingress setup may use internal networks without host ports.
+- `SERVER_PORT` takes effect only if the app supports matching property binding (e.g., Spring Boot). For standalone Tomcat WARs, Connector config normally resides in `server.xml`/image config rather than reading `SERVER_PORT`.
 
-### 9.1. Dừng Compose và quan sát
+### 9.1. Stopping Compose and Observing
 
 ~~~bash
-# Trên môi trường thực hành/staging do bạn quản lý:
+# In a practice/staging environment you manage:
 docker compose up -d
 docker compose ps
 docker compose stop
 docker compose logs --tail=100 orders
 ~~~
 
-Kỳ vọng là tiến trình Java/ Tomcat nhận stop signal, ghi lifecycle events và kết thúc trong deadline. Nếu container buộc kill sau 45 giây, phải tìm nguyên nhân ở request đang xử lý, SDK I/O, thread shutdown hoặc signal forwarding, không chỉ tăng timeout vô hạn.
+The expectation is that the Java/Tomcat process receives the stop signal, logs lifecycle events, and exits within the deadline. If the container gets forcefully killed after 45 seconds, investigate in-flight requests, SDK I/O, thread shutdown, or signal forwarding instead of raising the timeout endlessly.
 
-### 9.2. Restart policy không phải graceful stop policy
+### 9.2. Restart Policy Is Not a Graceful Stop Policy
 
-`restart: on-failure` hoặc `restart: unless-stopped` chỉ ảnh hưởng việc khởi động lại trong những tình huống nhất định. Nó **không đảm bảo** request đang xử lý hoàn tất, không giúp signal đi qua shell wrapper, và có thể khiến một service lỗi khởi động lặp lại liên tục. Nên kiểm tra cả liveness/readiness và restart loop, tránh coi “container luôn Up” là service thực sự khỏe.
+`restart: on-failure` or `restart: unless-stopped` only governs restarting under specific conditions. It **does not guarantee** active requests finish, does not push signals past shell wrappers, and can trap a broken service in an endless startup loop. Monitor liveness/readiness and restart loops rather than equating "container Up" with a healthy service.
 
-## 10. Kubernetes: vòng đời Pod khi bị terminate
+## 10. Kubernetes: Pod Lifecycle During Termination
 
-Khi Pod bị xóa do rollout, scale-down, node drain hoặc một nguyên nhân khác, Kubernetes xử lý termination với **grace period**. Một luồng đơn giản hóa trên Linux:
+When a Pod is deleted during a rollout, scale-down, node drain, or other trigger, Kubernetes executes termination with a **grace period**. A simplified Linux flow:
 
-1. Pod bắt đầu trạng thái terminating, endpoint traffic cần được rút khỏi cân bằng tải.
-2. Nếu container có `preStop` hook, kubelet yêu cầu thực hiện hook trong phạm vi termination grace.
-3. Runtime gửi stop signal tới container process (thường là SIGTERM trên Linux).
-4. Ứng dụng/Java/Tomcat tiến hành graceful shutdown, dừng nhận công việc mới và giải phóng resource.
-5. Nếu vượt deadline, runtime/kernel cưỡng bức chấm dứt process; cleanup không còn được đảm bảo.
-6. Khi container đã dừng, hệ thống xử lý phần còn lại của Pod deletion theo controller/kubelet.
+1. The Pod enters the Terminating state; endpoint traffic must be withdrawn from load balancing.
+2. If the container has a `preStop` hook, kubelet runs the hook within the termination grace window.
+3. The runtime sends the stop signal to the container process (usually SIGTERM on Linux).
+4. The app/Java/Tomcat executes graceful shutdown, stops accepting new work, and releases resources.
+5. If the deadline expires, the runtime/kernel forcefully terminates the process; cleanup is no longer guaranteed.
+6. Once containers have stopped, the system finishes Pod deletion via controllers/kubelet.
 
 ~~~mermaid
 sequenceDiagram
@@ -474,57 +474,57 @@ sequenceDiagram
     participant P as Container PID 1
     participant T as JVM / Tomcat
     A->>K: Pod deletion/rollout
-    A->>E: Endpoint terminating, không chọn cho traffic mới
-    Note over E: Quy tắc routing có propagation delay
-    K->>K: Grace timer bắt đầu
-    opt Có preStop hook
+    A->>E: Endpoint terminating, exclude from new traffic
+    Note over E: Routing rules have propagation delay
+    K->>K: Grace timer starts
+    opt preStop hook present
         K->>P: Execute preStop action
     end
-    K->>P: Stop signal (thường SIGTERM)
-    P->>T: Java nhận signal hoặc init forward
+    K->>P: Stop signal (typically SIGTERM)
+    P->>T: Java receives signal or init forwards
     T->>T: Pause/stop server, cleanup jobs
     T-->>K: Java exits
-    opt Vượt grace period
+    opt Grace period exceeded
         K->>P: SIGKILL
     end
 ~~~
 
-**Điểm cần phân biệt:** `preStop` chạy **trước** stop signal của container theo lifecycle bình thường và **tiêu thụ cùng termination grace period**, không mở thêm một khoảng chờ độc lập. Khi hook chạy chậm, Java có ít thời gian hơn để shutdown. Kubernetes có cơ chế extension ngắn trong một vài tình huống hook vượt grace tùy version/runtime, nhưng không nên thiết kế ứng dụng phụ thuộc vào extension này.
+**Important distinction:** `preStop` runs **before** the container's stop signal under normal lifecycle and **consumes the same termination grace period** rather than adding a separate wait budget. When the hook runs slowly, Java has less time to shut down. Kubernetes has a brief extension in some hook-exceeding scenarios depending on version/runtime, but applications must never rely on that extension.
 
-### 10.1. Endpoint và readiness trong quá trình terminate
+### 10.1. Endpoints and Readiness During Termination
 
-Khi Pod được đánh dấu terminating, Kubernetes biểu diễn trạng thái endpoint phù hợp để hệ thống cân bằng tải tránh chọn endpoint đó cho traffic **mới**; với EndpointSlice, terminating endpoints có readiness tương ứng không dùng cho traffic thông thường. Nhưng:
+When a Pod is marked terminating, Kubernetes updates endpoint conditions so load balancers avoid picking it for **new** traffic; in EndpointSlice, terminating endpoints have readiness flags excluding them from normal traffic. However:
 
-- Việc endpoint thay đổi tới kube-proxy, ingress controller, cloud load balancer hoặc client **không xảy ra đồng thời tức thì**.
-- Một kết nối TCP/HTTP keep-alive đã thiết lập có thể tiếp tục gửi request tùy L7 proxy/server behavior.
-- Không thể coi readiness=false là bằng chứng mọi in-flight request đã hoàn tất.
-- Một ingress ngoài Kubernetes có thể có quy trình health-check/draining riêng.
-- Một ứng dụng có long polling/WebSocket/SSE cần hợp đồng reconnect/closing riêng.
+- Endpoint updates do not reach kube-proxy, ingress controllers, cloud load balancers, or clients instantaneously.
+- Established TCP/HTTP keep-alive connections may continue sending requests depending on L7 proxy/server behavior.
+- Readiness=false cannot be treated as proof that all in-flight requests finished.
+- An external ingress may run its own health-check/draining interval.
+- Applications using long polling/WebSockets/SSE require explicit close/reconnect contracts.
 
-Do đó, khi bắt đầu shutdown, ứng dụng cần **từ chối/giới hạn công việc mới đúng cách** và xử lý những request đang chạy trong deadline; hạ tầng phải chờ propagation/draining hợp lý.
+Hence, once shutdown begins, the application must **reject/bound new work properly** and finish active requests within the deadline; infrastructure must allow reasonable propagation/draining time.
 
-### 10.2. Đặt `terminationGracePeriodSeconds`
+### 10.2. Setting `terminationGracePeriodSeconds`
 
-Ví dụ trong Pod spec:
+Example in Pod spec:
 
 ~~~yaml
 spec:
   terminationGracePeriodSeconds: 60
 ~~~
 
-Con số 60 giây chỉ là giá trị minh họa. Nó phải tính đến:
+60 seconds is illustrative only. It must account for:
 
-- Thời gian load balancer/ngress rút endpoint.
-- Thời gian preStop hook nếu sử dụng.
-- Thời gian để ứng dụng hoàn tất các request có thể cho phép tiếp tục.
-- Thời gian đóng Servlet Context, Executor và các SDK/DB pool.
-- Thời gian ghi logs/flushing, commit/ack message và biên dự phòng.
+- Time for the load balancer/ingress to remove the endpoint.
+- Time for any `preStop` hook used.
+- Time for the app to complete allowable in-flight requests.
+- Time to close the Servlet Context, Executors, and SDK/DB pools.
+- Time to flush logs, commit/ack messages, and reserve a safety margin.
 
-Không coi một request không có deadline có thể kéo dài vô hạn mà vẫn “graceful”. Nếu các luồng nghiệp vụ có thể chạy nhiều phút, nên chuyển sang durable jobs/async workflow và response semantics phù hợp thay vì buộc Pod chờ vô thời hạn.
+Do not assume an unbounded request lasting many minutes can remain "graceful". Multi-minute workflows should become durable async jobs with appropriate response semantics rather than forcing Pods to wait indefinitely.
 
-### 10.3. `preStop` không phải công tắc magical draining
+### 10.3. `preStop` Is Not a Magical Draining Switch
 
-Một pattern thực hành đôi khi là thêm một độ trễ ngắn trong `preStop` để dành thời gian endpoint propagation:
+A common practical pattern adds a brief delay in `preStop` to allow endpoint propagation:
 
 ~~~yaml
 lifecycle:
@@ -533,13 +533,13 @@ lifecycle:
       command: ["/bin/sh", "-c", "sleep 5"]
 ~~~
 
-Đây **không** phải cấu hình khuyến nghị mặc định cho mọi cluster. Nó chỉ có ý nghĩa nếu đã đo/kiểm chứng cần 5 giây trước signal, và image thực sự có `/bin/sh` cùng `sleep`. Nó **làm giảm thời gian còn lại** cho Java shutdown. Với distroless image không có shell, hook trên sẽ thất bại.
+This is **not** a default recommendation for every cluster. It makes sense only if you have measured/verified that 5 seconds is needed before the signal, and the image actually contains `/bin/sh` and `sleep`. It **reduces remaining time** for Java shutdown. On a distroless image without a shell, this hook fails.
 
-Một phương án khác là preStop gọi một endpoint nội bộ để app chuyển trạng thái draining, nhưng endpoint đó phải **được ứng dụng triển khai an toàn và xác thực**, có idempotency, timeout, audit và xử lý race conditions. Đừng tạo một endpoint công khai có thể bị người ngoài gọi để tự làm service unavailable.
+Another option is having `preStop` call an internal endpoint to put the app into draining state, but that endpoint must be **securely implemented and authenticated**, with idempotency, timeouts, auditing, and race protection. Never expose a public endpoint allowing outsiders to take the service down.
 
-### 10.4. Ví dụ Deployment tối giản
+### 10.4. Minimal Deployment Example
 
-YAML dưới đây mô tả cơ chế chính, **không phải manifest sẵn sàng triển khai**:
+The YAML below demonstrates core mechanics and is **not a production-ready manifest**:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -590,60 +590,60 @@ spec:
               memory: 1Gi
 ~~~
 
-**Chỉ hoạt động nếu** WAR/ứng dụng thực sự cung cấp hai endpoint `/orders/health/live` và `/orders/health/ready` với semantics tương ứng. Image placeholder cần thay bằng image/version/digest thật; CPU/memory limits được chọn từ load test, không copy nguyên cho mọi dự án.
+**This works only if** the WAR/app actually provides `/orders/health/live` and `/orders/health/ready` with appropriate semantics. Replace placeholder images with real images/versions/digests; size CPU/memory limits from load tests rather than copying blindly.
 
-- **Startup probe** tránh liveness restart quá sớm trong khi Tomcat khởi động; cửa sổ được tính từ period/failure threshold và những tham số khác.
-- **Liveness** nên kiểm tra tiến trình/Servlet có còn khả năng chạy hay không; không nên phụ thuộc cứng vào database nếu DB lỗi ngắn hạn sẽ gây vòng lặp restart toàn fleet.
-- **Readiness** thể hiện instance có thể phục vụ traffic theo contract hay không, có thể xét phụ thuộc thiết yếu nhưng tránh readiness flapping/hết toàn bộ endpoints khi downstream gặp sự cố.
-- **Resources** và memory limit cần chừa headroom cho native/direct buffers, metaspace, threads và memory ngoài Java heap.
-- Manifest không bao gồm Service/Ingress, RBAC, securityContext, volume mounts, autoscaling, network policies, anti-affinity và secret injection: production phải thiết kế thêm.
+- **Startup probe** prevents premature liveness restarts while Tomcat boots; window derives from period/failure threshold and related settings.
+- **Liveness** checks whether the process/Servlet can still function; avoid hard database checks if brief DB blips would trigger fleet-wide restarts.
+- **Readiness** indicates whether the instance can serve traffic per contract, considering essential dependencies while avoiding flapping/dropping all endpoints when a downstream glitches.
+- **Resources** and memory limits need headroom for native/direct buffers, metaspace, threads, and non-heap memory.
+- This manifest omits Service/Ingress, RBAC, `securityContext`, volume mounts, autoscaling, network policies, anti-affinity, and secret injection—all required for production.
 
-### 10.5. Không nhầm `preStop` với Java shutdown hook
+### 10.5. Do Not Confuse `preStop` with a Java Shutdown Hook
 
-| Mechanism | Nơi chạy | Khi nào | Điều không bảo đảm |
+| Mechanism | Where it runs | When | What it does not guarantee |
 |---|---|---|---|
-| Kubernetes `preStop` | Kubelet/container hook action | Trước stop signal trong termination lifecycle | Không tự bảo đảm Java dừng sạch |
-| `SIGTERM` | OS/container runtime tới process | Khi runtime yêu cầu process dừng | Không tự hoàn tất in-flight HTTP |
-| JVM shutdown hook | Java process | Khi JVM bắt đầu shutdown theo trường hợp hỗ trợ | Không chạy sau SIGKILL/OOMKill |
-| Spring Boot graceful | Spring context/embedded web server | ApplicationContext đóng | Không dừng tất cả custom workers tự động |
-| `ServletContextListener.contextDestroyed` | Servlet container | Khi Context bị stop | Không thể thay việc cleanup ở SDK ngoài app scope |
-| LB draining | Proxy/LB/service discovery | Khi endpoint rời rotation | Không hoàn tất logic nghiệp vụ chưa được idempotent |
+| Kubernetes `preStop` | Kubelet/container hook action | Before stop signal in termination lifecycle | Does not guarantee Java stops cleanly |
+| `SIGTERM` | OS/container runtime to process | When runtime asks process to stop | Does not complete in-flight HTTP alone |
+| JVM shutdown hook | Java process | When JVM starts shutdown under supported paths | Does not run after SIGKILL/OOMKill |
+| Spring Boot graceful | Spring context/embedded web server | On ApplicationContext close | Does not stop all custom workers automatically |
+| `ServletContextListener.contextDestroyed` | Servlet container | When Context stops | Cannot clean up SDKs outside app scope |
+| LB draining | Proxy/LB/service discovery | When endpoint leaves rotation | Does not complete non-idempotent business logic |
 
-Không đặt toàn bộ trách nhiệm shutdown vào một lớp; các lớp phải phối hợp và có thứ tự, deadline rõ.
+Do not offload all shutdown responsibility onto a single layer; layers must coordinate with clear order and deadlines.
 
-## 11. Budget thời gian dừng: tính trước khi deploy
+## 11. Stop Time Budget: Calculate Before Deploying
 
-Một quy trình có thể dùng **termination grace 60 giây** để đảm bảo app có cơ hội đóng. Ví dụ giả định (không phải số đo của production):
+A workflow might allocate a **60-second termination grace period** to give the app a chance to close. Hypothetical example (not production measurements):
 
-| Công đoạn | Khoảng dự kiến trong kịch bản | Ghi chú |
+| Stage | Expected budget in scenario | Notes |
 |---|---:|---|
-| Endpoint propagation/preStop | 5 giây | Phụ thuộc ingress; chỉ dùng khi có bằng chứng |
-| Request đang chạy có deadline | 35 giây | Nên thấp hơn grace period và business deadline |
-| Stop listeners/background jobs, SDK pools | 10 giây | Các bước có thể chồng nhau nhưng không được giả định |
-| Logging/close/margin | 10 giây | Dự phòng cho stop lifecycle |
-| **Tổng budget** | **60 giây** | Tối đa, không bảo đảm mọi trường hợp hoàn thành |
+| Endpoint propagation/preStop | 5 seconds | Ingress-dependent; use only with evidence |
+| In-flight requests with deadline | 35 seconds | Should be below grace period and business deadline |
+| Stop listeners/background jobs, SDK pools | 10 seconds | Steps may overlap, though never assume so |
+| Logging/close/margin | 10 seconds | Buffer for stop lifecycle |
+| **Total budget** | **60 seconds** | Maximum; completion not guaranteed in every case |
 
-Trong thực tế, các bước không nhất thiết nối tiếp tuyến tính; cũng có runtime overhead/side effects. Mục đích của budget là làm rõ **thời gian giới hạn mà app có để hoàn tất** và kiểm tra rằng mọi timeout nội bộ không vượt deadline của orchestrator.
+In practice, steps are not strictly linear and carry runtime overhead/side effects. The budget clarifies **the finite window the app has to finish** and ensures no internal timeout exceeds the orchestrator's deadline.
 
-Nếu `server.shutdown=graceful` chờ 45 giây, preStop 15 giây, và còn các background jobs cần 20 giây, grace 60 giây có thể thiếu. Cần điều chỉnh tổng thiết kế, không chỉ tăng một thuộc tính riêng rồi cho rằng stop đã an toàn.
+If `server.shutdown=graceful` waits 45 seconds, `preStop` takes 15 seconds, and background jobs need 20 seconds, a 60-second grace period will run short. Adjust the overall design rather than raising one property alone and assuming stop is safe.
 
-### 11.1. Long-lived HTTP requests và streaming
+### 11.1. Long-Lived HTTP Requests and Streaming
 
-Các loại kết nối khác nhau có hành vi shutdown khác nhau:
+Different connection types behave differently during shutdown:
 
-- **Request ngắn**: thường có thể hoàn tất nếu không nhận request mới và deadline đủ.
-- **Large file uploads**: có thể đang đọc body từ client rất chậm; nên có size, rate và request timeout.
-- **SSE/long polling**: có thể giữ response mở lâu, cần close/retry protocol và tránh chờ vô hạn.
-- **WebSocket**: là kết nối lâu dài; cần thông báo reconnect/close code và làm mới subscription/state.
-- **HTTP/2 multiplexing**: nhiều streams chung connection; phải kiểm chứng graceful handling của proxy/Tomcat version.
-- **Asynchronous Servlet tasks**: HTTP thread có thể rảnh nhưng task vẫn chạy; phải quản lý AsyncContext deadlines/cancellation và executor shutdown.
-- **Message consumers**: không phải HTTP request nhưng có thể còn xử lý message; cần stop consumption, xử lý ack/retry và ownership.
+- **Short requests:** typically finish if no new requests arrive and deadlines suffice.
+- **Large file uploads:** may read slow client bodies; enforce size, rate, and request timeouts.
+- **SSE/long polling:** hold responses open for long spans; need close/retry protocols without indefinite waits.
+- **WebSockets:** long-lived connections requiring reconnect/close-code notifications and subscription/state refresh.
+- **HTTP/2 multiplexing:** multiple streams share a connection; verify graceful handling in your proxy/Tomcat versions.
+- **Asynchronous Servlet tasks:** HTTP worker thread may be idle while the task runs; manage `AsyncContext` deadlines/cancellation and executor shutdown.
+- **Message consumers:** not HTTP requests, yet may process messages; stop consumption and handle ack/retry and ownership.
 
-“Đã dừng nhận kết nối mới” không đồng nghĩa “không còn công việc đang xử lý”, nhất là trong ứng dụng dùng nhiều asynchronous executors.
+"Stopped accepting new connections" does not mean "no work remains in progress", especially in apps with asynchronous executors.
 
-## 12. App cleanup khi Tomcat dừng Context
+## 12. App Cleanup When Tomcat Stops a Context
 
-Tomcat gọi các lifecycle hooks khi Context stop; ứng dụng tự tạo tài nguyên phải dọn đúng. Ví dụ một webapp có scheduled refresh task do WAR tạo.
+Tomcat invokes lifecycle hooks when a Context stops; the application must clean up resources it created. Example of a webapp with a WAR-owned scheduled refresh task:
 
 ~~~java
 import jakarta.servlet.ServletContextEvent;
@@ -668,14 +668,14 @@ public final class RefreshLifecycleListener
         task = scheduler.scheduleWithFixedDelay(
             () -> {
                 if (stopping.get()) return;
-                // Chỉ minh họa: công việc thực tế cần I/O timeout.
+                // Illustrative only: real tasks need I/O timeouts.
                 refreshCacheSafely();
             },
             5, 60, TimeUnit.SECONDS);
     }
 
     private void refreshCacheSafely() {
-        // Business logic có deadline và chính sách retry riêng.
+        // Business logic with its own deadline and retry policy.
     }
 
     @Override
@@ -701,58 +701,58 @@ public final class RefreshLifecycleListener
 }
 ~~~
 
-Ví dụ dùng `jakarta.servlet.*` (Tomcat 10+); Tomcat 9 dùng `javax.servlet.*`. Code chỉ minh họa vòng đời; mỗi scheduled task vẫn phải được thiết kế để **hợp tác với interruption**, có timeout I/O và xử lý không nhất quán dữ liệu nếu bị hủy. `shutdownNow()` không cưỡng bức dừng thread đang block trong thư viện native/driver.
+This uses `jakarta.servlet.*` (Tomcat 10+); Tomcat 9 uses `javax.servlet.*`. The code illustrates lifecycle only; each scheduled task must still **cooperate with interruption**, enforce I/O timeouts, and avoid data inconsistency if cancelled. `shutdownNow()` cannot forcibly unblock threads stuck inside native libraries/drivers.
 
-### 12.1. Tài nguyên nên được đóng theo owner
+### 12.1. Resources Must Be Closed by Their Owner
 
-| Tài nguyên | Ai sở hữu? | Khi Tomcat/Context stop |
+| Resource | Owner | When Tomcat/Context stops |
 |---|---|---|
-| Scheduler/Executor do WAR tạo | Webapp | Ngừng nhận task, cancel, shutdown và await |
-| `ThreadLocal`/MDC theo request | Code/Filter đặt giá trị | `remove()` trong `finally` trên đúng thread |
-| JNDI DataSource do Tomcat tạo | Tomcat Context/factory | Container stop resource; app vẫn trả logical connections |
-| HikariCP/DataSource do app tạo | Spring/app | Close trong app lifecycle hooks |
-| HTTP client/SDK gRPC/Netty | Component ứng dụng tạo | Close/stop theo API library |
-| Queue consumer | Message processing subsystem | Stop receive, xử lý ack/rollback, close |
-| JMX/metrics/logging app-owned | Component đăng ký | Flush/unregister/stop có deadline |
-| Tomcat Connector/Executor dùng chung | Tomcat server | Không tự stop bừa từ một WAR |
+| WAR-created Scheduler/Executor | Webapp | Stop new tasks, cancel, shutdown, and await |
+| Per-request `ThreadLocal`/MDC | Code/Filter setting values | `remove()` in `finally` on the exact thread |
+| Tomcat-created JNDI DataSource | Tomcat Context/factory | Container stops resource; app still closes logical connections |
+| App-created HikariCP/DataSource | Spring/app | Close in app lifecycle hooks |
+| HTTP client/gRPC/Netty SDK | Creating app component | Close/stop per library API |
+| Queue consumer | Message processing subsystem | Stop receiving, handle ack/rollback, close |
+| App-owned JMX/metrics/logging | Registering component | Flush/unregister/stop with deadline |
+| Shared Tomcat Connector/Executor | Tomcat server | Never stop arbitrarily from a single WAR |
 
-Không đóng shared Tomcat Executor từ một Servlet listener của một WAR chỉ vì Context đó được undeploy. Ngược lại, không chờ Tomcat tự biết phải cleanup một scheduler được app tự tạo.
+Do not shut down a shared Tomcat Executor from one WAR's Servlet listener just because that Context is undeployed. Conversely, do not expect Tomcat to magically clean up an app-created scheduler.
 
-### 12.2. Không giữ request/transaction trong shutdown hook
+### 12.2. Do Not Run Long Requests/Transactions in Shutdown Hooks
 
-`ServletContextListener.contextDestroyed()` hoặc Spring `@PreDestroy` không phải nơi để bắt đầu một batch job mất vài phút. Lúc này hạ tầng đang rút traffic và termination clock đang chạy. Hoạt động cleanup nên ngắn, idempotent, có deadline và có khả năng fail-safe.
+`ServletContextListener.contextDestroyed()` or Spring `@PreDestroy` is not the place to launch a multi-minute batch job. Infrastructure is already draining traffic and the termination clock is ticking. Cleanup must be brief, idempotent, time-bounded, and fail-safe.
 
-Với một transaction gửi thanh toán chưa rõ kết quả, không thể chỉ interrupt rồi cho rằng đã rollback. Phải dùng idempotency key, business recovery/job state và một nguồn sự thật durable để không tạo thao tác trùng sau restart.
+For an in-flight payment transaction whose outcome is unknown, interrupting alone does not roll it back. Use idempotency keys, business recovery/job states, and a durable source of truth to prevent duplicate operations after restart.
 
-### 12.3. Shutdown hook không cứu được SIGKILL
+### 12.3. Shutdown Hooks Cannot Survive SIGKILL
 
-Tất cả cơ chế Java cleanup đều có giới hạn: process kill bất ngờ, node power loss hoặc kernel OOM có thể làm hook không chạy. Vì vậy thiết kế production cần:
+All Java cleanup mechanisms have limits: sudden process kills, node power loss, or kernel OOMs prevent hooks from running. Therefore, production design requires:
 
-- Không dựa vào local memory để lưu giao dịch có giá trị lâu dài.
-- Có recovery sau crash, retry với idempotency.
-- Có TTL/lease cho resource do process giữ.
-- Có cleanup sau crash cho temp files hoặc orphaned jobs.
-- Có cách xác minh business outcome của request mà client không nhận response.
+- Not relying on local memory to hold high-value durable transactions.
+- Crash recovery and retries backed by idempotency.
+- TTLs/leases on process-held resources.
+- Post-crash cleanup for temp files or orphaned jobs.
+- Ways to verify the business outcome of requests where the client lost the response.
 
-“Graceful shutdown đã cấu hình” chỉ là **best-effort trong deadline**, không thay thế crash consistency.
+"Configured graceful shutdown" is **best-effort within a deadline**, not a substitute for crash consistency.
 
-## 13. Readiness, liveness và draining: ba khái niệm khác nhau
+## 13. Readiness, Liveness, and Draining: Three Distinct Concepts
 
-Một Service/Pod có thể còn liveness=healthy nhưng **đã không nên nhận request mới** vì sắp terminate.
+A Service/Pod can remain liveness=healthy yet **should no longer receive new requests** because it is about to terminate.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Liveness | Process/app còn khả năng hoạt động cơ bản không? | Tomcat có xử lý được một health response? |
-| Readiness | Instance này có nên nhận user traffic mới không? | Startup xong, chưa drain, dependencies thiết yếu đáp ứng |
-| Startup probe | Cho phép warm-up trước khi liveness được áp dụng? | Boot migration, classloading, cache warming có giới hạn |
-| Draining | Làm sao ngừng nhận việc mới nhưng hoàn tất việc cũ? | LB endpoint removal, keep-alive policy, in-flight grace |
-| Termination | Khi nào process phải dừng hẳn? | SIGTERM + shutdown deadline, sau đó forced kill |
+| Liveness | Is the process/app basically capable of running? | Can Tomcat serve a health response? |
+| Readiness | Should this instance accept new user traffic? | Startup complete, not draining, essential dependencies met |
+| Startup probe | Allow warm-up before liveness enforcement? | Bounded boot migrations, classloading, cache warming |
+| Draining | How to stop new work while finishing old work? | LB endpoint removal, keep-alive policy, in-flight grace |
+| Termination | When must the process stop completely? | SIGTERM + shutdown deadline, then forced kill |
 
-Liveness không nên phụ thuộc quá mạnh vào một database dùng chung: nếu DB down, restart tất cả Tomcat pods cùng lúc có thể tạo **restart storm** và làm tình trạng xấu hơn. Readiness cũng cần được thiết kế cẩn thận để không loại bỏ toàn bộ backend một cách vô nghĩa khi shared dependency đang hỏng.
+Liveness should not depend heavily on a shared database: if the DB goes down, restarting every Tomcat Pod simultaneously creates a **restart storm** and worsens the outage. Readiness must also be designed carefully so all backends are not pointlessly removed during shared downstream outages.
 
-### 13.1. Cơ chế app tự chuyển readiness
+### 13.1. App-Controlled Readiness Flip
 
-Nếu vận hành cần app chủ động chuyển sang draining trước stop, có thể giữ một trạng thái nội bộ:
+If operations need the app to proactively switch to draining before stop, keep an internal state:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -772,94 +772,94 @@ public final class ServiceAvailability {
 }
 ~~~
 
-Đây chỉ là state holder minh họa. Cần tích hợp với readiness endpoint và lifecycle đúng framework; nếu dùng Spring Boot, có thể sử dụng availability events/Actuator readiness model thay vì một flag tùy ý. Không làm một public endpoint cho bất kỳ client nào gọi `beginDrain()` gây từ chối phục vụ; điều khiển draining phải được bảo vệ bằng trusted network/authentication và có audit.
+This is an illustrative state holder only. Integrate it with your readiness endpoint and framework lifecycle; with Spring Boot, prefer availability events/Actuator readiness models over an ad-hoc flag. Never expose a public endpoint letting arbitrary clients call `beginDrain()` to cause denial of service; drain controls must be protected by trusted networks/authentication and audited.
 
-### 13.2. Thời điểm báo not-ready
+### 13.2. When to Report Not-Ready
 
-Một số cluster thông báo endpoint terminating trước khi Java nhận SIGTERM. App có thể không kịp báo not-ready trên readiness endpoint trước khi nhận tín hiệu; đó không phải vấn đề duy nhất. Điều cần kiểm chứng là **load balancer không tiếp tục chọn backend đang dừng trong khoảng thời gian nguy hiểm**, và nếu còn request đi tới, ứng dụng xử lý từ chối/retry một cách rõ ràng.
+Some clusters mark endpoints terminating before Java receives SIGTERM. The app might not report not-ready on its readiness endpoint before receiving the signal; that alone is not the only concern. What must be verified is that **the load balancer stops picking the stopping backend during the danger window**, and if stray requests still arrive, the app rejects/handles retries cleanly.
 
-Không viết `preStop sleep 30` rồi mặc định “đã drain xong”; phải đo propagation, connection reuse và error rate thực tế.
+Do not write `preStop sleep 30` and assume "draining finished"; measure actual propagation, connection reuse, and error rates.
 
-## 14. Session, WebSocket và in-flight work khi thay container
+## 14. Sessions, WebSockets, and In-Flight Work During Container Replacement
 
-### 14.1. Session đang nằm trong RAM
+### 14.1. Sessions Living in RAM
 
-Một Tomcat instance có session lưu local memory; khi process bị thay, session đó biến mất nếu không có cơ chế bảo toàn state phù hợp. Với nhiều replicas:
+A Tomcat instance storing sessions in local memory loses them when the process is replaced unless state preservation is configured. Across multiple replicas:
 
-- Sticky session có thể giữ người dùng vào một node cho tới khi node bị dừng, nhưng **không giải quyết việc node mất**.
-- Distributed session store hoặc session replication có điều kiện về serialization, consistency và security.
-- Authentication có thể cần client re-login/refresh token theo policy.
-- `JSESSIONID` cookie security, session fixation defense và logout semantics phải giữ đúng.
+- Sticky sessions keep a user on one node until that node stops, but **do not survive node loss**.
+- Distributed session stores or session replication carry serialization, consistency, and security requirements.
+- Authentication may require client re-login/token refresh per policy.
+- `JSESSIONID` cookie security, session fixation defenses, and logout semantics must remain intact.
 
-Đừng đánh giá graceful shutdown thành công chỉ bằng việc request cuối trả HTTP 200, trong khi sau đó người dùng mất trạng thái đăng nhập ngoài dự kiến.
+Do not judge graceful shutdown successful merely because the last request returned HTTP 200 while users unexpectedly lost login state afterward.
 
-### 14.2. WebSocket và SSE
+### 14.2. WebSockets and SSE
 
-Khi node dừng, những kết nối lâu dài phải được đóng hoặc chuyển theo cách client hiểu:
+When a node stops, long-lived connections must be closed or transitioned in ways clients understand:
 
-1. Không để backend chấp nhận vô hạn WebSocket connections mới trong giai đoạn drain.
-2. Nếu có protocol-level closing handshake, dùng mã/lý do phù hợp và tránh lộ thông tin nội bộ.
-3. Client có reconnect backoff/jitter, khôi phục subscription/state theo ID phù hợp.
-4. Những message chưa ack cần lưu durable/replay theo business semantics.
-5. Kiểm thử traffic spike khi nhiều clients reconnect đồng thời sau rolling update.
+1. Stop accepting unbounded new WebSocket connections during drain.
+2. When using protocol-level closing handshakes, send appropriate close codes/reasons without leaking internal info.
+3. Clients implement reconnect backoff/jitter and restore subscriptions/state by ID.
+4. Unacknowledged messages use durable storage/replay per business semantics.
+5. Test traffic spikes when many clients reconnect simultaneously after a rolling update.
 
-Ngay cả khi JVM có thời gian 60 giây, một WebSocket có thể tồn tại nhiều giờ. Không thể đợi mọi client “tự kết thúc” để xóa một Pod; phải có **hợp đồng đóng/kết nối lại**.
+Even with a 60-second JVM window, a WebSocket can last hours. You cannot wait for every client to "disconnect on its own" before deleting a Pod; establish a **close/reconnect contract**.
 
-### 14.3. External jobs và message consumers
+### 14.3. External Jobs and Message Consumers
 
-Nếu Tomcat WAR cũng chạy consumer đọc message broker, việc dừng HTTP Connector **không tự chứng minh** consumer đã dừng nhận message. Cần stop poll/subscribe, giải quyết inflight messages bằng ack/rollback phù hợp, close client và đảm bảo không có hai phiên bản code cùng thực thi một job không được thiết kế cho concurrency.
+If a Tomcat WAR also runs message broker consumers, stopping the HTTP Connector **does not prove** consumers stopped receiving messages. Stop polling/subscriptions, resolve in-flight messages via proper ack/rollback, close clients, and ensure two code versions do not concurrently execute a job unsuited for concurrency.
 
-Không giữ JDBC transaction mở cho toàn bộ giai đoạn graceful shutdown. Công việc dài nên có checkpoint/recovery và giới hạn thời gian.
+Do not hold JDBC transactions open throughout graceful shutdown. Long jobs require checkpoints/recovery and bounded time limits.
 
-## 15. Signal delivery và process tree: kiểm tra bằng công cụ
+## 15. Signal Delivery and Process Trees: Verify with Tools
 
-Một lệnh `CMD ["catalina.sh","run"]` nhìn có vẻ đúng nhưng một image có thể có `ENTRYPOINT` wrapper khác ở phía trước. Để biết signal có đến Java hay không, kiểm tra **image configuration và live process tree**, không suy từ Dockerfile trích đoạn.
+A `CMD ["catalina.sh","run"]` line looks right, yet an image might wrap it with a different `ENTRYPOINT`. To know whether signals reach Java, inspect the **image configuration and live process tree** rather than guessing from a Dockerfile snippet.
 
-### 15.1. Docker inspect, top và logs
+### 15.1. Docker Inspect, Top, and Logs
 
 ~~~bash
-# Dùng với container staging đã khởi động.
+# Use on a running staging container.
 docker inspect --format '{{.Config.Entrypoint}} {{.Config.Cmd}}' orders-demo
 docker inspect --format '{{.Config.StopSignal}}' orders-demo
 docker top orders-demo
 docker logs --tail 100 orders-demo
 ~~~
 
-Nếu `docker top` cho thấy một `sh -c` làm main process còn JVM là child, hãy xem shell wrapper có `exec`/signal traps/forwarding đúng không. Không mặc định `ps` có sẵn trong image: distroless/minimal images có thể không chứa `ps`, `bash` hoặc `sh`. Dùng công cụ trên host/runtime khi cần.
+If `docker top` shows `sh -c` as the main process with the JVM as a child, inspect whether the shell wrapper uses `exec` or properly traps/forwards signals. Do not assume `ps` exists inside the image: distroless/minimal images may lack `ps`, `bash`, or `sh`. Use host/runtime tools when needed.
 
-### 15.2. Kiểm tra PID 1 từ bên trong (nếu image cho phép)
+### 15.2. Inspecting PID 1 from Inside (If Image Permits)
 
 ~~~bash
-# Chỉ dùng khi image có /bin/sh và tr; một số image tối giản không có.
+# Only use when the image has /bin/sh and tr; minimal images may lack them.
 docker exec orders-demo sh -c 'tr "\000" " " </proc/1/cmdline'
 ~~~
 
-Nếu dùng tini hoặc `--init`, PID 1 có thể hiện init và Java là child: đó là thiết kế hợp lệ. Nếu PID 1 là `tail -f`, container không đại diện trực tiếp cho Tomcat lifecycle. Nếu PID 1 là Java, xác nhận Java nhận signal và thoát trong deadline qua log/test thực tế.
+If using `tini` or `--init`, PID 1 shows init with Java as a child: that is valid. If PID 1 is `tail -f`, the container does not directly reflect the Tomcat lifecycle. If PID 1 is Java, verify Java receives signals and exits within the deadline via logs/live tests.
 
-### 15.3. Exit code và OOM status
+### 15.3. Exit Code and OOM Status
 
 ~~~bash
-# Sau khi container dừng, nhưng chưa xoá container.
+# After the container stops, before removing it.
 docker inspect --format '{{.State.ExitCode}}' orders-demo
 docker inspect --format '{{.State.OOMKilled}}' orders-demo
 docker logs --tail 200 orders-demo
 ~~~
 
-`137` thường gợi ý process bị SIGKILL (bao gồm OOMKill hoặc runtime force kill), còn `143` thường được diễn giải là SIGTERM theo quy ước 128+signal. Tuy nhiên, **exit codes không tự phân biệt OOMKill với force kill** và không chứng minh Java đã chạy shutdown hook; phải xem `OOMKilled`, event timeline và logs. Một shutdown thành công có thể trả mã riêng theo launcher/app; ghi nhận baseline của image thực tế.
+`137` commonly hints at SIGKILL (including OOMKill or runtime force kill), while `143` is commonly interpreted as SIGTERM under the 128+signal convention. However, **exit codes alone do not distinguish OOMKill from force kill** and do not prove Java executed shutdown hooks; inspect `OOMKilled`, event timelines, and logs. A clean shutdown may return a custom code depending on the launcher/app; record the baseline for your real image.
 
-## 16. Thực hành: chứng minh SIGTERM đến Java và Tomcat dừng sạch
+## 16. Practice: Proving SIGTERM Reaches Java and Tomcat Stops Cleanly
 
-Một hình ảnh đẹp của Dockerfile không chứng minh đường signal đã đúng. Test cần chạy trên **image sẽ được triển khai**, với stop action giống production và có bằng chứng process/lifecycle.
+A clean-looking Dockerfile does not prove the signal path works. Test on the **actual image to be deployed**, using production-like stop actions and recording process/lifecycle evidence.
 
-### 16.1. Kiểm thử container đơn lẻ
+### 16.1. Single-Container Testing
 
-Giả sử đã build một image Tomcat chứa WAR `orders.war` và có HTTP endpoint `/orders/health/live`, trên **môi trường thử nghiệm có quyền**:
+Assuming an image is built containing `orders.war` with HTTP endpoint `/orders/health/live`, in an **authorized test environment**:
 
 ~~~bash
-# Đặt tag local riêng để không nhầm production image.
+# Use a dedicated local tag so you never confuse it with production images.
 docker build -t orders-tomcat:signal-lab .
 
-# Không dùng --rm ở đây vì cần inspect sau khi container thoát.
+# Omit --rm here so we can inspect after the container exits.
 docker run -d --name orders-signal-lab \
   -p 127.0.0.1:8080:8080 \
   orders-tomcat:signal-lab
@@ -868,288 +868,283 @@ docker top orders-signal-lab
 docker logs --tail 50 orders-signal-lab
 curl -i http://127.0.0.1:8080/orders/health/live
 
-# Gửi stop và cho tối đa 45 giây; quan sát thời điểm thoát.
+# Send stop with up to 45s timeout; observe exit timing.
 docker stop --time 45 orders-signal-lab
 
 docker inspect --format '{{.State.ExitCode}}' orders-signal-lab
 docker inspect --format '{{.State.OOMKilled}}' orders-signal-lab
 docker logs --tail 200 orders-signal-lab
 
-# Chỉ dọn đúng container vừa tạo cho bài thử.
+# Remove only the test container created for this exercise.
 docker rm orders-signal-lab
 ~~~
 
-**Endpoint và image ở trên phải thực sự tồn tại trong dự án thực hành**; nếu WAR không có `/health/live`, thay bằng URL được bảo vệ/thiết kế sẵn, không suy liveness từ `404`. Đừng chạy thử trực tiếp trên Pod/host production hoặc port mà dịch vụ thật đang sử dụng.
+**The endpoint and image above must actually exist in your practice project**; if the WAR lacks `/health/live`, use a pre-designed protected URL rather than inferring liveness from `404`. Never test directly on production Pods/hosts or ports used by live services.
 
-Điều cần xem:
+What to check:
 
-1. `docker top` có cho thấy Tomcat/Java process là PID 1 hoặc child của init forward signal đúng không?
-2. Stop signal có đến JVM, hay container chỉ bị kill sau 45 giây?
-3. Có log Context stop, background resource close và application shutdown hoàn tất không?
-4. Exit status và `OOMKilled` có phù hợp với logs/runtime events không?
-5. Container có thoát khi Java thoát, hay một shell/tail vẫn giữ nó sống?
-6. Sau stop, DB connections, message consumers và file descriptors có giảm như kỳ vọng không?
+1. Does `docker top` show the Tomcat/Java process as PID 1 or a child of an init forwarding signals properly?
+2. Did the stop signal reach the JVM, or was the container killed after 45 seconds?
+3. Are Context stop, background resource closure, and application shutdown completion logged?
+4. Do exit status and `OOMKilled` align with logs/runtime events?
+5. Did the container exit when Java exited, or did a shell/`tail` keep it alive?
+6. After stopping, did DB connections, message consumers, and file descriptors drop as expected?
 
-### 16.2. Kiểm thử request đang xử lý
+### 16.2. Testing In-Flight Requests
 
-Tạo trong **staging** một endpoint test có hành vi chậm nhưng có deadline và không tác động dữ liệu thật (ví dụ `/orders/test/slow` chỉ chờ tối đa 10 giây). Quy trình:
+In **staging**, create a test endpoint with bounded slow behavior and no real data impact (e.g., `/orders/test/slow` waiting at most 10 seconds). Procedure:
 
-1. Khởi động container/test instance, đợi readiness.
-2. Gửi một request dài vào test endpoint và theo dõi correlation ID.
-3. Trong lúc request đang chạy, gửi `docker stop --time 30` hoặc Kubernetes termination.
-4. Quan sát client nhận HTTP response đầy đủ, kết nối reset hay timeout.
-5. Đối chiếu application log, Tomcat access log, LB log và thời điểm JVM exit.
-6. Lặp với request duration thấp hơn, gần bằng và cao hơn graceful deadline.
-7. Lặp với client ngắt giữa chừng và với background job pending.
+1. Start the container/test instance and wait for readiness.
+2. Send a slow request to the test endpoint and track its correlation ID.
+3. While the request runs, send `docker stop --time 30` or trigger Kubernetes termination.
+4. Observe whether the client receives a complete HTTP response, connection reset, or timeout.
+5. Correlate application logs, Tomcat access logs, LB logs, and JVM exit time.
+6. Repeat with request durations shorter than, close to, and longer than the graceful deadline.
+7. Repeat with mid-flight client disconnects and pending background jobs.
 
-**Kỳ vọng thực tế không luôn là request hoàn thành.** Nếu request lớn hơn deadline hoặc client đã bị LB disconnect, thiết kế đúng có thể là trả lỗi/abort và cho phép idempotent retry. Điều quan trọng là hành vi có **giới hạn, dễ hiểu và không làm sai kết quả nghiệp vụ**.
+**Realistic expectation is not always request completion.** If a request exceeds the deadline or the client was disconnected by the LB, returning an error/abort and allowing idempotent retry may be the right design. What matters is **bounded, predictable behavior that never corrupts business outcomes**.
 
-### 16.3. Kiểm thử một kịch bản buộc kill
+### 16.3. Testing a Forced-Kill Scenario
 
-Chỉ trên staging, có thể thử một scenario ép quá termination deadline hoặc gửi SIGKILL vào một process test để kiểm tra crash recovery. Mục tiêu:
+In staging only, test exceeding the termination deadline or sending SIGKILL to a test process to verify crash recovery. Objectives:
 
-- JVM shutdown hooks **không chạy** khi bị SIGKILL.
-- Sau khi process thay mới, temp files/orphan tasks được dọn theo policy.
-- Queue messages không mất hoặc xử lý trùng vượt business contract.
-- Database transactions đã commit/rollback nhất quán.
-- Client retry an toàn, state có thể được khôi phục.
-- Monitoring phân biệt graceful stop và forced termination.
+- JVM shutdown hooks **do not run** on SIGKILL.
+- When the replacement process starts, temp files/orphaned tasks are cleaned up per policy.
+- Queue messages are neither lost nor double-processed beyond the business contract.
+- Database transactions commit/roll back consistently.
+- Client retries are safe and state recovers cleanly.
+- Monitoring distinguishes graceful stop from forced termination.
 
-Không cố ý làm OOM hoặc giết tiến trình production để chứng minh bài học. Nếu cần fault injection, sử dụng môi trường và quyền hạn được phê duyệt.
+Never deliberately trigger OOM or kill production processes to demonstrate this lesson. Use approved environments and authorization for fault injection.
 
-## 17. Kiểm thử trên Kubernetes: rollout, readiness và stop timeline
+## 17. Testing on Kubernetes: Rollout, Readiness, and Stop Timeline
 
-Với manifest của Deployment `orders-tomcat` từ mục 10, quy trình staging điển hình:
+Using the `orders-tomcat` Deployment manifest from section 10, a typical staging flow:
 
 ~~~bash
-# Thay staging và workload bằng namespace/name được phép.
+# Replace staging and workload with your authorized namespace/name.
 kubectl get deployment orders-tomcat -n staging
 kubectl get pods -n staging -l app=orders-tomcat
 
-# Chỉ thực hiện rollout restart trên môi trường được phép.
+# Only run rollout restart in an authorized environment.
 kubectl rollout restart deployment/orders-tomcat -n staging
 kubectl rollout status deployment/orders-tomcat -n staging
 
-# Quan sát Pod/Events theo thời gian.
+# Watch Pods/Events over time.
 kubectl get pods -n staging -l app=orders-tomcat -w
 ~~~
 
-Trong một terminal khác, ghi nhận traffic ở edge và kiểm tra không có spike `502/503/504`. Kết quả kỳ vọng:
+In another terminal, generate edge traffic and confirm no `502/503/504` spikes occur. Expected outcome:
 
-- Pod mới hoàn tất startup và readiness trước khi nhận traffic.
-- Pod cũ bắt đầu terminating, endpoint được rút khỏi normal routing.
-- Java process nhận stop signal và đóng trong deadline.
-- Không có duplicate consumer, resource leak hoặc session loss vượt design.
-- Request đang xử lý được hoàn tất hoặc chuyển sang recovery rõ ràng.
-- SLO latency/error không suy giảm đáng kể khi rolling update.
+- New Pods finish startup and pass readiness before receiving traffic.
+- Old Pods enter terminating state and endpoints leave normal routing.
+- The Java process receives the stop signal and closes within the deadline.
+- No duplicate consumers, resource leaks, or unexpected session loss occur.
+- In-flight requests complete or move cleanly to recovery.
+- Latency/error SLOs do not degrade significantly during the rolling update.
 
-Nếu cần xem logs của container **vừa restart trong cùng Pod**, `kubectl logs --previous` có thể hữu ích. Nhưng Pod bị **xóa hẳn** sau rollout có thể không còn logs truy cập được bằng lệnh đó; production cần log aggregation tập trung, không phụ thuộc vào một Pod đã biến mất.
+To inspect logs of a container **that restarted inside the same Pod**, `kubectl logs --previous` helps. Once a Pod is **completely deleted** after rollout, its logs may no longer be retrievable that way; production requires centralized log aggregation rather than relying on vanished Pods.
 
-### 17.1. Ghi timeline stop để tìm khoảng trễ
+### 17.1. Recording a Stop Timeline to Spot Delays
 
-Một timeline có ích nên ghi timestamp từ các nguồn:
+A useful timeline records timestamps across sources:
 
 ~~~text
-T0       Pod có deletionTimestamp / rollout scale-down
-T0 + Δ1  Ingress/LB ngừng chọn endpoint cho request mới
-T0 + Δ2  preStop hook hoàn thành (nếu dùng)
-T0 + Δ3  Java nhận SIGTERM / bắt đầu Context shutdown
-T0 + Δ4  Request cuối kết thúc hoặc bị abort có chủ đích
-T0 + Δ5  Background jobs/DB/HTTP clients đã đóng
-T0 + Δ6  JVM process exit
-Deadline  Kubernetes/container runtime buộc kill nếu vẫn còn chạy
+T0       Pod receives deletionTimestamp / rollout scale-down
+T0 + Δ1  Ingress/LB stops selecting endpoint for new requests
+T0 + Δ2  preStop hook completes (if used)
+T0 + Δ3  Java receives SIGTERM / begins Context shutdown
+T0 + Δ4  Last request completes or aborts intentionally
+T0 + Δ5  Background jobs/DB/HTTP clients closed
+T0 + Δ6  JVM process exits
+Deadline  Kubernetes/container runtime force-kills if still running
 ~~~
 
-`Δ1...Δ6` là khoảng thời gian **phải đo**, không phải giá trị tiêu chuẩn. Nếu logs chỉ có “Pod terminated” mà không biết khi nào Java bắt đầu shutdown, không thể biết do signal không đến, app block hay deadline quá ngắn. Cần bổ sung timestamp logs/metrics/event tracing theo điều kiện security policy.
+`Δ1...Δ6` are intervals that **must be measured**, not standard constants. If logs only say "Pod terminated" without showing when Java started shutting down, you cannot tell whether signals failed to arrive, the app blocked, or the deadline was too short. Add timestamped logs/metrics/event tracing within security policy.
 
-### 17.2. Test rolling khi vẫn có traffic
+### 17.2. Testing Rolling Updates Under Active Traffic
 
-Một test tốt cần ít nhất:
+A solid test covers at least:
 
-- **HTTP request thường:** RPS đều, kiểm tra 5xx/latency/connection resets.
-- **HTTP request chậm:** deadline rõ và backend thật có worker bận.
-- **WebSocket/SSE:** kiểm tra reconnect khi Pod cũ bị đóng.
-- **Session:** xác nhận login/session continuity theo sticky/external store policy.
-- **Async work:** job đang chạy, còn request context/transaction.
-- **Dependency unavailable:** database down hoặc broker fail trong môi trường thử, ứng dụng vẫn dừng có deadline.
-- **Scale-down nhiều pods:** tránh loại hết endpoints trước khi pods mới ready.
+- **Normal HTTP requests:** steady RPS, checking 5xx/latency/connection resets.
+- **Slow HTTP requests:** bounded deadline with busy backend workers.
+- **WebSockets/SSE:** verifying reconnect when the old Pod closes.
+- **Sessions:** confirming login/session continuity per sticky/external store policy.
+- **Async work:** running jobs with open request contexts/transactions.
+- **Unavailable dependency:** database or broker failing in test—the app still exits within deadline.
+- **Multi-Pod scale-down:** avoiding dropping all endpoints before new Pods are ready.
 
-Kết quả dùng để quyết định preStop, readiness, `terminationGracePeriodSeconds`, Boot graceful timeout và ingress draining settings. Không copy blind một khoảng sleep từ ví dụ khác.
+Use findings to tune `preStop`, readiness, `terminationGracePeriodSeconds`, Boot graceful timeout, and ingress draining settings. Never blindly copy a sleep duration from another project.
 
-## 18. Chẩn đoán: tại sao container không dừng đúng?
+## 18. Diagnosis: Why Did the Container Fail to Stop Properly?
 
-| Hiện tượng | Nguyên nhân có thể | Bằng chứng cần kiểm tra | Hướng xử lý |
+| Symptom | Possible cause | Evidence to inspect | Fix |
 |---|---|---|---|
-| `docker stop` đợi hết deadline rồi kill | PID 1 không forward SIGTERM hoặc Java shutdown bị block | `docker top`, logs, thread dump | Sửa wrapper `exec`; thêm deadline cho task/I/O |
-| Container vẫn Up dù JVM đã chết | Shell/tail giữ process chính sống | Process tree, image CMD | Bỏ `tail -f` workaround, chạy foreground |
-| Container tắt ngay sau startup | Dùng `catalina.sh start` rồi script exit | CMD/ENTRYPOINT và container logs | Dùng `catalina.sh run` |
-| SIGTERM có log nhưng Pod vẫn bị SIGKILL | Cleanup dài hơn grace, preStop chiếm deadline | Timeline, timeout từng resource | Rút ngắn/giới hạn shutdown, chỉnh grace có cơ sở |
-| Exit code gợi ý kill và `OOMKilled=true` | JVM/cgroup memory exhaustion | Container metrics, kernel/runtime events | Sửa memory budgets/heap/native buffers |
-| Kubernetes `502/503` trong rollout | LB propagation, readiness, drain hoặc Connector đóng quá sớm | Ingress status, EndpointSlices, app logs | Đồng bộ endpoint removal và graceful stop |
-| Các Pod liên tục restart khi DB down | Liveness check phụ thuộc DB shared | Probe configs, kubelet events | Phân biệt liveness và readiness |
-| App chỉ dừng khi gửi `catalina.sh stop` | Script stop pathway khác signal/JVM lifecycle | Tomcat version/config, process tree | Xác định contract SIGTERM và test |
-| Client nhận connection reset khi upload | Body/stream chưa hoàn tất, deadline ngắn | Proxy/Connector logs, request timing | Size/timeouts, idempotent retry, chunking |
-| WebSocket clients reconnect cùng lúc | Node drain cắt kết nối dài | Connection stats, reconnect rate | Backoff/jitter, protocol resume |
-| Queue message bị xử lý trùng | Consumer cũ chưa stop/ack đúng | Broker events, version logs | Consumer lifecycle + idempotency |
-| Không thấy shutdown log | Signal không tới JVM, SIGKILL hoặc logging flush lỗi | PID tree, stop events, stdout/file logs | Sửa signal forwarding và log collection |
-| JVM exit chậm do non-daemon threads | Thread/socket SDK không shutdown | Thread dumps, resource inventory | Close SDK, awaitTermination với deadline |
-| Health 200 nhưng app không phục vụ traffic | Chỉ đo liveness, sai readiness/service routing | Probe URL, LB, metrics | Thiết kế readiness + synthetic checks |
-| Shutdown hook chạy hai lần hoặc dừng lỗi | Framework và custom hook tranh ownership | Stack/exception logs, lifecycle code | Một resource owner; idempotent cleanup |
+| `docker stop` waits until deadline then kills | PID 1 doesn't forward SIGTERM or Java shutdown blocked | `docker top`, logs, thread dump | Fix `exec` wrapper; add task/I/O deadlines |
+| Container stays Up after JVM dies | Shell/`tail` keeps main process alive | Process tree, image CMD | Drop `tail -f` workaround; run foreground |
+| Container exits right after startup | Uses `catalina.sh start` then script exits | CMD/ENTRYPOINT and container logs | Use `catalina.sh run` |
+| SIGTERM logged yet Pod gets SIGKILL | Cleanup exceeds grace, `preStop` ate budget | Timeline, per-resource timeouts | Shorten/bound shutdown, tune grace with data |
+| Exit code indicates kill and `OOMKilled=true` | JVM/cgroup memory exhaustion | Container metrics, kernel/runtime events | Fix memory budgets/heap/native buffers |
+| Kubernetes `502/503` during rollout | LB propagation, readiness, drain, or Connector stopped early | Ingress status, EndpointSlices, app logs | Align endpoint removal and graceful stop |
+| Pods restart repeatedly when DB is down | Liveness check depends on shared DB | Probe configs, kubelet events | Separate liveness and readiness |
+| App stops only via `catalina.sh stop` | Script stop path differs from signal/JVM lifecycle | Tomcat version/config, process tree | Define SIGTERM contract and test |
+| Client sees connection reset on upload | Body/stream incomplete, short deadline | Proxy/Connector logs, request timing | Size/timeouts, idempotent retry, chunking |
+| WebSocket clients reconnect simultaneously | Node drain severs long connections | Connection stats, reconnect rate | Backoff/jitter, protocol resume |
+| Queue messages double-processed | Old consumer didn't stop/ack cleanly | Broker events, version logs | Consumer lifecycle + idempotency |
+| No shutdown logs visible | Signal never reached JVM, SIGKILL, or logging flush failed | PID tree, stop events, stdout/file logs | Fix signal forwarding and log collection |
+| JVM exits slowly due to non-daemon threads | SDK threads/sockets not shut down | Thread dumps, resource inventory | Close SDKs, `awaitTermination` with deadline |
+| Health 200 yet app fails user traffic | Measuring liveness only, wrong readiness/service routing | Probe URL, LB, metrics | Design readiness + synthetic checks |
+| Shutdown hook runs twice or errors | Framework and custom hook fight over ownership | Stack/exception logs, lifecycle code | Single resource owner; idempotent cleanup |
 
-### 18.1. Triệu chứng “đã nhận SIGTERM nhưng vẫn không thoát”
+### 18.1. Symptom: "Received SIGTERM Yet Still Failed to Exit"
 
-Nếu Java có log bắt đầu shutdown nhưng process còn sống đến mốc kill:
+If Java logs shutdown start but stays alive until kill:
 
-1. Tìm thread vẫn sống bằng thread dump có kiểm soát, xem stack và tên thread.
-2. Kiểm tra DB/HTTP client I/O có timeout không; SDK close có đang chờ vô hạn không.
-3. Xem Servlet async tasks, blocking upload, WebSocket, scheduler hoặc message consumer.
-4. Phân biệt task đang **thực hiện công việc hợp lệ** nhưng deadline quá ngắn với task đã deadlock/leak.
-5. Đảm bảo shutdown hook không tự chặn vô thời hạn hoặc chờ một condition chỉ có thread đã stop mới phát tín hiệu.
-6. Điều chỉnh code/lifecycle trước; chỉ tăng termination grace nếu yêu cầu nghiệp vụ và tính toán capacity cho phép.
+1. Locate surviving threads via controlled thread dumps, checking stacks and thread names.
+2. Check if DB/HTTP client I/O has timeouts; check whether SDK `close()` blocks indefinitely.
+3. Inspect Servlet async tasks, blocking uploads, WebSockets, schedulers, or message consumers.
+4. Distinguish tasks **doing valid work** under too short a deadline from deadlocked/leaked tasks.
+5. Ensure shutdown hooks do not block forever waiting on a condition signaled only by already-stopped threads.
+6. Fix code/lifecycle first; only raise termination grace if business needs and capacity calculations permit.
 
-Đừng giải quyết bằng cách đặt `terminationGracePeriodSeconds` hàng giờ chỉ để giữ một background worker vô hạn. Một node không thể được thay trong incident sẽ ảnh hưởng availability cả cụm.
+Never set `terminationGracePeriodSeconds` to hours just to appease an unbounded background worker. A node that cannot be drained during an incident hurts cluster-wide availability.
 
-### 18.2. Triệu chứng “shutdown logs bình thường nhưng request vẫn lỗi”
+### 18.2. Symptom: "Shutdown Logs Clean Yet Requests Still Fail"
 
-Nếu Java đã stop gọn mà edge vẫn có `502`/`503` khi rollout, nguyên nhân có thể nằm **ngoài ứng dụng**:
+If Java stopped cleanly while the edge still returns `502`/`503` during rollouts, the cause may lie **outside the application**:
 
-- Ingress/LB còn connection tới Pod cũ.
-- Readiness endpoint bị rút quá muộn hoặc chưa propagate.
-- Client retry chưa được cấu hình hoặc application endpoints không idempotent.
-- Hạ tầng thiếu ready replicas trong quá trình rollout.
-- Health checks quá nặng làm backend flapping hoặc scale-down quá nhanh.
+- Ingress/LB still holds connections to the old Pod.
+- Readiness endpoint flipped too late or had not propagated.
+- Client retries are unconfigured or endpoints lack idempotency.
+- Infrastructure lacked ready replicas during rollout.
+- Heavy health checks caused backend flapping or overly aggressive scale-down.
 
-Cần correlate request IDs, LB target statuses, readiness/EndpointSlice events và app shutdown timeline. Không chỉ nhìn một dòng “Tomcat stopped” rồi kết luận deployment an toàn.
+Correlate request IDs, LB target states, readiness/EndpointSlice events, and the app shutdown timeline. Never see one "Tomcat stopped" log line and assume the deployment is safe.
 
-## 19. Bảo mật và tính đúng đắn khi stop process
+## 19. Security and Correctness When Stopping Processes
 
-Một thiết kế foreground đúng có thể vẫn không an toàn nếu những điều kiện khác chưa được kiểm soát.
+A proper foreground setup can still be insecure if other controls are overlooked.
 
-### 19.1. Chạy không có quyền root
+### 19.1. Running Without Root Privileges
 
-- Dùng UID/GID được phê duyệt, giữ read-only code/secret files.
-- Chỉ mount thư mục ghi cần thiết cho Tomcat `temp/`, `work/`, logs và upload staging.
-- Không chmod 777 toàn bộ `CATALINA_HOME` hoặc cho container truy cập Docker socket.
-- Dùng restricted service account/NetworkPolicy và hạn chế Linux capabilities.
-- Kiểm tra volume mounts có chủ sở hữu phù hợp với non-root UID.
-- Không mở Tomcat shutdown port, Manager hoặc JMX công khai để phục vụ stop control.
+- Use approved UID/GID; keep code/secret files read-only.
+- Mount writable directories only for Tomcat `temp/`, `work/`, logs, and upload staging.
+- Never `chmod 777` all of `CATALINA_HOME` or expose the Docker socket to containers.
+- Use restricted service accounts/NetworkPolicy and drop Linux capabilities.
+- Verify volume mounts match the non-root UID ownership.
+- Never expose Tomcat shutdown port, Manager, or JMX publicly for stop control.
 
-### 19.2. Không lộ secrets khi ghi shutdown logs
+### 19.2. Do Not Leak Secrets in Shutdown Logs
 
-Shutdown code và health endpoints không nên in full environment, request headers, Authorization tokens, DB passwords hoặc session IDs để “debug”. Heap/thread dumps có thể chứa dữ liệu người dùng và secrets; chỉ thu thập có quyền, lưu an toàn và đặt retention.
+Shutdown code and health endpoints must not print full environments, request headers, Authorization tokens, DB passwords, or session IDs for "debugging". Heap/thread dumps may contain user data and secrets; collect only with authorization, store securely, and enforce retention.
 
-### 19.3. Shutdown không đồng nghĩa mọi tác dụng phụ đã được hoàn tất
+### 19.3. Shutdown Does Not Mean Every Side Effect Completed
 
-Nếu client không nhận response do node bị kill, một giao dịch có thể **đã commit ở database**. Retry lại mà không có idempotency có thể tạo bản ghi hoặc thanh toán trùng. Vì vậy:
+If a client misses a response because the node was killed, a transaction may have **already committed in the database**. Retrying without idempotency can create duplicate records or double charges. Therefore:
 
-- Dùng transaction boundaries rõ và key định danh request nghiệp vụ.
-- Thiết kế retry/backoff có giới hạn; chỉ retry unsafe methods khi có idempotency contract.
-- Dùng durable message/outbox/job checkpoint khi có công việc cần sống qua restart.
-- Tách trạng thái HTTP connection khỏi trạng thái đã commit của business operation.
-- Khi forced stop, có quy trình reconciliation và kiểm toán side effects.
+- Define clear transaction boundaries and business request idempotency keys.
+- Design bounded retries/backoff; retry unsafe methods only under an idempotency contract.
+- Use durable messaging/outbox/job checkpoints for work that must survive restarts.
+- Separate HTTP connection state from business commit state.
+- Maintain reconciliation and side-effect auditing for forced stops.
 
-Khi chạy với autoscaling, node drain, rolling updates, OOM hoặc host failure là sự kiện **có thể xảy ra thường xuyên**, không được thiết kế như ngoại lệ không bao giờ xảy ra.
+In environments with autoscaling, node drains, rolling updates, OOMs, or host failures, abrupt stops are **routine events**, never impossible edge cases.
 
-## 20. Tình huống production: `tail -f` khiến restart policy không phát hiện crash
+## 20. Production Scenario: `tail -f` Prevents Restart Policy from Detecting Crashes
 
-Giả sử team đóng gói WAR và dùng:
+Suppose a team packages a WAR and uses:
 
 ~~~dockerfile
 CMD ["sh", "-c", "catalina.sh start && tail -f /usr/local/tomcat/logs/catalina.out"]
 ~~~
 
-Trong một đợt tải lớn, JVM Tomcat bị OOM và thoát. `tail` vẫn chạy, Docker báo container “Up”, trong khi health endpoint không trả lời, ingress bắt đầu ghi `502`.
+During a load spike, the Tomcat JVM hits OOM and exits. `tail` keeps running, Docker reports the container "Up", while health endpoints stop answering and the ingress starts logging `502`.
 
-Điều tra:
+Investigation:
 
-1. `docker top` cho thấy PID 1 là shell/tail, không còn JVM.
-2. `docker logs` không có thông tin shutdown rõ và container exit code chưa thay đổi.
-3. Restart policy không kích hoạt vì main process chưa thoát.
-4. Đội vận hành phải restart bằng tay và sau đó ứng dụng hoạt động tạm thời.
+1. `docker top` shows PID 1 is shell/`tail`; the JVM is gone.
+2. `docker logs` lacks clear shutdown details and the container exit code never changed.
+3. The restart policy never triggered because the main process never exited.
+4. Operators had to restart manually, temporarily restoring service.
 
-**Sửa:** chuyển thành foreground `CMD ["catalina.sh","run"]` với entrypoint forward signal đúng, thêm liveness/readiness theo khả năng thực tế của app, quản lý JVM/container memory, rồi kiểm thử OOM/crash trên staging. Không giữ một `tail` để chứng minh container “healthy”.
+**Fix:** switch to foreground `CMD ["catalina.sh","run"]` with a signal-forwarding entrypoint, add realistic liveness/readiness probes, manage JVM/container memory, and test OOM/crashes in staging. Never keep a `tail` process pretending the container is "healthy".
 
-**Xác minh sau sửa:** JVM exit khiến container exit; logs có thể được thu thập; restart behavior phù hợp policy; user impact giảm và alert phát hiện sự cố sớm. Dù vậy, vẫn phải sửa nguyên nhân OOM chứ không chỉ thay CMD.
+**Post-fix verification:** JVM exit causes container exit; logs are collected; restart behavior follows policy; user impact drops and alerts catch failures early. Still fix the underlying OOM cause rather than merely changing `CMD`.
 
-## 21. Tình huống production: Kubernetes rollout cắt request ở 30 giây
+## 21. Production Scenario: Kubernetes Rollout Cuts Requests at 30 Seconds
 
-Giả sử một dịch vụ Spring Boot + embedded Tomcat xử lý job export có thể chạy 45 giây. Pod được cấu hình:
+Suppose a Spring Boot + embedded Tomcat service runs export jobs taking up to 45 seconds. The Pod specifies:
 
 ~~~yaml
 terminationGracePeriodSeconds: 30
 ~~~
 
-Trong khi:
+While:
 
 ~~~properties
 server.shutdown=graceful
 spring.lifecycle.timeout-per-shutdown-phase=60s
 ~~~
 
-Khi rollout, Pod nhận stop signal và Boot bắt đầu đợi các request. Nhưng ở khoảng 30 giây từ lúc termination bắt đầu (có thể bao gồm preStop), kubelet/runtime có thể buộc kill process. Một số client nhận response bị cắt, còn export đang ghi file tạm.
+On rollout, the Pod receives the stop signal and Boot begins waiting for active requests. However, around 30 seconds from termination start (including any preStop), kubelet/runtime forcefully kills the process. Some clients receive truncated responses while exports are mid-write to temp files.
 
-**Cách giải quyết không chỉ là tăng một con số:**
+**The solution goes beyond increasing one number:**
 
-1. Đo request duration distribution và loại request 45 giây đó có nên là synchronous endpoint không.
-2. Nếu cần xử lý dài, chuyển sang asynchronous export job với durable state, trả job ID và cho client poll/download sau.
-3. Nếu vẫn cần synchronous, điều chỉnh graceful deadline, Pod grace và LB draining **cùng nhau**, chừa margin.
-4. Dọn/quarantine file tạm và bảo đảm job không bị xử lý trùng sau restart.
-5. Kiểm tra readiness, ingress target removal, in-flight requests và client retry strategy.
-6. Test rollout/staging có tải thực, đo error ratio/p99 và verify completeness của file export.
-7. Có canary/rollback nếu request termination behavior xấu đi.
+1. Measure the request duration distribution and evaluate whether 45-second exports belong on a synchronous endpoint.
+2. For long processing, move to asynchronous export jobs with durable state, returning a job ID for polling/downloading later.
+3. If synchronous remains required, align graceful deadline, Pod grace, and LB draining **together**, leaving margin.
+4. Clean up/quarantine temporary files and ensure jobs are not duplicated after restart.
+5. Verify readiness, ingress target removal, in-flight requests, and client retry strategy.
+6. Load-test rollouts in staging, measuring error ratio/p99 and verifying exported file completeness.
+7. Maintain canary/rollback if request termination degrades.
 
-Một request HTTP còn chạy 45 giây trên một node đang bị loại bỏ có thể được cho hoàn tất nếu deadline và hệ thống đủ điều kiện; nhưng nếu quá lâu, kiến trúc durable async thường linh hoạt hơn.
+A 45-second HTTP request running on a draining node can complete if deadlines and infrastructure permit; for anything longer, durable async architectures scale much better.
 
-## 22. Checklist trước khi đưa Tomcat container lên production
+## 22. Pre-Production Checklist for Tomcat Containers
 
-### A. Process và startup
+### A. Process and Startup
 
-- [ ] Main command là `catalina.sh run` hoặc `java -jar` tương ứng, không phải `startup.sh`/`catalina.sh start` rồi tail log.
-- [ ] Đã kiểm tra thực tế PID 1/child process bằng công cụ runtime, không chỉ đọc Dockerfile.
-- [ ] Wrapper script dùng `exec` hoặc có supervisor/init được kiểm chứng để forward signal và reap children.
-- [ ] Không có `nohup`/background daemon vô tình che việc Java process đã chết.
-- [ ] Image có version/digest được kiểm duyệt và được scan trước release.
-- [ ] Cổng, bind address, quyền non-root, temp/log directories được cấu hình phù hợp.
+- [ ] Main command is `catalina.sh run` or `java -jar`, not `startup.sh`/`catalina.sh start` followed by `tail`.
+- [ ] Verified actual PID 1/child processes using runtime tools, not just by reading the Dockerfile.
+- [ ] Wrapper scripts use `exec` or a verified init/supervisor that forwards signals and reaps children.
+- [ ] No `nohup`/background daemons accidentally masking a dead Java process.
+- [ ] Image uses a reviewed version/digest and passed vulnerability scans before release.
+- [ ] Ports, bind addresses, non-root permissions, and temp/log directories configured properly.
 
-### B. Signal và deadline
+### B. Signals and Deadlines
 
-- [ ] Stop signal hiệu lực được xác minh (thường là SIGTERM trên Linux).
-- [ ] Đã kiểm chứng JVM/Tomcat nhận signal và thực thi shutdown lifecycle.
-- [ ] Docker/Compose stop grace hoặc Kubernetes termination grace đủ theo số đo.
-- [ ] Nếu có preStop, đã đo tác động vào budget chung và endpoint propagation.
-- [ ] Các task/SDK/HTTP/JDBC clients app-owned có cleanup với timeout hữu hạn.
-- [ ] Không dựa vào shutdown hooks cho SIGKILL/OOMKill hoặc sự cố mất điện.
+- [ ] Effective stop signal verified (usually SIGTERM on Linux).
+- [ ] Verified JVM/Tomcat receives the signal and runs shutdown lifecycle hooks.
+- [ ] Docker/Compose stop grace or Kubernetes termination grace matches measured timings.
+- [ ] If `preStop` is used, measured its impact on the shared budget and endpoint propagation.
+- [ ] App-owned tasks/SDKs/HTTP/JDBC clients clean up within finite timeouts.
+- [ ] No reliance on shutdown hooks during SIGKILL/OOMKill or power loss.
 
-### C. Readiness và draining
+### C. Readiness and Draining
 
-- [ ] Startup, liveness và readiness probes có endpoint đúng và semantics rõ ràng.
-- [ ] Liveness không restart toàn bộ fleet vì một dependency shared tạm lỗi.
-- [ ] LB/Ingress/EndpointSlice propagation và old keep-alive connections được thử trong rollout.
-- [ ] Request in-flight có deadline, retry và idempotency contract phù hợp.
-- [ ] WebSocket/SSE có reconnect/resume/backoff; không đợi connection sống vô hạn.
-- [ ] Stateful sessions được xử lý theo kiến trúc HA, không giả định node cũ sống mãi.
-- [ ] Background message consumers không tiếp tục nhận việc mới sau drain.
+- [ ] Startup, liveness, and readiness probes have accurate endpoints and clear semantics.
+- [ ] Liveness does not restart the entire fleet on transient shared dependency glitches.
+- [ ] LB/Ingress/EndpointSlice propagation and existing keep-alive connections tested during rollouts.
+- [ ] In-flight requests have proper deadlines, retries, and idempotency contracts.
+- [ ] WebSockets/SSE support reconnect/resume/backoff without waiting indefinitely.
+- [ ] Stateful sessions follow an HA architecture rather than assuming old nodes stay up.
+- [ ] Background message consumers stop taking new work upon draining.
 
-### D. Monitoring và kiểm chứng
+### D. Monitoring and Verification
 
-- [ ] Có startup/shutdown logs với timestamp, build ID và instance metadata.
-- [ ] Container exit code, OOMKilled, restarts và Kubernetes termination events có monitoring.
-- [ ] Có edge HTTP error/latency SLIs, Tomcat worker/connection metrics và JVM memory/GC.
-- [ ] Đã thử `docker stop`, rollout và request chậm trên staging, có PASS/FAIL rõ.
-- [ ] Đã thử forced termination/fault injection ở môi trường được phép để kiểm chứng recovery.
-- [ ] Logs/JFR/thread dumps bảo vệ secrets và có retention phù hợp.
-- [ ] Có canary/rollback plan và runbook cho SIGTERM không tới Java, stop timeout và forced kill.
-- [ ] Sau rollout, xác minh kết quả nghiệp vụ và user-facing SLO, không chỉ Pod status “Running”.
+- [ ] Startup/shutdown logs include timestamps, build ID, and instance metadata.
+- [ ] Container exit codes, `OOMKilled`, restarts, and Kubernetes termination events are monitored.
+- [ ] Edge HTTP error/latency SLIs, Tomcat worker/connection metrics, and JVM memory/GC tracked.
+- [ ] Tested `docker stop`, rollouts, and slow requests in staging with clear PASS/FAIL criteria.
+- [ ] Tested forced termination/fault injection in authorized environments to verify recovery.
+- [ ] Logs/JFR/thread dumps protect secrets and obey retention rules.
+- [ ] Canary/rollback plan and runbooks exist for unforwarded SIGTERM, stop timeouts, and forced kills.
+- [ ] Post-rollout verification checks real business outcomes and user-facing SLOs, not just Pod status "Running".
 
-## Kết luận
+## Conclusion
 
-**Chạy Tomcat foreground là điều kiện nền tảng để container runtime quản lý đúng vòng đời của Java process.** Với Tomcat standalone, thường dùng `catalina.sh run`; với Tomcat nhúng trong Spring Boot hoặc executable JAR, dùng `java -jar`. Tránh `startup.sh`, `catalina.sh start` kết hợp `tail -f`, và shell wrappers không dùng `exec` hoặc không forward signal đúng.
+**Running Tomcat in the foreground is foundational for container runtimes to manage the Java process lifecycle accurately.** For standalone Tomcat, typically use `catalina.sh run`; for Tomcat embedded in Spring Boot or executable JARs, use `java -jar`. Avoid `startup.sh`, `catalina.sh start` paired with `tail -f`, and shell wrappers that omit `exec` or drop signals.
 
-Trong Linux containers, **PID 1** là điểm nhận stop signal; Docker/Kubernetes thường gửi **SIGTERM** rồi buộc dừng bằng **SIGKILL** nếu vượt grace period. Để graceful shutdown thực sự hữu ích, cần đồng bộ **Tomcat/Boot shutdown lifecycle**, readiness/endpoint draining, termination deadline, HTTP in-flight handling, session/WebSocket strategy và cleanup của SDK/background jobs. Không một cấu hình đơn lẻ nào bảo đảm không mất request khi node bị xóa.
+In Linux containers, **PID 1** receives the stop signal; Docker/Kubernetes normally send **SIGTERM** and escalate to **SIGKILL** if the grace period expires. For graceful shutdown to truly pay off, align the **Tomcat/Boot shutdown lifecycle**, readiness/endpoint draining, termination deadlines, HTTP in-flight handling, session/WebSocket strategies, and cleanup of SDKs/background jobs. No single setting guarantees zero dropped requests when a node disappears.
 
-Một hệ thống sẵn sàng production phải chứng minh qua kiểm thử rằng **signal đến đúng JVM, process kết thúc trong deadline, không để lại tác dụng phụ bất ngờ và traffic của người dùng được phục hồi an toàn sau rollout hoặc crash**. Đó mới là mục tiêu của foreground execution và truyền tín hiệu dừng trong Apache Tomcat container.
-
-
-
-
-
+A production-ready system proves through testing that **signals reach the JVM, processes exit within deadlines, unexpected side effects are prevented, and user traffic recovers safely after rollouts or crashes**. That is the goal of foreground execution and proper stop-signal forwarding in Apache Tomcat containers.

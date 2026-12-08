@@ -1,21 +1,21 @@
-# Tìm kiếm theo định danh, điều kiện lọc, phân trang và sắp xếp
+# Lookup by Identifier, Filtering, Pagination, and Sorting
 
-Tầng truy cập dữ liệu không chỉ đọc một bản ghi theo khóa chính hoặc lưu một đối tượng. Trong ứng dụng thực tế, nó còn phải phục vụ các màn hình danh sách và chức năng tìm kiếm: tìm đơn hàng theo mã, lọc theo trạng thái và khoảng thời gian, sắp xếp theo ngày tạo hoặc tổng tiền, rồi chia kết quả thành từng trang.
+The data access layer does more than read a single record by primary key or save an object. In real-world applications, it also serves list screens and search features: finding orders by code, filtering by status and date range, sorting by creation date or total amount, and splitting results into pages.
 
-Thiết kế tốt cho các truy vấn này giúp ứng dụng trả đúng dữ liệu, tránh tải quá nhiều bản ghi, giữ kết quả ổn định khi người dùng chuyển trang và bảo vệ hệ thống trước những tham số truy vấn không hợp lệ. Bài học này tập trung vào cách tầng truy cập dữ liệu thực hiện các nhu cầu đó trong ứng dụng Java/Spring. Đây là một phần của việc tổ chức phần mềm theo kiến trúc phân tầng: tầng trình bày nhận tham số, tầng ứng dụng diễn đạt nhu cầu của use case, còn repository và adapter dữ liệu chuyển nhu cầu thành truy vấn phù hợp với kho lưu trữ.
+Well-designed queries help the application return accurate data, avoid loading too many records, keep results stable as users paginate, and protect the system against invalid query parameters. This lesson focuses on how the data access layer handles these needs in a Java/Spring application. This is part of organizing software with layered architecture: the presentation layer receives parameters, the application layer expresses use case needs, and repositories and data adapters translate those needs into queries suited to the data store.
 
-## 1. Tìm kiếm theo định danh
+## 1. Lookup by Identifier
 
-Mỗi bản ghi thường có một định danh ổn định, chẳng hạn UUID hoặc số nguyên tăng dần. Tìm theo định danh thường là truy vấn đơn giản và có thể tận dụng chỉ mục khóa chính của cơ sở dữ liệu.
+Each record typically has a stable identifier, such as a UUID or auto-incrementing integer. Looking up by identifier is usually a simple query and can leverage the database's primary key index.
 
-Với Spring Data JPA, repository kế thừa `JpaRepository` đã có sẵn `findById`, `existsById` và `deleteById`:
+With Spring Data JPA, a repository extending `JpaRepository` already provides `findById`, `existsById`, and `deleteById`:
 
 ```java
 public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 }
 ```
 
-Application service có thể dùng `findById` để lấy bản ghi và chuyển trường hợp không tồn tại thành kết quả nghiệp vụ phù hợp:
+The application service can use `findById` to retrieve the record and translate the missing case into an appropriate business outcome:
 
 ```java
 @Service
@@ -34,11 +34,11 @@ class GetOrderService {
 }
 ```
 
-`findById` trả về `Optional` vì bản ghi có thể không tồn tại. Tầng ứng dụng quyết định ý nghĩa của trường hợp đó đối với use case; tầng trình bày có thể ánh xạ `OrderNotFoundException` thành HTTP `404 Not Found`. Không nên trả một đối tượng rỗng hoặc `null` khiến tầng gọi phải đoán ý nghĩa.
+`findById` returns `Optional` because the record might not exist. The application layer decides what that means for the use case; the presentation layer can map `OrderNotFoundException` to HTTP `404 Not Found`. Do not return an empty object or `null` that forces callers to guess its meaning.
 
-Định danh trong URL cũng không mặc nhiên chứng minh người gọi được phép xem bản ghi. Với dữ liệu nhiều khách hàng hoặc nhiều tổ chức, cần áp dụng điều kiện sở hữu hoặc tenant trong truy vấn, hay kiểm tra quyền truy cập trước khi trả kết quả. Tránh để một người dùng đoán UUID hoặc ID tuần tự rồi đọc dữ liệu của người khác. Chính sách bảo mật phải được thực thi ở phía máy chủ.
+An identifier in a URL also does not inherently prove the caller is authorized to view the record. For multi-customer or multi-tenant data, enforce ownership or tenant conditions in the query, or verify access rights before returning results. Prevent a user from guessing UUIDs or sequential IDs to read someone else's data. Security policies must be enforced on the server side.
 
-Đôi khi người dùng tìm theo mã nghiệp vụ như `ORD-2026-00125`, không phải khóa chính của bảng. Khi đó nên đặt tên phương thức thể hiện rõ trường tìm kiếm:
+Sometimes users search by a business code such as `ORD-2026-00125` rather than the table's primary key. In that case, name the method clearly after the search field:
 
 ```java
 public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
@@ -46,17 +46,17 @@ public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 }
 ```
 
-Nếu mã đơn hàng chỉ duy nhất trong phạm vi một tenant, chữ ký truy vấn cần mang cả tenant hoặc phạm vi tương ứng, ví dụ `findByTenantIdAndOrderNumber(...)`. Ràng buộc duy nhất ở cơ sở dữ liệu cũng cần phản ánh cùng phạm vi đó. Không nên giả định mã hiển thị luôn duy nhất toàn hệ thống.
+If an order number is only unique within a single tenant, the query signature must include the tenant or corresponding scope, e.g., `findByTenantIdAndOrderNumber(...)`. Database unique constraints should reflect that same scope. Never assume display codes are globally unique across the entire system.
 
-## 2. Lọc theo nhiều điều kiện
+## 2. Filtering by Multiple Criteria
 
-Một màn hình danh sách đơn hàng có thể cho phép lọc theo khách hàng, trạng thái, ngày tạo và khoảng tổng tiền. Các điều kiện có thể được kết hợp tùy lựa chọn của người dùng. Ví dụ:
+An order list screen might allow filtering by customer, status, creation date, and total amount range. Criteria can be combined based on the user's selections. For example:
 
 ```text
 GET /api/orders?status=PAID&from=2026-10-01T00:00:00Z&before=2026-11-01T00:00:00Z&minTotal=100000
 ```
 
-Tầng trình bày đọc query parameter và chuyển chúng thành một đối tượng tiêu chí tìm kiếm. Đối tượng này mô tả nhu cầu của use case, không phải một câu SQL hoặc cấu trúc bảng:
+The presentation layer reads query parameters and converts them into a search criteria object. This object describes the use case's needs, not an SQL statement or table structure:
 
 ```java
 public record OrderSearchCriteria(
@@ -69,9 +69,9 @@ public record OrderSearchCriteria(
 }
 ```
 
-Trong ví dụ, `createdFrom` là mốc bao gồm và `createdBefore` là mốc kết thúc không bao gồm. Dùng khoảng thời gian nửa mở `[from, before)` giúp tránh lỗi ở ranh giới ngày do độ chính xác timestamp khác nhau. Nếu API nhận ngày lịch, cần quy định múi giờ áp dụng (thường là múi giờ nghiệp vụ hoặc UTC) và chuyển ngày bắt đầu/kết thúc thành `Instant` nhất quán.
+In this example, `createdFrom` is an inclusive bound and `createdBefore` is an exclusive end bound. Using a half-open interval `[from, before)` helps avoid boundary bugs caused by varying timestamp precision. If the API accepts calendar dates, define the applicable time zone (typically business time zone or UTC) and convert start/end dates into consistent `Instant` values.
 
-Với điều kiện đơn giản, Spring Data có thể suy ra truy vấn từ tên phương thức:
+For simple criteria, Spring Data can derive queries from method names:
 
 ```java
 Page<OrderEntity> findByCustomerIdAndStatus(
@@ -80,7 +80,7 @@ Page<OrderEntity> findByCustomerIdAndStatus(
         Pageable pageable);
 ```
 
-Cách này dễ đọc khi số điều kiện ít và cấu trúc truy vấn ổn định. Nếu có nhiều bộ lọc tùy chọn, tên phương thức sẽ dài và sinh ra nhiều tổ hợp. Khi đó có thể dùng `JpaSpecificationExecutor` để xây dựng điều kiện động:
+This is readable when the number of criteria is small and the query shape is stable. With many optional filters, method names grow long and produce too many combinations. In that case, you can use `JpaSpecificationExecutor` to build dynamic criteria:
 
 ```java
 public interface OrderRepository extends
@@ -89,7 +89,7 @@ public interface OrderRepository extends
 }
 ```
 
-Mỗi tiêu chí có thể tạo một `Specification` nhỏ:
+Each criterion can produce a small `Specification`:
 
 ```java
 final class OrderSpecifications {
@@ -116,7 +116,7 @@ final class OrderSpecifications {
 }
 ```
 
-Application service kết hợp những điều kiện thực sự được cung cấp:
+The application service combines only the criteria actually provided:
 
 ```java
 @Service
@@ -152,15 +152,15 @@ class SearchOrdersService {
 }
 ```
 
-Đây là ví dụ rút gọn: một ứng dụng thực tế cần xác thực các giá trị trước khi tạo criteria, kiểm tra `createdFrom` nhỏ hơn `createdBefore`, `minTotal` không vượt `maxTotal`, và bổ sung điều kiện khoảng tiền nếu API cung cấp các trường đó. Nếu tổng tiền được lưu ở bảng khác hoặc phải tính từ dòng hàng, cần chọn cách truy vấn phù hợp với mô hình dữ liệu và hiệu năng; không nên mặc định rằng có thể lọc trên một thuộc tính không tồn tại trong entity.
+This is a condensed example: a real application needs to validate values before creating criteria, check that `createdFrom` is before `createdBefore`, ensure `minTotal` does not exceed `maxTotal`, and add amount range predicates if the API exposes those fields. If total amounts are stored in another table or computed from order lines, choose a query strategy aligned with the data model and performance; do not assume you can filter on a property that does not exist on the entity.
 
-Với truy vấn phức tạp hơn, có thể dùng Criteria API, QueryDSL, JPQL hoặc native SQL. Chọn công cụ theo độ phức tạp, khả năng bảo trì và hiệu năng; không cần đưa mọi truy vấn vào `Specification`.
+For more complex queries, Criteria API, QueryDSL, JPQL, or native SQL can be used. Pick the tool based on complexity, maintainability, and performance; there is no need to force every query into `Specification`.
 
-## 3. Phân trang: chỉ lấy phần dữ liệu cần thiết
+## 3. Pagination: Fetching Only Needed Data
 
-Một bảng danh sách có thể chứa hàng trăm nghìn đơn hàng. Nếu mỗi lần mở trang đều tải tất cả bản ghi về bộ nhớ rồi mới cắt thành 20 phần tử, ứng dụng sẽ tốn tài nguyên và truyền dữ liệu không cần thiết. Phân trang nên được thực hiện tại tầng truy cập dữ liệu để cơ sở dữ liệu chỉ trả phần kết quả được yêu cầu.
+A list table may contain hundreds of thousands of orders. Loading every record into memory on every page open only to slice 20 items wastes resources and transfers unnecessary data. Pagination should happen at the data access layer so the database returns only the requested subset.
 
-Spring Data dùng `Pageable` để mô tả số trang, kích thước trang và thứ tự sắp xếp:
+Spring Data uses `Pageable` to describe page number, page size, and sort order:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -171,18 +171,18 @@ Pageable pageable = PageRequest.of(
 Page<OrderEntity> result = orders.findAll(pageable);
 ```
 
-`PageRequest.of(0, 20, ...)` yêu cầu trang đầu tiên, tối đa 20 phần tử. Spring Data mặc định đánh số trang từ 0. Nếu API công khai dùng số trang bắt đầu từ 1 cho thuận tiện người dùng, tầng trình bày cần chuyển đổi một cách nhất quán trước khi tạo `PageRequest`.
+`PageRequest.of(0, 20, ...)` requests the first page with at most 20 items. Spring Data defaults to zero-based page numbering. If the public API uses 1-based page numbers for user convenience, the presentation layer must convert consistently before constructing `PageRequest`.
 
-Một `Page<T>` thường cung cấp:
+A `Page<T>` typically provides:
 
-- `getContent()`: danh sách phần tử trong trang hiện tại.
-- `getNumber()` và `getSize()`: số trang và kích thước trang.
-- `getTotalElements()` và `getTotalPages()`: tổng số phần tử và tổng số trang.
-- `hasNext()` và `hasPrevious()`: thông tin điều hướng.
+- `getContent()`: list of items in the current page.
+- `getNumber()` and `getSize()`: page number and page size.
+- `getTotalElements()` and `getTotalPages()`: total element count and total page count.
+- `hasNext()` and `hasPrevious()`: navigation flags.
 
-Để tính tổng số phần tử, Spring Data thường thực hiện thêm một truy vấn `COUNT` ngoài truy vấn lấy nội dung. Với truy vấn join hoặc bộ lọc phức tạp, truy vấn đếm có thể tốn kém. Nếu giao diện chỉ cần biết còn trang tiếp theo hay không, `Slice<T>` có thể phù hợp hơn vì không cần cung cấp tổng số trang; framework thường lấy thêm một bản ghi để xác định có trang tiếp theo.
+To compute total elements, Spring Data typically runs an extra `COUNT` query in addition to the content query. With complex joins or filters, the count query can be expensive. If the UI only needs to know whether a next page exists, `Slice<T>` may be more suitable because it avoids computing total pages; the framework usually fetches one extra record to determine whether another page follows.
 
-Repository có thể khai báo:
+A repository can declare:
 
 ```java
 Page<OrderEntity> findByStatus(OrderStatus status, Pageable pageable);
@@ -190,18 +190,18 @@ Page<OrderEntity> findByStatus(OrderStatus status, Pageable pageable);
 Slice<OrderEntity> findByCustomerId(UUID customerId, Pageable pageable);
 ```
 
-Không nên nhận kích thước trang tùy ý mà không giới hạn. Một client gửi `size=1000000` có thể gây truy vấn nặng và tạo áp lực bộ nhớ. API nên đặt kích thước mặc định và mức tối đa, chẳng hạn mặc định 20 và tối đa 100, theo nhu cầu sản phẩm và khả năng hệ thống.
+Never accept an unbounded arbitrary page size. A client sending `size=1000000` can cause heavy queries and memory pressure. The API should enforce a default and maximum size, such as default 20 and maximum 100, based on product requirements and system capacity.
 
-## 4. Sắp xếp có kiểm soát và ổn định
+## 4. Controlled and Deterministic Sorting
 
-Sắp xếp xác định thứ tự bản ghi trước khi chia trang. Ví dụ người dùng muốn đơn hàng mới nhất xuất hiện trước:
+Sorting defines record ordering before pagination slices the results. For example, a user wants the newest orders first:
 
 ```java
 Sort sort = Sort.by(Sort.Order.desc("createdAt"));
 Pageable pageable = PageRequest.of(0, 20, sort);
 ```
 
-Một điểm quan trọng: thứ tự cần có tính ổn định. Nếu nhiều đơn hàng có cùng `createdAt`, cơ sở dữ liệu có thể trả chúng theo thứ tự khác nhau giữa các lần truy vấn. Khi người dùng chuyển trang, một bản ghi có thể lặp lại hoặc bị bỏ qua. Hãy thêm một khóa phân biệt làm tiêu chí phụ:
+One critical detail: ordering must be deterministic. If multiple orders share the same `createdAt`, the database may return them in different orders across queries. When a user moves between pages, a record can appear twice or be skipped. Add a unique tie-breaker as a secondary sort criterion:
 
 ```java
 Sort sort = Sort.by(
@@ -210,9 +210,9 @@ Sort sort = Sort.by(
 Pageable pageable = PageRequest.of(0, 20, sort);
 ```
 
-Trong Spring Data, thuộc tính dùng trong `Sort` thường là tên thuộc tính entity, không phải tên cột SQL. Không truyền trực tiếp một chuỗi sắp xếp tùy ý từ client vào truy vấn. Hãy ánh xạ các lựa chọn công khai như `createdAt`, `total` hoặc `status` sang danh sách thuộc tính được phép. Cách này ngăn client yêu cầu sắp xếp theo trường nội bộ hoặc đường dẫn quan hệ không được công khai, đồng thời giúp kiểm soát chi phí truy vấn.
+In Spring Data, properties used in `Sort` are typically entity property names, not SQL column names. Never pass an arbitrary sort string directly from the client into the query. Map public options such as `createdAt`, `total`, or `status` through an allowlist of permitted properties. This prevents clients from sorting by internal fields or unexposed association paths, while helping control query cost.
 
-Ví dụ tầng trình bày tạo `Pageable` với allowlist:
+Example of the presentation layer building a `Pageable` with an allowlist:
 
 ```java
 private static final Map<String, String> SORT_FIELDS = Map.of(
@@ -222,16 +222,16 @@ private static final Map<String, String> SORT_FIELDS = Map.of(
 
 Pageable toPageable(int page, int size, String sortKey, String direction) {
     if (page < 0 || page > 10_000) {
-        throw new IllegalArgumentException("page không hợp lệ");
+        throw new IllegalArgumentException("Invalid page");
     }
     int safeSize = Math.min(Math.max(size, 1), 100);
 
     String property = SORT_FIELDS.get(sortKey);
     if (property == null) {
-        throw new IllegalArgumentException("sortKey không hợp lệ");
+        throw new IllegalArgumentException("Invalid sortKey");
     }
     if (!"asc".equalsIgnoreCase(direction) && !"desc".equalsIgnoreCase(direction)) {
-        throw new IllegalArgumentException("direction không hợp lệ");
+        throw new IllegalArgumentException("Invalid direction");
     }
     Sort.Direction order = "asc".equalsIgnoreCase(direction)
             ? Sort.Direction.ASC : Sort.Direction.DESC;
@@ -244,17 +244,17 @@ Pageable toPageable(int page, int size, String sortKey, String direction) {
 }
 ```
 
-Đây là mã minh họa; trong ứng dụng thật, giới hạn trang và kích thước cần được chọn theo khả năng hệ thống và hợp đồng API. Ví dụ từ chối `page` vượt giới hạn, `size` được chặn trong khoảng 1–100, còn `sortKey` và `direction` phải thuộc tập giá trị được hỗ trợ. Allowlist phải được duy trì cùng với các thuộc tính được công khai của API.
+This is illustrative code; in a real application, page limits and sizes must be chosen based on system capacity and the API contract. For example, rejecting out-of-range `page`, clamping `size` to 1–100, and requiring `sortKey` and `direction` to belong to supported values. The allowlist must be maintained alongside the API's published fields.
 
-Hãy quy định rõ cách xử lý giá trị `null`, thứ tự chữ hoa/chữ thường và collation nếu các trường đó được sắp xếp. Hành vi có thể khác nhau giữa các hệ quản trị cơ sở dữ liệu. Với trường hợp nghiệp vụ yêu cầu thứ tự cụ thể, hãy cấu hình hoặc biểu diễn quy tắc đó rõ ràng trong truy vấn.
+Explicitly define how `null` values, case sensitivity, and collation are handled when sorting on such fields. Behavior can differ across database engines. When business requirements dictate a specific order, configure or express that rule explicitly in the query.
 
-## 5. Offset pagination và keyset pagination
+## 5. Offset Pagination vs. Keyset Pagination
 
-`PageRequest` thường được triển khai bằng phân trang offset/limit. Ví dụ trang 3 với 20 phần tử có thể tương đương `LIMIT 20 OFFSET 60`. Cách này dễ hiểu, cho phép nhảy tới một trang bất kỳ và phù hợp với nhiều màn hình quản trị có quy mô vừa phải.
+`PageRequest` is usually implemented using offset/limit pagination. For example, page 3 with 20 items may translate to `LIMIT 20 OFFSET 60`. This is easy to understand, allows jumping to any page, and works well for many medium-sized admin screens.
 
-Tuy nhiên, offset lớn có thể tốn kém: cơ sở dữ liệu vẫn phải tìm hoặc bỏ qua nhiều hàng trước khi trả phần cần thiết. Ngoài ra, khi dữ liệu mới được chèn hoặc bản ghi bị xóa giữa hai lần người dùng chuyển trang, vị trí offset dịch chuyển và kết quả có thể lặp hoặc thiếu dù đã sắp xếp ổn định.
+However, large offsets can be costly: the database still has to locate or skip many rows before returning the requested slice. Moreover, when new data is inserted or records are deleted between page loads, offset positions shift and results can repeat or skip items even with deterministic sorting.
 
-Với danh sách rất lớn hoặc luồng cuộn liên tục, có thể dùng **keyset pagination** (còn gọi là seek pagination). Thay vì gửi số trang, client gửi cursor chứa giá trị sắp xếp của phần tử cuối trang trước. Nếu sắp xếp theo `createdAt DESC, id DESC`, trang tiếp theo lấy các bản ghi thỏa điều kiện:
+For very large lists or continuous scrolling feeds, **keyset pagination** (also called seek pagination) can be used. Instead of sending a page number, the client sends a cursor containing the sort key values of the last item on the previous page. When sorting by `createdAt DESC, id DESC`, the next page fetches records matching:
 
 ```sql
 WHERE created_at < :lastCreatedAt
@@ -263,21 +263,21 @@ ORDER BY created_at DESC, id DESC
 LIMIT :pageSize
 ```
 
-Cursor gồm cả `createdAt` và `id` vì `createdAt` có thể trùng. Với thứ tự tăng dần, điều kiện so sánh đổi tương ứng. Khi có nhiều trường sắp xếp hoặc có giá trị null, logic cursor phải phản ánh chính xác thứ tự đó.
+The cursor includes both `createdAt` and `id` because `createdAt` can collide. For ascending order, comparison operators flip accordingly. When sorting by multiple fields or nullable values, cursor logic must reflect that exact ordering.
 
-| Tiêu chí | Offset pagination | Keyset pagination |
+| Criterion | Offset pagination | Keyset pagination |
 |---|---|---|
-| Cách yêu cầu trang | Số trang hoặc offset | Cursor từ phần tử cuối trang trước |
-| Nhảy tới trang tùy ý | Dễ hỗ trợ | Không thuận tiện; thường phải đi tuần tự |
-| Trang rất sâu | Có thể chậm do offset lớn | Thường hiệu quả hơn nếu có chỉ mục phù hợp |
-| Dữ liệu thay đổi giữa các lần tải | Có thể lặp hoặc bỏ sót do dịch chuyển offset | Ổn định hơn theo khóa cursor, nhưng vẫn cần hiểu dữ liệu mới và thay đổi khóa sắp xếp |
-| Phù hợp | Bảng quản trị, danh sách vừa, cần tổng số trang | Feed lớn, cuộn vô hạn, dữ liệu lớn và thứ tự có chỉ mục |
+| How a page is requested | Page number or offset | Cursor from the last item of the previous page |
+| Jumping to an arbitrary page | Easy to support | Inconvenient; usually sequential navigation |
+| Very deep pages | Can be slow due to large offsets | Often more efficient with a matching index |
+| Data changing between loads | Can duplicate or skip due to offset drift | More stable around cursor keys, though new items and sort-key updates still require care |
+| Best suited for | Admin tables, medium lists, when total page count is needed | Large feeds, infinite scroll, high-volume data with indexed order |
 
-Keyset không tự tạo ra một snapshot nhất quán tuyệt đối. Nếu một bản ghi thay đổi giá trị sắp xếp trong lúc người dùng đang duyệt, nó vẫn có thể chuyển vị trí. Nếu cần tính nhất quán theo snapshot, phải thiết kế thêm theo khả năng transaction hoặc snapshot của hệ quản trị dữ liệu. Cursor cũng nên được mã hóa hoặc ký nếu chứa thông tin nội bộ và cần chống sửa đổi.
+Keyset pagination does not automatically create an absolute consistent snapshot. If a record's sort value changes while a user is browsing, it can still move positions. If snapshot consistency is required, additional design using database transactions or snapshot capabilities is needed. Cursors should also be encoded or signed if they contain internal details and require tamper protection.
 
-## 6. Chọn Page, Slice hay projection
+## 6. Choosing Page, Slice, or Projection
 
-Không phải màn hình nào cũng cần tải toàn bộ entity. Một danh sách chỉ hiển thị mã đơn, ngày tạo, trạng thái và tổng tiền có thể dùng projection để lấy đúng các cột cần thiết:
+Not every screen needs to load the full entity. A list showing only order number, creation date, status, and total amount can use a projection to fetch only the required columns:
 
 ```java
 public interface OrderListItem {
@@ -295,31 +295,31 @@ public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 }
 ```
 
-Projection có thể giảm lượng dữ liệu đọc và tránh tải quan hệ không cần thiết. Với truy vấn tùy chỉnh, có thể dùng DTO projection qua JPQL constructor expression hoặc native query nếu cần. Hãy cân nhắc fetch strategy và N+1 query: truy vấn danh sách entity rồi truy cập lazy relationship từng dòng có thể tạo ra nhiều truy vấn phụ. Không nên giải quyết N+1 bằng cách fetch join tùy tiện trên collection khi phân trang, vì join có thể nhân số dòng và làm sai phân trang hoặc buộc framework xử lý rất tốn kém. Projection hoặc truy vấn hai bước có thể phù hợp hơn.
+Projections reduce the amount of data read and avoid loading unnecessary relationships. For custom queries, DTO projections via JPQL constructor expressions or native queries can be used if needed. Consider fetch strategies and N+1 queries: querying a list of entities and then accessing lazy associations per row can trigger many extra queries. Do not fix N+1 by blindly fetch-joining collections during pagination, because joins multiply rows and break pagination or force expensive in-memory pagination by the framework. Projections or two-step queries can be better suited.
 
-Nếu cần tổng số kết quả, dùng `Page`; nếu chỉ cần biết có trang tiếp theo, dùng `Slice`; nếu API theo cursor, trả cursor kế tiếp cùng danh sách. Hợp đồng API nên chỉ đưa metadata mà client thực sự cần.
+If total count is required, use `Page`; if only knowing whether another page exists is needed, use `Slice`; if the API is cursor-based, return the next cursor alongside the list. The API contract should include only metadata the client actually uses.
 
-## 7. Hiệu năng truy vấn và chỉ mục
+## 7. Query Performance and Indexes
 
-Các bộ lọc và cách sắp xếp thường quyết định chỉ mục cần thiết. Nếu truy vấn thường xuyên lọc theo `customer_id` và `status`, sau đó sắp xếp theo `created_at`, một chỉ mục ghép như `(customer_id, status, created_at, id)` có thể hữu ích. Tuy nhiên, thứ tự cột trong chỉ mục phụ thuộc mẫu truy vấn, độ chọn lọc và hệ quản trị dữ liệu; không có một chỉ mục tối ưu cho mọi tổ hợp.
+Filters and sorting usually dictate which indexes are needed. If a query frequently filters by `customer_id` and `status`, and then sorts by `created_at`, a composite index such as `(customer_id, status, created_at, id)` can be helpful. However, index column order depends on query patterns, selectivity, and the database engine; no single index is optimal for every combination.
 
-Hãy xem execution plan bằng công cụ của hệ quản trị cơ sở dữ liệu trên dữ liệu gần với quy mô thực tế. Chú ý full table scan, sort lớn, join tốn kém, truy vấn count và chỉ mục không được sử dụng. Tránh tạo chỉ mục cho mọi trường lọc vì mỗi chỉ mục tăng dung lượng và chi phí ghi/cập nhật.
+Inspect execution plans using the database engine's tools on data close to production scale. Watch for full table scans, large sorts, expensive joins, count queries, and unused indexes. Avoid indexing every filter field indiscriminately, as each index increases storage and write/update overhead.
 
-Một số lưu ý khác:
+Additional notes:
 
-- Tránh truy vấn `LIKE '%keyword%'` trên bảng lớn nếu chưa đánh giá hiệu năng; wildcard đầu chuỗi thường khó tận dụng B-tree index. Có thể cần full-text search, trigram hoặc công cụ tìm kiếm chuyên dụng.
-- Nếu hỗ trợ tìm kiếm không phân biệt hoa thường, thống nhất cách chuẩn hóa dữ liệu hoặc dùng chức năng/collation phù hợp; cách gọi `LOWER(column)` có thể ảnh hưởng khả năng dùng chỉ mục thông thường.
-- Escape ký tự wildcard `%` và `_` nếu người dùng kỳ vọng tìm chuỗi literal, hoặc quy định rõ chúng được hiểu là ký tự đại diện.
-- Giới hạn độ dài từ khóa, số điều kiện và kích thước trang để tránh truy vấn quá rộng.
-- Chỉ chọn các cột cần thiết và tránh tải toàn bộ quan hệ khi danh sách chỉ cần vài trường.
+- Avoid `LIKE '%keyword%'` queries on large tables without evaluating performance; leading wildcards rarely use standard B-tree indexes. Full-text search, trigrams, or a dedicated search engine may be needed.
+- For case-insensitive search, standardize data normalization or use appropriate functions/collations; calling `LOWER(column)` can prevent regular index usage.
+- Escape wildcard characters `%` and `_` if users expect literal string matching, or clearly specify that they act as wildcards.
+- Limit keyword length, number of criteria, and page size to prevent overly broad queries.
+- Select only needed columns and avoid loading entire relationships when a list only needs a few fields.
 
-## 8. Xác thực tham số và bảo vệ truy vấn
+## 8. Validating Parameters and Protecting Queries
 
-Tham số tìm kiếm là đầu vào không đáng tin cậy. Tầng trình bày cần xác thực kiểu dữ liệu, enum, ngày tháng, khoảng số, số trang, kích thước trang và lựa chọn sort. Tầng ứng dụng có thể kiểm tra tính hợp lệ theo use case, chẳng hạn khoảng ngày tối đa hoặc phạm vi dữ liệu người dùng được phép tìm. Tầng truy cập dữ liệu phải dùng tham số bind hoặc API truy vấn an toàn; không ghép chuỗi SQL từ đầu vào client.
+Search parameters are untrusted input. The presentation layer must validate data types, enums, dates, numeric ranges, page numbers, page sizes, and sort options. The application layer can validate use-case rules, such as maximum date spans or the scope of data a user is permitted to search. The data access layer must use bound parameters or safe query APIs; never concatenate client input into SQL strings.
 
-Các tên thuộc tính hoặc hướng sắp xếp thường không thể bind như giá trị SQL thông thường. Vì vậy, phải ánh xạ sort key qua allowlist như ví dụ trên. Với tenant hoặc quyền sở hữu, điều kiện phạm vi phải được thêm vào truy vấn từ ngữ cảnh xác thực phía máy chủ, không nhận tenant ID tùy ý từ client rồi tin tưởng.
+Property names and sort directions usually cannot be bound like standard SQL values. Therefore, sort keys must be mapped through an allowlist as shown above. For tenants or ownership, scope predicates must be added to the query from server-side authentication context rather than trusting an arbitrary tenant ID from the client.
 
-Ví dụ controller có thể nhận tham số rồi chuyển thành criteria và pageable:
+Example controller receiving parameters and converting them into criteria and a pageable:
 
 ```java
 @RestController
@@ -351,36 +351,36 @@ class OrderSearchController {
 }
 ```
 
-Ví dụ này lược bỏ xử lý lỗi tham số, xác thực người dùng và allowlist sort tùy chọn. Một ứng dụng hoàn chỉnh nên gom việc tạo `Pageable` vào thành phần có trách nhiệm rõ ràng, trả `400 Bad Request` khi tham số sai theo hợp đồng API, đồng thời áp dụng phạm vi tenant/authorization trong use case hoặc truy vấn. Controller không nên tự xây dựng SQL hay chứa quy tắc nghiệp vụ.
+This example omits parameter error handling, user authentication, and optional sort allowlisting. A complete application should centralize `Pageable` construction in a component with clear responsibility, return `400 Bad Request` on invalid parameters per the API contract, and enforce tenant/authorization scope in the use case or query. Controllers should not construct SQL or contain business rules.
 
-## 9. Kiểm thử tìm kiếm, lọc và phân trang
+## 9. Testing Search, Filtering, and Pagination
 
-Kiểm thử cần xác nhận cả nội dung và metadata của kết quả:
+Tests should verify both result content and metadata:
 
-| Loại kiểm thử | Nội dung cần xác nhận | Ví dụ |
+| Test type | What to verify | Example |
 |---|---|---|
-| Unit test criteria/use case | Kết hợp điều kiện tùy chọn và từ chối khoảng không hợp lệ | Chỉ lọc trạng thái khi status được cung cấp |
-| Repository integration test | Truy vấn đúng với cơ sở dữ liệu thực tế hoặc tương thích | Lọc theo trạng thái và khoảng thời gian trả đúng bản ghi |
-| Pagination test | Số phần tử mỗi trang, tổng phần tử, trang kế tiếp | 45 kết quả với size 20 tạo ba trang |
-| Sorting test | Thứ tự tăng/giảm và tie-breaker | Hai đơn cùng ngày được sắp theo ID ổn định |
-| Security test | Người dùng không đọc dữ liệu ngoài phạm vi | Tenant A không nhận đơn hàng của tenant B |
-| Validation test | Tham số sai bị từ chối rõ ràng | `size` vượt giới hạn hoặc `from` sau `before` trả lỗi |
+| Criteria/use case unit test | Combining optional predicates and rejecting invalid ranges | Only filter status when status is provided |
+| Repository integration test | Queries behave properly against a real or compatible database | Filtering by status and date range returns exact records |
+| Pagination test | Items per page, total items, next page | 45 results with size 20 produce three pages |
+| Sorting test | Ascending/descending order and tie-breakers | Two orders with same timestamp sort deterministically by ID |
+| Security test | Users cannot read out-of-scope data | Tenant A never receives orders from Tenant B |
+| Validation test | Invalid parameters are clearly rejected | Out-of-bounds `size` or `from` after `before` returns an error |
 
-Nên dùng database test gần với hệ quản trị đang chạy trong production khi truy vấn phụ thuộc collation, kiểu dữ liệu, hàm SQL hoặc execution plan đặc thù. Test bằng H2 có thể hữu ích cho một số trường hợp, nhưng không bảo đảm hành vi giống PostgreSQL, MySQL hay SQL Server ở mọi chi tiết.
+Use a test database matching the production engine when queries rely on collations, data types, SQL functions, or specific execution plans. H2 tests can be useful in some cases, but do not guarantee identical behavior to PostgreSQL, MySQL, or SQL Server in every detail.
 
-## 10. Chọn cách truy vấn theo nhu cầu thực tế
+## 10. Choosing a Query Strategy for Real Needs
 
-| Nhu cầu | Cách tiếp cận phù hợp |
+| Need | Suitable approach |
 |---|---|
-| Tìm một bản ghi theo khóa chính | `findById` |
-| Tìm theo một vài trường cố định | Derived query như `findByOrderNumber` hoặc `findByCustomerIdAndStatus` |
-| Bộ lọc tùy chọn kết hợp động | `Specification`, Criteria API hoặc QueryDSL |
-| Danh sách cần tổng số trang | `Page<T>` và `Pageable` |
-| Danh sách chỉ cần biết còn dữ liệu | `Slice<T>` |
-| Danh sách rất lớn, duyệt tuần tự | Keyset/cursor pagination |
-| Màn hình chỉ cần một vài trường | Projection hoặc DTO query |
-| Truy vấn đặc thù, cần tối ưu SQL rõ ràng | JPQL hoặc native SQL có tham số an toàn |
+| Find one record by primary key | `findById` |
+| Find by a few fixed fields | Derived queries like `findByOrderNumber` or `findByCustomerIdAndStatus` |
+| Optional filters combined dynamically | `Specification`, Criteria API, or QueryDSL |
+| List needing total page count | `Page<T>` and `Pageable` |
+| List needing only whether more data exists | `Slice<T>` |
+| Very large list, sequential browsing | Keyset/cursor pagination |
+| Screen needing only a few fields | Projection or DTO query |
+| Specialized query needing clear SQL optimization | JPQL or native SQL with safe parameter binding |
 
-Không có một cơ chế duy nhất phù hợp với mọi truy vấn. Bắt đầu từ hợp đồng mà use case và giao diện thực sự cần, sau đó chọn cách triển khai dễ hiểu và đo được hiệu năng. Tìm theo định danh cần rõ ràng về quyền truy cập; lọc cần có ngữ nghĩa ổn định; phân trang cần giới hạn và thứ tự xác định; sắp xếp cần allowlist; truy vấn lớn cần xem xét chỉ mục và kiểu cursor.
+No single mechanism fits every query. Start from the contract the use case and UI genuinely need, then pick an implementation that is easy to understand and whose performance can be measured. Identifier lookups need clear access control; filtering needs stable semantics; pagination needs bounds and deterministic ordering; sorting needs an allowlist; large queries need index and cursor consideration.
 
-Khi các trách nhiệm này được đặt đúng tầng, giao diện có thể cung cấp chức năng tìm kiếm linh hoạt mà application service vẫn diễn đạt nhu cầu rõ ràng, còn tầng truy cập dữ liệu tối ưu cách lấy dữ liệu theo khả năng của cơ sở dữ liệu. Đây là cách xây dựng chức năng tìm kiếm có thể mở rộng và bảo trì trong kiến trúc phân tầng.
+When these responsibilities reside in their proper layers, the UI can offer flexible search while application services express needs clearly, and the data access layer optimizes retrieval using the database's capabilities. This is how to build scalable and maintainable search features in a layered architecture.

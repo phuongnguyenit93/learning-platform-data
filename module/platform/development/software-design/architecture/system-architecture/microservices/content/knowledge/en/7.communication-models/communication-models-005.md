@@ -1,139 +1,139 @@
-# Luồng người dùng tương tác trực tiếp và công việc nền
+# Direct Interactive User Flows and Background Jobs
 
-> **Chủ đề:** Software Design Architecture System Architecture Microservices  
-> **Nhánh kiến thức:** Mô hình giao tiếp  
-> **Trọng tâm:** Tách trải nghiệm cần phản hồi ngay của người dùng khỏi những công việc có thể chạy sau, đồng thời giữ tính đúng đắn nghiệp vụ, khả năng theo dõi tiến độ, xử lý lỗi và vận hành đáng tin cậy trong kiến trúc phân tán.
+> **Topic:** Software Design Architecture System Architecture Microservices  
+> **Knowledge branch:** Communication Models  
+> **Focus:** Separating user experiences that need immediate responses from work that can run later, while preserving business correctness, progress tracking, failure handling, and reliable operations in distributed architecture.
 
-## 1. Bài toán: mọi thao tác đều có hai loại thời gian
+## 1. The Problem: Every Operation Has Two Kinds of Time
 
-Người dùng nhấn nút để đạt một mục đích: gửi biểu mẫu, mua hàng, tạo báo cáo, tải video hoặc nhập dữ liệu. Họ cần biết **hệ thống đã tiếp nhận yêu cầu hay chưa**, **kết quả đã hoàn tất hay chưa**, và **phải làm gì tiếp theo**. Ba câu hỏi này không phải lúc nào cũng cần trả lời trong một HTTP request.
+A user clicks a button to achieve a goal: submit a form, buy an item, generate a report, upload a video, or import data. They need to know **whether the system has accepted the request**, **whether the result has finished**, and **what to do next**. These three questions do not always need to be answered inside a single HTTP request.
 
-Một số hành vi cần kết quả tức thì để người dùng tiếp tục thao tác: đăng nhập, xem giá, kiểm tra số dư, xác nhận đầu vào, đọc danh sách sản phẩm. Các hành vi khác mất lâu, phụ thuộc hệ thống ngoài hoặc có thể chạy sau: xử lý video, lập báo cáo lớn, gửi hàng nghìn email, import dữ liệu, xây lại chỉ mục tìm kiếm, xử lý ảnh, đồng bộ dữ liệu đối tác.
+Some behaviors require immediate results so the user can proceed: logging in, viewing prices, checking balances, validating input, reading product lists. Others take a long time, depend on external systems, or can run later: video transcoding, generating large reports, sending thousands of emails, data imports, rebuilding search indexes, image processing, syncing partner data.
 
-Nếu giữ kết nối người dùng mở trong suốt công việc dài, hệ thống có thể gặp timeout, tiêu tốn connection/thread, khó retry và gây cảm giác ứng dụng “đứng”. Nếu đẩy mọi thứ xuống nền mà không có mô hình trạng thái, người dùng lại dễ nhầm “đã gửi yêu cầu” thành “đã thành công”.
+Holding the user’s connection open throughout long-running work causes timeouts, ties up connections/threads, complicates retries, and makes the application feel “frozen”. Pushing everything to the background without a state model makes users mistake “request submitted” for “succeeded”.
 
-Mục tiêu của thiết kế là chọn đúng **ranh giới giữa tương tác trực tiếp và xử lý nền**, rồi định nghĩa rõ giao kèo, trạng thái, thông báo, lỗi và quyền sở hữu nghiệp vụ.
+The goal of design is choosing the right **boundary between direct interaction and background processing**, then clearly defining contracts, states, notifications, errors, and business ownership.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt luồng đồng bộ request–response, công việc bất đồng bộ, event-driven reaction và workflow dài.
-- Xác định hành vi cần phản hồi ngay, hành vi có thể chuyển xuống nền, và điều kiện không nên tách.
-- Thiết kế API tạo job, lấy trạng thái, theo dõi tiến độ, truy xuất kết quả, retry và hủy.
-- Dùng queue/worker để giới hạn tải, chịu lỗi, tránh mất yêu cầu, xử lý trùng và quan sát hệ thống.
-- Nhận biết vấn đề consistency, giao dịch, thứ tự, bảo mật và trải nghiệm người dùng khi xử lý phân tán.
-- Lựa chọn polling, push notification, webhook, orchestration hoặc choreography phù hợp với từng bối cảnh.
+- Distinguish synchronous request–response flows, asynchronous jobs, event-driven reactions, and long-running workflows.
+- Identify actions needing immediate feedback, actions suited for background execution, and conditions where splitting is inappropriate.
+- Design APIs for job creation, status lookup, progress tracking, result retrieval, retries, and cancellation.
+- Use queues/workers to bound load, tolerate failures, prevent lost requests, handle duplicates, and observe the system.
+- Recognize consistency, transaction, ordering, security, and user-experience issues in distributed processing.
+- Choose polling, push notifications, webhooks, orchestration, or choreography suited to each context.
 
-## 2. Phân biệt hai luồng bằng trách nhiệm và kỳ vọng
+## 2. Separating the Two Flows by Responsibility and Expectation
 
-### 2.1. Luồng tương tác trực tiếp (interactive flow)
+### 2.1. Interactive flow
 
-Đây là hành trình người dùng đang **chờ phản hồi** để đưa ra quyết định hoặc thực hiện thao tác kế tiếp. Thường bắt đầu từ web/mobile/API client, đi qua gateway/BFF/application service, rồi trả HTTP response hoặc thông điệp tương đương.
+This is the journey where the user is **waiting for a response** to make a decision or perform the next action. It typically starts from a web/mobile/API client, goes through a gateway/BFF/application service, and returns an HTTP response or equivalent message.
 
-Ví dụ:
+Examples:
 
-- Đăng nhập và nhận kết quả xác thực.
-- Xem giỏ hàng với giá hiện hành.
-- Kiểm tra mã ưu đãi có hợp lệ để hiển thị ngay.
-- Bấm “Lưu bản nháp” và cần biết dữ liệu đã lưu.
-- Kiểm tra quyền truy cập trước khi mở tài liệu.
+- Logging in and receiving authentication results.
+- Viewing the shopping cart with current prices.
+- Validating a promo code to display immediately.
+- Clicking “Save draft” and needing confirmation that data was saved.
+- Checking access permissions before opening a document.
 
-Đặc điểm quan trọng không phải “chạy nhanh” theo một ngưỡng tuyệt đối, mà là **người dùng cần kết quả trong cùng vòng tương tác**. Luồng có thể đồng bộ qua HTTP/gRPC, nhưng phải có giới hạn thời gian hợp lý và phản hồi thất bại rõ ràng.
+The defining trait is not “running fast” under some absolute threshold, but that **the user needs the result within the same interaction loop**. The flow can be synchronous via HTTP/gRPC, provided it has reasonable time bounds and clear failure feedback.
 
-### 2.2. Công việc nền (background job)
+### 2.2. Background job
 
-Công việc nền là thao tác không cần giữ vòng chờ trực tiếp của người dùng cho tới lúc hoàn thành. Nó có thể được khởi tạo bởi người dùng, sự kiện nghiệp vụ, lịch chạy, tác vụ hệ thống hoặc một bước workflow.
+A background job is an operation that does not need to keep the user’s direct wait loop open until completion. It may be triggered by a user, a business event, a schedule, a system task, or a workflow step.
 
-Ví dụ:
+Examples:
 
-- Chuyển đổi video sang nhiều độ phân giải.
-- Tạo báo cáo Excel/PDF từ dữ liệu lớn.
-- Nhập một tệp CSV hàng trăm nghìn dòng.
-- Gửi thông báo sau khi giao dịch đã được ghi nhận.
-- Đối soát thanh toán cuối ngày.
-- Tạo thumbnail sau khi người dùng tải ảnh lên.
+- Transcoding video into multiple resolutions.
+- Generating Excel/PDF reports from large datasets.
+- Importing a CSV file with hundreds of thousands of rows.
+- Sending notifications after a transaction has been recorded.
+- End-of-day payment reconciliation.
+- Generating thumbnails after a user uploads images.
 
-Một background job thường cần **định danh**, **trạng thái**, **cơ chế thực thi**, **xử lý thất bại** và **khả năng truy vết**. “Chạy ở thread khác trong web server” chưa chắc là thiết kế công việc nền đáng tin cậy: nếu process restart, công việc có thể biến mất.
+A background job usually needs an **identifier**, **status**, **execution mechanism**, **failure handling**, and **traceability**. “Running on another thread inside the web server” is rarely a reliable background job design: if the process restarts, the work can vanish.
 
-### 2.3. Luồng lai (hybrid flow)
+### 2.3. Hybrid flow
 
-Rất nhiều quy trình cần làm một phần ngay, phần còn lại sau:
+Many processes need part of the work done immediately and the rest later:
 
-1. Nhận và kiểm tra đầu vào.
-2. Xác thực người dùng, quyền và quota.
-3. Ghi lại yêu cầu một cách bền vững.
-4. Trả ngay một phản hồi xác nhận tiếp nhận cùng mã theo dõi.
-5. Để worker hoàn thành công việc và cập nhật trạng thái.
-6. Cho người dùng kiểm tra kết quả hoặc nhận thông báo.
+1. Receive and validate input.
+2. Authenticate the user, permissions, and quota.
+3. Durably persist the request.
+4. Immediately return an acceptance response with a tracking ID.
+5. Let workers finish the work and update state.
+6. Allow the user to check results or receive a notification.
 
-Ví dụ, người dùng yêu cầu xuất báo cáo. API xác nhận rằng yêu cầu hợp lệ và job đã được tạo; vài phút sau mới có tệp để tải. Phản hồi “Đã nhận yêu cầu” **khác** “Đã tạo báo cáo thành công”.
+For example, a user requests a report export. The API confirms the request is valid and the job was created; a few minutes later the file is ready for download. “Request accepted” is **different** from “Report generated successfully”.
 
-## 3. Chọn đồng bộ hay bất đồng bộ theo tiêu chí nào?
+## 3. Criteria for Choosing Synchronous vs. Asynchronous
 
-Không chọn async chỉ vì tác vụ nghe có vẻ phức tạp. Cần đánh giá việc người dùng có phải đợi hay không, mức độ trễ, tính đúng đắn và ảnh hưởng của việc chạy muộn.
+Do not choose async merely because a task sounds complex. Evaluate whether the user must wait, latency levels, correctness, and the impact of deferred execution.
 
-| Tiêu chí | Nghiêng về phản hồi đồng bộ | Nghiêng về background job |
+| Criterion | Favors synchronous response | Favors background job |
 | --- | --- | --- |
-| Kỳ vọng người dùng | Cần quyết định ngay trước hành động kế | Có thể rời màn hình và xem kết quả sau |
-| Thời gian thực thi | Dự đoán được, đáp ứng ngân sách latency | Dài hoặc biến thiên lớn theo dữ liệu/tải |
-| Phụ thuộc bên ngoài | Ít, có SLA và timeout rõ | Nhiều API ngoài, dễ chậm, cần retry |
-| Khối lượng xử lý | Nhỏ, tài nguyên giới hạn | Batch, CPU/GPU nặng, nhập/xuất khối lớn |
-| Tính cần thiết | Kết quả quyết định ngay tính hợp lệ | Có thể trì hoãn sau một bước ghi nhận |
-| Mô hình lỗi | Có thể trả lỗi trong cùng request | Cần lưu trạng thái, phục hồi và thông báo |
-| Tải cao | Đáp ứng qua capacity đồng bộ | Có thể đệm bằng queue và giới hạn worker |
-| Khả năng hủy | Thường request ngắn | Có thể yêu cầu cancel hoặc ngừng ở checkpoint |
+| User expectation | Needs immediate decision before next action | Can leave the screen and check results later |
+| Execution time | Predictable, fits within latency budget | Long or highly variable by data/load |
+| External dependencies | Few, with clear SLAs and timeouts | Many external APIs, prone to delays, needing retries |
+| Processing volume | Small, bounded resources | Batch, CPU/GPU intensive, bulk import/export |
+| Necessity | Result immediately determines validity | Can be deferred after a recording step |
+| Failure model | Errors can be returned in the same request | Needs persisted state, recovery, and notification |
+| High load | Served via synchronous capacity | Can buffer with queues and bounded workers |
+| Cancellability | Usually short requests | May request cancellation or stop at checkpoints |
 
-Một tác vụ rất nhanh nhưng không quan trọng đối với phản hồi, như cập nhật analytics, có thể chạy nền. Một tác vụ khá tốn thời gian nhưng là điều kiện pháp lý/kinh doanh để chấp nhận giao dịch có thể yêu cầu chờ kết quả xác nhận hoặc hiển thị trạng thái pending thay vì hứa thành công.
+A very fast task that does not affect immediate feedback, such as updating analytics, can run in the background. A fairly slow task that is a legal or business precondition to accept a transaction may require waiting for confirmation or showing a pending state rather than promising success.
 
-### 3.1. Câu hỏi quyết định
+### 3.1. Decision questions
 
-- Người dùng cần nhìn thấy sự thật nào **trước khi tiếp tục**?
-- Việc chậm 1–5 giây, 30 giây hoặc vài phút ảnh hưởng gì đến trải nghiệm?
-- Hệ thống có cam kết chắc rằng công việc được lưu và sẽ được thử thực hiện không?
-- Nếu job thất bại sau khi API đã phản hồi, ai biết và ai xử lý?
-- Người dùng có thể gửi lại cùng yêu cầu? Tránh tạo nhiều job/hóa đơn thế nào?
-- Nếu một bước chạy nền mất vài giờ, dữ liệu đầu vào có còn hợp lệ?
-- Có quyền hủy hoặc sửa job khi đang chạy không?
-- Cần bảo đảm thứ tự thực hiện, giới hạn tốc độ hay deadline không?
+- Which facts must the user see **before proceeding**?
+- How does a delay of 1–5 seconds, 30 seconds, or several minutes affect user experience?
+- Does the system commit firmly that the job is persisted and will be attempted?
+- If the job fails after the API responded, who finds out and who handles it?
+- Can the user resubmit the same request? How do you avoid creating duplicate jobs or invoices?
+- If a background step takes hours, will the input data still be valid?
+- Should cancellation or modification be allowed while running?
+- Are execution ordering, rate limits, or deadlines required?
 
-Nên viết một quyết định rõ ràng cho từng use case: **đầu vào được chấp nhận khi nào, phản hồi ngay nói điều gì, kết quả cuối được xác nhận khi nào, ai chịu trách nhiệm xử lý lỗi**.
+Write an explicit decision for each use case: **when input is accepted, what the immediate reply promises, when final outcome is confirmed, and who owns failure handling**.
 
-## 4. Các mô hình giao tiếp thường gặp
+## 4. Common Communication Patterns
 
-### 4.1. Đồng bộ request–response
-
-~~~text
-Người dùng        Web/API          Domain service
-    |                |                    |
-    |-- yêu cầu ---->|-- xử lý ---------->|
-    |                |<---- kết quả -------|
-    |<-- phản hồi ---|                    |
-~~~
-
-Dùng cho thao tác ngắn, cần thông tin ngay. Phải đặt timeout theo ngân sách latency end-to-end; hệ thống có thể trả lỗi hoặc trạng thái tạm thời khi phụ thuộc quá chậm.
-
-**Sai lầm thường gặp:** cho rằng “đặt timeout 30 giây” là giải quyết được công việc kéo dài 5 phút. Timeout chỉ giới hạn thời gian đợi; không cho biết xử lý phía sau đã thực hiện hay chưa.
-
-### 4.2. Nhận yêu cầu → tạo job → xử lý nền
+### 4.1. Synchronous request–response
 
 ~~~text
-Người dùng       API             DB/Outbox         Queue            Worker
-    |             |                 |                |                |
-    |-- tạo ------>|                 |                |                |
-    |             |-- lưu job ------>|                |                |
-    |<-- 202 + id--|                 |                |                |
-    |             |                 |-- phát job ---->|                |
-    |             |                 |                |-- giao ------->|
-    |             |                 |                |                |-- chạy
-    |             |                 |<------- cập nhật trạng thái -----|
-    |-- GET status ---------------->|                |                |
-    |<-- RUNNING / SUCCEEDED ------|                |                |
+User             Web/API          Domain service
+  |                 |                    |
+  |-- request ----->|-- process -------->|
+  |                 |<--- result --------|
+  |<-- response ----|                    |
 ~~~
 
-Công việc được ghi nhận bền vững trước khi trả lời “accepted”. Queue có thể tách nhịp nhận yêu cầu khỏi nhịp xử lý. Người dùng không cần giữ một kết nối mở suốt thời gian chạy.
+Used for short operations needing immediate data. Set timeouts aligned with the end-to-end latency budget; the system can return an error or temporary state when dependencies are too slow.
 
-### 4.3. Xử lý hậu sự kiện
+**Common mistake:** assuming “setting a 30-second timeout” solves a 5-minute task. A timeout only bounds wait time; it does not tell you whether downstream work executed.
+
+### 4.2. Accept request → create job → background processing
+
+~~~text
+User             API             DB/Outbox         Queue            Worker
+  |               |                 |                |                |
+  |-- create ---->|                 |                |                |
+  |               |-- save job ---->|                |                |
+  |<-- 202 + id --|                 |                |                |
+  |               |                 |-- publish job->|                |
+  |               |                 |                |-- deliver ---->|
+  |               |                 |                |                |-- run
+  |               |                 |<------- update status ----------|
+  |-- GET status ------------------>|                |                |
+  |<-- RUNNING / SUCCEEDED ---------|                |                |
+~~~
+
+Work is durably recorded before replying “accepted”. The queue decouples request ingestion pace from processing pace. Users do not hold connections open for the duration of execution.
+
+### 4.3. Event-driven post-processing
 
 ~~~text
 Order service --(OrderPlaced)--> Event broker
@@ -142,47 +142,47 @@ Order service --(OrderPlaced)--> Event broker
                           Email consumer   Analytics consumer
 ~~~
 
-Một sự kiện là **sự thật đã xảy ra**. Các consumer độc lập có thể tạo thông báo, cập nhật chỉ mục hoặc ghi analytics. Luồng này hữu ích khi bên phát không cần chờ phản ứng của từng subscriber để công bố kết quả nghiệp vụ.
+An event is a **fact that occurred**. Independent consumers can send notifications, update indexes, or record analytics. This flow works well when the publisher does not need to wait on each subscriber before announcing business outcomes.
 
-Tuy vậy, không nên biến những bước bắt buộc để quyết định đơn hàng hợp lệ thành việc “fire-and-forget” không ai giám sát. Phải phân biệt phần quyết định cốt lõi với các tác dụng phụ có thể xử lý sau.
+However, do not turn mandatory steps for deciding order validity into unmonitored “fire-and-forget”. Separate core decision logic from deferrable side effects.
 
-### 4.4. Workflow nhiều bước kéo dài
+### 4.4. Long-running multi-step workflows
 
 ~~~text
-[Đặt hàng]
+[Place order]
      |
-[Giữ tồn kho] -- thất bại --> [Hủy/giải phóng]
+[Reserve stock] -- failure --> [Cancel/release]
      |
-[Thanh toán] -- thất bại --> [Giải phóng tồn]
+[Payment] -------- failure --> [Release stock]
      |
-[Chuẩn bị giao] -- lỗi --> [Xử lý ngoại lệ]
+[Prepare shipment] -- error --> [Exception handling]
      |
-[Hoàn tất]
+[Completed]
 ~~~
 
-Đây không đơn thuần là một job chạy dài. Nó có nhiều tác nhân, deadline, hành động bù và trạng thái nghiệp vụ. Có thể cần **process manager, saga hoặc workflow engine**. Mỗi bước có thể được thực thi bởi worker, nhưng toàn bộ workflow phải có một nơi chịu trách nhiệm theo dõi tiến trình và kết quả cuối.
+This is not merely a single long-running job. It involves multiple actors, deadlines, compensating actions, and business states. A **process manager, saga, or workflow engine** may be needed. Individual steps can be executed by workers, yet the overall workflow must have a clear owner tracking progress and final outcomes.
 
-## 5. Phân biệt command, job và event
+## 5. Distinguishing Command, Job, and Event
 
-Ba khái niệm thường đi chung trong kiến trúc bất đồng bộ nhưng có ý nghĩa khác nhau.
+Three concepts often appear together in asynchronous architectures with distinct meanings.
 
-| Khái niệm | Ví dụ | Ngữ nghĩa |
+| Concept | Example | Semantics |
 | --- | --- | --- |
-| **Command** | GenerateMonthlyReport | Yêu cầu một bên thực hiện hành động; có thể từ chối |
-| **Job/task** | ReportJob #581, status QUEUED | Bản ghi công việc cần được thực thi và theo dõi |
-| **Domain event** | MonthlyReportGenerated | Sự thật nghiệp vụ đã xảy ra |
-| **Integration event** | ReportReadyV1 | Hợp đồng công bố thông tin hữu ích sang hệ khác |
-| **Scheduled trigger** | 01:00 mỗi ngày | Điều kiện thời gian để tạo lệnh/job, chưa phải kết quả |
+| **Command** | GenerateMonthlyReport | Requests a party to perform an action; can be rejected |
+| **Job/task** | ReportJob #581, status QUEUED | Work record to be executed and tracked |
+| **Domain event** | MonthlyReportGenerated | Business fact that has occurred |
+| **Integration event** | ReportReadyV1 | Contract publishing useful facts to other systems |
+| **Scheduled trigger** | 01:00 daily | Time condition to create a command/job, not an outcome yet |
 
-Một yêu cầu GenerateMonthlyReport có thể tạo job; worker thực thi; khi hoàn tất, hệ thống ghi nhận sự kiện ReportGenerated. Không nên gọi job là event đã xảy ra, vì điều đó làm consumer nhầm “đã yêu cầu” với “đã hoàn thành”.
+A GenerateMonthlyReport request can create a job; a worker executes it; upon completion, the system records a ReportGenerated event. Do not call a job an already-occurred event, because that confuses consumers between “requested” and “completed”.
 
-Queue có thể chở command, thông báo event hoặc tín hiệu gọi job. **Cấu trúc message và ý nghĩa nghiệp vụ** mới quyết định cách xử lý, không phải việc dùng RabbitMQ, Kafka, SQS hay database queue.
+A queue can carry commands, event notifications, or job triggers. **Message structure and business semantics** determine handling—not whether you use RabbitMQ, Kafka, SQS, or a database queue.
 
-## 6. Thiết kế một API tạo công việc nền
+## 6. Designing an API to Create Background Jobs
 
-Hãy xét tính năng “Xuất báo cáo doanh thu”. Người dùng chọn khoảng thời gian và nhấn “Tạo báo cáo”. Thời gian chạy có thể từ vài giây tới nhiều phút.
+Consider a “Revenue Report Export” feature. The user picks a date range and clicks “Generate Report”. Execution can take from seconds to several minutes.
 
-### 6.1. Phản hồi nhận yêu cầu
+### 6.1. Acceptance response
 
 ~~~http
 POST /v1/report-jobs
@@ -198,7 +198,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu request hợp lệ và job đã được ghi bền vững, API có thể trả:
+If the request is valid and the job is durably persisted, the API can return:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -213,11 +213,11 @@ Content-Type: application/json
 }
 ~~~
 
-Mã HTTP 202 nghĩa là **yêu cầu đã được chấp nhận để xử lý**, không bảo đảm xử lý đã xong. Trước khi trả 202, hệ thống cần xác nhận đã lưu đủ thông tin để có thể phục hồi hoặc phát hành công việc về sau; nếu chỉ gọi hàm enqueue không chắc chắn, cần làm rõ semantics của thao tác đó.
+HTTP 202 means **the request was accepted for processing**, not that processing finished. Before returning 202, confirm sufficient information was saved to recover or dispatch the work later; if you only call an unreliable enqueue function, clarify the semantics of that operation.
 
-Nếu request không hợp lệ, hãy trả lỗi đồng bộ phù hợp (ví dụ 400/422 tùy contract). Nếu người dùng không có quyền, trả 403; nếu vượt quota, trả 429 hoặc lỗi nghiệp vụ phù hợp. Không tạo job cho đầu vào chắc chắn phải từ chối chỉ để worker báo lỗi muộn.
+If the request is invalid, return an appropriate synchronous error (e.g., 400/422 per contract). If unauthorized, return 403; if over quota, return 429 or an appropriate business error. Never create a job for input guaranteed to fail just to let a worker report the error later.
 
-### 6.2. Truy vấn trạng thái
+### 6.2. Querying status
 
 ~~~http
 GET /v1/report-jobs/job-8b72
@@ -239,7 +239,7 @@ Content-Type: application/json
 }
 ~~~
 
-Khi hoàn tất:
+When completed:
 
 ~~~json
 {
@@ -253,9 +253,9 @@ Khi hoàn tất:
 }
 ~~~
 
-Tệp kết quả có thể nằm trong object storage và được tải qua endpoint kiểm tra quyền hoặc một URL ký ngắn hạn. Không nên công khai đường dẫn dễ đoán mà thiếu xác thực.
+Result files can reside in object storage and be downloaded via an authorized endpoint or a short-lived signed URL. Avoid exposing guessable public URLs without authentication.
 
-### 6.3. Thông báo lỗi
+### 6.3. Error reporting
 
 ~~~json
 {
@@ -263,26 +263,26 @@ Tệp kết quả có thể nằm trong object storage và được tải qua en
   "status": "FAILED",
   "error": {
     "code": "DATA_SOURCE_UNAVAILABLE",
-    "message": "Không thể lấy dữ liệu báo cáo.",
+    "message": "Unable to retrieve report data.",
     "retryable": true
   },
   "finishedAt": "2026-11-11T08:33:10Z"
 }
 ~~~
 
-Thông điệp trả cho người dùng nên có ý nghĩa và tránh rò chi tiết hạ tầng/secret. Log nội bộ giữ trace ID, nguyên nhân và stack trace; không trả thông tin nhạy cảm qua public API.
+User-facing messages should be meaningful while avoiding leaking infrastructure details or secrets. Internal logs retain trace IDs, root causes, and stack traces; never expose sensitive details on public APIs.
 
-### 6.4. Tính bất biến của request và idempotency
+### 6.4. Request immutability and idempotency
 
-Các trường của yêu cầu đã nhận thường nên được lưu cùng job. Nếu user thay đổi bộ lọc trên giao diện sau khi tạo job, job hiện tại vẫn chạy theo phiên bản input đã được chấp nhận; thao tác mới tạo job mới.
+Accepted request parameters should generally be persisted with the job. If the user edits UI filters after creating a job, the current job still runs on the accepted input snapshot; new changes create a new job.
 
-Client có thể gửi lại POST do mất mạng. Một **Idempotency-Key** hợp lệ trong phạm vi chủ thể, endpoint và thời hạn đã công bố có thể trả về cùng job cho cùng nội dung request, tránh tạo hai báo cáo tương đương hoặc hai hành động có tác dụng phụ. Nếu cùng khóa nhưng payload khác, nên có kết quả lỗi xung đột rõ ràng, không âm thầm tái sử dụng.
+Clients may resend POSTs due to network drops. A valid **Idempotency-Key** scoped to principal, endpoint, and published lifetime can return the same job for identical request payloads, preventing duplicate reports or side effects. If the same key arrives with a different payload, return a clear conflict error instead of silently reusing it.
 
-Idempotency của API và idempotency của worker là **hai lớp khác nhau**: API tránh tạo job trùng do client retry; worker tránh thực hiện tác dụng phụ trùng khi message được giao nhiều lần.
+API idempotency and worker idempotency are **two distinct layers**: the API prevents creating duplicate jobs from client retries; the worker prevents repeating side effects across message redeliveries.
 
-## 7. Mô hình trạng thái công việc
+## 7. Job State Model
 
-Trạng thái không chỉ phục vụ giao diện; nó là hợp đồng quan sát và điều phối.
+Status is not just for UI display; it is a coordination and observability contract.
 
 ~~~text
 CREATED
@@ -300,48 +300,48 @@ RUNNING -------> SUCCEEDED
    +-----------> CANCEL_REQUESTED ---> CANCELLED
 ~~~
 
-Một mô hình khác có thể gộp CREATED và QUEUED, hoặc biểu diễn FAILED_RETRYABLE tách khỏi FAILED_PERMANENT. Quy tắc chuyển trạng thái phải rõ ràng và tránh các chuyển đổi bất hợp lệ.
+Another model might merge CREATED and QUEUED, or split FAILED_RETRYABLE from FAILED_PERMANENT. State transition rules must be explicit and block illegal transitions.
 
-| Trạng thái | Ý nghĩa với hệ thống | Thông điệp với người dùng |
+| Status | Meaning to system | User-facing message |
 | --- | --- | --- |
-| CREATED/QUEUED | Đã ghi nhận và đang chờ nhận worker | Đã nhận yêu cầu |
-| RUNNING | Đang thực hiện một attempt | Đang xử lý |
-| RETRY_WAIT | Lỗi tạm thời, chờ thử lại | Tạm gián đoạn, hệ thống đang thử lại |
-| SUCCEEDED | Kết quả đầu cuối được xác nhận | Hoàn thành, có thể xem/tải |
-| FAILED | Hết khả năng thử lại tự động hoặc lỗi không phục hồi | Không hoàn thành; có hướng xử lý |
-| CANCEL_REQUESTED | Đã nhận lệnh hủy nhưng tác vụ chưa dừng hẳn | Đang hủy |
-| CANCELLED | Đã ngừng theo contract và xử lý hậu quả cần thiết | Đã hủy |
-| EXPIRED | Kết quả hoặc quyền truy cập đã hết hạn | Cần tạo yêu cầu mới hoặc liên hệ hỗ trợ |
+| CREATED/QUEUED | Persisted and waiting for a worker | Request received |
+| RUNNING | Executing an attempt | Processing |
+| RETRY_WAIT | Transient error, waiting to retry | Temporary disruption; system retrying |
+| SUCCEEDED | Terminal result confirmed | Completed; ready to view/download |
+| FAILED | Automatic retries exhausted or unrecoverable error | Not completed; action guidance |
+| CANCEL_REQUESTED | Cancellation received; task not stopped yet | Cancelling |
+| CANCELLED | Stopped per contract and aftermath handled | Cancelled |
+| EXPIRED | Result or access window expired | Create a new request or contact support |
 
-**Job** và **attempt** không phải một: job giữ định danh và mục tiêu ổn định, attempt là một lần worker thực thi. Sau lỗi tạm thời, job có thể chạy nhiều attempt mà không biến thành nhiều yêu cầu nghiệp vụ khác nhau.
+**Job** and **attempt** are not identical: a job holds stable identity and goal, while an attempt is a single worker execution. After transient errors, a job can run multiple attempts without turning into multiple business requests.
 
-Nên lưu tối thiểu:
+Store at minimum:
 
-- Job ID, owner/tenant, loại công việc và tham chiếu input.
-- Trạng thái, thời điểm tạo/bắt đầu/kết thúc/cập nhật.
-- Số attempt, next retry time và lỗi được chuẩn hóa.
-- Correlation ID, trace ID, thông tin audit phù hợp.
-- Result reference và chính sách thời hạn lưu.
-- Version của job schema/handler khi cần xử lý job cũ sau deploy.
+- Job ID, owner/tenant, job type, and input reference.
+- Status, created/started/finished/updated timestamps.
+- Attempt count, next retry time, and normalized error.
+- Correlation ID, trace ID, and appropriate audit info.
+- Result reference and retention/expiration policy.
+- Job schema/handler version when old jobs must still run after deployments.
 
-Với tiến độ, nên dùng số đơn vị đã xử lý (dòng CSV, file, bước công việc) nếu có thể đo. Nếu tổng khối lượng chưa biết, hiển thị **giai đoạn đang làm** thay vì phần trăm tưởng tượng.
+For progress, use processed unit counts (CSV rows, files, steps) when measurable. If total volume is unknown, display the **current phase** instead of fabricated percentages.
 
-## 8. Kịch bản trọn vẹn: nhập CSV hàng trăm nghìn dòng
+## 8. End-to-End Scenario: Importing a 500,000-Row CSV
 
-Giả sử quản trị viên tải tệp CSV chứa 500.000 sản phẩm. Mỗi dòng phải được kiểm tra và ghi vào catalog. Đây là ví dụ điển hình cho luồng lai.
+Suppose an administrator uploads a CSV file containing 500,000 products. Every row must be validated and written to the catalog. This is a classic hybrid flow example.
 
-### 8.1. Luồng người dùng
+### 8.1. User flow
 
-1. User chọn file và nhấn “Nhập sản phẩm”.
-2. Client upload trực tiếp lên object storage bằng cơ chế có kiểm soát hoặc gửi qua API hỗ trợ multipart.
-3. API xác thực quyền, kích thước, loại tệp và quota; tạo bản ghi import với input reference.
-4. API trả mã import job và trạng thái QUEUED.
-5. UI điều hướng sang “Lịch sử nhập” để theo dõi tiến độ mà không giữ kết nối POST.
-6. Worker đọc tệp theo lô, validate từng dòng, áp dụng chính sách duplicate và ghi dữ liệu.
-7. Kết quả tổng hợp số dòng thành công/thất bại, file lỗi theo dòng và thời gian kết thúc.
-8. User tải báo cáo lỗi rồi sửa và import tiếp nếu cần.
+1. User selects a file and clicks “Import Products”.
+2. Client uploads directly to object storage via a controlled mechanism or submits via a multipart API.
+3. API validates permissions, file size, file type, and quota; creates an import record with the input reference.
+4. API returns the import job ID and QUEUED status.
+5. UI navigates to “Import History” to watch progress without holding the POST open.
+6. Worker reads the file in batches, validates each row, applies duplicate policy, and writes data.
+7. Result summarizes succeeded/failed row counts, a per-row error file, and finish time.
+8. User downloads the error report, fixes rows, and re-imports if needed.
 
-### 8.2. Luồng kiến trúc
+### 8.2. Architecture flow
 
 ~~~text
 [Admin UI]
@@ -360,10 +360,10 @@ Giả sử quản trị viên tải tệp CSV chứa 500.000 sản phẩm. Mỗi
     |
     v
 [Import Worker Pool]
-    |-- đọc tệp theo stream/chunk
-    |-- validate schema + quy tắc nghiệp vụ
-    |-- ghi theo batch / checkpoint
-    |-- lưu lỗi theo dòng
+    |-- stream/chunk file reading
+    |-- validate schema + business rules
+    |-- batch writes / checkpoints
+    |-- record per-row errors
     v
 [Import DB: progress + result]
     |
@@ -376,26 +376,26 @@ Giả sử quản trị viên tải tệp CSV chứa 500.000 sản phẩm. Mỗi
 [Admin UI]
 ~~~
 
-Không cần dùng toàn bộ các thành phần này cho ứng dụng nhỏ. Nếu tần suất nhập thấp, một database-backed job queue có thể là đủ. Nhưng dù chọn công nghệ nào, hệ thống cần biết làm sao **không mất việc đã nhận** và **không nhập trùng ngoài ý muốn**.
+Not every small application needs all of these pieces. If import frequency is low, a database-backed job queue may suffice. Regardless of technology, the system must know how **not to lose accepted work** and **not to import duplicates unintentionally**.
 
-### 8.3. Quyết định nghiệp vụ phải xác nhận
+### 8.3. Business decisions to confirm
 
-- Nếu 10% dòng lỗi, nhập 90% dòng còn lại hay rollback toàn bộ?
-- Nếu cùng sản phẩm xuất hiện hai lần trong một file, lấy bản ghi nào?
-- Nếu file nhập lại, có ghi đè dữ liệu đã chỉnh thủ công không?
-- Một file đã upload được giữ trong bao lâu và ai được tải?
-- Nếu worker chết sau khi ghi được 200.000 dòng, tiếp tục từ đâu?
-- User được phép hủy ở giữa chừng không? Hủy có xóa dữ liệu đã nhập hay chỉ dừng phần còn lại?
-- Hai job của cùng tenant có được chạy song song nếu cùng cập nhật một catalog?
-- Việc import có làm gián đoạn truy vấn tìm sản phẩm đang phục vụ người mua không?
+- If 10% of rows have errors, import the remaining 90% or roll back the entire file?
+- If the same product appears twice in one file, which row wins?
+- If a file is re-imported, does it overwrite manually edited data?
+- How long is an uploaded file retained, and who may download it?
+- If a worker dies after writing 200,000 rows, where does it resume?
+- Can the user cancel mid-run? Does cancelling delete already-imported rows or just stop the remainder?
+- Can two jobs from the same tenant run concurrently if they update the same catalog?
+- Will importing disrupt live product search queries serving shoppers?
 
-Những quyết định này ảnh hưởng thiết kế checkpoint, transaction và trạng thái; không thể tự động giải quyết chỉ bằng việc thêm queue.
+These decisions drive checkpoint, transaction, and state design; they cannot be solved automatically just by adding a queue.
 
-### 8.4. Ghi theo chunk và checkpoint
+### 8.4. Chunked writes and checkpoints
 
-Thay vì đọc toàn bộ 500.000 dòng vào memory, worker có thể stream từng chunk, validate, ghi batch và cập nhật checkpoint sau các bước đã cam kết. Nếu một attempt bị mất, worker tiếp tục từ checkpoint an toàn hoặc xử lý lại các chunk theo cách idempotent.
+Instead of loading all 500,000 rows into memory, the worker streams chunks, validates, writes batches, and updates checkpoints after committed steps. If an attempt fails, the worker resumes from a safe checkpoint or reprocesses chunks idempotently.
 
-Ví dụ:
+Example:
 
 ~~~text
 ImportJob:
@@ -411,82 +411,82 @@ Attempt:
   leaseUntil = ...
 ~~~
 
-**Checkpoint phải phản ánh dữ liệu đã được commit**, không đơn thuần là “đã đọc tới dòng N”. Nếu update checkpoint trước khi dữ liệu được ghi thành công, quá trình khôi phục có thể bỏ sót. Nếu dữ liệu commit trước khi checkpoint và worker chết giữa chừng, cần cơ chế ghi lặp an toàn.
+**Checkpoints must reflect committed data**, not merely “read up to row N”. Updating a checkpoint before data commits can skip rows during recovery. If data commits before the checkpoint updates and the worker crashes in between, safe idempotent rewriting is required.
 
-## 9. Queue là bộ đệm tải, không phải phép màu
+## 9. Queues Are Load Buffers, Not Magic
 
-### 9.1. Thành phần và trách nhiệm
+### 9.1. Components and responsibilities
 
-- **Producer:** tạo command/job message sau khi yêu cầu được chấp nhận.
-- **Broker/queue:** giữ và chuyển message tới worker theo delivery semantics.
-- **Worker/consumer:** lấy việc, thực thi và ghi kết quả.
-- **Job store:** giữ trạng thái nghiệp vụ của công việc và thông tin kiểm tra.
-- **Scheduler/retry manager:** đưa công việc trở lại trạng thái có thể chạy khi tới thời gian.
-- **Status API:** cung cấp trạng thái có quyền truy cập để UI/client theo dõi.
+- **Producer:** creates a command/job message after the request is accepted.
+- **Broker/queue:** retains and delivers messages to workers per delivery semantics.
+- **Worker/consumer:** pulls work, executes, and records outcomes.
+- **Job store:** holds the job’s business state and audit information.
+- **Scheduler/retry manager:** makes jobs runnable again when retry time arrives.
+- **Status API:** exposes authorized state for UI/clients to track.
 
-Một broker có thể hỗ trợ nhiều khả năng tích hợp sẵn, nhưng không nên trông chờ broker lưu toàn bộ trạng thái người dùng cần xem trong nhiều ngày. Job state cần mô hình bền vững phù hợp với sản phẩm.
+A broker may offer built-in features, yet you should not expect the broker to store all user-facing job state for days. Job state needs a durable model aligned with product needs.
 
-### 9.2. Đệm tải và giới hạn concurrency
+### 9.2. Load buffering and concurrency limits
 
-Nếu 1.000 user đồng thời yêu cầu xuất báo cáo, hệ thống không cần chạy ngay 1.000 job CPU nặng. Queue nhận việc; pool worker chỉ chạy số công việc mà database và hạ tầng chịu được.
+If 1,000 users simultaneously request report exports, the system does not need to run 1,000 CPU-heavy jobs at once. The queue absorbs submissions; the worker pool runs only as many jobs as the database and infrastructure can sustain.
 
-Cần kiểm soát:
+Controls needed:
 
-- Worker concurrency theo loại job và tài nguyên thực tế.
-- Queue backlog và tuổi của message cũ nhất.
-- Số job mỗi tenant/user đang chạy hoặc đang chờ.
-- Priority/fairness để job nhỏ không bị kẹt vô hạn sau job rất lớn.
-- Giới hạn import/export để bảo vệ transaction path.
-- Backpressure: khi quá tải cần trì hoãn, từ chối có hướng dẫn hoặc giảm tốc producer.
+- Worker concurrency by job type and actual resources.
+- Queue backlog depth and oldest message age.
+- Running or queued jobs per tenant/user.
+- Priority/fairness so small jobs do not starve indefinitely behind huge jobs.
+- Import/export throttling to protect live transactional paths.
+- Backpressure: under overload, delay, reject with clear guidance, or throttle producers.
 
-Queue dài không tự biến một hệ thống thiếu năng lực xử lý thành hệ thống ổn định; nó chỉ chuyển vấn đề “request chậm” thành “người dùng đợi job lâu”. Phải đo thời gian chờ và khả năng xử lý đầu ra.
+A deep queue does not magically make an under-provisioned system healthy; it turns “slow requests” into “users waiting a long time for jobs”. Measure wait time and output throughput.
 
-### 9.3. Tính toán năng lực sơ bộ
+### 9.3. Rough capacity math
 
-Gọi:
+Let:
 
-- λ: số job tới trung bình mỗi giây.
-- S: thời gian xử lý trung bình của một job (giây) trên một worker.
-- c: số worker chạy song song hiệu quả.
-- μ ≈ c/S: năng lực hoàn tất lý thuyết của pool (job/giây).
+- λ: average incoming job rate per second.
+- S: average processing time of one job (seconds) on one worker.
+- c: effective number of parallel workers.
+- μ ≈ c/S: theoretical pool completion capacity (jobs/second).
 
-Ví dụ giả định: mỗi job mất trung bình 30 giây, có 10 worker, năng lực xấp xỉ 10/30 = 0,333 job/giây, khoảng 20 job/phút. Nếu công việc liên tục tới 1 job/giây, backlog sẽ tăng; queue không thể giải quyết nếu không giảm thời gian xử lý, tăng capacity hay thay chính sách nhận yêu cầu.
+Hypothetical example: each job averages 30 seconds with 10 workers, giving capacity around 10/30 = 0.333 jobs/second, or roughly 20 jobs/minute. If jobs arrive continuously at 1 job/second, backlog will grow; queues cannot solve this without reducing processing time, adding capacity, or changing admission policies.
 
-Công thức này là ước lượng đơn giản, bỏ qua I/O, phân phối thời gian chạy, retry và overhead. Muốn thiết kế thực tế phải kiểm tra tải, phân phối job size, p95 queue wait và nhu cầu theo mùa.
+This formula is a simplified estimate ignoring I/O, runtime distributions, retries, and overhead. Real capacity planning requires load testing, job size distributions, p95 queue wait, and seasonal demand analysis.
 
-Với hệ ổn định, định luật Little cho biết **số công việc trung bình trong hệ ≈ tốc độ đến × thời gian trung bình ở trong hệ**. Nếu một service nhận nhiều job với thời gian chờ kéo dài, số job tồn sẽ tăng ngay cả khi CPU worker chưa đầy do lock hoặc giới hạn downstream.
+For a stable system, Little’s Law states **average jobs in system ≈ arrival rate × average time in system**. If a service accepts jobs whose wait time grows, in-flight job counts rise even when worker CPU looks underutilized due to locks or downstream limits.
 
-### 9.4. Queue nào cho loại tác vụ nào?
+### 9.4. Which queue for which workload?
 
-| Tình huống | Cơ chế phù hợp để cân nhắc | Lưu ý |
+| Scenario | Mechanism to consider | Notes |
 | --- | --- | --- |
-| Job đơn giản, tải nhỏ, một ứng dụng | Bảng DB + background worker hoặc job scheduler | Cần lock/lease, retry, dọn dữ liệu và HA phù hợp |
-| Job task queue nhiều worker | Queue broker có ack, delay/retry và DLQ | Thiết kế idempotency và visibility/lease |
-| Phản ứng với domain event | Event broker/pub-sub hoặc stream | Xử lý fan-out, schema, replay, thứ tự |
-| Lịch chạy định kỳ | Scheduler + job store/queue | Tránh chạy trùng khi nhiều replica cùng tick |
-| Workflow nhiều bước có chờ lâu | Process manager/workflow engine | Quản lý state, timeout, compensation, version |
-| Tính toán CPU/GPU lớn | Worker pool chuyên biệt | Isolation, capacity, job placement, quotas |
+| Simple jobs, low load, single app | DB table + background worker or job scheduler | Needs locks/leases, retries, cleanup, and proper HA |
+| Multi-worker task queue | Queue broker with ack, delay/retry, and DLQ | Design idempotency and visibility/lease timeouts |
+| Reacting to domain events | Event broker/pub-sub or stream | Handle fan-out, schemas, replay, ordering |
+| Periodic schedules | Scheduler + job store/queue | Prevent duplicate ticks across multiple replicas |
+| Long multi-step workflows | Process manager/workflow engine | Manage state, timeouts, compensation, versioning |
+| Heavy CPU/GPU compute | Dedicated worker pool | Isolation, capacity, job placement, quotas |
 
-Không có công cụ thắng trong mọi hệ thống. Chi phí vận hành broker, đội ngũ hiện có, semantics cần thiết và khối lượng thật quyết định lựa chọn.
+No single tool wins everywhere. Broker operational cost, team expertise, required semantics, and actual volume guide the choice.
 
-## 10. Độ tin cậy: làm sao job đã nhận không biến mất?
+## 10. Reliability: Preventing Accepted Jobs From Vanishing
 
-### 10.1. Vấn đề ghi DB rồi phát message
+### 10.1. The DB-write-then-publish problem
 
-Giả sử API làm hai thao tác:
+Suppose the API performs two operations:
 
 ~~~text
-1. INSERT job status=QUEUED vào database
-2. publish message ImportRequested vào queue
+1. INSERT job status=QUEUED into database
+2. publish ImportRequested message to queue
 ~~~
 
-Nếu bước 1 thành công nhưng bước 2 thất bại, job nằm mãi ở QUEUED mà không có worker nhận. Đảo thứ tự cũng có vấn đề: broker nhận message nhưng DB chưa tạo job, worker không tìm thấy dữ liệu.
+If step 1 succeeds and step 2 fails, the job remains QUEUED forever with no worker picking it up. Reversing the order causes the opposite issue: the broker delivers a message before the DB row exists, so workers cannot find the job.
 
-Không có transaction phân tán chung, không thể giả định hai thao tác này sẽ thành công hoặc rollback cùng nhau.
+Without a shared distributed transaction, you cannot assume these two operations succeed or roll back together.
 
 ### 10.2. Transactional outbox
 
-Một cách thường dùng:
+A common approach:
 
 ~~~text
 DB transaction:
@@ -495,199 +495,199 @@ DB transaction:
 COMMIT
 
 Outbox relay:
-  đọc outbox chưa gửi
-  publish vào broker
-  đánh dấu đã chuyển/tiến checkpoint
+  read unpublished outbox rows
+  publish to broker
+  mark dispatched / advance checkpoint
 ~~~
 
-Hai bản ghi được commit nguyên tử trong cùng database. Relay có thể bị dừng và tiếp tục, nên có khả năng phát lại; consumer phải chấp nhận message trùng. Outbox giúp tránh mất việc do khoảng cách giữa commit và publish, nhưng không tự tạo exactly-once end-to-end.
+Both records commit atomically in the same database. The relay may stop and resume, potentially re-emitting messages; consumers must tolerate duplicates. Outboxes prevent lost work across the commit–publish gap, without creating end-to-end exactly-once guarantees.
 
-Cần theo dõi outbox backlog, thời gian chậm phát, lỗi schema và quyền truy cập. Với hệ nhỏ, worker cũng có thể quét trực tiếp job store theo lease/lock thay vì dùng broker riêng.
+Monitor outbox backlog, publish lag, schema errors, and permissions. For smaller systems, workers can also poll the job store directly using leases/locks without a separate broker.
 
-### 10.3. At-least-once, duplicate và idempotency
+### 10.3. At-least-once, duplicates, and idempotency
 
-Nhiều queue cung cấp cơ chế giao message ít nhất một lần hoặc có thể giao lặp khi timeout/retry. Vì vậy worker cần xử lý an toàn:
+Many queues provide at-least-once delivery or can redeliver on timeouts/retries. Workers must handle this safely:
 
-- Kiểm tra job còn hợp lệ và chưa SUCCEEDED/CANCELLED.
-- Claim job bằng thao tác nguyên tử hoặc lease có fencing/version.
-- Gắn attempt ID và cập nhật trạng thái theo điều kiện.
-- Với side effect như ghi tiền/gửi yêu cầu đối tác, dùng idempotency key nghiệp vụ hoặc cơ chế chống lặp phù hợp.
-- Ack message sau khi trạng thái bền vững đã được ghi; nếu crash tại ranh giới ack/commit, phải chịu được retry.
-- Có cơ chế phát hiện lease hết hạn và đưa việc còn dang dở về trạng thái phục hồi.
+- Verify the job is still valid and not already SUCCEEDED/CANCELLED.
+- Claim the job atomically or via a lease with fencing/versioning.
+- Attach an attempt ID and perform conditional state updates.
+- For side effects like charging funds or calling partners, use business idempotency keys or duplicate guards.
+- Ack messages only after durable state is persisted; tolerate retries if crashing on the ack/commit boundary.
+- Detect expired leases and return stalled work to a recoverable state.
 
-Đừng dựa vào “consumer của tôi chỉ có một thread” để cho rằng không có duplicate: lỗi kết nối, restart và broker redelivery vẫn có thể tạo attempt mới.
+Never rely on “my consumer only has one thread” to avoid duplicates: connection drops, restarts, and broker redeliveries still trigger new attempts.
 
-### 10.4. Lease và fencing tránh hai worker cùng ghi
+### 10.4. Leases and fencing to prevent concurrent writes
 
-Ví dụ worker A nhận job, giữ lease 30 giây rồi bị pause. Worker B nhận lại sau lease hết hạn và bắt đầu chạy. Worker A bất ngờ tiếp tục, cả hai có thể cùng ghi kết quả.
+Suppose worker A claims a job with a 30-second lease and stalls. Worker B claims it after lease expiration and starts running. Worker A unexpectedly resumes, and both try writing results.
 
-Có thể dùng **attempt token/lease version** tăng dần khi claim. Chỉ attempt mang token hiện hành mới được cập nhật trạng thái job; với side effect bên ngoài vẫn cần cơ chế idempotency hoặc khóa phù hợp. Lease đơn thuần không loại bỏ mọi race, nhất là khi side effect đã đi qua ranh giới của mình.
+Use a monotonically increasing **attempt token / lease version** on claim. Only the attempt holding the current token may update job state; external side effects still need idempotency keys or locking. Leases alone do not eliminate all races once side effects cross system boundaries.
 
-### 10.5. Retry có phân loại
+### 10.5. Classified retries
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error type | Example | Handling strategy |
 | --- | --- | --- |
-| Tạm thời | Network timeout, 503, quota có thể hồi phục | Retry có giới hạn và backoff/jitter |
-| Dữ liệu không hợp lệ | CSV sai schema, thiếu trường bắt buộc | FAILED kèm báo cáo lỗi; không retry vô hạn |
-| Xung đột nghiệp vụ | Voucher đã hết hạn, lệnh không còn hợp lệ | Quyết định trạng thái cuối/điều chỉnh nghiệp vụ |
-| Phụ thuộc bị gián đoạn kéo dài | Đối tác offline nhiều giờ | Retry chậm, circuit breaker, cảnh báo và runbook |
-| Lỗi code hoặc poison message | Exception lặp lại ở cùng payload | Giới hạn attempt, chuyển vùng điều tra/DLQ |
+| Transient | Network timeout, 503, recoverable quota limit | Bounded retry with backoff/jitter |
+| Invalid data | Malformed CSV schema, missing required fields | FAILED with error report; do not retry forever |
+| Business conflict | Voucher expired, command no longer valid | Determine terminal status/business resolution |
+| Prolonged dependency outage | Partner offline for hours | Slow backoff, circuit breaker, alert, and runbook |
+| Code bug or poison message | Repeated exception on identical payload | Cap attempts, quarantine/DLQ for investigation |
 
-Retry với backoff và jitter tránh hàng nghìn worker đồng loạt gọi lại downstream sau sự cố. DLQ không phải “thùng rác quên đi”: cần owner, alert, công cụ xem lỗi và quy trình xử lý/re-drive an toàn, có bảo vệ duplicate.
+Retries with backoff and jitter prevent thousands of workers from hammering a recovering downstream service simultaneously. A DLQ is not a “forget-about-it bin”: it needs an owner, alerts, inspection tools, and safe, duplicate-protected re-drive procedures.
 
-**Exactly-once** thường không thể giả định ở cấp tác dụng phụ toàn hệ thống; khả năng thực tế thường dựa trên delivery at-least-once và logic idempotent/transactional theo từng ranh giới.
+**Exactly-once** generally cannot be assumed for system-wide side effects; practical reliability rests on at-least-once delivery combined with idempotent/transactional logic at each boundary.
 
-## 11. Tính nhất quán và ranh giới nghiệp vụ
+## 11. Consistency and Business Boundaries
 
-### 11.1. Phần phải chắc ngay khi phản hồi
+### 11.1. What must be certain at response time
 
-Ví dụ người dùng đổi email tài khoản và hệ thống hứa “Đã lưu email mới”. Nếu thay đổi cốt lõi chưa commit, lời hứa này sai. Có thể lưu email đồng bộ trước, rồi phát job gửi email thông báo sau.
+Suppose a user updates their account email and the UI promises “New email saved”. If the core change has not committed, that promise is false. Persist the email synchronously first, then enqueue a background notification email.
 
-Tương tự, với thao tác đặt hàng, cần xác định điều kiện nào cấu thành “đơn đã được chấp nhận”: đã kiểm tra giá? đã giữ tồn? đã xác nhận thanh toán? Mỗi miền có quy tắc khác nhau. Có hệ thống trả “Đơn hàng đang được xử lý” kèm mã theo dõi, rồi xác nhận sau khi đủ điều kiện. Không được dùng câu “Đặt hàng thành công” nếu sự thật nghiệp vụ chưa hoàn tất.
+Similarly, when placing an order, define what qualifies as “order accepted”: price checked? stock reserved? payment confirmed? Domains differ. Some systems return “Order is being processed” with a tracking ID and confirm later once conditions pass. Never display “Order placed successfully” before the underlying business truth is complete.
 
-### 11.2. Tác dụng phụ không chặn được tương tác
+### 11.2. Side effects that should not block interaction
 
-Sau khi một thay đổi quan trọng đã được ghi đúng:
+Once a critical change is durably recorded:
 
-- Gửi email/SMS xác nhận.
-- Cập nhật search index.
-- Đẩy dữ liệu sang analytics.
-- Tạo bản sao báo cáo.
-- Chạy quy tắc phát hiện bất thường không bắt buộc để chấp nhận request.
+- Sending confirmation emails/SMS.
+- Updating search indexes.
+- Pushing data to analytics.
+- Generating report copies.
+- Running non-blocking anomaly rules not required to accept the request.
 
-Các công việc này thường là ứng viên cho xử lý nền. Tuy nhiên, nếu việc gửi một chứng từ, thông báo pháp lý hoặc kiểm soát gian lận là điều kiện bắt buộc của nghiệp vụ, cần mô hình hóa trạng thái riêng và trách nhiệm khi thất bại.
+These are strong candidates for background work. However, if delivering a legal document, regulatory notice, or fraud check is mandatory for business validity, model explicit workflow states and failure accountability.
 
-### 11.3. Eventual consistency phải được nhìn thấy trong UX
+### 11.3. Eventual consistency must be visible in UX
 
-Khi data được cập nhật không đồng thời giữa các thành phần:
+When data updates asynchronously across components:
 
-- Một màn hình có thể hiển thị số liệu cũ trong vài giây.
-- User có thể thấy job đã xong nhưng kết quả chưa xuất hiện ở search index.
-- Một consumer trễ có thể gửi thông báo sau khi người dùng đã thay đổi quyết định.
-- Truy vấn kết quả cần nhận biết version hoặc thời điểm cập nhật.
+- Screens may show slightly stale figures for a few seconds.
+- Users may see a job finished before results appear in search indexes.
+- A lagging consumer might send a notification after the user changed their mind.
+- Result queries should surface version or last-updated timestamps.
 
-Cần mô tả rõ trạng thái pending, dấu thời gian và thao tác refresh hợp lý. Nếu một luồng cần read-your-writes, hãy thiết kế cách lấy trạng thái từ nguồn đã ghi hoặc cơ chế bảo đảm tương ứng.
+Clearly represent pending states, timestamps, and sensible refresh actions. Where a flow requires read-your-writes, read directly from the write source or implement an explicit consistency guarantee.
 
-### 11.4. Saga và hành động bù
+### 11.4. Sagas and compensating actions
 
-Với nhiều bước qua ranh giới service, không thể kỳ vọng một DB transaction rollback toàn bộ thế giới.
+For multi-step flows across service boundaries, no single DB transaction can roll back the whole world.
 
-Ví dụ: giữ chỗ → thu tiền → phát hành vé. Nếu phát hành vé thất bại sau khi đã thu tiền, có thể cần hoàn tiền, hỗ trợ thủ công hoặc chờ phục hồi. Đây là quy trình nghiệp vụ nhiều bước, không đơn giản là retry job “vô hạn”.
+Example: reserve seat → charge payment → issue ticket. If ticket issuance fails after payment capture, refunds, manual support, or recovery waits may be needed. This is a multi-step business process, not an infinite job retry.
 
-Các hành động bù phải được xác định với domain expert: có thể hoàn tiền hay không, thời hạn, thứ tự và ai chịu trách nhiệm. Không biến “cancel” trên UI thành lời hứa rằng mọi side effect bên ngoài đã được đảo ngược.
+Compensating actions must be defined with domain experts: whether refunds apply, deadlines, ordering, and accountability. Do not make a UI “cancel” button promise that every external side effect was instantly undone.
 
-## 12. Thiết kế trải nghiệm người dùng cho công việc nền
+## 12. Designing User Experience for Background Jobs
 
-### 12.1. Phân biệt ba thời điểm
+### 12.1. Distinguish three moments
 
-1. **Yêu cầu đã được tiếp nhận:** user có job ID và biết cách xem tiếp.
-2. **Công việc đang được xử lý:** có trạng thái, tiến độ hoặc ước lượng đáng tin nếu đo được.
-3. **Kết quả cuối:** SUCCEEDED, FAILED, CANCELLED hoặc trạng thái nghiệp vụ khác; người dùng có hành động rõ ràng.
+1. **Request accepted:** user has a job ID and knows how to follow up.
+2. **Work in progress:** shows status, progress, or reliable estimates when measurable.
+3. **Final outcome:** SUCCEEDED, FAILED, CANCELLED, or other business status; user sees clear next actions.
 
-Tránh đổi ngay nút “Tạo báo cáo” thành nhãn “Đã tạo xong” khi job chỉ mới vào hàng đợi.
+Avoid flipping a “Generate Report” button to “Done” when the job only entered a queue.
 
-### 12.2. Cơ chế cập nhật trạng thái
+### 12.2. Status update mechanisms
 
-| Cơ chế | Phù hợp | Ưu điểm | Lưu ý |
+| Mechanism | Best fit | Pros | Notes |
 | --- | --- | --- | --- |
-| HTTP polling | Job kéo dài giây/phút, ít cập nhật | Đơn giản, hoạt động với hầu hết client | Tần suất hợp lý, backoff, dừng khi terminal |
-| Long polling | Muốn giảm request rỗng | Phản hồi khi có thay đổi/trễ timeout | Cần quản lý connection |
-| Server-Sent Events (SSE) | Đẩy cập nhật một chiều tới trình duyệt | Dễ dùng với cập nhật progress | Reconnect, event ID, authorization |
-| WebSocket | Tương tác hai chiều theo thời gian thực | Gửi/nhận nhiều loại trạng thái | Quản lý kết nối và mở rộng phức tạp hơn |
-| Push notification/email | Công việc dài, user đã rời ứng dụng | Gọi user trở lại khi cần | Có thể trễ, bị chặn; không thay job status |
-| Webhook | Thông báo cho hệ thống khách hàng | Tự động hóa tích hợp server-to-server | Ký request, retry, idempotent consumer, xác nhận đích |
+| HTTP polling | Jobs lasting seconds/minutes, low update rate | Simple, works across nearly all clients | Sensible interval, backoff, stop on terminal state |
+| Long polling | Reducing empty poll responses | Responds on change or timeout | Requires connection management |
+| Server-Sent Events (SSE) | One-way updates pushed to browser | Easy for progress streams | Reconnect, event IDs, authorization |
+| WebSocket | Real-time bidirectional interaction | Supports rich multi-type updates | More complex connection management and scaling |
+| Push notification/email | Long tasks after user left the app | Brings user back when ready | Can be delayed or blocked; does not replace job status |
+| Webhook | Notifying customer systems | Automates server-to-server integration | Sign requests, retries, idempotent consumers, validate targets |
 
-Không mặc định WebSocket chỉ vì cần progress. Đối với một báo cáo vài phút, polling mỗi vài giây có thể đủ. Với event push, vẫn cần endpoint đọc trạng thái làm nguồn sự thật sau khi client mất kết nối.
+Do not default to WebSockets just to show a progress bar. For a few-minute report, polling every few seconds may suffice. Even with push mechanisms, always keep a status-read endpoint as the source of truth after disconnects.
 
-### 12.3. Mẫu UI dễ hiểu
-
-~~~text
-Báo cáo doanh thu tháng 10
-[Đang xử lý]  Đã tổng hợp 7.200 / khoảng 12.000 bản ghi
-
-Bạn có thể đóng trang. Báo cáo sẽ xuất hiện trong
-"Lịch sử báo cáo" khi hoàn tất.
-
-[ Xem lịch sử ]   [ Yêu cầu hủy ]
-~~~
-
-Khi thành công:
+### 12.3. Clear UI patterns
 
 ~~~text
-[Hoàn tất] Báo cáo đã sẵn sàng
-[ Tải xuống ]  Hết hạn: 18/11/2026
+October Revenue Report
+[Processing]  Aggregated 7,200 / approx. 12,000 records
+
+You may close this page. Your report will appear in
+"Report History" once complete.
+
+[ View History ]   [ Request Cancel ]
 ~~~
 
-Khi lỗi:
+On success:
 
 ~~~text
-[Không hoàn tất] Không thể truy cập nguồn dữ liệu.
-Bạn có thể thử lại hoặc liên hệ bộ phận hỗ trợ.
-[ Thử lại ]   [ Xem chi tiết ]
+[Completed] Report is ready
+[ Download ]  Expires: 18/11/2026
 ~~~
 
-Chỉ hiển thị số phần trăm nếu có định nghĩa đáng tin. Nếu không biết tổng số dòng hoặc bước thực hiện có khối lượng rất khác nhau, dùng các giai đoạn “đã nhận → đang chuẩn bị → đang xử lý → đang hoàn tất” và thời điểm cập nhật cuối.
+On failure:
 
-### 12.4. Hủy, tạm dừng, chạy lại
+~~~text
+[Failed] Unable to access the data source.
+You can retry or contact support.
+[ Retry ]   [ View Details ]
+~~~
 
-Hủy là một command có thể **không có hiệu lực tức thì**:
+Display percentages only when well-defined. When total row counts are unknown or steps vary wildly in cost, display phases such as “received → preparing → processing → finalizing” alongside the last-updated timestamp.
 
-- Nếu QUEUED, hệ thống có thể chuyển thẳng CANCELLED khi không có attempt đang chạy.
-- Nếu RUNNING, đánh dấu CANCEL_REQUESTED; worker kiểm tra ở checkpoint và dừng.
-- Nếu đã gọi một dịch vụ ngoài không hỗ trợ hủy, một số side effect có thể vẫn xảy ra; phải giải thích contract.
-- Nếu SUCCEEDED, yêu cầu hủy có thể bị từ chối hoặc chuyển sang quy trình nghiệp vụ khác.
+### 12.4. Cancelling, pausing, and rerunning
 
-Một retry do user chủ động cũng cần xác định là **thử lại cùng job** hay **tạo job mới**, đặc biệt nếu đầu vào đã thay đổi. Việc chọn phải nhất quán trên API và UX.
+Cancel is a command that may **not take effect immediately**:
 
-## 13. Bảo mật và quyền truy cập
+- If QUEUED, the system may transition straight to CANCELLED when no attempt is running.
+- If RUNNING, mark CANCEL_REQUESTED; the worker checks at checkpoints and stops.
+- If an external non-cancellable service was already invoked, some side effects may still occur; document the contract.
+- If SUCCEEDED, cancellation requests may be rejected or routed to a different business flow.
 
-Công việc nền tồn tại lâu hơn vòng request trực tiếp, do đó thông tin xác thực và quyền có thể thay đổi trong khi job chờ xử lý.
+User-initiated retries must also clarify whether they **retry the same job** or **create a new job**, especially if inputs changed. Keep API and UX semantics consistent.
 
-Cần bảo vệ:
+## 13. Security and Access Control
 
-- **Ownership:** user A không được đọc trạng thái, input hoặc kết quả job của user B chỉ bằng cách đoán job ID.
-- **Tenant isolation:** queue, storage, job query và worker phải thực thi phân vùng dữ liệu phù hợp, không chỉ tin tenant ID từ client.
-- **Quyền lúc chạy:** xác định cần kiểm tra lại quyền khi worker thực thi hay job được ủy quyền theo quyền tại thời điểm tạo; quyết định phải rõ với những hành vi nhạy cảm.
-- **Dữ liệu nhạy cảm:** tránh đưa token, thông tin cá nhân, file content hoặc secret vào message/log không cần thiết.
-- **File artifact:** URL tải xuống có thời hạn, kiểm tra quyền, retention và xóa phù hợp.
-- **Input validation:** kiểm tra size, định dạng, antivirus nếu cần, giới hạn decompression và nội dung độc hại.
-- **Quota/rate limit:** mỗi user/tenant có giới hạn số job, dung lượng, concurrency và tần suất gửi.
-- **Audit:** ai tạo/hủy/chạy lại công việc, thay đổi trạng thái quan trọng và nguồn kết quả.
+Background jobs outlive direct request cycles, so credentials and permissions can change while a job waits.
 
-Không lưu access token của user không có thời hạn vào payload để worker dùng nhiều ngày sau. Có thể sử dụng identity của worker với phạm vi quyền phù hợp, hoặc token ủy quyền ngắn hạn được cấp an toàn, theo chính sách của hệ thống.
+Safeguards required:
 
-## 14. Quan sát và vận hành hai luồng khác nhau
+- **Ownership:** User A must not read User B’s job status, input, or results merely by guessing a job ID.
+- **Tenant isolation:** Queues, storage, job queries, and workers must enforce tenant partitioning rather than trusting a client-supplied tenant ID.
+- **Runtime authorization:** Decide whether workers re-check permissions at execution time or run with delegated creation-time authority; make this explicit for sensitive actions.
+- **Sensitive data:** Avoid putting tokens, PII, file contents, or secrets into messages or logs unnecessarily.
+- **File artifacts:** Expiring download URLs, authorization checks, retention limits, and cleanup.
+- **Input validation:** Check file sizes, formats, antivirus if needed, decompression bombs, and malicious content.
+- **Quotas/rate limits:** Bound jobs, storage, concurrency, and submission rates per user/tenant.
+- **Audit trail:** Who created/cancelled/retried jobs, major state changes, and result origins.
 
-Luồng interactive và background cần chỉ số SLO riêng. API trả 202 nhanh chưa chứng minh trải nghiệm người dùng tốt nếu queue bị tắc 30 phút.
+Never embed long-lived user access tokens inside job payloads for workers to use days later. Use scoped worker identities or securely issued short-lived delegation tokens according to system policy.
 
-### 14.1. Chỉ số cho interactive flow
+## 14. Observing and Operating Both Flows Separately
 
-- Tỷ lệ request hợp lệ được chấp nhận.
-- Latency p50/p95/p99 end-to-end.
-- Error rate theo loại lỗi nghiệp vụ/hạ tầng.
-- Thời gian để người dùng có phản hồi đầu tiên.
-- Tỷ lệ retry do timeout hoặc mất kết nối.
-- Mức độ trùng request/idempotency conflict.
+Interactive and background flows need separate SLOs. A fast 202 API reply does not prove good UX if the queue backs up for 30 minutes.
 
-### 14.2. Chỉ số cho background jobs
+### 14.1. Metrics for interactive flows
 
-- Queue depth và **oldest job age**.
-- Queue wait time: từ accepted đến lúc worker bắt đầu.
-- Processing duration và completion time tổng thể.
-- Tỷ lệ SUCCEEDED, FAILED, CANCELLED, EXPIRED.
-- Số lần retry/attempt trung bình, tỷ lệ chuyển DLQ.
-- Throughput job/giây/phút theo loại, worker utilization.
-- Số job bị kẹt RUNNING, lease expiration, outbox backlog.
-- Tỷ lệ kết quả bị sai/đối soát lệch, không chỉ tỷ lệ process crash.
-- Tỷ lệ job vượt deadline cam kết với user.
+- Rate of valid requests accepted.
+- End-to-end p50/p95/p99 latency.
+- Error rates split by business vs. infrastructure errors.
+- Time to first user feedback.
+- Retry rates triggered by timeouts or dropped connections.
+- Duplicate request / idempotency conflict rates.
 
-Một hệ thống có nhiều job “RUNNING” mãi mãi nhưng không phát sinh lỗi HTTP vẫn là hệ thống đang lỗi.
+### 14.2. Metrics for background jobs
 
-### 14.3. Correlation và tracing
+- Queue depth and **oldest job age**.
+- Queue wait time: from accepted until a worker starts.
+- Processing duration and total completion time.
+- Rates of SUCCEEDED, FAILED, CANCELLED, EXPIRED.
+- Average retries/attempts and DLQ transfer rate.
+- Job throughput per second/minute by type, and worker utilization.
+- Stuck RUNNING jobs, lease expirations, and outbox backlog.
+- Data accuracy / reconciliation mismatch rates, not just process crashes.
+- Rate of jobs breaching user-promised deadlines.
 
-Gắn correlation ID từ request tạo job vào bản ghi job và message. Trace tương tác trực tiếp sẽ kết thúc trước khi worker chạy, nhưng có thể dùng span link hoặc cùng correlation ID để nối vết theo nghiệp vụ. Không giả định một trace đồng bộ kéo dài hàng giờ là cách duy nhất.
+A system with jobs stuck in “RUNNING” forever without HTTP errors is still a broken system.
 
-Khi điều tra, cần có đường:
+### 14.3. Correlation and tracing
+
+Propagate the correlation ID from the job-creation request into job records and messages. The interactive trace ends before the worker runs, yet span links or shared correlation IDs connect the business trail. Do not assume a single hours-long synchronous trace is the only way.
+
+During investigation, trace the path:
 
 ~~~text
 requestId -> jobId -> enqueue/outbox eventId
@@ -695,82 +695,82 @@ requestId -> jobId -> enqueue/outbox eventId
           -> downstream calls -> resultId
 ~~~
 
-Log nên ghi ID và trạng thái, tránh ghi toàn bộ payload chứa dữ liệu cá nhân. Có thể tạo dashboard để truy vấn theo job ID từ UI hỗ trợ vận hành.
+Logs should capture IDs and statuses without dumping full payloads containing personal data. Build operations dashboards searchable by job ID to support troubleshooting.
 
-### 14.4. SLO phải phản ánh giá trị người dùng
+### 14.4. SLOs must reflect user value
 
-Ví dụ minh họa, chưa phải chỉ tiêu mặc định:
+Illustrative examples, not default targets:
 
-- 99% request tạo báo cáo hợp lệ nhận phản hồi accepted trong 1 giây.
-- 95% báo cáo nhỏ hoàn tất trong 2 phút tính từ khi được chấp nhận.
-- Job tồn trong queue quá 10 phút phải phát cảnh báo.
-- Mọi job có kết quả terminal hoặc được đưa vào luồng xử lý ngoại lệ có chủ sở hữu.
+- 99% of valid report requests receive an accepted reply within 1 second.
+- 95% of small reports complete within 2 minutes of acceptance.
+- Jobs sitting in the queue over 10 minutes trigger an alert.
+- Every job reaches a terminal state or enters an exception workflow with an assigned owner.
 
-Khi viết SLO, nên phân loại độ lớn job hoặc các tier khách hàng; một báo cáo 10 GB không nên mặc nhiên dùng cùng mục tiêu với báo cáo 100 dòng.
+Segment SLOs by job size or customer tier; a 10 GB report should not share the exact same target as a 100-row report.
 
-## 15. Quy tắc thiết kế cho chuỗi gọi nhiều dịch vụ
+## 15. Design Rules for Multi-Service Call Chains
 
-Một luồng tương tác có thể đi qua API gateway, BFF, ordering, pricing và payment. Nếu mỗi service chờ hàng chục giây mới timeout, toàn bộ request sẽ bị treo hoặc bị retry lặp.
+An interactive flow may traverse an API gateway, BFF, ordering, pricing, and payment. If every service waits tens of seconds before timing out, the whole request hangs or triggers cascading retries.
 
-### 15.1. Ngân sách thời gian end-to-end
+### 15.1. End-to-end time budgets
 
-Đặt một latency budget phù hợp với hành vi. Mỗi downstream call nhận timeout nhỏ hơn ngân sách còn lại, có propagation deadline hoặc cơ chế tương đương. Hạn chế retry đồng thời ở nhiều lớp làm nhân bản lưu lượng và kéo dài request.
+Set a latency budget matching the user interaction. Each downstream call receives a timeout smaller than the remaining budget via deadline propagation or equivalent mechanisms. Avoid stacking retries across multiple layers, which multiplies traffic and stretches requests.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
-Client chấp nhận đợi tối đa: 2.000 ms
-Gateway/BFF và mạng:         250 ms
-Business processing:         700 ms
-Downstream A:                450 ms
-Downstream B:                400 ms
-Dự phòng:                    200 ms
+Max client wait tolerance:  2,000 ms
+Gateway/BFF and network:      250 ms
+Business processing:          700 ms
+Downstream A:                 450 ms
+Downstream B:                 400 ms
+Safety margin:                200 ms
 ~~~
 
-Đây là cách phân bổ để trao đổi thiết kế, không phải công thức cứng. Khi phụ thuộc vượt ngân sách, cần trả lỗi/đang xử lý theo ngữ nghĩa đã thỏa thuận hoặc dùng nhánh nền nếu nghiệp vụ cho phép.
+This is a design-discussion budget, not a rigid formula. When a dependency exceeds budget, return an agreed error/pending status or fall back to a background branch if business rules allow.
 
-### 15.2. BFF và API aggregation
+### 15.2. BFF and API aggregation
 
-Nếu UI cần dữ liệu từ nhiều context, BFF có thể tổng hợp read-only call song song, dùng cache hoặc projection. Nhưng BFF không nên trở thành nơi âm thầm điều phối một quy trình kéo dài cần saga.
+When the UI needs data from multiple contexts, a BFF can aggregate read-only calls in parallel, use caches, or read projections. However, a BFF should not quietly orchestrate a long multi-step write flow needing a saga.
 
-Với thao tác ghi, cần rõ component nào quyết định kết quả và chịu trách nhiệm điều phối nếu request đến nhiều service. Nếu BFF timeout giữa chừng, client phải biết cách kiểm tra một operation ID thay vì gửi lại mù một giao dịch có tác dụng phụ.
+For writes, clarify which component decides the outcome and coordinates multi-service calls. If the BFF times out mid-flight, the client must know how to check an operation ID rather than blindly resending a side-effecting transaction.
 
-### 15.3. Không biến async thành call stack ẩn
+### 15.3. Do not turn async into a hidden call stack
 
-Một message từ A yêu cầu B; B chờ C; C chờ D; cuối cùng A vẫn phải đợi mọi phần để xác nhận nghiệp vụ. Hệ thống lúc đó có thể giữ những phụ thuộc đồng bộ về mặt ngữ nghĩa dù transport bất đồng bộ. Cần làm rõ ai giữ trạng thái, deadline và quyết định cuối, thay vì chỉ thay HTTP bằng event bus.
+A message from A commands B; B waits for C; C waits for D; ultimately A still waits on everything to confirm business completion. The system then retains synchronous semantic dependencies despite asynchronous transport. Clarify who holds state, deadlines, and final decisions instead of merely swapping HTTP for an event bus.
 
-## 16. Thiết kế trong microservices: quyền sở hữu công việc
+## 16. Microservices Design: Work Ownership
 
-Trong kiến trúc microservices, công việc nền cần có **owner**. Không nên tạo một “background-service” làm tất cả việc của mọi miền rồi trở thành nơi chứa logic và quyền truy cập dữ liệu vô hạn.
+In microservices, background work needs an **owner**. Do not build one catch-all “background-service” executing tasks for every domain and accumulating unbounded logic and data access.
 
-Ví dụ:
+Examples:
 
-| Công việc | Context nên sở hữu ý nghĩa nghiệp vụ | Hệ thống hỗ trợ có thể dùng chung |
+| Work item | Context owning business semantics | Shared supporting infrastructure |
 | --- | --- | --- |
-| Tạo hóa đơn | Billing | Queue broker, scheduler, telemetry |
-| Đối soát thanh toán | Payments | Queue và workflow infrastructure |
-| Xuất báo cáo doanh thu | Reporting/Analytics | Object storage, worker platform |
-| Xử lý ảnh sản phẩm | Media/Catalog theo mô hình miền | Storage, compute pool |
-| Gửi email theo event | Notifications | Email provider connector |
-| Đồng bộ trạng thái vận chuyển | Shipping/Fulfillment | Event bus, retry framework |
+| Invoice generation | Billing | Queue broker, scheduler, telemetry |
+| Payment reconciliation | Payments | Queue and workflow infrastructure |
+| Revenue report export | Reporting/Analytics | Object storage, worker platform |
+| Product image processing | Media/Catalog per domain model | Storage, compute pool |
+| Event-triggered emails | Notifications | Email provider connector |
+| Shipping status sync | Shipping/Fulfillment | Event bus, retry framework |
 
-Thành phần dùng chung như queue, scheduler, notification gateway và observability có thể do platform team vận hành. Nhưng **quy tắc “khi nào hoàn tất”, “thất bại nghĩa là gì”, “ai có quyền hủy”, “cần bù thế nào”** nên thuộc về miền nghiệp vụ tương ứng.
+Shared platform capabilities like queues, schedulers, notification gateways, and observability can be operated by a platform team. Yet **rules for “when is it complete?”, “what does failure mean?”, “who can cancel?”, and “how to compensate?”** belong to each respective business domain.
 
-### Monolith, modular monolith hay microservices?
+### Monolith, modular monolith, or microservices?
 
-Một luồng async đáng tin cậy không bắt buộc dùng microservice:
+Reliable async flows do not require microservices:
 
-- **Monolith:** controller tạo job và worker chạy ở cùng codebase nhưng có bảng job/broker, vẫn có thể độc lập vòng đời xử lý.
-- **Modular monolith:** module Reporting sở hữu job API, logic, state machine; worker có thể chạy dưới một process riêng từ cùng codebase nếu cần cô lập tài nguyên.
-- **Microservices:** service Reporting sở hữu job và dữ liệu, worker triển khai riêng; cần hợp đồng tích hợp và vận hành phân tán.
+- **Monolith:** controller creates jobs and workers run in the same codebase backed by a job table/broker, still decoupling processing lifecycles.
+- **Modular monolith:** the Reporting module owns job APIs, logic, and state machines; workers can run as a separate process from the same codebase if resource isolation is needed.
+- **Microservices:** the Reporting service owns jobs and data with independently deployed workers; requires integration contracts and distributed operations.
 
-Lựa chọn service boundary dựa trên trách nhiệm, mức tải, quyền triển khai, bảo mật và chi phí. “Đưa xuống nền” không đồng nghĩa “tách thành một service mới”.
+Choose service boundaries based on responsibilities, load, deployment autonomy, security, and cost. “Moving work to the background” does not mean “extracting a new microservice”.
 
-## 17. Ví dụ mã giả trong Java/Spring: tạo job an toàn
+## 17. Java/Spring Pseudocode: Safe Job Creation
 
-Ví dụ dưới đây tập trung vào luồng ứng dụng. Tên type/method là gợi ý, không phải bản triển khai đầy đủ production.
+The following example highlights application flow. Type and method names are illustrative, not a complete production implementation.
 
-### 17.1. API handler và transaction
+### 17.1. API handler and transaction
 
 ~~~java
 @RestController
@@ -808,9 +808,9 @@ final class ReportJobApplication {
     JobAccepted accept(String ownerId, String key, ReportRequest input) {
         validateRequestAndPermission(ownerId, input);
 
-        // Cần unique constraint trên (ownerId, operation, key).
-        // Khi có trùng khóa: so sánh fingerprint input, trả cùng
-        // job hoặc báo conflict; không tạo thêm tác dụng phụ.
+        // Requires unique constraint on (ownerId, operation, key).
+        // On key collision: compare input fingerprint, return same
+        // job or report conflict; create no extra side effects.
         Job existing = idempotency.findExisting(ownerId, key, input);
         if (existing != null) return JobAccepted.from(existing);
 
@@ -824,15 +824,15 @@ final class ReportJobApplication {
 }
 ~~~
 
-Phải xử lý race khi hai request cùng khóa đến đồng thời bằng constraint/transaction và logic đọc lại theo conflict; việc “find trước rồi insert” đơn thuần không bảo vệ được trường hợp race. Cần triển khai đầy đủ validation, security, DB isolation và error mapping trong dự án thật.
+Concurrent requests sharing a key must be handled via DB constraints/transactions and conflict-recovery reads; a naive “find-then-insert” does not prevent races. Real projects require complete validation, security, DB isolation, and error mapping.
 
-### 17.2. Worker và trạng thái
+### 17.2. Worker and state handling
 
 ~~~java
 final class ReportJobWorker {
     void onMessage(JobRequested msg) {
         Lease lease = jobs.tryClaim(msg.jobId());
-        if (lease == null) return;  // đã chạy, đã xong hoặc worker khác giữ
+        if (lease == null) return;  // already running, finished, or held by another worker
 
         try {
             ReportFile file = generator.generate(
@@ -853,7 +853,7 @@ final class ReportJobWorker {
 }
 ~~~
 
-Điểm quan trọng: worker nhận message rồi **kiểm tra job state/lease hiện hành**, không tin rằng message chỉ đến một lần. Nếu generator có side effect ngoài DB, phải bổ sung idempotency tương ứng. Việc lưu file và cập nhật job terminal cần có quy trình dọn kết quả mồ côi/đối soát nếu một bên thành công trước bên còn lại.
+Crucial point: upon receiving a message, the worker **checks current job state and lease** rather than assuming once-only delivery. If the generator has external side effects, add matching idempotency. Persisting output files and updating terminal job state also needs orphan-file cleanup or reconciliation if one succeeds before the other.
 
 ### 17.3. Status endpoint
 
@@ -866,95 +866,95 @@ JobStatusView status(@PathVariable String jobId, Principal user) {
 }
 ~~~
 
-Truy vấn theo owner hoặc tenant nhằm bảo vệ job của người khác. Không phân quyền bằng client-provided ownerId; job ID ngẫu nhiên cũng không thay thế authorization.
+Query scoped by owner or tenant to protect other users’ jobs. Never authorize using a client-supplied ownerId; random job IDs do not replace authorization either.
 
-## 18. Chuyển một tính năng từ đồng bộ sang background
+## 18. Migrating a Feature From Synchronous to Background
 
-Giả sử endpoint xuất báo cáo hiện tại xử lý 90 giây rồi trả file, thường xuyên bị gateway timeout. Một kế hoạch migration có thể đi theo các bước:
+Suppose a report export endpoint currently runs for 90 seconds before returning a file and frequently suffers gateway timeouts. A migration plan can proceed in steps:
 
-1. **Đo hiện trạng:** phân phối thời gian chạy, kích thước dữ liệu, tỉ lệ timeout, tỉ lệ user bấm lại, peak request, memory/CPU.
-2. **Định nghĩa contract mới:** POST tạo job, GET status, GET download; state machine, code lỗi và thời gian giữ artifact.
-3. **Xác định nguồn sự thật:** dữ liệu đầu vào, snapshot/version và kết quả thuộc module nào; quyền truy cập theo tenant ra sao.
-4. **Lưu job bền vững:** job table và outbox hoặc DB queue; bảo vệ tạo job trùng bằng idempotency key.
-5. **Tách worker:** chuyển xử lý nặng khỏi request path; thêm retry, checkpoint, concurrency limit và backpressure.
-6. **Phát triển UI:** màn hình trạng thái, refresh/polling, lỗi rõ ràng, lịch sử job và tải kết quả sau.
-7. **Kiểm chứng kết quả:** so sánh báo cáo cũ/mới trên tập dữ liệu đủ đại diện; kiểm tra các số liệu nghiệp vụ, không chỉ file mở được.
-8. **Thử lỗi:** restart worker, message trùng, database timeout, upload result thất bại, queue outage, job hủy giữa chừng.
-9. **Rollout từng phần:** chỉ chuyển một nhóm user hoặc loại báo cáo; theo dõi completion time và backlog.
-10. **Chuyển hoàn toàn:** cập nhật contract client, quan sát consumer cũ rồi mới xóa endpoint đồng bộ sau thời hạn đã thống nhất.
+1. **Measure the baseline:** runtime distribution, data sizes, timeout rates, user retry rates, peak requests, memory/CPU.
+2. **Define the new contract:** POST job creation, GET status, GET download; state machine, error codes, artifact retention.
+3. **Identify sources of truth:** which module owns input data, snapshots/versions, and results; how tenant permissions work.
+4. **Durably persist jobs:** job table plus outbox or DB queue; protect against duplicate job creation via idempotency keys.
+5. **Extract workers:** move heavy processing off the request path; add retries, checkpoints, concurrency limits, and backpressure.
+6. **Build the UI:** status screen, refresh/polling, clear errors, job history, and later download.
+7. **Verify output correctness:** compare old vs. new reports across representative datasets; validate business numbers, not just whether the file opens.
+8. **Test failures:** worker restarts, duplicate messages, DB timeouts, failed result uploads, queue outages, mid-run cancellations.
+9. **Roll out gradually:** migrate a subset of users or report types first; watch completion times and backlogs.
+10. **Complete cutover:** update client contracts, monitor legacy consumers, and retire the synchronous endpoint only after an agreed deprecation window.
 
-Để giữ tương thích, có thể cung cấp endpoint đồng bộ cũ cho job nhỏ trong giai đoạn chuyển tiếp hoặc trả redirect/hướng dẫn rõ trong API version mới. Không tự ý đổi cùng một endpoint từ trả file sang trả job ID mà không quản lý hợp đồng client.
+To preserve compatibility, you can keep the legacy synchronous endpoint for small jobs during transition or return clear guidance/redirects in a new API version. Never abruptly change an existing endpoint from returning a file to returning a job ID without managing client contracts.
 
-## 19. Sai lầm phổ biến và cách sửa
+## 19. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách tiếp cận đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| Trả “thành công” ngay khi message được gửi | Người dùng hiểu nhầm kết quả nghiệp vụ | Phân biệt accepted, running, succeeded |
-| Bắn một thread nền trong web process rồi quên | Restart mất job, thiếu retry và trạng thái | Dùng job store/queue bền vững và worker có giám sát |
-| Dùng queue nhưng không lưu job state | Không biết ai đang chờ, lỗi gì, kết quả ở đâu | Mô hình job ID, status, attempt và artifact |
-| API ghi DB và publish tách rời, không cơ chế phục hồi | Job tồn nhưng không bao giờ chạy, hoặc message không có dữ liệu | Outbox/DB queue và reconciliation |
-| Tin rằng mỗi message chỉ nhận một lần | Tạo side effect trùng, thất thoát tiền/dữ liệu | Idempotency, claim, lease/fencing |
-| Retry mọi lỗi vô hạn | Poison job chiếm queue, quá tải downstream | Phân loại lỗi, giới hạn attempt, DLQ và owner |
-| Dùng progress 100% ước lượng vô căn cứ | Mất lòng tin khi job bị kẹt ở 99% | Số đơn vị đã xử lý hoặc giai đoạn thực tế |
-| Không phân biệt job và attempt | Người dùng thấy nhiều tác vụ cho một yêu cầu | Stable job ID, attempt riêng để vận hành |
-| Không có cơ chế giới hạn tải | Queue dài vô hạn, DB/worker bị quá tải | Quota, concurrency, admission control, backpressure |
-| Chỉ theo dõi latency API 202 | Không thấy thời gian chờ nền và lỗi âm thầm | SLO cả queue wait, completion time, failure rate |
-| Cho phép đoán job ID để xem kết quả | Lộ dữ liệu giữa các user/tenant | Authorization trên status, download và cancel |
-| Gộp tất cả job miền nghiệp vụ vào một service tổng hợp | Ownership mơ hồ, phụ thuộc dữ liệu xuyên miền | Mỗi context sở hữu ý nghĩa; chia sẻ hạ tầng |
-| Đổi một luồng bắt buộc phải xác nhận thành fire-and-forget | Trạng thái nghiệp vụ sai và khó bù | Xác định invariant, pending và workflow state |
-| Không tính deadline, cancellation, retention | Job mồ côi, chi phí lưu trữ tăng | Lifecycle, cleanup, policy và runbook rõ |
+| Returning “success” as soon as a message is sent | Users misunderstand business outcomes | Distinguish accepted, running, succeeded |
+| Spawning an in-process background thread and forgetting it | Restarts lose jobs; no retries or status | Use durable job stores/queues and supervised workers |
+| Using a queue without persisting job state | No visibility into who is waiting, errors, or result location | Model job ID, status, attempts, and artifacts |
+| Writing DB and publishing separately with no recovery | Jobs exist that never run, or messages lack data | Outbox/DB queue and reconciliation |
+| Assuming every message is delivered only once | Duplicate side effects, lost money or corrupted data | Idempotency, atomic claims, leases/fencing |
+| Retrying every error indefinitely | Poison jobs clog queues, overload downstream | Classify errors, cap attempts, DLQs, and owners |
+| Showing fabricated 0–100% estimates | Erodes trust when jobs stall at 99% | Report processed units or actual phases |
+| Conflating jobs and attempts | Users see multiple tasks for one request | Stable job ID; separate attempts for operations |
+| No load-limiting mechanism | Unbounded queues, DB/worker overload | Quotas, concurrency limits, admission control, backpressure |
+| Monitoring only 202 API latency | Misses background wait times and silent failures | Track SLOs for queue wait, completion time, and failure rate |
+| Allowing guessable job IDs to view results | Cross-user/tenant data leaks | Enforce authorization on status, download, and cancel |
+| Dumping all domain jobs into one catch-all service | Muddy ownership, cross-domain data coupling | Each domain owns semantics; share infrastructure |
+| Turning a mandatory confirmation step into fire-and-forget | Broken business state, hard to compensate | Model invariants, pending states, and workflows |
+| Ignoring deadlines, cancellation, and retention | Orphaned jobs, rising storage costs | Define clear lifecycle, cleanup, policies, and runbooks |
 
-## 20. Bài tập thực hành
+## 20. Practice Exercise
 
-**Bối cảnh:** một ứng dụng quản lý khóa học cho phép giáo viên: (a) xem danh sách học viên, (b) tạo bài kiểm tra, (c) nhập 100.000 điểm từ CSV, (d) gửi email kết quả cho từng học viên, (e) xuất báo cáo tổng kết dạng PDF.
+**Scenario:** A course management application lets instructors: (a) view student rosters, (b) create quizzes, (c) import 100,000 grades from CSV, (d) email results to each student, and (e) export a summary PDF report.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân loại mỗi thao tác thành interactive, background hoặc hybrid và giải thích vì sao.
-2. Thiết kế API tạo job cho thao tác nhập điểm, gồm request, 202 response và status endpoint.
-3. Vẽ state machine tối thiểu cho một job import: QUEUED, RUNNING, RETRY_WAIT, SUCCEEDED, FAILED, CANCELLED.
-4. Đề xuất cách kiểm tra quyền để giáo viên lớp A không đọc được báo cáo lớp B.
-5. Giả sử worker chết sau khi đã nhập 60.000 dòng: mô tả checkpoint và cơ chế xử lý trùng.
-6. Với 20 worker, mỗi job import mất trung bình 40 giây, ước tính năng lực tối đa đơn giản theo job/phút; trình bày vì sao cần đo thêm I/O và phân phối job size.
-7. Thiết kế thông báo cho người dùng khi import hoàn tất nhưng 350 dòng dữ liệu không hợp lệ.
-8. Nếu yêu cầu gửi email ngay khi có điểm mới, xác định điều kiện phát sự kiện và thời điểm gửi an toàn.
-9. Lập bộ metric gồm latency của API tạo job, queue wait, job duration, backlog và failure rate.
-10. Đề xuất ít nhất ba kịch bản lỗi để thử trước khi rollout.
+1. Classify each action as interactive, background, or hybrid and explain why.
+2. Design the job creation API for grade import, including request, 202 response, and status endpoint.
+3. Draw a minimal state machine for an import job: QUEUED, RUNNING, RETRY_WAIT, SUCCEEDED, FAILED, CANCELLED.
+4. Propose authorization checks so an instructor in class A cannot read class B’s reports.
+5. Suppose a worker dies after importing 60,000 rows: describe checkpoints and duplicate protection.
+6. With 20 workers averaging 40 seconds per import job, estimate simple peak capacity in jobs/minute; explain why I/O and job size distributions must still be measured.
+7. Design user feedback when an import finishes with 350 invalid rows.
+8. If emails must go out as soon as new grades exist, define event emission conditions and safe send timing.
+9. Define a metric suite covering job-creation API latency, queue wait, job duration, backlog, and failure rate.
+10. Propose at least three failure scenarios to test prior to rollout.
 
-### Gợi ý hướng giải
+### Solution hints
 
-- Xem danh sách và tạo bài kiểm tra nhỏ thường là luồng tương tác; lưu bài kiểm tra cần xác nhận ngay việc ghi dữ liệu.
-- Import lượng lớn và xuất PDF có thể là job nền, với trạng thái và kết quả tải về.
-- Gửi email là tác dụng phụ có thể xử lý sau khi dữ liệu điểm đã được ghi bền vững; nếu cần duyệt kết quả trước khi gửi thì workflow phải có trạng thái “đã duyệt”.
-- Một import có thể thành công một phần, ví dụ SUCCEEDED_WITH_ERRORS, **nếu** chính sách nghiệp vụ cho phép. Cần công bố contract này rõ; nếu nguyên tắc là tất cả hoặc không gì, phải chọn chiến lược dữ liệu khác.
-- Năng lực lý thuyết của 20 worker với trung bình 40 giây/job là 0,5 job/giây, khoảng 30 job/phút. Kết quả thực tế thường thấp hơn do I/O, lock, retry và kích thước tệp khác nhau.
+- Viewing rosters and creating small quizzes are usually interactive; saving a quiz needs immediate write confirmation.
+- Bulk grade imports and PDF exports work well as background jobs with status tracking and downloadable results.
+- Emailing is a side effect handled after grades are durably committed; if grades require review before release, the workflow needs an “approved” state.
+- An import can partially succeed, e.g., SUCCEEDED_WITH_ERRORS, **if** business policy allows it. Publish that contract clearly; if the rule is all-or-nothing, choose a different data staging strategy.
+- Theoretical capacity of 20 workers at 40 seconds/job is 0.5 jobs/second, roughly 30 jobs/minute. Real throughput is usually lower due to I/O, locks, retries, and varying file sizes.
 
-## 21. Checklist dùng khi thiết kế tính năng thực tế
+## 21. Checklist for Designing Real Features
 
-**Trước khi chọn mô hình giao tiếp**
+**Before choosing a communication model**
 
-- [ ] Đã xác định phần người dùng phải biết ngay và phần có thể hoàn thành sau.
-- [ ] Đã mô tả ý nghĩa của accepted, pending, succeeded, failed với nghiệp vụ.
-- [ ] Đã xác định SLO trải nghiệm người dùng và giới hạn thời gian tương tác.
-- [ ] Đã so sánh xử lý trực tiếp, job nền, event reaction và workflow dài.
+- [ ] Identified what the user must know immediately vs. what can finish later.
+- [ ] Defined accepted, pending, succeeded, and failed meanings in business terms.
+- [ ] Defined user-experience SLOs and interaction time bounds.
+- [ ] Compared direct processing, background jobs, event reactions, and long-running workflows.
 
-**Trước khi đưa vào production**
+**Before going to production**
 
-- [ ] Có job ID, state machine, owner/tenant và thời gian lưu kết quả.
-- [ ] Yêu cầu đã nhận được ghi bền vững, có cơ chế xử lý publish lỗi.
-- [ ] Producer và consumer có chiến lược retry/idempotency phù hợp.
-- [ ] Worker có claim/lease, timeout và giới hạn concurrency.
-- [ ] Có cơ chế dừng, hủy, retry và recovery được định nghĩa theo nghiệp vụ.
-- [ ] Có UI/API theo dõi tiến độ, lỗi và kết quả cuối.
-- [ ] Có quản lý quyền truy cập input, output và dữ liệu nhạy cảm.
-- [ ] Có monitoring queue age, completion time, stuck job, DLQ và data correctness.
-- [ ] Đã thử crash, duplicate delivery, outage và migration compatibility.
-- [ ] Đã biết ai trực sự cố và xử lý job mắc kẹt.
+- [ ] Defined job ID, state machine, owner/tenant, and result retention policy.
+- [ ] Accepted requests are durably persisted, with handling for publish failures.
+- [ ] Producers and consumers implement appropriate retry/idempotency strategies.
+- [ ] Workers enforce claims/leases, timeouts, and concurrency limits.
+- [ ] Stop, cancellation, retry, and recovery mechanisms match business rules.
+- [ ] UI/API surfaces progress, errors, and final outcomes.
+- [ ] Access control protects inputs, outputs, and sensitive data.
+- [ ] Monitoring tracks queue age, completion time, stuck jobs, DLQs, and data correctness.
+- [ ] Tested crashes, duplicate deliveries, outages, and migration compatibility.
+- [ ] Assigned on-call ownership and runbooks for stuck jobs.
 
-## 22. Tổng kết kiến thức
+## 22. Summary
 
-Thiết kế tốt không chỉ là giảm thời gian chờ trên màn hình. Hệ thống phải trả lời đúng **điều gì đã xảy ra**, **điều gì còn đang chờ** và **ai chịu trách nhiệm nếu công việc không hoàn tất**. Luồng tương tác trực tiếp tập trung vào quyết định tức thời và latency; công việc nền tập trung vào thực thi bền vững, năng lực xử lý, idempotency, retry, state và khả năng quan sát.
+Good design is not merely reducing spinner time on screen. The system must accurately answer **what happened**, **what is still pending**, and **who is accountable if work fails to complete**. Interactive flows focus on immediate decisions and latency; background jobs focus on durable execution, throughput capacity, idempotency, retries, state, and observability.
 
-Trong monolith, modular monolith hay microservices, có thể dùng cùng nguyên tắc: ghi nhận yêu cầu một cách đáng tin, trao cho người dùng định danh và trạng thái, xử lý nặng sau bằng worker/queue khi cần, và chỉ tuyên bố hoàn tất khi kết quả nghiệp vụ thực sự được xác nhận.
+Across monoliths, modular monoliths, or microservices, the same principles apply: accept requests reliably, give users an identifier and status, offload heavy work via workers/queues when warranted, and declare completion only once business outcomes are genuinely confirmed.
 
-Khi ranh giới giữa trực tiếp và nền được mô hình hóa rõ, ứng dụng vừa phản hồi nhanh hơn vừa vận hành dễ hơn, trong khi tránh nhầm lẫn tai hại giữa **đã tiếp nhận**, **đang xử lý** và **đã thành công**.
+When the boundary between direct interaction and background work is modeled cleanly, applications both feel faster and operate more reliably—while avoiding costly confusion between **accepted**, **processing**, and **succeeded**.

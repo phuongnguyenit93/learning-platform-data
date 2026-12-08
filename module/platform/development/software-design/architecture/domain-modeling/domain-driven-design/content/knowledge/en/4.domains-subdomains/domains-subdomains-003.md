@@ -1,401 +1,401 @@
-# Nhận diện lợi thế cạnh tranh và nơi cần đầu tư mô hình sâu
+# Identifying Competitive Advantage and Where to Invest in Deep Modeling
 
-Domain-Driven Design (DDD) bắt đầu từ việc hiểu sâu nghiệp vụ mà phần mềm cần hỗ trợ. Tuy nhiên, không phải phần nào của nghiệp vụ cũng tạo ra giá trị chiến lược như nhau và cũng không cần cùng một mức đầu tư thiết kế. Một tổ chức có thể có nhiều quy trình quan trọng, nhưng chỉ một số năng lực thực sự giúp họ tạo khác biệt trên thị trường. DDD gọi phần nghiệp vụ có ý nghĩa chiến lược đó là **core domain** và khuyến khích đội phát triển tập trung năng lực mô hình hóa tốt nhất vào đây.
+Domain-Driven Design (DDD) starts with deeply understanding the business that software must support. However, not every part of the business creates equal strategic value, and not every part requires the same level of design investment. An organization may have many important processes, yet only a few capabilities truly differentiate it in the market. DDD calls that strategically significant business area the **core domain** and encourages development teams to focus their best modeling capability there.
 
-Để chọn đúng nơi đầu tư, cần hiểu domain và subdomain, phân biệt core subdomain với supporting và generic subdomain, rồi đánh giá cách tổ chức tạo lợi thế cạnh tranh. Việc phân loại phải dựa trên chiến lược và thực tế của doanh nghiệp, không chỉ dựa vào độ phức tạp kỹ thuật, quy mô mã nguồn hay sơ đồ tổ chức. Kết quả phân tích giúp đội phát triển quyết định phần nào cần mô hình nghiệp vụ giàu hành vi, phần nào nên được hỗ trợ bằng giải pháp đơn giản, và phần nào có thể dùng sản phẩm hoặc dịch vụ phổ biến.
+To choose the right places to invest, you need to understand domains and subdomains, distinguish core subdomains from supporting and generic subdomains, and evaluate how the organization creates competitive advantage. Classification must be grounded in the enterprise's strategy and reality, not merely technical complexity, codebase size, or organizational charts. The analysis helps the development team decide which parts need a behavior-rich domain model, which parts should be supported with straightforward solutions, and which parts can rely on commodity products or services.
 
-## 1. Domain và subdomain trong DDD
+## 1. Domains and Subdomains in DDD
 
-### 1.1. Domain là phạm vi hoạt động nghiệp vụ
+### 1.1. A Domain Is the Scope of Business Activity
 
-**Domain** là lĩnh vực hoạt động hoặc tri thức mà tổ chức đang tham gia và cần hiểu để đạt mục tiêu. Domain không đồng nghĩa với ứng dụng, cơ sở dữ liệu hay một nhóm chức năng trên giao diện. Nó bao gồm mục tiêu kinh doanh, quy trình, quy tắc, thuật ngữ, vai trò, quyết định và những mối quan hệ làm nên hoạt động của tổ chức.
+A **domain** is the sphere of activity or knowledge in which an organization operates and that it must understand to achieve its goals. A domain is not synonymous with an application, a database, or a set of UI features. It encompasses business goals, processes, rules, terminology, roles, decisions, and the relationships that make up the organization's operations.
 
-Ví dụ, với một doanh nghiệp bán lẻ trực tuyến, domain có thể bao gồm việc lựa chọn danh mục hàng hóa, tiếp nhận đơn, quản lý tồn kho, định giá, thanh toán, giao hàng, chăm sóc khách hàng và xử lý hoàn trả. Đây là các hoạt động nghiệp vụ liên kết để tạo ra giá trị cho khách hàng.
+For instance, for an online retail business, the domain might include curating product catalogs, taking orders, managing inventory, pricing, payment, delivery, customer care, and handling returns. These are interconnected business activities that create value for customers.
 
-### 1.2. Subdomain là phần nhỏ của domain
+### 1.2. A Subdomain Is a Smaller Part of a Domain
 
-Khi domain lớn, nhóm cần chia nó thành các phần nghiệp vụ nhỏ hơn để dễ khám phá và phân tích. Những phần đó được gọi là **subdomain**. Một subdomain có mục tiêu, kiến thức và các quy tắc nghiệp vụ tương đối rõ ràng.
+When a domain is large, the team must break it into smaller business parts to make discovery and analysis manageable. Those parts are called **subdomains**. A subdomain has relatively clear goals, knowledge, and business rules.
 
-Ví dụ, domain bán lẻ có thể được chia thành các subdomain:
+For example, a retail domain might be split into subdomains:
 
-- Quản lý danh mục và thông tin sản phẩm.
-- Dự báo nhu cầu và lập kế hoạch tồn kho.
-- Định giá và khuyến mãi.
-- Tiếp nhận và xử lý đơn hàng.
-- Thanh toán và đối soát.
-- Phân phối và giao hàng.
-- Chăm sóc khách hàng và hoàn trả.
+- Catalog and product information management.
+- Demand forecasting and inventory planning.
+- Pricing and promotions.
+- Order intake and processing.
+- Payment and reconciliation.
+- Distribution and delivery.
+- Customer care and returns.
 
-Phân rã domain giúp đội ngũ nhìn thấy các năng lực cần có để vận hành doanh nghiệp. Nó cũng tạo cơ sở để đánh giá năng lực nào tạo khác biệt, năng lực nào chỉ hỗ trợ hoạt động và năng lực nào là tiện ích phổ biến.
+Domain decomposition helps teams see the capabilities needed to run the enterprise. It also establishes a basis for evaluating which capabilities differentiate, which merely support operations, and which are commodity utilities.
 
-### 1.3. Phân biệt domain, subdomain và bounded context
+### 1.3. Distinguishing Domain, Subdomain, and Bounded Context
 
-Ba khái niệm này có liên quan nhưng mô tả những góc nhìn khác nhau:
+These three concepts are related, but they describe different perspectives:
 
-| Khái niệm | Trả lời câu hỏi | Thuộc góc nhìn |
+| Concept | Question Answered | Perspective |
 |---|---|---|
-| Domain | Tổ chức đang hoạt động trong lĩnh vực nghiệp vụ nào? | Phạm vi tri thức và hoạt động của doanh nghiệp |
-| Subdomain | Domain gồm những phần nghiệp vụ nào? | Phân rã vấn đề nghiệp vụ (problem space) |
-| Bounded context | Một mô hình miền có hiệu lực trong ranh giới nào? | Ranh giới của mô hình trong giải pháp (solution space) |
+| Domain | What business area does the organization operate in? | Scope of enterprise knowledge and activity |
+| Subdomain | What business parts make up the domain? | Decomposition of business problems (problem space) |
+| Bounded context | Within what boundary is a domain model valid? | Model boundary in the solution (solution space) |
 
-Subdomain giúp hiểu và phân loại bài toán. Bounded context xác định nơi một mô hình, ngôn ngữ và các quy tắc có ý nghĩa nhất quán. Hai khái niệm thường có quan hệ gần nhau, nhưng không nên mặc định chúng luôn tương ứng một-một. Một subdomain có thể cần nhiều mô hình trong những ngữ cảnh khác nhau; ranh giới context cần được xác định qua ngôn ngữ, quy tắc, quyền sở hữu dữ liệu và cách các phần trao đổi với nhau.
+Subdomains help understand and classify the problem. Bounded contexts define where a model, language, and set of rules carry consistent meaning. The two concepts are often closely related, yet you should not assume they always correspond one-to-one. One subdomain may require multiple models in different contexts; context boundaries should be determined by language, rules, data ownership, and how parts interact.
 
-Ví dụ, “khách hàng” trong subdomain bán hàng có thể là người đặt mua, trong chăm sóc khách hàng là người liên hệ, còn trong kế toán là bên chịu trách nhiệm thanh toán. Các bounded context tương ứng có thể cần những mô hình riêng dù cùng tham chiếu đến một khách hàng trong thế giới thực.
+For instance, "customer" in the sales subdomain may mean the person placing an order, in customer care the contact person, and in accounting the party responsible for payment. The corresponding bounded contexts may need separate models even though they refer to the same real-world customer.
 
-## 2. Ba loại subdomain
+## 2. Three Types of Subdomains
 
-DDD thường phân loại subdomain thành **core**, **supporting** và **generic**. Cách phân loại này phản ánh vai trò chiến lược của nghiệp vụ đối với một tổ chức cụ thể.
+DDD typically classifies subdomains into **core**, **supporting**, and **generic**. This classification reflects the strategic role of a business area for a specific organization.
 
-### 2.1. Core subdomain — miền lõi
+### 2.1. Core Subdomain
 
-Core subdomain là phần nghiệp vụ tạo nên khác biệt có ý nghĩa của doanh nghiệp và góp phần trực tiếp vào lợi thế cạnh tranh. Đây thường là năng lực mà tổ chức muốn làm tốt hơn đối thủ, khó sao chép hoặc gắn chặt với tri thức và cách vận hành riêng.
+A core subdomain is the part of the business that creates meaningful differentiation for the enterprise and contributes directly to competitive advantage. This is usually a capability the organization wants to perform better than competitors, that is hard to replicate, or that is tightly bound to proprietary knowledge and ways of working.
 
-Ví dụ:
+Examples:
 
-- Một hãng vận tải có năng lực tối ưu mạng lưới và điều phối đội xe theo nhu cầu thực tế.
-- Một nền tảng tuyển dụng có phương pháp ghép ứng viên với vị trí dựa trên dữ liệu và tri thức ngành riêng.
-- Một doanh nghiệp bán lẻ có khả năng dự báo nhu cầu địa phương và phân bổ hàng hóa chính xác hơn đối thủ.
-- Một công ty bảo hiểm có phương pháp đánh giá rủi ro đặc thù cho phân khúc thị trường mà họ phục vụ.
+- A carrier capable of optimizing its network and dispatching its fleet according to real-time demand.
+- A recruiting platform with a candidate-to-role matching approach grounded in proprietary data and industry expertise.
+- A retailer capable of forecasting local demand and allocating inventory more accurately than competitors.
+- An insurance company with a specialized risk-assessment methodology for the market segment it serves.
 
-Core subdomain thường xứng đáng được đầu tư mạnh vào hiểu biết nghiệp vụ, thiết kế mô hình, chất lượng kỹ thuật và khả năng thay đổi. Đội phát triển nên làm việc sát với chuyên gia miền để biến tri thức quan trọng thành mô hình và hành vi phần mềm rõ ràng.
+Core subdomains usually warrant strong investment in business understanding, model design, technical quality, and evolvability. Development teams should work closely with domain experts to turn critical knowledge into clear software models and behavior.
 
-### 2.2. Supporting subdomain — miền hỗ trợ
+### 2.2. Supporting Subdomain
 
-Supporting subdomain cần thiết để doanh nghiệp vận hành core domain, nhưng bản thân nó không tạo ra khác biệt cạnh tranh nổi bật. Nó có thể chứa nhiều quy tắc riêng do cách tổ chức hoạt động, yêu cầu nội bộ hoặc quy trình đặc thù.
+A supporting subdomain is necessary for the enterprise to operate its core domain, yet on its own it does not create standout competitive differentiation. It may contain many custom rules due to how the organization operates, internal requirements, or specific workflows.
 
-Ví dụ:
+Examples:
 
-- Quy trình duyệt nhà cung cấp nội bộ.
-- Quản lý lịch làm việc của nhân viên vận hành.
-- Quy trình nhập liệu hoặc kiểm tra hồ sơ phục vụ hoạt động kinh doanh.
-- Báo cáo quản trị theo cách tổ chức riêng.
+- Internal supplier onboarding and approval workflows.
+- Shift scheduling for operations staff.
+- Data entry or document verification workflows supporting business operations.
+- Management reporting structured to the organization's internal setup.
 
-Supporting subdomain thường cần giải pháp phù hợp với quy trình của tổ chức, nhưng không nhất thiết cần mô hình miền phức tạp như core subdomain. Có thể xây dựng phần mềm vừa đủ, tái sử dụng thư viện hoặc điều chỉnh quy trình để giảm chi phí. Nếu một supporting subdomain thay đổi vai trò chiến lược, nó có thể được phân loại lại.
+Supporting subdomains usually need solutions suited to the organization's workflow, but not necessarily a complex domain model like a core subdomain. You can build fit-for-purpose software, reuse libraries, or adjust processes to reduce cost. If a supporting subdomain changes its strategic role, it can be reclassified.
 
-### 2.3. Generic subdomain — miền phổ biến
+### 2.3. Generic Subdomain
 
-Generic subdomain là năng lực nghiệp vụ cần có nhưng không phải nguồn tạo khác biệt riêng. Nhiều tổ chức gặp cùng một bài toán và có thể sử dụng giải pháp phổ biến đã được kiểm chứng.
+A generic subdomain is a necessary business capability that is not a source of unique differentiation. Many organizations face the same problem and can adopt proven commodity solutions.
 
-Ví dụ thường gặp:
+Common examples:
 
-- Xác thực người dùng và quản lý phiên đăng nhập.
-- Gửi email hoặc tin nhắn thông báo thông thường.
-- Lưu trữ tệp và quản lý tài liệu cơ bản.
-- Chức năng lập hóa đơn hoặc kế toán phổ thông, tùy bối cảnh doanh nghiệp.
-- Xử lý thanh toán qua nhà cung cấp chuyên dụng, trong một doanh nghiệp mà thanh toán không phải năng lực tạo khác biệt.
+- User authentication and login session management.
+- Sending routine notification emails or messages.
+- File storage and basic document management.
+- General invoicing or accounting functions, depending on enterprise context.
+- Payment processing via a specialized provider, at an enterprise where payments are not a differentiator.
 
-Với generic subdomain, tổ chức thường có thể mua, thuê dịch vụ, dùng sản phẩm có sẵn hoặc áp dụng thư viện tiêu chuẩn. Đầu tư xây dựng lại từ đầu thường không tạo thêm lợi thế tương xứng với chi phí. Dù vậy, việc tích hợp vẫn phải bảo vệ các quy tắc và yêu cầu quan trọng của doanh nghiệp.
+For generic subdomains, an organization can often buy, subscribe to a service, use an off-the-shelf product, or apply standard libraries. Investing to rebuild from scratch rarely adds advantage proportional to the cost. Even so, integration must still safeguard the enterprise's critical rules and requirements.
 
-### 2.4. So sánh ba loại subdomain
+### 2.4. Comparing the Three Subdomain Types
 
-| Tiêu chí | Core | Supporting | Generic |
+| Criterion | Core | Supporting | Generic |
 |---|---|---|---|
-| Vai trò chiến lược | Tạo khác biệt và lợi thế cạnh tranh | Giúp core domain hoạt động | Năng lực phổ biến cần có |
-| Tri thức nghiệp vụ | Thường độc đáo, quan trọng và khó sao chép | Có thể riêng theo tổ chức | Phổ biến, có thể chuẩn hóa |
-| Đầu tư mô hình | Cao, cần khám phá sâu và liên tục | Vừa đủ với quy tắc cần thiết | Thường ưu tiên giải pháp có sẵn |
-| Cách triển khai thường cân nhắc | Xây dựng và sở hữu năng lực cốt lõi | Giải pháp đơn giản, phù hợp quy trình | Mua, thuê dịch vụ hoặc tái sử dụng |
-| Ưu tiên đội ngũ | Chuyên gia miền và kỹ sư mạnh | Nhóm hiểu quy trình và tối ưu chi phí | Tập trung tích hợp, vận hành và tuân thủ |
+| Strategic role | Creates differentiation and competitive advantage | Keeps the core domain running | Necessary common capability |
+| Business knowledge | Often unique, critical, and hard to copy | Can be organization-specific | Common, can be standardized |
+| Modeling investment | High; needs deep and continuous discovery | Sufficient for required rules | Usually favors off-the-shelf solutions |
+| Commonly considered implementation | Build and own core capability | Simple solution aligned with workflow | Buy, subscribe, or reuse |
+| Team priority | Domain experts and strong engineers | Team that understands workflow and optimizes cost | Focus on integration, operations, and compliance |
 
-Đây là định hướng phân bổ đầu tư, không phải quy tắc cứng. Một generic subdomain vẫn có thể có yêu cầu bảo mật hoặc tuân thủ cao; một core subdomain vẫn có thể dùng dịch vụ bên ngoài cho một số chức năng phụ trợ. Phân loại chiến lược không thay thế đánh giá rủi ro, chất lượng và trách nhiệm vận hành.
+These are investment allocation guidelines, not rigid rules. A generic subdomain can still have high security or compliance requirements; a core subdomain can still use external services for auxiliary functions. Strategic classification does not replace risk, quality, and operational responsibility assessments.
 
-## 3. Lợi thế cạnh tranh đến từ đâu?
+## 3. Where Does Competitive Advantage Come From?
 
-### 3.1. Lợi thế cạnh tranh là khả năng tạo giá trị khác biệt
+### 3.1. Competitive Advantage Is the Ability to Create Differentiated Value
 
-Lợi thế cạnh tranh là khả năng giúp doanh nghiệp tạo ra hoặc giữ lại giá trị tốt hơn đối thủ trong một thị trường hay phân khúc cụ thể. Nó có thể đến từ giá thành, tốc độ, chất lượng, trải nghiệm, độ tin cậy, khả năng cá nhân hóa, mạng lưới, dữ liệu, chuyên môn hoặc mô hình kinh doanh.
+Competitive advantage is the ability that enables an enterprise to create or capture greater value than competitors in a specific market or segment. It can come from cost, speed, quality, experience, reliability, personalization, network effects, data, expertise, or business model.
 
-Không phải mọi năng lực quan trọng đều là lợi thế cạnh tranh. Ví dụ, doanh nghiệp cần kế toán chính xác để hoạt động hợp pháp, nhưng nếu các đối thủ đều có thể dùng cùng một sản phẩm kế toán phổ biến, năng lực đó thường không phải điểm khác biệt cốt lõi.
+Not every important capability is a competitive advantage. For example, an enterprise needs accurate accounting to operate legally, but if competitors can all use the same standard accounting product, that capability is typically not a core differentiator.
 
-Ngược lại, một thuật toán dự báo nhu cầu có thể là core subdomain nếu nó giúp doanh nghiệp giảm thiếu hàng, giảm hàng tồn dư và phục vụ khách hàng tốt hơn đối thủ. Giá trị chiến lược đến từ tác động của năng lực lên kết quả kinh doanh, không đến từ việc thuật toán có vẻ phức tạp.
+Conversely, a demand-forecasting algorithm can be a core subdomain if it helps the enterprise reduce stockouts, cut excess inventory, and serve customers better than competitors. Strategic value comes from a capability's impact on business outcomes, not from how complex an algorithm appears.
 
-### 3.2. Xác định cách doanh nghiệp thắng trên thị trường
+### 3.2. Identify How the Enterprise Wins in the Market
 
-Trước khi phân loại subdomain, cần hiểu chiến lược cạnh tranh của doanh nghiệp. Hãy đặt câu hỏi:
+Before classifying subdomains, understand the enterprise's competitive strategy. Ask:
 
-- Khách hàng chọn doanh nghiệp vì lý do nào?
-- Doanh nghiệp phục vụ phân khúc nào và nhu cầu nào chưa được đáp ứng tốt?
-- Giá trị khác biệt được tạo ra ở khâu nào trong chuỗi hoạt động?
-- Năng lực nào giúp giảm chi phí, tăng doanh thu, tăng độ tin cậy hoặc tạo trải nghiệm tốt hơn?
-- Đối thủ có thể sao chép năng lực đó dễ đến mức nào?
-- Năng lực nào doanh nghiệp muốn tiếp tục cải thiện trong vài năm tới?
-- Nếu năng lực đó suy giảm, lợi thế hoặc lời hứa với khách hàng nào sẽ mất đi?
+- Why do customers choose this enterprise?
+- Which segment does the enterprise serve, and what unmet need does it address?
+- At which step in the value chain is differentiated value created?
+- Which capability reduces cost, increases revenue, improves reliability, or creates a better experience?
+- How easily could competitors imitate that capability?
+- Which capability does the enterprise want to keep improving over the next several years?
+- If that capability degraded, which advantage or customer promise would be lost?
 
-Không nên chỉ hỏi lãnh đạo về chiến lược trên giấy. Hãy đối chiếu với hành vi mua hàng, phản hồi khách hàng, kết quả kinh doanh, cách nhân viên ra quyết định và những khoản đầu tư thực tế của tổ chức.
+Do not only ask executives about strategy on paper. Cross-check against purchasing behavior, customer feedback, business metrics, how employees make decisions, and where the organization actually invests.
 
-### 3.3. Tìm năng lực tạo ra khác biệt, không chỉ chức năng nổi bật
+### 3.3. Look for Capabilities That Create Differentiation, Not Just Prominent Features
 
-Một chức năng được nhiều người dùng chưa chắc là core domain. Năng lực phía sau chức năng mới là điều cần đánh giá. Chẳng hạn, nút “gợi ý sản phẩm” có thể chỉ là giao diện gọi một dịch vụ đề xuất chung. Nhưng nếu doanh nghiệp sở hữu tri thức độc đáo về nhu cầu, mối quan hệ sản phẩm và hành vi mua hàng, khả năng tạo đề xuất phù hợp có thể là một core subdomain.
+A heavily used feature is not necessarily a core domain. The capability behind the feature is what needs evaluation. For example, a "product recommendations" button might just be a UI calling a generic recommendation service. But if the enterprise owns unique knowledge about customer needs, product relationships, and buying behavior, the capability to produce relevant recommendations could be a core subdomain.
 
-Hãy lần theo chuỗi:
+Trace the chain:
 
-1. Khách hàng nhận được giá trị cụ thể nào?
-2. Năng lực nghiệp vụ nào tạo ra giá trị đó?
-3. Quy tắc, dữ liệu và tri thức nào làm năng lực này khác biệt?
-4. Phần nào trong năng lực cần được doanh nghiệp sở hữu và cải tiến?
-5. Phần nào chỉ là tiện ích phổ biến để hỗ trợ năng lực đó?
+1. What concrete value does the customer receive?
+2. Which business capability creates that value?
+3. Which rules, data, and knowledge make this capability different?
+4. Which part of the capability must the enterprise own and improve?
+5. Which part is just a commodity utility supporting that capability?
 
-Ví dụ, một nền tảng giao hàng nhanh có thể xem khả năng dự đoán thời gian giao và phân công tài xế trong điều kiện biến động là core domain. Gửi SMS báo trạng thái có thể là generic subdomain. Cả hai đều xuất hiện trong trải nghiệm khách hàng, nhưng mức độ đóng góp chiến lược khác nhau.
+For instance, a rapid-delivery platform might consider predicting delivery times and dispatching couriers under dynamic conditions its core domain. Sending SMS status updates may be a generic subdomain. Both appear in the customer experience, yet their strategic contributions differ.
 
-## 4. Cách nhận diện core subdomain
+## 4. How to Identify Core Subdomains
 
-Không có một phép đo duy nhất có thể tự động xác định core domain. Nhóm cần kết hợp góc nhìn chiến lược, bằng chứng thực tế và hiểu biết từ chuyên gia nghiệp vụ.
+No single metric can automatically pinpoint a core domain. Teams need to combine strategic perspective, real evidence, and insight from domain experts.
 
-### 4.1. Đánh giá theo các câu hỏi chiến lược
+### 4.1. Evaluate with Strategic Questions
 
-Với từng subdomain, hãy thảo luận các câu hỏi sau:
+For each subdomain, discuss the following questions:
 
-**Mức độ khác biệt:** Năng lực này có giúp doanh nghiệp làm điều mà đối thủ khó làm tốt tương đương không? Nếu mọi đối thủ đều có thể mua cùng giải pháp, khả năng nó là core sẽ thấp hơn.
+**Degree of differentiation:** Does this capability help the enterprise do something competitors struggle to match? If every competitor can buy the same solution, it is less likely to be core.
 
-**Tác động đến giá trị khách hàng:** Năng lực này có ảnh hưởng đáng kể đến lý do khách hàng chọn, tiếp tục sử dụng hoặc sẵn sàng trả tiền không?
+**Impact on customer value:** Does this capability significantly affect why customers choose, continue using, or are willing to pay for the offering?
 
-**Tính độc đáo của tri thức:** Năng lực có dựa vào kinh nghiệm, dữ liệu, quy tắc, thuật toán, quan hệ hoặc cách vận hành riêng của tổ chức không?
+**Uniqueness of knowledge:** Does the capability rely on the organization's proprietary experience, data, rules, algorithms, relationships, or operational practices?
 
-**Tính chiến lược trong tương lai:** Doanh nghiệp có kế hoạch đầu tư để năng lực này trở thành điểm mạnh hơn nữa không? Một năng lực chưa tạo lợi thế lớn hôm nay có thể là trọng tâm chiến lược ngày mai.
+**Future strategic relevance:** Does the enterprise plan to invest in making this capability an even stronger differentiator? A capability that does not create a major edge today might be tomorrow's strategic centerpiece.
 
-**Khả năng thay thế:** Nếu chuyển năng lực cho một sản phẩm phổ thông hoặc nhà cung cấp khác, doanh nghiệp có mất quyền kiểm soát một yếu tố tạo khác biệt không?
+**Substitutability:** If you handed this capability over to a commodity product or another vendor, would the enterprise lose control of a differentiator?
 
-**Hệ quả khi làm kém:** Nếu năng lực hoạt động không tốt, doanh nghiệp có mất khách hàng, biên lợi nhuận, uy tín hoặc khả năng thực hiện cam kết quan trọng không?
+**Consequences of poor execution:** If the capability performs poorly, does the enterprise lose customers, profit margin, reputation, or the ability to meet key commitments?
 
-Các câu trả lời cần có dẫn chứng. “Đây là phần phức tạp nhất” hoặc “đội chúng ta đã viết nhiều mã nhất ở đây” không phải bằng chứng đủ để gọi nó là core domain.
+Answers require evidence. "This is the most complex part" or "our team wrote the most code here" is not sufficient evidence to call something a core domain.
 
-### 4.2. Dùng ma trận đánh giá để so sánh
+### 4.2. Use an Evaluation Matrix for Comparison
 
-Nhóm có thể chấm từng tiêu chí theo thang 1–5 để tạo cuộc thảo luận có cấu trúc. Điểm số chỉ hỗ trợ so sánh tương đối, không thay thế quyết định chiến lược.
+The team can score each criterion on a 1–5 scale to structure discussion. Scores only aid relative comparison; they do not replace strategic decisions.
 
-| Tiêu chí | Điểm thấp | Điểm cao |
+| Criterion | Low Score | High Score |
 |---|---|---|
-| Khác biệt cạnh tranh | Giống năng lực phổ biến của thị trường | Tạo khác biệt rõ ràng so với đối thủ |
-| Giá trị với khách hàng | Ít ảnh hưởng đến lựa chọn hoặc trải nghiệm | Là lý do quan trọng để khách hàng chọn doanh nghiệp |
-| Tri thức độc đáo | Dễ mua hoặc sao chép | Dựa trên tri thức, dữ liệu hoặc quy tắc riêng |
-| Ưu tiên chiến lược | Ít được đầu tư trong định hướng tương lai | Là năng lực doanh nghiệp muốn phát triển mạnh |
-| Khó thay thế | Có nhiều sản phẩm tương đương | Thay thế sẽ làm suy giảm lợi thế đáng kể |
-| Tác động kinh doanh | Hậu quả nhỏ khi thực hiện kém | Ảnh hưởng lớn đến doanh thu, chi phí, uy tín hoặc cam kết |
+| Competitive differentiation | Similar to common market capabilities | Creates clear differentiation from competitors |
+| Customer value | Little effect on choice or experience | Major reason customers choose the enterprise |
+| Unique knowledge | Easy to buy or copy | Based on proprietary knowledge, data, or rules |
+| Strategic priority | Little future investment planned | Capability the enterprise wants to grow strongly |
+| Hard to replace | Many equivalent products exist | Replacing it would significantly erode advantage |
+| Business impact | Minor consequences if done poorly | Major impact on revenue, cost, reputation, or commitments |
 
-Một bảng chấm điểm có thể ghi thêm cột “bằng chứng”, “mức độ tin cậy” và “người xác nhận”. Nếu một tiêu chí chưa có dữ liệu, hãy đánh dấu chưa biết thay vì tự điền điểm cao hoặc thấp.
+A scoring sheet can include columns for "evidence," "confidence level," and "validator." If a criterion lacks data, mark it unknown instead of guessing a high or low score.
 
-### 4.3. Phân biệt năng lực cốt lõi hiện tại và năng lực chiến lược tương lai
+### 4.3. Distinguish Current Core Capabilities from Future Strategic Capabilities
 
-Một doanh nghiệp mới có thể chưa có lợi thế rõ rệt nhưng đã chọn một năng lực để đầu tư nhằm tạo khác biệt. Nhóm nên ghi nhận hai góc nhìn:
+A young enterprise might not yet have a clear advantage, yet it has chosen a capability to invest in for differentiation. The team should capture two perspectives:
 
-- **Core hiện tại:** năng lực đang tạo giá trị khác biệt đã được kiểm chứng.
-- **Core mục tiêu:** năng lực mà chiến lược doanh nghiệp muốn phát triển thành lợi thế trong tương lai.
+- **Current core:** capabilities already delivering proven differentiated value.
+- **Target core:** capabilities the enterprise strategy aims to develop into a future advantage.
 
-Khoảng cách giữa hai trạng thái giúp xác định lộ trình. Có thể cần thử nghiệm, thu thập dữ liệu hoặc cải tiến quy trình trước khi đủ hiểu biết để xây dựng mô hình ổn định. Không nên tuyên bố một giả thuyết chiến lược là lợi thế đã được chứng minh.
+The gap between the two states helps shape the roadmap. Experimentation, data collection, or process improvement may be needed before understanding is mature enough to build a stable model. Do not declare a strategic hypothesis a proven advantage.
 
-## 5. Xác định nơi cần đầu tư mô hình sâu
+## 5. Deciding Where to Invest in Deep Modeling
 
-Sau khi xác định core subdomain, nhóm cần quyết định phần nào cần mô hình miền chi tiết. Mô hình sâu có nghĩa là diễn đạt chính xác khái niệm, hành vi, quy tắc, trạng thái, bất biến và các quyết định nghiệp vụ. Nó không có nghĩa là tạo thật nhiều lớp, pattern hoặc abstraction.
+Once core subdomains are identified, the team must decide which parts require a detailed domain model. Deep modeling means accurately expressing concepts, behavior, rules, states, invariants, and business decisions. It does not mean creating lots of classes, patterns, or abstractions.
 
-### 5.1. Tập trung vào quy tắc tạo khác biệt
+### 5.1. Focus on Rules That Create Differentiation
 
-Hãy tìm những quyết định mà chuyên gia miền phải cân nhắc để tạo ra kết quả tốt hơn đối thủ. Ví dụ, trong năng lực dự báo nhu cầu, tri thức có thể nằm ở cách kết hợp mùa vụ, khu vực, chương trình khuyến mãi, thời gian cung ứng và mức độ không chắc chắn. Mô hình cần làm rõ các khái niệm này và quy tắc quyết định, thay vì chỉ lưu một trường `predictedQuantity`.
+Look for decisions domain experts must weigh to outperform competitors. For example, in demand forecasting, the expertise may lie in combining seasonality, region, promotions, supply lead times, and uncertainty. The model should make these concepts and decision rules explicit rather than merely storing a `predictedQuantity` field.
 
-Những phần đáng đầu tư thường có một hoặc nhiều dấu hiệu:
+Areas worth investing in often show one or more signs:
 
-- Nhiều quy tắc nghiệp vụ tương tác với nhau.
-- Có nhiều trạng thái và chuyển trạng thái với điều kiện rõ ràng.
-- Một quyết định ảnh hưởng đến tiền, tồn kho, quyền hạn hoặc cam kết khách hàng.
-- Chính sách thay đổi thường xuyên và cần được điều chỉnh có kiểm soát.
-- Chuyên gia sử dụng thuật ngữ riêng mà hệ thống cần phản ánh chính xác.
-- Sai sót khó phát hiện, gây hậu quả lớn hoặc khó khôi phục.
-- Năng lực cần thử nghiệm và cải tiến liên tục để giữ lợi thế.
+- Multiple business rules interacting with one another.
+- Multiple states and state transitions with explicit preconditions.
+- Decisions affecting money, inventory, permissions, or customer commitments.
+- Policies that change frequently and require controlled adjustment.
+- Experts using specialized terminology that the system must reflect accurately.
+- Errors that are hard to detect, costly, or difficult to recover from.
+- Capabilities needing continuous experimentation and refinement to maintain an edge.
 
-### 5.2. Đầu tư theo mức độ phức tạp và rủi ro nghiệp vụ
+### 5.2. Invest According to Business Complexity and Risk
 
-Không phải mọi phần của core subdomain đều có độ phức tạp giống nhau. Một phép tính đơn giản, ổn định trong core domain có thể chỉ cần một value object hoặc hàm thuần rõ ràng. Một quy trình hỗ trợ có nhiều ràng buộc pháp lý có thể cần mô hình trạng thái chặt chẽ dù không phải nguồn tạo khác biệt.
+Not every part of a core subdomain has the same complexity. A simple, stable calculation inside a core domain might only need a clear value object or pure function. Conversely, a supporting workflow with heavy legal constraints might require a strict state model even though it is not a source of differentiation.
 
-Hãy đánh giá ít nhất bốn chiều:
+Evaluate at least four dimensions:
 
-1. **Giá trị chiến lược:** mức đóng góp vào lợi thế cạnh tranh.
-2. **Độ phức tạp nghiệp vụ:** số lượng quy tắc, trạng thái, ngoại lệ và mối quan hệ.
-3. **Rủi ro khi sai:** tác động đến khách hàng, tài chính, pháp lý, dữ liệu và vận hành.
-4. **Mức độ thay đổi:** tần suất và mức độ khó của việc điều chỉnh chính sách.
+1. **Strategic value:** contribution to competitive advantage.
+2. **Business complexity:** number of rules, states, exceptions, and relationships.
+3. **Risk of error:** impact on customers, finances, legal compliance, data, and operations.
+4. **Rate of change:** frequency and difficulty of adjusting policies.
 
-Giá trị chiến lược cao cùng với độ phức tạp, rủi ro hoặc tốc độ thay đổi cao là tín hiệu mạnh để đầu tư mô hình sâu. Nếu giá trị chiến lược thấp và quy tắc ổn định, giải pháp đơn giản thường hợp lý hơn. Rủi ro tuân thủ và an toàn vẫn có thể đòi hỏi kiểm soát chặt dù subdomain không phải core.
+High strategic value combined with high complexity, risk, or rate of change is a strong signal to invest in deep modeling. If strategic value is low and rules are stable, a simpler solution is usually more appropriate. Compliance and safety risks may still demand tight control even when a subdomain is not core.
 
-### 5.3. Mô hình hóa hành vi, không chỉ cấu trúc dữ liệu
+### 5.3. Model Behavior, Not Just Data Structures
 
-Một mô hình miền có chiều sâu thể hiện điều gì được phép xảy ra và vì sao. Thay vì chỉ có các bảng dữ liệu với nhiều trạng thái dạng chuỗi, nhóm cần làm rõ:
+A deep domain model expresses what is allowed to happen and why. Rather than having data tables full of string-based statuses, the team should clarify:
 
-- Entity nào có danh tính và vòng đời riêng?
-- Value object nào biểu diễn giá trị có ý nghĩa, như khoảng thời gian, tiền tệ, địa chỉ hoặc mức rủi ro?
-- Quy tắc nào phải luôn đúng trong một ranh giới nhất quán (invariant)?
-- Aggregate nào bảo vệ các invariant đó trong một giao dịch?
-- Hành vi nào thuộc về đối tượng miền, domain service hay chính sách?
-- Sự kiện miền nào thông báo một thay đổi có ý nghĩa?
-- Repository cần cung cấp những thao tác nào để nạp và lưu aggregate?
+- Which entities have distinct identity and lifecycles?
+- Which value objects represent meaningful values, such as date ranges, money, addresses, or risk levels?
+- Which rules must always hold true inside a consistency boundary (invariants)?
+- Which aggregates protect those invariants within a transaction?
+- Which behaviors belong to domain objects, domain services, or policies?
+- Which domain events announce a meaningful change?
+- Which operations must repositories provide to load and save aggregates?
 
-Các khái niệm tactical design này là công cụ để diễn đạt nghiệp vụ. Không nên quyết định trước rằng mọi core subdomain đều phải có nhiều aggregate, domain event hay repository phức tạp. Hãy để quy tắc và ranh giới nhất quán dẫn dắt cấu trúc mô hình.
+These tactical design concepts are tools for expressing the business. Do not decide upfront that every core subdomain must have complex aggregates, domain events, or repositories. Let actual rules and consistency boundaries guide model structure.
 
-### 5.4. Giữ mô hình gọn ở supporting và generic subdomain
+### 5.4. Keep Models Lean in Supporting and Generic Subdomains
 
-Với supporting subdomain, hãy mô hình hóa đủ để phản ánh quy trình và các quy tắc thực sự cần thiết. Nếu quy trình đơn giản, một mô hình CRUD rõ ràng có thể phù hợp. Nếu có các trạng thái hoặc điều kiện phê duyệt quan trọng, hãy bảo vệ chúng mà không cần sao chép toàn bộ độ phức tạp của core domain.
+For supporting subdomains, model just enough to reflect workflows and genuinely necessary rules. If the workflow is simple, a clean CRUD model may suffice. If critical states or approval conditions exist, protect them without duplicating all the complexity of a core domain.
 
-Với generic subdomain, ưu tiên đánh giá sản phẩm có sẵn, dịch vụ bên ngoài hoặc thư viện được duy trì tốt. Đội ngũ vẫn cần hiểu hợp đồng tích hợp, dữ liệu, quyền sở hữu, bảo mật, khả năng phục hồi và chi phí thay đổi. Dùng sản phẩm có sẵn không có nghĩa là bỏ qua thiết kế; trọng tâm chuyển sang lựa chọn, tích hợp và quản trị ranh giới.
+For generic subdomains, prioritize evaluating off-the-shelf products, external services, or well-maintained libraries. The team still needs to understand integration contracts, data, ownership, security, resilience, and switching costs. Using an off-the-shelf product does not mean skipping design; the focus shifts to selection, integration, and boundary governance.
 
-## 6. Quy trình thực tế để phân loại subdomain
+## 6. Practical Process for Classifying Subdomains
 
-Có thể thực hiện theo các bước sau trong một workshop chiến lược với chuyên gia nghiệp vụ, lãnh đạo sản phẩm và đội phát triển.
+You can follow these steps in a strategy workshop with business experts, product leaders, and the development team.
 
-### Bước 1: Xác định mục tiêu và phạm vi domain
+### Step 1: Define Domain Goals and Scope
 
-Mô tả doanh nghiệp phục vụ ai, cung cấp giá trị gì, hoạt động trong thị trường nào và mục tiêu chiến lược là gì. Nếu phạm vi quá rộng, hãy chọn một dòng giá trị hoặc một nhóm khách hàng cụ thể để khảo sát trước.
+Describe whom the enterprise serves, what value it delivers, which market it operates in, and what its strategic goals are. If the scope is too broad, pick one value stream or specific customer segment to investigate first.
 
-### Bước 2: Liệt kê năng lực nghiệp vụ
+### Step 2: List Business Capabilities
 
-Liệt kê các năng lực cần có để tạo và cung cấp giá trị. Có thể bắt đầu từ hành trình khách hàng, chuỗi giá trị, quy trình đầu-cuối hoặc các quyết định nghiệp vụ quan trọng. Dùng tên năng lực nghiệp vụ thay vì tên màn hình, bảng dữ liệu hay dịch vụ kỹ thuật.
+List the capabilities needed to create and deliver value. You can start from customer journeys, value streams, end-to-end processes, or key business decisions. Use business capability names rather than screen names, database tables, or technical services.
 
-### Bước 3: Chia thành subdomain
+### Step 3: Divide into Subdomains
 
-Nhóm các hoạt động có mục tiêu và tri thức liên quan. Mỗi subdomain nên có mô tả ngắn về trách nhiệm, đầu vào, kết quả và các quy tắc đặc trưng. Đừng chia quá nhỏ theo từng thao tác hoặc quá lớn thành một khối không thể phân tích.
+Group activities with related goals and knowledge. Each subdomain should have a short description of responsibilities, inputs, outcomes, and characteristic rules. Do not split too finely by individual operations or too broadly into an unanalyzable monolith.
 
-### Bước 4: Xác định cách tạo khác biệt
+### Step 4: Identify How Differentiation Is Created
 
-Với mỗi subdomain, hỏi năng lực này đóng góp gì vào giá trị khách hàng và mục tiêu cạnh tranh. Kiểm tra bằng dữ liệu, phản hồi khách hàng, kết quả kinh doanh, quyết định đầu tư và hiểu biết của chuyên gia.
+For each subdomain, ask how this capability contributes to customer value and competitive goals. Check against data, customer feedback, business metrics, investment decisions, and expert insight.
 
-### Bước 5: Phân loại và ghi độ tin cậy
+### Step 5: Classify and Record Confidence
 
-Đánh dấu core, supporting hoặc generic. Ghi lý do, bằng chứng, người xác nhận và những giả định còn mở. Nếu các bên chưa thống nhất, hãy ghi lại các cách hiểu và tác động thay vì ép một kết luận sớm.
+Mark each as core, supporting, or generic. Record rationale, evidence, validator, and open assumptions. If stakeholders disagree, record the differing interpretations and impacts instead of forcing a premature conclusion.
 
-### Bước 6: Chọn mức đầu tư mô hình
+### Step 6: Choose Modeling Investment Level
 
-Đánh giá giá trị chiến lược, độ phức tạp, rủi ro và tốc độ thay đổi. Từ đó xác định nơi cần phỏng vấn sâu, Event Storming, làm rõ ngôn ngữ chung, mô hình hóa invariant và xây dựng kiểm thử nghiệp vụ.
+Assess strategic value, complexity, risk, and rate of change. From there, decide where deep interviews, Event Storming, ubiquitous language clarification, invariant modeling, and business-rule testing are needed.
 
-### Bước 7: Xem xét ranh giới bounded context
+### Step 7: Review Bounded Context Boundaries
 
-Khi đã hiểu subdomain và ngôn ngữ của nó, hãy xác định ranh giới mô hình. Tìm các thuật ngữ có nghĩa khác nhau, các quy tắc được sở hữu bởi những nhóm khác nhau, dữ liệu có vòng đời riêng và nhu cầu tích hợp. Sau đó mô tả quan hệ giữa các context bằng context map.
+Once you understand a subdomain and its language, define model boundaries. Look for terms with different meanings, rules owned by different teams, data with separate lifecycles, and integration needs. Then describe context relationships with a context map.
 
-### Bước 8: Rà soát định kỳ
+### Step 8: Review Periodically
 
-Chiến lược doanh nghiệp, thị trường và công nghệ thay đổi. Một supporting subdomain có thể trở thành core khi tổ chức đầu tư và tạo ra năng lực khác biệt. Một năng lực từng là core có thể trở nên phổ thông khi đối thủ bắt kịp hoặc thị trường chuẩn hóa. Cần xem xét lại phân loại khi chiến lược, mô hình kinh doanh hoặc bằng chứng thực tế thay đổi.
+Enterprise strategy, markets, and technology evolve. A supporting subdomain can become core when the organization invests and builds a differentiating capability. A capability that was once core can become commodity as competitors catch up or the market standardizes. Revisit classifications when strategy, business models, or empirical evidence change.
 
-## 7. Ví dụ: doanh nghiệp bán lẻ trực tuyến
+## 7. Example: Online Retail Enterprise
 
-Giả sử một doanh nghiệp bán lẻ trực tuyến phục vụ khách hàng ở nhiều khu vực. Doanh nghiệp muốn cạnh tranh bằng khả năng cung cấp đúng sản phẩm, đúng nơi và đúng thời điểm, đồng thời giảm hàng tồn dư. Đây là tình huống giả định để minh họa cách phân tích; kết luận thực tế cần được xác nhận với chiến lược và dữ liệu của doanh nghiệp.
+Suppose an online retail enterprise serves customers across multiple regions. The enterprise aims to compete on delivering the right product, in the right place, at the right time, while reducing excess inventory. This is a hypothetical scenario to illustrate the analysis approach; real-world conclusions must be validated with the enterprise's actual strategy and data.
 
-### 7.1. Liệt kê các subdomain
+### 7.1. Listing the Subdomains
 
-| Subdomain | Mô tả năng lực | Phân loại giả định | Lý do |
+| Subdomain | Capability Description | Assumed Classification | Rationale |
 |---|---|---|---|
-| Dự báo nhu cầu địa phương | Dự đoán nhu cầu theo khu vực, thời gian và danh mục | Core | Là năng lực khác biệt giúp giảm thiếu hàng và tồn dư |
-| Phân bổ hàng hóa | Quyết định hàng nào được đưa đến kho hoặc điểm bán nào | Core | Kết hợp dự báo, chi phí và cam kết phục vụ |
-| Quản lý danh mục sản phẩm | Duy trì thông tin và phân loại sản phẩm | Supporting | Cần cho vận hành nhưng có thể dùng quy trình chuẩn |
-| Xử lý đơn hàng | Tiếp nhận và điều phối đơn theo quy trình | Supporting hoặc Core | Phụ thuộc việc trải nghiệm xử lý đơn có phải điểm khác biệt không |
-| Thanh toán | Thu tiền qua các phương thức được hỗ trợ | Generic trong giả định này | Có thể dùng nhà cung cấp chuyên dụng |
-| Xác thực người dùng | Đăng nhập và quản lý danh tính | Generic | Năng lực phổ biến, có nhiều giải pháp đã được kiểm chứng |
-| Gửi thông báo | Gửi email, SMS và thông báo trạng thái | Generic | Thường có thể dùng dịch vụ bên ngoài |
+| Local Demand Forecasting | Predicting demand by region, time, and category | Core | Differentiating capability reducing stockouts and overstock |
+| Inventory Allocation | Deciding which goods go to which warehouses or stores | Core | Combines forecasts, costs, and service commitments |
+| Product Catalog Management | Maintaining product information and categorization | Supporting | Needed for operations, can use standard workflows |
+| Order Processing | Receiving and coordinating orders through workflows | Supporting or Core | Depends on whether order handling experience is a differentiator |
+| Payment | Collecting funds via supported payment methods | Generic in this assumption | Can use a specialized provider |
+| User Authentication | Login and identity management | Generic | Common capability with many proven solutions |
+| Notifications | Sending emails, SMS, and status alerts | Generic | Can usually use external services |
 
-Phân loại “xử lý đơn hàng” cho thấy một subdomain không có nhãn cố định cho mọi doanh nghiệp. Nếu doanh nghiệp cạnh tranh bằng khả năng giao đơn siêu nhanh với quy trình điều phối độc đáo, xử lý đơn có thể trở thành core. Nếu nó chỉ thực hiện quy trình phổ biến, supporting có thể phù hợp hơn.
+The classification of "order processing" shows that a subdomain has no fixed label across all enterprises. If the enterprise competes on ultra-fast order delivery with a unique dispatch workflow, order processing could become core. If it only executes standard workflows, supporting may fit better.
 
-### 7.2. Tìm nơi cần mô hình hóa sâu
+### 7.2. Finding Where to Invest in Deep Modeling
 
-Trong dự báo nhu cầu và phân bổ hàng hóa, nhóm có thể cần khám phá các khái niệm:
+In demand forecasting and inventory allocation, the team may need to explore concepts such as:
 
-- Nhu cầu cơ sở, nhu cầu theo mùa và tác động của khuyến mãi.
-- Mức độ tin cậy của dự báo và cách xử lý dữ liệu thiếu.
-- Thời gian cung ứng, mức tồn an toàn và chi phí lưu kho.
-- Cam kết phục vụ theo khu vực và mức ưu tiên khách hàng.
-- Quy tắc phân bổ khi nhiều điểm bán cùng cần một lượng hàng hạn chế.
-- Quyết định điều chỉnh thủ công, người có thẩm quyền và lý do phải lưu.
+- Baseline demand, seasonal demand, and promotional impact.
+- Forecast confidence levels and handling missing data.
+- Supply lead times, safety stock levels, and holding costs.
+- Regional service commitments and customer priority tiers.
+- Allocation rules when multiple stores need limited stock simultaneously.
+- Manual override decisions, authorized personnel, and required audit reasons.
 
-Những khái niệm này có thể làm thay đổi quyết định kinh doanh. Nhóm nên làm việc thường xuyên với chuyên gia cung ứng, người lập kế hoạch và người vận hành kho để xây dựng ngôn ngữ chung, ví dụ, quy tắc và mô hình hành vi.
+These concepts can alter business outcomes. The team should work regularly with supply experts, planners, and warehouse operators to establish a ubiquitous language, examples, rules, and behavioral models.
 
-Trong xác thực người dùng hoặc gửi email, phần lớn quy tắc có thể được cung cấp bởi dịch vụ tiêu chuẩn. Nhóm cần xác định yêu cầu tích hợp, bảo mật và vận hành, nhưng thường không cần phát triển một mô hình miền độc đáo cho các chức năng này.
+In user authentication or email delivery, most rules can be provided by standard services. The team needs to define integration, security, and operational requirements, but generally does not need to build a unique domain model for these functions.
 
-### 7.3. Minh họa cách ưu tiên
+### 7.3. Prioritization Flow Illustration
 
 ```mermaid
 flowchart TD
-    A[Liệt kê subdomain] --> B[Đánh giá giá trị chiến lược]
-    B --> C{Có tạo khác biệt rõ ràng?}
-    C -->|Có| D[Core subdomain]
-    C -->|Không| E{Cần quy trình riêng của tổ chức?}
-    E -->|Có| F[Supporting subdomain]
-    E -->|Không| G[Generic subdomain]
-    D --> H[Đầu tư khám phá và mô hình sâu]
-    F --> I[Mô hình vừa đủ cho quy tắc cần thiết]
-    G --> J[Ưu tiên giải pháp phổ biến và tích hợp]
+    A[List subdomains] --> B[Evaluate strategic value]
+    B --> C{Creates clear differentiation?}
+    C -->|Yes| D[Core subdomain]
+    C -->|No| E{Requires organization-specific workflow?}
+    E -->|Yes| F[Supporting subdomain]
+    E -->|No| G[Generic subdomain]
+    D --> H[Invest in discovery and deep modeling]
+    F --> I[Model just enough for necessary rules]
+    G --> J[Prioritize commodity solutions and integration]
 ```
 
-Sơ đồ là cách hỗ trợ thảo luận, không phải bộ phân loại tự động. Một năng lực có thể cần đánh giá lại khi chiến lược hoặc điều kiện thị trường thay đổi.
+This diagram is a discussion aid, not an automated classifier. A capability may need re-evaluation when strategy or market conditions change.
 
-## 8. Từ phân loại subdomain đến chiến lược thiết kế
+## 8. From Subdomain Classification to Design Strategy
 
-### 8.1. Phân bổ chuyên gia và thời gian
+### 8.1. Allocating Experts and Time
 
-Core subdomain cần sự tham gia liên tục của chuyên gia nghiệp vụ và những kỹ sư có khả năng hiểu, diễn đạt và bảo vệ quy tắc miền. Các buổi khám phá nên tập trung vào quyết định khó, trường hợp ngoại lệ và ví dụ làm lộ ra sự khác biệt trong cách hiểu.
+Core subdomains require continuous involvement of domain experts and engineers able to understand, express, and protect domain rules. Discovery sessions should focus on hard decisions, edge cases, and examples that expose differences in understanding.
 
-Supporting subdomain cần người hiểu quy trình và có thể chốt những quy tắc vận hành. Có thể chuẩn hóa quy trình và giới hạn phạm vi tùy chỉnh để giảm chi phí duy trì.
+Supporting subdomains need people who understand the workflow and can finalize operational rules. Workflows can be standardized and customization scope limited to keep maintenance costs down.
 
-Generic subdomain thường cần người chịu trách nhiệm lựa chọn giải pháp, quản lý hợp đồng dịch vụ, tích hợp, bảo mật và theo dõi chất lượng. Không cần phân bổ quá nhiều thời gian của chuyên gia miền hiếm hoi vào việc tái tạo một năng lực phổ biến.
+Generic subdomains usually need people responsible for solution selection, service contracts, integration, security, and quality monitoring. Do not spend too much scarce domain expert time reinventing a commodity capability.
 
-### 8.2. Chọn cách triển khai phù hợp
+### 8.2. Choosing the Right Implementation Approach
 
-| Loại subdomain | Cách tiếp cận thường phù hợp | Điều cần chú ý |
+| Subdomain Type | Typical Suitable Approach | What to Watch |
 |---|---|---|
-| Core | Xây dựng năng lực riêng, mô hình miền rõ và có thể tiến hóa | Bảo vệ tri thức, kiểm thử quy tắc, khả năng thay đổi và quyền sở hữu |
-| Supporting | Xây dựng giải pháp vừa đủ, cấu hình hoặc tái sử dụng khi hợp lý | Tránh tùy chỉnh quá mức và tránh để quy trình hỗ trợ làm phình hệ thống |
-| Generic | Mua sản phẩm, thuê dịch vụ hoặc dùng thư viện phổ biến | Hợp đồng tích hợp, dữ liệu, bảo mật, chi phí và khả năng thay thế |
+| Core | Build proprietary capability, clear and evolvable domain model | Protecting knowledge, rule testing, evolvability, and ownership |
+| Supporting | Build fit-for-purpose solution, configure, or reuse where sensible | Avoiding over-customization and preventing supporting flows from bloating the system |
+| Generic | Buy product, subscribe to service, or use common libraries | Integration contracts, data, security, cost, and replaceability |
 
-Việc chọn sản phẩm bên ngoài cần xét tổng chi phí sở hữu, khả năng đáp ứng quy tắc, mức phụ thuộc nhà cung cấp, khả năng xuất dữ liệu và tác động khi dịch vụ gián đoạn. Với core subdomain, doanh nghiệp có thể vẫn dùng dịch vụ bên ngoài cho hạ tầng hoặc tiện ích, nhưng cần giữ quyền kiểm soát đối với tri thức và quyết định tạo khác biệt.
+Evaluating external products must consider total cost of ownership, rule coverage, vendor lock-in, data exportability, and outage impact. For core subdomains, the enterprise may still use external services for infrastructure or utilities, while retaining control over differentiating knowledge and decisions.
 
-### 8.3. Tập trung chiến lược vào core, nhưng không bỏ qua toàn hệ thống
+### 8.3. Focus Strategically on Core, Without Neglecting the Rest of the System
 
-Core domain là nơi ưu tiên đầu tư mô hình sâu, nhưng supporting và generic vẫn cần chất lượng phù hợp. Một dịch vụ thanh toán không phải core vẫn có thể gây thiệt hại lớn nếu tích hợp sai. Một quy trình nhân sự không tạo lợi thế cạnh tranh vẫn cần bảo vệ quyền riêng tư và tuân thủ. Chiến lược DDD giúp chọn nơi cần đầu tư hiểu biết và thiết kế chuyên sâu; nó không phải lý do để chấp nhận chất lượng thấp ở các phần còn lại.
+The core domain is the top priority for deep modeling investment, yet supporting and generic areas still require appropriate quality. A non-core payment service can still cause severe damage if integrated poorly. An HR workflow that creates no competitive advantage must still protect privacy and compliance. DDD strategy helps choose where to invest deep understanding and specialized design; it is not an excuse to accept low quality elsewhere.
 
-## 9. Các sai lầm thường gặp
+## 9. Common Mistakes
 
-| Sai lầm | Vì sao không phù hợp | Cách xử lý |
+| Mistake | Why It Is Unsuitable | How to Address It |
 |---|---|---|
-| Gọi phần phức tạp nhất là core | Độ phức tạp có thể đến từ hệ thống cũ hoặc quy trình kém | Đánh giá tác động đến khách hàng và lợi thế cạnh tranh |
-| Gọi mọi phần quan trọng là core | Làm mất khả năng ưu tiên và phân bổ nguồn lực | Phân biệt điều kiện cần để vận hành với năng lực tạo khác biệt |
-| Phân loại theo cơ cấu phòng ban | Ranh giới tổ chức không nhất thiết phản ánh ranh giới nghiệp vụ | Bắt đầu từ năng lực, quy tắc và dòng giá trị |
-| Dùng số lượng mã nguồn hoặc nhân sự làm thước đo | Quy mô triển khai không phản ánh giá trị chiến lược | Dùng bằng chứng về giá trị khách hàng, tri thức và chiến lược |
-| Cho rằng core luôn phải tự xây mọi thứ | Có thể dẫn đến xây lại tiện ích phổ biến và tăng chi phí | Sở hữu mô hình và tri thức tạo khác biệt, tái sử dụng phần không khác biệt |
-| Cho rằng generic không cần thiết kế | Bỏ qua tích hợp, bảo mật, dữ liệu và khả năng phục hồi | Thiết kế hợp đồng và ranh giới tích hợp rõ ràng |
-| Xem subdomain và bounded context là một | Dễ áp đặt ranh giới kỹ thuật trước khi hiểu mô hình | Phân tích problem space trước, solution space sau |
-| Phân loại một lần rồi giữ mãi | Chiến lược và thị trường có thể thay đổi | Rà soát theo chu kỳ hoặc khi có thay đổi lớn |
-| Chấm điểm không có bằng chứng | Tạo cảm giác chính xác giả | Ghi nguồn, độ tin cậy và câu hỏi còn mở |
+| Calling the most complex part core | Complexity may stem from legacy systems or poor workflows | Evaluate impact on customers and competitive advantage |
+| Calling every important part core | Destroys the ability to prioritize and allocate resources | Distinguish operational necessities from differentiating capabilities |
+| Classifying by department structure | Org boundaries do not necessarily reflect business boundaries | Start from capabilities, rules, and value streams |
+| Using code volume or headcount as a metric | Implementation scale does not reflect strategic value | Use evidence of customer value, knowledge, and strategy |
+| Assuming core always means building everything in-house | Can lead to rebuilding commodity utilities and raising costs | Own the differentiating model and knowledge; reuse non-differentiating parts |
+| Assuming generic needs no design | Neglects integration, security, data, and resilience | Design clear integration contracts and boundaries |
+| Treating subdomain and bounded context as the same | Easily imposes technical boundaries before understanding the model | Analyze problem space first, solution space second |
+| Classifying once and keeping it forever | Strategy and markets can change | Review periodically or on major shifts |
+| Scoring without evidence | Creates an illusion of precision | Record sources, confidence levels, and open questions |
 
-## 10. Đầu ra cần có sau khi phân tích
+## 10. Expected Outputs After Analysis
 
-Một buổi phân tích có ích nên tạo ra các kết quả có thể dùng cho quyết định tiếp theo:
+A productive analysis session should yield artifacts usable for subsequent decisions:
 
-1. **Mô tả domain:** doanh nghiệp phục vụ ai, tạo giá trị gì và phạm vi khảo sát.
-2. **Danh sách subdomain:** tên, mục tiêu, trách nhiệm, đầu vào và kết quả chính.
-3. **Bản phân loại:** core, supporting hoặc generic, kèm lý do và bằng chứng.
-4. **Bản đồ năng lực tạo khác biệt:** chỉ ra năng lực nào tác động đến giá trị khách hàng và chiến lược.
-5. **Danh sách câu hỏi mở:** những giả định về chiến lược, quy tắc hoặc phạm vi chưa được xác nhận.
-6. **Ưu tiên đầu tư mô hình:** nơi cần khám phá sâu, nơi chỉ cần mô hình vừa đủ và nơi nên dùng giải pháp phổ biến.
-7. **Đầu mối bounded context:** thuật ngữ khác nghĩa, quyền sở hữu quy tắc và nhu cầu tích hợp cần khảo sát tiếp.
+1. **Domain description:** whom the enterprise serves, what value it delivers, and the scope under study.
+2. **Subdomain list:** name, goal, responsibilities, inputs, and key outputs.
+3. **Classification record:** core, supporting, or generic, with rationale and evidence.
+4. **Differentiating capability map:** showing which capabilities impact customer value and strategy.
+5. **Open questions list:** unconfirmed assumptions about strategy, rules, or scope.
+6. **Modeling investment priorities:** where deep discovery is needed, where fit-for-purpose modeling suffices, and where commodity solutions should be used.
+7. **Bounded context leads:** ambiguous terms, rule ownership, and integration needs to explore next.
 
-Có thể dùng bảng sau làm mẫu ban đầu:
+You can use the following table as an initial template:
 
-| Subdomain | Mục tiêu nghiệp vụ | Loại | Bằng chứng lợi thế | Độ phức tạp/rủi ro | Hướng đầu tư | Câu hỏi mở |
+| Subdomain | Business Goal | Type | Advantage Evidence | Complexity / Risk | Investment Direction | Open Questions |
 |---|---|---|---|---|---|---|
-| Tên năng lực | Kết quả cần đạt | Core/Supporting/Generic | Dữ liệu hoặc nhận định đã xác nhận | Thấp/Vừa/Cao và lý do | Mô hình sâu/Vừa đủ/Dùng giải pháp có sẵn | Người phụ trách và việc cần xác minh |
+| Capability name | Outcome to achieve | Core/Supporting/Generic | Confirmed data or findings | Low/Medium/High and rationale | Deep model/Fit-for-purpose/Off-the-shelf | Owner and items to verify |
 
-## 11. Kiểm tra quyết định trước khi chuyển sang thiết kế
+## 11. Decision Check Before Moving to Design
 
-Trước khi dùng phân loại để quyết định kiến trúc và phân bổ nhân lực, hãy kiểm tra:
+Before using the classification to drive architecture and staffing decisions, check:
 
-- Nhóm đã mô tả rõ chiến lược cạnh tranh và phân khúc khách hàng chưa?
-- Mỗi subdomain có mục tiêu và ranh giới nghiệp vụ đủ rõ chưa?
-- Lý do gọi một subdomain là core có bằng chứng từ khách hàng, dữ liệu hoặc chiến lược không?
-- Nhóm đã phân biệt lợi thế hiện tại với năng lực muốn xây dựng trong tương lai chưa?
-- Những phần chưa thống nhất có người chịu trách nhiệm xác minh không?
-- Mức đầu tư mô hình có xét đến độ phức tạp, rủi ro và tốc độ thay đổi không?
-- Các yêu cầu về bảo mật, tuân thủ, độ tin cậy và vận hành có được xem xét ở mọi loại subdomain không?
-- Nhóm đã tránh đồng nhất subdomain với bounded context chưa?
+- Has the team clearly described competitive strategy and customer segments?
+- Does each subdomain have a sufficiently clear goal and business boundary?
+- Is the reason for calling a subdomain core backed by customer, data, or strategic evidence?
+- Has the team distinguished current advantages from capabilities it wants to build in the future?
+- Do unresolved disagreements have an assigned owner for verification?
+- Does modeling investment account for complexity, risk, and rate of change?
+- Are security, compliance, reliability, and operational requirements considered across all subdomain types?
+- Has the team avoided equating subdomains with bounded contexts?
 
-Nếu các câu hỏi quan trọng vẫn chưa có câu trả lời, hãy ghi rõ giả định và giới hạn quyết định. Có thể tiếp tục khám phá trong phạm vi đã rõ, nhưng không nên để một nhãn core/supporting/generic thiếu căn cứ trở thành lý do cho một khoản đầu tư lớn.
+If key questions remain unanswered, state assumptions explicitly and limit decisions accordingly. Discovery can continue in well-understood areas, but an unsubstantiated core/supporting/generic label should not justify a major investment.
 
-## 12. Kết nối với các bước tiếp theo của DDD
+## 12. Connecting to Subsequent Steps in DDD
 
-Phân loại subdomain là một hoạt động của **strategic design**. Nó giúp tổ chức hiểu phần nào của domain cần được sở hữu và đầu tư, từ đó định hướng mức độ chuyên sâu khi xây dựng mô hình.
+Subdomain classification is a **strategic design** activity. It helps the organization understand which parts of the domain must be owned and invested in, thereby guiding modeling depth.
 
-Sau khi nhận diện các subdomain, nhóm tiếp tục khám phá ranh giới **bounded context** và mối quan hệ giữa chúng. Context map mô tả cách các mô hình trao đổi, phụ thuộc hoặc bảo vệ quyền tự chủ. Những quyết định này cần dựa trên khác biệt về ngôn ngữ, quy tắc, dữ liệu và quyền sở hữu.
+After identifying subdomains, the team proceeds to explore **bounded context** boundaries and the relationships between them. A context map describes how models exchange information, depend on each other, or protect autonomy. These decisions must rely on differences in language, rules, data, and ownership.
 
-Trong từng bounded context, nhóm có thể dùng **tactical design** để diễn đạt nghiệp vụ bằng entity, value object, aggregate, repository và domain event. Core subdomain thường là nơi có nhiều cơ hội và nhu cầu để đầu tư vào mô hình giàu hành vi. Tuy nhiên, mọi lựa chọn vẫn phải xuất phát từ quy tắc thật của miền.
+Inside each bounded context, the team can apply **tactical design** to express the business through entities, value objects, aggregates, repositories, and domain events. Core subdomains usually offer the greatest opportunity and need for behavior-rich models. Still, every choice must originate from the domain's real rules.
 
-Mục tiêu cuối cùng là đặt công sức thiết kế vào đúng nơi giúp doanh nghiệp tạo và duy trì giá trị khác biệt. Mô hình miền tốt phải làm rõ tri thức nghiệp vụ, hỗ trợ quyết định đúng và có thể tiến hóa cùng chiến lược của tổ chức.
+The ultimate goal is directing design effort to the places that help the enterprise create and sustain differentiated value. A good domain model clarifies business knowledge, supports sound decisions, and evolves alongside the organization's strategy.

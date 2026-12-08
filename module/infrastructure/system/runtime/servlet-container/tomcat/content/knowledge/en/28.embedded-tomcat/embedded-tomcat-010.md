@@ -1,51 +1,51 @@
-# Giới hạn của cấu hình khi không dùng bộ cài độc lập
+# Configuration Limitations Without a Standalone Installation
 
-## 1. Bài toán: vì sao mang `server.xml` sang ứng dụng JAR thường không có tác dụng?
+## 1. Problem: Why Does Copying `server.xml` Alongside a JAR App Usually Have No Effect?
 
-Một đội phát triển từng triển khai `orders.war` vào **Apache Tomcat độc lập**. Họ chỉnh `$CATALINA_BASE/conf/server.xml` để thay cổng, cấu hình Connector TLS, giới hạn worker threads, thêm Valve và cấu hình virtual host; chỉnh `context.xml` để cung cấp JNDI DataSource; dùng `tomcat-users.xml` cho Tomcat Manager. Sau đó đội chuyển sang ứng dụng Spring Boot khởi động bằng:
+A development team previously deployed `orders.war` onto **standalone Apache Tomcat**. They edited `$CATALINA_BASE/conf/server.xml` to change ports, configure TLS Connectors, cap worker threads, add Valves, and set up virtual hosts; edited `context.xml` to provide a JNDI `DataSource`; and used `tomcat-users.xml` for Tomcat Manager. Later, the team migrated to a Spring Boot application launched via:
 
 ~~~bash
 java -jar orders.jar
 ~~~
 
-Ứng dụng vẫn sử dụng **Tomcat**, nhưng các file cấu hình ở thư mục Tomcat cũ không còn tự động tác động tới process mới. Lý do: **embedded Tomcat không được khởi động qua toàn bộ bootstrap/deployment model của một bản Tomcat standalone**. Ứng dụng hoặc framework chủ động tạo server, Connector, Host, Context và đăng ký Servlet trong bộ nhớ. Phần lớn cấu hình được chuyển thành **application properties**, **Java API/customizers**, **JVM options** hoặc cấu hình của hạ tầng vận hành.
+The application still uses **Tomcat**, yet configuration files in the old Tomcat directory no longer automatically affect the new process. Why? **Embedded Tomcat does not boot through the full bootstrap/deployment model of a standalone Tomcat installation**. The application or framework explicitly constructs the server, Connectors, Hosts, Contexts, and registers Servlets in memory. Most settings move into **application properties**, **Java APIs/customizers**, **JVM options**, or operational infrastructure configuration.
 
-Bài này thuộc chương **Tomcat nhúng** của module `RUNTIME_SERVLET_CONTAINER_TOMCAT`, trong lộ trình tìm hiểu kiến trúc và vận hành Apache Tomcat như servlet container cho ứng dụng Java web, từ Connector và vòng đời Servlet, classloader và WAR đến session, JNDI, TLS, logging, giám sát, hiệu năng và troubleshooting production. Chủ đề trực tiếp là **những giới hạn, khác biệt và lựa chọn thay thế khi không dùng bộ cài Tomcat độc lập** — không phải hướng dẫn biến mọi dự án thành Spring Boot.
+This lesson belongs to the **Embedded Tomcat** chapter of the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module, in the learning path covering Apache Tomcat architecture and operations as a servlet container for Java web apps—from Connectors, Servlet lifecycles, classloaders, and WARs to sessions, JNDI, TLS, logging, monitoring, performance, and production troubleshooting. The specific topic here is **limitations, differences, and alternatives when not using a standalone Tomcat installation**—not a guide to converting every project into Spring Boot.
 
-**Thông điệp cốt lõi:** nhiều khả năng của Tomcat **vẫn tồn tại** trong embedded mode, nhưng **cách khai báo, nguồn cấu hình, phạm vi áp dụng, API quản lý và vòng đời thay đổi**. Không tự động kết luận “Tomcat nhúng không hỗ trợ tính năng X” chỉ vì không thấy file XML hay trang Manager quen thuộc.
+**Core message:** many Tomcat capabilities **still exist** in embedded mode, yet **how they are declared, configuration sources, scope of application, management APIs, and lifecycles change**. Never jump to "embedded Tomcat doesn't support feature X" merely because familiar XML files or the Manager UI are absent.
 
-## 2. Kết quả cần đạt
+## 2. Learning Outcomes
 
-Sau bài học, người đọc có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Tomcat độc lập, Tomcat nhúng trực tiếp qua Java API và Tomcat nhúng được Spring Boot quản lý.
-2. Giải thích vì sao `server.xml`, `context.xml`, `tomcat-users.xml`, `catalina.properties`, `webapps/`, `lib/` và `bin/catalina.sh` không mặc nhiên là nguồn cấu hình của executable JAR.
-3. Lập bản đồ từ tính năng Tomcat standalone sang cấu hình framework, programmatic API, classpath, JVM và hạ tầng vận hành.
-4. Phân biệt điều **không có mặc định**, điều **cần cấu hình thủ công** và điều **không hỗ trợ theo mô hình đóng gói cụ thể**.
-5. Thiết lập Connector, Context path, servlet/filter/listener và một số tham số Tomcat qua Spring Boot hoặc Tomcat API.
-6. Phân tích hạn chế của JNDI, Manager/Host auto-deployment, shared libraries, classloader, JSP, logging, TLS, session và reverse proxy.
-7. Thiết kế configuration precedence, môi trường dev/staging/production, secrets và container image không phụ thuộc bản cài Tomcat ngoài.
-8. Xác minh effective runtime configuration thay vì chỉ đọc một file cấu hình.
-9. Di chuyển từ external WAR sang executable JAR/WAR với checklist và rollback an toàn.
-10. Điều tra các lỗi “đã chỉnh file nhưng không hiệu lực”, 404 do Context path, thiếu JNDI resource, không tìm thấy JSP/driver và sai proxy/TLS headers.
+1. Distinguish standalone Tomcat, Tomcat embedded directly via the Java API, and embedded Tomcat managed by Spring Boot.
+2. Explain why `server.xml`, `context.xml`, `tomcat-users.xml`, `catalina.properties`, `webapps/`, `lib/`, and `bin/catalina.sh` are not automatically read by an executable JAR.
+3. Map standalone Tomcat features onto framework configs, programmatic APIs, classpath, JVM flags, and operational infrastructure.
+4. Distinguish what is **absent by default**, what **requires manual configuration**, and what is **unsupported in specific packaging models**.
+5. Configure Connectors, Context paths, servlets/filters/listeners, and Tomcat parameters via Spring Boot or the Tomcat API.
+6. Analyze limitations around JNDI, Manager/Host auto-deployment, shared libraries, classloaders, JSP, logging, TLS, sessions, and reverse proxies.
+7. Design configuration precedence, dev/staging/production environments, secrets, and container images independent of external Tomcat installs.
+8. Verify effective runtime configuration instead of merely reading a single config file.
+9. Migrate from an external WAR to an executable JAR/WAR with a safe checklist and rollback plan.
+10. Troubleshoot "edited the file yet nothing changed", 404s from Context paths, missing JNDI resources, missing JSPs/drivers, and incorrect proxy/TLS headers.
 
-## 3. Ba mô hình chạy Tomcat
+## 3. Three Ways to Run Tomcat
 
-| Mô hình | Ai tạo và khởi động Tomcat? | Đơn vị triển khai thường gặp | Nguồn cấu hình chủ yếu |
+| Model | Who creates and starts Tomcat? | Common deployment unit | Primary configuration sources |
 |---|---|---|---|
-| **Tomcat standalone/external** | Startup scripts/service hoặc container image Tomcat | `.war` trong `webapps` hoặc Host descriptor | `server.xml`, `context.xml`, `web.xml`, `catalina.properties`, `lib`, Host/Manager và JVM flags |
-| **Embedded Tomcat qua API** | Mã Java trực tiếp tạo `org.apache.catalina.startup.Tomcat` | Java application + Tomcat dependencies | Mã dựng Connector/Context/Servlet, JVM/system props, file tùy ứng dụng tự đọc |
-| **Embedded Tomcat qua Spring Boot** | Spring Boot tạo và quản lý servlet web server factory/lifecycle | Executable JAR, hoặc executable WAR tùy build | `application.yml`/properties, environment, CLI overrides, `WebServerFactoryCustomizer`, JVM và deployment platform |
+| **Standalone/external Tomcat** | Tomcat startup scripts/service or container image | `.war` in `webapps` or Host descriptor | `server.xml`, `context.xml`, `web.xml`, `catalina.properties`, `lib`, Host/Manager, and JVM flags |
+| **Embedded Tomcat via API** | Java code directly creating `org.apache.catalina.startup.Tomcat` | Java application + Tomcat dependencies | Code building Connector/Context/Servlets, JVM/system props, app-read config files |
+| **Embedded Tomcat via Spring Boot** | Spring Boot creating and managing the servlet web server factory/lifecycle | Executable JAR, or executable WAR per build | `application.yml`/properties, env, CLI overrides, `WebServerFactoryCustomizer`, JVM, and deployment platform |
 
-“Embedded” nói **ai sở hữu lifecycle/assembly của servlet container**, không định nghĩa một loại HTTP protocol mới: vẫn có Tomcat Connector, Catalina/Servlet pipeline, sessions, filters, TLS và classloaders. Khác biệt quan trọng nằm ở **bootstrap** và **đường đi cấu hình**.
+"Embedded" describes **who owns assembly/lifecycle of the servlet container**, not a new HTTP protocol: Tomcat Connectors, Catalina/Servlet pipelines, sessions, filters, TLS, and classloaders all still exist. The major differences lie in **bootstrapping** and **where configuration enters**.
 
-### 3.1. Đừng đồng nhất embedded Tomcat và Spring Boot
+### 3.1. Do Not Equate Embedded Tomcat with Spring Boot
 
-Spring Boot là một framework tích hợp thường dùng embedded Tomcat, nhưng Tomcat **có thể được nhúng trực tiếp** từ Java API mà không có Spring. Ngược lại, Spring Boot có thể dùng Jetty/Undertow ở những phiên bản và dependency sets tương thích, nên không phải mọi thuộc tính `server.tomcat.*` đều có nghĩa nếu server thực tế không phải Tomcat.
+Spring Boot is a framework that commonly integrates embedded Tomcat, yet Tomcat **can be embedded directly** via Java APIs without Spring. Conversely, Spring Boot can use Jetty or Undertow in compatible versions and dependency sets, so `server.tomcat.*` properties have no effect if the actual server is not Tomcat.
 
-Các ví dụ `server.tomcat.*` trong bài áp dụng cho **Spring Boot có Servlet web stack và embedded Tomcat**. Những ứng dụng dùng Tomcat API trực tiếp không tự đọc `application.yml` của Spring Boot.
+The `server.tomcat.*` examples in this lesson apply to **Spring Boot running the Servlet web stack with embedded Tomcat**. Applications calling the Tomcat API directly do not read Spring Boot's `application.yml` automatically.
 
-### 3.2. Sơ đồ sở hữu cấu hình
+### 3.2. Configuration Ownership Diagram
 
 ~~~mermaid
 flowchart TB
@@ -63,46 +63,46 @@ flowchart TB
     EXT -.->|Not automatically copied| EMB
 ~~~
 
-Trong embedded process vẫn có thể tồn tại các system properties kiểu `catalina.base`, temporary working directories hoặc Tomcat-specific configuration objects, nhưng **sự tồn tại của đường dẫn đó không chứng minh ứng dụng đang đọc toàn bộ `conf/server.xml`**. Mã khởi tạo/framework quyết định những phần nào thực sự được nạp.
+Inside an embedded process, system properties like `catalina.base`, temporary working directories, or Tomcat-specific configuration objects may still exist, yet **their presence does not prove the app reads `conf/server.xml`**. Startup/framework code determines which components are actually loaded.
 
-## 4. “Không có file” khác “không có chức năng”
+## 4. "No File" Differs from "No Feature"
 
-Một cấu hình standalone thường mang tính **khai báo qua XML** và được Tomcat bootstrap dựng thành component objects. Embedded sử dụng các object component tương tự hoặc wrapper của framework, vì thế có ba loại khác biệt:
+Standalone configuration is largely **declarative via XML**, which Tomcat's bootstrap converts into component objects. Embedded constructs similar component objects or framework wrappers, creating three kinds of differences:
 
-1. **Không tự động đọc:** ví dụ copy `server.xml` tới cạnh `orders.jar` không làm embedded Tomcat nạp file đó.
-2. **Vẫn có chức năng nhưng đường cấu hình khác:** cổng, Connector, TLS, thread pool, Context path, Valve, session cookie và error handling có thể dùng properties hoặc API.
-3. **Phụ thuộc mô hình đóng gói hoặc cơ chế discovery:** ví dụ JSP trong Spring Boot executable JAR, automatic deployment `webapps`, Spring framework registration/Servlet scanning, hoặc resource naming cần xem support/version cụ thể.
+1. **Not read automatically:** copying `server.xml` next to `orders.jar` does not cause embedded Tomcat to parse it.
+2. **Feature exists via a different configuration path:** ports, Connectors, TLS, thread pools, Context paths, Valves, session cookies, and error handling can use properties or APIs.
+3. **Depends on packaging or discovery mechanism:** e.g., JSP in Spring Boot executable JARs, automatic `webapps` deployment, Spring registration/Servlet scanning, or resource naming require checking exact version support.
 
-| Thực thể trong standalone | Embedded Tomcat thường làm gì? | Hướng thay thế |
+| Standalone artifact | What Embedded Tomcat typically does | Alternative |
 |---|---|---|
-| `conf/server.xml` | Không tự động parse full file | Tạo Connector/Engine/Host bằng API hoặc Spring Boot config/customizers |
-| `conf/context.xml` | Không mặc nhiên dùng làm default Context của ứng dụng | Customize Context, JNDI resource, session/loader |
-| `conf/Catalina/localhost/*.xml` | Không tự deploy descriptor theo tên file trong executable JAR mặc định | Programmatic Context hoặc cấu hình framework |
-| `webapps/*.war` và `autoDeploy` | Không mặc nhiên scan/deploy thêm WAR | Build/restart artifact riêng, orchestration |
-| `conf/tomcat-users.xml` | Không tự cấp user/roles cho Manager của JAR | Application security/identity provider nếu cần, không mặc định bật Manager |
-| Tomcat Manager/Host Manager | Không được thêm sẵn thành webapp quản trị | Health/Actuator/metrics, deployment pipeline, quản trị ngoài ứng dụng |
-| `conf/catalina.properties` | Không tự động là cùng nguồn classloader config | Runtime classpath, classloader API, framework setup |
-| `$CATALINA_BASE/lib` | Không phải classpath chung mặc định của executable JAR | Dependency management và classpath do launcher quyết định |
-| `bin/catalina.sh` / `setenv.sh` | Không phải startup script mặc định của `java -jar` | JVM flags/env từ service manager, container manifest |
-| `logs/catalina.out` / `logging.properties` | Không tự có cùng routing/log file | Application logging, stdout/stderr, JULI config nếu thực sự dùng |
-| `META-INF/context.xml` trong WAR | Không bảo đảm được xử lý như external deployment | Explicit Context setup / verified framework behavior |
-| `WEB-INF/web.xml` | Behavior phụ thuộc bootstrap, deployment descriptor scanning và packaging | Explicit registration hoặc cấu hình phù hợp Servlet container |
-| `webapps/manager` | Không tồn tại mặc định | Không nhúng Manager nếu không có yêu cầu và kiểm soát bảo mật |
+| `conf/server.xml` | Does not automatically parse the full XML file | Create Connector/Engine/Host via API or Spring Boot config/customizers |
+| `conf/context.xml` | Not automatically used as the app's default Context | Customize Context, JNDI resources, session/loader |
+| `conf/Catalina/localhost/*.xml` | Does not auto-deploy descriptors by filename in default executable JARs | Programmatic Context or framework configuration |
+| `webapps/*.war` and `autoDeploy` | Does not auto-scan/deploy extra WARs | Build/restart separate artifacts, orchestration |
+| `conf/tomcat-users.xml` | Does not grant Manager users/roles for the JAR | App security/identity provider if needed; leave Manager disabled by default |
+| Tomcat Manager/Host Manager | Not bundled as admin webapps | Health/Actuator/metrics, deployment pipelines, external management |
+| `conf/catalina.properties` | Not automatically the same classloader config source | Runtime classpath, classloader API, framework setup |
+| `$CATALINA_BASE/lib` | Not the default shared classpath of an executable JAR | Dependency management and launcher-controlled classpath |
+| `bin/catalina.sh` / `setenv.sh` | Not the default startup script for `java -jar` | JVM flags/env from service manager or container manifest |
+| `logs/catalina.out` / `logging.properties` | Does not share identical routing/log files | Application logging, stdout/stderr, JULI config if genuinely used |
+| `META-INF/context.xml` inside WAR | Not guaranteed to process identically to external deployment | Explicit Context setup / verified framework behavior |
+| `WEB-INF/web.xml` | Behavior depends on bootstrap, descriptor scanning, and packaging | Explicit registration or matching Servlet container configuration |
+| `webapps/manager` | Does not exist by default | Do not embed Manager without strict requirement and security controls |
 
-**Quan trọng:** bảng nói về **mặc định phổ biến**, nhất là Spring Boot executable JAR. Một chương trình tự nhúng Tomcat có thể chủ động tạo webapp context bằng `addWebapp`, đăng ký `ContextConfig`, thiết lập naming, resources và quét WAR descriptor. Khi đó một số hành vi truyền thống có thể được bật lại **có chủ đích**; không coi chúng là mặc định chỉ vì dependency có Tomcat.
+**Important:** this table describes **common defaults**, especially Spring Boot executable JARs. A program embedding Tomcat directly can intentionally create a webapp context via `addWebapp`, register `ContextConfig`, configure naming and resources, and scan WAR descriptors. That restores some traditional behaviors **deliberately**, rather than automatically inheriting them from the Tomcat dependency alone.
 
-## 5. Ranh giới của các loại cấu hình
+## 5. Boundaries Across Configuration Layers
 
-Một cách thiết kế rõ là tách cấu hình thành bốn lớp:
+A clean architecture separates configuration into four layers:
 
-| Lớp | Ví dụ | Ai quản lý? |
+| Layer | Examples | Who manages? |
 |---|---|---|
 | **JVM/process** | `-Xmx`, garbage collector, truststore, timezone, system properties | Runtime/deployment |
-| **Embedded container** | HTTP port, connectors, TLS, worker pool, Context, sessions, valves | Spring Boot hoặc code gọi Tomcat API |
-| **Application** | Datasource, authn/authz, business feature flags, app log level | Framework/application |
+| **Embedded container** | HTTP port, connectors, TLS, worker pool, Context, sessions, valves | Spring Boot or code invoking Tomcat API |
+| **Application** | Datasource, authn/authz, business feature flags, app log levels | Framework/application |
 | **Platform/network** | Ingress/proxy, load balancer, DNS, TLS termination, secret manager | Infra/orchestrator |
 
-Ví dụ:
+Example:
 
 ~~~text
 server.port=8080                 -> Spring Boot web server
@@ -112,17 +112,17 @@ Kubernetes Service port 80       -> cluster networking
 Ingress HTTPS certificate        -> ingress controller
 ~~~
 
-Không chỉnh `server.port` để thay một listener port của reverse proxy; không chỉnh `server.xml` của Tomcat cũ để thay server port của Spring Boot JAR; cũng không đặt `-Xmx` trong `application.yml` rồi giả định launcher đã cấu hình heap.
+Do not edit `server.port` expecting to change a reverse proxy's listening port; do not edit an old Tomcat's `server.xml` expecting to change a Spring Boot JAR's port; and do not put `-Xmx` in `application.yml` assuming the launcher sets heap size from it.
 
-### 5.1. Cấu hình không tự động “đi xuyên” mọi lớp
+### 5.1. Configuration Does Not Automatically "Pierce" All Layers
 
-Hệ thống có thể dùng TLS ở ingress và HTTP nội bộ tới Tomcat, hoặc TLS end-to-end tới embedded Connector. Những hai phương án đó có **những vị trí cấu hình certificate, proxy headers và trust** khác nhau. Việc thêm `server.ssl.*` chỉ tác động embedded server phù hợp; nó không quản lý certificate của ingress/controller bên ngoài.
+A system may terminate TLS at ingress with internal HTTP to Tomcat, or run end-to-end TLS to the embedded Connector. Those two designs place **certificates, proxy headers, and trust settings** in different places. Setting `server.ssl.*` affects only the embedded server; it never manages certificates on an external ingress/controller.
 
-## 6. Cổng, Context path và Connector
+## 6. Ports, Context Path, and Connectors
 
-### 6.1. Spring Boot: cấu hình thường dùng
+### 6.1. Spring Boot: Common Settings
 
-Ví dụ cho một ứng dụng dùng Spring Boot với embedded Tomcat, theo các property keys thông dụng ở các bản Boot hiện đại:
+Example for a Spring Boot application using embedded Tomcat with typical modern Boot property keys:
 
 ~~~yaml
 server:
@@ -137,17 +137,17 @@ server:
     accept-count: 100
 ~~~
 
-Đây là **giá trị minh họa**, không phải đề xuất performance tối ưu. Tên thuộc tính và behavior có thể thay đổi theo Spring Boot major/minor version, và có thể khác giữa Tomcat NIO, NIO2, HTTP/2 hoặc khi tùy chỉnh Executor.
+These are **illustrative values**, not optimal performance tuning recommendations. Property names and behavior vary across Spring Boot major/minor versions, and between Tomcat NIO, NIO2, HTTP/2, or custom Executors.
 
-Khi cấu hình `server.servlet.context-path=/orders`, endpoint Controller mapping `/api/products` thường có URL từ phía embedded server là `/orders/api/products`; nếu reverse proxy có path rewriting, public URL có thể khác. Không nhầm **Tomcat Context path** với **MVC Controller route** hoặc **ingress rewrite rule**.
+With `server.servlet.context-path=/orders`, an MVC Controller endpoint mapped at `/api/products` has an embedded server URL of `/orders/api/products`; if a reverse proxy rewrites paths, the public URL may differ. Never confuse **Tomcat Context path** with **MVC Controller routes** or **ingress rewrite rules**.
 
-### 6.2. Port 8080 của JAR không phải port 8080 của standalone
+### 6.2. Port 8080 of the JAR Is Not Port 8080 of Standalone
 
-Nếu một bản Tomcat standalone đang giữ port 8080, tiến trình `java -jar` khác muốn bind cùng IP/port sẽ thất bại, thường vì `Address already in use`. Nó không “dùng ké” Connector cũ. Hai processes có runtime, classpath, sessions và lifecycle riêng.
+If a standalone Tomcat already holds port 8080, launching `java -jar` bound to the same IP/port fails, typically with `Address already in use`. It does not "piggyback" on the old Connector. Two processes have separate runtimes, classpaths, sessions, and lifecycles.
 
-### 6.3. Cấu hình Connector trực tiếp bằng Java
+### 6.3. Configuring the Connector Directly in Java
 
-Khi Spring Boot không có property cho một thuộc tính connector, có thể dùng `WebServerFactoryCustomizer`:
+When Spring Boot lacks a dedicated property for a connector attribute, use `WebServerFactoryCustomizer`:
 
 ~~~java
 import org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory;
@@ -166,22 +166,22 @@ public class EmbeddedTomcatConfiguration {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Framework vẫn tạo/khởi động Tomcat; callback chỉ **tùy chỉnh Connector** trước khi server chạy.
-- `setProperty` là API của Tomcat Connector, nhưng thuộc tính cần được protocol handler thật hỗ trợ.
-- Không xem việc không có exception khi set là bằng chứng thuộc tính đã có hiệu lực: phải kiểm tra logs, runtime/JMX và behavior.
-- Một số cấu hình cần loại connector, ssl host config hoặc executor customizer khác; không dồn mọi thứ vào `setProperty`.
+- The framework still creates/starts Tomcat; the callback **customizes the Connector** before startup.
+- `setProperty` is a Tomcat Connector API, yet the attribute must be supported by the actual protocol handler.
+- Lack of an exception when calling `setProperty` does not prove the setting took effect: verify via logs, runtime/JMX, and behavior.
+- Certain settings require configuring the connector type, SSL host config, or executor customizers; do not force everything through `setProperty`.
 
-### 6.4. Giới hạn thực tế của thuộc tính Spring Boot
+### 6.4. Practical Limits of Spring Boot Properties
 
-Spring Boot chỉ expose một tập lựa chọn để dễ cấu hình. Tomcat có **nhiều cấu trúc nội bộ** hơn — Engine, Host, Context, Resources, Valve, Executor, Realm, Cluster, SSLHostConfig, ProtocolHandler. Một số tính năng không có property một-một; cần customizer/API, hoặc không phù hợp với mô hình Boot.
+Spring Boot exposes a curated subset of settings for convenience. Tomcat has **far more internal structures**—Engine, Host, Context, Resources, Valve, Executor, Realm, Cluster, `SSLHostConfig`, ProtocolHandler. Some features lack 1:1 properties, require customizers/APIs, or simply do not fit the Boot model.
 
-**Không nên** dùng reflection truy cập private fields của Tomcat chỉ để tái tạo `server.xml`; có thể vỡ khi nâng version. Ưu tiên supported public APIs và quản lý version compatibility.
+**Never** use reflection against private Tomcat fields to reconstruct `server.xml`; upgrades can break it silently. Prefer supported public APIs and track version compatibility.
 
-## 7. Ví dụ nhúng Tomcat trực tiếp, không dùng Spring Boot
+## 7. Direct Embedded Tomcat Example Without Spring Boot
 
-Để thấy bản chất, ví dụ Java khởi tạo Tomcat bằng embedded API (minh họa dùng Servlet package `jakarta.servlet.*` của Tomcat 10.1/11 generation):
+To illustrate the essence, here is a Java example initializing Tomcat via the embedded API (using `jakarta.servlet.*` for the Tomcat 10.1/11 generation):
 
 ~~~java
 package com.example.embedded;
@@ -222,19 +222,19 @@ public final class Main {
 }
 ~~~
 
-**Giới hạn của ví dụ:**
+**Limitations of the example:**
 
-- Cần dependency `tomcat-embed-core` đúng version và Java/Jakarta Servlet API tương thích; code không tự cung cấp Maven/Gradle build.
-- `addContext` đơn giản, không tự tạo trải nghiệm deploy một WAR đầy đủ với `web.xml` và tự động scanning theo mọi chuẩn.
-- Working directory được tạo tạm, **không tự nạp** `$CATALINA_BASE/conf/server.xml` từ máy.
-- Đường dẫn `/hello` được đăng ký trực tiếp bằng API; chưa có JNDI, TLS, access log, Manager, session persistence hay graceful shutdown hooks production.
-- Khi ứng dụng kết thúc, cần cleanup resources/temporary dirs có kiểm soát; `await()` chỉ giúp giữ main thread phục vụ tới khi server dừng.
+- Requires matching `tomcat-embed-core` and Java/Jakarta Servlet API versions; the code omits the Maven/Gradle build.
+- Minimal `addContext` does not replicate full WAR deployment with `web.xml` and automatic standard scanning.
+- A temporary working directory is created; it **does not automatically load** the host's `$CATALINA_BASE/conf/server.xml`.
+- `/hello` is registered directly via API; no JNDI, TLS, access logs, Manager, session persistence, or production graceful shutdown hooks exist yet.
+- Controlled cleanup of resources/temp dirs is required on exit; `await()` simply keeps the main thread alive until the server stops.
 
-Để chạy production, cần thêm **process lifecycle**, exception handling, signal handling, health/readiness, config/secrets, TLS/proxy và observability. Mục đích là thấy rõ *Tomcat được tạo bằng object graph*, không phải copy bản cài Apache Tomcat vào trong ứng dụng.
+For production, add **process lifecycle**, exception handling, signal handling, health/readiness, config/secrets, TLS/proxy, and observability. The takeaway is seeing *Tomcat constructed as an object graph*, not copying an Apache Tomcat installation inside the app.
 
-## 8. `server.xml`: không có một bản ánh xạ 1:1
+## 8. `server.xml`: No 1:1 Mapping Exists
 
-Trong Tomcat độc lập, một `server.xml` có thể chứa cấu trúc:
+In standalone Tomcat, `server.xml` might define:
 
 ~~~xml
 <Server port="-1">
@@ -248,40 +248,40 @@ Trong Tomcat độc lập, một `server.xml` có thể chứa cấu trúc:
 </Server>
 ~~~
 
-Đây chỉ là **sơ đồ cấu trúc XML rút gọn**, chưa đủ thông số để khởi chạy an toàn; không sao chép đè `server.xml` thực tế. Với Spring Boot executable JAR, framework dựng một cấu trúc Tomcat phục vụ ứng dụng qua `TomcatServletWebServerFactory` và customizers. **Không có một thuộc tính “đọc toàn bộ server.xml của bản cài ngoài” được mặc định bật**.
+This is only a **condensed structural XML diagram**, lacking settings needed for safe startup; do not overwrite a real `server.xml`. With a Spring Boot executable JAR, the framework builds a Tomcat hierarchy via `TomcatServletWebServerFactory` and customizers. **No property is enabled by default to "read the entire external `server.xml`".**
 
-### 8.1. Di chuyển từng thành phần
+### 8.1. Migrating Component by Component
 
-| Thành phần standalone | Bản chất | Cách tiếp cận embedded |
+| Standalone component | Nature | Embedded approach |
 |---|---|---|
-| `<Server>`, shutdown port | Toàn JVM/container lifecycle | Java process lifecycle, signal handler, graceful shutdown |
-| `<Service>` và Connectors | Cấu hình transport/protocol | Server factory/Connector customizers |
-| `<Executor>` | Thread pool chia sẻ | Custom Executor/Connector setup, hoặc properties được hỗ trợ |
-| `<Engine>` | Container/Valve/Realm level | Programmatic API, factory engine customizer |
-| `<Host>` | Virtual hosts, appBase, autoDeploy | Explicit Host configuration nếu cần; không auto-scanning mặc định |
-| `<Context>` | Một web application | Spring Boot servlet Context/factory customizer hoặc `Tomcat.addContext` |
+| `<Server>`, shutdown port | Whole JVM/container lifecycle | Java process lifecycle, signal handlers, graceful shutdown |
+| `<Service>` and Connectors | Transport/protocol configuration | Server factory/Connector customizers |
+| `<Executor>` | Shared thread pool | Custom Executor/Connector setup, or supported properties |
+| `<Engine>` | Container/Valve/Realm level | Programmatic API, factory engine customizers |
+| `<Host>` | Virtual hosts, `appBase`, `autoDeploy` | Explicit Host setup if needed; no auto-scanning by default |
+| `<Context>` | A web application | Spring Boot servlet Context/factory customizer or `Tomcat.addContext` |
 | `<Valve>` | Request pipeline components | `addEngineValves`, context customizers/other APIs |
-| `<Realm>` | Container-managed authentication | Cân nhắc app/framework security hoặc cấu hình Realm bằng API |
-| `<Cluster>` | Tomcat clustering/session replication | Programmatic setup nếu cần và được hỗ trợ, hoặc external session store |
-| `<GlobalNamingResources>` | JNDI global definitions | Enable naming và register resources explicit, nếu phù hợp |
+| `<Realm>` | Container-managed authentication | Consider app/framework security or programmatic Realm setup |
+| `<Cluster>` | Tomcat clustering/session replication | Programmatic setup if needed and supported, or external session store |
+| `<GlobalNamingResources>` | Global JNDI definitions | Enable naming and register resources explicitly if appropriate |
 
-Đối với các thành phần hiếm (Cluster, Realm, multiple Hosts, engine-specific valves), embedded **không bắt buộc loại bỏ** chúng, nhưng Spring Boot không có nghĩa vụ expose mọi XML attribute. Độ phức tạp programmatic có thể cao, cần test integration/redeployment và version-specific behavior.
+For rarer components (Cluster, Realm, multiple Hosts, engine-specific valves), embedded **does not forbid** them, yet Spring Boot is not obligated to expose every XML attribute. Programmatic complexity can be high, requiring integration/redeployment testing and checking version-specific behavior.
 
-### 8.2. Đừng tạo hai nguồn có thẩm quyền
+### 8.2. Do Not Create Two Competing Sources of Authority
 
-Ví dụ cấu hình port ở `application.yml` và cũng hardcode `connector.setPort(9090)` trong customizer có thể tạo thứ tự override khó hiểu. Cần quy ước rõ:
+For example, configuring the port in `application.yml` while also hardcoding `connector.setPort(9090)` in a customizer produces confusing override order. Establish clear conventions:
 
-1. Giá trị mặc định nằm ở đâu?
-2. Environment override ra sao?
-3. Customizer có đọc một typed property object hay luôn ghi đè?
-4. Khi nhiều customizers cùng chạm một Connector, thứ tự thực thi đã được kiểm chứng chưa?
-5. Effective port/TLS/threads được kiểm tra bằng runtime hay chỉ bằng code review?
+1. Where do defaults live?
+2. How do environment overrides apply?
+3. Does the customizer read a typed property object or unconditionally overwrite?
+4. When multiple customizers touch the same Connector, has execution order been verified?
+5. Are effective port/TLS/threads verified at runtime rather than by code review alone?
 
-Trong Spring Boot, **property source precedence** khác một chút giữa các phiên bản và loại nguồn; nên theo tài liệu version hiện tại, không giả định một customizer sẽ “thắng mọi cấu hình” trong mọi trường hợp.
+In Spring Boot, **property source precedence** varies slightly across versions and source types; consult current docs instead of assuming a customizer always "wins over everything".
 
-## 9. Context, Servlet registration và web.xml
+## 9. Context, Servlet Registration, and web.xml
 
-### 9.1. Context path trong embedded mode
+### 9.1. Context Path in Embedded Mode
 
 Spring Boot:
 
@@ -289,7 +289,7 @@ Spring Boot:
 server.servlet.context-path=/orders
 ~~~
 
-Tomcat API trực tiếp:
+Direct Tomcat API:
 
 ~~~java
 Context context = tomcat.addContext("/orders", docBasePath);
@@ -297,22 +297,22 @@ Tomcat.addServlet(context, "orders", new OrdersServlet());
 context.addServletMappingDecoded("/api/*", "orders");
 ~~~
 
-Ví dụ Java thứ hai chỉ là snippet: cần định nghĩa `OrdersServlet`, `tomcat` và `docBasePath` như ví dụ trước. Trong Servlet mapping, `/api/*` là pattern trong Context; public URL trực tiếp sẽ có tiền tố `/orders`.
+The second Java snippet is just an excerpt: `OrdersServlet`, `tomcat`, and `docBasePath` must be defined as in the earlier example. Inside Servlet mappings, `/api/*` is the pattern within the Context; the direct URL carries the `/orders` prefix.
 
-### 9.2. `web.xml` có tự được đọc không?
+### 9.2. Is `web.xml` Read Automatically?
 
-Câu trả lời phụ thuộc **cách bạn dựng Context và đóng gói ứng dụng**:
+The answer depends on **how you construct the Context and package the app**:
 
-- Một WAR deploy vào standalone Tomcat thường được xử lý deployment descriptors, annotations và web fragments qua cơ chế webapp deployment tương ứng.
-- `Tomcat.addWebapp(...)` và việc thiết lập `ContextConfig` có thể kích hoạt nhiều cơ chế deployment truyền thống.
-- Một `Tomcat.addContext(...)` tối giản và các explicit servlet mappings **không nên được giả định** tự quét toàn bộ `WEB-INF/web.xml`, fragments, SCI và annotations theo cách external WAR.
-- Spring Boot thường quản lý Servlet, Filter, Listener qua registration beans, annotations và framework configuration; việc Spring Boot xử lý `web.xml` của một executable JAR/WAR **không đồng nhất** với external WAR deployment.
+- A WAR deployed to standalone Tomcat normally has its deployment descriptors, annotations, and web fragments processed by webapp deployment.
+- `Tomcat.addWebapp(...)` and `ContextConfig` can activate many traditional deployment mechanisms.
+- Minimal `Tomcat.addContext(...)` and explicit servlet mappings **must not be assumed** to scan `WEB-INF/web.xml`, fragments, SCIs, and annotations like an external WAR.
+- Spring Boot normally manages Servlets, Filters, and Listeners via registration beans, annotations, and framework config; how Spring Boot handles `web.xml` in an executable JAR/WAR **differs** from external WAR deployment.
 
-Nếu một legacy application lệ thuộc nhiều `web.xml` mappings, ServletContainerInitializers, JAR web fragments hoặc TLD scanning, hãy làm integration test đúng packaging/runtime thay vì chỉ thấy Tomcat đã start rồi coi compatibility hoàn tất.
+If a legacy app heavily relies on `web.xml` mappings, `ServletContainerInitializer`s, JAR web fragments, or TLD scanning, run integration tests against the actual packaging/runtime rather than seeing Tomcat start and assuming compatibility.
 
-### 9.3. Spring Boot registration
+### 9.3. Spring Boot Registration
 
-Ví dụ một Servlet được framework quản lý qua explicit bean:
+Example of a framework-managed Servlet via explicit bean:
 
 ~~~java
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -338,23 +338,23 @@ public class ServletRegistration {
 }
 ~~~
 
-Mẫu dành cho Spring Boot dùng Jakarta Servlet và yêu cầu các dependency tương ứng. Với ứng dụng MVC, không cần biến mọi Controller thành `ServletRegistrationBean`; Spring MVC tự có cơ chế `DispatcherServlet` và HandlerMappings.
+This sample targets Spring Boot with Jakarta Servlet and matching dependencies. For MVC apps, do not turn every Controller into a `ServletRegistrationBean`; Spring MVC uses `DispatcherServlet` and `HandlerMapping`s.
 
-### 9.4. DefaultServlet, static resources, welcome pages
+### 9.4. DefaultServlet, Static Resources, and Welcome Pages
 
-Tomcat standalone có cấu hình DefaultServlet và webapp docBase/WelcomeFileList đặc thù. Trong Spring Boot, static resources thường được ánh xạ bởi framework từ classpath (chẳng hạn `classpath:/static/` hoặc locations được cấu hình), **không tự lấy nội dung từ `$CATALINA_BASE/webapps/ROOT`**.
+Standalone Tomcat has `DefaultServlet`, webapp `docBase`, and `WelcomeFileList` configurations. In Spring Boot, static resources are typically served by the framework from the classpath (such as `classpath:/static/` or configured locations), **not automatically read from `$CATALINA_BASE/webapps/ROOT`**.
 
-Nếu ảnh, JavaScript hoặc trang tĩnh hiển thị 404 sau migration:
+If images, JavaScript, or static pages return 404 after migration:
 
-- Kiểm tra artifact có chứa resource đúng path.
-- Kiểm tra Spring MVC static resource handling/Controller route conflicts.
-- Kiểm tra Context path và reverse proxy path prefix/rewrite.
-- Kiểm tra DefaultServlet nếu dự án tự nhúng Tomcat không có Spring MVC.
-- Phân biệt static resource classpath với webapp docBase.
+- Check whether the artifact packs resources at the expected path.
+- Check Spring MVC static resource handling vs. Controller route conflicts.
+- Check Context path and reverse proxy path prefixes/rewrites.
+- Check `DefaultServlet` if embedding Tomcat manually without Spring MVC.
+- Distinguish classpath static resources from webapp `docBase`.
 
-## 10. `context.xml` và JNDI: không tự có môi trường naming giống standalone
+## 10. `context.xml` and JNDI: Naming Environment Is Not Automatic Like Standalone
 
-Trong Tomcat độc lập, đội vận hành có thể khai:
+In standalone Tomcat, operators might declare:
 
 ~~~xml
 <Context>
@@ -370,9 +370,9 @@ Trong Tomcat độc lập, đội vận hành có thể khai:
 </Context>
 ~~~
 
-Nếu ứng dụng chuyển sang Spring Boot executable JAR, **đặt XML trên vào `conf/context.xml` của một bản Tomcat độc lập khác không làm JNDI resource xuất hiện trong process JAR**. Naming phải được embedded runtime bật và resource phải được đăng ký đúng Context, hoặc ứng dụng nên chuyển sang framework-managed DataSource.
+If the app moves to a Spring Boot executable JAR, **leaving the XML above in `conf/context.xml` of another standalone Tomcat install will not expose the JNDI resource inside the JAR process**. Naming must be enabled in the embedded runtime and resources registered on the right Context—or the app should adopt a framework-managed `DataSource`.
 
-### 10.1. Lựa chọn thông thường: Spring-managed DataSource
+### 10.1. Common Choice: Spring-Managed DataSource
 
 ~~~yaml
 spring:
@@ -382,20 +382,20 @@ spring:
     password: LAB_ONLY_REPLACE_WITH_SECRET
 ~~~
 
-Đoạn này **chỉ dùng trong lab**. Không commit mật khẩu thật trong `application.yml`. Với Spring Boot và JDBC pool dependency phù hợp, framework có thể tự tạo `DataSource` từ các properties và sử dụng HikariCP hoặc implementation được cấu hình theo dependency/version.
+This snippet is **for labs only**. Never commit real passwords in `application.yml`. With Spring Boot and matching JDBC pool dependencies, the framework constructs a `DataSource` from properties using HikariCP or another configured implementation per dependency/version.
 
-Khi đó:
+In that setup:
 
-- Pool được **Spring/application** quản lý, không phải resource khai trong Tomcat `Context`.
-- JDBC driver thường được đóng gói trong dependencies/classpath của ứng dụng.
-- Metrics/transaction management thuộc Spring/app stack.
-- Việc thay DB configuration có thể qua externalized configuration/secrets.
+- The pool is managed by **Spring/the application**, not as a resource declared in Tomcat `Context`.
+- The JDBC driver is usually packaged inside application dependencies/classpath.
+- Metrics and transaction management belong to the Spring/app stack.
+- DB configuration changes happen via externalized config/secrets.
 
-**Không mặc định** có cả Spring-managed pool và Tomcat-managed pool cùng lúc; hai pools riêng gây khó tính connection budget và quản lý credential.
+**Avoid** running both a Spring-managed pool and a Tomcat-managed pool simultaneously; two separate pools complicate connection budgets and credential management.
 
-### 10.2. Nếu buộc phải giữ JNDI API
+### 10.2. If Keeping the JNDI API Is Mandatory
 
-Legacy code có thể lookup:
+Legacy code might look up:
 
 ~~~java
 import javax.naming.InitialContext;
@@ -405,29 +405,29 @@ DataSource ds = (DataSource) new InitialContext()
         .lookup("java:comp/env/jdbc/OrdersDB");
 ~~~
 
-Trong embedded Tomcat cần:
+In embedded Tomcat you must:
 
-1. **Bật naming subsystem** nếu chương trình/framework khởi tạo Tomcat với naming disabled.
-2. **Đăng ký Resource** với Context naming resources trước giai đoạn phù hợp của lifecycle.
-3. Đảm bảo resource factory và JDBC driver **có thể được classloader nhìn thấy** theo cấu hình embedded thực tế.
-4. Cấu hình credentials/secrets, TLS tới database, pool cap/timeouts.
-5. Xác minh lookup **và** `getConnection()` qua phép thử bounded, không chỉ xem startup 200.
+1. **Enable the naming subsystem** if your program/framework boots Tomcat with naming disabled.
+2. **Register the Resource** on Context naming resources before the relevant lifecycle phase.
+3. Ensure the resource factory and JDBC driver are **visible to the classloader** in your actual embedded setup.
+4. Configure credentials/secrets, TLS to the DB, pool caps, and timeouts.
+5. Verify lookup **and** a bounded `getConnection()` check, rather than just startup HTTP 200.
 
-Một chương trình dùng Tomcat embedded API trực tiếp có thể gọi `tomcat.enableNaming()` theo API của phiên bản Tomcat đó rồi đăng ký `ContextResource`; với Spring Boot, thứ tự khởi tạo và integration cần được thiết kế riêng. Không coi việc thêm `spring.datasource.jndi-name` sẽ **tự tạo** JNDI resource: thuộc tính ấy chỉ nói Spring **lookup một tên đã tồn tại**, nếu auto-configuration hỗ trợ.
+Direct embedded Tomcat API code can call `tomcat.enableNaming()` per your Tomcat version and register `ContextResource`; in Spring Boot, initialization ordering and integration must be carefully structured. Do not assume setting `spring.datasource.jndi-name` **creates** the JNDI resource: that property only tells Spring to **look up an existing name** when auto-configuration supports it.
 
-### 10.3. Vì sao không sao chép literal `CATALINA_BASE/lib`?
+### 10.3. Why Not Copy `CATALINA_BASE/lib` Literally?
 
-Standalone Tomcat thường dùng thư viện ở Common loader cho container-managed JNDI factory. Executable JAR có launcher/classloader và dependency layout riêng. Một JAR driver dưới `/opt/tomcat/lib` không tự xuất hiện trong embedded process trừ khi startup classpath/programmatic loader được cấu hình để thấy nó.
+Standalone Tomcat normally places container-managed JNDI factories and drivers in the Common loader. Executable JARs have their own launchers/classloaders and dependency layouts. A driver JAR under `/opt/tomcat/lib` does not appear automatically inside the embedded process unless startup classpath/programmatic loaders expose it.
 
-Nếu dùng Spring-managed DataSource, đặt driver trong build dependencies thường dễ kiểm soát. Nếu giữ Tomcat JNDI resource, phải test classloader visibility cụ thể thay vì mặc định “dependency có trong ứng dụng nghĩa là Tomcat naming factory chắc chắn tải được”.
+With a Spring-managed `DataSource`, putting the driver in build dependencies is straightforward. If retaining Tomcat JNDI resources, test classloader visibility directly rather than assuming "in app dependencies means Tomcat's naming factory can load it".
 
-### 10.4. `javax.sql.DataSource` vẫn là đúng
+### 10.4. `javax.sql.DataSource` Remains Correct
 
-Tomcat 10/11 dùng `jakarta.servlet.*`, nhưng JDBC `DataSource` vẫn thuộc `javax.sql.DataSource` của Java SE. **Không** đổi thành `jakarta.sql.DataSource` khi migration Jakarta Servlet. Đó là hai hệ API khác nhau.
+Tomcat 10/11 uses `jakarta.servlet.*`, yet JDBC `DataSource` remains `javax.sql.DataSource` in Java SE. **Do not** change it to `jakarta.sql.DataSource` during Jakarta Servlet migration. They are two separate API families.
 
-## 11. Classloader, dependencies và thư viện dùng chung
+## 11. Classloaders, Dependencies, and Shared Libraries
 
-Một standalone Tomcat thường có các phạm vi:
+Standalone Tomcat typically uses scopes like:
 
 ~~~text
 Bootstrap / System
@@ -435,7 +435,7 @@ Common loader (CATALINA_BASE/lib, etc.)
 Webapp loader (WEB-INF/classes, WEB-INF/lib)
 ~~~
 
-Một executable Spring Boot JAR có thể có layout:
+A Spring Boot executable JAR typically uses:
 
 ~~~text
 orders.jar
@@ -446,68 +446,68 @@ orders.jar
     └── lib/
 ~~~
 
-Đây là mô hình layout phổ biến, không phải yêu cầu của **mọi** Spring Boot version hoặc custom packaging. Trong executable WAR, các vị trí thư viện có thể khác (`WEB-INF/classes`, `WEB-INF/lib` và `WEB-INF/lib-provided` khi hỗ trợ chế độ chạy dual).
+This is a common layout, not mandatory for **every** Spring Boot version or custom packaging. In an executable WAR, library paths may differ (`WEB-INF/classes`, `WEB-INF/lib`, and `WEB-INF/lib-provided` when supporting dual-execution mode).
 
-### 11.1. Không có “thư viện Tomcat chung” giống trước
+### 11.1. No "Shared Tomcat Library Folder" Like Before
 
-Nếu trước đây người vận hành copy `postgresql.jar` hoặc một custom Realm implementation vào `$CATALINA_BASE/lib`, executable JAR không tự nhìn thấy chúng. Cần quyết định:
+If operators previously dropped `postgresql.jar` or a custom `Realm` into `$CATALINA_BASE/lib`, an executable JAR will not see them automatically. Decide whether to:
 
-- Đóng gói dependency vào artifact theo build system.
-- Cung cấp external classpath theo launcher/runtime được hỗ trợ.
-- Chuyển logic container-global thành application-level configuration.
-- Nếu thư viện thực sự cần container/common classloader, xem có nên duy trì external WAR.
+- Bundle the dependency in the artifact via the build system.
+- Supply an external classpath via a supported launcher/runtime mechanism.
+- Move container-global logic into application-level configuration.
+- Retain an external WAR if the library strictly requires the container/common classloader.
 
-**Không khuyên** nhét tùy tiện `CATALINA_BASE/lib` và tất cả JARs cũ vào executable JAR: có thể tạo duplicate Servlet/Jakarta APIs, JDBC driver, logging backend hoặc Tomcat implementation không tương thích.
+**Avoid** stuffing `$CATALINA_BASE/lib` and all legacy JARs into the executable JAR: that risks duplicate Servlet/Jakarta APIs, JDBC drivers, logging backends, or incompatible Tomcat implementations.
 
-### 11.2. Phiên bản Tomcat đi theo dependency graph
+### 11.2. Tomcat Version Follows the Dependency Graph
 
-Với embedded Spring Boot, Tomcat thường được kéo theo dependency của web starter/framework. Độ tương thích của Tomcat API, Servlet API, JDK và Spring Boot cần được quản lý **theo dependency management của dự án**.
+In embedded Spring Boot, Tomcat is usually pulled in by the web starter/framework BOM. Compatibility among Tomcat APIs, Servlet APIs, JDK, and Spring Boot must be managed **through project dependency management**.
 
-Việc thay bản Tomcat standalone trên máy **không nâng cấp** embedded Tomcat đã nằm trong artifact. Khi cần vá CVE, thường phải cập nhật dependency hoặc phiên bản framework tương thích, build/test và **phát hành artifact mới**.
+Upgrading standalone Tomcat on the host **does not upgrade** embedded Tomcat inside the artifact. Patching CVEs usually requires updating the dependency or framework version, rebuilding/testing, and **releasing a new artifact**.
 
-### 11.3. Chi phí isolation
+### 11.3. Isolation Costs
 
-Trong external Tomcat, nhiều WARs có thể cùng dùng một JVM/common libraries nhưng có webapp loaders riêng. Trong mô hình một executable JAR mỗi service, mỗi JVM/process độc lập về heap, flags, memory/CPU quota và lifecycle; đổi lại mỗi process cần được patch/monitor/restart riêng.
+In external Tomcat, multiple WARs share one JVM/common libraries while keeping separate webapp loaders. In the one-executable-JAR-per-service model, each JVM/process has independent heap, flags, memory/CPU quotas, and lifecycles; in exchange, each process must be patched, monitored, and restarted independently.
 
-Một chương trình embedded có thể cố chạy nhiều Context trong cùng JVM, nhưng đây là thiết kế **khác** với thói quen copy WAR vào `webapps` và cần explicit deployment/resource management.
+An embedded program can run multiple Contexts in one JVM, yet that design **differs** from dropping WARs into `webapps` and demands explicit deployment/resource management.
 
-## 12. JSP, JSTL và tài nguyên web: khác biệt do packaging
+## 12. JSP, JSTL, and Web Resources: Packaging Differences
 
-Một ứng dụng Servlet/JSP truyền thống phụ thuộc JSP compilation, Jasper, taglibs, TLD discovery và một **webapp document base**. Không phải mọi kiểu executable archive hỗ trợ chúng theo cách giống external WAR.
+Traditional Servlet/JSP apps depend on JSP compilation, Jasper, taglibs, TLD discovery, and a **webapp document base**. Not all executable archive formats support these the same way as external WARs.
 
-### 12.1. Spring Boot executable JAR và JSP
+### 12.1. Spring Boot Executable JARs and JSP
 
-Trong nhiều Spring Boot versions, **JSP không được hỗ trợ trong executable JAR packaging**, trong khi executable WAR hoặc deploy WAR vào external Tomcat có cách hỗ trợ thích hợp khi đủ dependencies. Cần tra đúng hướng dẫn packaging của **Spring Boot/Tomcat version** được dùng và thử end-to-end render JSP; đừng chỉ thêm Jasper dependency rồi khẳng định JAR đã chạy JSP được.
+Across many Spring Boot versions, **JSP is unsupported in executable JAR packaging**, whereas executable WARs or external WAR deployments offer appropriate support when dependencies align. Consult documentation for your exact **Spring Boot/Tomcat version** and test JSP rendering end-to-end; never merely add the Jasper dependency and assume JARs render JSPs.
 
-Nếu dự án bắt buộc nhiều JSP/JSTL legacy, cân nhắc:
+If legacy JSP/JSTL is heavily required, evaluate:
 
-- Executable WAR với cấu trúc/resources được hỗ trợ.
-- External Tomcat WAR như trước.
-- Di chuyển view rendering dần sang template engine/static UI phù hợp.
+- Executable WAR with supported structure/resources.
+- External Tomcat WAR as before.
+- Incrementally migrating views to supported template engines/static UIs.
 
-### 12.2. Namespace Servlet/JSP compatibility
+### 12.2. Servlet/JSP Namespace Compatibility
 
-Tomcat 9 thường thuộc generation `javax.servlet.*`, còn Tomcat 10+ sử dụng `jakarta.servlet.*`. Việc đổi mô hình standalone sang embedded **không** tự chuyển đổi bytecode của WAR cũ; cần đồng bộ Servlet/JSP dependencies và namespace theo Tomcat version.
+Tomcat 9 belongs to `javax.servlet.*`, while Tomcat 10+ uses `jakarta.servlet.*`. Switching from standalone to embedded **does not** automatically rewrite legacy WAR bytecode; Servlet/JSP dependencies and namespaces must align with the Tomcat version.
 
-JSTL/tag libraries cũng có các thế hệ Java EE/Jakarta EE khác nhau. Kết quả lỗi có thể là `ClassNotFoundException`, lỗi TLD/taglib resolution hoặc runtime JSP compile failure — không nhất thiết lỗi do một thuộc tính Context bị bỏ qua.
+JSTL/tag libraries also span distinct Java EE/Jakarta EE generations. Mismatches produce `ClassNotFoundException`, TLD/taglib resolution errors, or runtime JSP compilation failures—not necessarily a missing Context attribute.
 
-### 12.3. Static assets trong executable JAR
+### 12.3. Static Assets in Executable JARs
 
-Không dựa vào absolute file path tới `webapps/ROOT`. Static resources nên được đóng gói và tham chiếu qua cơ chế framework/classpath/resource locations được hỗ trợ. Với external storage, xác định volume mounts/path access/security riêng và không để directory traversal hoặc file upload ngoài ý muốn có thể bị phục vụ công khai.
+Do not rely on absolute filesystem paths to `webapps/ROOT`. Static resources should be packaged and served via supported framework/classpath/resource locations. For external storage, configure dedicated volume mounts, path access, and security to prevent directory traversal or exposing user uploads publicly.
 
-## 13. Tomcat Manager, Host Manager và autoDeploy
+## 13. Tomcat Manager, Host Manager, and autoDeploy
 
-Standalone Tomcat có thể được triển khai cùng các webapps quản trị như Manager/Host Manager, thường có cấu hình users/roles và chính sách giới hạn truy cập riêng. Một ứng dụng nhúng Tomcat thông thường **không kèm Manager** và cũng **không tự có Host autoDeploy**.
+Standalone Tomcat can run administrative webapps like Manager/Host Manager, typically governed by users/roles and access controls. A standard embedded Tomcat app **includes no Manager** and **no Host `autoDeploy`**.
 
-### 13.1. Không copy một WAR vào thư mục rồi kỳ vọng deployment
+### 13.1. Do Not Drop a WAR into a Folder Expecting Deployment
 
-Trong Spring Boot JAR:
+With a Spring Boot JAR:
 
 ~~~text
 copy newapp.war to /opt/app/webapps/
 ~~~
 
-không mặc nhiên làm embedded Tomcat scan, tạo Context và deploy WAR mới. Quy trình thông thường là:
+does not cause embedded Tomcat to scan, create a Context, and deploy a new WAR. The normal flow is:
 
 ~~~text
 Build application artifact
@@ -518,31 +518,31 @@ Build application artifact
  -> retire old process
 ~~~
 
-Muốn dynamic deployment trong embedded runtime phải tự thiết kế và kiểm chứng deployment API, isolation, lifecycle, classloader, security và management. Đa số microservices không cần chức năng này.
+Supporting dynamic deployment inside an embedded runtime requires building and verifying custom deployment APIs, isolation, lifecycles, classloaders, security, and management. Most microservices have no need for this.
 
-### 13.2. Không tự mang tomcat-users.xml
+### 13.2. `tomcat-users.xml` Is Not Carried Over
 
-`tomcat-users.xml` của bản cài Tomcat dùng cho cấu hình user/role container ở mô hình tương ứng. Nó **không tự cấu hình user đăng nhập ứng dụng Spring Security** và không tự làm xuất hiện một Manager endpoint trong executable JAR.
+A Tomcat installation's `tomcat-users.xml` configures container users/roles in that model. It **does not configure Spring Security login users** nor magically expose a Manager endpoint inside an executable JAR.
 
-Nếu cần quản trị deployment, dùng CI/CD, platform API và quyền RBAC. Nếu cần authentication cho application endpoints, dùng framework security/identity provider được thiết kế riêng, không nhúng Tomcat Manager làm shortcut.
+For deployment management, use CI/CD, platform APIs, and RBAC. For application endpoint auth, use a proper security framework/identity provider rather than embedding Tomcat Manager as a shortcut.
 
-### 13.3. Quản trị vận hành bằng health/metrics, không nhầm Manager
+### 13.3. Operational Management via Health/Metrics, Not Manager
 
-Spring Boot Actuator (khi được thêm dependency và cấu hình) có thể cung cấp health, readiness, metrics, info hoặc các endpoint khác. **Actuator không phải Tomcat Manager**, không có cùng chức năng deploy/undeploy WAR và có bề mặt bảo mật khác.
+Spring Boot Actuator (when added and configured) exposes health, readiness, metrics, info, or other endpoints. **Actuator is not Tomcat Manager**; it lacks WAR deploy/undeploy capabilities and has a different security surface.
 
-Chỉ expose endpoints thật cần thiết; health public chỉ nên tiết lộ kết quả tối thiểu, còn metrics/management chi tiết cần authentication, authorization, network restrictions và audit.
+Expose only necessary endpoints; public health should reveal minimal status, while detailed metrics/management endpoints require authentication, authorization, network restrictions, and auditing.
 
-## 14. Logging: không tự có `catalina.out` hoặc chính sách JULI như trước
+## 14. Logging: No Automatic `catalina.out` or Legacy JULI Policy
 
-Trong standalone Tomcat, log thường nằm ở `$CATALINA_BASE/logs` và container JULI được cấu hình qua `conf/logging.properties`; môi trường dùng startup script có thể ghi stdout/stderr vào `catalina.out`. Với executable JAR:
+In standalone Tomcat, logs normally live under `$CATALINA_BASE/logs`, container JULI uses `conf/logging.properties`, and startup scripts may redirect stdout/stderr into `catalina.out`. With executable JARs:
 
-- `java -jar` đưa stdout/stderr tới nơi service manager/container runtime thu nhận; **không mặc định tạo `catalina.out`**.
-- Application thường dùng SLF4J/Logback/Log4j hoặc framework logging, không nhất thiết theo JULI config ở máy.
-- Embedded Tomcat vẫn có logging nội bộ, nhưng routing/bridging và logger levels do classpath/integration thực tế quyết định.
-- Access log Tomcat có thể **không bật mặc định**; thiếu access file không chứng minh request không tới Tomcat.
-- Logging policy ở proxy, application, Servlet container và APM là các điểm độc lập.
+- `java -jar` sends stdout/stderr to the service manager/container runtime; it **does not create `catalina.out` by default**.
+- Applications typically use SLF4J/Logback/Log4j or framework logging rather than the host's JULI config.
+- Embedded Tomcat still emits internal logs, though routing/bridging and logger levels depend on actual classpath/integration.
+- Tomcat access logs may be **disabled by default**; a missing access log file does not prove requests failed to reach Tomcat.
+- Logging policies at the proxy, application, Servlet container, and APM remain independent layers.
 
-### 14.1. Ví dụ Spring Boot bật Tomcat access log
+### 14.1. Spring Boot Example Enabling Tomcat Access Logs
 
 ~~~yaml
 server:
@@ -553,29 +553,29 @@ server:
       pattern: '%t %m %s %D'
 ~~~
 
-Ví dụ chỉ chọn timestamp, method, status và duration. Nó **cố ý không ghi** `%r`/`%q`, `Authorization`, `Cookie` hay raw request body. Pattern/đơn vị `%D` thuộc Tomcat, còn cấu hình property do Spring Boot áp vào Valve; cần xác nhận đúng version và output thực tế.
+This example records only timestamp, method, status, and duration. It **intentionally omits** `%r`/`%q`, `Authorization`, `Cookie`, and raw request bodies. Pattern syntax and `%D` units belong to Tomcat, while Spring Boot applies the property to the Valve; verify exact version behavior and output.
 
-Relative `directory: logs` có thể được resolve theo **base directory của embedded server**, working directory hoặc behavior của framework theo phiên bản, không nhất thiết là `/opt/tomcat/logs` hay `CATALINA_BASE/logs`. Trong container, cần quản lý volume/rotation/retention nếu ghi file; một lựa chọn phổ biến là **structured logs ra stdout**, còn access log riêng nếu chính sách yêu cầu.
+Relative `directory: logs` may resolve relative to the **embedded server's base directory**, working directory, or framework version behavior—not necessarily `/opt/tomcat/logs` or `CATALINA_BASE/logs`. In containers, manage volumes/rotation/retention when writing files; a common pattern is **structured logs to stdout**, adding access logs separately only if required by policy.
 
-### 14.2. Không chỉ đổi cấu hình file cũ
+### 14.2. Do Not Edit Only the Old Config File
 
-Nếu Tomcat standalone đã dừng, chỉnh:
+If standalone Tomcat is stopped, editing:
 
 ~~~text
 /opt/apache-tomcat/conf/logging.properties
 ~~~
 
-không tự điều chỉnh mức logger của process `java -jar`. Kiểm tra Spring Boot logging properties (ví dụ `logging.level.*`), logging backend và JULI bridge/handler nếu có. Tránh duplicate appenders khiến một exception bị ghi nhiều lần.
+will not adjust logger levels inside the `java -jar` process. Inspect Spring Boot logging properties (e.g., `logging.level.*`), the logging backend, and any JULI bridge/handler. Avoid duplicate appenders that log a single exception multiple times.
 
-### 14.3. Java stack trace và dữ liệu nhạy cảm
+### 14.3. Java Stack Traces and Sensitive Data
 
-Không bật debug/trace rộng rãi chỉ để tìm lỗi cấu hình; SQL parameters, cookies, OAuth headers, request path và DB URLs có thể bị ghi. Với embedded application, trách nhiệm che dữ liệu đặt ở **ứng dụng và các hop logging**: Tomcat, reverse proxy, framework, telemetry agent, central logging.
+Never turn on broad debug/trace logging just to hunt down config issues; SQL parameters, cookies, OAuth headers, request paths, and DB URLs can be logged. In embedded apps, redaction must cover **the application and every logging hop**: Tomcat, reverse proxy, framework, telemetry agents, and central logging.
 
-## 15. HTTPS/TLS và HTTP/2: tính năng còn nhưng nơi khai báo đổi
+## 15. HTTPS/TLS and HTTP/2: Features Remain, Declarations Move
 
-Tomcat embedded có thể lắng nghe HTTPS, cấu hình certificate, keystore/PEM/SSLHostConfig theo API/khả năng framework, và hỗ trợ HTTP/2 theo JDK/Tomcat/Connector phù hợp. Nhưng một `<Connector SSLEnabled="true">` trong `server.xml` của bản cài ngoài **không tự nạp** vào executable JAR.
+Embedded Tomcat can listen on HTTPS, configure certificates/keystores/PEM/`SSLHostConfig` via API or framework support, and speak HTTP/2 given compatible JDK/Tomcat/Connector setups. However, `<Connector SSLEnabled="true">` inside an external `server.xml` **does not load into an executable JAR**.
 
-### 15.1. Spring Boot TLS minh họa
+### 15.1. Illustrative Spring Boot TLS
 
 ~~~yaml
 server:
@@ -589,11 +589,11 @@ server:
     enabled: true
 ~~~
 
-**Cấu hình minh họa, không dùng password trong source repository.** Cần certificate/key hợp lệ, file mount/permissions, đúng tên property theo Spring Boot version, JDK và Connector support. Với các Spring Boot releases có SSL Bundles, có thể dùng cơ chế bundles thay cho cặp keystore properties theo tài liệu phiên bản.
+**Illustrative configuration only; never put passwords in source repositories.** Valid certificates/keys, file mounts/permissions, exact property names for your Spring Boot version, and JDK/Connector support are required. On Spring Boot releases supporting SSL Bundles, bundles can replace raw keystore property pairs per version docs.
 
-### 15.2. TLS termination ở ingress
+### 15.2. TLS Termination at Ingress
 
-Một triển khai phổ biến:
+A common deployment topology:
 
 ~~~mermaid
 flowchart LR
@@ -602,40 +602,40 @@ flowchart LR
     E --> A[Servlet / MVC]
 ~~~
 
-Trong kiến trúc này certificate TLS của public hostname thuộc ingress, không phải embedded Tomcat `server.ssl.*`. Nếu policy yêu cầu mã hóa hop ingress→Tomcat, cần TLS/mTLS trên hop ấy; không coi private network luôn an toàn.
+In this architecture, the public hostname's TLS certificate belongs to ingress, not embedded Tomcat `server.ssl.*`. If policy requires encrypting the ingress→Tomcat hop, use TLS/mTLS on that hop; never assume private networks are inherently safe.
 
-### 15.3. Proxy headers và scheme
+### 15.3. Proxy Headers and Scheme
 
-Sau TLS termination, ứng dụng có thể nhìn request tới Tomcat như `http` và port 8080, trong khi người dùng truy cập `https://service.example.test`. Nếu ứng dụng tạo redirects/cookies từ scheme sai, có thể xuất hiện:
+After TLS termination, the app may see requests arriving at Tomcat as `http` on port 8080 while users visit `https://service.example.test`. If the app generates redirects/cookies from the wrong scheme, issues arise:
 
-- Redirect loop từ http sang https.
-- Absolute URL sai host/port.
-- OAuth callback/redirect URI sai.
-- Session cookie không có `Secure` như dự kiến.
-- Mixed content hoặc URL metadata sai.
+- Infinite http-to-https redirect loops.
+- Absolute URLs with wrong host/port.
+- Broken OAuth callback/redirect URIs.
+- Session cookies missing the `Secure` attribute.
+- Mixed content or broken URL metadata.
 
-Spring Boot có các lựa chọn forwarded headers như:
+Spring Boot offers forwarded header options such as:
 
 ~~~yaml
 server:
   forward-headers-strategy: native
 ~~~
 
-Các strategy `native`/`framework` và Tomcat `RemoteIpValve` integration phải kiểm tra theo framework version và proxy topology. **Không được tin bất kỳ header `X-Forwarded-*` do client trực tiếp tự gửi**: ingress phải xóa/ghi đè headers không tin cậy và trust boundary phải được cấu hình đúng.
+`native`/`framework` strategies and Tomcat `RemoteIpValve` integration must be verified against framework version and proxy topology. **Never trust arbitrary `X-Forwarded-*` headers sent directly by clients**: ingress must strip/overwrite untrusted headers and enforce strict trust boundaries.
 
-### 15.4. Không sao chép AJP Connector cũ
+### 15.4. Do Not Copy Legacy AJP Connectors
 
-Một standalone Tomcat có thể dùng AJP giữa Apache HTTP Server và Tomcat. Embedded setup **không tự có AJP Connector** chỉ vì bản cài cũ có. Nếu cần giao thức AJP trong môi trường mới, phải đánh giá security, secrets, network exposure và supported connector API; với nhiều hệ thống, HTTP(S) reverse proxy đơn giản hơn.
+Standalone Tomcat deployments sometimes used AJP between Apache HTTP Server and Tomcat. Embedded setups **do not automatically enable an AJP Connector** just because the legacy install had one. If AJP is genuinely needed in the new setup, evaluate security, secrets, network exposure, and supported connector APIs; for most systems, an HTTP(S) reverse proxy is simpler.
 
-**Không mở AJP listener công khai** như shortcut để tương thích.
+**Never expose a public AJP listener** as a compatibility shortcut.
 
-## 16. Sessions, persistence và replication
+## 16. Sessions, Persistence, and Replication
 
-Tomcat embedded vẫn có `HttpSession` và session cookie, nhưng các cấu hình `<Manager>`/`<Cluster>` trong `context.xml` hoặc `server.xml` standalone **không tự có hiệu lực**.
+Embedded Tomcat still has `HttpSession` and session cookies, yet `<Manager>`/`<Cluster>` elements in standalone `context.xml` or `server.xml` **have no automatic effect**.
 
-### 16.1. Spring Boot session basics
+### 16.1. Spring Boot Session Basics
 
-Ví dụ:
+For example:
 
 ~~~yaml
 server:
@@ -647,43 +647,43 @@ server:
         secure: true
 ~~~
 
-Lưu ý:
+Notes:
 
-- `secure: true` hợp lý nếu site dùng HTTPS từ phía client và proxy headers/trust được cấu hình đúng; phải kiểm tra hành vi cookie thực tế.
-- Session timeout có thể có những giới hạn/rounding theo Servlet container/framework version.
-- Cấu hình trên **không tạo distributed session store**.
-- `SameSite`, cookie path/domain, session fixation/rotation cần xem framework và browser policy.
+- `secure: true` fits sites served via HTTPS to clients when proxy headers/trust are properly configured; test actual cookie behavior.
+- Session timeouts may undergo rounding/bounds depending on the Servlet container/framework version.
+- The configuration above **does not create a distributed session store**.
+- `SameSite`, cookie path/domain, and session fixation/rotation must be checked against framework and browser policies.
 
-### 16.2. Không dùng Manager file cũ để tự lưu session
+### 16.2. Do Not Rely on Legacy Manager Files for Session Persistence
 
-Standalone Tomcat có thể có `PersistentManager`/`StandardManager` hoặc các cluster components. Khi dùng executable JAR, việc restart process thường làm mất **in-memory sessions** nếu không có persistence/replication được cấu hình rõ ràng.
+Standalone Tomcat may have configured `PersistentManager`/`StandardManager` or cluster components. With executable JARs, restarting a process drops **in-memory sessions** unless persistence/replication is explicitly configured.
 
-Với nhiều replicas:
+Across multiple replicas:
 
-| Chiến lược | Ưu điểm | Rủi ro |
+| Strategy | Pros | Risks |
 |---|---|---|
-| Session local + sticky routing | Đơn giản, ít external dependencies | Node chết có thể mất session |
-| Tomcat session replication | Có thể chia sẻ session theo tính năng container | Complexity, serialization, cluster configuration/version |
-| External session store | Tách state khỏi JVM, hỗ trợ failover | Network/dependency capacity và session serialization |
-| Stateless token-based design | Dễ scale khi phù hợp kiến trúc | Revocation, token lifetime, security tradeoffs |
+| Local sessions + sticky routing | Simple, fewer external dependencies | Node loss can lose sessions |
+| Tomcat session replication | Shares sessions via container capabilities | Complexity, serialization, cluster config/version coupling |
+| External session store | Decouples state from JVM, supports failover | Network/dependency capacity and session serialization |
+| Stateless token-based design | Scales easily when architecturally suitable | Revocation, token lifetimes, security trade-offs |
 
-Spring Session là một lựa chọn ở một số Spring applications, nhưng **không tự xuất hiện** chỉ vì sử dụng Spring Boot; cần dependency/configuration và kiểm tra TTL, security, failure behavior. Không assume Tomcat cluster replication enabled trong embedded mode.
+Spring Session is an option in some Spring apps, yet **does not appear automatically** just by using Spring Boot; it requires dependencies/configuration and testing of TTL, security, and failure modes. Never assume Tomcat cluster replication is enabled in embedded mode.
 
-### 16.3. Rolling deployments và graceful draining
+### 16.3. Rolling Deployments and Graceful Draining
 
-Khi chạy standalone, có thể deploy/redeploy một Context trong JVM mà không dừng toàn bộ Tomcat, tùy cấu hình. Với một service executable JAR chứa một Context chính, cập nhật thường là **thay cả process**. Điều này ảnh hưởng:
+In standalone mode, you might deploy/redeploy one Context inside a JVM without stopping all of Tomcat depending on config. With a single-Context executable JAR service, updates usually mean **replacing the entire process**. That affects:
 
-- In-flight HTTP requests và long-lived WebSocket connections.
-- Session state local.
-- Database pool và background jobs trong JVM.
+- In-flight HTTP requests and long-lived WebSocket connections.
+- Local session state.
+- In-JVM database pools and background jobs.
 - Startup warm-up (JIT, caches, classloading).
-- Khả năng đạt readiness trước khi nhận traffic.
+- Time to pass readiness before taking traffic.
 
-Thiết kế rollout: đưa instance cũ sang draining, đợi requests hoàn tất trong giới hạn, khởi động instance mới, readiness pass, chuyển traffic, sau đó tắt process cũ. Cấu hình Spring Boot graceful shutdown (nếu phiên bản hỗ trợ) chỉ là một phần; **load balancer và orchestrator cũng phải hợp tác**.
+Design rollouts cleanly: mark the old instance draining, let in-flight requests finish within a bound, boot the new instance, pass readiness, shift traffic, then stop the old process. Spring Boot graceful shutdown (when supported) is only one piece; **load balancers and orchestrators must cooperate too**.
 
-## 17. Process lifecycle, shutdown và filesystem
+## 17. Process Lifecycle, Shutdown, and Filesystem
 
-### 17.1. Từ catalina.sh sang app process
+### 17.1. From `catalina.sh` to App Process
 
 Standalone:
 
@@ -698,11 +698,11 @@ Embedded Spring Boot:
 java -jar orders.jar
 ~~~
 
-Lệnh đầu gắn với bản cài/service scripts của Tomcat. Lệnh thứ hai khởi động ứng dụng Java, framework tạo Tomcat trong process ấy. Tập tin `catalina.sh` của bản cài không kiểm soát process JAR, trừ khi đội vận hành chủ động tạo wrapper riêng.
+The first commands belong to Tomcat's installation/service scripts. The second starts the Java application, with the framework booting Tomcat inside that process. An installation's `catalina.sh` does not control the JAR process unless operations wraps it explicitly.
 
-### 17.2. Graceful shutdown qua Spring Boot
+### 17.2. Graceful Shutdown via Spring Boot
 
-Ví dụ một số phiên bản Spring Boot có thể dùng:
+Supported Spring Boot versions may configure:
 
 ~~~yaml
 server:
@@ -712,23 +712,23 @@ spring:
     timeout-per-shutdown-phase: 30s
 ~~~
 
-Phải đối chiếu default/support của **đúng Spring Boot version**. Graceful shutdown có thể ngừng nhận new requests và chờ in-flight trong giới hạn, nhưng không tự bảo đảm:
+Verify defaults/support on your **exact Spring Boot version**. Graceful shutdown can stop new request intake and wait for in-flight requests within a bound, yet does not automatically guarantee:
 
-- Proxy đã ngừng route traffic tới node.
-- WebSocket clients đã reconnect an toàn.
-- Background job dùng Executor ngoài framework đã cleanup.
-- Database transactions dở dang đã rollback đúng.
-- Shutdown signal và container termination grace period đủ dài.
+- The proxy stopped routing traffic to the node.
+- WebSocket clients reconnected cleanly.
+- Background jobs on non-framework Executors cleaned up.
+- Unfinished DB transactions rolled back properly.
+- Termination signals and container grace periods are long enough.
 
-Khi dùng Docker/Kubernetes/systemd, cần phối hợp SIGTERM, process PID 1/signal forwarding, readiness và termination deadline.
+In Docker/Kubernetes/systemd, coordinate `SIGTERM`, PID 1/signal forwarding, readiness, and termination deadlines.
 
-### 17.3. Không tự có shutdown port giống standalone
+### 17.3. No Automatic Standalone-Style Shutdown Port
 
-Một `<Server port="8005" shutdown="SHUTDOWN">` là cơ chế cấu hình lifecycle ở mô hình standalone tương ứng, không có nghĩa mọi embedded runtime tự mở listener đó. Với executable JAR thường để **process/service manager** điều phối dừng/chạy, không dựng một cổng shutdown không được bảo vệ.
+`<Server port="8005" shutdown="SHUTDOWN">` is a standalone lifecycle configuration, not a listener automatically opened by every embedded runtime. Executable JARs normally let the **process/service manager** orchestrate start/stop instead of opening an unprotected shutdown socket.
 
-### 17.4. Temporary directory và docBase
+### 17.4. Temporary Directory and `docBase`
 
-Embedded Tomcat có thể cần thư mục tạm để làm việc với uploads, sessions, JSP, work files hoặc nội bộ container:
+Embedded Tomcat may need temp space for uploads, sessions, JSP, work files, or container internals:
 
 ~~~text
 java.io.tmpdir
@@ -737,50 +737,50 @@ Tomcat embedded base/workdir
 application writable volumes
 ~~~
 
-Không giả định `CATALINA_BASE/work` cũ tồn tại hay được mount trong container. Khi chạy filesystem read-only, phải xác định chính xác những vị trí cần quyền ghi và cấp temporary volume/size limits phù hợp.
+Never assume legacy `CATALINA_BASE/work` exists or is mounted in a container. With read-only filesystems, identify exact writable paths needed and provision temporary volumes/size caps.
 
-### 17.5. Mỗi replica là một process độc lập
+### 17.5. Every Replica Is an Independent Process
 
-Khi scale từ 1 tới 5 embedded JAR instances, mỗi instance có JVM heap, process threads, application cache, connection pool và thường là ephemeral local filesystem riêng. Đây **không** phải 5 Contexts dùng chung một Tomcat Server. Tính budget connections tới DB và memory/CPU theo tổng replicas.
+When scaling from 1 to 5 embedded JAR instances, each has its own JVM heap, process threads, app caches, connection pools, and usually ephemeral local filesystem. These are **not** 5 Contexts sharing one Tomcat Server. Calculate DB connection budgets and memory/CPU across total replicas.
 
-## 18. Monitoring, JMX và thông tin runtime
+## 18. Monitoring, JMX, and Runtime Information
 
-Trong standalone Tomcat, operator có thể quen dùng Manager/JMX/MBeans để xem Connector threads, sessions và deploy contexts. Embedded Tomcat vẫn có thể expose JMX MBeans, JVM metrics và server instrumentation **nếu runtime/flags/framework bật và đăng ký phù hợp**, nhưng **không được suy ra chúng có cùng tên hoặc endpoint quản trị**.
+In standalone Tomcat, operators may be used to Manager/JMX/MBeans for inspecting Connector threads, sessions, and deployed contexts. Embedded Tomcat can still expose JMX MBeans, JVM metrics, and server instrumentation **when enabled and registered by runtime/flags/framework**, yet **never assume identical names or admin endpoints**.
 
-### 18.1. Những số liệu nên xem
+### 18.1. Useful Metrics to Watch
 
-| Nhóm | Ví dụ | Chú ý |
+| Category | Examples | Notes |
 |---|---|---|
-| HTTP | RPS, 4xx/5xx, p95/p99 latency, in-flight | Phân biệt ingress và Tomcat metrics |
-| Connector | Busy/current threads, connection count, queued work nếu có | Tên MBean khác theo protocol/version |
-| JVM | Heap, GC pauses, process CPU, RSS, thread counts | Container limits là ranh giới riêng |
-| Sessions | Active session count, timeout/expiry rate nếu exposed | Không export session ID |
-| Dependencies | JDBC pool active/idle/wait, DB/query latency | Không mặc định có Tomcat JNDI pool |
-| Lifecycle | Startup readiness, graceful shutdown, deploy version | Version theo artifact, không theo thư mục webapps |
+| HTTP | RPS, 4xx/5xx, p95/p99 latency, in-flight | Separate ingress metrics from Tomcat metrics |
+| Connector | Busy/current threads, connection counts, queued work if available | MBean names vary by protocol/version |
+| JVM | Heap, GC pauses, process CPU, RSS, thread counts | Container limits form an external boundary |
+| Sessions | Active session count, timeout/expiry rates if exposed | Never export raw session IDs |
+| Dependencies | JDBC pool active/idle/wait, DB/query latency | No default Tomcat JNDI pool |
+| Lifecycle | Startup readiness, graceful shutdown, deployed version | Version tracks artifact, not `webapps` folder |
 
-### 18.2. Management ports
+### 18.2. Management Ports
 
-Spring Boot Actuator có thể được cấu hình trên port/path riêng khi được hỗ trợ; **không tự mặc định an toàn** chỉ vì nó là embedded mode. Đặt security policy rõ ràng cho metrics, heapdump, env, loggers hoặc các endpoint chẩn đoán khác; đặc biệt `env` và heap dumps có thể lộ secrets/data.
+Spring Boot Actuator can be placed on a dedicated port/path where supported; **it is not automatically secure** simply because it runs embedded. Enforce clear security policies on metrics, heapdumps, env, loggers, and diagnostic endpoints; `env` and heap dumps in particular can expose secrets/data.
 
-JMX remote cũng cần được bảo vệ bằng authentication/TLS, network boundaries và audit. Không bật remote JMX công khai chỉ để bù việc không có Tomcat Manager.
+Remote JMX also needs authentication/TLS, network boundaries, and auditing. Never enable public remote JMX to compensate for lacking Tomcat Manager.
 
-### 18.3. Kiểm tra gì khi thiếu metric?
+### 18.3. What to Check When Metrics Are Missing
 
-- Spring Boot Actuator/Micrometer/JMX exporter đã có dependency/configuration chưa?
-- `TomcatServletWebServerFactory` thực tế có dùng Tomcat không?
-- MBeans có được đăng ký bởi embedded server version/current flags không?
-- Các metric cũ từng lấy từ Tomcat Manager có bản tương đương ở framework/Prometheus hay cần custom instrumentation?
-- Endpoint metrics có bị ràng buộc bởi management security/network không?
+- Are Spring Boot Actuator/Micrometer/JMX exporter dependencies and configs present?
+- Does `TomcatServletWebServerFactory` actually run Tomcat?
+- Are MBeans registered by this embedded server version/flags?
+- Do legacy Tomcat Manager metrics have framework/Prometheus equivalents or need custom instrumentation?
+- Are metrics endpoints blocked by management security/network rules?
 
-Thiếu một metric không chứng minh Connector không tồn tại; cần xác minh instrumentation.
+A missing metric does not prove the Connector is absent; inspect instrumentation.
 
-## 19. Externalized configuration: application.yml không thay mọi file XML
+## 19. Externalized Configuration: `application.yml` Does Not Replace Every XML File
 
-Spring Boot có hệ thống cấu hình ngoài cho properties/YAML, environment, system properties, command-line arguments và các cơ chế cấu hình được hỗ trợ khác. Cần phân biệt **giá trị ứng dụng biết đọc** với **file container tự parse**.
+Spring Boot provides externalized configuration across properties/YAML, environment, system properties, CLI arguments, and other sources. Distinguish **values the application reads** from **files the container parses automatically**.
 
-### 19.1. Ví dụ cùng một artifact qua nhiều môi trường
+### 19.1. Example: Same Artifact Across Environments
 
-File trong artifact (chỉ chứa default vô hại):
+Inside the artifact (harmless defaults only):
 
 ~~~yaml
 server:
@@ -792,18 +792,18 @@ server:
       max: 200
 ~~~
 
-Deployment có thể override bằng environment:
+Deployments can override via environment:
 
 ~~~text
 SERVER_PORT=9090
 SERVER_TOMCAT_THREADS_MAX=160
 ~~~
 
-Đây là ví dụ relaxed binding phổ biến của Spring Boot; phải kiểm tra binding/property precedence của version đang chạy. Không dùng environment variable name theo quy tắc tự chế mà không xác minh rằng framework map đúng.
+This illustrates common Spring Boot relaxed binding; verify binding and property precedence on your running version. Never invent environment variable names by guesswork without checking that the framework actually maps them.
 
-### 19.2. Không hardcode credentials
+### 19.2. Never Hardcode Credentials
 
-Không viết:
+Never write:
 
 ~~~yaml
 spring:
@@ -811,67 +811,67 @@ spring:
     password: production-password-here
 ~~~
 
-trong source repository. Dùng secret provisioning được phê duyệt: container secret mounts, external configuration, secret managers và key rotation. Lưu ý secret trong **environment variables** vẫn có thể bị lộ qua diagnostic endpoints/process inspection/dumps theo quyền; không tự động an toàn tuyệt đối chỉ vì chuyển từ XML sang environment.
+in a source repository. Use approved secret provisioning: container secret mounts, external configs, secret managers, and key rotation. Note that secrets in **environment variables** can still leak via diagnostic endpoints, process inspection, or dumps depending on permissions; moving from XML to env does not make secrets automatically immune.
 
-### 19.3. Cấu hình ưu tiên và thứ tự khởi tạo
+### 19.3. Precedence and Initialization Order
 
-Khi cùng một property có ở `application.yml`, environment và command line, Spring Boot quyết định precedence theo loại nguồn/version. Nhưng một Java customizer hardcode property có thể thay đổi kết quả cuối cùng theo **customizer ordering và lifecycle**.
+When the same property appears in `application.yml`, environment, and CLI, Spring Boot resolves precedence by source/version. However, a Java customizer hardcoding a property can alter the final result depending on **customizer ordering and lifecycle**.
 
-Để cấu hình reviewable:
+To keep configuration reviewable:
 
-1. Định nghĩa property key và chủ sở hữu rõ ràng.
-2. Dùng typed `@ConfigurationProperties` cho những tham số mới.
-3. Định nghĩa default vô hại, yêu cầu/validate secrets và ports.
-4. Tránh customizers lặp hoặc thay đổi cùng một property bất ngờ.
-5. Xác minh runtime value qua phương pháp an toàn; không expose credentials qua actuator env.
+1. Define clear property keys and owners.
+2. Use typed `@ConfigurationProperties` for custom parameters.
+3. Provide harmless defaults and require/validate secrets and ports.
+4. Avoid duplicate customizers mutating the same property unexpectedly.
+5. Verify runtime values safely; never expose credentials via Actuator `env`.
 
-### 19.4. Cấu hình không phải tất cả đều hot-reload
+### 19.4. Not All Configuration Is Hot-Reloadable
 
-Thay `application.yml` trên disk không bảo đảm Connector mới lắng nghe port/TLS khác **mà không restart process**. Nhiều tham số server socket, thread pool, certificate, Context và classloader cần tái khởi tạo một phần hoặc toàn server; framework có thể có cơ chế refresh riêng cho một số properties nhưng không phải cho tất cả. Hãy định nghĩa restart/rollout requirement cụ thể.
+Editing `application.yml` on disk does not cause a Connector to rebind a different port/TLS config **without restarting the process**. Socket, thread pool, certificate, Context, and classloader settings generally require partial or full restarts; frameworks may offer refresh scopes for selected properties, not everything. Define explicit restart/rollout requirements.
 
-## 20. Ranh giới bảo mật khác biệt khi embedded
+## 20. Different Security Boundaries in Embedded Mode
 
-### 20.1. Không có Manager có thể giảm một số bề mặt tấn công
+### 20.1. Omitting Manager Reduces Certain Attack Surfaces
 
-Một executable JAR một service thường không có mặc định các webapps Manager/Host Manager hoặc autoDeploy. Đây có thể là lợi thế giảm attack surface, **nhưng không đồng nghĩa embedded an toàn hơn trong mọi trường hợp**.
+A single-service executable JAR usually omits Manager/Host Manager webapps and `autoDeploy` by default. That reduces attack surface, **yet does not make embedded automatically safer in every scenario**.
 
-Ứng dụng vẫn cần:
+Applications still require:
 
-- Patch Tomcat/JDK/Spring và dependencies.
-- TLS/proxy trust/Host header validation.
-- Session cookie flags, CSRF, authn/authz và input validation.
-- Giới hạn request body/header, connector timeouts.
-- Secure logging không ghi Authorization/cookies/PII.
-- Secrets management, least privilege và filesystem/container permissions.
-- Health/metrics exposure policy và rate limiting.
+- Patching Tomcat/JDK/Spring and dependencies.
+- TLS, proxy trust, and `Host` header validation.
+- Session cookie flags, CSRF, authn/authz, and input validation.
+- Request body/header limits and connector timeouts.
+- Secure logging without `Authorization`/cookies/PII.
+- Secrets management, least privilege, and filesystem/container permissions.
+- Health/metrics exposure policies and rate limiting.
 
-### 20.2. Tomcat CVEs theo embedded dependency
+### 20.2. Tomcat CVEs Follow Embedded Dependencies
 
-Nếu một CVE ảnh hưởng Tomcat version được nhúng, vá `/opt/tomcat` trên host (hoặc cập nhật một standalone container image khác) **không sửa** JAR đang chạy. Cần kiểm tra **SBOM/dependency tree của artifact**, Spring Boot dependency BOM, JDK runtime base image và bản Tomcat embed thực tế.
+If a CVE affects the embedded Tomcat version, patching `/opt/tomcat` on the host (or updating a standalone container image elsewhere) **does not patch** the running JAR. Inspect the **artifact's SBOM/dependency tree**, Spring Boot BOM, JDK runtime base image, and exact embedded Tomcat version.
 
-Không tự override `tomcat-embed-core` lên một bản rất mới mà bỏ qua tương thích của `tomcat-embed-websocket`, Jasper và framework; ưu tiên bộ dependency được hỗ trợ, nâng cùng nhóm libraries có kiểm thử.
+Do not force `tomcat-embed-core` onto a brand-new release while ignoring compatibility with `tomcat-embed-websocket`, Jasper, and the framework; upgrade tested, aligned dependency sets.
 
-### 20.3. File permissions và read-only filesystem
+### 20.3. File Permissions and Read-Only Filesystems
 
-Một embedded JAR có thể chạy non-root trên image tối giản/read-only filesystem, nhưng cần kiểm tra temp directories, multipart uploads, keystores, access log output, JFR/heap dumps và truststore paths. **Không mount thư mục cấu hình Tomcat cũ vào container chỉ để hy vọng XML được đọc**, vì vừa không chắc hiệu lực vừa làm lộ secrets.
+An embedded JAR can run non-root on a minimal image with a read-only filesystem, provided you verify temp directories, multipart uploads, keystores, access log destinations, JFR/heap dumps, and truststore paths. **Never mount the old Tomcat config folder into the container hoping XML files are read**—that is both ineffective and risks exposing secrets.
 
-## 21. Executable JAR, executable WAR và WAR cho external Tomcat
+## 21. Executable JAR, Executable WAR, and External-Tomcat WAR
 
-“Embedded” thường được nhắc cạnh “executable JAR”, nhưng **định dạng artifact và cách khởi chạy là hai khía cạnh khác nhau**. Một số Spring Boot projects có thể xây dựng **executable WAR** vừa chạy bằng `java -jar`, vừa có khả năng deploy vào external Tomcat khi đáp ứng các điều kiện tương thích.
+"Embedded" is often mentioned alongside "executable JAR", yet **artifact format and launch mode are two distinct dimensions**. Some Spring Boot projects build an **executable WAR** that can both run via `java -jar` and deploy onto external Tomcat when compatibility requirements are met.
 
-### 21.1. Ba tình huống
+### 21.1. Three Scenarios
 
-| Artifact / khởi chạy | Tomcat đến từ đâu? | Ai đọc server.xml/context.xml? |
+| Artifact / launch | Where does Tomcat come from? | Who reads `server.xml`/`context.xml`? |
 |---|---|---|
-| Spring Boot executable JAR: `java -jar orders.jar` | Embedded dependencies trong/đi cùng artifact | Không tự đọc bản standalone khác; Boot/programmatic config |
-| Spring Boot executable WAR: `java -jar orders.war` | Embedded server dependencies phù hợp với kiểu executable WAR | Embedded server config; không tự có external server.xml |
-| WAR deploy vào external Tomcat | Tomcat runtime đang được vận hành bên ngoài artifact | External Tomcat bootstrap/Host/Context deployment |
+| Spring Boot executable JAR: `java -jar orders.jar` | Embedded dependencies inside/with artifact | Does not read external standalone XML; Boot/programmatic config |
+| Spring Boot executable WAR: `java -jar orders.war` | Embedded server dependencies matching executable WAR layout | Embedded server config; no automatic external `server.xml` |
+| WAR deployed to external Tomcat | External Tomcat runtime operated outside the artifact | External Tomcat bootstrap/Host/Context deployment |
 
-Với executable WAR, cấu trúc thư viện có thể dùng `WEB-INF/lib` và `WEB-INF/lib-provided` theo plugin/framework. Thư viện server dùng khi chạy executable WAR phải không xung đột với container classes khi deploy external. **Không tự sao chép mọi dependency của external Tomcat vào WEB-INF/lib** rồi mong chạy được cả hai chế độ.
+With an executable WAR, libraries may split across `WEB-INF/lib` and `WEB-INF/lib-provided` per plugin/framework rules. Server libraries used for standalone execution must not clash with container classes when deployed externally. **Do not blindly copy external Tomcat dependencies into `WEB-INF/lib`** expecting both modes to work.
 
 ### 21.2. SpringBootServletInitializer
 
-Một Spring Boot application hướng tới WAR deployment trên external Tomcat có thể có:
+A Spring Boot application targeting WAR deployment on external Tomcat typically includes:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -894,31 +894,31 @@ public class OrdersApplication extends SpringBootServletInitializer {
 }
 ~~~
 
-Ví dụ cho Spring Boot generation hỗ trợ Jakarta Servlet. Phần build cần cấu hình packaging `war` và server dependency theo hướng dẫn Spring Boot Maven/Gradle plugin tương ứng; không chỉ đổi extension từ `.jar` thành `.war`. Với external Tomcat, phải kiểm tra Servlet API compatibility:
+This example targets Spring Boot generations supporting Jakarta Servlet. The build must configure `war` packaging and server dependencies per the Spring Boot Maven/Gradle plugin guide—not just rename `.jar` to `.war`. For external Tomcat, verify Servlet API compatibility:
 
 - Tomcat 9: Java EE / `javax.servlet` generation.
-- Tomcat 10.1+: Jakarta Servlet generation với `jakarta.servlet`.
-- Tomcat 11: generation Servlet/Jakarta mới hơn, cần JDK/framework hỗ trợ tương ứng.
+- Tomcat 10.1+: Jakarta Servlet generation with `jakarta.servlet`.
+- Tomcat 11: newer Servlet/Jakarta generation requiring matching JDK/framework support.
 
-Không giả định một WAR dùng `javax.servlet` sẽ tự chạy trên Tomcat 10/11 chỉ nhờ thay packaging, hoặc một WAR dựa trên framework mới sẽ chạy trên Tomcat 9.
+Never assume a `javax.servlet` WAR runs on Tomcat 10/11 merely by changing packaging, or that a newer framework WAR runs on Tomcat 9.
 
-### 21.3. Cùng WAR nhưng hai runtime config khác nhau
+### 21.3. Same WAR, Different Runtime Configurations
 
-Nếu cùng một executable WAR vừa chạy qua `java -jar` vừa được deploy vào external Tomcat:
+When the same executable WAR can both run via `java -jar` and deploy onto external Tomcat:
 
-- Ở **embedded mode**, framework tạo Tomcat, nhận `server.port` và customizers.
-- Ở **external WAR mode**, Tomcat độc lập đã có Connector/Host/Server; những property chỉ cấu hình embedded server **không thể tự thay thế** external `server.xml` của JVM đang chạy.
-- Ứng dụng có thể vẫn đọc `spring.datasource.*`, `logging.level.*` và business properties ở cả hai mô hình, nhưng classloader/JNDI/security context khác nhau.
+- In **embedded mode**, the framework builds Tomcat and honors `server.port` and customizers.
+- In **external WAR mode**, standalone Tomcat already owns the Connector/Host/Server; properties targeting only the embedded server **cannot overwrite** the running JVM's external `server.xml`.
+- The app can still read `spring.datasource.*`, `logging.level.*`, and business properties in both modes, though classloader/JNDI/security contexts differ.
 
-Một số properties có ý nghĩa tại application layer ở cả hai trường hợp; một số chỉ áp dụng khi server do Boot tạo. **Phân biệt nguồn cấu hình theo ai sở hữu thành phần**, thay vì mong mọi `application.yml` properties đều tác động external Tomcat.
+Some properties apply at the application layer in both modes; others apply only when Boot creates the server. **Distinguish config sources by who owns the component**, rather than expecting every `application.yml` key to control external Tomcat.
 
-### 21.4. Startup command không chứng minh runtime
+### 21.4. Startup Command Does Not Prove Runtime Mode
 
-Đối với executable WAR chạy với `java -jar`, file có extension `.war` nhưng vẫn có **embedded runtime**. Ngược lại khi WAR được copy vào external Tomcat, nó chạy bằng **external servlet container**; process và quản lý server nằm ở Tomcat ngoài. Xác minh bằng process command line, startup logs, listening sockets, deployment route và dependency packaging.
+An executable WAR launched via `java -jar` has a `.war` extension yet runs an **embedded runtime**. Conversely, copying a WAR into external Tomcat runs it inside the **external servlet container**, owned by standalone Tomcat. Verify via process command line, startup logs, listening sockets, deployment routes, and dependency packaging.
 
-## 22. Di chuyển một cấu hình từ standalone: bản đồ thay thế
+## 22. Migrating a Standalone Configuration: Replacement Map
 
-Giả sử hệ thống cũ có:
+Suppose the legacy system has:
 
 ~~~text
 CATALINA_BASE/conf/server.xml
@@ -936,262 +936,262 @@ CATALINA_BASE/webapps/orders.war
 CATALINA_BASE/webapps/manager
 ~~~
 
-Trước khi chuyển sang executable JAR, lập bảng **mỗi năng lực có thật sự cần nữa không** và sẽ được quản lý ở đâu:
+Before moving to an executable JAR, map **whether each capability is still needed** and where it will live:
 
-| Cấu hình cũ | Mục đích thật | Thiết kế mới gợi ý | Phép xác minh |
+| Legacy config | True purpose | Suggested new design | Verification check |
 |---|---|---|---|
-| Connector `port=8080` | HTTP listener | `server.port` hoặc Connector API | Port thực tế/listening socket |
-| `maxThreads=250` | Giới hạn workers | `server.tomcat.threads.max` hoặc Executor config | JMX/throughput/queue dưới tải |
-| TLS keystore 8443 | HTTPS | `server.ssl.*`/SSL bundle hoặc ingress TLS | HTTPS handshake/certificate/ALPN |
-| `RemoteIpValve` | Phục hồi client scheme/IP qua proxy | Forwarded headers strategy + trusted proxy | Redirect scheme, client IP provenance |
-| `AccessLogValve` | HTTP access audit | `server.tomcat.accesslog.*` hoặc structured logs | Entry thực tế, không lộ token |
-| `Context path=/orders` | URL prefix | `server.servlet.context-path`/Context customizer | HTTP route + proxy rewrite |
-| `jdbc/OrdersDB` | JDBC pool | Spring-managed DataSource hoặc explicit JNDI | Có connection, transaction, metrics |
-| `logging.properties` | Container log levels | Spring logging/JULI bridge khi cần | Logger level và output sink |
-| Driver ở `lib` | JDBC implementation | Build dependency và classpath phù hợp | Load driver, create connection |
-| `webapps/orders.war` | Triển khai phiên bản | Versioned JAR/container image | Artifact checksum/version, rollout |
-| Manager | Deploy/start/stop/metrics | CI/CD, orchestration, health/Actuator | Quyền truy cập, deploy + rollback |
-| Session Manager/Cluster | Session storage/failover | External session store/explicit cluster | Node restart/failover test |
-| Shutdown port | Lifecycle server | SIGTERM/process manager/graceful shutdown | Draining/in-flight requests |
+| Connector `port=8080` | HTTP listener | `server.port` or Connector API | Actual bound port/listening socket |
+| `maxThreads=250` | Worker cap | `server.tomcat.threads.max` or Executor config | JMX/throughput/queues under load |
+| TLS keystore 8443 | HTTPS | `server.ssl.*`/SSL bundle or ingress TLS | HTTPS handshake/certificate/ALPN |
+| `RemoteIpValve` | Recover client scheme/IP behind proxy | Forwarded headers strategy + trusted proxies | Redirect scheme, client IP provenance |
+| `AccessLogValve` | HTTP access audit | `server.tomcat.accesslog.*` or structured logs | Real entries, no leaked tokens |
+| `Context path=/orders` | URL prefix | `server.servlet.context-path`/Context customizer | HTTP routes + proxy rewrites |
+| `jdbc/OrdersDB` | JDBC pool | Spring-managed `DataSource` or explicit JNDI | Working connections, transactions, metrics |
+| `logging.properties` | Container log levels | Spring logging/JULI bridge if needed | Logger levels and output sinks |
+| Driver in `lib` | JDBC implementation | Build dependency and matching classpath | Driver loads, connection opens |
+| `webapps/orders.war` | Versioned deployment | Versioned JAR/container image | Artifact checksum/version, rollout |
+| Manager | Deploy/start/stop/metrics | CI/CD, orchestration, health/Actuator | Access controls, deploy + rollback |
+| Session Manager/Cluster | Session storage/failover | External session store/explicit cluster | Node restart/failover tests |
+| Shutdown port | Server lifecycle | `SIGTERM`/process manager/graceful shutdown | Draining/in-flight requests |
 
-### 22.1. Ưu tiên tối giản, không cố dựng lại toàn bộ server.xml
+### 22.1. Favor Simplicity Over Rebuilding All of `server.xml`
 
-Một hệ thống chuyển sang “một microservice = một JVM” thường không cần Engine với nhiều Hosts/Contexts, JMX remote rộng, Tomcat Manager hoặc host autoDeploy. Đừng tái tạo những thành phần đó chỉ vì chúng tồn tại trong bản cài cũ. Giảm cấu hình làm giảm bề mặt lỗi và tăng khả năng reproducible deployment.
+A system migrating to "one microservice = one JVM" rarely needs an Engine with multiple Hosts/Contexts, wide-open remote JMX, Tomcat Manager, or host `autoDeploy`. Do not recreate those components solely because they existed in the old install. Reducing unnecessary config shrinks failure surfaces and improves reproducible deployments.
 
-### 22.2. Nếu vẫn cần nhiều virtual hosts
+### 22.2. What If Multiple Virtual Hosts Are Still Needed?
 
-Tomcat có Engine/Host/Context API cho virtual hosting. Nhưng Spring Boot application mặc định thường thiết kế quanh một primary servlet web application. Nếu nghiệp vụ cần nhiều Hosts/Contexts hoặc dynamic WAR deployment trong cùng process, hãy đánh giá:
+Tomcat provides Engine/Host/Context APIs for virtual hosting. However, default Spring Boot apps are designed around one primary servlet web application. If business needs require multiple Hosts/Contexts or dynamic WAR deployment inside one process, evaluate:
 
-- Nhúng Tomcat trực tiếp và tự quản lý nhiều Contexts.
-- Dùng external Tomcat phù hợp hơn.
-- Tách thành nhiều services và để ingress định tuyến host.
+- Embedding Tomcat directly and managing multiple Contexts explicitly.
+- Keeping external Tomcat where it fits better.
+- Splitting into separate services and letting ingress route hostnames.
 
-Không mặc định `server.servlet.context-path` tạo được nhiều independent virtual hosts giống một `Engine` cấu hình phức tạp trong `server.xml`.
+Never expect `server.servlet.context-path` to replicate independent virtual hosts like a complex `Engine` in `server.xml`.
 
-## 23. Kiểm chứng cấu hình có hiệu lực
+## 23. Verifying Effective Configuration
 
-Việc ghi một property là **một hành động cấu hình**, không phải bằng chứng runtime đã áp dụng. Một phép kiểm tra có hệ thống nên đi từ artifact → startup → runtime behavior → monitoring.
+Writing a property is **a configuration action**, not proof the runtime applied it. Systematic verification runs from artifact → startup → runtime behavior → monitoring.
 
-### 23.1. Kiểm tra quá trình khởi động
+### 23.1. Checking Startup
 
-Ở staging:
+In staging:
 
 ~~~bash
 java -jar orders.jar --server.port=9090
 ~~~
 
-Tùy Spring Boot version/configuration, startup logs thường thông báo embedded server port và context path. Không dựa hoàn toàn vào một chuỗi log; kiểm tra listener thực tế trên host/container.
+Depending on Spring Boot version/config, startup logs usually report the embedded server port and context path. Never rely solely on a log line; verify the real listening socket on the host/container.
 
-Trên Linux có quyền:
+On Linux with permissions:
 
 ~~~bash
-# Tìm listener theo port đã chọn
+# Find listener for chosen port
 ss -ltn
 
-# Gửi request từ cùng network namespace nếu ứng dụng đang nghe ở loopback
+# Send request inside same network namespace if listening on loopback
 curl --silent --show-error --include \
   http://127.0.0.1:9090/orders/actuator/health
 ~~~
 
-Endpoint `/orders/actuator/health` chỉ tồn tại nếu ứng dụng có Actuator, path/context/management port phù hợp và security cho phép. Nếu không có Actuator, dùng một endpoint lab `/orders/hello` đã đăng ký; **không coi HTTP 404 là server không khởi động** khi đang gọi sai route.
+`/orders/actuator/health` exists only if Actuator is included, context/management paths match, and security allows it. Without Actuator, query a registered lab endpoint like `/orders/hello`; **do not assume HTTP 404 means the server failed to start** when calling the wrong route.
 
-### 23.2. Kiểm chứng Context path qua request thật
+### 23.2. Verifying Context Path via Real Requests
 
-Gửi:
+Send:
 
 ~~~bash
 curl -i http://127.0.0.1:9090/orders/hello
 curl -i http://127.0.0.1:9090/hello
 ~~~
 
-Với cấu hình Context `/orders` và servlet/Controller route `/hello`, URL đầu mới là route kỳ vọng nếu không có proxy rewrite; URL thứ hai có thể 404 bình thường.
+With Context `/orders` and servlet/Controller route `/hello`, the first URL is the expected route without proxy rewriting; the second normally returns 404.
 
-### 23.3. Kiểm tra Tomcat thực sự đang nhúng
+### 23.3. Verifying Which Tomcat Version Is Actually Embedded
 
-Quan sát startup logs/actuator info hoặc ứng dụng expose runtime version theo cách an toàn. Có thể dùng Java API trong diagnostic code nội bộ:
+Inspect startup logs, actuator info, or safely exposed internal metadata. In internal diagnostic code, you can check:
 
 ~~~java
 String serverInfo = org.apache.catalina.util.ServerInfo.getServerInfo();
 ~~~
 
-Chỉ dùng metadata nội bộ; không trả server version chi tiết công khai trong HTTP error page. Artifact `tomcat-embed-core` version nên được kiểm tra bằng build dependency tree/SBOM của chính dự án, **không** suy từ Tomcat standalone đang được cài trên host.
+Use this internally only; never expose detailed server versions in public HTTP error pages. Verify the `tomcat-embed-core` version via your project's build dependency tree/SBOM—**never** infer it from a standalone Tomcat installed on the host.
 
-### 23.4. Kiểm tra thread/Connector settings
+### 23.4. Verifying Thread and Connector Settings
 
-Nếu đặt `server.tomcat.threads.max`, đo effective pool thông qua JMX/metrics nếu exposed theo version, so với thread count thực tế dưới tải có kiểm soát. Một cấu hình shared/custom Executor có thể tạo behavior khác dự kiến; không chỉ nhìn giá trị property file.
+When setting `server.tomcat.threads.max`, inspect the effective pool via JMX/metrics if exposed in your version, comparing against real thread counts under controlled load. A shared/custom Executor can behave differently than expected; never trust a property file by inspection alone.
 
-### 23.5. Kiểm tra log destination
+### 23.5. Verifying Log Destinations
 
-Truy vấn một request lab, xác định record xuất hiện ở đâu:
+Trigger a lab request and trace where records land:
 
-- stdout/stderr của service.
-- Application log file nếu được cấu hình.
-- Tomcat access log file nếu enabled.
-- Reverse proxy access log.
+- Service stdout/stderr.
+- Configured application log files.
+- Tomcat access log files if enabled.
+- Reverse proxy access logs.
 - Central log store/APM.
 
-Đặc biệt kiểm tra không có request URL chứa token, Authorization headers và cookies bị ghi nguyên văn; **không sử dụng credential thật để kiểm thử**.
+Specifically confirm no request URLs containing tokens, `Authorization` headers, or cookies are logged verbatim; **never use real credentials during tests**.
 
-### 23.6. Kiểm tra JNDI bằng hành vi, không phải startup 200
+### 23.6. Verifying JNDI by Behavior, Not Startup 200
 
-Một application có thể start dù DataSource chưa mở connection (lazy initialization). Nếu cần JNDI, phải:
+An application may start without opening any DB connections yet (lazy initialization). If using JNDI:
 
-1. Lookup đúng `java:comp/env/jdbc/...`.
-2. Xác định object được trả là `javax.sql.DataSource`.
-3. Mượn connection thử nghiệm có timeout.
-4. Xác minh quyền DB/schema, TLS và closed-resource behavior.
+1. Look up the exact `java:comp/env/jdbc/...`.
+2. Confirm the returned object implements `javax.sql.DataSource`.
+3. Borrow a test connection with a bounded timeout.
+4. Verify DB/schema permissions, TLS, and resource closing behavior.
 
-Thực hiện phép thử bounded, không mở connection/transaction dài trên production.
+Keep the check bounded; never hold long connections/transactions in production.
 
-## 24. Troubleshooting khi “đã chỉnh nhưng không hiệu lực”
+## 24. Troubleshooting "Edited Config Yet Nothing Changed"
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh |
+| Symptom | Common cause | Verification |
 |---|---|---|
-| Chỉnh `conf/server.xml` nhưng port không đổi | Executable JAR không tự đọc standalone server.xml | Process startup, `server.port`, Connector customizer |
-| Chỉnh `setenv.sh` nhưng JVM heap không đổi | `java -jar` không chạy qua catalina.sh | `jcmd VM.flags`, launcher/service manifest |
-| Copy JAR vào `webapps` mà không deploy | Standalone autoDeploy phục vụ WAR/context, không tự chạy arbitrary JAR | Packaging, deployment mechanism |
-| Copy WAR vào thư mục cạnh JAR mà không deploy | Embedded server không scan webapps mặc định | Explicit Context deployment hoặc CI/CD process rollout |
-| Đặt `web.xml` nhưng mappings không chạy | Boot/embedded startup không dùng WAR descriptor scan như dự kiến | Explicit servlet registration và packaging |
-| `java:comp/env/jdbc/OrdersDB` not bound | Embedded naming/resource chưa cấu hình | Enable naming, ContextResource registration, classloader |
-| `No suitable driver` | Driver không có trên effective classpath | Dependency tree, fat JAR layout, JNDI factory classloader |
-| Static assets 404 | Tài nguyên không ở classpath/docBase mà framework phục vụ | Artifact contents, MVC static path |
-| JSP lỗi render | Executable JAR packaging/Jasper/TLD support không phù hợp | Dùng WAR packaging phù hợp hoặc external server |
-| `Manager` trả 404 | Không có Manager webapp mặc định | Không coi Manager là endpoint bắt buộc |
-| `catalina.out` không tồn tại | Process JAR ghi stdout/stderr khác | Service/container logs, logging configuration |
-| `logging.properties` Tomcat cũ không đổi logger | Framework log backend/JULI integration khác | Runtime loggers, app properties |
-| TLS certificate không đúng | TLS thực tế terminate ở ingress hoặc server.ssl sai | Kiểm tra handshake từng hop |
-| Redirect sang `http://` | Forwarded headers/trust/proxy scheme sai | Proxy normalization, Boot strategy |
-| HTTP/2 không được thương lượng | Connector/JDK/TLS/ALPN chưa hỗ trợ/cấu hình | `curl -v --http2` nếu client hỗ trợ, protocol negotiated |
-| Session mất khi restart | Local in-memory session không persisted | Session design/failover test |
-| Config `server.tomcat.*` không tác dụng | Boot version khác, server khác Tomcat hoặc customizer override | Check actual server/dependency and property names |
-| Port bind lỗi | Hai processes dùng cùng IP/port | OS listener/process mapping |
-| Permission denied ở temp | Embedded workdir/container filesystem read-only | `java.io.tmpdir`, workdir mounts/permissions |
-| JVM OOMKilled dù Xmx nhỏ hơn limit | Non-heap/direct/thread memory thiếu headroom | RSS/cgroup metrics, NMT nếu có |
-| Health 200 nhưng DB lỗi | Health endpoint không kiểm DB, pool lazy-init | Bounded DB readiness/integration test |
-| Access log bị ghi trùng | Nhiều Valves/appenders hoặc proxy + app logging | Log configuration tree và correlation ID |
+| Edited `conf/server.xml` yet port unchanged | Executable JAR does not read standalone `server.xml` | Process startup, `server.port`, Connector customizer |
+| Edited `setenv.sh` yet JVM heap unchanged | `java -jar` does not run via `catalina.sh` | `jcmd VM.flags`, launcher/service manifest |
+| Copied JAR into `webapps` without deploying | Standalone `autoDeploy` handles WARs/contexts, not arbitrary JARs | Packaging, deployment mechanism |
+| Copied WAR next to JAR without deploying | Embedded server does not scan `webapps` by default | Explicit Context deployment or CI/CD rollout |
+| Added `web.xml` yet mappings don't run | Boot/embedded startup skips expected WAR descriptor scan | Explicit servlet registration and packaging |
+| `java:comp/env/jdbc/OrdersDB` not bound | Embedded naming/resources unconfigured | Enable naming, `ContextResource`, classloaders |
+| `No suitable driver` | Driver missing from effective classpath | Dependency tree, fat JAR layout, JNDI factory classloader |
+| Static assets 404 | Resources outside classpath/`docBase` served by framework | Artifact contents, MVC static paths |
+| JSP fails to render | Executable JAR packaging/Jasper/TLD support mismatch | Use proper WAR packaging or external server |
+| `Manager` returns 404 | No default Manager webapp | Do not expect Manager to exist |
+| `catalina.out` missing | JAR process writes stdout/stderr elsewhere | Service/container logs, logging configuration |
+| Old Tomcat `logging.properties` has no effect | Different framework log backend/JULI bridge | Runtime loggers, app properties |
+| Wrong TLS certificate | TLS actually terminates at ingress or `server.ssl` misconfigured | Check handshake per hop |
+| Redirects switch to `http://` | Wrong forwarded headers/trust/proxy scheme | Proxy normalization, Boot strategy |
+| HTTP/2 not negotiated | Connector/JDK/TLS/ALPN unconfigured/unsupported | `curl -v --http2` if client supports it; inspect negotiated protocol |
+| Sessions lost on restart | Unpersisted local in-memory sessions | Session design/failover test |
+| `server.tomcat.*` has no effect | Different Boot version, non-Tomcat server, or customizer override | Check actual server/dependency and property names |
+| Port bind fails | Two processes share IP/port | OS listener/process mapping |
+| Permission denied in temp | Embedded workdir/container filesystem read-only | `java.io.tmpdir`, workdir mounts/permissions |
+| JVM `OOMKilled` despite `Xmx` below limit | Non-heap/direct/thread memory lacks headroom | RSS/cgroup metrics, NMT if enabled |
+| Health 200 while DB broken | Health endpoint skips DB checks, pool lazy-init | Bounded DB readiness/integration test |
+| Duplicate access logs | Multiple Valves/appenders or proxy + app logging | Log config tree and correlation ID |
 
-### 24.1. Lỗi do version property khác nhau
+### 24.1. Errors from Differing Property Names Across Versions
 
-Một ví dụ trên blog cũ có thể dùng property `server.tomcat.max-threads`, trong khi một Spring Boot generation khác dùng `server.tomcat.threads.max`. Binding errors hoặc unknown properties có thể được bỏ qua hoặc phát cảnh báo tùy framework/binder; kết quả là server dùng default mà operator không biết.
+An older blog post may use `server.tomcat.max-threads`, while a newer Spring Boot generation uses `server.tomcat.threads.max`. Unknown properties may be silently ignored or logged as warnings depending on the binder, leaving the server on defaults unnoticed.
 
-Giải pháp: kiểm tra **configuration metadata hoặc reference docs của đúng Spring Boot version**, và viết một integration test/metric assertion cho giới hạn quan trọng. Không suy “cùng tên gần giống” sẽ tự tương thích.
+Solution: check **configuration metadata or reference docs for your exact Spring Boot version**, and write an integration test or metric assertion for critical limits. Never assume "similar names" remain compatible.
 
-### 24.2. Lỗi do “thấy Tomcat nên tưởng cùng runtime”
+### 24.2. Errors from "Seeing Tomcat and Assuming the Same Runtime"
 
-Máy có thể đang chạy:
+A host may run simultaneously:
 
 ~~~text
 Process A: /opt/tomcat/bin/catalina.sh (standalone, port 8081)
 Process B: java -jar orders.jar      (embedded, port 8080)
 ~~~
 
-Chỉnh `Process A` không tác động `Process B`. Khi điều tra, luôn xác định **PID, port, process command, image/version, listening socket và deployment target** trước khi chỉnh file.
+Editing `Process A` does not affect `Process B`. Always confirm **PID, port, process command, image/version, listening socket, and deployment target** before editing files.
 
-### 24.3. Lỗi do proxy rewrite
+### 24.3. Errors from Proxy Rewrites
 
-Public URL `https://api.example.test/orders/hello` có thể được ingress chuyển thành `http://orders-svc:8080/hello`, trong khi embedded Context vẫn là `/orders`. Nếu cả proxy và embedded đều thêm/bỏ prefix mà không thống nhất, xuất hiện 404 hoặc redirect loops. Vẽ sơ đồ từng hop và test **direct embedded** so với **via ingress**.
+Public URL `https://api.example.test/orders/hello` might be rewritten by ingress to `http://orders-svc:8080/hello` while the embedded Context remains `/orders`. If both proxy and embedded app add or strip prefixes inconsistently, 404s or redirect loops result. Diagram every hop and compare **direct embedded** vs. **via ingress**.
 
-## 25. Bài thực hành staging/lab
+## 25. Staging/Lab Hands-On Exercises
 
-### Bài 1 — Chứng minh `server.xml` bên ngoài không có tác dụng tự động
+### Exercise 1 — Prove External `server.xml` Has No Automatic Effect
 
-1. Khởi động một Spring Boot executable JAR trong staging, đặt `server.port=9090`.
-2. Tạo một bản `server.xml` thử nghiệm **không nằm trong bootstrap path của JAR** với port 8181; không sửa bản cài production.
-3. Quan sát JAR vẫn nghe 9090.
-4. Chuyển `SERVER_PORT=9091` qua deployment environment nếu version hỗ trợ property binding; restart và xác minh listener đổi.
+1. Start a Spring Boot executable JAR in staging with `server.port=9090`.
+2. Create a test `server.xml` **outside the JAR's bootstrap path** specifying port 8181; never touch production configs.
+3. Observe the JAR continues listening on 9090.
+4. Change `SERVER_PORT=9091` via deployment environment if your version supports property binding; restart and confirm the listener moves.
 
-**Kết luận mong đợi:** embedded process phản ánh nguồn config mà framework thực sự đọc, không phải file của một Tomcat standalone bất kỳ.
+**Expected conclusion:** the embedded process reflects config sources read by the framework, not arbitrary standalone Tomcat XML files.
 
-### Bài 2 — Java API không dùng framework
+### Exercise 2 — Pure Java API Without Framework
 
-Dùng ví dụ `Tomcat.addContext` ở mục 7, đăng ký Servlet `/hello`. So với phương án `Tomcat.addWebapp` trong một lab có WAR đơn giản và quan sát khác biệt descriptor/annotation discovery. Ghi lại thứ tự khởi tạo Context, Servlet và Connector; không suy behavior của `addWebapp` từ `addContext`.
+Use the `Tomcat.addContext` example from section 7 to register `/hello`. Compare against `Tomcat.addWebapp` in a lab with a simple WAR and observe differences in descriptor/annotation discovery. Record initialization order of Context, Servlet, and Connector; never infer `addWebapp` behavior from `addContext`.
 
-### Bài 3 — JNDI vs Spring-managed DataSource
+### Exercise 3 — JNDI vs. Spring-Managed DataSource
 
-Đặt hai cấu hình riêng trong staging:
+Configure two separate setups in staging:
 
-1. Spring-managed datasource từ `spring.datasource.*` và repository dùng injected DataSource.
-2. Legacy JNDI resource được bật/đăng ký explicit trong embedded Tomcat.
+1. Spring-managed datasource via `spring.datasource.*` with repository using injected `DataSource`.
+2. Legacy JNDI resource explicitly enabled and registered in embedded Tomcat.
 
-Không dùng cả hai pools cùng một lúc nếu không có mục đích thử nghiệm rõ. So sánh nơi driver được tải, ai sở hữu pool lifecycle, source secrets và cách quan sát connection metrics.
+Do not run both pools together unless deliberately testing that combination. Compare where the driver loads, who owns the pool lifecycle, secret sources, and how connection metrics are observed.
 
-### Bài 4 — JSP packaging
+### Exercise 4 — JSP Packaging
 
-Với legacy JSP sample không chứa dữ liệu thật, thử packaging theo những kiểu mà framework hỗ trợ (executable JAR, executable WAR, external WAR). Ghi lại render success/error, Jasper dependency, JSTL/TLD loading và docBase. Không suy từ việc một JSP chạy trên external Tomcat rằng nó phải chạy trong executable JAR.
+With a legacy JSP sample containing no real data, test framework-supported packaging modes (executable JAR, executable WAR, external WAR). Record render success/errors, Jasper dependencies, JSTL/TLD loading, and `docBase`. Never infer that a JSP working on external Tomcat must work inside an executable JAR.
 
-### Bài 5 — TLS termination và forward headers
+### Exercise 5 — TLS Termination and Forwarded Headers
 
-Trong staging có ingress:
+In staging behind ingress:
 
-1. Cho client gọi HTTPS public endpoint.
-2. Đo embedded Connector có HTTP hay HTTPS ở hop backend.
-3. Kiểm tra redirect URL, secure cookie, `X-Forwarded-Proto`/`Forwarded` từ trusted ingress.
-4. Gửi một forwarded header giả từ client và xác nhận ingress không để client spoof scheme/IP.
+1. Call the public HTTPS endpoint from a client.
+2. Check whether the embedded Connector uses HTTP or HTTPS on the backend hop.
+3. Inspect redirect URLs, secure cookies, and `X-Forwarded-Proto`/`Forwarded` from trusted ingress.
+4. Send a forged forwarded header from the client and confirm ingress strips/blocks client spoofing of scheme/IP.
 
-Không bật trust-all proxies hoặc chấp nhận forwarded headers từ Internet để “sửa redirect”.
+Never trust all proxies or accept arbitrary Internet forwarded headers just to "fix redirects".
 
-### Bài 6 — Session failover
+### Exercise 6 — Session Failover
 
-Tạo session state giả trên node A, deploy hai instances rồi chuyển routing sang node B. So sánh sticky-local session với external session store hoặc stateless design; xác định liệu state còn hay mất sau node restart. Không sử dụng session cookies của người dùng thật.
+Create dummy session state on node A across two instances, then shift routing to node B. Compare sticky-local sessions against an external session store or stateless design; verify whether state survives node restarts. Never use real user session cookies.
 
-### Bài 7 — Logging và effective base directory
+### Exercise 7 — Logging and Effective Base Directory
 
-Bật access log qua cấu hình Spring Boot phù hợp, gửi một synthetic request và xác định file/stdout thực tế. Kiểm tra log rotation, permissions và không log Authorization/Cookie/query chứa canary. Xác định xem directory relative được resolve thế nào trong runtime hiện tại, không đoán từ `CATALINA_BASE` của một bản Tomcat khác.
+Enable access logs via Spring Boot config, send a synthetic request, and locate the actual output file/stdout. Check log rotation, permissions, and ensure `Authorization`/cookies/canary query parameters are not logged. Determine how relative directories resolve in the current runtime rather than guessing from another Tomcat's `CATALINA_BASE`.
 
-### Bài 8 — Graceful restart và in-flight requests
+### Exercise 8 — Graceful Restart and In-Flight Requests
 
-Tạo endpoint lab có response delay ngắn, bounded và không có side effect. Gửi traffic nhẹ tới hai replicas, drain một replica, gửi SIGTERM qua service manager và xem request nào hoàn tất/rejected. Kiểm tra readiness, termination timeout, client retries và session state. Không chạy load stress trên production.
+Create a bounded, side-effect-free lab endpoint with a brief delay. Send light traffic across two replicas, drain one replica, send `SIGTERM` via service manager, and observe which requests complete/fail. Verify readiness, termination timeouts, client retries, and session state. Never run load stress tests against production.
 
-### Bài 9 — So sánh operational capabilities
+### Exercise 9 — Comparing Operational Capabilities
 
-Lập bảng chức năng của một external Tomcat hiện tại và equivalent embedded setup: dynamic WAR deployment, Manager, JSP, multiple Host, JNDI, TLS, logs, JMX, sessions. Đánh dấu từng mục: “dùng”, “không còn cần”, “framework property”, “programmatic integration”, “giữ external Tomcat”.
+Tabulate features of a current external Tomcat vs. equivalent embedded setup: dynamic WAR deployment, Manager, JSP, multiple Hosts, JNDI, TLS, logs, JMX, sessions. Label each item: "keep", "no longer needed", "framework property", "programmatic integration", or "retain external Tomcat".
 
-### Bài 10 — Kiểm thử bản vá Tomcat nhúng
+### Exercise 10 — Testing an Embedded Tomcat Patch
 
-Trong staging, thay đổi một phiên bản dependency theo bom/framework support được phép, rebuild artifact, kiểm tra SBOM/version và smoke test: Servlet/Jakarta API, WebSocket, TLS, Context path, database, JSP nếu có và graceful shutdown. Xác minh **version Tomcat bên trong artifact** thay đổi; không chỉ cập nhật standalone Tomcat trên host.
+In staging, bump the dependency version within allowed BOM/framework support, rebuild the artifact, inspect SBOM/version, and run smoke tests: Servlet/Jakarta API, WebSocket, TLS, Context path, database, JSP if present, and graceful shutdown. Verify **the Tomcat version inside the artifact** changed—not merely a standalone Tomcat installed on the host.
 
-## 26. Khi nào nên giữ external Tomcat thay vì nhúng?
+## 26. When Should You Keep External Tomcat Instead of Embedding?
 
-**Không có một lựa chọn đúng cho mọi tổ chức.** Embedded Tomcat thuận tiện khi mỗi ứng dụng sở hữu process và deployment artifact, nhưng external Tomcat vẫn hợp lý khi kiến trúc cần rõ ràng những chức năng container-level hoặc có quy trình vận hành tập trung.
+**No single choice fits every organization.** Embedded Tomcat works well when each app owns its process and deployment artifact, whereas external Tomcat remains sensible when architectures rely on container-level features or centralized platform operations.
 
-| Tiêu chí | Embedded Tomcat thường thuận lợi | Standalone/external Tomcat thường thuận lợi |
+| Criterion | Embedded Tomcat often favored | Standalone/external Tomcat often favored |
 |---|---|---|
-| Đơn vị triển khai | Một application + server trong một artifact/process | Nhiều WARs vào một container được vận hành riêng |
-| Quản lý phiên bản | Tomcat đi theo build dependency của ứng dụng | Tomcat runtime có thể được patch độc lập với WAR (cần kiểm thử tương thích) |
-| Config ownership | Application team có quyền cấu hình server theo release | Platform team kiểm soát central server config |
-| Dynamic WAR deployment | Không mặc định, cần custom management | Host/Manager deployment model khi được bật và bảo vệ |
-| Nhiều Context/Host | Cần programmatic setup, hoặc tách services | Mô hình truyền thống hỗ trợ cấu hình nhiều Contexts/Hosts |
-| JNDI/cross-webapp resources | Cần explicit setup hoặc chuyển sang app-managed | Naming resources/container-managed pools quen thuộc |
-| JSP legacy | Phụ thuộc executable packaging/Jasper support | WAR/JSP deployment truyền thống khi được hỗ trợ |
-| JVM isolation | Một service/JVM dễ đặt quota và rollback riêng | Nhiều WARs có thể chia sẻ heap/CPU, lỗi của một WAR có thể ảnh hưởng khác |
-| Infrastructure patterns | Phù hợp container/Kubernetes/immutable images | Phù hợp một số môi trường app server truyền thống |
-| Operations | Process health, readiness, CI/CD, artifact rollout | Host, Manager, Tomcat service config và WAR lifecycle |
+| Deployment unit | One app + server in one artifact/process | Multiple WARs inside a separately operated container |
+| Version management | Tomcat follows app build dependencies | Tomcat runtime can be patched independently of WARs (with compatibility tests) |
+| Config ownership | App team owns server config per release | Platform team controls central server config |
+| Dynamic WAR deployment | Off by default, needs custom management | Host/Manager deployment model when enabled and secured |
+| Multiple Contexts/Hosts | Needs programmatic setup, or split services | Traditional support for configuring multiple Contexts/Hosts |
+| JNDI/cross-webapp resources | Needs explicit setup or switching to app-managed | Familiar naming resources/container-managed pools |
+| Legacy JSP | Subject to executable packaging/Jasper support | Traditional WAR/JSP deployment where supported |
+| JVM isolation | One service/JVM simplifies quotas and rollbacks | Multiple WARs share heap/CPU; one WAR bug can impact peers |
+| Infrastructure patterns | Fits containers/Kubernetes/immutable images | Fits certain traditional app server environments |
+| Operations | Process health, readiness, CI/CD, artifact rollout | Host, Manager, Tomcat service config, and WAR lifecycle |
 
-### 26.1. Những điều kiện nên cân nhắc external Tomcat
+### 26.1. Conditions Favoring External Tomcat
 
-- Ứng dụng hiện tại phụ thuộc sâu vào JNDI, Realm, Catalina Valve, Host/Engine, multi-context và dynamic deployment.
-- Tổ chức có tách biệt trách nhiệm quản trị container và vòng đời WAR rõ ràng.
-- JSP/TLD và classloader isolation legacy khó tương thích executable JAR.
-- Cần một hạ tầng vận hành nhiều WAR trong một JVM theo thiết kế đã có.
-- Chi phí viết/kiểm thử programmatic Tomcat customization lớn hơn lợi ích deployment mới.
+- Current applications depend heavily on JNDI, Realms, Catalina Valves, Host/Engine, multi-context, and dynamic deployment.
+- The organization maintains strict separation between container admins and WAR lifecycles.
+- Legacy JSP/TLD and classloader isolation assumptions resist executable JAR packaging.
+- Existing infrastructure intentionally packs multiple WARs inside one JVM.
+- Writing and testing programmatic Tomcat customizations costs more than any new deployment benefit.
 
-### 26.2. Những điều kiện thuận lợi cho embedded Tomcat
+### 26.2. Conditions Favoring Embedded Tomcat
 
-- Một ứng dụng/service được triển khai độc lập, scale theo replicas.
-- CI/CD xây dựng artifact và quản lý runtime/dependencies có thể kiểm tra.
-- Server configuration chủ yếu là port, TLS, threads, sessions, logs, proxy headers.
-- Không cần Tomcat Manager/autoDeploy hoặc nhiều virtual hosts trong một JVM.
-- Có observability, secret management và graceful rolling deploy ở platform.
+- Single app/service deployed independently and scaled by replicas.
+- CI/CD builds verifiable immutable artifacts and dependency graphs.
+- Server configuration mainly involves ports, TLS, threads, sessions, logs, and proxy headers.
+- No need for Tomcat Manager/`autoDeploy` or multiple virtual hosts in one JVM.
+- Platform provides observability, secret management, and graceful rolling deployments.
 
-### 26.3. Tránh chuyển đổi chỉ vì “embedded mới hơn”
+### 26.3. Avoid Switching Merely Because "Embedded Is Newer"
 
-Nếu chưa có business/operational benefit rõ, việc di chuyển một hệ thống JSP/Realm/JNDI phức tạp sang embedded có thể tạo nhiều mã tùy chỉnh dễ vỡ và làm khó việc nâng cấp. Ngược lại, duy trì shared standalone Tomcat với nhiều apps có thể làm phát hành từng service khó độc lập. Quyết định dựa trên **mục tiêu kiến trúc, khối lượng migration, support matrix và khả năng vận hành**, không chỉ tên framework.
+Without clear business/operational benefits, forcing a complex JSP/Realm/JNDI system into embedded mode can yield brittle custom glue code that is hard to upgrade. Conversely, keeping a shared standalone Tomcat across many apps can block independent service releases. Base the decision on **architectural goals, migration effort, support matrices, and operational readiness**—not framework buzz.
 
-## 27. Runbook migration và rollout an toàn
+## 27. Migration Runbook and Safe Rollout
 
-### 27.1. Inventory trước khi sửa code
+### 27.1. Inventory Before Touching Code
 
-Liệt kê tất cả những thứ trong bản cài Tomcat đang được ứng dụng thật sự dùng:
+Catalog everything in the current Tomcat install actually used by the app:
 
 ~~~text
 Tomcat/version/JDK:
@@ -1207,19 +1207,19 @@ Tomcat/version/JDK:
   lifecycle/startup/rollback procedures
 ~~~
 
-Đừng chỉ copy `server.xml` và bỏ qua `catalina.properties`, Host-specific Context descriptor, logging, keystore và credentials. Nhưng **không đọc các file ngoài phạm vi** trong quy trình worker viết bài này; runbook là hướng dẫn dành cho đội thực thi migration trong môi trường được phép.
+Never copy `server.xml` while overlooking `catalina.properties`, Host-specific Context descriptors, logging, keystores, and credentials. (Note: workers authoring documentation should not read files outside scope; this runbook guides teams executing migrations inside authorized environments.)
 
-### 27.2. Chọn runtime và artifact
+### 27.2. Choose Runtime and Artifact Format
 
-Xác định một trong ba phương án:
+Select one of three paths:
 
-1. **Giữ WAR + external Tomcat** nếu config/legacy compatibility yêu cầu.
-2. **Executable WAR** khi cần duy trì khả năng external WAR deployment và embedded execution theo framework support.
-3. **Executable JAR** khi có thể bỏ phụ thuộc vào một webapp docBase/WAR lifecycle và các tính năng legacy không tương thích.
+1. **Keep WAR + external Tomcat** if legacy config/compatibility demands it.
+2. **Executable WAR** when needing both external WAR deployment and embedded execution per framework support.
+3. **Executable JAR** when free of webapp `docBase`/WAR lifecycle and incompatible legacy features.
 
-Chọn target JDK/Tomcat/Spring Boot versions như một **compatibility set**. Việc đổi từ `javax.servlet` sang `jakarta.servlet` là một migration API riêng, không nên bị che dưới lý do “đổi cách đóng gói”.
+Select target JDK/Tomcat/Spring Boot versions as a **compatibility set**. Migrating from `javax.servlet` to `jakarta.servlet` is a separate API migration, never something to hide under "changing packaging".
 
-### 27.3. Viết lại cấu hình theo quyền sở hữu
+### 27.3. Rewrite Configuration by Ownership
 
 ~~~mermaid
 flowchart TD
@@ -1237,136 +1237,136 @@ flowchart TD
     TEST --> CAN[Canary rollout / rollback]
 ~~~
 
-Mỗi setting nên có một **source of truth**, một owner, một test chấp nhận và một rollback. Không lập một “embedded-server.xml” thủ công nếu ứng dụng không có mã đọc/áp nó.
+Each setting needs one **source of truth**, one owner, one acceptance test, and one rollback plan. Never invent a custom "embedded-server.xml" if the app has no code reading or applying it.
 
-### 27.4. Kiểm thử các điểm dễ vỡ
+### 27.4. Testing Fragile Areas
 
-| Nhóm | Acceptance criteria |
+| Area | Acceptance criteria |
 |---|---|
-| HTTP | Đúng port, Context path, URL mappings, 404/405 behavior |
-| TLS/proxy | Redirect/cookie flags, Host/proto trust, HTTP/2 nếu cần |
-| Database | DataSource/driver/factory, authentication/TLS, pool limits |
-| Application | Servlet/Filter/Listener lifecycle, transactions và business routes |
-| Static/JSP | Resource/Jasper/JSTL hoạt động theo packaging |
-| Session | TTL, fixation/rotation, node failover và restart behavior |
-| Logging | Access/app/JULI sinks, request IDs, không lộ secrets |
-| Monitoring | Health/readiness, metrics, trace/exporter, alerts |
+| HTTP | Right port, Context path, URL mappings, 404/405 behavior |
+| TLS/proxy | Redirect/cookie flags, Host/proto trust, HTTP/2 if needed |
+| Database | `DataSource`/driver/factory, auth/TLS, pool limits |
+| Application | Servlet/Filter/Listener lifecycle, transactions, and business routes |
+| Static/JSP | Resources/Jasper/JSTL work in actual packaging |
+| Session | TTL, fixation/rotation, node failover, and restart behavior |
+| Logging | Access/app/JULI sinks, request IDs, no secret leakage |
+| Monitoring | Health/readiness, metrics, trace/exporters, alerts |
 | Shutdown | In-flight requests, graceful termination, background cleanup |
-| Performance | CPU, heap/RSS, threads, connection pools, p95/p99 under same load |
+| Performance | CPU, heap/RSS, threads, connection pools, p95/p99 under equivalent load |
 | Security | Dependency patching, no Manager exposure, secrets/permissions |
 
-### 27.5. Canary và rollback
+### 27.5. Canary and Rollback
 
-1. Build artifact bất biến có version/SBOM.
-2. Kiểm tra staging, chạy smoke/load tests đại diện.
-3. Deploy một embedded instance mới ở canary route với tỷ lệ traffic nhỏ.
-4. Đo status/latency, DB sessions, session state, logs và TLS/proxy redirects.
-5. Chỉ mở rộng traffic khi đạt ngưỡng; tránh chuyển toàn bộ cùng lúc.
-6. Nếu có sự cố, route trở lại external WAR/phiên bản trước nếu **database schema/session protocols** vẫn tương thích.
-7. Ghi lại lessons learned và bỏ cấu hình stale để không có hai sources of truth.
+1. Build an immutable artifact with version and SBOM.
+2. Verify in staging with representative smoke/load tests.
+3. Deploy one new embedded instance on a canary route taking a small traffic slice.
+4. Measure status/latency, DB sessions, session state, logs, and TLS/proxy redirects.
+5. Expand traffic gradually only when thresholds pass; avoid flipping 100% at once.
+6. If issues arise, route back to the external WAR/prior version if **database schema/session protocols** remain compatible.
+7. Document lessons learned and remove stale configs so two sources of truth never linger.
 
-Rollback application không tự rollback database migrations, cache/session schema hoặc secret rotation. Đây là một ràng buộc chung của deployment, không chỉ embedded Tomcat.
+Rolling back an application does not automatically roll back database migrations, cache/session schemas, or secret rotations. This constraint applies to deployments generally, not only embedded Tomcat.
 
-## 28. Những nhầm lẫn thường gặp
+## 28. Common Misconceptions
 
-**“Embedded Tomcat không có server.xml nên không cấu hình được Connector.”** Sai. Connector vẫn có API, nhưng file XML của bản standalone không tự được đọc; Spring Boot có properties/customizers.
+**"Embedded Tomcat has no `server.xml`, so Connectors cannot be configured."** False. Connectors still expose APIs, though standalone XML files are not read automatically; Spring Boot provides properties/customizers.
 
-**“Spring Boot chính là Tomcat.”** Sai. Spring Boot là framework/application runtime; Tomcat là một trong các embedded servlet containers được dùng khi dependency tương ứng có mặt.
+**"Spring Boot is Tomcat."** False. Spring Boot is an application framework/runtime; Tomcat is one of the embedded servlet containers selected when matching dependencies exist.
 
-**“Đặt server.xml cạnh JAR thì Tomcat sẽ tự nhận.”** Không mặc định; cần code/bootstrap thực sự đọc và áp dụng file.
+**"Putting `server.xml` next to the JAR makes Tomcat load it."** Not by default; startup code/bootstrap would have to parse and apply it explicitly.
 
-**“Có CATALINA_BASE nghĩa là conf/context.xml được xử lý giống bản cài ngoài.”** Không chắc. Cần xem cách embedded runtime tạo Host/Context và property/file loaders.
+**"Having `CATALINA_BASE` means `conf/context.xml` behaves just like standalone."** Not guaranteed. Verify how the embedded runtime builds Host/Context and file loaders.
 
-**“Thay catalina.sh hoặc setenv.sh trên host sẽ đổi Xmx của java -jar.”** Sai nếu process không được khởi động qua các scripts ấy.
+**"Changing `catalina.sh` or `setenv.sh` on the host changes `-Xmx` of `java -jar`."** False unless the process is actually launched via those scripts.
 
-**“server.tomcat.* properties có tác dụng với mọi web server.”** Sai. Chúng chủ yếu dành cho Tomcat-managed embedded runtime theo version; không phải cấu hình Jetty/Netty hay external Tomcat chung.
+**"`server.tomcat.*` properties work on every web server."** False. They target Tomcat-managed embedded runtimes per version, not Jetty/Netty or external Tomcat.
 
-**“server.port thay được port của external WAR deployment.”** Không. Port của external Tomcat do container runtime/Connector của nó quản lý.
+**"`server.port` changes the port of an external WAR deployment."** No. External Tomcat's port is governed by its own container runtime/Connector.
 
-**“Đổi executable JAR sang WAR chỉ là đổi phần mở rộng.”** Sai. Build packaging, classloader layout và servlet initialization khác.
+**"Converting an executable JAR to WAR is just renaming the extension."** False. Packaging, classloader layout, and servlet initialization differ.
 
-**“WAR chạy external Tomcat và executable WAR chạy java -jar dùng cùng server.xml.”** Không. Hai chế độ có server/bootstrap ownership khác.
+**"A WAR on external Tomcat and an executable WAR run via `java -jar` share the same `server.xml`."** No. The two launch modes have distinct server/bootstrap ownership.
 
-**“Tomcat nhúng không thể làm TLS hay HTTP/2.”** Sai. Tính năng tồn tại nếu JDK, Tomcat, framework và Connector phù hợp, nhưng khai báo khác.
+**"Embedded Tomcat cannot do TLS or HTTP/2."** False. Both work when JDK, Tomcat, framework, and Connectors align, though declared differently.
 
-**“Tomcat nhúng tự bật JNDI DataSource khi có spring.datasource.jndi-name.”** Sai. Lookup name không tự tạo naming Resource.
+**"Embedded Tomcat auto-creates a JNDI DataSource from `spring.datasource.jndi-name`."** False. A lookup name does not create the naming Resource.
 
-**“Bỏ lib của standalone thì JDBC driver không thể dùng.”** Sai. Driver có thể nằm trong application dependencies nếu pool được ứng dụng sở hữu; JNDI pool cần kiểm tra classloader.
+**"Removing standalone `lib` makes JDBC drivers unusable."** False. Drivers sit inside app dependencies for app-managed pools; JNDI pools require checking classloader visibility.
 
-**“Tất cả javax package phải đổi thành jakarta.”** Sai. JDBC `javax.sql.DataSource` vẫn thuộc Java SE; Servlet API mới đổi namespace.
+**"All `javax` packages must become `jakarta`."** False. JDBC `javax.sql.DataSource` remains Java SE; the Servlet API changed namespaces.
 
-**“Boot executable JAR luôn chạy được JSP như WAR ngoài.”** Không. Spring Boot executable JAR có giới hạn JSP support theo packaging; cần kiểm chứng đúng version.
+**"A Boot executable JAR always runs JSP just like an external WAR."** No. Spring Boot executable JARs have packaging limitations for JSP; verify against your version.
 
-**“Đã có application.yml thì không cần Java code cho bất kỳ Tomcat tính năng nào.”** Sai. Một số Valve/Realm/Context/Cluster/Executor cấu hình phức tạp có thể cần API hoặc lựa chọn kiến trúc khác.
+**"Once you have `application.yml`, you never need Java code for any Tomcat feature."** False. Complex Valve/Realm/Context/Cluster/Executor configs may require APIs or a different architecture.
 
-**“Tăng maxThreads là đủ để hệ thống chịu thêm tải.”** Không. CPU, memory, JDBC pool, DB/network và Executor topology cũng quyết định capacity.
+**"Raising `maxThreads` alone handles more load."** No. CPU, memory, JDBC pools, DB/network, and Executor topologies also constrain capacity.
 
-**“Không có catalina.out nghĩa là embedded server không ghi log.”** Sai. Logs có thể đi stdout/stderr, framework appenders và platform logging.
+**"No `catalina.out` means the embedded server isn't logging."** False. Logs go to stdout/stderr, framework appenders, and platform logging.
 
-**“Không có Manager thì không giám sát được Tomcat.”** Sai. Có thể dùng JMX, framework metrics, health và instrumentation phù hợp.
+**"Without Manager, Tomcat cannot be monitored."** False. Use JMX, framework metrics, health endpoints, and proper instrumentation.
 
-**“Actuator là phiên bản Tomcat Manager của Spring Boot.”** Sai. Actuator không cung cấp toàn bộ chức năng deploy/undeploy WAR của Manager.
+**"Actuator is Spring Boot's version of Tomcat Manager."** False. Actuator lacks WAR deploy/undeploy capabilities.
 
-**“Sticky sessions bảo đảm không mất phiên khi node chết.”** Không. Local session vẫn có thể mất nếu không có persistence/replication.
+**"Sticky sessions prevent losing sessions when a node dies."** No. Local sessions are still lost without persistence/replication.
 
-**“Đổi application.yml là hot reload mọi Socket/SSL settings.”** Không bảo đảm; nhiều tham số chỉ áp dụng lúc startup/redeploy.
+**"Editing `application.yml` hot-reloads all Socket/SSL settings."** Not guaranteed; many parameters apply only at startup/redeploy.
 
-**“Patch Tomcat standalone trên máy cũng vá được Tomcat embed trong JAR.”** Sai. Cần cập nhật artifact dependency và runtime base image tương ứng.
+**"Patching standalone Tomcat on the host patches Tomcat embedded inside the JAR."** False. Rebuild and redeploy the artifact with updated dependencies and base images.
 
-**“Embedded Tomcat tự động an toàn hơn external Tomcat.”** Không. Mỗi mô hình có threat surface và trách nhiệm quản trị khác nhau; auth, TLS, logs, dependencies và secrets vẫn cần hardening.
+**"Embedded Tomcat is automatically more secure than external Tomcat."** No. Each model carries its own threat surface and operational duties; auth, TLS, logs, dependencies, and secrets still require hardening.
 
-## 29. Checklist production
+## 29. Production Checklist
 
-- [ ] Đã xác định runtime thực tế: external WAR, embedded Java API, Spring Boot executable JAR hay executable WAR.
-- [ ] Có inventory của tất cả standalone server.xml/context.xml/Realm/Valve/JNDI/JSP/session config đang dùng.
-- [ ] Chỉ di chuyển cấu hình cần thiết và chỉ định source of truth cho từng tham số.
-- [ ] Không giả định executable JAR đọc `CATALINA_BASE/conf/server.xml` của máy.
-- [ ] Port, Context path, Connector protocol và worker pool được kiểm tra bằng runtime behavior.
-- [ ] Customizers dùng public APIs phù hợp Tomcat/framework version.
-- [ ] Servlet/Filter/Listener/annotation scanning và web.xml dependencies đã được tích hợp/kiểm thử.
-- [ ] Nếu cần JNDI, naming/resource factory/driver classloader đã được bật và kiểm chứng.
-- [ ] Nếu dùng Spring-managed DataSource, không vô tình tạo pool container thứ hai.
-- [ ] JSP/JSTL, Jasper và static assets được kiểm thử với đúng packaging.
-- [ ] Đã loại bỏ phụ thuộc Manager/autoDeploy nếu không cần; không expose admin endpoints ngoài ý muốn.
-- [ ] Logging đã được thiết kế cho stdout/files/collector; không phụ thuộc `catalina.out`.
-- [ ] Access logs/trace/exception không ghi tokens, cookies hoặc bí mật trong URL/query.
-- [ ] TLS certificate owner rõ: ingress hay embedded Connector; hop TLS/mTLS phù hợp policy.
-- [ ] Forwarded headers chỉ tin từ proxy được cho phép; redirect URL và secure cookie đúng.
-- [ ] Session store/replication, TTL và failover behavior rõ ràng.
-- [ ] Graceful shutdown được phối hợp với ingress/load balancer và termination grace period.
-- [ ] Không dựa vào Tomcat shutdown port hoặc catalina.sh trong java-jar deployment.
-- [ ] Temporary workdir, uploads, keystore và log paths hoạt động trên read-only/non-root container.
-- [ ] CPU/memory quotas, JVM `-Xmx`, GC và DB pool budget tính theo replicas thực tế.
-- [ ] Spring Boot/embedded Tomcat version trong SBOM được cập nhật theo support và vulnerability policy.
-- [ ] JDK/Tomcat/Servlet `javax`/`jakarta` compatibility đã xác nhận.
-- [ ] Management/Actuator/JMX endpoints được giới hạn quyền và network.
-- [ ] Config precedence và environment overrides được kiểm chứng, không có hardcoded secrets.
-- [ ] Có startup/health/readiness tests và integration test cho route, JNDI, TLS, session, logging.
-- [ ] Có canary rollout, p95/p99/5xx dashboards, load test representative và rollback.
-- [ ] Không chỉnh các config files của Tomcat độc lập khác rồi tưởng đã vá embedded process.
+- [ ] Identified exact runtime mode: external WAR, embedded Java API, Spring Boot executable JAR, or executable WAR.
+- [ ] Inventoried all standalone `server.xml`/`context.xml`/Realm/Valve/JNDI/JSP/session configs currently in use.
+- [ ] Migrated only needed settings and designated a single source of truth per parameter.
+- [ ] Not assuming the executable JAR reads host `CATALINA_BASE/conf/server.xml`.
+- [ ] Port, Context path, Connector protocol, and worker pool verified via runtime behavior.
+- [ ] Customizers rely solely on public APIs compatible with Tomcat/framework versions.
+- [ ] Servlet/Filter/Listener/annotation scanning and `web.xml` dependencies integrated and tested.
+- [ ] If using JNDI, naming/resource factory/driver classloader enabled and verified.
+- [ ] If using Spring-managed `DataSource`, confirmed no accidental duplicate container pool exists.
+- [ ] JSP/JSTL, Jasper, and static assets tested under the actual packaging format.
+- [ ] Removed unnecessary Manager/`autoDeploy` reliance; no unintended admin endpoint exposure.
+- [ ] Logging designed for stdout/files/collectors rather than expecting `catalina.out`.
+- [ ] Access logs/traces/exceptions redact tokens, cookies, and URL/query secrets.
+- [ ] TLS certificate ownership clear (ingress vs. embedded Connector); hop TLS/mTLS matches policy.
+- [ ] Forwarded headers trusted only from permitted proxies; redirect URLs and secure cookies verified.
+- [ ] Session store/replication, TTL, and failover behavior explicitly defined.
+- [ ] Graceful shutdown coordinated with ingress/load balancer and termination grace periods.
+- [ ] Not relying on Tomcat shutdown ports or `catalina.sh` in `java -jar` deployments.
+- [ ] Temporary workdirs, uploads, keystores, and log paths function on read-only/non-root containers.
+- [ ] CPU/memory quotas, JVM `-Xmx`, GC, and DB pool budgets sized across actual replica counts.
+- [ ] Spring Boot/embedded Tomcat versions tracked in SBOM per support and vulnerability policy.
+- [ ] JDK/Tomcat/Servlet `javax`/`jakarta` compatibility confirmed.
+- [ ] Management/Actuator/JMX endpoints restricted by auth and network controls.
+- [ ] Config precedence and environment overrides verified, with zero hardcoded secrets.
+- [ ] Startup/health/readiness checks and integration tests cover routes, JNDI, TLS, sessions, and logging.
+- [ ] Canary rollout, p95/p99/5xx dashboards, representative load tests, and rollback plan ready.
+- [ ] Not editing unrelated standalone Tomcat configs expecting to patch embedded processes.
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-**Giới hạn quan trọng nhất của Tomcat nhúng không phải Tomcat thiếu tính năng, mà là không còn mặc nhiên sử dụng toàn bộ mô hình cấu hình và triển khai của bản cài Tomcat độc lập.** `server.xml`, `context.xml`, `tomcat-users.xml`, `catalina.properties`, `webapps`, `lib` và `catalina.sh` chỉ tác động nếu chương trình khởi tạo thực sự thiết kế để đọc/sử dụng chúng. Với Spring Boot, nguồn cấu hình là application properties, environment, Java customizers và nền tảng triển khai; với Tomcat API trực tiếp, lập trình viên tự dựng container objects.
+**The primary limitation of embedded Tomcat is not a lack of features, but that it no longer automatically uses the configuration and deployment model of a standalone Tomcat installation.** `server.xml`, `context.xml`, `tomcat-users.xml`, `catalina.properties`, `webapps`, `lib`, and `catalina.sh` apply only if the bootstrap program explicitly reads or invokes them. In Spring Boot, configuration comes from application properties, environment variables, Java customizers, and the deployment platform; with direct Tomcat APIs, developers construct container objects themselves.
 
-**Phải phân biệt nguồn sở hữu chức năng.** Cổng, threads và TLS của embedded Connector khác cổng/TLS của ingress hoặc external Tomcat. JNDI resource khác Spring-managed DataSource; local session khác distributed session; Actuator khác Tomcat Manager; executable WAR khi chạy `java -jar` khác WAR được external Tomcat triển khai. Những khác biệt đó quyết định chỗ đặt config, cách xác nhận hiệu lực và rollback.
+**Distinguish ownership of every capability.** Ports, threads, and TLS on the embedded Connector differ from ingress or external Tomcat ports/TLS. JNDI resources differ from Spring-managed `DataSource`s; local sessions differ from distributed sessions; Actuator differs from Tomcat Manager; an executable WAR run with `java -jar` differs from a WAR deployed on external Tomcat. Those distinctions dictate where settings belong, how to verify them, and how to roll back.
 
-Khi chuyển đổi, đừng copy file XML cũ sang cạnh JAR rồi hy vọng “Tomcat sẽ hiểu”. Hãy inventory khả năng thực sự cần, ánh xạ từng cấu hình sang **framework property, supported API, JVM flag hoặc platform component**, kiểm tra artifact/versions/packaging và xác minh qua request, JMX/metrics, logs, TLS/session tests. Chỉ phát hành sau khi staging và canary chứng minh latency, bảo mật và vòng đời ứng dụng được giữ đúng.
+During migration, never drop legacy XML files next to a JAR hoping "Tomcat will pick them up". Inventory needed capabilities, map each setting to a **framework property, supported API, JVM flag, or platform component**, verify artifacts/versions/packaging, and validate via real requests, JMX/metrics, logs, and TLS/session tests. Release only after staging and canary runs confirm latency, security, and application lifecycles behave accurately.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat – Embedded Tomcat](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/startup/Tomcat.html): Java API tạo container, Context và Servlet.
-- [Apache Tomcat – Configuration Reference](https://tomcat.apache.org/tomcat-11.0-doc/config/): Server, Service, Connector, Engine, Host, Context, Executor, Realm và Valves trong model Tomcat.
-- [Apache Tomcat – Context Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/context.html): Context resources, docBase, lifecycle và deployment configuration.
-- [Apache Tomcat – JNDI Resources HOW-TO](https://tomcat.apache.org/tomcat-11.0-doc/jndi-resources-howto.html): resource naming và DataSource trong container.
-- [Apache Tomcat – Class Loader HOW-TO](https://tomcat.apache.org/tomcat-11.0-doc/class-loader-howto.html): Common vs webapp classloader, classpath boundaries.
+- [Apache Tomcat – Embedded Tomcat](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/startup/Tomcat.html): Java API creating containers, Contexts, and Servlets.
+- [Apache Tomcat – Configuration Reference](https://tomcat.apache.org/tomcat-11.0-doc/config/): Server, Service, Connector, Engine, Host, Context, Executor, Realm, and Valves in Tomcat's model.
+- [Apache Tomcat – Context Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/context.html): Context resources, `docBase`, lifecycle, and deployment configuration.
+- [Apache Tomcat – JNDI Resources HOW-TO](https://tomcat.apache.org/tomcat-11.0-doc/jndi-resources-howto.html): resource naming and `DataSource` in containers.
+- [Apache Tomcat – Class Loader HOW-TO](https://tomcat.apache.org/tomcat-11.0-doc/class-loader-howto.html): Common vs. webapp classloaders, classpath boundaries.
 - [Apache Tomcat – Servlet Specification Support](https://tomcat.apache.org/whichversion.html): Tomcat/Servlet/Jakarta EE/JDK compatibility matrix.
-- [Spring Boot – Embedded Web Servers](https://docs.spring.io/spring-boot/reference/web/servlet.html#web.servlet.embedded-container): cấu hình, customizer và embedded servlet containers.
-- [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): property sources, precedence và environment variables.
-- [Spring Boot – Traditional Deployment](https://docs.spring.io/spring-boot/reference/packaging/traditional-deployment.html): external WAR deployment và `SpringBootServletInitializer`.
+- [Spring Boot – Embedded Web Servers](https://docs.spring.io/spring-boot/reference/web/servlet.html#web.servlet.embedded-container): configuring, customizing, and running embedded servlet containers.
+- [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): property sources, precedence, and environment variables.
+- [Spring Boot – Traditional Deployment](https://docs.spring.io/spring-boot/reference/packaging/traditional-deployment.html): external WAR deployment and `SpringBootServletInitializer`.
 - [Spring Boot – Executable Jar Format](https://docs.spring.io/spring-boot/specification/executable-jar/index.html): classloader/archive layout.
 - [Spring Boot – Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): shutdown lifecycle.
-- [Spring Boot – Production-ready Features](https://docs.spring.io/spring-boot/reference/actuator/): health, metrics, management và security considerations.
-- [OWASP – Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): bảo vệ credentials và secret provisioning.
+- [Spring Boot – Production-ready Features](https://docs.spring.io/spring-boot/reference/actuator/): health, metrics, management, and security considerations.
+- [OWASP – Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): protecting credentials and secret provisioning.
 
-**Lưu ý về phiên bản:** ví dụ Java sử dụng `jakarta.servlet.*` thuộc thế hệ Tomcat 10.1/11, còn Tomcat 9 sử dụng `javax.servlet.*`. Cách đóng gói executable archive, thuộc tính `server.tomcat.*`, SSL bundles, JVM/JDK requirements, JSP support và API customizers phụ thuộc **Spring Boot/Tomcat version cụ thể**. Luôn đối chiếu reference docs của runtime thật, không đưa các giá trị ví dụ hoặc placeholder credentials vào production.
+**Version note:** Java examples use `jakarta.servlet.*` from the Tomcat 10.1/11 generation, whereas Tomcat 9 uses `javax.servlet.*`. Executable archive packaging, `server.tomcat.*` properties, SSL bundles, JVM/JDK requirements, JSP support, and customizer APIs depend on the **specific Spring Boot/Tomcat version**. Always check reference documentation for your real runtime, and never carry sample values or placeholder credentials into production.

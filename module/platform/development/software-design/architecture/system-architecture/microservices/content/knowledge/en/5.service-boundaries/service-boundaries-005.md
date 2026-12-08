@@ -1,139 +1,139 @@
-# Nhận diện phụ thuộc triển khai và phát hành đồng bộ
+# Identifying Deployment Dependencies and Lockstep Releases
 
-Trong kiến trúc microservices, việc chia hệ thống thành nhiều ứng dụng, repository hoặc container chưa bảo đảm các service có thể **triển khai và phát hành độc lập**. Nếu thay đổi nhỏ trong một service buộc nhiều service khác phải sửa code, chạy migration hoặc lên production cùng thời điểm, hệ thống vẫn có **phụ thuộc phát hành đồng bộ (lockstep release)**. Đây là tín hiệu quan trọng để xem lại ranh giới dịch vụ và cách thiết kế hợp đồng tích hợp.
+In a microservices architecture, splitting a system into multiple applications, repositories, or containers does not guarantee that services can be **deployed and released independently**. If a small change in one service forces several other services to edit code, run migrations, or go to production at the same time, the system still suffers from **lockstep release dependencies**. This is an important signal to re-examine service boundaries and integration contract design.
 
-Bài này hướng dẫn nhận diện phụ thuộc triển khai, phân biệt phụ thuộc runtime với phụ thuộc khi phát hành, truy ra nguyên nhân kỹ thuật/nghiệp vụ và thiết kế tiến trình nâng cấp an toàn. Ví dụ xuyên suốt là hệ thống thương mại điện tử gồm Catalog, Pricing, Ordering, Inventory và Payments.
+This lesson guides you through identifying deployment dependencies, distinguishing runtime dependencies from release dependencies, tracing technical and business root causes, and designing safe upgrade paths. The running example is an e-commerce system comprising Catalog, Pricing, Ordering, Inventory, and Payments.
 
-## 1. Hiểu đúng các khái niệm
+## 1. Understanding the Core Concepts
 
-**Deployment (triển khai)**: đưa một phiên bản phần mềm, cấu hình, database schema hoặc hạ tầng lên một môi trường. Triển khai có thể diễn ra mà người dùng chưa nhìn thấy tính năng mới, ví dụ tính năng vẫn bị tắt bằng feature flag.
+**Deployment**: placing a software version, configuration, database schema, or infrastructure onto an environment. Deployment can happen without users seeing the new feature—for example, when the feature remains disabled behind a feature flag.
 
-**Release (phát hành)**: cho phép người dùng hay hệ thống khác thực sự sử dụng hành vi mới. Một release có thể diễn ra sau deployment bằng cấu hình, feature flag hoặc thay đổi định tuyến.
+**Release**: enabling users or other systems to actually use the new behavior. A release can happen after deployment via configuration, a feature flag, or routing changes.
 
-**Independent deployability (khả năng triển khai độc lập)**: một service có thể nhận bản build mới, vận hành an toàn bên cạnh các phiên bản đang chạy của consumer/provider, rồi rollback hoặc roll forward mà **không buộc** những service không liên quan phải triển khai đồng thời.
+**Independent deployability**: a service can receive a new build, operate safely alongside running versions of its consumers/providers, and roll back or roll forward **without forcing** unrelated services to deploy simultaneously.
 
-**Deployment dependency (phụ thuộc triển khai)**: điều kiện khiến việc đưa phiên bản A vào môi trường chỉ an toàn sau khi có phiên bản, migration, cấu hình hoặc hành động tương ứng từ B. Một phụ thuộc kỹ thuật được kiểm soát có thể chấp nhận được; điều đáng chú ý là các thay đổi thường xuyên cần nhiều bên phối hợp như một đơn vị triển khai.
+**Deployment dependency**: a condition where rolling out version A into an environment is safe only after a corresponding version, migration, configuration, or action from B is in place. A controlled technical dependency may be acceptable; what warrants attention is frequent changes requiring multiple parties to coordinate as a single deployment unit.
 
-**Lockstep release (phát hành đồng bộ)**: các thành phần phải được phát hành theo cùng thời điểm hoặc một thứ tự cứng, trong một cửa sổ hẹp, nếu không hệ thống hỏng hay sinh dữ liệu không hợp lệ. Ví dụ Ordering mới chỉ hiểu response API của Pricing mới, còn Ordering cũ không hiểu response đó. Nếu hai bản không tương thích chéo, nhóm vận hành buộc phải chuyển cả hai cùng nhau.
+**Lockstep release**: components must be released at the same time or in a strict order, within a narrow window, otherwise the system breaks or produces invalid data. For example, new Ordering only understands new Pricing API responses, while old Ordering cannot parse them. If both versions are cross-incompatible, operations must switch both together.
 
-**Runtime dependency (phụ thuộc lúc chạy)**: service A cần service B để hoàn tất một hành động, chẳng hạn Ordering gọi Payments. Runtime dependency không tất yếu dẫn đến lockstep release: hợp đồng ổn định, resilience và compatibility có thể cho phép từng service triển khai riêng.
+**Runtime dependency**: service A needs service B to complete an action—for instance, Ordering calling Payments. A runtime dependency does not inevitably cause lockstep releases: stable contracts, resilience, and compatibility can allow each service to deploy separately.
 
-**Build dependency (phụ thuộc build)**: service A sử dụng một thư viện, generated client hoặc schema package khi biên dịch. Đây không nhất thiết là deployment dependency nếu artifact đã được version hóa và tương thích. Ngược lại, shared library có quy trình cập nhật bắt buộc đồng loạt có thể biến build coupling thành release coupling.
+**Build dependency**: service A uses a library, generated client, or schema package at compile time. This is not necessarily a deployment dependency if artifacts are properly versioned and compatible. Conversely, a shared library with a mandatory simultaneous-update workflow can turn build coupling into release coupling.
 
-Điểm cần kiểm chứng là **khả năng chạy song song phiên bản cũ và mới**, gồm request, response, message, schema lưu trữ và trạng thái nghiệp vụ, trong khoảng thời gian rollout/rollback thực tế.
+What must be verified is **the ability for old and new versions to run side by side**, covering requests, responses, messages, storage schemas, and business state across the real rollout and rollback window.
 
-## 2. Vì sao phụ thuộc phát hành đồng bộ có hại?
+## 2. Why Are Lockstep Release Dependencies Harmful?
 
-Một release có thể có nhiều service vì nhu cầu sản phẩm. Vấn đề xuất hiện khi **bất kỳ thay đổi nhỏ nào** cũng yêu cầu một chuỗi triển khai và kiểm thử chung.
+A product-driven release may intentionally span multiple services. The problem appears when **nearly any small change** requires a shared deployment and testing train.
 
-Hệ quả thường gặp:
+Common consequences:
 
-- Thời gian đưa tính năng lên production phụ thuộc lịch trống của nhiều team.
-- Pull request tại service A phải chờ API, database migration hoặc pipeline của B.
-- Một lỗi tại thành phần nhỏ bắt cả nhóm rollback; đôi khi rollback không thể thực hiện nếu dữ liệu/schema đã chuyển đổi không tương thích.
-- Quy mô blast radius tăng: triển khai một service kéo theo thay đổi trên nhiều luồng nghiệp vụ.
-- Các service cần chung cửa sổ bảo trì và kiểm thử end-to-end tốn kém.
-- Team không tự quyết định nhịp phát hành, làm giảm lợi ích tổ chức của microservices.
-- Khi sự cố, khó biết rollback service nào, phiên bản nào còn tương thích, bước nào không thể đảo ngược.
+- Time to ship features to production depends on the calendar availability of multiple teams.
+- Pull requests in service A stall waiting for B's API, database migration, or pipeline.
+- A bug in one small component forces the entire group to roll back; sometimes rollback is impossible if data/schemas were transformed incompatibly.
+- Blast radius grows: deploying one service drags changes across multiple business flows.
+- Services require shared maintenance windows and expensive end-to-end testing.
+- Teams cannot choose their own release cadence, undermining the organizational benefits of microservices.
+- During incidents, it is hard to know which service to roll back, which versions remain compatible, and which steps are irreversible.
 
-Tuy vậy, **không phải mọi phối hợp phát hành là lỗi kiến trúc**. Một đợt thay đổi lớn có rủi ro cao, cutover hạ tầng, migration có giới hạn tương thích hoặc thay đổi chính sách nghiệp vụ trên nhiều miền có thể cần điều phối. Cần nhận diện xem đó là một lần chuyển đổi có kế hoạch hay phụ thuộc lặp lại ở gần như mọi lần đổi mã.
+Still, **not every coordinated release is an architectural flaw**. High-risk major changes, infrastructure cutovers, migrations with compatibility limits, or cross-domain business policy launches may require coordination. Distinguish a planned transition from recurring lockstep dependencies on nearly every code change.
 
-## 3. Dấu hiệu nhận diện nhanh
+## 3. Quick Identification Signals
 
-Hãy theo dõi chu kỳ từ chỉnh code đến production. Các dấu hiệu mạnh gồm:
+Track the cycle from code edit to production. Strong signals include:
 
-1. Một PR sửa contract khiến nhiều repo phải merge và deploy trong cùng sprint.
-2. Bảng hướng dẫn release ghi “Deploy Pricing trước, lập tức deploy Ordering và Checkout; không được rollback một bên”.
-3. Các service khác nhau được quản lý bởi cùng một release version và chỉ có một pipeline deploy tất cả.
-4. Chỉ thay đổi một DTO/entity nhưng phải regenerate và tái phát hành client của mọi consumer.
-5. Nhiều service đọc/ghi trực tiếp cùng bảng, khiến thay đổi cột/constraint cần xử lý đồng bộ.
-6. Producer đổi payload event thì consumer cũ lỗi parse hoặc bỏ qua message không có đường khôi phục.
-7. Thêm một enum/status mới làm consumer cũ crash, dead-letter hàng loạt hoặc chuyển sai state.
-8. Triển khai thành công ở staging nhưng không lên được production vì chưa có configuration, secret hoặc hạ tầng mới được provision ở nhiều nơi.
-9. Business team chỉ dám bật feature khi đã xác nhận mọi service lên cùng commit hoặc cùng image tag.
-10. Rollback service A bị chặn vì dữ liệu do phiên bản mới tạo không còn đọc được bởi phiên bản cũ.
+1. One PR editing a contract forces multiple repositories to merge and deploy within the same sprint.
+2. Release runbooks say “Deploy Pricing first, immediately deploy Ordering and Checkout; never roll back just one side.”
+3. Different services are governed by a single release version and only one pipeline deploys them all.
+4. Changing one DTO/entity requires regenerating and republishing clients for every consumer.
+5. Multiple services directly read/write the same table, forcing synchronized column/constraint changes.
+6. When the producer changes an event payload, old consumers fail to parse or drop messages with no recovery path.
+7. Adding a new enum/status causes old consumers to crash, flood dead-letter queues, or transition into wrong states.
+8. Deployment succeeds in staging yet fails to go to production because new configurations, secrets, or infrastructure have not been provisioned across multiple services.
+9. Business teams dare enable a feature only after confirming every service runs the exact same commit or image tag.
+10. Rolling back service A is blocked because data created by the new version can no longer be read by the old version.
 
-Một hiện tượng riêng lẻ chưa đủ để kết luận. Cần xem **thay đổi nào gây phụ thuộc, cơ chế tương thích có tồn tại không và có thể triển khai lệch thời điểm bao lâu**.
+A single isolated incident is not conclusive. Check **which change caused the dependency, whether compatibility mechanisms exist, and how far apart deployments can be staggered**.
 
-## 4. Các loại phụ thuộc và cách phát hiện
+## 4. Types of Dependencies and How to Spot Them
 
-| Loại phụ thuộc | Biểu hiện thực tế | Điều cần kiểm tra |
+| Dependency Type | Real-World Symptom | What to Inspect |
 | --- | --- | --- |
-| API contract | Producer đổi field, route, kiểu dữ liệu hoặc mã lỗi; consumer phải cập nhật cùng ngày | Các phiên bản consumer có hiểu response của producer cũ/mới không? |
-| Message/event schema | Consumer cũ không đọc được event mới; consumer mới chỉ hiểu event phiên bản mới | Quy tắc thêm/bỏ field, schema registry, version và deserialization |
-| Semantic contract | Payload vẫn parse được nhưng ý nghĩa của status, tiền tệ, thời điểm thanh toán thay đổi | Test hành vi, state machine và bất biến nghiệp vụ |
-| Database schema | Nhiều service dùng chung bảng/cột; migration phá query cũ | Data ownership, truy vấn thật, thời gian tồn tại của schema cũ |
-| Shared library/client | Thay thư viện chung buộc tất cả service build/deploy | Version pinning, compatibility, cách publish và lịch sử release |
-| Workflow/state transition | Service A bắt đầu phát trạng thái mà B chưa xử lý | Version của workflow, event ordering, feature activation |
-| Infra/configuration | Đổi topic, queue, permission, TLS, secret, routing cần sửa nhiều dịch vụ | Infrastructure as Code, backward-compatible provisioning |
-| UI/backend | Frontend mới chỉ làm việc với backend mới | API compatibility, capability negotiation, feature flag |
-| Data migration | Chuyển định dạng dữ liệu mà code cũ không đọc được | Dual-read/write, backfill, rollback data strategy |
-| Operational process | Một runbook, release train hoặc approval bắt buộc gộp nhiều service | Thực tế có cần tương thích runtime hay chỉ là chính sách triển khai? |
+| API contract | Producer changes field, route, type, or error code; consumer must update same day | Can consumer versions understand both old and new producer responses? |
+| Message/event schema | Old consumer fails to read new event; new consumer only understands new event | Rules for adding/removing fields, schema registry, versions, deserialization |
+| Semantic contract | Payload still parses, yet meaning of status, currency, or settlement time changed | Behavioral tests, state machines, business invariants |
+| Database schema | Multiple services share tables/columns; migrations break old queries | Data ownership, live queries, lifespan of old schema |
+| Shared library/client | Changing a shared library forces all services to build/deploy | Version pinning, compatibility, publishing and release history |
+| Workflow/state transition | Service A starts emitting a state that B does not handle yet | Workflow versions, event ordering, feature activation |
+| Infra/configuration | Changing topics, queues, permissions, TLS, secrets, or routing edits many services | Infrastructure as Code, backward-compatible provisioning |
+| UI/backend | New frontend only works with new backend | API compatibility, capability negotiation, feature flags |
+| Data migration | Transforming data formats so old code cannot read them | Dual-read/write, backfill, data rollback strategy |
+| Operational process | A runbook, release train, or approval gate forces bundling services | Is runtime compatibility actually missing, or is it just deployment policy? |
 
-**Phân biệt coupling kỹ thuật và phối hợp do quy trình:** Một pipeline duy nhất có thể khiến các service deploy đồng thời dù từng service hoàn toàn tương thích. Ngược lại, nhiều pipeline riêng chưa chứng minh độc lập nếu schema/API buộc cập nhật đồng bộ. Phân tích cả cấu trúc kỹ thuật lẫn quy trình.
+**Distinguish technical coupling from process-induced coordination:** A single pipeline can force services to deploy together even when each service is fully compatible. Conversely, separate pipelines do not prove independence if schemas/APIs require simultaneous updates. Analyze both technical structure and process.
 
-## 5. Phân biệt phụ thuộc runtime với phụ thuộc release
+## 5. Distinguishing Runtime Dependencies from Release Dependencies
 
-Xét Ordering gọi Pricing để lấy giá sản phẩm:
+Consider Ordering calling Pricing to fetch product prices:
 
 ~~~text
 Ordering --HTTP--> Pricing
 ~~~
 
-Trường hợp 1: Pricing cung cấp hợp đồng v1 ổn định; thêm field discountBreakdown tùy chọn nhưng vẫn trả price và currency. Ordering cũ bỏ qua field mới. Ordering mới có thể dùng field đó khi sẵn có, fallback khi không có. **Hai service có runtime dependency nhưng có thể deploy độc lập.**
+Case 1: Pricing offers a stable v1 contract; it adds an optional `discountBreakdown` field while still returning `price` and `currency`. Old Ordering ignores the new field. New Ordering uses it when present and falls back when absent. **Both services have a runtime dependency yet can deploy independently.**
 
-Trường hợp 2: Pricing đổi price từ số nguyên đơn vị nhỏ nhất sang object amount/currency và ngừng trả field cũ ngay lập tức. Ordering cũ không parse được response. Ordering mới cũng không hiểu bản Pricing cũ. **Hai phiên bản mới phải triển khai đồng bộ hoặc có giai đoạn thích ứng.**
+Case 2: Pricing changes `price` from an integer in minor units to an `{amount, currency}` object and immediately drops the old field. Old Ordering cannot parse the response. New Ordering does not understand old Pricing either. **Both new versions must deploy in lockstep or go through an adaptation phase.**
 
-Vì vậy, kết luận thiết kế nên dựa trên một ma trận phiên bản:
+Therefore, base design conclusions on a version compatibility matrix:
 
-| | Pricing cũ | Pricing mới |
+| | Old Pricing | New Pricing |
 | --- | --- | --- |
-| Ordering cũ | Hoạt động | Phải hoạt động trong thời gian rollout |
-| Ordering mới | Phải hoạt động trong thời gian rollout | Hoạt động |
+| Old Ordering | Works | Must work during rollout window |
+| New Ordering | Must work during rollout window | Works |
 
-Nếu chỉ hai ô đường chéo hoạt động, release bị ghép cặp. Mục tiêu của migration là tạo giai đoạn mà ít nhất các tổ hợp phiên bản có thể xuất hiện trong rollout đều an toàn. Không bắt buộc mọi phiên bản ở mọi thời điểm phải tương thích mãi mãi; phải xác định **cửa sổ hỗ trợ** và khi nào được phép ngừng v1.
+If only the two diagonal cells work, releases are coupled. Migration aims to create a phase where at least every version combination possible during rollout is safe. You do not need every version at every point in time to stay compatible forever; define a **support window** and when v1 may be retired.
 
-Lưu ý: “API không trả lỗi 500” chưa chứng minh tương thích. Consumer có thể tính sai tiền, bỏ sót giảm giá hoặc xử lý status mới thành một hành vi sai. Cần kiểm tra cả semantics và trạng thái dữ liệu.
+Note: “The API did not return HTTP 500” does not prove compatibility. A consumer could miscalculate money, omit discounts, or misinterpret a new status into wrong behavior. Test both semantics and data state.
 
-## 6. Quy trình điều tra phụ thuộc triển khai
+## 6. Investigation Workflow for Deployment Dependencies
 
-### Bước 1 — Chọn một thay đổi thực tế
+### Step 1 — Pick a Concrete Change
 
-Dùng một change vừa hoặc sẽ làm: “Thêm phân loại giá theo khu vực”, “Đổi cấu trúc địa chỉ giao hàng”, “Tách bảng thanh toán”, “Thêm trạng thái PARTIALLY_SHIPPED”. Ghi service sở hữu thay đổi, provider và consumer chịu ảnh hưởng.
+Use a recent or upcoming change: “Add regional price tiers,” “Restructure shipping address,” “Split payments table,” or “Add `PARTIALLY_SHIPPED` status.” Record the owning service, provider, and affected consumers.
 
-Không bắt đầu bằng kết luận “service X và Y phụ thuộc”; hãy ghi **lệnh, trường dữ liệu hoặc schema cụ thể** dẫn tới yêu cầu phối hợp.
+Do not start with “services X and Y are coupled”; record the **specific command, field, or schema** triggering coordination.
 
-### Bước 2 — Lần theo phụ thuộc trên code và dữ liệu
+### Step 2 — Trace Dependencies Across Code and Data
 
-Đối chiếu:
+Cross-check:
 
-- OpenAPI/gRPC/protobuf/GraphQL schema, generated clients và các validation.
-- Event payload/schema, serializer/deserializer, handler và dead-letter policy.
-- Mã truy cập database (ORM models, SQL, migration), nhất là truy cập qua service boundary.
-- Version dependency của thư viện, SDK nội bộ, artifact chung.
-- Manifest triển khai, Helm chart, Kubernetes ConfigMap, secret, topic/queue, feature flag và chính sách routing.
-- CI/CD pipeline, stage dependencies, approval gates, thứ tự deploy, script release và rollback.
-- Test tích hợp, contract test, lỗi production, runbook và lịch sử release.
+- OpenAPI/gRPC/Protobuf/GraphQL schemas, generated clients, and validators.
+- Event payloads/schemas, serializers/deserializers, handlers, and dead-letter policies.
+- Database access code (ORM models, SQL, migrations), especially cross-boundary access.
+- Version dependencies of libraries, internal SDKs, and shared artifacts.
+- Deployment manifests, Helm charts, Kubernetes ConfigMaps, secrets, topics/queues, feature flags, and routing policies.
+- CI/CD pipelines, stage dependencies, approval gates, deploy ordering, release and rollback scripts.
+- Integration tests, contract tests, production incidents, runbooks, and release logs.
 
-Một tham chiếu code chưa chứng minh phụ thuộc deploy. Cần xác định service cũ có thể làm việc với kết quả mới hay không.
+A code reference alone does not prove a deployment dependency. Determine whether old code can work with new outputs.
 
-### Bước 3 — Vẽ hướng phụ thuộc và điều kiện
+### Step 3 — Map Dependency Direction and Conditions
 
-Với mỗi cạnh A → B, ghi:
+For each edge A → B, record:
 
-- **Provider / consumer:** ai cung cấp contract và ai cần nó?
-- **Lý do:** field, enum, endpoint, table, event, config hay invariant nào?
-- **Tương thích:** A cũ ↔ B mới, A mới ↔ B cũ trong các tổ hợp thực tế.
-- **Điều kiện rollout:** B phải được triển khai trước? Có thể cùng chạy v1/v2?
-- **Thời điểm kích hoạt:** triển khai binary đã có ảnh hưởng chưa, hay chỉ khi bật flag?
-- **Rollback:** service cũ có đọc được dữ liệu/sự kiện do service mới tạo không?
-- **Bằng chứng:** test, log, link PR, migration hoặc lần xảy ra lỗi.
+- **Provider / consumer:** who supplies the contract and who needs it?
+- **Reason:** which field, enum, endpoint, table, event, config, or invariant?
+- **Compatibility:** old A ↔ new B, new A ↔ old B across realistic combinations.
+- **Rollout conditions:** must B deploy first? Can v1/v2 coexist?
+- **Activation timing:** does deploying the binary already have an effect, or only when a flag turns on?
+- **Rollback:** can old service code read data/events created by the new service?
+- **Evidence:** tests, logs, PR links, migrations, or past incidents.
 
-Không cần gom mọi dependency runtime vào đồ thị release. Chỉ đánh dấu cạnh cần phối hợp khi **một hành động triển khai/phát hành bị chặn bởi thay đổi ở thành phần khác**.
+Do not dump every runtime dependency into the release graph. Mark an edge as needing coordination only when **a deployment/release action is blocked by a change in another component**.
 
-### Bước 4 — Nhận diện các chu trình và cụm bị khóa
+### Step 4 — Spot Cycles and Locked Clusters
 
-Ví dụ:
+Example:
 
 ~~~text
 Catalog --(shared Product DTO)--> Pricing
@@ -142,42 +142,42 @@ Ordering --(new order status)--> Payments
 Payments --(shared DB update)--> Ordering
 ~~~
 
-Nếu Ordering chỉ được triển khai sau Payments mới, đồng thời Payments mới yêu cầu Ordering mới, đồ thị chứa một chu trình. Không có thứ tự triển khai từng bên đơn giản nào thỏa cả hai. Cần **pha tương thích trung gian**, tách sở hữu dữ liệu hoặc một cutover phối hợp có kiểm soát.
+If Ordering can deploy only after new Payments, while new Payments requires new Ordering, the graph contains a cycle. No simple one-by-one deployment order satisfies both. You need an **intermediate compatibility phase**, separated data ownership, or a controlled coordinated cutover.
 
-Dùng đồ thị phụ thuộc của các change cụ thể, không suy ra rằng hai service phải gộp chỉ vì chúng gọi nhau lúc chạy.
+Use dependency graphs of concrete changes; do not conclude two services must merge solely because they call each other at runtime.
 
-### Bước 5 — Đo độ thường xuyên và hậu quả
+### Step 5 — Measure Frequency and Impact
 
-Hỏi trong 10–20 lần deploy gần đây: bao nhiêu lần cần deploy thêm service khác vì lý do kỹ thuật, bao nhiêu lần trì hoãn, rollback bị chặn, incident sau thay đổi hợp đồng, thời gian chờ lâu nhất và số team phải phối hợp.
+Look at the past 10–20 deployments: how many required deploying another service for technical reasons, how many were delayed, how many rollbacks were blocked, how many incidents followed contract changes, what was the longest wait time, and how many teams had to coordinate.
 
-Chỉ số hữu ích là **tỷ lệ thay đổi bắt buộc phối hợp**, không phải số lượng service trong hệ thống. Đánh giá cùng với mức độ quan trọng nghiệp vụ; một cạnh ít khi thay đổi nhưng có thể làm mất tiền vẫn cần xử lý nghiêm túc.
+A useful metric is the **percentage of changes requiring coordination**, not the number of services in the system. Weigh alongside business criticality; an edge that rarely changes yet can lose money still deserves serious attention.
 
-### Bước 6 — Chọn giải pháp và xác thực qua migration thử
+### Step 6 — Choose a Remedy and Validate with a Trial Migration
 
-Chọn contract evolution, tách dữ liệu, giảm phụ thuộc build, quản lý trạng thái hoặc điều chỉnh ranh giới service. Tạo thử kế hoạch rollout để chứng minh từng phiên bản có thể sống chung và rollback an toàn.
+Choose contract evolution, data separation, reducing build dependencies, state management, or adjusting service boundaries. Draft a rollout plan proving versions can coexist and roll back safely.
 
-## 7. Mẫu bảng kiểm kê phụ thuộc
+## 7. Dependency Inventory Table Template
 
-Ghi lại theo từng thay đổi, không chỉ theo cặp service:
+Record per change, not only per service pair:
 
-| Change | Provider / owner | Consumer | Bản cũ với bản mới | Có bắt buộc deploy đồng thời? | Cách xử lý |
+| Change | Provider / Owner | Consumer | Old vs. New Versions | Must Deploy Together? | How to Handle |
 | --- | --- | --- | --- | --- | --- |
-| Thêm field discountBreakdown tùy chọn | Pricing | Ordering | Consumer cũ bỏ qua field | Không | Additive contract + test |
-| Đổi price từ number sang object | Pricing | Ordering | Hai chiều không hiểu nhau | Có, nếu thay trực tiếp | Expand/migrate/contract |
-| Rename event StockReserved | Inventory | Ordering | Handler cũ không nhận | Có, nếu đổi ngay | Dual-publish hoặc adapter có giới hạn |
-| Thêm cột nullable trên bảng riêng của Orders | Ordering | Ordering | Code cũ còn chạy | Không, nếu migration an toàn | Expand schema trước |
-| Shared order table bị hai service ghi | Ordering + Payments | Cả hai | Không có ownership rõ | Thường có | Tách ownership và đồng bộ qua hợp đồng |
-| Nâng thư viện logging không đổi interface | Platform | Nhiều service | Binary đã deploy không phụ thuộc | Không | Mỗi service nâng phiên bản khi phù hợp |
+| Add optional `discountBreakdown` field | Pricing | Ordering | Old consumer ignores field | No | Additive contract + tests |
+| Change `price` from number to object | Pricing | Ordering | Mutually incompatible | Yes, if changed directly | Expand/migrate/contract |
+| Rename `StockReserved` event | Inventory | Ordering | Old handler misses it | Yes, if renamed immediately | Dual-publish or time-boxed adapter |
+| Add nullable column to Orders' own table | Ordering | Ordering | Old code keeps running | No, if migration is safe | Expand schema first |
+| Shared order table written by two services | Ordering + Payments | Both | No clear ownership | Usually yes | Separate ownership and sync via contract |
+| Upgrade logging lib without interface changes | Platform | Many services | Deployed binaries unaffected | No | Each service upgrades at its own pace |
 
-Có thể thêm cột mức độ ảnh hưởng, thời hạn ngừng v1, người sở hữu migration, link test và kế hoạch rollback. Không dùng kết luận “Không” chỉ vì chưa từng thấy lỗi; test với phiên bản cũ/mới và cả dữ liệu được tạo bởi các phiên bản đó.
+You can add columns for impact severity, v1 sunset deadline, migration owner, test links, and rollback plans. Never write “No” merely because no error has been seen yet; test old/new combinations and the data produced by those versions.
 
-## 8. Kỹ thuật cốt lõi: thiết kế thay đổi tương thích ngược
+## 8. Core Technique: Designing Backward-Compatible Changes
 
-### 8.1. Thêm trước, chuyển dần, xóa sau
+### 8.1. Add First, Migrate Gradually, Remove Last
 
-Một thay đổi phá vỡ hợp đồng thường được chia thành ba pha: **expand → migrate → contract**.
+A breaking contract change is typically split into three phases: **expand → migrate → contract**.
 
-Ví dụ muốn đổi response Pricing từ:
+Suppose you want to change Pricing's response from:
 
 ~~~json
 {
@@ -187,7 +187,7 @@ Ví dụ muốn đổi response Pricing từ:
 }
 ~~~
 
-sang:
+to:
 
 ~~~json
 {
@@ -199,68 +199,68 @@ sang:
 }
 ~~~
 
-Kế hoạch:
+Plan:
 
-1. **Expand:** Pricing trả cả priceMinor/currency cũ và price mới. Các consumer hiện tại tiếp tục hoạt động. Deploy Pricing mới trước và xác nhận consumer cũ vẫn đọc đúng.
-2. **Migrate:** từng consumer cập nhật để ưu tiên price, đồng thời hỗ trợ fallback sang priceMinor/currency khi gọi Pricing chưa lên bản mới, nếu kịch bản rollback hoặc multi-region yêu cầu. Deploy các consumer theo nhịp riêng.
-3. **Observe:** theo dõi consumer nào còn dùng field cũ; chạy consumer-driven contract test, telemetry và xác nhận mọi client trong phạm vi hỗ trợ đã chuyển.
-4. **Contract:** ngừng xuất field cũ sau cửa sổ hỗ trợ đã công bố, có kế hoạch ứng phó nếu phát hiện consumer cũ. Nếu không thể kiểm soát mọi consumer, xem xét endpoint/version riêng thay vì xóa field.
+1. **Expand:** Pricing returns both the legacy `priceMinor`/`currency` and the new `price`. Existing consumers keep working. Deploy new Pricing first and verify old consumers read accurately.
+2. **Migrate:** Each consumer updates to prefer `price`, while falling back to `priceMinor`/`currency` when calling an un-upgraded Pricing instance if rollback or multi-region scenarios require it. Consumers deploy at their own cadence.
+3. **Observe:** Track which consumers still read legacy fields; run consumer-driven contract tests and telemetry, confirming all supported clients have migrated.
+4. **Contract:** Stop emitting legacy fields after the published support window, with a contingency plan if legacy callers appear. If all consumers cannot be controlled, consider separate endpoints/versions instead of removing fields.
 
-Các giai đoạn này thường diễn ra trong **nhiều deployment**, và chỉ cần yêu cầu tất cả bên thay đổi đồng thời nếu đã chứng minh không thể có trạng thái trung gian an toàn.
+These phases usually span **multiple deployments**, requiring simultaneous changes only if it is proven no safe intermediate state can exist.
 
-### 8.2. Không tự ý thay đổi ý nghĩa dữ liệu
+### 8.2. Do Not Arbitrarily Alter Data Semantics
 
-“Giữ nguyên tên field” không đủ. Ví dụ status PAID từng nghĩa là đã capture tiền, nay chỉ nghĩa authorize. Consumer cũ có thể bắt đầu tạo Shipment sớm dù JSON không đổi. Đây là breaking change về semantics.
+“Keeping the field name” is not enough. For example, status `PAID` used to mean money was captured, and now only means authorized. Old consumers might start creating Shipments early even though JSON looks unchanged. This is a semantic breaking change.
 
-Hãy dùng status/event có tên phản ánh đúng điều kiện, bổ sung phase/version hoặc hợp đồng mới, chuyển từng consumer và chỉ cho phép tạo hành vi mới khi downstream hiểu rõ.
+Use statuses/events whose names accurately reflect conditions, add a new phase/version or contract, migrate consumers one by one, and enable new behavior only once downstream understands it.
 
-### 8.3. Tương thích hai chiều trong cửa sổ triển khai
+### 8.3. Bidirectional Compatibility During the Deployment Window
 
-Với rollout rolling update, nhiều replica của cùng service có thể chạy phiên bản N và N+1 đồng thời. Nếu producer mới gửi enum mà consumer cũ không hiểu, một phần request/message sẽ lỗi ngẫu nhiên.
+With rolling updates, replicas of the same service may run versions N and N+1 simultaneously. If a new producer sends an enum an old consumer does not recognize, a fraction of requests/messages will fail intermittently.
 
-Trước khi rollout, xác định:
+Before rolling out, check:
 
-- Consumer cũ có bỏ qua field không biết không? Có fail-fast khi gặp enum mới không?
-- Consumer mới có bắt buộc field mới không, dù producer cũ chưa trả?
-- Có cache hoặc retry khiến payload cũ tồn tại lâu hơn thời gian deploy không?
-- Có hàng đợi giữ message của version cũ hàng giờ/ngày không?
-- Rollback consumer có đọc được trạng thái do bản mới đã ghi không?
-- Có thể tắt feature mới mà không rollback schema hay dữ liệu không?
+- Do old consumers ignore unknown fields? Do they fail fast on unknown enums?
+- Do new consumers require new fields even when old producers do not emit them yet?
+- Do caches or retries let old payloads linger longer than deployment duration?
+- Do queues hold old-version messages for hours or days?
+- Can rolled-back consumers read state written by the new version?
+- Can the new feature be turned off without rolling back schemas or data?
 
-Tính tương thích phải bao phủ ít nhất các tổ hợp mà hệ thống thực sự có thể gặp trong thời gian chuyển đổi.
+Compatibility must cover at least the combinations the system can genuinely encounter during transition.
 
-## 9. API và consumer-driven contract test
+## 9. APIs and Consumer-Driven Contract Tests
 
-**Producer contract** mô tả điều producer hứa cung cấp; **consumer contract** mô tả điều một consumer thực sự cần để hoạt động. Consumer-driven contract test giúp phát hiện thay đổi phá vỡ bên sử dụng trước khi production.
+A **producer contract** describes what the producer promises to provide; a **consumer contract** describes what a consumer actually needs to function. Consumer-driven contract tests catch consumer-breaking changes before production.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ordering cần từ Pricing:
-- sku đúng theo request
-- amountMinor là integer >= 0
-- currency là đơn vị tiền hợp lệ
-- khi không tìm thấy giá, trả lỗi nghiệp vụ xác định
-- timeout/5xx không được coi là giá 0
+Ordering requires from Pricing:
+- sku matches the request
+- amountMinor is an integer >= 0
+- currency is a valid currency unit
+- when no price is found, return a defined business error
+- timeouts/5xx must never be treated as price 0
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Consumer công bố contract cho tình huống thực sự sử dụng.
-2. Producer xác nhận bản build mới vẫn đáp ứng những contract đang được hỗ trợ.
-3. CI kiểm tra ma trận phiên bản đang chạy hoặc sẽ hỗ trợ.
-4. Khi producer muốn bỏ contract cũ, cần biết các consumer liên quan đã nâng cấp và cửa sổ hỗ trợ đã hết.
-5. E2E test vẫn dùng cho các luồng thiết yếu như chốt tổng tiền và thanh toán; contract test không thay thế kiểm thử nghiệp vụ xuyên service.
+1. Consumers publish contracts for scenarios they actually use.
+2. Producers verify new builds still satisfy supported contracts.
+3. CI checks the matrix of running or supported versions.
+4. When a producer wants to retire an old contract, confirm relevant consumers have upgraded and the support window has ended.
+5. E2E tests remain in place for critical paths such as checkout totals and payments; contract tests do not replace cross-service business testing.
 
-Không để contract test trở thành một cổng bắt buộc tất cả service deploy đồng thời. Mục đích là **phát hiện tính tương thích**, sau đó cho phép consumer và producer triển khai ở thời điểm khác nhau.
+Do not turn contract tests into a gate forcing all services to deploy together. Their purpose is **verifying compatibility**, allowing consumers and producers to deploy at different times.
 
-Với client bên thứ ba/ứng dụng di động chưa nâng cấp ngay được, phải duy trì hợp đồng lâu hơn và có versioning rõ ràng. Một app mobile cũ không thể bị buộc rollout như một service nội bộ.
+For third-party clients or mobile apps that cannot upgrade immediately, contracts must be maintained longer with explicit versioning. An old mobile app cannot be rolled out like an internal service.
 
-## 10. Event-driven integration cũng có thể gây lockstep release
+## 10. Event-Driven Integration Can Still Cause Lockstep Releases
 
-Hệ thống dùng message broker vẫn có release coupling nếu schema hoặc semantics của event không ổn định.
+Systems using message brokers still suffer release coupling if event schemas or semantics are unstable.
 
-Ví dụ Inventory đang phát:
+For example, Inventory currently publishes:
 
 ~~~json
 {
@@ -272,23 +272,23 @@ Ví dụ Inventory đang phát:
 }
 ~~~
 
-Phiên bản mới cần phân biệt nguồn tồn kho và thêm warehouseId. Nếu chỉ thêm warehouseId tùy chọn mà consumer cũ bỏ qua được, có thể deploy Inventory mới trước; Ordering mới chuyển dần sang đọc field. Nhưng nếu tính nghiệp vụ yêu cầu mọi consumer dùng warehouseId để tránh xuất nhầm kho, **tính tương thích về cú pháp vẫn chưa đủ**.
+A new version needs to distinguish stock locations and adds `warehouseId`. If adding an optional `warehouseId` can be ignored by old consumers, new Inventory can deploy first and new Ordering can gradually switch to reading it. However, if business correctness requires every consumer to use `warehouseId` to avoid shipping from the wrong warehouse, **syntactic compatibility is not enough**.
 
-Hướng xử lý:
+Remedy direction:
 
-- Dùng event cho sự kiện miền đã xảy ra, ghi rõ semantics và ownership.
-- Ưu tiên thay đổi additive; optional field cần có ý nghĩa mặc định rõ ràng.
-- Không đổi nghĩa eventType cũ dưới cùng tên. Với thay đổi lớn, tạo eventType/schema version mới và chiến lược chuyển tiếp.
-- Nếu dual-publish v1/v2, định nghĩa ID tương quan để consumer không xử lý hai lần cùng một nghiệp vụ.
-- Consumer phải idempotent, có chính sách retry, DLQ và xử lý event đến muộn/sai thứ tự khi thiết kế đòi hỏi.
-- Kiểm tra retention của topic, outbox backlog, replay và bản consumer đã ngừng dùng trước khi xóa contract cũ.
-- Có thể dùng schema registry với quy tắc backward/forward/full compatibility phù hợp, nhưng registry chỉ giúp kiểm tra cấu trúc; semantics vẫn cần test.
+- Use events for domain facts that occurred, documenting semantics and ownership.
+- Prefer additive changes; optional fields need clear default semantics.
+- Do not change the meaning of an old `eventType` under the same name. For major changes, create a new `eventType`/schema version and migration strategy.
+- If dual-publishing v1/v2, define correlation IDs so consumers do not process the same business action twice.
+- Consumers must be idempotent, with retry policies, DLQs, and late/out-of-order handling when design requires.
+- Check topic retention, outbox backlog, replays, and retired consumer versions before deleting old contracts.
+- A schema registry with backward/forward/full compatibility rules helps, yet registries only check structure; semantics still require tests.
 
-Ví dụ một consumer mới chỉ hiểu StockReservedV2 **không nên** được triển khai trước producer nếu không có hỗ trợ song song StockReserved. Có thể triển khai consumer nhận cả v1/v2 trước, sau đó producer phát v2, rồi bỏ v1 khi hết consumer cũ.
+For example, a new consumer that only understands `StockReservedV2` **should not** deploy before the producer unless parallel support for `StockReserved` exists. Deploy the consumer accepting both v1/v2 first, then let the producer emit v2, and finally retire v1 when no old consumers remain.
 
-## 11. Shared database: nguồn phụ thuộc sâu và khó rollback
+## 11. Shared Databases: A Deep Source of Coupling and Hard Rollbacks
 
-Một mô hình hay gặp:
+A common pattern:
 
 ~~~text
 Ordering ----\
@@ -297,90 +297,90 @@ Payments ----/
 Reporting ---/
 ~~~
 
-Khi Ordering đổi cột order_status, Payments có thể lỗi SQL; khi Payments thêm trạng thái mới, Reporting có thể tính sai. Lúc này database schema trở thành **hợp đồng ngầm** giữa các service.
+When Ordering alters `order_status`, Payments' SQL may break; when Payments adds a new status, Reporting may miscalculate. At that point, the database schema has become an **implicit contract** among services.
 
-Dấu hiệu cụ thể:
+Concrete signs:
 
-- Một table có nhiều service quyền INSERT/UPDATE/DELETE.
-- Migration nằm trong repo A nhưng deploy pipeline B cần chạy migration đó.
-- Code service B import JPA entity hoặc DAO của A.
-- Cần database lock hoặc stored procedure cập nhật dữ liệu thuộc nhiều miền.
-- Rollback code bị chặn vì old schema đã bị drop hoặc dữ liệu chuyển định dạng không thể đọc lại.
+- One table grants INSERT/UPDATE/DELETE privileges to multiple services.
+- Migrations live in repo A yet pipeline B must run them.
+- Service B imports A's JPA entities or DAOs.
+- Database locks or stored procedures update multi-domain data together.
+- Code rollback is blocked because the old schema was dropped or data format changed irreversibly.
 
-Hướng cải thiện: thiết lập một **owner có thẩm quyền cho dữ liệu**, nơi khác truy cập thông qua API, event hoặc read model được cấp dữ liệu. Tách schema/database có thể là bước triển khai về sau; điều quan trọng trước mắt là loại bỏ quyền ghi trực tiếp chồng chéo và xác định hợp đồng sở hữu.
+Improvement path: establish one **authoritative owner for data**, with other parties accessing via APIs, events, or fed read models. Splitting schemas/databases can follow later; the immediate priority is removing overlapping direct writes and defining ownership contracts.
 
-Khi cần thay đổi bảng có consumer cũ, áp dụng migration an toàn:
+When altering tables with existing consumers, apply safe migrations:
 
 ~~~sql
--- Pha expand: bổ sung cột mới, không xóa cột hiện có.
+-- Expand phase: add new column without dropping existing columns.
 ALTER TABLE orders ADD COLUMN shipping_country_code VARCHAR(2) NULL;
 
--- Pha migrate: ứng dụng/worker bổ sung dữ liệu từng đợt,
--- có checkpoint, retry và quan sát tiến độ.
+-- Migrate phase: application/worker backfills data in batches,
+-- with checkpointing, retries, and progress monitoring.
 
--- Pha contract: chỉ xóa cột cũ sau khi tất cả đường đọc/ghi cũ
--- đã hết và hết cửa sổ rollback.
+-- Contract phase: drop old column only after all legacy read/write paths
+-- are gone and the rollback window has elapsed.
 ~~~
 
-Nguyên tắc triển khai:
+Implementation principles:
 
-1. Migrations trước phải giữ code cũ chạy được; thêm cột nullable, index an toàn, constraint ở giai đoạn thích hợp.
-2. Nếu cần dual-write cột cũ và mới, xác định nguồn sự thật và xử lý khác biệt khi một phần ghi thất bại.
-3. Backfill cần idempotent, theo lô, có checkpoint, giới hạn tải và xử lý bản ghi phát sinh trong lúc chạy.
-4. Chỉ bật đọc bằng schema mới sau khi dữ liệu cần thiết đã sẵn sàng; theo dõi null/invalid/mismatch.
-5. Không drop/rename cột trong cùng bước deploy ứng dụng mới. Chờ toàn bộ consumer cũ biến mất và đáp ứng rollback window.
-6. Rollback code không phải lúc nào hoàn tác được migration dữ liệu; ưu tiên rollback hành vi bằng flag hoặc roll forward schema tương thích.
+1. Pre-migrations must keep old code running; add nullable columns, safe indexes, and constraints at appropriate stages.
+2. If dual-writing old and new columns is needed, designate the source of truth and handle divergence if one write fails.
+3. Backfills must be idempotent, batched, checkpointed, rate-limited, and handle records created mid-run.
+4. Switch reads to the new schema only after required data are ready; monitor nulls/invalids/mismatches.
+5. Never drop/rename columns in the same deploy as new application code. Wait until all old consumers vanish and the rollback window passes.
+6. Code rollbacks cannot always undo data migrations; prefer behavioral rollback via flags or rolling forward compatible schemas.
 
-Một số database migration đặc biệt (thay partitioning, primary key, encryption hoặc dữ liệu khối lượng rất lớn) có thể cần công cụ và chiến lược online migration riêng; đừng mặc định mọi ALTER TABLE đều không chặn.
+Special database migrations (changing partitioning, primary keys, encryption, or massive tables) may require dedicated tools and online migration strategies; never assume every `ALTER TABLE` is non-blocking.
 
-## 12. Shared libraries và monorepo: khi nào thành release coupling?
+## 12. Shared Libraries and Monorepos: When Do They Become Release Coupling?
 
-Dùng chung thư viện cho logging, tracing, security hoặc client code không sai. Cần xem thư viện có kéo theo đồng bộ runtime hay không.
+Sharing libraries for logging, tracing, security, or client code is not wrong. Check whether the library forces runtime synchronization.
 
-**Trường hợp ít coupling:** Thư viện HTTP client phiên bản 2 được publish bất biến; service A tiếp tục pin phiên bản 1; server hỗ trợ cả hai giao thức trong cửa sổ chuyển đổi. Các service cập nhật độc lập.
+**Low-coupling case:** HTTP client library version 2 is published immutably; service A stays pinned to version 1; the server supports both protocols during transition. Services upgrade independently.
 
-**Trường hợp coupling cao:** Một package shared-domain chứa entity, enum và cả DB migration; thay status trong package buộc mọi service lấy version mới và deploy cùng nhau. Cộng thêm cơ chế dependency luôn dùng bản latest, các service mất quyền chọn nhịp cập nhật.
+**High-coupling case:** A `shared-domain` package contains entities, enums, and DB migrations; changing a status in the package forces every service to pull the new version and deploy together. Combined with dependencies always pointing to `latest`, services lose control of their upgrade cadence.
 
-Khuyến nghị thiết kế:
+Design recommendations:
 
-- Chia sẻ code ổn định, ít semantics miền biến động; tránh dùng một domain model sống cho mọi bounded context.
-- Publish artifact theo phiên bản rõ ràng, khóa dependency bằng lockfile/version pinning.
-- Generated client dựa trên hợp đồng công khai, hỗ trợ tương thích giữa version cũ/mới.
-- Không bắt ép thay đổi thư viện chung dẫn đến triển khai đồng loạt trừ khi có lý do bảo mật/vận hành cụ thể.
-- Monorepo có thể chứa nhiều deployment unit độc lập. Ngược lại, nhiều repo không bảo đảm microservices độc lập nếu tích hợp phá tương thích.
+- Share stable code with low-churn domain semantics; avoid a single live domain model across all bounded contexts.
+- Publish versioned artifacts explicitly; lock dependencies via lockfiles/version pinning.
+- Generate clients from public contracts supporting compatibility between old and new versions.
+- Do not force shared library changes into simultaneous deployments unless concrete security/operational reasons dictate it.
+- A monorepo can house many independent deployment units. Conversely, multiple repos do not guarantee independent microservices if integrations break compatibility.
 
-Việc đổi một CI workflow chung hay base image có thể tạo nhu cầu rebuild nhiều service, nhưng **rebuild** khác với **bắt buộc phát hành đồng thời**. Đánh giá đúng cơ chế trước khi thay đổi ranh giới.
+Changing a shared CI workflow or base image may trigger rebuilding multiple services, yet **rebuilding** differs from **mandatory simultaneous releasing**. Evaluate the mechanism accurately before altering boundaries.
 
-## 13. Phân tách deployment và feature activation
+## 13. Separating Deployment from Feature Activation
 
-Một cách giảm áp lực lockstep là cho các service triển khai code mới trước, nhưng tắt hành vi mới cho đến khi hệ thống sẵn sàng.
+One way to ease lockstep pressure is deploying new code across services first while keeping new behavior disabled until the system is ready.
 
-Ví dụ luồng đổi cách tính giá:
+Example pricing-change flow:
 
 ~~~text
-T1: Pricing deploy support pricing_v2, vẫn trả v1
-T2: Ordering deploy support đọc v1 và v2
-T3: Checkout deploy support hiển thị cách tính mới
-T4: Bật feature flag cho một nhóm người dùng
-T5: Quan sát kết quả, tăng traffic theo từng đợt
-T6: Ngừng v1 sau khi mọi consumer trong phạm vi hỗ trợ đã chuyển
+T1: Pricing deploys support for pricing_v2, still returns v1
+T2: Ordering deploys support to read both v1 and v2
+T3: Checkout deploys support to display the new calculation
+T4: Enable feature flag for a subset of users
+T5: Observe outcomes, ramp traffic in stages
+T6: Retire v1 after all supported consumers have switched
 ~~~
 
-Cần phân biệt ba trạng thái: **code đã có**, **contract đã được dùng**, **tính năng đã bật**. Tách được chúng giúp từng nhóm triển khai độc lập dù thời điểm phát hành tính năng liên quan phải phối hợp.
+Distinguish three states: **code present**, **contract in use**, and **feature enabled**. Separating them lets teams deploy independently even when related feature launches must be coordinated.
 
-Feature flag không giải quyết mọi vấn đề. Một flag chỉ có ích nếu đường code cũ và mới cùng tồn tại an toàn, dữ liệu có thể dùng chung hoặc được tách theo phiên bản. Phải đặt owner, thời gian dọn flag và quan sát version nào đang hoạt động để tránh flag tồn tại mãi.
+Feature flags do not solve everything. A flag helps only if old and new code paths coexist safely and data can be shared or versioned. Assign flag owners, cleanup deadlines, and version telemetry to avoid permanent dead flags.
 
-## 14. Thiết kế một rollout có thể rollback
+## 14. Designing a Rollback-Capable Rollout
 
-Giả sử yêu cầu thay địa chỉ giao hàng từ chuỗi free-text sang cấu trúc country, province, district, addressLine.
+Suppose a requirement changes shipping address from a free-text string to structured `country`, `province`, `district`, and `addressLine`.
 
-**Trước thay đổi:**
+**Before change:**
 
 ~~~json
 { "shippingAddress": "12 Le Loi, District 1" }
 ~~~
 
-**Sau thay đổi mong muốn:**
+**Desired after change:**
 
 ~~~json
 {
@@ -393,153 +393,153 @@ Giả sử yêu cầu thay địa chỉ giao hàng từ chuỗi free-text sang c
 }
 ~~~
 
-Nếu thay ngay kiểu field shippingAddress từ string sang object, consumer cũ có thể lỗi deserialization; các đơn đặt trước vẫn chứa string.
+Changing `shippingAddress` directly from string to object breaks old consumers' deserialization, while older orders still store strings.
 
-Kế hoạch chuyển đổi:
+Migration plan:
 
-| Pha | Thao tác | Điều kiện an toàn |
+| Phase | Action | Safety Condition |
 | --- | --- | --- |
-| 0. Inventory | Liệt kê producer, consumer, database, mobile client và các bản đang chạy | Có owner và tập version thực tế |
-| 1. Expand | Thêm shippingAddressV2 tùy chọn; giữ shippingAddress cũ | Consumer cũ còn hoạt động |
-| 2. Reader migration | Consumer mới đọc V2 nếu có, fallback sang string nếu chưa có | Có test mixed version và dữ liệu lịch sử |
-| 3. Writer migration | Producer mới ghi cả V2 và legacy representation trong thời gian chuyển tiếp | Dual-write nhất quán, kiểm soát dữ liệu thiếu |
-| 4. Backfill | Chuyển dữ liệu cũ khi có thể; trường không phân tích được được đánh dấu xử lý | Worker idempotent, có thống kê và retry |
-| 5. Activation | Bật tính năng theo cohort/traffic và giám sát | Có công tắc tắt/giảm tải |
-| 6. Contract | Dừng field cũ sau khi hết consumer và rollback window | Bằng chứng consumer cũ đã ngừng |
-| 7. Cleanup | Xóa code/flag/migration tạm thời | Tài liệu và hợp đồng cập nhật |
+| 0. Inventory | List producers, consumers, databases, mobile clients, and running versions | Clear owners and real version list |
+| 1. Expand | Add optional `shippingAddressV2`; keep legacy `shippingAddress` | Old consumers keep working |
+| 2. Reader migration | New consumers read V2 if present, fall back to string if absent | Mixed-version and historical data tests pass |
+| 3. Writer migration | New producers write both V2 and legacy representation during transition | Consistent dual-write, missing-data checks |
+| 4. Backfill | Convert legacy data where possible; unparseable rows flagged for handling | Idempotent worker with stats and retries |
+| 5. Activation | Enable feature by cohort/traffic and monitor | Kill switch / load throttle ready |
+| 6. Contract | Stop legacy field after consumers and rollback window pass | Proof old consumers stopped |
+| 7. Cleanup | Remove temporary code/flags/migrations | Docs and contracts updated |
 
-**Rollback theo pha:** Trong pha 1–5, hạ version/flag phải còn đọc và xử lý được dữ liệu mới tạo. Nếu V2 mang thông tin mà string cũ không biểu diễn hết, cần xác định rõ backward representation bị mất gì, có chặn feature khi rollback hay cần một adapter. Sau pha contract, rollback về rất cũ có thể không còn được hỗ trợ; đây phải là quyết định vận hành được công bố.
+**Phased rollback:** During phases 1–5, downgrading versions/flags must still read and process newly created data. If V2 holds information that legacy strings cannot fully represent, define what backward representation loses, whether rollback blocks the feature, or whether an adapter is needed. After the contract phase, rolling back to very old versions may no longer be supported; this must be a published operational decision.
 
-Không coi “deploy xong trong năm phút” là lý do để bỏ qua cửa sổ mixed version. Retry, queue backlog, mobile client, multi-region và long-lived request có thể khiến nhiều phiên bản cùng tồn tại lâu hơn.
+Never treat “deployment finishes in five minutes” as a reason to skip the mixed-version window. Retries, queue backlogs, mobile clients, multi-region setups, and long-lived requests keep multiple versions coexisting much longer.
 
-## 15. Phụ thuộc về nghiệp vụ: lúc nào cần giữ phối hợp?
+## 15. Business Dependencies: When Should Coordination Be Kept?
 
-Một số thay đổi yêu cầu điều phối ngay cả khi deploy độc lập về kỹ thuật. Ví dụ quy định thuế mới có hiệu lực tại một thời điểm, hoặc luật phê duyệt giao dịch phải nhất quán trên Pricing, Checkout và Invoicing.
+Some changes require coordination even when technically deployable independently. Examples include new tax regulations taking effect at a specific timestamp, or transaction-approval rules needing consistency across Pricing, Checkout, and Invoicing.
 
-Có thể xử lý bằng cách:
+Handle this by:
 
-- Đưa chính sách được version hóa về một owner có thẩm quyền.
-- Phát hành code hỗ trợ chính sách mới sớm, kích hoạt theo effectiveAt hoặc feature flag khi đến giờ.
-- Ghi policyVersion/ruleVersion vào giao dịch để truy vết và tránh xử lý lại bằng luật khác.
-- Xác định rõ consumer nào cần được nâng cấp trước khi kích hoạt, rồi kiểm tra trạng thái readiness.
-- Thiết kế idempotency, retry và bù trừ cho quy trình phân tán.
+- Putting versioned policies under one authoritative owner.
+- Deploying code supporting the new policy early, activating at `effectiveAt` or via feature flag when the time arrives.
+- Recording `policyVersion`/`ruleVersion` on transactions for traceability and to avoid re-evaluating under different rules.
+- Identifying which consumers must upgrade before activation, then verifying readiness.
+- Designing idempotency, retries, and compensation for distributed workflows.
 
-**Đừng đánh đổi bất biến nghiệp vụ quan trọng lấy khẩu hiệu “mỗi service deploy lúc nào cũng được”.** Mục tiêu là dịch chuyển sự phối hợp từ bước thay binary sang bước kích hoạt nghiệp vụ có chủ đích, đồng thời giữ rollout và rollback an toàn.
+**Do not trade away critical business invariants for the slogan “every service deploys anytime.”** The goal is shifting coordination from binary swaps to deliberate business activation, while keeping rollouts and rollbacks safe.
 
-Nếu hai miền có thay đổi code đồng thời liên tục, sharing transaction/owned data rất chặt và luôn thay đổi vì cùng một lý do nghiệp vụ, cần xem lại bounded context hoặc lựa chọn modular monolith. Đôi khi một module thống nhất có chi phí điều hành thấp hơn hai service bị lockstep mãi mãi.
+If two domains constantly co-change code, share transactions/owned data tightly, and always change for the same business reason, revisit the bounded contexts or consider a modular monolith. Sometimes one unified module costs less to operate than two permanently lockstepped services.
 
-## 16. Chỉ báo nên theo dõi sau khi cải thiện
+## 16. Indicators to Track After Improvements
 
-Không chỉ đo số lần deploy. Nên đo cùng nhau:
+Do not measure deployment count alone. Track together:
 
-| Chỉ báo | Công thức/ý nghĩa | Cần hiểu đúng |
+| Indicator | Formula / Meaning | Proper Interpretation |
 | --- | --- | --- |
-| Tỷ lệ deploy độc lập | Số deploy không cần phối hợp version service khác / tổng deploy | Loại trừ việc chủ động gộp vì sản phẩm nhưng không bắt buộc kỹ thuật |
-| Phụ thuộc bắt buộc trên mỗi change | Số service khác phải nâng cấp trước khi change hoạt động an toàn | Phân biệt dependency lúc chạy với deploy dependency |
-| Lead time do chờ phối hợp | Thời gian chờ thay đổi ở team khác, migration hoặc release window | Đánh giá trên change có liên kết |
-| Rollback autonomy | Có thể hoàn nguyên service mà không rollback thành phần khác | Bao gồm schema và dữ liệu mới tạo |
-| Compatibility coverage | Các cặp version được test / cặp version có thể cùng chạy | Bổ sung semantic behavior, không chỉ parse schema |
-| Contract break incidents | Sự cố do schema, semantics, version mismatch | Theo dõi API, event, database, client |
-| Release blast radius | Số service/luồng nghiệp vụ bắt buộc thay đổi trong release | Đừng nhầm với số replica triển khai |
-| Migration debt | Số legacy contract/flag đang chờ loại bỏ, thời gian tồn tại | Nợ kỹ thuật tăng nếu expand mà không contract |
+| Independent deploy ratio | Deploys not requiring version coordination with other services / total deploys | Exclude voluntary product bundling not technically required |
+| Mandatory dependencies per change | Other services that must upgrade before change works safely | Distinguish runtime dependencies from deploy dependencies |
+| Lead time waiting on coordination | Time waiting for other teams' changes, migrations, or release windows | Evaluate on linked changes |
+| Rollback autonomy | Can revert a service without reverting other components | Includes schemas and newly created data |
+| Compatibility coverage | Tested version pairs / version pairs able to coexist | Include semantic behavior, not just schema parsing |
+| Contract break incidents | Incidents caused by schema, semantics, or version mismatch | Track APIs, events, databases, clients |
+| Release blast radius | Services/business flows forced to change in a release | Do not confuse with deployed replica count |
+| Migration debt | Legacy contracts/flags awaiting removal and their age | Tech debt grows if you expand without contracting |
 
-Ví dụ không nên báo “100% deployment độc lập” nếu pipeline chỉ deploy một image/service, nhưng mỗi release phải tạm dừng chờ ba service khác. Cũng không nên ép độc lập bằng cách để consumer âm thầm bỏ qua dữ liệu sai.
+For example, do not report “100% independent deployment” if a pipeline deploys one image/service yet every release pauses waiting on three other services. Nor should you fake independence by letting consumers silently ignore bad data.
 
-## 17. Các lỗi thường gặp khi sửa coupling
+## 17. Common Mistakes When Fixing Coupling
 
-### 17.1. “Chỉ cần tách repo và pipeline”
+### 17.1. “Just Split Repositories and Pipelines”
 
-Tách repository có thể giúp ownership và build, nhưng không sửa API breaking, shared DB hoặc state transition. Hãy chứng minh cặp version cũ/mới tương thích trước khi coi vấn đề được giải quyết.
+Splitting repositories helps ownership and builds, yet does not fix breaking APIs, shared DBs, or state transitions. Prove old/new version pairs are compatible before declaring victory.
 
-### 17.2. “Dùng message broker là hết coupling”
+### 17.2. “Using a Message Broker Eliminates Coupling”
 
-Broker giảm đồng bộ theo thời gian request, nhưng event có thể phá schema/semantics. Producer có thể nâng cấp trong khi message cũ vẫn nằm trong queue. Hãy thiết kế version, retention, retry, consumer idempotency và lifecycle của event.
+Brokers decouple request-time synchrony, yet events can still break schemas/semantics. Producers can upgrade while old messages sit in queues. Design versioning, retention, retries, consumer idempotency, and event lifecycles.
 
-### 17.3. “Cứ tăng API version là triển khai được”
+### 17.3. “Just Bump the API Version to Deploy”
 
-V1 và V2 cùng tồn tại là một cách giảm coupling, nhưng cần cơ chế chọn version, deprecation, telemetry người dùng, bảo trì bảo mật và chính sách xóa version cũ. Versioning không thay thế thiết kế semantics và compatibility test.
+Coexisting V1 and V2 reduce coupling, yet require version selection, deprecation, consumer telemetry, security maintenance, and sunset policies. Versioning does not replace semantic design and compatibility testing.
 
-### 17.4. “Database migration có thể chạy ngay lúc deploy”
+### 17.4. “Database Migrations Can Run Right at Deploy Time”
 
-Drop/rename cột trước khi code cũ biến mất sẽ làm rollback khó hoặc bất khả thi. Migration phải được chia pha, tính đến lock, dữ liệu lịch sử, concurrent writer và giới hạn rollback.
+Dropping/renaming columns before old code disappears makes rollback hard or impossible. Migrations must be phased, accounting for locks, historical data, concurrent writers, and rollback limits.
 
-### 17.5. “Chỉ test bản mới với bản mới”
+### 17.5. “Only Test New Version Against New Version”
 
-Môi trường staging toàn bản mới bỏ sót mismatch khi production chạy rolling update. Kiểm tra cả **old consumer/new producer**, **new consumer/old producer**, dữ liệu cũ/mới, event pending và rollback.
+An all-new staging environment misses mismatches occurring during production rolling updates. Test **old consumer/new producer**, **new consumer/old producer**, old/new data, pending events, and rollbacks.
 
-### 17.6. “Consumer bỏ qua lỗi là đã tương thích”
+### 17.6. “Ignoring Errors in Consumers Means Compatibility”
 
-Deserialization thành công nhưng logic dùng default sai có thể gây mất tiền hoặc vi phạm nghiệp vụ. Thiết kế default rõ ràng, kiểm tra status chưa biết, và từ chối thao tác an toàn hơn khi không đủ dữ liệu quan trọng.
+Succeeding deserialization while applying wrong defaults can lose money or violate business rules. Design explicit defaults, check unknown statuses, and fail safely when critical data are missing.
 
-### 17.7. “Cho mọi service dùng một model thống nhất”
+### 17.7. “Have Every Service Share One Unified Model”
 
-Shared domain library tạo coupling khi semantics thay đổi. Mỗi bounded context có mô hình riêng; tích hợp bằng hợp đồng và mapping rõ ràng, kể cả khi thêm chút code chuyển đổi.
+Shared domain libraries create coupling whenever semantics evolve. Each bounded context owns its model; integrate via explicit contracts and mappings, even if that adds small translation code.
 
-## 18. Checklist kiểm tra trước một release có thay đổi hợp đồng
+## 18. Pre-Release Checklist for Contract Changes
 
-1. **Owner:** Ai sở hữu API/event/data/policy? Có danh sách consumer đang dùng không?
-2. **Scope:** Thay đổi field, enum, state machine, dữ liệu, schema hay cấu hình nào?
-3. **Compatibility:** Producer và consumer cũ/mới tương tác thế nào? Test có bao gồm ngữ nghĩa nghiệp vụ không?
-4. **Mixed versions:** Rolling update, multi-region, mobile client, retry và queue có thể duy trì phiên bản cũ bao lâu?
-5. **Database:** Có expand schema trước không? Old code còn chạy được? Backfill có an toàn không?
-6. **Migration:** Ai chịu trách nhiệm từng pha expand, migrate, contract? Tiêu chí nào xác nhận có thể dừng v1?
-7. **Feature activation:** Có thể deploy code trước rồi bật hành vi sau không? Có điều kiện readiness không?
-8. **Rollback:** Hạ service hoặc tắt feature có giữ dữ liệu đúng? Có thay đổi không thể đảo ngược không?
-9. **Observation:** Có metrics, tracing, contract errors, DLQ, backlog và cảnh báo phù hợp không?
-10. **Cleanup:** Khi nào xóa field, handler, flag, adapter, bảng và code chuyển tiếp?
-11. **Ownership:** Runbook xử lý sự cố, người quyết định rollback và điểm dừng rollout đã rõ chưa?
-12. **Evidence:** Kết luận tương thích dựa trên test nào, version nào và môi trường nào?
+1. **Owner:** Who owns the API/event/data/policy? Is there a list of active consumers?
+2. **Scope:** Which fields, enums, state machines, data, schemas, or configs are changing?
+3. **Compatibility:** How do old/new producers and consumers interact? Do tests cover business semantics?
+4. **Mixed versions:** How long can rolling updates, multi-region setups, mobile clients, retries, and queues keep old versions alive?
+5. **Database:** Is the schema expanded first? Does old code keep running? Is backfill safe?
+6. **Migration:** Who owns each expand, migrate, and contract phase? What criteria confirm v1 can retire?
+7. **Feature activation:** Can code deploy first and behavior enable later? Are readiness checks in place?
+8. **Rollback:** Does downgrading a service or toggling off a feature preserve valid data? Are any changes irreversible?
+9. **Observation:** Are metrics, tracing, contract errors, DLQs, backlogs, and alerts ready?
+10. **Cleanup:** When will temporary fields, handlers, flags, adapters, tables, and transitional code be removed?
+11. **Ownership:** Are incident runbooks, rollback decision makers, and rollout stop conditions clear?
+12. **Evidence:** On which tests, versions, and environments is the compatibility conclusion based?
 
-Một release có thể đi qua nhiều bước có thứ tự **mà vẫn có tính triển khai độc lập**, miễn từng bước tạo trạng thái an toàn và có thể dừng. Thứ tự có kế hoạch không đồng nghĩa với yêu cầu thay đổi đồng thời trong một cửa sổ hẹp.
+A release may proceed through several ordered steps **and still remain independently deployable**, provided each step yields a safe, stoppable state. Planned ordering does not equate to simultaneous change within a narrow window.
 
-## 19. Bài thực hành: kiểm tra ranh giới Pricing–Ordering–Payments
+## 19. Practice Exercise: Auditing Pricing–Ordering–Payments Boundaries
 
-Giả sử doanh nghiệp bổ sung mã khuyến mại có thể áp dụng riêng cho từng item. Hiện tại:
+Suppose a business adds promo codes applicable per individual item. Currently:
 
-- Pricing trả totalAmount là số nguyên.
-- Ordering lưu totalAmount và các dòng hàng.
-- Payments nhận totalAmount từ Ordering và chỉ cho phép tạo payment một lần theo orderId.
-- Reporting đọc trực tiếp bảng orders để tính doanh thu.
+- Pricing returns `totalAmount` as an integer.
+- Ordering saves `totalAmount` and line items.
+- Payments receives `totalAmount` from Ordering and permits creating a payment only once per `orderId`.
+- Reporting queries the `orders` table directly to compute revenue.
 
-Phiên bản mới cần hỗ trợ itemDiscounts, totalBeforeDiscount, totalAfterDiscount và trạng thái PAYMENT_PENDING_REVIEW cho một số đơn hàng. Team đề xuất deploy đồng thời cả bốn ứng dụng.
+The new version must support `itemDiscounts`, `totalBeforeDiscount`, `totalAfterDiscount`, and a `PAYMENT_PENDING_REVIEW` status for some orders. The team proposes deploying all four applications simultaneously.
 
-Hãy thực hiện:
+Tasks:
 
-1. Xác định các phụ thuộc runtime, build, database và release cụ thể.
-2. Lập ma trận old/new cho API Pricing → Ordering và Ordering → Payments.
-3. Phân biệt field additive với thay đổi semantics của totalAmount và payment status.
-4. Đề xuất expand/migrate/contract cho API, event và bảng orders.
-5. Thiết kế cơ chế tránh thanh toán trùng khi message gửi lại hoặc consumer nhận hai version.
-6. Cho biết khi nào Reporting có thể tách khỏi bảng orders và nhận read model/event.
-7. Xác định những giai đoạn có thể rollback, giai đoạn nào cần roll forward.
-8. Đề xuất ba contract tests và ba integration/rollback tests chứng minh không cần deploy cùng một cửa sổ.
+1. Identify concrete runtime, build, database, and release dependencies.
+2. Build old/new matrices for Pricing → Ordering and Ordering → Payments APIs.
+3. Distinguish additive fields from semantic changes to `totalAmount` and payment status.
+4. Propose expand/migrate/contract steps for APIs, events, and the `orders` table.
+5. Design a mechanism preventing duplicate payments when messages resend or consumers receive two versions.
+6. Specify when Reporting can detach from the `orders` table onto read models/events.
+7. Identify which stages allow rollback and which require roll-forward.
+8. Propose three contract tests and three integration/rollback tests proving no simultaneous deployment window is needed.
 
-Một hướng phân tích khả thi:
+One viable analysis path:
 
 ~~~text
 Pricing:
-  - Bổ sung fields mới, giữ totalAmount cũ có định nghĩa rõ
-  - Công bố contract và hỗ trợ consumer cũ
+  - Add new fields, keep legacy totalAmount clearly defined
+  - Publish contract and support old consumers
 
 Ordering:
-  - Đọc cả định dạng cũ/mới trong thời gian chuyển tiếp
-  - Chốt snapshot giá/discount theo ruleVersion
-  - Chỉ phát status mới khi Payments đã có handler tương thích
+  - Read both old/new formats during transition
+  - Lock price/discount snapshot by ruleVersion
+  - Emit new status only after Payments deploys compatible handler
 
 Payments:
-  - Thêm handler đọc status mới trước khi Ordering phát ra
-  - Thực thi idempotency theo payment operation key
-  - Không ngầm coi trạng thái lạ là "đã thanh toán"
+  - Add handler reading new status before Ordering emits it
+  - Enforce idempotency by payment operation key
+  - Never silently treat unknown statuses as "paid"
 
 Reporting:
-  - Chuyển dần từ query trực tiếp bảng orders sang event/read model
-  - Kiểm tra sai lệch dữ liệu rồi gỡ quyền đọc bảng
+  - Migrate gradually from direct orders table queries to events/read model
+  - Verify data discrepancies, then revoke table read permissions
 ~~~
 
-Với thay đổi như trên, việc **kích hoạt chính sách giảm giá** có thể được điều phối ở một thời điểm do nghiệp vụ quyết định, trong khi deployment code cho từng service diễn ra trước đó và ở những ngày khác nhau.
+With such changes, **activating the discount policy** can be coordinated at a business-chosen time, while code deployments for each service occur earlier on separate days.
 
-## 20. Tóm lược quyết định kiến trúc
+## 20. Architectural Decision Summary
 
-Để nhận diện phụ thuộc triển khai và phát hành đồng bộ, luôn xuất phát từ **một thay đổi cụ thể** và hỏi: “Nếu chỉ triển khai service này, những phiên bản còn lại có tiếp tục xử lý đúng request, event, dữ liệu và trạng thái không?” Nếu câu trả lời là “không”, truy đến contract hoặc quyền sở hữu gây xung đột.
+To detect deployment dependencies and lockstep releases, always start from **a concrete change** and ask: “If only this service deploys, will remaining versions continue handling requests, events, data, and states accurately?” If the answer is “no,” trace the conflicting contract or ownership.
 
-Để giảm coupling, ưu tiên hợp đồng tương thích, owner dữ liệu rõ ràng, quản lý phiên bản, contract testing, migration theo pha và tách deployment khỏi feature activation. Chỉ xem xét gộp service hoặc thay đổi ranh giới nghiệp vụ sau khi đã xác định nguồn phụ thuộc thực sự. Thước đo thành công là **mỗi thay đổi có thể được triển khai, quan sát, tạm dừng và phục hồi trong một phạm vi kiểm soát được**, trong khi các bất biến nghiệp vụ vẫn được bảo vệ.
+To reduce coupling, prioritize compatible contracts, clear data owners, version management, contract testing, phased migrations, and decoupling deployment from feature activation. Consider merging services or shifting business boundaries only after identifying the real source of coupling. The measure of success is that **every change can be deployed, observed, paused, and recovered within a controlled scope**, while business invariants remain protected.

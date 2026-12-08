@@ -1,114 +1,114 @@
-# Phân biệt lịch sử nghiệp vụ với lịch sử sửa bản ghi
+# Distinguishing Business History from Record Modification History
 
-Một hệ thống có thể biết một bản ghi đang ở trạng thái nào nhưng vẫn không trả lời được hai câu hỏi quan trọng: **Điều gì đã xảy ra trong nghiệp vụ?** và **Ai đã thay đổi dữ liệu lưu trữ, thay đổi điều gì?** Hai câu hỏi này liên quan nhưng không giống nhau.
+A system may know what state a record is currently in yet still fail to answer two important questions: **What happened in the business?** and **Who changed the stored data, and what did they change?** These two questions are related, but they are not the same.
 
-Trong Domain-Driven Design (DDD), lịch sử nghiệp vụ ghi lại những sự kiện có ý nghĩa đối với hoạt động của domain: đơn hàng được đặt, hợp đồng được gia hạn, địa chỉ giao hàng được thay đổi, khoản thanh toán được hoàn. Lịch sử sửa bản ghi (record modification history) ghi lại dấu vết thay đổi dữ liệu: người dùng hoặc tiến trình nào đã sửa trường nào, giá trị trước và sau là gì, thay đổi được ghi nhận lúc nào.
+In Domain-Driven Design (DDD), business history records events meaningful to domain operations: an order was placed, a contract was renewed, a delivery address was changed, a payment was refunded. Record modification history records a data change trail: which user or process modified which field, what the before and after values were, and when the change was recorded.
 
-Một sự kiện nghiệp vụ có thể làm thay đổi nhiều bản ghi; một lần sửa bản ghi có thể chỉ là thao tác kỹ thuật và không tạo ra sự kiện nghiệp vụ. Thiết kế tốt cần xác định mục đích của từng loại lịch sử, dữ liệu cần lưu và cách truy vấn chúng.
+One business event can alter multiple records; one record modification may be a purely technical operation and produce no business event. A good design must identify the purpose of each type of history, what data to store, and how to query them.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt business history, audit trail, record history và change log.
-- Xác định câu hỏi nghiệp vụ hoặc kiểm toán mà mỗi loại lịch sử cần trả lời.
-- Mô hình hóa Domain Event và dấu vết thay đổi dữ liệu với cấu trúc phù hợp.
-- Phân biệt thời điểm sự việc xảy ra, thời điểm sự việc có hiệu lực và thời điểm hệ thống ghi nhận.
-- Hiểu valid time, transaction time và mô hình dữ liệu hai thời gian (bitemporal).
-- Chọn cách lưu lịch sử trong bảng riêng, event log, temporal table hoặc cơ chế audit.
-- Giữ lịch sử nhất quán với trạng thái hiện tại và bảo vệ dữ liệu nhạy cảm.
+- Distinguish business history, audit trail, record history, and change log.
+- Identify the business or auditing questions each type of history must answer.
+- Model Domain Events and data change trails with appropriate structures.
+- Distinguish when an event occurred, when it takes effect, and when the system recorded it.
+- Understand valid time, transaction time, and bitemporal data models.
+- Choose how to store history in dedicated tables, event logs, temporal tables, or audit mechanisms.
+- Keep history consistent with current state and protect sensitive data.
 
-## 1. Hai câu hỏi khác nhau về quá khứ
+## 1. Two Different Questions About the Past
 
-Hãy xét một đơn hàng có địa chỉ giao hàng được thay đổi sau khi khách đã đặt.
+Consider an order whose delivery address was changed after the customer placed it.
 
-Bộ phận chăm sóc khách hàng hỏi:
+Customer support asks:
 
-> Khách đã yêu cầu đổi địa chỉ giao hàng vào lúc nào? Yêu cầu đó được chấp nhận hay từ chối? Đơn hàng đã được chuyển đến địa chỉ nào theo quyết định cuối cùng?
+> When did the customer request to change the delivery address? Was that request approved or rejected? Which address was the order delivered to per the final decision?
 
-Đây là câu hỏi về **lịch sử nghiệp vụ**. Cần biết yêu cầu, quyết định, tác nhân, lý do và kết quả có ý nghĩa trong quy trình.
+This is a question about **business history**. You need to know the request, decision, actor, reason, and outcome meaningful in the workflow.
 
-Nhóm vận hành hoặc kiểm toán hỏi:
+The operations or audit team asks:
 
-> Trường shipping_address trong bản ghi Order đã được sửa lúc nào? Tài khoản nào thực hiện? Giá trị cũ và giá trị mới là gì? Thay đổi đến từ giao diện, API hay một job tự động?
+> When was the `shipping_address` field in the `Order` record edited? Which account performed it? What were the old value and the new value? Did the change come from the UI, an API, or an automated job?
 
-Đây là câu hỏi về **lịch sử sửa bản ghi**. Cần biết thao tác dữ liệu cụ thể, actor hoặc process, nguồn thay đổi và before/after.
+This is a question about **record modification history**. You need to know the concrete data operation, actor or process, source of change, and before/after values.
 
-Hai lịch sử có thể liên kết với nhau bằng command ID, correlation ID hoặc business event ID, nhưng chúng phục vụ hai mục đích khác nhau.
+The two histories can be linked via a command ID, correlation ID, or business event ID, but they serve two different purposes.
 
-| Góc nhìn | Lịch sử nghiệp vụ (Business History) | Lịch sử sửa bản ghi (Record Modification History) |
+| Perspective | Business History | Record Modification History |
 |---|---|---|
-| Câu hỏi chính | Điều gì đã xảy ra trong nghiệp vụ, vì sao và kết quả ra sao? | Dữ liệu nào đã bị thay đổi, ai/systems nào thay đổi và khi nào? |
-| Đơn vị ghi nhận | Sự kiện hoặc quyết định nghiệp vụ | Thao tác tạo/sửa/xóa bản ghi hoặc field |
-| Ngôn ngữ | Thuật ngữ của domain | Bảng, entity, field, operation, before/after |
-| Ví dụ | OrderCancelled, ContractRenewed | Order.status: PLACED → CANCELLED |
-| Tác nhân | Khách hàng yêu cầu, nhân viên phê duyệt, hệ thống xác nhận | User ID, service account, batch job, database process |
-| Thời gian | Thời điểm xảy ra hoặc có hiệu lực trong nghiệp vụ | Thời điểm thay đổi được ghi vào hệ thống |
-| Mục đích | Giải thích quy trình, quyết định, nghĩa vụ và kết quả | Điều tra thay đổi dữ liệu, kiểm soát truy cập, kiểm toán |
-| Cách truy vấn | Timeline theo khách hàng, hợp đồng, đơn hàng hoặc quy trình | Tra cứu thay đổi theo entity, field, actor, thời gian |
-| Chủ sở hữu | Domain/Bounded Context phát sinh sự kiện | Hạ tầng dữ liệu, ứng dụng hoặc hệ thống audit theo chính sách |
+| Primary question | What happened in the business, why, and what was the outcome? | Which data was changed, who/which systems changed it, and when? |
+| Recording unit | Business event or decision | Record or field create/update/delete operation |
+| Language | Domain terminology | Table, entity, field, operation, before/after |
+| Example | `OrderCancelled`, `ContractRenewed` | `Order.status`: `PLACED` -> `CANCELLED` |
+| Actor | Customer requesting, staff approving, system confirming | User ID, service account, batch job, database process |
+| Time | Time of occurrence or business effective time | Time the change was written to the system |
+| Purpose | Explaining workflows, decisions, obligations, and outcomes | Investigating data changes, access control, auditing |
+| Query pattern | Timeline by customer, contract, order, or workflow | Lookup of changes by entity, field, actor, time |
+| Owner | Domain/Bounded Context raising the event | Data infrastructure, application, or audit system per policy |
 
-## 2. Lịch sử nghiệp vụ ghi lại điều có ý nghĩa với domain
+## 2. Business History Records What Is Meaningful to the Domain
 
-### Business event không chỉ là một lần UPDATE
+### A business event is not just an UPDATE
 
-Giả sử một đơn hàng chuyển từ PLACED sang CANCELLED. Một câu lệnh SQL có thể cập nhật cột status. Nhưng nghiệp vụ có thể cần ghi nhận:
+Suppose an order transitions from `PLACED` to `CANCELLED`. A SQL statement can update the `status` column. Yet the business may need to record:
 
-- Khách hàng yêu cầu hủy.
-- Nhân viên xác minh đơn chưa được bàn giao cho đơn vị vận chuyển.
-- Chính sách cho phép hủy.
-- Đơn được hủy lúc một thời điểm cụ thể.
-- Yêu cầu giữ hàng được giải phóng.
-- Khoản thanh toán được yêu cầu hoàn lại.
+- The customer requested cancellation.
+- Staff verified the order had not been handed over to the carrier.
+- Policy permitted cancellation.
+- The order was canceled at a specific time.
+- The stock hold was released.
+- The payment was requested to be refunded.
 
-Một UPDATE status không thể tự diễn đạt đầy đủ những sự việc này. Domain có thể phát sinh OrderCancellationRequested, OrderCancelled và RefundRequested ở những thời điểm khác nhau. Mỗi event có nghĩa riêng và có thể thuộc các aggregate hoặc context khác nhau.
+A single `status` UPDATE cannot express all of these facts on its own. The domain may emit `OrderCancellationRequested`, `OrderCancelled`, and `RefundRequested` at different points in time. Each event has its own meaning and may belong to different aggregates or contexts.
 
-### Business history trả lời được câu hỏi của chuyên gia nghiệp vụ
+### Business history answers domain experts' questions
 
-Một timeline nghiệp vụ có thể trình bày:
+A business timeline might present:
 
 ~~~text
 10:02  OrderPlaced
-       Khách đặt đơn ORD-1001.
+       Customer placed order ORD-1001.
 
 10:05  PaymentAuthorized
-       Khoản thanh toán được ngân hàng chấp thuận.
+       Payment authorized by bank.
 
 10:12  CancellationRequested
-       Khách yêu cầu hủy vì chọn nhầm địa chỉ.
+       Customer requested cancellation due to selecting wrong address.
 
 10:14  OrderCancelled
-       Đơn được hủy trước khi bàn giao cho đơn vị vận chuyển.
+       Order canceled prior to handover to carrier.
 
 10:15  StockReservationReleased
-       Hàng đã giữ được giải phóng.
+       Reserved inventory released.
 
 10:16  RefundRequested
-       Yêu cầu hoàn tiền được gửi đến Payment Context.
+       Refund request sent to Payment Context.
 ~~~
 
-Timeline này không nhất thiết tương ứng một bảng duy nhất. Nó có thể tổng hợp các sự kiện từ nhiều aggregate hoặc bounded context. Điều quan trọng là mỗi sự kiện có định danh, ngữ nghĩa và thời điểm rõ ràng.
+This timeline does not necessarily correspond to a single table. It may aggregate events from multiple aggregates or bounded contexts. What matters is that each event has a clear identifier, semantics, and point in time.
 
-### Business history có thể tồn tại mà không có thay đổi trên một bản ghi hiện tại
+### Business history can exist without any change to a current record
 
-Ví dụ, một khách hàng gửi yêu cầu đổi lịch giao hàng nhưng yêu cầu bị từ chối vì hàng đã được bàn giao. Hệ thống vẫn cần ghi nhận yêu cầu và quyết định từ chối, dù địa chỉ hoặc lịch giao hàng hiện tại không đổi.
+For example, a customer submits a request to reschedule delivery, but the request is rejected because the goods have already been handed over. The system still needs to record the request and the rejection decision, even though the current delivery address or schedule did not change.
 
-Ngược lại, một job chuẩn hóa chữ hoa/thường trong dữ liệu có thể sửa hàng nghìn bản ghi nhưng không tạo ra sự kiện nghiệp vụ riêng cho từng khách hàng. Đây là thay đổi dữ liệu cần audit theo chính sách, không nhất thiết là business event.
+Conversely, a job normalizing letter casing in data might modify thousands of records without generating a separate business event for each customer. That is a data change requiring auditing per policy, not necessarily a business event.
 
-## 3. Lịch sử sửa bản ghi ghi lại dấu vết thay đổi dữ liệu
+## 3. Record Modification History Leaves a Data Change Trail
 
-### Một record change thường có những thành phần nào?
+### What components does a record change typically contain?
 
-Một bản ghi audit thường ghi:
+An audit record typically records:
 
-- Loại đối tượng hoặc bảng bị thay đổi.
-- Định danh bản ghi.
-- Operation: INSERT, UPDATE hoặc DELETE.
-- Thời điểm hệ thống ghi nhận thay đổi.
-- Actor: user, service account hoặc job.
-- Nguồn thay đổi: API, UI, import, migration hoặc batch.
-- Các field thay đổi cùng giá trị trước và sau.
-- Request ID, transaction ID hoặc correlation ID nếu có.
+- Type of object or table modified.
+- Record identifier.
+- Operation: `INSERT`, `UPDATE`, or `DELETE`.
+- Timestamp when the system recorded the change.
+- Actor: user, service account, or job.
+- Source of change: API, UI, import, migration, or batch.
+- Changed fields with before and after values.
+- Request ID, transaction ID, or correlation ID if available.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -136,118 +136,118 @@ Ví dụ:
 }
 ~~~
 
-Đây là ví dụ về record audit. Nó mô tả dữ liệu đã được cập nhật, nhưng không giải thích toàn bộ chính sách nghiệp vụ khiến việc hủy được chấp nhận. Muốn trả lời câu hỏi đó, cần business event hoặc hồ sơ quyết định tương ứng.
+This is an example of record auditing. It describes what data was updated, but does not explain the full business policy that allowed the cancellation to be accepted. To answer that question, the corresponding business event or decision record is needed.
 
-### Audit log không phải là bản sao đầy đủ của bảng
+### Audit logs are not full table copies
 
-Không nhất thiết lưu toàn bộ row trước và sau trong mọi lần cập nhật. Có thể lưu:
+It is not necessary to store the entire before and after row on every update. You can store:
 
-- Chỉ field thay đổi và before/after.
-- Snapshot đầy đủ trước/sau khi có yêu cầu điều tra hoặc khôi phục.
-- Một tập thuộc tính được chọn theo mức độ nhạy cảm và yêu cầu kiểm toán.
+- Only the changed fields and before/after values.
+- Full before/after snapshots when required for investigation or restoration.
+- A selected subset of attributes based on sensitivity and audit requirements.
 
-Lưu full row giúp khôi phục và so sánh dễ hơn nhưng tăng dung lượng, rủi ro lộ dữ liệu và chi phí quản trị. Lưu field diff tiết kiệm hơn nhưng cần schema và công cụ diễn giải ổn định.
+Storing full rows makes restoration and comparison easier, but increases storage size, data exposure risk, and governance cost. Storing field diffs is more economical, though it requires stable schemas and interpretation tools.
 
-### Không phải mọi thao tác dữ liệu đều là hành vi nghiệp vụ
+### Not every data operation is a business behavior
 
-Các thay đổi như:
+Changes such as:
 
-- Sửa định dạng email do migration.
-- Cập nhật cột cache hoặc search vector.
-- Đổi trạng thái kỹ thuật của một job.
-- Backfill một field mới.
-- Sửa lỗi dữ liệu theo yêu cầu vận hành.
+- Fixing email formatting during a migration.
+- Updating a cache or search vector column.
+- Changing the technical status of a job.
+- Backfilling a new field.
+- Fixing data errors per operational request.
 
-có thể cần record audit hoặc deployment log, nhưng không nhất thiết tạo Domain Event. Đừng đặt tên những thao tác kỹ thuật này thành các sự kiện nghiệp vụ chỉ để mọi thay đổi đều có một message.
+may need a record audit or deployment log, but do not necessarily generate a Domain Event. Do not name these technical operations as business events just so every change produces a message.
 
-## 4. Business History, Domain Event, Audit Log và Event Sourcing
+## 4. Business History, Domain Events, Audit Logs, and Event Sourcing
 
-Các khái niệm có liên hệ nhưng không thể thay thế tùy tiện.
+These concepts are related, yet cannot substitute for one another arbitrarily.
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Domain Event | Ghi nhận sự việc có ý nghĩa đã xảy ra trong một bounded context | OrderPlaced |
-| Business History | Timeline hoặc hồ sơ các sự kiện/quyết định nghiệp vụ | Lịch sử đặt, hủy và hoàn tiền của đơn |
-| Record Audit Trail | Ghi dấu thay đổi dữ liệu và actor | Field status đổi từ PLACED sang CANCELLED |
-| Application/Technical Log | Chẩn đoán hoạt động kỹ thuật | Request timeout, SQL error |
-| Event Sourcing | Dùng event stream làm nguồn dữ liệu chính để dựng trạng thái | Replay OrderPlaced, LineAdded, OrderCancelled |
+| Domain Event | Records a meaningful event that occurred in a bounded context | `OrderPlaced` |
+| Business History | Timeline or record of business events/decisions | Order placement, cancellation, and refund history |
+| Record Audit Trail | Tracks data modifications and actors | Field `status` changed from `PLACED` to `CANCELLED` |
+| Application/Technical Log | Diagnoses technical operations | Request timeout, SQL error |
+| Event Sourcing | Uses an event stream as the primary data source to build state | Replay `OrderPlaced`, `LineAdded`, `OrderCancelled` |
 
-### Domain Event và Business History
+### Domain Event and Business History
 
-Domain Event là một biểu diễn có cấu trúc của sự kiện miền. Business History là góc nhìn hoặc hồ sơ lịch sử được xây dựng từ những sự kiện đó, có thể bổ sung thông tin về quyết định, actor và trạng thái quy trình.
+A Domain Event is a structured representation of a domain event. Business History is a historical view or record built from those events, potentially enriched with decision, actor, and workflow state information.
 
-Một domain event có thể được xử lý bởi nhiều consumer. Không phải mọi consumer đều cần toàn bộ timeline. Business History có thể là một read model được tổng hợp cho màn hình hỗ trợ hoặc kiểm toán nghiệp vụ.
+One domain event can be handled by multiple consumers. Not every consumer needs the full timeline. Business History can be a read model aggregated for support screens or business auditing.
 
-### Audit Trail và Technical Log
+### Audit Trail and Technical Log
 
-Audit trail phải trả lời được ai đã thực hiện thay đổi nào và khi nào theo chính sách lưu trữ. Technical log chủ yếu giúp chẩn đoán lỗi và theo dõi vận hành. Log thông thường có thể bị rotate, sampling hoặc xóa theo retention ngắn; do đó không nên coi log ứng dụng là audit trail chính thức nếu chưa có bảo đảm về tính toàn vẹn và lưu giữ.
+An audit trail must reliably answer who performed which change and when according to retention policies. Technical logs primarily help diagnose errors and monitor operations. Ordinary logs can be rotated, sampled, or deleted on short retention cycles; therefore, application logs should not be treated as an official audit trail without guarantees of integrity and retention.
 
-### Event Sourcing không phải điều kiện để có Business History
+### Event Sourcing is not a prerequisite for Business History
 
-Có thể lưu trạng thái hiện tại trong bảng quan hệ, lưu Domain Event qua outbox và lưu lịch sử nghiệp vụ ở bảng riêng. Cách đó vẫn tạo được timeline mà không cần Event Sourcing.
+You can store current state in relational tables, publish Domain Events via an outbox, and store business history in a dedicated table. That approach still produces a timeline without needing Event Sourcing.
 
-Event Sourcing phù hợp khi event stream thực sự là nguồn dữ liệu chính, tổ chức cần tái dựng trạng thái từ chuỗi sự kiện và chấp nhận chi phí về versioning, replay, projection, snapshot và vận hành. Nếu chỉ cần biết ai sửa field nào, audit table thường phù hợp hơn.
+Event Sourcing fits when the event stream is truly the primary source of truth, the organization needs to reconstruct state from event sequences, and it accepts the costs of versioning, replay, projections, snapshots, and operations. If you only need to know who edited which field, an audit table is usually more appropriate.
 
-## 5. Thời gian trong lịch sử: occurred, effective và recorded
+## 5. Time in History: occurred, effective, and recorded
 
-Một trong những nguyên nhân khiến lịch sử khó hiểu là hệ thống dùng một cột timestamp cho nhiều ý nghĩa.
+One reason history becomes confusing is systems using a single timestamp column for multiple meanings.
 
-### Occurred time: sự việc xảy ra khi nào?
+### Occurred time: when did the event happen?
 
-Occurred time là thời điểm sự kiện diễn ra theo cách định nghĩa của domain. Ví dụ, khách nhấn nút gửi yêu cầu hủy lúc 10:12:00.
+Occurred time is when the event took place as defined by the domain. For instance, the customer clicked submit cancellation request at 10:12:00.
 
-### Effective time: sự việc có hiệu lực từ khi nào?
+### Effective time: from when does the event take effect?
 
-Effective time là thời điểm một sự thật hoặc quyết định bắt đầu có hiệu lực trong nghiệp vụ. Nó có thể khác thời điểm sự kiện được ghi nhận.
+Effective time is when a fact or decision starts taking effect in the business. It can differ from when the event was recorded.
 
-Ví dụ, một hợp đồng được gia hạn từ ngày 1/11 nhưng nhân viên nhập quyết định vào hệ thống ngày 3/11. Ngày 1/11 là effective date; ngày 3/11 là thời điểm hệ thống ghi nhận.
+For example, a contract is renewed starting November 1, but a staff member enters the decision into the system on November 3. November 1 is the effective date; November 3 is when the system recorded it.
 
-### Recorded time: hệ thống biết điều đó từ khi nào?
+### Recorded time: from when did the system know it?
 
-Recorded time là thời điểm thông tin được lưu vào hệ thống. Nó rất quan trọng khi cần giải thích hệ thống đã biết gì tại một thời điểm trong quá khứ.
+Recorded time is when the information was saved into the system. It is critical when explaining what the system knew at a point in the past.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 |---|---|
-| occurredAt | 2026-11-03T09:00:00Z |
-| effectiveFrom | 2026-11-01T00:00:00Z |
-| recordedAt | 2026-11-03T09:00:05Z |
+| `occurredAt` | `2026-11-03T09:00:00Z` |
+| `effectiveFrom` | `2026-11-01T00:00:00Z` |
+| `recordedAt` | `2026-11-03T09:00:05Z` |
 
-Một timeline nghiệp vụ chỉ dựa vào recordedAt có thể khiến người xem nghĩ hợp đồng bắt đầu ngày 3/11. Nếu cần phản ánh thời điểm hiệu lực, phải lưu effectiveFrom riêng.
+A business timeline relying solely on `recordedAt` may lead viewers to think the contract started on November 3. If effective timing must be reflected, store `effectiveFrom` separately.
 
-### Không nhầm thời điểm nghiệp vụ với thời điểm cập nhật database
+### Do not confuse business time with database update time
 
-updated_at thường chỉ cho biết row được cập nhật lần cuối. Nó không cho biết sự kiện nghiệp vụ có hiệu lực từ khi nào, ai yêu cầu thay đổi hay những lần thay đổi trước đó.
+`updated_at` usually only shows when a row was last updated. It does not indicate when a business event took effect, who requested the change, or prior changes.
 
-Một bản ghi có thể được cập nhật nhiều lần nhưng updated_at chỉ giữ lần cuối. Vì vậy, nó không phải lịch sử.
+A record can be updated many times, while `updated_at` keeps only the latest one. Therefore, it is not history.
 
-## 6. Valid Time và Transaction Time
+## 6. Valid Time and Transaction Time
 
-Temporal data modeling thường phân biệt hai trục thời gian.
+Temporal data modeling commonly distinguishes two time axes.
 
-- **Valid Time**: khoảng thời gian một sự thật có hiệu lực trong thế giới nghiệp vụ.
-- **Transaction Time**: khoảng thời gian hệ thống lưu giữ và xem sự thật đó là phiên bản đang được ghi nhận.
+- **Valid Time**: the period during which a fact is effective in the business world.
+- **Transaction Time**: the period during which the system stores and treats that fact as the recorded version.
 
-### Ví dụ thay đổi địa chỉ có hiệu lực hồi tố
+### Example of a retroactively effective address change
 
-Ngày 5/11, nhân viên nhận được xác nhận rằng địa chỉ khách hàng đã thay đổi từ ngày 1/11. Hệ thống chỉ được cập nhật vào ngày 5/11.
+On November 5, staff receive confirmation that a customer's address changed effective November 1. The system is only updated on November 5.
 
-| Trục thời gian | Bắt đầu |
+| Time Axis | Start |
 |---|---|
 | Valid time | 2026-11-01 |
 | Transaction time | 2026-11-05 |
 
-Nếu chỉ lưu một timestamp, hệ thống không thể trả lời đồng thời:
+If only a single timestamp is stored, the system cannot answer both questions simultaneously:
 
-- Ngày 2/11, địa chỉ có hiệu lực theo thông tin hiện nay là gì?
-- Ngày 2/11, hệ thống lúc đó đang biết địa chỉ nào?
+- On November 2, what is the effective address according to current knowledge?
+- On November 2, which address did the system know at that time?
 
-Câu đầu hỏi theo valid time. Câu sau hỏi theo transaction time.
+The first question queries by valid time. The second queries by transaction time.
 
-### Bitemporal: lưu cả hai trục
+### Bitemporal: storing both axes
 
-Một mô hình bitemporal giữ cả valid-time range và transaction-time range:
+A bitemporal model retains both a valid-time range and a transaction-time range:
 
 ~~~text
 CustomerAddressHistory
@@ -259,25 +259,25 @@ CustomerAddressHistory
 + recorded_to
 ~~~
 
-- valid_from/valid_to: khoảng thời gian địa chỉ có hiệu lực.
-- recorded_from/recorded_to: khoảng thời gian hệ thống coi phiên bản này là thông tin được ghi nhận.
+- `valid_from`/`valid_to`: period during which the address is effective.
+- `recorded_from`/`recorded_to`: period during which the system considers this version as recorded knowledge.
 
-Ví dụ:
+Example:
 
 | Address | Valid From | Valid To | Recorded From | Recorded To |
 |---|---|---|---|---|
-| 12 A Street | 01/01 | vô hạn | 01/01 | 05/11 |
-| 18 B Street | 01/11 | vô hạn | 05/11 | vô hạn |
+| 12 A Street | 01/01 | infinity | 01/01 | 05/11 |
+| 18 B Street | 01/11 | infinity | 05/11 | infinity |
 
-Dòng thứ hai được ghi nhận vào ngày 5/11 nhưng có hiệu lực từ ngày 1/11. Dòng đầu phản ánh điều hệ thống đã ghi nhận trước ngày 5/11. Khi truy vấn “hệ thống đã biết gì ngày 2/11?”, chọn phiên bản có recorded range chứa ngày 2/11. Khi truy vấn “địa chỉ có hiệu lực ngày 2/11 theo hiểu biết hiện nay?”, chọn valid range chứa ngày 2/11 trong phiên bản hiện hành.
+The second row was recorded on November 5 but is effective from November 1. The first row reflects what the system had recorded prior to November 5. When querying "what did the system know on November 2?", select the version whose recorded range contains November 2. When querying "what address was effective on November 2 according to current understanding?", select the valid range containing November 2 among active versions.
 
-Bitemporal hữu ích cho hợp đồng, giá, chính sách, bảo hiểm, thuế, quyền lợi hoặc hồ sơ cần giải thích cả hiệu lực nghiệp vụ lẫn lịch sử ghi nhận. Nó làm schema và truy vấn phức tạp hơn; chỉ dùng khi hai câu hỏi thời gian thực sự cần thiết.
+Bitemporal modeling is useful for contracts, prices, policies, insurance, taxes, entitlements, or records needing to explain both business validity and recording history. It increases schema and query complexity; use it only when both temporal questions are genuinely needed.
 
-## 7. Thiết kế mô hình dữ liệu cho Business History
+## 7. Designing the Data Model for Business History
 
-### Bảng sự kiện nghiệp vụ
+### Business event table
 
-Một bảng lịch sử nghiệp vụ có thể chứa:
+A business history table might contain:
 
 ~~~sql
 CREATE TABLE business_event (
@@ -301,26 +301,26 @@ CREATE INDEX ix_business_event_subject_time
     ON business_event(subject_type, subject_id, occurred_at);
 ~~~
 
-Đây là schema minh họa theo PostgreSQL. Một hệ thống có thể tách event store, outbox và business-history projection thành các bảng riêng. subject_id dùng chuỗi để minh họa nhiều loại ID; production nên xác định quy tắc định danh và kiểu dữ liệu phù hợp.
+This is an illustrative PostgreSQL schema. A system can separate the event store, outbox, and business-history projection into separate tables. `subject_id` uses a string to illustrate diverse ID types; production schemas should define proper identification rules and data types.
 
-Các field có ý nghĩa:
+Meaningful fields:
 
-- event_id: định danh duy nhất của sự kiện.
-- subject_type/subject_id: đối tượng hoặc quy trình mà sự kiện liên quan.
-- event_type/event_version: loại sự kiện và phiên bản schema.
-- occurred_at: thời điểm sự việc xảy ra.
-- effective_at: thời điểm có hiệu lực nếu khác occurred_at.
-- recorded_at: thời điểm hệ thống ghi nhận.
-- actor_type/actor_id: tác nhân nghiệp vụ hoặc hệ thống.
-- reason_code: lý do có mã ổn định.
-- correlation_id/causation_id: liên kết các bước trong quy trình.
-- payload: dữ liệu cần thiết để giải thích sự kiện.
+- `event_id`: unique identifier of the event.
+- `subject_type`/`subject_id`: object or workflow the event pertains to.
+- `event_type`/`event_version`: event type and schema version.
+- `occurred_at`: when the event occurred.
+- `effective_at`: when it takes effect if different from `occurred_at`.
+- `recorded_at`: when the system recorded it.
+- `actor_type`/`actor_id`: business or system actor.
+- `reason_code`: stable coded reason.
+- `correlation_id`/`causation_id`: links steps in a workflow.
+- `payload`: data needed to explain the event.
 
-Không nên mặc định mọi event phải chứa toàn bộ before/after. Domain Event mô tả sự việc và dữ liệu nghiệp vụ cần thiết; chi tiết thay đổi field có thể thuộc audit trail riêng.
+Do not assume every event must contain full before/after state. A Domain Event describes what happened and necessary business data; field-level change details can belong in a separate audit trail.
 
-### Bảng lịch sử chuyển trạng thái
+### State transition history table
 
-Với một entity có state machine đơn giản, có thể lưu lịch sử chuyển trạng thái:
+For an entity with a simple state machine, state transitions can be stored:
 
 ~~~sql
 CREATE TABLE order_status_history (
@@ -339,17 +339,17 @@ CREATE TABLE order_status_history (
 );
 ~~~
 
-Bảng này tập trung vào trạng thái đơn hàng, có thể là projection của Domain Event hoặc được ghi cùng transaction với Order. Nếu event store đã là nguồn chính, không nên duy trì hai lịch sử độc lập mà không có quy tắc đồng bộ.
+This table focuses on order status and can be a projection of Domain Events or written within the same transaction as `Order`. If an event store is already the primary source, do not maintain two independent histories without a synchronization rule.
 
-### Business History không nhất thiết là event store
+### Business History does not have to be an event store
 
-Bảng business_event ở ví dụ có thể chỉ lưu các sự kiện cần hiển thị và truy vấn lịch sử. Nếu hệ thống không dùng Event Sourcing, trạng thái hiện tại vẫn có thể nằm ở bảng orders. Khi đó, cần xác định nguồn nào là nguồn đáng tin cậy và cách khôi phục nếu projection history bị lỗi.
+The `business_event` table in the example can simply store events needed for historical display and querying. If the system does not use Event Sourcing, current state can remain in the `orders` table. In that case, define which source is authoritative and how to recover if the history projection fails.
 
-## 8. Thiết kế Record Audit Trail
+## 8. Designing a Record Audit Trail
 
-### Audit table cho thay đổi field
+### Audit table for field changes
 
-Một schema tổng quát có thể dùng JSONB để lưu diff:
+A general schema can use `JSONB` to store diffs:
 
 ~~~sql
 CREATE TABLE record_audit (
@@ -373,7 +373,7 @@ CREATE INDEX ix_record_audit_actor_time
     ON record_audit(actor_id, changed_at DESC);
 ~~~
 
-Ví dụ payload changes:
+Example `changes` payload:
 
 ~~~json
 {
@@ -388,18 +388,18 @@ Ví dụ payload changes:
 }
 ~~~
 
-Một record audit có thể được tạo bởi ứng dụng, ORM listener, database trigger hoặc CDC pipeline. Mỗi cách có trade-off:
+A record audit can be generated by the application, ORM listeners, database triggers, or a CDC pipeline. Each approach has trade-offs:
 
-| Cách thu thập | Ưu điểm | Hạn chế |
+| Collection Method | Advantages | Limitations |
 |---|---|---|
-| Application-level audit | Biết actor, use case và ngữ cảnh request | Có thể bị bỏ qua bởi writer khác nếu không áp dụng thống nhất |
-| ORM listener/callback | Tự động theo dõi entity được ORM quản lý | Bulk SQL hoặc writer ngoài ORM có thể không đi qua callback |
-| Database trigger | Ghi nhận thay đổi ở DB bất kể ứng dụng nào ghi | Khó biết ý nghĩa nghiệp vụ; actor ứng dụng cần được truyền vào DB context |
-| CDC | Đọc thay đổi từ transaction log, phù hợp pipeline | Dữ liệu kỹ thuật, phụ thuộc schema và cấu hình database |
+| Application-level audit | Knows actor, use case, and request context | Can be bypassed by other writers if not applied uniformly |
+| ORM listener/callback | Automatically tracks ORM-managed entities | Bulk SQL or non-ORM writers bypass callbacks |
+| Database trigger | Records DB changes regardless of which application writes | Hard to know business meaning; application actor must be passed into DB context |
+| CDC | Reads changes from transaction logs, suited for pipelines | Technical data, dependent on schema and database configuration |
 
-Có thể kết hợp nhiều lớp, nhưng phải tránh ghi trùng hoặc tạo hai nguồn audit có semantics khác nhau.
+Multiple layers can be combined, but avoid duplicate entries or two audit sources with conflicting semantics.
 
-### Ví dụ Java về audit diff
+### Java example of an audit diff
 
 ~~~java
 public record FieldChange(
@@ -424,13 +424,13 @@ public record RecordAuditEntry(
 }
 ~~~
 
-Đây là DTO minh họa cho audit adapter, không phải Domain Entity. Trong triển khai thực tế, before/after cần được chuẩn hóa thành kiểu có thể serialize an toàn; tránh giữ object mutable hoặc ghi trực tiếp thông tin nhạy cảm.
+This is an illustrative DTO for an audit adapter, not a Domain Entity. In a real implementation, `before`/`after` must be normalized into safely serializable types; avoid holding mutable objects or directly logging sensitive data.
 
-## 9. Mô hình Domain Event trong Java
+## 9. Modeling Domain Events in Java
 
-### Event mang ý nghĩa nghiệp vụ
+### Events carry business meaning
 
-Ví dụ, khi khách hàng yêu cầu đổi địa chỉ giao hàng và yêu cầu được chấp nhận:
+For example, when a customer requests to change a delivery address and the request is approved:
 
 ~~~java
 public record OrderDeliveryAddressChanged(
@@ -446,11 +446,11 @@ public record OrderDeliveryAddressChanged(
 }
 ~~~
 
-Sự kiện này trả lời điều gì đã xảy ra: địa chỉ giao hàng của đơn đã thay đổi. previousAddress và newAddress là snapshot tại thời điểm quyết định; requestedBy và reasonCode giúp giải thích tác nhân và lý do. Nếu địa chỉ chứa thông tin cá nhân, payload phải được tối thiểu hóa và bảo vệ theo chính sách.
+This event answers what happened: the order's delivery address changed. `previousAddress` and `newAddress` are snapshots at decision time; `requestedBy` and `reasonCode` help explain the actor and reason. If addresses contain personal information, payloads must be minimized and protected per policy.
 
-Không phải mọi event đều cần cả previousAddress và newAddress. Có thể chỉ lưu address ID/version và tham chiếu tới hồ sơ được bảo vệ nếu yêu cầu lịch sử không cần snapshot đầy đủ.
+Not every event needs both `previousAddress` and `newAddress`. Storing only an address ID/version and a reference to a protected record can suffice if history requirements do not need full snapshots.
 
-### Aggregate bảo vệ hành vi, không phát event từ setter
+### Aggregates guard behavior, do not emit events from setters
 
 ~~~java
 public final class Order {
@@ -497,13 +497,13 @@ public final class Order {
 }
 ~~~
 
-Đây là ví dụ khái niệm. Constructor, null checks, value object và cách khôi phục aggregate được lược bớt. Thời điểm và actor được truyền từ application layer; aggregate không tự đọc đồng hồ hệ thống hoặc lấy user session. Event chỉ được tạo sau khi điều kiện thay đổi hợp lệ.
+This is a conceptual example. Constructors, null checks, value objects, and aggregate rehydration are omitted. Time and actor are passed from the application layer; the aggregate does not read the system clock or user session on its own. The event is only created after change preconditions are valid.
 
-### Ghi event cùng transaction với trạng thái
+### Writing events in the same transaction as state
 
-Nếu Order đã đổi địa chỉ nhưng việc lưu event thất bại, business history có thể thiếu sự kiện. Nếu event được gửi ra broker trước khi transaction commit rồi transaction rollback, consumer có thể thấy một thay đổi chưa xảy ra.
+If `Order` changes its address but saving the event fails, business history may miss an event. If an event is sent to a broker before the transaction commits and the transaction rolls back, consumers may observe a change that never occurred.
 
-Transactional Outbox giải quyết khoảng hở này:
+The Transactional Outbox solves this gap:
 
 ~~~text
 Application Service
@@ -524,16 +524,16 @@ Message Broker
 Business History / Other Context
 ~~~
 
-Outbox record được ghi trong cùng transaction với aggregate. Relay gửi sau commit và có thể retry. Consumer cần idempotency vì message có thể được giao lại. Nếu business history nằm trong cùng database và cần đồng bộ tức thì, có thể ghi projection trong transaction; nếu nằm ở context riêng, event/outbox thường phù hợp hơn.
+The outbox record is written inside the same transaction as the aggregate. The relay dispatches after commit and can retry. Consumers require idempotency because messages can be redelivered. If business history resides in the same database and needs immediate synchronization, projections can be written in the transaction; if it lives in a separate context, events/outbox are usually more appropriate.
 
-## 10. Quan hệ giữa trạng thái hiện tại và lịch sử
+## 10. Relationship Between Current State and History
 
-Một mô hình thường có hai phần:
+A model typically has two parts:
 
-- **Current state**: trạng thái hiện tại để xử lý use case nhanh.
-- **History**: dấu vết các sự kiện hoặc phiên bản trước đó để giải thích quá trình.
+- **Current state**: current state for fast use case processing.
+- **History**: trail of prior events or versions to explain the journey.
 
-Ví dụ:
+Example:
 
 ~~~text
 orders
@@ -554,21 +554,21 @@ record_audit
 + changed_at = 10:14:22
 ~~~
 
-Ba dòng trên có thể cùng nói về một lần hủy, nhưng mỗi phần trả lời một câu hỏi khác nhau:
+The three blocks above may all describe one cancellation, yet each part answers a different question:
 
-- orders cho biết trạng thái hiện tại.
-- order_status_history cho biết chuyển đổi nghiệp vụ.
-- record_audit cho biết thay đổi lưu trữ và actor thực hiện.
+- `orders` tells the current status.
+- `order_status_history` tells the business transition.
+- `record_audit` tells the storage change and the actor who performed it.
 
-Không phải dự án nào cũng cần cả ba bảng. Nếu business history và record audit có thể dùng chung một sự kiện với đủ thông tin và chính sách truy cập phù hợp, có thể xây một nguồn ghi nhận rồi tạo projection riêng. Nhưng đừng gộp chỉ để giảm số bảng nếu hai mục đích có yêu cầu retention, bảo mật hoặc ngữ nghĩa khác nhau.
+Not every project needs all three tables. If business history and record auditing can share a single event carrying sufficient info and appropriate access policies, one recording source can feed separate projections. However, do not merge them just to reduce table counts when the two purposes have different retention, security, or semantic requirements.
 
-## 11. Sửa sai lịch sử: không viết lại sự thật đã xảy ra
+## 11. Correcting Historical Mistakes: Do Not Rewrite Facts That Happened
 
-Một quy tắc quan trọng là phân biệt **sự kiện đã xảy ra** với **thông tin được ghi nhận là sai**.
+An important rule is distinguishing **an event that happened** from **information recorded erroneously**.
 
-Ví dụ, ngày 3/11 nhân viên nhập nhầm ngày hiệu lực hợp đồng là 1/11 thay vì 2/11. Ngày 5/11 phát hiện sai sót. Không nên sửa im lặng event cũ để mọi dấu vết biến mất nếu lịch sử cần phục vụ kiểm toán.
+For instance, on November 3 a staff member mistakenly entered a contract's effective date as November 1 instead of November 2. On November 5 the error is discovered. You should not silently edit the old event so all traces disappear if history serves auditing.
 
-Có thể ghi một sự kiện hiệu chỉnh:
+You can record a corrective event:
 
 ~~~text
 ContractRenewalRecorded
@@ -581,33 +581,33 @@ ContractEffectiveDateCorrected
     reason = DATA_ENTRY_ERROR
 ~~~
 
-Sự kiện thứ hai giải thích rằng dữ liệu trước đó đã được hiệu chỉnh. Hệ thống có thể dựng trạng thái hiện hành theo quy tắc correction, đồng thời vẫn giải thích được điều gì đã được ghi nhận trước khi phát hiện sai.
+The second event explains that prior data was corrected. The system can build current state per correction rules while still explaining what had been recorded before the mistake was found.
 
-Không phải mọi dữ liệu đều cần event correction công khai. Một số audit field có thể được sửa theo quy trình kiểm soát riêng. Nhưng với lịch sử nghiệp vụ có giá trị chứng cứ, việc sửa phải có lý do, actor, thời điểm và liên kết tới bản ghi bị sửa.
+Not all data needs public correction events. Some audit fields can be corrected through a separate controlled workflow. But for business history with evidentiary value, corrections must carry a reason, actor, timestamp, and link to the corrected record.
 
-### Correction khác với compensation
+### Correction differs from compensation
 
-- **Correction** sửa lại một thông tin đã ghi sai, ví dụ ngày hiệu lực bị nhập nhầm.
-- **Compensation** tạo hành động nghiệp vụ mới để bù cho một hành động đã xảy ra, ví dụ phát lệnh hoàn tiền sau khi đã thu tiền.
+- **Correction** fixes misrecorded information, such as a mistyped effective date.
+- **Compensation** creates a new business action to offset an action that already happened, such as issuing a refund after capturing payment.
 
-Không nên dùng correction để che giấu một giao dịch đã thực sự xảy ra. Nếu thanh toán đã được thu rồi hoàn lại, lịch sử cần thể hiện cả PaymentCaptured và RefundIssued.
+Do not use correction to hide a transaction that genuinely took place. If payment was captured and later refunded, history must show both `PaymentCaptured` and `RefundIssued`.
 
-## 12. Khi nào cần Temporal Table hoặc Bitemporal Table?
+## 12. When Are Temporal Tables or Bitemporal Tables Needed?
 
-### Temporal table
+### Temporal tables
 
-Temporal table lưu các phiên bản dữ liệu theo thời gian. Một số hệ quản trị có hỗ trợ system-versioned temporal table; hệ khác có thể triển khai bằng bảng history và trigger/application logic.
+A temporal table stores data versions over time. Some database management systems natively support system-versioned temporal tables; others can implement them via history tables and triggers/application logic.
 
-Temporal table hữu ích khi cần trả lời “bản ghi này có giá trị gì tại thời điểm T theo dữ liệu hệ thống lưu?”. Nó tập trung vào phiên bản row, không tự giải thích ý nghĩa nghiệp vụ của sự thay đổi.
+Temporal tables are useful when answering "what value did this record have at time T according to system storage?". They focus on row versions and do not by themselves explain the business meaning of a change.
 
-### Bitemporal table
+### Bitemporal tables
 
-Bitemporal cần khi hệ thống phải trả lời cả:
+Bitemporal tables are needed when the system must answer both:
 
-1. Sự thật có hiệu lực trong nghiệp vụ vào khoảng thời gian nào?
-2. Hệ thống đã ghi nhận phiên bản sự thật đó vào khoảng thời gian nào?
+1. During which period was the fact effective in the business?
+2. During which period did the system record that version of the fact?
 
-Ví dụ bảng địa chỉ:
+Example address table:
 
 ~~~sql
 CREATE TABLE customer_address_bitemporal (
@@ -623,9 +623,9 @@ CREATE TABLE customer_address_bitemporal (
 );
 ~~~
 
-Các khoảng thời gian trong ví dụ dùng quy ước nửa mở [from, to): thời điểm bắt đầu được tính, thời điểm kết thúc không được tính. Quy ước này giúp hai phiên bản liền nhau không chồng lấn ở biên.
+Intervals in the example use the half-open `[from, to)` convention: the start is included, the end is excluded. This convention prevents two consecutive versions from overlapping at the boundary.
 
-Truy vấn địa chỉ có hiệu lực vào ngày nghiệp vụ D theo hiểu biết được ghi nhận tại thời điểm hệ thống T có thể lọc cả hai trục:
+Querying the address effective on business date `D` according to knowledge recorded at system time `T` filters along both axes:
 
 ~~~sql
 SELECT address_text
@@ -637,88 +637,87 @@ WHERE customer_id = :customer_id
   AND (recorded_to IS NULL OR :known_at < recorded_to);
 ~~~
 
-Schema tối thiểu ở trên chưa tự ngăn các khoảng thời gian chồng lấn. Production cần constraint exclusion, khóa hoặc transaction/logic phù hợp với database và quy tắc nghiệp vụ. Cũng cần xác định cách xử lý timezone, precision và dữ liệu hồi tố.
+The minimal schema above does not automatically prevent overlapping time intervals. Production requires exclusion constraints, locks, or transaction/logic appropriate to the database and business rules. Handling of timezones, precision, and retroactive data must also be specified.
 
-Không dùng bitemporal chỉ vì có hai cột timestamp. Hai trục phải có semantics rõ và có use case truy vấn thực tế.
+Do not use bitemporal merely because two timestamp columns exist. Both axes must have clear semantics and real query use cases.
 
-## 13. Bảo mật, riêng tư và retention của lịch sử
+## 13. Security, Privacy, and Retention of History
 
-Lịch sử có thể chứa nhiều thông tin nhạy cảm hơn bản ghi hiện tại vì nó giữ các giá trị cũ đã bị thay thế. Ví dụ, audit diff của email, địa chỉ, số điện thoại hoặc giấy tờ có thể làm tăng phạm vi dữ liệu cá nhân được lưu.
+History can hold more sensitive information than current records because it retains old superseded values. For example, audit diffs of emails, addresses, phone numbers, or identity documents can expand the scope of stored personal data.
 
-Cần xác định:
+Define:
 
-- Mục đích cụ thể của việc lưu lịch sử.
-- Trường nào thực sự cần ghi before/after.
-- Ai được xem timeline nghiệp vụ và ai được xem audit chi tiết.
-- Dữ liệu nhạy cảm có cần mã hóa, tokenization hoặc masking không.
-- Thời hạn lưu theo loại dữ liệu và nghĩa vụ áp dụng.
-- Cách xử lý yêu cầu xóa, ẩn danh hóa hoặc hạn chế truy cập.
-- Backup, replica, export và log có chứa bản sao lịch sử hay không.
+- Specific purpose of keeping history.
+- Which fields genuinely need before/after recording.
+- Who may view the business timeline and who may view detailed audits.
+- Whether sensitive data requires encryption, tokenization, or masking.
+- Retention durations by data type and applicable obligations.
+- How deletion, anonymization, or access restriction requests are handled.
+- Whether backups, replicas, exports, and logs contain copies of history.
 
-Không nên ghi password, access token, secret, thông tin thẻ thanh toán đầy đủ hoặc payload nhạy cảm vào audit log. Với thông tin cần giữ để giải thích giao dịch, cân nhắc lưu snapshot tối thiểu hoặc tham chiếu đến vùng dữ liệu được bảo vệ.
+Do not log passwords, access tokens, secrets, full payment card details, or sensitive payloads in audit logs. For information that must be kept to explain transactions, consider minimal snapshots or references to protected data stores.
 
-Audit trail có thể cần kiểm soát chống sửa/xóa trái phép, ví dụ quyền ghi append-only, phân quyền tách biệt, checksum hoặc lưu trữ bất biến. Nhưng append-only không tự đảm bảo mọi thông tin được ghi là đúng; cần xác thực actor và nguồn phát sinh.
+An audit trail may require tamper-resistance controls, such as append-only write permissions, separated privilege roles, checksums, or immutable storage. However, append-only alone does not guarantee recorded info is truthful; actors and originating sources must be authenticated.
 
-## 14. Chọn cách thu thập lịch sử theo mục tiêu
+## 14. Choosing a History Collection Strategy by Goal
 
-| Nhu cầu | Cách thường phù hợp | Điều cần xác minh |
+| Need | Usually Appropriate Approach | What to Verify |
 |---|---|---|
-| Timeline sự kiện nghiệp vụ | Domain Event + business history projection | Event có semantics rõ, có ID và thứ tự |
-| Theo dõi ai sửa field nào | Audit table hoặc DB audit | Bao phủ mọi writer, actor context và retention |
-| Xem row ở phiên bản trước | Temporal/history table | Khả năng truy vấn theo thời điểm và chi phí lưu |
-| Xem sự thật có hiệu lực hồi tố và điều hệ thống từng biết | Bitemporal model | Valid time và transaction time được định nghĩa |
-| Tái dựng toàn bộ aggregate từ sự kiện | Event Sourcing | Event stream là nguồn chính, có replay/versioning |
-| Điều tra lỗi request | Structured application log và trace | Correlation ID, retention và quyền truy cập |
+| Timeline of business events | Domain Event + business history projection | Events have clear semantics, IDs, and ordering |
+| Tracking who edited which field | Audit table or DB audit | Covers all writers, actor context, and retention |
+| Viewing rows at prior versions | Temporal/history table | Point-in-time query capability and storage cost |
+| Viewing retroactive facts and what the system knew | Bitemporal model | Valid time and transaction time are defined |
+| Rebuilding full aggregate from events | Event Sourcing | Event stream is primary source, with replay/versioning |
+| Investigating request failures | Structured application logs and traces | Correlation ID, retention, and access control |
 
-Không có một cơ chế duy nhất đáp ứng mọi mục đích. Hãy chọn theo câu hỏi cần trả lời, mức tin cậy, phạm vi writer, khả năng truy vấn và chính sách lưu giữ.
+No single mechanism fits every purpose. Choose based on the questions to answer, trust requirements, writer coverage, query capabilities, and retention policies.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Coi updated_at là lịch sử | Chỉ biết lần cập nhật cuối, mất các lần trước | Lưu history/audit hoặc temporal versions |
-| Coi mọi UPDATE là Domain Event | Timeline đầy thao tác kỹ thuật, thiếu ngữ nghĩa | Chỉ tạo event cho sự việc nghiệp vụ |
-| Dùng Domain Event làm audit field diff duy nhất | Thiếu before/after hoặc actor kỹ thuật cần thiết | Bổ sung audit trail theo mục đích |
-| Dùng application log làm audit chính thức | Log có thể rotate, sampling hoặc thiếu tính toàn vẹn | Dùng kho audit có retention và quyền truy cập rõ |
-| Chỉ lưu occurredAt | Không giải thích được dữ liệu có hiệu lực hồi tố hoặc được ghi nhận muộn | Phân biệt occurred/effective/recorded time |
-| Sửa event cũ để che lỗi | Mất dấu lịch sử và khả năng giải thích | Ghi correction/reversal event theo chính sách |
-| Dùng Event Sourcing chỉ để lưu lịch sử | Tăng độ phức tạp không cần thiết | Cân nhắc bảng business history hoặc audit |
-| Lưu toàn bộ row trong mọi audit entry | Dung lượng và rủi ro dữ liệu nhạy cảm tăng | Lưu field diff hoặc snapshot tối thiểu |
-| Không liên kết business event và record audit | Khó truy vết từ quyết định đến thay đổi dữ liệu | Dùng correlation/causation ID hoặc event reference |
-| Dùng một bảng history cho mọi loại dữ liệu | Khó áp dụng semantics, retention và quyền truy cập khác nhau | Phân loại mục đích trước khi chọn schema |
-| Cho phép sửa/xóa audit không kiểm soát | Mất độ tin cậy của dấu vết | Append-only hoặc kiểm soát đặc quyền và giám sát |
+| Treating `updated_at` as history | Only knows the last update, loses earlier ones | Store history/audit or temporal versions |
+| Treating every `UPDATE` as a Domain Event | Timeline filled with technical ops, lacking semantics | Create events only for business occurrences |
+| Using Domain Events as the sole field-diff audit | Lacks before/after or required technical actors | Add a purposeful audit trail |
+| Using application logs as official audits | Logs can rotate, sample, or lack integrity | Use an audit store with clear retention and access control |
+| Storing only `occurredAt` | Cannot explain retroactive or late-recorded data | Distinguish occurred/effective/recorded time |
+| Editing old events to hide mistakes | Loses historical trail and explainability | Record correction/reversal events per policy |
+| Using Event Sourcing solely to store history | Adds unnecessary complexity | Consider business history or audit tables |
+| Storing full rows in every audit entry | Bloats storage and sensitive data exposure | Store field diffs or minimal snapshots |
+| Not linking business events and record audits | Hard to trace from decision to data change | Use correlation/causation IDs or event references |
+| Using one history table for all data types | Hard to enforce distinct semantics, retention, and permissions | Classify purposes before choosing schemas |
+| Allowing uncontrolled audit edits/deletes | Destroys trustworthiness of the trail | Append-only or privileged controls and monitoring |
 
-## 16. Quy trình thiết kế lịch sử cho một Aggregate
+## 16. Process for Designing History for an Aggregate
 
-1. **Xác định câu hỏi cần trả lời:** chuyên gia cần xem sự kiện nào, kiểm toán cần truy vết thay đổi nào?
-2. **Phân loại dữ liệu:** business event, state transition, record audit, technical log hay temporal fact.
-3. **Xác định owner:** bounded context nào phát sinh sự kiện và hệ thống nào chịu trách nhiệm audit row?
-4. **Định nghĩa thời gian:** occurredAt, effectiveAt, recordedAt; có cần valid time/transaction time không?
-5. **Chọn payload:** chỉ lưu dữ liệu cần để giải thích sự kiện, snapshot hoặc field diff.
-6. **Thiết kế liên kết:** event ID, aggregate ID, request ID, correlation ID và causation ID.
-7. **Chọn transaction boundary:** lịch sử nào phải commit cùng trạng thái hiện tại; lịch sử nào được xử lý qua outbox?
-8. **Xác định truy vấn:** timeline theo aggregate, audit theo field/actor, hoặc truy vấn theo thời điểm.
-9. **Đặt retention và access policy:** ai được xem, lưu bao lâu, masking/erasure ra sao?
-10. **Kiểm thử:** thay đổi hợp lệ, rollback, retry, correction, event lặp và truy vấn quá khứ.
+1. **Identify questions to answer:** which events do domain experts need to see, and which changes must audits trace?
+2. **Classify data:** business event, state transition, record audit, technical log, or temporal fact.
+3. **Identify owners:** which bounded context raises the event and which system owns row auditing?
+4. **Define time:** `occurredAt`, `effectiveAt`, `recordedAt`; are valid time/transaction time needed?
+5. **Choose payload:** store only data needed to explain the event, snapshot, or field diff.
+6. **Design linkages:** event ID, aggregate ID, request ID, correlation ID, and causation ID.
+7. **Choose transaction boundary:** which history commits with current state; which is dispatched via outbox?
+8. **Define queries:** timeline by aggregate, audit by field/actor, or point-in-time queries.
+9. **Set retention and access policies:** who can view, how long to keep, and how masking/erasure works.
+10. **Test:** valid changes, rollbacks, retries, corrections, duplicate events, and historical queries.
 
-## 17. Checklist rà soát
+## 17. Review Checklist
 
-- [ ] Đã xác định business history và record modification history phục vụ những câu hỏi khác nhau.
-- [ ] Domain Event có tên và ngữ nghĩa nghiệp vụ rõ ràng.
-- [ ] Audit entry ghi actor, source, operation, thời điểm và thay đổi cần thiết.
-- [ ] Không coi updated_at hoặc technical log là lịch sử đầy đủ.
-- [ ] Đã phân biệt occurred time, effective time và recorded time.
-- [ ] Đã xác định có cần valid time, transaction time hay bitemporal không.
-- [ ] Current state và history được ghi nhất quán theo transaction boundary.
-- [ ] Correction và compensation được phân biệt.
-- [ ] Có correlation/causation ID để truy vết giữa các bước.
-- [ ] Không lưu dư thừa dữ liệu nhạy cảm trong event hoặc audit payload.
-- [ ] Quyền truy cập, retention, masking và xóa/ẩn danh hóa được xác định.
-- [ ] Audit trail có biện pháp bảo vệ khỏi sửa/xóa trái phép.
-- [ ] Có cách đối soát history với trạng thái hiện tại.
-- [ ] Cơ chế lưu lịch sử được chọn theo nhu cầu, không mặc định dùng Event Sourcing.
+- [ ] Are business history and record modification history recognized as serving different questions?
+- [ ] Do Domain Events have clear business names and semantics?
+- [ ] Do audit entries record actor, source, operation, timestamp, and necessary changes?
+- [ ] Are `updated_at` and technical logs not treated as complete history?
+- [ ] Are occurred time, effective time, and recorded time distinguished?
+- [ ] Is it determined whether valid time, transaction time, or bitemporal is needed?
+- [ ] Are current state and history written consistently within the transaction boundary?
+- [ ] Are correction and compensation distinguished?
+- [ ] Are correlation/causation IDs present to trace across steps?
+- [ ] Is excessive sensitive data kept out of event or audit payloads?
+- [ ] Are access permissions, retention, masking, and deletion/anonymization defined?
+- [ ] Does the audit trail have protections against unauthorized modification/deletion?
+- [ ] Is there a way to reconcile history with current state?
+- [ ] Is the history storage mechanism chosen based on needs rather than defaulting to Event Sourcing?
 
-## Kết luận
+## Conclusion
 
-Lịch sử nghiệp vụ và lịch sử sửa bản ghi nhìn vào quá khứ từ hai góc độ khác nhau. Business History giải thích những sự việc, quyết định và kết quả có ý nghĩa trong domain; Record Modification History giải thích dữ liệu đã được thay đổi ra sao, bởi ai và vào thời điểm nào. Domain Event, audit trail, temporal table và Event Sourcing có thể phối hợp nhưng không thay thế nhau. Khi phân biệt rõ occurred time, effective time và recorded time, chọn payload tối thiểu, liên kết sự kiện với thay đổi dữ liệu và quản lý retention phù hợp, hệ thống có thể vừa giải thích được hành trình nghiệp vụ vừa truy vết được độ tin cậy của dữ liệu.
-
+Business history and record modification history look at the past from two distinct angles. Business History explains meaningful domain events, decisions, and outcomes; Record Modification History explains how data was changed, by whom, and when. Domain Events, audit trails, temporal tables, and Event Sourcing can collaborate, yet do not replace one another. By clearly distinguishing occurred time, effective time, and recorded time, selecting minimal payloads, linking events to data changes, and managing retention properly, a system can both explain its business journey and prove data trustworthiness.

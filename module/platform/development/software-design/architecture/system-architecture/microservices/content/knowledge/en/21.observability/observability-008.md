@@ -1,12 +1,12 @@
-# Theo dõi độ trễ hàng đợi, bản chiếu và tiến trình saga
+# Monitoring Queue Lag, Projection Lag, and Saga Progress
 
-> **Chủ đề:** Software Design / Software Architecture / System Architecture / Microservices  
-> **Nhóm kiến thức:** Quan sát hệ thống (Observability)  
-> **Mục tiêu:** Biết cách phát hiện công việc bất đồng bộ bị chậm, xác định độ mới của bản chiếu dữ liệu và nhận diện saga không tiến triển; kết hợp metric, log, trace và trạng thái bền vững để điều tra và phục hồi an toàn.
+> **Topic:** Software Design / Software Architecture / System Architecture / Microservices  
+> **Knowledge Area:** Observability  
+> **Objective:** Learn how to detect delayed asynchronous work, measure read-model projection freshness, and identify stalled sagas; combine metrics, logs, traces, and durable state to investigate and recover safely.
 
-## 1. Vì sao API thành công chưa có nghĩa quy trình đã hoàn tất?
+## 1. Why API Success Does Not Mean the Workflow Is Complete
 
-Trong microservices, API đặt hàng có thể chỉ xác nhận đã nhận lệnh và ghi dữ liệu nguồn. Những việc còn lại chạy qua outbox, message broker, các consumer và một hoặc nhiều saga. HTTP 202 hay 200 ở một bước không nhất thiết chứng minh dữ liệu trên màn hình đã cập nhật, thanh toán đã hoàn tất hoặc hàng đã được giữ.
+In microservices, an order API may simply confirm receipt of a command and commit source records. Remaining work runs asynchronously via an outbox, message broker, consumers, and one or more sagas. An HTTP `202` or `200` at one step does not prove screens show updated data, payments settled, or inventory was reserved.
 
 ~~~text
 Client
@@ -29,41 +29,41 @@ Order DB
              v                         +--> Reserve Inventory
         Read Model                     +--> Authorize Payment
              |                         +--> Confirm Order
-             v                         \--> Compensate nếu lỗi
+             v                         \--> Compensate on error
         GET /orders/{id}
 ~~~
 
-Ví dụ OrderCreated đã commit, nhưng outbox relay ngừng phát sự kiện. Queue ở broker có thể không có lag vì **event chưa từng đến broker**. Người dùng đọc Order Read Model thấy dữ liệu cũ. Cùng lúc, saga vẫn chờ thông điệp để chuyển bước. Nếu chỉ nhìn CPU, HTTP status hoặc số message trong một queue, đội vận hành có thể bỏ qua nguyên nhân.
+Suppose `OrderCreated` commits, yet the outbox relay stops publishing events. The broker queue shows zero lag because **events never reached the broker**. Users querying the Order Read Model see stale data, while the saga stalls waiting for an event to advance. Looking solely at CPU, HTTP statuses, or broker queue counts misses the failure completely.
 
-Một luồng cần trả lời ba câu hỏi độc lập:
+A healthy asynchronous flow must answer three independent questions:
 
-- **Queue:** có bao nhiêu thông điệp đang đợi, chúng đã đợi bao lâu, consumer xử lý nhanh hay chậm?
-- **Projection:** thay đổi nguồn đã được phản ánh vào mô hình đọc từ lúc nào và có đầy đủ/đúng đắn không?
-- **Saga:** phiên xử lý nghiệp vụ hiện ở trạng thái nào, đã chuyển bước hợp lệ chưa, và có kết thúc đúng deadline không?
+- **Queue:** how many messages are waiting, how long have they waited, and how fast are consumers draining them?
+- **Projection:** how recently were source changes reflected in the read model, and are projections complete and accurate?
+- **Saga:** what state is each business workflow in, has it made valid transitions, and will it finish before its deadline?
 
-Ba loại tiến độ có thể đi khác nhau. Queue trống không đảm bảo read model đúng; bản chiếu mới không đảm bảo Payment đã xác nhận; một saga nhận heartbeat liên tục không có nghĩa công việc nghiệp vụ đã tiến triển.
+These three progress indicators can diverge. An empty queue does not guarantee an accurate read model; a fresh projection does not guarantee Payment succeeded; a saga emitting continuous heartbeats does not mean business work is advancing.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Đơn vị/tín hiệu điển hình |
+| Concept | Meaning | Typical Unit / Signal |
 |---|---|---|
-| Queue backlog | Số thông điệp đang tồn đọng hoặc chưa được xác nhận hoàn tất theo quy ước | message |
-| Consumer offset lag | Khoảng cách giữa vị trí cuối của partition và checkpoint consumer group | record/offset |
-| Queue waiting time | Khoảng từ khi broker nhận message đến khi consumer bắt đầu xử lý | ms, giây |
-| Processing time | Khoảng consumer thực thi nghiệp vụ trên một message | ms, giây |
-| Oldest pending age | Tuổi của message lâu nhất chưa hoàn tất | giây, phút |
-| Outbox publication lag | Khoảng từ giao dịch nguồn commit đến khi outbox event được publish | ms, giây |
-| Projection lag | Độ trễ từ thay đổi nguồn đến lúc kết quả được áp dụng/nhìn thấy ở read model | giây |
-| Projection checkpoint | Vị trí hoặc phiên bản sự kiện cuối đã áp dụng bền vững | offset, version, sequence |
-| Saga progress | Trạng thái và lịch sử chuyển bước được ghi bền vững | state, version, transition |
-| Saga age/step age | Thời gian kể từ lúc saga hoặc bước hiện tại bắt đầu | giây, phút |
-| Saga terminal duration | Thời gian từ lúc saga bắt đầu đến trạng thái kết thúc | giây, phút |
+| Queue backlog | Messages queued or awaiting completion acknowledgment per convention | messages |
+| Consumer offset lag | Distance between partition end offset and consumer group committed offset | records/offsets |
+| Queue waiting time | Time from broker acceptance until a consumer starts processing | ms, seconds |
+| Processing time | Time spent executing business logic for one message | ms, seconds |
+| Oldest pending age | Age of the oldest unfinished message | seconds, minutes |
+| Outbox publication lag | Time from source transaction commit to outbox event publish | ms, seconds |
+| Projection lag | Delay from source change until reflected/visible in the read model | seconds |
+| Projection checkpoint | Last event position or version durably applied | offset, version, sequence |
+| Saga progress | Durably persisted workflow state and transition history | state, version, transition |
+| Saga age / step age | Elapsed time since the saga or current step started | seconds, minutes |
+| Saga terminal duration | Time from saga start to a terminal state | seconds, minutes |
 
-Cùng một chữ “lag” có thể chỉ đơn vị rất khác. Dashboard ghi “lag=200” mà không cho biết 200 message, 200 ms hay 200 phiên bản là nguồn gây hiểu nhầm. Tên metric, mô tả, đơn vị và ranh giới hoàn tất phải thống nhất giữa nhóm phát triển và vận hành.
+The single word "lag" can refer to vastly different units. A dashboard showing `lag = 200` without stating 200 messages, 200 ms, or 200 versions invites misinterpretation. Metric names, descriptions, units, and completion boundaries must be standardized between development and operations.
 
-## 3. Đặt mốc thời gian cho đường đi của một sự kiện
+## 3. Marking Timestamps Along an Event's Path
 
-Một event có thể trải qua:
+An event passes through distinct milestones:
 
 ~~~text
 T0  Source transaction committed
@@ -73,27 +73,27 @@ T3  Consumer started handling message
 T4  Projection/business side effect committed
 T5  Broker acknowledgment/checkpoint committed
 T6  Read API/cache/index shows the new state
-T7  Saga reaches a terminal state, nếu có
+T7  Saga reaches a terminal state, if applicable
 ~~~
 
-Từ các mốc này:
+From these timestamps:
 
-- Outbox delay = T1 − T0.
-- Broker queue wait = T3 − T2.
-- Consumer processing duration = T4 − T3.
-- Checkpoint/ack delay = T5 − T4.
-- Projection end-to-end visibility delay = T6 − T0.
-- Saga terminal duration = T7 − saga.startedAt.
+- Outbox delay = `T1 − T0`.
+- Broker queue wait = `T3 − T2`.
+- Consumer processing duration = `T4 − T3`.
+- Checkpoint/ack delay = `T5 − T4`.
+- Projection end-to-end visibility delay = `T6 − T0`.
+- Saga terminal duration = `T7 − saga.startedAt`.
 
-Không cộng cơ học các khoảng thời gian nếu các nhánh chạy song song hoặc cache/index cập nhật qua đường riêng. Cần ghi rõ T4 nghĩa là **đã commit bền vững**, không phải “đã gọi hàm save”; T6 nghĩa là người dùng hoặc API mục tiêu thực sự truy vấn được dữ liệu mới.
+Do not mechanically sum intervals when branches run in parallel or caches/indexes update asynchronously. Specify clearly that `T4` means **durably committed**—not merely calling a save method—and `T6` means users or target APIs actually observe the new data.
 
-**Đồng hồ cũng là một dependency quan sát.** Duration đo bên trong một process nên sử dụng đồng hồ đơn điệu khi có thể. Chênh lệch giữa service cần timestamp đáng tin và đồng bộ thời gian. Nếu nguồn và consumer lệch đồng hồ, latency có thể âm hoặc cao giả. Khi clamp giá trị âm về 0 để giữ histogram hợp lệ, cũng phải ghi số lần clock-skew bất thường để tránh che giấu lỗi đo.
+**Clocks are also an observability dependency.** Measure intra-process durations using monotonic clocks whenever possible. Cross-service comparisons need reliable timestamps and time synchronization. If source and consumer clocks drift, calculated latencies can turn negative or artificially high. Whenever clamping negative values to `0` to keep histograms valid, also count clock-skew anomalies so measurement defects are never hidden.
 
-## 4. Hàng đợi: theo dõi cả số lượng, tuổi và tốc độ
+## 4. Queues: Tracking Count, Age, and Throughput
 
-### 4.1. Offset lag trong Kafka
+### 4.1. Offset Lag in Kafka
 
-Với mỗi partition p của một consumer group, gần đúng:
+For each partition `p` of a consumer group, approximately:
 
 ~~~text
 lag(p) = endOffset(p) − committedOffset(group, p)
@@ -102,61 +102,61 @@ totalLag = SUM(lag(p))
 worstPartitionLag = MAX(lag(p))
 ~~~
 
-Semantics chính xác phụ thuộc API/công cụ đang lấy offset và cách consumer commit. Một số hệ thống cập nhật offset khi nhận message, số khác sau khi xử lý; cần biết checkpoint biểu thị điều gì. Với Kafka, consumer commit offset không tự bảo đảm thay đổi ở database đã bền vững. Nếu ack/commit trước khi ghi projection, lag có thể bằng 0 trong khi dữ liệu bị mất khi process chết.
+Exact semantics depend on the offset-inspection tool and consumer commit behavior. Some consumers commit offsets upon receipt, others after processing; know what the checkpoint represents. In Kafka, committing an offset does not guarantee downstream database writes succeeded. Acking/committing before writing the projection can show `lag = 0` while losing updates on a crash.
 
-**Đừng chỉ dùng total lag.** Nếu topic có 12 partition và 90% backlog nằm ở partition 7, việc tăng worker không giải quyết nguyên nhân nếu phân vùng đó vẫn do một luồng xử lý tuần tự đảm nhiệm. Cần soi key skew, message độc, DB row nóng và thời gian xử lý riêng của partition.
+**Never look solely at total lag.** If a topic has 12 partitions and 90% of backlog sits on partition 7, adding more workers will not help if one sequential consumer owns that partition. Check key skew, poison messages, hot DB rows, and per-partition processing times.
 
-### 4.2. Backlog khác độ trễ tính bằng giây
+### 4.2. Backlog Count vs. Drain Time in Seconds
 
-Giả sử queue có 18.000 message đang chờ, consumer xử lý được 500 message/giây khi không có đầu vào mới:
-
-~~~text
-Ideal drain time = 18.000 / 500 = 36 giây
-~~~
-
-Nếu producer tiếp tục gửi 400 message/giây, tốc độ làm giảm backlog chỉ còn 100 message/giây:
+Suppose a queue holds 18,000 messages and consumers process 500 messages/second with no new arrivals:
 
 ~~~text
-Estimated drain time = 18.000 / (500 − 400) = 180 giây
+Ideal drain time = 18,000 / 500 = 36 seconds
 ~~~
 
-Đây là ước tính với tốc độ ổn định, bỏ qua retry, sự lệch partition, tắc nghẽn DB và thay đổi tải. Khi producer rate lớn hơn hoặc bằng successful consumer rate, backlog không thể tự giảm trong điều kiện hiện tại.
+If producers continue publishing 400 messages/second, net drain rate drops to 100 messages/second:
 
-Queue chỉ có 5 message nhưng message đầu tiên đã chờ 20 phút có thể nghiêm trọng hơn queue có 10.000 message được xử lý trong vài giây. Đo **oldest pending age**, queue wait p95/p99, incoming rate và successful processing rate bên cạnh backlog.
+~~~text
+Estimated drain time = 18,000 / (500 − 400) = 180 seconds
+~~~
 
-### 4.3. Tín hiệu kỹ thuật nên thu thập
+This steady-state estimate ignores retries, partition skew, DB bottlenecks, and load shifts. Whenever producer rate meets or exceeds successful consumer rate, the backlog cannot drain under current capacity.
 
-| Metric logic | Ý nghĩa |
+A queue with 5 messages where the oldest has waited 20 minutes can be far worse than a queue with 10,000 messages that drains in seconds. Track **oldest pending age**, queue wait p95/p99, incoming rate, and successful processing rate alongside backlog count.
+
+### 4.3. Technical Signals to Collect
+
+| Logical Metric | Meaning |
 |---|---|
-| incoming_messages_total | Số message được broker nhận, dùng rate |
-| successful_messages_total | Số event đã được xử lý/commit hợp lệ |
-| delivery_attempts_total | Số lần consumer thử nhận/xử lý, bao gồm retry |
-| queue_backlog_messages | Công việc còn tồn |
-| queue_oldest_pending_age_seconds | Tuổi message chưa xử lý lâu nhất |
-| queue_wait_seconds | Phân phối thời gian chờ |
-| consumer_processing_seconds | Phân phối thời gian thực thi |
-| consumer_inflight_messages | Số message đang xử lý |
-| retry_attempts_total | Lần thử lại và loại lỗi |
-| dead_letter_messages | Message không thể xử lý theo retry policy |
-| consumer_rebalance_total | Tần suất thay đổi phân bổ partition |
-| checkpoint_commit_failures_total | Lỗi ghi nhận tiến độ/ack |
+| `incoming_messages_total` | Messages accepted by broker; query via rate |
+| `successful_messages_total` | Events validly processed and committed |
+| `delivery_attempts_total` | Consumer receive/processing attempts, including retries |
+| `queue_backlog_messages` | Remaining queued work |
+| `queue_oldest_pending_age_seconds` | Age of oldest unprocessed message |
+| `queue_wait_seconds` | Distribution of broker wait times |
+| `consumer_processing_seconds` | Distribution of handler execution times |
+| `consumer_inflight_messages` | Messages currently in progress |
+| `retry_attempts_total` | Retries grouped by error class |
+| `dead_letter_messages` | Messages failing retry policy and sent to DLQ |
+| `consumer_rebalance_total` | Frequency of partition reassignments |
+| `checkpoint_commit_failures_total` | Errors persisting progress or acks |
 
-Đếm delivery attempts khác đếm **event nghiệp vụ độc nhất đã commit**. Message retry ba lần không có nghĩa đã hoàn thành ba thao tác nghiệp vụ. Có thể dùng event ID/dedup marker trong dữ liệu hoặc luồng transition được ghi chắc chắn.
+Counting delivery attempts differs from counting **unique committed business events**. Retrying one message three times does not complete three business operations. Track unique events using event IDs, dedup markers, or durable transitions.
 
-### 4.4. Những trường hợp dễ đọc nhầm
+### 4.4. Easy-to-Misread Queue Signals
 
-- **Không có event mới:** lag=0 dù consumer đã chết. Cần heartbeat hoặc tín hiệu có nguồn mới để chứng minh pipeline sẵn sàng.
-- **Outbox chưa publish:** broker lag=0, nhưng dữ liệu nguồn đã mới hơn read model.
-- **Ack sớm:** offset tiến lên trước khi write DB bền vững; metric nhìn đẹp nhưng correctness bị phá vỡ.
-- **Poison message:** một message không parse được bị retry vô hạn, chặn các message sau trên partition.
-- **Retry queue riêng:** lag ở queue chính giảm nhưng công việc chuyển sang retry queue; trạng thái nghiệp vụ vẫn chưa xong.
-- **DLQ:** message có thể được xem là “đã xử lý” ở tầng broker, nhưng cần người vận hành hoặc cơ chế reconciliation để kết thúc nghiệp vụ.
-- **Key skew:** partition nóng tăng backlog, các partition khác trống.
-- **Backpressure:** broker không có lag lớn nhưng producer đã bị chặn trước broker; cần quan sát cả upstream.
+- **No new events:** `lag = 0` even if every consumer is dead. Pair with heartbeats or source activity signals to confirm pipeline liveness.
+- **Unpublished outbox:** broker lag is `0`, yet source data is ahead of the read model.
+- **Premature acks:** offsets advance before durable DB writes; charts look clean while correctness breaks.
+- **Poison message:** one unparseable message retries forever, blocking every subsequent message on that partition.
+- **Separate retry queues:** main queue lag drops while work moves to a retry queue; business work remains unfinished.
+- **DLQ:** messages may count as "processed" at the broker layer while still requiring operator action or reconciliation to close the business workflow.
+- **Key skew:** one hot partition piles up backlog while other partitions sit idle.
+- **Backpressure:** broker lag looks small while producers block upstream before publishing; monitor upstream too.
 
-## 5. Bản chiếu (projection): quan sát độ mới và độ đúng
+## 5. Projections: Monitoring Freshness and Correctness
 
-Projection tạo một dạng dữ liệu phục vụ đọc từ nguồn sự kiện hoặc dữ liệu chuẩn. Ví dụ Order DB là nguồn ghi; Order Read Model phục vụ màn hình tra cứu. Trong CQRS, nguồn và bản chiếu có thể chỉ **nhất quán cuối cùng**.
+A projection builds a read-optimized view from events or authoritative records—for example, Order DB as the write source and Order Read Model serving lookup screens. Under CQRS, source and projection are often **eventually consistent**.
 
 ~~~text
 Order DB (source of truth)
@@ -181,18 +181,18 @@ Order Read Model
 Read API + Cache / Search index
 ~~~
 
-Bốn chiều quan sát quan trọng:
+Four key observability dimensions:
 
-1. **Freshness:** dữ liệu được đọc mới đến đâu so với cập nhật nguồn?
-2. **Progress:** bản chiếu đã áp dụng tới checkpoint/version nào?
-3. **Completeness:** event nào chưa tới, bị skip, vào retry hoặc DLQ?
-4. **Correctness:** trạng thái và trường nghiệp vụ có đúng với quy tắc chuyển đổi không?
+1. **Freshness:** how current is read data compared to source updates?
+2. **Progress:** up to which checkpoint/version has the projection applied?
+3. **Completeness:** which events are missing, skipped, retrying, or in the DLQ?
+4. **Correctness:** do projected states and fields match transition rules?
 
-Một projection có offset cuối cùng bằng broker end offset vẫn có thể sai nếu code bỏ qua event hoặc áp dụng out-of-order.
+A projection whose last offset equals the broker end offset can still be wrong if code skipped events or applied them out of order.
 
-### 5.1. End-to-end projection freshness
+### 5.1. End-to-End Projection Freshness
 
-Một thước đo gần trải nghiệm người dùng:
+A user-aligned metric:
 
 ~~~text
 visibilityDelay(event)
@@ -200,9 +200,9 @@ visibilityDelay(event)
     − source_commit_time(event)
 ~~~
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Mốc | Thời điểm |
+| Milestone | Timestamp |
 |---|---:|
 | Order DB commit | 12:00:00.000 |
 | Outbox publish | 12:00:00.100 |
@@ -211,50 +211,50 @@ Ví dụ minh họa:
 | Read Model commits | 12:00:01.620 |
 | Cache invalidates / API sees new state | 12:00:01.900 |
 
-Độ trễ commit của read model là 1,62 giây; độ trễ hiển thị qua API là 1,90 giây. Chỉ đo thời gian xử lý consumer 120 ms sẽ bỏ qua phần lớn sự chậm trễ. Đặt tên metric phân biệt **apply lag** và **visibility lag**.
+Read-model commit lag is 1.62 seconds; API visibility lag is 1.90 seconds. Measuring only the consumer's 120 ms handler time misses most of the delay. Name metrics to distinguish **apply lag** from **visibility lag**.
 
-Trong một số kiến trúc search index chỉ queryable sau refresh hoặc cache còn TTL, T6 quan trọng hơn thời điểm write DB trả success.
+When search indexes require refresh intervals or caches carry TTLs, `T6` matters more than when the DB write returned success.
 
-### 5.2. Source watermark và projection checkpoint
+### 5.2. Source Watermark vs. Projection Checkpoint
 
-Để biết projection còn nợ gì, cần nguồn so sánh.
+To tell whether a projection is behind, compare against a source reference:
 
 ~~~text
-Source watermark:  newest committed source event/sequence
+Source watermark:   newest committed source event/sequence
 Applied checkpoint: newest safely applied event/sequence
-Checkpoint gap:     difference in the same scope
+Checkpoint gap:     difference within the same scope
 ~~~
 
-Scope là yếu tố quyết định: partition, stream, shard hoặc aggregate có trật tự riêng. Không cộng/trừ version của các aggregate khác nhau như chúng cùng một sequence toàn cục.
+Scope is critical: partitions, streams, shards, or aggregates have independent orderings. Never subtract versions across distinct aggregates as though they share a global sequence.
 
-Nếu nguồn không phát event mới, timestamp last applied có thể cũ mà projection hoàn toàn bắt kịp. Cảnh báo “now − last applied” một mình sẽ tạo false positive. Kết hợp watermark, heartbeat có ý nghĩa và lưu lượng kỳ vọng để phân biệt **nguồn im lặng** với **projection không tiến**.
+When the source emits no new events, the `last_applied` timestamp ages even though the projection is completely caught up. Alerting solely on `now − last_applied` produces false positives. Combine watermarks, meaningful heartbeats, and expected traffic to tell an **idle source** from a **stalled projection**.
 
-### 5.3. Idempotency, thứ tự và checkpoint
+### 5.3. Idempotency, Ordering, and Checkpoints
 
-Các sự kiện có thể được gửi ít nhất một lần. Consumer phải xử lý duplicate an toàn, thường bằng event ID hoặc aggregate version phù hợp, và bảo đảm không lùi read model về trạng thái cũ.
+Events can arrive at-least-once. Consumers must handle duplicates safely—usually via event IDs or aggregate versions—and never regress a read model to an older state.
 
-Khi viết projection và cập nhật checkpoint, cố gắng giữ cùng transaction hoặc thiết kế recovery nếu chúng nằm ở hai hệ thống. Ack broker chỉ sau ranh giới durable thích hợp. Nếu crash sau commit nhưng trước ack, event có thể được giao lại; projection phải idempotent.
+Keep projection writes and checkpoint updates in the same transaction when possible, or design explicit recovery when they span separate stores. Ack the broker only after the durable boundary. If a crash occurs after DB commit but before ack, redelivery must remain idempotent.
 
-Đừng tự động coi nhận event version=5 là đã có version=4. Tùy hợp đồng, phải buffer, retry, reconciliation hoặc xây lại aggregate từ nguồn.
+Never assume receiving `version = 5` guarantees `version = 4` already arrived. Depending on contract, buffer, retry, reconcile, or rebuild the aggregate from source.
 
-### 5.4. Rebuild, replay và backfill
+### 5.4. Rebuilds, Replays, and Backfills
 
-Khi xây lại projection từ sự kiện lịch sử, timestamp event có thể cách hiện tại nhiều tháng; metric “now − event timestamp” tăng rất lớn dù replay đang chạy đúng.
+When rebuilding a projection from historical events, event timestamps may be months old; `now − event_timestamp` grows huge even while the replay runs smoothly.
 
-Phân biệt rõ mode:
+Explicitly separate operating modes:
 
-- **Live:** xử lý luồng hiện tại phục vụ người dùng.
-- **Rebuild:** tạo read model mới từ lịch sử.
-- **Backfill:** bổ sung hoặc sửa dữ liệu cũ.
-- **Catch-up:** projection mới đang đuổi theo nguồn trước khi cutover.
+- **Live:** processing current traffic serving users.
+- **Rebuild:** constructing a new read model from history.
+- **Backfill:** patching or supplementing historical records.
+- **Catch-up:** a new projection catching up to live state before cutover.
 
-Theo dõi rebuild epoch, checkpoint start/current/target, remaining events, processing rate, mismatch count và thời điểm bản chiếu mới được phép phục vụ traffic. Không gộp SLI replay với SLI độ mới live.
+Track rebuild epoch, start/current/target checkpoints, remaining events, processing rate, mismatch counts, and when the new projection is eligible to serve live traffic. Never mix replay SLIs with live freshness SLIs.
 
-## 6. Saga: theo dõi tiến trình có trạng thái
+## 6. Sagas: Tracking Stateful Progress
 
-Saga phối hợp chuỗi giao dịch cục bộ qua nhiều service. Trong orchestration, coordinator quyết định bước kế tiếp; trong choreography, các service phản ứng bằng event. Dù kiểu nào, hệ thống vẫn cần xác định quy trình nào đang chạy, đã hoàn thành bước nào và có thể phục hồi ra sao.
+A saga coordinates local transactions across multiple services. In orchestration, a coordinator drives next steps; in choreography, services react to events. Either way, the system must know which workflows are running, which step completed, and how to recover.
 
-Ví dụ saga đặt hàng:
+Example order saga:
 
 ~~~text
 CREATED
@@ -270,17 +270,17 @@ WAITING_FOR_PAYMENT
 CONFIRMING_ORDER      COMPENSATING
    |                     |
    v                     +--> Release Inventory
-COMPLETED                 +--> Void Payment Authorization (nếu cần)
+COMPLETED                 +--> Void Payment Authorization (if needed)
                          |
                          +--> COMPENSATED
                          \--> MANUAL_INTERVENTION_REQUIRED
 ~~~
 
-**State transition có ý nghĩa nghiệp vụ khác heartbeat kỹ thuật.** Một worker vẫn log “đang retry” nhưng saga kẹt ở WAITING_FOR_PAYMENT trong 30 phút. Một command “AuthorizePayment sent” chỉ chứng minh đã gửi lệnh, chưa chứng minh bên Payment đã xác nhận hoặc side effect đã được commit.
+**Meaningful business state transitions differ from technical heartbeats.** A worker may keep logging "retrying" while the saga sits stuck in `WAITING_FOR_PAYMENT` for 30 minutes. An `AuthorizePayment sent` command only proves a message went out—not that Payment confirmed or committed any side effect.
 
-### 6.1. Bản ghi saga bền vững
+### 6.1. Durable Saga Records
 
-Ví dụ schema khái niệm:
+Conceptual schema:
 
 ~~~json
 {
@@ -300,21 +300,21 @@ Ví dụ schema khái niệm:
 }
 ~~~
 
-Các field có thể khác tùy nền tảng, nhưng cần tối thiểu: saga identity, loại saga, trạng thái, thứ tự/version chuyển trạng thái, mốc bắt đầu, mốc chuyển bước cuối, deadline, kết quả terminal và thông tin đủ cho retry/reconciliation. Hạn chế chứa PII và secret trong record/log.
+Fields vary by platform, yet at minimum include saga identity, saga type, state, transition version/sequence, start time, last transition time, deadline, terminal outcome, and recovery/reconciliation references. Keep PII and secrets out of records and logs.
 
-### 6.2. Ba mức tiến độ
+### 6.2. Three Levels of Progress
 
-| Mức | Câu hỏi | Bằng chứng |
+| Level | Question | Evidence |
 |---|---|---|
-| Infrastructure progress | Consumer/coordinator còn chạy? | Heartbeat, poll count, process health |
-| Workflow progress | Saga đã chuyển bước hợp lệ? | Durable transition, stateVersion tăng |
-| Business completion | Kết quả cuối đã đúng? | Completed, rejected, compensated hoặc manual action |
+| Infrastructure progress | Is the consumer/coordinator alive? | Heartbeats, poll counts, process health |
+| Workflow progress | Did the saga advance validly? | Durable transition, incremented `stateVersion` |
+| Business completion | Did the final outcome succeed cleanly? | Completed, rejected, compensated, or manual action |
 
-Không suy ra business completion từ infrastructure progress. Một workflow có thể liên tục retry và vẫn chưa đi đến bất kỳ trạng thái có ý nghĩa nào.
+Never infer business completion from infrastructure progress. A workflow can keep retrying indefinitely without making any meaningful state progress.
 
-### 6.3. Stuck saga, deadline và trạng thái terminal
+### 6.3. Stuck Sagas, Deadlines, and Terminal States
 
-Các đại lượng:
+Key durations:
 
 ~~~text
 sagaAge = now − startedAt
@@ -324,38 +324,38 @@ timeToDeadline = deadlineAt − now
 terminalDuration = terminalAt − startedAt
 ~~~
 
-Một saga có thể đang chờ callback bên thứ ba theo chính sách hợp lệ trong 20 phút, trong khi bước DB nội bộ chỉ nên tốn vài giây. Đặt timeout/alert theo sagaType và state, không dùng một giá trị chung cho mọi bước.
+A saga might legitimately wait 20 minutes for a third-party callback, whereas an internal DB step should take seconds. Configure timeouts and alerts by `sagaType` and `state`—never apply one global threshold to every step.
 
-Trạng thái terminal phải được đặc tả rõ:
+Terminal states must be defined unambiguously:
 
-- **COMPLETED:** kết thúc nghiệp vụ thành công.
-- **REJECTED/FAILED:** kết thúc không thành công, hậu quả đã được xử lý theo hợp đồng.
-- **COMPENSATED:** các side effect trung gian cần hoàn trả đã được bù trừ.
-- **MANUAL_INTERVENTION_REQUIRED:** cần thao tác được quản lý và có owner/SLA.
+- **COMPLETED:** business flow succeeded.
+- **REJECTED/FAILED:** unsuccessful termination with consequences handled per contract.
+- **COMPENSATED:** intermediate reversible side effects were undone.
+- **MANUAL_INTERVENTION_REQUIRED:** requires tracked human resolution with an owner and SLA.
 
-Không đánh dấu terminal giả chỉ để giảm số saga active. Nếu compensation đang chờ xác nhận, phải giữ trạng thái và quan sát riêng.
+Never mark fake terminal states merely to shrink active saga counts. While compensation awaits confirmation, keep it in an active compensating state and monitor it separately.
 
-### 6.4. Cạnh tranh và sự kiện đến trễ
+### 6.4. Concurrency Races and Late Events
 
-Hai worker có thể cùng nhận callback hoặc timer; cần optimistic locking, compare-and-set/version hoặc transaction phù hợp để chỉ một transition hợp lệ được ghi.
+Two workers may receive a callback and a timeout simultaneously; use optimistic locking, compare-and-set/version checks, or transactions so only one valid transition commits.
 
-Một PaymentAuthorized callback đến sau khi saga đã chuyển COMPENSATING không tự động đảo ngược trạng thái sang COMPLETED. Cần chính sách reconciliation, xử lý callback trễ và bù trừ dựa trên side effect thực tế. Với payment, tránh retry mù khi request timeout mà chưa biết bên thứ ba đã thực hiện thành công hay chưa.
+A `PaymentAuthorized` callback arriving after a saga moved to `COMPENSATING` must not silently flip the state back to `COMPLETED`. Define policies for reconciliation, late callbacks, and compensation based on actual committed side effects. For payments, avoid blind retries after timeouts until you verify whether the third party already executed the charge.
 
-## 7. Kết nối metric, log, trace và trạng thái bền vững
+## 7. Connecting Metrics, Logs, Traces, and Durable State
 
-| Nguồn | Mạnh về | Giới hạn |
+| Source | Strengths | Limitations |
 |---|---|---|
-| Metrics | Xu hướng, dashboard, alert, throughput, distribution | Không lưu chi tiết mỗi event/saga |
-| Distributed traces | Đường đi qua service và khoảng chờ | Sampling, retention; async có thể tách trace |
-| Structured logs | Chẩn đoán từng event/step/lỗi | Tốn lưu trữ, rủi ro lộ dữ liệu |
-| Durable state/checkpoint | Tiến trình chính xác để replay hoặc tiếp tục | Cần thiết kế transaction, schema và quyền truy cập |
-| Reconciliation | Phát hiện sai lệch nguồn và read model/side effect | Có thể tốn chi phí và không chạy tức thời |
+| Metrics | Trends, dashboards, alerts, throughput, distributions | Does not store per-event or per-saga detail |
+| Distributed traces | Cross-service path and wait intervals | Sampling, retention; async can split traces |
+| Structured logs | Per-event/step/error diagnostics | Storage cost, potential data exposure |
+| Durable state / checkpoints | Authoritative progress for replay or resume | Requires transaction, schema, and access design |
+| Reconciliation | Catches divergence between source, read models, and side effects | Can be costly and non-instantaneous |
 
-Không dùng trace làm nguồn sự thật duy nhất cho saga kéo dài nhiều giờ. Trace có thể hết hạn hoặc được sampling; saga phải có persisted state và quy tắc phục hồi.
+Never use traces as the sole source of truth for multi-hour sagas. Traces expire or get sampled out; sagas need persisted state and explicit recovery rules.
 
-### 7.1. Correlation và causation
+### 7.1. Correlation and Causation
 
-Một event envelope có thể chứa:
+An event envelope may include:
 
 ~~~json
 {
@@ -371,17 +371,17 @@ Một event envelope có thể chứa:
 }
 ~~~
 
-- **eventId:** giúp deduplicate và nhận biết một event.
-- **correlationId:** liên kết các bước của cùng ngữ cảnh/request nghiệp vụ.
-- **causationId:** chỉ event/lệnh dẫn đến event mới.
-- **sagaId:** liên kết với state machine của workflow.
-- **aggregateVersion:** giúp đánh giá thứ tự trong phạm vi aggregate.
+- **`eventId`:** enables deduplication and identifies a specific event.
+- **`correlationId`:** links steps sharing a business request/workflow context.
+- **`causationId`:** points to the immediate event/command that triggered this event.
+- **`sagaId`:** links to the workflow state machine.
+- **`aggregateVersion`:** determines ordering within an aggregate's scope.
 
-Có thể truyền trace context theo header của message để tạo span/link cho publish và consume. Trong workflow bất đồng bộ dài, span link thường thể hiện quan hệ tốt hơn giữ một span cha mở rất lâu. Không đưa access token, PII hoặc payload nhạy cảm vào trace baggage hay span attributes.
+Propagate trace context in message headers to create publish/consume spans or links. For long-running async workflows, span links usually express causality better than keeping a parent span open for hours. Never place access tokens, PII, or sensitive payloads in trace baggage or span attributes.
 
-### 7.2. Logging có cấu trúc
+### 7.2. Structured Logging
 
-Ví dụ log transition có ích:
+Example of a useful transition log:
 
 ~~~json
 {
@@ -396,44 +396,44 @@ Ví dụ log transition có ích:
 }
 ~~~
 
-Log nên phân biệt attempted/committed/rejected transition. Không in token, password, payment card, private event payload hay chi tiết khách hàng không cần thiết. Retention, phân quyền và redaction phải được định nghĩa.
+Logs should distinguish attempted, committed, and rejected transitions. Never log tokens, passwords, payment card details, private event payloads, or unnecessary customer info. Enforce retention, access control, and redaction policies.
 
-## 8. Bộ metric tối thiểu
+## 8. Minimal Metric Set
 
-| Metric logic | Kiểu | Phân nhóm phù hợp |
+| Logical Metric | Type | Appropriate Breakdown Labels |
 |---|---|---|
-| outbox_pending_messages | Gauge | producer, environment |
-| outbox_oldest_pending_age_seconds | Gauge | producer |
-| queue_backlog_messages | Gauge | queue, consumer_group |
-| queue_worst_partition_lag | Gauge | topic, consumer_group |
-| queue_oldest_pending_age_seconds | Gauge | queue, consumer_group |
-| queue_wait_seconds | Histogram | consumer_type |
-| consumer_processing_seconds | Histogram | consumer_type, result |
-| consumer_processed_total | Counter | consumer_type, result |
-| consumer_retry_attempts_total | Counter | consumer_type, error_class |
-| dead_letter_messages | Gauge/Counter theo semantics | queue, error_class |
-| projection_checkpoint_gap | Gauge | projection, shard |
-| projection_visibility_delay_seconds | Histogram | projection, operation_class |
-| projection_reconciliation_mismatch | Gauge/Counter | projection, environment |
-| saga_active | Gauge | saga_type, state |
-| saga_transition_total | Counter | saga_type, from_state, to_state |
-| saga_step_age_seconds | Gauge/Histogram theo phương thức đo | saga_type, state |
-| saga_terminal_duration_seconds | Histogram | saga_type, outcome |
-| saga_compensation_failures_total | Counter | saga_type, step |
+| `outbox_pending_messages` | Gauge | `producer`, `environment` |
+| `outbox_oldest_pending_age_seconds` | Gauge | `producer` |
+| `queue_backlog_messages` | Gauge | `queue`, `consumer_group` |
+| `queue_worst_partition_lag` | Gauge | `topic`, `consumer_group` |
+| `queue_oldest_pending_age_seconds` | Gauge | `queue`, `consumer_group` |
+| `queue_wait_seconds` | Histogram | `consumer_type` |
+| `consumer_processing_seconds` | Histogram | `consumer_type`, `result` |
+| `consumer_processed_total` | Counter | `consumer_type`, `result` |
+| `consumer_retry_attempts_total` | Counter | `consumer_type`, `error_class` |
+| `dead_letter_messages` | Gauge/Counter per semantics | `queue`, `error_class` |
+| `projection_checkpoint_gap` | Gauge | `projection`, `shard` |
+| `projection_visibility_delay_seconds` | Histogram | `projection`, `operation_class` |
+| `projection_reconciliation_mismatch` | Gauge/Counter | `projection`, `environment` |
+| `saga_active` | Gauge | `saga_type`, `state` |
+| `saga_transition_total` | Counter | `saga_type`, `from_state`, `to_state` |
+| `saga_step_age_seconds` | Gauge/Histogram per method | `saga_type`, `state` |
+| `saga_terminal_duration_seconds` | Histogram | `saga_type`, `outcome` |
+| `saga_compensation_failures_total` | Counter | `saga_type`, `step` |
 
-Gauge phản ánh mức hiện tại, counter tăng theo sự kiện, histogram giữ phân phối phục vụ p95/p99. Đặt tên, đơn vị và cách cập nhật theo stack telemetry đang dùng, tránh định nghĩa mơ hồ.
+Gauges reflect current levels, counters track cumulative events, and histograms capture distributions for p95/p99. Align names, units, and update semantics with your telemetry stack to avoid ambiguity.
 
-**Cardinality quan trọng:** label nên là giá trị có tập hữu hạn như service, environment, queue, saga_type, state, result hoặc nhóm lỗi. Không đặt orderId, eventId, sagaId, userId, traceId, raw URL hay email thành metric label: số time series sẽ tăng mạnh và có thể rò rỉ thông tin. Định danh chi tiết thuộc log/trace/truy vấn an toàn.
+**Cardinality matters:** keep labels to bounded sets such as `service`, `environment`, `queue`, `saga_type`, `state`, `result`, or `error_class`. Never put `orderId`, `eventId`, `sagaId`, `userId`, `traceId`, raw URLs, or emails into metric labels—series explode and sensitive data leaks. Keep detailed IDs in access-controlled logs, traces, and queries.
 
-### 8.1. Đo progress đúng
+### 8.1. Interpreting Progress Correctly
 
-Một pipeline có processed_total tăng nhưng lag vẫn tăng: consumer đang làm việc, nhưng **chậm hơn nguồn**. Processed_total đứng yên trong khi source watermark và oldest age tăng: pipeline có dấu hiệu ngừng tiến. Active saga count tăng mà terminal rate vẫn ổn có thể đơn giản là lưu lượng tăng; phải xem cả tuổi cũ nhất và step age.
+If `processed_total` rises while lag also rises, consumers are working yet **slower than producers**. If `processed_total` stalls while source watermark and oldest age climb, the pipeline has stopped advancing. Rising active saga counts with steady terminal rates may simply reflect higher incoming traffic; inspect oldest age and step age alongside counts.
 
-Với metric theo partition, không đưa vô số ID động; partition ID nằm trong tập hữu hạn của một topic nhưng vẫn phải cân nhắc số time series nếu có hàng nghìn partition.
+For per-partition metrics, avoid unbounded dynamic IDs; partition IDs are bounded per topic, though topics with thousands of partitions still require series-budget checks.
 
-## 9. Ví dụ Java/Micrometer: đặt điểm đo sau commit
+## 9. Java/Micrometer Example: Measuring After Commit
 
-Một cách tiếp cận là đo queue wait lúc nhận message, đo processing duration trong handler, rồi chỉ ghi “success” sau khi read model đã commit và checkpoint được cập nhật theo hợp đồng.
+A clean pattern measures queue wait upon receipt, processing duration inside the handler, and records `"success"` only after the read model commits and the checkpoint persists per contract.
 
 ~~~java
 import java.time.Clock;
@@ -464,7 +464,7 @@ public final class OrderProjectionConsumer {
                 event.brokerAcceptedAt(), started
         );
 
-        // Không dùng eventId hay orderId làm metric label.
+        // Never use eventId or orderId as metric labels.
         metrics.timer(
                 "async.queue.wait",
                 "consumer", "order_projection"
@@ -474,10 +474,10 @@ public final class OrderProjectionConsumer {
         String outcome = "failure";
 
         try {
-            // Transaction phải xử lý duplicate và checkpoint
-            // cùng ranh giới durability phù hợp.
+            // Transaction must handle duplicates and checkpoints
+            // within the appropriate durability boundary.
             projectionStore.applyIdempotentlyAndCommit(event);
-            ack.acknowledge(); // Chỉ sau durable commit.
+            ack.acknowledge(); // Only after durable commit.
             outcome = "success";
         } finally {
             sample.stop(metrics.timer(
@@ -495,11 +495,11 @@ public final class OrderProjectionConsumer {
 }
 ~~~
 
-Các kiểu OrderEvent, ProjectionStore và Ack là interface giả định để giải thích ý tưởng, không phải API Spring có sẵn. Thiết kế thật cần giải quyết transaction khi broker và DB không chia sẻ cùng commit, đặc biệt trường hợp DB đã ghi thành công nhưng process chết trước ack: event sẽ được gửi lại và consumer phải idempotent.
+`OrderEvent`, `ProjectionStore`, and `Ack` are illustrative interfaces explaining the pattern rather than built-in Spring APIs. Production implementations must handle the dual-resource window where DB commit succeeds and the process crashes before ack: events will be redelivered, so consumers must remain idempotent.
 
-Trong ví dụ, brokerAcceptedAt và Clock cần được đánh giá độ tin cậy. Nếu lấy hai timestamp trên các host lệch giờ, queue wait không còn chính xác. Với processing duration trong một process, Micrometer Timer dùng nguồn thời gian đo phù hợp của thư viện.
+Also evaluate reliability of `brokerAcceptedAt` and `Clock`. Cross-host clock skew distorts queue wait times. For in-process processing duration, Micrometer `Timer` uses the library's monotonic timing source.
 
-### 9.1. Đếm transition sau khi lưu trạng thái saga
+### 9.1. Counting Saga Transitions After Persisting State
 
 ~~~java
 void recordCommittedTransition(
@@ -517,11 +517,11 @@ void recordCommittedTransition(
 }
 ~~~
 
-Chỉ gọi sau durable state transition. Nếu event transition có thể được xử lý lại làm metric bị đếm nhiều, cần cơ chế dedup hoặc định nghĩa rõ counter đang đếm attempts. Đếm chính xác số saga hoàn thành nên đối chiếu với trạng thái terminal bền vững.
+Invoke only after a durable state transition commits. If transition events can be reprocessed and double-count metrics, enforce deduplication or define the counter explicitly as counting attempts. For exact completed saga counts, reconcile against durable terminal states.
 
-### 9.2. Truy vấn saga active bị quá hạn
+### 9.2. Querying Overdue Active Sagas
 
-Ví dụ ý tưởng SQL:
+Conceptual SQL example:
 
 ~~~sql
 SELECT saga_type,
@@ -535,194 +535,194 @@ WHERE terminal = FALSE
 GROUP BY saga_type, state;
 ~~~
 
-Với bảng rất lớn, không chạy full scan theo mỗi lần scrape metric. Sử dụng index theo state/time, bảng tổng hợp, batch scan hoặc materialized counters có độ nhất quán phù hợp. Dùng kết quả thống kê cho cảnh báo, còn quyết định khôi phục cụ thể phải đọc record saga và side effect thực tế.
+On very large tables, never execute full-table scans on every metric scrape. Use indexes on state/time, summary tables, batched scans, or materialized counters with suitable consistency. Use aggregated counts for alerting, while reading individual saga records and side effects before executing recovery actions.
 
-## 10. SLI/SLO theo kết quả người dùng
+## 10. User-Outcome SLIs and SLOs
 
-**SLI** đo chất lượng; **SLO** đặt mục tiêu trên SLI. Chọn thước đo từ trải nghiệm/đúng đắn nghiệp vụ thay vì chỉ chọn metric dễ lấy.
+An **SLI** measures quality; an **SLO** sets a target on that SLI. Choose metrics reflecting user experience and business correctness rather than merely picking easy-to-emit counters.
 
 ### 10.1. Projection SLI
 
-Ví dụ:
+Example:
 
 ~~~text
 freshnessSuccessRatio
-  = số thay đổi nguồn đủ điều kiện nhìn thấy qua Read API trong <= 5 giây
-    / tổng số thay đổi nguồn đủ điều kiện
+  = eligible source changes visible via Read API within <= 5 seconds
+    / total eligible source changes
 ~~~
 
-Một SLO minh họa: “99% OrderCreated/OrderConfirmed được phản ánh tại Order Read API trong 5 giây, tính trên cửa sổ 28 ngày”. Đây chỉ là ví dụ; chọn ngưỡng theo nhu cầu sản phẩm, chế độ live/rebuild và điều kiện đồng hồ.
+Illustrative SLO: "99% of `OrderCreated`/`OrderConfirmed` updates are reflected in the Order Read API within 5 seconds over a rolling 28-day window." Adjust thresholds for product needs, live vs. rebuild mode, and clock accuracy.
 
-### 10.2. Queue processing SLI
+### 10.2. Queue Processing SLI
 
 ~~~text
 processingWithinBudgetRatio
-  = số distinct valid events commit xử lý thành công trong <= 10 giây từ broker accept
-    / số distinct valid events được nhận và đủ tuổi để đánh giá
+  = distinct valid events committed successfully within <= 10 seconds of broker accept
+    / distinct valid events received and mature enough to evaluate
 ~~~
 
-Không tính message chuyển DLQ là nghiệp vụ thành công nếu chưa giải quyết side effect. Định nghĩa mẫu số theo cohort đủ tuổi để tránh loại các event đang kẹt khỏi thống kê.
+Never count messages routed to a DLQ as business success until their side effects are resolved. Define the denominator over mature cohorts so stuck events are never dropped from statistics.
 
-### 10.3. Saga terminal SLI
+### 10.3. Saga Terminal SLI
 
 ~~~text
 terminalWithinBudgetRatio
-  = số saga đủ điều kiện kết thúc terminal hợp lệ trong <= 30 giây
-    / tổng saga bắt đầu và đã đủ tuổi để đánh giá
+  = eligible sagas reaching a valid terminal state within <= 30 seconds
+    / total sagas started and mature enough to evaluate
 ~~~
 
-Không chỉ tính duration của saga đã kết thúc: saga treo vĩnh viễn sẽ biến mất khỏi thống kê và tạo **survivorship bias**. Tách “kết thúc kỹ thuật đúng hợp đồng” khỏi “nghiệp vụ thành công”. Một saga REJECTED đúng chính sách vẫn có thể là kết thúc hợp lệ, nhưng tỷ lệ đặt hàng thành công là SLI nghiệp vụ khác.
+Do not compute duration solely over completed sagas: permanently hung sagas vanish from completed sets and cause **survivorship bias**. Separate "valid technical termination per contract" from "business success." A properly `REJECTED` saga is a valid termination, whereas order placement success is a distinct business SLI.
 
-### 10.4. Cảnh báo có thể hành động
+### 10.4. Actionable Alerts
 
-- Queue oldest age và backlog đều tăng nhiều phút: phân biệt consumer chết, processing chậm và producer tăng tải.
-- Outbox pending tăng trong khi broker lag bằng 0: kiểm tra relay publish.
-- Projection source watermark tiến nhưng applied checkpoint không tiến hoặc visibility p99 vượt SLO: xem consumer, DB và cache.
-- Saga active ở một state vượt deadline: tra step/side effect, không replay mù.
-- Compensation failure hoặc manual intervention backlog tăng: ưu tiên điều tra nghiệp vụ.
-- Thay đổi phiên bản config/release trùng thời điểm lag tăng: kiểm tra retry, concurrency, timeout và sự tương thích schema.
+- Both queue oldest age and backlog rising for several minutes: distinguish dead consumers, slow processing, and producer spikes.
+- Pending outbox rising while broker lag stays `0`: check the outbox relay publisher.
+- Projection source watermark advancing while applied checkpoint stalls or visibility p99 breaches SLO: inspect consumers, DB, and caches.
+- Active sagas sitting in a state past deadline: inspect step state and side effects—never blindly replay.
+- Compensation failures or manual intervention backlogs rising: escalate for business investigation.
+- Config or release version change coinciding with rising lag: check retries, concurrency, timeouts, and schema compatibility.
 
-Áp dụng ngưỡng, cửa sổ thời gian và burn-rate phù hợp lưu lượng, tránh cảnh báo từ một spike ngắn không đáng kể. Với traffic nhỏ hoặc hoàn toàn im lặng, cần kết hợp heartbeat/synthetic event hoặc nguồn watermark đáng tin.
+Tune thresholds, windows, and burn rates to traffic volume to avoid paging on brief spikes. Under low or silent traffic, combine heartbeats/synthetic events with reliable source watermarks.
 
-## 11. Dashboard đề xuất
+## 11. Recommended Dashboard Layout
 
-Một dashboard cấp workflow có thể chia thành bốn nhóm:
+A workflow-level dashboard can organize into four sections:
 
-**Nhóm 1 — Ingestion & Outbox:** source commit rate, outbox pending/oldest age, publish failures, broker accept rate, config revision.
+**Section 1 — Ingestion & Outbox:** source commit rate, outbox pending count/oldest age, publish failures, broker accept rate, config revision.
 
-**Nhóm 2 — Queue & Consumer:** incoming rate, processing success/error rate, total lag, worst partition lag, oldest pending age, processing p95/p99, retries, DLQ, rebalances.
+**Section 2 — Queue & Consumer:** incoming rate, processing success/error rate, total lag, worst partition lag, oldest pending age, processing p95/p99, retries, DLQs, rebalances.
 
-**Nhóm 3 — Projection:** source watermark, applied checkpoint, checkpoint gap, visibility p95/p99, live/rebuild mode, reconciliation mismatch, cache/index refresh lag.
+**Section 3 — Projection:** source watermark, applied checkpoint, checkpoint gap, visibility p95/p99, live/rebuild mode, reconciliation mismatches, cache/index refresh lag.
 
-**Nhóm 4 — Saga:** started/terminal rate, active count theo state, step age, overdue count, compensation rate/failure, dependency errors và liên kết tra cứu theo sagaId được phân quyền.
+**Section 4 — Saga:** started/terminal rates, active counts by state, step age, overdue counts, compensation rate/failures, dependency errors, and access-controlled lookup links by `sagaId`.
 
-Có thể lọc theo environment, region, service và workflow type. Nếu hệ thống multi-tenant, cân nhắc phân nhóm tier hoặc những tenant trọng yếu được phép thay vì tạo một label cho từng tenant.
+Filter by `environment`, `region`, `service`, and `workflow_type`. In multi-tenant platforms, group by tier or approved key tenants rather than creating one label per tenant.
 
-Các dashboard cần liên kết được với log/trace thông qua correlationId; UI operator có thể tra sagaId hay orderId trong công cụ truy vấn có quyền truy cập, nhưng không biến chúng thành series label của metrics.
+Dashboards should link to logs and traces via `correlationId`; operators can inspect `sagaId` or `orderId` inside access-controlled lookup tools without turning them into metric label series.
 
-## 12. Runbook: khi người dùng nói “đơn hàng vẫn đang xử lý”
+## 12. Runbook: When Users Report "My Order Is Still Processing"
 
-**Bước 1 — Xác minh triệu chứng:** xác định order type, số lượng người dùng, tenant, vùng, khoảng thời gian và trạng thái nguồn. Kiểm tra API trả 202 nghĩa là “accepted” hay “completed” theo hợp đồng.
+**Step 1 — Verify symptoms:** identify order type, affected user count, tenant, region, time window, and source status. Confirm whether the API's `202` means "accepted" or "completed" per contract.
 
-**Bước 2 — Kiểm tra nguồn và outbox:** Order DB đã commit chưa? Outbox event có pending không? Nếu pending tăng, nghi relay, serialization, broker permission hoặc kết nối.
+**Step 2 — Check source and outbox:** did Order DB commit? Are outbox events pending? If pending rises, check the relay, serialization, broker permissions, or connectivity.
 
-**Bước 3 — Kiểm tra broker:** event đã đến topic/partition chưa? Consumer group lag bao nhiêu? Tập trung partition nóng và oldest age thay vì chỉ tổng backlog.
+**Step 3 — Check the broker:** did events reach the topic/partition? What is consumer group lag? Inspect hot partitions and oldest age rather than total backlog alone.
 
-**Bước 4 — Kiểm tra consumer và DLQ:** throughput thành công, processing p99, retry class, poison event, rebalance, dependency latency, checkpoint/ack. Nếu message chuyển DLQ, đảm bảo có người chịu trách nhiệm xử lý nghiệp vụ.
+**Step 4 — Check consumers and DLQs:** inspect successful throughput, processing p99, retry classes, poison events, rebalances, dependency latency, and checkpoints/acks. If messages hit a DLQ, ensure an owner resolves the business impact.
 
-**Bước 5 — Kiểm tra projection:** checkpoint đã áp dụng event chưa? DB read model mới chưa? Nếu mới nhưng API trả cũ, kiểm tra search index, cache invalidation, read replica và routing.
+**Step 5 — Check the projection:** has the checkpoint applied the event? Is the read-model DB current? If the DB is fresh while the API returns stale data, inspect search indexes, cache invalidation, read replicas, and routing.
 
-**Bước 6 — Kiểm tra saga:** durable state là gì? Bước nào vượt deadline? Payment/Inventory side effect đã thực sự commit chưa? Callback có đến trễ/duplicate không? Compensation đã bắt đầu và có đang thất bại không?
+**Step 6 — Check the saga:** what is its durable state? Which step passed its deadline? Did Payment/Inventory side effects actually commit? Did callbacks arrive late or duplicated? Has compensation started and is it failing?
 
-**Bước 7 — Khôi phục có kiểm soát:** sửa dependency, giảm tải, tách poison event, retry/backoff hợp lệ, redrive DLQ có dedup, replay/rebuild projection hoặc reconcile saga. Với Payment và thao tác không thể tự động hoàn tác, phải kiểm tra idempotency và trạng thái thực tế trước khi thử lại.
+**Step 7 — Recover under control:** fix dependencies, shed load, quarantine poison events, tune bounded retry/backoff, redrive DLQs with deduplication, replay/rebuild projections, or reconcile sagas. For Payments and non-idempotent actions, check actual side effects and idempotency before retrying.
 
-**Bước 8 — Xác nhận kết quả:** backlog giảm, projection bắt kịp source và cho dữ liệu đúng, saga kết thúc hợp lệ, không còn overdue/compensation bất thường và không có giao dịch trùng.
+**Step 8 — Verify recovery:** backlog drains, projection catches up with accurate data, sagas terminate cleanly, overdue/compensation spikes clear, and no duplicate transactions occurred.
 
-## 13. Các tình huống dễ gây nhầm
+## 13. Commonly Misinterpreted Scenarios
 
-| Triệu chứng | Queue | Projection | Saga | Giả thuyết cần kiểm tra |
+| Symptom | Queue | Projection | Saga | Hypotheses to Check |
 |---|---|---|---|---|
-| Outbox relay chết | Broker lag có thể 0 | Read model stale | Thiếu event để tiến bước | Pending outbox, publish failure |
-| Projection consumer chậm | Lag/oldest age tăng | Freshness giảm | Có thể bình thường | DB write, pool, partition skew |
-| Cache không invalidated | Queue bình thường | API thấy bản cũ | Có thể completed | Cache, index, replica lag |
-| Một poison message | Một partition không tiến | Một tập aggregate stale | Một số saga stuck | Contract, retry, DLQ |
-| Callback Payment mất | Queue có thể bình thường | Có thể đã mới | WAITING_PAYMENT quá hạn | Callback routing, reconciliation |
-| Compensation thất bại | Retry tăng | Trạng thái trung gian | COMPENSATING kéo dài | Side effect, idempotency |
-| Rebuild projection | Lag so với lịch sử lớn | Read model mới chưa ready | Live saga có thể bình thường | Rebuild epoch và cutover |
-| Đồng hồ bị lệch | Duration âm/bất thường | SLI sai lệch | Age tính sai | NTP, timestamp ownership |
-| Consumer tự ack trước commit | Lag thấp | Có thể thiếu event | Có thể chờ lâu | Durability, ordering |
+| Outbox relay died | Broker lag may be `0` | Read model stale | Missing events to advance | Pending outbox, publish failures |
+| Projection consumer slow | Lag/oldest age rising | Freshness dropping | May be normal | DB writes, pool, partition skew |
+| Cache not invalidated | Queue normal | API serves stale view | May be completed | Cache, search index, replica lag |
+| One poison message | One partition stalled | Subset of aggregates stale | Some sagas stuck | Contract, retries, DLQ |
+| Payment callback lost | Queue may be normal | May be current | `WAITING_PAYMENT` overdue | Callback routing, reconciliation |
+| Compensation failing | Retries rising | Intermediate state | `COMPENSATING` prolonged | Side effects, idempotency |
+| Projection rebuild | Huge lag vs. history | New read model not ready | Live sagas may be normal | Rebuild epoch and cutover |
+| Clock skew | Negative/erratic durations | Skewed SLIs | Wrong age calculations | NTP, timestamp ownership |
+| Consumer acks before commit | Low lag | Missing events | Long waits | Durability, ordering |
 
-Bảng này chỉ gợi ý hướng điều tra, không dùng như ánh xạ một-một từ metric sang nguyên nhân. Cần kết hợp checkpoint, traces và trạng thái nguồn để xác minh.
+Treat this table as investigation leads rather than a 1:1 mapping from metrics to causes. Confirm with checkpoints, traces, and source records.
 
-## 14. Thử nghiệm quan sát và phục hồi
+## 14. Testing Observability and Recovery
 
-| Fault injection có kiểm soát | Tín hiệu cần xuất hiện | Tính đúng đắn cần xác minh |
+| Controlled Fault Injection | Expected Signals | Correctness to Verify |
 |---|---|---|
-| Dừng consumer tạm thời | Lag và oldest age tăng, processed rate giảm | Không mất event sau phục hồi |
-| Giảm tốc xử lý consumer | Producer rate vượt consumer rate | Backlog rút được khi nâng capacity |
-| Tạm dừng outbox relay | Outbox age tăng, broker lag có thể không đổi | Không mất source event |
-| Làm DB projection chậm | Processing p99 và checkpoint gap tăng | Read model vẫn nhất quán |
-| Gửi duplicate event | Duplicate signal tăng | Không tạo bản ghi/tác động trùng |
-| Đảo thứ tự các version | Version mismatch/buffer/retry | Không lùi trạng thái aggregate |
-| Gửi poison message | Retry có giới hạn và DLQ | Không chặn mãi partition |
-| Bật rebuild | Replay progress riêng | Live freshness không bị hiểu nhầm |
-| Mất callback thanh toán | Saga step age vượt deadline | Reconciliation/compensation đúng |
-| Cho hai worker cập nhật cùng saga | Conflict/version signal | Chỉ một transition hợp lệ được commit |
-| Tạo clock skew ở môi trường test | Negative-duration/clock-skew metric | SLO không bị làm đẹp giả |
+| Pause consumer temporarily | Lag and oldest age rise; processed rate drops | Zero lost events after resume |
+| Throttle consumer speed | Producer rate exceeds consumer rate | Backlog drains once capacity increases |
+| Pause outbox relay | Outbox age rises; broker lag stays flat | Zero lost source events |
+| Slow projection DB | Processing p99 and checkpoint gap rise | Read model remains consistent |
+| Send duplicate events | Duplicate signal rises | Zero duplicate records or side effects |
+| Reorder event versions | Version mismatch / buffering / retries | Aggregate state never regresses |
+| Inject poison message | Bounded retries then DLQ | Partition is not blocked forever |
+| Trigger rebuild | Separate replay progress metrics | Live freshness is not misreported |
+| Drop payment callback | Saga step age exceeds deadline | Reconciliation/compensation triggers properly |
+| Two workers race on one saga | Conflict/version signal | Only one valid transition commits |
+| Introduce clock skew in test env | Negative-duration / clock-skew metric | SLOs are not artificially prettified |
 
-Các thử nghiệm tác động tới thanh toán hoặc dữ liệu thực phải dùng môi trường cách ly hoặc phạm vi đã được kiểm soát và phê duyệt. Fault injection thành công khi quan sát được hậu quả đúng, cảnh báo hợp lý và đường phục hồi an toàn.
+Tests touching payments or real data must run in isolated environments or strictly approved scopes. Fault injection succeeds when telemetry surfaces the right symptoms, alerts fire appropriately, and recovery preserves data integrity.
 
-## 15. Những anti-pattern nên tránh
+## 15. Anti-Patterns to Avoid
 
-**“Consumer lag = 0, hệ thống chắc chắn khỏe.”** Event có thể đang kẹt trước broker, trong retry/DLQ, hoặc đã ack mà chưa commit read model.
+**"Consumer lag = 0, so the system is definitely healthy."** Events may be stuck before the broker, sitting in retry/DLQ queues, or acked without committing the read model.
 
-**“Dùng một lastProcessedAt để biết dữ liệu stale.”** Khi không có event mới, timestamp cũ là bình thường. Cần đối chiếu source watermark và lưu lượng kỳ vọng.
+**"Use `lastProcessedAt` alone to detect staleness."** When no new events arrive, an old timestamp is normal. Compare against source watermarks and expected traffic.
 
-**“Đo saga duration chỉ bằng completed records.”** Saga treo không có duration kết thúc, tạo thống kê quá lạc quan. Cần active/overdue count và step age.
+**"Measure saga duration only on completed records."** Stuck sagas never finish and disappear from statistics, creating **survivorship bias**. Track active/overdue counts and step ages.
 
-**“Có log là đủ lưu tiến độ saga.”** Log có thể bị sampling, mất hoặc hết hạn. Durable state mới cho phép phục hồi một workflow dài.
+**"Logs alone suffice for saga progress."** Logs can be sampled, dropped, or expire. Only durable state enables recovering long-running workflows.
 
-**“Message đã vào DLQ nghĩa là công việc hoàn tất.”** DLQ là trạng thái xử lý lỗi kỹ thuật, nghiệp vụ vẫn có thể chưa được bù trừ hoặc thông báo.
+**"Moving a message to the DLQ means the job is done."** A DLQ is a technical error state; business compensation or customer notification may still be unresolved.
 
-**“Thêm consumer luôn giải quyết backlog.”** Partition count, hot key, DB connection quota hoặc downstream saturation có thể là giới hạn thật. Scale mù còn làm hỏng dependency.
+**"Adding more consumers always clears backlog."** Partition counts, hot keys, DB connection limits, or downstream saturation may be the true ceiling. Blind scaling can break dependencies.
 
-**“Retry là vô hại.”** Retry Payment hoặc command có side effect khi chưa xác định kết quả trước đó có thể tạo giao dịch lặp. Cần idempotency, state reconciliation và quy tắc retry.
+**"Retries are harmless."** Retrying payments or side-effectful commands without knowing prior results causes duplicate charges. Enforce idempotency, state reconciliation, and strict retry rules.
 
-**“Đưa từng orderId/sagaId vào label metric giúp debug.”** Cardinality sẽ bùng nổ; dùng log/trace được phân quyền.
+**"Putting `orderId`/`sagaId` in metric labels helps debugging."** Cardinality explodes; use access-controlled logs and traces instead.
 
-**“Queue latency và projection latency là cùng một con số.”** Projection còn bao gồm source publish delay, consumer xử lý, DB commit, cache/index visibility.
+**"Queue latency and projection latency are the same number."** Projection latency also includes outbox publish delay, consumer execution, DB commits, and cache/index visibility.
 
-## 16. Bài tập tình huống
+## 16. Case Study Exercise
 
-Hệ thống Order có Gateway → Order API → Outbox → Kafka → Projection và Saga Coordinator. SLO: 99% thay đổi Order đọc thấy trong 5 giây; 99% saga thông thường đến terminal trong 30 giây.
+An Order system flows Gateway → Order API → Outbox → Kafka → Projection and Saga Coordinator. SLOs: 99% of Order changes visible in reads within 5 seconds; 99% of standard sagas reach a terminal state within 30 seconds.
 
-Tại một thời điểm quan sát:
+At one observation point:
 
 ~~~text
-Outbox oldest age:             0,2 giây
-Kafka total lag:             9.000 record
-Worst partition lag:        7.000 record
-Projection processing p99:     40 ms
-Projection visibility p99:     22 giây
-Saga WAITING_PAYMENT:       1.100 phiên
-Oldest WAITING_PAYMENT age:    95 giây
-Payment error rate:            tăng
+Outbox oldest age:             0.2 seconds
+Kafka total lag:             9,000 records
+Worst partition lag:         7,000 records
+Projection processing p99:      40 ms
+Projection visibility p99:      22 seconds
+Saga WAITING_PAYMENT:        1,100 active
+Oldest WAITING_PAYMENT age:     95 seconds
+Payment error rate:             rising
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao p99 xử lý projection chỉ 40 ms nhưng visibility p99 tới 22 giây?
-2. Vì sao worst partition lag giúp điều tra tốt hơn chỉ total lag?
-3. Outbox age thấp nói được gì và chưa nói được gì?
-4. Saga WAITING_PAYMENT nhiều có đủ chứng minh Payment đã thất bại không? Cần kiểm chứng nguồn sự thật nào?
-5. Cảnh báo nào nên dùng để bảo vệ SLO projection và saga?
-6. Có thể khôi phục như thế nào mà không tạo duplicate thanh toán?
+1. Why is projection processing p99 only 40 ms while visibility p99 is 22 seconds?
+2. Why is worst partition lag more informative here than total lag?
+3. What does the low outbox age confirm, and what does it leave unconfirmed?
+4. Does a high count of `WAITING_PAYMENT` sagas prove Payment failed? Which source of truth must you inspect?
+5. Which alerts should protect the projection and saga SLOs?
+6. How can the system recover without creating duplicate payments?
 
-**Gợi ý:** kiểm tra tuổi message và thời gian chờ trên partition nóng, so sánh source watermark với applied checkpoint và cache visibility. Với saga, tra durable transitions, Payment transaction status, timeout và callback. Điều chỉnh concurrency khi bottleneck cho phép, sửa dependency và replay theo cơ chế idempotency/reconciliation; không tự phát lại Payment command chỉ vì hệ thống nhìn thấy timeout.
+**Hints:** examine message age and wait times on the hot partition, compare source watermarks against applied checkpoints and cache visibility. For sagas, inspect durable transitions, Payment transaction statuses, timeouts, and callbacks. Tune concurrency only where bottlenecks permit, repair dependencies, and replay using idempotency/reconciliation—never automatically resend Payment commands solely because a timeout appeared.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-1. Định nghĩa ranh giới hoàn tất của mỗi bước: broker accept, consumer start, DB commit, checkpoint hay API thấy dữ liệu.
-2. Ghi timestamp/source watermark và phân biệt nguồn im lặng với pipeline không tiến.
-3. Đo queue backlog, oldest age, wait, processing, arrival/success rate và worst partition.
-4. Bao phủ cả outbox, retry queue, DLQ, projection apply và cache/index visibility.
-5. Giữ checkpoint theo đúng stream/shard/aggregate; không giả định có thứ tự toàn cục.
-6. Bảo đảm idempotency, xử lý duplicate, out-of-order và recovery sau crash.
-7. Lưu saga state, stateVersion, startedAt, stateEnteredAt, deadline, terminal result và transition history bền vững.
-8. Quan sát saga active, overdue, time in state, terminal duration và compensation failures.
-9. Kết nối correlationId, causationId, eventId và sagaId qua log/trace an toàn.
-10. Chỉ dùng label metric có cardinality kiểm soát; không đưa ID nghiệp vụ/PII vào label.
-11. Đặt SLI/SLO theo tính đúng đắn và độ trễ người dùng thấy, không chỉ HTTP 200.
-12. Thiết kế alert dẫn tới hành động cụ thể, dashboard có liên kết điều tra.
-13. Thử dừng consumer, poison event, duplicate, callback mất và replay/rebuild.
-14. Viết runbook có bước kiểm tra side effect trước khi retry giao dịch quan trọng.
-15. Khi phục hồi, xác minh cả backlog, read model correctness và terminal outcomes.
+1. Define completion boundaries for every stage: broker accept, consumer start, DB commit, checkpoint, and API visibility.
+2. Record timestamps and source watermarks, distinguishing idle sources from stalled pipelines.
+3. Measure queue backlog, oldest age, wait time, processing time, arrival/success rates, and worst partition lag.
+4. Cover outboxes, retry queues, DLQs, projection apply, and cache/index visibility.
+5. Maintain checkpoints per stream/shard/aggregate; never assume global ordering.
+6. Guarantee idempotency and handle duplicates, out-of-order arrivals, and crash recovery.
+7. Persist saga state, `stateVersion`, `startedAt`, `stateEnteredAt`, deadlines, terminal outcomes, and transition history durably.
+8. Monitor active sagas, overdue counts, time in state, terminal durations, and compensation failures.
+9. Propagate `correlationId`, `causationId`, `eventId`, and `sagaId` safely across logs and traces.
+10. Restrict metric labels to bounded cardinality; never place business IDs or PII in labels.
+11. Define SLIs/SLOs around user-visible correctness and latency, not HTTP 200 alone.
+12. Build actionable alerts and dashboards with direct links to investigative tools.
+13. Test consumer pauses, poison events, duplicates, lost callbacks, and replay/rebuilds.
+14. Write runbooks requiring side-effect checks before retrying critical transactions.
+15. During recovery, verify backlog drain, read-model correctness, and terminal outcomes.
 
-## 18. Ghi nhớ cốt lõi
+## 18. Core Takeaways
 
-- **Queue lag** đo công việc chưa theo kịp checkpoint; **projection lag** đo sự chậm trễ đưa thay đổi nguồn vào dữ liệu đọc; **saga progress** đo trạng thái nghiệp vụ được ghi bền vững.
-- Một metric đơn lẻ không đủ: cần **số lượng, tuổi, tốc độ, checkpoint, lỗi và tín hiệu hoàn tất thực sự**.
-- Projection phải được đo từ **source commit đến trạng thái đọc được**, và phải phân biệt rebuild với live, nguồn im lặng với consumer bị kẹt.
-- Saga cần durable state, deadline, step age, terminal/compensation outcome và cơ chế khôi phục an toàn. Log “đã gửi lệnh” không chứng minh side effect thành công.
-- Metrics phát hiện xu hướng, traces/logs tìm nguyên nhân, còn checkpoint và business state bảo đảm **phục hồi có căn cứ**.
-- Quan sát tốt phải giúp trả lời: **điều gì đang chậm, chậm ở đâu, đã ảnh hưởng người dùng nào, và có thể khôi phục mà không phá tính đúng đắn nghiệp vụ hay không?**
+- **Queue lag** measures unprocessed work behind checkpoints; **projection lag** measures delay from source updates to readable views; **saga progress** measures durably persisted workflow state.
+- No single metric suffices: combine **counts, ages, rates, checkpoints, errors, and true completion signals**.
+- Measure projections from **source commit to API visibility**, distinguishing rebuilds from live mode and idle sources from stuck consumers.
+- Sagas require durable state, deadlines, step ages, terminal/compensation outcomes, and safe recovery. A log saying "command sent" never proves the side effect succeeded.
+- Metrics spot trends, traces and logs pinpoint causes, and checkpoints plus business state guarantee **evidence-based recovery**.
+- Good observability must answer: **what is delayed, where is it stuck, which users are affected, and how can we recover without violating business correctness?**

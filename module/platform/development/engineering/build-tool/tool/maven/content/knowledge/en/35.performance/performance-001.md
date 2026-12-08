@@ -1,47 +1,47 @@
-# Đo thời gian từng mô-đun và từng bước trước khi tối ưu Maven
+# Timing Each Module and Step Before Optimizing Maven
 
-## 1. Vì sao phải đo trước khi tối ưu?
+## 1. Why Measure Before Optimizing?
 
-Một dự án Maven có thể mất nhiều thời gian vì download dependencies, startup JVM, compile, annotation processing, test execution, database/container integration tests, quality gates hoặc đóng gói JAR/WAR. Nhìn thấy dòng `Total time: 2 min` không cho biết bước nào gây chậm. Nếu ngay lập tức bật `-T 1C`, tăng heap hoặc bỏ tests, bạn có thể làm build kém ổn định mà chỉ cải thiện rất ít.
+A Maven project can take a long time because of dependency downloads, JVM startup, compilation, annotation processing, test execution, database/container integration tests, quality gates, or JAR/WAR packaging. Seeing the line `Total time: 2 min` does not tell you which step caused the slowdown. If you immediately turn on `-T 1C`, increase heap size, or skip tests, you may make the build less stable while achieving very little improvement.
 
-**Profiling build** là đo thời gian ở những mức phù hợp, tìm bottleneck có số liệu và thử thay đổi trong điều kiện có thể so sánh. Ba câu hỏi cơ bản:
+**Build profiling** is measuring time at the appropriate levels, finding bottlenecks with data, and testing changes under comparable conditions. Three fundamental questions:
 
-1. **Cả lệnh Maven mất bao lâu?** Wall-clock elapsed time từ lúc chạy đến lúc trả exit status.
-2. **Mô-đun nào chậm?** Maven Reactor Summary cung cấp thời gian từng project trong multi-module build.
-3. **Bước nào trong mô-đun đó chậm?** Đo từng plugin goal execution (mojo), ví dụ `compiler:compile`, `surefire:test`, `shade:shade` hoặc `jar:jar`.
+1. **How long does the entire Maven command take?** Wall-clock elapsed time from invocation until returning the exit status.
+2. **Which module is slow?** The Maven Reactor Summary provides per-project durations in a multi-module build.
+3. **Which step within that module is slow?** Measure each plugin goal execution (mojo), such as `compiler:compile`, `surefire:test`, `shade:shade`, or `jar:jar`.
 
-Bài này hướng dẫn **Maven Reactor Summary**, **Maven Profiler core extension 3.3**, kỹ thuật đo lặp lại cold/warm/incremental, phân tích critical path và kiểm chứng lợi ích trước/sau tối ưu. Có dự án **Java 17 multi-module hoàn chỉnh** với ba POM, mã chạy được, ba JUnit 5 tests và output chính xác.
+This guide covers **Maven Reactor Summary**, **Maven Profiler core extension 3.3**, repeatable cold/warm/incremental measurement techniques, critical path analysis, and verifying before/after optimization gains. It includes a complete **Java 17 multi-module project** with three POMs, runnable code, three JUnit 5 tests, and exact output.
 
-**Thông điệp cốt lõi:** không tối ưu theo cảm giác; hãy xác định module, goal, dạng chi phí, điều kiện cache và mức cải thiện thực sự.
+**Core message:** do not optimize by gut feeling; identify the module, goal, cost type, cache condition, and actual improvement.
 
-## 2. Các mức đo cần phân biệt
+## 2. Measurement Levels to Distinguish
 
-| Mức | Dữ liệu | Công cụ | Điều chưa biết |
+| Level | Data | Tool | What Remains Unknown |
 | --- | --- | --- | --- |
-| Toàn invocation | Wall time, exit code | Shell `time`, PowerShell Stopwatch, Maven Total time | Module/goal nào chiếm thời gian |
-| Module | Duration mỗi Maven project | Reactor Summary | Bên trong module goal nào chậm |
-| Plugin goal (mojo) | Duration mỗi execution | Maven Profiler extension | CPU vs I/O/network/fork chi tiết |
-| Tests | Từng test suite, số tests | Surefire/Failsafe reports | Phần plugin startup và test discovery |
-| Process/JVM | CPU, GC, allocation, threads | JFR, OS metrics, profiler JVM | Thời gian các module chồng lấp |
-| CI job | Checkout, cache, setup, Maven, upload | CI platform timers | Maven plugin bottleneck nếu không đo riêng |
+| Whole invocation | Wall time, exit code | Shell `time`, PowerShell Stopwatch, Maven Total time | Which module/goal took the time |
+| Module | Duration per Maven project | Reactor Summary | Which goal inside the module is slow |
+| Plugin goal (mojo) | Duration per execution | Maven Profiler extension | Detailed CPU vs. I/O/network/fork breakdown |
+| Tests | Per test suite, test count | Surefire/Failsafe reports | Plugin startup and test discovery overhead |
+| Process/JVM | CPU, GC, allocation, threads | JFR, OS metrics, JVM profiler | Overlapping module durations |
+| CI job | Checkout, cache, setup, Maven, upload | CI platform timers | Maven plugin bottleneck unless measured separately |
 
-**Wall time** là thời gian người dùng chờ. **CPU time** là thời gian CPU tiêu thụ; có thể thấp hơn wall time khi chờ network hoặc lớn hơn wall time nếu nhiều core được dùng. **Mojo duration** là thời gian một plugin goal hoạt động; nó có thể bao gồm thời gian chờ fork/test process, không tự là CPU time.
+**Wall time** is the time the user waits. **CPU time** is the CPU time consumed; it can be lower than wall time when waiting on the network, or higher than wall time if multiple cores are used. **Mojo duration** is how long a plugin goal is active; it may include waiting for a forked/test process and is not automatically CPU time.
 
-### Phase khác goal
+### Phases vs. Goals
 
-Trong Maven, `validate`, `compile`, `test`, `package`, `verify` là **lifecycle phases**. `maven-compiler-plugin:compile`, `maven-surefire-plugin:test` là **plugin goals**. Một phase có thể chạy nhiều goals, và gọi phase sau cũng thực thi các phase trước đó.
+In Maven, `validate`, `compile`, `test`, `package`, and `verify` are **lifecycle phases**. `maven-compiler-plugin:compile` and `maven-surefire-plugin:test` are **plugin goals**. One phase can run multiple goals, and invoking a later phase also executes the preceding phases.
 
-Ví dụ `mvn verify` có thể đi qua resources, compile, test-compile, test, package và quality checks trước khi kết thúc. Không được gọi `surefire:test` là “toàn bộ thời gian phase test” khi còn setup/fork hoặc plugin execution khác.
+For example, `mvn verify` can go through resources, compile, test-compile, test, package, and quality checks before finishing. Do not call `surefire:test` "the entire test phase time" when setup/forking or other plugin executions are also involved.
 
-### Reactor Summary khác tổng wall time
+### Reactor Summary vs. Total Wall Time
 
-Với sequential reactor (không có `-T`), Maven hiển thị thời gian theo project và tổng build, nhưng tổng project durations có thể nhỏ hơn wall time do startup/model/dependency-resolution/overhead.
+In a sequential reactor (without `-T`), Maven displays per-project durations and total build time, though the sum of project durations may be less than wall time due to startup, model building, dependency resolution, and overhead.
 
-Với parallel reactor (`-T 1C`), những modules độc lập chạy **chồng lấp**. Tổng durations của các modules có thể **lớn hơn wall time**. Khi đó nên phân tích **critical path**, chứ không cộng thời gian module như thời gian tuần tự.
+In a parallel reactor (`-T 1C`), independent modules run **overlapping in time**. The sum of module durations can be **greater than wall time**. In that case, analyze the **critical path** rather than adding module times as if they were sequential.
 
-## 3. Bắt đầu bằng Reactor Summary
+## 3. Starting with the Reactor Summary
 
-Một lượt Maven multi-module build có thể kết thúc bằng log **minh họa**:
+A Maven multi-module build may end with an **illustrative** log like this:
 
 ```text
 [INFO] Reactor Summary for Performance Lab 1.0.0:
@@ -55,41 +55,41 @@ Một lượt Maven multi-module build có thể kết thúc bằng log **minh h
 [INFO] Total time:  14.770 s
 ```
 
-**Đây chỉ là dữ liệu ví dụ**, không phải thời gian đã đo trên một máy cụ thể. Những điều có thể suy ra:
-- Module `Performance Core` có thời gian cao nhất trong lần đo.
-- Cần vào Core để xem `compiler:compile`, `surefire:test`, test fixtures hay processors chiếm phần lớn.
-- Chưa có đủ bằng chứng để tăng parallel threads hoặc bỏ tests.
+**This is sample data only**, not a measurement taken on a specific machine. What can be inferred:
+- The `Performance Core` module has the highest duration in this run.
+- You need to inspect Core to see whether `compiler:compile`, `surefire:test`, test fixtures, or processors account for most of it.
+- There is not yet enough evidence to increase parallel threads or skip tests.
 
-**Reactor Summary cung cấp mức module, không tự cung cấp một bảng chi tiết từng mojo duration**. Khi log bị rút gọn bởi `-q` hoặc CI chỉ hiển thị phần cuối, giữ lại full INFO log cho lượt profiling.
+**Reactor Summary provides module-level timing and does not automatically provide a detailed breakdown of each mojo duration.** When logs are shortened by `-q` or CI only displays the tail, keep the full INFO log for the profiling run.
 
-## 4. Phân biệt cold, warm clean và incremental build
+## 4. Distinguishing Cold, Warm Clean, and Incremental Builds
 
-| Chế độ đo | Mô tả | Câu hỏi |
+| Measurement Mode | Description | Question Answered |
 | --- | --- | --- |
-| Cold repository | Maven local repo gần như trống, cần tải plugins/dependencies | Thời gian tải, repository/mirror và network |
-| Warm clean | Repo đã có dependencies, mỗi lượt chạy `clean verify` | Clean compile/test/package đầy đủ mất bao lâu |
-| Warm incremental | Giữ `target`, chạy lại `verify` | No-change/incremental build có nhanh không |
-| Một file thay đổi | Chỉnh một Java source rồi build | Sửa nhỏ kích hoạt những module/goal nào |
-| CI cache hit vs miss | Giữ nguyên source và runner class, đổi cache state | Cache thực tế giúp được gì |
-| Multi-threaded | So cùng warm clean với `-T 1` và `-T 1C` | Parallel scheduling có giảm wall time không |
+| Cold repository | Maven local repo is nearly empty; plugins/dependencies must be downloaded | Download, repository/mirror, and network time |
+| Warm clean | Repo already has dependencies; each run executes `clean verify` | How long a full clean compile/test/package takes |
+| Warm incremental | Keep `target`, run `verify` again | Whether a no-change/incremental build is fast |
+| Single-file change | Edit one Java source and build | Which modules/goals a small edit triggers |
+| CI cache hit vs. miss | Keep source and runner class fixed, vary cache state | What the cache actually saves in practice |
+| Multi-threaded | Compare the same warm clean with `-T 1` and `-T 1C` | Whether parallel scheduling reduces wall time |
 
-**Cold và warm là workload khác nhau.** Một lần đầu mất 2 phút vì tải dependency không có nghĩa Compiler Plugin chậm 2 phút. Với benchmark, cần ghi cache mode và không lẫn các mode trong cùng một median.
+**Cold and warm are different workloads.** A first run taking 2 minutes to download dependencies does not mean the Compiler Plugin is 2 minutes slow. For benchmarks, record the cache mode and never mix different modes in the same median.
 
-### Vì sao lần chạy đầu hay chậm?
+### Why Is the First Run Often Slow?
 
-- Maven JVM/bootstrap có chi phí cố định.
-- Maven plugins và transitive dependencies có thể chưa được tải.
-- OS page cache, filesystem caches chưa nóng.
-- JVM fork cho tests, JIT/classloading, container/test fixture initialization.
-- CI runner có thể bị contention bởi jobs khác.
+- Maven JVM/bootstrap has fixed startup cost.
+- Maven plugins and transitive dependencies may not be downloaded yet.
+- OS page cache and filesystem caches are still cold.
+- JVM forking for tests, JIT/classloading, and container/test fixture initialization.
+- CI runners may suffer contention from other jobs.
 
-**Một lượt đo là chưa đủ.** Trong bài thực hành, thực hiện một lượt warm-up rồi ít nhất **năm lượt** cho cùng scenario, dùng median/range để tránh tin vào một outlier.
+**One measurement run is not enough.** In practice, perform one warm-up run followed by at least **five runs** for the same scenario, and use median/range to avoid trusting a single outlier.
 
-## 5. Đo wall time với lệnh ngoài Maven
+## 5. Measuring Wall Time with Commands Outside Maven
 
-### 5.1. Linux với GNU time
+### 5.1. Linux with GNU time
 
-Trong project thực hành:
+In the practice project:
 
 ```bash
 mkdir -p perf-results
@@ -98,7 +98,7 @@ mkdir -p perf-results
   mvn -B -ntp clean verify > perf-results/clean-01.log 2>&1
 ```
 
-File time có thể có dạng:
+The time file may look like:
 
 ```text
 real 15.42
@@ -106,14 +106,14 @@ user 13.08
 sys 1.42
 ```
 
-Các con số là **ví dụ minh họa**. `real` đo elapsed wall seconds, `user` và `sys` đo CPU time theo công cụ GNU time. Trong parallel/forked processes, CPU time không nhất thiết cộng bằng `real`.
+These numbers are **illustrative examples**. `real` measures elapsed wall seconds; `user` and `sys` measure CPU time as reported by GNU time. With parallel/forked processes, CPU times do not necessarily add up to `real`.
 
-Lưu ý:
-- `-B`: batch mode, phù hợp CI.
-- `-ntp`: tắt transfer progress output, **không tắt download**.
-- `clean verify`: đo trọn clean build, không phải incremental.
-- `-p -o` dùng cú pháp GNU `/usr/bin/time`; trên macOS/BSD có thể dùng `time mvn ...` và cơ chế redirect phù hợp.
-- Giữ exit code và log: lượt build lỗi không dùng làm baseline thành công.
+Notes:
+- `-B`: batch mode, suitable for CI.
+- `-ntp`: disables transfer progress output, **does not disable downloads**.
+- `clean verify`: measures a full clean build, not an incremental one.
+- `-p -o` uses GNU `/usr/bin/time` syntax; on macOS/BSD you can use `time mvn ...` with appropriate redirection.
+- Preserve exit codes and logs: failed build runs must not be used as a successful baseline.
 
 ### 5.2. Windows PowerShell 5.1+
 
@@ -132,19 +132,19 @@ if ($exitCode -ne 0) {
 }
 ```
 
-`Stopwatch` đo một invocation đầy đủ. Giữ cùng cách redirect logs giữa các lượt: log khổng lồ có thể tạo I/O overhead. Không mặc định gọi `Measure-Command` rồi quên kiểm Maven exit status.
+`Stopwatch` measures a complete invocation. Keep log redirection consistent across runs: huge logs can add I/O overhead. Do not blindly call `Measure-Command` and forget to check Maven's exit status.
 
-### 5.3. Tại sao không chỉ dùng `Total time` của Maven?
+### 5.3. Why Not Rely Solely on Maven's `Total time`?
 
-Dòng Maven Total time rất tiện, nhưng shell stopwatch còn giúp đo chi phí khởi chạy process và so các giai đoạn CI khác nhau. Hai số có thể lệch chút ít do điểm bắt đầu/kết thúc đo. Nên chọn **một định nghĩa thống nhất** cho dashboard baseline.
+Maven's Total time line is convenient, but a shell stopwatch also captures process startup cost and lets you compare different CI stages. The two numbers may differ slightly due to start/end measurement points. Choose **one consistent definition** for your baseline dashboard.
 
-## 6. Đo từng plugin goal bằng Maven Profiler 3.3
+## 6. Measuring Each Plugin Goal with Maven Profiler 3.3
 
-Apache Maven liệt kê **Maven profiler** của Jean-Christophe Gay trong [Available Extensions](https://maven.apache.org/extensions/index.html). Project upstream [jcgay/maven-profiler](https://github.com/jcgay/maven-profiler) mô tả extension dùng Maven events để ghi thời gian từng mojo và tạo báo cáo **HTML, JSON hoặc CONSOLE**.
+Apache Maven lists Jean-Christophe Gay's **Maven profiler** in [Available Extensions](https://maven.apache.org/extensions/index.html). The upstream project [jcgay/maven-profiler](https://github.com/jcgay/maven-profiler) describes an extension that uses Maven events to record per-mojo timings and generate **HTML, JSON, or CONSOLE** reports.
 
-### 6.1. Cài core extension đúng vị trí
+### 6.1. Installing the Core Extension in the Right Location
 
-Ở root multi-module project, tạo file **`.mvn/extensions.xml`**:
+At the root of the multi-module project, create **`.mvn/extensions.xml`**:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -157,55 +157,55 @@ Apache Maven liệt kê **Maven profiler** của Jean-Christophe Gay trong [Avai
 </extensions>
 ```
 
-Đây là **Maven core extension** được nạp trước project build, **không phải Maven build plugin** đặt trong `<build><plugins>`. Maven phải có thể resolve artifact này từ repository.
+This is a **Maven core extension** loaded before the project build, **not a Maven build plugin** placed under `<build><plugins>`. Maven must be able to resolve this artifact from a repository.
 
-Ưu điểm:
-- Đo duration từng plugin goal trong từng Maven project.
-- Có reports cho con người và machine-readable.
-- Theo README upstream, hỗ trợ Maven 3.3+ và tùy chọn nhiều threads (`-T`); cần kiểm tương thích thật nếu dùng Maven 4 hoặc JDK/plugin mới.
+Benefits:
+- Measures the duration of every plugin goal in every Maven project.
+- Produces both human-readable and machine-readable reports.
+- According to the upstream README, supports Maven 3.3+ and multi-threaded builds (`-T`); verify actual compatibility if using Maven 4 or newer JDKs/plugins.
 
-Chi phí:
-- Extension được Maven nạp kể cả khi không bật ghi profile.
-- Lượt đầu có thể tải extension và làm cold build khác.
-- Instrumentation/report output có thể thêm overhead, nhất là khi in console/log rất nhiều.
-- Dùng **profiling để tìm bottleneck**, rồi đo wall time lần cuối trong điều kiện bạn muốn tối ưu (có hoặc không extension nhưng phải nhất quán).
+Costs:
+- The extension is loaded by Maven even when profiling is not enabled.
+- The first run may download the extension and alter a cold build.
+- Instrumentation/report output can add overhead, especially with heavy console/log printing.
+- Use **profiling to locate bottlenecks**, then take final wall-time measurements under the condition you want to optimize (with or without the extension, as long as it is consistent).
 
-### 6.2. Kích hoạt report
+### 6.2. Enabling the Report
 
 ```bash
 mvn -B -ntp -Dprofile clean verify
 ```
 
-`-Dprofile` là **Maven user property** mà extension đọc để kích hoạt. Nó **không giống** `-Pprofile` kích hoạt build profile.
+`-Dprofile` is a **Maven user property** read by the extension to activate profiling. It is **not the same as** `-Pprofile`, which activates a build profile.
 
-Maven Profiler upstream mặc định tạo HTML report trong thư mục `.profiler` dưới project. Để tạo JSON và bảng console:
+Upstream Maven Profiler defaults to generating an HTML report in the `.profiler` directory under the project. To generate JSON and a console table:
 
 ```bash
 mvn -B -ntp -Dprofile -DprofileFormat=JSON,CONSOLE clean verify
 ```
 
-Các tùy chọn từ README upstream:
+Options from the upstream README:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `-Dprofile` | Kích hoạt profiler |
+| `-Dprofile` | Enable the profiler |
 | `-DprofileFormat=HTML` | HTML report (default) |
 | `-DprofileFormat=JSON` | JSON report |
-| `-DprofileFormat=CONSOLE` | In bảng timing |
-| `-DprofileFormat=JSON,HTML,CONSOLE` | Xuất nhiều định dạng |
-| `-DdisableTimeSorting` | Giữ thứ tự thực thi, thay vì sort theo duration |
-| `-DhideParameters=true` | Tránh đưa Maven user parameters có thể nhạy cảm vào report |
-| `-Dmaven-profiler-report-directory=...` | Đổi thư mục output |
+| `-DprofileFormat=CONSOLE` | Print timing table |
+| `-DprofileFormat=JSON,HTML,CONSOLE` | Output multiple formats |
+| `-DdisableTimeSorting` | Keep execution order instead of sorting by duration |
+| `-DhideParameters=true` | Avoid including potentially sensitive Maven user parameters in the report |
+| `-Dmaven-profiler-report-directory=...` | Change output directory |
 
-Đối với CI và báo cáo có thể chia sẻ, ưu tiên:
+For CI and shareable reports, prefer:
 
 ```bash
 mvn -B -ntp -Dprofile -DprofileFormat=JSON,CONSOLE -DhideParameters=true clean verify
 ```
 
-**Vẫn phải kiểm tra logs/report trước khi chia sẻ.** Maven user properties có thể chứa token/URL nội bộ; `hideParameters` giảm một nguồn rò rỉ, không bảo đảm log không chứa secret khác.
+**Still inspect logs/reports before sharing.** Maven user properties can contain internal tokens/URLs; `hideParameters` reduces one leak vector but does not guarantee logs contain no other secrets.
 
-### 6.3. Mẫu JSON profiler (dữ liệu giả định)
+### 6.3. Sample Profiler JSON (Hypothetical Data)
 
 ```json
 {
@@ -231,18 +231,18 @@ mvn -B -ntp -Dprofile -DprofileFormat=JSON,CONSOLE -DhideParameters=true clean v
 }
 ```
 
-Đây là **một JSON report mẫu đã rút gọn**, không phải kết quả đo trong ví dụ. Report thật có thể chứa nhiều projects, mojos, timestamps và parameters.
+This is a **shortened sample JSON report**, not a real measurement from the example. Actual reports may contain multiple projects, mojos, timestamps, and parameters.
 
-Đọc đúng:
-- Core mất khoảng 10.9 s **theo ví dụ**.
-- `surefire:test` mất 6.9 s, nên ưu tiên tìm chi phí test/fork/fixtures.
-- `compiler:compile` mất 1.9 s, không phải bottleneck số một.
-- Goal time bao gồm chờ khi goal gọi external process; không tự là CPU time.
-- JSON `time` thường là chuỗi có đơn vị, không phải luôn số nanoseconds.
+Reading it accurately:
+- Core takes roughly 10.9 s **in the example**.
+- `surefire:test` takes 6.9 s, so prioritize investigating test/fork/fixture costs.
+- `compiler:compile` takes 1.9 s and is not the number-one bottleneck.
+- Goal time includes waiting when a goal spawns an external process; it is not automatically CPU time.
+- JSON `time` is often a string with units, not always a raw nanosecond number.
 
-### 6.4. Đọc JSON trên PowerShell
+### 6.4. Reading JSON in PowerShell
 
-Nếu đã tạo JSON report trong `.profiler`:
+Once a JSON report has been generated in `.profiler`:
 
 ```powershell
 $file = Get-ChildItem ".profiler" -Filter "*.json" |
@@ -263,27 +263,27 @@ foreach ($p in $report.projects) {
 }
 ```
 
-Script lấy **một report JSON mới nhất**, in module times và năm mojos đầu của mỗi module. Khi report mặc định sort duration, chúng thường là những mojos chậm nhất. Nếu đã bật `disableTimeSorting`, hãy tự sort theo duration sau khi parse đơn vị.
+The script picks **the most recent JSON report**, prints module times, and shows the top five mojos of each module. When the report sorts by duration by default, these are usually the slowest mojos. If `disableTimeSorting` was enabled, sort by duration yourself after parsing the units.
 
-### 6.5. Khi nào cần timeline/tracing thay vì bảng?
+### 6.5. When Do You Need a Timeline/Trace Instead of a Table?
 
-Trong Maven parallel builds (`-T`), hai modules có thể overlap và đôi khi phải chờ dependency output. Bảng goal durations không tự thể hiện **critical path**.
+In parallel Maven builds (`-T`), two modules can overlap and sometimes wait on dependency outputs. A table of goal durations does not automatically show the **critical path**.
 
-Trang Apache Maven extensions còn liệt kê **maven-timeline**, **Takari Profiler**, **OpenTelemetry Maven Extension** và **JFR Maven Extension**. Chúng có chức năng timeline/trace/profiling khác nhau:
-- Profiler dạng bảng: xếp hạng goal bottlenecks.
-- Timeline/tracing: thấy parallel overlap, idle gaps, critical path.
-- JFR/OS tools: phân biệt CPU, GC, memory, disk/network waits.
+The Apache Maven extensions page also lists **maven-timeline**, **Takari Profiler**, **OpenTelemetry Maven Extension**, and **JFR Maven Extension**. They provide different timeline/trace/profiling capabilities:
+- Table-based profiler: ranks goal bottlenecks.
+- Timeline/tracing: reveals parallel overlap, idle gaps, and critical path.
+- JFR/OS tools: distinguish CPU, GC, memory, and disk/network waits.
 
-**Không cài tất cả cùng lúc khi benchmark**. Mỗi instrumentation có overhead; chọn công cụ theo câu hỏi cần trả lời.
+**Do not install all of them at once when benchmarking.** Every instrumentation layer has overhead; pick the tool that matches the question you need to answer.
 
-## 7. Ví dụ Maven reactor Java 17 runnable
+## 7. Runnable Java 17 Maven Reactor Example
 
-Project minh họa gồm một **parent/aggregator** và hai modules:
-- `perf-parent` có packaging `pom`;
-- `perf-core` là library với class `Greeting` và 3 JUnit Jupiter tests;
-- `perf-cli` là ứng dụng có `Main`, dùng dependency `perf-core`.
+The illustrative project consists of one **parent/aggregator** and two modules:
+- `perf-parent` with `pom` packaging;
+- `perf-core`, a library with class `Greeting` and 3 JUnit Jupiter tests;
+- `perf-cli`, an application with `Main` depending on `perf-core`.
 
-Cấu trúc:
+Structure:
 
 ```text
 perf-lab/
@@ -300,9 +300,9 @@ perf-lab/
     └── src/main/java/com/example/perf/cli/Main.java
 ```
 
-**File `.mvn/extensions.xml` là tùy chọn khi profiling**, không bắt buộc để build source Java. Ba POM và ba Java sources dưới đây là bộ chạy được.
+**`.mvn/extensions.xml` is optional for profiling** and not required to build the Java sources. The three POMs and three Java source files below form a runnable set.
 
-### 7.1. `perf-lab/pom.xml` — POM root hoàn chỉnh
+### 7.1. `perf-lab/pom.xml` — Complete Root POM
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -373,14 +373,14 @@ perf-lab/
 </project>
 ```
 
-Điểm quan trọng:
-1. Root vừa **aggregator** (`modules`) vừa **parent** (children dùng `<parent>`).
-2. Java compiler release 17 và UTF-8 được inherited.
-3. JUnit Jupiter 5.11.4 có dependencyManagement; chỉ module khai báo JUnit dependency mới dùng nó.
-4. PluginManagement ghim version cho những plugins lifecycle sẽ dùng; không tự tạo goal execution tùy biến.
-5. `perf-cli` phụ thuộc `perf-core`, nên reactor phải xử lý Core trước CLI dù `<modules>` có thể được liệt kê theo cách khác.
+Key points:
+1. Root is both an **aggregator** (`modules`) and a **parent** (children declare `<parent>`).
+2. Java compiler release 17 and UTF-8 are inherited.
+3. JUnit Jupiter 5.11.4 is in `dependencyManagement`; only modules that declare the JUnit dependency actually use it.
+4. `pluginManagement` pins versions for the lifecycle plugins that will be used; it does not create custom goal executions on its own.
+5. `perf-cli` depends on `perf-core`, so the reactor must process Core before CLI regardless of how `<modules>` is ordered.
 
-### 7.2. `perf-lab/core/pom.xml` — POM Core hoàn chỉnh
+### 7.2. `perf-lab/core/pom.xml` — Complete Core POM
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -409,9 +409,9 @@ perf-lab/
 </project>
 ```
 
-Vì parent dependencyManagement có version/scope, JUnit được dùng chỉ trong Core test classpath; những modules khác không tự nhận JUnit dependency.
+Because the parent's `dependencyManagement` supplies the version and scope, JUnit is used only on Core's test classpath; other modules do not automatically receive the JUnit dependency.
 
-### 7.3. `perf-lab/cli/pom.xml` — POM CLI hoàn chỉnh
+### 7.3. `perf-lab/cli/pom.xml` — Complete CLI POM
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -441,7 +441,7 @@ Vì parent dependencyManagement có version/scope, JUnit được dùng chỉ tr
 </project>
 ```
 
-Dependency tới Core tạo quan hệ **Core → CLI** trong thứ tự build. CLI không dùng JUnit nên không cần khai báo JUnit test dependency.
+The dependency on Core establishes the **Core -> CLI** relationship in build order. CLI does not use JUnit, so it does not declare a JUnit test dependency.
 
 ### 7.4. `core/src/main/java/com/example/perf/core/Greeting.java`
 
@@ -462,7 +462,7 @@ public final class Greeting {
 }
 ```
 
-Java 17 hoàn chỉnh. `isBlank` và `strip` có từ Java 11. Class không sử dụng network, database, clock hoặc random data.
+Standard Java 17. `isBlank` and `strip` have been available since Java 11. The class uses no network, database, clock, or random data.
 
 ### 7.5. `core/src/test/java/com/example/perf/core/GreetingTest.java`
 
@@ -492,9 +492,9 @@ class GreetingTest {
 }
 ```
 
-Đây là **ba JUnit 5 test methods**. File hậu tố `Test.java` được Surefire nhận theo naming conventions. Nếu cấu hình/source đúng, kỳ vọng **3 tests, 0 failures, 0 errors**.
+These are **three JUnit 5 test methods**. Files with the `Test.java` suffix are discovered by Surefire per naming conventions. When configured and sourced properly, expect **3 tests, 0 failures, 0 errors**.
 
-**Không cố tình thêm `Thread.sleep` để làm benchmark chậm.** Tạo artificial bottleneck chỉ cho thấy timer hoạt động chứ không phản ánh tối ưu thực của project.
+**Do not intentionally add `Thread.sleep` to slow down benchmarks.** Creating artificial bottlenecks only proves the timer works rather than reflecting real project optimization.
 
 ### 7.6. `cli/src/main/java/com/example/perf/cli/Main.java`
 
@@ -515,38 +515,38 @@ public final class Main {
 }
 ```
 
-Chạy từ root reactor:
+Run from the reactor root:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Linux/macOS, dùng đường dẫn classes của hai modules:
+On Linux/macOS, pass the classes paths of both modules:
 
 ```bash
 java -cp "cli/target/classes:core/target/classes" com.example.perf.cli.Main
 ```
 
-Windows, dấu phân tách classpath là `;`:
+On Windows, the classpath separator is `;`:
 
 ```powershell
 java -cp "cli/target/classes;core/target/classes" com.example.perf.cli.Main
 ```
 
-**Stdout chính xác của ứng dụng Java, không tính Maven logs:**
+**Exact stdout of the Java application, excluding Maven logs:**
 
 ```text
 Hello, Maven!
 Hello, friend!
 ```
 
-Binary JARs thường nằm tại `core/target/perf-core-1.0.0.jar` và `cli/target/perf-cli-1.0.0.jar`. POM không thêm `Main-Class` vào manifest và không tạo uber-JAR, vì vậy **không mặc định dùng `java -jar`** để chạy ví dụ.
+The binary JARs are normally located at `core/target/perf-core-1.0.0.jar` and `cli/target/perf-cli-1.0.0.jar`. The POM neither adds `Main-Class` to the manifest nor builds an uber-JAR, so **do not assume `java -jar` can be used** to run the example.
 
-## 8. Quy trình benchmark trước khi tối ưu
+## 8. Benchmarking Procedure Before Optimizing
 
-### 8.1. Ghi lại điều kiện đo
+### 8.1. Record Measurement Conditions
 
-Trước khi làm A/B:
+Before running an A/B test:
 
 ```bash
 mvn -version
@@ -555,21 +555,21 @@ git rev-parse HEAD
 git status --short
 ```
 
-Ghi Maven distribution, JDK vendor/update, OS, CPU/RAM, repo mirror, local repository cache, active Maven profiles, flags, thread count và số test thực chạy.
+Record the Maven distribution, JDK vendor/update, OS, CPU/RAM, repo mirror, local repository cache, active Maven profiles, flags, thread count, and number of tests actually executed.
 
-Nếu project không dùng Git, ghi source revision theo version control được sử dụng. **Không thay source commit/test set cùng lúc với một optimization flag** rồi gán toàn bộ cải thiện cho flag.
+If the project does not use Git, record the source revision from the version control system in use. **Do not change the source commit or test set at the same time as an optimization flag** and attribute the entire gain to the flag.
 
-### 8.2. Warm-up
+### 8.2. Warm-Up
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Không dùng lượt đầu làm warm baseline nếu nó vừa tải dependencies/plugins, extension mới hoặc container images. Warm-up giúp tách một phần chi phí không đại diện cho build hàng ngày.
+Do not use the first run as the warm baseline if it just downloaded dependencies/plugins, a new extension, or container images. A warm-up separates out one-off costs that do not represent daily builds.
 
-### 8.3. Warm clean baseline, nhiều lượt
+### 8.3. Warm Clean Baseline, Multiple Runs
 
-Linux với GNU time:
+Linux with GNU time:
 
 ```bash
 mkdir -p perf-results
@@ -581,11 +581,11 @@ for run in 1 2 3 4 5; do
 done
 ```
 
-Mỗi lượt `clean` xóa output cũ, buộc compile/test/package lại. Giữ Maven repository warm, source unchanged, JDK/flags/mirror ổn định. Nếu chạy trên macOS với BSD time, dùng cách đo được shell hỗ trợ thay GNU `-o`.
+Each run's `clean` deletes old outputs, forcing recompilation, retesting, and repackaging. Keep the Maven repository warm, source unchanged, and JDK/flags/mirror constant. If running on macOS with BSD time, use a timing mechanism supported by your shell instead of GNU `-o`.
 
-### 8.4. Warm incremental baseline
+### 8.4. Warm Incremental Baseline
 
-Không xóa `target` sau một build thành công:
+Without deleting `target` after a successful build:
 
 ```bash
 for run in 1 2 3 4 5; do
@@ -595,157 +595,157 @@ for run in 1 2 3 4 5; do
 done
 ```
 
-**Không giả định `mvn verify` khi no-change sẽ làm bằng 0**: Surefire tests hoặc packaging plugin có thể vẫn chạy. Cũng không so kết quả incremental với warm-clean rồi gọi chênh lệch là tối ưu plugin; bản chất workload khác.
+**Do not assume a no-change `mvn verify` will take 0 seconds**: Surefire tests or packaging plugins may still run. Also do not compare an incremental result against a warm-clean result and call the difference a plugin optimization; the workloads are fundamentally different.
 
-### 8.5. Cold-cache benchmark
+### 8.5. Cold-Cache Benchmark
 
-Nếu câu hỏi là “CI lần đầu chậm vì đâu?”, có thể đo build với **Maven local repo riêng còn trống**:
+If the question is "why is first-time CI slow?", you can measure a build using a **separate empty Maven local repo**:
 
 ```bash
 mvn -B -ntp -Dmaven.repo.local=/tmp/perf-cold-m2 clean verify
 ```
 
-Tuy nhiên:
-- Đường dẫn `/tmp/perf-cold-m2` chỉ là ví dụ Linux/macOS, có thể chứa dữ liệu từ lượt trước; muốn cold thật phải dùng folder mới được quản lý.
-- Maven sẽ cần download plugins/dependencies từ network; một network spike không chứng minh code compiler chậm.
-- Không xóa toàn bộ `~/.m2` cá nhân hoặc shared CI cache chỉ để thử.
-- Đừng trộn cold result với warm-clean result trong một median.
+However:
+- The `/tmp/perf-cold-m2` path is only a Linux/macOS example and may hold data from a previous run; for a truly cold run, use a newly managed empty directory.
+- Maven will need to download plugins/dependencies over the network; a network spike does not prove compiler code is slow.
+- Do not delete your entire personal `~/.m2` or shared CI cache just to test.
+- Do not mix cold results with warm-clean results in the same median.
 
-## 9. Sau Reactor Summary: tìm top plugin goals
+## 9. After Reactor Summary: Finding Top Plugin Goals
 
-Với profiler extension đã cài:
+With the profiler extension installed:
 
 ```bash
 mvn -B -ntp -Dprofile -DprofileFormat=JSON,CONSOLE -DhideParameters=true clean verify
 ```
 
-Thực hành:
-1. Ghi module chậm nhất từ Reactor Summary.
-2. Trong profiler JSON, tìm project tương ứng.
-3. Xem top 3–5 mojo executions theo duration.
-4. Đối chiếu chúng với source/test/packaging thực tế.
-5. Nếu cần, đo sâu bằng Surefire reports/JFR/OS metrics.
-6. Chọn **một giả thuyết tối ưu** để kiểm chứng.
+Practice steps:
+1. Note the slowest module from the Reactor Summary.
+2. In the profiler JSON, locate the corresponding project.
+3. Inspect the top 3-5 mojo executions by duration.
+4. Cross-check them against actual sources, tests, and packaging.
+5. If needed, drill deeper using Surefire reports, JFR, or OS metrics.
+6. Choose **one optimization hypothesis** to verify.
 
-**Bảng minh họa cho một dự án lớn khác ví dụ Java 17 ở mục 7:**
+**Illustrative table for a larger project different from the Java 17 example in section 7:**
 
-| Module | Duration | Goal chậm nhất | Goal duration | Hành động điều tra |
+| Module | Duration | Slowest Goal | Goal Duration | Investigation Action |
 | --- | ---: | --- | ---: | --- |
 | `api` | 3.0 s | `compiler:compile` | 1.9 s | JDK/annotation processors |
 | `service` | 19.0 s | `surefire:test` | 13.8 s | Slow tests, fork, network |
 | `distribution` | 8.0 s | `shade:shade` | 5.1 s | Transformers, artifact count |
-| Toàn lệnh | **32.7 s wall** | — | — | Startup/resolution/overhead |
+| Whole command | **32.7 s wall** | — | — | Startup/resolution/overhead |
 
-Số liệu hoàn toàn giả định. Không dùng chúng như kết quả đo thật của ứng dụng `perf-lab`. Nếu reactor parallel, cần timeline để xác định goal nào nằm trên critical path.
+These figures are completely hypothetical. Do not treat them as real measurements of the `perf-lab` application. In a parallel reactor, a timeline is needed to determine which goals lie on the critical path.
 
-## 10. Khi Surefire chậm: đừng tự động bỏ tests
+## 10. When Surefire Is Slow: Do Not Automatically Skip Tests
 
-Nếu `surefire:test` là top goal:
-- Đọc `target/surefire-reports` của đúng module, xem test class durations.
-- So test body duration với goal duration (fork startup, JVM classloading, test discovery, setup/teardown).
-- Kiểm external HTTP calls, DB containers, filesystem and lock waits trong fixtures.
-- Xem `forkCount`, `reuseForks` và JUnit 5 concurrency khi tests thật sự thread-safe.
-- Đo cùng test suite trong warm clean builds trước/sau thay đổi.
-- Không đánh đổi test correctness hoặc isolation để có số đẹp.
+If `surefire:test` is the top goal:
+- Read `target/surefire-reports` for that exact module to inspect test class durations.
+- Compare test body duration against goal duration (fork startup, JVM classloading, test discovery, setup/teardown).
+- Check external HTTP calls, DB containers, filesystem, and lock waits in fixtures.
+- Review `forkCount`, `reuseForks`, and JUnit 5 concurrency when tests are truly thread-safe.
+- Measure the same test suite in warm clean builds before and after any change.
+- Never trade off test correctness or isolation for nicer numbers.
 
-Có thể chạy test class của Core riêng:
+You can run Core's test class by itself:
 
 ```bash
 mvn -B -ntp -pl :perf-core -Dtest=GreetingTest test
 ```
 
-`-pl :perf-core` chọn module Core theo artifactId; nếu module có dependency upstream trong reactor chưa install, cần cân nhắc `-am` để build required projects. Với ví dụ này Core không phụ thuộc module con khác, nên lệnh trên phù hợp.
+`-pl :perf-core` selects the Core module by artifactId; if a module has upstream dependencies in the reactor that have not been installed, consider `-am` to build required projects. In this example Core does not depend on another child module, so the command above works directly.
 
-**Cẩn thận khi dùng `-Dtest=GreetingTest` toàn reactor**: module không có class matching có thể khiến Surefire fail tùy config. Đừng lấy lỗi “No tests matching pattern” làm thời gian benchmark của successful build.
+**Be careful using `-Dtest=GreetingTest` across the whole reactor**: modules without a matching class may cause Surefire to fail depending on configuration. Never treat a "No tests matching pattern" failure as a successful build benchmark duration.
 
-### `-DskipTests` khác `-Dmaven.test.skip=true`
+### `-DskipTests` vs. `-Dmaven.test.skip=true`
 
-- `-DskipTests` thường bỏ chạy tests nhưng vẫn compile test code.
-- `-Dmaven.test.skip=true` có thể bỏ cả test compilation và execution trong các plugins hỗ trợ.
-- Hai cách chỉ nên dùng **để bóc tách chi phí tương đối có ghi chú**. Chúng **không giữ nguyên phạm vi kiểm tra chất lượng**, không nên xem như optimization mặc định của CI release.
+- `-DskipTests` typically skips running tests while still compiling test code.
+- `-Dmaven.test.skip=true` can skip both test compilation and test execution in plugins that support it.
+- Both should only be used **to isolate relative costs with explicit notes**. They **do not preserve quality check coverage** and should not be treated as a default CI release optimization.
 
-## 11. Khi compile/codegen chậm: đo đúng chi phí
+## 11. When Compile/Codegen Is Slow: Measure the Right Cost
 
-Nếu Core chậm ở `compiler:compile`:
-- Kiểm JDK/compiler plugin version và annotation processors;
-- Xem generated sources, số files/classes và compiler warnings;
-- Đảm bảo module không đưa các generated resources quá lớn vào compile source roots;
-- Kiểm thay đổi một file có kích hoạt recompile bất thường không;
-- Nếu compile fork external tool, đo thời gian fork/startup và JVM memory riêng;
-- Không tối ưu bằng cách bỏ type checking hoặc dùng source classes cũ sai.
+If Core is slow in `compiler:compile`:
+- Check JDK/compiler plugin versions and annotation processors;
+- Inspect generated sources, file/class counts, and compiler warnings;
+- Ensure the module does not place oversized generated resources into compile source roots;
+- Check whether editing a single file triggers an abnormal recompile;
+- If compilation forks an external tool, measure fork/startup time and JVM memory separately;
+- Do not optimize by disabling type checking or reusing stale incorrect class files.
 
-**`maven.compiler.release=17` chỉ là Java compatibility**, không phải một performance flag chắc chắn tăng tốc. Cần đo khi đổi compiler flags/JDK; nhớ kiểm output/test correctness.
+**`maven.compiler.release=17` only sets Java compatibility**; it is not a performance flag guaranteed to speed up compilation. Measure when changing compiler flags or JDKs, and verify output/test correctness.
 
-## 12. Khi packaging chậm: JAR/WAR/Shade/Assembly
+## 12. When Packaging Is Slow: JAR/WAR/Shade/Assembly
 
-Một module có thể compile nhanh nhưng `shade:shade` hoặc `assembly:single` mất nhiều giây do:
-- Đọc nhiều dependency JARs và giải nén;
-- Merge service descriptors/resources;
+A module may compile quickly while `shade:shade` or `assembly:single` takes many seconds due to:
+- Reading and unpacking many dependency JARs;
+- Merging service descriptors/resources;
 - Manifest generation/relocation;
-- ZIP compression, disk throughput;
-- Large resources, duplicated archives.
+- ZIP compression and disk throughput;
+- Large resources and duplicated archives.
 
-Đo:
+Measure:
 1. Module duration;
-2. Thời gian `jar:jar`/`shade:shade` hoặc `assembly:single`;
-3. Kích thước, số entries và disk I/O;
-4. So outputs trước/sau nếu giảm input/artifact scope.
+2. `jar:jar`/`shade:shade` or `assembly:single` duration;
+3. Size, entry count, and disk I/O;
+4. Before/after outputs if reducing input or artifact scope.
 
-**Không tắt bước packaging cần cho release để báo build nhanh hơn.** Nếu thay Shade transformers hoặc excludes, kiểm ứng dụng vẫn chạy, không mất resources/service provider files.
+**Do not disable a packaging step required for release just to report a faster build.** If you change Shade transformers or excludes, verify the application still runs without losing resources or service provider files.
 
-## 13. Parallel reactor: tại sao `-T 1C` không phải lúc nào cũng nhanh?
+## 13. Parallel Reactor: Why `-T 1C` Is Not Always Faster
 
-Maven có thể chạy song song những modules **đủ điều kiện theo dependency graph**:
+Maven can run modules in parallel when they are **eligible according to the dependency graph**:
 
 ```bash
 mvn -B -ntp -T 1C clean verify
 ```
 
-`-T 1C` chọn thread count theo available CPU cores; `-T 4` chọn bốn threads. Không phải mọi module trong reactor đều có thể chạy song song.
+`-T 1C` picks a thread count based on available CPU cores; `-T 4` picks four threads. Not every module in a reactor can run concurrently.
 
-Trong ví dụ:
-- `perf-cli` có Maven dependency tới `perf-core`;
-- CLI phải chờ Core artifact theo reactor order;
-- Tăng thread count không thể làm hai modules này hoàn toàn độc lập.
+In the example:
+- `perf-cli` has a Maven dependency on `perf-core`;
+- CLI must wait for the Core artifact according to reactor order;
+- Increasing thread count cannot make these two modules completely independent.
 
-Trong reactor gồm nhiều unrelated modules, parallelism có thể giúp hơn. Nhưng nếu CPU/RAM/disk đã bão hòa, tăng threads có thể khiến tổng wall time xấu đi hoặc làm tests flaky.
+In a reactor with many unrelated modules, parallelism can help more. However, if CPU, RAM, or disk is already saturated, adding threads can worsen total wall time or make tests flaky.
 
-**Phép thử A/B:**
-- Baseline warm clean với `-T 1`, 5–10 lượt.
-- Candidate warm clean với `-T 1C`, 5–10 lượt.
-- Giữ JDK, source, test scope, cache, runner class.
-- So median và p90 (nếu đủ samples), CPU/memory, failure rate.
-- Dùng timeline/tracing để thấy critical path và overlap.
+**A/B Test:**
+- Baseline warm clean with `-T 1`, 5-10 runs.
+- Candidate warm clean with `-T 1C`, 5-10 runs.
+- Keep JDK, source, test scope, cache, and runner class identical.
+- Compare median and p90 (if enough samples), CPU/memory, and failure rate.
+- Use timeline/tracing to see critical path and overlap.
 
-Không cộng các module durations trong parallel build để suy ra wall time. Những duration chồng lấp không đại diện cho đường găng.
+Never sum module durations in a parallel build to infer wall time. Overlapping durations do not represent the critical path.
 
-## 14. Chi phí CI không nhất thiết nằm trong Maven
+## 14. CI Costs Do Not Necessarily Live Inside Maven
 
-CI job thường có:
-1. Checkout source;
-2. Setup JDK và Maven;
-3. Restore dependency cache;
-4. Run Maven;
-5. Upload test reports/artifacts;
+A CI job typically includes:
+1. Source checkout;
+2. JDK and Maven setup;
+3. Dependency cache restore;
+4. Running Maven;
+5. Uploading test reports/artifacts;
 6. Cleanup.
 
-Nếu Maven process mất 25 giây nhưng CI job 3 phút vì setup/restore cache/upload, việc tối ưu plugin goals chỉ có thể giảm **một phần nhỏ** của tổng pipeline time.
+If the Maven process takes 25 seconds while the CI job takes 3 minutes because of setup, cache restore, and uploads, optimizing plugin goals can only reduce a **small fraction** of total pipeline time.
 
-Nên ghi song song:
-- **Job elapsed time** từ CI platform;
+Record alongside each other:
+- **Job elapsed time** from the CI platform;
 - **Maven invocation wall time**;
 - **Per-module reactor times**;
 - **Per-goal profiler times**;
-- **Cache hit/miss và download durations**;
+- **Cache hit/miss and download durations**;
 - **Runner CPU/RAM/concurrency**.
 
-Nếu logs hoặc profiler JSON có secrets, cần redact trước khi đưa lên artifact storage/share. Upstream profiler có `-DhideParameters=true` để giảm user-property exposure.
+If logs or profiler JSON contain secrets, redact them before uploading to artifact storage or sharing. Upstream profiler has `-DhideParameters=true` to reduce user-property exposure.
 
-## 15. Cách so số liệu trước và sau tối ưu
+## 15. Comparing Before and After Optimization Metrics
 
-### 15.1. Lấy median trước khi tính phần trăm
+### 15.1. Take the Median Before Computing Percentages
 
-Một bộ số **hoàn toàn minh họa** (đơn vị giây):
+A **purely illustrative** dataset (in seconds):
 
 ```text
 Run 1: 15.2
@@ -755,14 +755,14 @@ Run 4: 15.0
 Run 5: 16.1
 ```
 
-Sau khi sort: `14.9, 15.0, 15.2, 15.7, 16.1`.
+After sorting: `14.9, 15.0, 15.2, 15.7, 16.1`.
 
 - **Median** = 15.2 s.
 - Min = 14.9 s, Max = 16.1 s.
 - **Range** = 1.2 s.
-- Với chỉ 5 samples, không đưa ra tuyên bố p90 chắc chắn; nếu cần percentile, đo nhiều lượt và ghi rõ cách tính.
+- With only 5 samples, do not make strong p90 claims; if percentiles are needed, measure more runs and state the calculation method.
 
-Giả sử sau thay đổi median = 12.4 s:
+Suppose after a change the median = 12.4 s:
 
 ```text
 Time saved = 15.2 - 12.4 = 2.8 s
@@ -770,139 +770,139 @@ Relative time reduction = 2.8 / 15.2 * 100 = 18.42%
 Speedup factor = 15.2 / 12.4 = 1.23x
 ```
 
-**Đây là phép tính ví dụ, không phải benchmark thực tế.** Phải ghi rõ test flags/conditions trước khi quyết định chấp nhận thay đổi.
+**This is an example calculation, not a real benchmark.** Always record test flags and conditions before deciding to accept a change.
 
-### 15.2. Mẫu báo cáo ngắn nhưng đủ chứng cứ
+### 15.2. Concise Yet Evidence-Complete Report Template
 
-| Trường | Ví dụ cần điền |
+| Field | Example Value to Fill |
 | --- | --- |
 | Source revision | Commit SHA |
-| Maven/JDK | Output đầy đủ của `mvn -version` |
+| Maven/JDK | Full output of `mvn -version` |
 | OS/runner | CPU, RAM, disk class, CI runner type |
 | Cache mode | Cold / warm clean / incremental |
-| Goals/profiles | `clean verify`, `-Prelease` nếu có |
-| Threads | `-T 1` hoặc `-T 1C` |
-| Samples | 5–10+ lượt với warm-up |
-| Wall time | Median, min/max, p90 nếu đủ data |
-| Slowest module | Maven GAV/module và duration |
-| Slowest goal | Plugin goal/execution và duration |
-| Change | Một thay đổi độc lập được thử |
+| Goals/profiles | `clean verify`, `-Prelease` if applicable |
+| Threads | `-T 1` or `-T 1C` |
+| Samples | 5-10+ runs with warm-up |
+| Wall time | Median, min/max, p90 if sufficient data |
+| Slowest module | Maven GAV/module and duration |
+| Slowest goal | Plugin goal/execution and duration |
+| Change | One independent change tested |
 | Correctness | Build/tests/artifact checks |
 | Result | Time saved, percentage, uncertainty/trade-offs |
-| Decision | Giữ, rollback hoặc thu thêm dữ liệu |
+| Decision | Keep, rollback, or gather more data |
 
-**Không dùng một lượt “nhanh nhất” làm headline mà bỏ median/variance.** Một CI runner chia sẻ CPU có thể tạo outlier lớn.
+**Do not headline a single "fastest" run while omitting median and variance.** A CI runner with shared CPU can produce large outliers.
 
-## 16. Những lỗi thường gặp và cách khắc phục
+## 16. Common Mistakes and How to Fix Them
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 | --- | --- | --- |
-| Chỉ nhìn `BUILD SUCCESS` | Không thấy bottleneck | Đo wall, module, goal |
-| Chỉ xem `Total time` | Không phân biệt compiler/test/network | Reactor + profiler |
-| Coi duration module là duration plugin | Nhầm hạt đo | Tìm mojo trong project report |
-| Cộng module times khi dùng `-T` | Tổng lớn hơn wall vì overlap | Xem critical path |
-| So `clean verify` với `verify` | Workload khác | Tách warm clean/incremental |
-| So cold và warm mà không ghi cache | Gán tác động network cho code | Đo cache mode riêng |
-| Một run duy nhất | Noise/outlier | Warm-up, đo nhiều lượt |
-| Bật `-X` khi benchmark | Huge logs/I/O overhead | INFO + profiler có kiểm soát |
-| Bật `-q` rồi tìm Reactor Summary | Log bị ẩn | Lưu INFO log |
-| Dùng `-Pprofile` cho Maven Profiler | Kích hoạt nhầm POM profile | Dùng `-Dprofile` |
-| Chưa cài `.mvn/extensions.xml` | Không có per-goal profiler | Tạo đúng core extension file |
-| Chia sẻ profiler JSON chứa secrets | Rò rỉ parameters | `-DhideParameters=true`, review logs |
-| Bỏ tests để giảm 40% | Thay đổi kiểm chứng chất lượng | Báo scope, không so cùng workload |
-| Dùng `-T 1C` mà module graph tuần tự | Ít lợi ích | Xem reactor dependencies |
-| Parallel plugins không thread-safe | Flaky build/race | Chọn thread count hợp lý |
-| Cho rằng Surefire goal time = test body time | Bỏ qua fork/fixtures | Đọc Surefire report |
-| Profiling extension làm wall time cao | Instrumentation overhead | A/B đo wall nhất quán |
-| CPU chậm nhưng tối ưu network | Chọn sai nguyên nhân | Phân biệt CPU vs wait |
-| CI job chậm nhưng chỉ nhìn Maven | Bỏ checkout/setup/upload | Đo từng giai đoạn CI |
-| Thay 5 flags một lúc | Không xác định hiệu quả mỗi flag | Thử từng thay đổi |
-| Không ghi baseline/source commit | Không tái lập benchmark | Lưu conditions/logs |
-| Bỏ correctness checks | Build nhanh nhưng sai | Chạy tests và xác minh artifacts |
+| Looking only at `BUILD SUCCESS` | Bottlenecks stay hidden | Measure wall, module, and goal |
+| Looking only at `Total time` | Cannot distinguish compiler/test/network | Reactor + profiler |
+| Treating module duration as plugin duration | Wrong measurement granularity | Find mojos in the project report |
+| Summing module times under `-T` | Sum exceeds wall time due to overlap | Inspect critical path |
+| Comparing `clean verify` with `verify` | Different workloads | Separate warm clean vs. incremental |
+| Comparing cold and warm without recording cache | Attributes network impact to code | Measure cache modes separately |
+| Single run | Noise/outliers | Warm-up, measure multiple runs |
+| Enabling `-X` during benchmarks | Huge logs/I/O overhead | Controlled INFO + profiler |
+| Enabling `-q` and looking for Reactor Summary | Logs are hidden | Save INFO logs |
+| Using `-Pprofile` for Maven Profiler | Mistakenly activates a POM profile | Use `-Dprofile` |
+| Missing `.mvn/extensions.xml` | No per-goal profiler | Create the core extension file properly |
+| Sharing profiler JSON containing secrets | Leaks parameters | `-DhideParameters=true`, review logs |
+| Skipping tests to claim a 40% reduction | Alters quality verification | Report scope, do not compare across workloads |
+| Using `-T 1C` on a sequential module graph | Minimal benefit | Inspect reactor dependencies |
+| Parallel non-thread-safe plugins | Flaky builds/races | Pick appropriate thread count |
+| Assuming Surefire goal time = test body time | Ignores fork/fixtures | Read Surefire reports |
+| Profiling extension inflates wall time | Instrumentation overhead | Consistent A/B wall measurements |
+| CPU-bound build optimized for network | Wrong root cause | Distinguish CPU vs. wait |
+| Slow CI job looking only at Maven | Ignores checkout/setup/upload | Measure every CI stage |
+| Changing 5 flags at once | Cannot isolate each flag's effect | Test one change at a time |
+| Not recording baseline/source commit | Unreproducible benchmark | Save conditions and logs |
+| Skipping correctness checks | Fast but broken build | Run tests and verify artifacts |
 
-### Debug workflow thực tế
+### Practical Debug Workflow
 
-1. Ghi source commit và `mvn -version`.
-2. Phân loại cold/warm/incremental.
-3. Đo invocation wall time và exit code.
-4. Đọc Reactor Summary để xác định module chậm.
-5. Bật Maven Profiler 3.3 và đọc top mojos.
-6. Xem Surefire/JFR/OS metrics khi cần.
-7. Xác định critical path nếu có parallel build.
-8. Nêu một giả thuyết bottleneck cụ thể.
-9. Chạy A/B nhiều lượt cùng điều kiện, so median/range.
-10. Kiểm toàn bộ tests/artifacts và giữ logs.
-11. Ghi lợi ích bằng giây/phần trăm, trade-offs.
-12. Nếu không có cải thiện rõ, rollback/đo lại.
+1. Record source commit and `mvn -version`.
+2. Classify cold/warm/incremental.
+3. Measure invocation wall time and exit code.
+4. Read Reactor Summary to identify the slow module.
+5. Enable Maven Profiler 3.3 and inspect top mojos.
+6. Inspect Surefire/JFR/OS metrics as needed.
+7. Identify the critical path for parallel builds.
+8. State one concrete bottleneck hypothesis.
+9. Run A/B comparisons over multiple runs under identical conditions; compare median/range.
+10. Verify all tests/artifacts and keep logs.
+11. Report gains in seconds/percentage and trade-offs.
+12. If there is no clear improvement, rollback or re-measure.
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercises
 
-1. Vì sao Maven `BUILD SUCCESS` không cho biết goal nào chậm?
-2. Reactor Summary và Maven Profiler khác nhau ở mức hạt đo nào?
-3. Wall time và CPU time khác nhau ra sao?
-4. Vì sao duration các modules có thể cộng lớn hơn total wall time ở `-T` build?
-5. `-Dprofile` và `-Pprofile` khác nhau thế nào?
-6. Profiler 3.3 nên được khai báo trong `pom.xml` `<plugins>` hay `.mvn/extensions.xml`?
-7. Có cần xem JSON report trước khi đưa lên CI artifact storage không? Vì sao?
-8. Tại sao lần đầu tải dependencies không đại diện cho warm clean?
-9. `-ntp` có tắt download dependencies hay chỉ tắt transfer progress?
-10. Vì sao `mvn verify` có thể vẫn chạy tests dù source không đổi?
-11. `perf-cli` và `perf-core` có thể build hoàn toàn độc lập không? Vì sao?
-12. Nếu `surefire:test` duration 8 giây nhưng tests chỉ mất 1 giây, nên kiểm gì?
-13. Vì sao không nên dùng `-DskipTests` làm cùng một baseline với full tests?
-14. Tại sao `-T 1C` có thể làm build chậm hơn?
-15. Nếu một CI job 3 phút nhưng Maven chỉ 20 giây, cần đo thêm những gì?
-16. Tại sao 5 mẫu có median tốt hơn chỉ chọn fastest run?
-17. Baseline 15.2 s, candidate 12.4 s: reduction và speedup là bao nhiêu?
-18. Java `Main` trong ví dụ in chính xác hai dòng nào?
+1. Why does Maven `BUILD SUCCESS` not tell you which goal was slow?
+2. At what granularity do Reactor Summary and Maven Profiler differ?
+3. How do wall time and CPU time differ?
+4. Why can module durations sum to more than total wall time in a `-T` build?
+5. How do `-Dprofile` and `-Pprofile` differ?
+6. Should Profiler 3.3 be declared in `pom.xml` `<plugins>` or `.mvn/extensions.xml`?
+7. Should you inspect the JSON report before uploading it to CI artifact storage? Why?
+8. Why is the first run downloading dependencies not representative of a warm clean build?
+9. Does `-ntp` disable dependency downloads or only transfer progress display?
+10. Why might `mvn verify` still run tests even when no source code changed?
+11. Can `perf-cli` and `perf-core` build completely independently? Why?
+12. If `surefire:test` duration is 8 seconds while tests take only 1 second, what should you check?
+13. Why should `-DskipTests` not share the same baseline as full tests?
+14. Why can `-T 1C` make a build slower?
+15. If a CI job takes 3 minutes while Maven takes only 20 seconds, what else should be measured?
+16. Why is the median of 5 samples better than picking the single fastest run?
+17. Baseline 15.2 s, candidate 12.4 s: what are the reduction and speedup?
+18. Which exact two lines does Java `Main` print in the example?
 
-### Đáp án định hướng
+### Guided Answers
 
-- **1:** Success chỉ xác nhận kết quả, không phân rã performance.
-- **2:** Reactor theo module, Profiler theo mojo/goal execution.
-- **3:** Wall là thời gian chờ, CPU là thời gian CPU xử lý.
-- **4:** Các modules độc lập chạy đồng thời, durations overlap.
-- **5:** `-D` kích hoạt property của profiler, `-P` kích hoạt Maven build profile.
-- **6:** `.mvn/extensions.xml` ở root.
-- **7:** Report/log có thể chứa user parameters/secrets.
-- **8:** Nó gồm download/cache warmup/network.
-- **9:** Chỉ tắt progress display.
-- **10:** Plugin có thể vẫn thực thi theo lifecycle.
-- **11:** Không, CLI phụ thuộc Core.
-- **12:** JVM fork, discovery, fixtures, network/IO wait.
-- **13:** Scope tests đã thay đổi.
-- **14:** Contention, memory pressure, graph ít parallel, thread safety.
-- **15:** Checkout, setup JDK, cache, artifact upload.
-- **16:** Giảm tác động outlier khi số lượt vừa phải.
-- **17:** Giảm khoảng 18.4%, nhanh hơn khoảng 1.23 lần.
-- **18:** `Hello, Maven!` và `Hello, friend!`.
+- **1:** Success only confirms the outcome; it does not break down performance.
+- **2:** Reactor reports per module; Profiler reports per mojo/goal execution.
+- **3:** Wall time is elapsed waiting time; CPU time is processing time consumed by CPUs.
+- **4:** Independent modules run concurrently, so their durations overlap.
+- **5:** `-D` sets the profiler property; `-P` activates a Maven build profile.
+- **6:** `.mvn/extensions.xml` at the project root.
+- **7:** Reports/logs may contain user parameters or secrets.
+- **8:** It includes downloads, cache warm-up, and network overhead.
+- **9:** It only hides the progress display.
+- **10:** Plugins may still execute according to the lifecycle.
+- **11:** No, CLI depends on Core.
+- **12:** JVM fork, test discovery, fixtures, and network/I/O waits.
+- **13:** The test scope has changed.
+- **14:** Contention, memory pressure, low-parallelism graph, or thread-safety issues.
+- **15:** Checkout, JDK setup, cache restore, and artifact upload.
+- **16:** It reduces the impact of outliers with a modest number of runs.
+- **17:** Roughly 18.4% reduction, roughly 1.23x speedup.
+- **18:** `Hello, Maven!` and `Hello, friend!`.
 
-## 18. Checklist trước khi quyết định tối ưu Maven
+## 18. Checklist Before Deciding to Optimize Maven
 
-- [ ] Chốt source commit, Maven/JDK versions, flags và active profiles.
-- [ ] Phân biệt cold, warm clean và incremental scenarios.
-- [ ] Đo wall time kèm exit status.
-- [ ] Lấy Reactor Summary của từng module.
-- [ ] Lấy per-goal report bằng Maven Profiler hoặc công cụ tương đương.
-- [ ] Xác định goal chậm nhất trong module chậm nhất.
-- [ ] Không nhầm mojo duration với CPU time.
-- [ ] Khi `-T`, xem dependencies/critical path và timeline.
-- [ ] Kiểm test reports nếu Surefire/Failsafe chậm.
-- [ ] Kiểm network/download/CI caches nếu cold build chậm.
-- [ ] Có một lượt warm-up và ít nhất 5 lượt baseline.
-- [ ] So median và dao động thay vì fastest run.
-- [ ] Giữ instrumentation/cách log nhất quán khi A/B.
-- [ ] Tập trung sửa một bottleneck đã được đo.
-- [ ] Không bỏ tests/quality gates để báo tăng tốc giả.
-- [ ] Kiểm lại build correctness và artifacts sau thay đổi.
-- [ ] Đo riêng Maven invocation và toàn CI job.
-- [ ] Không để lộ secrets qua profiler/logs.
-- [ ] Lưu report để người khác kiểm lại được.
-- [ ] Kết luận chỉ trong phạm vi kịch bản đã đo.
+- [ ] Lock source commit, Maven/JDK versions, flags, and active profiles.
+- [ ] Distinguish cold, warm clean, and incremental scenarios.
+- [ ] Measure wall time along with exit status.
+- [ ] Capture Reactor Summary for every module.
+- [ ] Capture per-goal reports using Maven Profiler or an equivalent tool.
+- [ ] Identify the slowest goal in the slowest module.
+- [ ] Do not confuse mojo duration with CPU time.
+- [ ] Under `-T`, inspect dependencies, critical path, and timeline.
+- [ ] Check test reports if Surefire/Failsafe is slow.
+- [ ] Check network/downloads/CI caches if cold builds are slow.
+- [ ] Perform one warm-up run and at least 5 baseline runs.
+- [ ] Compare median and variance instead of the fastest run.
+- [ ] Keep instrumentation and logging consistent across A/B runs.
+- [ ] Focus on fixing one measured bottleneck.
+- [ ] Do not drop tests or quality gates to report fake speedups.
+- [ ] Re-verify build correctness and artifacts after changes.
+- [ ] Measure Maven invocation and the full CI job separately.
+- [ ] Do not expose secrets via profiler reports or logs.
+- [ ] Save reports so others can verify them.
+- [ ] Limit conclusions strictly to the measured scenario.
 
-**Kết luận:** Đo thời gian **từng mô-đun** bằng Reactor Summary giúp tìm nơi tốn công. Đo **từng bước/plugin goal** bằng Maven Profiler giúp biết compiler, test, codegen hay packaging mới là bottleneck. Nhưng chỉ khi kịch bản cold/warm/incremental được phân loại, có nhiều lượt đo và điều kiện A/B thống nhất, số liệu mới đủ tin cậy để ra quyết định tối ưu. Hãy tối ưu một vấn đề đã có bằng chứng, rồi xác nhận cả **thời gian** lẫn **độ đúng của build**.
+**Conclusion:** Timing **each module** with Reactor Summary reveals where work is concentrated. Timing **each step/plugin goal** with Maven Profiler reveals whether compilation, testing, codegen, or packaging is the bottleneck. Only when cold/warm/incremental scenarios are properly classified, multiple runs are measured, and A/B conditions are held consistent are the numbers reliable enough for optimization decisions. Fix one evidence-backed issue at a time, then verify both **time** and **build correctness**.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html)

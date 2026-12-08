@@ -1,215 +1,215 @@
-# Thượng nguồn, hạ nguồn và quyền ảnh hưởng đến hợp đồng
+# Upstream, Downstream, and Influence Over Contracts
 
-Khi nhiều bounded context cần phối hợp, mỗi context phải biết mình đang phụ thuộc vào mô hình hoặc dịch vụ nào, ai cung cấp thông tin, ai sử dụng thông tin và hai bên có thể tác động đến cách tích hợp ra sao. Trong Domain-Driven Design (DDD), các khái niệm **upstream (thượng nguồn)** và **downstream (hạ nguồn)** giúp diễn đạt quan hệ phụ thuộc đó. Chúng cũng giúp đội dự án nhìn ra sự chênh lệch quyền ảnh hưởng: một nhóm có thể kiểm soát mô hình và hợp đồng mà nhóm khác phải tuân theo, hoặc hai nhóm có thể cùng thương lượng để bảo vệ nhu cầu của nhau.
+When multiple bounded contexts need to coordinate, each context must know which model or service it depends on, who provides information, who consumes information, and how both sides can influence the integration approach. In Domain-Driven Design (DDD), the concepts of **upstream** and **downstream** help express that dependency relationship. They also help project teams see asymmetries in influence: one team may control a model and contract that another team must follow, or two teams may negotiate together to protect each other's needs.
 
-Hiểu đúng quan hệ này rất quan trọng khi xây dựng **context map**. Một mũi tên giữa hai bounded context chỉ có ích khi người đọc hiểu nó biểu diễn điều gì, ai chịu trách nhiệm về hợp đồng, thay đổi được thông báo như thế nào và bên tiêu thụ có cơ chế phản hồi nào. Nếu bỏ qua những câu hỏi đó, một thay đổi nhỏ ở thượng nguồn có thể làm hỏng quy trình ở hạ nguồn mà không ai nhận ra cho đến khi hệ thống chạy lỗi.
+Understanding this relationship properly is crucial when building a **context map**. An arrow between two bounded contexts is only useful when readers understand what it represents, who is responsible for the contract, how changes are communicated, and what feedback mechanisms the consumer has. If those questions are ignored, a small upstream change can break a downstream workflow without anyone noticing until the system fails at runtime.
 
-Trong `DOMAIN_DRIVEN_DESIGN`, strategic design sử dụng subdomain, bounded context và context map để mô tả các mô hình cũng như quan hệ giữa chúng; tactical design đi sâu vào entity, value object, aggregate, repository và domain event bên trong từng context. Bài này tập trung vào quan hệ thượng nguồn/hạ nguồn, quyền sở hữu và ảnh hưởng đến hợp đồng, các mẫu tích hợp thường gặp và cách quản lý thay đổi giữa các nhóm.
+In `DOMAIN_DRIVEN_DESIGN`, strategic design uses subdomains, bounded contexts, and context maps to describe models and the relationships between them; tactical design delves into entities, value objects, aggregates, repositories, and domain events within each context. This lesson focuses on upstream/downstream relationships, ownership and influence over contracts, common integration patterns, and how to manage changes across teams.
 
-## 1. Thượng nguồn và hạ nguồn là gì?
+## 1. What Are Upstream and Downstream?
 
-### 1.1. Upstream: bên cung cấp năng lực hoặc thông tin
+### 1.1. Upstream: The Provider of Capabilities or Information
 
-Một bounded context được xem là **upstream** đối với context khác khi mô hình, dữ liệu, dịch vụ hoặc quyết định do nó sở hữu được context kia sử dụng. Thượng nguồn là nơi phát sinh hoặc quản lý một phần thông tin có ý nghĩa đối với bên tiêu thụ.
+A bounded context is considered **upstream** relative to another context when a model, data, service, or decision it owns is used by the other context. Upstream is where a piece of information meaningful to the consumer originates or is managed.
 
-Ví dụ, `Product Catalog` quản lý tên hiển thị, mô tả, hình ảnh và trạng thái công bố của sản phẩm. `Sales / Order` cần những thông tin đó để khách hàng có thể chọn mặt hàng và tạo đơn. Trong quan hệ này, Product Catalog là upstream của Sales / Order đối với thông tin danh mục được công bố.
+For example, `Product Catalog` manages display names, descriptions, images, and publication statuses of products. `Sales / Order` needs that information so customers can select items and place orders. In this relationship, Product Catalog is upstream of Sales / Order regarding published catalog information.
 
-Thượng nguồn thường chịu trách nhiệm:
+Upstream is typically responsible for:
 
-- Duy trì mô hình và quy tắc thuộc phạm vi của mình.
-- Xác định thông tin nào được công bố ra bên ngoài.
-- Định nghĩa ý nghĩa, cấu trúc và điều kiện sử dụng của hợp đồng được cung cấp.
-- Thông báo thay đổi có ảnh hưởng đến bên tiêu thụ theo thỏa thuận.
-- Giữ chất lượng, tính đúng đắn và khả năng vận hành của năng lực được cung cấp.
+- Maintaining the model and rules within its scope.
+- Determining what information is published externally.
+- Defining the meaning, structure, and usage conditions of the provided contract.
+- Notifying changes that affect consumers as agreed.
+- Maintaining the quality, correctness, and operability of the provided capability.
 
-Upstream không có nghĩa là một hệ thống luôn gọi API của hệ thống kia. Thông tin có thể đi qua API đồng bộ, message broker, sự kiện, tệp trao đổi hoặc một quy trình tích hợp khác. Quan hệ upstream/downstream nói về sự phụ thuộc mô hình và trách nhiệm, không chỉ về chiều gọi mạng.
+Upstream does not mean one system always calls the other's API. Information can flow through synchronous APIs, message brokers, events, file exchanges, or another integration process. The upstream/downstream relationship speaks to model dependency and responsibility, not merely network call direction.
 
-### 1.2. Downstream: bên tiêu thụ và phụ thuộc
+### 1.2. Downstream: The Consumer and Dependent Party
 
-Một bounded context là **downstream** khi nó sử dụng thông tin hoặc năng lực từ context thượng nguồn để thực hiện trách nhiệm của mình. Hạ nguồn có thể cần dữ liệu, kết quả tính toán, sự kiện hoặc hành vi do upstream cung cấp.
+A bounded context is **downstream** when it uses information or capabilities from an upstream context to fulfill its responsibilities. Downstream may need data, calculation results, events, or behaviors provided by upstream.
 
-Ví dụ, `Sales / Order` dùng thông tin sản phẩm được công bố từ `Product Catalog`. Sales / Order cần biết mã mặt hàng, tên hiển thị, biến thể và trạng thái bán để xử lý đơn. Sales / Order là downstream của Product Catalog trong quan hệ này.
+For example, `Sales / Order` uses product information published from `Product Catalog`. Sales / Order needs item SKUs, display names, variants, and sellable statuses to process orders. Sales / Order is downstream of Product Catalog in this relationship.
 
-Hạ nguồn thường chịu trách nhiệm:
+Downstream is typically responsible for:
 
-- Làm rõ thông tin và hành vi mình thực sự cần từ bên cung cấp.
-- Hiểu đúng ngữ nghĩa của hợp đồng và xử lý các trạng thái, lỗi hoặc trường hợp thiếu dữ liệu.
-- Chuyển đổi dữ liệu bên ngoài thành mô hình cục bộ phù hợp với ngôn ngữ của mình khi cần.
-- Quản lý tác động khi upstream thay đổi hoặc ngừng cung cấp một phần hợp đồng.
-- Thông báo cho upstream về nhu cầu, lỗi tích hợp và các thay đổi dự kiến ở phía tiêu thụ.
+- Clarifying the information and behavior it genuinely needs from the provider.
+- Properly understanding contract semantics and handling states, errors, or missing data cases.
+- Translating external data into a local model suited to its own language when necessary.
+- Managing impact when upstream changes or deprecates part of a contract.
+- Informing upstream of needs, integration errors, and planned changes on the consumer side.
 
-Downstream không nhất thiết là bên thụ động. Trong quan hệ cộng tác tốt, nó có thể đề xuất trường dữ liệu, yêu cầu ngữ nghĩa rõ hơn, thương lượng thời điểm phát hành hoặc cùng định hình hợp đồng. Mức độ ảnh hưởng thực tế phụ thuộc vào quan hệ tổ chức và mẫu tích hợp đã chọn.
+Downstream is not necessarily a passive party. In a good collaborative relationship, it can propose data fields, request clearer semantics, negotiate release timing, or co-shape the contract. Actual influence depends on organizational relationships and the chosen integration pattern.
 
-### 1.3. Quan hệ phụ thuộc không đồng nhất với luồng dữ liệu
+### 1.3. Dependency Relationship Is Not Identical to Data Flow
 
-Một context có thể là upstream đối với context thứ hai, đồng thời là downstream đối với context thứ ba. Quan hệ phải được xét theo từng cặp context và từng năng lực được trao đổi.
+A context can be upstream relative to a second context while simultaneously being downstream relative to a third context. Relationships must be evaluated per context pair and per exchanged capability.
 
-Ví dụ:
+For example:
 
-- `Product Catalog` là upstream của `Sales / Order` khi công bố thông tin sản phẩm.
-- `Pricing` là upstream của `Sales / Order` khi cung cấp báo giá.
-- `Sales / Order` có thể là upstream của `Fulfillment` khi phát hành yêu cầu thực hiện đơn.
-- `Fulfillment` lại có thể là upstream của `Sales / Order` đối với sự kiện cập nhật trạng thái giao hàng.
+- `Product Catalog` is upstream of `Sales / Order` when publishing product information.
+- `Pricing` is upstream of `Sales / Order` when providing price quotes.
+- `Sales / Order` can be upstream of `Fulfillment` when issuing fulfillment requests.
+- `Fulfillment` can in turn be upstream of `Sales / Order` for delivery status update events.
 
-Trong ví dụ cuối, hai context trao đổi thông tin theo cả hai hướng ở những thời điểm khác nhau. Có thể mô tả hai quan hệ cung cấp/tiêu thụ riêng, thay vì cố gán một nhãn upstream/downstream tuyệt đối cho cả hai context.
+In the last example, the two contexts exchange information in both directions at different times. Two separate provider/consumer relationships can be described, rather than forcing a single absolute upstream/downstream label onto both contexts.
 
 ```mermaid
 flowchart LR
-    CAT[Product Catalog] -->|Thông tin sản phẩm| ORDER[Sales / Order]
-    PRICE[Pricing] -->|Báo giá| ORDER
-    ORDER -->|Yêu cầu thực hiện| FUL[Fulfillment]
-    FUL -->|Trạng thái giao hàng| ORDER
+    CAT[Product Catalog] -->|Product information| ORDER[Sales / Order]
+    PRICE[Pricing] -->|Price quote| ORDER
+    ORDER -->|Fulfillment request| FUL[Fulfillment]
+    FUL -->|Delivery status| ORDER
 ```
 
-Khi vẽ context map, hãy ghi rõ nội dung được trao đổi và ý nghĩa của mũi tên. Nếu chỉ vẽ một đường nối mà không nói rõ quan hệ, người đọc có thể nhầm chiều dữ liệu với chiều phụ thuộc hoặc chiều quyền sở hữu.
+When drawing a context map, clearly record what is exchanged and the meaning of the arrow. Drawing only a connecting line without explaining the relationship can cause readers to confuse data direction with dependency direction or ownership direction.
 
-## 2. Hợp đồng giữa các bounded context
+## 2. Contracts Between Bounded Contexts
 
-### 2.1. Hợp đồng không chỉ là cấu trúc API
+### 2.1. A Contract Is More Than API Structure
 
-**Contract (hợp đồng tích hợp)** là thỏa thuận về cách một context cung cấp thông tin hoặc hành vi cho context khác và cách bên tiêu thụ sử dụng chúng. Hợp đồng có thể được thể hiện bằng OpenAPI, AsyncAPI, schema sự kiện, tài liệu giao thức, quy tắc trao đổi tệp hoặc thỏa thuận nghiệp vụ giữa hai nhóm.
+A **Contract** (integration contract) is an agreement on how one context provides information or behavior to another context and how the consumer uses it. A contract can be expressed via OpenAPI, AsyncAPI, event schemas, protocol documentation, file exchange rules, or a business agreement between two teams.
 
-Một hợp đồng đầy đủ thường có nhiều lớp:
+A complete contract typically has multiple layers:
 
-| Lớp | Nội dung cần thống nhất | Ví dụ câu hỏi |
+| Layer | Content to Align On | Example Questions |
 |---|---|---|
-| Ngữ nghĩa nghiệp vụ | Ý nghĩa của thuật ngữ, trạng thái, số liệu và sự kiện | `AvailableQuantity` là tồn vật lý hay tồn có thể cam kết bán? |
-| Cấu trúc dữ liệu | Trường, kiểu dữ liệu, định dạng, đơn vị, trường bắt buộc và tùy chọn | Số tiền là số nguyên theo đơn vị nhỏ nhất hay số thập phân? |
-| Hành vi | Điều kiện gọi, kết quả, chuyển trạng thái, quy tắc nghiệp vụ được công bố | Yêu cầu giữ chỗ có thể bị từ chối trong trường hợp nào? |
-| Thời gian | Thời điểm có hiệu lực, thời hạn, thứ tự, độ trễ và thời điểm hết hạn | Báo giá được giữ trong bao lâu? |
-| Lỗi và phục hồi | Mã lỗi, retry, timeout, idempotency, xử lý trùng và bù trừ | Gửi lại yêu cầu thanh toán có tạo giao dịch thứ hai không? |
-| Vận hành và bảo mật | Xác thực, phân quyền, giới hạn tải, SLA/SLO, giám sát và hỗ trợ | Ai được truy cập dữ liệu và ai nhận cảnh báo khi dịch vụ lỗi? |
-| Quản lý thay đổi | Phiên bản, tương thích ngược, thông báo, thời gian chuyển đổi và ngừng hỗ trợ | Khi bỏ một trường, downstream có bao lâu để chuyển đổi? |
+| Business semantics | Meaning of terms, statuses, metrics, and events | Is `AvailableQuantity` physical stock or stock commit-to-sell? |
+| Data structure | Fields, data types, formats, units, required and optional fields | Is monetary amount an integer in minor units or a decimal? |
+| Behavior | Invocation conditions, outcomes, state transitions, published business rules | Under what conditions can a reservation request be rejected? |
+| Timing | Effective time, deadlines, ordering, latency, and expiration time | How long is a price quote held? |
+| Errors and recovery | Error codes, retries, timeouts, idempotency, deduplication, and compensation | Does resending a payment request create a second transaction? |
+| Operations and security | Authentication, authorization, rate limits, SLA/SLO, monitoring, and support | Who can access the data and who receives alerts when the service fails? |
+| Change management | Versioning, backward compatibility, notifications, transition periods, and deprecation | When removing a field, how long does downstream have to migrate? |
 
-Một API có schema hợp lệ vẫn có thể phá vỡ nghiệp vụ nếu hai bên hiểu khác nhau về ý nghĩa. Chẳng hạn, upstream đổi `Delivered` từ “đơn vị vận chuyển báo phát thành công” sang “khách hàng xác nhận đã nhận hàng” nhưng không đổi tên trường. Về kỹ thuật, schema không thay đổi; về nghiệp vụ, hành vi của downstream có thể thay đổi nghiêm trọng.
+An API with a valid schema can still break business logic if the two sides interpret meaning differently. For instance, upstream changes `Delivered` from "carrier reported successful delivery" to "customer confirmed receipt" without renaming the field. Technically, the schema did not change; in business terms, downstream's behavior could change drastically.
 
-### 2.2. Ai sở hữu hợp đồng?
+### 2.2. Who Owns the Contract?
 
-Thông thường, upstream sở hữu mô hình nội bộ và chịu trách nhiệm công bố hợp đồng mà nó có thể bảo đảm. Downstream sở hữu mô hình nội bộ của mình và quyết định cách tiêu thụ, chuyển đổi hoặc lưu trữ thông tin nhận được.
+Normally, upstream owns the internal model and is responsible for publishing a contract it can guarantee. Downstream owns its own internal model and decides how to consume, translate, or store received information.
 
-Quyền sở hữu cần được phân biệt theo phạm vi:
+Ownership should be distinguished by scope:
 
-- **Mô hình nội bộ:** do bounded context tương ứng quản lý. Context khác không nên tự ý thay đổi dữ liệu nội bộ của nó.
-- **Hợp đồng công bố:** upstream chịu trách nhiệm về tính đúng đắn và cam kết tương thích của phần mình cung cấp.
-- **Nhu cầu tiêu thụ:** downstream chịu trách nhiệm mô tả nhu cầu, kiểm thử cách sử dụng và phản hồi tác động của thay đổi.
-- **Phần dùng chung:** nếu hai bên thật sự chia sẻ một phần mô hình, phạm vi đó cần có quy trình đồng quản trị và đồng bộ thay đổi rõ ràng.
+- **Internal model:** managed by the respective bounded context. Other contexts should not arbitrarily modify its internal data.
+- **Published contract:** upstream is responsible for the correctness and compatibility commitments of what it provides.
+- **Consumption needs:** downstream is responsible for describing its needs, testing usage, and reporting change impacts.
+- **Shared parts:** if both sides genuinely share part of a model, that scope requires a clear co-governance and change synchronization process.
 
-Việc upstream sở hữu hợp đồng không có nghĩa upstream luôn được quyền đơn phương thay đổi bất cứ điều gì. Nếu downstream phụ thuộc vào hợp đồng để thực hiện cam kết với khách hàng, thay đổi có thể cần thương lượng, thông báo, giai đoạn chuyển tiếp và kế hoạch tương thích. Ngược lại, downstream cũng không nên yêu cầu upstream công bố mọi trường nội bộ chỉ vì có thể hữu ích trong một trường hợp riêng.
+Upstream owning the contract does not mean upstream always has the right to unilaterally change anything. If downstream depends on the contract to fulfill customer commitments, changes may require negotiation, notification, transition periods, and compatibility plans. Conversely, downstream should not demand upstream expose every internal field merely because it might be useful in an isolated case.
 
-### 2.3. Quyền ảnh hưởng khác với quyền sở hữu
+### 2.3. Influence Differs from Ownership
 
-**Quyền sở hữu** trả lời ai chịu trách nhiệm duy trì và bảo đảm hợp đồng. **Quyền ảnh hưởng** trả lời ai có tiếng nói trong việc xác định nội dung, ưu tiên, lịch phát hành và cách thay đổi hợp đồng.
+**Ownership** answers who is responsible for maintaining and guaranteeing the contract. **Influence** answers who has a voice in determining content, priorities, release schedules, and how the contract changes.
 
-Một nhóm downstream có thể không sở hữu dịch vụ upstream nhưng vẫn ảnh hưởng đến hợp đồng bằng cách:
+A downstream team may not own an upstream service yet still influence the contract by:
 
-- Nêu rõ trường hợp sử dụng và tác động nghiệp vụ khi thiếu một khả năng.
-- Đề xuất ngữ nghĩa hoặc trường dữ liệu cần thiết, kèm ví dụ cụ thể.
-- Cung cấp kiểm thử hợp đồng phía consumer để chỉ ra kỳ vọng thực tế.
-- Tham gia review thay đổi, thống nhất mức tương thích và thời điểm chuyển đổi.
-- Thỏa thuận ưu tiên phát triển trong quan hệ customer-supplier hoặc partnership.
-- Đề xuất một lớp chuyển đổi ở phía downstream khi upstream không thể đáp ứng yêu cầu riêng.
+- Clearly stating use cases and business impact when a capability is missing.
+- Proposing necessary semantics or data fields, accompanied by concrete examples.
+- Providing consumer-side contract tests to indicate actual expectations.
+- Participating in change reviews, aligning on compatibility levels and transition timing.
+- Negotiating development priorities within a customer-supplier or partnership relationship.
+- Proposing a translation layer on the downstream side when upstream cannot meet specific requirements.
 
-Ảnh hưởng không đồng nghĩa với việc downstream có quyền áp đặt mô hình nội bộ lên upstream. Một yêu cầu tốt mô tả nhu cầu nghiệp vụ và kết quả mong đợi, để upstream quyết định cách đáp ứng mà vẫn bảo vệ được tính nhất quán của mô hình.
+Influence does not mean downstream has the right to impose its internal model onto upstream. A good request describes business needs and expected outcomes, leaving upstream to decide how to fulfill them while still protecting model consistency.
 
-## 3. Mức độ ảnh hưởng trong các quan hệ context mapping
+## 3. Degree of Influence in Context Mapping Relationships
 
-DDD cung cấp nhiều mẫu quan hệ để diễn tả cách các nhóm cộng tác. Chúng giúp dự đoán mức độ ảnh hưởng và cách bảo vệ mô hình, nhưng không thay thế việc thỏa thuận cụ thể giữa các bên.
+DDD provides several relationship patterns to express how teams collaborate. They help predict degrees of influence and ways to protect models, but do not replace concrete agreements between parties.
 
-### 3.1. Customer-Supplier: hạ nguồn có tiếng nói về ưu tiên
+### 3.1. Customer-Supplier: Downstream Has a Voice in Priorities
 
-Trong quan hệ **Customer-Supplier**, upstream đóng vai trò supplier (nhà cung cấp) và downstream là customer (khách hàng nội bộ). Supplier cung cấp năng lực hoặc dữ liệu; customer nêu nhu cầu và tác động để hai bên thống nhất ưu tiên.
+In a **Customer-Supplier** relationship, upstream acts as the supplier and downstream is the customer (internal customer). The supplier provides capabilities or data; the customer states needs and impact so both sides agree on priorities.
 
-Đây là quan hệ hữu ích khi upstream có thể đáp ứng nhu cầu của downstream và cả hai có động lực cộng tác. Downstream có thể tham gia lập kế hoạch, làm rõ yêu cầu, đề xuất thứ tự ưu tiên và thống nhất tiêu chí chấp nhận. Supplier vẫn chịu trách nhiệm về thiết kế và chất lượng mô hình của mình.
+This relationship is useful when upstream can accommodate downstream's needs and both have motivation to collaborate. Downstream can participate in planning, clarify requirements, propose priority order, and agree on acceptance criteria. The supplier remains responsible for the design and quality of its model.
 
-Ví dụ: `Inventory` cung cấp khả năng giữ chỗ hàng cho `Sales / Order`. Sales cần biết kết quả giữ chỗ đủ nhanh để quyết định đơn có thể được xác nhận hay không. Hai nhóm thống nhất rằng phản hồi phải phân biệt `Reserved`, `InsufficientStock` và `TemporarilyUnavailable`, đồng thời thống nhất thời gian phản hồi và cách xử lý yêu cầu gửi lại.
+Example: `Inventory` provides stock reservation capabilities for `Sales / Order`. Sales needs to know reservation results fast enough to decide whether an order can be confirmed. The two teams agree that responses must distinguish `Reserved`, `InsufficientStock`, and `TemporarilyUnavailable`, while aligning on response times and how retried requests are handled.
 
-Quan hệ này chỉ hiệu quả khi supplier thực sự lắng nghe nhu cầu downstream và có cơ chế xử lý ưu tiên. Nếu upstream không có khả năng đáp ứng hoặc không có động lực cộng tác, chỉ gọi downstream là customer không tạo ra quyền ảnh hưởng thực tế.
+This relationship is only effective when the supplier genuinely listens to downstream needs and has a mechanism to handle prioritization. If upstream lacks the capacity to respond or motivation to collaborate, merely calling downstream a customer does not create real influence.
 
-### 3.2. Partnership: hai bên cùng điều phối
+### 3.2. Partnership: Both Sides Coordinate Jointly
 
-**Partnership** phù hợp khi hai context phụ thuộc chặt chẽ vào nhau và không bên nào có thể thay đổi một cách an toàn mà không phối hợp với bên kia. Các nhóm cùng lập kế hoạch, chia sẻ thông tin và điều chỉnh hợp đồng theo lịch thống nhất.
+**Partnership** fits when two contexts depend tightly on each other and neither side can safely change without coordinating with the other. Teams plan together, share information, and adjust contracts on an aligned schedule.
 
-Ví dụ, `Sales / Order` và `Fulfillment` cùng thay đổi quy trình giao nhận tại cửa hàng. Một thay đổi trạng thái đơn có thể ảnh hưởng đến cách nhân viên kho lấy hàng và cách nhân viên bán hàng thông báo cho khách. Hai nhóm cần cùng định nghĩa sự kiện, trạng thái, thời điểm phát và cách xử lý khi cửa hàng không thể hoàn tất việc giao.
+For example, `Sales / Order` and `Fulfillment` jointly change the in-store pickup workflow. An order status change may affect how warehouse staff pick items and how sales staff notify customers. Both teams must jointly define events, statuses, emission timing, and how to handle cases when the store cannot complete delivery.
 
-Partnership đòi hỏi phối hợp liên tục. Nếu không có trách nhiệm rõ ràng, việc đồng thuận có thể trở thành điểm nghẽn và mọi thay đổi nhỏ đều cần họp chung. Cần thống nhất phạm vi cùng quản trị và cách xử lý khi hai bên không đồng ý.
+Partnership demands continuous coordination. Without clear responsibilities, consensus-building can become a bottleneck where every minor change requires a joint meeting. Teams must agree on the scope of joint governance and how to handle disagreements.
 
-### 3.3. Conformist: hạ nguồn chấp nhận mô hình thượng nguồn
+### 3.3. Conformist: Downstream Accepts Upstream's Model
 
-Trong quan hệ **Conformist**, downstream chấp nhận mô hình và hợp đồng của upstream vì không có đủ khả năng hoặc lý do để thay đổi chúng. Hạ nguồn điều chỉnh cách biểu diễn và quy tắc của mình để phù hợp với nguồn cung cấp.
+In a **Conformist** relationship, downstream accepts upstream's model and contract because it lacks sufficient ability or reason to change them. Downstream adapts its representations and rules to fit the supply source.
 
-Ví dụ, một dịch vụ vận chuyển bên ngoài chỉ cung cấp các trạng thái `PICKED_UP`, `IN_TRANSIT`, `DELIVERED`, `FAILED`. Context Fulfillment chấp nhận bộ trạng thái đó để tích hợp, dù mô hình nội bộ có thể cần phân biệt thêm các trạng thái chi tiết.
+For example, an external shipping service only provides statuses `PICKED_UP`, `IN_TRANSIT`, `DELIVERED`, `FAILED`. The Fulfillment context accepts that status set for integration, even though its internal model might otherwise distinguish finer-grained statuses.
 
-Conformist giảm chi phí thương lượng nhưng làm downstream phụ thuộc vào cách diễn đạt và nhịp thay đổi của upstream. Nếu ngữ nghĩa bên ngoài không phù hợp, downstream cần cân nhắc ACL để tránh đưa cách hiểu đó lan vào mô hình miền nội bộ.
+Conformist reduces negotiation overhead but makes downstream dependent on upstream's phrasing and change cadence. If external semantics are unsuitable, downstream should consider an ACL to prevent that interpretation from leaking into the internal domain model.
 
-### 3.4. Anti-Corruption Layer: hạ nguồn tự bảo vệ mô hình
+### 3.4. Anti-Corruption Layer: Downstream Protects Its Model
 
-**Anti-Corruption Layer (ACL)** là lớp chuyển đổi ở ranh giới giúp mô hình nội bộ của downstream không bị nhiễm các khái niệm, cấu trúc hoặc quy tắc không phù hợp từ upstream. ACL có thể dịch tên trường, ánh xạ trạng thái, chuyển đổi đơn vị, kết hợp dữ liệu hoặc che giấu những chi tiết đặc thù của hệ thống ngoài.
+An **Anti-Corruption Layer (ACL)** is a translation layer at the boundary that prevents downstream's internal model from being contaminated by unsuitable concepts, structures, or rules from upstream. An ACL can translate field names, map statuses, convert units, combine data, or hide details specific to an external system.
 
-Ví dụ, nhà cung cấp vận chuyển trả về `DELIVERED` khi tài xế đánh dấu đã giao. Context Chăm sóc khách hàng chỉ coi đơn là “khách đã nhận” khi có thêm bằng chứng xác nhận. ACL có thể chuyển trạng thái bên ngoài thành `CarrierReportedDelivered`, để mô hình chăm sóc khách hàng tự áp dụng quy tắc xác nhận riêng.
+For example, a shipping provider returns `DELIVERED` when the driver marks delivery complete. The Customer Care context only considers an order "received by customer" when additional confirmation proof exists. An ACL can translate the external status into `CarrierReportedDelivered`, allowing the customer care model to apply its own confirmation rules.
 
-ACL không phải cách để che giấu mọi vấn đề tích hợp. Nó cần có quy tắc chuyển đổi rõ, được kiểm thử và có người sở hữu. Nếu logic trong ACL ngày càng lớn, đội cần đánh giá xem đang bảo vệ một mô hình khác biệt có chủ ý hay đang bù đắp cho một hợp đồng không ổn định.
+An ACL is not a way to hide every integration problem. It needs clear translation rules, tests, and an owner. If logic inside the ACL grows continuously, the team should evaluate whether they are protecting an intentionally different model or compensating for an unstable contract.
 
-### 3.5. Open Host Service và Published Language: upstream chủ động công bố hợp đồng
+### 3.5. Open Host Service and Published Language: Upstream Proactively Publishes a Contract
 
-Với **Open Host Service (OHS)**, upstream cung cấp một giao diện được thiết kế để nhiều consumer có thể sử dụng. Thay vì tạo một giao diện riêng cho từng downstream, upstream công bố một dịch vụ có quy tắc truy cập và khả năng tương thích rõ.
+With **Open Host Service (OHS)**, upstream provides an interface designed for multiple consumers to use. Rather than building a custom interface for each downstream, upstream publishes a service with clear access rules and compatibility guarantees.
 
-**Published Language** là ngôn ngữ trao đổi được định nghĩa và công bố để các context có thể hiểu dữ liệu theo cùng một quy ước. Nó có thể là schema JSON, định dạng sự kiện, bộ thuật ngữ hoặc một mô hình trao đổi độc lập với mô hình nội bộ của upstream.
+**Published Language** is a defined and published exchange language so contexts can understand data under the same conventions. It can be a JSON schema, event format, glossary, or an exchange model independent of upstream's internal model.
 
-Ví dụ, Pricing công bố `PriceQuote` với mã báo giá, số tiền, đơn vị tiền tệ, thời điểm tạo và thời điểm hết hiệu lực. Sales, Kiosk và Mobile App đều có thể sử dụng hợp đồng này. Pricing vẫn sở hữu mô hình và quy tắc tính giá; Published Language chỉ mô tả cách kết quả được trao đổi.
+For example, Pricing publishes `PriceQuote` with quote ID, amount, currency, creation time, and expiration time. Sales, Kiosk, and Mobile App can all use this contract. Pricing still owns the pricing model and calculation rules; Published Language only describes how results are exchanged.
 
-OHS và Published Language giúp giảm sự phụ thuộc vào cấu trúc nội bộ, nhưng upstream phải đầu tư vào thiết kế, tài liệu và quản lý phiên bản của giao diện công bố.
+OHS and Published Language reduce dependency on internal structures, but upstream must invest in designing, documenting, and versioning the published interface.
 
-### 3.6. Shared Kernel: cùng sở hữu một phần mô hình
+### 3.6. Shared Kernel: Jointly Owning Part of a Model
 
-**Shared Kernel** là phần mô hình hoặc mã nguồn được hai context cùng chia sẻ và cùng quản lý. Nó có thể giúp tránh chuyển đổi lặp lại cho một phần khái niệm thực sự ổn định và có ý nghĩa chung.
+A **Shared Kernel** is part of a model or codebase shared and jointly managed by two contexts. It can help avoid repetitive translation for a genuinely stable concept with shared meaning.
 
-Ví dụ, hai context có thể thống nhất dùng chung một thư viện nhỏ chứa kiểu `Currency` và quy tắc biểu diễn đơn vị tiền tệ. Tuy nhiên, việc chia sẻ cả entity `Customer` hay `Product` toàn cục có thể kéo theo phụ thuộc không mong muốn nếu hai bên có vòng đời và quy tắc khác nhau.
+For example, two contexts may agree to share a small library containing a `Currency` type and currency unit representation rules. However, sharing entire global `Customer` or `Product` entities can introduce unwanted coupling if both sides have different lifecycles and rules.
 
-Shared Kernel làm giảm quyền tự chủ: một thay đổi có thể ảnh hưởng đồng thời đến các bên. Vì vậy, phải xác định chính xác phần được chia sẻ, người phê duyệt, quy trình review, phiên bản và cách kiểm thử tương thích.
+Shared Kernel reduces autonomy: a change can affect all parties simultaneously. Therefore, teams must precisely define the shared part, approvers, review process, versioning, and compatibility testing.
 
-### 3.7. Separate Ways: không tích hợp khi giá trị không đủ lớn
+### 3.7. Separate Ways: Not Integrating When Value Is Insufficient
 
-**Separate Ways** là lựa chọn hai context không tích hợp trực tiếp khi lợi ích nhận được thấp hơn chi phí duy trì quan hệ. Hai bên có thể giữ dữ liệu hoặc quy trình riêng, chấp nhận một số thao tác trùng lặp nếu điều đó đơn giản và an toàn hơn.
+**Separate Ways** is the choice for two contexts not to integrate directly when the benefits are lower than the cost of maintaining the relationship. Both sides can keep separate data or workflows, accepting some duplicated effort if that is simpler and safer.
 
-Ví dụ, một báo cáo nội bộ ít quan trọng có thể nhập dữ liệu định kỳ từ nguồn được công bố thay vì xây dựng tích hợp thời gian thực. Tuy nhiên, cần xác định rõ độ trễ được chấp nhận và tránh dùng Separate Ways khi hai bên phải bảo đảm cùng một cam kết nghiệp vụ tức thời.
+For example, a low-priority internal report may periodically import data from a published source instead of building real-time integration. However, acceptable latency must be clearly defined, and Separate Ways should be avoided when both sides must uphold the same immediate business commitment.
 
-### 3.8. So sánh nhanh các mẫu quan hệ
+### 3.8. Quick Comparison of Relationship Patterns
 
-| Mẫu quan hệ | Vai trò và quyền ảnh hưởng | Cách xử lý hợp đồng | Rủi ro chính |
+| Relationship Pattern | Roles and Influence | Contract Handling | Main Risk |
 |---|---|---|---|
-| Customer-Supplier | Downstream có tiếng nói về nhu cầu và ưu tiên; upstream cung cấp | Thương lượng yêu cầu, lịch và tiêu chí chấp nhận | Supplier không thực sự đáp ứng ưu tiên của customer |
-| Partnership | Hai bên phối hợp và cùng điều phối | Cùng thiết kế, phát hành và quản lý thay đổi | Phụ thuộc quá chặt, khó ra quyết định |
-| Conformist | Downstream chấp nhận mô hình upstream | Theo hợp đồng do upstream công bố | Ngữ nghĩa bên ngoài lan vào mô hình nội bộ |
-| Anti-Corruption Layer | Downstream tự bảo vệ mô hình | Dịch và kiểm soát hợp đồng ở biên | Lớp chuyển đổi phức tạp, khó bảo trì |
-| Open Host Service / Published Language | Upstream chủ động công bố cho nhiều consumer | Giao diện và ngôn ngữ trao đổi có quản lý | Hợp đồng chung không đáp ứng hết nhu cầu hoặc thay đổi khó khăn |
-| Shared Kernel | Các bên cùng sở hữu một phần nhỏ | Thay đổi cần review và phối hợp chung | Phụ thuộc chéo và phát hành đồng bộ |
-| Separate Ways | Không có quan hệ tích hợp cần duy trì | Không có hợp đồng trực tiếp | Dữ liệu hoặc quy trình bị lệch nếu thực tế cần đồng bộ |
+| Customer-Supplier | Downstream has a voice in needs and priorities; upstream supplies | Negotiate requirements, schedule, and acceptance criteria | Supplier does not truly address customer priorities |
+| Partnership | Both sides collaborate and co-coordinate | Co-design, release, and manage changes | Overly tight coupling, hard to make decisions |
+| Conformist | Downstream accepts upstream's model | Follow the contract published by upstream | External semantics leak into internal model |
+| Anti-Corruption Layer | Downstream protects its model | Translate and control contract at boundary | Complex translation layer, hard to maintain |
+| Open Host Service / Published Language | Upstream proactively publishes for multiple consumers | Managed interface and exchange language | Shared contract fails to meet all needs or is hard to change |
+| Shared Kernel | Parties co-own a small part | Changes require joint review and coordination | Cross-dependencies and synchronized releases |
+| Separate Ways | No integration relationship to maintain | No direct contract | Data or processes diverge when sync is actually needed |
 
-## 4. Ví dụ xuyên suốt: hợp đồng giữ chỗ tồn kho
+## 4. End-to-End Example: Inventory Reservation Contract
 
-Giả sử `Sales / Order` cần kiểm tra và giữ chỗ hàng trước khi xác nhận đơn. `Inventory` sở hữu số lượng theo kho và quy tắc phân bổ. Hai context cần thống nhất hợp đồng giữ chỗ.
+Suppose `Sales / Order` needs to check and reserve stock before confirming an order. `Inventory` owns quantities per warehouse and allocation rules. Both contexts need to agree on a reservation contract.
 
-### 4.1. Làm rõ trách nhiệm của mỗi bên
+### 4.1. Clarifying Each Side's Responsibilities
 
-`Inventory` chịu trách nhiệm:
+`Inventory` is responsible for:
 
-- Tính toán lượng có thể giữ chỗ theo quy tắc tồn kho.
-- Bảo vệ bất biến không phân bổ vượt quá khả năng cho phép.
-- Tạo và quản lý vòng đời reservation.
-- Công bố kết quả và trạng thái giữ chỗ.
+- Calculating reservable quantities according to inventory rules.
+- Protecting the invariant of never allocating beyond allowed capacity.
+- Creating and managing the reservation lifecycle.
+- Publishing reservation results and statuses.
 
-`Sales / Order` chịu trách nhiệm:
+`Sales / Order` is responsible for:
 
-- Gửi yêu cầu giữ chỗ phù hợp với đơn hàng.
-- Quyết định cách xử lý đơn dựa trên kết quả từ Inventory.
-- Không tự sửa số lượng tồn kho hoặc đánh dấu reservation thành công.
-- Xử lý timeout, kết quả đến muộn và yêu cầu gửi lại theo hợp đồng.
+- Sending reservation requests matching the order.
+- Deciding how to handle the order based on results from Inventory.
+- Not directly modifying stock counts or marking reservations successful itself.
+- Handling timeouts, late responses, and retried requests according to the contract.
 
-Inventory là upstream đối với năng lực giữ chỗ; Sales / Order là downstream. Sales có thể ảnh hưởng đến hợp đồng bằng cách mô tả nhu cầu xác nhận đơn, thời gian chờ và cách xử lý thiếu hàng. Inventory quyết định cách bảo vệ bất biến bên trong mô hình tồn kho.
+Inventory is upstream for the reservation capability; Sales / Order is downstream. Sales can influence the contract by describing order confirmation needs, wait times, and out-of-stock handling. Inventory decides how to protect invariants inside the inventory model.
 
-### 4.2. Định nghĩa hợp đồng ứng viên
+### 4.2. Defining a Candidate Contract
 
-Một yêu cầu giữ chỗ có thể được biểu diễn như sau:
+A reservation request could be represented as follows:
 
 ```json
 {
@@ -226,7 +226,7 @@ Một yêu cầu giữ chỗ có thể được biểu diễn như sau:
 }
 ```
 
-Kết quả có thể được công bố dưới dạng phản hồi hoặc sự kiện:
+The result could be published as a response or event:
 
 ```json
 {
@@ -244,159 +244,159 @@ Kết quả có thể được công bố dưới dạng phản hồi hoặc s�
 }
 ```
 
-Đây chỉ là ví dụ minh họa. Hợp đồng thực tế cần được thống nhất về các điểm sau:
+This is an illustrative example only. An actual contract needs agreement on the following points:
 
-- `reservationRequestId` có duy nhất trong phạm vi nào và được dùng ra sao để chống tạo reservation trùng khi retry?
-- `quantity` là số lượng nguyên, có cho phép đơn vị lẻ không và đơn vị tính được xác định ở đâu?
-- `warehouseId` do Sales chọn hay Inventory tự phân bổ? Nếu Inventory tự chọn, phản hồi có cần trả về kho đã chọn không?
-- `expiresAt` do bên nào xác định? Reservation hết hạn tự động hay cần lệnh giải phóng?
-- `RESERVED`, `INSUFFICIENT_STOCK`, `REJECTED` và `EXPIRED` có ý nghĩa chính xác thế nào?
-- Nếu yêu cầu timeout nhưng Inventory đã giữ chỗ thành công, Sales tra cứu kết quả bằng cách nào?
-- Nếu đơn bị hủy sau khi giữ chỗ, Sales yêu cầu giải phóng bằng hành vi nào?
+- Within what scope is `reservationRequestId` unique, and how is it used to prevent duplicate reservations on retry?
+- Is `quantity` an integer, are fractional units allowed, and where is the unit of measure defined?
+- Is `warehouseId` chosen by Sales or allocated by Inventory? If Inventory selects it, must the response return the selected warehouse?
+- Who determines `expiresAt`? Does a reservation expire automatically or require a release command?
+- What are the exact meanings of `RESERVED`, `INSUFFICIENT_STOCK`, `REJECTED`, and `EXPIRED`?
+- If a request times out after Inventory already reserved stock successfully, how does Sales look up the result?
+- If an order is cancelled after reservation, via what action does Sales request a release?
 
-Những câu hỏi này thuộc ngữ nghĩa và hành vi hợp đồng, không thể giải quyết chỉ bằng việc thống nhất tên JSON field.
+These questions concern contract semantics and behavior; they cannot be resolved merely by agreeing on JSON field names.
 
-### 4.3. Thương lượng hợp đồng và quyền ảnh hưởng
+### 4.3. Contract Negotiation and Influence
 
-Sales có thể nêu nhu cầu: “Khi tạo đơn, chúng tôi cần biết trong thời gian ngắn liệu hàng đã được giữ chỗ hay chưa; nếu không đủ hàng, cần biết có thể thử kho khác hay không.” Inventory có thể phản hồi rằng việc phân bổ kho là quy tắc thuộc quyền sở hữu của Inventory và đề xuất trả về một trong các kết quả `RESERVED`, `INSUFFICIENT_STOCK` hoặc `NO_ELIGIBLE_WAREHOUSE`.
+Sales might state a need: "When creating an order, we need to know quickly whether stock has been reserved; if stock is insufficient, we need to know if another warehouse can be tried." Inventory might respond that warehouse allocation is a rule owned by Inventory and propose returning one of `RESERVED`, `INSUFFICIENT_STOCK`, or `NO_ELIGIBLE_WAREHOUSE`.
 
-Hai bên tiếp tục thống nhất:
+Both sides continue aligning:
 
-1. Sales không chỉ định trực tiếp số lượng tồn hay ghi vào bảng Inventory.
-2. Inventory chịu trách nhiệm quyết định có thể giữ chỗ hay không và trả về reservation ID.
-3. Sales cung cấp order ID và mã yêu cầu duy nhất để hỗ trợ truy vết, retry.
-4. Hai bên xác định timeout, thời hạn reservation, thao tác giải phóng và cách xử lý kết quả đến muộn.
-5. Hai bên thống nhất lịch phát hành và cách thông báo nếu trường hoặc trạng thái hợp đồng thay đổi.
+1. Sales does not directly specify stock counts or write to Inventory tables.
+2. Inventory is responsible for deciding whether stock can be reserved and returning a reservation ID.
+3. Sales provides the order ID and a unique request ID to support tracing and retries.
+4. Both sides define timeouts, reservation duration, release operations, and handling of late results.
+5. Both sides agree on release schedules and notification procedures if contract fields or statuses change.
 
-Kết quả là một hợp đồng đáp ứng mục tiêu của Sales mà vẫn giữ quyền sở hữu quy tắc tồn kho ở Inventory. Downstream đã có ảnh hưởng thực tế đến giao diện, ngữ nghĩa và vận hành; upstream vẫn chịu trách nhiệm về mô hình của mình.
+The result is a contract that meets Sales's goals while keeping ownership of inventory rules in Inventory. Downstream has exercised real influence over the interface, semantics, and operations; upstream remains responsible for its model.
 
-### 4.4. Khi upstream thay đổi hợp đồng
+### 4.4. When Upstream Changes the Contract
 
-Giả sử Inventory cần thêm trạng thái `PENDING_REVIEW` khi một mặt hàng phải được nhân viên kho xác minh. Nếu thêm trạng thái mới mà không thông báo, Sales có thể xử lý trạng thái chưa biết như lỗi hoặc nhầm nó thành `REJECTED`.
+Suppose Inventory needs to add a `PENDING_REVIEW` status when an item must be verified by warehouse staff. If the new status is added without notification, Sales might treat the unknown status as an error or mistake it for `REJECTED`.
 
-Quy trình thay đổi nên gồm:
+The change process should include:
 
-- Inventory mô tả lý do, ngữ nghĩa và tác động của trạng thái mới.
-- Sales đánh giá ảnh hưởng đến luồng xác nhận đơn và đưa ra yêu cầu xử lý.
-- Hai bên thống nhất hành vi tương thích, ví dụ Sales coi `PENDING_REVIEW` là trạng thái chưa kết thúc và chờ sự kiện tiếp theo.
-- Hợp đồng, tài liệu, kiểm thử và dashboard được cập nhật.
-- Phát hành theo lộ trình đã thống nhất; theo dõi lỗi và khả năng tương thích sau triển khai.
+- Inventory describes the reason, semantics, and impact of the new status.
+- Sales evaluates the impact on the order confirmation flow and provides handling requirements.
+- Both sides agree on compatible behavior, e.g., Sales treats `PENDING_REVIEW` as a non-terminal state and waits for the next event.
+- Contracts, documentation, tests, and dashboards are updated.
+- Release follows an agreed rollout plan; monitor errors and compatibility post-deployment.
 
-Nếu thay đổi phá vỡ tương thích, cần phiên bản mới hoặc giai đoạn chuyển tiếp. Không nên buộc downstream phải đoán ý nghĩa của một giá trị mới.
+If a change breaks compatibility, a new version or transition period is needed. Downstream should never be forced to guess the meaning of a new value.
 
-## 5. Quản lý thay đổi hợp đồng một cách có kiểm soát
+## 5. Managing Contract Changes in a Controlled Manner
 
-### 5.1. Phân biệt thay đổi tương thích và thay đổi phá vỡ
+### 5.1. Distinguishing Compatible vs. Breaking Changes
 
-Một thay đổi là tương thích hay phá vỡ còn phụ thuộc vào cách consumer sử dụng hợp đồng, không chỉ vào schema.
+Whether a change is compatible or breaking also depends on how consumers use the contract, not just the schema.
 
-| Thay đổi | Có thể tương thích khi | Có thể phá vỡ khi |
+| Change | Potentially Compatible When | Potentially Breaking When |
 |---|---|---|
-| Thêm trường tùy chọn | Consumer bỏ qua trường chưa biết và producer không yêu cầu consumer gửi trường đó | Consumer sinh code hoặc validation từ schema đóng, từ chối trường mới |
-| Thêm giá trị enum hoặc trạng thái | Consumer có nhánh xử lý giá trị chưa biết | Consumer giả định enum chỉ có tập giá trị cũ và lỗi khi gặp giá trị mới |
-| Đổi tên hoặc xóa trường | Thường cần phiên bản hoặc chuyển tiếp | Consumer vẫn đọc trường cũ |
-| Đổi kiểu hoặc đơn vị | Có quy tắc chuyển đổi và thời gian tương thích | Consumer hiểu số tiền, thời gian hoặc số lượng theo đơn vị cũ |
-| Đổi ngữ nghĩa nhưng giữ schema | Chỉ tương thích nếu ý nghĩa thực tế không thay đổi với consumer | Consumer dựa vào ý nghĩa cũ để đưa ra quyết định nghiệp vụ |
-| Đổi thứ tự hoặc thời điểm phát sự kiện | Consumer không phụ thuộc thứ tự hoặc hợp đồng quy định thứ tự mới | Consumer giả định sự kiện luôn đến đúng thứ tự hoặc ngay lập tức |
+| Adding an optional field | Consumer ignores unknown fields and producer does not require consumer to send it | Consumer generates code or validates from a closed schema, rejecting new fields |
+| Adding an enum or status value | Consumer has a branch handling unknown values | Consumer assumes enum only has old values and errors on new values |
+| Renaming or removing a field | Usually requires versioning or transition | Consumer still reads the old field |
+| Changing type or unit | Conversion rules and compatibility period exist | Consumer interprets money, time, or quantity under the old unit |
+| Changing semantics while keeping schema | Only compatible if actual meaning does not change for consumers | Consumer relies on old meaning for business decisions |
+| Changing event order or emission timing | Consumer does not depend on order or contract specifies new order | Consumer assumes events always arrive in strict order or immediately |
 
-Thay đổi ngữ nghĩa là rủi ro đặc biệt vì công cụ kiểm tra schema có thể không phát hiện. Cần review bằng ngôn ngữ nghiệp vụ và ví dụ cụ thể.
+Semantic changes are particularly risky because schema validation tools may not detect them. Reviews must use business language and concrete examples.
 
-### 5.2. Một quy trình thay đổi hợp đồng
+### 5.2. A Contract Change Process
 
-Có thể áp dụng quy trình sau cho API, sự kiện hoặc định dạng trao đổi:
+The following process can be applied to APIs, events, or exchange formats:
 
-1. **Đề xuất:** upstream mô tả vấn đề, lý do thay đổi, phạm vi và context tiêu thụ bị ảnh hưởng.
-2. **Đánh giá:** downstream đối chiếu hợp đồng với các use case, quy tắc và kiểm thử hiện tại.
-3. **Thống nhất:** hai bên quyết định ngữ nghĩa, tương thích, phiên bản, thời điểm phát hành và thời hạn chuyển đổi.
-4. **Cập nhật kiểm thử:** bổ sung kiểm thử schema, contract test, kiểm thử tích hợp và ví dụ nghiệp vụ.
-5. **Phát hành:** triển khai theo trình tự tương thích; khi cần, producer hỗ trợ song song hợp đồng cũ và mới trong giai đoạn chuyển tiếp.
-6. **Theo dõi:** giám sát consumer còn sử dụng phiên bản cũ, lỗi chuyển đổi và sự kiện bất thường.
-7. **Ngừng hỗ trợ:** chỉ loại bỏ hợp đồng cũ khi các consumer liên quan đã chuyển đổi hoặc có quyết định chấp nhận rủi ro.
+1. **Proposal:** upstream describes the problem, reason for change, scope, and affected consuming contexts.
+2. **Assessment:** downstream checks the contract against current use cases, rules, and tests.
+3. **Agreement:** both sides decide on semantics, compatibility, versioning, release timing, and migration deadline.
+4. **Test updates:** add schema checks, contract tests, integration tests, and business examples.
+5. **Release:** deploy in compatible order; when needed, producer supports old and new contracts in parallel during transition.
+6. **Monitoring:** monitor consumers still using old versions, translation errors, and anomalous events.
+7. **Deprecation:** only remove the old contract once affected consumers have migrated or a risk-acceptance decision is made.
 
 ```mermaid
 flowchart TD
-    A[Upstream đề xuất thay đổi] --> B[Liệt kê downstream bị ảnh hưởng]
-    B --> C[Downstream đánh giá use case và tác động]
-    C --> D[Thống nhất ngữ nghĩa và tương thích]
-    D --> E[Contract tests và kế hoạch phát hành]
-    E --> F[Phát hành và theo dõi]
-    F --> G{Còn consumer dùng hợp đồng cũ?}
-    G -->|Có| H[Tiếp tục giai đoạn chuyển tiếp]
+    A[Upstream proposes change] --> B[List affected downstreams]
+    B --> C[Downstream assesses use cases and impact]
+    C --> D[Align on semantics and compatibility]
+    D --> E[Contract tests and release plan]
+    E --> F[Release and monitor]
+    F --> G{Any consumers on old contract?}
+    G -->|Yes| H[Continue transition period]
     H --> F
-    G -->|Không| I[Ngừng hỗ trợ phiên bản cũ]
+    G -->|No| I[Deprecate old version]
 ```
 
-### 5.3. Contract testing và consumer-driven contracts
+### 5.3. Contract Testing and Consumer-Driven Contracts
 
-**Contract testing** kiểm tra sự phù hợp giữa cách producer công bố hợp đồng và cách consumer sử dụng hợp đồng. Nó giúp phát hiện sớm những thay đổi khiến tích hợp không còn hoạt động.
+**Contract testing** verifies alignment between how a producer publishes a contract and how consumers use it. It helps catch changes that break integration early.
 
-Một số hình thức thường gặp:
+Common forms include:
 
-- **Provider contract test:** xác nhận upstream thực sự đáp ứng cấu trúc và hành vi đã công bố.
-- **Consumer contract test:** ghi lại những trường, trạng thái và hành vi downstream cần để thực hiện use case của mình.
-- **Consumer-driven contract:** consumer chủ động công bố kỳ vọng cụ thể; provider dùng các kỳ vọng đó để đánh giá khả năng tương thích trước khi phát hành.
-- **Schema compatibility check:** kiểm tra thay đổi schema theo quy tắc tương thích đã chọn.
-- **End-to-end hoặc integration test:** xác minh một luồng phối hợp quan trọng giữa nhiều context.
+- **Provider contract test:** verifies upstream genuinely fulfills its published structure and behavior.
+- **Consumer contract test:** captures the fields, statuses, and behavior downstream needs to execute its use cases.
+- **Consumer-driven contract:** consumer proactively publishes concrete expectations; provider uses those expectations to evaluate compatibility before releasing.
+- **Schema compatibility check:** validates schema changes against selected compatibility rules.
+- **End-to-end or integration test:** verifies an important multi-context collaborative flow.
 
-Consumer-driven contract giúp downstream có tiếng nói rõ ràng bằng ví dụ có thể chạy tự động. Tuy nhiên, không nên để mỗi consumer ép upstream giữ lại mọi chi tiết riêng. Provider cần tổng hợp nhu cầu, phân biệt nhu cầu chung với ngoại lệ và bảo vệ mô hình của mình.
+Consumer-driven contracts give downstream a clear voice through automated runnable examples. However, individual consumers must not force upstream to retain every custom detail. The provider must synthesize needs, separate common requirements from exceptions, and protect its model.
 
-Contract test cũng không thay thế kiểm thử ngữ nghĩa. Một phản hồi có thể đúng schema nhưng sai ý nghĩa. Vì vậy, test nên bao gồm các trường hợp nghiệp vụ tiêu biểu, trạng thái biên, lỗi, timeout, retry và sự kiện đến trễ.
+Contract tests also do not replace semantic testing. A response can satisfy a schema while carrying the wrong meaning. Therefore, tests should cover representative business cases, boundary states, errors, timeouts, retries, and delayed events.
 
-### 5.4. Versioning và thời gian chuyển đổi
+### 5.4. Versioning and Transition Periods
 
-Không phải mọi thay đổi đều cần tăng phiên bản major. Điều quan trọng là chọn chính sách phiên bản rõ ràng và phù hợp với kiểu hợp đồng:
+Not every change requires bumping a major version. What matters is selecting a clear versioning policy suited to the contract type:
 
-- API có thể dùng version trong URL, header hoặc media type.
-- Event schema có thể có `schemaVersion` và quy tắc tương thích tiến/lùi.
-- Tệp trao đổi có thể mang version trong metadata hoặc tên định dạng.
-- Ngôn ngữ nghiệp vụ cần tài liệu hóa thay đổi ngữ nghĩa ngay cả khi cấu trúc kỹ thuật không đổi.
+- APIs can carry versions in URLs, headers, or media types.
+- Event schemas can have `schemaVersion` and forward/backward compatibility rules.
+- Exchange files can carry versions in metadata or format names.
+- Business language changes require documenting semantic changes even when technical structures remain unchanged.
 
-Kế hoạch deprecation nên nêu rõ hợp đồng cũ còn được hỗ trợ đến ngày nào, consumer nào cần chuyển đổi, cách kiểm tra tiến độ và ai phê duyệt việc ngừng hỗ trợ. Một khoảng thời gian chuyển tiếp hữu ích phải dựa trên chu kỳ phát hành và khả năng nâng cấp thực tế của các consumer.
+A deprecation plan should clearly specify until when the old contract remains supported, which consumers must migrate, how progress is tracked, and who approves decommissioning. A useful transition period must be based on realistic release cycles and upgrade capabilities of consumers.
 
-## 6. Quyền ảnh hưởng trong những tình huống khó
+## 6. Influence in Difficult Situations
 
-### 6.1. Downstream cần dữ liệu upstream không muốn công bố
+### 6.1. Downstream Needs Data Upstream Does Not Want to Expose
 
-Hãy bắt đầu bằng câu hỏi downstream cần đưa ra quyết định nào. Có thể consumer đang yêu cầu quá nhiều trường nội bộ trong khi chỉ cần một kết quả đã được upstream tính toán. Upstream có thể cung cấp một operation hoặc view chuyên biệt, thay vì mở toàn bộ mô hình.
+Start by asking what decision downstream needs to make. The consumer might be requesting too many internal fields when it only needs a result computed by upstream. Upstream can provide a specialized operation or view instead of opening up its entire model.
 
-Ví dụ, Sales không nhất thiết cần đọc toàn bộ bảng tồn kho. Nó có thể chỉ cần kết quả `CanReserve` cùng lý do và thời hạn reservation. Cách này giữ quyền sở hữu quy tắc phân bổ ở Inventory.
+For example, Sales does not necessarily need to read all inventory tables. It may only need a `CanReserve` outcome along with a reason and reservation deadline. This keeps ownership of allocation rules in Inventory.
 
-### 6.2. Upstream thay đổi nhanh hơn downstream có thể theo kịp
+### 6.2. Upstream Changes Faster Than Downstream Can Keep Up
 
-Nếu upstream phát hành liên tục còn downstream cần chu kỳ kiểm thử dài, hai bên cần thỏa thuận cửa sổ phát hành, cảnh báo trước, phiên bản ổn định và cơ chế tương thích. Có thể dùng adapter ở downstream để giảm tác động, nhưng adapter không xóa bỏ nhu cầu quản lý hợp đồng.
+If upstream releases continuously while downstream requires long testing cycles, both sides need to agree on release windows, advance notices, stable versions, and compatibility mechanisms. Adapters on the downstream side can cushion impact, but adapters do not eliminate the need for contract management.
 
-### 6.3. Downstream có nhiều consumer khác nhau
+### 6.3. Upstream Serves Many Different Consumers
 
-Một upstream có thể phục vụ nhiều downstream với nhu cầu khác nhau. Nếu một hợp đồng duy nhất ngày càng phức tạp, upstream nên tìm phần ngôn ngữ và dữ liệu chung, sau đó cân nhắc OHS, Published Language hoặc các view công bố khác nhau có mục đích rõ. Tránh tạo một API tổng hợp với hàng chục trường tùy chọn chỉ để thỏa mãn mọi consumer.
+One upstream may serve multiple downstreams with different needs. If a single contract becomes increasingly complex, upstream should identify shared language and data, then consider OHS, Published Language, or distinct purposeful published views. Avoid building an omnibus API with dozens of optional fields just to satisfy every consumer.
 
-### 6.4. Không có quyền thương lượng ngang bằng
+### 6.4. Lacking Equal Bargaining Power
 
-Khi upstream là nhà cung cấp bên ngoài hoặc hệ thống cũ, downstream có thể không thay đổi được hợp đồng. Khi đó, lựa chọn thực tế gồm Conformist, ACL, mua dịch vụ thay thế hoặc giảm phụ thuộc. Hãy ghi nhận rủi ro, chi phí chuyển đổi và giới hạn vận hành thay vì giả định hai bên có thể thương lượng như đối tác.
+When upstream is an external vendor or a legacy system, downstream may not be able to change the contract. Practical options then include Conformist, ACL, purchasing an alternative service, or reducing dependency. Record risks, switching costs, and operational limits rather than assuming both parties can negotiate as equal partners.
 
-### 6.5. Một context vừa là upstream vừa là downstream
+### 6.5. One Context Is Both Upstream and Downstream
 
-Trong hệ sinh thái nhiều context, một context thường có nhiều quan hệ khác nhau. Hãy ghi từng quan hệ theo nội dung hợp đồng và use case. Đừng gắn một nhãn duy nhất lên context rồi cho rằng nhãn đó áp dụng với mọi hệ thống khác.
+In a multi-context ecosystem, a context often holds many different relationships. Document each relationship by contract content and use case. Do not slap a single label onto a context and assume it applies to every other system.
 
-## 7. Cách ghi quan hệ vào context map
+## 7. Documenting Relationships in a Context Map
 
-Context map nên giúp người đọc trả lời được: context nào cung cấp điều gì, context nào tiêu thụ, quan hệ theo mẫu nào, hợp đồng do ai sở hữu và thay đổi được điều phối ra sao.
+A context map should enable readers to answer: which context provides what, which context consumes it, which pattern the relationship follows, who owns the contract, and how changes are coordinated.
 
-Một bản ghi quan hệ có thể gồm:
+A relationship record may include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Upstream context | Context sở hữu năng lực hoặc thông tin được cung cấp |
-| Downstream context | Context tiêu thụ năng lực hoặc thông tin |
-| Contract / Published Language | API, event, schema hoặc quy tắc trao đổi |
-| Business meaning | Ý nghĩa nghiệp vụ của thông tin và hành vi |
-| Relationship pattern | Customer-Supplier, Conformist, ACL, Partnership, OHS, Shared Kernel hoặc mẫu phù hợp khác |
-| Contract owner | Vai trò chịu trách nhiệm công bố và duy trì hợp đồng |
-| Consumer expectations | Nhu cầu và use case quan trọng của downstream |
-| Change policy | Cách review, version, thông báo và deprecation |
-| Operational agreement | Timeout, retry, SLA/SLO, bảo mật, giám sát và hỗ trợ |
-| Open risks | Điểm phụ thuộc, giới hạn và câu hỏi chưa giải quyết |
+| Upstream context | Context owning the provided capability or information |
+| Downstream context | Context consuming the capability or information |
+| Contract / Published Language | API, event, schema, or exchange rules |
+| Business meaning | Business meaning of the information and behavior |
+| Relationship pattern | Customer-Supplier, Conformist, ACL, Partnership, OHS, Shared Kernel, or other suitable pattern |
+| Contract owner | Role responsible for publishing and maintaining the contract |
+| Consumer expectations | Important needs and use cases of downstream |
+| Change policy | Review, versioning, notification, and deprecation approach |
+| Operational agreement | Timeout, retry, SLA/SLO, security, monitoring, and support |
+| Open risks | Dependency points, limits, and unresolved questions |
 
-Ví dụ một bản ghi rút gọn:
+Example of a concise record:
 
 ```yaml
 relationship: Inventory_to_SalesOrder
@@ -405,80 +405,80 @@ downstream_context: SalesOrder
 pattern: CustomerSupplier
 contract:
   name: Reservation API
-  purpose: "Yêu cầu giữ chỗ và nhận kết quả reservation"
+  purpose: "Request stock reservation and receive reservation outcome"
   owner: Inventory
   consumer: SalesOrder
 business_semantics:
-  - "Reserved nghĩa là số lượng đã được giữ cho một order trong thời hạn xác định"
-  - "InsufficientStock nghĩa là không thể giữ đủ số lượng theo yêu cầu"
+  - "Reserved means quantity has been held for an order for a defined duration"
+  - "InsufficientStock means the requested quantity cannot be fully held"
 consumer_expectations:
-  - "Có thể tra cứu kết quả bằng reservationRequestId"
-  - "Yêu cầu gửi lại không tạo reservation trùng"
+  - "Outcome can be queried using reservationRequestId"
+  - "Retried requests do not create duplicate reservations"
 change_policy:
-  - "Thông báo thay đổi phá vỡ tương thích trước khi phát hành"
-  - "Consumer contract tests phải pass trước khi triển khai"
+  - "Announce breaking changes before release"
+  - "Consumer contract tests must pass before deployment"
 operational_agreement:
-  - "Thống nhất timeout, retry và cách giải phóng reservation"
+  - "Align on timeout, retry, and reservation release mechanism"
 open_risks:
-  - "Cần xác định hành vi khi reservation hết hạn trong lúc thanh toán"
+  - "Need to define behavior when reservation expires during payment"
 ```
 
-Mẫu này là tài liệu cộng tác, không phải cấu hình triển khai bắt buộc. Có thể liên kết nó với OpenAPI, AsyncAPI, schema registry, tài liệu kiến trúc hoặc kho kiểm thử hợp đồng của tổ chức.
+This template is a collaboration document, not a mandatory deployment configuration. It can be linked with OpenAPI, AsyncAPI, a schema registry, architecture docs, or the organization's contract test repository.
 
-## 8. Sai lầm thường gặp
+## 8. Common Mistakes
 
-**Hiểu upstream là hệ thống được gọi trước.** Upstream/downstream diễn tả quan hệ phụ thuộc và cung cấp/tiêu thụ mô hình. Hãy ghi rõ năng lực nào được cung cấp thay vì suy ra từ thứ tự gọi API.
+**Understanding upstream as the system called first.** Upstream/downstream describes dependency and model provision/consumption relationships. Specify which capability is provided rather than inferring from API call order.
 
-**Cho rằng upstream sở hữu hợp đồng nên được thay đổi tùy ý.** Upstream sở hữu và bảo đảm phần công bố, nhưng cần tôn trọng consumer đã phụ thuộc vào cam kết. Thay đổi cần đánh giá tác động và lộ trình.
+**Assuming upstream owns the contract and can change it arbitrarily.** Upstream owns and guarantees the published part, yet must respect consumers relying on commitments. Changes require impact assessment and a rollout plan.
 
-**Cho rằng downstream không có quyền ảnh hưởng.** Consumer có thể cung cấp bằng chứng, use case, contract test và tham gia thương lượng. Mức độ ảnh hưởng cần được ghi nhận thực tế.
+**Assuming downstream has no influence.** Consumers can provide evidence, use cases, contract tests, and participate in negotiations. Actual influence should be recorded realistically.
 
-**Đưa mô hình nội bộ thành hợp đồng công khai.** Điều này khiến upstream khó thay đổi và downstream phụ thuộc vào chi tiết không cần thiết. Hãy thiết kế Published Language hoặc API view phù hợp.
+**Turning the internal model into a public contract.** This makes upstream hard to change and forces downstreams to depend on unnecessary details. Design a suitable Published Language or API view.
 
-**Dùng Shared Kernel quá rộng.** Chia sẻ nhiều entity và quy tắc tạo phụ thuộc chéo. Chỉ chia sẻ phần nhỏ có ý nghĩa thực sự chung và có quy trình đồng quản trị.
+**Using too broad a Shared Kernel.** Sharing many entities and rules creates cross-dependencies. Share only small parts with genuinely shared meaning and co-governance processes.
 
-**Dùng ACL để che mọi thay đổi.** ACL cần phản ánh quy tắc chuyển đổi rõ ràng. Nếu upstream thay đổi thường xuyên hoặc ngữ nghĩa mơ hồ, cần xử lý nguyên nhân ở quan hệ và hợp đồng.
+**Using an ACL to hide all changes.** An ACL must reflect clear translation rules. If upstream changes frequently or semantics are ambiguous, address the root cause in the relationship and contract.
 
-**Chỉ kiểm tra schema.** Schema đúng không đảm bảo trạng thái, đơn vị, thời điểm và ý nghĩa nghiệp vụ đúng. Bổ sung ví dụ và kiểm thử hành vi.
+**Testing only schemas.** A valid schema does not guarantee correct statuses, units, timing, and business meaning. Supplement with examples and behavioral tests.
 
-**Không có chính sách ngừng hỗ trợ.** Hợp đồng cũ tồn tại mãi làm tăng chi phí vận hành. Hãy xác định consumer, thời hạn chuyển đổi và tiêu chí loại bỏ.
+**Lacking a deprecation policy.** Old contracts lingering forever increase operational costs. Identify consumers, migration deadlines, and removal criteria.
 
-**Không biết ai chịu trách nhiệm khi tích hợp lỗi.** Mỗi quan hệ cần có đầu mối upstream, downstream và quy trình phối hợp sự cố.
+**Not knowing who is responsible when integration fails.** Each relationship needs upstream and downstream points of contact and an incident coordination process.
 
-## 9. Checklist và câu hỏi tự kiểm tra
+## 9. Checklist and Self-Check Questions
 
-Trước khi xem một quan hệ giữa hai context là đã được thiết kế rõ, hãy kiểm tra:
+Before considering a relationship between two contexts clearly designed, check:
 
-- [ ] Đã xác định rõ năng lực hoặc thông tin được cung cấp.
-- [ ] Đã xác định upstream và downstream theo từng hợp đồng cụ thể.
-- [ ] Đã phân biệt chiều phụ thuộc với chiều gọi hoặc chiều dữ liệu.
-- [ ] Đã thống nhất ngữ nghĩa của trường, trạng thái, sự kiện và đơn vị.
-- [ ] Đã làm rõ ai sở hữu mô hình, ai sở hữu hợp đồng và ai tiêu thụ.
-- [ ] Đã ghi nhận nhu cầu và khả năng ảnh hưởng của downstream.
-- [ ] Đã chọn mẫu quan hệ phù hợp với khả năng cộng tác thực tế.
-- [ ] Đã xác định cách xử lý lỗi, timeout, retry và dữ liệu đến muộn.
-- [ ] Đã có kiểm thử hợp đồng và ví dụ nghiệp vụ quan trọng.
-- [ ] Đã thống nhất versioning, thông báo, deprecation và hỗ trợ consumer.
-- [ ] Đã ghi người chịu trách nhiệm và rủi ro còn mở.
+- [ ] Clearly identified the capability or information provided.
+- [ ] Identified upstream and downstream for each specific contract.
+- [ ] Distinguished dependency direction from call direction or data direction.
+- [ ] Aligned on semantics of fields, statuses, events, and units.
+- [ ] Clarified who owns the model, who owns the contract, and who consumes it.
+- [ ] Recorded downstream's needs and influence.
+- [ ] Chosen a relationship pattern matching actual collaboration capability.
+- [ ] Defined handling for errors, timeouts, retries, and late data.
+- [ ] Established contract tests and key business examples.
+- [ ] Agreed on versioning, notification, deprecation, and consumer support.
+- [ ] Recorded responsible owners and open risks.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. `Inventory` công bố sự kiện `StockReserved` cho `Sales / Order`. Context nào là upstream đối với sự kiện này và vì sao?
-2. Sales yêu cầu Inventory công bố toàn bộ số lượng tồn theo từng kho. Có cách nào đáp ứng nhu cầu nghiệp vụ mà vẫn giữ quyền sở hữu quy tắc tồn kho ở Inventory?
-3. Một nhà cung cấp vận chuyển chỉ hỗ trợ bộ trạng thái cố định. Khi nào nên dùng Conformist và khi nào nên đặt ACL?
-4. Vì sao thêm một giá trị enum có thể là thay đổi phá vỡ dù schema vẫn hợp lệ?
-5. Consumer-driven contract test giúp downstream ảnh hưởng đến hợp đồng bằng cách nào? Nó có giới hạn gì?
-6. Khi hai context cùng sở hữu một phần model, cần thêm cơ chế nào để tránh Shared Kernel trở thành nguồn phụ thuộc chéo?
+1. `Inventory` publishes the `StockReserved` event to `Sales / Order`. Which context is upstream for this event and why?
+2. Sales asks Inventory to publish all stock quantities by warehouse. Is there a way to meet the business need while keeping ownership of inventory rules in Inventory?
+3. A shipping provider only supports a fixed status set. When should Conformist be used and when should an ACL be placed?
+4. Why can adding an enum value be a breaking change even if the schema remains valid?
+5. How do consumer-driven contract tests help downstream influence a contract? What are their limitations?
+6. When two contexts co-own part of a model, what additional mechanisms are needed to prevent Shared Kernel from becoming a source of cross-dependency?
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-- Câu 1: Inventory là upstream vì nó sở hữu và công bố kết quả giữ chỗ; Sales / Order tiêu thụ sự kiện để cập nhật quy trình đơn hàng. Chiều phát sự kiện không phải tiêu chí duy nhất; quyền sở hữu và ý nghĩa của dữ liệu mới là cơ sở.
-- Câu 2: Làm rõ Sales cần quyết định gì. Inventory có thể cung cấp kết quả khả dụng hoặc khả năng giữ chỗ thay vì mở toàn bộ dữ liệu và quy tắc nội bộ.
-- Câu 3: Conformist phù hợp khi downstream chấp nhận được ngữ nghĩa bên ngoài. ACL phù hợp khi cần dịch hoặc bảo vệ mô hình nội bộ khỏi cách biểu diễn không phù hợp.
-- Câu 4: Consumer có thể giả định chỉ tồn tại các giá trị cũ và không biết cách xử lý trạng thái mới. Cần có chính sách giá trị chưa biết và kiểm thử tương thích.
-- Câu 5: Consumer công bố kỳ vọng có thể kiểm thử; provider dùng chúng để xác nhận hợp đồng đáp ứng use case. Nó không cho phép consumer áp đặt mọi chi tiết nội bộ hoặc thay thế thương lượng ngữ nghĩa.
-- Câu 6: Giới hạn Shared Kernel ở phần nhỏ, quy định chủ sở hữu chung, review bắt buộc, versioning và kiểm thử ảnh hưởng đến tất cả bên sử dụng.
+- Question 1: Inventory is upstream because it owns and publishes the reservation outcome; Sales / Order consumes the event to update the order workflow. Event emission direction is not the sole criterion; ownership and meaning of the data form the basis.
+- Question 2: Clarify what decision Sales needs to make. Inventory can provide availability results or reservation capabilities instead of exposing all internal data and rules.
+- Question 3: Conformist fits when downstream can accept external semantics. ACL fits when it is necessary to translate or protect the internal model from unsuitable representations.
+- Question 4: Consumers may assume only old values exist and not know how to handle new statuses. An unknown-value policy and compatibility testing are required.
+- Question 5: Consumers publish testable expectations; providers use them to verify the contract meets use cases. It does not allow consumers to impose internal details or replace semantic negotiation.
+- Question 6: Keep the Shared Kernel small, establish shared ownership, mandatory reviews, versioning, and impact testing across all consuming parties.
 
-## Kết luận
+## Conclusion
 
-Upstream và downstream làm rõ quan hệ cung cấp, tiêu thụ và phụ thuộc giữa các bounded context. Hợp đồng là cam kết về ngữ nghĩa, dữ liệu, hành vi, thời gian, vận hành và thay đổi. Upstream thường sở hữu mô hình và hợp đồng công bố; downstream sở hữu cách sử dụng và mô hình cục bộ, đồng thời có thể ảnh hưởng thông qua nhu cầu, kiểm thử và thương lượng. Context map có giá trị khi thể hiện được cả quan hệ lẫn trách nhiệm này, giúp các nhóm thay đổi hệ thống mà vẫn giữ được tính nhất quán của mô hình miền.
+Upstream and downstream clarify provider, consumer, and dependency relationships between bounded contexts. Contracts are commitments covering semantics, data, behavior, timing, operations, and change. Upstream usually owns the model and published contract; downstream owns its usage and local model while exercising influence through needs, testing, and negotiation. A context map is valuable when it reflects both these relationships and responsibilities, enabling teams to evolve the system while preserving domain model consistency.

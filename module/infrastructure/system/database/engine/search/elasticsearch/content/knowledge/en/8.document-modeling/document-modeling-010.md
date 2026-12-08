@@ -1,55 +1,55 @@
-# Tiến hóa mô hình tài liệu mà vẫn duy trì khả năng tìm kiếm
+# Evolving Document Models While Preserving Searchability
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một ứng dụng dùng Elasticsearch có thể khởi đầu với chức năng tìm kiếm tên sản phẩm, sau đó cần tìm tiếng Việt không dấu, lọc theo danh mục, sắp xếp theo giá, tìm chính xác theo biến thể màu/kích thước hoặc bổ sung quyền xem theo tenant. Mỗi thay đổi như vậy có thể đụng tới **hình dạng document**, **mapping**, **analyzer**, **cách nạp dữ liệu** và **Query DSL**.
+An application using Elasticsearch might start with simple product-name search, then later need Vietnamese accent-insensitive search, category filtering, price sorting, exact color/size variant matching, or tenant-scoped visibility. Every such change can touch **document shape**, **mappings**, **analyzers**, **ingestion pipelines**, and **Query DSL**.
 
-Khó khăn không chỉ nằm ở việc tạo schema mới: trong khi index đang phục vụ truy vấn, dữ liệu liên tục được thêm, sửa và xóa. Nếu chuyển index không có quy trình, người dùng có thể thấy kết quả rỗng, thiếu bản ghi vừa cập nhật, nhận nhầm kết quả bị ẩn hoặc gặp aggregation sai.
+The challenge is not merely crafting a new schema: while an index is serving live queries, records are continuously inserted, updated, and deleted. Switching indices without a disciplined process can leave users seeing empty results, missing recently updated items, exposed hidden items, or broken aggregations.
 
-Bài thuộc chương **Mô hình tài liệu** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module giới thiệu lập chỉ mục và tìm kiếm toàn văn với mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search; cùng thực hành shard, hiệu năng, bảo mật, sao lưu và tích hợp Java/Spring Data Elasticsearch. Tại đây chúng ta tập trung vào quy trình **tiến hóa mô hình dữ liệu mà vẫn duy trì khả năng tìm kiếm**.
+This lesson belongs to the **Document Modeling** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module introduces indexing and full-text search through mappings, analyzers, Query DSL, relevance scoring, aggregations, and vector search, alongside shard management, performance, security, backups, and Java/Spring Data Elasticsearch integration. Here we focus on **evolving data models while keeping search uninterrupted and accurate**.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân loại thay đổi bổ sung và phá vỡ tương thích của document/mapping.
-2. Chọn giữa cập nhật mapping tại chỗ, index lại các document cũ hoặc tạo index phiên bản mới.
-3. Thiết kế read alias/write alias và kế hoạch backfill + catch-up dữ liệu.
-4. Giải thích vì sao một lần `_reindex` hoặc đổi alias chưa đủ với dữ liệu đang ghi liên tục.
-5. Đo khả năng tìm kiếm trước/sau qua tập ID, query, facet, sort, relevance và latency.
-6. Thực hiện lab REST API có kiểm soát rồi xây kế hoạch cutover/rollback cho production.
+1. Classify additive vs. breaking changes across documents and mappings.
+2. Choose among in-place mapping updates, re-indexing existing documents, or creating a new versioned index.
+3. Design read/write aliases alongside backfill and catch-up synchronization plans.
+4. Explain why a single `_reindex` or alias swap is insufficient when writes continue concurrently.
+5. Validate searchability before and after cutover across document IDs, queries, facets, sorting, relevance, and latency.
+6. Run a controlled REST API lab and design a production cutover and rollback plan.
 
-> Các lệnh trong bài dành cho **cluster thực hành**. Với production, phải bổ sung quy tắc bảo đảm dữ liệu, theo dõi pipeline, phân quyền, lưu trữ/sao lưu và điều phối writer. Việc HTTP request thành công không tự chứng minh migration đã hoàn tất.
+> Commands in this lesson target a **practice cluster**. For production, add data-integrity guarantees, pipeline monitoring, authorization, backups, and writer coordination. An HTTP 200 response alone never proves a migration succeeded.
 
-## 2. Mô hình tài liệu gồm nhiều lớp
+## 2. Document Models Span Multiple Layers
 
-Một document Elasticsearch có thể phản ánh bảng quan hệ ở nguồn, nhưng thường được **denormalize** để tối ưu việc đọc và tìm kiếm. Mỗi lớp có vòng đời khác nhau:
+An Elasticsearch document may originate from relational source tables, yet it is typically **denormalized** for fast reading and search. Each layer evolves on its own lifecycle:
 
-| Lớp | Ví dụ thay đổi | Hệ quả có thể thấy |
+| Layer | Example Change | Observable Impact |
 |---|---|---|
-| **Nguồn chuẩn** | Product bổ sung biến thể hoặc thay đổi trạng thái công khai | Logic dựng search document phải đổi |
-| **JSON document** | Thêm `brand`, đổi đơn vị `price`, thêm `variants[]` | Backend và pipeline nạp dữ liệu phải hỗ trợ |
-| **Mapping** | `category` đổi `text` sang `keyword` | Thay điều kiện filter, sort và aggregation |
-| **Analyzer** | Lowercase, bỏ dấu, tách từ tiếng Việt, synonym | Tập term và relevance thay đổi |
-| **Document granularity** | Một product thành một document cho mỗi variant | Grouping, phân trang và kết quả thay đổi |
-| **Routing/shard** | Routing theo tenant thay vì ID | Đường ghi, GET, update, delete và search phải thống nhất |
-| **Search API** | Dùng field mới, thêm facet hoặc semantic search | Hợp đồng query và response phải tiến hóa |
-| **Bảo mật** | Quyền truy cập theo tenant/ACL | Search không được làm lộ dữ liệu cũ hoặc mới |
+| **Authoritative source** | Product adds variants or changes visibility status | Logic building search documents must adapt |
+| **JSON document** | Adds `brand`, changes `price` units, adds `variants[]` | Backend and ingestion pipelines must support it |
+| **Mapping** | `category` changes from `text` to `keyword` | Changes filter, sort, and aggregation behavior |
+| **Analyzer** | Lowercasing, accent folding, Vietnamese tokenization, synonyms | Indexed terms and relevance rankings change |
+| **Document granularity** | One doc per product becomes one doc per variant | Grouping, pagination, and hit counts change |
+| **Routing/shards** | Routing switches from document ID to tenant | Write, GET, update, delete, and search paths must align |
+| **Search API** | Uses new fields, adds facets or semantic search | Query and response contracts must evolve |
+| **Security** | Tenant or ACL visibility rules | Search must never leak old or new restricted records |
 
-Có ba dạng tương thích cần đánh giá độc lập:
+Evaluate three independent dimensions of compatibility:
 
-- **Tương thích dữ liệu:** Có chuyển dữ liệu nguồn cũ thành schema mới mà không mất ý nghĩa không? Đổi float sang long hoặc đổi đơn vị tiền cần quy tắc xác định.
-- **Tương thích API/truy vấn:** Client cũ còn dùng đúng tên field, kiểu dữ liệu, Query DSL và cấu trúc response không?
-- **Tương thích chất lượng tìm kiếm:** Tập hit, xếp hạng, tiếng Việt, facet, sort và p95 latency còn đạt nhu cầu sản phẩm không?
+- **Data compatibility:** Can legacy source records convert cleanly to the new schema without losing meaning? Converting floats to longs or changing currency units requires deterministic rules.
+- **API/query compatibility:** Do existing clients still rely on old field names, types, Query DSL clauses, and response shapes?
+- **Search quality compatibility:** Do hit sets, rankings, Vietnamese handling, facets, sorting, and p95 latency still meet product expectations?
 
-Một migration có thể không lỗi 4xx/5xx nhưng vẫn thất bại nếu query tìm đúng sản phẩm trước đây giờ trả sai thứ tự hoặc không tìm thấy.
+A migration can return zero 4xx/5xx errors and still fail if queries that previously found the right product now rank it wrong or miss it altogether.
 
-### 2.1. Chọn ranh giới document ngay từ đầu
+### 2.1. Choose Document Boundaries Upfront
 
-Ví dụ search document của một sản phẩm:
+Example product search document:
 
 ~~~json
 {
   "product_id": "P-101",
-  "name": "Máy xay cà phê mini",
+  "name": "Mini Coffee Grinder",
   "brand": "Demo Coffee",
   "category": "coffee-maker",
   "price_vnd": 950000,
@@ -58,13 +58,13 @@ Ví dụ search document của một sản phẩm:
 }
 ~~~
 
-Đây có thể là bản sao đọc từ database có product, brand, category, inventory và variant riêng. Khi brand đổi tên, một thuộc tính được denormalize có thể buộc cập nhật nhiều document. Khi giá đổi, search index có thể trễ so với database giao dịch. Vì vậy, phải định nghĩa rõ **system of record**, nơi tạo schema mới và cách tái lập index.
+This might be a read projection sourced from separate product, brand, category, inventory, and variant tables. When a brand renames, a denormalized attribute can force updating many documents. When a price changes, the search index may briefly lag behind the transactional database. Always define the **system of record**, where new schemas originate, and how indices are rebuilt.
 
-Nếu Elasticsearch chỉ là search read model, nên có nguồn dữ liệu và event/change log đủ tin cậy để xây lại document. Nếu Elasticsearch là nguồn chính, yêu cầu backup, restore, đồng bộ và quản lý phiên bản càng phải được thiết kế rõ.
+If Elasticsearch is solely a search read model, maintain reliable source data and change events to reconstruct documents. If Elasticsearch serves as the primary store, design backup, restore, concurrency, and versioning far beyond basic search needs.
 
-### 2.2. Chuyển object array sang nested là thay đổi ngữ nghĩa
+### 2.2. Switching Object Arrays to `nested` Changes Semantics
 
-Giả sử:
+Suppose a document contains:
 
 ~~~json
 {
@@ -76,7 +76,7 @@ Giả sử:
 }
 ~~~
 
-Với `variants` là mảng `object` thông thường, khi query nhiều trường con, điều kiện có thể khớp **chéo hai phần tử**: `color=red` từ phần tử đầu và `size=L` từ phần tử sau. Nếu nghiệp vụ đòi cả hai điều kiện đúng trên **cùng một biến thể**, cần cân nhắc `nested`:
+With `variants` mapped as a regular `object` array, multi-field queries can match **across two elements**: `color=red` from the first and `size=L` from the second. If the business requires both conditions on **the same variant**, evaluate `nested`:
 
 ~~~json
 {
@@ -95,7 +95,7 @@ Với `variants` là mảng `object` thông thường, khi query nhiều trườ
 }
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~json
 {
@@ -115,13 +115,13 @@ Truy vấn:
 }
 ~~~
 
-Document ví dụ không có biến thể “red, L”, nên query nested không khớp. Chuyển object sang nested thường đòi **mapping mới và reindex**, đồng thời thay Query DSL. Nested có chi phí lưu trữ/truy vấn và giới hạn số đối tượng, nên còn có phương án mỗi variant một document search; phải chọn theo mô hình đọc thực tế.
+The sample document has no "red, L" variant, so the nested query does not match. Converting `object` to `nested` requires **a new mapping and reindex**, plus Query DSL changes. Because `nested` adds storage/query overhead and object limits, another option is indexing one search document per variant; pick based on real read patterns.
 
-## 3. Phân loại thay đổi mapping
+## 3. Classifying Mapping Changes
 
-### 3.1. Thay đổi bổ sung thường triển khai được trên index hiện có
+### 3.1. Additive Changes Often Work on Existing Indices
 
-Giả sử mapping ban đầu có `product_id`, `name` và `price_vnd`. Muốn thêm `brand_id` kiểu keyword:
+Suppose the initial mapping has `product_id`, `name`, and `price_vnd`, and you want to add a `keyword` field `brand_id`:
 
 ~~~http
 PUT /products_v1/_mapping
@@ -132,135 +132,134 @@ PUT /products_v1/_mapping
 }
 ~~~
 
-Từ thời điểm đó, document mới/cập nhật có thể chứa `brand_id`. Nhưng việc cập nhật mapping **không tự thêm dữ liệu** cho document cũ. Nếu nguồn cũ không có brand_id, vẫn phải backfill. Nếu đã có dữ liệu trong `_source` nhưng chưa được lập chỉ mục theo field mới, có thể phải index lại document để tạo cấu trúc tương ứng.
+From that point onward, new or updated documents can include `brand_id`. However, updating the mapping **does not automatically backfill data** for existing documents. If older records lacked `brand_id`, you must still backfill them. If `_source` already holds the values unindexed under the new field, re-indexing documents creates the index structures; `_update_by_query` is one option when the mapping allows it and no base field type changes are needed.
 
-Tương tự, thêm multi-field `name.raw` vào `name` đã tồn tại có thể được phép, nhưng document cũ cần được index lại để subfield keyword chứa dữ liệu; `_update_by_query` là một lựa chọn khi mapping hiện tại hỗ trợ và yêu cầu thay đổi không đòi đổi kiểu field gốc.
+Likewise, adding a `name.raw` multi-field onto an existing `name` field may be permitted in place, yet existing documents must be re-indexed before that `keyword` subfield is populated for sorting or aggregations.
 
-### 3.2. Thay đổi phá vỡ tương thích thường cần index mới
+### 3.2. Breaking Changes Usually Require a New Index
 
-Ví dụ:
+Examples:
 
-- Đổi `category` từ `text` sang `keyword`.
-- Đổi `price_text` là string thành số nguyên có đơn vị xác định.
-- Đổi analyzer dùng lúc **index** để xử lý dấu tiếng Việt hoặc từ đồng nghĩa.
-- Đổi `variants` từ object thành nested.
-- Đổi routing key từ document ID sang tenant hoặc thay cấu trúc primary shard.
-- Chuyển mô hình “mỗi sản phẩm một document” sang “mỗi variant một document”.
-- Thêm vector/chunk index theo một quy trình embedding và truy xuất mới.
+- Changing `category` from `text` to `keyword`.
+- Changing string `price_text` to an integer with fixed units.
+- Changing an **index-time** analyzer for Vietnamese diacritics or synonyms.
+- Changing `variants` from `object` to `nested`.
+- Changing the routing key from document ID to tenant, or altering primary shard layout.
+- Shifting granularity from "one document per product" to "one document per variant."
+- Adding vector/chunk indices backed by a new embedding and retrieval pipeline.
 
-Đa số những thay đổi trên **không thể thực hiện bằng cách sửa trực tiếp kiểu mapping của field đã index**. Ngay cả thiết lập có thể thay đổi, document cũ không tự được phân tích/lập chỉ mục lại; cần kiểm chứng tác động với phiên bản Elasticsearch cụ thể.
+Most of these changes **cannot be applied by mutating an already-indexed field's type in place**. Even for settings that can change, old documents are not automatically re-analyzed or re-indexed; verify exact behavior for your Elasticsearch version.
 
-| Thay đổi | Hướng xử lý khởi đầu | Điều cần kiểm tra |
+| Change | Initial Approach | What to Verify |
 |---|---|---|
-| Thêm field `brand_id` | Put Mapping + backfill khi cần | Tài liệu cũ thiếu field, response/API |
-| Thêm `name.raw` | Thêm multi-field + index lại document cũ | Sort/aggregation chỉ thấy document đã cập nhật |
-| `category: text` → `keyword` | Tạo v2 + reindex | Truy vấn `term`, facet, mapping cũ/mới |
-| Đổi index-time analyzer | Tạo v2 + reindex | Token, relevance, chi phí indexing |
-| `object` → `nested` | Thiết kế v2 + reindex | Nested Query, grouping, giới hạn nested |
-| Đổi routing/shard layout | Index mới với quy tắc mới | GET/update/delete/search có cùng routing |
-| Đổi field trong nguồn nghiệp vụ | Schema transform + dữ liệu chuyển tiếp | Client cũ, null/missing/default, version |
+| Add `brand_id` field | Put Mapping + backfill as needed | Old documents missing field, API responses |
+| Add `name.raw` | Add multi-field + re-index existing docs | Sort/aggregations see only updated docs until complete |
+| `category: text` → `keyword` | Create v2 + reindex | `term` queries, facets, old vs. new mappings |
+| Change index-time analyzer | Create v2 + reindex | Tokens, relevance, indexing cost |
+| `object` → `nested` | Design v2 + reindex | Nested queries, grouping, nested limits |
+| Change routing / shard layout | New index with new rules | Consistent routing on GET/update/delete/search |
+| Source business-field change | Transform schema + transition data | Legacy clients, null/missing/default handling, versions |
 
-**Không dùng dynamic mapping như migration mechanism**: suy kiểu từ document đầu tiên có thể dẫn tới mapping conflict và field explosion. Với dữ liệu quan trọng, khai báo chủ động hoặc kiểm soát dynamic templates rồi kiểm thử trên dữ liệu thật.
+**Never use dynamic mapping as a migration tool:** inferring types from the first arriving document leads to mapping conflicts and field explosion. For critical data, declare explicit mappings or controlled dynamic templates and test on real payloads.
 
-### 3.3. Những giải pháp tương thích tạm thời
+### 3.3. Temporary Compatibility Mechanisms
 
-Khi backend/client chưa chuyển đồng loạt:
+When backends and clients cannot upgrade simultaneously:
 
-- **API versioning hoặc feature flag:** query builder chọn field và response phù hợp schema v1/v2.
-- **Đọc song song tên cũ/mới:** trong thời gian chuyển tiếp, với semantics được định nghĩa rõ.
-- **Field alias trong mapping:** hỗ trợ tên trường thay thế cho một số thao tác đọc/truy vấn, có giới hạn và không tạo dữ liệu hay đồng nghĩa với rename field khi ghi.
-- **Runtime field:** có thể tính giá trị trong lúc truy vấn để tạm tương thích, nhưng có chi phí hiệu năng và giới hạn tương ứng.
-- **Cấu trúc dữ liệu kép có kiểm soát:** chỉ giữ khi thật cần và có thời điểm dừng cụ thể.
+- **API versioning or feature flags:** query builders target v1 or v2 fields and response shapes cleanly.
+- **Dual-reading old and new field names:** during transition, with explicitly defined precedence semantics.
+- **Field aliases in mappings:** map alternate query field names onto existing fields, subject to limitations and without creating data or renaming on writes.
+- **Runtime fields:** compute fields at query time for temporary compatibility, accepting performance overhead and limitations.
+- **Controlled dual-schema fields:** keep only while genuinely required, with a firm sunset date.
 
-Không nên biến lớp compatibility thành nơi chứa vô hạn ngoại lệ. Mục tiêu là có một schema mới rõ ràng và một kế hoạch loại bỏ đường cũ sau khi được kiểm chứng.
+Do not let compatibility layers accumulate endless exceptions. The goal is a clean new schema and a scheduled retirement of legacy paths once verified.
 
+## 4. Evolution Architecture: Authoritative Source, Versioned Indices, and Aliases
 
-## 4. Kiến trúc thay đổi: nguồn chuẩn, index phiên bản và alias
+### 4.1. Decoupling Logical Names from Physical Indices
 
-### 4.1. Tách tên logic khỏi index vật lý
-
-Thay vì để client gọi trực tiếp `products_v1` ở mọi nơi, tạo hai tên logic:
+Instead of having clients hardcode `products_v1` everywhere, create two logical aliases:
 
 ~~~text
 products_read   -> products_v1
 products_write  -> products_v1
 ~~~
 
-Sau khi v2 sẵn sàng, chuyển thành:
+Once v2 is ready, switch them to:
 
 ~~~text
 products_read   -> products_v2
 products_write  -> products_v2
 ~~~
 
-Read alias và write alias tách biệt giúp điều phối nguồn đọc và đích ghi rõ ràng. Khi một **index alias** tham chiếu nhiều index, cần xác định một target ghi bằng `is_write_index` nếu cần ghi qua alias. Một read alias trỏ nhiều phiên bản có thể gây duplicate hit và xung đột field type; chỉ làm vậy khi có chủ đích và kiểm chứng.
+Separate read and write aliases clarify read sources and write targets. When a **write alias** spans multiple indices, designate one write target using `is_write_index`. Having a read alias point to two versions simultaneously risks duplicate hits and field-type conflicts; do so only intentionally and after verification.
 
-**Alias chỉ đổi tên đích; không chuyển dữ liệu.** Đổi alias sang v2 rỗng nghĩa là người dùng nhận kết quả rỗng dù lệnh `POST /_aliases` thành công. Một request cập nhật alias có thể gom remove/add để thay metadata atomically, nhưng không tạo transaction xuyên dữ liệu, worker và các request đang chạy.
+**Aliases only swap target names; they do not move data.** Pointing an alias at an empty v2 returns empty results even though `POST /_aliases` succeeds. An alias update request swaps metadata atomically, yet creates no transaction across data streams, workers, and in-flight requests.
 
-### 4.2. Luồng dữ liệu khi song song hai phiên bản
+### 4.2. Data Flow When Running Two Versions Side by Side
 
 ~~~mermaid
 flowchart LR
-    SRC[("Nguồn chuẩn<br/>PostgreSQL, event log...")] -->|"Backfill"| V2[("products_v2")]
-    SRC -->|"Outbox/CDC"| W2["Consumer transform v2"]
+    SRC[("Authoritative Source<br/>PostgreSQL, event log...")] -->|"Backfill"| V2[("products_v2")]
+    SRC -->|"Outbox/CDC"| W2["Transform consumer v2"]
     W2 --> V2
-    SRC -->|"Pipeline hiện tại"| W1["Consumer transform v1"]
+    SRC -->|"Current pipeline"| W1["Transform consumer v1"]
     W1 --> V1[("products_v1")]
     API["Search API"] --> A["Alias products_read"]
-    A -->|"Trước cutover"| V1
-    A -.->|"Sau cutover"| V2
-    TEST["Đối soát + golden queries"] --> V1
+    A -->|"Before cutover"| V1
+    A -.->|"After cutover"| V2
+    TEST["Reconciliation + golden queries"] --> V1
     TEST --> V2
 ~~~
 
-Trong mô hình này, database hoặc event log đóng vai trò nguồn dữ liệu có thẩm quyền, còn Elasticsearch là **search read model** có thể tái tạo. Hệ thống có thể dùng outbox, CDC hoặc một cơ chế thay đổi khác phù hợp. Điều cần đạt là mọi thay đổi được commit tại nguồn đều có đường đến v2 và có thể phục hồi khi worker lỗi.
+In this architecture, the database or event log is the authoritative source, while Elasticsearch is a rebuildable **search read model**. You can use outbox, CDC, or another reliable change mechanism. Every committed source change must reach v2 with recovery when workers fail.
 
-Nếu Elasticsearch chính là system of record, không thể mặc định có nguồn khác để reindex; cần thiết kế snapshot, restore, lịch sử thay đổi và phục hồi riêng.
+If Elasticsearch itself is the system of record, you cannot assume another source exists to reindex from; design snapshots, restores, change logs, and recovery independently.
 
-### 4.3. Vì sao chỉ chạy một lần `_reindex` chưa đủ?
+### 4.3. Why Running `_reindex` Once Is Not Enough
 
-Giả sử:
+Consider this timeline:
 
 ~~~text
-10:00  Bắt đầu copy dữ liệu v1 -> v2
-10:01  Nguồn chuẩn ghi P-101 giá mới, pipeline cập nhật v1
-10:02  Batch cũ từ v1 ghi P-101 giá trước cập nhật vào v2
-10:03  products_read chuyển sang v2
+10:00  Start copying v1 -> v2
+10:01  Source writes new price for P-101; pipeline updates v1
+10:02  Stale backfill batch from v1 writes pre-update P-101 price into v2
+10:03  products_read switches to v2
 ~~~
 
-Nếu không có bước **catch-up**, người dùng có thể thấy giá cũ. Tệ hơn, nếu event mới đã vào v2 mà batch backfill cũ đến sau, dữ liệu có thể bị ghi **lùi phiên bản**.
+Without a **catch-up** phase, users see stale prices. Worse, if a newer event already reached v2 and an older backfill batch arrives later, the document **regresses to an older version**.
 
-Những nguyên tắc quan trọng:
+Essential safeguards:
 
-1. **Document ID ổn định** dựa trên khóa nghiệp vụ, tránh duplicate khi retry.
-2. **Phiên bản nguồn tăng đơn điệu**, cho phép từ chối cập nhật cũ nếu có cơ chế kiểm tra.
-3. **Xử lý delete/tombstone** để một UPSERT cũ không hồi sinh document vừa bị xóa.
-4. **Checkpoint/watermark** để xác định mốc đã backfill và tiêu thụ hết các sự kiện liên quan.
-5. **Idempotency và retry** vì message/event có thể được giao nhiều lần hoặc đến sai thứ tự.
-6. **Đối soát** count, IDs, giá trị quan trọng và version; không chỉ nhìn HTTP success.
+1. **Stable document IDs** tied to business keys to avoid duplicates on retries.
+2. **Monotonically increasing source versions** so stale writes are rejected by explicit version checks.
+3. **Delete/tombstone handling** so an old UPSERT never resurrects a deleted document.
+4. **Checkpoints/watermarks** marking where backfill ended and ensuring all subsequent events are consumed.
+5. **Idempotency and retries** because messages/events may arrive multiple times or out of order.
+6. **Reconciliation** comparing counts, IDs, critical fields, and versions—never trusting HTTP 200 alone.
 
-`_seq_no` và `_primary_term` là thông tin optimistic concurrency trong Elasticsearch. Chúng không tự đóng vai trò version nghiệp vụ ổn định khi chuyển qua nhiều index. Nếu dùng external versioning hoặc script kiểm tra version, phải kiểm chứng cả UPSERT, retry và DELETE.
+`_seq_no` and `_primary_term` provide optimistic concurrency within a single Elasticsearch index; they do not act as stable cross-index business versions. If using external versioning or version-checking scripts, test UPSERT, retry, and DELETE paths thoroughly.
 
-### 4.4. Quy tắc routing và shard có phải được chuyển cùng schema không?
+### 4.4. Must Routing and Shard Rules Migrate Alongside the Schema?
 
-Có. Nếu v1 index theo `_id` còn v2 dùng custom routing theo `tenant_id`, document cần được index vào shard theo quy tắc v2. Không thể chỉ gắn `search_routing` cho alias rồi kỳ vọng các document hiện có tự chuyển shard.
+Yes. If v1 routes by `_id` while v2 uses custom routing by `tenant_id`, documents must be indexed onto shards following v2's rule. You cannot merely attach `search_routing` to an alias and expect existing documents to relocate shards.
 
-Phải cập nhật:
+Update all of:
 
-- Pipeline ghi/backfill sử dụng routing đúng.
-- GET, update và delete theo ID truyền routing phù hợp.
-- Search qua alias có/không routing theo nhu cầu tìm kiếm.
-- Quyền truy cập tenant và kiểm tra field tenant đáng tin cậy.
+- Write/backfill pipelines to supply proper routing.
+- ID-based GET, update, and delete calls to pass matching routing.
+- Alias searches with/without routing per query needs.
+- Tenant permissions and reliable tenant field enforcement.
 
-Routing chọn shard, **không phải cơ chế kiểm tra quyền theo field**; nhiều tenant có thể chia sẻ shard do hash. Thay đổi shard layout/routing cần benchmark fan-out, hot shard, cân bằng tải và tốc độ phục hồi.
+Routing picks shards, **not document access permissions**; multiple tenants can share shards via hashing. Changing shard layouts or routing requires benchmarking fan-out, hot shards, load balance, and recovery speed.
 
-## 5. Bảo vệ hợp đồng tìm kiếm
+## 5. Protecting Search Contracts
 
-### 5.1. Mapping khác nghĩa là Query DSL có thể phải đổi
+### 5.1. Different Mappings Mean Query DSL May Need to Change
 
-Ví dụ v1 có `category: text`, analyzer có thể sinh các term `coffee` và `maker` từ `"coffee-maker"`. Với v2 `category: keyword`, trường này lưu giá trị chính xác `"coffee-maker"`.
+Suppose v1 has `category: text`, where the analyzer splits `"coffee-maker"` into tokens `coffee` and `maker`. In v2, `category: keyword` stores the exact value `"coffee-maker"`.
 
-**Query v1** có thể dùng:
+**v1 query** might have used:
 
 ~~~json
 {
@@ -272,7 +271,7 @@ Ví dụ v1 có `category: text`, analyzer có thể sinh các term `coffee` và
 }
 ~~~
 
-**Query v2** để lọc đúng danh mục:
+**v2 query** for exact category filtering:
 
 ~~~json
 {
@@ -284,54 +283,54 @@ Ví dụ v1 có `category: text`, analyzer có thể sinh các term `coffee` và
 }
 ~~~
 
-Nếu API client đã gắn cứng `category.keyword` ở v1 nhưng v2 chỉ có `category` keyword, việc chuyển alias không tự sửa tên field. Aggregation hoặc sort có thể lỗi, thiếu bucket hoặc trả sai dữ liệu.
+If an API client hardcoded `category.keyword` on v1 while v2 uses `category` as `keyword` directly, swapping the alias does not fix the field name. Aggregations or sorts can error out, drop buckets, or return wrong results.
 
-Vì vậy, giữ schema/search API contract phải là một phần của release. Nên tập trung query builder ở backend/Java service và cho phép bật v2 theo cấu hình hoặc feature flag để có rollback về hành vi cũ khi cần.
+Therefore, keeping schema and search API contracts aligned must be part of the release. Centralize query builders in a backend/Java service and toggle v2 queries via configuration or feature flags so behavior can roll back cleanly if needed.
 
-### 5.2. Search qua cả v1 và v2 có thể gây lỗi
+### 5.2. Searching Across Both v1 and v2 Can Break Queries
 
-Khi một read alias đồng thời tham chiếu hai index:
+When a read alias points to two indices simultaneously:
 
-- Một sản phẩm xuất hiện ở cả v1 và v2 có thể trở thành **hai hit**, vì cùng `_id` ở hai index khác nhau vẫn là hai document.
-- `category` có type khác nhau (text/keyword) có thể gây lỗi hoặc khác semantics khi sort/aggregation.
-- `name.raw` chỉ tồn tại ở v2, khiến document v1 không tham gia sort/facet như mong đợi.
-- Relevance scoring phụ thuộc term statistics, analyzer và dữ liệu từng shard/index.
-- Filter hoặc quyền tenant gắn qua alias cần được cấu hình đầy đủ trên từng index association.
+- A product present in both v1 and v2 produces **two hits**, because identical `_id`s in two indices are still two separate documents.
+- `category` having conflicting types (`text` vs. `keyword`) causes errors or inconsistent sort/aggregation semantics.
+- `name.raw` existing only in v2 omits v1 documents from expected sorts/facets.
+- Relevance scoring varies with per-index/shard term statistics and analyzers.
+- Alias filters or tenant permissions must be configured identically across all index associations.
 
-Có thể kiểm tra loại field bằng Field Capabilities API:
+Inspect type compatibility via the Field Capabilities API:
 
 ~~~http
 GET /products_v1,products_v2/_field_caps?fields=category,name.raw
 ~~~
 
-API cho biết field capabilities của từng type trên các index, nhưng không chứng minh mọi query đều tương thích. Với **schema migration cùng tập product**, thường hợp lý hơn khi read alias chỉ trỏ **một phiên bản đủ dữ liệu** tại một thời điểm, trừ khi đã có cơ chế deduplicate và thống nhất schema.
+This reveals field types across indices, though it does not prove full query compatibility. For **schema migrations covering the same product catalog**, it is usually safer for the read alias to point to **a single fully populated version** at a time unless explicit deduplication and unified schemas are in place.
 
-### 5.3. Đánh giá analyzer và relevance như một thay đổi sản phẩm
+### 5.3. Evaluate Analyzers and Relevance as Product Changes
 
-Đổi analyzer tiếng Việt, normalization, synonym, n-gram hoặc thêm vector search đều có thể thay thứ tự kết quả, số hit và tài nguyên cần dùng. Nên chuẩn bị tập query đại diện:
+Changing Vietnamese analyzers, normalization, synonyms, n-grams, or adding vector search alters result ordering, hit counts, and resource usage. Maintain a representative evaluation suite:
 
-| Nhóm query | Điều cần kiểm tra |
+| Query Group | What to Verify |
 |---|---|
-| Có dấu và không dấu | `cà phê` / `ca phe` |
-| Tên nhiều từ | `máy xay cà phê`, phrase/proximity |
-| Mã định danh | SKU/ID phải khớp chính xác |
-| Thương hiệu và từ đồng nghĩa | Tránh false positives ngoài mong muốn |
-| Filter cùng full-text | Danh mục, giá, trạng thái công khai, tenant |
-| Facet/sort | Bucket và thứ tự đúng nghiệp vụ |
-| Relevance | Precision@k, NDCG/MRR trên query có nhãn khi phù hợp |
-| Latency | p50/p95/p99 ở tải và dữ liệu đại diện |
+| With and without diacritics | `cà phê` / `ca phe` |
+| Multi-word titles | `máy xay cà phê`, phrase/proximity |
+| Identifiers | SKU/ID must match exactly |
+| Brands and synonyms | Avoid unintended false positives |
+| Filters with full-text | Category, price, active status, tenant |
+| Facets/sorting | Buckets and ordering match business rules |
+| Relevance | Precision@k, NDCG/MRR on labeled queries where available |
+| Latency | p50/p95/p99 under representative data and traffic |
 
-Một query mới trả nhiều hit hơn chưa chắc tốt hơn. Migration phải bảo vệ **trải nghiệm tìm kiếm** chứ không chỉ bảo đảm hệ thống còn trả HTTP 200.
+Returning more hits from a new query does not automatically mean better quality. Migrations must protect **search quality**, not merely HTTP 200 availability.
 
-## 6. Lab REST: thay model từ v1 sang v2
+## 6. REST Lab: Evolving from v1 to v2
 
-Lab xây index mới với dữ liệu mẫu, dừng ghi trong lúc reindex và cutover để minh họa cơ chế. Trên production có ghi liên tục, xem quy trình ở mục 7–8.
+This lab builds a new index with sample data, pauses writes during reindex, and cuts over to illustrate the core mechanics. For continuous live writes in production, see sections 7–8.
 
-Các lệnh dùng cú pháp **Kibana Dev Tools Console**, cần quyền quản lý index/alias, ghi và tìm kiếm. Chỉ chạy trong môi trường lab với tên index và alias chưa dùng.
+Commands use **Kibana Dev Tools Console** syntax and require index/alias management, write, and search permissions. Run only in a lab environment using unused index and alias names.
 
-### 6.1. Tạo index v1
+### 6.1. Create Index v1
 
-Ở v1, `name` và `category` đều là `text`; `name` chưa có subfield cho sort. Sử dụng `dynamic: strict` để việc ghi field không có trong schema được báo rõ:
+In v1, both `name` and `category` are `text`, and `name` lacks a subfield for sorting. Set `dynamic: strict` so stray fields fail loudly:
 
 ~~~http
 PUT /products_v1
@@ -350,7 +349,7 @@ PUT /products_v1
 }
 ~~~
 
-### 6.2. Tạo read/write alias trước khi ghi
+### 6.2. Create Read/Write Aliases Before Ingesting
 
 ~~~http
 POST /_aliases
@@ -374,9 +373,9 @@ POST /_aliases
 }
 ~~~
 
-`is_write_index` được khai báo tường minh. Với một alias trỏ một index, Elasticsearch có một số mặc định cho write target, nhưng chủ đích đọc/ghi nên được ghi rõ để dễ bảo trì. Thuộc tính này **không thay phân quyền bảo mật**.
+`is_write_index` is set explicitly. When an alias points to a single index, Elasticsearch applies defaults, yet explicit read/write designation improves maintainability. This flag **does not replace security permissions**.
 
-### 6.3. Nạp ba document qua write alias
+### 6.3. Index Three Documents via the Write Alias
 
 ~~~http
 PUT /products_write/_doc/P-101?refresh=wait_for
@@ -414,9 +413,9 @@ PUT /products_write/_doc/P-103?refresh=wait_for
 }
 ~~~
 
-`refresh=wait_for` làm bài lab có thể tìm document sau mỗi request. Trên luồng ghi production, cần cân nhắc throughput, batching và refresh policy.
+`refresh=wait_for` makes documents searchable right after each request for the lab. Production pipelines must balance throughput, batching, and refresh intervals.
 
-### 6.4. Ghi lại baseline của v1
+### 6.4. Record the v1 Baseline
 
 ~~~http
 GET /products_read/_search
@@ -437,16 +436,16 @@ GET /products_read/_search
 GET /products_v1/_count
 ~~~
 
-Với dữ liệu lab vừa tạo, count là `3`. Lưu danh sách ID, trường trả về, các query filter và thứ tự kết quả làm baseline. Không dùng `category` kiểu text của v1 để sort/facet như thể đây là keyword có doc values mặc định.
+With the lab data above, count is `3`. Record hit IDs, returned fields, filter queries, and ordering as your baseline. Do not attempt to sort/facet on v1's `text` `category` field as if it were a `keyword` with `doc_values`.
 
-### 6.5. Tạo index v2 với mapping phục vụ search tốt hơn
+### 6.5. Create Index v2 with Improved Search Mappings
 
-Mục tiêu v2:
+Goals for v2:
 
-- `category` trở thành `keyword` để filter và aggregation chính xác.
-- `name` vẫn là `text`, dùng analyzer minh họa chuyển lowercase và bỏ dấu.
-- `name.raw` kiểu `keyword` phục vụ exact match/sort trong giới hạn `ignore_above`.
-- Giữ `product_id`, `price_vnd`, `is_active`, `updated_at` để lab tập trung vào thay đổi mapping.
+- Change `category` to `keyword` for exact filtering and aggregations.
+- Keep `name` as `text` with an illustrative analyzer applying lowercasing and accent folding.
+- Add `name.raw` as `keyword` for exact matches/sorting within `ignore_above`.
+- Keep `product_id`, `price_vnd`, `is_active`, and `updated_at` so the lab focuses on mapping evolution.
 
 ~~~http
 PUT /products_v2
@@ -481,9 +480,9 @@ PUT /products_v2
 }
 ~~~
 
-`standard + lowercase + asciifolding` là **baseline minh họa** cho chuỗi có/không dấu; nó **không thay thế bộ phân tích tiếng Việt chuyên dụng**, cũng không bảo đảm mọi kiểu từ ghép/đồng nghĩa hoạt động đúng. Cần kiểm thử analyzer thực tế trước khi dùng production.
+`standard + lowercase + asciifolding` is an **illustrative baseline** for accented/unaccented matching; it **does not replace a dedicated Vietnamese tokenizer**, nor guarantee all compound words or synonyms behave ideally. Always test analyzers on real queries before production use.
 
-### 6.6. Reindex khi đã dừng ghi trong lab
+### 6.6. Reindex While Writes Are Paused in the Lab
 
 ~~~http
 POST /_reindex?refresh=true
@@ -493,20 +492,19 @@ POST /_reindex?refresh=true
 }
 ~~~
 
-`_reindex` đọc document từ nguồn rồi index sang đích theo mapping/analyzer mới. Nó **không tự copy mapping/settings/alias**; chúng ta đã tạo v2 trước.
+`_reindex` reads documents from the source and indexes them into the destination using the new mappings and analyzers. It **does not copy mappings/settings/aliases** automatically; we created v2 beforehand.
 
-Kiểm tra response gồm `total`, `created`, `updated`, `version_conflicts`, `failures`. Không che xung đột bằng `conflicts=proceed` mà không thu thập và xử lý chúng. Với dữ liệu lớn, có thể chạy theo lô/slices, theo dõi task và tài nguyên phù hợp.
+Inspect `total`, `created`, `updated`, `version_conflicts`, and `failures` in the response. Never suppress conflicts with `conflicts=proceed` without tracking and resolving them. For large datasets, use batching/slices and monitor task progress and resource pressure.
 
 ~~~http
 GET /products_v2/_count
 ~~~
 
-Kỳ vọng count bằng `3`. Tuy nhiên, **count bằng nhau chưa chứng minh mọi dữ liệu đã đúng**: phải đối chiếu ID, field, version, bản ghi đã xóa và query quan trọng.
+Expected count is `3`. However, **matching counts alone are weak proof of correctness**: compare IDs, fields, versions, deletions, and critical queries.
 
+### 6.7. Verify Query Semantics on v2
 
-### 6.7. Kiểm tra ngữ nghĩa truy vấn trên v2
-
-**Lọc chính xác danh mục:**
+**Exact category filter:**
 
 ~~~http
 GET /products_v2/_search
@@ -520,9 +518,9 @@ GET /products_v2/_search
 }
 ~~~
 
-Kỳ vọng có `P-101` và `P-103`. Nếu bạn thử `term` nguyên chuỗi `coffee-maker` trên v1, với `category: text` và analyzer mặc định, kết quả có thể không như mong đợi vì `coffee-maker` có thể bị tách thành `coffee` và `maker`. Sự khác biệt này xuất phát từ mapping/analyzer, không phải mất document trong source.
+Expect `P-101` and `P-103`. Running `term` for `"coffee-maker"` on v1—where `category` was `text` with the standard analyzer—fails to match as expected because `"coffee-maker"` gets tokenized into `coffee` and `maker`. This difference stems from mappings/analyzers, not lost source data.
 
-**Aggregation theo danh mục:**
+**Category aggregation:**
 
 ~~~http
 GET /products_v2/_search
@@ -539,9 +537,9 @@ GET /products_v2/_search
 }
 ~~~
 
-Kỳ vọng bucket `coffee-maker` có 2 document, `coffee-beans` có 1. Với dữ liệu phân tán lớn, cần quan sát giới hạn của terms aggregation và độ chính xác của bucket; ví dụ nhỏ chỉ minh họa cách dùng mapping.
+Expect bucket `coffee-maker` with 2 docs and `coffee-beans` with 1. On large distributed datasets, account for `terms` aggregation limits and shard-level accuracy; this small dataset illustrates mapping behavior.
 
-**Sort theo tên chính xác:**
+**Exact name sorting:**
 
 ~~~http
 GET /products_v2/_search
@@ -556,9 +554,9 @@ GET /products_v2/_search
 }
 ~~~
 
-`name.raw` sort theo thứ tự keyword, **không nhất thiết** theo quy tắc collation của ngôn ngữ tiếng Việt. Nếu cần sắp xếp đúng theo locale, nên đánh giá một sort key/normalizer phù hợp.
+`name.raw` sorts in keyword byte order, **not necessarily** according to Vietnamese locale collation rules. If locale-aware sorting is required, evaluate an appropriate sort key or normalizer.
 
-**Tìm không dấu:**
+**Unaccented search:**
 
 ~~~http
 GET /products_v2/_search
@@ -572,19 +570,19 @@ GET /products_v2/_search
 }
 ~~~
 
-Hãy kiểm tra các sản phẩm liên quan “cà phê”, thử thêm query dài/ngắn và xem token với `_analyze`. Không mặc định rằng tìm được nhiều hit hơn là chất lượng tốt hơn: có thể xuất hiện false positives.
+Verify the matching "cà phê" products, test longer/shorter queries, and inspect tokens with `_analyze`. Never assume higher hit counts automatically mean better quality: false positives can creep in.
 
-**Kiểm tra field capability v1/v2:**
+**Check field capabilities across v1/v2:**
 
 ~~~http
 GET /products_v1,products_v2/_field_caps?fields=category,name.raw
 ~~~
 
-Ở v1 `category` là text, v2 là keyword; `name.raw` chỉ có ở v2. Kiểm tra này cho thấy lý do không nên vô tình gộp v1/v2 vào cùng alias rồi dùng chung aggregation/sort.
+In v1 `category` is `text`, in v2 it is `keyword`; `name.raw` exists only in v2. This check demonstrates why v1 and v2 must not casually share an alias under combined aggregations/sorts.
 
-### 6.8. Chuyển cả read/write alias trong một request
+### 6.8. Swap Both Read and Write Aliases in One Request
 
-**Tiền đề cho lab:** mọi lệnh ghi đã dừng trước reindex, v2 đã chứa đủ dữ liệu, không có worker nào đang tiếp tục ghi v1. Với các tiền đề đó, chuyển hai alias:
+**Lab preconditions:** all writes paused before reindex, v2 contains complete data, and no worker is still writing to v1. Under those preconditions, swap both aliases:
 
 ~~~http
 POST /_aliases
@@ -610,9 +608,9 @@ POST /_aliases
 }
 ~~~
 
-Elasticsearch áp dụng thay đổi alias metadata từ request này như một thao tác cập nhật nguyên tử khi được chấp nhận. Tuy vậy, **không có transaction toàn cục** nào bảo đảm các job đang chạy, hàng đợi hoặc request in-flight đã dùng đúng schema mới.
+Elasticsearch applies alias metadata changes in this request atomically once accepted. Even so, **no global transaction** guarantees in-flight jobs, queues, or requests have switched to the new schema.
 
-Xác minh:
+Verify:
 
 ~~~http
 GET /_alias/products_read
@@ -633,9 +631,9 @@ GET /products_read/_search
 }
 ~~~
 
-Kỳ vọng `P-101` và `P-103`. Chú ý phản hồi của `_aliases`, thông báo lỗi của từng action (nếu có) và metadata thực tế trước khi đánh dấu migration thành công.
+Expect `P-101` and `P-103`. Inspect `_aliases` response status, individual action errors if any, and actual alias targets before declaring migration complete.
 
-### 6.9. Ghi mới sau cutover
+### 6.9. Write New Data After Cutover
 
 ~~~http
 PUT /products_write/_doc/P-104?refresh=wait_for
@@ -660,275 +658,275 @@ GET /products_read/_search
 }
 ~~~
 
-Kỳ vọng thấy P-104 từ v2. Vì writer v1 đã dừng trong bài lab, v1 không tự nhận P-104. **Nếu đổi alias về v1 lúc này, P-104 có thể biến mất khỏi kết quả tìm kiếm** cho tới khi có cơ chế đồng bộ/khôi phục.
+Expect `P-104` from v2. Because v1 writes stopped in the lab, v1 does not receive `P-104`. **If you flip the alias back to v1 now, `P-104` disappears from search results** until synced or recovered.
 
-### 6.10. Lab kết thúc khi nào?
+### 6.10. When Is the Lab Complete?
 
-Khi đã chứng minh được:
+When you have verified:
 
-- Ở v1, `category` được phân tích toàn văn; ở v2, nó phục vụ filter/facet chính xác.
-- `name.raw` chỉ có giá trị ở v2 vì v2 đã index lại document.
-- Cả hai alias trỏ tới v2 sau cutover, trong khi URL phía ứng dụng không đổi.
-- P-104 được ghi và tìm qua alias mới.
-- V1 vẫn tồn tại như dữ liệu tham khảo/điểm rollback trong môi trường lab, chưa bị xóa.
+- In v1, `category` was full-text analyzed; in v2, it supports exact filters and facets.
+- `name.raw` only works on v2 because v2 re-indexed the documents.
+- Both aliases point to v2 after cutover while application-facing URLs stay unchanged.
+- `P-104` is written and queried through the new alias targets.
+- v1 remains intact in the lab as reference/rollback point, not yet deleted.
 
-Trong môi trường production, cần quy trình bắt kịp thay đổi nguồn, kiểm soát quyền, snapshot và rollback riêng trước khi đạt những điều kiện tương tự.
+In production, add source catch-up, authorization, snapshots, and rollback steps before meeting these criteria.
 
-## 7. Production: migration khi dữ liệu vẫn liên tục thay đổi
+## 7. Production: Migrating While Data Continuously Changes
 
-### 7.1. Luồng backfill + CDC/outbox tham khảo
+### 7.1. Reference Backfill + CDC/Outbox Workflow
 
-Một trình tự có thể áp dụng khi có database làm nguồn chuẩn:
+When an authoritative database backs the search index:
 
-1. **Chuẩn bị schema v2:** mapping, analyzer, routing, index settings, template và pipeline transform được phiên bản hóa.
-2. **Xác lập checkpoint nguồn:** có cách liên kết ảnh chụp dữ liệu ban đầu với luồng sự kiện liên tục, bảo đảm không bỏ khoảng trống.
-3. **Backfill v2:** đọc dữ liệu nguồn theo lô có checkpoint và dùng ID ổn định; theo dõi thất bại từng bản ghi.
-4. **Consume thay đổi mới:** outbox/CDC ghi UPSERT/DELETE theo schema v2; retry/idempotency/ordering phù hợp.
-5. **Chống ghi lùi:** backfill và consumer có version nguồn hoặc quy tắc đọc lại trạng thái mới nhất; xử lý event xóa và retry đến muộn.
-6. **Đối soát đến watermark:** xác nhận những thay đổi đã commit trước checkpoint mong muốn đều đến v2.
-7. **Shadow search:** thử cùng bộ query trên v1 và v2 mà không dùng v2 để trả lời người dùng; kiểm tra hit, relevance, facet, sort, quyền và latency.
-8. **Chuyển hướng đọc/ghi:** điều phối điểm cắt và mọi worker theo quy tắc đã thiết kế; nếu cần, dùng pause ghi ngắn hoặc fencing để loại bỏ in-flight không kiểm soát.
-9. **Giám sát sau cutover:** đo lag, lỗi query, lỗi index, số hit trống, lỗi quyền, tài nguyên và khả năng rollback.
-10. **Loại bỏ v1 có kiểm soát:** chỉ sau khi cửa sổ rollback, đối soát và chính sách lưu giữ cho phép.
+1. **Prepare v2 schema:** versioned mappings, analyzers, routing, index settings, templates, and transform pipelines.
+2. **Establish a source checkpoint:** tie the initial snapshot cleanly to the continuous event stream so no gap exists.
+3. **Backfill v2:** read source records in checkpointed batches using stable IDs; track per-record failures.
+4. **Consume live changes:** outbox/CDC applies UPSERT/DELETE events under schema v2 with proper retries, idempotency, and ordering.
+5. **Prevent version regression:** backfill and live consumers use source versions or re-read current state; handle deletes and delayed retries.
+6. **Reconcile up to a watermark:** verify every committed change prior to the checkpoint landed in v2.
+7. **Shadow search:** mirror a portion of queries to v2 alongside v1 without exposing v2 to users; check hits, relevance, facets, sorts, permissions, and latency.
+8. **Switch reads and writes:** coordinate cutover and all workers per plan; if needed, use a brief write pause or fencing to eliminate stray in-flight writes.
+9. **Monitor post-cutover:** track lag, query errors, indexing errors, zero-hit queries, authorization errors, resources, and rollback readiness.
+10. **Retire v1 safely:** only after the rollback window, reconciliation, and retention policies allow.
 
-`_reindex` đọc từ một index Elasticsearch hiện có, nhưng nếu index ấy đã chậm so với database nguồn, một lần `_reindex` không bù được phần thiếu. Cần làm rõ nguồn dữ liệu nào quyết định trạng thái đúng cuối cùng.
+`_reindex` reads from an existing Elasticsearch index, so if that index already lags behind the source database, a `_reindex` pass alone will not recover missing source state. Clarify which system holds the final truth.
 
-### 7.2. Idempotency, version và delete
+### 7.2. Idempotency, Versioning, and Deletes
 
-Xem một ví dụ:
+Consider this scenario:
 
 ~~~text
 P-101:
   version 104 -> price_vnd=950000
   version 105 -> price_vnd=920000
 
-Consumer đã ghi version 105 vào v2.
-Batch backfill version 104 đến sau.
+Live consumer already wrote version 105 to v2.
+Backfill batch carrying version 104 arrives later.
 ~~~
 
-Nếu batch backfill ghi đè vô điều kiện, document v2 bị lùi giá về 950000. Thiết kế cần từ chối phiên bản cũ hoặc bảo đảm bản sao cuối phản ánh trạng thái nguồn mới nhất. Các lựa chọn có thể gồm external versioning có kỷ luật, script kiểm tra `source_version`, checkpoint/serialization theo thực thể hoặc đọc lại source. Cần kiểm thử hành vi **DELETE** vì bản ghi đã xóa có thể bị UPSERT cũ hồi sinh nếu thiếu tombstone/version.
+If the backfill overwrites unconditionally, v2 regresses the price back to 950000. Design pipelines to reject stale versions or re-fetch latest state from the source. Options include disciplined external versioning, scripts checking `source_version`, per-entity serialization/checkpoints, or re-reading the source. Explicitly test **DELETE** behavior so a deleted record is never resurrected by a stale UPSERT lacking a tombstone or version check.
 
-Sử dụng `_id` ổn định giúp tránh nhiều document cho cùng một thực thể, nhưng **không tự giải quyết thứ tự sự kiện**. Đồng thời, `_seq_no` và `_primary_term` trong mỗi index là cơ chế concurrency của Elasticsearch, không tự thay thế version nghiệp vụ được chia sẻ giữa hai phiên bản index.
+Using a stable `_id` prevents duplicate documents for one entity, yet **does not enforce event ordering**. Likewise, `_seq_no` and `_primary_term` provide per-index optimistic concurrency—they do not automatically act as a shared business version across two index versions.
 
-### 7.3. Dual-write trực tiếp không phải transaction nguyên tử
+### 7.3. Direct Dual-Write Is Not an Atomic Transaction
 
-Nếu ứng dụng gửi tuần tự:
+If an application writes sequentially:
 
 ~~~text
 Write products_v1 -> OK
 Write products_v2 -> timeout
 ~~~
 
-hai index có thể lệch dù lệnh tại database/source đã thành công. Đảo thứ tự cũng không khắc phục vấn đề cơ bản. Nếu sử dụng dual-write, cần retry có giới hạn, idempotency, version, hàng đợi xử lý lỗi và đối soát; một outbox được ghi cùng giao dịch nguồn hoặc CDC phù hợp thường giúp phát sự kiện có thể khôi phục đáng tin cậy hơn.
+the two indices diverge even though the source commit succeeded. Swapping the write order does not fix the fundamental flaw. If using dual-write, implement bounded retries, idempotency, versioning, dead-letter queues, and reconciliation; a transactional outbox written in the source transaction or CDC usually delivers far more reliable recovery.
 
-Không cần giữ cả hai writer mãi mãi. Càng kéo dài giai đoạn kép, càng tốn dung lượng, pipeline, replica, CPU, monitoring và tăng nguy cơ nhầm đích ghi.
+Never keep two write pipelines running indefinitely. The longer dual-writing lasts, the more storage, pipelines, replicas, CPU, monitoring, and misdirected-write risk you carry.
 
-### 7.4. Cutover nên có tiêu chí rõ ràng
+### 7.4. Cutover Requires Explicit Criteria
 
-Trước khi đổi alias, cần trả lời chính xác:
+Before swapping aliases, confirm precisely:
 
-- Phiên bản v2 đã index dữ liệu nguồn tới **checkpoint nào**?
-- Mọi thay đổi sau checkpoint sẽ được chuyển tới index nào?
-- Ai sở hữu write alias và khi nào worker cũ ngừng ghi?
-- Request đang in-flight sử dụng tên alias được resolve lúc nào?
-- Client đã hỗ trợ field/mapping v2 chưa?
-- Có thể chuyển read alias trước hay sau write path theo kế hoạch riêng không?
-- Khi rollback mà v2 đã có ghi mới, cách bù dữ liệu cho v1 là gì?
+- Up to **which checkpoint** has v2 indexed source data?
+- Where will all changes after that checkpoint be routed?
+- Who owns the write alias and when do legacy workers stop writing?
+- When do in-flight requests resolve the alias name?
+- Are all clients compatible with v2 fields and mappings?
+- Should the read alias switch before or after the write path per plan?
+- If rolling back after v2 received new writes, how will v1 catch up?
 
-Với hệ thống tải lớn, có thể cần **fencing token**, checkpoint của consumer, thủ tục handshake hoặc khoảng pause ghi ngắn để tạo ranh giới nhất quán. Một lệnh cập nhật alias chỉ giải quyết phần cấu hình metadata.
+Under heavy load, you may need **fencing tokens**, consumer checkpoints, handshake protocols, or a brief write pause to establish a clean consistency boundary. Updating an alias only flips metadata.
 
-## 8. Kiểm thử khả năng tìm kiếm trong quá trình tiến hóa
+## 8. Testing Searchability During Evolution
 
-### 8.1. Kiểm chứng dữ liệu
+### 8.1. Data Verification
 
-| Hạng mục | Ví dụ điều cần xác minh |
+| Item | Examples to Verify |
 |---|---|
-| Document IDs | Tập ID sống và số bản ghi bị thiếu/trùng |
-| Nội dung thiết yếu | ID, giá, trạng thái, chủ sở hữu, ngày cập nhật, version |
-| Delete | Document đã xóa không hồi sinh sau retry/backfill |
-| Null/missing | Field mới thiếu giá trị có semantics rõ ràng |
-| Mapping | Type, analyzer, nested, `doc_values`, `ignore_above` |
-| Routing | GET/search/update/delete sử dụng routing phù hợp |
-| Quyền | Tenant và tài liệu ẩn không xuất hiện trái phép |
-| Event lag | Có metric từ lúc commit nguồn tới lúc search thấy thay đổi |
+| Document IDs | Active ID set and counts of missing/duplicate records |
+| Core fields | IDs, prices, statuses, owners, timestamps, versions |
+| Deletes | Deleted documents stay deleted after retries/backfill |
+| Null/missing | New fields have clear semantics when absent |
+| Mapping | Types, analyzers, `nested`, `doc_values`, `ignore_above` |
+| Routing | GET/search/update/delete supply matching routing |
+| Security | Restricted tenants and hidden items never leak |
+| Event lag | Metric tracking time from source commit to search visibility |
 
-**Count bằng nhau là điều kiện cần rất yếu.** V2 có thể thiếu một ID và thừa một ID khác. Với thuộc tính cần đối soát chính xác, có thể so theo khóa hoặc checksum có ý nghĩa, ghi lại bản ghi không tương thích để sửa và replay.
+**Equal counts are a very weak necessary condition.** v2 could miss one ID while holding an extra one elsewhere. For exact reconciliation, compare key sets or meaningful checksums, logging mismatches for repair and replay.
 
-### 8.2. Bộ golden queries
+### 8.2. Golden Queries Suite
 
-Bộ kiểm thử chất lượng nên phản ánh mục đích sản phẩm:
+Build a quality suite reflecting real product goals:
 
 ~~~text
-Q1: "ca phe"                  -> tìm sản phẩm có dấu liên quan
-Q2: "máy xay cà phê"          -> sản phẩm phù hợp đứng trong top-k
-Q3: category=coffee-maker     -> lọc chính xác danh mục
-Q4: is_active=true            -> không trả sản phẩm đã ẩn
-Q5: sort=price_vnd asc        -> sắp đúng giá trị số
-Q6: aggregation by category   -> bucket phản ánh dữ liệu hợp lệ
-Q7: tenant=other              -> không lộ dữ liệu trái quyền
-Q8: variant=red+L             -> không khớp chéo object nếu dùng nested
+Q1: "ca phe"                  -> finds relevant accented products
+Q2: "máy xay cà phê"          -> target product appears in top-k
+Q3: category=coffee-maker     -> exact category filtering works
+Q4: is_active=true            -> inactive products never returned
+Q5: sort=price_vnd asc        -> proper numeric ordering
+Q6: aggregation by category   -> buckets match valid records
+Q7: tenant=other              -> zero cross-tenant leakage
+Q8: variant=red+L             -> no cross-object matches if nested
 ~~~
 
-Đánh giá recall, precision@k, NDCG@k/MRR khi có nhãn, đồng thời theo dõi tỷ lệ query rỗng, lỗi tìm kiếm, lượng facet và latency. Không bắt buộc v2 có đúng thứ tự như v1 nếu yêu cầu thay đổi analyzer nhằm cải thiện relevance, nhưng mọi khác biệt quan trọng phải được giải thích hoặc phê duyệt theo mục tiêu sản phẩm.
+Measure recall, precision@k, and NDCG@k/MRR on labeled queries, plus zero-result rates, search errors, facet counts, and latency. v2 does not have to preserve v1's exact ranking order when an analyzer change aims to improve relevance, but every significant shift should be explained and approved against product goals.
 
-### 8.3. Shadow search
+### 8.3. Shadow Search
 
-Trước cutover, backend có thể gửi một phần truy vấn tới v2 và so sánh với v1 mà không đưa kết quả v2 cho người dùng:
+Prior to cutover, the backend can mirror a sample of queries to v2 and compare against v1 without returning v2 results to users:
 
 ~~~mermaid
 flowchart LR
-    USER["Truy vấn người dùng"] --> API["Search API"]
-    API --> V1["v1: trả kết quả cho user"]
+    USER["User query"] --> API["Search API"]
+    API --> V1["v1: returns results to user"]
     API -.-> V2["v2: shadow query"]
-    V1 --> CMP["So sánh hits, rank, facet, latency"]
+    V1 --> CMP["Compare hits, rank, facets, latency"]
     V2 --> CMP
-    CMP --> R["Báo cáo khác biệt"]
+    CMP --> R["Difference report"]
 ~~~
 
-Cần giới hạn tải, log an toàn dữ liệu, chuẩn hóa query theo schema v2 và biết rằng chỉ khác `_score` không phải lúc nào cũng là lỗi. Shadow search có thể giúp bắt lỗi phân quyền, sai mapping, thiếu document hoặc tăng latency trước khi chuyển mọi traffic.
+Cap shadow traffic load, scrub sensitive logs, adapt queries to v2's schema, and note that raw `_score` differences alone are not always bugs. Shadow search catches authorization gaps, mapping mismatches, missing documents, and latency regressions before full traffic switches over.
 
-### 8.4. Sau cutover cần SLO và cảnh báo
+### 8.4. Post-Cutover SLOs and Alerts
 
-Ví dụ nhóm chỉ số:
+Key metric groups:
 
-- **Indexing lag / drift:** chênh lệch thời gian/cấu trúc giữa source và index.
-- **Search errors:** timeout, shard failure, mapping conflict hoặc bad query.
-- **p95/p99 latency:** theo loại query và tải đại diện.
-- **Zero-result rate:** tăng bất thường có thể báo lỗi analyzer/field.
-- **Relevance:** đánh giá offline và tín hiệu sản phẩm theo phương pháp phù hợp.
-- **Tính đúng đắn:** dữ liệu tenant, trạng thái công khai, giá, delete đã được áp dụng.
-- **Vận hành:** segment/merge, CPU, heap, disk, shard recovery và chi phí snapshot.
+- **Indexing lag / drift:** time and state divergence between source and index.
+- **Search errors:** timeouts, shard failures, mapping conflicts, or malformed queries.
+- **p95/p99 latency:** broken down by query type under representative load.
+- **Zero-result rate:** sudden spikes often signal analyzer or field bugs.
+- **Relevance:** offline evaluation and product signals via appropriate metrics.
+- **Correctness:** tenant isolation, active flags, prices, and deletes reflected accurately.
+- **Operations:** segment merges, CPU, heap, disk, shard recovery, and snapshot overhead.
 
-Đặt ngưỡng từ yêu cầu thực tế của dịch vụ, không lấy một con số chung cho mọi cluster.
+Set thresholds from real service requirements rather than copying generic numbers across clusters.
 
-## 9. Bảo mật, sao lưu và rollback
+## 9. Security, Backups, and Rollback
 
-### 9.1. Trong migration có nhiều bản sao dữ liệu
+### 9.1. Multiple Data Copies Exist During Migration
 
-Khi tồn tại v1/v2, dữ liệu có thể nằm đồng thời trong các index, snapshot, hàng đợi sự kiện, log lỗi và dataset kiểm thử. Phải xác định quyền truy cập, retention, xóa dữ liệu và kiểm soát thông tin nhạy cảm ở từng nơi.
+While v1 and v2 coexist, data resides across indices, snapshots, event queues, error logs, and test datasets. Enforce access controls, retention, deletion, and sensitive-data hygiene everywhere.
 
-Filtered alias hoặc `_source` filtering không thay kiểm soát quyền. Một filtered alias không tự bảo vệ mọi API đọc theo ID; nếu client được quyền gọi index gốc, có thể có các đường truy cập ngoài điều kiện filter của alias. Tầng ứng dụng và quyền Elasticsearch cần phù hợp với tenant/ACL.
+Filtered aliases or `_source` filtering do not replace authorization. A filtered alias does not protect every ID-based Get API call; if a client credential can address the underlying index, it can bypass the alias filter. Both application checks and Elasticsearch roles must enforce tenant/ACL rules.
 
-### 9.2. Snapshot không đồng nghĩa đã đồng bộ nguồn
+### 9.2. Snapshots Do Not Prove Source Synchronization
 
-Snapshot giúp lưu trạng thái index để phục hồi theo cấu hình; nó **không** tự chứng minh rằng trạng thái index v2 đã theo kịp nguồn giao dịch, cũng không chuyển mapping cũ thành schema mới. Với migration quan trọng, nên có snapshot theo chính sách và diễn tập restore, đồng thời giữ phương án tái tạo index từ nguồn chuẩn.
+Snapshots preserve index state for disaster recovery; they **do not** prove v2 is caught up with the transactional database, nor convert old mappings into new schemas. For major migrations, take scheduled snapshots and rehearse restores while maintaining the ability to rebuild from the authoritative source.
 
-Nếu Elasticsearch là hệ thống lưu trữ chính, phải thiết kế cụ thể mất dữ liệu chấp nhận được, khả năng phục hồi, cập nhật đồng thời và version ngoài scope tìm kiếm đơn thuần.
+If Elasticsearch is the primary store, explicitly design acceptable RPO/RTO, recovery, concurrency control, and versioning outside basic search scope.
 
-### 9.3. Rollback sau khi v2 đã nhận ghi mới
+### 9.3. Rollback After v2 Receives New Writes
 
-Giả sử chuyển sang v2 lúc 10:00, v2 nhận P-104 lúc 10:01 và v1 không nhận event ấy. Đổi `products_read` về v1 lúc 10:05 khiến P-104 vắng mặt.
+Suppose cutover occurs at 10:00, v2 indexes `P-104` at 10:01, and v1 never receives that event. Switching `products_read` back to v1 at 10:05 makes `P-104` vanish.
 
-Rollback cần trả lời:
+Rollback planning must answer:
 
-1. V1 có thể được đồng bộ từ **nguồn chuẩn** tới mốc nào?
-2. Nếu dữ liệu mới chỉ có ở v2, có thể tái phát hoặc chuyển ngược bằng cách nào?
-3. Query builder cũ có còn tương thích với dữ liệu và quyền hiện hành không?
-4. Các writer hiện ở đâu, cần pause/fence thế nào?
-5. Khi nào được phép xóa v2 hoặc v1 sau rollback?
+1. Up to what checkpoint can v1 be resynced from the **authoritative source**?
+2. If new data exists only in v2, how can it be replayed or reverse-synced?
+3. Are legacy query builders still compatible with current data and permissions?
+4. Where are active writers pointing, and how are they paused or fenced?
+5. When is it safe to delete v2 or v1 after rollback?
 
-**Rollback là kế hoạch dữ liệu và vận hành**, không chỉ một thao tác đổi alias ngược. Nhiều migration đổi schema theo hướng mất thông tin còn phải thiết kế khả năng rollback hai chiều hoặc giới hạn rõ điều kiện đảo ngược.
+**Rollback is a data and operational plan**, not just flipping an alias backward. Lossy schema changes require bidirectional compatibility or explicit limits on reversibility.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-**“Thêm mapping là document cũ tự có subfield.”**  
-Không đúng. Mapping mô tả cách index giá trị khi document được ghi; dữ liệu đã index cần được cập nhật/reindex nếu muốn tạo subfield mới cho document cũ.
+**"Adding a mapping automatically gives old documents the new subfield."**  
+False. Mappings govern how fields are indexed when documents are written; existing documents must be updated/re-indexed to populate new subfields.
 
-**“Có thể đổi field type và analyzer của index đang chạy theo ý muốn.”**  
-Nhiều đặc tính lập chỉ mục không thay được trên field hiện có hoặc không áp dụng ngược; tạo index mới và reindex thường an toàn hơn.
+**"Field types and analyzers on a live index can be changed arbitrarily."**  
+Most indexing properties cannot change in place on existing fields or apply retroactively; creating a new index and reindexing is generally required and safer.
 
-**“Một lần `_reindex` thành công là production đã theo kịp.”**  
-Không đúng khi v1/source vẫn nhận thay đổi. Cần checkpoint, stream catch-up, version và đối soát.
+**"One successful `_reindex` means production is caught up."**  
+False while v1 or the source continues receiving updates. You need checkpoints, stream catch-up, versioning, and reconciliation.
 
-**“Cùng số document nghĩa là dữ liệu giống nhau.”**  
-Không. Có thể khác tập ID, giá trị, phiên bản, routing, quyền hoặc relevance.
+**"Identical document counts mean identical data."**  
+No. IDs, field values, versions, routing, permissions, or relevance can still differ.
 
-**“Alias swap bảo đảm zero-downtime migration toàn hệ thống.”**  
-Chỉ bảo đảm cập nhật metadata alias theo cơ chế API; không tự điều phối writer, event pipeline, in-flight requests hay mapping compatibility.
+**"An alias swap guarantees cluster-wide zero-downtime migration."**  
+It only swaps alias metadata atomically; it does not coordinate writers, event streams, in-flight requests, or mapping compatibility.
 
-**“Đưa cả v1 và v2 vào read alias chắc chắn tốt hơn.”**  
-Có thể trùng hit, xung đột field types, aggregation sai hoặc ranking lệch.
+**"Putting both v1 and v2 behind the read alias is always safer."**  
+It can duplicate hits, trigger field-type conflicts, skew aggregations, or distort rankings.
 
-**“Hai request ghi vào hai index là dual-write nguyên tử.”**  
-Không có transaction nguyên tử cho hai thao tác độc lập; phải có cơ chế retry, idempotency và reconciliation.
+**"Writing sequentially to two indices is an atomic dual-write."**  
+There is no atomic transaction across two independent writes; you need retries, idempotency, and reconciliation.
 
-**“Analyzer v2 nhiều hit hơn thì tốt hơn.”**  
-Có thể tăng kết quả sai. Cần tập query có nhãn, thước đo relevance và kiểm thử sản phẩm.
+**"More hits from analyzer v2 means better search."**  
+It may simply add false positives. Validate with labeled query sets, relevance metrics, and product evaluation.
 
-**“Đổi alias về v1 là rollback hoàn chỉnh.”**  
-Không đúng nếu v2 đã nhận ghi mới hoặc schema mới không thể chuyển ngược đơn giản.
+**"Flipping the alias back to v1 completes rollback."**  
+False if v2 already accepted new writes or the schema change is not trivially reversible.
 
-**“Đã dùng alias thì có thể xóa v1 ngay.”**  
-Cần xác minh dữ liệu, quyền, snapshot, thời gian rollback và chính sách lưu trữ trước khi dọn index cũ.
+**"Since we use aliases, we can delete v1 immediately."**  
+Verify data parity, permissions, snapshots, rollback windows, and retention policies before deleting legacy indices.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-### Bài 1 — Phân loại migration
+### Exercise 1 — Classifying Migrations
 
-Với một index đang phục vụ người dùng, hãy phân loại:
+For a live user-facing index, classify each change:
 
-1. Thêm `brand_id` kiểu keyword.
-2. Đổi `category` từ text sang keyword.
-3. Thêm `name.raw` cho 2 triệu document đã index.
-4. Đổi `variants` từ object array sang nested.
-5. Đổi analyzer phục vụ tiếng Việt.
-6. Chuyển routing từ document ID sang tenant ID.
+1. Add `brand_id` of type `keyword`.
+2. Change `category` from `text` to `keyword`.
+3. Add `name.raw` across 2 million already-indexed documents.
+4. Change `variants` from `object` array to `nested`.
+5. Change the Vietnamese text analyzer.
+6. Switch routing from document ID to tenant ID.
 
-**Gợi ý:** (1) thêm mapping và backfill khi cần; (2), (4), (5), (6) thường tạo index mới/reindex; (3) có thể thêm multi-field nhưng phải index lại document cũ cho subfield. Với routing, kiểm tra tất cả đường ghi/đọc theo ID.
+**Hint:** (1) put mapping and backfill as needed; (2), (4), (5), (6) typically require a new index and reindex; (3) can add a multi-field in place, yet existing documents must be re-indexed to populate the subfield. For routing, audit all ID-based read and write paths.
 
-### Bài 2 — Vì sao facet sau cutover rỗng?
+### Exercise 2 — Why Are Facets Empty After Cutover?
 
-v1 có `category: text` và code cũ aggregate `category.keyword`. V2 đổi sang `category: keyword` mà không còn `category.keyword`. Query builder không đổi.
+v1 had `category: text` and old code aggregated on `category.keyword`. v2 switched to `category: keyword` with no `category.keyword` subfield. The query builder did not change.
 
-**Đáp án:** Tên field trong query đã không còn tương thích. Backend phải đổi aggregation sang `category` hoặc thiết kế compatibility schema có kiểm chứng. Alias chỉ giữ tên index logic, không tự đổi Query DSL.
+**Answer:** The query's field name is no longer compatible. The backend must switch aggregations to `category` or maintain a verified compatibility field. Aliases preserve logical index names, not Query DSL field paths.
 
-### Bài 3 — Ghi lùi dữ liệu
+### Exercise 3 — Data Version Regression
 
-Consumer đã ghi P-101 version 105 vào v2, nhưng batch backfill version 104 đến sau. Hãy chọn quy tắc xử lý.
+The live consumer already wrote `P-101` version 105 to v2, and a backfill batch carrying version 104 arrives afterward. Choose a rule to prevent regression.
 
-**Đáp án tham khảo:** không cho update cũ ghi đè version mới; có thể dùng source_version/validation, điều phối thứ tự hoặc đọc lại nguồn chuẩn. Test cả retry và delete.
+**Suggested answer:** never let older updates overwrite newer versions; use `source_version` validation, ordering rules, or re-read current authoritative state. Test both retries and deletes.
 
-### Bài 4 — Đề xuất cutover trên hệ thống đang chạy
+### Exercise 4 — Designing a Live Cutover
 
-Thiết kế các bước: tạo v2 → backfill → xử lý CDC/outbox → bắt kịp checkpoint → shadow query → chuyển writer/read alias → giám sát → rollback → dọn v1. Ở mỗi bước, ghi rõ index nhận ghi, nguồn dữ liệu, trạng thái quyền, điểm đồng bộ và cách xử lý request in-flight.
+Outline each stage: create v2 → backfill → process CDC/outbox → catch up to checkpoint → shadow queries → swap write/read aliases → monitor → rollback → retire v1. At each stage, specify which index receives writes, data source, permission state, sync point, and handling of in-flight requests.
 
-**Tiêu chí đạt:** không mất cập nhật, không hồi sinh document xóa, không rò dữ liệu tenant và có khả năng khôi phục khi v2 đã nhận ghi.
+**Success criteria:** zero lost updates, no resurrected deletes, no tenant data leaks, and a working recovery path if v2 already received writes.
 
-### Bài 5 — Chọn mức granularity của document
+### Exercise 5 — Choosing Document Granularity
 
-Một sản phẩm có nhiều biến thể màu/kích thước; người dùng cần lọc “màu đỏ, size L, còn hàng”. Hãy so sánh:
+A product has multiple color/size variants; users filter "red, size L, in stock." Compare:
 
-- Một product document với `variants` kiểu nested.
-- Một document cho mỗi variant, kết quả search được group theo product.
+- One product document with `variants` as `nested`.
+- One document per variant, grouping search hits by product.
 
-**Gợi ý:** nested giữ gắn kết điều kiện trong một document nhưng có chi phí nested/updates; variant-level document thuận tiện lọc từng biến thể nhưng thay đổi grouping và deduplication. Không có lựa chọn đúng cho mọi sản phẩm.
+**Hint:** `nested` keeps conditions bound within one document at the cost of nested/update overhead; variant-level documents make per-variant filtering trivial while complicating grouping and deduplication. Neither fits every product uniformly.
 
-## 12. Checklist trước khi đánh dấu hoàn thành
+## 12. Pre-Completion Checklist
 
-| Câu hỏi | Điều kiện đạt |
+| Question | Passing Criterion |
 |---|---|
-| Nguồn chuẩn và khả năng tái tạo v2 đã được xác định? | Có thể khôi phục dữ liệu và reindex |
-| Mapping/analyzer/routing của v2 đã được kiểm thử? | Không có xung đột quan trọng |
-| Backfill hoàn tất tới checkpoint xác nhận? | Có metric và danh sách lỗi đã xử lý |
-| Event UPSERT/DELETE đang phát sinh được theo kịp? | Có lag, retry, idempotency và version |
-| Document ID/phiên bản nguồn có ổn định? | Không nhân đôi hoặc ghi lùi thiếu kiểm soát |
-| Query builder tương thích v2? | Regression và golden queries đạt |
-| Relevance, facet, sort/filter và tiếng Việt đạt? | Đã đo trên dữ liệu đại diện |
-| Quyền tenant/document vẫn đúng? | Không có đường đọc làm lộ dữ liệu |
-| Alias read/write trỏ đúng target? | Đã xác minh bằng `_alias` và thực tế ghi/đọc |
-| Writer in-flight được điều phối? | Có pause/fencing/checkpoint rõ |
-| Có phương án rollback sau ghi mới? | Có nguồn đồng bộ và quy trình kiểm chứng |
-| V1 chỉ bị dọn khi đủ điều kiện? | Có snapshot/retention và ngưỡng an toàn |
+| Is the authoritative source and v2 rebuildability confirmed? | Can recover data and reindex cleanly |
+| Are v2 mappings, analyzers, and routing tested? | No critical conflicts |
+| Did backfill complete up to a verified checkpoint? | Metrics and failed-item logs resolved |
+| Are ongoing UPSERT/DELETE events caught up? | Lag, retries, idempotency, and versioning verified |
+| Are document IDs and source versions stable? | No duplicates or uncontrolled version regressions |
+| Is the query builder compatible with v2? | Regression suite and golden queries pass |
+| Do relevance, facets, sorting/filtering, and Vietnamese search pass? | Measured on representative data |
+| Are tenant/document permissions enforced? | No access path leaks restricted data |
+| Do read/write aliases point to the right targets? | Verified via `_alias` and live read/write tests |
+| Are in-flight writers coordinated? | Clear pause/fencing/checkpoint protocol |
+| Is there a rollback plan after new writes hit v2? | Sync source and verification steps ready |
+| Is v1 retired only after preconditions pass? | Snapshots, retention, and safety window verified |
 
-## 13. Kết luận
+## 13. Conclusion
 
-Tiến hóa document trong Elasticsearch là một thay đổi kết hợp giữa **mô hình dữ liệu**, **mapping/analyzer**, **pipeline nạp dữ liệu** và **hợp đồng tìm kiếm**. Thêm field có thể đơn giản, nhưng đổi field type, nested, analyzer hoặc routing thường cần index mới và reindex. Nếu không kiểm chứng query và dữ liệu, một bản release “thành công” vẫn có thể làm người dùng không tìm thấy thứ họ cần.
+Evolving documents in Elasticsearch combines changes across **data modeling**, **mappings/analyzers**, **ingestion pipelines**, and **search contracts**. Adding a field can be simple, whereas changing field types, `nested`, analyzers, or routing typically requires a new index and reindex. Without verifying both data and queries, a "successful" deployment can silently prevent users from finding what they need.
 
-**Index phiên bản + alias** giúp giữ URL ổn định; **backfill + catch-up + versioning** giúp không mất và không ghi lùi dữ liệu; **đối soát + golden queries + shadow search** bảo vệ chất lượng tìm kiếm; **snapshot + rollback có điều phối writer** bảo vệ khả năng khôi phục. Đó là nền tảng để mô hình tài liệu tiến hóa mà hệ thống vẫn phục vụ được người dùng.
+**Versioned indices + aliases** keep endpoints stable; **backfill + catch-up + versioning** prevent lost or regressed writes; **reconciliation + golden queries + shadow search** safeguard search quality; and **snapshots + writer-coordinated rollback** protect recoverability. Together, these form the foundation for evolving document models while preserving searchability.
 
-## Tài liệu tham khảo
+## References
 
-- [Elastic — Explicit mapping và cập nhật mapping](https://www.elastic.co/docs/manage-data/data-store/mapping/explicit-mapping).
+- [Elastic — Explicit mapping and updating mappings](https://www.elastic.co/docs/manage-data/data-store/mapping/explicit-mapping).
 - [Elastic — Reindex API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-reindex).
 - [Elastic — Aliases](https://www.elastic.co/docs/manage-data/data-store/aliases).
 - [Elastic — Update by query API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-update-by-query).

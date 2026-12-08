@@ -1,128 +1,128 @@
-# Lập phương án dữ liệu, môi trường và dịch vụ bên ngoài
+# Planning Test Data, Environments, and External Services
 
-Một kế hoạch kiểm thử có thể có test case đầy đủ nhưng vẫn không thực hiện được nếu thiếu dữ liệu phù hợp, môi trường không sẵn sàng hoặc dịch vụ bên ngoài không thể truy cập. Ngược lại, một test chạy thành công trong môi trường quá đơn giản có thể tạo cảm giác an toàn giả nếu nó không đại diện cho cách sản phẩm hoạt động khi tích hợp với hệ thống thật.
+A test plan may have thorough test cases and still fail to execute if suitable data is missing, environments are unready, or external services are unreachable. Conversely, a test passing in an oversimplified environment can create false confidence if it fails to represent how the product behaves when integrated with real systems.
 
-Lập phương án dữ liệu, môi trường và dịch vụ bên ngoài là công việc chuẩn bị có chủ đích trước khi chạy kiểm thử. Nhóm xác định cần dữ liệu nào, tạo hoặc tiếp nhận dữ liệu ra sao, môi trường nào phù hợp, phụ thuộc bên ngoài được kết nối hay mô phỏng theo cách nào, ai chịu trách nhiệm và cách xử lý khi một điều kiện không sẵn sàng. Kế hoạch phải đủ cụ thể để người khác có thể chuẩn bị, chạy, lặp lại và thu dọn kiểm thử một cách an toàn.
+Planning test data, environments, and external services is deliberate preparation before running tests. The team identifies what data is needed, how to create or acquire it, which environment fits, how external dependencies are connected or simulated, who is accountable, and how to proceed when a condition is unready. The plan must be specific enough for others to prepare, run, repeat, and clean up tests safely.
 
-## 1. Mục tiêu của phương án chuẩn bị kiểm thử
+## 1. Objectives of a Test Preparation Plan
 
-Một phương án tốt giúp trả lời các câu hỏi:
+A sound plan answers these questions:
 
-- Test cần dữ liệu nào, ở trạng thái nào và có thể tạo lại bằng cách nào?
-- Dữ liệu đến từ nguồn nào, được phân loại ra sao và ai phê duyệt việc sử dụng?
-- Môi trường nào sẽ được dùng cho từng tầng kiểm thử và cấu hình có đủ đại diện không?
-- Dịch vụ bên ngoài nào là phụ thuộc bắt buộc, có sandbox hay cần mô phỏng?
-- Các endpoint, tài khoản, chứng thư, khóa và secret được cấp phát, lưu giữ và thu hồi thế nào?
-- Làm sao cô lập test run để không ghi đè dữ liệu của nhóm khác?
-- Cần mô phỏng timeout, lỗi, giới hạn tốc độ, retry hoặc phản hồi bất thường nào?
-- Điều kiện sẵn sàng, phương án dự phòng, người hỗ trợ và thời hạn chuẩn bị là gì?
-- Sau kiểm thử, dữ liệu, tài khoản, tài nguyên và cấu hình tạm thời được dọn dẹp ra sao?
+- What data do tests need, in what states, and how can it be recreated?
+- Where does the data originate, how is it classified, and who approves its use?
+- Which environments are used for each test level, and are configurations representative?
+- Which external services are mandatory dependencies, do they have sandboxes, or must they be simulated?
+- How are endpoints, accounts, certificates, keys, and secrets provisioned, stored, and revoked?
+- How are test runs isolated so they do not overwrite another team's data?
+- Which timeouts, errors, rate limits, retries, or abnormal responses must be simulated?
+- What are readiness criteria, fallback options, support contacts, and preparation deadlines?
+- After testing, how are temporary data, accounts, resources, and configurations cleaned up?
 
-Phương án không chỉ là danh sách URL và tài khoản. Nó mô tả cách các thành phần phối hợp để tạo ra điều kiện kiểm thử đáng tin cậy, an toàn và có thể tái lập.
+The plan is not merely a list of URLs and accounts. It describes how components work together to create reliable, safe, and reproducible test conditions.
 
-## 2. Bắt đầu từ mục tiêu và phạm vi kiểm thử
+## 2. Start from Testing Objectives and Scope
 
-Trước khi yêu cầu dữ liệu hoặc môi trường, hãy đọc mục tiêu, phạm vi và rủi ro của đợt kiểm thử. Mỗi điều kiện chuẩn bị cần phục vụ một câu hỏi kiểm thử cụ thể.
+Before requesting data or environments, read the objectives, scope, and risks of the test cycle. Every preparation requirement should serve a concrete testing question.
 
-Ví dụ với luồng đặt hàng:
+For example, in an ordering flow:
 
-- Kiểm thử tính giá cần sản phẩm, giá, thuế, khuyến mãi và giỏ hàng có thể kiểm soát.
-- Kiểm thử thanh toán cần tài khoản test, phương thức thanh toán sandbox, callback và trạng thái giao dịch.
-- Kiểm thử tồn kho cần số lượng ban đầu, giữ hàng, giải phóng giữ hàng và cập nhật đồng thời.
-- Kiểm thử retry cần khả năng tạo timeout, gửi lại yêu cầu và quan sát khóa idempotency.
-- Kiểm thử hiệu năng cần dữ liệu đủ lớn và phân bố gần tải dự kiến.
-- Kiểm thử phân quyền cần tài khoản thuộc nhiều vai trò và tenant riêng biệt.
+- Pricing tests need controllable products, prices, taxes, promotions, and carts.
+- Payment tests need test accounts, sandbox payment methods, callbacks, and transaction states.
+- Inventory tests need initial stock counts, reservations, releases, and concurrent updates.
+- Retry tests need the ability to trigger timeouts, resend requests, and observe idempotency keys.
+- Performance tests need sufficiently large datasets with distributions close to expected load.
+- Authorization tests need accounts spanning multiple roles and separate tenants.
 
-Không nên chuẩn bị một bộ dữ liệu rất lớn hoặc một môi trường phức tạp trước khi biết test cần chứng minh điều gì. Chuẩn bị quá mức làm tăng chi phí, rủi ro dữ liệu và thời gian dọn dẹp.
+Avoid preparing huge datasets or complex environments before knowing what tests must prove. Over-preparation raises cost, data risk, and cleanup time.
 
-### 2.1. Lập ma trận nhu cầu
+### 2.1. Build a needs matrix
 
-Liệt kê các nhóm kiểm thử và điều kiện cần có:
+List test groups and their required conditions:
 
-| Nhóm kiểm thử | Dữ liệu cần | Môi trường/phụ thuộc | Bằng chứng cần quan sát |
+| Test group | Required data | Environment/dependencies | Evidence to observe |
 | --- | --- | --- | --- |
-| Unit/component | Fixture nhỏ, giá trị biên, trạng thái hợp lệ/không hợp lệ | Runner và dependency cục bộ | Kết quả logic, exception và trạng thái |
-| Integration | Bản ghi liên quan, transaction, event và dữ liệu tham chiếu | Database, broker, cache hoặc container | Dữ liệu đã ghi, event và tính nhất quán |
-| API/contract | Payload hợp lệ, sai schema, mã lỗi và token test | API test environment, provider/consumer contract | Status, header, body và tương thích |
-| System/E2E | Tài khoản, đơn hàng và trạng thái xuyên luồng | Staging hoặc môi trường tích hợp | Kết quả nghiệp vụ cuối và trace |
-| Performance | Dữ liệu đại diện, phân bố và khối lượng đủ lớn | Môi trường đo tải có cấu hình ghi nhận | Latency, throughput, error rate và tài nguyên |
-| Resilience | Trạng thái trước lỗi, giao dịch đang xử lý và dữ liệu phục hồi | Môi trường cô lập có thể fault injection | Khả năng phục hồi, dữ liệu và thời gian khôi phục |
+| Unit/component | Small fixtures, boundary values, valid/invalid states | Local runner and dependencies | Logic outcomes, exceptions, and states |
+| Integration | Related records, transactions, events, and reference data | Database, broker, cache, or containers | Persisted data, events, and consistency |
+| API/contract | Valid payloads, malformed schemas, error codes, and test tokens | API test environment, provider/consumer contracts | Status, headers, body, and compatibility |
+| System/E2E | Accounts, orders, and cross-flow states | Staging or integration environment | End business results and traces |
+| Performance | Representative data, distributions, and large volume | Load environment with instrumentation | Latency, throughput, error rate, and resources |
+| Resilience | Pre-failure states, in-flight transactions, and recovery data | Isolated environment supporting fault injection | Recoverability, data integrity, and recovery time |
 
-Ma trận giúp phát hiện sớm một test đang thiếu dữ liệu, phụ thuộc hoặc khả năng quan sát. Nó cũng giúp chọn môi trường phù hợp thay vì mặc định mọi test đều chạy trên staging.
+The matrix spots missing data, missing dependencies, or poor observability early. It also helps pick suitable environments instead of defaulting everything to staging.
 
-## 3. Thiết kế phương án dữ liệu kiểm thử
+## 3. Designing the Test Data Plan
 
-Dữ liệu phải đủ để kích hoạt hành vi cần kiểm tra, có thể kiểm soát và không tạo rủi ro không cần thiết. Hãy bắt đầu từ yêu cầu và oracle, sau đó xác định bản ghi, trường, quan hệ và trạng thái cần thiết.
+Data must be sufficient to trigger the behavior under test, controllable, and free of unnecessary risk. Start from requirements and oracles, then identify required records, fields, relationships, and states.
 
-### 3.1. Phân loại dữ liệu theo mục đích
+### 3.1. Classifying data by purpose
 
-Các nhóm dữ liệu thường cần chuẩn bị:
+Typical data categories to prepare:
 
-- **Dữ liệu chuẩn (happy path):** bản ghi hợp lệ cho luồng thành công.
-- **Dữ liệu biên:** giá trị nhỏ nhất/lớn nhất, giới hạn độ dài, ngày giờ sát mốc, số lượng bằng 0 hoặc sát hạn mức.
-- **Dữ liệu không hợp lệ:** thiếu trường, sai định dạng, giá trị ngoài miền, tham chiếu không tồn tại.
-- **Dữ liệu trạng thái:** mới tạo, đang xử lý, hoàn tất, thất bại, hủy, hết hạn hoặc cần đối soát.
-- **Dữ liệu quan hệ:** bản ghi cha/con, khóa ngoại, tài khoản, tenant, quyền và tham chiếu chéo.
-- **Dữ liệu đồng thời:** nhiều yêu cầu cùng cập nhật một tài nguyên hoặc cùng dùng một khóa nghiệp vụ.
-- **Dữ liệu quy mô:** số lượng và phân bố đủ để đo truy vấn, tải, phân trang và xử lý batch.
-- **Dữ liệu lỗi phục hồi:** giao dịch dở dang, event trùng, event đến muộn, retry và trạng thái không nhất quán có kiểm soát.
+- **Valid baseline data (happy path):** valid records for successful flows.
+- **Boundary data:** min/max values, length limits, boundary timestamps, zero or near-limit quantities.
+- **Invalid data:** missing fields, wrong formats, out-of-range values, nonexistent references.
+- **State data:** newly created, processing, completed, failed, canceled, expired, or needing reconciliation.
+- **Relational data:** parent/child records, foreign keys, accounts, tenants, roles, and cross-references.
+- **Concurrency data:** multiple requests updating one resource or using the same business key simultaneously.
+- **Scale data:** volumes and distributions sufficient to measure queries, load, pagination, and batch processing.
+- **Fault-recovery data:** in-flight transactions, duplicate events, late events, retries, and controlled inconsistent states.
 
-Không cần tạo tất cả loại dữ liệu cho mọi đợt kiểm thử. Chọn theo rủi ro, mục tiêu và test case.
+Not every cycle needs all data types. Choose based on risks, objectives, and test cases.
 
-### 3.2. Xác định nguồn dữ liệu
+### 3.2. Identifying data sources
 
-Các nguồn phổ biến:
+Common sources:
 
-| Nguồn | Ưu điểm | Rủi ro/giới hạn | Khi phù hợp |
+| Source | Advantages | Risks/limitations | When suitable |
 | --- | --- | --- | --- |
-| Dữ liệu tổng hợp (synthetic) | Chủ động, an toàn hơn, dễ tái tạo và tạo trường hợp hiếm | Có thể không phản ánh phân bố hoặc tương quan thực | Unit, integration, E2E và nhiều bài tải |
-| Dữ liệu giả lập thủ công | Dễ hiểu, phù hợp kịch bản nhỏ | Khó duy trì khi schema hoặc quy tắc thay đổi | Test case cụ thể, demo và exploratory |
-| Factory/fixture tự động | Tạo dữ liệu theo mã, có thể version hóa | Có thể phụ thuộc thứ tự hoặc tạo dữ liệu không thực tế | CI và test lặp lại |
-| Snapshot đã xử lý | Giữ được một phần cấu trúc và phân bố | Cần kiểm soát nhận diện lại, quyền và vòng đời | Kiểm thử cần dữ liệu gần thực tế |
-| Sandbox của nhà cung cấp | Kiểm tra được giao thức và hành vi tích hợp đã hỗ trợ | Có thể khác production, dữ liệu và tình huống bị giới hạn | Contract và integration với bên ngoài |
-| Dữ liệu production trực tiếp | Đại diện cao | Rủi ro riêng tư, bảo mật, tác động thật và tuân thủ | Chỉ trong trường hợp đặc biệt có căn cứ và phê duyệt rõ |
+| Synthetic data | Controllable, safer, easy to recreate and model rare cases | May not reflect real distributions or correlations | Unit, integration, E2E, and many load tests |
+| Handcrafted mock data | Easy to understand, fits small scenarios | Hard to maintain as schemas or rules change | Specific test cases, demos, and exploratory |
+| Automated factories/fixtures | Code-driven, versionable | Can create order dependencies or unrealistic records | CI and repeatable tests |
+| Processed snapshots | Retains partial structure and distribution | Requires re-identification, access, and lifecycle controls | Tests needing near-real data |
+| Provider sandboxes | Tests supported protocols and integration behavior | May differ from production; data and scenarios limited | External contracts and integrations |
+| Direct production data | High realism | Privacy, security, real side effects, and compliance risks | Only in exceptional cases with clear justification and approval |
 
-Ưu tiên dữ liệu tổng hợp hoặc dữ liệu đã xử lý phù hợp. Không sao chép dữ liệu production vào môi trường test chỉ vì đó là cách nhanh nhất để có dữ liệu.
+Prefer synthetic or properly processed data. Never copy production data into test environments merely because it is the fastest way to get data.
 
-### 3.3. Phân loại và tối thiểu hóa
+### 3.3. Classification and minimization
 
-Trước khi tạo hoặc tiếp nhận dữ liệu, xác định:
+Before creating or ingesting data, check:
 
-- Có thông tin cá nhân, tài chính, xác thực, sức khỏe hoặc bí mật thương mại không?
-- Dữ liệu được phân loại theo chính sách nào?
-- Mục đích kiểm thử có thực sự cần từng trường không?
-- Có thể dùng dữ liệu giả, mask, tokenization hoặc giả danh hóa không?
-- Ai được truy cập, ở môi trường nào và trong thời gian bao lâu?
-- Dữ liệu có được export, đính kèm ticket hoặc đưa vào log không?
+- Does it contain personal, financial, authentication, health, or trade-secret information?
+- How is the data classified under policy?
+- Does the test purpose truly require every field?
+- Can fake data, masking, tokenization, or pseudonymization be used?
+- Who gets access, in which environment, and for how long?
+- Could data be exported, attached to tickets, or written into logs?
 
-Chỉ lấy trường và số lượng bản ghi cần thiết. Dữ liệu đã giả danh vẫn có thể nhạy cảm nếu còn bảng ánh xạ hoặc khả năng liên kết. Xóa tên và email không tự động làm dữ liệu ẩn danh.
+Take only the fields and record counts needed. Pseudonymized data remains sensitive if a mapping table or linkage risk exists. Stripping names and emails does not automatically anonymize data.
 
-### 3.4. Xác định cấu trúc và quan hệ
+### 3.4. Defining structure and relationships
 
-Với mỗi bộ dữ liệu, ghi:
+For each dataset, document:
 
-- Entity/bảng và trường bắt buộc.
-- Khóa chính, khóa ngoại và quy tắc duy nhất.
-- Quan hệ giữa tài khoản, tenant, đơn hàng, thanh toán và giao dịch.
-- Giá trị mặc định, nullability và ràng buộc.
-- Trạng thái ban đầu và các chuyển trạng thái hợp lệ.
-- Ngày giờ, múi giờ, tiền tệ, đơn vị đo và độ chính xác.
-- Quy tắc tạo ID hoặc business key.
+- Entities/tables and required fields.
+- Primary keys, foreign keys, and uniqueness rules.
+- Relationships across accounts, tenants, orders, payments, and transactions.
+- Default values, nullability, and constraints.
+- Initial states and valid state transitions.
+- Dates, time zones, currencies, units, and precision.
+- ID or business-key generation rules.
 
-Ví dụ, test hoàn tiền cần một đơn đã thanh toán, một payment record hợp lệ, số tiền còn có thể hoàn, trạng thái không bị khóa và quyền của người yêu cầu. Chỉ tạo một bản ghi order mà thiếu payment reference sẽ không đủ để kiểm tra luồng hoàn tiền.
+For example, a refund test needs a paid order, a valid payment record, a refundable balance, an unlocked status, and proper caller permissions. Creating an order record without a payment reference is insufficient to test refunds.
 
-## 4. Tạo bộ dữ liệu có thể tái lập
+## 4. Creating Reproducible Datasets
 
-Test cần chạy lặp lại với kết quả có thể so sánh. Dữ liệu chuẩn bị thủ công một lần thường dễ bị thay đổi hoặc bị test khác làm nhiễm.
+Tests must run repeatedly with comparable results. Manually prepared one-off data easily mutates or gets polluted by other tests.
 
-### 4.1. Dùng factory, fixture và seed script
+### 4.1. Using factories, fixtures, and seed scripts
 
-- **Factory:** tạo entity hợp lệ với giá trị mặc định, cho phép ghi đè thuộc tính cần kiểm tra.
-- **Fixture:** mô tả một tập dữ liệu cụ thể cho test hoặc nhóm test.
-- **Seed script:** nạp dữ liệu ban đầu vào môi trường.
-- **Migration/initializer:** tạo schema và cấu hình cần thiết trước khi nạp dữ liệu.
+- **Factory:** creates valid entities with defaults while allowing overrides for attributes under test.
+- **Fixture:** describes a specific dataset for a test or test group.
+- **Seed script:** loads initial data into an environment.
+- **Migration/initializer:** sets up schemas and required configuration before seeding.
 
-Ví dụ giả mã tạo đơn hàng:
+Illustrative pseudocode for creating an order:
 
 ```javascript
 const customer = await createCustomer({
@@ -146,11 +146,11 @@ const payment = await createPayment({
 });
 ```
 
-Đây là ví dụ minh họa; tên hàm và mô hình dữ liệu cần thay bằng factory thực tế của dự án. Dữ liệu phải tạo trong namespace test riêng và không gọi hệ thống thanh toán thật.
+This is an illustrative example; function names and data models must be replaced with your project's real factories. Data must be created inside an isolated test namespace without calling live payment systems.
 
-### 4.2. Dữ liệu phải có định danh theo lần chạy
+### 4.2. Data must carry per-run identifiers
 
-Để tránh test đè lên nhau, dùng một testRunId hoặc namespace riêng:
+To prevent tests from overwriting one another, use a dedicated `testRunId` or namespace:
 
 ```text
 RUN_ID: ci-58214
@@ -160,337 +160,337 @@ ORDER: order-ci-58214-001
 IDEMPOTENCY_KEY: idem-ci-58214-order-001
 ```
 
-Quy tắc định danh cần:
+Naming rules should ensure:
 
-- Không trùng giữa các job hoặc worker chạy song song.
-- Có thể truy tìm tất cả dữ liệu thuộc một lần chạy.
-- Không chứa bí mật hoặc thông tin cá nhân thật.
-- Có thể dùng để dọn dữ liệu sau khi hoàn tất.
+- No collisions across parallel jobs or workers.
+- All data belonging to one run is traceable.
+- No secrets or real personal data are embedded.
+- Identifiers can be used to clean up after completion.
 
-Nếu dùng ID ngẫu nhiên, lưu ID đã tạo vào artifact hoặc log đã làm sạch để điều tra. Nếu dùng ID cố định, bảo đảm test run được cô lập và không chạy đồng thời trên cùng namespace.
+If using random IDs, save generated IDs to sanitized artifacts or logs for investigation. If using fixed IDs, guarantee runs are isolated and never execute concurrently in the same namespace.
 
-### 4.3. Làm sạch dữ liệu giữa các lần chạy
+### 4.3. Cleaning up data between runs
 
-Các chiến lược phổ biến:
+Common strategies:
 
-- Tạo database/schema/container mới cho mỗi test run.
-- Reset fixture về trạng thái chuẩn trước từng test.
-- Dùng transaction và rollback cho test có thể chạy trong một transaction.
-- Xóa dữ liệu theo testRunId sau khi test kết thúc.
-- Khôi phục snapshot đã biết nếu môi trường hỗ trợ.
+- Create a fresh database/schema/container per test run.
+- Reset fixtures to baseline state before each test.
+- Use transactions and rollback for tests runnable inside one transaction.
+- Delete records by `testRunId` after tests finish.
+- Restore a known snapshot if the environment supports it.
 
-Chọn phương án phù hợp với loại kiểm thử. Transaction rollback không phù hợp nếu test cần kiểm tra commit, event bất đồng bộ hoặc nhiều kết nối độc lập. Reset toàn bộ database có thể ảnh hưởng nhóm khác nếu môi trường dùng chung.
+Choose an approach suited to the test type. Transaction rollback does not work when tests verify commits, async events, or multiple independent connections. Resetting an entire database can disrupt other teams in shared environments.
 
-### 4.4. Xử lý thời gian và dữ liệu không ổn định
+### 4.4. Handling time and non-deterministic data
 
-Test có thể không ổn định nếu phụ thuộc đồng hồ thật, số ngẫu nhiên hoặc thứ tự không được bảo đảm.
+Tests become flaky if they rely on wall clocks, random numbers, or unguaranteed ordering.
 
-- Dùng clock có thể điều khiển hoặc truyền thời điểm rõ ràng khi kiểm thử quy tắc thời gian.
-- Đặt timezone và locale rõ ràng.
-- Tránh assertion dựa vào thứ tự nếu API không cam kết thứ tự.
-- Dùng seed ngẫu nhiên cố định khi cần tái hiện; lưu seed khi failure.
-- Không dùng sleep cố định thay cho chờ điều kiện hoặc trạng thái.
-- Đặt precision và rounding phù hợp với kiểu dữ liệu tiền tệ/số học.
+- Use controllable clocks or pass explicit timestamps when testing time rules.
+- Set time zones and locales explicitly.
+- Avoid order-dependent assertions if the API does not guarantee ordering.
+- Use fixed random seeds when reproducibility is needed; log seeds on failure.
+- Never use fixed sleeps instead of waiting for conditions or states.
+- Match precision and rounding to monetary/numeric data types.
 
-Ví dụ, kiểm thử mã giảm giá hết hạn cần xác định múi giờ cửa hàng, thời điểm hiệu lực và quy tắc thời điểm kết thúc có bao gồm hay không. Dùng thời gian máy chạy test không kiểm soát có thể khiến kết quả khác nhau theo ngày chạy.
+For example, testing expired discount codes requires knowing the store's time zone, validity window, and whether end boundaries are inclusive. Relying on uncontrolled test-runner system time can yield different results depending on when tests run.
 
-## 5. Quản lý trạng thái và tính nhất quán của dữ liệu
+## 5. Managing State and Data Consistency
 
-Nhiều lỗi tích hợp chỉ xuất hiện khi dữ liệu ở trạng thái chuyển tiếp hoặc không hoàn toàn nhất quán. Kế hoạch nên xác định trạng thái trước, thao tác và trạng thái mong đợi sau.
+Many integration bugs appear only when data is in transitional or partially consistent states. The plan should specify initial state, action, and expected final state.
 
-Ví dụ với đơn hàng:
+Example for orders:
 
-| Trạng thái ban đầu | Hành động | Trạng thái mong đợi | Trường hợp cần kiểm tra |
+| Initial state | Action | Expected state | Cases to check |
 | --- | --- | --- | --- |
-| DRAFT | Submit | PENDING_PAYMENT | Thiếu địa chỉ hoặc giỏ hàng rỗng |
-| PENDING_PAYMENT | Payment success | PAID/CONFIRMED theo hợp đồng | Callback trùng hoặc đến muộn |
-| PENDING_PAYMENT | Payment timeout | PAYMENT_PENDING/UNKNOWN | Provider đã nhận nhưng phản hồi bị mất |
-| PAID | Cancel request | CANCELED hoặc REFUND_PENDING theo quy tắc | Hủy đồng thời với giao hàng |
-| REFUND_PENDING | Provider refund success | REFUNDED | Callback thất bại hoặc retry |
+| DRAFT | Submit | PENDING_PAYMENT | Missing address or empty cart |
+| PENDING_PAYMENT | Payment success | PAID/CONFIRMED per contract | Duplicate or late callbacks |
+| PENDING_PAYMENT | Payment timeout | PAYMENT_PENDING/UNKNOWN | Provider received call but response lost |
+| PAID | Cancel request | CANCELED or REFUND_PENDING per rules | Cancellation racing with shipment |
+| REFUND_PENDING | Provider refund success | REFUNDED | Callback failure or retries |
 
-Không giả định mọi dịch vụ cập nhật trạng thái cùng lúc. Nếu hệ thống bất đồng bộ, xác định trạng thái trung gian hợp lệ, thời hạn chờ và điều kiện hoàn tất.
+Do not assume all services update state simultaneously. If the system is asynchronous, define valid intermediate states, wait deadlines, and completion criteria.
 
-### 5.1. Kiểm tra tính nhất quán giữa các hệ thống
+### 5.1. Checking cross-system consistency
 
-Với dữ liệu xuyên dịch vụ, kiểm tra:
+For cross-service data, check:
 
-- Cùng business key được liên kết giữa các hệ thống.
-- Tổng tiền, tiền tệ và trạng thái nhất quán.
-- Event được phát và tiêu thụ đúng theo hợp đồng.
-- Retry không tạo tác động nghiệp vụ trùng.
-- Bản ghi thất bại có thể được đối soát hoặc phục hồi.
-- Dữ liệu cuối cùng đạt trạng thái mong đợi trong giới hạn thời gian đã xác định.
+- The same business key links across systems.
+- Totals, currencies, and statuses remain consistent.
+- Events are emitted and consumed per contract.
+- Retries do not create duplicate business side effects.
+- Failed records can be reconciled or recovered.
+- Data reaches expected final state within defined time limits.
 
-Không chỉ xác minh API trả `200` hoặc `202`. Cần kiểm tra kết quả nghiệp vụ và dữ liệu downstream khi mục tiêu yêu cầu.
+Do not check only that an API returned `200` or `202`. Check business outcomes and downstream records when objectives require it.
 
-## 6. Lập kế hoạch dữ liệu theo loại kiểm thử
+## 6. Planning Data by Test Type
 
-### Unit và component
+### Unit and component
 
-Dùng dữ liệu nhỏ, rõ, tập trung vào một quy tắc. Chuẩn bị các giá trị bình thường, biên, null, thiếu, không hợp lệ và trạng thái đặc biệt. Ưu tiên factory đơn giản để test đọc được và không phụ thuộc database thật nếu không cần.
+Use small, clear datasets focused on single rules. Prepare normal, boundary, null, missing, invalid, and special-state values. Prefer simple factories so tests remain readable and avoid real databases unless needed.
 
 ### Integration
 
-Chuẩn bị schema, quan hệ, transaction và dữ liệu tham chiếu. Kiểm tra cả trạng thái trước/sau, rollback, retry, duplicate và xử lý lỗi. Có thể dùng container hoặc database riêng để kiểm soát phiên bản và vòng đời.
+Prepare schemas, relationships, transactions, and reference data. Test before/after states, rollbacks, retries, duplicates, and error handling. Containers or dedicated databases can control versions and lifecycles.
 
 ### API/contract
 
-Chuẩn bị payload hợp lệ, payload sai schema, trường tùy chọn, trường không hỗ trợ, phiên bản contract và trạng thái xác thực. Lưu bộ ví dụ request/response đã loại bỏ bí mật.
+Prepare valid payloads, schema errors, optional fields, unsupported fields, contract versions, and auth states. Store secret-free sample requests/responses.
 
 ### System/E2E
 
-Chuẩn bị tài khoản, quyền, tenant, dữ liệu nghiệp vụ và trạng thái phụ thuộc. Dùng dữ liệu ổn định nhưng có định danh riêng cho test run. Có cơ chế dọn dẹp nếu luồng tạo nhiều tài nguyên.
+Prepare accounts, roles, tenants, business data, and dependency states. Use stable data scoped by run identifiers. Include cleanup if flows create many resources.
 
 ### Performance
 
-Chuẩn bị dữ liệu đủ lớn và có phân bố phù hợp: số bản ghi, độ lệch phân bố, quan hệ, độ dài trường, mức độ truy cập và tỷ lệ đọc/ghi. Ghi cách nạp dữ liệu, trạng thái cache, cấu hình index và thời gian warm-up.
+Prepare large datasets with realistic distributions: record counts, skew, relationships, field lengths, access patterns, and read/write ratios. Document data loading, cache state, index config, and warm-up times.
 
-Không dùng một database trống để kết luận hiệu năng truy vấn production. Kích thước và phân bố dữ liệu có thể làm thay đổi kế hoạch truy vấn, cache và lock contention.
+Never use an empty database to judge production query performance. Data volume and distribution change query plans, caching, and lock contention.
 
 ### Resilience/recovery
 
-Chuẩn bị dữ liệu và giao dịch đang ở các trạng thái có thể bị ảnh hưởng: đang xử lý, đã commit một phần, chờ callback, event trong queue và bản ghi cần đối soát. Xác minh sau phục hồi không mất hoặc nhân đôi tác động nghiệp vụ.
+Prepare data and transactions in vulnerable states: in-flight, partially committed, awaiting callback, queued events, and records needing reconciliation. Verify after recovery that no business effects are lost or doubled.
 
-## 7. Lập kế hoạch môi trường kiểm thử
+## 7. Planning Test Environments
 
-Môi trường phải đáp ứng mục tiêu của test, có cấu hình được biết và quyền truy cập phù hợp. Không có một môi trường duy nhất phù hợp cho mọi loại kiểm thử.
+Environments must match test objectives, have known configurations, and enforce appropriate access controls. No single environment fits every test type.
 
-### 7.1. Chọn môi trường theo mục tiêu
+### 7.1. Choosing environments by objective
 
-| Môi trường | Dùng cho | Điều cần kiểm soát |
+| Environment | Used for | What to control |
 | --- | --- | --- |
-| Local/development | Unit, component, gỡ lỗi và thử nghiệm nhanh | Phiên bản runtime, dependency, config và dữ liệu cục bộ |
-| CI ephemeral | Unit/integration tự động, chạy song song | Khởi tạo, cô lập, quota, cache và dọn dẹp |
-| Shared test/QA | Kiểm thử tích hợp, chức năng và hồi quy | Lịch dùng chung, dữ liệu, phiên bản deploy và quyền |
-| Staging/pre-production | E2E, release rehearsal và kiểm tra gần production | Cấu hình, dữ liệu đã xử lý, phụ thuộc và giới hạn khác biệt |
-| Performance environment | Load, stress, soak và capacity | Tài nguyên, topology, tải nền và điều kiện đo |
-| Sandbox/vendor test | Tích hợp với nhà cung cấp | Endpoint, credential, test account, quota và khác biệt sandbox |
+| Local/development | Unit, component, debugging, and rapid trials | Runtime versions, dependencies, config, and local data |
+| CI ephemeral | Automated unit/integration, parallel runs | Provisioning, isolation, quotas, caches, and cleanup |
+| Shared test/QA | Integration, functional, and regression testing | Shared schedule, data, deployed versions, and permissions |
+| Staging/pre-production | E2E, release rehearsal, and production-like checks | Configuration, sanitized data, dependencies, and differences |
+| Performance environment | Load, stress, soak, and capacity | Resources, topology, background load, and measurement conditions |
+| Sandbox/vendor test | External provider integration | Endpoints, credentials, test accounts, quotas, and sandbox gaps |
 
-Chọn môi trường thấp nhất đáp ứng mục tiêu. Một unit test không cần staging; một bài đo tải không nên chạy trên môi trường chia sẻ không kiểm soát.
+Choose the lowest environment that satisfies the objective. A unit test does not need staging; a load test should not run on an uncontrolled shared environment.
 
-### 7.2. Ghi cấu hình môi trường
+### 7.2. Recording environment configuration
 
-Với mỗi môi trường, ghi:
+For each environment, record:
 
-- Tên, mục đích, owner và cách yêu cầu quyền.
-- Phiên bản ứng dụng, image digest, runtime và dependency.
-- CPU, memory, instance, database, broker và cache.
-- Network, DNS, certificate, firewall và endpoint.
-- Feature flag, biến cấu hình và secret reference.
-- Dữ liệu, cách reset và lịch sử thay đổi.
-- Monitoring, log, trace và dashboard.
-- Lịch bảo trì, giới hạn sử dụng và người hỗ trợ.
+- Name, purpose, owner, and how to request access.
+- App versions, image digests, runtimes, and dependencies.
+- CPU, memory, instances, databases, brokers, and caches.
+- Network, DNS, certificates, firewalls, and endpoints.
+- Feature flags, config variables, and secret references.
+- Data, reset procedures, and change history.
+- Monitoring, logs, traces, and dashboards.
+- Maintenance windows, usage limits, and support contacts.
 
-Không lưu giá trị secret thật vào tài liệu. Chỉ ghi tên secret, vị trí trong secret manager hoặc quy trình xin cấp.
+Never store real secret values in documentation. Record only secret names, secret manager paths, or request procedures.
 
-### 7.3. Đánh giá mức độ tương đồng với production
+### 7.3. Assessing production parity
 
-Không phải staging cần giống production ở mọi chi tiết. Hãy so sánh những yếu tố ảnh hưởng đến kết quả:
+Staging need not mirror production in every detail. Compare factors that affect results:
 
-- Phiên bản runtime, thư viện và database.
-- Topology, số instance và cơ chế scale.
-- Network latency, TLS, DNS và giới hạn kết nối.
-- Cấu hình retry, timeout, cache và queue.
-- Kích thước và phân bố dữ liệu.
-- Quyền, danh tính và chính sách bảo mật.
-- Tích hợp thật hay sandbox/mocked.
+- Runtime, library, and database versions.
+- Topology, instance counts, and scaling mechanisms.
+- Network latency, TLS, DNS, and connection limits.
+- Retry, timeout, cache, and queue settings.
+- Data size and distribution.
+- Permissions, identity, and security policies.
+- Real integrations vs. sandboxes/mocks.
 
-Đánh dấu khác biệt quan trọng và tác động tới kết luận. Nếu staging có một instance trong khi production có nhiều instance, test race condition hoặc failover có thể chưa đại diện.
+Highlight significant differences and their impact on conclusions. If staging runs one instance while production runs many, race condition or failover tests may not be representative.
 
-### 7.4. Quản lý môi trường dùng chung
+### 7.4. Managing shared environments
 
-Môi trường dùng chung cần quy tắc để tránh test run can thiệp lẫn nhau:
+Shared environments need rules to keep test runs from interfering with each other:
 
-- Đặt lịch hoặc đặt chỗ cho test tải và thay đổi cấu hình lớn.
-- Dùng tenant, schema, queue hoặc namespace riêng.
-- Ghi phiên bản đang được triển khai và thông báo thay đổi.
-- Không reset database hoặc xóa tài nguyên của nhóm khác.
-- Có người quản lý quyền triển khai và quyền truy cập.
-- Ghi nhận sự cố môi trường và thời gian không sẵn sàng.
+- Reserve time slots for load tests and major config changes.
+- Use dedicated tenants, schemas, queues, or namespaces.
+- Record deployed versions and announce changes.
+- Do not reset databases or delete other teams' resources.
+- Maintain clear deployment and access governance.
+- Log environment incidents and downtime.
 
-Nếu test cần thay đổi cấu hình toàn môi trường, phải phối hợp với owner và có cửa sổ thực hiện rõ.
+If a test requires environment-wide config changes, coordinate with the owner and schedule a clear window.
 
-## 8. Cô lập và kiểm soát truy cập môi trường
+## 8. Environment Isolation and Access Control
 
-Cô lập giúp kiểm thử không ảnh hưởng người dùng thật hoặc nhóm khác.
+Isolation prevents testing from affecting real users or other teams.
 
-Các biện pháp:
+Measures:
 
-- Tách tài khoản, endpoint, database và network giữa test với production.
-- Dùng danh tính riêng cho người và service account.
-- Cấp quyền tối thiểu theo vai trò, hành động và thời hạn.
-- Không dùng credential production trong CI hoặc test script.
-- Bảo vệ secret bằng secret manager hoặc cơ chế được tổ chức phê duyệt.
-- Tắt hoặc mock thao tác có thể gây giao dịch thật, gửi email/SMS thật hoặc cập nhật dữ liệu thật.
-- Ghi audit log cho thay đổi quyền, cấu hình và feature flag.
+- Separate accounts, endpoints, databases, and networks between test and production.
+- Use distinct identities for humans and service accounts.
+- Grant least privilege by role, action, and duration.
+- Never use production credentials in CI or test scripts.
+- Protect secrets via a secret manager or organization-approved mechanism.
+- Disable or mock actions that could trigger real transactions, real emails/SMS, or live data updates.
+- Keep audit logs for permission, configuration, and feature-flag changes.
 
-Kiểm tra rõ môi trường đang trỏ tới đâu trước khi chạy test có tác động ghi. Một biến cấu hình sai có thể khiến test tự động gọi production dù tên job ghi là `staging-test`.
+Double-check which environment tests point to before running write-heavy suites. One misconfigured variable can send automated tests against production even if the job is named `staging-test`.
 
-### 8.1. Cổng an toàn trước khi chạy
+### 8.1. Pre-run safety gates
 
-Trước test run, xác minh:
+Before any test run, verify:
 
-1. Base URL và DNS thuộc môi trường dự kiến.
-2. Tài khoản và credential là tài khoản test.
-3. Database/schema/tenant thuộc test run.
-4. Payment, email, SMS hoặc dịch vụ ghi ngoài dùng sandbox/mock.
-5. Không có khóa hoặc token production trong biến môi trường.
-6. Có giới hạn lưu lượng và quyền ghi phù hợp.
-7. Có cơ chế dừng nếu phát hiện nhầm môi trường.
+1. Base URLs and DNS belong to the target test environment.
+2. Accounts and credentials are test accounts.
+3. Databases/schemas/tenants belong to the test run.
+4. Payment, email, SMS, or external write services point to sandboxes/mocks.
+5. No production keys or tokens exist in environment variables.
+6. Appropriate traffic limits and write scopes are enforced.
+7. An abort mechanism exists if an environment mismatch is detected.
 
-Với job CI, nên kiểm tra các điều kiện này tự động khi có thể, ví dụ kiểm tra host allowlist, environment label hoặc tài khoản dịch vụ.
+In CI jobs, automate these checks wherever possible—such as validating host allowlists, environment labels, or service accounts.
 
-## 9. Lập danh mục dịch vụ bên ngoài
+## 9. Cataloging External Services
 
-Dịch vụ bên ngoài có thể là nhà cung cấp thanh toán, gửi email/SMS, định danh, bản đồ, vận chuyển, dữ liệu, hệ thống đối tác hoặc API do nhóm khác quản lý.
+External services include payment providers, email/SMS gateways, identity providers, maps, shipping carriers, data feeds, partner systems, or APIs managed by other teams.
 
-Với mỗi phụ thuộc, ghi:
+For each dependency, record:
 
-- Tên dịch vụ và chức năng sử dụng.
-- Provider/owner và đầu mối hỗ trợ.
-- Endpoint theo từng môi trường.
-- Giao thức, phiên bản API và hợp đồng.
-- Cách xác thực, secret reference và thời hạn credential.
-- Sandbox, mock, stub hoặc fake hiện có.
-- Quota, rate limit, giới hạn dữ liệu và thời gian sẵn sàng.
-- Callback/webhook, IP allowlist và chứng thư nếu có.
-- Các lỗi có thể mô phỏng và cách kiểm tra.
-- Hành vi khi timeout, retry, circuit breaker và fallback.
-- Dữ liệu hoặc tác động thật có thể phát sinh.
+- Service name and used capabilities.
+- Provider/owner and support contact.
+- Endpoints per environment.
+- Protocol, API version, and contract.
+- Auth mechanism, secret reference, and credential expiry.
+- Available sandbox, mock, stub, or fake.
+- Quotas, rate limits, data limits, and availability windows.
+- Callbacks/webhooks, IP allowlists, and certificates if any.
+- Simulatable errors and how to trigger them.
+- Timeout, retry, circuit breaker, and fallback behavior.
+- Any real data or real side effects that could occur.
 
-### 9.1. Ma trận phụ thuộc
+### 9.1. Dependency matrix
 
-| Dịch vụ | Mục đích | Phương án test | Rủi ro/giới hạn | Owner |
+| Service | Purpose | Test approach | Risks/limitations | Owner |
 | --- | --- | --- | --- | --- |
-| Payment provider | Authorize, capture, refund và callback | Sandbox + contract test + mô phỏng lỗi | Sandbox có thể không phản ánh hết settlement thực | Payments owner |
-| Email/SMS gateway | Gửi thông báo | Fake local hoặc sandbox recipient | Quota, độ trễ và nguy cơ gửi tới người thật | Notification owner |
-| Inventory service | Kiểm tra và giữ tồn kho | Test environment hoặc service virtualization | Dữ liệu chia sẻ và race condition | Inventory owner |
-| Identity provider | Đăng nhập và token | Tenant test/sandbox | Token expiry, MFA và policy khác production | Identity owner |
-| Shipping partner | Tạo vận đơn và tracking | Sandbox hoặc mock contract | Trạng thái thực tế và webhook có thể không đầy đủ | Logistics owner |
+| Payment provider | Authorize, capture, refund, and callbacks | Sandbox + contract tests + fault simulation | Sandbox may not reflect real settlement | Payments owner |
+| Email/SMS gateway | Send notifications | Local fake or sandbox recipient | Quotas, latency, and risk of emailing real users | Notification owner |
+| Inventory service | Check and reserve stock | Test environment or service virtualization | Shared data and race conditions | Inventory owner |
+| Identity provider | Login and tokens | Test/sandbox tenant | Token expiry, MFA, and policy differ from production | Identity owner |
+| Shipping partner | Create shipments and track | Sandbox or contract mocks | Real states and webhooks may be incomplete | Logistics owner |
 
-Ma trận phải phản ánh phụ thuộc thực tế của dự án. Không mặc định mọi nhà cung cấp đều có sandbox hoặc mọi sandbox đều hỗ trợ mọi tình huống.
+The matrix must reflect actual project dependencies. Never assume every provider offers a sandbox or that every sandbox supports every scenario.
 
-## 10. Chọn cách kiểm thử dịch vụ bên ngoài
+## 10. Choosing How to Test External Services
 
-Có bốn cách thường dùng, mỗi cách cung cấp loại bằng chứng khác nhau.
+Four approaches are commonly used, each delivering different kinds of evidence.
 
-### 10.1. Kết nối sandbox hoặc test environment của provider
+### 10.1. Connecting to a provider sandbox or test environment
 
-Sandbox cho phép gửi request theo giao thức thật tới môi trường được nhà cung cấp dành cho kiểm thử.
+A sandbox lets you send real-protocol requests to a vendor-provided testing environment.
 
-Phù hợp để xác minh:
+Suitable for verifying:
 
-- Cách xác thực và cấu trúc request/response.
-- Mã trạng thái, mã lỗi và schema.
-- Callback/webhook và quy trình đăng ký endpoint.
-- Một số trạng thái nghiệp vụ mô phỏng được nhà cung cấp hỗ trợ.
+- Authentication and request/response structure.
+- Status codes, error codes, and schemas.
+- Callbacks/webhooks and endpoint registration flows.
+- Business states explicitly simulated by the provider.
 
-Giới hạn cần ghi:
+Limitations to note:
 
-- Dữ liệu và tài khoản có thể được reset hoặc giới hạn.
-- Hành vi tải, độ trễ, quota và tính sẵn sàng có thể khác production.
-- Một số lỗi hiếm, đối soát hoặc settlement thật không thể mô phỏng.
-- Provider có thể thay đổi sandbox hoặc ngừng hỗ trợ endpoint.
+- Data and accounts may be reset or restricted.
+- Load, latency, quotas, and availability may differ from production.
+- Rare failures, reconciliation, or live settlement cannot be fully simulated.
+- Providers may alter sandboxes or deprecate endpoints.
 
-Sandbox là bằng chứng tích hợp hữu ích nhưng không tự chứng minh hành vi production giống hệt.
+Sandboxes provide valuable integration evidence but do not automatically prove identical production behavior.
 
-### 10.2. Mock và stub
+### 10.2. Mocks and stubs
 
-- **Stub** trả về phản hồi đã định cho lời gọi cụ thể, thường dùng để điều khiển dữ liệu đầu vào của test.
-- **Mock** mô phỏng một cộng tác viên và cho phép kiểm tra tương tác như lời gọi, tham số hoặc số lần gọi.
+- **Stubs** return predefined responses for specific calls, typically to control test inputs.
+- **Mocks** simulate collaborators and allow verifying interactions such as calls, arguments, or call counts.
 
-Mock/stub hữu ích khi cần kiểm tra nhánh lỗi, timeout, response hiếm hoặc tránh phụ thuộc mạng. Tuy nhiên, mock có thể sai hợp đồng nếu không được đồng bộ với provider.
+Mocks/stubs excel at testing error branches, timeouts, and rare responses or avoiding network dependencies. However, mocks can drift from real contracts if not kept synchronized with the provider.
 
-### 10.3. Fake hoặc service virtualization
+### 10.3. Fakes or service virtualization
 
-Fake là một triển khai đơn giản có hành vi thực tế hơn stub, ví dụ một kho lưu trữ trong bộ nhớ hoặc dịch vụ thanh toán giả lập có state. Service virtualization mô phỏng một dịch vụ qua giao diện và hành vi đã mô tả.
+A fake is a simplified working implementation with richer state than a stub, such as an in-memory store or stateful payment simulator. Service virtualization simulates a service via documented interfaces and behaviors.
 
-Phù hợp để:
+Suitable for:
 
-- Chạy test nhanh, ổn định và lặp lại.
-- Mô phỏng phản hồi lỗi hoặc thời gian chờ.
-- Kiểm soát trạng thái, dữ liệu và thứ tự sự kiện.
-- Giảm phụ thuộc vào sandbox không ổn định hoặc có quota.
+- Running fast, stable, repeatable tests.
+- Simulating error responses or delays.
+- Controlling state, data, and event ordering.
+- Reducing reliance on unstable or quota-limited sandboxes.
 
-Fake/virtual service cần được kiểm chứng với hợp đồng thật. Nếu mô phỏng sai hành vi, test có thể xanh nhưng tích hợp thật vẫn lỗi.
+Fakes/virtual services must be validated against real contracts. If simulated behavior is wrong, tests pass while real integration breaks.
 
 ### 10.4. Contract testing
 
-Contract test xác minh provider và consumer hiểu cùng một giao diện: schema, trường bắt buộc, mã lỗi, kiểu dữ liệu và quy tắc tương thích.
+Contract tests verify providers and consumers share the same interface understanding: schemas, required fields, error codes, data types, and compatibility rules.
 
-Contract testing giúp phát hiện lệch giao diện mà không cần chạy toàn bộ hành trình với provider thật. Tuy nhiên, nó không thay thế kiểm tra vận hành như latency, quota, độ sẵn sàng hoặc settlement.
+Contract testing detects interface drift without running full end-to-end journeys against real providers. However, it does not replace operational checks like latency, quotas, availability, or settlement.
 
-### 10.5. So sánh lựa chọn
+### 10.5. Comparing options
 
-| Phương án | Bằng chứng tốt nhất | Điểm yếu chính |
+| Option | Best evidence | Primary weakness |
 | --- | --- | --- |
-| Sandbox | Tích hợp giao thức và luồng được provider hỗ trợ | Khác production, giới hạn tình huống |
-| Mock/stub | Logic consumer và xử lý nhánh phản hồi có kiểm soát | Dễ lệch hợp đồng |
-| Fake/virtual service | Luồng trạng thái và tình huống lặp lại ổn định | Hành vi mô phỏng có thể không đầy đủ |
-| Contract test | Tương thích schema và giao diện | Không chứng minh chất lượng vận hành end-to-end |
-| Production verification có kiểm soát | Một số hành vi thực tế sau release | Có tác động thật, cần quy trình và phê duyệt nghiêm ngặt |
+| Sandbox | Protocol integration and provider-supported flows | Differs from production, limited scenarios |
+| Mock/stub | Consumer logic and controlled response branches | Easily drifts from contract |
+| Fake/virtual service | Stateful flows and stable repeatable scenarios | Simulated behavior may be incomplete |
+| Contract test | Schema and interface compatibility | Does not prove end-to-end operational quality |
+| Controlled production verification | Real post-release behavior | Carries real impact, needs strict process and approval |
 
-Thường cần kết hợp nhiều phương án. Ví dụ, unit/integration dùng mock cho nhánh lỗi; contract test kiểm tra schema; sandbox xác minh luồng provider; production monitoring xác minh tín hiệu thực tế sau phát hành.
+Multiple options are usually combined. For example, unit/integration uses mocks for error branches; contract tests check schemas; sandboxes verify provider flows; production monitoring checks real post-release signals.
 
-## 11. Chuẩn bị tình huống lỗi của dịch vụ bên ngoài
+## 11. Preparing External Service Failure Scenarios
 
-Không chỉ kiểm tra phản hồi thành công. Dịch vụ bên ngoài có thể chậm, không sẵn sàng, trả dữ liệu sai định dạng hoặc phản hồi không rõ giao dịch đã được xử lý chưa.
+Do not test only happy responses. External services can be slow, unavailable, return malformed data, or respond ambiguously regarding whether a transaction executed.
 
-Các tình huống nên cân nhắc:
+Scenarios to consider:
 
-- Kết nối bị từ chối hoặc DNS không phân giải.
-- Timeout trước khi gửi request, trong khi gửi hoặc sau khi provider đã xử lý.
-- HTTP 4xx/5xx hoặc mã lỗi nghiệp vụ.
-- Response thiếu trường, sai kiểu hoặc có trường mới.
-- Rate limit/quota bị vượt.
-- Credential hết hạn, chữ ký không hợp lệ hoặc chứng thư hết hạn.
-- Callback trùng, đến muộn, sai thứ tự hoặc không đến.
-- Provider xử lý thành công nhưng client không nhận được response.
-- Retry tạo request trùng hoặc vượt giới hạn.
-- Circuit breaker mở và fallback được kích hoạt.
+- Connection refused or DNS resolution failure.
+- Timeouts before sending, mid-flight, or after provider processing.
+- HTTP 4xx/5xx or business error codes.
+- Missing fields, wrong types, or unexpected new fields in responses.
+- Exceeded rate limits/quotas.
+- Expired credentials, invalid signatures, or expired certificates.
+- Duplicate, late, out-of-order, or missing callbacks.
+- Provider succeeds while client receives no response.
+- Retries creating duplicate requests or exceeding limits.
+- Circuit breaker opening and fallback activation.
 
-### 11.1. Phân biệt timeout và kết quả không xác định
+### 11.1. Distinguishing timeouts from indeterminate outcomes
 
-Timeout không luôn có nghĩa provider chưa xử lý request. Có thể request đã được nhận và thực hiện nhưng response bị mất. Với giao dịch tài chính hoặc thao tác không idempotent, retry mù có thể tạo tác động trùng.
+A timeout does not always mean the provider failed to process the request. The call may have been received and executed while the response was lost. For financial transactions or non-idempotent actions, blind retries can cause duplicate effects.
 
-Test nên kiểm tra:
+Tests should verify:
 
-1. Client gửi request với idempotency key nếu hợp đồng hỗ trợ.
-2. Mô phỏng provider đã xử lý nhưng response bị mất.
-3. Client chuyển sang trạng thái chưa xác định hoặc truy vấn trạng thái theo quy tắc.
-4. Retry an toàn không tạo tác động nghiệp vụ trùng.
-5. Đối soát có thể xác định kết quả cuối.
+1. Client sends requests with an idempotency key when supported by the contract.
+2. Simulate provider completing the work while the response drops.
+3. Client enters an indeterminate state or queries status per rules.
+4. Safe retries do not duplicate business side effects.
+5. Reconciliation determines the final outcome.
 
-### 11.2. Webhook và callback
+### 11.2. Webhooks and callbacks
 
-Chuẩn bị endpoint nhận callback trong môi trường test và kiểm tra:
+Prepare callback-receiving endpoints in test environments and verify:
 
-- Xác minh chữ ký hoặc cơ chế xác thực.
-- Xử lý callback lặp.
-- Xử lý callback đến trước hoặc sau bước cập nhật nội bộ.
-- Không tin payload chỉ vì request đến từ địa chỉ quen thuộc.
-- Ghi nhận và xử lý callback sai schema.
-- Retry hoặc dead-letter theo hợp đồng.
-- Không để callback test gọi endpoint production.
+- Signature or authentication verification.
+- Handling duplicate callbacks.
+- Handling callbacks arriving before or after internal state updates.
+- Never trusting payloads solely because requests originate from a familiar IP.
+- Logging and handling schema-invalid callbacks.
+- Retries or dead-lettering per contract.
+- Ensuring test callbacks never hit production endpoints.
 
-### 11.3. Rate limit và quota
+### 11.3. Rate limits and quotas
 
-Biết giới hạn request, cửa sổ tính quota, phản hồi khi vượt giới hạn và chính sách retry. Không tạo tải lớn trên sandbox nếu chưa được nhà cung cấp cho phép. Dùng mock hoặc môi trường tải riêng để kiểm tra thuật toán backoff khi cần.
+Know request limits, quota windows, limit-exceeded responses, and retry policies. Never generate heavy load against a sandbox without provider permission. Use mocks or dedicated load environments when testing backoff algorithms.
 
-## 12. Quản lý credential, secret và endpoint
+## 12. Managing Credentials, Secrets, and Endpoints
 
-Thông tin truy cập là một phần của phương án, nhưng không nên lưu giá trị secret trong tài liệu hoặc mã nguồn.
+Access details are part of the plan, yet secret values should never be stored in documentation or source code.
 
-Cần xác định:
+Define:
 
-- Secret được lưu ở đâu và ai có quyền đọc?
-- Credential nào dành cho local, CI, staging và sandbox?
-- Cách cấp, xoay vòng, thu hồi và hết hạn?
-- Có phân biệt khóa test và khóa production rõ ràng không?
-- Callback URL và IP allowlist đã được đăng ký chưa?
-- Có log sử dụng credential mà không ghi lộ giá trị không?
+- Where secrets live and who may read them?
+- Which credentials apply to local, CI, staging, and sandbox?
+- How are they issued, rotated, revoked, and expired?
+- Are test keys clearly separated from production keys?
+- Are callback URLs and IP allowlists registered?
+- Is credential usage logged without exposing secret values?
 
-Ví dụ tài liệu chỉ nên ghi:
+Documents should record only references like:
 
 ```text
 PAYMENT_SANDBOX_BASE_URL: https://sandbox.example.invalid
@@ -499,198 +499,198 @@ PAYMENT_SANDBOX_CLIENT_SECRET: secret-manager/ref/payment-sandbox-client-secret
 PAYMENT_WEBHOOK_TEST_URL: https://test.example.invalid/webhooks/payment
 ```
 
-Các hostname `.invalid` trong ví dụ là placeholder. Thay bằng endpoint do tổ chức hoặc nhà cung cấp cấp; không đoán URL thật. Giá trị bí mật chỉ được lấy từ secret manager theo quyền đã duyệt.
+The `.invalid` hostnames in the example are placeholders. Replace them with endpoints provisioned by your organization or provider; never guess real URLs. Secret values must only be fetched from a secret manager under approved permissions.
 
-## 13. Xử lý phụ thuộc không sẵn sàng
+## 13. Handling Unavailable Dependencies
 
-Phụ thuộc có thể không sẵn sàng đúng thời điểm kiểm thử. Kế hoạch cần xác định trước:
+Dependencies may be down at test time. The plan must predefine:
 
-- Ai xác nhận trạng thái và thời gian sẵn sàng?
-- Có cửa sổ bảo trì hoặc quota reset không?
-- Có sandbox thay thế, mock hoặc fake không?
-- Phần nào vẫn có thể kiểm thử độc lập?
-- Kết quả nào sẽ bị xem là blocked thay vì fail?
-- Khi nào cần dời lịch hoặc escalation?
+- Who confirms availability status and restoration ETAs?
+- Are there maintenance windows or quota resets?
+- Are backup sandboxes, mocks, or fakes available?
+- What parts can still be tested independently?
+- Which outcomes count as blocked instead of failed?
+- When to reschedule or escalate?
 
-Không nên gắn nhãn lỗi sản phẩm khi test chưa chạy được vì provider sandbox down. Đồng thời, không nên đổi sang mock rồi tuyên bố đã xác minh tích hợp thật. Báo cáo phải nói rõ phương án nào đã được dùng và loại bằng chứng nào có/không có.
+Do not file product defects when tests could not run because a provider sandbox went down. At the same time, never switch to mocks and claim real integration passed. Reports must state which option ran and what evidence is present or missing.
 
-### Ma trận dự phòng
+### Fallback matrix
 
-| Phụ thuộc | Phương án chính | Phương án dự phòng | Giới hạn khi dùng dự phòng |
+| Dependency | Primary option | Fallback option | Limitation when using fallback |
 | --- | --- | --- | --- |
-| Payment provider | Sandbox | Mock + contract test | Không xác minh luồng thật của provider |
-| Email gateway | Test recipient trong sandbox | Fake mail server | Không xác minh khả năng giao thư của provider |
-| Inventory service | Shared test environment | Virtual service theo contract | Không kiểm tra trạng thái tồn kho thực giữa dịch vụ |
-| Identity provider | Tenant test | Stub token/claims trong test cô lập | Không xác minh đầy đủ đăng nhập/MFA |
+| Payment provider | Sandbox | Mock + contract tests | Does not verify real provider flows |
+| Email gateway | Sandbox test recipient | Fake mail server | Does not verify real provider delivery |
+| Inventory service | Shared test env | Contract-based virtual service | Does not verify real cross-service stock state |
+| Identity provider | Test tenant | Stub tokens/claims in isolated tests | Does not fully verify login/MFA |
 
-Phương án dự phòng giúp tiếp tục công việc có ích nhưng phải giữ rõ khoảng trống bằng chứng. Các kiểm tra bị thay thế cần được lên lịch thực hiện lại khi phụ thuộc sẵn sàng.
+Fallbacks keep useful work moving while keeping evidence gaps transparent. Replaced checks must be scheduled to rerun once dependencies recover.
 
-## 14. Chuẩn bị môi trường và phụ thuộc bằng tự động hóa
+## 14. Automating Environment and Dependency Setup
 
-Để giảm sai khác giữa các lần chạy, tự động hóa các bước có thể tái lập:
+To reduce variance across runs, automate repeatable steps:
 
-- Tạo database/schema/namespace theo test run.
-- Nạp fixture và seed dữ liệu có phiên bản.
-- Khởi động container hoặc service virtualization.
-- Cấu hình endpoint và secret reference theo environment.
-- Chạy health check và readiness check.
-- Kiểm tra contract/schema trước khi test.
-- Thu thập log, trace và trạng thái phụ thuộc.
-- Dọn dữ liệu và tài nguyên sau test.
+- Provision databases/schemas/namespaces per test run.
+- Load versioned fixtures and seed data.
+- Start containers or virtualized services.
+- Configure endpoints and secret references per environment.
+- Run health checks and readiness checks.
+- Run contract/schema checks prior to testing.
+- Collect logs, traces, and dependency statuses.
+- Clean up data and resources after tests.
 
-Có thể mô tả trình tự:
+The sequence can be modeled as:
 
 ```mermaid
 flowchart TD
-    A[Nhận test plan và commit] --> B[Chọn environment]
-    B --> C[Kiểm tra quyền, endpoint và secret]
-    C --> D[Provision database, broker và dịch vụ test]
-    D --> E[Seed dữ liệu theo testRunId]
-    E --> F[Health/readiness và contract check]
-    F --> G{Điều kiện sẵn sàng?}
-    G -->|Không| H[Đánh dấu blocked, thông báo owner]
-    G -->|Có| I[Chạy test]
-    I --> J[Thu thập report, log và trace]
-    J --> K[Cleanup dữ liệu và tài nguyên]
-    K --> L[Lưu bằng chứng và kết quả]
+    A[Receive test plan and commit] --> B[Select environment]
+    B --> C[Check permissions, endpoints, and secrets]
+    C --> D[Provision database, broker, and test services]
+    D --> E[Seed data by testRunId]
+    E --> F[Health/readiness and contract checks]
+    F --> G{Ready?}
+    G -->|No| H[Mark blocked, notify owner]
+    G -->|Yes| I[Run tests]
+    I --> J[Collect reports, logs, and traces]
+    J --> K[Clean up data and resources]
+    K --> L[Archive evidence and results]
 ```
 
-Không nên cho test chạy khi health check hoặc safety check thất bại. Nếu một phụ thuộc tùy chọn không sẵn sàng, test cần xác định rõ có thể bỏ qua hay không theo phạm vi; không tự ý tiếp tục.
+Never allow tests to proceed when health checks or safety checks fail. If an optional dependency is down, tests must explicitly specify whether skipping is allowed by scope; never proceed arbitrarily.
 
-## 15. Kiểm tra readiness trước test run
+## 15. Pre-Run Readiness Checks
 
-Trước khi bắt đầu một test cycle, dùng checklist readiness:
+Before starting a test cycle, use a readiness checklist:
 
-### Dữ liệu
+### Data
 
-- [ ] Nguồn và phân loại dữ liệu đã được xác định.
-- [ ] Có phê duyệt cần thiết cho dữ liệu nhạy cảm.
-- [ ] Fixture/seed phù hợp với test case và có phiên bản.
-- [ ] Trạng thái, quan hệ và dữ liệu tham chiếu đã được kiểm tra.
-- [ ] Namespace hoặc testRunId đã được tạo và cô lập.
-- [ ] Có cách reset, cleanup và xác minh cleanup.
+- [ ] Data sources and classification are defined.
+- [ ] Approvals are secured for sensitive data if any.
+- [ ] Fixtures/seeds match test cases and are versioned.
+- [ ] States, relationships, and reference data are verified.
+- [ ] Namespaces or `testRunId` are created and isolated.
+- [ ] Reset, cleanup, and cleanup verification methods exist.
 
-### Môi trường
+### Environment
 
-- [ ] Đúng environment, build, config và dependency.
-- [ ] Database, broker, cache và dịch vụ cần thiết đã sẵn sàng.
-- [ ] Resource, quota và lịch dùng chung đáp ứng nhu cầu.
-- [ ] Quyền truy cập tối thiểu đã được cấp.
-- [ ] Endpoint và DNS thuộc môi trường dự kiến.
-- [ ] Log, metric, trace và dashboard hoạt động.
+- [ ] Correct environment, build, config, and dependencies.
+- [ ] Required databases, brokers, caches, and services are ready.
+- [ ] Resources, quotas, and shared schedules meet demand.
+- [ ] Least-privilege access is granted.
+- [ ] Endpoints and DNS belong to the intended environment.
+- [ ] Logs, metrics, traces, and dashboards operate properly.
 
-### Dịch vụ bên ngoài
+### External services
 
-- [ ] Provider, endpoint và API version được xác nhận.
-- [ ] Sandbox hoặc phương án mô phỏng đã được chọn rõ.
-- [ ] Credential còn hiệu lực và được lấy từ secret manager.
-- [ ] Callback/webhook, chữ ký và allowlist đã cấu hình.
-- [ ] Quota, rate limit và cửa sổ bảo trì được kiểm tra.
-- [ ] Tình huống timeout, retry, duplicate và lỗi đã có phương án.
-- [ ] Tác động thật như charge, email hoặc cập nhật dữ liệu bị ngăn.
+- [ ] Providers, endpoints, and API versions are confirmed.
+- [ ] Sandbox or simulation approach is explicitly chosen.
+- [ ] Credentials are valid and retrieved from secret manager.
+- [ ] Callbacks/webhooks, signatures, and allowlists are configured.
+- [ ] Quotas, rate limits, and maintenance windows are checked.
+- [ ] Timeouts, errors, retries, duplicates, and late callbacks have plans.
+- [ ] Real impacts like live charges, emails, or production writes are blocked.
 
-### Điều phối
+### Coordination
 
-- [ ] Owner dữ liệu, môi trường và từng phụ thuộc được chỉ định.
-- [ ] Thời gian bắt đầu/kết thúc và người hỗ trợ được xác nhận.
-- [ ] Blocker và phương án dự phòng đã được thống nhất.
-- [ ] Tiêu chí dừng và kênh báo sự cố được công bố.
+- [ ] Owners for data, environments, and each dependency are assigned.
+- [ ] Start/end times and support contacts are confirmed.
+- [ ] Blockers and fallbacks are agreed upon.
+- [ ] Stop criteria and incident reporting channels are published.
 
-## 16. Chạy thử một lát cắt nhỏ trước test cycle
+## 16. Running a Small Slice Before a Full Cycle
 
-Trước khi chạy toàn bộ suite, nên thực hiện một smoke test chuẩn bị:
+Before launching an entire suite, execute a preparation smoke test:
 
-1. Tạo một testRunId mới.
-2. Kết nối tới đúng database và dịch vụ test.
-3. Tạo một tài khoản và một bản ghi nghiệp vụ tối thiểu.
-4. Gọi một endpoint kiểm tra hoặc luồng sandbox an toàn.
-5. Xác minh dữ liệu được lưu và có thể truy vấn.
-6. Kiểm tra log/trace có correlation ID.
-7. Dọn dữ liệu vừa tạo và xác minh không còn tài nguyên.
+1. Generate a new `testRunId`.
+2. Connect to the right test database and services.
+3. Create one account and one minimal business record.
+4. Call one check endpoint or safe sandbox flow.
+5. Verify data persists and is queryable.
+6. Verify logs/traces contain the correlation ID.
+7. Clean up created records and confirm no leftover resources remain.
 
-Smoke test giúp phát hiện lỗi credential, endpoint, schema, seed hoặc readiness trước khi tiêu tốn thời gian chạy suite lớn.
+Smoke tests catch broken credentials, endpoints, schemas, seeds, or readiness issues before burning time on large suites.
 
-Không dùng smoke test để tạo giao dịch tài chính thật hoặc gửi thông báo tới người dùng thật. Nếu provider sandbox có thao tác tạo giao dịch test, dùng đúng tài khoản và mã test do provider quy định.
+Never use smoke tests to trigger real financial transactions or send messages to real users. If a provider sandbox requires test transactions, use the exact test accounts and codes designated by the provider.
 
-## 17. Theo dõi, xử lý sự cố và dọn dẹp
+## 17. Monitoring, Troubleshooting, and Cleanup
 
-Trong test run, theo dõi:
+During a test run, monitor:
 
-- Môi trường có bị thay đổi hoặc restart không?
-- Dịch vụ bên ngoài có timeout, quota hoặc lỗi bất thường không?
-- Dữ liệu có bị nhiễm bởi test khác không?
-- Có sự kiện trùng, callback muộn hoặc queue backlog không?
-- Secret, certificate hoặc token có sắp hết hạn không?
-- Test có tạo tài nguyên ngoài dự kiến không?
+- Did the environment change or restart?
+- Did external services hit timeouts, quotas, or abnormal errors?
+- Was data polluted by another test?
+- Are there duplicate events, late callbacks, or queue backlogs?
+- Are secrets, certificates, or tokens about to expire?
+- Did tests generate unexpected external resources?
 
-Khi xảy ra lỗi, lưu trạng thái ban đầu, request ID, trace, dữ liệu đã tạo và phiên bản. Phân biệt lỗi sản phẩm, test, môi trường và phụ thuộc; không retry mù nếu thao tác có thể tạo tác động trùng.
+When failures occur, capture initial state, request IDs, traces, created data, and versions. Separate product, test, environment, and dependency failures; never blindly retry operations that could cause duplicate effects.
 
-### Cleanup sau kiểm thử
+### Post-test cleanup
 
-- Thu hồi hoặc hết hạn tài khoản và token tạm.
-- Xóa dữ liệu theo testRunId và xác minh quan hệ liên quan đã được xử lý.
-- Dừng container, virtual service, worker và tài nguyên tạm.
-- Gỡ callback hoặc webhook test không còn dùng.
-- Xóa artifact chứa dữ liệu nhạy cảm theo chính sách lưu trữ.
-- Khôi phục feature flag và cấu hình môi trường.
-- Ghi lại tài nguyên không thể xóa ngay và người chịu trách nhiệm.
+- Revoke or expire temporary accounts and tokens.
+- Delete data by `testRunId` and verify linked relations are handled.
+- Stop temporary containers, virtual services, workers, and resources.
+- Deregister unused test callbacks or webhooks.
+- Purge artifacts containing sensitive data per retention policy.
+- Restore feature flags and environment settings.
+- Record non-deletable resources and their accountable owners.
 
-Cleanup cần có tính an toàn. Không xóa theo prefix rộng nếu có thể trùng dữ liệu của nhóm khác. Dùng nhãn/namespace riêng và kiểm tra danh sách mục tiêu trước khi xóa.
+Cleanup must be safe. Never delete by broad prefixes that could collide with other teams' data. Use isolated labels/namespaces and verify target lists before deletion.
 
-## 18. Ví dụ thực hành: chuẩn bị kiểm thử tích hợp thanh toán
+## 18. Practical Example: Preparing Payment Integration Testing
 
-Giả sử nhóm cần kiểm tra luồng tạo đơn, thanh toán, callback, retry và hoàn tiền với một provider bên ngoài.
+Suppose a team must test order creation, payment, callbacks, retries, and refunds against an external provider.
 
-### 18.1. Dữ liệu cần có
+### 18.1. Required data
 
-- Một customer test thuộc tenant cô lập.
-- Một sản phẩm có tồn kho đủ và giá đã biết.
-- Một order ở trạng thái `PENDING_PAYMENT`.
-- Một payment record gắn với order và số tiền/tiền tệ xác định.
-- Idempotency key duy nhất theo test run.
-- Các biến thể dữ liệu cho thanh toán thành công, bị từ chối, timeout và hoàn tiền.
+- One test customer inside an isolated tenant.
+- One product with sufficient stock and known price.
+- One order in `PENDING_PAYMENT` state.
+- One payment record linked to the order with defined amount/currency.
+- Unique idempotency key per test run.
+- Data variants for approved, declined, timed-out, and refunded payments.
 
-Không dùng thẻ hoặc tài khoản thanh toán thật. Dùng phương thức test do provider sandbox công bố và chỉ tạo dữ liệu trong môi trường được cấp.
+Never use real payment cards or accounts. Use test methods published by the provider sandbox and create data only in provisioned environments.
 
-### 18.2. Môi trường
+### 18.2. Environment
 
-- API và database của ứng dụng trong integration environment.
-- Broker test với topic/queue riêng cho test run.
+- Application API and database in the integration environment.
+- Test broker with topics/queues isolated per test run.
 - Payment provider sandbox.
-- Callback URL công khai qua tunnel hoặc endpoint test đã được phê duyệt.
-- Secret sandbox trong secret manager.
-- Dashboard cho request, callback, retry và ledger state.
+- Public callback URL via an approved tunnel or test endpoint.
+- Sandbox secrets in secret manager.
+- Dashboards for requests, callbacks, retries, and ledger state.
 
-### 18.3. Ma trận tình huống
+### 18.3. Scenario matrix
 
-| Tình huống | Hành động | Kết quả cần xác minh |
+| Scenario | Action | Result to verify |
 | --- | --- | --- |
-| Thanh toán thành công | Gửi authorize/capture theo kịch bản sandbox | Order được xác nhận, ledger ghi đúng một giao dịch |
-| Bị từ chối | Dùng phương thức test trả decline | Order giữ trạng thái phù hợp, không ghi charge thành công |
-| Timeout không rõ kết quả | Mô phỏng response bị mất sau khi provider nhận request | Trạng thái không xác định được xử lý an toàn, retry không charge trùng |
-| Callback trùng | Gửi cùng callback hai lần | Một tác động nghiệp vụ logic, duplicate được ghi nhận an toàn |
-| Callback đến muộn | Gửi callback sau khi client timeout | Trạng thái cuối được đồng bộ hoặc đối soát |
-| Refund | Gửi yêu cầu hoàn tiền | Số tiền hoàn, trạng thái và ledger nhất quán |
+| Payment success | Send authorize/capture per sandbox script | Order confirmed, ledger records exactly one transaction |
+| Payment declined | Use test method returning decline | Order stays in appropriate state, no successful charge recorded |
+| Ambiguous timeout | Simulate lost response after provider accepts request | Indeterminate state handled safely, retries do not double-charge |
+| Duplicate callback | Send the same callback twice | Single logical business effect, duplicate safely logged |
+| Late callback | Send callback after client timeout | Final state synchronized or reconciled |
+| Refund | Send refund request | Refund amount, status, and ledger remain consistent |
 
-### 18.4. Điều kiện sẵn sàng và phương án dự phòng
+### 18.4. Readiness criteria and fallbacks
 
-Trước test run, provider owner xác nhận sandbox và quota; platform owner xác nhận callback endpoint; QA xác minh dữ liệu và oracle; security xác nhận secret và cách xử lý dữ liệu. Nếu sandbox ngừng hoạt động, nhóm vẫn có thể chạy unit/integration với mock cho logic retry, nhưng phải đánh dấu phần tích hợp provider là blocked và chạy lại khi sandbox sẵn sàng.
+Before the run, the provider owner confirms sandbox and quota; the platform owner confirms callback endpoints; QA verifies data and oracles; security verifies secrets and data handling. If the sandbox goes down, the team can still run unit/integration tests with mocks for retry logic, while marking provider integration as blocked and rerunning when the sandbox recovers.
 
-### 18.5. Bằng chứng cần lưu
+### 18.5. Evidence to archive
 
-- Test run ID, build và environment.
-- Provider sandbox reference ID, không lưu credential.
-- Request/response đã làm sạch.
-- Callback event ID và timestamp.
-- Ledger/order state trước và sau.
-- Kết quả retry và đối soát.
-- Giới hạn sandbox và các tình huống chưa thực hiện.
+- Test run ID, build, and environment.
+- Provider sandbox reference ID, without saving credentials.
+- Sanitized requests/responses.
+- Callback event IDs and timestamps.
+- Ledger/order states before and after.
+- Retry and reconciliation outcomes.
+- Sandbox limitations and unexecuted scenarios.
 
-Ví dụ này cho thấy dữ liệu, môi trường và dịch vụ ngoài phải được chuẩn bị cùng nhau. Một test thanh toán không chỉ cần một endpoint; nó cần trạng thái đơn, tài khoản sandbox, callback, dữ liệu ledger và khả năng quan sát toàn luồng.
+This example shows data, environments, and external services must be prepared together. A payment test needs more than an endpoint; it requires order states, sandbox accounts, callbacks, ledger data, and full-flow observability.
 
-## 19. Mẫu kế hoạch dữ liệu, môi trường và dịch vụ bên ngoài
+## 19. Template for Test Data, Environments, and External Services Plan
 
-Có thể dùng mẫu sau để lập kế hoạch cho một test cycle:
+Use the template below to plan a test cycle:
 
 ```text
 TEST CYCLE:
@@ -750,85 +750,85 @@ OPEN RISKS / BLOCKERS:
 APPROVALS:
 ```
 
-Mẫu này nên được lưu ở nơi nhóm quản lý test cycle và liên kết tới yêu cầu, risk register, test report và ticket phụ thuộc. Không ghi giá trị bí mật hoặc dữ liệu cá nhân thật vào mẫu.
+Store this plan where the team manages test cycles and link it to requirements, the risk register, test reports, and dependency tickets. Never write secret values or real personal data in the template.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-- **Chuẩn bị dữ liệu không theo test objective:** dữ liệu nhiều nhưng không kích hoạt đúng hành vi cần kiểm tra.
-- **Dùng dữ liệu production thiếu kiểm soát:** tạo rủi ro quyền riêng tư và bảo mật.
-- **Fixture không có định danh riêng:** test chạy song song ghi đè hoặc xóa dữ liệu của nhau.
-- **Không reset trạng thái:** kết quả phụ thuộc lần chạy trước.
-- **Chỉ có dữ liệu happy path:** bỏ qua giá trị biên, lỗi, trạng thái chuyển tiếp và retry.
-- **Dùng staging cho mọi loại test:** tăng chi phí và gây nhiễu giữa các nhóm.
-- **Không ghi khác biệt với production:** kết quả môi trường test bị suy rộng quá mức.
-- **Dùng mock làm bằng chứng tích hợp thật:** bỏ qua lệch hợp đồng hoặc hành vi provider.
-- **Không kiểm tra callback/webhook:** bỏ sót luồng bất đồng bộ và xác thực chữ ký.
-- **Dùng credential production trong CI:** có thể gây tác động thật hoặc lộ bí mật.
-- **Retry khi timeout mà không kiểm tra idempotency:** tạo giao dịch hoặc tác động trùng.
-- **Không có phương án khi sandbox down:** test cycle bị chặn mà không có kế hoạch thay thế.
-- **Không cleanup:** dữ liệu và tài khoản tạm tồn tại, làm nhiễm lần chạy sau.
-- **Cleanup quá rộng:** xóa nhầm dữ liệu hoặc tài nguyên của nhóm khác.
+- **Preparing data disconnected from test objectives:** lots of data that fails to trigger target behaviors.
+- **Using production data without controls:** creates privacy and security risks.
+- **Fixtures lacking unique identifiers:** parallel tests overwrite or delete each other's data.
+- **Not resetting state:** results depend on prior runs.
+- **Only having happy-path data:** misses boundary values, errors, transitional states, and retries.
+- **Using staging for every test type:** drives up costs and cross-team interference.
+- **Not noting production differences:** test conclusions are over-generalized.
+- **Using mocks as real integration proof:** misses contract drift or provider quirks.
+- **Ignoring callbacks/webhooks:** misses async flows and signature verification.
+- **Using production credentials in CI:** risks real side effects or secret leaks.
+- **Retrying on timeout without checking idempotency:** creates duplicate transactions or effects.
+- **No plan when a sandbox is down:** blocks cycles with no substitute strategy.
+- **Skipping cleanup:** temporary data and accounts linger and pollute future runs.
+- **Overly broad cleanup:** accidentally deletes another team's data or resources.
 
-## 21. Checklist hoàn tất phương án
+## 21. Plan Completion Checklist
 
-**Dữ liệu**
+**Data**
 
-- [ ] Dữ liệu được liên kết với test objective và rủi ro.
-- [ ] Nguồn, phân loại và quyền sử dụng được xác định.
-- [ ] Đã tối thiểu hóa trường và số lượng bản ghi.
-- [ ] Fixture bao phủ happy path, boundary, invalid và trạng thái cần thiết.
-- [ ] Quan hệ, business key, timezone và precision được xác định.
-- [ ] Dữ liệu có testRunId/namespace và có thể tái lập.
-- [ ] Có kế hoạch reset, cleanup và xác minh.
+- [ ] Data is linked to test objectives and risks.
+- [ ] Sources, classification, and usage approvals are defined.
+- [ ] Fields and record counts are minimized.
+- [ ] Fixtures cover happy paths, boundaries, invalid inputs, and required states.
+- [ ] Relationships, business keys, time zones, and precision are defined.
+- [ ] Data has `testRunId`/namespaces and is reproducible.
+- [ ] Reset, cleanup, and verification plans exist.
 
-**Môi trường**
+**Environment**
 
-- [ ] Môi trường phù hợp với tầng và mục tiêu kiểm thử.
-- [ ] Build, runtime, database, broker và cấu hình được ghi.
-- [ ] Khác biệt quan trọng với production được nêu.
-- [ ] Endpoint, DNS, quyền và secret được xác minh.
-- [ ] Tài nguyên, quota, lịch dùng chung và owner rõ ràng.
-- [ ] Monitoring, log, trace và health check sẵn sàng.
-- [ ] Có cổng an toàn ngăn test gọi nhầm production.
+- [ ] Environment fits test level and objectives.
+- [ ] Builds, runtimes, databases, brokers, and configs are documented.
+- [ ] Key differences from production are stated.
+- [ ] Endpoints, DNS, permissions, and secrets are verified.
+- [ ] Resources, quotas, shared schedules, and owners are clear.
+- [ ] Monitoring, logs, traces, and health checks are ready.
+- [ ] Safety gates prevent tests from accidentally hitting production.
 
-**Dịch vụ bên ngoài**
+**External services**
 
-- [ ] Danh mục phụ thuộc, provider và owner đã được lập.
-- [ ] Sandbox/mock/fake/contract được chọn theo loại bằng chứng.
-- [ ] API version, endpoint, credential reference và callback được xác minh.
-- [ ] Quota, rate limit và giới hạn sandbox được ghi.
-- [ ] Timeout, lỗi, retry, duplicate và callback muộn có kịch bản.
-- [ ] Có phương án dự phòng và ghi rõ khoảng trống bằng chứng.
+- [ ] Dependencies, providers, and owners are cataloged.
+- [ ] Sandbox/mock/fake/contract choices align with needed evidence.
+- [ ] API versions, endpoints, credential references, and callbacks are verified.
+- [ ] Quotas, rate limits, and sandbox limits are recorded.
+- [ ] Timeouts, failures, retries, duplicates, and late callbacks have scenarios.
+- [ ] Fallbacks and evidence gaps are explicitly documented.
 
-**Điều phối và kết thúc**
+**Coordination and closure**
 
-- [ ] Readiness, smoke test và tiêu chí dừng được xác định.
-- [ ] Người hỗ trợ và đường escalation đã được thống nhất.
-- [ ] Có kế hoạch cleanup dữ liệu, credential, callback và tài nguyên.
-- [ ] Bằng chứng và giới hạn kết quả được lưu ở nguồn chuẩn.
+- [ ] Readiness, smoke tests, and stop criteria are defined.
+- [ ] Support contacts and escalation paths are agreed upon.
+- [ ] Cleanup plans exist for data, credentials, callbacks, and resources.
+- [ ] Evidence and result limitations are archived in authoritative sources.
 
-## 22. Những điểm cần ghi nhớ
+## 22. Key Takeaways
 
-- Phương án dữ liệu, môi trường và dịch vụ ngoài phải xuất phát từ mục tiêu và rủi ro kiểm thử.
-- Dữ liệu cần đúng cấu trúc, quan hệ, trạng thái và quy mô; ưu tiên nguồn tổng hợp hoặc đã xử lý phù hợp.
-- Dùng fixture/factory/seed có phiên bản và định danh theo test run để tái lập, cô lập và cleanup.
-- Chọn môi trường theo tầng kiểm thử; ghi rõ cấu hình và khác biệt quan trọng với production.
-- Cô lập endpoint, credential, database và thao tác ghi để tránh tác động thật.
-- Với mỗi dịch vụ ngoài, ghi owner, endpoint, contract, sandbox, quota, credential reference và cách mô phỏng lỗi.
-- Sandbox, mock, fake và contract test tạo ra các loại bằng chứng khác nhau; không dùng một loại thay thế tất cả.
-- Timeout có thể xảy ra sau khi provider đã xử lý; cần kiểm tra idempotency, trạng thái không xác định và đối soát.
-- Nếu phụ thuộc không sẵn sàng, phân biệt blocked với product failure và ghi rõ giới hạn khi dùng phương án dự phòng.
-- Readiness, smoke test, monitoring, rollback và cleanup là phần của kế hoạch, không phải việc phát sinh tùy ý.
+- Data, environment, and external service plans must originate from test objectives and risks.
+- Data needs proper structure, relationships, states, and scale; prefer synthetic or appropriately processed sources.
+- Use versioned fixtures/factories/seeds and per-run identifiers for reproducibility, isolation, and cleanup.
+- Match environments to test levels; document configurations and key differences from production.
+- Isolate endpoints, credentials, databases, and write actions to avoid real-world side effects.
+- For every external service, record owner, endpoint, contract, sandbox, quota, credential reference, and error simulation method.
+- Sandboxes, mocks, fakes, and contract tests yield different evidence; never let one substitute for all others.
+- Timeouts can occur after provider processing; test idempotency, indeterminate states, and reconciliation.
+- When dependencies are unready, distinguish blocked from product failures and document limitations when using fallbacks.
+- Readiness, smoke tests, monitoring, rollbacks, and cleanup are part of the plan, not ad-hoc afterthoughts.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao cần lập phương án dữ liệu, môi trường và dịch vụ ngoài từ mục tiêu kiểm thử?
-2. Hãy phân biệt dữ liệu tổng hợp, fixture, snapshot đã xử lý và dữ liệu production; nêu rủi ro của từng nguồn.
-3. Một test thanh toán cần những entity và quan hệ dữ liệu nào để kiểm tra luồng hoàn tiền?
-4. Làm thế nào dùng testRunId để tránh test chạy song song ghi đè dữ liệu của nhau?
-5. Chọn môi trường nào cho unit, integration, E2E và performance test? Giải thích sự khác nhau.
-6. Phân biệt sandbox, mock, stub, fake/service virtualization và contract test về loại bằng chứng chúng cung cấp.
-7. Vì sao timeout từ provider không chứng minh giao dịch chưa được xử lý? Test cần xác minh những gì trước khi retry?
-8. Nếu sandbox của nhà cung cấp không sẵn sàng, nhóm có thể tiếp tục phần nào và cần ghi giới hạn nào?
-9. Những kiểm tra an toàn nào cần thực hiện để bảo đảm test không gọi nhầm production hoặc gửi giao dịch thật?
-10. Hãy lập phương án đầy đủ cho một test cycle tích hợp với dịch vụ bên ngoài, gồm dữ liệu, môi trường, credential, lỗi mô phỏng, readiness, dự phòng và cleanup.
+1. Why must test data, environment, and external service plans derive from testing objectives?
+2. Distinguish synthetic data, fixtures, processed snapshots, and production data; list the risks of each source.
+3. Which entities and data relationships does a payment test need to verify a refund flow?
+4. How can `testRunId` prevent parallel tests from overwriting each other's data?
+5. Which environments fit unit, integration, E2E, and performance tests? Explain the differences.
+6. Distinguish sandboxes, mocks, stubs, fakes/service virtualization, and contract tests by the type of evidence each provides.
+7. Why does a timeout from a provider not prove the transaction wasn't processed? What must tests verify before retrying?
+8. If a provider sandbox is unavailable, what parts can the team still test and what limitations must be noted?
+9. Which safety checks help ensure tests do not accidentally call production or submit real transactions?
+10. Draft a complete preparation plan for an external-service integration cycle covering data, environment, credentials, error simulation, readiness, fallbacks, and cleanup.

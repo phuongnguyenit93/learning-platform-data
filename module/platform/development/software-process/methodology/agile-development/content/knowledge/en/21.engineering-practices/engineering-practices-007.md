@@ -1,266 +1,266 @@
-# Tích hợp liên tục cùng nhánh mã tồn tại ngắn
+# Continuous Integration with Short-Lived Branches
 
-## 1. Vì sao Agile cần tích hợp mã thường xuyên?
+## 1. Why Does Agile Need Frequent Code Integration?
 
-Trong phát triển phần mềm, nhiều người có thể cùng làm việc trên một hệ thống: một người sửa giao diện, người khác thay API, người khác nữa đổi dữ liệu hoặc thêm kiểm thử. Nếu từng người làm việc trên nhánh riêng trong nhiều tuần rồi mới ghép lại, sản phẩm có thể gặp **xung đột mã, sai hợp đồng giao tiếp, lỗi dữ liệu, thay đổi không tương thích và kiểm thử tích hợp thất bại** ngay khi thời gian bàn giao đã gần hết.
+In software development, multiple people often work on one system simultaneously: one person edits the UI, another changes an API, another alters data or adds tests. If everyone works on separate branches for weeks before merging, the product can hit **code conflicts, mismatched communication contracts, data defects, incompatible changes, and failing integration tests** right as the delivery window runs out.
 
-Một nhóm có thể báo đã hoàn tất hầu hết các tác vụ nhưng vẫn chưa có phần mềm **tích hợp và sử dụng được**. Tình trạng ấy trái với mục tiêu nhận phản hồi sớm, giao sản phẩm tăng dần và thích ứng liên tục trong Agile.
+A team can report having completed almost all tasks yet still lack **integrated, usable** software. That state contradicts Agile's aim of early feedback, incremental delivery, and continuous adaptation.
 
-**Continuous Integration (CI — tích hợp liên tục)** là thực hành mà những người phát triển **thường xuyên tích hợp thay đổi vào một nhánh mã chung**, và mỗi lần tích hợp được kiểm tra bằng hệ thống build cùng các phép kiểm thử tự động thích hợp. Kết hợp CI với **nhánh mã tồn tại ngắn (short-lived branches)** giúp giảm lượng thay đổi chưa được kiểm chứng cùng nhau, nhờ đó giảm rủi ro khi ghép các phần của sản phẩm.
+**Continuous Integration (CI)** is the practice where developers **frequently integrate changes into a shared branch**, and each integration is verified by automated build and testing checks. Combining CI with **short-lived branches** shrinks the volume of unverified changes held apart, thereby lowering the risk of merging product parts.
 
-Ví dụ, một nhóm xây nền tảng học trực tuyến có Sprint Goal là **học viên tự đăng ký được khóa học miễn phí còn chỗ và nhận xác nhận đúng**. Backend đổi cấu trúc kết quả API, frontend đổi thông báo, còn người kiểm thử bổ sung kịch bản hai học viên tranh chỗ cuối. Nếu nhóm tích hợp các thay đổi nhỏ thường xuyên, những hiểu lầm về API và dữ liệu dễ được phát hiện ngay, thay vì chỉ lộ ra trong ngày demo.
+For example, a team building an online learning platform has a Sprint Goal that **learners can self-enroll in an open free course and receive accurate confirmation**. Backend updates the API response structure, frontend updates notifications, and testers add a scenario for two learners competing for the last seat. If the team integrates small changes frequently, misunderstandings about APIs and data surface right away instead of only on demo day.
 
-Trong module **AGILE_DEVELOPMENT**, CI là một thực hành kỹ thuật hỗ trợ giá trị Agile: **phần mềm hoạt động được**, phản hồi sớm, hợp tác giữa các chuyên môn và cải tiến liên tục. Nó bổ trợ Scrum, Kanban và các thực hành **Extreme Programming (XP)**, nhưng không thay thế Product Goal, ưu tiên backlog hay việc hiểu đúng nhu cầu người dùng.
+In the **AGILE_DEVELOPMENT** module, CI is an engineering practice supporting Agile values: **working software**, early feedback, cross-functional collaboration, and continuous improvement. It complements Scrum, Kanban, and **Extreme Programming (XP)** practices, without replacing the Product Goal, backlog prioritization, or understanding real user needs.
 
-> **Nguyên tắc:** Chưa tích hợp và chưa kiểm chứng được với phiên bản chung thì một phần mã dù “xong trên máy cá nhân” vẫn chưa chứng minh sản phẩm có khả năng hoạt động đúng cùng các thay đổi khác.
+> **Principle:** Until integrated and verified against the shared version, code that is "done on a local machine" has not yet proved the product works properly alongside other changes.
 
-## 2. Làm rõ CI, mainline, nhánh ngắn và phát hành
+## 2. Clarifying CI, Mainline, Short-Lived Branches, and Release
 
-### 2.1. CI là thói quen của nhóm, không chỉ là một máy chạy test
+### 2.1. CI Is a Team Habit, Not Just a Test-Running Machine
 
-Một hệ thống có thể có Jenkins, GitHub Actions, GitLab CI hoặc công cụ pipeline tương tự mà vẫn **chưa thực hành CI tốt** nếu các thành viên giữ nhánh riêng hàng tuần và chỉ merge cuối tháng.
+A system can run Jenkins, GitHub Actions, GitLab CI, or similar pipeline tools and **still not practice CI well** if team members keep separate branches for weeks and only merge at month-end.
 
-CI gồm cả hai khía cạnh:
+CI encompasses two dimensions:
 
-1. **Tích hợp thường xuyên:** thay đổi được đưa vào một dòng phát triển chung (mainline/trunk) với nhịp đủ ngắn.
-2. **Kiểm chứng tự động và phản hồi nhanh:** build, test và các phép kiểm tra phù hợp được chạy để nhóm sớm biết thay đổi có làm hỏng phần mềm chung không.
+1. **Frequent integration:** changes enter a shared development line (mainline/trunk) at a sufficiently short cadence.
+2. **Automated verification and fast feedback:** builds, tests, and suitable checks run so the team quickly learns whether changes broke the shared software.
 
-Một pipeline xanh nhưng chỉ chạy trên nhánh riêng biệt **không chứng minh hai nhánh đã hoạt động đúng khi kết hợp**. Tương tự, merge thường xuyên nhưng không kiểm thử có thể tạo một mainline liên tục bị lỗi.
+A green pipeline running solely on an isolated branch **does not prove two branches work together**. Likewise, merging frequently without tests can produce a chronically broken mainline.
 
-### 2.2. Phân biệt các thuật ngữ
+### 2.2. Distinguishing Terms
 
-| Khái niệm | Ý nghĩa | Điều không nên nhầm |
+| Concept | Meaning | What Not to Confuse It With |
 | --- | --- | --- |
-| **Mainline / trunk** | Dòng phát triển chính được nhóm chia sẻ, thường là nhánh **main**. | Không mặc định là phiên bản production đang chạy. |
-| **Integration** | Đưa thay đổi vào dòng chung và kiểm tra tính tương thích. | Không đồng nghĩa đã phát hành cho khách hàng. |
-| **Short-lived branch** | Nhánh thực hiện một thay đổi nhỏ, tồn tại ngắn trước khi tích hợp hoặc hủy. | Không có một mốc số ngày bắt buộc áp dụng mọi đội. |
-| **Trunk-based development (TBD)** | Cách làm nhấn mạnh tích hợp thường xuyên vào trunk, dùng commit trực tiếp có kiểm soát hoặc nhánh rất ngắn. | Không bắt buộc bỏ code review hoặc mọi thành viên đều commit trực tiếp lên main. |
-| **CI pipeline** | Chuỗi kiểm tra tự động khi có thay đổi, chẳng hạn build, unit test, integration test. | Không tự bảo đảm mọi kịch bản nghiệp vụ hoặc an toàn đã đúng. |
-| **Continuous Delivery** | Duy trì phần mềm ở trạng thái có thể phát hành theo quy trình đã định, thường có bước quyết định phát hành. | Không bắt buộc tự động đưa mọi thay đổi ra production. |
-| **Continuous Deployment** | Tự động triển khai những thay đổi đã qua kiểm soát tới production theo chính sách. | Không phù hợp mặc định cho mọi hệ thống có ràng buộc vận hành. |
-| **Release** | Đưa một phiên bản/khả năng tới đối tượng sử dụng đã định. | Có thể diễn ra tách biệt thời điểm merge và deploy. |
+| **Mainline / trunk** | Primary shared development line, typically the **main** branch. | Not automatically the live production version. |
+| **Integration** | Bringing changes into the shared line and checking compatibility. | Not synonymous with releasing to customers. |
+| **Short-lived branch** | Branch implementing a small change, existing briefly before integration or deletion. | Has no mandatory day limit universal to all teams. |
+| **Trunk-based development (TBD)** | Approach emphasizing frequent integration to trunk, via controlled direct commits or very short branches. | Does not mandate skipping code review or letting everyone push directly to main. |
+| **CI pipeline** | Automated check sequence on change, such as build, unit tests, integration tests. | Does not automatically guarantee all business or safety scenarios are right. |
+| **Continuous Delivery** | Keeping software releasable via a defined process, often with a release decision step. | Does not require automatically deploying every change to production. |
+| **Continuous Deployment** | Automatically deploying verified changes to production per policy. | Not suitable by default for every system with operational constraints. |
+| **Release** | Making a version/capability available to target users. | Merge time and deploy time can happen separately. |
 
-### 2.3. Một chuỗi phản hồi lý tưởng
+### 2.3. An Ideal Feedback Chain
 
 ~~~mermaid
 flowchart LR
-    A["Chọn lát cắt nhỏ"] --> B["Sửa mã và test cục bộ"]
-    B --> C["Đẩy nhánh ngắn / tạo PR"]
-    C --> D["CI: build và kiểm thử"]
-    D --> E{"Đạt điều kiện tích hợp?"}
-    E -- "Chưa" --> F["Sửa, chạy lại kiểm tra"]
+    A["Pick a small slice"] --> B["Edit code and local tests"]
+    B --> C["Push short branch / open PR"]
+    C --> D["CI: build and test"]
+    D --> E{"Meets integration conditions?"}
+    E -- "Not yet" --> F["Fix, rerun checks"]
     F --> C
-    E -- "Có" --> G["Tích hợp vào mainline"]
-    G --> H["Kiểm tra mainline / bản tích hợp"]
-    H --> I["Sẵn sàng bàn giao theo chính sách"]
-    I --> J["Phản hồi người dùng và cải tiến"]
+    E -- "Yes" --> G["Integrate into mainline"]
+    G --> H["Check mainline / integrated build"]
+    H --> I["Ready for delivery per policy"]
+    I --> J["User feedback and improvement"]
 ~~~
 
-Sơ đồ mô tả **một cách vận hành phổ biến**, không bắt buộc mọi nhóm dùng Pull Request hoặc cùng các cổng kiểm tra. Nhóm có thể chạy kiểm tra khác nhau tùy rủi ro, nhưng phải có **cơ chế để phát hiện và khắc phục khi tích hợp phá hỏng phiên bản chung**.
+The diagram depicts **one common operational flow**, without mandating Pull Requests or identical gates for every team. Teams may run different checks depending on risk, yet must maintain **a mechanism to detect and remediate when integration breaks the shared version**.
 
-## 3. Vì sao nhánh sống lâu làm tăng rủi ro?
+## 3. Why Do Long-Lived Branches Increase Risk?
 
-### 3.1. Nhánh sống lâu làm tăng khoảng cách giữa hai phiên bản
+### 3.1. Long-Lived Branches Widen the Gap Between Versions
 
-Giả sử hai nhóm cùng bắt đầu từ phiên bản V1:
+Suppose two teams start from version V1:
 
-- Nhóm A đổi cách lưu đăng ký để hỗ trợ hủy khóa học.
-- Nhóm B đổi API lấy số chỗ để hiển thị trạng thái nhanh hơn.
-- Trong ba tuần, cả hai giữ nhánh riêng và chỉ kiểm thử trên mã riêng.
+- Team A changes how registrations are stored to support course cancellation.
+- Team B changes the seat-count API to show status faster.
+- For three weeks, both keep separate branches and test only their own code.
 
-Khi ghép lại, nhóm có thể gặp:
+When merging back together, the team can hit:
 
-1. **Textual conflicts:** các thay đổi cùng sửa một đoạn mã.
-2. **Semantic conflicts:** Git merge không báo xung đột nhưng logic kết hợp sai.
-3. **Contract conflicts:** API hoặc dữ liệu đổi theo các giả định không còn đúng.
-4. **Migration conflicts:** cả hai nhánh dùng phiên bản schema khác nhau.
-5. **Test/infrastructure drift:** pipeline, thư viện và cấu hình giữa các nhánh khác nhau.
-6. **Phản hồi đến muộn:** chi phí sửa tăng vì người làm đã chuyển ngữ cảnh hoặc quyết định phụ thuộc đã lan rộng.
+1. **Textual conflicts:** changes edit the same lines of code.
+2. **Semantic conflicts:** Git merges cleanly without warning, yet combined logic fails.
+3. **Contract conflicts:** APIs or data changed under assumptions that no longer hold.
+4. **Migration conflicts:** both branches alter schema versions incompatibly.
+5. **Test/infrastructure drift:** pipelines, libraries, and configs diverge between branches.
+6. **Late feedback:** fix costs climb because authors switched context or dependent decisions spread wide.
 
-**Không phải mọi xung đột đều là xung đột do Git nhận biết.** Hai nhánh có thể merge sạch nhưng khi chạy thật lại tạo đăng ký trùng hoặc trả mã lỗi không khớp.
+**Not every conflict is one Git detects.** Two branches can merge cleanly yet create duplicate registrations or mismatched error codes at runtime.
 
-### 3.2. So sánh nhánh ngắn và nhánh dài
+### 3.2. Comparing Short-Lived and Long-Lived Branches
 
-| Khía cạnh | Nhánh ngắn, tích hợp thường xuyên | Nhánh dài, tích hợp muộn |
+| Aspect | Short-Lived Branches, Frequent Integration | Long-Lived Branches, Late Integration |
 | --- | --- | --- |
-| **Quy mô một lần merge** | Thường nhỏ hơn, dễ review và thử nghiệm. | Dễ tích lũy nhiều thay đổi khó phân biệt. |
-| **Độ trễ nhận phản hồi chung** | Phát hiện xung đột và lỗi tích hợp sớm. | Có thể chỉ phát hiện khi tính năng gần xong. |
-| **Kiến thức bối cảnh** | Thay đổi còn mới, người làm dễ giải thích. | Người làm đã quên chi tiết hoặc đổi ưu tiên. |
-| **Khả năng hoàn tác** | Thường dễ khoanh vùng hơn nếu thay đổi nhỏ. | Khó tách một lỗi khỏi nhiều thay đổi gộp. |
-| **Phụ thuộc giữa người/nhóm** | Có cơ hội điều chỉnh hợp đồng sớm. | Quyết định sai có thể lan sang nhiều nhánh. |
-| **Rủi ro** | Không biến mất; vẫn cần test và review. | Rủi ro tích hợp và chi phí làm lại thường tăng theo độ lệch. |
+| **Merge size** | Usually smaller, easier to review and verify. | Easily accumulates many entangled changes. |
+| **Shared feedback latency** | Catches conflicts and integration defects early. | Often caught only when feature is nearly done. |
+| **Context knowledge** | Changes are fresh; authors explain easily. | Authors forgot details or shifted priorities. |
+| **Reversibility** | Usually easier to isolate when changes are small. | Hard to disentangle one bug from bundled edits. |
+| **Inter-person/team dependencies** | Chance to adjust contracts early. | Wrong assumptions can spread across many branches. |
+| **Risk** | Does not vanish; still needs tests and review. | Integration risk and rework cost tend to grow with divergence. |
 
-Nhánh ngắn **không tự bảo đảm chất lượng**. Nếu nhóm liên tục đưa thay đổi chưa được kiểm tra vào mainline, kết quả có thể tệ hơn. Lợi ích đến từ **tần suất tích hợp cộng với kiểm tra, giới hạn thay đổi và phản ứng nhanh khi lỗi**.
+Short branches **do not guarantee quality on their own**. If a team continuously pushes untested changes into mainline, results can worsen. Benefits come from **integration frequency combined with checks, bounded change size, and rapid response to failures**.
 
-### 3.3. Ngắn là bao lâu?
+### 3.3. How Short Is Short?
 
-Trong nhiều cách thực hành trunk-based, nhánh feature được giữ **rất ngắn**, thường mục tiêu là tích hợp trong ngày hoặc sau một vài ngày thay vì nhiều tuần. Đây là **mục tiêu cải tiến thực hành**, không phải ngưỡng chính thức của Scrum hoặc một định luật rằng nhánh sang ngày thứ ba đã sai.
+In many trunk-based practices, feature branches stay **very short**, often aiming to integrate within a day or a couple of days rather than weeks. This is a **practical improvement target**, not an official Scrum rule or a law claiming a three-day branch is wrong.
 
-Độ dài hợp lý phụ thuộc công việc, năng lực kiểm thử, chính sách review và rủi ro. Điều nên theo dõi là:
+Appropriate lifetime depends on the work, test capacity, review policy, and risk. What to monitor:
 
-- Nhánh có liên tục lệch xa mainline không?
-- Một PR có quá lớn để reviewer hiểu không?
-- Test tích hợp có phát hiện sai khác nhanh không?
-- Công việc có thể tách thành phần nhỏ, vẫn an toàn để merge không?
-- Có nguyên nhân hệ thống nào khiến nhánh chờ review lâu?
+- Does the branch keep drifting far from mainline?
+- Is a PR too large for reviewers to comprehend?
+- Do integration tests catch discrepancies fast?
+- Can work be split into smaller steps still safe to merge?
+- Is a systemic cause making branches wait long for review?
 
-**Branch age** là tín hiệu để hỏi về luồng công việc, không phải lý do phạt người giữ nhánh lâu mà không xem blocker.
+**Branch age** is a signal to ask about workflow, not an excuse to punish someone holding an old branch without examining blockers.
 
-## 4. Trunk-based development và hai cách làm thông dụng
+## 4. Trunk-Based Development and Two Common Patterns
 
-### 4.1. Tích hợp trực tiếp với bảo vệ phù hợp
+### 4.1. Direct Integration with Appropriate Safeguards
 
-Ở một số nhóm nhỏ, thành viên có thể tích hợp những thay đổi rất nhỏ trực tiếp vào mainline nếu:
+In some small teams, members integrate very small changes directly into mainline when:
 
-- Có bộ kiểm tra cục bộ và tự động phù hợp.
-- Nhóm có chính sách review/ghép cặp đáp ứng rủi ro.
-- Mainline được giám sát liên tục.
-- Có khả năng nhanh chóng sửa hoặc hoàn tác khi sai.
+- Suitable local and automated checks exist.
+- Team maintains review/pairing policies suited to risk.
+- Mainline is monitored continuously.
+- Team can quickly fix or revert on failure.
 
-Cách này giảm thời gian tồn tại nhánh, nhưng **không đồng nghĩa ai cũng nên có quyền push tự do lên nhánh được bảo vệ**. Nhiều tổ chức cần pull request, reviewer và branch protection theo chính sách.
+This shrinks branch lifetimes, yet **does not mean everyone should have unrestricted push rights to protected branches**. Many organizations require pull requests, reviewers, and branch protection per policy.
 
-### 4.2. Nhánh feature rất ngắn với pull request nhỏ
+### 4.2. Very Short Feature Branches with Small Pull Requests
 
-Một lựa chọn phổ biến:
+A common approach:
 
-1. Tạo nhánh từ mainline mới nhất.
-2. Thực hiện **một thay đổi hẹp**, kèm kiểm thử cần thiết.
-3. Đẩy lên và mở Pull Request sớm để nhận phản hồi.
-4. Chạy CI, sửa lỗi và review theo quy tắc nhóm.
-5. Cập nhật với mainline hoặc dùng merge queue nếu cần.
-6. Merge khi điều kiện đã đạt; đóng/xóa nhánh đã tích hợp.
+1. Branch off the latest mainline.
+2. Make **one narrow change**, with necessary tests.
+3. Push and open a Pull Request early for feedback.
+4. Run CI, fix errors, and review per team rules.
+5. Sync with mainline or use a merge queue if needed.
+6. Merge once conditions pass; close/delete the integrated branch.
 
-**Ví dụ luồng Git minh họa** (giả sử repo có nhánh **main**, quyền Git và chính sách review đã được thiết lập):
+**Illustrative Git flow example** (assuming repo has **main**, Git permissions, and review policies configured):
 
 ~~~bash
-# Đồng bộ với mainline
+# Sync with mainline
 git fetch origin
 git switch main
 git pull --ff-only origin main
 
-# Một lát cắt thay đổi nhỏ
+# A small change slice
 git switch -c feat/enrollment-status
 
-# ... sửa mã và thêm/chỉnh kiểm thử ...
+# ... edit code and add/update tests ...
 git status
 git add .
 git commit -m "Show confirmed enrollment status"
 git push -u origin feat/enrollment-status
 
-# Mở PR bằng giao diện hoặc CLI của nền tảng.
-# Chỉ merge sau khi đạt kiểm tra và review bắt buộc.
+# Open PR via platform UI or CLI.
+# Merge only after passing mandatory checks and reviews.
 ~~~
 
-**Lưu ý:** các lệnh chỉ minh họa cách làm, không phải lệnh đã chạy trong repo của người học. Cần kiểm tra thay đổi trước khi dùng **git add .** để tránh đưa nhầm file chứa bí mật, dữ liệu cá nhân, tệp sinh ra hoặc cấu hình không thuộc PR. Có thể dùng **git add <đường-dẫn>** cho các file cụ thể.
+**Note:** commands illustrate the workflow only, not commands run in a learner's repo. Inspect changes before running **git add .** to avoid accidentally staging secrets, personal data, build outputs, or unrelated configs. Use **git add <path>** for specific files.
 
-Trong môi trường doanh nghiệp, quy tắc branch protection có thể yêu cầu nhiều kiểm tra hơn. Không nên dùng **force push lên mainline**, vô hiệu hóa hook bảo mật hoặc bỏ review chỉ để nhánh được tính là ngắn.
+In enterprise settings, branch protection rules may mandate additional checks. Never **force-push to mainline**, disable security hooks, or skip reviews merely to claim branches are short.
 
-### 4.3. Khi có nhiều PR liên tục, mainline vẫn phải được kiểm tra
+### 4.3. With Many Concurrent PRs, Mainline Still Needs Verification
 
-Một PR xanh khi chạy với phiên bản mainline tại thời điểm T có thể gặp lỗi khi một PR khác được merge trước nó. Nhóm có thể:
+A PR that is green against mainline at time T can break when another PR merges ahead of it. The team can:
 
-- Yêu cầu cập nhật nhánh với mainline trước merge.
-- Chạy kiểm thử trên kết quả tích hợp dự kiến.
-- Sử dụng **merge queue** để kiểm tra tổ hợp PR theo thứ tự.
-- Chạy lại các phép kiểm tra quan trọng trên mainline sau merge.
+- Require updating branches with mainline before merge.
+- Run checks against the predicted merge result.
+- Use a **merge queue** to test PR combinations sequentially.
+- Rerun critical checks on mainline post-merge.
 
-Không nên kết luận “PR xanh” đồng nghĩa “mainline luôn xanh”. **Điểm kiểm tra của bản tích hợp chung** vẫn cần được công bố và quan sát.
+Do not equate "green PR" with "mainline is always green." The **verification point for the shared integrated build** must still be published and observed.
 
-### 4.4. Có nhất thiết phải dùng trunk-based cho mọi dự án?
+### 4.4. Must Every Project Use Trunk-Based Development?
 
-Không có chiến lược nhánh duy nhất phù hợp mọi bối cảnh. Những sản phẩm phải duy trì **nhiều phiên bản phát hành song song**, sửa lỗi cho bản cũ hoặc tuân thủ quy định đặc thù có thể cần release/maintenance branches.
+No single branching strategy fits every context. Products maintaining **multiple concurrent release versions**, patching older releases, or meeting specialized regulations may require release/maintenance branches.
 
-Ngay cả khi dùng release branch, nhóm vẫn có thể:
+Even with release branches, a team can still:
 
-- Tích hợp phát triển chính thường xuyên trên trunk.
-- Giữ các bản vá nhỏ, truy vết được.
-- Dùng test tự động và kiểm chứng hồi quy giữa các phiên bản.
-- Hạn chế việc phát triển một tính năng lớn chỉ tồn tại trên nhánh riêng trong thời gian dài.
+- Integrate active development frequently on trunk.
+- Keep patches small and traceable.
+- Use automated tests and regression checks across versions.
+- Avoid developing massive features solely on isolated long-lived branches.
 
-**Nhánh phát hành được duy trì theo chính sách** không phải lúc nào cũng là phản mẫu của nhánh feature sống lâu. Cần phân biệt mục đích và cơ chế đồng bộ.
+A **policy-governed release branch** is not always the anti-pattern of a long-lived feature branch. Distinguish intent and synchronization mechanisms.
 
-## 5. Chia thay đổi nhỏ để có thể merge thường xuyên
+## 5. Splitting Changes Small Enough to Merge Frequently
 
-### 5.1. Một tính năng lớn không nhất thiết là một PR lớn
+### 5.1. A Large Feature Need Not Be One Large PR
 
-Ví dụ backlog có khả năng **học viên hủy đăng ký khóa học**. Nếu làm toàn bộ UI, API, dữ liệu, email, quyền và hoàn tiền trong một nhánh kéo dài vài tuần, rủi ro tích hợp rất lớn.
+Suppose the backlog includes **learners cancelling course enrollment**. Building UI, API, data, email, permissions, and refunds all inside a multi-week branch carries huge integration risk.
 
-Nhóm có thể chia thay đổi kỹ thuật thành:
+The team can split technical changes into:
 
-1. Bổ sung hợp đồng API hoặc cấu trúc dữ liệu tương thích với phiên bản hiện tại.
-2. Thêm logic xử lý và kiểm thử phía server dưới một cơ chế chưa bật cho người dùng.
-3. Thêm giao diện và điều kiện quyền trong những phần thay đổi nhỏ.
-4. Kiểm thử luồng tích hợp đầu cuối.
-5. Kích hoạt cho nhóm thử nghiệm khi đủ điều kiện bàn giao.
+1. Adding an API contract or data structure compatible with the live version.
+2. Adding server-side handling logic and tests behind an unexposed mechanism.
+3. Adding UI and permission conditions in small increments.
+4. Testing the end-to-end integration flow.
+5. Enabling for a trial group once delivery criteria are met.
 
-Những bước kỹ thuật nhỏ **có thể được merge trước khi tính năng hoàn chỉnh được phát hành**, miễn chúng an toàn và không phá hành vi sản phẩm hiện tại.
+Small technical steps **can merge before the full feature releases**, provided they are safe and do not break existing product behavior.
 
-### 5.2. Phân biệt kích thước PR và kích thước lát cắt giá trị
+### 5.2. Distinguishing PR Size from Value Slice Size
 
-| Cấp độ | Câu hỏi | Ví dụ |
+| Level | Question | Example |
 | --- | --- | --- |
-| **Commit** | Thay đổi hẹp nào có thể hiểu và kiểm tra? | Thêm kiểm thử cho trạng thái đăng ký. |
-| **Pull Request** | Một nhóm thay đổi nào có thể review/tích hợp độc lập? | Trả trạng thái đăng ký trong API theo cách tương thích. |
-| **Product Backlog Item / user story** | Hành vi người dùng nào cần được đáp ứng? | Học viên biết mình đã đăng ký thành công hay chưa. |
-| **Increment** | Phần sản phẩm nào đã tích hợp, có thể sử dụng và đạt DoD? | Học viên xem trạng thái thật trên giao diện trong phạm vi đã định. |
-| **Release** | Khi nào khả năng được mở cho người dùng mục tiêu? | Bật luồng trạng thái cho nhóm học viên thử nghiệm. |
+| **Commit** | Which narrow change can be understood and checked? | Add tests for enrollment status. |
+| **Pull Request** | Which change set can be independently reviewed/integrated? | Return enrollment status in API compatibly. |
+| **Product Backlog Item / user story** | Which user behavior must be satisfied? | Learner knows whether enrollment succeeded. |
+| **Increment** | Which integrated product part is usable and meets DoD? | Learner sees live status in UI within defined scope. |
+| **Release** | When is the capability exposed to target users? | Enable status flow for pilot learners. |
 
-**Một PBI không bắt buộc tương đương một PR.** Nhiều PR nhỏ có thể tạo một Increment có ích. Nhưng không nên gọi từng PR đang ẩn, chưa tạo hành vi dùng được là một Increment hoàn tất nếu Definition of Done yêu cầu khả năng sử dụng thực tế.
+**One PBI need not equal one PR.** Multiple small PRs can form one useful Increment. However, do not label hidden, non-usable individual PRs as a completed Increment if the Definition of Done requires actual usability.
 
-### 5.3. Chia theo thay đổi có thể kiểm chứng
+### 5.3. Splitting by Verifiable Change
 
-Một thay đổi phù hợp để merge sớm thường có:
+A change suited for early merge usually has:
 
-- Mục đích hẹp, bối cảnh được mô tả rõ.
-- Hành vi cũ được giữ nguyên hoặc thay đổi được quản lý có chủ đích.
-- Kiểm thử tương ứng với rủi ro của thay đổi.
-- Không cần đồng thời merge nhiều nhánh khác mới build được.
-- Tác động tới API/schema được công bố và tương thích khi cần.
-- Một phương án sửa hoặc hoàn tác nếu phát hiện vấn đề.
+- Narrow purpose with clearly stated context.
+- Existing behavior preserved or intentionally managed when changing.
+- Tests matching the risk of the change.
+- No need to merge several other branches simultaneously just to build.
+- API/schema impacts announced and kept compatible when required.
+- A remediation or revert plan if issues surface.
 
-Nếu mỗi PR luôn cần một PR khác được merge cùng lúc để sản phẩm không lỗi, đó có thể là dấu hiệu cần **chia khác, dùng branch by abstraction hoặc thay đổi hợp đồng theo nhiều bước tương thích**.
+If every PR constantly needs another PR merged at the exact same time to avoid breaking the product, that signals a need to **split differently, use branch by abstraction, or evolve contracts in compatible steps**.
 
-## 6. Một CI pipeline đáng tin cậy gồm những gì?
+## 6. What Makes Up a Reliable CI Pipeline?
 
-### 6.1. Mục tiêu là phản hồi đúng và kịp thời
+### 6.1. The Goal Is Accurate and Timely Feedback
 
-Pipeline phải đủ nhanh để người phát triển còn nhớ thay đổi của mình và đủ đáng tin để khi báo lỗi, nhóm thực sự hành động. Một pipeline chậm hàng giờ, thỉnh thoảng xanh/đỏ ngẫu nhiên hoặc bỏ qua các test quan trọng sẽ làm các nhánh tồn tại lâu hơn.
+A pipeline must be fast enough that authors still remember their edits, and reliable enough that when it reports errors, the team actually acts. A pipeline taking hours, flipping green/red randomly, or skipping key tests causes branches to linger longer.
 
-Một số lớp kiểm tra:
+Typical check layers:
 
-| Lớp | Mục tiêu | Thời điểm thường phù hợp |
+| Layer | Goal | Usually Appropriate Timing |
 | --- | --- | --- |
-| **Cấu trúc và vệ sinh mã** | Kiểm tra format, lint, tệp cấu hình, lỗi biên dịch. | Rất sớm trên PR hoặc trước push. |
-| **Unit tests** | Bảo vệ các quy tắc nhỏ và thuật toán có phản hồi nhanh. | Mỗi lần thay đổi liên quan. |
-| **Integration / contract tests** | Kiểm tra API, dữ liệu, thành phần phối hợp đúng. | PR và/hoặc mainline theo rủi ro và thời gian chạy. |
-| **Security / dependency checks** | Phát hiện vấn đề ở thành phần/phụ thuộc và chính sách. | Theo chính sách, cả khi thay đổi và theo nhịp định kỳ. |
-| **End-to-end tests cốt lõi** | Kiểm tra hành trình người dùng quan trọng. | Trên bản tích hợp, trước mốc bàn giao cần kiểm chứng. |
-| **Hiệu năng, khả năng phục hồi, kiểm tra chuyên biệt** | Kiểm tra rủi ro không chức năng đặc biệt. | Tại mốc phù hợp; không mặc định chạy đầy đủ mọi commit. |
+| **Structure and code hygiene** | Check formatting, lint, configs, compile errors. | Very early on PR or pre-push. |
+| **Unit tests** | Guard small rules and algorithms with fast feedback. | On every relevant change. |
+| **Integration / contract tests** | Verify APIs, data, and components cooperate properly. | PR and/or mainline depending on risk and runtime. |
+| **Security / dependency checks** | Catch vulnerabilities in components/dependencies and policies. | Per policy, both on change and periodically. |
+| **Core end-to-end tests** | Verify critical user journeys. | On integrated build, before verification milestones. |
+| **Performance, resilience, specialized checks** | Verify specific non-functional risks. | At suitable milestones; not run fully on every commit by default. |
 
-Mục tiêu không phải đưa mọi bài kiểm thử nặng nhất vào bước đầu rồi để người làm chờ. Có thể **phân tầng kiểm tra**: một nhóm rất nhanh để feedback sớm; các kiểm tra sâu hơn chạy song song hoặc ở mốc tích hợp/phát hành. Nhưng test bắt buộc trước một quyết định cụ thể **không được bỏ qua chỉ vì chạy lâu**.
+The aim is not shoving every heavy test into step one and making people wait. **Tier checks**: a very fast set for early feedback; deeper checks running in parallel or at integration/release gates. Never skip mandatory checks before a specific decision simply because they run slowly.
 
-### 6.2. Pipeline cơ bản trên PR và mainline
+### 6.2. Basic Pipeline on PR and Mainline
 
 ~~~mermaid
 flowchart TD
-    A["Thay đổi được push"] --> B["Đọc cấu hình, kiểm tra mã"]
+    A["Change pushed"] --> B["Load config, check code"]
     B --> C["Build + unit tests"]
-    C --> D["Integration / contract tests cần thiết"]
-    D --> E{"Đạt kiểm tra bắt buộc?"}
-    E -- "Không" --> F["PR không được merge / cần sửa"]
-    E -- "Có" --> G["Review và kiểm tra quyền"]
-    G --> H["Merge vào mainline"]
-    H --> I["Kiểm tra phiên bản tích hợp chung"]
-    I --> J{"Mainline ổn định?"}
-    J -- "Không" --> K["Ưu tiên khôi phục mainline"]
-    J -- "Có" --> L["Có thể tiếp tục tích hợp/bàn giao"]
+    C --> D["Required integration / contract tests"]
+    D --> E{"Mandatory checks pass?"}
+    E -- "No" --> F["PR blocked from merge / needs fix"]
+    E -- "Yes" --> G["Review and permission checks"]
+    G --> H["Merge to mainline"]
+    H --> I["Verify shared integrated version"]
+    I --> J{"Mainline stable?"}
+    J -- "No" --> K["Prioritize restoring mainline"]
+    J -- "Yes" --> L["Safe to continue integrating/delivering"]
 ~~~
 
-Tùy công cụ, các bước có thể chạy song song hoặc theo thứ tự khác; quy định review/approval có thể độc lập pipeline. Điều quan trọng là **ai có thể merge, kiểm tra nào bắt buộc và hành động khi check thất bại đều rõ**.
+Depending on tooling, steps can run in parallel or different orders; review/approval rules may be independent of the pipeline. What matters is clarity on **who can merge, which checks are mandatory, and actions when checks fail**.
 
-### 6.3. Ví dụ cấu hình GitHub Actions cho dự án Java dùng Gradle
+### 6.3. Example GitHub Actions Configuration for a Java Gradle Project
 
-Đoạn sau **chỉ để minh họa cấu trúc kiểm tra CI**. Nó giả định dự án có Gradle Wrapper, dùng Java 21 và quy ước các phép kiểm tra đang nằm trong tác vụ **check**. Cần điều chỉnh cho thực tế trước khi dùng:
+The snippet below **merely illustrates CI check structure**. It assumes the project has Gradle Wrapper, uses Java 21, and configures checks inside the **check** task. Adapt to reality before use:
 
 ~~~yaml
 name: ci
@@ -288,706 +288,706 @@ jobs:
         run: ./gradlew --no-daemon check
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **pull_request** kiểm tra thay đổi trước merge, **push vào main** kiểm tra trạng thái thực tế của mainline.
-- **permissions: contents: read** thể hiện nguyên tắc cấp quyền tối thiểu cho job chỉ cần đọc mã.
-- **gradlew check** phải được cấu hình để thực thi đúng tập kiểm tra dự án; không mặc nhiên bao gồm toàn bộ test tích hợp, bảo mật hoặc end-to-end.
-- Các phiên bản action, JDK, nền tảng runner và cơ chế pin action cần được quản lý theo chính sách tổ chức. Trong hệ thống yêu cầu bảo đảm chuỗi cung ứng, có thể cần **ghim action bằng commit SHA đầy đủ**, rà soát nguồn và cập nhật có kiểm soát.
-- Không đưa secrets vào log, không cấp đặc quyền production cho PR tùy ý và không chạy mã không tin cậy với thông tin xác thực nhạy cảm.
+- **pull_request** verifies changes pre-merge; **push to main** checks the actual mainline state.
+- **permissions: contents: read** enforces least privilege for jobs needing only code read access.
+- **gradlew check** must be configured to run the project's right check set; it does not automatically include all integration, security, or end-to-end tests.
+- Action versions, JDK, runner platforms, and pinning mechanisms must follow organizational policy. In supply-chain-sensitive systems, **pinning actions to full commit SHAs**, vetting sources, and controlled updates may be required.
+- Never put secrets in logs, grant production privileges to arbitrary PRs, or run untrusted code with sensitive credentials.
 
-CI pipeline trên repo Java thực có thể dùng Maven, Gradle, GitLab CI, Jenkins hoặc giải pháp khác. Không cần đổi công cụ chỉ vì ví dụ dùng GitHub Actions.
+Real Java CI pipelines may use Maven, Gradle, GitLab CI, Jenkins, or other solutions. Do not switch tools merely because the example shows GitHub Actions.
 
-### 6.4. Phản hồi nhanh không chỉ đến từ cache
+### 6.4. Fast Feedback Does Not Come from Caching Alone
 
-Một số cách tăng tốc có thể thử:
+Ways to speed up feedback safely:
 
-- Chạy unit tests và kiểm tra tĩnh sớm.
-- Chia test theo loại và cân bằng khả năng chạy song song.
-- Cache phụ thuộc **an toàn**, không cache kết quả khiến bỏ lỡ thay đổi quan trọng.
-- Dùng môi trường kiểm thử tái hiện được.
-- Giảm test trùng lặp nhưng giữ những rủi ro cốt lõi.
-- Quan sát thời gian chờ runner, thời gian setup, thời gian test để xử lý đúng điểm nghẽn.
+- Run unit tests and static checks early.
+- Split test suites by type and balance parallelism.
+- Cache dependencies **safely**, never caching outputs that hide important changes.
+- Use reproducible test environments.
+- Trim redundant tests while keeping core risk coverage.
+- Inspect runner wait time, setup time, and test runtime to fix the real bottleneck.
 
-**Nhanh nhưng không đáng tin** không phải mục tiêu. Nếu cache tạo kết quả sai hoặc test phụ thuộc thứ tự chạy, pipeline xanh có thể không còn ý nghĩa.
+**Fast yet untrustworthy** is not the goal. If caching yields stale passes or tests depend on order, a green pipeline loses meaning.
 
-## 7. Kiểm thử tự động giúp CI phát hiện lỗi gì?
+## 7. What Bugs Does Automated Testing Help CI Catch?
 
-### 7.1. Ba mức kiểm thử thường bổ sung nhau
+### 7.1. Three Complementary Test Levels
 
-| Mức | Ví dụ với đăng ký khóa học | Điều thường chưa chứng minh |
+| Level | Course Enrollment Example | What Is Usually Not Yet Proven |
 | --- | --- | --- |
-| **Unit test** | Một hàm từ chối đăng ký khi sức chứa không hợp lệ. | Không chứng minh hai request đồng thời không vượt sức chứa trên DB thật. |
-| **Integration / contract test** | API lưu dữ liệu chính xác, kết quả tương thích với frontend; thử tranh chỗ cuối. | Chưa chắc người học hiểu giao diện trong trình duyệt thật. |
-| **End-to-end test** | Học viên đăng nhập, chọn khóa, đăng ký và thấy xác nhận. | Không tự bao phủ mọi rủi ro, tải đồng thời hoặc lỗi bảo mật. |
+| **Unit test** | A function rejects enrollment when capacity is invalid. | Does not prove two concurrent requests won't exceed capacity on real DB. |
+| **Integration / contract test** | API saves data accurately, responses match frontend; tests last-seat race. | Not certain learners understand UI in real browsers. |
+| **End-to-end test** | Learner signs in, picks course, enrolls, and sees confirmation. | Does not cover all edge risks, concurrent load, or security bugs. |
 
-Tư duy **test pyramid** có thể giúp chọn nhiều bài kiểm tra nhanh ở tầng thấp và số lượng hợp lý các kiểm tra xuyên hệ thống. Nhưng không dùng kim tự tháp thành công thức số lượng cứng cho mọi dự án.
+**Test pyramid** thinking guides having many fast checks at lower layers and a sensible count of cross-system checks. Do not turn the pyramid into a rigid numerical formula for every project.
 
-### 7.2. Một kịch bản chấp nhận cho việc tích hợp thật
+### 7.2. An Acceptance Scenario for Real Integration
 
-Ví dụ Gherkin:
+Gherkin example:
 
 ~~~gherkin
-Feature: Đăng ký khóa học miễn phí
+Feature: Free course enrollment
 
-  Scenario: Học viên đăng ký khi còn chỗ
-    Given học viên A đã đăng nhập và chưa đăng ký khóa X
-    And khóa X còn ít nhất một chỗ
-    When A gửi yêu cầu đăng ký khóa X
-    Then chỉ một đăng ký hiệu lực được lưu cho A
-    And A thấy thông báo xác nhận thành công
+  Scenario: Learner enrolls when seats remain
+    Given learner A is logged in and not enrolled in course X
+    And course X has at least one seat remaining
+    When A sends an enrollment request for course X
+    Then only one active registration is saved for A
+    And A sees a success confirmation message
 
-  Scenario: Gửi lặp không tạo đăng ký trùng
-    Given A đã có đăng ký hiệu lực cho khóa X
-    When A gửi lại cùng yêu cầu đăng ký khóa X
-    Then hệ thống không tạo đăng ký hiệu lực thứ hai
-    And A nhận trạng thái đăng ký hiện tại
+  Scenario: Resubmitting does not create duplicate registration
+    Given A already has an active registration for course X
+    When A resends the same enrollment request for course X
+    Then the system does not create a second active registration
+    And A receives the current registration status
 
-  Scenario: Hai học viên chọn chỗ cuối
-    Given khóa X chỉ còn một chỗ
-    When hai học viên đủ điều kiện đồng thời xác nhận đăng ký
-    Then tối đa một đăng ký mới được xác nhận
-    And tổng đăng ký hiệu lực không vượt sức chứa
+  Scenario: Two learners pick the last seat
+    Given course X has only one seat remaining
+    When two eligible learners concurrently confirm enrollment
+    Then at most one new registration is confirmed
+    And total active registrations do not exceed capacity
 ~~~
 
-Các ví dụ mô tả hành vi, **không tự thành kiểm thử tự động** nếu chưa có mã test, môi trường, dữ liệu và điều kiện tái hiện phù hợp. Ngay cả khi pipeline xanh, nhóm vẫn phải xem liệu các trường hợp rủi ro thực tế đã có trong bộ kiểm tra hay chưa.
+Examples describe behavior; they **do not automatically become automated tests** without test code, environments, data, and suitable reproduction setups. Even when the pipeline is green, verify whether real risk cases are actually covered.
 
-### 7.3. Test thất bại ngẫu nhiên không được bỏ qua
+### 7.3. Random Failures Must Never Be Ignored
 
-**Flaky test** là test có thể cho kết quả khác nhau dù phần mềm và đầu vào về bản chất không thay đổi. Nguyên nhân thường gặp gồm:
+A **flaky test** can yield different outcomes even when software and inputs are essentially unchanged. Common causes:
 
-- Dữ liệu test dùng chung bị thay đổi bởi các job khác.
-- Phụ thuộc thời gian, thứ tự chạy, múi giờ hoặc môi trường.
-- Chờ bất đồng bộ bằng **sleep** cố định, không có đồng bộ đúng.
-- Tài nguyên hoặc môi trường mạng không ổn định.
-- Test cạnh tranh chỉ đôi khi kích hoạt được trạng thái lỗi.
+- Shared test data modified by parallel jobs.
+- Dependencies on wall-clock time, run order, time zones, or environment.
+- Waiting on async tasks via fixed **sleep** instead of proper synchronization.
+- Unstable network, external services, or CI environments.
+- Concurrency tests that only intermittently trigger a race bug.
 
-Nếu test thất bại thường xuyên, nhóm dễ hình thành thói quen bấm **rerun cho xanh** mà không điều tra, làm mất độ tin cậy của CI.
+When tests fail frequently, teams easily adopt the habit of clicking **rerun until green** without investigating, eroding CI trust.
 
-Một chính sách hợp lý:
+A sensible policy:
 
-1. Ghi nhận tỷ lệ và điều kiện thất bại có thể tái hiện.
-2. Phân loại lỗi sản phẩm, lỗi test hoặc lỗi môi trường dựa trên bằng chứng.
-3. Sửa nguyên nhân, bổ sung quan sát và dữ liệu test độc lập.
-4. Chỉ tạm cách ly test trong trường hợp có quyết định minh bạch, đánh giá rủi ro và kế hoạch khôi phục; **không bỏ kiểm chứng bắt buộc đối với chức năng hoặc điều kiện an toàn**.
+1. Record failure rates and reproducible failure conditions.
+2. Classify product bug, test bug, or environment error based on evidence.
+3. Fix the root cause, improve observability, and isolate test data.
+4. Only quarantine tests temporarily under transparent decisions, risk review, and a restoration plan; **never skip mandatory checks on core functionality or safety**.
 
-### 7.4. Test chạy trên PR và test sau merge đều quan trọng
+### 7.4. Pre-Merge PR Tests and Post-Merge Checks Both Matter
 
-Một kiểm tra chạy trên nhánh riêng có thể không phát hiện tác động khi kết hợp các PR. Vì vậy, những hệ thống có nhiều người merge đồng thời nên xem xét kiểm tra trên **merge result** hoặc dùng merge queue và kiểm tra tiếp trên mainline.
+Checks running on an isolated branch may miss interactions across combined PRs. Thus systems with many concurrent merges should consider testing the **merge result**, using a merge queue, and continuing checks on mainline.
 
-Nếu test quan trọng chạy theo lịch ban đêm thay vì mỗi PR, nhóm cần biết **thời điểm nào kết quả mới có** và **có được coi bản tích hợp là sẵn sàng bàn giao trước kết quả ấy không**. Điều này là quyết định về rủi ro và Definition of Done, không chỉ tối ưu pipeline.
+If critical tests run nightly rather than per PR, the team must know **when results become available** and **whether the integrated build counts as deliverable beforehand**. That is a risk and Definition of Done decision, not just pipeline tuning.
 
-## 8. Feature flags: tích hợp sớm mà chưa mở tính năng
+## 8. Feature Flags: Integrating Early Without Exposing Features Yet
 
-### 8.1. Tại sao cần tách merge khỏi release?
+### 8.1. Why Decouple Merge from Release?
 
-Đôi khi một tính năng cần nhiều thay đổi nhỏ, nhưng nhóm không muốn để code nằm trên nhánh riêng trong thời gian dài. **Feature flag (feature toggle)** cho phép đưa mã vào mainline dưới điều kiện bật/tắt, sau đó chỉ mở hành vi mới khi đủ điều kiện.
+Sometimes a feature needs many small changes, yet the team avoids leaving code on a separate branch for weeks. A **feature flag (feature toggle)** lets code enter mainline under an on/off condition, enabling new behavior only once ready.
 
-Ví dụ, luồng **hủy đăng ký** đang được phát triển:
+For example, an **enrollment cancellation** flow under development:
 
-- API mới được thêm theo cách tương thích nhưng chưa cho người dùng thông thường gọi.
-- Giao diện hủy đăng ký được ẩn khi flag tắt.
-- Kiểm thử kiểm tra đường cũ và đường mới trong phạm vi cần thiết.
-- Sau khi toàn bộ luồng đạt chuẩn, nhóm bật thử cho một nhóm học viên hợp lệ.
+- New API added compatibly yet not called by regular users.
+- Cancellation UI hidden while flag is off.
+- Tests verify old and new paths as needed.
+- Once the full flow meets standards, enable for a pilot learner group.
 
-**Feature flag là công cụ quản lý tiếp xúc với tính năng**, không phải bằng chứng rằng tính năng đã hoàn tất.
+**A feature flag is a feature-exposure control**, not proof the feature is complete.
 
-### 8.2. Pseudocode minh họa
+### 8.2. Illustrative Pseudocode
 
 ~~~java
-// Minh họa, không phải triển khai production hoàn chỉnh.
+// Illustrative, not a complete production implementation.
 public EnrollmentResult cancelEnrollment(
         User user, Enrollment enrollment) {
     if (!featureFlags.enabledFor("cancel-enrollment", user)) {
         return EnrollmentResult.unavailable();
     }
 
-    // Vẫn phải xác thực, kiểm tra quyền và quy tắc nghiệp vụ
-    // trong đường thực thi phía server.
+    // Must still authenticate, check permissions, and enforce business rules
+    // in the server-side execution path.
     authorization.requireCanCancel(user, enrollment);
     enrollmentPolicy.requireCancellationAllowed(enrollment);
     return enrollmentService.cancelSafely(enrollment);
 }
 ~~~
 
-**Lưu ý bảo mật:** một flag tắt trên giao diện **không phải ranh giới phân quyền**. Người dùng vẫn có thể gọi API trực tiếp; hệ thống phải thực thi xác thực, phân quyền và quy tắc nghiệp vụ ở nơi thích hợp, kể cả khi bật/tắt tính năng.
+**Security note:** a flag disabled in the UI **is not an authorization boundary**. Users can still invoke APIs directly; the system must enforce authentication, authorization, and business rules in appropriate places regardless of flag state.
 
-### 8.3. Các loại flag và rủi ro vòng đời
+### 8.3. Flag Types and Lifecycle Risks
 
-| Loại cờ | Mục đích ví dụ | Cần chú ý |
+| Flag Type | Example Purpose | What to Watch |
 | --- | --- | --- |
-| **Release flag** | Ẩn khả năng chưa mở rộng. | Nên loại bỏ sau khi quyết định hoàn tất rollout. |
-| **Experiment flag** | Thử biến thể giao diện với nhóm người dùng. | Cần thiết kế đo lường và quyền riêng tư đúng. |
-| **Operational flag** | Tắt một đường xử lý khi có sự cố. | Phải kiểm chứng đường tắt, trạng thái dữ liệu và quyền vận hành. |
-| **Permission/entitlement rule** | Xác định người dùng nào được phép dùng khả năng. | Đây là quy tắc quyền riêng, không nên dựa vào cờ frontend thông thường. |
+| **Release flag** | Hide capability not yet rolled out widely. | Remove once rollout decision completes. |
+| **Experiment flag** | Split eligible cohorts to compare experiences. | Requires proper measurement design and privacy protection. |
+| **Operational flag** | Disable a path during an incident. | Must verify disable path, data state, and operational permissions. |
+| **Permission/entitlement rule** | Define which users are permitted a capability. | Separate authorization rule; never rely on ordinary frontend flags. |
 
-Flags tồn tại mãi gây **nợ kỹ thuật**: nhiều nhánh điều kiện, tổ hợp hành vi khó test, khó biết đường nào còn được dùng. Nhóm cần có người sở hữu, lý do, ngày xem lại, kế hoạch dọn cờ và kiểm thử các trạng thái có rủi ro.
+Long-lived flags accumulate **technical debt**: sprawling conditional branches, untestable combinations, uncertainty over live paths. Flags need owners, rationale, review dates, cleanup plans, and testing across risky states.
 
-### 8.4. Có thể merge code chưa hoàn thiện mà vẫn giữ mainline khỏe?
+### 8.4. Can Incomplete Code Merge While Keeping Mainline Healthy?
 
-Có thể merge phần triển khai chưa **được mở sử dụng** nếu:
+Incomplete **unexposed** implementation can merge if:
 
-- Đường hành vi hiện tại không bị phá.
-- Mã vẫn build và chạy các kiểm tra bắt buộc.
-- Tính năng mới được cô lập an toàn.
-- Những thay đổi schema/hợp đồng tương thích với phiên bản đang vận hành.
-- Có kế hoạch hoàn thiện, kiểm thử và dọn cờ rõ.
+- Existing behavior paths remain unbroken.
+- Code still builds and passes mandatory checks.
+- New functionality is safely isolated.
+- Schema/contract changes remain compatible with live versions.
+- Clear plans exist for completion, testing, and flag cleanup.
 
-Nhưng **không được gọi tính năng chưa hoàn tất ấy là Increment Done** nếu các yêu cầu sử dụng và DoD của nó chưa đạt. Điều được merge chỉ là một bước tích hợp kỹ thuật an toàn.
+However, **never call an unfinished feature a Done Increment** if usability and DoD requirements remain unmet. What merged is merely a safe technical integration step.
 
-## 9. Branch by abstraction: thay đổi lớn mà vẫn tích hợp nhỏ
+## 9. Branch by Abstraction: Big Changes via Small Integrations
 
-### 9.1. Vấn đề khi thay một thành phần cốt lõi
+### 9.1. The Problem When Replacing a Core Component
 
-Giả sử nhóm cần thay thư viện tính học phí hoặc chuyển cách lưu đăng ký. Nếu thay toàn bộ trong một nhánh nhiều tuần, việc tích hợp sẽ khó. **Branch by abstraction** tạo một lớp giao tiếp ổn định để **cả triển khai cũ và mới** có thể tồn tại tạm thời trong mainline.
+Suppose a team must replace a tuition-calculation library or overhaul registration storage. Doing it all on a multi-week branch makes integration painful. **Branch by abstraction** introduces a stable interface so **both old and new implementations** can coexist temporarily on mainline.
 
-Luồng thường gồm:
+Typical steps:
 
-1. Xác định hợp đồng cần giữ ổn định.
-2. Đưa vào một abstraction/interface phù hợp, dùng triển khai cũ phía sau.
-3. Xây triển khai mới theo từng phần nhỏ, có test tương đương.
-4. Chuyển từng nhóm sử dụng theo điều kiện kiểm chứng và kế hoạch rollback.
-5. Gỡ triển khai cũ và abstraction chuyển tiếp khi không còn cần.
+1. Identify the contract to keep stable.
+2. Introduce a fitting abstraction/interface backed by the old implementation.
+3. Build the new implementation in small parts with equivalent tests.
+4. Shift consumers under verified conditions and rollback plans.
+5. Remove the old implementation and transitional abstraction once no longer needed.
 
 ~~~mermaid
 flowchart TD
-    A["Caller: Enrollment Service"] --> B["Giao diện lưu đăng ký ổn định"]
-    B --> C["Triển khai cũ"]
-    B --> D["Triển khai mới"]
-    E["Chính sách lựa chọn có kiểm soát"] --> B
-    C --> F["Test hợp đồng và dữ liệu"]
+    A["Caller: Enrollment Service"] --> B["Stable enrollment storage interface"]
+    B --> C["Old implementation"]
+    B --> D["New implementation"]
+    E["Controlled selection policy"] --> B
+    C --> F["Contract and data tests"]
     D --> F
-    F --> G["Di chuyển dần, theo dõi rồi dọn mã cũ"]
+    F --> G["Migrate gradually, monitor, then clean up old code"]
 ~~~
 
-Phương pháp này có chi phí: abstraction thêm độ phức tạp và cần kiểm chứng tính tương đương. **Không nên thêm abstraction cho mọi thay đổi nhỏ**. Dùng khi chi phí giữ một nhánh lớn hoặc thay đổi đột ngột cao hơn chi phí chuyển tiếp.
+This technique carries cost: abstractions add complexity and require equivalence verification. **Do not add abstractions for every small change**. Use it when the cost of a huge branch or abrupt swap exceeds transition costs.
 
-### 9.2. Tránh hai nguồn sự thật
+### 9.2. Avoiding Two Sources of Truth
 
-Khi triển khai cũ và mới cùng tồn tại, cần quyết định:
+When old and new implementations coexist, decide:
 
-- Nguồn dữ liệu nào là **source of truth**?
-- Nếu đọc từ hai hệ thống, sai lệch được phát hiện thế nào?
-- Nếu có dual write, xử lý lỗi một bên thành công, một bên thất bại ra sao?
-- Chuyển đổi có thể hoàn tác không; dữ liệu đã chuyển có tương thích ngược không?
-- Khi nào có đủ bằng chứng để loại bỏ đường cũ?
+- Which data store is the **source of truth**?
+- If reading from both systems, how are discrepancies detected?
+- If dual-writing, how are partial failures handled when one side succeeds and the other fails?
+- Is switching reversible; is migrated data backward-compatible?
+- When is evidence sufficient to retire the old path?
 
-Không nên xem “đã có flag” là đủ để an toàn. Dữ liệu và tác động ngoài hệ thống có thể **không thể rollback chỉ bằng đổi cờ**.
+Never assume "having a flag" ensures safety. Data and external side effects may **not be reversible simply by flipping a toggle**.
 
-## 10. CI với thay đổi cơ sở dữ liệu và hợp đồng API
+## 10. CI with Database Changes and API Contracts
 
-### 10.1. Tại sao schema gây khó khi merge thường xuyên?
+### 10.1. Why Do Schemas Complicate Frequent Merges?
 
-Nếu một PR đổi mã sang cột dữ liệu mới và ngay lập tức xóa cột cũ, phiên bản đang chạy hoặc một dịch vụ phụ thuộc có thể bị lỗi. CI và nhánh ngắn khuyến khích thay đổi từng phần, nhưng với hệ thống phân tán cần có **chiến lược tương thích chuyển tiếp**.
+If one PR switches code to a new column and immediately drops the old column, live instances or dependent services can crash. CI and short branches encourage incremental edits, which in distributed systems demand a **forward-compatible transition strategy**.
 
-Một cách tiếp cận thường dùng là **expand–migrate–contract**:
+A common pattern is **expand–migrate–contract**:
 
-1. **Expand:** thêm cấu trúc/hợp đồng mới theo cách không phá phiên bản cũ.
-2. **Migrate:** cập nhật mã đọc/ghi hoặc chuyển dữ liệu với kiểm tra nhất quán.
-3. **Contract:** sau khi mọi thành phần phụ thuộc đã chuyển và có bằng chứng, mới loại bỏ cấu trúc cũ.
+1. **Expand:** add new structures/contracts without breaking older versions.
+2. **Migrate:** update readers/writers or backfill data with consistency checks.
+3. **Contract:** remove old structures only after all dependencies have moved and evidence confirms safety.
 
-### 10.2. Ví dụ thay một cột trạng thái
+### 10.2. Example Changing a Status Column
 
-Giả sử bảng đăng ký đang có cột **status_text** và nhóm muốn dùng cấu trúc trạng thái mới **status_code**. Một thay đổi theo nhiều bước:
+Suppose the registration table has column **status_text** and the team wants a new structure **status_code**. A multi-step change:
 
 ~~~sql
--- Minh họa bước mở rộng cho một hệ quản trị dữ liệu phù hợp.
--- Cú pháp và chiến lược migration phải được kiểm tra với DB thật.
+-- Illustrative expand step for a suitable database engine.
+-- Exact migration syntax and strategy must be verified against the real DB.
 ALTER TABLE enrollment
 ADD COLUMN status_code VARCHAR(32);
 ~~~
 
-Các bước tiếp theo có thể là:
+Subsequent steps might include:
 
-- Bảo đảm ứng dụng cũ vẫn chạy khi có cột mới.
-- Cập nhật mã theo cách đọc được trạng thái hợp lệ trong thời gian chuyển tiếp.
-- Chuyển dữ liệu cũ theo lô hoặc cơ chế phù hợp, có khả năng kiểm tra/khôi phục.
-- Tạo kiểm tra tương thích giữa các phiên bản đang tồn tại.
-- Theo dõi dữ liệu thiếu hoặc không nhất quán.
-- Chỉ ngừng dùng rồi xóa **status_text** khi đã có bằng chứng không còn thành phần cần nó.
+- Ensure old application instances still run with the new column present.
+- Update code to read/handle valid statuses during transition.
+- Backfill old data in batches or a suitable repeatable mechanism with verification/recovery.
+- Add compatibility checks across active versions.
+- Monitor for missing or inconsistent data.
+- Deprecate and drop **status_text** only once evidence shows nothing still relies on it.
 
-Đây không phải một kế hoạch migration hoàn chỉnh. Tùy hệ quản trị dữ liệu, việc thêm/chuyển cột có thể ảnh hưởng locking, hiệu năng, chỉ mục, rollback và nghĩa vụ vận hành. Với dữ liệu thật, cần kiểm thử theo rủi ro và phê duyệt đúng thẩm quyền.
+This is not a complete migration plan. Depending on the database engine, adding/migrating columns affects locking, performance, indexes, rollback, and operational obligations. For real data, verify by risk and obtain proper approvals.
 
-### 10.3. Thay đổi API theo hướng tương thích
+### 10.3. Changing APIs Compatibly
 
-Thay vì bất ngờ đổi:
+Instead of abruptly changing:
 
 ~~~json
 {"success": true}
 ~~~
 
-thành:
+to:
 
 ~~~json
 {"state": "CONFIRMED", "enrollmentId": "E123"}
 ~~~
 
-và xóa trường cũ ngay, nhóm có thể cân nhắc giữ hành vi/hợp đồng cũ tạm thời hoặc sử dụng versioning, **theo những gì client hiện tại thực sự hỗ trợ**. Không nên giả định mọi client đều bỏ qua trường mới hoặc đều xử lý được enum mới.
+and deleting the old field immediately, consider preserving old contracts temporarily or using versioning, **based on what current clients truly support**. Never assume every client ignores unknown fields or handles new enums.
 
-**Contract tests** giữa dịch vụ và client giúp phát hiện xung đột sớm. Khi có nhiều nhóm cùng dùng API, thông báo thay đổi, lộ trình deprecation và kiểm thử tương thích là phần quan trọng của việc giữ nhánh ngắn mà không phá hệ thống.
+**Contract tests** between services and clients catch mismatches early. When multiple teams consume an API, change notices, deprecation timelines, and compatibility tests are vital to keeping branches short without breaking the system.
 
-## 11. Tình huống xuyên suốt: CI cho chức năng đăng ký khóa học
+## 11. End-to-End Scenario: CI for Course Enrollment
 
-### 11.1. Bối cảnh và mục tiêu
+### 11.1. Context and Goal
 
-Một Scrum Team phát triển nền tảng học trực tuyến. **Sprint Goal** minh họa:
+A Scrum Team builds an online learning platform. Illustrative **Sprint Goal**:
 
-> Học viên thử nghiệm có thể tự đăng ký một khóa học miễn phí còn chỗ và nhận xác nhận chính xác, không tạo đăng ký trùng.
+> Pilot learners can self-enroll in an open free course, receive accurate confirmation, and never create duplicate registrations.
 
-Product Backlog có các hạng mục:
+Product Backlog items:
 
-- Học viên xem khóa còn chỗ.
-- Học viên gửi đăng ký và thấy trạng thái thành công/thất bại.
-- Hệ thống xử lý đăng ký lặp và tranh chấp chỗ cuối.
-- Nhân viên hỗ trợ tra cứu được kết quả phù hợp quyền.
+- Learner views courses with available seats.
+- Learner submits enrollment and sees success/failure status.
+- System handles duplicate enrollments and last-seat contention.
+- Support staff look up outcomes per permissions.
 
-Nhóm gồm frontend, backend, người kiểm thử và người hỗ trợ tích hợp. Nếu mỗi chuyên môn giữ một nhánh riêng trong cả Sprint, những thay đổi lớn sẽ khó ghép vào cuối. Nhóm quyết định **giữ nhánh ngắn và tích hợp theo các bước nhỏ có test**.
+The team includes frontend, backend, testing, and integration support. If each specialty holds a separate branch all Sprint, huge edits collide at the end. The team decides to **keep branches short and integrate in small tested steps**.
 
-### 11.2. Lập chuỗi PR nhỏ
+### 11.2. Planning a Sequence of Small PRs
 
-| PR minh họa | Nội dung hẹp | Cách giữ an toàn khi merge |
+| Illustrative PR | Narrow Content | How to Keep Merge Safe |
 | --- | --- | --- |
-| **PR-01** | Thêm kiểu dữ liệu trạng thái đăng ký và test chuyển đổi tương thích. | Không phá API hiện hành; kiểm tra unit/contract. |
-| **PR-02** | API trả trạng thái đăng ký cho chính học viên đã đăng nhập. | Kiểm tra quyền, response contract và dữ liệu. |
-| **PR-03** | Xử lý tạo đăng ký với ràng buộc không trùng. | Test tích hợp, trạng thái lỗi và hành vi retry. |
-| **PR-04** | Kiểm soát đồng thời để không vượt sức chứa. | Test cạnh tranh trên DB phù hợp, xác minh rollback. |
-| **PR-05** | Giao diện gọi API và hiển thị xác nhận. | Test component/end-to-end theo rủi ro; giữ đường cũ hoạt động khi chưa mở. |
-| **PR-06** | Bật luồng cho nhóm dùng thử sau khi đạt điều kiện. | Kiểm tra bản tích hợp, quyền, quan sát và chính sách phát hành. |
+| **PR-01** | Add enrollment status data type and compatibility conversion tests. | Does not break live API; unit/contract checks. |
+| **PR-02** | API returns enrollment status for the logged-in learner. | Verify permissions, response contract, and data. |
+| **PR-03** | Handle enrollment creation with uniqueness constraints. | Integration tests, error states, and retry behavior. |
+| **PR-04** | Concurrency control preventing exceeding capacity. | Contention test on suitable DB, verify rollback. |
+| **PR-05** | UI calls API and displays confirmation. | Risk-based component/E2E tests; keep old path working until enabled. |
+| **PR-06** | Enable flow for pilot users once conditions pass. | Verify integrated build, permissions, monitoring, and release policy. |
 
-Thứ tự trên chỉ là một cách chia để minh họa. Trong thực tế, nhóm có thể chọn một **lát cắt dọc nhỏ hơn** với frontend–API–DB ngay từ đầu, sau đó tăng độ bao phủ. Nếu PR-03 chưa an toàn khi thiếu PR-04, nhóm phải **đổi cách chia hoặc cô lập hành vi** trước khi merge, không dựa vào bảng kế hoạch để giả vờ những PR độc lập.
+This sequence is merely one illustrative split. In reality, the team may pick a **smaller vertical slice** spanning frontend–API–DB right from the start, then broaden coverage. If PR-03 is unsafe without PR-04, the team must **re-slice or isolate behavior** before merging, not rely on a plan table to pretend PRs are independent.
 
-### 11.3. Vai trò của kiểm thử ở mỗi bước
+### 11.3. Role of Tests at Each Step
 
-| Tình huống | Kiểm tra sớm | Kiểm tra trên bản tích hợp |
+| Scenario | Early Check | Check on Integrated Build |
 | --- | --- | --- |
-| Trạng thái đăng ký | Unit/contract tests. | API trả trạng thái đúng với client hiện hành. |
-| Đăng ký lặp | Kiểm tra quy tắc idempotency ở module. | Gửi request lặp đến API dùng DB thật phù hợp. |
-| Tranh chỗ cuối | Kiểm tra điều kiện giao dịch. | Hai request đồng thời, xác nhận không vượt sức chứa. |
-| Phân quyền | Unit/policy tests. | Gọi API với học viên khác quyền và xác minh từ chối. |
-| Giao diện xác nhận | Component tests. | Hành trình học viên trên bản tích hợp. |
+| Enrollment status | Unit/contract tests. | API returns statuses matching current client. |
+| Duplicate enrollment | Test idempotency rules at module level. | Send repeated API requests against suitable real DB. |
+| Last-seat contention | Test transaction conditions. | Two concurrent requests, assert capacity not exceeded. |
+| Authorization | Unit/policy tests. | Call API as another learner and verify rejection. |
+| Confirmation UI | Component tests. | Learner journey on integrated build. |
 
-Không có một loại test duy nhất bao phủ hết. Đặc biệt, kiểm thử **hai request đồng thời** cần môi trường và cách phối hợp thực thi có khả năng tái hiện rủi ro; một unit test happy path không đủ chứng minh dữ liệu nhất quán.
+No single test type covers everything. Specifically, testing **two concurrent requests** requires environments and execution coordination capable of reproducing the risk; one happy-path unit test cannot prove data consistency.
 
-### 11.4. Một sự cố CI trong Sprint
+### 11.4. A CI Incident During the Sprint
 
-Giả sử PR-04 merge vào mainline sau khi PR checks đạt, nhưng một thay đổi khác vừa merge khiến integration test trên mainline thất bại. Nhóm nên:
+Suppose PR-04 merges into mainline after PR checks pass, yet another concurrently merged change causes mainline integration tests to fail. The team should:
 
-1. **Công khai mainline đang đỏ** và xác định phép kiểm tra nào thất bại.
-2. Ưu tiên người có bối cảnh và khả năng phối hợp điều tra; tránh mở thêm nhiều PR phụ thuộc mainline lỗi.
-3. Tái hiện lỗi ở phiên bản tích hợp, phân biệt lỗi sản phẩm, dữ liệu test và hạ tầng.
-4. **Sửa nhanh hoặc revert thay đổi gây lỗi** bằng quy trình an toàn được phép, không xóa lịch sử tùy tiện.
-5. Chạy lại kiểm tra bắt buộc, xác nhận mainline ổn định.
-6. Bổ sung test hoặc cơ chế merge để giảm tái diễn.
+1. **Make the red mainline visible** and identify which check failed.
+2. Prioritize people with context and coordination ability to investigate; avoid piling on new PRs atop a broken mainline.
+3. Reproduce on the integrated revision, separating product bugs, test data, and infra failures.
+4. **Fix quickly or revert the offending change** using permitted safe workflows, never rewriting history carelessly.
+5. Rerun mandatory checks and confirm mainline stability.
+6. Add tests or merge safeguards to reduce recurrence.
 
-Nếu lỗi là **đăng ký vượt sức chứa**, việc bỏ test để pipeline xanh là sai. Nếu lỗi do môi trường kiểm thử không ổn định, cần sửa điều kiện chạy và có chính sách minh bạch về trạng thái kiểm chứng.
+If the error is **over-capacity registration**, disabling the test to turn the pipeline green is wrong. If caused by an unstable test environment, fix execution conditions and maintain transparent verification status.
 
-### 11.5. Kết thúc Sprint và Definition of Done
+### 11.5. Sprint End and Definition of Done
 
-Trong Scrum, **Definition of Done (DoD)** mô tả trạng thái chất lượng của Increment. Developers chịu trách nhiệm tuân thủ DoD khi tạo phần sản phẩm tăng trưởng.
+In Scrum, the **Definition of Done (DoD)** describes Increment quality state. Developers are accountable for adhering to DoD when creating Increments.
 
-CI có thể cung cấp nhiều bằng chứng quan trọng, nhưng cần phân biệt:
+CI provides critical evidence, yet we must distinguish:
 
-- **PR merged:** thay đổi đã vào dòng chung.
-- **CI xanh:** những phép kiểm tra được cấu hình đã đạt trên phiên bản đã kiểm tra.
-- **PBI Done / Increment đáp ứng DoD:** các yêu cầu chất lượng và hành vi cần thiết đã được xác minh.
-- **Release:** phần mềm được đưa đến đối tượng sử dụng theo chính sách.
-- **Outcome:** học viên thực sự tự đăng ký được, ít cần hỗ trợ hơn.
+- **PR merged:** change entered the shared line.
+- **CI green:** configured checks passed on the tested revision.
+- **PBI Done / Increment meets DoD:** required quality and behavioral criteria verified.
+- **Release:** software delivered to target users per policy.
+- **Outcome:** learners actually self-enroll and need less support.
 
-Nếu luồng đăng ký còn thất bại ở kiểm thử cạnh tranh, **không được gọi khả năng đăng ký là Increment Done** dù PR đã merge và một số job xanh. CI là phương tiện giúp đạt DoD, không phải phép thay thế tất cả tiêu chuẩn nghiệp vụ, an toàn và vận hành.
+If the enrollment flow still fails concurrency checks, **never call enrollment a Done Increment** just because PRs merged and some jobs turned green. CI is a means to achieve DoD, not a substitute for all business, safety, and operational standards.
 
-## 12. Khi mainline bị lỗi: ưu tiên khôi phục luồng
+## 12. When Mainline Breaks: Prioritizing Flow Recovery
 
-### 12.1. “Keep the build green” là thỏa thuận hành động
+### 12.1. "Keep the Build Green" Is an Action Agreement
 
-Một mainline thường xuyên đỏ khiến thành viên không phân biệt lỗi do thay đổi của mình hay lỗi có sẵn. Điều đó tạo nhiều nhánh sửa chữa, test lại và thời gian chờ.
+A perpetually red mainline prevents members from telling whether failures stem from their change or pre-existing faults. That spawns fix branches, reruns, and waiting.
 
-Nhóm nên có **working agreement**:
+Teams should establish a **working agreement**:
 
-- Nếu check bắt buộc trên mainline thất bại, thông báo rõ và xử lý theo mức nghiêm trọng.
-- Người có bối cảnh thay đổi và người hỗ trợ tập trung khôi phục nhanh.
-- Có quyền và cách thức **revert** hoặc sửa phù hợp, tuân thủ chính sách.
-- Không gắn nhãn thành công khi phép kiểm tra bắt buộc chưa đạt.
-- Khi khôi phục, xem nguyên nhân và cải tiến pipeline, test hoặc cơ chế merge.
+- When mandatory mainline checks fail, announce clearly and respond per severity.
+- People with change context and supporters focus on rapid recovery.
+- Have clear authority and process to **revert** or fix safely per policy.
+- Do not claim success while mandatory checks remain failing.
+- Once recovered, inspect root causes and improve pipelines, tests, or merge safeguards.
 
-Không nhất thiết mọi sự cố nhỏ phải dừng toàn tổ chức. Mức phản ứng phụ thuộc **phạm vi ảnh hưởng, tính bắt buộc của test và mức rủi ro**.
+Not every minor glitch must freeze an entire organization. Response scale depends on **blast radius, check criticality, and risk**.
 
-### 12.2. Các trường hợp cần phân biệt
+### 12.2. Cases to Distinguish
 
-| Sự cố | Cách xử lý phù hợp |
+| Incident | Appropriate Handling |
 | --- | --- |
-| **Build không biên dịch** | Ưu tiên sửa hoặc revert thay đổi gây lỗi; không coi mainline sẵn sàng tích hợp tiếp. |
-| **Unit test bắt buộc thất bại** | Tái hiện và xử lý; nếu lỗi test, sửa test đúng nguyên nhân. |
-| **Integration test báo dữ liệu sai** | Giữ nguyên kiểm soát chất lượng; điều tra nghiệp vụ và dữ liệu. |
-| **Runner/công cụ CI ngừng hoạt động** | Minh bạch mất khả năng kiểm chứng, phối hợp vận hành và tuân thủ chính sách merge khẩn cấp nếu có. |
-| **Flaky test đã được xác minh** | Điều tra tính không xác định, có phương án tạm được chấp thuận và không bỏ qua an toàn cốt lõi. |
-| **Lỗ hổng hoặc bí mật bị lộ** | Kích hoạt quy trình ứng cứu bảo mật; thu hồi bí mật, hạn chế tác động và bảo toàn bằng chứng khi cần. |
+| **Build fails to compile** | Prioritize fixing or reverting offending change; do not treat mainline as ready for further integration. |
+| **Mandatory unit test fails** | Reproduce and fix; if test is wrong, fix test for verified cause. |
+| **Integration test reports wrong data** | Keep quality gate enforced; investigate business logic and data. |
+| **CI runner/tool outage** | Surface loss of verification capability, coordinate ops, follow emergency merge policy if any. |
+| **Confirmed flaky test** | Investigate non-determinism, apply approved interim handling without skipping core safety. |
+| **Vulnerability or leaked secret** | Trigger security response; revoke secrets, contain impact, preserve evidence if needed. |
 
-**Lưu ý:** một kết quả CI không thể xác minh vì hạ tầng bị lỗi **khác** với kết quả CI đã chạy và đạt. Không được báo xanh bằng cách diễn giải “không thấy lỗi” khi không có kiểm tra.
+**Note:** an unverified CI run due to infrastructure failure **differs** from a CI run that executed and passed. Never report green by interpreting "saw no error" when no checks ran.
 
-### 12.3. Revert không phải lúc nào cũng hoàn tác được dữ liệu
+### 12.3. Reverting Does Not Always Undo Data Effects
 
-Mã có thể revert tương đối dễ nếu thay đổi hẹp. Nhưng tác động **schema, dữ liệu đã ghi, message đã gửi, thanh toán hoặc trạng thái bên ngoài** có thể không thể phục hồi chỉ bằng revert commit.
+Code reverts fairly easily when changes are narrow. Yet **schema changes, written records, emitted messages, payments, or external state** cannot always be undone via git revert.
 
-Với thay đổi có hậu quả cao, thiết kế phát hành và CI phải tính cả:
+For high-consequence changes, release design and CI must account for:
 
-- Tương thích phiên bản cũ/mới.
-- Migration và rollback dữ liệu.
-- Idempotency của tác vụ lặp.
-- Cơ chế tạm dừng hoặc giảm phạm vi ảnh hưởng.
-- Giám sát và xác nhận phục hồi.
+- Old/new version compatibility.
+- Data migration and rollback.
+- Idempotency of repeated jobs.
+- Mechanisms to pause or shrink blast radius.
+- Monitoring and recovery verification.
 
-Một nhánh ngắn là điều kiện tốt để giảm rủi ro, nhưng **không thay thế chiến lược khôi phục**.
+Short branches are great for lowering risk, yet **do not replace a recovery strategy**.
 
-## 13. Review nhỏ, cộng tác nhanh và quyền quyết định
+## 13. Small Reviews, Fast Collaboration, and Decision Authority
 
-### 13.1. PR nhỏ giúp review có chất lượng hơn
+### 13.1. Small PRs Improve Review Quality
 
-Một PR chứa hàng nghìn dòng thay đổi không liên quan sẽ khó kiểm tra hơn một PR hẹp có mô tả mục đích rõ và test đi kèm. Nhánh ngắn khuyến khích:
+A PR containing thousands of unrelated changed lines is harder to inspect than a focused PR with a clear goal and tests. Short branches encourage:
 
-- Chọn một trách nhiệm thay đổi chính.
-- Tách refactor không thay đổi hành vi khỏi thay đổi hành vi nếu có thể.
-- Đưa ví dụ tái hiện lỗi hoặc tiêu chí chấp nhận.
-- Nêu tác động API/schema và cách tương thích.
-- Liên kết kết quả test và bối cảnh rủi ro.
-- Chỉ dùng **draft PR** sớm khi cần phối hợp nhưng chưa đủ điều kiện merge.
+- Choosing one primary change responsibility.
+- Separating behavior-preserving refactors from behavior changes when possible.
+- Providing reproduction examples or acceptance criteria.
+- Explaining API/schema impacts and compatibility plans.
+- Linking test results and risk context.
+- Using **draft PRs** early only when coordinating before ready to merge.
 
-Tuy nhiên, **PR nhỏ không đồng nghĩa phải chia thay đổi đến mức mất khả năng hiểu ngữ cảnh**. Nhóm cần cân bằng độ nhỏ với tính độc lập kiểm chứng được.
+However, **small PRs do not mean chopping changes until context vanishes**. Balance smallness with independently verifiable completeness.
 
-### 13.2. Review là cơ hội chia sẻ kiến thức
+### 13.2. Reviews Are Knowledge-Sharing Opportunities
 
-Người review nên hỏi:
+Reviewers should ask:
 
-- Thay đổi này phục vụ hành vi hoặc rủi ro nào?
-- Có phá hợp đồng hay dữ liệu cũ không?
-- Những trường hợp biên nào đáng thử?
-- Test có đáng tin cậy và đúng mức không?
-- Phần nào cần theo dõi khi triển khai?
+- What behavior or risk does this change serve?
+- Does it break contracts or legacy data?
+- Which boundary cases are worth testing?
+- Are tests reliable and at the right layer?
+- What needs monitoring upon deployment?
 
-Tránh biến review thành cổng duyệt tùy tiện không có tiêu chí. Người review phải có thời gian, bối cảnh và quyền phù hợp; nhánh chờ nhiều ngày vì một người duy nhất được phép duyệt là dấu hiệu cần xem lại **chính sách review**, không chỉ yêu cầu người viết mã “nhanh hơn”.
+Avoid turning reviews into arbitrary approval gates lacking clear criteria. Reviewers need time, context, and proper authority; branches waiting days because a single person holds merge approval signals a need to fix **review policy**, not merely tell authors to "code faster."
 
-### 13.3. Pair programming và kiểm thử sớm
+### 13.3. Pair Programming and Early Testing
 
-Các thực hành XP như **pair programming, TDD, refactoring và collective code ownership** giúp thay đổi nhỏ có chất lượng. Đặc biệt:
+XP practices such as **pair programming, TDD, refactoring, and collective code ownership** help small changes maintain quality. Specifically:
 
-- Pairing giảm thời gian chờ phản hồi ở phần khó.
-- TDD có thể làm rõ hành vi trước khi code, nếu phù hợp ngữ cảnh.
-- Refactoring có test bảo vệ giúp duy trì khả năng chia PR nhỏ.
-- Chia sẻ hiểu biết giảm phụ thuộc vào một chuyên gia duy nhất.
+- Pairing cuts feedback wait time on tricky parts.
+- TDD clarifies behavior before coding when suited to context.
+- Test-protected refactoring preserves the ability to slice PRs small.
+- Shared understanding reduces reliance on a single expert.
 
-Scrum không bắt buộc dùng những kỹ thuật này, nhưng Developers vẫn chịu trách nhiệm tạo Increment đáp ứng DoD.
+Scrum does not mandate these techniques, yet Developers remain accountable for creating Increments meeting DoD.
 
-## 14. CI liên hệ với Scrum, Kanban và XP như thế nào?
+## 14. How Does CI Relate to Scrum, Kanban, and XP?
 
-| Góc nhìn | Vai trò của CI và nhánh ngắn |
+| Perspective | Role of CI and Short-Lived Branches |
 | --- | --- |
-| **Scrum** | Giúp Developers có cơ hội tạo một hoặc nhiều Increment trong Sprint; phát hiện lỗi tích hợp trước Sprint Review, bảo vệ Sprint Goal và DoD. |
-| **Kanban** | Giảm thời gian chờ ở bước integration/review, hạn chế WIP nhánh chưa merge và cải thiện cycle time. |
-| **XP** | CI là thực hành kỹ thuật quan trọng cùng TDD, refactoring, pairing và các thay đổi nhỏ. |
-| **Lean** | Giảm hàng đợi mã chưa tích hợp, làm lại, chuyển giao và thời gian phản hồi dài. |
-| **Crystal** | Cung cấp môi trường kỹ thuật giúp nhóm giao thường xuyên; mức kiểm soát có thể tăng theo quy mô và hậu quả lỗi. |
+| **Scrum** | Enables Developers to create one or more Increments per Sprint; catches integration bugs before Sprint Review; protects Sprint Goal and DoD. |
+| **Kanban** | Reduces integration/review wait times, caps unmerged branch WIP, and improves cycle time. |
+| **XP** | CI is a core technical practice alongside TDD, refactoring, pairing, and small changes. |
+| **Lean** | Reduces unintegrated code queues, rework, handoffs, and long feedback delays. |
+| **Crystal** | Provides technical infrastructure supporting frequent delivery; controls scale with team size and defect criticality. |
 
-### 14.1. Scrum Team có thể tích hợp nhiều lần trong một Sprint
+### 14.1. A Scrum Team Can Integrate Multiple Times per Sprint
 
-Sprint không phải một “nhánh Git kéo dài hai tuần”. Trong Scrum, một Sprint có thể có nhiều Increment và các Increment có thể được phát hành trước Sprint Review. Developers cần có khả năng tích hợp và kiểm tra thường xuyên **ngay trong Sprint**, không chờ ngày cuối mới merge.
+A Sprint is not a "two-week Git branch." In Scrum, a Sprint can produce multiple Increments, and Increments can be released before Sprint Review. Developers must be able to integrate and test frequently **during the Sprint**, not wait until the last day to merge.
 
-Một Sprint Goal vẫn có thể được đạt bằng nhiều PR nhỏ. **Số lượng PR merged không phải thước đo Sprint Goal**, vì mục tiêu nói về giá trị và khả năng sản phẩm, không chỉ trạng thái Git.
+A Sprint Goal can be met through many small PRs. **Count of merged PRs is not a measure of the Sprint Goal**, which speaks to product value and capability rather than Git state.
 
-### 14.2. Kanban làm rõ điểm nghẽn tích hợp
+### 14.2. Kanban Exposes Integration Bottlenecks
 
-Một workflow tham khảo:
+Reference workflow:
 
 ~~~mermaid
 flowchart LR
     A["Ready"] --> B["Developing"]
     B --> C["Review / CI"]
     C --> D["Integrated"]
-    D --> E["Verify / Release theo chính sách"]
+    D --> E["Verify / Release per policy"]
     E --> F["Done"]
     C -. "Fix / rework" .-> B
-    D -. "Mainline đỏ" .-> C
+    D -. "Red mainline" .-> C
 ~~~
 
-Nhóm cần định nghĩa **Started/Finished** và điều kiện chuyển trạng thái, tránh dùng **Integrated** và **Done** như từ đồng nghĩa nếu còn yêu cầu kiểm tra hoặc release chưa đạt. Những hạng mục bị chặn ở review/CI vẫn là **WIP** nếu đã Started nhưng chưa tới Finished.
+Teams must define **Started/Finished** and transition rules, avoiding treating **Integrated** and **Done** as synonyms when verification or release requirements remain unmet. Items stalled in review/CI are still **WIP** if Started but not yet Finished.
 
-### 14.3. Phản hồi sớm vẫn phải có phản hồi người dùng
+### 14.3. Early Technical Feedback Still Requires User Feedback
 
-CI chỉ cho biết những kiểm tra **được viết và được chạy** có đạt hay không. Một luồng đăng ký có thể xanh toàn bộ test nhưng người học vẫn không hiểu thông báo “đã ghi danh”.
+CI only confirms whether checks **written and executed** pass. An enrollment flow may pass every test while learners still misunderstand the "enrolled" message.
 
-Vì vậy, sau khi tích hợp và đạt tiêu chuẩn bàn giao, nhóm cần thu phản hồi **từ người dùng hoặc bên liên quan phù hợp** để xem kết quả có tạo giá trị không. CI giảm độ trễ kỹ thuật, không thay thế kiểm chứng nhu cầu sản phẩm.
+Therefore, after integrating and meeting delivery standards, gather feedback **from users or relevant stakeholders** to verify value. CI reduces technical latency; it does not replace product-need validation.
 
-## 15. Đo hiệu quả của CI và nhánh ngắn
+## 15. Measuring the Effectiveness of CI and Short-Lived Branches
 
-### 15.1. Những số đo có ích
+### 15.1. Useful Measures
 
-| Số đo | Định nghĩa tham khảo | Câu hỏi |
+| Measure | Reference Definition | Question |
 | --- | --- | --- |
-| **Branch age / branch lifetime** | Thời gian từ khi tạo hoặc bắt đầu làm trên nhánh tới merge/đóng theo quy ước. | Nhánh có bị giữ quá lâu do kích thước hay chờ review? |
-| **PR size** | Phạm vi thay đổi, chẳng hạn số file/độ lớn diff trong bối cảnh. | PR có đủ hẹp để review và kiểm chứng không? |
-| **PR review waiting time** | Thời gian từ khi sẵn sàng review tới phản hồi/merge theo quy ước. | Có điểm nghẽn ở bước review? |
-| **CI feedback time** | Thời gian từ push/PR event đến kết quả kiểm tra cần thiết. | Phản hồi có đủ sớm để hỗ trợ thay đổi nhỏ? |
-| **Mainline health** | Tình trạng và thời lượng check bắt buộc trên mainline thất bại. | Dòng chung có đáng tin để tích hợp tiếp? |
-| **Change failure / lỗi sau tích hợp** | Số/tỷ lệ thay đổi gây vấn đề theo định nghĩa đã thống nhất. | Có đang tăng tốc bằng cách giảm chất lượng không? |
-| **Work item age / cycle time** | Thời gian item chưa xong hoặc hoàn tất trong workflow. | Có chờ review/CI/verify nhiều không? |
-| **Deployment lead time** | Thời gian từ mốc thay đổi đã chọn đến lúc triển khai theo quy ước. | Tốc độ đưa thay đổi ra môi trường đích ra sao? |
-| **Deployment frequency** | Nhịp triển khai của phần mềm theo môi trường/phạm vi xác định. | Khả năng đưa phần mềm ra dùng có được cải thiện không? |
-| **Outcome người dùng** | Học viên tự đăng ký thành công, số sự cố hoặc cần hỗ trợ. | Khả năng kỹ thuật có tạo giá trị thực không? |
+| **Branch age / branch lifetime** | Time from branch creation/work start to merge/close per convention. | Are branches lingering too long due to size or review waits? |
+| **PR size** | Change scope, e.g., file count / diff size in context. | Are PRs narrow enough to review and verify? |
+| **PR review waiting time** | Time from ready-for-review to feedback/merge per convention. | Is there a review bottleneck? |
+| **CI feedback time** | Time from push/PR event to needed check results. | Is feedback early enough to support small changes? |
+| **Mainline health** | Status and duration of mandatory mainline check failures. | Is the shared line reliable enough for ongoing integration? |
+| **Change failure / post-integration bugs** | Count/rate of changes causing issues per agreed definition. | Are we speeding up by sacrificing quality? |
+| **Work item age / cycle time** | How long items remain unfinished or take to finish in workflow. | Are items waiting excessively on review/CI/verification? |
+| **Deployment lead time** | Time from chosen change milestone to deployment per convention. | How fast do changes reach target environments? |
+| **Deployment frequency** | Cadence of software deployments per defined environment/scope. | Is capability to deliver software improving? |
+| **User outcomes** | Learners self-enroll successfully, incident or support-ticket counts. | Does technical capability produce real value? |
 
-Không nên dùng **số lần commit, PR hoặc dòng mã** để xếp hạng cá nhân. Một người sửa lỗi dữ liệu phức tạp có thể có ít commit hơn người sửa văn bản nhưng tạo giá trị bảo vệ lớn hơn.
+Never use **commit counts, PR counts, or lines of code** to rank individuals. Someone fixing a subtle data bug may make fewer commits than someone editing copy while providing far greater protective value.
 
-### 15.2. Ví dụ đọc tuổi nhánh
+### 15.2. Example of Reading Branch Age
 
-Giả sử tám nhánh feature gần đây có tuổi khi merge (ngày lịch):
+Suppose eight recent feature branches had merge ages (calendar days):
 
 ~~~text
-0,5 ; 1 ; 1 ; 1,5 ; 2 ; 2 ; 3 ; 7
+0.5 ; 1 ; 1 ; 1.5 ; 2 ; 2 ; 3 ; 7
 ~~~
 
-**Trung vị** là trung bình của hai giá trị giữa:
+The **median** is the average of the two middle values:
 
 \[
-\frac{1,5 + 2}{2}=1,75\ \text{ngày}.
+\frac{1.5 + 2}{2}=1.75\ \text{days}.
 \]
 
-Một nhánh sống **7 ngày** nổi bật hơn phần lớn nhánh còn lại; nên xem vì sao: PR quá lớn, phụ thuộc bên ngoài, người review vắng, pipeline chậm hoặc một thử nghiệm cần thêm thời gian? **Không tự kết luận người tạo nhánh làm việc kém**.
+One branch lasting **7 days** stands out from the rest; investigate why: oversized PR, external dependency, absent reviewer, slow pipeline, or an experiment needing extra time? **Do not assume the branch author performed poorly.**
 
-Nếu nhóm muốn dự báo, cần xem **phân bố theo loại việc**, dữ liệu đủ nhiều và cách tính mốc nhất quán. Trung vị tốt không loại bỏ rủi ro một số nhánh cực lớn.
+For forecasting, inspect **distributions by work type**, sufficient data volume, and consistent milestone definitions. A good median does not eliminate the risk of a few huge outlier branches.
 
-### 15.3. Đọc kết quả cân bằng
+### 15.3. Balanced Metric Interpretation
 
-Giả sử một nhóm giảm thời gian review trung vị từ 2 ngày xuống 0,5 ngày nhưng số lỗi sau triển khai tăng. Đây **chưa phải cải tiến thành công toàn diện**. Có thể review đang bị làm qua loa, bộ test chưa bao phủ rủi ro hoặc loại việc đã đổi.
+Suppose a team cuts median review wait from 2 days to 0.5 days while post-deployment defects climb. That is **not an unqualified improvement**. Reviews may have turned superficial, tests may miss risks, or work mix may have shifted.
 
-Ngược lại, số lần CI báo đỏ tăng có thể xuất phát từ **bổ sung kiểm thử phát hiện lỗi trước khi ra production**, không nhất thiết hệ thống kém đi. Cần xem thời điểm phát hiện, mức độ nghiêm trọng, thời gian khôi phục và lỗi thực tế.
+Conversely, more red CI runs may result from **adding tests that catch bugs prior to production**, not necessarily system degradation. Examine detection timing, severity, recovery time, and actual defects.
 
-**Thước đo phục vụ cải tiến luồng và chất lượng**, không phải mục tiêu để tối ưu bề mặt báo cáo.
+**Metrics serve flow and quality improvement**, not superficial reporting targets.
 
-## 16. Những phản mẫu phổ biến
+## 16. Common Anti-Patterns
 
-| Phản mẫu | Hậu quả | Điều chỉnh |
+| Anti-Pattern | Consequence | Adjustment |
 | --- | --- | --- |
-| **Có pipeline nhưng merge cuối Sprint** | Phát hiện lỗi tích hợp muộn, khó tạo Increment. | Chia PR nhỏ và tích hợp thường xuyên. |
-| **PR hàng nghìn dòng không liên quan** | Review khó và chậm, khó tìm nguồn lỗi. | Tách thay đổi theo mục đích và rủi ro kiểm chứng. |
-| **Giữ nhánh riêng nhiều tuần để “an toàn”** | Lệch mainline và phải ghép thay đổi lớn. | Dùng flag/abstraction, thay đổi tương thích khi phù hợp. |
-| **Chạy test trên nhánh nhưng không kiểm tra mainline** | Hai PR cùng xanh có thể phá nhau sau merge. | Kiểm tra bản tích hợp, merge queue hoặc mainline CI. |
-| **Bấm rerun flaky test tới khi xanh** | Mất độ tin cậy của CI, che lỗi thật. | Điều tra và khắc phục flakiness có trách nhiệm. |
-| **Tắt test quan trọng để kịp merge** | Chất lượng giảm, rủi ro lan tới người dùng. | Bảo vệ tiêu chuẩn bắt buộc, cập nhật dự báo nếu cần. |
-| **CI xanh được gọi là feature Done** | Chưa có bằng chứng toàn bộ hành vi/DoD. | Phân biệt PR, integration, Increment, release và outcome. |
-| **Dùng feature flag thay quyền truy cập** | Người dùng có thể gọi API bị ẩn trực tiếp. | Kiểm tra authn/authz phía server; flag chỉ quản lý rollout. |
-| **Không dọn flag cũ** | Nhiều đường điều kiện, khó test và bảo trì. | Có owner, ngày xem lại và kế hoạch gỡ cờ. |
-| **Thay schema phá tương thích ngay** | Bản cũ, dịch vụ phụ thuộc hoặc rollout bị lỗi. | Expand–migrate–contract và contract tests. |
-| **PR xanh nhưng bị chờ duyệt nhiều ngày** | Tuổi nhánh và thay đổi lệch main tăng. | Cải thiện chính sách review, người dự phòng và flow. |
-| **Mainline đỏ nhưng mọi người vẫn kéo việc mới** | Nhiều thay đổi khó xác minh, nợ lỗi tăng. | Ưu tiên khôi phục dòng chung theo chính sách. |
-| **Đếm commit/PR làm thước đo cá nhân** | Chia việc giả tạo, dễ bỏ chất lượng. | Đo flow, độ tin cậy, giá trị và kết quả dùng được. |
-| **Tích hợp thường xuyên nhưng không nhận feedback người dùng** | Có thể hoàn thiện nhanh thứ không cần thiết. | Bàn giao lát cắt có giá trị và kiểm chứng giả thuyết. |
-| **Tuyên bố rollback chỉ cần revert Git** | Không xử lý dữ liệu và tác động bên ngoài. | Thiết kế chiến lược khôi phục cho schema và side effects. |
+| **Having a pipeline yet merging at Sprint end** | Late integration errors, hard to build Increments. | Slice PRs small and integrate frequently. |
+| **Thousand-line PRs with unrelated edits** | Hard/slow reviews, hard to locate bugs. | Split changes by intent and verification risk. |
+| **Keeping separate branches for weeks to "stay safe"** | Mainline drift and painful large merges. | Use flags/abstractions and compatible changes when helpful. |
+| **Testing branches without checking mainline** | Two green PRs can break each other after merge. | Verify integrated builds, merge queues, or mainline CI. |
+| **Clicking rerun on flaky tests until green** | Erodes CI trust, masks real defects. | Investigate and fix flakiness responsibly. |
+| **Disabling critical tests to make a merge deadline** | Quality drops, risks hit users. | Protect mandatory standards; update forecasts if needed. |
+| **Calling green CI "feature Done"** | Lacks full behavioral/DoD proof. | Separate PR, integration, Increment, release, and outcome. |
+| **Using feature flags instead of access control** | Users can call hidden APIs directly. | Enforce server-side authn/authz; flags only control rollout. |
+| **Never cleaning up old flags** | Tangled conditional paths, hard to test/maintain. | Assign owners, review dates, and cleanup plans. |
+| **Breaking-compatibility schema edits in one shot** | Live versions, dependent services, or rollouts crash. | Expand–migrate–contract and contract tests. |
+| **Green PRs waiting days for approval** | Branch age and drift from main grow. | Improve review policy, backup reviewers, and flow. |
+| **Mainline red yet everyone keeps pulling new work** | Unverifiable edits pile up, defect debt grows. | Prioritize restoring shared line per policy. |
+| **Counting commits/PRs as individual performance** | Artificial splitting, dropped quality. | Measure flow, reliability, value, and usable outcomes. |
+| **Integrating often without user feedback** | Quickly perfecting unneeded features. | Deliver valuable slices and test hypotheses. |
+| **Assuming rollback is just git revert** | Leaves data and external side effects unhandled. | Design recovery strategies for schemas and side effects. |
 
-## 17. Lộ trình áp dụng cho nhóm mới bắt đầu CI
+## 17. Adoption Roadmap for Teams Starting CI
 
-### Bước 1 — Đo hiện trạng
+### Step 1 — Baseline Current State
 
-Thống nhất số ngày nhánh tồn tại, thời gian chờ review, thời gian pipeline, tình trạng mainline và số lần lỗi tích hợp. Ghi rõ mốc đo để so sánh sau này. Không cần tạo dashboard lớn ngay; dữ liệu đủ tin cậy quan trọng hơn số biểu đồ.
+Agree on how to measure branch lifetime, review wait time, pipeline duration, mainline status, and integration defects. Document baselines for later comparison. No huge dashboard is needed immediately; trustworthy data beats chart volume.
 
-### Bước 2 — Xác định mainline và nguyên tắc bảo vệ
+### Step 2 — Define Mainline and Protection Rules
 
-Nhóm biết dòng chung là gì, ai có quyền merge, check nào bắt buộc, cách sửa hoặc revert khi lỗi. Với hệ thống có dữ liệu nhạy cảm, giữ nguyên các quyền và kiểm soát tổ chức.
+Ensure the team knows what the shared line is, who can merge, which checks are mandatory, and how to fix or revert failures. For systems with sensitive data, maintain organizational permissions and controls.
 
-### Bước 3 — Bảo đảm pipeline cơ bản đáng tin
+### Step 3 — Make the Basic Pipeline Reliable
 
-Trước tiên xây build lặp lại được và bộ unit/integration tests thiết yếu. Chú ý flakiness và cách tạo dữ liệu test. Một pipeline hoàn hảo trong tương lai không bù được mainline hiện tại không thể build.
+First build repeatable compilation and essential unit/integration tests. Address flakiness and test-data isolation. A hypothetical future perfect pipeline does not compensate for an unbuildable mainline today.
 
-### Bước 4 — Chọn một lát cắt backlog nhỏ
+### Step 4 — Pick One Small Backlog Slice
 
-Lấy một hạng mục có giá trị đủ hẹp. Thống nhất acceptance criteria, những rủi ro cần test và phương án chia thành nhiều thay đổi an toàn để merge.
+Select a narrowly scoped valuable item. Align on acceptance criteria, risks requiring tests, and a plan to split into safe-to-merge steps.
 
-### Bước 5 — Thử nhánh ngắn và review sớm
+### Step 5 — Trial Short Branches and Early Reviews
 
-Giữ PR nhỏ, mở review sớm, sử dụng pairing khi có thay đổi liên thành phần, tích hợp ngay khi đạt điều kiện. Với tính năng cần thời gian dài hơn, cân nhắc flag, abstraction hoặc migration tương thích thay vì cất toàn bộ mã trong nhánh tuần lễ.
+Keep PRs small, open reviews early, pair on cross-component changes, and integrate once criteria pass. For longer-horizon features, consider flags, abstractions, or compatible migrations rather than hoarding code on multi-week branches.
 
-### Bước 6 — Kiểm tra mainline sau tích hợp
+### Step 6 — Verify Mainline Post-Integration
 
-Quan sát check trên mainline, xử lý lỗi nhanh, xác nhận hoạt động với sản phẩm chung. Duy trì bằng chứng test và những điều chưa kiểm chứng.
+Watch mainline checks, address errors quickly, and confirm behavior against the shared product. Maintain test evidence and known unverified gaps.
 
-### Bước 7 — Bàn giao Increment và thu phản hồi
+### Step 7 — Deliver Increment and Gather Feedback
 
-Tập hợp những thay đổi nhỏ thành khả năng sản phẩm đáp ứng DoD, bàn giao theo chính sách. Nhận phản hồi từ người dùng/PO để điều chỉnh backlog.
+Assemble small changes into a product capability meeting DoD and deliver per policy. Gather user/PO feedback to adapt the backlog.
 
-### Bước 8 — Cải tiến nhịp và chất lượng
+### Step 8 — Improve Cadence and Quality
 
-Sau một vài vòng, xem tuổi nhánh, chờ review, độ tin cậy pipeline, lỗi sau phát hành và cycle time. Chọn một điểm nghẽn rõ để cải thiện, thử nhỏ, đo rồi giữ hoặc điều chỉnh.
+After a few cycles, inspect branch age, review waits, pipeline reliability, post-release bugs, and cycle time. Pick one clear bottleneck, run a small experiment, measure, and keep or adjust.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài tập 1 — Nhận diện tích hợp liên tục hay chỉ tự động hóa test
+### Exercise 1 — Distinguishing Continuous Integration from Mere Test Automation
 
-Ba nhóm có cách làm:
+Three teams operate differently:
 
-1. Nhóm A chạy unit tests mỗi commit trên từng nhánh, nhưng chỉ merge cuối tháng.
-2. Nhóm B thường merge thay đổi nhỏ trong ngày, có build và test tự động cho bản tích hợp.
-3. Nhóm C merge mỗi ngày nhưng không chạy kiểm tra nào, mainline thường xuyên không biên dịch.
+1. Team A runs unit tests on every commit on separate branches, merging only at month-end.
+2. Team B routinely merges small changes daily, running automated builds and tests on the integrated build.
+3. Team C merges daily without running checks; mainline frequently fails to compile.
 
-**Câu hỏi:** nhóm nào đang gần thực hành CI hiệu quả hơn? Hai nhóm còn lại thiếu điều gì?
+**Question:** Which team is closer to effective CI? What are the other two missing?
 
-**Gợi ý:** **B** thể hiện rõ cả tích hợp thường xuyên và kiểm chứng tự động. A có tự động hóa test nhưng phản hồi tích hợp muộn; C có nhịp merge nhưng thiếu bảo vệ chất lượng của mainline.
+**Hint:** **B** demonstrates both frequent integration and automated verification. A automates tests yet delays integration feedback; C merges frequently yet lacks mainline quality protection.
 
-### Bài tập 2 — Chia một nhánh lớn thành các thay đổi an toàn
+### Exercise 2 — Splitting a Large Branch into Safe Changes
 
-Một nhánh triển khai “Học viên tự hủy đăng ký” đang tồn tại 12 ngày và chứa:
+A branch implementing "Learners self-cancel enrollment" is 12 days old and contains:
 
-- Thêm trường dữ liệu mới.
-- Đổi API đăng ký.
-- Thêm nút hủy trên web.
-- Tích hợp gửi email xác nhận.
-- Thay cơ chế cập nhật sức chứa.
+- Adding new database fields.
+- Changing the enrollment API.
+- Adding a cancel button on web.
+- Integrating confirmation email sending.
+- Changing capacity-update mechanics.
 
-Hãy đề xuất cách tách thành **ít nhất bốn PR** có thể tích hợp theo thứ tự hợp lý. Với mỗi PR, nêu điều kiện để không phá phiên bản hiện hành. Khi nào cần feature flag hoặc branch by abstraction?
+Propose splitting into **at least four PRs** integrable in sensible order. For each PR, state conditions preserving live compatibility. When are feature flags or branch by abstraction needed?
 
-**Gợi ý:** mở rộng schema tương thích, đưa hợp đồng API an toàn, triển khai xử lý hủy có test dưới flag, thêm UI, kiểm chứng luồng tích hợp rồi bật. Không merge một PR làm hệ thống không build hoặc phá quyền chỉ vì các PR khác “sẽ đến sau”.
+**Hint:** expand schema compatibly, introduce safe API contract, implement tested cancellation logic behind a flag, add UI, verify integrated flow, then enable. Never merge a PR that breaks builds or permissions just because follow-up PRs "are coming next."
 
-### Bài tập 3 — Một PR xanh nhưng mainline đỏ
+### Exercise 3 — Green PRs Yet Red Mainline
 
-Hai PR chạy test trên cùng mainline cũ. PR A đổi API thành công, PR B đổi frontend để dùng kết quả cũ. Cả hai đều xanh khi chạy độc lập. Sau khi lần lượt merge, phiên bản chung có lỗi.
+Two PRs pass tests against the same old mainline. PR A updates the API response; PR B updates frontend to rely on the old shape. Both pass independently. After sequential merges, the shared build fails.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao Git có thể merge không xung đột nhưng sản phẩm vẫn sai?
-2. Những kiểm tra nào nên chạy ở mốc merge/mainline?
-3. Merge queue giúp giảm rủi ro nào?
-4. Nhóm xử lý mainline đỏ ra sao để không tích lũy thêm lỗi?
+1. Why could Git merge without conflicts while the product broke?
+2. Which checks should run at merge/mainline points?
+3. Which risk does a merge queue reduce?
+4. How does the team handle red mainline without accumulating more bugs?
 
-**Gợi ý:** đây là **semantic/contract conflict**. Cần test hợp đồng và integration trên kết quả tích hợp dự kiến; merge queue kiểm tra tổ hợp PR theo thứ tự; ưu tiên khôi phục mainline và bổ sung kiểm tra ngăn tái diễn.
+**Hint:** this is a **semantic/contract conflict**. Contract and integration checks on predicted merge results are needed; merge queues test PR combinations sequentially; prioritize restoring mainline and adding checks preventing recurrence.
 
-### Bài tập 4 — CI xanh có đồng nghĩa Done?
+### Exercise 4 — Does Green CI Mean Done?
 
-Một chức năng đăng ký đã merge vào main. Pipeline xanh với 90 unit tests, nhưng:
+An enrollment feature merged into main. Pipeline passed 90 unit tests, yet:
 
-- Không có test hai học viên tranh chỗ cuối.
-- Chưa kiểm tra quyền xem đăng ký của người khác.
-- Giao diện đang hiển thị dữ liệu mô phỏng.
-- DoD yêu cầu luồng đầu cuối trên bản tích hợp.
+- No test covers two learners competing for the last seat.
+- Permissions against viewing another person's registration were not checked.
+- The UI currently displays mock data.
+- DoD requires an end-to-end flow on the integrated build.
 
-**Câu hỏi:** có thể gọi Increment đăng ký là Done không? Nêu các bằng chứng còn thiếu.
+**Question:** Can the enrollment Increment be called Done? List missing evidence.
 
-**Gợi ý:** không. Cần kiểm chứng đồng thời, phân quyền và tích hợp giao diện–API–dữ liệu thật theo DoD. Số lượng unit tests không thay thế kiểm chứng các rủi ro còn thiếu.
+**Hint:** no. Concurrency, authorization, and real UI–API–data integration are required per DoD. Unit test count cannot substitute for missing risk checks.
 
-### Bài tập 5 — Feature flag và quyền truy cập
+### Exercise 5 — Feature Flags and Access Control
 
-Nhóm ẩn nút “Hủy đăng ký” nếu flag tắt, nhưng backend vẫn cho mọi người gọi endpoint hủy đăng ký của người khác.
+A team hides the "Cancel enrollment" button when the flag is off, yet the backend still lets anyone call the endpoint to cancel someone else's enrollment.
 
-**Yêu cầu:** xác định hai lỗi tư duy và đề xuất thiết kế an toàn hơn.
+**Task:** Identify two thinking errors and propose a safer design.
 
-**Gợi ý:** flag frontend không bảo vệ API; backend thiếu phân quyền. Cần kiểm tra authn/authz phía server, ràng buộc nghiệp vụ và trạng thái flag theo thiết kế phù hợp; test cả trường hợp trái quyền, không chỉ kiểm tra nút có bị ẩn.
+**Hint:** frontend flags do not protect APIs; backend lacks authorization. Enforce server-side authn/authz, business constraints, and flag states properly; test unauthorized calls, not just hidden buttons.
 
-### Bài tập 6 — Thiết kế pipeline theo rủi ro
+### Exercise 6 — Risk-Based Pipeline Design
 
-Một đội Java có các phép kiểm tra:
+A Java team has these checks:
 
-| Kiểm tra | Thời gian minh họa | Đặc điểm |
+| Check | Illustrative Time | Characteristics |
 | --- | ---: | --- |
-| Compile + unit tests | 2 phút | Hầu hết thay đổi liên quan. |
-| Contract tests | 4 phút | Bắt lỗi API tương thích. |
-| Test đăng ký đồng thời trên DB tích hợp | 6 phút | Quan trọng với luồng đăng ký. |
-| End-to-end toàn hệ thống | 25 phút | Rộng, một số kịch bản có thể trùng. |
-| Security scan sâu | 18 phút | Quan trọng theo chính sách thay đổi/triển khai. |
+| Compile + unit tests | 2 min | Relevant to most changes. |
+| Contract tests | 4 min | Catches API compatibility errors. |
+| Concurrent enrollment test on integration DB | 6 min | Critical to enrollment flow. |
+| Full-system end-to-end | 25 min | Broad; some scenarios may overlap. |
+| Deep security scan | 18 min | Required per change/deployment policy. |
 
-**Câu hỏi:** làm sao tạo feedback sớm mà vẫn bảo vệ rủi ro quan trọng? Điều kiện nào có thể chạy song song, điều kiện nào bắt buộc trước merge hoặc release?
+**Question:** How to provide early feedback while protecting key risks? Which checks can run in parallel, and which are mandatory pre-merge or pre-release?
 
-**Gợi ý:** chạy compile/unit sớm, contract test và test dữ liệu quan trọng song song nếu môi trường cho phép; phân tầng E2E và scan theo chính sách; bắt buộc các kiểm chứng cần thiết trước quyết định liên quan. Không đưa toàn bộ test chậm sang “sau release” nếu DoD/rủi ro yêu cầu kiểm chứng sớm.
+**Hint:** run compile/unit early, contract and critical data checks in parallel where environments allow; tier E2E and scans per policy; enforce required evidence ahead of corresponding decisions. Do not push all slow checks "post-release" when DoD/risk demands early verification.
 
-### Bài tập 7 — Đo nhánh dài mà không đổ lỗi
+### Exercise 7 — Measuring Long Branches Without Blame
 
-Nhánh gần đây có tuổi (ngày) như phần 15: **0,5; 1; 1; 1,5; 2; 2; 3; 7**.
+Recent branch ages (days) match section 15: **0.5; 1; 1; 1.5; 2; 2; 3; 7**.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tính trung vị tuổi nhánh.
-2. Nêu ít nhất ba giả thuyết vì sao một nhánh kéo dài 7 ngày.
-3. Đề xuất một cải tiến nhỏ có cách đo rõ.
-4. Nêu một rủi ro nếu ép mọi nhánh phải merge trước hai ngày.
+1. Calculate median branch age.
+2. Give at least three hypotheses for why one branch lasted 7 days.
+3. Propose one small improvement with clear measurement.
+4. State one risk of forcing every branch to merge within two days.
 
-**Gợi ý:** trung vị **1,75 ngày**. Nhánh dài có thể do review chậm, phụ thuộc schema/API, PR lớn hoặc CI flakiness. Có thể thử review dự phòng hay chia PR nhỏ, quan sát thời gian chờ và lỗi. Ép merge theo ngày có thể khiến thành viên bỏ test, phá tính ổn định mainline.
+**Hint:** median is **1.75 days**. Long branches may stem from slow reviews, schema/API dependencies, large PRs, or CI flakiness. Trial backup reviewers or smaller PRs while tracking wait times and defects. Forcing merges by day count can pressure members to drop tests and destabilize mainline.
 
-### Bài tập 8 — Khi nào revert không đủ?
+### Exercise 8 — When Reverting Is Insufficient
 
-Một phiên bản mới ghi dữ liệu theo cấu trúc mới và đã gửi email xác nhận cho học viên. Sau khi phát hành, nhóm phát hiện lỗi và muốn revert commit.
+A new version writes data in a new structure and sends confirmation emails to learners. Post-release, the team finds a bug and wants to revert the commit.
 
-Hãy liệt kê:
+List:
 
-- Những tác động bên ngoài mà revert mã không thu hồi được.
-- Bằng chứng cần thu trước khi khôi phục.
-- Cơ chế tương thích hoặc bù trừ có thể cần.
-- Cách thay đổi quy trình CI/release để giảm nguy cơ tương tự.
+- External effects a code revert cannot retract.
+- Evidence to gather before recovery.
+- Compatibility or compensating mechanisms potentially needed.
+- How to adjust CI/release workflows to reduce similar risks.
 
-**Gợi ý:** dữ liệu đã ghi, email đã gửi, side effects và client đang dùng API mới có thể tồn tại sau revert. Cần chiến lược schema, rollback/correction và communication theo thẩm quyền, kiểm thử migration cùng quan sát sau phát hành.
+**Hint:** persisted records, sent emails, side effects, and clients using the new API persist after a code revert. Requires schema strategy, rollback/remediation and authorized communication, migration testing, and post-release monitoring.
 
-## 19. Checklist áp dụng CI và nhánh mã ngắn
+## 19. Checklist for Adopting CI and Short-Lived Branches
 
-### Quy ước nhánh và cộng tác
+### Branching and Collaboration Conventions
 
-- [ ] Nhóm biết **mainline/trunk** nào là nguồn tích hợp chung.
-- [ ] Các nhánh feature được giữ hẹp, ưu tiên tích hợp thường xuyên.
-- [ ] Có chính sách merge, review, quyền truy cập và branch protection rõ.
-- [ ] PR đủ nhỏ để hiểu và kiểm tra; không tách nhỏ tới mức mất khả năng hoạt động.
-- [ ] Những thay đổi lớn được chia bằng cách an toàn: flag, abstraction hoặc tương thích hợp đồng khi phù hợp.
-- [ ] Có cách kiểm tra thay đổi trong bối cảnh mainline mới nhất hoặc phiên bản tích hợp dự kiến.
-- [ ] Không giữ nhánh dài vì điểm nghẽn review/CI mà không tìm cách cải thiện.
+- [ ] Team knows which **mainline/trunk** is the shared integration target.
+- [ ] Feature branches stay narrow, prioritizing frequent integration.
+- [ ] Clear merge, review, access-permission, and branch-protection policies exist.
+- [ ] PRs are small enough to understand and verify, not split until non-functional.
+- [ ] Large changes are split safely via flags, abstractions, or compatible contracts when appropriate.
+- [ ] Changes are verified against the latest mainline or predicted merge build.
+- [ ] Branches are not kept open long due to review/CI bottlenecks without addressing the bottleneck.
 
-### Pipeline và chất lượng
+### Pipeline and Quality
 
-- [ ] Build tự động lặp lại được trên môi trường phù hợp.
-- [ ] Các kiểm tra nhanh tạo phản hồi sớm, các kiểm tra sâu được đặt đúng mốc rủi ro.
-- [ ] Test quan trọng có dữ liệu độc lập và ít phụ thuộc ngẫu nhiên.
-- [ ] Có kiểm tra trên mainline sau merge, không chỉ trên PR riêng.
-- [ ] Test thất bại không bị bỏ qua bằng cách rerun hoặc vô hiệu hóa tùy tiện.
-- [ ] Secrets, quyền pipeline và phụ thuộc bên ngoài được quản lý an toàn.
-- [ ] Người liên quan biết ai xử lý mainline đỏ, khi nào nên sửa hoặc revert.
-- [ ] CI xanh không được đánh tráo với Increment đã đáp ứng toàn bộ DoD.
+- [ ] Automated builds are repeatable in suitable environments.
+- [ ] Fast checks give early feedback; deep checks sit at proper risk gates.
+- [ ] Critical tests use independent data with minimal random dependencies.
+- [ ] Checks also run on mainline post-merge, not solely on isolated PRs.
+- [ ] Failing tests are not bypassed via reruns or arbitrary disabling.
+- [ ] Secrets, pipeline permissions, and external dependencies are managed safely.
+- [ ] Team knows who addresses a red mainline and when to fix vs. revert.
+- [ ] Green CI is never conflated with an Increment meeting full DoD.
 
-### Bàn giao và cải tiến
+### Delivery and Improvement
 
-- [ ] Hành vi API, dữ liệu và giao diện tương thích qua các bước triển khai.
-- [ ] Có kế hoạch xử lý schema migration, rollback và side effects khi cần.
-- [ ] Feature flags có owner, tiêu chí bật và kế hoạch dọn cờ.
-- [ ] Bản tích hợp được kiểm chứng trước khi tuyên bố khả năng dùng được.
-- [ ] Nhóm nhận được phản hồi người dùng sau những Increment có giá trị.
-- [ ] Theo dõi tuổi nhánh, chờ review, thời gian CI, sức khỏe mainline và lỗi sau phát hành.
-- [ ] Số đo được dùng để cải tiến hệ thống thay vì xếp hạng cá nhân.
-- [ ] Khi tăng tần suất tích hợp, chất lượng và an toàn vẫn được giữ hoặc cải thiện.
+- [ ] API, data, and UI behaviors remain compatible across deployment steps.
+- [ ] Plans exist for schema migrations, rollbacks, and side effects when needed.
+- [ ] Feature flags have owners, enable criteria, and cleanup plans.
+- [ ] Integrated builds are verified before claiming usability.
+- [ ] Team collects user feedback following valuable Increments.
+- [ ] Branch age, review waits, CI duration, mainline health, and post-release defects are tracked.
+- [ ] Metrics drive system improvements rather than individual ranking.
+- [ ] As integration frequency increases, quality and safety are preserved or improved.
 
-Checklist này là công cụ trao đổi, không thay thế **Definition of Done** của Scrum Team, quy tắc chất lượng của tổ chức hoặc những nghĩa vụ an toàn/chuyên ngành. Nhóm có thể bắt đầu bằng vài điểm nghẽn quan trọng nhất rồi cải tiến liên tục.
+This checklist is a discussion tool, not a replacement for the Scrum Team's **Definition of Done**, organizational quality rules, or industry/safety obligations. Teams can start with a few top bottlenecks and improve continuously.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-**Continuous Integration** là thực hành **đưa thay đổi nhỏ vào dòng mã chung thường xuyên và tự động kiểm chứng bản tích hợp**. **Nhánh mã tồn tại ngắn** giảm khoảng cách giữa các phiên bản đang phát triển, giúp xung đột, lỗi hợp đồng và sai lệch dữ liệu được phát hiện sớm hơn.
+**Continuous Integration** is the practice of **frequently bringing small changes into the shared codebase and automatically verifying the integrated build**. **Short-lived branches** reduce divergence between active versions, surfacing conflicts, contract bugs, and data mismatches earlier.
 
-Một pipeline xanh **không tự chứng minh** chức năng đã đáp ứng mọi hành vi, an toàn hoặc giá trị người dùng. Nhóm cần phân biệt **commit, PR, merge, Increment, release và outcome**; đồng thời giữ những tiêu chuẩn hoàn tất và kiểm soát bắt buộc.
+A green pipeline **does not prove by itself** that a feature meets all behaviors, safety, or user value. Teams must distinguish **commit, PR, merge, Increment, release, and outcome**, while upholding mandatory completion standards and controls.
 
-Các kỹ thuật **feature flags, branch by abstraction, expand–migrate–contract, contract testing, review nhỏ và merge queue** hỗ trợ tích hợp sớm khi sản phẩm có nhiều phụ thuộc. Nhưng mọi kỹ thuật đều cần ranh giới, kiểm thử và kế hoạch làm sạch hoặc khôi phục thích hợp.
+Techniques like **feature flags, branch by abstraction, expand–migrate–contract, contract testing, small reviews, and merge queues** support early integration when products carry dependencies. Yet every technique requires clear boundaries, tests, and cleanup or recovery plans.
 
-CI kết hợp tốt với Scrum, Kanban, XP và tư duy Lean vì cùng giảm **thời gian phản hồi và công việc dở dang**. Mục tiêu không phải tạo thật nhiều commit hay PR, mà là **giữ sản phẩm chung đáng tin cậy để nhóm có thể giao phần tăng trưởng nhỏ, học nhanh và thay đổi an toàn**.
+CI aligns well with Scrum, Kanban, XP, and Lean thinking by reducing **feedback latency and work in progress**. The goal is not generating high commit or PR counts, but **keeping the shared product reliable so the team can deliver small Increments, learn fast, and change safely**.
 
-### Thuật ngữ chính
+### Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Continuous Integration (CI)** | Tích hợp thay đổi thường xuyên vào dòng phát triển chung, được kiểm chứng tự động. |
-| **Mainline / trunk** | Nhánh/dòng phát triển chính được nhóm chia sẻ. |
-| **Short-lived branch** | Nhánh phát triển tồn tại ngắn để đưa một thay đổi hẹp vào dòng chung. |
-| **Trunk-based development** | Cách phát triển thường xuyên tích hợp vào trunk, dùng commit có kiểm soát hoặc nhánh rất ngắn. |
-| **Feature branch** | Nhánh tạm phục vụ một thay đổi hoặc khả năng sản phẩm. |
-| **Pull Request (PR)** | Đề nghị xem xét và tích hợp thay đổi theo workflow của hệ thống quản lý mã. |
-| **Build pipeline** | Chuỗi công việc tự động tạo/kiểm tra bản phần mềm. |
-| **Unit test** | Kiểm thử một đơn vị logic nhỏ trong phạm vi tương đối cô lập. |
-| **Integration test** | Kiểm thử sự phối hợp giữa các thành phần hoặc dịch vụ. |
-| **Contract test** | Kiểm tra hợp đồng giao tiếp giữa producer và consumer của API/dịch vụ. |
-| **Flaky test** | Kiểm thử cho kết quả không ổn định trong điều kiện về bản chất tương đương. |
-| **Merge queue** | Cơ chế xếp và kiểm tra thay đổi trên phiên bản tích hợp dự kiến trước khi merge. |
-| **Feature flag** | Cơ chế bật/tắt hoặc giới hạn khả năng theo chính sách rollout/experiment. |
-| **Branch by abstraction** | Dùng lớp trừu tượng chuyển tiếp để thay đổi triển khai qua các bước tích hợp nhỏ. |
-| **Expand–migrate–contract** | Cách thay đổi schema/hợp đồng qua các bước tương thích rồi loại bỏ cấu trúc cũ. |
-| **Idempotency** | Tính chất giúp việc lặp một yêu cầu không tạo thêm tác động không mong muốn. |
-| **Definition of Done (DoD)** | Cam kết về trạng thái chất lượng của Increment trong Scrum. |
-| **Continuous Delivery** | Duy trì phần mềm sẵn sàng phát hành theo quy trình đã quy định. |
-| **Continuous Deployment** | Tự động đưa thay đổi đã qua kiểm tra tới production theo chính sách. |
-| **Branch age** | Thời gian nhánh tồn tại hoặc đang mở theo mốc đo được công bố. |
-| **Cycle time** | Thời gian từ Started tới Finished của item theo workflow. |
-| **Work in Progress (WIP)** | Những hạng mục đã bắt đầu nhưng chưa hoàn tất. |
-| **Increment** | Phần sản phẩm tăng thêm đã tích hợp, có thể sử dụng và đáp ứng chuẩn hoàn tất. |
+| **Continuous Integration (CI)** | Frequent integration of changes into a shared development line, verified automatically. |
+| **Mainline / trunk** | Primary development branch/line shared by the team. |
+| **Short-lived branch** | Development branch existing briefly to bring a narrow change into the shared line. |
+| **Trunk-based development** | Development style emphasizing frequent trunk integration via controlled commits or very short branches. |
+| **Feature branch** | Temporary branch serving a product change or capability. |
+| **Pull Request (PR)** | Proposal to review and integrate changes per source-control workflow. |
+| **Build pipeline** | Automated job sequence creating/verifying software builds. |
+| **Unit test** | Testing a small unit of logic in relative isolation. |
+| **Integration test** | Testing collaboration across real components or services. |
+| **Contract test** | Verifying communication agreements between API/service producers and consumers. |
+| **Flaky test** | Test producing inconsistent outcomes under essentially equivalent conditions. |
+| **Merge queue** | Mechanism ordering and verifying changes against the predicted integrated build before merge. |
+| **Feature flag** | Mechanism toggling or scoping capabilities per rollout/experiment policy. |
+| **Branch by abstraction** | Using a transitional abstraction layer to swap implementations via small integrated steps. |
+| **Expand–migrate–contract** | Changing schemas/contracts via compatible expansion, migration, then retiring old structure. |
+| **Idempotency** | Property ensuring repeated execution of a request causes no unintended duplicate side effects. |
+| **Definition of Done (DoD)** | Commitment describing the Increment's required quality state in Scrum. |
+| **Continuous Delivery** | Keeping software releasable via a defined, reliable process. |
+| **Continuous Deployment** | Automatically deploying verified changes to production per policy. |
+| **Branch age** | Duration a branch has existed or remained open per stated measurement rules. |
+| **Cycle time** | Elapsed time from Started to Finished for a workflow item. |
+| **Work in Progress (WIP)** | Items started but not yet finished. |
+| **Increment** | Integrated, usable product addition meeting completion standards. |

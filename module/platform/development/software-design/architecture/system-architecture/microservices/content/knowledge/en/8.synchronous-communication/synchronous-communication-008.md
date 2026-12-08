@@ -1,24 +1,24 @@
-# Tránh chuỗi gọi dài và gọi nối tiếp không cần thiết
+# Avoiding Long Call Chains and Unnecessary Sequential Calls
 
-> **Nguyên tắc:** Trong hệ thống microservices, mỗi lời gọi đồng bộ nằm trên đường trả lời người dùng đều tiêu tốn ngân sách độ trễ và có thể khiến lỗi ở dịch vụ phụ thuộc lan truyền. Hãy xác định **critical path**, giữ lại những quyết định thật sự cần hoàn thành trước phản hồi, song song hóa những bước độc lập khi an toàn, gộp các lời gọi lặp và đưa công việc không cần chờ ra khỏi đường phản hồi. Không đổi tính đúng đắn nghiệp vụ lấy một con số latency đẹp.
+> **Principle:** In a microservices system, every synchronous call on the user-facing response path consumes latency budget and can propagate failures from dependent services. Identify the **critical path**, keep only decisions that truly must finish before replying, parallelize independent steps safely, batch repeated calls, and move non-blocking work off the response path. Never trade business correctness for a prettier latency number.
 
-Bài học thuộc nhóm **Giao tiếp đồng bộ** của kiến trúc hệ thống và microservices. Trọng tâm không chỉ là giảm số request HTTP/gRPC, mà là giảm **phụ thuộc chờ nối tiếp**, **khuếch đại request (request amplification)** và **điểm nghẽn tải** trong khi vẫn giữ ranh giới nghiệp vụ, dữ liệu và quy tắc nhất quán.
+This lesson belongs to **Synchronous Communication** in system and microservices architecture. The focus is not merely reducing HTTP/gRPC request counts, but eliminating **unnecessary sequential wait dependencies**, **request amplification**, and **load bottlenecks** while preserving business boundaries, data ownership, and consistency rules.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt thời gian xử lý nội bộ của một service với thời gian phản hồi đầu cuối.
-2. Nhận diện **chuỗi gọi tuần tự**, **fan-out**, **remote N+1**, **critical path** và lời gọi qua lại không cần thiết.
-3. Đánh giá bước nào bắt buộc nối tiếp, bước nào có thể song song, bước nào được phép thực hiện sau.
-4. Giải thích khi nào batching, API tổng hợp, cache, read model và event-driven processing giúp giảm phụ thuộc chờ.
-5. Thiết kế timeout, deadline, retry, concurrency limit, idempotency và xử lý sự cố phù hợp.
-6. Dùng distributed tracing và metric để xác định bottleneck thực tế, đo lại p95/p99, throughput và độ tin cậy.
-7. Thiết kế ví dụ Java/Spring Boot cho lời gọi song song có giới hạn và loại bỏ vòng lặp RPC.
+1. Distinguish internal service processing time from end-to-end response time.
+2. Identify **sequential call chains**, **fan-out**, **remote N+1**, the **critical path**, and unnecessary back-and-forth calls.
+3. Evaluate which steps must be sequential, which can run in parallel, and which can execute asynchronously later.
+4. Explain when batching, composite APIs, caching, read models, and event-driven processing reduce wait dependencies.
+5. Design appropriate timeouts, deadlines, retries, concurrency limits, idempotency, and fault handling.
+6. Use distributed tracing and metrics to pinpoint real bottlenecks and re-measure p95/p99, throughput, and reliability.
+7. Design Java/Spring Boot examples for bounded parallel calls and eliminating RPC loops.
 
-## 2. Chuỗi gọi đồng bộ dài là gì?
+## 2. What Is a Long Synchronous Call Chain?
 
-Một request ở giao diện có thể đi qua nhiều microservice:
+A UI request may traverse multiple microservices:
 
 ~~~text
 Browser
@@ -40,25 +40,25 @@ Order Service
                                       +--> Policy Service
 ~~~
 
-Nếu các service phải lần lượt đợi kết quả của service phía dưới trước khi trả kết quả lên phía trên, ta có **chuỗi gọi đồng bộ sâu**. Mỗi hop có thể thêm thời gian tạo/lấy kết nối, xác thực, truyền mạng, serialize/deserialize, xử lý nghiệp vụ, truy cập database, queue trong server và trả kết quả.
+When services must wait one after another for downstream results before replying upstream, you have a **deep synchronous call chain**. Each hop adds connection setup/acquisition, authentication, network transit, serialization/deserialization, business processing, database access, server queuing, and response writing.
 
-Một luồng có nhiều lời gọi không tự động là sai. Có những quyết định thực sự phải phụ thuộc kết quả trước, chẳng hạn xác định thuế sau khi biết địa chỉ giao hàng. Nhưng nếu các service chỉ làm nhiệm vụ chuyển tiếp thông tin, hoặc bước cuối không ảnh hưởng phản hồi người dùng, chuỗi sâu thường tạo ra chi phí có thể tránh được.
+A multi-call flow is not automatically wrong. Some decisions genuinely depend on prior outputs, such as calculating tax after resolving the shipping address. However, when intermediate services merely relay data, or later steps do not affect the immediate user response, deep chains introduce avoidable cost.
 
-### 2.1. Những hệ quả phổ biến
+### 2.1. Common Consequences
 
-- **Latency tích lũy:** phản hồi của dịch vụ ngoài cùng chờ nhiều downstream.
-- **Tail latency:** một nhánh chậm kéo p95/p99 đầu cuối tăng mạnh.
-- **Availability coupling:** một dependency chậm hoặc lỗi có thể làm request tổng thất bại.
-- **Request amplification:** một request bên ngoài sinh nhiều request nội bộ.
-- **Resource exhaustion:** thread, connection, pool hoặc database bị chiếm trong lúc chờ.
-- **Khó điều tra lỗi:** log, trace và retry trải rộng trên nhiều service.
-- **Ràng buộc thay đổi:** những API chỉ chuyển tiếp có thể bị buộc thay đổi theo nhau.
+- **Accumulated latency:** the outermost service waits across multiple downstream hops.
+- **Tail latency:** one slow branch sharply degrades end-to-end p95/p99.
+- **Availability coupling:** one slow or failing dependency can fail the entire request.
+- **Request amplification:** one external request generates many internal requests.
+- **Resource exhaustion:** threads, connections, pools, or databases stay tied up while waiting.
+- **Harder debugging:** logs, traces, and retries spread across many services.
+- **Change coupling:** pass-through APIs get forced to change in lockstep.
 
-Đích thiết kế là **giảm thời gian phải chờ và mức phụ thuộc thực**, không phải cấm mọi RPC.
+The design objective is **reducing mandatory wait times and runtime coupling**, not banning every RPC.
 
-## 3. Critical path: đường xử lý quyết định phản hồi
+## 3. Critical Path: The Execution Path Governing Response Time
 
-**Critical path** là chuỗi công việc phụ thuộc có tổng thời gian lớn nhất trong đồ thị tác vụ bắt buộc để tạo phản hồi. Với một yêu cầu đơn giản:
+The **critical path** is the chain of dependent tasks with the longest cumulative duration among work required to build the response. For a simple request:
 
 ~~~text
 Validate request
@@ -68,7 +68,7 @@ Validate request
       +--> Query Inventory ------+
 ~~~
 
-Nếu Pricing và Inventory độc lập sau khi đã nhận SKU và quantity, có thể khởi chạy hai nhánh đồng thời rồi chờ cả hai hoàn thành. Ngược lại:
+If Pricing and Inventory are independent once SKU and quantity are known, both branches can launch concurrently and join afterward. Conversely:
 
 ~~~text
 Get shipping address
@@ -80,17 +80,17 @@ Choose delivery region
 Compute shipping fee
 ~~~
 
-Nếu fee phụ thuộc vùng giao hàng, gọi bước cuối trước khi biết region là sai dữ liệu. Muốn giảm chiều sâu phải thiết kế lại hợp đồng hoặc đặt các quyết định liên quan trong đúng bounded context, thay vì tạo thêm thread và hy vọng thứ tự không còn quan trọng.
+If the fee depends on delivery region, calling the final step before knowing the region produces wrong data. Reducing depth here requires redesigning contracts or placing related decisions within the right bounded context—not spawning extra threads and hoping order stops mattering.
 
-### 3.1. Mô hình chi phí tuần tự
+### 3.1. Sequential Cost Model
 
-Với ba RPC thực hiện theo thứ tự A → B → C:
+For three RPCs executed sequentially A → B → C:
 
 ~~~text
 T_sequential ~= T_A + T_B + T_C + T_overhead
 ~~~
 
-Ví dụ minh họa với giả định cố định:
+Illustrative example with fixed assumptions:
 
 ~~~text
 Authentication         20 ms
@@ -102,11 +102,11 @@ Response assembly      15 ms
 Approximate total     240 ms
 ~~~
 
-Các số là giả định học tập. Độ trễ thực có phân phối, mức tải và chi phí phụ thuộc lẫn nhau. Trong production, hãy đo thời gian đầu cuối từ request thật.
+These figures are educational assumptions. Real latencies follow distributions, vary with load, and interact across dependencies. In production, measure end-to-end timings from live traffic.
 
-### 3.2. Mô hình chi phí song song
+### 3.2. Parallel Cost Model
 
-Nếu hai việc độc lập có thời gian 70 ms và 110 ms:
+If two independent tasks take 70 ms and 110 ms:
 
 ~~~text
 Sequential:
@@ -118,27 +118,27 @@ Parallel:
   Work B (110) ---------------+
 ~~~
 
-Trong điều kiện lý tưởng, thời gian hoàn thành hai nhánh song song gần bằng **thời gian nhánh chậm nhất**, cộng chi phí điều phối và tổng hợp kết quả. Tổng CPU/network thực hiện vẫn còn; thậm chí tăng áp lực đồng thời lên downstream.
+Under ideal conditions, parallel completion approximates **the slowest branch**, plus coordination and aggregation overhead. Total CPU and network work still occur—and concurrent pressure on downstreams actually increases.
 
-### 3.3. Không cộng các p95 rồi cho là p95 cuối
+### 3.3. Never Sum Individual p95s as End-to-End p95
 
-p95 là phân vị của một phân phối. Tổng p95 từng RPC không nhất thiết bằng p95 toàn request; tương tự max của các giá trị p99 từng nhánh không phải p99 tổng khi có nhiều nhánh. Trace end-to-end là bằng chứng đáng tin hơn phép cộng các percentile đơn lẻ.
+p95 is a percentile of a distribution. The sum of per-RPC p95s does not equal end-to-end p95; similarly, the maximum of per-branch p99s is not the combined p99 across branches. End-to-end traces provide far more reliable evidence than arithmetic on isolated percentiles.
 
-**Cần phân biệt:** tổng thời lượng các span trong trace, thời gian người dùng chờ và mức tải tài nguyên không phải cùng một đại lượng.
+**Distinguish:** sum of span durations in a trace, user-perceived wait time, and resource utilization are three different quantities.
 
-## 4. Ba kiểu cấu trúc thường gây chậm
+## 4. Three Structural Patterns That Cause Slowness
 
-### 4.1. Chuỗi sâu nhiều tầng
+### 4.1. Deep Multi-Tier Chains
 
 ~~~text
 Client -> A -> B -> C -> D -> E -> Database
 ~~~
 
-A phụ thuộc E qua nhiều lớp trung gian. Nếu B–D không sở hữu quyết định nghiệp vụ riêng mà chỉ chuyển tiếp request, nên xem lại ranh giới API và trách nhiệm service.
+A depends on E through multiple intermediaries. If B–D own no distinct business decisions and merely forward requests, review API boundaries and service responsibilities.
 
 ### 4.2. Remote N+1
 
-Một endpoint trả về 100 đơn, rồi cho từng đơn gọi Customer API để lấy tên:
+An endpoint returns 100 orders and calls the Customer API for each order to fetch customer names:
 
 ~~~text
 GET /orders
@@ -150,9 +150,9 @@ GET /orders
   +-> getCustomer(order 100)
 ~~~
 
-Đây là biến thể của **N+1 query** qua mạng. Với 100 đơn, có thể tạo 100 RPC tới Customer, và hơn thế nữa nếu mỗi đơn có nhiều dòng hàng cần gọi Catalog. Nếu tất cả thực hiện tuần tự, độ trễ tích lũy rất lớn; nếu song song vô giới hạn, tải lên Customer có thể tăng đột biến.
+This is the network equivalent of the **N+1 query problem**. With 100 orders, it fires 100 RPCs to Customer—and even more if each order has line items querying Catalog. Executed sequentially, cumulative latency explodes; executed unboundedly in parallel, Customer gets hammered by sudden traffic spikes.
 
-### 4.3. Fan-out lồng nhau
+### 4.3. Nested Fan-Out
 
 ~~~text
 Gateway (1 request)
@@ -166,55 +166,55 @@ Aggregator
                  +--> D: 20 more calls
 ~~~
 
-Một request bên ngoài có thể tạo hàng chục hoặc hàng trăm request nội bộ. Một thiết kế song song làm latency người gọi giảm ở tải nhẹ nhưng tăng tổng workload, queueing và nguy cơ timeout ở tải lớn.
+One external request can trigger dozens or hundreds of internal calls. Parallelism reduces caller latency under light load yet inflates total workload, queuing, and timeout risk under heavy load.
 
-**Độ sâu** ảnh hưởng critical path; **độ rộng** ảnh hưởng fan-out, tài nguyên và xác suất gặp nhánh chậm. Hai yếu tố cần được đo riêng.
+**Depth** governs the critical path; **breadth** governs fan-out, resource consumption, and the probability of hitting a slow tail branch. Measure both separately.
 
-## 5. Phân loại lời gọi theo ý nghĩa nghiệp vụ
+## 5. Classifying Calls by Business Meaning
 
-Trước khi tối ưu, hãy hỏi mỗi bước có thuộc **lời hứa của API** không.
+Before optimizing, ask whether each step belongs to **the API's promise**.
 
-| Loại bước | Ví dụ | Hướng xử lý |
+| Step Type | Examples | Handling Strategy |
 | --- | --- | --- |
-| Bắt buộc để trả lời đúng | Xác thực quyền; báo giá cuối cùng; kiểm tra điều kiện xác nhận giao dịch | Giữ trên critical path, rút ngắn và bảo vệ deadline |
-| Cần trong response nhưng độc lập | Lấy profile và danh sách đơn để dựng dashboard | Có thể song song hoặc dùng API tổng hợp |
-| Tùy chọn cho trải nghiệm | Recommendation, badge, ảnh phụ | Có thể fallback hoặc tải sau |
-| Không ảnh hưởng kết quả ngay | Email xác nhận, analytics, indexing | Xử lý sau bằng event/queue khi phù hợp |
-| Dữ liệu tổng hợp có thể trễ | Bảng báo cáo, search index, lịch sử hiển thị | Read model/projection hoặc cache |
-| Thay đổi trạng thái xuyên context | ReserveStock, CapturePayment | Thiết kế transaction/state machine rõ rồi chọn sync/async |
+| Mandatory for a correct reply | Auth checks; final price quote; transaction confirmation rules | Keep on critical path; shorten and guard deadlines |
+| Needed in response, independent | Fetching profile and order list for a dashboard | Parallelize or use a composite API |
+| Optional for UX | Recommendations, badges, secondary images | Apply fallbacks or load separately |
+| Does not affect immediate result | Confirmation email, analytics, search indexing | Defer via events/queues where appropriate |
+| Aggregated data tolerant of lag | Reporting tables, search indexes, display history | Read models/projections or caches |
+| Cross-context state mutations | `ReserveStock`, `CapturePayment` | Design clear state machines/transactions, then pick sync/async |
 
-Nếu một dịch vụ chỉ cần trả “đã tiếp nhận yêu cầu”, nó có thể trả trạng thái PENDING theo hợp đồng. Nếu response hứa “đã thanh toán”, thì Payment phải có bằng chứng trạng thái phù hợp trước lời hứa đó.
+If a service only promises "request received", it can return `PENDING` per contract. If the response promises "paid", Payment must provide verified state evidence before making that promise.
 
-### 5.1. Phân biệt nhận yêu cầu và hoàn tất
+### 5.1. Distinguishing Acceptance from Completion
 
 ~~~text
 201 Created:
   orderId = O-1001
   status  = CONFIRMED
-  meaning: những điều kiện xác nhận theo chính sách đã hoàn thành
+  meaning: policy-required confirmation checks have completed
 
 202 Accepted:
   orderId = O-1001
   status  = PENDING
-  meaning: hệ thống đã nhận, các bước còn tiếp tục xử lý
+  meaning: system accepted the request; remaining steps continue processing
 ~~~
 
-Trả 202 có thể giảm thời gian chờ browser, nhưng không làm **thời gian nghiệp vụ hoàn tất** tự giảm. Người dùng cần đường truy vấn trạng thái hoặc nhận thông báo khi có kết quả.
+Returning 202 reduces browser wait time, yet does not shorten **actual business completion time**. Users need a way to query status or receive notifications when complete.
 
-## 6. Quan sát bằng distributed tracing trước khi sửa
+## 6. Observe with Distributed Tracing Before Changing Code
 
-Đầu tiên, ghi nhận cấu trúc request thật thay vì đoán từ sơ đồ code. Một distributed trace nên thể hiện:
+First, measure real request shapes instead of guessing from code diagrams. A distributed trace should show:
 
-- Span của Gateway và từng service, cùng quan hệ parent-child.
-- Endpoint/RPC name, start/end time, trạng thái, lỗi và retry.
-- Thời gian local work so với thời gian chờ downstream.
-- Các span chạy song song hay nằm tuần tự.
-- Số lần gọi cùng downstream trong một request.
-- Connection acquisition, DB query, queue wait và thread pool saturation khi có instrumentation.
-- Trace/correlation ID được truyền xuyên ranh giới.
-- Luồng nào nằm trên critical path và thường làm p95/p99 cao.
+- Spans for Gateway and each service with parent-child relationships.
+- Endpoint/RPC names, start/end times, statuses, errors, and retries.
+- Local work duration vs. downstream wait time.
+- Whether spans overlap in parallel or execute sequentially.
+- How many times the same downstream is called within one request.
+- Connection acquisition, DB queries, queue wait, and thread pool saturation when instrumented.
+- Trace/correlation IDs propagated across boundaries.
+- Which flows sit on the critical path and drive high p95/p99.
 
-Một trace mô phỏng:
+Simulated trace:
 
 ~~~text
 GET /checkout-preview                     480 ms
@@ -226,19 +226,19 @@ GET /checkout-preview                     480 ms
  +-- Serialize response                   20 ms
 ~~~
 
-Không thể suy ra thời gian request bằng cách cộng các span nếu chúng chạy chồng lấn. Nếu Recommendations là tùy chọn và đang giữ response chờ 260 ms, đó là ứng viên tốt để tách khỏi đường chính hoặc có fallback.
+You cannot sum span durations when spans overlap. If Recommendations is optional and delays the response by 260 ms, it is a prime candidate to move off the main path or guard with a fallback.
 
-### 6.1. Đo đường xử lý đến người dùng
+### 6.1. Measure the User-Facing Path
 
-Metrics baseline cần bao gồm p50/p95/p99, throughput, error rate, timeout rate, số RPC nội bộ/request, độ sâu chuỗi, mức độ fan-out, CPU, memory, DB query latency và connection pool utilization. Với một endpoint quan trọng, cần biết tỷ lệ request đi qua nhánh chậm thay vì chỉ xem một trace lẻ.
+Baseline metrics should cover p50/p95/p99, throughput, error rate, timeout rate, internal RPCs per request, chain depth, fan-out factor, CPU, memory, DB query latency, and connection pool utilization. For critical endpoints, know what percentage of requests hit slow branches rather than inspecting one isolated trace.
 
-### 6.2. Gắn tối ưu với mục tiêu đo được
+### 6.2. Tie Optimizations to Measurable Targets
 
-Ví dụ, “p95 của checkout-preview dưới 500 ms trong điều kiện traffic 300 request/giây” có thể kiểm chứng. “Làm microservices nhanh hơn” quá mơ hồ để chọn thay đổi.
+For example, "checkout-preview p95 under 500 ms at 300 requests/second" is verifiable. "Make microservices faster" is too vague to guide engineering trade-offs.
 
-## 7. Kỹ thuật 1: đưa việc không cần chờ ra khỏi critical path
+## 7. Technique 1: Move Non-Blocking Work Off the Critical Path
 
-Trước khi thay giao thức, hãy kiểm tra xem endpoint có đang chờ các tác vụ phụ hay không.
+Before switching transport protocols, check whether endpoints wait on secondary side tasks.
 
 ~~~text
 Before:
@@ -260,21 +260,21 @@ Outbox publisher -> Event broker
     +-> Recommendation consumer
 ~~~
 
-Nếu email provider chậm 4 giây, request tạo đơn không cần chịu trễ đó nếu email không quyết định việc tạo đơn thành công. Tương tự, một lỗi gửi email sau khi Order đã commit không nên khiến API nói “không tạo được đơn”, từ đó gây retry trùng.
+If the email provider stalls for 4 seconds, order creation need not suffer that delay if email delivery does not decide order validity. Likewise, an email failure after Order commits must never cause the API to report "failed to create order" and provoke duplicate retries.
 
-### 7.1. Lưu sự kiện bền vững
+### 7.1. Persisting Events Durably
 
-Đừng commit Order xong rồi phát event mà không xử lý tình huống phát lỗi. Transactional outbox ghi thay đổi Order và bản ghi “cần phát event” trong cùng transaction cục bộ. Publisher đọc outbox rồi phát tới broker, có thể retry; consumer cần idempotency để tránh xử lý trùng.
+Do not commit an Order and then fire-and-forget an event without handling publish failures. A transactional outbox writes the Order change and an "event to publish" record inside the same local transaction. A publisher reads the outbox and sends to the broker with retries; consumers enforce idempotency against duplicates.
 
-Outbox không làm database của Notification và database Ordering cùng commit atomically. Nó giúp tránh mất ý định phát event do lỗi giữa thao tác ghi trạng thái và publish.
+An outbox does not make Notification's database and Ordering's database commit atomically together. It prevents losing event intent between local state persistence and publishing.
 
-### 7.2. Không dời quyết định bắt buộc ra sau
+### 7.2. Never Defer Mandatory Decisions
 
-Ví dụ, phí vận chuyển hoặc báo giá cuối cùng là điều kiện khách đồng ý mua. Không được dùng giá “ước lượng” chưa được hợp đồng chấp nhận để trả trạng thái CONFIRMED, rồi xử lý giá thật sau. Tách việc nền chỉ đúng nếu không thay đổi ý nghĩa phản hồi.
+For instance, shipping fees or final quotes are prerequisites for customer purchase consent. Never use unapproved "estimated" prices to return `CONFIRMED` and fix prices later. Moving work to the background is valid only when it preserves the meaning of the API response.
 
-## 8. Kỹ thuật 2: song song hóa các truy vấn độc lập
+## 8. Technique 2: Parallelize Independent Queries
 
-Nếu dashboard cần profile và recent orders dựa trên customerId đã xác thực:
+If a dashboard needs profile and recent orders based on an authenticated `customerId`:
 
 ~~~text
 Before:
@@ -285,9 +285,9 @@ Authentication -> +-> Profile ---+
                   +-> Orders ----+-> Response
 ~~~
 
-Hai nhánh có thể chạy song song khi không cần kết quả của nhau và chính sách nhất quán cho phép. Với dữ liệu cần cùng snapshot hoặc version, việc đọc song song từ hai service không tự đảm bảo kết quả cùng thời điểm.
+Two branches can run in parallel when neither needs the other's output and consistency policies allow it. If data requires a shared snapshot or version, parallel reads across two services do not automatically guarantee identical point-in-time views.
 
-### 8.1. Trường hợp không được song song hóa mù
+### 8.1. When Blind Parallelism Breaks Correctness
 
 ~~~text
 Validate coupon
@@ -299,15 +299,15 @@ Calculate final payable amount
 Authorize payment
 ~~~
 
-Payment cần số tiền sau giảm giá. Nếu lấy giá cũ rồi authorize đồng thời với Validate coupon, hệ thống có thể thu sai tiền. Đây là dependency thật sự; cải tiến phù hợp là giảm work bên trong Pricing hoặc thiết kế lại contract, không phải tạo futures cho hai bước phụ thuộc.
+Payment requires the post-discount amount. Fetching an unvalidated amount and authorizing concurrently with `Validate coupon` risks charging the wrong total. This is a true data dependency; optimize inside Pricing or adjust the contract instead of wrapping dependent steps in futures.
 
-### 8.2. Giữ ranh giới nghiệp vụ
+### 8.2. Preserve Business Boundaries
 
-Song song query Pricing và Inventory không có nghĩa Ordering được cập nhật bảng tồn kho hay chính sách giá. Mỗi bounded context vẫn sở hữu dữ liệu và bất biến của mình. Cách phân chia câu trả lời có thể đổi, quyền quyết định không đổi.
+Querying Pricing and Inventory in parallel does not give Ordering license to update inventory tables or pricing rules directly. Each bounded context still owns its data and invariants. Response composition can change while decision authority remains intact.
 
-## 9. Ví dụ Spring Boot: fan-out có giới hạn
+## 9. Spring Boot Example: Bounded Fan-Out
 
-Một use case tổng hợp trang tài khoản gọi hai port truy vấn:
+An account dashboard use case queries two ports:
 
 ~~~java
 package example.dashboard;
@@ -327,7 +327,7 @@ record OrderSummary(String orderId, String status) {}
 record DashboardView(Profile profile, List<OrderSummary> orders) {}
 ~~~
 
-Khai báo executor có giới hạn thay vì tạo thread tự do cho mỗi request:
+Declare a bounded executor instead of spawning unrestricted threads per request:
 
 ~~~java
 package example.dashboard;
@@ -352,7 +352,7 @@ class QueryExecutorConfig {
 }
 ~~~
 
-Gọi đồng thời hai truy vấn độc lập:
+Invoke both independent queries concurrently:
 
 ~~~java
 package example.dashboard;
@@ -395,9 +395,9 @@ class DashboardService {
 }
 ~~~
 
-**Giới hạn của ví dụ:** 350 ms chỉ là số giả định. Timeout trên CompletableFuture giới hạn thời gian chờ kết quả, **không bảo đảm hủy** HTTP call đang block; phải cấu hình timeout của HTTP client và cancellation phù hợp. Khi một future lỗi, ứng dụng cần ánh xạ CompletionException thành phản hồi hoặc partial result theo contract. Executor và connection pool cần sizing qua đo tải; mã chỉ minh họa cách diễn tả hai nhánh độc lập, không phải cấu hình production hoàn chỉnh.
+**Limitations of this example:** 350 ms is hypothetical. `orTimeout` on `CompletableFuture` bounds waiting for the result, **not guaranteed cancellation** of blocking HTTP calls; configure HTTP client timeouts and cancellation properly. When one future fails, map `CompletionException` to errors or partial results per contract. Size executors and connection pools via load testing; this snippet illustrates expressing two independent branches, not full production configuration.
 
-### 9.1. Tránh parallelStream cho fan-out không kiểm soát
+### 9.1. Avoid `parallelStream` for Unbounded Fan-Out
 
 ~~~java
 return ids.parallelStream()
@@ -405,15 +405,15 @@ return ids.parallelStream()
         .toList();
 ~~~
 
-Đoạn trên có thể phát nhiều RPC theo số phần tử đầu vào mà không có giới hạn rõ theo tải của Catalog, khiến quá tải khi ids dài. Nếu có API batch, hãy ưu tiên batch. Nếu cần fan-out, dùng concurrency limiter, deadline và pool có cấu hình đo được.
+This snippet can fire RPCs proportional to input size with no awareness of Catalog's capacity, overloading it when `ids` grows large. Prefer a batch API if available; otherwise apply concurrency limiters, deadlines, and tuned pools.
 
-### 9.2. Reactive không tự xóa phụ thuộc tuần tự
+### 9.2. Reactive Code Does Not Eliminate Sequential Dependencies
 
-WebClient, Mono.zip và Flux có thể thực hiện I/O bất đồng bộ, nhưng nếu B cần kết quả A thì A.flatMap(B) vẫn phụ thuộc A. Chuyển toàn bộ code sang reactive không làm rút ngắn một chuỗi service gồm những quyết định thật sự nối tiếp.
+`WebClient`, `Mono.zip`, and `Flux` perform non-blocking I/O, yet if B requires A's output, `A.flatMap(B)` remains sequential. Rewriting a codebase as reactive cannot shorten a chain of genuinely dependent business decisions.
 
-## 10. Kỹ thuật 3: batching để giảm remote N+1
+## 10. Technique 3: Batching to Eliminate Remote N+1
 
-Ví dụ code dễ gây N+1:
+Code prone to remote N+1:
 
 ~~~java
 var orders = orderRepository.findRecent(customerId);
@@ -424,7 +424,7 @@ for (var order : orders) {
 }
 ~~~
 
-Nếu có 100 order, đoạn code có thể tạo 100 RPC, kể cả khi nhiều order của cùng một khách. Giải pháp là thu thập khóa duy nhất và hỏi dữ liệu theo lô:
+With 100 orders, this loop can emit 100 RPCs—even when many orders belong to the same customer. The fix collects unique keys and fetches in batches:
 
 ~~~text
 1. Read recent orders.
@@ -433,7 +433,7 @@ Nếu có 100 order, đoạn code có thể tạo 100 RPC, kể cả khi nhiều
 4. Join results locally into view models.
 ~~~
 
-Pseudocode Java:
+Java pseudocode:
 
 ~~~java
 var orders = orderRepository.findRecent(customerId);
@@ -450,13 +450,13 @@ var views = orders.stream()
         .toList();
 ~~~
 
-Đây là minh họa ý tưởng; Order, toView và getByIds cần được định nghĩa trong ứng dụng cụ thể. API batch cần giới hạn số ID, kích thước payload, quyền truy cập theo ID, partial failure, dữ liệu thiếu, pagination và có thể chia batch khi danh sách quá lớn.
+This illustrates the concept; `Order`, `toView`, and `getByIds` must be defined in the real application. Batch APIs must bound ID count, payload size, per-ID authorization, partial failures, missing entries, pagination, and chunking when lists exceed batch limits.
 
-**Không biến 100 RPC nhỏ thành một request khổng lồ** mà không đo; một batch rất lớn có thể tăng memory, latency và head-of-line blocking. Batch size phải dựa trên workload và SLO.
+**Never replace 100 small RPCs with one giant request** without measuring; oversized batches spike memory, latency, and head-of-line blocking. Pick batch sizes according to workload and SLOs.
 
-## 11. Kỹ thuật 4: thiết kế query API theo use case
+## 11. Technique 4: Design Query APIs Around Use Cases
 
-Nếu Catalog sở hữu tên, ảnh và category của sản phẩm, một màn chi tiết không nên bắt client gọi:
+If Catalog owns product names, images, and categories, a detail screen should not force clients to call:
 
 ~~~text
 GET /products/{id}/name
@@ -465,38 +465,38 @@ GET /products/{id}/category
 GET /products/{id}/brand
 ~~~
 
-Một API như GET /products/{id}/summary có thể trả đúng những trường màn hình cần, giảm round trip. Tuy nhiên nó vẫn nên trả **DTO dành cho contract**, không phơi bày nguyên JPA entity hoặc cấu trúc bảng.
+An endpoint like `GET /products/{id}/summary` returns the exact fields the screen needs, cutting round trips. Still, it should return a **contract DTO**, never exposing raw JPA entities or table structures.
 
-### 11.1. API composition và BFF
+### 11.1. API Composition and BFF
 
-Một Backend for Frontend (BFF) có thể ghép dữ liệu từ các service để đáp ứng nhu cầu của web/mobile:
+A Backend for Frontend (BFF) aggregates data from multiple services tailored to web or mobile needs:
 
 ~~~text
 Web app -> Web BFF -> Catalog + Reviews + Pricing
 Mobile  -> Mobile BFF -> Catalog + Pricing + Availability
 ~~~
 
-BFF có ích khi client không nên tự orchestration nhiều backend. Nó vẫn cần hạn chế fan-out, deadline, cache/fallback và quan sát. BFF không nên trở thành nơi chứa quy tắc nghiệp vụ thuộc Pricing, Inventory hay Ordering.
+A BFF helps when clients should not orchestrate multiple backends directly. It still needs bounded fan-out, deadlines, caches/fallbacks, and observability. Never let a BFF absorb domain business rules belonging to Pricing, Inventory, or Ordering.
 
-### 11.2. Bỏ các tầng chỉ proxy nếu không có trách nhiệm
+### 11.2. Remove Pure Pass-Through Proxy Layers
 
 ~~~text
 Before: A -> B -> C -> D
 
 Possible review:
-- B or C có thực sự sở hữu nghiệp vụ riêng?
-- A có thể lấy dữ liệu từ owner qua hợp đồng phù hợp?
-- B có nên trả view đã tổng hợp?
-- Có thể duy trì một projection phục vụ nhu cầu đọc?
+- Do B or C actually own distinct business logic?
+- Can A fetch data from the owner via an appropriate contract?
+- Should B return an already aggregated view?
+- Can a read projection serve the query directly?
 ~~~
 
-Bỏ tầng proxy có thể giảm hop, nhưng **cho A gọi D trực tiếp không tự động tốt hơn** nếu nó tạo coupling, vượt quyền truy cập hoặc làm rò rỉ mô hình. Cần tôn trọng boundary và hợp đồng.
+Removing pure pass-through layers cuts hops, yet **letting A call D directly is not automatically better** if it introduces coupling, bypasses authorization, or leaks models. Respect boundaries and contracts.
 
-## 12. Kỹ thuật 5: read model/projection cho các màn tổng hợp
+## 12. Technique 5: Read Models / Projections for Composite Views
 
-Một trang lịch sử đơn cần tên sản phẩm, giá chốt, trạng thái vận chuyển và trạng thái hỗ trợ. Nếu với mỗi dòng trên danh sách đều gọi nhiều service, fan-out tăng theo số dòng.
+An order history page needs product names, locked prices, shipping status, and support status. Querying multiple services per row scales fan-out linearly with list size.
 
-Có thể duy trì một read model:
+Maintain a read model instead:
 
 ~~~text
 [Ordering] -- OrderConfirmed -----+
@@ -510,50 +510,50 @@ Có thể duy trì một read model:
                                 GET /my-orders
 ~~~
 
-Read model là **bản sao dành cho đọc**, được cập nhật từ hợp đồng sự kiện. Nó không thay thế nguồn sự thật hay quyền ghi của các context. Khi consumer bị trễ, projection có thể stale; cần nêu rõ độ trễ chấp nhận được, quy trình replay/rebuild, xử lý event trùng, sự kiện sai thứ tự và reconciliation.
+A read model is a **read-optimized copy** updated from event contracts. It does not replace authoritative sources of truth or write ownership in each context. When consumers lag, projections become stale; document acceptable staleness, rebuild/replay procedures, duplicate/out-of-order event handling, and reconciliation.
 
-Ví dụ, lịch sử đơn có thể hiển thị status shipping trễ vài giây. Nhưng quyết định hoàn tiền hoặc thu tiền cần dựa vào nơi sở hữu trạng thái có thẩm quyền và quy tắc được chỉ định, không dựa mù vào projection.
+For example, order history can tolerate a few seconds of shipping-status lag. However, refund or capture decisions must query the authoritative owner per rules rather than blindly trusting a lagging projection.
 
-## 13. Kỹ thuật 6: cache đúng chỗ
+## 13. Technique 6: Cache in the Right Places
 
-Cache thường có ích cho dữ liệu ít đổi như taxonomy, các cấu hình công khai hoặc read-heavy reference data. Trước khi cache, phải xác định:
+Caching helps for infrequently changing data such as taxonomies, public configurations, or read-heavy reference data. Before caching, clarify:
 
-- Cache key có bao gồm thị trường, currency, phân khúc hoặc quyền truy cập không?
-- TTL là bao lâu và sai lệch tạm thời có được phép không?
-- Có invalidation theo event/version để giảm stale không?
-- Khi nhiều request cùng cache miss, có stampede làm quá tải downstream không?
-- Có được negative cache kết quả không tồn tại hoặc lỗi tạm thời không?
-- Dữ liệu có nhạy cảm theo tenant hoặc người dùng không?
+- Does the cache key include market, currency, segment, and access scope?
+- What is the TTL and is temporary staleness acceptable?
+- Is there event/version-based invalidation to limit staleness?
+- On concurrent cache misses, can a stampede overload downstream?
+- Should missing records or transient errors be negative-cached?
+- Is the data sensitive per tenant or user?
 
-Cache giá, quyền truy cập, inventory availability và payment status cần thận trọng đặc biệt vì stale data có thể làm kết quả nghiệp vụ sai. Nếu Pricing cung cấp quote có quoteId và expiry, consumer phải tôn trọng thời điểm hiệu lực thay vì dùng giá cũ không điều kiện.
+Caching prices, permissions, stock availability, and payment statuses demands extra care because stale reads cause incorrect business decisions. If Pricing issues quotes with `quoteId` and expiry, consumers must honor expiration instead of reusing old prices unconditionally.
 
-**Cache không sửa được data ownership sai.** Ordering đọc thẳng bảng Pricing rồi cache vẫn phụ thuộc schema nội bộ của Pricing.
+**Caching never fixes broken data ownership.** Ordering reading Pricing's tables directly and caching them still couples Ordering to Pricing's internal schema.
 
-## 14. Khi nào không được bỏ lời gọi đồng bộ?
+## 14. When Must Synchronous Calls Never Be Removed?
 
-Có các bước buộc phải hoàn tất trước khi đưa ra lời hứa:
+Certain checks must finish before making a commitment:
 
-- Xác thực người yêu cầu có quyền đọc dữ liệu nhạy cảm.
-- Kiểm tra báo giá cuối cùng trước khi khách chấp nhận thanh toán.
-- Đánh giá giới hạn tín dụng trước khi xác nhận khoản vay.
-- Xác minh điều kiện tồn kho trước khi hứa chắc chắn có hàng.
-- Kiểm tra một business invariant quyết định có chấp nhận lệnh hay không.
+- Verifying caller authorization to read sensitive data.
+- Confirming the final price quote before the user approves payment.
+- Evaluating credit limits before approving a loan.
+- Verifying stock invariants before promising guaranteed inventory.
+- Checking a business invariant that determines whether to accept a command.
 
-Tại các bước này, hãy tối ưu placement và contract, lập deadline, giới hạn retry và xử lý lỗi rõ. **Không chuyển async chỉ để frontend nhanh hơn nếu điều đó làm response nói sai trạng thái.**
+For these steps, optimize placement and contracts, enforce deadlines, cap retries, and clarify error handling. **Never make a step async just to make the frontend feel faster if doing so misreports the actual state.**
 
-### 14.1. Giữ invariant ở service sở hữu
+### 14.1. Keep Invariants Inside the Owning Service
 
-Ví dụ Inventory bảo đảm không giữ quá lượng hàng có thể bán. Dù Ordering gọi bằng REST, gRPC hay message, Inventory vẫn phải kiểm soát concurrency và transaction nội bộ. Để bỏ một network hop, Ordering không được trực tiếp UPDATE bảng inventory.
+For example, Inventory ensures reservations never exceed sellable stock. Whether Ordering uses REST, gRPC, or messaging, Inventory must enforce concurrency control and local transactions. Never let Ordering directly `UPDATE` Inventory tables just to save a network hop.
 
-### 14.2. Một quy trình có thể kết hợp sync và async
+### 14.2. Workflows Can Combine Sync and Async
 
-Ví dụ Order có thể lấy quote đồng bộ, sau đó lưu đơn PENDING và gửi ReserveStock command bất đồng bộ. Nhưng nếu nghiệp vụ bắt buộc xác nhận đủ hàng trước khi trả trạng thái CONFIRMED, cần chờ kết quả giữ hàng hoặc điều chỉnh lời hứa của API.
+For instance, Order may fetch a synchronous quote, persist a `PENDING` order, and dispatch `ReserveStock` asynchronously. However, if business rules mandate confirmed stock before returning `CONFIRMED`, wait for the reservation outcome or adjust the API's promised response state.
 
-## 15. Deadline, timeout và retry trong chuỗi gọi
+## 15. Deadlines, Timeouts, and Retries Across Call Chains
 
-Một lỗi thường gặp: Browser đợi 800 ms, nhưng Gateway, Order và Inventory mỗi nơi đặt timeout 3 giây; retry xảy ra ở nhiều tầng. Request có thể tiếp tục tiêu tốn tài nguyên khi người dùng đã bỏ cuộc.
+A classic bug: Browser waits 800 ms, while Gateway, Order, and Inventory each set 3-second timeouts and multiple layers retry. Requests burn resources long after the user gave up.
 
-Cần lập **ngân sách thời gian đầu cuối**:
+Establish an **end-to-end time budget**:
 
 ~~~text
 Client deadline        800 ms
@@ -563,11 +563,11 @@ Downstream critical    450 ms
 Response/margin        150 ms
 ~~~
 
-Các con số chỉ là ví dụ. Deadline nên được truyền qua những lời gọi con khi môi trường cho phép, hoặc mỗi lớp tính được thời gian còn lại. Timeout HTTP client vẫn cần cấu hình riêng.
+These numbers are illustrative. Propagate deadlines across child calls where supported, or compute remaining time at each layer. HTTP client timeouts must still be configured explicitly.
 
-### 15.1. Retry amplification
+### 15.1. Retry Amplification
 
-Giả sử A gọi B, B gọi C và cả hai tầng đều retry tối đa ba lần khi thất bại:
+Suppose A calls B, B calls C, and both layers retry up to three times on failure:
 
 ~~~text
 Request A
@@ -579,37 +579,37 @@ Request A
 Potential calls to C = 9 for one A request
 ~~~
 
-Chỉ cần thêm fan-out, một request có thể tạo tải lớn đúng lúc downstream quá tải. Nên giới hạn retry, dùng backoff/jitter, không retry quá deadline, chọn một lớp chịu trách nhiệm và phân biệt lỗi tạm thời với lỗi nghiệp vụ.
+Add fan-out, and one request generates massive load right when downstream is struggling. Cap retries, use backoff/jitter, stop when deadlines expire, designate one retry-owning layer, and separate transient errors from business rejections.
 
-### 15.2. Timeout không có nghĩa chưa xử lý
+### 15.2. Timeout Does Not Mean Unprocessed
 
-Payment có thể đã commit nhưng response bị mất. Ordering timeout không chứng minh Payment thất bại. Nếu retry bằng paymentId mới, có thể thu tiền hai lần. Cần idempotency key ổn định, tra kết quả theo operationId và reconciliation.
+Payment may have committed while the reply was lost. An Ordering timeout does not prove Payment failed. Retrying with a new `paymentId` risks double-charging. Use stable idempotency keys, query status by `operationId`, and reconcile.
 
-Hủy chờ HTTP cũng không tự rollback tác vụ đã bắt đầu ở service khác. Nếu cần bù trừ, phải có state machine/Saga và lệnh compensation phù hợp.
+Closing an HTTP wait also does not roll back started work in other services. Undoing prior steps requires a state machine/Saga and explicit compensation commands.
 
-## 16. Bounded concurrency: song song mà không quá tải
+## 16. Bounded Concurrency: Parallelism Without Overload
 
-Nếu một Aggregator nhận 500 request/giây và mỗi request gọi song song 20 downstream, một lớp có thể tạo 10.000 request nội bộ/giây chưa kể retry. Ở tải nhẹ, song song làm một request nhanh hơn; ở tải lớn, saturation có thể làm toàn hệ thống chậm hơn.
+If an Aggregator serves 500 requests/second and each fans out to 20 downstream calls in parallel, one layer generates 10,000 internal requests/second before counting retries. Parallelism speeds up a single request under light load, yet saturation slows the entire system down under heavy load.
 
-Các lựa chọn thường dùng:
+Common controls:
 
-- Executor hoặc connection pool có giới hạn.
-- Semaphore/bulkhead giới hạn RPC đồng thời theo downstream.
-- Batch API giảm số request trên một use case.
-- Caching/projection cho dữ liệu đọc lặp lại.
-- Rate limit, queueing hoặc backpressure khi hệ thống đầy.
-- Deadline và circuit breaker phù hợp với loại dependency.
-- Load test ở mức traffic bình thường và peak.
+- Bounded executors and connection pools.
+- Per-downstream semaphores/bulkheads capping concurrent RPCs.
+- Batch APIs reducing request counts per use case.
+- Caching/projections for repeated reads.
+- Rate limits, bounded queues, or backpressure when saturated.
+- Dependency-tailored deadlines and circuit breakers.
+- Load testing at normal and peak traffic.
 
-**Mục tiêu không phải chạy càng nhiều RPC đồng thời càng tốt.** Mục tiêu là đạt latency SLO với error rate và tài nguyên chấp nhận được.
+**The goal is not running as many concurrent RPCs as possible.** The goal is meeting latency SLOs with acceptable error rates and resource usage.
 
-### 16.1. Bảo vệ workload quan trọng
+### 16.1. Protect Critical Workloads
 
-Nếu cùng một thread/connection pool phục vụ truy vấn search nặng và thanh toán, search tăng tải có thể làm checkout chậm. Có thể cô lập pool hoặc áp giới hạn tài nguyên theo loại việc. Quyết định nên dựa trên trace, profile và sức chứa thực tế.
+If heavy search queries and payment processing share one thread/connection pool, search spikes can stall checkout. Isolate pools or enforce resource caps by workload class based on traces, profiles, and measured capacity.
 
-## 17. Suy giảm có kiểm soát và partial response
+## 17. Graceful Degradation and Partial Responses
 
-Cần định nghĩa rõ nhánh **bắt buộc** và **tùy chọn**:
+Explicitly distinguish **required** and **optional** branches:
 
 ~~~text
 Checkout:
@@ -617,22 +617,22 @@ Checkout:
   Optional: Recommendations, decorative badges
 ~~~
 
-Nếu Recommendations trả 503, UI có thể bỏ khối gợi ý. Nếu Pricing không phản hồi và chưa có quote hợp lệ, không được tự sử dụng giá 0 hay giá cache chưa được phép để hoàn tất đơn.
+If Recommendations returns 503, the UI can omit the recommendation widget. If Pricing fails to reply with no valid quote, never fall back to price 0 or unauthorized stale prices to finalize an order.
 
-Các chiến lược:
+Strategies:
 
-- **Fail fast:** kết thúc sớm khi bước bắt buộc không thể đáp ứng deadline.
-- **Partial response:** trả phần có sẵn nếu contract cho phép và chỉ rõ dữ liệu thiếu.
-- **Fallback:** sử dụng nguồn thay thế được nghiệp vụ chấp nhận, với TTL/version phù hợp.
-- **Graceful degradation:** chỉ giảm tính năng phụ.
-- **Async continuation:** nếu quy trình được phép chờ, trả PENDING/operationId.
-- **Circuit breaker/bulkhead:** ngăn lỗi dây chuyền và cạn tài nguyên.
+- **Fail fast:** abort early when a required step cannot meet the deadline.
+- **Partial response:** return available data when the contract allows and flag missing sections explicitly.
+- **Fallback:** use a business-approved alternative source with valid TTL/version bounds.
+- **Graceful degradation:** shed non-essential features only.
+- **Async continuation:** return `PENDING`/`operationId` when workflows allow deferred completion.
+- **Circuit breakers/bulkheads:** halt cascading failures and resource exhaustion.
 
-Một nhánh có thể tùy chọn ở màn hình này nhưng bắt buộc ở use case khác. Ví dụ điểm thưởng có thể chỉ để hiển thị, hoặc là điều kiện tính số tiền khách phải trả. Cần phân loại theo **hành vi nghiệp vụ cụ thể**.
+A branch may be optional on one screen yet required in another use case. For instance, loyalty points might be display-only on a profile page, yet mandatory when calculating payable checkout balance. Classify by **specific business behavior**.
 
-## 18. Code smell: RPC ẩn trong mapper và getter
+## 18. Code Smell: Hidden RPCs Inside Mappers and Getters
 
-Một mapper tưởng là thuần dữ liệu:
+A mapper that looks like pure data transformation:
 
 ~~~java
 public OrderView toView(Order order) {
@@ -646,33 +646,33 @@ public OrderView toView(Order order) {
 }
 ~~~
 
-Nếu mapper chạy trên 200 order, nó có thể tạo 400 RPC. Người review chỉ nhìn tên toView không nhận ra I/O. Nên tách giai đoạn **fetch dữ liệu** và **map dữ liệu**:
+Running this mapper across 200 orders fires 400 RPCs. Reviewers glancing at `toView` miss the hidden I/O. Separate **data fetching** from **data mapping**:
 
 ~~~text
 1. Load orders once.
 2. Collect distinct customer and product IDs.
 3. Fetch bounded batches (possibly independent and parallel).
-4. Assemble views locally without network calls in mapper.
+4. Assemble views locally without network calls in the mapper.
 ~~~
 
-Tác vụ I/O cần hiển thị rõ trong service orchestration để kiểm soát timeout, giới hạn tải và tracing.
+Make I/O explicit inside service orchestration so timeouts, load limits, and tracing stay visible.
 
-## 19. Lựa chọn REST, gRPC hay message có thay đổi vấn đề không?
+## 19. Does Choosing REST, gRPC, or Messaging Change the Problem?
 
-| Cách giao tiếp | Có thể giúp gì? | Không tự giải quyết gì? |
+| Communication Style | What It Can Help With | What It Does Not Solve Automatically |
 | --- | --- | --- |
-| REST/HTTP | Contract rộng, dễ tích hợp và debug | Chuỗi chờ nhiều hop, transaction phân tán |
-| gRPC | Typed contract, hiệu quả với một số workload, streaming | Phụ thuộc tuần tự nếu caller vẫn phải chờ |
-| Queue | Buffer công việc, tách thời điểm producer/consumer | Lời hứa hoàn tất ngay, data consistency và idempotency |
-| Pub/sub events | Nhiều consumer phản ứng độc lập, giảm chặn request | Schema/semantic coupling, duplicate delivery |
-| Read model | Giảm fan-out đọc tổng hợp | Staleness, replay, reconciliation |
-| Local module call | Bỏ network overhead và đơn giản transaction | Cần bảo vệ module boundary và ownership |
+| REST/HTTP | Broad contracts, easy integration and debugging | Multi-hop wait chains, distributed transactions |
+| gRPC | Typed contracts, efficiency on certain workloads, streaming | Sequential dependencies if callers still wait |
+| Queues | Buffering work, decoupling producer/consumer timing | Immediate completion promises, consistency, idempotency |
+| Pub/sub events | Independent reactive consumers, fewer blocking paths | Schema/semantic coupling, duplicate delivery |
+| Read models | Reducing composite read fan-out | Staleness, replay, reconciliation |
+| Local module calls | Zero network overhead and simpler transactions | Protecting module boundaries and ownership |
 
-Không có công nghệ thay cho phân tích dependency graph. Chuyển một chuỗi A → B → C từ REST sang gRPC có thể giảm overhead nhưng vẫn là ba bước nối tiếp nếu B phải chờ C. Chuyển sang Kafka có thể khiến API trả sớm hơn, nhưng nhiệm vụ nghiệp vụ có thể vẫn chưa hoàn tất.
+No transport replaces dependency-graph analysis. Switching `A → B → C` from REST to gRPC reduces wire overhead yet remains three sequential steps if B must wait for C. Switching to Kafka lets the API reply sooner, while the business task may still be unfinished.
 
-## 20. Khi nào ranh giới service đang tạo chuỗi gọi thừa?
+## 20. When Do Service Boundaries Create Unnecessary Chains?
 
-Một thiết kế chia theo tầng kỹ thuật có thể trông như:
+A layered technical split might look like:
 
 ~~~text
 Order API Service
@@ -682,27 +682,27 @@ Order API Service
   -> Order Database
 ~~~
 
-Nếu các thành phần chỉ phục vụ cùng một năng lực Order, không có model, data ownership hoặc nhịp thay đổi độc lập, phân tán chúng có thể tăng latency và coupling mà không tăng tự chủ. Có thể nên đưa chúng về cùng Ordering Context/module/service để giữ các bất biến cần transaction cục bộ.
+If these components serve the exact same Order capability with no independent models, data ownership, or deployment cadences, distributing them adds latency and coupling without autonomy. Consolidating them into one Ordering context/module/service preserves invariants inside local transactions.
 
-Ngược lại, Pricing và Inventory là những context thực sự khác nhau; đừng gộp hoặc cho đọc/ghi database xuyên miền chỉ để xóa một RPC. Thay đổi boundary cần cân nhắc domain, quyền sở hữu dữ liệu, contract, deployment independence và lợi ích kinh doanh.
+Conversely, Pricing and Inventory are genuinely distinct contexts; never merge them or allow cross-domain DB reads/writes just to eliminate one RPC. Boundary changes must weigh domain cohesion, data ownership, contracts, independent deployment, and business value.
 
-### 20.1. Tối ưu mà không làm distributed monolith tệ hơn
+### 20.1. Optimize Without Creating a Worse Distributed Monolith
 
-Nếu A trực tiếp đọc database của D để “bỏ qua B và C”, có thể khiến schema coupling cao và phá data ownership. Một API tổng hợp của D hoặc read projection do A quản lý thường tốt hơn nếu đáp ứng yêu cầu dữ liệu và độ trễ.
+Letting A query D's database directly to "skip B and C" introduces tight schema coupling and breaks data ownership. A composite API on D or a read projection owned by A is far healthier when meeting data and latency requirements.
 
-**Số hop nhỏ là dấu hiệu hữu ích, không phải mục tiêu tối thượng.** Một sơ đồ ít mũi tên nhưng phụ thuộc trực tiếp bảng dữ liệu của nhau vẫn là kiến trúc dễ vỡ.
+**Fewer hops is a helpful clue, not the ultimate goal.** A diagram with fewer arrows where services read each other's tables directly remains brittle.
 
-## 21. Quy trình tối ưu một endpoint đang chậm
+## 21. Process for Optimizing a Slow Endpoint
 
-### Bước 1 — Nêu mục tiêu
+### Step 1 — State the Target
 
-Ví dụ GET /checkout-preview cần p95 dưới 500 ms ở mức tải mục tiêu, trả báo giá và số lượng tồn theo hợp đồng. Recommendation là tùy chọn.
+For example, `GET /checkout-preview` needs p95 under 500 ms at target load, returning quotes and stock counts per contract. Recommendations are optional.
 
-### Bước 2 — Thu thập baseline
+### Step 2 — Collect a Baseline
 
-Ghi p50/p95/p99, request rate, error/timeout rate, dependency call count, retry count, DB latency, saturation, cache hit rate và trace cho các request chậm.
+Record p50/p95/p99, request rate, error/timeout rates, dependency call counts, retry counts, DB latency, saturation, cache hit rates, and traces for slow requests.
 
-### Bước 3 — Vẽ call graph đúng thực tế
+### Step 3 — Draw the Actual Call Graph
 
 ~~~text
 Auth -> Read Cart
@@ -712,31 +712,31 @@ Auth -> Read Cart
             +-> Recommendation -+
 ~~~
 
-Kiểm tra nhánh nào tuần tự do phụ thuộc dữ liệu, nhánh nào chỉ tuần tự vì code viết theo thứ tự.
+Identify which branches are sequential due to real data dependencies vs. accidental sequential coding.
 
-### Bước 4 — Xác định critical path và nhánh tùy chọn
+### Step 4 — Identify the Critical Path and Optional Branches
 
-Đánh dấu lời gọi phải có để trả kết quả, bước cho phép partial/fallback, dữ liệu có thể stale và bước có thể xử lý sau commit.
+Mark mandatory calls, branches allowing partial/fallback behavior, data tolerating staleness, and post-commit async work.
 
-### Bước 5 — Chọn can thiệp nhỏ
+### Step 5 — Apply Small, Targeted Interventions
 
-Có thể batch pricing cho nhiều SKU, chạy pricing và stock query song song, tách recommendation sang request riêng, hoặc trả read model theo một query. Không cần đổi toàn hệ thống cùng lúc.
+Batch pricing across SKUs, parallelize pricing and stock checks, move recommendations to a separate call, or serve a read model from a single query. Avoid rewriting the whole system at once.
 
-### Bước 6 — Thiết kế failure semantics
+### Step 6 — Design Failure Semantics
 
-Nếu Pricing timeout, có được dùng quote còn hiệu lực không? Nếu một SKU thiếu trong batch, response trả gì? Nếu request bị hủy, các command đã gửi xử lý thế nào? Cần chính sách trước khi rollout.
+If Pricing times out, can a still-valid quote be used? If one SKU fails in a batch, what does the response return? If a request cancels, how are already-dispatched commands handled? Define policies before rollout.
 
-### Bước 7 — Thử nghiệm ở tải đại diện
+### Step 7 — Test Under Representative Load
 
-Đo lại end-to-end latency, throughput, error rate và tải downstream. Đảm bảo không vì giảm p50 mà làm p99 hoặc tỷ lệ lỗi tệ hơn.
+Re-measure end-to-end latency, throughput, error rates, and downstream load. Ensure lowering p50 does not worsen p99 or error rates.
 
-### Bước 8 — Theo dõi sau triển khai
+### Step 8 — Monitor Post-Deployment
 
-Dùng tracing/metrics tiếp tục xác định bottleneck mới, khả năng saturation và business outcome. Kiến trúc được đánh giá bằng hành vi production, không bằng số lượng CompletableFuture đã thêm.
+Keep using traces/metrics to spot new bottlenecks, saturation, and business outcomes. Architecture is judged by production behavior, not by how many `CompletableFuture`s were added.
 
-## 22. Ví dụ định lượng: trang thông tin sản phẩm
+## 22. Quantitative Example: Product Detail Page
 
-Tình huống giả định:
+Hypothetical timings:
 
 ~~~text
 Product core API           60 ms
@@ -747,133 +747,133 @@ Recommendations API       190 ms
 Gateway/assembly           35 ms
 ~~~
 
-Nếu năm lời gọi tuần tự:
+If five calls run sequentially:
 
 ~~~text
 T ~= 60 + 85 + 110 + 145 + 190 + 35 = 625 ms
 ~~~
 
-Nếu bốn nhánh sau Product core độc lập và chạy song song:
+If the four branches after Product core are independent and run in parallel:
 
 ~~~text
 T ~= 60 + max(85,110,145,190) + 35 = 285 ms
 ~~~
 
-Nếu Recommendations là tùy chọn và tải riêng:
+If Recommendations is optional and loaded separately:
 
 ~~~text
 T_main ~= 60 + max(85,110,145) + 35 = 240 ms
 Recommendation completed separately.
 ~~~
 
-Các phép tính là mô hình trực giác, bỏ qua queueing, resource contention và biến động latency. Không được dùng chúng thay benchmark p95/p99 thực. Nếu Pricing cần availability để tính giá theo điều kiện tồn, chúng không độc lập và phép tính song song không còn đúng.
+These calculations are intuitive mental models ignoring queuing, contention, and latency variance. Never substitute them for real p95/p99 benchmarks. If Pricing needs availability to compute stock-conditioned prices, they are not independent and parallel math no longer holds.
 
-## 23. Những lỗi thường gặp khi tối ưu
+## 23. Common Optimization Pitfalls
 
-**“Cứ dùng CompletableFuture sẽ nhanh.”** Khi hai tác vụ phụ thuộc, chạy song song có thể cho kết quả sai. Quá nhiều futures có thể làm nghẽn thread hoặc connection pool.
+**"Just wrap everything in `CompletableFuture` to go fast."** When tasks depend on each other, parallel execution yields wrong results. Excessive futures also exhaust thread or connection pools.
 
-**“Dùng WebFlux là không còn chuỗi gọi dài.”** Nonblocking I/O giúp sử dụng tài nguyên hiệu quả, nhưng không tự thay đổi dependency graph.
+**"Using WebFlux eliminates long call chains."** Non-blocking I/O improves resource efficiency, yet does not alter the dependency graph.
 
-**“Chuyển REST sang gRPC để xóa latency.”** Serialization có thể cải thiện, nhưng mạng, DB và độ sâu chuỗi vẫn tồn tại.
+**"Switch REST to gRPC to eliminate latency."** Serialization may improve, yet network RTT, DB queries, and chain depth remain.
 
-**“Cache mọi dữ liệu để tránh RPC.”** Cache không tôn trọng TTL/ownership có thể làm sai giá, stock hoặc quyền truy cập.
+**"Cache everything to skip RPCs."** Caching without honoring TTLs/ownership leads to stale prices, stock, or permissions.
 
-**“Một request gọi 20 service chắc chắn sai.”** Cần xét critical path, fan-out, workload và mục tiêu; báo cáo nền có thể cần nhiều nguồn mà không làm chậm tương tác người dùng.
+**"One request calling 20 services is definitely wrong."** Evaluate critical path, fan-out, workload, and goals; background reports can query many sources without slowing interactive users.
 
-**“Nếu đã gửi message thì đã thành công.”** Broker ACK chỉ chứng minh mức tiếp nhận phù hợp cấu hình, không chứng minh nghiệp vụ đã hoàn tất.
+**"Sending the message means success."** Broker ACKs only confirm configured ingestion durability, not business completion.
 
-**“Timeout là chưa commit.”** Có thể commit rồi mất response; retry phải an toàn và theo dõi trạng thái.
+**"Timeout means uncommitted."** The server may commit and drop the reply; make retries safe and track status.
 
-**“Gọi song song càng nhiều càng tốt.”** Downstream saturation làm queueing và tail latency tăng.
+**"Run as many parallel calls as possible."** Downstream saturation inflates queuing and tail latency.
 
-**“Bỏ một service trung gian luôn tốt hơn.”** Có thể tạo coupling trực tiếp hoặc phá quyền sở hữu dữ liệu. Cần hiểu boundary và contract.
+**"Removing an intermediary service is always better."** It can create direct coupling or break data ownership. Understand boundaries and contracts first.
 
-## 24. Bài tập tình huống
+## 24. Case Exercises
 
-### Bài 1 — Phân biệt nhánh phụ thuộc
+### Exercise 1 — Identify Dependent Branches
 
-Checkout Preview cần lấy cart, báo giá, số lượng tồn và điểm thưởng. Báo giá và tồn kho cùng cần danh sách SKU trong cart; điểm thưởng chỉ dùng hiển thị. Hãy vẽ critical path.
+Checkout Preview needs the cart, price quotes, available stock, and loyalty points. Quotes and stock both need the SKU list from the cart; loyalty points are display-only. Draw the critical path.
 
-**Gợi ý:** Read Cart trước. Sau đó có thể chạy Pricing và Availability song song nếu chúng độc lập theo chính sách. Điểm thưởng có thể chạy cùng nếu biết customerId, hoặc tải sau nếu không phải điều kiện tính tiền. Không dùng kết quả stale trái với lời hứa checkout.
+**Hint:** Read Cart first. Then Pricing and Availability can run concurrently if independent per policy. Loyalty points can run alongside if `customerId` is known, or load separately if not required for payable totals. Never serve stale data that contradicts checkout promises.
 
-### Bài 2 — Remote N+1
+### Exercise 2 — Remote N+1
 
-Một trang hiển thị 150 đơn, mỗi đơn gọi Customer và Catalog để lấy thông tin. Nếu mỗi đơn có một sản phẩm và không có cache, bao nhiêu RPC có thể xảy ra?
+A page displays 150 orders, each calling Customer and Catalog for details. If each order has one product and no cache exists, how many RPCs can occur?
 
-**Gợi ý:** 300 RPC downstream (150 Customer + 150 Catalog), chưa kể truy vấn khác. Nên collect IDs, deduplicate, batch hoặc dùng read model. Nếu nhiều dòng hàng, số lookup còn tăng.
+**Hint:** 300 downstream RPCs (150 Customer + 150 Catalog), excluding other queries. Collect IDs, deduplicate, batch, or use a read model. Multiple line items per order multiply lookups further.
 
-### Bài 3 — So sánh tuần tự và song song
+### Exercise 3 — Sequential vs. Parallel Comparison
 
-Ba truy vấn độc lập mất 40 ms, 80 ms và 120 ms. Bỏ qua overhead, thời gian tuần tự và song song là bao nhiêu?
+Three independent queries take 40 ms, 80 ms, and 120 ms. Ignoring overhead, what are sequential and parallel times?
 
-**Gợi ý:** Tuần tự gần 240 ms; song song gần 120 ms. Đây không phải bảo đảm p95/p99 của production.
+**Hint:** Sequential ~240 ms; parallel ~120 ms. This is not a production p95/p99 guarantee.
 
-### Bài 4 — Email làm endpoint đặt hàng thất bại
+### Exercise 4 — Email Breaks Order Creation
 
-Order đã commit, nhưng Email Service trả 500 khiến API trả lỗi. Client retry và tạo đơn mới. Cần chỉnh gì?
+Order commits, yet Email Service returns 500, failing the API. The client retries and creates a duplicate order. What should change?
 
-**Gợi ý:** Nếu email không quyết định việc tạo đơn thành công, đưa nó sang consumer async qua outbox/event. Dùng idempotency key cho PlaceOrder; trả đúng trạng thái Order đã commit.
+**Hint:** If email does not govern order creation validity, move it to an async consumer via outbox/events. Add an idempotency key to `PlaceOrder`, and return the actual committed Order state.
 
-### Bài 5 — Payment timeout
+### Exercise 5 — Payment Timeout
 
-Ordering gọi Payment và timeout; một kỹ sư muốn gửi lại bằng paymentId khác để tránh chờ.
+Ordering calls Payment and times out; an engineer proposes resending with a different `paymentId` to avoid waiting.
 
-**Gợi ý:** Nguy cơ charge hai lần. Dùng idempotency key/operationId ổn định, tra cứu kết quả và reconciliation theo hợp đồng. Timeout không chứng minh thanh toán thất bại.
+**Hint:** Risks double-charging. Use a stable idempotency key/`operationId`, status lookup, and reconciliation per contract. Timeouts do not prove payment failure.
 
-### Bài 6 — Song song hóa sai
+### Exercise 6 — Wrong Parallelization
 
-Một nhóm chạy ValidateCoupon và AuthorizePayment cùng lúc để giảm 100 ms, trong khi số tiền authorize phụ thuộc kết quả coupon.
+A team runs `ValidateCoupon` and `AuthorizePayment` concurrently to save 100 ms, while the authorized amount depends on coupon validity.
 
-**Gợi ý:** Hai bước phụ thuộc dữ liệu; song song có thể thu sai tiền. Tối ưu bên trong Pricing hoặc thiết kế request giảm hop, nhưng giữ thứ tự quyết định.
+**Hint:** These two steps have a data dependency; parallelizing risks charging the wrong amount. Optimize inside Pricing or reshape requests to cut hops, preserving decision order.
 
-### Bài 7 — Fan-out gây nghẽn
+### Exercise 7 — Fan-Out Bottleneck
 
-Aggregator nhận 500 request/giây, mỗi request song song gọi 20 RPC. p50 giảm khi test nhẹ nhưng p99 production tăng và connection pool cạn.
+An aggregator receives 500 requests/second, each firing 20 RPCs in parallel. Light-load p50 improved, yet production p99 spiked and connection pools exhausted.
 
-**Gợi ý:** Tổng workload tăng. Đo request amplification, giới hạn concurrency, batching, read model và capacity. SLO toàn hệ thống quan trọng hơn latency một request đơn lẻ.
+**Hint:** Total workload surged. Measure request amplification, cap concurrency, batch, use read models, and check capacity. System-wide SLOs outweigh single-request latency.
 
-### Bài 8 — Báo cáo từ nhiều context
+### Exercise 8 — Multi-Context Reporting
 
-Màn quản trị hiển thị 20.000 dòng, mỗi dòng cần dữ liệu từ 6 service; chấp nhận báo cáo cập nhật trễ 30 giây.
+An admin view shows 20,000 rows, each needing data from 6 services; 30-second data lag is acceptable.
 
-**Gợi ý:** Projection/read model có thể phù hợp hơn fan-out theo từng dòng. Cần event lag, rebuild, replay, idempotency và reconciliation.
+**Hint:** A projection/read model fits much better than per-row fan-out. Design for event lag, rebuilds, replays, idempotency, and reconciliation.
 
-### Bài 9 — Giảm latency nhưng tăng lỗi
+### Exercise 9 — Lower Latency, Higher Errors
 
-Sau batching, p50 giảm 25% nhưng tỷ lệ lỗi tăng từ 0,1% lên 1,5% vào giờ cao điểm. Có nên tuyên bố tối ưu thành công?
+After batching, p50 dropped 25% while peak-hour error rates jumped from 0.1% to 1.5%. Can we declare success?
 
-**Gợi ý:** Chưa. Cần đánh giá p95/p99, batch limit, memory, queue, DB load, error budget và business outcome. Mục tiêu phải bao gồm độ tin cậy.
+**Hint:** No. Evaluate p95/p99, batch size limits, memory, queues, DB load, error budgets, and business outcomes. Optimization goals must include reliability.
 
-### Bài 10 — Bỏ ownership để giảm một hop
+### Exercise 10 — Bypassing Ownership to Cut One Hop
 
-Order muốn cập nhật trực tiếp bảng stock thay vì gọi Inventory Service để giảm latency.
+Order proposes updating the stock table directly instead of calling Inventory Service to save latency.
 
-**Gợi ý:** Không nên phá quyền sở hữu và invariant của Inventory. Có thể giảm số lần gọi, thiết kế batch reservation, tối ưu Inventory hoặc xem lại sync/async workflow theo nghiệp vụ.
+**Hint:** Never break Inventory's ownership and invariants. Reduce call counts, design batch reservations, optimize Inventory, or revisit sync/async workflows per business rules.
 
-## 25. Checklist trước khi phát hành
+## 25. Pre-Release Checklist
 
-- [ ] Đã mô tả use case, SLO và lời hứa của response.
-- [ ] Có call graph/trace của luồng thật và xác định critical path.
-- [ ] Biết bước nào bắt buộc, tùy chọn, có thể chạy sau.
-- [ ] Chỉ song song hóa bước không phụ thuộc dữ liệu hay bất biến.
-- [ ] Đã tìm remote calls trong loop, mapper, getter và xử lý N+1.
-- [ ] Có đánh giá batching, query API, cache và projection nếu phù hợp.
-- [ ] Vẫn giữ ranh giới bounded context và quyền ghi dữ liệu.
-- [ ] Có deadline end-to-end và timeout downstream thích hợp.
-- [ ] Retry có giới hạn, idempotency và xử lý unknown outcome.
-- [ ] Có concurrency cap, pool sizing và backpressure phù hợp.
-- [ ] Contract cho phép partial response/fallback khi dùng phương án đó.
-- [ ] Có trace/correlation ID, log, metrics và cảnh báo.
-- [ ] Dữ liệu cache/projection có stale policy rõ ràng.
-- [ ] Đã đo p95/p99, throughput, saturation và error rate dưới tải đại diện.
-- [ ] Sau rollout, có thể xác định bottleneck mới và rollback an toàn.
+- [ ] Use case, SLO, and response promises are explicitly documented.
+- [ ] Real call graph/traces exist with the critical path identified.
+- [ ] Mandatory, optional, and post-response steps are clearly separated.
+- [ ] Only steps free of data and invariant dependencies are parallelized.
+- [ ] Remote calls inside loops, mappers, and getters have been audited for N+1.
+- [ ] Batching, use-case query APIs, caching, and projections have been evaluated where fitting.
+- [ ] Bounded context boundaries and data write ownership remain intact.
+- [ ] End-to-end deadlines and downstream timeouts are properly configured.
+- [ ] Retries are bounded with idempotency and unknown-outcome handling.
+- [ ] Concurrency caps, pool sizing, and backpressure are enforced.
+- [ ] Contracts explicitly allow partial responses/fallbacks where used.
+- [ ] Trace/correlation IDs, logs, metrics, and alerts are in place.
+- [ ] Caches and projections have explicit staleness policies.
+- [ ] p95/p99, throughput, saturation, and error rates have been measured under representative load.
+- [ ] Post-rollout monitoring can spot new bottlenecks and roll back safely.
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-1. **Critical path quyết định độ trễ đầu cuối.** Giảm các bước bắt buộc chờ có ích hơn tối ưu một đoạn code không nằm trên đường chậm.
-2. **Chỉ nối tiếp khi có quan hệ dữ liệu hoặc nghiệp vụ thật.** Những truy vấn độc lập có thể thực hiện song song với giới hạn concurrency.
-3. **Remote N+1 và fan-out lồng nhau làm khuếch đại tải.** Dùng batch API, DTO tổng hợp hoặc projection khi có lợi ích rõ.
-4. **Đưa việc nền ra khỏi đường trả lời nếu hợp đồng cho phép.** Trả PENDING khác với CONFIRMED; message ACK khác hoàn tất nghiệp vụ.
-5. **Giữ đúng invariant và data ownership.** Không phá boundary hoặc dùng stale data bừa bãi chỉ để bỏ một hop.
-6. **Deadline, timeout, retry an toàn và idempotency** giúp kiểm soát lỗi dây chuyền trên đường đồng bộ.
-7. **Đo ở tải thực bằng tracing và SLO.** Một phương án chỉ tốt khi latency giảm mà tính đúng đắn, khả năng chịu tải và độ tin cậy vẫn đáp ứng yêu cầu.
+1. **The critical path governs end-to-end latency.** Cutting mandatory waits helps far more than micro-optimizing code off the slow path.
+2. **Sequence only when genuine data or business dependencies exist.** Independent queries can run in parallel with bounded concurrency.
+3. **Remote N+1 and nested fan-out amplify load.** Apply batch APIs, composite DTOs, or projections where clearly beneficial.
+4. **Move background tasks off the response path when contracts allow.** Returning `PENDING` differs from `CONFIRMED`; broker ACKs differ from business completion.
+5. **Preserve invariants and data ownership.** Never break boundaries or misuse stale data just to save one hop.
+6. **Deadlines, timeouts, safe retries, and idempotency** contain cascading failures on synchronous paths.
+7. **Measure under real load with tracing and SLOs.** An optimization succeeds only when latency drops while correctness, capacity, and reliability still meet requirements.

@@ -1,9 +1,9 @@
-# Thu gom rác và phân biệt khả năng truy cập với tài nguyên bên ngoài
+# Garbage Collection and Distinguishing Reachability from External Resources
 
-> **Chương:** Chương trình và bộ nhớ  
-> **Trọng tâm:** Nắm được lý do hệ thống thu gom rác (*garbage collection*, GC) có thể giải phóng đối tượng không còn cần thiết trong bộ nhớ, đồng thời hiểu **GC không tự bảo đảm việc đóng tệp, socket, giải phóng khóa hay hoàn tất giao dịch cơ sở dữ liệu đúng thời điểm**. Bài học kết nối mô hình tham chiếu, thời gian sống, thuật toán thu gom và quản lý tài nguyên trong chương trình thực tế.
+> **Chapter:** Programs and Memory  
+> **Focus:** Understand why garbage collection (GC) can reclaim unneeded objects in memory, while recognizing that **GC does not guarantee closing files, sockets, releasing locks, or completing database transactions on time**. This lesson connects reference models, lifetimes, collection algorithms, and resource management in real programs.
 
-Hãy xem hai đoạn mã Python:
+Consider two Python snippets:
 
 ```python
 def tao_du_lieu() -> list[int]:
@@ -25,50 +25,50 @@ assert content == "BK-127\n"
 assert stream.closed is True
 ```
 
-Đoạn đầu cho thấy một đối tượng **có thể sống lâu hơn lần gọi hàm đã tạo nó** vì người gọi vẫn giữ tham chiếu. Đoạn sau cho thấy đối tượng `stream` **vẫn có tên để truy cập** sau khối `with`, nhưng tài nguyên luồng đã được **đóng có chủ đích**.
+The first snippet shows an object **can outlive the function call that created it** because the caller retains a reference. The second snippet shows the `stream` object **still has an accessible name** after the `with` block, yet the stream resource was **deliberately closed**.
 
-Đó là hai chiều khác nhau:
+These are two different dimensions:
 
-- **Khả năng truy cập tới đối tượng trong bộ nhớ** (*reachability*) giúp bộ thu gom rác xác định những đối tượng có thể còn được chương trình sử dụng.
-- **Quyền sở hữu và trạng thái của tài nguyên bên ngoài** giúp quyết định lúc nào phải đóng hoặc hoàn trả tệp, socket, khóa, kết nối hay giao dịch.
+- **Reachability of an object in memory** helps a garbage collector identify objects the program might still use.
+- **Ownership and state of external resources** govern when files, sockets, locks, connections, or transactions must be closed or returned.
 
-Nhầm hai chiều này có thể khiến chương trình không lỗi trong những bài kiểm thử nhỏ nhưng cạn file descriptor, giữ giao dịch quá lâu, để lộ kết nối hoặc tích tụ bộ nhớ sau thời gian vận hành.
+Confusing these two dimensions can yield programs that pass small tests without error yet run out of file descriptors, hold transactions too long, leak connections, or accumulate memory over extended runs.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau khi học, bạn có thể:
+After studying, you can:
 
-1. Phân biệt **tên biến**, **đối tượng**, **tham chiếu**, **GC root**, **khả năng truy cập** và **thời gian sống**.
-2. Dùng đồ thị đối tượng để tìm những vùng bộ nhớ còn có đường tham chiếu từ root và những vùng không còn truy cập được.
-3. Giải thích vì sao **không truy cập được** thường chỉ có nghĩa **đủ điều kiện thu gom**, không đồng nghĩa giải phóng ngay.
-4. Mô tả cơ bản các chiến lược **đếm tham chiếu**, **đánh dấu–quét**, **nén/di chuyển**, **thu gom theo thế hệ** và những đánh đổi của chúng.
-5. Phân biệt **rò rỉ bộ nhớ do vẫn còn tham chiếu không mong muốn** với đối tượng không truy cập được nhưng chưa được thu gom.
-6. Hiểu vai trò và giới hạn của **weak reference**, finalizer và các cơ chế dọn dẹp tự động.
-7. Giải thích vì sao GC không thay thế `close`, `finally`, `with`, RAII, `Dispose` hoặc giao thức hoàn trả tài nguyên tương ứng.
-8. Thiết kế vòng đời an toàn cho tệp, socket, khóa, kết nối DB, transaction, iterator và tác vụ bất đồng bộ.
-9. Phân tích khác biệt giữa đối tượng còn sống, tài nguyên đang mở và bộ nhớ tiến trình chưa trả về hệ điều hành.
-10. Áp dụng sơ đồ quyền sở hữu, bài tập, tình huống lỗi và bảng kiểm để lựa chọn chiến lược quản lý đúng.
+1. Distinguish **variable names**, **objects**, **references**, **GC roots**, **reachability**, and **lifetime**.
+2. Use object graphs to identify memory regions still reachable by reference paths from roots and regions no longer reachable.
+3. Explain why **unreachable** normally means **eligible for collection**, not immediately freed.
+4. Describe at a basic level **reference counting**, **mark-and-sweep**, **compacting/moving**, and **generational collection**, along with their trade-offs.
+5. Distinguish **memory leaks caused by unintended retained references** from unreachable objects awaiting collection.
+6. Understand the role and limits of **weak references**, finalizers, and automatic cleanup mechanisms.
+7. Explain why GC does not replace `close`, `finally`, `with`, RAII, `Dispose`, or corresponding resource-return protocols.
+8. Design safe lifecycles for files, sockets, locks, DB connections, transactions, iterators, and asynchronous tasks.
+9. Analyze the difference among live objects, open resources, and process memory not yet returned to the operating system.
+10. Apply ownership diagrams, exercises, bug scenarios, and checklists to choose the right management strategy.
 
-## 2. Bản đồ ba câu hỏi: tên, đối tượng và tài nguyên
+## 2. Three-question map: name, object, and resource
 
-Khi chương trình sử dụng một tệp, ta có thể quan sát ba lớp:
+When a program uses a file, we can observe three layers:
 
 ```text
-Tên trong chương trình           Đối tượng runtime            Tài nguyên bên ngoài
----------------------            ----------------            -------------------
+Name in program                  Runtime object               External resource
+---------------------            ----------------             -------------------
  file ──────────────────────────> File object ────────────────> OS file descriptor
-       tham chiếu                 quản lý trạng thái             đại diện tệp mở
+       reference                  manages state                 represents open file
 
-    Phạm vi tên                 Khả năng truy cập/GC             Open / Closed
+     Name scope                  Reachability/GC               Open / Closed
 ```
 
-Ba câu hỏi cần được trả lời riêng:
+Three questions must be answered separately:
 
-1. **Tên `file` còn dùng được ở đâu?** Đây là quy tắc **phạm vi tên** (*scope*) của ngôn ngữ.
-2. **Đối tượng File còn được tham chiếu từ đâu?** Đây là câu hỏi về **đồ thị đối tượng và khả năng truy cập**.
-3. **File descriptor đã được đóng chưa?** Đây là trạng thái **tài nguyên hệ điều hành**, không thể suy chỉ từ việc có hay không một tên biến.
+1. **Where can the name `file` still be used?** This is governed by the language's **name scope** rules.
+2. **From where is the `File` object still referenced?** This is a question about **object graphs and reachability**.
+3. **Has the file descriptor been closed?** This is **operating-system resource state**, which cannot be inferred merely from whether a variable name exists.
 
-### 2.1. Tên và đối tượng không phải một
+### 2.1. Names and objects are not the same
 
 ```python
 a = ["BK-127"]
@@ -81,9 +81,9 @@ b.append("BK-128")
 assert b == ["BK-127", "BK-128"]
 ```
 
-`del a` xóa liên kết tên `a`, nhưng đối tượng list vẫn được `b` giữ. Vì vậy không thể nói “đã xóa `a` nên list bị hủy”.
+`del a` removes the name binding `a`, yet the list object remains held by `b`. Thus you cannot say "`a` was deleted, so the list was destroyed."
 
-### 2.2. Đối tượng còn sống không có nghĩa tài nguyên còn mở
+### 2.2. A live object does not mean the resource is still open
 
 ```python
 from io import StringIO
@@ -96,61 +96,61 @@ assert stream.closed is True
 assert stream is not None
 ```
 
-Đối tượng `stream` vẫn có thể được tham chiếu và kiểm tra thuộc tính `closed`, dù nội dung I/O không còn sẵn sàng để sử dụng như khi mở.
+The `stream` object can still be referenced and have its `closed` attribute inspected, even though its I/O stream is no longer open for normal reading/writing.
 
-### 2.3. Đối tượng hết được tham chiếu cũng không bảo đảm tài nguyên đã đóng đúng hạn
+### 2.3. An unreferenced object does not guarantee the resource closed on time
 
-Nếu người lập trình dựa vào việc bộ gom rác cuối cùng sẽ hủy một wrapper tệp, **không có hợp đồng chung** buộc GC phải chạy đúng lúc ứng dụng cần nhả file descriptor. Ngay cả khi runtime hoặc thư viện có cơ chế đóng khi hủy, thời điểm ấy có thể phụ thuộc trình thực thi và độ trễ thu gom.
+If a programmer relies on the garbage collector eventually destroying a file wrapper, there is **no universal contract** forcing GC to run precisely when the application needs to release the file descriptor. Even when a runtime or library closes on destruction, that timing depends on the execution engine and collection latency.
 
-Vì vậy với tài nguyên có vòng đời hữu hạn và cần dọn **đúng hạn**, hãy dùng giao thức quản lý tài nguyên **tường minh**.
+Therefore, for resources with finite capacity needing **timely** cleanup, use an **explicit** resource management protocol.
 
-## 3. Đồ thị tham chiếu và GC roots
+## 3. Reference graphs and GC roots
 
-Một bộ gom rác kiểu *tracing* thường xem bộ nhớ như **đồ thị có hướng**:
+A *tracing* garbage collector typically views memory as a **directed graph**:
 
-- **Nút** là những đối tượng được quản lý.
-- **Cạnh** là tham chiếu từ một đối tượng tới đối tượng khác.
-- **GC roots** là những điểm xuất phát mà runtime xem là đang sống/đang sử dụng.
+- **Nodes** are managed objects.
+- **Edges** are references from one object to another.
+- **GC roots** are starting points that the runtime considers live/in use.
 
-Ví dụ root có thể gồm các tham chiếu từ khung thực thi đang hoạt động, dữ liệu tĩnh/module, handle mà runtime giữ hoặc những vị trí đặc thù của môi trường. **Tập root chính xác phụ thuộc runtime và cơ chế thu gom**; nó không đơn giản bằng “mọi tên xuất hiện trong file mã nguồn”.
+Example roots include references from active execution frames, static/module data, runtime-held handles, or environment-specific locations. **The exact root set depends on the runtime and collection mechanism**; it is not simply "every name appearing in source files."
 
-### 3.1. Một sơ đồ cụ thể
+### 3.1. A concrete diagram
 
 ```mermaid
 flowchart LR
-    R1["GC root: biến ở frame"] --> A["A: danh sách"]
-    A --> B["B: bản ghi"]
-    B --> C["C: chuỗi"]
-    R2["GC root: cache module"] --> D["D: cache"]
+    R1["GC root: variable in frame"] --> A["A: list"]
+    A --> B["B: record"]
+    B --> C["C: string"]
+    R2["GC root: module cache"] --> D["D: cache"]
     D --> B
-    X["X: nút"] --> Y["Y: nút"]
+    X["X: node"] --> Y["Y: node"]
     Y --> X
 ```
 
-Trong sơ đồ, A, B, C, D còn có đường tham chiếu từ root. Hai đối tượng X và Y tham chiếu lẫn nhau nhưng **không có đường đi từ root** đến chúng.
+In the diagram, A, B, C, and D still have reference paths from roots. Objects X and Y reference each other yet **have no path from any root** reaching them.
 
-Đối với tracing GC, X và Y có thể được xem là **không truy cập được** (*unreachable*) và là ứng viên thu gom, dù bên trong chúng có một chu trình.
+To a tracing GC, X and Y are considered **unreachable** and eligible for collection, even though they form an internal cycle.
 
-### 3.2. Khả năng truy cập là tính chất của đường đi
+### 3.2. Reachability is a path property
 
-Cho đồ thị \(G=(V,E)\) và tập roots \(R\subseteq V\). Một đối tượng \(v\) là *reachable* khi:
+Given graph \(G=(V,E)\) and root set \(R\subseteq V\), an object \(v\) is *reachable* when:
 
 \[
-\exists r\in R\ \text{và một đường đi }r\leadsto v.
+\exists r\in R\ \text{and a path }r\leadsto v.
 \]
 
-Tập đối tượng có thể được tìm thấy bằng việc duyệt đồ thị từ roots:
+The set of objects discoverable by traversing from roots is:
 
 \[
 \operatorname{Reachable}(R)=
 \{v\in V\mid \exists r\in R,\ r\leadsto v\}.
 \]
 
-Tập còn lại \(V\setminus\operatorname{Reachable}(R)\) là những đối tượng không truy cập được theo mô hình và thời điểm duyệt đang xét.
+The remaining set \(V\setminus\operatorname{Reachable}(R)\) comprises objects unreachable under the current model and traversal timestamp.
 
-Điều quan trọng: **reachable không có nghĩa chắc chắn sẽ được ứng dụng dùng lại**. Một cache vô hạn có thể giữ hàng triệu đối tượng cũ hoàn toàn không hữu ích. GC không thể tự suy ra “người lập trình không còn muốn dữ liệu này” khi vẫn có đường tham chiếu hợp lệ.
+Crucially: **reachable does not guarantee the application will ever use the object again**. An unbounded cache can hold millions of stale objects with zero remaining business value. GC cannot infer "the programmer no longer wants this data" while valid reference paths remain.
 
-### 3.3. Root gián tiếp cũng giữ dữ liệu sống
+### 3.3. Indirect roots also keep data alive
 
 ```python
 cache: dict[str, list[int]] = {}
@@ -165,68 +165,68 @@ tao_du_lieu()
 assert cache["latest"] == [1, 2, 3]
 ```
 
-Sau khi hàm kết thúc, tên `local_data` không còn là biến của một lần gọi đang hoạt động. Nhưng `cache` trong module vẫn giữ đường tham chiếu tới list. Đối tượng đó **không trở thành garbage** chỉ vì hàm tạo nó đã return.
+After the function finishes, `local_data` is no longer a variable of an active call. Yet module-level `cache` still holds a reference path to the list. That object **does not become garbage** merely because the function that created it returned.
 
-## 4. Reachable, unreachable, live và garbage: thuật ngữ có giới hạn
+## 4. Reachable, unreachable, live, and garbage: bounded terminology
 
-Trong tài liệu GC, chữ *live* và *garbage* thường dùng trong mô hình thu gom. Cần chú ý **ý nghĩa kỹ thuật** so với **ý nghĩa nghiệp vụ**.
+In GC literature, *live* and *garbage* are used within the collection model. Pay attention to **technical meaning** versus **business usefulness**.
 
-| Trạng thái | Ý nghĩa kỹ thuật | Có chắc còn hữu ích cho nghiệp vụ? |
+| State | Technical meaning | Guaranteed still useful to business logic? |
 | --- | --- | --- |
-| Reachable | Có đường tham chiếu từ tập root theo mô hình. | **Không.** Có thể bị giữ ngoài ý muốn. |
-| Unreachable | Không còn đường từ root theo mô hình tracing. | Chương trình bình thường không thể truy cập qua các đường tham chiếu đã xét. |
-| Eligible for collection | Bộ thu gom có thể xem xét giải phóng khi điều kiện thích hợp. | Không xác định thời điểm thu hồi. |
-| Collected/reclaimed | Bộ thu gom đã xử lý và thu hồi vùng đối tượng theo cơ chế của nó. | Không bảo đảm RSS giảm ngay. |
-| External resource released | File/socket/khóa/giao dịch được đóng hoặc hoàn trả theo hợp đồng. | Không suy ra từ trạng thái GC. |
+| Reachable | Has a reference path from roots in the model. | **No.** May be retained unintentionally. |
+| Unreachable | No remaining path from roots in the tracing model. | Normal code cannot access it via tracked references. |
+| Eligible for collection | Collector may consider freeing when conditions fit. | Does not determine collection timing. |
+| Collected/reclaimed | Collector processed and reclaimed the object's space per its mechanism. | Does not guarantee RSS drops immediately. |
+| External resource released | File/socket/lock/transaction closed or returned per contract. | Cannot be inferred from GC state. |
 
-### 4.1. Một đối tượng unreachable không tự động được thu hồi tức thì
+### 4.1. An unreachable object is not automatically reclaimed instantaneously
 
-Trong runtime có GC tự động, việc thu gom có thể xảy ra khi:
+In runtimes with automatic GC, collection can occur when:
 
-- Có áp lực cấp phát hoặc vượt ngưỡng.
-- Bộ thu gom kích hoạt một chu kỳ theo chính sách.
-- Runtime thực hiện một pha nền.
-- Một cơ chế riêng xử lý thế hệ đối tượng hoặc vùng nhớ cụ thể.
+- Allocation pressure rises or a threshold is crossed.
+- The collector triggers a cycle per policy.
+- The runtime runs a background phase.
+- A dedicated mechanism processes specific object generations or regions.
 
-Thời điểm và trình tự phụ thuộc thuật toán GC, runtime, cấu hình và hệ thống. Lập trình viên **không được suy** “vừa gán `x = None` thì mọi bộ nhớ liên quan phải biến mất ngay”.
+Timing and sequence depend on the GC algorithm, runtime, configuration, and system. Programmers **must not assume** "right after `x = None`, all related memory vanishes immediately."
 
-### 4.2. Reachability và liveness theo tối ưu hóa
+### 4.2. Reachability and liveness under optimization
 
-Một tên biến còn nằm trong phạm vi nguồn **không đủ** để suy nó luôn được GC coi là một root đến tận cuối khối. Runtime tối ưu có thể xác định đối tượng không còn cần thiết ở những điểm chương trình cụ thể; ngược lại runtime có thể giữ tham chiếu lâu hơn người viết tưởng.
+A variable name still in source scope **is not enough** to assume GC treats it as a root until the end of the block. Optimizing runtimes can recognize an object is no longer needed at specific program points; conversely, runtimes can retain references longer than expected.
 
-Không nên viết logic phụ thuộc vào **thời điểm chính xác** runtime nhận ra một object không còn được sử dụng.
+Never write logic depending on **the exact moment** the runtime notices an object is unused.
 
-### 4.3. Garbage không phải lúc nào cũng có thể bỏ qua tác dụng cuối cùng
+### 4.3. Garbage cannot always rely on final effects
 
-Một số ngôn ngữ có finalizer hoặc cơ chế thông báo khi object chuẩn bị bị thu gom. Nhưng finalizer có thể bị trì hoãn, chạy trong ngữ cảnh hạn chế hoặc không chạy trước khi tiến trình chấm dứt. Do đó **không coi finalizer là giao thức giao dịch hoặc giải phóng tài nguyên đúng hạn**.
+Some languages offer finalizers or notifications when an object is about to be collected. Yet finalizers can be delayed, run in restricted contexts, or not run before process exit. Therefore **never use finalizers as a transaction protocol or timely resource-release mechanism**.
 
-## 5. Thu gom rác khác giải phóng bộ nhớ thủ công như thế nào?
+## 5. How does garbage collection differ from manual deallocation?
 
-Các cơ chế quản lý bộ nhớ phổ biến gồm:
+Common memory management strategies include:
 
-- **Quản lý thủ công:** mã yêu cầu cấp phát/giải phóng vùng nhớ hoặc đối tượng theo API; dễ kiểm soát hơn về thời điểm nhưng cũng dễ dùng sau khi giải phóng, giải phóng hai lần hoặc quên giải phóng.
-- **Đếm tham chiếu:** theo dõi số liên kết tham chiếu đến đối tượng, có thể thu hồi khi số tham chiếu mạnh phù hợp về 0; nhưng chu trình là bài toán riêng.
-- **Tracing GC:** xuất phát từ root, tìm đồ thị đối tượng còn truy cập được và thu hồi vùng không truy cập được theo thuật toán.
-- **Quản lý theo quyền sở hữu/vòng đời tĩnh:** hệ thống ngôn ngữ có thể dùng ownership, borrow, destructor hoặc RAII để giới hạn việc cấp phát/giải phóng.
+- **Manual management:** code requests allocation/freeing of memory or objects via APIs; easier to control timing yet prone to use-after-free, double-free, or missed frees.
+- **Reference counting:** tracks reference links to an object, able to reclaim when strong reference count hits 0; cycles are a separate challenge.
+- **Tracing GC:** starts from roots, finds the reachable object graph, and reclaims unreachable regions algorithmically.
+- **Static ownership/lifetime management:** language systems use ownership, borrowing, destructors, or RAII to constrain allocation/deallocation.
 
-Một runtime có thể kết hợp nhiều kỹ thuật. Ví dụ **CPython** chủ yếu dùng đếm tham chiếu cùng cơ chế xử lý chu trình; Java/JavaScript thường dùng những họ tracing GC với thiết kế cụ thể tùy runtime.
+A runtime may combine multiple techniques. For example, **CPython** primarily uses reference counting paired with a cycle collector; Java/JavaScript typically use families of tracing GCs with runtime-specific designs.
 
-### 5.1. Trách nhiệm không biến mất
+### 5.1. Responsibility does not disappear
 
-GC giảm gánh nặng xác định **thời điểm bộ nhớ của đối tượng không còn truy cập được** có thể thu hồi. Nhưng nó **không tự kiểm chứng**:
+GC relieves the burden of deciding **when memory of unreachable objects** can be reclaimed. Yet it **does not automatically verify**:
 
-- Quy tắc nghiệp vụ của dữ liệu đúng.
-- Không tồn tại tham chiếu giữ dữ liệu ngoài ý muốn.
-- File descriptor không bị cạn.
-- Socket được đóng đúng giao thức.
-- Giao dịch DB được commit hoặc rollback đúng.
-- Khóa được nhả trước khi thao tác khác bị chặn.
+- Data business rules are right.
+- No unintended references retain data.
+- File descriptors do not run out.
+- Sockets close per protocol.
+- DB transactions commit or roll back properly.
+- Locks are released before other work blocks.
 
-Quản lý bộ nhớ tự động **khác** quản lý mọi nguồn lực của chương trình tự động.
+Automatic memory management **differs from** automatic management of all program resources.
 
-## 6. Đếm tham chiếu (*reference counting*)
+## 6. Reference counting
 
-Ý tưởng đơn giản: mỗi đối tượng có một số đếm tham chiếu phù hợp. Khi một tham chiếu mạnh mới xuất hiện, số đếm có thể tăng; khi một tham chiếu bị bỏ, số đếm giảm. Nếu đếm về 0 và không có cơ chế giữ khác, đối tượng đủ điều kiện được giải phóng theo thuật toán.
+The basic idea: each object has an appropriate reference count. When a new strong reference appears, the count increases; when a reference is dropped, the count decreases. When the count hits 0 and no other retention mechanism applies, the object becomes eligible to be freed algorithmically.
 
 ```text
 a ─┐
@@ -240,15 +240,15 @@ del b
                      refcount ≈ 0
 ```
 
-Đây chỉ là mô hình khái niệm. Trên CPython, có nhiều tham chiếu nội bộ, đối tượng bất tử hóa trong một số triển khai và tối ưu khác; **không nên dùng sơ đồ như khẳng định giá trị số đếm thực tế của một đối tượng cụ thể**.
+This is only a conceptual model. In CPython, there are internal references, immortalized objects in some builds, and other optimizations; **do not treat the diagram as asserting the exact reference count of a specific object**.
 
-### 6.1. Lợi ích
+### 6.1. Benefits
 
-Một ưu điểm của reference counting là nhiều đối tượng có thể được thu hồi **sớm khi không còn tham chiếu**, không nhất thiết phải đợi một lượt tracing toàn bộ. Điều này có thể giúp quản lý bộ nhớ dễ dự đoán hơn trong một số trường hợp.
+One strength of reference counting is that many objects can be reclaimed **promptly when references disappear**, without waiting for a full tracing pass. This can make memory behavior more predictable in some scenarios.
 
-Tuy nhiên, hành vi đó là **chi tiết của trình thực thi**; Python như một ngôn ngữ không hứa mọi implementation sẽ hủy ngay đối tượng khi tên local không còn được tham chiếu.
+However, that behavior is an **implementation detail**; Python as a language does not promise every implementation destroys objects immediately when a local name stops referencing them.
 
-### 6.2. Vấn đề chu trình
+### 6.2. The cycle problem
 
 ```python
 class Node:
@@ -263,31 +263,31 @@ a.other = b
 b.other = a
 ```
 
-Nếu những liên kết bên ngoài đến A và B đều được bỏ, chúng vẫn có tham chiếu **từ nhau**. Một cơ chế chỉ kiểm tra “refcount có bằng 0 không” có thể không giải phóng được chu trình này.
+If all external links to A and B are dropped, they still hold references **to each other**. A mechanism checking only "does refcount equal 0?" cannot free this cycle.
 
-Vì vậy các runtime dựa trên refcount có thể cần **bộ thu gom chu trình** hoặc quy tắc thiết kế tránh vòng tham chiếu không cần thiết.
+Hence refcount-based runtimes often need a **cycle collector** or design rules avoiding unnecessary reference cycles.
 
-### 6.3. Chi phí của reference counting
+### 6.3. Reference counting cost
 
-Việc duy trì số đếm có thể tạo overhead khi gán/bỏ tham chiếu, đặc biệt trong hệ thống nhiều luồng. Quyết định chính xác về hiệu năng phụ thuộc runtime, tối ưu, loại đối tượng và workload; không nên kết luận refcount luôn nhanh hoặc luôn chậm.
+Maintaining counts incurs overhead on reference assignments and drops, especially in multithreaded systems. Actual performance depends on runtime, optimizations, object kinds, and workload; never conclude refcounting is always fast or always slow.
 
-## 7. Thuật toán đánh dấu–quét (*mark-and-sweep*)
+## 7. Mark-and-sweep algorithm
 
-Một tracing collector đơn giản có thể hoạt động theo hai pha:
+A simple tracing collector can operate in two phases:
 
-1. **Mark:** bắt đầu từ GC roots và đánh dấu những đối tượng đi tới được theo các cạnh tham chiếu.
-2. **Sweep:** duyệt vùng được quản lý và thu hồi những đối tượng không được đánh dấu.
+1. **Mark:** starting from GC roots, mark objects reachable along reference edges.
+2. **Sweep:** scan the managed region and reclaim unmarked objects.
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu chu kỳ GC"] --> B["Xác định GC roots"]
-    B --> C["Duyệt đồ thị và đánh dấu reachable"]
-    C --> D["Xét những đối tượng không được đánh dấu"]
-    D --> E["Thu hồi vùng đủ điều kiện"]
-    E --> F["Chuẩn bị chu kỳ kế tiếp"]
+    A["Start GC cycle"] --> B["Identify GC roots"]
+    B --> C["Traverse graph and mark reachable objects"]
+    C --> D["Inspect unmarked objects"]
+    D --> E["Reclaim eligible regions"]
+    E --> F["Prepare next cycle"]
 ```
 
-### 7.1. Mô hình giả mã
+### 7.1. Pseudocode model
 
 ```text
 marked = empty set
@@ -306,97 +306,97 @@ for obj in managed_heap:
         reclaim_if_allowed(obj)
 ```
 
-Giả mã minh họa **tracing GC tuần tự đơn giản**. Runtime thật còn phải xử lý đối tượng đang được thay đổi trong lúc GC chạy, weak reference, finalizer, đối tượng đặc biệt và chiến lược biểu diễn bộ nhớ.
+This pseudocode illustrates a **simple sequential tracing GC**. Real runtimes must also handle objects mutated while GC runs, weak references, finalizers, special objects, and memory representation strategies.
 
-### 7.2. Độ phức tạp khái quát
+### 7.2. General complexity
 
-Trong mô hình đồ thị đơn giản, một pha duyệt reachability có thể tốn \(O(V_r+E_r)\), với \(V_r\) là số đối tượng có thể truy cập và \(E_r\) là số cạnh tham chiếu giữa chúng. Pha sweep có thể cần xét một vùng đối tượng quản lý khác, phụ thuộc cấu trúc heap.
+In a simple graph model, a reachability traversal can take \(O(V_r+E_r)\), where \(V_r\) is the number of reachable objects and \(E_r\) is the number of reference edges between them. The sweep phase may scan another managed object region depending on heap layout.
 
-Đây là mô hình lý thuyết, **không phải công thức dự đoán trực tiếp độ trễ GC** trong mọi JVM hay JavaScript engine. Chi phí thực tế còn phụ thuộc thế hệ, kích thước heap, phân bố đối tượng và cơ chế chạy đồng thời.
+This is a theoretical model, **not a direct latency prediction formula** for every JVM or JavaScript engine. Actual cost also depends on generations, heap size, object distribution, and concurrent execution mechanisms.
 
-### 7.3. Một bộ đếm tham chiếu không phát hiện được, tracing GC có thể
+### 7.3. What pure reference counting misses, tracing GC catches
 
-Trong trường hợp chu trình A ↔ B không được root nào trỏ tới, mark từ roots **không tới được A hoặc B**. Vì vậy thuật toán tracing có thể xác định cả chu trình là không truy cập được.
+When cycle A ↔ B has no root pointing to it, marking from roots **never reaches A or B**. Thus a tracing algorithm identifies the whole cycle as unreachable.
 
-Nhưng một đối tượng được giữ bởi cache module vẫn là reachable: **tracing GC không thể biết ý định nghiệp vụ của cache** để tự giải phóng nó.
+Yet an object held by a module cache remains reachable: **tracing GC cannot know the business intent of a cache** to free it automatically.
 
-## 8. Các biến thể GC: nén, thế hệ và thực thi đồng thời
+## 8. GC variants: compaction, generations, and concurrent execution
 
-Không phải mọi tracing collector chỉ đánh dấu rồi quét. Những hệ thống thực tế còn tối ưu **độ trễ**, **thông lượng**, **phân mảnh** và **khả năng chịu áp lực bộ nhớ**.
+Not every tracing collector merely marks and sweeps. Real systems also optimize **latency**, **throughput**, **fragmentation**, and **resilience under memory pressure**.
 
-### 8.1. Mark–compact và moving collector
+### 8.1. Mark–compact and moving collectors
 
-Sau một thời gian cấp phát rồi thu hồi, vùng nhớ trống có thể phân tán thành những lỗ nhỏ:
+After allocating and freeing for a while, free memory can fragment into small gaps:
 
 ```text
-Trước:
-| A | trống | B | trống | C | trống | trống |
+Before:
+| A | free | B | free | C | free | free |
 
-Sau nén (mô hình):
-| A | B | C |            vùng trống liên tiếp   |
+After compaction (model):
+| A | B | C |          contiguous free space  |
 ```
 
-Một bộ thu gom kiểu **mark–compact** hoặc **moving GC** có thể di chuyển những đối tượng còn sống, đồng thời cập nhật tham chiếu cần thiết. Mục tiêu là giảm phân mảnh, tạo vùng cấp phát liên tiếp hoặc tăng hiệu quả quản lý heap.
+A **mark–compact** or **moving GC** can relocate live objects while updating necessary references. The goal is reducing fragmentation, enabling contiguous bump allocation, or improving heap efficiency.
 
-Nhưng việc **di chuyển object** không phải chi tiết có thể bỏ qua cho mã native: runtime và giao diện tương tác với mã native cần bảo đảm tham chiếu/handle luôn hợp lệ theo quy tắc của chúng. Không được giữ một địa chỉ bộ nhớ “cứng” của đối tượng có thể di chuyển nếu API không bảo đảm điều đó.
+However, **moving objects** cannot be ignored by native code: the runtime and native FFI boundary must ensure references/handles remain valid under their rules. Never hold a raw "pinned" memory address of a movable object unless the API guarantees pinning.
 
-### 8.2. Thu gom theo thế hệ (*generational GC*)
+### 8.2. Generational GC
 
-Nhiều workload có xu hướng **tạo nhiều đối tượng ngắn hạn** và giữ một số ít đối tượng sống lâu hơn. Đây là động lực của bộ thu gom theo thế hệ:
+Many workloads tend to **create many short-lived objects** while retaining fewer long-lived objects. That motivates generational collectors:
 
 ```text
-Các đối tượng mới
+New objects
        |
        v
-  Vùng thế hệ trẻ
-    |         \
-  Thu gom     còn sống qua các đợt
-    |              |
-    v              v
-  Thu hồi       thăng cấp / theo chính sách
-                       |
-                       v
-                 Vùng sống lâu hơn
+  Young generation
+    |          \
+ Collected    survives rounds
+    |               |
+    v               v
+ Reclaimed     promoted / per policy
+                    |
+                    v
+            Older generation
 ```
 
-Trong một thiết kế cụ thể, runtime có thể thu gom vùng trẻ thường xuyên hơn và vùng già ít thường xuyên hơn. Nhưng:
+In a given design, the runtime may collect the young region more often and the old region less often. However:
 
-- Không có một số lượng thế hệ chuẩn cho mọi runtime.
-- “Một object sống lâu” không có nghĩa mặc định nó **không bao giờ** được GC xét lại.
-- Chiến lược thế hệ và thời điểm thăng cấp thay đổi theo implementation và phiên bản.
+- There is no fixed universal number of generations across all runtimes.
+- "A long-lived object" does not mean it is **never** reconsidered by GC.
+- Generational strategies and promotion timing vary by implementation and version.
 
-Ví dụ “đối tượng sống ngắn thường bị thu hồi sớm” là một **đặc điểm workload** hay gặp, không phải định lý cho mọi chương trình.
+For instance, "short-lived objects are reclaimed early" is a common **workload characteristic**, not a theorem for every program.
 
-### 8.3. Stop-the-world, incremental và concurrent GC
+### 8.3. Stop-the-world, incremental, and concurrent GC
 
-Một bộ thu gom cần biết đồ thị tham chiếu thay đổi ra sao khi ứng dụng hoạt động. Có nhiều chiến lược:
+A collector must account for reference graph changes while the application runs. Several strategies exist:
 
-| Chiến lược | Ý tưởng | Đánh đổi thường gặp |
+| Strategy | Idea | Common trade-offs |
 | --- | --- | --- |
-| Stop-the-world | Tạm dừng một hoặc nhiều luồng ứng dụng để thực hiện pha GC. | Dễ kiểm soát trạng thái trong pha dừng, nhưng tạo **pause latency**. |
-| Incremental | Chia công việc GC thành những bước nhỏ xen kẽ với chạy ứng dụng. | Giảm độ dài một số đợt dừng, thêm công tác phối hợp. |
-| Concurrent | Thực hiện một phần GC đồng thời với chương trình. | Giảm thời gian dừng ở vài pha, nhưng đòi hỏi cơ chế ghi nhận thay đổi tham chiếu. |
-| Generational | Tập trung thu gom các vùng tuổi khác nhau theo chính sách. | Giảm công việc thường xuyên khi giả định phù hợp, nhưng tăng độ phức tạp. |
+| Stop-the-world | Pause one or more application threads to perform a GC phase. | Easier state consistency during pause, yet creates **pause latency**. |
+| Incremental | Split GC work into small steps interleaved with application execution. | Reduces single pause duration, adds coordination work. |
+| Concurrent | Perform part of GC concurrently with the program. | Reduces pauses in some phases, requires tracking reference changes. |
+| Generational | Focus collection on age regions per policy. | Cuts routine work when assumptions hold, adds complexity. |
 
-Một runtime có thể **kết hợp** nhiều chiến lược, chẳng hạn generational và concurrent. Tên chiến lược không đủ để kết luận độ trễ của một ứng dụng cụ thể.
+A runtime can **combine** strategies, such as generational plus concurrent. Naming a strategy is insufficient to predict latency for a concrete application.
 
-### 8.4. Vì sao cần write barrier?
+### 8.4. Why are write barriers needed?
 
-Giả sử collector đang duyệt đồ thị từ roots, trong khi một luồng ứng dụng **thay đổi tham chiếu**: đối tượng A trước đó không trỏ tới B, nay tạo cạnh A → B.
+Suppose the collector is traversing the graph from roots while an application thread **updates a reference**: object A previously did not point to B, and now creates edge A → B.
 
-Nếu GC không phối hợp với thay đổi ấy, nó có thể đánh dấu sai tập reachable. Nhiều thuật toán GC đồng thời hoặc theo thế hệ dùng những cơ chế như **write barrier**, remembered set hoặc quy tắc đánh dấu bổ sung để theo dõi các thay đổi cần thiết.
+If GC does not coordinate with that update, it could mis-mark the reachable set. Many concurrent or generational GC algorithms use mechanisms such as **write barriers**, remembered sets, or supplemental marking rules to track required changes.
 
-Không phải viết `a.child = b` trong mã ứng dụng thì phải gọi thủ công một “barrier”; trong runtime quản lý, thao tác cần thiết thường do môi trường thực thi/cơ chế biên dịch thực hiện. Vấn đề này quan trọng khi học nội bộ runtime hoặc tương tác mã native.
+Writing `a.child = b` in application code does not mean manually calling a "barrier"; in managed runtimes, the required instrumentation is normally inserted by the execution engine/compiler. This matters when studying runtime internals or native interop.
 
-### 8.5. GC có thể ảnh hưởng độ trễ nhưng không bảo đảm dọn đúng hạn
+### 8.5. GC affects latency yet does not guarantee timely cleanup
 
-Trong các hệ thống yêu cầu phản hồi nhanh, thời gian dừng GC có thể quan trọng. Nhưng dù dùng concurrent collector giảm pause, thời điểm một finalizer chạy vẫn **không phải** phương thức tin cậy để bảo đảm “đóng socket trước khi hết hạn request”.
+In low-latency systems, GC pause times can matter. Yet even if a concurrent collector lowers pauses, when a finalizer runs is still **not** a reliable way to ensure "close socket before request deadline."
 
-Độ trễ GC và vòng đời tài nguyên bên ngoài là **hai bài toán khác nhau**.
+GC latency and external resource lifecycles are **two distinct problems**.
 
-## 9. Ví dụ xuyên suốt: reachable nhưng đã không còn hữu ích
+## 9. End-to-end example: reachable yet no longer useful
 
-Một hệ thống ghi nhớ báo cáo đã tạo cho người dùng:
+A system keeps generated user reports in memory:
 
 ```python
 reports: dict[str, list[int]] = {}
@@ -413,22 +413,22 @@ for i in range(5):
 assert len(reports) == 5
 ```
 
-Mỗi lần gọi tạo một list và lưu vào dict module `reports`. Khi `create_report` kết thúc, các tên local đã hết lần gọi, nhưng **dict global giữ mọi list**.
+Each call creates a list and stores it in module dict `reports`. When `create_report` ends, local names leave the call, yet **the global dict retains all lists**.
 
-Nếu mã thực tế không bao giờ xóa báo cáo cũ và tiếp tục tạo request mới, bộ nhớ có thể tăng theo số request. Đây là một dạng **rò rỉ logic do giữ tham chiếu không cần thiết** (*unintended retention*): GC đang làm đúng công việc — các list vẫn reachable.
+If production code never evicts old reports and keeps receiving new requests, memory grows with request count. This is a form of **logical leak due to unintended retention**: GC is doing its job accurately — the lists remain reachable.
 
-### 9.1. GC không biết chính sách hết hạn
+### 9.1. GC does not know expiration policies
 
-Những chính sách ứng dụng có thể áp dụng:
+Application policies you can apply:
 
-- Chỉ giữ tối đa N báo cáo gần nhất.
-- Xóa theo thời gian sống (*TTL*).
-- Giữ báo cáo cho đến khi người dùng tải xuống rồi xóa.
-- Lưu dữ liệu phù hợp vào hệ thống ngoài, chỉ giữ metadata nhỏ trong bộ nhớ.
+- Keep at most the N most recent reports.
+- Expire by time-to-live (*TTL*).
+- Keep reports until downloaded by the user, then delete.
+- Persist suitable data externally, keeping only small metadata in memory.
 
-Để giải phóng bộ nhớ cần **bỏ những đường tham chiếu không còn mong muốn**. GC không tự xác định một cache có hạn mức bao nhiêu hoặc có được giữ dữ liệu người dùng trong bao lâu.
+To free memory, **remove unwanted reference paths**. GC cannot know how large a cache should be or how long user data may be retained.
 
-### 9.2. Một cache có giới hạn
+### 9.2. A bounded cache
 
 ```python
 from collections import OrderedDict
@@ -457,19 +457,19 @@ cache.put("C", (3,))
 assert list(cache.items) == ["B", "C"]
 ```
 
-Đây là chính sách loại bản ghi theo **thứ tự thêm/cập nhật** đơn giản, không phải LRU hoàn chỉnh vì không cập nhật thứ tự khi truy cập đọc. Nó minh họa **giới hạn dung lượng tường minh**. Khi xóa mục A, dữ liệu của A có thể trở thành không truy cập được **nếu không còn tham chiếu mạnh từ nơi khác**.
+This is a simple **insertion/update-order** eviction policy, not a full LRU since reads do not refresh order. It illustrates **explicit capacity bounding**. When removing entry A, A's data becomes unreachable **provided no strong references exist elsewhere**.
 
-### 9.3. Cache phải xét dữ liệu nhạy cảm
+### 9.3. Caches must consider sensitive data
 
-Một cache chứa token, thông tin người dùng hay kết quả truy vấn riêng tư có thể giữ dữ liệu lâu hơn chính sách. Kể cả một chuỗi bất biến và có GC tự động, nếu còn bị cache giữ thì nó vẫn có thể ở trong bộ nhớ.
+A cache holding tokens, user info, or private query results can retain data longer than permitted by policy. Even an immutable string under automatic GC stays in memory as long as the cache retains it.
 
-**Thu gom rác không thay thế quyền truy cập, chính sách lưu giữ, xóa bản ghi hoặc cơ chế bảo vệ dữ liệu nhạy cảm.**
+**Garbage collection does not replace access control, retention policies, record deletion, or sensitive-data protection.**
 
-## 10. Closure, callback, task và generator có thể giữ object lâu
+## 10. Closures, callbacks, tasks, and generators can keep objects alive long-term
 
-Không chỉ biến global mới giữ tham chiếu mạnh. Một object có thể được giữ qua những cơ chế gián tiếp khó thấy.
+Not only global variables retain strong references. An object can be kept alive through subtler indirect mechanisms.
 
-### 10.1. Closure giữ đối tượng của hàm đã kết thúc
+### 10.1. Closures retain objects from finished functions
 
 ```python
 def make_searcher():
@@ -485,9 +485,9 @@ searcher = make_searcher()
 assert searcher("BK-102") is True
 ```
 
-Hàm `make_searcher` đã kết thúc, nhưng closure `searcher` vẫn giữ đường tham chiếu tới `catalog` vì còn cần dùng nó. Tên cục bộ không còn xuất hiện trên call stack đang hoạt động **không làm list biến mất**.
+`make_searcher` has finished, yet closure `searcher` keeps a reference path to `catalog` because it needs it. The local name no longer appearing on an active call stack **does not make the list vanish**.
 
-### 10.2. Đăng ký callback không gỡ
+### 10.2. Registered callbacks never unsubscribed
 
 ```python
 callbacks: list = []
@@ -506,11 +506,11 @@ register_callback("U-01")
 assert callbacks[0]("LOGIN") == "U-01:LOGIN"
 ```
 
-`callbacks` giữ closure và closure giữ `user_data`. Nếu mỗi session đăng ký một callback mới nhưng không hủy đăng ký, dữ liệu phiên có thể được giữ **sau khi người dùng đăng xuất**.
+`callbacks` retains the closure, and the closure retains `user_data`. If each session registers a new callback without unregistering, session data can stay retained **after the user logs out**.
 
-Để quản lý đúng, cần định nghĩa khi nào gọi **unregister**, hoặc dùng cơ chế subscription có thể hủy và vòng đời tường minh.
+To manage this cleanly, define when **unregister** is called, or use cancellable subscriptions with explicit lifecycles.
 
-### 10.3. Generator giữ trạng thái giữa các lần `yield`
+### 10.3. Generators retain state across `yield`s
 
 ```python
 def partial_sums():
@@ -527,21 +527,21 @@ assert next(gen) == 5
 assert next(gen) == 10
 ```
 
-Generator giữ trạng thái thực thi và những tham chiếu cần thiết trong khi tạm dừng. Nếu nó giữ một tệp mở hay một cursor DB trong khi chưa được tiêu thụ hết, tài nguyên có thể **bị giữ lâu hơn dự kiến**.
+A generator preserves execution state and needed references while suspended. If it holds an open file or DB cursor without being consumed to completion, the resource can **stay held longer than expected**.
 
-### 10.4. Task bất đồng bộ giữ tham số và state
+### 10.4. Async tasks retain arguments and state
 
-Một task bất đồng bộ có thể tiếp tục sống sau khi hàm tạo ra nó trả về, theo chính sách quản lý task. Task có thể giữ request context, buffer hoặc client kết nối. Chỉ vì biến local trong hàm tạo task đã hết phạm vi **không có nghĩa** mọi tham chiếu liên quan đã được loại bỏ.
+An asynchronous task can live beyond the function that created it, per task management policy. The task can hold request contexts, buffers, or connection clients. Just because local variables in the spawning function left scope **does not mean** related references are cleared.
 
-Muốn dọn dẹp đúng cần quản lý việc **chờ hoàn tất, hủy và giải phóng tài nguyên khi có ngoại lệ**; không dựa vào GC giải phóng task “khi rảnh”.
+Clean teardown requires **awaiting completion, cancelling, and releasing resources on exceptions**; do not expect GC to clean up tasks "when idle."
 
-## 11. Weak reference: theo dõi mà không giữ object sống
+## 11. Weak references: observing without keeping objects alive
 
-**Tham chiếu yếu** (*weak reference*) là một cơ chế tham chiếu **không được tính như tham chiếu mạnh giữ object sống** đối với collector tương ứng. Nó hữu ích khi ứng dụng muốn biết object còn tồn tại hay không mà không kéo dài thời gian sống chỉ vì bảng theo dõi.
+A **weak reference** is a reference mechanism **not counted as a strong reference keeping the object alive** by the corresponding collector. It is useful when an application wants to observe whether an object still exists without extending its lifetime merely because a tracking table exists.
 
-Trong Python, `weakref` hỗ trợ tham chiếu yếu tới một số kiểu đối tượng.
+In Python, `weakref` supports weak references to certain object types.
 
-### 11.1. Một ví dụ không phụ thuộc thời điểm GC
+### 11.1. An example independent of GC timing
 
 ```python
 import weakref
@@ -562,17 +562,17 @@ del session
 assert weak() is strong
 ```
 
-Vì `strong` vẫn giữ tham chiếu mạnh, object chưa trở thành unreachable. Ví dụ **cố ý không kiểm tra** rằng `weak() is None` ngay sau xóa tham chiếu cuối, vì thời điểm thu gom không phải bảo đảm chung cho mọi runtime.
+Because `strong` still holds a strong reference, the object is not yet unreachable. The example **deliberately avoids asserting** `weak() is None` immediately after dropping the last reference, because collection timing is not a universal guarantee across all runtimes.
 
-### 11.2. Một số kiểu không hỗ trợ weak reference trực tiếp
+### 11.2. Some types do not support weak references directly
 
-Không phải đối tượng nào cũng có thể tạo weak reference bằng `weakref.ref`. Chẳng hạn list dựng sẵn trong Python **không hỗ trợ weak reference trực tiếp** theo cách thông thường.
+Not every object can be wrapped with `weakref.ref`. For example, Python's built-in `list` **does not normally support direct weak references**.
 
-Khi cần theo dõi object của thư viện, phải kiểm tra kiểu đó có hỗ trợ weak reference không. Một weak reference không biến một kiểu dữ liệu thành hợp lệ cho mọi loại cache.
+When tracking library objects, check whether the type supports weak references. Weak references do not turn every data type into a candidate for every cache.
 
-### 11.3. Weak reference có thể hết hiệu lực giữa lúc kiểm tra và sử dụng
+### 11.3. A weak reference can expire between check and use
 
-Một mẫu hợp lý là lấy đối tượng từ weak reference và **giữ tham chiếu mạnh cục bộ** trong quá trình sử dụng:
+A sound pattern extracts the object from the weak reference and **holds a local strong reference** while using it:
 
 ```python
 obj = weak()
@@ -580,161 +580,161 @@ if obj is not None:
     print(obj.user_id)
 ```
 
-Trong đoạn này, biến local `obj` giữ object nếu phép lấy thành công. Không nên kiểm tra `weak() is not None` rồi gọi `weak().user_id` lần nữa với giả định object **bắt buộc** vẫn còn, đặc biệt trong môi trường concurrent hoặc runtime có thu gom đồng thời.
+Here, local variable `obj` keeps the object alive if lookup succeeds. Never check `weak() is not None` and then call `weak().user_id` a second time assuming the object **must** still exist, especially in concurrent environments or runtimes with concurrent GC.
 
-### 11.4. WeakKeyDictionary và WeakValueDictionary
+### 11.4. `WeakKeyDictionary` and `WeakValueDictionary`
 
-Python có những cấu trúc như `weakref.WeakKeyDictionary` và `weakref.WeakValueDictionary`, dùng tham chiếu yếu cho khóa hoặc giá trị theo hợp đồng của chúng.
+Python provides structures such as `weakref.WeakKeyDictionary` and `weakref.WeakValueDictionary`, using weak references for keys or values per contract.
 
-Chúng có ích để liên kết metadata với đối tượng mà không giữ mọi đối tượng sống chỉ vì bảng metadata. Tuy vậy:
+They are useful for attaching metadata to objects without keeping every object alive simply because the metadata map exists. However:
 
-- Đối tượng khóa/giá trị phải hỗ trợ weak reference theo yêu cầu.
-- Số phần tử bảng có thể thay đổi do GC.
-- Không được coi weak map là nguồn lưu dữ liệu **bền vững**.
-- Cần xem quy tắc bằng nhau, danh tính và khả năng băm của đối tượng.
+- Key/value objects must support weak references as required.
+- Table size can change due to GC.
+- Weak maps must not be treated as **durable** storage.
+- Equality, identity, and hashability rules must be respected.
 
-Weak reference phù hợp để quản lý **quan hệ quan sát/cache phụ**, không thích hợp làm cách duy nhất giữ một tài nguyên mà nghiệp vụ bắt buộc cần dùng đến khi hoàn tất.
+Weak references fit **observer/secondary cache relationships**, not as the sole mechanism keeping a resource alive that business logic must keep until completion.
 
-## 12. Finalizer: dọn dẹp “cuối đời” không phải lịch hẹn
+## 12. Finalizers: "end-of-life" cleanup is not a scheduled appointment
 
-Một **finalizer** là cơ chế chạy mã liên quan đến quá trình object bị thu hồi hoặc không còn sử dụng theo quy tắc runtime. Ví dụ ngôn ngữ/runtime có thể hỗ trợ phương thức hủy, callback dọn hoặc `weakref.finalize`.
+A **finalizer** is a mechanism running code tied to an object being reclaimed or becoming unused per runtime rules. Languages/runtimes may offer destructors, cleanup callbacks, or `weakref.finalize`.
 
-Tuy nhiên, thời gian chạy finalizer **không nhất thiết xác định**, và việc nó có chạy trước khi tiến trình thoát hay không cũng phụ thuộc ngữ cảnh.
+However, finalizer execution timing is **not necessarily deterministic**, and whether it runs before process exit also depends on context.
 
-### 12.1. Vì sao không nên đóng file bằng finalizer làm chiến lược chính?
+### 12.1. Why not rely on finalizers as the primary way to close files?
 
-Giả sử một dịch vụ mở 10.000 tệp ngắn hạn rồi bỏ tham chiếu tới các wrapper, mong “GC sẽ đóng hộ”. Những vấn đề có thể xảy ra:
+Suppose a service opens 10,000 short-lived files and drops references to wrappers, hoping "GC will close them." Problems that can arise:
 
-1. GC chưa chạy trước khi giới hạn file descriptor bị chạm.
-2. Wrapper vẫn đang reachable qua cache, callback hoặc trace.
-3. Runtime chưa thu hồi object vì còn đường tham chiếu hoặc vì chính sách GC.
-4. Việc đóng xảy ra trên luồng/pha khác, gây hạn chế đối với những thao tác không an toàn ở đó.
-5. Trình tự đóng phụ thuộc các đối tượng khác nhưng finalizer không bảo đảm thứ tự phù hợp.
+1. GC has not run before the file descriptor limit is hit.
+2. Wrappers remain reachable via caches, callbacks, or tracebacks.
+3. The runtime has not reclaimed objects due to remaining paths or GC policy.
+4. Closing happens on another thread/phase, hitting restrictions on unsafe operations there.
+5. Closing order depends on other objects, yet finalizers do not guarantee a suitable order.
 
-Một số runtime **có thể** giải phóng tài nguyên cuối cùng khi object bị hủy; đây là **lớp bảo vệ dự phòng**, không thay thế vòng đời được định nghĩa trong chương trình.
+Some runtimes **may** release underlying resources when an object is destroyed; that is a **fallback safety net**, not a substitute for explicit lifecycle management in the program.
 
-### 12.2. Python `__del__` cần thận trọng
+### 12.2. Caution with Python `__del__`
 
-Trong Python, `__del__` có những tình huống khó về thứ tự chạy, ngoại lệ, tham chiếu và quá trình shutdown. Không nên đặt logic nghiệp vụ quan trọng — ví dụ commit giao dịch, gửi xác nhận thanh toán hay nhả khóa cần đúng hạn — chỉ trong `__del__`.
+In Python, `__del__` involves subtleties around execution order, exceptions, references, and shutdown. Do not place critical business logic — such as committing transactions, sending payment confirmations, or timely lock release — solely inside `__del__`.
 
-Một ngoại lệ phát sinh trong `__del__` thường không được truyền như lỗi bình thường tới người gọi để họ xử lý. Vì vậy tính tin cậy của dọn dẹp theo finalizer thấp hơn đường dọn dẹp tường minh có cấu trúc.
+An exception raised inside `__del__` does not normally propagate like a regular error to callers to handle. Reliability of finalizer-driven cleanup is therefore lower than explicit structured cleanup paths.
 
-### 12.3. `weakref.finalize` cũng không thay thế quản lý vòng đời
+### 12.3. `weakref.finalize` also does not replace lifecycle management
 
-`weakref.finalize` có thể đăng ký callback khi object được thu gom theo quy tắc công cụ. Nhưng vẫn có các điểm cần cân nhắc:
+`weakref.finalize` registers a callback when an object is collected per tool rules. Considerations remain:
 
-- Callback chỉ chạy khi điều kiện tương ứng thực sự xảy ra.
-- Callback không được giữ object mục tiêu sống qua một tham chiếu mạnh vô tình.
-- Khi tiến trình dừng đột ngột, không có đảm bảo mọi callback đều chạy.
-- Dọn dẹp cần thứ tự đặc biệt hoặc có thể thất bại thường phải được quản lý tường minh.
+- The callback runs only if the corresponding condition actually happens.
+- The callback must not accidentally keep the target object alive via a strong reference.
+- On sudden process exit, there is no guarantee all callbacks run.
+- Cleanup requiring specific ordering or error handling should be managed explicitly.
 
-**Quy tắc thiết kế:** finalizer có thể là *safety net*, không nên là nơi duy nhất đảm bảo “giao dịch phải rollback” hay “khóa phải được nhả ngay khi rời vùng tới hạn”.
+**Design rule:** a finalizer can be a *safety net*, never the sole guarantee that "transactions roll back" or "locks release upon leaving critical sections."
 
-## 13. Khác nhau giữa bộ nhớ đối tượng, heap và RSS của tiến trình
+## 13. Differences among object memory, heap, and process RSS
 
-Khi quan sát hệ thống, có thể thấy:
+When observing a system, you may see:
 
-> “Đã bỏ mọi tham chiếu tới danh sách lớn nhưng RAM của tiến trình vẫn cao.”
+> "Dropped all references to a large list, yet process RAM stays high."
 
-Không thể kết luận ngay rằng GC đã thất bại.
+You cannot immediately conclude GC failed.
 
-### 13.1. Những lớp bộ nhớ
+### 13.1. Memory layers
 
 ```text
-Đối tượng ứng dụng
+Application objects
       |
       v
 Runtime / memory allocator
       |
       v
-Vùng nhớ ảo đã cấp cho tiến trình
+Virtual memory regions allocated to process
       |
       v
-Các trang nhớ vật lý do OS quản lý
+Physical memory pages managed by OS
 ```
 
-- **Object memory**: vùng cần để biểu diễn các đối tượng còn tồn tại.
-- **Allocator pools/arenas**: vùng mà runtime giữ để cấp phát đối tượng sau này.
-- **Process virtual memory**: không gian địa chỉ ảo của tiến trình, có thể chứa vùng chưa gắn với trang vật lý đang cư trú.
-- **RSS** (*resident set size*): đo lường một phần bộ nhớ vật lý đang cư trú cho tiến trình theo cách hệ điều hành cung cấp.
+- **Object memory**: space needed to represent existing objects.
+- **Allocator pools/arenas**: regions the runtime retains for future object allocations.
+- **Process virtual memory**: the process's virtual address space, which may contain regions not yet backed by resident physical pages.
+- **RSS** (*resident set size*): a measurement of resident physical memory for the process as reported by the OS.
 
-### 13.2. Object đã thu hồi nhưng RSS vẫn chưa giảm
+### 13.2. Objects reclaimed yet RSS has not dropped
 
-Runtime có thể giữ một vùng heap để **tái sử dụng cấp phát sau**. Nó cũng có thể không thể trả một phần trang nếu còn những đối tượng sống xen kẽ. Vì vậy object được thu hồi **không kéo theo** việc hệ điều hành báo RAM của tiến trình giảm đúng bằng kích thước object.
+The runtime may hold onto heap regions for **future allocation reuse**. It may also be unable to return partial pages if live objects remain interspersed. Thus object reclamation **does not automatically cause** OS-reported process RAM to drop by the exact object size.
 
-### 13.3. Bộ nhớ native nằm ngoài mô hình đối tượng thông thường
+### 13.3. Native memory lies outside ordinary object models
 
-Một đối tượng nhỏ trong Python/Java có thể là wrapper quanh buffer native lớn, vùng mmap hoặc dữ liệu do thư viện C cấp phát. Công cụ chỉ đo heap managed có thể không phản ánh đầy đủ bộ nhớ native.
+A small Python/Java object can wrap a large native buffer, mmap region, or C-library allocation. Tools measuring only the managed heap may miss native memory entirely.
 
-Nếu ứng dụng tăng RAM, cần xem cả **managed heap**, **native allocations**, **mmap**, **cache**, **số lượng file/socket/transaction** và chính sách allocator, thay vì chỉ gọi GC nhiều lần.
+When an application's RAM climbs, inspect **managed heap, native allocations, mmap, caches, open file/socket/transaction counts**, and allocator policies rather than calling GC repeatedly.
 
-### 13.4. Gọi GC thủ công không giải quyết mọi vấn đề
+### 13.4. Calling GC manually does not solve everything
 
-Một số runtime cung cấp API yêu cầu chạy/đề nghị GC. Nhưng:
+Some runtimes expose APIs to trigger/suggest GC. However:
 
-- Object còn reachable không tự biến thành unreachable.
-- Heap có thể giữ vùng trống để tái sử dụng.
-- Bộ nhớ native và file descriptor không tự được đóng theo cách ứng dụng yêu cầu.
-- Gọi GC quá thường xuyên có thể làm giảm hiệu năng.
+- Reachable objects do not magically turn unreachable.
+- The heap may retain empty pools for reuse.
+- Native memory and file descriptors are not closed as the application intends.
+- Calling GC too frequently can degrade performance.
 
-**Tìm đúng nguồn giữ tham chiếu hoặc tài nguyên** thường có ích hơn việc cố ép chạy nhiều chu kỳ GC.
+**Finding the actual retaining reference or resource leak** is usually more effective than forcing repeated GC cycles.
 
-## 14. Tài nguyên bên ngoài là gì và vì sao cần vòng đời riêng?
+## 14. What are external resources and why do they need separate lifecycles?
 
-Trong lập trình hệ thống, **tài nguyên bên ngoài** (*external resource*) là những nguồn lực mà chương trình sử dụng thông qua runtime, hệ điều hành hoặc một hệ thống khác, có giao thức cấp phát/sử dụng/giải phóng riêng.
+In systems programming, **external resources** are resources a program uses via the runtime, OS, or external systems, having their own acquire/use/release protocols.
 
-Ví dụ:
+Examples:
 
-| Tài nguyên | Khi nhận quyền sử dụng | Khi kết thúc hợp đồng sử dụng | Vấn đề nếu giữ quá lâu |
+| Resource | On acquiring usage rights | On ending usage contract | Problem if held too long |
 | --- | --- | --- | --- |
-| Tệp | `open` hoặc API mở tệp. | `close` hoặc context manager tương ứng. | Cạn file descriptor, dữ liệu chưa flush đúng lúc. |
-| Socket | Tạo/kết nối hoặc chấp nhận kết nối. | Đóng theo giao thức và yêu cầu ứng dụng. | Cạn descriptor, kết nối treo, trạng thái mạng tồn đọng. |
-| Khóa | `acquire` thành công. | `release` bởi chủ sở hữu hợp lệ. | Luồng khác chờ mãi, deadlock. |
-| Giao dịch DB | Begin hoặc implicit transaction. | Commit/rollback theo kết quả. | Giữ khóa, tăng xung đột, trạng thái không hoàn tất. |
-| Kết nối DB | Kết nối mới hoặc mượn từ pool. | Đóng thật hoặc **trả về pool** theo hợp đồng. | Cạn pool, request khác không lấy được kết nối. |
-| Cursor/stream | Thực hiện truy vấn/đọc luồng. | Đóng khi không còn tiêu thụ. | Giữ tài nguyên server/buffer hoặc tệp. |
-| GPU/native buffer | Cấp phát vùng bộ nhớ không do managed heap quản lý trực tiếp. | Release/free theo API. | Cạn thiết bị/bộ nhớ native. |
-| Subscription | Đăng ký callback/observer. | Unsubscribe khi không cần sự kiện. | Giữ object gián tiếp, phát sự kiện sai vòng đời. |
-| Tiến trình con | Spawn process. | Chờ/thu kết quả và giải phóng handle theo OS. | Process/handle tồn đọng, tài nguyên hệ thống bị giữ. |
+| File | `open` or file-open API. | `close` or corresponding context manager. | Descriptor exhaustion, unflushed data. |
+| Socket | Create/connect or accept connection. | Close per protocol and app requirements. | Descriptor exhaustion, hanging connections, lingering network state. |
+| Lock | `acquire` succeeds. | `release` by valid owner. | Other threads block indefinitely, deadlock. |
+| DB transaction | Begin or implicit transaction. | Commit/rollback per outcome. | Holds locks, increases contention, incomplete state. |
+| DB connection | New connection or borrow from pool. | True close or **return to pool** per contract. | Pool exhaustion, other requests fail to acquire. |
+| Cursor/stream | Execute query/read stream. | Close when no longer consuming. | Holds server/buffer or file resources. |
+| GPU/native buffer | Allocate memory outside managed heap. | Release/free per API. | Device/native memory exhaustion. |
+| Subscription | Register callback/observer. | Unsubscribe when events no longer needed. | Indirectly retains objects, fires outside lifecycle. |
+| Child process | Spawn process. | Wait/reap result and release OS handles. | Lingering processes/handles, held OS resources. |
 
-**Không phải tài nguyên nào cũng dùng `close`.** Khóa được nhả, pool được hoàn trả, transaction commit/rollback, subscription hủy đăng ký. Quan trọng là làm theo **giao thức vòng đời** được tài nguyên cung cấp.
+**Not every resource uses `close`.** Locks are released, pools receive returns, transactions commit/rollback, subscriptions unsubscribe. What matters is following the **lifecycle protocol** provided by the resource.
 
-### 14.1. Ba thời điểm khác nhau
+### 14.1. Three distinct moments
 
-Với một wrapper socket:
+For a socket wrapper:
 
-1. **Tạo đối tượng wrapper** trong runtime.
-2. **Kết nối hoặc bắt đầu sử dụng** socket với OS.
-3. **Đóng kết nối** theo giao thức.
-4. **Wrapper hết reachable** và có thể được GC thu hồi sau.
+1. **Create the wrapper object** in the runtime.
+2. **Connect or begin using** the OS socket.
+3. **Close the connection** per protocol.
+4. **Wrapper becomes unreachable** and may later be reclaimed by GC.
 
-Thứ tự 3 và 4 **không nhất thiết là một sự kiện**, và yêu cầu hệ thống thường cần **đảm bảo 3 xảy ra đúng hạn**, không chờ 4.
+Steps 3 and 4 are **not necessarily the same event**, and system requirements usually need **step 3 guaranteed on time**, without waiting for step 4.
 
-### 14.2. Tài nguyên là hữu hạn
+### 14.2. Resources are finite
 
-Một tiến trình có thể có nhiều GB RAM nhưng chỉ có một số lượng hữu hạn descriptor, connection pool slots hoặc GPU memory. Mở nhiều tệp nhỏ cũng có thể thất bại vì **hết descriptor**, dù GC heap còn dư bộ nhớ.
+A process may have gigabytes of RAM yet only a small finite limit of descriptors, connection pool slots, or GPU memory. Opening many tiny files can still fail with **descriptor exhaustion**, even with plenty of free GC heap.
 
-Vì vậy giám sát **heap usage** chưa đủ; cần quan sát **số handle đang mở, số kết nối được mượn, giao dịch đang chạy và thời gian giữ khóa**.
+Thus monitoring **heap usage** alone is insufficient; track **open handle counts, borrowed connections, active transactions, and lock hold times**.
 
-### 14.3. Chi phí đóng và thời điểm đóng là một phần của thiết kế
+### 14.3. Close cost and timing are part of the design
 
-Một tài nguyên có thể cần:
+Closing a resource may need to:
 
-- Flush buffer trước khi đóng.
+- Flush buffers before closing.
 - Commit/rollback.
-- Gửi thông điệp kết thúc giao thức.
-- Đợi thao tác đang chạy hoàn tất.
-- Bảo đảm không còn người dùng khác đang mượn tài nguyên.
+- Send protocol termination messages.
+- Wait for in-flight operations to finish.
+- Ensure no other users are still borrowing the resource.
 
-Khi một lớp chỉ “đợi GC”, nó khó kiểm soát **đúng lúc nào** các bước này xảy ra và **lỗi phát sinh khi đóng** phải được xử lý ở đâu.
+When a class merely "waits for GC," it can hardly control **precisely when** these steps happen or **where close errors** should be handled.
 
-## 15. Quản lý tài nguyên bằng `try/finally` và `with` trong Python
+## 15. Managing resources with `try/finally` and `with` in Python
 
-Một nguyên tắc phổ biến:
+A widely used principle:
 
-> Đối tượng hoặc hàm **nhận quyền sở hữu tài nguyên** phải có đường dọn dẹp rõ ràng, cả khi công việc thành công lẫn thất bại.
+> An object or function **receiving ownership of a resource** must have a clear cleanup path, whether work succeeds or fails.
 
-### 15.1. `try/finally` đảm bảo chạy đường dọn dẹp thông thường
+### 15.1. `try/finally` ensures normal cleanup paths run
 
 ```python
 from io import StringIO
@@ -750,9 +750,9 @@ assert content == "A\nB\n"
 assert stream.closed is True
 ```
 
-Trong mô hình thực thi Python thông thường, khối `finally` chạy khi rời `try` kể cả khi có ngoại lệ, `return` hoặc các luồng điều khiển thích hợp. Tuy vậy nó **không bảo đảm** chạy nếu tiến trình bị hủy đột ngột ở mức hệ điều hành, máy bị mất điện hoặc runtime bị ngừng không có cơ hội thực thi dọn dẹp.
+In normal Python execution, the `finally` block runs on leaving `try`, including exceptions, `return`, or matching control flows. However, it is **not guaranteed** to run if the process is killed abruptly at the OS level, loses power, or the runtime halts without cleanup opportunity.
 
-### 15.2. `with` diễn đạt quyền sở hữu theo phạm vi thao tác
+### 15.2. `with` expresses ownership over an operation scope
 
 ```python
 from io import StringIO
@@ -765,15 +765,15 @@ assert content == "A\nB\n"
 assert stream.closed is True
 ```
 
-`with` yêu cầu đối tượng tuân theo **context manager protocol**, trong đó các phương thức vào/ra context quản lý vòng đời tài nguyên.
+`with` requires the object to implement the **context manager protocol**, where enter/exit methods manage the resource lifecycle.
 
-So với viết `try/finally` bằng tay, `with` thường:
+Compared to manual `try/finally`, `with` typically:
 
-- Làm **điểm bắt đầu và kết thúc sử dụng** rõ ràng.
-- Giảm nguy cơ quên đóng ở một nhánh lỗi.
-- Diễn đạt ý định quản lý tài nguyên theo giao thức chuẩn.
+- Makes **start and end of usage** clear.
+- Reduces the chance of forgetting close on an error branch.
+- Expresses resource management intent via a standard protocol.
 
-### 15.3. `with` không tạo phạm vi tên mới
+### 15.3. `with` does not create a new name scope
 
 ```python
 from io import StringIO
@@ -785,15 +785,15 @@ assert value == "BK-127"
 assert stream.closed
 ```
 
-Tên `stream` vẫn có thể tra ở phạm vi ngoài khối theo cú pháp Python, nhưng stream **đã đóng**. Đây là bằng chứng trực tiếp cho hai khái niệm độc lập:
+The name `stream` remains accessible in the enclosing scope per Python syntax, yet the stream **is closed**. This is direct evidence for two independent concepts:
 
 \[
-\text{Tên còn nhìn thấy}\ \not\Rightarrow\ \text{Tài nguyên còn mở}.
+\text{Name still visible}\ \not\Rightarrow\ \text{Resource still open}.
 \]
 
-### 15.4. Context manager có thể biểu diễn bất kỳ quy tắc vào/ra
+### 15.4. Context managers can express any enter/exit rule
 
-Không phải mọi context manager đóng “một file”. Một context manager có thể nhả khóa, rollback transaction, ghi đo thời gian hoặc khôi phục biến môi trường.
+Not every context manager closes "a file." A context manager can release a lock, roll back a transaction, record timing, or restore environment variables.
 
 ```python
 from contextlib import contextmanager
@@ -816,9 +816,9 @@ with managed_demo() as name:
 assert events == ["acquire", "release"]
 ```
 
-Ví dụ chỉ mô phỏng vòng đời, **không giữ tài nguyên OS thật**. Với context manager thực tế, phải xác nhận `__exit__` làm gì, có thể ném lỗi không và có chặn ngoại lệ hay không.
+This example only simulates a lifecycle and **holds no real OS resource**. For real context managers, verify what `__exit__` does, whether it can raise errors, and whether it suppresses exceptions.
 
-### 15.5. Exception trong khối không được bỏ qua vô tình
+### 15.5. Exceptions inside the block must not be silently dropped by accident
 
 ```python
 from contextlib import contextmanager
@@ -837,20 +837,20 @@ def managed_demo():
 
 try:
     with managed_demo():
-        raise RuntimeError("Lỗi nghiệp vụ mô phỏng")
+        raise RuntimeError("Simulated business error")
 except RuntimeError:
     pass
 
 assert events == ["acquire", "release"]
 ```
 
-Hàm trên dùng `finally` và không nuốt ngoại lệ. Tuy nhiên một context manager có thể **chủ động chặn/suppress ngoại lệ** theo giao thức của nó. Phải đọc hợp đồng thay vì giả định mọi `with` đều truyền lỗi ra ngoài.
+This function uses `finally` and does not swallow the exception. However, a context manager can **deliberately suppress exceptions** per its protocol. Read the contract rather than assuming every `with` propagates errors outward.
 
-## 16. Tệp và bộ đệm: đóng đúng hạn khác chờ GC
+## 16. Files and buffers: timely closing vs. waiting for GC
 
-Khi ghi tệp, dữ liệu có thể đi qua nhiều lớp buffer của chương trình và hệ điều hành. Một wrapper tệp được thu gom lúc nào không phải cơ chế phù hợp để quyết định lúc ghi đã hoàn tất.
+When writing a file, data can traverse multiple buffer layers in the program and OS. When a file wrapper gets garbage-collected is not a suitable mechanism for deciding when writes are complete.
 
-### 16.1. Tạo báo cáo tệp theo hợp đồng
+### 16.1. Writing a report file by contract
 
 ```python
 def save_report(path: str, content: str) -> None:
@@ -858,11 +858,11 @@ def save_report(path: str, content: str) -> None:
         file.write(content)
 ```
 
-Đoạn mã là **ví dụ**, không chạy I/O trong tài liệu. `with` đảm bảo đóng tệp theo hợp đồng `open` của Python khi rời khối thông thường, kể cả khi `write` lỗi.
+This snippet is an **example**, not running actual I/O in the documentation. `with` ensures the file closes under Python's `open` contract on normal block exit, even if `write` fails.
 
-**Đóng không nhất thiết đồng nghĩa đã đồng bộ vật lý bền vững** với thiết bị lưu trữ. Với yêu cầu bền vững cao, cần tìm hiểu `flush`, `fsync`, chiến lược ghi tệp tạm–đổi tên, filesystem và hợp đồng phần cứng.
+**Closing does not automatically mean durable physical synchronization** to the storage device. For high durability requirements, study `flush`, `fsync`, write-temp-then-rename strategies, filesystems, and hardware contracts.
 
-### 16.2. Tệp là ví dụ về “còn wrapper, hết quyền sử dụng”
+### 16.2. Files as an example of "wrapper remains, usage permission ended"
 
 ```python
 from io import StringIO
@@ -878,25 +878,25 @@ try:
 except ValueError:
     pass
 else:
-    raise AssertionError("Stream đã đóng phải từ chối đọc")
+    raise AssertionError("Closed stream must reject reads")
 ```
 
-Wrapper `f` chưa biến mất. Nhưng sử dụng nó cho thao tác đọc sau khi đóng là **vi phạm vòng đời tài nguyên**.
+Wrapper `f` has not vanished. Yet using it to read after closing **violates the resource lifecycle**.
 
-### 16.3. Mở nhiều tệp trong vòng lặp
+### 16.3. Opening multiple files in a loop
 
-Không nên:
+Avoid:
 
 ```python
-# Ví dụ ý tưởng không tốt:
+# Poor idea example:
 # opened = []
 # for path in paths:
 #     opened.append(open(path, "r", encoding="utf-8"))
 # ...
-# chờ GC dọn các đối tượng tệp
+# wait for GC to clean up file objects
 ```
 
-Nếu tất cả tệp không cần mở đồng thời, nên giới hạn phạm vi từng tệp:
+If all files do not need to be open simultaneously, scope each file individually:
 
 ```python
 def read_first_lines(paths: list[str]) -> list[str]:
@@ -907,86 +907,86 @@ def read_first_lines(paths: list[str]) -> list[str]:
     return result
 ```
 
-Tối đa một tệp được mở do vòng lặp này tại một thời điểm trong luồng thực thi đã mô tả, nếu mỗi lần mở/đóng diễn ra theo hợp đồng. Trong ứng dụng thực tế còn cần xử lý lỗi đường dẫn, quyền đọc, file quá lớn và policy về dữ liệu đầu vào.
+At most one file is opened by this loop at a time in the described flow, assuming each open/close behaves per contract. Real applications also need handling for bad paths, read permissions, oversized files, and input policies.
 
-### 16.4. Mỗi tầng có trách nhiệm riêng
+### 16.4. Each layer has its own responsibility
 
-| Tầng | Trách nhiệm |
+| Layer | Responsibility |
 | --- | --- |
-| GC | Quản lý bộ nhớ đối tượng wrapper khi không còn truy cập được. |
-| File object | Cung cấp thao tác đọc/ghi và quản lý handle/buffer theo API. |
-| Context manager | Ràng buộc vòng đời sử dụng tài nguyên trong một khối. |
-| Filesystem/OS | Quản lý handle, cache và trạng thái tệp theo hợp đồng hệ thống. |
-| Ứng dụng | Quyết định nội dung đúng, phân quyền, chính sách bền vững, xử lý lỗi. |
+| GC | Manages wrapper object memory once unreachable. |
+| File object | Provides read/write operations and manages handle/buffer per API. |
+| Context manager | Scopes resource usage lifecycle within a block. |
+| Filesystem/OS | Manages handles, caches, and file state per system contract. |
+| Application | Ensures valid content, permissions, durability policies, error handling. |
 
-Không một tầng đơn lẻ nào thay thế hoàn toàn các tầng còn lại.
+No single layer completely replaces the others.
 
-## 17. Socket, kết nối mạng và vòng đời phiên
+## 17. Sockets, network connections, and session lifecycles
 
-Socket có thể được đại diện bằng một đối tượng nhỏ trong chương trình nhưng sử dụng tài nguyên hệ điều hành và trạng thái giao thức ở đầu bên kia.
+A socket may be represented by a small program object yet consumes OS resources and protocol state at the remote peer.
 
-### 17.1. Quản lý socket theo context
+### 17.1. Scoped socket management
 
 ```python
 import socket
 
 
 def connect_and_read(host: str, port: int) -> bytes:
-    # Ví dụ mã ứng dụng: không thực hiện kết nối khi chỉ đọc tài liệu.
+    # Application code example: no real connection made while reading docs.
     with socket.create_connection((host, port), timeout=5) as sock:
         sock.settimeout(5)
         return sock.recv(4096)
 ```
 
-`with` trên socket Python quản lý bước đóng socket ở cuối khối. Nhưng một lần `recv(4096)` **không đảm bảo đã đọc đủ một thông điệp ứng dụng**: mạng là luồng dữ liệu, có thể nhận một phần, kết thúc sớm hoặc gặp timeout.
+`with` on a Python socket closes the socket at block exit. Yet a single `recv(4096)` **does not guarantee reading a complete application message**: networks carry byte streams, so you may receive a partial chunk, hit early EOF, or time out.
 
-Tính đúng của giao thức cần định nghĩa framing, timeout, retry, đóng một nửa kết nối hoặc các thông điệp hoàn tất nếu cần.
+Protocol correctness requires defining framing, timeouts, retries, half-closes, or completion messages as needed.
 
-### 17.2. GC không gửi thông điệp kết thúc nghiệp vụ
+### 17.2. GC does not send business termination messages
 
-Một ứng dụng có thể cần gửi `QUIT`, đợi ACK, hoặc kết thúc phiên giao dịch trước khi đóng socket. Không thể trông chờ GC thực hiện quy trình **có thứ tự** và **đúng hạn** chỉ từ việc socket wrapper không còn được tham chiếu.
+An application may need to send `QUIT`, await an ACK, or finish a session before closing the socket. You cannot expect GC to execute an **ordered** and **timely** shutdown merely because a socket wrapper becomes unreferenced.
 
-Đóng kết nối là bước cấp thấp, không thay thế **ngữ nghĩa kết thúc phiên** của ứng dụng.
+Closing a connection is a low-level step, not a replacement for application **session-termination semantics**.
 
-### 17.3. Connection pool khác với luôn đóng vật lý
+### 17.3. Connection pools differ from always closing physically
 
-Một thư viện HTTP/DB có thể dùng **connection pool**. Khi người dùng “đóng” một handle, API có thể thực hiện **trả kết nối về pool** để tái sử dụng, không đóng TCP connection ngay.
+An HTTP/DB library may use a **connection pool**. When code "closes" a handle, the API may **return the connection to the pool** for reuse rather than closing the underlying TCP connection immediately.
 
-Đây là hành vi hợp lý nếu được hợp đồng quy định. Điều người lập trình phải bảo đảm là **hoàn trả đúng hạn** để các tác vụ khác có thể mượn tài nguyên.
+This is reasonable when specified by contract. The programmer must ensure **timely return** so other tasks can borrow the resource.
 
-### 17.4. Giới hạn đồng thời và backpressure
+### 17.4. Concurrency limits and backpressure
 
-Ngay cả khi mỗi kết nối được đóng đúng, việc tạo quá nhiều kết nối **cùng lúc** có thể vượt giới hạn pool hay hệ thống. Cần giới hạn đồng thời (*concurrency limit*), timeout và cơ chế backpressure nếu workload yêu cầu.
+Even when every connection is properly closed, opening too many connections **at once** can exceed pool or system limits. You need concurrency limits, timeouts, and backpressure mechanisms when workload demands it.
 
-GC không thay thế chiến lược điều phối nguồn lực khi tải cao.
+GC does not replace resource orchestration strategies under heavy load.
 
-## 18. Kết nối và transaction cơ sở dữ liệu không được gộp làm một
+## 18. Database connections and transactions must not be conflated
 
-Trong cơ sở dữ liệu, thường có hai vòng đời độc lập nhưng liên quan:
+In databases, there are typically two independent yet related lifecycles:
 
-1. **Connection/lease**: quyền sử dụng một kết nối hoặc phiên.
-2. **Transaction**: nhóm thao tác có quy tắc commit/rollback và mức cô lập.
+1. **Connection/lease**: permission to use a connection or session.
+2. **Transaction**: a group of operations with commit/rollback rules and isolation level.
 
-### 18.1. “Đóng connection” và “commit transaction” khác nhau
+### 18.1. "Closing a connection" and "committing a transaction" differ
 
-Một transaction có thể:
+A transaction can:
 
-- Thành công và cần **commit**.
-- Thất bại và cần **rollback**.
-- Bị timeout hoặc mất kết nối.
+- Succeed and need **commit**.
+- Fail and need **rollback**.
+- Time out or lose connection.
 
-Trả connection về pool **không nên** làm transaction còn dang dở trở thành trạng thái không rõ. Cần dùng API transaction của thư viện để bảo đảm hành vi phù hợp.
+Returning a connection to a pool **must not** leave an unfinished transaction in an ambiguous state. Use the library's transaction API to guarantee proper behavior.
 
-### 18.2. Pseudocode có đường hoàn tất rõ
+### 18.2. Pseudocode with clear completion paths
 
 ```text
 connection = pool.acquire()
 try:
     transaction = connection.begin()
     try:
-        kiểm tra điều kiện theo giao dịch
-        cập nhật tồn kho có điều kiện
-        tạo phiếu mượn
+        check conditions within transaction
+        update inventory conditionally
+        create borrow record
         transaction.commit()
     except:
         transaction.rollback()
@@ -995,32 +995,32 @@ finally:
     pool.release(connection)
 ```
 
-Đây là **pseudocode**, không phải mã áp dụng trực tiếp cho mọi driver. Thư viện có thể cung cấp context manager hoặc API async thay vì các phương thức đúng tên như trên.
+This is **pseudocode**, not code applicable verbatim to every driver. Libraries may expose context managers or async APIs instead of those exact method names.
 
-### 18.3. `with connection` không luôn có nghĩa đóng connection
+### 18.3. `with connection` does not always mean closing the connection
 
-Trong một số thư viện cơ sở dữ liệu Python, context manager quanh connection **quản lý commit/rollback transaction** nhưng **không đóng connection** khi rời khối. Các driver khác có thể có hành vi khác.
+In several Python database libraries, a context manager around a connection **manages transaction commit/rollback** without **closing the connection** on block exit. Other drivers behave differently.
 
-Vì vậy không thể nói “đã dùng `with conn` nên chắc chắn kết nối được đóng/trả pool”. Cần đọc tài liệu API cụ thể và, khi quan trọng, kiểm tra bằng bài test tích hợp.
+Thus never say "since we used `with conn`, the connection is definitely closed/returned to the pool." Read the specific driver API docs and, when critical, verify with integration tests.
 
-### 18.4. Đọc–tính–ghi vẫn cần bảo vệ đồng thời
+### 18.4. Read–compute–write still needs concurrency protection
 
-Giả sử hai request cùng:
+Suppose two requests both execute:
 
 ```text
-Đọc available = 1
-Nếu available > 0:
-    Ghi available = 0
-    Tạo một phiếu mượn
+Read available = 1
+If available > 0:
+    Write available = 0
+    Create a borrow record
 ```
 
-Cả hai đều có thể tạo phiếu dù chỉ còn một bản. Việc đóng kết nối đúng hạn không tự bảo vệ bất biến. Cần giao dịch, ràng buộc, cập nhật có điều kiện hoặc cơ chế phối hợp phù hợp.
+Both can create records even though only one copy remained. Timely connection closing alone does not protect the invariant. You need transactions, constraints, conditional updates, or suitable coordination.
 
-**Bài học:** GC quản lý bộ nhớ wrapper; pool quản lý quyền sử dụng connection; transaction quản lý tính nhất quán; các cơ chế **không thể thay thế nhau**.
+**Lesson:** GC manages wrapper memory; pools manage connection leases; transactions manage consistency; **none can substitute for another**.
 
-## 19. Khóa đồng bộ phải được nhả theo đường điều khiển, không theo GC
+## 19. Synchronization locks must be released by control flow, not GC
 
-Giả sử một luồng nhận khóa trước khi sửa dữ liệu dùng chung:
+Suppose a thread acquires a lock before modifying shared data:
 
 ```python
 from threading import Lock
@@ -1039,53 +1039,53 @@ def increment() -> int:
 assert increment() == 1
 ```
 
-Context manager của `Lock` trong Python thực hiện nhận khóa trước khi vào khối và nhả khi rời khối bình thường hoặc do ngoại lệ, theo hợp đồng.
+Python's `Lock` context manager acquires on entry and releases on normal or exception exit per contract.
 
-### 19.1. Vì sao không nhả khóa thông qua GC?
+### 19.1. Why not release locks through GC?
 
-Một đối tượng khóa có thể được nhiều luồng cùng tham chiếu, nhưng **quyền giữ khóa** là trạng thái đồng bộ gắn với đoạn thực thi. Nếu một luồng giữ khóa rồi tạm dừng và chờ GC để nhả, các luồng khác có thể bị chặn vô thời hạn.
+Multiple threads can hold references to a lock object, while **holding the lock** is synchronization state tied to an execution segment. If a thread acquires a lock, pauses, and waits for GC to release it, other threads can block indefinitely.
 
-Không có lý do để bộ thu gom rác biết **ai là người sở hữu khóa** và **điểm an toàn để nhả nó**; việc nhả phải theo giao thức đồng bộ.
+There is no way for a garbage collector to know **who holds the lock** or **when it is safe to release it**; release must obey the synchronization protocol.
 
-### 19.2. `try/finally` khi API không có context manager
+### 19.2. `try/finally` when an API lacks a context manager
 
 ```python
 lock.acquire()
 try:
-    # Thao tác với dữ liệu được bảo vệ.
+    # Work with protected data.
     pass
 finally:
     lock.release()
 ```
 
-Đây là cấu trúc kinh điển đảm bảo nhả khóa khi rời vùng được bảo vệ. Dù vậy, phải tránh:
+This is the classic construct ensuring lock release when leaving the protected section. Still, avoid:
 
-- Nhả khóa chưa nhận thành công.
-- Nhả khóa thuộc quyền sở hữu của luồng khác nếu loại khóa không cho phép.
-- Giữ khóa qua thao tác I/O chậm hoặc chờ một khóa khác không có thứ tự nhất quán.
+- Releasing a lock not successfully acquired.
+- Releasing a lock owned by another thread if the lock type forbids it.
+- Holding a lock across slow I/O or acquiring another lock without consistent ordering.
 
-### 19.3. Có `with lock` vẫn có thể deadlock
+### 19.3. Deadlocks can still happen with `with lock`
 
-Nếu hai luồng nhận khóa A và B theo thứ tự khác nhau, chúng có thể chờ nhau:
+If two threads acquire locks A and B in opposite orders, they can wait on each other:
 
 ```text
-Luồng 1: giữ A, chờ B
-Luồng 2: giữ B, chờ A
+Thread 1: holds A, waits for B
+Thread 2: holds B, waits for A
 ```
 
-Context manager giúp **nhả trên đường thoát thông thường**, nhưng không tự giải quyết tình huống cả hai luồng **không thể thoát vùng chờ**. Cần chiến lược thứ tự nhận khóa, timeout hoặc thiết kế đồng bộ phù hợp.
+Context managers guarantee **release on normal exits**, yet cannot resolve a situation where neither thread **can exit the wait**. You need lock ordering, timeouts, or suitable concurrency design.
 
-### 19.4. Phân biệt synchronization resource và object memory
+### 19.4. Distinguishing synchronization resources from object memory
 
-Một đối tượng `Lock` còn reachable chưa nói trạng thái khóa là “đang mở” hay “đang giữ”. Và một lock được giải phóng khỏi bộ nhớ không phải bằng chứng mọi luồng đã phối hợp đúng để bảo vệ dữ liệu.
+A `Lock` object remaining reachable does not tell you whether the lock state is "unlocked" or "held." Likewise, a lock object being freed from memory does not prove threads coordinated properly to protect data.
 
-Quy tắc đồng thời phải được phân tích theo **lịch thực thi và bất biến**, không chỉ đồ thị reachable.
+Concurrency rules must be analyzed in terms of **execution schedules and invariants**, not merely reachability graphs.
 
-## 20. Generator, iterator và tác vụ bất đồng bộ: phạm vi sử dụng có thể kéo dài
+## 20. Generators, iterators, and async tasks: usage scope can extend
 
-### 20.1. Generator có thể giữ file mở khi tạm dừng
+### 20.1. A generator can keep a file open while suspended
 
-Xét một hàm đọc tệp theo từng dòng:
+Consider a function reading a file line by line:
 
 ```python
 def iter_book_ids(path: str):
@@ -1096,16 +1096,16 @@ def iter_book_ids(path: str):
                 yield book_id
 ```
 
-Điểm dễ bỏ qua là:
+An easily overlooked point:
 
-1. Gọi `iter_book_ids(path)` tạo một **generator object**; thân hàm chưa chạy ngay.
-2. Lần tiêu thụ đầu tiên bắt đầu chạy, mở tệp và đọc dòng.
-3. Mỗi `yield` tạm dừng hàm, có thể giữ **tệp vẫn mở** trong context `with`.
-4. Chỉ khi generator hoàn tất hoặc được đóng/dọn phù hợp, đường thoát khỏi `with` mới chạy để đóng tệp.
+1. Calling `iter_book_ids(path)` creates a **generator object**; the body has not started running yet.
+2. The first consumption step begins execution, opens the file, and reads a line.
+3. Each `yield` pauses the function, potentially keeping **the file open** inside the `with` context.
+4. Only when the generator finishes or is properly closed/cleaned up does the `with` exit run to close the file.
 
-Nếu người dùng chỉ đọc phần tử đầu rồi giữ generator trong cache lâu dài, tệp có thể cũng bị giữ mở lâu. Không nên suy “hàm đã yield rồi nên đã kết thúc và đóng file”.
+If a caller reads only the first item and retains the generator in a cache long-term, the file can stay open long-term too. Never assume "the function already yielded, so it finished and closed the file."
 
-### 20.2. Dùng `closing` cho generator có `close`
+### 20.2. Using `closing` for generators supporting `close`
 
 ```python
 from contextlib import closing
@@ -1116,11 +1116,11 @@ def first_book_id(path: str) -> str | None:
         return next(rows, None)
 ```
 
-`closing` gọi `close()` khi rời khối, giúp generator đang tạm dừng chạy đường dọn dẹp `finally`/`with` của nó khi cơ chế ngôn ngữ cho phép.
+`closing` calls `close()` upon exiting the block, helping a suspended generator execute its `finally`/`with` cleanup under language rules.
 
-Đây là lựa chọn phù hợp khi **người gọi là chủ sở hữu generator** và cần đảm bảo đóng dù không duyệt hết. Khi dùng tài nguyên bất đồng bộ, cần context manager thích hợp, không áp dụng máy móc `closing` đồng bộ cho mọi đối tượng async.
+This fits when **the caller owns the generator** and must ensure closing even without exhausting it. For async resources, use an appropriate async context manager rather than applying synchronous `closing` mechanically.
 
-### 20.3. Minh họa không cần mở tệp thật
+### 20.3. Illustration without opening a real file
 
 ```python
 events: list[str] = []
@@ -1144,11 +1144,11 @@ g.close()
 assert events == ["start", "cleanup"]
 ```
 
-Nếu chỉ định nghĩa generator mà không bắt đầu nó, thân hàm chưa chạy nên cả phần setup và cleanup bên trong cũng chưa diễn ra. **Đường dọn dẹp cần được hiểu theo trạng thái thực thi thực tế**, không chỉ sự tồn tại của một object generator.
+If you only instantiate a generator without starting it, the body never runs, so neither setup nor cleanup occurs. **Cleanup paths must be reasoned about according to actual execution state**, not merely the existence of a generator object.
 
-### 20.4. Coroutine và tác vụ bị hủy
+### 20.4. Coroutines and cancelled tasks
 
-Trong chương trình bất đồng bộ, một coroutine có thể tạm dừng ở `await` trong khi đang giữ kết nối hoặc một resource lease. Khi task bị hủy, cần có đường dọn dẹp tương ứng:
+In asynchronous programs, a coroutine can suspend at `await` while holding a connection or resource lease. When the task is cancelled, a matching cleanup path is needed:
 
 ```python
 async def use_remote_resource(resource):
@@ -1159,9 +1159,9 @@ async def use_remote_resource(resource):
         await resource.release()
 ```
 
-Đây là **mã minh họa một giao thức tài nguyên giả định**. Những API `acquire`, `perform` và `release` phải được thư viện tương ứng định nghĩa. Trong ứng dụng thật, cleanup bất đồng bộ có thể tự thất bại hoặc bị hủy tiếp, nên cần hiểu chính sách cancellation của framework và giao thức.
+This is **code illustrating a hypothetical resource protocol**. The `acquire`, `perform`, and `release` APIs must be defined by the corresponding library. In real applications, async cleanup itself can fail or be cancelled again, so understand the framework's cancellation policies and protocol.
 
-Nếu tài nguyên hỗ trợ `async with`, nên ưu tiên:
+If the resource supports `async with`, prefer:
 
 ```python
 async def use_managed_resource(factory):
@@ -1169,17 +1169,17 @@ async def use_managed_resource(factory):
         return await resource.perform()
 ```
 
-### 20.5. Task được tạo không có nghĩa đã xong
+### 20.5. Spawning a task does not mean it finished
 
-Một request có thể tạo task làm việc nền. Khi handler HTTP trả response, task vẫn có thể chạy và giữ tham chiếu tới dữ liệu request, buffer hoặc kết nối. Cần xác định **ai chịu trách nhiệm chờ, hủy, báo lỗi và giải phóng tài nguyên của task**.
+A request may spawn a background task. When the HTTP handler returns a response, the task may keep running and holding references to request data, buffers, or connections. Define **who is responsible for awaiting, cancelling, reporting errors, and releasing the task's resources**.
 
-Đó là một dạng **quyền sở hữu theo thời gian**, không thể giải thích chỉ bằng biến local của request đã hết scope.
+This is a form of **temporal ownership**, which cannot be explained simply by request-local variables leaving scope.
 
-## 21. Quản lý nhiều tài nguyên bằng `ExitStack`
+## 21. Managing multiple resources with `ExitStack`
 
-Khi cần mở một số lượng tài nguyên chỉ biết lúc chạy, lồng nhiều `with` thủ công có thể bất tiện. Python cung cấp `contextlib.ExitStack` để quản lý những context manager được thêm động.
+When opening a number of resources known only at runtime, manually nesting `with` statements is awkward. Python provides `contextlib.ExitStack` to manage dynamically entered context managers.
 
-### 21.1. Ví dụ nhiều tài nguyên mô phỏng
+### 21.1. Simulated multi-resource example
 
 ```python
 from contextlib import ExitStack, contextmanager
@@ -1207,29 +1207,29 @@ assert events == [
 ]
 ```
 
-`ExitStack` thoát các context theo **thứ tự ngược** với lúc vào (LIFO), hữu ích khi một tài nguyên phụ thuộc vào tài nguyên được mở trước.
+`ExitStack` exits contexts in **reverse order** of entry (LIFO), useful when a resource depends on one opened earlier.
 
-### 21.2. Khi mở tài nguyên thứ ba thất bại
+### 21.2. When opening the third resource fails
 
-Nếu hai tài nguyên đầu đã mở thành công nhưng tài nguyên thứ ba thất bại, `ExitStack` vẫn có thể thoát những context đã được đăng ký **khi điều khiển rời khối**. Điều này tránh bỏ quên tài nguyên chỉ vì quá trình khởi tạo **một phần** thất bại.
+If the first two resources open successfully and the third fails, `ExitStack` still exits the already-registered contexts **when control leaves the block**. This avoids leaking resources simply because **partial** initialization failed.
 
-Tuy nhiên, nếu tài nguyên thứ ba thất bại **trước khi nó đăng ký được cleanup**, thư viện tài nguyên thứ ba vẫn cần chịu trách nhiệm xử lý phần cấp phát chưa hoàn tất của chính nó. `ExitStack` không thể tự biết những handle nội bộ mà nó chưa nhận.
+However, if the third resource fails **before registering its cleanup**, that third resource library remains responsible for cleaning up its own incomplete internal allocations. `ExitStack` cannot know about internal handles it never received.
 
-### 21.3. Quy tắc cho hệ thống có nhiều owner
+### 21.3. Rule for systems with multiple owners
 
-Khi một object được chia sẻ bởi nhiều thành phần, một câu hỏi thiết kế quan trọng là:
+When an object is shared across multiple components, a key design question is:
 
-> “Ai là chủ sở hữu cuối cùng, có quyền đóng tài nguyên và chịu trách nhiệm đảm bảo không thành phần nào dùng sau khi đóng?”
+> "Who is the final owner with the right to close the resource and the responsibility to ensure no component uses it afterward?"
 
-Trong trường hợp pool, mỗi người mượn có trách nhiệm **trả lease**, còn pool có trách nhiệm quản lý vòng đời kết nối vật lý. Trong trường hợp file được truyền giữa hàm, phải nêu rõ hàm nhận **mượn** stream hay **nhận sở hữu** stream.
+For pools, each borrower is responsible for **returning the lease**, while the pool manages the physical connection's lifecycle. For files passed across functions, explicitly state whether the function **borrows** the stream or **takes ownership** of it.
 
-## 22. Nhiều ngôn ngữ, nhiều giao thức giải phóng tài nguyên
+## 22. Multiple languages, multiple resource-release protocols
 
-Các ngôn ngữ dùng những cơ chế khác nhau để quản lý **bộ nhớ đối tượng** và **tài nguyên có vòng đời**.
+Different languages use different mechanisms to manage **object memory** and **lifecycled resources**.
 
 ### 22.1. C++: RAII
 
-**RAII** (*Resource Acquisition Is Initialization*) liên kết quyền sở hữu tài nguyên với vòng đời một đối tượng. Destructor của đối tượng có thời gian sống tự động có thể được gọi khi rời phạm vi theo ngữ nghĩa C++, kể cả khi có ngoại lệ được xử lý bằng cơ chế unwinding.
+**RAII** (*Resource Acquisition Is Initialization*) ties resource ownership to an object's lifetime. Destructors of automatic-storage objects run on scope exit per C++ semantics, including during exception stack unwinding.
 
 ```cpp
 #include <fstream>
@@ -1240,14 +1240,14 @@ std::string first_line(const std::string& path) {
     std::string line;
     std::getline(stream, line);
     return line;
-} // Destructor của stream giải phóng handle theo hợp đồng.
+} // stream's destructor releases the handle per contract.
 ```
 
-Ví dụ cần thêm kiểm tra lỗi mở/đọc theo yêu cầu hệ thống thực tế. RAII không có nghĩa mọi thao tác I/O đều thành công hay dữ liệu được ghi bền vững.
+Real-world systems need open/read error checks too. RAII does not mean every I/O operation succeeds or data is durably persisted.
 
-### 22.2. Rust: ownership và `Drop`
+### 22.2. Rust: ownership and `Drop`
 
-Rust dùng hệ thống ownership để xác định nhiều vòng đời tài nguyên. Đối tượng có thể được dọn thông qua `Drop` khi chủ sở hữu kết thúc vòng đời tương ứng.
+Rust uses its ownership system to govern many resource lifecycles. Objects can clean up via `Drop` when their owner reaches the end of its lifetime.
 
 ```rust
 use std::fs::File;
@@ -1258,14 +1258,14 @@ fn read_file(path: &str) -> io::Result<String> {
     let mut text = String::new();
     file.read_to_string(&mut text)?;
     Ok(text)
-} // File được drop khi ra khỏi phạm vi sở hữu phù hợp.
+} // File is dropped when leaving appropriate ownership scope.
 ```
 
-Tuy vậy, cơ chế `Drop` không đảm bảo mọi loại tài nguyên luôn được đóng ngay khi cần nếu bị giữ bởi một owner sống quá lâu. Một số cấu trúc tham chiếu vòng với `Rc` cũng có thể giữ dữ liệu trong bộ nhớ. Các thao tác như flush, commit hay shutdown giao thức có thể cần bước tường minh có khả năng báo lỗi.
+However, `Drop` does not guarantee every resource closes promptly if retained by a long-lived owner. Cyclic structures using `Rc` can also keep data in memory. Operations like flush, commit, or protocol shutdown may need explicit methods capable of returning errors.
 
-### 22.3. Java: try-with-resources
+### 22.3. Java: `try-with-resources`
 
-Java hỗ trợ `try-with-resources` cho đối tượng đáp ứng `AutoCloseable`:
+Java supports `try-with-resources` for objects implementing `AutoCloseable`:
 
 ```java
 import java.io.BufferedReader;
@@ -1281,11 +1281,11 @@ public final class ReportReader {
 }
 ```
 
-Tài nguyên trong khối được đóng theo hợp đồng khi rời khối, kể cả đường ngoại lệ thích hợp. **JVM garbage collector vẫn quản lý bộ nhớ object**, nhưng đóng `reader` có quy tắc **tường minh** do chương trình biểu đạt.
+Resources in the block close per contract on block exit, including appropriate exception paths. **The JVM garbage collector still manages object memory**, while closing `reader` follows an **explicit** rule expressed by the program.
 
-### 22.4. C#: `using` và `IDisposable`
+### 22.4. C#: `using` and `IDisposable`
 
-Trong C#, những đối tượng triển khai `IDisposable` có thể được giải phóng theo vòng đời `using`:
+In C#, objects implementing `IDisposable` can be released under a `using` lifecycle:
 
 ```csharp
 using System.IO;
@@ -1300,130 +1300,130 @@ public static class ReportReader
 }
 ```
 
-`using` giúp gọi cơ chế dispose phù hợp, trong khi bộ gom rác của .NET xử lý bộ nhớ managed object theo chính sách riêng. Những tài nguyên async có thể dùng giao thức như `IAsyncDisposable` khi thư viện hỗ trợ.
+`using` invokes the appropriate dispose mechanism while the .NET garbage collector manages managed object memory under its own policy. Async resources can use protocols like `IAsyncDisposable` where supported.
 
-### 22.5. JavaScript: GC và dọn tài nguyên
+### 22.5. JavaScript: GC and resource cleanup
 
-JavaScript runtime phổ biến có GC, nhưng API tệp/socket/subscription vẫn có giao thức kết thúc riêng; trong môi trường web, cần xét việc hủy đăng ký listener, đóng kết nối hoặc hủy tác vụ.
+Mainstream JavaScript runtimes have GC, yet file/socket/subscription APIs still have their own termination protocols; in web environments, handle unsubscribing listeners, closing connections, or aborting tasks.
 
 ```javascript
 const controller = new AbortController();
 
 try {
-  // Ví dụ: một API chấp nhận signal.
+  // Example: an API accepting signal.
   // const result = await fetch(url, { signal: controller.signal });
 } finally {
   controller.abort();
 }
 ```
 
-`AbortController` hỗ trợ tín hiệu yêu cầu hủy với những API có hỗ trợ `signal`, **không phải lệnh tổng quát đóng mọi tài nguyên JavaScript**. Cơ chế `FinalizationRegistry` không nên được dùng như bảo đảm dọn đúng thời điểm.
+`AbortController` supports cancellation signals for APIs accepting `signal`, **not a generic command closing every JavaScript resource**. `FinalizationRegistry` must not be relied upon as a timely cleanup guarantee.
 
-### 22.6. Bảng đối chiếu cơ chế
+### 22.6. Mechanism comparison table
 
-| Ngôn ngữ/môi trường | Bộ nhớ đối tượng thông thường | Cơ chế tài nguyên điển hình |
+| Language/environment | Ordinary object memory | Typical resource mechanism |
 | --- | --- | --- |
-| Python/CPython | Đếm tham chiếu và xử lý chu trình; không nên dựa vào thời điểm hủy chung cho mọi Python. | `with`, `try/finally`, `close`, `async with`. |
-| Java/JVM | Tracing GC theo runtime. | `try-with-resources` và `AutoCloseable`. |
+| Python/CPython | Reference counting and cycle handling; do not rely on universal destruction timing across all Pythons. | `with`, `try/finally`, `close`, `async with`. |
+| Java/JVM | Tracing GC per runtime. | `try-with-resources` and `AutoCloseable`. |
 | C#/.NET | Managed GC. | `using`, `IDisposable`, `IAsyncDisposable`. |
-| C++ | Nhiều thời hạn lưu trữ, cấp phát thủ công và đối tượng RAII. | Destructor, smart pointer, scope guard. |
-| Rust | Ownership và vòng đời với `Drop`. | RAII-style scope/`Drop`, hàm flush/commit theo API. |
-| JavaScript | GC theo engine. | Explicit unsubscribe/close/abort và giao thức API tương ứng. |
+| C++ | Multiple storage durations, manual allocation, and RAII objects. | Destructors, smart pointers, scope guards. |
+| Rust | Ownership and lifetimes with `Drop`. | RAII-style scope/`Drop`, explicit flush/commit methods per API. |
+| JavaScript | Engine GC. | Explicit unsubscribe/close/abort and corresponding API protocols. |
 
-**Không suy chỉ từ việc “ngôn ngữ có GC” rằng tài nguyên được giải phóng muộn; cũng không suy từ “ngôn ngữ có RAII” rằng ứng dụng không thể giữ tài nguyên quá lâu.** Mỗi cơ chế có phạm vi bảo đảm riêng.
+**Do not infer solely from "the language has GC" that resources are freed late; nor infer from "the language has RAII" that an application cannot hold resources too long.** Every mechanism has its own guarantee scope.
 
-## 23. Vòng đời tài nguyên như một máy trạng thái
+## 23. Resource lifecycles as a state machine
 
-Một cách tránh nhầm là mô tả tài nguyên bằng những **trạng thái hợp lệ**:
+One way to avoid mistakes is modeling resources via **valid states**:
 
 ```mermaid
 stateDiagram-v2
     [*] --> New
-    New --> Acquired: acquire/open thành công
-    New --> Failed: acquire/open lỗi
-    Acquired --> InUse: bắt đầu thao tác
-    InUse --> Acquired: thao tác kết thúc
+    New --> Acquired: acquire/open succeeds
+    New --> Failed: acquire/open error
+    Acquired --> InUse: operation starts
+    InUse --> Acquired: operation ends
     Acquired --> Released: close/release
-    InUse --> Released: cleanup khi thoát
+    InUse --> Released: cleanup on exit
     Failed --> [*]
     Released --> [*]
 ```
 
-Trong một API cụ thể, có thể có thêm trạng thái **Closing**, **HalfClosed**, **ReturnedToPool**, **FailedCommit** hoặc **Cancelled**.
+In specific APIs, additional states like **Closing**, **HalfClosed**, **ReturnedToPool**, **FailedCommit**, or **Cancelled** may exist.
 
-### 23.1. Các bất biến vòng đời
+### 23.1. Lifecycle invariants
 
-Ví dụ những điều kiện cần đảm bảo:
+Examples of conditions to uphold:
 
-- Một tài nguyên **chỉ được dùng** khi đang ở trạng thái cho phép sử dụng.
-- Một lease **được hoàn trả** khi chủ sở hữu kết thúc công việc.
-- Một khóa không được **nhả bởi chủ thể không có quyền** theo quy tắc loại khóa.
-- Một transaction chỉ được **commit một lần** theo API và không để trạng thái dang dở ngoài phạm vi quản lý.
-- Mọi đường đi có lỗi sau khi nhận tài nguyên đều có chính sách **dọn dẹp hoặc chuyển sở hữu** rõ.
+- A resource **may only be used** while in a usage-permitted state.
+- A lease **is returned** when the owner finishes its work.
+- A lock must not be **released by an unauthorized party** per lock-type rules.
+- A transaction is **committed once** per API without leaving unfinished state outside management scope.
+- Every error path after acquiring a resource has an explicit **cleanup or ownership-transfer** policy.
 
-Những bất biến này khác tính chất của GC:
+These invariants differ from GC properties:
 
 \[
-\operatorname{Reachable}(object)\ \text{không xác định trực tiếp}\ 
+\operatorname{Reachable}(object)\ \text{does not directly determine}\ 
 \operatorname{State}(resource).
 \]
 
-### 23.2. Tránh double-close và use-after-close
+### 23.2. Avoiding double-close and use-after-close
 
-Một số API cho phép gọi `close` nhiều lần mà không lỗi (*idempotent close*), số khác có thể từ chối. Không nên áp dụng một giả định cho tất cả.
+Some APIs allow calling `close` multiple times without error (*idempotent close*), while others reject it. Do not apply one assumption to all APIs.
 
-Với tài nguyên được chia sẻ, nếu một thành phần đóng trong khi thành phần khác còn sử dụng, có thể xảy ra **use-after-close** dù đối tượng wrapper vẫn reachable.
+For shared resources, if one component closes while another still uses it, **use-after-close** can occur even while the wrapper object stays reachable.
 
-Hãy biểu diễn rõ quyền sở hữu:
+Represent ownership explicitly:
 
 ```text
-Pool hoặc creator: chủ sở hữu nguồn
+Pool or creator: source owner
        |
        v
-Borrower: nhận lease để dùng trong một khối
+Borrower: receives lease for use in a block
        |
        v
-Release: hoàn trả lease cho pool
+Release: returns lease to pool
        |
        v
-Pool quyết định khi nào đóng kết nối vật lý
+Pool decides when to close physical connection
 ```
 
-Nếu một hàm chỉ **mượn tài nguyên**, hợp đồng thường nên nói rõ nó **không tự đóng** tài nguyên do người gọi sở hữu. Nếu một hàm **tạo và sở hữu tài nguyên**, nó thường phải đóng hoặc chuyển sở hữu minh bạch.
+If a function only **borrows a resource**, its contract should usually state it **does not close** caller-owned resources. If a function **creates and owns a resource**, it should normally close or transfer ownership transparently.
 
-### 23.3. Timeout không thay thế cleanup
+### 23.3. Timeouts do not replace cleanup
 
-Một socket có timeout không tự bảo đảm mọi handle được giải phóng; timeout chỉ là một cơ chế giới hạn một số lần chờ/hoạt động. Chương trình vẫn phải có đường dọn dẹp sau khi nhận ngoại lệ timeout.
+A socket with a timeout does not automatically ensure handles are freed; timeouts merely bound certain waits/operations. The program still needs a cleanup path after catching a timeout exception.
 
-Tương tự, transaction timeout có thể giúp hệ thống bảo vệ tài nguyên nhưng không thay thế việc ứng dụng xử lý rollback và hoàn trả connection theo hợp đồng.
+Similarly, transaction timeouts help systems protect resources yet do not replace applications handling rollback and connection return per contract.
 
-## 24. Chẩn đoán: rò rỉ bộ nhớ hay rò rỉ tài nguyên?
+## 24. Diagnosis: memory leak or resource leak?
 
-Khi một dịch vụ chậm dần hoặc thất bại sau nhiều giờ, cần quan sát nhiều tín hiệu:
+When a service degrades or fails after hours of operation, inspect multiple signals:
 
-| Hiện tượng | Giả thuyết cần kiểm tra | Đo và phân tích |
+| Symptom | Hypothesis to check | Measure and analyze |
 | --- | --- | --- |
-| Số managed objects tăng đều | Cache/listener/closure giữ tham chiếu mạnh. | Heap snapshot, đường giữ tham chiếu, số item trong cache. |
-| Heap GC đã giảm nhưng RSS cao | Allocator giữ vùng, phân mảnh, native memory. | Heap vs RSS vs native allocation. |
-| Lỗi “too many open files” | File/socket descriptors không được đóng đúng hạn. | Số descriptor/handle, vị trí open/close. |
-| Pool DB hết slot | Connection lease không được hoàn trả hoặc truy vấn quá dài. | Active/idle/waiting connections, lease duration. |
-| Nhiều transaction treo | Thiếu commit/rollback hoặc giữ giao dịch qua I/O. | Transaction age, lock wait và log DB. |
-| Thread chờ mãi | Deadlock hoặc giữ khóa quá lâu. | Thread dump, lock ownership, thời gian chờ. |
-| Callback tăng sau mỗi request | Không unsubscribe, dữ liệu request bị closure giữ. | Số subscription, graph reference, vòng đời session. |
-| Generator mở tệp lâu | Iterator tạm dừng chưa đóng/tiêu thụ. | Số iterator sống, trạng thái stream, thời gian mở. |
+| Managed object count grows steadily | Caches/listeners/closures hold strong references. | Heap snapshots, retaining paths, cache item counts. |
+| GC heap dropped yet RSS stays high | Allocator retains regions, fragmentation, native memory. | Heap vs. RSS vs. native allocations. |
+| "Too many open files" error | File/socket descriptors not closed promptly. | Descriptor/handle counts, open/close sites. |
+| DB pool out of slots | Connection leases not returned or queries too slow. | Active/idle/waiting connections, lease duration. |
+| Many hanging transactions | Missing commit/rollback or holding transactions across I/O. | Transaction age, lock waits, DB logs. |
+| Threads wait forever | Deadlocks or holding locks too long. | Thread dumps, lock ownership, wait times. |
+| Callbacks grow per request | Missing unsubscribe, request data retained by closures. | Subscription counts, reference graphs, session lifecycles. |
+| Generators keep files open long-term | Suspended iterators unclosed/unconsumed. | Live iterator counts, stream states, open durations. |
 
-### 24.1. Bốn câu hỏi chẩn đoán đầu tiên
+### 24.1. First four diagnostic questions
 
-1. **Đại lượng nào đang tăng?** Heap, RSS, handle, connection, transaction hay queue?
-2. **Nguồn gốc giữ gì?** Root nào, cache nào, task nào, object nào hoặc component nào?
-3. **Điểm giải phóng theo hợp đồng ở đâu?** Có `close`/rollback/release/unsubscribe trên mọi đường thoát không?
-4. **Tái hiện được theo workload nào?** Tăng theo số request, lỗi, thời gian hoặc kích thước dữ liệu?
+1. **Which metric is growing?** Heap, RSS, handles, connections, transactions, or queues?
+2. **What is the retaining root?** Which root, cache, task, object, or component?
+3. **Where is the contractual release point?** Is there `close`/rollback/release/unsubscribe on every exit path?
+4. **Under which workload does it reproduce?** Does it grow with request count, errors, time, or data size?
 
-### 24.2. Công cụ đo bộ nhớ Python
+### 24.2. Python memory measurement tools
 
-Python có `tracemalloc` để theo dõi **những cấp phát bộ nhớ Python mà công cụ ghi nhận**, và module `gc` để làm việc với một số khía cạnh của bộ thu gom.
+Python provides `tracemalloc` to track **Python memory allocations recorded by the tracer**, and the `gc` module to interact with aspects of the collector.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```python
 import tracemalloc
@@ -1436,99 +1436,99 @@ data = [i for i in range(1000)]
 snapshot_after = tracemalloc.take_snapshot()
 top = snapshot_after.compare_to(snapshot_before, "lineno")
 
-# Có thể xem các thay đổi đã ghi nhận trong "top".
-# Dừng công cụ khi không cần theo dõi nữa:
+# Inspect recorded changes in "top".
+# Stop the tool when tracing is no longer needed:
 tracemalloc.stop()
 ```
 
-Đây **không phải phép đo mọi bộ nhớ của tiến trình**: native allocations, một số bộ đệm thư viện và bộ nhớ do OS quản lý có thể không xuất hiện đầy đủ. Tracing còn tạo overhead, nên phải chọn môi trường và mẫu đo phù hợp.
+This is **not a measurement of all process memory**: native allocations, some library buffers, and OS-managed memory may not appear fully. Tracing also adds overhead, so choose environments and sampling strategies appropriately.
 
-### 24.3. Kiểm tra tài nguyên cần công cụ riêng
+### 24.3. Checking resources requires dedicated tools
 
-Để chẩn đoán file descriptor, socket hoặc transaction, có thể dùng API quan sát của hệ điều hành, metrics thư viện, log DB hoặc công cụ giám sát tương ứng. Trình thu gom managed heap không nhất thiết cung cấp đủ thông tin về những nguồn lực ấy.
+To diagnose file descriptors, sockets, or transactions, use OS observability APIs, library metrics, DB logs, or corresponding monitors. Managed heap collectors do not necessarily expose sufficient detail on those resources.
 
-Trong ứng dụng cần độ tin cậy, hữu ích khi đo:
+In reliability-critical applications, it helps to measure:
 
-- Số tài nguyên **được nhận** và **được hoàn trả**.
-- Thời gian giữ mỗi lease.
-- Số kết nối đang hoạt động/đang chờ trong pool.
-- Tuổi giao dịch.
-- Số listener/task/generator còn tồn tại theo vòng đời.
+- Resources **acquired** and **returned**.
+- Hold time of each lease.
+- Active and waiting connections in pools.
+- Transaction age.
+- Live listeners, tasks, and generators by lifecycle.
 
-### 24.4. “Gọi GC xong hết lỗi” chưa chứng minh đã sửa bug
+### 24.4. "Calling GC fixed the error" does not prove the bug is fixed
 
-Giả sử cạn handle, sau khi gọi GC cưỡng bức thì nhiều wrapper bị thu hồi và handle tạm thời giảm. Điều đó **không chứng minh** chương trình đã quản lý tài nguyên đúng: lỗi có thể xuất hiện lại ở tải cao hoặc dưới runtime khác.
+Suppose handles ran out, and forcing GC caused many wrappers to be reclaimed so handles dropped temporarily. That **does not prove** the program manages resources properly: the failure can return under heavier load or a different runtime.
 
-Cần sửa đường **acquire–use–release** và giải thích tại sao mọi trường hợp bình thường/lỗi đều hoàn trả tài nguyên theo hợp đồng.
+Fix the **acquire–use–release** path and explain why every normal and error branch returns resources per contract.
 
-## 25. Tình huống tổng hợp: dịch vụ xuất báo cáo mượn sách
+## 25. Integrative scenario: book-borrowing report export service
 
-Một hệ thống web nhận yêu cầu xuất báo cáo, truy vấn DB rồi trả CSV. Người lập trình dùng:
+A web system accepts a report export request, queries the DB, and returns CSV. The programmer writes:
 
 ```text
-request -> open DB connection -> query -> tạo generator CSV
-       -> trả generator cho HTTP framework
+request -> open DB connection -> query -> create CSV generator
+       -> return generator to HTTP framework
 ```
 
-Mã có thể “chạy đúng” khi client đọc hết báo cáo nhỏ. Nhưng nếu client **ngắt kết nối giữa chừng**, generator không chạy tới cuối, còn cursor và connection có thể bị giữ mở.
+The code can "work" when clients read small reports completely. Yet if a client **disconnects partway**, the generator never runs to the end, and the cursor and connection can stay open.
 
-### 25.1. Mô hình quyền sở hữu
+### 25.1. Ownership model
 
 ```mermaid
 flowchart LR
-    H["HTTP request handler"] --> G["Generator CSV"]
+    H["HTTP request handler"] --> G["CSV generator"]
     G --> C["DB cursor"]
     C --> L["Connection lease"]
     L --> P["DB connection pool"]
 ```
 
-GC có thể thấy generator và cursor vẫn reachable vì framework HTTP chưa dọn stream. Ngay cả khi không còn reachable, **không nên chờ GC** để trả lease về pool.
+GC may see the generator and cursor remain reachable because the HTTP framework has not cleared the stream yet. Even once unreachable, **never wait for GC** to return the lease to the pool.
 
-### 25.2. Bất biến cần giữ
+### 25.2. Invariant to preserve
 
-Một thiết kế đúng nên có hợp đồng:
+A sound design should uphold the contract:
 
-> “Sau khi phản hồi hoàn tất, thất bại hoặc bị hủy, mọi cursor và connection lease thuộc phản hồi đều được đóng/hoàn trả bằng đường cleanup tương ứng.”
+> "After the response completes, fails, or is cancelled, all cursors and connection leases belonging to the response are closed/returned by their cleanup paths."
 
-Điều này bao gồm **kết thúc sớm**, không chỉ đường đọc hết dữ liệu.
+This includes **early termination**, not just full data reads.
 
-### 25.3. Phân tách truy xuất, biến đổi và hoàn tất
+### 25.3. Separating retrieval, transformation, and completion
 
-Một cách tư duy:
+One way to structure this:
 
-1. **Acquire:** mượn connection theo API.
-2. **Query:** thực hiện truy vấn và tạo cursor/iterator.
-3. **Transform:** chuyển bản ghi thành dòng CSV, tốt nhất là hàm tính toán thuần đối với dữ liệu đã đọc.
-4. **Stream:** đưa dòng tới HTTP response, có cơ chế nhận biết hủy/kết thúc.
-5. **Release:** đóng cursor và trả lease về pool trên mọi đường thoát phù hợp.
+1. **Acquire:** borrow a connection via the API.
+2. **Query:** execute query and create cursor/iterator.
+3. **Transform:** turn records into CSV rows, ideally as pure computation on read data.
+4. **Stream:** feed rows to the HTTP response, with cancellation/completion detection.
+5. **Release:** close cursor and return lease to pool on all supported exit paths.
 
-Nếu framework hỗ trợ context manager hoặc cơ chế lifecycle hook gắn với streaming response, cần sử dụng **đúng API của framework**. Chỉ đặt `with connection` bên trong handler rồi **trả generator để chạy sau** có thể làm connection bị đóng quá sớm hoặc hoàn trả sai thời điểm.
+If the framework provides context managers or lifecycle hooks tied to streaming responses, use **the exact framework API**. Merely wrapping `with connection` inside the handler while **returning a generator to run later** can close the connection too early or return it at the wrong moment.
 
-### 25.4. Hai lỗi trái chiều đều có thể xảy ra
+### 25.4. Both opposite errors can happen
 
-- **Đóng quá sớm:** handler rời `with` trước khi framework bắt đầu đọc generator; generator sử dụng connection đã đóng.
-- **Đóng quá muộn:** generator bị giữ sau khi client ngắt; pool không nhận lại lease.
+- **Closing too early:** handler leaves `with` before the framework starts consuming the generator; the generator uses a closed connection.
+- **Closing too late:** generator stays retained after client disconnect; the pool never receives its lease back.
 
-GC không biết hợp đồng streaming response và không tự chọn thời điểm chính xác giữa hai cực đoan này. Vòng đời phải được **thiết kế theo kiến trúc bất đồng bộ/streaming của framework**.
+GC knows nothing of streaming-response contracts and cannot pick the exact point between these two extremes. Lifecycles must be **designed around the framework's async/streaming architecture**.
 
-### 25.5. Kiểm thử kịch bản
+### 25.5. Scenario testing
 
-Một bộ test tích hợp tốt nên có:
+A solid integration test suite should cover:
 
-- Xuất báo cáo hết dữ liệu.
-- Client ngắt sau vài bản ghi.
-- Truy vấn SQL ném ngoại lệ giữa chừng.
-- Chuyển bản ghi thành CSV bị lỗi.
-- Timeout và cancellation.
-- Nhiều request song song với pool nhỏ.
+- Exporting a full report.
+- Client disconnecting after a few records.
+- SQL query throwing midway.
+- Formatting a record to CSV failing.
+- Timeouts and cancellation.
+- Multiple concurrent requests with a small pool.
 
-Ở mỗi kịch bản, cần xác nhận **active leases cuối cùng trở về mức mong đợi**, không chỉ nội dung CSV đúng trong ca thành công.
+In every scenario, assert **active leases return to expected baseline**, not only that CSV contents look right on success.
 
-## 26. Bài tập và lời giải định hướng
+## 26. Exercises and guided solutions
 
-### Bài 1 — Tên đã xóa, object còn không?
+### Exercise 1 — Name deleted, does the object remain?
 
-Xét:
+Consider:
 
 ```python
 first = [1, 2]
@@ -1536,13 +1536,13 @@ second = first
 del first
 ```
 
-Hỏi danh sách có bị xóa khỏi bộ nhớ ngay không? `second[0]` có còn hợp lệ không?
+Is the list erased from memory immediately? Is `second[0]` still valid?
 
-**Đáp án:** `second` vẫn giữ tham chiếu mạnh tới list, nên list vẫn reachable trong ví dụ. `second[0]` là 1. `del first` chỉ bỏ liên kết tên `first`; không phải lệnh hủy trực tiếp mọi object nó từng tham chiếu.
+**Answer:** `second` still holds a strong reference to the list, so the list remains reachable in the example. `second[0]` is 1. `del first` removes only the `first` name binding; it is not a direct command destroying objects it once referenced.
 
-### Bài 2 — Vẽ đồ thị có chu trình
+### Exercise 2 — Tracing a graph with cycles
 
-Cho sơ đồ:
+Given the diagram:
 
 ```text
 root -> A -> B -> C
@@ -1554,23 +1554,23 @@ X -> Y
 |____|
 ```
 
-Giả sử **không có root khác**. Những đối tượng nào reachable?
+Assuming **no other roots**, which objects are reachable?
 
-**Đáp án:** A, B, C reachable từ root, kể cả B ↔ C tạo chu trình. X và Y không reachable dù tham chiếu lẫn nhau. Một tracing collector có thể xem X/Y là ứng viên thu gom.
+**Answer:** A, B, and C are reachable from `root`, even though B ↔ C forms a cycle. X and Y are unreachable despite referencing each other. A tracing collector can consider X/Y eligible for collection.
 
-### Bài 3 — Refcount và chu trình
+### Exercise 3 — Refcounting and cycles
 
-Vì sao reference counting thuần có thể không thu hồi X ↔ Y ở bài 2?
+Why might pure reference counting fail to reclaim X ↔ Y in Exercise 2?
 
-**Đáp án:** X và Y vẫn giữ tham chiếu tới nhau; số đếm tham chiếu không giảm về 0 dù không còn đường đi từ root. Cần cơ chế phát hiện chu trình hoặc cấu trúc/chiến lược tránh giữ chu trình.
+**Answer:** X and Y hold references to each other; reference counts do not drop to 0 even with no path from roots. A cycle-detection mechanism or a structure/strategy avoiding cycles is needed.
 
-### Bài 4 — Reachable nhưng không hữu ích
+### Exercise 4 — Reachable yet useless
 
-Ứng dụng lưu mọi báo cáo vào dict `all_reports` ở module và không bao giờ xóa. Sau một triệu request, GC có lỗi không nếu những báo cáo cũ vẫn nằm trong heap?
+An app stores every report in module dict `all_reports` and never deletes entries. After one million requests, is GC buggy if old reports stay on the heap?
 
-**Đáp án:** chưa thể kết luận GC lỗi. Nếu dict còn reachable và giữ từng báo cáo, các object báo cáo vẫn reachable. Đây có thể là lỗi **chính sách cache/retention** của ứng dụng. Cần eviction, TTL, giới hạn dung lượng hoặc dọn sau khi dùng theo hợp đồng.
+**Answer:** you cannot conclude GC is buggy. While the dict remains reachable and holds each report, the report objects remain reachable. This may be an application **cache/retention policy** bug. You need eviction, TTL, capacity bounds, or post-use removal per contract.
 
-### Bài 5 — Phạm vi khác với reachability
+### Exercise 5 — Scope vs. reachability
 
 ```python
 def create():
@@ -1581,11 +1581,11 @@ def create():
 saved = create()
 ```
 
-Hỏi vì sao dict còn tồn tại sau khi tên local `data` hết lần gọi?
+Why does the dict persist after local name `data` finishes its call?
 
-**Đáp án:** `saved` giữ đường tham chiếu tới dict. Phạm vi của tên `data` là khái niệm khác với thời gian sống của dict.
+**Answer:** `saved` holds a reference path to the dict. Scope of the name `data` is a different concept from the dict's lifetime.
 
-### Bài 6 — Object còn, stream đã đóng
+### Exercise 6 — Object remains, stream is closed
 
 ```python
 from io import StringIO
@@ -1596,26 +1596,26 @@ with StringIO("abc") as stream:
 status = stream.closed
 ```
 
-Hỏi `result` và `status` bằng gì?
+What are `result` and `status`?
 
-**Đáp án:** `result == "abc"` và `status is True`. Tên `stream` vẫn truy cập được, nhưng context manager đã đóng stream. Việc đóng không cần chờ GC hủy object.
+**Answer:** `result == "abc"` and `status is True`. The name `stream` remains accessible, yet the context manager closed the stream. Closing did not wait for GC to destroy the object.
 
-### Bài 7 — `del` có thay `close` được không?
+### Exercise 7 — Can `del` replace `close`?
 
 ```python
-# Không nên xem đây là quản lý tài nguyên đầy đủ:
+# Do not treat this as complete resource management:
 # f = open(path, "r")
 # data = f.read()
 # del f
 ```
 
-Vì sao không nên dựa vào `del f`?
+Why shouldn't you rely on `del f`?
 
-**Đáp án:** `del` chỉ bỏ một liên kết; object có thể còn tham chiếu khác và GC/finalizer không có thời điểm đóng được bảo đảm chung. Dùng `with open(...) as f` hoặc `try/finally` với `close` theo hợp đồng.
+**Answer:** `del` removes only one binding; the object may still have other references, and GC/finalizers have no universally guaranteed close timing. Use `with open(...) as f` or `try/finally` with `close` per contract.
 
-### Bài 8 — Khối `with` có tạo scope mới không?
+### Exercise 8 — Does `with` create a new scope?
 
-Sau khối:
+After the block:
 
 ```python
 from io import StringIO
@@ -1624,11 +1624,11 @@ with StringIO("X") as f:
     x = f.read()
 ```
 
-Tên `f` có bị xóa khỏi namespace chứa nó không?
+Is name `f` deleted from its enclosing namespace?
 
-**Đáp án:** không, `with` thông thường không tạo local scope mới trong Python. `f` vẫn có thể được truy cập nhưng stream đã đóng. Phân biệt rõ **scope của tên** với **resource lifetime**.
+**Answer:** no, ordinary `with` blocks do not create a new local scope in Python. `f` remains accessible while the stream is closed. Clearly distinguish **name scope** from **resource lifetime**.
 
-### Bài 9 — Có thể khẳng định weak ref đã thành None không?
+### Exercise 9 — Can you assert a weak ref turned `None`?
 
 ```python
 import weakref
@@ -1643,39 +1643,39 @@ r = weakref.ref(x)
 del x
 ```
 
-Hỏi có được kết luận chắc chắn rằng `r() is None` ngay ở dòng kế tiếp trên mọi Python runtime không?
+Can you conclude for sure that `r() is None` on the very next line on every Python runtime?
 
-**Đáp án:** không. Trong CPython tình huống đơn giản có thể được xử lý ngay theo reference counting, nhưng thời điểm thu gom không được Python ngôn ngữ bảo đảm trên mọi implementation. Không dùng kết luận ấy để điều khiển vòng đời tài nguyên quan trọng.
+**Answer:** no. In simple CPython cases it may happen immediately via reference counting, yet collection timing is not guaranteed by the Python language across all implementations. Never rely on that assumption to drive critical resource lifecycles.
 
-### Bài 10 — Cache dùng weak reference
+### Exercise 10 — Cache using weak references
 
-Một bảng chỉ cần gắn metadata cho những object session đang tồn tại, nhưng không muốn bảng **giữ session sống thêm**. Có thể cân nhắc cơ chế gì?
+A table only needs to attach metadata to live session objects without **keeping sessions alive longer**. What mechanism can be considered?
 
-**Hướng giải:** weak reference hoặc weak-key map nếu kiểu object hỗ trợ; kiểm tra xem kết quả còn tồn tại trước khi dùng. Không dùng weak reference làm nơi giữ một session mà nghiệp vụ bắt buộc phải sống tới khi hoàn tất.
+**Solution guide:** weak references or a weak-key map if the object type supports them; safely check whether the object still exists before use. Never use weak references as the sole keeper of a session that business logic requires to stay alive until completion.
 
-### Bài 11 — Vì sao `__del__` không nên commit?
+### Exercise 11 — Why shouldn't `__del__` commit?
 
-Một người viết đặt lệnh commit giao dịch vào finalizer của object transaction để “khỏi quên”. Rủi ro là gì?
+An author places transaction commit inside a transaction object's finalizer "so it won't be forgotten." What are the risks?
 
-**Hướng giải:** thời điểm finalizer không xác định; có thể bị trì hoãn, thứ tự không phù hợp, hoặc không chạy trước khi tiến trình bị ngừng đột ngột. Commit còn có thể lỗi và cần thông báo. Phải commit/rollback trong **đường điều khiển tường minh** theo API transaction.
+**Solution guide:** finalizer timing is nondeterministic; it may be delayed, run in an unsuitable order, or fail to run on abrupt process termination. Commit can also fail and need error reporting. Commit/rollback must happen in **explicit control flow** via the transaction API.
 
-### Bài 12 — Đóng connection và trả pool
+### Exercise 12 — Closing a connection vs. returning to pool
 
-Một thư viện trả handle từ connection pool. Phương thức `close` trên handle có thể làm gì ngoài việc đóng TCP connection?
+A library returns a handle from a connection pool. What can `close` on the handle do besides closing a TCP connection?
 
-**Đáp án:** theo hợp đồng thư viện, nó có thể **hoàn trả lease về pool** để connection vật lý được tái sử dụng. Không thể suy hành vi chỉ từ tên phương thức; phải đọc tài liệu và kiểm tra vòng đời.
+**Answer:** per library contract, it may **return the lease to the pool** so the physical connection is reused. You cannot infer behavior from the method name alone; read the docs and check the lifecycle.
 
-### Bài 13 — Vì sao `with conn` chưa chắc đủ?
+### Exercise 13 — Why `with conn` may not suffice
 
-Một driver DB có context manager quanh connection để commit/rollback transaction nhưng không đóng connection. Sau khối `with conn: ...`, có thể kết luận connection đã được trả pool chưa?
+A DB driver provides a context manager on connections to commit/rollback transactions without closing the connection. After `with conn: ...`, can you conclude the connection was returned to the pool?
 
-**Đáp án:** không. Cần xác định **cơ chế trả pool/đóng** riêng. Transaction và connection là hai vòng đời liên quan nhưng không đồng nhất.
+**Answer:** no. You need a separate **pool-return/close mechanism**. Transactions and connections are related lifecycles, not identical.
 
-### Bài 14 — Khóa cần được nhả khi ngoại lệ
+### Exercise 14 — Locks must release on exception
 
-Viết khung mã Python bảo đảm khóa được nhả nếu thao tác trong vùng bảo vệ ném lỗi.
+Write a Python snippet ensuring a lock is released if the protected operation throws an error.
 
-**Hướng giải:**
+**Solution guide:**
 
 ```python
 from threading import Lock
@@ -1689,15 +1689,15 @@ def append_safe(value: str) -> None:
         shared.append(value)
 ```
 
-`with lock` quản lý acquire/release theo giao thức. Nhưng nếu các luồng nhận nhiều khóa theo thứ tự không nhất quán, vẫn có thể deadlock; chỉ dùng `with` không giải quyết mọi vấn đề đồng thời.
+`with lock` manages acquire/release per protocol. Yet if threads acquire multiple locks in inconsistent orders, deadlocks can still happen; `with` alone does not solve all concurrency issues.
 
-### Bài 15 — Generator mở tệp và chỉ đọc một dòng
+### Exercise 15 — Generator opens a file and reads one line
 
-Một generator có `with open(...)` bên trong và `yield` cho từng dòng. Người gọi chỉ thực hiện `next(gen)` một lần rồi giữ `gen` trong danh sách toàn cục. Rủi ro gì?
+A generator uses `with open(...)` inside and `yield`s each line. The caller calls `next(gen)` once and stores `gen` in a global list. What is the risk?
 
-**Đáp án:** generator tạm dừng trong khối `with` nên tệp có thể vẫn mở. Danh sách toàn cục giữ generator reachable; GC không giải phóng nó. Cần quản lý vòng đời generator và đóng đúng lúc; có thể dùng `contextlib.closing` hoặc API streaming có hợp đồng rõ.
+**Answer:** the generator suspends inside the `with` block, so the file can stay open. The global list keeps the generator reachable; GC will not reclaim it. Manage generator lifecycles and close promptly; consider `contextlib.closing` or a streaming API with clear contracts.
 
-### Bài 16 — Khi generator chưa bắt đầu
+### Exercise 16 — When a generator has not started
 
 ```python
 events = []
@@ -1714,141 +1714,141 @@ def f():
 g = f()
 ```
 
-Ngay sau `g = f()`, `events` chứa gì?
+Immediately after `g = f()`, what does `events` contain?
 
-**Đáp án:** danh sách rỗng. Thân generator chưa thực thi cho đến lúc bắt đầu tiêu thụ; chưa có “open” để phải cleanup.
+**Answer:** an empty list. The generator body does not execute until consumption begins; there is no "open" yet requiring cleanup.
 
-### Bài 17 — LIFO của `ExitStack`
+### Exercise 17 — LIFO of `ExitStack`
 
-Bạn đăng ký hai context A rồi B bằng `ExitStack`. Khi rời khối, chúng được thoát theo thứ tự nào?
+You register contexts A then B using `ExitStack`. Upon leaving the block, in what order do they exit?
 
-**Đáp án:** B rồi A, theo **last-in, first-out**. Điều này hữu ích khi B phụ thuộc tài nguyên A được mở trước.
+**Answer:** B then A, following **last-in, first-out**. This is useful when B depends on resource A opened earlier.
 
-### Bài 18 — Heap giảm nhưng RSS không giảm
+### Exercise 18 — Heap drops yet RSS stays high
 
-Sau một lần GC, số object theo profiler giảm mạnh nhưng RSS vẫn cao. Có chắc runtime làm rò rỉ object không?
+After a GC cycle, profiler object counts drop sharply yet RSS stays high. Is the runtime definitely leaking objects?
 
-**Đáp án:** không. Allocator có thể giữ pool/arena để tái sử dụng, có phân mảnh hoặc còn native buffers. Cần phân biệt managed objects, allocator, native memory và RSS; đo theo workload trước khi kết luận.
+**Answer:** no. The allocator may hold pools/arenas for reuse, there may be fragmentation, or native buffers may remain. Distinguish managed objects, allocators, native memory, and RSS; measure across workloads before concluding.
 
-### Bài 19 — Lợi và hại của moving GC
+### Exercise 19 — Pros and cons of moving GC
 
-Một collector di chuyển các object sống về các vùng liên tiếp. Lợi ích và vấn đề phải xử lý?
+A collector relocates live objects into contiguous regions. What benefits and challenges must be handled?
 
-**Hướng giải:** có thể giảm phân mảnh, giúp cấp phát thuận tiện hơn; đồng thời phải cập nhật tham chiếu/handle, phối hợp với code native và các thread ứng dụng. Không thể giữ địa chỉ “cứng” một cách không được API cho phép.
+**Solution guide:** can reduce fragmentation and facilitate allocation; simultaneously must update references/handles and coordinate with native code and application threads. You cannot hold raw "pinned" addresses unless permitted by the API.
 
-### Bài 20 — Phân biệt memory leak và resource leak
+### Exercise 20 — Distinguishing memory leaks from resource leaks
 
-Dịch vụ có hai chỉ số:
+A service reports two metrics:
 
-1. Số báo cáo trong cache tăng mãi, dùng ngày càng nhiều heap.
-2. Heap ổn định nhưng số connection lease đang mượn tăng và pool cạn.
+1. Cached report count keeps growing, consuming more and more heap.
+2. Heap stays flat yet active borrowed connection leases rise and the pool runs dry.
 
-Hãy phân loại.
+Classify both.
 
-**Đáp án:** (1) có thể là **unintended retention** (rò rỉ bộ nhớ logic do cache). (2) có thể là **resource leak** do không hoàn trả connection hoặc do giao dịch lâu bất thường. Hai trường hợp cần công cụ và sửa chữa khác nhau.
+**Answer:** (1) may be **unintended retention** (logical memory leak from caching). (2) may be a **resource leak** from unreturned connections or abnormally slow transactions. The two cases require different tools and fixes.
 
-### Bài 21 — Client ngắt khi đang xuất CSV
+### Exercise 21 — Client disconnects mid-CSV export
 
-Server trả generator CSV đang dùng cursor DB. Client đóng kết nối sau 10 dòng. Điều gì cần được kiểm tra?
+A server returns a CSV generator holding a DB cursor. The client closes the connection after 10 rows. What must be verified?
 
-**Hướng giải:** framework có dừng/hủy generator không; cursor có được đóng không; connection lease có trả pool không; transaction có rollback/hoàn tất không; metrics active connections sau kịch bản trở về mức mong đợi không. Chỉ kiểm tra 10 dòng CSV đã gửi là chưa đủ.
+**Solution guide:** whether the framework stops/closes the generator, whether the cursor closes, whether the connection lease returns to the pool, whether the transaction rolls back/completes, and whether active-connection metrics return to baseline afterward. Checking only the 10 sent CSV rows is insufficient.
 
-### Bài 22 — Ràng buộc tồn kho không thể giao cho GC
+### Exercise 22 — Inventory invariants cannot be delegated to GC
 
-Hai request cùng đọc tồn kho 1 và cùng cập nhật còn 0, tạo hai phiếu. GC có phát hiện lỗi này không?
+Two requests both read stock 1 and both update it to 0, creating two records. Does GC catch this bug?
 
-**Đáp án:** không. Đây là lỗi đồng thời/bất biến nghiệp vụ. Dù memory wrapper và tài nguyên được thu hồi đúng, hệ thống vẫn có thể ghi sai; cần giao dịch và ràng buộc phù hợp.
+**Answer:** no. This is a concurrency/business-invariant bug. Even when wrapper memory and resources are reclaimed cleanly, the system can still write wrong data; transactions, constraints, and synchronization are needed.
 
-### Bài 23 — C++ RAII và Python `with` giống nhau ở điểm nào?
+### Exercise 23 — How are C++ RAII and Python `with` similar?
 
-**Hướng giải:** cả hai đều giúp ràng buộc giải phóng tài nguyên với **vòng đời sử dụng có cấu trúc**. Khác biệt: C++ RAII gắn cleanup với thời gian sống của đối tượng sở hữu theo ngữ nghĩa destructor; Python `with` gắn cleanup với việc rời context, trong khi object có thể vẫn reachable sau đó.
+**Solution guide:** both bind resource release to **structured usage lifecycles**. Difference: C++ RAII ties cleanup to the lifetime of the owning object via destructor semantics; Python `with` ties cleanup to exiting the context block, while the object itself may remain reachable afterward.
 
-### Bài 24 — Đối tượng bất biến có bảo đảm tài nguyên đã đóng không?
+### Exercise 24 — Do immutable objects guarantee resources closed?
 
-Một dataclass frozen có trường `connection_id` hoặc tham chiếu tới wrapper tệp. Bản ghi bất biến có nghĩa connection/socket bên ngoài tự đóng đúng lúc không?
+A frozen dataclass has a `connection_id` field or a reference to a file wrapper. Does an immutable record mean the external connection/socket automatically closes on time?
 
-**Đáp án:** không. Bất biến chỉ hạn chế thay đổi trạng thái biểu diễn của object theo API tương ứng; giao thức tài nguyên và vòng đời sử dụng vẫn phải quản lý riêng.
+**Answer:** no. Immutability only restricts modifying the object's representation state per its API; external resource protocols and usage lifecycles must still be managed separately.
 
-### Bài 25 — Hãy thiết kế bất biến mở–đóng
+### Exercise 25 — Design an open–close invariant
 
-Một ứng dụng mượn tối đa 5 connection từ pool. Hãy phát biểu bất biến về số lượng lease.
+An application borrows at most 5 connections from a pool. State an invariant for the lease count.
 
-**Hướng giải:** tại mỗi thời điểm hợp lệ:
+**Solution guide:** at every valid moment:
 
 \[
 0\le\text{active\_leases}\le5.
 \]
 
-Mỗi lần acquire thành công tăng số active; mỗi lease hoàn trả thành công giảm số active; khi mọi request hoàn tất hoặc bị hủy và không có tác vụ khác đang giữ, active nên trở về 0. Cần kiểm thử cả đường có lỗi.
+Each successful acquire increments active count; each successful lease return decrements active count; once all requests finish or cancel and no other task holds a lease, active count should return to 0. Test error paths too.
 
-### Bài 26 — Root nào giữ object?
+### Exercise 26 — Which root keeps the object?
 
-Một object rất lớn vẫn còn sống sau khi xóa tên local. Heap snapshot cho thấy đường:
+A huge object remains alive after deleting its local name. A heap snapshot shows the path:
 
 ```text
 module.registry -> callback -> closure -> large_object
 ```
 
-Hãy đề xuất cách xử lý.
+Propose a fix.
 
-**Hướng giải:** xác định vòng đời hợp lệ của callback. Nếu không cần nữa, unregister khỏi `registry` hoặc thay đổi closure để chỉ giữ dữ liệu cần thiết. Cần kiểm tra các tham chiếu khác và chính sách dữ liệu; gọi GC khi registry vẫn giữ callback không sửa được nguyên nhân.
+**Solution guide:** identify the valid lifecycle of the callback. When no longer needed, unregister it from `registry` or refactor the closure to retain only needed data. Check other references and data policies; calling GC while `registry` still holds the callback does not fix the root cause.
 
-### Bài 27 — Finalizer và tắt tiến trình
+### Exercise 27 — Finalizers and process shutdown
 
-Hãy giải thích vì sao một callback dọn chạy ở finalizer không bảo đảm được gửi thông điệp “transaction completed” khi máy chủ bị mất điện.
+Explain why a cleanup callback running in a finalizer cannot guarantee sending a "transaction completed" message when a server loses power.
 
-**Đáp án:** tiến trình không có cơ hội thực thi callback lúc dừng đột ngột; ngay cả dừng bình thường, thứ tự và thời điểm finalizer có thể không phù hợp. Hệ thống cần giao thức giao dịch/durable logging và thiết kế phục hồi riêng nếu yêu cầu bảo đảm hoàn tất.
+**Answer:** the process has no chance to run callbacks during abrupt termination; even on normal exit, finalizer ordering and timing can be unsuitable. Systems need transaction protocols/durable logging and separate recovery designs if completion guarantees are required.
 
-### Bài 28 — Đo sai đại lượng
+### Exercise 28 — Measuring the wrong metric
 
-Một nhóm đo chỉ số lượng managed objects, kết luận “không có rò rỉ”, trong khi pool DB luôn hết connection. Lập luận sai ở đâu?
+A team measures only managed object counts and concludes "no leaks," while the DB pool repeatedly runs out of connections. Where is the reasoning flawed?
 
-**Đáp án:** managed object count không đo trực tiếp **connection leases**, trạng thái server, thời gian giữ transaction hoặc số descriptor. Cần metric cho đúng tài nguyên; managed heap ổn định không đủ để kết luận mọi nguồn lực được giải phóng đúng.
+**Answer:** managed object count does not directly measure **connection leases**, server state, transaction duration, or descriptor counts. Measure metrics for the actual resource; a stable managed heap is insufficient to conclude all resources are released properly.
 
-## 27. Bảng kiểm thiết kế và vận hành
+## 27. Design and operations checklist
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to verify |
 | --- | --- |
-| Đối tượng được giữ bằng tham chiếu nào? | Có thể truy từ GC root nào, trực tiếp hay qua cache, closure, task? |
-| Object unreachable hay chỉ không còn hữu ích? | Không nhầm “không dùng nữa” với “không reachable”. |
-| Runtime đang dùng mô hình GC nào? | Biết giới hạn của refcount, tracing, generational và finalizer. |
-| Có chu trình tham chiếu không? | Chu trình không được root trỏ tới có thể được tracing/cycle GC xử lý; chu trình còn root vẫn sống. |
-| Có weak reference không? | Không coi weak ref là bằng chứng object vẫn tồn tại; kiểm tra kết quả an toàn. |
-| Có finalizer không? | Không dùng nó làm đường duy nhất commit, rollback, nhả khóa hoặc đóng file đúng hạn. |
-| Tài nguyên được acquire ở đâu? | Biết ai là chủ sở hữu, ai mượn và vòng đời được truyền tới đâu. |
-| Tài nguyên release bằng API gì? | `close`, `release`, `dispose`, `commit/rollback` hay trả pool? |
-| Có `try/finally` hoặc context manager không? | Đảm bảo cleanup trên đường thành công và ngoại lệ thông thường. |
-| Context manager có làm đúng điều tưởng tượng không? | Xem hợp đồng cụ thể, không giả định `with conn` luôn đóng connection. |
-| Có trường hợp trả stream/generator để dùng sau không? | Không đóng quá sớm, không để tài nguyên bị giữ quá lâu. |
-| Có task async hoặc cancellation không? | Cleanup được thiết kế cho trường hợp hủy, timeout và lỗi. |
-| Có nhiều tài nguyên phụ thuộc nhau không? | Thoát theo thứ tự thích hợp, cân nhắc `ExitStack`/scope guard. |
-| Có lock hoặc transaction dài không? | Theo dõi tuổi giữ và đường hoàn tất/rollback. |
-| Có giới hạn tài nguyên không? | Giới hạn connection, descriptor, bộ đệm và mức đồng thời. |
-| Có cache/listener không giới hạn không? | Có eviction, TTL, unsubscribe và chính sách lưu giữ. |
-| Có tách managed heap với native memory và RSS không? | Tránh kết luận sai từ một chỉ số. |
-| Có giám sát vòng đời tài nguyên không? | Đo active leases, open handles, transaction age và failure rate. |
-| Có kiểm thử đường lỗi không? | Thử giữa chừng, cancellation, timeout, dữ liệu sai và nhiều request song song. |
-| Có dữ liệu nhạy cảm không? | Không giữ token/thông tin người dùng qua cache hoặc callback quá thời hạn. |
+| By which references is the object kept alive? | Reachable from which GC roots, directly or via caches, closures, tasks? |
+| Is the object unreachable or merely no longer useful? | Do not confuse "unused" with "unreachable." |
+| Which GC model does the runtime use? | Know limits of refcounting, tracing, generational, and finalizers. |
+| Are there reference cycles? | Rootless cycles may be handled by tracing/cycle GC; rooted cycles stay alive. |
+| Are there weak references? | Never treat a weak ref as proof the object still exists; check safely. |
+| Are there finalizers? | Never make them the sole path to commit, roll back, unlock, or close files on time. |
+| Where are resources acquired? | Know who owns, who borrows, and how far lifetimes propagate. |
+| By which API is the resource released? | `close`, `release`, `dispose`, `commit/rollback`, or pool return? |
+| Are `try/finally` or context managers used? | Ensure cleanup on success and normal exception paths. |
+| Does the context manager actually do what you imagine? | Check the exact contract; do not assume `with conn` closes connections. |
+| Are streams/generators returned for later use? | Do not close too early, and do not keep resources open too long. |
+| Are there async tasks or cancellation? | Cleanup must account for cancellation, timeouts, and errors. |
+| Are multiple interdependent resources acquired? | Exit in proper order; consider `ExitStack`/scope guards. |
+| Are there long-lived locks or transactions? | Track hold age and completion/rollback paths. |
+| Are resources bounded? | Limit connections, descriptors, buffers, and concurrency. |
+| Are caches/listeners unbounded? | Enforce eviction, TTL, unsubscription, and retention policies. |
+| Are managed heap, native memory, and RSS separated? | Avoid drawing wrong conclusions from a single metric. |
+| Are resource lifecycles monitored? | Measure active leases, open handles, transaction ages, and failure rates. |
+| Are error paths tested? | Test mid-way failures, cancellation, timeouts, bad inputs, and concurrent requests. |
+| Is there sensitive data? | Do not retain tokens/user data via caches or callbacks past policy limits. |
 
-## 28. Tổng kết
+## 28. Summary
 
-**Thu gom rác** chủ yếu giải quyết bài toán quản lý **bộ nhớ của đối tượng** trong môi trường có GC. Với tracing collector, một đối tượng có thể được tìm thấy bằng cách duyệt từ **GC roots** qua các tham chiếu mạnh. Nếu không còn đường đi từ root, object có thể trở thành **ứng viên thu gom**, nhưng không có bảo đảm chung rằng nó được thu hồi ngay tại dòng mã vừa xóa một tên.
+**Garbage collection** primarily solves managing **object memory** in GC-enabled environments. With a tracing collector, an object is discovered by traversing from **GC roots** along strong references. If no path from roots remains, the object becomes **eligible for collection**, yet there is no universal guarantee it is reclaimed right at the line deleting a name.
 
-Những điểm cốt lõi cần nhớ:
+Core points to remember:
 
-1. **Phạm vi tên khác khả năng truy cập đối tượng.** Hàm kết thúc không làm đối tượng biến mất nếu kết quả được trả về, được cache giữ hoặc được closure tham chiếu.
-2. **Reachable khác hữu ích.** GC không tự xóa báo cáo cũ khỏi một cache vô hạn vì ứng dụng vẫn giữ tham chiếu.
-3. **Chu trình không nhất thiết là rò rỉ vĩnh viễn.** Tracing GC hoặc bộ thu gom chu trình có thể xử lý một cụm không còn được root nào tới, trong khi reference counting thuần không tự xử lý mọi chu trình.
-4. **Đối tượng được thu gom khác RSS giảm.** Bộ cấp phát có thể giữ vùng nhớ để tái sử dụng; native buffer và OS handle cần quan sát riêng.
-5. **Tài nguyên bên ngoài có vòng đời và giao thức riêng.** Tệp cần đóng, kết nối pool cần hoàn trả, transaction cần commit/rollback, khóa cần nhả, subscription cần unregister. Không thể suy ra những hành động ấy chỉ từ reachability của wrapper.
-6. **Finalizer không phải lịch hẹn dọn dẹp.** Nó có thể bị trì hoãn hoặc không chạy trong những tình huống chấm dứt bất thường; không giao cho nó nhiệm vụ đảm bảo nghiệp vụ.
-7. **Quyền sở hữu và đường điều khiển mới quyết định cleanup đúng hạn.** Trong Python dùng `with`/`try/finally`/`async with` phù hợp; các ngôn ngữ khác có RAII, `Drop`, `AutoCloseable`, `IDisposable` và giao thức tương đương.
-8. **GC không sửa được lỗi đồng thời.** Hai yêu cầu mượn cùng một bản cuối có thể cùng vượt kiểm tra tồn kho dù mọi object được quản lý bộ nhớ hoàn hảo; bảo vệ bất biến vẫn cần transaction/ràng buộc và cơ chế đồng bộ.
+1. **Name scope differs from object reachability.** A function ending does not destroy objects if results are returned, cached, or captured by closures.
+2. **Reachable differs from useful.** GC does not delete stale reports from an unbounded cache while the application still holds references.
+3. **Cycles are not necessarily permanent leaks.** Tracing GC or cycle collectors can reclaim islands unreachable from any root, whereas pure reference counting cannot handle every cycle by itself.
+4. **Reclaimed objects differ from reduced RSS.** Allocators may keep memory for reuse; native buffers and OS handles must be observed separately.
+5. **External resources have separate lifecycles and protocols.** Files need closing, pool connections need returning, transactions need commit/rollback, locks need releasing, and subscriptions need unregistering. None of those actions can be inferred from wrapper reachability.
+6. **Finalizers are not scheduled cleanup appointments.** They can be delayed or skipped during abnormal exits; never entrust business guarantees to them.
+7. **Ownership and control flow dictate timely cleanup.** In Python use `with`/`try/finally`/`async with` appropriately; other languages provide RAII, `Drop`, `AutoCloseable`, `IDisposable`, and equivalent protocols.
+8. **GC does not fix concurrency bugs.** Two requests borrowing the same last item can both pass an inventory check even when all objects are cleanly memory-managed; protecting invariants still needs transactions/constraints and synchronization.
 
-Khi điều tra một “rò rỉ” hoặc thiết kế một API mới, hãy luôn hỏi **ba câu độc lập**:
+When investigating a "leak" or designing a new API, always ask **three independent questions**:
 
-- **Ai còn đường tham chiếu tới object?**
-- **Object này còn cần sống bao lâu và ai quyết định không cần nữa?**
-- **Tài nguyên bên ngoài mà object sử dụng phải được hoàn trả chính xác ở điểm nào, kể cả khi lỗi hoặc hủy?**
+- **Who still holds a reference path to the object?**
+- **How long does this object still need to live and who decides when it is no longer needed?**
+- **At what exact point must external resources used by the object be returned, including on errors or cancellation?**
 
-Trả lời tách bạch ba câu hỏi ấy sẽ giúp bạn hiểu đúng vai trò của GC, tránh nhầm bộ nhớ với tài nguyên hệ thống, và xây chương trình có vòng đời dữ liệu rõ ràng, an toàn hơn khi chạy cùng hệ điều hành, mạng và cơ sở dữ liệu.
+Answering these three questions separately helps you understand GC's true role, avoid confusing memory with OS resources, and build programs with clear, safer data lifecycles running atop operating systems, networks, and databases.

@@ -1,80 +1,80 @@
-# Administrator impersonation — Quản trị viên thao tác dưới danh nghĩa người dùng
+# Administrator impersonation — Administrators acting on behalf of users
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Impersonation**, administrator impersonation là chức năng cho phép một quản trị viên được cấp quyền kiểm tra hoặc thực hiện một số thao tác trong ngữ cảnh của người dùng khác. Ví dụ, nhân viên hỗ trợ cần tái hiện việc người dùng không xem được một đơn hàng. Đây là một tính năng có chủ đích của hệ thống; tính an toàn phụ thuộc vào cách hệ thống giới hạn quyền, giữ nguồn gốc hành động và kiểm soát vòng đời phiên.
+In the **Impersonation** chapter, administrator impersonation is a feature that allows an authorized administrator to inspect or perform certain operations within the context of another user. For example, a support agent needs to reproduce why a user cannot view an order. This is an intentional system feature; its safety depends on how the system restricts permissions, preserves action provenance, and controls the session lifecycle.
 
-Lỗi logic nghiêm trọng xuất hiện khi ứng dụng chỉ thay `currentUserId` thành người được hỗ trợ rồi tiếp tục xử lý như một đăng nhập thật. Cách đó có thể làm mất danh tính người thao tác, cộng nhầm quyền quản trị với quyền người dùng, bỏ qua bước phê duyệt hoặc tạo một thay đổi mà audit lại ghi là do người dùng tự thực hiện.
+Critical logic bugs arise when an application simply replaces `currentUserId` with the supported user and continues processing as if it were a real login. That approach can lose the actor's identity, mistakenly combine admin permissions with user permissions, skip approval steps, or produce a change whose audit log records it as performed by the user themselves.
 
-Bài học tập trung vào bất biến nghiệp vụ, quyền theo đối tượng, state machine, transaction, idempotency và kiểm thử các tình huống lạm dụng. Chính sách minh họa ưu tiên xem để hỗ trợ, chỉ cho phép một số thay đổi nhỏ được khai báo rõ và chặn các hành động nhạy cảm trong chế độ impersonation.
+This lesson focuses on business invariants, object-level authorization, state machines, transactions, idempotency, and testing abuse scenarios. The illustrative policy prioritizes viewing for support, permits only a few explicitly declared minor changes, and blocks sensitive actions in impersonation mode.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt quản trị viên thật với người dùng được chọn làm ngữ cảnh.
-- Xác định quyền hiệu lực theo nhiều điều kiện thay vì gộp quyền hai bên.
-- Thiết kế phiên impersonation có phạm vi, thời hạn và cơ chế thu hồi.
-- Giữ nguyên các ràng buộc trạng thái, phê duyệt và tách nhiệm vụ.
-- Xử lý token, cache, tác vụ nền và retry mà không làm mất căn cứ quyền.
-- Xây dựng kiểm thử cho việc đổi người dùng, vượt tenant và sử dụng phiên đã kết thúc.
+- Distinguish the real administrator from the user selected as context.
+- Determine effective permissions through multiple intersecting conditions rather than merging both sides' permissions.
+- Design impersonation sessions with scope, expiration, and revocation mechanisms.
+- Preserve state constraints, approvals, and separation of duties.
+- Handle tokens, caches, background tasks, and retries without losing authorization basis.
+- Build tests for switching users, crossing tenants, and using ended sessions.
 
-## 2. Danh tính thật, danh tính được đại diện và chế độ thao tác
+## 2. Real identity, impersonated identity, and operating mode
 
-### 2.1. Không thay thế toàn bộ danh tính
+### 2.1. Do not replace the entire identity
 
-Một request trong chế độ này cần phân biệt tối thiểu:
+A request in this mode must distinguish at minimum:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `operatorId` | Quản trị viên hoặc nhân viên hỗ trợ thực sự thao tác |
-| `operatorAuthSessionId` | Phiên xác thực thật của quản trị viên |
-| `subjectUserId` | Người dùng được chọn làm ngữ cảnh hỗ trợ |
-| `tenantId` | Phạm vi tenant đã được phép cho phiên này |
-| `impersonationSessionId` | Bản ghi phiên impersonation có thẩm quyền |
-| `sessionAuthorizationRevision` | Phiên bản của nội dung cấp quyền cho phiên |
-| `mode` | Chế độ bình thường hay impersonation |
+| `operatorId` | The administrator or support agent actually operating |
+| `operatorAuthSessionId` | The administrator's real authentication session |
+| `subjectUserId` | The user selected as the support context |
+| `tenantId` | The tenant scope authorized for this session |
+| `impersonationSessionId` | The authoritative impersonation session record |
+| `sessionAuthorizationRevision` | Revision of the authorization grant for the session |
+| `mode` | Normal mode or impersonation mode |
 
-Ví dụ S hỗ trợ U thì `operatorId=S`, `subjectUserId=U`. Mọi thay đổi vẫn phải truy ra S là người thực hiện. Không ghi U là người tự đăng nhập hoặc tự xác nhận chỉ vì U là subject của request.
+For example, if S supports U, then `operatorId=S` and `subjectUserId=U`. Every change must still trace back to S as the actor. Do not record U as having logged in or self-confirmed simply because U is the request subject.
 
-Không cần biết mật khẩu của U để xây dựng chức năng hỗ trợ này. Không đặt lại mật khẩu, lấy credential của U hoặc phát một phiên đăng nhập bình thường không phân biệt nguồn gốc để thay cho phiên impersonation được kiểm soát.
+Knowing U's password is not required to build this support feature. Never reset passwords, extract U's credentials, or issue an ordinary login session that strips origin provenance in place of a controlled impersonation session.
 
-### 2.2. Phân biệt ba căn cứ quyền
+### 2.2. Distinguishing three authorization bases
 
-| Chế độ | Căn cứ và cách xử lý |
+| Mode | Basis and handling |
 | --- | --- |
-| Người dùng thao tác bình thường | Dùng danh tính đã xác thực và quyền riêng của người đó |
-| Quản trị viên thao tác quản trị | Dùng quyền quản trị được cấp cho hành động quản trị cụ thể |
-| Quản trị viên impersonate người dùng | Dùng phiên impersonation và các giới hạn giao nhau của chế độ này |
+| Normal user action | Uses the user's authenticated identity and own permissions |
+| Administrator performing admin action | Uses admin permissions granted for the specific admin action |
+| Administrator impersonating a user | Uses the impersonation session and the intersecting constraints of this mode |
 
-Một thao tác bị từ chối khi impersonate không được tự chuyển sang dùng quyền quản trị để thành công. Nếu nhân viên hỗ trợ cần một hành động quản trị đặc biệt, phải vào luồng quản trị được cấp quyền tương ứng, với audit và phê duyệt riêng khi cần.
+An action denied during impersonation must not automatically fall back to using admin privileges to succeed. If an agent needs a special administrative action, they must enter the appropriately authorized admin flow, with separate auditing and approvals when needed.
 
-Tương tự, một phiên impersonation không được dùng quyền của subject để mở tiếp một phiên impersonation khác. Chế độ lồng nhau làm khó truy nguyên và dễ tạo đường vượt phạm vi; trong mô hình của bài, nó bị chặn.
+Similarly, an impersonation session must not use the subject's permissions to open another impersonation session. Nesting makes provenance hard to trace and easily creates scope-bypass paths; in this lesson's model, it is blocked.
 
-### 2.3. Selector từ client không phải bằng chứng quyền
+### 2.3. Client selectors are not proof of authorization
 
-Client có thể gửi `impersonationSessionId` để chọn ngữ cảnh. Backend phải tải phiên và kiểm tra ràng buộc với operator đã xác thực, phiên đăng nhập thật, subject, tenant và revision.
+The client can send `impersonationSessionId` to select a context. The backend must load the session and verify its binding to the authenticated operator, real login session, subject, tenant, and revision.
 
-Các giá trị như `X-User-Id`, `onBehalfOf`, `isAdmin`, `subjectRole` hoặc một `tenantId` trong body không tự tạo ra ngữ cảnh đáng tin. Chúng không được dùng để dựng principal mà bỏ qua phiên có thẩm quyền.
+Values such as `X-User-Id`, `onBehalfOf`, `isAdmin`, `subjectRole`, or a `tenantId` in the body do not establish a trusted context on their own. They must not be used to construct a principal while bypassing the authoritative session.
 
-Nếu request đã chỉ rõ chế độ impersonation nhưng phiên không hợp lệ hoặc đã kết thúc, phải từ chối hoặc yêu cầu chọn ngữ cảnh lại. Không âm thầm bỏ selector rồi xử lý bằng quyền quản trị bình thường: cùng một nút trên giao diện có thể tạo hiệu ứng mạnh hơn người thao tác tưởng.
+If a request explicitly specifies impersonation mode but the session is invalid or ended, reject it or ask to re-select the context. Never silently drop the selector and process under normal admin privileges: the same UI button could cause a stronger effect than the operator intended.
 
-## 3. Bất biến quyền và giới hạn hành động
+## 3. Permission invariants and action boundaries
 
-### 3.1. Quyền hiệu lực được giới hạn đồng thời
+### 3.1. Effective permissions are simultaneously bounded
 
-Với một hành động trên một đối tượng, cần đồng thời thỏa mãn:
+For an action on an object, all of the following must hold simultaneously:
 
 ```text
-Operator còn phiên xác thực thật hợp lệ.
-Operator còn quyền hỗ trợ đúng subject và tenant này.
-Phiên impersonation đang có hiệu lực và đúng ràng buộc.
-Subject còn đủ điều kiện được hỗ trợ theo chính sách.
-Subject có quyền trên hành động và đối tượng cụ thể.
-Allowlist của phiên cho phép hành động đó.
-Hành động không thuộc nhóm bị cấm trong chế độ impersonation.
-Các điều kiện nghiệp vụ khác vẫn được đáp ứng.
+Operator still has a valid real authentication session.
+Operator still has permission to support this exact subject and tenant.
+Impersonation session is currently valid and matches all bindings.
+Subject remains eligible for support under policy.
+Subject has permission for the specific action and object.
+Session allowlist permits that action.
+Action is not in the category prohibited in impersonation mode.
+All other business conditions remain satisfied.
 ```
 
-Có thể diễn đạt phần quyền trên hành động như:
+The action-level permission portion can be expressed as:
 
 ```text
 effectiveActions = subjectObjectActions
@@ -82,66 +82,66 @@ effectiveActions = subjectObjectActions
                    ∩ actionsPermittedBySupportPolicy
 ```
 
-Biểu thức này còn cần các điều kiện về operator, tenant, thời gian và trạng thái. Nó không phải phép hợp giữa quyền của quản trị viên và quyền của subject.
+This expression also requires conditions on operator, tenant, time, and state. It is not the union of the administrator's permissions and the subject's permissions.
 
-Ví dụ S có quyền quản trị xem mọi đơn hàng của tenant, U chỉ được xem đơn của dự án B. Khi S impersonate U, việc chọn một đơn thuộc dự án C phải bị từ chối theo phạm vi U. Ở chiều ngược lại, U có quyền duyệt hoàn tiền không đồng nghĩa phiên hỗ trợ được phép duyệt hoàn tiền.
+For example, S has admin permission to view all orders in the tenant, while U may only view orders in project B. When S impersonates U, selecting an order in project C must be denied based on U's scope. Conversely, the fact that U has permission to approve refunds does not mean the support session is allowed to approve refunds.
 
-### 3.2. Chính sách hành động minh họa
+### 3.2. Illustrative action policy
 
-| Hành động | Cách xử lý trong phiên hỗ trợ minh họa |
+| Action | Handling in the illustrative support session |
 | --- | --- |
-| Xem đơn hàng hoặc hồ sơ trong phạm vi U | Có thể cho phép, với phép chiếu dữ liệu phù hợp |
-| Xem cấu hình hiển thị | Có thể cho phép |
-| Sửa tùy chọn hiển thị nhỏ | Chỉ cho phép nếu phiên được cấp hành động này rõ ràng |
-| Phê duyệt thanh toán hoặc hoàn tiền | Chặn trong chế độ này |
-| Đổi tài khoản nhận tiền | Chặn |
-| Đổi mật khẩu, MFA hoặc credential | Chặn; dùng quy trình quản trị hoặc khôi phục riêng |
-| Tạo API key hoặc token đăng nhập của U | Chặn |
-| Cấp vai trò, tăng quyền hoặc mở impersonation tiếp | Chặn |
-| Xuất dữ liệu hàng loạt | Chặn nếu chưa có luồng và quyền riêng được thiết kế cho việc đó |
+| View orders or profiles within U's scope | May be permitted, with appropriate data projection |
+| View display settings | May be permitted |
+| Edit minor display preferences | Permitted only if the session is explicitly granted this action |
+| Approve payments or refunds | Blocked in this mode |
+| Change payout account | Blocked |
+| Change password, MFA, or credentials | Blocked; use dedicated admin or recovery workflows |
+| Create API keys or login tokens for U | Blocked |
+| Grant roles, escalate privileges, or chain impersonation | Blocked |
+| Bulk export data | Blocked unless a dedicated workflow and permission are designed for it |
 
-Quyền xem cũng không đồng nghĩa được đọc mọi trường mà U có thể nhìn thấy. Có thể cần che bí mật, dữ liệu xác thực hoặc trường không cần thiết cho việc hỗ trợ. Chính sách trả dữ liệu phải xét cả quyền đối tượng lẫn phép chiếu trường; việc endpoint dùng HTTP GET không chứng minh nội dung an toàn để trả.
+View permission also does not mean reading every field U can see. Secrets, authentication data, or fields unnecessary for support may need masking. Data-return policy must evaluate both object authorization and field projection; an endpoint using HTTP GET does not prove its contents are safe to return.
 
-### 3.3. Các bất biến cần giữ
+### 3.3. Invariants to preserve
 
-- Luôn truy được operator thật và subject trong mọi hiệu ứng phát sinh.
-- Một phiên chỉ ràng buộc với subject và tenant đã được cấp, không đổi qua tham số request.
-- Chỉ tạo hiệu ứng khi phiên, quyền nguồn và điều kiện đối tượng còn hợp lệ tại điểm quyết định.
-- Không dùng impersonation để thay cho xác nhận, chấp thuận hoặc MFA mà nghiệp vụ yêu cầu từ chính người dùng.
-- Không bỏ qua ngưỡng phê duyệt, trạng thái hoặc tách nhiệm vụ nhờ tên vai trò quản trị.
-- Retry không tạo thêm hiệu ứng, kéo dài phiên hoặc đổi căn cứ quyền.
-- Kết thúc, thu hồi hoặc hết hạn phiên phải chặn các yêu cầu mới theo hợp đồng hiệu lực đã chọn.
+- Always be able to trace both the real operator and the subject in every resulting side effect.
+- A session binds strictly to the granted subject and tenant, unchangeable via request parameters.
+- Produce side effects only when the session, source permissions, and object conditions are still valid at the decision point.
+- Do not use impersonation to substitute for confirmation, consent, or MFA that the business requires from the user themselves.
+- Do not bypass approval thresholds, state transitions, or separation of duties based on an admin role name.
+- Retries must not create duplicate side effects, extend the session, or change the authorization basis.
+- Session termination, revocation, or expiration must block new requests according to the chosen validity contract.
 
-## 4. Tạo phiên và kiểm soát vòng đời
+## 4. Session creation and lifecycle control
 
-### 4.1. Điều kiện mở phiên
+### 4.1. Conditions for opening a session
 
-Không chỉ kiểm tra `role == ADMIN`. Backend cần xác minh quyền mở phiên cho đúng subject, tenant và loại hỗ trợ. Một nhân viên có quyền xử lý ticket của tenant T1 không tự có quyền hỗ trợ T2.
+Do not check only `role == ADMIN`. The backend must verify permission to open a session for the specific subject, tenant, and support type. An agent authorized to handle tickets for tenant T1 does not automatically have permission to support T2.
 
-Các điều kiện có thể gồm:
+Conditions may include:
 
-- Phiên xác thực operator còn hiệu lực, đạt mức xác thực tăng cường theo chính sách.
-- Subject thuộc phạm vi được phép và không phải tài khoản hệ thống hoặc tài khoản đặc quyền bị cấm impersonate.
-- Có lý do và ticket hợp lệ nếu quy trình yêu cầu, không chỉ một chuỗi văn bản tùy ý để hợp thức hóa truy cập.
-- Đủ phê duyệt độc lập hoặc chấp thuận của người dùng nếu loại hỗ trợ này yêu cầu.
-- Danh sách hành động, thời hạn và phạm vi được backend quyết định trong giới hạn chính sách.
+- The operator's authentication session is valid and meets the step-up authentication level required by policy.
+- The subject is within an eligible scope and is not a system account or privileged account prohibited from impersonation.
+- A valid reason and ticket exist if required by workflow, not merely an arbitrary text string to legitimize access.
+- Sufficient independent approval or user consent exists if required for this support type.
+- The action list, duration, and scope are determined by the backend within policy bounds.
 
-Không lấy bằng chứng MFA của U để thay cho mức xác thực của S. Nếu cần một hành động mà chính U phải xác nhận, phiên hỗ trợ không được tự tạo xác nhận đó. Chấp thuận, khi có, phải gắn với đúng phạm vi và phiên bản nội dung; nó cũng không mở quyền ngoài phạm vi operator được cấp.
+Do not substitute U's MFA evidence for S's authentication level. If an action requires U's own confirmation, the support session must not fabricate that confirmation. Consent, when present, must bind to the exact scope and content revision; it also does not open permissions outside the operator's granted scope.
 
-### 4.2. State machine minh họa
+### 4.2. Illustrative state machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> PENDING_APPROVAL: Cần phê duyệt hoặc chấp thuận
-    REQUESTED --> ACTIVE: Đủ điều kiện không cần bước bổ sung
-    PENDING_APPROVAL --> ACTIVE: Đủ bằng chứng đúng revision
-    PENDING_APPROVAL --> REJECTED: Từ chối
-    REQUESTED --> CANCELLED: Hủy trước kích hoạt
-    PENDING_APPROVAL --> CANCELLED: Hủy
-    ACTIVE --> ENDED: Operator kết thúc
-    ACTIVE --> REVOKED: Thu hồi hoặc mất điều kiện
-    ACTIVE --> EXPIRED: Hết hạn tuyệt đối hoặc không hoạt động
+    REQUESTED --> PENDING_APPROVAL: Requires approval or consent
+    REQUESTED --> ACTIVE: Eligible without additional steps
+    PENDING_APPROVAL --> ACTIVE: Valid evidence for matching revision
+    PENDING_APPROVAL --> REJECTED: Rejected
+    REQUESTED --> CANCELLED: Cancelled before activation
+    PENDING_APPROVAL --> CANCELLED: Cancelled
+    ACTIVE --> ENDED: Operator ended session
+    ACTIVE --> REVOKED: Revoked or eligibility lost
+    ACTIVE --> EXPIRED: Absolute or idle expiration reached
     ENDED --> [*]
     REVOKED --> [*]
     EXPIRED --> [*]
@@ -149,9 +149,9 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Nhánh không cần phê duyệt bổ sung chỉ được backend chọn theo chính sách. Client không được đặt `approvalRequired=false` hoặc `state=ACTIVE` để tự mở phiên.
+The branch without additional approval may only be selected by the backend per policy. Clients must not set `approvalRequired=false` or `state=ACTIVE` to self-open a session.
 
-### 4.3. Bản ghi phiên nên cố định những gì?
+### 4.3. What should the session record pin down?
 
 ```text
 id, tenantId, operatorId, operatorAuthSessionId, subjectUserId
@@ -161,15 +161,15 @@ createdAt, validFrom, absoluteExpiresAt, idleExpiresAt
 state, sessionAuthorizationRevision, rowVersion
 ```
 
-Đổi subject phải tạo phiên mới, không sửa một bản ghi đang dùng từ U sang V. Mở rộng hành động hoặc đổi tenant cũng phải qua quy tắc cấp quyền mới, không để một phê duyệt chỉ đọc trở thành quyền sửa.
+Changing the subject must create a new session, rather than mutating a live record from U to V. Expanding actions or switching tenants must also go through new authorization rules, preventing a read-only approval from turning into write access.
 
-Phân biệt revision nội dung cấp quyền với version hàng dùng kiểm soát đồng thời. Cập nhật thời điểm hoạt động cuối không nhất thiết làm thay revision nội dung; mở rộng phạm vi thì có thể phải vô hiệu hóa bằng chứng và token cũ.
+Distinguish the authorization content revision from the row version used for concurrency control. Updating last-activity timestamps does not necessarily change the content revision; expanding scope may require invalidating old evidence and tokens.
 
-Thời hạn có thể gồm hạn tuyệt đối và hạn không hoạt động. Nếu cập nhật hạn không hoạt động, không được vượt hạn tuyệt đối. Đọc lại kết quả retry không tự gia hạn một phiên đã hết hạn hoặc làm sống lại phiên đã kết thúc.
+Expiration may include both an absolute limit and an idle timeout. When updating the idle limit, never exceed the absolute limit. Re-reading a retry result must not automatically extend an expired session or revive an ended one.
 
-## 5. Ví dụ kết hợp điều kiện quyền trong Java
+## 5. Example of combining permission conditions in Java
 
-Ví dụ dùng cú pháp Java 17. Các record biểu thị dữ liệu nội bộ đã được xác thực hoặc tải từ nguồn có thẩm quyền, không phải DTO được nhận trực tiếp từ JSON của client. `Evidence` phải được xây cho đúng subject, hành động và đối tượng đang xét từ quyền hiện tại.
+The example uses Java 17 syntax. The records represent internal data already validated or loaded from authoritative sources, not DTOs deserialized directly from client JSON. `Evidence` must be constructed for the exact subject, action, and object under evaluation from current permissions.
 
 ```java
 import java.time.Instant;
@@ -263,23 +263,23 @@ public final class ImpersonationPolicy {
 }
 ```
 
-Bộ kết hợp trên không tự truy cập cơ sở dữ liệu hoặc xác thực chữ ký. Một client tự gửi các cờ `operatorMayImpersonateSubject=true` và `subjectEligible=true` không tạo ra `Evidence` hợp lệ. Tầng ứng dụng phải chịu trách nhiệm về nguồn và độ mới của dữ liệu này.
+This combiner does not access a database or verify signatures on its own. A client submitting `operatorMayImpersonateSubject=true` and `subjectEligible=true` flags does not produce valid `Evidence`. The application layer is responsible for the source and freshness of this data.
 
-Đối với thao tác xem, sau quyết định quyền vẫn cần áp dụng chính sách trường dữ liệu, phân trang và giới hạn trả kết quả. Đối với thao tác ghi, còn cần điều kiện trạng thái, version đối tượng, ràng buộc nghiệp vụ và khả năng thực thi. `permits=true` không được dùng như cách bỏ qua các bước đó.
+For view operations, after the permission decision, field data policies, pagination, and result limits still must be applied. For write operations, state preconditions, object version, business constraints, and executability are also required. `permits=true` must never be used to bypass those steps.
 
-## 6. Transaction, trạng thái nghiệp vụ và idempotency
+## 6. Transactions, business state, and idempotency
 
-### 6.1. Điểm quyết định cần rõ ràng
+### 6.1. Decision point must be explicit
 
-Trong mô hình minh họa, thời điểm quyết định được lấy sau khi đã khóa hoặc xác minh nhất quán phiên và đối tượng, ngay trước khi thực hiện hành động. Quyền phiên, quyền hiện tại và trạng thái nghiệp vụ được kiểm tra cho cùng hành động này.
+In the illustrative model, the decision timestamp is read after locking or consistently verifying the session and object, immediately before executing the action. Session permissions, current permissions, and business state are checked for this same action.
 
-Một transaction đã được quyết định hợp lệ có thể commit sau thời điểm quyết định. Không diễn giải mô hình đó thành bảo đảm so thời hạn với đúng thời điểm commit vật lý. Điều cần giữ là các luồng thu hồi, kết thúc và sử dụng phiên được phối hợp theo cùng thứ tự giao dịch và quy tắc thời gian.
+A transaction decided valid may commit after the decision timestamp. Do not interpret that model as a guarantee of comparing expiration against the exact physical commit time. What must hold is that revocation, termination, and session usage flows coordinate under the same transaction ordering and time rules.
 
-Nếu quyền hoặc phiên nằm ở dịch vụ khác, một transaction cục bộ không tự ngăn chúng thay đổi ở bên ngoài. Cần xác định hợp đồng về hiệu lực quyết định quyền, độ mới, thu hồi và kiểm tra tại dịch vụ tạo hiệu ứng; không tuyên bố thu hồi tức thời nếu thực tế chỉ đồng bộ trễ bằng cache hoặc sự kiện.
+If permissions or the session reside in another service, a local transaction does not prevent them from changing externally. Define the contract for authorization decision validity, freshness, revocation, and checks at the effect-producing service; never claim immediate revocation if reality only syncs lazily via cache or events.
 
-### 6.2. Luồng thực thi minh họa
+### 6.2. Illustrative execution flow
 
-Mã giả sau giả định phiên, quyền cần phối hợp, đối tượng và các ghi nghiệp vụ nằm trong cùng miền giao dịch. Ví dụ dùng một hành động ghi đã được phiên cho phép, như sửa tùy chọn hiển thị; các hành động bị cấm không đi đến bước tạo hiệu ứng.
+The pseudocode below assumes the session, permissions requiring coordination, object, and business writes reside in the same transactional domain. The example uses a write action allowed by the session, such as updating a display preference; prohibited actions never reach the effect-producing step.
 
 ```java
 TrustedContext context = authentication.requireImpersonationContext(request);
@@ -332,108 +332,108 @@ return transaction.required(() -> {
 });
 ```
 
-Phải bảo đảm `claimOrLock` dựa vào ràng buộc duy nhất và xử lý tranh chấp. Tìm không thấy key rồi tạo mà không có ràng buộc duy nhất vẫn cho phép hai request cùng chạy.
+Ensure `claimOrLock` relies on a unique constraint and handles contention. Looking up a missing key and then inserting without a unique constraint still allows two concurrent requests to run together.
 
-Chỉ trả thành công sau commit. Nếu ghi đối tượng, ghi audit bắt buộc hoặc lưu kết quả thất bại, rollback các thay đổi trong transaction. Nếu phát sự kiện sang hệ thống khác, outbox giúp lưu ý định cùng hiệu ứng; consumer vẫn phải xử lý trùng và kiểm tra ngữ cảnh phù hợp.
+Return success only after commit. If writing the object, mandatory audit log, or result storage fails, roll back all changes in the transaction. If publishing events to another system, an outbox durably records intent alongside the effect; consumers must still handle duplicates and verify appropriate context.
 
-### 6.3. Không dùng subject để vượt quy tắc phê duyệt
+### 6.3. Do not use the subject to bypass approval rules
 
-Trong chính sách minh họa, phê duyệt hoàn tiền và các hành động tài chính nhạy cảm đã bị chặn. Ràng buộc nghiệp vụ vẫn cần nằm ở tầng dùng chung để endpoint khác hoặc một chính sách tương lai không bỏ qua chúng.
+In the illustrative policy, refund approvals and sensitive financial actions are blocked. Business constraints still must reside in a shared layer so other endpoints or a future policy cannot bypass them.
 
-Ví dụ, nếu một quy trình đặc thù được thiết kế cho phép một hành động duyệt trong chế độ đại diện, điều kiện không chỉ là `subjectUserId != createdBy`. Phải xét những danh tính mà quy tắc tách nhiệm vụ áp dụng, bao gồm người thao tác thật và người được đại diện. Operator tạo hồ sơ rồi impersonate một quản lý không được tự biến mình thành một người duyệt độc lập.
+For example, if a specialized workflow is designed to allow an approval action in impersonation mode, the condition is not merely `subjectUserId != createdBy`. All identities to which separation-of-duties rules apply must be considered, including both the real operator and the represented user. An operator who created a case and then impersonates a manager must not turn themselves into an independent approver.
 
-Tương tự, quyền của subject chỉ bao phủ một ngưỡng số lượng hoặc giá trị thì không được mang thêm quyền quản trị vào để tăng ngưỡng. Thay đổi số lượng sau duyệt, sửa giá hoặc bỏ bước trạng thái vẫn phải bị chặn như ở các luồng bình thường.
+Similarly, if the subject's permissions cover only a certain quantity or value threshold, admin privileges must not be brought in to raise that threshold. Modifying quantities after approval, editing prices, or skipping state steps must still be blocked just as in normal flows.
 
-### 6.4. Phạm vi idempotency phải chứa ngữ cảnh impersonation
+### 6.4. Idempotency scope must include the impersonation context
 
-Nếu chỉ dùng `(operatorId, key)`, một key đã dùng khi hỗ trợ U có thể bị đọc lại khi operator chuyển sang V. Kết quả cũ có thể làm lộ dữ liệu hoặc gắn sai hiệu ứng. Phạm vi trong ví dụ bao gồm tenant, operator, phiên xác thực thật, phiên impersonation, subject và loại hành động.
+If only `(operatorId, key)` is used, a key used while supporting U could be re-read when the operator switches to V. Old results could leak data or attach effects to the wrong target. The scope in the example includes tenant, operator, real auth session, impersonation session, subject, and action type.
 
-Fingerprint cần bao phủ ý định chuẩn hóa như đối tượng, version, hành động và payload ảnh hưởng nghiệp vụ. Cùng key khác nội dung phải bị từ chối, không lấy kết quả của một subject hoặc đối tượng khác.
+The fingerprint must cover the canonicalized intent, such as object, version, action, and business-impacting payload. Same key with different content must be rejected, rather than returning the result of another subject or object.
 
-Idempotency của API không thay thế tính duy nhất nghiệp vụ. Hai key khác nhau vẫn không được tạo cùng hiệu ứng vốn chỉ được phép một lần trên một hồ sơ. Ngược lại, hai hành động thực sự khác nhau trong cùng phiên không nên bị gộp chỉ vì có payload giống nhau.
+API idempotency does not replace business uniqueness. Two different keys still must not produce the same side effect that is permitted only once per record. Conversely, two genuinely distinct actions in the same session should not be collapsed solely because they share similar payloads.
 
-Khi retry sau commit, kết quả gốc chỉ được trả nếu còn quyền đọc theo ngữ cảnh hiện tại. Phiên đã kết thúc không được tiếp tục đọc dữ liệu qua một đường cache kết quả bỏ qua kiểm tra. Khi transaction rollback rồi chạy lại, phải đánh giá lại thời gian, phiên, quyền và trạng thái thay vì dùng một quyết định cũ.
+When retrying after commit, the original result may be returned only if read permission still holds under the current context. An ended session must not continue reading data through a result-cache path that skips checks. When a transaction rolls back and retries, time, session, permissions, and state must be re-evaluated instead of reusing a stale decision.
 
-## 7. Token, cookie, cache và dịch vụ phía sau
+## 7. Tokens, cookies, caches, and downstream services
 
-### 7.1. Không phát credential bình thường của subject
+### 7.1. Do not issue ordinary subject credentials
 
-Credential dành cho phiên hỗ trợ cần giữ được dấu hiệu đây là impersonation, subject, operator, tenant, phiên nguồn và revision liên quan. Thời hạn sử dụng không được mở rộng ra ngoài hợp đồng của phiên. Chữ ký hợp lệ chỉ bảo vệ tính xác thực của dữ liệu token; nó không chứng minh phiên vẫn đang được phép sử dụng sau thu hồi.
+Credentials for a support session must preserve markers indicating impersonation, subject, operator, tenant, source session, and relevant revision. Their usable lifetime must not extend beyond the session contract. A valid signature only protects the authenticity of token claims; it does not prove the session is still permitted after revocation.
 
-Backend phải kiểm tra token có đúng hệ thống nhận, phạm vi và ràng buộc với phiên thật hay không. Không chấp nhận token của một phiên impersonation như credential bình thường để đổi mật khẩu, tạo khóa hoặc truy cập một ứng dụng khác ngoài phạm vi.
+The backend must verify whether the token matches the target system, scope, and binding to the real session. Never accept an impersonation session token as an ordinary credential to change passwords, create keys, or access another application outside scope.
 
-Nếu operator đăng xuất hoặc phiên xác thực thật bị thu hồi, các phiên impersonation liên kết phải mất căn cứ sử dụng theo chính sách. Không để token subject tiếp tục hoạt động độc lập chỉ vì thời gian hết hạn của nó còn dài.
+If the operator logs out or the real auth session is revoked, linked impersonation sessions must lose their basis for use per policy. Never let a subject token keep operating independently just because its expiration timestamp is far off.
 
-### 7.2. Tách ngữ cảnh giữa các tab và request
+### 7.2. Separating context across tabs and requests
 
-Cookie thường được chia sẻ giữa các tab trong cùng phạm vi cookie. Nếu ứng dụng chỉ lưu một biến “đang hỗ trợ user nào” toàn cục, tab hỗ trợ U có thể gửi request sau khi tab khác đã chuyển sang V.
+Cookies are typically shared across tabs within the same cookie scope. If the application only stores a global "which user is currently being supported" variable, a tab supporting U might send a request after another tab has switched to V.
 
-Backend cần ngữ cảnh phiên rõ ràng cho mỗi request và kiểm tra ràng buộc, thay vì suy từ một biến giao diện. Nếu sản phẩm hỗ trợ nhiều tab hoặc nhiều phiên, thiết kế selector và credential tương ứng để request không âm thầm đổi subject. Selector vẫn là dữ liệu cần kiểm tra; nó không tự mang quyền.
+The backend needs an explicit session context per request and binding verification, rather than inferring from a UI variable. If the product supports multiple tabs or multiple sessions, design selectors and credentials accordingly so requests do not silently switch subjects. Selectors remain data to be verified; they do not confer authority on their own.
 
-Giao diện nên hiển thị rõ operator đang hỗ trợ ai, tenant nào, phạm vi nào và thời hạn nào, cùng thao tác kết thúc. Banner giúp giảm nhầm lẫn nhưng không thay kiểm soát backend. Các endpoint tạo, dùng và kết thúc phiên vẫn phải có kiểm soát request giả mạo và bảo vệ credential phù hợp với cách xác thực được chọn.
+The UI should clearly display whom the operator is supporting, which tenant, what scope, and what expiration, along with a termination control. A banner reduces confusion but does not replace backend controls. Endpoints that create, use, and terminate sessions still require anti-CSRF controls and credential protection suited to the chosen authentication mechanism.
 
-### 7.3. Không làm mất actor khi gọi dịch vụ khác
+### 7.3. Do not lose the actor when calling downstream services
 
-Một dịch vụ nhận request từ backend có quyền mạnh không được bỏ qua ngữ cảnh ban đầu. Nếu backend gọi dịch vụ hoàn tiền bằng service account, dịch vụ phía sau không được tự hiểu rằng mọi hành động được service account gửi đều là thao tác quản trị trực tiếp.
+A downstream service receiving requests from a privileged backend must not ignore the original context. If the backend calls the refund service using a service account, the downstream service must not assume every action sent by that service account is a direct administrative operation.
 
-Ngữ cảnh truyền tiếp cần giữ operator, subject, tenant, phiên, hành động và căn cứ được phép theo một cơ chế được xác thực giữa các dịch vụ. Header tùy ý do client gửi không phải bằng chứng. Xác thực được danh tính dịch vụ gọi cũng chưa chứng minh chủ thể ban đầu có quyền trên đối tượng.
+Forwarded context must preserve operator, subject, tenant, session, action, and authorized basis through an authenticated inter-service mechanism. Arbitrary client-sent headers are not proof. Authenticating the calling service identity does not prove the original principal has permission on the object.
 
-Mỗi dịch vụ tạo hiệu ứng phải thực thi chính sách thuộc trách nhiệm của mình hoặc xác minh một quyết định có phạm vi, hiệu lực và nguồn đáng tin. Không để việc đi qua một endpoint nội bộ biến quyền hỗ trợ chỉ đọc thành quyền ghi.
+Every effect-producing service must enforce the policies under its responsibility or verify a decision with trusted scope, validity, and origin. Never let routing through an internal endpoint turn read-only support access into write permissions.
 
-### 7.4. Cache không được trộn hai căn cứ quyền
+### 7.4. Caches must not mix two authorization bases
 
-Key cache quyền và dữ liệu cần phân biệt những thành phần ảnh hưởng kết quả: tenant, subject, mode, phạm vi phiên, revision và đối tượng hoặc phép chiếu liên quan. Một key chung theo user ID có thể trả dữ liệu quản trị cho phiên impersonation hoặc trộn dữ liệu giữa tenant.
+Permission and data cache keys must distinguish the components that affect the outcome: tenant, subject, mode, session scope, revision, and relevant object or projection. A shared key keyed solely by user ID can return admin data to an impersonation session or mix data across tenants.
 
-Quyền bị từ chối trong chế độ impersonation không được lấy kết quả `allowed=true` đã cache cho operator ở chế độ quản trị. Cache dữ liệu cũng cần tránh tái dùng một bản trả đủ trường cho bản trả có che trường.
+Permissions denied in impersonation mode must not pull a cached `allowed=true` result stored for the operator in admin mode. Data caches must also avoid reusing a full-field response for a masked-field response.
 
-Nếu hệ thống yêu cầu thu hồi có hiệu lực ngay theo thứ tự giao dịch, phải có nguồn quyết định hoặc giao thức bảo đảm độ mới tương ứng. TTL ngắn và cập nhật theo sự kiện trễ chỉ cung cấp một hợp đồng khác; không tự bảo đảm thu hồi tức thời.
+If the system requires revocation to take effect immediately in transactional order, there must be an authoritative decision source or protocol providing corresponding freshness guarantees. Short TTLs and delayed event-based invalidation provide a different contract; they do not guarantee immediate revocation on their own.
 
-## 8. Kết thúc phiên, thu hồi và tác vụ bất đồng bộ
+## 8. Session termination, revocation, and asynchronous tasks
 
-### 8.1. Kết thúc là một thay đổi quyền phía server
+### 8.1. Termination is a server-side permission change
 
-Nút “kết thúc hỗ trợ” phải cập nhật trạng thái phiên có thẩm quyền, không chỉ xóa banner hoặc chuyển trang. Token hoặc selector đã sao chép trước đó phải bị chặn theo trạng thái mới và hợp đồng thu hồi.
+The "end support" button must update the authoritative session state, not merely hide a banner or redirect the page. Previously copied tokens or selectors must be blocked according to the new state and revocation contract.
 
-Luồng kết thúc cần xác minh người có quyền kết thúc phiên, kiểm soát tranh chấp rồi lưu `ENDED` cùng thời điểm và lý do. Thu hồi bởi người quản trị có thẩm quyền có thể dùng `REVOKED`; hết hạn dùng điều kiện thời gian ngay trong đường xử lý request, không đợi worker đổi nhãn.
+The termination flow must verify who is authorized to end the session, handle contention, and store `ENDED` along with timestamp and reason. Revocation by an authorized administrator can use `REVOKED`; expiration uses time conditions directly in the request path rather than waiting for a worker to relabel the row.
 
-Một phiên impersonation kết thúc không tương đương việc người dùng U tự đăng xuất. Audit cần ghi sự kiện thuộc operator và phiên hỗ trợ. Nếu phải thực hiện thêm một hành động bảo mật trên tài khoản U, đó là một hành động quản trị riêng có căn cứ rõ ràng.
+An ended impersonation session is not equivalent to user U logging out. Audit logs must record the event under the operator and support session. If an additional security action must be taken on U's account, that is a separate administrative action with a clear basis.
 
-### 8.2. Request đang chạy tranh chấp với kết thúc phiên
+### 8.2. In-flight requests contending with session termination
 
-Trong mô hình dữ liệu cùng transaction, request tạo hiệu ứng và lệnh kết thúc cùng khóa hoặc kiểm tra phiên bản phiên:
+In a single-transaction data model, the effect-producing request and the termination command both lock or check the session version:
 
-- Nếu hành động được quyết định và commit trước theo thứ tự giao dịch, kết thúc phiên không tự xóa hiệu ứng hợp lệ đó.
-- Nếu kết thúc hoặc thu hồi được commit trước điểm quyết định của hành động, request phải bị từ chối.
-- Nếu transaction bị xung đột rồi retry, nó phải đọc trạng thái phiên mới, không dùng một kết quả quyền đã đọc trước đó.
+- If the action is decided and committed first in transaction order, ending the session does not automatically erase that valid effect.
+- If termination or revocation commits before the action's decision point, the request must be denied.
+- If a transaction encounters a conflict and retries, it must read the latest session state rather than reusing a previously read permission result.
 
-Chỉ xóa token ở trình duyệt không phân xử được tranh chấp này. Một worker, tab cũ hoặc request đã gửi vẫn có thể tiếp tục đến server.
+Merely deleting a token in the browser cannot arbitrate this contention. A worker, an old tab, or an already-sent request may still arrive at the server.
 
-### 8.3. Phân biệt ý định đang chờ với hiệu ứng đã được cho phép
+### 8.3. Distinguishing pending intents from already-authorized effects
 
-Có hai loại công việc nền cần xử lý khác nhau:
+There are two types of background work that require different handling:
 
-| Loại công việc | Cách hiểu quyền |
+| Work type | Permission semantics |
 | --- | --- |
-| Ý định mới được xếp hàng, chưa có quyết định nghiệp vụ cuối | Worker phải kiểm tra lại phiên, quyền và trạng thái khi thực thi |
-| Phát sự kiện hoặc hoàn tất bước kỹ thuật của một hiệu ứng đã được cho phép và commit | Dùng định danh hiệu ứng cùng giao thức đã thiết kế; kết thúc phiên không tự phủ nhận sự kiện đã xảy ra |
+| Newly queued intent without a final business decision | Worker must re-check session, permissions, and state upon execution |
+| Publishing events or completing technical steps of an already-authorized and committed effect | Use the effect identifier and designed protocol; ending the session does not negate an event that already occurred |
 
-Ví dụ, một yêu cầu sửa chưa được thực hiện không được chờ đến sau khi phiên hết hạn rồi chạy bằng toàn quyền service account. Ngược lại, một sự kiện về thay đổi tùy chọn đã commit có thể được phát sau khi phiên kết thúc, miễn consumer chỉ thực hiện đúng ý định đã được ghi nhận và chống trùng.
+For example, an unexecuted edit request must not wait until after the session expires and then run with full service-account privileges. Conversely, an event for a committed preference change can be published after the session ends, provided the consumer executes only the recorded intent and enforces deduplication.
 
-Không dùng trạng thái phiên làm lý do phát lại cả hành động gốc. Cũng không giữ một credential của subject vô thời hạn trong message để worker có thể tùy ý mở rộng công việc.
+Do not use session state as a reason to replay the entire original action. Also do not hold a subject credential indefinitely inside a message so a worker can arbitrarily expand the work.
 
-### 8.4. Giữ ngữ cảnh an toàn trong tiến trình
+### 8.4. Keeping context safe inside processes
 
-Không đổi một biến `currentUser` dùng chung trong singleton rồi xử lý các request khác trên cùng đối tượng. Ngữ cảnh xác thực cần có phạm vi request và giữ đủ operator, subject, mode cùng phiên.
+Do not mutate a shared `currentUser` variable in a singleton and then process other requests against the same object. Authentication context must be request-scoped and carry full operator, subject, mode, and session details.
 
-Nếu dùng ngữ cảnh gắn với luồng, phải dọn hoặc khôi phục đúng khi kết thúc, kể cả khi có ngoại lệ. Với tác vụ bất đồng bộ hoặc thread pool, truyền ngữ cảnh có chủ đích và kiểm tra tại điểm dùng; không dựa vào giả định rằng ngữ cảnh của request trước vẫn đúng hoặc tự được sao chép an toàn.
+If using thread-bound context, clean up or restore it properly on completion, even when exceptions occur. For async tasks or thread pools, propagate context explicitly and verify at the point of use; never rely on assumptions that the previous request's context is still accurate or safely copied automatically.
 
-Một lỗi rò ngữ cảnh có thể khiến request bình thường của U, request quản trị của S hoặc tác vụ của tenant khác bị xử lý dưới subject sai. Đây là vấn đề ràng buộc danh tính, không chỉ là lỗi hiển thị tên người dùng.
+A context-leak bug can cause U's normal requests, S's admin requests, or another tenant's tasks to run under the wrong subject. This is an identity-binding failure, not merely a username display glitch.
 
-## 9. Audit, dữ liệu trả về và quan sát vận hành
+## 9. Audit, returned data, and operational observability
 
-### 9.1. Audit phải giữ nguồn gốc thật
+### 9.1. Audit must preserve true provenance
 
-Một bản ghi quyết định hoặc hiệu ứng nên chứa:
+A decision or effect record should contain:
 
 ```text
 operatorId, operatorAuthSessionId, subjectUserId, tenantId
@@ -444,124 +444,122 @@ reasonOrTicketReference, approvalOrConsentReference
 businessOperationId, correlationId
 ```
 
-Với một thay đổi dữ liệu, lưu thông tin trước và sau phù hợp với yêu cầu truy nguyên, đồng thời hạn chế trường nhạy cảm. Giao diện lịch sử có thể thể hiện “S thay đổi trong phiên hỗ trợ U”, thay vì ghi “U đã thực hiện”.
+For a data change, store before and after information commensurate with traceability requirements while restricting sensitive fields. History UIs can display "S changed during support session for U", instead of recording "U performed it".
 
-Impersonation không được tự tạo các bằng chứng như “U đã đồng ý điều khoản”, “U đã xác nhận thanh toán” hoặc “U đã hoàn tất MFA”. Đó là các sự kiện có ý nghĩa nghiệp vụ khác với thao tác hỗ trợ của S.
+Impersonation must never fabricate evidence such as "U accepted the terms", "U confirmed the payment", or "U completed MFA". Those are events with different business semantics from S's support actions.
 
-### 9.2. Audit cho truy cập đọc và cho retry
+### 9.2. Auditing read access and retries
 
-Thao tác đọc có thể không thay đổi đối tượng nhưng vẫn truy cập dữ liệu nhạy cảm. Trong chính sách yêu cầu audit truy cập, cần ghi được operator, subject, phạm vi và kết quả trước khi trả nội dung được bảo vệ theo hợp đồng vận hành.
+Read operations may not modify objects yet still access sensitive data. Where policy requires access auditing, operator, subject, scope, and outcome must be recorded before returning protected content per operational contract.
 
-Với thao tác ghi, bản ghi audit bắt buộc có thể được lưu cùng transaction nghiệp vụ. Nếu hệ thống chuyển log đến một nơi tập trung, có thể dùng bản ghi bền vững hoặc outbox cục bộ theo thiết kế; mất kết nối đến nơi nhận không được biến thành khoảng trống audit không thể phục hồi.
+For write operations, mandatory audit records can be saved in the same business transaction. If logs are shipped to a central store, durable local records or an outbox can be used per design; losing connectivity to the destination must not turn into an unrecoverable audit gap.
 
-Retry trả kết quả đã lưu có thể tạo một sự kiện truy cập hoặc replay riêng, tham chiếu hiệu ứng gốc. Không tạo lại bản ghi như thể vừa có một thay đổi nghiệp vụ mới. Ngược lại, không trả dữ liệu cache mà bỏ qua quyền đọc hiện tại và ghi nhận truy cập khi chính sách yêu cầu.
+Retries returning stored results can generate a separate access or replay event referencing the original effect. Do not emit another record as if a new business change just occurred. Conversely, never return cached data while skipping current read permissions and access logging when required by policy.
 
-### 9.3. Hạn chế dữ liệu và điều tra bất thường
+### 9.3. Data minimization and anomaly investigation
 
-Không ghi password, access token, credential của subject hoặc toàn bộ dữ liệu nhạy cảm vào log. Người có quyền mở phiên hỗ trợ cũng không mặc nhiên có quyền chỉnh sửa audit của mình.
+Do not write passwords, access tokens, subject credentials, or full sensitive payloads into logs. People authorized to open support sessions also do not implicitly get permission to edit their own audit logs.
 
-Các tín hiệu đáng theo dõi gồm:
+Signals worth monitoring include:
 
-- Một operator mở nhiều phiên hoặc chọn nhiều subject trong thời gian ngắn.
-- Cố mở phiên cho tài khoản đặc quyền hoặc tenant ngoài phạm vi ticket.
-- Gọi nhiều hành động bị cấm như hoàn tiền, đổi tài khoản nhận tiền hoặc cấp vai trò.
-- Cố dùng selector, token hoặc revision cũ sau khi phiên kết thúc.
-- Lỗi cache trả dữ liệu sai mode, subject hoặc phép chiếu trường.
-- Nhiều truy cập nhỏ nhằm vượt phạm vi đối tượng hoặc giới hạn xuất dữ liệu của phiên.
+- An operator opening many sessions or selecting many subjects in a short timeframe.
+- Attempts to open sessions for privileged accounts or tenants outside ticket scope.
+- Repeated attempts to invoke prohibited actions like refunds, payout account changes, or role grants.
+- Attempts to reuse stale selectors, tokens, or revisions after session closure.
+- Cache bugs returning data for the wrong mode, subject, or field projection.
+- Many small accesses aimed at bypassing object scope or session export limits.
 
-Đối soát có thể tìm hiệu ứng ghi thiếu operator thật, hiệu ứng gắn với phiên không có bằng chứng cấp quyền hoặc hành động vượt allowlist. Khi phát hiện, điều tra căn cứ tại thời điểm quyết định; không sửa lịch sử thành hành động của U để làm dữ liệu trông nhất quán.
+Reconciliation can look for effects missing the real operator, effects tied to sessions lacking authorization evidence, or actions exceeding the allowlist. When detected, investigate the basis at decision time; never rewrite history as U's action to make data look consistent.
 
-## 10. Các tình huống kiểm thử tấn công logic
+## 10. Testing logic attack scenarios
 
-### 10.1. Danh tính và phạm vi đối tượng
+### 10.1. Identity and object scope
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to verify |
 | --- | --- |
-| S có quyền hỗ trợ U trong T1 và xem đơn thuộc phạm vi U | Cho phép nếu phiên, thời gian và các điều kiện khác hợp lệ |
-| S biết ID của phiên do operator khác tạo | Không sử dụng được vì sai operator hoặc phiên xác thực thật |
-| Đổi `subjectUserId` trong body hoặc header | Không đổi subject đã được ràng buộc |
-| Đổi tenant hoặc chọn đối tượng T2 | Từ chối theo phạm vi phiên và đối tượng |
-| S có quyền quản trị rộng nhưng U không xem được đơn C | Chế độ impersonation vẫn từ chối xem C |
-| U có quyền hoàn tiền nhưng phiên chỉ xem | Không được hoàn tiền |
-| Giả `isAdmin`, `approved`, `operatorId` hoặc `mode` trong payload | Không tạo ngữ cảnh có thẩm quyền |
-| Target là tài khoản hệ thống hoặc đặc quyền bị chính sách cấm | Không mở phiên hỗ trợ |
-| Dùng impersonation để mở một phiên impersonation tiếp | Từ chối theo chính sách không lồng nhau |
-| Request impersonation không hợp lệ nhưng operator có quyền quản trị | Không tự rơi về chế độ quản trị để thực hiện |
+| S has permission to support U in T1 and views an order in U's scope | Permitted if session, time, and all other conditions are valid |
+| S knows the ID of a session created by another operator | Unusable due to operator or real auth session mismatch |
+| Changing `subjectUserId` in body or header | Does not change the bound subject |
+| Changing tenant or selecting a T2 object | Denied per session and object scope |
+| S has broad admin permissions, but U cannot view order C | Impersonation mode still denies viewing C |
+| U has refund permission, but session is view-only | Refund is not allowed |
+| Forging `isAdmin`, `approved`, `operatorId`, or `mode` in payload | Does not establish an authoritative context |
+| Target is a system or privileged account prohibited by policy | Cannot open support session |
+| Using impersonation to open another impersonation session | Denied per no-nesting policy |
+| Invalid impersonation request, though operator has admin permissions | Does not fall back to admin mode to execute |
 
-### 10.2. Trạng thái, thời gian và dữ liệu
+### 10.2. State, time, and data
 
-| Tình huống | Bất biến cần giữ |
+| Scenario | Invariant to uphold |
 | --- | --- |
-| Chưa đủ phê duyệt hoặc chấp thuận bắt buộc | Không chuyển sang ACTIVE hoặc sử dụng quyền |
-| Phê duyệt chỉ đọc rồi client thêm quyền sửa | Không áp dụng bằng chứng của nội dung cũ |
-| Quyết định đúng thời điểm hết hạn tuyệt đối | Từ chối do khoảng hiệu lực không bao gồm mốc kết thúc |
-| Đã hết hạn không hoạt động nhưng nhãn vẫn ACTIVE | Vẫn từ chối theo thời gian có thẩm quyền |
-| Operator mất quyền hỗ trợ hoặc bị thu hồi phiên đăng nhập thật | Không tiếp tục bằng token impersonation cũ theo mô hình hiệu lực đã chọn |
-| Subject mất quyền trên đối tượng | Quyết định mới không dùng quyền subject đã cũ |
-| Subject bị khóa và chính sách không cho impersonate tài khoản khóa | Từ chối; nếu cần xem hồ sơ quản trị thì dùng luồng quản trị riêng |
-| Trả dữ liệu từ cache quản trị vào phiên chỉ xem có che trường | Không làm lộ trường ngoài phép chiếu được cấp |
-| Hai tab hỗ trợ hai người khác nhau | Request giữ đúng subject và phiên, không phụ thuộc trạng thái giao diện chung |
-| Kết thúc phiên rồi gửi lại token hoặc selector cũ | Không tạo hiệu ứng mới hoặc đọc cache kết quả vượt quyền |
+| Missing required approval or consent | Does not transition to ACTIVE or grant permissions |
+| Read-only approval followed by client adding write permissions | Evidence from old content does not apply |
+| Decision exactly at absolute expiration | Denied because validity interval excludes end timestamp |
+| Idle timeout expired while label remains ACTIVE | Still denied based on authoritative time |
+| Operator loses support permission or real login session is revoked | Cannot continue using old impersonation token per chosen validity model |
+| Subject loses permission on object | New decisions do not use stale subject permissions |
+| Subject is locked and policy forbids impersonating locked accounts | Denied; use dedicated admin flow if profile inspection is needed |
+| Returning data from admin cache to a masked view-only session | Does not leak fields outside granted projection |
+| Two tabs supporting two different people | Requests preserve exact subject and session, independent of shared UI state |
+| Ending session and resending old token or selector | Does not create new effects or read result cache past permissions |
 
-### 10.3. Bất biến nghiệp vụ, retry và đồng thời
+### 10.3. Business invariants, retries, and concurrency
 
-| Tình huống | Kết quả bắt buộc |
+| Scenario | Required outcome |
 | --- | --- |
-| Dùng chế độ hỗ trợ để sửa giá, ngưỡng hoặc trạng thái vượt allowlist | Bị chặn tại backend và tầng nghiệp vụ liên quan |
-| Operator tạo hồ sơ rồi đại diện cho một người duyệt | Không vượt quy tắc tách nhiệm vụ của luồng được thiết kế |
-| Cùng key và nội dung sau commit bị mất phản hồi | Trả kết quả gốc khi còn quyền đọc, không ghi hiệu ứng lần nữa |
-| Cùng key nhưng đổi đối tượng, payload hoặc ngữ cảnh | Từ chối xung đột hoặc tách đúng phạm vi, không trả nhầm dữ liệu |
-| Hai key khác nhau cùng tạo một hiệu ứng chỉ được phép một lần | Trạng thái cùng ràng buộc duy nhất vẫn ngăn hiệu ứng thứ hai |
-| Kết thúc hoặc thu hồi cạnh tranh với request ghi | Chỉ cho kết cục phù hợp thứ tự giao dịch và điểm quyết định |
-| Lỗi sau ghi đối tượng nhưng trước audit hoặc kết quả bắt buộc | Rollback các ghi trong transaction |
-| Ý định nền chưa được quyết định chạy sau khi phiên mất hiệu lực | Không dùng toàn quyền service account để bỏ qua kiểm tra |
-| Outbox của hiệu ứng hợp lệ được phát lại sau kết thúc phiên | Không thực hiện lại hành động gốc hoặc khuếch đại quyền |
-| Request trong thread pool dùng lại ngữ cảnh request trước | Kiểm thử phát hiện và ngăn lẫn operator, subject, tenant hoặc mode |
+| Using support mode to alter prices, thresholds, or statuses past allowlist | Blocked at backend and relevant business layers |
+| Operator creates a case then impersonates an approver | Does not bypass separation-of-duties rules of the designed flow |
+| Same key and content after lost response post-commit | Returns original result if read permission still holds; does not write effect again |
+| Same key with different object, payload, or context | Rejects conflict or isolates scope properly; does not return wrong data |
+| Two different keys attempting an effect permitted only once | State and unique constraints still prevent the second effect |
+| Termination or revocation racing with a write request | Yields only outcomes consistent with transaction ordering and decision point |
+| Error after writing object but before mandatory audit or result | Rolls back writes in the transaction |
+| Undecided background intent runs after session expires | Does not use full service-account privileges to bypass checks |
+| Outbox of a valid effect replays after session ends | Does not re-execute original action or amplify permissions |
+| Thread-pool request reuses previous request context | Tests detect and prevent mixing operator, subject, tenant, or mode |
 
-Kiểm thử nên xác nhận cả trạng thái lưu trữ, số hiệu ứng, projection dữ liệu trả về và nội dung audit. Một HTTP 403 nhưng vẫn đã ghi thay đổi là thất bại. Một HTTP 200 từ cache nhưng trả dữ liệu sai subject cũng là thất bại.
+Tests should verify stored state, effect counts, returned data projections, and audit content. An HTTP 403 that still wrote a change is a failure. An HTTP 200 from cache returning the wrong subject's data is also a failure.
 
-Với tranh chấp, chủ động tạo điểm giao nhau giữa kết thúc phiên và request đang xử lý. Dùng đồng hồ được tiêm vào để kiểm tra các mốc thời gian thay vì ngủ chờ. Khi hợp đồng cho phép nhiều thứ tự giao dịch hợp lệ, xác nhận các bất biến cuối cùng thay vì ép một request cố định phải thắng.
+For contention, actively create an intersection between session termination and an in-flight request. Use an injected clock to test time boundaries rather than sleeping. When the contract allows multiple valid transaction orderings, assert final invariants rather than forcing one fixed request to win.
 
-## 11. Những cách triển khai dễ gây sai và hướng thay thế
+## 11. Error-prone implementations and alternatives
 
-| Cách làm dễ gây lỗi | Hướng thiết kế phù hợp |
+| Error-prone approach | Suitable design direction |
 | --- | --- |
-| Gán `currentUser=targetUser` rồi làm mất operator | Giữ một ngữ cảnh chứa actor thật, subject, mode và phiên |
-| Kiểm tra duy nhất vai trò ADMIN khi mở hoặc dùng phiên | Kiểm tra quyền mở cho đúng target, phạm vi phiên và quyền hiện tại cho mỗi hành động |
-| Gộp quyền operator với subject | Đánh giá giao các quyền cần thiết và nhóm hành động bị chặn |
-| Chặn nút ở frontend nhưng API vẫn cho ghi | Thực thi allowlist và bất biến tại backend |
-| Đổi subject trong cùng phiên đang hoạt động | Tạo phiên mới có căn cứ riêng |
-| Xóa banner để kết thúc | Cập nhật trạng thái phía server và chặn credential cũ |
-| Cache quyền chỉ theo user ID | Phân biệt mode, tenant, subject, phiên và các điều kiện ảnh hưởng quyền |
-| Worker dùng service account mà bỏ ngữ cảnh ban đầu | Giữ nguồn gốc và kiểm tra quyền theo loại công việc |
-| Ghi audit chỉ có target user | Ghi actor thật cùng subject và căn cứ phiên |
-| Request lỗi ngữ cảnh thì thử lại bằng quyền quản trị | Từ chối rõ ràng và yêu cầu luồng quản trị có căn cứ riêng |
+| Setting `currentUser=targetUser` and dropping operator | Maintain a context holding real actor, subject, mode, and session |
+| Checking only ADMIN role when opening or using sessions | Check opening permission for exact target, session scope, and current permissions per action |
+| Taking the union of operator and subject permissions | Evaluate intersection of required permissions and blocked action groups |
+| Disabling buttons in frontend while API still allows writes | Enforce allowlist and invariants on the backend |
+| Switching subject inside the same live session | Create a new session with its own basis |
+| Hiding the banner to end session | Update server-side state and block old credentials |
+| Caching permissions solely by user ID | Partition by mode, tenant, subject, session, and permission-affecting conditions |
+| Worker using service account while dropping initial context | Preserve origin and check permissions according to work type |
+| Auditing only the target user | Record real actor alongside subject and session basis |
+| Retrying failed context requests with admin permissions | Reject explicitly and require an administrative flow with its own basis |
 
-Chức năng hỗ trợ nên đi qua một lớp điều phối chính sách dùng chung, để các endpoint cũ, API nội bộ và worker không có cách hiểu khác nhau về cùng phiên. Lớp này cần phối hợp với chính sách đối tượng và nghiệp vụ của từng dịch vụ; không biến một cờ “impersonation” thành ngoại lệ bỏ qua mọi kiểm tra.
+Support functionality should pass through a shared policy orchestration layer so legacy endpoints, internal APIs, and workers do not interpret the same session differently. This layer must coordinate with each service's object and business policies; never turn an "impersonation" flag into an exception that bypasses all checks.
 
-## 12. Ví dụ xuyên suốt và câu hỏi tự kiểm tra
+## 12. End-to-end example and self-check questions
 
-Giả sử S hỗ trợ U thuộc tenant T1 qua ticket C. U có quyền xem đơn hàng của dự án B; S có quyền hỗ trợ trường hợp này và phiên được cấp chỉ xem:
+Suppose S supports U in tenant T1 via ticket C. U has permission to view orders in project B; S is authorized to support this case, and the issued session is view-only:
 
-1. S mở phiên sau khi đạt điều kiện xác thực và quyền theo chính sách. Backend xác định tenant, subject, ticket, allowlist, thời hạn và lưu phiên J gắn với phiên xác thực thật của S.
-2. Giao diện hiển thị đang hỗ trợ U. Request xem đơn O của dự án B mang ngữ cảnh tham chiếu J, được backend đối chiếu với S và T1.
-3. Backend kiểm tra J còn hiệu lực, S còn được hỗ trợ U, U có quyền xem O và hành động nằm trong allowlist. Dữ liệu trả về được áp dụng phép chiếu phù hợp và truy cập được ghi nhận theo chính sách.
-4. S thử đổi ID sang đơn của dự án C. Dù S có thể có quyền quản trị khác, request đang ở chế độ impersonation phải bị từ chối nếu U không có quyền trên đơn đó.
-5. S thử duyệt hoàn tiền bằng quyền mà U có trong chế độ bình thường. Phiên chỉ xem và chính sách chặn hành động tài chính khiến request bị từ chối trước hiệu ứng.
-6. S kết thúc phiên J. Backend commit trạng thái ENDED; tab cũ gửi thêm request bằng J bị chặn, không tự chuyển thành request quản trị.
-7. Nếu cần điều chỉnh quản trị riêng để giải quyết ticket, S sử dụng luồng quản trị được cấp quyền cho hành động đó. Audit phải thể hiện đúng căn cứ quản trị, không ghi U là người tự thực hiện.
+1. S opens a session after satisfying authentication and policy permissions. The backend resolves tenant, subject, ticket, allowlist, expiration, and stores session J bound to S's real authentication session.
+2. The UI displays that U is being supported. Requests to view order O in project B carry reference context J, which the backend verifies against S and T1.
+3. The backend checks that J is valid, S is still authorized to support U, U has permission to view O, and the action is in the allowlist. Returned data applies the appropriate projection and the access is logged per policy.
+4. S tries changing the ID to an order in project C. Even if S holds other admin permissions, a request in impersonation mode must be rejected if U has no permission on that order.
+5. S tries approving a refund using permissions U holds in normal mode. The view-only session and policy blocking financial actions cause the request to be rejected before any effect.
+6. S ends session J. The backend commits the ENDED state; an old tab sending another request with J is blocked and does not automatically switch to an admin request.
+7. If a separate administrative adjustment is needed to resolve the ticket, S uses an administrative flow authorized for that action. Audit logs must show the administrative basis, never recording U as the actor.
 
-Trước khi triển khai, cần trả lời được:
+Before implementation, you must be able to answer:
 
-- Hệ thống giữ operator thật ở đâu khi subject thay đổi?
-- Quyền nào cho phép mở phiên cho target và tenant cụ thể?
-- Những hành động nào luôn bị chặn, và những trường dữ liệu nào phải được che?
-- Nếu subject không có quyền nhưng operator có quyền quản trị, request hiện tại xử lý thế nào?
-- Phê duyệt, chấp thuận hoặc MFA nào không được thay bằng hành động của support?
-- Việc kết thúc, thu hồi, hết hạn và request đang chạy được phân xử ở điểm nào?
-- Cache, idempotency, dịch vụ phía sau và worker có giữ đúng phiên cùng nguồn gốc không?
-- Audit có thể giải thích ai làm, đại diện cho ai, trên đối tượng nào và dựa vào quyền nào không?
+- Where does the system keep the real operator when the subject changes?
+- Which permission authorizes opening a session for a specific target and tenant?
+- Which actions are always blocked, and which data fields must be masked?
+- If the subject lacks permission while the operator has admin privileges, how is the current request handled?
+- Which approvals, consents, or MFA steps must never be replaced by support actions?
+- At what point are termination, revocation, expiration, and in-flight requests arbitrated?
+- Do caches, idempotency, downstream services, and workers preserve the exact session and origin?
+- Can the audit log explain who acted, on behalf of whom, on which object, and under what authority?
 
-Administrator impersonation được bảo vệ khi quyền hỗ trợ có phạm vi rõ ràng, danh tính thật được giữ xuyên suốt và mọi hiệu ứng vẫn tuân thủ quyền đối tượng cùng bất biến nghiệp vụ. Một phiên hợp lệ cung cấp căn cứ có giới hạn để xử lý; nó không biến quản trị viên thành người dùng thật hoặc tạo ngoại lệ cho các điều kiện phê duyệt, trạng thái và chống trùng.
-
-
+Administrator impersonation is secured when support access has a clear scope, real identity is preserved end-to-end, and every effect continues to obey object-level permissions and business invariants. A valid session provides a bounded basis for troubleshooting; it does not turn the administrator into the real user or create exceptions to approval, state, and anti-duplication conditions.

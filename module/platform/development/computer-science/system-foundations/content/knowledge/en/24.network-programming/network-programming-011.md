@@ -1,132 +1,132 @@
-# Đóng máy chủ có trật tự và hoàn tất các yêu cầu đang xử lý
+# Graceful Server Shutdown and Draining In-Flight Requests
 
-Một máy chủ đang phục vụ người dùng không thể luôn tắt ngay khi nhận lệnh dừng. Nếu tiến trình kết thúc đột ngột, một yêu cầu đang ghi dữ liệu có thể bị cắt giữa chừng, giao dịch chưa hoàn tất có thể để lại trạng thái không nhất quán, còn máy khách có thể nhận lỗi kết nối dù máy chủ chỉ đang được triển khai phiên bản mới.
+A server actively serving users cannot always be switched off the instant a stop command arrives. Terminating the process abruptly can cut off a request mid-write, leave incomplete transactions in an inconsistent state, and surface connection errors to clients even during a routine deployment.
 
-**Graceful shutdown** (đóng máy chủ có trật tự) là quá trình ngừng nhận công việc mới, cho các yêu cầu đang xử lý thời gian hoàn tất, giải phóng tài nguyên theo đúng thứ tự rồi mới kết thúc tiến trình. Đây là một phần quan trọng của lập trình mạng vì vòng đời kết nối, socket, luồng xử lý và tài nguyên phụ thuộc phải được phối hợp khi máy chủ dừng.
+**Graceful shutdown** is the process of stopping incoming new work, giving in-flight requests time to finish, releasing resources in the right order, and only then terminating the process. This is an essential part of network programming because connection lifecycles, sockets, execution threads, and downstream dependencies must all be coordinated when a server stops.
 
-Bài học này trình bày cách thiết kế vòng đời dừng cho máy chủ TCP/HTTP, cách xử lý tín hiệu hệ điều hành, giới hạn thời gian chờ, các kết nối dài hạn và hàng đợi công việc. Mục tiêu là để máy chủ dừng có dự đoán được, đồng thời tránh nhận thêm công việc khi nó đang rút khỏi hệ thống.
+This lesson covers designing the shutdown lifecycle for TCP/HTTP servers, handling operating system signals, wait deadlines, long-lived connections, and work queues. The goal is predictable shutdown while avoiding accepting new work once the server is exiting the system.
 
-## 1. Đóng ngay và đóng có trật tự
+## 1. Immediate Shutdown vs. Graceful Shutdown
 
-Khi tiến trình máy chủ bị kết thúc ngay, hệ điều hành thu hồi tài nguyên của tiến trình và đóng các socket. Những kết nối đang mở có thể bị reset hoặc đóng trước khi ứng dụng hoàn tất phản hồi. Hành vi cụ thể phụ thuộc trạng thái TCP, dữ liệu còn trong buffer và cách tiến trình kết thúc.
+When a server process terminates immediately, the operating system reclaims process resources and closes its sockets. Open connections may be reset or closed before the application finishes writing responses. Exact behavior depends on TCP state, buffered data, and how the process exited.
 
-Đóng có trật tự chia việc dừng thành các bước có kiểm soát:
+Graceful shutdown splits termination into controlled steps:
 
-- Không nhận thêm kết nối hoặc yêu cầu mới.
-- Báo cho hệ thống điều phối rằng máy chủ không còn sẵn sàng nhận traffic.
-- Cho yêu cầu đang chạy hoàn tất trong một khoảng thời gian có giới hạn.
-- Dừng worker, consumer và tác vụ nền theo thứ tự phù hợp.
-- Đóng các kết nối còn lại nếu hết thời gian chờ.
-- Giải phóng tài nguyên và kết thúc tiến trình.
+- Stop accepting new connections or requests.
+- Signal orchestration systems that the server is no longer ready for traffic.
+- Allow running requests to complete within a bounded period.
+- Stop workers, consumers, and background tasks in an orderly sequence.
+- Close remaining connections once the wait deadline expires.
+- Release resources and exit the process.
 
-| Đóng ngay (immediate shutdown) | Đóng có trật tự (graceful shutdown) |
+| Immediate Shutdown | Graceful Shutdown |
 |---|---|
-| Kết thúc nhanh, ít bước phối hợp | Có giai đoạn drain để hoàn tất công việc |
-| Có thể làm gián đoạn request đang chạy | Cho request đang chạy một khoảng thời gian hoàn tất |
-| Máy khách có thể thấy lỗi hoặc phản hồi thiếu | Giảm lỗi khi triển khai, scale down hoặc bảo trì |
-| Dễ để lại công việc chưa xác nhận | Có thể hoàn tất, retry hoặc từ chối công việc theo chính sách |
-| Hữu ích khi cần dừng khẩn cấp | Phù hợp với dừng thông thường có kế hoạch |
+| Exits quickly with minimal coordination | Includes a drain phase to finish active work |
+| Can interrupt running requests mid-flight | Grants running requests bounded time to complete |
+| Clients may see errors or partial responses | Reduces errors during deploys, scale-downs, or maintenance |
+| Easily leaves work unacknowledged | Completes, retries, or rejects work per policy |
+| Useful for emergency stops | Suitable for planned, routine stops |
 
-Graceful shutdown không bảo đảm mọi yêu cầu đều thành công. Một request có thể chạy lâu hơn giới hạn cho phép, phụ thuộc bên ngoài có thể bị treo hoặc máy chủ có thể gặp lỗi nghiêm trọng. Vì vậy, quá trình dừng cần có deadline và một phương án cưỡng bức kết thúc sau deadline đó.
+Graceful shutdown does not guarantee every request succeeds. A request may run past the allowed window, an external dependency may hang, or the server may hit a critical failure. Shutdown therefore always requires a deadline and a forced-termination fallback after that deadline.
 
-## 2. Vòng đời của một máy chủ mạng
+## 2. Lifecycle of a Network Server
 
-Có thể mô hình hóa vòng đời máy chủ bằng bốn trạng thái:
+A server's lifecycle can be modeled with four states:
 
 ```mermaid
 stateDiagram-v2
   [*] --> RUNNING
-  RUNNING --> DRAINING: Nhận tín hiệu dừng
-  DRAINING --> STOPPING: Hết thời gian drain hoặc không còn request
-  STOPPING --> STOPPED: Đóng socket và giải phóng tài nguyên
+  RUNNING --> DRAINING: Shutdown signal received
+  DRAINING --> STOPPING: Drain timeout expired or no requests remain
+  STOPPING --> STOPPED: Close sockets and release resources
   STOPPED --> [*]
 ```
 
-- **RUNNING:** socket lắng nghe hoạt động, máy chủ nhận kết nối và phân phối yêu cầu.
-- **DRAINING:** máy chủ được đánh dấu không sẵn sàng; hệ thống ngừng gửi công việc mới đến nó. Các request đã được nhận tiếp tục chạy.
-- **STOPPING:** hết thời gian chờ hoặc đã hoàn tất công việc; đóng các kết nối còn lại và dừng thành phần phụ thuộc.
-- **STOPPED:** tiến trình đã giải phóng tài nguyên và kết thúc.
+- **RUNNING:** the listening socket is active; the server accepts connections and dispatches requests.
+- **DRAINING:** the server is marked not ready; infrastructure stops routing new work to it while already-accepted requests keep running.
+- **STOPPING:** the wait timer expired or active work completed; remaining connections are closed and dependencies are shut down.
+- **STOPPED:** the process has released resources and exited.
 
-Điểm quan trọng là tách hai hành động: **ngừng nhận công việc mới** và **kết thúc các công việc đã nhận**. Nếu chỉ đóng listener, các kết nối đã thiết lập vẫn có thể gửi thêm request. Nếu chỉ đánh dấu không sẵn sàng nhưng vẫn tiếp tục nhận mọi request mới, quá trình drain có thể không bao giờ kết thúc.
+A critical point is separating two actions: **stopping new work** and **finishing accepted work**. Closing only the listener still lets already-established connections send additional requests. Marking readiness false while still accepting every new request can prevent draining from ever finishing.
 
-## 3. Tín hiệu dừng từ hệ điều hành
+## 3. Shutdown Signals from the Operating System
 
-Trên hệ điều hành Unix-like, trình quản lý dịch vụ hoặc người vận hành thường gửi `SIGTERM` để yêu cầu tiến trình kết thúc. Người dùng cũng có thể gửi `SIGINT` khi nhấn Ctrl+C trong terminal. Ứng dụng có thể đăng ký xử lý các tín hiệu này để bắt đầu graceful shutdown.
+On Unix-like operating systems, service managers or operators normally send `SIGTERM` to request process exit. Users can also send `SIGINT` by pressing Ctrl+C in a terminal. Applications register handlers for these signals to initiate graceful shutdown.
 
-`SIGKILL` là khác biệt quan trọng: tiến trình không thể bắt hoặc trì hoãn tín hiệu này. Nếu hết thời gian dừng mà tiến trình vẫn chưa kết thúc, hệ thống quản lý có thể dùng tín hiệu cưỡng bức. Vì vậy, ứng dụng phải hoàn tất trong khoảng thời gian được cấp và không được dựa vào việc luôn có cơ hội chạy cleanup.
+`SIGKILL` is fundamentally different: the process cannot catch or delay it. If the stop window expires before the process exits, the manager may resort to forceful termination. Applications must therefore finish within the allotted time and never assume cleanup handlers are guaranteed to run in every scenario.
 
-Một trình tự phổ biến:
+A common sequence:
 
-1. Nhận `SIGTERM` hoặc `SIGINT`.
-2. Chuyển trạng thái nội bộ sang draining.
-3. Báo readiness không còn đạt để bộ cân bằng tải hoặc bộ điều phối ngừng gửi traffic mới.
-4. Chờ khoảng thời gian ngắn để thay đổi trạng thái lan truyền qua các endpoint và bộ cân bằng tải.
-5. Đóng listener và chờ các request đang chạy.
-6. Dừng worker/consumer, flush dữ liệu cần thiết và đóng các dependency.
-7. Nếu quá deadline, đóng cưỡng bức các kết nối còn lại rồi kết thúc.
+1. Receive `SIGTERM` or `SIGINT`.
+2. Transition internal state to draining.
+3. Report readiness as failing so load balancers or orchestrators stop sending new traffic.
+4. Wait briefly for readiness changes to propagate across endpoints and load balancers.
+5. Close the listener and wait for running requests.
+6. Stop workers/consumers, flush needed data, and close dependencies.
+7. If the deadline expires, force-close remaining connections and exit.
 
-Thứ tự giữa bước 5 và bước 6 phụ thuộc kiến trúc. Ví dụ, một consumer có thể cần ngừng lấy message mới trước khi chờ các handler đang xử lý hoàn tất. Một HTTP server có thể đóng listener trước, nhưng vẫn phải giữ database pool cho đến khi các handler cuối cùng kết thúc.
+The exact order between step 5 and step 6 depends on architecture. For example, a queue consumer may need to stop fetching new messages before waiting for active handlers to finish. An HTTP server may close its listener first while keeping the database pool open until the last handlers complete.
 
-## 4. Readiness và draining traffic
+## 4. Readiness and Draining Traffic
 
-Trong hệ thống có load balancer, reverse proxy hoặc orchestrator, một instance thường có endpoint kiểm tra readiness như `/readyz`. Khi máy chủ chuyển sang trạng thái draining, endpoint này trả về trạng thái không sẵn sàng. Bộ điều phối sau đó loại instance khỏi danh sách đích nhận traffic mới.
+Behind a load balancer, reverse proxy, or orchestrator, an instance usually exposes a readiness endpoint such as `/readyz`. When entering the draining state, this endpoint returns not-ready. The orchestrator then removes the instance from the pool receiving new traffic.
 
-Readiness khác với liveness:
+Readiness differs from liveness:
 
-- **Readiness:** instance có nên nhận yêu cầu mới hay không.
-- **Liveness:** tiến trình còn hoạt động và có cần khởi động lại hay không.
+- **Readiness:** whether the instance should receive new requests.
+- **Liveness:** whether the process is still healthy or needs restarting.
 
-Khi shutdown bắt đầu, readiness thường phải chuyển sang false trong khi tiến trình vẫn còn sống để hoàn tất request. Nếu liveness cũng lập tức thất bại, orchestrator có thể khởi động lại hoặc giết tiến trình trước khi drain xong.
+When shutdown starts, readiness normally flips to false while the process stays alive to finish active requests. If liveness also fails immediately, the orchestrator may restart or kill the process before draining finishes.
 
-Việc cập nhật readiness không có hiệu lực tức thời ở mọi nơi. Load balancer, DNS cache, proxy, service discovery và client có thể cần thời gian để cập nhật. Vì thế, hệ thống thường có một khoảng drain propagation trước khi đóng listener. Khoảng thời gian này phải dựa trên hạ tầng thực tế, không nên chọn tùy tiện hoặc chờ vô hạn.
+Readiness updates do not take effect instantaneously everywhere. Load balancers, DNS caches, proxies, service discovery, and clients may take time to converge. Systems therefore often include a brief drain propagation delay before closing the listener. Base this interval on real infrastructure timings rather than arbitrary guesses or indefinite waits.
 
-Ngay cả khi readiness đã false, vẫn có thể tồn tại:
+Even after readiness turns false, there can still be:
 
-- Kết nối TCP đã được thiết lập từ trước.
-- HTTP keep-alive connection có thể gửi request tiếp theo.
-- HTTP/2 connection có thể mở thêm stream.
-- Client gọi trực tiếp vào địa chỉ instance hoặc dùng cache endpoint cũ.
-- Request đã được proxy chuyển đến trước khi thay đổi readiness lan truyền.
+- Previously established TCP connections.
+- HTTP keep-alive connections sending another request.
+- HTTP/2 connections opening new streams.
+- Clients calling the instance IP directly or using stale cached endpoints.
+- Requests already forwarded by a proxy right before the readiness update propagated.
 
-Vì vậy, server nên có cơ chế từ chối hoặc đóng kết nối mới trong giai đoạn drain, đồng thời xử lý đúng các request đã được nhận.
+Servers should therefore reject or close new work during draining while properly completing requests already in flight.
 
-## 5. Đóng listener và xử lý kết nối đang mở
+## 5. Closing Listeners and Handling Open Connections
 
-Socket listening nhận yêu cầu kết nối mới. Khi đóng listener, hệ điều hành không cho ứng dụng tiếp tục accept kết nối trên socket đó. Tuy nhiên, việc đóng listener không đồng nghĩa mọi kết nối đã accept cũng tự động hoàn tất.
+The listening socket receives new connection requests. Once the listener is closed, the OS stops allowing the application to `accept()` new connections on that socket. However, closing the listener does not automatically finish already-accepted connections.
 
-Máy chủ thường có ít nhất hai nhóm socket:
+Servers usually manage at least two groups of sockets:
 
-- **Listening socket:** chờ kết nối TCP mới.
-- **Connected socket:** đại diện cho một kết nối đã được thiết lập với client.
+- **Listening sockets:** awaiting new TCP connections.
+- **Connected sockets:** representing established client connections.
 
-Khi bước vào draining, server ngừng accept kết nối mới. Các connected socket tiếp tục được xử lý theo chính sách của giao thức và ứng dụng. Với HTTP, server có thể ngừng nhận request mới trên kết nối keep-alive, gửi response cho request đang chạy rồi đóng kết nối. Với giao thức tự định nghĩa, ứng dụng cần có thông điệp điều khiển hoặc quy ước để client biết server đang dừng.
+Upon entering draining, the server stops accepting new connections. Connected sockets continue according to protocol and application rules. With HTTP, the server can disallow new requests on keep-alive connections, send responses for running requests, and close the connections. With custom protocols, applications need control messages or conventions informing clients the server is stopping.
 
-Đóng một socket TCP là một hành động ở lớp vận chuyển. TCP có thể thực hiện quá trình đóng có trao đổi FIN/ACK, nhưng việc gửi FIN không thay thế quy tắc hoàn tất ở tầng ứng dụng. Nếu ứng dụng đóng kết nối khi vẫn còn dữ liệu chưa được xử lý hoặc chưa gửi xong, client có thể không nhận được kết quả mong muốn.
+Closing a TCP socket is a transport-layer action. TCP may exchange FIN/ACK during teardown, yet sending FIN does not replace application-layer completion rules. Closing a connection while data remains unread or unsent can prevent clients from receiving expected results.
 
-## 6. Hoàn tất request HTTP đang xử lý
+## 6. Completing In-Flight HTTP Requests
 
-Với HTTP/1.1, một kết nối có thể được tái sử dụng qua keep-alive. Server cần phân biệt request đang chạy với request mới đến trên cùng kết nối. Trong giai đoạn shutdown, server có thể hoàn tất request hiện tại rồi đóng kết nối để client mở kết nối mới đến instance khác.
+With HTTP/1.1, connections can be reused via keep-alive. The server must distinguish active requests from new requests arriving on the same connection. During shutdown, the server can finish the active request and close the connection so the client opens a new connection to another instance.
 
-Với HTTP/2, một kết nối TCP có thể mang nhiều stream đồng thời. Server cần ngừng nhận stream mới và cho stream đang hoạt động kết thúc theo cơ chế graceful của HTTP/2, thường liên quan đến frame GOAWAY. Đóng TCP đột ngột có thể làm gián đoạn nhiều stream cùng lúc.
+With HTTP/2, one TCP connection can carry multiple concurrent streams. The server should stop accepting new streams and let active streams complete using HTTP/2's graceful shutdown mechanism, typically involving GOAWAY frames. Abruptly closing TCP breaks multiple streams simultaneously.
 
-Với WebSocket hoặc kết nối được ứng dụng giữ lâu, request HTTP ban đầu đã được nâng cấp (upgrade) thành giao thức hai chiều. Server cần quản lý riêng các kết nối này: gửi thông điệp báo đóng, chờ client phản hồi hoặc chờ tác vụ kết thúc trong thời hạn nhất định, rồi mới đóng socket. Một số API graceful shutdown HTTP không tự quản lý các kết nối đã được hijack hoặc nâng cấp theo cách riêng.
+With WebSockets or long-lived upgraded connections, the initial HTTP request has been upgraded into a bidirectional protocol. Servers must manage these separately: send a close frame, wait for client acknowledgment or task completion within a timeout, and then close the socket. Many HTTP graceful-shutdown APIs do not automatically manage hijacked or upgraded connections.
 
-### Deadline cho request
+### Request Deadlines
 
-Mỗi request nên có giới hạn thời gian phù hợp. Nếu một request được phép chạy vô hạn, graceful shutdown có thể bị giữ lại vô hạn. Có thể kết hợp:
+Every request should have an appropriate time limit. If a request is allowed to run forever, graceful shutdown can stall forever. Combine:
 
-- Deadline toàn cục cho giai đoạn shutdown.
-- Timeout cho từng request hoặc từng dependency.
-- Giới hạn thời gian chờ khi gửi response.
-- Cơ chế hủy công việc an toàn sau khi deadline hết.
+- A global deadline for the shutdown phase.
+- Per-request or per-dependency timeouts.
+- Timeouts for writing responses.
+- Safe cancellation mechanisms once deadlines expire.
 
-Không nên hủy context của tất cả request ngay khi nhận tín hiệu dừng nếu mục tiêu là cho chúng hoàn tất. Thay vào đó, giữ request đang chạy đến khi hoàn thành hoặc deadline chung hết hạn. Sau deadline, server mới chuyển sang phương án cưỡng bức theo chính sách.
+Do not cancel all request contexts the instant a shutdown signal arrives if the goal is letting them finish. Instead, let running requests continue until completion or the shared deadline expires. Only after the deadline should the server switch to forced closure per policy.
 
-## 7. Ví dụ graceful shutdown với Go net/http
+## 7. Graceful Shutdown Example with Go net/http
 
-Go cung cấp `http.Server.Shutdown(ctx)` để đóng listener, đóng các kết nối idle và chờ kết nối đang hoạt động trở về trạng thái idle. Nếu context hết hạn, phương thức trả về lỗi; ứng dụng có thể gọi `Close()` để đóng cưỡng bức các kết nối còn lại.
+Go provides `http.Server.Shutdown(ctx)` to close listeners, close idle connections, and wait for active connections to become idle. If the context expires, it returns an error; the application can call `Close()` to force-close remaining connections.
 
-Ví dụ sau minh họa một máy chủ HTTP có endpoint readiness và xử lý `SIGTERM`/`SIGINT`:
+The example below shows an HTTP server with a readiness endpoint handling `SIGTERM`/`SIGINT`:
 
 ```go
 package main
@@ -158,7 +158,7 @@ func main() {
     })
 
     mux.HandleFunc("/work", func(w http.ResponseWriter, r *http.Request) {
-        // Công việc minh họa; thực tế cần timeout và xử lý lỗi.
+        // Illustrative work; real code needs timeouts and error handling.
         time.Sleep(2 * time.Second)
         _, _ = w.Write([]byte("completed"))
     })
@@ -191,11 +191,11 @@ func main() {
         log.Println("shutdown signal received")
     }
 
-    // Không nhận traffic mới qua readiness.
+    // Stop receiving new traffic via readiness.
     ready.Store(false)
 
-    // Thay khoảng chờ này bằng thời gian propagation phù hợp
-    // với load balancer/service discovery của môi trường triển khai.
+    // Replace this wait with a propagation delay matched to
+    // your deployment environment's load balancer/service discovery.
     time.Sleep(2 * time.Second)
 
     ctx, cancel := context.WithTimeout(
@@ -218,136 +218,135 @@ func main() {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `ready.Store(false)` khiến health check readiness báo instance không còn nhận traffic mới.
-- Khoảng chờ hai giây chỉ là giá trị minh họa; triển khai thực tế cần chọn theo thời gian cập nhật của hạ tầng.
-- `Shutdown(ctx)` chờ request đang hoạt động trong thời hạn 20 giây.
-- Nếu hết thời hạn, `Close()` đóng các kết nối còn lại theo cách cưỡng bức.
-- Kênh `serveErr` giúp main goroutine nhận kết quả từ `ListenAndServe()`.
+- `ready.Store(false)` makes the readiness check report that the instance no longer accepts new traffic.
+- The two-second wait is illustrative; real deployments should tune it to infrastructure convergence times.
+- `Shutdown(ctx)` waits up to 20 seconds for active requests.
+- If the deadline expires, `Close()` forcefully closes remaining connections.
+- The `serveErr` channel lets the main goroutine observe the return value of `ListenAndServe()`.
 
-Trong ứng dụng thật, cần quản lý riêng WebSocket hoặc kết nối đã hijack, các goroutine nền và tài nguyên phụ thuộc. `Shutdown()` không thay thế logic đóng những thành phần đó. Cũng cần bảo đảm handler không phụ thuộc vào tài nguyên đã bị đóng trước khi request kết thúc.
+In production applications, manage WebSockets, hijacked connections, background goroutines, and external dependencies explicitly. `Shutdown()` does not replace closing those components. Also ensure handlers do not depend on resources closed before requests finish.
 
-## 8. Dừng worker pool và hàng đợi công việc
+## 8. Stopping Worker Pools and Work Queues
 
-Nhiều server không xử lý request ngay trong goroutine nhận kết nối. Chúng đưa công việc vào worker pool, channel hoặc message broker. Khi shutdown, chỉ ngừng listener là chưa đủ: công việc có thể vẫn nằm trong queue hoặc consumer tiếp tục lấy thêm message.
+Many servers do not process requests directly inside connection-accepting goroutines. They push jobs onto worker pools, channels, or message brokers. On shutdown, stopping the listener alone is not enough: jobs may remain in queues or consumers may keep pulling messages.
 
-Một trình tự hợp lý cho worker pool:
+A sensible sequence for a worker pool:
 
-1. Ngừng nhận request mới từ mạng.
-2. Ngừng enqueue công việc mới.
-3. Đánh dấu queue đang drain và cho worker xử lý các mục đã nhận.
-4. Chờ worker hoàn tất trong giới hạn thời gian.
-5. Nếu hết hạn, hủy công việc còn lại theo chính sách và ghi nhận công việc chưa hoàn tất.
-6. Đóng channel/queue và giải phóng tài nguyên.
+1. Stop accepting new requests from the network.
+2. Stop enqueuing new jobs.
+3. Mark the queue as draining and let workers finish already-queued items.
+4. Wait for workers to finish within a bounded timeout.
+5. On expiry, cancel remaining work per policy and record unfinished tasks.
+6. Close channels/queues and release resources.
 
-Với message broker, consumer nên dừng lấy message mới trước, nhưng chỉ ACK những message đã xử lý thành công và đã lưu trạng thái cần thiết. Nếu tiến trình chết trước khi ACK, broker có thể giao lại message. Do đó, handler nên được thiết kế idempotent hoặc có cơ chế chống xử lý trùng. Không nên ACK ngay khi vừa nhận message nếu công việc chưa hoàn tất, vì broker sẽ nghĩ rằng message đã được xử lý.
+With message brokers, consumers should stop fetching new messages first, while only ACKing messages that finished processing and persisted state. If the process dies before ACK, the broker can redeliver the message. Handlers should therefore be idempotent or deduplicated. Never ACK immediately upon receiving a message before work completes, or the broker will assume the message succeeded.
 
-Nếu hệ thống dùng hàng đợi trong bộ nhớ, cần quyết định công việc chưa xử lý sẽ bị bỏ, ghi ra nơi lưu bền vững hay chuyển lại cho một instance khác. Graceful shutdown chỉ có thể hoàn tất công việc mà ứng dụng còn giữ và có đủ thời gian để xử lý.
+With in-memory queues, decide whether unprocessed items are discarded, persisted durably, or handed off to another instance. Graceful shutdown can only finish work the application holds and has time to complete.
 
-## 9. Thứ tự đóng các tài nguyên phụ thuộc
+## 9. Order of Closing Dependent Resources
 
-Máy chủ thường dùng nhiều tài nguyên ngoài socket: database pool, cache client, message broker, telemetry exporter, logger bất đồng bộ và worker pool. Đóng sai thứ tự có thể làm các request cuối cùng thất bại.
+Servers commonly use resources beyond sockets: database pools, cache clients, message brokers, telemetry exporters, async loggers, and worker pools. Closing them in the wrong order can fail the final requests.
 
-Một quy tắc thực tế là:
+A practical rule:
 
-- Trước tiên ngừng nhận công việc mới.
-- Giữ các dependency cần thiết trong khi request đang chạy hoàn tất.
-- Dừng worker/consumer và chờ công việc của chúng kết thúc.
-- Flush log, metric hoặc trace đang chờ gửi.
-- Cuối cùng đóng database pool, broker client, cache client và các tài nguyên nền.
+- First stop accepting new work.
+- Keep needed dependencies alive while running requests finish.
+- Stop workers/consumers and wait for their tasks to end.
+- Flush pending logs, metrics, and traces.
+- Finally close database pools, broker clients, cache clients, and background resources.
 
-Ví dụ, nếu đóng database pool ngay sau khi nhận SIGTERM trong khi một HTTP handler vẫn đang chạy, handler có thể lỗi khi truy vấn ở bước cuối. Ngược lại, nếu giữ worker consumer tiếp tục nhận message sau khi database đã đóng, các message mới sẽ thất bại liên tục.
+For example, closing the database pool the moment SIGTERM arrives while an HTTP handler is still running causes that handler's final query to fail. Conversely, keeping queue consumers pulling messages after the database closes makes every new message fail.
 
-Thứ tự chính xác phụ thuộc đồ thị phụ thuộc của ứng dụng. Hãy xác định thành phần nào cần thành phần nào để hoàn thành một công việc, rồi đóng theo thứ tự ngược với quá trình khởi tạo hoặc theo thứ tự dependency phù hợp.
+Exact ordering follows the application's dependency graph. Identify which components depend on which to finish a unit of work, then tear down in reverse startup order or dependency order.
 
-## 10. Deadline tổng và thời gian dừng của nền tảng
+## 10. Overall Deadlines and Platform Stop Windows
 
-Graceful shutdown cần một deadline tổng. Nếu từng thành phần tự chờ timeout riêng mà không chia sẻ deadline, tổng thời gian dừng có thể vượt quá thời gian mà container runtime hoặc service manager cấp.
+Graceful shutdown requires an overall deadline. If every component runs its own independent wait timeout without sharing a budget, total stop time can exceed what the container runtime or service manager grants.
 
-Ví dụ, một môi trường triển khai cho tiến trình 30 giây để dừng. Ứng dụng có thể phân bổ:
+Suppose a deployment environment gives a process 30 seconds to stop. An application could budget:
 
-| Giai đoạn | Thời gian minh họa |
+| Phase | Illustrative Duration |
 |---|---:|
-| Cập nhật readiness và chờ traffic lan truyền | 5 giây |
-| Hoàn tất request đang chạy | 18 giây |
-| Dừng worker và flush telemetry | 4 giây |
-| Dự phòng đóng tài nguyên | 3 giây |
-| **Tổng** | **30 giây** |
+| Update readiness and wait for traffic propagation | 5 seconds |
+| Finish in-flight requests | 18 seconds |
+| Stop workers and flush telemetry | 4 seconds |
+| Buffer for closing resources | 3 seconds |
+| **Total** | **30 seconds** |
 
-Đây chỉ là ví dụ lập ngân sách thời gian. Cần đo thời gian request thực tế, thời gian cập nhật load balancer và thời gian đóng dependency để chọn giá trị phù hợp. Deadline của từng bước phải nằm trong deadline tổng, không nên mỗi bước bắt đầu một timeout đầy đủ mới.
+This is only a budgeting example. Measure actual request durations, load-balancer update intervals, and dependency teardown times to choose real values. Every step's deadline must fit within the overall budget rather than resetting a fresh full timeout per step.
 
-Trong Kubernetes, khi Pod bị kết thúc, kubelet thực hiện lifecycle hook `preStop` nếu có rồi gửi tín hiệu kết thúc đến tiến trình trong container; khoảng thời gian grace period bắt đầu tính từ lúc bắt đầu quá trình termination. Endpoint readiness và EndpointSlice cũng được cập nhật để điều phối traffic. Vì các bước có thể diễn ra đồng thời và còn độ trễ lan truyền, ứng dụng cần xử lý SIGTERM đúng cách và đặt thời gian drain trong giới hạn `terminationGracePeriodSeconds`. Không nên giả định preStop luôn chạy sau khi tiến trình nhận SIGTERM hoặc có thể dùng toàn bộ grace period riêng cho từng bước.
+In Kubernetes, when a Pod terminates, kubelet executes any `preStop` lifecycle hook and sends the termination signal to container processes; the termination grace period starts counting when termination begins. Readiness and EndpointSlices are also updated to redirect traffic. Because steps can run concurrently and propagate with delay, applications must handle SIGTERM properly and fit drain durations inside `terminationGracePeriodSeconds`. Do not assume `preStop` always finishes after SIGTERM or that each phase gets the entire grace period separately.
 
-Với systemd, cấu hình `TimeoutStopSec` quyết định thời gian service được phép dừng trước khi systemd chuyển sang cách kết thúc mạnh hơn theo cấu hình. Với container runtime khác, cần xem chính sách stop timeout tương ứng. Ứng dụng và nền tảng phải thống nhất cùng một ngân sách thời gian.
+With systemd, `TimeoutStopSec` governs how long a service gets before systemd escalates to stronger termination signals per configuration. With other container runtimes, check their stop-timeout policies. Application and platform must share one consistent time budget.
 
-## 11. Các lỗi thường gặp khi shutdown
+## 11. Common Mistakes During Shutdown
 
-- **Chỉ đóng listener:** kết nối đã accept vẫn có thể gửi request mới hoặc còn request chưa hoàn tất.
-- **Đánh dấu readiness quá muộn:** load balancer tiếp tục gửi request trong khi server đã đóng socket.
-- **Dừng dependency quá sớm:** handler cuối cùng không thể ghi database, publish message hoặc flush log.
-- **Không đặt deadline:** một client chậm hoặc handler bị treo giữ tiến trình sống vô hạn.
-- **Dùng deadline ngắn hơn thời gian xử lý bình thường:** request hợp lệ thường xuyên bị cắt khi deploy.
-- **Bỏ quên kết nối dài hạn:** WebSocket, HTTP/2 stream, tunnel và TCP connection tự định nghĩa cần logic drain riêng.
-- **Hủy context quá sớm:** tất cả request đang chạy bị hủy ngay khi nhận tín hiệu, trái với mục tiêu hoàn tất.
-- **ACK message quá sớm:** công việc chưa lưu bền vững đã bị đánh dấu hoàn tất và có thể mất khi tiến trình chết.
-- **Không xử lý lần dừng thứ hai:** người vận hành gửi thêm tín hiệu nhưng ứng dụng vẫn chờ vô hạn. Có thể quy định tín hiệu thứ hai chuyển sang đóng cưỡng bức.
-- **Không quan sát shutdown:** không biết request nào làm chậm việc dừng, worker nào còn chạy hoặc dependency nào đóng thất bại.
+- **Closing only the listener:** already-accepted connections can keep sending new requests or hold incomplete requests.
+- **Flipping readiness too late:** load balancers keep routing traffic while the server closes sockets.
+- **Closing dependencies too early:** final handlers fail to write to the database, publish messages, or flush logs.
+- **No deadline:** a single slow client or hung handler keeps the process alive indefinitely.
+- **Deadline shorter than normal processing time:** valid requests are routinely aborted during deploys.
+- **Forgetting long-lived connections:** WebSockets, HTTP/2 streams, tunnels, and custom TCP connections need dedicated drain logic.
+- **Canceling contexts too early:** every running request aborts the instant a signal arrives, defeating graceful completion.
+- **ACKing messages too early:** unpersisted work gets marked complete and lost when the process exits.
+- **Ignoring a second shutdown signal:** operators send a second signal yet the app keeps waiting indefinitely. You can define a second signal to trigger immediate force-close.
+- **No observability during shutdown:** no visibility into which request stalled exit, which worker stayed busy, or which dependency failed to close.
 
-## 12. Quan sát và kiểm thử graceful shutdown
+## 12. Observing and Testing Graceful Shutdown
 
-Nên xem shutdown là một luồng hoạt động có thể đo lường. Một số thông tin hữu ích:
+Treat shutdown as a measurable operational flow. Useful telemetry includes:
 
-- Thời điểm nhận tín hiệu và thời điểm tiến trình kết thúc.
-- Số request đang hoạt động khi bắt đầu drain.
-- Số request hoàn tất, thất bại hoặc bị hủy do deadline.
-- Số kết nối TCP, HTTP keep-alive, HTTP/2 stream và WebSocket còn mở.
-- Số message đang xử lý, message chưa ACK và worker còn hoạt động.
-- Thời gian đóng từng dependency và lỗi khi flush dữ liệu.
+- Timestamp of signal receipt and process exit.
+- Number of active requests when draining started.
+- Counts of requests completed, failed, or canceled by deadline.
+- Open TCP, HTTP keep-alive, HTTP/2 stream, and WebSocket counts.
+- In-flight messages, unACKed messages, and active workers.
+- Teardown duration per dependency and flush errors.
 
-Có thể kiểm thử theo các tình huống:
+Test these scenarios explicitly:
 
-1. Gửi request ngắn rồi gửi SIGTERM; xác nhận response hoàn tất.
-2. Gửi request kéo dài, gửi SIGTERM trong lúc request đang chạy; xác nhận request được hoàn tất trong deadline.
-3. Tiếp tục gửi kết nối mới trong khi instance drain; xác nhận instance ngừng nhận hoặc từ chối theo chính sách.
-4. Giữ một kết nối keep-alive hoặc WebSocket mở; xác nhận hành vi đóng đúng giao thức.
-5. Làm một handler vượt deadline; xác nhận server chuyển sang force close và tiến trình kết thúc.
-6. Mô phỏng database/broker chậm khi đóng; xác nhận tổng thời gian vẫn nằm trong ngân sách.
-7. Gửi SIGTERM hai lần; xác nhận chính sách cho tín hiệu thứ hai được thực thi.
+1. Send a short request and then SIGTERM; verify the response completes.
+2. Send a long request and SIGTERM mid-flight; verify it completes within the deadline.
+3. Send new connections while the instance is draining; verify it stops accepting or rejects per policy.
+4. Keep an open keep-alive or WebSocket connection; verify protocol-compliant closing behavior.
+5. Make one handler exceed the deadline; verify the server escalates to force-close and exits.
+6. Simulate a slow database/broker close; verify total time stays within budget.
+7. Send SIGTERM twice; verify the second-signal policy executes.
 
-Trong môi trường Linux, có thể dùng `ss -tanp` để quan sát socket TCP và `journalctl` hoặc log ứng dụng để xem mốc thời gian dừng. Với HTTP, dùng client thử nghiệm để giữ request lâu hơn bình thường và kiểm tra response. Cần kiểm tra cả phía client vì server log ghi handler hoàn tất không nhất thiết chứng minh client đã nhận đủ response.
+On Linux, `ss -tanp` shows TCP sockets and `journalctl` or application logs capture shutdown timestamps. For HTTP, use test clients holding requests longer than normal and inspect client responses. Always verify from the client side too, because server logs stating a handler finished do not prove the client received the full response.
 
-## 13. Bài toán minh họa
+## 13. Illustrative Scenario
 
-Một dịch vụ API chạy ba instance sau load balancer. Mỗi instance có HTTP server, worker pool và connection pool đến database. Một phiên bản mới cần thay thế lần lượt từng instance.
+An API service runs three instances behind a load balancer. Each instance has an HTTP server, worker pool, and database connection pool. A rolling deployment replaces instances one by one.
 
-Nếu tiến trình bị kill ngay, request đang chạy trên instance bị thay thế có thể lỗi. Nếu instance tiếp tục nhận request mới đến sát lúc kết thúc, số request cần drain có thể tăng liên tục.
+If processes are killed immediately, active requests on the replaced instance fail. If an instance keeps receiving new requests right up until exit, the queue needing draining grows continuously.
 
-Một quy trình dừng phù hợp:
+A clean shutdown flow:
 
-1. Instance chuyển readiness sang false.
-2. Service discovery/load balancer bắt đầu loại instance khỏi tập đích mới.
-3. Sau khoảng propagation đã đo, instance ngừng accept kết nối mới.
-4. HTTP server chờ các request hiện tại hoàn tất trong deadline.
-5. Worker pool ngừng nhận job mới và xử lý hết job đang chạy.
-6. Khi HTTP handler và worker đã dừng, ứng dụng flush telemetry và đóng database pool.
-7. Nếu deadline tổng hết, ứng dụng ghi nhận công việc còn lại, đóng kết nối cưỡng bức và kết thúc.
+1. The instance flips readiness to false.
+2. Service discovery/load balancer removes the instance from active endpoints.
+3. After the measured propagation delay, the instance stops accepting new connections.
+4. The HTTP server waits for current requests to finish within the deadline.
+5. The worker pool stops accepting new jobs and finishes running jobs.
+6. Once HTTP handlers and workers have stopped, the app flushes telemetry and closes the database pool.
+7. If the overall deadline expires, the app logs remaining work, force-closes connections, and exits.
 
-Để kiểm chứng, nhóm vận hành phát request có thời gian xử lý khác nhau trong lúc thay phiên bản. Họ theo dõi tỷ lệ lỗi, thời gian request, số request còn hoạt động và tổng thời gian shutdown. Nếu tỷ lệ lỗi tăng, cần xác định đó là request mới vẫn đến instance, request dài vượt deadline hay dependency bị đóng quá sớm.
+To validate, operations runs requests of varying durations during rolling upgrades, tracking error rates, request latencies, active requests, and total shutdown time. If errors spike, determine whether new requests still reached the draining instance, long requests exceeded the deadline, or a dependency closed too early.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Graceful shutdown là quá trình phối hợp vòng đời của listener, kết nối, request, worker và dependency. Một máy chủ cần báo ngừng nhận traffic mới, cho công việc đã nhận thời gian hoàn tất, đóng tài nguyên theo đúng thứ tự và tuân thủ deadline tổng. TCP FIN hay thao tác đóng socket chỉ giải quyết một phần vòng đời kết nối; ứng dụng vẫn phải quyết định công việc nào đã hoàn tất, công việc nào cần retry và client cần được thông báo ra sao.
+Graceful shutdown coordinates the lifecycles of listeners, connections, requests, workers, and dependencies. A server must signal that it is leaving rotation, grant accepted work time to finish, close resources in dependency order, and enforce an overall deadline. TCP FIN and closing sockets cover only part of the connection lifecycle; the application must still decide which tasks completed, which may retry, and how clients are notified.
 
-Thiết kế shutdown tốt bắt đầu từ việc quản lý rõ trạng thái máy chủ và deadline. Hãy kiểm thử trong lúc có tải thật, bao gồm request dài và kết nối lâu dài, để việc deploy hoặc scale down không biến thành sự cố gián đoạn dịch vụ.
+Good shutdown design begins with explicit server states and deadlines. Test under realistic load, including slow requests and long-lived connections, so deployments and scale-downs never turn into service outages.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Graceful shutdown khác immediate shutdown ở những bước nào?
-2. Vì sao đóng listening socket chưa đủ để hoàn tất mọi request đang xử lý?
-3. Readiness và liveness có vai trò gì khác nhau trong quá trình drain?
-4. Vì sao HTTP/2, WebSocket và keep-alive cần được xem xét khi dừng server?
-5. `http.Server.Shutdown(ctx)` trong Go làm gì khi context hết hạn, và vì sao có thể cần gọi `Close()`?
-6. Consumer message queue nên xử lý ACK như thế nào để tránh mất công việc?
-7. Vì sao deadline của các bước con phải nằm trong deadline tổng do nền tảng cấp?
-
+1. At which steps does graceful shutdown differ from immediate shutdown?
+2. Why is closing the listening socket alone insufficient to finish all in-flight requests?
+3. How do readiness and liveness differ during draining?
+4. Why must HTTP/2, WebSockets, and keep-alive connections be accounted for when stopping a server?
+5. What does Go's `http.Server.Shutdown(ctx)` do when the context expires, and why might `Close()` be needed?
+6. How should message queue consumers handle ACKs to avoid losing work?
+7. Why must sub-step deadlines fit inside the platform's overall stop deadline?

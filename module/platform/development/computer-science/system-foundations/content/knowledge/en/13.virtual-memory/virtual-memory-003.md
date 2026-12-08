@@ -1,66 +1,66 @@
-# Bảng trang nhiều cấp và chi phí quản lý không gian địa chỉ
+# Multi-Level Page Tables and Address Space Management Overhead
 
-Mỗi tiến trình nhìn thấy một không gian địa chỉ ảo rộng và liên tục, nhưng RAM vật lý không nhất thiết có một vùng liên tục tương ứng. Hệ điều hành và phần cứng quản lý bộ nhớ phải ánh xạ từng trang ảo đến trang vật lý, kiểm soát quyền truy cập và xử lý trường hợp trang chưa có trong RAM.
+Each process sees a large, contiguous virtual address space, yet physical RAM does not necessarily have a corresponding contiguous region. The operating system and memory management hardware must map each virtual page to a physical page, enforce access permissions, and handle cases where a page is not yet in RAM.
 
-Nếu dùng một bảng ánh xạ phẳng cho mọi trang có thể có trong không gian địa chỉ, riêng metadata ánh xạ đã có thể tiêu tốn lượng bộ nhớ rất lớn, kể cả khi tiến trình chỉ dùng một vài vùng nhỏ. **Bảng trang nhiều cấp (multi-level page table)** giải quyết vấn đề này bằng cách chia bảng ánh xạ thành nhiều tầng: chỉ những nhánh cần thiết mới phải cấp phát. Đổi lại, khi tra cứu một địa chỉ chưa có trong TLB, phần cứng có thể phải đi qua nhiều cấp bảng trang; hệ điều hành cũng phải quản lý việc cấp phát, thu hồi, bảo vệ và đồng bộ các cấu trúc này.
+If a flat mapping table were used for every possible page in the address space, the mapping metadata alone could consume a massive amount of memory, even when the process only uses a few small regions. A **multi-level page table** solves this problem by splitting the mapping table into multiple levels: only the needed branches have to be allocated. In return, when looking up an address not present in the TLB, hardware may have to traverse multiple page table levels; the operating system must also manage the allocation, reclamation, protection, and synchronization of these structures.
 
-Bài học phân tích cách phân tách địa chỉ ảo qua các cấp bảng trang, vai trò của TLB và page walk, chi phí bộ nhớ và thời gian dịch địa chỉ, cùng những đánh đổi khi dùng huge pages hoặc thay đổi ánh xạ. Đây là một mắt xích quan trọng để hiểu hiệu năng CPU, bộ nhớ, tiến trình, ảo hóa và các hệ thống chạy nhiều ứng dụng đồng thời.
+This lesson analyzes how virtual addresses are split across page table levels, the role of the TLB and page walk, the memory and time costs of address translation, and the trade-offs of using huge pages or modifying mappings. This is an important link for understanding CPU performance, memory, processes, virtualization, and systems running multiple applications concurrently.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao hệ điều hành cần bảng trang để ánh xạ địa chỉ ảo sang địa chỉ vật lý.
-2. Mô tả cách bảng trang nhiều cấp phân tách địa chỉ thành các chỉ số và offset.
-3. Tính số bit chỉ số, số entry và dung lượng metadata trong một ví dụ kiến trúc cụ thể.
-4. Phân biệt TLB miss với page fault và giải thích vai trò của page-table walk.
-5. Phân tích chi phí bộ nhớ, độ trễ và công việc quản lý khi không gian địa chỉ lớn hoặc thưa.
-6. Giải thích ảnh hưởng của context switch, TLB invalidation và thay đổi ánh xạ.
-7. So sánh trang cơ sở với huge pages, nhận diện lợi ích và chi phí của từng lựa chọn.
-8. Dùng công cụ Linux để quan sát mức sử dụng bộ nhớ và metadata bảng trang của tiến trình.
+1. Explain why the operating system needs page tables to map virtual addresses to physical addresses.
+2. Describe how a multi-level page table splits an address into indices and an offset.
+3. Calculate the number of index bits, number of entries, and metadata size in a concrete architecture example.
+4. Distinguish a TLB miss from a page fault and explain the role of a page-table walk.
+5. Analyze memory overhead, latency, and management work when an address space is large or sparse.
+6. Explain the impact of context switches, TLB invalidation, and mapping modifications.
+7. Compare base pages with huge pages, identifying the benefits and costs of each choice.
+8. Use Linux tools to observe a process's memory usage and page table metadata.
 
-## 1. Vì sao cần bảng trang?
+## 1. Why are page tables needed?
 
-### 1.1. Địa chỉ ảo và địa chỉ vật lý
+### 1.1. Virtual addresses and physical addresses
 
-CPU thường phát sinh **địa chỉ ảo (virtual address)** khi thực hiện lệnh tải hoặc lưu dữ liệu. Địa chỉ này thuộc không gian địa chỉ của tiến trình đang chạy. Bộ quản lý bộ nhớ (MMU) phối hợp với hệ điều hành để dịch địa chỉ ảo thành **địa chỉ vật lý (physical address)** trong RAM.
+The CPU typically generates a **virtual address** when executing load or store instructions. This address belongs to the running process's address space. The memory management unit (MMU) works with the operating system to translate the virtual address into a **physical address** in RAM.
 
-Việc dịch địa chỉ cho phép:
+Address translation enables:
 
-- Mỗi tiến trình có không gian địa chỉ riêng, giúp cô lập bộ nhớ.
-- Các vùng địa chỉ ảo liên tục có thể ánh xạ đến các trang vật lý nằm rải rác.
-- Nhiều tiến trình có thể ánh xạ cùng một trang vật lý khi cần chia sẻ.
-- Hệ điều hành có thể thay đổi vị trí trang, thu hồi trang hoặc đưa trang ra thiết bị lưu trữ mà không cần ứng dụng tự quản lý địa chỉ vật lý.
-- Quyền đọc, ghi và thực thi được kiểm soát ở mức trang.
+- Each process to have its own address space, isolating memory.
+- Contiguous virtual address regions to map to scattered physical pages.
+- Multiple processes to map the same physical page when sharing is needed.
+- The operating system to relocate pages, reclaim pages, or move pages to storage without requiring applications to manage physical addresses themselves.
+- Read, write, and execute permissions to be enforced at page granularity.
 
-Không gian địa chỉ ảo là một mô hình logic. Một tiến trình có thể có vùng địa chỉ được dành trước nhưng chưa có trang vật lý tương ứng; trang có thể chỉ được cấp phát khi tiến trình thực sự truy cập.
+The virtual address space is a logical model. A process can have a reserved address region that does not yet have corresponding physical pages; pages may be allocated only when the process actually accesses them.
 
-### 1.2. Trang và offset
+### 1.2. Pages and offsets
 
-Bộ nhớ ảo thường được chia thành các **trang (page)** có kích thước cố định. RAM vật lý được chia thành các **khung trang (page frame)** có kích thước tương ứng.
+Virtual memory is typically divided into fixed-size **pages**. Physical RAM is divided into **page frames** of matching size.
 
-Nếu kích thước trang là \(4\ \text{KiB} = 4096\) byte, số bit cần để xác định vị trí byte bên trong trang là:
+If the page size is \(4\ \text{KiB} = 4096\) bytes, the number of bits needed to identify a byte position within a page is:
 
 \[
-\log_2(4096)=12\ \text{bit}
+\log_2(4096)=12\ \text{bits}
 \]
 
-Vì vậy, địa chỉ ảo có thể được chia thành:
+Therefore, a virtual address can be split into:
 
-- **Virtual page number (VPN):** số hiệu trang ảo.
-- **Page offset:** vị trí byte bên trong trang.
+- **Virtual page number (VPN):** the virtual page index.
+- **Page offset:** the byte offset within the page.
 
 ~~~text
-Ví dụ địa chỉ ảo với trang 4 KiB:
+Example virtual address with 4 KiB page:
 
 ┌───────────────────────────────┬────────────────┐
 │ Virtual Page Number (VPN)     │ Page offset    │
-│ các bit địa chỉ phía trên     │ 12 bit thấp    │
+│ upper address bits            │ low 12 bits    │
 └───────────────────────────────┴────────────────┘
                                         0..4095
 ~~~
 
-Bảng trang ánh xạ VPN sang số hiệu khung trang vật lý (PFN). Offset được giữ nguyên khi dịch:
+The page table maps the VPN to a physical frame number (PFN). The offset is preserved during translation:
 
 \[
 \text{Physical Address}
@@ -68,173 +68,173 @@ Bảng trang ánh xạ VPN sang số hiệu khung trang vật lý (PFN). Offset 
 \text{PFN}\times\text{Page Size}+\text{Offset}
 \]
 
-Ví dụ, nếu trang ảo được ánh xạ tới khung vật lý số 0x12345 và offset là 0x078, địa chỉ vật lý được ghép từ số hiệu khung và offset theo kích thước trang. Phần cứng thực hiện phép dịch theo định dạng bảng trang của kiến trúc.
+For example, if a virtual page is mapped to physical frame 0x12345 and the offset is 0x078, the physical address is formed from the frame number and the offset according to the page size. Hardware performs the translation according to the architecture's page table format.
 
 ### 1.3. Page table entry (PTE)
 
-Mỗi mục trong bảng trang gọi là **page table entry (PTE)**. Một PTE thường chứa:
+Each entry in a page table is called a **page table entry (PTE)**. A PTE typically contains:
 
-- Số hiệu khung trang vật lý hoặc địa chỉ của bảng trang cấp dưới.
-- Bit present/valid cho biết mục có ánh xạ hợp lệ hay không.
-- Quyền đọc/ghi/thực thi hoặc các cờ bảo vệ tương ứng.
-- Bit user/supervisor để phân biệt quyền truy cập user và kernel.
-- Bit NX (no-execute) trên kiến trúc hỗ trợ để cấm thực thi trang dữ liệu.
-- Bit accessed và dirty hoặc thông tin trạng thái tương đương.
-- Một số bit dành cho phần mềm hoặc tính năng riêng của kiến trúc.
+- The physical page frame number or the address of a lower-level page table.
+- A present/valid bit indicating whether the entry has a valid mapping.
+- Read/write/execute permissions or corresponding protection flags.
+- A user/supervisor bit to distinguish user and kernel access rights.
+- An NX (no-execute) bit on supporting architectures to prohibit execution from data pages.
+- Accessed and dirty bits or equivalent status information.
+- A few bits reserved for software or architecture-specific features.
 
-Định dạng PTE, số bit và ý nghĩa của cờ phụ thuộc kiến trúc CPU. Hệ điều hành sử dụng các bit này để thực hiện bảo vệ bộ nhớ, demand paging, copy-on-write và quản lý trạng thái trang.
+PTE format, bit count, and flag meanings depend on the CPU architecture. The operating system uses these bits to implement memory protection, demand paging, copy-on-write, and page state tracking.
 
-## 2. Bảng trang một cấp và giới hạn của nó
+## 2. Single-level page tables and their limitations
 
-### 2.1. Bảng trang phẳng
+### 2.1. Flat page table
 
-Cách đơn giản nhất là có một bảng gồm một entry cho mỗi trang ảo có thể biểu diễn. CPU dùng VPN làm chỉ số trực tiếp vào bảng.
+The simplest approach is a table containing one entry for every representable virtual page. The CPU uses the VPN as a direct index into the table.
 
-Nếu không gian địa chỉ ảo có \(V\) bit và kích thước trang là \(2^p\) byte, số trang ảo có thể có là:
+If the virtual address space has \(V\) bits and the page size is \(2^p\) bytes, the number of possible virtual pages is:
 
 \[
 N_{\text{pages}}=2^{V-p}
 \]
 
-Nếu mỗi PTE chiếm \(E\) byte, dung lượng bảng trang phẳng là:
+If each PTE occupies \(E\) bytes, the size of a flat page table is:
 
 \[
 M_{\text{page table}}=2^{V-p}\times E
 \]
 
-### 2.2. Ví dụ: không gian địa chỉ ảo 48 bit
+### 2.2. Example: 48-bit virtual address space
 
-Giả sử:
+Suppose:
 
-- Địa chỉ ảo có 48 bit.
-- Kích thước trang là 4 KiB, tương ứng offset 12 bit.
-- Mỗi PTE có kích thước 8 byte.
+- Virtual addresses are 48 bits wide.
+- Page size is 4 KiB, corresponding to a 12-bit offset.
+- Each PTE is 8 bytes.
 
-Số bit VPN:
-
-\[
-48-12=36\ \text{bit}
-\]
-
-Số trang ảo có thể có:
+Number of VPN bits:
 
 \[
-2^{36}=68.719.476.736\ \text{trang}
+48-12=36\ \text{bits}
 \]
 
-Dung lượng bảng phẳng:
+Number of possible virtual pages:
 
 \[
-2^{36}\times 8 = 2^{39}\ \text{byte}=512\ \text{GiB}
+2^{36}=68,719,476,736\ \text{pages}
 \]
 
-Phép tính này giả định một không gian địa chỉ ảo đầy đủ 48 bit, tức có đủ \(2^{48}\) địa chỉ có thể ánh xạ. Trên x86-64 dùng bốn cấp paging, địa chỉ 48 bit là địa chỉ canonical: chúng nằm trong hai nửa thấp và cao, giữa hai nửa có khoảng địa chỉ không canonical; hệ điều hành thường dành nửa thấp cho user space. Vì vậy, con số 512 GiB là ví dụ lý thuyết cho bảng phẳng bao phủ toàn bộ dải 48 bit, không phải lượng bảng trang mà một tiến trình Linux thông thường thực sự cấp phát. Bảng trang nhiều cấp cũng chỉ cấp các nhánh cần thiết, nên metadata thực tế nhỏ hơn rất nhiều.
+Flat table size:
 
-Một bảng như vậy là quá lớn nếu phải cấp phát đầy đủ cho mỗi tiến trình, trong khi một ứng dụng thông thường chỉ sử dụng một phần rất nhỏ không gian địa chỉ.
+\[
+2^{36}\times 8 = 2^{39}\ \text{bytes}=512\ \text{GiB}
+\]
 
-### 2.3. Không gian địa chỉ thường thưa
+This calculation assumes a full 48-bit virtual address space, meaning \(2^{48}\) mappable addresses. On x86-64 using four-level paging, 48-bit addresses are canonical addresses: they lie in a low half and a high half with a non-canonical address gap in between; operating systems typically reserve the low half for user space. Thus, 512 GiB is a theoretical example for a flat table covering the entire 48-bit range, not the amount of page tables a typical Linux process actually allocates. Multi-level page tables also allocate only the needed branches, so actual metadata is much smaller.
 
-Một tiến trình có thể có:
+Such a table would be far too large if fully allocated for every process, whereas a typical application uses only a tiny fraction of the address space.
 
-- Vùng mã chương trình ở một khoảng địa chỉ.
-- Heap ở một khoảng khác.
-- Stack gần phía cao của không gian địa chỉ.
-- Các thư viện chia sẻ được ánh xạ ở những vị trí riêng.
-- Vùng mmap cho tệp, bộ nhớ chia sẻ hoặc vùng dành trước.
-- Các khoảng trống lớn giữa các vùng.
+### 2.3. Address spaces are usually sparse
 
-Các vùng trống này không cần PTE ánh xạ tới trang vật lý. Nếu bảng trang phẳng vẫn cấp phát entry cho mọi trang có thể có, phần lớn metadata sẽ bị lãng phí.
+A process might have:
 
-Đây là động lực chính của bảng trang nhiều cấp: **chỉ tạo các bảng cấp thấp cho những vùng địa chỉ thực sự cần ánh xạ**.
+- A program code region in one address range.
+- A heap in another range.
+- A stack near the top of the address space.
+- Shared libraries mapped at separate locations.
+- `mmap` regions for files, shared memory, or reserved space.
+- Large gaps between regions.
 
-## 3. Bảng trang nhiều cấp hoạt động ra sao?
+These empty regions do not need PTEs pointing to physical pages. If a flat page table still allocated entries for every possible page, most of the metadata would be wasted.
 
-### 3.1. Ý tưởng phân cấp
+This is the main motivation for multi-level page tables: **only create lower-level tables for address regions that actually need mappings**.
 
-Thay vì một bảng lớn, hệ thống chia chỉ số VPN thành nhiều phần. Cấp trên trỏ đến các bảng cấp dưới; bảng cấp thấp nhất chứa ánh xạ đến khung trang vật lý.
+## 3. How do multi-level page tables work?
+
+### 3.1. The hierarchical idea
+
+Instead of one large table, the system splits the VPN into multiple parts. Upper levels point to lower-level tables; the lowest-level table contains mappings to physical page frames.
 
 ~~~text
-Địa chỉ ảo
+Virtual address
     │
     ▼
 ┌───────────────────┐
-│ Bảng trang cấp 1  │
+│ Level 1 page table│
 └─────────┬─────────┘
-          │ chọn nhánh
+          │ select branch
           ▼
 ┌───────────────────┐
-│ Bảng trang cấp 2  │
+│ Level 2 page table│
 └─────────┬─────────┘
-          │ chọn nhánh
+          │ select branch
           ▼
 ┌───────────────────┐
-│ Bảng trang cấp 3  │
+│ Level 3 page table│
 └─────────┬─────────┘
-          │ chọn nhánh
+          │ select branch
           ▼
 ┌───────────────────┐
-│ Bảng trang cấp 4  │
+│ Level 4 page table│
 └─────────┬─────────┘
           │ PTE
           ▼
-     Khung trang vật lý
+   Physical page frame
           │
           ▼
-      Byte trong trang
+     Byte in page
 ~~~
 
-Mỗi cấp dùng một phần bit địa chỉ để chọn entry tương ứng. Entry ở cấp trên có thể trỏ đến bảng cấp dưới; entry ở cấp cuối có thể chứa số hiệu khung trang vật lý và cờ bảo vệ.
+Each level uses a portion of the address bits to select the corresponding entry. Upper-level entries can point to a lower-level table; the final-level entry can hold the physical frame number and protection flags.
 
-Nếu một vùng địa chỉ chưa được sử dụng, hệ điều hành có thể không cấp phát các bảng cấp dưới cho vùng đó. Nhờ vậy, metadata tăng theo các vùng đã ánh xạ thay vì toàn bộ không gian địa chỉ tiềm năng.
+If an address region is unused, the operating system can omit allocating lower-level tables for that region. As a result, metadata grows with mapped regions rather than the entire potential address space.
 
-### 3.2. Ví dụ x86-64 với bốn cấp
+### 3.2. Four-level x86-64 example
 
-Trên x86-64 với chế độ phân trang bốn cấp và địa chỉ ảo canonical 48 bit, địa chỉ ảo được chia như sau khi dùng trang cơ sở 4 KiB:
+On x86-64 with four-level paging and 48-bit canonical virtual addresses, a virtual address is divided as follows when using 4 KiB base pages:
 
-| Trường | Bit | Số bit | Vai trò |
+| Field | Bits | Bit count | Role |
 | --- | --- | ---: | --- |
-| PML4 index | 47–39 | 9 | Chọn entry trong bảng cấp 4 |
-| PDPT index | 38–30 | 9 | Chọn entry trong Page Directory Pointer Table |
-| PD index | 29–21 | 9 | Chọn entry trong Page Directory |
-| PT index | 20–12 | 9 | Chọn entry trong Page Table |
-| Page offset | 11–0 | 12 | Chọn byte trong trang 4 KiB |
+| PML4 index | 47–39 | 9 | Selects entry in level 4 table |
+| PDPT index | 38–30 | 9 | Selects entry in Page Directory Pointer Table |
+| PD index | 29–21 | 9 | Selects entry in Page Directory |
+| PT index | 20–12 | 9 | Selects entry in Page Table |
+| Page offset | 11–0 | 12 | Selects byte within the 4 KiB page |
 
 ~~~text
-Địa chỉ ảo 48 bit (4-level paging, trang 4 KiB)
+48-bit virtual address (4-level paging, 4 KiB page)
 
   47       39 38       30 29       21 20       12 11        0
 ┌────────────┬────────────┬────────────┬────────────┬──────────┐
 │ PML4 index │ PDPT index │  PD index  │  PT index  │  Offset  │
-│   9 bit    │   9 bit    │   9 bit    │   9 bit    │  12 bit  │
+│   9 bits   │   9 bits   │   9 bits   │   9 bits   │ 12 bits  │
 └────────────┴────────────┴────────────┴────────────┴──────────┘
 ~~~
 
-Mỗi bảng có 512 entry vì:
+Each table has 512 entries because:
 
 \[
 2^9=512
 \]
 
-Nếu mỗi entry dài 8 byte, kích thước một bảng là:
+If each entry is 8 bytes long, the size of one table is:
 
 \[
-512\times 8=4096\ \text{byte}=4\ \text{KiB}
+512\times 8=4096\ \text{bytes}=4\ \text{KiB}
 \]
 
-Như vậy, mỗi bảng trang vừa đúng một trang 4 KiB trong ví dụ này. Một entry ở PML4 trỏ đến bảng PDPT; entry PDPT trỏ đến bảng PD; entry PD trỏ đến bảng PT; entry PT ánh xạ trang ảo sang khung vật lý.
+Thus, each page table fits exactly in one 4 KiB page in this example. An entry in PML4 points to a PDPT table; a PDPT entry points to a PD table; a PD entry points to a PT table; a PT entry maps a virtual page to a physical frame.
 
-Tên gọi và số cấp phụ thuộc chế độ paging. Kiến trúc x86-64 có thể hỗ trợ năm cấp (LA57) để mở rộng không gian địa chỉ ảo; các kiến trúc ARM, RISC-V và các chế độ khác có cách chia bit, số cấp và kích thước trang riêng.
+Names and number of levels depend on the paging mode. The x86-64 architecture can support five levels (LA57) to expand the virtual address space; ARM, RISC-V, and other modes have their own bit splits, level counts, and page sizes.
 
-### 3.3. Tra cứu một địa chỉ
+### 3.3. Looking up an address
 
-Giả sử CPU truy cập một địa chỉ ảo VA. Với bốn cấp trên x86-64:
+Suppose the CPU accesses a virtual address VA. With four levels on x86-64:
 
-1. Dùng PML4 index để chọn entry từ bảng gốc.
-2. Đọc địa chỉ bảng PDPT từ entry cấp 1.
-3. Dùng PDPT index để chọn entry cấp 2.
-4. Tiếp tục tới PD và PT.
-5. Entry cuối cung cấp số hiệu khung vật lý cùng cờ quyền.
-6. Ghép PFN với page offset để tạo địa chỉ vật lý.
+1. Use the PML4 index to select an entry from the root table.
+2. Read the PDPT table address from the level 1 entry.
+3. Use the PDPT index to select the level 2 entry.
+4. Continue to PD and PT.
+5. The final entry provides the physical frame number along with permission flags.
+6. Combine the PFN with the page offset to form the physical address.
 
 ~~~mermaid
 flowchart TD
@@ -247,364 +247,364 @@ flowchart TD
     G --> H["PFN + offset = physical address"]
 ~~~
 
-Phần cứng thường có page-table walker để thực hiện quá trình đọc các entry này khi cần. Các entry có thể được cache trong những cấu trúc chuyên biệt, nên một lần dịch không nhất thiết phải đọc RAM vật lý ở mọi cấp.
+Hardware typically has a page-table walker to read these entries when needed. Entries can also be cached in specialized structures, so a translation does not necessarily require reading physical RAM at every level.
 
-### 3.4. Trang lớn có thể kết thúc page walk sớm
+### 3.4. Large pages can terminate a page walk early
 
-Trong một số kiến trúc, entry ở cấp cao hơn có thể ánh xạ trực tiếp một trang lớn thay vì trỏ đến bảng cấp dưới. Ví dụ trên x86-64:
+In some architectures, an entry at a higher level can directly map a large page instead of pointing to a lower-level table. For example, on x86-64:
 
-- Entry ở cấp PD có thể ánh xạ trang 2 MiB.
-- Entry ở cấp PDPT có thể ánh xạ trang 1 GiB nếu phần cứng và cấu hình hỗ trợ.
+- An entry at the PD level can map a 2 MiB page.
+- An entry at the PDPT level can map a 1 GiB page if hardware and configuration support it.
 
-Khi gặp entry ánh xạ trang lớn, quá trình dịch kết thúc sớm hơn và offset có số bit lớn hơn. Đây là cơ sở phần cứng cho huge pages.
+When a large-page mapping entry is encountered, translation finishes earlier and the offset has more bits. This is the hardware foundation for huge pages.
 
-## 4. TLB và page-table walk
+## 4. TLB and page-table walk
 
-### 4.1. Vì sao cần TLB?
+### 4.1. Why is a TLB needed?
 
-Nếu mỗi lần CPU truy cập dữ liệu đều phải đọc bốn cấp bảng trang, chi phí dịch địa chỉ sẽ rất lớn. **TLB (Translation Lookaside Buffer)** là cache chuyên lưu các ánh xạ gần đây từ địa chỉ ảo sang địa chỉ vật lý cùng thông tin quyền.
+If every CPU data access had to read four page table levels, translation overhead would be enormous. The **TLB (Translation Lookaside Buffer)** is a dedicated cache storing recent virtual-to-physical address translations along with permission information.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~text
-CPU phát địa chỉ ảo
+CPU issues virtual address
         │
         ▼
       TLB lookup
         │
    ┌────┴────┐
    │         │
- TLB hit   TLB miss
+TLB hit   TLB miss
    │         │
    ▼         ▼
-Lấy PFN   Page-table walk
-từ TLB       │
+Get PFN   Page-table walk
+from TLB     │
    │         ▼
-   │     Kiểm tra PTE
+   │     Check PTE
    │         │
    └────┬────┘
         ▼
-Kiểm tra quyền và truy cập bộ nhớ
+Check permissions and access memory
 ~~~
 
-- **TLB hit:** tìm thấy ánh xạ phù hợp; CPU có thể dùng PFN mà không phải đi lại toàn bộ bảng trang.
-- **TLB miss:** không có ánh xạ trong TLB; phần cứng hoặc phần mềm phải thực hiện page-table walk để tìm ánh xạ.
-- **Page fault:** ngoại lệ xảy ra khi ánh xạ không hiện diện, quyền truy cập bị vi phạm hoặc cần xử lý đặc biệt. TLB miss không đồng nghĩa page fault.
+- **TLB hit:** matching translation found; the CPU can use the PFN without traversing the page tables.
+- **TLB miss:** translation not in TLB; hardware or software must perform a page-table walk to locate the mapping.
+- **Page fault:** exception raised when the mapping is not present, permissions are violated, or special handling is required. A TLB miss is not the same as a page fault.
 
-### 4.2. TLB miss khác page fault
+### 4.2. TLB miss vs. page fault
 
-Đây là điểm cần phân biệt rõ:
+This is an important distinction:
 
-| Sự kiện | Ý nghĩa | Hành động thường gặp |
+| Event | Meaning | Typical action |
 | --- | --- | --- |
-| **TLB hit** | TLB có ánh xạ và quyền phù hợp | Dùng kết quả dịch đã cache |
-| **TLB miss, PTE hợp lệ** | Ánh xạ tồn tại nhưng chưa có trong TLB | Page-table walker đọc bảng trang, sau đó cập nhật TLB |
-| **Page fault do trang chưa present** | Trang chưa có ánh xạ hiện diện trong RAM hoặc cần xử lý demand paging | Kernel cấp phát trang, đọc từ file/swap hoặc báo lỗi nếu không hợp lệ |
-| **Page fault do vi phạm quyền** | Truy cập không được phép, ví dụ ghi vào trang chỉ đọc | Kernel có thể xử lý trường hợp hợp lệ như COW, hoặc kết thúc tiến trình nếu truy cập trái phép |
+| **TLB hit** | TLB has the mapping and valid permissions | Use cached translation result |
+| **TLB miss, valid PTE** | Mapping exists but is not yet in TLB | Page-table walker reads page tables, then updates TLB |
+| **Page fault due to non-present page** | Page has no present mapping in RAM or requires demand paging handling | Kernel allocates page, reads from file/swap, or raises error if invalid |
+| **Page fault due to permission violation** | Disallowed access, e.g., writing to a read-only page | Kernel may handle valid cases like COW, or terminate process on illegal access |
 
-Trên Linux, page fault có thể được phân loại thành minor và major theo việc có cần I/O để đưa dữ liệu vào hay không. Minor fault thường được xử lý mà không phải đọc dữ liệu từ thiết bị lưu trữ; major fault cần I/O, chẳng hạn đọc trang file-backed hoặc swap. Cách phân loại cụ thể phụ thuộc hệ điều hành và ngữ cảnh.
+On Linux, page faults can be classified into minor and major depending on whether I/O is needed to bring data in. Minor faults are typically resolved without reading data from a storage device; major faults require I/O, such as reading a file-backed or swapped page. Exact classification depends on the operating system and context.
 
-Một TLB miss được xử lý thành công có thể rất rẻ so với major page fault. Không nên dùng số page fault như đại diện trực tiếp cho số TLB miss.
+A successfully handled TLB miss can be very cheap compared to a major page fault. You should not use page fault counts as a direct proxy for TLB misses.
 
-### 4.3. Chi phí page-table walk
+### 4.3. Cost of a page-table walk
 
-Với bảng trang bốn cấp, một TLB miss có thể yêu cầu kiểm tra tối đa bốn cấp entry cho trang cơ sở, nếu không có cache cấu trúc bảng trang và không gặp ánh xạ trang lớn. Các lần đọc này có thể được hỗ trợ bởi cache CPU và page-walk cache.
+With a four-level page table, a TLB miss can require checking up to four entry levels for a base page if there are no page-structure caches and no large-page mappings. These reads may be assisted by CPU caches and page-walk caches.
 
-Độ trễ thực tế phụ thuộc:
+Actual latency depends on:
 
-- Số cấp bảng trang.
-- Entry có nằm trong cache hay không.
-- Mức tải bộ nhớ và độ trễ RAM.
-- Tỷ lệ TLB hit/miss.
-- Kích thước trang và locality của workload.
-- Hỗ trợ phần cứng như page-walk cache, nested translation và các tối ưu của CPU.
+- Number of page table levels.
+- Whether entries are present in cache.
+- Memory load and RAM latency.
+- TLB hit/miss rate.
+- Page size and workload locality.
+- Hardware support such as page-walk caches, nested translation, and CPU optimizations.
 
-Do đó, không thể chỉ lấy số cấp rồi nhân với latency RAM để suy ra thời gian page walk thực tế. Đó chỉ là mô hình trên giấy khi bỏ qua cache và các cơ chế song song.
+Therefore, you cannot simply multiply the number of levels by RAM latency to derive actual page walk time. That is only a paper model that ignores caches and parallelism.
 
-## 5. Chi phí bộ nhớ của bảng trang nhiều cấp
+## 5. Memory cost of multi-level page tables
 
-### 5.1. Bảng trang chỉ cấp phát cho nhánh được dùng
+### 5.1. Page tables are allocated only for used branches
 
-Với bảng trang phẳng, dung lượng metadata gắn với toàn bộ số trang ảo có thể biểu diễn. Với bảng nhiều cấp, một vùng địa chỉ thưa chỉ cần các bảng trên đường dẫn tới những vùng được ánh xạ.
+With a flat page table, metadata size is tied to the total number of representable virtual pages. With a multi-level table, a sparse address range only needs tables along the paths to mapped regions.
 
-Ví dụ tiến trình có ba vùng:
+For example, a process with three regions:
 
 ~~~text
-Không gian địa chỉ ảo
+Virtual address space
 ┌────────────────────────────────────┐
-│ Khoảng trống lớn                    │
+│ Large gap                          │
 ├────────────────────────────────────┤
-│ Stack: đã ánh xạ một số trang       │
+│ Stack: some pages mapped           │
 ├────────────────────────────────────┤
-│ Khoảng trống lớn                    │
+│ Large gap                          │
 ├────────────────────────────────────┤
-│ Shared library: một số vùng        │
+│ Shared library: some regions       │
 ├────────────────────────────────────┤
-│ Khoảng trống                        │
+│ Gap                                │
 ├────────────────────────────────────┤
-│ Code + Data + Heap                  │
+│ Code + Data + Heap                 │
 └────────────────────────────────────┘
 ~~~
 
-Hệ điều hành có thể chỉ cấp phát các bảng PT cho những nhánh chứa code, data, heap, stack hoặc thư viện. Những vùng trống lớn không cần tạo hàng triệu PTE rỗng ở cấp cuối.
+The operating system only needs to allocate PT tables for the branches containing code, data, heap, stack, or libraries. Large empty gaps do not require creating millions of empty leaf PTEs.
 
-### 5.2. Tính số bảng trang trong một ví dụ
+### 5.2. Calculating page table count in an example
 
-Với cấu hình minh họa x86-64 bốn cấp:
+In the illustrative four-level x86-64 configuration:
 
-- Một bảng cấp có 512 entry.
-- Mỗi entry trỏ tới tối đa 512 entry ở cấp tiếp theo.
-- Một bảng PT ánh xạ 512 trang 4 KiB.
-- Một bảng PT vì thế bao phủ \(512\times 4\ \text{KiB}=2\ \text{MiB}\) không gian ảo.
+- Each table level has 512 entries.
+- Each entry points to up to 512 entries at the next level.
+- One PT table maps 512 4 KiB pages.
+- One PT table therefore covers \(512\times 4\ \text{KiB}=2\ \text{MiB}\) of virtual space.
 
-Giả sử một tiến trình ánh xạ liên tục 1 GiB bằng trang 4 KiB:
-
-\[
-\frac{1\ \text{GiB}}{4\ \text{KiB}} = 262.144\ \text{trang}
-\]
-
-Số bảng PT cần ở cấp cuối:
+Suppose a process contiguously maps 1 GiB using 4 KiB pages:
 
 \[
-\frac{262.144}{512}=512\ \text{bảng PT}
+\frac{1\ \text{GiB}}{4\ \text{KiB}} = 262,144\ \text{pages}
 \]
 
-Mỗi bảng PT có dung lượng 4 KiB:
+Number of PT tables needed at the final level:
+
+\[
+\frac{262,144}{512}=512\ \text{PT tables}
+\]
+
+Each PT table is 4 KiB:
 
 \[
 512\times 4\ \text{KiB}=2\ \text{MiB}
 \]
 
-Ngoài ra còn các bảng ở cấp cao hơn để trỏ tới 512 bảng PT đó. Với một vùng 1 GiB liên tục và căn chỉnh thuận lợi, phần metadata cấp cao chỉ thêm một số ít trang bảng, xấp xỉ vài KiB. Vì vậy, riêng các bảng PT cấp cuối đã chiếm khoảng 2 MiB cho vùng dữ liệu 1 GiB.
+In addition, upper-level tables are needed to point to those 512 PT tables. For a contiguous and favorably aligned 1 GiB region, the upper-level metadata adds only a handful of table pages, roughly a few KiB. Thus, the leaf PT tables alone occupy around 2 MiB for the 1 GiB data region.
 
-Đây là phép tính cho trường hợp 4 KiB pages, vùng liên tục và cách căn chỉnh thuận lợi; số bảng cấp cao thực tế phụ thuộc vị trí bắt đầu/kết thúc vùng và các vùng khác trong tiến trình.
+This calculation is for 4 KiB pages, a contiguous region, and favorable alignment; the actual number of upper-level tables depends on the region's start/end positions and other regions in the process.
 
-### 5.3. Vùng địa chỉ thưa có thể tiết kiệm nhiều hơn
+### 5.3. Sparse address regions can save much more
 
-Giả sử tiến trình dành trước một vùng địa chỉ 1 TiB nhưng chỉ chạm một trang 4 KiB ở một số vị trí. Vùng địa chỉ ảo được dành trước không đồng nghĩa mọi trang đã được cấp RAM hoặc đã có PTE cấp cuối. Bảng trang nhiều cấp chỉ cần cấp các nhánh tương ứng với vùng thực sự được ánh xạ/commit theo semantics của hệ điều hành.
+Suppose a process reserves a 1 TiB address region but touches only one 4 KiB page at a few locations. Reserving a virtual address range does not mean every page has been backed by RAM or even has leaf PTEs. A multi-level page table only needs to allocate branches corresponding to regions actually mapped/committed under operating system semantics.
 
-Tuy nhiên, nếu các trang đã dùng nằm rải rác qua rất nhiều vùng lớn khác nhau, hệ điều hành có thể phải tạo nhiều bảng trung gian dù số byte dữ liệu thực tế nhỏ. Vì vậy, **chi phí bảng trang phụ thuộc cả số trang và cách phân bố địa chỉ**, không chỉ tổng dung lượng dữ liệu.
+However, if used pages are scattered across many widely separated large regions, the operating system may have to create many intermediate tables even if the actual data byte count is small. Therefore, **page table overhead depends on both page count and address distribution**, not just total data size.
 
-### 5.4. Chi phí không chỉ là dung lượng PTE
+### 5.4. Cost is not just PTE bytes
 
-Ngoài số byte bảng trang, hệ điều hành còn chịu chi phí:
+Beyond page table bytes, the operating system incurs costs for:
 
-- Cấp phát và giải phóng các trang chứa cấu trúc bảng.
-- Khởi tạo hoặc sao chép các bảng khi tạo tiến trình.
-- Cập nhật PTE khi mmap, munmap, page fault hoặc thay đổi quyền.
-- Đồng bộ bảng trang giữa các CPU và xử lý TLB invalidation.
-- Theo dõi trạng thái trang, reverse mapping và các metadata bộ nhớ khác.
-- Đi qua nhiều cấp khi page walk không được TLB/cache hỗ trợ.
+- Allocating and freeing pages holding table structures.
+- Initializing or duplicating tables during process creation.
+- Updating PTEs on `mmap`, `munmap`, page faults, or permission changes.
+- Synchronizing page tables across CPUs and handling TLB invalidation.
+- Tracking page states, reverse mappings, and other memory metadata.
+- Walking multiple levels when a page walk is not served by TLB/caches.
 
-Bảng trang là một phần của chi phí quản lý bộ nhớ ảo; tổng metadata còn gồm cấu trúc quản lý vùng nhớ, frame allocator, reverse mapping, dữ liệu của allocator và thông tin của kernel.
+Page tables are one part of virtual memory management cost; total metadata also includes memory region structures, frame allocators, reverse mappings, allocator data, and kernel state.
 
-## 6. Chi phí thời gian và TLB locality
+## 6. Time cost and TLB locality
 
 ### 6.1. TLB reach
 
-**TLB reach** là tổng dung lượng bộ nhớ ảo mà TLB có thể bao phủ bằng các entry hiện có, với giả định kích thước trang tương ứng.
+**TLB reach** is the total amount of virtual memory the TLB can cover with its available entries, assuming a given page size.
 
-Nếu một TLB có 64 entry cho trang 4 KiB, dung lượng ánh xạ lý thuyết là:
+If a TLB has 64 entries for 4 KiB pages, its theoretical mapping coverage is:
 
 \[
 64\times 4\ \text{KiB}=256\ \text{KiB}
 \]
 
-Nếu workload thường xuyên truy cập một tập dữ liệu lớn hơn nhiều, các ánh xạ có thể bị thay thế liên tục, làm tăng TLB miss. TLB thực tế thường có nhiều cấp, nhiều loại entry và có thể tách instruction/data; số entry và chính sách thay thế phụ thuộc CPU.
+If a workload regularly accesses a much larger dataset, mappings may be continuously evicted, increasing TLB misses. Real TLBs typically have multiple levels, multiple entry types, and separate instruction/data structures; entry counts and replacement policies depend on the CPU.
 
-### 6.2. Locality và working set
+### 6.2. Locality and working set
 
-Một chương trình có **locality** tốt thường truy cập một tập trang nhỏ trong một khoảng thời gian, rồi chuyển sang tập khác. Nếu working set vừa với khả năng bao phủ của TLB, tỷ lệ TLB hit có thể cao.
+A program with good **locality** typically accesses a small set of pages over a period of time before moving to another set. If the working set fits within the TLB's coverage, the TLB hit rate can be high.
 
-Ví dụ duyệt một mảng liên tục thường có locality không gian tốt: nhiều phần tử liên tiếp nằm trong cùng trang hoặc các trang kế cận. Ngược lại, truy cập ngẫu nhiên vào hàng triệu đối tượng phân tán có thể khiến TLB miss tăng.
+For example, traversing a contiguous array generally has good spatial locality: many consecutive elements reside in the same page or adjacent pages. Conversely, random accesses across millions of scattered objects can increase TLB misses.
 
-Điều này kết nối với kiến trúc bộ nhớ:
+This connects to the memory hierarchy:
 
-- Cache CPU lưu cache line chứa dữ liệu.
-- TLB lưu ánh xạ trang.
-- Page table giữ cấu trúc ánh xạ đầy đủ.
-- RAM giữ trang vật lý.
-- Thiết bị lưu trữ có thể giữ nội dung của trang chưa resident.
+- CPU caches store cache lines containing data.
+- The TLB caches page mappings.
+- Page tables hold the full mapping structures.
+- RAM holds physical pages.
+- Storage devices may hold contents of non-resident pages.
 
-Cache hit không tự động bảo đảm TLB hit; một lần truy cập có thể cần dịch địa chỉ trước khi xác định cache line vật lý, tùy kiến trúc và loại cache.
+A cache hit does not automatically guarantee a TLB hit; an access may need address translation before identifying a physical cache line, depending on the architecture and cache design.
 
-### 6.3. Page-walk cache
+### 6.3. Page-walk caches
 
-Một số CPU có cache riêng cho các entry trung gian của bảng trang. Nếu nhiều địa chỉ dùng chung các nhánh cấp cao, các entry này có thể được tái sử dụng và giảm số lần phải truy cập bộ nhớ khi page walk.
+Some CPUs have dedicated caches for intermediate page table entries. If many addresses share upper-level branches, these entries can be reused to reduce the number of memory reads during a page walk.
 
-Ví dụ, nhiều trang trong cùng một vùng 2 MiB dùng chung các entry PML4, PDPT và PD; chỉ PT index khác nhau. Các cấu trúc cache dịch địa chỉ có thể tận dụng tính chia sẻ đó. Cơ chế và tên gọi cụ thể tùy vi kiến trúc.
+For instance, many pages within the same 2 MiB region share the same PML4, PDPT, and PD entries; only the PT index differs. Translation caches can exploit this sharing. Specific mechanisms and names depend on the microarchitecture.
 
-## 7. Context switch và thay đổi bảng trang
+## 7. Context switches and page table changes
 
-### 7.1. Chuyển giữa các tiến trình
+### 7.1. Switching between processes
 
-Khi CPU chuyển từ tiến trình A sang tiến trình B, hệ điều hành phải khôi phục trạng thái thực thi và đảm bảo CPU dùng đúng không gian địa chỉ của B. Trên x86, thanh ghi CR3 liên quan đến địa chỉ gốc của cấu trúc bảng trang (và có thể chứa thông tin PCID tùy chế độ).
+When the CPU switches from process A to process B, the operating system must restore execution state and ensure the CPU uses B's address space. On x86, the CR3 register relates to the root address of the page table structure (and may contain PCID information depending on mode).
 
-Nếu mỗi tiến trình có bảng trang riêng, việc chuyển đổi có thể yêu cầu thay đổi root page table. Điều này có thể ảnh hưởng TLB: các ánh xạ của tiến trình trước không được dùng nhầm cho tiến trình sau.
+If each process has its own page tables, switching may require changing the root page table. This can affect the TLB: mappings from the previous process must not be mistakenly used for the next process.
 
-Một số CPU hỗ trợ **ASID (Address Space Identifier)** hoặc **PCID (Process-Context Identifier)** để gắn nhãn TLB entry theo không gian địa chỉ. Nhờ đó, một số lần chuyển tiến trình có thể giữ lại TLB entry hợp lệ thay vì xóa toàn bộ. Tuy nhiên, khi ánh xạ thay đổi hoặc trang bị thu hồi, hệ điều hành vẫn phải đảm bảo các entry cũ không được sử dụng sai.
+Some CPUs support **ASID (Address Space Identifier)** or **PCID (Process-Context Identifier)** to tag TLB entries by address space. As a result, some process switches can retain valid TLB entries instead of flushing everything. However, when mappings change or pages are reclaimed, the operating system must still ensure stale entries are not misused.
 
-### 7.2. TLB invalidation và shootdown
+### 7.2. TLB invalidation and shootdown
 
-Khi kernel thay đổi một PTE, CPU khác có thể vẫn giữ ánh xạ cũ trong TLB. Nếu tiếp tục dùng entry đó, CPU có thể truy cập sai khung trang hoặc bỏ qua quyền mới.
+When the kernel modifies a PTE, another CPU may still hold the old mapping in its TLB. Continuing to use that entry could cause the CPU to access the wrong frame or bypass new permissions.
 
-Vì vậy, hệ điều hành phải **invalidate** các entry liên quan. Nếu nhiều lõi có thể đang dùng cùng không gian địa chỉ, kernel có thể phải gửi yêu cầu invalidation tới các lõi khác, thường được gọi là **TLB shootdown**.
+Therefore, the operating system must **invalidate** the relevant entries. If multiple cores could be using the same address space, the kernel may have to send invalidation requests to other cores, commonly called a **TLB shootdown**.
 
-Một lần thay đổi mapping có thể gồm:
+A mapping change may involve:
 
-1. Cập nhật PTE hoặc cấu trúc bảng trang.
-2. Xác định CPU nào có thể giữ entry cũ.
-3. Gửi yêu cầu invalidation hoặc dùng cơ chế đồng bộ phù hợp.
-4. Đợi các CPU liên quan xác nhận khi cần.
-5. Chỉ sau khi đảm bảo an toàn mới tái sử dụng trang vật lý hoặc tiếp tục thao tác phụ thuộc.
+1. Updating the PTE or page table structure.
+2. Identifying which CPUs might hold the stale entry.
+3. Sending invalidation requests or using an appropriate synchronization mechanism.
+4. Waiting for involved CPUs to acknowledge when needed.
+5. Only after ensuring safety, reusing the physical page or continuing dependent operations.
 
-TLB shootdown có thể tốn chi phí do gửi thông điệp giữa các lõi và chờ đồng bộ. Vì vậy, các hệ thống có nhiều luồng và nhiều mapping thay đổi thường xuyên có thể chịu overhead đáng kể.
+TLB shootdowns can be costly due to inter-core messaging and synchronization waits. Thus, systems with many threads and frequent mapping changes can incur significant overhead.
 
-### 7.3. Tạo tiến trình và copy-on-write
+### 7.3. Process creation and copy-on-write
 
-Khi fork một tiến trình trên hệ Unix/Linux, kernel có thể tạo không gian địa chỉ con với ngữ nghĩa độc lập nhưng ban đầu chia sẻ các trang vật lý theo cơ chế copy-on-write. Kernel vẫn cần tạo hoặc điều chỉnh metadata bảng trang cho tiến trình con, đánh dấu quyền phù hợp và xử lý TLB khi cần.
+When forking a process on Unix/Linux systems, the kernel can create a child address space with independent semantics while initially sharing physical pages via copy-on-write. The kernel still needs to create or adjust page table metadata for the child process, set appropriate permissions, and handle the TLB as needed.
 
-COW tránh sao chép ngay toàn bộ dữ liệu, nhưng **không làm chi phí fork bằng không**. Tiến trình có nhiều vùng ánh xạ và nhiều PTE có thể cần nhiều công việc sao chép/cập nhật bảng trang. Khi một bên ghi, kernel xử lý page fault COW, cấp phát trang mới, sao chép nội dung và cập nhật ánh xạ.
+COW avoids copying all data immediately, yet **it does not make fork cost zero**. A process with many mapped regions and many PTEs can require substantial work to copy/update page tables. When either side writes, the kernel handles a COW page fault, allocates a new page, copies the contents, and updates the mapping.
 
-Điều này giải thích vì sao fork một tiến trình có không gian địa chỉ lớn với nhiều mapping có thể tốn thời gian dù phần lớn trang dữ liệu chưa bị sao chép.
+This explains why forking a process with a large address space and many mappings can take noticeable time even though most data pages have not been copied yet.
 
-## 8. Huge pages: giảm chi phí bảng trang và TLB
+## 8. Huge pages: reducing page table and TLB overhead
 
-### 8.1. Trang lớn là gì?
+### 8.1. What is a large page?
 
-**Huge page** là trang có kích thước lớn hơn trang cơ sở. Trên x86-64 phổ biến, kích thước có thể gồm:
+A **huge page** is a page larger than the base page size. On common x86-64 systems, sizes may include:
 
-- Trang cơ sở 4 KiB.
-- Trang lớn 2 MiB.
-- Trang lớn 1 GiB nếu CPU và kernel hỗ trợ/cấu hình.
+- 4 KiB base pages.
+- 2 MiB large pages.
+- 1 GiB large pages if supported/configured by the CPU and kernel.
 
-Tên gọi và kích thước hỗ trợ khác nhau theo kiến trúc.
+Names and supported sizes vary by architecture.
 
-Một trang 2 MiB chứa:
+A 2 MiB page contains:
 
 \[
 \frac{2\ \text{MiB}}{4\ \text{KiB}}=512
 \]
 
-trang cơ sở. Một TLB entry cho 2 MiB có thể bao phủ lượng dữ liệu tương đương 512 entry 4 KiB, nếu cùng số entry và cấu hình hỗ trợ.
+base pages. A single TLB entry for 2 MiB can cover as much data as 512 4 KiB entries, given the same entry count and supporting configuration.
 
-### 8.2. Lợi ích
+### 8.2. Benefits
 
-Huge pages có thể:
+Huge pages can:
 
-- Giảm số PTE cần quản lý cho cùng dung lượng dữ liệu.
-- Giảm số bảng trang cấp thấp cần cấp phát.
-- Tăng TLB reach, giảm TLB miss.
-- Giảm số bước/chi phí dịch địa chỉ trong workload phù hợp.
-- Giảm một phần overhead quản lý mapping cho vùng dữ liệu lớn và liên tục.
+- Reduce the number of PTEs needed for the same amount of data.
+- Reduce the number of lower-level page tables that must be allocated.
+- Increase TLB reach and reduce TLB misses.
+- Reduce the number of translation steps/overhead in suitable workloads.
+- Reduce part of the mapping management overhead for large contiguous data regions.
 
-Ví dụ ánh xạ 1 GiB:
+Example of mapping 1 GiB:
 
-| Cách ánh xạ | Số trang cần dùng |
+| Mapping approach | Pages needed |
 | --- | ---: |
-| 4 KiB pages | 262.144 |
+| 4 KiB pages | 262,144 |
 | 2 MiB pages | 512 |
 | 1 GiB page | 1 |
 
-Bảng cho thấy số lượng mapping giảm mạnh. Trong thực tế, khả năng dùng trang 1 GiB phụ thuộc CPU, kernel, căn chỉnh địa chỉ và vùng RAM phù hợp.
+The table shows a sharp drop in mapping count. In practice, using 1 GiB pages depends on the CPU, kernel, address alignment, and suitable RAM regions.
 
-### 8.3. Chi phí và đánh đổi
+### 8.3. Costs and trade-offs
 
-Huge pages không luôn tốt hơn:
+Huge pages are not always better:
 
-- **Internal fragmentation:** ứng dụng chỉ dùng một phần trang lớn nhưng vẫn phải quản lý cả đơn vị lớn.
-- **Yêu cầu căn chỉnh:** vùng ảo và vùng vật lý phải đáp ứng điều kiện căn chỉnh/kích thước.
-- **Cấp phát liên tục:** trang lớn có thể cần vùng vật lý liên tục đủ lớn, khó cấp phát khi RAM phân mảnh.
-- **Memory pressure:** giữ trang lớn có thể làm giảm linh hoạt trong thu hồi/cấp phát trang nhỏ.
-- **COW và copy:** ghi vào một vùng huge page có thể dẫn tới sao chép hoặc tách mapping với chi phí lớn hơn, tùy kernel.
-- **Quản trị:** cấu hình huge pages tĩnh có thể cần đặt trước dung lượng, làm RAM không sẵn sàng cho workload khác.
+- **Internal fragmentation:** an application uses only part of a large page yet still occupies the entire large unit.
+- **Alignment requirements:** virtual and physical regions must satisfy alignment/size constraints.
+- **Contiguous allocation:** large pages may require large contiguous physical regions, which are harder to allocate when RAM is fragmented.
+- **Memory pressure:** holding huge pages can reduce flexibility in reclaiming/allocating small pages.
+- **COW and copying:** writing to a huge page region can trigger larger copies or mapping splits, depending on the kernel.
+- **Administration:** static huge page configurations may require pre-reserving memory, making RAM unavailable to other workloads.
 
 ### 8.4. Transparent Huge Pages
 
-Linux có cơ chế **Transparent Huge Pages (THP)** cho phép kernel tự động thử dùng trang lớn cho một số vùng mà ứng dụng không cần quản lý trực tiếp. Kernel có thể gộp trang cơ sở thành huge page hoặc tách huge page thành trang nhỏ khi cần.
+Linux has **Transparent Huge Pages (THP)**, which lets the kernel automatically attempt to use large pages for certain regions without requiring applications to manage them directly. The kernel can collapse base pages into a huge page or split a huge page back into small pages when necessary.
 
-THP giúp giảm công sức cấu hình nhưng không bảo đảm mọi vùng đều được ánh xạ bằng huge page. Kết quả phụ thuộc chính sách kernel, mức phân mảnh, workload, kích thước vùng và khả năng cấp phát. Một số workload nhạy với latency có thể cần đo kỹ vì việc compaction hoặc split/merge có thể tạo độ trễ đột biến.
+THP reduces configuration effort but does not guarantee every region will be backed by huge pages. Outcomes depend on kernel policy, fragmentation level, workload, region size, and allocation availability. Some latency-sensitive workloads must measure carefully because compaction or split/merge operations can introduce latency spikes.
 
-## 9. Các loại page fault liên quan đến quản lý ánh xạ
+## 9. Types of page faults related to mapping management
 
-Page fault là một ngoại lệ mà CPU phát ra khi thao tác bộ nhớ không thể hoàn tất theo mapping/quyền hiện tại. Kernel kiểm tra nguyên nhân và quyết định có thể xử lý hay phải báo lỗi.
+A page fault is an exception raised by the CPU when a memory operation cannot complete under the current mapping/permissions. The kernel checks the cause and decides whether it can handle it or must report an error.
 
-| Trường hợp | Nguyên nhân | Hành động có thể xảy ra |
+| Case | Cause | Possible action |
 | --- | --- | --- |
-| **Demand-zero fault** | Trang hợp lệ về logic nhưng chưa có trang vật lý | Cấp phát trang mới, thường khởi tạo bằng zero |
-| **File-backed fault** | Trang của tệp chưa resident trong RAM | Đọc dữ liệu tệp vào page cache/trang tương ứng |
-| **Swap-in fault** | Trang đã được đưa ra swap | Đọc trang từ swap vào RAM |
-| **Copy-on-write fault** | Trang đang được chia sẻ chỉ đọc, tiến trình cần ghi | Cấp phát trang riêng, sao chép dữ liệu, cập nhật PTE |
-| **Protection fault** | Truy cập vi phạm quyền | Gửi tín hiệu/lỗi cho tiến trình hoặc xử lý trường hợp đặc biệt hợp lệ |
-| **Invalid address fault** | Địa chỉ không thuộc vùng hợp lệ của tiến trình | Thường báo lỗi truy cập bộ nhớ |
+| **Demand-zero fault** | Page is logically valid but has no physical page yet | Allocate new page, typically zero-initialized |
+| **File-backed fault** | File page is not yet resident in RAM | Read file data into page cache/corresponding page |
+| **Swap-in fault** | Page was previously paged out to swap | Read page from swap back into RAM |
+| **Copy-on-write fault** | Page is shared read-only, process needs to write | Allocate private page, copy data, update PTE |
+| **Protection fault** | Access violates permissions | Send signal/error to process or handle valid special case |
+| **Invalid address fault** | Address does not belong to any valid region of the process | Typically report a memory access error |
 
-Không phải mọi page fault đều là lỗi chương trình. Demand paging và COW là cơ chế bình thường. Ngược lại, truy cập con trỏ sai hoặc ghi vào vùng chỉ đọc có thể dẫn đến lỗi như segmentation fault trên Linux.
+Not every page fault is a program bug. Demand paging and COW are normal mechanisms. Conversely, dereferencing a bad pointer or writing to a read-only region can lead to errors such as a segmentation fault on Linux.
 
-### 9.1. Từ page fault đến thay đổi bảng trang
+### 9.1. From page fault to page table update
 
-Ví dụ tiến trình lần đầu đọc một trang trong vùng file-backed:
+For example, a process reading a page in a file-backed region for the first time:
 
-1. CPU phát sinh địa chỉ ảo.
-2. Page table cho biết trang chưa present.
-3. CPU phát page fault và chuyển điều khiển sang kernel.
-4. Kernel kiểm tra địa chỉ có thuộc vùng mapping hợp lệ không.
-5. Nếu hợp lệ, kernel tìm hoặc nạp nội dung trang từ page cache/thiết bị lưu trữ.
-6. Kernel cập nhật PTE để ánh xạ trang vật lý.
-7. Lệnh gây fault được tiếp tục thực hiện.
+1. CPU generates a virtual address.
+2. Page table indicates the page is not present.
+3. CPU raises a page fault and transfers control to the kernel.
+4. Kernel checks whether the address belongs to a valid mapping region.
+5. If valid, kernel locates or loads the page contents from page cache/storage device.
+6. Kernel updates the PTE to map the physical page.
+7. The faulting instruction is resumed.
 
-Nếu địa chỉ không hợp lệ hoặc quyền bị vi phạm, kernel có thể gửi tín hiệu cho tiến trình thay vì khôi phục thực thi.
+If the address is invalid or permissions are violated, the kernel can send a signal to the process instead of resuming execution.
 
-## 10. Quan sát chi phí bảng trang trên Linux
+## 10. Observing page table overhead on Linux
 
-Các công cụ dưới đây giúp quan sát kích thước trang, không gian địa chỉ, bộ nhớ resident và metadata bảng trang. Kết quả phụ thuộc kernel, quyền truy cập và phiên bản.
+The commands below help observe page size, address space, resident memory, and page table metadata. Output depends on kernel version, permissions, and configuration.
 
 ~~~sh
-# Kích thước trang cơ sở của hệ thống
+# System base page size
 getconf PAGE_SIZE
 
-# PID của một tiến trình, ví dụ 1234
+# PID of a process, e.g. 1234
 cat /proc/1234/status | grep -E 'VmSize|VmRSS|VmPTE|Threads'
 
-# Thông tin chi tiết các vùng ánh xạ
+# Summary details of mapped regions
 cat /proc/1234/smaps_rollup
 
-# Xem các vùng ánh xạ và quyền truy cập
+# View mapped regions and access permissions
 cat /proc/1234/maps
 ~~~
 
-Ý nghĩa một số trường trong /proc/PID/status:
+Meaning of several fields in `/proc/PID/status`:
 
-- **VmSize:** tổng kích thước không gian địa chỉ ảo được báo cáo cho tiến trình.
-- **VmRSS:** dung lượng trang đang resident trong RAM theo cách kernel báo cáo.
-- **VmPTE:** dung lượng bộ nhớ dùng cho page table entries theo thống kê của kernel.
-- **Threads:** số luồng của tiến trình.
+- **VmSize:** total virtual address space size reported for the process.
+- **VmRSS:** amount of pages currently resident in RAM as reported by the kernel.
+- **VmPTE:** memory used for page table entries according to kernel accounting.
+- **Threads:** number of threads in the process.
 
-Các giá trị này không hoàn toàn tương đương nhau. VmSize có thể lớn hơn nhiều VmRSS vì nhiều vùng địa chỉ chưa được resident. VmPTE cho thấy một phần metadata bảng trang, không phải toàn bộ overhead quản lý bộ nhớ.
+These values are not directly equivalent. `VmSize` can be much larger than `VmRSS` because many address regions are not resident. `VmPTE` shows part of the page table metadata, not all memory management overhead.
 
-### 10.1. Đọc kết quả cẩn thận
+### 10.1. Reading results carefully
 
-Nếu một tiến trình có VmSize rất lớn nhưng VmRSS nhỏ, điều đó không nhất thiết là lỗi: tiến trình có thể dành trước vùng địa chỉ lớn, ánh xạ tệp hoặc có vùng chưa được chạm tới.
+If a process has a very large `VmSize` but a small `VmRSS`, that is not necessarily a bug: the process may have reserved large address regions, mapped files, or have untouched regions.
 
-Nếu VmPTE tăng mạnh khi workload chạm vào nhiều trang rải rác, đó có thể là dấu hiệu số bảng trang cần quản lý tăng. Tuy nhiên, cần xem kích thước mapping, phân bố địa chỉ, huge pages và các cấu trúc khác trước khi kết luận.
+If `VmPTE` rises sharply when a workload touches many scattered pages, it may indicate an increase in the number of page tables being managed. However, mapping sizes, address distribution, huge pages, and other structures must be inspected before drawing conclusions.
 
-Không nên so VmPTE giữa hai kernel hoặc kiến trúc khác nhau mà không xét cách tính và cấu trúc bảng trang. Đây là chỉ số chẩn đoán, không phải thước đo trực tiếp hiệu năng.
+You should not compare `VmPTE` across two different kernels or architectures without considering accounting methods and page table layouts. It is a diagnostic metric, not a direct measure of performance.
 
-## 11. Các yếu tố quyết định chi phí quản lý không gian địa chỉ
+## 11. Factors determining address space management cost
 
-| Yếu tố | Tác động đến chi phí | Hướng phân tích |
+| Factor | Cost impact | Analysis direction |
 | --- | --- | --- |
-| **Kích thước không gian địa chỉ được ánh xạ** | Nhiều vùng mapping hơn có thể cần nhiều bảng trang hơn | Phân biệt vùng reserved với trang đã thực sự được ánh xạ/chạm tới |
-| **Mức độ phân tán của mapping** | Nhiều nhánh địa chỉ xa nhau có thể cần thêm bảng trung gian | Xem số lượng và vị trí các vùng mapping |
-| **Kích thước trang** | Trang nhỏ tăng số PTE; trang lớn giảm metadata nhưng tăng fragmentation | Đánh giá working set và kích thước dữ liệu |
-| **TLB reach và locality** | Working set vượt khả năng bao phủ có thể tăng TLB miss | Đo TLB miss và kiểu truy cập |
-| **Số luồng/lõi cùng dùng address space** | Mapping thay đổi có thể cần đồng bộ TLB trên nhiều lõi | Đo chi phí shootdown và tần suất thay đổi mapping |
-| **Fork/COW** | Nhiều mapping có thể làm tăng chi phí metadata và xử lý COW | Xem tần suất fork, số trang ghi sau fork |
-| **Huge pages** | Có thể giảm PTE/TLB miss nhưng tăng yêu cầu cấp phát và fragmentation | Đo cả throughput lẫn tail latency |
-| **Ảo hóa** | Có thể thêm một lớp dịch địa chỉ khách–máy chủ | Xem EPT/NPT, nested TLB và cấu hình hypervisor |
+| **Mapped address space size** | More mapping regions can require more page tables | Distinguish reserved regions from actually mapped/touched pages |
+| **Mapping dispersion** | Widely separated branches can require extra intermediate tables | Inspect number and placement of mapping regions |
+| **Page size** | Small pages increase PTE count; large pages reduce metadata but increase fragmentation | Evaluate working set and data sizes |
+| **TLB reach and locality** | Working sets exceeding coverage can increase TLB misses | Measure TLB misses and access patterns |
+| **Threads/cores sharing address space** | Mapping changes may require TLB sync across cores | Measure shootdown cost and mapping change frequency |
+| **Fork/COW** | Many mappings can increase metadata and COW handling costs | Check fork rate and pages written after fork |
+| **Huge pages** | Can reduce PTEs/TLB misses but increase allocation requirements and fragmentation | Measure both throughput and tail latency |
+| **Virtualization** | Can add a guest-to-host address translation layer | Inspect EPT/NPT, nested TLB, and hypervisor configuration |
 
-### 11.1. Dịch địa chỉ trong máy ảo
+### 11.1. Address translation in virtual machines
 
-Trong máy ảo, guest process dùng địa chỉ ảo của tiến trình; guest OS dịch sang địa chỉ vật lý guest. Hypervisor và phần cứng còn phải dịch địa chỉ vật lý guest sang địa chỉ vật lý host (machine physical address).
+In a virtual machine, a guest process uses process virtual addresses; the guest OS translates them to guest physical addresses. The hypervisor and hardware must also translate guest physical addresses to host machine physical addresses.
 
 ~~~text
 Guest virtual address
@@ -622,123 +622,123 @@ Nested page tables (EPT/NPT)
 Host machine physical address
 ~~~
 
-Cơ chế như Intel EPT hoặc AMD NPT cho phép phần cứng hỗ trợ dịch hai tầng. Nếu không có cache phù hợp, một lần dịch có thể cần nhiều lần truy cập cấu trúc bảng trang hơn so với môi trường không ảo hóa. CPU hiện đại có TLB và các tối ưu cho nested translation để giảm chi phí; mức overhead phụ thuộc workload và phần cứng.
+Mechanisms like Intel EPT or AMD NPT provide hardware support for two-stage translation. Without appropriate caching, a single translation can require many more page-table accesses than in a non-virtualized environment. Modern CPUs include TLBs and nested translation optimizations to reduce this cost; actual overhead depends on the workload and hardware.
 
-## 12. Quy trình phân tích một vấn đề hiệu năng liên quan bảng trang
+## 12. Process for analyzing a page-table-related performance issue
 
-Khi ứng dụng chậm hoặc sử dụng nhiều bộ nhớ, không nên mặc định nguyên nhân là bảng trang. Hãy đi theo các câu hỏi:
+When an application is slow or uses a lot of memory, do not assume page tables are the cause by default. Walk through these questions:
 
-1. **Ứng dụng có thật sự dùng nhiều trang không?** Phân biệt VmSize, VmRSS, page cache và bộ nhớ được dành trước.
-2. **Working set có locality tốt không?** Truy cập tuần tự hay ngẫu nhiên, tập trang có vượt TLB reach không?
-3. **Có nhiều TLB miss không?** Dùng performance counter phù hợp nếu nền tảng hỗ trợ.
-4. **Có page fault loại nào?** Minor, major, demand-zero, COW hay protection fault?
-5. **Mapping thay đổi thường xuyên không?** mmap/munmap, fork, COW, cấp phát và thu hồi có thể làm tăng chi phí.
-6. **Huge pages có phù hợp không?** Đánh giá mức tiết kiệm TLB/PTE so với fragmentation và latency do compaction.
-7. **Có ảnh hưởng từ ảo hóa/NUMA không?** Nested translation và vị trí RAM có thể làm tăng chi phí truy cập.
+1. **Is the application really using many pages?** Distinguish `VmSize`, `VmRSS`, page cache, and reserved memory.
+2. **Does the working set have good locality?** Sequential or random access; does the page set exceed TLB reach?
+3. **Are there many TLB misses?** Use appropriate performance counters if supported by the platform.
+4. **What kinds of page faults occur?** Minor, major, demand-zero, COW, or protection faults?
+5. **Do mappings change frequently?** `mmap`/`munmap`, `fork`, COW, allocation, and reclamation can add overhead.
+6. **Are huge pages appropriate?** Weigh TLB/PTE savings against fragmentation and compaction latency.
+7. **Is there impact from virtualization/NUMA?** Nested translation and RAM placement can increase access costs.
 
-Một phép đo tốt cần dùng workload đại diện, lặp lại đủ lần và xem phân vị latency. Tối ưu một con số như TLB miss mà không kiểm tra thời gian ứng dụng có thể không tạo ra lợi ích thực tế.
+A good measurement uses a representative workload, repeats enough times, and checks latency percentiles. Optimizing a single metric such as TLB misses without checking application runtime may yield no real benefit.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-### Bài 1: tính số bit offset
+### Exercise 1: calculating offset bits
 
-Một hệ thống dùng trang 16 KiB. Cần bao nhiêu bit để biểu diễn offset trong trang?
+A system uses 16 KiB pages. How many bits are needed to represent the offset within a page?
 
-**Gợi ý:**
+**Hint:**
 
 \[
-16\ \text{KiB}=16.384=2^{14}\ \text{byte}
+16\ \text{KiB}=16,384=2^{14}\ \text{bytes}
 \]
 
-Vì vậy offset cần 14 bit.
+Therefore, the offset needs 14 bits.
 
-### Bài 2: dung lượng bảng trang phẳng
+### Exercise 2: flat page table size
 
-Một không gian địa chỉ ảo có 40 bit, trang 4 KiB và mỗi PTE 8 byte. Nếu dùng bảng phẳng, dung lượng bảng là bao nhiêu?
+A virtual address space has 40 bits, 4 KiB pages, and 8-byte PTEs. If a flat table is used, what is the table size?
 
-**Gợi ý:**
-
-\[
-N=2^{40-12}=2^{28}\ \text{entry}
-\]
+**Hint:**
 
 \[
-M=2^{28}\times 8=2^{31}\ \text{byte}=2\ \text{GiB}
-\]
-
-### Bài 3: số bảng PT cho 1 GiB
-
-Với trang 4 KiB, mỗi bảng PT có 512 entry. Cần bao nhiêu bảng PT để ánh xạ 1 GiB bằng trang cơ sở?
-
-**Gợi ý:**
-
-\[
-\frac{1\ \text{GiB}}{4\ \text{KiB}}=262.144\ \text{trang}
+N=2^{40-12}=2^{28}\ \text{entries}
 \]
 
 \[
-\frac{262.144}{512}=512\ \text{bảng PT}
+M=2^{28}\times 8=2^{31}\ \text{bytes}=2\ \text{GiB}
 \]
 
-Riêng các bảng PT cấp cuối chiếm 512 × 4 KiB = 2 MiB.
+### Exercise 3: number of PT tables for 1 GiB
 
-### Bài 4: TLB reach
+With 4 KiB pages, each PT table has 512 entries. How many PT tables are needed to map 1 GiB using base pages?
 
-Một TLB có 128 entry, mỗi entry ánh xạ một trang 4 KiB. TLB reach lý thuyết là bao nhiêu?
+**Hint:**
 
-**Gợi ý:**
+\[
+\frac{1\ \text{GiB}}{4\ \text{KiB}}=262,144\ \text{pages}
+\]
+
+\[
+\frac{262,144}{512}=512\ \text{PT tables}
+\]
+
+The leaf PT tables alone take 512 × 4 KiB = 2 MiB.
+
+### Exercise 4: TLB reach
+
+A TLB has 128 entries, each mapping a 4 KiB page. What is the theoretical TLB reach?
+
+**Hint:**
 
 \[
 128\times 4\ \text{KiB}=512\ \text{KiB}
 \]
 
-Giá trị thực tế còn phụ thuộc TLB nhiều cấp, loại trang và cách phân chia entry.
+Actual reach also depends on multi-level TLBs, page types, and entry partitioning.
 
-### Bài 5: phân biệt TLB miss và page fault
+### Exercise 5: distinguishing TLB miss and page fault
 
-CPU truy cập một trang có PTE present và quyền hợp lệ nhưng địa chỉ dịch chưa có trong TLB. Đây là sự kiện gì?
+The CPU accesses a page whose PTE is present with valid permissions, but the translation is not yet in the TLB. What event is this?
 
-**Gợi ý:** TLB miss. Page-table walker có thể đọc PTE, nạp mapping vào TLB và tiếp tục lệnh. Không nhất thiết xảy ra page fault.
+**Hint:** A TLB miss. The page-table walker can read the PTE, load the mapping into the TLB, and resume the instruction. A page fault does not necessarily occur.
 
-### Bài 6: huge pages
+### Exercise 6: huge pages
 
-Một workload thường xuyên truy cập ngẫu nhiên một vùng dữ liệu 8 GiB. Huge pages có thể mang lại lợi ích gì và rủi ro nào?
+A workload frequently performs random accesses across an 8 GiB memory region. What benefits and risks can huge pages bring?
 
-**Gợi ý:** Có thể tăng TLB reach, giảm số PTE và page-table walk. Rủi ro gồm fragmentation, yêu cầu căn chỉnh/cấp phát trang lớn, internal fragmentation và chi phí split/compaction. Cần đo thực tế.
+**Hint:** They can increase TLB reach, reduce PTE count, and reduce page-table walks. Risks include fragmentation, alignment/large-page allocation requirements, internal fragmentation, and split/compaction costs. Measure in practice.
 
-### Bài 7: context switch và TLB
+### Exercise 7: context switch and TLB
 
-Hai tiến trình dùng bảng trang riêng. Vì sao hệ điều hành cần quản lý TLB khi chuyển CPU từ tiến trình A sang B?
+Two processes use separate page tables. Why must the operating system manage the TLB when switching the CPU from process A to process B?
 
-**Gợi ý:** TLB có thể chứa mapping của A. Nếu dùng nhầm mapping đó khi B chạy, CPU có thể truy cập sai trang hoặc quyền. ASID/PCID cho phép gắn nhãn entry; khi mapping thay đổi vẫn cần invalidation thích hợp.
+**Hint:** The TLB may contain mappings from A. Using those mappings erroneously while B runs could access the wrong pages or permissions. ASID/PCID tags entries; when mappings change, appropriate invalidation is still required.
 
-### Bài 8: quan sát Linux
+### Exercise 8: Linux observation
 
-Một tiến trình có VmSize 20 GiB, VmRSS 300 MiB và VmPTE 5 MiB. Có thể kết luận tiến trình đang chiếm 20 GiB RAM không?
+A process has `VmSize` 20 GiB, `VmRSS` 300 MiB, and `VmPTE` 5 MiB. Can you conclude the process is occupying 20 GiB of RAM?
 
-**Gợi ý:** Không. VmSize mô tả không gian địa chỉ ảo; VmRSS gần với lượng trang resident. VmPTE là một phần metadata bảng trang. Cần phân tích mapping, page cache và trạng thái bộ nhớ để hiểu mức sử dụng thực.
+**Hint:** No. `VmSize` describes the virtual address space; `VmRSS` is closer to the resident page total. `VmPTE` is part of page table metadata. Analyze mappings, page cache, and memory states to understand actual usage.
 
-## 14. Thuật ngữ cốt lõi
+## 14. Core terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Virtual address / physical address** | Địa chỉ ảo của tiến trình / địa chỉ trong bộ nhớ vật lý |
-| **Page / page frame** | Trang ảo / khung trang vật lý |
-| **VPN / PFN** | Số hiệu trang ảo / số hiệu khung trang |
-| **Page table** | Cấu trúc ánh xạ địa chỉ ảo sang địa chỉ vật lý và quyền |
-| **PTE** | Entry trong bảng trang, chứa PFN hoặc địa chỉ bảng cấp dưới cùng các cờ |
-| **Multi-level page table** | Bảng trang phân cấp nhiều tầng |
-| **Page-table walk** | Quá trình đọc các cấp bảng trang để tìm mapping |
-| **TLB** | Cache ánh xạ địa chỉ ảo sang vật lý |
-| **TLB miss** | Không tìm thấy mapping trong TLB |
-| **Page fault** | Ngoại lệ khi ánh xạ/truy cập bộ nhớ cần kernel xử lý |
-| **TLB shootdown** | Yêu cầu invalidation TLB trên các CPU có thể giữ mapping cũ |
-| **ASID / PCID** | Định danh address space gắn với translation cache entry |
-| **Huge page** | Trang có kích thước lớn hơn trang cơ sở |
-| **THP** | Cơ chế Linux quản lý transparent huge pages |
-| **COW** | Copy-on-write; chỉ sao chép trang khi có bên cần sửa |
-| **NUMA** | Kiến trúc bộ nhớ có chi phí truy cập phụ thuộc vị trí CPU |
-| **EPT / NPT** | Cơ chế dịch địa chỉ lồng nhau trong ảo hóa phần cứng |
-| **VmPTE** | Thống kê bộ nhớ bảng trang của tiến trình trên Linux |
+| **Virtual address / physical address** | Process virtual address / address in physical memory |
+| **Page / page frame** | Virtual page / physical page frame |
+| **VPN / PFN** | Virtual page number / physical frame number |
+| **Page table** | Structure mapping virtual addresses to physical addresses and permissions |
+| **PTE** | Entry in a page table containing a PFN or lower-level table address plus flags |
+| **Multi-level page table** | Hierarchical page table with multiple levels |
+| **Page-table walk** | Process of reading page table levels to locate a mapping |
+| **TLB** | Cache of virtual-to-physical address translations |
+| **TLB miss** | Mapping not found in TLB |
+| **Page fault** | Exception when a memory mapping/access requires kernel handling |
+| **TLB shootdown** | Request to invalidate TLB entries on CPUs that may hold stale mappings |
+| **ASID / PCID** | Address space identifier attached to translation cache entries |
+| **Huge page** | Page larger than the base page size |
+| **THP** | Linux mechanism managing transparent huge pages |
+| **COW** | Copy-on-write; copies a page only when a side needs to modify it |
+| **NUMA** | Memory architecture where access cost depends on CPU location |
+| **EPT / NPT** | Nested address translation mechanism in hardware virtualization |
+| **VmPTE** | Process page-table memory usage statistic on Linux |
 
-Bảng trang nhiều cấp giúp quản lý không gian địa chỉ lớn và thưa mà không cần cấp phát một bảng phẳng khổng lồ. Đổi lại, hệ thống phải duy trì các cấp metadata, xử lý page walk khi TLB miss và đồng bộ các bản dịch khi mapping thay đổi. Khi phân tích hiệu năng, hãy xem đồng thời **dung lượng bảng trang, TLB reach, locality, page fault, huge pages và chi phí invalidation**; một tối ưu chỉ có ý nghĩa khi cải thiện workload thực tế mà vẫn giữ đúng quyền truy cập và tính cô lập của tiến trình.
+Multi-level page tables make it possible to manage large, sparse address spaces without allocating a giant flat table. In return, the system must maintain metadata levels, handle page walks on TLB misses, and synchronize translations when mappings change. When analyzing performance, consider **page table size, TLB reach, locality, page faults, huge pages, and invalidation cost** together; an optimization only matters if it improves the real workload while preserving access permissions and process isolation.

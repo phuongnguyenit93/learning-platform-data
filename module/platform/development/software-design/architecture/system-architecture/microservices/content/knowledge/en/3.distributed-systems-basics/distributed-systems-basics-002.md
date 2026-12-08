@@ -1,26 +1,26 @@
-# Lỗi cục bộ và trạng thái thất bại không đồng thời trong Microservices
+# Local Failures and Non-Simultaneous Failure States in Microservices
 
-> Chủ đề: **Software Architecture → System Architecture → Microservices**  
-> Nhóm kiến thức: **Nền tảng phân tán**
+> Topic: **Software Architecture → System Architecture → Microservices**  
+> Knowledge Group: **Distributed Systems Fundamentals**
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **lỗi cục bộ (local failure)** và **lỗi từng phần (partial failure)** trong hệ thống phân tán, phân biệt lỗi của một instance, một service, một lời gọi và cả quy trình nghiệp vụ.
-- Nhận biết vì sao các thành phần **không phát hiện cùng lúc** một sự cố và vì sao một yêu cầu timeout có thể đã được xử lý thành công.
-- Diễn giải trạng thái **thành công, thất bại, đang xử lý và chưa xác định kết quả** mà không đánh đồng quan sát của caller với sự thật của provider.
-- Thiết kế cách phối hợp trạng thái đơn hàng, tồn kho, thanh toán khi các bước hoàn tất hoặc thất bại ở các thời điểm khác nhau.
-- Chọn những biện pháp phù hợp như timeout, retry có kiểm soát, idempotency, transactional outbox, reconciliation, saga và quan sát phân tán.
+- Explain **local failure** and **partial failure** in distributed systems, distinguishing failures of an instance, a service, a call, and an entire business workflow.
+- Recognize why components **do not detect an incident simultaneously** and why a timed-out request may have already been processed successfully.
+- Interpret **succeeded, failed, in-progress, and indeterminate outcome** states without conflating the caller's observation with the provider's truth.
+- Design state coordination across orders, inventory, and payments when steps complete or fail at different times.
+- Select appropriate measures such as timeouts, controlled retries, idempotency, transactional outbox, reconciliation, sagas, and distributed observability.
 
-## 1. Vì sao “một chỗ lỗi” không đồng nghĩa “cả hệ thống lỗi”?
+## 1. Why Does "One Broken Part" Not Mean "The Whole System Is Broken"?
 
-Trong ứng dụng chạy một tiến trình, các lời gọi hàm có xu hướng chia sẻ một vòng đời tiến trình. Với Microservices, mỗi dịch vụ có thể chạy nhiều instance, ở nhiều máy, qua mạng và sử dụng cơ sở dữ liệu hoặc broker riêng. Vì thế một phần có thể hoạt động bình thường trong khi phần khác chậm, mất kết nối hoặc ngừng chạy.
+In a single-process application, function calls tend to share a process lifecycle. With microservices, each service may run multiple instances across multiple machines over a network and use its own database or broker. Thus one part can operate normally while another is slow, disconnected, or stopped.
 
-Ví dụ một hệ thống đặt hàng:
+Example of an ordering system:
 
 ~~~text
-Khách hàng
+Customer
     |
     v
 [API Gateway] -------> [Order Service] ---------> [Order DB]
@@ -29,133 +29,133 @@ Khách hàng
                             |
                             +----> [Payment Service] -----> [Payment DB]
                                             |
-                                            +----> Cổng thanh toán ngoài
+                                            +----> External Payment Gateway
 ~~~
 
-Giả sử Payment Service mất kết nối với cổng thanh toán:
+Suppose Payment Service loses connectivity to the payment gateway:
 
-- Order Service và Inventory Service vẫn có thể hoạt động.
-- Hệ thống vẫn có thể nhận yêu cầu mới, nhưng chưa chắc hoàn tất thanh toán.
-- Một lệnh thanh toán đang chạy có thể đã được cổng thanh toán xử lý trước khi đường kết nối đứt.
-- Người dùng có thể nhận timeout mặc dù tiền đã được ghi nhận.
-- Tác vụ nền xử lý webhook hoặc đối soát có thể cập nhật trạng thái sau đó.
+- Order Service and Inventory Service may still function.
+- The system may still accept new requests, though it may not complete payments.
+- An in-flight payment command may have already been processed by the payment gateway before the link dropped.
+- The user may experience a timeout even though the charge was recorded.
+- A background job handling webhooks or reconciliation can update the state afterward.
 
-Đó là đặc trưng của **partial failure**: một tập con thành phần hoặc thao tác bị lỗi trong khi những phần khác tiếp tục chạy. Lỗi có thể nằm ở process, host, kết nối, dependency, tài nguyên, dữ liệu hoặc một nhánh logic.
+This is the hallmark of **partial failure**: a subset of components or operations fails while others continue running. Faults can reside in a process, host, connection, dependency, resource, data, or logic branch.
 
-### 1.1. Những mức độ “lỗi” cần phân biệt
+### 1.1. Levels of "Failure" to Distinguish
 
-| Mức độ | Ví dụ | Điều có thể kết luận |
+| Level | Example | What Can Be Concluded |
 | --- | --- | --- |
-| **Instance failure** | Một Pod của Order Service crash | Instance ấy không phục vụ được; các replica khác có thể còn hoạt động. |
-| **Request failure** | Một request trả 503 hoặc timeout | Request quan sát được là thất bại/chưa hoàn tất; không suy ra toàn bộ service đã chết. |
-| **Dependency failure** | Payment không liên lạc được với cổng bên ngoài | Một năng lực phụ thuộc có thể tạm thời không khả dụng. |
-| **Service-level outage** | Mọi instance Payment đều không phục vụ được yêu cầu hợp lệ | Năng lực thanh toán đang gián đoạn, dù dịch vụ khác có thể khỏe. |
-| **Workflow failure** | Đơn đã được tạo, nhưng giữ hàng bị từ chối | Quy trình đặt hàng chưa đạt mục tiêu; không có nghĩa bước tạo đơn bị rollback tự động. |
-| **Data inconsistency** | Order ghi “đã thanh toán”, Payment ghi “chưa thanh toán” | Có bất đồng giữa các bản nhìn/nguồn sự thật; cần xác định nguyên nhân và cơ chế hội tụ. |
+| **Instance failure** | One Pod of Order Service crashes | That instance cannot serve; other replicas may still be working. |
+| **Request failure** | A request returns 503 or times out | The observed request failed/did not complete; do not infer the whole service is dead. |
+| **Dependency failure** | Payment cannot reach the external gateway | A dependent capability may be temporarily unavailable. |
+| **Service-level outage** | All Payment instances fail to serve valid requests | Payment capability is disrupted, even while other services remain healthy. |
+| **Workflow failure** | Order created, but stock reservation rejected | Ordering workflow did not reach its goal; does not mean order creation auto-rolled back. |
+| **Data inconsistency** | Order shows "paid", Payment shows "unpaid" | Views/sources of truth disagree; root cause and convergence mechanism needed. |
 
-Một lỗi của instance có thể được che bởi load balancer. Ngược lại, hàng loạt instance khỏe vẫn có thể trả lỗi nghiệp vụ vì database dùng chung đang quá tải. Không nên suy ra sức khỏe của cả hệ thống chỉ từ một HTTP status hoặc một health check đơn lẻ.
+An instance failure may be masked by a load balancer. Conversely, many healthy instances can still return business errors if a shared database is overloaded. Never infer the health of the entire system from a single HTTP status or a single health check.
 
-### 1.2. Lỗi cục bộ và lỗi từng phần
+### 1.2. Local Failure vs. Partial Failure
 
-**Lỗi cục bộ** là lỗi phát sinh trong phạm vi một thành phần hoặc một thao tác cụ thể: process hết bộ nhớ, transaction bị rollback, thread pool cạn, một request vi phạm ràng buộc dữ liệu. Nó có thể đã được cô lập và xử lý trong thành phần đó.
+A **local failure** is a fault occurring within the scope of a specific component or operation: process out-of-memory, rolled-back transaction, exhausted thread pool, or a request violating a data constraint. It may already be isolated and handled inside that component.
 
-**Lỗi từng phần** mô tả ảnh hưởng ở cấp hệ thống: một phần hệ thống không thực hiện được trách nhiệm, trong khi phần khác vẫn còn hoạt động. Một lỗi cục bộ có thể gây ra lỗi từng phần, nhưng không phải mọi lỗi cục bộ đều phát triển thành sự cố lớn. Ngược lại, mất mạng giữa hai dịch vụ có thể tạo partial failure dù **cả hai process đều đang chạy**.
+**Partial failure** describes system-level impact: part of the system cannot fulfill its responsibility while other parts continue operating. A local failure can cause a partial failure, though not every local failure escalates into a broad incident. Conversely, a network loss between two services can create a partial failure even though **both processes are running**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Inventory Service
-  - JVM vẫn sống
-  - /health trả lời
-  - database vẫn truy cập được
+  - JVM is still alive
+  - /health responds
+  - database is still reachable
 
 Order Service
-  - không kết nối tới Inventory trong 3 giây
-  - timeout yêu cầu giữ hàng
+  - cannot connect to Inventory within 3 seconds
+  - stock reservation request times out
 ~~~
 
-Ở thời điểm đó, Order chỉ biết **mình không nhận được câu trả lời đúng hạn**. Order không thể kết luận chắc chắn Inventory chết, không xử lý yêu cầu, hay đã xử lý nhưng phản hồi thất lạc.
+At that moment, Order only knows **it did not receive an answer on time**. Order cannot conclude with certainty whether Inventory is dead, did not process the request, or processed it and lost the response.
 
-## 2. “Trạng thái thất bại không đồng thời” nghĩa là gì?
+## 2. What Does "Non-Simultaneous Failure States" Mean?
 
-Trong hệ thống phân tán, các thành phần không chia sẻ một trạng thái thực thi hoặc một đồng hồ toàn cục hoàn hảo. Thông tin đi qua mạng, hàng đợi, callback và cơ sở dữ liệu với độ trễ khác nhau. Do đó **thời điểm sự cố xảy ra, thời điểm phát hiện, thời điểm ghi nhận, và thời điểm người dùng biết đến có thể khác nhau**.
+In distributed systems, components do not share a single execution state or a perfect global clock. Information travels across networks, queues, callbacks, and databases with varying delays. Therefore, **the moment an incident occurs, the moment it is detected, the moment it is recorded, and the moment the user learns of it can all differ**.
 
-Một workflow có thể gồm các bước nối tiếp hoặc chạy bất đồng bộ. Nếu có sự cố, từng bước có thể chuyển trạng thái khác lúc:
+A workflow can consist of sequential or asynchronous steps. During a fault, different steps can transition states at different times:
 
 ~~~text
-Thời gian ---------------------------------------------------->
+Time --------------------------------------------------------->
 
 Order:      CREATED ---- PENDING_PAYMENT -------- CONFIRMED
 Inventory:  RESERVING --- RESERVED ---------------- RESERVED
 Payment:    REQUESTED -- PROCESSING -- SUCCEEDED
 Network:    OK ---------- TIMEOUT ----- RECOVERED
-Client:     SUBMITTED --- "Không rõ kết quả" --- Thấy xác nhận
+Client:     SUBMITTED --- "Outcome unknown" --- Sees confirmation
 ~~~
 
-Tại thời điểm timeout, Payment có thể đã thành công nhưng Order chưa nhận được chứng cứ. Kết quả là **trạng thái quan sát ở các bên không nhất quán tức thời**. Sau khi kết nối phục hồi, webhook, event hoặc tác vụ đối soát có thể giúp các thành phần hội tụ về kết quả đúng.
+At the moment of timeout, Payment may have succeeded while Order has not yet received evidence. As a result, **observed state across parties is not instantaneously consistent**. Once connectivity recovers, webhooks, events, or reconciliation jobs help components converge to the correct outcome.
 
-Cần phân biệt ba khái niệm:
+Three concepts should be separated:
 
-1. **Thời điểm thực thi:** thao tác thực sự diễn ra ở nơi sở hữu nó, chẳng hạn Payment ghi nhận một giao dịch.
-2. **Thời điểm quan sát:** thành phần khác nhìn thấy kết quả, chẳng hạn Order nhận được PaymentSucceeded.
-3. **Thời điểm quyết định nghiệp vụ:** hệ thống đủ chứng cứ để đổi trạng thái đơn, xuất hàng hoặc thông báo kết quả cuối cùng.
+1. **Execution time:** when the operation actually happens at its owner, e.g., Payment records a transaction.
+2. **Observation time:** when another component sees the result, e.g., Order receives `PaymentSucceeded`.
+3. **Business decision time:** when the system has sufficient evidence to change order state, ship goods, or notify the final outcome.
 
-Ba thời điểm có thể trùng gần nhau trong trường hợp thuận lợi, nhưng không được giả định luôn trùng nhau.
+The three times may coincide closely in happy paths, but must never be assumed to always coincide.
 
-### 2.1. Không đồng thời không chỉ xảy ra khi dùng message queue
+### 2.1. Asynchrony Happens Even Without Message Queues
 
-Ngay cả luồng HTTP đồng bộ cũng có thể có trạng thái thất bại lệch nhau:
+Even a synchronous HTTP flow can have skewed failure states:
 
 ~~~text
-t0  Order gửi POST /payments
-t1  Payment nhận yêu cầu, xử lý giao dịch
-t2  Payment ghi kết quả SUCCEEDED
-t3  Phản hồi từ Payment bị mất trên mạng
-t4  Order hết timeout, ghi trạng thái UNKNOWN
-t5  Tác vụ đối soát xác minh giao dịch thành công
-t6  Order cập nhật PAID
+t0  Order sends POST /payments
+t1  Payment receives request, processes transaction
+t2  Payment records SUCCEEDED
+t3  Response from Payment is lost on the network
+t4  Order times out, records UNKNOWN state
+t5  Reconciliation job verifies transaction succeeded
+t6  Order updates to PAID
 ~~~
 
-Ở t4, timeout là **kết quả của việc chờ**, không phải bằng chứng t2 không xảy ra. Nếu Order tự đánh dấu PAYMENT_FAILED và gọi thanh toán lần nữa mà không có idempotency, người dùng có thể bị thanh toán hai lần.
+At t4, timeout is the **result of waiting**, not proof that t2 did not happen. If Order marks `PAYMENT_FAILED` on its own and calls payment again without idempotency, the user may be charged twice.
 
-### 2.2. Tại sao các thành phần có góc nhìn khác nhau?
+### 2.2. Why Do Components Have Different Views?
 
-- **Độ trễ mạng:** gói tin đến chậm, đi qua nhiều chặng, hoặc bị mất.
-- **Timeout khác nhau:** client hết hạn chờ trước khi server thực sự hoàn tất.
-- **Xếp hàng:** event được tạo nhưng còn nằm trong broker hoặc backlog của consumer.
-- **Lịch thực thi độc lập:** process được cấp CPU khác thời điểm; một instance đang garbage collection hoặc restart.
-- **Cơ chế retry:** cùng một yêu cầu có thể tới nhiều lần tại những thời điểm khác nhau.
-- **Bản sao dữ liệu:** cache, read replica hoặc projection có thể chậm hơn nguồn ghi chính.
-- **Đồng hồ lệch:** timestamp của các máy không tạo ra thứ tự tuyệt đối đáng tin cậy cho mọi sự kiện.
+- **Network latency:** packets arrive slowly, traverse multiple hops, or get dropped.
+- **Different timeouts:** client expires waiting before the server actually finishes.
+- **Queueing:** events are produced but sit in the broker or consumer backlog.
+- **Independent scheduling:** processes receive CPU time at different moments; an instance may be in garbage collection or restarting.
+- **Retry mechanisms:** the same request can arrive multiple times at different moments.
+- **Data replicas:** caches, read replicas, or projections can lag behind the primary write source.
+- **Clock skew:** timestamps on different machines do not yield a reliable absolute order for all events.
 
-Vì vậy, **không nên dùng timestamp ở hai máy để tự suy ra chắc chắn thứ tự nhân quả** khi không có quan hệ truyền thông hoặc cơ chế thứ tự phù hợp. Cần dựa vào các dấu vết như request ID, message ID, phiên bản trạng thái, sequence number hoặc quan hệ “sự kiện A dẫn đến B”.
+Therefore, **do not use timestamps on two machines to definitively infer causal order** without a communication relationship or appropriate ordering mechanism. Rely on artifacts such as request IDs, message IDs, state versions, sequence numbers, or "event A caused B" relationships.
 
-## 3. Mô hình quan sát kết quả: thành công, thất bại và chưa biết
+## 3. Outcome Observation Model: Succeeded, Failed, and Unknown
 
-Khi caller gọi một dịch vụ từ xa, hãy phân biệt **sự thật phía provider** với **điều caller quan sát**.
+When a caller invokes a remote service, distinguish **provider truth** from **caller observation**.
 
-| Caller quan sát | Điều có thể đã xảy ra tại provider | Hành động nên cân nhắc |
+| Caller Observes | What May Have Happened at Provider | Action to Consider |
 | --- | --- | --- |
-| Nhận phản hồi thành công hợp lệ | Provider cam kết đã hoàn tất phần việc theo contract | Ghi nhận đúng ngữ nghĩa thành công; không suy diễn thêm các bước ngoài contract. |
-| Nhận lỗi nghiệp vụ rõ ràng như “hết tồn” | Provider đã xét điều kiện và từ chối thao tác | Ghi nhận thất bại nghiệp vụ; thường không retry y nguyên nếu dữ liệu chưa đổi. |
-| Không kết nối được trước khi gửi request | Có thể request chưa tới provider, nhưng bằng chứng phụ thuộc tầng mạng | Phân loại lỗi; retry nếu hợp đồng cho phép. |
-| Timeout sau khi gửi | Provider có thể chưa nhận, đang chạy, đã thành công hoặc đã lỗi | Gắn trạng thái **UNKNOWN/IN_DOUBT**; tra cứu kết quả và retry an toàn nếu được thiết kế. |
-| Kết nối đứt khi đang nhận response | Provider có thể đã commit trước khi response mất | Dựa vào operation ID/idempotency key để truy vấn hoặc đối soát. |
-| Nhận 5xx | Hệ thống phía provider không phục vụ bình thường; side effect có thể đã xảy ra tùy điểm lỗi và contract | Không tự động coi mọi 5xx là “chưa làm gì”; đánh giá retry semantics. |
+| Valid success response | Provider commits to having completed its part per contract | Record exact success semantics; do not assume extra steps outside contract. |
+| Clear business error like "out of stock" | Provider evaluated condition and rejected operation | Record business failure; usually do not retry verbatim unless data changed. |
+| Cannot connect before sending request | Request may not have reached provider, though evidence depends on network layer | Classify error; retry if contract permits. |
+| Timeout after sending | Provider may not have received, may be running, may have succeeded, or may have failed | Mark **UNKNOWN/IN_DOUBT**; query outcome and retry safely if designed. |
+| Connection dropped while receiving response | Provider may have committed before response was lost | Use operation ID/idempotency key to query or reconcile. |
+| Receives 5xx | Provider system not serving normally; side effect may have happened depending on failure point and contract | Do not auto-treat every 5xx as "did nothing"; evaluate retry semantics. |
 
-Tên trạng thái **UNKNOWN** không có nghĩa provider có trạng thái UNKNOWN trong database. Nó là trạng thái **thiếu thông tin của bên quan sát**. Trong một số miền nghiệp vụ, ta cần lưu nó thành trạng thái kỹ thuật như VERIFYING hoặc PAYMENT_RESULT_PENDING để thúc đẩy đối soát.
+The **UNKNOWN** state does not mean the provider has an `UNKNOWN` status in its database. It represents **lack of information at the observer**. In some business domains, it must be persisted as a technical state like `VERIFYING` or `PAYMENT_RESULT_PENDING` to drive reconciliation.
 
-### 3.1. Lỗi kỹ thuật khác thất bại nghiệp vụ
+### 3.1. Technical Errors vs. Business Failures
 
-- **Lỗi kỹ thuật:** timeout, broker unavailable, connection reset, database failover, process crash. Nó cho biết kênh xử lý có vấn đề.
-- **Thất bại nghiệp vụ:** hết hàng, thẻ bị từ chối, hạn mức không đủ, đơn đã hủy. Nó là kết luận theo quy tắc miền nghiệp vụ.
-- **Kết quả chưa biết:** không đủ chứng cứ để khẳng định thành công hay thất bại. Đặc biệt phổ biến khi đường phản hồi bị mất.
+- **Technical error:** timeout, broker unavailable, connection reset, database failover, process crash. Indicates a problem in the processing channel.
+- **Business failure:** out of stock, card declined, insufficient limit, order already cancelled. Represents a conclusion under domain rules.
+- **Unknown outcome:** insufficient evidence to confirm success or failure. Especially common when the response path is lost.
 
-Nếu Payment trả “thẻ bị từ chối” theo contract, Order có thể xử lý PAYMENT_REJECTED. Nếu Order chỉ bị timeout, ghi PAYMENT_REJECTED sẽ là một suy đoán sai. Cách an toàn thường là giữ trạng thái đang xác minh và xác định thời hạn xử lý riêng.
+If Payment returns "card declined" per contract, Order can transition to `PAYMENT_REJECTED`. If Order only experiences a timeout, recording `PAYMENT_REJECTED` would be a false assumption. The safe approach is typically keeping a verifying state and defining a separate handling deadline.
 
-### 3.2. “Không nhận phản hồi” không chứng minh “chưa có side effect”
+### 3.2. "No Response Received" Does Not Prove "No Side Effect Occurred"
 
-Hãy xét lệnh thay đổi dữ liệu:
+Consider a mutating command:
 
 ~~~text
 Caller                 Provider                  Database
@@ -165,25 +165,25 @@ Caller                 Provider                  Database
    |                       |------------------------->|
    |                       |  COMMIT                  |
    |                       |<-------------------------|
-   |   X response mất      |                          |
+   |   X response lost     |                          |
    | ...timeout...         |                          |
 ~~~
 
-Provider đã commit trong database. Caller không nhìn thấy kết quả. Gửi lại lệnh như một giao dịch mới có thể giữ hàng hai lần nếu provider không có cơ chế nhận diện request lặp.
+The provider committed to the database. The caller never saw the outcome. Resending the command as a new transaction can reserve stock twice if the provider lacks duplicate-request recognition.
 
-Điểm cốt lõi: **transport failure** không tương đương **business transaction failure**.
+Core takeaway: **transport failure** is not equivalent to **business transaction failure**.
 
-## 4. Một case study: đơn hàng, giữ hàng và thanh toán
+## 4. A Case Study: Orders, Stock Reservation, and Payment
 
-Giả sử hệ thống có ba service:
+Suppose a system has three services:
 
-- **Order Service** sở hữu vòng đời đơn.
-- **Inventory Service** sở hữu dữ liệu tồn và reservation.
-- **Payment Service** sở hữu yêu cầu và kết quả thanh toán.
+- **Order Service** owns the order lifecycle.
+- **Inventory Service** owns stock levels and reservations.
+- **Payment Service** owns payment requests and outcomes.
 
-Một đơn “thành công” cần đạt các điều kiện miền nghiệp vụ do hệ thống định nghĩa, ví dụ giữ hàng thành công và thanh toán thành công. Tuy nhiên, không có transaction ACID chung tự động bao phủ cả ba database.
+A "successful" order must meet system-defined domain conditions, such as successful stock reservation and successful payment. However, there is no single shared ACID transaction automatically spanning all three databases.
 
-### 4.1. Luồng không có sự cố
+### 4.1. Fault-Free Flow
 
 ~~~text
 Client               Order              Inventory           Payment
@@ -198,49 +198,49 @@ Client               Order              Inventory           Payment
   |<---- CONFIRMED -----|                    |                  |
 ~~~
 
-Mỗi service commit dữ liệu thuộc boundary của mình. Sau khi đủ điều kiện, Order Service đổi trạng thái đơn và trả về kết quả phù hợp contract.
+Each service commits data within its own boundary. Once conditions are met, Order Service updates order status and returns a response per contract.
 
-### 4.2. Luồng có lỗi ở nhiều thời điểm
+### 4.2. Flow with Failures at Multiple Points in Time
 
-| Thời điểm logic | Order | Inventory | Payment | Quan sát từ client |
+| Logical Time | Order | Inventory | Payment | Client Observation |
 | --- | --- | --- | --- | --- |
-| T0 | Đã lưu đơn PENDING | Chưa nhận lệnh | Chưa nhận lệnh | Đã gửi đơn |
-| T1 | Đã gửi Reserve | Đang xử lý | Chưa nhận lệnh | Đang chờ |
-| T2 | Biết RESERVED | Reservation đã commit | Chưa nhận lệnh | Đang chờ |
-| T3 | Đã gửi Charge | RESERVED | Đã nhận và xử lý thanh toán | Có thể vẫn đang chờ |
-| T4 | Timeout khi đợi Payment; ghi VERIFYING | RESERVED | Thực tế SUCCEEDED | UI báo “Đang xác minh” |
-| T5 | Chưa nhận event do broker chậm | RESERVED | Đã phát PaymentSucceeded | Có thể xem trạng thái tạm |
-| T6 | Nhận event hoặc đối soát kết quả | RESERVED | SUCCEEDED | UI chuyển CONFIRMED |
+| T0 | Saved order `PENDING` | Command not yet received | Command not yet received | Order submitted |
+| T1 | Sent `Reserve` | Processing | Command not yet received | Waiting |
+| T2 | Knows `RESERVED` | Reservation committed | Command not yet received | Waiting |
+| T3 | Sent `Charge` | `RESERVED` | Received and processing payment | May still be waiting |
+| T4 | Timed out waiting for Payment; saved `VERIFYING` | `RESERVED` | Actually `SUCCEEDED` | UI shows "Verifying" |
+| T5 | Event not yet received due to broker lag | `RESERVED` | Published `PaymentSucceeded` | May view temporary status |
+| T6 | Receives event or reconciles outcome | `RESERVED` | `SUCCEEDED` | UI transitions to `CONFIRMED` |
 
-Tại T4, nếu Order thực hiện hoàn tiền hoặc nhả hàng ngay do nghĩ Payment thất bại, nó có thể tạo một quy trình bù trừ sai thời điểm. Nếu nhận PaymentSucceeded ở T6, Order phải xét lại trạng thái hiện tại và các quy tắc chuyển tiếp.
+At T4, if Order immediately refunds or releases stock assuming Payment failed, it can trigger compensation at the wrong time. When receiving `PaymentSucceeded` at T6, Order must evaluate its current state and transition rules.
 
-### 4.3. Tác động của đảo thứ tự và trùng lặp
+### 4.3. Impact of Reordering and Duplicates
 
-Giả sử vì retry và độ trễ, Order nhận các event theo thứ tự:
+Suppose due to retries and delays, Order receives events in this order:
 
 ~~~text
 T1: PaymentSucceeded(payment-7)
-T2: PaymentProcessing(payment-7)     (event cũ đến muộn)
-T3: PaymentSucceeded(payment-7)      (event gửi lại)
+T2: PaymentProcessing(payment-7)     (stale event arriving late)
+T3: PaymentSucceeded(payment-7)      (redelivered event)
 ~~~
 
-Nếu xử lý đơn thuần bằng “event mới đến thì ghi đè status”, Order có thể bị chuyển lùi từ PAID về PROCESSING hoặc phát hành hàng hai lần.
+If handled naively as "overwrite status on every incoming event", Order could regress from `PAID` back to `PROCESSING` or dispatch shipment twice.
 
-Thiết kế an toàn cần:
+A safe design requires:
 
-- Dùng **paymentId/operationId** để xác định giao dịch đang xét.
-- Kiểm tra **transition hợp lệ**: PAID không chuyển ngược về PROCESSING chỉ vì thông điệp đến muộn.
-- Nhận diện event trùng bằng **eventId**, phiên bản aggregate hoặc idempotent handler.
-- Ghi cập nhật và marker “đã xử lý event” với ranh giới transaction phù hợp khi có thể.
-- Nếu event mâu thuẫn, thực hiện **reconciliation** với nguồn sự thật của Payment thay vì đoán theo thứ tự nhận.
+- Using **paymentId/operationId** to identify the transaction under consideration.
+- Checking **valid transitions**: `PAID` does not regress to `PROCESSING` merely because an older message arrives late.
+- Detecting duplicate events via **eventId**, aggregate version, or idempotent handlers.
+- Recording state updates and an "event processed" marker within an appropriate transaction boundary where possible.
+- When events conflict, performing **reconciliation** against Payment's source of truth instead of guessing from arrival order.
 
-Thông điệp đến trễ có thể vẫn là dữ liệu đúng về quá khứ; lỗi xảy ra khi consumer dùng nó để ghi đè trạng thái hiện tại mà thiếu kiểm tra ngữ nghĩa và thứ tự.
+A late-arriving message may still be accurate historical data; the bug occurs when a consumer uses it to overwrite current state without checking semantics and ordering.
 
-## 5. Thiết kế state machine chịu được lỗi từng phần
+## 5. Designing a State Machine Resilient to Partial Failures
 
-Một boolean như paymentSuccess=true/false thường không đủ để biểu diễn quá trình có timeout, xử lý chậm và cần xác minh.
+A boolean like `paymentSuccess=true/false` is rarely sufficient to represent a process with timeouts, slow processing, and verification steps.
 
-Một ví dụ trạng thái đơn:
+An example order state diagram:
 
 ~~~text
               +----------------+
@@ -259,7 +259,7 @@ Một ví dụ trạng thái đơn:
           | PAYMENT_PENDING|
           +-------+--------+
                   |
-            gửi yêu cầu
+            send request
                   v
           +----------------+
           | PAYMENT_CHECK  |
@@ -274,88 +274,88 @@ Một ví dụ trạng thái đơn:
                         CANCELLED
 ~~~
 
-Đây là **mô hình minh họa**, không phải danh sách trạng thái bắt buộc cho mọi hệ thống. Tên trạng thái và điều kiện chuyển phải dựa vào yêu cầu nghiệp vụ thật.
+This is an **illustrative model**, not a mandatory state list for every system. State names and transition conditions must be grounded in actual business requirements.
 
-### 5.1. Nguyên tắc của state machine
+### 5.1. State Machine Principles
 
-1. **Phân biệt trạng thái trung gian và trạng thái cuối.** PAYMENT_CHECK có thể diễn ra nhiều phút; CONFIRMED hoặc CANCELLED thường mang ý nghĩa kết luận ở mức đơn hàng.
-2. **Mỗi chuyển tiếp có điều kiện.** Ví dụ chỉ được CONFIRMED khi có bằng chứng payment hợp lệ và reservation còn hiệu lực.
-3. **Không tin tuyệt đối vào thứ tự message đến.** Dựa vào định danh và phiên bản trạng thái; xử lý event cũ theo quy tắc rõ ràng.
-4. **Đảm bảo xử lý lặp an toàn.** Một sự kiện thành công được gửi lại không được tạo thêm lần giao hàng hoặc ghi tiền lần thứ hai.
-5. **Mọi trạng thái tạm cần lối thoát.** Có job giám sát, deadline, cảnh báo và quy trình xác minh thay vì treo vô thời hạn.
-6. **Quyết định được ghi bền vững.** Chỉ giữ trạng thái trong RAM của một instance khiến mất tiến độ khi Pod bị restart.
+1. **Separate intermediate states from terminal states.** `PAYMENT_CHECK` may span minutes; `CONFIRMED` or `CANCELLED` generally carry conclusive order-level meaning.
+2. **Every transition is conditional.** For instance, transition to `CONFIRMED` only with valid payment evidence and an active reservation.
+3. **Do not blindly trust message arrival order.** Rely on identifiers and state versions; handle stale events via explicit rules.
+4. **Ensure safe duplicate handling.** A redelivered success event must not trigger a second shipment or second charge.
+5. **Every temporary state needs an exit.** Have monitoring jobs, deadlines, alerts, and verification procedures instead of hanging indefinitely.
+6. **Decisions are durably persisted.** Holding state only in a single instance's RAM loses progress when a Pod restarts.
 
-Một ví dụ quy tắc chuyển tiếp:
+Example transition rules:
 
-| Trạng thái hiện tại | Tín hiệu | Chuyển tiếp | Ghi chú |
+| Current State | Signal | Transition | Notes |
 | --- | --- | --- | --- |
-| PAYMENT_PENDING | PaymentRequested đã lưu | PAYMENT_CHECK | Không coi request gửi đi là đã thanh toán. |
-| PAYMENT_CHECK | PaymentSucceeded hợp lệ | CONFIRMED | Kiểm tra paymentId, amount, orderId và trạng thái giữ hàng. |
-| PAYMENT_CHECK | PaymentRejected có xác nhận | COMPENSATING | Bắt đầu nhả reservation nếu đã giữ hàng. |
-| PAYMENT_CHECK | HTTP timeout | PAYMENT_CHECK | Tiếp tục xác minh; chưa tự kết luận thất bại. |
-| CONFIRMED | PaymentSucceeded lặp | CONFIRMED | Bỏ qua tác dụng phụ lặp; vẫn có thể ghi metric. |
-| CONFIRMED | PaymentProcessing đến muộn | CONFIRMED | Không cho chuyển trạng thái lùi. |
-| COMPENSATING | ReleaseStockSucceeded | CANCELLED | Chỉ hoàn tất sau khi đã đạt điều kiện bù trừ cần thiết. |
+| `PAYMENT_PENDING` | `PaymentRequested` persisted | `PAYMENT_CHECK` | Do not treat sending a request as already paid. |
+| `PAYMENT_CHECK` | Valid `PaymentSucceeded` | `CONFIRMED` | Verify `paymentId`, `amount`, `orderId`, and reservation status. |
+| `PAYMENT_CHECK` | Confirmed `PaymentRejected` | `COMPENSATING` | Start releasing reservation if stock was reserved. |
+| `PAYMENT_CHECK` | HTTP timeout | `PAYMENT_CHECK` | Continue verification; do not infer failure yet. |
+| `CONFIRMED` | Duplicate `PaymentSucceeded` | `CONFIRMED` | Ignore duplicate side effects; can still record metric. |
+| `CONFIRMED` | Late `PaymentProcessing` | `CONFIRMED` | Disallow backward state transition. |
+| `COMPENSATING` | `ReleaseStockSucceeded` | `CANCELLED` | Complete only after required compensation conditions are met. |
 
-Nếu một luồng nghiệp vụ có thể thay đổi sau khi “final”, hãy mô tả **chuyển tiếp mới** như REFUND_PENDING/REFUNDED, thay vì ngầm sửa ý nghĩa CONFIRMED.
+If a business flow can change after being "final", model a **new transition** such as `REFUND_PENDING`/`REFUNDED` instead of silently altering the meaning of `CONFIRMED`.
 
-### 5.2. Local transaction có giới hạn ở đâu?
+### 5.2. Where Are the Limits of Local Transactions?
 
 ~~~text
 Order DB transaction:
-  - lưu Order = PAYMENT_CHECK
-  - lưu OutboxEvent = PaymentRequested
+  - save Order = PAYMENT_CHECK
+  - save OutboxEvent = PaymentRequested
   - COMMIT
 
-Payment DB transaction (độc lập):
-  - lưu PaymentAttempt = SUCCEEDED
+Payment DB transaction (independent):
+  - save PaymentAttempt = SUCCEEDED
   - COMMIT
 ~~~
 
-Transaction đầu chỉ bảo đảm tính nguyên tử giữa những thay đổi thuộc Order DB. Nó **không tự động** commit hay rollback Payment DB. Khi bước sau lỗi, Order cần quy trình xử lý tiếp tục hoặc bù trừ theo hợp đồng nghiệp vụ.
+The first transaction only guarantees atomicity among changes inside Order DB. It does **not automatically** commit or roll back Payment DB. When a downstream step fails, Order needs forward-recovery or compensation workflows per the business contract.
 
-## 6. Timeout, retry và idempotency: ba cơ chế không thể tách rời
+## 6. Timeouts, Retries, and Idempotency: Three Inseparable Mechanisms
 
-### 6.1. Timeout là giới hạn chờ, không phải bằng chứng thất bại
+### 6.1. Timeout Is a Wait Limit, Not Proof of Failure
 
-Caller cần timeout để không treo mãi. Nhưng timeout chỉ giới hạn **thời gian caller sẵn sàng chờ**. Nó không bảo đảm server đã dừng xử lý.
+Callers need timeouts to avoid hanging forever. Yet a timeout only bounds **how long the caller is willing to wait**. It does not guarantee the server has stopped processing.
 
-Nên xem xét:
+Consider:
 
-- **Connection timeout:** giới hạn thiết lập kết nối.
-- **Request/read timeout:** giới hạn đợi kết quả của một lời gọi.
-- **Overall deadline:** giới hạn thời gian toàn bộ thao tác/request đi qua nhiều service.
-- **Business deadline:** hạn nghiệp vụ, chẳng hạn giữ hàng tối đa một khoảng thời gian nhất định.
+- **Connection timeout:** limit for establishing a connection.
+- **Request/read timeout:** limit for waiting on a call's response.
+- **Overall deadline:** time limit for the entire operation/request spanning multiple services.
+- **Business deadline:** business time limit, e.g., holding a stock reservation for at most a defined duration.
 
-Nếu API Gateway chờ 2 giây, Order chờ Inventory 3 giây, Inventory chờ database 5 giây thì các thời hạn mâu thuẫn có thể gây xử lý vô ích sau khi client đã bỏ cuộc. Cần phân phối deadline giữa các chặng và hỗ trợ hủy khi thích hợp, nhưng việc gửi tín hiệu cancel **không bảo đảm side effect đã được rollback**.
+If the API Gateway waits 2 seconds, Order waits 3 seconds on Inventory, and Inventory waits 5 seconds on the database, conflicting limits cause wasted work after the client has given up. Deadlines should be propagated across hops and cancellation supported where appropriate, though sending a cancel signal **does not guarantee side effects are rolled back**.
 
-### 6.2. Retry có điều kiện
+### 6.2. Conditional Retries
 
-Retry hợp lý với một số lỗi tạm thời, nhưng retry có thể tăng tải đúng lúc hệ thống đang quá tải. Mỗi tầng đều retry sẽ nhân số lần gọi:
+Retries make sense for certain transient faults, yet retries can add load precisely when the system is overloaded. Every layer retrying multiplies call counts:
 
 ~~~text
-Gateway retry 3 lần
-   x Order retry 3 lần
-      x Payment retry 3 lần
-          = tối đa 27 attempt cho một thao tác logic
+Gateway retries 3 times
+   x Order retries 3 times
+      x Payment retries 3 times
+          = up to 27 attempts for one logical operation
 ~~~
 
-Đây là ví dụ minh họa hiện tượng **retry amplification**, chưa tính các thử lại do client/broker.
+This illustrates **retry amplification**, even before client/broker retries.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ retry khi **contract nói rõ điều kiện an toàn** và lỗi có khả năng tạm thời.
-- Dùng **bounded retries**, exponential backoff và jitter; tôn trọng deadline và Retry-After nếu có.
-- Tránh nhiều tầng tự retry cùng một thao tác mà không có ngân sách chung.
-- Không retry vô hạn một lỗi nghiệp vụ chắc chắn, chẳng hạn số lượng đặt lớn hơn tồn khả dụng.
-- Với thao tác tạo side effect, cần **idempotency** hoặc một bước query/reconciliation trước khi phát thêm attempt.
-- Theo dõi số attempt, độ trễ và tác động đến downstream.
+- Only retry when **the contract explicitly specifies safe conditions** and the error is likely transient.
+- Use **bounded retries**, exponential backoff, and jitter; respect deadlines and `Retry-After` if present.
+- Avoid multiple layers independently retrying the same operation without a shared budget.
+- Do not endlessly retry a definite business error, such as ordered quantity exceeding available stock.
+- For operations with side effects, require **idempotency** or a query/reconciliation step before issuing another attempt.
+- Monitor attempt counts, latency, and downstream impact.
 
-### 6.3. Idempotency là gì?
+### 6.3. What Is Idempotency?
 
-Một thao tác **idempotent** là khi thực hiện lại cùng một yêu cầu logic không tạo thêm thay đổi nghiệp vụ ngoài hiệu ứng đã được chấp nhận ở lần đầu. Điều này khác với việc mọi response bytes đều phải giống nhau trong mọi thời điểm, mặc dù nhiều API chọn trả lại kết quả đã lưu để consumer dễ dùng.
+An **idempotent** operation means repeating the same logical request produces no additional business changes beyond the effect accepted on the first execution. This differs from requiring identical response bytes at all times, though many APIs return the stored result for consumer convenience.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /v1/payments
@@ -369,49 +369,49 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu request timeout, client gọi lại với **cùng khóa cho cùng thao tác logic**. Payment Service có thể trả trạng thái hoặc kết quả của payment attempt cũ thay vì tạo giao dịch mới.
+If the request times out, the client calls again with **the same key for the same logical operation**. Payment Service can return the status or result of the prior payment attempt instead of creating a new transaction.
 
-Nhưng chỉ gắn header chưa đủ. Provider cần thiết kế:
+Simply attaching a header is not enough. The provider must design:
 
-- Phạm vi khóa: theo tenant, customer, order hoặc operation type.
-- Kiểm tra payload: cùng khóa nhưng dữ liệu khác phải bị xử lý theo contract đã công bố.
-- Lưu bền vững trạng thái attempt và kết quả/operation ID phù hợp.
-- Xử lý request trùng **đồng thời**, ví dụ bằng unique constraint và transaction/cơ chế khóa phù hợp.
-- TTL của khóa và chính sách sau khi hết hạn; caller không được giả định khóa tồn tại mãi.
-- Phân biệt response của thao tác đã chạy xong và thao tác còn IN_PROGRESS.
+- Key scoping: by tenant, customer, order, or operation type.
+- Payload validation: same key with different data must be handled per published contract.
+- Durable persistence of attempt status and appropriate result/operation ID.
+- Handling **concurrent** duplicate requests, e.g., via unique constraints and appropriate transactions/locking.
+- Key TTL and post-expiration policy; callers must not assume keys live forever.
+- Distinguishing responses for completed operations versus operations still `IN_PROGRESS`.
 
-**Idempotency ở API nội bộ không tự động bảo vệ side effect ở hệ thống ngoài.** Payment Service cũng cần dùng định danh/khóa idempotency do cổng thanh toán hỗ trợ hoặc quy trình đối soát tương ứng.
+**Idempotency on internal APIs does not automatically protect side effects on external systems.** Payment Service must also use idempotency identifiers/keys supported by the external payment gateway or corresponding reconciliation flows.
 
-### 6.4. At-most-once, at-least-once và xử lý thực tế
+### 6.4. At-Most-Once, At-Least-Once, and Practical Processing
 
-| Mô hình giao nhận/xử lý | Khả năng | Đánh đổi |
+| Delivery/Processing Model | Capability | Trade-off |
 | --- | --- | --- |
-| **At-most-once** | Không chủ động phát lại sau khi giao một lần | Có thể mất tác vụ/thông điệp khi lỗi. |
-| **At-least-once** | Gửi lại để tăng khả năng xử lý | Có thể giao hoặc xử lý trùng. |
-| **Exactly-once** | Một số nền tảng bảo đảm trong phạm vi định nghĩa rất cụ thể | Không được suy ra mọi side effect xuyên service, DB và API ngoài đều xảy ra đúng một lần. |
+| **At-most-once** | Does not actively redeliver after one delivery attempt | Tasks/messages may be lost on failure. |
+| **At-least-once** | Redelivers to increase likelihood of processing | May deliver or process duplicates. |
+| **Exactly-once** | Some platforms guarantee within very specific defined boundaries | Never assume all side effects across services, DBs, and external APIs execute once. |
 
-Với at-least-once delivery, consumer phải chịu được message trùng. Một thao tác tài chính cần **idempotent business effect**, không chỉ “đã ack một message”.
+With at-least-once delivery, consumers must tolerate duplicate messages. Financial operations require an **idempotent business effect**, not merely "having acked a message".
 
-## 7. Ngăn mất thông điệp ở ranh giới lưu dữ liệu
+## 7. Preventing Message Loss at Data Storage Boundaries
 
-Một lỗi khó phát hiện là **dual write**: service vừa ghi database vừa gửi message, nhưng hai việc không nằm trong cùng một transaction nguyên tử.
+A subtle bug is **dual write**: a service writes to its database and sends a message, yet the two actions are not inside a single atomic transaction.
 
 ~~~text
-Bước 1: Order DB commit trạng thái PAYMENT_CHECK
-Bước 2: Process crash trước khi publish PaymentRequested
-=> Trạng thái đã đổi, nhưng Payment không nhận lệnh
+Step 1: Order DB commits status PAYMENT_CHECK
+Step 2: Process crashes before publishing PaymentRequested
+=> State changed, but Payment never receives the command
 ~~~
 
-Nếu đổi thứ tự publish trước khi commit, lại có thể xảy ra event gửi thành công nhưng dữ liệu Order bị rollback. Hai thứ tự đơn giản đều để lại cửa sổ lỗi.
+Reversing the order to publish before commit creates the opposite window: an event is sent successfully, yet Order data rolls back. Both naive orderings leave failure windows.
 
-### 7.1. Transactional outbox
+### 7.1. Transactional Outbox
 
-Một phương án phổ biến:
+A common approach:
 
-1. Trong **cùng transaction Order DB**, lưu trạng thái nghiệp vụ và một bản ghi outbox.
-2. Một publisher riêng đọc outbox rồi gửi event/message tới broker.
-3. Chỉ sau khi có xác nhận phù hợp, publisher đánh dấu đã gửi; nếu crash, có thể phát lại.
-4. Consumer dùng idempotent handler hoặc inbox/deduplication để chịu được duplicate.
+1. Within the **same Order DB transaction**, store the business state and an outbox record.
+2. A separate publisher reads the outbox and sends the event/message to the broker.
+3. Only after receiving proper confirmation does the publisher mark it sent; on crash, it can re-send.
+4. Consumers use idempotent handlers or inbox/deduplication to tolerate duplicates.
 
 ~~~text
 Order Service
@@ -424,102 +424,102 @@ Outbox Publisher ----> Message Broker ----> Payment Consumer
        retry                                   deduplicate
 ~~~
 
-Outbox giúp giảm nguy cơ **DB đã commit nhưng event biến mất vĩnh viễn do process crash**. Nó **không đồng nghĩa message được giao đúng một lần**: publisher có thể gửi thành công rồi crash trước khi đánh dấu gửi; vì vậy consumer vẫn cần xử lý lặp.
+Outbox reduces the risk of **DB committed yet event permanently lost due to process crash**. It **does not mean the message is delivered once**: the publisher can send successfully and crash before marking sent, so consumers still need duplicate handling.
 
-Nếu Payment nhận một message nhưng crash sau khi xử lý side effect và trước khi ack, broker có thể giao lại. Cần phối hợp message ID, business operation ID, transaction record và trạng thái đã xử lý để không lặp tác động.
+If Payment receives a message and crashes after executing the side effect but before acking, the broker may redeliver. Combine message IDs, business operation IDs, transaction records, and processed-state tracking to avoid repeating effects.
 
-### 7.2. Inbox/deduplication và thứ tự message
+### 7.2. Inbox/Deduplication and Message Ordering
 
-Consumer có thể lưu eventId đã xử lý trong cùng transaction với cập nhật dữ liệu cục bộ. Khi gặp bản sao, nó nhận diện và bỏ qua side effect. Tuy nhiên, một event ID mới đại diện cho cùng thao tác nghiệp vụ cũng có thể gây lặp; do đó dedupe ở message và **idempotency theo business key** là hai tầng khác nhau.
+A consumer can persist processed `eventId`s in the same transaction as its local data update. When encountering a duplicate, it detects it and skips the side effect. However, a new event ID representing the same business operation can also cause duplication; therefore message deduplication and **idempotency by business key** are two distinct layers.
 
-Nếu thứ tự là bắt buộc, có thể dùng:
+If ordering is required, consider:
 
-- Sequence/version theo từng orderId, không phụ thuộc đồng hồ máy.
-- Partition key theo aggregate để hỗ trợ thứ tự trong phạm vi broker quy định.
-- Optimistic concurrency trên bản ghi domain.
-- Bộ đệm hoặc quy trình truy vấn lại trạng thái khi phát hiện thiếu version.
+- Per-`orderId` sequence/version independent of machine clocks.
+- Aggregate-based partition keys to preserve ordering within broker-defined scopes.
+- Optimistic concurrency on domain records.
+- Buffering or re-querying state when missing versions are detected.
 
-Không giả định có thứ tự toàn cục giữa mọi partition, mọi service và mọi transport.
+Do not assume global ordering across all partitions, all services, and all transports.
 
-## 8. Saga và bù trừ khi thất bại ở thời điểm khác nhau
+## 8. Sagas and Compensation When Failures Happen at Different Times
 
-Một giao dịch liên dịch vụ thường được diễn đạt thành **chuỗi transaction cục bộ**. Saga điều phối các bước và những hành động khôi phục khi một bước không đạt yêu cầu.
+An inter-service transaction is commonly expressed as a **sequence of local transactions**. A Saga coordinates steps and recovery actions when a step fails to meet requirements.
 
-Ví dụ:
+Example:
 
 ~~~text
-1. Order tạo đơn PENDING
-2. Inventory giữ hàng
-3. Payment thu tiền
-4. Order xác nhận đơn
+1. Order creates PENDING order
+2. Inventory reserves stock
+3. Payment collects funds
+4. Order confirms order
 
-Nếu 3 thất bại đã được xác minh:
-    -> Yêu cầu Inventory nhả hàng
-    -> Cập nhật trạng thái đơn theo kết quả bù trừ
+If step 3 is verified as failed:
+    -> Request Inventory to release stock
+    -> Update order status based on compensation outcome
 ~~~
 
-Hai cách phổ biến:
+Two common approaches:
 
-- **Choreography:** các service phản ứng với sự kiện của nhau theo quy tắc đã định; giảm một điểm điều phối trung tâm nhưng luồng tổng thể có thể khó theo dõi.
-- **Orchestration:** một thành phần điều phối/tiến trình nghiệp vụ quyết định bước tiếp theo và trạng thái của saga; thường dễ quan sát luồng tổng thể hơn, nhưng chính nó cần lưu tiến độ và phục hồi khi lỗi.
+- **Choreography:** services react to each other's events per agreed rules; removes a central coordinator, though the overall flow can become harder to trace.
+- **Orchestration:** a coordinating component/workflow process decides the next step and tracks saga state; typically easier to observe end-to-end, though the orchestrator itself must persist progress and recover on failure.
 
-Không có phương án tự động tốt nhất cho mọi hệ thống. Điều quan trọng là **bước nào thuộc quyền quyết định của service nào, bước nào có thể bù trừ, và lúc nào được phép tuyên bố kết thúc**.
+Neither approach is automatically best for every system. What matters is **which service owns which decision, which steps can be compensated, and when termination may be declared**.
 
-### 8.1. Compensation không phải rollback vật lý
+### 8.1. Compensation Is Not a Physical Rollback
 
-Một thao tác bù trừ là **nghiệp vụ mới** làm giảm hoặc đảo ngược tác động của bước trước. Nó có thể thất bại và có thể không khôi phục thế giới chính xác như chưa từng xảy ra thao tác.
+A compensating action is a **new business operation** that mitigates or reverses the effect of an earlier step. It can fail itself and may not restore the world exactly as if the operation never occurred.
 
-Ví dụ:
+Examples:
 
-- Đã giữ hàng → nhả reservation có thể là compensation tương đối đơn giản.
-- Đã thanh toán → hoàn tiền là giao dịch riêng, có độ trễ, phí, bước kiểm soát và trạng thái REFUND_PENDING.
-- Đã gửi email → không thể “thu hồi” email chỉ bằng rollback database.
-- Đã giao hàng → cần quy trình hoàn trả, không thể xóa dấu vết giao hàng.
+- Stock reserved → releasing the reservation is a relatively straightforward compensation.
+- Payment charged → refunding is a separate transaction with latency, fees, controls, and a `REFUND_PENDING` state.
+- Email sent → you cannot "unsend" an email via database rollback.
+- Goods shipped → requires a return workflow; shipment history cannot simply be erased.
 
-Vì thế khi Payment timeout và outcome chưa biết, **không nên vội refund**. Trước hết cần định danh và xác minh giao dịch nào thực sự thành công.
+Therefore, when Payment times out and the outcome is unknown, **do not rush to refund**. First identify and verify which transaction actually succeeded.
 
-### 8.2. Chống trạng thái treo
+### 8.2. Preventing Stuck States
 
-Một saga cần được thiết kế để không mắc kẹt mãi trong PAYMENT_CHECK hoặc COMPENSATING:
+A saga must be designed so it does not remain stuck indefinitely in `PAYMENT_CHECK` or `COMPENSATING`:
 
-- Lưu trạng thái, attempt count, operation ID, deadline và bước tiếp theo.
-- Có worker quét các quy trình quá hạn và kiểm tra nguồn sự thật.
-- Retry bước còn dang dở theo chính sách, không lặp nghiệp vụ bừa bãi.
-- Đưa trường hợp mâu thuẫn hoặc không thể tự giải quyết vào **manual review** có dữ liệu truy vết.
-- Định nghĩa khi nào có thể chuyển về trạng thái cuối và cách người dùng được thông báo.
+- Persist state, attempt count, operation ID, deadline, and next step.
+- Run workers to scan overdue workflows and check sources of truth.
+- Retry unfinished steps according to policy without blindly repeating business actions.
+- Route conflicting or unresolvable cases to **manual review** with audit trails.
+- Define when transitioning to a terminal state is allowed and how users are notified.
 
-Lưu ý: **deadline kỹ thuật** không đương nhiên là hạn kết thúc nghiệp vụ. Hết thời gian chờ phản hồi của API không có nghĩa được phép hủy một giao dịch thanh toán đã commit.
+Note: a **technical deadline** is not automatically a business expiration limit. An API response timeout does not authorize cancelling an already-committed payment transaction.
 
-## 9. Cách cô lập lỗi và tránh lan truyền
+## 9. Isolating Faults and Preventing Cascading Failures
 
-Tình trạng một dependency chậm dễ làm service phía trước hết thread, connection pool hoặc hàng đợi. Khi nhiều request cùng mắc kẹt, một lỗi cục bộ có thể lan rộng thành outage.
+A slow dependency easily exhausts threads, connection pools, or queues in upstream services. When many requests stall together, a local failure can escalate into a wider outage.
 
-Các cơ chế thường được cân nhắc:
+Mechanisms commonly considered:
 
-| Biện pháp | Mục đích | Rủi ro nếu dùng sai |
+| Measure | Purpose | Risk If Misused |
 | --- | --- | --- |
-| **Timeout/deadline** | Giới hạn thời gian chiếm tài nguyên của caller | Quá ngắn tạo false timeout và nhiều kết quả UNKNOWN. |
-| **Retry với backoff/jitter** | Phục hồi lỗi thoáng qua | Khuếch đại tải và tác dụng phụ nếu thiếu idempotency. |
-| **Circuit breaker** | Tạm ngưng gọi dependency có tỉ lệ lỗi cao | Có thể chặn cả request đã hồi phục nếu cấu hình chưa phù hợp. |
-| **Bulkhead** | Tách pool/tài nguyên để một nhánh chậm không kéo sập mọi nhánh | Cần phân bổ tài nguyên theo ưu tiên thực tế. |
-| **Rate limit/backpressure** | Giới hạn tốc độ nhận so với năng lực xử lý | Nếu không có chính sách phản hồi/hàng đợi, khách hàng chỉ thấy lỗi khó hiểu. |
-| **Load balancing/health check** | Né instance lỗi, sử dụng replica khỏe | Health check đơn giản không phát hiện mọi lỗi nghiệp vụ hay dependency. |
-| **Graceful degradation** | Giữ các chức năng an toàn còn khả dụng | Không được giả vờ “đã thanh toán/đã đặt hàng” khi chưa có xác nhận. |
-| **Reconciliation** | Đối chiếu và sửa sai khác trạng thái | Phải biết nguồn sự thật và định danh nghiệp vụ đáng tin. |
+| **Timeout/deadline** | Bounds how long a caller holds resources | Too short causes false timeouts and many `UNKNOWN` outcomes. |
+| **Retry with backoff/jitter** | Recovers from transient faults | Amplifies load and side effects if idempotency is missing. |
+| **Circuit breaker** | Temporarily halts calling high-error-rate dependencies | May block recovered traffic if misconfigured. |
+| **Bulkhead** | Isolates pools/resources so one slow branch does not sink all branches | Requires allocating resources according to real priorities. |
+| **Rate limit/backpressure** | Bounds intake rate relative to processing capacity | Without clear response/queue policies, clients see confusing errors. |
+| **Load balancing/health check** | Routes around failed instances to healthy replicas | Simple health checks miss many business or dependency errors. |
+| **Graceful degradation** | Keeps safe available capabilities running | Must not pretend "paid/ordered" without confirmation. |
+| **Reconciliation** | Compares and repairs state discrepancies | Requires knowing sources of truth and reliable business IDs. |
 
-Các biện pháp trên có mục tiêu khác nhau. Circuit breaker bảo vệ tài nguyên caller; nó **không chứng minh** bên kia không xử lý request trước đó. Reconciliation xác minh sự thật sau lỗi; nó **không thay thế** idempotency khi phát lại.
+These measures serve different purposes. A circuit breaker protects caller resources; it **does not prove** the other side did not process an earlier request. Reconciliation verifies truth after failure; it **does not replace** idempotency on replay.
 
-### 9.1. Khi nào nên degrade?
+### 9.1. When Should You Degrade?
 
-Một trang sản phẩm có thể tạm không hiển thị phần gợi ý mua kèm nếu Recommendation Service lỗi. Ngược lại, không nên cho phép “đặt hàng thành công” bằng cách bỏ qua kiểm tra tồn hoặc xác nhận thanh toán khi đó là bất biến nghiệp vụ của hệ thống.
+A product page can temporarily omit "recommended items" if Recommendation Service fails. Conversely, you should not allow "order placed successfully" by skipping stock checks or payment confirmation when those are core business invariants.
 
-Chiến lược degrade phải được quyết định bởi **mức chấp nhận của nghiệp vụ**, không chỉ do HTTP client có thể catch exception.
+Degradation strategies must be decided by **business tolerance**, not simply because an HTTP client can catch an exception.
 
-## 10. Contract API và trải nghiệm người dùng trong trạng thái chưa chắc chắn
+## 10. API Contracts and User Experience Under Uncertainty
 
-Một API tốt cần diễn đạt rõ **đã nhận yêu cầu**, **đã hoàn thành** và **chưa xác định kết quả**.
+A good API clearly expresses **request accepted**, **completed**, and **outcome indeterminate**.
 
-Ví dụ API tạo yêu cầu thanh toán bất đồng bộ:
+Example asynchronous payment creation API:
 
 ~~~http
 POST /v1/payments
@@ -533,7 +533,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu provider đã chấp nhận tác vụ và xử lý sau, một contract có thể trả:
+If the provider has accepted the task for asynchronous processing, a contract might return:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -546,7 +546,7 @@ Content-Type: application/json
 }
 ~~~
 
-Một endpoint truy vấn tiến độ:
+A progress lookup endpoint:
 
 ~~~http
 GET /v1/payment-operations/payop-77
@@ -561,181 +561,181 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là **contract minh họa**, không phải chuẩn bắt buộc cho mọi dịch vụ. 202 xác nhận request được chấp nhận xử lý, **chưa bảo đảm kết quả cuối**. API vẫn cần chỉ rõ định dạng lỗi, bảo mật, tần suất polling, thời hạn giữ trạng thái và ý nghĩa các giá trị status.
+This is an **illustrative contract**, not a mandatory standard for every service. `202` confirms the request was accepted for processing and **does not guarantee the final outcome**. The API must still specify error formats, security, polling frequency, state retention TTL, and status value meanings.
 
-Từ góc nhìn sản phẩm:
+From a product perspective:
 
-- Khi chưa biết kết quả, hiển thị **“Đang xác minh kết quả”** thay vì kết luận “Thất bại” hoặc “Đã thanh toán”.
-- Cung cấp mã giao dịch/đơn hàng để người dùng truy vấn lại mà không tạo giao dịch mới.
-- Nếu nút “Thử lại” được cung cấp, hệ thống phải dùng cùng định danh thao tác hoặc quy trình kiểm tra bảo đảm an toàn.
-- Thông báo trạng thái cuối sau khi có chứng cứ từ nguồn sở hữu.
-- Với giao dịch quan trọng, để lại lịch sử trạng thái và hỗ trợ đối soát khi cần.
+- When the outcome is unknown, display **"Verifying result"** rather than concluding "Failed" or "Paid".
+- Provide a transaction/order ID so users can query again without creating a new transaction.
+- If a "Retry" button is provided, the system must reuse the same operation ID or run safety checks.
+- Communicate the final status only after evidence arrives from the owning source.
+- For critical transactions, retain state history and support reconciliation when needed.
 
-Thiết kế contract nên nêu rõ sự khác biệt giữa **business status** và **HTTP/transport status**. Một HTTP 200 cho GET /operations chỉ nói truy vấn status thành công; bên trong payload, operation có thể FAILED.
+Contract design should clarify the distinction between **business status** and **HTTP/transport status**. An HTTP `200` on `GET /operations` only says the status query succeeded; inside the payload, the operation may be `FAILED`.
 
-## 11. Quan sát và điều tra lỗi lệch thời điểm
+## 11. Observing and Investigating Time-Skewed Failures
 
-Vì các bên nhìn thấy sự cố khác lúc nhau, một dòng log “timeout” tại Order không đủ để kết luận nguyên nhân gốc.
+Because parties observe faults at different times, a single "timeout" log line at Order is insufficient to conclude root cause.
 
-### 11.1. Những định danh nên đi xuyên suốt
+### 11.1. Identifiers That Should Propagate End-to-End
 
-- **Trace ID:** nối các span của một request hoặc luồng phân tán khi hệ thống tracing hỗ trợ.
-- **Correlation ID:** liên kết những thao tác của cùng quy trình nghiệp vụ, kể cả qua message bất đồng bộ.
-- **Order ID, paymentId, reservationId:** định danh đối tượng và thao tác trong miền nghiệp vụ.
-- **Request ID, idempotency key, eventId:** phân biệt attempt, một thao tác logic và từng message.
-- **Service, instance, version:** chỉ rõ nơi xử lý và phiên bản đang chạy.
+- **Trace ID:** links spans of a request or distributed flow when tracing is supported.
+- **Correlation ID:** links operations belonging to the same business workflow, including across async messages.
+- **Order ID, paymentId, reservationId:** identifies domain entities and business operations.
+- **Request ID, idempotency key, eventId:** distinguishes individual attempts, a logical operation, and each message.
+- **Service, instance, version:** pinpoints where processing occurred and which version was running.
 
-Các ID có thể liên quan nhưng không hoàn toàn thay thế nhau. Một orderId có thể có nhiều payment attempt khác nhau; dùng orderId làm khóa duy nhất cho mọi thanh toán có thể chặn nhầm lần thanh toán hợp lệ sau khi người dùng đổi phương thức.
+These IDs relate to each other but are not fully interchangeable. One `orderId` may have multiple distinct payment attempts; using `orderId` as a single unique key for all payments could wrongly block a valid retry after a user changes payment method.
 
-### 11.2. Metrics cần theo dõi
+### 11.2. Metrics to Monitor
 
-| Nhóm tín hiệu | Ví dụ câu hỏi |
+| Signal Group | Example Questions |
 | --- | --- |
-| **Availability** | Bao nhiêu request hợp lệ hoàn tất theo contract? |
-| **Latency** | P95/P99 thời gian xử lý và thời gian chờ dependency? |
-| **Error by type** | Có bao nhiêu 4xx nghiệp vụ, 5xx hạ tầng, timeout và UNKNOWN? |
-| **Retry pressure** | Mỗi thao tác logic tạo bao nhiêu attempt? Bao nhiêu trùng lặp? |
-| **Queue health** | Backlog, consumer lag, dead-letter và tuổi message lâu nhất? |
-| **Workflow health** | Bao nhiêu đơn kẹt PAYMENT_CHECK quá deadline nghiệp vụ? |
-| **Reconciliation** | Bao nhiêu bản ghi bất nhất được phát hiện/giải quyết? |
-| **Resource** | Thread/connection pool, CPU, memory, DB locks, saturation? |
+| **Availability** | How many valid requests complete per contract? |
+| **Latency** | What are P95/P99 processing and dependency wait times? |
+| **Error by type** | How many business 4xx, infrastructure 5xx, timeouts, and `UNKNOWN`s occur? |
+| **Retry pressure** | How many attempts per logical operation? How many duplicates? |
+| **Queue health** | What are backlog, consumer lag, dead-letter count, and oldest message age? |
+| **Workflow health** | How many orders are stuck in `PAYMENT_CHECK` past the business deadline? |
+| **Reconciliation** | How many inconsistent records are detected/resolved? |
+| **Resource** | Thread/connection pools, CPU, memory, DB locks, saturation? |
 
-Chú ý tránh **cardinality quá cao** khi gắn từng orderId/paymentId làm label metrics. Những ID chi tiết thường phù hợp hơn trong log hoặc trace, còn metric nên có nhãn ổn định.
+Beware **excessive cardinality** from putting individual `orderId`/`paymentId` values into metric labels. Fine-grained IDs belong in logs or traces, while metrics should keep stable low-cardinality labels.
 
-### 11.3. Quy trình điều tra một lỗi timeout
+### 11.3. Process for Investigating a Timeout Failure
 
-1. Từ request của người dùng, lấy correlation ID/orderId và mốc thời gian theo nguồn có độ tin cậy.
-2. Tìm span/lời gọi từ Order sang Payment: đã gửi request nào, tới endpoint/instance nào, timeout ở chặng nào?
-3. Tra bản ghi Payment bằng operationId/idempotency key để biết side effect thực tế.
-4. Kiểm tra outbox, broker, consumer lag và các message bị retry/dead-letter.
-5. So sánh trạng thái bền vững của Order, Inventory, Payment; tách **dữ liệu nguồn** với cache/projection có thể chậm.
-6. Dựa vào state machine và quy tắc nghiệp vụ để tiếp tục, bù trừ hoặc chuyển manual review.
-7. Ghi nhận nguyên nhân kỹ thuật, thời gian bất nhất, tác động người dùng và cách ngăn tái diễn.
+1. From the user's request, retrieve the correlation ID/`orderId` and timestamps from reliable sources.
+2. Locate the span/call from Order to Payment: which request was sent, to which endpoint/instance, and at which hop did it time out?
+3. Look up Payment records by `operationId`/idempotency key to check actual side effects.
+4. Check outbox, broker, consumer lag, and retried/dead-lettered messages.
+5. Compare durable states of Order, Inventory, and Payment; separate **source-of-truth data** from potentially lagging caches/projections.
+6. Use the state machine and business rules to resume, compensate, or escalate to manual review.
+7. Document technical root cause, discrepancy duration, user impact, and recurrence prevention.
 
-Không dùng log tại một instance làm bằng chứng phủ định rằng các instance khác hoặc hệ thống ngoài chưa xử lý thao tác.
+Do not use logs from a single instance as negative proof that other instances or external systems did not process the operation.
 
-## 12. Kiểm thử tình huống lỗi thay vì chỉ kiểm thử đường thành công
+## 12. Testing Failure Scenarios Rather Than Only Happy Paths
 
-Một bài test happy path “Order → Inventory → Payment → CONFIRMED” chưa phản ánh hành vi khi các bước thất bại khác thời điểm. Những kịch bản đáng kiểm chứng:
+A happy-path test `"Order → Inventory → Payment → CONFIRMED"` does not reveal behavior when steps fail at different times. Valuable scenarios to verify:
 
-| Tình huống | Kỳ vọng thiết kế |
+| Scenario | Design Expectation |
 | --- | --- |
-| Inventory từ chối giữ hàng có lý do nghiệp vụ | Order chuyển đúng trạng thái từ chối, không tiếp tục thanh toán không hợp lệ. |
-| Payment commit thành công nhưng response mất | Order vào trạng thái xác minh, tra cứu và cuối cùng ghi nhận thành công; không thanh toán trùng. |
-| Order crash sau khi commit DB trước khi gửi message | Outbox còn bản ghi và publisher gửi được sau khi hồi phục. |
-| Publisher gửi event thành công rồi crash trước khi ack/đánh dấu | Event có thể gửi lại; consumer xử lý lặp an toàn. |
-| PaymentSucceeded đến hai lần | Không phát sinh shipment hoặc side effect lần hai. |
-| PaymentProcessing đến sau PaymentSucceeded | Trạng thái không bị chuyển lùi. |
-| Consumer tạm ngưng, broker tồn backlog | Workflow hiển thị trạng thái trung gian hợp lệ; tiếp tục khi consumer hồi phục. |
-| Hết deadline nhưng kết quả payment chưa xác minh | Không tự gán rejected; chuyển nhánh tra cứu/cảnh báo theo policy. |
-| Compensation nhả hàng lỗi tạm thời | Saga lưu tiến độ, retry có giới hạn hoặc chuyển xử lý vận hành. |
-| Ứng dụng chạy nhiều instance và một instance bị kill | Yêu cầu mới được chuyển tới instance khỏe, tiến trình nghiệp vụ đã lưu vẫn tiếp tục được. |
+| Inventory rejects reservation for business reason | Order transitions to proper rejected state without proceeding to invalid payment. |
+| Payment commits successfully but response is lost | Order enters verification, queries, and eventually records success; no duplicate payment. |
+| Order crashes after DB commit before publishing message | Outbox retains record and publisher sends upon recovery. |
+| Publisher sends event successfully then crashes before ack/marking | Event may be redelivered; consumer handles duplicate safely. |
+| `PaymentSucceeded` arrives twice | Does not trigger second shipment or side effect. |
+| `PaymentProcessing` arrives after `PaymentSucceeded` | State does not regress backward. |
+| Consumer pauses, broker builds backlog | Workflow displays valid intermediate state; resumes when consumer recovers. |
+| Deadline expires while payment outcome still unverified | Does not auto-mark rejected; routes to lookup/alert branch per policy. |
+| Stock-release compensation suffers transient failure | Saga persists progress, retries with bounds, or escalates to operations. |
+| App runs multiple instances and one instance is killed | New requests route to healthy instances; persisted workflows continue. |
 
-Có thể mô phỏng bằng fault injection có kiểm soát, test double trả timeout sau commit, ngắt broker, delay message, tắt consumer hoặc thực hiện rolling restart trong môi trường thử nghiệm. Các kịch bản cần kiểm tra **dữ liệu cuối, số side effect và hành vi khi lặp**, không chỉ HTTP status.
+These can be simulated via controlled fault injection, test doubles returning timeouts after commit, broker interruptions, delayed messages, stopping consumers, or rolling restarts in test environments. Scenarios should verify **final data, side-effect counts, and behavior on replay**, not only HTTP status.
 
-### 12.1. Một kịch bản cần đặc biệt chú ý: timeout sau commit
+### 12.1. A Scenario Requiring Special Attention: Timeout After Commit
 
 ~~~text
 Given:
-  Payment chưa có bản ghi cho operation X.
-  Order gửi Charge(X) với idempotency key K.
+  Payment has no record for operation X.
+  Order sends Charge(X) with idempotency key K.
 
 When:
-  Payment xử lý thành công và commit.
-  Phản hồi đầu tiên bị mất.
-  Order timeout và phát lại Charge(X) với K.
+  Payment processes successfully and commits.
+  The first response is lost.
+  Order times out and replays Charge(X) with K.
 
 Then:
-  Chỉ có một business payment được tạo cho X.
-  Lời gọi lặp trả hoặc dẫn về cùng kết quả/operation theo contract.
-  Order cuối cùng nhận được trạng thái thanh toán chính xác.
+  Only one business payment is created for X.
+  The repeated call returns or points to the same result/operation per contract.
+  Order eventually receives the accurate payment status.
 ~~~
 
-Đây là test có giá trị vì nó phân biệt **“retry hoạt động”** với **“retry không tạo tác dụng phụ nguy hiểm”**.
+This test is valuable because it distinguishes **"retries run"** from **"retries do not cause dangerous side effects"**.
 
-## 13. Những hiểu nhầm thường gặp
+## 13. Common Misconceptions
 
-**“Timeout nghĩa là server không chạy thao tác.”**  
-Không đúng. Request có thể chưa đến, đang chạy hoặc đã commit; timeout chỉ phản ánh caller không có phản hồi đúng hạn.
+**"A timeout means the server did not run the operation."**  
+False. The request may not have arrived, may be running, or may have already committed; a timeout only reflects that the caller did not receive a timely response.
 
-**“Một service lỗi sẽ làm cả Microservices architecture lỗi.”**  
-Không luôn đúng. Lỗi từng phần cho phép phần còn lại tiếp tục, nếu thiết kế ranh giới, tài nguyên và fallback phù hợp. Nhưng dependency quan trọng vẫn có thể làm suy giảm chức năng cốt lõi.
+**"One failing service brings down the whole microservices architecture."**  
+Not always true. Partial failure allows remaining parts to continue if boundaries, resources, and fallbacks are designed properly. Still, a critical dependency can degrade core functionality.
 
-**“Các service phải cùng lúc chuyển sang FAILED.”**  
-Không. Chúng không chia sẻ đồng hồ, transaction và trạng thái tức thời. Mỗi service có thể ghi nhận kết quả ở thời điểm khác nhau; quy trình cần phương án hội tụ.
+**"Services must all transition to FAILED at the same time."**  
+No. They do not share a clock, transaction, or instantaneous state. Each service may record outcomes at different times; workflows need convergence mechanisms.
 
-**“HTTP 200 là nghiệp vụ đã hoàn thành toàn bộ.”**  
-Chỉ đúng nếu contract quy định như vậy. Trả 200 cho endpoint truy vấn có thể đi kèm payload status=PROCESSING; 202 thường biểu diễn chấp nhận tác vụ chưa hoàn tất.
+**"HTTP 200 means the entire business operation finished."**  
+Only true if the contract defines it so. A `200` from a query endpoint may carry `status=PROCESSING`; `202` commonly represents accepting unfinished work.
 
-**“Retry nhiều lần sẽ làm hệ thống tin cậy hơn.”**  
-Retry thiếu giới hạn có thể khuếch đại tải và lặp side effect. Phải gắn với điều kiện lỗi, deadline và idempotency.
+**"More retries make the system more reliable."**  
+Unbounded retries can amplify load and duplicate side effects. They must be paired with error conditions, deadlines, and idempotency.
 
-**“Có Kafka/broker là exactly-once end-to-end.”**  
-Không thể suy ra điều đó. Cần xét phạm vi bảo đảm của broker, transaction của database, consumer và các side effect bên ngoài.
+**"Using Kafka/a broker gives end-to-end exactly-once."**  
+You cannot infer that. You must inspect broker guarantees, database transactions, consumers, and external side effects.
 
-**“Saga rollback tất cả như một transaction database.”**  
-Không đúng. Compensation là thao tác nghiệp vụ mới, đôi khi bất khả thi hoặc không đảo ngược hoàn toàn hiệu ứng đã xảy ra.
+**"Sagas roll back everything like a database transaction."**  
+False. Compensation is a new business operation, sometimes impossible or incapable of fully reversing already-observed effects.
 
-**“Event đến sau là trạng thái mới nhất.”**  
-Không. Thứ tự nhận có thể khác thứ tự nghiệp vụ. Consumer cần xác thực nguồn, version, transition và quan hệ nhân quả.
+**"The latest-arriving event is the newest state."**  
+No. Arrival order can differ from business order. Consumers must verify source, version, transitions, and causal relationships.
 
-**“Instance vẫn healthy thì mọi request của service khỏe.”**  
-Không. Readiness/liveness chỉ quan sát một phần. DB, pool, downstream hoặc lỗi logic có thể khiến request thất bại dù process còn sống.
+**"If instances are healthy, all requests to the service are healthy."**  
+No. Readiness/liveness checks observe only a slice. DBs, pools, downstreams, or logic errors can fail requests while the process stays alive.
 
-## 14. Bài tập ứng dụng
+## 14. Applied Exercises
 
-### Bài 1: Phân loại kết quả
+### Exercise 1: Classifying Outcomes
 
-Order gửi Charge, Payment đã commit SUCCEEDED, nhưng response bị mất; Order ghi timeout.
+Order sends `Charge`; Payment commits `SUCCEEDED`, but the response is lost; Order logs a timeout.
 
-**Câu hỏi:** Đây là payment thất bại hay chỉ là kết quả chưa xác định ở Order? Có nên gửi một Charge mới với transaction ID khác?
+**Question:** Is this a failed payment or just an indeterminate outcome at Order? Should a new `Charge` with a different transaction ID be sent?
 
-**Gợi ý trả lời:** Payment thực tế đã thành công; Order chỉ thiếu thông tin ở thời điểm timeout. Cần truy vấn trạng thái theo operation ID/idempotency key hoặc đối soát, tránh tạo Charge mới độc lập. Có thể retry cùng thao tác logic nếu contract bảo đảm an toàn.
+**Suggested Answer:** Payment actually succeeded; Order merely lacked information at timeout time. Query status by operation ID/idempotency key or reconcile, avoiding creating a separate new `Charge`. Retrying the same logical operation is viable if the contract guarantees safety.
 
-### Bài 2: Hai message trái thứ tự
+### Exercise 2: Two Out-of-Order Messages
 
-Order nhận PaymentSucceeded ở thời điểm A, sau đó nhận PaymentPending ở thời điểm B.
+Order receives `PaymentSucceeded` at time A, then receives `PaymentPending` at time B.
 
-**Câu hỏi:** Có nên chuyển PAID về PENDING vì B đến sau?
+**Question:** Should `PAID` be transitioned back to `PENDING` because B arrived later?
 
-**Gợi ý trả lời:** Không tự động. Cần kiểm tra version/sequence, paymentId và state transition. Message cũ đến muộn không đủ cơ sở để ghi đè trạng thái đã xác nhận; nếu có bằng chứng mâu thuẫn, đối soát nguồn Payment.
+**Suggested Answer:** Not automatically. Check version/sequence, `paymentId`, and valid state transitions. A late stale message is not grounds to overwrite a confirmed state; if conflicting evidence exists, reconcile with Payment's source.
 
-### Bài 3: Đã giữ hàng, chưa xác minh thanh toán
+### Exercise 3: Stock Reserved, Payment Unverified
 
-Inventory RESERVED cho order-81. Payment timeout. Một job chạy sau 30 giây muốn giải phóng hàng ngay.
+Inventory is `RESERVED` for `order-81`. Payment times out. A job running 30 seconds later wants to release the stock immediately.
 
-**Câu hỏi:** Job cần biết những gì?
+**Question:** What does the job need to know?
 
-**Gợi ý trả lời:** Cần chính sách hạn reservation, kết quả thực của payment, trạng thái saga hiện tại, mối liên hệ payment attempt–order, các cam kết với người dùng và cách xử lý nếu thanh toán thành công đến muộn. Hết timeout kỹ thuật không đủ kết luận thanh toán thất bại.
+**Suggested Answer:** It needs the reservation expiration policy, the actual payment outcome, current saga state, the payment-attempt-to-order link, commitments made to the user, and how to handle a late payment success. Technical timeout expiration alone is insufficient to conclude payment failed.
 
-### Bài 4: Sự cố sau transaction
+### Exercise 4: Failure After Transaction
 
-Order commit dữ liệu và định gửi PaymentRequested qua broker; process crash giữa hai thao tác.
+Order commits data and intends to publish `PaymentRequested` via a broker; the process crashes between the two actions.
 
-**Câu hỏi:** Làm sao tránh đơn chờ thanh toán mãi vì message bị mất?
+**Question:** How do you prevent orders from waiting forever for payment because the message was lost?
 
-**Gợi ý trả lời:** Dùng transactional outbox để lưu state và sự kiện trong một transaction cục bộ; publisher gửi lại khi hồi phục. Consumer vẫn phải xử lý trùng an toàn vì outbox không bảo đảm exactly-once xuyên mọi thành phần.
+**Suggested Answer:** Use a transactional outbox to store state and the event inside one local transaction; the publisher sends upon recovery. Consumers must still handle duplicates safely because outbox does not guarantee end-to-end exactly-once across all components.
 
-### Bài 5: Vẽ timeline
+### Exercise 5: Drawing a Timeline
 
-Hãy tự vẽ ít nhất bốn dòng thời gian: **Client, Order, Payment, Broker**, đánh dấu lúc request đến, commit, timeout, event được publish và event được consume. Ghi trạng thái từng bên tại mỗi thời điểm; xác định khi nào kết quả chỉ “chưa biết” và khi nào có đủ bằng chứng kết luận.
+Draw at least four timelines: **Client, Order, Payment, Broker**, marking request arrival, commit, timeout, event publish, and event consumption. Note each party's state at each moment; identify when the outcome is merely "unknown" and when sufficient evidence exists to conclude.
 
-**Tiêu chí tự kiểm:** Không dùng cùng một thời điểm cho mọi thành phần theo mặc định; không suy ra transaction của dịch vụ này tự rollback transaction của dịch vụ khác.
+**Self-Check Criteria:** Do not assume the same point in time for all components by default; do not assume one service's transaction automatically rolls back another service's transaction.
 
-## 15. Tổng kết và từ vựng trọng tâm
+## 15. Summary and Key Vocabulary
 
-| Thuật ngữ | Ý nghĩa ngắn gọn |
+| Term | Concise Meaning |
 | --- | --- |
-| **Local failure** | Một thành phần hoặc thao tác gặp lỗi trong phạm vi của nó. |
-| **Partial failure** | Chỉ một phần hệ thống lỗi; các phần khác có thể vẫn hoạt động. |
-| **Delayed detection** | Thành phần quan sát phát hiện lỗi sau khi lỗi xảy ra. |
-| **Ambiguous outcome / in-doubt** | Caller chưa đủ thông tin xác định thao tác từ xa thành công hay thất bại. |
-| **Timeout** | Hết thời hạn chờ phản hồi, không phải chứng nhận side effect chưa xảy ra. |
-| **Retry** | Thử lại thao tác khi có cơ sở an toàn; cần giới hạn và kiểm soát tải. |
-| **Idempotency** | Lặp cùng thao tác logic mà không tạo side effect nghiệp vụ mới ngoài ý định. |
-| **Eventual consistency** | Các bản nhìn có thể lệch tạm thời và hội tụ theo cơ chế hệ thống thiết kế, dưới các giả định phù hợp. |
-| **Outbox / Inbox** | Kỹ thuật gắn thay đổi DB với ý định phát message và/hoặc nhận diện message đã xử lý. |
-| **Saga / compensation** | Điều phối các transaction cục bộ và thao tác khắc phục khi workflow không đạt mục tiêu. |
-| **Reconciliation** | Đối chiếu các trạng thái với nguồn sự thật để kết luận và sửa sai khác. |
+| **Local failure** | A component or operation fails within its own scope. |
+| **Partial failure** | Only part of the system fails; other parts may keep running. |
+| **Delayed detection** | An observing component detects a failure after it occurred. |
+| **Ambiguous outcome / in-doubt** | Caller lacks sufficient information to determine whether a remote operation succeeded or failed. |
+| **Timeout** | Expiration of wait limit for a response, not proof no side effect happened. |
+| **Retry** | Re-attempting an operation when safely justified; requires bounds and load control. |
+| **Idempotency** | Repeating the same logical operation without creating unintended new business side effects. |
+| **Eventual consistency** | Views may temporarily diverge and converge via designed mechanisms under appropriate assumptions. |
+| **Outbox / Inbox** | Techniques binding DB changes with intent to publish messages and/or tracking processed messages. |
+| **Saga / compensation** | Coordinating local transactions and corrective actions when a workflow fails to meet its goal. |
+| **Reconciliation** | Comparing states against sources of truth to determine outcomes and repair discrepancies. |
 
-**Nguyên tắc thực hành:** Trong Microservices, hãy luôn đặt ba câu hỏi trước khi xử lý một “lỗi”: **(1) Thành phần nào thực sự thất bại? (2) Bên nào chỉ chưa nhận được kết quả? (3) Bằng chứng nào cho phép đưa ra quyết định nghiệp vụ cuối cùng?** Nếu chưa trả lời được câu (3), hãy giữ trạng thái có thể xác minh, bảo vệ side effect bằng idempotency và thiết kế đường phục hồi rõ ràng.
+**Practical Rule:** In microservices, always ask three questions before handling a "failure": **(1) Which component actually failed? (2) Which party merely hasn't received the outcome? (3) What evidence authorizes the final business decision?** Until question (3) is answered, keep a verifiable state, protect side effects with idempotency, and design explicit recovery paths.

@@ -1,20 +1,20 @@
-# Chẩn đoán “invalid target release” và bytecode Java không tương thích khi build bằng Maven
+# Diagnosing "invalid target release" and Incompatible Java Bytecode in Maven Builds
 
-## 1. Tình huống: build thất bại hay chỉ lỗi khi chạy?
+## 1. Scenario: does the build fail, or does it only crash at runtime?
 
-Một nhóm phát triển dùng Maven để biên dịch dự án Java 17. Trên máy người A, lệnh `mvn clean package` chạy được; trên CI, lệnh tương tự báo:
+A development team uses Maven to compile a Java 17 project. On Developer A's laptop, `mvn clean package` succeeds; on CI, the same command reports:
 
 ~~~text
 Fatal error compiling: error: invalid target release: 17
 ~~~
 
-Hoặc thông điệp khác:
+Or another message:
 
 ~~~text
 error: release version 17 not supported
 ~~~
 
-Ở tình huống thứ hai, CI build thành công, nhưng file JAR triển khai lên máy chủ chạy Java 11 lại thất bại:
+In a second scenario, CI builds cleanly, yet deploying the JAR to a server running Java 11 crashes:
 
 ~~~text
 java.lang.UnsupportedClassVersionError:
@@ -23,13 +23,13 @@ java.lang.UnsupportedClassVersionError:
   only recognizes class file versions up to 55.0
 ~~~
 
-Ba thông báo có liên quan đến **mức Java**, nhưng xuất hiện ở **hai giai đoạn khác nhau** và có cách sửa khác nhau. Nếu chưa phân loại được, người học dễ đổi `<maven.compiler.target>` tùy tiện, làm ứng dụng không còn biên dịch, hoặc “hạ version cho hết lỗi” trong khi code dùng API Java mới.
+All three messages involve **Java levels**, yet they occur in **two distinct stages** and require different fixes. Without separating them, learners easily tweak `<maven.compiler.target>` blindly, breaking compilation, or "lower the version to silence the error" even when the code relies on newer Java APIs.
 
-**Mục tiêu bài học:** chẩn đoán đúng JDK đang chạy Maven, JDK thực sự biên dịch, mức Java được cấu hình, class-file major version sinh ra và JVM thật sự chạy ứng dụng. Sau đó đưa mọi môi trường về một **hợp đồng tương thích rõ ràng**: ví dụ “build bằng JDK 17 hoặc 21 có hỗ trợ `--release 17`; sản phẩm yêu cầu runtime Java 17 trở lên”.
+**Lesson goal:** accurately diagnose the JDK running Maven, the JDK actually compiling, the configured Java target, the emitted class-file major version, and the JVM actually running the application. Then align every environment to an **explicit compatibility contract**: for example, "build with JDK 17 or 21 supporting `--release 17`; product requires Java 17+ at runtime."
 
-Bài tập chính dùng **Maven 3.9.x, Java 17, Maven Compiler Plugin 3.14.1 và JUnit Jupiter 5**. Có thí nghiệm tùy chọn với JDK 11 và JDK 21, **chỉ thực hiện khi những JDK đó đã được cài sẵn**. Không cần thay đổi toàn bộ môi trường hệ điều hành để học phần lý thuyết.
+The main lab uses **Maven 3.9.x, Java 17, Maven Compiler Plugin 3.14.1, and JUnit Jupiter 5**. There are optional experiments with JDK 11 and JDK 21, **performed only if those JDKs are already installed**. You do not need to alter your entire OS environment to study the theory.
 
-## 2. Ba khái niệm thường bị nhầm: JDK build, target bytecode và JVM runtime
+## 2. Three commonly confused concepts: build JDK, target bytecode, and runtime JVM
 
 ~~~text
 pom.xml:
@@ -39,8 +39,8 @@ pom.xml:
            Maven build process
            (mvn -version)
                   |
-          chọn javac thực tế
-       (mặc định hoặc toolchain)
+          selects actual javac
+        (default or toolchain)
                   |
                   v
            javac --release 17
@@ -48,46 +48,46 @@ pom.xml:
                   v
           *.class: major 61
                   |
-        Maven đóng gói JAR
+        Maven packages JAR
                   |
                   v
-       Java runtime trên server
-       (java -version ở server)
+       Java runtime on server
+       (java -version on server)
                   |
-          hỗ trợ class 61?
+         supports class 61?
              /          \
-           Có          Không
-            |              |
-         nạp class     UnsupportedClassVersionError
+           Yes          No
+            |            |
+      loads class   UnsupportedClassVersionError
 ~~~
 
-Có ít nhất **bốn thông tin độc lập**:
+There are at least **four independent facts**:
 
-1. **Java chạy Maven:** kết quả `mvn -version`. Maven là một chương trình Java, vì vậy nó có JVM runtime của chính nó.
-2. **Java compiler được sử dụng:** thường là `javac` của JDK chạy Maven, nhưng có thể bị thay qua Maven Toolchains, forked compiler hoặc một cấu hình plugin đặc biệt.
-3. **Mức Java mà compiler được yêu cầu tạo ra:** ví dụ `maven.compiler.release=17`, hoặc trong dự án cũ là `source`/`target`.
-4. **JVM chạy artifact:** kết quả `java -version` trên máy/container **thực sự khởi động ứng dụng**. JVM này không nhất thiết trùng với JVM chạy Maven hay IDE.
+1. **Java running Maven:** output of `mvn -version`. Maven is itself a Java program, so it runs in its own JVM runtime.
+2. **Java compiler used:** usually `javac` from the JDK running Maven, though it can be overridden via Maven Toolchains, a forked compiler, or plugin settings.
+3. **Java level the compiler is asked to emit:** e.g., `maven.compiler.release=17`, or `source`/`target` in older projects.
+4. **JVM executing the artifact:** output of `java -version` on the machine/container **actually launching the application**. This JVM need not match the JVM running Maven or the IDE.
 
-Một JDK 21 **có thể** biên dịch mã cho Java 17 khi hỗ trợ `javac --release 17`. Nhưng một JDK 11 **không thể** dùng `javac --release 17` để tạo chương trình nhắm Java 17. Sau khi đã build ra class-file major 61, **Java 11 không thể chạy class đó**, dù tên JAR hoặc tọa độ Maven vẫn giống nhau.
+JDK 21 **can** compile code for Java 17 when it supports `javac --release 17`. However, JDK 11 **cannot** run `javac --release 17` to produce a program targeting Java 17. And once major-61 class files are built, **Java 11 cannot execute them**, even though the JAR filename and Maven coordinates stay identical.
 
-### 2.1. Bộ từ vựng cần nhớ
+### 2.1. Key vocabulary to remember
 
-| Từ khóa | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| JDK | Bộ công cụ phát triển, bao gồm `javac`, `java`, `javap` | JDK 17, JDK 21 |
-| `javac` | Compiler tạo bytecode `.class` | `javac --release 17` |
-| `java` | Launcher/JVM nạp và chạy class | `java -jar app.jar` |
-| `source` | Mức cú pháp/ngôn ngữ được compiler chấp nhận | `-source 17` |
-| `target` | Mức định dạng bytecode được compiler sinh | `-target 17` |
-| `release` | Mức ngôn ngữ, bytecode **và API Java chuẩn** được compiler nhắm đến | `--release 17` |
-| Class-file major version | Số phiên bản định dạng trong file `.class` | Java 17: **61** |
-| Maven Compiler Plugin | Plugin Maven cấu hình compiler cho goal `compile`/`testCompile` | Version 3.14.1 |
-| Maven Toolchains | Cơ chế chọn công cụ JDK không nhất thiết là JDK khởi động Maven | Chọn javac JDK 17 từ toolchain |
-| Runtime compatibility | Điều kiện ứng dụng và thư viện nạp được trên JVM thật | Class 61 không chạy trên JVM 11 |
+| JDK | Development kit including `javac`, `java`, `javap` | JDK 17, JDK 21 |
+| `javac` | Compiler generating `.class` bytecode | `javac --release 17` |
+| `java` | Launcher/JVM loading and running classes | `java -jar app.jar` |
+| `source` | Language/syntax level accepted by compiler | `-source 17` |
+| `target` | Bytecode format level generated by compiler | `-target 17` |
+| `release` | Language, bytecode, **and standard Java API** level targeted | `--release 17` |
+| Class-file major version | Format version number in `.class` files | Java 17: **61** |
+| Maven Compiler Plugin | Maven plugin configuring compiler for `compile`/`testCompile` | Version 3.14.1 |
+| Maven Toolchains | Mechanism selecting a JDK tool separate from Maven's startup JDK | Selects JDK 17 `javac` from toolchain |
+| Runtime compatibility | Ability of app and libraries to load on the real JVM | Class 61 cannot run on JVM 11 |
 
-## 3. Lỗi 1: “invalid target release” xảy ra lúc biên dịch
+## 3. Error 1: "invalid target release" occurs at compile time
 
-Thông báo có thể thấy ở Maven build:
+Typical message during a Maven build:
 
 ~~~text
 [ERROR] Failed to execute goal
@@ -96,26 +96,26 @@ org.apache.maven.plugins:maven-compiler-plugin:3.14.1:compile
 Fatal error compiling: error: invalid target release: 17
 ~~~
 
-Hoặc, khi plugin truyền `--release` cho một JDK thấp hơn:
+Or, when the plugin passes `--release` to an older JDK:
 
 ~~~text
 [ERROR] error: release version 17 not supported
 ~~~
 
-**Ý nghĩa:** compiler thực tế được gọi **không hỗ trợ mức target/release được yêu cầu**. Trường hợp điển hình là POM yêu cầu Java 17 nhưng Maven đang chạy bằng JDK 11 và không có toolchain JDK 17 phù hợp. Với `--release 17`, JDK 11 sẽ từ chối vì đó là release trong tương lai so với chính compiler.
+**Meaning:** the compiler actually invoked **does not support the requested target/release**. The classic case is a POM requesting Java 17 while Maven runs on JDK 11 with no JDK 17 toolchain configured. With `--release 17`, JDK 11 rejects it because 17 is a future release relative to that compiler.
 
-Dòng thông báo chính xác tùy:
+Exact wording depends on:
 
-- Phiên bản compiler/JDK.
-- Plugin nhận `<release>` hay `<source>/<target>`.
-- Compiler chạy trong Maven, forked `javac` hay qua toolchain.
-- Cấu hình profile hoặc parent POM đang có hiệu lực.
+- The compiler/JDK version.
+- Whether the plugin receives `<release>` or `<source>/<target>`.
+- Whether compilation runs in-process, via forked `javac`, or through a toolchain.
+- Active profiles or parent POM configurations in effect.
 
-Vì vậy **đừng chẩn đoán chỉ bằng việc copy nguyên văn câu lỗi**. Hãy xác định rõ compiler thực tế và effective configuration.
+Therefore, **do not diagnose solely by copying the exact error text**. Identify the real compiler and effective configuration.
 
-### 3.1. Bước kiểm tra đầu tiên
+### 3.1. First inspection step
 
-Trong đúng terminal/CI job đang lỗi:
+In the exact terminal or CI job that failed:
 
 ~~~bash
 mvn -version
@@ -123,7 +123,7 @@ java -version
 javac -version
 ~~~
 
-Giả sử đầu ra cho thấy:
+Suppose the output shows:
 
 ~~~text
 mvn -version       -> Java version: 11.x
@@ -131,13 +131,13 @@ java -version      -> 17.x
 javac -version     -> javac 17.x
 ~~~
 
-Đây là **mẫu tình huống minh họa**, không phải output nguyên văn của một Maven installation cụ thể. Nó cho thấy `java` và `javac` trong `PATH` có thể là JDK 17, nhưng Maven đang được khởi động bằng JDK 11, ví dụ qua `JAVA_HOME`. Khi plugin không chọn compiler khác, Maven có thể vẫn gọi compiler không đạt yêu cầu.
+This is an **illustrative scenario**, not verbatim output from a specific Maven installation. It shows that `java` and `javac` on `PATH` may be JDK 17 while Maven itself launched on JDK 11, e.g., via `JAVA_HOME`. Without a plugin setting picking another compiler, Maven invokes the insufficient compiler.
 
-**Ưu tiên `mvn -version` để xác định JVM chạy Maven**. `java -version` một mình không chứng minh Maven đang dùng cùng JVM.
+**Prioritize `mvn -version` to determine the JVM running Maven.** `java -version` alone does not prove Maven uses that same JVM.
 
-### 3.2. Kiểm tra cấu hình POM thực tế
+### 3.2. Inspect actual POM configuration
 
-Tìm các trường:
+Look for fields like:
 
 ~~~xml
 <properties>
@@ -145,7 +145,7 @@ Tìm các trường:
 </properties>
 ~~~
 
-hoặc:
+or:
 
 ~~~xml
 <configuration>
@@ -153,7 +153,7 @@ hoặc:
 </configuration>
 ~~~
 
-Trong một dự án cũ có thể gặp:
+Older projects may contain:
 
 ~~~xml
 <properties>
@@ -162,30 +162,30 @@ Trong một dự án cũ có thể gặp:
 </properties>
 ~~~
 
-Nếu project có parent, profile hoặc `pluginManagement`, file `pom.xml` của module con **chưa phải toàn bộ effective configuration**. Sau khi môi trường có thể chạy Help Plugin, kiểm tra:
+If a project has a parent, profiles, or `pluginManagement`, the child module's `pom.xml` **is not the full effective configuration**. Once the environment can run Help Plugin, inspect:
 
 ~~~bash
 mvn help:effective-pom
 mvn help:evaluate -Dexpression=maven.compiler.release -q -DforceStdout
 ~~~
 
-Lệnh `help:evaluate` đọc **property**; nếu plugin ghi `<release>` tường minh hoặc bị profile/management ghi đè, phải đối chiếu **effective POM**, không xem riêng output property.
+`help:evaluate` reads the **property**; if the plugin sets `<release>` explicitly or a profile/`pluginManagement` overrides it, cross-check the **effective POM** rather than relying solely on the property readout.
 
-### 3.3. Cách sửa đúng cho dự án Java 17
+### 3.3. Proper fix for a Java 17 project
 
-Nếu ứng dụng thực sự dùng Java 17:
+If the application genuinely uses Java 17:
 
-- Dùng JDK **17 trở lên** có compiler hỗ trợ release 17.
-- Đảm bảo **Maven hoặc toolchain của Compiler Plugin** chọn đúng JDK đó.
-- Giữ `maven.compiler.release=17` trong POM, thay vì hạ xuống 11 chỉ để lệnh build qua.
-- Chuẩn hóa JDK ở CI, IDE và terminal; kiểm tra lại `mvn -version` sau khi chuyển JDK.
-- Chạy `mvn clean verify` và kiểm tra class-file major version.
+- Use a JDK **17 or newer** whose compiler supports release 17.
+- Ensure **Maven or Compiler Plugin's toolchain** selects that JDK.
+- Keep `maven.compiler.release=17` in the POM instead of lowering it to 11 just to pass the build.
+- Standardize JDKs across CI, IDE, and terminal; re-run `mvn -version` after switching JDKs.
+- Run `mvn clean verify` and inspect the class-file major version.
 
-**Không** đổi `<target>11</target>` nếu source đang sử dụng Java 17 features, records hoặc API chỉ có ở Java 17. Target thấp hơn không tự dịch mã mới thành bytecode tương thích hay tự cung cấp API cũ.
+**Never** change `<target>11</target>` if sources use Java 17 features, records, or Java 17-only APIs. A lower target neither transpiles newer syntax nor backports missing APIs.
 
-## 4. Lỗi 2: “UnsupportedClassVersionError” xảy ra khi nạp class
+## 4. Error 2: "UnsupportedClassVersionError" occurs during class loading
 
-Thông báo đặc trưng:
+Characteristic message:
 
 ~~~text
 java.lang.UnsupportedClassVersionError:
@@ -195,69 +195,69 @@ java.lang.UnsupportedClassVersionError:
   class file versions up to 55.0
 ~~~
 
-Thông điệp rút gọn ở trên minh họa **class 61.0 chạy trên Java 11 tối đa 55.0**. Tên class và phần mô tả chính xác sẽ phụ thuộc JVM/stack trace.
+This abbreviated message illustrates **class 61.0 running on Java 11 (max 55.0)**. Exact class names and wording vary by JVM and stack trace.
 
-**Ý nghĩa:** JVM đang đọc một `.class` có major/minor version mà nó không hỗ trợ. Với một ứng dụng bình thường, điều này thường có nghĩa **runtime JVM cũ hơn compiler target**, không phải lỗi Maven đang phân giải plugin.
+**Meaning:** the JVM is loading a `.class` file whose major/minor version it does not support. In normal apps, this usually means **the runtime JVM is older than the compiler target**, not a Maven plugin resolution bug.
 
-Lỗi có thể xuất hiện khi:
+This error appears when:
 
-- Gọi `java -jar` trên máy chạy Java 11 với JAR biên dịch cho Java 17.
-- Khởi động web container hoặc framework launcher dùng JVM cũ, dù người vận hành chạy `java -version` ở terminal khác và thấy JVM mới.
-- Maven Surefire/Failsafe dùng một JVM để chạy test không tương thích với classes được biên dịch bằng compiler/toolchain khác.
-- Lúc chạy, một **dependency JAR** chứa class có bytecode mới hơn runtime, mặc dù `App.class` của bạn đã nhắm đúng Java 17.
-- Một plugin công cụ nạp Java class bằng JVM cũ trong quá trình build; khi đó stack trace chỉ ra class loader của plugin, không nhất thiết là application runtime.
+- Running `java -jar` on a Java 11 host with a JAR compiled for Java 17.
+- A web container or framework launcher starts an older JVM, even though an operator ran `java -version` in another terminal and saw a newer JVM.
+- Maven Surefire/Failsafe runs tests on a JVM incompatible with classes compiled by a different compiler/toolchain.
+- At runtime, a **dependency JAR** contains classes with bytecode newer than the runtime, even though your `App.class` correctly targets Java 17.
+- A build tool plugin loads Java classes inside an older JVM during the build; the stack trace then points to the plugin's classloader rather than the application runtime.
 
-### 4.1. Phải đọc đúng tên class trong lỗi
+### 4.1. Read the exact class name in the error
 
-Nếu lỗi nêu `vn/example/bytecode/App`, hãy kiểm tra class của ứng dụng.
+If the error names `vn/example/bytecode/App`, inspect your application's classes.
 
-Nếu lỗi nêu `com/vendor/library/SomeImplementation`, kiểm tra **dependency cụ thể** chứa class đó. Không kết luận từ `App.class` có major 61 rằng mọi dependency chắc chắn cũng chỉ có major 61. Một dependency được build bằng Java 21 có thể mang major 65 và làm Java 17 không nạp được.
+If the error names `com/vendor/library/SomeImplementation`, inspect the **exact dependency** containing that class. Never conclude from `App.class` having major 61 that every dependency also has major 61. A dependency built with Java 21 can carry major 65 and fail to load on Java 17.
 
-### 4.2. Cách sửa đúng
+### 4.2. Proper fixes
 
-Có ba hướng tùy hợp đồng sản phẩm:
+Three options depending on the product contract:
 
-1. **Nâng JVM chạy ứng dụng** lên mức hỗ trợ bytecode của tất cả classes cần nạp, nếu môi trường triển khai cho phép.
-2. **Biên dịch bằng release thấp hơn**, nhưng chỉ nếu code và các API/dependencies thật sự tương thích với release đó; kiểm tra lại đầy đủ.
-3. **Chọn một dependency version tương thích hơn** hoặc thay dependency, nếu chính nó yêu cầu JVM cao hơn; không cố sửa ứng dụng bằng cách đổi một flag compilation không ảnh hưởng thư viện đã phát hành.
+1. **Upgrade the JVM running the application** to a version supporting all loaded classes' bytecode, if deployment environments permit.
+2. **Compile with a lower release**, but only if your source code, APIs, and dependencies genuinely support that lower release; verify thoroughly.
+3. **Select a compatible dependency version** or replace the dependency if that library itself requires a higher JVM; never try to fix a published library by changing a compilation flag that does not rewrite dependency JARs.
 
-Đừng trộn ba hướng này thành “cài JDK mới ở laptop là đủ”. Runtime thật ở Docker image, server, IDE, test runner hoặc máy người dùng **phải thay đổi đúng nơi**.
+Do not conflate these three with "installing a newer JDK on my laptop is enough." The actual runtime in the Docker image, server, IDE, test runner, or user machine **must be updated in the right place**.
 
-## 5. Bảng class-file major version: tra lỗi mà không đoán
+## 5. Class-file major version table: diagnose without guessing
 
-Java class files có một cặp số `major.minor` trong header. Các mốc phổ biến:
+Java class files store a `major.minor` pair in their header. Common versions:
 
-| Java SE/JDK target | Class-file major | Ví dụ hiển thị |
+| Java SE / JDK target | Class-file major | Example display |
 | --- | ---: | --- |
 | Java 8 | 52 | `52.0` |
 | Java 11 | 55 | `55.0` |
 | Java 17 | 61 | `61.0` |
 | Java 21 | 65 | `65.0` |
 
-Đây là các giá trị chuẩn theo **Java Virtual Machine Specification**, không phải version Maven hay artifact version. Không chuyển `major=61` thành “Maven 6.1”; nó có nghĩa **định dạng class tương ứng Java 17**.
+These are standard values per the **Java Virtual Machine Specification**, not Maven versions or artifact versions. Do not read `major=61` as "Maven 6.1"; it means **the class format corresponds to Java 17**.
 
-### 5.1. Ví dụ đọc stack trace
+### 5.1. Examples of reading stack traces
 
-| Thông điệp | Phân tích |
+| Message | Analysis |
 | --- | --- |
-| “class file version 61.0, recognizes up to 55.0” | Một class Java 17 đang được nạp trên JVM Java 11 |
-| “class file version 65.0, recognizes up to 61.0” | Class Java 21 đang được nạp trên JVM Java 17 |
-| “class file version 55.0, recognizes up to 61.0” | **Không** phải phiên bản quá mới; nếu lỗi xảy ra cần xem nguyên văn nguyên nhân khác |
-| “Unsupported major.minor version 52.0” trên JVM cũ | Class Java 8 có thể đã vượt mức hỗ trợ của JVM đó |
+| `"class file version 61.0, recognizes up to 55.0"` | A Java 17 class is being loaded on a Java 11 JVM |
+| `"class file version 65.0, recognizes up to 61.0"` | A Java 21 class is being loaded on a Java 17 JVM |
+| `"class file version 55.0, recognizes up to 61.0"` | **Not** an overly new version; if an error occurred, read the actual cause carefully |
+| `"Unsupported major.minor version 52.0"` on an older JVM | A Java 8 class exceeded what that older JVM supports |
 
-Một JVM Java 21 thông thường có thể nạp class Java 17 thông thường vì 61 thuộc phạm vi hỗ trợ, nhưng không có đảm bảo ứng dụng sẽ chạy đúng nếu còn dependency/config/API/behavior khác biệt.
+A standard Java 21 JVM can normally load standard Java 17 classes since 61 falls within its supported range, though there is no guarantee the app runs properly if dependencies, configuration, APIs, or runtime behaviors differ.
 
-### 5.2. Trường hợp nâng cao: minor version 65535
+### 5.2. Advanced case: minor version 65535
 
-Các class được biên dịch dùng **preview features** có thể dùng minor version `65535`, ví dụ `61.65535` với một preview feature ở Java 17. Đây **không tương đương** class Java 17 thông thường `61.0`. Preview class có yêu cầu đặc biệt về phiên bản JVM tương ứng và `--enable-preview`.
+Classes compiled with **preview features** use minor version `65535`, such as `61.65535` for a Java 17 preview feature. This is **not equivalent** to a standard Java 17 `61.0` class. Preview classes impose strict matching requirements on the exact JVM version and `--enable-preview`.
 
-Nếu gặp lỗi nói về preview features hoặc minor version `65535`, phải kiểm tra các cờ preview ở **compile và runtime**, không đơn giản sửa `target` hoặc nâng JVM vô điều kiện. Bài thực hành chính **không dùng preview features**.
+If an error mentions preview features or minor version `65535`, check preview flags at both **compile time and runtime**, rather than blindly tweaking `target` or upgrading the JVM. The main lab **does not use preview features**.
 
-## 6. So sánh --release với -source và -target
+## 6. Comparing `--release` with `-source` and `-target`
 
-### 6.1. --release: ưu tiên cho build target Java rõ ràng
+### 6.1. `--release`: preferred for an explicit Java build target
 
-Trong Maven Compiler Plugin 3.14.1:
+In Maven Compiler Plugin 3.14.1:
 
 ~~~xml
 <properties>
@@ -265,19 +265,19 @@ Trong Maven Compiler Plugin 3.14.1:
 </properties>
 ~~~
 
-Khi dùng `javac` hiện đại hỗ trợ release, lựa chọn này có mục tiêu tương đương với:
+With a modern `javac` supporting release, this targets the equivalent of:
 
 ~~~bash
 javac --release 17 ...
 ~~~
 
-`--release 17` giới hạn **cú pháp ngôn ngữ, định dạng class file và API Java/JDK chuẩn** theo release 17. Điều này quan trọng khi dùng JDK 21 để build sản phẩm phải chạy trên Java 17: nếu source tham chiếu API tiêu chuẩn chỉ có ở Java 21, compiler có thể phát hiện và chặn ngay tại build.
+`--release 17` restricts **language syntax, class-file format, and standard Java/JDK APIs** to release 17. This matters when using JDK 21 to build an application that must run on Java 17: if code calls a standard API added in Java 21, the compiler catches and blocks it during the build.
 
-Đây là lý do các hướng dẫn Maven hiện đại khuyến nghị `maven.compiler.release`.
+This is why modern Maven guides recommend `maven.compiler.release`.
 
-### 6.2. -source và -target: chưa đủ kiểm tra API cũ
+### 6.2. `-source` and `-target`: insufficient for checking older APIs
 
-Dự án cũ có thể khai:
+Older projects may declare:
 
 ~~~xml
 <properties>
@@ -286,35 +286,35 @@ Dự án cũ có thể khai:
 </properties>
 ~~~
 
-`source` quy định ngữ pháp được chấp nhận; `target` quy định định dạng class file. Nhưng nếu build với **JDK mới hơn**, chỉ dùng `source`/`target` **không mặc nhiên chặn** mọi API Java chuẩn được giới thiệu sau version target.
+`source` controls accepted grammar; `target` controls class-file format. However, when building with a **newer JDK**, setting only `source`/`target` **does not automatically block** standard Java APIs introduced after the target version.
 
-Ví dụ ý tưởng (cần build bằng JDK 21 để quan sát): mã gọi API chỉ có từ Java 21 có thể biên dịch được với `-source 17 -target 17` nếu compiler nhìn thấy JDK 21 APIs; sau đó runtime Java 17 có thể lỗi **`NoSuchMethodError`** hoặc **`NoClassDefFoundError`**, thay vì `UnsupportedClassVersionError`. Dùng `--release 17` giúp phát hiện việc dùng API nền tảng quá mới ngay lúc compile.
+Conceptual example (requires JDK 21 to observe): code calling a Java 21-only API can compile under `-source 17 -target 17` because the compiler sees JDK 21 APIs; then a Java 17 runtime crashes with **`NoSuchMethodError`** or **`NoClassDefFoundError`**, rather than `UnsupportedClassVersionError`. Using `--release 17` catches overly new platform API usage at compile time.
 
-**Không** cố truyền đồng thời `--release` và `-source/-target` trực tiếp cho cùng một lời gọi javac; JDK javac có quy tắc không cho phối hợp các lựa chọn mâu thuẫn. Trong POM hãy chọn một cấu hình thống nhất; với plugin/JDK hiện đại nên ưu tiên release.
+**Do not** pass `--release` and `-source`/`-target` simultaneously to the same `javac` invocation; `javac` forbids mixing conflicting options. Choose one consistent configuration in the POM; on modern plugins/JDKs, prefer `release`.
 
-### 6.3. --release không chọn JDK dùng để build
+### 6.3. `--release` does not choose the JDK used to build
 
-Khai `maven.compiler.release=17` **không tự cài JDK 17**, không đổi `JAVA_HOME` và không tự chọn javac 17. Nếu javac thực tế là JDK 11, `--release 17` vẫn không hợp lệ.
+Declaring `maven.compiler.release=17` **does not install JDK 17**, change `JAVA_HOME`, or switch to `javac 17`. If the actual `javac` is JDK 11, `--release 17` remains invalid.
 
-Ngược lại, nếu compiler là JDK 21, `--release 17` có thể tạo class major 61. Lúc triển khai, Java 17 trở lên (nếu dependencies tương thích) có thể chạy sản phẩm, dù **compiler thực tế là JDK 21**.
+Conversely, if the compiler is JDK 21, `--release 17` emits major-61 classes. At deployment time, Java 17 or newer (assuming compatible dependencies) can run the product even though **the actual compiler was JDK 21**.
 
-### 6.4. --release không kiểm soát mọi third-party dependency
+### 6.4. `--release` does not govern every third-party dependency
 
-`--release 17` giới hạn APIs của **nền tảng Java**, nhưng không tự chứng minh tất cả dependency JAR bên thứ ba cũng được biên dịch cho Java 17. Một JAR bên ngoài chứa major 65 có thể gây lỗi khi runtime Java 17 nạp nó.
+`--release 17` restricts **Java platform** APIs, but does not prove every third-party dependency JAR was also compiled for Java 17. An external JAR carrying major 65 still crashes when a Java 17 runtime loads it.
 
-Do vậy, chính sách tương thích cần kiểm tra cả:
+Thus, a compatibility policy must verify:
 
-- Application classes sinh từ source.
-- Test classes nếu test dùng JVM khác.
-- Dependencies được đưa vào runtime classpath/distribution.
-- Các classes do annotation processor/code generator hoặc packaging plugin sinh ra.
-- Nền tảng runtime thật (container, server, native launcher).
+- Application classes compiled from source.
+- Test classes if tests run on a different JVM.
+- Dependencies placed on the runtime classpath/distribution.
+- Classes generated by annotation processors, code generators, or packaging plugins.
+- The real runtime platform (container, server, native launcher).
 
-## 7. Dự án thực hành Java 17 có thể chạy
+## 7. Runnable Java 17 hands-on project
 
-Ta tạo ứng dụng Maven `bytecode-demo`, dùng một **Java record** để bảo đảm source thật sự yêu cầu Java 16+ và chọn target **Java 17**. JUnit Jupiter 5 kiểm tra kết quả. Maven JAR Plugin ghi `Main-Class` để chạy trực tiếp bằng `java -jar`; mã chính chỉ dùng API JDK nên không cần external runtime dependency.
+We will create Maven app `bytecode-demo`, using a **Java record** so sources genuinely require Java 16+ while targeting **Java 17**. JUnit Jupiter 5 verifies behavior. Maven JAR Plugin records `Main-Class` so it runs directly via `java -jar`; main code uses only JDK APIs, requiring no external runtime dependencies.
 
-### 7.1. Cấu trúc dự án
+### 7.1. Project layout
 
 ~~~text
 bytecode-demo/
@@ -329,9 +329,9 @@ bytecode-demo/
             └── AppTest.java
 ~~~
 
-Mọi command Maven dưới đây chạy từ thư mục `bytecode-demo` trừ khi ghi khác. Cần Maven 3.9.x, JDK 17+ và kết nối repository để tải JUnit/plugin nếu chưa cache.
+All Maven commands below run from `bytecode-demo` unless noted otherwise. Requires Maven 3.9.x, JDK 17+, and repository connectivity to fetch JUnit/plugins if uncached.
 
-### 7.2. pom.xml hoàn chỉnh
+### 7.2. Complete `pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -390,18 +390,18 @@ Mọi command Maven dưới đây chạy từ thư mục `bytecode-demo` trừ k
 </project>
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- Project version là `1.0.0`, **không phải Java target version**.
-- `maven.compiler.release=17` khiến Compiler Plugin truyền mức biên dịch tương ứng cho cả main/test theo cấu hình thông thường.
-- Compiler Plugin `3.14.1` được ghim tường minh, không phụ thuộc bản plugin được chọn ngầm bởi installation.
-- JUnit Jupiter `5.11.4` chỉ ở scope `test`; Surefire `3.5.4` thực thi test.
-- JAR Plugin thêm `Main-Class`; **không tạo fat JAR** và không cần fat JAR vì mã chính không dùng thư viện bên ngoài.
-- POM không khai Maven Toolchains, forked compiler hay profile override, nên với cấu hình mặc định compiler là JDK gắn với Maven. Nếu dự án thật có những cấu hình đó, cần kiểm tra riêng.
+- Project version is `1.0.0`, **not the Java target version**.
+- `maven.compiler.release=17` tells Compiler Plugin to pass the target compilation level for both main and test under standard config.
+- Compiler Plugin `3.14.1` is pinned explicitly rather than relying on installation defaults.
+- JUnit Jupiter `5.11.4` is in `test` scope only; Surefire `3.5.4` runs tests.
+- JAR Plugin sets `Main-Class`; it **does not build a fat JAR**, and none is needed since main code uses no external libraries.
+- The POM configures no Maven Toolchains, forked compiler, or profile overrides, so by default the compiler is the JDK attached to Maven. Real projects using those mechanisms must inspect them separately.
 
 ### 7.3. Java record: Greeting.java
 
-Tạo `src/main/java/vn/example/bytecode/Greeting.java`:
+Create `src/main/java/vn/example/bytecode/Greeting.java`:
 
 ~~~java
 package vn.example.bytecode;
@@ -413,11 +413,11 @@ public record Greeting(String subject, int release) {
 }
 ~~~
 
-`record` là tính năng Java đã chính thức có trước Java 17. Đây là mã Java 17 hợp lệ, không cần preview flags. Nó khiến người học dễ nhận ra **hạ target xuống Java 11 mà giữ nguyên source không phải một lựa chọn hợp lệ**.
+`record` became standard before Java 17. This is valid Java 17 code requiring no preview flags. It makes it obvious that **lowering the target to Java 11 while leaving sources unchanged is not a valid fix**.
 
-### 7.4. Lớp main: App.java
+### 7.4. Main class: App.java
 
-Tạo `src/main/java/vn/example/bytecode/App.java`:
+Create `src/main/java/vn/example/bytecode/App.java`:
 
 ~~~java
 package vn.example.bytecode;
@@ -436,17 +436,17 @@ public final class App {
 }
 ~~~
 
-Stdout **chính xác của main**:
+**Exact stdout of `main`:**
 
 ~~~text
 Hello, Maven | release=17
 ~~~
 
-Lưu ý `release=17` trong stdout ở đây là giá trị số **do code truyền vào constructor**, không phải cách JVM tự đọc class-file version. Ta sẽ dùng `javap` để kiểm tra bytecode thật.
+Note that `release=17` in stdout here is a literal number **passed to the constructor by code**, not the JVM inspecting the class-file version. We will use `javap` to check the real bytecode.
 
 ### 7.5. JUnit test: AppTest.java
 
-Tạo `src/test/java/vn/example/bytecode/AppTest.java`:
+Create `src/test/java/vn/example/bytecode/AppTest.java`:
 
 ~~~java
 package vn.example.bytecode;
@@ -468,11 +468,11 @@ class AppTest {
 }
 ~~~
 
-Với đúng POM và source, Maven Surefire dự kiến chạy **2 tests PASS**, không failure/error. Test đảm bảo chức năng ví dụ nhưng **chưa chứng minh** chương trình chạy được trên mọi JDK hay mọi môi trường deployment; đó là phần kiểm tra bổ sung.
+With the exact POM and sources, Maven Surefire runs **2 tests PASS** with zero failures or errors. Tests verify example functionality, yet **do not prove** the program runs on every JDK or deployment environment; that requires separate verification.
 
-## 8. Build đúng JDK rồi đọc bytecode thật
+## 8. Build with the right JDK and inspect the real bytecode
 
-### 8.1. Kiểm tra công cụ
+### 8.1. Check tools
 
 ~~~bash
 mvn -version
@@ -480,15 +480,15 @@ java -version
 javac -version
 ~~~
 
-Bảo đảm javac được dùng phù hợp mục tiêu Java 17. Nếu Maven đang chạy bằng JDK 17 và không cấu hình toolchain/fork khác, đó là môi trường đơn giản nhất cho bài thực hành.
+Ensure the `javac` in use supports the Java 17 target. Having Maven run on JDK 17 with no custom toolchains or forks is the simplest environment for this lab.
 
-### 8.2. Chạy Maven lifecycle
+### 8.2. Run the Maven lifecycle
 
 ~~~bash
 mvn clean verify
 ~~~
 
-Nếu repository truy cập được, build đi qua compile/test/package/verify và tạo:
+When repositories are reachable, the build passes compile/test/package/verify and emits:
 
 ~~~text
 target/
@@ -502,9 +502,9 @@ target/
 └── bytecode-demo-1.0.0.jar
 ~~~
 
-Các metadata khác có thể tồn tại; bảng chỉ liệt kê file đáng kiểm tra.
+Other metadata may exist; this tree lists the key files to inspect.
 
-Lệnh chạy ứng dụng:
+Run the application:
 
 ~~~bash
 java -jar target/bytecode-demo-1.0.0.jar
@@ -516,131 +516,131 @@ Stdout:
 Hello, Maven | release=17
 ~~~
 
-Lệnh `mvn clean verify` tự biên dịch và test nhưng **không tự gọi `App.main`**. Stdout trên chỉ xuất hiện sau lệnh `java -jar`.
+`mvn clean verify` compiles and tests, **but does not automatically invoke `App.main`**. The stdout above appears only after running `java -jar`.
 
-### 8.3. Dùng javap để xem class-file major version
+### 8.3. Use `javap` to inspect the class-file major version
 
 ~~~bash
 javap -verbose -classpath target/classes vn.example.bytecode.Greeting
 ~~~
 
-Ở phần đầu output tìm:
+Near the top of the output, look for:
 
 ~~~text
 major version: 61
 ~~~
 
-Class `App.class` cũng phải có major 61 khi được biên dịch bằng cùng release:
+`App.class` must also have major 61 when compiled with the same release:
 
 ~~~bash
 javap -verbose -classpath target/classes vn.example.bytecode.App
 ~~~
 
-Dùng `javap` của một JDK có khả năng đọc class-file format đang kiểm tra. `javap -verbose` in nhiều thông tin constant pool và bytecode; chỉ cần tìm **major version** cho bài này.
+Use `javap` from a JDK recent enough to parse the class-file format under inspection. `javap -verbose` prints extensive constant-pool and bytecode details; only **major version** is needed here.
 
-### 8.4. Chạy class trực tiếp không qua JAR
+### 8.4. Run the class directly without the JAR
 
 ~~~bash
 java -cp target/classes vn.example.bytecode.App
 ~~~
 
-Lệnh trên chạy cùng classes trong `target/classes` thay vì JAR. Stdout vẫn là:
+This runs the classes in `target/classes` instead of the JAR. Stdout remains:
 
 ~~~text
 Hello, Maven | release=17
 ~~~
 
-Nếu `java -cp target/classes ...` thành công còn `java -jar ...` lỗi, hãy xem JAR có chứa class đúng không, manifest `Main-Class`, artifact có stale output hay command dùng JAR cũ. Không mặc định quy mọi khác biệt đó về JDK version.
+If `java -cp target/classes ...` succeeds while `java -jar ...` fails, inspect whether the JAR contains the right classes, its `Main-Class` manifest entry, stale outputs, or whether the command points to an old JAR. Do not blame every discrepancy on JDK versions.
 
-## 9. Thí nghiệm lỗi “release version 17 not supported”
+## 9. Experimenting with "release version 17 not supported"
 
-**Chỉ thực hiện nếu có một JDK 11 dùng cho môi trường thử nghiệm**, tránh làm hỏng cấu hình JDK đang phục vụ các project khác.
+**Run this only if you have an isolated JDK 11 test environment**, avoiding breaking JDK setups needed by other projects.
 
-Kịch bản:
+Scenario:
 
-1. POM vẫn có `maven.compiler.release=17`.
-2. Maven/Compiler Plugin dùng `javac` của JDK **11** (không có toolchain cao hơn).
-3. Chạy `mvn clean compile`.
+1. The POM still sets `maven.compiler.release=17`.
+2. Maven/Compiler Plugin invokes JDK **11**'s `javac` (with no higher toolchain).
+3. Run `mvn clean compile`.
 
-Compiler JDK 11 không hỗ trợ `--release 17`. Build dừng ở **compile phase** với lỗi dạng `release version 17 not supported` hoặc một thông báo target release tương đương. Nó **chưa tạo được một JAR Java 17 hợp lệ** trong lần build sạch.
+The JDK 11 compiler does not support `--release 17`. The build halts at the **compile phase** with `release version 17 not supported` or an equivalent target-release error. **No valid Java 17 JAR is produced** in a clean build.
 
-### 9.1. Trước khi chạy, phải xác nhận JDK thật
+### 9.1. Verify the real JDK before running
 
 ~~~bash
 mvn -version
 javac -version
 ~~~
 
-Nếu `mvn -version` nói Java 11 nhưng `javac -version` nói 17, vẫn phải xem Maven Compiler Plugin có dùng toolchain/fork/compiler khác không. **Không suy ra compiler đang dùng từ một câu `javac -version` ở shell** khi project có cấu hình riêng.
+If `mvn -version` reports Java 11 while `javac -version` reports 17, still check whether Maven Compiler Plugin uses a toolchain, fork, or another compiler. **Never infer the active compiler solely from `javac -version` in a shell** when a project has custom settings.
 
-### 9.2. Không chữa bằng cách hạ release tùy tiện
+### 9.2. Do not fix by lowering release arbitrarily
 
-Nếu đổi POM từ `17` sang `11`, source `Greeting.java` sử dụng Java record sẽ không được compiler chấp nhận theo target Java 11. Lỗi có thể thay thành một lỗi về syntax/feature. Muốn sản phẩm thật sự chạy trên Java 11, phải:
+If you switch the POM from `17` to `11`, `Greeting.java` using a Java record will be rejected under Java 11 syntax rules. The error simply becomes a syntax/feature error. To genuinely run on Java 11, you must:
 
-- Thiết kế source không dùng Java feature quá mới (ví dụ thay record bằng class Java 11).
-- Tránh APIs nền tảng giới thiệu sau Java 11.
-- Bảo đảm dependencies tương thích Java 11.
-- Build với compiler hỗ trợ `--release 11`.
-- Test runtime **trên Java 11 thật**.
+- Rewrite sources without newer Java syntax (e.g., replace records with standard Java 11 classes).
+- Avoid platform APIs introduced after Java 11.
+- Ensure dependencies support Java 11.
+- Build with a compiler supporting `--release 11`.
+- Test at runtime **on real Java 11**.
 
-Nếu yêu cầu sản phẩm là Java 17, **giải pháp đúng là chọn JDK compiler đáp ứng**, không hạ target.
+If the product requirement is Java 17, **the proper fix is selecting a supporting JDK compiler**, not lowering the target.
 
-## 10. Thí nghiệm lỗi “UnsupportedClassVersionError” trên runtime
+## 10. Experimenting with "UnsupportedClassVersionError" at runtime
 
-Thí nghiệm này chỉ dùng khi bạn có **cả JDK 21 và JDK 17**, và có thể chỉ định rõ runtime nào được dùng. Đừng thực hiện trên hệ thống production.
+Run this experiment only when you have **both JDK 21 and JDK 17** and can explicitly choose which runtime executes. Never run experiments in production.
 
-### 10.1. Tạo bytecode Java 21 một cách có chủ đích
+### 10.1. Intentionally emit Java 21 bytecode
 
-Khi Maven đang dùng compiler **JDK 21**, chạy:
+While Maven runs with a **JDK 21** compiler, execute:
 
 ~~~bash
 mvn -Dmaven.compiler.release=21 clean verify
 ~~~
 
-Lệnh truyền user property để **tạm thời** thay release cho build này. JDK 21 có thể biên dịch Java record của ví dụ; các classes sinh ra sẽ có major **65**.
+This passes the user property to **temporarily** override `release` for this build. JDK 21 compiles the example's Java record, emitting classes with major **65**.
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 javap -verbose -classpath target/classes vn.example.bytecode.App
 ~~~
 
-Tìm:
+Look for:
 
 ~~~text
 major version: 65
 ~~~
 
-Nếu Maven/parent có cấu hình `<release>` tường minh ưu tiên khác hoặc dùng toolchain compiler không phải JDK 21, phải kiểm tra effective POM/actual javac; lệnh trên chỉ cho kết quả dự kiến với **POM mẫu không override**.
+If Maven/parent sets an explicit `<release>` taking precedence or uses a non-JDK 21 toolchain compiler, verify the effective POM and actual `javac`; the command above produces major 65 only on the **unoverridden sample POM**.
 
-### 10.2. Chạy JAR đó trên một Java 17 thật
+### 10.2. Run that JAR on a real Java 17 runtime
 
-Trong một terminal hoặc container dùng **Java 17** làm launcher `java`, chạy:
+In a terminal or container using **Java 17** as the `java` launcher, run:
 
 ~~~bash
 java -version
 java -jar target/bytecode-demo-1.0.0.jar
 ~~~
 
-Nếu `java -version` thật sự là Java 17, JVM này chỉ hỗ trợ class-file major thông thường đến **61**. Khi nạp `App.class` major **65**, nó phải báo `UnsupportedClassVersionError` dạng:
+When `java -version` is genuinely Java 17, that JVM supports standard class-file major versions up to **61**. Upon loading major-**65** `App.class`, it throws `UnsupportedClassVersionError` like:
 
 ~~~text
 ... class file version 65.0 ...
 ... only recognizes class file versions up to 61.0
 ~~~
 
-Không nên ghi cứng toàn bộ stack trace vào bài kiểm thử: path, class name, wording và nguồn gọi tùy JVM. **Major 65 so với tối đa 61** mới là bằng chứng cốt lõi.
+Never hardcode the entire stack trace into automated checks: paths, class names, phrasing, and call sites vary across JVMs. **Major 65 vs. max 61** is the core evidence.
 
-### 10.3. Cách khôi phục
+### 10.3. Restoring clean state
 
-Trở về Maven/JDK hỗ trợ `--release 17` và chạy:
+Switch back to Maven/JDK supporting `--release 17` and run:
 
 ~~~bash
 mvn clean verify
 javap -verbose -classpath target/classes vn.example.bytecode.App
 ~~~
 
-Khi không truyền `-Dmaven.compiler.release=21` nữa, POM trở lại yêu cầu Java 17. Major phải về **61**. Chạy JAR bằng Java 17:
+Without `-Dmaven.compiler.release=21`, the POM reverts to targeting Java 17. Major returns to **61**. Run the JAR on Java 17:
 
 ~~~bash
 java -jar target/bytecode-demo-1.0.0.jar
@@ -652,27 +652,27 @@ Stdout:
 Hello, Maven | release=17
 ~~~
 
-**Tại sao cần `clean`?** Compiler incremental build hoặc file còn lại trong `target` có thể gây nhầm giữa class-file version cũ/mới. Build sạch cô lập lần thử; một JAR từ lần trước không phải kết quả của POM và JDK vừa đổi.
+**Why is `clean` necessary?** Incremental compilation or leftover files in `target` can mix old and new class-file versions. A clean build isolates the test; a leftover JAR from a previous run does not reflect your latest POM and JDK changes.
 
-## 11. Quy trình chẩn đoán trong 7 bước
+## 11. 7-step diagnostic workflow
 
-Khi nhận log lỗi từ developer, IDE hoặc CI, đi theo thứ tự sau.
+When receiving an error log from a developer, IDE, or CI, follow this sequence.
 
-### Bước 1 — Xác định lỗi thuộc giai đoạn nào
+### Step 1 — Identify which stage failed
 
-| Dấu hiệu | Giai đoạn nhiều khả năng |
+| Clues | Most likely stage |
 | --- | --- |
 | `invalid target release: 17` | Java compilation |
 | `release version 17 not supported` | Java compilation |
-| `bad class file: ... has wrong version 65.0, should be 61.0` | Compiler không đọc được một dependency/class quá mới |
-| `UnsupportedClassVersionError` | JVM/class loader nạp một class không hỗ trợ |
-| `NoSuchMethodError`/`NoClassDefFoundError` | Có thể là API/classpath incompatibility, không nhất thiết major version |
-| `invalid source release` | Mức source syntax không được compiler chấp nhận |
-| `Source option ... is no longer supported` | Compiler mới không còn hỗ trợ source/target cũ, không giống compiler quá cũ cho target mới |
+| `bad class file: ... has wrong version 65.0, should be 61.0` | Compiler cannot read a dependency/class that is too new |
+| `UnsupportedClassVersionError` | JVM/classloader loading an unsupported class |
+| `NoSuchMethodError`/`NoClassDefFoundError` | Often API/classpath mismatch, not necessarily major version |
+| `invalid source release` | Source syntax level unsupported by compiler |
+| `Source option ... is no longer supported` | Newer compiler dropped old source/target, unlike a compiler too old for a new target |
 
-Đầu tiên đọc **stack trace/goal**: `maven-compiler-plugin:compile`, `surefire:test`, `exec:java` hay khởi động server. Không sửa POM trước khi phân loại.
+First read the **stack trace/goal**: `maven-compiler-plugin:compile`, `surefire:test`, `exec:java`, or server startup. Do not edit the POM before categorizing the failure.
 
-### Bước 2 — Ghi lại phiên bản công cụ từ đúng môi trường lỗi
+### Step 2 — Record tool versions from the exact failing environment
 
 ~~~bash
 mvn -version
@@ -680,7 +680,7 @@ java -version
 javac -version
 ~~~
 
-Ghi nhận Maven version, Java runtime đang chạy Maven, JDK vendor và path nếu được in. Trên Unix-like:
+Note Maven version, Java runtime running Maven, JDK vendor, and printed paths. On Unix-like systems:
 
 ~~~bash
 printf '%s\n' "$JAVA_HOME"
@@ -688,7 +688,7 @@ command -v java
 command -v javac
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 $env:JAVA_HOME
@@ -696,69 +696,69 @@ where.exe java
 where.exe javac
 ~~~
 
-**PATH và JAVA_HOME có thể trỏ tới các JDK khác nhau.** Trong IDE có thể có “Project SDK”, “Maven runner JRE”, “Gradle JVM”, “Run configuration JRE” và “terminal Java” riêng; chỉ sửa một ô IDE không bảo đảm toàn bộ chúng thay đổi.
+**`PATH` and `JAVA_HOME` can point to different JDKs.** IDEs also separate "Project SDK," "Maven runner JRE," "Gradle JVM," "Run configuration JRE," and "terminal Java"; changing one field in the IDE does not guarantee all of them update.
 
-### Bước 3 — Xác định compiler thực tế
+### Step 3 — Identify the actual compiler
 
-Nếu POM không có toolchains/fork, mặc định Compiler Plugin thường dùng compiler gắn với JDK chạy Maven. Nhưng nếu có:
+Without toolchains or forking in the POM, Compiler Plugin defaults to the compiler of the JDK running Maven. However, if any of these exist:
 
 - `maven-toolchains-plugin`.
 - Compiler Plugin `jdkToolchain`.
-- Compiler Plugin `fork=true` với `executable`.
-- Một compiler implementation khác.
-- Build plugin sinh mã hoặc chạy một JVM/compiler riêng.
+- Compiler Plugin `fork=true` with `executable`.
+- An alternate compiler implementation.
+- A build plugin generating code or running its own JVM/compiler.
 
-thì **JDK của Maven và javac thực tế có thể khác**. Hãy xem effective POM, cấu hình toolchains và log compiler; khi cần mới dùng `mvn -X` với chú ý bí mật.
+then **Maven's JDK and the actual `javac` can differ**. Inspect the effective POM, toolchain config, and compiler logs; only use `mvn -X` when necessary, guarding secrets.
 
-### Bước 4 — Xem mức Java được yêu cầu
+### Step 4 — Inspect the requested Java level
 
 ~~~bash
 mvn help:effective-pom
 mvn help:evaluate -Dexpression=maven.compiler.release -q -DforceStdout
 ~~~
 
-Nếu mô-đun nằm trong reactor, chọn đúng project (ví dụ trong reactor có artifactId `app`):
+In a reactor, select the exact module (e.g., in a reactor containing `artifactId` `app`):
 
 ~~~bash
 mvn -pl :app help:effective-pom
 ~~~
 
-Không dùng selector `:app` trong dự án `bytecode-demo` đơn của mục 7 vì mẫu đó **không có module tên app**. Trong project nhiều module, parent `pluginManagement` hoặc profile có thể xác định `release` mà POM con không ghi trực tiếp.
+Do not pass `:app` in Section 7's single `bytecode-demo` project because that sample **has no module named `app`**. In multi-module projects, parent `pluginManagement` or profiles can set `release` without it appearing directly in the child POM.
 
-### Bước 5 — Nếu đã biên dịch, kiểm tra class thật
+### Step 5 — If compiled, inspect the actual class file
 
 ~~~bash
 javap -verbose -classpath target/classes vn.example.bytecode.App
 ~~~
 
-Tìm `major version`. Nếu cần kiểm tra một JAR thay vì thư mục classes, dùng đúng classpath:
+Check `major version`. To inspect a packaged JAR instead of the classes directory, pass the JAR on the classpath:
 
 ~~~bash
 javap -verbose -classpath target/bytecode-demo-1.0.0.jar vn.example.bytecode.App
 ~~~
 
-Đừng kết luận từ file `pom.xml` một mình rằng JAR cũ trên server chứa bytecode đúng mức; có thể app đã được build ở runner khác hoặc artifact chưa được deploy.
+Never assume from `pom.xml` alone that an old JAR on a server holds the expected bytecode; it may have been built on another runner or not yet deployed.
 
-### Bước 6 — So sánh với Java runtime thực tế
+### Step 6 — Compare against the actual Java runtime
 
-Chạy `java -version` ở **đúng nơi khởi động ứng dụng**. Nếu container chạy image Java 11, Java 17 trên laptop không liên quan. Kiểm tra Docker image base, entrypoint, service unit, IDE run configuration, k8s deployment hoặc server/container JVM theo môi trường đang dùng.
+Run `java -version` **where the application actually starts**. If a container runs a Java 11 image, having Java 17 on a laptop is irrelevant. Inspect Docker base images, entrypoints, service units, IDE run configurations, Kubernetes deployments, or container JVMs per your environment.
 
-Nếu runtime thấp hơn class-file major được yêu cầu, hoặc dependency đòi Java cao hơn, phải thay build target/dependency hoặc runtime theo chính sách.
+If the runtime is older than the required class-file major version, or a dependency demands a newer Java version, adjust either the build target/dependency or the runtime per policy.
 
-### Bước 7 — Xác minh sau sửa
+### Step 7 — Verify after fixing
 
 ~~~bash
 mvn clean verify
 java -jar target/bytecode-demo-1.0.0.jar
 ~~~
 
-Chạy thêm `javap` và smoke test bằng runtime tối thiểu được hỗ trợ, không chỉ bằng JDK build. Ở CI, lưu Maven/JDK versions, release target, class-file major, dependency tree, test results và checksum artifact để đối chiếu.
+Also run `javap` and smoke tests on the minimum supported runtime, not solely on the build JDK. In CI, archive Maven/JDK versions, release target, class-file major version, dependency tree, test results, and artifact checksums for traceability.
 
-## 12. Maven Toolchains: khi JDK chạy Maven khác JDK dùng compile
+## 12. Maven Toolchains: when the JDK running Maven differs from the compilation JDK
 
-**Maven Toolchains** cho phép một số plugin lựa chọn công cụ JDK đã đăng ký thay vì bắt buộc dùng JDK khởi động Maven. Đây là phương án được khuyến nghị khi tổ chức cần build theo một JDK cụ thể trong khi Maven chạy trên JDK khác.
+**Maven Toolchains** allows supporting plugins to pick a registered JDK tool instead of being tied to Maven's startup JDK. This is recommended when an organization requires compiling with a specific JDK while running Maven on another.
 
-Với Maven Compiler Plugin, có thể cấu hình **jdkToolchain cho riêng plugin**:
+In Maven Compiler Plugin, you can configure **`jdkToolchain` per plugin**:
 
 ~~~xml
 <plugin>
@@ -774,277 +774,277 @@ Với Maven Compiler Plugin, có thể cấu hình **jdkToolchain cho riêng plu
 </plugin>
 ~~~
 
-Đây là **trích đoạn**, không phải POM hoàn chỉnh. Nó chỉ có thể hoạt động khi có **toolchain JDK 17 phù hợp** được khai báo và Maven tìm được nó (ví dụ qua `~/.m2/toolchains.xml` của người chạy). `<version>17</version>` ở `jdkToolchain` là **điều kiện chọn JDK**, còn `<release>17</release>` là **mức code/bytecode/API mục tiêu**. Chúng là hai quyết định khác nhau.
+This is a **snippet**, not a complete POM. It only works when a matching **JDK 17 toolchain** is declared and discoverable by Maven (such as via the runner's `~/.m2/toolchains.xml`). `<version>17</version>` in `jdkToolchain` is a **JDK selection constraint**, whereas `<release>17</release>` is the **target code/bytecode/API level**. They are two separate decisions.
 
-### 12.1. Toolchains có thể làm gì?
+### 12.1. What can Toolchains do?
 
-- Máy chạy Maven bằng JDK 21 nhưng compiler chọn JDK 17 để tạo class major 61.
-- Máy chạy Maven bằng JDK 11 nhưng compiler chọn một JDK 17 đã được cài và khai trong toolchains.
-- CI ghi rõ JDK nào chịu trách nhiệm build artifact.
+- Run Maven on JDK 21 while the compiler selects JDK 17 to emit major-61 classes.
+- Run Maven on JDK 11 while the compiler selects an installed JDK 17 declared in toolchains.
+- Let CI explicitly record which JDK compiled the artifact.
 
-### 12.2. Toolchains không giải quyết điều gì?
+### 12.2. What does Toolchains not solve?
 
-- Không tự **cài JDK** hoặc tạo một đường dẫn JDK hợp lệ nếu máy chưa có.
-- Không bảo đảm **mọi plugin** đều dùng cùng toolchain. Plugin cần hỗ trợ toolchains.
-- Không tự chọn JVM **chạy production application**.
-- Không thay thế `--release` khi bạn muốn JDK mới tạo bytecode/API của release thấp hơn.
+- It does not **install a JDK** or create a valid JDK path if missing on the machine.
+- It does not force **every plugin** to share the toolchain; each plugin must be toolchain-aware.
+- It does not select the JVM **running the production application**.
+- It does not replace `--release` when using a newer JDK to target older APIs/bytecode.
 
-Plugin Compiler cũng có thể cấu hình fork/executable để gọi một `javac` riêng, nhưng nếu dùng path cứng phụ thuộc máy thì build khó portable. Với hệ thống nhiều developer, ưu tiên **Toolchains + CI JDK policy + build logs** thay cho đường dẫn tuyệt đối đặt trực tiếp trong source-controlled POM.
+Compiler Plugin also supports `fork`/`executable` to call an external `javac`, though hardcoding machine-specific paths hurts portability. For multi-developer teams, prefer **Toolchains + CI JDK policy + build logs** over absolute paths hardcoded in version-controlled POMs.
 
-### 12.3. Test JVM cũng có thể khác
+### 12.3. The test JVM can also differ
 
-Maven Surefire/Failsafe có hỗ trợ chọn JDK toolchain cho test JVM trong những cấu hình phù hợp. Nếu compiler dùng JDK 21 và tạo classes major 65 nhưng Surefire chạy test JVM 17, **test có thể bị `UnsupportedClassVersionError`**, kể cả khi Maven chính đang chạy trên JDK 21.
+Maven Surefire/Failsafe supports picking a JDK toolchain for the test JVM in compatible configurations. If compilation uses JDK 21 emitting major-65 classes while Surefire launches a JDK 17 test JVM, **tests fail with `UnsupportedClassVersionError`**, even when Maven itself runs on JDK 21.
 
-Với dự án cần hỗ trợ Java 17, nên chạy ít nhất một **test/smoke test trên Java 17 thật**; đừng chỉ thấy test PASS trên Java 21 rồi khẳng định JVM 17 chắc chắn chạy được.
+For projects supporting Java 17, run at least one **test/smoke test on real Java 17**; never see tests PASS on Java 21 and assume JVM 17 works.
 
-## 13. Khi class của ứng dụng đúng nhưng một dependency lại quá mới
+## 13. When application classes are right, yet a dependency is too new
 
-Giả sử `App.class` có major 61 (Java 17), nhưng ứng dụng cần một library trong runtime JAR có class major 65 (Java 21). Trên Java 17, lúc class loader nạp library ấy, lỗi có thể xuất hiện ngay dù application class tương thích.
+Suppose `App.class` has major 61 (Java 17), while the app relies on a runtime JAR whose classes carry major 65 (Java 21). On Java 17, the moment the classloader loads that library, it crashes even though your application classes are compatible.
 
-### 13.1. Cách xác minh có căn cứ
+### 13.1. Evidence-based verification
 
-1. Đọc **tên class** được nêu trong `UnsupportedClassVersionError`.
-2. Xác định nó nằm ở JAR nào bằng dependency tree, thông tin lỗi, classpath hoặc nội dung archive.
-3. Đọc release notes và **minimum Java version** của dependency được chọn.
-4. Dùng `javap -verbose -classpath` với JAR và class đó bằng JDK đủ mới để kiểm tra major.
-5. So sánh với runtime JVM mục tiêu.
-6. Chọn một dependency version tương thích hoặc nâng runtime nếu chính sách cho phép.
+1. Read the **class name** in `UnsupportedClassVersionError`.
+2. Identify which JAR contains it via the dependency tree, error metadata, classpath, or archive inspection.
+3. Check the selected dependency's release notes and **minimum Java version**.
+4. Run `javap -verbose -classpath` against that JAR and class using a sufficiently new JDK to read its major version.
+5. Compare against the target runtime JVM.
+6. Pick a compatible dependency version or upgrade the runtime if policy permits.
 
-Xem dependency graph:
+Inspect the dependency graph:
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Lưu ý `dependency:tree` cho version/scope Maven đã giải quyết, **không in class-file major version của từng JAR**. Một dependency có scope runtime vẫn có thể đưa bytecode Java 21 vào ứng dụng Java 17.
+Note that `dependency:tree` prints resolved Maven versions and scopes; **it does not print the class-file major version of each JAR**. A runtime-scoped dependency can silently introduce Java 21 bytecode into a Java 17 app.
 
-### 13.2. Class file version khác lỗi thiếu API
+### 13.2. Class-file version vs. missing API errors
 
-| Hiện tượng | Khả năng |
+| Symptom | Likely issue |
 | --- | --- |
-| `UnsupportedClassVersionError` | JVM không hỗ trợ định dạng class đang nạp |
-| `NoSuchMethodError` | Binary API/linkage mismatch, có thể compile với API khác runtime |
-| `NoClassDefFoundError` | Class thiếu khi load/initialize hoặc nguyên nhân linkage trước đó |
-| `ClassNotFoundException` | Class loader không tìm thấy class được yêu cầu |
-| `bad class file ... wrong version` trong javac | Compiler đang đọc class dependency quá mới |
-| `NoSuchFieldError` | Mã liên kết với field không tồn tại trong class được load |
+| `UnsupportedClassVersionError` | JVM does not support the loaded class's format version |
+| `NoSuchMethodError` | Binary API/linkage mismatch, often compiled against a different version than runtime |
+| `NoClassDefFoundError` | Class missing during load/initialization or fallout from an earlier linkage error |
+| `ClassNotFoundException` | Classloader cannot find the requested class |
+| `bad class file ... wrong version` in `javac` | Compiler reading a dependency class that is too new |
+| `NoSuchFieldError` | Code linked against a field missing from the loaded class |
 
-**Không sửa mọi lỗi bằng cách nâng JDK.** Nếu một class bị thiếu khỏi runtime classpath hoặc artifact version xung đột, nâng JDK chưa chắc giải quyết. Phải đọc **tên class, phase, major và classpath thực tế**.
+**Do not try to fix every error by upgrading the JDK.** If a class is missing from the runtime classpath or artifact versions conflict, upgrading the JDK rarely helps. Always inspect **class name, phase, major version, and actual classpath**.
 
-## 14. Cảnh báo về Java 8 và Compiler Plugin hiện đại
+## 14. Caveat on Java 8 and modern Compiler Plugin
 
-Java 8 **không hỗ trợ** option `javac --release`. Tuy nhiên, từ Maven Compiler Plugin **3.13.0** (với compiler `javac` mặc định), cấu hình `release` có cơ chế tương thích: trên JDK 8, plugin có thể chuyển yêu cầu `release=8` thành `source/target=8`.
+Java 8 **does not support** `javac --release`. However, starting in Maven Compiler Plugin **3.13.0** (with the default `javac` compiler), `release` includes a compatibility fallback: on JDK 8, the plugin translates `release=8` into `source/target=8`.
 
-Điều này **không** có nghĩa một JDK 8 có thể build target Java 17: khi mục tiêu cao hơn khả năng compiler, nó vẫn không có compiler/API cần thiết.
+This **does not** mean JDK 8 can build targeting Java 17: when the target exceeds the compiler's capabilities, it still lacks the compiler and APIs needed.
 
-Bài dùng Compiler Plugin 3.14.1 và target Java 17; không cần profile có điều kiện dành riêng cho JDK 8. Nếu bảo trì hệ thống Java 8, hãy đọc tài liệu **đúng phiên bản** Compiler Plugin và test trên JDK/JRE mục tiêu, thay vì copy mọi option từ POM Java 17.
+This lesson uses Compiler Plugin 3.14.1 targeting Java 17; no JDK 8 conditional profile is needed. If maintaining a Java 8 system, consult docs for your **exact** Compiler Plugin version and test on the target JDK/JRE instead of copying every flag from a Java 17 POM.
 
-## 15. CI, IDE và container: ba nơi thường lệch JDK
+## 15. CI, IDE, and containers: three places where JDKs frequently diverge
 
-### 15.1. CI runner
+### 15.1. CI runners
 
-Một pipeline có thể có JDK 17 cài sẵn, nhưng một job lại đặt `JAVA_HOME` sang JDK 11 hoặc dùng image Maven với Java 11. Dấu hiệu là `mvn -version` trong job có Java 11 dù build artifact trước trên laptop bằng Java 17.
+A pipeline runner may have JDK 17 pre-installed, yet a job sets `JAVA_HOME` to JDK 11 or runs a Maven image bundled with Java 11. The telltale sign is `mvn -version` in the job printing Java 11 after the artifact built cleanly on a laptop with Java 17.
 
-**Cách xử lý:** chọn runner/image JDK đã được phê duyệt, xuất version vào log build, và không dựa vào thứ tự tool installation trên PATH. Nếu sử dụng Maven Wrapper, wrapper giúp ghim phiên bản **Maven**, không tự tải/ghim JDK nếu không có workflow riêng.
+**Resolution:** pick an approved runner/JDK image, print versions in build logs, and never rely on arbitrary `PATH` installation order. If using Maven Wrapper, the Wrapper pins the **Maven** version—it does not download or pin a JDK without a dedicated workflow step.
 
-### 15.2. IDE
+### 15.2. IDEs
 
-IDE thường có các thiết lập độc lập:
+IDEs maintain independent settings for:
 
-- Project SDK/Java language level.
+- Project SDK / Java language level.
 - Java compiler bytecode target.
 - Maven runner JRE/JDK.
-- JDK/JVM của test run configuration.
-- JDK/JVM của ứng dụng khi bấm Run.
-- JDK tích hợp mà terminal IDE nhìn thấy.
+- Test run configuration JDK/JVM.
+- Application Run configuration JDK/JVM.
+- Integrated terminal JDK visible on shell `PATH`.
 
-Do đó một dự án **compile trong IDE nhưng fail khi `mvn`**, hoặc build bằng Maven PASS nhưng Run trong IDE lỗi version, không nhất thiết do POM. Hãy đối chiếu **JDK thực tế của lệnh đang thất bại**; không chỉ nhìn Project SDK.
+Consequently, a project **compiling in the IDE yet failing in `mvn`**, or building with Maven yet throwing a version error on IDE Run, does not automatically indicate a POM bug. Compare the **actual JDK of the failing command** rather than checking Project SDK alone.
 
-### 15.3. Docker/container
+### 15.3. Docker / containers
 
-Nếu CI build bằng Java 21 với target Java 21 nhưng Docker runtime base image chứa Java 17, artifact có thể build/test PASS trong stage builder rồi fail ở stage chạy.
+If CI builds with Java 21 targeting Java 21 while the Docker runtime base image ships Java 17, the artifact builds and tests cleanly in the builder stage and crashes in the runtime stage.
 
-Mô hình cần kiểm soát:
+Model to enforce:
 
 ~~~text
 builder: JDK 21 + --release 17 → classes major 61
-runtime: Java 17                → hỗ trợ major 61
+runtime: Java 17                → supports major 61
 
 builder: JDK 21 + --release 21 → classes major 65
-runtime: Java 17               → không hỗ trợ major 65
+runtime: Java 17               → does not support major 65
 ~~~
 
-Đây là **sơ đồ**, không phải Dockerfile runnable. Với multi-stage image, phải kiểm tra base image/tag/digest của **stage runtime**, không chỉ stage build. Thư viện được copy vào image cũng phải tương thích.
+This is a **conceptual diagram**, not a runnable Dockerfile. In multi-stage images, inspect the base image/tag/digest of the **runtime stage**, not just the builder stage. Libraries copied into the image must also be compatible.
 
-### 15.4. Maven đa mô-đun
+### 15.4. Multi-module Maven builds
 
-Trong reactor, parent có thể quản lý `<maven.compiler.release>17</maven.compiler.release>`, nhưng child lại có plugin config hoặc profile override thành `21`. Khi chỉ một module bị `UnsupportedClassVersionError`, hãy đọc **effective POM của module đó** và class-file major của JAR nó tạo ra.
+In a reactor, the parent may declare `<maven.compiler.release>17</maven.compiler.release>` while one child overrides it via plugin configuration or a profile to `21`. When only one module fails with `UnsupportedClassVersionError`, inspect **that module's effective POM** and the class-file major version inside its JAR.
 
-Không chỉ kiểm tra effective POM của aggregator và khẳng định tất cả child đã dùng cùng release. Nếu project có module Java 11 và Java 17 hợp lệ cùng reactor, cần **tài liệu hợp đồng runtime cho từng module**.
+Do not inspect only the aggregator's effective POM and assume every child uses the same release. If a project intentionally mixes valid Java 11 and Java 17 modules in one reactor, **document the runtime contract per module**.
 
-## 16. Không dùng mẹo chữa lỗi sai bản chất
+## 16. Avoid anti-pattern workarounds
 
-### Sai cách 1: hạ target 17 xuống 11 khi chưa review source
+### Anti-pattern 1: lowering target from 17 to 11 without reviewing sources
 
-Tác hại: Java record hoặc APIs mới có thể không compile; nếu dùng `source/target` thay vì `release`, class có thể mang bytecode thấp nhưng vẫn liên kết APIs mới rồi lỗi runtime.
+Harm: Java records or newer APIs will fail to compile; using `source/target` instead of `release` emits lower-version bytecode still linked to newer APIs that crash at runtime.
 
-**Đúng:** xác định runtime tối thiểu trước; nếu thật sự phải hỗ trợ Java 11 thì sửa code/dependency cho Java 11, dùng compiler phù hợp và test Java 11.
+**Right approach:** identify the minimum runtime first; if Java 11 support is truly required, adapt code/dependencies for Java 11, compile with a compatible compiler, and test on Java 11.
 
-### Sai cách 2: thấy `java -version` là 17 thì kết luận Maven cũng dùng 17
+### Anti-pattern 2: seeing `java -version` is 17 and assuming Maven uses 17
 
-**Sai:** `JAVA_HOME`, PATH, IDE/CI runner và toolchains có thể khiến Maven/Compiler Plugin chọn Java khác. **Đúng:** `mvn -version` + effective toolchain/compiler selection.
+**Wrong:** `JAVA_HOME`, `PATH`, IDE/CI runners, and toolchains can direct Maven/Compiler Plugin to a different Java installation. **Right approach:** check `mvn -version` plus effective toolchain/compiler selection.
 
-### Sai cách 3: đổi `project.version` của Maven artifact
+### Anti-pattern 3: changing `project.version` of the Maven artifact
 
-`<version>1.0.0</version>` của project không chọn Java target. Đổi artifact version không chữa `invalid target release` hay `UnsupportedClassVersionError`.
+`<version>1.0.0</version>` does not pick the Java target. Changing the artifact version fixes neither `invalid target release` nor `UnsupportedClassVersionError`.
 
-### Sai cách 4: chỉ kiểm tra `App.class`, bỏ qua dependencies
+### Anti-pattern 4: checking only `App.class` and ignoring dependencies
 
-`App.class` major 61 không chứng minh mọi JAR được nạp đều Java 17. Dependency có thể major 65. **Đúng:** kiểm tra class được nêu **trong lỗi** và artifact chứa nó.
+`App.class` having major 61 does not prove every loaded JAR targets Java 17. A dependency can be major 65. **Right approach:** check the exact class named **in the error** and its enclosing JAR.
 
-### Sai cách 5: build lại trên server production
+### Anti-pattern 5: rebuilding on the production server
 
-Build lại cùng source trên máy server với JDK khác có thể tạo artifact khác và làm mất tính truy vết. **Đúng:** build một artifact trên CI, kiểm tra compatibility, lưu checksum và triển khai **chính artifact đó**.
+Rebuilding the same source on a production server with a different JDK yields a different artifact and breaks traceability. **Right approach:** build one artifact in CI, verify compatibility, record checksums, and deploy **that exact artifact**.
 
-### Sai cách 6: chỉ chạy `mvn compile`, không test runtime tối thiểu
+### Anti-pattern 6: running only `mvn compile` without testing the minimum runtime
 
-Compile thành công không có nghĩa `java -jar` trên JVM mục tiêu sẽ chạy được. **Đúng:** chạy test, package và smoke test trên JVM thấp nhất được hỗ trợ.
+Successful compilation does not guarantee `java -jar` starts on the target JVM. **Right approach:** run unit tests, package, and smoke-test on the lowest supported JVM.
 
-### Sai cách 7: nhìn file JAR cũ sau khi build lỗi
+### Anti-pattern 7: inspecting a stale JAR after a failed build
 
-`mvn compile` không tạo JAR mới; khi lần build sau fail, `target` có thể còn kết quả của lần trước nếu không clean. **Đúng:** dùng `mvn clean verify` cho phép đo có căn cứ và kiểm tra timestamp/checksum artifact.
+`mvn compile` does not rebuild the JAR; when a later build fails, `target` can retain artifacts from an earlier run if `clean` wasn't run. **Right approach:** run `mvn clean verify` for reliable verification and inspect artifact timestamps/checksums.
 
-### Sai cách 8: nghĩ `-U` hoặc xóa ~/.m2 sẽ sửa JDK
+### Anti-pattern 8: thinking `-U` or deleting `~/.m2` fixes the JDK
 
-`-U` ảnh hưởng việc Maven kiểm tra cập nhật metadata/SNAPSHOT, không đổi JDK compiler; xóa cache dependency chỉ làm Maven tải lại artifact. **Đúng:** phân loại lỗi JDK/bytecode trước, sửa đúng toolchain/runtime.
+`-U` forces checking snapshot/metadata updates without changing the compiler JDK; wiping the dependency cache only re-downloads artifacts. **Right approach:** classify the JDK/bytecode error first, then fix the toolchain or runtime.
 
-## 17. Bộ kiểm tra trước khi mở issue hoặc xin hỗ trợ
+## 17. Triage checklist before opening an issue or asking for help
 
-Khi báo lỗi cho đồng đội, ghi dữ liệu tối thiểu:
+When reporting an error to teammates, include at least:
 
 ~~~text
-Maven goal/phase thất bại:
+Failed Maven goal/phase:
   compile / test / package / java -jar / service startup
 
 Maven runtime:
-  kết quả mvn -version
+  output of mvn -version
 
-Compiler thực tế:
+Actual compiler:
   default JDK / toolchain / forked javac
 
 Java target:
-  maven.compiler.release hoặc effective compiler configuration
+  maven.compiler.release or effective compiler configuration
 
-Ứng dụng runtime:
-  java -version ở đúng nơi chạy
+Application runtime:
+  java -version where the app actually runs
 
-Class liên quan:
-  tên class trong lỗi + JAR chứa nó
+Offending class:
+  class name from the error + enclosing JAR
 
 Bytecode:
-  major version từ javap
+  major version from javap
 
-Dependency:
-  tọa độ/version/scope của JAR gây lỗi, nếu là thư viện
+Dependency (if library):
+  coordinates / version / scope of the offending JAR
 
-Kết quả sau khi sửa:
+Verification after fix:
   clean verify, test count, smoke test, artifact checksum
 ~~~
 
-Không công khai secrets, private repository URLs, tokens hay nội dung đầy đủ của Maven debug logs nếu chưa rà soát.
+Never publish secrets, private repository URLs, tokens, or unredacted full Maven debug logs without reviewing them first.
 
-### Quy trình quyết định nhanh
+### Quick decision flow
 
 ~~~text
-Có lỗi "invalid target release" hoặc "release ... not supported"?
+Seeing "invalid target release" or "release ... not supported"?
     |
-    +-- Có --> Kiểm tra javac thực tế so với release yêu cầu
+    +-- Yes --> Compare actual javac against requested release
     |            |
-    |            +-- javac cũ? -> đổi JDK/compiler/toolchain
-    |            +-- không cũ? -> xem POM/profile, flags và plugin
+    |            +-- javac too old? -> switch JDK/compiler/toolchain
+    |            +-- not too old? -> inspect POM/profiles, flags, and plugin
     |
-    +-- Không --> Có UnsupportedClassVersionError?
+    +-- No --> Seeing UnsupportedClassVersionError?
                  |
-                 +-- Có --> Đọc class major + runtime max
+                 +-- Yes --> Read class major + runtime max
                  |           |
-                 |           +-- major cao hơn? -> đổi runtime,
-                 |           |   build target hoặc dependency
-                 |           +-- major không cao hơn? -> đọc kỹ
-                 |               minor/preview và stack trace
+                 |           +-- major too high? -> change runtime,
+                 |           |   build target, or dependency
+                 |           +-- major not higher? -> inspect
+                 |               minor/preview and stack trace closely
                  |
-                 +-- Không --> Chẩn đoán lỗi classpath/API/
-                             test/plugin theo thông điệp thật
+                 +-- No --> Diagnose classpath/API/test/plugin
+                             error from the actual message
 ~~~
 
-Dùng lưu đồ này để **chọn lớp nguyên nhân**, không dùng nó thay cho log và kiểm chứng thực tế.
+Use this flowchart to **isolate the layer of the root cause**, not as a substitute for inspecting logs and running verification checks.
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-### Bài A — Phân biệt bốn phiên bản
+### Exercise A — Distinguish four versions
 
-Giả sử `mvn -version` báo Java 11, `javac -version` trong terminal báo 17, POM dùng `maven.compiler.release=17`, runtime server là Java 11. Hãy nêu **các biến còn phải kiểm tra** trước khi kết luận compiler nào chạy, và phân biệt lỗi có thể xảy ra lúc build với lỗi có thể xảy ra lúc runtime.
+Suppose `mvn -version` prints Java 11, `javac -version` in the terminal prints 17, the POM sets `maven.compiler.release=17`, and the server runtime is Java 11. List **the remaining variables to check** before concluding which compiler ran, and separate build-time failures from runtime failures.
 
-### Bài B — Class-file major
+### Exercise B — Class-file major versions
 
-Không tra cứu trong lúc trả lời, ghép Java 8/11/17/21 với major 52/55/61/65. Từ log `class file version 65.0, recognizes up to 61.0`, giải thích vì sao khả năng cao JAR Java 21 đang chạy trên Java 17.
+Without looking them up while answering, match Java 8/11/17/21 with major 52/55/61/65. Given `class file version 65.0, recognizes up to 61.0`, explain why a Java 21 JAR is likely executing on Java 17.
 
-### Bài C — Build bản đúng Java 17
+### Exercise C — Clean Java 17 build
 
-Tạo đúng project `bytecode-demo` ở mục 7. Chạy `mvn clean verify`. Xác nhận hai test PASS, JAR được tạo, `java -jar` in `Hello, Maven | release=17` và `javap` cho class major 61.
+Create the `bytecode-demo` project from Section 7. Run `mvn clean verify`. Confirm two tests PASS, the JAR is built, `java -jar` prints `Hello, Maven | release=17`, and `javap` reports class major 61.
 
-### Bài D — Thử compiler JDK 11
+### Exercise D — Test a JDK 11 compiler
 
-Nếu có JDK 11 trong môi trường học, đặt Maven/compiler thực sự dùng JDK 11 nhưng giữ POM release 17. Dự đoán kết quả compile. Giải thích vì sao việc đổi `release` thành 11 **không tự chữa** source dùng record.
+If JDK 11 is available in your learning environment, configure Maven/compiler to actually use JDK 11 while leaving the POM at release 17. Predict the compile result. Explain why simply changing `release` to 11 **does not fix** source code using records.
 
-### Bài E — Tạo bytecode Java 21
+### Exercise E — Produce Java 21 bytecode
 
-Nếu có JDK 21, chạy `mvn -Dmaven.compiler.release=21 clean verify`. Kiểm tra major 65. Dùng Java 17 thật để chạy file JAR vừa tạo và giải thích lỗi; sau đó quay lại `mvn clean verify` target 17.
+If JDK 21 is available, run `mvn -Dmaven.compiler.release=21 clean verify`. Verify major 65. Launch the resulting JAR with real Java 17, explain the error, and then run `mvn clean verify` to restore target 17.
 
-### Bài F — --release và source/target
+### Exercise F — `--release` vs. `source/target`
 
-Giải thích tại sao JDK 21 chạy `--release 17` là lựa chọn tốt cho sản phẩm Java 17, trong khi `-source 17 -target 17` chưa đủ giới hạn việc gọi API nền tảng của JDK 21.
+Explain why JDK 21 with `--release 17` is the right choice for a Java 17 product, whereas `-source 17 -target 17` fails to block calls to JDK 21-only platform APIs.
 
-### Bài G — Dependency quá mới
+### Exercise G — Overly new dependency
 
-Giả sử `App.class` là 61.0 nhưng stack trace nêu class từ thư viện có 65.0. Nêu ba cách xác minh dependency/JAR chứa class đó, và hai hướng sửa hợp lý theo hợp đồng Java 17.
+Suppose `App.class` is 61.0 while the stack trace points to a library class at 65.0. List three ways to identify the dependency/JAR containing that class and two valid fixes honoring a Java 17 contract.
 
-### Bài H — CI và Toolchains
+### Exercise H — CI and Toolchains
 
-Thiết kế pipeline ghi lại `mvn -version`, compiler/toolchain, effective release, `javap` class major, test result và runtime smoke test. Vì sao có toolchain mà vẫn phải kiểm tra Java runtime ở bước triển khai?
+Design a pipeline logging `mvn -version`, compiler/toolchain, effective release, `javap` class major, test counts, and a runtime smoke test. Why must you still verify the deployment Java runtime even when Toolchains is configured?
 
-### Bài I — IDE khác terminal
+### Exercise I — IDE differs from terminal
 
-IDE chạy app trên Java 21, terminal Maven chạy bằng Java 11, production Java 17. Lập bảng cài đặt cần kiểm tra: Maven runner JDK, Project SDK, application run JDK, `JAVA_HOME`, PATH và compiler release.
+The IDE runs the app on Java 21, terminal Maven runs on Java 11, and production runs Java 17. List the settings to audit: Maven runner JDK, Project SDK, application run JDK, `JAVA_HOME`, `PATH`, and compiler release.
 
-### Bài J — Lỗi không liên quan bytecode
+### Exercise J — Non-bytecode failure
 
-Một ứng dụng build major 61, runtime Java 17 cũng hỗ trợ 61, nhưng lỗi `NoClassDefFoundError`. Vì sao không nên ngay lập tức nâng Java 21? Hãy điều tra runtime classpath, JAR dependency, phiên bản và class loader.
+An application compiles to major 61, Java 17 runtime supports 61, yet it throws `NoClassDefFoundError`. Why shouldn't you immediately upgrade to Java 21? Investigate runtime classpath, JAR dependencies, versions, and classloaders instead.
 
-## 19. Checklist kết luận
+## 19. Closing checklist
 
-Trước khi coi sự cố Java version đã xử lý xong:
+Before considering a Java version incident resolved:
 
-- [ ] Xác định lỗi ở **compile**, **test JVM**, **runtime application** hay plugin/class loader.
-- [ ] Đọc `mvn -version` trong đúng terminal/CI job; không thay bằng mỗi `java -version`.
-- [ ] Kiểm tra compiler thực tế: default, Toolchains hoặc forked javac.
-- [ ] Đọc `maven.compiler.release` và effective POM của đúng module.
-- [ ] Chọn `--release` nhất quán với runtime tối thiểu và API của source.
-- [ ] Kiểm tra major của class bằng `javap -verbose`.
-- [ ] Với runtime failure, đọc **tên class bị lỗi**, có thể thuộc dependency chứ không phải app.
-- [ ] Kiểm tra bytecode/API của mọi dependency được triển khai.
-- [ ] Chạy `mvn clean verify` và kiểm tra số test thật sự chạy.
-- [ ] Smoke test trên JVM tối thiểu được hỗ trợ, không chỉ trên JDK build.
-- [ ] Không hạ target tùy tiện, không dùng stale JAR và không build lại tùy máy trong production.
-- [ ] Lưu commit, Maven/JDK/toolchain versions, class major và artifact checksum để truy vết.
+- [ ] Identify whether the error occurred during **compile**, **test JVM**, **application runtime**, or plugin/classloader execution.
+- [ ] Run `mvn -version` in the exact failing terminal or CI job; never substitute `java -version` alone.
+- [ ] Verify the actual compiler: default, Toolchains, or forked `javac`.
+- [ ] Inspect `maven.compiler.release` and the effective POM of the right module.
+- [ ] Ensure `--release` aligns with the minimum runtime and source APIs.
+- [ ] Verify class major version with `javap -verbose`.
+- [ ] On runtime failures, read the **failing class name**, which may belong to a dependency rather than app code.
+- [ ] Audit bytecode/APIs across all deployed dependencies.
+- [ ] Run `mvn clean verify` and verify actual test counts executed.
+- [ ] Smoke-test on the lowest supported JVM, not solely on the build JDK.
+- [ ] Avoid arbitrary target downgrades, stale JARs, and ad-hoc rebuilds in production.
+- [ ] Record commit, Maven/JDK/toolchain versions, class major version, and artifact checksums for traceability.
 
-**Ghi nhớ:** `invalid target release` thường có nghĩa **compiler chưa đủ mới cho Java target**, còn `UnsupportedClassVersionError` có nghĩa **JVM đang nạp class không hỗ trợ được**. Chẩn đoán chính xác đòi nhìn **JDK chạy Maven, javac thật, release target, bytecode major và JVM runtime** như những thứ **có thể khác nhau**.
+**Takeaway:** `invalid target release` usually means **the compiler is not new enough for the Java target**, whereas `UnsupportedClassVersionError` means **the JVM loading the class cannot support its bytecode version**. Accurate diagnosis treats **Maven's runtime JDK, actual `javac`, release target, bytecode major version, and runtime JVM** as **potentially distinct variables**.
 
-## 20. Tài liệu chính thức
+## 20. Official documentation
 
-- [Apache Maven — Guide to Targeting a Java Version](https://maven.apache.org/guides/mini/guide-java-target.html): `--release` so với `source/target` và giới hạn API của release mục tiêu.
-- [Apache Maven Compiler Plugin 3.14.1 — Setting the --release of the Java Compiler](https://maven.apache.org/components/plugins-archives/maven-compiler-plugin-3.14.1/examples/set-compiler-release.html): `maven.compiler.release`, tham số `release` và trường hợp JDK 8.
-- [Apache Maven Compiler Plugin — Setting -source and -target](https://maven.apache.org/components/plugins/maven-compiler-plugin/examples/set-compiler-source-and-target.html): giới hạn của `source/target` và khuyến nghị dùng release.
-- [Apache Maven — Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains.html): chọn JDK toolchain khác với JDK chạy Maven.
-- [Maven Surefire Plugin — Using Maven Toolchains](https://maven.apache.org/surefire/maven-surefire-plugin/examples/toolchains): lựa chọn test JVM khác và yêu cầu plugin tương ứng.
-- [Java Virtual Machine Specification — Class File Format](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html): `major_version/minor_version`, bảng Java 8/11/17/21 và preview class files.
-- [Java SE 21 API — UnsupportedClassVersionError](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/UnsupportedClassVersionError.html): định nghĩa lỗi JVM gặp định dạng class không được hỗ trợ.
+- [Apache Maven — Guide to Targeting a Java Version](https://maven.apache.org/guides/mini/guide-java-target.html): `--release` vs. `source/target` and target API boundaries.
+- [Apache Maven Compiler Plugin 3.14.1 — Setting the --release of the Java Compiler](https://maven.apache.org/components/plugins-archives/maven-compiler-plugin-3.14.1/examples/set-compiler-release.html): `maven.compiler.release`, `release` parameter, and JDK 8 handling.
+- [Apache Maven Compiler Plugin — Setting -source and -target](https://maven.apache.org/components/plugins/maven-compiler-plugin/examples/set-compiler-source-and-target.html): limitations of `source/target` and recommendation to use `release`.
+- [Apache Maven — Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains.html): selecting a toolchain JDK different from Maven's runtime JDK.
+- [Maven Surefire Plugin — Using Maven Toolchains](https://maven.apache.org/surefire/maven-surefire-plugin/examples/toolchains): choosing a separate test JVM and plugin requirements.
+- [Java Virtual Machine Specification — Class File Format](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html): `major_version`/`minor_version`, Java 8/11/17/21 table, and preview class files.
+- [Java SE 21 API — UnsupportedClassVersionError](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/UnsupportedClassVersionError.html): definition of the error when a JVM encounters an unsupported class format.

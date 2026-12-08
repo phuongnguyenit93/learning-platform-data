@@ -1,89 +1,89 @@
-# End-user-to-resource authorization vẫn cần kiểm tra
+# End-User-to-Resource Authorization Still Must Be Checked
 
-Trong hệ thống microservices, một service có thể xác thực thành công service gọi nó bằng OAuth 2.0 Client Credentials, mTLS hoặc danh tính workload. Điều đó chứng minh request đến từ một service được tin cậy. Nó chưa chứng minh người dùng cuối khởi tạo request có quyền truy cập tài nguyên được yêu cầu.
+In microservices systems, a service may successfully authenticate the calling service using OAuth 2.0 Client Credentials, mTLS, or workload identity. That proves the request arrived from a trusted service. It does not prove that the end user who initiated the request is permitted to access the requested resource.
 
-Ví dụ, khách hàng A đăng nhập vào ứng dụng và yêu cầu xem đơn hàng `ORD-200`. API Gateway gọi `order-service` bằng danh tính `gateway-service`. Service này lại gọi `document-service` bằng danh tính `order-service` để lấy hóa đơn. Các kết nối service-to-service đều hợp lệ, nhưng nếu `document-service` chỉ kiểm tra `order-service` có quyền đọc tài liệu nói chung mà không kiểm tra hóa đơn `ORD-200` có thuộc phạm vi khách hàng A hay không, dữ liệu của khách hàng khác vẫn có thể bị lộ.
+For example, customer A logs into the application and requests to view order `ORD-200`. The API Gateway calls `order-service` using the `gateway-service` identity. That service in turn calls `document-service` using the `order-service` identity to retrieve the invoice. All service-to-service connections are valid, yet if `document-service` checks only whether `order-service` has general permission to read documents without checking whether invoice `ORD-200` belongs to customer A's scope, another customer's data can still be exposed.
 
-Đây là lý do **end-user-to-resource authorization vẫn phải được kiểm tra** ở service sở hữu hoặc bảo vệ tài nguyên. Danh tính service và quyền của người dùng cuối là hai lớp khác nhau. Một service có thể được phép gọi một API, nhưng request cụ thể vẫn phải được đánh giá theo người dùng, hành động, object và ngữ cảnh nghiệp vụ.
+This is why **end-user-to-resource authorization must still be checked** at the service that owns or protects the resource. Service identity and end-user permissions are two separate layers. A service may be authorized to call an API, while the specific request must still be evaluated against the user, action, object, and business context.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Phân biệt xác thực service-to-service với phân quyền người dùng cuối trên tài nguyên.
-- Nhận diện rủi ro confused deputy khi service có quyền rộng thay mặt người dùng.
-- Truyền ngữ cảnh người dùng và quyền ủy quyền qua nhiều service một cách đáng tin cậy.
-- Chọn token relay, token exchange hoặc danh tính service phù hợp với luồng gọi.
-- Thực thi authorization tại service sở hữu dữ liệu, kể cả khi request đến từ nội bộ.
-- Thiết kế kiểm thử cho trường hợp service được phép gọi nhưng end user không được phép truy cập object.
+- Distinguish service-to-service authentication from end-user authorization on resources.
+- Identify confused deputy risks when an over-privileged service acts on behalf of a user.
+- Propagate user context and delegation permissions reliably across multiple services.
+- Choose token relay, token exchange, or service identity appropriately for a call flow.
+- Enforce authorization at the data-owning service, even when requests come from internal services.
+- Design tests for cases where the calling service is allowed but the end user is not permitted to access the object.
 
-## 1. Hai câu hỏi bảo mật khác nhau trong một request
+## 1. Two Different Security Questions in a Single Request
 
-Khi một service nhận request từ service khác, nó cần trả lời ít nhất hai câu hỏi:
+When a service receives a request from another service, it must answer at least two questions:
 
-1. **Ai đang kết nối tới tôi?** Đây là xác thực caller service/workload. Ví dụ `api-gateway` có đúng là workload được cấp danh tính không?
-2. **Người dùng hoặc chủ thể cuối cùng có được phép thực hiện hành động trên tài nguyên này không?** Đây là authorization end-user-to-resource. Ví dụ khách hàng A có được đọc đơn hàng `ORD-200` không?
+1. **Who is connecting to me?** This is caller service/workload authentication. For example, is `api-gateway` truly the workload issued that identity?
+2. **Is the end user or ultimate subject permitted to perform this action on this resource?** This is end-user-to-resource authorization. For example, is customer A allowed to read order `ORD-200`?
 
-Hai câu hỏi có thể được thể hiện như sau:
+The two questions can be represented as follows:
 
-| Lớp | Chủ thể được xác minh | Điều được chứng minh | Điều chưa được chứng minh |
+| Layer | Verified Principal | What Is Proven | What Is Not Proven |
 |---|---|---|---|
-| Service authentication | `api-gateway` hoặc `order-service` | Caller là workload được tin cậy | Người dùng cuối có quyền trên mọi object |
-| Service authorization | Service principal | Service được gọi API/chức năng nào | User được truy cập tài nguyên nào |
-| End-user authentication | User A | Danh tính người dùng đã được xác minh | User A được phép làm mọi thao tác |
-| End-user-to-resource authorization | User A + action + object | User A được phép làm hành động cụ thể trên object cụ thể | Các quyền khác hoặc object khác |
+| Service authentication | `api-gateway` or `order-service` | Caller is a trusted workload | End user has permission on every object |
+| Service authorization | Service principal | Which API/capability the service may invoke | Which resources a user may access |
+| End-user authentication | User A | User identity has been verified | User A is allowed to perform every operation |
+| End-user-to-resource authorization | User A + action + object | User A is permitted to perform a specific action on a specific object | Other permissions or other objects |
 
-Ví dụ, `document-service` có thể cho phép `order-service` gọi endpoint tải tài liệu. Quyền gọi service đó là điều kiện cần để giao tiếp nội bộ. Khi request yêu cầu `invoiceId=INV-200`, service vẫn phải xác minh user cuối có quyền xem invoice đó, hoặc có một chính sách ủy quyền rõ ràng cho phép service thực hiện thay mặt user.
+For example, `document-service` may allow `order-service` to call the document download endpoint. That service permission is a prerequisite for internal communication. When a request asks for `invoiceId=INV-200`, the service must still verify that the end user has permission to view that invoice, or that an explicit authorization policy allows the service to act on the user's behalf.
 
-**Không suy ra quyền người dùng từ việc service caller đã được xác thực.** Nội bộ, private network, mTLS hay API Gateway không làm mất yêu cầu kiểm tra quyền trên từng tài nguyên.
+**Never infer user permissions from the fact that the calling service was authenticated.** Internal traffic, private networks, mTLS, or an API Gateway do not eliminate the need to verify permissions on every resource.
 
-## 2. Ví dụ luồng microservices và điểm dễ bỏ sót
+## 2. Microservices Flow Example and Common Oversight
 
-Giả sử ứng dụng bán hàng có luồng:
+Consider a retail application with the following flow:
 
 ```mermaid
 flowchart LR
-    U[Khách hàng A] --> G[API Gateway]
+    U[Customer A] --> G[API Gateway]
     G --> O[Order Service]
     O --> D[Document Service]
     D --> S[(Document Storage)]
 ```
 
-Khách hàng A gửi request xem hóa đơn của một đơn hàng. Gateway xác thực user và gọi `order-service`; `order-service` xác thực gateway và gọi `document-service`; document service đọc file từ storage.
+Customer A sends a request to view an order's invoice. The gateway authenticates the user and calls `order-service`; `order-service` authenticates the gateway and calls `document-service`; the document service reads the file from storage.
 
-Một triển khai sai có thể diễn ra như sau:
+A flawed implementation can unfold like this:
 
-1. Gateway xác thực user A.
-2. Gateway gọi order service bằng service token của gateway.
-3. Order service gọi document service bằng service token có quyền đọc mọi hóa đơn.
-4. Document service nhận `invoiceId` và chỉ kiểm tra service token.
-5. Nếu caller thay invoice ID thành hóa đơn của user B, document service vẫn trả file.
+1. The gateway authenticates user A.
+2. The gateway calls order service using the gateway's service token.
+3. Order service calls document service using a service token permitted to read all invoices.
+4. Document service receives `invoiceId` and checks only the service token.
+5. If a caller changes the invoice ID to user B's invoice, document service still returns the file.
 
-Trong chuỗi này, từng service đều xác thực caller đúng. Lỗi nằm ở chỗ quyền service đã bị dùng thay cho quyền của người dùng cuối. `document-service` trở thành một **confused deputy**: nó có quyền rộng và bị điều khiển để sử dụng quyền đó cho một request không được user cuối cho phép.
+In this chain, every service authenticated its caller properly. The flaw is that service permissions were substituted for end-user permissions. `document-service` became a **confused deputy**: it holds broad authority and is steered into exercising that authority for a request the end user was not authorized to make.
 
-### 2.1. Confused deputy trong service nội bộ
+### 2.1. Confused Deputy in Internal Services
 
-Confused deputy xảy ra khi một thành phần có thẩm quyền cao thực hiện hành động bằng quyền của chính nó nhưng không xác minh người yêu cầu có quyền tương ứng. Một service nội bộ có thể có quyền đọc tất cả tài liệu để hoàn thành công việc của hệ thống. Nếu endpoint nhận object ID tùy ý và tin rằng caller service đã được phép, attacker có thể lợi dụng service đó làm trung gian truy cập dữ liệu.
+Confused deputy happens when a highly privileged component performs an action using its own authority without verifying that the requester holds corresponding permission. An internal service may hold permission to read all documents to fulfill system tasks. If an endpoint accepts an arbitrary object ID and trusts that the calling service is authorized, an attacker can abuse that service as an intermediary to access data.
 
-Các dấu hiệu rủi ro:
+Risk indicators:
 
-- Service dùng một service account có quyền rộng cho mọi request của mọi end user.
-- Downstream chỉ nhận `userId` hoặc `tenantId` trong header do upstream tự đặt mà không xác minh nguồn.
-- Service kiểm tra `scope=document:read` nhưng không kiểm tra quyền trên document cụ thể.
-- Gateway đã kiểm tra quyền ở endpoint đầu tiên, nhưng downstream cho phép truy cập object khác bằng ID mới.
-- Worker hoặc internal API được coi là đáng tin chỉ vì nằm trong private network.
+- A service uses one broadly privileged service account for all requests from all end users.
+- Downstream receives only `userId` or `tenantId` in headers set by upstream without verifying provenance.
+- A service checks `scope=document:read` without checking permissions on the specific document.
+- The gateway checked permissions on the initial endpoint, but downstream allows accessing another object via a different ID.
+- Workers or internal APIs are trusted solely because they sit in a private network.
 
-## 3. Phân biệt các loại danh tính trong chuỗi gọi
+## 3. Distinguishing Identity Types Across the Call Chain
 
-Một request nhiều tầng có thể có nhiều danh tính cùng lúc. Thiết kế nên giữ rõ các vai trò sau:
+A multi-hop request can involve multiple identities simultaneously. The design should keep these roles distinct:
 
-- **End user / subject:** người dùng cuối mà hành động phục vụ hoặc tác động tới, ví dụ `user-A`.
-- **Actor / calling service:** workload trực tiếp gửi request, ví dụ `order-service`.
-- **Client application:** ứng dụng hoặc gateway khởi tạo luồng OAuth, ví dụ `web-bff`.
-- **Resource server / audience:** service nhận token và quyết định có chấp nhận token cho API của mình hay không, ví dụ `document-service`.
-- **Resource:** object cụ thể, ví dụ invoice `INV-200` thuộc tenant `T-1`.
+- **End user / subject:** the end user whom the action serves or affects, e.g., `user-A`.
+- **Actor / calling service:** the workload directly sending the request, e.g., `order-service`.
+- **Client application:** the application or gateway initiating the OAuth flow, e.g., `web-bff`.
+- **Resource server / audience:** the service receiving the token and deciding whether to accept it for its API, e.g., `document-service`.
+- **Resource:** the specific object, e.g., invoice `INV-200` belonging to tenant `T-1`.
 
-Trong một luồng delegated, document service có thể cần biết cả user A và order service đang hành động thay mặt user A. Việc chỉ giữ user ID làm mất thông tin về actor; chỉ giữ service ID lại làm mất chủ thể cuối cùng. Cả hai thông tin có thể cần cho authorization và audit.
+In a delegated flow, document service may need to know both user A and that order service is acting on behalf of user A. Retaining only the user ID loses actor information; retaining only the service ID loses the ultimate subject. Both pieces of information may be required for authorization and auditing.
 
-Một quyết định quyền có thể mô tả như sau:
+An authorization decision can be expressed as:
 
 ```text
 subject = user-A
@@ -92,97 +92,97 @@ action  = invoice:read
 resource = invoice INV-200
 context = tenant T-1, request-id R-123
 
-ALLOW khi:
-  actor được phép gọi document-service cho hành động delegated này
-  AND subject có quyền invoice:read
-  AND invoice INV-200 thuộc phạm vi subject được truy cập
-  AND các điều kiện nghiệp vụ hiện tại đều hợp lệ
+ALLOW when:
+  actor is permitted to call document-service for this delegated action
+  AND subject has invoice:read permission
+  AND invoice INV-200 belongs to the subject's accessible scope
+  AND current business conditions are valid
 ```
 
-Chính sách có thể cho phép một service xử lý thay mặt user, nhưng phải giới hạn service, action, audience và phạm vi dữ liệu. Không nên biến service account thành chủ thể thay thế cho tất cả người dùng.
+Policies can allow a service to act on behalf of a user, but must constrain the service, action, audience, and data scope. Do not turn a service account into a universal stand-in for all users.
 
-## 4. Truyền ngữ cảnh người dùng qua service một cách đáng tin cậy
+## 4. Reliably Propagating User Context Across Services
 
-Downstream cần nhận được bằng chứng đáng tin cậy về chủ thể cuối cùng và phạm vi ủy quyền. Có một số mẫu triển khai phổ biến; lựa chọn phụ thuộc kiến trúc, IdP và mô hình quyền.
+Downstream services need trustworthy proof of the ultimate subject and delegated scope. Several common implementation patterns exist; the choice depends on architecture, IdP, and permission model.
 
-### 4.1. Token relay — chuyển tiếp access token của user
+### 4.1. Token Relay — Forwarding the User's Access Token
 
-Gateway hoặc BFF chuyển tiếp access token của người dùng tới downstream. Downstream tự xác minh chữ ký, issuer, audience, thời hạn và scope/claim cần thiết rồi áp dụng policy trên object.
+The gateway or BFF forwards the user's access token downstream. Downstream independently verifies signature, issuer, audience, expiration, and required scopes/claims, then enforces object policies.
 
-Ưu điểm là downstream có thể đánh giá quyền theo user mà không cần tin một header user ID tự khai báo. Tuy nhiên:
+The advantage is that downstream can evaluate permissions by user without trusting a self-declared user ID header. However:
 
-- Token phải có audience phù hợp với resource server nhận nó. Token chỉ dành cho gateway không mặc nhiên dùng được ở document service.
-- Scope phải đủ hẹp cho API và action cần thiết.
-- Không chuyển tiếp token đến service không nằm trong luồng tin cậy hoặc không cần dữ liệu đó.
-- Không ghi token vào log, URL hoặc message không được bảo vệ.
-- Downstream vẫn phải kiểm tra quyền trên object; token hợp lệ không tự cấp quyền cho mọi ID.
+- The token must carry an audience matching the receiving resource server. A token meant only for the gateway cannot implicitly be used at document service.
+- Scopes must be narrow enough for the target API and action.
+- Do not forward tokens to services outside the trust flow or that do not need that data.
+- Do not write tokens into logs, URLs, or unprotected messages.
+- Downstream must still check permissions on the object; a valid token does not grant access to every ID.
 
-Không dùng ID token dành cho client đăng nhập làm access token để gọi API. Resource server cần access token được phát hành cho audience phù hợp.
+Do not use an ID token intended for client login as an access token to call APIs. Resource servers require an access token issued for the appropriate audience.
 
-### 4.2. Token exchange / delegated token
+### 4.2. Token Exchange / Delegated Tokens
 
-Khi access token ban đầu không có audience hoặc scope phù hợp cho downstream, một thành phần được phép có thể yêu cầu authorization server phát hành token mới dành cho resource server đó. Token mới thể hiện chủ thể cuối cùng và phạm vi quyền được ủy quyền, đồng thời có thể ghi nhận actor/caller theo mô hình của hệ thống.
+When the initial access token lacks the audience or scopes needed downstream, an authorized component can ask the authorization server to issue a new token for that resource server. The new token represents the ultimate subject and delegated permission scope, and may record the actor/caller per the system's model.
 
-Với OAuth 2.0 Token Exchange (RFC 8693), một service có thể trao đổi token đầu vào để lấy token cho audience/scope downstream. Cần cấu hình authorization server để giới hạn client được phép exchange, subject token, actor token, resource/audience và scope được cấp. Không phải mọi hệ thống OAuth đều hỗ trợ token exchange; không tự tạo token giả bằng cách sao chép claim hoặc ký lại token người dùng trong service.
+With OAuth 2.0 Token Exchange (RFC 8693), a service can exchange an incoming token for one carrying downstream audience/scopes. Configure the authorization server to constrain which clients may perform exchanges, subject tokens, actor tokens, target resources/audiences, and granted scopes. Not every OAuth system supports token exchange; never fabricate tokens by copying claims or re-signing user tokens inside a service.
 
-Ví dụ về ý định của luồng:
+Conceptual flow intent:
 
 ```text
-Access token ban đầu:
+Initial access token:
   subject = user-A
   audience = order-api
   scope = order:read
 
-Order service exchange token:
+Order service exchanges token:
   requested audience = document-api
   requested scope = invoice:read
 
-Delegated token được cấp:
+Issued delegated token:
   subject = user-A
-  actor/client = order-service (theo profile token của hệ thống)
+  actor/client = order-service (per system token profile)
   audience = document-api
   scope = invoice:read
 ```
 
-Ví dụ chỉ minh họa nội dung logic; tên claim và cách biểu diễn actor phụ thuộc profile token/authorization server. Document service phải xác minh token và vẫn kiểm tra invoice cụ thể.
+This example illustrates logical intent only; claim names and actor representation depend on the token profile and authorization server. Document service must verify the token and still validate the specific invoice.
 
-### 4.3. Service token kết hợp user context đã xác minh
+### 4.3. Service Token Combined with Verified User Context
 
-Một số kiến trúc dùng service access token để xác thực workload và truyền user context riêng. Cách này chỉ an toàn khi user context có nguồn gốc được xác minh bằng cơ chế mật mã hoặc một trust boundary chặt chẽ.
+Some architectures use a service access token to authenticate the workload while passing user context separately. This is safe only when user context provenance is verified cryptographically or via a strict trust boundary.
 
-Ví dụ, gateway có thể tạo assertion có chữ ký chứa subject, tenant, audience, thời hạn ngắn và request ID; downstream xác minh chữ ký bằng khóa tin cậy và ràng buộc assertion với service caller. Nếu chỉ gửi `X-User-Id: user-A`, `X-Tenant-Id: T-1` qua HTTP mà không bảo đảm header đến từ gateway đáng tin, bất kỳ caller nào có thể giả mạo chúng.
+For instance, a gateway can create a signed assertion containing subject, tenant, audience, short expiry, and request ID; downstream verifies the signature with a trusted key and binds the assertion to the calling service. Simply sending `X-User-Id: user-A`, `X-Tenant-Id: T-1` over HTTP without ensuring headers came from a trusted gateway allows any caller to spoof them.
 
-Nếu dùng header nội bộ:
+If using internal headers:
 
-- Gateway phải xóa các header cùng tên do client bên ngoài gửi trước khi tự tạo header tin cậy.
-- Chỉ chấp nhận header qua kết nối và danh tính service được xác thực.
-- Ràng buộc assertion với audience, thời hạn, request hoặc nonce phù hợp để giảm replay.
-- Bảo đảm mọi đường truy cập downstream đều đi qua lớp tạo context đáng tin cậy.
-- Không coi user ID là bằng chứng quyền; service vẫn cần policy check.
+- The gateway must strip same-named headers sent by external clients before generating trusted headers.
+- Accept headers only over authenticated connections and service identities.
+- Bind assertions to audience, expiration, request, or nonce as appropriate to reduce replay.
+- Ensure all downstream access paths pass through the trusted context-creation layer.
+- Never treat user ID as proof of permission; the service must still perform policy checks.
 
-Token delegation thường dễ chuẩn hóa hơn khi nhiều service và nhiều đội phát triển cùng tham gia. Header context có thể phù hợp trong một boundary hẹp, nhưng cần hợp đồng và xác minh rõ ràng.
+Token delegation is usually easier to standardize when multiple services and teams are involved. Header context can work inside a narrow boundary, but requires an explicit contract and strict verification.
 
-### 4.4. Khi nào dùng client credentials?
+### 4.4. When to Use Client Credentials?
 
-OAuth 2.0 Client Credentials phù hợp khi service thực hiện công việc bằng quyền của chính workload, không có end user cụ thể cần được ủy quyền. Ví dụ, job định kỳ tổng hợp số liệu hệ thống hoặc service health check.
+OAuth 2.0 Client Credentials is appropriate when a service performs work using its own workload privileges without a specific end user to delegate for. Examples include scheduled system aggregation jobs or service health checks.
 
-Nếu một user khởi tạo hành động trên dữ liệu của họ, client credentials đơn thuần không mang quyền user. Khi đó cần token delegated hoặc một cơ chế user context có xác minh và policy tương đương. Không nên lấy service token có scope rộng rồi truyền `userId` trong body để giả lập quyền user.
+When a user initiates an action on their own data, pure client credentials does not carry user permissions. In those cases, use delegated tokens or a verified user context mechanism with equivalent policy enforcement. Never obtain a broadly scoped service token and pass `userId` in the request body to simulate user permissions.
 
-## 5. Kiểm tra authorization ở service sở hữu tài nguyên
+## 5. Enforcing Authorization at the Resource-Owning Service
 
-Service sở hữu dữ liệu hoặc là resource server chịu trách nhiệm cuối cùng cho việc truy cập dữ liệu phải thực thi policy phù hợp. Gateway có thể kiểm tra token, route và quyền chức năng ở mức tổng quát, nhưng không nên là nơi duy nhất quyết định user có quyền trên mọi object downstream.
+The data-owning service or final resource server responsible for data access must enforce the appropriate policies. A gateway may validate tokens, routes, and coarse functional permissions, but should not be the sole decider of whether a user is authorized for every downstream object.
 
-Một thứ tự xử lý thường dùng:
+A typical processing order:
 
-1. Xác minh caller service/workload bằng mTLS, access token hoặc cơ chế workload identity.
-2. Xác minh user context/delegated token: issuer, chữ ký, audience, thời hạn và claim cần thiết.
-3. Xác định subject, actor, tenant và action từ dữ liệu đã xác minh.
-4. Kiểm tra service actor được phép thực hiện loại delegated call này.
-5. Truy vấn object trong phạm vi tenant/owner/relationship có thể truy cập.
-6. Kiểm tra quyền end-user trên object và action, cùng trạng thái nghiệp vụ.
-7. Chỉ trả về các property được phép; ghi audit với subject và actor phù hợp.
+1. Verify the calling service/workload via mTLS, access token, or workload identity mechanism.
+2. Verify user context/delegated token: issuer, signature, audience, expiration, and required claims.
+3. Extract subject, actor, tenant, and action from the verified data.
+4. Verify that the service actor is allowed to make this type of delegated call.
+5. Query the object within the accessible tenant/owner/relationship scope.
+6. Check end-user permissions on the object and action, along with business state.
+7. Return only permitted properties; audit with the appropriate subject and actor.
 
-Ví dụ minh họa Spring Boot:
+Illustrative Spring Boot example:
 
 ```java
 @GetMapping("/invoices/{id}")
@@ -204,147 +204,147 @@ public InvoiceResponse getInvoice(
 }
 ```
 
-`DelegatedUserPrincipal` là kiểu principal minh họa được tạo sau khi token/assertion đã được xác minh. `subject()` đại diện user cuối; `actor()` ghi nhận service đang gọi. `@PreAuthorize` kiểm tra quyền chức năng; `requireCanReadInvoice` kiểm tra quyền trên invoice cụ thể và quan hệ hiện tại. Nếu hệ thống dùng một token service riêng cùng signed user assertion, principal phải được tạo từ cả hai bằng chứng đã xác minh.
+`DelegatedUserPrincipal` is an illustrative principal type constructed after tokens/assertions are verified. `subject()` represents the end user; `actor()` records the calling service. `@PreAuthorize` enforces functional permission; `requireCanReadInvoice` checks permission on the specific invoice and current relationship. If the system uses a separate service token alongside a signed user assertion, the principal must be built from both verified proofs.
 
-Không được chỉ kiểm tra `principal.actor() == "order-service"` rồi trả mọi invoice. Việc service được phép gọi API không có nghĩa mọi subject hoặc object đều hợp lệ.
+Never check only `principal.actor() == "order-service"` and return every invoice. The fact that a service is allowed to call the API does not mean every subject or object is valid.
 
-## 6. Chống confused deputy và quyền service quá rộng
+## 6. Preventing Confused Deputy and Overly Broad Service Privileges
 
-Một service có thể cần quyền kỹ thuật rộng để phục vụ nhiều người dùng, nhưng quyền đó phải được giới hạn theo ngữ cảnh request. Các biện pháp quan trọng:
+A service may require broad technical capabilities to serve many users, yet those privileges must be bounded per request context. Key safeguards:
 
-- Cấp scope service tối thiểu theo API và action; tránh `admin:*` hoặc quyền đọc mọi dữ liệu nếu không cần.
-- Tách endpoint vận hành nội bộ khỏi endpoint phục vụ user; áp dụng policy và workload identity riêng.
-- Kiểm tra actor service có được phép đại diện cho subject/action này không.
-- Giới hạn delegated token theo audience, scope, thời hạn và resource nếu hệ thống hỗ trợ.
-- Không chấp nhận `userId`, `tenantId`, `ownerId` hoặc role tùy ý từ body/header bên ngoài.
-- Không để downstream suy ra quyền user từ tên service, network zone hoặc service account.
-- Giữ audit trail để biết cả ai yêu cầu và service nào thực hiện.
+- Grant minimal service scopes per API and action; avoid `admin:*` or read-all permissions unless necessary.
+- Separate internal operational endpoints from user-facing endpoints; enforce distinct policies and workload identities.
+- Verify that the service actor is permitted to represent this subject/action.
+- Constrain delegated tokens by audience, scope, lifetime, and resource where supported.
+- Never accept arbitrary `userId`, `tenantId`, `ownerId`, or roles from external bodies/headers.
+- Never let downstream infer user permissions from service names, network zones, or service accounts.
+- Maintain an audit trail identifying both who requested and which service executed.
 
-Ví dụ, `report-service` có thể được phép tạo báo cáo cho user, nhưng không được tự ý export mọi tenant. Request cần chứa subject đã xác minh; query phải giới hạn dữ liệu theo quyền của subject; quyền export có thể là action riêng so với quyền xem dashboard.
+For example, `report-service` may be permitted to generate reports for a user, but must not arbitrarily export all tenants. Requests must contain a verified subject; queries must restrict data to the subject's permissions; export may be a separate action from dashboard viewing.
 
-## 7. Nhiều hop và delegation chain
+## 7. Multi-Hop Calls and Delegation Chains
 
-Một request có thể đi qua `web-bff → order-service → document-service → storage-adapter`. Cần quyết định rõ service nào giữ token user, service nào được phép exchange token và service nào chỉ nhận tác vụ hệ thống.
+A request may traverse `web-bff → order-service → document-service → storage-adapter`. Decide explicitly which services hold user tokens, which services are allowed to exchange tokens, and which services only receive system tasks.
 
-Nguyên tắc thiết kế:
+Design principles:
 
-1. Giữ nguyên chủ thể cuối cùng trong suốt luồng delegated; không thay user A bằng service account ở hop sau nếu hành động vẫn được thực hiện thay mặt A.
-2. Mỗi downstream nhận token có audience phù hợp với chính nó, không dùng một token audience rộng cho mọi service.
-3. Actor/caller cần được ghi nhận để audit và policy có thể giới hạn service được phép hành động.
-4. Không mở rộng scope khi exchange token; downstream chỉ nhận quyền tối thiểu cần thiết.
-5. Nếu một hop chuyển sang công việc hệ thống độc lập, xác định rõ điểm chuyển từ delegated action sang system action và ghi lại nguồn khởi tạo.
-6. Khi không thể chứng minh user context hoặc delegation chain, từ chối truy cập nhạy cảm theo nguyên tắc deny by default.
+1. Preserve the ultimate subject throughout the delegated flow; do not replace user A with a service account at a later hop if the action is still performed on A's behalf.
+2. Each downstream service receives a token with an audience tailored to itself, rather than one broad-audience token across all services.
+3. Actor/caller must be recorded so auditing and policies can restrict which services may act.
+4. Never widen scopes when exchanging tokens; downstream receives only the minimum required permissions.
+5. If a hop transitions into independent system work, clearly mark the boundary from delegated action to system action and record the origin.
+6. When user context or the delegation chain cannot be proven, deny sensitive access per deny by default.
 
-Không phải mọi hop đều phải mang toàn bộ thông tin cá nhân người dùng. Chỉ truyền các claim cần cho quyết định quyền và audit; tránh lan truyền dữ liệu nhạy cảm không cần thiết.
+Not every hop needs to carry full personal user details. Propagate only the claims needed for authorization decisions and auditing; avoid spreading unnecessary sensitive data.
 
-## 8. Tác vụ bất đồng bộ và message queue
+## 8. Asynchronous Tasks and Message Queues
 
-Một request có thể tạo message để xử lý sau. Khi đó, HTTP request ban đầu kết thúc trước khi worker truy cập tài nguyên. Nếu message chỉ lưu service account hoặc `orderId`, worker có thể thực hiện bằng quyền quá rộng và mất thông tin người yêu cầu.
+A request may emit a message for deferred processing. In that case, the original HTTP request ends before a worker accesses resources. If the message stores only a service account or `orderId`, the worker may execute with overly broad privileges and lose requester context.
 
-Message cần mang đủ provenance để xác minh:
+Messages must carry sufficient verifiable provenance:
 
-- Actor/user đã khởi tạo hành động và tenant liên quan.
-- Service tạo message và định danh correlation/request.
-- Action được yêu cầu, object hoặc phạm vi object.
-- Bằng chứng delegation hoặc reference đến authorization context có thể xác minh.
-- Thời điểm tạo, thời hạn và chính sách xử lý khi quyền thay đổi.
+- Initiating actor/user and associated tenant.
+- Message-producing service and correlation/request identifier.
+- Requested action, object, or object scope.
+- Verifiable delegation proof or reference to an authorization context.
+- Creation time, expiration, and policy for handling permission changes.
 
-Không đưa raw bearer token vào queue mặc định. Token có thể hết hạn trước lúc worker chạy, bị lưu lâu trong broker hoặc xuất hiện trong công cụ quản trị. Có thể dùng signed message/assertion có thời hạn, token exchange tại thời điểm thực thi hoặc lưu một authorization grant tham chiếu được bảo vệ.
+Do not put raw bearer tokens into queues by default. Tokens can expire before the worker runs, linger in brokers, or appear in admin tooling. Use time-bounded signed messages/assertions, execution-time token exchange, or a protected reference to an authorization grant.
 
-Trước khi worker thực hiện thao tác nhạy cảm, hãy xác minh nguồn message và kiểm tra lại điều kiện quyền có thể thay đổi như owner, membership, assignment, trạng thái tài nguyên hoặc việc user bị khóa. Nếu nghiệp vụ quy định quyền được chốt tại thời điểm submit, cần lưu bằng chứng quyết định, policy version và phạm vi đã duyệt; không tự mặc định rằng quyền cũ luôn còn hiệu lực.
+Before a worker performs a sensitive operation, verify message provenance and re-check mutable authorization conditions such as owner, membership, assignment, resource state, or whether the user was locked. If business rules lock permissions at submission time, store decision evidence, policy version, and approved scope; never assume old permissions stay valid indefinitely.
 
-Với tác vụ thuần hệ thống như dọn dữ liệu hết hạn, dùng system principal và policy riêng. Không gán một user ngẫu nhiên hoặc service account chung để làm cho thao tác trông giống delegated request.
+For purely system tasks such as purging expired data, use a dedicated system principal and policy. Do not assign an arbitrary user or generic service account to make the operation look like a delegated request.
 
-## 9. Cache và dữ liệu trả về trong luồng delegated
+## 9. Caching and Returned Data in Delegated Flows
 
-Response phụ thuộc user/tenant phải được cache theo đúng phạm vi. Cache key chỉ chứa URL hoặc object ID có thể làm user A nhận response đã tạo cho user B. Cache cần phân biệt subject, tenant, scope hoặc policy context khi các yếu tố đó làm thay đổi kết quả; với dữ liệu nhạy cảm có thể chọn `private, no-store`.
+Responses that depend on user/tenant must be scoped properly when cached. Cache keys containing only URLs or object IDs can cause user A to receive responses generated for user B. Caches must vary by subject, tenant, scope, or policy context whenever those factors change the output; for sensitive data, choose `private, no-store`.
 
-Nếu cache lưu quyết định authorization, cần xác định thời hạn, invalidation và tác động khi role, assignment, membership hoặc owner thay đổi. Không dùng một quyết định allow cũ vô thời hạn. Một lựa chọn an toàn là cache dữ liệu nền nhưng đánh giá lại quyền trước khi trả response.
+If caching authorization decisions, define lifetime, invalidation, and behavior when roles, assignments, memberships, or ownership change. Never reuse stale allow decisions indefinitely. A safer option is caching underlying data while re-evaluating permissions before returning responses.
 
-Downstream cũng cần lọc property theo quyền của subject. Ví dụ, order service có thể được phép đọc toàn bộ invoice để tính toán, nhưng response trả về user chỉ được chứa trường họ được phép xem. Quyền service đọc dữ liệu phục vụ xử lý nội bộ không tự động cho phép chuyển toàn bộ dữ liệu đó ra ngoài.
+Downstream must also filter properties based on the subject's permissions. For example, order service may be allowed to read full invoices for calculation, while responses returned to the user include only fields the user is permitted to view. A service's permission to read data for internal processing does not automatically allow exposing all that data externally.
 
-## 10. Audit và giám sát end-user-to-resource authorization
+## 10. Auditing and Monitoring End-User-to-Resource Authorization
 
-Audit log cần giữ được hai chiều danh tính:
+Audit logs must preserve both identity dimensions:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| `subject_id` | `user-A` | Ai là người dùng cuối được đại diện |
-| `actor_service` | `order-service` | Service nào trực tiếp thực hiện request |
-| `client_id` | `web-bff` | Ứng dụng/client khởi tạo luồng |
-| `action` | `invoice:read` | Hành động được yêu cầu |
-| `resource_type`, `resource_id` | `invoice`, `INV-200` | Object được truy cập |
-| `tenant_id` | `T-1` | Phạm vi tenant đã xác minh |
-| `decision` | `ALLOW` hoặc `DENY` | Kết quả policy |
-| `request_id` | `R-123` | Liên kết các hop trong cùng request |
+| `subject_id` | `user-A` | Who is the represented end user |
+| `actor_service` | `order-service` | Which service directly sent the request |
+| `client_id` | `web-bff` | Application/client initiating the flow |
+| `action` | `invoice:read` | Requested action |
+| `resource_type`, `resource_id` | `invoice`, `INV-200` | Accessed object |
+| `tenant_id` | `T-1` | Verified tenant scope |
+| `decision` | `ALLOW` or `DENY` | Policy outcome |
+| `request_id` | `R-123` | Links hops within the same request |
 
-Không ghi access token, refresh token, secret hoặc toàn bộ payload nhạy cảm. Log từ nhiều service nên dùng correlation ID để tái dựng chuỗi gọi, nhưng phải bảo đảm dữ liệu log được bảo vệ và quyền đọc phù hợp.
+Do not log access tokens, refresh tokens, secrets, or full sensitive payloads. Logs across services should share correlation IDs to reconstruct call chains, while ensuring log data is protected with appropriate read access controls.
 
-Theo dõi các tín hiệu như một service account truy cập nhiều tenant bất thường, service caller được phép nhưng end user thường xuyên bị deny, số lần token exchange tăng đột biến, audience/scope sai, hoặc một actor gọi nhiều object ID không liên quan. Phân tích cả subject lẫn actor để phát hiện confused deputy và lạm dụng quyền service.
+Monitor signals such as a service account accessing an unusual number of tenants, an authorized calling service experiencing frequent end-user denials, spikes in token exchanges, wrong audiences/scopes, or an actor querying many unrelated object IDs. Analyze both subject and actor to detect confused deputy patterns and service privilege abuse.
 
-## 11. Kiểm thử service authorization và end-user authorization
+## 11. Testing Service Authorization and End-User Authorization
 
-Test phải tách hai lớp quyền để tránh kết luận sai. Một service caller hợp lệ và một user có quyền trên object là hai điều kiện độc lập.
+Tests must separate both permission layers to avoid false confidence. A valid calling service and a user authorized on an object are independent requirements.
 
-| Service caller | End user | Object | Kết quả mong đợi |
+| Service Caller | End User | Object | Expected Result |
 |---|---|---|---|
-| Không hợp lệ | User có quyền | Object thuộc user | Từ chối ở lớp service authentication/authorization |
-| Hợp lệ | User chưa xác thực hoặc delegated context không hợp lệ | Object bất kỳ | Từ chối |
-| Hợp lệ | User hợp lệ, có quyền | Object trong phạm vi user | Cho phép |
-| Hợp lệ | User hợp lệ, không có quyền | Object thuộc user khác | Từ chối dù service caller có quyền đọc API |
-| Hợp lệ | User có scope chức năng nhưng không có quyền object | Object ngoài tenant/assignment | Từ chối |
-| Hợp lệ | User có quyền đọc | Gọi action approve/refund | Từ chối nếu thiếu action permission |
-| Hợp lệ | User context bị giả mạo qua header | Object bất kỳ | Từ chối; header bên ngoài không được tin |
-| Hợp lệ | Token sai audience/issuer/hết hạn | Object bất kỳ | Từ chối |
-| Hợp lệ | User bị thu hồi membership trước worker chạy | Object đã đổi phạm vi | Xử lý theo policy thời điểm thực thi; không tự động allow |
-| Hợp lệ | User có quyền ở tenant A | Object thuộc tenant B | Từ chối, không lộ dữ liệu |
+| Invalid | Authorized user | User's object | Denied at service authentication/authorization layer |
+| Valid | Unauthenticated user or invalid delegated context | Any object | Denied |
+| Valid | Valid, authorized user | Object within user scope | Allowed |
+| Valid | Valid, unauthorized user | Another user's object | Denied even if service caller has API read permission |
+| Valid | User has functional scope without object permission | Object outside tenant/assignment | Denied |
+| Valid | User has read permission | Calls approve/refund action | Denied for missing action permission |
+| Valid | User context spoofed via header | Any object | Denied; external headers are untrusted |
+| Valid | Wrong-audience/issuer/expired token | Any object | Denied |
+| Valid | User membership revoked before worker runs | Object scope changed | Handled per execution-time policy; never auto-allowed |
+| Valid | User authorized in tenant A | Object in tenant B | Denied, no data leakage |
 
-Các bài test cụ thể nên gồm:
+Specific test cases should include:
 
-- Gọi trực tiếp downstream bằng service identity không hợp lệ.
-- Gọi downstream bằng service identity hợp lệ nhưng user context thiếu hoặc sai.
-- Gửi user A và object của user B qua cùng service account; xác minh bị từ chối.
-- Thử thay `userId`, `tenantId`, `ownerId` trong body và các header do client kiểm soát.
-- Dùng token đúng chữ ký nhưng sai audience hoặc scope.
-- Kiểm tra token exchange không thể yêu cầu scope lớn hơn quyền được cấp.
-- Kiểm tra actor service không được phép thực hiện delegated action ngoài allowlist.
-- Kiểm tra mọi hop giữ đúng subject, actor và request ID.
-- Kiểm tra batch, file download, export, GraphQL và async worker.
-- Kiểm tra response, cache và audit không làm lộ dữ liệu chéo user/tenant.
+- Calling downstream directly with an invalid service identity.
+- Calling downstream with a valid service identity but missing or invalid user context.
+- Sending user A with user B's object through the same service account; verify denial.
+- Tampering with `userId`, `tenantId`, and `ownerId` in request bodies and client-controlled headers.
+- Using validly signed tokens with wrong audience or scope.
+- Verifying token exchange cannot request scopes broader than granted permissions.
+- Verifying actor services cannot perform delegated actions outside the allowlist.
+- Verifying every hop preserves subject, actor, and request ID.
+- Testing batch operations, file downloads, exports, GraphQL, and async workers.
+- Verifying responses, caches, and audits do not leak data across users/tenants.
 
-Với test tích hợp, dùng service credential và user fixture riêng. Test quan trọng nhất là: **service caller hợp lệ nhưng user cuối không có quyền trên object** phải bị từ chối, và database/response không được có side effect trái phép.
+In integration tests, use dedicated service credentials and user fixtures. The most critical test is: **valid calling service but unauthorized end user for the object** must be denied, and neither the database nor the response may exhibit unauthorized side effects.
 
-## 12. Status code và xử lý lỗi
+## 12. Status Codes and Error Handling
 
-Tùy kiến trúc, có thể phân biệt các lỗi:
+Depending on architecture, distinguish errors as follows:
 
-- `401 Unauthorized`: thiếu hoặc token service/user không hợp lệ, hết hạn hay không xác minh được.
-- `403 Forbidden`: service hoặc end user đã được xác thực nhưng không có quyền thực hiện action.
-- `404 Not Found`: dùng khi chính sách cần che giấu sự tồn tại của object ngoài phạm vi caller.
-- `409 Conflict`: thao tác không phù hợp với trạng thái hiện tại của tài nguyên.
-- `429 Too Many Requests`: caller hoặc subject vượt quota/rate limit.
-- `5xx`: lỗi nội bộ hoặc phụ thuộc xác thực/ủy quyền không khả dụng; không tự động cho phép truy cập khi policy service gặp lỗi.
+- `401 Unauthorized`: missing, invalid, expired, or unverifiable service/user token.
+- `403 Forbidden`: service or end user is authenticated but lacks permission to perform the action.
+- `404 Not Found`: used when policy requires hiding the existence of objects outside the caller's scope.
+- `409 Conflict`: operation is incompatible with the resource's current state.
+- `429 Too Many Requests`: caller or subject exceeded quota/rate limit.
+- `5xx`: internal error or authentication/authorization dependency unavailable; never auto-allow access when policy services fail.
 
-Nếu authorization service hoặc token exchange endpoint tạm thời không khả dụng, các thao tác nhạy cảm nên fail closed. Không chuyển sang tin `X-User-Id` hoặc bỏ qua object check như một fallback. Thông báo lỗi cho client cần đủ dùng nhưng không tiết lộ token, claim nội bộ hoặc chi tiết policy nhạy cảm.
+If the authorization service or token exchange endpoint is temporarily unavailable, sensitive operations should fail closed. Never fall back to trusting `X-User-Id` or skipping object checks. Error messages returned to clients should be informative enough without disclosing tokens, internal claims, or sensitive policy details.
 
-## 13. Checklist thiết kế trước khi phát hành
+## 13. Pre-Release Design Checklist
 
-- [ ] Đã xác định rõ end user/subject và service actor trong từng luồng gọi.
-- [ ] Service authentication được thực hiện riêng với end-user authorization.
-- [ ] Token/assertion được xác minh chữ ký, issuer, audience, thời hạn và scope phù hợp.
-- [ ] Không dùng ID token thay access token để gọi API.
-- [ ] Không tin user ID/tenant ID tùy ý trong body hoặc header từ client.
-- [ ] Token relay hoặc token exchange có audience và scope tối thiểu cho từng downstream.
-- [ ] Service actor chỉ được phép thực hiện delegated action đã định nghĩa.
-- [ ] Service sở hữu tài nguyên kiểm tra quyền trên object, tenant, relationship và property.
-- [ ] Không suy ra quyền user từ mTLS, private network hoặc service account.
-- [ ] Chuỗi nhiều hop giữ subject, actor, request ID và provenance phù hợp.
-- [ ] Async worker xác minh nguồn message và xử lý quyền thay đổi theo policy.
-- [ ] Cache không chia sẻ response giữa user/tenant có phạm vi quyền khác nhau.
-- [ ] Audit ghi cả subject lẫn actor nhưng không lưu token/secret.
-- [ ] Có test service hợp lệ + user không có quyền trên object và các trường hợp giả mạo context.
-- [ ] Khi không xác minh được delegation hoặc policy, hệ thống từ chối thao tác nhạy cảm.
+- [ ] End user/subject and service actor are clearly defined in every call flow.
+- [ ] Service authentication is performed independently of end-user authorization.
+- [ ] Tokens/assertions are verified for signature, issuer, audience, expiration, and appropriate scope.
+- [ ] ID tokens are never used instead of access tokens to call APIs.
+- [ ] Arbitrary user IDs/tenant IDs in client bodies or headers are never trusted.
+- [ ] Token relay or token exchange enforces minimal audience and scope per downstream service.
+- [ ] Service actors are permitted to perform only explicitly defined delegated actions.
+- [ ] Resource-owning services verify permissions on object, tenant, relationship, and properties.
+- [ ] User permissions are never inferred from mTLS, private networks, or service accounts.
+- [ ] Multi-hop chains preserve subject, actor, request ID, and appropriate provenance.
+- [ ] Async workers verify message origin and handle permission changes per policy.
+- [ ] Caches never share responses between users/tenants with differing permission scopes.
+- [ ] Audit logs record both subject and actor without storing tokens/secrets.
+- [ ] Tests cover valid service + unauthorized user on object and context-spoofing scenarios.
+- [ ] When delegation or policy cannot be verified, the system denies sensitive operations.
 
-## Kết luận
+## Conclusion
 
-Service-to-service authentication chứng minh workload nào đang kết nối; nó không chứng minh end user được phép truy cập tài nguyên nào. Khi một service hành động thay mặt người dùng, hệ thống phải giữ được subject và actor đáng tin cậy, giới hạn delegation theo audience/scope/action và kiểm tra quyền trên từng object tại service sở hữu tài nguyên. Kiểm tra riêng hai lớp này giúp ngăn confused deputy, truy cập chéo người dùng và việc service account có quyền rộng bị lợi dụng qua API nội bộ.
+Service-to-service authentication proves which workload is connecting; it does not prove which resources the end user is permitted to access. When a service acts on behalf of a user, the system must preserve trustworthy subject and actor identities, constrain delegation by audience/scope/action, and verify per-object permissions at the resource-owning service. Enforcing both layers separately prevents confused deputy attacks, cross-user data access, and abuse of over-privileged service accounts through internal APIs.

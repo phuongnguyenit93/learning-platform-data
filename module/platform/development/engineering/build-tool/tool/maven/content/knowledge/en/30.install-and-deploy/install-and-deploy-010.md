@@ -1,10 +1,10 @@
-# Kiểm chứng artifact bằng một dự án tiêu thụ độc lập trong Maven
+# Verifying an Artifact with an Independent Consumer Project in Maven
 
-## 1. Mục tiêu
+## 1. Goal
 
-Một thư viện Java chạy `mvn clean verify` thành công trong repository của chính nó chưa chứng minh người dùng khác có thể tải và sử dụng artifact đó. Unit tests của producer có thể dùng class trực tiếp từ `target/classes`, trong khi một dự án bên ngoài cần **JAR, POM, Maven coordinates, dependencies bắc cầu và tài nguyên đóng gói** đúng.
+A Java library running `mvn clean verify` successfully in its own repository does not yet prove other users can download and use that artifact. The producer's unit tests can load classes directly from `target/classes`, whereas an external project requires accurate **JAR, POM, Maven coordinates, transitive dependencies, and packaged resources**.
 
-Cách kiểm chứng thực tế là tạo **independent consumer project** có `pom.xml` riêng, không nằm trong Maven Reactor của producer, không dùng `systemPath`, không truy cập source/target của producer và chỉ nhận thư viện bằng tọa độ:
+The practical verification method is creating an **independent consumer project** with its own `pom.xml`, outside the producer's Maven Reactor, without `systemPath`, without touching the producer's `src`/`target`, and receiving the library solely by coordinates:
 
 ```xml
 <dependency>
@@ -14,37 +14,37 @@ Cách kiểm chứng thực tế là tạo **independent consumer project** có 
 </dependency>
 ```
 
-Sau đó:
+Next:
 
-1. **Local install check:** producer chạy `mvn install` vào một Maven local repository thử nghiệm; consumer độc lập resolve từ đó và chạy tests.
-2. **Staged deploy check:** producer deploy JAR và POM lên một repository staging; consumer dùng **local repository sạch khác** để tải artifact và kiểm chứng giống người dùng thật.
-3. **Compatibility check:** consumer biên dịch, chạy API, đọc classpath resource, kiểm runtime dependency và xét binary/behavior contract khi chuẩn bị release.
+1. **Local install check:** the producer runs `mvn install` into a test local Maven repository; the independent consumer resolves from there and runs tests.
+2. **Staged deploy check:** the producer deploys the JAR and POM to a staging repository; the consumer uses **another clean local repository** to download the artifact and verify like a real user.
+3. **Compatibility check:** the consumer compiles, invokes APIs, reads classpath resources, verifies runtime dependencies, and evaluates binary/behavior contracts when preparing a release.
 
-Bài gồm dự án Java 17 với producer dùng Commons Lang và consumer JUnit Jupiter 5. Có các lệnh Bash và Windows PowerShell, expected output, negative tests, CI gate và các tình huống lỗi thường gặp.
+This lesson includes a Java 17 project with a producer using Commons Lang and a consumer using JUnit Jupiter 5. It provides Bash and Windows PowerShell commands, expected outputs, negative tests, CI gates, and common failure scenarios.
 
-**Nguyên tắc:** có file `.jar` không đủ. Một artifact hợp lệ còn cần **POM có metadata đúng, GAV, dependencies, public API, runtime classpath, resource và provenance**.
+**Principle:** having a `.jar` file is not enough. A valid artifact also needs **a POM with accurate metadata, GAV, dependencies, public API, runtime classpath, resources, and provenance**.
 
-## 2. Maven install, deploy và consumer resolution
+## 2. Maven `install`, `deploy`, and consumer resolution
 
-| Hoạt động | Vai trò | Giới hạn |
+| Activity | Role | Limitation |
 | --- | --- | --- |
-| `mvn test` | Chạy producer unit tests | Chưa tạo và công bố main artifact |
-| `mvn verify` | Compile/test/package và các bước được cấu hình tới verify | Chưa install hoặc deploy theo mặc định |
-| `mvn install` | Cài main artifact, POM và attached artifacts vào local Maven repository | Không xuất bản cho máy khác |
-| `mvn deploy` | Đưa artifacts tới remote repository được cấu hình | Chưa chứng minh consumer resolve/run thành công |
-| Consumer `mvn verify` | Resolve producer theo GAV, compile và chạy consumer tests | Phải kiểm cache/repository origin để tránh kết quả giả |
+| `mvn test` | Runs producer unit tests | Does not create or publish main artifact |
+| `mvn verify` | Compiles/tests/packages and runs configured checks up to `verify` | Does not `install` or `deploy` by default |
+| `mvn install` | Installs main artifact, POM, and attached artifacts into the local Maven repository | Does not publish for other machines |
+| `mvn deploy` | Sends artifacts to the configured remote repository | Does not prove consumer resolves/runs cleanly |
+| Consumer `mvn verify` | Resolves producer by GAV, compiles, and runs consumer tests | Must verify cache/repository origin to prevent false positives |
 
-Với thư viện mẫu, tọa độ đầy đủ là:
+For the sample library, the full coordinates are:
 
 ```text
 groupId:    lab.release
 artifactId: price-contract
 version:    1.0.0
 type:       jar
-classifier: (không có)
+classifier: (none)
 ```
 
-Bố cục Maven repository thường có các file:
+The Maven repository layout typically contains:
 
 ```text
 lab/release/price-contract/1.0.0/
@@ -52,17 +52,17 @@ lab/release/price-contract/1.0.0/
 └── price-contract-1.0.0.pom
 ```
 
-Đây chỉ là các file chính để minh họa. Repository thật có thể có metadata/checksum/tracking files khác. Không chỉnh sửa trực tiếp cache Maven như một cách “sửa” dependency; nên dùng Maven Resolver và các Maven goals chuẩn.
+These are only the main illustrative files. Real repositories may contain additional metadata/checksum/tracking files. Never edit the Maven cache directly as a way to “fix” a dependency; use Maven Resolver and standard Maven goals.
 
-**Local repository** thường là `~/.m2/repository` nhưng có thể cấu hình qua `settings.xml` hoặc CLI `-Dmaven.repo.local=<path>`. **Remote repository** có thể là HTTPS repository manager hoặc một file-based Maven repository dùng URL `file://`.
+The **local repository** is normally `~/.m2/repository` though configurable via `settings.xml` or CLI `-Dmaven.repo.local=<path>`. A **remote repository** can be an HTTPS repository manager or a file-based Maven repository using a `file://` URL.
 
-Lời gọi `mvn install` từ project chạy các lifecycle phases cần thiết trước đó rồi cài artifact. Goal `install:install-file` dành cho việc cài một file đã tồn tại, thường ngoài Maven build. Nếu nó tạo một POM tối giản không có dependencies, consumer có thể không nhận các thư viện bắc cầu mà producer thực sự cần.
+Invoking `mvn install` from a project runs the necessary preceding lifecycle phases and then installs the artifact. The `install:install-file` goal is for installing an existing file, typically built outside Maven. If it generates a minimal POM lacking dependencies, consumers may miss transitive libraries that the producer actually requires.
 
-## 3. Consumer độc lập khác gì module chung Reactor?
+## 3. How does an independent consumer differ from a shared-reactor module?
 
-Khi producer và consumer thuộc cùng một Maven Reactor, Maven có thể resolve producer qua chính reactor project output. Đó là thiết kế tốt cho build đa mô-đun, nhưng **không xác thực rằng một artifact được install/deploy với POM đúng**.
+When producer and consumer share the same Maven Reactor, Maven can resolve the producer directly from its reactor project output. That is great for multi-module builds, yet **it does not verify that an artifact is installed/deployed with an accurate POM**.
 
-Trong bài, hai dự án chỉ đặt cạnh nhau để dễ thao tác:
+In this lesson, two projects sit side by side solely for convenience:
 
 ```text
 artifact-consumer-lab/
@@ -80,34 +80,34 @@ artifact-consumer-lab/
         └── test/java/lab/consumer/IndependentConsumerTest.java
 ```
 
-Không có root aggregator POM. Hai project:
+There is no root aggregator POM. The two projects:
 
-- Không khai báo `<modules>` trỏ tới nhau.
-- Consumer không có `<parent>` trỏ producer.
-- Consumer không có `systemPath` trỏ sang producer `target`.
-- Consumer chỉ khai báo producer bằng Maven GAV.
-- Consumer có classpath, Surefire reports và `target` riêng.
-- Có thể dùng chung local repository đã install, hoặc dùng staging repo và cache riêng.
+- Declare no `<modules>` pointing to each other.
+- Consumer has no `<parent>` pointing to producer.
+- Consumer has no `systemPath` pointing to producer `target`.
+- Consumer declares producer solely via Maven GAV.
+- Consumer has its own classpath, Surefire reports, and `target`.
+- Can share an installed local repository, or use a staging repo and separate cache.
 
-**Một thư mục cha chung không tự biến các project thành cùng Maven Reactor.**
+**A shared parent directory does not automatically place projects into the same Maven Reactor.**
 
-## 4. Phiên bản và môi trường thực hành
+## 4. Versions and practice environment
 
-Ví dụ chọn:
+Example choices:
 
-- Java Development Kit 17+; compiler dùng `release=17`.
-- Maven 3.9.x hoặc một Maven 3 tương thích các plugin đã chọn.
+- Java Development Kit 17+; compiler uses `release=17`.
+- Maven 3.9.x or a Maven 3 compatible with the chosen plugins.
 - Maven Compiler Plugin 3.13.0, Surefire 3.2.5, Resources 3.3.1, JAR 3.4.2.
-- Maven Install Plugin 3.1.2 và Deploy Plugin 3.1.2.
+- Maven Install Plugin 3.1.2 and Deploy Plugin 3.1.2.
 - JUnit Jupiter 5.10.2.
-- Apache Commons Lang 3.14.0 là **producer compile/runtime dependency**.
-- Exec Maven Plugin 3.3.0 cho consumer runtime smoke test.
+- Apache Commons Lang 3.14.0 as a **producer compile/runtime dependency**.
+- Exec Maven Plugin 3.3.0 for consumer runtime smoke tests.
 
-Các version này phục vụ ví dụ đồng nhất, **không được hiểu là mới nhất hoặc an toàn theo mọi security policy tại thời điểm đọc**. Maven/JDK cần được pin và kiểm theo chính sách dự án khi chuyển sang production.
+These versions ensure consistent examples and **should not be interpreted as the latest or compliant with every security policy at the time of reading**. Maven/JDK must be pinned and vetted under project policy before production use.
 
-## 5. Producer pom.xml hoàn chỉnh
+## 5. Complete producer `pom.xml`
 
-Tệp `producer/pom.xml`:
+File `producer/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -186,19 +186,19 @@ Tệp `producer/pom.xml`:
 </project>
 ```
 
-Ở đây:
+Here:
 
-- `packaging=jar` tạo main JAR có classifier rỗng.
-- `commons-lang3` có scope compile mặc định, cần thiết khi consumer chạy producer code.
-- JUnit ở scope test chỉ dùng để kiểm thử producer, không được tự đưa vào consumer runtime graph.
-- Plugin install/deploy lấy tọa độ project và artifact/POM đã đóng gói từ Maven lifecycle.
-- Producer không cần Main-Class trong manifest vì đây là library JAR.
+- `packaging=jar` produces a main JAR with an empty classifier.
+- `commons-lang3` has default `compile` scope, needed when consumers execute producer code.
+- JUnit in `test` scope tests only the producer and is not placed on the consumer runtime graph.
+- Install/deploy plugins take project coordinates and packaged artifact/POM from the Maven lifecycle.
+- Producer needs no `Main-Class` in its manifest because it is a library JAR.
 
-POM **chưa** chứa `distributionManagement`; kịch bản staging dùng một URL file repository từ CLI, tránh trỏ nhầm repository production.
+The POM does **not yet** contain `distributionManagement`; the staging scenario passes a file repository URL on the CLI to avoid accidentally targeting a production repository.
 
-## 6. Producer Java class và resource
+## 6. Producer Java class and resource
 
-Tệp `producer/src/main/java/lab/release/contract/PriceText.java`:
+File `producer/src/main/java/lab/release/contract/PriceText.java`:
 
 ```java
 package lab.release.contract;
@@ -238,27 +238,27 @@ public final class PriceText {
 }
 ```
 
-`StringUtils.upperCase(String,Locale)` và `StringUtils.trimToEmpty(String)` thuộc Commons Lang. Class này **thực sự cần** Commons Lang khi chạy; bỏ dependency khỏi published POM có thể gây lỗi runtime. `Locale.ROOT` tránh việc uppercase khác nhau theo locale của máy.
+`StringUtils.upperCase(String,Locale)` and `StringUtils.trimToEmpty(String)` belong to Commons Lang. This class **genuinely requires** Commons Lang at runtime; omitting the dependency from the published POM causes runtime failures. `Locale.ROOT` prevents machine-locale-dependent uppercasing differences.
 
-Public API là `label(String,long)` và `banner()`. Khi gọi `PriceText.label("  tea  ",2500)`, chuỗi trả về:
+The public API is `label(String,long)` and `banner()`. Calling `PriceText.label("  tea  ",2500)` returns:
 
 ```text
 SKU TEA: 2500 cents
 ```
 
-Đây là biểu thức minh họa, không phải một class Java độc lập.
+This is an illustrative expression, not a standalone Java class.
 
-Tệp `producer/src/main/resources/contract/banner.txt`:
+File `producer/src/main/resources/contract/banner.txt`:
 
 ```text
 CONTRACT_READY
 ```
 
-Maven Resources Plugin đưa nó vào `target/classes/contract/banner.txt`; JAR Plugin đóng gói entry `contract/banner.txt`. Hàm `banner()` đọc **classpath resource**, không dùng đường dẫn filesystem `src/main/resources` vốn không tồn tại ở consumer.
+Maven Resources Plugin copies it into `target/classes/contract/banner.txt`; JAR Plugin packages the `contract/banner.txt` entry. The `banner()` method reads a **classpath resource**, not a filesystem path `src/main/resources` that does not exist on consumers.
 
 ## 7. Producer unit tests
 
-Tệp `producer/src/test/java/lab/release/contract/PriceTextTest.java`:
+File `producer/src/test/java/lab/release/contract/PriceTextTest.java`:
 
 ```java
 package lab.release.contract;
@@ -292,11 +292,11 @@ class PriceTextTest {
 }
 ```
 
-Producer có **3 JUnit tests**. Chúng xác nhận source/provider behavior nhưng không chứng minh một JAR đã install/deploy cùng published POM có thể dùng từ project khác. Test classpath trong producer có thể chứa `target/classes` và các libraries chỉ dành cho test.
+The producer has **3 JUnit tests**. They confirm source/provider behavior, yet do not prove an installed/deployed JAR plus published POM works from another project. The producer's test classpath may include `target/classes` and test-only libraries.
 
-## 8. Consumer pom.xml hoàn chỉnh
+## 8. Complete consumer `pom.xml`
 
-Tệp `consumer/pom.xml`:
+File `consumer/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -383,15 +383,15 @@ Tệp `consumer/pom.xml`:
 </project>
 ```
 
-Consumer có dependency theo GAV, **không có parent/modules trỏ producer**. `qa-stage` chỉ được bật bằng `-Pqa-stage` cho kiểm thử staging; khi dùng local install không bật profile và không cần giá trị `qa.repo.url`.
+The consumer has a GAV dependency, **with no `parent`/`modules` pointing to the producer**. `qa-stage` is activated only with `-Pqa-stage` for staging verification; when testing local install, the profile is inactive and `qa.repo.url` is unneeded.
 
-Producer dùng Commons Lang, nhưng consumer source chỉ gọi `PriceText`. Vì vậy consumer **không trực tiếp khai báo Commons Lang**: một trong những mục tiêu là kiểm transitive dependency từ published producer POM. Nếu consumer source trực tiếp import `StringUtils`, trong ứng dụng thật nên khai báo dependency Commons Lang **trực tiếp**.
+The producer uses Commons Lang, while consumer source calls only `PriceText`. Therefore, the consumer **does not declare Commons Lang directly**: one goal is testing transitive dependency resolution from the published producer POM. If consumer source directly imports `StringUtils`, a real application should declare Commons Lang **directly**.
 
-JUnit Jupiter là test dependency riêng của consumer, không lấy bắc cầu từ producer test scope.
+JUnit Jupiter is the consumer's own test dependency, not inherited transitively from the producer's `test` scope.
 
 ## 9. Consumer application
 
-Tệp `consumer/src/main/java/lab/consumer/ConsumerApp.java`:
+File `consumer/src/main/java/lab/consumer/ConsumerApp.java`:
 
 ```java
 package lab.consumer;
@@ -414,7 +414,7 @@ public final class ConsumerApp {
 }
 ```
 
-Consumer chỉ import public class của producer JAR. Nếu runtime thiếu Commons Lang, `PriceText.label()` có thể lỗi. Nếu resource thiếu, `banner()` ném IOException. Với đúng artifact và classpath, **stdout chính xác của riêng chương trình**:
+The consumer imports only the public class from the producer JAR. If Commons Lang is missing at runtime, `PriceText.label()` can fail. If the resource is missing, `banner()` throws `IOException`. With the right artifact and classpath, **the exact stdout of the program alone**:
 
 ```text
 Invoice => SKU TEA: 2500 cents | CONTRACT_READY
@@ -422,7 +422,7 @@ Invoice => SKU TEA: 2500 cents | CONTRACT_READY
 
 ## 10. Consumer contract tests
 
-Tệp `consumer/src/test/java/lab/consumer/IndependentConsumerTest.java`:
+File `consumer/src/test/java/lab/consumer/IndependentConsumerTest.java`:
 
 ```java
 package lab.consumer;
@@ -468,20 +468,20 @@ class IndependentConsumerTest {
 }
 ```
 
-**Bốn tests** có mục đích:
+The **four tests** serve distinct purposes:
 
-1. Gọi public API, xác minh behavior mà consumer phụ thuộc.
-2. Đọc resource qua classpath từ artifact JAR.
-3. Chứng minh Commons Lang hiện diện trên consumer test/runtime graph, dù consumer không thêm trực tiếp nó.
-4. Kiểm class `PriceText` được load từ file JAR có version mong đợi, **không phải** thư mục `producer/target/classes`.
+1. Invoke public API and verify the behavior the consumer depends on.
+2. Read the classpath resource from the artifact JAR.
+3. Prove Commons Lang is present on the consumer test/runtime graph even though the consumer did not add it directly.
+4. Check that `PriceText` is loaded from the expected versioned JAR file, **not** from `producer/target/classes`.
 
-Assertion `CodeSource` phù hợp với Maven JAR thông thường trên Surefire classpath. Với JPMS custom loaders, Spring Boot nested JAR hoặc OSGi, class origin có thể khác và kiểm tra phải điều chỉnh.
+The `CodeSource` assertion fits standard Maven JARs on the Surefire classpath. With custom JPMS loaders, Spring Boot nested JARs, or OSGi, class origins can differ and checks must be adjusted.
 
-**Giới hạn:** filename JAR không chứng minh repository tải về. Để khẳng định staging origin, cần **fresh local repository**, transfer evidence và checksum.
+**Limitation:** JAR filename does not prove which repository it was downloaded from. Confirming staging origin requires a **fresh local repository**, transfer evidence, and checksums.
 
-## 11. Chạy producer install, consumer verify độc lập
+## 11. Running producer `install`, independent consumer `verify`
 
-Từ thư mục `artifact-consumer-lab` trên Linux/macOS:
+From `artifact-consumer-lab` on Linux/macOS:
 
 ```bash
 REPO="$PWD/.qa-m2-local"
@@ -493,25 +493,25 @@ mvn -B "-Dmaven.repo.local=$REPO" \
     -f consumer/pom.xml clean verify
 ```
 
-Bước đầu:
+First step:
 
-- Biên dịch producer Java 17.
-- Surefire chạy **3 tests**.
-- JAR Plugin tạo `producer/target/price-contract-1.0.0.jar`.
-- Install Plugin cài main JAR và POM vào `.qa-m2-local`.
+- Compiles producer Java 17.
+- Surefire runs **3 tests**.
+- JAR Plugin builds `producer/target/price-contract-1.0.0.jar`.
+- Install Plugin installs the main JAR and POM into `.qa-m2-local`.
 
-Bước hai:
+Second step:
 
-- Đọc POM consumer **tách biệt**.
-- Resolve `lab.release:price-contract:1.0.0` từ local repository đã cài.
-- Resolve Commons Lang 3.14.0 từ metadata producer và JUnit từ POM consumer.
-- Compile ConsumerApp, chạy **4 consumer tests**, sau đó verify.
+- Reads the consumer POM **separately**.
+- Resolves `lab.release:price-contract:1.0.0` from the installed local repository.
+- Resolves Commons Lang 3.14.0 from producer metadata and JUnit from consumer POM.
+- Compiles `ConsumerApp`, runs **4 consumer tests**, and verifies.
 
-Tổng số tests của **hai Maven commands riêng** là **7** (3 producer + 4 consumer), không phải một Reactor có bảy tests.
+The total test count across **the two separate Maven commands** is **7** (3 producer + 4 consumer), not a single Reactor with seven tests.
 
 ### 11.1. Windows PowerShell
 
-Từ cùng thư mục cha:
+From the same parent directory:
 
 ```powershell
 $repo = Join-Path (Get-Location) '.qa-m2-local'
@@ -523,7 +523,7 @@ mvn -B "-Dmaven.repo.local=$repo" -f consumer/pom.xml clean verify
 if ($LASTEXITCODE -ne 0) { throw 'Consumer verify failed' }
 ```
 
-Không dùng cú pháp Bash `\` nối dòng trong Windows PowerShell. Nếu môi trường dùng localRepository tùy biến trong settings, `-Dmaven.repo.local` chỉ định rõ repository QA cho cả hai lệnh.
+Do not use Bash `\` line-continuation syntax in Windows PowerShell. If the environment configures a custom `localRepository` in settings, `-Dmaven.repo.local` explicitly specifies the QA repository for both commands.
 
 ### 11.2. Test reports
 
@@ -532,11 +532,11 @@ producer/target/surefire-reports/TEST-lab.release.contract.PriceTextTest.xml
 consumer/target/surefire-reports/TEST-lab.consumer.IndependentConsumerTest.xml
 ```
 
-Kỳ vọng producer **3 tests**, consumer **4 tests**, failures/errors/skipped = 0. Đọc XML mới cùng Maven exit code, không chỉ nhìn `BUILD SUCCESS`.
+Expect producer **3 tests**, consumer **4 tests**, failures/errors/skipped = 0. Read the fresh XML reports alongside Maven exit codes rather than looking only at `BUILD SUCCESS`.
 
-## 12. Chạy runtime smoke test qua Maven Exec Plugin
+## 12. Running a runtime smoke test via Maven Exec Plugin
 
-Khi consumer đã verify thành công, dùng runtime classpath được Maven xây từ GAV + POM:
+Once the consumer verifies cleanly, use the runtime classpath constructed by Maven from GAV + POM:
 
 ```bash
 mvn -B "-Dmaven.repo.local=$REPO" \
@@ -546,7 +546,7 @@ mvn -B "-Dmaven.repo.local=$REPO" \
     -Dexec.classpathScope=runtime
 ```
 
-Trên PowerShell (với biến `$repo`):
+On PowerShell (using `$repo`):
 
 ```powershell
 mvn -B "-Dmaven.repo.local=$repo" `
@@ -556,21 +556,21 @@ mvn -B "-Dmaven.repo.local=$repo" `
     -Dexec.classpathScope=runtime
 ```
 
-Dấu backtick nối lệnh PowerShell phải ở **cuối dòng** không có khoảng trắng theo sau. `exec.classpathScope=runtime` làm smoke test dùng compile/runtime dependencies và không dựa vào JUnit test-only classpath.
+PowerShell's line-continuation backtick must sit at the **end of the line** with no trailing space. `exec.classpathScope=runtime` makes the smoke test use compile/runtime dependencies rather than relying on the JUnit test-only classpath.
 
-**Dòng mà chương trình in:**
+**Line printed by the program:**
 
 ```text
 Invoice => SKU TEA: 2500 cents | CONTRACT_READY
 ```
 
-Maven console còn có các dòng `[INFO]`; chúng không phải stdout của riêng ConsumerApp.
+The Maven console also prints `[INFO]` lines; those are not stdout of `ConsumerApp` itself.
 
-Không thử `java -jar consumer/target/artifact-consumer-check-1.0.0.jar` rồi kết luận artifact producer lỗi: consumer JAR bình thường không có Main-Class và không gộp runtime dependencies theo mặc định. Muốn dùng `java -jar`, phải thiết kế executable packaging riêng.
+Do not try `java -jar consumer/target/artifact-consumer-check-1.0.0.jar` and conclude the producer artifact is broken: a standard consumer JAR has no `Main-Class` and does not bundle runtime dependencies by default. Running via `java -jar` requires dedicated executable packaging.
 
-## 13. Đọc dependency tree ở consumer
+## 13. Inspecting the dependency tree in the consumer
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 mvn -B "-Dmaven.repo.local=$REPO" \
@@ -578,7 +578,7 @@ mvn -B "-Dmaven.repo.local=$REPO" \
     org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-Một phần cây dependency mong đợi:
+Expected excerpt of the dependency tree:
 
 ```text
 lab.consumer:artifact-consumer-check:jar:1.0.0
@@ -588,37 +588,37 @@ lab.consumer:artifact-consumer-check:jar:1.0.0
    ... JUnit transitive test dependencies ...
 ```
 
-Đây là sơ đồ **rút gọn**, không phải toàn bộ Maven stdout. Tree thực có thể liệt kê thêm JUnit Platform/Jupiter artifacts.
+This is a **truncated** diagram, not full Maven stdout. The actual tree lists additional JUnit Platform/Jupiter artifacts.
 
-Kiểm các điểm:
+Check these points:
 
-- Đúng GAV producer: `lab.release:price-contract:1.0.0`.
-- Commons Lang 3.14.0 xuất hiện như transitive dependency.
-- JUnit được dùng cho tests nhưng không là runtime dependency từ producer.
-- Không có version xung đột bị dependency mediation chọn.
-- Không có `system` scope trỏ filesystem producer.
-- Không có warning về missing POM/parent/BOM.
+- Exact producer GAV: `lab.release:price-contract:1.0.0`.
+- Commons Lang 3.14.0 appears as a transitive dependency.
+- JUnit is used for tests yet is not a runtime dependency from the producer.
+- No unexpected version selected by dependency mediation on conflicts.
+- No `system` scope pointing to the producer's filesystem.
+- No warnings about missing POM/parent/BOM.
 
-### 13.1. Đọc JAR và POM là hai phép thử khác nhau
+### 13.1. Inspecting the JAR and POM are two distinct tests
 
 ```bash
 jar tf producer/target/price-contract-1.0.0.jar
 ```
 
-Tìm entries:
+Look for entries:
 
 ```text
 lab/release/contract/PriceText.class
 contract/banner.txt
 ```
 
-Nhưng `jar tf` không xác nhận published POM chứa Commons Lang dependency. Nếu chỉ cài một JAR bằng `install-file` với POM do tool tạo tối giản, consumer compile được class PriceText nhưng khi gọi `PriceText.label()` có thể gặp `NoClassDefFoundError` do thiếu `StringUtils`.
+However, `jar tf` does not verify that the published POM includes the Commons Lang dependency. If you only install a JAR with `install-file` and a minimal generated POM, the consumer compiles `PriceText` yet calling `PriceText.label()` can throw `NoClassDefFoundError` due to missing `StringUtils`.
 
-Để hiểu runtime dependency, phải kết hợp **JAR inspection + consumer dependency tree + consumer test/smoke**.
+To validate runtime dependencies, combine **JAR inspection + consumer dependency tree + consumer test/smoke**.
 
-## 14. Vì sao test từ source của producer dễ che lỗi metadata?
+## 14. Why do producer source tests easily hide metadata bugs?
 
-Một project Maven có thể có:
+A Maven project may contain:
 
 ```text
 producer/src/main/java/...
@@ -627,27 +627,27 @@ producer/target/test-classes/...
 producer/target/price-contract-1.0.0.jar
 ```
 
-Surefire ở producer thường dùng `target/classes` và dependencies do POM producer cung cấp. Nó không tự bảo đảm JAR/POM **được publish** sẽ tương ứng hoàn toàn với classpath này.
+Surefire in the producer normally uses `target/classes` and dependencies supplied by the producer's POM. It does not guarantee the **published** JAR/POM matches that classpath completely.
 
-Lỗi có thể đến từ:
+Errors can come from:
 
-- Resource chỉ nằm ở `src/test/resources`, nên producer tests thấy nhưng main JAR không có.
-- Parent POM nội bộ build được qua `relativePath` nhưng chưa deploy, consumer báo `Non-resolvable parent POM`.
-- Metadata dependency bị thiếu trong generated/deployed POM.
-- Một plugin Shade/Assembly thay main artifact sau tests.
-- Consumer chạy JVM thấp hơn Java bytecode release của producer.
-- Consumer dùng phiên bản artifact cũ do cache.
-- Dependency được đánh dấu `provided`/`optional` ngoài ý muốn nên không truyền bắc cầu.
+- Resources placed only in `src/test/resources`, visible to producer tests yet absent from the main JAR.
+- An internal parent POM resolved locally via `relativePath` yet never deployed, causing consumers to report `Non-resolvable parent POM`.
+- Missing dependency metadata in the generated/deployed POM.
+- A Shade/Assembly plugin altering the main artifact after tests run.
+- Consumer running on a lower JVM than the producer's Java bytecode release.
+- Consumer reading a stale cached artifact version.
+- A dependency unintentionally marked `provided`/`optional`, stopping transitive propagation.
 
-Đó là lý do consumer riêng phải được build từ **artifact đã install/deploy**, không dựa vào source tree producer.
+That is why a separate consumer must build from the **installed/deployed artifact**, not rely on the producer's source tree.
 
-## 15. Staged deploy: kiểm chứng artifact có thể được tải bằng cache mới
+## 15. Staged deploy: verifying the artifact downloads into a fresh cache
 
-Local install QA vẫn chỉ là hai project dùng chung một local repository. Muốn kiểm chứng **deploy và tải từ repository**, thử file-based Maven repository trước, không dùng quyền production.
+Local install QA still involves two projects sharing one local repository. To verify **deploying and downloading from a repository**, test a file-based Maven repository first without production permissions.
 
-### 15.1. Bash trên Linux/macOS
+### 15.1. Bash on Linux/macOS
 
-Từ `artifact-consumer-lab`:
+From `artifact-consumer-lab`:
 
 ```bash
 ROOT="$PWD"
@@ -665,15 +665,15 @@ mvn -B "-Dmaven.repo.local=$FETCH_M2" \
     "-Dqa.repo.url=$STAGE_URL" clean verify
 ```
 
-Với **Maven Deploy Plugin 3.1.2**, `altDeploymentRepository` dùng cú pháp **`id::url`**, ví dụ `qa-file-repo::file:///...`. Cú pháp ba phần `id::layout::url` thuộc Deploy Plugin 2.x.
+With **Maven Deploy Plugin 3.1.2**, `altDeploymentRepository` uses **`id::url`** syntax, e.g., `qa-file-repo::file:///...`. Three-part `id::layout::url` syntax belongs to Deploy Plugin 2.x.
 
-Lệnh producer chạy lifecycle đến deploy, tạo JAR/POM rồi upload vào directory file repository. Lệnh consumer bật profile `qa-stage` và tải dependency qua file repository bằng Maven Resolver.
+The producer command runs the lifecycle through `deploy`, builds the JAR/POM, and uploads into the file repository directory. The consumer command activates profile `qa-stage` and downloads the dependency from the file repository via Maven Resolver.
 
-**`FETCH_M2` phải là directory mới** của lần QA hiện tại. Nếu có artifact đã cache từ trước, test có thể PASS dù staged deploy vừa lỗi. Chọn thư mục mới theo CI run ID; không xóa toàn bộ `~/.m2` cá nhân tùy tiện.
+**`FETCH_M2` must be a fresh directory** for the current QA run. If an artifact was previously cached there, tests might PASS even if the staged deploy just failed. Name the fresh directory per CI run ID; avoid deleting your personal `~/.m2` indiscriminately.
 
-### 15.2. PowerShell với file URI
+### 15.2. PowerShell with file URI
 
-Trên Windows, file repository URL thường có dạng `file:///C:/path/to/repository`, không phải một raw path chứa backslash.
+On Windows, file repository URLs normally take the form `file:///C:/path/to/repository`, not a raw path with backslashes.
 
 ```powershell
 $root = (Get-Location).Path
@@ -696,29 +696,29 @@ mvn -B "-Dmaven.repo.local=$freshM2" `
 if ($LASTEXITCODE -ne 0) { throw 'Fresh consumer verify failed' }
 ```
 
-Kiểm tra `$stageUrl` là file URI tuyệt đối hợp lệ trước khi chạy. Các lệnh này chỉ sử dụng **repository trong thư mục thực hành**, không upload lên repository doanh nghiệp.
+Verify `$stageUrl` is a valid absolute file URI before running. These commands use **only repositories inside the practice directory**, never uploading to enterprise repositories.
 
-### 15.3. Những bằng chứng staged QA cần thêm
+### 15.3. Additional staged QA evidence required
 
-- Deploy logs xác nhận upload JAR và POM vào `qa-file-repo`.
-- File staging có đúng coordinates/version, không chỉ file tên gần giống.
-- Consumer bắt đầu với local cache mới **chưa có** producer artifact.
-- Transfer logs/mirror settings hoặc repository manager logs xác nhận nguồn tải.
-- Consumer dependency tree chọn đúng JAR và Commons Lang.
-- Consumer tests pass, CodeSource là JAR đúng filename.
-- Khi có yêu cầu provenance, SHA-256 của artifact staging và downloaded copy khớp với candidate.
+- Deploy logs confirming upload of JAR and POM to `qa-file-repo`.
+- Staging files matching exact coordinates/version, not merely similarly named files.
+- Consumer starting with a fresh local cache **lacking** the producer artifact.
+- Transfer logs, mirror settings, or repository manager logs confirming download origin.
+- Consumer dependency tree selecting the exact JAR and Commons Lang.
+- Consumer tests passing with `CodeSource` matching the right JAR filename.
+- When provenance is required, SHA-256 of the staged artifact and downloaded copy matching the candidate.
 
-**CodeSource filename không chứng minh URL nguồn tải.** Nếu artifact trùng GAV có sẵn trong Maven Central/corporate mirror, Maven có thể lấy từ repository khác. Để chứng minh stage, dùng namespace riêng, cache mới và evidence của transfer origin.
+**`CodeSource` filename does not prove the download source URL.** If an artifact with the same GAV exists in Maven Central or a corporate mirror, Maven might fetch it from another repository. To prove staging, use a dedicated namespace, fresh cache, and transfer-origin evidence.
 
-### 15.4. File repository khác repository manager thật
+### 15.4. File repositories differ from real repository managers
 
-`file://` hỗ trợ kiểm Maven layout và cơ chế deploy/download nhưng không thử đầy đủ xác thực, phân quyền, snapshot metadata promotion, immutable release policies, mirror/proxy hoặc security scanning của Nexus/Artifactory/Archiva.
+`file://` helps test Maven layout and deploy/download mechanics, yet does not fully exercise authentication, permissions, snapshot metadata promotion, immutable release policies, mirrors/proxies, or security scanning of Nexus/Artifactory/Archiva.
 
-Trong production, chạy consumer stage QA với repository manager **thực tế** sau khi được cấp quyền đúng. Không deploy release lên production chỉ để thực hành.
+In production, run consumer stage QA against the **actual** repository manager once authorized. Never deploy releases to production just for practice.
 
-## 16. Cấu hình repository thật: deploy và resolve khác nhau
+## 16. Real repository configuration: deploy and resolve differ
 
-Producer có thể khai báo:
+The producer may declare:
 
 ```xml
 <distributionManagement>
@@ -733,123 +733,123 @@ Producer có thể khai báo:
 </distributionManagement>
 ```
 
-Đây là **đoạn cấu hình minh họa**, domain `example.invalid` không phải endpoint sử dụng thật. Credentials cần được quản lý trong `settings.xml`/CI secret management; `<server><id>` khớp repository ID. Không đưa token/password vào POM hay log.
+This is an **illustrative configuration snippet**; `example.invalid` is not a real endpoint. Credentials must be managed in `settings.xml`/CI secret management, with `<server><id>` matching the repository ID. Never put tokens/passwords in POMs or logs.
 
-Nhớ phân biệt:
+Remember to distinguish:
 
-- `distributionManagement`: producer **deploy** lên đâu.
-- `<repositories>`/settings: consumer **download** artifact ở đâu.
-- `<pluginRepositories>`: Maven tải build plugins ở đâu.
-- `mvn install`: chỉ đưa artifact vào **local** repo của môi trường chạy lệnh.
+- `distributionManagement`: where the producer **deploys**.
+- `<repositories>`/settings: where the consumer **downloads** artifacts.
+- `<pluginRepositories>`: where Maven downloads build plugins.
+- `mvn install`: puts artifacts only into the **local** repo of the running environment.
 
-Một producer dùng repository thử nghiệm không tự làm consumer ở máy khác nhìn thấy repository đó.
+A producer using a test repository does not automatically make consumers on another machine see that repository.
 
-## 17. Metadata POM và dependency scopes là một phần hợp đồng
+## 17. POM metadata and dependency scopes are part of the contract
 
-Published POM có thể đòi một parent POM/BOM riêng. Nếu producer build trong Reactor nhờ `relativePath` nhưng parent chưa publish, consumer có thể không resolve được dependency model.
+A published POM may require a separate parent POM/BOM. If the producer builds inside a Reactor via `relativePath` while the parent remains unpublished, consumers may fail to resolve the dependency model.
 
-Các scopes quan trọng:
+Key scopes:
 
-| Scope/flag tại producer | Tác động với consumer |
+| Producer scope/flag | Impact on consumer |
 | --- | --- |
-| `compile` | Thường truyền bắc cầu đến compile/runtime graph |
-| `runtime` | Có thể cần khi chạy dù không dùng khi compile |
-| `test` | Không tự truyền vào runtime consumer |
-| `provided` | Producer trông chờ JDK/container cung cấp; không tự truyền như runtime library |
-| `optional=true` | Consumer thường không tự được kéo transitive artifact đó |
-| `exclusions` | Có thể làm thiếu dependency khi cấu hình sai |
+| `compile` | Normally propagates transitively to compile/runtime graph |
+| `runtime` | May be required at runtime even if unused at compile time |
+| `test` | Does not propagate automatically to consumer runtime |
+| `provided` | Producer expects JDK/container to supply it; does not propagate automatically as a runtime library |
+| `optional=true` | Consumer normally does not inherit that transitive artifact automatically |
+| `exclusions` | Can cause missing dependencies when misconfigured |
 
-Với `PriceText`, Commons Lang phải sẵn có khi runtime. Nếu POM producer bị tạo thủ công không khai báo Commons Lang, consumer có thể lỗi mặc dù JAR có `PriceText.class`.
+For `PriceText`, Commons Lang must be available at runtime. If a producer POM is hand-crafted without declaring Commons Lang, consumers can fail even though the JAR contains `PriceText.class`.
 
-Một consumer cần parent/BOM có thể được bảo vệ bằng cách **publish parent/BOM đúng tọa độ**, hoặc dùng Flatten Plugin/consumer POM strategy phù hợp khi dùng CI-friendly versions trên Maven 3. Không tự tạo POM trống để che lỗi parent.
+A consumer needing a parent/BOM can be protected by **publishing the parent/BOM at exact coordinates**, or using Flatten Plugin / consumer POM strategies when using CI-friendly versions on Maven 3. Do not create dummy empty POMs to mask parent errors.
 
-## 18. Bảo vệ source, binary và behavioral compatibility
+## 18. Protecting source, binary, and behavioral compatibility
 
-**Source compatibility:** nếu producer xóa `PriceText.label(String,long)`, source consumer không compile được.
+**Source compatibility:** if the producer deletes `PriceText.label(String,long)`, consumer source fails to compile.
 
-**Binary compatibility:** consumer đã compile trước có bytecode tham chiếu method descriptor cũ. Dùng JAR mới thiếu method đó có thể gây `NoSuchMethodError`, ngay cả khi một consumer được compile lại với API mới pass. Muốn thử, giữ **consumer bytecode cũ**, đổi runtime artifact theo kịch bản có kiểm soát, chạy smoke và so API/ABI bằng công cụ như Revapi/japicmp.
+**Binary compatibility:** a pre-compiled consumer holds bytecode referencing the old method descriptor. Using a new JAR missing that method can throw `NoSuchMethodError`, even if a freshly recompiled consumer against the new API passes. To test, keep **old consumer bytecode**, swap the runtime artifact in a controlled scenario, run smoke tests, and compare API/ABI using tools like Revapi/japicmp.
 
-**Behavior compatibility:** nếu method vẫn còn nhưng đổi output từ `SKU TEA: 2500 cents` thành `TEA=2500`, consumer compile pass nhưng `usesPublicApiAndBehavior()` fail. Contract còn gồm errors, schema, encoding, timezone, ordering và serialization.
+**Behavior compatibility:** if the method remains yet changes output from `SKU TEA: 2500 cents` to `TEA=2500`, consumer compilation passes while `usesPublicApiAndBehavior()` fails. The contract also covers errors, schemas, encoding, timezones, ordering, and serialization.
 
-**JVM compatibility:** nếu producer compile lên class-file version cao hơn JVM consumer, có thể gặp `UnsupportedClassVersionError`. Test trên JDK tối thiểu mà sản phẩm hứa hỗ trợ, không chỉ JDK máy build.
+**JVM compatibility:** if the producer compiles to a higher class-file version than the consumer's JVM, `UnsupportedClassVersionError` can occur. Test on the minimum JDK your product promises to support, not solely the build machine's JDK.
 
-Không dựa vào số SemVer/GAV để kết luận tương thích; Maven không tự chứng minh Java/public wire contract dựa vào version string.
+Do not rely on SemVer/GAV numbers alone to conclude compatibility; Maven does not verify Java/public wire contracts from version strings.
 
-## 19. Negative tests giúp phát hiện QA giả
+## 19. Negative tests catch fake QA
 
-Thực hiện trên branch/staging version riêng, không ghi đè release đã dùng:
+Run on a separate branch/staging version without overwriting an already-used release:
 
-| Thử sai có chủ đích | Kỳ vọng |
+| Intentional fault | Expectation |
 | --- | --- |
-| Consumer yêu cầu một GAV không tồn tại | Maven dependency resolution fail |
-| JAR producer thiếu PriceText.class | Consumer compile fail |
-| JAR thiếu `contract/banner.txt` | Consumer resource test fail |
-| POM producer bỏ Commons Lang | Runtime có thể báo `NoClassDefFoundError` |
-| Producer đổi output string | Behavioral assertion fail |
-| Producer xóa `label(String,long)` | Compile/linkage fail |
-| Consumer load producer từ `target/classes` | CodeSource filename assertion fail |
-| Bytecode producer yêu cầu JDK mới hơn | JVM class loading fail |
-| Consumer được cấp artifact cũ trong cache | Staging origin check phát hiện sai source nếu cache/provenance được kiểm |
+| Consumer requests a nonexistent GAV | Maven dependency resolution fails |
+| Producer JAR missing `PriceText.class` | Consumer compilation fails |
+| JAR missing `contract/banner.txt` | Consumer resource test fails |
+| Producer POM drops Commons Lang | Runtime can fail with `NoClassDefFoundError` |
+| Producer changes output string | Behavioral assertion fails |
+| Producer deletes `label(String,long)` | Compile/linkage fails |
+| Consumer loads producer from `target/classes` | `CodeSource` filename assertion fails |
+| Producer bytecode requires a newer JDK | JVM class loading fails |
+| Consumer receives a stale cached artifact | Staging origin check catches wrong source if cache/provenance checked |
 
-**Không sửa rồi redeploy đè cùng release GAV** để tạo lỗi. Nên dùng candidate/staging version riêng và kiểm lại QA sau khi khôi phục.
+**Do not edit and redeploy over the same release GAV** to trigger errors. Use a dedicated candidate/staging version and re-run QA after restoring.
 
-## 20. Những lỗi phổ biến khi kiểm chứng độc lập
+## 20. Common errors during independent verification
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Consumer không tìm được price-contract | GAV sai, chưa install/deploy hoặc repository không thấy | Kiểm coordinates, settings, repo logs |
-| Producer test pass nhưng consumer compile fail | Artifact/JAR khác source, POM/parent metadata lỗi | Xem published POM và JAR |
-| `Non-resolvable parent POM` | Parent/BOM chưa publish | Publish đúng POM hoặc dùng consumer POM strategy |
-| `NoClassDefFoundError` StringUtils | Commons Lang không vào consumer runtime classpath | Kiểm POM producer, dependency tree/scopes |
-| `NoSuchMethodError` | Binary consumer dùng JAR API khác | So GAV, class origin, API diff |
-| `UnsupportedClassVersionError` | JVM thấp hơn bytecode target | Kiểm Compiler release/JDK |
-| `banner()` thiếu resource | File không được đóng vào main JAR | Kiểm `jar tf`, Maven Resources Plugin |
-| CodeSource chỉ `target/classes` | Test đang dùng source output | Tách Reactor, bỏ classpath direct |
-| Local PASS, CI FAIL | Local Maven repo có artifact cũ | Dùng cache sạch, pin toolchain |
-| Staging deploy fail nhưng consumer PASS | Consumer đọc cache/mirror khác | Fresh repo, transfer origin/checksum |
-| HTTP 401/403 khi deploy | Credentials/quyền/policy | Kiểm server ID và quyền được duyệt |
-| qa-stage profile không lấy URL | Quên `-Pqa-stage`/`qa.repo.url` | Cấp file/HTTPS URI đúng |
-| Dependency tree chọn version khác | Mediation/management/exclusion | Đọc effective POM và tree |
-| Unit test count 0 nhưng build xanh | Test discovery/skip flags sai | `failIfNoTests`, Surefire XML |
-| `java -jar` consumer fail | JAR không executable/fat JAR | Dùng Exec Plugin runtime classpath |
-| Install-file làm POM mất dependencies | POM tự sinh thiếu metadata | Install/deploy qua project POM đầy đủ |
-| SNAPSHOT cùng GAV cho byte khác nhau | Mutable artifact + Maven cache | Check checksum/provenance |
-| Repo staging khác Nexus production | Features/policy khác | QA repository manager thực tế |
+| Consumer cannot find `price-contract` | Wrong GAV, not installed/deployed, or repository invisible | Check coordinates, settings, repo logs |
+| Producer tests pass yet consumer compile fails | JAR differs from source, broken POM/parent metadata | Inspect published POM and JAR |
+| `Non-resolvable parent POM` | Parent/BOM unpublished | Publish exact POM or use consumer POM strategy |
+| `NoClassDefFoundError` `StringUtils` | Commons Lang missing from consumer runtime classpath | Check producer POM, dependency tree/scopes |
+| `NoSuchMethodError` | Binary consumer uses JAR with different API | Compare GAV, class origin, API diff |
+| `UnsupportedClassVersionError` | JVM older than bytecode target | Check Compiler release/JDK |
+| `banner()` missing resource | File not packaged into main JAR | Run `jar tf`, check Maven Resources Plugin |
+| `CodeSource` shows `target/classes` | Test is using source output | Separate Reactor, remove direct classpath |
+| Local PASSES, CI FAILS | Local Maven repo held stale artifact | Use clean cache, pin toolchain |
+| Staging deploy fails yet consumer PASSES | Consumer reads another cache/mirror | Fresh repo, transfer origin/checksum |
+| HTTP 401/403 during deploy | Wrong credentials/permissions/policy | Check server ID and granted roles |
+| `qa-stage` profile misses URL | Forgot `-Pqa-stage`/`qa.repo.url` | Supply valid file/HTTPS URI |
+| Dependency tree picks different version | Mediation/management/exclusions | Read effective POM and tree |
+| Unit test count 0 yet build green | Wrong test discovery/skip flags | `failIfNoTests`, Surefire XML |
+| `java -jar` consumer fails | JAR not executable/fat JAR | Use Exec Plugin runtime classpath |
+| `install-file` drops POM dependencies | Auto-generated POM lacks metadata | Install/deploy via complete project POM |
+| Same SNAPSHOT GAV gives different bytes | Mutable artifact + Maven cache | Check checksum/provenance |
+| Staging repo differs from production Nexus | Features/policies differ | QA on realistic repository manager |
 
-### 20.1. Thứ tự debug
+### 20.1. Debugging order
 
-1. GAV, type, classifier đúng chưa?
-2. Maven đang resolve JAR/POM từ repository nào?
-3. Published POM có parent/BOM/dependency metadata đầy đủ không?
-4. Consumer dependency tree và runtime scope đúng chưa?
-5. JAR chứa class/resource cần thiết không?
-6. Runtime JDK và Java bytecode release có tương thích?
-7. CodeSource class thật sự là JAR nào?
-8. Consumer compile, unit tests, runtime smoke có pass?
-9. Local cache/mirror/provenance có làm sai kết luận?
-10. API/ABI/behavior và external contract có đáp ứng release policy?
+1. Are GAV, type, and classifier right?
+2. Which repository is Maven resolving the JAR/POM from?
+3. Does the published POM have complete parent/BOM/dependency metadata?
+4. Are the consumer dependency tree and runtime scope right?
+5. Does the JAR contain the required classes/resources?
+6. Are the runtime JDK and Java bytecode release compatible?
+7. Which JAR is the class's `CodeSource` actually pointing to?
+8. Do consumer compile, unit tests, and runtime smoke tests pass?
+9. Did local cache/mirror/provenance skew conclusions?
+10. Do API/ABI/behavior and external contracts meet release policy?
 
-## 21. CI gate và evidence
+## 21. CI gate and evidence
 
-Workflow khuyến nghị:
+Recommended workflow:
 
 ```text
-Producer source commit + Maven/JDK đã pin
+Producer source commit + pinned Maven/JDK
           |
           v
 mvn clean verify + producer Surefire XML
           |
           v
-Đối chiếu JAR, POM, resource, checksum
+Reconcile JAR, POM, resources, checksum
           |
           v
-Deploy JAR/POM tới staging repository
+Deploy JAR/POM to staging repository
           |
           v
-Tạo fresh local Maven cache cho consumer job
+Create fresh local Maven cache for consumer job
           |
           v
-Consumer Maven resolve GAV từ staged repository
+Consumer Maven resolves GAV from staged repository
           |
           v
 Consumer clean verify + Surefire XML + dependency tree
@@ -858,51 +858,51 @@ Consumer clean verify + Surefire XML + dependency tree
 Runtime smoke + class origin + checksum/provenance
           |
           v
-API/ABI/behavior checks theo chính sách
+API/ABI/behavior checks per policy
           |
           v
-Promote chính candidate artifact đã được QA
+Promote the exact QA-verified candidate artifact
 ```
 
-Evidence tối thiểu:
+Minimum evidence:
 
-- Maven/JDK/tool versions và commit tạo artifact.
-- Producer Surefire XML: **3 tests**, failures/errors/skipped 0.
-- Consumer Surefire XML: **4 tests**, failures/errors/skipped 0.
-- Main JAR đúng GAV và chứa PriceText.class + banner.txt.
-- Published POM truyền Commons Lang 3.14.0.
-- Consumer dependency tree nhận đúng artifact transitive.
-- Consumer runtime stdout chính xác.
-- CodeSource là JAR version được mong đợi.
-- Khi staged: fresh cache, transfer logs và checksum.
-- Khi release: repository policy, approvals và rollback.
+- Maven/JDK/tool versions and commit producing the artifact.
+- Producer Surefire XML: **3 tests**, 0 failures/errors/skipped.
+- Consumer Surefire XML: **4 tests**, 0 failures/errors/skipped.
+- Main JAR matches GAV and contains `PriceText.class` + `banner.txt`.
+- Published POM propagates Commons Lang 3.14.0.
+- Consumer dependency tree resolves the right transitive artifact.
+- Consumer runtime stdout is exact.
+- `CodeSource` is the expected versioned JAR.
+- When staged: fresh cache, transfer logs, and checksums.
+- For releases: repository policies, approvals, and rollback readiness.
 
-Nếu verify fail, CI vẫn nên giữ XML/logs; đừng coi một module `SKIPPED` là pass. Không upload toàn bộ Maven local repo làm build artifact mặc định vì chứa cache không liên quan và có thể có metadata nội bộ.
+If `verify` fails, CI should still retain XML/logs; never treat a `SKIPPED` module as passing. Do not upload the entire Maven local repo as a default build artifact because it holds unrelated cache and potentially internal metadata.
 
-## 22. Checklist bàn giao
+## 22. Handoff checklist
 
-- [ ] Producer clean build/test/package thành công với JDK hỗ trợ?
-- [ ] Main artifact GAV/version/type/classifier đúng?
-- [ ] JAR có class/resource/API cần thiết?
-- [ ] Published POM có dependencies, scopes, parent/BOM đúng?
-- [ ] Consumer thực sự tách khỏi Reactor/source/output của producer?
-- [ ] Consumer chỉ khai báo Maven GAV, không systemPath?
-- [ ] Local install check dùng đúng repo cô lập cho hai Maven runs?
-- [ ] Producer 3 tests và consumer 4 tests chạy thật?
-- [ ] Consumer API behavior, resource và transitive library tests pass?
-- [ ] Consumer CodeSource cho biết JAR version đúng?
-- [ ] Runtime smoke dùng runtime classpath đúng?
-- [ ] Nếu kiểm deploy, consumer local cache mới và staging transfer được xác nhận?
-- [ ] Dependency tree không kéo artifact cũ/scope sai?
-- [ ] Test trên runtime JDK tối thiểu được hỗ trợ?
-- [ ] API/ABI/binary consumer cũ được kiểm khi release policy đòi hỏi?
-- [ ] Snapshot/release immutability và checksum/provenance được xử lý?
-- [ ] Không publish secret hoặc debug logs nhạy cảm?
-- [ ] Có CI evidence, approval và rollback path?
+- [ ] Producer clean build/test/package succeeds on supported JDK?
+- [ ] Main artifact GAV/version/type/classifier accurate?
+- [ ] JAR contains required classes/resources/API?
+- [ ] Published POM has accurate dependencies, scopes, parent/BOM?
+- [ ] Consumer is truly separated from producer's Reactor/source/output?
+- [ ] Consumer declares only Maven GAV, no `systemPath`?
+- [ ] Local install check uses the exact isolated repo across both Maven runs?
+- [ ] Producer 3 tests and consumer 4 tests actually ran?
+- [ ] Consumer API behavior, resource, and transitive library tests pass?
+- [ ] Consumer `CodeSource` reports the right versioned JAR?
+- [ ] Runtime smoke test uses the right runtime classpath?
+- [ ] If testing deploy, fresh consumer local cache and staging transfer are confirmed?
+- [ ] Dependency tree pulls no stale artifacts or wrong scopes?
+- [ ] Tested on the minimum supported runtime JDK?
+- [ ] API/ABI/old binary consumer checked when required by release policy?
+- [ ] Snapshot/release immutability and checksum/provenance handled?
+- [ ] No secrets or sensitive debug logs published?
+- [ ] CI evidence, approvals, and rollback path in place?
 
-**Kết luận:** một Maven artifact không được coi là đủ điều kiện bàn giao chỉ vì producer tests thành công. Hãy để một **dự án tiêu thụ độc lập** resolve JAR và POM theo GAV từ local install hoặc staged deploy, kiểm tra class/resource, transitive dependencies, API/behavior và runtime. Với staged release, dùng **local cache mới** và xác minh source/checksum của artifact. Đây là cách phát hiện các lỗi phân phối mà IDE hay Maven Reactor nguồn dễ che giấu.
+**Conclusion:** a Maven artifact should not be considered ready for handoff solely because producer tests pass. Have an **independent consumer project** resolve the JAR and POM by GAV from a local install or staged deploy, and verify classes/resources, transitive dependencies, API/behavior, and runtime execution. For staged releases, use a **fresh local cache** and verify the artifact's origin/checksum. This catches distribution errors that IDEs or a source Maven Reactor easily hide.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Apache Maven Install Plugin](https://maven.apache.org/plugins/maven-install-plugin/)
 - [Apache Maven Install Plugin — Usage](https://maven.apache.org/plugins/maven-install-plugin/usage.html)

@@ -1,12 +1,12 @@
 # Xtext
 
-**Xtext** là một framework mã nguồn mở thuộc hệ sinh thái Eclipse, dùng để xây dựng ngôn ngữ văn bản chuyên biệt theo miền (Domain-Specific Language — DSL). Thay vì tự viết lexer, parser, mô hình dữ liệu, bộ phân giải tham chiếu và plugin editor từ đầu, người phát triển mô tả grammar của ngôn ngữ rồi cấu hình hoặc mở rộng các dịch vụ mà Xtext cung cấp.
+**Xtext** is an open-source framework in the Eclipse ecosystem used to build textual Domain-Specific Languages (DSLs). Instead of writing a lexer, parser, data model, reference resolver, and editor plugins from scratch, developers describe the language grammar and then configure or extend the services provided by Xtext.
 
-Xtext không chỉ tạo parser. Từ grammar và cấu hình dự án, framework có thể sinh mô hình dựa trên EMF, parser, serializer, cơ chế linking, hạ tầng validation và các thành phần hỗ trợ IDE. Người phát triển có thể bổ sung quy tắc scope, kiểm tra ngữ nghĩa, content assist, formatter, quick fix, code generator và tích hợp runtime. Vì vậy, Xtext phù hợp khi cần một DSL có cú pháp rõ ràng, mô hình dữ liệu có cấu trúc và trải nghiệm phát triển tương đối hoàn chỉnh.
+Xtext does more than generate a parser. From the grammar and project configuration, the framework can generate an EMF-based model, parser, serializer, linking mechanism, validation infrastructure, and IDE support components. Developers can add scoping rules, semantic checks, content assist, formatting, quick fixes, code generators, and runtime integration. Consequently, Xtext is well suited when you need a DSL with a clear syntax, a structured data model, and a relatively complete development experience.
 
-## 1. Xtext giải quyết bài toán gì?
+## 1. What Problem Does Xtext Solve?
 
-Giả sử một nhóm muốn tạo DSL mô tả quy tắc vận chuyển:
+Suppose a team wants to create a DSL describing shipping rules:
 
 ```text
 entity Order {
@@ -20,33 +20,33 @@ rule freeShipping {
 }
 ```
 
-Để hỗ trợ ngôn ngữ này, nhóm cần xử lý nhiều công việc:
+To support this language, the team needs to handle many tasks:
 
-- Định nghĩa cú pháp và nhận diện token.
-- Phân tích văn bản thành cấu trúc có thể truy cập bằng code.
-- Tạo mô hình cho entity, rule, expression và action.
-- Phân giải tên `Order`, `Money`, `order.total` và `PAID`.
-- Kiểm tra kiểu và quy tắc nghiệp vụ.
-- Hiển thị lỗi tại đúng vị trí trong editor.
-- Cung cấp autocomplete, outline, hover và điều hướng symbol.
-- Tuần tự hóa mô hình trở lại văn bản khi cần.
-- Sinh mã hoặc cấu hình để chương trình có thể chạy.
+- Defining syntax and recognizing tokens.
+- Parsing text into a structure accessible in code.
+- Modeling entities, rules, expressions, and actions.
+- Resolving names like `Order`, `Money`, `order.total`, and `PAID`.
+- Checking types and business rules.
+- Displaying errors at exact positions in the editor.
+- Providing autocomplete, outline, hover, and symbol navigation.
+- Serializing the model back to text when needed.
+- Generating code or configuration so the program can run.
 
-Xtext cung cấp một nền tảng thống nhất cho các phần đó. Người phát triển tập trung mô tả semantics và quy tắc miền thay vì phải tự xây toàn bộ hạ tầng ngôn ngữ.
+Xtext provides a unified platform for those parts. Developers focus on describing domain semantics and rules rather than building the entire language infrastructure manually.
 
-### 1.1. DSL văn bản và DSL đồ họa
+### 1.1. Textual DSLs and Graphical DSLs
 
-Xtext chủ yếu hướng đến DSL văn bản. Người dùng viết cấu trúc bằng ký tự, từ khóa, tên và biểu thức trong editor. Mô hình kết quả thường là các đối tượng EMF có liên kết và source information.
+Xtext primarily targets textual DSLs. Users write structures using characters, keywords, names, and expressions in an editor. The resulting model is typically a graph of EMF objects with links and source information.
 
-DSL đồ họa có thể dùng những công cụ khác trong hệ sinh thái Eclipse Modeling. Tuy nhiên, một mô hình được tạo bởi Xtext vẫn có thể được hiển thị trong view, diagram hoặc công cụ đồ họa do nhóm phát triển xây dựng.
+Graphical DSLs can use other tools in the Eclipse Modeling ecosystem. However, a model created by Xtext can still be displayed in views, diagrams, or graphical tools built by the development team.
 
-### 1.2. Xtext và parser generator
+### 1.2. Xtext vs. Parser Generators
 
-Parser generator thường tập trung vào việc chuyển grammar thành parser. Xtext bao quanh parser bằng mô hình EMF, linking, validation, serialization và tích hợp IDE. Đây là khác biệt quan trọng khi xây một DSL cần được sử dụng và bảo trì lâu dài.
+A parser generator usually focuses on turning a grammar into a parser. Xtext wraps the parser with an EMF model, linking, validation, serialization, and IDE integration. This is a key difference when building a DSL that must be used and maintained over the long term.
 
-## 2. Kiến trúc tổng quan
+## 2. Architectural Overview
 
-Một dự án Xtext thường có các thành phần sau:
+An Xtext project typically contains the following components:
 
 ```text
               Grammar (.xtext)
@@ -77,25 +77,25 @@ Một dự án Xtext thường có các thành phần sau:
               DSL Workbench
 ```
 
-Các phần thường được chia thành runtime language project, IDE integration project và test project. Một số cấu hình còn có web editor hoặc language server để hỗ trợ những môi trường không dùng Eclipse desktop.
+These parts are typically split into a runtime language project, an IDE integration project, and a test project. Some configurations also include a web editor or language server to support environments outside Eclipse desktop.
 
-### 2.1. Grammar là điểm bắt đầu
+### 2.1. The Grammar Is the Starting Point
 
-Grammar mô tả cách văn bản được cấu trúc thành các quy tắc và thành phần mô hình. Từ grammar, Xtext tạo parser và có thể suy ra Ecore metamodel nếu dự án không cung cấp metamodel riêng.
+The grammar describes how text is structured into rules and model elements. From the grammar, Xtext generates the parser and can infer an Ecore metamodel if the project does not supply its own metamodel.
 
-### 2.2. EMF là nền tảng mô hình
+### 2.2. EMF as the Model Foundation
 
-EMF (Eclipse Modeling Framework) cung cấp cách biểu diễn mô hình dưới dạng EClass, EAttribute, EReference, EObject và Resource. Mô hình này trở thành dữ liệu trung tâm mà validation, generator và editor cùng sử dụng.
+EMF (Eclipse Modeling Framework) provides a way to represent models using `EClass`, `EAttribute`, `EReference`, `EObject`, and `Resource`. This model becomes the central data structure shared by validation, generators, and editors.
 
-### 2.3. Dịch vụ ngôn ngữ
+### 2.3. Language Services
 
-Xtext tạo hạ tầng để phân giải tham chiếu, tính scope, xác thực mô hình, serialize và hỗ trợ các chức năng editor. Các dịch vụ này có thể được thay thế hoặc mở rộng bằng dependency injection.
+Xtext generates infrastructure to resolve references, compute scopes, validate models, serialize, and power editor features. These services can be replaced or extended using dependency injection.
 
-## 3. Grammar của Xtext
+## 3. Xtext Grammars
 
-Grammar Xtext được viết trong tệp `.xtext`. Nó mô tả parser rules, terminal rules, datatype rules, keyword, cross-reference và cách các phần văn bản tạo thành mô hình.
+An Xtext grammar is written in a `.xtext` file. It describes parser rules, terminal rules, datatype rules, keywords, cross-references, and how text segments map to model elements.
 
-Một grammar thường bắt đầu bằng tên ngôn ngữ và khai báo terminal grammar dùng chung:
+A grammar usually starts with the language name and declares a shared terminal grammar:
 
 ```text
 grammar org.example.workflow.Workflow
@@ -133,52 +133,52 @@ QualifiedName:
     ID ("." ID)*;
 ```
 
-Đây là grammar minh họa cho các khái niệm chính. Một dự án thực tế cần bổ sung các quy tắc biểu thức, kiểu, import, comment, dấu phân cách và kiểm tra cú pháp phù hợp với ngôn ngữ của mình.
+This grammar illustrates the core concepts. A real-world project needs additional rules for expressions, types, imports, comments, delimiters, and syntax checks suited to its language.
 
-### 3.1. Parser rules
+### 3.1. Parser Rules
 
-Parser rule bắt đầu bằng tên quy tắc viết hoa và mô tả cấu trúc cú pháp. Ví dụ `Entity`, `Feature` và `Rule` là các parser rules. Các assignment như `name = ID` cho biết token hoặc kết quả quy tắc con được gán vào feature của mô hình.
+Parser rules start with an uppercase rule name and describe syntactic structure. For example, `Entity`, `Feature`, and `Rule` are parser rules. Assignments like `name = ID` specify that a token or sub-rule result is assigned to a model feature.
 
-Các toán tử grammar thường dùng:
+Common grammar operators:
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| `A B` | A theo sau bởi B |
-| `A | B` | Chọn A hoặc B |
-| `A?` | A có thể xuất hiện không hoặc một lần |
-| `A*` | A lặp không hoặc nhiều lần |
-| `A+` | A lặp một hoặc nhiều lần |
-| `items += A` | Thêm kết quả A vào feature dạng nhiều giá trị |
-| `name = ID` | Gán kết quả vào feature name |
-| `returns Type` | Quy định kiểu mô hình mà rule trả về |
+| `A B` | A followed by B |
+| `A | B` | Choose A or B |
+| `A?` | A may appear zero or one time |
+| `A*` | A repeats zero or more times |
+| `A+` | A repeats one or more times |
+| `items += A` | Add result of A to a multi-valued feature |
+| `name = ID` | Assign result to the `name` feature |
+| `returns Type` | Specify the model type returned by the rule |
 
-### 3.2. Keywords và terminals
+### 3.2. Keywords and Terminals
 
-Chuỗi trong dấu nháy như `"entity"`, `"rule"` hoặc `"when"` là keyword cụ thể của DSL. `ID`, `INT`, `STRING` thường đến từ terminal grammar dùng chung.
+Quoted strings like `"entity"`, `"rule"`, or `"when"` are specific DSL keywords. `ID`, `INT`, and `STRING` usually come from the shared terminal grammar.
 
-Terminal rule xác định cách lexer nhận diện token ở mức ký tự. Parser rule kết hợp các token thành cấu trúc lớn hơn. Nên tận dụng các terminal phổ biến trước khi định nghĩa terminal riêng để tránh xung đột token và hành vi khó dự đoán.
+Terminal rules define how the lexer recognizes tokens at the character level. Parser rules combine tokens into larger structures. Reuse standard terminals before defining custom terminals to avoid token conflicts and unpredictable behavior.
 
-### 3.3. Hidden tokens
+### 3.3. Hidden Tokens
 
-Whitespace và comment thường không cần xuất hiện trong AST nghiệp vụ, nhưng vẫn cần được parser chấp nhận. Xtext cho phép khai báo hidden tokens ở mức grammar hoặc rule để khoảng trắng/comment không làm thay đổi cấu trúc mô hình.
+Whitespace and comments usually do not belong in the business AST, yet they must still be accepted by the parser. Xtext allows declaring hidden tokens at the grammar or rule level so whitespace and comments do not alter the model structure.
 
-Ví dụ, ngôn ngữ có thể cho phép `WS`, comment một dòng và comment nhiều dòng xuất hiện giữa các thành phần cú pháp. Cần xác định comment có được giữ trong node model để formatter hoặc công cụ tài liệu sử dụng hay không.
+For example, a language might allow `WS`, single-line comments, and multi-line comments between syntax elements. Determine whether comments must be retained in the node model for use by formatters or documentation tools.
 
-### 3.4. Datatype rules
+### 3.4. Datatype Rules
 
-Datatype rule tạo giá trị dữ liệu đơn giản như tên đầy đủ, version hoặc literal đã được chuyển đổi. Ví dụ `QualifiedName` trong grammar trên có thể được chuyển thành một chuỗi tên theo quy tắc chuyển đổi của Xtext.
+Datatype rules produce simple data values such as qualified names, versions, or converted literals. For example, `QualifiedName` in the grammar above can be converted into a single name string according to Xtext's value converter rules.
 
-### 3.5. Cross-references
+### 3.5. Cross-References
 
-Cú pháp `[TypeDecl | QualifiedName]` biểu thị một tham chiếu đến đối tượng mô hình thuộc kiểu `TypeDecl`, được viết trong văn bản dưới dạng `QualifiedName`. Xtext phân tích văn bản tham chiếu trước; linking sẽ tìm đối tượng đích trong scope phù hợp.
+The syntax `[TypeDecl | QualifiedName]` denotes a reference to a model object of type `TypeDecl`, written in text as a `QualifiedName`. Xtext parses the reference text first; linking then locates the target object within the appropriate scope.
 
-Điểm quan trọng là cross-reference khác với string attribute. Nó tạo liên kết mô hình giữa hai EObject, giúp validator, editor và generator truy cập trực tiếp đối tượng đích sau khi resolve.
+Crucially, a cross-reference differs from a string attribute. It creates a model link between two `EObject` instances, allowing validators, editors, and generators to access the target object directly once resolved.
 
-## 4. Mô hình EMF được sinh từ grammar
+## 4. EMF Models Generated from the Grammar
 
-Khi dùng Ecore inference, Xtext suy ra metamodel từ parser rules và assignment. Mỗi parser rule tạo hoặc sử dụng một EClass; assignment tạo EAttribute hoặc EReference tùy kiểu kết quả.
+When using Ecore inference, Xtext derives the metamodel from parser rules and assignments. Each parser rule creates or uses an `EClass`; assignments create `EAttribute` or `EReference` features depending on the result type.
 
-Ví dụ:
+Example:
 
 ```text
 Entity:
@@ -187,7 +187,7 @@ Entity:
     "}";
 ```
 
-Có thể tạo mô hình khái niệm:
+This can generate the conceptual model:
 
 ```text
 Entity
@@ -201,55 +201,55 @@ Feature
 
 ### 4.1. EClass
 
-EClass mô tả một loại đối tượng mô hình, tương tự class trong mô hình hướng đối tượng. Ví dụ `Entity`, `Feature`, `Rule` và `TypeDecl` có thể là các EClass.
+An `EClass` describes a kind of model object, similar to a class in an object-oriented model. For instance, `Entity`, `Feature`, `Rule`, and `TypeDecl` can be `EClass` types.
 
 ### 4.2. EAttribute
 
-EAttribute lưu dữ liệu đơn giản như tên, số, Boolean hoặc chuỗi. Ví dụ `name: EString` là attribute chứa tên khai báo.
+An `EAttribute` stores simple data such as names, numbers, booleans, or strings. For example, `name: EString` is an attribute holding the declared name.
 
 ### 4.3. EReference
 
-EReference biểu diễn quan hệ giữa các EObject. Feature `features` của `Entity` là containment reference đến các `Feature`; `type` của `Feature` là non-containment cross-reference đến `TypeDecl`.
+An `EReference` represents relationships between `EObject` instances. The `features` feature of `Entity` is a containment reference to `Feature` objects; the `type` feature of `Feature` is a non-containment cross-reference to `TypeDecl`.
 
 ### 4.4. Containment
 
-Containment xác định đối tượng con thuộc về đối tượng cha trong mô hình. Khi xóa hoặc serialize container, các phần tử con được quản lý theo quan hệ containment. Ví dụ một `Entity` chứa danh sách `Feature`.
+Containment specifies that child objects belong to a parent object in the model. When a container is deleted or serialized, child elements are managed according to the containment relationship. For example, an `Entity` contains a list of `Feature` items.
 
-### 4.5. Cross-reference và containment khác nhau
+### 4.5. Cross-References vs. Containment
 
-Containment thể hiện cấu trúc sở hữu. Cross-reference thể hiện liên kết đến đối tượng có thể được định nghĩa ở nơi khác. Một `Feature` thuộc một `Entity`, nhưng kiểu của feature có thể tham chiếu đến `TypeDecl` nằm ở module khác.
+Containment represents structural ownership. A cross-reference represents a link to an object that may be defined elsewhere. A `Feature` belongs to an `Entity`, whereas the feature's type may reference a `TypeDecl` located in another module.
 
-### 4.6. Tự định nghĩa Ecore hay dùng inference?
+### 4.6. Custom Ecore vs. Inference
 
-Ecore inference tiện cho DSL mới và mô hình đơn giản. Nếu dự án đã có metamodel hoặc cần kiểm soát inheritance, package URI, cardinality và kiểu tham chiếu chi tiết, có thể định nghĩa Ecore trước rồi ánh xạ grammar vào mô hình đó.
+Ecore inference is convenient for new DSLs and simple models. If a project already has a metamodel or needs fine-grained control over inheritance, package URIs, cardinality, and reference types, you can define the Ecore model upfront and map the grammar onto it.
 
-Không nên sửa trực tiếp các tệp generated Ecore hoặc mã nguồn sinh ra. Thay đổi cần thực hiện ở grammar, metamodel gốc hoặc cấu hình generator rồi chạy lại workflow.
+Do not edit generated Ecore files or generated source code directly. Changes should be made in the grammar, the source metamodel, or the generator configuration, followed by re-running the workflow.
 
-## 5. Parser và node model
+## 5. Parser and Node Model
 
-Parser chuyển văn bản DSL thành mô hình EMF. Bên cạnh semantic model, Xtext còn duy trì node model mô tả cấu trúc cú pháp và vị trí các đoạn văn bản.
+The parser converts DSL text into an EMF model. Alongside the semantic model, Xtext maintains a node model describing the syntactic structure and positions of text segments.
 
-### 5.1. Semantic model
+### 5.1. Semantic Model
 
-Semantic model chứa các EObject mà ứng dụng quan tâm: entity, field, rule, expression và các liên kết. Code generator hoặc validator thường làm việc chủ yếu trên mô hình này.
+The semantic model contains the `EObject` instances that the application cares about: entities, fields, rules, expressions, and links. Code generators or validators primarily operate on this model.
 
-### 5.2. Node model
+### 5.2. Node Model
 
-Node model giữ thông tin về cách văn bản được parse, bao gồm token, khoảng trắng, comment và source offset. Nó hữu ích cho diagnostics, hover, formatter, serializer và các công cụ cần biết vị trí văn bản gốc.
+The node model retains information about how the text was parsed, including tokens, whitespace, comments, and source offsets. It is useful for diagnostics, hover, formatters, serializers, and tools that need original text positions.
 
-### 5.3. Vì sao cần cả hai?
+### 5.3. Why Both Are Needed
 
-Semantic model thuận tiện cho xử lý ngữ nghĩa vì không phải thao tác trực tiếp trên token. Node model giữ thông tin cú pháp mà semantic model có thể không lưu, như comment và whitespace. Xtext kết hợp hai mô hình để vừa xử lý logic ngôn ngữ vừa hỗ trợ editor.
+The semantic model is convenient for semantic processing because it avoids working directly with tokens. The node model retains syntactic information that the semantic model might omit, such as comments and whitespace. Xtext combines both models to handle language logic while also supporting editor features.
 
-### 5.4. Parse lỗi một phần
+### 5.4. Partial Parse with Errors
 
-Trong lúc người dùng gõ, văn bản thường chưa hoàn chỉnh. Xtext cần hỗ trợ trạng thái parse có lỗi để editor vẫn hiển thị mô hình phần nào và đưa ra diagnostic. Các dịch vụ tùy chỉnh nên xử lý null hoặc EObject chưa hoàn chỉnh thay vì giả định mọi feature đều có giá trị.
+While a user is typing, the text is often incomplete. Xtext supports parse states containing errors so the editor can still display a partial model and emit diagnostics. Custom services should handle `null` values or incomplete `EObject` instances rather than assuming every feature is populated.
 
-## 6. Linking và scoping
+## 6. Linking and Scoping
 
-Parsing xác định cấu trúc và tạo các node cross-reference. Linking tìm đối tượng mà mỗi cross-reference trỏ đến. Scoping xác định tập symbol có thể được nhìn thấy tại một vị trí.
+Parsing determines structure and creates cross-reference nodes. Linking finds the target object each cross-reference points to. Scoping defines the set of symbols visible at a given location.
 
-Ví dụ:
+Example:
 
 ```text
 module sales
@@ -261,50 +261,50 @@ entity Order {
 }
 ```
 
-Parser nhận `Money` là văn bản tham chiếu. Linker dùng scope để tìm `TypeDecl` có tên phù hợp. Khi resolve thành công, feature `type` của `Feature` trỏ đến EObject `Money`.
+The parser recognizes `Money` as reference text. The linker uses scoping to find a `TypeDecl` with a matching name. Once resolved, the `type` feature of `Feature` points to the `Money` `EObject`.
 
-### 6.1. Qualified name provider
+### 6.1. Qualified Name Provider
 
-`IQualifiedNameProvider` xác định tên đầy đủ của một EObject. Ví dụ entity `Order` trong module `sales` có thể có qualified name `sales.Order`; field có thể là `sales.Order.total` nếu DSL chọn quy ước đó.
+`IQualifiedNameProvider` determines the fully qualified name of an `EObject`. For example, the entity `Order` in module `sales` can have qualified name `sales.Order`; a field could be `sales.Order.total` if the DSL chooses that convention.
 
-Qualified name là cơ sở cho import, cross-reference, index và tìm kiếm symbol.
+Qualified names form the basis for imports, cross-references, indexing, and symbol lookup.
 
-### 6.2. Scope provider
+### 6.2. Scope Provider
 
-`IScopeProvider` xác định các description/symbol có thể được resolve tại vị trí tham chiếu. Có thể cung cấp scope cục bộ, scope của module, scope từ import hoặc scope toàn cục.
+`IScopeProvider` determines the descriptions/symbols that can be resolved at a reference site. It can provide local scope, module scope, imported scope, or global scope.
 
-Ví dụ, một field access `order.total` chỉ nên thấy các field thuộc kiểu của `order`, chứ không phải mọi field `total` trong workspace.
+For instance, a field access `order.total` should only see fields belonging to the type of `order`, rather than every `total` field in the workspace.
 
-### 6.3. Import và namespace
+### 6.3. Imports and Namespaces
 
-DSL nhiều module thường cần import. Scope provider có thể đọc import declaration, resolve module được nhập rồi đưa các export hợp lệ vào scope hiện tại. Alias import cần ánh xạ tên cục bộ về symbol gốc.
+Multi-module DSLs often need imports. The scope provider can read import declarations, resolve the imported module, and bring valid exports into the current scope. Import aliases must map local names back to original symbols.
 
-### 6.4. Lazy linking
+### 6.4. Lazy Linking
 
-Xtext hỗ trợ liên kết tham chiếu theo cơ chế lazy trong nhiều luồng xử lý. Việc resolve có thể được trì hoãn đến khi một thành phần mô hình được truy cập. Điều này giúp quản lý dự án lớn nhưng cũng có nghĩa lỗi linking có thể xuất hiện ở bước validation hoặc khi editor yêu cầu thông tin symbol.
+Xtext supports lazy reference linking across many processing paths. Resolution can be deferred until a model element is accessed. This helps manage large projects, but it also means linking errors may surface during the validation step or when the editor requests symbol information.
 
-### 6.5. Linking diagnostics
+### 6.5. Linking Diagnostics
 
-Khi không tìm thấy đối tượng đích, Xtext có thể tạo linking error. Validator hoặc editor cần hiển thị lỗi với tên chưa resolve, vị trí và gợi ý kiểm tra import, scope hoặc tên symbol.
+When a target object cannot be found, Xtext can generate a linking error. Validators or editors should display the error with the unresolved name, location, and hints to check imports, scope, or symbol names.
 
-## 7. Kiểm tra ngữ nghĩa và validation
+## 7. Semantic Checking and Validation
 
-Grammar chỉ mô tả cấu trúc cú pháp. Nhiều quy tắc miền cần được kiểm tra sau khi mô hình đã được tạo và các tham chiếu được resolve.
+The grammar only describes syntactic structure. Many domain rules must be checked after the model is built and references are resolved.
 
-Ví dụ:
+Examples:
 
-- Tên entity phải duy nhất trong module.
-- Một rule phải tham chiếu đến field tồn tại.
-- Field `total` phải có kiểu `Money`.
-- Biểu thức điều kiện phải trả về Boolean.
-- Không được gán vào thuộc tính chỉ đọc.
-- Một workflow không được có transition đến step không tồn tại.
+- Entity names must be unique within a module.
+- A rule must reference an existing field.
+- The `total` field must have type `Money`.
+- Condition expressions must evaluate to `Boolean`.
+- Read-only properties cannot be assigned.
+- A workflow must not have a transition to a non-existent step.
 
 ### 7.1. AbstractDeclarativeValidator
 
-Xtext cung cấp cơ chế validator khai báo, thường được triển khai bằng cách mở rộng `AbstractDeclarativeValidator`. Các phương thức validation được gắn với EClass hoặc feature và có thể phát ra diagnostic.
+Xtext provides a declarative validation mechanism, typically implemented by extending `AbstractDeclarativeValidator`. Validation methods are bound to an `EClass` or feature and can emit diagnostics.
 
-Ví dụ minh họa bằng Xtend:
+Illustrative example in Xtend:
 
 ```xtend
 class WorkflowValidator extends AbstractDeclarativeValidator {
@@ -324,51 +324,51 @@ class WorkflowValidator extends AbstractDeclarativeValidator {
 }
 ```
 
-Đây là ví dụ khái niệm; chữ ký API và cách chọn feature cần điều chỉnh theo phiên bản Xtext và metamodel thực tế.
+This is a conceptual example; API signatures and feature selection must be adapted to your Xtext version and actual metamodel.
 
-### 7.2. Phân loại lỗi
+### 7.2. Error Categories
 
-Có thể chia kiểm tra thành:
+Checks can be divided into:
 
-- Syntax errors: văn bản không tuân grammar.
-- Linking errors: cross-reference không tìm thấy symbol.
-- Semantic errors: mô hình parse được nhưng vi phạm quy tắc miền.
-- Warnings: cấu trúc hợp lệ nhưng có thể gây vấn đề.
-- Infos: thông tin hỗ trợ người dùng.
+- Syntax errors: text does not conform to the grammar.
+- Linking errors: cross-reference cannot find a symbol.
+- Semantic errors: model parses cleanly but violates domain rules.
+- Warnings: valid structure that may cause issues.
+- Infos: helpful informational messages for users.
 
-### 7.3. Diagnostic location
+### 7.3. Diagnostic Location
 
-Validator nên gắn lỗi vào feature hoặc EObject liên quan để editor đánh dấu đúng vùng văn bản. Có thể cung cấp mã lỗi ổn định để quick fix hoặc công cụ CI nhận diện.
+Validators should attach errors to the relevant feature or `EObject` so the editor highlights the exact text region. Stable error codes can be provided for quick fixes or CI tooling recognition.
 
-### 7.4. Kiểm tra phụ thuộc
+### 7.4. Cross-Resource Checks
 
-Validation có thể cần đọc nhiều resource. Cần tránh resolve toàn bộ workspace không kiểm soát hoặc tạo vòng lặp validation. Nên dùng resource set và index phù hợp, đồng thời xác định rõ lỗi nào thuộc file hiện tại và lỗi nào đến từ dependency.
+Validation may need to read multiple resources. Avoid resolving the entire workspace uncontrollably or creating validation loops. Use resource sets and indices appropriately, and clearly distinguish errors belonging to the current file from those originating in dependencies.
 
-## 8. Serialization và formatting
+## 8. Serialization and Formatting
 
-Serializer chuyển mô hình EMF trở lại văn bản DSL. Nó hữu ích khi công cụ chỉnh sửa mô hình trực tiếp, refactoring hoặc generator cập nhật một phần file.
+The serializer converts an EMF model back into DSL text. It is useful for tools that edit the model directly, refactorings, or generators updating part of a file.
 
 ### 8.1. Serializer
 
-Xtext có thể serialize semantic model thành cú pháp hợp lệ theo grammar. Serializer cần biết cross-reference được biểu diễn bằng tên nào, thứ tự feature và cách tạo keyword/dấu phân cách.
+Xtext can serialize a semantic model into valid syntax according to the grammar. The serializer needs to know how cross-references are represented by name, feature ordering, and how keywords/delimiters are emitted.
 
-### 8.2. Node model và round-trip
+### 8.2. Node Model and Round-Trip
 
-Trong trường hợp chỉ đọc và phân tích, node model giúp giữ lại thông tin văn bản gốc. Khi chỉnh sửa mô hình rồi serialize, kết quả có thể chuẩn hóa cách viết hoặc format tùy cấu hình.
+In read-and-analyze scenarios, the node model helps preserve original text information. When editing a model and then serializing it, the output can be normalized or formatted depending on configuration.
 
 ### 8.3. Formatter
 
-Formatter quy định indentation, khoảng trắng, dòng trống và cách xuống dòng. Một formatter tốt cải thiện khả năng đọc mà không thay đổi semantics.
+The formatter defines indentation, spacing, blank lines, and line wrapping. A good formatter improves readability without altering semantics.
 
-### 8.4. Partial serialization
+### 8.4. Partial Serialization
 
-Khi chỉ thay đổi một phần mô hình, serializer có thể cần cập nhật đoạn tương ứng trong văn bản. Điều này phức tạp hơn serialize toàn bộ vì phải giữ các comment hoặc vùng không liên quan. Nên kiểm tra rõ hành vi đối với comment và whitespace.
+When only part of a model changes, the serializer may need to update the corresponding text segment. This is more complex than full serialization because unrelated regions and comments must be preserved. Behavior regarding comments and whitespace should be thoroughly tested.
 
-## 9. Code generation
+## 9. Code Generation
 
-Xtext cung cấp mô hình đã parse và resolve để nhóm phát triển sinh mã nguồn, cấu hình hoặc artifact khác. Code generation thường được triển khai như một dịch vụ riêng chạy trên Resource hoặc mô hình DSL.
+Xtext provides parsed and resolved models so development teams can generate source code, configuration, or other artifacts. Code generation is typically implemented as a separate service running over a `Resource` or DSL model.
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 rule freeShipping {
@@ -377,53 +377,53 @@ rule freeShipping {
 }
 ```
 
-Generator có thể tạo Java, Kotlin, SQL, JSON hoặc một IR riêng. Nên tách semantics DSL khỏi chi tiết target để có thể hỗ trợ nhiều backend.
+A generator can emit Java, Kotlin, SQL, JSON, or a custom IR. Separate DSL semantics from target details so multiple backends can be supported.
 
 ### 9.1. IGenerator2
 
-Trong các phiên bản Xtext hiện đại, generator thường triển khai `IGenerator2`. Nó nhận resource và file system access, sau đó ghi các artifact vào vị trí được build system quản lý.
+In modern Xtext versions, generators typically implement `IGenerator2`. It receives a resource and file system access, then writes artifacts to locations managed by the build system.
 
-### 9.2. Sinh nhiều file
+### 9.2. Generating Multiple Files
 
-Một resource DSL có thể sinh nhiều file, ví dụ một class cho mỗi entity, một registry cho các rule và metadata cho runtime. Generator cần đặt tên file ổn định và tránh xung đột giữa module.
+A single DSL resource can generate multiple files, such as one class per entity, a registry for rules, and metadata for the runtime. The generator must assign stable file names and avoid collisions across modules.
 
-### 9.3. Idempotent generation
+### 9.3. Idempotent Generation
 
-Cùng source, dependency và cấu hình nên tạo output xác định. Generator không nên phụ thuộc timestamp hoặc thứ tự duyệt map ngẫu nhiên nếu điều đó làm output thay đổi không cần thiết.
+The same source, dependencies, and configuration should produce deterministic output. Generators should not depend on timestamps or nondeterministic map iteration orders if that causes unnecessary output diffs.
 
-### 9.4. Generated source không chỉnh sửa thủ công
+### 9.4. Do Not Manually Edit Generated Sources
 
-Các file sinh ra nên được xem là artifact có thể tái tạo. Thay đổi thủ công sẽ bị ghi đè ở lần generate tiếp theo. Logic cần sửa nên nằm trong generator, template hoặc runtime library.
+Generated files should be treated as reproducible artifacts. Manual edits will be overwritten on the next generation run. Logic that needs modification should reside in the generator, templates, or runtime library.
 
-### 9.5. Source mapping
+### 9.5. Source Mapping
 
-Nếu output được biên dịch hoặc debug, nên giữ mapping từ generated code về source DSL. Xtext có node model và source information làm nền tảng để ghi nhận nguồn gốc của artifact.
+If output is compiled or debugged, maintain mappings from generated code back to the DSL source. Xtext's node model and source information provide a foundation for tracking artifact provenance.
 
-## 10. MWE2 và quá trình sinh hạ tầng ngôn ngữ
+## 10. MWE2 and Generating Language Infrastructure
 
-Xtext sử dụng MWE2 (Modeling Workflow Engine 2) để cấu hình và chạy workflow sinh mã cho language infrastructure.
+Xtext uses MWE2 (Modeling Workflow Engine 2) to configure and execute code generation workflows for language infrastructure.
 
-Một dự án thường có file workflow như `GenerateWorkflow.mwe2`. Workflow cấu hình Xtext generator, grammar, project layout và các thành phần cần sinh.
+A project typically includes a workflow file such as `GenerateWorkflow.mwe2`. The workflow configures the Xtext generator, grammar, project layout, and components to be generated.
 
-### 10.1. Vai trò của MWE2
+### 10.1. Role of MWE2
 
-MWE2 mô tả chuỗi component và cấu hình cho quá trình sinh. Nó không phải grammar của DSL và cũng không phải chương trình DSL cuối cùng. Đây là công cụ phát triển để tạo các thành phần của ngôn ngữ.
+MWE2 describes the chain of components and configuration for the generation process. It is neither the DSL grammar nor the final DSL program. It is a development tool used to produce the language's infrastructure components.
 
-### 10.2. Khi nào chạy lại workflow?
+### 10.2. When to Re-run the Workflow?
 
-Khi grammar, Ecore hoặc cấu hình generator thay đổi, cần chạy workflow để cập nhật các artifact generated. Không nên sửa tay mã nguồn được sinh rồi bỏ qua nguyên nhân gốc.
+Whenever the grammar, Ecore model, or generator configuration changes, re-run the workflow to update generated artifacts. Do not manually patch generated source code while ignoring the root cause.
 
-### 10.3. Generated code và handwritten code
+### 10.3. Generated Code vs. Handwritten Code
 
-Xtext thường phân biệt thư mục generated với thư mục source do người phát triển quản lý. Cần giữ ranh giới này để workflow có thể chạy lặp lại mà không xóa logic tùy chỉnh.
+Xtext typically separates generated directories from developer-managed source directories. Maintain this boundary so the workflow can run repeatedly without deleting custom logic.
 
-### 10.4. Tái lập build
+### 10.4. Build Reproducibility
 
-Workflow, phiên bản Xtext, EMF, MWE2 và dependency cần được quản lý trong build. Điều này giúp các thành viên nhóm và CI tạo cùng bộ language infrastructure.
+Workflows, Xtext versions, EMF, MWE2, and dependencies should be managed in the build. This ensures team members and CI generate the exact same language infrastructure.
 
-## 11. Cấu trúc một dự án Xtext
+## 11. Structure of an Xtext Project
 
-Project layout thay đổi theo phiên bản và lựa chọn tích hợp, nhưng một bộ dự án phổ biến có thể gồm:
+Project layout varies by version and integration choices, but a common project suite may include:
 
 ```text
 workflow-language/
@@ -443,179 +443,179 @@ workflow-language/
 └── build configuration
 ```
 
-### 11.1. Runtime project
+### 11.1. Runtime Project
 
-Runtime project chứa grammar, mô hình, parser và các dịch vụ cần để nạp/phân tích DSL. Nó nên tránh phụ thuộc vào UI để có thể chạy trong command line, build server hoặc ứng dụng độc lập.
+The runtime project contains the grammar, model, parser, and services needed to load and parse the DSL. It should avoid UI dependencies so it can run in command-line tools, build servers, or standalone applications.
 
-### 11.2. IDE project
+### 11.2. IDE Project
 
-IDE project tích hợp các dịch vụ ngôn ngữ với môi trường phát triển. Tùy template và phiên bản, nó có thể chứa content assist, hover, outline, label provider, quick fix và các binding phục vụ editor.
+The IDE project integrates language services with development environments. Depending on template and version, it may contain content assist, hover, outline, label providers, quick fixes, and editor bindings.
 
-### 11.3. UI project
+### 11.3. UI Project
 
-UI project chứa tích hợp riêng với Eclipse desktop như editor plugin, preference page, wizard hoặc UI-specific behavior. Không nên đặt logic ngữ nghĩa cốt lõi ở đây nếu runtime hoặc LSP cũng cần sử dụng.
+The UI project contains integrations specific to Eclipse desktop, such as editor plugins, preference pages, wizards, or UI-specific behavior. Core semantic logic should not be placed here if the runtime or LSP also needs it.
 
-### 11.4. Test project
+### 11.4. Test Project
 
-Test project kiểm tra parser, linking, validation, serializer và các dịch vụ IDE. Test giúp thay đổi grammar không âm thầm phá mô hình hoặc trải nghiệm editor.
+The test project verifies the parser, linking, validation, serializer, and IDE services. Tests ensure grammar changes do not silently break the model or editor experience.
 
-## 12. Dependency injection và customization
+## 12. Dependency Injection and Customization
 
-Xtext sử dụng Google Guice cho dependency injection. Các dịch vụ như scope provider, validator, generator và formatter được cung cấp qua binding, cho phép thay implementation mặc định bằng implementation của dự án.
+Xtext uses Google Guice for dependency injection. Services such as the scope provider, validator, generator, and formatter are provided via bindings, allowing default implementations to be replaced with project-specific ones.
 
-### 12.1. Runtime module
+### 12.1. Runtime Module
 
-Runtime module cấu hình các dịch vụ không phụ thuộc UI. Ví dụ có thể bind custom scope provider, qualified name provider hoặc validator.
+The runtime module configures UI-independent services. For instance, you can bind a custom scope provider, qualified name provider, or validator.
 
-### 12.2. UI/IDE module
+### 12.2. UI/IDE Module
 
-IDE module cấu hình dịch vụ liên quan editor như content assist, hover, outline, quick fix hoặc semantic highlighting.
+The IDE module configures editor-related services such as content assist, hover, outline, quick fixes, or semantic highlighting.
 
-### 12.3. Không sửa generated binding trực tiếp
+### 12.3. Do Not Edit Generated Bindings Directly
 
-Các binding được sinh có thể bị thay thế khi workflow chạy lại. Cách đúng là khai báo customization trong module mở rộng hoặc cơ chế override được Xtext hỗ trợ.
+Generated bindings may be overwritten when the workflow re-runs. The proper way is to declare customizations in extension modules or through Xtext's supported override mechanisms.
 
-### 12.4. Dependency boundaries
+### 12.4. Dependency Boundaries
 
-Giữ runtime độc lập với Eclipse UI giúp DSL có thể được dùng trong nhiều môi trường. Logic semantic nên nằm ở lớp dùng chung; UI chỉ chịu trách nhiệm trình bày và tương tác.
+Keeping the runtime independent of Eclipse UI allows the DSL to be used across multiple environments. Semantic logic should reside in a shared layer; the UI is only responsible for presentation and interaction.
 
-## 13. Tạo trải nghiệm editor/workbench
+## 13. Building the Editor/Workbench Experience
 
-Xtext có thể tạo nền tảng editor cho DSL trong Eclipse và tích hợp các dịch vụ ngôn ngữ với môi trường khác.
+Xtext can provide the editor foundation for a DSL in Eclipse and integrate language services with other environments.
 
-Các tính năng thường gặp:
+Common features:
 
-- Syntax highlighting: tô màu keyword, string, comment và token.
-- Content assist: đề xuất keyword, symbol và member hợp lệ.
-- Validation markers: hiển thị lỗi và cảnh báo tại source range.
-- Hover: hiển thị kiểu, chữ ký hoặc documentation.
-- Outline: hiển thị cấu trúc entity, rule, workflow và function.
-- Go to Definition: điều hướng đến khai báo symbol.
-- Find References: tìm nơi sử dụng symbol.
-- Rename: đổi tên symbol và cập nhật references.
-- Quick fixes: đề xuất sửa lỗi.
-- Formatting: chuẩn hóa khoảng trắng và bố cục.
+- Syntax highlighting: coloring keywords, strings, comments, and tokens.
+- Content assist: suggesting valid keywords, symbols, and members.
+- Validation markers: displaying errors and warnings at source ranges.
+- Hover: showing types, signatures, or documentation.
+- Outline: displaying the structure of entities, rules, workflows, and functions.
+- Go to Definition: navigating to symbol declarations.
+- Find References: locating usages of a symbol.
+- Rename: renaming symbols and updating references.
+- Quick fixes: suggesting automated repairs.
+- Formatting: normalizing whitespace and layout.
 
-### 13.1. Syntax highlighting
+### 13.1. Syntax Highlighting
 
-Editor cần phân biệt keyword, identifier, string, comment và các thành phần đặc biệt. Semantic highlighting có thể dùng thông tin symbol/type để tô màu khác nhau cho field, parameter, function hoặc deprecated element.
+The editor must distinguish keywords, identifiers, strings, comments, and special elements. Semantic highlighting can use symbol/type information to color fields, parameters, functions, or deprecated elements differently.
 
-### 13.2. Content assist
+### 13.2. Content Assist
 
-Content assist nên dựa trên grammar và scope. Khi người dùng nhập sau `entity`, editor có thể đề xuất identifier; khi nhập sau dấu `:`, có thể đề xuất các kiểu nhìn thấy trong scope.
+Content assist should be driven by the grammar and scope. When typing after `entity`, the editor can suggest an identifier; when typing after `:`, it can suggest types visible in scope.
 
 ### 13.3. Hover
 
-Hover có thể hiển thị qualified name, type, signature, documentation hoặc diagnostic. Dữ liệu nên lấy từ semantic model thay vì chỉ hiển thị token text.
+Hover can display qualified names, types, signatures, documentation, or diagnostics. Data should come from the semantic model rather than merely displaying raw token text.
 
 ### 13.4. Outline
 
-Outline cho phép xem cấu trúc file và điều hướng đến các khai báo lớn. Label provider có thể hiển thị tên, loại và thông tin quan trọng của từng node.
+The outline allows inspecting file structure and navigating to major declarations. A label provider can display the name, kind, and key details of each node.
 
-### 13.5. Quick fixes
+### 13.5. Quick Fixes
 
-Quick fix có thể sửa import thiếu, thêm trường bắt buộc hoặc thay tên symbol. Chỉ nên tự động áp dụng khi phép sửa có cơ sở rõ; những thay đổi có nhiều cách hiểu cần cho người dùng lựa chọn.
+Quick fixes can add missing imports, insert required fields, or replace symbol names. They should only be applied automatically when the fix is unambiguously justified; changes with multiple interpretations should let the user choose.
 
-## 14. Language Server Protocol và Xtext
+## 14. Language Server Protocol and Xtext
 
-Ngoài Eclipse desktop, Xtext có thể cung cấp dịch vụ ngôn ngữ qua Language Server Protocol (LSP) để tích hợp với các editor hỗ trợ giao thức này.
+Beyond Eclipse desktop, Xtext can expose language services over the Language Server Protocol (LSP) to integrate with editors supporting that protocol.
 
-LSP chuẩn hóa request/response cho các chức năng như:
+LSP standardizes requests/responses for features such as:
 
-- `textDocument/completion` cho content assist.
-- `textDocument/hover` cho hover information.
-- `textDocument/definition` cho Go to Definition.
-- `textDocument/references` cho Find All References.
-- `textDocument/rename` cho Rename Symbol.
-- `textDocument/formatting` cho formatting.
-- `textDocument/publishDiagnostics` cho diagnostics.
+- `textDocument/completion` for content assist.
+- `textDocument/hover` for hover information.
+- `textDocument/definition` for Go to Definition.
+- `textDocument/references` for Find All References.
+- `textDocument/rename` for Rename Symbol.
+- `textDocument/formatting` for formatting.
+- `textDocument/publishDiagnostics` for diagnostics.
 
-### 14.1. Runtime dùng chung
+### 14.1. Shared Runtime
 
-Điểm quan trọng là parser, linker, scope provider và validator có thể được dùng chung giữa Eclipse UI và LSP. Nhờ đó, semantics không bị nhân đôi trong từng editor.
+A key advantage is that the parser, linker, scope provider, and validator can be shared between the Eclipse UI and LSP. As a result, semantics are not duplicated across editors.
 
-### 14.2. Position và source range
+### 14.2. Positions and Source Ranges
 
-LSP dùng URI và position. Language server phải chuyển đổi đúng giữa offset nội bộ, dòng/cột và position encoding mà client đã thương lượng. Unicode có thể khiến byte offset và character offset khác nhau.
+LSP uses URIs and positions. The language server must accurately convert between internal offsets, line/column numbers, and the position encoding negotiated by the client. Unicode can cause byte offsets and character offsets to differ.
 
-### 14.3. Cancellation và incremental document sync
+### 14.3. Cancellation and Incremental Document Sync
 
-Editor gửi nội dung tài liệu thay đổi liên tục. Language server cần cập nhật document snapshot, hủy request cũ khi cần và tránh trả kết quả từ phiên bản tài liệu đã lỗi thời.
+Editors continuously send document content changes. The language server must update document snapshots, cancel obsolete requests as needed, and avoid returning results from stale document versions.
 
-### 14.4. Chọn môi trường tích hợp
+### 14.4. Choosing an Integration Environment
 
-Eclipse plugin phù hợp khi nhóm dùng Eclipse Modeling và cần workbench sâu. LSP phù hợp khi muốn hỗ trợ nhiều editor. Xtext Web có thể phù hợp với trải nghiệm chỉnh sửa DSL trong trình duyệt. Lựa chọn phụ thuộc môi trường người dùng và yêu cầu triển khai.
+Eclipse plugins fit when a team uses Eclipse Modeling and needs a deep workbench. LSP fits when supporting multiple editors. Xtext Web fits browser-based DSL editing experiences. The choice depends on user environments and deployment requirements.
 
-## 15. Xtext Web và editor trên trình duyệt
+## 15. Xtext Web and Browser Editors
 
-Xtext Web cung cấp hạ tầng để nhúng editor DSL vào ứng dụng web. Nó hữu ích khi người dùng nghiệp vụ không làm việc trong IDE desktop nhưng cần chỉnh sửa cấu hình hoặc rule trực tiếp trên một portal.
+Xtext Web provides infrastructure to embed a DSL editor in web applications. It is useful when business users do not work in a desktop IDE but need to edit configurations or rules directly on a portal.
 
-### 15.1. Browser editor
+### 15.1. Browser Editor
 
-Editor web có thể cung cấp syntax highlighting, content assist và validation thông qua giao tiếp với dịch vụ phía server.
+The web editor can provide syntax highlighting, content assist, and validation by communicating with server-side services.
 
-### 15.2. Server-side language services
+### 15.2. Server-Side Language Services
 
-Parser và validator có thể chạy phía server. Ứng dụng web gửi nội dung và nhận kết quả phân tích hoặc đề xuất hoàn thành.
+The parser and validator can run on the server. The web application sends content and receives analysis results or completion proposals.
 
-### 15.3. Bảo mật và multi-tenant
+### 15.3. Security and Multi-Tenancy
 
-Khi nhiều người dùng cùng truy cập editor web, cần cô lập session, workspace và dữ liệu. Không được để resource set hoặc state của một phiên người dùng rò sang phiên khác.
+When multiple users access the web editor concurrently, sessions, workspaces, and data must be isolated. Do not let resource sets or state from one user session leak into another.
 
-### 15.4. Lựa chọn giữa Web và LSP
+### 15.4. Choosing Between Web and LSP
 
-Xtext Web phù hợp với editor được nhúng trong ứng dụng web có UI tùy biến. LSP phù hợp với editor bên ngoài sử dụng giao thức chuẩn. Hai hướng có thể chia sẻ runtime language services nhưng khác cách tích hợp.
+Xtext Web fits editors embedded in web apps with custom UIs. LSP fits external editors using a standard protocol. Both approaches can share runtime language services while differing in how they integrate.
 
-## 16. Xây dựng DSL hoàn chỉnh với Xtext
+## 16. Building a Complete DSL with Xtext
 
-Một quy trình phát triển có thể gồm các bước:
+A development workflow may include:
 
-1. Xác định người dùng, bài toán miền và các cấu trúc DSL cần biểu đạt.
-2. Thiết kế cú pháp bằng ví dụ thực tế trước khi viết grammar.
-3. Viết grammar Xtext và chọn terminal grammar phù hợp.
-4. Xác định Ecore inference hay metamodel có sẵn.
-5. Chạy MWE2 để sinh parser, model và language infrastructure.
-6. Kiểm tra parse tree và semantic model bằng các fixture.
-7. Cài đặt qualified name provider, scope provider và linking rules.
-8. Viết validator cho quy tắc kiểu và nghiệp vụ.
-9. Tùy biến content assist, formatter, hover, outline và quick fixes.
-10. Viết serializer hoặc code generator nếu cần output.
-11. Tích hợp Eclipse, LSP hoặc web editor.
-12. Thêm build, test, dependency versioning và packaging.
+1. Identify users, the domain problem, and the DSL constructs needed.
+2. Design the syntax using realistic examples before writing the grammar.
+3. Write the Xtext grammar and select an appropriate terminal grammar.
+4. Decide between Ecore inference and an existing metamodel.
+5. Run MWE2 to generate the parser, model, and language infrastructure.
+6. Verify the parse tree and semantic model with fixtures.
+7. Implement the qualified name provider, scope provider, and linking rules.
+8. Write validators for type and business rules.
+9. Customize content assist, formatter, hover, outline, and quick fixes.
+10. Write a serializer or code generator if output is needed.
+11. Integrate with Eclipse, LSP, or a web editor.
+12. Add builds, tests, dependency versioning, and packaging.
 
-### 16.1. Thiết kế grammar từ ví dụ
+### 16.1. Designing Grammars from Examples
 
-Trước khi tạo grammar lớn, nên thu thập các file DSL mẫu: trường hợp thông thường, trường hợp lồng nhau, tên trùng, lỗi cú pháp và cấu trúc biên. Ví dụ giúp xác định grammar có dễ viết và dễ đọc không.
+Before creating a large grammar, collect sample DSL files: normal cases, nested cases, duplicate names, syntax errors, and boundary structures. Examples help verify whether the grammar is easy to write and read.
 
-### 16.2. Giữ grammar dễ bảo trì
+### 16.2. Keeping Grammars Maintainable
 
-Không nên nhồi mọi quy tắc ngữ nghĩa vào grammar. Grammar nên mô tả cấu trúc cú pháp; quy tắc như “field phải thuộc entity này” hoặc “đơn hàng không thể có tổng âm” thường thuộc linking/validation.
+Do not cram all semantic rules into the grammar. The grammar should describe syntactic structure; rules like "a field must belong to this entity" or "an order cannot have a negative total" typically belong in linking/validation.
 
-### 16.3. Xác định phần nào là syntax sugar
+### 16.3. Identifying Syntactic Sugar
 
-Các cú pháp tiện dụng có thể được chuyển về một core model thống nhất. Điều này làm generator và validator đơn giản hơn, đồng thời giảm số dạng AST cần xử lý.
+Convenient syntactic forms can be lowered into a unified core model. This simplifies generators and validators while reducing the number of AST forms to handle.
 
-## 17. Kiểm thử dự án Xtext
+## 17. Testing an Xtext Project
 
-Xtext có các tiện ích test giúp parse DSL, lấy EObject, kiểm tra diagnostic và thử dịch vụ ngôn ngữ.
+Xtext includes testing utilities to parse DSLs, retrieve `EObject` instances, inspect diagnostics, and exercise language services.
 
-Các lớp kiểm thử nên bao gồm:
+Test layers should include:
 
-- Grammar/parser tests: input hợp lệ tạo đúng model; input sai tạo syntax diagnostic.
-- Linking tests: cross-reference resolve đúng symbol và báo lỗi khi thiếu.
-- Scope tests: import, alias, visibility và shadowing hoạt động đúng.
-- Validation tests: lỗi và warning gắn đúng EObject/feature.
-- Serialization tests: model serialize thành văn bản hợp lệ.
-- Generator tests: output đúng, ổn định và có thể build/run.
-- Content assist tests: proposal phù hợp vị trí và scope.
-- LSP/IDE tests: definition, references, rename, hover và diagnostics.
-- Regression tests: grammar thay đổi không làm hỏng các file DSL hiện có.
+- Grammar/parser tests: valid inputs create the right model; invalid inputs emit syntax diagnostics.
+- Linking tests: cross-references resolve to the right symbols and report errors when missing.
+- Scope tests: imports, aliases, visibility, and shadowing behave properly.
+- Validation tests: errors and warnings attach to the right `EObject`/feature.
+- Serialization tests: models serialize into valid text.
+- Generator tests: outputs are accurate, deterministic, and can be built/run.
+- Content assist tests: proposals fit the cursor position and scope.
+- LSP/IDE tests: definition, references, rename, hover, and diagnostics.
+- Regression tests: grammar changes do not break existing DSL files.
 
 ### 17.1. ParseHelper
 
-Xtext test framework thường cung cấp `ParseHelper` để parse chuỗi DSL thành EObject hoặc Resource. Test có thể kiểm tra model, số lượng phần tử và cross-reference.
+The Xtext test framework typically provides `ParseHelper` to parse a DSL string into an `EObject` or `Resource`. Tests can inspect the model, element counts, and cross-references.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```xtend
 val model = parseHelper.parse("""
@@ -627,139 +627,139 @@ val model = parseHelper.parse("""
 model.elements.head.name.toString shouldBe "Order"
 ```
 
-Cú pháp test cụ thể phụ thuộc test framework và phiên bản. Mục tiêu là xác nhận parser tạo mô hình đúng theo grammar.
+Exact test syntax depends on the test framework and version. The goal is to confirm the parser produces the right model according to the grammar.
 
 ### 17.2. ValidationTestHelper
 
-`ValidationTestHelper` hỗ trợ kiểm tra diagnostic trên Resource hoặc EObject. Test nên xác nhận error code, severity, message và feature/range nếu phù hợp.
+`ValidationTestHelper` helps verify diagnostics on a `Resource` or `EObject`. Tests should assert error codes, severities, messages, and features/ranges where applicable.
 
-### 17.3. Test nhiều resource
+### 17.3. Testing Multiple Resources
 
-Để kiểm tra linking và import, cần load nhiều resource trong cùng ResourceSet hoặc workspace fixture. Chỉ parse một chuỗi độc lập không thể chứng minh scope provider hoạt động đúng với module khác.
+To test linking and imports, load multiple resources in the same `ResourceSet` or workspace fixture. Parsing a single isolated string cannot prove that the scope provider works across modules.
 
-### 17.4. Test generated output
+### 17.4. Testing Generated Output
 
-Nếu DSL sinh mã, nên compile hoặc chạy output bằng toolchain target. Golden test chỉ kiểm tra văn bản; execution test mới xác nhận hành vi ở một số trường hợp.
+If the DSL generates code, compile or run the output with the target toolchain. Golden tests only check text; execution tests verify actual behavior in relevant scenarios.
 
-## 18. Build, packaging và triển khai
+## 18. Build, Packaging, and Deployment
 
-Xtext language infrastructure cần được build và đóng gói cùng dependency phù hợp.
+Xtext language infrastructure must be built and packaged with matching dependencies.
 
-### 18.1. Version compatibility
+### 18.1. Version Compatibility
 
-Xtext, EMF, Guice, MWE2, Eclipse Platform và plugin liên quan có quan hệ phiên bản. Cần khóa và kiểm tra compatibility thay vì trộn dependency từ các release khác nhau.
+Xtext, EMF, Guice, MWE2, the Eclipse Platform, and related plugins have version interdependencies. Pin and verify compatibility rather than mixing dependencies from different releases.
 
-### 18.2. Maven và Gradle
+### 18.2. Maven and Gradle
 
-Dự án có thể tích hợp Xtext generation và test vào Maven hoặc Gradle. Cách cấu hình plugin và task phụ thuộc phiên bản Xtext và project template. Nên dùng cấu hình do phiên bản framework hướng dẫn và bảo đảm CI chạy cùng workflow generation như môi trường phát triển.
+Projects can integrate Xtext generation and tests into Maven or Gradle. Plugin and task configuration depends on the Xtext version and project template. Follow the configuration recommended for your framework version and ensure CI runs the same generation workflow as local development.
 
-### 18.3. Eclipse plugin packaging
+### 18.3. Eclipse Plugin Packaging
 
-Nếu phân phối editor cho Eclipse, cần đóng gói runtime, UI/IDE plugin và dependency cần thiết. Target platform và version Eclipse cần được xác định để người dùng cài đặt nhất quán.
+If distributing an editor for Eclipse, package the runtime, UI/IDE plugins, and required dependencies. Target platforms and Eclipse versions must be specified so users install consistently.
 
-### 18.4. Language server packaging
+### 18.4. Language Server Packaging
 
-Với LSP, cần đóng gói server executable hoặc launcher, runtime dependencies và cấu hình khởi động. Editor client phải biết command, arguments và cách đồng bộ document.
+For LSP, package the server executable or launcher, runtime dependencies, and startup configuration. Editor clients must know the command, arguments, and document sync settings.
 
-### 18.5. Standalone execution
+### 18.5. Standalone Execution
 
-Ứng dụng command line hoặc server có thể dùng injector và ResourceSet của Xtext để parse/validate/generate mà không khởi chạy Eclipse UI. Đây là lý do nên giữ runtime project độc lập với UI.
+Command-line tools or servers can use Xtext's injector and `ResourceSet` to parse, validate, and generate without launching the Eclipse UI. This is why the runtime project should stay independent of UI dependencies.
 
 ### 18.6. CI
 
-CI nên tái tạo generated infrastructure, chạy test và xác nhận các file generated không bị lệch khỏi grammar/configuration. Không nên dựa vào artifact generated chỉ tồn tại trên máy của một developer.
+CI should regenerate generated infrastructure, run tests, and verify that generated files do not drift from the grammar/configuration. Do not rely on generated artifacts that only exist on one developer's machine.
 
-## 19. Mở rộng Xtext bằng Xtend hoặc Java
+## 19. Extending Xtext with Xtend or Java
 
-Xtext thường được sử dụng cùng Xtend, một ngôn ngữ JVM có cú pháp gọn và tích hợp tốt với Java. Các service như validator, generator, scope provider hoặc formatter có thể được viết bằng Xtend hoặc Java.
+Xtext is frequently used alongside Xtend, a JVM language with concise syntax and strong Java interoperability. Services such as validators, generators, scope providers, or formatters can be written in Xtend or Java.
 
-### 19.1. Chọn Xtend hay Java
+### 19.1. Choosing Xtend or Java
 
-Xtend có cú pháp ngắn cho xử lý model và template; Java quen thuộc với nhiều nhóm và có thể phù hợp khi dự án đã có codebase Java lớn. Hai ngôn ngữ có thể tương tác qua JVM.
+Xtend offers concise syntax for model traversal and templates; Java is familiar to many teams and fits well when a project already has a large Java codebase. Both languages interoperate over the JVM.
 
-### 19.2. Template generation
+### 19.2. Template Generation
 
-Xtend hỗ trợ template giúp sinh văn bản có cấu trúc. Dù dùng template, vẫn cần tách dữ liệu khỏi code output, escape literal đúng target và kiểm soát tên file.
+Xtend supports templates for generating structured text. Even when using templates, separate data from output code, escape literals properly for the target language, and control file naming.
 
-### 19.3. Không phụ thuộc UI trong service ngữ nghĩa
+### 19.3. Avoid UI Dependencies in Semantic Services
 
-Validator, resolver và generator nên dùng runtime services. Nếu một service cần hoạt động trong command line hoặc LSP, không nên phụ thuộc vào SWT hoặc Eclipse UI classes.
+Validators, resolvers, and generators should use runtime services. If a service must operate in CLI or LSP environments, it must not depend on SWT or Eclipse UI classes.
 
-## 20. Các điểm mạnh và giới hạn của Xtext
+## 20. Strengths and Limitations of Xtext
 
-### 20.1. Điểm mạnh
+### 20.1. Strengths
 
-- Grammar mô tả cú pháp tập trung và có thể sinh parser.
-- Mô hình EMF tích hợp tốt với hệ sinh thái modeling.
-- Có linking, scoping và validation infrastructure.
-- Có serializer và hỗ trợ source-aware tooling.
-- Tích hợp editor, content assist, outline, hover và quick fix.
-- Có thể mở rộng bằng Java/Xtend và dependency injection.
-- Hỗ trợ nhiều hướng tích hợp như Eclipse, LSP và web.
-- Phù hợp với DSL có nhiều file, symbol và quan hệ mô hình.
+- Centralized grammar describing syntax and generating the parser.
+- EMF model integrates cleanly with the modeling ecosystem.
+- Built-in linking, scoping, and validation infrastructure.
+- Includes a serializer and supports source-aware tooling.
+- Integrated editor, content assist, outline, hover, and quick fixes.
+- Extensible via Java/Xtend and dependency injection.
+- Supports multiple integration targets such as Eclipse, LSP, and web.
+- Well suited for DSLs with multiple files, symbols, and model relationships.
 
-### 20.2. Giới hạn và chi phí
+### 20.2. Limitations and Costs
 
-- Cần hiểu Xtext, EMF, MWE2 và dependency injection.
-- Grammar phức tạp có thể khó thiết kế và debug.
-- Việc sinh nhiều project/plugin làm cấu hình ban đầu khá lớn.
-- Thay đổi grammar có thể ảnh hưởng metamodel và dữ liệu đã lưu.
-- Tối ưu hiệu năng workspace lớn cần chú ý indexing và resource lifecycle.
-- Tích hợp với phiên bản IDE, Java và dependency cần được quản lý.
-- Một DSL rất nhỏ có thể không cần toàn bộ framework.
+- Requires understanding Xtext, EMF, MWE2, and dependency injection.
+- Complex grammars can be difficult to design and debug.
+- Generating multiple projects/plugins creates considerable initial setup.
+- Grammar changes can affect the metamodel and persisted data.
+- Optimizing large workspace performance requires attention to indexing and resource lifecycles.
+- Compatibility across IDE, Java, and dependency versions must be managed.
+- Very small DSLs may not need the entire framework.
 
-### 20.3. Khi nào nên chọn Xtext?
+### 20.3. When to Choose Xtext?
 
-Xtext phù hợp khi DSL cần grammar văn bản, mô hình có cấu trúc, tham chiếu giữa nhiều file và trải nghiệm IDE tương đối đầy đủ. Nếu chỉ cần một file cấu hình đơn giản, parser nhỏ hoặc schema validator có thể đủ. Nếu trọng tâm là cú pháp đồ họa, cần đánh giá công cụ modeling phù hợp hơn.
+Xtext fits when a DSL requires a textual grammar, a structured model, cross-file references, and a relatively complete IDE experience. If you only need a simple configuration file, a small parser or schema validator may suffice. If the focus is graphical syntax, evaluate more suitable modeling tools.
 
-## 21. Những lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đưa mọi quy tắc miền vào grammar | Grammar phức tạp và khó đọc | Tách syntax khỏi semantic validation |
-| Không thiết kế Ecore model | Model khó mở rộng hoặc serialize | Xác định EClass, containment và reference từ đầu |
-| Nhầm attribute với cross-reference | Không thể điều hướng hoặc resolve symbol đúng | Dùng cross-reference cho liên kết đến EObject |
-| Scope provider quá rộng | Tên resolve nhầm symbol cùng tên | Giới hạn scope theo module, type và import |
-| Không có qualified name convention | Import và index thiếu nhất quán | Định nghĩa qualified name ổn định |
-| Sửa file generated trực tiếp | Thay đổi bị mất khi chạy workflow | Sửa grammar, metamodel hoặc customization source |
-| Đặt logic ngữ nghĩa trong UI project | CLI/LSP không dùng lại được | Đưa logic vào runtime services |
-| Không xử lý model chưa hoàn chỉnh | Editor crash khi người dùng đang gõ | Viết service chịu được partial parse và null |
-| Bỏ qua serialization | Model editor không thể ghi lại DSL ổn định | Kiểm tra serializer và round-trip |
-| Chỉ test parser một file | Linking nhiều module không được kiểm tra | Test nhiều Resource trong cùng ResourceSet |
-| Không khóa version dependencies | Build khác nhau giữa máy và CI | Quản lý version Xtext/EMF/MWE2 thống nhất |
+| Putting all domain rules in the grammar | Complex, hard-to-read grammar | Separate syntax from semantic validation |
+| Not designing the Ecore model | Hard-to-extend or hard-to-serialize model | Define `EClass`, containment, and references upfront |
+| Confusing attributes with cross-references | Cannot navigate or resolve symbols properly | Use cross-references for links to `EObject` instances |
+| Overly broad scope provider | Names resolve to wrong symbols with the same name | Restrict scope by module, type, and imports |
+| No qualified name convention | Inconsistent imports and indexing | Define stable qualified names |
+| Editing generated files directly | Changes are lost when re-running the workflow | Edit the grammar, metamodel, or customization sources |
+| Placing semantic logic in the UI project | CLI/LSP cannot reuse it | Move logic into runtime services |
+| Not handling incomplete models | Editor crashes while the user types | Write services resilient to partial parses and nulls |
+| Ignoring serialization | Model editors cannot write DSLs back reliably | Test the serializer and round-tripping |
+| Only testing single-file parsing | Cross-module linking goes untested | Test multiple `Resource` instances in the same `ResourceSet` |
+| Not pinning dependency versions | Builds differ between local machines and CI | Manage Xtext/EMF/MWE2 versions uniformly |
 
-## 22. Quy trình phát triển và bảo trì Xtext
+## 22. Xtext Development and Maintenance Workflow
 
-Một quy trình bền vững có thể tổ chức như sau:
+A sustainable workflow can be organized as follows:
 
-1. **Thiết kế ngôn ngữ:** xác định khái niệm miền, ví dụ hợp lệ và các trường hợp lỗi.
-2. **Thiết kế grammar:** viết parser rules, datatype rules, terminals và cross-references.
-3. **Thiết kế metamodel:** chọn Ecore inference hoặc Ecore có sẵn; xác định containment và reference.
-4. **Sinh hạ tầng:** chạy MWE2 để tạo parser, model và project services.
-5. **Cài đặt linking:** định nghĩa qualified names, scope, import và visibility.
-6. **Cài đặt validation:** kiểm tra kiểu, quan hệ và invariant miền.
-7. **Hoàn thiện editor:** content assist, hover, outline, formatting, quick fixes và navigation.
-8. **Thêm serialization/generation:** ghi lại model hoặc sinh artifact target khi cần.
-9. **Kiểm thử:** parser, linking, validation, serializer, generator và IDE/LSP.
-10. **Tích hợp build:** khóa dependency, chạy workflow và test trong CI.
-11. **Quản lý version:** xử lý thay đổi grammar, Ecore và dữ liệu DSL đã lưu.
-12. **Theo dõi runtime:** đo hiệu năng, indexing và xử lý resource trong workspace lớn.
+1. **Language design:** Identify domain concepts, valid examples, and error cases.
+2. **Grammar design:** Write parser rules, datatype rules, terminals, and cross-references.
+3. **Metamodel design:** Choose Ecore inference or a custom Ecore model; define containment and references.
+4. **Infrastructure generation:** Run MWE2 to generate the parser, model, and project services.
+5. **Linking implementation:** Define qualified names, scoping, imports, and visibility.
+6. **Validation implementation:** Check types, relationships, and domain invariants.
+7. **Editor refinement:** Content assist, hover, outline, formatting, quick fixes, and navigation.
+8. **Serialization/generation:** Write models back to text or generate target artifacts as needed.
+9. **Testing:** Parser, linking, validation, serializer, generator, and IDE/LSP tests.
+10. **Build integration:** Pin dependencies, run workflows, and execute tests in CI.
+11. **Version management:** Handle changes to grammars, Ecore models, and stored DSL data.
+12. **Runtime monitoring:** Measure performance, indexing, and resource handling in large workspaces.
 
-### 22.1. Thay đổi grammar có thể là thay đổi schema
+### 22.1. Grammar Changes Can Be Schema Changes
 
-Vì grammar có thể sinh Ecore model, thay đổi assignment hoặc parser rule có thể thay đổi metamodel. Nếu mô hình được serialize thành XMI hoặc được các công cụ khác tiêu thụ, cần xem xét migration và tương thích dữ liệu.
+Because the grammar can generate the Ecore model, modifying assignments or parser rules can alter the metamodel. If models are serialized to XMI or consumed by other tools, consider migration and data compatibility.
 
-### 22.2. Giữ ví dụ DSL làm tài liệu sống
+### 22.2. Keeping DSL Examples as Living Documentation
 
-Các file DSL mẫu vừa giúp onboarding vừa có thể được dùng trong parser/validation tests. Khi grammar thay đổi, ví dụ cho thấy cú pháp người dùng thực sự viết có còn hợp lệ không.
+Sample DSL files aid onboarding and can also serve in parser/validation tests. When the grammar changes, examples reveal whether syntax written by real users remains valid.
 
-### 22.3. Tách public API và implementation detail
+### 22.3. Separating Public APIs from Implementation Details
 
-Qualified names, metamodel, runtime API và grammar public có thể trở thành hợp đồng mà người dùng DSL phụ thuộc. Nên version và thay đổi có kiểm soát; tránh để chi tiết nội bộ generated trở thành API ngoài ý muốn.
+Qualified names, metamodels, runtime APIs, and public grammars can become contracts that DSL users rely on. Version and evolve them under control; avoid letting generated internal details become unintended public APIs.
 
-## 23. Ví dụ tổng hợp: từ grammar đến workbench
+## 23. End-to-End Example: From Grammar to Workbench
 
-Giả sử DSL quản lý workflow đơn giản. Người dùng viết:
+Suppose you have a simple workflow management DSL. Users write:
 
 ```text
 workflow fulfillOrder {
@@ -769,43 +769,43 @@ workflow fulfillOrder {
 }
 ```
 
-Các thành phần Xtext có thể đảm nhiệm:
+Xtext components can handle:
 
-| Thành phần | Vai trò trong ví dụ |
+| Component | Role in the Example |
 |---|---|
-| Grammar | Nhận `workflow`, tên và danh sách `step` |
-| Ecore model | Tạo `Workflow` và các `Step` |
-| Parser | Chuyển văn bản thành EObject |
-| Scope/linker | Resolve tên step hoặc action nếu chúng tham chiếu declaration khác |
-| Validator | Phát hiện step trùng hoặc step target không tồn tại |
-| Content assist | Đề xuất tên step/action hợp lệ |
-| Outline | Hiển thị workflow và các bước |
-| Formatter | Chuẩn hóa indentation và dòng |
-| Serializer | Chuyển mô hình đã chỉnh sửa về văn bản |
-| Generator | Sinh workflow definition cho runtime đích |
-| LSP/Eclipse integration | Cung cấp diagnostics, navigation và completion |
+| Grammar | Recognizes `workflow`, the name, and the list of `step` entries |
+| Ecore model | Creates `Workflow` and `Step` elements |
+| Parser | Converts text into `EObject` instances |
+| Scope/linker | Resolves step or action names if they reference other declarations |
+| Validator | Detects duplicate steps or missing target steps |
+| Content assist | Suggests valid step/action names |
+| Outline | Displays the workflow and its steps |
+| Formatter | Normalizes indentation and lines |
+| Serializer | Converts edited models back to text |
+| Generator | Emits workflow definitions for the target runtime |
+| LSP/Eclipse integration | Provides diagnostics, navigation, and completion |
 
-Khi người dùng nhập một tên step chưa tồn tại, parser vẫn có thể tạo mô hình với cross-reference chưa resolve; linker/validator sẽ đưa ra diagnostic. Content assist có thể đề xuất những step được phép trong scope. Khi build, generator chỉ nên tạo artifact sau khi mô hình đã vượt qua các kiểm tra cần thiết.
+When a user types a non-existent step name, the parser can still build a model with an unresolved cross-reference; the linker/validator emits a diagnostic. Content assist can propose permitted steps in scope. During builds, the generator should only emit artifacts after the model passes required checks.
 
-## 24. Nguyên tắc lựa chọn và sử dụng Xtext
+## 24. Guidelines for Choosing and Using Xtext
 
-Khi quyết định dùng Xtext, nên xem xét:
+When deciding whether to use Xtext, consider:
 
-1. **Độ phức tạp của DSL:** có nhiều loại declaration, biểu thức và quan hệ cross-file không?
-2. **Mô hình dữ liệu:** có cần EMF, serialization hoặc tích hợp modeling không?
-3. **Trải nghiệm editor:** người dùng có cần completion, navigation, validation và quick fix không?
-4. **Môi trường tích hợp:** Eclipse desktop, LSP editor, browser hay command line?
-5. **Khả năng mở rộng:** grammar, metamodel và service có thể phát triển theo version không?
-6. **Hiệu năng:** workspace có nhiều resource và dependency không?
-7. **Build và dependency:** nhóm có thể quản lý phiên bản Xtext/EMF/MWE2 trong CI không?
-8. **Runtime semantics:** interpreter hoặc generated target có thể dùng chung model và validation không?
-9. **Đội ngũ:** nhóm có kinh nghiệm JVM, EMF, Xtend/Java và hệ sinh thái Eclipse không?
-10. **Chi phí vận hành:** có cần duy trì plugin, language server hoặc web service lâu dài không?
+1. **DSL complexity:** Are there multiple declaration types, expressions, and cross-file relationships?
+2. **Data model:** Is EMF, serialization, or modeling integration needed?
+3. **Editor experience:** Do users need completion, navigation, validation, and quick fixes?
+4. **Integration environment:** Eclipse desktop, LSP editors, browser, or command line?
+5. **Extensibility:** Can the grammar, metamodel, and services evolve across versions?
+6. **Performance:** Does the workspace contain many resources and dependencies?
+7. **Build and dependencies:** Can the team manage Xtext/EMF/MWE2 versions in CI?
+8. **Runtime semantics:** Can the interpreter or generated target share the model and validation?
+9. **Team:** Does the team have experience with the JVM, EMF, Xtend/Java, and the Eclipse ecosystem?
+10. **Operational cost:** Is there a need to maintain plugins, a language server, or a web service long-term?
 
-## 25. Kết luận
+## 25. Conclusion
 
-Xtext là framework để xây dựng DSL văn bản với một hệ sinh thái đầy đủ hơn parser đơn thuần. Grammar mô tả cú pháp; Ecore/EMF biểu diễn mô hình; parser tạo EObject; linker và scope provider giải quyết tham chiếu; validator kiểm tra ngữ nghĩa; serializer và generator chuyển mô hình thành văn bản hoặc artifact; IDE/LSP/Web tích hợp các dịch vụ đó vào môi trường làm việc.
+Xtext is a framework for building textual DSLs with a fuller ecosystem than a standalone parser. The grammar describes syntax; Ecore/EMF represents the model; the parser creates `EObject` instances; the linker and scope provider resolve references; the validator checks semantics; the serializer and generator turn models into text or artifacts; and IDE/LSP/Web integrations expose those services in the working environment.
 
-Điểm mạnh của Xtext nằm ở việc kết nối các thành phần ngôn ngữ thành một nền tảng thống nhất. Tuy nhiên, người phát triển vẫn phải thiết kế semantics, metamodel, scope, validation và trải nghiệm editor một cách có chủ đích. Việc tách runtime logic khỏi UI, quản lý generated code đúng cách, kiểm thử nhiều resource và khóa dependency giúp dự án DSL dễ mở rộng và tái lập.
+Xtext's strength lies in connecting language components into a cohesive platform. Nevertheless, developers must deliberately design semantics, metamodels, scoping, validation, and editor experience. Separating runtime logic from UI, managing generated code properly, testing across multiple resources, and pinning dependencies make a DSL project easier to extend and reproduce.
 
-Khi DSL có nhiều khai báo, tham chiếu, quy tắc miền và nhu cầu tooling, Xtext có thể giảm đáng kể công sức xây hạ tầng. Khi cú pháp rất nhỏ hoặc chỉ cần đọc một cấu hình đơn giản, cần cân nhắc xem toàn bộ workbench có thực sự cần thiết hay không. Lựa chọn phù hợp phụ thuộc vào quy mô ngôn ngữ, trải nghiệm người dùng và vòng đời bảo trì của DSL.
+When a DSL involves rich declarations, cross-references, domain rules, and tooling needs, Xtext can substantially reduce infrastructure effort. When syntax is minimal or only simple configuration parsing is required, weigh whether a full workbench is truly necessary. The right choice depends on language scale, user experience, and the DSL's maintenance lifecycle.

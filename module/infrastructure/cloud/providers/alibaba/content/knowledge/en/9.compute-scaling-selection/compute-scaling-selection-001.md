@@ -1,81 +1,81 @@
-# Auto Scaling và thiết kế scaling group
+# Auto Scaling and Scaling Group Design
 
-Khi một ứng dụng trên **Alibaba Cloud ECS** nhận ít truy cập vào ban đêm nhưng tăng gấp nhiều lần trong giờ cao điểm, giữ nguyên số máy chủ có thể dẫn đến hai kết quả không mong muốn: **thiếu tài nguyên** lúc tải tăng hoặc **lãng phí chi phí** lúc tải thấp. **Auto Scaling (ESS)** tự động điều chỉnh số lượng tài nguyên compute trong các giới hạn và điều kiện đã cấu hình. Tuy nhiên, chỉ bật một quy tắc “CPU cao thì thêm máy” chưa đủ để vận hành tin cậy: phải thiết kế **scaling group**, cấu hình instance nhất quán, đo đúng tín hiệu tải, phối hợp load balancer, phân bố nhiều Availability Zone, xử lý vòng đời máy và bảo vệ dữ liệu khi scale-in.
+When an application on **Alibaba Cloud ECS** receives low traffic at night but multiplies several times during peak hours, keeping a fixed number of servers can lead to two undesirable outcomes: **resource exhaustion** during traffic spikes or **wasted cost** during low traffic. **Auto Scaling (ESS)** automatically adjusts the number of compute resources within configured limits and conditions. However, simply turning on a "high CPU adds machines" rule is not enough for reliable operations: you must design the **scaling group**, maintain consistent instance configurations, measure the right load signals, coordinate with the load balancer, distribute across multiple Availability Zones, manage instance lifecycles, and protect data during scale-in.
 
-Bài học này thuộc chương **Co giãn và lựa chọn compute** của module **CLOUD_PROVIDERS_ALIBABA**. Trong toàn module, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud từ account/RAM, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless và tích hợp sự kiện, đồng thời quan tâm đến bảo mật, khả năng mở rộng, giám sát và chi phí. Trọng tâm bài là thiết kế một **ECS scaling group phía sau Application Load Balancer (ALB)** cho API thương mại điện tử, có đủ khả năng mở rộng, thu hẹp và tự phục hồi khi instance gặp sự cố.
+This lesson belongs to the **Compute Scaling and Selection** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Throughout this module, learners build and operate applications on Alibaba Cloud—covering account/RAM, VPC, ECS, OSS, databases, containers, serverless, and event integration—while addressing security, scalability, monitoring, and cost. The focus of this lesson is designing an **ECS scaling group behind an Application Load Balancer (ALB)** for an e-commerce API, with full capability to scale out, scale in, and self-heal when instances fail.
 
-**Phạm vi:** bài tập trung vào Auto Scaling dành cho **ECS-type scaling group**. Auto Scaling còn hỗ trợ **ECI-type scaling group**; việc scale Pod trong ACK bằng Horizontal Pod Autoscaler (HPA), scale node bằng thành phần autoscaler của Kubernetes và scaling serverless là các cơ chế liên quan nhưng không đồng nhất với ECS scaling group.
+**Scope:** This lesson focuses on Auto Scaling for **ECS-type scaling groups**. Auto Scaling also supports **ECI-type scaling groups**; scaling Pods in ACK via Horizontal Pod Autoscaler (HPA), scaling nodes via Kubernetes autoscaler components, and serverless scaling are related mechanisms but are not identical to ECS scaling groups.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **scaling group**, **scaling configuration/launch template**, **scaling rule**, **scaling activity**, **scheduled task**, **event-triggered task**, **desired capacity** và **lifecycle hook**.
-2. Lựa chọn số instance tối thiểu, tối đa và mục tiêu dựa trên số liệu tải, RPS, độ trễ, vùng triển khai, ngân sách và yêu cầu khả dụng.
-3. Thiết kế một nhóm ECS chạy nhiều **zone/vSwitch** trong VPC, kết nối server group của ALB hoặc sản phẩm load balancing được hỗ trợ.
-4. Phân biệt **simple/step scaling**, **target tracking**, **predictive scaling** và **scheduled scaling**; chọn chỉ số CloudMonitor phù hợp.
-5. Hiểu tác động của **cooldown**, thời gian khởi tạo instance, **health check** và **scale-in protection** tới tính ổn định.
-6. Quản lý cấu hình image, bootstrap, RAM role, OSS, cơ sở dữ liệu, secrets, persistent data và xử lý kết nối trước khi scale-in.
-7. Xác minh quá trình mở rộng/thu hẹp bằng activity history, metric và thử tải có kiểm soát.
-8. Lập dự toán chi phí ECS, lưu trữ, ALB, mạng, CloudMonitor/SLS và sử dụng Spot instances theo mức độ chấp nhận gián đoạn.
+1. Explain **scaling group**, **scaling configuration/launch template**, **scaling rule**, **scaling activity**, **scheduled task**, **event-triggered task**, **desired capacity**, and **lifecycle hook**.
+2. Choose minimum, maximum, and target instance counts based on load metrics, RPS, latency, deployment zones, budget, and availability requirements.
+3. Design an ECS group running across multiple **zones/vSwitches** in a VPC, connected to an ALB server group or supported load balancing product.
+4. Distinguish **simple/step scaling**, **target tracking**, **predictive scaling**, and **scheduled scaling**; select appropriate CloudMonitor metrics.
+5. Understand the impact of **cooldown**, instance startup time, **health checks**, and **scale-in protection** on stability.
+6. Manage images, bootstrap, RAM roles, OSS, databases, secrets, persistent data, and connection draining before scale-in.
+7. Verify scale-out/scale-in behavior using activity history, metrics, and controlled load testing.
+8. Estimate costs for ECS, storage, ALB, networking, CloudMonitor/SLS, and using Spot instances based on interruption tolerance.
 
-## 2. Auto Scaling hoạt động như thế nào?
+## 2. How does Auto Scaling work?
 
-**Auto Scaling** theo dõi số instance trong một nhóm và thực hiện các **scaling activities** khi có sự kiện hoặc quy tắc. Một activity có thể tạo mới ECS, đăng ký backend với load balancer, tháo instance khỏi nhóm, và dừng/giải phóng tài nguyên theo chính sách vòng đời.
+**Auto Scaling** monitors the number of instances in a group and executes **scaling activities** when triggered by events or rules. An activity can create new ECS instances, register backends with a load balancer, remove instances from the group, and stop/release resources according to lifecycle policies.
 
 ~~~mermaid
 flowchart LR
-    M["CloudMonitor metrics / lịch / API"] --> T["Task hoặc Scaling Rule"]
+    M["CloudMonitor metrics / schedule / API"] --> T["Task or Scaling Rule"]
     T --> G["ECS Scaling Group"]
     C["Launch template / scaling configuration"] --> G
-    G --> A["Scale-out: tạo ECS theo cấu hình"]
-    G --> B["Scale-in: loại bỏ ECS theo chính sách"]
-    A --> L["ALB server group / dịch vụ"]
+    G --> A["Scale-out: create ECS from config"]
+    G --> B["Scale-in: remove ECS per policy"]
+    A --> L["ALB server group / service"]
     B --> L
     L --> O["Health checks, logs, metrics"]
     O --> M
 ~~~
 
-**Auto Scaling không tự suy đoán toàn bộ nhu cầu của ứng dụng.** Nó chỉ thực thi điều kiện do nhóm vận hành cấu hình và các quy tắc của dịch vụ. Nếu chọn sai metric, thiếu quota hoặc image khởi tạo lỗi, hệ thống có thể không scale kịp dù scaling group đang ở trạng thái **Enabled**.
+**Auto Scaling does not automatically infer all application demand.** It only executes conditions configured by the operations team and service rules. If you choose the wrong metric, lack quota, or have a broken startup image, the system may fail to scale in time even though the scaling group is in the **Enabled** state.
 
-### 2.1. Các thành phần bắt buộc phải hiểu
+### 2.1. Essential components to understand
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| **Scaling group** | Ranh giới logic chứa tài nguyên và quy tắc co giãn | `sg-orders-prod` thuộc VPC Singapore |
-| **Instance configuration source** | Mẫu tạo ECS mới: launch template, scaling configuration hoặc nguồn được hỗ trợ | Image `orders-v2.3`, RAM role, disk, security group |
-| **Minimum number** | Số instance tối thiểu Auto Scaling cố duy trì | `2`, để không có một điểm lỗi duy nhất |
-| **Maximum number** | Giới hạn số instance nhóm có thể duy trì | `12`, giới hạn chi phí/tải downstream |
-| **Expected / desired capacity** | Số lượng mà nhóm cố duy trì khi bật tính năng mục tiêu | `4` tại thời điểm hiện tại |
-| **Scaling rule** | Hành động tăng/giảm/đặt số lượng instance | Thêm `2` ECS hoặc giữ CPU mục tiêu |
-| **Event-triggered task** | Dùng CloudMonitor metric/cảnh báo để kích hoạt rule | CPU > 65% trong nhiều khoảng đo |
-| **Scheduled task** | Chạy rule vào thời điểm định trước | Tăng trước giờ mở bán |
-| **Scaling activity** | Lần thực thi cụ thể có ID, trạng thái và lý do | Tạo 2 ECS, 1 ECS lỗi thiếu inventory |
-| **Lifecycle hook** | Giữ máy ở trạng thái chờ khi scale-out/in để chạy tác vụ bổ sung | Khởi tạo ứng dụng hoặc drain kết nối |
-| **Health check** | Phát hiện instance không khỏe theo cơ chế của nhóm | ECS chuyển khỏi trạng thái Running |
-| **Cooldown period** | Giới hạn các yêu cầu scale liên tiếp từ event-triggered tasks | Chờ 300 giây sau một activity |
+| **Scaling group** | Logical boundary containing resources and scaling rules | `sg-orders-prod` in Singapore VPC |
+| **Instance configuration source** | Template for creating new ECS instances: launch template, scaling configuration, or supported source | Image `orders-v2.3`, RAM role, disk, security group |
+| **Minimum number** | Minimum number of instances Auto Scaling tries to maintain | `2`, to avoid a single point of failure |
+| **Maximum number** | Upper limit of instances the group can maintain | `12`, capping cost/downstream load |
+| **Expected / desired capacity** | Target count the group tries to maintain when the target capacity feature is enabled | `4` at the current time |
+| **Scaling rule** | Action to increase/decrease/set instance count | Add `2` ECS instances or hold target CPU |
+| **Event-triggered task** | Uses CloudMonitor metrics/alarms to trigger a rule | CPU > 65% over multiple intervals |
+| **Scheduled task** | Runs a rule at a predetermined time | Scale up before a sale opens |
+| **Scaling activity** | Specific execution record with ID, status, and reason | Create 2 ECS, 1 ECS failed due to insufficient inventory |
+| **Lifecycle hook** | Holds instances in a waiting state during scale-out/in to run extra tasks | Initialize app or drain connections |
+| **Health check** | Detects unhealthy instances using the group's mechanism | ECS leaves the Running state |
+| **Cooldown period** | Limits consecutive scale requests from event-triggered tasks | Wait 300 seconds after an activity |
 
-**Thuật ngữ API:** nhiều tài liệu Alibaba Cloud và CLI dùng tên tiền tố `ess` cho Auto Scaling; các API như `CreateScalingGroup`, `DescribeScalingGroups`, `DescribeScalingInstances` và `DescribeScalingActivities` phục vụ tự động hóa/kiểm chứng.
+**API terminology:** Many Alibaba Cloud documents and CLI tools use the `ess` prefix for Auto Scaling; APIs such as `CreateScalingGroup`, `DescribeScalingGroups`, `DescribeScalingInstances`, and `DescribeScalingActivities` support automation and verification.
 
-### 2.2. Scaling group không phải load balancer
+### 2.2. A scaling group is not a load balancer
 
-Scaling group điều chỉnh **số lượng và vòng đời ECS**. **ALB/CLB** nhận request, kiểm tra backend và phân phối lưu lượng. Khi nhóm được liên kết đúng loại backend server group/load balancer, các ECS có thể được thêm hoặc rút khỏi tập backend theo cơ chế tích hợp. Tuy nhiên:
+A scaling group adjusts **ECS count and lifecycle**. **ALB/CLB** receives requests, checks backend health, and distributes traffic. When the group is linked to the proper backend server group/load balancer type, ECS instances can be added to or removed from the backend pool via the built-in integration. However:
 
-- Một ECS mới tồn tại **không đồng nghĩa API đã sẵn sàng phục vụ**.
-- Backend có thể `Healthy` theo health check ALB nhưng không đáp ứng nghiệp vụ phức tạp; endpoint kiểm tra cần được thiết kế đúng.
-- Scaling group có thể thấy ECS `Running` trong khi ALB đánh dấu backend `Unhealthy`. **Đây là hai phép kiểm tra khác nhau**.
-- Nếu tích hợp load balancer sai VPC, server group, port hoặc security group, traffic sẽ không tới ECS mới.
+- A newly existing ECS **does not mean the API is ready to serve**.
+- A backend may be `Healthy` per ALB health check yet fail complex business logic; the check endpoint must be properly designed.
+- The scaling group may see ECS as `Running` while ALB marks the backend `Unhealthy`. **These are two different checks**.
+- If load balancer integration uses the wrong VPC, server group, port, or security group, traffic will not reach new ECS instances.
 
-Cần giám sát cả **sức khỏe compute**, **sức khỏe backend** và **kết quả request** thay vì chỉ nhìn tổng instance.
+You must monitor **compute health**, **backend health**, and **request outcomes** rather than looking only at total instance count.
 
-## 3. Sizing: min, max và desired capacity
+## 3. Sizing: min, max, and desired capacity
 
-### 3.1. Minimum, maximum và expected instance count
+### 3.1. Minimum, maximum, and expected instance count
 
-Giả sử một API chạy trên ECS, đặt:
+Suppose an API runs on ECS with:
 
 ~~~yaml
-# Mô hình thiết kế minh họa, KHÔNG phải YAML mà Auto Scaling Console có thể import trực tiếp.
+# Illustrative design model, NOT YAML that Auto Scaling Console can import directly.
 scalingGroup:
   name: sg-orders-prod
   type: ECS
@@ -90,32 +90,32 @@ scalingGroup:
     - vsw-orders-zone-b
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- `min=2`: nhóm phải cố gắng giữ ít nhất hai instance (tùy trạng thái, quota, inventory và billing).
-- `max=12`: không thể mở rộng không giới hạn chỉ vì CPU tiếp tục tăng.
-- `desired=4`: khi tính năng expected capacity được bật, nhóm cố đưa số lượng về 4, trừ khi policy/task thay đổi desired và/hoặc ràng buộc min/max.
-- **Desired không phải số lượng thực tức thì.** Có thể có instance đang `Pending`, `InService`, `Removing`, hoặc lỗi provisioning.
+- `min=2`: the group must try to keep at least two instances (subject to state, quota, inventory, and billing).
+- `max=12`: cannot scale indefinitely just because CPU keeps rising.
+- `desired=4`: when the expected capacity feature is enabled, the group attempts to bring the count to 4 unless policies/tasks change desired and/or min/max constraints apply.
+- **Desired is not the instant actual count.** Instances may be `Pending`, `InService`, `Removing`, or failing provisioning.
 
-Các thao tác sửa min/max có thể gây scaling để đáp ứng giới hạn. Do đó cần kiểm tra thay đổi từ Console/API, không xem điều chỉnh capacity là tác vụ “chỉ sửa số trong metadata”.
+Modifying min/max can trigger scaling to satisfy boundaries. Therefore, verify changes from Console/API rather than treating capacity adjustments as "just editing numbers in metadata."
 
-### 3.2. Sizing theo khả năng xử lý thực tế
+### 3.2. Sizing by actual processing capacity
 
-Không nên lấy số vCPU rồi đoán mỗi ECS xử lý bao nhiêu RPS. Hãy tạo môi trường thử tải tương đương production để đo một ECS với image, runtime, connection pool và downstream giống thật.
+Do not look at vCPU count and guess how many RPS each ECS handles. Build a load-test environment equivalent to production to measure one ECS with real image, runtime, connection pool, and downstream dependencies.
 
-Ví dụ kết quả benchmark:
+Example benchmark results:
 
-| Thông số | Kết quả minh họa |
+| Parameter | Illustrative result |
 |---|---:|
 | ECS instance | 2 vCPU, 4 GiB RAM |
-| Throughput khi hệ thống gần giới hạn | 250 request/giây |
-| Mức tải mục tiêu để giữ headroom | 60% |
-| Throughput mục tiêu/instance | 150 request/giây |
-| Peak dự kiến | 1.000 request/giây |
-| Số instance tính toán | `ceil(1000/150) = 7` |
-| Dự phòng khi một instance đang thay thế | `+1 = 8` instance |
+| Throughput near system limit | 250 requests/second |
+| Target utilization for headroom | 60% |
+| Target throughput/instance | 150 requests/second |
+| Expected peak | 1,000 requests/second |
+| Calculated instances | `ceil(1000/150) = 7` |
+| Buffer while one instance is replacing | `+1 = 8` instances |
 
-Công thức minh họa:
+Illustrative formula:
 
 \[
 N_{\mathrm{steady}} = \left\lceil
@@ -124,31 +124,31 @@ N_{\mathrm{steady}} = \left\lceil
 N_{\mathrm{plan}} = N_{\mathrm{steady}} + N_{\mathrm{buffer}}
 \]
 
-Số 8 trong ví dụ là **điểm xuất phát để kiểm thử**, không phải giá trị bảo đảm. Nếu database chỉ đáp ứng được 700 RPS, việc thêm ECS lên 8 máy **không** làm API phục vụ được 1.000 RPS; thậm chí có thể làm cạn connection pool.
+The number 8 in the example is a **starting point for testing**, not a guaranteed figure. If the database only supports 700 RPS, scaling ECS to 8 machines **will not** allow the API to serve 1,000 RPS; it may even exhaust the connection pool.
 
-### 3.3. Đặt max theo khả năng hệ thống và chi phí
+### 3.3. Setting max based on system capacity and cost
 
-**Maximum** cần phản ánh ít nhất ba ràng buộc:
+**Maximum** must reflect at least three constraints:
 
-1. **Ngân sách:** số máy tối đa được phép tạo, loại instance, phí storage và egress.
-2. **Downstream capacity:** connection pool database, RDS max connections/QPS, message queue, API rate limits.
-3. **Quotas/inventory:** giới hạn ECS, số vCPU/instance, quota EIP/ENI/vSwitch IP và khả năng còn hàng của từng zone.
+1. **Budget:** maximum allowed machines, instance types, storage, and egress fees.
+2. **Downstream capacity:** database connection pools, RDS max connections/QPS, message queues, and API rate limits.
+3. **Quotas/inventory:** ECS limits, vCPU/instance counts, EIP/ENI/vSwitch IP quotas, and per-zone stock availability.
 
-Nếu `max=12` nhưng chỉ có quota 8 ECS, scaling có thể thất bại ở lần tạo máy thứ 9. Nếu database giới hạn 400 kết nối và mỗi ECS có pool 80, 12 ECS có thể mở tới 960 kết nối. Trước khi tăng max, phải điều chỉnh pool hoặc phân phối connection hợp lý.
+If `max=12` but quota only allows 8 ECS, scaling may fail on the 9th machine. If the database caps at 400 connections and each ECS has a pool of 80, 12 ECS could open up to 960 connections. Before raising max, adjust pools or distribute connections properly.
 
-### 3.4. Đặt min theo khả năng chịu lỗi
+### 3.4. Setting min for fault tolerance
 
-Min=1 có thể rẻ cho lab nhưng không đáp ứng yêu cầu phục hồi khi instance lỗi. Min=2 tại **cùng một zone** giảm rủi ro lỗi máy nhưng chưa chịu được lỗi toàn zone. Muốn phục hồi tốt hơn cần chọn vSwitch ở **nhiều zone**, thiết kế phân phối instance tương ứng và kiểm thử khi mất một zone.
+Min=1 may be cheap for a lab but does not satisfy recovery requirements when an instance fails. Min=2 in **the same zone** reduces single-machine failure risk but cannot survive a full-zone outage. For better resilience, select vSwitches across **multiple zones**, design instance distribution accordingly, and test losing a zone.
 
-**Min=2 không tự bảo đảm mỗi zone có một máy.** Phải kiểm tra chiến lược phân phối theo zone, số lượng instance thật và chính sách phân bổ khi inventory thay đổi.
+**Min=2 does not automatically guarantee one machine per zone.** You must verify zone distribution strategies, actual instance counts, and allocation policies when inventory changes.
 
-## 4. Thiết kế VPC, vSwitch, zone và security group
+## 4. Designing VPC, vSwitch, zone, and security groups
 
-Với ECS scaling group, **VPC được xác định lúc tạo và không đổi được sau đó** theo tài liệu Auto Scaling. Các vSwitch thuộc VPC xác định nơi ECS mới được tạo. Chọn vSwitch tại nhiều zone giúp mở rộng khi một zone thiếu inventory.
+For an ECS scaling group, **the VPC is fixed at creation time and cannot be changed later** per Auto Scaling documentation. The VPC's vSwitches determine where new ECS instances are created. Selecting vSwitches across multiple zones enables scaling out when one zone runs out of inventory.
 
 ~~~mermaid
 flowchart TB
-    I["Client / DNS"] --> ALB["ALB công khai hoặc nội bộ"]
+    I["Client / DNS"] --> ALB["Public or internal ALB"]
     subgraph VPC["VPC 10.60.0.0/16"]
       subgraph ZA["Zone A"]
         VSA["vSwitch A"]
@@ -165,62 +165,62 @@ flowchart TB
     ALB --> EB
     EA --> DB["ApsaraDB RDS / OSS / Redis"]
     EB --> DB
-    ESS["Scaling group + launch template"] -. "Tạo/rút ECS" .-> EA
-    ESS -. "Tạo/rút ECS" .-> EB
+    ESS["Scaling group + launch template"] -. "Create/remove ECS" .-> EA
+    ESS -. "Create/remove ECS" .-> EB
 ~~~
 
-*Ví dụ logic:* ALB và các tài nguyên downstream cần được triển khai theo topology/VPC phù hợp. Các mũi tên không thay cho route table, security group và health check.
+*Logical example:* ALB and downstream resources must be deployed in an appropriate topology/VPC. Arrows do not replace route tables, security groups, and health checks.
 
-### Bảng kiểm tra mạng trước khi enable nhóm
+### Pre-enablement network checklist
 
-| Hạng mục | Câu hỏi phải trả lời |
+| Item | Question to answer |
 |---|---|
-| **VPC/VSwitch** | Tất cả vSwitch thuộc VPC của nhóm? Có nhiều zone phù hợp? |
-| **CIDR/IP capacity** | Subnet còn đủ IP cho `maxInstances` và các tài nguyên khác? |
-| **Security group** | ALB có được gọi cổng ứng dụng ECS? Instance có được ra OSS/RDS/STS? |
-| **NAT/EIP** | ECS cần Internet outbound để tải package hay đã có OSS/private endpoint? |
-| **RAM role** | ECS dùng instance RAM role/STS đúng quyền, không gắn AccessKey lâu dài trong image? |
-| **DNS/service discovery** | Backend tìm RDS/Redis/OSS bằng endpoint ổn định và không hardcode IP của ECS khác? |
-| **Multi-zone** | Nếu zone A thiếu inventory, nhóm còn tạo ở zone B được không? |
-| **Network ACL** | Inbound/outbound và response traffic có được phép theo semantics của ACL? |
+| **VPC/VSwitch** | Do all vSwitches belong to the group's VPC? Are multiple suitable zones included? |
+| **CIDR/IP capacity** | Do subnets have enough free IPs for `maxInstances` and other resources? |
+| **Security group** | Can ALB call the ECS application port? Can instances reach OSS/RDS/STS? |
+| **NAT/EIP** | Does ECS need outbound Internet to pull packages, or are OSS/private endpoints already available? |
+| **RAM role** | Does ECS use an instance RAM role/STS with proper permissions, with no long-lived AccessKeys baked into the image? |
+| **DNS/service discovery** | Do backends find RDS/Redis/OSS via stable endpoints rather than hardcoded IPs of other ECS instances? |
+| **Multi-zone** | If Zone A lacks inventory, can the group still launch instances in Zone B? |
+| **Network ACL** | Are inbound/outbound and response traffic permitted per ACL semantics? |
 
-**Một instance có image tốt nhưng không thể tải dependency lúc khởi tạo vì thiếu NAT/route sẽ không trở thành backend sẵn sàng.** Nên đóng gói càng nhiều thành phần vào image/container artifact càng tốt, hạn chế startup phụ thuộc mạng ngoài, và dùng endpoint dịch vụ nội bộ theo hỗ trợ Alibaba Cloud.
+**An instance with a valid image that cannot download dependencies at startup due to a missing NAT/route will never become a ready backend.** Package as many components as possible into the image/container artifact, minimize external network dependencies at startup, and use internal service endpoints as supported by Alibaba Cloud.
 
-## 5. Instance configuration và launch template: tính nhất quán của ECS
+## 5. Instance configuration and launch template: ECS consistency
 
-Auto Scaling chỉ có thể thêm máy đáng tin cậy nếu **cấu hình của mỗi ECS mới nhất quán**. Các nguồn cấu hình gồm **launch template**, **scaling configuration** và cơ chế tạo từ ECS hiện có theo tính năng Console.
+Auto Scaling can only add machines reliably if **every new ECS has a consistent configuration**. Configuration sources include **launch template**, **scaling configuration**, and creating from an existing ECS per Console features.
 
-| Thuộc tính | Ý nghĩa thiết kế |
+| Attribute | Design significance |
 |---|---|
-| **Instance type / instance attributes** | vCPU, RAM, architecture, giá và độ sẵn có theo zone |
-| **Image** | OS, bản ứng dụng và các agent giám sát |
-| **System/data disks** | Loại đĩa, dung lượng, encryption, snapshot và chính sách dữ liệu |
-| **Security group** | Các rule ingress/egress phù hợp load balancer và downstream |
-| **RAM instance role** | Quyền đọc cấu hình/secrets/OSS bằng credentials tạm thời |
-| **User data/bootstrap** | Chạy tác vụ khởi tạo idempotent, đăng ký service, kiểm tra sẵn sàng |
-| **Instance name/tags** | Phân biệt production/staging, owner, cost center, application version |
-| **Billing method / purchase strategy** | Pay-as-you-go, Spot (nếu phù hợp), quy tắc ưu tiên chi phí/inventory |
+| **Instance type / instance attributes** | vCPU, RAM, architecture, price, and per-zone availability |
+| **Image** | OS, application build, and monitoring agents |
+| **System/data disks** | Disk category, size, encryption, snapshots, and data policy |
+| **Security group** | Ingress/egress rules matching load balancer and downstream services |
+| **RAM instance role** | Permissions to read configs/secrets/OSS using temporary credentials |
+| **User data/bootstrap** | Run idempotent initialization tasks, service registration, readiness verification |
+| **Instance name/tags** | Distinguish production/staging, owner, cost center, application version |
+| **Billing method / purchase strategy** | Pay-as-you-go, Spot (if suitable), cost/inventory priority rules |
 
-### 5.1. Image bất biến và startup nhanh
+### 5.1. Immutable images and fast startup
 
-Một nhóm có thể tạo ECS mới trong vài phút, nhưng nếu bootstrap phải cài hàng trăm package, tải mã nguồn, chạy migration database và warm cache từ đầu, thời gian phục vụ thực tế có thể dài hơn nhiều.
+A group can create a new ECS in minutes, but if bootstrap has to install hundreds of packages, download source code, run database migrations, and warm caches from scratch, actual time-to-serve can be much longer.
 
-**Khuyến nghị:**
+**Recommendations:**
 
-- Tạo **custom image** hoặc artifact ứng dụng được kiểm thử trước khi dùng scaling.
-- Đưa image ID/version vào quy trình CI/CD; cập nhật template có review và rollback.
-- Cấu hình ứng dụng qua environment/config service an toàn; không ghi khóa bí mật vào image.
-- Giữ bootstrap **idempotent**: chạy lại không phá trạng thái hệ thống.
-- Không thực hiện **schema migration dữ liệu nhạy cảm từ mỗi ECS mới**; migration nên có quy trình điều phối riêng.
-- Dùng readiness endpoint thực sự xác nhận app có thể nhận traffic, không chỉ xác nhận process đang chạy.
+- Build a pre-tested **custom image** or application artifact before scaling.
+- Put image ID/version into CI/CD; update templates with review and rollback.
+- Configure the application via secure environment/config services; do not write secret keys into images.
+- Keep bootstrap **idempotent**: re-running must not corrupt system state.
+- Do not run **sensitive data schema migrations from every new ECS**; migrations should have a separate orchestrated workflow.
+- Use a readiness endpoint that truly verifies the app can serve traffic, not just that the process is running.
 
-### 5.2. Ví dụ bootstrap tối giản
+### 5.2. Minimal bootstrap example
 
-Giả sử image đã có binary/service `orders-api`. Pseudocode `cloud-init` chỉ mô tả ý tưởng; cần điều chỉnh theo OS, package và cơ chế quản lý secrets của tổ chức:
+Suppose the image already includes the `orders-api` binary/service. This `cloud-init` pseudocode only illustrates the concept; adapt it to your OS, packages, and organization secrets mechanism:
 
 ~~~yaml
 #cloud-config
-# Minh họa, không chứa bất kỳ token/AccessKey nào.
+# Illustrative only, contains no tokens or AccessKeys.
 write_files:
   - path: /etc/orders-api/config.properties
     permissions: "0640"
@@ -233,120 +233,120 @@ runcmd:
   - [systemctl, restart, orders-api]
 ~~~
 
-Cấu hình thực tế còn cần mount disks, agent log, quyền file, endpoint dữ liệu, policy RAM, health check và kiểm tra startup. Nếu cần lấy bí mật từ dịch vụ quản lý secrets, dùng RAM role và SDK phù hợp; không đưa secret vào user data.
+Production configurations also need disk mounts, log agents, file permissions, data endpoints, RAM policies, health checks, and startup verification. If secrets must be fetched from a secrets management service, use a RAM role and appropriate SDK; do not put secrets in user data.
 
-### 5.3. Đổi template chưa chắc cập nhật ECS đang chạy
+### 5.3. Changing the template does not immediately update running ECS instances
 
-Khi gắn một launch template/scaling configuration mới, **ECS đã được tạo từ phiên bản cũ không nhất thiết được cập nhật ngay**. Phải xây dựng quy trình **rolling replacement/instance refresh** được sản phẩm hỗ trợ hoặc chủ động thay dần máy trong các đợt có health check.
+When attaching a new launch template/scaling configuration, **ECS instances created from the previous version are not necessarily updated immediately**. You must establish a product-supported **rolling replacement/instance refresh** workflow or proactively replace machines in batches with health checks.
 
-Không trộn image version mới/cũ vô thời hạn nếu ứng dụng có thay đổi contract API/schema. Cần theo dõi instance ID ↔ image version và tỷ lệ backend mỗi phiên bản trong thời gian triển khai.
+Do not mix old and new image versions indefinitely if the application introduces API/schema contract changes. Track instance ID <-> image version and backend ratios per version during rollout.
 
-## 6. Các chiến lược và loại scaling rule
+## 6. Scaling strategies and rule types
 
-Không có một chính sách tốt nhất cho mọi ứng dụng. Cần kết hợp khả năng dự báo tải, tốc độ khởi động và độ ổn định của tín hiệu.
+There is no single best policy for every application. You must combine demand predictability, startup speed, and signal stability.
 
-### 6.1. Simple scaling: thao tác cộng/trừ có kiểm soát
+### 6.1. Simple scaling: controlled add/remove operations
 
-**Simple scaling rule** thực hiện hành động đơn giản như **Add N instances**, **Remove N instances** hoặc **Adjust to N instances**. Có thể chạy thủ công, từ **event-triggered task** hoặc **scheduled task** theo khả năng của sản phẩm.
+A **simple scaling rule** performs straightforward actions such as **Add N instances**, **Remove N instances**, or **Adjust to N instances**. It can be triggered manually, by an **event-triggered task**, or by a **scheduled task** depending on product capabilities.
 
-Ví dụ:
+Example:
 
-- Khi CPU trung bình > 65% trong một khoảng đủ dài: thực thi rule **Add 2 ECS**.
-- Khi CPU trung bình < 25% kéo dài: rule **Remove 1 ECS**.
+- When average CPU > 65% over a sufficiently long interval: execute rule **Add 2 ECS**.
+- When average CPU < 25% persistently: execute rule **Remove 1 ECS**.
 
-**Rủi ro:** CPU thay đổi do batch job, GC, log indexing hoặc instance startup, không nhất thiết tương ứng số request. Nếu dùng hai ngưỡng gần nhau (thêm ở 55%, bớt ở 50%), hệ thống dễ liên tục thêm/bớt máy (*flapping*).
+**Risk:** CPU fluctuates due to batch jobs, GC, log indexing, or instance startup, and does not always correspond to request volume. Using close thresholds (add at 55%, remove at 50%) easily causes continuous add/remove cycles (*flapping*).
 
-### 6.2. Step scaling: phản ứng theo mức vượt ngưỡng
+### 6.2. Step scaling: reacting by threshold breach magnitude
 
-**Step scaling** thay đổi số instance theo khoảng độ lớn của metric khi được kích hoạt. Ví dụ thiết kế:
+**Step scaling** adjusts instance counts based on ranges of metric breach when triggered. Design example:
 
-| CPU trung bình quan sát | Hành động giả định |
+| Observed average CPU | Hypothetical action |
 |---|---|
-| 60–70% | Thêm 1 ECS |
-| 70–85% | Thêm 2 ECS |
-| Trên 85% | Thêm 4 ECS |
+| 60–70% | Add 1 ECS |
+| 70–85% | Add 2 ECS |
+| Above 85% | Add 4 ECS |
 
-Các ngưỡng chỉ là ví dụ; cách gắn step scaling với rule/event task phải theo giao diện và giới hạn của dịch vụ. Step scaling phản ứng nhanh hơn trước spike lớn nhưng có nguy cơ tạo nhiều tài nguyên nếu metric nhảy do nguyên nhân không được giải quyết bằng scale-out.
+Thresholds are illustrative only; attaching step scaling to rules/event tasks must follow the service's interface and limits. Step scaling reacts faster to large spikes, but risks over-provisioning if the metric jumps for reasons that scaling out cannot fix.
 
-### 6.3. Target tracking: duy trì metric mục tiêu
+### 6.3. Target tracking: maintaining a target metric
 
-**Target tracking scaling rule** điều chỉnh capacity để giữ metric quanh một mục tiêu (ví dụ CPU trung bình 50–60% hoặc một metric được sản phẩm hỗ trợ). Dễ áp dụng khi tải phân phối tương đối đều và scale-out thực sự làm giảm tải trên từng instance.
+A **target tracking scaling rule** adjusts capacity to keep a metric near a target (e.g., 50–60% average CPU or another supported metric). Easy to apply when load distributes evenly and scaling out actually reduces per-instance load.
 
-Tuy nhiên, target tracking không bảo đảm giữ metric đúng một giá trị ở mọi giây; metric delay, thời gian tạo máy, giới hạn min/max và downscaling safety ảnh hưởng kết quả.
+However, target tracking does not guarantee holding the exact target value every second; metric delay, provisioning time, min/max limits, and downscaling safety affect outcomes.
 
-### 6.4. Predictive scaling: đón đầu mô hình tải lặp lại
+### 6.4. Predictive scaling: anticipating recurring load patterns
 
-**Predictive scaling** phân tích dữ liệu lịch sử để dự đoán nhu cầu tương lai theo khả năng tính năng. Có ích khi traffic lặp lại theo giờ/ngày; không thể dự đoán chính xác mọi viral spike hoặc chiến dịch marketing mới.
+**Predictive scaling** analyzes historical data to forecast future demand per feature capabilities. Useful when traffic repeats hourly/daily; it cannot accurately predict every viral spike or new marketing campaign.
 
-Phải xem mô hình dự báo, lịch sử thực tế, lịch sản phẩm hỗ trợ và kiểm thử trước khi dựa vào predictive scaling cho mục tiêu SLA. Khi chưa có đủ dữ liệu lịch sử, scheduled task với lịch tăng giảm theo chiến dịch có thể minh bạch hơn.
+Review the forecast model, actual history, and supported product schedules, and test before relying on predictive scaling for SLA targets. When historical data is insufficient, scheduled tasks timed to campaigns can be more transparent.
 
-### 6.5. Scheduled scaling: phù hợp tải có lịch
+### 6.5. Scheduled scaling: suited for scheduled load
 
-Một website thường nhận nhiều truy cập từ 19:00–23:00 có thể:
+A website that consistently receives heavy traffic from 19:00–23:00 can:
 
-1. **19:00:** đặt `desired=8` hoặc thực thi rule tăng lên 8 trước giờ cao điểm.
-2. **23:30:** giảm về `desired=3` nếu metric và business process cho phép.
-3. Giữ monitoring event-triggered rule cho spike bất ngờ ngoài lịch.
+1. **19:00:** set `desired=8` or execute a rule scaling up to 8 before peak hours.
+2. **23:30:** scale back to `desired=3` if metrics and business processes allow.
+3. Keep monitoring event-triggered rules for unexpected off-schedule spikes.
 
-**Scheduled task và event-triggered task không loại trừ nhau**, nhưng có thể xung đột mục tiêu capacity. Khi thiết kế phải quy định chính sách ưu tiên, min/max, cooldown và thời gian giữ tải sau chiến dịch.
+**Scheduled tasks and event-triggered tasks are not mutually exclusive**, though they can conflict over capacity targets. When designing, establish priority policies, min/max boundaries, cooldowns, and post-campaign hold periods.
 
-### 6.6. Bảng chọn chiến lược
+### 6.6. Strategy selection table
 
-| Loại tải | Quy tắc ưu tiên | Kiểm soát bổ sung |
+| Load type | Preferred rule | Additional controls |
 |---|---|---|
-| Web/API với traffic biến động ngắn | Target tracking / event-triggered simple | Min/max, cooldown, ALB health check |
-| Flash sale lên lịch | Scheduled + event-triggered | Tăng trước giờ sự kiện, giảm sau khi hết queue |
-| Workload có lịch sử lặp lại | Predictive (nếu phù hợp) + guardrail | So dự báo với metric thật |
-| Batch job dựa trên hàng đợi | Custom metric queue depth / backlog per worker | Xử lý idempotent, phân phối và acknowledgment |
-| API CPU thấp nhưng chờ I/O | Requests/latency/queue hoặc metric nghiệp vụ phù hợp | Không dùng CPU đơn độc |
-| Môi trường test/dev | Scheduled hoặc manual | Min=0 chỉ khi thiết kế cho phép shutdown, kiểm soát phí |
+| Web/API with short-term traffic fluctuations | Target tracking / event-triggered simple | Min/max, cooldown, ALB health check |
+| Scheduled flash sale | Scheduled + event-triggered | Pre-scale before event, scale down after queue drains |
+| Workload with recurring history | Predictive (if suitable) + guardrails | Compare forecast against real metrics |
+| Queue-based batch jobs | Custom metric queue depth / backlog per worker | Idempotent processing, distribution, and acknowledgment |
+| Low-CPU I/O-bound API | Requests/latency/queue or suitable business metric | Do not rely on CPU alone |
+| Test/dev environment | Scheduled or manual | Min=0 only if design allows shutdown, cost control |
 
-## 7. CloudMonitor: chọn metric và điều kiện kích hoạt
+## 7. CloudMonitor: selecting metrics and trigger conditions
 
-**Event-triggered task** của Auto Scaling dùng **CloudMonitor** để quan sát metric. Tài liệu năm 2026 mô tả hai hướng: dùng **system metrics** được cung cấp sẵn hoặc **custom metrics** do hệ thống của bạn xuất theo khả năng tích hợp.
+Auto Scaling **event-triggered tasks** use **CloudMonitor** to observe metrics. 2026 documentation describes two approaches: using built-in **system metrics** or **custom metrics** exported by your system per integration capabilities.
 
-### 7.1. CPU không phải tín hiệu đúng cho mọi ứng dụng
+### 7.1. CPU is not the right signal for every application
 
-| Metric | Khi nên dùng | Hạn chế |
+| Metric | When to use | Limitations |
 |---|---|---|
-| **CPU utilization** | Web service xử lý CPU tương đối tuyến tính | Cache miss, network/disk/DB bound có thể gây latency mà CPU thấp |
-| **Memory utilization** | Workload bị giới hạn RAM, GC/OOM | Phải có metric đáng tin cậy; RAM dùng cao không luôn là nhu cầu thêm máy |
-| **Network bandwidth** | Proxy/file transfer mà network là nút thắt | Dễ tăng do egress nội bộ hoặc retry |
-| **ALB request rate / backend utilization** | Web/API có phân phối request tương đối đều | Cần xác minh metric và điều kiện hỗ trợ trong dịch vụ |
-| **Queue depth / backlog per worker** | Job workers xử lý asynchronous | Cần xuất custom metric, tính tốc độ tiêu thụ và đỉnh |
-| **p95 latency / error rate** | Chỉ số SLO của người dùng | Thường là **guardrail** hoặc cảnh báo hơn là điều kiện scale một mình, do nhiều nguyên nhân |
+| **CPU utilization** | Web services where CPU scales roughly linearly with requests | Cache misses or network/disk/DB bounds can spike latency while CPU stays low |
+| **Memory utilization** | RAM-constrained, GC/OOM-prone workloads | Requires reliable metrics; high RAM usage does not always mean more machines are needed |
+| **Network bandwidth** | Proxies/file transfers where network is the bottleneck | Easily inflated by internal egress or retries |
+| **ALB request rate / backend utilization** | Web/API with evenly distributed requests | Verify supported metrics and conditions in the service |
+| **Queue depth / backlog per worker** | Job workers processing asynchronously | Requires custom metric export, tracking consumption rate and peaks |
+| **p95 latency / error rate** | User-facing SLO metrics | Usually a **guardrail** or alert rather than a standalone scale trigger, due to many root causes |
 
-**Thiết kế metric:** chọn chỉ số có quan hệ nguyên nhân hợp lý với capacity, đo trên nhiều interval liên tiếp, và thêm điều kiện đánh giá khác để tránh scale do nhiễu.
+**Metric design:** pick a metric causally linked to capacity, evaluate across multiple consecutive intervals, and add guard conditions to avoid scaling on noise.
 
-### 7.2. Ví dụ policy cho API đơn giản
+### 7.2. Simple API policy example
 
-Giả lập nhóm `sg-orders-prod` có:
+Simulate group `sg-orders-prod` with:
 
-- `min=2`, `max=12`, desired ban đầu `4`.
-- Scale-out: CPU group average vượt 65% trong 3 khoảng đo liên tiếp, thực thi **Add 2**.
-- Scale-in: CPU group average dưới 30% trong 6 khoảng đo liên tiếp, **Remove 1**.
-- Cooldown mặc định: **300 giây**.
-- Mức tối thiểu phải đáp ứng dự phòng: vẫn giữ 2 ECS ở những zone khả dụng.
+- `min=2`, `max=12`, initial desired `4`.
+- Scale-out: group average CPU > 65% for 3 consecutive intervals, execute **Add 2**.
+- Scale-in: group average CPU < 30% for 6 consecutive intervals, **Remove 1**.
+- Default cooldown: **300 seconds**.
+- Minimum redundancy requirement: keep 2 ECS across available zones.
 
-Các ngưỡng trên là **thiết kế đề xuất**, không phải cấu hình mặc định hay cam kết của sản phẩm. Granularity CloudMonitor, số lần đo liên tiếp và hỗ trợ condition cụ thể phải kiểm tra trong Console/API. Mức CPU 65% không phù hợp cho backend bị giới hạn bởi DB connection pool.
+These thresholds are a **proposed design**, not product defaults or guarantees. CloudMonitor granularity, consecutive count, and specific condition support must be verified in Console/API. A 65% CPU threshold is unsuitable for a backend bottlenecked by a DB connection pool.
 
-### 7.3. Cooldown thực sự chặn những gì?
+### 7.3. What does cooldown actually block?
 
-Theo tài liệu Auto Scaling, **cooldown** chủ yếu áp dụng cho các yêu cầu scale mới đến từ **CloudMonitor event-triggered tasks** sau khi hoạt động scale trước hoàn tất. Các hành động **manual**, **scheduled**, thay đổi min/max và một số API có thể vẫn diễn ra trong cooldown.
+According to Auto Scaling documentation, **cooldown** primarily applies to new scale requests coming from **CloudMonitor event-triggered tasks** after a previous scaling activity finishes. **Manual** actions, **scheduled** actions, min/max modifications, and certain APIs may still proceed during cooldown.
 
-Vì vậy, câu “cooldown 300 giây sẽ chặn mọi lần scale của nhóm” là **sai**. Đây không phải một khóa tuyệt đối để bảo vệ ứng dụng khỏi nhiều tác nhân cùng thay đổi capacity.
+Therefore, the statement "a 300-second cooldown blocks every scaling action in the group" is **false**. It is not an absolute lock protecting the application from multiple actors altering capacity simultaneously.
 
-Các cách tránh oscillation có thể dùng đồng thời:
+Ways to prevent oscillation concurrently:
 
-- Đặt khoảng cách rõ giữa ngưỡng scale-out và scale-in.
-- Scale-out nhanh, scale-in thận trọng hơn (nhiều interval và ít máy mỗi lần).
-- Chọn cooldown phù hợp với **thời gian khởi động + warmup**.
-- Theo dõi scaling activities đồng thời và các loại task đang bật.
-- Không scale-in khi vẫn còn request dài, job chưa hoàn tất hoặc queue backlog lớn.
+- Set a clear gap between scale-out and scale-in thresholds.
+- Scale out quickly, scale in conservatively (more intervals and fewer instances per step).
+- Match cooldown to **startup + warmup time**.
+- Monitor concurrent scaling activities and all active task types.
+- Do not scale in while long requests, unfinished jobs, or large queue backlogs remain.
 
-## 8. Vòng đời instance: từ khởi tạo đến phục vụ rồi tháo bỏ
+## 8. Instance lifecycle: from provisioning to serving to removal
 
-Một **scaling activity** tạo ECS mới không có nghĩa ECS được đưa ngay vào ALB để nhận traffic; có những bước khởi tạo và kiểm tra.
+A **scaling activity** creating a new ECS does not mean the ECS immediately enters ALB to receive traffic; initialization and verification steps occur.
 
 ~~~mermaid
 sequenceDiagram
@@ -358,248 +358,248 @@ sequenceDiagram
     Task->>ESS: Trigger scale-out
     ESS->>ECS: Create instance
     ECS-->>ESS: Instance Starting / Running
-    ESS->>Hook: Pending Add (nếu có hook)
+    ESS->>Hook: Pending Add (if hook exists)
     Hook->>ECS: Configure, warm up, readiness test
-    Hook-->>ESS: Hoàn tất hook / timeout
+    Hook-->>ESS: Hook complete / timeout
     ESS->>ALB: Register backend
     ALB->>ECS: Health check
-    ALB-->>Task: Backend Healthy sau khi sẵn sàng
+    ALB-->>Task: Backend Healthy once ready
 ~~~
 
-**Thứ tự cụ thể** phụ thuộc loại nhóm và tích hợp load balancer, nhưng tinh thần chung là ECS cần trải qua bootstrap/readiness trước khi phục vụ. Nếu không có lifecycle hook hoặc readiness phù hợp, backend mới có thể nhận traffic quá sớm.
+**The exact sequence** depends on group type and load balancer integration, but the core principle is that ECS must complete bootstrap/readiness before serving. Without an appropriate lifecycle hook or readiness check, a new backend may receive traffic prematurely.
 
 ### 8.1. Lifecycle hooks
 
-**Lifecycle hook** có thể tạm dừng scale-out hoặc scale-in:
+A **lifecycle hook** can pause scale-out or scale-in:
 
-- **Scale-out:** giữ ECS ở trạng thái chờ để hoàn tất cài đặt, đăng ký, kiểm thử readiness hoặc warm cache trước khi được đưa vào phục vụ.
-- **Scale-in:** cho thời gian drain request, hủy đăng ký worker, xử lý job, phát thông báo hoặc cập nhật hệ thống theo dõi.
+- **Scale-out:** holds ECS in a pending state to finish installation, registration, readiness checks, or cache warming before entering service.
+- **Scale-in:** grants time to drain requests, deregister workers, finish jobs, emit notifications, or update tracking systems.
 
-Theo tài liệu năm 2026, thời gian timeout lifecycle hook có thể cấu hình trong khoảng **30 đến 21.600 giây (6 giờ)**, và một scaling group hỗ trợ tối đa **10 lifecycle hooks**. Khi hook hết timeout, dịch vụ tiếp tục theo **default result/cấu hình của hook**; không nên giả định script sẽ chạy mãi cho đến khi hoàn thành.
+According to 2026 documentation, lifecycle hook timeouts are configurable from **30 to 21,600 seconds (6 hours)**, and a scaling group supports up to **10 lifecycle hooks**. When a hook times out, the service proceeds according to the **hook's default result/configuration**; never assume a script will run indefinitely until completion.
 
-Có thể tích hợp **Simple Message Queue (SMQ, trước đây là MNS)** để nhận thông báo và dùng một thành phần automation hoàn tất hook; cần cấp quyền và thiết kế retry/idempotency phù hợp.
+You can integrate **Simple Message Queue (SMQ, formerly MNS)** to receive notifications and have an automation component complete the hook; ensure proper permissions, retries, and idempotency.
 
-### 8.2. Scale-in protection và instance selection
+### 8.2. Scale-in protection and instance selection
 
-Trong scale-in, Auto Scaling chọn instance theo **instance removal policy** và các điều kiện liên quan. Có thể sử dụng **instance protection** để tránh scale-in một máy trong giai đoạn cần giữ, nhưng không nên dùng protection vô hạn cho phần lớn máy vì sẽ làm nhóm khó giảm tải.
+During scale-in, Auto Scaling selects instances based on the **instance removal policy** and related conditions. **Instance protection** can prevent scaling in a machine while it must be retained, but do not apply protection indefinitely to most machines or the group will struggle to shrink.
 
-Ví dụ máy chủ đang:
+Examples where a server is currently:
 
-- Thực thi batch settlement chưa thể ngắt.
-- Giữ connection WebSocket lâu dài.
-- Chạy một job không checkpoint được.
-- Đang xử lý dữ liệu local chưa đẩy lên OSS/DB.
+- Executing an uninterruptible settlement batch.
+- Holding long-lived WebSocket connections.
+- Running a non-checkpointable job.
+- Processing local data not yet flushed to OSS/DB.
 
-Giải pháp bền vững hơn là **đưa state ra khỏi instance**, dùng queue/lease, graceful shutdown, idempotency và drain thông minh; protection chỉ là kiểm soát bổ trợ.
+A more sustainable solution is **externalizing state off instances**, using queues/leases, graceful shutdown, idempotency, and smart draining; protection is only a supplementary control.
 
-### 8.3. Manually attached instances và ownership
+### 8.3. Manually attached instances and ownership
 
-Auto Scaling có thể chứa **ECS do nhóm tự tạo** hoặc **ECS được thêm thủ công**. Hành vi scale-in khác nhau:
+Auto Scaling can contain **group-created ECS instances** or **manually attached ECS instances**. Scale-in behavior differs:
 
-- ECS do Auto Scaling tạo thường được nhóm quản lý và có thể bị **release** khi loại khỏi nhóm.
-- ECS thêm thủ công mà **ủy quyền quản lý vòng đời** cho nhóm có thể bị release khi scale-in.
-- ECS thêm thủ công nhưng **không ủy quyền quản lý vòng đời** có thể chỉ bị remove khỏi nhóm, còn máy vẫn tồn tại và tiếp tục phát sinh phí.
+- Auto Scaling-created ECS instances are managed by the group and can be **released** when removed.
+- Manually attached ECS instances that **delegate lifecycle management** to the group can be released during scale-in.
+- Manually attached ECS instances **without delegated lifecycle management** may only be removed from the group while the machine keeps running and incurring charges.
 
-Phải kiểm tra thuộc tính quản lý vòng đời trước khi tạo policy scale-in. Không đưa một máy lưu dữ liệu quan trọng vào nhóm mà chưa hiểu hành vi release.
+Verify lifecycle management attributes before enabling scale-in policies. Do not attach a machine holding critical data to a group without understanding its release behavior.
 
-## 9. Health check và khả năng tự phục hồi
+## 9. Health checks and self-healing
 
-Tài liệu Auto Scaling mô tả **health check của scaling group** chủ yếu quan tâm đến trạng thái ECS, chẳng hạn máy không còn `Running` sẽ bị coi là không khỏe. Nếu bật, hệ thống có thể loại và thay instance không khỏe theo cơ chế của nhóm.
+Auto Scaling documentation describes the **scaling group health check** as primarily tracking ECS status—for example, an instance no longer `Running` is deemed unhealthy. When enabled, the system can remove and replace unhealthy instances via the group's mechanism.
 
-**ALB health check** đo trạng thái backend của ứng dụng; một ECS `Running` vẫn có thể trả HTTP 503 hoặc không mở cổng. Do đó phải cấu hình:
+**ALB health checks** measure application backend status; a `Running` ECS can still return HTTP 503 or fail to open its port. Therefore configure:
 
-1. **ECS health:** Auto Scaling phát hiện máy ngừng hoạt động.
-2. **ALB backend health:** endpoint readiness trả đúng mã và trong thời gian chấp nhận.
-3. **Application health/SLO:** error rate, p95 latency, throughput, queue lag và log lỗi.
-4. **Replacement policy:** khi backend lỗi kéo dài, cần xác định cơ chế sửa/chuyển tiếp traffic và thay instance được hỗ trợ, không dựa vào giả định Auto Scaling sẽ tự thay mọi backend unhealthy.
+1. **ECS health:** Auto Scaling detects stopped machines.
+2. **ALB backend health:** readiness endpoint returns the expected code within acceptable latency.
+3. **Application health/SLO:** error rate, p95 latency, throughput, queue lag, and error logs.
+4. **Replacement policy:** when a backend fails persistently, define supported traffic-shifting/remediation and instance-replacement mechanisms rather than assuming Auto Scaling automatically replaces every unhealthy backend.
 
-### Thiết kế `/health` và `/ready`
+### Designing `/health` and `/ready`
 
-Một ứng dụng Spring Boot có thể có:
+A Spring Boot application may expose:
 
-- `/actuator/health/liveness`: process đang hoạt động, không báo lỗi do dependency thoáng qua.
-- `/actuator/health/readiness`: ứng dụng có thể nhận request mới sau khi đã init và kiểm tra các phụ thuộc cần thiết.
-- Metrics `http.server.requests`, CPU/memory, pool/queue để đánh giá tải.
+- `/actuator/health/liveness`: process is alive; does not fail on transient dependency hiccups.
+- `/actuator/health/readiness`: application can accept new requests after initialization and essential dependency checks.
+- Metrics `http.server.requests`, CPU/memory, and pools/queues to evaluate load.
 
-Nếu liveness check phụ thuộc trực tiếp DB mà DB tạm thời lỗi, tất cả instance có thể bị restart đồng loạt. Nếu readiness check chỉ trả 200 trong khi chưa warm cache hoặc chưa mở port nghiệp vụ, ALB có thể gửi traffic quá sớm.
+If the liveness check directly depends on the DB and the DB blips, all instances could restart simultaneously. If the readiness check returns 200 before caches are warmed or business ports are open, ALB may send traffic too early.
 
-**Chọn health check method/path/timeout/threshold có kiểm soát**, phù hợp đặc điểm load balancer. Không tự đưa toàn bộ kiểm tra downstream nặng vào mỗi request health check.
+**Select health check method/path/timeout/threshold carefully** to match load balancer behavior. Avoid placing heavy downstream checks inside every health check request.
 
-## 10. Scale-in an toàn: dữ liệu, session và job đang chạy
+## 10. Safe scale-in: data, sessions, and in-flight jobs
 
-Scale-out thường dễ hơn scale-in, vì scale-in có thể **loại bỏ một ECS đang phục vụ**. Một hệ thống được thiết kế theo tư duy “pets” (máy duy nhất giữ state) không thích hợp để co giãn tùy ý.
+Scale-out is usually easier than scale-in because scale-in can **terminate a serving ECS instance**. A system designed with a "pets" mindset (unique stateful machines) is unsuitable for arbitrary elasticity.
 
-### 10.1. Phân tách state
+### 10.1. Separating state
 
-| State đang nằm ở ECS | Rủi ro khi scale-in | Hướng thiết kế |
+| State living on ECS | Risk during scale-in | Design approach |
 |---|---|---|
-| File upload tạm | Mất tệp khi máy bị release | Đẩy lên OSS; dùng presigned URL hoặc pipeline kiểm soát |
-| HTTP session memory | Người dùng đăng xuất/ngắt luồng | Dùng session store Redis/DB hoặc token phù hợp |
-| Job chưa hoàn tất | Xử lý dở/duplicate khi retry | Dùng queue, lease, checkpoint, idempotency |
-| Log local | Mất chứng cứ sự cố | Chuyển log SLS tập trung |
-| Config/secret local | Không nhất quán giữa instances | Dùng config management, RAM role và secret manager |
-| DB migration đang chạy | Xung đột schema/downtime | Chạy migration có điều phối độc lập |
-| Long-lived TCP/WebSocket | Reset kết nối khi instance bị rút | Connection draining và client reconnect/backoff |
+| Temporary file uploads | Files lost when machine is released | Upload directly to OSS; use presigned URLs or controlled pipelines |
+| In-memory HTTP sessions | Users logged out / flows broken | Use Redis/DB session store or appropriate tokens |
+| Unfinished jobs | Partial processing / duplicates on retry | Use queues, leases, checkpoints, idempotency |
+| Local logs | Loss of incident evidence | Ship logs centrally to SLS |
+| Local config/secrets | Drift across instances | Use config management, RAM roles, and secret manager |
+| Running DB migrations | Schema conflicts / downtime | Run migrations via independent orchestration |
+| Long-lived TCP/WebSockets | Connection resets when instance is removed | Connection draining and client reconnect/backoff |
 
-### 10.2. Quy trình scale-in gợi ý
+### 10.2. Recommended scale-in workflow
 
-1. Scaling policy quyết định giảm số lượng.
-2. Chọn instance theo policy/protection.
-3. Dừng nhận request mới qua load balancer, chờ **connection draining** theo khả năng sản phẩm.
-4. Đánh dấu worker không nhận job mới; hoàn tất hoặc trả lại job chưa hoàn tất.
-5. Đẩy log/metrics/temporary data cần giữ lên dịch vụ bền vững.
-6. Kết thúc lifecycle hook thành công hoặc tuân thủ timeout/fallback đã thiết kế.
-7. Loại khỏi nhóm; nếu instance do nhóm quản lý, ECS có thể bị release.
-8. Kiểm tra SLO và resource count sau scale-in.
+1. Scaling policy decides to reduce capacity.
+2. Select target instance per removal policy/protection.
+3. Stop sending new requests via load balancer; wait for **connection draining** per product capabilities.
+4. Signal worker to stop claiming new jobs; finish or return unfinished jobs.
+5. Flush required logs/metrics/temporary data to durable services.
+6. Complete the lifecycle hook cleanly or follow designed timeout/fallback behavior.
+7. Remove from group; if group-managed, the ECS instance may be released.
+8. Verify SLOs and resource counts after scale-in.
 
-**Không bảo đảm các bước xảy ra theo đúng thứ tự trên nếu chưa cấu hình.** Đây là **runbook đề xuất**, cần ánh xạ vào lifecycle hooks, ALB deregistration delay, mã xử lý SIGTERM và integration được sản phẩm hỗ trợ.
+**There is no guarantee these steps occur in this exact order if unconfigured.** This is a **recommended runbook** that must be mapped onto lifecycle hooks, ALB deregistration delay, SIGTERM handlers, and supported product integrations.
 
-## 11. Multi-zone, purchase strategy và Spot instances
+## 11. Multi-zone, purchase strategies, and Spot instances
 
-### 11.1. Vì sao nhiều vSwitch giúp tăng khả dụng?
+### 11.1. Why multiple vSwitches improve availability
 
-Một scaling group chọn vSwitch tại hai hoặc nhiều Availability Zone có thể tạo máy ở zone còn inventory khi zone kia thiếu hàng, hoặc phân phối theo chính sách cân bằng zone. Tuy nhiên:
+A scaling group configured with vSwitches across two or more Availability Zones can launch instances in a zone with available inventory when another zone is out of stock, or distribute according to zone-balancing policies. However:
 
-- Instance types có thể hết hàng ở một zone.
-- vSwitch có thể cạn địa chỉ IP.
-- Một zone có thể có số ECS lớn hơn zone khác nếu chưa cấu hình policy.
-- ALB backend và network path phải hỗ trợ topology thực tế.
+- Instance types can run out of stock in a zone.
+- A vSwitch can exhaust IP addresses.
+- One zone may hold more ECS instances than another if policies are not configured.
+- ALB backends and network paths must support the actual topology.
 
-Nên cho phép một số **instance types tương đương** theo CPU/RAM/architecture và ứng dụng đã được kiểm thử; tránh gắn duy nhất một type/zone gây thất bại scale-out.
+Allow several **equivalent instance types** by CPU/RAM/architecture that have been tested with the app; avoid locking into a single type/zone, which risks scale-out failure.
 
-### 11.2. On-demand và Spot
+### 11.2. On-demand vs. Spot
 
-| Loại capacity | Điểm mạnh | Rủi ro |
+| Capacity type | Strengths | Risks |
 |---|---|---|
-| **Pay-as-you-go ECS** | Không cần cam kết dài hạn, phù hợp scale biến động | Đơn giá cao hơn các mô hình cam kết nếu luôn chạy |
-| **Subscription/Reserved capacity** | Có thể kinh tế hơn cho baseline ổn định theo điều kiện hợp đồng | Kém linh hoạt nếu cần thu hẹp thường xuyên |
-| **Spot instance** | Giá có thể thấp, phù hợp workload chịu gián đoạn | Có nguy cơ bị thu hồi/gián đoạn theo cơ chế Spot |
-| **Mixed purchase policy** | Kết hợp baseline ổn định và capacity rẻ | Cần kiểm thử thay thế/khả năng inventory và phân bổ |
+| **Pay-as-you-go ECS** | No long-term commitment, suited for variable scaling | Higher unit price than committed models if running continuously |
+| **Subscription/Reserved capacity** | Can be more economical for steady baseline under contract terms | Less flexible if frequent scale-in is required |
+| **Spot instance** | Potentially lower price, suited for interruption-tolerant workloads | Subject to reclamation/interruption under Spot mechanics |
+| **Mixed purchase policy** | Combines steady baseline with cheaper capacity | Must test replacement, inventory availability, and distribution |
 
-Với API đặt hàng, giữ **baseline on-demand** để đáp ứng SLO, dùng Spot cho phần tải bổ sung nếu tính năng và ứng dụng chấp nhận ngắt. Không đặt toàn bộ nhóm production phụ thuộc vào Spot chỉ vì chi phí rẻ mà không kiểm thử lúc capacity bị thu hồi.
+For an ordering API, keep an **on-demand baseline** to meet SLOs and use Spot for burst capacity if features and the app tolerate interruption. Never make an entire production group depend solely on Spot for cheap pricing without testing capacity reclamation.
 
-### 11.3. Mục tiêu khi thiếu inventory
+### 11.3. Handling inventory shortages
 
-Khi scale-out thất bại vì zone/type không còn hàng:
+When scale-out fails because a zone/type is out of stock:
 
-1. Kiểm tra **Scaling Activity History** và mã lỗi thật.
-2. Xem nhiều vSwitch/zone đã chọn hay chưa.
-3. Kiểm tra allowlist instance types/instance attributes, quota và billing.
-4. Xem chính sách ưu tiên instance/zone và fallback được cấu hình.
-5. Đo thời gian hệ thống phục hồi nhờ capacity hiện có; tăng baseline nếu RTO không đạt.
+1. Check **Scaling Activity History** and exact error codes.
+2. Verify whether multiple vSwitches/zones are selected.
+3. Check instance type/attribute allowlists, quotas, and billing status.
+4. Review configured instance/zone priority and fallback policies.
+5. Measure system recovery time using existing capacity; raise the baseline if RTO is not met.
 
-Không nên coi “Auto Scaling có rule” là bảo đảm cloud luôn tạo được instance mới ngay lập tức.
+Do not assume "having an Auto Scaling rule" guarantees the cloud can always provision a new instance immediately.
 
-## 12. Giám sát scaling activities, audit và cảnh báo
+## 12. Monitoring scaling activities, auditing, and alerting
 
-Một hệ thống scaling khỏe cần hiển thị ít nhất:
+A healthy scaling system should expose at least:
 
-| Dashboard | Chỉ số hoặc dữ liệu | Mục đích |
+| Dashboard | Metrics or data | Purpose |
 |---|---|---|
-| **Capacity** | Desired, InService, Pending, Removing, min/max | Phát hiện không đạt capacity mục tiêu |
-| **Activity** | Succeeded, Failed, Rejected, thời gian tạo máy | Biết rule có thực sự tạo/rút được máy |
-| **Compute** | CPU, memory, network, disk, error/timeout | Đánh giá nguyên nhân scale |
-| **ALB** | Healthy backend count, request rate, 4xx/5xx, latency | Kiểm tra dịch vụ sau scale |
-| **Database** | Connection count, QPS, latency, throttling | Phát hiện nút thắt bị dồn sang downstream |
-| **Cloud costs** | ECS instance-hours, Spot usage, disks, ALB, egress | Tránh hóa đơn ngoài dự kiến |
-| **Audit** | Thay đổi scaling group, template, rule và RAM role | Truy vết thao tác quản trị |
+| **Capacity** | Desired, InService, Pending, Removing, min/max | Detect failure to reach target capacity |
+| **Activity** | Succeeded, Failed, Rejected, provisioning duration | Verify whether rules actually add/remove machines |
+| **Compute** | CPU, memory, network, disk, errors/timeouts | Evaluate scaling triggers |
+| **ALB** | Healthy backend count, request rate, 4xx/5xx, latency | Verify service health post-scaling |
+| **Database** | Connection count, QPS, latency, throttling | Catch bottlenecks pushed downstream |
+| **Cloud costs** | ECS instance-hours, Spot usage, disks, ALB, egress | Prevent unexpected bills |
+| **Audit** | Changes to scaling group, template, rules, and RAM roles | Trace administrative actions |
 
-### 12.1. Scaling Activity History là bằng chứng chính
+### 12.1. Scaling Activity History is primary evidence
 
-Khi lỗi, vào **Auto Scaling Console → Scaling Groups → nhóm → Scaling Activities** (tên menu có thể đổi). Đọc:
+When failures happen, open **Auto Scaling Console -> Scaling Groups -> group -> Scaling Activities** (menu names may vary). Inspect:
 
-- Thời gian activity và **Activity ID**.
-- Task/rule kích hoạt, số instance yêu cầu tạo hoặc loại.
-- Trạng thái **Succeeded**, **Failed**, **Rejected** hoặc trạng thái trung gian.
-- Lý do lỗi: quota, không đủ inventory, thiếu permission, image, vSwitch IP, instance type hoặc billing.
-- Danh sách ECS đã tạo/rút, zone và thời gian.
+- Activity timestamp and **Activity ID**.
+- Triggering task/rule, number of instances requested to add or remove.
+- Status: **Succeeded**, **Failed**, **Rejected**, or intermediate states.
+- Failure reason: quota, insufficient inventory, missing permissions, image, vSwitch IP, instance type, or billing.
+- List of created/removed ECS instances, zones, and timestamps.
 
-**Sự kiện CloudMonitor vượt ngưỡng không đủ chứng minh nhóm đã scale thành công.** Phải đối chiếu với activity record và số instance thực tế.
+**A CloudMonitor threshold breach alone does not prove the group scaled successfully.** Cross-check against activity records and actual instance counts.
 
-### 12.2. Audit qua ActionTrail
+### 12.2. Auditing via ActionTrail
 
-**ActionTrail** có thể hỗ trợ truy vết những thao tác quản trị như tạo/sửa scaling group, sửa rule, attach/detach ECS, thay security group hoặc launch template. Khi có sự cố sau một đợt deploy, ghép **mốc UTC + account/region + ScalingGroupId + ActivityId + RequestId** với log ứng dụng và change ticket.
+**ActionTrail** helps trace administrative operations such as creating/editing scaling groups, modifying rules, attaching/detaching ECS instances, or changing security groups and launch templates. When an incident follows a deployment, correlate **UTC timestamp + account/region + ScalingGroupId + ActivityId + RequestId** with application logs and change tickets.
 
-Nhật ký audit quản trị không thay thế **Log Service (SLS)** cho request/application logs hoặc **CloudMonitor** cho metric tải.
+Administrative audit logs do not replace **Log Service (SLS)** for request/application logs or **CloudMonitor** for load metrics.
 
-### 12.3. Cảnh báo gợi ý
+### 12.3. Recommended alerts
 
-- **Scaling activity Failed/Rejected** nhiều lần trong một khoảng thời gian.
-- **Desired cao hơn InService** kéo dài hơn startup SLO.
-- **ALB healthy backend count** giảm dưới ngưỡng an toàn.
-- **CPU/latency/queue cao** dù nhóm chạm `maxInstances`.
-- **Pending instance quá lâu** vì bootstrap hoặc image lỗi.
-- **Tăng số instance bất thường** hoặc vượt ngân sách dự báo.
-- **Spot capacity bị thu hồi** nhiều hoặc mất khả năng thay thế.
+- Repeated **Failed/Rejected scaling activities** within a time window.
+- **Desired exceeds InService** longer than the startup SLO.
+- **ALB healthy backend count** drops below safety threshold.
+- **High CPU/latency/queue** even after the group hits `maxInstances`.
+- **Instance stuck in Pending** due to bootstrap or image error.
+- **Abnormal instance count surge** or forecasted budget overrun.
+- **Frequent Spot capacity reclaims** or inability to replace reclaimed capacity.
 
-Ngưỡng cảnh báo phải dựa trên baseline, không sử dụng một ngưỡng chung cho mọi môi trường.
+Alert thresholds must be calibrated to baselines rather than reusing one threshold across all environments.
 
-## 13. Chi phí: Auto Scaling miễn phí nhưng tài nguyên không miễn phí
+## 13. Cost: Auto Scaling is free, resources are not
 
-Theo tài liệu Alibaba Cloud Auto Scaling năm 2026, **dịch vụ Auto Scaling tự nó không thu phí**. Các tài nguyên do nhóm sử dụng mới là nguồn chi phí.
+According to 2026 Alibaba Cloud Auto Scaling documentation, **the Auto Scaling service itself is free of charge**. The resources consumed by the group are what generate costs.
 
-| Thành phần | Cơ sở tính phí thường gặp | Tác động khi scale |
+| Component | Common billing basis | Impact when scaling |
 |---|---|---|
-| **ECS instance** | Instance type, thời gian sử dụng, phương thức thanh toán | Tăng/giảm theo số instance, trừ các cam kết riêng |
-| **System/data disk** | Dung lượng, loại storage, snapshot, backup | Có thể còn phí ngay cả khi ECS dừng tùy cấu hình |
-| **Public network/EIP/NAT** | Public bandwidth, lưu lượng, số EIP hoặc gateway | Có thể tăng theo instance/egress |
-| **ALB/CLB** | Instance/capacity, kết nối/traffic theo sản phẩm | Không nhất thiết giảm khi giảm ECS |
-| **RDS/Redis/OSS** | Instance, storage, request, traffic | Có thể tăng khi app scale-out tạo thêm tải |
-| **CloudMonitor/SLS** | Metric/log thu thập, lưu trữ/truy vấn tùy loại | Nhiều ECS có thể tạo nhiều log hơn |
-| **SMQ/notification/automation** | Yêu cầu, thông điệp, dịch vụ phụ trợ nếu dùng | Liên quan lifecycle hooks/alerting |
+| **ECS instance** | Instance type, usage duration, billing method | Scales up/down with instance count, excluding separate commitments |
+| **System/data disk** | Capacity, storage tier, snapshots, backups | May continue billing even when ECS stops depending on configuration |
+| **Public network/EIP/NAT** | Public bandwidth, data transfer, EIP or gateway count | May increase with instance count/egress |
+| **ALB/CLB** | Instance/capacity, connections/traffic per product | Does not necessarily drop when ECS scales in |
+| **RDS/Redis/OSS** | Instances, storage, requests, traffic | May increase as scaled-out apps generate more load |
+| **CloudMonitor/SLS** | Metric/log ingestion, storage/queries per tier | More ECS instances can generate more logs |
+| **SMQ/notification/automation** | Requests, messages, auxiliary services if used | Tied to lifecycle hooks/alerting |
 
-### 13.1. Mô hình instance-hours
+### 13.1. Instance-hours model
 
-Với nhóm ECS pay-as-you-go đồng nhất, ước lượng phần compute:
+For a homogeneous pay-as-you-go ECS group, estimate compute cost:
 
 \[
 C_{\mathrm{compute}} \approx
 \sum_{h=1}^{H} N_h \times P_{\mathrm{instance/hour}}
 \]
 
-Trong đó `N_h` là **số ECS tương đương dùng trong giờ h** và `P` là đơn giá thực tế theo region, instance type, billing method và điều kiện giá. Khi có nhiều instance type/Spot, cộng riêng từng nhóm.
+Where `N_h` is the **equivalent ECS count used during hour h** and `P` is the actual unit price by region, instance type, billing method, and pricing terms. Sum separately for mixed instance types/Spot.
 
-Ví dụ minh họa **không dùng giá thực của Alibaba Cloud**:
+Illustrative example **not using real Alibaba Cloud prices**:
 
-- 8 giờ/ngày: 8 ECS.
-- 16 giờ/ngày: 2 ECS.
-- Tổng `8×8 + 16×2 = 96 instance-hours/ngày`.
-- Nếu giữ 8 ECS cả ngày: `8×24 = 192 instance-hours/ngày`.
-- Tiết kiệm về **lượng compute instance-hours** xấp xỉ **50%**, chưa trừ phí các tài nguyên liên quan.
+- 8 hours/day: 8 ECS.
+- 16 hours/day: 2 ECS.
+- Total: `8×8 + 16×2 = 96 instance-hours/day`.
+- Keeping 8 ECS all day: `8×24 = 192 instance-hours/day`.
+- Savings in **compute instance-hours** is roughly **50%**, before accounting for associated resource fees.
 
-Phần trăm này **không phải giảm 50% tổng hóa đơn**: ALB, storage, network, RDS và một số nguồn phí vẫn tồn tại.
+This percentage is **not a 50% reduction in total bill**: ALB, storage, network, RDS, and other charges still remain.
 
-### 13.2. Scale không đồng nghĩa xóa sạch phí
+### 13.2. Scaling in does not wipe out all charges
 
-Nếu Auto Scaling loại ECS nhưng giữ lại data disk, snapshot, paid image hoặc EIP theo chính sách, chi phí có thể tiếp tục. ECS được thêm **thủ công không giao quyền quản lý vòng đời** có thể bị remove khỏi nhóm mà **không release**, tiếp tục bị tính phí.
+If Auto Scaling removes an ECS instance but retains data disks, snapshots, paid images, or EIPs per policy, charges may continue. Manually attached ECS instances **without delegated lifecycle management** can be removed from the group **without being released**, continuing to incur compute charges.
 
-Cần kiểm tra **ECS billing**, disk lifecycle, public IP/EIP, quota và nguồn tài nguyên trước khi đưa mục tiêu “chỉ chạy 2 ECS ban đêm” vào dự toán.
+Verify **ECS billing**, disk lifecycle, public IP/EIP, quotas, and resource sources before assuming "only 2 ECS running at night" in cost projections.
 
 ### 13.3. Cost guardrails
 
-- Đặt **max capacity** theo ngân sách và khả năng downstream.
-- Định kỳ đối soát instance count và activity history với Billing.
-- Dùng **tags** cho cost center, environment và workload.
-- Tách baseline ổn định khỏi capacity biến động, đánh giá Spot dựa trên khả năng chịu gián đoạn.
-- Tạo budget alert trước khi vượt ngưỡng; theo dõi thay đổi quota/rule do operator thực hiện.
-- Kiểm thử khi scaling chạm max: cần degradation strategy, queue/backpressure/rate limiting thay vì cố thêm máy vô hạn.
+- Set **max capacity** based on budget and downstream capacity.
+- Periodically reconcile instance counts and activity history against Billing.
+- Apply **tags** for cost center, environment, and workload.
+- Separate steady baseline from variable capacity; evaluate Spot based on interruption tolerance.
+- Configure budget alerts before hitting limits; audit operator changes to quotas/rules.
+- Test hitting max scaling: implement degradation strategies, queuing/backpressure/rate limiting instead of endlessly adding machines.
 
-## 14. Thiết kế tham khảo: API thương mại điện tử đa AZ
+## 14. Reference design: multi-AZ e-commerce API
 
-**Yêu cầu nghiệp vụ:**
+**Business requirements:**
 
-- API giao dịch phục vụ bình thường khoảng 200 RPS, cao điểm 1.000 RPS.
-- p95 latency mục tiêu dưới 300 ms ở mức tải đã kiểm thử.
-- Không mất dữ liệu khi một ECS bị release.
-- Cần xử lý một instance hỏng mà dịch vụ vẫn còn hoạt động.
-- Có kế hoạch flash sale từ 19:00–23:00.
-- Dữ liệu nằm ở RDS/Redis/OSS, không lưu trên disk ECS để tồn tại lâu dài.
+- Transaction API serves ~200 RPS normally, 1,000 RPS at peak.
+- Target p95 latency under 300 ms at tested load.
+- Zero data loss when an ECS instance is released.
+- Must survive a single-instance failure while continuing service.
+- Planned flash sale from 19:00–23:00.
+- Data lives in RDS/Redis/OSS, not persisted on ECS local disks.
 
-### 14.1. Kiến trúc đề xuất
+### 14.1. Recommended architecture
 
 ~~~mermaid
 flowchart LR
-    USER["Web / Mobile clients"] --> DNS["DNS / WAF nếu dùng"]
+    USER["Web / Mobile clients"] --> DNS["DNS / WAF if used"]
     DNS --> ALB["ALB HTTPS"]
     ALB --> A["ECS Zone A"]
     ALB --> B["ECS Zone B"]
@@ -613,81 +613,81 @@ flowchart LR
     B -. "App logs" .-> SLS
 ~~~
 
-### 14.2. Bảng cấu hình khởi điểm
+### 14.2. Starting configuration table
 
-| Thành phần | Giá trị đề xuất | Lý do |
+| Component | Recommended value | Rationale |
 |---|---|---|
-| Region | Singapore (ví dụ) | Phù hợp VPC/backend lab |
-| Group type | ECS | Ứng dụng chạy trên ECS |
-| VPC | `vpc-orders-example` | Không thay sau khi tạo |
-| vSwitch | Hai vSwitch tại hai zone | Giảm rủi ro zone và thiếu inventory |
-| Instance spec | 2 vCPU/4 GiB theo benchmark | Cần thử tải lại trước production |
-| Launch source | Versioned image/launch template | Đồng nhất app và bootstrap |
-| Security group | Chỉ nhận traffic cần thiết từ ALB | Hạn chế direct exposure |
-| RAM instance role | Chỉ quyền OSS/config/log theo workload | Không đưa AccessKey tĩnh vào image |
-| Min/Max/Desired | 2 / 12 / 4 | Dự phòng, cap chi phí và baseline |
-| Scale-out | CPU > 65% trong nhiều interval → Add 2 | Phản ứng với tải tăng |
-| Scale-in | CPU < 30% đủ lâu → Remove 1 | Giảm flapping |
-| Scheduled | Tăng capacity trước 19:00, giảm sau 23:00 | Đón đầu flash sale |
-| Cooldown | 300 giây ban đầu | Cần đo lại theo warmup thật |
-| ALB health | GET `/ready` hoặc endpoint phù hợp | Chỉ cấp traffic khi app sẵn sàng |
-| Scale-out hook | Bootstrap/readiness/warmup | Tránh backend nhận traffic sớm |
-| Scale-in hook | Drain và hoàn tất công việc | Tránh mất request/job |
-| Logs/alerts | SLS + CloudMonitor + activity notifications | Quan sát và điều tra |
+| Region | Singapore (example) | Matches lab VPC/backend |
+| Group type | ECS | Application runs on ECS |
+| VPC | `vpc-orders-example` | Cannot be changed after creation |
+| vSwitch | Two vSwitches in two zones | Reduces zone and inventory risk |
+| Instance spec | 2 vCPU/4 GiB per benchmark | Must re-load-test before production |
+| Launch source | Versioned image/launch template | Uniform app and bootstrap |
+| Security group | Accept required traffic only from ALB | Restricts direct exposure |
+| RAM instance role | Scoped to OSS/config/log per workload | Keeps static AccessKeys out of images |
+| Min/Max/Desired | 2 / 12 / 4 | Redundancy, cost cap, and baseline |
+| Scale-out | CPU > 65% over multiple intervals -> Add 2 | Responds to rising load |
+| Scale-in | CPU < 30% long enough -> Remove 1 | Reduces flapping |
+| Scheduled | Raise capacity before 19:00, lower after 23:00 | Anticipates flash sale |
+| Cooldown | 300 seconds initially | Re-tune based on actual warmup |
+| ALB health | GET `/ready` or suitable endpoint | Routes traffic only when app is ready |
+| Scale-out hook | Bootstrap/readiness/warmup | Prevents premature traffic to backend |
+| Scale-in hook | Drain and finish in-flight work | Prevents dropped requests/jobs |
+| Logs/alerts | SLS + CloudMonitor + activity notifications | Visibility and investigation |
 
-**Không dùng bảng này làm chuẩn production mặc định.** Nếu 1 ECS chạy tối đa 150 RPS tại mức headroom, giờ cao điểm 1.000 RPS cần khoảng 7 ECS chưa tính dự phòng. Scheduled target 8 hoặc cap 12 cần kiểm chứng bằng thử tải và năng lực database.
+**Do not use this table as a default production standard.** If 1 ECS handles up to 150 RPS with headroom, a 1,000 RPS peak requires ~7 ECS before redundancy buffer. A scheduled target of 8 or cap of 12 must be validated via load testing and database capacity.
 
-## 15. Thực hành: tạo scaling group và kiểm tra scale-out/in
+## 15. Hands-on lab: create a scaling group and test scale-out/in
 
-**Bối cảnh lab:** một API demo trên ECS, có ALB và VPC đã được phê duyệt sử dụng. Nhóm muốn kiểm tra Auto Scaling có thể tạo ECS đồng nhất, đưa ECS khỏe vào phục vụ và loại ECS theo rule.
+**Lab context:** a demo API on ECS with an approved ALB and VPC. The team wants to verify Auto Scaling can launch consistent ECS instances, put healthy instances into service, and remove instances per rules.
 
-**Điều kiện:** người học có quyền xem/tạo scaling group, ECS/launch template, vSwitch/security group, CloudMonitor và load balancer. **Tạo ECS phát sinh chi phí**; nếu chưa được cấp ngân sách hoặc quyền, chỉ làm phần thiết kế và phân tích data giả lập, không kích hoạt nhóm thực tế.
+**Prerequisites:** learners have permissions to view/create scaling groups, ECS/launch templates, vSwitches/security groups, CloudMonitor, and load balancers. **Creating ECS instances incurs charges**; if budget or permissions are not granted, complete only the design and simulated data analysis without enabling an actual group.
 
-### Phần A — Kiểm kê đầu vào
+### Part A — Input inventory
 
-| Thông số | Giá trị từ lab |
+| Parameter | Value from lab |
 |---|---|
 | Account / RAM role | … |
 | Region / VPC ID | … |
-| Hai vSwitch ID và zone | … |
-| Security group / RAM role của ECS | … |
+| Two vSwitch IDs and zones | … |
+| ECS security group / RAM role | … |
 | ECS image / launch template version | … |
 | ALB instance + server group | … |
-| Ứng dụng và health check path | … |
-| Quota ECS / số IP vSwitch còn trống | … |
-| Ngân sách và giới hạn tài nguyên | … |
+| Application and health check path | … |
+| ECS quota / available vSwitch IPs | … |
+| Budget and resource limits | … |
 
-### Phần B — Tạo nhóm qua Console
+### Part B — Create group via Console
 
-1. Vào **Auto Scaling Console → Scaling Groups → Create Scaling Group**.
-2. Chọn region/VPC và group type **ECS**.
-3. Chọn nguồn cấu hình máy: **Scaling Configuration** hoặc **Launch Template**, bảo đảm image/instance spec/security group/RAM role/bootstrapping phù hợp.
-4. Chọn vSwitch tại **nhiều zone**, xem trước các điều kiện tạo ECS.
-5. Đặt min/max/desired theo ngân sách lab (ví dụ min 1, max 3, desired 1); không sao chép số production nếu lab chỉ có quota nhỏ.
-6. Liên kết server group ALB/CLB theo loại được hỗ trợ, kiểm tra listener/backend port/health check.
-7. Enable scaling group; đợi instance đạt trạng thái và xem activity history.
-8. Nếu chỉ cần mô phỏng, dừng trước bước enable, ghi cấu hình đề xuất và rủi ro.
+1. Go to **Auto Scaling Console -> Scaling Groups -> Create Scaling Group**.
+2. Select region/VPC and group type **ECS**.
+3. Choose instance configuration source: **Scaling Configuration** or **Launch Template**, ensuring proper image/instance spec/security group/RAM role/bootstrapping.
+4. Select vSwitches across **multiple zones**, previewing ECS creation conditions.
+5. Set min/max/desired according to lab budget (e.g., min 1, max 3, desired 1); do not copy production numbers if the lab has small quotas.
+6. Associate the supported ALB/CLB server group, verifying listener/backend port/health check.
+7. Enable the scaling group; wait for the instance to reach state and inspect activity history.
+8. If only simulating, stop before enabling and document the proposed configuration and risks.
 
-**Mẹo:** nếu Console yêu cầu cấu hình instance source sau khi tạo nhóm, hoàn tất bước tạo scaling configuration/launch template **trước khi mong đợi** nhóm tự tạo ECS.
+**Tip:** if the Console requires configuring an instance source after group creation, complete the scaling configuration/launch template **before expecting** the group to auto-launch ECS instances.
 
-### Phần C — Thêm rule và event-triggered task
+### Part C — Add rules and event-triggered tasks
 
-Tạo hai **simple scaling rules** cho lab:
+Create two **simple scaling rules** for the lab:
 
-- `scale-out-plus-1`: thêm 1 ECS.
-- `scale-in-minus-1`: bớt 1 ECS, không giảm dưới min.
+- `scale-out-plus-1`: add 1 ECS.
+- `scale-in-minus-1`: remove 1 ECS, never below min.
 
-Nếu có nguồn CloudMonitor metric từ workload lab, có thể tạo event-triggered task theo ngưỡng CPU có căn cứ; không cần tạo tải lớn lên môi trường chia sẻ. Dùng thao tác **manual execute rule** khi được phép để kiểm thử việc scale trước; sau đó mới bật automation.
+If a CloudMonitor metric source exists from the lab workload, you can create an event-triggered task with a justified CPU threshold; avoid generating heavy load on shared environments. Use **manual execute rule** when permitted to test scaling first, then enable automation.
 
-### Phần D — Đọc hoạt động qua CLI (tùy chọn)
+### Part D — Inspect activities via CLI (optional)
 
-Nếu đã cấu hình Alibaba Cloud CLI bằng RAM role có quyền **chỉ đọc Auto Scaling** tương ứng, có thể kiểm tra:
+If Alibaba Cloud CLI is configured with an appropriate **read-only Auto Scaling** RAM role, you can inspect:
 
 ~~~bash
-# Ví dụ chạy với account lab; không dùng AccessKey hardcode.
+# Example run with lab account; never hardcode AccessKeys.
 aliyun ess DescribeScalingGroups --RegionId ap-southeast-1
 
-# Dùng ScalingGroupId thực có trong kết quả trên.
+# Use actual ScalingGroupId from the output above.
 aliyun ess DescribeScalingInstances \
   --RegionId ap-southeast-1 \
   --ScalingGroupId asg-example
@@ -697,29 +697,29 @@ aliyun ess DescribeScalingActivities \
   --ScalingGroupId asg-example
 ~~~
 
-`asg-example` là placeholder, **không** phải ID tồn tại. Tên/format tham số cần khớp phiên bản CLI và API hiện hành. Nếu không được cấp quyền CLI, xem **Scaling Activities** trong Console để hoàn thành kiểm chứng.
+`asg-example` is a placeholder, **not** an existing ID. Parameter names/formats must match the current CLI and API version. If CLI access is not granted, view **Scaling Activities** in the Console to complete verification.
 
-### Phần E — Kịch bản thử
+### Part E — Test scenarios
 
-| Test | Thực hiện | Kết quả mong đợi |
+| Test | Action | Expected result |
 |---|---|---|
-| **Baseline** | Enable group với desired=1 | Nhóm tạo ECS phù hợp và activity success |
-| **Scale-out** | Execute `scale-out-plus-1` | Có 2 ECS nếu quota/inventory đáp ứng |
-| **ALB health** | Kiểm tra nhóm backend | ECS mới chuyển Healthy khi app sẵn sàng |
-| **Scale-in** | Execute `scale-in-minus-1` | Quay về 1 ECS, backend cũ được tháo an toàn |
-| **Min guardrail** | Thử đánh giá rule giảm khi đang min | Không được giảm dưới min |
-| **Max guardrail** | Đánh giá yêu cầu tăng vượt max | Không vượt max; có thể bị từ chối/giới hạn |
-| **Bootstrap lỗi giả định** | Phân tích activity và log mẫu | Nhận biết timeout/readiness failure, không coi ECS Running là app Ready |
-| **Budget** | Xem số instance-hours và tài nguyên còn tồn tại | Phát hiện phí disk/EIP/ALB nếu có |
+| **Baseline** | Enable group with desired=1 | Group creates matching ECS and activity succeeds |
+| **Scale-out** | Execute `scale-out-plus-1` | 2 ECS running if quota/inventory allow |
+| **ALB health** | Inspect backend group | New ECS transitions to Healthy once app is ready |
+| **Scale-in** | Execute `scale-in-minus-1` | Returns to 1 ECS, old backend removed safely |
+| **Min guardrail** | Evaluate scale-in rule while at min | Does not drop below min |
+| **Max guardrail** | Evaluate scale-out request exceeding max | Does not exceed max; may be rejected/capped |
+| **Simulated bootstrap error** | Analyze sample activity and logs | Identifies timeout/readiness failure, does not mistake ECS Running for app Ready |
+| **Budget** | Review instance-hours and remaining resources | Identifies disk/EIP/ALB charges if any |
 
-Không thực hiện thử tải phá hoại, cưỡng bức dừng production instance hoặc thay đổi policy thật khi chưa được phê duyệt. **Sau lab**, dừng automation, hủy instance/tài nguyên tính phí đã tạo theo chính sách và xác nhận không còn disk/EIP/thông báo/Logstore gây chi phí không mong muốn.
+Do not perform destructive load tests, force-stop production instances, or modify live policies without approval. **After the lab**, stop automation, delete billable instances/resources created per policy, and confirm no orphaned disks/EIPs/alerts/Logstores incur unwanted costs.
 
-### Phần F — Báo cáo kỹ thuật
+### Part F — Technical report
 
-Mẫu báo cáo cần có:
+Required report template:
 
 ~~~text
-Scaling Group: sg-orders-lab / ScalingGroupId=<thực tế>
+Scaling Group: sg-orders-lab / ScalingGroupId=<actual>
 Account / Region / VPC / Zones:
 Image / Launch Template version:
 Min / Max / Desired before test:
@@ -734,43 +734,43 @@ Observed issues + evidence:
 Rollback/Cleanup:
 ~~~
 
-**Tiêu chí đạt:** người học chứng minh được **nhóm có cấu hình nhất quán**, hoạt động tăng/giảm có **Activity ID** kiểm chứng, ALB chỉ nhận backend sẵn sàng, min/max được tôn trọng, scale-in không làm mất dữ liệu nghiệp vụ và chi phí lab được kiểm soát.
+**Passing criteria:** learners demonstrate a **consistently configured group**, verified scale-out/in **Activity IDs**, ALB routing only to ready backends, respected min/max limits, zero business data loss during scale-in, and controlled lab costs.
 
-## 16. Sai lầm phổ biến
+## 16. Common misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “Bật Auto Scaling là tự biết khi nào ứng dụng cần thêm máy.” | Phải chọn metric, rule, min/max, template và kiểm thử. |
-| “Desired=8 nghĩa là hiện đã có 8 ECS phục vụ.” | Desired là mục tiêu; cần xem trạng thái tạo máy và ALB health. |
-| “CPU thấp nghĩa là ứng dụng không quá tải.” | Có thể nghẽn DB, network, thread pool hoặc queue dù CPU thấp. |
-| “Cooldown chặn mọi loại scale.” | Chủ yếu chặn event-triggered scaling; manual/scheduled và thao tác khác có thể vẫn chạy. |
-| “ECS Running nghĩa là backend Healthy.” | Startup/process và health check ứng dụng là hai lớp khác nhau. |
-| “Scale-in chỉ tắt máy tạm nên dữ liệu local vẫn còn.” | Instance do nhóm quản lý có thể bị release cùng dữ liệu ephemeral. |
-| “Hai ECS trong một zone đủ chịu lỗi zone.” | Cần nhiều zone và chính sách phân bổ phù hợp. |
-| “Tăng max sẽ luôn tạo máy thành công.” | Quota, inventory, vSwitch IP, image, RAM role và billing có thể chặn. |
-| “Thêm ECS luôn giúp latency giảm.” | Downstream DB/API, locks, queue và cache có thể là nút thắt. |
-| “Auto Scaling miễn phí nên hệ thống co giãn miễn phí.” | ECS, disks, ALB, network, logging và các tài nguyên khác vẫn bị tính phí. |
-| “Tắt nhóm là không còn hóa đơn.” | Tài nguyên còn chạy/giữ lại có thể vẫn bị tính phí; phải kiểm kê. |
-| “ACK HPA giống ECS Auto Scaling.” | HPA điều chỉnh replica Pod; ECS scaling group điều chỉnh tài nguyên ECS. |
+| "Enabling Auto Scaling automatically knows when the app needs more machines." | You must choose metrics, rules, min/max, templates, and test them. |
+| "Desired=8 means 8 ECS are currently serving." | Desired is the target; check provisioning status and ALB health. |
+| "Low CPU means the application is not overloaded." | DB, network, thread pools, or queues may be bottlenecked despite low CPU. |
+| "Cooldown blocks all types of scaling." | Primarily blocks event-triggered scaling; manual/scheduled and other actions can still run. |
+| "ECS Running means the backend is Healthy." | OS/process startup and application health checks are separate layers. |
+| "Scale-in only pauses the machine temporarily so local data stays intact." | Group-managed instances can be released along with ephemeral data. |
+| "Two ECS in one zone provide zone fault tolerance." | Multiple zones and an appropriate allocation policy are needed. |
+| "Raising max will always succeed in creating machines." | Quotas, inventory, vSwitch IPs, images, RAM roles, and billing can block creation. |
+| "Adding ECS always lowers latency." | Downstream DB/APIs, locks, queues, and caches may be the bottleneck. |
+| "Auto Scaling is free so elastic scaling costs nothing." | ECS, disks, ALB, networking, logging, and other resources are still billed. |
+| "Disabling the group means zero bills." | Running or retained resources may still incur charges; audit inventory. |
+| "ACK HPA is the same as ECS Auto Scaling." | HPA scales Pod replicas; ECS scaling groups scale ECS resources. |
 
-## 17. Câu hỏi tự đánh giá và bài tập phân tích
+## 17. Self-assessment questions and analysis exercises
 
-1. Một nhóm có min=2, max=10, desired=4; hai ECS vừa khởi động nhưng chưa vượt readiness. Bạn báo capacity hiện tại cho SRE theo chỉ số nào?
-2. CPU trung bình chỉ 20% nhưng p95 latency tăng gấp ba; điều gì cần đo trước khi thêm ECS?
-3. Hai vSwitch thuộc cùng một zone có mang lại dự phòng khi zone mất hoàn toàn không?
-4. Vì sao không nên chạy database migration trực tiếp từ user data của mọi ECS mới?
-5. Điểm khác nhau giữa scaling configuration, launch template và instance đang chạy là gì?
-6. Một event-triggered rule scale-out vừa chạy xong, cooldown 300 giây. Scheduled task được phép chạy trong thời gian này không? Tại sao?
-7. ECS `Running` nhưng ALB đánh dấu `Unhealthy`. Bạn ưu tiên kiểm tra những tầng nào?
-8. Tại sao scale-in một worker xử lý queue có thể làm trùng job? Giải pháp là gì?
-9. Nếu Spot capacity bị thu hồi trong flash sale, làm sao giữ SLA và tránh failover quá chậm?
-10. Auto Scaling có thể giảm 50% instance-hours nhưng chỉ giảm 20% tổng hóa đơn. Tại sao?
-11. Một scaling activity liên tục thất bại với lỗi insufficient stock ở zone A. Bạn điều chỉnh gì ngoài việc tăng max?
-12. Nếu ứng dụng có kết nối WebSocket kéo dài, hãy thiết kế lifecycle hook và draining khi scale-in.
+1. A group has min=2, max=10, desired=4; two ECS just booted but have not passed readiness. Which metric do you report to SRE as current serving capacity?
+2. Average CPU is only 20% while p95 latency tripled; what must be measured before adding ECS?
+3. Do two vSwitches in the same zone provide redundancy if that zone fails completely?
+4. Why should database migrations not run directly from user data on every new ECS?
+5. What are the differences between a scaling configuration, a launch template, and a running instance?
+6. An event-triggered scale-out rule just finished with a 300-second cooldown. Can a scheduled task run during this window? Why?
+7. ECS is `Running` but ALB marks it `Unhealthy`. Which layers do you inspect first?
+8. Why can scaling in a queue worker cause duplicate job processing? What is the solution?
+9. If Spot capacity is reclaimed during a flash sale, how do you preserve SLAs and avoid slow failover?
+10. Auto Scaling can cut instance-hours by 50% while reducing the total bill by only 20%. Why?
+11. A scaling activity repeatedly fails with insufficient stock in Zone A. What do you adjust besides raising max?
+12. If the application holds long-lived WebSocket connections, design the lifecycle hook and draining flow for scale-in.
 
-### Bài tập sizing
+### Sizing exercise
 
-Giả sử benchmark cho thấy một ECS xử lý **180 RPS** ở p95 latency chấp nhận được và hệ thống muốn giữ **20% headroom**. Peak dự kiến là **900 RPS**, database chịu tối đa 1.200 RPS.
+Suppose benchmarks show one ECS handles **180 RPS** at acceptable p95 latency and the system wants **20% headroom**. Expected peak is **900 RPS**, and the database handles at most 1,200 RPS.
 
 \[
 R_{\mathrm{safe}} = 180\times 0.8 = 144\ \text{RPS}
@@ -780,24 +780,24 @@ R_{\mathrm{safe}} = 180\times 0.8 = 144\ \text{RPS}
 N=\left\lceil 900/144\right\rceil=7
 \]
 
-Nếu thêm một instance dự phòng, số lượng lên **8 ECS**. Hãy đề xuất **min, max, desired**, kế hoạch multi-zone, lịch scale trước peak và giới hạn dự toán. Trình bày rõ vì sao max phải xét database capacity/connection limits và ngân sách, chứ không chỉ dựa trên 7 ECS tính toán.
+Adding one redundancy instance brings the count to **8 ECS**. Propose **min, max, desired**, a multi-zone plan, a pre-peak scaling schedule, and budget bounds. Clearly explain why max must consider database capacity/connection limits and budget rather than just the calculated 7 ECS.
 
-## 18. Tài liệu Alibaba Cloud chính thức
+## 18. Official Alibaba Cloud documentation
 
-Tham khảo khi triển khai thực tế; tên menu, API, hỗ trợ region/edition, quota, giá và đặc tính policy có thể thay đổi.
+Refer to these when deploying in practice; menu names, APIs, region/edition support, quotas, pricing, and policy behavior may change.
 
-1. [What is Auto Scaling](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/what-is-auto-scaling): các khái niệm và khả năng dịch vụ.
-2. [How Auto Scaling works](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/how-auto-scaling-works): quy trình quản lý capacity, health và trigger.
-3. [Create an ECS scaling group](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/create-an-ecs-scaling-group): nguồn cấu hình instance, min/max, VPC/vSwitch và cooldown.
-4. [Create and manage scaling rules](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-scaling-rules): simple/step/target tracking/predictive rules và giới hạn.
+1. [What is Auto Scaling](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/what-is-auto-scaling): service concepts and capabilities.
+2. [How Auto Scaling works](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/how-auto-scaling-works): capacity management, health, and trigger workflows.
+3. [Create an ECS scaling group](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/create-an-ecs-scaling-group): instance config source, min/max, VPC/vSwitch, and cooldown.
+4. [Create and manage scaling rules](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-scaling-rules): simple/step/target tracking/predictive rules and limits.
 5. [Event-triggered tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/overview-11): CloudMonitor system/custom metrics.
-6. [Scheduled tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/overview-8): hoạt động theo thời gian.
-7. [Cooldown period](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/cooldown-period): phạm vi áp dụng cooldown và ngoại lệ.
-8. [Lifecycle hooks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/overview-10): scale-out/in pending, timeout và custom tasks.
-9. [Manage lifecycle hooks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-lifecycle-hooks): tạo/sửa hook và kết nối SMQ/MNS.
-10. [Scaling activities](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/overview): thực thi activity và trạng thái.
-11. [Instance lifecycle in a scaling group](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/instance-lifecycles): ECS tự tạo/thêm thủ công và tình huống release.
-12. [Auto Scaling billing rules](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/billing-rules): dịch vụ miễn phí, tài nguyên liên quan tính phí.
-13. [Auto Scaling quick reference](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/quick-reference): đối chiếu Console/API `DescribeScalingGroups`, `DescribeScalingActivities` và các thao tác liên quan.
+6. [Scheduled tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/overview-8): time-based actions.
+7. [Cooldown period](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/cooldown-period): cooldown scope and exceptions.
+8. [Lifecycle hooks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/overview-10): scale-out/in pending states, timeouts, and custom tasks.
+9. [Manage lifecycle hooks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-lifecycle-hooks): creating/editing hooks and SMQ/MNS integration.
+10. [Scaling activities](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/overview): activity execution and states.
+11. [Instance lifecycle in a scaling group](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/instance-lifecycles): group-created vs. manually attached ECS and release scenarios.
+12. [Auto Scaling billing rules](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/billing-rules): free service, billed underlying resources.
+13. [Auto Scaling quick reference](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/quick-reference): Console/API reference for `DescribeScalingGroups`, `DescribeScalingActivities`, and related operations.
 
-**Tổng kết:** một **scaling group tốt** không chỉ tăng được số ECS. Nó phải có **mẫu máy nhất quán**, **giới hạn phù hợp**, **tín hiệu tải đáng tin**, **nhiều zone khi cần**, **health/readiness chính xác**, **scale-in an toàn**, **dashboard và audit rõ ràng**, cùng **ngân sách không vượt kiểm soát**. Nhóm vận hành cần đo lại khả năng xử lý và kiểm thử hoạt động scale thật trước khi dựa vào Auto Scaling để bảo vệ SLA.
+**Summary:** a **well-designed scaling group** does more than add ECS instances. It requires **consistent machine templates**, **appropriate limits**, **reliable load signals**, **multi-zone placement when needed**, **accurate health/readiness checks**, **safe scale-in**, **clear dashboards and auditing**, and **controlled budgets**. The operations team must re-measure processing capacity and test real scaling behavior before relying on Auto Scaling to protect SLAs.

@@ -1,262 +1,262 @@
-# Đọc thống kê thiết bị, độ trễ I/O và dung lượng hệ thống tệp
+# Reading Device Statistics, I/O Latency, and Filesystem Capacity
 
-## 1. Vì sao cần quan sát I/O và dung lượng lưu trữ?
+## 1. Why Observe I/O and Storage Capacity?
 
-Một máy chủ có thể chậm dù CPU chưa bận và RAM vẫn còn. Ứng dụng có thể phải chờ đọc một block từ ổ đĩa, chờ ghi log xuống thiết bị hoặc chờ filesystem cấp phát thêm block. Khi dung lượng lưu trữ gần cạn, thao tác tạo tệp, ghi dữ liệu và cập nhật metadata cũng có thể thất bại.
+A server can be slow even when CPU is not busy and RAM is still available. An application may be stalled waiting to read a block from disk, waiting to flush logs to a device, or waiting for the filesystem to allocate more blocks. When storage capacity nears exhaustion, file creation, data writes, and metadata updates can fail as well.
 
-Để chẩn đoán đúng, cần quan sát ít nhất ba nhóm tín hiệu:
+To diagnose accurately, observe at least three groups of signals:
 
-- **Hoạt động thiết bị (device activity)**: số thao tác đọc/ghi, lượng dữ liệu truyền, hàng đợi và mức bận của thiết bị block.
-- **Độ trễ I/O (I/O latency)**: thời gian một yêu cầu đọc hoặc ghi phải chờ và hoàn tất.
-- **Dung lượng hệ thống tệp (filesystem capacity)**: block, inode, quota và không gian thực sự còn có thể cấp phát.
+- **Device activity**: read/write operation counts, data transfer rates, queue depth, and block device busyness.
+- **I/O latency**: how long a read or write request waits and takes to complete.
+- **Filesystem capacity**: blocks, inodes, quotas, and space truly available for allocation.
 
-Ba nhóm này có liên quan nhưng không thay thế nhau. Thiết bị có thể có thông lượng cao nhưng độ trễ vẫn lớn do hàng đợi; filesystem có thể báo còn nhiều byte nhưng hết inode; thiết bị block có thể còn dung lượng trong khi filesystem đã đầy.
+These three groups are related but do not replace one another. A device can show high throughput while latency stays high due to queuing; a filesystem can report many free bytes yet run out of inodes; a block device can still have capacity while the filesystem on top is full.
 
-Chủ đề thuộc chương Quan sát hệ thống của Computer Science System Foundations. Nó kết nối hệ điều hành, thiết bị lưu trữ, filesystem, container và hiệu năng ứng dụng để giúp đọc số liệu đúng ngữ cảnh, tìm điểm nghẽn và tránh kết luận vội từ một chỉ số đơn lẻ.
+This topic belongs to the System Observability chapter of Computer Science System Foundations. It connects operating systems, storage devices, filesystems, containers, and application performance to help interpret metrics in context, locate bottlenecks, and avoid premature conclusions from a single number.
 
-## 2. Mô hình đường đi của I/O
+## 2. I/O Path Model
 
-Một thao tác đọc hoặc ghi tệp thường đi qua nhiều lớp trước khi tới thiết bị:
+A file read or write typically passes through several layers before reaching a device:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng: read / write / fsync"] --> B["Thư viện và system call"]
+    A["Application: read / write / fsync"] --> B["Libraries and system calls"]
     B --> C["Page cache / filesystem"]
-    C --> D["Block layer và I/O scheduler"]
-    D --> E["Driver và controller"]
-    E --> F["Thiết bị: SSD / HDD / SAN / virtual disk"]
-    F --> G["Phương tiện lưu trữ"]
+    C --> D["Block layer and I/O scheduler"]
+    D --> E["Driver and controller"]
+    E --> F["Device: SSD / HDD / SAN / virtual disk"]
+    F --> G["Storage media"]
     C <--> H["RAM"]
 ~~~
 
-Không phải mọi lần đọc đều chạm thiết bị. Nếu dữ liệu có trong page cache, kernel có thể trả dữ liệu từ RAM. Ghi cũng có thể được giữ trong page cache và writeback xuống thiết bị sau đó. Vì vậy, thống kê block device không phản ánh đầy đủ mọi thao tác I/O mà ứng dụng đã gọi.
+Not every read hits the device. If data sits in the page cache, the kernel can serve it from RAM. Writes can also be buffered in the page cache and written back to the device later. Consequently, block device statistics do not reflect every I/O call an application makes.
 
-Một lần ghi có thể được ghi nhận ở nhiều thời điểm:
+A single write can be observed at several points:
 
-1. Ứng dụng gửi dữ liệu vào kernel.
-2. Kernel đánh dấu page cache là dirty.
-3. Filesystem tạo hoặc cập nhật metadata.
-4. Block layer gửi request đến thiết bị.
-5. Thiết bị hoàn tất request theo hợp đồng lưu trữ.
+1. The application passes data into the kernel.
+2. The kernel marks page cache pages dirty.
+3. The filesystem creates or updates metadata.
+4. The block layer dispatches requests to the device.
+5. The device completes requests according to its storage contract.
 
-Khi đọc số liệu, cần biết đang quan sát lớp nào. Ví dụ, số byte mà ứng dụng ghi có thể khác số byte được gửi đến block device do buffering, batching, metadata, journaling, compression hoặc write amplification.
+When reading metrics, know which layer you are observing. For instance, bytes written by the application can differ from bytes sent to the block device due to buffering, batching, metadata, journaling, compression, or write amplification.
 
-## 3. Các chỉ số cơ bản của thiết bị block
+## 3. Basic Block Device Metrics
 
 ### 3.1. IOPS
 
-**IOPS (Input/Output Operations Per Second)** là số yêu cầu I/O hoàn tất hoặc được ghi nhận mỗi giây theo định nghĩa của công cụ đo. Cần kiểm tra công cụ đang đếm request ở lớp nào và có gộp request hay không.
+**IOPS (Input/Output Operations Per Second)** is the number of I/O requests completed or recorded per second as defined by the measurement tool. Verify which layer the tool counts at and whether requests are merged.
 
-IOPS cho biết tần suất thao tác, không cho biết mỗi thao tác lớn bao nhiêu. Một thiết bị có thể thực hiện:
+IOPS indicates operation frequency, not how large each operation is. A device can handle:
 
-- Nhiều thao tác nhỏ, ví dụ 4 KiB mỗi request.
-- Ít thao tác lớn, ví dụ 1 MiB mỗi request.
+- Many small operations, such as 4 KiB per request.
+- Fewer large operations, such as 1 MiB per request.
 
-Hai workload có cùng IOPS có thể tạo thông lượng rất khác nhau.
+Two workloads with identical IOPS can generate vastly different throughput.
 
 ### 3.2. Throughput
 
-**Throughput** là lượng dữ liệu đọc hoặc ghi trong một đơn vị thời gian, thường biểu diễn bằng MB/s hoặc MiB/s.
+**Throughput** is the volume of data read or written per unit time, commonly expressed in MB/s or MiB/s.
 
-Trong trường hợp đơn giản:
+In the simple case:
 
 \[
 Throughput \approx IOPS \times Average\ I/O\ size
 \]
 
-Ví dụ, 5.000 IOPS với kích thước trung bình 16 KiB tạo ra khoảng:
+For example, 5,000 IOPS with an average size of 16 KiB produces roughly:
 
 ~~~text
-5.000 × 16 KiB = 80.000 KiB/s ≈ 78,1 MiB/s
+5,000 × 16 KiB = 80,000 KiB/s ≈ 78.1 MiB/s
 ~~~
 
-Đây là phép ước lượng. Công cụ có thể dùng MB thập phân (1 MB = 1.000.000 byte) hoặc MiB nhị phân (1 MiB = 1.048.576 byte), và kích thước request thực tế có thể thay đổi.
+This is an approximation. Tools may report decimal MB (1 MB = 1,000,000 bytes) or binary MiB (1 MiB = 1,048,576 bytes), and actual request sizes vary.
 
-### 3.3. Read/write operations và read/write bytes
+### 3.3. Read/Write Operations and Read/Write Bytes
 
-Nên xem riêng:
+Inspect separately:
 
-- Số request đọc mỗi giây.
-- Số request ghi mỗi giây.
-- Byte đọc mỗi giây.
-- Byte ghi mỗi giây.
+- Read requests per second.
+- Write requests per second.
+- Bytes read per second.
+- Bytes written per second.
 
-Workload đọc tuần tự thường có request lớn và throughput cao. Workload truy cập ngẫu nhiên có thể tạo nhiều request nhỏ, IOPS cao nhưng throughput thấp hơn. Ghi đồng bộ thường nhạy với latency hơn ghi bất đồng bộ có thể gom nhóm.
+Sequential read workloads typically have large requests and high throughput. Random access workloads can generate many small requests, yielding high IOPS but lower throughput. Synchronous writes are usually more sensitive to latency than asynchronous writes that can be batched.
 
-### 3.4. Queue depth
+### 3.4. Queue Depth
 
-**Queue depth** là số request I/O đang chờ hoặc đang được xử lý tại một thời điểm ở một lớp của đường I/O. Queue depth cao có thể giúp thiết bị xử lý song song và tăng throughput, nhưng nếu vượt khả năng phục vụ, nó cũng làm thời gian chờ tăng.
+**Queue depth** is the number of I/O requests queued or in flight at a given instant at some layer of the I/O path. High queue depth can help devices execute in parallel and boost throughput, but if it exceeds service capacity, wait time increases.
 
-Queue depth không phải chỉ số “càng cao càng tốt”. Một thiết bị NVMe có thể xử lý nhiều request song song; một ổ HDD có đặc tính cơ học khác. Cần đối chiếu queue depth với latency, throughput và yêu cầu của ứng dụng.
+Queue depth is not a “higher is always better” metric. An NVMe device can service many parallel requests; a spinning HDD has different mechanical properties. Compare queue depth alongside latency, throughput, and application requirements.
 
-## 4. Đọc độ trễ I/O
+## 4. Reading I/O Latency
 
-### 4.1. Latency trung bình
+### 4.1. Average Latency
 
-Latency I/O là thời gian từ lúc một request được phát ra ở điểm đo đến khi request hoàn tất ở điểm đo đó. Tùy công cụ, số đo có thể bao gồm thời gian chờ trong hàng đợi và thời gian thiết bị phục vụ.
+I/O latency is the elapsed time from when a request is issued at a measurement point until it completes at that point. Depending on the tool, measurements may include both queue wait time and device service time.
 
-Một số liệu trung bình hữu ích để theo dõi xu hướng, nhưng có thể che giấu các request rất chậm. Ví dụ, phần lớn request hoàn tất trong 2 ms nhưng một số ít mất 500 ms vẫn có thể làm ứng dụng gặp timeout.
+An average metric is useful for tracking trends, yet it can hide very slow requests. For example, most requests finishing in 2 ms while a few take 500 ms can still cause application timeouts.
 
-### 4.2. Percentile và tail latency
+### 4.2. Percentiles and Tail Latency
 
-Nên quan sát các percentile:
+Observe percentiles:
 
-- **p50**: một nửa request có latency không vượt quá giá trị này.
-- **p95**: 95% request có latency không vượt quá giá trị này.
-- **p99**: 99% request có latency không vượt quá giá trị này.
-- **p99.9**: thể hiện phần đuôi chậm hơn nữa khi số mẫu đủ lớn.
+- **p50**: half of requests have latency at or below this value.
+- **p95**: 95% of requests have latency at or below this value.
+- **p99**: 99% of requests have latency at or below this value.
+- **p99.9**: shows the slower tail when sample counts are large enough.
 
-Ví dụ:
+Example:
 
-| Chỉ số | Latency |
+| Metric | Latency |
 |---|---:|
-| p50 | 1,5 ms |
+| p50 | 1.5 ms |
 | p95 | 8 ms |
 | p99 | 75 ms |
 | p99.9 | 420 ms |
 
-Median thấp nhưng p99 cao cho thấy một phần nhỏ thao tác bị chậm đáng kể. Với ứng dụng phục vụ request trực tuyến, tail latency có thể quyết định trải nghiệm người dùng và timeout.
+A low median paired with high p99 indicates a small fraction of operations suffer severe delays. For online request-serving applications, tail latency often determines user experience and timeouts.
 
-Các công cụ hệ thống như iostat thường cung cấp latency trung bình theo request hoặc thời gian chờ trung bình. Để có p95/p99 đáng tin cậy, thường cần telemetry ở tầng ứng dụng, tracing hoặc công cụ đo phân phối latency chuyên dụng.
+System tools like `iostat` generally report per-request average latency or average wait times. Obtaining reliable p95/p99 usually requires application-level telemetry, tracing, or dedicated latency distribution tools.
 
-### 4.3. await và aqu-sz trong iostat
+### 4.3. `await` and `aqu-sz` in `iostat`
 
-Trên Linux, iostat có thể hiển thị:
+On Linux, `iostat` can display:
 
-- **await**: thời gian trung bình một I/O request hoàn tất, thường bao gồm cả thời gian chờ trong hàng đợi và thời gian phục vụ theo cách kernel ghi nhận.
-- **r_await / w_await**: thời gian trung bình của request đọc và ghi.
-- **aqu-sz**: độ dài hàng đợi trung bình trong khoảng lấy mẫu.
-- **svctm**: trường từng xuất hiện trong các phiên bản/sysstat cũ; không nên dùng làm chỉ số latency thiết bị đáng tin cậy trên hệ thống hiện đại.
+- **await**: average time for an I/O request to complete, typically including both queue wait time and service time as recorded by the kernel.
+- **r_await / w_await**: average completion time for read and write requests respectively.
+- **aqu-sz**: average queue length over the sampling interval.
+- **svctm**: a field present in older `sysstat` versions; do not rely on it as a trustworthy device latency metric on modern systems.
 
-Độ trễ cao có thể đến từ thiết bị chậm, queueing, giới hạn IOPS/throughput, tầng ảo hóa hoặc contention từ workload khác. Chỉ nhìn await chưa đủ để xác định nguyên nhân.
+High latency can stem from a slow device, queuing, IOPS/throughput throttling, virtualization layers, or contention from other workloads. Looking at `await` alone is insufficient to pinpoint the cause.
 
-### 4.4. Little's Law và quan hệ queue/latency
+### 4.4. Little's Law and the Queue/Latency Relationship
 
-Trong một hệ thống ổn định, định luật Little mô tả:
+In a stable system, Little's Law states:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(L\) là số request trung bình trong hệ thống hoặc hàng đợi.
-- \(\lambda\) là tốc độ request trung bình (request/giây).
-- \(W\) là thời gian trung bình một request ở trong hệ thống.
+- \(L\) is the average number of requests in the system or queue.
+- \(\lambda\) is the average request rate (requests/second).
+- \(W\) is the average time a request spends in the system.
 
-Ví dụ, nếu hệ thống xử lý 2.000 IOPS và trung bình có 20 request đang chờ/được phục vụ:
+For example, if the system processes 2,000 IOPS and has an average of 20 requests queued/in flight:
 
 ~~~text
-W ≈ L / λ = 20 / 2.000 giây = 0,01 giây = 10 ms
+W ≈ L / λ = 20 / 2,000 s = 0.01 s = 10 ms
 ~~~
 
-Đây là quan hệ trung bình trong điều kiện ổn định và phải dùng các đại lượng cùng phạm vi đo. Nó giúp hiểu vì sao queue tăng trong khi throughput không tăng có thể kéo latency lên.
+This steady-state average relationship requires quantities measured over matching scopes. It explains why growing queues without matching throughput growth push latency upward.
 
-## 5. %util và giới hạn khi đọc mức bận
+## 5. `%util` and Limits of Reading Busyness
 
-Trong iostat, `%util` biểu thị tỷ lệ thời gian thiết bị có ít nhất một I/O đang hoạt động trong khoảng lấy mẫu theo cách thống kê của block device.
+In `iostat`, `%util` indicates the percentage of time a device had at least one active I/O request during the sampling interval according to block device accounting.
 
-Với thiết bị tuần tự như một số HDD, `%util` gần 100% thường là dấu hiệu thiết bị bận liên tục. Nhưng với SSD, NVMe hoặc thiết bị có khả năng xử lý song song cao, `%util` 100% không nhất thiết có nghĩa thiết bị đã đạt giới hạn throughput hoặc IOPS.
+For sequential devices like some HDDs, `%util` near 100% often indicates the device is continuously saturated. However, for SSDs, NVMe drives, or devices capable of high parallelism, 100% `%util` does not necessarily mean the device has reached its throughput or IOPS ceiling.
 
-Không nên kết luận “disk full capacity” chỉ từ `%util`. Hãy kết hợp:
+Do not conclude “disk at full capacity” from `%util` alone. Cross-check:
 
-- IOPS và throughput có tăng khi tải tăng không?
-- await/r_await/w_await có tăng không?
-- aqu-sz có tăng kéo dài không?
-- p95/p99 latency ở tầng ứng dụng có xấu đi không?
-- Có giới hạn IOPS hoặc throughput từ cloud volume, hypervisor hay storage backend không?
+- Do IOPS and throughput continue rising when load increases?
+- Are `await`/`r_await`/`w_await` increasing?
+- Is `aqu-sz` growing continuously?
+- Are application-level p95/p99 latencies degrading?
+- Are there IOPS or throughput caps enforced by cloud volumes, hypervisors, or storage backends?
 
-## 6. Dùng iostat để quan sát thiết bị
+## 6. Using `iostat` to Observe Devices
 
-`iostat` thuộc gói sysstat trên nhiều bản phân phối Linux. Lệnh sau hiển thị thống kê mở rộng theo thiết bị mỗi giây:
+`iostat` belongs to the `sysstat` package on many Linux distributions. The following command displays extended per-device statistics every second:
 
 ~~~bash
 iostat -xz 1
 ~~~
 
-Ý nghĩa:
+Options:
 
-- `-x`: hiển thị thông tin mở rộng.
-- `-z`: bỏ qua thiết bị không có hoạt động trong khoảng đo.
-- `1`: lấy mẫu mỗi giây.
+- `-x`: display extended statistics.
+- `-z`: omit devices with no activity during the interval.
+- `1`: sample every second.
 
-Nên để lệnh chạy đủ lâu để quan sát xu hướng thay vì kết luận từ một dòng. Dòng đầu tiên của một số chế độ hiển thị có thể là trung bình từ lúc khởi động; các dòng tiếp theo thể hiện khoảng lấy mẫu vừa qua.
+Let the command run long enough to observe trends instead of concluding from one line. The first output block in some display modes can be averages since boot; subsequent blocks reflect the latest sampling interval.
 
-### 6.1. Các cột thường gặp
+### 6.1. Common Columns
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| `r/s`, `w/s` | Số request đọc/ghi mỗi giây |
-| `rkB/s`, `wkB/s` | Lượng dữ liệu đọc/ghi mỗi giây |
-| `r_await`, `w_await` | Latency trung bình của request đọc/ghi |
-| `aqu-sz` | Queue depth trung bình |
-| `%util` | Tỷ lệ thời gian thiết bị có I/O đang hoạt động |
-| `rareq-sz`, `wareq-sz` | Kích thước request đọc/ghi trung bình trong các phiên bản hỗ trợ |
+| `r/s`, `w/s` | Read/write requests per second |
+| `rkB/s`, `wkB/s` | Data read/written per second |
+| `r_await`, `w_await` | Average latency of read/write requests |
+| `aqu-sz` | Average queue depth |
+| `%util` | Percentage of time the device had active I/O |
+| `rareq-sz`, `wareq-sz` | Average read/write request size in supported versions |
 
-Tên cột và đơn vị có thể khác theo phiên bản sysstat. Hãy dùng `man iostat` trên máy đang đo để xác nhận định nghĩa cụ thể.
+Column names and units may vary across `sysstat` versions. Run `man iostat` on the target machine to verify exact definitions.
 
-### 6.2. Ví dụ đọc số liệu
+### 6.2. Example Reading Metrics
 
-Giả sử một khoảng đo cho thấy:
+Suppose a sampling interval shows:
 
 ~~~text
 Device    r/s    w/s    rkB/s    wkB/s   r_await  w_await  aqu-sz  %util
 nvme0n1  1200    800    48000    32000      2.1      3.5     6.2   100.0
 ~~~
 
-Có thể rút ra:
+We can observe:
 
-- Thiết bị đang xử lý nhiều request đọc và ghi.
-- Throughput đọc khoảng 48.000 kB/s, ghi khoảng 32.000 kB/s theo đơn vị công cụ báo cáo.
-- Latency ghi cao hơn latency đọc trong mẫu này.
-- Queue depth trung bình khoảng 6,2 request.
-- `%util` là 100%, nhưng với NVMe không thể chỉ từ đó kết luận thiết bị đã hết khả năng phục vụ.
+- The device is handling significant read and write requests.
+- Read throughput is roughly 48,000 kB/s and write throughput roughly 32,000 kB/s in the tool's reported units.
+- Write latency exceeds read latency in this sample.
+- Average queue depth is about 6.2 requests.
+- `%util` is 100%, yet on NVMe this alone does not prove the device is out of capacity.
 
-Bước tiếp theo là xem latency có tăng theo tải không, đối chiếu giới hạn volume và đo p95/p99 ở tầng ứng dụng.
+Next steps include checking whether latency climbs with load, checking volume caps, and measuring application-level p95/p99.
 
-## 7. Các công cụ bổ trợ trên Linux
+## 7. Complementary Tools on Linux
 
-### 7.1. vmstat
+### 7.1. `vmstat`
 
-`vmstat` cho cái nhìn tổng quan về tiến trình, bộ nhớ, swap, CPU và I/O:
+`vmstat` gives an overview of processes, memory, swap, CPU, and I/O:
 
 ~~~bash
 vmstat 1
 ~~~
 
-Một số trường:
+Selected fields:
 
-- `r`: số tiến trình runnable hoặc đang chờ CPU.
-- `b`: số tiến trình bị chặn, thường chờ I/O không thể ngắt.
-- `si`, `so`: lượng swap-in và swap-out mỗi giây.
-- `bi`, `bo`: block nhận vào/gửi ra mỗi giây theo đơn vị của công cụ.
-- `wa`: phần thời gian CPU idle nhưng có I/O đang chờ trong cách thống kê của Linux.
+- `r`: runnable processes or processes waiting for CPU.
+- `b`: blocked processes, typically waiting in uninterruptible I/O sleep.
+- `si`, `so`: swap-in and swap-out rates per second.
+- `bi`, `bo`: blocks received/sent per second in the tool's units.
+- `wa`: fraction of CPU time idle with pending I/O per Linux accounting.
 
-`wa` cao có thể đi cùng I/O chậm, nhưng không phải phép đo trực tiếp latency của một thiết bị. Nên đối chiếu với iostat và metric ứng dụng.
+High `wa` often accompanies slow I/O, though it is not a direct latency measurement of a specific device. Cross-check with `iostat` and application metrics.
 
-Với `vmstat 1`, dòng đầu tiên thường phản ánh trung bình kể từ lúc khởi động; các dòng tiếp theo mới phản ánh từng khoảng một giây. Khi phân tích sự cố ngắn, hãy chú ý ranh giới lấy mẫu này.
+With `vmstat 1`, the first line typically reflects averages since boot; subsequent lines reflect each one-second interval. Keep this sampling boundary in mind during short incidents.
 
-### 7.2. sar
+### 7.2. `sar`
 
-`sar` có thể ghi và xem thống kê lịch sử:
+`sar` can record and inspect historical statistics:
 
 ~~~bash
 sar -d 1 5
 ~~~
 
-Lệnh trên lấy thống kê thiết bị theo khoảng một giây trong năm lần lấy mẫu, tùy cấu hình sysstat. Khi sysstat được cấu hình thu thập định kỳ, `sar` còn giúp xem tải I/O tại thời điểm trước đó để so sánh với lúc sự cố.
+This command collects device statistics at one-second intervals for five samples, depending on `sysstat` configuration. When `sysstat` is configured for periodic collection, `sar` also lets you inspect past I/O load to compare against the incident window.
 
-### 7.3. pidstat
+### 7.3. `pidstat`
 
-`pidstat` giúp xác định tiến trình nào đang phát sinh I/O:
+`pidstat` helps identify which process is generating I/O:
 
 ~~~bash
 pidstat -d 1
 ~~~
 
-Thông tin theo tiến trình có thể cho thấy tốc độ đọc/ghi và một số số liệu delay/accounting tùy phiên bản. Đây là bước nối giữa triệu chứng ở thiết bị và workload tạo tải.
+Per-process output can show read/write rates and delay/accounting metrics depending on version. This bridges device-level symptoms to the responsible workload.
 
-### 7.4. lsblk, findmnt và blkid
+### 7.4. `lsblk`, `findmnt`, and `blkid`
 
 ~~~bash
 lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS
@@ -264,106 +264,106 @@ findmnt
 blkid
 ~~~
 
-- `lsblk` hiển thị cây thiết bị block, partition, filesystem type và mountpoint.
-- `findmnt` hiển thị quan hệ mount và nguồn filesystem.
-- `blkid` nhận diện metadata filesystem trên thiết bị.
+- `lsblk` displays the block device tree, partitions, filesystem types, and mount points.
+- `findmnt` displays mount relationships and filesystem sources.
+- `blkid` identifies filesystem metadata on devices.
 
-Các lệnh này giúp tránh nhầm tên thiết bị vật lý với partition, logical volume, device mapper hoặc volume ảo.
+These commands prevent confusing physical device names with partitions, logical volumes, device mappers, or virtual volumes.
 
-## 8. Đọc dung lượng filesystem bằng df
+## 8. Reading Filesystem Capacity with `df`
 
-`df` hiển thị dung lượng đã dùng và còn trống ở cấp filesystem:
+`df` shows used and available space at the filesystem level:
 
 ~~~bash
 df -hT
 ~~~
 
-- `-h`: hiển thị đơn vị dễ đọc.
-- `-T`: hiển thị filesystem type.
+- `-h`: human-readable units.
+- `-T`: display filesystem type.
 
-Các cột thường gồm:
+Common columns include:
 
-- `Size`: tổng dung lượng filesystem mà công cụ báo cáo.
-- `Used`: dung lượng đã dùng theo accounting của filesystem.
-- `Avail`: dung lượng còn khả dụng cho người dùng gọi lệnh, có thể khác phần trống tổng do reserved blocks hoặc quota.
-- `Use%`: tỷ lệ sử dụng.
-- `Mounted on`: điểm mount.
+- `Size`: total filesystem capacity reported by the tool.
+- `Used`: used space per filesystem accounting.
+- `Avail`: space available to the invoking user, which can differ from total free space due to reserved blocks or quotas.
+- `Use%`: usage percentage.
+- `Mounted on`: mount point.
 
-Không nên chỉ nhìn `Size - Used` để suy ra chính xác dung lượng ứng dụng còn ghi được. `Avail` thường là con số thực tế hữu ích hơn cho người dùng không có đặc quyền, nhưng quota và giới hạn riêng vẫn có thể làm một tiến trình ghi thất bại sớm hơn.
+Do not rely solely on `Size - Used` to determine how much an application can still write. `Avail` is usually more practical for unprivileged users, though quotas and per-user limits can cause a process's writes to fail earlier.
 
-### 8.1. Block và đơn vị dung lượng
+### 8.1. Blocks and Capacity Units
 
-Filesystem cấp phát không gian theo block hoặc extent. Một tệp nhỏ vẫn có thể chiếm ít nhất một đơn vị cấp phát, tùy filesystem và cách lưu metadata.
+Filesystems allocate space in blocks or extents. Even a tiny file may occupy at least one allocation unit, depending on the filesystem and metadata layout.
 
-Các đơn vị:
+Units:
 
-- kB/MB/GB thường dùng bội số 1.000 trong ngữ cảnh thập phân.
-- KiB/MiB/GiB dùng bội số 1.024.
+- `kB`/`MB`/`GB` usually use powers of 1,000 in decimal contexts.
+- `KiB`/`MiB`/`GiB` use powers of 1,024.
 
-Đầu ra `df -h` có thể làm tròn, nên tổng các số hiển thị không nhất thiết khớp tuyệt đối với phép tính từ byte thô.
+`df -h` output is rounded, so displayed columns do not necessarily add up identically to raw byte calculations.
 
-### 8.2. Reserved blocks
+### 8.2. Reserved Blocks
 
-Một số filesystem, ví dụ ext4, có thể dành một phần block cho root hoặc mục đích vận hành. Vì vậy, `Avail` đối với người dùng thông thường có thể thấp hơn dung lượng chưa dùng tổng cộng.
+Some filesystems, such as `ext4`, reserve a fraction of blocks for `root` or administrative needs. Consequently, `Avail` for ordinary users can be lower than total unused space.
 
-Reserved blocks giúp hệ thống còn không gian cho tác vụ quản trị và tránh một số tình huống filesystem bị lấp hoàn toàn. Tỷ lệ và cách cấu hình phụ thuộc filesystem.
+Reserved blocks leave room for administrative tasks and help avoid certain catastrophic full-filesystem states. Percentages and configuration depend on the filesystem.
 
-## 9. Dung lượng inode: còn byte nhưng không tạo được tệp
+## 9. Inode Capacity: Free Bytes Left, Yet Unable to Create Files
 
-Filesystem kiểu Unix thường quản lý metadata tệp qua inode. Inode lưu thông tin như quyền, chủ sở hữu, timestamp và con trỏ đến dữ liệu; tên tệp nằm trong directory entry tham chiếu inode.
+Unix-style filesystems typically manage file metadata via inodes. An inode stores permissions, owner, timestamps, and pointers to data; filenames reside in directory entries referencing inodes.
 
-Một filesystem có thể còn nhiều block trống nhưng hết inode. Khi đó, thao tác tạo tệp mới có thể thất bại dù `df -h` vẫn cho thấy còn dung lượng.
+A filesystem can have plenty of free blocks yet run out of inodes. When that happens, creating new files fails even though `df -h` still reports free space.
 
-Kiểm tra inode:
+Check inodes:
 
 ~~~bash
 df -i
 ~~~
 
-Các cột thường gồm:
+Common columns include:
 
-- `Inodes`: tổng số inode.
-- `IUsed`: số inode đã dùng.
-- `IFree`: số inode còn trống.
-- `IUse%`: tỷ lệ inode đã dùng.
+- `Inodes`: total number of inodes.
+- `IUsed`: used inodes.
+- `IFree`: free inodes.
+- `IUse%`: percentage of inodes used.
 
-Workload tạo rất nhiều tệp nhỏ, cache file hoặc session file có thể cạn inode trước khi cạn byte.
+Workloads creating vast numbers of tiny files, cache files, or session files can exhaust inodes before exhausting bytes.
 
-## 10. So sánh df và du
+## 10. Comparing `df` and `du`
 
-`df` đo dung lượng đã dùng ở cấp filesystem. `du` cộng dung lượng các tệp mà nó duyệt được trong cây thư mục.
+`df` measures used capacity at the filesystem level. `du` sums the sizes of files it traverses within a directory tree.
 
 ~~~bash
 du -xhd1 /var
 ~~~
 
-- `-x`: không đi sang filesystem khác.
-- `-h`: đơn vị dễ đọc.
-- `-d1`: chỉ hiển thị đến một cấp thư mục trên GNU du.
+- `-x`: do not cross into other filesystems.
+- `-h`: human-readable units.
+- `-d1`: limit depth to one directory level on GNU `du`.
 
-Hai kết quả có thể khác nhau hợp lý vì:
+The two results can legitimately differ because:
 
-- Tệp đã bị xóa khỏi directory nhưng tiến trình vẫn mở file descriptor. `df` vẫn tính block cho đến khi descriptor cuối cùng đóng; `du` không còn thấy tên tệp để cộng.
-- Filesystem có metadata, journal, reserved space, snapshot hoặc cấu trúc nội bộ mà `du` không tính như tệp thông thường.
-- Quyền truy cập khiến `du` không duyệt được một số thư mục.
-- `du` và `df` có thể nhìn các mount namespace hoặc thời điểm khác nhau.
-- Sparse file có kích thước logic lớn hơn số block thực cấp phát; tùy tùy chọn, `du` thường đo block đã cấp phát còn `ls -l` thể hiện kích thước logic.
+- A file was unlinked from its directory while a process still holds an open file descriptor. `df` counts those blocks until the last descriptor closes; `du` no longer sees a filename to count.
+- Filesystems hold metadata, journals, reserved space, snapshots, or internal structures that `du` does not traverse as normal files.
+- Permissions prevent `du` from descending into certain directories.
+- `du` and `df` may observe different mount namespaces or points in time.
+- Sparse files have larger logical sizes than physically allocated blocks; depending on options, `du` generally measures allocated blocks while `ls -l` shows logical size.
 
-### 10.1. Tìm tệp đã xóa nhưng còn được mở
+### 10.1. Finding Deleted Files Still Held Open
 
-Trên Linux, có thể dùng:
+On Linux, you can use:
 
 ~~~bash
 lsof +L1
 ~~~
 
-Lệnh tìm các file đã unlink nhưng vẫn còn link count thấp hơn 1 và đang được tiến trình giữ mở. Nếu một log lớn đã bị xóa nhưng dịch vụ chưa đóng file descriptor, dung lượng filesystem có thể không được giải phóng.
+This lists unlinked files whose link count is below 1 that are still held open by a process. If a large log file was deleted while a service never closed its file descriptor, filesystem space is not reclaimed.
 
-Không nên xóa hoặc kill tiến trình một cách tùy tiện. Hãy xác định service sở hữu file descriptor và dùng cách rotate/reopen log hoặc restart theo quy trình vận hành.
+Do not arbitrarily delete files or kill processes. Identify the service holding the file descriptor and use log rotation/reopening or controlled restarts according to operational procedures.
 
-## 11. Mount point, filesystem và thiết bị bên dưới
+## 11. Mount Points, Filesystems, and Underlying Devices
 
-Một đường dẫn trong Linux thuộc filesystem đang mount tại điểm gần nhất trong cây thư mục. Nhiều filesystem có thể được mount lồng nhau:
+A path in Linux belongs to the filesystem mounted at the closest ancestor in the directory tree. Multiple filesystems can be nested:
 
 ~~~text
 /
@@ -372,78 +372,78 @@ Một đường dẫn trong Linux thuộc filesystem đang mount tại điểm g
 └── data       -> filesystem C
 ~~~
 
-`df -h /var/log` cho biết filesystem chứa đường dẫn đó, không nhất thiết là filesystem gốc `/`. `findmnt -T /var/log` giúp xác định chính xác nguồn mount của một đường dẫn.
+`df -h /var/log` reports on the filesystem containing that path, not necessarily the root `/` filesystem. `findmnt -T /var/log` pinpoints the exact mount source of a path.
 
-Một filesystem có thể nằm trên:
+A filesystem can sit on:
 
-- Partition vật lý.
-- Logical volume (LVM).
-- RAID device.
-- Device mapper hoặc dm-crypt.
-- iSCSI/SAN volume.
-- Virtual disk của máy ảo.
-- Volume được cấp phát bởi nền tảng cloud.
+- Physical partitions.
+- Logical volumes (LVM).
+- RAID devices.
+- Device mapper or `dm-crypt`.
+- iSCSI/SAN volumes.
+- Virtual disks in VMs.
+- Cloud-provisioned volumes.
 
-Khi latency cao, cần lần theo ánh xạ từ mountpoint đến block device hoặc storage backend. Tên thiết bị mà iostat hiển thị có thể chỉ là một lớp trong chuỗi.
+When latency is high, trace the mapping from mount point down to the block device or storage backend. Device names shown by `iostat` may be just one layer in the stack.
 
-## 12. Dung lượng trong container và môi trường ảo hóa
+## 12. Capacity in Containers and Virtualized Environments
 
-Trong container, `df` có thể hiển thị filesystem của overlay hoặc volume mount. Dung lượng khả dụng mà container thấy có thể bị giới hạn bởi:
+Inside a container, `df` can show overlay filesystems or mounted volumes. Usable capacity visible to the container can be constrained by:
 
-- Filesystem của host.
-- Writable layer của container.
-- Volume được mount riêng.
-- Quota hoặc giới hạn storage driver.
-- Dung lượng ephemeral storage do orchestrator quản lý.
+- Host filesystems.
+- Container writable layers.
+- Separately mounted volumes.
+- Quotas or storage driver limits.
+- Ephemeral storage limits managed by an orchestrator.
 
-Container có thể báo đầy dù host vẫn còn dung lượng tổng thể, vì writable layer hoặc quota riêng đã đạt giới hạn. Ngược lại, host có thể cạn dung lượng do nhiều container cùng ghi vào một filesystem dùng chung.
+A container can report disk full even when the host has ample total capacity, because its writable layer or quota hit a ceiling. Conversely, the host can run out of space when many containers write to a shared filesystem.
 
-Trong máy ảo hoặc cloud volume, guest OS nhìn thấy thiết bị block ảo. Latency và IOPS thực tế còn phụ thuộc hypervisor, storage backend, loại volume, giới hạn cấu hình và tải của các tenant khác. Số liệu trong guest chỉ cho thấy phần mà guest quan sát được.
+In VMs or cloud volumes, the guest OS sees virtual block devices. Actual latency and IOPS also depend on the hypervisor, storage backend, volume tier, configured limits, and noisy-neighbor load from other tenants. In-guest metrics only reflect what the guest observes.
 
-Khi chẩn đoán, hãy so sánh metric trong guest với metric volume ở hypervisor/cloud nếu có. Đừng mặc định tăng queue depth hoặc buffer trong guest sẽ vượt qua giới hạn IOPS do backend áp đặt.
+When diagnosing, compare in-guest metrics against hypervisor/cloud volume metrics when available. Do not assume raising queue depth or buffering inside the guest can bypass IOPS limits enforced by the backend.
 
-## 13. Các mẫu triệu chứng và cách diễn giải
+## 13. Symptom Patterns and Interpretation
 
-| Triệu chứng | Khả năng cần kiểm tra | Dữ liệu đối chiếu |
+| Symptom | Possibilities to Check | Cross-Check Data |
 |---|---|---|
-| Throughput thấp, latency thấp, queue thấp | Ứng dụng phát ít I/O hoặc workload không cần nhiều dữ liệu | pidstat, metric ứng dụng, kích thước request |
-| Queue tăng và await tăng kéo dài | Thiết bị/backend không theo kịp tải | iostat, cloud volume metrics, p95/p99 |
-| `%util` 100% trên HDD và await tăng | Thiết bị có thể đang bão hòa | IOPS, throughput, queue, loại workload |
-| `%util` 100% trên NVMe nhưng latency thấp | Thiết bị bận liên tục nhưng vẫn xử lý song song | Throughput, IOPS, tail latency và giới hạn volume |
-| `df -h` gần 100% | Filesystem gần đầy hoặc reserved space | `df -hT`, `du`, snapshot, file đã xóa còn mở |
-| `df -h` còn trống nhưng tạo file thất bại | Có thể hết inode hoặc vướng quota/permission | `df -i`, quota, quyền, mount option |
-| `df` cao hơn nhiều so với `du` | File đã xóa còn mở, metadata, snapshot hoặc namespace khác | `lsof +L1`, mount, snapshot và quyền duyệt |
-| Guest thấy latency tăng, host storage không bận | Có thể giới hạn ở volume, hypervisor hoặc lớp mạng storage | Metric backend, throttling và cấu hình volume |
+| Low throughput, low latency, low queue | Application generates little I/O or workload needs little data | `pidstat`, application metrics, request sizes |
+| Queue and `await` grow persistently | Device/backend cannot keep up with load | `iostat`, cloud volume metrics, p95/p99 |
+| 100% `%util` on HDD with rising `await` | Device may be saturated | IOPS, throughput, queue depth, workload type |
+| 100% `%util` on NVMe with low latency | Device continuously busy yet serving in parallel | Throughput, IOPS, tail latency, volume caps |
+| `df -h` near 100% | Filesystem nearly full or reserved space | `df -hT`, `du`, snapshots, deleted-open files |
+| `df -h` shows free space yet file creation fails | Possible inode exhaustion or quota/permission limit | `df -i`, quotas, permissions, mount options |
+| `df` much higher than `du` | Deleted-open files, metadata, snapshots, or other namespaces | `lsof +L1`, mounts, snapshots, traversal permissions |
+| Guest sees high latency, host storage looks idle | Possible throttling at volume, hypervisor, or storage network layer | Backend metrics, throttling counters, volume config |
 
-Các dòng trong bảng là giả thuyết điều tra, không phải kết luận tự động. Cần thu thập số liệu trong cùng khoảng thời gian và cùng phạm vi đo.
+Rows in this table are investigative hypotheses, not automatic conclusions. Collect metrics over matching time windows and measurement scopes.
 
-## 14. Quy trình chẩn đoán I/O chậm
+## 14. Workflow for Diagnosing Slow I/O
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Xác định ứng dụng, endpoint hoặc thao tác nào chậm; lấy latency p50/p95/p99 nếu có.
-2. Kiểm tra CPU, memory pressure và swap để loại trừ các nguyên nhân đi kèm.
-3. Dùng `iostat -xz 1` xem IOPS, throughput, await, aqu-sz và `%util`.
-4. Dùng `pidstat -d 1` để tìm tiến trình tạo I/O.
-5. Dùng `vmstat 1` và `sar -d` để xem tiến trình bị chặn và xu hướng theo thời gian.
-6. Xác định mountpoint và thiết bị bên dưới bằng `findmnt -T` và `lsblk`.
-7. Đối chiếu giới hạn thiết bị, volume, hypervisor hoặc cloud storage.
-8. Kiểm tra kích thước request, tỷ lệ đọc/ghi, sync write, fsync và khả năng gom nhóm.
-9. Thay đổi từng yếu tố, đo lại và so sánh cùng loại workload.
+1. Identify which application, endpoint, or operation is slow; gather p50/p95/p99 latency if available.
+2. Check CPU, memory pressure, and swap to rule out co-occurring bottlenecks.
+3. Run `iostat -xz 1` to examine IOPS, throughput, `await`, `aqu-sz`, and `%util`.
+4. Run `pidstat -d 1` to find processes generating I/O.
+5. Run `vmstat 1` and `sar -d` to check blocked processes and trends over time.
+6. Identify the mount point and underlying device via `findmnt -T` and `lsblk`.
+7. Cross-check device, volume, hypervisor, or cloud storage limits.
+8. Inspect request sizes, read/write ratios, synchronous writes, `fsync`, and batching behavior.
+9. Change one factor at a time, re-measure, and compare under equivalent workloads.
 
-### 14.1. Quy trình kiểm tra filesystem gần đầy
+### 14.1. Workflow for Checking a Nearly Full Filesystem
 
-1. Chạy `df -hT` để xác định filesystem và phần trăm block đã dùng.
-2. Chạy `df -i` để kiểm tra inode.
-3. Dùng `du -xhd1` tại mountpoint để tìm thư mục chiếm dung lượng.
-4. Nếu `df` và `du` lệch nhiều, kiểm tra `lsof +L1`.
-5. Kiểm tra quota, snapshot, reserved blocks và mount lồng nhau.
-6. Xác định chủ sở hữu dữ liệu trước khi xóa, rotate hoặc di chuyển.
-7. Xác minh lại `df` sau khi tài nguyên được giải phóng.
+1. Run `df -hT` to identify the filesystem and block usage percentage.
+2. Run `df -i` to check inodes.
+3. Run `du -xhd1` at the mount point to locate space-consuming directories.
+4. If `df` and `du` diverge sharply, check `lsof +L1`.
+5. Check quotas, snapshots, reserved blocks, and nested mounts.
+6. Identify data ownership before deleting, rotating, or moving files.
+7. Re-verify `df` after space is freed.
 
-## 15. Đo I/O có kiểm soát
+## 15. Controlled I/O Benchmarking
 
-Khi cần đo hiệu năng thiết bị, có thể dùng fio trong môi trường thử nghiệm:
+When measuring device performance, `fio` can be used in a test environment:
 
 ~~~bash
 fio --name=randread --filename=/mnt/testfile --size=2G \
@@ -451,68 +451,68 @@ fio --name=randread --filename=/mnt/testfile --size=2G \
     --runtime=60 --time_based --direct=1 --group_reporting
 ~~~
 
-Ví dụ này tạo workload đọc ngẫu nhiên 4 KiB với I/O engine bất đồng bộ `libaio` và queue depth mục tiêu 16 trong 60 giây. `iodepth` lớn hơn 1 không có tác dụng tương đương với mọi I/O engine; nếu hệ thống dùng engine khác, cần kiểm tra khả năng hỗ trợ và queue depth thực tế trong kết quả. Kết quả có thể gồm IOPS, bandwidth và latency distribution.
+This example creates a 4 KiB random-read workload using the asynchronous `libaio` I/O engine with a target queue depth of 16 for 60 seconds. An `iodepth` greater than 1 does not behave identically across all I/O engines; if using another engine, verify support and actual effective queue depth in the output. Output can include IOPS, bandwidth, and latency distributions.
 
-Lưu ý:
+Notes:
 
-- Chỉ chạy trên file hoặc thiết bị thử nghiệm được phép ghi/đọc; không dùng nhầm thiết bị chứa dữ liệu thật.
-- `--direct=1` yêu cầu I/O trực tiếp theo khả năng nền tảng, giúp giảm ảnh hưởng page cache nhưng không loại bỏ mọi cache ở controller hoặc thiết bị.
-- Queue depth được yêu cầu không đảm bảo thiết bị luôn duy trì đúng độ sâu đó.
-- Kết quả phụ thuộc filesystem, thiết bị, runtime, nhiệt độ, cache, firmware và tải đồng thời.
-- Benchmark tổng hợp không thay thế workload thực tế của ứng dụng.
+- Run only against test files or devices authorized for testing; never target devices holding live production data by mistake.
+- `--direct=1` requests direct I/O as supported by the platform, reducing page cache effects without bypassing all controller or device caches.
+- Requested queue depth does not guarantee the device continuously maintains that exact depth.
+- Results depend on filesystem, device, runtime, thermal state, caches, firmware, and concurrent load.
+- Synthetic benchmarks do not replace real application workloads.
 
-Không nên chạy benchmark ghi phá hủy trên thiết bị đang chứa dữ liệu quan trọng. Với hệ thống production, ưu tiên metric sẵn có và kế hoạch kiểm thử có kiểm soát.
+Do not run destructive write benchmarks on devices storing critical data. In production environments, prioritize existing metrics and carefully controlled test plans.
 
-## 16. Những lỗi hiểu và quan sát thường gặp
+## 16. Common Misunderstandings and Observation Pitfalls
 
-| Cách hiểu sai | Vì sao sai | Cách tiếp cận tốt hơn |
+| Misunderstanding | Why It Is Wrong | Better Approach |
 |---|---|---|
-| `%util` 100% luôn có nghĩa thiết bị đã bão hòa | SSD/NVMe có thể xử lý song song nhiều request | Kết hợp latency, queue, throughput và giới hạn backend |
-| Throughput cao nghĩa là ứng dụng nhanh | Tail latency có thể rất cao dù thông lượng lớn | Xem p95/p99 ở tầng ứng dụng |
-| `df` và `du` phải bằng nhau | Hai công cụ đo ở phạm vi và cách accounting khác nhau | Kiểm tra deleted-open file, metadata, snapshot và mount namespace |
-| Còn byte thì chắc chắn tạo được file | Có thể hết inode hoặc quota | Kiểm tra `df -i`, quota và quyền |
-| iostat cho biết chính xác tiến trình gây tải | iostat chủ yếu thống kê thiết bị | Kết hợp pidstat, tracing và metric ứng dụng |
-| await là latency ở mọi lớp | await là số liệu theo cách đo của block layer | Gắn rõ điểm đo và đối chiếu app latency |
-| Tăng buffer luôn giải quyết I/O chậm | Có thể chỉ tăng queue và RAM sử dụng | Xác định bottleneck và đo trước/sau |
-| Thiết bị guest là thiết bị vật lý | Máy ảo/container có nhiều lớp ánh xạ | Lần theo volume, hypervisor và storage backend |
+| 100% `%util` always means the device is saturated | SSDs/NVMe drives handle many parallel requests | Combine latency, queue depth, throughput, and backend limits |
+| High throughput means the application is fast | Tail latency can still be high despite high throughput | Check application-level p95/p99 |
+| `df` and `du` must match | The two tools measure at different scopes and accounting rules | Check deleted-open files, metadata, snapshots, and mount namespaces |
+| Free bytes guarantee file creation succeeds | Inodes or quotas may be exhausted | Check `df -i`, quotas, and permissions |
+| `iostat` identifies the process causing load | `iostat` primarily reports per-device stats | Combine `pidstat`, tracing, and application metrics |
+| `await` is latency across all layers | `await` is measured at the block layer | Clarify measurement points and compare against app latency |
+| Larger buffers always fix slow I/O | May just increase queuing and RAM usage | Identify the bottleneck and measure before/after |
+| Guest devices equal physical devices | VMs/containers have multiple mapping layers | Trace down to volumes, hypervisors, and storage backends |
 
-## 17. Checklist quan sát định kỳ
+## 17. Periodic Monitoring Checklist
 
-Với một máy chủ hoặc workload lưu trữ, nên theo dõi:
+For a server or storage-heavy workload, monitor:
 
-- IOPS đọc và ghi.
-- Throughput đọc và ghi.
-- Kích thước request trung bình.
-- await đọc/ghi và queue depth.
-- `%util` cùng loại thiết bị.
-- p50/p95/p99 latency ở ứng dụng hoặc storage service.
-- Dung lượng filesystem và tỷ lệ sử dụng.
-- Inode đã dùng và còn trống.
-- Quota, snapshot và dung lượng volume.
-- Số file đã xóa nhưng còn được tiến trình mở khi có dấu hiệu lệch `df`/`du`.
-- Lỗi I/O, timeout, reset thiết bị và retransmission nếu storage qua mạng.
+- Read and write IOPS.
+- Read and write throughput.
+- Average request size.
+- Read/write `await` and queue depth.
+- `%util` alongside device type.
+- Application or storage-service p50/p95/p99 latencies.
+- Filesystem capacity and usage percentage.
+- Used and free inodes.
+- Quotas, snapshots, and volume limits.
+- Deleted-open files when `df`/`du` discrepancies appear.
+- I/O errors, timeouts, device resets, and retransmissions for networked storage.
 
-Nên đặt cảnh báo theo cả mức và tốc độ thay đổi. Ví dụ, filesystem 85% có thể bình thường với phân vùng dữ liệu có kế hoạch tăng trưởng, nhưng tăng từ 60% lên 90% trong một giờ là tín hiệu cần điều tra. Với latency, cảnh báo p99 kéo dài thường hữu ích hơn một spike ngắn đơn lẻ.
+Set alerts on both thresholds and rates of change. For instance, a filesystem at 85% may be normal for a planned growth volume, whereas jumping from 60% to 90% in an hour demands investigation. For latency, sustained p99 alerts are usually more actionable than a single brief spike.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-1. IOPS và throughput khác nhau thế nào?
-2. Vì sao cùng IOPS nhưng hai workload có thể có throughput khác nhau?
-3. await và aqu-sz trong iostat cho biết điều gì?
-4. Vì sao `%util` 100% trên NVMe không đủ để kết luận thiết bị bão hòa?
-5. Vì sao cần p95/p99 thay vì chỉ nhìn latency trung bình?
-6. Định luật Little liên hệ queue depth, throughput và latency ra sao?
-7. `df -hT` và `df -i` kiểm tra hai loại tài nguyên nào?
-8. Vì sao filesystem có thể hết inode khi vẫn còn nhiều byte?
-9. Vì sao `df` có thể báo dùng nhiều hơn `du`?
-10. Làm thế nào tìm tệp đã xóa nhưng còn được tiến trình mở?
-11. Vì sao cần dùng `findmnt -T` khi điều tra một đường dẫn?
-12. Container có thể hết dung lượng dù host còn trống vì những giới hạn nào?
-13. Khi nào dùng iostat, vmstat, sar và pidstat?
-14. Vì sao benchmark fio cần được chạy trong môi trường kiểm soát?
+1. How do IOPS and throughput differ?
+2. Why can two workloads with identical IOPS have very different throughput?
+3. What do `await` and `aqu-sz` in `iostat` indicate?
+4. Why is 100% `%util` on NVMe insufficient to conclude the device is saturated?
+5. Why are p95/p99 needed instead of relying only on average latency?
+6. How does Little's Law relate queue depth, throughput, and latency?
+7. Which two resource types do `df -hT` and `df -i` inspect?
+8. Why can a filesystem run out of inodes while plenty of free bytes remain?
+9. Why can `df` report higher usage than `du`?
+10. How do you find deleted files still held open by a process?
+11. Why use `findmnt -T` when investigating a path?
+12. Which limits can cause a container to run out of space even when the host has free capacity?
+13. When should you use `iostat`, `vmstat`, `sar`, and `pidstat`?
+14. Why must `fio` benchmarks run in a controlled environment?
 
-**Gợi ý trả lời:** IOPS đếm request còn throughput đo byte mỗi giây; kích thước request làm thay đổi byte truyền trên mỗi I/O; await đo thời gian trung bình request còn aqu-sz đo queue; NVMe có song song nên `%util` không trực tiếp biểu thị bão hòa; percentile thể hiện tail latency; Little's Law là L = λ × W; df -hT kiểm tra block còn df -i kiểm tra inode; hết inode ngăn tạo file; df tính cả block không còn tên hoặc metadata/snapshot trong khi du duyệt file; lsof +L1 tìm file đã unlink còn mở; findmnt xác định filesystem chứa path; container có writable layer, volume và quota riêng; mỗi công cụ quan sát một lớp khác nhau; fio có thể tạo tải và thay đổi dữ liệu nên cần kiểm soát.
+**Suggested Answers:** IOPS counts requests while throughput measures bytes per second; request size changes bytes transferred per I/O; `await` measures average request completion time while `aqu-sz` measures queue depth; NVMe supports parallelism so `%util` does not directly indicate saturation; percentiles expose tail latency; Little's Law is \(L = \lambda \times W\); `df -hT` checks blocks while `df -i` checks inodes; running out of inodes blocks new file creation; `df` accounts for unlinked open files, metadata, and snapshots while `du` walks visible files; `lsof +L1` finds unlinked open files; `findmnt` identifies the filesystem backing a path; containers have separate writable layers, volumes, and quotas; each tool observes a different layer; `fio` generates heavy load and can modify data so it requires control.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Quan sát lưu trữ cần kết hợp hoạt động thiết bị, độ trễ I/O và dung lượng filesystem. IOPS cho biết tần suất request, throughput cho biết lượng dữ liệu, còn await, queue depth và percentile latency cho biết chi phí chờ ở các lớp khác nhau. `%util` cần được diễn giải theo loại thiết bị và khả năng xử lý song song. `df`, `du` và `df -i` trả lời các câu hỏi khác nhau về block, tệp và inode; chênh lệch giữa chúng có thể đến từ file đã xóa còn mở, metadata, snapshot hoặc mount namespace. Quy trình chẩn đoán tốt lần theo đường đi từ ứng dụng qua filesystem đến thiết bị và storage backend, đo các tín hiệu trong cùng khoảng thời gian rồi kiểm chứng nguyên nhân trước khi thay đổi cấu hình.
+Storage observability requires combining device activity, I/O latency, and filesystem capacity. IOPS indicates request frequency, throughput indicates data volume, and `await`, queue depth, and percentile latencies expose queuing costs across layers. `%util` must be interpreted in light of device type and parallelism. `df`, `du`, and `df -i` answer distinct questions about blocks, files, and inodes; discrepancies between them can arise from deleted-open files, metadata, snapshots, or mount namespaces. A sound diagnostic workflow follows the path from application through filesystem to device and storage backend, measuring signals in the same time window and verifying causes before changing configuration.

@@ -1,18 +1,18 @@
-# Chạy JUnit 3 hoặc JUnit 4 bằng task junit trong Apache Ant
+# Running JUnit 3 or JUnit 4 with the junit Task in Apache Ant
 
-Apache Ant cung cấp task `<junit>` để chạy các bài kiểm thử viết bằng JUnit ngay trong buildfile. Task này hỗ trợ cả phong cách JUnit 3 dựa trên `junit.framework.TestCase` và JUnit 4 dựa trên annotation như `@Test`. Có thể chạy một lớp test riêng lẻ hoặc quét một tập lớp test theo mẫu, tạo báo cáo và quyết định build có tiếp tục khi test thất bại hay không.
+Apache Ant provides the `<junit>` task to run tests written with JUnit directly inside a buildfile. This task supports both JUnit 3 style based on `junit.framework.TestCase` and JUnit 4 based on annotations such as `@Test`. It can run a single test class or scan a set of test classes by pattern, generate reports, and decide whether the build should continue when a test fails.
 
-Để dùng task này, dự án cần chuẩn bị đúng thư viện JUnit và thư viện task tùy chọn của Ant, biên dịch mã nguồn test, rồi khai báo classpath chứa lớp ứng dụng, lớp test và JUnit.
+To use this task, the project must prepare the appropriate JUnit library and Ant optional task library, compile test sources, and declare a classpath containing application classes, test classes, and JUnit.
 
-## 1. JUnit 3 và JUnit 4 khác nhau ở đâu?
+## 1. Where do JUnit 3 and JUnit 4 differ?
 
-Cả JUnit 3 và JUnit 4 đều cung cấp assertion để kiểm tra kết quả, nhưng cách tổ chức lớp test khác nhau.
+Both JUnit 3 and JUnit 4 provide assertions to check results, but the way test classes are organized differs.
 
-### 1.1. JUnit 3: kế thừa TestCase và đặt tên phương thức test
+### 1.1. JUnit 3: extending TestCase and naming test methods
 
-JUnit 3 dùng lớp `junit.framework.TestCase`. Lớp test thường kế thừa TestCase và các phương thức kiểm thử có tên bắt đầu bằng `test`.
+JUnit 3 uses the `junit.framework.TestCase` class. A test class typically extends TestCase and test methods have names starting with `test`.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example;
@@ -31,14 +31,14 @@ public class CalculatorTest extends TestCase {
 }
 ~~~
 
-Đặc điểm thường gặp của JUnit 3:
+Common characteristics of JUnit 3:
 
-- Lớp test kế thừa `TestCase`.
-- Phương thức kiểm thử là phương thức `public`, không nhận tham số và có tên bắt đầu bằng `test`.
-- Có thể dùng `setUp()` để chuẩn bị dữ liệu trước mỗi test và `tearDown()` để giải phóng tài nguyên sau mỗi test.
-- Có thể tạo test suite bằng phương thức tĩnh `suite()`.
+- Test class extends `TestCase`.
+- Test methods are `public`, take no parameters, and have names starting with `test`.
+- `setUp()` can be used to prepare data before each test and `tearDown()` to release resources after each test.
+- Test suites can be created using a static `suite()` method.
 
-Ví dụ dùng setUp và tearDown:
+Example using setUp and tearDown:
 
 ~~~java
 public class CalculatorTest extends TestCase {
@@ -62,9 +62,9 @@ public class CalculatorTest extends TestCase {
 }
 ~~~
 
-### 1.2. JUnit 4: dùng annotation
+### 1.2. JUnit 4: using annotations
 
-JUnit 4 bổ sung annotation để đánh dấu test và các phương thức vòng đời. Lớp test không bắt buộc phải kế thừa TestCase.
+JUnit 4 adds annotations to mark tests and lifecycle methods. Test classes are not required to extend TestCase.
 
 ~~~java
 package com.example;
@@ -86,50 +86,50 @@ public class CalculatorJUnit4Test {
 }
 ~~~
 
-Một số annotation thường dùng:
+Commonly used annotations:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 |---|---|
-| `@Test` | Đánh dấu phương thức kiểm thử |
-| `@Before` | Chạy trước mỗi phương thức test |
-| `@After` | Chạy sau mỗi phương thức test |
-| `@BeforeClass` | Chạy một lần trước các test trong lớp |
-| `@AfterClass` | Chạy một lần sau các test trong lớp |
-| `@Ignore` | Tạm bỏ qua test hoặc lớp test |
-| `@RunWith` | Chọn runner JUnit tùy chỉnh |
+| `@Test` | Marks a test method |
+| `@Before` | Runs before each test method |
+| `@After` | Runs after each test method |
+| `@BeforeClass` | Runs once before tests in the class |
+| `@AfterClass` | Runs once after tests in the class |
+| `@Ignore` | Temporarily skips a test or test class |
+| `@RunWith` | Selects a custom JUnit runner |
 
-JUnit 4 cũng hỗ trợ các lớp JUnit 3 kế thừa TestCase. Ant có thể chạy các test JUnit 4 thuần dùng annotation mà không cần bọc bằng `JUnit4TestAdapter`.
+JUnit 4 also supports JUnit 3 classes that extend TestCase. Ant can run pure annotation-based JUnit 4 tests without needing to wrap them with `JUnit4TestAdapter`.
 
-## 2. Chuẩn bị thư viện cho task junit
+## 2. Preparing libraries for the junit task
 
-Task `<junit>` là task tùy chọn của Ant và phụ thuộc vào thư viện ngoài. Cần có:
+The `<junit>` task is an Ant optional task and depends on external libraries. You need:
 
-- `ant-junit.jar`: chứa phần tích hợp JUnit của Ant.
-- `junit.jar`: thư viện JUnit tương ứng với phiên bản test đang dùng.
-- Các thư viện phụ thuộc khác của phiên bản JUnit đã chọn, nếu có; ví dụ JUnit 4.13.2 thường được dùng cùng Hamcrest.
+- `ant-junit.jar`: contains Ant's JUnit integration.
+- `junit.jar`: JUnit library matching the test version being used.
+- Other dependencies of the chosen JUnit version, if any; for example, JUnit 4.13.2 is typically used with Hamcrest.
 
-Có một số cách cung cấp các JAR này cho Ant:
+There are several ways to provide these JARs to Ant:
 
-1. Đặt cả `ant-junit.jar` và JUnit JAR trong thư mục `ANT_HOME/lib`.
-2. Thêm cả hai JAR vào classpath môi trường hoặc dùng tùy chọn `-lib` khi gọi Ant.
-3. Khai báo classpath trong phần `taskdef` của buildfile để Ant nạp task tùy chọn.
-4. Từ Ant 1.7, có thể giữ `ant-junit.jar` ở vị trí mặc định trong `ANT_HOME/lib` và đưa JUnit JAR vào classpath lồng bên trong task `<junit>`.
+1. Place both `ant-junit.jar` and the JUnit JAR in the `ANT_HOME/lib` directory.
+2. Add both JARs to the environment classpath or use the `-lib` option when invoking Ant.
+3. Declare the classpath in the buildfile's `taskdef` section so Ant loads the optional task.
+4. Starting from Ant 1.7, you can keep `ant-junit.jar` in its default location in `ANT_HOME/lib` and put the JUnit JAR in a nested classpath inside the `<junit>` task.
 
-Ví dụ gọi Ant với thư viện bổ sung:
+Example invoking Ant with additional libraries:
 
 ~~~bash
 ant -lib lib/ant-junit.jar -lib lib/junit-4.13.2.jar test
 ~~~
 
-Tên file và đường dẫn cần thay theo phiên bản thư viện thực tế. Nếu dùng JUnit 4.13.2 và cần các API assertion dựa trên Hamcrest, hãy đưa JAR Hamcrest tương ứng vào classpath của test.
+File names and paths should be adjusted to the actual library versions. If using JUnit 4.13.2 and Hamcrest-based assertion APIs are needed, include the corresponding Hamcrest JAR on the test classpath.
 
-**Phân biệt hai classpath:** Ant phải tìm được task implementation `ant-junit.jar` để nhận biết phần tử `<junit>`; còn classpath lồng trong task cung cấp JUnit và các lớp mà test cần khi chạy. Khi dùng fork, classpath đó cũng được truyền cho JVM con theo cấu hình của task.
+**Distinguishing the two classpaths:** Ant must be able to find the task implementation `ant-junit.jar` to recognize the `<junit>` element; meanwhile, the nested classpath inside the task provides JUnit and the classes tests need at runtime. When using fork, that classpath is also passed to the child JVM as configured by the task.
 
-Nếu Ant báo không nhận diện được task `junit`, hãy kiểm tra `ant-junit.jar`. Nếu task đã chạy nhưng báo không tìm thấy `org.junit.Test` hoặc `junit.framework.TestCase`, hãy kiểm tra JUnit JAR trong classpath test.
+If Ant reports that it does not recognize the `junit` task, check `ant-junit.jar`. If the task runs but reports that `org.junit.Test` or `junit.framework.TestCase` cannot be found, check the JUnit JAR on the test classpath.
 
-## 3. Chuẩn bị cấu trúc thư mục và classpath
+## 3. Preparing directory structure and classpath
 
-Một dự án Java có thể tổ chức mã nguồn và test như sau:
+A Java project can organize sources and tests as follows:
 
 ~~~text
 inventory/
@@ -152,7 +152,7 @@ inventory/
     └── reports/
 ~~~
 
-Khai báo các property và Path:
+Declaring properties and Paths:
 
 ~~~xml
 <project name="inventory" default="test" basedir=".">
@@ -179,17 +179,17 @@ Khai báo các property và Path:
 </project>
 ~~~
 
-Classpath biên dịch test cần có:
+The test compile classpath needs:
 
-- Thư mục lớp ứng dụng để test gọi được mã cần kiểm thử.
-- JUnit để compiler nhận biết TestCase, annotation và assertion.
-- Các thư viện khác mà test hoặc ứng dụng phụ thuộc.
+- The application classes directory so tests can call the code under test.
+- JUnit so the compiler recognizes TestCase, annotations, and assertions.
+- Other libraries that tests or the application depend on.
 
-Classpath chạy test cũng cần thư mục chứa các lớp test đã biên dịch. Tách hai Path theo mục đích giúp tránh nhầm lẫn giữa compile-time và runtime.
+The test runtime classpath also needs the directory containing compiled test classes. Separating the two Paths by purpose helps avoid confusion between compile-time and runtime.
 
-## 4. Biên dịch mã nguồn ứng dụng và test trước khi chạy
+## 4. Compiling application and test sources before running
 
-Task `<junit>` chạy các lớp đã được biên dịch. Vì vậy, build thường có target biên dịch ứng dụng, target biên dịch test và target chạy test.
+The `<junit>` task runs already-compiled classes. Therefore, the build usually has a target to compile the application, a target to compile tests, and a target to run tests.
 
 ~~~xml
 <target name="compile">
@@ -213,13 +213,13 @@ Task `<junit>` chạy các lớp đã được biên dịch. Vì vậy, build th
 </target>
 ~~~
 
-Target compile-test phụ thuộc compile, nên mã ứng dụng được biên dịch trước. Sau đó, javac biên dịch test với classpath có lớp ứng dụng và thư viện JUnit.
+The compile-test target depends on compile, so application code is compiled first. Then, javac compiles tests with a classpath containing application classes and JUnit libraries.
 
-Nếu test sử dụng thư viện khác, hãy thêm các JAR đó vào Path phù hợp. Với dự án nhiều module, classpath cần chứa cả output của các module mà test tham chiếu.
+If tests use other libraries, add those JARs to the appropriate Path. For multi-module projects, the classpath also needs to include the outputs of modules referenced by tests.
 
-## 5. Chạy một lớp test bằng nested element test
+## 5. Running a single test class using the nested test element
 
-Task `<junit>` có thể chạy một lớp test cụ thể bằng nested element `<test>`.
+The `<junit>` task can run a specific test class using the nested `<test>` element.
 
 ~~~xml
 <target name="test-one" depends="compile-test">
@@ -239,21 +239,21 @@ Task `<junit>` có thể chạy một lớp test cụ thể bằng nested elemen
 </target>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `fork="true"` chạy test trong JVM riêng.
-- `printsummary="yes"` in thống kê ngắn.
-- `haltonfailure="yes"` làm build thất bại nếu có test thất bại hoặc lỗi.
-- `classpath` cung cấp lớp ứng dụng, lớp test và thư viện cần thiết.
-- Formatter plain hiển thị kết quả trên console vì `usefile="false"`.
-- Formatter XML tạo báo cáo có thể được CI hoặc công cụ khác đọc.
-- `test` chỉ định tên đầy đủ của lớp test.
+- `fork="true"` runs tests in a separate JVM.
+- `printsummary="yes"` prints a short summary.
+- `haltonfailure="yes"` fails the build if there is a test failure or error.
+- `classpath` provides application classes, test classes, and required libraries.
+- The plain formatter displays results on the console because `usefile="false"`.
+- The XML formatter generates reports readable by CI or other tools.
+- `test` specifies the fully qualified name of the test class.
 
-Nếu muốn chạy JUnit 3, có thể thay tên lớp thành `com.example.CalculatorTest`. Cùng một task có thể chạy lớp JUnit 3 hoặc JUnit 4 miễn classpath và cấu trúc test phù hợp.
+If you want to run JUnit 3, you can change the class name to `com.example.CalculatorTest`. The same task can run JUnit 3 or JUnit 4 classes as long as the classpath and test structure match.
 
-## 6. Chạy nhiều test bằng batchtest
+## 6. Running multiple tests with batchtest
 
-Khi dự án có nhiều lớp test, khai báo từng `<test>` sẽ dài. Nested element `<batchtest>` cho phép Ant thu thập test từ một hoặc nhiều resource collection, thường là FileSet.
+When a project has many test classes, declaring each `<test>` individually gets verbose. The nested `<batchtest>` element lets Ant collect tests from one or more resource collections, usually a FileSet.
 
 ~~~xml
 <target name="test-all" depends="compile-test">
@@ -278,21 +278,21 @@ Khi dự án có nhiều lớp test, khai báo từng `<test>` sẽ dài. Nested
 </target>
 ~~~
 
-Ant quét thư mục build.test, tìm các lớp khớp mẫu và chuyển chúng thành tên lớp test để chạy. Mẫu `**/*Test.class` thường phù hợp với quy ước đặt tên test.
+Ant scans the build.test directory, finds classes matching the pattern, and converts them into test class names to run. The `**/*Test.class` pattern usually fits test naming conventions.
 
-Ví dụ, FileSet có thể tìm:
+For example, the FileSet might find:
 
 - `com/example/CalculatorTest.class`
 - `com/example/CalculatorJUnit4Test.class`
 - `com/example/service/OrderServiceTest.class`
 
-Không nên đưa lớp tiện ích hoặc lớp abstract không phải test vào tập quét. Dùng include/exclude rõ ràng để tránh Ant cố chạy những lớp không có test.
+Do not include utility classes or abstract non-test classes in the scan set. Use explicit includes/excludes to prevent Ant from trying to run classes that contain no tests.
 
-### 6.1. Kết hợp test và batchtest
+### 6.1. Combining test and batchtest
 
-Một task `<junit>` có thể chứa cả nested element `<test>` và `<batchtest>`. Cách này hữu ích khi muốn chạy một số lớp đặc biệt riêng, đồng thời quét phần test còn lại.
+A single `<junit>` task can contain both nested `<test>` and `<batchtest>` elements. This is useful when you want to run certain special classes individually while scanning the remaining tests.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <junit fork="true" printsummary="yes">
@@ -310,20 +310,20 @@ Ví dụ:
 </junit>
 ~~~
 
-Ở đây, SmokeTest được chạy riêng, còn batchtest chạy các lớp khác. Loại SmokeTest khỏi FileSet để tránh chạy hai lần.
+Here, SmokeTest is run individually, while batchtest runs the other classes. Exclude SmokeTest from the FileSet to avoid running it twice.
 
-## 7. Cấu hình formatter và báo cáo
+## 7. Configuring formatters and reports
 
-Formatter quyết định cách kết quả test được trình bày. Ant có các formatter dựng sẵn:
+Formatters determine how test results are presented. Ant has built-in formatters:
 
-| Formatter | Nội dung |
+| Formatter | Content |
 |---|---|
-| plain | Báo cáo văn bản với thống kê và thông tin lỗi |
-| brief | Chỉ hiển thị chi tiết cho các test thất bại |
-| xml | Báo cáo XML phù hợp cho công cụ CI và xử lý tự động |
-| failure | Thu thập các test thất bại để tạo lớp có thể chạy lại, từ Ant 1.8.0 |
+| plain | Text report with statistics and error details |
+| brief | Shows details only for failing tests |
+| xml | XML report suitable for CI tools and automated processing |
+| failure | Collects failing tests to generate a class that can be rerun, since Ant 1.8.0 |
 
-Ví dụ dùng plain trên console và XML ra file:
+Example using plain to console and XML to files:
 
 ~~~xml
 <junit fork="true" printsummary="yes">
@@ -340,35 +340,35 @@ Ví dụ dùng plain trên console và XML ra file:
 </junit>
 ~~~
 
-Nếu không đặt `usefile="false"`, formatter mặc định ghi kết quả ra file. Với XML formatter, Ant tạo báo cáo cho từng lớp test trong thư mục todir.
+If `usefile="false"` is not set, the formatter writes results to a file by default. With the XML formatter, Ant creates a report for each test class in the todir directory.
 
-Một số thuộc tính hữu ích:
+Useful attributes:
 
-- `printsummary`: in thống kê ngắn cho từng testcase; có thể dùng `on`, `off` hoặc `withOutAndErr`.
-- `showoutput`: gửi output từ test vào log của Ant ngoài việc chuyển cho formatter.
-- `outputtoformatters`: quyết định output test có được gửi đến formatter hay không.
-- `todir`: thư mục lưu báo cáo cho test hoặc batchtest.
-- `outfile`: tên cơ sở của file kết quả cho một test cụ thể.
+- `printsummary`: prints short statistics for each testcase; can use `on`, `off`, or `withOutAndErr`.
+- `showoutput`: sends test output to Ant's log in addition to passing it to formatters.
+- `outputtoformatters`: controls whether test output is sent to formatters.
+- `todir`: directory storing reports for a test or batchtest.
+- `outfile`: base name of the result file for a specific test.
 
-Nếu test in nhiều dữ liệu qua System.out hoặc System.err, cân nhắc `showoutput="true"`. Mặc định output của test chủ yếu được gửi cho formatter, không nhất thiết xuất hiện trực tiếp trên console.
+If tests print a lot of data via System.out or System.err, consider `showoutput="true"`. By default, test output is primarily sent to formatters and does not necessarily appear directly on the console.
 
-## 8. Xử lý test failure và test error
+## 8. Handling test failures and test errors
 
-JUnit phân biệt assertion thất bại với lỗi phát sinh trong quá trình chạy:
+JUnit distinguishes assertion failures from errors raised during execution:
 
-- **Failure:** một assertion không đúng, ví dụ kết quả thực tế khác kết quả mong đợi.
-- **Error:** test gặp exception hoặc lỗi ngoài kết quả assertion, ví dụ lỗi khởi tạo đối tượng hoặc lỗi môi trường.
+- **Failure:** an assertion did not hold, e.g., actual result differed from expected result.
+- **Error:** the test encountered an exception or error outside assertion results, such as an object initialization failure or environment error.
 
-Task `<junit>` có các thuộc tính:
+The `<junit>` task has the attributes:
 
-| Thuộc tính | Ý nghĩa | Mặc định |
+| Attribute | Meaning | Default |
 |---|---|---|
-| haltonfailure | Dừng build khi có test thất bại; error cũng được xem là failure | false |
-| haltonerror | Dừng build khi có error trong test | false |
-| failureproperty | Đặt property khi có failure; error cũng được tính | Không đặt |
-| errorproperty | Đặt property khi có error | Không đặt |
+| haltonfailure | Stop build when a test fails; errors are also treated as failures | false |
+| haltonerror | Stop build when an error occurs in a test | false |
+| failureproperty | Set a property when a failure occurs; errors also count | Not set |
+| errorproperty | Set a property when an error occurs | Not set |
 
-Đối với CI, có thể cấu hình dừng ngay khi test lỗi:
+For CI, you can configure it to stop immediately when a test fails:
 
 ~~~xml
 <junit fork="true"
@@ -385,7 +385,7 @@ Task `<junit>` có các thuộc tính:
 </junit>
 ~~~
 
-Nếu muốn thực hiện thêm bước dọn dẹp hoặc thu thập log trước khi làm build thất bại, hãy không dừng ngay trong task. Thay vào đó, đặt failureproperty và errorproperty:
+If you want to run additional cleanup or log collection steps before failing the build, do not halt immediately inside the task. Instead, set failureproperty and errorproperty:
 
 ~~~xml
 <junit fork="true"
@@ -402,27 +402,27 @@ Nếu muốn thực hiện thêm bước dọn dẹp hoặc thu thập log trư�
     </batchtest>
 </junit>
 
-<!-- Có thể thực hiện các bước thu thập log hoặc cleanup ở đây. -->
+<!-- Log collection or cleanup steps can be executed here. -->
 
 <fail if="tests.failed"
       message="JUnit tests failed or produced errors." />
 ~~~
 
-Property failureproperty được đặt khi có failure; error cũng được tính là failure. errorproperty giúp phân biệt trường hợp lỗi riêng. Vì property Ant có tính bất biến, nên dùng tên property mới cho mỗi lần chạy trong cùng một project nếu cần theo dõi kết quả độc lập.
+The failureproperty property is set when a failure occurs; errors are also counted as failures. errorproperty helps distinguish the error case separately. Because Ant properties are immutable, use a fresh property name for each run within the same project if you need to track results independently.
 
-## 9. Khi nào nên fork test?
+## 9. When should tests be forked?
 
-Mặc định, `fork="false"`: test chạy trong JVM của Ant. Đặt `fork="true"` để chạy trong JVM riêng.
+By default, `fork="false"`: tests run in Ant's JVM. Set `fork="true"` to run in a separate JVM.
 
-Fork hữu ích khi:
+Forking is useful when:
 
-- Test hoặc thư viện test có thể gọi System.exit() hay Runtime.exit().
-- Muốn cô lập static state hoặc thay đổi system property giữa các lần chạy.
-- Cần đặt timeout hoặc giới hạn bộ nhớ cho JVM test.
-- Muốn chọn JVM chạy test bằng thuộc tính jvm.
-- Một test có thể gây treo hoặc làm hỏng JVM.
+- Tests or test libraries might call System.exit() or Runtime.exit().
+- You want to isolate static state or system property changes between runs.
+- You need to set a timeout or memory limit for the test JVM.
+- You want to choose the JVM running tests using the jvm attribute.
+- A test might hang or crash the JVM.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <junit fork="true"
@@ -437,21 +437,21 @@ Ví dụ:
 </junit>
 ~~~
 
-Trong ví dụ, JVM test có giới hạn heap tối đa 1 GB và timeout 120.000 ms. Timeout chỉ có tác dụng khi fork=true.
+In the example, the test JVM has a maximum heap limit of 1 GB and a timeout of 120,000 ms. Timeout only takes effect when fork=true.
 
-Thuộc tính `forkmode` điều khiển số JVM được tạo khi fork:
+The `forkmode` attribute controls how many JVMs are created when forking:
 
-- `perTest`: tạo JVM riêng cho từng lớp test; đây là mặc định.
-- `perBatch`: tạo JVM cho từng batchtest và một JVM cho các test khai báo riêng.
-- `once`: cố gắng dùng một JVM cho tất cả test có cấu hình tương thích.
+- `perTest`: creates a separate JVM for each test class; this is the default.
+- `perBatch`: creates a JVM for each batchtest and one JVM for individually declared tests.
+- `once`: attempts to use a single JVM for all tests with compatible settings.
 
-Dù chọn once, Ant vẫn có thể phải tạo nhiều JVM nếu các test có thiết lập khác nhau về error/failure handling hoặc filtertrace. Nếu dùng threads để chạy song song, test phải được fork với forkmode phù hợp; khả năng threads có từ Ant 1.9.4.
+Even when choosing once, Ant may still have to create multiple JVMs if tests have differing settings for error/failure handling or filtertrace. If using threads to run in parallel, tests must be forked with an appropriate forkmode; the threads capability has been available since Ant 1.9.4.
 
-Fork có chi phí khởi động JVM. Với test nhanh và đơn giản, chạy trong JVM Ant có thể nhanh hơn; với test cần cô lập, timeout hoặc kiểm soát bộ nhớ, fork thường an toàn hơn.
+Forking incurs JVM startup overhead. For fast and simple tests, running in Ant's JVM can be faster; for tests requiring isolation, timeouts, or memory control, forking is usually safer.
 
-## 10. Ví dụ hoàn chỉnh: biên dịch và chạy cả JUnit 3 lẫn JUnit 4
+## 10. Complete example: compiling and running both JUnit 3 and JUnit 4
 
-Buildfile sau minh họa một pipeline đơn giản:
+The following buildfile illustrates a simple pipeline:
 
 ~~~xml
 <project name="calculator" default="test" basedir=".">
@@ -521,89 +521,88 @@ Buildfile sau minh họa một pipeline đơn giản:
 </project>
 ~~~
 
-Trước khi chạy, bảo đảm:
+Before running, ensure:
 
-- `ant-junit.jar` và JUnit JAR có thể được Ant nạp.
-- JUnit và Hamcrest JAR đúng với phiên bản test được dùng.
-- Mã ứng dụng đã biên dịch vào build/classes.
-- Mã test được biên dịch vào build/test-classes.
+- `ant-junit.jar` and the JUnit JAR can be loaded by Ant.
+- JUnit and Hamcrest JARs match the test version being used.
+- Application code has been compiled into build/classes.
+- Test code is compiled into build/test-classes.
 
-Chạy toàn bộ quy trình:
+Run the entire workflow:
 
 ~~~bash
 ant clean test
 ~~~
 
-Ant xóa output cũ, biên dịch ứng dụng, biên dịch test, rồi quét lớp test và chạy chúng. Kết quả văn bản hiển thị trên console; báo cáo XML được ghi vào build/reports/junit.
+Ant deletes old outputs, compiles the application, compiles tests, then scans test classes and runs them. Plain text results appear on the console; XML reports are written into build/reports/junit.
 
-Nếu chỉ muốn chạy một lớp test, thay batchtest bằng:
+If you only want to run one test class, replace batchtest with:
 
 ~~~xml
 <test name="com.example.CalculatorJUnit4Test"
       todir="${reports.dir}" />
 ~~~
 
-## 11. JUnit 3/4 và JUnit 5
+## 11. JUnit 3/4 and JUnit 5
 
-Task `<junit>` được thiết kế cho JUnit 3 và JUnit 4. Nó hỗ trợ các test JUnit 4 thuần dùng annotation, nhưng không phải runner cho JUnit Platform của JUnit 5.
+The `<junit>` task is designed for JUnit 3 and JUnit 4. It supports pure annotation-based JUnit 4 tests, but is not a runner for JUnit 5's JUnit Platform.
 
-Nếu dự án dùng JUnit 5 (Jupiter), hãy xem task `<junitlauncher>` của Ant, được bổ sung từ Ant 1.10.3. Không nên cố đưa JUnit 5 engine vào task `<junit>` và kỳ vọng task tự chạy các annotation `org.junit.jupiter.api.Test`.
+If a project uses JUnit 5 (Jupiter), look at Ant's `<junitlauncher>` task, added in Ant 1.10.3. Do not try to put the JUnit 5 engine into the `<junit>` task and expect the task to automatically run `org.junit.jupiter.api.Test` annotations.
 
-Với dự án đang dùng JUnit 3 hoặc JUnit 4, task `<junit>` vẫn là cách tích hợp trực tiếp với Ant. Nếu đang chuyển sang JUnit 5, nên lập kế hoạch thay đổi runner và dependency riêng.
+For projects using JUnit 3 or JUnit 4, the `<junit>` task remains the direct way to integrate with Ant. If migrating to JUnit 5, plan separate runner and dependency changes.
 
-## 12. Những lỗi thường gặp
+## 12. Common errors
 
-### 12.1. Ant không nhận diện task junit
+### 12.1. Ant does not recognize the junit task
 
-Lỗi thường do `ant-junit.jar` chưa được thêm vào classpath của Ant. Đưa JAR vào ANT_HOME/lib, dùng -lib hoặc khai báo taskdef với classpath phù hợp.
+The error is usually because `ant-junit.jar` has not been added to Ant's classpath. Put the JAR into ANT_HOME/lib, use -lib, or declare a taskdef with the appropriate classpath.
 
-### 12.2. Không tìm thấy junit.framework.TestCase hoặc org.junit.Test
+### 12.2. junit.framework.TestCase or org.junit.Test not found
 
-Task đã được nạp nhưng JUnit JAR chưa có trong classpath phù hợp. Kiểm tra nested classpath của `<junit>` và classpath khi biên dịch test.
+The task was loaded, but the JUnit JAR is missing from the appropriate classpath. Check the nested classpath of `<junit>` and the test compilation classpath.
 
-### 12.3. Test không được tìm thấy trong batchtest
+### 12.3. Tests are not found in batchtest
 
-Kiểm tra thư mục todir/Fileset thực tế, mẫu include và tên file .class. Batchtest phải quét output đã biên dịch, không phải một thư mục rỗng hoặc nhầm với thư mục mã nguồn.
+Check the actual todir/FileSet directory, include pattern, and `.class` file names. Batchtest must scan compiled outputs, not an empty directory or mistakenly the source code directory.
 
-### 12.4. Lớp test được tìm thấy nhưng báo lỗi NoClassDefFoundError
+### 12.4. Test class is found but reports NoClassDefFoundError
 
-Classpath chạy test thiếu lớp ứng dụng hoặc thư viện mà test phụ thuộc. Hãy thêm output của ứng dụng và các JAR cần thiết vào test.runtime.classpath.
+The test runtime classpath is missing application classes or libraries that the tests depend on. Add the application output and required JARs to test.runtime.classpath.
 
-### 12.5. Test failure không làm build thất bại
+### 12.5. Test failure does not fail the build
 
-Mặc định haltonfailure và haltonerror đều tắt. Đặt chúng thành true nếu muốn task dừng build ngay khi test lỗi; hoặc dùng failureproperty/errorproperty và task fail ở bước sau.
+By default, haltonfailure and haltonerror are off. Set them to true if you want the task to stop the build immediately when tests fail; or use failureproperty/errorproperty and the fail task in a later step.
 
-### 12.6. Output của test không xuất hiện trên console
+### 12.6. Test output does not appear on the console
 
-Mặc định output được gửi cho formatter, không nhất thiết được ghi vào log Ant. Dùng formatter phù hợp, usefile="false" hoặc showoutput="true" nếu cần xem output trực tiếp.
+By default, output is sent to formatters and is not necessarily written to Ant's log. Use an appropriate formatter, usefile="false", or showoutput="true" if you need to see output directly.
 
-### 12.7. Test gọi System.exit làm kết thúc Ant
+### 12.7. Test calls System.exit and terminates Ant
 
-Chạy test trong JVM riêng bằng fork="true" để việc gọi System.exit không kết thúc JVM điều phối build.
+Run tests in a separate JVM using fork="true" so calling System.exit does not terminate the JVM orchestrating the build.
 
-## 13. Thực hành tốt
+## 13. Best practices
 
-- **Tách source và output test.** Dùng src/test/java và build/test-classes để không trộn mã test với artifact ứng dụng.
-- **Quản lý dependency JUnit rõ ràng.** Cung cấp ant-junit.jar cho Ant và JUnit JAR cho test classpath.
-- **Dùng tên lớp có quy ước.** Các tên như *Test giúp batchtest chọn lớp test dễ dàng.
-- **Dùng test cho một lớp và batchtest cho nhiều lớp.** Chọn phạm vi phù hợp với mục đích chạy.
-- **Tạo báo cáo XML trong CI.** Dùng formatter type="xml" và thư mục todir ổn định.
-- **Bật haltonfailure cho pipeline cần kết quả nghiêm ngặt.** Nếu cần cleanup sau test, dùng failureproperty/errorproperty rồi fail ở bước cuối.
-- **Fork khi cần cô lập.** Dùng fork cho System.exit, timeout, giới hạn heap hoặc môi trường test riêng.
-- **Không quét mọi lớp trong output.** Dùng include/exclude để tránh chạy helper hoặc abstract test class.
-- **Giữ classpath compile và runtime đồng bộ.** Test có thể biên dịch được nhưng vẫn lỗi khi chạy nếu thiếu dependency.
-- **Dùng đúng runner theo thế hệ JUnit.** Task junit dành cho JUnit 3/4; JUnit 5 cần JUnit Platform runner như junitlauncher.
+- **Separate test sources and outputs.** Use src/test/java and build/test-classes to avoid mixing test code with application artifacts.
+- **Manage JUnit dependencies explicitly.** Provide ant-junit.jar to Ant and the JUnit JAR to the test classpath.
+- **Use naming conventions for classes.** Names like *Test help batchtest select test classes easily.
+- **Use test for one class and batchtest for multiple classes.** Choose the scope matching the run's purpose.
+- **Generate XML reports in CI.** Use formatter type="xml" and a stable todir directory.
+- **Enable haltonfailure for pipelines needing strict results.** If cleanup is needed after tests, use failureproperty/errorproperty and fail at the end.
+- **Fork when isolation is needed.** Use fork for System.exit, timeouts, heap limits, or isolated test environments.
+- **Do not scan all classes in output.** Use include/exclude to avoid running helpers or abstract test classes.
+- **Keep compile and runtime classpaths synchronized.** Tests can compile successfully yet still fail at runtime if dependencies are missing.
+- **Use the right runner for the JUnit generation.** The junit task is for JUnit 3/4; JUnit 5 needs a JUnit Platform runner such as junitlauncher.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Task `<junit>` của Apache Ant chạy được cả test JUnit 3 kế thừa `TestCase` và test JUnit 4 dùng annotation `@Test`. Để sử dụng, Ant cần nạp được `ant-junit.jar`, test cần JUnit JAR trong classpath, và mã ứng dụng cùng mã test phải được biên dịch trước khi chạy.
+Apache Ant's `<junit>` task can run both JUnit 3 tests extending `TestCase` and JUnit 4 tests using the `@Test` annotation. To use it, Ant must be able to load `ant-junit.jar`, tests need the JUnit JAR on the classpath, and both application code and test code must be compiled before running.
 
-Dùng nested element `<test>` để chạy một lớp, hoặc `<batchtest>` để quét nhiều lớp theo mẫu. Formatter tạo báo cáo văn bản hoặc XML; haltonfailure, haltonerror và các property tương ứng kiểm soát cách build phản ứng với kết quả. Chọn fork khi cần JVM riêng, timeout hoặc giới hạn bộ nhớ. Với JUnit 5, dùng task JUnit Platform phù hợp thay vì task junit truyền thống.
+Use the nested `<test>` element to run a single class, or `<batchtest>` to scan multiple classes by pattern. Formatters generate plain text or XML reports; haltonfailure, haltonerror, and the corresponding properties control how the build reacts to results. Choose fork when a separate JVM, timeout, or memory limit is needed. For JUnit 5, use the appropriate JUnit Platform task instead of the traditional junit task.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant JUnit Task](https://ant.apache.org/manual/Tasks/junit.html)
 - [Apache Ant JUnitLauncher Task](https://ant.apache.org/manual/Tasks/junitlauncher.html)
 - [JUnit 4.13.2 Documentation](https://junit.org/junit4/)
 - [JUnit 4.13.2 API](https://junit.org/junit4/javadoc/4.13.2/)
-

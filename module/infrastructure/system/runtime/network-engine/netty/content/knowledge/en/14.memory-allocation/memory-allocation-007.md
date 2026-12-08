@@ -1,52 +1,52 @@
-# Dung lượng buffer, phân mảnh và chi phí giữ buffer lớn
+# Buffer Capacity, Fragmentation, and the Cost of Retaining Large Buffers
 
-Trong chương **Cấp phát bộ nhớ** của mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, hiệu năng của TCP/UDP server không chỉ phụ thuộc vào số thread `EventLoop` hay tốc độ codec. Một ứng dụng có thể có rất ít byte dữ liệu *đang sử dụng* nhưng lại giữ một lượng lớn heap/direct memory vì chọn buffer quá rộng, mở rộng capacity không kiểm soát, giữ các view/slice quá lâu hoặc tích tụ message trong các hàng đợi bất đồng bộ.
+In the **Memory Allocation** chapter of the **`RUNTIME_NETWORK_ENGINE_NETTY`** module, TCP/UDP server performance does not depend solely on `EventLoop` thread count or codec speed. An application may have very few bytes *actively in use* yet retain massive heap/direct memory because it chose oversized buffers, expanded capacity uncontrollably, held views/slices for too long, or accumulated messages in asynchronous queues.
 
-Ba câu hỏi thường bị trộn lẫn là:
+Three questions are frequently conflated:
 
-1. **Dung lượng logic:** một `ByteBuf` có bao nhiêu byte *đọc được*, bao nhiêu byte *có thể ghi*, và `capacity()` hiện tại là bao nhiêu?
-2. **Chi phí cấp phát:** allocator có thể phải dành nhiều vùng nhớ hơn dung lượng logic do pooling, size class, căn chỉnh, chunk và bộ nhớ dự phòng.
-3. **Chi phí giữ sống:** một reference nhỏ như `retainedSlice(0, 32)` có thể kéo dài vòng đời của **vùng nhớ lớn** mà nó tham chiếu, dù bản thân message chỉ còn 32 byte có ích.
+1. **Logical capacity:** how many *readable* bytes, how many *writable* bytes, and what current `capacity()` does a `ByteBuf` have?
+2. **Allocation overhead:** the allocator may have to reserve more memory than the logical capacity due to pooling, size classes, alignment, chunks, and reserve memory.
+3. **Retention cost:** a tiny reference such as `retainedSlice(0, 32)` can prolong the lifetime of the **large memory region** it references, even though the message itself only has 32 useful bytes left.
 
-> **Điểm cốt lõi:** Đừng dùng riêng `readableBytes()` hay `refCnt()` để suy ra bộ nhớ thực tế đã được trả cho hệ thống. Hãy quan sát thêm **capacity, cách allocator quản lý backing memory, số buffer đang giữ, thời gian sống và tổng ngân sách byte đang chờ**.
+> **Core takeaway:** Do not rely on `readableBytes()` or `refCnt()` alone to infer how much memory has actually been returned to the system. Also inspect **capacity, how the allocator manages backing memory, retained buffer counts, lifetimes, and total pending byte budgets**.
 
-Bài học gắn với mục tiêu của dịch vụ **RUNTIME_NETWORK_ENGINE_NETTY**: xây client/server mạng bất đồng bộ, xử lý `ChannelPipeline`, codec, `ByteBuf` và reference counting, đồng thời biết dùng backpressure, TLS, kiểm thử `EmbeddedChannel` và **không chặn EventLoop**.
+This lesson connects to the goals of the **`RUNTIME_NETWORK_ENGINE_NETTY`** service: building asynchronous network clients/servers, handling `ChannelPipeline`, codecs, `ByteBuf`, and reference counting, while applying backpressure, TLS, `EmbeddedChannel` testing, and **never blocking the EventLoop**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `readerIndex`, `writerIndex`, `readableBytes`, `capacity`, `maxCapacity` và dung lượng allocator thật sự giữ.
-2. Giải thích internal fragmentation, external fragmentation, memory retention và sự khác nhau giữa **cấp phát nhiều** với **rò rỉ bộ nhớ**.
-3. Hiểu khái quát `PooledByteBufAllocator`, `UnpooledByteBufAllocator`, heap/direct buffer và các size classes mà không phụ thuộc vào tham số nội bộ của một phiên bản cụ thể.
-4. Phân tích vì sao retained slice/duplicate nhỏ có thể **giữ sống parent allocation** lớn.
-5. So sánh `retainedSlice()`, `copy()`, `capacity(int)` và `CompositeByteBuf` về chi phí bộ nhớ, copy và vòng đời.
-6. Đặt giới hạn kích thước frame, inflight byte, số task và pending outbound data cho TCP server.
-7. Đo và giải thích đúng các allocator metrics; tránh coi mức memory sau `release()` không giảm ngay là bằng chứng leak.
-8. Viết và kiểm thử các ví dụ Netty 4.x cho cả **view giữ vùng nhớ** và **copy tách vùng nhớ**.
+1. Distinguish `readerIndex`, `writerIndex`, `readableBytes`, `capacity`, `maxCapacity`, and the memory the allocator actually retains.
+2. Explain internal fragmentation, external fragmentation, memory retention, and the difference between **heavy allocation** and a **memory leak**.
+3. Understand `PooledByteBufAllocator`, `UnpooledByteBufAllocator`, heap/direct buffers, and size classes at a high level without relying on internal parameters of a specific version.
+4. Analyze why a small `retainedSlice`/`duplicate` can **keep a large parent allocation alive**.
+5. Compare `retainedSlice()`, `copy()`, `capacity(int)`, and `CompositeByteBuf` in terms of memory cost, copying, and lifecycle.
+6. Enforce frame size limits, in-flight byte limits, task limits, and pending outbound data caps for TCP servers.
+7. Measure and interpret allocator metrics accurately; avoid treating memory that does not drop immediately after `release()` as proof of a leak.
+8. Write and test Netty 4.x examples for both **memory-retaining views** and **memory-detaching copies**.
 
-## 2. Dung lượng nhìn từ ByteBuf: bốn đại lượng không đồng nghĩa
+## 2. Capacity Seen from ByteBuf: Four Non-Equivalent Quantities
 
-Một `ByteBuf` cung cấp các chỉ số quan trọng:
+A `ByteBuf` exposes key metrics:
 
-- `capacity()`: dung lượng logic hiện thời của buffer.
-- `maxCapacity()`: giới hạn tăng capacity của **buffer đó**, không phải hạn mức toàn ứng dụng.
-- `readerIndex()`: byte tiếp theo sẽ được đọc bằng thao tác đọc tương đối.
-- `writerIndex()`: giới hạn của vùng đã ghi và đọc được.
+- `capacity()`: current logical capacity of the buffer.
+- `maxCapacity()`: growth ceiling for **that buffer**, not an application-wide cap.
+- `readerIndex()`: next byte to be read by relative read operations.
+- `writerIndex()`: boundary of the written and readable region.
 - `readableBytes() = writerIndex - readerIndex`.
 - `writableBytes() = capacity - writerIndex`.
 
 ```text
-ByteBuf (đơn vị byte)
+ByteBuf (unit: bytes)
 0                  readerIndex          writerIndex             capacity
 |-----------------------|======================|------------------------|
-        đã đọc                readable                writable
+         read                  readable                writable
 
                         capacity ≤ maxCapacity
-             (maxCapacity không phải memory budget của server)
+             (maxCapacity is NOT the server's memory budget)
 ```
 
-Ví dụ:
+Example:
 
 ```java
 ByteBuf b = ctx.alloc().buffer(1024, 8192);
@@ -54,7 +54,7 @@ try {
     b.writeBytes(new byte[200]);
     b.skipBytes(150);
 
-    System.out.println(b.capacity());      // 1024 (logic ban đầu).
+    System.out.println(b.capacity());      // 1024 (initial logical).
     System.out.println(b.maxCapacity());   // 8192.
     System.out.println(b.readerIndex());   // 150.
     System.out.println(b.writerIndex());   // 200.
@@ -65,11 +65,11 @@ try {
 }
 ```
 
-Trong ví dụ, chỉ **50 byte đọc được** nhưng `capacity` vẫn 1024 byte. Nếu một thư viện giữ reference tới buffer này, không thể tính chi phí giữ theo 50 byte duy nhất.
+In this example, only **50 bytes are readable**, yet `capacity` remains 1,024 bytes. If a library retains a reference to this buffer, you cannot account for the retention cost as just 50 bytes.
 
-**Lưu ý:** Với pooled buffer, kích thước backing allocation có thể được làm tròn theo size class; `capacity()` là kích thước logic mà buffer báo cho caller, không phải phép đo đầy đủ mức memory allocator đã dành. Các implementation có thể khác nhau; không giả định `capacity()` luôn bằng kích thước allocation vật lý.
+**Note:** For pooled buffers, the backing allocation size may be rounded to a size class; `capacity()` is the logical size the buffer reports to callers, not a complete measurement of memory reserved by the allocator. Implementations can vary; do not assume `capacity()` always equals physical allocation size.
 
-### 2.1. Đã đọc hết không có nghĩa đã trả bộ nhớ
+### 2.1. Having Read Everything Does Not Mean Memory Was Returned
 
 ```java
 ByteBuf b = ctx.alloc().buffer(4096);
@@ -77,37 +77,37 @@ b.writeBytes(payload);
 b.skipBytes(b.readableBytes());
 
 System.out.println(b.readableBytes()); // 0
-System.out.println(b.capacity());      // Capacity vẫn tồn tại.
+System.out.println(b.capacity());      // Capacity still exists.
 ```
 
-Code trên là đoạn trích; `payload` giả định có kích thước phù hợp, và caller vẫn phải `release()` khi không còn dùng buffer.
+The code above is a snippet; `payload` is assumed to be appropriately sized, and the caller must still call `release()` when done with the buffer.
 
-Việc `readerIndex == writerIndex` chỉ cho biết không còn byte đang chờ đọc. Buffer vẫn được giữ, có thể mang capacity lớn và các reference hoặc view khác vẫn đang sống. `clear()` đặt lại chỉ số, **không release bộ nhớ**. Tương tự, `discardReadBytes()` có thể sắp xếp lại nội dung và chỉ số, nhưng **không tự là lời hứa giảm capacity về mức nhỏ nhất**.
+Having `readerIndex == writerIndex` only means no unread bytes remain. The buffer is still retained, may still hold a large capacity, and other references or views may remain alive. `clear()` resets indices; it **does not release memory**. Similarly, `discardReadBytes()` may shift contents and indices, yet **is not a promise to shrink capacity to a minimum**.
 
-### 2.2. `maxCapacity` không phải hạn mức an toàn cho dữ liệu từ mạng
+### 2.2. `maxCapacity` Is Not a Safety Limit for Network Data
 
-`ctx.alloc().buffer(1024, 8 * 1024 * 1024)` cho phép một buffer tăng tới giới hạn lớn theo API. Nó **không** áp hạn mức cho:
+`ctx.alloc().buffer(1024, 8 * 1024 * 1024)` lets one buffer grow up to a large API limit. It **does not** cap:
 
-- Tổng số buffer đang sống của các Channel.
-- Tổng pending outbound bytes.
-- Task/queue của business executor.
-- Buffer của TLS, decoder cumulation hoặc socket kernel.
-- Số connection và số request đồng thời.
+- Total live buffers across Channels.
+- Total pending outbound bytes.
+- Business executor tasks/queues.
+- TLS buffers, decoder cumulation, or kernel sockets.
+- Concurrent connections and concurrent requests.
 
-Cần có **quota ở cấp request, Channel và toàn ứng dụng**. Đặt `maxCapacity` nhỏ có thể giúp ngăn tăng trưởng của *một buffer* nhưng không thay thế giới hạn tổng hệ thống.
+You need **quotas at the request, Channel, and application levels**. A small `maxCapacity` helps stop *one buffer* from growing, but does not replace system-wide limits.
 
-## 3. Cấp phát thực tế: heap, direct, pooled và unpooled
+## 3. Practical Allocation: Heap, Direct, Pooled, and Unpooled
 
-Netty có hai hướng memory quan trọng:
+Netty has two key memory dimensions:
 
-| Phân loại | Đặc điểm | Ảnh hưởng cần đo |
+| Classification | Characteristics | Effects to Measure |
 | --- | --- | --- |
-| **Heap ByteBuf** | Backing data nằm trong Java heap hoặc cấu trúc liên quan heap | GC pressure, heap occupancy, copy đến native I/O tùy đường đi |
-| **Direct ByteBuf** | Backing data ở off-heap/native memory theo cách của implementation | Direct memory, RSS, vòng đời reference và nguy cơ lỗi ngoài heap |
-| **Pooled allocator** | Tái sử dụng vùng nhớ từ cấu trúc allocator | Ít allocation churn hơn; có memory giữ lại để tái dùng |
-| **Unpooled allocator** | Cấp phát mà không áp dụng cơ chế pool tái sử dụng của Netty cho vùng tương ứng | Chi phí tạo/hủy nhiều lần; memory vẫn có thể chịu quản lý của JVM/OS |
+| **Heap `ByteBuf`** | Backing data sits in Java heap or heap-related structure | GC pressure, heap occupancy, copies to native I/O depending on path |
+| **Direct `ByteBuf`** | Backing data sits in off-heap/native memory per implementation | Direct memory, RSS, reference lifecycle, and off-heap error risks |
+| **Pooled allocator** | Reuses memory regions from allocator structures | Less allocation churn; retains memory for reuse |
+| **Unpooled allocator** | Allocates without applying Netty's pool reuse mechanism for that region | Repeated creation/destruction cost; memory still subject to JVM/OS management |
 
-Một số API quan trọng:
+Key APIs:
 
 ```java
 ByteBufAllocator allocator = ctx.alloc();
@@ -117,9 +117,9 @@ ByteBuf direct = allocator.directBuffer(1024);
 ByteBuf preferred = allocator.buffer(1024);
 
 try {
-    System.out.println(heap.isDirect());   // false với heapBuffer.
-    System.out.println(direct.isDirect()); // true với directBuffer.
-    System.out.println(preferred.isDirect()); // Phụ thuộc allocator.
+    System.out.println(heap.isDirect());   // false for heapBuffer.
+    System.out.println(direct.isDirect()); // true for directBuffer.
+    System.out.println(preferred.isDirect()); // Depends on allocator.
 } finally {
     preferred.release();
     direct.release();
@@ -127,135 +127,135 @@ try {
 }
 ```
 
-Đây là minh họa; phải import `io.netty.buffer.ByteBuf` và `ByteBufAllocator`. `buffer(...)` thường tôn trọng lựa chọn preferred direct/heap của allocator, nên **không cứng hóa kết luận mọi lệnh `buffer()` đều cấp direct**.
+This is illustrative; you must import `io.netty.buffer.ByteBuf` and `ByteBufAllocator`. `buffer(...)` usually honors the allocator's direct/heap preference, so **do not hard-code the assumption that every `buffer()` call allocates direct**.
 
-### 3.1. Không đồng nhất direct memory với Java heap
+### 3.1. Do Not Equate Direct Memory with the Java Heap
 
-Direct buffer có thể tạo áp lực **ngoài Java heap**, nhưng vẫn cần những object wrapper ở Java heap. Vì vậy một ứng dụng có `heapUsed` thấp vẫn có thể tăng RSS hoặc gặp vấn đề về direct memory do những buffer giữ lâu.
+Direct buffers create pressure **outside the Java heap**, while still requiring wrapper objects on the Java heap. Thus, an app with low `heapUsed` can still climb in RSS or hit direct memory errors from long-held buffers.
 
-Ngược lại, vùng pooled đã được deallocate về **allocator pool** chưa chắc được trả về ngay cho OS. Java garbage collector cũng không phải cơ chế quản lý vòng đời chính của những `ByteBuf` reference-counted. Hãy xét **heap, direct, native allocations, memory pool caching và kernel buffers** như những phần khác nhau của tổng footprint.
+Conversely, pooled regions deallocated back to the **allocator pool** are not necessarily returned immediately to the OS. Nor is the Java garbage collector the primary lifecycle mechanism for reference-counted `ByteBuf` instances. Treat **heap, direct, native allocations, memory pool caching, and kernel buffers** as distinct components of total footprint.
 
-### 3.2. Pooling là tái sử dụng, không phải bộ nhớ miễn phí
+### 3.2. Pooling Is Reuse, Not Free Memory
 
-`PooledByteBufAllocator` quản lý các vùng cấp phát để giảm chi phí tạo và hủy byte storage lặp lại. Tùy phiên bản và cấu hình, nó dùng các đơn vị quản lý như arena, chunk, page, size classes và thread-local caches.
+`PooledByteBufAllocator` manages allocation regions to reduce repeated creation and destruction of byte storage. Depending on version and configuration, it uses management units such as arenas, chunks, pages, size classes, and thread-local caches.
 
 ```mermaid
 flowchart TB
-    ALLOC["PooledByteBufAllocator"] --> ARENA["Các arena heap/direct"]
-    ARENA --> CHUNK["Các chunk/vùng cấp phát lớn"]
-    CHUNK --> BLOCK["Vùng phân bổ cho ByteBuf"]
+    ALLOC["PooledByteBufAllocator"] --> ARENA["Heap/direct arenas"]
+    ARENA --> CHUNK["Chunks / large allocation regions"]
+    CHUNK --> BLOCK["Regions assigned to ByteBufs"]
     BLOCK --> A["ByteBuf A, logical capacity"]
     BLOCK --> B["ByteBuf B, logical capacity"]
-    CHUNK --> FREE["Các phần đang rảnh/có thể tái dùng"]
-    ARENA --> CACHE["Caches cho đường cấp phát thường gặp"]
+    CHUNK --> FREE["Free / reusable portions"]
+    ARENA --> CACHE["Caches for common allocation paths"]
 ```
 
-Sơ đồ là **khái niệm**, không bảo đảm mỗi bản Netty 4.1 đều dùng cùng kích thước chunk/page hoặc cùng sơ đồ quản lý chi tiết. Không hard-code kiến trúc allocator bằng những con số quen thuộc từ một bài viết cũ mà chưa kiểm tra phiên bản đang triển khai.
+This diagram is **conceptual**, not a guarantee that every Netty 4.1 release uses identical chunk/page sizes or exact management layouts. Never hard-code allocator assumptions using familiar numbers from an old article without checking your deployed version.
 
-## 4. Ba nhóm vấn đề thường bị gọi chung là “phân mảnh”
+## 4. Three Distinct Issues Often Lumped Under "Fragmentation"
 
-Từ “fragmentation” đôi khi được dùng lẫn cho ba hiện tượng khác nhau. Cần phân biệt để chọn đúng giải pháp.
+The word "fragmentation" is sometimes used loosely for three different phenomena. Distinguish them to pick the right fix.
 
-### 4.1. Internal fragmentation — cấp phát dư bên trong một slot
+### 4.1. Internal Fragmentation — Over-Allocation Inside a Slot
 
-Một request cần 1000 byte nhưng allocator cấp một slot hoặc vùng backing lớn hơn, chẳng hạn theo size class. Phần chênh lệch có thể chưa có dữ liệu ứng dụng nào sử dụng.
+A request needs 1,000 bytes, yet the allocator assigns a larger slot or backing region, e.g., per size class. The difference may hold no application data at all.
 
 ```text
-Yêu cầu logic:       [          1000 byte           ]
-Vùng cấp phát:       [          1000 byte           | phần dư ]
+Logical request:     [          1000 bytes          ]
+Allocated region:    [          1000 bytes          | slack ]
 ```
 
-Nếu có hàng triệu allocation nhỏ, phần dư lặp lại có thể đáng kể. Nhưng kích thước slot thật tùy allocator implementation; không nên suy ra trực tiếp từ `capacity()`.
+Across millions of small allocations, repeated slack can be substantial. However, actual slot sizes depend on the allocator implementation; do not infer them directly from `capacity()`.
 
-### 4.2. External fragmentation — còn tổng byte trống nhưng khó cấp phát vùng cần thiết
+### 4.2. External Fragmentation — Total Free Bytes Exist, Yet Suitable Regions Are Hard to Allocate
 
-Một chunk/arena có thể còn nhiều vùng rảnh nhưng bị xen kẽ với các vùng đang sống. Nếu yêu cầu allocation lớn cần một layout phù hợp, allocator có thể phải dùng một chunk khác hoặc đi đường cấp phát riêng.
+A chunk/arena may still have many free regions interleaved with live allocations. If a large allocation needs a matching contiguous layout, the allocator may have to pick another chunk or take a separate allocation path.
 
 ```text
 Chunk A:
-[ĐANG DÙNG][RẢNH][ĐANG DÙNG][RẢNH][ĐANG DÙNG][RẢNH]
+[IN USE][FREE][IN USE][FREE][IN USE][FREE]
 
-Tổng phần rảnh > 0
-Nhưng chưa chắc có vùng liên tục/size class phù hợp cho yêu cầu mới.
+Total free > 0
+Yet there may not be a contiguous region / matching size class for a new request.
 ```
 
-Pooling và các size classes giảm một số chi phí, nhưng không làm external fragmentation biến mất trong mọi workload. Trộn nhiều cỡ buffer và lifetime rất khác nhau có thể làm mức sử dụng chunk thấp.
+Pooling and size classes reduce certain overheads, yet do not eliminate external fragmentation in all workloads. Mixing wildly different buffer sizes and lifetimes can lower chunk utilization.
 
-### 4.3. Memory retention — byte hữu ích ít nhưng vùng backing còn bị giữ
+### 4.3. Memory Retention — Few Useful Bytes, Yet Large Backing Region Kept Alive
 
-Đây là hiện tượng trọng tâm của bài. Bạn có thể giữ một `ByteBuf` lớn chỉ vì một view/slice nhỏ vẫn đang sống.
+This is the central phenomenon of this lesson. You can keep a huge `ByteBuf` alive merely because a tiny view/slice remains live.
 
 ```text
-Parent allocation 4 MiB:
-[32 byte cần giữ][                 phần còn lại                  ]
-     |
-     └── retainedSlice(0, 32) giữ backing memory sống
+4 MiB parent allocation:
+[32 bytes needed][                 remaining region                  ]
+      |
+      └── retainedSlice(0, 32) keeps backing memory alive
 
-Kích thước dữ liệu hữu ích: 32 B
-Vùng parent chưa thể tái sử dụng: có thể cỡ 4 MiB
+Useful data size: 32 B
+Parent region not yet reusable: potentially ~4 MiB
 ```
 
-Một lượng memory lớn vẫn đang được **giữ hợp lệ theo reference count**, nên leak detector không nhất thiết báo leak. Đây là **retention/over-retention**, không giống “quên release vĩnh viễn”.
+A large amount of memory is **validly retained by reference count**, so the leak detector will not necessarily flag a leak. This is **retention/over-retention**, distinct from "permanently forgetting to release."
 
-### 4.4. Bảng chẩn đoán
+### 4.4. Diagnostic Table
 
-| Hiện tượng | Dấu hiệu | Hướng điều tra |
+| Phenomenon | Signal | Investigation Direction |
 | --- | --- | --- |
-| Internal fragmentation | Nhiều allocation nhỏ, allocator dành nhiều hơn nhu cầu logic | Size distribution, pooling metrics, coalescing/chunking hợp lý |
-| External fragmentation | Pool/chunk còn rảnh nhưng vẫn cần thêm vùng cấp phát | Phân bố lifetime/size classes, active chunks và cache |
-| Giữ parent buffer lớn | `readableBytes` nhỏ nhưng parent capacity/backing memory rất lớn | Slice/duplicate, decoder cumulation, queued references |
-| Memory leak | Reference cuối không được release | Ownership paths, `ResourceLeakDetector`, test cancellation/error |
-| Pool cache giữ memory | Đã release nhưng allocator vẫn giữ vùng rảnh để tái dùng | Chênh lệch memory active và pool reserved, workload sau warm-up |
-| Outbound backlog | Peer đọc chậm làm queued bytes/Channel tăng | Watermarks, `isWritable`, producer rate |
-| Java heap pressure | Nhiều byte[] snapshots/DTO/queue | Heap profiling, GC logs, inflight byte quotas |
+| Internal fragmentation | Many small allocations; allocator reserves more than logical need | Size distributions, pooling metrics, reasonable coalescing/chunking |
+| External fragmentation | Pools/chunks show free space yet still allocate extra regions | Lifetime/size-class distributions, active chunks, and caches |
+| Retaining large parent buffer | `readableBytes` small while parent capacity/backing memory is huge | Slices/duplicates, decoder cumulation, queued references |
+| Memory leak | Final reference is never released | Ownership paths, `ResourceLeakDetector`, cancellation/error tests |
+| Pool cache retaining memory | Released, yet allocator retains free regions for reuse | Gap between active memory and pool reserved, post-warm-up workload |
+| Outbound backlog | Slow-reading peer causes queued bytes/Channels to climb | Watermarks, `isWritable`, producer rate |
+| Java heap pressure | Many `byte[]` snapshots/DTOs/queues | Heap profiling, GC logs, in-flight byte quotas |
 
-**Không dùng mỗi heap dump hoặc một số liệu RSS để quyết định loại lỗi.** Cần phối hợp metrics của allocator, trạng thái Channel, số buffer đang sống, queue và GC/native memory theo môi trường.
+**Never use a heap dump alone or one RSS metric to diagnose the error category.** Correlate allocator metrics, Channel state, live buffer counts, queues, and environment GC/native memory.
 
-## 5. Vì sao một retainedSlice nhỏ có thể rất đắt?
+## 5. Why Can a Tiny retainedSlice Be Very Expensive?
 
-`ByteBuf.slice(index, length)` thường tạo view chia sẻ nội dung buffer gốc **mà không tự tăng reference count**. `retainedSlice(index, length)` tạo một slice được **giữ tham chiếu thích hợp** để tồn tại độc lập hơn về mặt lifetime, nhưng nó vẫn có thể **chia sẻ backing storage** với parent.
+`ByteBuf.slice(index, length)` normally creates a view sharing the original buffer's contents **without incrementing the reference count**. `retainedSlice(index, length)` creates a slice **holding an appropriate reference** to live more independently in lifetime, yet it can still **share backing storage** with the parent.
 
-Các họ API khác nhau:
+Different API families:
 
-| API | Copy byte? | Reference/lifetime | Khi dùng |
+| API | Copies Bytes? | Reference/Lifetime | When to Use |
 | --- | --- | --- | --- |
-| `slice(index, length)` | Thường không | Chia sẻ parent; không tự giữ thêm ownership | Chỉ dùng khi parent chắc chắn còn sống |
-| `retainedSlice(index, length)` | Thường không | Giữ thêm lifetime cho backing storage | Cần view ngắn sống sau callback, có cleanup |
-| `duplicate()` | Thường không | View chỉ số riêng, chia sẻ dữ liệu và reference count theo implementation | Quan sát/đọc đồng thời có kiểm soát |
-| `retainedDuplicate()` | Thường không | Giữ thêm reference/lifetime trên backing storage | Cần cùng nội dung ở bước async nhưng không cần copy |
-| `copy(index, length)` | **Có** | Data copy độc lập về mặt backing bytes | Cần snapshot nhỏ, tránh giữ parent lớn |
-| `readRetainedSlice(length)` | Thường không | Tiêu thụ `readerIndex` nguồn và giữ slice | Decoder tạo frame với hợp đồng ownership rõ |
+| `slice(index, length)` | Usually no | Shares parent; does not add ownership | Only when parent is guaranteed alive |
+| `retainedSlice(index, length)` | Usually no | Retains extra lifetime on backing storage | Needs short-lived view past callback, with cleanup |
+| `duplicate()` | Usually no | Separate indices, shares data and ref count per implementation | Controlled concurrent inspection/reading |
+| `retainedDuplicate()` | Usually no | Retains extra reference/lifetime on backing storage | Same content needed in async step without copying |
+| `copy(index, length)` | **Yes** | Independent copy of backing bytes | Needs small snapshot, avoids pinning large parent |
+| `readRetainedSlice(length)` | Usually no | Advances source `readerIndex` and retains slice | Decoder emitting frames with clear ownership contract |
 
-**Lưu ý:** một số retained derived buffers có cách quản lý `refCnt` riêng ở lớp wrapper, nên không dựa vào con số chính xác của `parent.refCnt()` để suy ra kích thước memory đang pin. Hợp đồng quan trọng là **backing storage vẫn hợp lệ cho retained view** cho tới khi reference cuối liên quan được release.
+**Note:** some retained derived buffers manage `refCnt` independently at the wrapper layer, so do not rely on the exact value of `parent.refCnt()` to infer pinned memory size. The essential contract is that **backing storage remains valid for the retained view** until all related references are released.
 
-### 5.1. Ví dụ: dữ liệu 32 B giữ backing storage 4 MiB
+### 5.1. Example: 32 B of Data Pinning 4 MiB of Backing Storage
 
-Giả sử có 10.000 kết nối, mỗi kết nối giữ một slice 32 B từ một parent allocation 4 MiB:
+Suppose 10,000 connections each keep a 32 B slice from a 4 MiB parent allocation:
 
 ```text
-Dữ liệu hữu ích = 10.000 × 32 B = 320.000 B ≈ 312,5 KiB
+Useful data = 10,000 × 32 B = 320,000 B ≈ 312.5 KiB
 
-Backing allocation bị giữ (minh họa):
-10.000 × 4 MiB = 40.000 MiB ≈ 39,1 GiB
+Pinned backing allocations (illustrative):
+10,000 × 4 MiB = 40,000 MiB ≈ 39.1 GiB
 ```
 
-Con số 39,1 GiB là **ước lượng có điều kiện**, không phải kết quả chắc chắn của mọi allocator: nó giả định mỗi slice thực sự pin một backing allocation riêng cỡ 4 MiB. Trong hệ thống pooled, vùng dùng chung và size classes làm cách hạch toán physical/reserved memory phức tạp hơn. Dù vậy, nguyên lý vẫn rất quan trọng: **số byte hữu ích ít không đồng nghĩa chi phí giữ bộ nhớ ít**.
+The 39.1 GiB figure is a **conditional estimate**, not a guaranteed outcome on every allocator: it assumes each slice pins a distinct ~4 MiB backing allocation. In pooled systems, shared regions and size classes complicate physical/reserved accounting. Even so, the principle stands: **few useful bytes does not mean low memory retention cost**.
 
-### 5.2. Chọn copy khi lifetime khác biệt lớn
+### 5.2. Choose Copy When Lifetimes Differ Greatly
 
-Nếu dữ liệu chỉ dài 32 B nhưng parent có capacity rất lớn và cần giữ lâu, **copy 32 B** thường hợp lý hơn giữ một retained slice tham chiếu đến parent. Chi phí copy vài chục byte thường thấp hơn chi phí giữ một allocation lớn lâu dài.
+If data is only 32 B long while the parent has a huge capacity and needs to live long-term, **copying 32 B** is usually far better than holding a retained slice referencing the parent. Copying a few dozen bytes typically costs far less than pinning a huge allocation long-term.
 
-Ngược lại, với một payload vài MiB cần ghi ngay ra socket mà không giữ quá lâu, retain/view có thể tránh copy đắt; quyết định đúng phụ thuộc **kích thước, lifetime, concurrency, allocator và throughput**.
+Conversely, for a multi-MiB payload written directly to the socket without prolonged retention, retaining/viewing can avoid an expensive copy; the right choice depends on **size, lifetime, concurrency, allocator, and throughput**.
 
-### 5.3. Không “giải phóng” parent bằng cách release nhầm slice
+### 5.3. Do Not "Free" the Parent by Releasing the Wrong Slice
 
-Với retained view, thứ tự an toàn là: giữ reference riêng cho view; release ownership của parent mà caller đang giữ; chỉ tiếp tục dùng view khi reference hợp lệ; cuối cùng release view. **Không** gọi release thêm trên parent nếu đã chuyển ownership, và không gọi release hai lần cho cùng reference.
+With retained views, the safe order is: retain a separate reference for the view; release the parent ownership held by the caller; use the view only while its reference is valid; finally release the view. **Never** call release again on the parent after transferring ownership, and never double-release the same reference.
 
-Nếu dùng `slice()` **không retain**, rồi release parent trước khi đọc slice, bạn có nguy cơ truy cập memory không còn hợp lệ. Cả hai lỗi **use-after-release** và **memory retention** đều bắt nguồn từ việc không ghi rõ quyền sở hữu.
+If you use an **unretained** `slice()` and release the parent before reading the slice, you risk accessing invalid memory. Both **use-after-release** and **memory retention** stem from failing to track ownership explicitly.
 
-## 6. Ví dụ chạy độc lập: retention so với snapshot copy
+## 6. Standalone Runnable Example: Retention vs. Snapshot Copy
 
-Ví dụ Netty 4.1 sau dùng 4 MiB direct ByteBuf, giữ 32 byte đầu bằng `retainedSlice` trong một nhánh và bằng `copy` trong nhánh khác. Nó nhấn mạnh rằng retained slice vẫn dùng backing storage gốc; bản copy tạo một buffer mới độc lập.
+The Netty 4.1 example below uses a 4 MiB direct `ByteBuf`, keeping the first 32 bytes via `retainedSlice` in one branch and via `copy` in another. It highlights that a retained slice still uses the original backing storage, whereas a copy allocates an independent buffer.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -273,7 +273,7 @@ public final class BufferRetentionLab {
         ByteBuf tinyCopy = null;
 
         try {
-            // Chỉ có 32 byte dữ liệu hữu ích để giữ lâu.
+            // Only 32 bytes of useful data to keep long-term.
             big.writeZero(32);
             big.setByte(0, 0x42);
 
@@ -284,16 +284,16 @@ public final class BufferRetentionLab {
             System.out.println("view readable=" + tinyView.readableBytes());
             System.out.println("copy readable=" + tinyCopy.readableBytes());
 
-            // Caller không cần dùng parent nữa.
+            // Caller no longer needs parent.
             big.release();
             big = null;
 
-            // View và bản copy vẫn hợp lệ cho đến khi release riêng.
+            // View and copy remain valid until released individually.
             System.out.println("view first=" + tinyView.getUnsignedByte(0));
             System.out.println("copy first=" + tinyCopy.getUnsignedByte(0));
 
-            // View giữ vòng đời backing memory gốc;
-            // copy không cần giữ parent backing memory.
+            // View keeps original backing memory alive;
+            // copy does not pin parent backing memory.
         } finally {
             if (tinyView != null) {
                 tinyView.release();
@@ -309,18 +309,18 @@ public final class BufferRetentionLab {
 }
 ```
 
-**Điểm quan sát:**
+**Points to observe:**
 
-- `tinyView.capacity()` có thể chỉ 32, **không cho biết** toàn bộ vùng nhớ nó khiến allocator chưa thể tái sử dụng.
-- `tinyCopy` dùng một allocation mới cho dữ liệu hữu ích nhỏ; phần backing parent không cần giữ vì copy.
-- Sau `big.release()`, **không truy cập lại `big`**. Đọc `tinyView` vẫn được vì ta đã tạo retained view hợp lệ; cuối cùng release view đúng một lần.
-- Trong ví dụ, `PooledByteBufAllocator.DEFAULT` có thể tiếp tục giữ chunk/caches cho lần cấp phát sau ngay cả khi mọi reference đã release. **Không** diễn giải việc số liệu allocator không giảm tức thời là rò rỉ.
-- Nếu mục tiêu là một snapshot không bị ảnh hưởng bởi thread khác sửa dữ liệu, **copy** đáng tin hơn view có chung backing bytes.
+- `tinyView.capacity()` may report only 32, **hiding** the entire region it keeps the allocator from reusing.
+- `tinyCopy` uses a new allocation for the small useful data; the parent backing region does not stay pinned for the copy.
+- After `big.release()`, **never access `big` again**. Reading `tinyView` still works because we created a valid retained view; finally release the view once.
+- In this example, `PooledByteBufAllocator.DEFAULT` may retain chunks/caches for future allocations even after all references are released. **Do not** interpret allocator metrics not dropping immediately as a leak.
+- If the goal is a snapshot insulated from mutations by another thread, **`copy`** is safer than a view sharing backing bytes.
 
-### 6.1. Một bẫy khác: copy sau khi đã giải phóng parent
+### 6.1. Another Trap: Copying After Releasing the Parent
 
 ```java
-// SAI: sử dụng parent sau release.
+// WRONG: using parent after release.
 ByteBuf parent = ctx.alloc().directBuffer(1024 * 1024);
 parent.writeInt(42);
 parent.release();
@@ -328,11 +328,11 @@ parent.release();
 ByteBuf detached = parent.copy(0, 4); // Use-after-release.
 ```
 
-Nếu muốn copy, phải copy **trong khi nguồn còn sống**, rồi mới release nguồn. Nếu đang ở `SimpleChannelInboundHandler<ByteBuf>` với auto-release, việc copy hoặc retain phải thực hiện **trước khi `channelRead0` trả về**.
+To copy, you must copy **while the source is still alive**, and only then release the source. Inside `SimpleChannelInboundHandler<ByteBuf>` with auto-release, copying or retaining must happen **before `channelRead0` returns**.
 
-## 7. Capacity growth: mở rộng cũng có chi phí
+## 7. Capacity Growth: Expanding Also Has a Cost
 
-`ByteBuf.ensureWritable(minWritableBytes)` và các phương thức `writeBytes(...)` có thể làm buffer mở rộng nếu chưa đủ vùng writable và `maxCapacity` cho phép. Việc mở rộng có thể cần **cấp vùng backing mới và copy dữ liệu cũ**, tùy implementation.
+`ByteBuf.ensureWritable(minWritableBytes)` and `writeBytes(...)` methods can grow the buffer if writable space is insufficient and `maxCapacity` allows. Expansion can require **allocating a new backing region and copying existing data**, depending on implementation.
 
 ```java
 ByteBuf b = ctx.alloc().buffer(256, 4 * 1024 * 1024);
@@ -347,78 +347,78 @@ try {
 }
 ```
 
-Việc gọi `ensureWritable(512 KiB)` không có nghĩa đang có 512 KiB byte hữu ích; nó yêu cầu đảm bảo **capacity để ghi thêm**. Một lần growth có thể gây allocation/copy, ảnh hưởng latency ở EventLoop. Không gọi `ensureWritable(lengthFromUntrustedHeader)` khi chưa kiểm tra length và quota.
+Calling `ensureWritable(512 KiB)` does not mean 512 KiB of useful bytes exist; it asks to ensure **capacity for future writes**. A growth step can trigger allocation/copying, impacting EventLoop latency. Never call `ensureWritable(lengthFromUntrustedHeader)` without validating length and quotas first.
 
-### 7.1. Tăng/giảm capacity không miễn phí
+### 7.1. Growing and Shrinking Capacity Are Not Free
 
-- **Grow**: có thể allocate/copy, giữ cả vùng cũ và mới trong một khoảng ngắn, tăng peak memory.
-- **Shrink**: `capacity(smaller)` có thể giải phóng hoặc thay đổi vùng backing tùy loại buffer và allocator, nhưng không bảo đảm memory pooled sẽ lập tức giảm trên RSS.
-- **Clear/discard**: chủ yếu thay đổi chỉ số hoặc di chuyển dữ liệu; không tự bảo đảm giải phóng vùng nhớ lớn.
-- **Composite**: cho phép ghép nhiều vùng byte mà không copy tất cả ngay khi ghép, nhưng tăng số component, metadata, reference và đôi khi cần consolidate.
+- **Grow:** may allocate/copy, briefly keeping both old and new regions and raising peak memory.
+- **Shrink:** `capacity(smaller)` may free or alter backing storage depending on buffer/allocator type, yet does not guarantee pooled memory drops immediately in RSS.
+- **Clear/discard:** mainly resets indices or shifts data; does not guarantee freeing large memory regions.
+- **Composite:** lets you join multiple byte regions without copying everything at assembly time, yet increases component counts, metadata, references, and sometimes forces consolidation.
 
-Không nên tự tối ưu bằng cách shrink/grow liên tục trên hot path. Nếu kích thước message có phân bố ổn định, thiết kế **size budget và buffer reuse strategy** sau khi đo thường hiệu quả hơn.
+Avoid optimizing by constantly shrinking/growing on the hot path. If message sizes follow a stable distribution, designing **size budgets and buffer reuse strategies** after measuring works better.
 
-### 7.2. Dự trữ quá rộng làm tăng giữ bộ nhớ
+### 7.2. Over-Reserving Increases Memory Retention
 
-Một handler cấp buffer 16 MiB cho mỗi request vì “đề phòng request lớn”, dù phần lớn request chỉ vài KiB, sẽ tăng áp lực allocator và memory locality. Không phải lúc nào `capacity()` cũng bằng physical allocation ngay sau cấp, nhưng **ý định đặt capacity quá lớn** vẫn có thể tạo footprint đáng kể, nhất là khi nhiều Channel cùng sống lâu.
+A handler allocating a 16 MiB buffer per request "just in case a large request arrives," while most requests are a few KiB, increases allocator pressure and hurts memory locality. Even though `capacity()` does not always equal physical allocation right away, **over-sizing capacity** still inflates footprint, especially across many long-lived Channels.
 
-Hướng tiếp cận tốt:
+A better approach:
 
-1. Chọn initial capacity theo kích thước message thường gặp đã đo, không theo worst-case không giới hạn.
-2. Đặt hard cap cho frame và aggregate payload.
-3. Chuyển sang chunk/streaming cho dữ liệu lớn.
-4. Tránh giữ buffer full-size chỉ để truy cập metadata rất nhỏ.
-5. Đánh giá p95/p99 allocation latency và memory high-water mark, không chỉ throughput trung bình.
+1. Pick initial capacity from measured common message sizes, not unbounded worst cases.
+2. Enforce hard caps on frames and aggregate payloads.
+3. Switch to chunking/streaming for large data.
+4. Avoid holding full-sized buffers just to read tiny metadata.
+5. Evaluate p95/p99 allocation latency and memory high-water marks, not just average throughput.
 
-## 8. ByteToMessageDecoder, cumulation và buffer lớn sống lâu
+## 8. ByteToMessageDecoder, Cumulation, and Long-Lived Large Buffers
 
-`ByteToMessageDecoder` có thể phải **tích lũy (cumulate)** byte đọc từ TCP cho đến khi đủ một frame. Một client gửi chậm hoặc không gửi phần còn lại có thể khiến cumulation giữ memory một thời gian dài. Nguy cơ tăng mạnh khi:
+`ByteToMessageDecoder` may have to **cumulate** bytes read from TCP until a complete frame arrives. A client sending slowly or stopping mid-frame can cause cumulation to retain memory for a long time. Risk spikes when:
 
-- Frame size limit quá rộng hoặc không có.
-- Header length do client khai báo không được validate.
-- Decoder chờ body hàng MiB nhưng client ngừng gửi.
-- Kết nối giữ nhiều state/buffer khi idle, deadline quá dài.
-- Dùng retained view từ cumulation mà không kết thúc lifetime đúng.
+- Frame size limits are too loose or absent.
+- Client-declared length headers go unvalidated.
+- The decoder awaits a multi-MiB body while the client stops sending.
+- Connections hold substantial state/buffers while idle with overly long deadlines.
+- Retained views from cumulation lack proper lifetime termination.
 
-### 8.1. Merge so với composite cumulation
+### 8.1. Merge vs. Composite Cumulation
 
-Netty có những chiến lược cumulation như **merge** (ghép bằng copy vào một buffer thích hợp) và **composite** (quản lý nhiều buffer thành một aggregate logic). Hai cách có trade-off:
+Netty offers cumulation strategies such as **merge** (combining by copying into an appropriate buffer) and **composite** (managing multiple buffers as one logical aggregate). Both involve trade-offs:
 
-| Hướng | Lợi ích | Chi phí/rủi ro |
+| Approach | Benefits | Costs / Risks |
 | --- | --- | --- |
-| Merge cumulation | Ít component hơn, truy cập liên tục đơn giản | Có thể copy/resize dữ liệu đang tích lũy |
-| Composite cumulation | Có thể tránh một số lần copy khi ghép | Metadata/component overhead, quản lý reference, truy cập random và consolidation có thể đắt |
-| Streaming/chunking | Giảm peak memory nếu downstream xử lý theo luồng | State machine, deadline, backpressure phức tạp hơn |
+| Merge cumulation | Fewer components, simple contiguous access | May copy/resize data during accumulation |
+| Composite cumulation | Can avoid some copies when joining chunks | Metadata/component overhead, reference management, random access and consolidation can be expensive |
+| Streaming/chunking | Lowers peak memory if downstream processes incrementally | More complex state machine, deadlines, and backpressure |
 
-Không nên tự thay cumulator vì tưởng composite chắc chắn nhanh hơn. Hiệu quả phụ thuộc kích thước frame, số mảnh TCP, số component, allocator và thời gian sống; cần benchmark workload thật, đặc biệt dưới tải đồng thời.
+Do not switch cumulators thinking composite is automatically faster. Actual effectiveness depends on frame size, TCP segmentation count, component count, allocator, and lifetime; benchmark realistic workloads, especially under concurrency.
 
-### 8.2. Kích thước frame khác dung lượng pending tổng
+### 8.2. Frame Size Differs from Total Pending Capacity
 
-Một decoder cho phép mỗi frame tối đa 64 KiB **không** giới hạn tổng memory nếu một Channel đồng thời giữ 1.000 frame. Cần hai lớp giới hạn:
+A decoder allowing at most 64 KiB per frame **does not** bound total memory if one Channel simultaneously holds 1,000 frames. Two limit layers are needed:
 
-- **Per-frame:** giới hạn số byte cho một request/message.
-- **Aggregate inflight:** giới hạn tổng payload đang giữ cho một Channel, worker hoặc service.
+- **Per-frame:** caps bytes per single request/message.
+- **Aggregate in-flight:** caps total payloads retained per Channel, worker, or service.
 
-Ví dụ:
+Example:
 
 ```text
 maxFrameBytes = 64 KiB
 maxInflightFramesPerChannel = 8
 maxInflightBytesPerChannel = 256 KiB
 
-=> Không thể cho 8 frame tối đa 64 KiB
-   đồng thời mà không chạm aggregate byte budget.
+=> Cannot admit 8 max-sized 64 KiB frames
+   concurrently without hitting the aggregate byte budget.
 ```
 
-Trong production, quota phải xét cả outbound bytes, buffer đang dùng bởi business tasks và các thư viện ngoài Netty. Cân đối ngưỡng sao cho **giới hạn tổng vẫn đúng khi các quota riêng có thể cùng đạt cực đại**.
+In production, quotas must also account for outbound bytes, buffers used by business tasks, and libraries outside Netty. Tune thresholds so **total limits hold even when individual quotas peak simultaneously**.
 
-## 9. Ví dụ TCP server: giới hạn frame và ngân sách outbound
+## 9. TCP Server Example: Frame Limits and Outbound Budget
 
-Ví dụ Netty 4.x dưới đây **không giữ slice lâu dài**. Nó nhận từng frame có header 4 byte biểu thị chiều dài payload, giới hạn payload khoảng 64 KiB, tạo một response buffer riêng có kích thước tương ứng rồi bàn giao cho outbound pipeline.
+The Netty 4.x example below **does not retain long-lived slices**. It receives frames with a 4-byte length header, caps payloads around 64 KiB, allocates an appropriately sized independent response buffer, and hands it off to the outbound pipeline.
 
-Để tránh outbound memory tích tụ vô hạn, handler giữ ngân sách **byte response mà nó đang chờ write Future**, và dùng `Channel.isWritable()` để tạm dừng đọc tự động trong demo. Đây là ví dụ thực hành về *logical in-flight accounting* và ownership; nó **không phải một phép đo chính xác physical direct memory**.
+To stop outbound memory from accumulating unboundedly, the handler tracks a budget of **response bytes awaiting write Future completion**, and uses `Channel.isWritable()` to pause auto-reading in the demo. This is a practical example of *logical in-flight accounting* and ownership; it **is not an exact measurement of physical direct memory**.
 
-### 9.1. Mã Java server
+### 9.1. Java Server Code
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -467,7 +467,7 @@ public final class MemoryBudgetEchoServer {
                     }
                 })
                 .bind("127.0.0.1", 9100)
-                .sync() // Chỉ chờ trong main thread.
+                .sync() // Wait only on the main thread.
                 .channel();
 
             System.out.println("Listening on 127.0.0.1:9100");
@@ -494,21 +494,21 @@ public final class MemoryBudgetEchoServer {
             if (n > MAX_PAYLOAD
                     || pendingResponseBytes + n >
                        MAX_PENDING_RESPONSE_BYTES) {
-                // Demo chọn đóng khi vượt quota để không giữ thêm data.
+                // Demo closes when exceeding quota to avoid holding more data.
                 ctx.close();
-                return; // Inbound được auto-release bởi base handler.
+                return; // Inbound is auto-released by base handler.
             }
 
-            // Copy tạo outbound owner độc lập, không pin inbound slice.
+            // Copy creates an independent outbound owner, not pinning inbound slice.
             ByteBuf response = ctx.alloc().buffer(n, n);
             response.writeBytes(input, input.readerIndex(), n);
 
-            // Chỉ handler này cập nhật counter trên EventLoop.
+            // Only this handler updates the counter on the EventLoop.
             pendingResponseBytes += n;
 
             ChannelFuture write = ctx.writeAndFlush(response);
-            // Đã chuyển ownership response cho outbound pipeline:
-            // KHÔNG tự response.release() trong callback này.
+            // Response ownership transferred to outbound pipeline:
+            // DO NOT call response.release() in this callback.
 
             write.addListener(future -> {
                 pendingResponseBytes -= n;
@@ -542,91 +542,91 @@ public final class MemoryBudgetEchoServer {
 }
 ```
 
-**Các giới hạn của ví dụ cần hiểu đúng:**
+**Limitations of the example to understand clearly:**
 
-1. `LengthFieldBasedFrameDecoder(MAX_FRAME, 0, 4, 0, 4)` đọc chiều dài 4 byte big-endian rồi bỏ header khỏi frame inbound. `MAX_FRAME` bao gồm overhead của header; không đọc cả TCP stream như một request duy nhất.
-2. `SimpleChannelInboundHandler<ByteBuf>` mặc định **auto-release inbound** sau `channelRead0`. `response` là buffer mới độc lập và được bàn giao qua `writeAndFlush`; không release response bằng tay sau write.
-3. `pendingResponseBytes` đếm **payload responses mà handler vừa gửi nhưng write Future chưa hoàn tất**, không phải số byte allocated thật, không bao gồm toàn bộ pipeline/TLS/socket/kernel overhead.
-4. `WriteBufferWaterMark` làm `isWritable()` thay đổi theo pending outbound state của Netty. Demo dùng `setAutoRead(false)` để hạn chế tiếp tục nhận input khi outbound bị áp lực; nó không khiến peer ngừng gửi ngay và không xóa bytes đã được kernel nhận.
-5. Nếu có thêm thành phần cần pause input, một handler tự bật `autoRead(true)` như demo sẽ không đủ; phải **điều phối các lý do pause**.
-6. Demo chọn **đóng Channel khi vượt ngân sách** thay vì tự giữ request đang chờ. Production có thể trả mã bận, giảm tải hoặc streaming nhưng phải giữ cùng ràng buộc bộ nhớ.
-7. Một lỗi cấp phát/OOM hoặc failure đồng bộ bất thường trong đường tạo/ghi outbound cần error handling và cleanup phù hợp; mẫu tập trung vào đường bình thường và write Future. **Không coi đoạn code này là một chính sách hard-limit cho tổng RSS**.
+1. `LengthFieldBasedFrameDecoder(MAX_FRAME, 0, 4, 0, 4)` reads a 4-byte big-endian length and strips the header from the inbound frame. `MAX_FRAME` includes header overhead; do not read an entire TCP stream as one request.
+2. `SimpleChannelInboundHandler<ByteBuf>` defaults to **auto-releasing inbound** after `channelRead0`. `response` is a separate buffer handed off via `writeAndFlush`; do not manually release `response` after writing.
+3. `pendingResponseBytes` counts **response payloads sent by the handler whose write Futures have not yet completed**, not actual allocated bytes, nor full pipeline/TLS/socket/kernel overhead.
+4. `WriteBufferWaterMark` toggles `isWritable()` according to Netty's pending outbound state. The demo uses `setAutoRead(false)` to throttle incoming reads under outbound pressure; it does not stop the peer immediately or clear bytes already accepted by the kernel.
+5. If another component also pauses input, having one handler toggle `autoRead(true)` like the demo is insufficient; you must **coordinate pause reasons**.
+6. The demo chooses to **close the Channel when exceeding budget** instead of queueing pending requests. Production may return a busy code, shed load, or stream, while keeping the same memory bounds.
+7. An allocation/OOM error or synchronous failure during outbound creation/writing needs proper error handling and cleanup; the sample focuses on normal paths and write Futures. **Do not treat this snippet as a hard cap on total RSS.**
 
-### 9.2. Trường hợp nào nên tránh copy?
+### 9.2. When Should You Avoid Copying?
 
-Với echo thuần túy, có thể cân nhắc `input.retainedDuplicate()` rồi bàn giao outbound để tránh copy. Nhưng lúc đó lifetime của inbound backing storage được kéo dài đến khi write hoàn tất. Với peer đọc chậm hoặc parent buffer rất lớn, **tránh copy có thể trả giá bằng retention**. Do đó, so sánh phải dựa trên:
+For pure echo, you could consider `input.retainedDuplicate()` handed outbound to avoid copying. However, that extends the inbound backing storage's lifetime until the write completes. With slow-reading peers or huge parent buffers, **avoiding a copy can cost heavy retention**. Compare based on:
 
-- Kích thước payload so với backing allocation.
-- Số response đồng thời đang chờ.
-- Thời gian từ read đến write completion.
+- Payload size relative to backing allocation.
+- Concurrent responses awaiting completion.
+- Duration from read to write completion.
 - Allocator/cumulation/composite characteristics.
-- CPU cost copy so với memory residency, GC/direct memory pressure.
+- Copy CPU cost vs. memory residency, GC/direct memory pressure.
 
-Với payload nhỏ, copy có thể cho phép giải phóng vùng buffer lớn sớm. Với payload lớn cần truyền ngay, sử dụng retained buffer đúng ownership có thể hiệu quả hơn. **Không có một lựa chọn tối ưu cho mọi workload**.
+For tiny payloads, copying can free a large buffer region early. For large payloads transmitted immediately, a properly owned retained buffer can be more efficient. **No single choice is optimal for all workloads.**
 
-## 10. Streaming và chunking: không giữ toàn bộ dữ liệu trong RAM
+## 10. Streaming and Chunking: Do Not Hold Entire Payloads in RAM
 
-Khi xử lý file upload, media stream, log replication hoặc large binary messages, giữ một `ByteBuf` chứa toàn bộ payload có thể tạo peak memory lớn và gây fragmentation. Thiết kế streaming thường tốt hơn:
+When handling file uploads, media streams, log replication, or large binary messages, holding one `ByteBuf` containing the whole payload can spike peak memory and worsen fragmentation. Streaming designs are usually better:
 
 ```mermaid
 flowchart LR
     CLIENT["TCP client"] --> DEC["Framing / incremental decoder"]
-    DEC --> CHUNK["Chunk có kích thước giới hạn"]
+    DEC --> CHUNK["Size-bounded chunk"]
     CHUNK --> GATE["Quota + bounded queue"]
     GATE --> IO["File/remote service worker"]
     IO --> DONE["Completion / capacity available"]
     DONE -. "resume read" .-> DEC
 ```
 
-Một giao thức streaming cần:
+A streaming protocol needs:
 
-1. Giới hạn mỗi chunk (ví dụ vài KiB đến vài chục KiB tùy workload).
-2. Giới hạn **số chunk đồng thời** và tổng byte đang giữ.
-3. Cập nhật checksum/sequence/offset để phát hiện thiếu/trùng/đảo thứ tự chunk.
-4. Chỉ mở lại việc đọc khi downstream đã xử lý xong và có capacity.
-5. Phân biệt complete/cancel/timeout/client disconnect.
-6. Quản lý ownership cho mỗi chunk; nếu offload, copy/retain và release trên mọi completion path.
-7. Dùng deadline tổng phiên, không chỉ read-idle timeout.
+1. Limits per chunk (e.g., a few KiB to tens of KiB depending on workload).
+2. Limits on **concurrent chunks** and total retained bytes.
+3. Checksums/sequences/offsets to detect missing, duplicate, or out-of-order chunks.
+4. Resuming reads only when downstream finishes processing and capacity is free.
+5. Clear distinction among complete, cancel, timeout, and client disconnect.
+6. Explicit ownership per chunk; if offloading, copy/retain and release on every completion path.
+7. An overall session deadline, not just a read-idle timeout.
 
-**Phân mảnh không tự biến mất nhờ chunking**, nhưng chunking giúp giảm nhu cầu cấp vùng cực lớn và làm bộ nhớ đang sống dễ giới hạn hơn. Đừng tạo quá nhiều chunk siêu nhỏ khiến overhead metadata, context switch, syscall và queue tăng. Chọn kích thước chunk bằng benchmark.
+**Fragmentation does not vanish just by chunking**, yet chunking reduces the need for giant contiguous regions and makes live memory easier to bound. Never create overly tiny chunks that inflate metadata, context switches, syscalls, and queue overhead. Choose chunk sizes by benchmarking.
 
-### 10.1. ByteBufHolder và CompositeByteBuf
+### 10.1. ByteBufHolder and CompositeByteBuf
 
-Một `ByteBufHolder` có thể bao một payload lớn; giữ holder thường cũng giữ backing ByteBuf. Một `CompositeByteBuf` có nhiều component có thể tránh copy lúc ghép nhưng **giữ sống mọi component chưa được release**.
+A `ByteBufHolder` can wrap a large payload; holding the holder normally keeps its backing `ByteBuf` alive. A `CompositeByteBuf` with multiple components can avoid copying at assembly time yet **keeps every unreleased component alive**.
 
-Không đồng nhất “composite không copy” với “composite ít bộ nhớ hơn”. Nếu giữ một composite lâu chỉ vì vài byte ở một component, tổng lượng backing memory còn sống vẫn có thể lớn. Khi chỉ cần metadata ngắn, tách snapshot nhỏ để component lớn có thể được trả về allocator sớm.
+Do not equate "zero-copy composite" with "less memory." Keeping a composite alive long-term for just a few bytes in one component can pin large backing memory. When only brief metadata is needed, extract a small snapshot so large components can return to the allocator early.
 
-### 10.2. TLS và buffer phụ
+### 10.2. TLS and Auxiliary Buffers
 
-`SslHandler` có thể tạo/giữ những buffer phục vụ bản ghi TLS, handshake, encryption/decryption và pending writes. Vì thế bộ nhớ của kết nối TLS **không bằng** tổng payload ứng dụng đơn thuần. Khi ước lượng capacity, tính thêm TLS overhead, write buffering và handshake concurrency.
+`SslHandler` can allocate/retain buffers for TLS records, handshakes, encryption/decryption, and pending writes. Thus TLS connection memory **does not equal** raw application payloads alone. When estimating capacity, factor in TLS overhead, write buffering, and handshake concurrency.
 
-Không tự “tối ưu direct memory” bằng cách bỏ TLS hoặc truy cập trực tiếp `SSLEngine` ngoài pipeline mà không hiểu memory ownership. Ưu tiên cấu hình đúng TLS, giới hạn handshake/connection và đo với chính pipeline production.
+Do not "optimize direct memory" by stripping TLS or touching `SSLEngine` directly outside the pipeline without understanding memory ownership. Prioritize proper TLS configuration, handshake/connection caps, and measuring the actual production pipeline.
 
-## 11. Ước lượng ngân sách bộ nhớ theo số kết nối
+## 11. Estimating Memory Budgets by Connection Count
 
-Một bảng budget đơn giản giúp tránh suy nghĩ “mỗi message tối đa 64 KiB là đủ an toàn”.
+A simple budgeting table helps avoid thinking "a 64 KiB max message is automatically safe."
 
-Giả sử một service có:
+Suppose a service has:
 
-- 8.000 kết nối đồng thời.
-- Tối đa 256 KiB inbound/cumulation logic mỗi kết nối.
-- Tối đa 64 KiB outbound pending logic mỗi kết nối.
-- Tối đa 64 KiB payload được giữ ở business jobs mỗi kết nối.
+- 8,000 concurrent connections.
+- Up to 256 KiB logical inbound/cumulation per connection.
+- Up to 64 KiB logical pending outbound per connection.
+- Up to 64 KiB payloads held in business jobs per connection.
 
-Khi cả ba đạt đỉnh đồng thời:
+When all three peak simultaneously:
 
 ```text
 Per-connection application-controlled logical budget:
 256 KiB + 64 KiB + 64 KiB = 384 KiB
 
-8.000 × 384 KiB = 3.000 MiB ≈ 2,93 GiB
+8,000 × 384 KiB = 3,000 MiB ≈ 2.93 GiB
 ```
 
-Đây **chưa phải tổng RSS**: còn size-class overhead, allocator cached chunks, heap wrappers, task queues, TLS buffers, kernel socket buffers, JVM, thread stacks và headroom dành cho traffic burst.
+This **is not total RSS yet**: add size-class overhead, allocator cached chunks, heap wrappers, task queues, TLS buffers, kernel socket buffers, JVM, thread stacks, and burst headroom.
 
-### 11.1. Công thức vận hành
+### 11.1. Operational Formula
 
-Một mô hình gần đúng là:
+An approximate model:
 
 ```text
 PeakMemory ≈
@@ -642,31 +642,31 @@ PeakMemory ≈
   + BurstHeadroom
 ```
 
-Không dùng công thức này như số đo chính xác tuyệt đối vì các hạng mục có thể được hạch toán khác nhau hoặc bị đếm trùng tùy công cụ. Mục đích là **thấy rõ nguồn memory cần budget và các giả định đồng thời**.
+Do not treat this formula as an exact arithmetic measurement, because items may be accounted differently or overlap depending on tooling. Its goal is to **highlight memory consumers needing budgets and concurrency assumptions**.
 
-### 11.2. Đặt admission control trước khi cấp phát lớn
+### 11.2. Place Admission Control Before Large Allocations
 
-Khi nhận một frame có chiều dài do peer khai báo, trước khi tạo buffer cỡ frame đó:
+When receiving a frame whose length is peer-declared, before creating a buffer of that size:
 
-1. Xác minh header/frame hợp lệ theo protocol.
-2. Kiểm tra max frame length và giới hạn tổng request.
-3. Kiểm tra capacity còn lại của per-Channel/global budgets.
-4. Chỉ sau đó mới cấp phát/copy/retain.
-5. Trả quota khi job hoàn thành hoặc bị hủy **sau khi resource thực sự được giải phóng**.
+1. Verify the header/frame is valid per protocol.
+2. Check max frame length and overall request limits.
+3. Check remaining capacity in per-Channel/global budgets.
+4. Only then allocate/copy/retain.
+5. Return quota when the job completes or cancels **after the resource is actually freed**.
 
-Nếu đã dùng decoder có max frame, vẫn phải tính các buffer phát sinh do TLS, aggregation, offload tasks và outbound response. “Validate sau khi allocate” là thiết kế nguy hiểm khi client gửi length field do nó tự kiểm soát.
+Even with a length-bounded decoder, account for buffers generated by TLS, aggregation, offloaded tasks, and outbound responses. "Validate after allocating" is a dangerous design when clients control the length field.
 
-## 12. Metrics: đo allocator hay đo payload?
+## 12. Metrics: Measuring the Allocator or Measuring Payloads?
 
-Một vài API quan sát của Netty:
+Useful Netty observation APIs:
 
-- `PooledByteBufAllocator.DEFAULT.metric()`: truy cập các metrics liên quan allocator.
-- `PooledByteBufAllocatorMetric.usedDirectMemory()` và `usedHeapMemory()`: ước lượng/giá trị reported của memory mà pooled allocator quản lý theo hợp đồng metric.
-- `numDirectArenas()`, `numHeapArenas()` và một số cache/arena metrics: giúp hiểu cấu hình pool, tùy phiên bản.
-- `ByteBuf.refCnt()`: phát hiện message đã release hoặc còn reference, **không** đo kích thước memory.
-- `Channel.isWritable()`, `bytesBeforeWritable()` và `bytesBeforeUnwritable()`: tín hiệu flow control outbound, **không** đo toàn bộ direct memory.
+- `PooledByteBufAllocator.DEFAULT.metric()`: accesses allocator-related metrics.
+- `PooledByteBufAllocatorMetric.usedDirectMemory()` and `usedHeapMemory()`: estimates/reported values of memory managed by the pooled allocator per metric contract.
+- `numDirectArenas()`, `numHeapArenas()`, and cache/arena metrics: clarify pool configuration depending on version.
+- `ByteBuf.refCnt()`: detects released messages or remaining references, **does not** measure memory size.
+- `Channel.isWritable()`, `bytesBeforeWritable()`, and `bytesBeforeUnwritable()`: outbound flow-control signals, **do not** measure total direct memory.
 
-### 12.1. Ví dụ quan sát pooled allocator
+### 12.1. Example Observing the Pooled Allocator
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -708,67 +708,67 @@ public final class AllocatorMetricsLab {
 }
 ```
 
-**Không kỳ vọng** số `usedDirectMemory()` giảm đúng bằng `a.capacity() + b.capacity()` sau release. Allocator có thể giữ các chunk đã cấp để tái sử dụng, và cả hệ thống có thể đang dùng `DEFAULT` allocator đồng thời. Metric thuộc phạm vi allocator và implementation, **không** phải bộ đếm per-buffer, không thay thế Java heap/Native Memory Tracking/OS RSS hay per-request accounting.
+**Do not expect** `usedDirectMemory()` to drop by exactly `a.capacity() + b.capacity()` after release. The allocator may retain allocated chunks for reuse, and the rest of the system may share `DEFAULT` concurrently. Metrics are scoped to the allocator and implementation, **not** per-buffer counters, and do not replace Java heap/Native Memory Tracking/OS RSS or per-request accounting.
 
-### 12.2. Bốn nhóm số liệu nên ghép lại
+### 12.2. Four Metric Groups to Combine
 
-| Nhóm | Ví dụ metric | Trả lời câu hỏi |
+| Group | Example Metrics | Question Answered |
 | --- | --- | --- |
-| **Application ownership** | Inflight payload bytes, retained buffer counts, task queue bytes | Có bao nhiêu dữ liệu ứng dụng đang giữ? |
-| **Netty allocator** | Pooled used direct/heap, arenas/chunks, allocator caches | Bộ cấp phát đang giữ/quản lý bao nhiêu memory? |
-| **Channel/I/O** | Active channels, write pending, writability, read rates | Kết nối nào tạo áp lực I/O và queue? |
-| **JVM/OS** | Heap committed/used, GC, RSS, native memory, limits | Tổng footprint có sát hạn mức container/host không? |
+| **Application ownership** | In-flight payload bytes, retained buffer counts, task queue bytes | How much data is the application holding? |
+| **Netty allocator** | Pooled used direct/heap, arenas/chunks, allocator caches | How much memory is the allocator holding/managing? |
+| **Channel/I/O** | Active channels, pending writes, writability, read rates | Which connections drive I/O and queue pressure? |
+| **JVM/OS** | Heap committed/used, GC, RSS, native memory, limits | Is total footprint near container/host limits? |
 
-Cần cùng một mốc thời gian để so sánh. Ví dụ RSS cao ổn định sau khi traffic giảm có thể là cache pool hợp lệ; RSS tăng mãi theo số lần request dù số connection và inflight đã giảm có thể cần điều tra leak/retention. Không kết luận chỉ bằng một snapshot.
+Compare values aligned to the same timestamps. For example, steady high RSS after traffic drops may be valid pool caching; RSS climbing steadily with request counts even as connections and in-flight work drop warrants investigating leaks/retention. Never conclude from a single snapshot.
 
-### 12.3. Không log payload nhạy cảm để debug memory
+### 12.3. Do Not Log Sensitive Payloads to Debug Memory
 
-Khi đo, log các trường như Channel ID (trong log có kiểm soát), size class/buffer capacity, readableBytes, request phase, allocator type, thời gian giữ và owner cuối. Không log raw buffer, token, credentials, TLS secret hay payload dữ liệu người dùng. Metrics label cần cardinality thấp; không dùng mỗi Channel ID thành một label Prometheus.
+When instrumenting, log fields like Channel ID (in controlled logs), size class/buffer capacity, `readableBytes`, request phase, allocator type, retention duration, and last owner. Never log raw buffers, tokens, credentials, TLS secrets, or user payloads. Metric labels must have low cardinality; never turn each Channel ID into a Prometheus label.
 
-## 13. Phân biệt leak, retention và cache bằng thí nghiệm
+## 13. Distinguishing Leaks, Retention, and Caching Experimentally
 
-Một quy trình điều tra có kiểm soát:
+A controlled investigation procedure:
 
-1. Tạo workload với mức concurrency và phân bố frame size xác định.
-2. Ghi **logical inflight bytes** và số object reference-counted mà ứng dụng sở hữu.
-3. Ghi allocator metrics và memory RSS theo chu kỳ.
-4. Ngừng nhận request mới và **drain** mọi task/Channel có thời gian chờ hợp lý.
-5. Kiểm tra các Future, cancellation paths và callback cleanup đã hoàn tất.
-6. Ghi lại các chỉ số sau drain; nếu pool memory còn cao, thử workload mới để xem memory được **tái sử dụng** hay tiếp tục tăng.
-7. Dùng leak detector/heap profiler/native memory tools khi có bằng chứng nghi vấn; không tự động gọi `System.gc()` rồi coi đó là phép chứng minh.
+1. Generate a workload with known concurrency and frame size distribution.
+2. Record **logical in-flight bytes** and reference-counted objects owned by the application.
+3. Record allocator metrics and memory RSS periodically.
+4. Stop accepting new requests and **drain** all tasks/Channels within a reasonable timeout.
+5. Verify all Futures, cancellation paths, and cleanup callbacks have completed.
+6. Record metrics again after draining; if pool memory stays high, run a second workload to verify whether memory is **reused** or continues growing.
+7. Use leak detector/heap profilers/native memory tools when evidence points to a problem; never call `System.gc()` automatically and treat it as proof.
 
-### 13.1. Leak detection hữu ích nhưng không phải bộ đo fragmentation
+### 13.1. Leak Detection Helps, Yet Is Not a Fragmentation Meter
 
-Netty có `ResourceLeakDetector` và các mức cấu hình như `advanced` dành cho môi trường test:
+Netty offers `ResourceLeakDetector` and levels such as `advanced` for test environments:
 
 ```text
 -Dio.netty.leakDetection.level=advanced
 ```
 
-Leak detector hỗ trợ tìm reference-counted buffers không được release. Nhưng với **retainedSlice hợp lệ vẫn đang được một task giữ**, reference-count đúng nên không nhất thiết có leak report. Với pooled chunk còn cached dù mọi buffer đã release, leak report cũng không có nghĩa sẽ xuất hiện.
+The leak detector helps uncover unreleased reference-counted buffers. However, for a **valid `retainedSlice` still held by a task**, the reference count is valid so a leak report will not necessarily fire. Nor will a leak report fire for cached pooled chunks once every buffer has been released.
 
-Mức kiểm tra mạnh có overhead, nên áp dụng phù hợp môi trường và phạm vi. Cần test cả trường hợp **release sớm** (use-after-release) và **release trễ** (retention), vì leak detector không thay thế kiểm thử owner.
+Aggressive checking levels incur overhead, so match them to your environment and scope. Test both **premature release** (use-after-release) and **late release** (retention), because the leak detector does not replace ownership tests.
 
-### 13.2. Một bảng hỏi nhanh khi memory tăng
+### 13.2. Quick Checklist When Memory Climbs
 
-| Câu hỏi | Nếu trả lời “có” | Hướng xử lý |
+| Question | If "Yes" | Remedy |
 | --- | --- | --- |
-| Readable bytes nhỏ nhưng capacity lớn? | Có thể đang giữ buffer dư thừa | Copy snapshot nhỏ hoặc giảm capacity hợp lý |
-| Có retainedSlice/retainedDuplicate sống lâu? | Có thể pin backing allocation lớn | So sánh copy vs retain, kiểm tra timer/task |
-| Inflight bytes tăng theo load nhưng không giảm? | Queue/backpressure/cleanup chưa ổn | Budget và ownership audit |
-| Đã release mọi buffer nhưng pool memory vẫn cao ổn định? | Có thể là cache/tái sử dụng | Đo sau warm-up, không tự coi là leak |
-| Số active Channel tăng liên tục? | Có thể session leak, timeout thiếu | Idle/deadline/connection quota |
-| OOM xảy ra ngoài Java heap? | Direct/native memory pressure | Pool config, direct memory, RSS, container limits |
-| Fragmentation nhiều khi mix size lớn/nhỏ? | Lifetimes và size classes khác nhau | Chunking và điều chỉnh allocation patterns |
-| Outbound peer chậm? | Write queue phình | `isWritable`, watermarks, hạn chế producer |
+| `readableBytes` small yet capacity large? | Possibly holding oversized buffers | Copy a small snapshot or shrink initial capacity |
+| Long-lived `retainedSlice`/`retainedDuplicate`? | May pin large backing allocations | Compare copy vs. retain; audit timers/tasks |
+| In-flight bytes rise with load and do not fall? | Queues/backpressure/cleanup broken | Budget and ownership audit |
+| All buffers released yet pool memory steady-high? | Likely caching/reuse | Measure post-warm-up; do not jump to calling it a leak |
+| Active Channel count climbs continuously? | Possible session leak, missing timeouts | Idle/deadline/connection quotas |
+| OOM occurs outside Java heap? | Direct/native memory pressure | Pool config, direct memory, RSS, container limits |
+| Heavy fragmentation with mixed big/small sizes? | Differing lifetimes and size classes | Chunking and adjusting allocation patterns |
+| Slow outbound peer? | Write queue inflating | `isWritable`, watermarks, producer throttling |
 
-## 14. Kiểm thử với EmbeddedChannel
+## 14. Testing with EmbeddedChannel
 
-`EmbeddedChannel` giúp kiểm thử handler và ByteBuf ownership mà không mở socket thật. Tuy nhiên, nó **không tái hiện đầy đủ** allocator pooling dưới hàng nghìn luồng, kernel socket buffers, TLS tải thực hoặc OS RSS.
+`EmbeddedChannel` tests handlers and `ByteBuf` ownership without opening real sockets. However, it **does not reproduce** pooled allocation under thousands of threads, kernel socket buffers, real-load TLS, or OS RSS.
 
-### 14.1. Kiểm tra echo handler không giữ inbound buffer
+### 14.1. Verifying Echo Handler Does Not Retain Inbound Buffers
 
-Ví dụ sau dùng `MemoryBudgetEchoServer.BoundedEchoHandler` từ mục 9 (khi viết test cùng package và class có thể truy cập):
+The example below uses `MemoryBudgetEchoServer.BoundedEchoHandler` from Section 9 (placed in the same package with accessible visibility):
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -812,7 +812,7 @@ public final class MemoryBudgetEmbeddedTest {
                     throw new AssertionError("Wrong echo frame");
                 }
             } finally {
-                outbound.release(); // Test sở hữu buffer đã readOutbound.
+                outbound.release(); // Test owns buffer from readOutbound.
             }
         } finally {
             ch.finishAndReleaseAll();
@@ -821,114 +821,114 @@ public final class MemoryBudgetEmbeddedTest {
 }
 ```
 
-Bài test minh họa đường frame hợp lệ và cách giải phóng outbound buffer. Nó không chứng minh memory footprint của allocator hoặc rằng một TCP peer thực tế nhận đúng từng packet; cần integration test với socket thật cho các tính chất đó.
+This test illustrates valid frame paths and releasing the outbound buffer. It does not prove allocator memory footprint or that a real TCP peer receives every packet; real-socket integration tests are required for those properties.
 
-### 14.2. Test giữ slice vs copy
+### 14.2. Testing Slice Retention vs. Copy
 
-Thiết kế test:
+Test design:
 
-- Cấp parent buffer lớn, tạo `retainedSlice(0, n)` rồi release parent. Xác nhận slice vẫn đọc được cho đến khi release slice.
-- Trong nhánh khác, gọi `copy(0, n)`, release parent, xác nhận copy vẫn dùng được và không phụ thuộc nội dung gốc.
-- Chỉ kiểm tra **logical contents và ownership**. Đừng viết assertion rằng allocator metric chắc chắn giảm ngay đúng `parent.capacity()`.
-- Kiểm tra đường cancel trước khi task chạy và đường task đã bắt đầu: owner phải đảm bảo release sau consumer thật sự kết thúc, không release trước.
-- Với `ByteBufHolder` hoặc `CompositeByteBuf`, test release ở đúng chủ sở hữu thay vì vừa release content vừa release holder.
+- Allocate a large parent buffer, create `retainedSlice(0, n)`, and release the parent. Assert the slice remains readable until the slice itself is released.
+- In another branch, call `copy(0, n)`, release the parent, and assert the copy stays usable and independent of original contents.
+- Assert **logical contents and ownership only**. Never write assertions expecting allocator metrics to drop immediately by `parent.capacity()`.
+- Test cancellation before task execution and after a task has started: the owner must guarantee release after the consumer truly finishes, never prematurely.
+- For `ByteBufHolder` or `CompositeByteBuf`, test releasing at the right owner rather than releasing both content and holder.
 
-### 14.3. Test kích thước và quota
+### 14.3. Testing Sizes and Quotas
 
-Các ca cần có:
+Cases to include:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 | --- | --- |
-| Frame đúng giới hạn | Codec chuyển frame hợp lệ, handler xử lý một lần |
-| Frame vượt `maxFrameLength` | Lỗi/đóng theo policy, không cấp payload khổng lồ |
-| Nhiều response chưa hoàn tất | Handler budget không vượt giới hạn logical đã định |
-| Channel unwritable | Có pause/resume inbound khi phù hợp, không busy-loop |
-| Channel đóng trước write completion | Không gửi thêm reply và dọn state |
-| Async task bị từ chối | Copy/retained buffer không leak |
-| Completion tới muộn | Không dùng Channel cũ, resource cleanup đầy đủ |
-| Parent buffer lớn + retained slice nhỏ | Không release parent backing quá sớm, không giữ lâu vô hạn |
-| Composite nhiều components | Release đúng từng owner, không double-release |
-| TLS handshake/idle timeout | Memory quota/cleanup vẫn áp dụng ở event paths khác |
+| Frame right at the limit | Codec forwards valid frame, handler processes once |
+| Frame exceeding `maxFrameLength` | Errors/closes per policy without allocating huge payloads |
+| Many incomplete responses | Handler budget stays within configured logical limit |
+| Channel unwritable | Inbound pauses/resumes appropriately, no busy-loop |
+| Channel closes before write completion | Stops sending replies and cleans up state |
+| Async task rejected | Copy/retained buffer does not leak |
+| Late completion arrives | Does not touch closed Channel; full resource cleanup |
+| Large parent buffer + tiny retained slice | Neither releases parent backing prematurely nor retains indefinitely |
+| Multi-component composite | Releases each owner properly, no double-release |
+| TLS handshake/idle timeout | Memory quotas/cleanup still apply on other event paths |
 
-## 15. Chiến lược tối ưu dựa trên workload
+## 15. Workload-Driven Optimization Strategies
 
-Không tối ưu mỗi buffer độc lập rồi bỏ qua toàn hệ thống. Có một số quyết định cần cân nhắc:
+Never optimize a single buffer in isolation while ignoring the rest of the system. Decisions to weigh:
 
-| Workload | Lựa chọn thường hợp lý | Điều kiện cần đo |
+| Workload | Often Reasonable Choice | Conditions to Measure |
 | --- | --- | --- |
-| Nhiều TCP message nhỏ, ngắn | Pooling và initial capacity vừa phải | Allocation rate, cache footprint, latency |
-| Metadata nhỏ tách ra từ payload lớn | Copy metadata thành buffer/DTO nhỏ | Parent lifetime, số retained slices |
-| TCP echo/relay payload lớn, gửi ngay | Retain/forward không copy khi đúng ownership | Peer chậm, outbound buffer và thời gian giữ |
-| Large file upload | Streaming chunks, bounded file executor | Memory peak, disk throughput, queue age |
-| Ghép nhiều segment trước khi gửi | Composite + gathering khi phù hợp | Component overhead, contiguous conversion copy |
-| Payload size rất dao động | Quota, adaptive capacity, phân loại theo size | Tail latency, fragmentation, OOM risk |
-| Pipeline TLS với nhiều connection | Hạn mức connection/handshake và buffer pressure | TLS overhead, direct memory, RSS |
-| Business task giữ buffer qua thread khác | Snapshot hoặc retain có owner state machine | Cancellation, async completion, race |
+| Many small, short TCP messages | Pooling and modest initial capacity | Allocation rate, cache footprint, latency |
+| Small metadata extracted from large payload | Copy metadata into a small buffer/DTO | Parent lifetime, retained slice count |
+| Large payload TCP echo/relay sent immediately | Retain/forward without copying when ownership is clean | Slow peers, outbound buffers, retention time |
+| Large file uploads | Streaming chunks, bounded file executor | Peak memory, disk throughput, queue age |
+| Assembling multiple segments before send | Composite + gathering writes when suitable | Component overhead, contiguous consolidation copies |
+| Highly variable payload sizes | Quotas, adaptive capacity, size bucketing | Tail latency, fragmentation, OOM risk |
+| TLS pipeline with many connections | Connection/handshake limits and buffer pressure | TLS overhead, direct memory, RSS |
+| Business task holding buffers across threads | Snapshots or retains with an owner state machine | Cancellations, async completion, races |
 
-### 15.1. Đừng đánh đổi an toàn lấy zero-copy bằng mọi giá
+### 15.1. Do Not Sacrifice Safety for Zero-Copy at All Costs
 
-**Zero-copy không phải mục tiêu độc lập.** Nếu muốn tránh copy 32 byte mà phải pin allocation 4 MiB suốt vài phút, chi phí memory có thể lớn hơn chi phí CPU copy không đáng kể. Ngược lại, copy liên tục payload hàng MiB trong đường I/O nóng có thể tăng CPU, allocation và latency rõ rệt. Quyết định đúng phải cân bằng **memory residency, throughput, CPU, latency và độ phức tạp ownership**.
+**Zero-copy is not a standalone goal.** If avoiding a 32-byte copy forces pinning a 4 MiB allocation for minutes, the memory cost vastly outweighs the negligible copy CPU cost. Conversely, repeatedly copying multi-MiB payloads on hot I/O paths can noticeably spike CPU, allocations, and latency. Sound decisions balance **memory residency, throughput, CPU, latency, and ownership complexity**.
 
-### 15.2. Quy tắc thực dụng
+### 15.2. Pragmatic Rules
 
-- **Đừng giữ thứ không cần:** tách metadata nhỏ khỏi buffer lớn khi cần lưu lâu.
-- **Đừng cấp phát quá sớm:** validate length và quota trước khi allocate/copy.
-- **Đừng xếp hàng vô hạn:** giới hạn cả số task lẫn số byte đang giữ.
-- **Đừng xem release là RSS giảm ngay:** phân biệt active memory với pool cache.
-- **Đừng chặn EventLoop để đợi memory rảnh:** dùng backpressure/admission control.
-- **Đừng bỏ qua error/cancel:** buffer đã retain phải có đường giải phóng ngay cả khi task không bao giờ chạy.
-- **Đừng đoán tối ưu:** đo dưới concurrency, payload distribution và thời gian sống giống production.
+- **Do not keep what you do not need:** detach small metadata from large buffers when storing long-term.
+- **Do not allocate prematurely:** validate lengths and quotas before allocating/copying.
+- **Do not queue unboundedly:** bound both task counts and retained bytes.
+- **Do not equate release with instant RSS drop:** separate active memory from pool caches.
+- **Do not block the EventLoop waiting for free memory:** use backpressure/admission control.
+- **Do not skip error/cancel paths:** retained buffers must have release paths even if tasks never run.
+- **Do not guess optimizations:** measure under production-like concurrency, payload distributions, and lifetimes.
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercises
 
-**Bài 1 — Capacity vs readable.** Tạo `ByteBuf` capacity 4096, ghi 200 byte rồi đọc 190 byte. So sánh `readableBytes()`, `capacity()` và `maxCapacity()`; vì sao chỉ còn 10 byte readable không có nghĩa allocation chỉ tốn 10 byte?
+**Exercise 1 — Capacity vs. readable.** Allocate a `ByteBuf` with capacity 4,096, write 200 bytes, and read 190 bytes. Compare `readableBytes()`, `capacity()`, and `maxCapacity()`; why does having only 10 readable bytes left not mean the allocation only consumes 10 bytes?
 
-**Bài 2 — Growth cost.** Cấp buffer ban đầu 128 byte, tăng dần bằng `ensureWritable` tới vài MiB. Quan sát capacity và thời gian tăng trưởng. Giải thích rủi ro khi client điều khiển length field không được validate.
+**Exercise 2 — Growth cost.** Allocate an initial 128-byte buffer and expand it via `ensureWritable` up to several MiB. Observe capacities and growth timing. Explain the risk when clients control unvalidated length fields.
 
-**Bài 3 — Slice vs copy.** Dùng `BufferRetentionLab`, tạo retained slice 32 byte từ parent 4 MiB. Giữ slice 1 phút trong test, đối chiếu với copy 32 byte. Vì sao ref-count đúng vẫn có memory retention?
+**Exercise 3 — Slice vs. copy.** Using `BufferRetentionLab`, create a 32-byte retained slice from a 4 MiB parent. Hold the slice for 1 minute in a test and compare against copying 32 bytes. Why does memory retention happen even with accurate reference counts?
 
-**Bài 4 — Composite.** Ghép nhiều component bằng `CompositeByteBuf` rồi giữ một view chứa metadata nhỏ. Theo dõi ownership từng component và thời điểm được release. Khi nào nên consolidate/copy?
+**Exercise 4 — Composite.** Assemble multiple components via `CompositeByteBuf` and keep a view holding small metadata. Track ownership of each component and when it is released. When should you consolidate/copy?
 
-**Bài 5 — Pool warm-up.** Đọc `PooledByteBufAllocatorMetric` trước và sau 10.000 lần cấp phát/release buffer nhỏ. Vì sao pool memory có thể cao hơn ban đầu dù ref-count đều được dọn?
+**Exercise 5 — Pool warm-up.** Read `PooledByteBufAllocatorMetric` before and after 10,000 small buffer alloc/release cycles. Why can pool memory end up higher than at the start even though every ref count was cleaned up?
 
-**Bài 6 — Direct vs heap.** So sánh buffer direct và heap trong cùng workload. Đo Java heap, direct allocator metrics và RSS; đừng kết luận loại nào tốt hơn chỉ từ một giá trị.
+**Exercise 6 — Direct vs. heap.** Compare direct and heap buffers on the same workload. Measure Java heap, direct allocator metrics, and RSS; do not declare one superior from a single reading.
 
-**Bài 7 — Limit theo Channel.** Thêm quota `maxPendingResponseBytes` cho echo server. Cho client đọc chậm hoặc ngừng đọc; quan sát write Futures, `isWritable` và thời điểm Channel bị từ chối/đóng.
+**Exercise 7 — Per-Channel limit.** Add a `maxPendingResponseBytes` quota to an echo server. Have clients read slowly or stop reading; inspect write Futures, `isWritable`, and when the Channel is rejected/closed.
 
-**Bài 8 — Frame lớn.** Thử request hợp lệ 64 KiB và request quá giới hạn; kiểm tra decoder không để client ép cấp một buffer cực lớn. Phân biệt giới hạn *một frame* với tổng *inflight*.
+**Exercise 8 — Large frames.** Test valid 64 KiB requests and oversized requests; verify the decoder prevents clients from forcing huge buffer allocations. Distinguish *per-frame* limits from total *in-flight* limits.
 
-**Bài 9 — Offload file.** Viết pipeline upload chunk đến bounded executor. Lập bảng owner cho mỗi chunk khi queued/running/completed/cancelled. Kiểm tra không release trước khi file API hoàn tất.
+**Exercise 9 — File offload.** Write an upload pipeline sending chunks to a bounded executor. Tabulate the owner of each chunk across queued/running/completed/cancelled states. Verify nothing is released before file APIs finish.
 
-**Bài 10 — Timeout và lifetime.** Giữ một `retainedDuplicate` trong scheduled task. Hủy task trước khi Runnable bắt đầu và kiểm tra reference có được release không. Tại sao `finally` trong Runnable không chạy ở nhánh này?
+**Exercise 10 — Timeouts and lifetimes.** Hold a `retainedDuplicate` in a scheduled task. Cancel the task before the `Runnable` starts and verify the reference is released. Why does `finally` inside the `Runnable` fail to run here?
 
-**Bài 11 — Ngân sách tổng.** Với 12.000 Channel và giả định riêng về inbound/outbound/business bytes, tính logical worst-case, thêm headroom cho pooling, TLS và queues. Tìm cấu hình có thể vượt container limit.
+**Exercise 11 — Total budget.** With 12,000 Channels and explicit assumptions for inbound/outbound/business bytes, compute logical worst-case memory, then add headroom for pooling, TLS, and queues. Identify configurations that could exceed a container limit.
 
-**Bài 12 — Phân mảnh hay leak?** Tạo hai workload: (a) tất cả buffers được release nhưng pool giữ chunk; (b) giữ lại một số retained slices lớn vô thời hạn. So sánh metrics, thời gian sống và khả năng tái sử dụng; lập kế hoạch điều tra khác nhau.
+**Exercise 12 — Fragmentation or leak?** Create two workloads: (a) all buffers are released yet the pool retains chunks; (b) several large retained slices are held indefinitely. Compare metrics, lifetimes, and reuse; outline distinct investigation plans.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `readableBytes()` và `capacity()` khác nhau như thế nào?
-2. `maxCapacity()` có giới hạn tổng direct memory của server không?
-3. Vì sao một `ByteBuf` có `readableBytes()==0` vẫn có thể giữ nhiều memory?
-4. Internal fragmentation khác external fragmentation ở điểm nào?
-5. Phân biệt memory retention với leak và pool caching.
-6. Vì sao `retainedSlice(0, 32)` có thể khiến backing allocation vài MiB chưa được tái sử dụng?
-7. Khi nào `copy()` hợp lý hơn `retainedSlice()`?
-8. `PooledByteBufAllocatorMetric.usedDirectMemory()` có tương đương tổng `capacity()` mọi buffer sống không?
-9. Tại sao allocator metric/RSS có thể không giảm ngay sau `release()`?
-10. `ensureWritable()` có thể phát sinh chi phí gì?
-11. Vì sao `clear()` và `discardReadBytes()` không phải lời hứa trả bộ nhớ?
-12. Composite cumulation có thể tiết kiệm copy nhưng làm tăng chi phí gì?
-13. Giới hạn frame size đã đủ để giới hạn tổng memory của Channel chưa?
-14. `isWritable()` đo outbound pressure hay tổng direct memory?
-15. Một Netty handler gọi `FileChannel.write` blocking trên EventLoop có thể gây hậu quả gì cho memory và latency?
-16. Khi task bị cancel trước khi chạy, ai phải release `ByteBuf` đã retain cho task?
-17. Vì sao snapshot 32 B đôi khi tốt hơn giữ một 4 MiB parent?
-18. Kiểm thử `EmbeddedChannel` có thay được load test đo fragmentation của pooled allocator trong production không?
+1. How do `readableBytes()` and `capacity()` differ?
+2. Does `maxCapacity()` limit the server's total direct memory?
+3. Why can a `ByteBuf` with `readableBytes()==0` still retain substantial memory?
+4. How does internal fragmentation differ from external fragmentation?
+5. Distinguish memory retention from leaks and pool caching.
+6. Why can `retainedSlice(0, 32)` prevent a multi-MiB backing allocation from being reused?
+7. When does `copy()` make more sense than `retainedSlice()`?
+8. Does `PooledByteBufAllocatorMetric.usedDirectMemory()` equal the sum of `capacity()` across live buffers?
+9. Why might allocator metrics or RSS fail to drop immediately after `release()`?
+10. What overhead can `ensureWritable()` incur?
+11. Why are `clear()` and `discardReadBytes()` not guarantees of freeing memory?
+12. Composite cumulation may avoid copies, yet what costs can it increase?
+13. Is limiting frame size enough to bound a Channel's total memory?
+14. Does `isWritable()` measure outbound pressure or total direct memory?
+15. What memory and latency consequences can arise if a Netty handler calls blocking `FileChannel.write` on the EventLoop?
+16. When a task is cancelled before running, who must release the `ByteBuf` retained for it?
+17. Why is a 32 B snapshot sometimes better than keeping a 4 MiB parent?
+18. Can `EmbeddedChannel` tests replace load tests measuring pooled allocator fragmentation in production?
 
-**Kết luận:** Dung lượng của `ByteBuf`, lượng dữ liệu hữu ích và memory mà allocator giữ là **ba đại lượng liên quan nhưng không đồng nhất**. Pooling có thể giảm chi phí cấp phát, đồng thời để lại reserved memory; fragmentation làm sử dụng memory kém hiệu quả; retained slice nhỏ có thể kéo dài lifetime của backing allocation rất lớn. Thiết kế Netty bền vững cần **framing limit + inflight byte budget + reference ownership + backpressure + metrics đúng tầng**, và lựa chọn **copy, retain hoặc streaming** dựa trên workload thay vì mặc định “zero-copy luôn tốt nhất”.
+**Conclusion:** `ByteBuf` capacity, useful data volume, and memory retained by the allocator are **three related yet distinct quantities**. Pooling can reduce allocation overhead while leaving reserved memory; fragmentation lowers memory utilization efficiency; tiny retained slices can extend the lifetime of huge backing allocations. Resilient Netty designs need **framing limits + in-flight byte budgets + reference ownership + backpressure + layer-accurate metrics**, choosing **copy, retain, or streaming** from workload data rather than assuming "zero-copy is always best."
 
-## Tài liệu tham khảo
+## References
 
 - [Netty 4.x — User Guide](https://netty.io/wiki/user-guide-for-4.x.html)
 - [Netty 4.1 API — ByteBuf](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html)

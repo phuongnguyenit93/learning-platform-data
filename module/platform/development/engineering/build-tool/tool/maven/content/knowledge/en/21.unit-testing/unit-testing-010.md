@@ -1,22 +1,22 @@
-# Kiểm thử lỗi, kiểm thử không ổn định và chính sách thất bại trong Maven
+# Failing Tests, Flaky Tests, and Failure Policies in Maven
 
-## 1. Mục tiêu: test đỏ phải có ý nghĩa
+## 1. Goal: red tests must be meaningful signals
 
-Trong một dự án Java sử dụng Maven, `mvn test` có thể kết thúc với `BUILD FAILURE` vì unit test phát hiện kết quả sai, vì test gặp ngoại lệ, vì JVM fork bị lỗi hoặc vì công cụ kiểm thử không chạy được. Ngược lại, một lần `BUILD SUCCESS` **không bảo đảm** mọi test đã được chạy: test có thể bị skip, không được phát hiện, hoặc một test lỗi ở lần chạy đầu đã PASS sau khi Surefire retry.
+In a Maven-based Java project, `mvn test` can end with `BUILD FAILURE` because a unit test caught a wrong result, threw an unexpected exception, suffered a JVM fork crash, or could not run the test tool. Conversely, `BUILD SUCCESS` **does not guarantee** all tests ran: tests may be skipped, undiscovered, or a test that failed on its first attempt may have passed after Surefire retried it.
 
-Ba câu hỏi cần phân biệt:
+Three issues must be distinguished:
 
-1. **Kiểm thử lỗi (failing/error tests)**: một phép kiểm tra thất bại theo cách có thể tái hiện, hoặc mã đang chạy ném ngoại lệ không mong đợi.
-2. **Kiểm thử không ổn định (flaky tests)**: cùng test trên cùng phiên bản code và điều kiện được kỳ vọng tương đương đôi khi PASS, đôi khi FAIL; thường do phụ thuộc thời gian, thứ tự, thread, dữ liệu chia sẻ, network, môi trường hoặc thiếu isolation.
-3. **Chính sách thất bại (failure policy)**: khi nào Maven/CI phải dừng với trạng thái lỗi, khi nào cho retry, khi nào chấp nhận tạm thời flake và làm sao ngăn retry che regression thật.
+1. **Failing/error tests**: a check fails reproducibly, or code under test throws an unexpected exception.
+2. **Flaky tests**: the same test on the same code version and supposedly equivalent conditions sometimes passes and sometimes fails — usually due to timing, ordering, threading, shared data, networking, environment, or missing isolation.
+3. **Failure policy**: when Maven/CI must stop with an error status, when retries are allowed, how temporary flakes are tracked, and how to prevent retries from masking real regressions.
 
-Mục tiêu không phải làm cho mọi pipeline xanh bằng mọi giá. Mục tiêu là biến **kết quả kiểm thử thành tín hiệu đáng tin**: lỗi thật làm build thất bại; flake được ghi nhận và xử lý; test bị bỏ qua không bị hiểu nhầm thành test đạt.
+The goal is not making every pipeline green at any cost. The goal is turning **test results into trustworthy signals**: real bugs fail the build, flakes are recorded and fixed, and skipped tests are never mistaken for passing tests.
 
-Bài này tập trung vào **unit tests trong Maven Surefire Plugin**, sử dụng JUnit Jupiter (JUnit 5) trên **Java 17**. Integration tests qua Maven Failsafe Plugin có một số khác biệt ở lifecycle và tham số; sẽ phân biệt trong phần sau.
+This lesson focuses on **unit tests in Maven Surefire Plugin** using JUnit Jupiter (JUnit 5) on **Java 17**. Integration tests via Maven Failsafe Plugin differ in lifecycle and parameters; those differences are covered later.
 
-## 2. Luồng kiểm thử đơn vị trong default lifecycle
+## 2. Unit test flow in the default lifecycle
 
-Với project `jar` thông thường:
+For a standard `jar` project:
 
 ~~~text
 validate
@@ -31,10 +31,10 @@ test-compile
    |
 test
    └── maven-surefire-plugin:surefire:test
-           ├── tìm test classes
-           ├── JUnit Platform/Jupiter chạy test
-           ├── ghi reports (*.txt, TEST-*.xml)
-           └── trả kết quả PASS/FAIL cho Maven
+           ├── find test classes
+           ├── JUnit Platform/Jupiter runs tests
+           ├── write reports (*.txt, TEST-*.xml)
+           └── return PASS/FAIL status to Maven
    |
 package
    |
@@ -45,35 +45,35 @@ install
 deploy
 ~~~
 
-Lệnh:
+The command:
 
 ~~~bash
 mvn -B -ntp clean test
 ~~~
 
-gọi clean lifecycle, rồi default lifecycle đến `test`. Nếu Surefire báo test failures/errors và cấu hình không bỏ qua lỗi, Maven dừng với `BUILD FAILURE` và process exit code khác 0. Các phase phía sau như `package` sẽ không tiếp tục trong đường chạy thông thường.
+invokes the clean lifecycle, then the default lifecycle through `test`. If Surefire reports test failures/errors and failure ignoring is disabled, Maven stops with `BUILD FAILURE` and a non-zero exit code. Subsequent phases like `package` do not run along the normal path.
 
-Trong `mvn clean verify`, Surefire vẫn chạy ở `test`; các goal khác có thể được bind ở các phase sau. Maven **không tự động xử lý** flaky test bằng cách chạy lại, trừ khi đã cấu hình hoặc chỉ định tính năng retry của công cụ.
+In `mvn clean verify`, Surefire still runs at `test`; other goals may be bound to later phases. Maven **does not automatically retry** flaky tests unless retry configuration is explicitly enabled.
 
-## 3. Phân biệt failure, error, skip và flake
+## 3. Distinguishing failure, error, skip, and flake
 
-| Trạng thái | Nghĩa trong thực hành | Ví dụ |
+| Status | Practical meaning | Example |
 | --- | --- | --- |
-| **PASS** | Test chạy xong và các assertions/điều kiện đều đạt | `assertEquals(4, add(2, 2))` |
-| **Failure** | Một assertion hoặc điều kiện kỳ vọng bị vi phạm | `assertEquals(5, add(2, 2))` |
-| **Error** | Test/setup/runtime gặp ngoại lệ không mong đợi hoặc lỗi thực thi | `IllegalStateException` từ code test |
-| **Skipped/disabled** | Test được bỏ qua theo annotation/filter/điều kiện | `@Disabled` hoặc `@EnabledIfSystemProperty` không khớp |
-| **Flake** | Một test fail trong lần chạy đầu nhưng PASS ở lần rerun cùng đợt | Lần đầu thiếu marker, lần sau có marker |
-| **Not discovered** | Không có test nào được test runner phát hiện phù hợp | Đặt tên class không khớp pattern Surefire |
-| **Infrastructure failure** | Tool/plugin, JVM fork, dependency hoặc môi trường không thể chạy test bình thường | Fork JVM crash, không resolve plugin, hết bộ nhớ |
+| **PASS** | Test finishes and all assertions/conditions succeed | `assertEquals(4, add(2, 2))` |
+| **Failure** | An assertion or expected condition is violated | `assertEquals(5, add(2, 2))` |
+| **Error** | Test/setup/runtime encounters an unexpected exception or execution fault | `IllegalStateException` from test code |
+| **Skipped/disabled** | Test is skipped via annotation, filter, or condition | `@Disabled` or unmatched `@EnabledIfSystemProperty` |
+| **Flake** | Test fails on the first attempt yet passes on a rerun in the same batch | First attempt lacks marker; second attempt finds marker |
+| **Not discovered** | Test runner discovers no matching tests | Class name does not match Surefire patterns |
+| **Infrastructure failure** | Tool/plugin, JVM fork, dependency, or environment prevents running tests normally | Fork JVM crash, unresolved plugin, out of memory |
 
-**Lưu ý kỹ thuật:** JUnit Jupiter nhìn chung coi assertion failure và exception không mong đợi đều là những tình huống test thất bại. Trong báo cáo Surefire/JUnit provider, `AssertionError` thường được thể hiện như **Failures**, còn những ngoại lệ runtime không mong đợi thường thành **Errors**. Việc phân loại chi tiết phụ thuộc provider/report, nên cần đọc report XML và stack trace chứ không gán mọi ngoại lệ vào cùng một nhóm.
+**Technical note:** JUnit Jupiter generally treats both assertion failures and unexpected exceptions as test failures. In Surefire/JUnit provider reports, `AssertionError` typically maps to **Failures**, while unexpected runtime exceptions map to **Errors**. Exact classification depends on provider and report version, so read the XML report and stack trace rather than lumping every exception together.
 
-Đặc biệt, `assertThrows(IllegalArgumentException.class, ...)` **PASS** nếu code ném đúng loại exception. Kiểm thử đường lỗi của ứng dụng không phải là một **test thất bại**; nó thường là một test **đạt** vì phát hiện hành vi lỗi đã được xử lý đúng hợp đồng.
+Specifically, `assertThrows(IllegalArgumentException.class, ...)` **PASSES** when the code throws the expected exception type. Testing an application's error path is not a **failing test**; it is a **passing** test confirming error behavior obeys the contract.
 
-## 4. Một ngoại lệ được kỳ vọng không làm test đỏ
+## 4. An expected exception does not make a test fail
 
-Giả sử một phép chia phải từ chối mẫu số bằng 0:
+Suppose division must reject a zero denominator:
 
 ~~~java
 public static int divide(int left, int right) {
@@ -84,7 +84,7 @@ public static int divide(int left, int right) {
 }
 ~~~
 
-Test đúng nên xác nhận exception:
+A proper test asserts the exception:
 
 ~~~java
 IllegalArgumentException error =
@@ -93,41 +93,41 @@ IllegalArgumentException error =
 assertEquals("division by zero", error.getMessage());
 ~~~
 
-Trong trường hợp này, test **PASS**, vì code được thiết kế để ném exception khi input không hợp lệ.
+Here the test **PASSES**, because the code is designed to throw when given invalid input.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 Calculator.divide(10, 0);
 ~~~
 
-nếu gọi trong test mà không bắt/không assertion rằng exception được kỳ vọng, test sẽ thất bại. Cùng hành vi ứng dụng có thể được phân loại khác nhau tùy **hợp đồng kiểm thử**.
+if invoked in a test without catching or asserting the expected exception, the test fails. The same application behavior produces opposite test outcomes depending on the **test contract**.
 
-`assertThrows` chấp nhận exception thuộc lớp được chỉ định **hoặc subclass**. `assertThrowsExactly` yêu cầu **đúng** lớp exception. Chọn cách kiểm tra phù hợp với public contract, tránh ràng buộc quá chặt với implementation detail.
+`assertThrows` accepts exceptions of the specified class **or its subclasses**. `assertThrowsExactly` requires the **exact** exception class. Pick checks matching the public contract rather than over-coupling to implementation details.
 
-## 5. Surefire và chính sách mặc định
+## 5. Surefire and default failure policies
 
-Maven Surefire Plugin thường được bind vào phase `test` cho packaging Java tương ứng. Những tham số đáng chú ý của Surefire 3.6.1:
+Maven Surefire Plugin is typically bound to the `test` phase for matching Java packaging. Notable parameters in Surefire 3.6.1:
 
-| Tham số | Giá trị mặc định | Ý nghĩa |
+| Parameter | Default value | Meaning |
 | --- | --- | --- |
-| `testFailureIgnore` | `false` | Test fail/error khiến goal không thành công, build thường FAIL |
-| `rerunFailingTestsCount` | `0` | Không chạy lại test thất bại |
-| `failOnFlakeCount` | `0` | Không đặt giới hạn số flake; chỉ khi bật retry mới phát sinh flake được ghi nhận |
-| `failIfNoTests` | `false` | Mặc định không fail chỉ vì không phát hiện test |
-| `failIfNoSpecifiedTests` | `true` | Khi chọn test cụ thể bằng `-Dtest=...` mà không match, mặc định fail |
-| `skipTests` | `false` | Không bỏ qua test execution |
-| `skipAfterFailureCount` | `0` | Không yêu cầu dừng sớm sau N failures/errors |
+| `testFailureIgnore` | `false` | Failures/errors make the goal fail; build normally FAILS |
+| `rerunFailingTestsCount` | `0` | Do not retry failing tests |
+| `failOnFlakeCount` | `0` | No flake threshold enforced; flakes are only recorded if retries are enabled |
+| `failIfNoTests` | `false` | By default, does not fail solely because zero tests were discovered |
+| `failIfNoSpecifiedTests` | `true` | When `-Dtest=...` selects specific tests and none match, fails by default |
+| `skipTests` | `false` | Do not skip test execution |
+| `skipAfterFailureCount` | `0` | Do not stop early after N failures/errors |
 
-**Chính sách đề xuất cho CI:** phải fail khi test thực sự lỗi, fail khi dự án dự kiến có test nhưng không phát hiện test, và không âm thầm bỏ qua test. Retry flake nếu tổ chức lựa chọn thì phải lưu report và có giới hạn rõ ràng.
+**Recommended CI policy:** fail on real test errors, fail when a module expected to have tests finds none, and never silently skip tests. If an organization permits flaky retries, preserve reports and enforce strict limits.
 
-Tham số `failOnFlakeCount` có quy ước đặc biệt: `0` nghĩa là **không đặt ngưỡng**, **không phải “không cho phép flake”**. Ví dụ muốn build fail ngay khi có flake được ghi nhận, đặt `failOnFlakeCount=1` trên plugin hỗ trợ.
+`failOnFlakeCount` has a special convention: `0` means **no threshold**, **not "zero flakes allowed."** To fail the build on the first recorded flake in a supporting plugin, set `failOnFlakeCount=1`.
 
-## 6. Dự án Java 17 runnable: test đúng, test lỗi và test flake
+## 6. Runnable Java 17 project: passing, failing, and flaky tests
 
-Ta tạo một project Maven **mặc định chạy xanh**, nhưng có thể bật riêng hai nhóm test có lỗi **có chủ ý** qua JVM system properties. Cách này giúp người học thực hành chính sách thất bại mà không làm mọi lần `mvn clean verify` mặc định đều đỏ.
+We will create a Maven project that **runs green by default**, yet lets us enable two groups of **intentionally faulty** tests via JVM system properties. This lets learners practice failure policies without keeping default `mvn clean verify` runs permanently red.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 test-policy-lab/
@@ -140,9 +140,9 @@ test-policy-lab/
         └── FlakyDemoTest.java
 ~~~
 
-Yêu cầu Java 17+, Maven phù hợp với plugins đã ghim và quyền tải Maven dependencies từ repository hợp lệ. Demo flake cố ý lưu một **marker dưới `target`** và không được đưa vào CI production.
+Requires Java 17+, a Maven compatible with pinned plugins, and access to download Maven dependencies from a valid repository. The flake demo intentionally writes a **marker under `target`** and must never be added to production CI.
 
-### 6.1. `pom.xml` hoàn chỉnh
+### 6.1. Complete `pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -199,14 +199,14 @@ Yêu cầu Java 17+, Maven phù hợp với plugins đã ghim và quyền tải 
 </project>
 ~~~
 
-Giải thích:
+Explanation:
 
-- `junit-jupiter` cung cấp annotations và assertions của JUnit Jupiter, chỉ ở scope `test`.
-- Surefire 3.6.1 là phiên bản hiện hành được dùng để giải thích các tính năng rerun/flaky trong bài; **phiên bản được cố định cho ví dụ**, không phải lời hứa sẽ luôn mới nhất.
-- `failIfNoTests=true` giúp tránh build “xanh nhưng không có test được phát hiện” đối với module thực sự được thiết kế có unit tests.
-- Hai thuộc tính `demo.failure` và `demo.flake` mặc định `false`, được truyền vào **forked test JVM** qua `systemPropertyVariables`. CLI có thể override chúng bằng `-Ddemo.failure=true` hoặc `-Ddemo.flake=true`.
-- Không ghi cố định `rerunFailingTestsCount`, `failOnFlakeCount` hoặc `testFailureIgnore` trong POM. Khi đó có thể dùng đúng user properties trên command line để minh họa các chính sách mà không bị XML configuration cố định ghi đè.
-- Demo không dùng Spring hoặc database, nên có thể phân biệt lỗi logic/test với lỗi hạ tầng.
+- `junit-jupiter` supplies JUnit Jupiter annotations and assertions in `test` scope only.
+- Surefire 3.6.1 is used to illustrate rerun/flaky features in this lesson; **the version is pinned for the example**, not a promise that it stays the latest forever.
+- `failIfNoTests=true` prevents "green build with zero discovered tests" on modules designed to have unit tests.
+- `demo.failure` and `demo.flake` default to `false` and pass into the **forked test JVM** via `systemPropertyVariables`. CLI flags can override them with `-Ddemo.failure=true` or `-Ddemo.flake=true`.
+- `rerunFailingTestsCount`, `failOnFlakeCount`, and `testFailureIgnore` are intentionally omitted from the POM so CLI user properties can demonstrate each policy without being overridden by fixed XML config.
+- The demo uses no Spring or database, separating logic/test issues from infrastructure issues.
 
 ### 6.2. `src/main/java/demo/testing/Calculator.java`
 
@@ -234,7 +234,7 @@ public final class Calculator {
 }
 ~~~
 
-Class chạy độc lập bằng Java 17 sau khi Maven compile. Dùng `Math.addExact` để phép cộng số nguyên phát hiện overflow thay vì âm thầm wraparound. Không có dependency runtime ngoài JDK.
+Runs standalone on Java 17 after Maven compiles it. Uses `Math.addExact` to catch integer overflow rather than wrapping silently. No runtime dependencies outside the JDK.
 
 ### 6.3. `src/test/java/demo/testing/CalculatorTest.java`
 
@@ -267,12 +267,12 @@ class CalculatorTest {
 }
 ~~~
 
-Đây là **ba test đúng**:
+These are **three valid tests**:
 
-- `addsTwoNumbers` và `dividesNormally` kiểm tra normal path.
-- `rejectsZeroDenominator` kiểm tra **error path của ứng dụng**, nhưng test **PASS** vì đúng exception được assert.
+- `addsTwoNumbers` and `dividesNormally` check normal paths.
+- `rejectsZeroDenominator` checks the **application's error path**, yet the test **PASSES** because the expected exception is asserted.
 
-Không nhầm “test một điều kiện lỗi” với “test run bị lỗi”.
+Do not confuse "testing an error condition" with "a failing test run."
 
 ### 6.4. `src/test/java/demo/testing/FailureGalleryTest.java`
 
@@ -298,9 +298,9 @@ class FailureGalleryTest {
 }
 ~~~
 
-Hai test được bật **chỉ khi JVM property `demo.failure=true`**. Ở chế độ mặc định, JUnit Jupiter **discover nhưng disable** class vì property là `false`. Đừng đưa các test cố ý sai này vào source production; chúng tồn tại để học cách Surefire báo cáo failure và error.
+Both tests are enabled **only when JVM property `demo.failure=true`**. By default, JUnit Jupiter **discovers yet disables** the class because the property is `false`. Never put intentionally broken tests in production sources; they exist here to demonstrate how Surefire reports failures and errors.
 
-Khi bật, test thứ nhất thất bại do `expected: <5> but was: <4>` (format có thể thay đổi theo JUnit). Test thứ hai gặp `IllegalStateException` chưa được kỳ vọng. Surefire thường ghi lần lượt vào phần Failures và Errors trong report, kèm stack traces; build FAIL khi không bật ignore.
+When enabled, the first test fails with `expected: <5> but was: <4>` (exact format varies by JUnit). The second throws an unexpected `IllegalStateException`. Surefire normally records them under Failures and Errors in reports alongside stack traces, failing the build unless ignored.
 
 ### 6.5. `src/test/java/demo/testing/FlakyDemoTest.java`
 
@@ -331,64 +331,64 @@ class FlakyDemoTest {
 }
 ~~~
 
-Đây là một **bài biểu diễn có chủ đích về test phụ thuộc state**:
+This is an **intentional demonstration of a state-dependent test**:
 
-1. `clean` xóa thư mục `target`, gồm marker nếu có.
-2. Lần chạy đầu của `failsOnceThenPasses` không tìm thấy marker, tạo marker rồi `fail(...)`.
-3. Khi Surefire **rerun cùng test mà không clean giữa các lần**, marker tồn tại và test PASS.
-4. Surefire có thể ghi nhận một **flake** thay vì một failure cuối cùng, tùy cấu hình rerun và báo cáo.
+1. `clean` deletes `target`, including any existing marker.
+2. On its first run, `failsOnceThenPasses` sees no marker, writes it, and calls `fail(...)`.
+3. When Surefire **reruns the same test without cleaning in between**, the marker exists and the test PASSES.
+4. Surefire can record a **flake** instead of a final failure, depending on rerun and reporting settings.
 
-**Không được dùng kỹ thuật marker để “sửa” flaky test thật.** Đây là anti-pattern được cố tình tạo để quan sát retry. Test tốt phải độc lập với các lần chạy trước; marker còn sót khi gọi `mvn test` không `clean` có thể khiến demo PASS ngay ở lần đầu. Khi đánh giá behavior, phải **bắt đầu bằng `clean`** và không chạy song song các lệnh cùng ghi vào `target`.
+**Never use marker tricks to "fix" real flaky tests.** This anti-pattern is crafted strictly to observe retries. Good tests are independent of previous runs; a leftover marker from running `mvn test` without `clean` makes this demo pass immediately on the first attempt. When evaluating behavior, **start with `clean`** and never run multiple commands concurrently touching `target`.
 
-## 7. Chạy baseline: project xanh khi không bật test cố ý lỗi
+## 7. Running the baseline: green when intentional faults are off
 
-Tại thư mục `test-policy-lab`:
+From `test-policy-lab`:
 
 ~~~bash
 mvn -version
 mvn -B -ntp clean test
 ~~~
 
-Kết quả kỳ vọng:
+Expected result:
 
-- Ba test trong `CalculatorTest` chạy và PASS.
-- Hai test trong `FailureGalleryTest` bị JUnit disable vì `demo.failure=false`.
-- Test trong `FlakyDemoTest` bị disable vì `demo.flake=false`.
-- Maven báo `BUILD SUCCESS`.
+- All three tests in `CalculatorTest` run and PASS.
+- Both tests in `FailureGalleryTest` are disabled by JUnit since `demo.failure=false`.
+- The test in `FlakyDemoTest` is disabled since `demo.flake=false`.
+- Maven reports `BUILD SUCCESS`.
 
-Phần thống kê có thể hiển thị `Skipped` cho các test có annotation điều kiện. Số cách đếm container/test bị skip có thể phụ thuộc JUnit Platform và Surefire provider; không nên chốt một con số thay cho report thực.
+Summary statistics may show `Skipped` for conditionally disabled tests. How disabled containers/tests are counted depends on JUnit Platform and the Surefire provider; check the actual report rather than assuming a fixed number.
 
-Sau đó chạy Java main:
+Then run Java `main`:
 
 ~~~bash
 java -cp target/classes demo.testing.Calculator
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 2 + 2 = 4
 ~~~
 
-Lệnh Java này là bước riêng; `mvn test` không tự gọi `Calculator.main()`. Test reports nằm dưới `target/surefire-reports`, thông thường có các file `TEST-*.xml` và `*.txt`.
+This Java command is separate; `mvn test` does not invoke `Calculator.main()`. Test reports are written under `target/surefire-reports`, typically including `TEST-*.xml` and `*.txt` files.
 
-## 8. Bật assertion failure và unexpected exception
+## 8. Enabling assertion failures and unexpected exceptions
 
-Bật riêng test cố ý sai:
+Enable only the intentionally faulty tests:
 
 ~~~bash
 mvn -B -ntp clean test -Ddemo.failure=true
 ~~~
 
-Kỳ vọng:
+Expectations:
 
-1. `CalculatorTest` vẫn PASS.
-2. `FailureGalleryTest.intentionallyFailsAssertion` báo failed assertion.
-3. `FailureGalleryTest.intentionallyThrowsUnexpectedException` báo unexpected exception.
-4. Không bật flake test vì `demo.flake=false`.
-5. Surefire trả lỗi, Maven kết thúc bằng `BUILD FAILURE` và process exit code khác 0.
+1. `CalculatorTest` still PASSES.
+2. `FailureGalleryTest.intentionallyFailsAssertion` reports a failed assertion.
+3. `FailureGalleryTest.intentionallyThrowsUnexpectedException` reports an unexpected exception.
+4. The flake test stays disabled since `demo.flake=false`.
+5. Surefire returns an error; Maven finishes with `BUILD FAILURE` and a non-zero exit code.
 
-Thông điệp thường chứa tên class/method:
+Messages usually include class/method names:
 
 ~~~text
 FailureGalleryTest.intentionallyFailsAssertion
@@ -400,25 +400,25 @@ java.lang.IllegalStateException: demo unexpected exception
 BUILD FAILURE
 ~~~
 
-Đây là **trích đoạn minh họa**, không phải transcript thật. Số dòng, thứ tự và format thực tế phụ thuộc JUnit/Surefire. Không cam kết rằng failures và errors lúc nào cũng in theo thứ tự source.
+This is an **illustrative excerpt**, not a real transcript. Line counts, ordering, and exact formatting depend on JUnit/Surefire. Do not assume failures and errors always print in source order.
 
-Để chỉ chạy class này (đã có POM và source đúng):
+To run only this class (once POM and sources are in place):
 
 ~~~bash
 mvn -B -ntp test -Dtest=FailureGalleryTest -Ddemo.failure=true
 ~~~
 
-Nếu mục đích là tái hiện từ trạng thái sạch thì thêm `clean`:
+To reproduce from a clean state, add `clean`:
 
 ~~~bash
 mvn -B -ntp clean test -Dtest=FailureGalleryTest -Ddemo.failure=true
 ~~~
 
-**Chú ý:** `-Dtest=FailureGalleryTest` là chỉ thị chọn test class/method của Surefire, không phải khai báo Maven profile. Nó không làm một test đã bị `@EnabledIfSystemProperty` disable tự active; còn cần property `demo.failure=true`.
+**Note:** `-Dtest=FailureGalleryTest` is a Surefire test class/method selector, not a Maven profile. It will not re-enable a test disabled by `@EnabledIfSystemProperty`; `demo.failure=true` is still needed.
 
-## 9. Báo cáo thực tế: tìm root cause ở đâu?
+## 9. Real reports: where to find the root cause?
 
-Trong mặc định Surefire:
+Under Surefire defaults:
 
 ~~~text
 target/surefire-reports/
@@ -428,9 +428,9 @@ target/surefire-reports/
 └── demo.testing.FailureGalleryTest.txt
 ~~~
 
-Danh sách chỉ minh họa những file thường gặp; khi test disable hoặc provider/plugin config khác, số file/tên file có thể thay đổi.
+This list illustrates common files; when tests are disabled or provider/plugin configs differ, file counts and names may vary.
 
-Trong JUnit XML report, một test thường có thông tin dưới các thẻ như:
+In JUnit XML reports, test details typically appear under tags such as:
 
 ~~~xml
 <testsuite name="..." tests="..." errors="..." skipped="..." failures="...">
@@ -443,69 +443,69 @@ Trong JUnit XML report, một test thường có thông tin dưới các thẻ n
 </testsuite>
 ~~~
 
-Đây là **mẫu cấu trúc XML có placeholder dấu ba chấm để giải thích**, không phải output cần copy làm file chạy. Báo cáo có thể kèm `system-out`, `system-err`, thời gian và property.
+This is a **structural XML illustration with ellipsis placeholders for explanation**, not output to copy as a runnable file. Reports may also carry `system-out`, `system-err`, timings, and properties.
 
-Khi nhận incident:
+When handling an incident:
 
-- Đọc **lỗi đầu tiên** có ý nghĩa, không chỉ `BUILD FAILURE` ở cuối.
-- Ghi class/method và stack trace, exception type, assert expected/actual.
-- Xem test nào được **skip**, test nào thật sự chạy.
-- Đối chiếu version JDK, Surefire, JUnit, module, active Maven profile và flags.
-- Nếu có retry, phải giữ **cả thông tin lần fail lẫn lần rerun PASS**, tránh chỉ lưu kết quả cuối.
+- Read the **first meaningful error**, not just `BUILD FAILURE` at the end.
+- Record class/method, stack trace, exception type, and expected vs. actual assertion values.
+- Check which tests were **skipped** and which actually executed.
+- Verify JDK, Surefire, JUnit versions, module, active Maven profiles, and flags.
+- If retries ran, keep **both initial failure details and rerun PASS details**, never only the final outcome.
 
-Đừng đăng nguyên full Surefire reports vào nơi công khai nếu chúng chứa nội dung kiểm thử, endpoint, token hoặc thông tin dữ liệu nhạy cảm.
+Do not post full raw Surefire reports publicly if they contain test payloads, endpoints, tokens, or sensitive data.
 
-## 10. Flaky tests: dấu hiệu, nguyên nhân và cách nhận biết
+## 10. Flaky tests: symptoms, causes, and identification
 
-Một test được gọi là **flaky** khi kết quả không ổn định dưới những điều kiện được kỳ vọng tương đương; ví dụ cùng commit, dependency versions và test inputs mà lần đầu FAIL, chạy lại PASS. Đây là triệu chứng của vấn đề cần điều tra, không phải một loại test “ít quan trọng”.
+A test is **flaky** when its outcome varies under supposedly equivalent conditions — e.g., same commit, dependency versions, and test inputs, yet failing initially and passing on retry. It is a symptom of a real bug to investigate, not a "low-priority" test type.
 
-Những nguyên nhân phổ biến:
+Common causes:
 
-| Nhóm | Ví dụ nguyên nhân | Biện pháp |
+| Category | Example cause | Mitigation |
 | --- | --- | --- |
-| **Thời gian** | So sánh với `System.currentTimeMillis()`, test chờ bằng `Thread.sleep(100)` | Inject `Clock`, fake scheduler hoặc dùng điều kiện chờ có timeout hợp lý |
-| **Random** | Random không cố định seed, sinh data khác nhau mỗi lần | Dùng seed có thể log và tái hiện; property-based testing lưu case |
-| **Concurrency** | Race condition, deadlock, không chờ Future/task hoàn thành | Đồng bộ đúng, kiểm soát executor, tránh assertions ngoài thread đang được runner theo dõi |
-| **Shared state** | Test A thay đổi static cache/test database mà test B dùng | Isolation theo test, setup/teardown, tránh phụ thuộc order |
-| **External service** | HTTP/database/network rate limit, DNS, service khởi động chậm | Dùng mock/fake cho unit tests, integration tests riêng |
-| **Environment** | Timezone, locale, OS, file separator, JDK version khác | Thiết lập/khôi phục môi trường có chủ đích, xử lý portable |
-| **Filesystem** | File `target` còn từ build trước, temp file tên trùng | Sử dụng `@TempDir`, cleanup, tránh sharing path |
-| **Resource limits** | CPU CI bị quá tải, RAM thấp, timeout quá gắt | Điều chỉnh workload và timeout có cơ sở, thu thập metrics |
-| **Order-sensitive tests** | Test phụ thuộc test khác chạy trước | Tự setup state, randomize/repeat theo chính sách |
-| **Uncaught background exceptions** | Async task fail nhưng test kết thúc trước | Chờ completion và propagate lỗi về thread test |
+| **Time** | Comparing against `System.currentTimeMillis()`, waiting with `Thread.sleep(100)` | Inject `Clock`, fake schedulers, or wait with bounded condition polling |
+| **Randomness** | Unseeded randomness generating different inputs each run | Log and fix reproducible seeds; save failing cases in property-based tests |
+| **Concurrency** | Race conditions, deadlocks, failing to await Futures/tasks | Synchronize properly, manage executors, avoid assertions on unmonitored background threads |
+| **Shared state** | Test A mutates a static cache or test DB used by Test B | Per-test isolation, setup/teardown, remove order dependence |
+| **External services** | HTTP/DB/network rate limits, DNS, slow service startup | Use mocks/fakes in unit tests; isolate integration tests |
+| **Environment** | Differing timezone, locale, OS, file separator, JDK version | Explicitly configure/restore environment; write portable code |
+| **Filesystem** | Leftover files in `target`, colliding temp filenames | Use `@TempDir`, clean up, avoid shared paths |
+| **Resource limits** | Overloaded CI CPU, low RAM, overly tight timeouts | Tune workload and timeouts empirically; collect metrics |
+| **Order-sensitive tests** | Test depends on an earlier test running first | Set up own state; run randomized/repeated checks per policy |
+| **Uncaught background exceptions** | Async task fails after the test finishes | Await completion and propagate errors back to the test thread |
 
-Một test có lỗi **cố định** không nhất thiết là flaky. Nếu luôn FAIL khi chạy cùng đầu vào, đó là regression hoặc assertion sai; cần sửa trực tiếp, không bắt đầu bằng retry.
+A **consistently failing** test is not flaky. If it always fails on the same input, it is a deterministic regression or wrong assertion; fix it directly instead of retrying.
 
-### 10.1. Kỹ thuật điều tra
+### 10.1. Investigation technique
 
-Một quy trình có hệ thống:
+A systematic workflow:
 
-1. Lưu commit/hash, JDK, Surefire/JUnit versions, OS, container image và command line.
-2. Chạy **test cụ thể** nhiều lần trong điều kiện đã kiểm soát; không lặp vô hạn.
-3. So kết quả khi chạy **một mình** và khi chạy **cùng toàn bộ suite**.
-4. So local với CI và so chạy tuần tự với parallel nếu có.
-5. Thu thập seed, timezone, locale, fake server state, test order và thread dump khi kẹt.
-6. Kiểm tra teardown của test trước có làm rò static state, file, port hay database row không.
-7. Viết một regression test **deterministic** mô phỏng nguyên nhân, thay vì giữ lại phụ thuộc ngẫu nhiên.
-8. Sau fix, chạy lại nhiều lần với điều kiện phù hợp và giám sát flake rate theo thời gian.
+1. Record commit hash, JDK, Surefire/JUnit versions, OS, container image, and exact command line.
+2. Run that **specific test** multiple times under controlled conditions (not an infinite loop).
+3. Compare running **in isolation** vs. **inside the full suite**.
+4. Compare local vs. CI, and sequential vs. parallel if applicable.
+5. Capture seeds, timezone, locale, fake server state, test order, and thread dumps on hangs.
+6. Check whether an earlier test's teardown leaked static state, files, ports, or DB rows.
+7. Write a **deterministic regression test** reproducing the root cause rather than keeping random dependencies.
+8. After fixing, re-run repeatedly under target conditions and track flake rates over time.
 
-Nếu muốn đo flaky rate, cần định nghĩa cách đếm: **số test cases flaky trên tổng số test cases chạy**, hoặc **số runs có ít nhất một flake**, chứ không trộn hai đại lượng.
+If measuring flake rate, define the denominator clearly: **flaky test cases divided by total executed test cases**, or **runs with at least one flake** — never mix the two metrics.
 
-## 11. Rerun failing tests trong Surefire
+## 11. Rerunning failing tests in Surefire
 
-Surefire hỗ trợ chạy lại các test thất bại bằng tham số:
+Surefire supports retrying failed tests via:
 
 ~~~bash
 mvn -B -ntp test -Dsurefire.rerunFailingTestsCount=2
 ~~~
 
-Với `2`, mỗi test thất bại được thử **tối đa hai lần chạy lại** sau lần đầu, tức tổng cộng tối đa ba attempts cho test đó. Nếu PASS ngay, test không cần rerun.
+With `2`, each failing test is retried **up to two additional times** after the initial run, i.e., up to three attempts total. If a test passes immediately, it is not rerun.
 
-Theo Surefire hiện hành, tính năng này hỗ trợ JUnit 4, JUnit Platform/JUnit Jupiter và TestNG trong những provider/version được nêu ở tài liệu. **Không dùng tài liệu Surefire 2.22.x rồi kết luận JUnit 5 không hỗ trợ rerun trên Surefire 3.6.x**: khả năng hỗ trợ thay đổi theo version.
+In current Surefire versions, this feature supports JUnit 4, JUnit Platform/JUnit Jupiter, and TestNG across providers/versions documented by Apache. **Do not cite Surefire 2.22.x docs to claim JUnit 5 lacks rerun support in Surefire 3.6.x**: support evolves across versions.
 
-### Khi retry thành công
+### When a retry succeeds
 
-Ví dụ một test FAIL ở lần đầu, PASS ở lần thứ hai:
+Suppose a test fails on attempt 1 and passes on attempt 2:
 
 ~~~text
 Run 1: FAIL
@@ -513,9 +513,9 @@ Run 2: PASS
 Flakes: 1
 ~~~
 
-Đây là mẫu ý nghĩa, không phải nguyên log Surefire. Với `rerunFailingTestsCount > 0` và `failOnFlakeCount=0` mặc định, một test đã hồi phục có thể khiến build **SUCCESS**, trong khi Surefire vẫn ghi nhận nó là **flake**.
+This illustrates the meaning, not literal Surefire log lines. With `rerunFailingTestsCount > 0` and default `failOnFlakeCount=0`, a recovered test lets the build **SUCCEED**, while Surefire records it as a **flake**.
 
-### Khi retry hết lần mà vẫn lỗi
+### When all retries still fail
 
 ~~~text
 Run 1: FAIL
@@ -524,37 +524,37 @@ Run 3: FAIL
 BUILD FAILURE
 ~~~
 
-Nếu `rerunFailingTestsCount=2` thì đó là tối đa ba lần. Đây là một **test đang fail**, dù nó đã được retry; không được báo “flaky đã qua” nếu test cuối vẫn lỗi.
+With `rerunFailingTestsCount=2`, that is at most three attempts. This remains a **failing test**, even though retried; never report "flaky passed" if the final attempt failed.
 
-### Cách Surefire báo cáo XML khi rerun
+### How Surefire reports XML on reruns
 
-Khi test FAIL rồi PASS, XML có thể có các phần tử `<flakyFailure>` hoặc `<flakyError>` lưu thông tin các lần fail, và sau đó là kết quả PASS. Khi mọi attempts đều FAIL, report dùng `<failure>`/`<error>` cho lỗi chính và các phần tử `<rerunFailure>`/`<rerunError>` cho lần retry.
+When a test fails then passes, XML may emit `<flakyFailure>` or `<flakyError>` elements capturing the failed attempts alongside the passing result. When every attempt fails, reports record `<failure>`/`<error>` for the primary failure and `<rerunFailure>`/`<rerunError>` for retry attempts.
 
-CI chỉ đọc một con số “failures=0” mà bỏ qua `flakyFailure` có thể **bỏ sót rủi ro flake**. Nếu bật retry, phải dùng parser/reporting hiểu định dạng Surefire tương ứng.
+CI that reads only `failures="0"` while ignoring `flakyFailure` **misses flakiness risk**. If retries are enabled, use parsers/reporters that understand Surefire's rerun XML format.
 
-## 12. Thử nghiệm flake có kiểm soát
+## 12. Controlled flake experiment
 
-Để thử riêng `FlakyDemoTest`, dùng command line sau **từ trạng thái clean**:
+To test `FlakyDemoTest` alone, run the command below **from a clean state**:
 
 ~~~bash
 mvn -B -ntp clean test -Dtest=FlakyDemoTest -Ddemo.flake=true -Dsurefire.rerunFailingTestsCount=1
 ~~~
 
-Trong ví dụ:
+In this run:
 
-1. `clean` xóa marker.
-2. Lần đầu test FAIL và tạo `target/flaky-demo.marker`.
-3. Surefire rerun test, marker đã tồn tại nên PASS.
-4. Test được ghi nhận là **flaky**.
-5. Vì `failOnFlakeCount` mặc định là `0`, build **có thể SUCCESS**, nhưng report vẫn có bằng chứng thất bại ở lần đầu.
+1. `clean` removes the marker.
+2. First attempt FAILS and writes `target/flaky-demo.marker`.
+3. Surefire reruns the test; the marker exists, so it PASSES.
+4. The test is recorded as **flaky**.
+5. Because `failOnFlakeCount` defaults to `0`, the build **can SUCCEED**, while the report retains evidence of the initial failure.
 
-Để xem dữ liệu flake, tìm report class:
+Inspect the class report:
 
 ~~~text
 target/surefire-reports/TEST-demo.testing.FlakyDemoTest.xml
 ~~~
 
-Phần XML liên quan có thể trông giống:
+Relevant XML looks similar to:
 
 ~~~xml
 <testcase name="failsOnceThenPasses" classname="demo.testing.FlakyDemoTest">
@@ -564,76 +564,76 @@ Phần XML liên quan có thể trông giống:
 </testcase>
 ~~~
 
-Đây là **ví dụ minh họa cấu trúc**, không phải XML output chính xác tuyệt đối. Các element, stack traces và property được Surefire sinh dựa trên provider/version.
+This is a **structural illustration**, not verbatim exact XML output. Elements, stack traces, and properties are generated by Surefire based on provider/version.
 
-**Quan trọng:** Đây là một ví dụ *flaky được dựng có chủ ý*, sử dụng file marker; có thể PASS ngay nếu chạy lại mà không clean. Thực tế, điều đó càng chứng minh file state ngoài test là nguồn flakiness. Không giữ đoạn code này trong một unit test suite production.
+**Important:** This is an *intentionally constructed flake* using a marker file; re-running without `clean` makes it pass on the first try. That itself proves external test state causes flakiness. Never keep such code in a production unit test suite.
 
-## 13. Chính sách nghiêm: fail nếu phát hiện flake
+## 13. Strict policy: fail if any flake is detected
 
-Surefire 3.6.1 hỗ trợ `failOnFlakeCount` để làm build thất bại nếu số flake đạt ngưỡng dương được cấu hình.
+Surefire 3.6.1 supports `failOnFlakeCount` to fail the build when recorded flakes reach a configured positive threshold.
 
-Thử với test demo:
+Try with the demo test:
 
 ~~~bash
 mvn -B -ntp clean test -Dtest=FlakyDemoTest -Ddemo.flake=true -Dsurefire.rerunFailingTestsCount=1 -Dsurefire.failOnFlakeCount=1
 ~~~
 
-Kỳ vọng:
+Expectations:
 
-- Test đầu tiên FAIL.
-- Rerun PASS.
-- Surefire nhận diện **1 flake**.
-- Vì ngưỡng đặt là `1`, build kết thúc **FAILURE** theo chính sách chống flake, dù lần cuối test đã PASS.
+- First attempt FAILS.
+- Rerun PASSES.
+- Surefire detects **1 flake**.
+- Because the threshold is `1`, the build finishes **FAILURE** per the anti-flake policy, even though the last attempt passed.
 
-Phân biệt hai trạng thái:
+Comparison of outcomes:
 
-| Rerun | Ngưỡng flake | Test sau retries | Build policy |
+| Rerun | Flake threshold | Test after retries | Build policy |
 | --- | --- | --- | --- |
-| Tắt rerun (0) | Bất kỳ | Lỗi ở attempt đầu | FAIL do test failure |
-| 1 lần rerun | `0` | PASS lần sau, 1 flake | Có thể SUCCESS, flake được ghi nhận |
-| 1 lần rerun | `1` | PASS lần sau, 1 flake | FAIL vì vượt/đạt ngưỡng flake |
-| 1 lần rerun | `1` | FAIL cả hai lần | FAIL do test failure |
+| Disabled (0) | Any | Fails on first attempt | FAILS due to test failure |
+| 1 rerun | `0` | Passes on retry, 1 flake | Can SUCCEED; flake is recorded |
+| 1 rerun | `1` | Passes on retry, 1 flake | FAILS because flake threshold reached/met |
+| 1 rerun | `1` | Fails both attempts | FAILS due to test failure |
 
-`failOnFlakeCount=0` **không phải** chính sách zero tolerance; nó vô hiệu hóa giới hạn flake. Muốn zero tolerance khi sử dụng rerun, cấu hình ngưỡng dương tối thiểu `1`. Tài liệu từng phiên bản dùng cách diễn đạt “reaches threshold” hoặc “more than” trong các trang khác nhau; trong bài thực hành này, chọn `1` để yêu cầu fail khi có flake đầu tiên theo tham số goal hiện hành.
+`failOnFlakeCount=0` **is not** a zero-tolerance policy; it disables the flake threshold. For zero tolerance when retries are enabled, configure the lowest positive threshold `1`. Documentation across versions phrases this as "reaches threshold" or "more than" in different pages; in this lab, `1` is used to fail on the first flake per current goal parameters.
 
-**Không nên đặt retries cao vô hạn** để “làm xanh” pipeline. Mỗi rerun tốn thời gian, kéo dài phản hồi và che điều kiện race. Giới hạn số lần (ví dụ 1–2) và theo dõi flake rate khi đã quyết định sử dụng.
+**Do not set high or unlimited retries** to "keep the pipeline green." Every rerun costs time, slows feedback, and masks race conditions. Keep retries low (e.g., 1–2) and track flake rates whenever enabled.
 
-## 14. Chính sách bỏ qua thất bại: testFailureIgnore
+## 14. Policy ignoring failures: testFailureIgnore
 
-Một cờ nguy hiểm nếu dùng sai:
+A dangerous flag when misused:
 
 ~~~bash
 mvn -B -ntp clean test -Ddemo.failure=true -Dmaven.test.failure.ignore=true
 ~~~
 
-Nó yêu cầu Surefire **không làm build thất bại chỉ vì test failure/error** (theo phạm vi plugin/goal hỗ trợ). Trong demo, test vẫn có thể chạy, tạo báo cáo về failures/errors, nhưng Maven có thể kết thúc `BUILD SUCCESS` dù tests đỏ.
+It tells Surefire **not to fail the build solely due to test failures/errors** (within plugin/goal support). In the demo, tests still run and write failure/error reports, yet Maven can finish with `BUILD SUCCESS` despite red tests.
 
-Đó là lý do tính năng này được tài liệu Surefire cảnh báo **không khuyến nghị** dùng thường xuyên.
+Surefire documentation warns that this option **is not recommended** for regular use.
 
-Phân biệt hai việc:
+Distinguish two actions:
 
-- **Bỏ qua lỗi test**: test có thể được chạy và ghi nhận lỗi, nhưng Maven không chặn build.
-- **Bỏ qua chạy test**: test không thực thi, nên không có bằng chứng kết quả mới.
+- **Ignoring test failures**: tests run and record errors, yet Maven does not block the build.
+- **Skipping test execution**: tests never run, producing no fresh result evidence.
 
-Không bật `maven.test.failure.ignore=true` trên release pipeline chỉ vì cần deploy gấp mà không có một quality gate khác đã được review. Khi build xanh do ignore, phải báo rõ **tests FAILED** trong báo cáo; nếu không, người đọc dễ hiểu nhầm chất lượng artifact.
+Never enable `maven.test.failure.ignore=true` on a release pipeline merely to ship faster without another reviewed quality gate. When a build is green due to ignoring failures, explicitly report **tests FAILED**; otherwise readers mistake the artifact's quality.
 
-### Tình huống hợp lệ có điều kiện
+### Conditionally valid use case
 
-Trong một pipeline chẩn đoán hoặc giai đoạn thu thập dữ liệu, có thể cho phép job gom report mặc dù test fail, nhưng **job xuất bản artifact** vẫn phải phụ thuộc vào một gate bắt buộc đánh giá kết quả. Tùy hệ thống CI, cách triển khai thường tốt hơn là để test step fail, nhưng cấu hình **artifact/report upload chạy kể cả khi thất bại**. Không nên biến việc xuất hiện report thành “build thành công”.
+In a diagnostic or data-collection pipeline, you might collect reports despite test failures, while **the artifact publishing step** still depends on a mandatory gate evaluating test results. Depending on the CI system, a cleaner design is letting the test step fail while configuring **report/artifact upload to run even on failure**. Never turn "report uploaded" into "build succeeded."
 
-## 15. Không có test nào: failIfNoTests và test discovery
+## 15. Zero tests: failIfNoTests and test discovery
 
-Một module có mã Java nhưng test đã đổi tên/di chuyển. Maven Surefire vẫn có thể cho build SUCCESS nếu không phát hiện test, bởi `failIfNoTests` mặc định `false`.
+A module has Java code, yet tests were renamed or moved. Maven Surefire can still report `BUILD SUCCESS` with zero tests discovered because `failIfNoTests` defaults to `false`.
 
-Trong project demo ta đặt:
+In the demo project we set:
 
 ~~~xml
 <failIfNoTests>true</failIfNoTests>
 ~~~
 
-để project **có nghĩa vụ có unit tests** fail khi thực sự không có test nào được tìm thấy theo logic provider.
+so a project **obligated to have unit tests** fails if zero tests are found by provider logic.
 
-Các naming conventions thường được Surefire phát hiện:
+Common naming conventions discovered by Surefire:
 
 ~~~text
 Test*.java
@@ -642,73 +642,73 @@ Test*.java
 *TestCase.java
 ~~~
 
-Đây là các patterns mặc định thông dụng của Surefire; provider và cấu hình includes/excludes có thể mở rộng thay đổi.
+These are Surefire's common default patterns; providers and `includes`/`excludes` can customize them.
 
-Ví dụ tên `CalculatorCheck.java` không nhất thiết được tìm thấy như test nếu không thay includes. Vì vậy không nên nghĩ `@Test` xuất hiện trong source thì Surefire chắc chắn chạy class đó trong mọi cấu hình.
+For instance, `CalculatorCheck.java` is not automatically discovered without changing `includes`. Never assume `@Test` in source means Surefire runs that class under every setup.
 
-### Phân biệt hai tham số
+### Distinguishing two parameters
 
-- `failIfNoTests`: quy tắc khi **không có test nào chạy/được phát hiện phù hợp** theo plugin.
-- `failIfNoSpecifiedTests`: quy tắc khi đã yêu cầu test cụ thể bằng `-Dtest=...` nhưng không match; thường mặc định true.
+- `failIfNoTests`: policy when **no tests run/are discovered** by the plugin.
+- `failIfNoSpecifiedTests`: policy when specific tests were requested with `-Dtest=...` and none matched; defaults to `true`.
 
-Ví dụ gọi sai tên:
+Example mistyped selector:
 
 ~~~bash
 mvn -B -ntp test -Dtest=MissingCalculatorTest
 ~~~
 
-thường làm Surefire báo lỗi vì không có test khớp pattern chỉ định.
+causes Surefire to fail because no tests match the specified pattern.
 
-**Trường hợp đặc biệt:** Có test được discover nhưng bị JUnit `@Disabled`/conditional annotation skip là chuyện **khác** với không có test được tìm thấy. `failIfNoTests` không nên được xem là biện pháp duy nhất chống suite mà mọi test đều bị skip; CI nên kiểm tra số lượng test **executed**, skipped và ngưỡng tối thiểu phù hợp.
+**Special case:** Discovering tests that JUnit skips due to `@Disabled` or conditional annotations is **different** from finding zero tests. `failIfNoTests` alone will not catch a suite where every test is disabled; CI should inspect **executed** vs. `skipped` counts and enforce sensible minimums.
 
-Một multi-module parent có packaging `pom` và không có test không nên bị áp chính sách giống một module unit-test `jar` mà không xét phạm vi cấu hình.
+A multi-module parent with `packaging=pom` and no tests should not inherit the exact same policy as a `jar` unit-test module without scoping configuration appropriately.
 
-## 16. skipTests, maven.test.skip và skipped by annotation
+## 16. skipTests, maven.test.skip, and skipped by annotation
 
-Ba cách bỏ qua khác nhau:
+Different ways tests get skipped:
 
-| Cách | Điều gì thường xảy ra? | Rủi ro |
+| Mechanism | What typically happens? | Risk |
 | --- | --- | --- |
-| `-DskipTests` | Surefire bỏ qua **thực thi test**, còn test source vẫn có thể được biên dịch | Không có kết quả test mới |
-| `-Dmaven.test.skip=true` | Compiler Plugin và Surefire có thể bỏ qua cả **test compilation** và execution | Ẩn lỗi compile ở test code |
-| `@Disabled` / `@EnabledIfSystemProperty` không khớp | JUnit discover nhưng skip những test cụ thể | Coverage suy giảm mà build vẫn xanh |
-| `-Dtest=SomeTest` | Chỉ chọn một test/class pattern, không phải skip toàn bộ | Các test còn lại không chạy |
+| `-DskipTests` | Surefire skips **test execution**, while test sources may still compile | No fresh test results |
+| `-Dmaven.test.skip=true` | Compiler Plugin and Surefire may skip both **test compilation** and execution | Hides compile errors in test code |
+| `@Disabled` / unmatched `@EnabledIfSystemProperty` | JUnit discovers yet skips specific tests | Coverage drops while build stays green |
+| `-Dtest=SomeTest` | Selects only one test/class pattern, not a full skip | Remaining tests do not run |
 
-Lệnh ví dụ:
+Example commands:
 
 ~~~bash
 mvn -B -ntp clean package -DskipTests
 mvn -B -ntp clean package -Dmaven.test.skip=true
 ~~~
 
-Hai lệnh trên **không phải phép kiểm chứng thay cho `mvn clean verify`**. Nếu không có yêu cầu ngoại lệ rõ ràng, không dùng trên CI quality gate chính.
+These two commands **are not substitutes for `mvn clean verify`**. Without a documented exception, never use them as primary CI quality gates.
 
-**Lưu ý version:** từ Failsafe 3.6.x, hành vi user property `skipTests` đã được tách rõ để tránh vô tình ảnh hưởng cả integration tests. Khi muốn skip integration tests, dùng `-DskipITs` nếu phiên bản Failsafe hỗ trợ; muốn skip nhiều loại test bằng `maven.test.skip` phải hiểu phạm vi. Đừng sao chép một cờ từ tài liệu plugin đời cũ rồi giả định nó có cùng hiệu lực trên mọi phiên bản.
+**Version note:** starting in Failsafe 3.6.x, the `skipTests` user property binding was separated so it does not accidentally skip integration tests too. To skip integration tests, use `-DskipITs` where supported; to broad-skip with `maven.test.skip`, understand its full scope. Never copy a flag from old plugin docs assuming identical behavior across versions.
 
-## 17. Dừng sau N lỗi: skipAfterFailureCount
+## 17. Stopping after N errors: skipAfterFailureCount
 
-Khi một suite lớn liên tiếp fail do cùng sự cố, Surefire có tham số:
+When a large suite fails repeatedly from the same issue, Surefire provides:
 
 ~~~bash
 mvn -B -ntp test -Dsurefire.skipAfterFailureCount=1
 ~~~
 
-Với `1`, plugin yêu cầu không tiếp tục chạy những test còn lại sau khi đã nhận một failure/error, trong giới hạn hỗ trợ của provider và fork/parallel model.
+With `1`, the plugin requests skipping remaining tests after the first failure/error, within limits of the provider and fork/parallel execution model.
 
-**Không xem đây là đảm bảo “chỉ đúng một test được chạy sau lỗi đầu”**. Trong parallel/forked execution có race conditions; test đã được schedule có thể vẫn hoàn thành, và provider có giới hạn riêng. Vì vậy tham số này giúp **giảm thời gian phản hồi**, nhưng không phải cơ chế enforcement với ngữ nghĩa tuyệt đối dưới mọi hình thức concurrency.
+**Do not treat this as a guarantee that "at most one test runs after the first failure."** Under parallel/forked execution, already-scheduled tests can still finish due to concurrency and provider boundaries. Thus, it **reduces feedback latency**, rather than enforcing strict sequential stop semantics under all concurrency modes.
 
-Không dùng skip-after-failure cho pipeline cần **tổng hợp toàn bộ test failures** để triage, vì nhiều lỗi sau có thể chưa được thực thi.
+Do not use skip-after-failure in pipelines meant to **collect all suite failures** for triage, because later failures remain unexecuted.
 
-Khác với rerun:
+Contrast with reruns:
 
-- `skipAfterFailureCount` giảm phạm vi chạy **những test khác** sau lỗi.
-- `rerunFailingTestsCount` tăng số attempts **của test đã lỗi** để xác định có hồi phục hay không.
+- `skipAfterFailureCount` cuts short **other tests** after a failure.
+- `rerunFailingTestsCount` increases attempts **of the failing test** to check recovery.
 
-Hai tham số có thể được sử dụng cùng nhau trong những phiên bản/provider Surefire hỗ trợ, nhưng tương tác và báo cáo cần kiểm chứng ở đúng version.
+Both can be combined in supporting Surefire versions/providers, though interactions and reporting must be verified on your exact version.
 
-## 18. Kiểm thử thời gian: timeout không nên tạo flaky tests mới
+## 18. Testing timeouts: timeouts should not create new flaky tests
 
-JUnit Jupiter có assertions như:
+JUnit Jupiter provides assertions such as:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTimeout;
@@ -720,56 +720,56 @@ assertTimeout(Duration.ofSeconds(2), () -> {
 });
 ~~~
 
-Đoạn này là **mảnh code minh họa đặt trong một test method**, không phải file Java độc lập. Nó giả định đã import `assertEquals` và có class `Calculator` trong scope.
+This is an **illustrative code snippet placed inside a test method**, not a standalone Java file. It assumes `assertEquals` is imported and `Calculator` is in scope.
 
-Điểm cần chú ý:
+Points to watch:
 
-- `assertTimeout` đo thời gian và báo thất bại nếu vượt giới hạn; cách thực thi của nó **không preemptive** theo nghĩa chủ động dừng code chậm ngay thời điểm timeout.
-- `assertTimeoutPreemptively` dùng cách thực thi khác và có thể chạy code ở thread riêng; điều đó có thể ảnh hưởng đến thread-local state, transaction hoặc context.
-- Không chọn timeout quá ngắn chỉ vì local laptop nhanh. CI runner chịu tải khác nhau có thể làm test chập chờn.
-- Với unit test thuần logic, ưu tiên mock clock hoặc test deterministic thay vì đợi thời gian thật.
-- Nếu ứng dụng có async code, test nên chờ completion đúng cách và truyền exception từ async task về test, không gọi `Thread.sleep` rồi đoán.
+- `assertTimeout` measures elapsed time and fails if exceeded; it is **non-preemptive**, meaning it does not forcibly abort slow code right at the deadline.
+- `assertTimeoutPreemptively` executes differently and may run the code on a separate thread, affecting thread-local state, transactions, or security contexts.
+- Never pick tight timeouts solely because a local laptop is fast. Variable load on CI runners makes tight timeouts flaky.
+- For pure logic unit tests, prefer mock clocks and deterministic tests over real-time waits.
+- For async application code, await completion properly and propagate async exceptions back to the test thread instead of calling `Thread.sleep` and guessing.
 
-Nếu timeout là chính sách bảo vệ CI cho **toàn bộ fork JVM** hoặc deadlock, Surefire còn các tham số timeout/fork khác, không đồng nghĩa với JUnit assertion timeout.
+For CI-level timeouts protecting an **entire forked JVM** or catching deadlocks, Surefire has separate fork/timeout parameters distinct from JUnit assertion timeouts.
 
-## 19. Quarantine flaky test: tạm cách ly nhưng không quên
+## 19. Quarantining flaky tests: isolate temporarily, never forget
 
-Khi một flaky test có ảnh hưởng lớn đến CI và chưa sửa ngay được, **quarantine** là lựa chọn tạm thời cần quản trị. Không nên âm thầm xóa test hoặc thêm `@Disabled` vô thời hạn.
+When a flaky test severely disrupts CI and cannot be fixed immediately, **quarantine** is a managed temporary step. Never silently delete tests or leave `@Disabled` indefinitely.
 
-Một quy trình tổ chức có thể yêu cầu:
+An organizational process may require:
 
-1. Mở issue có owner, ngày bắt đầu và hạn xử lý.
-2. Ghi loại flake, xác suất, môi trường và link report/CI runs.
-3. Chỉ cách ly **một test hoặc nhóm rất hẹp** khỏi quality gate chính, không disable cả module.
-4. Chạy quarantined tests trong **job độc lập** để vẫn thu thập tín hiệu.
-5. Giới hạn thời gian cách ly; kiểm tra lại theo lịch và bỏ quarantine sau khi fix.
-6. Không cho phép quarantined test che lỗi có mức độ an toàn/bảo mật nghiêm trọng mà không có quyết định cấp quyền rõ ràng.
+1. Open an issue with an owner, start date, and remediation deadline.
+2. Record flake type, frequency, environment, and links to failing CI reports/runs.
+3. Isolate **only the specific test or narrow group** from the main gate — never disable an entire module.
+4. Run quarantined tests in an **independent job** to keep collecting failure signals.
+5. Enforce a time limit; review on schedule and remove from quarantine once fixed.
+6. Never allow quarantined tests to mask critical security or safety bugs without explicit sign-off.
 
-Khi dùng JUnit tags:
+With JUnit tags:
 
 ~~~java
 @Tag("quarantine")
 @Test
 void knownIntermittentScenario() {
-    // kiểm tra scenario có vấn đề
+    // check problematic scenario
 }
 ~~~
 
-Đây là **đoạn mã minh họa**, không phải một test hoàn chỉnh. Có thể cấu hình JUnit Platform hoặc Surefire để chọn/loại tag theo goal riêng. Đừng tự cho rằng một annotation `@Tag` **tự động** làm test bị skip; phải có cấu hình filter tương ứng, và report phải ghi rõ test thuộc quarantine.
+This is an **illustrative code snippet**, not a complete test. JUnit Platform or Surefire can be configured to include/exclude that tag in separate goals. Never assume `@Tag` **automatically** skips a test; an explicit filter config must match it, and reports must track quarantined tests clearly.
 
-**Phân biệt:** `@Disabled` làm test không chạy; `@Tag("quarantine")` chỉ gắn nhãn cho việc chọn lọc, nếu không có filter nó vẫn có thể chạy.
+**Distinction:** `@Disabled` prevents execution; `@Tag("quarantine")` only labels the test for filtering and still executes unless filtered out.
 
-## 20. Chính sách CI đề xuất theo giai đoạn
+## 20. Recommended CI policy by stage
 
-Một tổ chức có thể chọn chính sách rõ ràng cho ba bước:
+An organization can define clear policies across three stages:
 
-| Giai đoạn | Chính sách kiểm thử | Lý do |
+| Stage | Testing policy | Rationale |
 | --- | --- | --- |
-| PR/merge gate | Unit tests phải chạy và PASS; không ignore; có thể fail on first flake | Không cho regression đi vào main |
-| Nightly/soak | Chạy lặp với seed và điều kiện biến thiên; ghi flake rate/report | Tìm flakiness và race trước khi tăng quy mô |
-| Release gate | Phải có kết quả test hợp lệ và artifact đúng; không chấp nhận masked failures | Chặn phát hành khi tín hiệu chất lượng không đáng tin |
+| PR/merge gate | Unit tests must run and PASS; no failure ignoring; optionally fail on first flake | Prevent regressions from entering main |
+| Nightly/soak | Run repeatedly with varying seeds/conditions; record flake rates/reports | Surface flakiness and races before scaling |
+| Release gate | Must have valid test results for the exact artifact; no masked failures | Block releases when quality signals are untrustworthy |
 
-Một policy đơn giản có thể bắt đầu bằng:
+A simple policy baseline might look like:
 
 ~~~text
 requiredUnitTestsExecuted > 0
@@ -780,77 +780,77 @@ ignoredTestFailures = false
 requiredTestReportPresent = true
 ~~~
 
-Đây là **quy tắc chính sách khái niệm**, không phải file cấu hình Maven hay cú pháp expression của một CI platform. Các threshold cụ thể thuộc về tổ chức; có module đặc biệt không có unit tests và cần ngoại lệ có chứng cứ.
+This is a **conceptual policy specification**, not a Maven config file or CI expression syntax. Thresholds vary by organization; special modules without unit tests need documented exceptions.
 
-Nếu tổ chức dùng retry tạm thời để giảm noise, cần ghi rõ:
+If an organization permits temporary retries to curb noise, specify:
 
-- Retry bao nhiêu lần?
-- Test nào có quyền retry?
-- Flake có làm PR fail không?
-- Sau bao nhiêu ngày hoặc bao nhiêu lần flake thì phải sửa?
-- Báo cáo XML/artifact được giữ và ai theo dõi?
-- Có test nào tuyệt đối không được quarantine (security, dữ liệu tài chính, safety-critical)?
+- How many retries?
+- Which tests are eligible for retries?
+- Does a flake fail a PR?
+- After how many days or occurrences must a flake be fixed?
+- Where are XML/report artifacts stored and who monitors them?
+- Are any tests strictly ineligible for quarantine (security, financial data, safety-critical)?
 
-Không coi "retry tới khi PASS" là một chính sách kiểm thử đầy đủ.
+Never treat "retry until PASS" as a complete testing policy.
 
-## 21. Maven và CI exit code
+## 21. Maven and CI exit codes
 
-Maven trả **process exit status** mà CI thường dùng để quyết định step thành công/thất bại. Trong chế độ mặc định:
+Maven returns a **process exit status** that CI uses to decide step success or failure. In default mode:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-nếu unit tests fail, Maven thông thường trả mã lỗi khác 0. CI cần đánh dấu pipeline/gate không đạt.
+if unit tests fail, Maven typically returns a non-zero exit code, and CI should mark the pipeline/gate failed.
 
-Ngược lại, nếu bật:
+Conversely, with:
 
 ~~~bash
 mvn -B -ntp clean verify -Dmaven.test.failure.ignore=true
 ~~~
 
-thì Surefire có thể không làm build fail dù test đã đỏ. Một job dựa vào **exit code duy nhất** có thể hiểu sai mức độ an toàn nếu không đọc reports. Do đó chính sách nghiêm nên tránh ignore hoặc có bước phân tích reports độc lập có khả năng fail đúng.
+Surefire may allow the build to succeed despite red tests. A job relying on **exit code alone** misjudges safety without reading reports. Strict policies therefore forbid ignoring failures or add an independent report-checking step that fails properly.
 
-Trong shell:
+In shells:
 
-- Linux/macOS thường xem exit status của lệnh Maven qua `$?`.
-- PowerShell có `$LASTEXITCODE` cho tiến trình native.
-- CI platforms đọc exit status theo cơ chế riêng.
+- Linux/macOS checks Maven's exit status via `$?`.
+- PowerShell checks `$LASTEXITCODE` for native processes.
+- CI platforms evaluate step exit status according to their own rules.
 
-Đừng chạy trong script:
+Never write in scripts:
 
 ~~~bash
 mvn clean verify || true
 ~~~
 
-và coi đó là một gate hợp lệ. Dòng này ép shell bỏ qua lỗi; nếu cần giữ pipeline để upload report, phải để CI **ghi nhận bước test thất bại** và chỉ cho report-publishing step được chạy sau lỗi.
+and treat it as a valid gate. That forces the shell to swallow errors; if a pipeline must upload reports after failure, keep **the test step marked failed** and trigger only the report-publishing step on failure.
 
-## 22. Module đa thành phần: fail policy đặt ở đâu?
+## 22. Multi-module setups: where should failure policies live?
 
-Với multi-module Reactor:
+In a multi-module Reactor:
 
 ~~~text
 company-system/
 ├── pom.xml               (packaging pom)
-├── api/pom.xml           (có unit tests)
-├── service/pom.xml       (có unit tests)
-└── bom/pom.xml           (packaging pom, không có test)
+├── api/pom.xml           (has unit tests)
+├── service/pom.xml       (has unit tests)
+└── bom/pom.xml           (packaging pom, no tests)
 ~~~
 
-Nếu cấu hình `<failIfNoTests>true</failIfNoTests>` được áp dụng vô điều kiện cho **mọi module**, một module POM-only không có tests có thể tạo behavior không mong muốn khi Surefire được thực thi ở đó. Tốt hơn:
+If `<failIfNoTests>true</failIfNoTests>` is forced unconditionally on **every module**, a POM-only module without tests can trigger unwanted failures if Surefire executes there. Better practice:
 
-1. Quản lý **plugin version** và defaults trong parent `<pluginManagement>`.
-2. Áp chính sách bắt buộc khi module có unit tests/được kỳ vọng phải có test.
-3. Phân biệt module thư viện, application, BOM, aggregator và test-only modules.
-4. Theo dõi test count **theo module** trong CI, không chỉ tổng Reactor.
-5. Khi Maven `-pl` chỉ build một tập module, đừng coi kết quả đó là kiểm chứng toàn repo.
-6. Nếu CI cần build cả dependency modules, dùng cấu hình Reactor phù hợp như `-am` khi cần.
+1. Manage **plugin versions** and shared defaults in the parent `<pluginManagement>`.
+2. Enable mandatory test checks on modules expected to contain unit tests.
+3. Distinguish library, application, BOM, aggregator, and test-only modules.
+4. Track test counts **per module** in CI, not just the Reactor total.
+5. When Maven `-pl` builds only a subset of modules, never treat it as full-repo verification.
+6. If CI needs upstream dependencies built, use appropriate Reactor options like `-am` when needed.
 
-Một module fail có thể khiến Reactor dừng hoặc skip những module khác theo chính sách fail mode. `-fae` (fail at end) giúp tiếp tục những module không phụ thuộc theo quy tắc Maven và tổng hợp lỗi, **không biến bài test lỗi thành PASS**. `-ff` (fail fast) dừng sớm hơn, còn `-fn` (fail never) có thể làm build tổng thể báo thành công bất chấp lỗi, nên không phù hợp làm gate release.
+A failing module can halt the Reactor or skip downstream modules depending on fail mode. `-fae` (fail at end) continues independent modules per Maven rules and aggregates failures **without turning failing tests into PASS**. `-ff` (fail fast) stops sooner, whereas `-fn` (fail never) lets the overall build report success despite failures, making it unsuitable for release gates.
 
-## 23. Test class naming và chạy một test cụ thể
+## 23. Test class naming and running a specific test
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 mvn -B -ntp test -Dtest=CalculatorTest
@@ -858,65 +858,65 @@ mvn -B -ntp test -Dtest=CalculatorTest#rejectsZeroDenominator
 mvn -B -ntp clean test -Dtest=FailureGalleryTest -Ddemo.failure=true
 ~~~
 
-Trên shell có cách diễn giải `#` đặc biệt, nếu bị shell xử lý như comment/fragment thì quote nguyên argument:
+On shells that treat `#` specially (e.g., as a comment or fragment), quote the entire argument:
 
 ~~~bash
 mvn -B -ntp test "-Dtest=CalculatorTest#rejectsZeroDenominator"
 ~~~
 
-Một số plugin options:
+Key plugin options:
 
-- `includes`/`excludes` giới hạn lớp test theo patterns.
-- `-Dtest=...` override chọn class/method khi chẩn đoán.
-- `failIfNoSpecifiedTests` giúp phát hiện lệnh chọn test không match.
-- JUnit `@Tag` + provider/filter chọn nhóm test theo tags.
-- Maven profiles có thể định nghĩa các cấu hình chạy riêng cho smoke/slow tests; phải báo rõ phần nào thực sự được chạy.
+- `includes`/`excludes` restrict test classes by pattern.
+- `-Dtest=...` overrides class/method selection during diagnostics.
+- `failIfNoSpecifiedTests` catches non-matching test selectors.
+- JUnit `@Tag` + provider/filters select groups of tests by tag.
+- Maven profiles can define dedicated runs for smoke/slow tests; report clearly what actually executed.
 
-Không dùng test selector hẹp trên release gate khi chính sách yêu cầu chạy **tất cả unit tests**.
+Never leave a narrow test selector on a release gate when policy requires **all unit tests**.
 
-## 24. Nếu Surefire không chạy được: không phải lỗi assertion
+## 24. When Surefire cannot run: not an assertion failure
 
-Phân biệt các lỗi ngoài test logic:
+Distinguish infrastructure errors from test logic errors:
 
-| Thông báo/tình huống | Nguyên nhân có thể | Hướng kiểm tra |
+| Message / symptom | Possible cause | What to check |
 | --- | --- | --- |
-| `PluginResolutionException` | Không tải được Surefire hoặc plugin dependencies | Plugin repositories, mirror, server credentials |
-| `Could not find artifact junit-jupiter` | Maven thiếu test dependency | repositories, dependency coordinates, release policy |
-| Fork JVM terminated unexpectedly | Process crash, hết bộ nhớ, JVM options sai | Surefire dump/log, `argLine`, JDK, resources |
-| `No tests were executed` | Naming/filter sai, no tests, provider không nhận | Includes/excludes, test annotations, `failIfNoTests` |
-| `NoClassDefFoundError` trong test | Runtime test classpath thiếu hoặc lệch dependency | `dependency:tree`, classpath, reports |
-| Tests PASS trên local nhưng FAIL trên CI | Locale/timezone/filesystem/cpu/network khác | Cố định môi trường, tránh global state |
-| Tests chỉ fail khi chạy cả suite | Order/shared state/race | Isolation, cleanup, random/repeated runs |
-| BUILD SUCCESS dù test FAIL | `testFailureIgnore`/Maven `-fn` hoặc CI ignore exit status | Kiểm tra invocation, cấu hình, report |
+| `PluginResolutionException` | Cannot download Surefire or plugin dependencies | Plugin repositories, mirrors, server credentials |
+| `Could not find artifact junit-jupiter` | Maven missing test dependency | Repositories, dependency coordinates, release policy |
+| Fork JVM terminated unexpectedly | Process crash, OOM, bad JVM options | Surefire dumps/logs, `argLine`, JDK, system resources |
+| `No tests were executed` | Wrong naming/filter, no tests, provider mismatch | Includes/excludes, test annotations, `failIfNoTests` |
+| `NoClassDefFoundError` in test | Missing or mismatched runtime test classpath dependency | `dependency:tree`, classpath, reports |
+| Tests PASS locally yet FAIL in CI | Differing locale/timezone/filesystem/CPU/network | Pin environment, remove hidden global state |
+| Tests fail only in full-suite runs | Order/shared state/race conditions | Isolation, cleanup, randomized/repeated runs |
+| `BUILD SUCCESS` despite failing tests | `testFailureIgnore`, Maven `-fn`, or ignored exit status | Check invocation, config, and reports |
 
-Không sửa tất cả lỗi bằng cách tăng timeout hoặc rerun. Nếu Surefire không khởi động được test JVM, `rerunFailingTestsCount` có thể không giải quyết root cause; nó được thiết kế chủ yếu cho **test case failure**, không phải mọi sự cố hạ tầng.
+Do not fix every error by raising timeouts or adding reruns. If Surefire cannot launch the test JVM, `rerunFailingTestsCount` will not solve the root cause; it targets **test-case failures**, not arbitrary infrastructure breakdowns.
 
-## 25. Tránh nhầm Surefire với Failsafe
+## 25. Avoid confusing Surefire with Failsafe
 
-Trong Maven, thường:
+In Maven, commonly:
 
-- **Surefire Plugin** chạy unit tests ở phase `test`.
-- **Failsafe Plugin** chạy integration tests ở phases `integration-test` và `verify` khi được cấu hình.
+- **Surefire Plugin** runs unit tests in the `test` phase.
+- **Failsafe Plugin** runs integration tests in `integration-test` and `verify` phases when configured.
 
-Surefire thường phát hiện những tên như `*Test.java`; Failsafe thường dùng patterns như `*IT.java`, `*ITCase.java`. Đây là convention, không phải sự khác biệt duy nhất.
+Surefire typically discovers names like `*Test.java`; Failsafe typically uses patterns like `*IT.java` and `*ITCase.java`. Naming is a convention, not the only difference.
 
-Nếu dùng Failsafe, không nên kết thúc CI tại `mvn integration-test` trong workflow Maven 3 cần cleanup và đánh giá kết quả ở `verify`. Dùng `mvn verify` để bao quát các steps đã được bind.
+When using Failsafe, do not end CI at `mvn integration-test` in Maven 3 workflows needing cleanup and result evaluation in `verify`. Run `mvn verify` to cover all bound steps.
 
-Các tham số ignore/skip/retry của Failsafe cần xem **goal và version đúng**. Không tự suy ra mọi property `skipTests` hoặc `rerunFailingTestsCount` của Surefire luôn map giống Failsafe phiên bản hiện hành.
+Check Failsafe's ignore/skip/retry parameters against the **exact goal and version**. Never assume Surefire properties like `skipTests` or `rerunFailingTestsCount` map identically in your current Failsafe version.
 
-Bài này chỉ đi sâu vào **độ tin cậy và failure policy của unit tests**; integration tests có thể cần policy bổ sung về external services, environment, long-running setup và cleanup.
+This lesson focuses on **unit test reliability and failure policies**; integration tests often require additional policies for external services, environments, long-running setup, and cleanup.
 
-## 26. Một chiến lược sửa flaky test, không chỉ retry
+## 26. Strategies for fixing flaky tests, not just retrying
 
-Giả sử một test xác minh thời gian:
+Suppose a test checks the current date:
 
 ~~~java
 assertEquals("2026-11-10", service.currentDate());
 ~~~
 
-Lỗi có thể do test phụ thuộc clock/timezone đang chạy. Cách cải tiến là **inject `Clock`** và cố định thời điểm/zone trong test.
+Failures can occur when the test depends on the host clock or timezone. The proper fix is **injecting `Clock`** and fixing the instant/zone in tests.
 
-Ví dụ mảnh code Java 17:
+Java 17 snippet example:
 
 ~~~java
 import java.time.Clock;
@@ -929,147 +929,147 @@ Clock fixed = Clock.fixed(
 );
 ~~~
 
-Sau đó code cần thời gian dùng `LocalDate.now(fixed)` thay vì `LocalDate.now()`. Đây là **đoạn minh họa** cho test design, không phải phần thêm vào project Calculator.
+Code needing the date then calls `LocalDate.now(fixed)` instead of `LocalDate.now()`. This is an **illustrative design snippet**, not an addition to the Calculator project.
 
-Một số chiến lược khác:
+Other strategies:
 
-- Thay service thật bằng fake/mocked service khi đang viết **unit test**.
-- Dùng `@TempDir` thay vì file path chung.
-- Tách database transaction/fixtures cho từng test.
-- Tránh static mutable state giữa test methods.
-- Dùng `CompletableFuture.join/get` hoặc cơ chế đồng bộ phù hợp để chờ async operation thay vì ngủ một khoảng đoán mò.
-- Với ngẫu nhiên, ghi seed và tái lập dữ liệu đầu vào.
-- Bật parallel test chỉ khi code/test state đã được cách ly hoặc đồng bộ.
-- Nếu một flaky test do bug concurrency thật, không chữa bằng serial-only mà không có issue kiểm soát; cần fix sản phẩm hoặc thiết kế test để phát hiện race đúng mục tiêu.
+- Replace real services with fakes/mocks in **unit tests**.
+- Use `@TempDir` instead of shared file paths.
+- Isolate database transactions and fixtures per test.
+- Eliminate static mutable state shared across test methods.
+- Use `CompletableFuture.join/get` or proper synchronization to await async work instead of guessing sleep durations.
+- For randomness, log seeds and generate reproducible test data.
+- Enable parallel execution only after code and test state are isolated or synchronized.
+- If a flaky test exposes a genuine concurrency bug, do not hide it as serial-only without an issue; fix the production bug or write targeted concurrency tests.
 
-**Mục tiêu sửa** là test không còn phụ thuộc thứ tự và state ngoài ý định, chứ không chỉ nâng `rerunFailingTestsCount`.
+**Goal of fixing:** make tests independent of run order and unintended state, not merely raising `rerunFailingTestsCount`.
 
-## 27. Các kịch bản quyết định
+## 27. Decision scenarios
 
-### Kịch bản A: assertion failure mới xuất hiện sau commit
+### Scenario A: new assertion failure after a commit
 
-**Hành động:** fail PR gate; tái hiện bằng `-Dtest=...`, kiểm tra expected/actual, sửa code hoặc sửa kỳ vọng test có review. Không retry để che một failure deterministic.
+**Action:** fail the PR gate; reproduce via `-Dtest=...`, compare expected vs. actual, and fix the code or review and update the test expectation. Never retry to hide a deterministic failure.
 
-### Kịch bản B: test fail một lần, rerun PASS
+### Scenario B: test fails once, passes on rerun
 
-**Hành động:** ghi nhận flake, giữ XML/stack trace, mở issue; nếu policy nghiêm thì `failOnFlakeCount=1` để chặn PR. Không kết luận “đã hết lỗi” chỉ vì attempt cuối PASS.
+**Action:** log the flake, preserve XML/stack traces, open an issue; under strict policy, set `failOnFlakeCount=1` to block the PR. Never claim "bug gone" just because the final attempt passed.
 
-### Kịch bản C: test không chạy mà pipeline xanh
+### Scenario C: tests do not run yet the pipeline is green
 
-**Hành động:** xem tên class, includes/excludes, `skipTests`/`maven.test.skip`, annotations và report count. Với module bắt buộc có tests, bật `failIfNoTests=true` và giám sát số tests thực thi.
+**Action:** inspect class names, includes/excludes, `skipTests`/`maven.test.skip`, annotations, and report counts. For modules requiring tests, enable `failIfNoTests=true` and monitor executed test counts.
 
-### Kịch bản D: test phụ thuộc external API đôi khi lỗi
+### Scenario D: test relies on an external API that intermittently errors
 
-**Hành động:** đưa lời gọi API thật sang integration test; unit test dùng stub/fake. Nếu external behavior là hợp đồng cần kiểm tra, dùng Failsafe và môi trường có kiểm soát.
+**Action:** move real API calls into integration tests; use stubs/fakes in unit tests. When external contracts must be tested, run Failsafe in a controlled environment.
 
-### Kịch bản E: test quá chậm nhưng vẫn ổn định
+### Scenario E: test is slow yet deterministic
 
-**Hành động:** đo profiling, tách fast unit tests khỏi integration tests, tối ưu fixtures. Đừng skip toàn bộ unit tests hoặc đặt `testFailureIgnore=true` để pipeline nhanh hơn.
+**Action:** profile, separate fast unit tests from integration tests, optimize fixtures. Never skip all unit tests or enable `testFailureIgnore=true` just for faster pipelines.
 
-### Kịch bản F: cần thu thập tất cả lỗi trong suite
+### Scenario F: need to gather all suite failures
 
-**Hành động:** không bật skip-after-first quá sớm, hoặc dùng CI/nightly riêng để thu thập đầy đủ. Nếu dùng Maven Reactor, `-fae` có thể hỗ trợ tổng hợp module failures mà vẫn giữ trạng thái failed.
+**Action:** do not enable fail-fast skipping prematurely, or run a dedicated CI/nightly job to collect everything. In a Maven Reactor, `-fae` aggregates module failures while keeping the build failed.
 
-### Kịch bản G: pipeline có nhiều flakes lịch sử
+### Scenario G: pipeline has many historical flakes
 
-**Hành động:** phân loại theo owner/root cause, đặt error budget/flaky threshold và hạn sửa; cách ly có chủ đích khi thật sự cần, đồng thời bắt buộc job theo dõi quarantined tests.
+**Action:** triage by owner and root cause, set an error budget/flaky threshold and remediation deadline; quarantine intentionally only when truly necessary while keeping a mandatory job monitoring quarantined tests.
 
-## 28. Bài tập tự kiểm tra có đáp án
+## 28. Self-check exercises with answers
 
-1. **Code chủ động ném `IllegalArgumentException` và test dùng `assertThrows` đúng loại: PASS hay FAIL?**  
-   **Đáp án:** PASS; đó là kiểm tra error path thành công.
+1. **Code intentionally throws `IllegalArgumentException` and the test checks it with `assertThrows`: PASS or FAIL?**  
+   **Answer:** PASS; that is a successful error-path test.
 
-2. **`assertEquals(5, Calculator.add(2, 2))` làm gì?**  
-   **Đáp án:** Assertion failure, vì kết quả là `4`.
+2. **What does `assertEquals(5, Calculator.add(2, 2))` produce?**  
+   **Answer:** An assertion failure, because the result is `4`.
 
-3. **Test tự ném `IllegalStateException` không được kỳ vọng?**  
-   **Đáp án:** Test lỗi; Surefire thường ghi Error trong report tùy provider.
+3. **A test throws an unexpected `IllegalStateException`?**  
+   **Answer:** Test error; Surefire normally records an Error in reports depending on the provider.
 
-4. **Flaky test là test luôn FAIL?**  
-   **Đáp án:** Không. Nó có thể PASS/FAIL không ổn định với điều kiện tương đương.
+4. **Is a flaky test a test that always FAILS?**  
+   **Answer:** No. It passes and fails inconsistently under equivalent conditions.
 
-5. **`rerunFailingTestsCount=2` nghĩa là tổng cộng tối đa mấy attempts?**  
-   **Đáp án:** Ba attempts gồm lần đầu và hai lần chạy lại.
+5. **What is the maximum total attempts with `rerunFailingTestsCount=2`?**  
+   **Answer:** Three attempts: the initial run plus two retries.
 
-6. **Một test fail rồi rerun PASS có nên được ghi nhận không?**  
-   **Đáp án:** Có. Nó là flake, không chỉ là test PASS.
+6. **Should a test that fails then passes on rerun be recorded?**  
+   **Answer:** Yes. It is a flake, not a clean PASS.
 
-7. **`failOnFlakeCount=0` có phải zero tolerance không?**  
-   **Đáp án:** Không. Giá trị 0 tắt ngưỡng fail theo số flake.
+7. **Is `failOnFlakeCount=0` zero tolerance?**  
+   **Answer:** No. Zero disables the flake-count failure threshold.
 
-8. **Muốn Maven fail ngay khi có một flake được ghi nhận trên Surefire hỗ trợ?**  
-   **Đáp án:** Dùng `rerunFailingTestsCount>0` cùng `failOnFlakeCount=1` và xác nhận report.
+8. **How do you make Maven fail immediately when one flake is recorded in supporting Surefire?**  
+   **Answer:** Set `rerunFailingTestsCount>0` together with `failOnFlakeCount=1` and inspect the report.
 
-9. **Chạy `mvn clean test -Ddemo.failure=true` trong lab cho kết quả gì?**  
-   **Đáp án:** Có hai test cố ý lỗi, build FAIL theo mặc định.
+9. **What does `mvn clean test -Ddemo.failure=true` do in the lab?**  
+   **Answer:** Runs two intentionally failing tests and fails the build by default.
 
-10. **Cờ `-Dmaven.test.failure.ignore=true` có làm test không chạy không?**  
-    **Đáp án:** Không phải bản chất của cờ; nó cho phép bỏ qua hậu quả test failure đối với Maven build, không tương đương skip execution.
+10. **Does `-Dmaven.test.failure.ignore=true` stop tests from running?**  
+    **Answer:** Not by nature; it ignores test failures for the Maven build status rather than skipping execution.
 
-11. **`-DskipTests` và `-Dmaven.test.skip=true` có giống nhau không?**  
-    **Đáp án:** Không. Cờ thứ hai có thể bỏ cả test compilation theo hỗ trợ của Compiler/Surefire.
+11. **Are `-DskipTests` and `-Dmaven.test.skip=true` identical?**  
+    **Answer:** No. The second can also skip test compilation across supporting Compiler/Surefire plugins.
 
-12. **`failIfNoTests=true` có chắc bắt được cả suite mà mọi test bị `@Disabled` không?**  
-    **Đáp án:** Không. Cần xem số test được execute/skipped trong reports.
+12. **Does `failIfNoTests=true` catch a suite where every test is `@Disabled`?**  
+    **Answer:** No. You must inspect executed and skipped counts in reports.
 
-13. **Vì sao demo flake cần `clean`?**  
-    **Đáp án:** Để xóa marker dưới `target`; nếu marker còn, lần đầu có thể PASS.
+13. **Why does the flake demo need `clean`?**  
+    **Answer:** To delete the marker under `target`; if the marker remains, the first attempt passes.
 
-14. **Trường hợp test chỉ FAIL khi chạy cả suite thường gợi ý gì?**  
-    **Đáp án:** Test order, global state, shared fixtures, race hoặc cleanup lỗi.
+14. **A test failing only when the full suite runs usually hints at what?**  
+    **Answer:** Order dependence, global state, shared fixtures, race conditions, or missing cleanup.
 
-15. **Có nên dùng `Thread.sleep(100)` để “chữa” mọi test async không?**  
-    **Đáp án:** Không. Cần chờ sự kiện/thao tác hoàn thành đúng cách với timeout có kiểm soát.
+15. **Should you use `Thread.sleep(100)` to "fix" async tests?**  
+    **Answer:** No. Properly await event/operation completion with controlled timeouts.
 
-16. **CI chỉ đọc Maven exit code nhưng Surefire bật failure ignore có thể hiểu sai điều gì?**  
-    **Đáp án:** Build xanh dù test fail; phải kiểm tra flags và reports.
+16. **If CI checks only Maven's exit code while Surefire enables failure ignoring, what can be misread?**  
+    **Answer:** The build looks green despite failing tests; check flags and reports.
 
-17. **Muốn chạy riêng `CalculatorTest` thì dùng gì?**  
-    **Đáp án:** `mvn test -Dtest=CalculatorTest`.
+17. **How do you run only `CalculatorTest`?**  
+    **Answer:** `mvn test -Dtest=CalculatorTest`.
 
-18. **Surefire report mặc định thường nằm ở đâu?**  
-    **Đáp án:** `target/surefire-reports`, có XML và text files.
+18. **Where are Surefire reports usually stored by default?**  
+    **Answer:** `target/surefire-reports`, containing XML and text files.
 
-19. **Phân biệt `-fae` và `-fn` trong Maven Reactor?**  
-    **Đáp án:** `-fae` cố tiếp tục những module phù hợp và vẫn tổng hợp lỗi; `-fn` không phù hợp làm quality gate vì bỏ qua failure status.
+19. **Distinguish `-fae` and `-fn` in a Maven Reactor.**  
+    **Answer:** `-fae` continues eligible modules and still reports errors at the end; `-fn` is unsuitable as a quality gate because it suppresses failure status.
 
-20. **Giải pháp dài hạn cho flaky test là gì?**  
-    **Đáp án:** Tìm root cause và làm test deterministic/isolation, không chỉ retry tới khi xanh.
+20. **What is the long-term fix for a flaky test?**  
+    **Answer:** Find the root cause and make the test deterministic and isolated, rather than retrying until green.
 
-## 29. Checklist chính sách thất bại cho dự án
+## 29. Project failure policy checklist
 
-- [ ] Dùng phiên bản JDK, Maven, Surefire, JUnit được khóa và kiểm tra tương thích.
-- [ ] Unit tests nằm trong `src/test/java` và tên class khớp test discovery.
-- [ ] Các assertion kiểm tra hợp đồng rõ ràng; exception dự kiến được xác nhận bằng `assertThrows`.
-- [ ] Mỗi test độc lập với thứ tự chạy và state còn sót từ lần trước.
-- [ ] Test không phụ thuộc clock/random/network thật khi không cần.
-- [ ] `mvn clean test` hoặc `clean verify` được chạy trong CI theo policy.
-- [ ] Test fail/error làm build FAIL, không bật failure ignore mặc định.
-- [ ] `failIfNoTests` được bật ở module thật sự yêu cầu unit tests.
-- [ ] CI giám sát số test thực thi, failures, errors, skipped và flakes.
-- [ ] Nếu bật rerun, số lần thử được giới hạn và report giữ mọi attempts.
-- [ ] `failOnFlakeCount` được đặt đúng ngưỡng; nhớ 0 = unlimited.
-- [ ] Một flake có owner, issue, root-cause investigation và hạn sửa.
-- [ ] Nếu quarantine, vẫn có job theo dõi và chính sách gỡ bỏ.
-- [ ] Không dùng `skipTests` hoặc `maven.test.skip` để âm thầm qua gate.
-- [ ] Test reports được upload ngay cả khi step thất bại mà không đổi trạng thái gate.
-- [ ] Chỉ bật parallel execution sau khi kiểm tra isolation và race.
-- [ ] Phân biệt Surefire unit tests với Failsafe integration tests.
-- [ ] Kiểm tra đúng module Reactor và không dùng `-fn` trong release gate.
-- [ ] Xóa/ẩn secret, URL nội bộ và dữ liệu khách hàng khỏi logs/reports.
-- [ ] Không kết luận build an toàn chỉ vì lần cuối của flaky test PASS.
+- [ ] Lock and verify compatibility of JDK, Maven, Surefire, and JUnit versions.
+- [ ] Keep unit tests in `src/test/java` with class names matching test discovery.
+- [ ] Write assertions verifying clear contracts; validate expected exceptions with `assertThrows`.
+- [ ] Keep every test independent of run order and leftover state from previous runs.
+- [ ] Avoid relying on real clocks, unseeded randomness, or live networks in unit tests.
+- [ ] Run `mvn clean test` or `clean verify` in CI per policy.
+- [ ] Ensure test failures/errors fail the build; do not enable failure ignoring by default.
+- [ ] Enable `failIfNoTests` on modules genuinely requiring unit tests.
+- [ ] Monitor executed test counts, failures, errors, skipped counts, and flakes in CI.
+- [ ] If retries are enabled, cap retry counts and retain all attempt records in reports.
+- [ ] Set `failOnFlakeCount` explicitly; remember `0` means unlimited.
+- [ ] Track every flake with an owner, issue, root-cause investigation, and due date.
+- [ ] If quarantined, maintain a dedicated monitoring job and removal policy.
+- [ ] Never use `skipTests` or `maven.test.skip` to silently bypass gates.
+- [ ] Upload test reports even when the test step fails, without masking the failed step status.
+- [ ] Enable parallel execution only after verifying isolation and absence of races.
+- [ ] Separate Surefire unit tests from Failsafe integration tests.
+- [ ] Verify the right Reactor modules and never use `-fn` on a release gate.
+- [ ] Redact secrets, internal URLs, and customer data from logs and reports.
+- [ ] Never declare a build safe merely because a flaky test's final retry passed.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Apache Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): goal `surefire:test`, lifecycle phase `test` và reports.
-- [Surefire Goal Parameters](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html): `testFailureIgnore`, `failIfNoTests`, `failOnFlakeCount`, `rerunFailingTestsCount`, `skipAfterFailureCount` và các defaults.
-- [Surefire — Rerun Failing Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/rerun-failing-tests.html): reruns, flaky tests, report XML và tương tác ngưỡng flake.
-- [Surefire — Skipping Tests After Failure](https://maven.apache.org/surefire/maven-surefire-plugin/examples/skip-after-failure.html): dừng sớm, giới hạn khi chạy parallel/forked.
-- [Surefire — Skipping Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/skipping-tests.html): phân biệt `skipTests` và `maven.test.skip`.
-- [Surefire — Inclusion/Exclusion](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html): tên test class và filter patterns.
-- [Apache Maven — Introduction to Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phase `test`, `package`, `verify` và behavior Maven reactor.
-- [JUnit 5 User Guide — Assertions](https://docs.junit.org/5.11.4/user-guide/): `assertThrows`, `assertEquals`, lifecycle, conditional test execution và test design.
-- [JUnit User Guide — Conditional Test Execution](https://docs.junit.org/5.14.2/writing-tests/conditional-test-execution.html): `@EnabledIfSystemProperty`, `@Disabled` và những điều kiện runtime.
-- [Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/): phân biệt integration test goals với Surefire.
+- [Apache Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): `surefire:test` goal, `test` lifecycle phase, and reports.
+- [Surefire Goal Parameters](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html): `testFailureIgnore`, `failIfNoTests`, `failOnFlakeCount`, `rerunFailingTestsCount`, `skipAfterFailureCount`, and defaults.
+- [Surefire — Rerun Failing Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/rerun-failing-tests.html): reruns, flaky tests, XML reports, and flake thresholds.
+- [Surefire — Skipping Tests After Failure](https://maven.apache.org/surefire/maven-surefire-plugin/examples/skip-after-failure.html): early stopping and limits under parallel/forked runs.
+- [Surefire — Skipping Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/skipping-tests.html): distinguishing `skipTests` and `maven.test.skip`.
+- [Surefire — Inclusion/Exclusion](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html): test class names and filter patterns.
+- [Apache Maven — Introduction to Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `test`, `package`, `verify` phases, and Maven reactor behavior.
+- [JUnit 5 User Guide — Assertions](https://docs.junit.org/5.11.4/user-guide/): `assertThrows`, `assertEquals`, lifecycle, conditional test execution, and test design.
+- [JUnit User Guide — Conditional Test Execution](https://docs.junit.org/5.14.2/writing-tests/conditional-test-execution.html): `@EnabledIfSystemProperty`, `@Disabled`, and runtime conditions.
+- [Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/): distinguishing integration test goals from Surefire.
 
-**Kết luận:** Một unit test sai phải là **tín hiệu đỏ đáng tin**, một flaky test phải được **ghi nhận và sửa**, và một test không chạy phải được **nhìn thấy trong báo cáo**. Maven Surefire hỗ trợ fail policy, rerun và giới hạn flakes, nhưng không tự đưa ra chính sách chất lượng thay tổ chức. Hãy giữ test deterministic, giới hạn retry, bảo vệ CI exit status và luôn kiểm tra reports trước khi tuyên bố build đạt.
+**Conclusion:** A failing unit test must be a **trustworthy red signal**, a flaky test must be **recorded and fixed**, and a skipped test must be **visible in reports**. Maven Surefire supports failure policies, reruns, and flake limits, yet it cannot supply quality policy on behalf of your organization. Keep tests deterministic, cap retries, protect CI exit status, and inspect reports before declaring a build passing.

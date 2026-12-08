@@ -1,18 +1,18 @@
-# Application plugin, mainClass và chạy ứng dụng bằng run trong Gradle
+# Application plugin, mainClass, and running an application with run in Gradle
 
-## 1. Khi nào một dự án Java cần Application plugin?
+## 1. When does a Java project need the Application plugin?
 
-Một dự án Java có thể biên dịch thành công bằng plugin `java` nhưng vẫn chưa có lệnh Gradle thuận tiện để **chạy phương thức `main`**. Nếu tự chạy bằng `java -cp ...`, developer phải lắp đúng compiled classes, resources và dependency JARs vào runtime classpath. Một dự án có nhiều thư viện chuyển tiếp sẽ rất khó bảo trì danh sách này bằng tay.
+A Java project can compile successfully with the `java` plugin and still lack a convenient Gradle command to **run its `main` method**. If you run it manually with `java -cp ...`, the developer must assemble the compiled classes, resources, and dependency JARs onto the runtime classpath. In a project with many transitive libraries, maintaining that list by hand quickly becomes difficult.
 
-**Application plugin** cung cấp mô hình Gradle dành cho một **ứng dụng JVM có điểm vào**. Nó:
+The **Application plugin** provides Gradle's model for an **executable JVM application with an entry point**. It:
 
-- Áp dụng Java plugin để quản lý source sets, biên dịch và runtime dependencies.
-- Áp dụng Distribution plugin để tạo bản phân phối chứa launcher scripts và libraries.
-- Tạo task `run` kiểu `JavaExec` để chạy ứng dụng ngay trong môi trường phát triển.
-- Cung cấp extension `application` để khai báo `mainClass`, `mainModule` (nếu dùng Java modules), `applicationName` và các JVM arguments mặc định.
-- Tạo `startScripts`, `installDist`, `distZip` và `distTar` để đưa ứng dụng tới máy không có Gradle.
+- Applies the Java plugin to manage source sets, compilation, and runtime dependencies.
+- Applies the Distribution plugin to build distributions containing launcher scripts and libraries.
+- Creates the `run` task of type `JavaExec` to run the application directly during development.
+- Provides the `application` extension to declare `mainClass`, `mainModule` (if using Java modules), `applicationName`, and default JVM arguments.
+- Creates `startScripts`, `installDist`, `distZip`, and `distTar` to ship the application to machines without Gradle.
 
-Cú pháp tối thiểu trong file `build.gradle.kts`:
+Minimal syntax in `build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -24,29 +24,29 @@ application {
 }
 ~~~
 
-Chạy từ root dự án có Gradle Wrapper:
+Run from the project root with the Gradle Wrapper:
 
 ~~~bash
 ./gradlew run
 ~~~
 
-Cần nhớ ba điểm:
+Remember three points:
 
-1. `application.mainClass` là **tên class có `main`**, không phải task, file path hoặc tên artifact.
-2. `run` là **task chạy ứng dụng** trong JVM con với runtime classpath; không bắt buộc tạo archive trước.
-3. `installDist` và `distZip` tạo **bản phân phối**, không đồng nghĩa `run`.
+1. `application.mainClass` is the **name of the class containing `main`**, not a task, file path, or artifact name.
+2. `run` is **a task that launches the application** in a child JVM with the runtime classpath; it does not require building an archive first.
+3. `installDist` and `distZip` create **distributions**, which is not the same as `run`.
 
-**Mục tiêu học:** sau bài này, bạn có thể cấu hình `application`, chạy `run` và `--args`, phân biệt JVM/application/Gradle properties, hiểu cấu trúc task/classpath, dùng launcher phân phối và debug các lỗi phổ biến.
+**Learning goals:** after this lesson, you will be able to configure `application`, run `run` and `--args`, distinguish JVM/application/Gradle properties, understand task/classpath structure, use distribution launchers, and debug common errors.
 
-## 2. Phân biệt Java plugin, Java Library plugin và Application plugin
+## 2. Distinguishing Java plugin, Java Library plugin, and Application plugin
 
-| Plugin | Trọng tâm | Task/đặc điểm |
+| Plugin | Focus | Tasks/features |
 | --- | --- | --- |
-| `java` | Biên dịch, kiểm thử, tạo JAR của source set Java | `compileJava`, `classes`, `jar`, `test`, `build` |
-| `java-library` | Phát triển và công bố thư viện với API riêng | Bổ sung phân biệt `api`/`implementation` và library variants |
-| `application` | Chạy và phân phối chương trình JVM | `run`, `startScripts`, `installDist`, `distZip`, `distTar` |
+| `java` | Compiling, testing, and building JARs for Java source sets | `compileJava`, `classes`, `jar`, `test`, `build` |
+| `java-library` | Developing and publishing libraries with a dedicated API | Adds `api`/`implementation` separation and library variants |
+| `application` | Running and distributing JVM programs | `run`, `startScripts`, `installDist`, `distZip`, `distTar` |
 
-Application plugin **đã áp dụng `java`**, vì vậy không cần viết:
+The Application plugin **already applies `java`**, so you do not need to write:
 
 ~~~kotlin
 plugins {
@@ -55,30 +55,30 @@ plugins {
 }
 ~~~
 
-để mong có thêm `compileJava`: cấu hình `plugins { application }` là đủ cho Java ứng dụng.
+just to get `compileJava`: `plugins { application }` is sufficient for a Java application.
 
-### 2.1. Các task chính
+### 2.1. Core tasks
 
-| Task | Type thường gặp | Vai trò |
+| Task | Typical type | Role |
 | --- | --- | --- |
-| `run` | `JavaExec` | Chạy JVM con bằng main class và runtime classpath |
-| `startScripts` | `CreateStartScripts` | Tạo script Unix-like và Windows |
-| `installDist` | `Sync` | Cài bản phân phối vào thư mục build |
-| `distZip` | `Zip` | Đóng gói application distribution thành ZIP |
-| `distTar` | `Tar` | Đóng gói application distribution thành TAR |
-| `assembleDist` | Lifecycle | Tạo các distribution archives |
-| `jar` | `Jar` | Gói classes/resources thành JAR thông thường |
-| `build` | Lifecycle | Tổng hợp build và verification tasks; thường gồm distribution archives |
+| `run` | `JavaExec` | Launches a child JVM with `mainClass` and the runtime classpath |
+| `startScripts` | `CreateStartScripts` | Generates Unix-like and Windows launcher scripts |
+| `installDist` | `Sync` | Installs the distribution into the build directory |
+| `distZip` | `Zip` | Packages the application distribution as a ZIP |
+| `distTar` | `Tar` | Packages the application distribution as a TAR |
+| `assembleDist` | Lifecycle | Builds distribution archives |
+| `jar` | `Jar` | Packages classes/resources into a regular JAR |
+| `build` | Lifecycle | Aggregates build and verification tasks; normally includes distribution archives |
 
-Task `run` phụ thuộc kết quả `classes` khi cần. `startScripts` và các distribution tasks có những dependency graph khác để đưa scripts và JAR vào bản phân phối. Bạn không cần chạy `jar` rồi `run` theo trình tự thủ công.
+The `run` task depends on `classes` output when needed. `startScripts` and distribution tasks have separate dependency graphs to assemble scripts and JARs into the distribution. You do not need to manually run `jar` and then `run` in sequence.
 
-Một module chỉ dùng như thư viện không cần áp dụng Application plugin. Với multi-project build, chỉ module có executable entry point thường sở hữu task `:app:run`.
+A module used solely as a library does not need the Application plugin. In a multi-project build, only the module with an executable entry point normally owns an `:app:run` task.
 
-## 3. Ví dụ hoàn chỉnh bằng Java 17+ và Gradle Kotlin DSL
+## 3. Complete example with Java 17+ and Gradle Kotlin DSL
 
-Ví dụ này **không cần dependency ngoài JDK**. Nó in lời chào, đếm arguments và đọc JVM system property do Application plugin truyền vào. Toàn bộ mã nguồn dưới đây có thể dùng làm một dự án học độc lập.
+This example **requires no dependencies outside the JDK**. It prints a greeting, counts arguments, and reads a JVM system property passed in by the Application plugin. All source code below can serve as a standalone learning project.
 
-### 3.1. Cấu trúc project
+### 3.1. Project structure
 
 ~~~text
 hello-gradle-app/
@@ -99,7 +99,7 @@ hello-gradle-app/
                         └── Main.java
 ~~~
 
-Các file Gradle Wrapper phải là **Wrapper thật đã tạo từ Gradle**, không thể chỉ tạo file `gradlew` rỗng. Máy cần JDK 17 hoặc toolchain tương ứng và Gradle Wrapper phù hợp với JDK.
+The Gradle Wrapper files must be **a real Wrapper generated from Gradle**, not empty `gradlew` placeholders. The machine needs JDK 17 or a matching toolchain and a Gradle Wrapper compatible with that JDK.
 
 **`settings.gradle.kts`:**
 
@@ -166,19 +166,19 @@ public final class Main {
 }
 ~~~
 
-### 3.2. Hiểu cấu hình
+### 3.2. Understanding the configuration
 
-- `plugins { application }` áp dụng cả Java và Distribution model.
-- `version = "1.0.0"` được dùng trong artifact/distribution naming theo convention.
-- `java.toolchain` yêu cầu JDK major version 17. Nếu chưa tìm/provision được Java 17, build có thể thất bại thay vì tự chọn JDK khác.
-- `options.encoding` và `options.release` làm compilation rõ ràng hơn, tránh phụ thuộc charset và target API không mong muốn.
-- `mainClass` xác định **fully qualified class name**. Nó phải khớp `package com.example.hello;` và class `Main`.
-- `applicationName` đặt tên launcher/distribution. Nó không đổi tên package hoặc class Java.
-- `applicationDefaultJvmArgs` đưa option `-Ddemo.mode=development` tới JVM ứng dụng khi chạy `run` và tới generated start scripts của distribution.
+- `plugins { application }` applies both the Java and Distribution models.
+- `version = "1.0.0"` is used in artifact/distribution naming by convention.
+- `java.toolchain` requests JDK major version 17. If Java 17 cannot be located or provisioned, the build can fail rather than silently picking another JDK.
+- `options.encoding` and `options.release` make compilation explicit, avoiding unwanted charset or target API defaults.
+- `mainClass` specifies the **fully qualified class name**. It must match `package com.example.hello;` and class `Main`.
+- `applicationName` sets the launcher/distribution name. It does not change the Java package or class name.
+- `applicationDefaultJvmArgs` passes `-Ddemo.mode=development` to the application JVM during `run` and embeds it into the distribution's generated start scripts.
 
-Không cần `repositories { mavenCentral() }` trong ví dụ vì Java code chỉ dùng JDK. Khi có external dependencies, phải khai báo repository phù hợp với policy của dự án.
+There is no need for `repositories { mavenCentral() }` in this example because the Java code uses only the JDK. When external dependencies exist, declare repositories according to your project's policy.
 
-### 3.3. Chạy không tham số
+### 3.3. Running without arguments
 
 Linux/macOS:
 
@@ -192,7 +192,7 @@ Windows PowerShell:
 .\gradlew.bat -q run
 ~~~
 
-**Ba dòng do Java Main in ra:**
+**Three lines printed by Java Main:**
 
 ~~~text
 Hello, Gradle!
@@ -200,9 +200,9 @@ Mode: development
 Arguments: 0
 ~~~
 
-`-q` làm giảm logging Gradle, nhưng tùy môi trường có thể vẫn thấy warning/JVM logs. Ba dòng trên là **output từ chương trình**, không phải toàn bộ log bất biến của Gradle.
+`-q` reduces Gradle logging, though warnings or JVM logs may still appear depending on the environment. Those three lines are **the program's output**, not Gradle's entire immutable console output.
 
-### 3.4. Chạy với arguments
+### 3.4. Running with arguments
 
 Linux/macOS:
 
@@ -216,7 +216,7 @@ Windows PowerShell:
 .\gradlew.bat -q run --args="Lan --upper"
 ~~~
 
-Kết quả từ Java:
+Output from Java:
 
 ~~~text
 Hello, LAN!
@@ -224,11 +224,11 @@ Mode: development
 Arguments: 2
 ~~~
 
-Gradle truyền `Lan` và `--upper` vào `String[] args`. Code của chính ứng dụng kiểm tra `args[1]` và chuyển tên thành chữ hoa. `--upper` **không phải Gradle option**; nó là tham số của chương trình Java.
+Gradle passes `Lan` and `--upper` into `String[] args`. The application code itself inspects `args[1]` and uppercases the name. `--upper` **is not a Gradle option**; it is an argument to the Java program.
 
-## 4. mainClass là gì?
+## 4. What is `mainClass`?
 
-`application.mainClass` là một `Property<String>` chứa tên class JVM sẽ gọi như điểm vào:
+`application.mainClass` is a `Property<String>` holding the JVM class name to invoke as the entry point:
 
 ~~~kotlin
 application {
@@ -236,16 +236,16 @@ application {
 }
 ~~~
 
-| Giá trị | Có phù hợp demo? | Vì sao |
+| Value | Suitable for demo? | Why |
 | --- | --- | --- |
-| `com.example.hello.Main` | Có | Đúng fully qualified name |
-| `Main` | Không | Thiếu package |
-| `src/main/java/com/example/hello/Main.java` | Không | Source file path |
-| `com.example.hello.Main.class` | Không | Thừa suffix |
-| `main` | Không | Method name, không phải class |
-| `hello-cli` | Không | Application launcher name |
+| `com.example.hello.Main` | Yes | Correct fully qualified name |
+| `Main` | No | Missing package |
+| `src/main/java/com/example/hello/Main.java` | No | Source file path |
+| `com.example.hello.Main.class` | No | Extra suffix |
+| `main` | No | Method name, not class |
+| `hello-cli` | No | Application launcher name |
 
-Một class Java 17 có điểm vào rõ ràng như:
+A Java 17 class with an explicit entry point like:
 
 ~~~java
 package com.example.tool;
@@ -257,28 +257,28 @@ public class Launcher {
 }
 ~~~
 
-cần cấu hình `mainClass.set("com.example.tool.Launcher")`.
+needs `mainClass.set("com.example.tool.Launcher")`.
 
-### 4.1. mainClass và Main-Class của manifest không giống nhau
+### 4.1. `mainClass` and manifest `Main-Class` are not the same
 
-- `application.mainClass` giúp `run` và generated launcher scripts xác định entry class.
-- `Main-Class` trong **JAR manifest** được Java launcher dùng khi gọi `java -jar some.jar`.
-- Application plugin không tự biến JAR thông thường thành **fat/uber-JAR** chứa mọi runtime dependency.
+- `application.mainClass` tells `run` and generated launcher scripts which entry class to invoke.
+- `Main-Class` in the **JAR manifest** is used by the Java launcher when calling `java -jar some.jar`.
+- The Application plugin does not automatically turn a regular JAR into a **fat/uber-JAR** containing all runtime dependencies.
 
-Dù có `application.mainClass`, `java -jar build/libs/...jar` có thể báo `no main manifest attribute` hoặc thiếu dependencies. Thay vào đó, dùng `run` khi phát triển và generated launcher scripts để chạy bản phân phối.
+Even with `application.mainClass` set, `java -jar build/libs/...jar` may fail with `no main manifest attribute` or missing dependencies. Instead, use `run` during development and generated launcher scripts to run distributions.
 
-Với chính demo **không có external dependencies**, có thể chạy:
+For this specific demo **with no external dependencies**, you can run:
 
 ~~~bash
 ./gradlew jar
 java -cp build/libs/hello-gradle-app-1.0.0.jar com.example.hello.Main
 ~~~
 
-Lệnh này chạy Java class qua classpath và **không tự truyền** `applicationDefaultJvmArgs`, vì vậy Java sẽ in `Mode: unset` nếu không có JVM option `-Ddemo.mode=development`.
+This runs the Java class via the classpath and **does not automatically pass** `applicationDefaultJvmArgs`, so Java prints `Mode: unset` unless `-Ddemo.mode=development` is provided on the command line.
 
-### 4.2. Nếu thật sự cần java -jar
+### 4.2. If you genuinely need `java -jar`
 
-Có thể thêm vào `build.gradle.kts`:
+You can add to `build.gradle.kts`:
 
 ~~~kotlin
 import org.gradle.api.tasks.bundling.Jar
@@ -290,11 +290,11 @@ tasks.named<Jar>("jar") {
 }
 ~~~
 
-Đây là **snippet mở rộng**, không phải một script độc lập. Nó bổ sung entry point metadata cho JAR; **không đóng gói các runtime dependencies**. Với ứng dụng dùng nhiều libraries, generated start scripts và distribution `lib` là phương án chuẩn của Application plugin. Nếu cần một executable single JAR, phải thiết kế dependency packaging phù hợp hoặc dùng plugin được duy trì cho mục đích đó.
+This is an **extension snippet**, not a standalone script. It adds entry point metadata to the JAR; **it does not package runtime dependencies**. For applications using external libraries, generated start scripts and the distribution `lib` folder are the standard Application plugin approach. If a single executable JAR is needed, design a proper dependency packaging strategy or use a well-maintained plugin for that purpose.
 
-## 5. run dưới lớp vỏ là JavaExec
+## 5. Under the hood, `run` is `JavaExec`
 
-Task `run` của Application plugin có type `JavaExec`: nó khởi động một **Java process con**, độc lập với Gradle Daemon JVM.
+The Application plugin's `run` task has type `JavaExec`: it launches a **child Java process**, independent of the Gradle Daemon JVM.
 
 ~~~text
 ./gradlew run
@@ -302,8 +302,8 @@ Task `run` của Application plugin có type `JavaExec`: nó khởi động mộ
        v
 Configuration / task graph
        |
-       +--> compileJava (nếu cần)
-       +--> processResources (nếu cần)
+       +--> compileJava (if needed)
+       +--> processResources (if needed)
        +--> classes
        |
        v
@@ -322,18 +322,18 @@ Java child process
 Main.main(String[] args)
 ~~~
 
-**Điểm cần hiểu:**
+**Key points to understand:**
 
-- `run` không tự gọi `main` khi Gradle chỉ đọc build script.
-- Các khối `application { ... }` là **mã cấu hình**, không phải code Java đang thực thi.
-- `run` dùng **runtimeClasspath của source set main**, bao gồm compiled classes, processed resources và runtime dependencies.
-- `run` không phải task tạo file deterministic để cache output; mỗi khi thực sự được yêu cầu chạy, nó thường chạy chương trình. Các task compilation phía trước vẫn có thể `UP-TO-DATE`.
-- `JavaExec` mặc định forward stdout/stderr của process con ra console. Nếu JVM trả exit code khác 0, task thường fail do `ignoreExitValue` mặc định `false`.
-- Nếu main chạy một server không kết thúc, task `run` có thể giữ terminal/CI job đang bận cho đến khi process dừng.
+- `run` does not call `main` merely when Gradle evaluates the build script.
+- `application { ... }` blocks are **configuration code**, not executing Java code.
+- `run` uses the **main source set's `runtimeClasspath`**, including compiled classes, processed resources, and runtime dependencies.
+- `run` is not a task producing deterministic files for output caching; whenever explicitly requested, it executes the program. Upstream compilation tasks can still be `UP-TO-DATE`.
+- `JavaExec` forwards the child process's stdout/stderr to the console by default. If the JVM exits with a non-zero code, the task fails because `ignoreExitValue` defaults to `false`.
+- If `main` starts a non-terminating server, the `run` task keeps the terminal/CI job busy until the process stops.
 
-### 5.1. Runtime classpath là gì?
+### 5.1. What is the runtime classpath?
 
-Ví dụ nếu bổ sung dependencies vào project:
+Suppose you add external dependencies to the project:
 
 ~~~kotlin
 repositories {
@@ -345,47 +345,47 @@ dependencies {
 }
 ~~~
 
-Gradle có thể resolve JAR từ Maven Central/mirror hợp lệ khi `run` cần `runtimeClasspath`. `run` dùng đúng source set runtime model, không yêu cầu developer nối thủ công mọi JAR vào `-cp`.
+Gradle resolves JARs from Maven Central or a valid mirror when `run` requires `runtimeClasspath`. `run` uses the source set runtime model directly, without requiring developers to stitch every JAR onto `-cp` manually.
 
-Đoạn trên là **snippet mở rộng**, không thuộc demo Java `Main` vì demo không gọi Commons Lang.
+The snippet above is an **extension snippet**, not part of the demo `Main` because the demo does not call Commons Lang.
 
-Nếu dependency chỉ được khai báo `compileOnly`, class có thể tồn tại khi compile nhưng vắng khi chạy, gây `NoClassDefFoundError` hoặc lỗi liên quan. Cần dùng đúng `implementation`/`runtimeOnly` theo nhu cầu thực, không sửa bằng cách hardcode đường dẫn JAR.
+If a dependency is declared only as `compileOnly`, the class exists at compile time yet is absent at runtime, causing `NoClassDefFoundError` or related errors. Use `implementation`/`runtimeOnly` accurately according to actual needs instead of hardcoding JAR paths.
 
-### 5.2. Không bắt buộc tạo JAR trước run
+### 5.2. You do not need to build a JAR before `run`
 
-`run` sử dụng kết quả `classes`; nó không đòi hỏi `jar`, `distZip` hay `installDist`. Nếu class Java biên dịch được, Gradle có thể khởi động bằng source set outputs và runtime dependencies mà không cần một ZIP/TAR.
+`run` uses the result of `classes`; it does not require `jar`, `distZip`, or `installDist`. Once the Java classes compile, Gradle can launch the app using source set outputs and runtime dependencies without building a ZIP/TAR.
 
-Đây là lý do `run` phù hợp cho chu kỳ sửa mã–chạy–debug. Distribution tasks là bước khác dành cho packaging.
+This is why `run` fits the edit–run–debug cycle well. Distribution tasks are a separate step for packaging.
 
-## 6. Phân biệt arguments, JVM options, Gradle project properties
+## 6. Distinguishing arguments, JVM options, and Gradle project properties
 
-Một lỗi thường gặp là đặt option đúng tên nhưng vào **sai lớp**.
+A common mistake is using the right option name in the **wrong layer**.
 
-| Cách truyền | Bên nhận | Cách đọc |
+| How it is passed | Recipient | How it is read |
 | --- | --- | --- |
-| `run --args="Lan --upper"` | Ứng dụng Java | `main(String[] args)` |
-| JVM option `-Ddemo.mode=development` | JVM chạy ứng dụng | `System.getProperty("demo.mode")` |
+| `run --args="Lan --upper"` | Java application | `main(String[] args)` |
+| JVM option `-Ddemo.mode=development` | Application JVM | `System.getProperty("demo.mode")` |
 | `./gradlew -Pprofile=qa run` | Gradle project | Gradle project property `profile` |
-| Environment `APP_PROFILE` | Process được kế thừa/cấp biến | `System.getenv("APP_PROFILE")` |
-| `org.gradle.jvmargs` | Gradle Daemon | Không tự là JavaExec JVM args |
-| `--debug-jvm` | Gradle `JavaExec` task | Bật debugger cho JVM ứng dụng |
+| Environment `APP_PROFILE` | Inherited/configured process | `System.getenv("APP_PROFILE")` |
+| `org.gradle.jvmargs` | Gradle Daemon | Not automatically JavaExec JVM args |
+| `--debug-jvm` | Gradle `JavaExec` task | Enables debugger on application JVM |
 | `--info`/`--stacktrace` | Gradle CLI | Build diagnostics |
 
-### 6.1. --args là tham số main
+### 6.1. `--args` are `main` parameters
 
-Ví dụ:
+Example:
 
 ~~~bash
 ./gradlew run --args="Lan --upper"
 ~~~
 
-JavaExec phân tách chuỗi này thành `args[0]="Lan"`, `args[1]="--upper"`. Cách quote chuỗi có dấu cách khác nhau theo bash/PowerShell/CMD; cần tính đến **hai lớp parser** (shell và JavaExec argument parser).
+`JavaExec` splits this string into `args[0]="Lan"`, `args[1]="--upper"`. Quoting strings containing spaces differs across bash/PowerShell/CMD; account for **two parser layers** (the shell and JavaExec's argument parser).
 
-`--args` không được xem như một environment variable hoặc JVM system property. Đừng truyền password/token bí mật trên CLI nếu có thể xuất hiện trong process listing, shell history hoặc CI logs.
+`--args` is not an environment variable or a JVM system property. Do not pass secret passwords/tokens on the CLI where they could appear in process listings, shell history, or CI logs.
 
-### 6.2. Arguments mặc định trong run
+### 6.2. Default arguments in `run`
 
-Nếu cần set application args cho task `run`:
+If you need to set default application args on the `run` task:
 
 ~~~kotlin
 import org.gradle.api.tasks.JavaExec
@@ -395,21 +395,21 @@ tasks.named<JavaExec>("run") {
 }
 ~~~
 
-Đây là **snippet cấu hình tùy chọn**. `args(...)` thêm arguments của chương trình; nó khác với `applicationDefaultJvmArgs` là JVM arguments. Khi chạy với `--args`, Gradle thiết lập danh sách arguments từ CLI; không dựa vào giả định hai danh sách sẽ luôn được tự ghép theo ý bạn.
+This is an **optional configuration snippet**. `args(...)` sets program arguments; it differs from `applicationDefaultJvmArgs`, which are JVM arguments. When running with `--args`, Gradle sets the argument list from the CLI; do not rely on assuming both lists will always merge the way you expect.
 
-### 6.3. -P không tự đi vào chương trình
+### 6.3. `-P` does not automatically reach the program
 
-Lệnh:
+The command:
 
 ~~~bash
 ./gradlew -Pprofile=qa run
 ~~~
 
-tạo Gradle project property `profile`. Nó **không tự động** làm Java `System.getProperty("profile")` trả về `qa`. Muốn truyền từ Gradle qua JavaExec, cần cấu hình ánh xạ property, hoặc dùng application arguments/environment/runtime config phù hợp.
+creates Gradle project property `profile`. It **does not automatically** make Java's `System.getProperty("profile")` return `qa`. To pass values from Gradle into `JavaExec`, explicitly configure property mapping or use application arguments/environment/runtime config as appropriate.
 
-## 7. applicationDefaultJvmArgs: cấu hình chung cho run và start scripts
+## 7. `applicationDefaultJvmArgs`: shared configuration for `run` and start scripts
 
-Trong demo:
+In the demo:
 
 ~~~kotlin
 application {
@@ -417,18 +417,18 @@ application {
 }
 ~~~
 
-Lợi ích: option này được áp dụng vào **task `run`** và cũng được xét trong **start scripts sinh ra**. Vì vậy cùng một Java Main khi gọi qua `run` hay qua launcher trong `installDist` có thể đọc `demo.mode=development`.
+Benefit: these options apply to **the `run` task** and are also embedded into **generated start scripts**. Thus the same Java `Main`, whether invoked via `run` or via the launcher in `installDist`, can read `demo.mode=development`.
 
-| Option | Ví dụ | Tác động |
+| Option | Example | Effect |
 | --- | --- | --- |
 | Java system property | `-Ddemo.mode=development` | `System.getProperty` |
-| Heap giới hạn tối đa | `-Xmx512m` | JVM application memory |
-| Java assertions | `-ea` | Bật assertions |
-| Module access | `--add-opens=...` | Java Module System khi thực sự cần |
+| Maximum heap limit | `-Xmx512m` | Application JVM memory |
+| Java assertions | `-ea` | Enables assertions |
+| Module access | `--add-opens=...` | Java Module System when genuinely required |
 
-**Không đưa API tokens, database passwords hoặc private keys** vào `applicationDefaultJvmArgs`: nó có thể được nhúng vào generated start scripts và distribution artifact, cũng như lộ qua process/log. Cấp secrets từ secret store/runtime environment có phạm vi phù hợp.
+**Do not put API tokens, database passwords, or private keys** into `applicationDefaultJvmArgs`: they can end up baked into generated start scripts and distribution artifacts, as well as exposed via process listings/logs. Supply secrets from a properly scoped secret store/runtime environment.
 
-### 7.1. Cấu hình chỉ cho task run
+### 7.1. Configuring only the `run` task
 
 ~~~kotlin
 import org.gradle.api.tasks.JavaExec
@@ -439,9 +439,9 @@ tasks.named<JavaExec>("run") {
 }
 ~~~
 
-Snippet này chỉ cấu hình task `run`, không tự làm generated launcher scripts thay đổi theo các values đó. Nếu muốn launcher scripts cũng nhận JVM defaults, dùng `applicationDefaultJvmArgs`.
+This snippet configures only the `run` task and does not alter generated launcher scripts with those values. If launcher scripts should also receive JVM defaults, use `applicationDefaultJvmArgs`.
 
-Cấp biến môi trường cho riêng `run`:
+Passing environment variables to `run` alone:
 
 ~~~kotlin
 tasks.named<JavaExec>("run") {
@@ -449,11 +449,11 @@ tasks.named<JavaExec>("run") {
 }
 ~~~
 
-Trong Java, đọc bằng `System.getenv("APP_PROFILE")`, **không** bằng `System.getProperty("APP_PROFILE")`. Generated launcher chạy trong một process khác và nhận environment của nơi nó được gọi; setting `environment(...)` trên run task không tự được đóng gói thành launcher default.
+In Java, read via `System.getenv("APP_PROFILE")`, **not** `System.getProperty("APP_PROFILE")`. Generated launchers run in another process and inherit the environment where they are invoked; `environment(...)` on `run` is not packaged into launcher defaults.
 
-## 8. Java toolchain: Gradle JVM khác application JVM
+## 8. Java toolchain: Gradle JVM vs. application JVM
 
-Một máy có thể chạy Gradle bằng JDK A nhưng biên dịch/chạy ứng dụng bằng JDK B đã cấu hình trong toolchain.
+A machine can run Gradle on JDK A while compiling/running the application on JDK B configured via toolchain.
 
 ~~~kotlin
 java {
@@ -463,39 +463,39 @@ java {
 }
 ~~~
 
-Application/JavaExec được tích hợp với Java plugin toolchain model phù hợp. Vì vậy không nên chỉ nhìn `JAVA_HOME` rồi kết luận task `run` chắc chắn dùng JDK đó. Trong môi trường dùng toolchains, launcher có thể là một JDK khác.
+Application/`JavaExec` integrates with the Java plugin's toolchain model. Therefore, do not inspect `JAVA_HOME` alone and conclude `run` will definitely use that JDK. When toolchains are used, the launcher can be a different JDK.
 
-Lệnh:
+The command:
 
 ~~~bash
 ./gradlew --version
 ~~~
 
-cho thông tin version/JVM của Gradle runtime. Khi cần biết Java chạy **trong application process**, tạm in:
+shows the version/JVM of the Gradle runtime. When you need to check which Java runs **inside the application process**, temporarily print:
 
 ~~~java
 System.out.println(System.getProperty("java.version"));
 System.out.println(System.getProperty("java.home"));
 ~~~
 
-Đây là snippet debug, **không thuộc stdout cố định** của demo mục 3 vì phiên bản và đường dẫn JVM phụ thuộc môi trường.
+This is a debugging snippet, **not part of the fixed stdout** of the section 3 demo because versions and JVM paths depend on the environment.
 
-### 8.1. options.release và runtime version
+### 8.1. `options.release` and runtime version
 
-`options.release.set(17)` giới hạn API/bytecode mục tiêu của JavaCompile. Nó không cho phép chạy bytecode 17 trên JVM 11. Nếu thấy `UnsupportedClassVersionError`, kiểm tra launcher của process và version class file; đừng chỉnh mainClass ngẫu nhiên.
+`options.release.set(17)` constrains the target API/bytecode of `JavaCompile`. It does not allow running Java 17 bytecode on JVM 11. If you see `UnsupportedClassVersionError`, check the process launcher and class file version instead of randomly editing `mainClass`.
 
-Nếu Gradle báo không có matching toolchain, cài/provision Java 17 hợp lệ hoặc cấu hình toolchain download theo chính sách tổ chức. `javaLauncher` là property trên JavaExec khi cần lựa chọn launcher riêng, nhưng với bài học cơ bản nên dùng toolchain model nhất quán.
+If Gradle reports no matching toolchain, install/provision a valid Java 17 or configure toolchain downloads per organizational policy. `javaLauncher` is a property on `JavaExec` when a separate launcher is needed, though for foundational builds using a consistent toolchain model is best.
 
-## 9. Chạy từ bản phân phối: installDist và distZip
+## 9. Running from a distribution: `installDist` and `distZip`
 
-`run` thuận tiện khi phát triển. Khi gửi chương trình cho người dùng **không có Gradle**, Application plugin tạo bản phân phối chuẩn có:
+`run` is convenient during development. When delivering the program to users **without Gradle**, the Application plugin builds a standard distribution containing:
 
-- Start scripts cho Unix/macOS và Windows.
-- JAR ứng dụng.
-- Runtime dependency JARs trong thư mục `lib`.
-- Các file bổ sung từ `src/dist` và distribution CopySpecs.
+- Start scripts for Unix/macOS and Windows.
+- The application JAR.
+- Runtime dependency JARs in the `lib` directory.
+- Extra files from `src/dist` and distribution CopySpecs.
 
-Với demo `rootProject.name="hello-gradle-app"`, `version="1.0.0"` và `applicationName="hello-cli"`, các output mặc định thường có dạng:
+With the demo's `rootProject.name="hello-gradle-app"`, `version="1.0.0"`, and `applicationName="hello-cli"`, default outputs typically look like:
 
 ~~~text
 build/
@@ -513,9 +513,9 @@ build/
     └── hello-cli-1.0.0.tar
 ~~~
 
-Đây là **layout dự kiến nếu chạy các task liên quan**, không phải tất cả file tự tạo chỉ bằng `run`. Tùy phiên bản Gradle và settings về distribution/archive naming, tên/đường dẫn có thể được tùy chỉnh.
+This is the **expected layout when running the relevant tasks**, not files automatically created by `run` alone. Depending on Gradle version and distribution/archive naming settings, names/paths can be customized.
 
-### 9.1. installDist
+### 9.1. `installDist`
 
 Linux/macOS:
 
@@ -531,7 +531,7 @@ Windows PowerShell:
 .\build\install\hello-cli\bin\hello-cli.bat Lan --upper
 ~~~
 
-Output từ Main:
+Output from Main:
 
 ~~~text
 Hello, LAN!
@@ -539,22 +539,22 @@ Mode: development
 Arguments: 2
 ~~~
 
-Generated launcher xử lý JVM options và classpath dựa trên distribution `lib`. Trên máy đích cần có **Java runtime tương thích**; Application plugin không tự đóng gói một JRE/JDK tiêu chuẩn.
+The generated launcher handles JVM options and classpath based on the distribution `lib`. The target machine needs a **compatible Java runtime**; the Application plugin does not bundle a JRE/JDK by default.
 
-### 9.2. distZip và distTar
+### 9.2. `distZip` and `distTar`
 
 ~~~bash
 ./gradlew distZip
 ./gradlew distTar
 ~~~
 
-Các archives chứa ứng dụng và launch scripts. Người dùng thường giải nén rồi chạy script phù hợp OS. Khác với việc chạy trực tiếp một fat JAR, distribution thông thường giữ các dependencies thành file riêng trong `lib`.
+These archives package the application and launch scripts. Users normally extract them and run the OS-appropriate script. Unlike running a single fat JAR directly, a standard distribution keeps dependencies as separate files inside `lib`.
 
-Để tạo cả archives theo model, dùng `assembleDist` hoặc lifecycle `assemble`/`build` thích hợp; những task này được nối vào distribution model, nhưng chạy `run` thì không cần tạo ZIP/TAR.
+To build both archives via the model, use `assembleDist` or lifecycle `assemble`/`build` as appropriate; these tasks are wired into the distribution model, while `run` does not need to build ZIPs/TARs.
 
-### 9.3. src/dist và tài liệu kèm theo
+### 9.3. `src/dist` and accompanying documentation
 
-Có thể đặt:
+You can place:
 
 ~~~text
 src/dist/
@@ -563,17 +563,17 @@ src/dist/
     └── example.properties
 ~~~
 
-để đưa vào root distribution. Chỉ thêm **sample config không nhạy cảm**; đừng đóng gói production secrets.
+to include them in the distribution root. Add only **non-sensitive sample configs**; never package production secrets.
 
-Khi muốn thêm file do task khác sinh, dùng distribution CopySpec và output provider thay vì hardcode một file chưa tồn tại. Gradle có thể suy ra dependency tới task producer khi FileCollection/TaskProvider được dùng phù hợp.
+When adding files generated by another task, use the distribution `CopySpec` and an output provider instead of hardcoding an uncreated file path. Gradle can infer the producer task dependency when a `FileCollection`/`TaskProvider` is wired properly.
 
-### 9.4. Name của launcher khác name của JAR
+### 9.4. Launcher name vs. JAR name
 
-`applicationName="hello-cli"` điều khiển tên launch scripts và distribution identity; `rootProject.name="hello-gradle-app"` và `version` thường ảnh hưởng tên JAR. Không chỉnh package Java hoặc class name chỉ để đổi launcher file.
+`applicationName="hello-cli"` controls launch script names and distribution identity; `rootProject.name="hello-gradle-app"` and `version` normally affect the JAR filename. Do not rename Java packages or classes just to change launcher filenames.
 
-## 10. Groovy DSL tương đương
+## 10. Groovy DSL equivalent
 
-Nếu project sử dụng `build.gradle`, một build script tương đương demo:
+If a project uses `build.gradle`, an equivalent build script to the demo is:
 
 ~~~groovy
 plugins {
@@ -601,9 +601,9 @@ application {
 }
 ~~~
 
-Đây là phương án **thay thế** file `build.gradle.kts`, không dùng đồng thời hai scripts khác DSL trong cùng root để “nhân đôi” plugin.
+This is a **replacement** for `build.gradle.kts`; do not place both DSL scripts in the same root expecting to "double" plugins.
 
-Cấu hình run trong Groovy:
+Configuring `run` in Groovy:
 
 ~~~groovy
 tasks.named('run', JavaExec) {
@@ -612,11 +612,11 @@ tasks.named('run', JavaExec) {
 }
 ~~~
 
-Kotlin DSL dùng `mainClass.set("...")` và `tasks.named<JavaExec>("run")`; Groovy DSL thường dùng `mainClass = '...'` và closure. Hai cú pháp có cùng mục tiêu nhưng không thay thế nhau nguyên văn.
+Kotlin DSL uses `mainClass.set("...")` and `tasks.named<JavaExec>("run")`; Groovy DSL typically uses `mainClass = '...'` and closures. Both syntaxes share the same goal, though they are not verbatim interchangeable.
 
-## 11. Ứng dụng đa module: chạy đúng project
+## 11. Multi-module application: running the right project
 
-Giả sử:
+Suppose:
 
 ~~~text
 workspace/
@@ -658,25 +658,25 @@ application {
 }
 ~~~
 
-Đây là **sơ đồ snippets**; để chạy thật phải tạo code cho `com.example.app.Main` và các classes ở `core` khi dùng. Lệnh từ root:
+This is a **snippet outline**; to run for real, create code for `com.example.app.Main` and classes in `core` when used. Command from root:
 
 ~~~bash
 ./gradlew :app:run
 ~~~
 
-Khi có program arguments:
+With program arguments:
 
 ~~~bash
 ./gradlew :app:run --args="Lan --upper"
 ~~~
 
-Task path `:app:run` tránh mơ hồ về project sở hữu task. Application plugin ở `:app`, không bắt buộc ở root hoặc `:core`. Runtime classpath của `:app` bao gồm outputs và dependencies từ `:core` khi project dependency được khai báo đúng.
+The `:app:run` task path eliminates ambiguity over which project owns the task. The Application plugin belongs on `:app`, not necessarily on root or `:core`. `:app`'s runtime classpath includes outputs and dependencies from `:core` when the project dependency is declared properly.
 
-## 12. Ứng dụng Java module: mainModule và mainClass
+## 12. Modular Java application: `mainModule` and `mainClass`
 
-Nếu project dùng Java Module System (JPMS), cần khai báo module name ngoài main class name.
+If a project uses the Java Module System (JPMS), declare the module name in addition to the main class name.
 
-Ví dụ descriptor thêm vào demo:
+Example descriptor added to the demo:
 
 **`src/main/java/module-info.java`:**
 
@@ -685,7 +685,7 @@ module com.example.hello {
 }
 ~~~
 
-Cấu hình:
+Configuration:
 
 ~~~kotlin
 application {
@@ -694,13 +694,13 @@ application {
 }
 ~~~
 
-Đây là **biến thể modular** của demo. Chỉ thêm `mainModule` nếu thực sự có module descriptor hợp lệ; trong project classpath-only thông thường chỉ cần `mainClass`. Java module name phải khớp descriptor, còn mainClass là fully qualified class name.
+This is a **modular variant** of the demo. Add `mainModule` only if an actual valid module descriptor exists; in a typical classpath-only project, `mainClass` alone is enough. The Java module name must match the descriptor, while `mainClass` is the fully qualified class name.
 
-Với dependencies modular/non-modular, module path có thể gặp các vấn đề về exported packages, required modules hoặc reflection. Không cố sửa bằng cách bỏ `mainClass`; cần phân biệt lỗi module resolution với lỗi entry point.
+With modular/non-modular dependencies, the module path can run into issues with exported packages, required modules, or reflection. Do not try to fix those by removing `mainClass`; distinguish module resolution errors from entry point errors.
 
-## 13. Debug chương trình bằng --debug-jvm
+## 13. Debugging the program with `--debug-jvm`
 
-Vì `run` là `JavaExec`, Gradle có option:
+Because `run` is a `JavaExec`, Gradle provides the option:
 
 ~~~bash
 ./gradlew run --debug-jvm
@@ -712,24 +712,24 @@ Windows:
 .\gradlew.bat run --debug-jvm
 ~~~
 
-Trong cấu hình mặc định, Java process thường **chờ debugger kết nối** tại cổng **5005**. Thao tác cơ bản:
+In the default configuration, the Java process usually **waits for a debugger connection** on port **5005**. Basic steps:
 
-1. Gọi `run --debug-jvm` trong terminal local.
-2. Trong IDE, tạo cấu hình Remote JVM Debug đến host/port được in trong log.
-3. Đặt breakpoint trong Java `Main.main`.
-4. Attach để JVM tiếp tục, rồi debug.
-5. Ngắt session khi đã hoàn tất.
+1. Invoke `run --debug-jvm` in a local terminal.
+2. In your IDE, create a Remote JVM Debug configuration pointing to the host/port printed in the log.
+3. Set a breakpoint inside Java `Main.main`.
+4. Attach so the JVM resumes, then debug.
+5. Disconnect the session when done.
 
-**Phân biệt:**
+**Distinctions:**
 
-- `--debug-jvm`: bật Java remote debugger cho JVM con.
-- `--debug`: tăng độ chi tiết logging của Gradle.
-- `--stacktrace`: in nguyên nhân lỗi của Gradle task/build.
-- `--info`: thêm thông tin build, resolution và task execution.
+- `--debug-jvm`: enables the Java remote debugger on the child JVM.
+- `--debug`: increases Gradle's own logging verbosity.
+- `--stacktrace`: prints error stack traces for Gradle tasks/builds.
+- `--info`: adds build, resolution, and task execution details.
 
-Không mở debug port ra mạng không tin cậy; debug JVM cho phép quan sát/can thiệp mạnh vào process.
+Do not expose debug ports to untrusted networks; JVM debugging grants powerful inspection and control over the process.
 
-### 13.1. debugOptions tùy chỉnh
+### 13.1. Custom `debugOptions`
 
 ~~~kotlin
 import org.gradle.api.tasks.JavaExec
@@ -744,13 +744,13 @@ tasks.named<JavaExec>("run") {
 }
 ~~~
 
-**Snippet tùy chọn**, không thuộc demo gốc. Bật debug mỗi lần `run` không thích hợp cho CI/production. `suspend=false` khiến JVM chạy ngay nên breakpoint đầu có thể bị bỏ qua trước khi debugger attach.
+**Optional snippet**, not part of the base demo. Enabling debug on every `run` is unsuitable for CI/production. `suspend=false` starts the JVM immediately, so early breakpoints might be missed before a debugger attaches.
 
-## 14. stdin: chương trình cần nhập liệu
+## 14. `stdin`: programs that read interactive input
 
-JavaExec mặc định thường cung cấp **input stream rỗng** cho ứng dụng. Nếu Java main gọi `Scanner(System.in)` để chờ tương tác, nó có thể nhận EOF thay vì đợi phím từ terminal.
+`JavaExec` provides an **empty input stream** to the application by default. If Java `main` calls `Scanner(System.in)` expecting interaction, it may hit EOF instead of waiting for terminal keystrokes.
 
-Với chạy cục bộ có thể forward stdin:
+For local runs you can forward `stdin`:
 
 ~~~kotlin
 import org.gradle.api.tasks.JavaExec
@@ -760,13 +760,13 @@ tasks.named<JavaExec>("run") {
 }
 ~~~
 
-Đây là **snippet độc lập về cấu hình**; sau bước chuyển đổi inline delimiters, `System.`in`` trở thành cú pháp Kotlin dùng backtick để truy cập Java field tên `in` (vì `in` là keyword Kotlin). Để dùng phải có chương trình thật đọc stdin.
+This is a **standalone configuration snippet**; `System.`in`` uses Kotlin backticks to access the Java field named `in` (since `in` is a Kotlin keyword). Using it requires a real program that reads `stdin`.
 
-Một số môi trường IDE/CI và Configuration Cache có hạn chế với việc forward process stdin. Nếu ứng dụng được thiết kế tương tác lâu dài, bạn có thể chạy **generated launcher** sau `installDist` trong terminal thay vì phụ thuộc task Gradle. Không lưu password vào file source để mô phỏng interactive input.
+Some IDE/CI environments and Configuration Cache have limitations around forwarding process `stdin`. If an application is designed for sustained interactive input, you can run the **generated launcher** after `installDist` in a terminal instead of relying on a Gradle task. Never store passwords in source files to simulate interactive input.
 
-## 15. workingDir, tài nguyên và file cấu hình
+## 15. `workingDir`, resources, and configuration files
 
-Working directory mặc định của `JavaExec` thường là **project directory** có task `run`. Với multi-project, `:app:run` thường nhìn đường dẫn tương đối từ thư mục `app`, không phải root.
+The default working directory of `JavaExec` is typically the **project directory** owning the `run` task. In a multi-project build, `:app:run` normally resolves relative paths from the `app` directory, not the root.
 
 Java:
 
@@ -775,9 +775,9 @@ var path = java.nio.file.Path.of("config/local.properties");
 System.out.println(path.toAbsolutePath());
 ~~~
 
-Đây là **snippet minh họa phụ thuộc môi trường**, không phải output cố định của demo mục 3.
+This is an **environment-dependent illustrative snippet**, not fixed output of the section 3 demo.
 
-Nếu muốn chỉ rõ working directory khi thư mục có thật:
+If you want to specify a working directory that actually exists:
 
 ~~~kotlin
 tasks.named<JavaExec>("run") {
@@ -785,14 +785,14 @@ tasks.named<JavaExec>("run") {
 }
 ~~~
 
-**Tuy nhiên:** việc sửa workingDir không giúp generated start scripts luôn tìm được config ở cùng đường dẫn. Thiết kế ứng dụng nên phân biệt:
+**However:** changing `workingDir` does not automatically make generated start scripts find configs at the same relative path. Application design should separate:
 
-- **Classpath resources:** đặt trong `src/main/resources`, đọc bằng `ClassLoader` hoặc `Class.getResourceAsStream`.
-- **Runtime config do user cấp:** path/environment/arguments explicit.
-- **Writable data:** thư mục runtime riêng, không ghi vào JAR hoặc source tree.
-- **Distribution extras:** template trong `src/dist`, không chứa credentials.
+- **Classpath resources:** placed in `src/main/resources`, read with `ClassLoader` or `Class.getResourceAsStream`.
+- **User-supplied runtime config:** explicit path/environment/arguments.
+- **Writable data:** a dedicated runtime directory, never written inside the JAR or source tree.
+- **Distribution extras:** templates under `src/dist`, containing no credentials.
 
-Ví dụ snippet đọc classpath resource:
+Example snippet reading a classpath resource:
 
 ~~~java
 try (var input = Main.class.getResourceAsStream("/banner.txt")) {
@@ -807,17 +807,17 @@ try (var input = Main.class.getResourceAsStream("/banner.txt")) {
 }
 ~~~
 
-Đoạn này **không độc lập**: nó cần `src/main/resources/banner.txt` và method xử lý/khai báo `IOException`. Nó minh họa đúng hướng đọc tài nguyên, không phải thay nguyên code Main trong demo mà không bổ sung xử lý exception.
+This snippet is **not standalone**: it needs `src/main/resources/banner.txt` and a method handling or declaring `IOException`. It illustrates the right way to read resources, rather than replacing `Main` in the demo without adding exception handling.
 
-## 16. Application scripts và runtime JVM options
+## 16. Application scripts and runtime JVM options
 
-Generated start scripts thường có tên theo `applicationName`, ví dụ `hello-cli` và `hello-cli.bat`. Ngoài default JVM arguments cấu hình trong build, chúng có thể đọc environment variable dành cho app:
+Generated start scripts are named according to `applicationName`, e.g., `hello-cli` and `hello-cli.bat`. Beyond the default JVM arguments configured in the build, they read an app-specific environment variable:
 
 ~~~text
 <APPLICATION_NAME>_OPTS
 ~~~
 
-Tên ứng dụng được uppercase, ký tự không phải chữ/số đổi thành underscore. Với `hello-cli`, tên tương ứng là `HELLO_CLI_OPTS`.
+The application name is uppercased, with non-alphanumeric characters turned into underscores. For `hello-cli`, the name is `HELLO_CLI_OPTS`.
 
 Linux/macOS:
 
@@ -833,9 +833,9 @@ $env:HELLO_CLI_OPTS = "-Xmx512m -Ddemo.flag=1"
 .\build\install\hello-cli\bin\hello-cli.bat
 ~~~
 
-Đây là cách cấu hình generated **launcher**, không tác động trực tiếp tới `./gradlew run`. Không đặt secrets nhạy cảm vào JVM options hoặc scripts được phát hành.
+This configures the generated **launcher**, without directly affecting `./gradlew run`. Never place sensitive secrets in JVM options or published scripts.
 
-Có thể đổi thư mục chứa scripts trong distribution:
+You can change the script folder inside the distribution:
 
 ~~~kotlin
 application {
@@ -843,56 +843,56 @@ application {
 }
 ~~~
 
-Khi đó script có thể xuất hiện dưới `scripts` thay cho `bin` trong distribution; class name của Java vẫn không thay đổi.
+Scripts then appear under `scripts` instead of `bin` in the distribution; Java class names remain unchanged.
 
-## 17. Lỗi thường gặp và hướng xử lý
+## 17. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| `Task 'run' not found` | Không có plugin `application` trong module đang gọi | Áp dụng plugin đúng project; dùng `:app:run` |
-| Không khai báo main class | Chưa set `application.mainClass` | Set fully qualified class name |
-| `Could not find or load main class` | Sai package/name hoặc classpath | Kiểm tra `package`, `src/main/java`, `mainClass` |
-| `Main method not found` | Chữ ký main không đúng cho Java launcher | `public static void main(String[] args)` |
-| `No matching toolchains found` | JDK 17 chưa có/provision sai | Kiểm tra Java toolchains, JDK installation |
-| `UnsupportedClassVersionError` | JVM chạy cũ hơn bytecode | Dùng compatible runtime/toolchain |
-| `NoClassDefFoundError` | Thiếu runtime dependency hoặc binary mismatch | Xem `runtimeClasspath` và dependency scopes |
-| Program không nhận arguments | Thiếu `--args` hoặc quote sai | Kiểm tra CLI và in `args.length` |
-| Mode hiện `unset` | Dùng Gradle `-P` thay vì JVM `-D` | Cấp property qua `applicationDefaultJvmArgs`/JavaExec |
-| Ứng dụng nhận EOF khi đọc input | `standardInput` của JavaExec rỗng | Forward stdin phù hợp hoặc dùng launcher |
-| `java -jar` báo no main manifest attribute | JAR không có `Main-Class` | Dùng launcher hoặc cấu hình manifest |
-| `java -jar` chạy nhưng thiếu dependencies | JAR không phải fat JAR | Dùng distribution `lib`/classpath đúng |
-| Launcher chạy ở IDE nhưng lỗi khi install | Khác workingDir/JDK/resources/runtime libs | Smoke-test `installDist`/script |
-| `run` không kết thúc | Server còn chạy hoặc chờ debugger | Kiểm tra lifecycle và `--debug-jvm` |
-| `--debug` không dừng breakpoint | Nhầm Gradle logging với JVM debugger | Dùng `--debug-jvm` |
-| Application heap khác Gradle daemon heap | Cấu hình nhầm `org.gradle.jvmargs` | Cấu hình JVM options của app |
-| `distZip` thiếu file cấu hình mẫu | File ngoài `src/dist` hoặc CopySpec sai | Kiểm tra distribution contents |
+| `Task 'run' not found` | Missing `application` plugin in the invoked module | Apply plugin to the right project; use `:app:run` |
+| Missing main class declaration | `application.mainClass` not set | Set fully qualified class name |
+| `Could not find or load main class` | Wrong package/name or classpath | Check `package`, `src/main/java`, `mainClass` |
+| `Main method not found` | `main` signature invalid for Java launcher | `public static void main(String[] args)` |
+| `No matching toolchains found` | JDK 17 missing/misprovisioned | Check Java toolchains and JDK installation |
+| `UnsupportedClassVersionError` | Runtime JVM older than bytecode | Use compatible runtime/toolchain |
+| `NoClassDefFoundError` | Missing runtime dependency or binary mismatch | Check `runtimeClasspath` and dependency scopes |
+| Program ignores arguments | Missing `--args` or bad quoting | Check CLI syntax and print `args.length` |
+| Mode prints `unset` | Used Gradle `-P` instead of JVM `-D` | Supply property via `applicationDefaultJvmArgs`/`JavaExec` |
+| Application hits EOF reading input | Empty `standardInput` in `JavaExec` | Forward `stdin` or use generated launcher |
+| `java -jar` says no main manifest attribute | JAR lacks `Main-Class` | Use launcher or configure manifest |
+| `java -jar` runs yet misses dependencies | JAR is not a fat JAR | Use distribution `lib`/proper classpath |
+| Launcher works in IDE, fails after install | Different `workingDir`/JDK/resources/runtime libs | Smoke-test `installDist`/script |
+| `run` never finishes | Long-running server or waiting for debugger | Check lifecycle and `--debug-jvm` |
+| `--debug` does not pause at breakpoint | Confused Gradle logging with JVM debugger | Use `--debug-jvm` |
+| Application heap differs from Gradle daemon heap | Misconfigured `org.gradle.jvmargs` | Configure the app's JVM options |
+| `distZip` missing sample config file | File outside `src/dist` or wrong CopySpec | Check distribution contents |
 
-### 17.1. Quy trình debug nhanh
+### 17.1. Quick debugging workflow
 
-1. Chạy `./gradlew tasks` và `./gradlew help --task run` ở project phù hợp.
-2. Kiểm tra class đầy đủ ở `application.mainClass`.
-3. Kiểm tra `compileJava`/`classes` thành công chưa.
-4. Xem `./gradlew --version` và launcher/toolchain của `run`.
-5. Kiểm tra `--args`, JVM properties, environment và working directory.
-6. Nếu lỗi thư viện, chạy `./gradlew dependencies --configuration runtimeClasspath` trên project ứng dụng.
-7. Nếu error sau packaging, inspect `build/install/<name>/lib` và generated start scripts.
-8. Chạy lại cả `run` và `installDist`/launcher để xác nhận chính xác tình huống.
+1. Run `./gradlew tasks` and `./gradlew help --task run` on the target project.
+2. Verify the fully qualified class in `application.mainClass`.
+3. Verify `compileJava`/`classes` succeed.
+4. Check `./gradlew --version` and the launcher/toolchain used by `run`.
+5. Inspect `--args`, JVM properties, environment, and working directory.
+6. For library errors, run `./gradlew dependencies --configuration runtimeClasspath` on the application project.
+7. If errors occur after packaging, inspect `build/install/<name>/lib` and generated start scripts.
+8. Re-run both `run` and `installDist`/launcher to confirm the exact scenario.
 
-Không phải lỗi nào cũng chữa bằng thay đổi `mainClass`. Đặc biệt 401/403/PKIX hoặc Maven dependency resolution là vấn đề repository/proxy/TLS, không phải do Java main method.
+Not every error is fixed by editing `mainClass`. In particular, 401/403/PKIX or Maven dependency resolution issues are repository/proxy/TLS problems, not Java main method problems.
 
-## 18. Run trong CI và dự án thật
+## 18. `run` in CI and real-world projects
 
-`run` là công cụ tốt cho **development** và smoke-test CLI kết thúc nhanh; nó không phải deployment manager.
+`run` is great for **development** and quick-exiting CLI smoke tests; it is not a deployment manager.
 
-- Với ứng dụng server chạy lâu, task `run` chiếm terminal; trong CI cần timeout/lifecycle hoặc dùng deployment phù hợp.
-- Với CLI cần publish, build distribution và thử generated scripts bên ngoài Gradle.
-- Với secret, cấp tại runtime từ secret manager theo quyền tối thiểu; không commit password vào build script, `applicationDefaultJvmArgs` hay `src/dist`.
-- Với ứng dụng có dependencies ngoài, dùng repository policy, dependency locking/verification và runtimeClasspath đúng.
-- Với nhiều projects, task path `:app:run` giúp xác định module chịu trách nhiệm entry point.
-- Với phát hành đa OS, kiểm tra Unix script permissions và Windows batch script trên môi trường đích; Java runtime vẫn cần cài tương thích.
-- Với reproducibility, không nhúng build timestamp hoặc absolute workspace path vô cớ vào JAR/distribution.
+- For long-running server applications, `run` blocks the terminal; in CI, use timeouts/lifecycles or proper deployment tooling.
+- For distributable CLIs, build the distribution and test the generated scripts outside Gradle.
+- For secrets, inject them at runtime from a secret manager with least privilege; never commit passwords to build scripts, `applicationDefaultJvmArgs`, or `src/dist`.
+- For apps with external dependencies, enforce repository policies, dependency locking/verification, and clean `runtimeClasspath`.
+- With multiple projects, task path `:app:run` clearly identifies the entry-point module.
+- For cross-OS releases, verify Unix script permissions and Windows batch scripts in target environments; a compatible Java runtime must still be installed.
+- For reproducibility, avoid embedding build timestamps or arbitrary absolute workspace paths into JARs/distributions.
 
-Ví dụ kịch bản kiểm tra trên Unix-like:
+Example verification script on Unix-like systems:
 
 ~~~bash
 ./gradlew clean test
@@ -901,97 +901,97 @@ Ví dụ kịch bản kiểm tra trên Unix-like:
 ./gradlew distZip
 ~~~
 
-Đây là demo workflow; nếu project không có test sources, task `test` có thể báo `NO-SOURCE`, không có nghĩa đã kiểm thử đầy đủ. CI thật cần tests cho business logic và integration smoke tests.
+This is a demo workflow; if the project has no test sources, `test` reports `NO-SOURCE`, which does not mean it is thoroughly tested. Real CI needs unit tests for business logic and integration smoke tests.
 
-## 19. Bài tập thực hành có đáp án
+## 19. Practice exercises with answers
 
-**Bài 1.** Bạn có thư viện không có method main, có nên áp dụng `application` cho mọi module?  
-**Đáp án:** không; `java-library` phù hợp hơn cho module thư viện.
+**Exercise 1.** You have a library without a `main` method; should you apply `application` to every module?  
+**Answer:** No; `java-library` is better suited for library modules.
 
-**Bài 2.** Class `com.acme.tools.Start` có `public static void main(String[] args)`. Giá trị `mainClass`?  
-**Đáp án:** `"com.acme.tools.Start"`.
+**Exercise 2.** Class `com.acme.tools.Start` has `public static void main(String[] args)`. Value for `mainClass`?  
+**Answer:** `"com.acme.tools.Start"`.
 
-**Bài 3.** Muốn chạy project đơn từ shell bằng Gradle Wrapper?  
-**Đáp án:** `./gradlew run` trên Unix-like, `.\gradlew.bat run` trên PowerShell.
+**Exercise 3.** Want to run a single project from the shell using the Gradle Wrapper?  
+**Answer:** `./gradlew run` on Unix-like systems, `.\gradlew.bat run` in PowerShell.
 
-**Bài 4.** Với ví dụ `run --args="Lan --upper"`, hai dòng đầu là gì?  
-**Đáp án:** `Hello, LAN!` và `Mode: development`.
+**Exercise 4.** With the example `run --args="Lan --upper"`, what are the first two output lines?  
+**Answer:** `Hello, LAN!` and `Mode: development`.
 
-**Bài 5.** Tại sao demo không có arguments in `Arguments: 0`?  
-**Đáp án:** main nhận mảng `String[] args` rỗng khi không cấp `--args`.
+**Exercise 5.** Why does the demo without arguments print `Arguments: 0`?  
+**Answer:** `main` receives an empty `String[] args` array when `--args` is omitted.
 
-**Bài 6.** `applicationDefaultJvmArgs` đưa `-Ddemo.mode=development` vào đâu?  
-**Đáp án:** JVM của `run` và generated start scripts.
+**Exercise 6.** Where does `applicationDefaultJvmArgs` pass `-Ddemo.mode=development`?  
+**Answer:** To the JVM of `run` and generated start scripts.
 
-**Bài 7.** `./gradlew -Pprofile=qa run` có tự tạo `System.getProperty("profile")="qa"` không?  
-**Đáp án:** không; `-P` là Gradle project property.
+**Exercise 7.** Does `./gradlew -Pprofile=qa run` automatically make `System.getProperty("profile")` equal `"qa"`?  
+**Answer:** No; `-P` sets a Gradle project property.
 
-**Bài 8.** Application plugin có tự tạo task `run` và `installDist` không?  
-**Đáp án:** có; `run` kiểu `JavaExec`, distribution tasks qua plugin được áp dụng.
+**Exercise 8.** Does the Application plugin automatically create `run` and `installDist`?  
+**Answer:** Yes; `run` is of type `JavaExec`, and distribution tasks come from the applied Distribution plugin.
 
-**Bài 9.** Có cần chạy `jar` trước `run` để có classpath?  
-**Đáp án:** không; `run` dựa trên source set main runtime classpath.
+**Exercise 9.** Do you need to run `jar` before `run` to populate the classpath?  
+**Answer:** No; `run` uses the `main` source set's runtime classpath.
 
-**Bài 10.** Dự án nhiều module có ứng dụng ở `:cli`, gọi task thế nào từ root?  
-**Đáp án:** `./gradlew :cli:run`.
+**Exercise 10.** A multi-module project has the app in `:cli`; how do you invoke the task from root?  
+**Answer:** `./gradlew :cli:run`.
 
-**Bài 11.** Muốn tạo thư mục chạy ngoài Gradle trên máy có Java runtime?  
-**Đáp án:** `./gradlew installDist` rồi chạy script trong `build/install/.../bin`.
+**Exercise 11.** Want to build a runnable directory outside Gradle on a machine with a Java runtime?  
+**Answer:** `./gradlew installDist`, then execute the script in `build/install/.../bin`.
 
-**Bài 12.** `java -jar` báo thiếu `Main-Class` dù application.mainClass đã set. Vì sao?  
-**Đáp án:** Application extension và JAR manifest là hai cơ chế khác nhau.
+**Exercise 12.** `java -jar` complains about missing `Main-Class` even though `application.mainClass` is set. Why?  
+**Answer:** The `application` extension and the JAR manifest are two separate mechanisms.
 
-**Bài 13.** JAR có Main-Class nhưng chạy thiếu một dependency ngoài. Thêm manifest có đủ không?  
-**Đáp án:** không; cần runtime classpath phù hợp hoặc packaging strategy chứa dependencies.
+**Exercise 13.** A JAR has `Main-Class` set, yet fails at runtime missing an external dependency. Is adding the manifest attribute enough?  
+**Answer:** No; you need a proper runtime classpath or a packaging strategy that bundles dependencies.
 
-**Bài 14.** Muốn debug main bằng breakpoint trong IDE?  
-**Đáp án:** `./gradlew run --debug-jvm`, attach Remote JVM Debug ở cổng được báo (thường 5005).
+**Exercise 14.** Want to debug `main` with IDE breakpoints?  
+**Answer:** `./gradlew run --debug-jvm`, then attach Remote JVM Debug to the reported port (typically 5005).
 
-**Bài 15.** Program cần đọc stdin nhưng Gradle run nhận EOF. Hướng giải quyết?  
-**Đáp án:** xem `standardInput` của JavaExec hoặc dùng generated launcher trong terminal tương tác.
+**Exercise 15.** The program needs to read `stdin`, yet Gradle `run` gets EOF. Solution?  
+**Answer:** Configure `standardInput` on `JavaExec` or run the generated launcher in an interactive terminal.
 
-**Bài 16.** Gradle Daemon chạy JDK 21, code yêu cầu Java toolchain 17. Có thể `run` dùng JDK 17 không?  
-**Đáp án:** có, khi launcher được cấu hình theo toolchain và JDK phù hợp hiện diện/provision được.
+**Exercise 16.** Gradle Daemon runs on JDK 21, code targets Java toolchain 17. Can `run` use JDK 17?  
+**Answer:** Yes, when the launcher is configured via toolchain and a matching JDK is present/provisionable.
 
-**Bài 17.** `applicationName="hello-cli"` có đổi package `com.example.hello` không?  
-**Đáp án:** không; launcher/distribution identity khác Java entry point.
+**Exercise 17.** Does `applicationName="hello-cli"` change package `com.example.hello`?  
+**Answer:** No; launcher/distribution identity is separate from the Java entry point.
 
-**Bài 18.** Vì sao không ghi API token vào `applicationDefaultJvmArgs`?  
-**Đáp án:** option có thể nằm trong generated scripts/process logs hoặc artifact phát hành.
+**Exercise 18.** Why shouldn't you put an API token into `applicationDefaultJvmArgs`?  
+**Answer:** The option can end up inside generated scripts, process logs, or published artifacts.
 
-**Bài 19.** `:app:run` thành công nhưng launch script sau `installDist` fail. Kiểm tra gì?  
-**Đáp án:** runtime JDK, working directory, resources, generated scripts, thư mục `lib` và JVM/env args.
+**Exercise 19.** `:app:run` succeeds, yet the launch script after `installDist` fails. What should you inspect?  
+**Answer:** Runtime JDK, working directory, resources, generated scripts, the `lib` directory, and JVM/env args.
 
-**Bài 20.** Khác biệt giữa `run` và `distZip`?  
-**Đáp án:** `run` khởi động Java process; `distZip` tạo ZIP distribution để chuyển/cài đặt.
+**Exercise 20.** Difference between `run` and `distZip`?  
+**Answer:** `run` starts a Java process; `distZip` builds a ZIP distribution for transfer/installation.
 
-## 20. Checklist và tài liệu tham khảo
+## 20. Checklist and references
 
-Trước khi bàn giao Java application Gradle:
+Before handing off a Gradle Java application:
 
-- [ ] `application` ở đúng module executable.
-- [ ] `mainClass` là fully qualified class có method `main`.
-- [ ] Source path/package đúng và Java 17 toolchain có thể sử dụng.
-- [ ] `./gradlew -q run` ra output kiểm chứng được.
-- [ ] `--args` được parse đúng và có xử lý argument thiếu.
-- [ ] `applicationDefaultJvmArgs` không chứa secrets.
-- [ ] Phân biệt app args, JVM args, Gradle `-P` và environment.
-- [ ] `runtimeClasspath` có đủ dependencies.
-- [ ] `installDist` và generated start scripts chạy được bên ngoài Gradle.
-- [ ] Không lầm `jar` thường với fat JAR.
-- [ ] Với Java Module System, cấu hình `mainModule` có descriptor thật.
-- [ ] Không mở JVM debug port cho mạng không tin cậy.
-- [ ] Có smoke test distribution và kiểm thử ứng dụng thật.
+- [ ] `application` applied on the proper executable module.
+- [ ] `mainClass` is the fully qualified class containing `main`.
+- [ ] Source paths/packages are correct and Java 17 toolchain is usable.
+- [ ] `./gradlew -q run` produces verifiable output.
+- [ ] `--args` is parsed properly and handles missing arguments.
+- [ ] `applicationDefaultJvmArgs` contains no secrets.
+- [ ] Program args, JVM args, Gradle `-P`, and environment variables are clearly distinguished.
+- [ ] `runtimeClasspath` contains all required dependencies.
+- [ ] `installDist` and generated start scripts run cleanly outside Gradle.
+- [ ] Plain `jar` is not mistaken for a fat JAR.
+- [ ] If using Java Module System, `mainModule` matches a real descriptor.
+- [ ] JVM debug port is never exposed to untrusted networks.
+- [ ] Distribution has smoke tests and real application testing.
 
-Tài liệu chính thức:
+Official documentation:
 
-- [Gradle — The Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `--args`, `mainClass`, default JVM args và distributions.
+- [Gradle — The Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `--args`, `mainClass`, default JVM args, and distributions.
 - [Gradle — JavaApplication DSL](https://docs.gradle.org/current/dsl/org.gradle.api.plugins.JavaApplication.html): `applicationName`, `mainModule`, `executableDir`, `applicationDistribution`.
-- [Gradle — JavaExec DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.JavaExec.html): classpath, args, environment, working directory, stdin và debugging.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): source sets, `runtimeClasspath` và lifecycle tasks.
-- [Gradle — Distribution Plugin](https://docs.gradle.org/current/userguide/distribution_plugin.html): `installDist`, archive layout và CopySpec.
+- [Gradle — JavaExec DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.JavaExec.html): classpath, args, environment, working directory, stdin, and debugging.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): source sets, `runtimeClasspath`, and lifecycle tasks.
+- [Gradle — Distribution Plugin](https://docs.gradle.org/current/userguide/distribution_plugin.html): `installDist`, archive layout, and CopySpec.
 - [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): compiler/JVM launcher configuration.
-- [Gradle — Java Module System](https://docs.gradle.org/current/userguide/java_library_plugin.html#sec:java_library_modular): module descriptor và module path.
-- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): task paths, CLI flags và debugging.
+- [Gradle — Java Module System](https://docs.gradle.org/current/userguide/java_library_plugin.html#sec:java_library_modular): module descriptors and module path.
+- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): task paths, CLI flags, and debugging.
 
-**Kết luận:** Application plugin kết nối **điểm vào Java `mainClass`** với task `run` và packaging model. `run` dùng JavaExec cùng `main.runtimeClasspath` để khởi chạy JVM con; `--args` cấp application arguments, `applicationDefaultJvmArgs` cấp JVM defaults áp dụng cho cả `run` lẫn generated launcher; `installDist` và `distZip` dùng cho phân phối. Hiểu ranh giới này giúp tránh sai classpath, nhầm `java -jar`, thiếu dependencies hoặc vận hành sai giữa development và production.
+**Conclusion:** The Application plugin connects the **Java `mainClass` entry point** with the `run` task and packaging model. `run` uses `JavaExec` with `main.runtimeClasspath` to launch a child JVM; `--args` passes application arguments, `applicationDefaultJvmArgs` supplies JVM defaults shared by `run` and generated launchers, and `installDist`/`distZip` build distributions. Understanding these boundaries avoids classpath mistakes, `java -jar` confusion, missing dependencies, and mismatches between development and production.

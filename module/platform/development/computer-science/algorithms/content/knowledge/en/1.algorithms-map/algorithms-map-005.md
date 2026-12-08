@@ -1,55 +1,55 @@
-# Vai trò của biểu diễn dữ liệu trong thiết kế lời giải
+# The Role of Data Representation in Solution Design
 
-Trong thiết kế thuật toán, **biểu diễn dữ liệu** là cách chuyển những đối tượng và quan hệ của bài toán thành trạng thái có thể lưu trữ, truy cập và biến đổi trong chương trình. Cùng một dữ liệu đầu vào, ta có thể chọn mảng, tập hợp, bảng băm, danh sách kề, ma trận, các khoảng, bit hoặc những cấu trúc khác. Mỗi lựa chọn làm cho một số thao tác trở nên thuận tiện, nhưng có thể khiến thao tác khác tốn thời gian, bộ nhớ hoặc khó bảo toàn tính đúng đắn.
+In algorithm design, **data representation** is the way a problem's objects and relationships are translated into state that can be stored, accessed, and transformed in a program. Given the same input data, we can choose an array, set, hash table, adjacency list, matrix, intervals, bits, or other structures. Each choice makes certain operations convenient, while potentially making others slower, more memory-intensive, or harder to keep correct.
 
-Trong “bản đồ thuật toán”, cần phân biệt ba lớp:
-- **Mô hình bài toán:** đối tượng nào tồn tại, quan hệ nào quan trọng, kết quả nào phải trả về.
-- **Biểu diễn dữ liệu:** trạng thái được mã hóa ra sao; thông tin nào được giữ lại; những phép đọc, cập nhật, kiểm tra được hỗ trợ.
-- **Thuật toán:** trình tự các bước trên biểu diễn đó nhằm trả kết quả đúng.
+In the "algorithms map," three layers should be distinguished:
+- **Problem model:** which objects exist, which relationships matter, and what result must be returned.
+- **Data representation:** how state is encoded, what information is retained, and which read, update, and check operations are supported.
+- **Algorithm:** the sequence of steps on that representation to return the right result.
 
-Biểu diễn không thay đổi yêu cầu toán học của bài toán. Nó thay đổi **chi phí thực hiện**, khả năng áp dụng thuật toán và những điều kiện phải duy trì để lời giải đúng.
+Representation does not alter the mathematical requirements of the problem. It changes **execution cost**, which algorithms can be applied, and which conditions must be maintained for the solution to remain correct.
 
-## 1. Từ dữ liệu thực tế đến trạng thái của thuật toán
+## 1. From Real-World Data to Algorithmic State
 
-Giả sử đầu vào là dãy số 4, 1, 4, 7, 2 và nhiệm vụ là trả lời “x có xuất hiện trong dãy không?”.
+Suppose the input is the sequence `4, 1, 4, 7, 2` and the task is to answer "does `x` appear in the sequence?".
 
-- Nếu giữ **mảng**, ta bảo toàn thứ tự, số lần xuất hiện và có thể duyệt từng phần tử.
-- Nếu chuyển sang **tập hợp**, ta biểu diễn đúng thông tin “có/không có”; phép kiểm tra thành viên thường nhanh hơn khi có nhiều truy vấn, nhưng mất thứ tự ban đầu và số lần lặp.
-- Nếu **sắp xếp một bản sao của mảng**, ta dùng tìm kiếm nhị phân mà vẫn giữ được số lần lặp trong bản sao; đổi lại phải trả chi phí sắp xếp và không còn thứ tự đầu vào trong bản đã sắp.
+- If we keep an **array**, we preserve order, occurrence counts, and can traverse elements sequentially.
+- If we convert to a **set**, we represent exactly the "present/absent" information; membership checks are usually faster across many queries, but original order and multiplicity are lost.
+- If we **sort a copy of the array**, we can use binary search while keeping multiplicities in the copy; in exchange, we pay the sorting cost and lose the original input order in the sorted copy.
 
-Không có biểu diễn tốt nhất cho mọi mục tiêu: nếu cần vị trí xuất hiện đầu tiên, chỉ tập hợp là không đủ; nếu chỉ cần kiểm tra sự tồn tại nhiều lần, tập hợp có thể phù hợp.
+No single representation is best for every goal: if the first occurrence index is required, a set alone is insufficient; if only repeated membership checks are needed, a set may be ideal.
 
-Một biểu diễn tốt cần thỏa đồng thời:
-1. **Đủ thông tin:** không làm mất dữ kiện mà đầu ra hoặc các bước tiếp theo cần.
-2. **Thao tác phù hợp:** hỗ trợ nhanh những thao tác lặp lại nhiều nhất.
-3. **Bất biến rõ ràng:** trạng thái luôn thỏa các quy tắc mà thuật toán dựa vào.
-4. **Chi phí chấp nhận được:** gồm dựng cấu trúc, chuyển đổi, truy vấn, cập nhật và bộ nhớ.
-5. **Có thể kiểm chứng:** dễ thử với dữ liệu biên và giải thích vì sao biểu diễn tương ứng đúng với mô hình bài toán.
+A good representation must simultaneously satisfy:
+1. **Sufficient information:** does not discard facts needed by the output or subsequent steps.
+2. **Suitable operations:** speeds up the most frequently repeated operations.
+3. **Clear invariants:** state always satisfies the rules the algorithm relies upon.
+4. **Acceptable cost:** includes structure construction, conversion, queries, updates, and memory.
+5. **Verifiability:** easy to test on boundary data and explain why the representation accurately reflects the problem model.
 
-## 2. Biểu diễn quyết định chi phí của các phép toán
+## 2. Representation Determines Operation Costs
 
-Khi chọn biểu diễn, đừng chỉ hỏi “dùng cấu trúc dữ liệu nào?”, mà hãy liệt kê các thao tác thực tế: tìm theo giá trị, tìm theo chỉ số, duyệt phần tử lân cận, kiểm tra cạnh, thêm/xóa, đếm số lần xuất hiện, lấy phần tử nhỏ nhất, xử lý truy vấn khoảng hoặc nối các nhóm.
+When choosing a representation, do not merely ask "which data structure should I use?", but list the actual operations: lookup by value, lookup by index, iterating neighbors, checking edges, inserting/deleting, counting occurrences, retrieving the minimum element, range queries, or merging groups.
 
-Ví dụ với n giá trị và q truy vấn kiểm tra sự tồn tại:
+For example, with `n` values and `q` membership queries:
 
-| Biểu diễn | Chuẩn bị | Một truy vấn | Tổng thời gian điển hình | Bộ nhớ bổ sung |
+| Representation | Preparation | One Query | Typical Total Time | Extra Memory |
 | --- | --- | --- | --- | --- |
-| Mảng chưa sắp xếp, duyệt tuyến tính | O(1) nếu mảng đã có | O(n) | O(nq) | O(1) |
-| HashSet | O(n) kỳ vọng để tạo chỉ mục | O(1) trung bình | O(n + q) kỳ vọng | O(n) |
-| Mảng đã sắp xếp + tìm kiếm nhị phân | O(n log n) để sắp xếp | O(log n) | O(n log n + q log n) | tùy cách sắp xếp/bản sao |
-| TreeSet | O(n log n) để dựng | O(log n) | O(n log n + q log n) | O(n) |
+| Unsorted array, linear scan | `O(1)` if array already exists | `O(n)` | `O(nq)` | `O(1)` |
+| `HashSet` | `O(n)` expected to build index | `O(1)` average | `O(n + q)` expected | `O(n)` |
+| Sorted array + binary search | `O(n log n)` to sort | `O(log n)` | `O(n log n + q log n)` | depends on sort/copy |
+| `TreeSet` | `O(n log n)` to build | `O(log n)` | `O(n log n + q log n)` | `O(n)` |
 
-Các mức trên giả sử truy vấn chỉ yêu cầu **tồn tại hay không**. Chúng không nói rằng HashSet luôn nhanh nhất: với n hoặc q rất nhỏ, chi phí tạo chỉ mục, cấp phát bộ nhớ và boxing của Integer có thể lớn hơn lợi ích. Độ phức tạp O(1) của bảng băm là **trung bình/kỳ vọng**, không phải cam kết cho mọi tình huống va chạm khóa.
+These figures assume queries only ask **whether an element exists**. They do not claim `HashSet` is always fastest: when `n` or `q` is very small, indexing overhead, memory allocation, and `Integer` boxing can outweigh the benefit. A hash table's `O(1)` complexity is **average/expected**, not a guarantee against all key-collision scenarios.
 
-Có thể diễn đạt ngân sách thuật toán bằng:
+An algorithm's budget can be expressed as:
 
-**Tổng thời gian = thời gian chuyển đổi/dựng biểu diễn + tổng chi phí các thao tác trên biểu diễn đó.**
+**Total time = representation conversion/build time + total cost of operations on that representation.**
 
-Với nhiều lượt truy vấn, chi phí dựng ban đầu có thể được “thu hồi” qua những lần tra cứu rẻ hơn. Với một lượt quét duy nhất, cấu trúc trung gian có thể không cần thiết.
+With many queries, the initial build cost can be "amortized/recovered" through cheaper lookups. For a single scan, an intermediate structure may be unnecessary.
 
-## 3. Ví dụ Java 17: từ mảng sang tập hợp
+## 3. Java 17 Example: From Array to Set
 
-Chương trình sau giữ nguyên mảng ban đầu, đồng thời xây một HashSet để trả lời nhiều truy vấn. Hai cách trả lời cùng một ý nghĩa nhưng mang chi phí khác nhau.
+The following program keeps the original array while building a `HashSet` to answer multiple queries. Both approaches answer the same question with different costs.
 
 ~~~java
 import java.util.HashSet;
@@ -89,14 +89,14 @@ public class RepresentationDemo {
 }
 ~~~
 
-Lưu vào tệp **RepresentationDemo.java**, sau đó chạy:
+Save in **`RepresentationDemo.java`**, then run:
 
 ~~~bash
 javac RepresentationDemo.java
 java RepresentationDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 4: true
@@ -106,112 +106,112 @@ originalCount=5
 distinctCount=4
 ~~~
 
-**Vì sao đúng?** Với mọi số nguyên x, x nằm trong HashSet sau quá trình dựng khi và chỉ khi có ít nhất một phần tử của mảng bằng x. Hai phép kiểm tra vì thế trả cùng đáp án cho yêu cầu tồn tại. Giá trị 4 xuất hiện hai lần trong mảng nhưng chỉ một lần trong tập hợp; các số đếm khác nhau là có chủ ý. Nếu bài yêu cầu **đếm số lần xuất hiện**, dùng Map<Integer, Integer> để lưu tần suất, hoặc giữ mảng và đếm, mới là biểu diễn thích hợp.
+**Why is it correct?** For any integer `x`, `x` is in the `HashSet` after construction if and only if at least one element of the array equals `x`. The two checks therefore return identical answers for existence queries. The value `4` appears twice in the array but once in the set; the differing counts are intentional. If the problem requires **counting occurrences**, using a `Map<Integer, Integer>` for frequencies, or keeping the array and counting, is the appropriate representation.
 
-**Phân tích:** dựng tập hợp tốn O(n) thời gian kỳ vọng và O(n) bộ nhớ; q lần kiểm tra tốn O(q) thời gian trung bình. Cách quét mảng tốn O(nq) trong trường hợp xấu nhất, nhưng chỉ cần O(1) bộ nhớ bổ sung. Ví dụ nhỏ này dùng một phép đối chiếu kết quả để minh họa tính tương đương; kiểm thử đối chiếu không thay thế lập luận tính đúng đắn.
+**Analysis:** building the set takes `O(n)` expected time and `O(n)` memory; `q` lookups take `O(q)` average time. Scanning the array takes `O(nq)` worst-case time, but only `O(1)` extra memory. This small example cross-checks results to illustrate equivalence; differential testing does not replace a correctness argument.
 
-Trong Java, nếu khóa là đối tượng tự định nghĩa, HashSet/HashMap còn phụ thuộc hợp đồng equals() và hashCode(). Một khóa bị thay đổi các thuộc tính dùng tính hash sau khi thêm vào tập hợp có thể khiến tra cứu sai; nên ưu tiên khóa bất biến.
+In Java, if keys are custom objects, `HashSet`/`HashMap` also depend on the `equals()` and `hashCode()` contract. Mutating fields used in hashing after inserting a key into the set can cause lookups to fail; immutable keys should be preferred.
 
-## 4. Ví dụ quan trọng: cùng một đồ thị, ba cách biểu diễn
+## 4. Crucial Example: One Graph, Three Representations
 
-Cho đồ thị có V đỉnh và E cạnh. Thuật toán cần gì: duyệt hàng xóm của đỉnh, kiểm tra hai đỉnh có nối trực tiếp hay không, hay chỉ duyệt mọi cạnh?
+Given a graph with `V` vertices and `E` edges. What does the algorithm need: iterating a vertex's neighbors, checking whether two vertices are directly connected, or just scanning all edges?
 
-| Biểu diễn | Dung lượng | Liệt kê hàng xóm của u | Kiểm tra cạnh (u, v) | Phù hợp |
+| Representation | Space | List Neighbors of `u` | Check Edge `(u, v)` | Well-Suited For |
 | --- | --- | --- | --- | --- |
-| Danh sách cạnh | O(V + E) nếu lưu cả tập đỉnh | O(E) khi phải quét các cạnh | O(E) khi quét tuyến tính | Đọc/ghi danh sách cạnh, duyệt toàn bộ cạnh |
-| Danh sách kề | O(V + E) | O(deg(u)) | O(deg(u)) nếu tìm tuyến tính | Đồ thị thưa, BFS/DFS |
-| Ma trận kề | O(V²) | O(V) | O(1) | Nhiều truy vấn kiểm tra cạnh, đồ thị có số đỉnh vừa phải |
+| Edge list | `O(V + E)` if vertex set stored | `O(E)` when scanning edges | `O(E)` via linear scan | Reading/writing edge lists, iterating all edges |
+| Adjacency list | `O(V + E)` | `O(deg(u))` | `O(deg(u))` via linear search | Sparse graphs, BFS/DFS |
+| Adjacency matrix | `O(V²)` | `O(V)` | `O(1)` | Frequent edge-existence queries, moderate vertex counts |
 
-Ở đồ thị vô hướng, mỗi cạnh thường được ghi vào danh sách kề của cả hai đầu mút; bậc deg(u) là số mục kề của u. Với đồ thị có hướng, chỉ thêm theo chiều quy định. Nếu có trọng số, mục kề phải lưu cả **đỉnh đích và trọng số**; nếu cho phép nhiều cạnh song song, một ô Boolean trong ma trận kề sẽ làm mất thông tin đó.
+In an undirected graph, each edge is typically recorded in the adjacency lists of both endpoints; the degree `deg(u)` is the number of adjacent entries for `u`. For a directed graph, add only in the specified direction. With weights, adjacency entries must store both **target vertex and weight**; if parallel edges are allowed, a single Boolean cell in an adjacency matrix loses that information.
 
-Khi dùng **BFS/DFS**:
-- Trên danh sách kề, duyệt mỗi đỉnh và mỗi mục kề một số lần hằng số: **O(V + E)**.
-- Trên ma trận kề, để tìm hàng xóm thường phải quét cả V cột cho mỗi đỉnh: **O(V²)**.
+When using **BFS/DFS**:
+- On an adjacency list, each vertex and adjacency entry is visited a constant number of times: **`O(V + E)`**.
+- On an adjacency matrix, finding neighbors usually requires scanning all `V` columns for each vertex: **`O(V²)`**.
 
-Với V = 100.000 và E xấp xỉ V, danh sách kề thường khả thi hơn rất nhiều về bộ nhớ. Ma trận có V² = 10.000.000.000 ô, chưa kể kiểu lưu và overhead; không thể mặc nhiên chọn ma trận chỉ vì kiểm tra cạnh O(1). Ngược lại, nếu V nhỏ và bài có rất nhiều câu hỏi “có cạnh (u, v) không?”, ma trận có thể đơn giản và nhanh hơn.
+With `V = 100,000` and `E` roughly proportional to `V`, an adjacency list is far more feasible in memory. A matrix has `V² = 10,000,000,000` cells, before even counting element types and overhead; you cannot blindly pick a matrix just for `O(1)` edge checks. Conversely, if `V` is small and the problem asks "is there an edge `(u, v)`?" very frequently, a matrix can be simpler and faster.
 
-**Hệ quả thiết kế:** một ý tưởng “duyệt hàng xóm” tưởng như giống nhau sẽ có chi phí khác nhau tùy cách mã hóa đồ thị. Vì vậy biểu diễn và thuật toán phải được chọn cùng nhau.
+**Design consequence:** an apparently identical "iterate over neighbors" idea has different costs depending on how the graph is encoded. Thus representation and algorithm must be chosen together.
 
-## 5. Biểu diễn còn quyết định tính đúng đắn
+## 5. Representation Also Determines Correctness
 
-Tính đúng không chỉ nằm ở vòng lặp; nó phụ thuộc việc mã hóa có giữ nguyên ngữ nghĩa của dữ liệu hay không.
+Correctness does not reside only in loops; it depends on whether the encoding preserves the semantics of the data.
 
-### 5.1. Phần tử trùng, thứ tự và danh tính
-- Set giữ **tập giá trị phân biệt**; List hoặc mảng có thể giữ thứ tự và bội số xuất hiện.
-- Map từ khóa sang một giá trị sẽ ghi đè khi khóa trùng; nếu một khóa có nhiều kết quả, cần Map<K, List<V>> hoặc cấu trúc tương ứng.
-- Hai đối tượng có cùng thuộc tính có thể được coi là cùng khóa hay hai thực thể khác nhau tùy yêu cầu. Phải định nghĩa quan hệ bằng nhau trước khi dùng cấu trúc tra cứu.
+### 5.1. Duplicates, Ordering, and Identity
+- `Set` keeps a **set of distinct values**; `List` or arrays can retain order and multiplicity.
+- A `Map` from key to a single value overwrites on duplicate keys; if one key maps to multiple results, use `Map<K, List<V>>` or an equivalent structure.
+- Two objects with identical attributes may count as the same key or two distinct entities depending on requirements. Define the equality relation before using a lookup structure.
 
-### 5.2. Trạng thái thiếu, giá trị mặc định và trường hợp biên
-- Trong ma trận trọng số, **0 không tự động có nghĩa “không có cạnh”**, vì cạnh trọng số 0 có thể hợp lệ. Cần một biểu diễn thiếu cạnh rõ ràng, ví dụ cờ hiện diện hoặc giá trị sentinel được chứng minh không đụng miền dữ liệu.
-- Dùng chỉ số 0-based hay 1-based phải thống nhất với kích thước mảng và cách chuyển mã đỉnh.
-- Khoảng **[l, r]** bao gồm r khác khoảng **[l, r)**. Biểu diễn nửa mở thường giúp tính độ dài r - l và ghép các đoạn liền kề, nhưng chỉ đúng khi đã thống nhất quy ước.
-- Mã hóa số lượng bằng int có thể tràn nếu tổng, tích hoặc khoảng giá trị lớn; khi cần, chuyển sang long hoặc BigInteger và kiểm tra phép tính trung gian.
+### 5.2. Missing State, Default Values, and Edge Cases
+- In a weighted matrix, **`0` does not automatically mean "no edge"**, because a zero-weight edge may be valid. An explicit representation of missing edges is needed, such as a presence flag or a sentinel value proven outside the data domain.
+- 0-based vs. 1-based indexing must be consistent with array sizes and vertex ID conversions.
+- Closed intervals **`[l, r]`** including `r` differ from half-open intervals **`[l, r)`**. Half-open notation often simplifies computing length `r - l` and concatenating adjacent segments, but only works when the convention is applied consistently.
+- Encoding counts as `int` can overflow if sums, products, or ranges are large; switch to `long` or `BigInteger` when needed and guard intermediate arithmetic.
 
-### 5.3. Bất biến sau mỗi thao tác
-Một cấu trúc được sắp xếp chỉ hỗ trợ tìm kiếm nhị phân đúng nếu **thứ tự sắp xếp vẫn được duy trì**. Danh sách kề của đồ thị vô hướng phải cập nhật hai phía khi thêm cạnh nếu bất biến yêu cầu. Bảng đếm tần suất phải tăng/giảm chính xác khi thêm/xóa phần tử. Nếu cập nhật phá vỡ bất biến, một thuật toán đúng trên lý thuyết vẫn cho kết quả sai.
+### 5.3. Invariants After Every Operation
+A sorted structure only supports correct binary search if **the sorted order remains maintained**. An undirected graph's adjacency list must update both sides when adding an edge if the invariant requires it. A frequency map must increment/decrement accurately on insertions/deletions. If an update breaks the invariant, a theoretically sound algorithm still yields wrong results.
 
-**Quy tắc kiểm tra:** hãy phát biểu một câu “trạng thái hiện tại tương đương dữ liệu gốc ở khía cạnh nào?” và chứng minh khía cạnh đó được bảo toàn qua bước dựng, mọi phép cập nhật và lúc đọc kết quả.
+**Verification rule:** state one sentence answering "in what aspect does the current state correspond to the original data?" and verify that aspect is preserved through construction, every update, and result readout.
 
-## 6. Những phép biến đổi biểu diễn thường gặp
+## 6. Common Representation Transformations
 
-**Sắp xếp:** chuyển dãy thành thứ tự tăng/giảm để hỗ trợ tìm kiếm nhị phân, hai con trỏ hoặc xử lý khoảng. Hãy giữ cặp (giá trị, vị trí gốc) nếu đầu ra cần chỉ số ban đầu.
+**Sorting:** arranges a sequence in ascending/descending order to enable binary search, two pointers, or interval processing. Keep `(value, original index)` pairs if the output needs original indices.
 
-**Lập chỉ mục:** tạo map giá trị → vị trí, set phần tử, hoặc map khóa → danh sách bản ghi để trả lời truy vấn nhanh. Chỉ mục cần được đồng bộ khi dữ liệu gốc thay đổi.
+**Indexing:** builds a `value → position` map, element set, or `key → record list` map to answer queries quickly. Indices must stay synchronized when the source data changes.
 
-**Nén tọa độ:** với nhiều giá trị nguyên lớn nhưng chỉ k giá trị phân biệt, sắp xếp các giá trị phân biệt và ánh xạ chúng sang chỉ số 0 đến k-1. Điều này hỗ trợ mảng đếm, Fenwick tree/segment tree theo số lượng giá trị phân biệt thay vì theo miền số khổng lồ. Nén theo thứ tự tăng bảo toàn thứ tự so sánh giữa các giá trị; nếu cần khôi phục giá trị gốc, giữ bảng ánh xạ ngược.
+**Coordinate compression:** given many large integers with only `k` distinct values, sort the distinct values and map them to indices `0` to `k-1`. This supports counting arrays or Fenwick/segment trees over the number of distinct values rather than a huge numeric range. Ascending compression preserves comparison ordering; if original values must be recovered, keep a reverse mapping table.
 
-**Mảng cộng dồn:** từ mảng a tạo prefix sao cho prefix[0] = 0 và prefix[i + 1] = prefix[i] + a[i]. Khi đó tổng đoạn nửa mở [l, r) bằng prefix[r] - prefix[l]. Dựng O(n), mỗi truy vấn O(1), thêm O(n) bộ nhớ; cập nhật một phần tử sẽ làm hỏng nhiều giá trị prefix nên không thích hợp cho cập nhật động thường xuyên.
+**Prefix sums:** from array `a`, build `prefix` such that `prefix[0] = 0` and `prefix[i + 1] = prefix[i] + a[i]`. Then the sum of half-open range `[l, r)` is `prefix[r] - prefix[l]`. Construction is `O(n)`, each query `O(1)`, extra memory `O(n)`; updating a single element invalidates many `prefix` entries, making it unsuitable for frequent dynamic updates.
 
-**Bitset/bitmask:** mã hóa các cờ Boolean hay một tập chỉ số nhỏ thành các bit để kiểm tra, hợp, giao nhanh. Phải giới hạn số bit theo kiểu lưu và định nghĩa chính xác mỗi vị trí bit tương ứng đối tượng nào.
+**Bitset/bitmask:** encodes Boolean flags or a small set of indices as bits for fast checks, unions, and intersections. Bit count must stay within the storage type's width, and each bit position must map clearly to an object.
 
-**Chuyển sang biểu diễn thưa:** thay ma trận gần như toàn số 0 bằng danh sách các mục khác 0 hoặc map tọa độ → giá trị; tiết kiệm bộ nhớ khi số mục có dữ liệu nhỏ hơn rất nhiều tổng số ô, đổi lại một số tra cứu ngẫu nhiên kém trực tiếp hơn.
+**Sparse representation:** replaces a mostly-zero matrix with a list of non-zero entries or a `coordinate → value` map; saves memory when populated cells are far fewer than total cells, at the cost of less direct random lookups.
 
-Một phép biến đổi chỉ có giá trị khi lợi ích của thao tác phía sau bù được chi phí chuyển đổi và khi thông tin đầu ra cần vẫn được giữ đầy đủ.
+A transformation is worthwhile only when downstream operational savings outweigh conversion costs and all information needed for the output remains intact.
 
-## 7. Quy trình chọn biểu diễn khi giải bài
+## 7. Process for Choosing a Representation When Solving a Problem
 
-1. **Xác định đầu ra và ngữ nghĩa.** Cần kiểm tra tồn tại, đếm số lần, tìm vị trí, đường đi, tổng đoạn, hay thứ tự? Giá trị trùng và thứ tự đầu vào có quan trọng không?
-2. **Rút ra miền dữ liệu và ràng buộc.** n, V, E, số truy vấn, giới hạn giá trị, mức độ thưa/dày, dữ liệu có cập nhật không, giới hạn bộ nhớ là gì?
-3. **Liệt kê thao tác cùng tần suất.** Truy cập theo chỉ số, tra cứu khóa, lấy hàng xóm, cập nhật, xóa, duyệt toàn bộ — mỗi thao tác xuất hiện bao nhiêu lần?
-4. **Đề xuất vài biểu diễn và thuật toán đi cùng.** Không chọn cấu trúc dữ liệu chỉ theo tên quen thuộc. So sánh các phương án dựa trên thao tác thực tế.
-5. **Tính tổng chi phí.** Bao gồm tạo cấu trúc, sắp xếp, chuyển mã, mọi truy vấn/cập nhật và bộ nhớ. Phân biệt trung bình với trường hợp xấu nhất.
-6. **Phát biểu bất biến và cách chuyển đổi.** Chỉ rõ dữ kiện nào được giữ, dữ kiện nào bị mất, điều kiện để phép toán trên biểu diễn tương đương bài toán gốc.
-7. **Kiểm thử biên và đo khi cần.** Dữ liệu rỗng, một phần tử, trùng nhiều, giá trị âm/0, đồ thị không liên thông, dữ liệu rất thưa/rất dày, truy vấn lặp lại, thay đổi dữ liệu; đo hiệu năng nếu nhiều phương án có chi phí lý thuyết gần nhau.
+1. **Identify output and semantics.** Do we need existence, counts, positions, paths, range sums, or ordering? Do duplicates and input order matter?
+2. **Extract data domains and constraints.** What are `n`, `V`, `E`, query count, value bounds, sparsity/density, mutability, and memory limits?
+3. **List operations and frequencies.** Indexed access, key lookup, neighbor retrieval, updates, deletions, full scans—how often does each occur?
+4. **Propose several pairs of representation and algorithm.** Do not pick a data structure just by familiarity. Compare options based on actual operations.
+5. **Calculate total cost.** Include building structures, sorting, re-encoding, all queries/updates, and memory. Distinguish average from worst case.
+6. **State invariants and conversion rules.** Specify what facts are kept, what are discarded, and conditions under which operations on the representation match the original problem.
+7. **Test boundaries and benchmark when needed.** Empty data, single element, heavy duplicates, negative/`0` values, disconnected graphs, very sparse/very dense data, repeated queries, data mutations; benchmark if competing options have close theoretical costs.
 
-### Một bảng quyết định nhanh
+### A Quick Decision Table
 
-| Nhu cầu nổi bật | Ứng viên nên cân nhắc | Câu hỏi kiểm tra |
+| Dominant Need | Candidates to Consider | Check Question |
 | --- | --- | --- |
-| Truy cập theo vị trí | Mảng, List | Có cần chèn/xóa giữa thường xuyên không? |
-| Kiểm tra tồn tại thường xuyên | HashSet, boolean array, bitset | Miền giá trị có nhỏ, khóa có ổn định không? |
-| Đếm số lần xuất hiện | Map khóa → tần suất, mảng đếm | Có cần giữ cả thứ tự xuất hiện không? |
-| Dữ liệu luôn có thứ tự | Mảng sắp xếp, TreeSet/TreeMap | Có cập nhật động hay giá trị trùng không? |
-| Duyệt hàng xóm trên đồ thị thưa | Danh sách kề | Có trọng số, đa cạnh, hướng không? |
-| Rất nhiều truy vấn kiểm tra cạnh, V nhỏ | Ma trận kề | O(V²) bộ nhớ có chấp nhận được không? |
-| Tổng của nhiều đoạn, ít cập nhật | Prefix sum | Quy ước biên là [l, r] hay [l, r)? |
-| Trạng thái gồm ít cờ Boolean | Bitmask/bitset | Số bit và thứ tự ánh xạ có rõ ràng không? |
+| Positional access | Array, `List` | Are frequent middle insertions/deletions needed? |
+| Frequent existence checks | `HashSet`, boolean array, bitset | Is the value domain small and are keys stable? |
+| Counting occurrences | `key → frequency` `Map`, counting array | Does appearance order also need to be kept? |
+| Always-ordered data | Sorted array, `TreeSet`/`TreeMap` | Are there dynamic updates or duplicate values? |
+| Neighbor traversal on sparse graph | Adjacency list | Are there weights, parallel edges, or direction? |
+| Many edge-check queries, small `V` | Adjacency matrix | Is `O(V²)` memory acceptable? |
+| Many range sums, few updates | Prefix sum | Is the boundary convention `[l, r]` or `[l, r)`? |
+| State of a few Boolean flags | Bitmask/bitset | Are the bit count and mapping order clear? |
 
-Bảng là gợi ý để đặt câu hỏi, không phải quy tắc chọn cứng. Ví dụ, boolean array rất tốt nếu khóa là số nguyên trong miền nhỏ, nhưng có thể lãng phí cực lớn nếu khóa rất thưa trong miền tỷ tỷ giá trị.
+This table is a prompt for asking questions, not a rigid selection rule. For example, a boolean array is great when keys are integers in a small range, yet massively wasteful if keys are sparse across billions of values.
 
-## 8. Sai lầm phổ biến và cách tránh
+## 8. Common Mistakes and How to Avoid Them
 
-- **Chọn trước cấu trúc, nghĩ sau đến bài toán:** hãy bắt đầu từ phép toán cần nhanh và các ràng buộc.
-- **Nhầm trung bình với bảo đảm:** HashMap/HashSet thường tra cứu O(1) trung bình; không lấy mức đó làm chứng minh cho mọi trường hợp xấu nhất.
-- **Quên chi phí dựng và chuyển đổi:** sắp xếp O(n log n) để phục vụ duy nhất một truy vấn có thể không đáng.
-- **Đánh mất thông tin:** dùng Set cho bài đếm trùng, map một giá trị cho bài một khóa nhiều bản ghi, hoặc bỏ chỉ số ban đầu trước khi cần trả vị trí.
-- **Bỏ qua tính thưa/dày:** dùng ma trận V × V cho đồ thị V rất lớn, E rất nhỏ có thể vượt bộ nhớ.
-- **Sai quy ước biểu diễn:** lẫn 0-based/1-based, khoảng đóng/nửa mở, cạnh vô hướng/có hướng hoặc sentinel trùng giá trị hợp lệ.
-- **Không duy trì cấu trúc sau cập nhật:** thay dữ liệu gốc nhưng quên làm mới chỉ mục, prefix sum hoặc bất biến sắp xếp.
-- **Lẫn mô hình toán học với cách lưu trong Java:** số lượng phần tử, kiểu primitive/boxed, equals/hashCode và giới hạn kiểu số đều ảnh hưởng tính đúng và chi phí thực tế.
+- **Picking the structure first, thinking about the problem later:** start from the operations that must be fast and the constraints.
+- **Confusing average case with guarantees:** `HashMap`/`HashSet` typically look up in `O(1)` average time; do not treat that as a worst-case proof.
+- **Forgetting build and conversion costs:** `O(n log n)` sorting for a single query may not pay off.
+- **Losing required information:** using a `Set` when duplicates must be counted, a single-value map when one key has multiple records, or dropping original indices before needing to return positions.
+- **Ignoring sparsity/density:** using a `V × V` matrix for a graph with huge `V` and tiny `E` can exhaust memory.
+- **Wrong representation conventions:** mixing 0-based/1-based indexing, closed/half-open intervals, undirected/directed edges, or sentinels colliding with valid values.
+- **Failing to maintain structures after updates:** modifying source data while forgetting to refresh indices, prefix sums, or sorted invariants.
+- **Conflating mathematical models with Java storage:** element counts, primitive vs. boxed types, `equals`/`hashCode`, and numeric type bounds all affect correctness and actual cost.
 
-## 9. Hai tình huống tự kiểm tra
+## 9. Two Self-Check Scenarios
 
-**Tình huống A.** Có 200.000 mã sản phẩm (có thể trùng), cần trả lời 100.000 câu hỏi “mã x có từng xuất hiện không?”, không cần thứ tự hay số lần xuất hiện. Phương án hợp lý: giữ dữ liệu nguồn nếu cần và dựng HashSet mã → tra cứu trung bình nhanh. Nếu bài đổi thành “mã x xuất hiện bao nhiêu lần?”, chuyển sang map tần suất; không thể suy ra số lần từ Set đã loại trùng.
+**Scenario A.** There are 200,000 product IDs (possibly with duplicates), and we must answer 100,000 questions of "has ID `x` ever appeared?", with no need for order or frequency. Reasonable choice: keep source data if needed and build a `HashSet` of IDs for fast average lookups. If the problem changes to "how many times does ID `x` appear?", switch to a frequency map; counts cannot be inferred from a deduplicated `Set`.
 
-**Tình huống B.** Đồ thị có 50.000 đỉnh, 80.000 cạnh, yêu cầu tìm các đỉnh đạt được từ một đỉnh bắt đầu. Phương án hợp lý: danh sách kề + BFS/DFS, chi phí O(V + E), kể cả đồ thị không liên thông thì chỉ thăm được thành phần đạt tới từ đỉnh bắt đầu. Ma trận kề phải cấp phát O(V²) ô và khiến thao tác tìm hàng xóm tốn O(V), vì thế thường không phù hợp với ràng buộc này.
+**Scenario B.** A graph has 50,000 vertices and 80,000 edges, and asks for all vertices reachable from a starting vertex. Reasonable choice: adjacency list + BFS/DFS at `O(V + E)` cost; even if disconnected, it visits only the component reachable from the start vertex. An adjacency matrix would allocate `O(V²)` cells and make neighbor scanning cost `O(V)`, making it generally unsuitable under these constraints.
 
-Khi trả lời cả hai tình huống, lý do quan trọng nhất không phải tên cấu trúc, mà là **biểu diễn giữ đúng thông tin cần thiết và làm rẻ thao tác chi phối tổng chi phí**.
+In both scenarios, the decisive reason is not the name of the structure, but that **the representation retains the exact required information and makes the dominant operation cheap**.
 
-## Kết luận
+## Conclusion
 
-Thiết kế lời giải có thể xem như một chuỗi quyết định: **mô hình bài toán → biểu diễn dữ liệu → thuật toán → chứng minh đúng → phân tích chi phí**. Thường phải quay lại điều chỉnh biểu diễn khi thấy thuật toán cần thao tác quá đắt hoặc một bất biến khó duy trì. Một thay đổi biểu diễn đúng chỗ đôi khi cải thiện lời giải nhiều hơn việc tối ưu cú pháp hay vòng lặp; nhưng chỉ thực sự tốt khi bảo toàn đầy đủ ý nghĩa dữ liệu mà bài toán yêu cầu.
+Solution design can be viewed as a chain of decisions: **problem model → data representation → algorithm → correctness proof → cost analysis**. You often revisit the representation upon noticing that the algorithm requires overly expensive operations or an invariant is hard to maintain. A well-placed change in representation sometimes improves a solution far more than syntax or loop tweaks—but only when it faithfully preserves all data semantics required by the problem.

@@ -1,48 +1,48 @@
-# Phân biệt Model nghiệp vụ và mô hình dữ liệu trình bày
+# Distinguishing the Business Model and the Presentation Data Model
 
-Trong MVC (Model–View–Controller), từ **Model** thường được dùng để chỉ phần dữ liệu và trạng thái mà ứng dụng làm việc. Tuy nhiên, trong một ứng dụng web thực tế, có nhiều loại đối tượng cùng mang dữ liệu nhưng phục vụ những mục đích khác nhau. Đối tượng biểu diễn một đơn hàng và bảo vệ quy tắc nghiệp vụ không nhất thiết phải giống đối tượng chứa các trường mà trang chi tiết đơn hàng cần hiển thị.
+In MVC (Model–View–Controller), the word **Model** is often used to refer to the data and state the application works with. However, in a real-world web application, several types of objects carry data while serving different purposes. An object representing an order and protecting business rules does not necessarily have to look like the object holding the fields an order detail page needs to display.
 
-Phân biệt **Model nghiệp vụ** (Domain Model) với **mô hình dữ liệu trình bày** (Presentation Model hoặc View Model) giúp đặt đúng trách nhiệm cho từng đối tượng. Model nghiệp vụ thể hiện khái niệm và quy tắc của miền ứng dụng. Mô hình dữ liệu trình bày tổ chức dữ liệu theo nhu cầu của một màn hình hoặc một dạng phản hồi. Nhờ tách hai mục đích này, nghiệp vụ ít phụ thuộc vào giao diện, còn giao diện có thể thay đổi cách trình bày mà không làm biến dạng mô hình miền.
+Distinguishing the **Business Model** (Domain Model) from the **Presentation Data Model** (Presentation Model or View Model) helps assign the right responsibility to each object. The business model expresses the concepts and rules of the application domain. The presentation data model organizes data according to the needs of a screen or response format. Separating these two concerns keeps business logic decoupled from the UI, while allowing the UI to change presentation without distorting the domain model.
 
-## 1. Vì sao cần phân biệt các loại Model?
+## 1. Why Distinguish Types of Models?
 
-Một chức năng xem chi tiết đơn hàng có thể cần biết:
+A feature to view order details may need to know:
 
-- Đơn hàng thuộc về khách hàng nào, có những dòng hàng nào và đang ở trạng thái gì.
-- Tổng tiền được tính theo quy tắc nào, đơn hàng có thể chuyển sang trạng thái nào và khi nào được phép hủy.
-- Trang web cần hiển thị mã đơn, ngày đặt hàng đã định dạng, tên trạng thái dễ đọc, tổng tiền theo tiền tệ và nút thao tác có xuất hiện hay không.
+- Which customer the order belongs to, what line items it has, and what status it is in.
+- Which rules govern total calculation, which statuses the order can transition to, and when cancellation is allowed.
+- That the web page needs to display the order number, formatted order date, readable status label, currency-formatted total, and whether an action button should appear.
 
-Các thông tin trên liên quan đến cùng một đơn hàng nhưng không cùng bản chất. Quy tắc tính tiền và chuyển trạng thái là quy tắc nghiệp vụ. Chuỗi ngày tháng, nhãn trạng thái và cấu trúc một hàng trong bảng là cách trình bày. Nếu đặt tất cả vào một đối tượng, thay đổi giao diện có thể tác động đến nghiệp vụ; ngược lại, một quy tắc nghiệp vụ có thể bị sao chép vào nhiều màn hình.
+All of this information relates to the same order, yet it does not share the same nature. Pricing and state transition rules are business rules. Date strings, status labels, and table row layouts are presentation concerns. If everything is placed into one object, UI changes can impact business logic; conversely, a business rule can end up duplicated across multiple screens.
 
-Trong bài này, cần hiểu ba khái niệm:
+In this lesson, three concepts must be understood:
 
-- **Model nghiệp vụ** mô tả khái niệm, trạng thái, quan hệ và hành vi có ý nghĩa trong miền bài toán.
-- **Mô hình dữ liệu trình bày** chuẩn bị dữ liệu theo nhu cầu của View hoặc client nhận phản hồi.
-- **Model của framework MVC** đôi khi chỉ là một vùng chứa thuộc tính để Controller chuyển dữ liệu sang View. Nó không mặc nhiên là Model nghiệp vụ hay một lớp View Model cụ thể.
+- **Business Model** describes concepts, state, relationships, and behaviors meaningful in the problem domain.
+- **Presentation Data Model** prepares data according to the needs of a View or a client receiving a response.
+- **MVC Framework Model** is sometimes merely an attribute container used by the Controller to pass data to the View. It is not automatically the Business Model or a specific View Model class.
 
-Ngoài ra, hệ thống có thể có mô hình lưu trữ hoặc mô hình ánh xạ cơ sở dữ liệu (Persistence Model). Đây là cấu trúc phục vụ lưu và truy xuất dữ liệu. Trong ứng dụng đơn giản, lớp ánh xạ cơ sở dữ liệu có thể đồng thời đóng vai trò đối tượng miền; trong hệ thống phức tạp, hai mô hình này có thể tách riêng.
+In addition, a system may have a storage model or database-mapping model (Persistence Model). This is a structure serving data persistence and retrieval. In simple applications, the database-mapped class may double as the domain object; in complex systems, these two models may be separated.
 
-## 2. Model nghiệp vụ là gì?
+## 2. What Is a Business Model?
 
-Model nghiệp vụ (Domain Model) biểu diễn những khái niệm quan trọng của lĩnh vực mà phần mềm giải quyết. Nó trả lời các câu hỏi như: hệ thống quản lý những đối tượng nào, mỗi đối tượng có trạng thái gì, các đối tượng liên hệ ra sao và quy tắc nào phải luôn được giữ đúng.
+A Business Model (Domain Model) represents the key concepts of the domain the software addresses. It answers questions such as: which objects does the system manage, what state does each object have, how do objects relate, and which rules must always hold true?
 
-Ví dụ trong hệ thống bán hàng, các khái niệm miền có thể gồm `Order` (đơn hàng), `OrderLine` (dòng hàng), `Product` (sản phẩm), `Customer` (khách hàng) và `Money` (giá trị tiền). Model nghiệp vụ không chỉ chứa các trường dữ liệu. Nó còn có thể cung cấp hành vi để bảo vệ tính hợp lệ của trạng thái.
+For example, in a sales system, domain concepts might include `Order`, `OrderLine`, `Product`, `Customer`, and `Money`. The business model does not merely hold data fields. It can also provide behaviors to protect state validity.
 
-### 2.1. Thành phần thường gặp
+### 2.1. Common Components
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Entity (thực thể) | Đối tượng có định danh và vòng đời riêng | `Order` có mã đơn hàng duy nhất |
-| Value Object (đối tượng giá trị) | Được xác định bởi giá trị, thường không có định danh riêng và có thể bất biến | `Money`, `Address`, khoảng thời gian |
-| Aggregate (cụm tổng hợp) | Nhóm đối tượng có ranh giới nhất quán; thay đổi được điều phối qua aggregate root | `Order` quản lý các `OrderLine` của nó |
-| Domain Service (dịch vụ miền) | Chứa quy tắc nghiệp vụ không tự nhiên thuộc về một entity hoặc value object cụ thể | Chính sách phân bổ hạn mức giữa nhiều tài khoản |
-| Repository (kho lưu trữ) | Cung cấp cách truy xuất và lưu aggregate theo ngôn ngữ miền | `OrderRepository.findById(id)` |
+| Entity | An object with its own identity and lifecycle | `Order` with a unique order ID |
+| Value Object | Defined by value, typically without separate identity and often immutable | `Money`, `Address`, date range |
+| Aggregate | A group of objects with a consistency boundary; changes are coordinated through the aggregate root | `Order` managing its `OrderLine` items |
+| Domain Service | Contains business rules that do not naturally belong to a specific entity or value object | Credit limit allocation policy across multiple accounts |
+| Repository | Provides a way to retrieve and store aggregates in domain terms | `OrderRepository.findById(id)` |
 
-Không phải ứng dụng nào cũng cần đủ các thành phần trên. Một ứng dụng CRUD nhỏ có thể dùng các lớp đơn giản. Khi quy tắc và trạng thái phức tạp hơn, mô hình miền có hành vi rõ ràng giúp tập trung các điều kiện hợp lệ vào nơi có thể kiểm soát.
+Not every application needs all of the components above. A small CRUD application can use simple classes. As rules and states grow more complex, a domain model with clear behavior helps centralize validity conditions where they can be controlled.
 
-### 2.2. Model nghiệp vụ bảo vệ quy tắc
+### 2.2. Business Model Enforcing Rules
 
-Giả sử đơn hàng chỉ được hủy khi đang ở trạng thái `PENDING` hoặc `CONFIRMED`. Nếu mỗi Controller tự kiểm tra trạng thái, nhiều endpoint có thể triển khai quy tắc khác nhau. Đặt hành vi vào đối tượng nghiệp vụ giúp mọi nơi sử dụng cùng một quy tắc:
+Suppose an order can only be cancelled when in `PENDING` or `CONFIRMED` status. If each Controller checks the status itself, multiple endpoints might implement different rules. Placing the behavior in the business object ensures every caller uses the same rule:
 
 ```java
 public enum OrderStatus {
@@ -65,7 +65,7 @@ public class Order {
         if (status != OrderStatus.PENDING
                 && status != OrderStatus.CONFIRMED) {
             throw new IllegalStateException(
-                "Đơn hàng không thể bị hủy ở trạng thái hiện tại"
+                "Order cannot be cancelled in its current state"
             );
         }
 
@@ -82,32 +82,32 @@ public class Order {
 }
 ```
 
-Đây là ví dụ rút gọn để làm rõ hành vi của Model nghiệp vụ. Trong ứng dụng thật, `OrderId` có thể là value object, trạng thái có thể được quản lý qua các phương thức chuyển trạng thái chuyên biệt và việc lưu thay đổi do application service phối hợp với repository thực hiện.
+This is a simplified example to clarify Business Model behavior. In a real application, `OrderId` might be a value object, status might be managed through dedicated transition methods, and saving changes would be performed by an application service coordinating with a repository.
 
-Phương thức `cancel()` thể hiện quy tắc của miền. Nó không cần biết người dùng bấm nút nào, request đến từ URL nào hoặc trang web hiển thị thông báo ra sao. Bởi vậy, quy tắc này có thể được dùng từ giao diện web, API hoặc tác vụ nền.
+The `cancel()` method expresses a domain rule. It does not need to know which button the user clicked, which URL the request arrived at, or how the web page displays messages. Consequently, this rule can be reused from a web UI, an API, or a background job.
 
-### 2.3. Model nghiệp vụ không phải nơi chứa mọi thứ
+### 2.3. The Business Model Is Not the Place for Everything
 
-Model nghiệp vụ không nên phụ thuộc vào template HTML, tên trường của một biểu mẫu, `HttpServletRequest` hoặc định dạng JSON cụ thể. Những chi tiết đó thuộc về ranh giới ứng dụng và trình bày.
+The business model should not depend on HTML templates, form field names, `HttpServletRequest`, or a specific JSON format. Those details belong to the application and presentation boundaries.
 
-Model cũng không nhất thiết tự làm mọi việc như gửi email, gọi dịch vụ thanh toán bên ngoài hoặc tạo phản hồi HTTP. Application Service thường điều phối một ca sử dụng: nạp aggregate từ repository, gọi hành vi nghiệp vụ, phối hợp các cổng tích hợp và lưu kết quả. Việc phân chia cụ thể tùy kiến trúc, nhưng quy tắc miền cần được bảo vệ ở nơi mọi luồng truy cập đều phải tuân theo.
+Nor does the Model necessarily do everything itself, such as sending emails, calling external payment services, or building HTTP responses. An Application Service typically coordinates a use case: loading an aggregate from a repository, invoking business behavior, coordinating integration ports, and saving the result. The exact split depends on the architecture, but domain rules must be protected where every access path has to obey them.
 
-## 3. Mô hình dữ liệu trình bày là gì?
+## 3. What Is a Presentation Data Model?
 
-Mô hình dữ liệu trình bày (Presentation Model) tổ chức dữ liệu để một View hoặc client có thể hiển thị và tương tác thuận tiện. Trong ứng dụng web, một dạng phổ biến là **View Model**: đối tượng chứa đúng những dữ liệu mà một trang hoặc một vùng giao diện cần.
+A Presentation Data Model (Presentation Model) organizes data so that a View or client can display and interact with it conveniently. In web applications, a common form is a **View Model**: an object holding the exact data a page or UI region needs.
 
-Ví dụ, trang chi tiết đơn hàng có thể cần:
+For example, an order detail page might need:
 
-- Mã đơn hàng và tên khách hàng.
-- Ngày đặt hàng ở định dạng dễ đọc.
-- Danh sách dòng hàng với tên, số lượng và thành tiền.
-- Tổng tiền đã định dạng theo đơn vị tiền tệ.
-- Nhãn trạng thái thân thiện với người dùng.
-- Thông tin hiển thị như `showCancelButton` để View biết có nên trình bày nút hủy hay không.
+- Order number and customer name.
+- Order date in a human-readable format.
+- List of line items with product name, quantity, and subtotal.
+- Total amount formatted with currency.
+- User-friendly status label.
+- Display information such as `showCancelButton` so the View knows whether to render the cancel button.
 
-Những trường này có thể được tổng hợp từ nhiều đối tượng nghiệp vụ. View Model không nhất thiết có cùng cấu trúc với entity, bảng cơ sở dữ liệu hoặc aggregate. Nó được thiết kế theo nhu cầu trình bày.
+These fields can be aggregated from multiple business objects. A View Model does not have to share the same structure as an entity, database table, or aggregate. It is designed around presentation needs.
 
-Ví dụ một View Model dùng Java record:
+Example of a View Model using Java records:
 
 ```java
 public record OrderDetailViewModel(
@@ -127,49 +127,49 @@ public record OrderLineViewModel(
 ) {}
 ```
 
-Các trường `orderedAt`, `statusLabel` và `formattedTotal` phục vụ cách hiển thị. View không cần tự biết cách chuyển `OrderStatus.CONFIRMED` thành nhãn tiếng Việt hoặc cách định dạng số tiền. Khi ngôn ngữ, quy tắc định dạng hoặc bố cục trang thay đổi, nhóm có thể điều chỉnh phần ánh xạ trình bày mà không sửa hành vi của `Order`.
+The `orderedAt`, `statusLabel`, and `formattedTotal` fields serve display purposes. The View does not need to know how to translate `OrderStatus.CONFIRMED` into a localized label or how to format currency. When language, formatting rules, or page layout change, the team can adjust the presentation mapping without altering `Order`'s behavior.
 
-`showCancelButton` chỉ là gợi ý về khả năng hiển thị thao tác trên giao diện. Nó không phải cơ chế phân quyền. Khi request hủy đơn thực sự được gửi đến server, application service vẫn phải xác thực người dùng và Model nghiệp vụ vẫn phải kiểm tra trạng thái hợp lệ.
+`showCancelButton` is merely a UI hint about whether to display an action. It is not an authorization mechanism. When an actual cancel request arrives at the server, the application service must still authenticate the user and the business model must still check valid status.
 
-### 3.1. View Model và DTO có giống nhau không?
+### 3.1. Are View Model and DTO the Same Thing?
 
-Hai thuật ngữ này có liên quan nhưng không hoàn toàn đồng nghĩa:
+These two terms are related but not completely synonymous:
 
-- **DTO (Data Transfer Object)** là đối tượng truyền dữ liệu qua một ranh giới, chẳng hạn giữa các tầng, giữa các tiến trình hoặc qua API. DTO thường tập trung vào cấu trúc dữ liệu cần trao đổi.
-- **View Model** là mô hình dữ liệu được thiết kế cho nhu cầu trình bày của một View hoặc màn hình cụ thể. Nó có thể chứa nhãn đã dịch, chuỗi đã định dạng, nhóm dữ liệu và các cờ hiển thị.
+- **DTO (Data Transfer Object)** is an object carrying data across a boundary, such as between layers, between processes, or over an API. DTOs generally focus on the structure of data to be exchanged.
+- **View Model** is a data model tailored for the presentation needs of a specific View or screen. It can include translated labels, formatted strings, grouped data, and display flags.
 
-Trong một dự án, một lớp có thể vừa được gọi là DTO vừa được dùng làm View Model nếu phạm vi và mục đích phù hợp. Tuy nhiên, API công khai và trang web thường có yêu cầu khác nhau về phiên bản, trường dữ liệu và bảo mật; dùng chung một lớp cho cả hai chỉ nên thực hiện khi hợp đồng thực sự giống nhau.
+In a project, a class might be called a DTO while also serving as a View Model if the scope and purpose fit. However, public APIs and web pages often have different requirements regarding versioning, fields, and security; sharing one class for both should only be done when the contracts are genuinely identical.
 
-### 3.2. Mô hình đầu vào và mô hình đầu ra
+### 3.2. Input Model and Output Model
 
-Không nên mặc định một lớp dữ liệu phải vừa nhận dữ liệu biểu mẫu vừa cung cấp dữ liệu cho trang. Mô hình đầu vào (Form Model, Request Model hoặc Command) mô tả những gì client được phép gửi. Mô hình đầu ra mô tả những gì ứng dụng muốn trả về hoặc hiển thị.
+Do not assume a single data class should both receive form input and supply data for rendering a page. An input model (Form Model, Request Model, or Command) describes what the client is allowed to submit. An output model describes what the application intends to return or display.
 
-Ví dụ, biểu mẫu cập nhật địa chỉ có thể nhận `street`, `city` và `postalCode`. Nó không nên nhận `customerId`, `accountBalance` hoặc `role` nếu người dùng không được phép tự thay đổi các trường đó. Đầu ra của trang hồ sơ lại có thể cần tên đầy đủ, địa chỉ đã định dạng và ngày cập nhật gần nhất.
+For instance, an address update form might accept `street`, `city`, and `postalCode`. It should not accept `customerId`, `accountBalance`, or `role` if the user is not allowed to change those fields directly. Meanwhile, the profile page output might need full name, formatted address, and last updated date.
 
-Tách mô hình đầu vào và đầu ra giúp kiểm soát dữ liệu được ghi, dữ liệu được đọc và quy tắc xác thực cho từng thao tác.
+Separating input and output models helps control writable data, readable data, and validation rules for each operation.
 
-## 4. So sánh Model nghiệp vụ và mô hình dữ liệu trình bày
+## 4. Comparing the Business Model and the Presentation Data Model
 
-| Tiêu chí | Model nghiệp vụ (Domain Model) | Mô hình dữ liệu trình bày (View Model) |
+| Criterion | Business Model (Domain Model) | Presentation Data Model (View Model) |
 |---|---|---|
-| Mục đích | Mô tả miền và bảo vệ quy tắc nghiệp vụ | Cung cấp dữ liệu thuận tiện cho giao diện hoặc client |
-| Câu hỏi chính | Đối tượng là gì, được làm gì, trạng thái nào hợp lệ? | Màn hình cần hiển thị hoặc nhận những trường nào? |
-| Cấu trúc | Theo khái niệm, quan hệ và hành vi của miền | Theo bố cục, ngữ cảnh và nhu cầu tương tác |
-| Hành vi | Có thể chứa phương thức thực thi quy tắc miền | Thường tập trung vào dữ liệu và trạng thái trình bày |
-| Phụ thuộc | Không nên phụ thuộc vào HTML, template hoặc HTTP | Có thể phụ thuộc vào yêu cầu của một View hoặc kênh trình bày |
-| Vòng đời | Gắn với vòng đời và tính nhất quán của miền | Thường được tạo cho một request, màn hình hoặc phản hồi |
-| Ví dụ | `Order`, `Money`, `Address`, `Order.cancel()` | `OrderDetailViewModel`, `OrderLineViewModel` |
-| Kiểm thử | Kiểm tra quy tắc và chuyển đổi trạng thái | Kiểm tra ánh xạ, dữ liệu hiển thị và định dạng |
+| Purpose | Describe the domain and protect business rules | Provide convenient data for the UI or client |
+| Primary question | What is the object, what can it do, which states are valid? | Which fields does the screen need to display or receive? |
+| Structure | Based on domain concepts, relationships, and behaviors | Based on layout, context, and interaction needs |
+| Behavior | May contain methods enforcing domain rules | Typically focused on presentation data and UI state |
+| Dependencies | Should not depend on HTML, templates, or HTTP | May depend on the requirements of a View or presentation channel |
+| Lifecycle | Tied to domain lifecycle and consistency | Typically created per request, screen, or response |
+| Examples | `Order`, `Money`, `Address`, `Order.cancel()` | `OrderDetailViewModel`, `OrderLineViewModel` |
+| Testing | Verify rules and state transitions | Verify mapping, display data, and formatting |
 
-Điểm khác biệt cốt lõi nằm ở mục đích. Một lớp có nhiều trường dữ liệu chưa chắc là Model nghiệp vụ; một lớp có tên `Order` cũng chưa chắc là mô hình miền tốt nếu nó chỉ là túi dữ liệu và mọi quy tắc đều nằm rải rác ở Controller.
+The core difference lies in purpose. A class with many data fields is not necessarily a Business Model; nor is a class named `Order` necessarily a good domain model if it is just a data bag and all rules are scattered across Controllers.
 
-## 5. Luồng chuyển đổi từ Model nghiệp vụ sang View Model
+## 5. Conversion Flow from Business Model to View Model
 
-Trong một ứng dụng MVC server-side, Controller tiếp nhận request, application service thực hiện ca sử dụng và trả về dữ liệu cần thiết. Một mapper hoặc assembler chuyển dữ liệu nghiệp vụ thành mô hình trình bày; Controller đưa mô hình đó cho View render.
+In a server-side MVC application, the Controller receives the request, the application service executes the use case and returns the necessary data, a mapper or assembler converts business data into a presentation model, and the Controller passes that model to the View for rendering.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant C as Controller
     participant A as Application Service
     participant R as Repository
@@ -180,20 +180,20 @@ sequenceDiagram
     C->>A: getOrderDetail(42)
     A->>R: findById(42)
     R-->>A: Order
-    A->>D: Đọc trạng thái và dữ liệu nghiệp vụ
-    D-->>A: Kết quả nghiệp vụ
-    A-->>C: Dữ liệu ca sử dụng
-    C->>M: Chuyển sang OrderDetailViewModel
+    A->>D: Read state and business data
+    D-->>A: Business result
+    A-->>C: Use case data
+    C->>M: Map to OrderDetailViewModel
     M-->>C: View Model
-    C->>V: Gửi dữ liệu trình bày
+    C->>V: Pass presentation data
     V-->>User: HTML
 ```
 
-Tùy mức độ phức tạp, mapper có thể là một lớp riêng, một phương thức trong application service hoặc một thành phần trình bày. Điều quan trọng là quy tắc miền không bị chuyển vào mapper chỉ vì mapper đang đọc dữ liệu nghiệp vụ.
+Depending on complexity, the mapper can be a standalone class, a method in the application service, or a presentation component. What matters is that domain rules do not drift into the mapper merely because it reads business data.
 
-### 5.1. Ví dụ ánh xạ trong ứng dụng Java/Spring MVC
+### 5.1. Mapping Example in a Java/Spring MVC Application
 
-Giả sử application service cung cấp chi tiết đơn hàng. Mapper tạo View Model từ kết quả đó:
+Suppose the application service provides order details. A mapper constructs the View Model from that result:
 
 ```java
 @Component
@@ -226,13 +226,13 @@ public class OrderDetailViewMapper {
         );
     }
 
-    // Các hàm formatMoney và statusLabel được lược bỏ.
+    // formatMoney and statusLabel methods omitted.
 }
 ```
 
-Đoạn mã là ví dụ minh họa; trong ứng dụng thực tế cần chọn formatter theo locale, múi giờ và đơn vị tiền tệ của dữ liệu. Nó cho thấy mapper lấy dữ liệu từ Model nghiệp vụ rồi tạo cấu trúc phù hợp cho View. Việc xác định người dùng hiện tại có quyền hủy hay không có thể cần thêm chính sách phân quyền ở application layer; cờ hiển thị không thay thế kiểm tra quyền khi thực thi thao tác.
+This code is illustrative; a real application should choose formatters based on locale, time zone, and currency of the data. It demonstrates how the mapper extracts data from the business model and builds a structure tailored to the View. Determining whether the current user has permission to cancel may also require an authorization policy at the application layer; the display flag does not replace permission checks when executing the action.
 
-Controller có thể đưa View Model vào vùng chứa Model của Spring:
+The Controller can place the View Model into Spring's Model container:
 
 ```java
 @Controller
@@ -265,40 +265,40 @@ public class OrderController {
 }
 ```
 
-Trong ví dụ này có hai cách dùng từ Model:
+In this example, there are two uses of the word Model:
 
-- `Order` là đối tượng thuộc Model nghiệp vụ.
-- `org.springframework.ui.Model` là vùng chứa thuộc tính mà Spring MVC dùng để chuyển dữ liệu đến View.
+- `Order` is an object belonging to the Business Model.
+- `org.springframework.ui.Model` is the attribute container Spring MVC uses to pass data to the View.
 
-`OrderDetailViewModel` là kiểu dữ liệu cụ thể mà template nhận được. Không nên nhầm vùng chứa `org.springframework.ui.Model` với toàn bộ Model của kiến trúc MVC hoặc với Model nghiệp vụ.
+`OrderDetailViewModel` is the concrete data type that the template receives. Do not confuse the `org.springframework.ui.Model` container with the entire Model of MVC architecture or with the Business Model.
 
-## 6. Chọn mô hình phù hợp cho từng tình huống
+## 6. Choosing the Right Model for Each Scenario
 
-### 6.1. Khi nào nên dùng Model nghiệp vụ?
+### 6.1. When Should You Use a Business Model?
 
-Hãy đặt dữ liệu và hành vi vào Model nghiệp vụ khi chúng thể hiện khái niệm hoặc quy tắc của miền và cần được giữ nhất quán qua nhiều luồng xử lý. Ví dụ:
+Put data and behavior into the Business Model when they represent a domain concept or rule that must remain consistent across multiple processing flows. For example:
 
-- Một đơn hàng kiểm soát những trạng thái được phép chuyển đổi.
-- Một đối tượng tiền tệ bảo đảm số tiền và loại tiền được xử lý đúng.
-- Một tài khoản kiểm tra điều kiện rút tiền trước khi thay đổi số dư.
-- Một địa chỉ miền chuẩn hóa hoặc kiểm tra các giá trị theo quy tắc của hệ thống.
+- An order controlling which state transitions are permitted.
+- A currency object ensuring amounts and currencies are handled properly.
+- An account checking withdrawal conditions before changing the balance.
+- A domain address normalizing or validating values according to system rules.
 
-Quy tắc này nên có hiệu lực dù thao tác đến từ trang web, API hay tác vụ nền.
+This rule should hold whether the operation comes from a web page, an API, or a background job.
 
-### 6.2. Khi nào nên dùng View Model?
+### 6.2. When Should You Use a View Model?
 
-Hãy tạo View Model khi một màn hình cần dữ liệu được tổng hợp, đổi tên, định dạng hoặc nhóm theo cách khác với cấu trúc miền. Ví dụ:
+Create a View Model when a screen needs data that is aggregated, renamed, formatted, or grouped differently from the domain structure. For example:
 
-- Trang tổng quan kết hợp tên khách hàng, tổng đơn và trạng thái thanh toán từ nhiều nguồn.
-- Bảng quản trị cần chuỗi ngày giờ, nhãn trạng thái và các cột đã chọn.
-- Trang chi tiết cần danh sách dòng hàng và tổng tiền đã định dạng.
-- Một màn hình cần các cờ trình bày như `showEditAction` hoặc `isEmptyState`.
+- An overview page combining customer name, order total, and payment status from multiple sources.
+- An admin table requiring date-time strings, status badges, and selected columns.
+- A detail page needing a list of line items and a formatted total amount.
+- A screen requiring presentation flags such as `showEditAction` or `isEmptyState`.
 
-View Model có thể được tạo riêng cho từng trang hoặc nhóm màn hình. Không cần ép tất cả View dùng chung một cấu trúc nếu mục đích trình bày khác nhau.
+View Models can be created per page or per group of screens. There is no need to force all Views to share one structure when their presentation purposes differ.
 
-### 6.3. Khi nào DTO hoặc mô hình đầu vào phù hợp hơn?
+### 6.3. When Are DTOs or Input Models More Appropriate?
 
-DTO phù hợp khi cần truyền dữ liệu qua một ranh giới, chẳng hạn API response hoặc giao tiếp giữa các dịch vụ. Mô hình đầu vào phù hợp khi nhận dữ liệu do client gửi lên. Chẳng hạn:
+DTOs are appropriate when data needs to be transferred across a boundary, such as an API response or inter-service communication. Input models are appropriate when receiving data submitted by a client. For instance:
 
 ```java
 public record ChangeShippingAddressRequest(
@@ -308,64 +308,64 @@ public record ChangeShippingAddressRequest(
 ) {}
 ```
 
-Request này thể hiện các trường người dùng được phép gửi để yêu cầu đổi địa chỉ giao hàng. Controller xác thực cấu trúc đầu vào, application service kiểm tra người dùng có quyền sửa đơn hàng hay không, sau đó gọi hành vi nghiệp vụ phù hợp. Không nên nhận trực tiếp một entity `Order` từ request rồi bind mọi trường mà client gửi.
+This request represents the fields a user is allowed to submit when requesting a shipping address change. The Controller validates input structure, the application service checks whether the user has permission to edit the order, and then invokes the appropriate business behavior. You should not receive an `Order` entity directly from the request and bind every field the client sends.
 
-## 7. Vì sao không nên đưa trực tiếp Model nghiệp vụ ra View hoặc API?
+## 7. Why Not Expose the Business Model Directly to the View or API?
 
-Trong một số ứng dụng nhỏ, Controller có thể truyền entity trực tiếp sang template. Cách này có thể hoạt động khi cấu trúc đơn giản và không có yêu cầu trình bày riêng. Tuy nhiên, khi hệ thống phát triển, việc để View hoặc API phụ thuộc trực tiếp vào entity tạo ra một số rủi ro.
+In some small applications, a Controller might pass an entity directly to a template. This can work when the structure is simple and there are no separate presentation requirements. However, as a system grows, making Views or APIs depend directly on entities introduces several risks.
 
-**Rò rỉ chi tiết nội bộ.** Entity có thể chứa thông tin không cần hiển thị như ghi chú nội bộ, dữ liệu định danh, trạng thái kỹ thuật hoặc quan hệ với các đối tượng khác. Nếu serialize trực tiếp, ứng dụng có thể vô tình công khai dữ liệu nhạy cảm.
+**Leaking internal details.** An entity may contain information not meant for display, such as internal notes, identifier metadata, technical state, or relationships to other objects. Serializing it directly can inadvertently expose sensitive data.
 
-**Ràng buộc giao diện với cấu trúc miền.** Đổi tên thuộc tính, thay quan hệ hoặc tổ chức lại aggregate có thể làm hỏng template và API client. View Model giúp duy trì hợp đồng trình bày ổn định hơn trong khi mô hình miền được cải tiến.
+**Coupling the UI to domain structure.** Renaming an attribute, changing an association, or reorganizing an aggregate can break templates and API clients. A View Model helps maintain a more stable presentation contract while the domain model evolves.
 
-**Khó kiểm soát dữ liệu đầu vào.** Nếu nhận entity trực tiếp từ biểu mẫu, người dùng có thể gửi thêm trường mà giao diện không hiển thị, chẳng hạn `status`, `ownerId` hoặc `approved`. Hiện tượng này thường được gọi là mass assignment hoặc over-posting. Dùng request model có danh sách trường cho phép rõ ràng giúp giảm nguy cơ này.
+**Harder input control.** Receiving an entity directly from a form lets users submit extra fields that the UI does not show, such as `status`, `ownerId`, or `approved`. This is commonly known as mass assignment or over-posting. Using a request model with an explicit allowlist of fields reduces this risk.
 
-**Phụ thuộc không mong muốn.** Entity ORM có thể chứa quan hệ lazy-loading, vòng tham chiếu hoặc cấu trúc gắn với persistence. Render hoặc serialize trực tiếp có thể kích hoạt truy vấn ngoài dự kiến, gây lỗi vòng lặp hoặc làm phản hồi quá lớn.
+**Unintended dependencies.** ORM entities may contain lazy-loading associations, circular references, or persistence-bound structures. Rendering or serializing them directly can trigger unexpected queries, cause circular reference errors, or bloat responses.
 
-Vì vậy, với chức năng có yêu cầu bảo mật, API công khai, nhiều giao diện hoặc miền nghiệp vụ phức tạp, nên định nghĩa hợp đồng đầu vào và đầu ra riêng. Việc ánh xạ cần chọn lọc trường, kiểm soát quyền truy cập và không làm lộ cấu trúc nội bộ.
+Therefore, for features with security requirements, public APIs, multiple UIs, or complex business domains, define separate input and output contracts. Mapping should select fields intentionally, enforce access control, and avoid exposing internal structure.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Mistakes
 
-**Coi mọi lớp có dữ liệu là Model nghiệp vụ.** Một lớp chỉ chứa trường và getter/setter có thể là DTO, entity lưu trữ hoặc View Model. Hãy xác định mục đích và quy tắc mà nó chịu trách nhiệm trước khi đặt tên.
+**Treating every class with data as a Business Model.** A class with only fields and getters/setters might be a DTO, a persistence entity, or a View Model. Identify its purpose and the rules it is responsible for before naming it.
 
-**Đưa định dạng giao diện vào Model nghiệp vụ.** `Order` không nên lưu `formattedTotal = "1.250.000 ₫"` chỉ để phục vụ một template. Nó nên giữ giá trị miền có ý nghĩa như `Money`; lớp trình bày quyết định cách định dạng theo locale và ngữ cảnh.
+**Putting UI formatting into the Business Model.** `Order` should not store `formattedTotal = "1,250,000 ₫"` just to serve one template. It should hold a meaningful domain value such as `Money`; the presentation layer decides how to format it according to locale and context.
 
-**Đưa quy tắc nghiệp vụ vào View Model hoặc template.** Một cờ `showCancelButton` có thể giúp giao diện quyết định có hiển thị nút, nhưng điều kiện hợp lệ để hủy phải được thực thi trong application service và Model nghiệp vụ. Không được dựa vào giao diện để bảo vệ dữ liệu.
+**Putting business rules into the View Model or template.** A `showCancelButton` flag can help the UI decide whether to display a button, yet the validity condition for cancelling must be enforced in the application service and Business Model. Never rely on the UI to protect data.
 
-**Dùng một DTO cho mọi màn hình và API.** Các kênh có thể cần trường dữ liệu, mức chi tiết và quy tắc phiên bản khác nhau. Dùng chung chỉ khi hợp đồng thật sự tương thích; nếu không, hãy tạo mô hình riêng và dùng chung phần nghiệp vụ phía sau.
+**Using a single DTO for every screen and API.** Channels may require different fields, levels of detail, and versioning rules. Share only when contracts are truly compatible; otherwise, create separate models while sharing the underlying business logic.
 
-**Tạo quá nhiều lớp ánh xạ không cần thiết.** Một màn hình đơn giản với dữ liệu trùng khớp hoàn toàn có thể chưa cần mapper riêng. Khi ánh xạ trở nên phức tạp hoặc cần kiểm soát rõ hợp đồng, tách mapper sẽ có ích. Mục tiêu là làm ranh giới dễ hiểu, không phải tăng số lượng lớp.
+**Creating too many unnecessary mapping layers.** A simple screen with an exact data match may not need a dedicated mapper yet. When mapping becomes complex or contract control is needed, extracting a mapper helps. The goal is to clarify boundaries, not increase class count.
 
-**Nhầm Spring `Model` với Domain Model.** Tham số `Model` của Spring MVC là vùng chứa dữ liệu cho View. Nó không phải nơi mặc định để viết quy tắc nghiệp vụ hoặc lưu trạng thái miền lâu dài.
+**Confusing Spring `Model` with the Domain Model.** Spring MVC's `Model` parameter is a data container for the View. It is not the default place to write business rules or hold long-lived domain state.
 
-## 9. Kiểm thử hai loại mô hình
+## 9. Testing Both Types of Models
 
-Model nghiệp vụ và View Model có mục tiêu khác nhau nên tiêu chí kiểm thử cũng khác nhau.
+Because the Business Model and View Model have different goals, their testing criteria also differ.
 
-| Đối tượng kiểm thử | Điều cần xác minh | Ví dụ |
+| Test Target | What to Verify | Example |
 |---|---|---|
-| Model nghiệp vụ | Quy tắc, bất biến và chuyển trạng thái | Đơn hàng đã giao không thể hủy; tổng tiền được tính đúng |
-| View Model mapper | Ánh xạ đúng dữ liệu, nhãn và định dạng | `CONFIRMED` được chuyển thành nhãn phù hợp; tổng tiền có đúng đơn vị |
-| Request/Form Model | Ràng buộc đầu vào và trường được phép nhận | Thiếu địa chỉ hoặc mã bưu chính sai định dạng bị từ chối |
-| Controller | Điều phối đúng và trả về hợp đồng phù hợp | Request hợp lệ gọi ca sử dụng và chọn đúng View |
-| Tích hợp | Luồng từ dữ liệu miền đến phản hồi | Trang chi tiết hiển thị đúng dữ liệu lấy từ repository kiểm thử |
+| Business Model | Rules, invariants, and state transitions | Shipped order cannot be cancelled; total is calculated accurately |
+| View Model mapper | Correct mapping of data, labels, and formatting | `CONFIRMED` maps to the proper label; total includes the right currency |
+| Request/Form Model | Input constraints and permitted fields | Missing address or malformed postal code is rejected |
+| Controller | Proper orchestration and matching contract returned | Valid request invokes use case and selects the right View |
+| Integration | Flow from domain data to response | Detail page displays accurate data fetched from test repository |
 
-Ví dụ, kiểm thử `Order.cancel()` không cần biết template hiển thị nút hủy ra sao. Ngược lại, kiểm thử `OrderDetailViewMapper` có thể xác minh nhãn trạng thái và chuỗi tiền tệ mà không cần kiểm tra lại toàn bộ quy tắc chuyển trạng thái. Sự phân biệt này giúp lỗi được phát hiện ở đúng phạm vi.
+For example, testing `Order.cancel()` does not need to know how the template displays the cancel button. Conversely, testing `OrderDetailViewMapper` can verify status labels and currency strings without re-testing all state transition rules. This separation helps catch bugs within the right scope.
 
-## 10. Checklist thiết kế
+## 10. Design Checklist
 
-Khi thêm hoặc chỉnh sửa một lớp dữ liệu trong ứng dụng MVC, hãy tự hỏi:
+When adding or editing a data class in an MVC application, ask yourself:
 
-1. Lớp này biểu diễn khái niệm nghiệp vụ, dữ liệu lưu trữ, dữ liệu đầu vào hay dữ liệu trình bày?
-2. Nếu quy tắc miền thay đổi, lớp nào phải bảo vệ tính hợp lệ của trạng thái?
-3. Nếu giao diện đổi ngôn ngữ hoặc bố cục, có cần sửa Model nghiệp vụ không?
-4. View hoặc API có đang nhận những trường nội bộ không cần thiết không?
-5. Dữ liệu đầu vào có giới hạn rõ những trường client được phép thay đổi không?
-6. Các thao tác nhạy cảm có được xác thực quyền và kiểm tra quy tắc ở phía server không?
-7. Có thể kiểm thử quy tắc miền và ánh xạ trình bày độc lập không?
+1. Does this class represent a business concept, storage data, input data, or presentation data?
+2. If a domain rule changes, which class must protect state validity?
+3. If the UI changes language or layout, does the Business Model have to be modified?
+4. Is the View or API receiving unnecessary internal fields?
+5. Does input data explicitly restrict which fields the client is permitted to modify?
+6. Are sensitive operations authorized and validated against rules on the server side?
+7. Can domain rules and presentation mapping be tested independently?
 
-Không có yêu cầu phải tạo một View Model cho mọi entity hoặc một Domain Model phức tạp cho mọi ứng dụng. Hãy chọn mức độ tách biệt theo độ phức tạp của nghiệp vụ, số lượng giao diện, rủi ro bảo mật và tốc độ thay đổi của hệ thống.
+There is no requirement to create a View Model for every entity or a complex Domain Model for every application. Choose the level of separation according to business complexity, number of interfaces, security risk, and the system's rate of change.
 
-## Kết luận
+## Conclusion
 
-Model nghiệp vụ biểu diễn ngôn ngữ, trạng thái và quy tắc của miền ứng dụng; mô hình dữ liệu trình bày sắp xếp dữ liệu theo nhu cầu của View hoặc client. DTO và mô hình đầu vào lại phục vụ việc truyền và nhận dữ liệu qua các ranh giới. Khi phân biệt đúng các mục đích này, MVC giữ được nghiệp vụ độc lập với giao diện, cho phép mỗi màn hình có hợp đồng dữ liệu phù hợp và giúp kiểm thử từng trách nhiệm rõ ràng hơn. Điều quan trọng là mọi quy tắc bảo vệ tính hợp lệ của miền phải được thực thi ở phía ứng dụng, bất kể dữ liệu được trình bày theo hình thức nào.
+The Business Model represents the language, state, and rules of the application domain; the Presentation Data Model arranges data according to the needs of a View or client. DTOs and input models serve data transfer and ingestion across boundaries. When these purposes are properly distinguished, MVC keeps business logic independent of the UI, gives each screen an appropriate data contract, and makes each responsibility clearer to test. Most importantly, every rule protecting domain validity must be enforced on the application side, regardless of how the data is presented.

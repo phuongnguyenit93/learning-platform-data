@@ -1,24 +1,24 @@
-# Segment merge, tài liệu đánh dấu xóa và dung lượng đĩa trong Elasticsearch
+# Segment Merge, Deleted Documents, and Disk Usage in Elasticsearch
 
-## 1. Tại sao đã xóa document nhưng ổ đĩa chưa trống?
+## 1. Why Is Disk Space Not Freed After Deleting Documents?
 
-Trong chương **Lucene và lưu trữ** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, chúng ta tìm hiểu cơ chế bên dưới việc lập chỉ mục, tìm kiếm toàn văn và quản lý dữ liệu document. Elasticsearch dùng **Apache Lucene** làm công cụ lập chỉ mục và tìm kiếm. Mỗi shard của Elasticsearch tương ứng với một Lucene index; bên trong shard, dữ liệu được tổ chức thành nhiều **segment**.
+In the **Lucene and Storage** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, we explore the mechanisms beneath indexing, full-text search, and document storage management. Elasticsearch uses **Apache Lucene** as its indexing and search engine. Each Elasticsearch shard corresponds to a Lucene index; inside a shard, data is organized into multiple **segments**.
 
-Hãy hình dung một hệ thống tìm kiếm sản phẩm có một triệu document. Người dùng sửa mô tả hàng nghìn sản phẩm, xóa những sản phẩm hết kinh doanh và thêm sản phẩm mới mỗi ngày. Ứng dụng có thể không còn tìm thấy document đã xóa, nhưng số byte mà Elasticsearch chiếm trên đĩa có thể vẫn không giảm. Một lúc sau, ổ đĩa còn có thể tăng mức sử dụng trong khi công việc nền đang diễn ra.
+Imagine a product search system with one million documents. Users edit descriptions for thousands of products, delete discontinued items, and add new products every day. The application may no longer find deleted documents, yet the number of bytes Elasticsearch occupies on disk may stay unchanged. Moments later, disk usage may even climb while background work runs.
 
-Đó là hệ quả của ba đặc điểm:
+This behavior stems from three characteristics:
 
-1. **Lucene segment bất biến (immutable)** sau khi được ghi. Cập nhật hoặc xóa document không sửa trực tiếp dữ liệu đã ghi trong segment cũ.
-2. Một document có thể bị **đánh dấu không còn hiệu lực** và bị loại khỏi kết quả tìm kiếm trước khi những byte cũ của nó được dọn.
-3. **Segment merge** tạo segment mới từ dữ liệu còn hợp lệ rồi mới loại bỏ segment cũ khi an toàn; trong quá trình đó các file cũ và mới có thể đồng thời chiếm dung lượng.
+1. **Lucene segments are immutable** once written. Updating or deleting a document does not directly modify data already written in old segments.
+2. A document can be **marked as no longer live** and excluded from search results before its old bytes are reclaimed.
+3. **Segment merge** creates new segments from still-valid data and only removes old segments when safe; during that process, both old and new files can occupy disk space simultaneously.
 
-Bài học này cung cấp nền tảng để hiểu dung lượng lưu trữ, tốc độ ghi, độ trễ tìm kiếm, quản trị shard và tối ưu Elasticsearch. Các khái niệm này cũng liên quan tới mapping, analyzer, relevance scoring, aggregation, vector search và truy vấn từ Java hoặc Spring Data Elasticsearch.
+This lesson provides the foundation to understand disk storage, write speed, search latency, shard administration, and Elasticsearch optimization. These concepts also connect to mappings, analyzers, relevance scoring, aggregations, vector search, and querying from Java or Spring Data Elasticsearch.
 
-Sau bài học, bạn có thể giải thích vòng đời segment, phân biệt refresh/flush/merge, đọc chỉ số `docs.deleted`, đánh giá chi phí merge, sử dụng API quan sát và quyết định khi nào cần can thiệp vào quá trình thu hồi dung lượng.
+After this lesson, you will be able to explain the segment lifecycle, distinguish refresh/flush/merge, interpret `docs.deleted`, assess merge cost, use observation APIs, and decide when to intervene in disk reclamation.
 
-## 2. Từ Elasticsearch index đến Lucene segment
+## 2. From Elasticsearch Index to Lucene Segment
 
-Một **Elasticsearch index** là tập dữ liệu logic được chia thành các primary shard, có thể có replica shard. **Mỗi bản shard** thực chất có dữ liệu và cấu trúc Lucene riêng. Lucene index bên trong shard bao gồm các segment; từng segment lưu các cấu trúc cần thiết để tìm kiếm như inverted index, stored fields, doc values, point structures và tùy mapping có thể có dữ liệu vector.
+An **Elasticsearch index** is a logical dataset split into primary shards, optionally with replica shards. **Each shard copy** actually maintains its own Lucene data and structures. The Lucene index inside a shard consists of segments; each segment stores structures needed for search such as the inverted index, stored fields, doc values, point structures, and—depending on mapping—vector data.
 
 ```mermaid
 flowchart TD
@@ -29,92 +29,92 @@ flowchart TD
     P0 --> S02["Segment _c"]
     P1 --> S10["Segment _d"]
     P1 --> S11["Segment _e"]
-    P0 -. "Có thể có" .-> R0["Replica của shard 0"]
-    R0 --> RS0["Các segment riêng trên replica"]
+    P0 -. "Optional" .-> R0["Replica of shard 0"]
+    R0 --> RS0["Independent segments on replica"]
 ```
 
-Điểm cần phân biệt:
+Key distinctions:
 
-| Đối tượng | Quy mô và ý nghĩa |
+| Object | Scale and Meaning |
 |---|---|
-| Document | Đơn vị dữ liệu logic được ghi, sửa, xóa và tìm kiếm qua Elasticsearch API. |
-| Segment | Tập file Lucene đã ghi, cung cấp dữ liệu có thể đọc và cấu trúc lập chỉ mục; **không tương đương** một document. |
-| Shard | Lucene index chứa nhiều segment; là đơn vị Elasticsearch phân bổ giữa các node. |
-| Replica shard | Bản sao logic của cùng phần dữ liệu với primary, tiêu tốn dung lượng trên node khác; cấu trúc segment vật lý không nhất thiết giống primary tại mọi thời điểm. |
-| Node/cluster | Nơi đặt các bản shard và điều phối truy vấn; việc quản lý đĩa diễn ra trên node chứa shard. |
+| Document | Logical data unit written, modified, deleted, and searched via Elasticsearch APIs. |
+| Segment | Set of written Lucene files providing readable data and index structures; **not equivalent** to a document. |
+| Shard | A Lucene index containing multiple segments; the unit Elasticsearch allocates across nodes. |
+| Replica shard | Logical copy of the same data partition as the primary, consuming disk space on another node; physical segment layouts need not match the primary at every moment. |
+| Node/cluster | Where shard copies reside and queries are coordinated; disk management occurs on the nodes hosting shards. |
 
-Một segment là đơn vị lưu trữ nội bộ, **không phải đối tượng nghiệp vụ** để ứng dụng tự chọn khi tìm kiếm. Ứng dụng gửi Query DSL tới index/shard và Lucene truy vấn những segment liên quan. Người dùng không cần chỉ định tên segment.
+A segment is an internal storage unit, **not a business object** for applications to select when searching. Applications send Query DSL to an index/shard and Lucene queries the relevant segments. Users do not need to specify segment names.
 
-### 2.1. Vì sao Lucene không sửa nội dung segment đã ghi?
+### 2.1. Why Does Lucene Not Modify Already-Written Segments?
 
-Thiết kế bất biến giúp Lucene tạo các cấu trúc lập chỉ mục nén và tối ưu cho tìm kiếm. Khi document thay đổi, hệ thống có thể bổ sung biểu diễn mới thay vì sửa nhiều vị trí của file inverted index hoặc doc values cũ. Cách tiếp cận này thuận lợi cho đọc đồng thời và cơ chế snapshot của bộ đọc Lucene, nhưng cần một quy trình **merge** để giới hạn số segment và thu hồi dữ liệu lỗi thời.
+Immutable design allows Lucene to build compressed, search-optimized index structures. When a document changes, the engine can append a new representation instead of patching multiple locations across old inverted index or doc values files. This approach favors concurrent reads and Lucene reader snapshot semantics, but requires a **merge** process to bound segment counts and reclaim obsolete data.
 
-Không nên suy luận rằng segment bất biến có nghĩa là index không thể nhận ghi mới: nhiều segment mới liên tục được tạo, còn các segment cũ có thể được thay thế bằng segment hợp nhất.
+Do not infer that immutable segments mean an index cannot receive new writes: new segments are continuously created, while older segments are replaced by merged segments.
 
-## 3. Vòng đời ghi: indexing buffer, refresh, flush và merge
+## 3. Write Lifecycle: Indexing Buffer, Refresh, Flush, and Merge
 
-Khi ứng dụng gọi Index API hoặc Bulk API:
+When an application calls the Index API or Bulk API:
 
-1. Elasticsearch tiếp nhận thao tác và áp dụng các bước phân tích/lập chỉ mục tương ứng ở shard.
-2. Dữ liệu mới được đệm trong bộ nhớ và các thao tác được ghi vào **transaction log (translog)** theo cơ chế bảo đảm tính bền vững đã cấu hình.
-3. **Refresh** mở khả năng tìm kiếm những thay đổi vừa được lập chỉ mục, thường thông qua segment mới và searcher mới.
-4. **Flush** thực hiện Lucene commit và xoay/dọn translog phù hợp, giảm lượng thao tác phải replay khi khôi phục; flush khác refresh.
-5. **Merge** diễn ra tự động trong nền, kết hợp một số segment và thu hồi các document bị xóa khi điều kiện cho phép.
+1. Elasticsearch accepts the operation and applies the corresponding analysis/indexing steps on the shard.
+2. New data is buffered in memory and operations are written to the **transaction log (translog)** according to the configured durability mechanism.
+3. **Refresh** exposes newly indexed changes to search, typically through new segments and a new searcher.
+4. **Flush** performs a Lucene commit and rotates/cleans up the translog as appropriate, reducing replay work during recovery; flush differs from refresh.
+5. **Merge** runs automatically in the background, combining selected segments and reclaiming deleted documents when conditions allow.
 
 ```mermaid
 flowchart LR
     A["Index / Update / Delete API"] --> B["Indexing buffer + translog"]
     B --> C["Refresh"]
-    C --> D["Segment mới có thể search"]
-    D --> E["Nhiều segment trong shard"]
+    C --> D["New searchable segments"]
+    D --> E["Many segments in shard"]
     E --> F["Background segment merge"]
-    F --> G["Ít segment hơn; có thể thu hồi deletes"]
-    B -. "Flush / commit" .-> H["Lucene commit + quản lý translog"]
+    F --> G["Fewer segments; may reclaim deletes"]
+    B -. "Flush / commit" .-> H["Lucene commit + translog management"]
 ```
 
-Ba thao tác rất dễ bị nhầm:
+Three easily confused operations:
 
-| Hoạt động | Mục tiêu chính | Có tự bảo đảm giảm dung lượng document bị xóa không? |
+| Activity | Primary Goal | Automatically Guarantees Reducing Deleted Doc Disk Space? |
 |---|---|---|
-| **Refresh** | Đưa thay đổi mới vào tầm nhìn của search. | **Không.** Có thể tạo segment mới; không đồng nghĩa dọn dữ liệu cũ. |
-| **Flush** | Tạo điểm commit bền vững của Lucene và quản lý vòng đời translog. | **Không.** Chủ yếu phục vụ tính bền vững/khôi phục, không phải gộp segment. |
-| **Merge** | Gộp/rewrite segment, tối ưu số segment và loại bỏ document không còn hợp lệ khi có thể. | **Có thể.** Nhưng thu hồi diễn ra sau khi merge thành công và file cũ không còn được tham chiếu. |
+| **Refresh** | Bring recent changes into search visibility. | **No.** Can create new segments; does not mean cleaning old data. |
+| **Flush** | Create a durable Lucene commit point and manage translog lifecycle. | **No.** Mainly serves durability/recovery, not segment consolidation. |
+| **Merge** | Combine/rewrite segments, optimize segment count, and drop invalid documents when possible. | **Can.** But reclamation happens only after the merge finishes and old files are no longer referenced. |
 
-**Near real-time search:** document vừa được index có thể đọc trực tiếp bằng ID trước khi xuất hiện trong kết quả search. Nếu cần chờ kết quả có thể tìm kiếm, có thể dùng `refresh=wait_for` với request ghi hoặc refresh chủ động trong môi trường lab. Không nên gọi `_refresh` sau mỗi document trong ứng dụng có tải cao vì làm phát sinh nhiều segment nhỏ và tăng công việc merge.
+**Near real-time search:** a newly indexed document can be read directly by ID before appearing in search results. If you need to wait until changes are searchable, you can use `refresh=wait_for` on write requests or trigger refresh manually in lab environments. Avoid calling `_refresh` after every document in high-load applications, as it creates many small segments and increases merge work.
 
-**Translog không phải segment:** translog hỗ trợ phục hồi những thao tác chưa được bao phủ bởi Lucene commit gần nhất. Việc nhìn thấy document qua search, việc thao tác ghi có tính bền vững và việc đã thu hồi dung lượng là ba mốc khác nhau.
+**Translog is not a segment:** the translog supports recovering operations not yet covered by the latest Lucene commit. Document search visibility, write durability, and disk space reclamation are three distinct milestones.
 
-## 4. Tài liệu bị đánh dấu xóa: logic và vật lý khác nhau
+## 4. Documents Marked Deleted: Logical vs. Physical Differences
 
-Giả sử `p001` nằm trong segment `S1` và đang xuất hiện trong kết quả tìm kiếm. Ứng dụng gọi:
+Suppose `p001` resides in segment `S1` and appears in search results. An application calls:
 
 ```http
 DELETE /products/_doc/p001
 ```
 
-Sau khi thao tác xóa được xử lý và thay đổi đã được refresh, document không còn xuất hiện trong kết quả tìm kiếm. Tuy nhiên, các file bất biến của segment `S1` vẫn có thể chứa dữ liệu của document cũ. Lucene theo dõi document không còn hợp lệ và bộ đọc không xem nó là một hit còn sống.
+Once the deletion is processed and changes are refreshed, the document no longer appears in search results. However, the immutable files of segment `S1` can still contain the old document's data. Lucene tracks which documents are no longer valid and readers do not treat them as live hits.
 
-Trong mô hình gần đúng:
+In an approximate model:
 
 ```text
-Trước khi xóa:
+Before deletion:
 Segment S1: [p001 live] [p002 live] [p003 live]
 
-Sau khi xóa p002 (và refresh để search phản ánh thay đổi):
+After deleting p002 (and refreshing so search reflects the change):
 Segment S1: [p001 live] [p002 deleted] [p003 live]
                                   ^
-                     không trả về trong kết quả search
+                     not returned in search results
 
-Sau một merge phù hợp:
+After a suitable merge:
 Segment S2: [p001 live] [p003 live]
-            (S1 cũ chỉ được gỡ khi an toàn)
+            (old S1 removed only when safe)
 ```
 
-Đây là sơ đồ khái niệm; Lucene không lưu mọi segment dưới dạng danh sách tên document như ví dụ.
+This is a conceptual diagram; Lucene does not store every segment as a list of document names as illustrated.
 
-### 4.1. Update cũng có thể để lại document cũ
+### 4.1. Updates Can Also Leave Old Documents Behind
 
-Với một document được lập chỉ mục lại theo cùng ID:
+When a document is reindexed under the same ID:
 
 ```http
 PUT /products/_doc/p001
@@ -124,139 +124,139 @@ PUT /products/_doc/p001
 }
 ```
 
-Lucene nhìn chung không cập nhật toàn bộ inverted index của document cũ tại chỗ. Elasticsearch/Lucene ghi biểu diễn mới và đánh dấu biểu diễn cũ không còn hiệu lực. Vì vậy **không cần thao tác DELETE API**, chỉ một loạt update cũng có thể làm `docs.deleted` tăng và làm dung lượng tạm thời cao hơn kích thước dữ liệu còn sống.
+Lucene generally does not update the old document's entire inverted index in place. Elasticsearch/Lucene writes a new representation and marks the old representation invalid. Thus, **even without calling the DELETE API**, a series of updates alone can increase `docs.deleted` and make disk usage temporarily exceed live data size.
 
-Một số tính năng hoặc kiểu trường có cách cập nhật nội bộ riêng; mô hình trên là cách giải thích hành vi **document-level reindex/update thông thường**. Cần phân biệt ID Elasticsearch với các ID document nội bộ trong từng Lucene segment: ID nội bộ có thể thay đổi sau merge.
+Certain features or field types have specialized internal update paths; the model above explains **standard document-level reindex/update behavior**. Distinguish Elasticsearch IDs from internal document IDs within each Lucene segment: internal IDs can change after a merge.
 
-### 4.2. Soft deletes và lịch sử thao tác
+### 4.2. Soft Deletes and Operation History
 
-Elasticsearch còn dùng **soft deletes** để lưu giữ lịch sử thao tác trên shard phục vụ các cơ chế đồng bộ, khôi phục và replication. Khi cần giữ lịch sử theo **retention lease** hoặc những ràng buộc tương tự, một số dấu vết thao tác có thể được giữ lại trong quá trình merge thay vì bị loại ngay.
+Elasticsearch also uses **soft deletes** to retain operation history on a shard for synchronization, recovery, and replication. When history must be preserved due to **retention leases** or similar constraints, some operation traces may be kept during merges instead of being purged immediately.
 
-Không nên đồng nhất mọi thứ dưới nhãn “xóa mềm”:
+Do not lump everything under the label “soft delete”:
 
-- **Document đã xóa ở mức nghiệp vụ:** không còn được trả về như document hợp lệ khi search đã thấy thao tác xóa.
-- **Document/phiên bản cũ đã bị đánh dấu deleted trong Lucene:** có thể vẫn tồn tại trên đĩa cho tới khi được dọn trong merge.
-- **Soft-delete history phục vụ đồng bộ:** có thể cần được giữ theo chính sách và điều kiện khôi phục/replication trước khi merge có thể loại bỏ.
-- **Xóa index:** loại bỏ cả index và dữ liệu của nó theo API riêng; đây là thao tác khác hẳn xóa từng document.
+- **Business-level deleted document:** no longer returned as a valid document once search sees the deletion.
+- **Old document/version marked deleted in Lucene:** may still exist on disk until cleaned up in a merge.
+- **Soft-delete history for synchronization:** may need retention under recovery/replication policies and conditions before merges can discard it.
+- **Deleting an index:** removes the entire index and its data via a separate API; completely different from deleting individual documents.
 
-### 4.3. Vì sao `docs.deleted` không phải số lệnh DELETE?
+### 4.3. Why Is `docs.deleted` Not the Number of DELETE Commands?
 
-Chỉ số `docs.deleted` do Lucene báo cáo có thể cao **hoặc thấp hơn** số thao tác DELETE bạn đã gửi. Nguyên nhân gồm update làm cũ một document, document nội bộ phục vụ Elasticsearch, thao tác chưa thành segment, các quá trình merge đang diễn ra và một số cách biểu diễn dữ liệu như nested document.
+The `docs.deleted` metric reported by Lucene can be higher **or lower** than the number of DELETE operations you sent. Causes include updates superseding documents, internal Elasticsearch documents, operations not yet flushed into segments, ongoing merges, and data representations like nested documents.
 
-Do đó:
-
-```text
-docs.deleted ≠ số lệnh DELETE API
-docs.deleted ≠ số document người dùng vừa xóa
-docs.deleted / docs.count ≠ tỷ lệ dung lượng có thể thu hồi chính xác
-```
-
-Mức tăng `docs.deleted` là **tín hiệu để quan sát**, không phải bằng chứng trực tiếp có lỗi hoặc phép đo chính xác lượng byte có thể lấy lại.
-
-## 5. Segment merge diễn ra như thế nào?
-
-Trong quá trình index liên tục, refresh và flush tạo thêm segment mới. Nếu cứ để số segment tăng không giới hạn, tìm kiếm phải mở và phối hợp nhiều cấu trúc nội bộ, có thể tăng chi phí quản lý metadata, file handles, bộ nhớ và các bước đọc.
-
-**Merge policy** của Lucene quyết định những segment nào nên hợp nhất và lúc nào, dựa trên nhiều yếu tố như kích thước và tỷ lệ document đã xóa. Elasticsearch sử dụng **merge scheduler** để thực thi công việc được chọn, tự điều tiết tài nguyên và có thể giới hạn tốc độ ghi khi merge bị tụt quá xa so với hoạt động indexing.
-
-Quy trình đơn giản hóa:
-
-1. Merge policy chọn một tập segment phù hợp, ví dụ `S1`, `S2`, `S3`.
-2. Hệ thống tạo **segment đích mới**, chép/xây dựng lại những dữ liệu còn cần lưu và có thể loại bỏ các document đã bị xóa không phải giữ lại.
-3. Trong lúc đó, các segment nguồn vẫn còn trên đĩa; reader hiện có có thể tiếp tục sử dụng chúng.
-4. Khi merge hoàn tất, các reader mới sử dụng tập segment mới theo cơ chế commit/refresh thích hợp.
-5. Những file segment cũ được dọn khi không còn được tham chiếu, từ đó giải phóng dung lượng.
+Therefore:
 
 ```text
-Trước merge
-  S1: 100 MB (gồm 20 MB dữ liệu đã xóa)
-  S2:  80 MB (gồm 10 MB dữ liệu đã xóa)
-  S3:  20 MB (không có dữ liệu đã xóa)
-  Tổng file nguồn: khoảng 200 MB
-
-Trong merge
-  S1 + S2 + S3 vẫn có thể chiếm khoảng 200 MB
-  S4 mới được ghi thêm (ví dụ khoảng 160 MB)
-  Đỉnh sử dụng tạm thời có thể khoảng 360 MB
-
-Sau merge, khi đã bỏ tham chiếu file nguồn
-  S4 là bản segment mới, khoảng 160 MB
+docs.deleted ≠ number of DELETE API calls
+docs.deleted ≠ number of documents users just deleted
+docs.deleted / docs.count ≠ exact percentage of reclaimable disk space
 ```
 
-Các số liệu trên **chỉ minh họa**, không phải công thức dự đoán thật. Kích thước sau merge phụ thuộc codec/nén, cấu trúc dữ liệu, retained history, doc values, stored fields, vector, tỷ lệ deleted và nhiều yếu tố khác. Dung lượng đỉnh còn phụ thuộc các merge khác đang chạy, bản replica, translog và file do node/OS quản lý.
+An increase in `docs.deleted` is an **observation signal**, not direct proof of a bug or an exact measure of reclaimable bytes.
 
-### 5.1. Merge thường tự diễn ra ở nền
+## 5. How Does Segment Merge Work?
 
-Thông thường **không cần lập lịch chạy merge thủ công**. Elasticsearch ưu tiên merge hợp lý, điều tiết disk I/O và sử dụng thread pool phục vụ merge. Việc thay đổi bừa bãi các giới hạn merge có thể làm giảm thông lượng ghi hoặc gây cạnh tranh tài nguyên với truy vấn.
+During continuous indexing, refreshes and flushes create new segments. If segment counts grew without bound, searches would have to open and coordinate many internal structures, increasing metadata management, file handles, memory, and read steps.
 
-Một shard có nhiều merge chờ có thể bắt đầu hạn chế tốc độ indexing để merge bắt kịp. Vì thế đôi khi **throughput giảm do merge backlog**, không phải do JVM heap hoặc Query DSL; cần theo dõi `merges` và tình trạng disk I/O trước khi kết luận.
+Lucene's **merge policy** decides which segments should merge and when, based on factors such as size and deleted-document ratio. Elasticsearch uses a **merge scheduler** to execute selected work, throttle resources, and potentially rate-limit writes if merging falls too far behind indexing.
 
-### 5.2. Merge có thể ảnh hưởng tìm kiếm và vector search
+Simplified process:
 
-Một số phần dữ liệu cần được xây dựng lại khi merge, bao gồm cấu trúc full-text index, doc values và tùy phiên bản/kiểu dữ liệu là cấu trúc truy vấn vector như HNSW. Merge nhiều dữ liệu vector có thể tốn CPU, I/O, bộ nhớ và không gian tạm cao hơn dự đoán từ số document đơn thuần.
+1. The merge policy selects an eligible group of segments, e.g., `S1`, `S2`, `S3`.
+2. The system creates a **new target segment**, copying/rebuilding retained data and dropping deleted documents that do not need retention.
+3. Meanwhile, source segments remain on disk; existing readers can continue using them.
+4. Once the merge finishes, new readers switch to the new segment set via the appropriate commit/refresh mechanism.
+5. Old segment files are deleted once no longer referenced, freeing disk space.
 
-Điều này không có nghĩa càng ít segment thì mọi truy vấn luôn nhanh hơn. Cần đo độ trễ, throughput, footprint và chi phí merge trên workload thực tế, đặc biệt với index vừa ghi thường xuyên vừa phục vụ tìm kiếm.
+```text
+Before merge
+  S1: 100 MB (including 20 MB of deleted data)
+  S2:  80 MB (including 10 MB of deleted data)
+  S3:  20 MB (no deleted data)
+  Total source files: ~200 MB
 
-## 6. Dung lượng đĩa: nhìn đủ các thành phần
+During merge
+  S1 + S2 + S3 may still occupy ~200 MB
+  New S4 being written (e.g., ~160 MB)
+  Temporary peak usage can reach ~360 MB
 
-Disk usage của Elasticsearch lớn hơn kích thước JSON nguồn vì việc lưu trữ phục vụ tìm kiếm cần nhiều cấu trúc:
+After merge, once source file references are released
+  S4 is the new segment, ~160 MB
+```
 
-| Thành phần | Tại sao chiếm dung lượng? |
+These numbers are **purely illustrative**, not a real prediction formula. Post-merge size depends on codec/compression, data structures, retained history, doc values, stored fields, vectors, deletion ratio, and other factors. Peak disk usage also depends on other concurrent merges, replicas, translog, and node/OS-managed files.
+
+### 5.1. Merging Usually Runs Automatically in the Background
+
+Typically, **you do not need to schedule manual merges**. Elasticsearch prioritizes sensible merges, throttles disk I/O, and uses dedicated merge thread pools. Recklessly changing merge limits can hurt write throughput or cause resource contention with queries.
+
+A shard with many pending merges can start throttling indexing speed so merging can catch up. Hence, **throughput drops can sometimes be caused by a merge backlog**, not JVM heap or Query DSL; monitor `merges` and disk I/O health before drawing conclusions.
+
+### 5.2. Merging Can Affect Search and Vector Search
+
+Some data structures must be rebuilt during merges, including full-text index structures, doc values, and—depending on version/data type—vector search structures such as HNSW. Merging large vector datasets can consume more CPU, I/O, memory, and temporary space than expected from document count alone.
+
+This does not mean fewer segments always make every query faster. Measure latency, throughput, footprint, and merge cost on your actual workload, especially for indices experiencing concurrent writes and searches.
+
+## 6. Disk Usage: Looking at All Components
+
+Elasticsearch disk usage exceeds raw source JSON size because search storage requires multiple structures:
+
+| Component | Why Does It Consume Disk Space? |
 |---|---|
-| Inverted index | Lưu term/posting phục vụ truy vấn `text`, `keyword`, relevance scoring. |
-| Stored fields và `_source` | Lưu dữ liệu cần đọc lại document; thường được nén. |
-| Doc values | Dạng lưu trữ theo cột, thường dùng cho sorting, aggregation, scripting. |
-| BKD/point hoặc vector index | Phục vụ numeric/date/geo và tìm kiếm vector tùy mapping. |
-| Document cũ bị đánh dấu deleted | Byte có thể còn trong segment trước khi merge thích hợp. |
-| Segment mới đang merge | Cần chỗ ghi đầu ra trong khi file nguồn còn tồn tại. |
-| Translog và metadata khác | Phục vụ tính bền vững, recovery và vận hành shard. |
-| Replica shard | Bản dữ liệu logic tương ứng trên node khác, làm tăng tổng dung lượng toàn cluster. |
-| Snapshot, cache và file ngoài segment | Tùy môi trường, có thể nằm ở kho/ổ riêng hoặc đóng góp vào tổng disk usage quan sát. |
+| Inverted index | Stores terms/postings for `text`, `keyword` queries, and relevance scoring. |
+| Stored fields and `_source` | Stores data needed to retrieve documents; usually compressed. |
+| Doc values | Column-oriented storage, typically used for sorting, aggregations, and scripting. |
+| BKD/point or vector index | Serves numeric/date/geo and vector search depending on mapping. |
+| Old documents marked deleted | Bytes can remain in segments until an eligible merge runs. |
+| New segments being merged | Requires space for output while source files still exist. |
+| Translog and other metadata | Serves durability, recovery, and shard operations. |
+| Replica shards | Corresponding logical data copies on other nodes, multiplying total cluster disk usage. |
+| Snapshots, caches, and non-segment files | Depending on environment, may reside on separate stores/drives or contribute to observed disk usage. |
 
-Do vậy không có công thức phổ quát `1 GB JSON = 1 GB trên disk`. Ví dụ một primary shard khoảng 100 GB có một replica thường đòi hỏi **xấp xỉ hai bản dữ liệu shard** trên các node, cộng chi phí phụ trợ và không gian cho merge/recovery. Kích thước trên primary và replica có thể lệch tạm thời do tiến độ merge và hoạt động nền.
+Therefore, there is no universal rule like `1 GB JSON = 1 GB on disk`. For example, a ~100 GB primary shard with one replica generally requires **roughly two shard copies of storage** across nodes, plus auxiliary overhead and headroom for merges/recovery. Primary and replica sizes can diverge temporarily due to merge progress and background activity.
 
-**Lưu ý về các API đo dung lượng:**
+**Notes on disk measurement APIs:**
 
-- `store.size` và `pri.store.size` của CAT indices phản ánh tổng dung lượng lưu trữ shard và phần primary; cần hiểu cách replica được tính trước khi cộng.
-- `_stats/store` và `_stats/segments` cung cấp số liệu theo index/shard nhưng không thay thế đo dung lượng **filesystem** thực tế.
-- Tổng disk của node còn liên quan translog, các file tạm, hệ điều hành và các service chung máy. Tránh dùng duy nhất `docs.count` để suy ra dung lượng còn trống.
+- `store.size` and `pri.store.size` in CAT indices reflect total shard storage and primary storage; understand how replicas are counted before summing.
+- `_stats/store` and `_stats/segments` report per-index/shard figures but do not replace checking actual **filesystem** disk usage.
+- Total node disk usage also includes the translog, temporary files, the OS, and co-located services. Avoid using `docs.count` alone to estimate free disk space.
 
-### 6.1. Tại sao xóa nhiều document vẫn chưa thấy đĩa giảm?
+### 6.1. Why Has Disk Usage Not Dropped After Deleting Many Documents?
 
-Các nguyên nhân phổ biến:
+Common reasons:
 
-1. Document vừa bị đánh dấu deleted; merge phù hợp chưa chạy.
-2. Merge đang viết segment mới, làm dung lượng tạm **tăng trước khi giảm**.
-3. Một số dữ liệu lịch sử còn cần giữ, hoặc file cũ chưa thể giải phóng do reader/snapshot đang tham chiếu.
-4. Dữ liệu mới được index đồng thời, hoặc replica/recovery đang dùng thêm dung lượng.
-5. Chỉ số được xem đang tính một phạm vi khác: một primary, cả replica, một index hay toàn node.
-6. Disk thấp khiến hệ thống trì hoãn việc bắt đầu merge mới, làm deleted documents tồn tại lâu hơn.
+1. Documents were just marked deleted; an eligible merge has not run yet.
+2. A merge is currently writing new segments, causing usage to **rise before falling**.
+3. Some historical data must still be retained, or old files cannot yet be released because readers/snapshots hold references.
+4. New data is being indexed concurrently, or replicas/recovery are using additional space.
+5. The metric being viewed covers a different scope: a primary, including replicas, one index, or the whole node.
+6. Low disk space is causing the system to defer starting new merges, keeping deleted documents around longer.
 
-Điều quan trọng là theo dõi **xu hướng** sau một khoảng hoạt động đủ dài, không rút kết luận từ hai ảnh chụp disk usage cách nhau vài giây.
+What matters is observing the **trend** over a sufficiently long operating window, rather than drawing conclusions from two disk snapshots seconds apart.
 
-## 7. Disk watermark và rủi ro khi thiếu chỗ cho merge
+## 7. Disk Watermarks and the Risk of Running Out of Merge Space
 
-Elasticsearch sử dụng **disk-based shard allocation watermarks** để tránh cho các data node bị đầy đĩa. Theo các giá trị mặc định thường thấy trong bản self-managed hiện hành:
+Elasticsearch uses **disk-based shard allocation watermarks** to prevent data nodes from filling their disks completely. Under typical defaults seen in current self-managed releases:
 
-| Ngưỡng | Mức sử dụng đĩa ví dụ | Hệ quả thường gặp |
+| Threshold | Example Disk Usage | Typical Consequence |
 |---|---:|---|
-| `low` | 85% | Hạn chế phân bổ thêm shard lên node vượt ngưỡng, có ngoại lệ cho primary của index mới. |
-| `high` | 90% | Elasticsearch cố gắng di chuyển shard ra khỏi node vượt ngưỡng nếu có nơi thích hợp. |
-| `flood_stage` | 95% | Chặn ghi vào những index có shard trên node ảnh hưởng bằng block `read_only_allow_delete`. |
+| `low` | 85% | Restricts allocating additional shards onto the node, with exceptions for primaries of new indices. |
+| `high` | 90% | Elasticsearch attempts to relocate shards off the node if suitable destinations exist. |
+| `flood_stage` | 95% | Blocks writes on affected indices via a `read_only_allow_delete` block. |
 
-Các ngưỡng trên **không phải hằng số áp dụng cho mọi deployment**: chúng có thể được cấu hình khác; với ngưỡng theo phần trăm còn có cơ chế **max headroom** để giới hạn số byte trống phải dành ra trên ổ lớn. Kiểm tra cluster settings thực tế trước khi chẩn đoán.
+These thresholds **are not fixed constants across all deployments**: they can be configured differently, and percentage-based thresholds also use a **max headroom** mechanism to cap required free bytes on very large drives. Inspect actual cluster settings before diagnosing.
 
-**Merge cần không gian tạm**, nên disk gần đầy gây nghịch lý: xóa document để giải phóng đĩa có thể chưa giải phóng ngay, trong khi merge cần chỗ mới để hoàn thành. Elasticsearch còn có các ngưỡng tài nguyên dành cho merge, chẳng hạn `indices.merge.disk.watermark.high`, nhằm tránh bắt đầu merge khi không đủ disk; điều kiện này tách biệt về mục đích với các ngưỡng phân bổ shard dù mặc định có liên hệ với flood stage.
+**Merging needs temporary space**, creating a paradox when disks approach capacity: deleting documents to free space may not reclaim bytes immediately, while merges need free space to complete. Elasticsearch also has merge-specific resource limits, such as `indices.merge.disk.watermark.high`, to avoid starting merges when disk is critically low; this condition is distinct in purpose from shard allocation watermarks even though its default relates to flood stage.
 
-Khi index bị block do flood stage, **xóa từng document bằng Delete API không phải cách giải phóng dung lượng đáng tin cậy**; thao tác còn có thể bị chặn và ngay cả khi được xử lý cũng chưa thu hồi file segment ngay. Cần xử lý nguyên nhân thiếu dung lượng: tăng capacity, giảm số bản sao nếu thiết kế cho phép, chuyển shard sang node phù hợp, áp dụng retention/index lifecycle, hoặc xóa **toàn bộ index không còn cần thiết** sau khi đã kiểm tra phạm vi và backup.
+When an index is blocked by flood stage, **deleting individual documents via the Delete API is not a reliable way to free space**; requests may be blocked, and even when processed they do not immediately reclaim segment files. Address the root cause of low disk: add capacity, reduce replica count if design permits, move shards to suitable nodes, apply retention/index lifecycle policies, or delete **entire unnecessary indices** after verifying scope and backups.
 
-Đừng giải quyết sự cố disk bằng cách liên tục nâng watermark hoặc vô hiệu hóa kiểm tra allocation. Việc đó có thể đẩy node tới 100% disk, khiến merge và các thao tác khác thất bại.
+Do not resolve disk emergencies by repeatedly raising watermarks or disabling allocation checks. Doing so can push a node to 100% disk, causing merges and other operations to fail.
 
-## 8. Thực hành quan sát segment và document bị xóa
+## 8. Practice Observing Segments and Deleted Documents
 
-Ví dụ dưới đây chạy trong **Kibana Dev Tools Console**, chỉ dùng index riêng `lab-lucene-merge-005`. Cần cluster đang chạy và quyền tạo index, ghi/xóa document và đọc các API thống kê. Dùng **một primary, không replica** để dễ quan sát trong lab một data node; cấu hình này không phải khuyến nghị cho production.
+The examples below run in **Kibana Dev Tools Console** using a dedicated index `lab-lucene-merge-005`. You need a running cluster and permissions to create indices, write/delete documents, and read stats APIs. Use **one primary, zero replicas** for easy observation in a single-data-node lab; this configuration is not recommended for production.
 
-### Bước 1: Tạo index riêng cho bài lab
+### Step 1: Create a Dedicated Lab Index
 
 ```http
 PUT /lab-lucene-merge-005
@@ -275,9 +275,9 @@ PUT /lab-lucene-merge-005
 }
 ```
 
-Chỉ thực hiện khi chưa có index trùng tên. Nếu tên đã tồn tại, chọn tên lab khác thay vì xóa dữ liệu ngoài ý muốn.
+Run only if no index with the same name exists. If the name already exists, pick a different lab name instead of deleting unintended data.
 
-### Bước 2: Index dữ liệu và tạo điểm quan sát
+### Step 2: Index Data and Create an Observation Point
 
 ```http
 PUT /lab-lucene-merge-005/_doc/p001
@@ -304,7 +304,7 @@ PUT /lab-lucene-merge-005/_doc/p003
 POST /lab-lucene-merge-005/_refresh
 ```
 
-Xem nội dung và segment:
+Inspect contents and segments:
 
 ```http
 GET /lab-lucene-merge-005/_count
@@ -312,9 +312,9 @@ GET /_cat/segments/lab-lucene-merge-005?v&h=index,shard,prirep,segment,docs.coun
 GET /lab-lucene-merge-005/_stats/docs,store,segments,merges?human=true
 ```
 
-Tại thời điểm này có **3 document nghiệp vụ đang sống** nếu chỉ vừa tạo ba document trên. Số segment cụ thể không được bảo đảm: auto-refresh và merge có thể chạy trước hoặc trong lúc bạn quan sát.
+At this point there are **3 live business documents** if you just created those three documents. The exact segment count is not guaranteed: auto-refresh and merging may run before or while you observe.
 
-### Bước 3: Update một document, xóa một document
+### Step 3: Update One Document and Delete One Document
 
 ```http
 PUT /lab-lucene-merge-005/_doc/p001
@@ -329,7 +329,7 @@ DELETE /lab-lucene-merge-005/_doc/p002
 POST /lab-lucene-merge-005/_refresh
 ```
 
-Đối chiếu:
+Cross-check:
 
 ```http
 GET /lab-lucene-merge-005/_doc/p001
@@ -339,23 +339,23 @@ GET /_cat/segments/lab-lucene-merge-005?v&h=index,shard,prirep,segment,docs.coun
 GET /lab-lucene-merge-005/_stats/docs,store,segments,merges?human=true
 ```
 
-Kỳ vọng nghiệp vụ: `p001` chứa nội dung mới, `p002` không tìm thấy và index còn **2 document đang sống** (`p001`, `p003`). Tùy thời điểm, bạn **có thể** thấy `docs.deleted > 0`; nếu merge nền chạy rất nhanh, dữ liệu bị đánh dấu xóa có thể đã được dọn và chỉ số lại về 0. Đây là điều bình thường, không phải lỗi bài lab.
+Expected business outcome: `p001` contains the updated content, `p002` is not found, and the index has **2 live documents** (`p001`, `p003`). Depending on timing, you **may** see `docs.deleted > 0`; if background merge ran very quickly, deleted data may already have been reclaimed and the metric may be back to 0. That is normal, not a lab bug.
 
-### Bước 4: Đọc các cột trong CAT segments
+### Step 4: Reading the Columns in CAT Segments
 
-| Cột | Cách hiểu |
+| Column | How to Interpret |
 |---|---|
-| `index`, `shard`, `prirep` | Segment thuộc index, số shard và bản primary (`p`) hay replica (`r`). |
-| `segment`, `generation` | Tên và thế hệ segment theo cách Lucene quản lý. |
-| `docs.count` | Số document không bị đánh dấu deleted trong segment theo cách Lucene báo cáo; có thể gồm document nội bộ, vì thế không luôn bằng số entity nghiệp vụ. |
-| `docs.deleted` | Số document đã bị đánh dấu deleted mà Lucene báo cáo trong segment tại thời điểm đo. |
-| `size` | Dung lượng file của segment. |
-| `committed` | Segment đã được bao phủ bởi commit bền vững hay chưa. |
-| `searchable` | Segment đã có thể được searcher sử dụng hay chưa. |
+| `index`, `shard`, `prirep` | The index, shard number, and whether the copy is primary (`p`) or replica (`r`). |
+| `segment`, `generation` | Segment name and generation as managed by Lucene. |
+| `docs.count` | Number of documents not marked deleted in the segment as reported by Lucene; may include internal documents, so it does not always equal business entity count. |
+| `docs.deleted` | Number of documents marked deleted reported by Lucene in the segment at measurement time. |
+| `size` | File size of the segment. |
+| `committed` | Whether the segment is covered by a durable commit. |
+| `searchable` | Whether the segment can already be used by searchers. |
 
-`docs.deleted` **không trực tiếp quy đổi thành byte** vì các document có kích thước khác nhau, dùng kiểu field khác nhau và chia sẻ cấu trúc lập chỉ mục. Không suy ra segment “lỗi” chỉ vì nó đang có deleted docs.
+`docs.deleted` **does not convert directly into bytes** because documents vary in size, use different field types, and share index structures. Do not conclude a segment is “corrupt” simply because it has deleted docs.
 
-### Bước 5: Quan sát thông lượng merge và disk của node
+### Step 5: Observe Merge Throughput and Node Disk Usage
 
 ```http
 GET /_nodes/stats/indices/merges?filter_path=nodes.*.name,nodes.*.indices.merges
@@ -363,133 +363,133 @@ GET /_cat/allocation?v&h=node,disk.total,disk.used,disk.avail,disk.percent
 GET /_cluster/health?pretty
 ```
 
-Các trường trong `indices.merges` cho biết hoạt động merge hiện tại, tổng số merge, thời gian, lượng document và byte đã xử lý (tùy phiên bản API). CAT allocation cho biết dung lượng đĩa theo **node**, phù hợp để phát hiện một node gần đầy. Cluster health giúp phát hiện ảnh hưởng của allocation, nhưng **màu green/yellow/red không đo trực tiếp tình trạng merge**.
+Fields under `indices.merges` show active merges, total merges, time, and documents/bytes processed (depending on API version). CAT allocation reports disk capacity per **node**, useful for spotting a node nearing full capacity. Cluster health helps detect allocation impacts, though **green/yellow/red color does not directly measure merge health**.
 
-Khi cần điều tra một index lớn, có thể xem phân bố dung lượng theo field:
+When investigating a large index, you can inspect per-field disk breakdown:
 
 ```http
-# Có chi phí cao: chỉ sử dụng có chủ đích và khi có quyền phù hợp.
+# Expensive: use intentionally and only with proper permissions.
 POST /lab-lucene-merge-005/_disk_usage?run_expensive_tasks=true
 ```
 
-API `_disk_usage` có thể tốn tài nguyên, đặc biệt với index lớn; không nên gọi liên tục trong monitoring.
+The `_disk_usage` API can consume significant resources, especially on large indices; do not poll it continuously in monitoring.
 
-## 9. Force merge: khi nào nên dùng và tại sao phải thận trọng?
+## 9. Force Merge: When to Use It and Why to Be Careful
 
-**Force merge** là yêu cầu Elasticsearch thực hiện merge theo mục tiêu chỉ định thay vì hoàn toàn để quá trình tự động quyết định. Ví dụ:
+**Force merge** asks Elasticsearch to merge toward a specified target rather than letting automatic policies decide everything. For example:
 
 ```http
 POST /lab-lucene-merge-005/_forcemerge?max_num_segments=1
 ```
 
-Tuy nhiên, **không chạy ngay request này trên index đang nhận ghi hoặc index production**. Lệnh trên được đưa ra để giải thích API. Elastic khuyến nghị chỉ force merge index **đã ngừng nhận ghi**, chẳng hạn backing index cũ sau rollover hoặc index lưu trữ lịch sử. Trước khi force merge cần kiểm tra dung lượng trống, độ lớn shard, công việc nền và chính sách snapshot.
+However, **do not run this request casually on actively written or production indices**. The command above is shown to explain the API. Elastic recommends force merging only indices that have **stopped receiving writes**, such as old backing indices after rollover or historical archival indices. Before force merging, check free disk space, shard size, background load, and snapshot policies.
 
-### 9.1. Tại sao force merge index đang ghi có thể phản tác dụng?
+### 9.1. Why Can Force Merging an Actively Written Index Backfire?
 
-Force merge xuống `max_num_segments=1` có thể tạo segment rất lớn. Các segment lớn hơn khoảng **5 GB** có thể không còn được xem là đối tượng phù hợp với merge tự động thông thường. Nếu sau đó index tiếp tục nhận update/delete, deleted documents có thể tích lũy trong segment lớn, gây tăng dung lượng và giảm hiệu quả tìm kiếm; chạy force merge lặp lại còn gây chi phí ghi I/O cao.
+Force merging down to `max_num_segments=1` can produce an extremely large segment. Segments larger than roughly **5 GB** may no longer be considered eligible for normal automatic merging. If the index subsequently receives updates/deletes, deleted documents can accumulate inside the huge segment, increasing disk usage and hurting search efficiency; repeatedly running force merge also causes high write I/O.
 
-Ngoài ra, merge lớn có thể cần **dung lượng tạm tới khoảng ba lần kích thước shard** trong trường hợp `max_num_segments=1`, tùy điều kiện. Snapshot có tính gia tăng theo file segment; một force merge tạo file segment lớn mới có thể khiến snapshot tiếp theo cần tải lên nhiều dữ liệu hơn.
+Additionally, a large merge can require **temporary disk space up to roughly three times the shard size** when using `max_num_segments=1`, depending on conditions. Snapshots are incremental at the segment-file level; a force merge creating brand-new large segment files can cause the next snapshot to upload significantly more data.
 
-### 9.2. Một quy trình chỉ dành cho index đã đóng ghi
+### 9.2. A Procedure Strictly for Write-Closed Indices
 
-Sau khi chắc chắn index sẽ không nhận ghi nữa, quản trị viên có thể đặt block ghi theo quy trình của hệ thống:
+Once certain an index will no longer receive writes, an administrator can apply a write block per system procedure:
 
 ```http
-# Ví dụ minh họa: ngăn ghi vào index lab đã ngừng cập nhật.
+# Illustrative example: prevent writes to a lab index that is no longer updated.
 PUT /lab-lucene-merge-005/_block/write
 ```
 
-Chỉ khi đã có dung lượng dự phòng và chấp nhận thời gian chạy, mới cân nhắc:
+Only when sufficient headroom exists and runtime is acceptable should you consider:
 
 ```http
-# Chạy có chủ đích trên index read-only, không chạy như tác vụ định kỳ mặc định.
+# Run intentionally on a read-only index, not as a default periodic job.
 POST /lab-lucene-merge-005/_forcemerge?max_num_segments=1
 ```
 
-Một lựa chọn khác để nhắm vào document đã bị xóa là:
+Another option targeting deleted documents is:
 
 ```http
 POST /lab-lucene-merge-005/_forcemerge?only_expunge_deletes=true
 ```
 
-Đây là **hai mục tiêu khác nhau**, không gộp `only_expunge_deletes` và `max_num_segments` vào cùng request. Việc chỉ định `only_expunge_deletes` cũng không bảo đảm thu hồi tất cả lịch sử cần lưu, không thay thế đánh giá dung lượng, và vẫn tạo công việc merge có chi phí.
+These are **two different objectives**; do not combine `only_expunge_deletes` and `max_num_segments` in the same request. Specifying `only_expunge_deletes` also does not guarantee reclaiming all retained history, does not eliminate disk capacity evaluation, and still runs an expensive merge job.
 
-Thông thường request force merge **chờ tới khi hoàn tất**. Với `wait_for_completion=false`, Elasticsearch trả về task có thể theo dõi, nhưng force merge task **không thể hủy bằng Task Cancel API**. Không thử force merge chỉ để làm cho con số `docs.deleted` bằng 0. Nếu index vẫn hoạt động ghi, hãy để merge tự động xử lý và điều tra nguyên nhân trước.
+Normally a force merge request **waits until completion**. With `wait_for_completion=false`, Elasticsearch returns a trackable task, yet force merge tasks **cannot be cancelled via the Task Cancel API**. Never try force merge just to make `docs.deleted` hit 0. If an index is still accepting writes, let automatic merging handle it and investigate the root cause first.
 
-### 9.3. So sánh các quyết định quản trị
+### 9.3. Comparing Administrative Decisions
 
-| Nhu cầu | Hướng xử lý thường hợp lý | Vì sao |
+| Need | Usually Sound Approach | Why |
 |---|---|---|
-| Index vẫn nhận update/delete liên tục | Để background merge tự động; theo dõi merge và disk. | Tránh tạo segment cực lớn và đẩy I/O tăng không cần thiết. |
-| Index lịch sử đã ngừng ghi | Cân nhắc force merge trong giai đoạn bảo trì phù hợp. | Có thể giảm số segment lâu dài khi không có cập nhật tiếp. |
-| Muốn giảm disk tức thì trong lúc gần đầy | Tăng dung lượng, di chuyển shard hoặc xóa index hết hạn sau kiểm tra. | Delete document và force merge cần thêm tài nguyên, không bảo đảm giảm disk tức thời. |
-| `docs.deleted` cao nhưng hệ thống khỏe | Quan sát xu hướng và merge stats, chưa cần thay đổi. | Deleted docs là hiện tượng bình thường của mô hình segment. |
-| Merge backlog và indexing bị chậm | Kiểm tra I/O, shard sizing, index/update rate, chính sách merge. | Chỉnh scheduler mù quáng có thể tăng cạnh tranh tài nguyên. |
+| Index still receives continuous updates/deletes | Leave background merge automatic; monitor merges and disk. | Avoids creating huge segments and spiking unnecessary I/O. |
+| Historical index that stopped receiving writes | Consider force merge during an appropriate maintenance window. | Can permanently reduce segment count when no more updates arrive. |
+| Need immediate disk relief when nearly full | Add capacity, relocate shards, or delete expired indices after verification. | Deleting individual docs and force merging need extra resources and do not guarantee immediate relief. |
+| `docs.deleted` is high but system is healthy | Watch trends and merge stats; no immediate change needed. | Deleted docs are a normal artifact of the segment model. |
+| Merge backlog and indexing slowed down | Inspect I/O, shard sizing, index/update rate, merge policies. | Blindly tweaking scheduler settings can worsen resource contention. |
 
-## 10. Thiết kế hệ thống để hạn chế chi phí lưu trữ và merge
+## 10. System Design to Minimize Storage and Merge Overhead
 
-### 10.1. Tránh tạo quá nhiều segment nhỏ
+### 10.1. Avoid Creating Too Many Small Segments
 
-Index từng document rồi ép refresh sau mỗi request có thể làm tăng số segment nhỏ và gây merge nhiều lần. Với hệ thống ingest lớn, nên dùng **Bulk API** và chiến lược refresh phù hợp nhu cầu đọc gần thời gian thực. Tăng refresh interval trong giai đoạn ingest chuyên biệt có thể giảm áp lực, nhưng phải đánh đổi độ trễ hiển thị dữ liệu cho search.
+Indexing one document at a time and forcing a refresh after each request increases small segment counts and causes repeated merges. For high-ingest systems, use the **Bulk API** and a refresh strategy aligned with near real-time read requirements. Raising the refresh interval during dedicated bulk-load phases can reduce pressure, trading off search visibility latency.
 
-### 10.2. Giảm kích thước dữ liệu và số lần reindex
+### 10.2. Reduce Data Size and Reindex Frequency
 
-Kiểm soát mapping và field cần lập chỉ mục: `text`, `keyword`, doc values, stored fields, vector và multi-fields đều có chi phí tương ứng. Tránh ghi đè toàn document chỉ để đổi một thuộc tính rất thường xuyên nếu mô hình dữ liệu có thể thiết kế hợp lý hơn. Dù Update API giúp ứng dụng sửa dễ hơn, nó vẫn có thể dẫn tới thao tác reindex của document ở mức Lucene.
+Control mappings and indexed fields: `text`, `keyword`, doc values, stored fields, vectors, and multi-fields each carry storage and merge costs. Avoid overwriting an entire document just to change one frequently updated attribute if a cleaner data model is feasible. Although the Update API simplifies application edits, it can still trigger full document reindexing at the Lucene level.
 
-Không nên tắt `_source` hoặc doc values hàng loạt chỉ vì tiết kiệm disk: thay đổi có thể làm mất các khả năng cần cho truy xuất, reindex, update, aggregation hoặc sorting. Kiểm tra workload và định dạng dữ liệu trước khi quyết định.
+Do not disable `_source` or doc values across the board purely to save disk space: doing so can break retrieval, reindex, updates, aggregations, or sorting. Check workload and data formats before deciding.
 
-### 10.3. Quản lý dữ liệu theo thời gian
+### 10.3. Manage Time-Based Data
 
-Với log, sự kiện và chỉ mục phát triển theo thời gian, nên cân nhắc **data streams**, rollover và chính sách lifecycle. Khi dữ liệu cũ hết hạn, xóa **nguyên index/backing index theo chính sách hợp lệ** thường dễ kiểm soát hơn xóa từng document trên index rất lớn rồi chờ merge thu hồi dung lượng.
+For logs, events, and time-series indices, consider **data streams**, rollover, and lifecycle policies. When old data expires, deleting **entire indices/backing indices under valid policies** is far easier to control than deleting individual documents from a huge index and waiting for merges to reclaim space.
 
-Force merge có thể hữu ích cho phần dữ liệu đã bất biến sau rollover, nhưng chỉ khi chi phí I/O, dung lượng tạm và snapshot được tính trong kế hoạch.
+Force merging can be useful for immutable data after rollover, provided I/O cost, temporary disk space, and snapshot impact are planned for.
 
-### 10.4. Dự trù dung lượng cho shard, replica và recovery
+### 10.4. Plan Capacity for Shards, Replicas, and Recovery
 
-Capacity planning phải tính cả:
+Capacity planning must include:
 
-- Dung lượng primary shard dựa trên mapping và dữ liệu thực.
-- Replica factor và các bản shard đặt trên node khác nhau.
-- Lượng dữ liệu cần giữ cho update/delete và lịch sử replication.
-- Không gian tạm cho merge, translog, shard relocation và recovery.
-- Disk watermark cùng giới hạn headroom thực tế trên từng data tier.
+- Primary shard size based on real mappings and data.
+- Replica factor and shard copies placed across separate nodes.
+- Data retained for updates/deletes and replication history.
+- Temporary headroom for merges, translog, shard relocation, and recovery.
+- Disk watermarks and actual headroom limits on each data tier.
 
-Một index còn 100 GB dữ liệu sống không có nghĩa node với 101 GB trống luôn merge/recover được index đó. Dự phòng phải được đánh giá theo mức đỉnh, kích thước shard, thao tác đang chạy và môi trường cụ thể.
+An index with 100 GB of live data does not imply a node with 101 GB free can always merge or recover that index. Headroom must be evaluated for peak usage, shard size, concurrent operations, and the specific environment.
 
-## 11. Những hiểu lầm thường gặp
+## 11. Common Misconceptions
 
-| Hiểu lầm | Hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Xóa document thành công thì ổ đĩa trống ngay.” | Search có thể không còn thấy document trước khi merge thực sự thu hồi file cũ. |
-| “Refresh sẽ xóa những byte bị đánh dấu deleted.” | Refresh làm thay đổi khả năng nhìn thấy dữ liệu trong search; merge mới là bước thường thu hồi không gian của document cũ. |
-| “Flush, refresh và merge là một thao tác.” | Chúng phục vụ commit/translog, hiển thị search và tối ưu/thu hồi segment khác nhau. |
-| “`docs.deleted = 1000` nghĩa là đã gửi đúng 1000 lệnh DELETE.” | Update, document nội bộ và thời điểm merge làm con số khác số lệnh API. |
-| “Merge giảm dung lượng ngay từ lúc bắt đầu.” | Merge ghi segment mới khi file nguồn còn tồn tại; peak disk có thể tăng. |
-| “Có nhiều deleted docs thì luôn phải force merge.” | Merge tự động xử lý phần lớn trường hợp; can thiệp sai có thể làm tốn disk và I/O. |
-| “Force merge index đang ghi luôn tăng tốc search.” | Segment cực lớn có thể khó được merge tự động sau này, khiến deleted docs tiếp tục tích lũy. |
-| “Một replica không ảnh hưởng tới tổng disk.” | Replica lưu thêm bản dữ liệu tương ứng, làm tăng dung lượng cần thiết của cluster. |
-| “Watermark chỉ ảnh hưởng việc thêm shard.” | Ở flood stage, một số index còn bị chặn ghi để bảo vệ đĩa. |
+| “Once a document delete succeeds, disk space frees immediately.” | Search may stop seeing the document before merges actually reclaim old files. |
+| “Refresh erases bytes marked deleted.” | Refresh changes search visibility; merging is the step that typically reclaims old document space. |
+| “Flush, refresh, and merge are the same operation.” | They serve commit/translog, search visibility, and segment optimization/reclamation respectively. |
+| “`docs.deleted = 1000` means exactly 1000 DELETE commands were sent.” | Updates, internal documents, and merge timing make the number differ from API call counts. |
+| “Merging reduces disk usage right from the start.” | Merging writes a new segment while source files still exist; peak disk usage can rise. |
+| “Many deleted docs always require force merge.” | Automatic merging handles most cases; misguided intervention wastes disk and I/O. |
+| “Force merging an actively written index always speeds up search.” | Overly large segments may stop qualifying for automatic merges, letting deleted docs accumulate. |
+| “A replica does not affect total disk usage.” | Replicas store an additional copy of data, increasing cluster storage requirements. |
+| “Watermarks only affect adding new shards.” | At flood stage, affected indices are also write-blocked to protect disks. |
 
-## 12. Câu hỏi và bài tập củng cố
+## 12. Review Questions and Exercises
 
-1. **Vì sao document vừa xóa không còn xuất hiện trong search nhưng disk usage gần như không đổi?** Vì Lucene đánh dấu document cũ không hợp lệ trong segment bất biến; segment merge và dọn file cũ mới có thể trả lại dung lượng.
-2. **Điểm khác nhau giữa refresh và flush là gì?** Refresh giúp search thấy thay đổi, flush tạo Lucene commit và quản lý translog; cả hai không đồng nghĩa merge.
-3. **Update cùng một `_id` nhiều lần có thể làm `docs.deleted` tăng dù không gọi DELETE không?** Có; biểu diễn document cũ bị đánh dấu không còn hiệu lực khi bản mới được ghi.
-4. **Một node đang ở 94% dung lượng, đã có nhiều deleted docs. Nên force merge để cứu disk ngay không?** Không mặc định; merge cần chỗ mới trước khi thu hồi file cũ. Trước tiên xác định watermarks, disk availability, shard layout và phương án cấp thêm dung lượng hoặc dọn index hết hạn.
-5. **Có thể lấy `docs.deleted / docs.count` để dự báo chính xác GB sẽ thu hồi sau force merge không?** Không; số document khác kích thước, có metadata/history và cấu trúc nén, nên cần đo thực nghiệm.
-6. **Khi nào force merge hợp lý hơn?** Index đã ngừng nhận ghi, có đủ headroom và kế hoạch vận hành rõ ràng, thường sau rollover hoặc trong lifecycle.
-7. **Vì sao thêm replica có thể nhân gần đôi disk footprint?** Replica lưu bản shard logic tương ứng và các segment riêng; chi phí có thể khác tạm thời do merge/recovery nhưng nhìn chung cần thêm storage.
+1. **Why does a recently deleted document disappear from search while disk usage barely changes?** Because Lucene marks the old document invalid in an immutable segment; segment merging and deleting old files are what reclaim disk space.
+2. **What is the difference between refresh and flush?** Refresh makes changes visible to search; flush creates a Lucene commit and manages the translog; neither is synonymous with merging.
+3. **Can updating the same `_id` many times raise `docs.deleted` without any DELETE calls?** Yes; the old document representation is marked invalid when the new version is written.
+4. **A node is at 94% disk with many deleted docs. Should you immediately force merge to save disk?** Not by default; merging requires new space before reclaiming old files. First inspect watermarks, disk availability, shard layout, and options to add storage or drop expired indices.
+5. **Can you use `docs.deleted / docs.count` to predict exact GB reclaimed after force merge?** No; documents vary in size, metadata/history retention exists, and compression differs, so empirical measurement is required.
+6. **When is force merge more reasonable?** When an index has stopped receiving writes, has sufficient disk headroom, and follows a clear operational plan—typically after rollover or in lifecycle management.
+7. **Why can adding a replica nearly double the disk footprint?** A replica stores a corresponding logical shard copy with its own segments; temporary differences can arise from merge/recovery, but additional storage is required overall.
 
-**Bài thực hành mở rộng:** chạy các lệnh ở mục 8, ghi lại `_count`, `docs.deleted`, số segment và `store.size` ở ba thời điểm: sau index ban đầu, sau update/delete và sau khi hệ thống tự merge trong một khoảng hoạt động. Giải thích vì sao hai lần chạy có thể cho số segment hoặc deleted docs khác nhau dù document nghiệp vụ cuối cùng giống nhau.
+**Extended Practice:** Run the commands in Section 8 and record `_count`, `docs.deleted`, segment count, and `store.size` at three points: after initial indexing, after update/delete, and after allowing background merges to run over an active window. Explain why two runs can yield different segment counts or deleted-doc counts even though the final business documents are identical.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Elastic — Merge settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/merge): segment bất biến, tự động merge, scheduling, I/O throttling.
-- [Elastic — Merge resource limits settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/merge-settings): hạn chế tài nguyên merge, điều kiện bắt đầu merge khi disk thấp.
-- [Elastic API — Get segment information](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cat-segments): ý nghĩa `docs.count`, `docs.deleted`, `committed`, `searchable`.
-- [Elastic API — Force a merge](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-forcemerge): các tham số, rủi ro segment lớn, chi phí disk và task.
-- [Elastic — Watermark errors](https://www.elastic.co/docs/troubleshoot/elasticsearch/fix-watermark-errors): ngưỡng low/high/flood-stage và cách quan sát.
-- [Elastic — Analyze index disk usage](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/index-disk-usage): xem nhóm cấu trúc/field sử dụng dung lượng.
-- [Elastic — General index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules): refresh interval, retention lease của soft deletes và các index settings.
+- [Elastic — Merge settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/merge): immutable segments, automatic merging, scheduling, I/O throttling.
+- [Elastic — Merge resource limits settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/merge-settings): merge resource limits and conditions for starting merges under low disk.
+- [Elastic API — Get segment information](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cat-segments): meaning of `docs.count`, `docs.deleted`, `committed`, `searchable`.
+- [Elastic API — Force a merge](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-forcemerge): parameters, large-segment risks, disk cost, and tasks.
+- [Elastic — Watermark errors](https://www.elastic.co/docs/troubleshoot/elasticsearch/fix-watermark-errors): low/high/flood-stage thresholds and observation.
+- [Elastic — Analyze index disk usage](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/index-disk-usage): inspect disk usage by structure/field group.
+- [Elastic — General index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules): refresh interval, soft-delete retention leases, and index settings.
 
-Ghi nhớ chuỗi quan hệ khi vận hành: **Index/Update/Delete → thay đổi document logic → refresh giúp search thấy thay đổi → segment cũ có thể còn dữ liệu bị đánh dấu xóa → merge tạo segment mới → file cũ được giải phóng khi an toàn**. Vì merge cần thêm dung lượng tạm và sử dụng I/O, việc tối ưu lưu trữ phải cân bằng giữa dung lượng còn trống, throughput ghi, độ trễ tìm kiếm và tính sẵn sàng của shard.
+Remember the operational chain: **Index/Update/Delete → logical document change → refresh makes changes searchable → old segments may retain data marked deleted → merge builds new segments → old files are freed when safe**. Because merging needs temporary disk space and consumes I/O, storage optimization must balance free capacity, write throughput, search latency, and shard availability.

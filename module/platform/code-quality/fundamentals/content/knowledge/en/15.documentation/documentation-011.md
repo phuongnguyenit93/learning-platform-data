@@ -1,151 +1,151 @@
-# Cập nhật tri thức cùng thay đổi mã liên quan
+# Updating Knowledge Alongside Related Code Changes
 
-Trong chương **Tài liệu** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu một nguyên tắc quan trọng đối với khả năng bảo trì: **khi mã nguồn thay đổi làm một hiểu biết về hệ thống không còn đúng, tri thức liên quan cũng phải được cập nhật theo cách có thể kiểm tra và bàn giao**.
+In the **Documentation** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we explore a key principle for maintainability: **when a source code change renders an existing understanding of the system untrue, related knowledge must also be updated in a verifiable and handoff-ready way**.
 
-Mục tiêu của module là hiểu những thuộc tính giúp mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Tài liệu đúng giúp người đọc biết hệ thống đang làm gì, vì sao một quyết định được đưa ra, cách sử dụng giao diện và cách vận hành an toàn. Nhưng tài liệu lỗi thời lại có thể gây hại: lập trình viên làm theo hợp đồng cũ, nhân viên vận hành dùng hướng dẫn khôi phục không còn phù hợp, hoặc người dùng tích hợp một API dựa trên ví dụ đã sai.
+The module's goal is understanding the properties that make source code **reliable, understandable, and easy to change**. Accurate documentation tells readers what the system does, why a decision was made, how to use interfaces, and how to operate safely. Stale documentation, by contrast, causes harm: developers follow outdated contracts, operators execute obsolete recovery steps, or consumers integrate an API using broken examples.
 
-> **Định nghĩa “hoàn thành thay đổi” không nên chỉ dừng ở mã biên dịch và test đỗ. Nếu thay đổi ảnh hưởng đến cách người khác hiểu, sử dụng, kiểm thử hay vận hành hệ thống, hãy cập nhật đúng nguồn tri thức liên quan và xác minh rằng thông tin mới khớp với hành vi thực tế.**
+> **The definition of "change complete" should not stop at compiling code and passing tests. If a change alters how others understand, use, test, or operate the system, update the right knowledge sources and verify the new information matches actual behavior.**
 
-Bài này không yêu cầu viết thêm tài liệu cho mọi dòng mã. Trọng tâm là nhận diện **thông tin nào đã bị tác động**, chọn **vị trí chịu trách nhiệm** để cập nhật và biến việc đồng bộ tri thức thành một phần tự nhiên của phát triển phần mềm.
+This lesson does not ask you to write docs for every line of code. The focus is identifying **which information was impacted**, picking **the accountable location** to update, and making knowledge synchronization a natural part of software development.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao tri thức lỗi thời là rủi ro đối với tính đúng đắn, khả năng đọc và chi phí thay đổi mã.
-2. Phân biệt **mã thực thi**, **kiểm thử**, **hợp đồng API**, **hướng dẫn vận hành**, **tài liệu sử dụng** và **bản ghi quyết định thiết kế**.
-3. Xác định những thay đổi nào cần cập nhật tài liệu và những thay đổi nào không làm thay đổi tri thức công khai.
-4. Thực hiện quy trình cập nhật mã, test, hợp đồng và tri thức liên quan trong cùng một vòng review.
-5. Dùng ví dụ Java để xác minh rằng hướng dẫn về quy tắc nghiệp vụ vẫn đúng sau khi thay đổi.
-6. Hạn chế tài liệu trùng lặp và chọn nguồn sự thật (*source of truth*) phù hợp với từng loại thông tin.
-7. Thiết kế tiêu chí hoàn thành, checklist và kiểm tra tự động nhằm phát hiện tài liệu lỗi thời.
-8. Đánh giá các tình huống cần cập nhật tài liệu trước, cùng lúc hoặc sau khi triển khai mà không làm người dùng nhận thông tin sai thời điểm.
+1. Explain why stale knowledge poses risks to correctness, readability, and cost of changing code.
+2. Distinguish **executable code**, **tests**, **API contracts**, **operational guides**, **usage docs**, and **design decision records**.
+3. Identify which changes require documentation updates and which do not alter public knowledge.
+4. Carry out a workflow updating code, tests, contracts, and related knowledge within the same review cycle.
+5. Use Java examples to verify that guidance on business rules remains accurate after changes.
+6. Curb duplicate docs and select an appropriate *source of truth* for each kind of information.
+7. Design completion criteria, checklists, and automated checks to catch stale documentation.
+8. Evaluate scenarios requiring doc updates before, simultaneous with, or after deployment without giving users info at the wrong time.
 
-## 2. “Tri thức” là gì trong một dự án phần mềm?
+## 2. What Is "Knowledge" in a Software Project?
 
-Tri thức ở đây là thông tin cần thiết để một người **hiểu và đưa ra hành động đúng** đối với phần mềm, không chỉ là câu chữ trong một thư mục tài liệu.
+Knowledge here means the information someone needs to **understand and take the right action** regarding the software—not merely prose stored in a docs folder.
 
-Một thay đổi mã có thể ảnh hưởng đến nhiều người đọc khác nhau:
+A code change can affect multiple distinct audiences:
 
-- **Người dùng API:** cần biết endpoint, tham số, lỗi, tính tương thích và cách chuyển phiên bản.
-- **Người bảo trì:** cần hiểu bất biến, ranh giới trách nhiệm, quy tắc nghiệp vụ và lý do của quyết định khó.
-- **Người kiểm thử:** cần biết tiêu chí chấp nhận, ví dụ đầu vào–đầu ra và trường hợp biên quan trọng.
-- **Người vận hành:** cần biết cấu hình, tín hiệu cảnh báo, cách khôi phục và những thao tác không an toàn.
-- **Nhóm sản phẩm hoặc hỗ trợ:** cần biết hành vi người dùng có thể quan sát và cách giải thích tình huống khác thường.
+- **API consumers:** need endpoints, parameters, errors, compatibility, and version-migration paths.
+- **Maintainers:** need invariants, responsibility boundaries, business rules, and rationale for difficult decisions.
+- **Testers:** need acceptance criteria, input–output examples, and critical boundary cases.
+- **Operators:** need configuration, alert signals, recovery steps, and unsafe actions to avoid.
+- **Product or support teams:** need user-observable behaviors and how to explain unusual scenarios.
 
-### 2.1. Những nơi tri thức thường tồn tại
+### 2.1. Where Knowledge Commonly Lives
 
-| Nơi chứa thông tin | Giỏi trả lời câu hỏi nào? | Khi nào cần kiểm tra cập nhật? |
+| Information Container | Best Answers Which Question? | When to Check for Updates? |
 | --- | --- | --- |
-| **Mã nguồn và tên có ý nghĩa** | Cơ chế đang được thực thi là gì? | Khi logic, tên, ranh giới hoặc hợp đồng trong mã đổi. |
-| **Test và fixture** | Hành vi nào được kiểm tra bằng ví dụ thực thi? | Khi yêu cầu, đầu vào hợp lệ, giá trị biên hoặc kết quả mong đợi đổi. |
-| **JavaDoc / hợp đồng thư viện** | Người gọi được phép làm gì; ngoại lệ và hậu điều kiện ra sao? | Khi API hoặc bảo đảm hành vi đổi. |
-| **Đặc tả API, schema** | Giao tiếp giữa các thành phần có hình dạng và quy tắc gì? | Khi request/response, trạng thái lỗi, version hoặc trường dữ liệu đổi. |
-| **Tài liệu sử dụng** | Người dùng phải thao tác thế nào và sẽ thấy kết quả gì? | Khi cách dùng hoặc quy tắc quan sát được đổi. |
-| **Runbook / tài liệu triển khai** | Thiết lập, giám sát, xử lý sự cố và rollback ra sao? | Khi cấu hình, hạ tầng, cảnh báo, bước vận hành hoặc điểm khôi phục đổi. |
-| **ADR / nhật ký quyết định** | Vì sao chọn phương án này; đã loại phương án nào? | Khi có quyết định kiến trúc mới hoặc thay thế quyết định cũ. |
-| **Release notes / migration guide** | Phiên bản mới thay đổi gì, người dùng cần làm gì? | Khi phát hành có tác động tới bên sử dụng hoặc người vận hành. |
+| **Source code and meaningful names** | What mechanism is being executed? | When logic, names, boundaries, or code contracts change. |
+| **Tests and fixtures** | Which behaviors are checked with executable examples? | When requirements, valid inputs, boundaries, or expected outcomes change. |
+| **Javadoc / library contracts** | What may callers do; what are exceptions and postconditions? | When APIs or behavioral guarantees change. |
+| **API specs, schemas** | What shape and rules govern cross-component communication? | When requests/responses, error states, versions, or fields change. |
+| **Usage documentation** | How must users interact and what results will they see? | When usage or observable rules change. |
+| **Runbooks / deployment docs** | How to configure, monitor, troubleshoot, and roll back? | When config, infra, alerts, ops steps, or recovery points change. |
+| **ADRs / decision logs** | Why was this option picked; which options were rejected? | When a new architectural decision occurs or supersedes an old one. |
+| **Release notes / migration guides** | What changed in the new version and what must users do? | When releases impact consumers or operators. |
 
-Mỗi nguồn có một nhiệm vụ. Không nên biến tất cả thành những bản sao của cùng một đoạn giải thích. Ví dụ, test có thể mô tả hành vi “đúng ngưỡng được miễn phí vận chuyển”, còn tài liệu hướng dẫn nói rõ ngưỡng được xác định dựa trên tiền hàng trước giảm giá. Hai loại bằng chứng **bổ sung** cho nhau.
+Each source has a specific role. Never turn them all into copies of the same explanation. For instance, tests can express "exact threshold receives free shipping", while guides clarify the threshold uses pre-discount merchandise totals. Both forms of evidence **complement** each other.
 
-### 2.2. Tri thức không chỉ nằm trong repository
+### 2.2. Knowledge Does Not Live Only in the Repository
 
-Một thông tin còn có thể nằm ở trang wiki, bảng điều hành, email thông báo, dashboard hoặc câu trả lời của nhóm hỗ trợ. Nếu nhóm chỉ cập nhật Markdown trong repository nhưng trang tài liệu được công bố vẫn hiển thị hợp đồng cũ, người dùng có thể tiếp tục nhận thông tin sai.
+Information may also live on wikis, dashboards, announcement emails, or support-team answer bases. If the team only updates Markdown inside the repository while the published documentation portal still shows the old contract, users continue receiving wrong information.
 
-Vì vậy, cần biết **nguồn tri thức mà người đọc thực sự sử dụng** và **quy trình xuất bản** của nguồn đó. Tài liệu đặt gần mã có thể dễ review hơn, nhưng không tự đồng nghĩa đã được phát hành đúng nơi.
+Hence, know **which knowledge sources readers actually consume** and **how those sources are published**. Keeping docs close to code aids reviewing, yet does not automatically ensure the published destination is updated.
 
-## 3. Tại sao cập nhật tài liệu cùng mã lại quan trọng?
+## 3. Why Updating Documentation With Code Matters
 
-### 3.1. Tài liệu lỗi thời tạo ra một phiên bản sự thật khác
+### 3.1. Stale Documentation Creates an Alternate Version of Truth
 
-Giả sử mã đã đổi từ điều kiện miễn phí vận chuyển “từ 500.000 trở lên” sang “từ 300.000 trở lên cho khách premium”, nhưng hướng dẫn tích hợp vẫn ghi chỉ có một ngưỡng 500.000. Các nhóm có thể:
+Suppose code changes free shipping from "500,000 upward" to "300,000 upward for premium customers", yet the integration guide still lists a single 500,000 threshold. Teams might:
 
-1. Dựng test theo quy tắc cũ rồi báo lỗi sai.
-2. Viết logic tính phí trùng lặp ở client và cho kết quả khác server.
-3. Giải thích sai cho khách hàng.
-4. Sửa “lỗi” trong mã vốn đang đúng theo yêu cầu mới.
+1. Build tests for the old rule and file false bug reports.
+2. Duplicate fee calculation logic in clients and diverge from the server.
+3. Give wrong explanations to customers.
+4. "Fix" a supposed bug in code that was actually implementing the new requirement.
 
-Tài liệu không còn là công cụ hỗ trợ; nó đã trở thành **nguồn tạo sai lệch**.
+Documentation ceases to be an aid; it becomes **a source of errors**.
 
-### 3.2. Người viết mã biết bối cảnh nhất vào lúc thay đổi
+### 3.2. Code Authors Know Context Best at Edit Time
 
-Trong lúc sửa, nhóm đang nắm rõ yêu cầu, sự khác biệt trước–sau, các phương án đã cân nhắc và trường hợp biên. Sau vài tuần, lý do của một lựa chọn có thể khó nhớ hơn.
+While making edits, the team clearly grasps the requirement, before–after differences, considered options, and edge cases. Weeks later, the rationale behind a choice fades from memory.
 
-Cập nhật tri thức trong cùng vòng thay đổi giúp giữ lại phần ngữ cảnh đang có. Việc để một nhiệm vụ “bổ sung tài liệu sau” mà không có chủ sở hữu và thời hạn dễ tạo **nợ tài liệu**: có mã mới nhưng cách hiểu cũ vẫn lưu hành.
+Updating knowledge within the same change cycle captures available context. Leaving a "add docs later" task with no owner or deadline creates **documentation debt**: new code ships while old understanding keeps circulating.
 
-### 3.3. Cùng thay đổi không nhất thiết cùng thời điểm công bố
+### 3.3. Same Change Does Not Always Mean Same Publish Moment
 
-Quy trình kỹ thuật và thời điểm người dùng cần thấy thông tin **không luôn trùng nhau**:
+Engineering workflows and when users need to see information **do not always coincide**:
 
-- Với thay đổi nội bộ, có thể cập nhật tài liệu và mã trong cùng pull request.
-- Với API có giai đoạn chuyển tiếp, cần công bố hướng dẫn migration **trước khi** xóa hành vi cũ.
-- Với tính năng chưa bật, tài liệu có thể được chuẩn bị và review trước nhưng chỉ công bố khi tính năng sẵn sàng.
-- Với quy trình vận hành có bước chuyển hạ tầng, runbook cần phản ánh trạng thái thực tế của từng giai đoạn, tránh công bố quá sớm các thao tác chưa hoạt động.
+- For internal changes, docs and code can update in the same pull request.
+- For APIs with transition windows, migration guides must publish **before** removing old behavior.
+- For unreleased flag-gated features, docs can be prepared and reviewed early yet published only once the feature is ready.
+- For operational procedures spanning infra steps, runbooks must mirror each stage's actual state, avoiding publishing commands that do not work yet.
 
-Nguyên tắc là **cùng được quản lý trong một kế hoạch thay đổi có thể kiểm chứng**, không nhất thiết buộc mọi bản tài liệu được xuất bản cùng giây với bản mã.
+The principle is **managed together in a verifiable change plan**, not forcing every doc page to publish at the exact second code merges.
 
-## 4. Phân loại thay đổi để biết cần cập nhật tri thức nào
+## 4. Classifying Changes to Know Which Knowledge Needs Updating
 
-Một thay đổi nhỏ theo số dòng vẫn có thể có phạm vi thông tin rộng. Hãy đánh giá **hành vi và người sử dụng**, không chỉ kích thước diff.
+A tiny line-count diff can still have broad information reach. Judge by **behavior and audiences**, not diff size alone.
 
-| Loại thay đổi | Ví dụ | Nguồn tri thức nên kiểm tra |
+| Change Type | Example | Knowledge Sources to Check |
 | --- | --- | --- |
-| **Hành vi nghiệp vụ** | Đổi ngưỡng miễn phí hoặc điều kiện được hoàn tiền. | Tiêu chí chấp nhận, test biên, tài liệu người dùng, hướng dẫn hỗ trợ. |
-| **Hợp đồng API** | Đổi kiểu trường, cách phân trang, mã lỗi, tính bắt buộc của tham số. | Schema/OpenAPI, JavaDoc hoặc SDK, contract test, migration/release notes. |
-| **Cấu hình** | Thêm biến môi trường hoặc đổi giá trị mặc định. | Tài liệu triển khai, mẫu cấu hình, quy trình rollback, runbook. |
-| **Dữ liệu và schema** | Thêm cột bắt buộc, thay ý nghĩa trạng thái. | Migration guide, mô hình dữ liệu, quy trình khôi phục, test tích hợp. |
-| **Bảo mật và quyền truy cập** | Đổi quyền cần thiết để gọi endpoint. | Hướng dẫn dùng API, chính sách quyền, test phân quyền, thông báo liên quan. |
-| **Vận hành** | Đổi health check, alert, retry hoặc cơ chế sao lưu. | Runbook, dashboard, chỉ dẫn on-call, hướng dẫn triển khai. |
-| **Thiết kế / ranh giới module** | Tách một chính sách ra service khác. | ADR nếu là quyết định quan trọng, sơ đồ kiến trúc, trách nhiệm sở hữu. |
-| **Refactor giữ nguyên hành vi** | Đổi tên biến cục bộ, trích xuất helper private. | Kiểm tra JavaDoc, sơ đồ hoặc hướng dẫn có phụ thuộc chi tiết cũ không; có thể không cần thêm tài liệu nếu không ảnh hưởng. |
-| **Sửa lỗi** | Sửa điều kiện `>` thành `>=` tại đúng ngưỡng. | Test hồi quy, tài liệu nếu trước đó mô tả sai, release notes khi tác động người dùng. |
+| **Business behavior** | Changing free-shipping threshold or refund eligibility. | Acceptance criteria, boundary tests, user docs, support guides. |
+| **API contract** | Changing field types, pagination, error codes, parameter requiredness. | Schemas/OpenAPI, Javadoc or SDK, contract tests, migration/release notes. |
+| **Configuration** | Adding env vars or changing defaults. | Deployment docs, sample configs, rollback procedures, runbooks. |
+| **Data and schema** | Adding required columns, altering state meanings. | Migration guides, data models, recovery steps, integration tests. |
+| **Security and access control** | Changing permissions needed to call an endpoint. | API usage guides, auth policies, authorization tests, relevant notices. |
+| **Operations** | Changing health checks, alerts, retries, or backups. | Runbooks, dashboards, on-call guides, deployment instructions. |
+| **Design / module boundaries** | Extracting a policy into another service. | ADR if significant, architecture diagrams, ownership records. |
+| **Behavior-preserving refactor** | Renaming local variables, extracting private helpers. | Check if Javadoc, diagrams, or guides depended on old details; no new docs needed if unaffected. |
+| **Bug fix** | Fixing `>` to `>=` at threshold. | Regression tests, docs if previously wrong, release notes if user-facing. |
 
-Bảng này là **bộ gợi ý**, không phải ma trận bắt buộc cập nhật tất cả tài liệu mỗi lần. Một thay đổi chỉ tác động code nội bộ và không làm đổi bất kỳ hợp đồng nào có thể chỉ cần test và mô tả PR rõ ràng.
+This table is a **guide**, not a mandate to touch every document on every edit. An internal-only change altering zero contracts may only need tests and a clear PR description.
 
-## 5. Nhận diện “tri thức liên quan” thay vì viết tài liệu tràn lan
+## 5. Identify "Related Knowledge" Instead of Writing Docs Indiscriminately
 
-Có thể bắt đầu từ một câu hỏi:
+Start from one question:
 
-> “Nếu có người tiếp tục làm theo thông tin hiện có sau khi thay đổi được triển khai, họ có khả năng đưa ra quyết định sai không?”
+> "If someone keeps following existing information after this change deploys, could they make a wrong decision?"
 
-Nếu có, cần tìm nguồn thông tin đó và cập nhật hoặc đánh dấu phiên bản.
+If yes, locate that source and update or version-tag it.
 
-### 5.1. Ba lớp thông tin cần kiểm tra
+### 5.1. Three Information Layers to Check
 
-**Lớp 1 — Điều hệ thống cam kết.** Ví dụ: phương thức tính phí nhận số tiền không âm, API trả lỗi 400 khi tham số sai, tính năng có giới hạn phiên bản. Đây là hợp đồng mà người gọi dựa vào.
+**Layer 1 — What the system promises.** E.g. fee calculation accepts non-negative amounts, API returns 400 on invalid params, feature has version limits. This is the contract callers rely on.
 
-**Lớp 2 — Điều người bảo trì cần biết.** Ví dụ: tại sao phí vận chuyển dựa trên tổng tiền hàng **trước** giảm giá, tại sao hai thao tác phải ở cùng một transaction, hoặc tại sao có điều kiện tương thích lùi.
+**Layer 2 — What maintainers need to know.** E.g. why shipping uses subtotal **before** discounts, why two operations share a transaction, or why backward-compatibility aliases exist.
 
-**Lớp 3 — Điều người vận hành phải làm.** Ví dụ: cần bật feature flag ở môi trường nào, quy trình rollback, khi nào cache được refresh và cách phát hiện cấu hình chưa áp dụng.
+**Layer 3 — What operators must do.** E.g. which environments enable feature flags, rollback steps, when caches refresh, and how to spot unapplied config.
 
-Khi hành vi thay đổi, không nhất thiết cả ba lớp đều đổi. Nhưng phải **có chủ đích xem xét từng lớp**, không mặc định “đã viết unit test thì đã cập nhật đủ tri thức”.
+When behavior shifts, not all three layers necessarily change. Yet **deliberately inspect each layer**, rather than assuming "unit tests updated equals knowledge updated".
 
-### 5.2. Tránh chép lại mọi chi tiết dễ suy ra từ mã
+### 5.2. Avoid Transcribing Details Easily Inferred From Code
 
-Comment như sau ít giá trị:
+Comments like this add little value:
 
 ~~~java
 // Increase count by one
 count++;
 ~~~
 
-Người đọc đã thấy thao tác tăng đếm. Nếu business invariant là “mỗi giao dịch thành công chỉ được tăng số lượt sử dụng một lần”, thông tin ấy đáng được ghi rõ ở hợp đồng hoặc test; nó **không thể suy ra chắc chắn** chỉ từ một toán tử `++`.
+Readers already see the increment. If a business invariant states "each successful transaction may increment usage count only once", that belongs in contracts or tests; it **cannot be reliably deduced** from a `++` operator alone.
 
-Tài liệu tốt ưu tiên **mục đích, bảo đảm, ngoại lệ, giả định và cách sử dụng**, thay vì thuật lại từng dòng triển khai.
+Good docs prioritize **purpose, guarantees, exceptions, assumptions, and usage**, rather than narrating implementation lines.
 
-## 6. Ví dụ Java: đổi quy tắc vận chuyển và cập nhật tri thức cùng lúc
+## 6. Java Example: Changing Shipping Rules and Updating Knowledge Together
 
-Xét một cửa hàng có chức năng tính phí vận chuyển. Chính sách cũ:
+Consider a store with a shipping fee calculation feature. Old policy:
 
-> Mọi khách hàng có đơn từ 500.000 đơn vị tiền nhỏ nhất trở lên được miễn phí vận chuyển. Đơn thấp hơn chịu phí 30.000.
+> All customers with orders from 500,000 minor units upward get free shipping. Lower orders pay 30,000.
 
-Chính sách mới:
+New policy:
 
-> Khách **STANDARD** được miễn phí từ 500.000; khách **PREMIUM** được miễn phí từ 300.000. Ngưỡng được so với **tổng tiền hàng trước chiết khấu**. Phí cố định của đơn chưa đạt ngưỡng vẫn là 30.000.
+> **STANDARD** customers get free shipping from 500,000; **PREMIUM** customers get free shipping from 300,000. Thresholds compare against **merchandise subtotal before discounts**. The flat fee below threshold remains 30,000.
 
-Đây là **ví dụ giả định** để minh họa cập nhật tri thức, không phải chính sách áp dụng chung cho mọi hệ thống.
+This is a **hypothetical example** illustrating knowledge updates, not a universal policy.
 
-### 6.1. Phiên bản mã trước thay đổi
+### 6.1. Code Version Before the Change
 
 ~~~java
 final class ShippingFeeCalculatorBefore {
@@ -158,19 +158,19 @@ final class ShippingFeeCalculatorBefore {
 }
 ~~~
 
-Tài liệu cũ có thể ghi:
+Old documentation might read:
 
 ~~~markdown
-Phí vận chuyển:
-- Tổng tiền hàng từ 500.000 trở lên: miễn phí.
-- Tổng tiền hàng dưới 500.000: phí 30.000.
+Shipping fee:
+- Merchandise subtotal from 500,000 upward: free.
+- Merchandise subtotal below 500,000: 30,000 fee.
 ~~~
 
-Đối với phiên bản cũ, mô tả này hữu ích. Nhưng sau khi chính sách có thêm khách PREMIUM, nó không còn đầy đủ.
+For the old version, that description was helpful. Once the policy introduces PREMIUM tiers, it is no longer complete.
 
-### 6.2. Phiên bản mã sau thay đổi
+### 6.2. Code Version After the Change
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ~~~java
 import java.util.Objects;
@@ -219,7 +219,7 @@ final class ShippingFeeCalculator {
 }
 ~~~
 
-Cách gọi với chính sách minh họa:
+Calling with the illustrative policy:
 
 ~~~java
 var policy = new ShippingPolicy(500_000, 300_000, 30_000);
@@ -231,41 +231,41 @@ long premiumFee =
         calculator.calculate(400_000, CustomerTier.PREMIUM);  // 0
 ~~~
 
-Giờ hành vi không chỉ phụ thuộc số tiền mà còn phụ thuộc **hạng khách hàng**. Tài liệu cũ thiếu một đầu vào quyết định phí. Nếu client tiếp tục tự tính bằng một ngưỡng 500.000, nó có thể hiển thị phí không khớp backend.
+Now behavior depends not just on subtotal, but also on **customer tier**. The old docs lack an input that determines the fee. If clients keep estimating locally with a single 500,000 threshold, they will display fees mismatching the backend.
 
-### 6.3. Cập nhật tài liệu hành vi tại nguồn có thẩm quyền
+### 6.3. Updating Behavior Docs at the Authoritative Source
 
-Một đoạn tài liệu mới có thể được viết:
+Updated documentation might read:
 
 ~~~markdown
-## Quy tắc phí vận chuyển
+## Shipping Fee Rules
 
-Ngưỡng miễn phí được so với **tổng tiền hàng trước chiết khấu**,
-tính theo đơn vị tiền nhỏ nhất của hệ thống.
+Free-shipping thresholds are evaluated against **merchandise subtotal
+before discounts**, measured in the system's smallest currency unit.
 
-| Hạng khách hàng | Miễn phí khi tổng tiền hàng |
+| Customer Tier | Free Shipping Threshold |
 | --- | ---: |
-| STANDARD | Từ 500.000 trở lên |
-| PREMIUM | Từ 300.000 trở lên |
+| STANDARD | From 500,000 upward |
+| PREMIUM | From 300,000 upward |
 
-Nếu chưa đạt ngưỡng tương ứng, phí vận chuyển là 30.000.
+Below the corresponding threshold, the shipping fee is 30,000.
 
-- Tổng tiền hàng âm: dữ liệu không hợp lệ.
-- Tại **đúng ngưỡng**: miễn phí.
-- Các con số được cấu hình trong ShippingPolicy; không nhân bản
-  hằng số vào nhiều phần của ứng dụng.
+- Negative merchandise subtotal: invalid input.
+- At the **exact threshold**: free shipping.
+- Figures are configured in ShippingPolicy; do not duplicate
+  constants across multiple parts of the application.
 
-Ví dụ: tổng tiền hàng 400.000 → STANDARD trả 30.000,
-PREMIUM trả 0.
+Example: merchandise subtotal 400,000 → STANDARD pays 30,000,
+PREMIUM pays 0.
 ~~~
 
-Tài liệu này nêu **ý nghĩa nghiệp vụ** mà chữ ký một hàm chưa diễn đạt hết: sử dụng tổng trước chiết khấu, ngưỡng phân theo hạng, quy tắc đúng ngưỡng và đơn vị tiền.
+This documentation states **business semantics** not fully conveyed by a function signature: pre-discount totals, tier-based thresholds, exact-boundary inclusiveness, and currency units.
 
-Nếu các giá trị thực tế được thay bằng cấu hình tại thời gian chạy, không nên chép chúng vào một trang như thể chúng không bao giờ đổi. Có thể công bố **quy tắc lấy giá trị từ chính sách được quản lý**, kèm phiên bản hoặc thời gian hiệu lực, và giữ một nguồn sự thật cho các số đang áp dụng.
+If actual figures move to runtime configuration, do not copy hardcoded numbers into a page as if they never change. Publish **the rule that values come from managed policy**, with versions or effective dates, and maintain one source of truth for active numbers.
 
-### 6.4. Cập nhật test tại cùng ranh giới nghiệp vụ
+### 6.4. Updating Tests at the Same Business Boundaries
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -322,93 +322,93 @@ class ShippingFeeCalculatorTest {
 }
 ~~~
 
-Bộ test khẳng định các hành vi mô tả trong tài liệu. Nếu sau này ngưỡng hoặc đối tượng áp dụng đổi, nhóm cần xem xét **cả test và tài liệu**. Test không thay thế mô tả dành cho người dùng; ngược lại, tài liệu không tự thực thi để phát hiện hồi quy.
+The test suite confirms the behaviors described in docs. Later, if thresholds or tiers change, the team must review **both tests and documentation**. Tests do not replace user-facing descriptions; conversely, documentation cannot execute itself to catch regressions.
 
-### 6.5. Bản đồ tác động của thay đổi
+### 6.5. Change Impact Map
 
-| Thành phần | Cần xác minh điều gì? | Hành động thường phù hợp |
+| Artifact | What Must Be Verified? | Usually Appropriate Action |
 | --- | --- | --- |
-| Mã tính phí | Có nhận đúng hạng và tính đúng ở ngưỡng không? | Sửa logic và hợp đồng gọi. |
-| Unit test | Có ca STANDARD/PREMIUM tại sát ngưỡng không? | Cập nhật bảng test. |
-| API hoặc SDK nếu có tham số hạng | Bên gọi có cần truyền thêm trường; giá trị mặc định là gì? | Cập nhật schema, contract test, hướng dẫn migration. |
-| Tài liệu nghiệp vụ | Ngưỡng mới và ý nghĩa “trước chiết khấu” đã rõ chưa? | Cập nhật hướng dẫn tại nguồn có thẩm quyền. |
-| Cấu hình và vận hành | Ai quản lý chính sách, cách rollback khi sai? | Cập nhật hướng dẫn cấu hình/runbook nếu cần. |
-| Giao diện người dùng | Giá hiển thị có dùng cùng nguồn quyết định? | Kiểm tra thông báo hoặc tài liệu cho người dùng. |
-| Release notes | Thay đổi có tác động người sử dụng phiên bản mới không? | Thông báo thay đổi và thời điểm hiệu lực phù hợp. |
+| Fee calculation code | Receives tier properly and computes right at thresholds? | Update logic and calling contract. |
+| Unit tests | Has STANDARD/PREMIUM cases right around thresholds? | Update test cases. |
+| API or SDK if adding tier parameter | Must callers send a new field; what is default? | Update schema, contract tests, migration guides. |
+| Business documentation | Are new thresholds and "pre-discount" meaning clear? | Update guide at authoritative source. |
+| Config and operations | Who manages policy; how to roll back if wrong? | Update config guide/runbook if needed. |
+| User interface | Does displayed price use the same decision source? | Check UI notices or user documentation. |
+| Release notes | Does change affect consumers of the new version? | Announce change and effective timing appropriately. |
 
-**Giới hạn của ví dụ:** nó chỉ trình bày một phép tính trong bộ nhớ. Chưa có API, database, cơ chế thanh toán hoặc cập nhật chính sách trong production. Những mục ở bảng là **điểm cần đánh giá**, không phải tuyên bố hệ thống minh họa đã có các thành phần ấy.
+**Limitation of the example:** it presents only an in-memory calculation. No API, database, payment flow, or production policy update exists yet. Table rows are **review checkpoints**, not claims that the illustrative system contains those components.
 
-## 7. Vì sao “đã cập nhật test” chưa đủ?
+## 7. Why "Tests Were Updated" Is Not Enough
 
-Test là tài liệu **có thể thực thi** cho những hành vi cụ thể. Chúng có giá trị lớn khi giữ lại ca biên và lỗi hồi quy, nhưng có một số giới hạn:
+Tests are **executable documentation** for concrete behaviors. They excel at guarding boundaries and preventing regressions, yet have limitations:
 
-- Người sử dụng API không nhất thiết có quyền truy cập hoặc hiểu bộ test của service.
-- Test ở mức đơn vị không mô tả đầy đủ định dạng giao tiếp, quyền truy cập hoặc yêu cầu tương thích.
-- Test có thể bỏ sót nguyên nhân thiết kế: “tại sao ngưỡng dựa trên tổng trước chiết khấu?”.
-- Test không hướng dẫn người trực ca cách xác minh triển khai, phát hiện cấu hình sai hoặc khôi phục.
-- Test cũng có thể sai oracle nếu yêu cầu chưa được xác nhận.
+- API consumers may lack access to or struggle to read a service's internal test suite.
+- Unit tests do not fully describe wire formats, access permissions, or compatibility rules.
+- Tests may omit design rationale: "why are thresholds based on pre-discount totals?".
+- Tests do not tell on-call operators how to verify deployments, spot misconfigs, or recover.
+- Tests can also suffer from wrong oracles if requirements were unconfirmed.
 
-Ngược lại, một tài liệu dài nhưng không có test hồi quy có thể nhanh chóng lệch khỏi mã.
+Conversely, lengthy docs without regression tests quickly drift from code.
 
-**Kết hợp hữu ích:** hợp đồng diễn đạt *điều phải đúng*, test cung cấp ví dụ thực thi để phát hiện sai lệch, và mô tả quyết định giải thích *vì sao lựa chọn đó tồn tại*.
+**Effective combination:** contracts state *what must hold*, tests supply executable examples catching drift, and decision notes explain *why the choice exists*.
 
-### 7.1. Không biến test thành bản sao giòn của triển khai
+### 7.1. Do Not Turn Tests Into Brittle Mirrors of Implementation
 
-Một test chỉ xác minh rằng `calculate` gọi private helper tên `getThreshold` sẽ dễ vỡ khi refactor, dù phí trả về không đổi. Test nên ưu tiên **hành vi quan sát được**: ở đúng ngưỡng PREMIUM có được miễn phí hay không, và đầu vào sai được xử lý như đã cam kết hay không.
+A test verifying only that `calculate` calls a private helper named `getThreshold` breaks easily during refactoring, even if the returned fee stays identical. Tests should prioritize **observable behavior**: whether PREMIUM gets free shipping at its threshold, and whether invalid inputs are handled as promised.
 
-Tương tự, tài liệu không nên ghi chi tiết thứ tự gọi các helper private nếu người dùng không cần dựa vào đó.
+Likewise, docs should not record call sequences of private helpers if consumers do not depend on them.
 
-## 8. Quản lý nguồn sự thật và tránh sao chép thông tin dễ lỗi thời
+## 8. Managing Sources of Truth and Avoiding Fragile Duplication
 
-Một hệ thống có thể chứa ba bản quy tắc phí vận chuyển:
+A system could hold three copies of shipping rules:
 
-1. Hằng số trong source Java.
-2. Cấu hình môi trường production.
-3. Bảng số trong wiki.
+1. Constants in Java source.
+2. Production environment config.
+3. A numbers table in a wiki.
 
-Nếu cả ba đều được chỉnh thủ công, sớm muộn chúng có thể khác nhau. **Cập nhật “cùng mã” không có nghĩa sao chép cùng con số vào càng nhiều nơi càng tốt.**
+If all three are edited manually, sooner or later they diverge. **Updating "alongside code" does not mean copying the same numbers into as many places as possible.**
 
-### 8.1. Phân biệt nguồn sự thật theo loại dữ liệu
+### 8.1. Distinguish Sources of Truth by Data Type
 
-Không có một file duy nhất là nguồn sự thật cho mọi khía cạnh:
+No single file is the source of truth for every aspect:
 
-| Thông tin | Nguồn nên có trách nhiệm chính |
+| Information | Primary Accountable Source |
 | --- | --- |
-| Giá trị chính sách đang hiệu lực tại môi trường | Cấu hình/chính sách được quản lý theo quy trình và phiên bản. |
-| Cách tính và các bất biến của thuật toán | Mã nguồn cùng hợp đồng và test phù hợp. |
-| Hình dạng API công khai | Đặc tả API/schema có quản lý phiên bản. |
-| Lý do chọn một kiến trúc | ADR hoặc bản ghi quyết định được quản lý. |
-| Cách triển khai và khôi phục | Runbook có chủ sở hữu vận hành. |
-| Cách người dùng sử dụng tính năng | Tài liệu người dùng được công bố đúng phiên bản. |
+| Active policy values in an environment | Config/policy managed with workflow and versioning. |
+| Calculation logic and algorithm invariants | Source code with matching contract and tests. |
+| Public API shape | Versioned API spec/schema. |
+| Rationale behind architectural choices | Managed ADR or decision record. |
+| Deployment and recovery procedures | Runbooks with operational owners. |
+| How users use a feature | Version-accurate published user docs. |
 
-Điều quan trọng là người đọc biết **nơi nào có thẩm quyền đối với câu hỏi họ đang hỏi**.
+What matters is readers knowing **which place holds authority for the question they are asking**.
 
-### 8.2. Ưu tiên tạo dẫn xuất có kiểm soát khi có thể
+### 8.2. Prefer Controlled Derivation When Possible
 
-Nếu API schema là nguồn có thẩm quyền, tài liệu tham chiếu API có thể được **sinh từ schema** để giảm sai lệch thủ công. Nếu một bảng cấu hình cần hiển thị ra cổng quản trị, có thể lấy dữ liệu từ chính nguồn cấu hình thay vì chép bảng vào nhiều nơi.
+If an API schema is authoritative, API reference docs can be **generated from the schema** to reduce manual drift. If a config table must display in an admin portal, pull data straight from the config source rather than copying tables across pages.
 
-Tuy vậy, nội dung tự động sinh không tự giải thích **ý định nghiệp vụ** hoặc **lý do của quyết định**. Tài liệu mô tả hành vi, tình huống sử dụng và cảnh báo quan trọng vẫn cần được soạn hoặc xác nhận có chủ đích.
+Still, auto-generated content cannot explain **business intent** or **decision rationale**. Guides covering behavior, usage scenarios, and critical warnings still need intentional authoring or confirmation.
 
-### 8.3. Khi phải lặp lại thông tin, hãy đặt quy tắc đồng bộ
+### 8.3. When Repetition Is Unavoidable, Set Sync Rules
 
-Không phải lúc nào cũng tránh được việc lặp lại: release notes có thể cần tóm tắt thay đổi đã xuất hiện trong hướng dẫn API; bài đào tạo có thể cần một ví dụ độc lập.
+Repetition cannot always be eliminated: release notes must summarize changes already in API guides; training lessons need self-contained examples.
 
-Khi đó, nên:
+When repeating:
 
-- Dẫn đến nguồn thẩm quyền nếu người đọc cần thông tin mới nhất.
-- Nêu phiên bản và thời gian hiệu lực của ví dụ.
-- Có người chịu trách nhiệm rà soát khi hợp đồng đổi.
-- Hạn chế chép nguyên bảng cấu hình dài vào nhiều trang.
-- Kiểm tra các bản sao quan trọng trong quy trình phát hành.
+- Link to the authoritative source if readers need latest details.
+- State the version and effective date of examples.
+- Assign someone to review when contracts change.
+- Avoid copying long config tables onto multiple pages.
+- Verify critical copies during the release process.
 
-## 9. Cập nhật JavaDoc và comment khi hợp đồng đổi
+## 9. Updating Javadoc and Comments When Contracts Change
 
-### 9.1. JavaDoc cần nói rõ thứ người gọi dựa vào
+### 9.1. Javadoc Must Clarify What Callers Depend On
 
-Với một API được dùng bởi nhiều nhóm, JavaDoc có thể mô tả:
+For an API shared across teams, Javadoc can state:
 
 ~~~java
-// Ví dụ về vị trí JavaDoc trên một giao diện minh họa.
+// Example showing Javadoc placement on an illustrative interface.
 interface ShippingFeeContract {
     /**
      * Calculates the shipping fee for a merchandise subtotal and customer tier.
@@ -427,13 +427,13 @@ interface ShippingFeeContract {
 }
 ~~~
 
-Đây là **ví dụ trình bày JavaDoc trên một giao diện**, không phải đề xuất tạo thêm interface chỉ để viết tài liệu. Với thiết kế `ShippingFeeCalculator` ở mục 6, ta có thể đặt phần JavaDoc tương tự trực tiếp trên phương thức `calculate` thật. Mục tiêu là ghi rõ hợp đồng mà người gọi cần, không tạo bản triển khai giả hoặc thêm tầng trừu tượng không có nhu cầu.
+This is an **example of Javadoc on an interface**, not a recommendation to create extra interfaces solely to host docs. In the `ShippingFeeCalculator` design from section 6, you can place matching Javadoc directly on the real `calculate` method. The goal is documenting the contract callers need, not inventing dummy implementations or unnecessary abstraction layers.
 
-JavaDoc có ích vì nó nằm gần giao diện mà người bảo trì sẽ đọc. Nhưng nếu một hằng số ngưỡng thay đổi qua cấu hình, nên mô tả **quy tắc áp dụng** thay vì khẳng định giá trị cứng không còn ổn định.
+Javadoc helps because it sits close to the interface maintainers read. Yet if a threshold constant changes via configuration, describe the **applicable rule** rather than hardcoding a value that will not stay fixed.
 
-### 9.2. Comment “vì sao” quan trọng hơn comment “làm gì”
+### 9.2. "Why" Comments Matter More Than "What" Comments
 
-Ví dụ:
+Example:
 
 ~~~java
 // Evaluate free shipping before applying discounts because the
@@ -443,58 +443,58 @@ long threshold = tier == CustomerTier.PREMIUM
         : policy.standardFreeFromCents();
 ~~~
 
-Comment giải thích một quyết định dễ bị hiểu sai nếu người sau chỉ nhìn biểu thức. Nhưng comment cũng cần được review khi chính sách đổi. Một comment sai nằm sát mã có thể gây hại hơn không có comment.
+A comment explaining a decision prevents misunderstandings when someone later looks only at the expression. Yet comments must also be reviewed when policies change. A wrong comment sitting next to code harms more than having no comment.
 
-### 9.3. Không biến comment thành kho lưu trữ lịch sử
+### 9.3. Do Not Turn Comments Into History Logs
 
-Không nên thêm chuỗi chú thích kiểu “2023 sửa A, 2024 sửa B, 2025 sửa lại A” vào mọi phương thức. Lịch sử Git, issue hoặc ADR là nơi phù hợp hơn cho bối cảnh thay đổi lâu dài khi thông tin đó thực sự cần giữ.
+Do not prepend comment chains like "2023 fixed A, 2024 fixed B, 2025 reverted to A" to every method. Git history, issues, or ADRs are better homes for long-term change context when genuinely worth preserving.
 
-Trong mã, ưu tiên **hợp đồng đang đúng tại hiện tại** và những lý do không thể tự suy ra dễ dàng.
+Inside code, prioritize **the contract true right now** and non-obvious reasons.
 
-## 10. Ghi lại quyết định thiết kế khi đánh đổi có ý nghĩa
+## 10. Recording Design Decisions When Trade-Offs Matter
 
-Một số thay đổi không chỉ đổi hành vi mà còn tạo **quyết định khó đảo ngược**: dùng cache với chính sách invalidation, chuyển từ API đồng bộ sang bất đồng bộ, chọn mô hình lưu trạng thái hay ranh giới module.
+Some changes do more than alter behavior—they create **hard-to-reverse decisions**: caching with invalidation policies, switching from sync to async APIs, choosing state storage models, or setting module boundaries.
 
-Trong trường hợp đó, một *Architecture Decision Record (ADR)* ngắn có thể giúp người sau hiểu không chỉ phương án đã chọn, mà còn **những điều kiện khiến phương án ấy hợp lý**.
+In those cases, a short *Architecture Decision Record (ADR)* helps future readers understand not just the selected option, but **conditions making it reasonable**.
 
-Ví dụ về nội dung ADR:
+Example ADR content:
 
 ~~~markdown
-# Quyết định: dùng chính sách vận chuyển theo hạng khách hàng
+# Decision: Use tier-based shipping fee policy
 
-Trạng thái: Được chấp nhận cho phiên bản đang phát triển
+Status: Accepted for the version under development
 
-## Bối cảnh
-Ngưỡng miễn phí khác nhau giữa STANDARD và PREMIUM.
-Quy tắc phải nhất quán ở mọi nơi sử dụng phí vận chuyển.
+## Context
+Free-shipping thresholds differ between STANDARD and PREMIUM.
+Rules must remain consistent everywhere shipping fees are computed.
 
-## Quyết định
-Dùng ShippingPolicy để chứa các ngưỡng và phí cố định;
-ShippingFeeCalculator chọn ngưỡng theo CustomerTier.
+## Decision
+Use ShippingPolicy to hold thresholds and flat fee;
+ShippingFeeCalculator selects the threshold based on CustomerTier.
 
-## Phương án đã cân nhắc
-- Nhân bản logic ở từng client.
-- Tạo một rule engine tổng quát ngay từ đầu.
-- Dùng một chính sách tập trung và phép tính đơn giản.
+## Options Considered
+- Duplicate logic in each client.
+- Build a general-purpose rule engine upfront.
+- Use one centralized policy and simple calculation.
 
-## Lý do
-Nhu cầu hiện tại có hai biến thể rõ ràng; một rule engine
-tổng quát chưa có bằng chứng cần thiết.
+## Rationale
+Current needs have two clear variants; a general rule engine
+lacks sufficient justification yet.
 
-## Hệ quả
-Phải quản lý nguồn cấu hình chính sách và cập nhật test
-cho từng hạng khách hàng khi chính sách đổi.
+## Consequences
+Must manage the policy configuration source and update tests
+for each customer tier when policies change.
 ~~~
 
-ADR không cần liệt kê mọi dòng code, không thay thế JavaDoc hay test và không nên được viết cho mỗi lần đổi tên biến. Giá trị của nó là lưu **quyết định, lựa chọn khác và hậu quả** khi các thông tin ấy có khả năng tiếp tục ảnh hưởng tới kiến trúc trong tương lai.
+ADRs do not list every line of code, do not replace Javadoc or tests, and should not be written for variable renames. Their value lies in preserving **decisions, alternatives, and consequences** when those details continue influencing architecture ahead.
 
-Nếu một quyết định cũ bị thay thế, cần ghi rõ trạng thái đã bị thay thế và dẫn tới quyết định mới, tránh xóa lịch sử khiến người sau không hiểu vì sao hệ thống từng có cấu trúc hiện tại.
+When an old decision is replaced, mark it superseded and link to the new decision rather than erasing history and leaving future readers puzzled why the current structure exists.
 
-## 11. API và tương thích: tri thức phải đến được bên sử dụng
+## 11. APIs and Compatibility: Knowledge Must Reach Consumers
 
-Một thay đổi có thể rất nhỏ trong service nhưng là thay đổi lớn với client.
+A change tiny inside a service can be huge for clients.
 
-Giả sử API hiện nhận:
+Suppose an API currently accepts:
 
 ~~~json
 {
@@ -502,16 +502,16 @@ Giả sử API hiện nhận:
 }
 ~~~
 
-Và tính phí theo hạng khách hàng mới. Nếu phiên bản API mới yêu cầu trường `customerTier`, cần làm rõ:
+And adds tier-based shipping. If the new API version expects `customerTier`, clarify:
 
-- Trường mới có **bắt buộc** không?
-- Client cũ không gửi trường sẽ được xử lý ra sao?
-- Backend có thể xác định hạng khách hàng từ danh tính đã xác thực thay vì tin vào trường do client gửi không?
-- Mã lỗi nào được trả nếu giá trị không hợp lệ?
-- Có giai đoạn chuyển tiếp hoặc phiên bản API mới không?
-- Những client nào cần thay đổi trước khi triển khai?
+- Is the new field **required**?
+- How are older clients omitting the field handled?
+- Can the backend resolve customer tier from authenticated identity instead of trusting client-sent fields?
+- Which error code returns if the value is invalid?
+- Is there a transition period or a new API version?
+- Which clients must update before rollout?
 
-Ví dụ hình dạng request mới, **chỉ để minh họa đặc tả**:
+Example new request shape, **for spec illustration only**:
 
 ~~~json
 {
@@ -520,232 +520,231 @@ Ví dụ hình dạng request mới, **chỉ để minh họa đặc tả**:
 }
 ~~~
 
-**Lưu ý về bảo mật:** nếu quyền lợi premium được xác định từ hồ sơ phía server, API không nên tin ngay giá trị `customerTier` do client tự khai. Quy tắc xác minh danh tính và dữ liệu là một phần của hợp đồng, cần được giải thích và kiểm thử.
+**Security note:** if premium benefits come from server-side customer profiles, the API must not blindly trust client-asserted `customerTier` values. Identity and data verification rules are part of the contract and must be explained and tested.
 
-### 11.1. Khi có thay đổi phá tương thích
+### 11.1. When Breaking Compatibility Occurs
 
-Một kế hoạch phù hợp có thể gồm:
+A solid plan may include:
 
-1. Xác định các client hoặc service chịu ảnh hưởng.
-2. Công bố hướng dẫn migration và thời hạn hỗ trợ trước khi ngắt hành vi cũ nếu có thể.
-3. Cập nhật schema, ví dụ request/response và test hợp đồng.
-4. Tạo cơ chế tương thích lùi hoặc versioning khi cần.
-5. Triển khai theo thứ tự đã định và quan sát mức sử dụng phiên bản cũ.
-6. Đánh dấu tài liệu cũ là dành cho phiên bản cũ; tránh để nó trông như hướng dẫn hiện hành.
+1. Identifying affected clients or services.
+2. Publishing migration guides and sunset dates before cutting off old behavior when possible.
+3. Updating schemas, request/response examples, and contract tests.
+4. Providing backward compatibility or versioning when needed.
+5. Rolling out in defined stages and monitoring legacy version traffic.
+6. Marking legacy docs as version-specific so they do not look current.
 
-Đừng sửa tài liệu thành API mới rồi công bố như thể nó đã hoạt động trong khi production vẫn chạy API cũ. Ngược lại, không được triển khai hợp đồng mới mà bỏ mặc client dựa trên tài liệu cũ.
+Never edit docs to show the new API as active while production still runs the old API. Conversely, never deploy a new contract and abandon clients relying on old docs.
 
-## 12. Runbook, cấu hình và tri thức vận hành
+## 12. Runbooks, Configuration, and Operational Knowledge
 
-Một thay đổi mã có thể không thấy ở giao diện người dùng nhưng vẫn tác động trực tiếp đến on-call.
+A code change invisible in the UI can still directly affect on-call responders.
 
-Ví dụ: service bổ sung một cache chính sách có thể cần cập nhật:
+For example, adding a policy cache to a service may require updating:
 
-- Cấu hình TTL, kích thước tối đa, nguồn refresh.
-- Metric/cảnh báo cho cache miss hoặc lỗi refresh.
-- Cách xác định một node đang dùng phiên bản chính sách nào.
-- Quy trình tắt cache an toàn nếu nghi dữ liệu lỗi thời.
-- Cách khôi phục sau khi thay đổi cấu hình sai.
+- Config for TTL, max size, refresh source.
+- Metrics/alerts for cache misses or refresh errors.
+- How to check which policy version a node uses.
+- Safe procedure to disable caching if stale data is suspected.
+- Recovery steps after bad config changes.
 
-Một runbook hữu ích thường trả lời:
+A helpful runbook usually answers:
 
-| Câu hỏi vận hành | Ví dụ thông tin cần có |
+| Operational Question | Example Info Needed |
 | --- | --- |
-| Làm sao biết hệ thống bị ảnh hưởng? | Tên metric, dấu hiệu cảnh báo, tác động tới người dùng. |
-| Cách xác minh nguyên nhân? | Bước kiểm tra phiên bản/chính sách mà không cần truy cập bí mật. |
-| Bước xử lý an toàn? | Cách rollback cấu hình, cách tạm dừng tính năng và điều kiện cần xem lại. |
-| Điều gì **không nên** làm? | Không xóa dữ liệu đang được dùng; không tự chỉnh quota thủ công. |
-| Khi nào cần chuyển cấp? | Dấu hiệu vượt khả năng xử lý và người/nhóm chịu trách nhiệm. |
-| Làm sao biết đã khôi phục? | Bằng chứng hành vi, metric và test xác nhận. |
+| How do we know the system is impacted? | Metric names, alert signals, user impact. |
+| How to verify the cause? | Steps checking version/policy without accessing secrets. |
+| Safe remediation steps? | How to roll back config, toggle off features, and revisit triggers. |
+| What **must not** be done? | Do not delete active data; do not manually edit quotas. |
+| When to escalate? | Signs exceeding handling scope and responsible person/team. |
+| How to confirm recovery? | Behavioral evidence, metrics, and confirmation tests. |
 
-**Đừng ghi credential hoặc token thật vào runbook** chỉ để giúp người mới thao tác nhanh. Tài liệu nên chỉ dẫn tới cơ chế cấp quyền và quản lý bí mật thích hợp.
+**Never put real credentials or tokens in runbooks** just to speed up onboarding. Docs should point to proper authorization and secrets management tools.
 
-### 12.1. Một thay đổi vận hành có thể cần tài liệu trước khi mã chạy
+### 12.1. Operational Changes May Need Docs Before Code Runs
 
-Nếu rollout yêu cầu người vận hành tạo một cấu hình hoặc thực hiện migration trước, hướng dẫn nên được review và sẵn sàng trước bước triển khai có phụ thuộc. Điều quan trọng là ghi rõ **thứ tự, điều kiện an toàn và phương án khôi phục**.
+If a rollout requires operators to create config or run migrations beforehand, guides should be reviewed and ready prior to dependent deployment steps. Clearly state **ordering, safety preconditions, and recovery plans**.
 
-## 13. Quy trình đồng bộ tri thức theo vòng đời của một thay đổi
+## 13. Knowledge Sync Workflow Across a Change Lifecycle
 
-### 13.1. Trước khi viết mã: xác định hợp đồng và nơi sẽ đổi
+### 13.1. Before Coding: Identify Contracts and What Will Change
 
-Khi nhận yêu cầu, có thể ghi một bảng tác động ngắn:
+Upon receiving a requirement, jot down a brief impact tree:
 
 ~~~text
-Yêu cầu mới
+New requirement
     |
-    +-- Hành vi nào thay đổi?
-    +-- Ai dùng/kiểm thử/vận hành hành vi đó?
-    +-- Nguồn tri thức hiện tại ở đâu?
-    +-- Có thay đổi tương thích, cấu hình hoặc dữ liệu không?
-    +-- Bằng chứng nào xác nhận hành vi mới?
+    +-- Which behavior changes?
+    +-- Who uses / tests / operates that behavior?
+    +-- Where does current knowledge live?
+    +-- Any compatibility, config, or data changes?
+    +-- What evidence verifies the new behavior?
 ~~~
 
-Mục tiêu không phải mở một đợt viết tài liệu lớn. Chỉ cần xác định **đầu ra tri thức nào bị ảnh hưởng** và ai chịu trách nhiệm cập nhật.
+The goal is not kicking off a massive writing project—simply spotting **which knowledge outputs are impacted** and who owns updating them.
 
-### 13.2. Trong lúc triển khai: cập nhật mã và nguồn tri thức cùng một vòng review
+### 13.2. During Implementation: Update Code and Knowledge in the Same Review Cycle
 
-Một quy trình dễ áp dụng:
+An easy-to-follow workflow:
 
-1. Chuyển yêu cầu thành tiêu chí chấp nhận, gồm những trường hợp biên.
-2. Sửa mã và thêm/chỉnh test cho hành vi được cam kết.
-3. Cập nhật JavaDoc, schema, hướng dẫn hoặc runbook đã bị ảnh hưởng.
-4. Liên kết các thay đổi trong PR để reviewer thấy được **mã–test–tài liệu** cùng mô tả một quy tắc.
-5. Chỉ rõ tài liệu nào chưa thể công bố cho tới khi tính năng được bật hoặc phiên bản được phát hành.
-6. Nếu có giai đoạn migration, ghi thời điểm và chủ sở hữu của từng bước.
+1. Translate requirements into acceptance criteria, including boundary cases.
+2. Edit code and add/update tests for committed behavior.
+3. Update affected Javadoc, schemas, guides, or runbooks.
+4. Link changes in the PR so reviewers see **code–tests–docs** describing one unified rule.
+5. Note which docs cannot publish until feature activation or release.
+6. If migration phases exist, record timing and owners for each step.
 
-Trường hợp tài liệu ở ngoài repository có quy trình riêng, PR có thể kèm một liên kết đến bản thảo hoặc nhiệm vụ xuất bản được theo dõi. Đừng đánh dấu hoàn tất nếu người dùng vẫn chỉ thấy hướng dẫn cũ mà không có kế hoạch cập nhật rõ.
+When external docs follow separate processes, attach a link to the draft or tracked publishing task in the PR. Do not mark work complete if users still see only old guidance without a clear update plan.
 
-### 13.3. Trong review: kiểm tra tính nhất quán, không chỉ lỗi chính tả
+### 13.3. During Review: Check Consistency, Not Just Spelling
 
-Reviewer có thể đối chiếu:
+Reviewers can verify:
 
-- Những con số và điều kiện biên có khớp giữa test, mã và tài liệu không?
-- Input/output mới có được giải thích bằng cùng tên và đơn vị không?
-- Ví dụ tài liệu có thực sự hoạt động với phiên bản đang đề cập không?
-- Hợp đồng lỗi, quyền truy cập và thời gian hiệu lực có được nêu không?
-- Lý do cho một quyết định bất thường đã được ghi ở nơi thích hợp chưa?
-- Người vận hành có thể làm đúng theo runbook sau rollout không?
-- Có tài liệu cũ nào cần cập nhật, ghi version hoặc đánh dấu không còn hiện hành không?
+- Do numbers and boundaries match across tests, code, and docs?
+- Are new inputs/outputs explained with consistent names and units?
+- Do doc examples genuinely work on the referenced version?
+- Are error contracts, permissions, and effective timing stated?
+- Is rationale for unusual decisions recorded in the right place?
+- Can operators follow the runbook accurately post-rollout?
+- Do any legacy docs need updating, version-tagging, or archiving notices?
 
-Review kiểu này biến tài liệu thành **một thành phần có thể kiểm chứng của thay đổi**, thay vì phụ lục chỉ được kiểm tra sau cùng.
+This review turns documentation into **a verifiable part of the change**, rather than an afterthought checked last.
 
-### 13.4. Sau triển khai: xác nhận thông tin thực sự đã đến người đọc
+### 13.4. After Deployment: Confirm Information Reached Readers
 
-Nếu tài liệu được xuất bản ở cổng web hoặc portal, cần xác nhận phiên bản hiển thị là phiên bản đúng. Với những thay đổi có migration, theo dõi việc client hoặc nhóm vận hành đã chuyển đổi hay chưa.
+If docs publish on a web portal, verify the right version appears live. For changes involving migrations, monitor whether clients or ops teams have transitioned.
 
-Nếu có sai lệch giữa hướng dẫn và thực tế phát hành, cần sửa cả hai mặt: **nguồn nội dung** và **kênh công bố**. Một bản Markdown đúng trong Git không giúp người đọc nếu họ đang được dẫn tới trang cũ.
+If discrepancies arise between guides and live releases, fix both sides: **source content** and **publishing channel**. Accurate Markdown sitting in Git helps nobody if readers are routed to a stale portal page.
 
-## 14. Tự động hóa để giảm tài liệu lỗi thời
+## 14. Automation to Reduce Stale Documentation
 
-Không phải mọi loại tri thức đều kiểm tra tự động được, nhưng có thể kiểm soát một số sai lệch phổ biến.
+Not every kind of knowledge can be automated, yet common drift patterns can be guarded.
 
-| Kiểm tra | Mục đích | Giới hạn |
+| Check | Purpose | Limitation |
 | --- | --- | --- |
-| Build ví dụ Java trong tài liệu | Phát hiện cú pháp/API đã thay đổi. | Biên dịch được chưa chứng minh ví dụ đúng với nghiệp vụ. |
-| Chạy doctest hoặc executable snippets | So sánh đầu ra và xử lý các ví dụ có thể chạy. | Chỉ với những ví dụ được đưa vào bộ chạy. |
-| Sinh tài liệu tham chiếu từ schema | Giảm khác biệt giữa hợp đồng kỹ thuật và trang tham chiếu. | Không thay phần giải thích mục đích và đánh đổi. |
-| Contract test giữa producer/consumer | Phát hiện khác biệt hình dạng hoặc bảo đảm API. | Không thay thế mọi luồng người dùng. |
-| Link checker | Tìm liên kết hỏng và mục đích tham chiếu không còn tồn tại. | Link còn hoạt động chưa chứng minh nội dung đúng. |
-| Kiểm tra mẫu cấu hình | Phát hiện khóa cấu hình thiếu hoặc không còn được hỗ trợ. | Giá trị mẫu đúng cú pháp chưa chắc an toàn cho production. |
-| Lint tài liệu / kiểm tra heading | Giữ cấu trúc dễ đọc và hỗ trợ xuất bản. | Không xác minh ý nghĩa nghiệp vụ. |
-| Checklist PR / CODEOWNERS | Nhắc người có trách nhiệm xem tác động tri thức. | Có thể thành hình thức nếu không đọc nội dung. |
+| Build Java examples in docs | Detects syntax/API shifts. | Compiling does not prove business correctness. |
+| Run doctests or executable snippets | Compares outputs and executes runnable samples. | Covers only wired samples. |
+| Generate reference docs from schemas | Reduces drift between technical contracts and reference pages. | Does not replace purpose and trade-off explanations. |
+| Producer/consumer contract tests | Catches shape or API guarantee mismatches. | Does not replace all end-to-end user journeys. |
+| Link checker | Finds broken links and missing targets. | Working links do not prove content accuracy. |
+| Config sample checks | Finds missing or unsupported config keys. | Syntactically valid samples may not be production-safe. |
+| Doc linting / heading checks | Keeps structure readable and publishable. | Does not verify business meaning. |
+| PR checklists / CODEOWNERS | Reminds accountable reviewers to check knowledge impact. | Can degrade into checkbox theater if unread. |
 
-### 14.1. Chọn kiểm tra có tỷ lệ giá trị/chi phí hợp lý
+### 14.1. Pick Checks With Good Value-to-Cost Ratios
 
-Một dự án nhỏ không nhất thiết cần hệ thống xuất bản phức tạp. Bắt đầu bằng **tài liệu ở gần nơi thay đổi, checklist ngắn và reviewer hiểu hợp đồng**. Khi số lượng client, phiên bản và tài liệu tăng, tự động hóa build ví dụ, contract test hoặc xuất bản từ schema có thể đáng đầu tư hơn.
+Small projects rarely need elaborate publishing pipelines. Start with **docs near changes, short checklists, and contract-aware reviewers**. As clients, versions, and docs scale up, automating example builds, contract tests, or schema-driven docs becomes worth the investment.
 
-### 14.2. Không dùng công cụ để thay thế người hiểu nghiệp vụ
+### 14.2. Never Use Tools to Substitute for Business Understanding
 
-Một ví dụ `shippingFee(500_000)` có thể biên dịch và chạy mà vẫn đưa ra phí sai nếu kỳ vọng bị viết nhầm. Công cụ kiểm tra sự nhất quán kỹ thuật; **người chịu trách nhiệm nghiệp vụ** cần xác nhận ý nghĩa của yêu cầu khi có thay đổi thực tế.
+An example `shippingFee(500_000)` can compile and run yet output the wrong fee if expectations were mistyped. Tools verify technical consistency; **business owners** must confirm requirement meaning on real changes.
 
-## 15. Các lỗi thường gặp khi quản lý tri thức
+## 15. Common Pitfalls in Knowledge Management
 
-### 15.1. Chỉ cập nhật code vì “test đã xanh”
+### 15.1. Updating Only Code Because "Tests Are Green"
 
-Test không giúp người dùng API hiểu tham số mới, không hướng dẫn triển khai và không giải thích lý do phải xử lý một nhánh đặc biệt.
+Tests do not teach API consumers new parameters, guide deployments, or explain why a special branch exists.
 
-**Cải thiện:** xác định những người đọc chịu tác động rồi cập nhật nguồn thông tin mà họ sử dụng.
+**Improvement:** identify impacted readers and update the information sources they use.
 
-### 15.2. Viết tài liệu sau nhiều tuần mà không có kế hoạch
+### 15.2. Deferring Docs Weeks Later With No Plan
 
-Thông tin quan trọng từ lúc làm thay đổi có thể bị quên; nhóm khác đã kịp dùng hướng dẫn cũ.
+Key context from edit time gets forgotten; other teams have already relied on old guides.
 
-**Cải thiện:** đưa cập nhật tri thức vào định nghĩa hoàn thành, hoặc có nhiệm vụ xuất bản được gắn trách nhiệm và điều kiện thời gian cụ thể khi việc xuất bản cần tách khỏi deploy.
+**Improvement:** include knowledge updates in the definition of done, or create tracked publishing tasks with clear owners and timing when publishing separates from deployment.
 
-### 15.3. Chép cùng con số vào nhiều nơi
+### 15.3. Copying the Same Numbers Into Many Places
 
-Mỗi bản sao là một nơi có thể lỗi thời. Một thay đổi cấu hình nhỏ trở thành cuộc tìm kiếm tất cả wiki và comment.
+Every copy is another place that can go stale. A small config change becomes a treasure hunt across wikis and comments.
 
-**Cải thiện:** định nghĩa nguồn sự thật theo loại thông tin; khi có bản sao bắt buộc, gắn version hoặc dẫn nguồn và kiểm tra đồng bộ.
+**Improvement:** define a source of truth per info type; where copies are unavoidable, version-tag or link to the source and check sync.
 
-### 15.4. Ghi lại cách làm, không ghi lý do
+### 15.4. Recording How Without Why
 
-Một sơ đồ cho thấy hai service giao tiếp nhưng không giải thích tại sao dùng hàng đợi thay vì lời gọi trực tiếp. Người bảo trì sau có thể “đơn giản hóa” mà vô tình phá yêu cầu chịu lỗi.
+A diagram shows two services talking yet fails to explain why a queue was chosen over direct calls. Future maintainers may "simplify" it and break fault tolerance.
 
-**Cải thiện:** ghi ràng buộc và đánh đổi trong ADR hoặc mô tả thiết kế khi có giá trị lâu dài.
+**Improvement:** capture constraints and trade-offs in ADRs or design docs when carrying long-term value.
 
-### 15.5. Tài liệu quá chi tiết về triển khai private
+### 15.5. Over-Documenting Private Implementation Details
 
-Thay đổi helper private làm hàng chục trang tài liệu bị “sai” dù hành vi công khai không đổi.
+Changing a private helper turns dozens of doc pages "wrong" even though public behavior stayed identical.
 
-**Cải thiện:** mô tả hợp đồng và khái niệm ổn định; chỉ tài liệu hóa chi tiết nội bộ khi người bảo trì thật sự cần để sửa an toàn.
+**Improvement:** document stable contracts and concepts; document internals only when maintainers truly need them to edit safely.
 
-### 15.6. Không phân biệt phiên bản hiệu lực
+### 15.6. Failing to Distinguish Effective Versions
 
-Tài liệu mới xuất hiện trước khi feature flag bật, hoặc tài liệu cũ không được đánh dấu khiến client dùng nhầm.
+New docs appear before feature flags enable, or old docs lack deprecation markers, misleading clients.
 
-**Cải thiện:** ghi version, giai đoạn rollout và trạng thái hỗ trợ ở nơi người đọc có thể thấy.
+**Improvement:** mark versions, rollout phases, and support statuses where readers see them.
 
-### 15.7. Để tài liệu chứa thông tin nhạy cảm
+### 15.7. Letting Sensitive Info Leak Into Docs
 
-Tài liệu hướng dẫn triển khai có thể vô tình chứa token, thông tin khách hàng, chuỗi kết nối thật hoặc dữ liệu production sao chép.
+Deployment guides can accidentally hold tokens, customer data, real connection strings, or copied production data.
 
-**Cải thiện:** dùng ví dụ giả, cơ chế quản lý bí mật và quyền truy cập phù hợp; kiểm tra nội dung trước khi công bố.
+**Improvement:** use fake samples, proper secrets managers, and access controls; audit content before publishing.
 
-## 16. Bài tập tình huống: đổi API tạo đơn hàng
+## 16. Case Study: Changing an Order-Creation API
 
-Một hệ thống trước đây cho phép client gửi request tạo đơn hàng rồi nhận kết quả ngay. Nhóm phát triển chuyển sang xử lý bất đồng bộ vì xác nhận tồn kho mất nhiều thời gian. API mới trả một mã công việc; client phải truy vấn trạng thái để biết đơn đã tạo thành công hay thất bại.
+Previously, clients sent an order-creation request and received results immediately. The team switched to asynchronous processing because inventory confirmation takes considerable time. The new API returns a job ID; clients must poll status to learn whether the order succeeded or failed.
 
-Code backend và unit test đã được sửa; dashboard tải có cải thiện. Tuy nhiên, hướng dẫn API vẫn có ví dụ response chứa `orderId` ngay lập tức, còn runbook vẫn nói “nếu request trả thành công thì đơn đã được lưu”.
+Backend code and unit tests were updated; load dashboards improved. However, API guides still show sample responses containing an immediate `orderId`, and the runbook still states "if the request returns success, the order is saved".
 
-**Câu hỏi:**
+**Questions:**
 
-1. Những phát biểu nào trong tài liệu hiện đã sai?
-2. Những nhóm người dùng nào chịu ảnh hưởng?
-3. Cần cập nhật tối thiểu những nguồn tri thức nào?
-4. Có thể coi thay đổi đã hoàn thành khi backend hoạt động tốt nhưng client chưa biết cách truy vấn công việc không?
-5. Bằng chứng nào giúp kiểm tra tài liệu mới phù hợp hành vi thực tế?
+1. Which statements in current documentation are now wrong?
+2. Which user/consumer groups are affected?
+3. What is the minimum set of knowledge sources needing updates?
+4. Can the change be deemed complete if the backend works well yet clients do not know how to poll jobs?
+5. What evidence verifies the new documentation matches real behavior?
 
-**Gợi ý phân tích:**
+**Analysis hints:**
 
-- **Hợp đồng phản hồi đổi:** nhận mã công việc khác với nhận đơn đã hoàn tất. “Accepted” không được đồng nhất với “Completed” nếu nghiệp vụ không bảo đảm điều ấy.
-- **Client và vận hành đều bị ảnh hưởng:** client phải xử lý trạng thái đang chờ, timeout, thất bại và retry; on-call phải biết cách phân biệt queue backlog với lỗi tạo đơn.
-- **Tài liệu liên quan:** đặc tả API, ví dụ request/response, migration guide, trạng thái lỗi, contract test, runbook và release notes.
-- **Thời điểm thông báo quan trọng:** nếu thay đổi phá tương thích, cần chiến lược phiên bản hoặc giai đoạn chuyển tiếp, không nên để client cũ tự suy đoán.
-- **Bằng chứng:** test tích hợp luồng tạo đơn và truy vấn trạng thái, đối chiếu ví dụ tài liệu với môi trường thử, kiểm tra retry/idempotency và các điểm giám sát phù hợp.
+- **Response contract changed:** receiving a job ID differs from receiving a completed order. "Accepted" must never be equated with "Completed" unless business rules guarantee it.
+- **Both clients and operations are impacted:** clients must handle pending states, timeouts, failures, and retries; on-call responders must distinguish queue backlogs from order-creation failures.
+- **Related docs:** API specs, request/response samples, migration guides, error states, contract tests, runbooks, and release notes.
+- **Communication timing matters:** if breaking compatibility, provide versioning or transition windows rather than leaving old clients guessing.
+- **Evidence:** integration tests covering order submission and status polling, checking doc samples against staging environments, testing retry/idempotency, and appropriate monitoring points.
 
-Bài tập này minh họa rằng **sửa đúng thuật toán là chưa đủ** khi cách người khác sử dụng phần mềm cũng thay đổi.
+This exercise illustrates that **getting the algorithm right is not enough** when how others use the software also changes.
 
-## 17. Một checklist có thể dùng trong pull request
+## 17. A Pull Request Checklist You Can Use
 
-- [ ] Tôi đã xác định rõ hành vi, hợp đồng hoặc cách vận hành nào đổi.
-- [ ] Những nhóm người đọc chịu ảnh hưởng đã được nhận diện.
-- [ ] Test và tiêu chí chấp nhận phản ánh quy tắc mới, kể cả giá trị biên.
-- [ ] JavaDoc/comment ở ranh giới liên quan còn mô tả đúng hành vi.
-- [ ] API schema, ví dụ, SDK và contract test được cập nhật khi giao diện đổi.
-- [ ] Hướng dẫn người dùng và nhóm hỗ trợ phản ánh đúng quy tắc có thể quan sát.
-- [ ] Cấu hình, migration và runbook được cập nhật nếu có thay đổi vận hành.
-- [ ] Quyết định kiến trúc quan trọng có ghi bối cảnh, lựa chọn và hệ quả khi cần.
-- [ ] Không sao chép cùng một giá trị động vào nhiều nguồn khó đồng bộ.
-- [ ] Tài liệu và mã dùng cùng thuật ngữ, đơn vị, trạng thái và phạm vi phiên bản.
-- [ ] Các đoạn ví dụ quan trọng đã được kiểm tra theo cách phù hợp.
-- [ ] Tài liệu không chứa mật khẩu, token hoặc dữ liệu khách hàng thật.
-- [ ] Nếu tài liệu xuất bản sau deploy, có chủ sở hữu, thời điểm và điều kiện rõ.
-- [ ] Tài liệu cũ đã được cập nhật, gắn version hoặc đánh dấu không còn hiện hành khi cần.
-- [ ] Reviewer có thể đối chiếu mã–test–tài liệu và giải thích nhất quán hành vi mới.
-- [ ] Nếu không cập nhật tài liệu, có lý do rõ rằng thay đổi không ảnh hưởng tri thức mà người khác cần dựa vào.
+- [ ] I clearly identified which behavior, contract, or operational step changed.
+- [ ] Affected reader groups were identified.
+- [ ] Tests and acceptance criteria reflect new rules, including boundary values.
+- [ ] Javadoc/comments at relevant boundaries still accurately describe behavior.
+- [ ] API schemas, examples, SDKs, and contract tests are updated when interfaces change.
+- [ ] User guides and support team docs reflect accurate observable rules.
+- [ ] Configuration, migrations, and runbooks are updated when operations change.
+- [ ] Important architectural decisions record context, alternatives, and consequences when needed.
+- [ ] Dynamic values are not copied into multiple hard-to-sync places.
+- [ ] Docs and code use consistent terminology, units, states, and version scopes.
+- [ ] Critical examples were verified in an appropriate way.
+- [ ] Docs contain no passwords, tokens, or real customer data.
+- [ ] If docs publish post-deploy, owners, timing, and conditions are clear.
+- [ ] Legacy docs were updated, version-tagged, or marked non-current as needed.
+- [ ] Reviewers can cross-check code–tests–docs and explain the new behavior consistently.
+- [ ] If no doc update was made, there is a clear reason why the change affects no relied-upon knowledge.
 
-## 18. Quy tắc thực hành: thay đổi nhỏ thì cập nhật đúng mức
+## 18. Practical Rule: Small Changes Get Proportional Updates
 
-Không phải mọi diff đều cần một tài liệu mới. Khi đổi tên biến, format hoặc tối ưu nội bộ **không đổi hành vi và không đổi ranh giới**, việc xác minh tài liệu hiện tại vẫn đúng có thể là đủ.
+Not every diff needs a new document. When renaming variables, formatting, or internal optimizations **preserve behavior and boundaries**, confirming existing docs remain accurate can suffice.
 
-Ngược lại, một thay đổi chỉ một ký tự từ `>=` sang `>` có thể thay hợp đồng về ngưỡng, làm sai hướng dẫn nghiệp vụ. **Tác động tới tri thức không tỷ lệ trực tiếp với số dòng sửa.**
+Conversely, a one-character edit from `>=` to `>` can alter threshold contracts and invalidate business guides. **Knowledge impact is not proportional to lines changed.**
 
-Có thể dùng nguyên tắc ba mức:
+A three-tier rule helps:
 
-| Mức tác động | Cách xử lý phù hợp |
+| Impact Level | Appropriate Handling |
 | --- | --- |
-| **Không đổi tri thức người khác dựa vào** | Xác nhận tài liệu hiện tại vẫn đúng; không thêm tài liệu vô ích. |
-| **Đổi hành vi hoặc hợp đồng cục bộ** | Cập nhật test, JavaDoc hoặc tài liệu liên quan tại nguồn có trách nhiệm. |
-| **Đổi cách tích hợp, triển khai hoặc vận hành** | Lập kế hoạch tài liệu, migration, thông báo và thời điểm phát hành tương ứng. |
+| **No relied-upon knowledge changed** | Confirm existing docs remain accurate; avoid pointless doc churn. |
+| **Local behavior or contract changed** | Update tests, Javadoc, or related docs at accountable sources. |
+| **Integration, deployment, or operations changed** | Plan matching documentation, migrations, notices, and release timing. |
 
-Mục tiêu là **tài liệu đủ đúng và dễ duy trì**, không phải tối đa hóa số trang.
+The goal is **accurate, easy-to-maintain documentation**, not maximizing page counts.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Cập nhật tri thức cùng thay đổi mã liên quan** là một thực hành bảo vệ tính đúng đắn và khả năng bảo trì. Mã mới mà hướng dẫn, test, hợp đồng hoặc runbook vẫn mô tả cách cũ sẽ tạo ra các phiên bản sự thật mâu thuẫn, khiến người khác sửa sai chỗ hoặc vận hành sai cách.
+**Updating knowledge alongside related code changes** is a practice protecting correctness and maintainability. Shipping new code while guides, tests, contracts, or runbooks still describe old ways creates conflicting versions of truth, leading others to fix the wrong places or operate unsafely.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, hãy bắt đầu từ tác động thật của thay đổi: **ai cần biết điều gì để sử dụng, kiểm thử, sửa và vận hành hệ thống an toàn?** Sau đó cập nhật đúng nguồn tri thức, kiểm tra tính nhất quán với hành vi thực thi và đưa việc review/phát hành tài liệu vào vòng đời thay đổi.
+In **CODE_QUALITY_FUNDAMENTALS**, start from a change's real impact: **who needs to know what to use, test, modify, and operate the system safely?** Then update the right knowledge sources, verify consistency against executed behavior, and embed doc review/publishing into the change lifecycle.
 
-Một dự án đáng tin cậy không chỉ có mã chạy đúng hôm nay, mà còn có **tri thức đủ chính xác để người tiếp theo hiểu vì sao mã đúng, nhận ra khi nào nó đổi và tiếp tục thay đổi một cách an toàn**.
-
+A reliable project does not merely have code running right today—it also holds **knowledge accurate enough for the next person to understand why it works, spot when it changes, and continue evolving it safely**.

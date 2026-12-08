@@ -1,86 +1,86 @@
-# Đóng nửa kết nối và xử lý đầu vào đã kết thúc
+# Half-Closure and Handling Ended Input
 
-Trong chương **Channel và vòng đời** của mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, một kết nối TCP có thể **ngừng truyền dữ liệu theo một chiều nhưng vẫn tiếp tục truyền ở chiều còn lại**. Hiện tượng đó gọi là **đóng nửa kết nối** (*TCP half-close*, *half-closure*). Khi viết client/server bất đồng bộ với Netty, cần phân biệt việc **đầu vào đã kết thúc** với việc **toàn bộ Channel đã đóng**: hai tình huống này không có cùng ý nghĩa và không nên được xử lý bằng cùng một callback.
+In the **Channel and Lifecycle** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module, a TCP connection can **stop transmitting data in one direction while continuing to transmit in the other**. That phenomenon is called **TCP half-close** (*half-closure*). When writing asynchronous clients/servers with Netty, you must distinguish **input has ended** from **the entire Channel has closed**: these two situations do not mean the same thing and should not be handled with the same callback.
 
-Ví dụ, client gửi hết một tập dữ liệu, thông báo rằng sẽ không gửi byte nào thêm, nhưng **vẫn muốn chờ server tính toán và trả kết quả**. TCP hỗ trợ quy trình này thông qua việc đóng riêng chiều gửi. Phía server có thể tiếp nhận thông báo đầu vào đã kết thúc, hoàn tất xử lý dữ liệu đã đọc, ghi phản hồi và chỉ đóng hẳn kết nối sau khi gửi xong.
+For example, a client sends an entire dataset, signals that it will send no more bytes, yet **still wants to wait for the server to compute and return a result**. TCP supports this workflow by closing only the send direction. The server can receive notice that input ended, finish processing already-read data, write the reply, and only close the connection entirely after sending finishes.
 
-Bài học tập trung vào `ChannelOption.ALLOW_HALF_CLOSURE`, `ChannelInputShutdownEvent`, TCP FIN, thứ tự xử lý inbound/outbound, ví dụ Java/Netty 4.x, quản lý thời hạn và tài nguyên. Những nguyên tắc về `EventLoop`, `ChannelPipeline`, codec, `ByteBuf`, reference counting, backpressure, TLS và `EmbeddedChannel` vẫn áp dụng khi sử dụng half-close.
+This lesson focuses on `ChannelOption.ALLOW_HALF_CLOSURE`, `ChannelInputShutdownEvent`, TCP FIN, inbound/outbound processing order, Java/Netty 4.x examples, and deadline and resource management. Principles regarding `EventLoop`, `ChannelPipeline`, codecs, `ByteBuf`, reference counting, backpressure, TLS, and `EmbeddedChannel` continue to apply when using half-close.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying, you can:
 
-1. Giải thích sự khác nhau giữa **đóng chiều gửi**, **đóng chiều nhận** và **đóng toàn bộ kết nối TCP**.
-2. Mô tả quan hệ giữa TCP FIN, EOF ở Java và sự kiện `ChannelInputShutdownEvent` trong Netty.
-3. Biết vì sao Netty thường đóng Channel khi gặp EOF nếu **chưa bật** half-closure.
-4. Cấu hình `ALLOW_HALF_CLOSURE` đúng cho accepted child Channel, theo dõi sự kiện đầu vào kết thúc và gửi phản hồi sau khi đã nhận FIN.
-5. Phân biệt `channelReadComplete`, `channelInactive`, `isActive` và sự kiện input shutdown.
-6. Thiết kế framing, timeout, quota, backpressure và giải phóng `ByteBuf` cho phiên truyền dữ liệu kết thúc bằng EOF.
-7. Kiểm thử half-close bằng TCP socket thật; hiểu giới hạn của kiểm thử handler bằng `EmbeddedChannel`.
+1. Explain the difference between **closing the send direction**, **closing the receive direction**, and **closing the entire TCP connection**.
+2. Describe the relationship between TCP FIN, Java EOF, and Netty's `ChannelInputShutdownEvent`.
+3. Know why Netty typically closes the Channel upon encountering EOF when half-closure is **not enabled**.
+4. Configure `ALLOW_HALF_CLOSURE` properly on accepted child Channels, listen for the input-ended event, and send a reply after receiving FIN.
+5. Distinguish `channelReadComplete`, `channelInactive`, `isActive`, and input-shutdown events.
+6. Design framing, timeouts, quotas, backpressure, and `ByteBuf` release for data sessions terminated by EOF.
+7. Test half-close with real TCP sockets; understand the limits of testing handlers with `EmbeddedChannel`.
 
-## 2. TCP có hai chiều dữ liệu độc lập
+## 2. TCP Has Two Independent Data Directions
 
-TCP là kết nối **full-duplex**: hai phía có thể gửi và nhận dữ liệu đồng thời. Một bên có thể ngừng **gửi** mà không cần ngừng **nhận**. Trong Java cổ điển, `Socket.shutdownOutput()` đóng chiều gửi; `Socket.shutdownInput()` đóng chiều nhận; còn `Socket.close()` đóng toàn bộ socket.
+TCP is a **full-duplex** connection: both sides can send and receive data concurrently. One side can stop **sending** without stopping **receiving**. In classic Java, `Socket.shutdownOutput()` closes the send direction; `Socket.shutdownInput()` closes the receive direction; and `Socket.close()` closes the entire socket.
 
-Giả sử client đã gửi đầy đủ request:
+Suppose a client finished sending its complete request:
 
 ```mermaid
 sequenceDiagram
     participant C as TCP Client
     participant S as Netty TCP Server
-    C->>S: Dữ liệu request (nhiều phần)
-    C->>S: TCP FIN (không gửi thêm)
-    Note over C: Chiều gửi của client đã đóng
-    Note over S: Đầu vào từ client tới server kết thúc
-    S->>S: Xử lý dữ liệu đã nhận
+    C->>S: Request data (multiple chunks)
+    C->>S: TCP FIN (no more sending)
+    Note over C: Client's send direction is closed
+    Note over S: Input from client to server ended
+    S->>S: Process received data
     S-->>C: Response
-    S-->>C: FIN / đóng chiều gửi
-    Note over C: Client đọc response rồi gặp EOF
+    S-->>C: FIN / close send direction
+    Note over C: Client reads response then hits EOF
 ```
 
-**FIN chỉ thông báo kết thúc dòng byte theo một hướng.** Nếu client gửi FIN cho server, chiều **client → server** kết thúc; chiều **server → client** vẫn có thể truyền dữ liệu. FIN được sắp theo thứ tự trong dòng byte TCP, nên sau khi đọc hết những byte đã gửi trước FIN, phía nhận mới thấy kết thúc dòng dữ liệu.
+**FIN only signals the end of the byte stream in one direction.** If the client sends FIN to the server, the **client -> server** direction ends; the **server -> client** direction can still transmit data. FIN is ordered within the TCP byte stream, so the receiver only observes the end of the data stream after reading all bytes sent prior to FIN.
 
-| Thao tác ở client | Chiều client → server | Chiều server → client | Kết quả điển hình |
+| Client action | Client -> server direction | Server -> client direction | Typical outcome |
 | --- | --- | --- | --- |
-| Client tiếp tục kết nối bình thường | Có thể gửi | Có thể nhận | Giao tiếp hai chiều |
-| Client gọi `shutdownOutput()` | Không gửi thêm byte ứng dụng | Vẫn có thể nhận | Server nhận EOF ở chiều đọc, có thể tiếp tục trả lời |
-| Client gọi `shutdownInput()` | Vẫn có thể gửi | Client ngừng đọc ở phía ứng dụng | Không phải tín hiệu thông báo server rằng client đã gửi xong |
-| Client gọi `close()` | Kết thúc | Kết thúc | Toàn bộ socket của client được đóng; không còn dùng để đợi response |
-| Đường truyền bị reset/lỗi | Không đáng tin cậy | Không đáng tin cậy | Có thể nhận ngoại lệ/reset thay vì EOF bình thường |
+| Client stays normally connected | Can send | Can receive | Bidirectional communication |
+| Client calls `shutdownOutput()` | Sends no more application bytes | Can still receive | Server sees EOF on read side, can keep replying |
+| Client calls `shutdownInput()` | Can still send | Client stops reading at application level | Does not signal the server that client finished sending |
+| Client calls `close()` | Terminated | Terminated | Entire client socket closes; can no longer wait for response |
+| Connection reset / error | Unreliable | Unreliable | May receive exception/reset rather than graceful EOF |
 
-**Phân biệt FIN với RST:** FIN biểu đạt một kết thúc có trật tự của dòng byte theo hướng gửi; TCP RST báo tình trạng kết nối bị reset. Ở Java, đọc sau FIN thường trả về `-1` khi đã đọc hết dữ liệu; reset có thể tạo `IOException`/`SocketException`. Không được xem mọi IOException là “client đã gửi xong request một cách hợp lệ”.
+**Distinguishing FIN from RST:** FIN expresses an orderly end of the byte stream in the send direction; TCP RST indicates the connection was reset. In Java, reading after FIN usually returns `-1` once all data is consumed; a reset can throw `IOException`/`SocketException`. Never treat every IOException as "the client finished sending a valid request."
 
-### 2.1. Half-close là trạng thái ở tầng TCP, không phải quy tắc cho mọi giao thức
+### 2.1. Half-Close Is a TCP-Layer State, Not a Rule for Every Protocol
 
-TCP hỗ trợ half-close, nhưng một số giao thức ứng dụng hoặc thư viện chọn đóng luôn kết nối khi thấy EOF. Chẳng hạn, HTTP/1.1 thường xác định ranh giới body bằng `Content-Length` hoặc chunked framing; WebSocket có quy trình đóng ở tầng giao thức; TLS dùng cơ chế đóng phiên bảo mật như `close_notify`. **Không tự động sử dụng TCP FIN làm dấu kết thúc mọi HTTP request hoặc phiên TLS.**
+TCP supports half-close, yet some application protocols or libraries choose to close the whole connection upon seeing EOF. For instance, HTTP/1.1 typically determines body boundaries via `Content-Length` or chunked framing; WebSocket has a protocol-level closing handshake; TLS uses a security-session closing mechanism such as `close_notify`. **Do not automatically use TCP FIN as the end marker for every HTTP request or TLS session.**
 
-Half-close hữu ích khi thiết kế **giao thức TCP tùy biến** mà bên gửi có quyền thông báo “đã gửi xong toàn bộ input” và bên nhận chỉ trả kết quả sau đó. Tình huống này cần được quy định rõ trong protocol contract.
+Half-close is useful when designing **custom TCP protocols** where the sender may declare "all input has been sent" and the receiver responds afterward. This scenario must be explicitly specified in the protocol contract.
 
-## 3. EOF, input shutdown và đóng toàn bộ Channel trong Netty
+## 3. EOF, Input Shutdown, and Closing the Entire Channel in Netty
 
-Khi đọc socket TCP, Netty có thể gặp **EOF** sau khi đối tác đã gửi FIN và mọi byte trước FIN đã được tiêu thụ. Cách Netty phản ứng tùy cấu hình của Channel.
+When reading a TCP socket, Netty can encounter **EOF** after the peer sent FIN and all preceding bytes have been consumed. How Netty reacts depends on the Channel's configuration.
 
-### 3.1. Hành vi mặc định: đóng hẳn Channel
+### 3.1. Default Behavior: Fully Closing the Channel
 
-Với socket transport thông dụng của Netty 4.x, nếu **không bật** `ALLOW_HALF_CLOSURE`, khi nhận EOF từ phía đối tác, Netty thường đóng Channel. Pipeline có thể nhận `channelInactive()` và sau đó sự kiện deregistration tương ứng. Ứng dụng không nên phụ thuộc vào cơ hội ghi response mới **sau khi** đã xử lý EOF trong cấu hình này.
+In standard Netty 4.x socket transports, if `ALLOW_HALF_CLOSURE` is **not enabled**, upon receiving EOF from the peer, Netty typically closes the Channel. The pipeline can receive `channelInactive()` followed by the corresponding deregistration event. Applications should not depend on an opportunity to write new responses **after** EOF under this configuration.
 
 ```text
-Client gửi FIN
+Client sends FIN
     ↓
-Netty đọc đến EOF
+Netty reads to EOF
     ↓
 ALLOW_HALF_CLOSURE = false
     ↓
-Netty đóng Channel
+Netty closes Channel
     ↓
-channelInactive / dọn phiên
+channelInactive / session cleanup
 ```
 
-Hành vi này phù hợp với nhiều ứng dụng coi EOF là kết thúc toàn bộ phiên và không cần gửi thêm dữ liệu. Nhưng nếu giao thức yêu cầu “gửi xong request rồi chờ response”, đóng toàn bộ Channel quá sớm có thể làm mất cơ hội trả lời.
+This behavior suits many applications that treat EOF as the end of the entire session with no more data to send. However, if a protocol requires "finish sending request, then wait for response," closing the entire Channel prematurely can forfeit the chance to reply.
 
-### 3.2. Bật half-close: chỉ ngừng đầu vào
+### 3.2. Enabling Half-Close: Stop Only Input
 
-Bật tùy chọn trên **accepted child TCP Channel**:
+Enable the option on **accepted TCP child Channels**:
 
 ```java
 ServerBootstrap bootstrap = new ServerBootstrap()
@@ -90,78 +90,78 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     .childHandler(childInitializer);
 ```
 
-Đây là đoạn cấu hình minh họa; `bossGroup`, `workerGroup` và `childInitializer` được tạo ở ví dụ hoàn chỉnh phía dưới.
+This is an illustrative configuration snippet; `bossGroup`, `workerGroup`, and `childInitializer` are created in the complete example below.
 
-Khi input của child socket bị shutdown, Netty có thể phát **`ChannelInputShutdownEvent.INSTANCE`** đến pipeline qua `userEventTriggered(...)`, thay vì lập tức đóng toàn bộ Channel. Đầu ra vẫn có thể sử dụng để trả dữ liệu. Ứng dụng phải chủ động xác định khi nào gửi phản hồi cuối, đóng chiều gửi hoặc đóng toàn bộ kết nối.
+When the child socket's input shuts down, Netty can emit **`ChannelInputShutdownEvent.INSTANCE`** into the pipeline via `userEventTriggered(...)` instead of closing the whole Channel immediately. Output remains usable to return data. The application must actively decide when to send the final response, close the write side, or close the whole connection.
 
 ```mermaid
 flowchart TD
-    A["TCP child Channel đang active"] --> B{"Netty đọc tới EOF?"}
-    B -->|Chưa| C["channelRead, codec, business handler"]
+    A["TCP child Channel active"] --> B{"Netty reads EOF?"}
+    B -->|No| C["channelRead, codec, business handler"]
     C --> A
-    B -->|Có| D{"ALLOW_HALF_CLOSURE?"}
-    D -->|false| E["Đóng Channel<br/>channelInactive"]
+    B -->|Yes| D{"ALLOW_HALF_CLOSURE?"}
+    D -->|false| E["Close Channel<br/>channelInactive"]
     D -->|true| F["Input shutdown<br/>ChannelInputShutdownEvent"]
-    F --> G["Không chờ input mới<br/>vẫn có thể gửi outbound"]
-    G --> H["Hoàn tất xử lý và trả kết quả"]
-    H --> I["Đóng output hoặc đóng hẳn Channel"]
+    F --> G["No more new input expected<br/>can still send outbound"]
+    G --> H["Finish processing and reply"]
+    H --> I["Close output or close whole Channel"]
 ```
 
-**Lưu ý quan trọng:** `ALLOW_HALF_CLOSURE` là tùy chọn thuộc **socket Channel được accept**, vì vậy ở `ServerBootstrap` cần dùng `childOption(...)`, không chỉ `option(...)` cho parent `NioServerSocketChannel`. Trên TCP client dùng `Bootstrap`, option được áp dụng cho chính client Channel bằng `option(...)`.
+**Important note:** `ALLOW_HALF_CLOSURE` belongs to **accepted socket Channels**, so in `ServerBootstrap` use `childOption(...)`, not just `option(...)` on the parent `NioServerSocketChannel`. On a TCP client using `Bootstrap`, the option is applied to the client Channel itself via `option(...)`.
 
-Tùy transport, hệ điều hành và trạng thái lỗi, không phải mọi kiểu ngắt kết nối đều biến thành sự kiện input shutdown thành công. Nếu socket bị reset hoặc đóng vì lỗi, luồng xử lý có thể đi vào `exceptionCaught`/`channelInactive` thay vì đường half-close.
+Depending on transport, OS, and error conditions, not every disconnection turns cleanly into an input-shutdown event. If the socket resets or closes with an error, execution may enter `exceptionCaught`/`channelInactive` instead of the half-close path.
 
-### 3.3. Sự kiện nào thể hiện điều gì?
+### 3.3. Which Event Represents What?
 
-| Tín hiệu | Ý nghĩa | Có phải input EOF? |
+| Signal | Meaning | Is it input EOF? |
 | --- | --- | --- |
-| `channelRead(msg)` | Pipeline nhận message hoặc fragment đã được codec xử lý | **Không** |
-| `channelReadComplete()` | Hoàn tất một đợt đọc của Channel | **Không**; peer có thể gửi tiếp |
-| `ChannelInputShutdownEvent` | Netty báo chiều input của Channel đã shutdown | **Có thể là tín hiệu xử lý EOF** khi bật half-closure |
-| `channelInactive()` | Channel không còn active | **Không đồng nghĩa** chỉ đóng nửa kết nối |
-| `channelUnregistered()` | Channel không còn được đăng ký trên EventLoop | **Không** |
-| `ChannelFuture` của `writeAndFlush` | Kết quả thao tác ghi bất đồng bộ | **Không**; không xác nhận peer đã xử lý |
-| `SslHandshakeCompletionEvent` | Kết quả bắt tay TLS | **Không**; là sự kiện riêng ở tầng bảo mật |
+| `channelRead(msg)` | Pipeline received a message or codec-processed fragment | **No** |
+| `channelReadComplete()` | Completed one read pass on the Channel | **No**; peer can keep sending |
+| `ChannelInputShutdownEvent` | Netty reports the Channel's input direction shut down | **Can be the EOF handling signal** when half-closure is enabled |
+| `channelInactive()` | Channel is no longer active | **Not equivalent** to closing just half the connection |
+| `channelUnregistered()` | Channel is no longer registered on an EventLoop | **No** |
+| `writeAndFlush` `ChannelFuture` | Result of an asynchronous write operation | **No**; does not confirm peer processing |
+| `SslHandshakeCompletionEvent` | Result of TLS handshake | **No**; a separate security-layer event |
 
-Với half-closure, input đã ngừng nhưng Channel có thể vẫn `isOpen() == true` và `isActive() == true` tùy implementation. Do đó **không dùng riêng `isActive()` để quyết định “còn có thể đọc tiếp hay không”**. Nếu cần truy vấn trạng thái từng chiều trên một Channel hỗ trợ half-close, Netty có các API của `DuplexChannel` như `isInputShutdown()` và `isOutputShutdown()`. Trong logic nghiệp vụ, một cờ “đã nhận EOF” được cập nhật bởi đúng sự kiện cũng thường hữu ích.
+With half-closure, input has stopped yet the Channel may remain `isOpen() == true` and `isActive() == true` depending on implementation. Thus **never use `isActive()` alone to decide "can we still read more?"** To query per-direction state on a half-close-capable Channel, Netty provides `DuplexChannel` APIs such as `isInputShutdown()` and `isOutputShutdown()`. In business logic, an "EOF received" flag updated by the proper event is also frequently helpful.
 
-## 4. Thiết kế giao thức kết thúc đầu vào bằng EOF
+## 4. Designing a Protocol Whose Input Ends with EOF
 
-Có hai lớp ranh giới cần phân biệt:
+Two boundary layers must be distinguished:
 
-1. **Ranh giới thông điệp**: một request hoặc frame kết thúc ở đâu? Có thể dùng length-prefix hoặc newline.
-2. **Ranh giới toàn bộ đầu vào của phiên**: client còn gửi thêm thông điệp không? Có thể quy định FIN là dấu chấm hết của chuỗi request.
+1. **Message boundary**: where does a single request or frame end? Can use length-prefix or newline.
+2. **Whole-session input boundary**: will the client send any more messages? FIN can be defined as terminating the request sequence.
 
-Ví dụ giao thức đơn giản:
+Simple protocol example:
 
 ```text
-Client gửi:
+Client sends:
   apple\n
   banana\n
   cherry\n
   TCP FIN
 
-Server gửi:
+Server sends:
   echo: apple\n
   echo: banana\n
   echo: cherry\n
   total=3\n
-  (đóng kết nối)
+  (closes connection)
 ```
 
-Trong ví dụ, mỗi newline đánh dấu **kết thúc một frame**, còn FIN đánh dấu **không còn frame nào nữa**. Server có thể trả từng dòng echo khi nhận, sau đó gửi bản tổng kết `total=3` khi thấy EOF. Nếu client gửi một dòng dở dang không có newline rồi gửi FIN, server phải có chính sách rõ: từ chối frame thiếu dấu kết thúc, hoặc quy định dòng cuối có thể kết thúc bằng EOF với codec đặc biệt.
+In the example, each newline marks the **end of one frame**, while FIN marks **no more frames**. The server can echo each line as it arrives, then send the summary `total=3` when seeing EOF. If the client sends an incomplete line lacking a newline and then sends FIN, the server must have an explicit policy: reject the unterminated frame, or specify that the last line may terminate on EOF with a special codec.
 
-Không mặc định rằng `LineBasedFrameDecoder` sẽ tự đưa mọi phần còn lại trong buffer thành một frame hợp lệ khi gặp EOF. Nếu giao thức đòi xử lý phần dữ liệu dở dang, cần thiết kế decoder và cơ chế `decodeLast`/EOF thích hợp, hoặc chọn framing mà trạng thái cuối có thể kiểm tra chính xác.
+Do not assume `LineBasedFrameDecoder` automatically emits whatever remains in the buffer as a valid frame on EOF. If the protocol must handle trailing partial data, design an appropriate decoder and `decodeLast`/EOF handling, or pick framing whose terminal state can be checked cleanly.
 
-### 4.1. Vì sao không dựa vào `channelReadComplete`?
+### 4.1. Why Not Rely on `channelReadComplete`?
 
-Một lần đọc TCP có thể nhận một phần hoặc nhiều frame. `channelReadComplete()` chỉ phản ánh một **đợt đọc**, không phản ánh đầu kia đã đóng chiều gửi. Client có thể tiếp tục gửi dữ liệu sau hàng giây, nên việc tổng kết request trong `channelReadComplete` có nguy cơ xử lý thiếu đầu vào.
+One TCP read can receive a partial frame or multiple frames. `channelReadComplete()` only reflects a **read batch**, not that the other side closed its send direction. The client might continue sending seconds later, so finalizing requests inside `channelReadComplete` risks processing incomplete input.
 
-Ngược lại, một event EOF biểu thị đầu gửi đã thông báo kết thúc chiều dữ liệu tương ứng. Tuy nhiên, EOF **không thay** yêu cầu kiểm tra toàn vẹn của frame: server phải xác nhận không còn frame dở dang hoặc dữ liệu thừa trái giao thức.
+Conversely, an EOF event indicates the sender signaled the end of its corresponding data stream. However, EOF **does not replace** verifying frame integrity: the server must ensure no partial frames or stray trailing bytes violating the protocol remain.
 
-## 5. Ví dụ Netty 4.x: echo rồi tổng kết sau input shutdown
+## 5. Netty 4.x Example: Echo Then Summarize After Input Shutdown
 
-Chương trình sau là **TCP server** dùng Java NIO, chỉ bind `127.0.0.1:9094`. Mỗi client có một pipeline gồm decoder theo dòng, decoder/encoder UTF-8 và handler giữ bộ đếm riêng cho phiên. Bật `ALLOW_HALF_CLOSURE` để khi client gửi FIN, server **không đóng Channel ngay**, mà gửi một dòng tổng kết rồi chủ động đóng sau khi lệnh ghi hoàn tất.
+The program below is a **TCP server** using Java NIO, binding only `127.0.0.1:9094`. Each client gets a pipeline with a line-based frame decoder, UTF-8 decoder/encoder, and a handler holding a per-session counter. Enabling `ALLOW_HALF_CLOSURE` ensures that when the client sends FIN, the server **does not close the Channel immediately**, instead sending a summary line and proactively closing after the write completes.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -191,7 +191,7 @@ public final class HalfCloseEchoServer {
             Channel server = new ServerBootstrap()
                 .group(boss, workers)
                 .channel(NioServerSocketChannel.class)
-                // Quan trọng: áp dụng cho các accepted TCP child sockets.
+                // Important: applies to accepted TCP child sockets.
                 .childOption(ChannelOption.ALLOW_HALF_CLOSURE, true)
                 .childOption(ChannelOption.TCP_NODELAY, true)
                 .childHandler(new ChannelInitializer<SocketChannel>() {
@@ -207,7 +207,7 @@ public final class HalfCloseEchoServer {
                     }
                 })
                 .bind("127.0.0.1", 9094)
-                .sync()      // Được gọi trên main thread, không phải EventLoop.
+                .sync()      // Called on main thread, not EventLoop.
                 .channel();
 
             System.out.println("Listening on 127.0.0.1:9094");
@@ -227,7 +227,7 @@ public final class HalfCloseEchoServer {
         protected void channelRead0(
                 ChannelHandlerContext ctx, String line) {
             if (inputEnded) {
-                // Bảo vệ logic khỏi dữ liệu không mong đợi sau EOF.
+                // Guard logic against unexpected data after EOF.
                 return;
             }
 
@@ -243,13 +243,13 @@ public final class HalfCloseEchoServer {
                 throws Exception {
             if (event == ChannelInputShutdownEvent.INSTANCE) {
                 if (inputEnded) {
-                    return; // Phòng ngừa xử lý sự kiện trùng.
+                    return; // Guard against duplicate event handling.
                 }
 
                 inputEnded = true;
                 System.out.println("Input ended for " + ctx.channel().id());
 
-                // Đầu vào đã hết, nhưng chiều gửi phản hồi vẫn còn dùng được.
+                // Input is finished, yet outbound response path stays usable.
                 ctx.writeAndFlush("total=" + receivedLines + "\n")
                     .addListener(ChannelFutureListener.CLOSE);
                 return;
@@ -274,24 +274,24 @@ public final class HalfCloseEchoServer {
 }
 ```
 
-**Đọc code theo các điểm quan trọng:**
+**Reading the code by key points:**
 
-1. `.childOption(ChannelOption.ALLOW_HALF_CLOSURE, true)` bật half-close trên accepted TCP socket. Parent ServerChannel chỉ làm nhiệm vụ lắng nghe/accept.
-2. `LineBasedFrameDecoder(4096)` giới hạn độ dài dòng logic; `StringDecoder`/`StringEncoder` chuyển đổi UTF-8. Phần business handler nhận `String`, không thao tác trực tiếp trên inbound `ByteBuf`.
-3. `channelRead0` chạy khi đã có một frame hợp lệ, tăng bộ đếm và trả echo.
-4. `userEventTriggered` nhận `ChannelInputShutdownEvent.INSTANCE` khi Netty thông báo input đã shutdown. Đây là thời điểm **tổng kết toàn bộ input**, khác với `channelReadComplete`.
-5. `ctx.writeAndFlush("total=...")` gửi phản hồi cuối. `ChannelFutureListener.CLOSE` yêu cầu đóng Channel **sau khi future của thao tác ghi này hoàn tất**. Nhờ các lệnh ghi đã đưa vào outbound theo thứ tự trong cùng EventLoop, ta không đóng quá sớm ngay trong callback EOF.
-6. `channelInactive` xảy ra khi kết nối không còn active, còn input shutdown trước đó chỉ kết thúc một chiều của TCP. Hai tình huống có logic cleanup khác nhau.
+1. `.childOption(ChannelOption.ALLOW_HALF_CLOSURE, true)` enables half-close on accepted TCP sockets. The parent ServerChannel solely listens/accepts.
+2. `LineBasedFrameDecoder(4096)` limits logical line length; `StringDecoder`/`StringEncoder` handle UTF-8 conversion. The business handler receives `String` without operating directly on inbound `ByteBuf`s.
+3. `channelRead0` runs once a valid frame arrives, increments the counter, and echoes it back.
+4. `userEventTriggered` receives `ChannelInputShutdownEvent.INSTANCE` when Netty reports input shutdown. This is the point to **summarize all input**, distinct from `channelReadComplete`.
+5. `ctx.writeAndFlush("total=...")` sends the final reply. `ChannelFutureListener.CLOSE` asks to close the Channel **after this write's future finishes**. Because writes are queued onto outbound in order on the same EventLoop, we avoid closing prematurely right inside the EOF callback.
+6. `channelInactive` occurs when the connection ceases to be active, whereas the earlier input shutdown only terminated one direction of TCP. The two situations have distinct cleanup logic.
 
-**Phạm vi ví dụ:** Giao thức là line-based TCP và giả định client gửi các dòng **đầy đủ, kết thúc bằng newline** trước FIN. Mã chưa có giới hạn tổng số dòng/byte cho một phiên, timeout, xác thực, TLS, retry, điều tiết outbound khi client đọc chậm hay chính sách dành cho frame cuối không hoàn chỉnh. Một triển khai sản xuất phải bổ sung các bảo vệ đó.
+**Scope of the example:** The protocol is line-based TCP and assumes the client sends **complete, newline-terminated** lines before FIN. The code lacks total per-session line/byte caps, timeouts, authentication, TLS, retries, outbound throttling for slow-reading clients, and a policy for incomplete trailing frames. A production deployment must add those protections.
 
-**Không hiểu nhầm completion:** Listener của `writeAndFlush` báo trạng thái ghi ở tầng Netty; nó không chứng minh ứng dụng bên kia đã đọc hay ghi nhận `total=...`. Nếu cần xác nhận nghiệp vụ, phải định nghĩa ACK ở giao thức ứng dụng trước khi kết thúc phiên.
+**Do not misunderstand completion:** `writeAndFlush`'s listener reports write status at the Netty layer; it does not prove the remote application read or recorded `total=...`. If business confirmation is required, define an application-protocol ACK before ending the session.
 
-## 6. Java client: ngừng gửi nhưng tiếp tục đọc
+## 6. Java Client: Stop Sending Yet Continue Reading
 
-Để thử **half-close thực sự**, không chỉ dùng `socket.close()` sau khi gửi request: đóng toàn bộ socket có thể khiến client không còn đọc được phản hồi. Hãy dùng `shutdownOutput()` để chấm dứt chiều gửi, rồi giữ chiều nhận hoạt động.
+To test **true half-close**, do not simply call `socket.close()` after sending the request: closing the whole socket prevents the client from reading responses. Use `shutdownOutput()` to end the send direction while keeping the receive direction open.
 
-Client dùng Java tiêu chuẩn, không cần Netty:
+Client using standard Java, without needing Netty:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -312,10 +312,10 @@ public final class HalfCloseClient {
             out.write(request);
             out.flush();
 
-            // Gửi FIN ở chiều client -> server sau dữ liệu đã gửi.
+            // Send FIN on client -> server direction after written data.
             socket.shutdownOutput();
 
-            // Chiều server -> client vẫn có thể nhận dữ liệu.
+            // Server -> client direction can still receive data.
             InputStream in = socket.getInputStream();
             ByteArrayOutputStream response = new ByteArrayOutputStream();
             byte[] buffer = new byte[1024];
@@ -332,7 +332,7 @@ public final class HalfCloseClient {
 }
 ```
 
-Khi server và client hoạt động bình thường, output có thể là:
+When server and client run normally, the output can be:
 
 ```text
 echo: apple
@@ -341,25 +341,25 @@ echo: cherry
 total=3
 ```
 
-Các phản hồi echo có thể đã được server ghi trước khi client gửi FIN; `shutdownOutput()` chỉ thông báo không còn dữ liệu ở chiều gửi. `read()` trên client kết thúc bằng `-1` khi server đóng chiều gửi và mọi dữ liệu trước FIN đã được đọc.
+Echo replies may already have been written by the server before the client sent FIN; `shutdownOutput()` simply announces no further data on the send stream. Client `read()` terminates with `-1` once the server closes its send direction and all bytes preceding FIN are read.
 
-`socket.setSoTimeout(5_000)` chỉ giới hạn thời gian chờ của **các thao tác đọc** trên socket. Nó không phải deadline tổng cho phiên, timeout cho mọi lần ghi hoặc bảo đảm server phải hoàn tất trong 5 giây kể từ lúc bắt đầu. Nếu server treo hoặc không kết thúc response, client có thể bị `SocketTimeoutException` thay vì EOF.
+`socket.setSoTimeout(5_000)` only bounds the wait time of **read operations** on the socket. It is not a total session deadline, a timeout on writes, or a guarantee the server finishes within 5 seconds from start. If the server hangs or fails to finish the response, the client may get `SocketTimeoutException` instead of EOF.
 
-### 6.1. Vì sao dùng client thật thay vì chỉ gọi handler trực tiếp?
+### 6.1. Why Use a Real Client Instead of Invoking Handlers Directly?
 
-Half-close là hành vi của **socket TCP và kernel**. `EmbeddedChannel` có thể kiểm tra logic khi nhận một user event, nhưng không chứng minh rằng OS đã gửi FIN hay Netty transport đã chuyển nó thành event đúng cách. Test integration với `Socket.shutdownOutput()` kiểm chứng **đường đi từ FIN → Netty input shutdown → outbound response**.
+Half-close is behavior of **TCP sockets and the kernel**. `EmbeddedChannel` can test handler logic upon receiving a user event, yet cannot prove the OS sent FIN or that Netty transport translated it into the event properly. Integration testing with `Socket.shutdownOutput()` verifies the **path from FIN -> Netty input shutdown -> outbound response**.
 
-Trong bài thực hành, có thể quan sát bằng một TCP text client hỗ trợ gửi EOF theo **chiều gửi** mà vẫn giữ socket nhận phản hồi. Không nên giả định mọi chương trình `nc` hoạt động giống nhau khi gõ Ctrl+D: hành vi phụ thuộc phiên bản `nc` và chế độ stdin, nên Java client ở trên là cách thử có kiểm soát hơn.
+In labs, you can observe using a text TCP client capable of sending EOF on the **send stream** while keeping the socket open for replies. Never assume all `nc` programs behave identically on Ctrl+D: behavior depends on the `nc` variant and stdin mode, making the Java client above a more controlled test.
 
-## 7. Server cũng có thể chủ động đóng riêng chiều gửi
+## 7. Server Can Also Proactively Close Only Its Send Direction
 
-Half-close không chỉ dành cho client. Nếu server muốn thông báo **không còn gửi response** nhưng vẫn cho client gửi dữ liệu, server cũng có thể đóng riêng chiều outbound với API tương ứng trên loại Channel hỗ trợ song công (`DuplexChannel`).
+Half-close is not only for clients. If a server wants to announce **no more responses will be sent** while still letting the client send data, the server can also close just its outbound direction using the corresponding API on duplex-capable Channels (`DuplexChannel`).
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
-// Đây là một đoạn minh họa bên trong handler TCP.
-// Chỉ dùng khi Channel triển khai DuplexChannel và giao thức cho phép.
+// Illustrative snippet inside a TCP handler.
+// Use only when Channel implements DuplexChannel and the protocol allows it.
 DuplexChannel duplex = (DuplexChannel) ctx.channel();
 
 ctx.writeAndFlush("last response\n").addListener(future -> {
@@ -375,26 +375,26 @@ ctx.writeAndFlush("last response\n").addListener(future -> {
 });
 ```
 
-Cần import `io.netty.channel.socket.DuplexChannel` và xây dựng chính sách xử lý lifecycle đầy đủ. `shutdownOutput()` là thao tác bất đồng bộ ở Netty, khác với `Channel.close()` vốn đóng toàn bộ Channel. Sau khi server đóng chiều gửi, phía client đọc đến EOF nhưng server **vẫn có thể còn nhận** dữ liệu theo thiết kế giao thức và trạng thái socket.
+Import `io.netty.channel.socket.DuplexChannel` and build a complete lifecycle-handling policy. `shutdownOutput()` is an asynchronous operation in Netty, distinct from `Channel.close()` which closes the entire Channel. After the server closes its send direction, the client reads EOF while the server **can still receive** data per protocol design and socket state.
 
-Tuy nhiên, không nên áp dụng half-close một cách tùy ý khi giao thức đã quy định đóng toàn phiên, đặc biệt trên TLS hoặc HTTP/WebSocket. Việc tiếp tục đọc sau khi đã đóng chiều gửi cũng cần deadline và quota để ngăn giữ tài nguyên vô hạn.
+However, never apply half-close arbitrarily when a protocol dictates closing the full session, especially over TLS or HTTP/WebSocket. Continuing to read after closing outbound also requires deadlines and quotas to prevent holding resources indefinitely.
 
-## 8. Các trạng thái Channel trong lúc half-close
+## 8. Channel States During Half-Close
 
-Bốn trạng thái `open`, `registered`, `active` và `writable` phản ánh những khía cạnh khác nhau của Channel. **Không có cờ nào trong số đó một mình nói chính xác input đã kết thúc hay chưa.**
+The four states `open`, `registered`, `active`, and `writable` reflect different aspects of a Channel. **None of those flags alone tells you accurately whether input has ended.**
 
-| Thời điểm | `isOpen()` | `isRegistered()` | `isActive()` | Input / Output |
+| Point in time | `isOpen()` | `isRegistered()` | `isActive()` | Input / Output |
 | --- | --- | --- | --- | --- |
-| Child TCP vừa active | Thường true | Thường true | Thường true | Hai chiều đang hoạt động |
-| Sau khi nhận FIN và được phép half-close | Có thể vẫn true | Thường true | Có thể vẫn true | Input đã shutdown; output còn hoạt động |
-| Trong lúc gửi phản hồi cuối | Có thể true | Thường true | Có thể true | Không đọc thêm input; outbound vẫn đang ghi |
-| Sau khi đóng hoàn toàn | False | Thường false | False | Không còn sử dụng Channel |
+| TCP child just became active | Typically true | Typically true | Typically true | Both directions operating |
+| After receiving FIN with half-close allowed | May remain true | Typically true | May remain true | Input shut down; output still active |
+| While sending final reply | May remain true | Typically true | May remain true | No more input read; outbound still writing |
+| After closing completely | False | Typically false | False | Channel no longer usable |
 
-Các giá trị là mô tả **tình huống điển hình** của TCP Channel, không phải cam kết snapshot cố định cho mọi transport, mọi thread và mọi thời điểm. `isWritable()` không được đưa vào bảng vì nó còn tùy **write buffer, watermark và flow control**: input đã shutdown không tự biến outbound thành `unwritable`, và outbound writable không bảo đảm có thể ghi vô hạn.
+Values describe **typical scenarios** of a TCP Channel, not fixed snapshot guarantees across every transport, thread, and instant. `isWritable()` is omitted from the table because it also depends on **write buffers, watermarks, and flow control**: input shutting down does not automatically make outbound `unwritable`, and writable outbound does not guarantee unbounded writes.
 
-### 8.1. Không nhầm input shutdown với inactive
+### 8.1. Do Not Confuse Input Shutdown with Inactive
 
-Khi `ALLOW_HALF_CLOSURE=true`, có thể xảy ra:
+When `ALLOW_HALF_CLOSURE=true`, the following can happen:
 
 ```text
 channelActive
@@ -404,117 +404,117 @@ channelActive
     │
     ├── userEventTriggered(ChannelInputShutdownEvent)
     │        │
-    │        └── hoàn tất logic, writeAndFlush(response)
+    │        └── finish logic, writeAndFlush(response)
     │
-    ├── close sau phản hồi cuối
+    ├── close after final reply
     │
     ├── channelInactive
     └── channelUnregistered
 ```
 
-Đây là **luồng dễ gặp**, không phải thứ tự callback bất biến của tất cả transport/phiên bản. Nếu có exception, reset, close sớm hoặc handler riêng làm thay đổi pipeline, các callback có thể khác.
+This is a **common flow**, not an immutable callback order across all transports/versions. When exceptions, resets, early closes, or custom pipeline-altering handlers occur, callbacks may differ.
 
-`channelReadComplete` có thể xuất hiện giữa các sự kiện đọc; đừng dùng nó để thay cho `ChannelInputShutdownEvent`. Cũng đừng viết handler chỉ cleanup ở `channelInactive` nếu giao thức còn cần thực hiện **tổng kết sau EOF**.
+`channelReadComplete` may appear between read events; never substitute it for `ChannelInputShutdownEvent`. Also avoid writing a handler that only cleans up in `channelInactive` if the protocol must perform **summarization after EOF**.
 
-### 8.2. Handler có executor riêng cần lưu ý gì?
+### 8.2. What Must Handlers with Custom Executors Watch Out For?
 
-Trong pipeline mặc định, `userEventTriggered` và `channelRead` của cùng child Channel thường chạy trên EventLoop của Channel, nên biến `inputEnded` và `receivedLines` trong handler theo kết nối có thể cập nhật tuần tự.
+In the default pipeline, `userEventTriggered` and `channelRead` of the same child Channel normally run on the Channel's EventLoop, so per-connection fields `inputEnded` and `receivedLines` can be updated sequentially.
 
-Nếu handler được đăng ký với `EventExecutorGroup` khác, callback có thể chạy trên `ctx.executor()` thay vì I/O EventLoop. Nếu còn có các thread nghiệp vụ bên ngoài truy cập cùng state, cần chọn một **executor sở hữu state** hoặc có cơ chế đồng bộ hóa. Đừng giả định “state của Channel” tự động thread-safe với mọi đường truy cập.
+If a handler is registered with a separate `EventExecutorGroup`, callbacks may execute on `ctx.executor()` instead of the I/O EventLoop. If external business threads also access the same state, designate a single **state-owning executor** or apply synchronization. Never assume "Channel state" is automatically thread-safe across all access paths.
 
-## 9. Framing: EOF không cứu được frame dở dang
+## 9. Framing: EOF Cannot Rescue an Incomplete Frame
 
-TCP không giữ ranh giới message; đây là nguyên nhân gây lỗi phổ biến trong giao thức half-close.
+TCP does not preserve message boundaries; this is a common source of bugs in half-close protocols.
 
-### 9.1. Ví dụ length-prefix
+### 9.1. Length-Prefix Example
 
-Một giao thức có thể dùng **4 byte độ dài + N byte payload**, lặp lại nhiều lần rồi FIN:
+A protocol may use **4-byte length + N-byte payload**, repeated multiple times before FIN:
 
 ```text
 [Length=5][hello][Length=5][world][FIN]
 ```
 
-Khi nhận FIN, server phải xác định:
+When FIN arrives, the server must determine:
 
-- Đã đọc hết header chưa?
-- Nếu header báo N byte, đã nhận đủ N byte chưa?
-- Có byte thừa không thuộc frame hợp lệ không?
-- Tổng số frame/byte có vượt quota không?
+- Was the full header read?
+- If the header specifies N bytes, were all N bytes received?
+- Are there leftover bytes not belonging to a valid frame?
+- Did total frames/bytes exceed quota?
 
-Nếu FIN đến giữa một frame, đó là **request bị cắt cụt**, không được coi là một frame hoàn chỉnh chỉ vì stream đã hết. Decoder có thể cần xử lý EOF bằng `decodeLast`, trạng thái còn thiếu byte và policy tương ứng. Một số decoder có sẵn sẽ báo lỗi; một số logic do ứng dụng tự viết phải chủ động kiểm tra. Không khẳng định chỉ cần `channelInactive` là đủ để phát hiện mọi frame lỗi.
+If FIN arrives mid-frame, that is a **truncated request**, never to be treated as a complete frame merely because the stream ended. Decoders may need to handle EOF via `decodeLast`, remaining-byte checks, and corresponding policies. Some built-in decoders raise errors; custom application logic must check explicitly. Never claim checking `channelInactive` alone catches every malformed frame.
 
-### 9.2. Định nghĩa “kết thúc input” trong giao thức
+### 9.2. Defining "End of Input" in the Protocol
 
-Không phải giao thức nào cũng nên dùng EOF làm dấu kết thúc request:
+Not every protocol should use EOF as the request completion marker:
 
-| Giao thức/tình huống | Ranh giới message | Vai trò của half-close |
+| Protocol / scenario | Message boundary | Role of half-close |
 | --- | --- | --- |
-| TCP line protocol đơn giản | Newline | FIN có thể đánh dấu hết chuỗi dòng |
-| Length-prefixed TCP | Trường độ dài | FIN chỉ hợp lệ khi không còn frame dở dang |
-| Upload một dòng byte tới EOF | EOF theo hợp đồng ứng dụng | Có thể dùng client `shutdownOutput` rồi chờ kết quả |
-| HTTP/1.1 | `Content-Length`/chunked hoặc quy tắc RFC tương ứng | Không dùng FIN tùy tiện như dấu hoàn tất body |
-| WebSocket | Frame và control frame Close | Không thay thế handshake đóng giao thức bằng TCP half-close |
-| TLS | Các bản ghi TLS và `close_notify` | Cần quy tắc đóng riêng của lớp bảo mật |
+| Simple TCP line protocol | Newline | FIN can mark the end of the line sequence |
+| Length-prefixed TCP | Length field | FIN is valid only when no partial frame remains |
+| Single-stream byte upload to EOF | EOF per application contract | Client can call `shutdownOutput` and await result |
+| HTTP/1.1 | `Content-Length`/chunked or corresponding RFC rules | Do not arbitrarily treat FIN as body completion |
+| WebSocket | Frames and Close control frame | Never substitute TCP half-close for protocol close handshake |
+| TLS | TLS records and `close_notify` | Requires security layer's own close rules |
 
-Việc phụ thuộc vào EOF để xác định request hoàn tất còn kéo theo rủi ro client không bao giờ gửi FIN. Vì vậy protocol phải có **deadline** và có thể yêu cầu giới hạn tổng thời gian upload.
+Relying on EOF to determine request completion also carries the risk that a client never sends FIN. Therefore, the protocol must enforce **deadlines** and potentially limit total upload duration.
 
-## 10. Timeout, backpressure và giới hạn tài nguyên
+## 10. Timeouts, Backpressure, and Resource Limits
 
-Một server bật half-close có thể gặp hai dạng giữ tài nguyên:
+A server with half-close enabled can encounter two forms of resource retention:
 
-1. **Client không bao giờ kết thúc input:** gửi một ít dữ liệu rồi im lặng, hoặc gửi nhỏ giọt để né read-idle timeout.
-2. **Server đã nhận FIN nhưng peer đọc response rất chậm:** dữ liệu outbound dồn vào write buffer, trong khi Channel vẫn được giữ để chờ gửi xong.
+1. **Client never ends input:** sends a little data and goes silent, or trickles bytes to evade read-idle timeouts.
+2. **Server received FIN yet peer reads response very slowly:** outbound data piles up in the write buffer while the Channel stays open waiting to finish sending.
 
-Các giới hạn nên có:
+Recommended limits:
 
-| Giai đoạn | Rủi ro | Biện pháp |
+| Stage | Risk | Mitigation |
 | --- | --- | --- |
-| Trước FIN | Client gửi dữ liệu vô hạn | Tổng byte/frame quota, maximum frame size, rate limit |
-| Trước FIN | Client idle hoặc gửi “nhỏ giọt” | Read idle timeout **và** deadline tổng phiên |
-| Nhận input shutdown | Request bị dở dang hoặc dư dữ liệu | Kiểm tra trạng thái decoder và ràng buộc giao thức |
-| Sau FIN, đang tính kết quả | Business task chậm | Deadline xử lý, bounded executor, cancellation |
-| Sau FIN, đang ghi | Client đọc chậm, write buffer tăng | `isWritable`, watermarks, giới hạn outbound và write timeout |
-| Khi lỗi/đóng | Task, timer, `ByteBuf` còn giữ ngoài pipeline | Hủy có kiểm soát, cleanup, `retain()/release()` cân bằng |
+| Before FIN | Client sends unbounded data | Total byte/frame quota, maximum frame size, rate limit |
+| Before FIN | Client goes idle or "trickles" bytes | Read idle timeout **and** total session deadline |
+| On input shutdown | Truncated request or trailing garbage | Validate decoder state and protocol constraints |
+| After FIN, computing result | Slow business task | Processing deadline, bounded executor, cancellation |
+| After FIN, writing | Slow-reading client, write buffer grows | `isWritable`, watermarks, outbound limits, and write timeout |
+| On error / close | Tasks, timers, `ByteBuf`s held outside pipeline | Controlled cancellation, cleanup, balanced `retain()/release()` |
 
-**Không chặn EventLoop chờ FIN:** Tránh các vòng `while (!inputEnded) Thread.sleep(...)` hoặc `future.sync()` trong handler. Kết thúc input phải được xử lý theo event; nếu việc xử lý sau FIN là blocking/CPU nặng, offload sang executor nghiệp vụ có giới hạn và quay lại EventLoop khi cần cập nhật state/ghi phản hồi.
+**Never block the EventLoop waiting for FIN:** Avoid `while (!inputEnded) Thread.sleep(...)` or `future.sync()` inside handlers. Input termination must be handled event-driven; if post-FIN processing is blocking/CPU-heavy, offload to a bounded business executor and return to the EventLoop to update state/write replies.
 
-### 10.1. Writability chỉ nói về outbound
+### 10.1. Writability Speaks Only to Outbound
 
-Trong lúc chờ gửi response, `ctx.channel().isWritable()` phản ánh khả năng nhận thêm message theo cơ chế Netty, bao gồm write-buffer watermarks. Nếu false, ứng dụng nên **giảm hoặc tạm ngừng sản xuất outbound**, không xếp hàng response vô hạn.
+While waiting to send replies, `ctx.channel().isWritable()` reflects the ability to accept more messages under Netty's rules, including write-buffer watermarks. If false, the application should **throttle or pause outbound production** rather than queueing responses unboundedly.
 
-`channelWritabilityChanged` có thể giúp resume producer khi buffer hạ áp lực. `setAutoRead(false)` chỉ điều khiển đọc tự động inbound; **sau khi input đã shutdown**, thao tác tắt đọc không giải quyết tình trạng peer đọc response quá chậm. Đặt write timeout và quota outbound phù hợp sẽ liên quan hơn.
+`channelWritabilityChanged` can help resume producers once buffer pressure drops. `setAutoRead(false)` only controls automatic inbound reads; **once input has already shut down**, disabling reads does nothing to solve a peer reading responses too slowly. Appropriate write timeouts and outbound quotas are what matter here.
 
-### 10.2. ByteBuf và reference counting
+### 10.2. ByteBuf and Reference Counting
 
-Trong ví dụ `SessionHandler` dùng `String` nên không cần tự release inbound ByteBuf đã qua codec. Nhưng với handler nhận trực tiếp `ByteBuf`, ownership quan trọng:
+The `SessionHandler` example uses `String`, so it does not manually release codec-processed inbound ByteBufs. Yet for handlers receiving `ByteBuf` directly, ownership is crucial:
 
-- `SimpleChannelInboundHandler<ByteBuf>` thường tự release inbound reference khi `channelRead0` kết thúc.
-- Nếu muốn dùng buffer **sau** khi input shutdown và sau callback trước đó, phải sao chép dữ liệu hoặc `retain()`/`release()` đúng một lần cho reference giữ thêm.
-- Khi gửi buffer outbound, xác định quyền sở hữu đã chuyển cho pipeline hay chưa; không giải phóng sớm buffer mà Netty vẫn cần ghi.
-- Khi Channel đóng, timer bị hủy, business task thất bại hoặc future không còn hợp lệ, vẫn phải dọn tất cả buffer do ứng dụng giữ.
+- `SimpleChannelInboundHandler<ByteBuf>` normally auto-releases the inbound reference when `channelRead0` ends.
+- To use a buffer **after** input shutdown and after earlier callbacks, copy the data or `retain()`/`release()` exactly once for the extra retained reference.
+- When sending a buffer outbound, know whether ownership passed to the pipeline; never prematurely free a buffer Netty still needs to write.
+- When the Channel closes, timers cancel, business tasks fail, or futures invalidate, still clean up all application-held buffers.
 
-**Half-close không tự động quản lý tài nguyên ngoài pipeline.** Nó chỉ cho phép giữ một chiều truyền còn hoạt động; mọi queue, scheduled task và buffer ứng dụng vẫn cần lifecycle rõ ràng.
+**Half-close does not automatically manage resources outside the pipeline.** It only keeps one transmission direction open; all application queues, scheduled tasks, and buffers still need clear lifecycles.
 
-## 11. TLS và đóng phiên bảo mật
+## 11. TLS and Closing Secure Sessions
 
-Half-closure ở TCP **không đồng nghĩa** TLS đã kết thúc đúng giao thức. Với TLS, tầng bảo mật sử dụng `close_notify` và có các yêu cầu riêng về dữ liệu cuối, thứ tự đóng và xác thực việc chấm dứt dòng dữ liệu. Đóng chiều TCP một cách bất ngờ mà không tuân thủ quy tắc TLS có thể khiến phía nhận coi dữ liệu là bị cắt cụt.
+Half-closure at TCP **does not mean** TLS terminated according to protocol. With TLS, the security layer uses `close_notify` and enforces rules on trailing data, closing order, and authenticating stream termination. Abruptly closing a TCP direction without adhering to TLS rules can make the receiver treat data as truncated.
 
-Nếu cần giao thức upload rồi response qua TLS, ưu tiên **dấu kết thúc ở tầng ứng dụng** (độ dài, frame kết thúc, command `END`...) và quy trình đóng TLS đúng theo `SslHandler`/runtime, thay vì áp dụng mù quáng `shutdownOutput()` của TCP socket.
+If an upload-then-reply protocol must run over TLS, prefer an **application-level end marker** (length, terminating frame, `END` command, etc.) and proper TLS closure per `SslHandler`/runtime, rather than blindly applying TCP socket `shutdownOutput()`.
 
-Các yếu tố cần kiểm tra gồm: TLS handshake đã hoàn tất trước khi xử lý request chưa, tín hiệu kết thúc body ở tầng application là gì, `SslHandler` có được bố trí đúng trong child pipeline không, và khi hủy phiên có cleanup/timeout thích hợp không.
+Things to verify include: whether TLS handshake completed before processing requests, what application-level body-end signal is used, whether `SslHandler` is positioned properly in the child pipeline, and whether session teardown has appropriate cleanup/timeouts.
 
-## 12. Kiểm thử: EmbeddedChannel và TCP thật
+## 12. Testing: EmbeddedChannel and Real TCP
 
-### 12.1. Kiểm thử đơn vị logic EOF với EmbeddedChannel
+### 12.1. Unit Testing EOF Logic with EmbeddedChannel
 
-`EmbeddedChannel` phù hợp để kiểm thử handler khi **một input-shutdown user event được phát**. Nó không cần mở cổng TCP, nên nhanh và có thể kiểm tra deterministic các nội dung như:
+`EmbeddedChannel` is great for testing handlers when **an input-shutdown user event is fired**. It needs no TCP ports, so it is fast and deterministically tests:
 
-1. Gửi hai inbound message vào `SessionHandler` và xác nhận hai echo.
-2. Phát `ChannelInputShutdownEvent.INSTANCE` vào pipeline.
-3. Xác nhận handler gửi dòng `total=2` và yêu cầu đóng Channel sau thao tác ghi cuối.
-4. Kiểm tra event không làm tăng bộ đếm một lần nữa, và toàn bộ outbound `ByteBuf` được giải phóng.
+1. Sending two inbound messages into `SessionHandler` and verifying two echoes.
+2. Firing `ChannelInputShutdownEvent.INSTANCE` into the pipeline.
+3. Verifying the handler writes `total=2` and requests closing the Channel after the final write.
+4. Checking that the event does not re-increment the counter and all outbound `ByteBuf`s are released.
 
-Ví dụ khung test:
+Test skeleton example:
 
 ```java
 EmbeddedChannel ch = new EmbeddedChannel(
@@ -526,89 +526,89 @@ try {
     ch.writeInbound("one");
     ch.writeInbound("two");
 
-    // Mô phỏng event đã được transport phát sau EOF.
+    // Simulate the event emitted by transport after EOF.
     ch.pipeline().fireUserEventTriggered(
         ChannelInputShutdownEvent.INSTANCE);
 
     ch.runPendingTasks();
 
-    // Đọc outbound ByteBuf, giải mã/assert "echo: one", "echo: two",
-    // "total=2"; giải phóng từng ByteBuf đã readOutbound().
+    // Read outbound ByteBufs, decode/assert "echo: one", "echo: two",
+    // "total=2"; release each ByteBuf from readOutbound().
 } finally {
     ch.finishAndReleaseAll();
 }
 ```
 
-Đây là **khung minh họa**, giả định `SessionHandler` từ ví dụ server có thể được truy cập trong test, cần import các Netty classes và bổ sung assertion cũng như code release các `ByteBuf` đã lấy ra. Kiểm thử unit này không xác nhận FIN thực sự trên socket, timing của transport, hay hành vi reset.
+This is an **illustrative skeleton**, assuming `SessionHandler` from the server example is accessible to the test, requiring Netty imports plus assertions and code to release retrieved `ByteBuf`s. This unit test does not verify actual FIN on sockets, transport timing, or reset behavior.
 
-### 12.2. Integration test TCP half-close
+### 12.2. TCP Half-Close Integration Tests
 
-Dùng server thật trên loopback và client gọi `shutdownOutput()`. Các trường hợp nên có:
+Use a real loopback server and a client calling `shutdownOutput()`. Cases to include:
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected result |
 | --- | --- | --- |
-| Client gửi đủ dòng và FIN | Gửi `a\nb\n`, `shutdownOutput()`, tiếp tục đọc | Server echo hai dòng, gửi `total=2` rồi đóng |
-| Client đóng socket toàn bộ | Gửi request rồi gọi `close()` | Không giả định client còn đọc được response; server dọn phiên |
-| Không bật `ALLOW_HALF_CLOSURE` | Giữ server theo mặc định | Không kỳ vọng response sau EOF từ cùng pipeline như chế độ half-close |
-| Client không gửi FIN | Gửi một phần rồi im lặng | Chính sách idle/deadline kết thúc phiên, không treo mãi |
-| Frame thiếu newline | Gửi `abc` rồi FIN | Phát hiện/áp dụng policy cho frame chưa đủ, không tự nhận thành công |
-| Client đọc phản hồi rất chậm | Gửi nhiều dữ liệu hợp lệ, half-close rồi không đọc | Kiểm soát write buffer, quota và write timeout |
-| Reset giữa chừng | Client reset connection | Xử lý lỗi/cleanup; không mặc định nhận input-shutdown event |
-| TLS | Chạy đúng giao thức bảo mật | Không dựa riêng FIN làm bằng chứng TLS đóng hợp lệ |
+| Client sends complete lines and FIN | Send `a\nb\n`, `shutdownOutput()`, keep reading | Server echoes both lines, sends `total=2`, then closes |
+| Client closes whole socket | Send request then call `close()` | Do not expect client to read reply; server cleans up session |
+| `ALLOW_HALF_CLOSURE` disabled | Keep default server settings | Do not expect post-EOF response from the same pipeline as half-close mode |
+| Client never sends FIN | Send partial data then go silent | Idle/deadline policy ends session without hanging forever |
+| Frame missing newline | Send `abc` then FIN | Detect/apply policy for incomplete frame; do not treat as success |
+| Client reads response very slowly | Send valid data, half-close, then stall reads | Write buffer, quota, and write timeout remain controlled |
+| Mid-stream reset | Client resets connection | Handle error/cleanup; do not expect input-shutdown event |
+| TLS | Follow security protocol | Never rely solely on FIN as proof of valid TLS close |
 
-Trong integration test tự động, bind cổng `0` và lấy local address thực tế để tránh xung đột cổng; đóng hết Channel/EventLoopGroup ở `finally` và dùng timeout để test không treo.
+In automated integration tests, bind port `0` and retrieve the actual local address to prevent port collisions; close all Channels/EventLoopGroups in `finally` and use timeouts so tests do not hang.
 
-**Phân biệt bằng chứng:** unit test `EmbeddedChannel` chứng minh handler phản ứng đúng khi có event; integration test socket thật mới chứng minh transport/OS và Netty phát event như kỳ vọng.
+**Distinguishing evidence:** `EmbeddedChannel` unit tests prove the handler reacts properly when the event arrives; real-socket integration tests prove the transport/OS and Netty actually emit the event as expected.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Tác động | Cách sửa |
+| Mistake | Impact | Fix |
 | --- | --- | --- |
-| Dùng `close()` thay `shutdownOutput()` ở client | Client mất khả năng tiếp tục đọc response | Đóng riêng chiều gửi và giữ input stream |
-| Chờ `channelInactive()` mới tổng kết request sau FIN | Với half-close, Channel có thể vẫn active; tổng kết bị muộn hoặc không chạy | Xử lý `ChannelInputShutdownEvent` |
-| Dùng `channelReadComplete()` như EOF | Tổng kết quá sớm khi client vẫn còn gửi | Phân biệt read batch với shutdown input |
-| Không bật `ALLOW_HALF_CLOSURE` trên child Channel | Netty có thể đóng hẳn khi gặp EOF | Dùng `childOption(...)` đúng cấp |
-| Coi EOF là chứng nhận frame cuối hoàn chỉnh | Chấp nhận dữ liệu bị cắt cụt | Kiểm tra framing/decoder state và policy |
-| Chỉ kiểm tra `isActive()` trước khi đọc | Không biết riêng đầu vào đã shutdown | Theo dõi sự kiện/cờ input shutdown |
-| Đóng Channel ngay sau `writeAndFlush` mà không chờ kết quả | Có thể đóng trước khi ghi hoàn tất | Dùng `ChannelFutureListener` phù hợp |
-| Cho phép client im lặng hoặc nhỏ giọt vô hạn | Giữ socket, task, memory | Idle timeout, deadline tổng, byte/frame quota |
-| Không kiểm soát peer đọc response chậm | Write buffer tăng, memory pressure | Watermark, `isWritable`, write timeout, giới hạn dữ liệu |
-| Giữ `ByteBuf` inbound sau callback mà không retain | Use-after-release / `IllegalReferenceCountException` | Copy hoặc retain/release đúng ownership |
-| Tự áp dụng TCP half-close dưới TLS | Có thể vi phạm quy trình đóng bảo mật | Dùng framing application + quy trình TLS closure |
-| Đưa công việc sau FIN thành blocking trên EventLoop | Nhiều kết nối cùng trễ | Offload có giới hạn, callback bất đồng bộ |
+| Using `close()` instead of `shutdownOutput()` on client | Client loses ability to keep reading responses | Close only the send direction and keep the input stream |
+| Waiting for `channelInactive()` to summarize requests after FIN | With half-close, Channel may stay active; summary runs late or never | Handle `ChannelInputShutdownEvent` |
+| Treating `channelReadComplete()` as EOF | Summarizing prematurely while client is still sending | Distinguish read batch from input shutdown |
+| Not enabling `ALLOW_HALF_CLOSURE` on child Channel | Netty may close completely on EOF | Apply `childOption(...)` at the right level |
+| Treating EOF as certification the final frame is valid | Accepts truncated data | Check framing/decoder state and policy |
+| Checking only `isActive()` before reading | Does not reflect input-only shutdown | Track input-shutdown event/flag |
+| Closing Channel right after `writeAndFlush` without awaiting result | May close before write completes | Use appropriate `ChannelFutureListener` |
+| Allowing silent or trickling clients indefinitely | Ties up sockets, tasks, memory | Idle timeout, total deadline, byte/frame quota |
+| Ignoring slow response-reading peers | Write buffer grows, memory pressure | Watermarks, `isWritable`, write timeout, data limits |
+| Retaining inbound `ByteBuf` past callback without retain | Use-after-release / `IllegalReferenceCountException` | Copy or retain/release per ownership |
+| Applying TCP half-close blindly under TLS | Can violate secure close protocol | Use application framing + TLS closure workflow |
+| Doing blocking post-FIN work on EventLoop | Multiple connections lag together | Bounded offload, asynchronous callbacks |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-**Bài 1 — So sánh hai cách kết thúc.** Chạy `HalfCloseEchoServer` và `HalfCloseClient`. Ghi log `channelRead0`, `ChannelInputShutdownEvent` và `channelInactive`. Thay `shutdownOutput()` bằng `close()` ở client và giải thích sự khác nhau về khả năng nhận `total=3`.
+**Exercise 1 — Compare Both Termination Modes.** Run `HalfCloseEchoServer` and `HalfCloseClient`. Log `channelRead0`, `ChannelInputShutdownEvent`, and `channelInactive`. Replace `shutdownOutput()` with `close()` in the client and explain the difference in receiving `total=3`.
 
-**Bài 2 — Bật/tắt half-close.** Bỏ `childOption(ALLOW_HALF_CLOSURE, true)` khỏi server trong bản thử nghiệm. Ghi nhận điều gì xảy ra khi client gửi FIN. Vì sao không thể dựa vào `channelInactive` để thay cho “đầu vào đã hoàn tất nhưng còn phải gửi response”?
+**Exercise 2 — Toggle Half-Close.** Remove `childOption(ALLOW_HALF_CLOSURE, true)` from the test server. Record what happens when the client sends FIN. Why can `channelInactive` not replace "input finished yet reply still needs to be sent"?
 
-**Bài 3 — Frame dở dang.** Sửa client gửi `hello` **không có newline**, rồi FIN. Quan sát xem `LineBasedFrameDecoder` có phát một dòng ứng dụng hoàn chỉnh không. Xây decoder hoặc policy để phản hồi “incomplete frame”, không gán thành công cho dữ liệu thiếu.
+**Exercise 3 — Partial Frame.** Modify the client to send `hello` **without a newline**, then FIN. Observe whether `LineBasedFrameDecoder` emits a complete application line. Build a decoder or policy returning "incomplete frame" instead of treating truncated data as success.
 
-**Bài 4 — Deadline.** Bổ sung giới hạn tổng số byte và thời gian tối đa từ khi kết nối tới khi input shutdown. Thử client cứ vài giây gửi một byte để né idle timeout. Vì sao cần deadline tổng phiên bên cạnh read-idle timeout?
+**Exercise 4 — Deadline.** Add limits on total bytes and maximum elapsed time from connection open to input shutdown. Test a client sending one byte every few seconds to evade idle timeout. Why is a total session deadline needed alongside read-idle timeout?
 
-**Bài 5 — Response lớn.** Sau EOF, cho server tạo phản hồi đủ lớn để làm peer đọc chậm. Theo dõi `isWritable()`, watermark, số message chờ. Thiết kế producer giới hạn thay vì đẩy toàn bộ kết quả vào write buffer.
+**Exercise 5 — Large Response.** After EOF, have the server produce a response large enough to expose a slow-reading peer. Monitor `isWritable()`, watermarks, and pending message counts. Design a bounded producer instead of dumping the entire output into the write buffer.
 
-**Bài 6 — Đóng riêng chiều server.** Với giao thức cho phép, gửi response cuối rồi gọi `DuplexChannel.shutdownOutput()` thay vì đóng toàn bộ. Xây test xác nhận client nhận EOF nhưng server vẫn có thể xử lý chiều input còn mở theo chính sách.
+**Exercise 6 — Close Only Server Send Direction.** In a permitting protocol, send the final reply and call `DuplexChannel.shutdownOutput()` instead of closing completely. Write a test confirming the client receives EOF while the server can still process the open input direction per policy.
 
-**Bài 7 — Quản lý tài nguyên.** Chuyển đoạn xử lý sau FIN sang executor nghiệp vụ có giới hạn. Mô tả quyền sở hữu `ByteBuf`, timeout, huỷ khi Channel đóng, xử lý result đến muộn và hoàn tất outbound bằng listener.
+**Exercise 7 — Resource Management.** Offload post-FIN processing to a bounded business executor. Describe `ByteBuf` ownership, timeouts, cancellation on Channel closure, late-result handling, and outbound completion via listeners.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Khi client gọi `shutdownOutput()`, client còn có thể đọc response không?
-2. TCP FIN đóng một chiều hay toàn bộ kết nối?
-3. Trong Netty, callback nào giúp handler phân biệt “input đã kết thúc” với “Channel đã inactive” khi bật half-closure?
-4. Vì sao `channelReadComplete()` không phải tín hiệu EOF?
-5. Vì sao `ALLOW_HALF_CLOSURE` ở TCP server phải áp dụng bằng `childOption(...)`?
-6. `isActive() == true` có bảo đảm input Channel vẫn còn mở không?
-7. Tại sao EOF không đủ để khẳng định một length-prefixed frame đã hợp lệ?
-8. Vì sao `writeAndFlush` có Future nhưng Future không thể thay thế ACK nghiệp vụ?
-9. Khi client không bao giờ gửi FIN, cần những giới hạn gì?
-10. Có thể áp dụng trực tiếp TCP half-close cho TLS/WebSocket/HTTP mà không xem xét protocol framing không?
+1. When a client calls `shutdownOutput()`, can it still read responses?
+2. Does TCP FIN close one direction or the entire connection?
+3. In Netty, which callback lets a handler distinguish "input ended" from "Channel inactive" when half-closure is enabled?
+4. Why is `channelReadComplete()` not an EOF signal?
+5. Why must `ALLOW_HALF_CLOSURE` on a TCP server be configured with `childOption(...)`?
+6. Does `isActive() == true` guarantee the Channel's input is still open?
+7. Why is EOF not enough to assert a length-prefixed frame is valid?
+8. Why does `writeAndFlush` return a Future, yet that Future cannot replace a business ACK?
+9. When a client never sends FIN, what limits are needed?
+10. Can TCP half-close be applied directly to TLS/WebSocket/HTTP without considering protocol framing?
 
-**Kết luận:** Trong Netty, **đầu vào đã kết thúc** và **kết nối đã đóng hoàn toàn** là hai mốc khác nhau. Với TCP half-close được cho phép, server có thể nhận `ChannelInputShutdownEvent`, hoàn tất xử lý và **tiếp tục gửi phản hồi trên chiều outbound**. Thiết kế đúng đòi hỏi framing hợp lệ, timeout/quota, không chặn EventLoop, giữ đúng vòng đời `ByteBuf` và chỉ đóng Channel sau khi xử lý outbound theo chính sách giao thức.
+**Conclusion:** In Netty, **input ended** and **connection fully closed** are two distinct milestones. With TCP half-close allowed, the server can receive `ChannelInputShutdownEvent`, complete processing, and **continue sending replies on the outbound direction**. Sound design requires valid framing, timeouts/quotas, never blocking the EventLoop, preserving `ByteBuf` lifecycles, and closing the Channel only after handling outbound per protocol policy.
 
-## Tài liệu tham khảo
+## References
 
 - [Netty 4.x — User Guide](https://netty.io/wiki/user-guide-for-4.x.html)
 - [Netty 4.1 API — ChannelOption](https://netty.io/4.1/api/io/netty/channel/ChannelOption.html)
